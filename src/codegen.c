@@ -294,6 +294,9 @@ static void analyze_regalloc(Function* fn) {
 // 走査と生成の両方から立てるため、ここで宣言する）
 static int cg_used_free_array;
 
+// inf の実行時エラーのスタブを出すかどうか（step 112）
+static int cg_used_inf_error;
+
 // 関数呼び出しの引数レジスタ（System V ABI の順）
 static char* arg_regs[] = {
     "rdi",
@@ -311,6 +314,9 @@ static void print_type_label(Type* t) {
     switch (t->kind) {
         case TY_INT:
             printf("int");
+            break;
+        case TY_INF:
+            printf("inf");
             break;
         case TY_ARRAY:
             printf("array$");
@@ -1900,6 +1906,225 @@ static void gen_rax_binop(Node* node) {
     }
 }
 
+// int → inf の変換（step 112）: ±INF へのクランプ。rcx を壊す
+static void gen_rax_widen(Node* node) {
+    gen_rax(node->left_child);
+    printf("  mov rcx, %ld\n", SPELL_INF_VALUE);
+    printf("  cmp rax, rcx\n");
+    printf("  cmovg rax, rcx\n");
+    printf("  neg rcx\n");
+    printf("  cmp rax, rcx\n");
+    printf("  cmovl rax, rcx\n");
+}
+
+// 有限値同士の add / sub の結果を ±INF へ潰すクランプ。
+// |a|, |b| <= INF - 1 のため |結果| <= 2^63 - 2 で、int64 の
+// オーバーフローは起きない。rax = 結果、r8 を壊す
+static void emit_sat_clamp(int label) {
+    printf("  mov r8, %ld\n", SPELL_INF_VALUE);
+    printf("  cmp rax, r8\n");
+    printf("  jg .Lsatpos%d\n", label);
+    printf("  neg r8\n");
+    printf("  cmp rax, r8\n");
+    printf("  jge .Lsatdone%d\n", label);
+    printf("  mov rax, r8\n");
+    printf("  jmp .Lsatdone%d\n", label);
+    printf(".Lsatpos%d:\n", label);
+    printf("  mov rax, %ld\n", SPELL_INF_VALUE);
+    printf(".Lsatdone%d:\n", label);
+}
+
+// |x| == INF の判定列（x はレジスタ名）。4x == 0 かつ x != 0 と等価
+// （x = ±INF のときだけ 4x が 2^64 で割り切れて 0 になり、x = 0 は
+// 除外する。x = INT64_MIN でも 4x == 0 になるが、inf 型の値として
+// は現れない）。真なら .L<oklabel> へ飛ばず、偽なら飛ぶ形ではなく、
+// 「|x| == INF なら1つ目の分岐先、そうでなければ2つ目」へ飛ぶ
+// 二分岐を出す用途に、呼び出し側で test を組み立てるための部品:
+// rdx に 4x を作る
+static void emit_4x(const char* reg) {
+    printf("  mov rdx, %s\n", reg);
+    printf("  add rdx, rdx\n");
+    printf("  add rdx, rdx\n");
+}
+
+// inf 型の飽和二項演算（step 112）。被演算子の評価順と副作用の
+// 順序は通常の二項演算と同じ（左→右）。エラー形は
+// __rt_spell_inf_error へ飛んで異常終了する
+static void gen_rax_satop(Node* node) {
+    int label = new_label();
+    BinOp op = node->op.binop;
+    if (op == OP_DIV || op == OP_MOD) {
+        gen_rax(node->left_child);
+        printf("  push rax\n");
+        gen_rax(node->right_child);
+        printf("  mov rdi, rax\n");
+        printf("  pop rax\n");
+        // |b| == INF の場合: inf / inf はエラー、有限 / inf は
+        // div が 0・mod が被除数そのもの
+        emit_4x("rdi");
+        printf("  test rdx, rdx\n");
+        printf("  jne .Lsatb%d\n", label);
+        printf("  test rdi, rdi\n");
+        printf("  je .Lsatb%d\n", label);
+        // |b| == INF が確定。|a| == INF ならエラー
+        emit_4x("rax");
+        printf("  test rdx, rdx\n");
+        printf("  jne .Lsatbaf%d\n", label);
+        printf("  test rax, rax\n");
+        printf("  je .Lsatbaf%d\n", label);
+        printf("  jmp __rt_spell_inf_error\n");
+        printf(".Lsatbaf%d:\n", label);
+        if (op == OP_DIV) {
+            printf("  mov rax, 0\n");
+        }
+        printf("  jmp .Lsatend%d\n", label);
+        printf(".Lsatb%d:\n", label);
+        if (op == OP_DIV) {
+            // |a| == INF かつ b が有限（非ゼロ）なら符号で ±INF。
+            // b == 0 は int と同じく無検査の経路（idiv の例外）へ
+            emit_4x("rax");
+            printf("  test rdx, rdx\n");
+            printf("  jne .Lsatplain%d\n", label);
+            printf("  test rax, rax\n");
+            printf("  je .Lsatplain%d\n", label);
+            printf("  test rdi, rdi\n");
+            printf("  je .Lsatplain%d\n", label);
+            printf("  mov rcx, rax\n");
+            printf("  xor rcx, rdi\n");
+            printf("  test rcx, rcx\n");
+            printf("  js .Lsatneg%d\n", label);
+            printf("  mov rax, %ld\n", SPELL_INF_VALUE);
+            printf("  jmp .Lsatend%d\n", label);
+            printf(".Lsatneg%d:\n", label);
+            printf("  mov rax, %ld\n", -SPELL_INF_VALUE);
+            printf("  jmp .Lsatend%d\n", label);
+        }
+        printf(".Lsatplain%d:\n", label);
+        printf("  cqo\n");
+        printf("  idiv rdi\n");
+        emit_divmod_adjust(op == OP_MOD);
+        if (op == OP_MOD) {
+            printf("  mov rax, rdx\n");
+        }
+        printf(".Lsatend%d:\n", label);
+        return;
+    }
+    gen_rax(node->left_child);
+    printf("  push rax\n");
+    gen_rax(node->right_child);
+    printf("  mov rcx, rax\n");
+    printf("  pop rax\n");
+    if (op == OP_MUL) {
+        // エラー形: inf * 0（どちら側でも）。0 が絡む場合は積を
+        // 計算する前に振り分ける
+        printf("  test rcx, rcx\n");
+        printf("  je .Lsatb0%d\n", label);
+        printf("  test rax, rax\n");
+        printf("  je .Lsata0%d\n", label);
+        printf("  jmp .Lsatdo%d\n", label);
+        printf(".Lsatb0%d:\n", label);
+        emit_4x("rax");
+        printf("  test rdx, rdx\n");
+        printf("  jne .Lsatzero%d\n", label);
+        printf("  test rax, rax\n");
+        printf("  je .Lsatzero%d\n", label);
+        printf("  jmp __rt_spell_inf_error\n");
+        printf(".Lsata0%d:\n", label);
+        emit_4x("rcx");
+        printf("  test rdx, rdx\n");
+        printf("  jne .Lsatzero%d\n", label);
+        printf("  jmp __rt_spell_inf_error\n");
+        printf(".Lsatzero%d:\n", label);
+        printf("  mov rax, 0\n");
+        printf("  jmp .Lsatend%d\n", label);
+        printf(".Lsatdo%d:\n", label);
+        // 符号判定（オーバーフロー時）に a と b が要るため退避する
+        printf("  push rax\n");
+        printf("  push rcx\n");
+        printf("  imul rax, rcx\n");
+        printf("  jo .Lsatovf%d\n", label);
+        printf("  mov r8, %ld\n", SPELL_INF_VALUE);
+        printf("  cmp rax, r8\n");
+        printf("  jg .Lsatpos%d\n", label);
+        printf("  neg r8\n");
+        printf("  cmp rax, r8\n");
+        printf("  jge .Lsatdone%d\n", label);
+        printf("  mov rax, r8\n");
+        printf("  jmp .Lsatdone%d\n", label);
+        printf(".Lsatpos%d:\n", label);
+        printf("  mov rax, %ld\n", SPELL_INF_VALUE);
+        printf("  jmp .Lsatdone%d\n", label);
+        printf(".Lsatovf%d:\n", label);
+        // 積の符号は a と b の符号の xor で決まる（退避した値を使う）
+        printf("  mov rdx, [rsp+8]\n");
+        printf("  xor rdx, [rsp]\n");
+        printf("  test rdx, rdx\n");
+        printf("  js .Lsatneg%d\n", label);
+        printf("  mov rax, %ld\n", SPELL_INF_VALUE);
+        printf("  jmp .Lsatdone%d\n", label);
+        printf(".Lsatneg%d:\n", label);
+        printf("  mov rax, %ld\n", -SPELL_INF_VALUE);
+        printf(".Lsatdone%d:\n", label);
+        printf("  add rsp, 16\n");
+        printf(".Lsatend%d:\n", label);
+        return;
+    }
+    // OP_ADD / OP_SUB: 被演算子が ±INF の場合は先に振り分ける
+    // （INF - 5 のように、結果を潰すだけでは番兵からずれてしまう
+    // ため）。有限同士は通常演算＋クランプで足りる
+    // a == +INF の場合
+    printf("  mov r8, %ld\n", SPELL_INF_VALUE);
+    printf("  cmp rax, r8\n");
+    printf("  je .Lsatainf%d\n", label);
+    // a == -INF の場合
+    printf("  neg r8\n");
+    printf("  cmp rax, r8\n");
+    printf("  je .Lsataninf%d\n", label);
+    // b == +INF の場合（a は有限）
+    printf("  mov r8, %ld\n", SPELL_INF_VALUE);
+    printf("  cmp rcx, r8\n");
+    printf("  je .Lsatbinf%d\n", label);
+    // b == -INF の場合（a は有限）
+    printf("  neg r8\n");
+    printf("  cmp rcx, r8\n");
+    printf("  je .Lsatbninf%d\n", label);
+    // 両方有限
+    if (op == OP_ADD) {
+        printf("  add rax, rcx\n");
+    } else {
+        printf("  sub rax, rcx\n");
+    }
+    emit_sat_clamp(label);
+    printf("  jmp .Lsatend%d\n", label);
+    // a == +INF: ADD は b == -INF、SUB は b == +INF がエラー形。
+    // それ以外は +INF のまま
+    printf(".Lsatainf%d:\n", label);
+    printf("  mov r8, %ld\n", op == OP_ADD ? -SPELL_INF_VALUE : SPELL_INF_VALUE);
+    printf("  cmp rcx, r8\n");
+    printf("  je .Lsaterr%d\n", label);
+    printf("  mov rax, %ld\n", SPELL_INF_VALUE);
+    printf("  jmp .Lsatend%d\n", label);
+    // a == -INF: ADD は b == +INF、SUB は b == -INF がエラー形。
+    // それ以外は -INF のまま
+    printf(".Lsataninf%d:\n", label);
+    printf("  mov r8, %ld\n", op == OP_ADD ? SPELL_INF_VALUE : -SPELL_INF_VALUE);
+    printf("  cmp rcx, r8\n");
+    printf("  je .Lsaterr%d\n", label);
+    printf("  mov rax, %ld\n", -SPELL_INF_VALUE);
+    printf("  jmp .Lsatend%d\n", label);
+    // b == +INF（a は有限）: ADD は +INF、SUB は -INF
+    printf(".Lsatbinf%d:\n", label);
+    printf("  mov rax, %ld\n", op == OP_ADD ? SPELL_INF_VALUE : -SPELL_INF_VALUE);
+    printf("  jmp .Lsatend%d\n", label);
+    // b == -INF（a は有限）: ADD は -INF、SUB は +INF
+    printf(".Lsatbninf%d:\n", label);
+    printf("  mov rax, %ld\n", op == OP_ADD ? -SPELL_INF_VALUE : SPELL_INF_VALUE);
+    printf("  jmp .Lsatend%d\n", label);
+    printf(".Lsaterr%d:\n", label);
+    printf("  jmp __rt_spell_inf_error\n");
+    printf(".Lsatend%d:\n", label);
+}
+
 // int 同士の冪乗（step 105）: 繰り返し二乗法のループをその場に
 // 展開する。呼び出しも配列確保もない。指数が負なら 0（型検査で
 // 負の定数は弾いてあるので、ここに来るのは実行時に決まる負数
@@ -1946,6 +2171,10 @@ static void gen_rax(Node* node) {
         case ND_COPY: gen_rax_copy(node); break;
         case ND_MINMAX: gen_rax_minmax(node); break;
         case ND_POW: gen_rax_pow(node); break;
+        case ND_INFLIT: gen_rax_num(node); break;
+        case ND_SATOP: gen_rax_satop(node); break;
+        case ND_WIDEN: gen_rax_widen(node); break;
+        case ND_TOINT: gen_rax(node->left_child); break;
         case ND_RETURN: gen_rax_return(node); break;
         case ND_IF: gen_rax_if(node); break;
         case ND_WHILE: gen_rax_while(node); break;
@@ -1991,6 +2220,10 @@ static void gen(Node* node) {
         case ND_COPY:
         case ND_MINMAX:
         case ND_POW:
+        case ND_INFLIT:
+        case ND_SATOP:
+        case ND_WIDEN:
+        case ND_TOINT:
         case ND_IF:
         case ND_WHILE:
         case ND_BLOCK:
@@ -2557,6 +2790,32 @@ static void emit_rt_free_array() {
     printf("  ret\n");
 }
 
+// inf の未定義演算（inf - inf、inf * 0 など）が実行時に発生した
+// ときの異常終了スタブ（step 112）。stderr へメッセージを出して
+// 終了コード 1 で終わる。戻らないため、rsp は libc 呼び出しの
+// 整列に合わせて切り捨てるだけでよい。メッセージバイト列は
+// exit の直後に置く（実行がここへ落ちることはない）
+static void emit_rt_inf_error() {
+    static const char msg[] = "エラー: inf の未定義演算です（inf - inf、inf * 0 など）\n";
+    printf("__rt_spell_inf_error:\n");
+    printf("  and rsp, -16\n");
+    printf("  mov rdi, 2\n");
+    printf("  lea rsi, [rip + __spell_inf_err_msg]\n");
+    printf("  mov rdx, %d\n", (int)(sizeof(msg) - 1));
+    printf("  call write\n");
+    printf("  mov rdi, 1\n");
+    printf("  call exit\n");
+    printf("__spell_inf_err_msg:\n");
+    printf("  .byte ");
+    for (int i = 0; msg[i]; i++) {
+        if (i) {
+            printf(", ");
+        }
+        printf("%d", (unsigned char)msg[i]);
+    }
+    printf("\n");
+}
+
 static void emit_runtime_helpers(int used) {
     if (used & ((1 << BUILTIN_READ_FILE_CHARS) | (1 << BUILTIN_WRITE_FILE_CHARS) | (1 << BUILTIN_STDERR_CHARS))) {
         emit_rt_chars_to_bytes();
@@ -2633,6 +2892,10 @@ static void walk_reachable(Node* node) {
         if (n->kind == ND_ASSIGN && n->drop_old) {
             // 付け替え・要素の上書きドロップ（step 101）
             cg_used_free_array = 1;
+        }
+        if (n->kind == ND_SATOP) {
+            // inf の飽和演算はエラー形の飛び先が要る（step 112）
+            cg_used_inf_error = 1;
         }
         if (n->scope_drops) {
             // ブロック終了ドロップ・文の一時値ドロップ（step 102）
@@ -2715,6 +2978,7 @@ static void mark_reachable(Function* prog) {
     cg_used_builtins = 0;
     cg_used_copy_array = 0;
     cg_used_free_array = 0;
+    cg_used_inf_error = 0;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass) {
             continue;
@@ -2944,5 +3208,8 @@ void codegen(Function* prog) {
     }
     if (cg_used_free_array) {
         emit_rt_free_array();
+    }
+    if (cg_used_inf_error) {
+        emit_rt_inf_error();
     }
 }

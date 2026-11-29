@@ -487,6 +487,15 @@ static Node* primary() {
         node->name = ident_token->str;
         node->len = ident_token->len;
         node->tok = ident_token;
+    } else if (ident_token && ident_token->len == 3 && !memcmp(ident_token->str, "INF", 3)) {
+        // inf リテラル（step 112）。真理値リテラルと同じ流儀で、
+        // 変数の解決より優先する: 式の位置の `INF` は変数名として
+        // 使えない（互換性注記は設計メモの step 112 の節を参照）
+        node = create_node(ND_INFLIT);
+        node->val = SPELL_INF_VALUE;
+        node->name = ident_token->str;
+        node->len = ident_token->len;
+        node->tok = ident_token;
     } else if (ident_token && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '(' && ident_is_value_call(ident_token)) {
         // 変数に収まった関数値の呼び出しは、名前呼び出しではなく値経由にする。
         // `(` は後置ループ側で ND_VCALL として消費する
@@ -1703,9 +1712,11 @@ static Type* parse_type_head(bool elem_head) {
     Type* anno = NULL;
     char* type_name[] = {
         "int",
+        "inf",
     };
     Type* types[] = {
         &ty_int,
+        &ty_inf,
     };
     for (int i = 0; i < sizeof(type_name) / sizeof(type_name[0]); i++) {
         int len = strlen(type_name[i]);

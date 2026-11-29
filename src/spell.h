@@ -104,7 +104,22 @@ typedef enum {
     // なく、`[char]` の要素としてだけ現れる。要素は1バイトで格納
     // され、読むと int の文字コード（0〜255）になる
     TY_CHAR,
+    // 飽和する無限大を持つ int の拡張型（step 112）。値の集合は
+    // 有限の整数＋±INF で、表現は int と同じ1つの64ビット語。
+    // INF の内部表現は SPELL_INF_VALUE（2^62）で、有限値の範囲は
+    // [-INF, INF] に保たれる（生成される全ての inf 値がこの範囲に
+    // 収まるよう、演算は飽和し、int からの変換はクランプする）。
+    // 順序は通常の整数の順序そのものなので、比較と min/max は
+    // 通常の int 演算のまま正しい
+    TY_INF,
 } TypeKind;
+
+// inf 型の INF の内部表現（step 112）。2^62 を選ぶ理由: 有限値の
+// 範囲として ±4×10^18 級を確保しつつ、飽和加算のオーバーフロー
+// 判定（符号反転で検出できる通常の int64 演算）に乗るため。
+// int の最大値（2^63-1）より小さいので、int → inf の変換で
+// |x| > INF の値は ±INF へ飽和する（型の意味論として定義済み）
+#define SPELL_INF_VALUE 4611686018427387904L
 typedef struct Type Type;
 struct Type {
     TypeKind kind;
@@ -243,6 +258,26 @@ typedef enum {
     // 底、right_child が指数。codegen が繰り返し二乗法のループを
     // その場に展開する（呼び出し・確保なし）
     ND_POW,
+    // inf リテラル（step 112）。式の位置の `INF` をパーサがこの
+    // 種別に変換する（step 70 の ND_BOOL と同じ流儀）。val が値
+    // （+INF = SPELL_INF_VALUE。定数の畳み込みで -INF や有限値に
+    // なることもある）。型は TY_INF
+    ND_INFLIT,
+    // inf 型の飽和二項演算（step 112）。typecheck の
+    // check_binop_rest が、片方でも TY_INF の算術（+ - * / %）を
+    // 検証した後に ND_BINOP から作り替える。op.binop が演算子、
+    // left_child / right_child が被演算子（int 側は ND_WIDEN で
+    // 包んである）。codegen が飽和列とエラー形の検査を出す
+    ND_SATOP,
+    // int → inf の変換（step 112）。typecheck が広げる方向の暗黙
+    // 変換・明示変換の地点で int 型の式をこのノードで包む。
+    // left_child が元の式、型は TY_INF。codegen は ±INF への
+    // クランプを出す
+    ND_WIDEN,
+    // inf → int の明示変換（step 112）。`int(x)` の形だけが作る。
+    // 値は内部表現の数値そのまま（INF は SPELL_INF_VALUE として
+    // int に入る）なので、codegen は子の評価だけを行う
+    ND_TOINT,
 } NodeKind;
 typedef struct Node Node;
 struct Node {
@@ -539,6 +574,7 @@ extern char* src_name;
 extern Class* parsing_klass;
 
 extern Type ty_int;
+extern Type ty_inf;
 extern Type ty_char;
 extern Type ty_array;
 extern Type ty_unknown;

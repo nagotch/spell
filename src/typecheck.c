@@ -100,6 +100,8 @@ static ExternInfo* find_extern(char* name, int len) {
 // 未定義の関数呼び出しの報告（定義はファイル後方。変数の error_undef と
 // 同じ基準で typo の候補を添える）
 static void error_undef_func(Node* node);
+static bool is_inf_type(Type* t);
+static void widen_in_place(Node* e);
 
 // 式に期待される型（双方向の型制約）。注釈つき代入の右辺・呼び出しの引数・
 // 戻り値など、期待が分かる場所でだけ直前にセットし、ND_LAMBDA が消費する。
@@ -301,7 +303,9 @@ static int score_candidate(Function* fn, Type* arg_types[], int nargs) {
         if (type_has_unknown(at) || type_has_unknown(pt) || !type_strict_equals(at, pt)) {
             exact = false;
         }
-        if (!type_equals(at, pt)) {
+        // int の実引数を inf の引数へ広げる変換は、緩い一致として
+        // 数える（step 112）。厳密な int 一致があればそちらが勝つ
+        if (!type_equals(at, pt) && !(at->kind == TY_INT && pt && pt->kind == TY_INF)) {
             loose = false;
         }
     }
@@ -534,6 +538,11 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
     if (method->param_types[1] && it->kind != TY_UNKNOWN && !type_equals(method->param_types[1], it)) {
         error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, type_text(method->param_types[1]), type_text(it));
     }
+    // inf 型の値への int の格納は広げる（step 112）
+    if (method->param_types[2] && is_inf_type(method->param_types[2]) && rhs->kind == TY_INT) {
+        widen_in_place(value);
+        rhs = &ty_inf;
+    }
     if (method->param_types[2] && rhs->kind != TY_UNKNOWN && !type_equals(method->param_types[2], rhs)) {
         error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, type_text(method->param_types[2]), type_text(rhs));
     }
@@ -578,6 +587,239 @@ static int check_args_expected(Node* args, Type* arg_types[6], Type* expected_li
 
 static int check_args(Node* args, Type* arg_types[6]) {
     return check_args_expected(args, arg_types, NULL);
+}
+
+// ---- inf 型（step 112） ----
+
+// inf 型かどうか
+static bool is_inf_type(Type* t) {
+    return t && t->kind == TY_INF;
+}
+
+// int 型の式を inf 型へ広げる変換（ND_WIDEN）で包む。式は検査済みの
+// 前提。値は実行時に ±INF へクランプされる（int → inf の変換の
+// 意味論: |x| > INF の値は ±INF へ飽和する）
+static Node* widen_to_inf(Node* expr) {
+    Node* w = create_node(ND_WIDEN);
+    w->left_child = expr;
+    w->type = &ty_inf;
+    w->tok = expr->tok;
+    return w;
+}
+
+// 連結リストの途中にある int 型の式を、その場で ND_WIDEN に包む版
+// （bind_copy_in_place と同じ書き換え方）
+static void widen_in_place(Node* e) {
+    Node* inner = malloc(sizeof(Node));
+    *inner = *e;
+    inner->next = NULL;
+    Node* nxt = e->next;
+    Token* tok = e->tok;
+    memset(e, 0, sizeof(Node));
+    e->kind = ND_WIDEN;
+    e->left_child = inner;
+    e->type = &ty_inf;
+    e->tok = tok;
+    e->next = nxt;
+}
+
+// 値が ±INF かどうか（内部表現との一致）
+static bool inf_is_inf(long v) {
+    return v == SPELL_INF_VALUE || v == -SPELL_INF_VALUE;
+}
+
+// inf の飽和演算を C の値で計算する（定数の畳み込み用）。
+// エラー形（inf + (-inf)、同符号同士の inf - inf、inf * 0、
+// inf / inf と inf % inf）に当たれば *err を立てて false を返す。
+// ゼロ除算は int と同じく対象外のため、定数としては扱わない
+// （false を返し、実行時の振る舞いに委ねる）
+static bool inf_apply_op(BinOp op, long a, long b, long* out, bool* err) {
+    switch (op) {
+        case OP_ADD:
+            if ((a == SPELL_INF_VALUE && b == -SPELL_INF_VALUE)
+                    || (a == -SPELL_INF_VALUE && b == SPELL_INF_VALUE)) {
+                *err = true;
+                return false;
+            }
+            *out = (long)((unsigned long)a + (unsigned long)b);
+            if ((a > 0 && b > 0 && *out < 0) || (a < 0 && b < 0 && *out >= 0)) {
+                *out = a > 0 ? SPELL_INF_VALUE : -SPELL_INF_VALUE;
+            } else if (*out > SPELL_INF_VALUE) {
+                *out = SPELL_INF_VALUE;
+            } else if (*out < -SPELL_INF_VALUE) {
+                *out = -SPELL_INF_VALUE;
+            }
+            return true;
+        case OP_SUB:
+            if (a == b && inf_is_inf(a)) {
+                *err = true;
+                return false;
+            }
+            *out = (long)((unsigned long)a - (unsigned long)b);
+            if ((a > 0 && b < 0 && *out < 0) || (a < 0 && b > 0 && *out >= 0)) {
+                *out = a > 0 ? SPELL_INF_VALUE : -SPELL_INF_VALUE;
+            } else if (*out > SPELL_INF_VALUE) {
+                *out = SPELL_INF_VALUE;
+            } else if (*out < -SPELL_INF_VALUE) {
+                *out = -SPELL_INF_VALUE;
+            }
+            return true;
+        case OP_MUL: {
+            if ((inf_is_inf(a) && b == 0) || (inf_is_inf(b) && a == 0)) {
+                *err = true;
+                return false;
+            }
+            if (a == 0 || b == 0) {
+                *out = 0;
+                return true;
+            }
+            // 溢れを避けるため、積は __int128 で計算してから飽和させる
+            __int128 p = (__int128)a * (__int128)b;
+            if (p > SPELL_INF_VALUE) {
+                *out = SPELL_INF_VALUE;
+            } else if (p < -SPELL_INF_VALUE) {
+                *out = -SPELL_INF_VALUE;
+            } else {
+                *out = (long)p;
+            }
+            return true;
+        }
+        case OP_DIV:
+        case OP_MOD: {
+            if (b == 0) {
+                return false;
+            }
+            if (inf_is_inf(a) && inf_is_inf(b)) {
+                *err = true;
+                return false;
+            }
+            if (inf_is_inf(b)) {
+                // 有限 / inf = 0、有限 % inf = 被除数そのもの
+                *out = op == OP_DIV ? 0 : a;
+                return true;
+            }
+            if (inf_is_inf(a)) {
+                if (op == OP_DIV) {
+                    // inf / 有限 = 符号で ±inf
+                    *out = (a < 0) != (b < 0) ? -SPELL_INF_VALUE : SPELL_INF_VALUE;
+                    return true;
+                }
+                // inf % 有限 は v1 では内部表現の数値としての剰余
+                // （設計メモの step 112 の節に明記）
+                long q = a / b;
+                long r = a % b;
+                if (r != 0 && ((r < 0) != (b < 0))) {
+                    r += b;
+                }
+                (void)q;
+                *out = r;
+                return true;
+            }
+            // 有限同士は int と同じ床除算系
+            long q = a / b;
+            long r = a % b;
+            if (r != 0 && ((r < 0) != (b < 0))) {
+                if (op == OP_DIV) {
+                    q -= 1;
+                } else {
+                    r += b;
+                }
+            }
+            *out = op == OP_DIV ? q : r;
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+// 式が inf の定数形かどうかを判定し、定数形なら飽和演算で畳んだ
+// 値を返す（step 112）。畳み込みの対象は ND_INFLIT と、int の
+// 定数（const_int_value が畳める形。値は inf へ広げて飽和させる）、
+// その二項演算（単項マイナスは 0 - x の二項なので含まれる）。
+// エラー形の定数に当たれば *err を立てて false を返す
+static bool const_inf_value(Node* node, long* out, bool* err) {
+    if (!node) {
+        return false;
+    }
+    if (node->kind == ND_INFLIT) {
+        *out = node->val;
+        return true;
+    }
+    if (node->kind == ND_BINOP) {
+        long l;
+        long r;
+        if (!const_inf_value(node->left_child, &l, err) || *err) {
+            return false;
+        }
+        if (!const_inf_value(node->right_child, &r, err) || *err) {
+            return false;
+        }
+        return inf_apply_op(node->op.binop, l, r, out, err);
+    }
+    if (node->kind == ND_SATOP) {
+        // 検査済みの飽和演算（内側の式が先に書き換えられている）を
+        // さらに外側の定数判定でも畳めるようにする
+        long l;
+        long r;
+        if (!const_inf_value(node->left_child, &l, err) || *err) {
+            return false;
+        }
+        if (!const_inf_value(node->right_child, &r, err) || *err) {
+            return false;
+        }
+        return inf_apply_op(node->op.binop, l, r, out, err);
+    }
+    if (node->kind == ND_WIDEN) {
+        long v;
+        if (!const_inf_value(node->left_child, &v, err)) {
+            return false;
+        }
+        *out = v;
+        return true;
+    }
+    long v;
+    if (const_int_value(node, &v)) {
+        // int の定数は inf へ広げる（|x| > INF は ±INF へ飽和）
+        if (v > SPELL_INF_VALUE) {
+            v = SPELL_INF_VALUE;
+        } else if (v < -SPELL_INF_VALUE) {
+            v = -SPELL_INF_VALUE;
+        }
+        *out = v;
+        return true;
+    }
+    return false;
+}
+
+// 引数リストのうち、対応する引数の型が inf で実引数が int のものを
+// その場で ND_WIDEN に包む（step 112）。params は引数の型の並び
+// （args と位置が対応するもの。メソッドは self を除いた並び）、
+// arg_types は検査済みの型の並びで、包んだ引数は inf に更新する
+static void widen_args(Node* args, Type* params[], Type* arg_types[6], int nargs) {
+    int i = 0;
+    for (Node* a = args; a && i < nargs && i < 6; a = a->next, i++) {
+        Type* pt = params ? params[i] : NULL;
+        if (pt && is_inf_type(pt) && arg_types[i] && arg_types[i]->kind == TY_INT) {
+            widen_in_place(a);
+            arg_types[i] = &ty_inf;
+        }
+    }
+}
+
+// inf 型の値の文字列化（step 112）: prelude の `__inf_str` への
+// 関数呼び出し（検査済みの形）を作る。print / f-string / put /
+// `__str__` メソッド呼び出しの変換地点で共用する
+static Node* make_inf_str_call(Node* expr) {
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__inf_str";
+    call->len = 9;
+    call->tok = expr->tok;
+    call->args = expr;
+    call->func = find_callable(NULL, "__inf_str", 9);
+    Class* str_class = find_class("str", 3);
+    call->type = str_class ? str_class->type : &ty_unknown;
+    return call;
 }
 
 // 変数の型（注釈または記録済み）と代入する値の型が食い違えばエラー
@@ -749,6 +991,56 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
                 return bool_type();
             }
         }
+    }
+    if (lt->kind == TY_INF || rt->kind == TY_INF) {
+        // inf 型の二項演算（step 112）。相手は inf / int / 型不明 /
+        // 型変数だけを許し、それ以外の確定した型は通常の異型
+        // エラーに落とす
+        Type* ot = lt->kind == TY_INF ? rt : lt;
+        bool other_ok = ot->kind == TY_INF || ot->kind == TY_INT
+            || ot->kind == TY_UNKNOWN || ot->kind == TY_VAR;
+        if (node->op.binop == OP_POW) {
+            // 累乗に inf が絡む形は v1 では対象外（設計メモ参照）
+            error_node(node, "`inf`型の値に演算子`**`は使えません");
+            return &ty_unknown;
+        }
+        const char* cd = cmp_dunder(node->op.binop);
+        if (cd || node->op.binop == OP_EQ || node->op.binop == OP_NE) {
+            // 比較は通常の整数演算のまま（値の順序がそのまま正しい
+            // 表現のため、特別な生成も変換もしない）
+            if (!other_ok && eq_mismatch(lt, rt)) {
+                eq_type_error(node, lt, rt);
+            }
+            return bool_type();
+        }
+        if (arith_dunder(node->op.binop)) {
+            if (!other_ok) {
+                error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません", type_text(lt), type_text(rt), op_text(node->op.binop));
+                return &ty_unknown;
+            }
+            // エラー形が定数として判明する場合はコンパイルエラー
+            long cv;
+            bool cerr = false;
+            if (const_inf_value(node, &cv, &cerr) || cerr) {
+                if (cerr) {
+                    error_node(node, "`inf`の未定義演算です（inf - inf、inf * 0 など）");
+                    return &ty_unknown;
+                }
+            }
+            // int 側の被演算子は ND_WIDEN で包む（変換の飽和を
+            // 実行時にも効かせるため。比較では包まない）
+            if (lt->kind == TY_INT) {
+                node->left_child = widen_to_inf(node->left_child);
+            }
+            if (rt->kind == TY_INT) {
+                node->right_child = widen_to_inf(node->right_child);
+            }
+            // 飽和演算の専用ノードへ作り替える（ND_POW と同じ流儀）
+            node->kind = ND_SATOP;
+            node->type = &ty_inf;
+            return &ty_inf;
+        }
+        // && / || は先頭で処理済み。それ以外は通常の経路へ
     }
     const char* dunder = arith_dunder(node->op.binop);
     if (dunder) {
@@ -1230,6 +1522,10 @@ static Type* check_assign(Node* node) {
     if (node->left_child->kind == ND_SLICE) {
         error_node(node->left_child, "スライスには代入できません");
     }
+    // INF はリテラル（step 112）。true / false と同じく代入できない
+    if (node->left_child->kind == ND_INFLIT) {
+        error_node(node->left_child, "`INF`には代入できません");
+    }
     // 複合代入と ++/-- は脱糖で対象ノードが代入先と二項演算の被演算子に
     // 共有される（右辺の左の子と代入先が同一ノード）。対象が添え字・
     // フィールドだと、オブジェクト式と添え字が読み書きで2回評価され、
@@ -1299,6 +1595,22 @@ static Type* check_assign(Node* node) {
         rhs = adopt_type(node->anno, rhs);
     }
     Node* lhs = node->left_child;
+    // inf 型への代入（step 112）: 対象の型が inf で右辺が int なら、
+    // 広げる変換で包む。対象の型は注釈・記録済みの型から引く
+    // （添え字と捕捉変数は各分岐の中で扱う）
+    {
+        Type* target_hint = node->anno;
+        if (!target_hint && lhs->kind == ND_LVAR) {
+            target_hint = local_types[lhs->offset / 8];
+        } else if (!target_hint && lhs->kind == ND_GVAR) {
+            Type* gt = find_global_type(lhs);
+            target_hint = gt->kind != TY_UNKNOWN ? gt : NULL;
+        }
+        if (is_inf_type(target_hint) && rhs->kind == TY_INT) {
+            node->right_child = widen_to_inf(node->right_child);
+            rhs = &ty_inf;
+        }
+    }
     // func が設定されているのは、右辺の検査で添字が __getitem__ 呼び出しへ
     // 書き換え済みの場合だけ。メソッド解決に失敗した呼び出し（キャプチャ
     // 有効時にだけここへ到達する）は、引数の型も付いていないため対象外
@@ -1334,12 +1646,22 @@ static Type* check_assign(Node* node) {
             rewrite_to_setitem(node, class_of(bt), lhs->left_child, lhs->right_child, it, rhs, node->right_child);
         } else {
             Type* elem = check_node(lhs);
+            // inf 型の要素への int の代入は広げる（step 112）
+            if (is_inf_type(elem) && rhs->kind == TY_INT) {
+                node->right_child = widen_to_inf(node->right_child);
+                rhs = &ty_inf;
+            }
             if (elem->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(elem, rhs)) {
                 error_node(node, "配列の要素は`%s`ですが、`%s`が代入されています", type_text(elem), type_text(rhs));
             }
         }
     } else if (lhs->kind == ND_CAPVAR) {
         Type* cap_type = check_node(lhs);
+        // inf 型の捕捉変数への int の代入は広げる（step 112）
+        if (is_inf_type(cap_type) && rhs->kind == TY_INT) {
+            node->right_child = widen_to_inf(node->right_child);
+            rhs = &ty_inf;
+        }
         if (cap_type->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(cap_type, rhs)) {
             error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています", lhs->len, lhs->name, type_text(cap_type), type_text(rhs));
         }
@@ -1394,6 +1716,8 @@ static Node* make_zero_factory(Node* node, Type* elem) {
     const char* name = NULL;
     if (elem->kind == TY_INT) {
         name = "zero_int";
+    } else if (elem->kind == TY_INF) {
+        name = "zero_inf";
     } else if (elem->kind == TY_CLASS && elem->klass) {
         Class* o = elem->klass->origin ? elem->klass->origin : elem->klass;
         if (o->len == 4 && !memcmp(o->name, "bool", 4)) {
@@ -1437,6 +1761,13 @@ static Node* build_zero_expr(Node* node, Type* type, Type* path[], int path_len,
     switch (type->kind) {
         case TY_INT: {
             Node* num = create_node(ND_NUM);
+            num->val = 0;
+            num->tok = node->tok;
+            return num;
+        }
+        case TY_INF: {
+            // inf 型のゼロ値は有限の 0（step 112）
+            Node* num = create_node(ND_INFLIT);
             num->val = 0;
             num->tok = node->tok;
             return num;
@@ -2211,6 +2542,8 @@ static Type* check_funcall(Node* node, Type* expected) {
             return &ty_unknown;
         }
         node->func = callee;
+        // inf 型の引数への int の受け渡しは広げる（step 112）
+        widen_args(node->args, callee->param_types, arg_types, nargs);
         for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++) {
             Type* pt = callee->param_types[i];
             if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
@@ -2251,6 +2584,56 @@ static Type* check_funcall(Node* node, Type* expected) {
     }
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
+    // int(x) / inf(x) の明示変換（step 112）。既存機構にプリミティブ
+    // 型の変換が無いため、型検査で専用ノードへ書き換える最小の形で
+    // 実装する。ユーザ定義の関数があればそちらが優先される
+    // （min / max と同じ方針）。`int` は prelude の int クラスとして
+    // 見つかるため、そのクラス自身の場合だけ変換として扱う
+    {
+        bool is_int_name = node->len == 3 && !memcmp(node->name, "int", 3);
+        bool is_inf_name = node->len == 3 && !memcmp(node->name, "inf", 3);
+        Class* int_class = find_class("int", 3);
+        Type* at = nargs == 1 ? arg_types[0] : &ty_unknown;
+        // 変換として扱うのは、変換が意味を持つ引数の型の場合だけ。
+        // それ以外（int(int) など）は従来どおり通常の解決へ流す
+        bool conv = !callee && !builtin && nargs == 1
+            && ((is_int_name && klass == int_class && at->kind == TY_INF)
+                || (is_inf_name && (at->kind == TY_INT || at->kind == TY_INF)));
+        if (conv) {
+            Node* arg = node->args;
+            if (is_int_name) {
+                Node* nxt = node->next;
+                Token* tok = node->tok;
+                memset(node, 0, sizeof(Node));
+                node->kind = ND_TOINT;
+                node->left_child = arg;
+                arg->next = NULL;
+                node->type = &ty_int;
+                node->tok = tok;
+                node->next = nxt;
+                return &ty_int;
+            }
+            if (at->kind == TY_INT) {
+                Node* nxt = node->next;
+                Token* tok = node->tok;
+                memset(node, 0, sizeof(Node));
+                node->kind = ND_WIDEN;
+                node->left_child = arg;
+                arg->next = NULL;
+                node->type = &ty_inf;
+                node->tok = tok;
+                node->next = nxt;
+                return &ty_inf;
+            }
+            // inf(inf) は恒等
+            Node* nxt = node->next;
+            *node = *arg;
+            node->next = nxt;
+            return &ty_inf;
+        }
+    }
+    // inf 型の引数への int の受け渡しは広げる（step 112）
+    widen_args(node->args, expected_list, arg_types, nargs);
     bool is_print = node->len == 5 && !memcmp(node->name, "print", 5);
     bool is_eprint = node->len == 6 && !memcmp(node->name, "eprint", 6);
     if ((is_print || is_eprint) && !callee && !klass) {
@@ -2262,6 +2645,18 @@ static Type* check_funcall(Node* node, Type* expected) {
         Type* at = arg_types[0];
         if (at->kind == TY_UNKNOWN) {
             error_node(node, "型が分からない値は %.*s できません", node->len, node->name);
+            return &ty_unknown;
+        }
+        if (at->kind == TY_INF) {
+            // inf 型の表示は prelude の __inf_str へ寄せる（step 112）
+            node->args = make_inf_str_call(node->args);
+            if (is_eprint) {
+                node->name = "__eprintln";
+                node->len = 10;
+            } else {
+                node->name = "__println";
+                node->len = 9;
+            }
             return &ty_unknown;
         }
         Class* klass = class_of(at);
@@ -2503,6 +2898,11 @@ static Type* check_append(Node* node, Type* obj) {
     expected_list[0] = elem_value_type(obj->elem);
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
+    // inf 型の要素への int の追加は広げる（step 112）
+    if (nargs == 1 && obj->elem && is_inf_type(obj->elem) && arg_types[0]->kind == TY_INT) {
+        widen_in_place(node->args);
+        arg_types[0] = &ty_inf;
+    }
     if (nargs != 1) {
         error_node(node, "`append`の引数は1個ですが、%d個が指定されています", nargs);
     } else if (arg_types[0]->kind != TY_UNKNOWN && obj->elem->kind != TY_UNKNOWN
@@ -2781,6 +3181,27 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
     if (obj->kind == TY_ARRAY && node->len == 6 && !memcmp(node->name, "append", 6)) {
         return check_append(node, obj);
     }
+    if (obj->kind == TY_INF) {
+        // inf 型の値で使えるメソッドは `__str__` だけ（step 112）。
+        // prelude の __inf_str への関数呼び出しへ書き換える
+        if (node->len == 7 && !memcmp(node->name, "__str__", 7)) {
+            Type* arg_types[6];
+            int nargs = check_args(node->args, arg_types);
+            if (nargs != 0) {
+                error_node(node, "`__str__`の引数は0個ですが、%d個が指定されています", nargs);
+            }
+            Node* recv = node->left_child;
+            Node* call = make_inf_str_call(recv);
+            call->tok = node->tok;
+            Node* nxt = node->next;
+            *node = *call;
+            node->next = nxt;
+            Class* str_class = find_class("str", 3);
+            return str_class ? str_class->type : &ty_unknown;
+        }
+        error_node(node, "`inf`型の値にメソッド`%.*s`は使えません", node->len, node->name);
+        return &ty_unknown;
+    }
     Class* klass = class_of(obj);
     if (!klass) {
         error_node(node, "`%s`型の値にメソッドは使えません", type_text(obj));
@@ -2796,6 +3217,8 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
         }
         node->func = method;
         node->klass = klass;
+        // inf 型の引数への int の受け渡しは広げる（step 112）
+        widen_args(node->args, method->param_types + 1, arg_types, nargs);
         for (int i = 0; i < nargs && i + 1 < method->nparams; i++) {
             Type* pt = method->param_types[i + 1];
             if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
@@ -2835,6 +3258,8 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
     }
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
+    // inf 型の引数への int の受け渡しは広げる（step 112）
+    widen_args(node->args, expected_list, arg_types, nargs);
     if (nargs != method->nparams - 1) {
         error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数は%d個ですが、%d個が指定されています", klass->len, klass->name, node->len, node->name, method->nparams - 1, nargs);
     }
@@ -2985,8 +3410,32 @@ static Type* check_arraylit(Node* node, Type* expected) {
             elem = et;
             continue;
         }
+        // int と inf の混在は inf へ広げて統一する（step 112）
+        if (is_inf_type(elem_expected) || is_inf_type(elem) || is_inf_type(et)) {
+            if (elem->kind == TY_INT && et->kind == TY_INF) {
+                elem = et;
+                continue;
+            }
+            if (is_inf_type(elem) && et->kind == TY_INT) {
+                widen_in_place(e);
+                continue;
+            }
+            if (is_inf_type(elem_expected) && et->kind == TY_INT) {
+                widen_in_place(e);
+                elem = &ty_inf;
+                continue;
+            }
+        }
         if (!type_equals(elem, et)) {
             error_node(e, "配列の要素は`%s`ですが、`%s`が含まれています", type_text(elem), type_text(et));
+        }
+    }
+    // 要素型が inf に決まった場合、先行する int 要素も広げる
+    if (is_inf_type(elem)) {
+        for (Node* e = node->body; e; e = e->next) {
+            if (e->type && e->type->kind == TY_INT) {
+                widen_in_place(e);
+            }
         }
     }
     return array_type(elem);
@@ -3535,6 +3984,11 @@ static Type* check_return(Node* node) {
     expected_type = current_return;
     Type* rt = check_node(node->left_child);
     expected_type = NULL;
+    // inf 型の戻り値位置への int は広げる（step 112）
+    if (current_return && is_inf_type(current_return) && rt->kind == TY_INT && node->left_child) {
+        node->left_child = widen_to_inf(node->left_child);
+        rt = &ty_inf;
+    }
     if (rt->kind != TY_UNKNOWN) {
         if (!current_return) {
             current_fn->return_type = rt;
@@ -3609,8 +4063,9 @@ static Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* 
 // 出しへ書き換える。定義が無ければ位置つきエラーにする（以前は
 // ポインタの真偽で常に真として黙って通っていた）
 static Node* boolify(Node* expr, Type* t) {
-    // アドレスの実体は int なので、条件では int と同じく素通しする
-    if (!t || t->kind == TY_UNKNOWN || t->kind == TY_INT || t->kind == TY_ADDR) {
+    // アドレスの実体は int なので、条件では int と同じく素通しする。
+    // inf の実体も int と同じ（0 が偽、それ以外が真）なので同様
+    if (!t || t->kind == TY_UNKNOWN || t->kind == TY_INT || t->kind == TY_ADDR || t->kind == TY_INF) {
         return expr;
     }
     if (t->kind == TY_CLASS && t->klass && t->klass->len == 4
@@ -5725,7 +6180,11 @@ static Type* check_fstr(Node* node) {
         part->next = NULL;
         Type* pt = check_node(part);
         Node* conv = part;
-        if (!is_str_type(pt)) {
+        if (pt->kind == TY_INF) {
+            // inf 型の値は prelude の __inf_str で文字列化する
+            conv = make_inf_str_call(part);
+            conv->tok = part->tok;
+        } else if (!is_str_type(pt)) {
             if (pt->kind == TY_UNKNOWN) {
                 error_node(part, "型が分からない値は f-string に埋め込めません");
                 return &ty_unknown;
@@ -5787,6 +6246,17 @@ static Type* check_put(Node* node) {
         Type* at = check_node(arg);
         Class* klass = NULL;
         Function* method = NULL;
+        if (at->kind == TY_INF) {
+            // inf 型の値は prelude の __inf_str で文字列化する
+            Node* conv = make_inf_str_call(arg);
+            Node* out = create_node(ND_FUNCALL);
+            out->name = "print_str";
+            out->len = 9;
+            out->args = conv;
+            *tail = out;
+            tail = &out->next;
+            continue;
+        }
         if (at->kind == TY_UNKNOWN) {
             error_node(arg, "型が分からない値は put できません");
         } else if (!(klass = class_of(at)) || !(method = find_callable_arity(klass, "__str__", 7, 1))) {
@@ -5964,6 +6434,14 @@ static Type* check_node(Node* node) {
                     && fill->kind == TY_INT) {
                 result = my_expected;
             }
+            // 期待型が [inf] で fill が int なら、fill を広げて要素型を
+            // inf にする（step 112）: `x: [inf] = [0; n]`
+            if (my_expected && my_expected->kind == TY_ARRAY
+                    && is_inf_type(my_expected->elem)
+                    && fill->kind == TY_INT) {
+                node->left_child = widen_to_inf(node->left_child);
+                result = my_expected;
+            }
             break;
         }
         case ND_COPY:
@@ -5981,6 +6459,24 @@ static Type* check_node(Node* node) {
             // 専用ノードは check_binop_rest の書き換えで生まれ、
             // 通常はここへ来ない（ND_MINMAX と同じ）
             result = node->type ? node->type : &ty_unknown;
+            break;
+        case ND_INFLIT:
+            result = &ty_inf;
+            break;
+        case ND_SATOP:
+            // 専用ノードは check_binop_rest の書き換えで生まれ、
+            // 通常はここへ来ない（ND_POW と同じ）
+            result = node->type ? node->type : &ty_inf;
+            break;
+        case ND_WIDEN:
+            // int → inf の変換（step 112）。子は int の前提で検査する
+            check_node(node->left_child);
+            result = &ty_inf;
+            break;
+        case ND_TOINT:
+            // inf → int の明示変換（step 112）。値はそのまま
+            check_node(node->left_child);
+            result = &ty_int;
             break;
         case ND_INDEX:
             result = check_index(node);
