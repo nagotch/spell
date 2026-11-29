@@ -19,8 +19,20 @@ void spell_prelude_path(char* buf, long size) {
     strcpy(slash + 1, "prelude.sp");
 }
 
+// prelude として読み込み中かどうか（step 104）
+bool spell_loading_prelude = false;
+
 Function* load_program(char* path) {
     return load_program_with(read_file(path), path);
+}
+
+// prelude 専用の読み込み。prelude のトップレベル文は利用者の
+// main とは別に __spell_prelude_init へ包まれる（step 104）
+Function* load_program_prelude(char* path) {
+    spell_loading_prelude = true;
+    Function* prog = load_program(path);
+    spell_loading_prelude = false;
+    return prog;
 }
 
 // ファイルではなく、メモリ上のソース文字列から読み込む（LSP サーバー用）

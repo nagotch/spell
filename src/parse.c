@@ -478,6 +478,56 @@ Node* bind_target_node(Node* node) {
     return v;
 }
 
+// 文字列リテラルの共有レジストリ（step 104）: 同じバイト列の
+// リテラルは、評価のたびに作り直さず、プログラム開始時に用意
+// した共有 str インスタンスを使い回す。ID は1始まりで、codegen
+// が ID 順に静的な実体を出す
+typedef struct StrLit StrLit;
+struct StrLit {
+    char* bytes;
+    int len;
+    StrLit* next;
+};
+static StrLit* str_lits_head;
+static StrLit* str_lits_tail;
+static int str_lit_count;
+
+int register_str_lit(char* bytes, int len) {
+    int id = 1;
+    for (StrLit* l = str_lits_head; l; l = l->next, id++) {
+        if (l->len == len && (len == 0 || !memcmp(l->bytes, bytes, len))) {
+            return id;
+        }
+    }
+    StrLit* l = calloc(1, sizeof(StrLit));
+    l->bytes = malloc(len > 0 ? len : 1);
+    if (len > 0) {
+        memcpy(l->bytes, bytes, len);
+    }
+    l->len = len;
+    if (str_lits_tail) {
+        str_lits_tail->next = l;
+    } else {
+        str_lits_head = l;
+    }
+    str_lits_tail = l;
+    str_lit_count++;
+    return str_lit_count;
+}
+
+int str_lit_total() {
+    return str_lit_count;
+}
+
+void str_lit_get(int id, char** bytes, int* len) {
+    StrLit* l = str_lits_head;
+    for (int i = 1; i < id && l; i++) {
+        l = l->next;
+    }
+    *bytes = l ? l->bytes : NULL;
+    *len = l ? l->len : 0;
+}
+
 Node* char_array() {
     Node* node;
     Token* str_token = token;
@@ -495,6 +545,8 @@ Node* char_array() {
     node->body = body.next;
     node->offset = locals->offset;
     node->tok = str_token;
+    // バイト列を共有レジストリへ登録する（step 104）
+    node->lit_id = register_str_lit(str_token->str, str_token->len);
     return node;
 }
 
@@ -554,6 +606,7 @@ static Node* make_input_fill(Token* name, int mode) {
     str_node->len = 3;
     str_node->tok = name;
     str_node->args = chars;
+    str_node->lit_id = chars->lit_id;
     return str_node;
 }
 
@@ -1290,6 +1343,12 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     // step 98: 借用モードの添え字スロットも並べて確保しておく
     register_any();
     node->idx_offset = locals->offset;
+    // step 104: 書き戻しガードが反復対象の場所の動的部分を退避する
+    // 一時スロット2枠も並べて確保しておく（使うかどうかは typecheck
+    // が決める。ND_OPASSIGN の一時置き場と同じ方式）
+    register_any();
+    node->place_offset = locals->offset;
+    register_any();
     if (is_top_level) {
         node->left_child = bind_target_node(create_ident_node(var));
     } else {
@@ -1451,6 +1510,7 @@ static Function* function(Class* klass) {
     func->name = name;
     func->len = len;
     func->name_tok = tok;
+    func->from_prelude = spell_loading_prelude;
     func->body = body;
     func->nparams = nparams;
     func->return_type = return_type;
@@ -1577,6 +1637,7 @@ Node* parse_lambda(bool arrow, Token* kw) {
     snprintf(name, 32, "__lambda_%d", lambda_counter++);
     func->name = name;
     func->len = (int)strlen(name);
+    func->from_prelude = spell_loading_prelude;
     func->body = body;
     func->nparams = nparams;
     func->return_type = return_type;
@@ -2035,7 +2096,13 @@ Function* program() {
     Function* init = calloc(1, sizeof(Function));
     init->body = block;
     init->stack_size = (top_max_offset + 15) / 16 * 16;
-    if (has_main) {
+    if (spell_loading_prelude) {
+        // prelude のトップレベル文は初期化として扱う（step 104）。
+        // prelude には main が無いため、通常の規則では main に
+        // 包まれて利用者の main と衝突してしまう
+        init->name = "__spell_prelude_init";
+        init->len = 20;
+    } else if (has_main) {
         init->name = "__spell_init";
         init->len = 12;
     } else {

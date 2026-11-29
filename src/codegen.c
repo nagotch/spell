@@ -105,7 +105,8 @@ static void print_klass_label(Class* klass) {
 
 static bool is_entry_symbol(int len, char* name) {
     return (len == 4 && !memcmp(name, "main", 4))
-        || (len == 12 && !memcmp(name, "__spell_init", 12));
+        || (len == 12 && !memcmp(name, "__spell_init", 12))
+        || (len == 20 && !memcmp(name, "__spell_prelude_init", 20));
 }
 
 // 素の関数のラベルを出す（定義・呼び出し・関数参照で共用する）
@@ -296,6 +297,24 @@ static void pop_args(int n, int offset) {
     }
 }
 
+// 配列型の要素サイズ（バイト）（step 104）。[char] の要素だけ
+// 1バイトで、それ以外は 8バイト
+static int array_elem_size(Type* t) {
+    if (t && t->kind == TY_ARRAY && t->elem && t->elem->kind == TY_CHAR) {
+        return 1;
+    }
+    return 8;
+}
+
+// 型の最も内側の要素が char かどうか（複製ヘルパの葉フラグ用、
+// step 104）。[[char]] のような入れ子でも葉は1バイト格納
+static int type_leaf_is_char(Type* t) {
+    while (t && t->kind == TY_ARRAY) {
+        t = t->elem;
+    }
+    return t && t->kind == TY_CHAR ? 1 : 0;
+}
+
 static void gen_index_addr(Node* node) {
     gen(node->left_child);
     gen(node->right_child);
@@ -344,8 +363,14 @@ static void gen_index_addr(Node* node) {
         printf("  pop rax\n");
         printf(".Lwrap%d:\n", label_end);
     }
-    printf("  imul rdi, 8\n");
-    printf("  add rax, rdi\n");
+    if (array_elem_size(node->left_child->type) == 1) {
+        // [char] は要素が1バイトなので、添え字がそのままバイト
+        // オフセットになる（step 104）
+        printf("  add rax, rdi\n");
+    } else {
+        printf("  imul rdi, 8\n");
+        printf("  add rax, rdi\n");
+    }
 }
 
 // 左辺値のアドレスを push する
@@ -444,7 +469,12 @@ static void gen_assign(Node* node) {
         printf("  pop rax\n");
         printf("  pop rdi\n");
     }
-    printf("  mov [rax], rdi\n");
+    if (node->left_child->kind == ND_INDEX && array_elem_size(node->left_child->left_child->type) == 1) {
+        // [char] の要素への書き込みは下位1バイトだけ（step 104）
+        printf("  mov byte ptr [rax], dil\n");
+    } else {
+        printf("  mov [rax], rdi\n");
+    }
     if (node->multi_move) {
         // ムーブ: 移転元を 0 にする。値は rdi に移っているため、
         // 格納の後で消しても競合しない
@@ -472,9 +502,15 @@ static void gen_array(Node* node) {
     // ヒープ化されていたのを、step 87 で全リテラルに揃えた。step 82 の
     // fill 複製と同じ「評価ごとに新しい配列」の原則）。
     // ブロックは [cap][len][要素...]（step 65）。cap は要素0の
-    // 16バイト手前、len は 8バイト手前で、生成時は cap = len
+    // 16バイト手前、len は 8バイト手前で、生成時は cap = len。
+    // [char] は要素が1バイトずつ（step 104）
+    int es = array_elem_size(node->type);
     int label = new_label();
-    printf("  mov rdi, %d\n", 8 * (node->array_len + 2));
+    if (es == 1) {
+        printf("  mov rdi, %d\n", node->array_len + 16);
+    } else {
+        printf("  mov rdi, %d\n", 8 * (node->array_len + 2));
+    }
     emit_call(label, NULL, 6, "malloc");
     printf("  mov rcx, %d\n", node->array_len);
     printf("  mov [rax], rcx\n");
@@ -487,7 +523,11 @@ static void gen_array(Node* node) {
         gen(tail);
         printf("  pop rax\n");
         printf("  mov rcx, [rsp]\n");
-        printf("  mov [rcx+%d], rax\n", 8 * i);
+        if (es == 1) {
+            printf("  mov byte ptr [rcx+%d], al\n", i);
+        } else {
+            printf("  mov [rcx+%d], rax\n", 8 * i);
+        }
         tail = tail->next;
     }
     // 退避した先頭ポインタがそのまま結果になる
@@ -495,7 +535,12 @@ static void gen_array(Node* node) {
 
 static void gen_index(Node* node) {
     gen_index_addr(node);
-    printf("  mov rax, [rax]\n");
+    if (array_elem_size(node->left_child->type) == 1) {
+        // [char] の要素は1バイトをゼロ拡張して読む（step 104）
+        printf("  movzx rax, byte ptr [rax]\n");
+    } else {
+        printf("  mov rax, [rax]\n");
+    }
     printf("  push rax\n");
 }
 
@@ -511,6 +556,8 @@ static void gen_index(Node* node) {
 // r13 = 配列ポインタ、r14 = 長さ、r15 = 新しい容量（成長時）。
 // malloc の呼び出しをまたぐので、全部 callee-saved に置く
 static void gen_append(Node* node) {
+    // [char] は要素が1バイトずつ（step 104）
+    int es = array_elem_size(node->left_child->type);
     gen_addr(node->left_child);
     gen(node->args);
     printf("  pop rdi\n");
@@ -534,7 +581,9 @@ static void gen_append(Node* node) {
     printf("  mov r15, 8\n");
     printf(".Lappend_cap%d:\n", label);
     printf("  mov rdi, r15\n");
-    printf("  imul rdi, 8\n");
+    if (es == 8) {
+        printf("  imul rdi, 8\n");
+    }
     printf("  add rdi, 16\n");
     emit_call(new_label(), NULL, 6, "malloc");
     printf("  mov [rax], r15\n");
@@ -543,12 +592,21 @@ static void gen_append(Node* node) {
     printf(".Lappend_copy%d:\n", label);
     printf("  cmp rcx, r14\n");
     printf("  jae .Lappend_copied%d\n", label);
-    printf("  mov rdx, [r13+rcx*8]\n");
-    printf("  mov [rax+rcx*8+16], rdx\n");
+    if (es == 1) {
+        printf("  movzx rdx, byte ptr [r13+rcx]\n");
+        printf("  mov byte ptr [rax+rcx+16], dl\n");
+    } else {
+        printf("  mov rdx, [r13+rcx*8]\n");
+        printf("  mov [rax+rcx*8+16], rdx\n");
+    }
     printf("  inc rcx\n");
     printf("  jmp .Lappend_copy%d\n", label);
     printf(".Lappend_copied%d:\n", label);
-    printf("  mov [rax+r14*8+16], r12\n");
+    if (es == 1) {
+        printf("  mov byte ptr [rax+r14+16], r12b\n");
+    } else {
+        printf("  mov [rax+r14*8+16], r12\n");
+    }
     printf("  inc r14\n");
     printf("  mov [rax+8], r14\n");
     printf("  add rax, 16\n");
@@ -562,7 +620,11 @@ static void gen_append(Node* node) {
     }
     printf("  jmp .Lappend_done%d\n", label);
     printf(".Lappend_fast%d:\n", label);
-    printf("  mov [r13+r14*8], r12\n");
+    if (es == 1) {
+        printf("  mov byte ptr [r13+r14], r12b\n");
+    } else {
+        printf("  mov [r13+r14*8], r12\n");
+    }
     printf("  inc r14\n");
     printf("  mov [r13-8], r14\n");
     printf(".Lappend_done%d:\n", label);
@@ -633,6 +695,7 @@ static void gen_newarray_fresh(Node* node) {
     printf("  jle .Lend%d\n", label);
     printf("  mov rdi, rbx\n");
     printf("  mov rsi, %d\n", depth);
+    printf("  mov rdx, %d\n", type_leaf_is_char(node->left_child->type));
     int call_label = new_label();
     emit_call(call_label, NULL, 21, "__rt_spell_copy_array");
     printf("  mov [r13], rax\n");
@@ -653,6 +716,8 @@ static void gen_newarray(Node* node) {
         gen_newarray_fresh(node);
         return;
     }
+    // [char] は要素が1バイトずつ（step 104）
+    int es = array_elem_size(node->type);
     int label = new_label();
     gen(node->left_child);
     gen(node->right_child);
@@ -664,8 +729,12 @@ static void gen_newarray(Node* node) {
     printf(".Lend%d:\n", label);
     label = new_label();
     printf("  push rax\n");
-    printf("  add rax, 2\n");
-    printf("  imul rax, 8\n");
+    if (es == 1) {
+        printf("  add rax, 16\n");
+    } else {
+        printf("  add rax, 2\n");
+        printf("  imul rax, 8\n");
+    }
     printf("  mov rdi, rax\n");
     printf("  mov rdi, rax\n");
     emit_call(label, NULL, 6, "malloc");
@@ -681,8 +750,13 @@ static void gen_newarray(Node* node) {
     printf(".Lbegin%d:\n", label);
     printf("  cmp rcx, 0\n");
     printf("  je .Lend%d\n", label);
-    printf("  mov [rdx], rsi\n");
-    printf("  add rdx, 8\n");
+    if (es == 1) {
+        printf("  mov byte ptr [rdx], sil\n");
+        printf("  add rdx, 1\n");
+    } else {
+        printf("  mov [rdx], rsi\n");
+        printf("  add rdx, 8\n");
+    }
     printf("  sub rcx, 1\n");
     printf("  jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
@@ -859,6 +933,13 @@ static char* builtin_rt_name(int builtin) {
 }
 
 static void gen_funcall(Node* node) {
+    if (node->lit_id > 0) {
+        // 共有リテラル（step 104）: 構築せず、静的な共有
+        // インスタンスへの参照をそのまま返す
+        printf("  lea rax, [rip + __spell_lit_%d]\n", node->lit_id);
+        printf("  push rax\n");
+        return;
+    }
     if (node->klass) {
         gen_construct(node);
         return;
@@ -965,6 +1046,7 @@ static void gen_lambda(Node* node) {
             printf("  push rax\n");
             printf("  mov rdi, rcx\n");
             printf("  mov rsi, %d\n", copy_depth(c->type));
+            printf("  mov rdx, %d\n", type_leaf_is_char(c->type));
             emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
             printf("  mov rcx, rax\n");
             printf("  pop rax\n");
@@ -1172,6 +1254,7 @@ static void gen_rax_copy(Node* node) {
     gen_rax(node->left_child);
     printf("  mov rdi, rax\n");
     printf("  mov rsi, %d\n", copy_depth(node->type));
+    printf("  mov rdx, %d\n", type_leaf_is_char(node->type));
     emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
 }
 
@@ -1646,13 +1729,14 @@ static void gen_push(Node* node) {
 // 対応するものだけを出す（step 63）。配列のレイアウトは
 // コンパイラが作るものと同一（要素の16バイト手前に容量、8バイト手前に
 // 長さ。生成時は cap = len）で、[int] の
-// 文字コード配列と int だけを相手にする。libc のデータシンボルには
+// [char] 配列と int だけを相手にする。libc のデータシンボルには
 // 触らない（stderr へは fd 2 への write で出す）。一時バッファは
 // 解放しない（生成コードは全体にそういう方針）
 // ponytail: 一時バッファはリークする。ドライバ用途では問題にならない
 
-// [int]（文字コード列）を NUL 終端のバイト列へ変換する。
-// 入力 rdi = 文字コード配列、出力 rax = バイト列、rdx = 長さ
+// [char]（1バイト/要素の文字コード列、step 104）を NUL 終端の
+// バイト列へ変換する。要素は既にバイトなので、そのまま写す。
+// 入力 rdi = [char] 配列、出力 rax = バイト列、rdx = 長さ
 static void emit_rt_chars_to_bytes() {
     printf("__rt_spell_chars_to_bytes:\n");
     printf("  push rbp\n");
@@ -1667,8 +1751,8 @@ static void emit_rt_chars_to_bytes() {
     printf(".Lrt_c2b_loop:\n");
     printf("  cmp rcx, r12\n");
     printf("  jae .Lrt_c2b_done\n");
-    printf("  mov rdx, [rbx+rcx*8]\n");
-    printf("  mov [rax+rcx], dl\n");
+    printf("  mov dl, byte ptr [rbx+rcx]\n");
+    printf("  mov byte ptr [rax+rcx], dl\n");
     printf("  inc rcx\n");
     printf("  jmp .Lrt_c2b_loop\n");
     printf(".Lrt_c2b_done:\n");
@@ -1686,7 +1770,7 @@ static void emit_rt_argc() {
     printf("  ret\n");
 }
 
-// argv[i] を文字コード配列として返す。範囲外は空配列
+// argv[i] を [char] 配列として返す。範囲外は空配列
 static void emit_rt_argv_chars() {
     printf("__rt_spell_argv_chars:\n");
     printf("  push rbp\n");
@@ -1711,7 +1795,6 @@ static void emit_rt_argv_chars() {
     printf("  jmp .Lrt_argv_len\n");
     printf(".Lrt_argv_alloc:\n");
     printf("  mov rdi, r12\n");
-    printf("  imul rdi, 8\n");
     printf("  add rdi, 16\n");
     printf("  call malloc\n");
     printf("  mov r13, rax\n");
@@ -1722,7 +1805,7 @@ static void emit_rt_argv_chars() {
     printf("  cmp r14, r12\n");
     printf("  jae .Lrt_argv_ret\n");
     printf("  movzx rcx, byte ptr [rbx+r14]\n");
-    printf("  mov [r13+r14*8+16], rcx\n");
+    printf("  mov byte ptr [r13+r14+16], cl\n");
     printf("  inc r14\n");
     printf("  jmp .Lrt_argv_fill\n");
     printf(".Lrt_argv_ret:\n");
@@ -1743,7 +1826,7 @@ static void emit_rt_argv_chars() {
     printf("  ret\n");
 }
 
-// ファイル全体を文字コード配列として読む。成否は __spell_io_status へ
+// ファイル全体を [char] 配列として読む。成否は __spell_io_status へ
 // （1 = 読めた、0 = 開けない・読み取りエラー）。失敗時は空配列を返す
 static void emit_rt_read_file_chars() {
     printf("__rt_spell_read_file_chars:\n");
@@ -1803,7 +1886,6 @@ static void emit_rt_read_file_chars() {
     printf("  jne .Lrt_read_fail\n");
     printf("  mov qword ptr [rip + __spell_io_status], 1\n");
     printf("  mov rdi, r12\n");
-    printf("  imul rdi, 8\n");
     printf("  add rdi, 16\n");
     printf("  call malloc\n");
     printf("  mov [rax], r12\n");
@@ -1813,7 +1895,7 @@ static void emit_rt_read_file_chars() {
     printf("  cmp rcx, r12\n");
     printf("  jae .Lrt_read_ret\n");
     printf("  movzx rdx, byte ptr [rbx+rcx]\n");
-    printf("  mov [rax+rcx*8+16], rdx\n");
+    printf("  mov byte ptr [rax+rcx+16], dl\n");
     printf("  inc rcx\n");
     printf("  jmp .Lrt_read_fill\n");
     printf(".Lrt_read_ret:\n");
@@ -1957,10 +2039,13 @@ static void emit_rt_exit() {
 // chars_to_bytes は3つのヘルパから呼ばれる部品で、それ自体は
 // プリミティブではないため、呼び手の使用ビットから出すかどうかを決める
 // 配列ブロックの構造複製（step 82）: rdi = 要素0の位置、
-// rsi = 内側の配列をあと何段複製するか。新しいブロック
+// rsi = 内側の配列をあと何段複製するか、rdx = 最も内側の要素が
+// char かどうかの葉フラグ（step 104）。新しいブロック
 // （cap = len）を malloc して要素を写し、深さが残っていれば
 // 要素の配列も再帰的に複製する。[fill; n] でリテラルな fill を
-// 各スロットへ独立に入れるために使う
+// 各スロットへ独立に入れるために使う。深さ 0 で葉が char の
+// ときは要素が1バイトずつなので、確保サイズとコピーがバイト単位
+// になる（[char] の複製）
 static void emit_rt_copy_array() {
     printf("__rt_spell_copy_array:\n");
     printf("  push rbp\n");
@@ -1973,21 +2058,44 @@ static void emit_rt_copy_array() {
     printf("  sub rsp, 8\n");
     printf("  mov rbx, rdi\n");
     printf("  mov r15, rsi\n");
+    // 葉フラグは詰め物スロットに退避する（再帰呼び出しでも渡す）
+    printf("  mov [rsp], rdx\n");
     printf("  mov r12, [rdi-8]\n");
+    printf("  cmp r15, 0\n");
+    printf("  jne .Lrt_copy_alloc8\n");
+    printf("  cmp qword ptr [rsp], 0\n");
+    printf("  je .Lrt_copy_alloc8\n");
+    printf("  lea rdi, [r12+16]\n");
+    printf("  jmp .Lrt_copy_allocd\n");
+    printf(".Lrt_copy_alloc8:\n");
     printf("  lea rdi, [r12+2]\n");
     printf("  imul rdi, 8\n");
+    printf(".Lrt_copy_allocd:\n");
     printf("  call malloc\n");
     printf("  mov r13, rax\n");
     printf("  mov [r13], r12\n");
     printf("  mov [r13+8], r12\n");
+    printf("  cmp r15, 0\n");
+    printf("  jne .Lrt_copy_elems\n");
+    printf("  cmp qword ptr [rsp], 0\n");
+    printf("  je .Lrt_copy_elems\n");
     printf("  xor rcx, rcx\n");
+    printf(".Lrt_copy_bytes:\n");
+    printf("  cmp rcx, r12\n");
+    printf("  jae .Lrt_copy_recurse\n");
+    printf("  movzx rdx, byte ptr [rbx+rcx]\n");
+    printf("  mov byte ptr [r13+rcx+16], dl\n");
+    printf("  inc rcx\n");
+    printf("  jmp .Lrt_copy_bytes\n");
     printf(".Lrt_copy_elems:\n");
+    printf("  xor rcx, rcx\n");
+    printf(".Lrt_copy_elems_loop:\n");
     printf("  cmp rcx, r12\n");
     printf("  jae .Lrt_copy_recurse\n");
     printf("  mov rdx, [rbx+rcx*8]\n");
     printf("  mov [r13+rcx*8+16], rdx\n");
     printf("  inc rcx\n");
-    printf("  jmp .Lrt_copy_elems\n");
+    printf("  jmp .Lrt_copy_elems_loop\n");
     printf(".Lrt_copy_recurse:\n");
     printf("  cmp r15, 0\n");
     printf("  je .Lrt_copy_done\n");
@@ -1998,6 +2106,7 @@ static void emit_rt_copy_array() {
     printf("  mov rdi, [r13+r14*8+16]\n");
     printf("  mov rsi, r15\n");
     printf("  sub rsi, 1\n");
+    printf("  mov rdx, [rsp]\n");
     printf("  call __rt_spell_copy_array\n");
     printf("  mov [r13+r14*8+16], rax\n");
     printf("  inc r14\n");
@@ -2220,7 +2329,8 @@ static void mark_reachable(Function* prog) {
             continue;
         }
         if ((fn->len == 4 && !memcmp(fn->name, "main", 4))
-                || (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))) {
+                || (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
+                || (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20))) {
             mark_function(fn);
         }
     }
@@ -2231,9 +2341,44 @@ static void mark_reachable(Function* prog) {
 void codegen(Function* prog) {
     mark_reachable(prog);
     bool has_init = false;
+    bool has_prelude_init = false;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12)) {
             has_init = true;
+        }
+        if (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20)) {
+            has_prelude_init = true;
+        }
+    }
+    // 文字列リテラルの共有インスタンス（step 104）: リテラルごとに
+    // [char] のバッキング（容量・長さのヘッダ＋バイト列）と、それを
+    // 指す str インスタンス（フィールドは _chars 1つだけなので、
+    // 実体はポインタ1つ）を静的に置く。どのコードより先に使える
+    // よう、データとして置くだけで初期化コードは要らない
+    int nlits = str_lit_total();
+    if (nlits > 0) {
+        printf(".data\n");
+        for (int id = 1; id <= nlits; id++) {
+            char* bytes;
+            int len;
+            str_lit_get(id, &bytes, &len);
+            printf(".balign 8\n");
+            printf("__spell_lit_chars_%d:\n", id);
+            printf("  .quad %d\n", len);
+            printf("  .quad %d\n", len);
+            if (len > 0) {
+                printf("  .byte ");
+                for (int i = 0; i < len; i++) {
+                    if (i) {
+                        printf(", ");
+                    }
+                    printf("%d", (unsigned char)bytes[i]);
+                }
+                printf("\n");
+            }
+            printf(".balign 8\n");
+            printf("__spell_lit_%d:\n", id);
+            printf("  .quad __spell_lit_chars_%d + 16\n", id);
         }
     }
     printf(".bss\n");
@@ -2243,6 +2388,11 @@ void codegen(Function* prog) {
     printf("  .zero 8\n");
     printf("__spell_io_status:\n");
     printf("  .zero 8\n");
+    if (has_prelude_init) {
+        // __spell_prelude_init の冪等化ガード用フラグ（step 104 修正）
+        printf("__spell_prelude_init_done:\n");
+        printf("  .zero 8\n");
+    }
     if (globals) {
         for (LVar* var = globals; var; var = var->next) {
             print_global_label(var->len, var->name);
@@ -2265,6 +2415,18 @@ void codegen(Function* prog) {
         printf("\n");
         print_func_label_fn(prog);
         printf(":\n");
+        if (prog->len == 20 && !memcmp(prog->name, "__spell_prelude_init", 20)) {
+            // 冪等化ガード（step 104 修正）: 2回目以降の呼び出しでは
+            // prelude のグローバル（__char_strs 等）を初期化し直さず
+            // 即座に戻る。フラグは本体より先に立てる（初期化の途中
+            // で再入しても止まる）。プロローグより前に置くため、
+            // スタックは呼び出し時のまま（ret でそのまま戻れる）
+            printf("  cmp qword ptr [rip + __spell_prelude_init_done], 0\n");
+            printf("  je .Lspell_prelude_init_run\n");
+            printf("  ret\n");
+            printf(".Lspell_prelude_init_run:\n");
+            printf("  mov qword ptr [rip + __spell_prelude_init_done], 1\n");
+        }
         if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // プロセスの入口: argc（rdi）と argv（rsi）を、プリミティブが
             // 読めるよう .bss へ退避する。引数レジスタはこの後も書き換え
@@ -2286,8 +2448,16 @@ void codegen(Function* prog) {
             // 隠し引数（r10）の環境ポインタをフレームへ退避する
             printf("  mov [rbp-%d], r10\n", prog->env_offset);
         }
-        if (has_init && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
-            printf("  call __spell_init\n");
+        if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+            // prelude の初期化（step 104）は利用者の初期化より先に
+            // 走らせる。prelude のグローバルが、利用者のトップ
+            // レベル文から使えるようにするため
+            if (has_prelude_init) {
+                printf("  call __spell_prelude_init\n");
+            }
+            if (has_init) {
+                printf("  call __spell_init\n");
+            }
         }
         for (int i = 0; i < prog->nparams; i++) {
             printf("  mov [rbp-%d], %s\n", (i+1)*8, arg_regs[i]);
@@ -2308,6 +2478,7 @@ void codegen(Function* prog) {
             }
             printf("  mov rdi, [rbp-%d]\n", (i+1)*8);
             printf("  mov rsi, %d\n", copy_depth(pt));
+            printf("  mov rdx, %d\n", type_leaf_is_char(pt));
             emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
             printf("  mov [rbp-%d], rax\n", (i+1)*8);
             cg_used_copy_array = 1;

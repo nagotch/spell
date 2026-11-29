@@ -52,22 +52,18 @@ PAGES = [
     "signature": "class str",
     "intro": [
         "文字列リテラル（<code>\"...\"</code> と <code>'...'</code> の両方が使えます）を作ると、"
-        "自動でこのクラスの値になります。中身は文字コードの配列で、フィールド <code>chars: [int]</code> で"
-        "直接触れます。文字列は不変です。添え字への代入はできず、書き換えはメソッドが返す新しい文字列で表します。",
+        "自動でこのクラスの値になります。中身は文字コードの列（<code>[char]</code>）ですが、内部実装で、"
+        "利用者が直接触る公開フィールドはありません。文字列は不変です。添え字への代入はできず、書き換えはメソッドが返す新しい文字列で表します。",
         "エスケープは <code>\\n</code> <code>\\t</code> <code>\\\\</code> <code>\\\"</code> <code>\\'</code> <code>\\0</code> が"
         "あり、それ以外の文字をエスケープするとその文字自体になります（<code>\\r</code> は改行ではなく文字 <code>r</code> です）。",
     ],
     "sections": [
-        ("h2", "フィールド"),
-        ("table", ["名前", "型", "内容"],
-         [["<code>chars</code>", "<code>[int]</code>",
-           "文字コードの列。そのまま読み書きできる（書き換えると文字列自体が変わる）"]]),
         ("h2", "メソッドと演算"),
         ("methods", [
             ("len", "文字数（バイト数ではなく文字コードの個数）。プロパティとして <code>s.len</code> と書く", "len"),
             ("s[i]", "i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じく回り込む"
              "（<code>s[-1]</code> は最後の文字、<code>s[s.len]</code> は先頭の文字）。空文字列への添え字は不定。"
-             "文字コード（<code>int</code>）が欲しいときは <code>s.chars[i]</code>。添え字への代入はできない", "getitem"),
+             "添え字への代入はできない", "getitem"),
             ("s?[i]", "安全添え字。範囲内かどうかを返し、比較の中では範囲外が比較全体を偽にする"
              "（詳しくは <a href=\"array.html\">array</a> の安全添え字の節）", "safeindex"),
             ("s[i:j]", "スライス。i 以上 j 未満の部分文字列（新しい <code>str</code>）。"
@@ -106,9 +102,9 @@ PAGES = [
             "stdout": "5\nh\no\nhello world\ntrue\n",
         }),
         ("example", {
-            "title": "文字コードを取り出す",
-            "code": "s = \"Az\"\n<< s.chars[0]\n<< s.chars[1]",
-            "stdout": "65\n122\n",
+            "title": "反復と書き戻し",
+            "code": "s = \"abc\"\nfor c in s {\n    c = \"x\"\n}\n<< s",
+            "stdout": "xxx\n",
         }),
         ("example", {
             "title": "検索系のメソッド",
@@ -965,15 +961,15 @@ PAGES = [
     "signature": "def chr(n: int) -> str",
     "intro": [
         "文字コード（<code>int</code>）から長さ1の <code>str</code> を作ります。"
-        "<code>s.chars[i]</code>（コードを取り出す方向）の逆です。",
-        "出力時はコードの下位バイトが書かれるため、実用範囲は 0〜255（文字としては ASCII の 0〜127）です。"
-        "範囲外の扱いは未定義です。",
+        "<code>s[i]</code> で1文字を取り出す操作の逆向きです。",
+        "定数が 0〜255 の範囲外ならコンパイルエラーです。実行時の値が範囲外なら下位1バイトになります"
+        "（300 なら文字コード 44 の文字になります）。",
     ],
     "sections": [
         ("example", {
             "title": "基本",
-            "code": "<< chr(65)\n<< chr(97) + chr(98)\ns = \"A\"\n<< s.chars[0]",
-            "stdout": "A\nab\n65\n",
+            "code": "<< chr(65)\n<< chr(97) + chr(98)\n<< \"A\" == chr(65)",
+            "stdout": "A\nab\ntrue\n",
         }),
     ],
     "related": ["str", "int"],

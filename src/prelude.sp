@@ -1,33 +1,67 @@
-class str {
-    chars: [int];
+// 1文字 str の共有キャッシュ（step 104、案b）: 文字コードごとの
+// 長さ1の str を一度だけ作って使い回し、`s[i]` と chr のたびに
+// 新しい str を確保しない。str は不変（書き換えは新しい str を
+// 返す）ので、同じインスタンスを返しても観測できない。遅延
+// 初期化で、最初の利用時に256枠をまとめて構築する
+__char_strs: [str] = [];
+__char_strs_ready = 1 == 0;
 
-    def __init__(self, chars: [int]) {
+def __ensure_char_strs() {
+    if (!__char_strs_ready) {
+        __char_strs_ready = 1 == 1;
+        i = 0;
+        while (i < 256) {
+            b: [char] = [i];
+            __char_strs.append(str(b));
+            i = i + 1;
+        }
+    }
+}
+
+// 共有インスタンス（文字列リテラル・`s[i]` の共有1文字 str）を
+// 書き戻しから守るための複製（step 104）。中身は新しい [char]
+// へコピーされるので、返り値への書き換えは共有先へ届かない。
+// 型検査が、書き戻しのある反復の対象が共有インスタンスそのもの
+// のときにだけ差し込む
+def __copy_str(s: str) -> str {
+    return str(s._chars);
+}
+
+class str {
+    // 中身の文字コード列（step 104）。`_` 始まりは内部実装の印で、
+    // 利用者が直接触るための公開フィールドではない
+    _chars: [char];
+
+    def __init__(self, _chars: [char]) {
         // step 96: 引数の配列はプロローグで複製済みで、フィールド
         // への代入でも複製される。要素ごとの移し替えは不要
-        self.chars = chars;
+        self._chars = _chars;
     }
 
     def len(self) -> int {
-        return self.chars.len;
+        return self._chars.len;
     }
 
     def __getitem__(self, i: int) -> str {
-        return str([self.chars[i]]);
+        // 共有キャッシュから返す（step 104、案b）。添え字の
+        // 回り込みで i は文字コードの範囲に収まっている
+        __ensure_char_strs();
+        return __char_strs[self._chars[i]];
     }
 
     def __add__(self, o: str) -> str {
-        return str(self.chars + o.chars);
+        return str(self._chars + o._chars);
     }
 
     // 繰り返し（step 90）。配列の `__mul__` に委ねる。回数が 0 以下
     // なら空文字列（Python と同じ）
     def __mul__(self, n: int) -> str {
         if (n <= 0) { return ""; }
-        return str(self.chars * n);
+        return str(self._chars * n);
     }
 
     def __eq__(self, o: str) -> bool {
-        return self.chars == o.chars;
+        return self._chars == o._chars;
     }
 
     def __ne__(self, o: str) -> bool {
@@ -37,16 +71,16 @@ class str {
     // 辞書順（文字コードの列としての大小）。共通部分が等しければ
     // 短い方が小さい
     def __lt__(self, o: str) -> bool {
-        n = self.chars.len;
-        if (o.chars.len < n) { n = o.chars.len; }
+        n = self._chars.len;
+        if (o._chars.len < n) { n = o._chars.len; }
         i = 0;
         while (i < n) {
-            a = self.chars[i];
-            b = o.chars[i];
+            a = self._chars[i];
+            b = o._chars[i];
             if (a != b) { return a < b; }
             i = i + 1;
         }
-        return self.chars.len < o.chars.len;
+        return self._chars.len < o._chars.len;
     }
 
     def __le__(self, o: str) -> bool {
@@ -56,8 +90,8 @@ class str {
     def __hash__(self) -> int {
         h = 5381;
         i = 0;
-        while (i < self.chars.len) {
-            h = h * 33 + self.chars[i];
+        while (i < self._chars.len) {
+            h = h * 33 + self._chars[i];
             i = i + 1;
         }
         return h;
@@ -76,13 +110,13 @@ class str {
     }
 
     def rev(self) -> str {
-        return str(self.chars.rev);
+        return str(self._chars.rev);
     }
 
     // 部分文字列（スライス `s[lo:hi]` の実体）。境界は型検査が
     // 正規化済み（0 <= lo <= hi <= 長さ）で渡してくる
     def __slice__(self, lo: int, hi: int) -> str {
-        return str(self.chars.__slice__(lo, hi));
+        return str(self._chars.__slice__(lo, hi));
     }
 
     // t で始まるかどうか
@@ -90,7 +124,7 @@ class str {
         if (t.len > self.len) { return 1 == 0; }
         i = 0;
         while (i < t.len) {
-            if (self.chars[i] != t.chars[i]) { return 1 == 0; }
+            if (self._chars[i] != t._chars[i]) { return 1 == 0; }
             i = i + 1;
         }
         return 1 == 1;
@@ -102,7 +136,7 @@ class str {
         base = self.len - t.len;
         i = 0;
         while (i < t.len) {
-            if (self.chars[base + i] != t.chars[i]) { return 1 == 0; }
+            if (self._chars[base + i] != t._chars[i]) { return 1 == 0; }
             i = i + 1;
         }
         return 1 == 1;
@@ -115,7 +149,7 @@ class str {
         i = 0;
         while (i + m <= n) {
             j = 0;
-            while (j < m && self.chars[i + j] == t.chars[j]) {
+            while (j < m && self._chars[i + j] == t._chars[j]) {
                 j = j + 1;
             }
             if (j == m) { return i; }
@@ -179,19 +213,19 @@ class str {
     // 無ければ 0
     def to_int(self) -> int {
         i = 0;
-        while (i < self.len && (self.chars[i] == 32 || (self.chars[i] >= 9 && self.chars[i] <= 13))) {
+        while (i < self.len && (self._chars[i] == 32 || (self._chars[i] >= 9 && self._chars[i] <= 13))) {
             i = i + 1;
         }
         sign = 1;
-        if (i < self.len && self.chars[i] == 45) {
+        if (i < self.len && self._chars[i] == 45) {
             sign = -1;
             i = i + 1;
-        } elif (i < self.len && self.chars[i] == 43) {
+        } elif (i < self.len && self._chars[i] == 43) {
             i = i + 1;
         }
         n = 0;
-        while (i < self.len && self.chars[i] >= 48 && self.chars[i] <= 57) {
-            n = n * 10 + (self.chars[i] - 48);
+        while (i < self.len && self._chars[i] >= 48 && self._chars[i] <= 57) {
+            n = n * 10 + (self._chars[i] - 48);
             i = i + 1;
         }
         return sign * n;
@@ -204,18 +238,18 @@ class str {
         n = self.len;
         m = old.len;
         if (m == 0) {
-            out = [0; n + (n + 1) * new.len];
+            out: [char] = [0; n + (n + 1) * new.len];
             k = 0;
             i = 0;
             while (i < n) {
                 j = 0;
-                while (j < new.len) { out[k] = new.chars[j]; k = k + 1; j = j + 1; }
-                out[k] = self.chars[i];
+                while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
+                out[k] = self._chars[i];
                 k = k + 1;
                 i = i + 1;
             }
             j = 0;
-            while (j < new.len) { out[k] = new.chars[j]; k = k + 1; j = j + 1; }
+            while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
             return str(out);
         }
         cnt = 0;
@@ -228,22 +262,22 @@ class str {
                 i = i + 1;
             }
         }
-        out = [0; n + cnt * (new.len - m)];
+        out: [char] = [0; n + cnt * (new.len - m)];
         k = 0;
         i = 0;
         while (i + m <= n) {
             if (self.__slice__(i, i + m) == old) {
                 j = 0;
-                while (j < new.len) { out[k] = new.chars[j]; k = k + 1; j = j + 1; }
+                while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
                 i = i + m;
             } else {
-                out[k] = self.chars[i];
+                out[k] = self._chars[i];
                 k = k + 1;
                 i = i + 1;
             }
         }
         while (i < n) {
-            out[k] = self.chars[i];
+            out[k] = self._chars[i];
             k = k + 1;
             i = i + 1;
         }
@@ -271,11 +305,11 @@ class str {
     // 9〜13）を取り除いた新しい文字列
     def strip(self) -> str {
         lo = 0;
-        while (lo < self.len && (self.chars[lo] == 32 || (self.chars[lo] >= 9 && self.chars[lo] <= 13))) {
+        while (lo < self.len && (self._chars[lo] == 32 || (self._chars[lo] >= 9 && self._chars[lo] <= 13))) {
             lo = lo + 1;
         }
         hi = self.len;
-        while (hi > lo && (self.chars[hi - 1] == 32 || (self.chars[hi - 1] >= 9 && self.chars[hi - 1] <= 13))) {
+        while (hi > lo && (self._chars[hi - 1] == 32 || (self._chars[hi - 1] >= 9 && self._chars[hi - 1] <= 13))) {
             hi = hi - 1;
         }
         return self.__slice__(lo, hi);
@@ -284,10 +318,10 @@ class str {
     // ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。
     // それ以外の文字コードはそのまま
     def upper(self) -> str {
-        out = [0; self.len];
+        out: [char] = [0; self.len];
         i = 0;
         while (i < self.len) {
-            c = self.chars[i];
+            c = self._chars[i];
             if (c >= 97 && c <= 122) { c = c - 32; }
             out[i] = c;
             i = i + 1;
@@ -298,10 +332,10 @@ class str {
     // ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。
     // それ以外の文字コードはそのまま
     def lower(self) -> str {
-        out = [0; self.len];
+        out: [char] = [0; self.len];
         i = 0;
         while (i < self.len) {
-            c = self.chars[i];
+            c = self._chars[i];
             if (c >= 65 && c <= 90) { c = c + 32; }
             out[i] = c;
             i = i + 1;
@@ -324,7 +358,8 @@ class StrIter {
     }
 
     def __next__(self) -> str {
-        v = str([self.s.chars[self.i]]);
+        // `s[i]` と同じく共有キャッシュ経由で返す（step 104）
+        v = self.s[self.i];
         self.i = self.i + 1;
         return v;
     }
@@ -333,7 +368,7 @@ class StrIter {
     // 空文字列が渡された場合は何もしない
     def __set_current__(self, v: str) {
         if (v.len > 0) {
-            self.s.chars[self.i - 1] = v.chars[0];
+            self.s._chars[self.i - 1] = v._chars[0];
         }
     }
 }
@@ -362,7 +397,7 @@ class int {
         if (n < 0) {
             neg = 1;
         }
-        digits = [0] * 20;
+        digits: [char] = [0; 20];
         i = 0;
         while (n != 0) {
             d = n % 10;
@@ -377,7 +412,7 @@ class int {
             n = q;
             i += 1;
         }
-        r = [0] * (i + neg);
+        r: [char] = [0; i + neg];
         j = 0;
         if (neg == 1) {
             r[0] = 45;
@@ -454,7 +489,7 @@ class array<T> {
 
     def __mul__(self, n: int) -> [T] {
         if (self.len == 0) { return []; }
-        r = [self[0]; self.len * n];
+        r: [T] = [self[0]; self.len * n];
         i = 0;
         while (i < n) {
             j = 0;
@@ -477,7 +512,7 @@ class array<T> {
 
     def rev(self) -> [T] {
         if (self.len == 0) { return []; }
-        r = [self[0]; self.len];
+        r: [T] = [self[0]; self.len];
         i = 0;
         while (i < self.len) {
             r[i] = self[self.len - 1 - i];
@@ -544,7 +579,7 @@ class array<T> {
     // sort と共有する
     def sorted(self) -> [T] {
         if (self.len == 0) { return []; }
-        r = [self[0]; self.len];
+        r: [T] = [self[0]; self.len];
         i = 0;
         n = self.len;
         while (i < n) {
@@ -612,7 +647,7 @@ class array<T> {
     def __slice__(self, lo: int, hi: int) -> [T] {
         n = hi - lo;
         if (n == 0) { return []; }
-        r = [self[lo]; n];
+        r: [T] = [self[lo]; n];
         i = 0;
         while (i < n) {
             r[i] = self[lo + i];
@@ -990,11 +1025,14 @@ def abs(x: int) -> int {
     return x;
 }
 
-// 文字コード n から、長さ1の文字列を作る（`s.chars[i]` の逆）。
-// 出力時はコードの下位バイトが書かれるため、実用範囲は 0〜255
-// （文字としては ASCII の 0〜127）。範囲外の扱いは未定義だが、
-// 値自体はそのまま保持され、落ちることはない
-def chr(n: int) -> str { return str([n]); }
+// 文字コード n から、長さ1の文字列を作る（`s[i]` で取り出す
+// 文字の逆向き）。定数が 0〜255 の範囲外ならコンパイルエラー
+// （step 104）。実行時の値は、共有キャッシュへの回り込み添え字で
+// 下位1バイトになる（chr(300) は文字コード 44 と同じ文字）
+def chr(n: int) -> str {
+    __ensure_char_strs();
+    return __char_strs[n];
+}
 
 // 両端キュー（Queue としても Stack としても使える）。円環バッファで、
 // 先頭位置 head と要素数 n だけを動かすので、両端の出し入れは容量の
@@ -1536,13 +1574,13 @@ def read_ints_dec(n: int) -> [int] {
 
 def read_token() -> str {
     cap = 64;
-    buf = [0; cap];
+    buf: [char] = [0; cap];
     n = 0;
     char = getchar();
     while (char == 32 || char == 10 || char == 13 || char == 9) { char = getchar(); }
     while (char != -1 && char != 32 && char != 10 && char != 13 && char != 9) {
         if (n == cap) {
-            bigger = [0; cap * 2];
+            bigger: [char] = [0; cap * 2];
             for i in n { bigger[i] = buf[i]; }
             buf = bigger;
             cap = cap * 2;
@@ -1551,7 +1589,7 @@ def read_token() -> str {
         n = n + 1;
         char = getchar();
     }
-    r = [0; n];
+    r: [char] = [0; n];
     for i in n { r[i] = buf[i]; }
     return str(r);
 }
@@ -1565,12 +1603,12 @@ def read_tokens(n: int) -> [str] {
 
 def read_line() -> str {
     cap = 64;
-    buf = [0; cap];
+    buf: [char] = [0; cap];
     n = 0;
     char = getchar();
     while (char != -1 && char != 10) {
         if (n == cap) {
-            bigger = [0; cap * 2];
+            bigger: [char] = [0; cap * 2];
             for i in n { bigger[i] = buf[i]; }
             buf = bigger;
             cap = cap * 2;
@@ -1579,7 +1617,7 @@ def read_line() -> str {
         n = n + 1;
         char = getchar();
     }
-    r = [0; n];
+    r: [char] = [0; n];
     for i in n { r[i] = buf[i]; }
     return str(r);
 }
@@ -1617,12 +1655,12 @@ def read_int() -> int {
 
 def read_str() -> str {
     cap = 64;
-    buf = [0; cap];
+    buf: [char] = [0; cap];
     n = 0;
     char = getchar();
     while (char != -1) {
         if (n == cap) {
-            bigger = [0; cap * 2];
+            bigger: [char] = [0; cap * 2];
             for i in n { bigger[i] = buf[i]; }
             buf = bigger;
             cap = cap * 2;
@@ -1631,7 +1669,7 @@ def read_str() -> str {
         char = getchar();
         n=n+1;
     }
-    r_str = [0; n];
+    r_str: [char] = [0; n];
     for i in n {
         r_str[i]=buf[i];
     }
@@ -1644,7 +1682,7 @@ def print_int(n: int) {
 }
 
 def print_str(s: str) {
-    for c in s.chars {
+    for c in s._chars {
         putchar(c);
     }
 }
@@ -1683,7 +1721,7 @@ class FileData {
 }
 
 def read_file(path: str) -> FileData {
-    chars = __spell_read_file_chars(path.chars);
+    chars = __spell_read_file_chars(path._chars);
     // __spell_io_ok は直前の読み書きの結果を返すので、他のプリミティブを
     // 挟まずにここで読む
     ok = __spell_io_ok();
@@ -1692,11 +1730,12 @@ def read_file(path: str) -> FileData {
 
 // 全部書けて閉じられたら true
 def write_file(path: str, text: str) -> bool {
-    return __spell_write_file_chars(path.chars, text.chars) == 1;
+    return __spell_write_file_chars(path._chars, text._chars) == 1;
 }
 
 // eprint の実体（print の __println に相当）。文字列化は型検査側で済み、
 // ここでは改行を付けて stderr へ出す
 def __eprintln(s: str) {
-    __spell_stderr_chars(s.chars + [10]);
+    nl: [char] = [10];
+    __spell_stderr_chars(s._chars + nl);
 }

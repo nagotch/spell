@@ -184,6 +184,10 @@ tests=(
     # step 97: `>` / `>=` はパース時に `<` / `<=` へ正規化されるため、
     # アドレスの比較もそのまま効く
     "def main() { a = [1, 2, 3]; if (&a[1] > &a[0] && &a[2] >= &a[1]) { return 42; } return 0; }|42"
+    # step 104 修正: 利用者が別シグネチャで chr を定義した場合、
+    # その呼び出しは利用者側へ解決され、prelude chr の定数範囲
+    # チェックは掛からない
+    "def chr(s: str) -> int { return 42; } def main() { return chr(\"a\"); }|42"
 )
 
 error_tests=(
@@ -427,7 +431,9 @@ def main():
     "def main() { print(nosuchfunc() == [1, 2]); return 0; }|関数\`nosuchfunc\`は定義されていません"
     # step 88: 異型同士の `==` / `!=` は無言で false にならずエラー
     "def main() { b = 1 == \"a\"; return 0; }|\`int\`型と\`str\`型の値に演算子\`==\`は使えません"
-    "def main() { s = \"abc\"; b = s.chars[0] == \"a\"; return 0; }|\`int\`型と\`str\`型の値に演算子\`==\`は使えません"
+    # step 104: str の中身は内部実装（_chars）になり、旧 chars
+    # フィールドへのアクセス自体がエラーになる
+    "def main() { s = \"abc\"; b = s.chars[0] == \"a\"; return 0; }|フィールド\`chars\`は定義されていません"
     "def main() { b = [1, 2] == 3; return 0; }|型と\`int\`型の値に演算子\`==\`は使えません"
     "def main() { b = 3 != [1, 2]; return 0; }|\`int\`型と\`\[int\]\`型の値に演算子\`!=\`は使えません"
     "def main() { s = \"abc\"; b = s == 1; return 0; }|メソッド\`__eq__\`の引数には\`str\`が必要ですが、\`int\`が指定されています"
@@ -525,6 +531,21 @@ def main():
     "def main() { return 2 ** -1; }|冪乗の指数に負の定数は指定できません"
     # step 105: `__pow__` を持たないクラスに `**` は使えない
     "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(2); q = P(3); r = p ** q; return 0; }|演算子\`\*\*\`は定義されていません"
+    # step 104: char は単独の型としては使えない（配列の要素としてのみ）
+    "def main() { x: char = 65; return 0; }|型\`char\`は単独では使えません"
+    # step 104: chr の定数が範囲外ならコンパイルエラー
+    "def main() { print(chr(256)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
+    "def main() { print(chr(-1)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
+    # step 104 修正: 定数の判定は +, -, * の畳み込みでも効く
+    "def main() { print(chr(255 + 1)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
+    "def main() { print(chr(1 - 2)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
+    # step 104: [char] と [int] は別の型（暗黙の相互変換はしない）
+    "def main() { a: [char] = [65]; b: [int] = a; return 0; }|変数\`b\`の型は\`\[int\]\`ですが、\`\[char\]\`が代入されています"
+    # step 104 修正: char は配列の要素位置の先頭でだけ許される。
+    # 深さで判定すると漏れる形（関数型の戻り値・引数注釈・型引数）
+    "def main() { x: [fn() -> char] = []; return 0; }|型\`char\`は単独では使えません"
+    "def f(x: char) -> int { return 0; } def main() { return 0; }|型\`char\`は単独では使えません"
+    "class Box<T> { v: T; def __init__(self, v: T) { self.v = v; } } def main() { x: Box<char> = Box(1); return 0; }|型\`char\`は単独では使えません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -753,13 +774,17 @@ one_driver_test "def main() { ok = write_file(\"drv_data.txt\", \"roundtrip 59\\
 one_driver_test "def main() { d = read_file(\"drv_missing.txt\"); print(d.ok); print(d.text.len); return 0; }" "false\n0\n" "" 0
 one_driver_test "def main() { print(\"out\"); eprint(\"err\"); eprint(42); return 0; }" "out\n" "err\n42\n" 0
 one_driver_test "def main() { print(\"before\"); exit(3); print(\"after\"); return 0; }" "before\n" "" 3
+# step 104 修正: __spell_prelude_init は冪等。利用者コードから
+# 明示的に呼び直しても、構築済みの1文字キャッシュ（256枠）が
+# リセットされず、chr / s[i] がそのまま動き続ける
+one_io_test "def main() { c = chr(65); __spell_prelude_init(); print(__char_strs.len); print(c); print(\"hello\"[1]); return 0; }" "" "256\nA\ne\n"
 # step 65: append の基本（連結と同じ見た目で、長さが伸びる）
 one_io_test "def main() { a = [1, 2, 3]; a.append(4); a.append(5); print(a); print(a.len); return 0; }" "" "1 2 3 4 5\n5\n"
 # step 65: ランタイムヘルパが作る配列（read_file の文字コード列）にも
 # cap が書かれていて、append で伸ばせること。100回伸ばして中身を確かめる
-one_driver_test "def main() { ok = write_file(\"drv_data.txt\", \"ab\"); d = read_file(\"drv_data.txt\"); i = 0; while (i < 100) { d.text.chars.append(99); i = i + 1; } print(d.text.len); print(d.text.chars[0]); print(d.text.chars[101]); return 0; }" "102\n97\n99\n" "" 0
+one_driver_test "def main() { ok = write_file(\"drv_data.txt\", \"ab\"); d = read_file(\"drv_data.txt\"); t = d.text; i = 0; while (i < 100) { t = t + \"c\"; i = i + 1; } print(t.len); print(t[0]); print(t[101]); return 0; }" "102\na\nc\n" "" 0
 # step 65: 読み取り失敗時に返る空配列（ヘルパの失敗経路）への append
-one_driver_test "def main() { d = read_file(\"drv_missing.txt\"); d.text.chars.append(65); print(d.text); print(d.text.len); return 0; }" "A\n1\n" "" 0
+one_driver_test "def main() { d = read_file(\"drv_missing.txt\"); t = d.text + chr(65); print(t); print(t.len); return 0; }" "A\n1\n" "" 0
 # step 88: 入口（main）が無いプログラムでもリンクできること。空の
 # main が合成され、終了コード 0 で終わる
 one_driver_test "" "" "" 0

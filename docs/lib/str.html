@@ -113,18 +113,13 @@
   <figcaption>シグネチャ</figcaption>
 <pre>class str</pre>
 </figure>
-<p>文字列リテラル（<code>"..."</code> と <code>'...'</code> の両方が使えます）を作ると、自動でこのクラスの値になります。中身は文字コードの配列で、フィールド <code>chars: [int]</code> で直接触れます。文字列は不変です。添え字への代入はできず、書き換えはメソッドが返す新しい文字列で表します。</p>
+<p>文字列リテラル（<code>"..."</code> と <code>'...'</code> の両方が使えます）を作ると、自動でこのクラスの値になります。中身は文字コードの列（<code>[char]</code>）ですが、内部実装で、利用者が直接触る公開フィールドはありません。文字列は不変です。添え字への代入はできず、書き換えはメソッドが返す新しい文字列で表します。</p>
 <p>エスケープは <code>\n</code> <code>\t</code> <code>\\</code> <code>\"</code> <code>\'</code> <code>\0</code> があり、それ以外の文字をエスケープするとその文字自体になります（<code>\r</code> は改行ではなく文字 <code>r</code> です）。</p>
-<h2>フィールド</h2>
-<table>
-  <tr><th>名前</th><th>型</th><th>内容</th></tr>
-  <tr><td><code>chars</code></td><td><code>[int]</code></td><td>文字コードの列。そのまま読み書きできる（書き換えると文字列自体が変わる）</td></tr>
-</table>
 <h2>メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-len"><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）。プロパティとして <code>s.len</code> と書く</td></tr>
-  <tr id="m-getitem"><td><code>s[i]</code></td><td>i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じく回り込む（<code>s[-1]</code> は最後の文字、<code>s[s.len]</code> は先頭の文字）。空文字列への添え字は不定。文字コード（<code>int</code>）が欲しいときは <code>s.chars[i]</code>。添え字への代入はできない</td></tr>
+  <tr id="m-getitem"><td><code>s[i]</code></td><td>i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じく回り込む（<code>s[-1]</code> は最後の文字、<code>s[s.len]</code> は先頭の文字）。空文字列への添え字は不定。添え字への代入はできない</td></tr>
   <tr id="m-safeindex"><td><code>s?[i]</code></td><td>安全添え字。範囲内かどうかを返し、比較の中では範囲外が比較全体を偽にする（詳しくは <a href="array.html">array</a> の安全添え字の節）</td></tr>
   <tr id="m-slice"><td><code>s[i:j]</code></td><td>スライス。i 以上 j 未満の部分文字列（新しい <code>str</code>）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める</td></tr>
   <tr id="m-add"><td><code>s + t</code></td><td>連結した新しい文字列（<code>__add__</code>）</td></tr>
@@ -164,15 +159,16 @@ hello world
 true</pre>
 </figure>
 <figure class="code">
-  <figcaption>例 — 文字コードを取り出す</figcaption>
-<pre>s = "Az"
-&lt;&lt; s.chars[0]
-&lt;&lt; s.chars[1]</pre>
+  <figcaption>例 — 反復と書き戻し</figcaption>
+<pre>s = "abc"
+for c in s {
+    c = "x"
+}
+&lt;&lt; s</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
-<pre>65
-122</pre>
+<pre>xxx</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — 検索系のメソッド</figcaption>

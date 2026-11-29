@@ -100,6 +100,10 @@ typedef enum {
     // 現れず、typecheck の内部だけで使う。elem が指す先の型
     // （不明なら NULL）。実行時の実体は int と同じ
     TY_ADDR,
+    // 配列の要素の格納形式としての char（step 104）。値の型では
+    // なく、`[char]` の要素としてだけ現れる。要素は1バイトで格納
+    // され、読むと int の文字コード（0〜255）になる
+    TY_CHAR,
 } TypeKind;
 typedef struct Type Type;
 struct Type {
@@ -258,10 +262,21 @@ struct Node {
     int len;
     Node* args;
     int array_len;
+    // 文字列リテラルの共有レジストリの ID（step 104、1始まり。
+    // 0 は対象外）。parse の char_array が ND_ARRAY へ付け、
+    // ラッパの str(...) 呼び出し（ND_FUNCALL）へ写される。
+    // codegen は ID から静的な共有インスタンスを参照する
+    int lit_id;
     // ND_FOR のときだけ使う（step 98）: 借用モードの添え字スロットの
     // オフセット。parse の make_for_iter が反復子スロット（offset）と
     // 並べて確保する。借用モードにならない for では使われない
     int idx_offset;
+    // ND_FOR のときだけ使う（step 104 書き戻しガード）: 反復対象が
+    // フィールド/添え字の場所のとき、その動的部分（コンテナと
+    // 添え字）を1回だけ評価して退避する一時スロット2枠の先頭
+    // オフセット。parse の make_for_iter が idx_offset と並べて
+    // 確保する（ND_OPASSIGN の一時置き場と同じ投機的確保）
+    int place_offset;
     // ND_MULTIASSIGN のときだけ使う: 束縛対象の古い値を退避する
     // 隠しスロット群の先頭オフセット。parse が一時スロット（offset）
     // の直後に値の個数だけ確保する。0 は未確保（退避しない）
@@ -443,6 +458,10 @@ struct Function {
     // だけを typecheck が検査する。tc_done は検査済みの印
     bool tc_wanted;
     bool tc_done;
+    // prelude の読み込み中に定義された関数か（step 104 修正）。
+    // parse.c が spell_loading_prelude を見て立てる。chr の定数
+    // 範囲チェックを、名前でなく解決先で判定するために使う
+    bool from_prelude;
     // 定義した名前のトークン（step 91）。再定義エラーの位置と行番号に
     // 使う。合成された関数（ラムダ・入口・ゼロ値ファクトリ等）は
     // NULL のまま
@@ -495,6 +514,7 @@ extern char* src_name;
 extern Class* parsing_klass;
 
 extern Type ty_int;
+extern Type ty_char;
 extern Type ty_array;
 extern Type ty_unknown;
 
@@ -542,6 +562,10 @@ jmp_buf* error_capture_set_recover(jmp_buf* jb);
 
 // コンパイルのパイプライン（main.c）。LSP サーバーからも使う
 Function* load_program(char* path);
+Function* load_program_prelude(char* path);
+// prelude として読み込み中かどうか（step 104）。program() が
+// トップレベル文の包み先を __spell_prelude_init にするために使う
+extern bool spell_loading_prelude;
 Function* load_program_text(char* text, char* name);
 void spell_prelude_path(char* buf, long size);
 
@@ -556,6 +580,10 @@ char* decode_fstr_literal(char* start, char* end, int* out_len, char* first, cha
 // 構造検査済みの前提で、字句解析と同じ境界で読み飛ばす
 char* fstr_skip_literal(char* p);
 Function* program();
+// 文字列リテラルの共有レジストリ（step 104、parse.c が持つ）
+int register_str_lit(char* bytes, int len);
+int str_lit_total();
+void str_lit_get(int id, char** bytes, int* len);
 Function* ensure_entry_point(Function* prog);
 void desugar(Function* prog);
 void typecheck(Function* prog);

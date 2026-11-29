@@ -26,7 +26,8 @@ static BuiltinInfo* find_builtin(char* name, int len) {
     static BuiltinInfo table[7];
     static bool initialized = false;
     if (!initialized) {
-        Type* chars = array_type(&ty_int);
+        // 文字列の受け渡しは [char]（1バイト/要素、step 104）
+        Type* chars = array_type(&ty_char);
         Type* bool_ty = bool_type();
         table[0] = (BuiltinInfo){ "__spell_argc", BUILTIN_ARGC, 0, { NULL, NULL }, &ty_int };
         table[1] = (BuiltinInfo){ "__spell_argv_chars", BUILTIN_ARGV_CHARS, 1, { &ty_int, NULL }, chars };
@@ -545,6 +546,7 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
 }
 
 static Type* check_node(Node* node);
+static Type* elem_value_type(Type* elem);
 static Type* check_fstr(Node* node);
 static Type* check_funcref(Node* node, Type* expected);
 static Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
@@ -2159,6 +2161,19 @@ static Type* check_funcall(Node* node, Type* expected) {
             error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
         }
     }
+    // chr の定数範囲チェック（step 104）: 解決先が prelude の chr の
+    // ときだけ、定数が 0〜255 の範囲外なら位置つきエラー。実行時の
+    // 値は [char] の格納規則どおり下位1バイトになる（prelude の
+    // chr が共有キャッシュの回り込み添え字で実現する）。定数の
+    // 判定は const_int_value（リテラルの +, -, * を畳む）を使う。
+    // 利用者が別シグネチャで chr を定義した場合は、解決先が
+    // prelude でないので、その呼び出しには掛からない
+    if (nargs == 1 && callee->from_prelude && callee->len == 3 && !memcmp(callee->name, "chr", 3)) {
+        long v;
+        if (const_int_value(node->args, &v) && (v < 0 || v > 255)) {
+            error_node(node->args, "`chr`の引数は0〜255の範囲でなければなりませんが、`%ld`が指定されています", v);
+        }
+    }
     // 解決先を記録する。codegen はこれを見てラベルを出す（step 91）
     node->func = callee;
     return callee->return_type ? callee->return_type : &ty_unknown;
@@ -2288,14 +2303,15 @@ static Type* check_append(Node* node, Type* obj) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
     Type* expected_list[6] = {};
-    expected_list[0] = obj->elem;
+    // [char] へ追加する値は int の文字コード（step 104）
+    expected_list[0] = elem_value_type(obj->elem);
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     if (nargs != 1) {
         error_node(node, "`append`の引数は1個ですが、%d個が指定されています", nargs);
     } else if (arg_types[0]->kind != TY_UNKNOWN && obj->elem->kind != TY_UNKNOWN
-            && !type_equals(obj->elem, arg_types[0])) {
-        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています", type_text(obj->elem), type_text(arg_types[0]));
+            && !type_equals(elem_value_type(obj->elem), arg_types[0])) {
+        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています", type_text(elem_value_type(obj->elem)), type_text(arg_types[0]));
     } else if (nargs == 1 && obj->elem->kind == TY_UNKNOWN && arg_types[0]->kind != TY_UNKNOWN) {
         // 要素型がまだ決まっていない受け側は、この append で確定させる
         refine_append_target(recv, arg_types[0]);
@@ -2575,8 +2591,20 @@ static Type* check_mcall(Node* node) {
 }
 
 static Type* check_arraylit(Node* node, Type* expected) {
-    Type* elem = &ty_unknown;
     Type* elem_expected = expected && expected->kind == TY_ARRAY ? expected->elem : NULL;
+    // 期待型が [char] のリテラル（step 104）: 要素は int の文字
+    // コードで、格納は1バイトずつになる。文字列リテラルの糖衣展開
+    // （parse の char_array）がこの形で [char] を組み立てる
+    if (elem_expected && elem_expected->kind == TY_CHAR) {
+        for (Node* e = node->body; e; e = e->next) {
+            Type* et = check_node(e);
+            if (et->kind != TY_UNKNOWN && et->kind != TY_INT) {
+                error_node(e, "型`[char]`の要素は`int`の文字コードですが、`%s`が含まれています", type_text(et));
+            }
+        }
+        return array_type(&ty_char);
+    }
+    Type* elem = &ty_unknown;
     for (Node* e = node->body; e; e = e->next) {
         expected_type = elem_expected;
         Type* et = check_node(e);
@@ -2624,12 +2652,18 @@ static bool is_str_type(Type* t) {
     return o->len == 3 && !memcmp(o->name, "str", 3);
 }
 
+// 要素の格納形式から、要素を値として読んだときの型（step 104）。
+// [char] の要素は char のままでは値にならず、int の文字コードになる
+static Type* elem_value_type(Type* elem) {
+    return elem && elem->kind == TY_CHAR ? &ty_int : elem;
+}
+
 // 1段アクセスした後の要素の型。配列は要素型、str は `__getitem__`
 // の戻り型。str の段は通常の `s[i]` と全く同じ扱いで、戻り型は
 // prelude の定義に従うだけ（ここで int 前提の特別扱いはしない）
 static Type* stage_elem_type(Type* cont_type) {
     if (cont_type->kind == TY_ARRAY) {
-        return cont_type->elem;
+        return elem_value_type(cont_type->elem);
     }
     Function* fn = find_callable_arity(class_of(cont_type), "__getitem__", 11, 2);
     return fn ? fn->return_type : &ty_unknown;
@@ -2949,6 +2983,8 @@ static Type* check_pos_index(Node* node, Type* lt, Type* it) {
             cur->type = cur_elem;
         }
     }
+    // 最後の段が [char] の要素なら、値は int の文字コード（step 104）
+    cur_elem = elem_value_type(cur_elem);
     Node* nxt = node->next;
     *node = *cur;
     node->next = nxt;
@@ -2981,7 +3017,7 @@ static Type* check_index(Node* node) {
     if (it->kind != TY_UNKNOWN && it->kind != TY_INT) {
         error_node(node->right_child, "添え字には`int`が必要ですが、`%s`が指定されています", type_text(it));
     }
-    return lt->kind == TY_ARRAY ? lt->elem : &ty_unknown;
+    return lt->kind == TY_ARRAY ? elem_value_type(lt->elem) : &ty_unknown;
 }
 
 // ---- スライス（step 85） ----
@@ -3664,11 +3700,14 @@ static bool is_borrowable_place(Node* node) {
 }
 
 // 借用スロット（配列スロット = for の offset、添え字スロット =
-// idx_offset）の読み取りノードを作る
+// idx_offset）の読み取りノードを作る。合成ノードは再検査されない
+// 経路もあるため、記録済みの型もノードへ持たせる（codegen が
+// 要素サイズを判断するのに要る。step 104 の [char] で必要になった）
 static Node* borrow_slot_node(Node* for_node, int offset) {
     Node* slot = create_node(ND_LVAR);
     slot->offset = offset;
     slot->tok = for_node->tok;
+    slot->type = local_types[offset / 8];
     return slot;
 }
 
@@ -3866,6 +3905,97 @@ static bool check_iter_protocol(Node* node, Type* iterable,
     return protocol_ok;
 }
 
+// ---- 共有 str の書き戻しガード（step 104）の部品 ----
+
+// 一時スロットの読み取りノード（型つき。借用スロットの
+// borrow_slot_node と同じ流儀）
+static Node* guard_slot_node(int offset, Type* type, Token* tok) {
+    Node* slot = create_node(ND_LVAR);
+    slot->offset = offset;
+    slot->type = type;
+    slot->tok = tok;
+    return slot;
+}
+
+// 場所の動的部分を一時スロットへ退避する代入を作る。場所の借用で
+// あって値の束縛ではないため、束縛コピーはしない（check_assign が
+// 複合代入の対象を退避するときと同じ）。退避先は名前付きローカル
+// ではない一時スロットなので、Drop の候補には入らない
+static Node* make_capture_assign(int offset, Node* value) {
+    local_types[offset / 8] = value->type;
+    Node* slot = create_node(ND_LVAR);
+    slot->offset = offset;
+    slot->type = value->type;
+    slot->tok = value->tok;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = slot;
+    assign->right_child = value;
+    assign->type = value->type;
+    assign->tok = value->tok;
+    assign->no_bind_copy = true;
+    return assign;
+}
+
+// 検査済みの場所ノードの浅い複製（型・フィールドオフセット等の
+// 注釈ごと引き継ぎ、子だけ差し替える）。同じノードを複数箇所へ
+// 置くと後段の走査が部分木を二重に辿るため、代入先・読み取り・
+// 反復対象にはそれぞれ別の複製を使う
+static Node* dup_place(Node* place, Node* left, Node* right) {
+    Node* d = create_node(place->kind);
+    *d = *place;
+    d->next = NULL;
+    if (left) {
+        d->left_child = left;
+    }
+    if (right) {
+        d->right_child = right;
+    }
+    return d;
+}
+
+// 退避スロット経由で場所を読み直すノードを作る（place は
+// MEMBER / INDEX の検査済みノード）
+static Node* place_via_slots(Node* for_node, Node* place) {
+    int base_off = for_node->place_offset;
+    Node* left = guard_slot_node(base_off, place->left_child->type, place->tok);
+    Node* right = NULL;
+    if (place->kind == ND_INDEX) {
+        right = guard_slot_node(base_off + 8, place->right_child->type, place->tok);
+    }
+    return dup_place(place, left, right);
+}
+
+// __copy_str(arg) の呼び出し（検査済みの形で合成する）
+static Node* make_copy_str_call(Node* arg, Type* str_type, Function* copy_fn) {
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__copy_str";
+    call->len = 10;
+    call->tok = arg->tok;
+    call->args = arg;
+    call->func = copy_fn;
+    call->type = str_type;
+    return call;
+}
+
+// 書き戻しガードの対象になる「実在の格納場所」か。根は変数・
+// グローバル・捕捉で、実フィールド（プロパティは除く）と添え字
+// だけを辿る（借用モードの is_borrowable_place と同じ歩き方に、
+// 捕捉の根を加えたもの）
+static bool is_assignable_place(Node* node) {
+    switch (node->kind) {
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+            return true;
+        case ND_MEMBER:
+            return !node->func && is_assignable_place(node->left_child);
+        case ND_INDEX:
+            return is_assignable_place(node->left_child);
+        default:
+            return false;
+    }
+}
+
 static Type* check_for(Node* node) {
     Type* iterable = check_node(node->init);
     // プロトコル検査。壊れている場合は protocol_ok を倒し、while への
@@ -3880,6 +4010,62 @@ static Type* check_for(Node* node) {
     Type* elem = &ty_unknown;
     bool protocol_ok = check_iter_protocol(node, iterable, &klass, &iklass,
             &iter_fn, &has_next_fn, &next_fn, &set_current_fn, &elem);
+
+    // 共有インスタンスの書き戻しガード（step 104。2026-11-29 先輩
+    // 決定「書き戻しのときだけコピーを差し込む」）: 文字列リテラルと
+    // `s[i]` の1文字 str は共有インスタンスなので、本体にループ
+    // 変数への代入（__set_current__ による書き戻し）があると、共有先
+    // まで書き換わってしまう。書き戻しがある場合だけ、反復を始める
+    // 前に私物の複製へ差し替える:
+    //   - 反復対象が実在の格納場所（変数・グローバル・捕捉・
+    //     フィールド・添え字）なら、その場所自体を複製で付け替える。
+    //     書き戻しは付け替え後の複製へ届くので、機能は従来どおり
+    //     働く。場所の動的部分（コンテナ・添え字）は一時スロットへ
+    //     1回だけ評価する（複合代入の退避と同じ方式）
+    //   - それ以外の式（リテラル・`s[i]`・呼び出し結果・連結
+    //     など）は、式自体を __copy_str で包む
+    // 書き戻しの無い反復には何もしない（読み取りはゼロコピーの
+    // まま）。差し込む文（pre_stmts）は ND_BLOCK 化の際に get_iter
+    // の前へつなぐ
+    // 既知の制限: 反復対象が外側の借用ループ（配列）のループ変数
+    // そのものの場合、付け替えはその変数のスロットへ入るが、外側の
+    // 書き戻しの要否は本体の検査前に決まるため、外側の配列へは
+    // 伝わらない（本体の中では付け替え後の値が見える。共有が壊れる
+    // ことはない）
+    Node* pre_stmts = NULL;
+    if (protocol_ok && set_current_fn && is_str_type(iterable)
+            && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
+            && find_var_assign(node->then, node->left_child)) {
+        Function* copy_fn = find_callable(NULL, "__copy_str", 10);
+        if (copy_fn && is_assignable_place(node->init)) {
+            Node* place = node->init;
+            Node* rebind = create_node(ND_ASSIGN);
+            rebind->tok = place->tok;
+            rebind->type = iterable;
+            if (place->kind == ND_MEMBER || place->kind == ND_INDEX) {
+                Node* cap = make_capture_assign(node->place_offset, place->left_child);
+                Node* tail = cap;
+                if (place->kind == ND_INDEX) {
+                    Node* cap2 = make_capture_assign(node->place_offset + 8, place->right_child);
+                    tail->next = cap2;
+                    tail = cap2;
+                }
+                rebind->left_child = place_via_slots(node, place);
+                rebind->right_child = make_copy_str_call(place_via_slots(node, place), iterable, copy_fn);
+                tail->next = rebind;
+                node->init = place_via_slots(node, place);
+                pre_stmts = cap;
+            } else {
+                // 変数そのものが場所: 動的部分は無いので、そのまま
+                // 付け替える。反復対象の読み取りは元のノードを使う
+                rebind->left_child = dup_place(place, NULL, NULL);
+                rebind->right_child = make_copy_str_call(dup_place(place, NULL, NULL), iterable, copy_fn);
+                pre_stmts = rebind;
+            }
+        } else if (copy_fn) {
+            node->init = make_copy_str_call(node->init, iterable, copy_fn);
+        }
+    }
 
     Node* get_iter = create_node(ND_ASSIGN);
     get_iter->left_child = iter_slot_node(node);
@@ -4088,6 +4274,7 @@ static Type* check_for(Node* node) {
         return &ty_unknown;
     }
     node->kind = ND_BLOCK;
+    Node* chain_head;
     if (node->els) {
         // break しなかったときだけ else 節が動くよう、フラグつきでつなぐ
         Node* flag_init = create_node(ND_ASSIGN);
@@ -4102,13 +4289,25 @@ static Type* check_for(Node* node) {
         cond->offset = (int)node->val;
         if_node->cond = cond;
         if_node->then = node->els;
-        node->body = flag_init;
         flag_init->next = get_iter;
         get_iter->next = loop;
         loop->next = if_node;
+        chain_head = flag_init;
     } else {
-        node->body = get_iter;
         get_iter->next = loop;
+        chain_head = get_iter;
+    }
+    if (pre_stmts) {
+        // 書き戻しガードの差し込み文（場所の退避と複製への付け
+        // 替え）は、イテレータ取得より前に1回だけ実行する
+        Node* tail = pre_stmts;
+        while (tail->next) {
+            tail = tail->next;
+        }
+        tail->next = chain_head;
+        node->body = pre_stmts;
+    } else {
+        node->body = chain_head;
     }
     // 借用経路と同じく、本体と else 節は連鎖の中へ移したので元の
     // フィールドからは切り離す（二重辿りによる指数時間を避ける）
@@ -4606,7 +4805,7 @@ static Type* check_node(Node* node) {
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
-    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION) {
+    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY) {
         my_expected = expected_type;
     }
     expected_type = NULL;
@@ -4728,6 +4927,13 @@ static Type* check_node(Node* node) {
                 error_node(node->right_child, "長さには`int`が必要ですが、`%s`が指定されています", type_text(len));
             }
             result = array_type(fill);
+            // 期待型が [char] で fill が int なら、要素は1バイト格納
+            // になる（step 104）: `x: [char] = [0; n]`
+            if (my_expected && my_expected->kind == TY_ARRAY
+                    && my_expected->elem && my_expected->elem->kind == TY_CHAR
+                    && fill->kind == TY_INT) {
+                result = my_expected;
+            }
             break;
         }
         case ND_COPY:
