@@ -6634,18 +6634,29 @@ static bool check_init_if(Node* n, Class* klass, bool* assigned, int nfields) {
     return then_ends && else_ends;
 }
 
+// 代入文が self のフィールドへの代入なら、初期化済みに印を付ける
+static void mark_init_assign(Node* assign, bool* assigned) {
+    Node* lhs = assign->left_child;
+    if (lhs && lhs->kind == ND_MEMBER && lhs->left_child
+            && lhs->left_child->kind == ND_LVAR && lhs->left_child->offset == 8) {
+        assigned[lhs->offset / 8] = true;
+    }
+}
+
 static bool check_init_stmt(Node* n, Class* klass, bool* assigned, int nfields) {
     switch (n->kind) {
-        case ND_ASSIGN: {
-            Node* lhs = n->left_child;
-            if (lhs->kind == ND_MEMBER && lhs->left_child->kind == ND_LVAR && lhs->left_child->offset == 8) {
-                assigned[lhs->offset / 8] = true;
-            }
+        case ND_ASSIGN:
+            mark_init_assign(n, assigned);
             return false;
-        }
         case ND_BLOCK:
             return check_init_stmts(n->body, klass, assigned, nfields);
         case ND_RETURN:
+            // return の値そのものが代入式の形（`return self.x = v;` や
+            // 末尾書き換えで return になった末尾代入）では、代入が
+            // 実行されてから return するので、初期化として数える
+            if (n->left_child && n->left_child->kind == ND_ASSIGN) {
+                mark_init_assign(n->left_child, assigned);
+            }
             check_init_complete(klass, assigned);
             return true;
         case ND_BREAK:
