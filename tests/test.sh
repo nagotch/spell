@@ -688,6 +688,18 @@ one_io_test "def main() { a = in[2][3]; print(a[1][2]); return 0; }" "1 2 3 4 5 
 one_io_test "def main() { s = in_str; print(s); return 0; }" "hello world\n" "hello\n"
 one_io_test "def main() { s = in_str[2]; print(s[1]); return 0; }" "aa bb\n" "bb\n"
 one_io_test "def main() { s = in_line; print(s); return 0; }" "hello world\n" "hello world\n"
+# step 107: 一括読み（バッファ＋カーソル）。振る舞いが getchar 実装と
+# 一致すること（空白の読み飛ばし・終端1文字の消費・EOF 境界）
+one_io_test "def main() { a = read_int(); b = read_int(); c = read_int(); d = read_int(); print(a); print(b); print(c); print(d); return 0; }" "  -12\n\n30  7" "-12\n30\n7\n0\n"
+one_io_test "def main() { s = read_token(); t = read_tokens(2); print(s); print(t[0]); print(t[1]); u = read_token(); print(u.len); return 0; }" "aa  bb\tcc" "aa\nbb\ncc\n0\n"
+one_io_test "def main() { a = read_line(); b = read_line(); c = read_line(); print(a.len); print(a); print(b); print(c.len); return 0; }" "\nabc\ndef" "0\n\nabc\n3\n"
+one_io_test "def main() { a = read_line(); print(a); return 0; }" "a\r\nb\n" "a\r\n"
+one_io_test "def main() { n = read_int(); s = read_line(); print(n); print(s); return 0; }" "12\nabc\n" "12\nabc\n"
+one_io_test "def main() { n = read_int(); r = read_str(); print(n); print(r.len); print(r); return 0; }" "5\nAB\nCD" "5\n5\nAB\nCD\n"
+one_io_test "def main() { r = read_str(); print(r.len); t = read_token(); print(t.len); i = read_int(); print(i); return 0; }" "ab cd" "5\n0\n0\n"
+one_io_test "def main() { >>n; >>a[n]; s = 0; for x in a { s = s + x; } print(s); >>>w; print(w); return 0; }" "3\n10 20 30\nword\n" "60\nword\n"
+one_io_test "def main() { a = read_ints(3); print(a[0] + a[1] + a[2]); g = read_ints2(1, 2); print(g[0][0] + g[0][1]); d = read_ints_dec(2); print(d[0]); print(d[1]); return 0; }" "1 2 3 4 5 10 20" "6\n9\n9\n19\n"
+one_io_test "def main() { print(read_int()); print(read_token().len); print(read_line().len); print(read_str().len); return 0; }" "" "0\n0\n0\n0\n"
 one_io_test "def main() { >> x; << x; return 0; }" "9\n" "9\n"
 one_io_test "def main() {
     >> x
