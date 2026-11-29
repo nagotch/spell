@@ -1590,9 +1590,75 @@ class Pos3 {
     }
 }
 
+// 入力の一括読み（step 107）: 最初の入力操作のときに標準入力の
+// 全内容を一度だけ読み、グローバルなバッファとカーソルで保持する。
+// 以後の read_int / read_token / read_line / read_str はバッファ上を
+// 進むだけになり、1文字ごとの getchar 呼び出しが消える。読み込みは
+// 遅延実行（入力を使わないプログラムは標準入力でブロックしない）。
+// バッファはグローバルなので Drop の対象にはならない。
+// 注意: 利用者が getchar() を直接呼ぶと読み位置がずれる（バッファに
+// 取り込まれた分は stdio 側から読めない）。一括読みの速さを優先する
+// 判断で、この不整合は許容する
+__stdin_buf: [char] = [];
+__stdin_pos = 0;
+__stdin_len = 0;
+__stdin_ready = 1 == 0;
+
+def __ensure_stdin() {
+    if (!__stdin_ready) {
+        __stdin_ready = 1 == 1;
+        __stdin_buf = __spell_read_stdin_chars();
+        __stdin_len = __stdin_buf.len;
+        // 末尾に番兵として 0 を1つ足す。read_int の内側ループが
+        // 「まだバッファ内か」の判定なしに次の文字を覗けるように
+        // するため（0 は空白でも数字でも符号でもないので、番兵に
+        // 当たると読み取りループが EOF のときと同じ形で止まる）。
+        // 有効な長さは __stdin_len で管理し、番兵が読み取り結果に
+        // 現れることはない
+        __stdin_buf.append(0);
+    }
+}
+
+// 読み取り関数群は、カーソル位置の文字を c に覗きながら進む形に
+// してある（添え字アクセスは1文字につき1回だけ。条件式の中で
+// 繰り返し添え字を引くと、回り込み判定つきの生成コードが文字ごとに
+// 数回走って getchar 実装より遅くなるため）。pos は「c が覗いている
+// 文字の位置」で、最後に終端の1文字分を進めて __stdin_pos へ戻す
 def read_ints(n: int) -> [int] {
     a = [0; n];
-    for i in n { a[i] = read_int(); }
+    if (n == 0) { return a; }
+    if (!__stdin_ready) { __ensure_stdin(); }
+    // read_int を1個ずつ呼ぶ形だと、呼び出しと読み位置の出し入れが
+    // 個数分だけ乗るため、解析の芯をここにも書いて一括で読む。
+    // 読み位置の進み方（空白の読み飛ばし・符号・終端1文字の消費）は
+    // read_int と完全に揃えてある
+    slen = __stdin_len;
+    pos = __stdin_pos;
+    c = __stdin_buf[pos];
+    i = 0;
+    while (i < n) {
+        while (c == 32 || c == 10 || c == 13 || c == 9) {
+            pos = pos + 1;
+            c = __stdin_buf[pos];
+        }
+        is_negative = 0;
+        if (c == 45) {
+            is_negative = 1;
+            pos = pos + 1;
+            c = __stdin_buf[pos];
+        }
+        v = 0;
+        while (48 <= c && c <= 57) {
+            v = v * 10 + c - 48;
+            pos = pos + 1;
+            c = __stdin_buf[pos];
+        }
+        if (pos < slen) { pos = pos + 1; c = __stdin_buf[pos]; }
+        if (is_negative) { v = -v; }
+        a[i] = v;
+        i = i + 1;
+    }
+    __stdin_pos = pos;
     return a;
 }
 
@@ -1609,25 +1675,25 @@ def read_ints_dec(n: int) -> [int] {
 }
 
 def read_token() -> str {
-    cap = 64;
-    buf: [char] = [0; cap];
-    n = 0;
-    char = getchar();
-    while (char == 32 || char == 10 || char == 13 || char == 9) { char = getchar(); }
-    while (char != -1 && char != 32 && char != 10 && char != 13 && char != 9) {
-        if (n == cap) {
-            bigger: [char] = [0; cap * 2];
-            for i in n { bigger[i] = buf[i]; }
-            buf = bigger;
-            cap = cap * 2;
-        }
-        buf[n] = char;
-        n = n + 1;
-        char = getchar();
+    if (!__stdin_ready) { __ensure_stdin(); }
+    n = __stdin_len;
+    pos = __stdin_pos;
+    c = -1;
+    if (pos < n) { c = __stdin_buf[pos]; }
+    while (c == 32 || c == 10 || c == 13 || c == 9) {
+        pos = pos + 1;
+        if (pos < n) { c = __stdin_buf[pos]; } else { c = -1; }
     }
-    r: [char] = [0; n];
-    for i in n { r[i] = buf[i]; }
-    return str(r);
+    start = pos;
+    while (c != -1 && c != 32 && c != 10 && c != 13 && c != 9) {
+        pos = pos + 1;
+        if (pos < n) { c = __stdin_buf[pos]; } else { c = -1; }
+    }
+    end = pos;
+    // 終端の区切り文字も消費する（getchar 実装の読み位置と揃える）
+    if (pos < n) { pos = pos + 1; }
+    __stdin_pos = pos;
+    return str(__stdin_buf[start:end]);
 }
 
 def read_tokens(n: int) -> [str] {
@@ -1638,24 +1704,21 @@ def read_tokens(n: int) -> [str] {
 }
 
 def read_line() -> str {
-    cap = 64;
-    buf: [char] = [0; cap];
-    n = 0;
-    char = getchar();
-    while (char != -1 && char != 10) {
-        if (n == cap) {
-            bigger: [char] = [0; cap * 2];
-            for i in n { bigger[i] = buf[i]; }
-            buf = bigger;
-            cap = cap * 2;
-        }
-        buf[n] = char;
-        n = n + 1;
-        char = getchar();
+    if (!__stdin_ready) { __ensure_stdin(); }
+    n = __stdin_len;
+    start = __stdin_pos;
+    pos = start;
+    c = -1;
+    if (pos < n) { c = __stdin_buf[pos]; }
+    while (c != -1 && c != 10) {
+        pos = pos + 1;
+        if (pos < n) { c = __stdin_buf[pos]; } else { c = -1; }
     }
-    r: [char] = [0; n];
-    for i in n { r[i] = buf[i]; }
-    return str(r);
+    end = pos;
+    // 行末の改行も消費する（getchar 実装の読み位置と揃える）
+    if (pos < n) { pos = pos + 1; }
+    __stdin_pos = pos;
+    return str(__stdin_buf[start:end]);
 }
 
 def print_yn(b: bool) {
@@ -1668,21 +1731,36 @@ def __count_range(n: int) -> Range {
 }
 
 def read_int() -> int {
-    char = getchar();
+    if (!__stdin_ready) { __ensure_stdin(); }
+    n = __stdin_len;
+    pos = __stdin_pos;
+    // pos は常に n 以下（読み取り側が保つ不変条件）で、バッファの
+    // 末尾には番兵の 0 があるため、範囲判定なしに覗いてよい
+    c = __stdin_buf[pos];
     // 先行する空白は読み飛ばす（read_token と揃える。step 87。これが
     // 無いと、空白が2つ以上続いたり入力の先頭に空白があると 0 を
     // 返して以降の読みが全部ずれる）
-    while (char == 32 || char == 10 || char == 13 || char == 9) { char = getchar(); }
-    ret=0;
+    while (c == 32 || c == 10 || c == 13 || c == 9) {
+        pos = pos + 1;
+        c = __stdin_buf[pos];
+    }
     is_negative = 0;
-    if (char == 45) {
+    if (c == 45) {
         is_negative = 1;
-        char = getchar();
+        pos = pos + 1;
+        c = __stdin_buf[pos];
     }
-    while (48 <= char && char <= 57) {
-        ret = ret * 10 + char - 48;
-        char = getchar();
+    ret = 0;
+    while (48 <= c && c <= 57) {
+        ret = ret * 10 + c - 48;
+        pos = pos + 1;
+        c = __stdin_buf[pos];
     }
+    // 数字の直後の1文字（区切り）も消費する。getchar 実装では終端の
+    // 1文字を読み過ぎて捨てていたため、read_line などと混ぜたときの
+    // 読み位置を従来と揃える
+    if (pos < n) { pos = pos + 1; }
+    __stdin_pos = pos;
     if (is_negative) {
         ret = -ret;
     }
@@ -1690,26 +1768,10 @@ def read_int() -> int {
 }
 
 def read_str() -> str {
-    cap = 64;
-    buf: [char] = [0; cap];
-    n = 0;
-    char = getchar();
-    while (char != -1) {
-        if (n == cap) {
-            bigger: [char] = [0; cap * 2];
-            for i in n { bigger[i] = buf[i]; }
-            buf = bigger;
-            cap = cap * 2;
-        }
-        buf[n] = char;
-        char = getchar();
-        n=n+1;
-    }
-    r_str: [char] = [0; n];
-    for i in n {
-        r_str[i]=buf[i];
-    }
-    return str(r_str);
+    if (!__stdin_ready) { __ensure_stdin(); }
+    start = __stdin_pos;
+    __stdin_pos = __stdin_len;
+    return str(__stdin_buf[start:__stdin_len]);
 }
 
 def print_int(n: int) {

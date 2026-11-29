@@ -960,6 +960,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_WRITE_FILE_CHARS: return "__rt_spell_write_file_chars";
         case BUILTIN_STDERR_CHARS: return "__rt_spell_stderr_chars";
         case BUILTIN_EXIT: return "__rt_spell_exit";
+        case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
     }
     return NULL;
 }
@@ -1969,6 +1970,71 @@ static void emit_rt_read_file_chars() {
     printf("  ret\n");
 }
 
+// 標準入力（fd 0）の全内容を [char] 配列として読む（step 107 の
+// 一括読み用）。read が 0（EOF）か負（エラー）を返したら、そこまで
+// 読めた内容を返す。stderr への書き出し（fd 2 への write）と同じく、
+// stdio の FILE* には触らない
+static void emit_rt_read_stdin_chars() {
+    printf("__rt_spell_read_stdin_chars:\n");
+    printf("  push rbp\n");
+    printf("  mov rbp, rsp\n");
+    printf("  push rbx\n");
+    printf("  push r12\n");
+    printf("  push r13\n");
+    printf("  sub rsp, 8\n");
+    printf("  xor rbx, rbx\n");
+    printf("  xor r12, r12\n");
+    printf("  xor r13, r13\n");
+    printf(".Lrt_stdin_loop:\n");
+    printf("  cmp r12, r13\n");
+    printf("  jb .Lrt_stdin_read\n");
+    printf("  cmp r13, 0\n");
+    printf("  jne .Lrt_stdin_double\n");
+    printf("  mov r13, 65536\n");
+    printf("  jmp .Lrt_stdin_grow\n");
+    printf(".Lrt_stdin_double:\n");
+    printf("  add r13, r13\n");
+    printf(".Lrt_stdin_grow:\n");
+    printf("  mov rdi, rbx\n");
+    printf("  mov rsi, r13\n");
+    printf("  call realloc\n");
+    printf("  test rax, rax\n");
+    printf("  je .Lrt_stdin_done\n");
+    printf("  mov rbx, rax\n");
+    printf(".Lrt_stdin_read:\n");
+    printf("  xor rdi, rdi\n");
+    printf("  lea rsi, [rbx+r12]\n");
+    printf("  mov rdx, r13\n");
+    printf("  sub rdx, r12\n");
+    printf("  call read\n");
+    printf("  cmp rax, 0\n");
+    printf("  jle .Lrt_stdin_done\n");
+    printf("  add r12, rax\n");
+    printf("  jmp .Lrt_stdin_loop\n");
+    printf(".Lrt_stdin_done:\n");
+    printf("  mov rdi, r12\n");
+    printf("  add rdi, 16\n");
+    printf("  call malloc\n");
+    printf("  mov [rax], r12\n");
+    printf("  mov [rax+8], r12\n");
+    printf("  mov [rsp], rax\n");
+    printf("  test r12, r12\n");
+    printf("  je .Lrt_stdin_ret\n");
+    printf("  lea rdi, [rax+16]\n");
+    printf("  mov rsi, rbx\n");
+    printf("  mov rdx, r12\n");
+    printf("  call memcpy\n");
+    printf(".Lrt_stdin_ret:\n");
+    printf("  mov rax, [rsp]\n");
+    printf("  add rax, 16\n");
+    printf("  add rsp, 8\n");
+    printf("  pop r13\n");
+    printf("  pop r12\n");
+    printf("  pop rbx\n");
+    printf("  pop rbp\n");
+    printf("  ret\n");
+}
+
 static void emit_rt_io_ok() {
     printf("__rt_spell_io_ok:\n");
     printf("  mov rax, [rip + __spell_io_status]\n");
@@ -2230,6 +2296,9 @@ static void emit_runtime_helpers(int used) {
     }
     if (used & (1 << BUILTIN_READ_FILE_CHARS)) {
         emit_rt_read_file_chars();
+    }
+    if (used & (1 << BUILTIN_READ_STDIN_CHARS)) {
+        emit_rt_read_stdin_chars();
     }
     if (used & (1 << BUILTIN_IO_OK)) {
         emit_rt_io_ok();

@@ -148,6 +148,7 @@ typedef enum {
     BUILTIN_WRITE_FILE_CHARS,
     BUILTIN_STDERR_CHARS,
     BUILTIN_EXIT,
+    BUILTIN_READ_STDIN_CHARS,
 } SpellBuiltin;
 
 typedef enum {
