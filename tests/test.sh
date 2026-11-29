@@ -758,6 +758,27 @@ one_reach_test() {
     rm -f reach.sp reach.s reach.c
 }
 
+# NASM 変換（AtCoder 提出経路）の回帰ガード: 生成 asm を nasm2gas.py で
+# 変換した結果に、GAS 専用ディレクティブが残っていないことを見る。
+# step 104 の .data 追加で .quad / .byte / .balign が未変換のまま残り
+# AtCoder で CE になった事故の再発防止（nasm 本体は要らない検査）
+one_nasm_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > nasmchk.sp
+    "$SPELL" -S -o nasmchk nasmchk.sp
+    python3 ../tools/nasm2gas.py nasmchk.sp < nasmchk.s > nasmchk.asm
+    if grep -Eq '^[[:space:]]*\.(quad|byte|balign|data|bss|text|zero|global|intel_syntax|section)\b' nasmchk.asm; then
+        echo "nasm test failed: GAS directive left unconverted: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f nasmchk.sp nasmchk.s nasmchk.asm
+}
+
+one_nasm_test "g = \"global\"; def main() { s = \"hello\"; e = \"\"; t = f\"v={1}\"; print(s + t + e + g); return 0; }"
+
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
 one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars" "_uprintln"

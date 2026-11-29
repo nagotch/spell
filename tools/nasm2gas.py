@@ -26,6 +26,7 @@ externs = sorted(called - defined)
 
 out = ['default rel']
 out += [f'extern {name}' for name in externs]
+section = None
 for line in src.splitlines():
     if line.startswith('.intel_syntax') or line.startswith('.section'):
         continue
@@ -33,13 +34,28 @@ for line in src.splitlines():
     line = line.replace('movzb', 'movzx')
     # GAS の `qword ptr [...]` は NASM では ptr を付けない
     line = re.sub(r'\b(qword|dword|word|byte) ptr ', r'\1 ', line)
-    # GAS のセクション指定と .bss の領域確保を NASM 形式へ
+    # GAS のセクション指定とデータ定義を NASM 形式へ。
+    # .data は step 104 の文字列リテラル静的配置で新たに現れた
     if line == '.bss':
+        section = 'bss'
         line = 'section .bss'
     elif line == '.text':
+        section = 'text'
         line = 'section .text'
+    elif line == '.data':
+        section = 'data'
+        line = 'section .data'
     else:
-        line = re.sub(r'^(\s*)\.zero\s+(\d+)\s*$', r'\1resb \2', line)
+        if section == 'bss':
+            line = re.sub(r'^(\s*)\.zero\s+(\d+)\s*$', r'\1resb \2', line)
+        else:
+            line = re.sub(r'^(\s*)\.zero\s+(\d+)\s*$', r'\1times \2 db 0', line)
+        line = re.sub(r'^(\s*)\.quad\s+', r'\1dq ', line)
+        line = re.sub(r'^(\s*)\.byte\s+', r'\1db ', line)
+        if section == 'bss':
+            line = re.sub(r'^(\s*)\.balign\s+(\d+)\s*$', r'\1alignb \2', line)
+        else:
+            line = re.sub(r'^(\s*)\.balign\s+(\d+)\s*$', r'\1align \2', line)
     # GAS の [rip + x] は NASM では default rel 前提で [x] と書く
     line = re.sub(r'\[rip \+ ([^\]]+)\]', r'[\1]', line)
     m = re.match(r'^(\s*call\s+)([A-Za-z_][\w]*)\s*$', line)
