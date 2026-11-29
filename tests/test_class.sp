@@ -1329,6 +1329,48 @@ def t100() {
     return c.v;
 }
 
+// step 108: Dict の要素へのメソッド呼び出し（d[k].append(v) が届く）
+def t101() {
+    d: Dict<str, [int]> = Dict(zero_array);
+    d["a"] = [1];
+    n = d["a"].append(2);
+    i = 0;
+    while (i < 20) { d["a"].append(i); i = i + 1; }
+    return n * 100000 + d["a"].len * 1000 + d["a"].sum();
+}
+def t102() {
+    d: Dict<str, [int]> = Dict(zero_array);
+    d["new"].append(42);
+    r = d["new"].len * 100 + d["new"][0];
+    if (d.has("new")) { r = r + 10000; }
+    return r;
+}
+kcell108 = [0];
+def nextk108() -> str { kcell108[0] = kcell108[0] + 1; return "k"; }
+def t103() {
+    d: Dict<str, [int]> = Dict(zero_array);
+    d[nextk108()].append(7);
+    return kcell108[0] * 100 + d["k"][0];
+}
+def t104() {
+    xs = [3, 1, 3, 2, 1, 3];
+    pos: Dict<int, [int]> = Dict(zero_array);
+    j = 0;
+    for x in xs {
+        pos[x].append(j);
+        j = j + 1;
+    }
+    return pos[3].len * 10000 + pos[3][2] * 100 + pos[1].len * 10 + pos[2].len;
+}
+def t105() {
+    d: Dict<str, [int]> = Dict(zero_array);
+    d["a"] = [3, 1, 2];
+    d["a"].sort();
+    c = d["a"];
+    d["a"].append(99);
+    return d["a"].sum() * 1000 + d["a"][0] * 100 + c.len * 10 + d["a"].len;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -1431,6 +1473,11 @@ def main() {
     mark(98); fails=fails+check(t098(), 0);
     mark(99); fails=fails+check(t099(), 31);
     mark(100); fails=fails+check(t100(), 42);
+    mark(101); fails=fails+check(t101(), 222193);
+    mark(102); fails=fails+check(t102(), 10142);
+    mark(103); fails=fails+check(t103(), 107);
+    mark(104); fails=fails+check(t104(), 30521);
+    mark(105); fails=fails+check(t105(), 105134);
 
     print_str("done"); putchar(10);
     return fails > 0;
