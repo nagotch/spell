@@ -296,6 +296,17 @@ def t066() {
     return 0;
 }
 
+// step 101: 条件付きで束縛される配列ローカルと早期 return。
+// 束縛されなかった経路でも、された経路でも値は変わらない
+def pick101(n: int) { if (n > 0) { a = [1, 2, 3]; if (n > 1) { return a[0] + a[2]; } return a[1]; } return 7; }
+def t067() { return pick101(0) * 100 + pick101(1) * 10 + pick101(2); }
+// step 101: 再帰の各フレームで配列ローカルが解放される
+def depth101(n: int) { a = [n, n + 1]; if (n <= 0) { return a[0] + a[1]; } return a[0] + depth101(n - 1); }
+def t068() { return depth101(50); }
+// step 101: ラムダに捕捉された変数はドロップされない（捕捉先が
+// 生きている間、付け替えも安全でなければならない）
+def t069() { a = [1, 2, 3]; f = fn() -> int { a.append(4); return a.len; }; r = f(); a = [9]; return r * 100 + a.len * 10 + a[0]; }
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -378,6 +389,9 @@ def main() {
     mark(67); fails=fails+check(t064(), 101);
     mark(68); fails=fails+check(t065(), 2923);
     mark(69); fails=fails+check(t066(), 2921);
+    mark(70); fails=fails+check(t067(), 724);
+    mark(71); fails=fails+check(t068(), 1276);
+    mark(72); fails=fails+check(t069(), 419);
 
     print_str("done"); putchar(10);
     return fails > 0;
