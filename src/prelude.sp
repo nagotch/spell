@@ -454,7 +454,7 @@ class array<T> {
 
     def __mul__(self, n: int) -> [T] {
         if (self.len == 0) { return []; }
-        r = [self[0]; self.len * n];
+        r: [T] = [self[0]; self.len * n];
         i = 0;
         while (i < n) {
             j = 0;
@@ -477,7 +477,7 @@ class array<T> {
 
     def rev(self) -> [T] {
         if (self.len == 0) { return []; }
-        r = [self[0]; self.len];
+        r: [T] = [self[0]; self.len];
         i = 0;
         while (i < self.len) {
             r[i] = self[self.len - 1 - i];
@@ -544,7 +544,7 @@ class array<T> {
     // sort と共有する
     def sorted(self) -> [T] {
         if (self.len == 0) { return []; }
-        r = [self[0]; self.len];
+        r: [T] = [self[0]; self.len];
         i = 0;
         n = self.len;
         while (i < n) {
@@ -612,7 +612,7 @@ class array<T> {
     def __slice__(self, lo: int, hi: int) -> [T] {
         n = hi - lo;
         if (n == 0) { return []; }
-        r = [self[lo]; n];
+        r: [T] = [self[lo]; n];
         i = 0;
         while (i < n) {
             r[i] = self[lo + i];

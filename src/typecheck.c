@@ -542,6 +542,7 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
 }
 
 static Type* check_node(Node* node);
+static Type* elem_value_type(Type* elem);
 static Type* check_fstr(Node* node);
 static Type* check_funcref(Node* node, Type* expected);
 static Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
@@ -2134,6 +2135,28 @@ static Type* check_funcall(Node* node, Type* expected) {
             error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
         }
     }
+    // chr の定数範囲チェック（step 104）: 定数が 0〜255 の範囲外
+    // なら位置つきエラー。実行時の値は [char] の格納規則どおり
+    // 下位1バイトになる（prelude の chr が共有キャッシュの回り込み
+    // 添え字で実現する）
+    if (nargs == 1 && node->len == 3 && !memcmp(node->name, "chr", 3)) {
+        Node* a = node->args;
+        long v = 0;
+        bool is_const = false;
+        if (a->kind == ND_NUM) {
+            v = a->val;
+            is_const = true;
+        } else if (a->kind == ND_BINOP && a->op.binop == OP_SUB
+                && a->left_child->kind == ND_NUM && a->left_child->val == 0
+                && a->right_child->kind == ND_NUM) {
+            // 単項マイナスは `0 - x` の形で組まれている
+            v = -a->right_child->val;
+            is_const = true;
+        }
+        if (is_const && (v < 0 || v > 255)) {
+            error_node(a, "`chr`の引数は0〜255の範囲でなければなりませんが、`%ld`が指定されています", v);
+        }
+    }
     // 解決先を記録する。codegen はこれを見てラベルを出す（step 91）
     node->func = callee;
     return callee->return_type ? callee->return_type : &ty_unknown;
@@ -2263,14 +2286,15 @@ static Type* check_append(Node* node, Type* obj) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
     Type* expected_list[6] = {};
-    expected_list[0] = obj->elem;
+    // [char] へ追加する値は int の文字コード（step 104）
+    expected_list[0] = elem_value_type(obj->elem);
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     if (nargs != 1) {
         error_node(node, "`append`の引数は1個ですが、%d個が指定されています", nargs);
     } else if (arg_types[0]->kind != TY_UNKNOWN && obj->elem->kind != TY_UNKNOWN
-            && !type_equals(obj->elem, arg_types[0])) {
-        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています", type_text(obj->elem), type_text(arg_types[0]));
+            && !type_equals(elem_value_type(obj->elem), arg_types[0])) {
+        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています", type_text(elem_value_type(obj->elem)), type_text(arg_types[0]));
     } else if (nargs == 1 && obj->elem->kind == TY_UNKNOWN && arg_types[0]->kind != TY_UNKNOWN) {
         // 要素型がまだ決まっていない受け側は、この append で確定させる
         refine_append_target(recv, arg_types[0]);
@@ -2550,8 +2574,20 @@ static Type* check_mcall(Node* node) {
 }
 
 static Type* check_arraylit(Node* node, Type* expected) {
-    Type* elem = &ty_unknown;
     Type* elem_expected = expected && expected->kind == TY_ARRAY ? expected->elem : NULL;
+    // 期待型が [char] のリテラル（step 104）: 要素は int の文字
+    // コードで、格納は1バイトずつになる。文字列リテラルの糖衣展開
+    // （parse の char_array）がこの形で [char] を組み立てる
+    if (elem_expected && elem_expected->kind == TY_CHAR) {
+        for (Node* e = node->body; e; e = e->next) {
+            Type* et = check_node(e);
+            if (et->kind != TY_UNKNOWN && et->kind != TY_INT) {
+                error_node(e, "型`[char]`の要素は`int`の文字コードですが、`%s`が含まれています", type_text(et));
+            }
+        }
+        return array_type(&ty_char);
+    }
+    Type* elem = &ty_unknown;
     for (Node* e = node->body; e; e = e->next) {
         expected_type = elem_expected;
         Type* et = check_node(e);
@@ -2599,12 +2635,18 @@ static bool is_str_type(Type* t) {
     return o->len == 3 && !memcmp(o->name, "str", 3);
 }
 
+// 要素の格納形式から、要素を値として読んだときの型（step 104）。
+// [char] の要素は char のままでは値にならず、int の文字コードになる
+static Type* elem_value_type(Type* elem) {
+    return elem && elem->kind == TY_CHAR ? &ty_int : elem;
+}
+
 // 1段アクセスした後の要素の型。配列は要素型、str は `__getitem__`
 // の戻り型。str の段は通常の `s[i]` と全く同じ扱いで、戻り型は
 // prelude の定義に従うだけ（ここで int 前提の特別扱いはしない）
 static Type* stage_elem_type(Type* cont_type) {
     if (cont_type->kind == TY_ARRAY) {
-        return cont_type->elem;
+        return elem_value_type(cont_type->elem);
     }
     Function* fn = find_callable_arity(class_of(cont_type), "__getitem__", 11, 2);
     return fn ? fn->return_type : &ty_unknown;
@@ -2924,6 +2966,8 @@ static Type* check_pos_index(Node* node, Type* lt, Type* it) {
             cur->type = cur_elem;
         }
     }
+    // 最後の段が [char] の要素なら、値は int の文字コード（step 104）
+    cur_elem = elem_value_type(cur_elem);
     Node* nxt = node->next;
     *node = *cur;
     node->next = nxt;
@@ -2956,7 +3000,7 @@ static Type* check_index(Node* node) {
     if (it->kind != TY_UNKNOWN && it->kind != TY_INT) {
         error_node(node->right_child, "添え字には`int`が必要ですが、`%s`が指定されています", type_text(it));
     }
-    return lt->kind == TY_ARRAY ? lt->elem : &ty_unknown;
+    return lt->kind == TY_ARRAY ? elem_value_type(lt->elem) : &ty_unknown;
 }
 
 // ---- スライス（step 85） ----
@@ -3639,11 +3683,14 @@ static bool is_borrowable_place(Node* node) {
 }
 
 // 借用スロット（配列スロット = for の offset、添え字スロット =
-// idx_offset）の読み取りノードを作る
+// idx_offset）の読み取りノードを作る。合成ノードは再検査されない
+// 経路もあるため、記録済みの型もノードへ持たせる（codegen が
+// 要素サイズを判断するのに要る。step 104 の [char] で必要になった）
 static Node* borrow_slot_node(Node* for_node, int offset) {
     Node* slot = create_node(ND_LVAR);
     slot->offset = offset;
     slot->tok = for_node->tok;
+    slot->type = local_types[offset / 8];
     return slot;
 }
 
@@ -4581,7 +4628,7 @@ static Type* check_node(Node* node) {
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
-    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION) {
+    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY) {
         my_expected = expected_type;
     }
     expected_type = NULL;
@@ -4703,6 +4750,13 @@ static Type* check_node(Node* node) {
                 error_node(node->right_child, "長さには`int`が必要ですが、`%s`が指定されています", type_text(len));
             }
             result = array_type(fill);
+            // 期待型が [char] で fill が int なら、要素は1バイト格納
+            // になる（step 104）: `x: [char] = [0; n]`
+            if (my_expected && my_expected->kind == TY_ARRAY
+                    && my_expected->elem && my_expected->elem->kind == TY_CHAR
+                    && fill->kind == TY_INT) {
+                result = my_expected;
+            }
             break;
         }
         case ND_COPY:

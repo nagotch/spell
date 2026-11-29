@@ -96,6 +96,10 @@ typedef enum {
     // 現れず、typecheck の内部だけで使う。elem が指す先の型
     // （不明なら NULL）。実行時の実体は int と同じ
     TY_ADDR,
+    // 配列の要素の格納形式としての char（step 104）。値の型では
+    // なく、`[char]` の要素としてだけ現れる。要素は1バイトで格納
+    // され、読むと int の文字コード（0〜255）になる
+    TY_CHAR,
 } TypeKind;
 typedef struct Type Type;
 struct Type {
@@ -486,6 +490,7 @@ extern char* src_name;
 extern Class* parsing_klass;
 
 extern Type ty_int;
+extern Type ty_char;
 extern Type ty_array;
 extern Type ty_unknown;
 

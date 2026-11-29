@@ -4,6 +4,7 @@
 // 型そのものの道具: 型の比較・表示・変換と、グローバル変数の型表。
 
 Type ty_int = { TY_INT, NULL };
+Type ty_char = { TY_CHAR, NULL };
 Type ty_array = { TY_ARRAY, NULL };
 Type ty_unknown = { TY_UNKNOWN, NULL };
 
@@ -86,6 +87,9 @@ static char* type_text_write(Type* type, char* p) {
     switch (type->kind) {
         case TY_INT:
             p += sprintf(p, "int");
+            break;
+        case TY_CHAR:
+            p += sprintf(p, "char");
             break;
         case TY_ARRAY:
             p += sprintf(p, "[");
@@ -200,8 +204,8 @@ Type* func_type(Type* params[], int nparams, Type* ret) {
     return t;
 }
 
-// tmpl の型パラメータ名と targs を位置で対応させて置換する
-Type* subst_type(Type* t, Class* tmpl, Type* targs[]) {
+// tmpl の型パラメータ名と targs を位置で対応させて置換する（再帰本体）
+static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
     if (!t) {
         return NULL;
     }
@@ -214,9 +218,9 @@ Type* subst_type(Type* t, Class* tmpl, Type* targs[]) {
             }
             return t;
         case TY_ARRAY:
-            return array_type(subst_type(t->elem, tmpl, targs));
+            return array_type(subst_type_rec(t->elem, tmpl, targs));
         case TY_ADDR:
-            return addr_type(subst_type(t->elem, tmpl, targs));
+            return addr_type(subst_type_rec(t->elem, tmpl, targs));
         case TY_CLASS:
             if (t->targ_count > 0) {
                 Type* nt = calloc(1, sizeof(Type));
@@ -224,7 +228,7 @@ Type* subst_type(Type* t, Class* tmpl, Type* targs[]) {
                 nt->klass = t->klass;
                 nt->targ_count = t->targ_count;
                 for (int i = 0; i < t->targ_count; i++) {
-                    nt->targs[i] = subst_type(t->targs[i], tmpl, targs);
+                    nt->targs[i] = subst_type_rec(t->targs[i], tmpl, targs);
                 }
                 return nt;
             }
@@ -234,14 +238,28 @@ Type* subst_type(Type* t, Class* tmpl, Type* targs[]) {
             nt->kind = TY_FUNC;
             nt->func_nparams = t->func_nparams;
             for (int i = 0; i < t->func_nparams; i++) {
-                nt->func_params[i] = subst_type(t->func_params[i], tmpl, targs);
+                nt->func_params[i] = subst_type_rec(t->func_params[i], tmpl, targs);
             }
-            nt->func_ret = subst_type(t->func_ret, tmpl, targs);
+            nt->func_ret = subst_type_rec(t->func_ret, tmpl, targs);
             return nt;
         }
         default:
             return t;
     }
+}
+
+// 型パラメータの置換。最上位の結果が素の char になった場合は int に
+// 正規化する（step 104）: 型パラメータ T が [char] の要素として
+// 使われる位置では要素の格納形式のまま残るが、T 自体が値の位置
+// （引数・戻り値・フィールド）に現れる場合は、要素を読むときと
+// 同じく int の値として扱う。配列の中の置換は再帰本体が担い、
+// [char] の形は崩さない
+Type* subst_type(Type* t, Class* tmpl, Type* targs[]) {
+    Type* r = subst_type_rec(t, tmpl, targs);
+    if (r && r->kind == TY_CHAR) {
+        return &ty_int;
+    }
+    return r;
 }
 
 bool type_has_unknown(Type* t) {

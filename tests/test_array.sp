@@ -249,6 +249,11 @@ def t169() { a = [1, 2, 3]; q = &a[0]; a = [9, 9]; return (*q) * 100 + a[0] * 10
 def setfirst101(p) { (*p)[0] = 99; }
 def t170() { a = [1, 2, 3]; setfirst101(&a); a = [7, 7]; setfirst101(&a); b = [5, 5, 5]; setfirst101(&b); return a[0] * 100 + a[1] * 10 + b[0]; }
 def t171() { a = [[1], [2]]; b = [r for r in a]; b[0] = [42]; b[1][0] = 77; return a[0][0] * 1000 + a[1][0] * 100 + b[0][0] * 10 + b[1][0]; }
+def t172() { a: [char] = [0; 3]; a[0] = 300; a[1] = 65; a[2] = 255; return a[0] * 10000 + a[1] * 100 + a[2]; }
+def t173() { b: [char] = [104, 105]; c = b; c[0] = 0; s = 0; for x in b { s = s + x; } return b[0] * 1000 + s; }
+def t174() { c: [char] = []; i = 0; while i < 20 { c.append(65 + i); i = i + 1; } return c.len * 100 + c[19]; }
+def t175() { g: [[char]] = [[65], [66, 67]]; h = g[0]; h[0] = 0; u: [char] = [200, 3, 99]; v = u.sorted(); sl = u[0:1]; return g[1][0] * 10000 + g[0][0] * 1000 + v[0] * 10 + sl[0]; }
+def t176() { b: [char] = [104, 105]; for x in b { x = 65; } r = [c + 1 for c in b]; return b[0] * 100 + b[1] * 10 + r[0]; }
 
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
@@ -434,6 +439,11 @@ def main() {
     mark(169); fails=fails+check(t169(), 199);
     mark(170); fails=fails+check(t170(), 10069);
     mark(171); fails=fails+check(t171(), 1697);
+    mark(172); fails=fails+check(t172(), 446755);
+    mark(173); fails=fails+check(t173(), 104209);
+    mark(174); fails=fails+check(t174(), 2084);
+    mark(175); fails=fails+check(t175(), 725230);
+    mark(176); fails=fails+check(t176(), 7216);
 
     print_str("done"); putchar(10);
     return fails > 0;

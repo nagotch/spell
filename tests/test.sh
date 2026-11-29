@@ -521,6 +521,13 @@ def main():
     "def main() { s = 0; for i in 3 { s = s + i; } return i; }|変数\`i\`は定義されていません"
     # step 102: for...else の else 側でもループ変数は見えない
     "def main() { for i in 3 { } else { print(i); } return 0; }|変数\`i\`は定義されていません"
+    # step 104: char は単独の型としては使えない（配列の要素としてのみ）
+    "def main() { x: char = 65; return 0; }|型\`char\`は単独では使えません"
+    # step 104: chr の定数が範囲外ならコンパイルエラー
+    "def main() { print(chr(256)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
+    "def main() { print(chr(-1)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
+    # step 104: [char] と [int] は別の型（暗黙の相互変換はしない）
+    "def main() { a: [char] = [65]; b: [int] = a; return 0; }|変数\`b\`の型は\`\[int\]\`ですが、\`\[char\]\`が代入されています"
 )
 
 cc -c -o funcs.o funcs.c

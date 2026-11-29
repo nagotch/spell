@@ -1590,6 +1590,10 @@ static void expect_type_end() {
     expect(">");
 }
 
+// parse_type が配列の要素の内側にいる深さ（step 104）。`char` は
+// 配列の要素の位置でだけ許すための判定に使う
+static int type_elem_depth;
+
 Type* parse_type() {
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
         token = token->next;
@@ -1614,7 +1618,9 @@ Type* parse_type() {
         return func_type(params, nparams, ret);
     }
     if (consume("[")) {
+        type_elem_depth++;
         Type* elem = parse_type();
+        type_elem_depth--;
         expect("]");
         return array_type(elem);
     }
@@ -1635,6 +1641,14 @@ Type* parse_type() {
                 return var;
             }
         }
+    }
+    // `char` は値の型ではなく配列の要素の格納形式（step 104）。
+    // 配列の要素の位置以外で単独に書いたら位置つきエラーにする
+    if (ident->len == 4 && !memcmp(ident->str, "char", 4)) {
+        if (type_elem_depth == 0) {
+            error_at(token_start(ident), token_end(ident), "型`char`は単独では使えません。`[char]`のように配列の要素としてのみ使えます");
+        }
+        return &ty_char;
     }
     Type* anno = NULL;
     char* type_name[] = {
