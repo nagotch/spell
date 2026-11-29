@@ -1312,6 +1312,23 @@ def t099() {
     return r;
 }
 
+// step 105: `**` は `__pow__` へディスパッチする
+class PowBox {
+    v: int;
+    def __init__(self, v: int) {
+        self.v = v;
+    }
+    def __pow__(self, o: PowBox) -> PowBox {
+        return PowBox((self.v * o.v) % 100);
+    }
+}
+def t100() {
+    a = PowBox(7);
+    b = PowBox(6);
+    c = a ** b;
+    return c.v;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -1413,6 +1430,7 @@ def main() {
     mark(97); fails=fails+check(t097(), 0);
     mark(98); fails=fails+check(t098(), 0);
     mark(99); fails=fails+check(t099(), 31);
+    mark(100); fails=fails+check(t100(), 42);
 
     print_str("done"); putchar(10);
     return fails > 0;
