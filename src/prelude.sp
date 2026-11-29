@@ -1,3 +1,23 @@
+// 1文字 str の共有キャッシュ（step 104、案b）: 文字コードごとの
+// 長さ1の str を一度だけ作って使い回し、`s[i]` と chr のたびに
+// 新しい str を確保しない。str は不変（書き換えは新しい str を
+// 返す）ので、同じインスタンスを返しても観測できない。遅延
+// 初期化で、最初の利用時に256枠をまとめて構築する
+__char_strs: [str] = [];
+__char_strs_ready = 1 == 0;
+
+def __ensure_char_strs() {
+    if (!__char_strs_ready) {
+        __char_strs_ready = 1 == 1;
+        i = 0;
+        while (i < 256) {
+            b: [char] = [i];
+            __char_strs.append(str(b));
+            i = i + 1;
+        }
+    }
+}
+
 class str {
     // 中身の文字コード列（step 104）。`_` 始まりは内部実装の印で、
     // 利用者が直接触るための公開フィールドではない
@@ -14,7 +34,10 @@ class str {
     }
 
     def __getitem__(self, i: int) -> str {
-        return str([self._chars[i]]);
+        // 共有キャッシュから返す（step 104、案b）。添え字の
+        // 回り込みで i は文字コードの範囲に収まっている
+        __ensure_char_strs();
+        return __char_strs[self._chars[i]];
     }
 
     def __add__(self, o: str) -> str {
@@ -326,7 +349,8 @@ class StrIter {
     }
 
     def __next__(self) -> str {
-        v = str([self.s._chars[self.i]]);
+        // `s[i]` と同じく共有キャッシュ経由で返す（step 104）
+        v = self.s[self.i];
         self.i = self.i + 1;
         return v;
     }
@@ -994,9 +1018,12 @@ def abs(x: int) -> int {
 
 // 文字コード n から、長さ1の文字列を作る（`s[i]` で取り出す
 // 文字の逆向き）。定数が 0〜255 の範囲外ならコンパイルエラー
-// （step 104）。実行時の値は [char] の格納規則どおり下位1バイト
-// になる
-def chr(n: int) -> str { return str([n]); }
+// （step 104）。実行時の値は、共有キャッシュへの回り込み添え字で
+// 下位1バイトになる（chr(300) は文字コード 44 と同じ文字）
+def chr(n: int) -> str {
+    __ensure_char_strs();
+    return __char_strs[n];
+}
 
 // 両端キュー（Queue としても Stack としても使える）。円環バッファで、
 // 先頭位置 head と要素数 n だけを動かすので、両端の出し入れは容量の

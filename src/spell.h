@@ -538,6 +538,10 @@ jmp_buf* error_capture_set_recover(jmp_buf* jb);
 
 // コンパイルのパイプライン（main.c）。LSP サーバーからも使う
 Function* load_program(char* path);
+Function* load_program_prelude(char* path);
+// prelude として読み込み中かどうか（step 104）。program() が
+// トップレベル文の包み先を __spell_prelude_init にするために使う
+extern bool spell_loading_prelude;
 Function* load_program_text(char* text, char* name);
 void spell_prelude_path(char* buf, long size);
 

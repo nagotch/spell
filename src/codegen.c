@@ -105,7 +105,8 @@ static void print_klass_label(Class* klass) {
 
 static bool is_entry_symbol(int len, char* name) {
     return (len == 4 && !memcmp(name, "main", 4))
-        || (len == 12 && !memcmp(name, "__spell_init", 12));
+        || (len == 12 && !memcmp(name, "__spell_init", 12))
+        || (len == 20 && !memcmp(name, "__spell_prelude_init", 20));
 }
 
 // 素の関数のラベルを出す（定義・呼び出し・関数参照で共用する）
@@ -2288,7 +2289,8 @@ static void mark_reachable(Function* prog) {
             continue;
         }
         if ((fn->len == 4 && !memcmp(fn->name, "main", 4))
-                || (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))) {
+                || (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
+                || (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20))) {
             mark_function(fn);
         }
     }
@@ -2299,9 +2301,13 @@ static void mark_reachable(Function* prog) {
 void codegen(Function* prog) {
     mark_reachable(prog);
     bool has_init = false;
+    bool has_prelude_init = false;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12)) {
             has_init = true;
+        }
+        if (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20)) {
+            has_prelude_init = true;
         }
     }
     printf(".bss\n");
@@ -2354,8 +2360,16 @@ void codegen(Function* prog) {
             // 隠し引数（r10）の環境ポインタをフレームへ退避する
             printf("  mov [rbp-%d], r10\n", prog->env_offset);
         }
-        if (has_init && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
-            printf("  call __spell_init\n");
+        if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+            // prelude の初期化（step 104）は利用者の初期化より先に
+            // 走らせる。prelude のグローバルが、利用者のトップ
+            // レベル文から使えるようにするため
+            if (has_prelude_init) {
+                printf("  call __spell_prelude_init\n");
+            }
+            if (has_init) {
+                printf("  call __spell_init\n");
+            }
         }
         for (int i = 0; i < prog->nparams; i++) {
             printf("  mov [rbp-%d], %s\n", (i+1)*8, arg_regs[i]);

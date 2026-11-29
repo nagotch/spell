@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     char prelude_path[4096];
     spell_prelude_path(prelude_path, sizeof(prelude_path));
 
-    Function* prog = load_program(prelude_path);
+    Function* prog = load_program_prelude(prelude_path);
     Function* user_prog = load_program(input_name);
     if (prog) {
         Function* tail = prog;

@@ -616,7 +616,7 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
         if (!is_prelude) {
             char prelude_path[4096];
             spell_prelude_path(prelude_path, sizeof(prelude_path));
-            prog = load_program(prelude_path);
+            prog = load_program_prelude(prelude_path);
         }
         Function* user_prog = load_program_text(copy, (char*)"spell-lsp");
         if (prog) {

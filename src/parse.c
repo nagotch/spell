@@ -2035,7 +2035,13 @@ Function* program() {
     Function* init = calloc(1, sizeof(Function));
     init->body = block;
     init->stack_size = (top_max_offset + 15) / 16 * 16;
-    if (has_main) {
+    if (spell_loading_prelude) {
+        // prelude のトップレベル文は初期化として扱う（step 104）。
+        // prelude には main が無いため、通常の規則では main に
+        // 包まれて利用者の main と衝突してしまう
+        init->name = "__spell_prelude_init";
+        init->len = 20;
+    } else if (has_main) {
         init->name = "__spell_init";
         init->len = 12;
     } else {
