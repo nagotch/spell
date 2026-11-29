@@ -64,12 +64,21 @@ static void sb_putc(StrBuf* sb, char c) {
 }
 
 static void sb_printf(StrBuf* sb, const char* fmt, ...) {
-    char tmp[64];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(tmp, sizeof(tmp), fmt, ap);
+    va_list ap2;
+    va_copy(ap2, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
-    sb_put(sb, tmp);
+    if (n < 0) {
+        va_end(ap2);
+        return;
+    }
+    char* tmp = malloc((size_t)n + 1);
+    vsnprintf(tmp, (size_t)n + 1, fmt, ap2);
+    va_end(ap2);
+    sb_putn(sb, tmp, n);
+    free(tmp);
 }
 
 // ---- 名前の C 識別子化 ----
