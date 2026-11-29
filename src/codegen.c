@@ -3188,8 +3188,16 @@ void codegen(Function* prog) {
             tail = tail->next;
         }
         if (prog->drop_vars) {
-            // 末尾まで落ちた場合の終了時ドロップ（step 101）
+            // 末尾まで落ちた場合の終了時ドロップ（step 101）。
+            // 暗黙リターン（本体の最後の文の値が戻り値になる）では
+            // その値が rax に残っている。emit_exit_drops は呼び出し
+            // 側が戻り値を退避する契約なので、明示 return
+            // （gen_rax_return）と同じく push / pop で退避してから
+            // 解放する。退避しないと解放呼び出しが rax を壊し、
+            // 戻り値が化ける
+            printf("  push rax\n");
             emit_exit_drops(prog);
+            printf("  pop rax\n");
         }
         if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // C の main と同じく、末尾まで落ちたら 0 を返す。return 文は

@@ -328,6 +328,47 @@ def t077() { a = ",".join(["a", "bb", "ccc"]); b = ",".join([]); c = ",".join(["
 def b_stats(ro a: [int]) -> int { s = a.sorted(); return s[0] * 100 + a.sum(); }
 def t078() { x = [3, 1, 2]; return b_stats(x) * 10 + x[0]; }
 
+// 暗黙リターン（本体末尾の値が戻り値になる形）の回帰テスト群。
+// 末尾の文が return の経路を通らず、終了時ドロップに値を壊されたり
+// 解放済みの配列が返ったりしたバグの再発防止
+def t079() { a = [1, 2, 3]; s = a.sum(); r = 0; if (s == 6) { r = r + 1; } if (s == 6) { r = r + 2; } r; }
+def t080() { a = [1, 2, 3]; a.sum(); }
+def ir81() -> [int] { a = [1, 2, 3]; a; }
+def t081() { b = ir81(); return b.sum() + b.len(); }
+def ir82() -> [int] { return [5, 6]; }
+def ir82f() -> [int] { a = [1, 2, 3]; ir82(); }
+def t082() { b = ir82f(); return b.sum(); }
+def ir83() -> [int] { a = [1, 2, 3]; if (a.len() == 3) { a; } else { a; } }
+def t083() { b = ir83(); return b.sum(); }
+def ir84() -> [int] { a = [1, 2, 3]; { a; } }
+def ir84b() -> [int] { { b = [1, 2]; b; } }
+def t084() { x = ir84(); y = ir84b(); return x.sum() * 10 + y.sum(); }
+def ir85() -> [int] { a = [1, 2, 3]; a + [4]; }
+def t085() { b = ir85(); return b.sum(); }
+def ir86() -> [int] { a = [[1, 2], [3, 4]]; a[1]; }
+def t086() { b = ir86(); return b.sum(); }
+def t087() { a = [1, 2, 3]; f = fn(x: int) -> int { s = a.sum(); s + x; }; return f(10); }
+def ir88() -> str { t = "abcde"; s = t.len(); t; }
+def t088() { return ir88().len(); }
+
+// 戻り値の型が未宣言の関数の暗黙リターン（末尾からの推論）の回帰
+// テスト群。型が判明する末尾は明示 return と同格に扱われ、保護を
+// 受ける。判明しない場合は従来どおり対象外
+def ir89() { a = [1, 2, 3]; a; }
+def t089() { b = ir89(); c = [7, 7, 7]; return b.sum(); }
+def ir90() { ir82(); }
+def t090() { b = ir90(); c = [7, 7, 7]; return b.sum(); }
+def ir91() { s = "ab"; s + "cd"; }
+def t091() { return ir91().len(); }
+def t092() { g = fn(x: int) { a = [1, 2, 3]; a; }; b = g(0); c = [7, 7, 7]; return b.sum(); }
+def ir93() { a = [1, 2, 3]; if (a.len() == 3) { a; } else { a; } }
+def t093() { b = ir93(); c = [7, 7, 7]; return b.sum(); }
+def ir94() { a = [1, 2, 3]; b = a; }
+def t094() { b = ir94(); c = [7, 7, 7]; return b.sum(); }
+class P95 { x: int; y: int; def __init__(self, a: int, b: int) { self.x = a; self.y = b; } }
+class Q95 { x: int; y: int; def __init__(self, a: int, b: int) { self.x = a; return self.y = b; } }
+def t095() { p = P95(3, 4); q = Q95(10, 20); return p.x + p.y + q.x + q.y; }
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -422,6 +463,23 @@ def main() {
     mark(79); fails=fails+check(t076(), 1102);
     mark(80); fails=fails+check(t077(), 8);
     mark(81); fails=fails+check(t078(), 1063);
+    mark(82); fails=fails+check(t079(), 3);
+    mark(83); fails=fails+check(t080(), 6);
+    mark(84); fails=fails+check(t081(), 9);
+    mark(85); fails=fails+check(t082(), 11);
+    mark(86); fails=fails+check(t083(), 6);
+    mark(87); fails=fails+check(t084(), 63);
+    mark(88); fails=fails+check(t085(), 10);
+    mark(89); fails=fails+check(t086(), 7);
+    mark(90); fails=fails+check(t087(), 16);
+    mark(91); fails=fails+check(t088(), 5);
+    mark(92); fails=fails+check(t089(), 6);
+    mark(93); fails=fails+check(t090(), 11);
+    mark(94); fails=fails+check(t091(), 4);
+    mark(95); fails=fails+check(t092(), 6);
+    mark(96); fails=fails+check(t093(), 6);
+    mark(97); fails=fails+check(t094(), 6);
+    mark(98); fails=fails+check(t095(), 37);
 
     print_str("done"); putchar(10);
     return fails > 0;

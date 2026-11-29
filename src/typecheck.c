@@ -11,6 +11,10 @@ static Function* current_fn;
 static Type* current_return;
 Function* functions;
 
+// 本体末尾の暗黙リターンを return 文へ書き換える（定義は
+// check_function_body の直前）
+static Node* wrap_tail_return(Node* stmt);
+
 // プリミティブの署名表。引数と戻り値の型は呼び出しのたびに組み立てる
 // （[int] は array_type で新しく作る。型の同一性は構造で判定される）
 static Type* bool_type();
@@ -2259,8 +2263,12 @@ static Type* check_lambda(Node* node, Type* expected) {
             local_types[i + 1] = fn->param_types[i];
         }
     }
-    for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
-        check_node(stmt);
+    for (Node** link = &fn->body; *link; link = &(*link)->next) {
+        if (!(*link)->next) {
+            // 本体の最後の文は暗黙リターンの候補として書き換える
+            *link = wrap_tail_return(*link);
+        }
+        check_node(*link);
     }
     if (fn->tc_temp_next > fn->stack_size + 8) {
         int max_off = fn->tc_temp_next - 8;
@@ -6626,18 +6634,29 @@ static bool check_init_if(Node* n, Class* klass, bool* assigned, int nfields) {
     return then_ends && else_ends;
 }
 
+// 代入文が self のフィールドへの代入なら、初期化済みに印を付ける
+static void mark_init_assign(Node* assign, bool* assigned) {
+    Node* lhs = assign->left_child;
+    if (lhs && lhs->kind == ND_MEMBER && lhs->left_child
+            && lhs->left_child->kind == ND_LVAR && lhs->left_child->offset == 8) {
+        assigned[lhs->offset / 8] = true;
+    }
+}
+
 static bool check_init_stmt(Node* n, Class* klass, bool* assigned, int nfields) {
     switch (n->kind) {
-        case ND_ASSIGN: {
-            Node* lhs = n->left_child;
-            if (lhs->kind == ND_MEMBER && lhs->left_child->kind == ND_LVAR && lhs->left_child->offset == 8) {
-                assigned[lhs->offset / 8] = true;
-            }
+        case ND_ASSIGN:
+            mark_init_assign(n, assigned);
             return false;
-        }
         case ND_BLOCK:
             return check_init_stmts(n->body, klass, assigned, nfields);
         case ND_RETURN:
+            // return の値そのものが代入式の形（`return self.x = v;` や
+            // 末尾書き換えで return になった末尾代入）では、代入が
+            // 実行されてから return するので、初期化として数える
+            if (n->left_child && n->left_child->kind == ND_ASSIGN) {
+                mark_init_assign(n->left_child, assigned);
+            }
             check_init_complete(klass, assigned);
             return true;
         case ND_BREAK:
@@ -6830,6 +6849,61 @@ static void snapshot_drop_candidates(Function* fn) {
     walk_scope_nodes(fn->body, collect_scope_cand_node, fn);
 }
 
+// 暗黙リターンの書き換え（末尾落ちの値の是正）: 関数の本体末尾に
+// ある値の文を、本物の return 文へ書き換える。
+// 書き換えないと末尾の文は「捨てる文」として扱われ、末尾落ちの値は
+// rax に残った値がそのまま返るだけになる。その場合、値は return の
+// 経路が持つ保護を一切受けない: 終了時ドロップの呼び出しに rax を
+// 壊される、配列の所有移転・複製を通らず解放済みの値が返る、
+// 文の一時値として文末で解放される。ブロックと if は値が素通り
+// するので、末尾を再帰して辿り、たどり着いた値の文を書き換える。
+// 戻り値の型は、注釈・先行する明示 return・そして末尾の式自身から
+// 推論される。末尾からの推論は明示 return からの推論と同格で、
+// 書き換えた return の検査（check_return）が末尾の型で戻り値の型を
+// 確定させる。末尾の型が本当に判明しない場合は戻り値の型は未知の
+// ままになり、書き換えた return は末尾落ちの経路（戻り値の退避
+// あり）と等価になる。
+// main（末尾落ちは 0 を返す決まり）と __init__（末尾の値は戻り値
+// ではない）は呼び出し側で対象外にしている
+static Node* wrap_tail_return(Node* stmt) {
+    if (!stmt) {
+        return stmt;
+    }
+    switch (stmt->kind) {
+        case ND_BLOCK: {
+            Node** link = &stmt->body;
+            while (*link && (*link)->next) {
+                link = &(*link)->next;
+            }
+            if (*link) {
+                *link = wrap_tail_return(*link);
+            }
+            return stmt;
+        }
+        case ND_IF:
+            if (stmt->then) {
+                stmt->then = wrap_tail_return(stmt->then);
+            }
+            if (stmt->els) {
+                stmt->els = wrap_tail_return(stmt->els);
+            }
+            return stmt;
+        case ND_WHILE:
+        case ND_FOR:
+        case ND_BREAK:
+        case ND_CONTINUE:
+        case ND_RETURN:
+            // 文としての意味しか持たないものは書き換えない
+            return stmt;
+        default: {
+            Node* ret = create_node(ND_RETURN);
+            ret->left_child = stmt;
+            ret->tok = stmt->tok;
+            return ret;
+        }
+    }
+}
+
 static void check_function_body(Function* fn) {
     memset(local_types, 0, sizeof(local_types));
     ensure_defs(fn);
@@ -6851,8 +6925,20 @@ static void check_function_body(Function* fn) {
             local_types[i + 1] = fn->param_types[i];
         }
     }
-    for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
-        check_node(stmt);
+    bool is_main_fn = !fn->klass && fn->len == 4 &&
+        !memcmp(fn->name, "main", 4);
+    // __init__ の末尾の値は戻り値ではない（構築はインスタンスを
+    // 返すもので、末尾の値を受け取る経路が無い）。書き換えると
+    // 全フィールド初期化検査の見え方と自明な __init__ の
+    // インライン化（本体が代入文だけの形が前提）を壊すため対象外
+    bool is_init_fn = fn->klass && fn->len == 8 &&
+        !memcmp(fn->name, "__init__", 8);
+    for (Node** link = &fn->body; *link; link = &(*link)->next) {
+        if (!is_main_fn && !is_init_fn && !(*link)->next) {
+            // 本体の最後の文は暗黙リターンの候補として書き換える
+            *link = wrap_tail_return(*link);
+        }
+        check_node(*link);
     }
     if (fn->tc_temp_next > fn->stack_size + 8) {
         int max_off = fn->tc_temp_next - 8;
