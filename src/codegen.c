@@ -1081,6 +1081,65 @@ static void emit_exit_drops(Function* fn) {
     }
 }
 
+// ---- ブロックスコープの解放（step 102） ----
+// codegen 中に有効なスコープ（scope_drops を持つ部分木）の積み重ね。
+// 部分木の生成に入るときに積み、出るときに取り除いて解放を出す。
+// break / continue / return は、その時点で有効なスコープのうち
+// 対象より内側のものを解放してから飛ぶ
+typedef struct CgScope CgScope;
+struct CgScope {
+    DropVar* drops;
+    CgScope* next;
+};
+static CgScope* cg_scopes = NULL;
+static int cg_scope_depth = 0;
+// break / continue の対象（最も内側のループ）に入った時点の深さ
+static int loop_scope_depth = 0;
+
+static void cg_scope_push(DropVar* drops) {
+    if (!drops) {
+        return;
+    }
+    CgScope* s = calloc(1, sizeof(CgScope));
+    s->drops = drops;
+    s->next = cg_scopes;
+    cg_scopes = s;
+    cg_scope_depth++;
+}
+
+// 1変数の解放: スロットの値を解放し、スロットを 0 にする
+// （終了時ドロップが後から同じスロットを見ても二重解放しない）
+static void emit_drop_var(DropVar* dv) {
+    printf("  mov rdi, [rbp-%d]\n", dv->offset);
+    emit_free_array_call(copy_depth(dv->type));
+    printf("  mov qword ptr [rbp-%d], 0\n", dv->offset);
+}
+
+// 深さ depth より上にあるスコープを内側から順に解放する。
+// 積み重ね自体は変えない（break の後に続く文の生成でも、
+// スコープはまだ有効なものとして扱うため）
+static void emit_scopes_above(int depth) {
+    int d = cg_scope_depth;
+    for (CgScope* s = cg_scopes; s && d > depth; s = s->next, d--) {
+        for (DropVar* dv = s->drops; dv; dv = dv->next) {
+            emit_drop_var(dv);
+        }
+    }
+}
+
+// 最も内側のスコープを取り除き、その変数を解放する
+static void cg_scope_pop_emit() {
+    if (!cg_scopes) {
+        return;
+    }
+    CgScope* s = cg_scopes;
+    cg_scopes = s->next;
+    cg_scope_depth--;
+    for (DropVar* dv = s->drops; dv; dv = dv->next) {
+        emit_drop_var(dv);
+    }
+}
+
 // 束縛コピー（step 96）: 子の値を rax で評価し、配列の構造複製に
 // 置き換える。深さは型検査が付けた静的な型から決める
 static void gen_rax_copy(Node* node) {
@@ -1191,11 +1250,16 @@ static void gen_rax_return(Node* node) {
         // ようスロットを空にしておく（step 101）
         printf("  mov qword ptr [rbp-%d], 0\n", node->ret_move_offset);
     }
-    if (cg_current_fn && cg_current_fn->drop_vars) {
-        // 終了時ドロップ（step 101）: 戻り値を退避してから、この
-        // 関数のドロップ対象スロットを全て解放する
+    if (cg_scopes || (cg_current_fn && cg_current_fn->drop_vars)) {
+        // 終了時ドロップ（step 101）とブロック終了ドロップ
+        // （step 102）: 戻り値を退避してから、有効なスコープの
+        // 変数を内側から順に解放し、関数のドロップ対象スロットを
+        // 全て解放する
         printf("  push rax\n");
-        emit_exit_drops(cg_current_fn);
+        emit_scopes_above(0);
+        if (cg_current_fn && cg_current_fn->drop_vars) {
+            emit_exit_drops(cg_current_fn);
+        }
         printf("  pop rax\n");
     }
     printf("  mov rsp, rbp\n");
@@ -1203,16 +1267,31 @@ static void gen_rax_return(Node* node) {
     printf("  ret\n");
 }
 
+// 分岐の本体がブロックでない単文で、スコープの解放を持つ場合の
+// 生成（step 102）。ブロックの場合は gen_rax_block / gen_discard が
+// 自分で面倒を見る。値は rax に残すため、解放は退避して行う
+static void gen_rax_branch(Node* child) {
+    if (!child->scope_drops || child->kind == ND_BLOCK) {
+        gen_rax(child);
+        return;
+    }
+    cg_scope_push(child->scope_drops);
+    gen_rax(child);
+    printf("  push rax\n");
+    cg_scope_pop_emit();
+    printf("  pop rax\n");
+}
+
 static void gen_rax_if(Node* node) {
     int label = new_label();
     gen_rax(node->cond);
     printf("  cmp rax, 0\n");
     printf("  je .Lelse%d\n", label);
-    gen_rax(node->then);
+    gen_rax_branch(node->then);
     printf("  jmp .Lend%d\n", label);
     printf(".Lelse%d:\n", label);
     if (node->els) {
-        gen_rax(node->els);
+        gen_rax_branch(node->els);
     } else {
         printf("  mov rax, 0\n");
     }
@@ -1223,16 +1302,27 @@ static void gen_rax_while(Node* node) {
     int label = new_label();
     int saved_break = break_label;
     int saved_continue = continue_label;
+    int saved_loop_depth = loop_scope_depth;
     break_label = label;
     continue_label = label;
+    loop_scope_depth = cg_scope_depth;
     printf(".Lbegin%d:\n", label);
     printf(".Lcont%d:\n", label);
     gen_rax(node->cond);
     printf("  cmp rax, 0\n");
     printf("  je .Lend%d\n", label);
-    gen_discard(node->then);
+    if (node->then && node->then->scope_drops && node->then->kind != ND_BLOCK) {
+        // 本体がブロックでない単文のスコープ解放（step 102）。
+        // ブロックの場合は gen_discard が自分で面倒を見る
+        cg_scope_push(node->then->scope_drops);
+        gen_discard(node->then);
+        cg_scope_pop_emit();
+    } else {
+        gen_discard(node->then);
+    }
     break_label = saved_break;
     continue_label = saved_continue;
+    loop_scope_depth = saved_loop_depth;
     printf("  jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
     printf("  mov rax, 0\n");
@@ -1244,17 +1334,22 @@ static void gen_rax_block(Node* node) {
         // 空ブロックの値は従来どおり「その時点の rax」（push rax していた）
         return;
     }
+    cg_scope_push(node->scope_drops);
     while (tail->next) {
         gen_discard(tail);
         tail = tail->next;
     }
     gen_rax(tail);
-    if (node->drop_frees) {
-        // 複数代入の事後解放（step 101 残件）: ブロックの値は rax に
-        // ある最後の束縛の値なので、退避してから解放代入を生成する
+    if (node->drop_frees || node->scope_drops) {
+        // 複数代入の事後解放（step 101 残件）とブロック終了ドロップ
+        // （step 102）: ブロックの値は rax にある最後の束縛の値
+        // なので、退避してから解放を生成する
         printf("  push rax\n");
         for (Node* f = node->drop_frees; f; f = f->next) {
             gen_discard(f);
+        }
+        if (node->scope_drops) {
+            cg_scope_pop_emit();
         }
         printf("  pop rax\n");
     }
@@ -1403,12 +1498,17 @@ static void gen_rax(Node* node) {
 // 文として評価し、値を捨てる（スタック増減なし）。評価自体は省略しない
 static void gen_discard(Node* node) {
     if (node->kind == ND_BLOCK) {
+        cg_scope_push(node->scope_drops);
         for (Node* tail = node->body; tail; tail = tail->next) {
             gen_discard(tail);
         }
         // 複数代入の事後解放（step 101 残件）: 本体の後に生成する
         for (Node* f = node->drop_frees; f; f = f->next) {
             gen_discard(f);
+        }
+        // ブロック終了ドロップ（step 102）: 素抜けの経路
+        if (node->scope_drops) {
+            cg_scope_pop_emit();
         }
         return;
     }
@@ -1464,12 +1564,16 @@ static void gen_push(Node* node) {
             if (break_label < 0) {
                 error_plain("ここでは`break`を使えません");
             }
+            // ブロック終了ドロップ（step 102）: ループより内側の
+            // スコープを解放してから飛ぶ
+            emit_scopes_above(loop_scope_depth);
             printf("  jmp .Lend%d\n", break_label);
             break;
         case ND_CONTINUE:
             if (continue_label < 0) {
                 error_plain("ここでは`continue`を使えません");
             }
+            emit_scopes_above(loop_scope_depth);
             printf("  jmp .Lcont%d\n", continue_label);
             break;
         default:
@@ -1972,6 +2076,10 @@ static void walk_reachable(Node* node) {
             // 付け替え・要素の上書きドロップ（step 101）
             cg_used_free_array = 1;
         }
+        if (n->scope_drops) {
+            // ブロック終了ドロップ・文の一時値ドロップ（step 102）
+            cg_used_free_array = 1;
+        }
         if (n->kind == ND_APPEND && n->append_free_old) {
             // append の成長時の古いブロック解放（step 101）
             cg_used_free_array = 1;
@@ -2107,6 +2215,11 @@ void codegen(Function* prog) {
             printf("  mov [rip + __spell_argv], rsi\n");
         }
         cg_current_fn = prog;
+        // ブロックスコープの解放の積み重ねは関数ごとに作り直す
+        // （step 102）
+        cg_scopes = NULL;
+        cg_scope_depth = 0;
+        loop_scope_depth = 0;
         printf("  push rbp\n");
         printf("  mov rbp, rsp\n");
         printf("  sub rsp, %d\n", prog->stack_size);

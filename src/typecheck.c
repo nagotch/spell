@@ -4906,6 +4906,83 @@ static bool check_init_stmts(Node* stmt, Class* klass, bool* assigned, int nfiel
 // を fn へ控える。local_types と定義一覧がこの関数のものを指して
 // いる間に呼ぶこと。汚染判定と終了時ドロップ一覧の確定は後段解析
 // （drop_analysis）が行う
+// ---- ブロックスコープのドロップ候補（step 102） ----
+// 本体の全ノードを1回ずつ辿り、コールバックを呼ぶ汎用の歩行。
+// next の鎖は反復で辿り、再帰は子フィールドだけに使う
+typedef void (*ScopeNodeFn)(Node* node, void* ctx);
+
+typedef struct VisSet VisSet;
+struct VisSet {
+    Node** items;
+    int n;
+    int cap;
+};
+
+static bool vis_seen(VisSet* vs, Node* node) {
+    for (int i = 0; i < vs->n; i++) {
+        if (vs->items[i] == node) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void vis_add(VisSet* vs, Node* node) {
+    if (vs->n >= vs->cap) {
+        vs->cap = vs->cap ? vs->cap * 2 : 128;
+        vs->items = realloc(vs->items, (size_t)vs->cap * sizeof(Node*));
+    }
+    vs->items[vs->n++] = node;
+}
+
+static void walk_scope_rec(Node* node, VisSet* vs, ScopeNodeFn fn, void* ctx) {
+    for (Node* cur = node; cur; cur = cur->next) {
+        if (vis_seen(vs, cur)) {
+            continue;
+        }
+        vis_add(vs, cur);
+        fn(cur, ctx);
+        walk_scope_rec(cur->left_child, vs, fn, ctx);
+        walk_scope_rec(cur->right_child, vs, fn, ctx);
+        walk_scope_rec(cur->cond, vs, fn, ctx);
+        walk_scope_rec(cur->then, vs, fn, ctx);
+        walk_scope_rec(cur->els, vs, fn, ctx);
+        walk_scope_rec(cur->init, vs, fn, ctx);
+        walk_scope_rec(cur->args, vs, fn, ctx);
+        walk_scope_rec(cur->body, vs, fn, ctx);
+    }
+}
+
+static void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx) {
+    VisSet vs = { NULL, 0, 0 };
+    walk_scope_rec(root, &vs, fn, ctx);
+    free(vs.items);
+}
+
+// パースが付けた scope_vars のうち、配列型のものをドロップ候補
+// （scope_cands）にする。local_types が生きている間に呼ぶこと
+static void collect_scope_cand_node(Node* node, void* ctx) {
+    (void)ctx;
+    if (!node->scope_vars || node->scope_cands) {
+        return;
+    }
+    for (ScopeVar* sv = node->scope_vars; sv; sv = sv->next) {
+        int slot = sv->offset / 8;
+        if (slot < 0 || slot >= 1024) {
+            continue;
+        }
+        Type* t = local_types[slot];
+        if (!t || t->kind != TY_ARRAY) {
+            continue;
+        }
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = sv->offset;
+        dv->type = t;
+        dv->next = node->scope_cands;
+        node->scope_cands = dv;
+    }
+}
+
 static void snapshot_drop_candidates(Function* fn) {
     fn->drop_cands = NULL;
     // 引数: プロローグの束縛コピーで呼び出しが所有権を持つ。
@@ -4952,6 +5029,8 @@ static void snapshot_drop_candidates(Function* fn) {
         dv->next = fn->drop_cands;
         fn->drop_cands = dv;
     }
+    // ブロックで作られた変数のドロップ候補も集める（step 102）
+    walk_scope_nodes(fn->body, collect_scope_cand_node, NULL);
 }
 
 static void check_function_body(Function* fn) {
@@ -6053,6 +6132,26 @@ static void annot_scan(Node* n, AnnotScan* as) {
     annot_scan(n->next, as);
 }
 
+// ブロック終了ドロップの確定（step 102）: scope_cands のうち、
+// この関数のドロップ対象スロット（drop_slots）に残ったものだけを
+// scope_drops へ移す
+static void fill_scope_drop_node(Node* node, void* ctx) {
+    AnnotScan* as = ctx;
+    if (!node->scope_cands || node->scope_drops) {
+        return;
+    }
+    for (DropVar* dv = node->scope_cands; dv; dv = dv->next) {
+        if (!iset_has(as->drop_slots, dv->offset)) {
+            continue;
+        }
+        DropVar* nd = calloc(1, sizeof(DropVar));
+        nd->offset = dv->offset;
+        nd->type = dv->type;
+        nd->next = node->scope_drops;
+        node->scope_drops = nd;
+    }
+}
+
 static void drop_analysis(Function* prog) {
     // 状態を作り直す（同一プロセスで複数回コンパイルされても、
     // 前のソースの判定が残らないように）
@@ -6114,6 +6213,13 @@ static void drop_analysis(Function* prog) {
             fn->drop_vars = nd;
         }
         annot_scan(fn->body, &as);
+        // ブロック終了ドロップ（step 102）: 候補のうち、この関数の
+        // ドロップ対象スロットに残ったものだけを、そのブロックの
+        // scope_drops として確定する。汚染・借用変数の veto は
+        // 終了時ドロップと同じ drop_slots の集合で効く。第3部が
+        // 直接 scope_drops を付けたノード（一時値の束縛ブロック）は
+        // scope_cands を持たないため、ここでは触らない
+        walk_scope_nodes(fn->body, fill_scope_drop_node, &as);
         while (as.drop_slots) {
             IntSet* s = as.drop_slots;
             as.drop_slots = s->next;
