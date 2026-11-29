@@ -1007,11 +1007,14 @@ static int var_borrow_kind(Node* var) {
     return current_fn->param_borrow[idx];
 }
 
-// 場所式の根を返す。添え字とフィールド（メソッド参照でないもの）は
-// 辿り、それ以外はそのノードを返す
+// 場所式の根を返す。添え字とフィールド（メソッド参照でないもの）と
+// デリファレンスは辿り、それ以外はそのノードを返す。デリファレンスを
+// 辿らないと、アドレス要素を持つ ro 配列への *a[i] = v のような書き込みが
+// 「根は借用引数でない」と誤判定され、読み取り専用をすり抜ける
 static Node* place_root(Node* e) {
     while (e && (e->kind == ND_INDEX
-            || (e->kind == ND_MEMBER && !e->func))) {
+            || (e->kind == ND_MEMBER && !e->func)
+            || (e->kind == ND_UNARY && e->op.unop == OP_DEREF))) {
         e = e->left_child;
     }
     return e;

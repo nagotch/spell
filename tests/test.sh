@@ -549,6 +549,7 @@ def main():
     # step 106: 読み取り専用借用（ro）を通じた書き換えはコンパイルエラー
     "def f(ro a: [int]) { a[0] = 1; } def main() { x = [1]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
     "def f(ro a: [[int]]) { a[0][1] = 1; } def main() { x = [[1]]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
+    "def f(ro ps) { *ps[0] = 99; } def main() { x = 1; ps = [&x]; f(ps); return 0; }|読み取り専用の引数\`ps\`は書き換えられません"
     "def f(ro a: [int]) { a.append(1); } def main() { x = [1]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
     "def f(ro a: [int]) { a = [9]; } def main() { x = [1]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
     "def f(ro a: [int]) { p = &a; } def main() { x = [1]; f(x); return 0; }|借用引数\`a\`のアドレスは取れません"
