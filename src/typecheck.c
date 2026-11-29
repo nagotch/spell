@@ -5531,6 +5531,10 @@ typedef struct {
         int len;
     } pins[32];
     int npins;
+    // ピンが満杯で記録できなかった借用ループの本体を走査中である数。
+    // 記録できていない反復対象への解放を避けるため、この間は部分木
+    // 全体のドロップを禁止する（root_drop_blocked が見る）
+    int unpinned;
 } AnnotScan;
 
 static bool global_droppable(char* name, int len) {
@@ -5559,6 +5563,16 @@ static bool root_is_pinned(AnnotScan* as, bool global, int off, char* name, int 
         }
     }
     return false;
+}
+
+// その根へのドロップが現在の文脈で禁止されているか。ピン満杯で
+// 反復対象を記録できていない借用ループの本体の中では、どの根が
+// 反復対象か分からないため、全ての根を禁止側に倒す
+static bool root_drop_blocked(AnnotScan* as, bool global, int off, char* name, int len) {
+    if (as->unpinned > 0) {
+        return true;
+    }
+    return root_is_pinned(as, global, off, name, len);
 }
 
 static void annot_scan(Node* n, AnnotScan* as);
@@ -5591,7 +5605,13 @@ static void annot_scan(Node* n, AnnotScan* as) {
             annot_scan(n->then, as);
             as->npins--;
         } else {
+            // ピンが満杯でこの反復対象を記録できない。本体の中では
+            // どの根が反復対象か分からないため、部分木全体の
+            // ドロップを禁止する（unpinned が効いている間は
+            // root_drop_blocked が常に真になる）
+            as->unpinned++;
             annot_scan(n->then, as);
+            as->unpinned--;
         }
         annot_scan(n->next, as);
         return;
@@ -5603,7 +5623,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
             // 時点の値もそのスロットの所有である。ただし、その変数を
             // 反復中の借用ループの本体では解放しない（反復は開始時点
             // のブロックを読み続ける）
-            if (root_is_pinned(as, false, t->offset, NULL, 0)) {
+            if (root_drop_blocked(as, false, t->offset, NULL, 0)) {
                 n->drop_veto = true;
                 n->drop_old = false;
             } else if (!n->drop_veto && iset_has(as->drop_slots, t->offset)) {
@@ -5611,7 +5631,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
                 n->drop_depth = array_depth(t->type);
             }
         } else if (t->kind == ND_GVAR && t->name) {
-            if (root_is_pinned(as, true, 0, t->name, t->len)) {
+            if (root_drop_blocked(as, true, 0, t->name, t->len)) {
                 n->drop_veto = true;
                 n->drop_old = false;
             } else if (!n->drop_veto && global_droppable(t->name, t->len)) {
@@ -5628,11 +5648,11 @@ static void annot_scan(Node* n, AnnotScan* as) {
                     root = root->left_child;
                 }
                 if (root->kind == ND_LVAR && root->name
-                        && root_is_pinned(as, false, root->offset, NULL, 0)) {
+                        && root_drop_blocked(as, false, root->offset, NULL, 0)) {
                     n->drop_veto = true;
                     n->drop_old = false;
                 } else if (root->kind == ND_GVAR && root->name
-                        && root_is_pinned(as, true, 0, root->name, root->len)) {
+                        && root_drop_blocked(as, true, 0, root->name, root->len)) {
                     n->drop_veto = true;
                     n->drop_old = false;
                 } else if (!n->drop_veto && root->kind == ND_LVAR && root->name
@@ -5655,11 +5675,11 @@ static void annot_scan(Node* n, AnnotScan* as) {
             root = root->left_child;
         }
         if (root && root->kind == ND_LVAR && root->name
-                && root_is_pinned(as, false, root->offset, NULL, 0)) {
+                && root_drop_blocked(as, false, root->offset, NULL, 0)) {
             n->drop_veto = true;
             n->append_free_old = false;
         } else if (root && root->kind == ND_GVAR && root->name
-                && root_is_pinned(as, true, 0, root->name, root->len)) {
+                && root_drop_blocked(as, true, 0, root->name, root->len)) {
             n->drop_veto = true;
             n->append_free_old = false;
         } else if (!n->drop_veto && root && root->kind == ND_LVAR && root->name
@@ -5722,6 +5742,7 @@ static void drop_analysis(Function* prog) {
         as.fn = fn;
         as.drop_slots = NULL;
         as.npins = 0;
+        as.unpinned = 0;
         for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
             if (iset_has(taints, dv->offset) || is_borrow_local(fn, dv->offset)) {
                 continue;
