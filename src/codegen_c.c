@@ -1545,7 +1545,11 @@ static void emit_function(Function* fn, bool has_init) {
     char* name = func_cname(fn);
     StrBuf sb;
     sb_init(&sb);
-    sb_printf(&sb, "static int64_t %s(int64_t _env", name);
+    // inline はヒント: 小さいメソッド（イテレータの __has_next__ /
+    // __next__ 等）が呼び出しのまま残ると内側ループの費用になるため、
+    // GCC のインライン化を促す。アドレスを取られる関数や再帰関数は
+    // コンパイラが実体を出すので、意味は変わらない
+    sb_printf(&sb, "static inline int64_t %s(int64_t _env", name);
     for (int i = 0; i < fn->nparams; i++) {
         sb_printf(&sb, ", int64_t _a%d", i);
     }
@@ -1618,7 +1622,7 @@ static void emit_prototype(Function* fn) {
     char* name = func_cname(fn);
     StrBuf sb;
     sb_init(&sb);
-    sb_printf(&sb, "static int64_t %s(int64_t", name);
+    sb_printf(&sb, "static inline int64_t %s(int64_t", name);
     for (int i = 0; i < fn->nparams; i++) {
         sb_put(&sb, ", int64_t");
     }
@@ -1706,27 +1710,14 @@ void codegen_c(Function* prog) {
     printf("    return r;\n");
     printf("}\n");
     // 添え字の回り込み（step 86）: 実効添え字は i % len（Python 式）。
-    // 範囲内は比較だけ、1周分のはみ出しは足し引き、大きくはみ出した
-    // 場合だけ剰余を取る。長さ 0 のときは正規化しない（アセンブリ版
-    // の gen_index_addr と同じ条件分岐）
+    // アセンブリ版は範囲内・1周分のはみ出しを足し引きで処理するが、
+    // 結果は剰余そのものなので、C では範囲内だけを1回の比較で
+    // 通し、それ以外は剰余に落として結果を一致させる。長さ 0 の
+    // ときは正規化しない（アセンブリ版と同じ）
     printf("static inline int64_t __spell_idxw(int64_t base, int64_t i) {\n");
     printf("    int64_t len = ((int64_t*)(intptr_t)base)[-1];\n");
-    printf("    if (len != 0) {\n");
-    printf("        if (i >= 0) {\n");
-    printf("            if (i >= len) {\n");
-    printf("                if ((uint64_t)i < (uint64_t)len * 2ULL) {\n");
-    printf("                    i -= len;\n");
-    printf("                } else {\n");
-    printf("                    i = __spell_mod(i, len);\n");
-    printf("                }\n");
-    printf("            }\n");
-    printf("        } else {\n");
-    printf("            if (i < -len) {\n");
-    printf("                i = __spell_mod(i, len);\n");
-    printf("            } else {\n");
-    printf("                i += len;\n");
-    printf("            }\n");
-    printf("        }\n");
+    printf("    if ((uint64_t)i >= (uint64_t)len && len != 0) {\n");
+    printf("        i = __spell_mod(i, len);\n");
     printf("    }\n");
     printf("    return (int64_t)((uint64_t)base + (uint64_t)i * 8ULL);\n");
     printf("}\n");

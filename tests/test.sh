@@ -715,8 +715,10 @@ one_reach_test() {
     printf '%s' "$1" > reach.sp
     # $4 / $5 は C バックエンド用のパターン（省略時は $2 / $3 と同じ）。
     # 生成名の形が違うものだけ呼び出し側で渡す
-    local want=${4:-$2} reject=${5:-$3}
+    local want=$2 reject=$3
     if [ "$BACKEND" = "c" ]; then
+        want=${4:-$2}
+        reject=${5:-$3}
         "$SPELL" -C -o reach.c reach.sp
         reach_src=reach.c
     else
