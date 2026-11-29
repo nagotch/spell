@@ -551,3 +551,4 @@ Function* ensure_entry_point(Function* prog);
 void desugar(Function* prog);
 void typecheck(Function* prog);
 void codegen(Function* prog);
+void codegen_c(Function* prog);
