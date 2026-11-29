@@ -184,6 +184,10 @@ tests=(
     # step 97: `>` / `>=` はパース時に `<` / `<=` へ正規化されるため、
     # アドレスの比較もそのまま効く
     "def main() { a = [1, 2, 3]; if (&a[1] > &a[0] && &a[2] >= &a[1]) { return 42; } return 0; }|42"
+    # step 104 修正: 利用者が別シグネチャで chr を定義した場合、
+    # その呼び出しは利用者側へ解決され、prelude chr の定数範囲
+    # チェックは掛からない
+    "def chr(s: str) -> int { return 42; } def main() { return chr(\"a\"); }|42"
 )
 
 error_tests=(
@@ -528,6 +532,9 @@ def main():
     # step 104: chr の定数が範囲外ならコンパイルエラー
     "def main() { print(chr(256)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
     "def main() { print(chr(-1)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
+    # step 104 修正: 定数の判定は +, -, * の畳み込みでも効く
+    "def main() { print(chr(255 + 1)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
+    "def main() { print(chr(1 - 2)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
     # step 104: [char] と [int] は別の型（暗黙の相互変換はしない）
     "def main() { a: [char] = [65]; b: [int] = a; return 0; }|変数\`b\`の型は\`\[int\]\`ですが、\`\[char\]\`が代入されています"
     # step 104 修正: char は配列の要素位置の先頭でだけ許される。

@@ -1504,6 +1504,7 @@ static Function* function(Class* klass) {
     func->name = name;
     func->len = len;
     func->name_tok = tok;
+    func->from_prelude = spell_loading_prelude;
     func->body = body;
     func->nparams = nparams;
     func->return_type = return_type;
@@ -1630,6 +1631,7 @@ Node* parse_lambda(bool arrow, Token* kw) {
     snprintf(name, 32, "__lambda_%d", lambda_counter++);
     func->name = name;
     func->len = (int)strlen(name);
+    func->from_prelude = spell_loading_prelude;
     func->body = body;
     func->nparams = nparams;
     func->return_type = return_type;

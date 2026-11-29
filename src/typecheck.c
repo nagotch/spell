@@ -1,5 +1,6 @@
 #include "spell.h"
 #include "typecheck_internal.h"
+#include "parse_internal.h"
 
 // 型検査: AST を歩いて各ノードに型を付け、演算子を dunder メソッド呼び出しへ
 // 書き換える。main からコード生成の直前に呼ばれる。
@@ -2136,26 +2137,17 @@ static Type* check_funcall(Node* node, Type* expected) {
             error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
         }
     }
-    // chr の定数範囲チェック（step 104）: 定数が 0〜255 の範囲外
-    // なら位置つきエラー。実行時の値は [char] の格納規則どおり
-    // 下位1バイトになる（prelude の chr が共有キャッシュの回り込み
-    // 添え字で実現する）
-    if (nargs == 1 && node->len == 3 && !memcmp(node->name, "chr", 3)) {
-        Node* a = node->args;
-        long v = 0;
-        bool is_const = false;
-        if (a->kind == ND_NUM) {
-            v = a->val;
-            is_const = true;
-        } else if (a->kind == ND_BINOP && a->op.binop == OP_SUB
-                && a->left_child->kind == ND_NUM && a->left_child->val == 0
-                && a->right_child->kind == ND_NUM) {
-            // 単項マイナスは `0 - x` の形で組まれている
-            v = -a->right_child->val;
-            is_const = true;
-        }
-        if (is_const && (v < 0 || v > 255)) {
-            error_node(a, "`chr`の引数は0〜255の範囲でなければなりませんが、`%ld`が指定されています", v);
+    // chr の定数範囲チェック（step 104）: 解決先が prelude の chr の
+    // ときだけ、定数が 0〜255 の範囲外なら位置つきエラー。実行時の
+    // 値は [char] の格納規則どおり下位1バイトになる（prelude の
+    // chr が共有キャッシュの回り込み添え字で実現する）。定数の
+    // 判定は const_int_value（リテラルの +, -, * を畳む）を使う。
+    // 利用者が別シグネチャで chr を定義した場合は、解決先が
+    // prelude でないので、その呼び出しには掛からない
+    if (nargs == 1 && callee->from_prelude && callee->len == 3 && !memcmp(callee->name, "chr", 3)) {
+        long v;
+        if (const_int_value(node->args, &v) && (v < 0 || v > 255)) {
+            error_node(node->args, "`chr`の引数は0〜255の範囲でなければなりませんが、`%ld`が指定されています", v);
         }
     }
     // 解決先を記録する。codegen はこれを見てラベルを出す（step 91）
