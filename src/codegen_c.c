@@ -1672,6 +1672,7 @@ void codegen_c(Function* prog) {
     printf("#include <stdio.h>\n");
     printf("#include <string.h>\n");
     printf("#include <unistd.h>\n");
+    printf("#include <signal.h>\n");
     printf("\n");
     // tests/funcs.c の外部ヘルパ（型検査の署名表にあるもの）。
     // 利用者が同名の spell 関数を定義した場合はそちらが使われ、
@@ -1696,15 +1697,18 @@ void codegen_c(Function* prog) {
 
     // Python 式の除算・剰余（床除算）。idiv / C の / は切り捨てなので、
     // 剰余が 0 でなく除数と符号が異なるときだけ直す（アセンブリ版の
-    // emit_divmod_adjust と同じ調整）。INT64_MIN / -1 や 0 除算は
-    // C でも idiv が実行時エラーになり、アセンブリ版と同じく落ちる
+    // emit_divmod_adjust と同じ調整）。0 除算と INT64_MIN / -1 は
+    // C では未定義動作なので、明示的に SIGFPE を上げてアセンブリ版
+    // （idiv のトラップ）と観測可能な挙動を一致させる
     printf("static inline int64_t __spell_div(int64_t a, int64_t b) {\n");
+    printf("    if (b == 0 || (a == INT64_MIN && b == -1)) { raise(SIGFPE); abort(); }\n");
     printf("    int64_t q = a / b;\n");
     printf("    int64_t r = a %% b;\n");
     printf("    if (r != 0 && ((r ^ b) < 0)) q -= 1;\n");
     printf("    return q;\n");
     printf("}\n");
     printf("static inline int64_t __spell_mod(int64_t a, int64_t b) {\n");
+    printf("    if (b == 0 || (a == INT64_MIN && b == -1)) { raise(SIGFPE); abort(); }\n");
     printf("    int64_t r = a %% b;\n");
     printf("    if (r != 0 && ((r ^ b) < 0)) r += b;\n");
     printf("    return r;\n");
