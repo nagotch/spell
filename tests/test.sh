@@ -195,7 +195,7 @@ error_tests=(
     "class Q { a: int; def __init__(self, a: int) { self.a = a; } } def main() { for i in Q(1) { } return 0; }|型の値は反復できません"
     "def main() { a = [1,2,3]; return a.5; }|数値\`5\`が指定されています"
     "def main() { return 1; } /*|コメントを閉じる"
-    "def main() { return #; }|ここでは文字\`#\`を使えません"
+    "def main() { return #; }|数値が必要ですが、\`#\`が見つかりました"
     "def main() { return (1 + 2; }|\`)\`が必要ですが、\`;\`が見つかりました"
     "def main() { return }; }|数値が必要ですが、\`}\`が見つかりました"
     "def main() { s = \"abc; return 1; }|文字列を閉じる"
@@ -546,6 +546,21 @@ def main():
     "def main() { x: [fn() -> char] = []; return 0; }|型\`char\`は単独では使えません"
     "def f(x: char) -> int { return 0; } def main() { return 0; }|型\`char\`は単独では使えません"
     "class Box<T> { v: T; def __init__(self, v: T) { self.v = v; } } def main() { x: Box<char> = Box(1); return 0; }|型\`char\`は単独では使えません"
+    # step 106: 読み取り専用借用（ro）を通じた書き換えはコンパイルエラー
+    "def f(ro a: [int]) { a[0] = 1; } def main() { x = [1]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
+    "def f(ro a: [[int]]) { a[0][1] = 1; } def main() { x = [[1]]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
+    "def f(ro a: [int]) { a.append(1); } def main() { x = [1]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
+    "def f(ro a: [int]) { a = [9]; } def main() { x = [1]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
+    "def f(ro a: [int]) { p = &a; } def main() { x = [1]; f(x); return 0; }|借用引数\`a\`のアドレスは取れません"
+    "def f(ro a: [int]) { p = &a[0]; } def main() { x = [1]; f(x); return 0; }|借用引数\`a\`のアドレスは取れません"
+    # step 106: ro な値は rw 引数へ渡せない
+    "def g(rw a: [int]) { a[0] = 1; } def f(ro a: [int]) { g(a); } def main() { x = [1]; f(x); return 0; }|書き換え借用引数へ渡せません"
+    # step 106: ro は配列型の引数だけ（クラス型はエラー）
+    "def f(ro s: str) { } def main() { f(\"x\"); return 0; }|借用引数は配列型の引数にだけ付けられます"
+    # step 106: ro な値には、self が ro でないメソッドは呼べない
+    "def f(ro a: [int]) { a.sort(); } def main() { x = [2, 1]; f(x); return 0; }|読み取り専用でないメソッド\`sort\`は呼べません"
+    # step 106: rw 引数を持つ関数は関数値にできない
+    "def g(rw a: [int]) { a[0] = 1; } def main() { h = g; return 0; }|関数値として使えません"
 )
 
 cc -c -o funcs.o funcs.c

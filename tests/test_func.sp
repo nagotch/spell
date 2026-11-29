@@ -307,6 +307,27 @@ def t068() { return depth101(50); }
 // 生きている間、付け替えも安全でなければならない）
 def t069() { a = [1, 2, 3]; f = fn() -> int { a.append(4); return a.len; }; r = f(); a = [9]; return r * 100 + a.len * 10 + a[0]; }
 
+// step 106: 借用引数（ro / rw）
+def b_upd(rw a: [int]) { a[0] = 99; a.append(7); }
+def t070() { x = [1, 2, 3]; b_upd(x); return x[0] + x.len * 10 + x[3]; }
+def b_rebind(rw a: [int]) { a = [42, 43]; }
+def t071() { x = [1]; b_rebind(x); return x.len * 100 + x[0]; }
+def b_both(rw a: [int], rw b: [int]) { a[0] = 5; return b[0]; }
+def t072() { y = [0]; return b_both(y, y) * 10 + y[0]; }
+def b_ret(ro a: [int]) -> [int] { return a; }
+def t073() { x = [7, 8]; r = b_ret(x); r[0] = 1; return x[0] * 10 + r[0]; }
+def b_use(ro a: [int]) -> int { t = [0; 200]; return a.len + t.len; }
+def t074() { x = [5, 6, 7]; n = 0; i = 0; while (i < 20) { n = b_use(x); i = i + 1; } return n * 1000 + x[0] * 100 + x[1] * 10 + x[2]; }
+def b_sym(&a: [int]) { a[0] = 77; }
+def b_symr(#a: [int]) -> int { return a[0]; }
+def t075() { x = [1]; b_sym(x); return b_symr(x); }
+class BBox { arr: [int]; def __init__(self, arr: [int]) { self.arr = arr; } }
+def b_inc(rw a: [int]) { a[0] = a[0] + 1; }
+def t076() { b = BBox([10, 20]); b_inc(b.arr); g = [[1]]; b_inc(g[0]); return b.arr[0] * 100 + g[0][0]; }
+def t077() { a = ",".join(["a", "bb", "ccc"]); b = ",".join([]); c = ",".join(["x"]); if (a == "a,bb,ccc" && b == "" && c == "x") { return a.len; } return -1; }
+def b_stats(ro a: [int]) -> int { s = a.sorted(); return s[0] * 100 + a.sum(); }
+def t078() { x = [3, 1, 2]; return b_stats(x) * 10 + x[0]; }
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -392,6 +413,15 @@ def main() {
     mark(70); fails=fails+check(t067(), 724);
     mark(71); fails=fails+check(t068(), 1276);
     mark(72); fails=fails+check(t069(), 419);
+    mark(73); fails=fails+check(t070(), 146);
+    mark(74); fails=fails+check(t071(), 242);
+    mark(75); fails=fails+check(t072(), 55);
+    mark(76); fails=fails+check(t073(), 71);
+    mark(77); fails=fails+check(t074(), 203567);
+    mark(78); fails=fails+check(t075(), 77);
+    mark(79); fails=fails+check(t076(), 1102);
+    mark(80); fails=fails+check(t077(), 8);
+    mark(81); fails=fails+check(t078(), 1063);
 
     print_str("done"); putchar(10);
     return fails > 0;
