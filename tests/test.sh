@@ -807,6 +807,26 @@ one_nasm_test() {
 
 one_nasm_test "g = \"global\"; def main() { s = \"hello\"; e = \"\"; t = f\"v={1}\"; print(s + t + e + g); return 0; }"
 
+# step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
+# 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
+# など）が main の中に現れるはず
+one_regalloc_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > regchk.sp
+    "$SPELL" -S -o regchk regchk.sp
+    awk '/^main:/{f=1} f' regchk.s > regchk_main.s
+    if ! grep -Eq 'mov \[rbp-[0-9]+\], (rbx|r12|r13|r14|r15)' regchk_main.s; then
+        echo "regalloc test failed: no callee-saved save in main: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f regchk.sp regchk.s regchk_main.s
+}
+
+one_regalloc_test "def main() { s = 0; i = 0; while (i < 100) { s = s + i; i = i + 1; } return s % 7; }"
+
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
 one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars" "_uprintln"

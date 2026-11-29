@@ -337,6 +337,19 @@ def t152() { b = Box152("abc"); for c in b.s { c = "z"; } if (b.s == "zzz") { re
 def upd153(rw b: [int]) { b[0] = 42; }
 def t153() { s = 0; for x in [[7], [8]] { upd153(x); s = s + x[0]; } return s; }
 
+// step 111: レジスタ割り当て。熱い変数が、レジスタを使う側の関数を
+// 呼んでも壊れないこと（callee-saved の退避・復元）
+def heavy154(n: int) -> int { a = 0; b = 1; c = 2; d = 3; e = 4; i = 0; while (i < n) { a += 1; b += 2; c += 3; d += 4; e += 5; i += 1; } return a + b + c + d + e; }
+def t154() { x = 5; y = 6; z = 7; i = 0; s = 0; while (i < 20) { s += heavy154(5) + x + y + z; i += 1; } return s; }
+// step 111: 再帰と早期 return の経路でも割り当てが正しいこと
+def rec155(n: int) -> int { s = 0; i = 0; while (i < 3) { s += i * 7; i += 1; } if (n <= 0) { return s; } return s + rec155(n - 1); }
+def t155() { return rec155(5); }
+// step 111: 配列のローカル（基底ポインタ）も割り当て対象になること
+def t156() { dp = [100, 0, 0]; i = 0; while (i < 3) { ndp = dp; ndp[1] = dp[1] + dp[0]; ndp[2] = dp[2] + dp[1]; dp = ndp; i += 1; } return dp[0] * 10000 + dp[1] * 100 + dp[2]; }
+// step 111: 対象外の形（捕捉される変数・アドレスを取られる変数）が
+// ループ内でも従来どおり正しいこと
+def t157() { base = 3; f: fn(int) -> int = fn(v: int) -> int { return v + base; }; x = 10; p = &x; s = 0; i = 0; while (i < 5) { s += f(i); *p += 2; i += 1; } return s * 100 + x; }
+
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
 def t077() { s = "abc"; n = 0; for x in s { n = n + x.len; } return n; }
@@ -803,6 +816,10 @@ def main() {
     mark(151); fails=fails+check(t151(), 11);
     mark(152); fails=fails+check(t152(), 1);
     mark(153); fails=fails+check(t153(), 84);
+    mark(154); fails=fails+check(t154(), 2060);
+    mark(155); fails=fails+check(t155(), 126);
+    mark(156); fails=fails+check(t156(), 1030300);
+    mark(157); fails=fails+check(t157(), 2520);
 
     print_str("done"); putchar(10);
     return fails > 0;
