@@ -2355,6 +2355,11 @@ void codegen(Function* prog) {
     printf("  .zero 8\n");
     printf("__spell_io_status:\n");
     printf("  .zero 8\n");
+    if (has_prelude_init) {
+        // __spell_prelude_init の冪等化ガード用フラグ（step 104 修正）
+        printf("__spell_prelude_init_done:\n");
+        printf("  .zero 8\n");
+    }
     if (globals) {
         for (LVar* var = globals; var; var = var->next) {
             print_global_label(var->len, var->name);
@@ -2377,6 +2382,18 @@ void codegen(Function* prog) {
         printf("\n");
         print_func_label_fn(prog);
         printf(":\n");
+        if (prog->len == 20 && !memcmp(prog->name, "__spell_prelude_init", 20)) {
+            // 冪等化ガード（step 104 修正）: 2回目以降の呼び出しでは
+            // prelude のグローバル（__char_strs 等）を初期化し直さず
+            // 即座に戻る。フラグは本体より先に立てる（初期化の途中
+            // で再入しても止まる）。プロローグより前に置くため、
+            // スタックは呼び出し時のまま（ret でそのまま戻れる）
+            printf("  cmp qword ptr [rip + __spell_prelude_init_done], 0\n");
+            printf("  je .Lspell_prelude_init_run\n");
+            printf("  ret\n");
+            printf(".Lspell_prelude_init_run:\n");
+            printf("  mov qword ptr [rip + __spell_prelude_init_done], 1\n");
+        }
         if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // プロセスの入口: argc（rdi）と argv（rsi）を、プリミティブが
             // 読めるよう .bss へ退避する。引数レジスタはこの後も書き換え

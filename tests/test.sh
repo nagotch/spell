@@ -770,6 +770,10 @@ one_driver_test "def main() { ok = write_file(\"drv_data.txt\", \"roundtrip 59\\
 one_driver_test "def main() { d = read_file(\"drv_missing.txt\"); print(d.ok); print(d.text.len); return 0; }" "false\n0\n" "" 0
 one_driver_test "def main() { print(\"out\"); eprint(\"err\"); eprint(42); return 0; }" "out\n" "err\n42\n" 0
 one_driver_test "def main() { print(\"before\"); exit(3); print(\"after\"); return 0; }" "before\n" "" 3
+# step 104 修正: __spell_prelude_init は冪等。利用者コードから
+# 明示的に呼び直しても、構築済みの1文字キャッシュ（256枠）が
+# リセットされず、chr / s[i] がそのまま動き続ける
+one_io_test "def main() { c = chr(65); __spell_prelude_init(); print(__char_strs.len); print(c); print(\"hello\"[1]); return 0; }" "" "256\nA\ne\n"
 # step 65: append の基本（連結と同じ見た目で、長さが伸びる）
 one_io_test "def main() { a = [1, 2, 3]; a.append(4); a.append(5); print(a); print(a.len); return 0; }" "" "1 2 3 4 5\n5\n"
 # step 65: ランタイムヘルパが作る配列（read_file の文字コード列）にも
