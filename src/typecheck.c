@@ -4763,23 +4763,43 @@ static Type* check_for(Node* node) {
         }
         var->type = find_global_type(var);
     }
-    // 借用モード（step 98）: 対象が左辺値の配列なら、プロトコル経由の
-    // スナップショットではなく、元の配列そのものを添え字で反復する
+    // 配列ループの特殊化（step 98 の借用モードを step 110 で全ての
+    // 根へ拡張）: 対象が静的に配列なら、プロトコル経由ではなく、
+    // 捕捉した配列を添え字で反復する
     //   arr = 対象; idx = 0;
     //   while (idx < arr.len) { var = arr[idx]; idx = idx + 1; 本体 }
     // ループ変数への代入は step 58 と同じ出口（本体の末尾と、この
     // ループ宛の break / continue の直前）で arr[idx - 1] へ書き戻す。
     // 要素の束縛はコピーしないので、要素が配列なら要素経由の書き換え
-    // （row[0] = 9 など）も元の配列へ届く。対象が一時値なら従来どおり
-    // プロトコル経由のスナップショットにする
-    bool borrow = protocol_ok && iterable->kind == TY_ARRAY
-            && is_borrowable_place(node->init)
-            // 借用引数（step 106）: 読み取り専用の引数は借用モードに
-            // しない。借用モードではループ変数が要素そのものになり、
-            // 要素経由の書き換えが借用の内側へ届いてしまうため、
-            // スナップショット経由（プロトコル）にする
-            && place_borrow_kind(node->init) != BORROW_RO;
+    // （row[0] = 9 など）も捕捉した配列へ届く。
+    // 長さの扱いは捕捉の形で従来の意味論に合わせる: 元の配列を
+    // 捕捉する形（借用形）は step 98 以来 arr.len を毎周読む（本体が
+    // 対象へ append して容量に余りがあれば反復が伸びる。test_array
+    // の t054 がこの意味論を固定している）。複製を捕捉する形は、
+    // プロトコル経路のスナップショットと同じく長さが変わりようが
+    // ないため、開始時点の長さを隠しスロットへ固定する
+    // 対象の捕捉の仕方で2形ある:
+    //   - 実在の場所（借用可能な根）で読み取り専用借用でもない場合:
+    //     元の配列そのものを捕捉する（step 98 の借用モード）
+    //   - それ以外（一時値・捕捉変数・デリファレンス・プロパティ・
+    //     読み取り専用借用の根）: プロトコル経路のスナップショット
+    //     と同じく、開始時点の複製を隠しスロットへ捕捉し、その要素
+    //     を借用する。書き換えは複製へ届いてループ内では観測できる
+    //     が、複製そのものは外から見えないため元の対象へは伝播しな
+    //     い（step 106 で読み取り専用借用の根を借用モードから外し
+    //     た理由＝呼び出し側の配列へ書き換えが届くことも、複製を
+    //     介するので起きない）
+    bool borrow = protocol_ok && iterable->kind == TY_ARRAY;
     if (borrow) {
+        bool capture_copy = !(is_borrowable_place(node->init)
+                && place_borrow_kind(node->init) != BORROW_RO);
+        // 複製形で長さを固定するための隠しスロット（step 109 の
+        // tc_temp_slot と同じ）。借用形では使わない（割り当てると
+        // フレームの形が従来と変わってしまう）
+        int len_off = capture_copy ? tc_temp_slot() : 0;
+        if (capture_copy) {
+            local_types[len_off / 8] = &ty_int;
+        }
         // Drop（step 101）: ループ変数は要素の借用であり所有でない
         // ことを記録する（ドロップと return の所有移転から外すため）
         if (var->kind == ND_LVAR) {
@@ -4813,8 +4833,23 @@ static Type* check_for(Node* node) {
         node->kind = ND_BLOCK;
         Node* arr_assign = create_node(ND_ASSIGN);
         arr_assign->left_child = borrow_slot_node(node, node->offset);
-        arr_assign->right_child = node->init;
+        // 複製を捕捉する形では、束縛の原則どおり bind_copy で包む
+        // （フレッシュな式なら包まれず、その値そのものがスナップ
+        // ショットになる。所有はループの隠しスロットへ移るため、
+        // プロトコル経路の複製と観測できる差は無い）
+        arr_assign->right_child = capture_copy
+            ? bind_copy(node->init, iterable) : node->init;
         arr_assign->tok = node->tok;
+        Node* len_assign = NULL;
+        if (capture_copy) {
+            len_assign = create_node(ND_ASSIGN);
+            len_assign->left_child = borrow_slot_node(node, len_off);
+            Node* len_head = create_node(ND_LEN);
+            len_head->left_child = borrow_slot_node(node, node->offset);
+            len_head->tok = node->tok;
+            len_assign->right_child = len_head;
+            len_assign->tok = node->tok;
+        }
         Node* idx_assign = create_node(ND_ASSIGN);
         idx_assign->left_child = borrow_slot_node(node, node->idx_offset);
         Node* zero = create_node(ND_NUM);
@@ -4847,10 +4882,17 @@ static Type* check_for(Node* node) {
         Node* cond = create_node(ND_BINOP);
         cond->op.binop = OP_LT;
         cond->left_child = borrow_slot_node(node, node->idx_offset);
-        Node* len_node = create_node(ND_LEN);
-        len_node->left_child = borrow_slot_node(node, node->offset);
-        len_node->tok = node->tok;
-        cond->right_child = len_node;
+        if (capture_copy) {
+            // 複製形: 開始時点の長さ（隠しスロット）で固定
+            cond->right_child = borrow_slot_node(node, len_off);
+        } else {
+            // 借用形: step 98 以来の意味論どおり、捕捉したブロックの
+            // 長さを毎周読む
+            Node* len_node = create_node(ND_LEN);
+            len_node->left_child = borrow_slot_node(node, node->offset);
+            len_node->tok = node->tok;
+            cond->right_child = len_node;
+        }
         cond->tok = node->tok;
         Node* loop = create_node(ND_WHILE);
         loop->cond = cond;
@@ -4891,12 +4933,18 @@ static Type* check_for(Node* node) {
             if_node->then = node->els;
             node->body = flag_init;
             flag_init->next = arr_assign;
-            arr_assign->next = idx_assign;
+            arr_assign->next = capture_copy ? len_assign : idx_assign;
+            if (capture_copy) {
+                len_assign->next = idx_assign;
+            }
             idx_assign->next = loop;
             loop->next = if_node;
         } else {
             node->body = arr_assign;
-            arr_assign->next = idx_assign;
+            arr_assign->next = capture_copy ? len_assign : idx_assign;
+            if (capture_copy) {
+                len_assign->next = idx_assign;
+            }
             idx_assign->next = loop;
         }
         // 本体と else 節は書き換え後の連鎖の中へ移したので、元の
