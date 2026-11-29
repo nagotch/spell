@@ -336,7 +336,7 @@ PAGES = [
             "stdout": "1 2 3\n0 0 0\n3 2 1\n",
         }),
         ("h2", "ArrayIter — 配列の反復子"),
-        ("p", "<code>a.__iter__()</code> が返す反復子で、<code>Vec</code> と <code>Deque</code> の反復にも使われます。"
+        ("p", "<code>a.__iter__()</code> が返す反復子で、<code>Deque</code> の反復にも使われます。"
               "ただし <code>for</code> の対象が変数・フィールド・添え字で辿れる配列のときは、反復子を介さず元の配列"
               "そのものを回ります（借用モード）。その場合、ループ変数への代入は元の配列へ書き戻され、要素経由の"
               "書き換えも届き、容量内の <code>append</code> は反復にも増えます。<code>ArrayIter</code> 自体は受け取った"
@@ -353,7 +353,7 @@ PAGES = [
         (".rev（糖衣集 §04）", "../sugar.html#sugar-rev"),
         ("0引数メソッドの括弧省略（糖衣集 §05）", "../sugar.html#sugar-noparen"),
     ],
-    "related": ["str", "vec", "deque", "dict"],
+    "related": ["str", "deque", "dict"],
 },
 
 # ---------------------------------------------------------------- Dict
@@ -372,7 +372,7 @@ PAGES = [
         "読み取り <code>d[k]</code> は、キーが無ければファクトリで作った既定値を登録してから返します"
         "（grow-on-read、Python の defaultdict 式）。そのため、存在確認だけのつもりの読み取りでも辞書は育ちます。"
         "存在だけを見たいときは <code>has</code> を使ってください。"
-        "ファクトリの値が読み取りで観測できるため、<code>Vec</code> / <code>Deque</code> のような引数なし構築や、"
+        "ファクトリの値が読み取りで観測できるため、<code>Deque</code> のような引数なし構築や、"
         "型を引数に渡す構築はありません。",
     ],
     "sections": [
@@ -415,62 +415,6 @@ PAGES = [
     "related": ["zero_int", "zero_bool", "zero_str", "pos2", "array"],
 },
 
-# ---------------------------------------------------------------- Vec
-{
-    "slug": "vec",
-    "name": "Vec<T>",
-    "kind": "クラス",
-    "group": "コレクション",
-    "summary": "伸びる配列。末尾への追加が均し定数時間",
-    "keywords": ["可変長配列", "伸びる配列", "vector", "リスト"],
-    "signature": "class Vec<T>",
-    "intro": [
-        "末尾への追加が容量の倍増で均し定数時間になる、可変長の配列です。"
-        "通常の配列（<a href=\"array.html\">array</a>）の <code>append</code> と違い、"
-        "<code>Vec</code> の <code>append</code> は本物のメソッドで、付け替えはオブジェクト内部で完結します。"
-        "そのため別名や呼び出し元にも成長がそのまま見えます。",
-        "構築は、引数なしの <code>v = Vec()</code>（要素型は <code>int</code>）、型引数つきの <code>v = Vec&lt;str&gt;()</code>、"
-        "注釈つきの <code>v: Vec&lt;str&gt; = Vec()</code>、既定値ファクトリを渡す <code>v: Vec&lt;int&gt; = Vec(zero_int)</code>、"
-        "型を引数として渡す <code>v = Vec(str)</code> の各形で書けます。"
-        "引数なしの場合、バッファの埋め草は要素型の既定値（<code>int</code> は 0、<code>bool</code> は偽、"
-        "<code>str</code> は空文字列、<code>Pos2</code> / <code>Pos3</code> は原点、<code>[T]</code> は新しい空配列）で補われます。"
-        "要素型がクラス・関数型の場合は自動で補えないため、ファクトリを渡してください。",
-    ],
-    "sections": [
-        ("h2", "メソッドと演算"),
-        ("methods", [
-            ("append(v: T)", "末尾へ追加する。戻り値はない", "append"),
-            ("len", "論理要素数（プロパティとして <code>v.len</code> と書く）", "len"),
-            ("v[i]", "内部バッファへの直接の読み書き（<code>__getitem__</code> / <code>__setitem__</code>）。"
-             "下の注意参照", "getitem"),
-            ("to_array() -> [T]", "論理要素数分の通常配列のコピー", "to_array"),
-        ]),
-        ("h2", "添え字の注意"),
-        ("p", "<code>v[i]</code> は内部バッファへそのまま届くため、論理要素数以上の添字も検査されません。"
-              "容量の範囲では埋め草（ファクトリの値）が見え、容量を超えた添え字は不定です。"
-              "通常の配列のような添え字の回り込みもありません。安全に読みたい範囲は <code>len</code> で確認してください。"),
-        ("p", "反復は開始時点のスナップショット（<code>to_array()</code>）に対するもので、"
-              "ループ変数への代入の書き戻しもスナップショット側に効きます（本体には戻りません）。"
-              "条件に書くと「空でなければ真」で判定されます。"),
-        ("example", {
-            "title": "基本",
-            "code": "v = Vec()\nv.append(10)\nv.append(20)\nv.append(30)\n<< v.len\n<< v[0]\n<< v.to_array()",
-            "stdout": "3\n10\n10 20 30\n",
-        }),
-        ("example", {
-            "title": "型の指定と埋め草",
-            "code": "v = Vec<str>()\nv.append(\"a\")\nv.append(\"b\")\nv[0] = \"z\"\n<< v[0]\n<< v[2].len",
-            "stdout": "z\n0\n",
-        }),
-        ("example", {
-            "title": "反復",
-            "code": "v = Vec()\nv.append(1)\nv.append(2)\nfor x in v:\n    << x",
-            "stdout": "1\n2\n",
-        }),
-    ],
-    "related": ["array", "deque", "zero_int"],
-},
-
 # ---------------------------------------------------------------- Deque
 {
     "slug": "deque",
@@ -482,7 +426,7 @@ PAGES = [
     "signature": "class Deque<T>",
     "intro": [
         "円環バッファで実装された両端キューです。両端の出し入れは、容量の倍増を除いて定数時間です。"
-        "構築は <code>Vec</code> と同じく、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、"
+        "構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、"
         "型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、"
         "ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code>、型を引数として渡す "
         "<code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の各形で書けます。",
@@ -529,7 +473,7 @@ PAGES = [
     "sugar": [
         ("矢印演算子 <- / ->（糖衣集 §04）", "../sugar.html#sugar-arrow"),
     ],
-    "related": ["vec", "array", "pos2", "zero_int"],
+    "related": ["array", "pos2", "zero_int"],
 },
 
 # ---------------------------------------------------------------- SegTree
@@ -586,7 +530,7 @@ PAGES = [
             "stdout": "1\n6\n7\n",
         }),
     ],
-    "related": ["lazysegtree", "array", "vec"],
+    "related": ["lazysegtree", "array"],
 },
 
 # ---------------------------------------------------------------- LazySegTree
@@ -1431,7 +1375,7 @@ PAGES = [
     "keywords": ["初期値", "ファクトリ", "0", "既定値"],
     "signature": "def zero_int() -> int",
     "intro": [
-        "呼ぶたびに 0 を返す関数です。<a href=\"dict.html\">Dict</a> / <a href=\"vec.html\">Vec</a> / "
+        "呼ぶたびに 0 を返す関数です。<a href=\"dict.html\">Dict</a> / "
         "<a href=\"deque.html\">Deque</a> の構築に、既定値ファクトリとして渡します。",
     ],
     "sections": [
@@ -1441,7 +1385,7 @@ PAGES = [
             "stdout": "0\n",
         }),
     ],
-    "related": ["dict", "vec", "deque", "zero_bool", "zero_str"],
+    "related": ["dict", "deque", "zero_bool", "zero_str"],
 },
 
 # ---------------------------------------------------------------- zero_bool
@@ -1561,6 +1505,6 @@ PAGES = [
             "stdout": "0\n",
         }),
     ],
-    "related": ["array", "deque", "vec", "zero_int"],
+    "related": ["array", "deque", "zero_int"],
 },
 ]

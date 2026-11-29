@@ -110,7 +110,7 @@ put x</pre>
   条件式（<code>if</code> / <code>while</code> の条件と、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code>（英字形 <code>not</code> / <code>and</code> / <code>or</code>）の被演算子）では、値が真理値として解釈されます。
   <code>bool</code> はそのまま、<code>int</code> は 0 が偽でそれ以外が真です。
   クラス・配列・文字列の値は、その型に <code>__bool__() -&gt; bool</code> が定義されていればその結果で判定します
-  （<code>str</code>・配列・<code>Vec</code>・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」）。
+  （<code>str</code>・配列・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」）。
   <code>__bool__</code> の無いクラスを条件に使うとコンパイルエラーになります。
 </p>
 
@@ -576,7 +576,7 @@ true false
   型引数は注釈の中に <code>Pair&lt;int, str&gt;</code> と書けるほか、構築式そのものにも <code>Pair&lt;int, str&gt;(42, "x")</code> のように書けます（入れ子も可）。
   明示した型引数が期待型と矛盾する場合はエラーになります。
   とくに <code>Dict</code> は、ファクトリの引数だけでは型引数が決まらないため、注釈などの期待型か、構築時の型引数の明示が必須です。
-  <code>Vec</code> / <code>Deque</code> はどちらも無ければ要素型が <code>int</code> になるため、注釈なしでも構築できます（§11）。
+  <code>Deque</code> はどちらも無ければ要素型が <code>int</code> になるため、注釈なしでも構築できます（§11）。
 </p>
 
 <figure class="code">
@@ -913,7 +913,7 @@ for i in r.rev { put i }</pre>
 <table>
   <tr><th>イテレータ</th><th>対象</th><th>備考</th></tr>
   <tr><td><code>RangeIter</code></td><td><code>int</code>、<code>Range</code></td><td><code>__set_current__</code> は無い（ループ変数への代入はエラー）</td></tr>
-  <tr><td><code>ArrayIter&lt;T&gt;</code></td><td>配列、<code>Vec</code>、<code>Deque</code></td><td>左辺値の配列への <code>for</code> は借用モードで配列そのものを回り、書き戻しも効く（<code>ArrayIter</code> は一時値の配列にだけ使われる）。<code>Vec</code> / <code>Deque</code> は開始時点のスナップショット（<code>to_array()</code>）への反復で、書き戻しもスナップショット側</td></tr>
+  <tr><td><code>ArrayIter&lt;T&gt;</code></td><td>配列、<code>Deque</code></td><td>左辺値の配列への <code>for</code> は借用モードで配列そのものを回り、書き戻しも効く（<code>ArrayIter</code> は一時値の配列にだけ使われる）。<code>Deque</code> は開始時点のスナップショット（<code>to_array()</code>）への反復で、書き戻しもスナップショット側</td></tr>
   <tr><td><code>StrIter</code></td><td><code>str</code></td><td>1文字ずつの <code>str</code> を返す。書き戻しは、代入された文字列の先頭の文字で置き換える（空文字列なら何もしない）</td></tr>
   <tr><td><code>DictIter&lt;K&gt;</code></td><td><code>Dict</code></td><td>開始時点のキー並びのスナップショット。<code>__set_current__</code> は無い</td></tr>
 </table>
@@ -956,7 +956,7 @@ for v in Count(3) { put v }</pre>
   構築には既定値ファクトリが必須で、<code>d: Dict&lt;str, int&gt; = Dict(zero_int)</code> のように書きます
   （ファクトリは「無かったキー」を生やすための既定値を作る関数で、キーごとに呼ばれます）。
   型引数を構築に明示すれば、注釈なしでも <code>d = Dict&lt;str, int&gt;(zero_int)</code> と書けます。
-  ファクトリの値は読み取りで観測できるため、<code>Vec</code> / <code>Deque</code> のような引数なし構築はありません。
+  ファクトリの値は読み取りで観測できるため、<code>Deque</code> のような引数なし構築はありません。
   読み取り <code>d[k]</code> は、キーが無ければファクトリで作った既定値を登録してから返します（defaultdict 式）。
   キーに使えるのは <code>__hash__</code> と <code>__eq__</code> を持つ型で、等しいキーは等しいハッシュを返す必要があります。
   既定のファクトリとして <code>zero_int</code>（0）、<code>zero_bool</code>（偽）、<code>zero_str</code>（空文字列）があり、
@@ -993,33 +993,15 @@ true false
 a</pre>
 </figure>
 
-<h3>Vec&lt;T&gt; — 伸びる配列</h3>
-<p>
-  構築は、引数なしの <code>v = Vec()</code>（要素型は <code>int</code>）、型引数つきの <code>v = Vec&lt;str&gt;()</code>、
-  注釈つきの <code>v: Vec&lt;str&gt; = Vec()</code>、既定値ファクトリを渡す <code>v: Vec&lt;int&gt; = Vec(zero_int)</code> の各形で書けます。
-  引数なしの場合、バッファの埋め草は要素型の既定値（<code>int</code> は 0、<code>bool</code> は偽、<code>str</code> は空文字列、<code>Pos2</code> / <code>Pos3</code> は原点）で補われます。
-  要素型がクラス・配列・関数型の場合は自動で補えないため、ファクトリを渡してください。
-  また、型を引数として渡す <code>v = Vec(str)</code> の形も書けます（<code>Deque</code> も同じ）。これは「要素型の指定＋ゼロ値ファクトリの自動生成」で、
-  ゼロ値は再帰的に合成されます（<code>int</code> は 0、<code>[T]</code> は新しい空配列、ユーザークラスは <code>__init__</code> の引数をすべてゼロで埋めた構築）。
-  関数型などゼロ値を自動で作れない要素型の場合は、ファクトリを渡すよう促すエラーになります。
-  末尾への追加は容量の倍増で均し定数時間です。
-</p>
-<table>
-  <tr><th>操作</th><th>内容</th></tr>
-  <tr><td><code>append(v)</code></td><td>末尾へ追加</td></tr>
-  <tr><td><code>len</code></td><td>論理要素数</td></tr>
-  <tr><td><code>v[i]</code>（<code>__getitem__</code> / <code>__setitem__</code>）</td><td>内部バッファへの直接の読み書き。論理要素数以上の添字も検査されず、容量の範囲では埋め草（ファクトリの値）が見える</td></tr>
-  <tr><td><code>to_array()</code></td><td>論理要素数分の通常配列のコピー</td></tr>
-  <tr><td><code>__iter__</code></td><td>開始時点のスナップショット（<code>to_array()</code>）への反復</td></tr>
-  <tr><td><code>__bool__</code></td><td>空でなければ真（条件での判定）</td></tr>
-</table>
-
 <h3>Deque&lt;T&gt; — 両端キュー</h3>
 <p>
-  Queue としても Stack としても使える両端キューです。構築は <code>Vec</code> と同じく、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、
+  Queue としても Stack としても使える両端キューです。構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、
   型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code> の各形で書けます。
-  型を引数として渡す <code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の形もあり、要素型とゼロ値ファクトリが自動で決まります（詳しくは <code>Vec</code> の項）。
-  引数なしの場合の埋め草の扱いも <code>Vec</code> と同じです。
+  引数なしの場合、バッファの埋め草は要素型の既定値（<code>int</code> は 0、<code>bool</code> は偽、<code>str</code> は空文字列、<code>Pos2</code> / <code>Pos3</code> は原点）で補われます。
+  要素型がクラス・配列・関数型の場合は自動で補えないため、ファクトリを渡してください。
+  また、型を引数として渡す <code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の形もあり、要素型とゼロ値ファクトリが自動で決まります。
+  これは「要素型の指定＋ゼロ値ファクトリの自動生成」で、ゼロ値は再帰的に合成されます（<code>int</code> は 0、<code>[T]</code> は新しい空配列、ユーザークラスは <code>__init__</code> の引数をすべてゼロで埋めた構築）。
+  関数型などゼロ値を自動で作れない要素型の場合は、ファクトリを渡すよう促すエラーになります。
   出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、
   公開メソッドはその薄いラッパーです。矢印演算子（§02）でも出し入れできます。
   空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは誤りで、結果は不定です（検査はしません）。
@@ -1103,7 +1085,7 @@ put d[(1, 2)], d[(3, 3)]</pre>
   <tr><td><code>__eq__</code> <code>__ne__</code></td><td><code>==</code> <code>!=</code>、<code>Dict</code> のキー照合</td><td><code>__eq__</code> が無いクラスの <code>==</code> は同一性</td></tr>
   <tr><td><code>__lt__</code> <code>__le__</code></td><td><code>&lt;</code> <code>&lt;=</code> と連鎖比較</td><td><code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて <code>__lt__</code> / <code>__le__</code> に帰着。<code>&gt;=</code> の右辺が複合式だと左結合の意味に化ける既知の制限がある</td></tr>
   <tr><td><code>__hash__() -&gt; int</code></td><td><code>Dict</code> のキー</td><td><code>__eq__</code> と対で実装する。<code>Dict</code> は <code>__hash__</code> の無い型をキーにできない</td></tr>
-  <tr><td><code>__bool__() -&gt; bool</code></td><td>条件（<code>if</code> / <code>while</code> の条件、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code> の被演算子）</td><td>クラス・配列・文字列を条件に使うとその結果で判定する。無いクラスを条件に使うのはコンパイルエラー。<code>str</code>・配列・<code>Vec</code>・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」で実装されている</td></tr>
+  <tr><td><code>__bool__() -&gt; bool</code></td><td>条件（<code>if</code> / <code>while</code> の条件、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code> の被演算子）</td><td>クラス・配列・文字列を条件に使うとその結果で判定する。無いクラスを条件に使うのはコンパイルエラー。<code>str</code>・配列・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」で実装されている</td></tr>
   <tr><td><code>__str__() -&gt; str</code></td><td><code>print</code> / <code>put</code>、文字列連結での自動変換</td><td>無ければ出力時にエラー（<code>Range</code> や <code>Dict</code> はこちら）</td></tr>
   <tr><td><code>__getitem__(i)</code> / <code>__setitem__(i, v)</code></td><td><code>a[i]</code> の読み書き、複合代入の対象</td><td>添字の型は任意（辞書のキーは任意の型）</td></tr>
   <tr><td><code>__iter__() -&gt; イテレータ</code></td><td><code>for x in obj</code></td><td>イテレータ側は <code>__has_next__() -&gt; bool</code> と <code>__next__()</code> を実装。任意で <code>__set_current__(v)</code>（ループ変数の書き戻し）</td></tr>
@@ -1283,7 +1265,7 @@ false 0</pre>
 </p>
 <table>
   <tr><th>事柄</th><th>約束事</th></tr>
-  <tr><td>範囲外アクセス</td><td>配列・文字列・<code>Vec</code> の添字は検査されません。負数や長さ以上の添字の読み書きは不定（多くの場合クラッシュ）</td></tr>
+  <tr><td>範囲外アクセス</td><td>配列・文字列の添字は検査されません。負数や長さ以上の添字の読み書きは不定（多くの場合クラッシュ）</td></tr>
   <tr><td>空の <code>Deque</code></td><td><code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> は不定。呼ぶ前に <code>len</code> を確認すること</td></tr>
   <tr><td>ゼロ除算</td><td>未定義（多くの場合クラッシュ）</td></tr>
   <tr><td>未束縛の名前の読み取り</td><td>エラーにならず、未初期化の値（不定）が返る</td></tr>
@@ -1318,7 +1300,6 @@ false 0</pre>
   <tr><td><a href="lib/array.html"><code>ArrayIter&lt;T&gt;</code></a></td><td>配列の反復子</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/dict.html"><code>DictIter&lt;K&gt;</code></a></td><td><code>Dict</code> のキー反復子（挿入順）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/dict.html"><code>Dict&lt;K, V&gt;</code></a></td><td>辞書</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/vec.html"><code>Vec&lt;T&gt;</code></a></td><td>可変長配列</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></td><td>両端キュー</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
@@ -1331,7 +1312,7 @@ false 0</pre>
 <h3>関数</h3>
 <table>
   <tr><th>名前</th><th>概要</th><th>詳細</th></tr>
-  <tr><td><a href="lib/zero_int.html"><code>zero_int() -&gt; int</code></a></td><td>初期値ファクトリ（0 を返す）。<code>Dict</code> / <code>Vec</code> / <code>Deque</code> の構築に渡す</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/zero_int.html"><code>zero_int() -&gt; int</code></a></td><td>初期値ファクトリ（0 を返す）。<code>Dict</code> / <code>Deque</code> の構築に渡す</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_bool.html"><code>zero_bool() -&gt; bool</code></a></td><td>初期値ファクトリ（偽を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_str.html"><code>zero_str() -&gt; str</code></a></td><td>初期値ファクトリ（空文字列を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_pos2.html"><code>zero_pos2() -&gt; Pos2</code></a></td><td>初期値ファクトリ（原点 <code>(0, 0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>

@@ -40,7 +40,6 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html" class="here">Dict&lt;K, V&gt;</a></li>
-    <li><a href="vec.html">Vec&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -115,7 +114,7 @@
 <pre>class Dict&lt;K, V&gt;</pre>
 </figure>
 <p>構築には既定値ファクトリが必須で、<code>d: Dict&lt;str, int&gt; = Dict(zero_int)</code> のように書きます。ファクトリは「無かったキー」を生やすための既定値を作る関数で、キーごとに呼ばれます。型引数を構築に明示すれば、注釈なしでも <code>d = Dict&lt;str, int&gt;(zero_int)</code> と書けます。</p>
-<p>読み取り <code>d[k]</code> は、キーが無ければファクトリで作った既定値を登録してから返します（grow-on-read、Python の defaultdict 式）。そのため、存在確認だけのつもりの読み取りでも辞書は育ちます。存在だけを見たいときは <code>has</code> を使ってください。ファクトリの値が読み取りで観測できるため、<code>Vec</code> / <code>Deque</code> のような引数なし構築や、型を引数に渡す構築はありません。</p>
+<p>読み取り <code>d[k]</code> は、キーが無ければファクトリで作った既定値を登録してから返します（grow-on-read、Python の defaultdict 式）。そのため、存在確認だけのつもりの読み取りでも辞書は育ちます。存在だけを見たいときは <code>has</code> を使ってください。ファクトリの値が読み取りで観測できるため、<code>Deque</code> のような引数なし構築や、型を引数に渡す構築はありません。</p>
 <h2>メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>

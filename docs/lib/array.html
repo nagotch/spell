@@ -40,7 +40,6 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
-    <li><a href="vec.html">Vec&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -246,7 +245,7 @@ b = [3, 1, 2]
 3 2 1</pre>
 </figure>
 <h2>ArrayIter — 配列の反復子</h2>
-<p><code>a.__iter__()</code> が返す反復子で、<code>Vec</code> と <code>Deque</code> の反復にも使われます。ただし <code>for</code> の対象が変数・フィールド・添え字で辿れる配列のときは、反復子を介さず元の配列そのものを回ります（借用モード）。その場合、ループ変数への代入は元の配列へ書き戻され、要素経由の書き換えも届き、容量内の <code>append</code> は反復にも増えます。<code>ArrayIter</code> 自体は受け取った時点のスナップショットを回るため、一時値の配列の反復では書き戻しはスナップショットに効きます。</p>
+<p><code>a.__iter__()</code> が返す反復子で、<code>Deque</code> の反復にも使われます。ただし <code>for</code> の対象が変数・フィールド・添え字で辿れる配列のときは、反復子を介さず元の配列そのものを回ります（借用モード）。その場合、ループ変数への代入は元の配列へ書き戻され、要素経由の書き換えも届き、容量内の <code>append</code> は反復にも増えます。<code>ArrayIter</code> 自体は受け取った時点のスナップショットを回るため、一時値の配列の反復では書き戻しはスナップショットに効きます。</p>
 <figure class="code">
   <figcaption>例 — 反復と書き戻し（借用モード）</figcaption>
 <pre>a = [1, 2, 3]
@@ -272,7 +271,6 @@ for x in a:
 <h2>関連項目</h2>
 <ul>
   <li><a href="str.html">str</a> — 文字列。文字コードの列を包む組み込みクラス</li>
-  <li><a href="vec.html">Vec&lt;T&gt;</a> — 伸びる配列。末尾への追加が均し定数時間</li>
   <li><a href="deque.html">Deque&lt;T&gt;</a> — 両端キュー。Queue としても Stack としても使える</li>
   <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
 </ul>

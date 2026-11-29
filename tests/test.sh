@@ -280,7 +280,7 @@ def main():
     "def main() { < \"hi\"; return 0; }|数値が必要ですが、\`<\`が見つかりました"
     # step 66: 矢印は dunder プロトコルへの書き換え。持たない型には使えない
     "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); p <- 1; return 0; }|値に演算子\`<-\`は使えません"
-    "def main() { v: Vec<int> = Vec(zero_int); v <- 1; return 0; }|値に演算子\`<-\`は使えません"
+    "def main() { d: Dict<str, int> = Dict(zero_int); d <- 1; return 0; }|値に演算子\`<-\`は使えません"
     "def main() { q: Deque<int> = Deque(zero_int); a = 1; a <- q <- 2; return 0; }|矢印演算子は連鎖できません"
     "def main() { q: Deque<int> = Deque(zero_int); q <- 1; (1 + 2) <- q; return 0; }|代入先は変数・フィールド・配列の要素でなければなりません"
     # step 70: 真理値リテラルには代入できない
@@ -296,7 +296,7 @@ def main():
     # step 76: 要素型がクラスの引数なし構築は、ファクトリを渡すよう促す
     "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { q = Deque<P>(); return 0; }|要素型がクラスの場合はファクトリを渡してください"
     # step 76: 要素型が配列の引数なし構築も、既定値を自動で作れない
-    "def main() { v = Vec<[int]>(); return 0; }|既定値は自動で作れないため、ファクトリを渡してください"
+    "def main() { v = Deque<[int]>(); return 0; }|既定値は自動で作れないため、ファクトリを渡してください"
     # step 77: Pos リテラルの要素は2個か3個だけ
     "def main() { x = (1, 2, 3, 4); return 0; }|Pos リテラルの要素は2個か3個ですが"
     # step 77: a[p] の次元は配列の入れ子の深さと一致しなければならない
@@ -698,8 +698,8 @@ one_reach_test() {
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict"
 one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars"
-# (b) read_file を使うと対応するヘルパが出る。Vec は使わないので出ない
-one_reach_test "def main() { d = read_file(\"x\"); print(d.ok); return 0; }" "__rt_spell_read_file_chars" "Vec"
+# (b) read_file を使うと対応するヘルパが出る。Deque は使わないので出ない
+one_reach_test "def main() { d = read_file(\"x\"); print(d.ok); return 0; }" "__rt_spell_read_file_chars" "Deque"
 # (c) 呼ばれない自作関数は出ず、呼ばれるものは出る
 one_reach_test "def alpha() -> int { return 1; } def omega() -> int { return 2; } def main() { return alpha(); }" "alpha" "omega"
 # (d) 関数値を保持して後から呼ぶ・クロージャ・Dict のファクトリ関数名渡し
@@ -956,10 +956,10 @@ one_io_test "class P { s: str; def __init__(self) { self.s = \"\"; } } def main(
 one_io_test "def main() { >> n; >>> s; print(n); print(s); return 0; }" "42 abc\n" "42\nabc\n"
 # step 72: 3重にネストしたジェネリクス注釈（>>> が閉じ括弧3つとして読める）
 one_io_test "class Box<T> { v: T; def __init__(self, v: T) { self.v = v; } } def unwrap(b: Box<Box<Box<int>>>) -> int { return b.v.v.v; } def main() { b: Box<Box<Box<int>>> = Box(Box(Box(42))); print(unwrap(b)); return 0; }" "" "42\n"
-one_io_test "def empty_inner() -> Vec<int> { v: Vec<int> = Vec(zero_int); return v; }
-def empty_mid() -> Vec<Vec<int>> { m: Vec<Vec<int>> = Vec(empty_inner); return m; }
+one_io_test "def empty_inner() -> Deque<int> { v: Deque<int> = Deque(zero_int); return v; }
+def empty_mid() -> Deque<Deque<int>> { m: Deque<Deque<int>> = Deque(empty_inner); return m; }
 def main():
-    for k in d: Dict<str, Vec<Vec<int>>> = Dict(empty_mid):
+    for k in d: Dict<str, Deque<Deque<int>>> = Dict(empty_mid):
         print(k)
     print(999)
     return 0
@@ -1097,15 +1097,16 @@ one_io_test "def main() {
     print(s);
     return 0;
 }" "" "3\n5\n20\n10\n"
-# step 76: Vec() の引数なし構築。容量の倍増（補ったファクトリが呼ばれる
+# step 76: Deque() の引数なし構築。容量の倍増（補ったファクトリが呼ばれる
 # 経路）でも中身が保たれる
 one_io_test "def main() {
-    v = Vec();
+    v = Deque();
     i = 0;
-    while (i < 20) { v.append(i * 2); i = i + 1; }
+    while (i < 20) { v.push_back(i * 2); i = i + 1; }
     print(v.len);
     print(v[19]);
-    v[0] = 99;
+    x = v.pop_front();
+    v.push_front(99);
     print(v[0]);
     print(v[1]);
     return 0;
@@ -1135,14 +1136,14 @@ def main() {
     r: Deque<str> = Deque();
     r.push_back(\"zz\");
     print(r.pop_front());
-    v: Vec<str> = Vec();
-    v.append(\"s1\");
-    v.append(\"s2\");
+    v: Deque<str> = Deque();
+    v.push_back(\"s1\");
+    v.push_back(\"s2\");
     print(v[1]);
     return 0;
 }" "" "1\nzz\ns2\n"
 # step 76: ユーザー定義ジェネリッククラスでの型引数明示（注釈なし構築）。
-# 入れ子の Vec<Vec<int>> も、ファクトリを渡せば従来どおり構築できる
+# 入れ子の Deque<Deque<int>> も、ファクトリを渡せば従来どおり構築できる
 one_io_test "class Pair<A, B> {
     a: A;
     b: B;
@@ -1159,10 +1160,10 @@ def main() {
     print(p.b);
     c = Cell<bool>(F);
     print(c.get());
-    w = Vec<Vec<int>>(fn() -> Vec<int> { return Vec(zero_int); });
+    w = Deque<Deque<int>>(fn() -> Deque<int> { return Deque(zero_int); });
     print(w.len);
-    n = Vec<int>();
-    n.append(7);
+    n = Deque<int>();
+    n.push_back(7);
     print(n[0]);
     return 0;
 }" "" "42\nxy\nfalse\n0\n7\n"
@@ -1204,7 +1205,7 @@ def main() {
     return 0;
 }
 " "" "3\n1\n2\n99\n"
-# step 77: 型を引数に渡す構築（int / str / Pos2、Vec も）
+# step 77: 型を引数に渡す構築（int / str / Pos2）
 one_io_test "def main() {
     q = Deque(int);
     q <- 10;
@@ -1213,8 +1214,8 @@ one_io_test "def main() {
     s = Deque(str);
     s <- \"hi\";
     print(s.pop_back());
-    v = Vec(int);
-    v.append(7);
+    v = Deque(int);
+    v.push_back(7);
     print(v[0]);
     pq = Deque(Pos2);
     pq <- (1, 2);
@@ -1324,8 +1325,8 @@ order = \"\"
     if (v + 2 < 6 && seen[v + 2] == 0) { seen[v + 2] = 1; q.push_back(v + 2); }
 print(order)
 " "" "012345\n"
-# step 79: Vec / str / Dict / 配列の __bool__（空かどうか）
-one_io_test "def main() { v = Vec(); if (v) { print(1); } else { print(0); } v.append(1); if (v) { print(1); } else { print(0); } s = \"\"; if (s) { print(1); } else { print(0); } s = \"x\"; if (s) { print(1); } else { print(0); } d: Dict<str, int> = Dict(zero_int); if (d) { print(1); } else { print(0); } d[\"a\"] = 1; if (d) { print(1); } else { print(0); } a = [0; 0]; if (a) { print(1); } else { print(0); } a = [7]; if (a) { print(1); } else { print(0); } return 0; }" "" "0\n1\n0\n1\n0\n1\n0\n1\n"
+# step 79: Deque / str / Dict / 配列の __bool__（空かどうか）
+one_io_test "def main() { v = Deque(); if (v) { print(1); } else { print(0); } v.push_back(1); if (v) { print(1); } else { print(0); } s = \"\"; if (s) { print(1); } else { print(0); } s = \"x\"; if (s) { print(1); } else { print(0); } d: Dict<str, int> = Dict(zero_int); if (d) { print(1); } else { print(0); } d[\"a\"] = 1; if (d) { print(1); } else { print(0); } a = [0; 0]; if (a) { print(1); } else { print(0); } a = [7]; if (a) { print(1); } else { print(0); } return 0; }" "" "0\n1\n0\n1\n0\n1\n0\n1\n"
 # step 79: && の短絡と ! でも __bool__ が効く（空の間は pop_front を呼ばない）
 one_io_test "def main() { q = Deque(); x = 0; if (q && q.pop_front()) { x = 1; } print(x); q.push_back(5); if (q && q.pop_front() == 5) { x = 2; } print(x); if (!q) { print(9); } return 0; }" "" "0\n2\n9\n"
 # step 81: 利用者のグリッド BFS の形。隣接マスの判定を安全添え字

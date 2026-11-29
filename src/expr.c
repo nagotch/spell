@@ -493,7 +493,7 @@ static Node* primary() {
         // 構築時の明示的な型引数（step 76）: `名前<型, ...>(引数...)`。
         // 型引数は構築呼び出し専用で、呼び出しなしの形は作らない。
         // 型引数の読み取りは型注釈と同じ parse_type を使うため、入れ子
-        // （Vec<Vec<int>>）の `>>` 分割もそちらに任せられる
+        // （Deque<Deque<int>>）の `>>` 分割もそちらに任せられる
         node = create_node(ND_FUNCALL);
         node->name = ident_token->str;
         node->len = ident_token->len;
@@ -996,9 +996,9 @@ static bool ctor_typeargs_ahead(Token* ident) {
     return false;
 }
 
-// 型を引数に渡す構築 `Vec(型)` / `Deque(型)` が続くかの先読み
+// 型を引数に渡す構築 `Deque(型)` が続くかの先読み
 // （step 77）。トークン列だけを見て判定し、消費はしない。対象は
-// prelude の Vec / Deque だけで、変数に隠れている名前は値として
+// prelude の Deque だけで、変数に隠れている名前は値として
 // 扱う。引数がちょうど1つの型として読み飛ばせて、直後が `)` の
 // 場合だけ確定する。ただし、その型が単独の識別子で、変数として
 // 解決される場合は式として扱う（ファクトリを収めた変数を渡す形を
@@ -1008,9 +1008,8 @@ static bool typearg_ctor_ahead(Token* ident) {
     if (!find_class(ident->str, ident->len)) {
         return false;
     }
-    bool is_vec = ident->len == 3 && !memcmp(ident->str, "Vec", 3);
     bool is_deque = ident->len == 5 && !memcmp(ident->str, "Deque", 5);
-    if (!is_vec && !is_deque) {
+    if (!is_deque) {
         return false;
     }
     if (ident_is_value_call(ident)) {
@@ -1567,7 +1566,7 @@ static Node* array_literal() {
 
 // 型引数の閉じ括弧。入れ子（GBox<Pair<int, str>>）では >> と1トークンに
 // なるため、>> の前半だけを消費して後半を > として残す。3重の入れ子
-// （Vec<Vec<Vec<int>>>）では >>> と1トークンになるため、同じく1つだけ
+// （Deque<Deque<Deque<int>>>）では >>> と1トークンになるため、同じく1つだけ
 // 消費して残り（>>）を次の閉じ括弧に回す
 static void expect_type_end() {
     if (token->kind == TK_SYMBOL && token->len >= 2 && token->str[0] == '>' && token->str[1] == '>') {
