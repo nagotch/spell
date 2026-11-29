@@ -816,7 +816,7 @@ one_regalloc_test() {
     fi
     printf '%s' "$1" > regchk.sp
     "$SPELL" -S -o regchk regchk.sp
-    awk '/^main:/{f=1} f' regchk.s > regchk_main.s
+    awk '/^main:/{f=1; print; next} f && /^[A-Za-z_.$][A-Za-z0-9_.$]*:/{exit} f' regchk.s > regchk_main.s
     if ! grep -Eq 'mov \[rbp-[0-9]+\], (rbx|r12|r13|r14|r15)' regchk_main.s; then
         echo "regalloc test failed: no callee-saved save in main: $1"
         fail_count=$((fail_count+1))
