@@ -530,6 +530,11 @@ def main():
     "def main() { print(chr(-1)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
     # step 104: [char] と [int] は別の型（暗黙の相互変換はしない）
     "def main() { a: [char] = [65]; b: [int] = a; return 0; }|変数\`b\`の型は\`\[int\]\`ですが、\`\[char\]\`が代入されています"
+    # step 104 修正: char は配列の要素位置の先頭でだけ許される。
+    # 深さで判定すると漏れる形（関数型の戻り値・引数注釈・型引数）
+    "def main() { x: [fn() -> char] = []; return 0; }|型\`char\`は単独では使えません"
+    "def f(x: char) -> int { return 0; } def main() { return 0; }|型\`char\`は単独では使えません"
+    "class Box<T> { v: T; def __init__(self, v: T) { self.v = v; } } def main() { x: Box<char> = Box(1); return 0; }|型\`char\`は単独では使えません"
 )
 
 cc -c -o funcs.o funcs.c

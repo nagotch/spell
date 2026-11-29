@@ -1592,11 +1592,13 @@ static void expect_type_end() {
     expect(">");
 }
 
-// parse_type が配列の要素の内側にいる深さ（step 104）。`char` は
-// 配列の要素の位置でだけ許すための判定に使う
-static int type_elem_depth;
-
-Type* parse_type() {
+// 型を読む本体。elem_head は「いま読む型の先頭が配列の要素位置か」
+// （step 104）。`char` は要素位置の先頭でだけ許されるため、この印を
+// 正確に伝える: `[ T ]` の T の先頭にだけ立ち、T がさらに配列なら
+// その要素にも伝わる。`fn(...)` の引数・戻り値や `Name<...>` の
+// 型引数の内側には伝わらない（深さで判定すると `[fn() -> char]`
+// のような形が漏れる）
+static Type* parse_type_head(bool elem_head) {
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
         token = token->next;
         expect("(");
@@ -1604,7 +1606,7 @@ Type* parse_type() {
         int nparams = 0;
         if (!consume(")")) {
             do {
-                Type* pt = parse_type();
+                Type* pt = parse_type_head(false);
                 if (nparams < 6) {
                     params[nparams] = pt;
                 }
@@ -1616,13 +1618,11 @@ Type* parse_type() {
             error_at(token_start(token), token_end(token), "関数型の引数は6個までですが、%d個が指定されています", nparams);
         }
         expect("->");
-        Type* ret = parse_type();
+        Type* ret = parse_type_head(false);
         return func_type(params, nparams, ret);
     }
     if (consume("[")) {
-        type_elem_depth++;
-        Type* elem = parse_type();
-        type_elem_depth--;
+        Type* elem = parse_type_head(true);
         expect("]");
         return array_type(elem);
     }
@@ -1647,7 +1647,7 @@ Type* parse_type() {
     // `char` は値の型ではなく配列の要素の格納形式（step 104）。
     // 配列の要素の位置以外で単独に書いたら位置つきエラーにする
     if (ident->len == 4 && !memcmp(ident->str, "char", 4)) {
-        if (type_elem_depth == 0) {
+        if (!elem_head) {
             error_at(token_start(ident), token_end(ident), "型`char`は単独では使えません。`[char]`のように配列の要素としてのみ使えます");
         }
         return &ty_char;
@@ -1674,9 +1674,9 @@ Type* parse_type() {
                 applied->klass = klass;
                 do {
                     if (applied->targ_count < MAX_TPARAMS) {
-                        applied->targs[applied->targ_count] = parse_type();
+                        applied->targs[applied->targ_count] = parse_type_head(false);
                     } else {
-                        parse_type();
+                        parse_type_head(false);
                     }
                     applied->targ_count++;
                 } while (consume(","));
@@ -1693,4 +1693,9 @@ Type* parse_type() {
         error_at(token_start(ident), token_end(ident), "型`%.*s`は定義されていません", ident->len, ident->str);
     }
     return anno;
+}
+
+// 型注釈などの通常の入口。先頭は要素位置ではない
+Type* parse_type() {
+    return parse_type_head(false);
 }
