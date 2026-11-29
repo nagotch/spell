@@ -266,6 +266,25 @@ def t120() { a = [1, 2]; b = [3]; a, b = a + b, a; return a.len * 100 + a[2] * 1
 def t121() { a = [1, 2]; a, a = [9], [8, 7]; return a[0] * 100 + a[1] * 10 + a.len; }
 def t122() { a = [[7]]; a, a = a, [[9]]; a[0][0] = 5; return a[0][0] * 10 + a.len; }
 
+// step 104 書き戻しガード（一般形）: 書き戻しのある str 反復では、
+// 反復前に場所自体を複製へ付け替える。書き戻しは変数へ届き、共有
+// リテラルと1文字キャッシュは汚染されない。リテラルの無事は、
+// 実行時に組み立てた文字列（chr の連結）との比較で確かめる
+class SBox104 {
+    s: str;
+    def __init__(self, s: str) {
+        self.s = s;
+    }
+}
+g127 = 0;
+def inc127() { g127 = g127 + 1; return 1; }
+def t123() { t = "abc"; for c in t { c = "z"; } r = 0; if (t == "z" * 3) { r = r + 1; } if ("abc" == chr(97) + chr(98) + chr(99)) { r = r + 10; } return r; }
+def t124() { s = "hello"; u = s[0]; for c in u { c = "X"; } r = 0; if (u == "X") { r = r + 1; } if (s[0] == "h") { r = r + 10; } return r; }
+def t125() { b = SBox104("abc"); for c in b.s { c = "z"; } r = 0; if (b.s == "z" * 3) { r = r + 1; } if ("abc" == chr(97) + chr(98) + chr(99)) { r = r + 10; } return r; }
+def t126() { t = "ab"; r = 0; for c in t { c = "q"; } else { r = 100; } if (t == "q" * 2) { r = r + 1; } if ("ab" == chr(97) + chr(98)) { r = r + 10; } return r; }
+def t127() { strs = ["pq", "abc"]; for c in strs[inc127()] { c = "z"; } r = g127 * 100; if (strs[1] == "z" * 3) { r = r + 1; } if (strs[0] == "pq") { r = r + 10; } return r; }
+def t128() { for c in "abc" { c = "z"; } if ("abc" == chr(97) + chr(98) + chr(99)) { return 1; } return 0; }
+
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
 def t077() { s = "abc"; n = 0; for x in s { n = n + x.len; } return n; }
@@ -701,6 +720,12 @@ def main() {
     mark(120); fails=fails+check(t120(), 331);
     mark(121); fails=fails+check(t121(), 872);
     mark(122); fails=fails+check(t122(), 51);
+    mark(123); fails=fails+check(t123(), 11);
+    mark(124); fails=fails+check(t124(), 11);
+    mark(125); fails=fails+check(t125(), 11);
+    mark(126); fails=fails+check(t126(), 111);
+    mark(127); fails=fails+check(t127(), 111);
+    mark(128); fails=fails+check(t128(), 1);
 
     print_str("done"); putchar(10);
     return fails > 0;

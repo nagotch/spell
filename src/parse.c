@@ -1343,6 +1343,12 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     // step 98: 借用モードの添え字スロットも並べて確保しておく
     register_any();
     node->idx_offset = locals->offset;
+    // step 104: 書き戻しガードが反復対象の場所の動的部分を退避する
+    // 一時スロット2枠も並べて確保しておく（使うかどうかは typecheck
+    // が決める。ND_OPASSIGN の一時置き場と同じ方式）
+    register_any();
+    node->place_offset = locals->offset;
+    register_any();
     if (is_top_level) {
         node->left_child = bind_target_node(create_ident_node(var));
     } else {

@@ -262,6 +262,12 @@ struct Node {
     // オフセット。parse の make_for_iter が反復子スロット（offset）と
     // 並べて確保する。借用モードにならない for では使われない
     int idx_offset;
+    // ND_FOR のときだけ使う（step 104 書き戻しガード）: 反復対象が
+    // フィールド/添え字の場所のとき、その動的部分（コンテナと
+    // 添え字）を1回だけ評価して退避する一時スロット2枠の先頭
+    // オフセット。parse の make_for_iter が idx_offset と並べて
+    // 確保する（ND_OPASSIGN の一時置き場と同じ投機的確保）
+    int place_offset;
     // ND_MULTIASSIGN のときだけ使う: 束縛対象の古い値を退避する
     // 隠しスロット群の先頭オフセット。parse が一時スロット（offset）
     // の直後に値の個数だけ確保する。0 は未確保（退避しない）

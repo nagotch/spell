@@ -3881,6 +3881,97 @@ static bool check_iter_protocol(Node* node, Type* iterable,
     return protocol_ok;
 }
 
+// ---- 共有 str の書き戻しガード（step 104）の部品 ----
+
+// 一時スロットの読み取りノード（型つき。借用スロットの
+// borrow_slot_node と同じ流儀）
+static Node* guard_slot_node(int offset, Type* type, Token* tok) {
+    Node* slot = create_node(ND_LVAR);
+    slot->offset = offset;
+    slot->type = type;
+    slot->tok = tok;
+    return slot;
+}
+
+// 場所の動的部分を一時スロットへ退避する代入を作る。場所の借用で
+// あって値の束縛ではないため、束縛コピーはしない（check_assign が
+// 複合代入の対象を退避するときと同じ）。退避先は名前付きローカル
+// ではない一時スロットなので、Drop の候補には入らない
+static Node* make_capture_assign(int offset, Node* value) {
+    local_types[offset / 8] = value->type;
+    Node* slot = create_node(ND_LVAR);
+    slot->offset = offset;
+    slot->type = value->type;
+    slot->tok = value->tok;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = slot;
+    assign->right_child = value;
+    assign->type = value->type;
+    assign->tok = value->tok;
+    assign->no_bind_copy = true;
+    return assign;
+}
+
+// 検査済みの場所ノードの浅い複製（型・フィールドオフセット等の
+// 注釈ごと引き継ぎ、子だけ差し替える）。同じノードを複数箇所へ
+// 置くと後段の走査が部分木を二重に辿るため、代入先・読み取り・
+// 反復対象にはそれぞれ別の複製を使う
+static Node* dup_place(Node* place, Node* left, Node* right) {
+    Node* d = create_node(place->kind);
+    *d = *place;
+    d->next = NULL;
+    if (left) {
+        d->left_child = left;
+    }
+    if (right) {
+        d->right_child = right;
+    }
+    return d;
+}
+
+// 退避スロット経由で場所を読み直すノードを作る（place は
+// MEMBER / INDEX の検査済みノード）
+static Node* place_via_slots(Node* for_node, Node* place) {
+    int base_off = for_node->place_offset;
+    Node* left = guard_slot_node(base_off, place->left_child->type, place->tok);
+    Node* right = NULL;
+    if (place->kind == ND_INDEX) {
+        right = guard_slot_node(base_off + 8, place->right_child->type, place->tok);
+    }
+    return dup_place(place, left, right);
+}
+
+// __copy_str(arg) の呼び出し（検査済みの形で合成する）
+static Node* make_copy_str_call(Node* arg, Type* str_type, Function* copy_fn) {
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__copy_str";
+    call->len = 10;
+    call->tok = arg->tok;
+    call->args = arg;
+    call->func = copy_fn;
+    call->type = str_type;
+    return call;
+}
+
+// 書き戻しガードの対象になる「実在の格納場所」か。根は変数・
+// グローバル・捕捉で、実フィールド（プロパティは除く）と添え字
+// だけを辿る（借用モードの is_borrowable_place と同じ歩き方に、
+// 捕捉の根を加えたもの）
+static bool is_assignable_place(Node* node) {
+    switch (node->kind) {
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+            return true;
+        case ND_MEMBER:
+            return !node->func && is_assignable_place(node->left_child);
+        case ND_INDEX:
+            return is_assignable_place(node->left_child);
+        default:
+            return false;
+    }
+}
+
 static Type* check_for(Node* node) {
     Type* iterable = check_node(node->init);
     // プロトコル検査。壊れている場合は protocol_ok を倒し、while への
@@ -3896,27 +3987,59 @@ static Type* check_for(Node* node) {
     bool protocol_ok = check_iter_protocol(node, iterable, &klass, &iklass,
             &iter_fn, &has_next_fn, &next_fn, &set_current_fn, &elem);
 
-    // 共有インスタンスの書き戻しガード（step 104）: 反復対象が
-    // 文字列リテラルそのもの、または `s[i]` の共有1文字 str の
-    // とき、ループ変数への代入（__set_current__ による書き戻し）が
-    // 共有先を書き換えてしまう。本体に書き戻しがある場合だけ、
-    // 反復対象を複製へ差し替える。変数や関数の返り値を経由した
-    // 書き戻しはここでは守らない（判断待ちとして残す）
-    if (protocol_ok && set_current_fn
+    // 共有インスタンスの書き戻しガード（step 104。2026-11-29 先輩
+    // 決定「書き戻しのときだけコピーを差し込む」）: 文字列リテラルと
+    // `s[i]` の1文字 str は共有インスタンスなので、本体にループ
+    // 変数への代入（__set_current__ による書き戻し）があると、共有先
+    // まで書き換わってしまう。書き戻しがある場合だけ、反復を始める
+    // 前に私物の複製へ差し替える:
+    //   - 反復対象が実在の格納場所（変数・グローバル・捕捉・
+    //     フィールド・添え字）なら、その場所自体を複製で付け替える。
+    //     書き戻しは付け替え後の複製へ届くので、機能は従来どおり
+    //     働く。場所の動的部分（コンテナ・添え字）は一時スロットへ
+    //     1回だけ評価する（複合代入の退避と同じ方式）
+    //   - それ以外の式（リテラル・`s[i]`・呼び出し結果・連結
+    //     など）は、式自体を __copy_str で包む
+    // 書き戻しの無い反復には何もしない（読み取りはゼロコピーの
+    // まま）。差し込む文（pre_stmts）は ND_BLOCK 化の際に get_iter
+    // の前へつなぐ
+    // 既知の制限: 反復対象が外側の借用ループ（配列）のループ変数
+    // そのものの場合、付け替えはその変数のスロットへ入るが、外側の
+    // 書き戻しの要否は本体の検査前に決まるため、外側の配列へは
+    // 伝わらない（本体の中では付け替え後の値が見える。共有が壊れる
+    // ことはない）
+    Node* pre_stmts = NULL;
+    if (protocol_ok && set_current_fn && is_str_type(iterable)
             && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
-            && find_var_assign(node->then, node->left_child)
-            && (node->init->lit_id > 0
-                || (node->init->kind == ND_MCALL && is_str_type(iterable)))) {
+            && find_var_assign(node->then, node->left_child)) {
         Function* copy_fn = find_callable(NULL, "__copy_str", 10);
-        if (copy_fn) {
-            Node* call = create_node(ND_FUNCALL);
-            call->name = "__copy_str";
-            call->len = 10;
-            call->tok = node->init->tok;
-            call->args = node->init;
-            call->func = copy_fn;
-            call->type = iterable;
-            node->init = call;
+        if (copy_fn && is_assignable_place(node->init)) {
+            Node* place = node->init;
+            Node* rebind = create_node(ND_ASSIGN);
+            rebind->tok = place->tok;
+            rebind->type = iterable;
+            if (place->kind == ND_MEMBER || place->kind == ND_INDEX) {
+                Node* cap = make_capture_assign(node->place_offset, place->left_child);
+                Node* tail = cap;
+                if (place->kind == ND_INDEX) {
+                    Node* cap2 = make_capture_assign(node->place_offset + 8, place->right_child);
+                    tail->next = cap2;
+                    tail = cap2;
+                }
+                rebind->left_child = place_via_slots(node, place);
+                rebind->right_child = make_copy_str_call(place_via_slots(node, place), iterable, copy_fn);
+                tail->next = rebind;
+                node->init = place_via_slots(node, place);
+                pre_stmts = cap;
+            } else {
+                // 変数そのものが場所: 動的部分は無いので、そのまま
+                // 付け替える。反復対象の読み取りは元のノードを使う
+                rebind->left_child = dup_place(place, NULL, NULL);
+                rebind->right_child = make_copy_str_call(dup_place(place, NULL, NULL), iterable, copy_fn);
+                pre_stmts = rebind;
+            }
+        } else if (copy_fn) {
+            node->init = make_copy_str_call(node->init, iterable, copy_fn);
         }
     }
 
@@ -4127,6 +4250,7 @@ static Type* check_for(Node* node) {
         return &ty_unknown;
     }
     node->kind = ND_BLOCK;
+    Node* chain_head;
     if (node->els) {
         // break しなかったときだけ else 節が動くよう、フラグつきでつなぐ
         Node* flag_init = create_node(ND_ASSIGN);
@@ -4141,13 +4265,25 @@ static Type* check_for(Node* node) {
         cond->offset = (int)node->val;
         if_node->cond = cond;
         if_node->then = node->els;
-        node->body = flag_init;
         flag_init->next = get_iter;
         get_iter->next = loop;
         loop->next = if_node;
+        chain_head = flag_init;
     } else {
-        node->body = get_iter;
         get_iter->next = loop;
+        chain_head = get_iter;
+    }
+    if (pre_stmts) {
+        // 書き戻しガードの差し込み文（場所の退避と複製への付け
+        // 替え）は、イテレータ取得より前に1回だけ実行する
+        Node* tail = pre_stmts;
+        while (tail->next) {
+            tail = tail->next;
+        }
+        tail->next = chain_head;
+        node->body = pre_stmts;
+    } else {
+        node->body = chain_head;
     }
     // 借用経路と同じく、本体と else 節は連鎖の中へ移したので元の
     // フィールドからは切り離す（二重辿りによる指数時間を避ける）
