@@ -4006,6 +4006,12 @@ static Type* check_for(Node* node) {
             arr_assign->next = idx_assign;
             idx_assign->next = loop;
         }
+        // 本体と else 節は書き換え後の連鎖の中へ移したので、元の
+        // フィールドからは切り離す。残すと後段の全フィールド走査
+        // （汚染・注釈・到達可能性）が同じ部分木を二重に辿り、
+        // 入れ子の深さに対して指数時間になる
+        node->then = NULL;
+        node->els = NULL;
         return &ty_unknown;
     }
     // ループ変数への代入があれば、その結果を現在の要素へ書き戻す（step 58）。
@@ -4062,6 +4068,10 @@ static Type* check_for(Node* node) {
         node->body = get_iter;
         get_iter->next = loop;
     }
+    // 借用経路と同じく、本体と else 節は連鎖の中へ移したので元の
+    // フィールドからは切り離す（二重辿りによる指数時間を避ける）
+    node->then = NULL;
+    node->els = NULL;
     return &ty_unknown;
 }
 
