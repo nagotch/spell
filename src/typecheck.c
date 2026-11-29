@@ -2705,6 +2705,40 @@ static Type* check_arrow(Node* node) {
     return &ty_unknown;
 }
 
+// prelude の Dict かどうか（実体化済みなら origin で判定する）。
+// is_deque と同じ流儀（step 108）
+static bool is_dict_class(Class* klass) {
+    if (!klass) {
+        return false;
+    }
+    Class* o = klass->origin ? klass->origin : klass;
+    return (o->len == 4 && !memcmp(o->name, "Dict", 4));
+}
+
+// 型検査用の一時スロット（tc_temp_slot）の読み書きノードを作る
+// （step 108）。記録型も合わせて入れておく（append の要素型確定
+// などが local_types を引くため。apply_borrow_arg と同じ作法）
+static Node* tc_slot_node(int off, Type* type, Token* tok) {
+    if (off / 8 >= 0 && off / 8 < 1024 && type) {
+        local_types[off / 8] = type;
+    }
+    Node* n = create_node(ND_LVAR);
+    n->offset = off;
+    n->type = type;
+    n->tok = tok;
+    return n;
+}
+
+// 一時スロットへの合成代入（束縛コピーは呼び出し側で包む）
+static Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok) {
+    Node* a = create_node(ND_ASSIGN);
+    a->left_child = tc_slot_node(off, type, tok);
+    a->right_child = value;
+    a->type = type;
+    a->tok = tok;
+    return a;
+}
+
 // メソッド呼び出しの借用を仕上げる（step 106）。レシーバが読み取り
 // 専用の引数を根に持つ配列なら、self が ro で宣言されたメソッド
 // だけ呼べる（通常の値からはどちらも呼べる）。レシーバの型が
@@ -2724,8 +2758,8 @@ static void finish_mcall_borrow(Node* node, Function* method) {
     apply_borrow_args(node, method, 1);
 }
 
-static Type* check_mcall(Node* node) {
-    Type* obj = check_node(node->left_child);
+// レシーバ検査済みのメソッド呼び出しの本体。obj はレシーバの型
+static Type* check_mcall_checked(Node* node, Type* obj) {
     if (node->len == 3 && !memcmp(node->name, "len", 3) && (obj->kind == TY_ARRAY || obj->kind == TY_UNKNOWN)) {
         Type* arg_types[6];
         int nargs = check_args(node->args, arg_types);
@@ -2812,6 +2846,114 @@ static Type* check_mcall(Node* node) {
     }
     finish_mcall_borrow(node, method);
     return method->return_type ? method->return_type : &ty_unknown;
+}
+
+// Dict の要素へのメソッド呼び出し（step 108）。配列は値セマンティクス
+// のため、`d[k]` の読み取りは一時コピーを返し、`d[k].append(v)` の
+// ような書き換え系の呼び出しが辞書へ届かなかった。利用者が手で書く
+// 回避策（tmp = d[k]; tmp.append(v); d[k] = tmp）へ、型検査で
+// 書き換える:
+//   辞書式とキー式を1回だけ評価して一時スロットへ退避し、
+//   tmp = d[k]（通常の __getitem__。無いキーはゼロ値で生える）、
+//   呼び出しを tmp に対して通常どおり検査し、d[k] = tmp へ書き戻す
+//   （通常の __setitem__）。全体は値が呼び出しの戻り値になる
+//   ND_BLOCK 式にし、一時スロットのうち配列のもの（要素のコピーと、
+//   配列キーのコピー）はブロック終了ドロップで解放する。書き戻しは
+//   __setitem__ の引数コピーに任せるため、tmp 側の値は呼び出し後も
+//   tmp が所有し続け、解放してよい。読み取りだけのメソッドでも
+//   書き戻しが付くが、意味は変わらない
+static Type* check_mcall_dict_elem(Node* node, Type* obj) {
+    Node* getitem = node->left_child;
+    Node* dict_expr = getitem->left_child;
+    Node* key_expr = getitem->args;
+    Class* dklass = getitem->klass;
+    Type* dict_type = dict_expr->type;
+    Type* key_type = key_expr->type;
+    Token* tok = node->tok;
+
+    int d_off = tc_temp_slot();
+    int k_off = tc_temp_slot();
+    int v_off = tc_temp_slot();
+    int r_off = tc_temp_slot();
+
+    // 辞書式とキー式は退避が唯一の評価になる（部分木を移すだけ）
+    Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
+    Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
+    // tmp = d[k]: __getitem__ 呼び出しを、退避したスロット読みで
+    // 組み直して使い回す。戻り値は作りたての値なので束縛コピーは
+    // 要らない
+    getitem->left_child = tc_slot_node(d_off, dict_type, tok);
+    getitem->args = tc_slot_node(k_off, key_type, tok);
+    Node* assign_v = tc_slot_assign(v_off, getitem, obj, tok);
+    // 呼び出し本体は複写へ移し、レシーバを tmp のスロット読みにする
+    Node* call = create_node(ND_MCALL);
+    *call = *node;
+    call->next = NULL;
+    call->left_child = tc_slot_node(v_off, obj, tok);
+    Type* ret = check_mcall_checked(call, obj);
+    call->type = ret;
+    if (call->kind == ND_APPEND) {
+        // tmp のバッキングは作りたての独立なコピーで、他から参照
+        // されない。成長時に古いバッキングを解放してよい（名前付き
+        // 変数への append と同じ扱い）。annot は名前のある変数だけを
+        // 対象にするため、一時スロットの append はここで直接立てる
+        call->append_free_old = true;
+    }
+    Node* assign_r = tc_slot_assign(r_off, call, ret, tok);
+    // d[k] = tmp の書き戻し（__setitem__ へ組み替える）
+    Node* wb = create_node(ND_MCALL);
+    wb->tok = tok;
+    rewrite_to_setitem(wb, dklass, tc_slot_node(d_off, dict_type, tok),
+            tc_slot_node(k_off, key_type, tok), key_type, obj,
+            tc_slot_node(v_off, obj, tok));
+    if (wb->func) {
+        wb->type = wb->func->return_type ? wb->func->return_type : &ty_unknown;
+    }
+    // ブロックを組み立て、node 自身を置き換える（文の連鎖は保つ）
+    Node* block = create_node(ND_BLOCK);
+    block->tok = tok;
+    block->type = ret;
+    Node* result = tc_slot_node(r_off, ret, tok);
+    assign_d->next = assign_k;
+    assign_k->next = assign_v;
+    assign_v->next = assign_r;
+    assign_r->next = wb;
+    wb->next = result;
+    block->body = assign_d;
+    DropVar* drops = NULL;
+    if (key_type && key_type->kind == TY_ARRAY) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = k_off;
+        dv->type = key_type;
+        dv->next = drops;
+        drops = dv;
+    }
+    if (obj->kind == TY_ARRAY) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = v_off;
+        dv->type = obj;
+        dv->next = drops;
+        drops = dv;
+    }
+    block->scope_drops = drops;
+    Node* saved_next = node->next;
+    *node = *block;
+    node->next = saved_next;
+    return ret;
+}
+
+static Type* check_mcall(Node* node) {
+    Type* obj = check_node(node->left_child);
+    Node* recv = node->left_child;
+    // レシーバが Dict への添え字（__getitem__ 呼び出しへ書き換え
+    // 済み）なら、要素へのメソッド呼び出しを一時変数経由にする
+    // （step 108）
+    if (obj->kind != TY_UNKNOWN && recv->kind == ND_MCALL && recv->func
+            && recv->len == 11 && !memcmp(recv->name, "__getitem__", 11)
+            && is_dict_class(recv->klass)) {
+        return check_mcall_dict_elem(node, obj);
+    }
+    return check_mcall_checked(node, obj);
 }
 
 static Type* check_arraylit(Node* node, Type* expected) {
