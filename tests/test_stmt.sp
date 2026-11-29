@@ -308,6 +308,35 @@ def mk139() { return 2..5; }
 def sumr139(r: Range) { s = 0; for i in r { s = s + i; } return s; }
 def t139() { s = 0; for i in mk139() { j@i { if (j == 1) { !; } s = s + 1; } } return s * 100 + sumr139(9..6); }
 
+// step 110: 配列・str ループの特殊化（添え字ループ化）。意味論が
+// 従来のプロトコル経路（スナップショット＋__set_current__）および
+// step 98 の借用モードと一致することの回帰テスト
+def mk140() -> [int] { return [1, 2, 3]; }
+def t140() { s = 0; for x in mk140() { x = x * 10; s = s + x; } return s; }
+def t141() { a = [[1], [2]]; for x in a + a { x[0] = 99; } return a[0][0] * 10 + a[1][0]; }
+def t142() { a = [1, 2, 3]; s = 0; for x in a + a { a[0] = 99; s = s + x; } return s; }
+g143 = [1, 2, 3];
+def sum143(ro a: [int]) -> int { s = 0; for x in a { g143[0] = 99; s = s + x; } return s; }
+def t143() { return sum143(g143) * 1000 + g143[0]; }
+def t144() { a = [[1], [2]]; f = fn() -> int { s = 0; for x in a { x[0] = 99; s = s + 1; } return s; }; r = f(); return r * 100 + a[0][0] * 10 + a[1][0]; }
+def t145() { s = "abc"; n = 0; for c in s { c = "z"; if (s[0] == "a") { n = n + 1; } } if (s == "zzz") { return 10 + n; } return 0; }
+g146 = "abc";
+def f146() -> int { for c in g146 { c = "z"; return 1; } return 0; }
+def t146() { s = "abc"; for c in s { c = "z"; break; } r = f146(); v = 0; if (s == "zbc") { v = v + 100; } if (g146 == "abc") { v = v + 1; } return v + r * 10; }
+def t147() { s = "abc"; i = 0; for c in s { if (i == 0) { c = ""; } if (i == 1) { c = "zz"; } i = i + 1; } for c in "abc" { c = "z"; } if (s == "azc") { return 11; } return 0; }
+def mk148() -> [char] { c: [char] = [97, 98]; return c; }
+def t148() { s = 0; for x in mk148() { s = s + x; x = 65; s = s + x; } return s; }
+def t149() { a = [1, 2, 3, 4]; s = 0; for x in a[1:3] { s = s + x; } t = 0; for y in [[1], [2]] { y.append(9); t = t + y.len; } return s * 100 + t; }
+def t150() { grid = [[1, 2], [3, 4]]; for row in grid { for x in row { x = 9; } } return grid[0][0] * 1000 + grid[0][1] * 100 + grid[1][0] * 10 + grid[1][1]; }
+def t151() { arr = ["ab", "cd"]; for s in arr { for c in s { c = "z"; } } v = 0; if (arr[0] == "ab") { v = v + 10; } if (arr[1] == "cd") { v = v + 1; } return v; }
+class Box152 {
+    s: str;
+    def __init__(self, v: str) { self.s = v; }
+}
+def t152() { b = Box152("abc"); for c in b.s { c = "z"; } if (b.s == "zzz") { return 1; } return 0; }
+def upd153(rw b: [int]) { b[0] = 42; }
+def t153() { s = 0; for x in [[7], [8]] { upd153(x); s = s + x[0]; } return s; }
+
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
 def t077() { s = "abc"; n = 0; for x in s { n = n + x.len; } return n; }
@@ -760,6 +789,20 @@ def main() {
     mark(137); fails=fails+check(t137(), 336);
     mark(138); fails=fails+check(t138(), 2000);
     mark(139); fails=fails+check(t139(), 321);
+    mark(140); fails=fails+check(t140(), 60);
+    mark(141); fails=fails+check(t141(), 12);
+    mark(142); fails=fails+check(t142(), 12);
+    mark(143); fails=fails+check(t143(), 6099);
+    mark(144); fails=fails+check(t144(), 212);
+    mark(145); fails=fails+check(t145(), 11);
+    mark(146); fails=fails+check(t146(), 111);
+    mark(147); fails=fails+check(t147(), 11);
+    mark(148); fails=fails+check(t148(), 325);
+    mark(149); fails=fails+check(t149(), 504);
+    mark(150); fails=fails+check(t150(), 9999);
+    mark(151); fails=fails+check(t151(), 11);
+    mark(152); fails=fails+check(t152(), 1);
+    mark(153); fails=fails+check(t153(), 84);
 
     print_str("done"); putchar(10);
     return fails > 0;
