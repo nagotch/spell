@@ -285,6 +285,14 @@ def t126() { t = "ab"; r = 0; for c in t { c = "q"; } else { r = 100; } if (t ==
 def t127() { strs = ["pq", "abc"]; for c in strs[inc127()] { c = "z"; } r = g127 * 100; if (strs[1] == "z" * 3) { r = r + 1; } if (strs[0] == "pq") { r = r + 10; } return r; }
 def t128() { for c in "abc" { c = "z"; } if ("abc" == chr(97) + chr(98) + chr(99)) { return 1; } return 0; }
 
+def t129() { a = [1, 2, 3]; t = [0]; i = 0; while (i < 3) { t = a; i = i + 1; } return t[0] + t[1] + t[2] + (a[0] + a[1] + a[2]) * 10; }
+
+def t130() { a = [1, 2, 3]; t = [0]; for i in 3 { t = a; } return t[0] + t[1] + t[2] + (a[0] + a[1] + a[2]) * 10; }
+
+def sum3x(a: [int]) -> int { return a[0] + a[1] + a[2]; }
+
+def t131() { a = [1, 2, 3]; s = 0; i = 0; while (i < 3) { s = s + sum3x(a); i = i + 1; } return s; }
+
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
 def t077() { s = "abc"; n = 0; for x in s { n = n + x.len; } return n; }
@@ -726,6 +734,9 @@ def main() {
     mark(126); fails=fails+check(t126(), 111);
     mark(127); fails=fails+check(t127(), 111);
     mark(128); fails=fails+check(t128(), 1);
+    mark(129); fails=fails+check(t129(), 66);
+    mark(130); fails=fails+check(t130(), 66);
+    mark(131); fails=fails+check(t131(), 18);
 
     print_str("done"); putchar(10);
     return fails > 0;
