@@ -71,6 +71,10 @@ typedef enum {
     OP_MOD,
     OP_AND,
     OP_OR,
+    // 冪乗（step 105）。パーサと複合代入の受け渡しにだけ現れ、
+    // 型検査で int 同士なら ND_POW へ、クラスなら `__pow__` 呼び出しへ
+    // 作り替えられるため、コード生成には現れない
+    OP_POW,
 } BinOp;
 typedef enum {
     OP_ADDR,
@@ -229,6 +233,11 @@ typedef enum {
     // val が 1 なら min・0 なら max、type が要素型、func が要素型
     // （クラス型のとき）の解決済み `__lt__`（ネイティブ経路は NULL）
     ND_MINMAX,
+    // int 同士の冪乗（step 105）。typecheck の check_binop_rest が
+    // ND_BINOP（OP_POW）の検証を終えた後に作り替える。left_child が
+    // 底、right_child が指数。codegen が繰り返し二乗法のループを
+    // その場に展開する（呼び出し・確保なし）
+    ND_POW,
 } NodeKind;
 typedef struct Node Node;
 struct Node {

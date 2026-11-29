@@ -1,5 +1,6 @@
 #include "spell.h"
 #include "typecheck_internal.h"
+#include "parse_internal.h"
 
 // 型検査: AST を歩いて各ノードに型を付け、演算子を dunder メソッド呼び出しへ
 // 書き換える。main からコード生成の直前に呼ばれる。
@@ -462,6 +463,7 @@ static const char* arith_dunder(BinOp op) {
         case OP_MUL: return "__mul__";
         case OP_DIV: return "__div__";
         case OP_MOD: return "__mod__";
+        case OP_POW: return "__pow__";
         default: return NULL;
     }
 }
@@ -473,6 +475,7 @@ static const char* op_text(BinOp op) {
         case OP_MUL: return "*";
         case OP_DIV: return "/";
         case OP_MOD: return "%";
+        case OP_POW: return "**";
         case OP_EQ: return "==";
         case OP_NE: return "!=";
         case OP_LT: return "<";
@@ -760,6 +763,28 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
         }
         if (lt->kind == TY_ARRAY || rt->kind == TY_ARRAY) {
             return check_array_arith(node, lt, rt);
+        }
+        if (node->op.binop == OP_POW) {
+            // int 同士の冪乗（step 105）。クラスは上の `__pow__` 経路、
+            // 配列は check_array_arith で処理済みなので、ここに残る
+            // のは int 経路と、int と両立しない確定した型だけ
+            bool lok = lt->kind == TY_INT || lt->kind == TY_UNKNOWN || lt->kind == TY_VAR;
+            bool rok = rt->kind == TY_INT || rt->kind == TY_UNKNOWN || rt->kind == TY_VAR;
+            if (!lok || !rok) {
+                error_node(node, "`%s`型と`%s`型の値に演算子`**`は使えません", type_text(lt), type_text(rt));
+                return &ty_unknown;
+            }
+            // 負の指数の定数はコンパイルエラーにする（実行時に決まる
+            // 負の指数は、生成コードが 0 を返す）
+            long ev;
+            if (const_int_value(node->right_child, &ev) && ev < 0) {
+                error_node(node, "冪乗の指数に負の定数は指定できません");
+                return &ty_unknown;
+            }
+            // 検証が済んだので専用ノードへ作り替える（step 100 の
+            // ND_MINMAX と同じ流儀。codegen は OP_POW を見ない）
+            node->kind = ND_POW;
+            return &ty_int;
         }
         if (lt->kind != TY_UNKNOWN && rt->kind != TY_UNKNOWN && lt->kind != rt->kind) {
             error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません", type_text(lt), type_text(rt), op_text(node->op.binop));
@@ -4714,6 +4739,11 @@ static Type* check_node(Node* node) {
             // 専用ノードは check_minmax の書き換えで生まれ、通常は
             // ここへ来ない。再検査の経路でも確定済みの要素型を
             // そのまま返す
+            result = node->type ? node->type : &ty_unknown;
+            break;
+        case ND_POW:
+            // 専用ノードは check_binop_rest の書き換えで生まれ、
+            // 通常はここへ来ない（ND_MINMAX と同じ）
             result = node->type ? node->type : &ty_unknown;
             break;
         case ND_INDEX:
