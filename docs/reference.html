@@ -75,6 +75,7 @@
 <table>
   <tr><th>型</th><th>内容</th><th>備考</th></tr>
   <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td>オーバーフローは2の補数で巻き戻る</td></tr>
+  <tr><td><code>inf</code></td><td>飽和する無限大を持つ整数（§09）</td><td>リテラルは <code>INF</code>。演算は ±INF で飽和する</td></tr>
   <tr><td><code>bool</code></td><td>真偽値</td><td>リテラルは <code>true</code> / <code>false</code>（短縮形 <code>T</code> / <code>F</code>）。比較や論理演算も作る（後述）</td></tr>
   <tr><td><code>str</code></td><td>文字列</td><td>中身は文字コード（<code>int</code>）の配列</td></tr>
   <tr><td><code>[T]</code></td><td>配列</td><td>要素はすべて同じ型 <code>T</code></td></tr>
@@ -677,6 +678,38 @@ a 7
   <tr><td><code>__iter__</code></td><td><code>for i in n</code> で 0 から n−1 を反復（n が 0 以下なら0回）</td></tr>
   <tr><td><code>__str__</code></td><td>10進表記</td></tr>
 </table>
+
+<h3>inf</h3>
+<p>
+  有限の整数に +INF と −INF を加えた、<code>int</code> の拡張型です。DP の「到達不能」を表す INF のためにあります。
+  値のリテラルは <code>INF</code> で、<code>-INF</code> は単項マイナスで得ます。有限値の範囲は ±4611686018427387903（2<sup>62</sup>−1）までです。
+</p>
+<table>
+  <tr><th>操作</th><th>内容</th></tr>
+  <tr><td><code>+</code> <code>-</code> <code>*</code></td><td>飽和演算。範囲を超えると ±INF に張り付きます（<code>INF + 5</code> も <code>INF</code> のまま）。通常の <code>int</code> と混ぜて書けます</td></tr>
+  <tr><td><code>/</code> <code>%</code></td><td><code>int</code> と同じ床方式が土台。<code>INF / 有限</code> は符号で ±INF、<code>有限 / INF</code> は 0</td></tr>
+  <tr><td>未定義演算</td><td><code>INF + -INF</code>、<code>INF - INF</code>、<code>INF * 0</code>、<code>INF / INF</code>（<code>%</code> も同じ形）はエラー。定数で判明すればコンパイルエラー、実行時に起きればエラーを表示して異常終了します</td></tr>
+  <tr><td>比較・<code>min</code> / <code>max</code>・<code>abs</code></td><td>通常の整数と同じ規則。<code>abs(-INF)</code> は <code>INF</code></td></tr>
+  <tr><td>変換</td><td><code>int</code> からは自動で広がります（範囲を超える値は ±INF に飽和）。逆は明示変換 <code>int(x)</code> のみで、INF は内部表現の数値 4611686018427387904 になります</td></tr>
+  <tr><td>表示</td><td>+INF は <code>inf</code>、−INF は <code>-inf</code>、有限値は通常の数値</td></tr>
+</table>
+<p>
+  配列の要素型にもでき、<code>[INF; n]</code> や <code>[INF] * (n + 1)</code> から要素型が推論されます。<code>sum</code>（飽和加算）・<code>min</code>・<code>max</code>・<code>sort</code> がそのまま使えます。
+  ゼロ値は有限の 0 です。なお、自分で変数 <code>INF</code> を定義していたプログラムでは <code>INF</code> がリテラルとして解釈されるようになります（<code>true</code> / <code>false</code> と同じ扱い）。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>dp = [INF] * 4
+dp[0] = 0
+dp[1] = dp[0] + 7
+put dp[1], dp[2], dp[1] + INF</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>7 inf inf</pre>
+</figure>
 
 <h3>bool</h3>
 <table>
