@@ -198,10 +198,10 @@ a! b!</pre>
 
 <table>
   <tr><th>分類</th><th>演算子</th><th>備考</th></tr>
-  <tr><td>算術</td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code></td><td><code>/</code> は床除算、<code>%</code> は除数と同じ符号の剰余（Python 式）。型ごとの意味はダンダーメソッドで定義される</td></tr>
+  <tr><td>算術</td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code> <code>**</code></td><td><code>/</code> は床除算、<code>%</code> は除数と同じ符号の剰余（Python 式）。<code>**</code> は冪乗で、クラスは <code>__pow__</code> へ展開される。型ごとの意味はダンダーメソッドで定義される</td></tr>
   <tr><td>比較</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code></td><td>連鎖できる（<code>0 &lt; x &lt; 10</code>）。中間の値は1回だけ評価される。配列と <code>str</code> に <code>&lt;</code> 系はない</td></tr>
   <tr><td>論理</td><td><code>&amp;&amp;</code> <code>||</code> <code>!</code></td><td><code>&amp;&amp;</code> と <code>||</code> は短絡評価。<code>!</code> は否定。英字形 <code>and</code> / <code>or</code> / <code>not</code> もあり、意味も優先順位も記号形と完全に同じ（混在可）</td></tr>
-  <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可</td></tr>
+  <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可</td></tr>
   <tr><td>増減</td><td><code>++</code> <code>--</code></td><td>後置のみ。<code>x++</code> は <code>x += 1</code> と同じで、式の値は代入後の値</td></tr>
   <tr><td>範囲</td><td><code>..</code> <code>..=</code></td><td><code>a..b</code> は半開、<code>a..=b</code> は終端を含む。降順も可（<a href="#s10">§10</a>）</td></tr>
   <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。0引数メソッドは括弧を省略できる</td></tr>
@@ -221,6 +221,25 @@ put 0 &lt; x &lt; 10, 0 &lt; x &lt; 5, 10 &gt; x &gt; 0</pre>
   <figcaption>出力</figcaption>
 <pre>3 -4 -4 1 -1
 true false true</pre>
+</figure>
+
+<h3>冪乗 <code>**</code></h3>
+<p>
+  <code>a ** b</code> は冪乗です。右結合で、<code>*</code> より強く結びます。単項マイナスは冪乗全体に掛かるため
+  <code>-2 ** 2</code> は <code>-(2 ** 2)</code> で -4 になります（指数側は <code>2 ** -1</code> のように単項マイナスを取れます）。
+  int 同士は繰り返し二乗法で計算され、溢れは他の int 演算と同じく回り込みます。
+  指数が負の定数ならコンパイルエラー、実行時に決まる負の指数は 0 を返します。<code>0 ** 0</code> は 1 です。
+  クラスは <code>__pow__</code> へ展開されます。被演算子の位置の <code>**p</code> は従来どおり二重の参照外しとして解釈されます。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 冪乗の結合と優先順位</figcaption>
+<pre>put 2 ** 10, 2 ** 3 ** 2, -2 ** 2, 2 * 3 ** 2</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1024 512 -4 18</pre>
 </figure>
 
 <h3>矢印演算子 <code>&lt;-</code> / <code>-&gt;</code></h3>
@@ -257,14 +276,15 @@ put a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b</pre>
   <tr><th>順位</th><th>演算子</th></tr>
   <tr><td>1</td><td>後置: 呼び出し <code>()</code>、添字 <code>[]</code>、メンバ <code>.</code>、<code>++</code> <code>--</code></td></tr>
   <tr><td>2</td><td>単項: <code>-</code> <code>+</code> <code>!</code> <code>&amp;</code> <code>*</code></td></tr>
-  <tr><td>3</td><td><code>*</code> <code>/</code> <code>%</code></td></tr>
-  <tr><td>4</td><td><code>+</code> <code>-</code></td></tr>
-  <tr><td>5</td><td>関係: <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code>（連鎖可）</td></tr>
-  <tr><td>6</td><td>等値: <code>==</code> <code>!=</code>（連鎖可）</td></tr>
-  <tr><td>7</td><td><code>&amp;&amp;</code></td></tr>
-  <tr><td>8</td><td><code>||</code></td></tr>
-  <tr><td>9</td><td>範囲: <code>..</code> <code>..=</code></td></tr>
-  <tr><td>10</td><td>代入・複合代入・複数代入・矢印・型注釈つき代入（右結合）</td></tr>
+  <tr><td>3</td><td><code>**</code>（右結合。ただし単項マイナスより強く結ぶため <code>-2 ** 2</code> は <code>-(2 ** 2)</code>。指数側は単項マイナスを取れる）</td></tr>
+  <tr><td>4</td><td><code>*</code> <code>/</code> <code>%</code></td></tr>
+  <tr><td>5</td><td><code>+</code> <code>-</code></td></tr>
+  <tr><td>6</td><td>関係: <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code>（連鎖可）</td></tr>
+  <tr><td>7</td><td>等値: <code>==</code> <code>!=</code>（連鎖可）</td></tr>
+  <tr><td>8</td><td><code>&amp;&amp;</code></td></tr>
+  <tr><td>9</td><td><code>||</code></td></tr>
+  <tr><td>10</td><td>範囲: <code>..</code> <code>..=</code></td></tr>
+  <tr><td>11</td><td>代入・複合代入・複数代入・矢印・型注釈つき代入（右結合）</td></tr>
 </table>
 
 <h2 id="s03"><span class="no">03</span>変数・代入・スコープ</h2>
@@ -1084,6 +1104,7 @@ put d[(1, 2)], d[(3, 3)]</pre>
   <tr><th>ダンダー</th><th>使われる場所</th><th>備考</th></tr>
   <tr><td><code>__init__(self, ...)</code></td><td>構築 <code>Cls(...)</code></td><td>戻り値の型注釈は書かない。全フィールド初期化の検査対象</td></tr>
   <tr><td><code>__add__</code> <code>__sub__</code> <code>__mul__</code> <code>__div__</code> <code>__mod__</code></td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code>、複合代入、<code>++</code> / <code>--</code></td><td><code>a += b</code> は <code>a = a.__add__(b)</code>。<code>++</code> は <code>__add__(1)</code></td></tr>
+  <tr><td><code>__pow__</code></td><td><code>**</code>、<code>**=</code></td><td>int 同士の <code>**</code> は組み込みの繰り返し二乗法で計算され、クラス同士のときだけ呼ばれる（ModInt のような用途）</td></tr>
   <tr><td><code>__eq__</code> <code>__ne__</code></td><td><code>==</code> <code>!=</code>、<code>Dict</code> のキー照合</td><td><code>__eq__</code> が無いクラスの <code>==</code> は同一性</td></tr>
   <tr><td><code>__lt__</code> <code>__le__</code></td><td><code>&lt;</code> <code>&lt;=</code> と連鎖比較</td><td><code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて <code>__lt__</code> / <code>__le__</code> に帰着。<code>&gt;=</code> の右辺が複合式だと左結合の意味に化ける既知の制限がある</td></tr>
   <tr><td><code>__hash__() -&gt; int</code></td><td><code>Dict</code> のキー</td><td><code>__eq__</code> と対で実装する。<code>Dict</code> は <code>__hash__</code> の無い型をキーにできない</td></tr>
