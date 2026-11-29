@@ -12,6 +12,7 @@ static void gen_rax(Node* node);
 static void gen_discard(Node* node);
 static void gen_push(Node* node);
 static void gen_rax_num(Node* node);
+static void gen_rax_assign(Node* node);
 static void emit_free_array_call(int depth);
 static bool fits_imm32(long val);
 static void emit_divmod_adjust(bool is_mod);
@@ -45,6 +46,248 @@ static bool lvar_is_rw_param(Node* n) {
     int idx = n->offset / 8 - 1;
     return idx >= 0 && idx < cg_current_fn->nparams && idx < 6
         && cg_current_fn->param_borrow[idx] == BORROW_RW;
+}
+
+// ---- 軽量レジスタ割り当て（step 111） ----
+//
+// 関数単位で、ループの中で熱い局所変数を最大5個まで callee-saved
+// レジスタ（rbx, r12, r13, r14, r15）に固定する。割り当てた変数の
+// 読み書きはスタックスロットではなくレジスタに対して生成し、
+// 使用レジスタはフレーム末尾の退避スロットへプロローグで保存して
+// 全ての復帰経路（return・末尾落ち）で復元する。callee-saved は
+// 呼び出しをまたいで保たれることが ABI で保証されるため、関数
+// 呼び出しを含むループでも変数を置きっぱなしにできる。生成コード
+// 側で callee-saved を使う箇所（gen_append、gen_newarray_fresh）と
+// ランタイムヘルパ（__rt_spell_*）は全て退避・復元済みであること
+// を監査済み（step 111）。
+//
+// 健全性は変数単位の白リスト方式で担保する: 変数の全出現を走査し、
+// 次のいずれかに当たればその変数は丸ごと対象外（スタックのまま）:
+//   - 型が int / 配列に統一できない（出現ごとに種別が違う・型なし）
+//   - アドレスを取られる（`&x`、rw 引数へ渡すための borrow_addr 包み）
+//   - append の対象になる（スロットアドレス経由で書き戻すため）
+//   - ラムダに捕捉される（捕捉の読み取りはスロットを直接読むため）
+//   - 借用引数である（スロットの中身の意味が通常と違うため）
+// スロットへ直接触る生成は、残り全て（読み取り・単純代入・ドロップ
+// の読みと 0 化・ムーブ元の 0 化・引数の葉読み・二項演算のオペランド）
+// を本節のヘルパ経由に寄せてある。アドレス生成（gen_addr）に割り当て
+// 済み変数が到達したら内部エラーにする（白リストの漏れ検出）
+
+static char* cg_alloc_reg_names[] = { "rbx", "r12", "r13", "r14", "r15" };
+
+typedef struct CgRegVar CgRegVar;
+struct CgRegVar {
+    int offset;      // 変数のフレームスロットオフセット
+    int reg;         // cg_alloc_reg_names の添字
+    int save_offset; // レジスタ退避先のフレームスロットオフセット
+};
+static CgRegVar cg_regvars[5];
+static int cg_nregvars = 0;
+
+// オフセットがレジスタ割り当て済みならレジスタ名、なければ NULL
+static const char* reg_name_for_offset(int offset) {
+    for (int i = 0; i < cg_nregvars; i++) {
+        if (cg_regvars[i].offset == offset) {
+            return cg_alloc_reg_names[cg_regvars[i].reg];
+        }
+    }
+    return NULL;
+}
+
+// 変数の現在の値を reg へ読む命令を出す（割り当て済みならレジスタから）
+static void emit_mov_reg_from_var(const char* reg, int offset) {
+    const char* r = reg_name_for_offset(offset);
+    if (r) {
+        printf("  mov %s, %s\n", reg, r);
+    } else {
+        printf("  mov %s, [rbp-%d]\n", reg, offset);
+    }
+}
+
+// reg の値を変数へ書く命令を出す（割り当て済みならレジスタへ）
+static void emit_mov_var_from_reg(int offset, const char* reg) {
+    const char* r = reg_name_for_offset(offset);
+    if (r) {
+        printf("  mov %s, %s\n", r, reg);
+    } else {
+        printf("  mov [rbp-%d], %s\n", offset, reg);
+    }
+}
+
+// 変数を 0 にする命令を出す（割り当て済みならレジスタを 0 にする）
+static void emit_zero_var(int offset) {
+    const char* r = reg_name_for_offset(offset);
+    if (r) {
+        printf("  mov %s, 0\n", r);
+    } else {
+        printf("  mov qword ptr [rbp-%d], 0\n", offset);
+    }
+}
+
+// プロローグで退避した callee-saved を復元する（復帰経路の直前で呼ぶ）
+static void emit_restore_regs(void) {
+    for (int i = 0; i < cg_nregvars; i++) {
+        printf("  mov %s, [rbp-%d]\n",
+            cg_alloc_reg_names[cg_regvars[i].reg], cg_regvars[i].save_offset);
+    }
+}
+
+// 割り当て解析用の変数情報（スロット番号 = offset / 8 で引く）
+typedef struct RaVar RaVar;
+struct RaVar {
+    int kind;     // 出現の型種別が統一できていればその値、-1 は未観測
+    bool kind_bad; // 種別が食い違う・型の無い出現があった
+    bool banned;   // 白リストから外れる使われ方があった
+    bool in_loop;  // ループ内（深さ1以上）での出現があった
+    long heat;     // ループの深さで重み付けした出現回数
+};
+static RaVar* ra_vars = NULL;
+static int ra_nslots = 0;
+
+static void ra_ban(int offset) {
+    int s = offset / 8;
+    if (s >= 1 && s < ra_nslots) {
+        ra_vars[s].banned = true;
+    }
+}
+
+static long ra_weight(int depth) {
+    if (depth > 3) {
+        depth = 3;
+    }
+    return 1L << (4 * depth);
+}
+
+// 本体の部分木を走査し、変数ごとの熱さと対象外の使われ方を集める。
+// 子ノードの全フィールドを辿る（到達可能性の走査と同じ集合）。
+// ループ（ND_WHILE / ND_FOR）の本体側は深さを増やして数える
+static void ra_scan(Node* n, int depth) {
+    for (; n; n = n->next) {
+        switch (n->kind) {
+            case ND_LVAR: {
+                int s = n->offset / 8;
+                if (s >= 1 && s < ra_nslots) {
+                    RaVar* v = &ra_vars[s];
+                    v->heat += ra_weight(depth);
+                    if (depth >= 1) {
+                        v->in_loop = true;
+                    }
+                    if (!n->type) {
+                        v->kind_bad = true;
+                    } else if (v->kind < 0) {
+                        v->kind = n->type->kind;
+                    } else if (v->kind != n->type->kind) {
+                        v->kind_bad = true;
+                    }
+                }
+                break;
+            }
+            case ND_UNARY:
+                // `&x` と、rw 引数へ渡すためのアドレス取り（borrow_addr）
+                // はスロットのアドレスが要る形
+                if (n->op.unop == OP_ADDR && n->left_child
+                        && n->left_child->kind == ND_LVAR) {
+                    ra_ban(n->left_child->offset);
+                }
+                break;
+            case ND_APPEND:
+                // append は対象スロットのアドレス経由で書き戻す
+                if (n->left_child && n->left_child->kind == ND_LVAR) {
+                    ra_ban(n->left_child->offset);
+                }
+                break;
+            case ND_LAMBDA:
+                // 捕捉は生成時にスロットを直接読む
+                for (Capture* c = n->captures; c; c = c->next) {
+                    if (!c->src_is_env) {
+                        ra_ban(c->src_offset);
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+        int inner = depth;
+        if (n->kind == ND_WHILE || n->kind == ND_FOR) {
+            inner = depth + 1;
+        }
+        ra_scan(n->left_child, depth);
+        ra_scan(n->right_child, depth);
+        ra_scan(n->cond, n->kind == ND_WHILE || n->kind == ND_FOR ? inner : depth);
+        ra_scan(n->then, inner);
+        ra_scan(n->els, depth);
+        ra_scan(n->init, depth);
+        ra_scan(n->inc, inner);
+        ra_scan(n->body, inner);
+        ra_scan(n->args, depth);
+        ra_scan(n->drop_frees, depth);
+    }
+}
+
+// 関数のレジスタ割り当てを決める。本体の生成前に1回だけ呼ぶ
+static void analyze_regalloc(Function* fn) {
+    cg_nregvars = 0;
+    int nslots = fn->stack_size / 8 + 2;
+    ra_vars = calloc(nslots, sizeof(RaVar));
+    ra_nslots = nslots;
+    for (int i = 0; i < nslots; i++) {
+        ra_vars[i].kind = -1;
+    }
+    ra_scan(fn->body, 0);
+    // 候補を熱い順に並べる（決定的にするため同点はオフセット順）
+    int cand_off[5];
+    long cand_heat[5];
+    int ncand = 0;
+    for (int s = 1; s < nslots; s++) {
+        RaVar* v = &ra_vars[s];
+        if (v->kind_bad || v->banned || v->heat == 0 || !v->in_loop) {
+            continue;
+        }
+        if (v->kind != TY_INT && v->kind != TY_ARRAY) {
+            continue;
+        }
+        int pi = s - 1;
+        if (pi < fn->nparams) {
+            // 借用引数はスロットの中身の意味が通常と違うため対象外。
+            // 型は出現側でなく引数宣言で確定させる
+            if (fn->param_borrow[pi] != BORROW_NONE) {
+                continue;
+            }
+            Type* pt = fn->param_types[pi];
+            if (!pt || pt->kind != (TypeKind)v->kind) {
+                continue;
+            }
+        }
+        int off = s * 8;
+        int pos = ncand;
+        for (int i = 0; i < ncand; i++) {
+            if (v->heat > cand_heat[i] || (v->heat == cand_heat[i] && off < cand_off[i])) {
+                pos = i;
+                break;
+            }
+        }
+        if (pos < 5) {
+            int top = ncand < 5 ? ncand : 4;
+            for (int i = top; i > pos; i--) {
+                cand_off[i] = cand_off[i - 1];
+                cand_heat[i] = cand_heat[i - 1];
+            }
+            cand_off[pos] = off;
+            cand_heat[pos] = v->heat;
+            if (ncand < 5) {
+                ncand++;
+            }
+        }
+    }
+    for (int i = 0; i < ncand; i++) {
+        cg_regvars[i].offset = cand_off[i];
+        cg_regvars[i].reg = i;
+        cg_regvars[i].save_offset = fn->stack_size + 8 * (i + 1);
+    }
+    cg_nregvars = ncand;
+    free(ra_vars);
+    ra_vars = NULL;
+    ra_nslots = 0;
 }
 
 // __rt_spell_free_array を出すかどうか（step 101。到達可能性の
@@ -395,6 +638,12 @@ static void gen_addr(Node* node) {
         return;
     }
     if (node->kind == ND_LVAR) {
+        // レジスタ割り当て済みの変数（step 111）はアドレスを持たない。
+        // 白リストでアドレスを取る使われ方を全て対象外にしてあるため、
+        // ここへの到達は解析の漏れを意味する
+        if (reg_name_for_offset(node->offset)) {
+            error_internal("レジスタ割り当て済み変数のアドレスは生成できません");
+        }
         // rw 引数（step 106）: スロットには呼び出し側のスロットの
         // アドレスが入っているので、それが変数そのもののアドレス
         if (lvar_is_rw_param(node)) {
@@ -464,7 +713,7 @@ static void gen_unary(Node* node) {
 // いる前提で呼ぶ
 static void emit_zero_move_src(Node* src) {
     if (src->kind == ND_LVAR) {
-        printf("  mov qword ptr [rbp-%d], 0\n", src->offset);
+        emit_zero_var(src->offset);
     } else if (src->kind == ND_GVAR) {
         printf("  mov qword ptr ");
         print_global_ref(src->len, src->name);
@@ -473,6 +722,14 @@ static void emit_zero_move_src(Node* src) {
 }
 
 static void gen_assign(Node* node) {
+    if (node->left_child->kind == ND_LVAR
+            && reg_name_for_offset(node->left_child->offset)) {
+        // レジスタ割り当て済みの変数への代入（step 111）: アドレス
+        // 経由では書けないため、rax 経路で書いてから push する
+        gen_rax_assign(node);
+        printf("  push rax\n");
+        return;
+    }
     gen_addr(node->left_child);
     gen(node->right_child);
     printf("  pop rdi\n");
@@ -806,7 +1063,7 @@ static void emit_leaf_to_reg(Node* arg, char* reg) {
     if (arg->kind == ND_NUM) {
         printf("  mov %s, %ld\n", reg, arg->val);
     } else if (arg->kind == ND_LVAR) {
-        printf("  mov %s, [rbp-%d]\n", reg, arg->offset);
+        emit_mov_reg_from_var(reg, arg->offset);
         if (lvar_is_rw_param(arg)) {
             // rw 引数（step 106）: 値そのものを渡す場面では
             // 呼び出し側のスロットを辿って読む
@@ -1070,7 +1327,7 @@ static void gen_lambda(Node* node) {
             printf("  mov rcx, [rbp-%d]\n", current_env_offset);
             printf("  mov rcx, [rcx + %d]\n", c->src_offset);
         } else {
-            printf("  mov rcx, [rbp-%d]\n", c->src_offset);
+            emit_mov_reg_from_var("rcx", c->src_offset);
             // rw 引数の捕捉（step 106）: スロットには呼び出し側の
             // スロットのアドレスが入っているため、値まで辿る。
             // 捕捉は値コピー（配列はこの後の複製）なので、借用が
@@ -1183,6 +1440,15 @@ static void gen_rax_num(Node* node) {
 
 static void gen_rax_var(Node* node) {
     if (node->kind == ND_LVAR) {
+        const char* r = reg_name_for_offset(node->offset);
+        if (r && !lvar_is_rw_param(node)) {
+            // レジスタ割り当て済みの変数（step 111）: 値はレジスタにある
+            printf("  mov rax, %s\n", r);
+            if (node->move_read) {
+                emit_zero_move_src(node);
+            }
+            return;
+        }
         printf("  mov rax, [rbp-%d]\n", node->offset);
         if (lvar_is_rw_param(node)) {
             // rw 引数（step 106）: スロットの値は呼び出し側の
@@ -1232,7 +1498,7 @@ static void emit_free_array_call(int depth) {
 // 呼び出し側が戻り値の退避（push / pop）を担当する
 static void emit_exit_drops(Function* fn) {
     for (DropVar* dv = fn->drop_vars; dv; dv = dv->next) {
-        printf("  mov rdi, [rbp-%d]\n", dv->offset);
+        emit_mov_reg_from_var("rdi", dv->offset);
         emit_free_array_call(copy_depth(dv->type));
     }
 }
@@ -1266,9 +1532,9 @@ static void cg_scope_push(DropVar* drops) {
 // 1変数の解放: スロットの値を解放し、スロットを 0 にする
 // （終了時ドロップが後から同じスロットを見ても二重解放しない）
 static void emit_drop_var(DropVar* dv) {
-    printf("  mov rdi, [rbp-%d]\n", dv->offset);
+    emit_mov_reg_from_var("rdi", dv->offset);
     emit_free_array_call(copy_depth(dv->type));
-    printf("  mov qword ptr [rbp-%d], 0\n", dv->offset);
+    emit_zero_var(dv->offset);
 }
 
 // 深さ depth より上にあるスコープを内側から順に解放する。
@@ -1360,11 +1626,11 @@ static void gen_rax_assign(Node* node) {
             // 現在の値を解放する。右辺は評価済みで rax にあり、
             // 束縛コピーで独立しているため解放と競合しない
             printf("  push rax\n");
-            printf("  mov rdi, [rbp-%d]\n", left->offset);
+            emit_mov_reg_from_var("rdi", left->offset);
             emit_free_array_call(node->drop_depth);
             printf("  pop rax\n");
         }
-        printf("  mov [rbp-%d], rax\n", left->offset);
+        emit_mov_var_from_reg(left->offset, "rax");
         if (node->multi_move) {
             // ムーブ: 所有が移ったので、移転元（一時置き場・
             // 退避スロット・変数）を 0 にする
@@ -1406,7 +1672,7 @@ static void gen_rax_return(Node* node) {
     if (node->ret_move_offset) {
         // 所有移転で返すローカルは、終了時ドロップで解放されない
         // ようスロットを空にしておく（step 101）
-        printf("  mov qword ptr [rbp-%d], 0\n", node->ret_move_offset);
+        emit_zero_var(node->ret_move_offset);
     }
     if (cg_scopes || (cg_current_fn && cg_current_fn->drop_vars)) {
         // 終了時ドロップ（step 101）とブロック終了ドロップ
@@ -1420,6 +1686,7 @@ static void gen_rax_return(Node* node) {
         }
         printf("  pop rax\n");
     }
+    emit_restore_regs();
     printf("  mov rsp, rbp\n");
     printf("  pop rbp\n");
     printf("  ret\n");
@@ -1596,16 +1863,22 @@ static void gen_rax_binop(Node* node) {
     if (!divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
         // 右辺が単純なローカル読みならメモリオペランドにする。
         // 読み取りは左辺の評価の後なので、左辺が同じ変数を書き換えても
-        // 従来どおり新しい値が見える
+        // 従来どおり新しい値が見える。レジスタ割り当て済みなら
+        // レジスタそのものがオペランドになる（step 111）
         char operand[32];
-        snprintf(operand, sizeof(operand), "[rbp-%d]", right->offset);
+        const char* r = reg_name_for_offset(right->offset);
+        if (r) {
+            snprintf(operand, sizeof(operand), "%s", r);
+        } else {
+            snprintf(operand, sizeof(operand), "[rbp-%d]", right->offset);
+        }
         emit_binop_operand(node->op.binop, operand);
         return;
     }
     if (divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
         printf("  mov rdi, %ld\n", right->val);
     } else if (divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
-        printf("  mov rdi, [rbp-%d]\n", right->offset);
+        emit_mov_reg_from_var("rdi", right->offset);
     } else {
         // 一般形: 左辺を退避してから右辺を評価し、rcx へ移す
         printf("  push rax\n");
@@ -2558,9 +2831,20 @@ void codegen(Function* prog) {
         cg_scopes = NULL;
         cg_scope_depth = 0;
         loop_scope_depth = 0;
+        // レジスタ割り当て（step 111）: 本体の生成前に決める。退避
+        // スロットはフレームの末尾（stack_size の後ろ）に取る。
+        // 退避領域は16バイト単位に切り上げる: フレームを8バイトだけ
+        // 伸ばすと呼び出し位置のスタック整列のパリティが反転し、
+        // 呼び出しの多い関数で大きく遅くなる（fib で実測）
+        analyze_regalloc(prog);
+        int save_area = 16 * ((cg_nregvars + 1) / 2);
         printf("  push rbp\n");
         printf("  mov rbp, rsp\n");
-        printf("  sub rsp, %d\n", prog->stack_size);
+        printf("  sub rsp, %d\n", prog->stack_size + save_area);
+        for (int i = 0; i < cg_nregvars; i++) {
+            printf("  mov [rbp-%d], %s\n", cg_regvars[i].save_offset,
+                cg_alloc_reg_names[cg_regvars[i].reg]);
+        }
         current_env_offset = prog->is_lambda ? prog->env_offset : 0;
         if (prog->is_lambda) {
             // 隠し引数（r10）の環境ポインタをフレームへ退避する
@@ -2613,8 +2897,25 @@ void codegen(Function* prog) {
         // 解放されることはない（ドロップフラグの代わり）。引数の
         // スロットは引数の保存と束縛コピーが済んでいるため触らない
         for (DropVar* dv = prog->drop_vars; dv; dv = dv->next) {
-            if (dv->offset > prog->nparams * 8) {
+            if (dv->offset > prog->nparams * 8 && !reg_name_for_offset(dv->offset)) {
                 printf("  mov qword ptr [rbp-%d], 0\n", dv->offset);
+            }
+        }
+        // レジスタ割り当て（step 111）: 引数はスロットからレジスタへ
+        // 移し、ドロップ対象のローカルは 0 で始める。それ以外の
+        // ローカルは従来のスロットと同じく未初期化のまま
+        for (int i = 0; i < cg_nregvars; i++) {
+            int off = cg_regvars[i].offset;
+            const char* r = cg_alloc_reg_names[cg_regvars[i].reg];
+            if (off <= prog->nparams * 8) {
+                printf("  mov %s, [rbp-%d]\n", r, off);
+            } else {
+                for (DropVar* dv = prog->drop_vars; dv; dv = dv->next) {
+                    if (dv->offset == off) {
+                        printf("  mov %s, 0\n", r);
+                        break;
+                    }
+                }
             }
         }
         Node* tail = prog->body;
@@ -2631,6 +2932,7 @@ void codegen(Function* prog) {
             // 独自のエピローグを持つので、ここは到達しない経路には影響しない
             printf("  mov rax, 0\n");
         }
+        emit_restore_regs();
         printf("  mov rsp, rbp\n");
         printf("  pop rbp\n");
         printf("  ret\n");
