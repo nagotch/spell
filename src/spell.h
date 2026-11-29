@@ -284,6 +284,50 @@ struct Node {
     // 対象から外す。利用者の書いた代入では立たない（parse は立てず、
     // create_node の calloc で 0 になる）
     bool no_bind_copy;
+    // ND_ASSIGN のときだけ使う（step 101）: check_assign を通った
+    // 「本物の束縛」である印。コンパイラが合成した代入（一時スロット
+    // への退避、借用モードの要素束縛など）は立たない。Drop の後段解析
+    // はこの印のある代入だけを付け替えドロップの候補にする
+    bool bind_real;
+    // ND_ASSIGN のときだけ使う（step 101）: 格納の直前に、対象が
+    // 現在持っている値（変数ならスロットの値、添え字なら上書きされる
+    // 要素）を深さ drop_depth で解放する印。後段解析が「対象の変数が
+    // 汚染されておらず、値がそのスロットの所有である」と証明できた
+    // 代入にだけ付ける
+    bool drop_old;
+    int drop_depth;
+    // ND_APPEND のときだけ使う（step 101）: check_append を通った
+    // 本物の append である印（append_checked）と、成長時に古い
+    // バッキングブロックだけを解放してよいか（append_free_old。
+    // 後段解析が対象の根の変数の無汚染を証明できた場合に立てる。
+    // 内包表記の蓄積スロットは最初から所有が閉じているため、
+    // check_comprehension が直接 append_free_old を立てる）
+    bool append_checked;
+    bool append_free_old;
+    // ND_RETURN のときだけ使う（step 101）: 戻り値が素のローカル
+    // 変数の所有移転（step 96 のコピー省略）のとき、その変数の
+    // スロットのオフセット。終了時ドロップが戻り値を解放しないよう、
+    // codegen はドロップの前にこのスロットを 0 にする。0 は無し
+    int ret_move_offset;
+    // ND_WHILE のときだけ使う（step 101）: 借用モードの for から
+    // 合成されたループのとき、反復対象の根の変数を示す。後段解析は
+    // このループの本体の中では、根の変数に対するドロップ（付け替え・
+    // 要素の上書き・append の成長解放）を付けない（反復が開始時点の
+    // ブロックを読み続けるため）。pin_off が根のローカルスロット、
+    // pin_global が真なら pin_name / pin_len が根のグローバル名
+    int pin_off;
+    bool pin_global;
+    char* pin_name;
+    int pin_len;
+};
+
+// Drop の対象スロット（step 101）。offset はフレームスロットの
+// オフセット、type はそのスロットの静的な型（解放の深さの決定に使う）
+typedef struct DropVar DropVar;
+struct DropVar {
+    int offset;
+    Type* type;
+    DropVar* next;
 };
 
 struct Function {
@@ -293,6 +337,14 @@ struct Function {
     Node* body;
     int nparams;
     int stack_size;
+    // Drop（step 101）: drop_cands は本体の検査終了時点で集めた
+    // 「配列型の名前付きローカルと引数」の候補一覧。drop_vars は
+    // 後段解析が汚染判定を経て確定した、関数終了時に解放する一覧
+    DropVar* drop_cands;
+    DropVar* drop_vars;
+    // アドレス引数が関数の外へ逃げるか（step 101 のエスケープ要約）。
+    // 呼び出し側の汚染判定が使う。後段解析が固定点で求める
+    bool param_escape[6];
     Type* param_types[6];
     Type* return_type;
     Class* klass;
