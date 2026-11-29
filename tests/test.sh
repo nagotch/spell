@@ -427,7 +427,9 @@ def main():
     "def main() { print(nosuchfunc() == [1, 2]); return 0; }|関数\`nosuchfunc\`は定義されていません"
     # step 88: 異型同士の `==` / `!=` は無言で false にならずエラー
     "def main() { b = 1 == \"a\"; return 0; }|\`int\`型と\`str\`型の値に演算子\`==\`は使えません"
-    "def main() { s = \"abc\"; b = s.chars[0] == \"a\"; return 0; }|\`int\`型と\`str\`型の値に演算子\`==\`は使えません"
+    # step 104: str の中身は内部実装（_chars）になり、旧 chars
+    # フィールドへのアクセス自体がエラーになる
+    "def main() { s = \"abc\"; b = s.chars[0] == \"a\"; return 0; }|フィールド\`chars\`は定義されていません"
     "def main() { b = [1, 2] == 3; return 0; }|型と\`int\`型の値に演算子\`==\`は使えません"
     "def main() { b = 3 != [1, 2]; return 0; }|\`int\`型と\`\[int\]\`型の値に演算子\`!=\`は使えません"
     "def main() { s = \"abc\"; b = s == 1; return 0; }|メソッド\`__eq__\`の引数には\`str\`が必要ですが、\`int\`が指定されています"
@@ -760,9 +762,9 @@ one_driver_test "def main() { print(\"before\"); exit(3); print(\"after\"); retu
 one_io_test "def main() { a = [1, 2, 3]; a.append(4); a.append(5); print(a); print(a.len); return 0; }" "" "1 2 3 4 5\n5\n"
 # step 65: ランタイムヘルパが作る配列（read_file の文字コード列）にも
 # cap が書かれていて、append で伸ばせること。100回伸ばして中身を確かめる
-one_driver_test "def main() { ok = write_file(\"drv_data.txt\", \"ab\"); d = read_file(\"drv_data.txt\"); i = 0; while (i < 100) { d.text.chars.append(99); i = i + 1; } print(d.text.len); print(d.text.chars[0]); print(d.text.chars[101]); return 0; }" "102\n97\n99\n" "" 0
+one_driver_test "def main() { ok = write_file(\"drv_data.txt\", \"ab\"); d = read_file(\"drv_data.txt\"); t = d.text; i = 0; while (i < 100) { t = t + \"c\"; i = i + 1; } print(t.len); print(t[0]); print(t[101]); return 0; }" "102\na\nc\n" "" 0
 # step 65: 読み取り失敗時に返る空配列（ヘルパの失敗経路）への append
-one_driver_test "def main() { d = read_file(\"drv_missing.txt\"); d.text.chars.append(65); print(d.text); print(d.text.len); return 0; }" "A\n1\n" "" 0
+one_driver_test "def main() { d = read_file(\"drv_missing.txt\"); t = d.text + chr(65); print(t); print(t.len); return 0; }" "A\n1\n" "" 0
 # step 88: 入口（main）が無いプログラムでもリンクできること。空の
 # main が合成され、終了コード 0 で終わる
 one_driver_test "" "" "" 0

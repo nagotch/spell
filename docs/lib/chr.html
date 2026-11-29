@@ -113,20 +113,19 @@
   <figcaption>シグネチャ</figcaption>
 <pre>def chr(n: int) -&gt; str</pre>
 </figure>
-<p>文字コード（<code>int</code>）から長さ1の <code>str</code> を作ります。<code>s.chars[i]</code>（コードを取り出す方向）の逆です。</p>
-<p>出力時はコードの下位バイトが書かれるため、実用範囲は 0〜255（文字としては ASCII の 0〜127）です。範囲外の扱いは未定義です。</p>
+<p>文字コード（<code>int</code>）から長さ1の <code>str</code> を作ります。<code>s[i]</code> で1文字を取り出す操作の逆向きです。</p>
+<p>定数が 0〜255 の範囲外ならコンパイルエラーです。実行時の値が範囲外なら下位1バイトになります（300 なら文字コード 44 の文字になります）。</p>
 <figure class="code">
   <figcaption>例 — 基本</figcaption>
 <pre>&lt;&lt; chr(65)
 &lt;&lt; chr(97) + chr(98)
-s = "A"
-&lt;&lt; s.chars[0]</pre>
+&lt;&lt; "A" == chr(65)</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>A
 ab
-65</pre>
+true</pre>
 </figure>
 <h2>関連項目</h2>
 <ul>

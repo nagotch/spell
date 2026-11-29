@@ -23,17 +23,17 @@ def t021() { n = 5; a = [0; n]; for i in a.len a[i] = i * 2; s = 0; for x in a s
 def make(n) { return [9; n]; }
 def t022() { a = make(3); return a[2] + a.len; }
 def t023() { s = "hello"; return s.len; }
-def t024() { s = "hello"; return s.chars[0]; }
-def t025() { s = "A\n"; return s.chars[1]; }
-def t026() { s = "abc".chars; s[1] = 120; return s[1]; }
-def t027() { s = "hello"; c = 0; for ch in s.chars if (ch == 108) c = c + 1; return c; }
-def t028() { s = "hi"; putchar(s.chars[0]); putchar(s.chars[1]); return 0; }
+def t024() { s = "hello"; if (s[0] == "h") { return 104; } return 0; }
+def t025() { s = "A\n"; if (s[1] == "\n") { return 10; } return 0; }
+def t026() { s: [char] = [97, 98, 99]; s[1] = 120; return s[1]; }
+def t027() { s = "hello"; c = 0; for ch in s if (ch == "l") c = c + 1; return c; }
+def t028() { s = "hi"; print_str(s[0]); print_str(s[1]); return 0; }
 def t029() { s = ""; return s.len; }
 def t030() { a = [1, 2] + [3]; return a[0] * 100 + a[1] * 10 + a[2]; }
 def t031() { r = 0; if ([1, 2] == [1, 2]) { r = r + 1; } if ([1, 2] != [1, 3]) { r = r + 2; } if ([1, 2] == [1, 3]) { r = r + 4; } return r; }
 def t032() { a = [7] * 2; b = 3 * [1]; return a.len * 10 + b.len; }
 def t033() { s = "ab" + "cd"; r = 0; if (s == "abcd") { r = 1; } return s.len * 10 + r; }
-def t034() { s = "hello"; return s.chars[1] + s.len; }
+def t034() { s = "hello"; if (s[1] == "e") { return 101 + s.len; } return 0; }
 def t035() { t = 0; for s in ["ab", "cde"] { t = t + s.len; } return t; }
 def t036() { s = 0; for x in [1, 2, 3, 4] { if (x == 3) { break; } s = s + x; } return s; }
 def t037() { s = 0; for a in [[1, 2], [3]] { for x in a { s = s + x; } } return s; }
@@ -75,10 +75,10 @@ def t055() { a = [1, 2, 3]; f = fn() -> int { a.append(4); return a.len; }; r = 
 def t056() { a: [int] = []; return a.append(10) * 100 + a.append(20) * 10 + a.len; }
 def t057() { a = [0; 1]; i = 0; while (i < 100) { a.append(i * i); i = i + 1; } return a[51] + a.len; }
 def t058() { r = [[1, 2]]; r[0].append(growrows(r)); return r.len * 1000 + r[0].len * 100 + r[0][2]; }
-def t059() { s = "ab"; s.chars.append(99); return s.len * 100 + s.chars[2]; }
+def t059() { c: [char] = [97, 98]; c.append(99); return c.len * 100 + c[2]; }
 def t060() { garr.append(40); garr.append(50); return garr.len * 100 + garr[3] + garr[4]; }
 def t061() { r = [1, 2, 3].rev; r.append(4); return r.len * 1000 + r[0] * 100 + r[3]; }
-def t062() { s = "abc".rev; s.chars.append(100); return s.len * 1000 + s.chars[3]; }
+def t062() { s = "abc".rev; s = s + chr(100); if (s[3] == "d") { return s.len * 1000 + 100; } return 0; }
 
 // step 83: 配列メソッド sort / sorted / sum / min / max / count
 class Item {
@@ -159,7 +159,7 @@ def t092() { f = fn() -> int { a = [3, 1, 2]; a.sort(); return a[0] * 10 + a[2];
 def t093() { a = [Cnt(1), Cnt(2), Cnt(3)]; s = 0; for x in a { s = s + x.v; } return s; }
 def t094() { s = "hello"; c = s[1]; if (c == "e" && c.len == 1) { return 1; } return 0; }
 def t095() { s = "abc"; t = s[0] + s[2]; if (t == "ac") { return 1; } return 0; }
-def t096() { s = "Az"; return s.chars[0] * 1000 + s.chars[1]; }
+def t096() { s = "Az"; if (s[0] == "A") { if (s[1] == "z") { return 65122; } } return 0; }
 def t097() { rows = ["S..", ".#.", "..G"]; if (rows[1][1] == "#" && rows[0][0] == "S" && rows[2][2] == "G") { return 1; } return 0; }
 def t098() { a = 'hello'; b = "hello"; if (a == b && a.len == 5) { return 1; } return 0; }
 def t099() { a = 'it\'s'; if (a == "it's" && a.len == 4) { return 1; } return 0; }
@@ -204,8 +204,8 @@ def t134() { r = 0; if ("abc".replace("", "-") == "-a-b-c-") { r = r + 1; } if (
 def t135() { return "aXbXc".count("X") * 10000 + "aaaa".count("aa") * 1000 + "abc".count("") * 100 + "".count("") * 10 + "abc".count("z") + "aaa".count("aa"); }
 def t136() { r = 0; if ("  hi  ".strip() == "hi") { r = r + 1; } if (("\t\n hi " + chr(13) + "\n").strip() == "hi") { r = r + 2; } if ("   ".strip() == "") { r = r + 4; } if ("".strip() == "") { r = r + 8; } if ("hi".strip() == "hi") { r = r + 16; } if (" a b ".strip() == "a b") { r = r + 32; } return r; }
 def t137() { r = 0; if ("aBc9z".upper() == "ABC9Z") { r = r + 1; } if ("AbC9Z".lower() == "abc9z") { r = r + 2; } if ("".upper() == "" && "".lower() == "") { r = r + 4; } if ("hello".upper().lower() == "hello") { r = r + 8; } if ("!? ".upper() == "!? " && "!? ".lower() == "!? ") { r = r + 16; } return r; }
-def t138() { r = 0; if (chr(65) == "A") { r = r + 1; } if (chr(97) + chr(98) == "ab") { r = r + 2; } if (chr(10) == "\n") { r = r + 4; } if (chr("A".chars[0]) == "A") { r = r + 8; } if (chr(48 + 5) == "5") { r = r + 16; } return r; }
-def t139() { r = 0; if ("\r".chars[0] == 13) { r = r + 1; } if ("\r".len == 1) { r = r + 2; } if ('\r'.chars[0] == 13) { r = r + 4; } if ("\x41" == "A") { r = r + 8; } if ("\x61\x62" == "ab") { r = r + 16; } if ('\x41' == "A") { r = r + 32; } if ("\x4a" == "J") { r = r + 64; } if ("\n".chars[0] == 10) { r = r + 128; } if ("\t".chars[0] == 9) { r = r + 256; } if ("\\".chars[0] == 92) { r = r + 512; } if ("\"".chars[0] == 34) { r = r + 1024; } if ('\''.chars[0] == 39) { r = r + 2048; } if ("\0".chars[0] == 0) { r = r + 4096; } if ("\0".len == 1) { r = r + 8192; } return r; }
+def t138() { r = 0; if (chr(65) == "A") { r = r + 1; } if (chr(97) + chr(98) == "ab") { r = r + 2; } if (chr(10) == "\n") { r = r + 4; } if (chr(66) == "B") { r = r + 8; } if (chr(48 + 5) == "5") { r = r + 16; } return r; }
+def t139() { r = 0; if ("\r" == chr(13)) { r = r + 1; } if ("\r".len == 1) { r = r + 2; } if ('\r' == chr(13)) { r = r + 4; } if ("\x41" == "A") { r = r + 8; } if ("\x61\x62" == "ab") { r = r + 16; } if ('\x41' == "A") { r = r + 32; } if ("\x4a" == "J") { r = r + 64; } if ("\n" == chr(10)) { r = r + 128; } if ("\t" == chr(9)) { r = r + 256; } if ("\\" == chr(92)) { r = r + 512; } if ("\"" == chr(34)) { r = r + 1024; } if ('\'' == chr(39)) { r = r + 2048; } if ("\0" == chr(0)) { r = r + 4096; } if ("\0".len == 1) { r = r + 8192; } return r; }
 def t140() { r = 0; if ("ab" * 3 == "ababab") { r = r + 1; } if ("ab" * 1 == "ab") { r = r + 2; } if ("ab" * 0 == "") { r = r + 4; } if ("ab" * -2 == "") { r = r + 8; } if ("" * 5 == "") { r = r + 16; } if ("a" * 5 == "aaaaa") { r = r + 32; } s = "xy"; if (s * 2 == "xyxy") { r = r + 64; } if (("ab" * 2).len == 4) { r = r + 128; } if ("ab" * 3 + "c" == "abababc") { r = r + 256; } return r; }
 comp_calls = 0
 def comp_counted() { comp_calls = comp_calls + 1; return [7, 8]; }

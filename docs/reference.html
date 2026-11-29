@@ -119,7 +119,7 @@ put x</pre>
   <code>"..."</code> または <code>'...'</code> で囲みます（Python と同じで、どちらの形でも同じ <code>str</code> です）。エスケープは <code>\n</code>（改行）、<code>\t</code>（タブ）、<code>\r</code>（復帰）、<code>\\</code>、<code>\"</code>、<code>\'</code>、<code>\0</code> と、<code>\xHH</code>（16進2桁で文字コードを直接指定）です。
   この表に無いエスケープはコンパイルエラーになります。
   文字列は改行をまたげません。文字リテラルという別種のものはなく、<code>'a'</code> も長さ1の <code>str</code> です。
-  添字 <code>s[i]</code> は1文字の <code>str</code> を返し、文字コード（<code>int</code>）が欲しい場合は <code>s.chars[i]</code> を使います。
+  添字 <code>s[i]</code> は1文字の <code>str</code> を返します。
 </p>
 
 <figure class="code">
@@ -127,7 +127,7 @@ put x</pre>
 <pre>s = "a\tb\nc"
 put s
 put "q\"q"
-put "a\rb".chars[1]</pre>
+put "a\rb"[1] == "\r"</pre>
 </figure>
 
 <figure class="out">
@@ -135,7 +135,7 @@ put "a\rb".chars[1]</pre>
 <pre>a	b
 c
 q"q
-13</pre>
+true</pre>
 </figure>
 
 <h3>f-string</h3>
@@ -632,7 +632,7 @@ a 7
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）</td></tr>
-  <tr><td><code>s[i]</code>（<code>__getitem__</code>）</td><td>i 番目の文字だけからなる長さ1の <code>str</code> を返す。添え字は配列と同じく回り込む（<code>s[-1]</code> は最後の文字、<code>s[s.len]</code> は先頭の文字）。空文字列への添え字は不定。文字コード（<code>int</code>）は <code>s.chars[i]</code> で取る。添字への代入はできない（<code>__setitem__</code> は無い）</td></tr>
+  <tr><td><code>s[i]</code>（<code>__getitem__</code>）</td><td>i 番目の文字だけからなる長さ1の <code>str</code> を返す。添え字は配列と同じく回り込む（<code>s[-1]</code> は最後の文字、<code>s[s.len]</code> は先頭の文字）。空文字列への添え字は不定。添字への代入はできない（<code>__setitem__</code> は無い）</td></tr>
   <tr><td><code>s?[i]</code></td><td>安全添え字（配列の節を参照）。要素は通常の <code>s[i]</code> と同じ</td></tr>
   <tr><td><code>s[i:j]</code>（スライス）</td><td>i 以上 j 未満の部分文字列（新しい <code>str</code>）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める（配列の節のスライスを参照）</td></tr>
   <tr><td><code>s * n</code>（<code>__mul__</code>）</td><td><code>s</code> を <code>n</code> 回繰り返した新しい文字列。<code>n</code> が 0 以下なら空文字列。逆向きの <code>n * s</code> は書けない</td></tr>
@@ -654,7 +654,6 @@ a 7
   <tr><td><code>__iter__</code></td><td>1文字ずつの <code>str</code> を返す（<code>StrIter</code>）。ループ変数への代入は元の文字列へ書き戻される</td></tr>
   <tr><td><code>rev</code></td><td>逆順にした新しい文字列</td></tr>
   <tr><td><code>__str__</code></td><td>自分自身</td></tr>
-  <tr><td><code>chars</code> フィールド</td><td>中身の文字コード配列 <code>[int]</code></td></tr>
 </table>
 
 <figure class="code">
@@ -1319,7 +1318,7 @@ false 0</pre>
   <tr><td><a href="lib/zero_str.html"><code>zero_str() -&gt; str</code></a></td><td>初期値ファクトリ（空文字列を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_pos2.html"><code>zero_pos2() -&gt; Pos2</code></a></td><td>初期値ファクトリ（原点 <code>(0, 0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_pos3.html"><code>zero_pos3() -&gt; Pos3</code></a></td><td>初期値ファクトリ（原点 <code>(0, 0, 0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/chr.html"><code>chr(n: int) -&gt; str</code></a></td><td>文字コードから長さ1の文字列を作る（<code>s.chars[i]</code> の逆）。出力時はコードの下位バイトが書かれるため、実用範囲は 0〜255（文字としては ASCII の 0〜127）。範囲外の扱いは未定義</td><td><a href="#s09">§09</a></td></tr>
+  <tr><td><a href="lib/chr.html"><code>chr(n: int) -&gt; str</code></a></td><td>文字コードから長さ1の文字列を作る。定数が 0〜255 の範囲外ならコンパイルエラー。実行時の値が範囲外なら下位1バイトになる</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/min.html"><code>min(a, b, ...)</code></a></td><td>引数のうち最も小さい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
   <tr><td><a href="lib/max.html"><code>max(a, b, ...)</code></a></td><td>引数のうち最も大きい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
   <tr><td><a href="lib/abs.html"><code>abs(x: int) -&gt; int</code></a></td><td>絶対値。最も小さい <code>int</code> の絶対値は範囲に収まらないため未定義</td><td><a href="#s05">§05</a></td></tr>
