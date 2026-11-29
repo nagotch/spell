@@ -1,7 +1,7 @@
 class str {
-    chars: [int];
+    chars: [char];
 
-    def __init__(self, chars: [int]) {
+    def __init__(self, chars: [char]) {
         // step 96: 引数の配列はプロローグで複製済みで、フィールド
         // への代入でも複製される。要素ごとの移し替えは不要
         self.chars = chars;
@@ -204,7 +204,7 @@ class str {
         n = self.len;
         m = old.len;
         if (m == 0) {
-            out = [0; n + (n + 1) * new.len];
+            out: [char] = [0; n + (n + 1) * new.len];
             k = 0;
             i = 0;
             while (i < n) {
@@ -228,7 +228,7 @@ class str {
                 i = i + 1;
             }
         }
-        out = [0; n + cnt * (new.len - m)];
+        out: [char] = [0; n + cnt * (new.len - m)];
         k = 0;
         i = 0;
         while (i + m <= n) {
@@ -284,7 +284,7 @@ class str {
     // ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。
     // それ以外の文字コードはそのまま
     def upper(self) -> str {
-        out = [0; self.len];
+        out: [char] = [0; self.len];
         i = 0;
         while (i < self.len) {
             c = self.chars[i];
@@ -298,7 +298,7 @@ class str {
     // ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。
     // それ以外の文字コードはそのまま
     def lower(self) -> str {
-        out = [0; self.len];
+        out: [char] = [0; self.len];
         i = 0;
         while (i < self.len) {
             c = self.chars[i];
@@ -362,7 +362,7 @@ class int {
         if (n < 0) {
             neg = 1;
         }
-        digits = [0] * 20;
+        digits: [char] = [0; 20];
         i = 0;
         while (n != 0) {
             d = n % 10;
@@ -377,7 +377,7 @@ class int {
             n = q;
             i += 1;
         }
-        r = [0] * (i + neg);
+        r: [char] = [0; i + neg];
         j = 0;
         if (neg == 1) {
             r[0] = 45;
@@ -1536,13 +1536,13 @@ def read_ints_dec(n: int) -> [int] {
 
 def read_token() -> str {
     cap = 64;
-    buf = [0; cap];
+    buf: [char] = [0; cap];
     n = 0;
     char = getchar();
     while (char == 32 || char == 10 || char == 13 || char == 9) { char = getchar(); }
     while (char != -1 && char != 32 && char != 10 && char != 13 && char != 9) {
         if (n == cap) {
-            bigger = [0; cap * 2];
+            bigger: [char] = [0; cap * 2];
             for i in n { bigger[i] = buf[i]; }
             buf = bigger;
             cap = cap * 2;
@@ -1551,7 +1551,7 @@ def read_token() -> str {
         n = n + 1;
         char = getchar();
     }
-    r = [0; n];
+    r: [char] = [0; n];
     for i in n { r[i] = buf[i]; }
     return str(r);
 }
@@ -1565,12 +1565,12 @@ def read_tokens(n: int) -> [str] {
 
 def read_line() -> str {
     cap = 64;
-    buf = [0; cap];
+    buf: [char] = [0; cap];
     n = 0;
     char = getchar();
     while (char != -1 && char != 10) {
         if (n == cap) {
-            bigger = [0; cap * 2];
+            bigger: [char] = [0; cap * 2];
             for i in n { bigger[i] = buf[i]; }
             buf = bigger;
             cap = cap * 2;
@@ -1579,7 +1579,7 @@ def read_line() -> str {
         n = n + 1;
         char = getchar();
     }
-    r = [0; n];
+    r: [char] = [0; n];
     for i in n { r[i] = buf[i]; }
     return str(r);
 }
@@ -1617,12 +1617,12 @@ def read_int() -> int {
 
 def read_str() -> str {
     cap = 64;
-    buf = [0; cap];
+    buf: [char] = [0; cap];
     n = 0;
     char = getchar();
     while (char != -1) {
         if (n == cap) {
-            bigger = [0; cap * 2];
+            bigger: [char] = [0; cap * 2];
             for i in n { bigger[i] = buf[i]; }
             buf = bigger;
             cap = cap * 2;
@@ -1631,7 +1631,7 @@ def read_str() -> str {
         char = getchar();
         n=n+1;
     }
-    r_str = [0; n];
+    r_str: [char] = [0; n];
     for i in n {
         r_str[i]=buf[i];
     }
@@ -1698,5 +1698,6 @@ def write_file(path: str, text: str) -> bool {
 // eprint の実体（print の __println に相当）。文字列化は型検査側で済み、
 // ここでは改行を付けて stderr へ出す
 def __eprintln(s: str) {
-    __spell_stderr_chars(s.chars + [10]);
+    nl: [char] = [10];
+    __spell_stderr_chars(s.chars + nl);
 }

@@ -25,7 +25,8 @@ static BuiltinInfo* find_builtin(char* name, int len) {
     static BuiltinInfo table[7];
     static bool initialized = false;
     if (!initialized) {
-        Type* chars = array_type(&ty_int);
+        // 文字列の受け渡しは [char]（1バイト/要素、step 104）
+        Type* chars = array_type(&ty_char);
         Type* bool_ty = bool_type();
         table[0] = (BuiltinInfo){ "__spell_argc", BUILTIN_ARGC, 0, { NULL, NULL }, &ty_int };
         table[1] = (BuiltinInfo){ "__spell_argv_chars", BUILTIN_ARGV_CHARS, 1, { &ty_int, NULL }, chars };

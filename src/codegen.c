@@ -1688,13 +1688,14 @@ static void gen_push(Node* node) {
 // 対応するものだけを出す（step 63）。配列のレイアウトは
 // コンパイラが作るものと同一（要素の16バイト手前に容量、8バイト手前に
 // 長さ。生成時は cap = len）で、[int] の
-// 文字コード配列と int だけを相手にする。libc のデータシンボルには
+// [char] 配列と int だけを相手にする。libc のデータシンボルには
 // 触らない（stderr へは fd 2 への write で出す）。一時バッファは
 // 解放しない（生成コードは全体にそういう方針）
 // ponytail: 一時バッファはリークする。ドライバ用途では問題にならない
 
-// [int]（文字コード列）を NUL 終端のバイト列へ変換する。
-// 入力 rdi = 文字コード配列、出力 rax = バイト列、rdx = 長さ
+// [char]（1バイト/要素の文字コード列、step 104）を NUL 終端の
+// バイト列へ変換する。要素は既にバイトなので、そのまま写す。
+// 入力 rdi = [char] 配列、出力 rax = バイト列、rdx = 長さ
 static void emit_rt_chars_to_bytes() {
     printf("__rt_spell_chars_to_bytes:\n");
     printf("  push rbp\n");
@@ -1709,8 +1710,8 @@ static void emit_rt_chars_to_bytes() {
     printf(".Lrt_c2b_loop:\n");
     printf("  cmp rcx, r12\n");
     printf("  jae .Lrt_c2b_done\n");
-    printf("  mov rdx, [rbx+rcx*8]\n");
-    printf("  mov [rax+rcx], dl\n");
+    printf("  mov dl, byte ptr [rbx+rcx]\n");
+    printf("  mov byte ptr [rax+rcx], dl\n");
     printf("  inc rcx\n");
     printf("  jmp .Lrt_c2b_loop\n");
     printf(".Lrt_c2b_done:\n");
@@ -1728,7 +1729,7 @@ static void emit_rt_argc() {
     printf("  ret\n");
 }
 
-// argv[i] を文字コード配列として返す。範囲外は空配列
+// argv[i] を [char] 配列として返す。範囲外は空配列
 static void emit_rt_argv_chars() {
     printf("__rt_spell_argv_chars:\n");
     printf("  push rbp\n");
@@ -1753,7 +1754,6 @@ static void emit_rt_argv_chars() {
     printf("  jmp .Lrt_argv_len\n");
     printf(".Lrt_argv_alloc:\n");
     printf("  mov rdi, r12\n");
-    printf("  imul rdi, 8\n");
     printf("  add rdi, 16\n");
     printf("  call malloc\n");
     printf("  mov r13, rax\n");
@@ -1764,7 +1764,7 @@ static void emit_rt_argv_chars() {
     printf("  cmp r14, r12\n");
     printf("  jae .Lrt_argv_ret\n");
     printf("  movzx rcx, byte ptr [rbx+r14]\n");
-    printf("  mov [r13+r14*8+16], rcx\n");
+    printf("  mov byte ptr [r13+r14+16], cl\n");
     printf("  inc r14\n");
     printf("  jmp .Lrt_argv_fill\n");
     printf(".Lrt_argv_ret:\n");
@@ -1785,7 +1785,7 @@ static void emit_rt_argv_chars() {
     printf("  ret\n");
 }
 
-// ファイル全体を文字コード配列として読む。成否は __spell_io_status へ
+// ファイル全体を [char] 配列として読む。成否は __spell_io_status へ
 // （1 = 読めた、0 = 開けない・読み取りエラー）。失敗時は空配列を返す
 static void emit_rt_read_file_chars() {
     printf("__rt_spell_read_file_chars:\n");
@@ -1845,7 +1845,6 @@ static void emit_rt_read_file_chars() {
     printf("  jne .Lrt_read_fail\n");
     printf("  mov qword ptr [rip + __spell_io_status], 1\n");
     printf("  mov rdi, r12\n");
-    printf("  imul rdi, 8\n");
     printf("  add rdi, 16\n");
     printf("  call malloc\n");
     printf("  mov [rax], r12\n");
@@ -1855,7 +1854,7 @@ static void emit_rt_read_file_chars() {
     printf("  cmp rcx, r12\n");
     printf("  jae .Lrt_read_ret\n");
     printf("  movzx rdx, byte ptr [rbx+rcx]\n");
-    printf("  mov [rax+rcx*8+16], rdx\n");
+    printf("  mov byte ptr [rax+rcx+16], dl\n");
     printf("  inc rcx\n");
     printf("  jmp .Lrt_read_fill\n");
     printf(".Lrt_read_ret:\n");
