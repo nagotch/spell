@@ -973,6 +973,7 @@ static int emit_expr(Node* node) {
                     "__rt_spell_write_file_chars",
                     "__rt_spell_stderr_chars",
                     "__rt_spell_exit",
+                    "__rt_spell_read_stdin_chars",
                 };
                 int n = 0;
                 int* ids = emit_args(node->args, &n);

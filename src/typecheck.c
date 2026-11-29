@@ -23,7 +23,7 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[7];
+    static BuiltinInfo table[8];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素、step 104）
@@ -38,9 +38,11 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         // __spell_exit は戻らない。戻り値の型は unknown にして、文としての
         // 使用を妨げない（式の位置で使うと型は分からないものとして扱う）
         table[6] = (BuiltinInfo){ "__spell_exit", BUILTIN_EXIT, 1, { &ty_int, NULL }, &ty_unknown };
+        // 標準入力の全内容を [char] で返す（step 107 の一括読み用）
+        table[7] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
         initialized = true;
     }
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         int nlen = (int)strlen(table[i].name);
         if (nlen == len && !memcmp(table[i].name, name, len)) {
             return &table[i];
