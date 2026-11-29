@@ -4152,6 +4152,120 @@ static void wrap_loop_exits_borrow(Node* node, Node* for_node, Type* elem) {
     }
 }
 
+// ---- 文字列ループの特殊化（step 110）の書き戻し部品 ----
+//
+// プロトコル経路の StrIter.__set_current__ と同じ意味論を、内部の
+// 文字配列への直接書き込みで実現する:
+//   if (0 < var._chars.len) { chars[idx - 1] = var._chars[0]; }
+// （v.len > 0 のときだけ v の先頭の文字で置き換える。str の len は
+// _chars の長さそのもの）。chars は特殊化が開始時点で捕捉した
+// 反復対象の _chars スロット、idx は進めてある添え字（現在の要素
+// は idx - 1）。ノードは検査前の形で作り、本体と一緒に check_node
+// を通す（借用モードの書き戻しと同じ作法。_chars のフィールド
+// 解決は check_member に任せる）
+
+static Node* str_var_read(Node* var, Token* tok) {
+    Node* r = create_node(var->kind);
+    r->offset = var->offset;
+    r->name = var->name;
+    r->len = var->len;
+    r->tok = tok;
+    return r;
+}
+
+static Node* str_chars_member(Node* var, Token* tok) {
+    Node* m = create_node(ND_MEMBER);
+    m->left_child = str_var_read(var, tok);
+    m->name = "_chars";
+    m->len = 6;
+    m->tok = tok;
+    return m;
+}
+
+static Node* make_str_writeback(Node* for_node, int chars_off) {
+    Node* var = for_node->left_child;
+    Token* tok = for_node->tok;
+    Node* len_node = create_node(ND_LEN);
+    len_node->left_child = str_chars_member(var, tok);
+    len_node->tok = tok;
+    Node* zero = create_node(ND_NUM);
+    zero->val = 0;
+    zero->tok = tok;
+    Node* cond = create_node(ND_BINOP);
+    cond->op.binop = OP_LT;
+    cond->left_child = zero;
+    cond->right_child = len_node;
+    cond->tok = tok;
+    Node* sub = create_node(ND_BINOP);
+    sub->op.binop = OP_SUB;
+    sub->left_child = borrow_slot_node(for_node, for_node->idx_offset);
+    Node* one = create_node(ND_NUM);
+    one->val = 1;
+    one->tok = tok;
+    sub->right_child = one;
+    sub->tok = tok;
+    Node* lhs = create_node(ND_INDEX);
+    lhs->left_child = borrow_slot_node(for_node, chars_off);
+    lhs->right_child = sub;
+    lhs->tok = tok;
+    Node* rhs = create_node(ND_INDEX);
+    rhs->left_child = str_chars_member(var, tok);
+    Node* zero2 = create_node(ND_NUM);
+    zero2->val = 0;
+    zero2->tok = tok;
+    rhs->right_child = zero2;
+    rhs->tok = tok;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = lhs;
+    assign->right_child = rhs;
+    assign->tok = tok;
+    Node* blk = create_node(ND_BLOCK);
+    blk->body = assign;
+    blk->tok = tok;
+    Node* ifn = create_node(ND_IF);
+    ifn->cond = cond;
+    ifn->then = blk;
+    ifn->tok = tok;
+    return ifn;
+}
+
+// 文字列ループ版の wrap_loop_exits: このループ宛の break /
+// continue を「書き戻してから break / continue」に書き換える。
+// 歩き方は wrap_loop_exits_borrow と同じ
+static void wrap_loop_exits_str(Node* node, Node* for_node, int chars_off) {
+    if (!node) {
+        return;
+    }
+    switch (node->kind) {
+        case ND_BREAK:
+        case ND_CONTINUE: {
+            Node* wb = make_str_writeback(for_node, chars_off);
+            Node* orig = create_node(node->kind);
+            orig->tok = node->tok;
+            wb->next = orig;
+            node->kind = ND_BLOCK;
+            node->body = wb;
+            return;
+        }
+        case ND_WHILE:
+            return;
+        case ND_FOR:
+            wrap_loop_exits_str(node->els, for_node, chars_off);
+            return;
+        case ND_BLOCK:
+            for (Node* s = node->body; s; s = s->next) {
+                wrap_loop_exits_str(s, for_node, chars_off);
+            }
+            return;
+        case ND_IF:
+            wrap_loop_exits_str(node->then, for_node, chars_off);
+            wrap_loop_exits_str(node->els, for_node, chars_off);
+            return;
+        default:
+            return;
+    }
+}
+
 // for 文を「イテレータ取得 → while (__has_next__) { 変数 = __next__(); 本体 }」に書き換える。
 // プロトコルは Java 式（__iter__ / __has_next__ / __next__）。
 // for...else 用: この for 宛の break を「フラグを倒してから break」に書き換える。
@@ -4763,23 +4877,43 @@ static Type* check_for(Node* node) {
         }
         var->type = find_global_type(var);
     }
-    // 借用モード（step 98）: 対象が左辺値の配列なら、プロトコル経由の
-    // スナップショットではなく、元の配列そのものを添え字で反復する
+    // 配列ループの特殊化（step 98 の借用モードを step 110 で全ての
+    // 根へ拡張）: 対象が静的に配列なら、プロトコル経由ではなく、
+    // 捕捉した配列を添え字で反復する
     //   arr = 対象; idx = 0;
     //   while (idx < arr.len) { var = arr[idx]; idx = idx + 1; 本体 }
     // ループ変数への代入は step 58 と同じ出口（本体の末尾と、この
     // ループ宛の break / continue の直前）で arr[idx - 1] へ書き戻す。
     // 要素の束縛はコピーしないので、要素が配列なら要素経由の書き換え
-    // （row[0] = 9 など）も元の配列へ届く。対象が一時値なら従来どおり
-    // プロトコル経由のスナップショットにする
-    bool borrow = protocol_ok && iterable->kind == TY_ARRAY
-            && is_borrowable_place(node->init)
-            // 借用引数（step 106）: 読み取り専用の引数は借用モードに
-            // しない。借用モードではループ変数が要素そのものになり、
-            // 要素経由の書き換えが借用の内側へ届いてしまうため、
-            // スナップショット経由（プロトコル）にする
-            && place_borrow_kind(node->init) != BORROW_RO;
+    // （row[0] = 9 など）も捕捉した配列へ届く。
+    // 長さの扱いは捕捉の形で従来の意味論に合わせる: 元の配列を
+    // 捕捉する形（借用形）は step 98 以来 arr.len を毎周読む（本体が
+    // 対象へ append して容量に余りがあれば反復が伸びる。test_array
+    // の t054 がこの意味論を固定している）。複製を捕捉する形は、
+    // プロトコル経路のスナップショットと同じく長さが変わりようが
+    // ないため、開始時点の長さを隠しスロットへ固定する
+    // 対象の捕捉の仕方で2形ある:
+    //   - 実在の場所（借用可能な根）で読み取り専用借用でもない場合:
+    //     元の配列そのものを捕捉する（step 98 の借用モード）
+    //   - それ以外（一時値・捕捉変数・デリファレンス・プロパティ・
+    //     読み取り専用借用の根）: プロトコル経路のスナップショット
+    //     と同じく、開始時点の複製を隠しスロットへ捕捉し、その要素
+    //     を借用する。書き換えは複製へ届いてループ内では観測できる
+    //     が、複製そのものは外から見えないため元の対象へは伝播しな
+    //     い（step 106 で読み取り専用借用の根を借用モードから外し
+    //     た理由＝呼び出し側の配列へ書き換えが届くことも、複製を
+    //     介するので起きない）
+    bool borrow = protocol_ok && iterable->kind == TY_ARRAY;
     if (borrow) {
+        bool capture_copy = !(is_borrowable_place(node->init)
+                && place_borrow_kind(node->init) != BORROW_RO);
+        // 複製形で長さを固定するための隠しスロット（step 109 の
+        // tc_temp_slot と同じ）。借用形では使わない（割り当てると
+        // フレームの形が従来と変わってしまう）
+        int len_off = capture_copy ? tc_temp_slot() : 0;
+        if (capture_copy) {
+            local_types[len_off / 8] = &ty_int;
+        }
         // Drop（step 101）: ループ変数は要素の借用であり所有でない
         // ことを記録する（ドロップと return の所有移転から外すため）
         if (var->kind == ND_LVAR) {
@@ -4813,8 +4947,23 @@ static Type* check_for(Node* node) {
         node->kind = ND_BLOCK;
         Node* arr_assign = create_node(ND_ASSIGN);
         arr_assign->left_child = borrow_slot_node(node, node->offset);
-        arr_assign->right_child = node->init;
+        // 複製を捕捉する形では、束縛の原則どおり bind_copy で包む
+        // （フレッシュな式なら包まれず、その値そのものがスナップ
+        // ショットになる。所有はループの隠しスロットへ移るため、
+        // プロトコル経路の複製と観測できる差は無い）
+        arr_assign->right_child = capture_copy
+            ? bind_copy(node->init, iterable) : node->init;
         arr_assign->tok = node->tok;
+        Node* len_assign = NULL;
+        if (capture_copy) {
+            len_assign = create_node(ND_ASSIGN);
+            len_assign->left_child = borrow_slot_node(node, len_off);
+            Node* len_head = create_node(ND_LEN);
+            len_head->left_child = borrow_slot_node(node, node->offset);
+            len_head->tok = node->tok;
+            len_assign->right_child = len_head;
+            len_assign->tok = node->tok;
+        }
         Node* idx_assign = create_node(ND_ASSIGN);
         idx_assign->left_child = borrow_slot_node(node, node->idx_offset);
         Node* zero = create_node(ND_NUM);
@@ -4847,10 +4996,17 @@ static Type* check_for(Node* node) {
         Node* cond = create_node(ND_BINOP);
         cond->op.binop = OP_LT;
         cond->left_child = borrow_slot_node(node, node->idx_offset);
-        Node* len_node = create_node(ND_LEN);
-        len_node->left_child = borrow_slot_node(node, node->offset);
-        len_node->tok = node->tok;
-        cond->right_child = len_node;
+        if (capture_copy) {
+            // 複製形: 開始時点の長さ（隠しスロット）で固定
+            cond->right_child = borrow_slot_node(node, len_off);
+        } else {
+            // 借用形: step 98 以来の意味論どおり、捕捉したブロックの
+            // 長さを毎周読む
+            Node* len_node = create_node(ND_LEN);
+            len_node->left_child = borrow_slot_node(node, node->offset);
+            len_node->tok = node->tok;
+            cond->right_child = len_node;
+        }
         cond->tok = node->tok;
         Node* loop = create_node(ND_WHILE);
         loop->cond = cond;
@@ -4891,12 +5047,18 @@ static Type* check_for(Node* node) {
             if_node->then = node->els;
             node->body = flag_init;
             flag_init->next = arr_assign;
-            arr_assign->next = idx_assign;
+            arr_assign->next = capture_copy ? len_assign : idx_assign;
+            if (capture_copy) {
+                len_assign->next = idx_assign;
+            }
             idx_assign->next = loop;
             loop->next = if_node;
         } else {
             node->body = arr_assign;
-            arr_assign->next = idx_assign;
+            arr_assign->next = capture_copy ? len_assign : idx_assign;
+            if (capture_copy) {
+                len_assign->next = idx_assign;
+            }
             idx_assign->next = loop;
         }
         // 本体と else 節は書き換え後の連鎖の中へ移したので、元の
@@ -4906,6 +5068,189 @@ static Type* check_for(Node* node) {
         node->then = NULL;
         node->els = NULL;
         return &ty_unknown;
+    }
+    // 文字列ループの特殊化（step 110）: 対象が静的に str なら、
+    // StrIter の生成と毎周の __has_next__ / __next__ 呼び出しでは
+    // なく、捕捉した文字列の _chars を添え字で反復する
+    //   __ensure_char_strs();
+    //   s = 対象; chars = s._chars; len = chars.len; idx = 0;
+    //   while (idx < len) { var = __char_strs[chars[idx]]; idx = idx + 1; 本体 }
+    // 要素の読みは str.__getitem__ の本体そのまま（共有キャッシュ
+    // 経由の1文字 str。コピーなし）。長さは開始時点で固定する
+    // （StrIter.__has_next__ は対象の len を毎周読むが、文字列の
+    // 長さを本体から変える手段は _chars の直接操作しかなく、それ
+    // は step 104 以来「触った場合の意味は保証しない」対象）。
+    // ループ変数への代入の書き戻しは step 58 と同じ出口（本体の
+    // 末尾と break / continue の直前。return では戻さない）で、
+    // __set_current__ の意味論を chars への直接書き込みで実現する
+    // （make_str_writeback）。書き戻しがある場合の共有ガード
+    // （step 104）は前段で適用済みで、pre_stmts と付け替え済みの
+    // init をそのまま使う。部品（prelude の __ensure_char_strs /
+    // __char_strs / _chars フィールド）が揃わない場合は特殊化
+    // せず、従来のプロトコル経路へ落とす
+    if (protocol_ok && is_str_type(iterable)) {
+        Function* ensure_fn = find_callable(NULL, "__ensure_char_strs", 18);
+        Node probe;
+        memset(&probe, 0, sizeof(probe));
+        probe.name = "__char_strs";
+        probe.len = 11;
+        Type* cache_type = find_global_type(&probe);
+        Field* chars_field = NULL;
+        for (Field* f = klass->fields; f; f = f->next) {
+            if (f->len == 6 && !memcmp(f->name, "_chars", 6)) {
+                chars_field = f;
+                break;
+            }
+        }
+        if (ensure_fn && cache_type && cache_type->kind == TY_ARRAY
+                && chars_field) {
+            int str_off = node->offset;
+            int chars_off = tc_temp_slot();
+            int len_off = tc_temp_slot();
+            // 書き戻し文が check_node（本体）を通るときにスロットの
+            // 型が引けるよう、先に記録しておく（借用モードと同じ）
+            local_types[str_off / 8] = iterable;
+            local_types[node->idx_offset / 8] = &ty_int;
+            local_types[chars_off / 8] = chars_field->type;
+            local_types[len_off / 8] = &ty_int;
+            if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
+                Node* assign = find_var_assign(node->then, var);
+                if (assign) {
+                    wrap_loop_exits_str(node->then, node, chars_off);
+                    Node* tail = node->then;
+                    while (tail->next) {
+                        tail = tail->next;
+                    }
+                    tail->next = make_str_writeback(node, chars_off);
+                }
+            }
+            if (node->els) {
+                rewrite_breaks_stmt(node->then, (int)node->val);
+            }
+            check_node(node->then);
+            if (node->els) {
+                check_node(node->els);
+            }
+            node->kind = ND_BLOCK;
+            Node* ensure_call = create_node(ND_FUNCALL);
+            ensure_call->name = "__ensure_char_strs";
+            ensure_call->len = 18;
+            ensure_call->func = ensure_fn;
+            ensure_call->type = ensure_fn->return_type
+                ? ensure_fn->return_type : &ty_unknown;
+            ensure_call->tok = node->tok;
+            Node* str_assign = create_node(ND_ASSIGN);
+            str_assign->left_child = rl_slot_node(str_off, iterable, node->tok);
+            str_assign->right_child = node->init;
+            str_assign->tok = node->tok;
+            Node* chars_assign = create_node(ND_ASSIGN);
+            chars_assign->left_child = rl_slot_node(chars_off,
+                chars_field->type, node->tok);
+            chars_assign->right_child = rl_field_node(str_off, iterable,
+                klass, "_chars", node->tok);
+            chars_assign->tok = node->tok;
+            Node* slen_assign = create_node(ND_ASSIGN);
+            slen_assign->left_child = rl_slot_node(len_off, &ty_int, node->tok);
+            Node* slen_node = create_node(ND_LEN);
+            slen_node->left_child = rl_slot_node(chars_off,
+                chars_field->type, node->tok);
+            slen_node->tok = node->tok;
+            slen_assign->right_child = slen_node;
+            slen_assign->tok = node->tok;
+            Node* sidx_assign = create_node(ND_ASSIGN);
+            sidx_assign->left_child = rl_slot_node(node->idx_offset,
+                &ty_int, node->tok);
+            Node* szero = create_node(ND_NUM);
+            szero->val = 0;
+            sidx_assign->right_child = szero;
+            sidx_assign->tok = node->tok;
+            Node* set_var = create_node(ND_ASSIGN);
+            set_var->left_child = rl_var_target(node->left_child, node->tok);
+            Node* byte_read = create_node(ND_INDEX);
+            byte_read->left_child = rl_slot_node(chars_off,
+                chars_field->type, node->tok);
+            byte_read->right_child = rl_slot_node(node->idx_offset,
+                &ty_int, node->tok);
+            byte_read->type = &ty_int;
+            byte_read->tok = node->tok;
+            Node* cache_read = create_node(ND_GVAR);
+            cache_read->name = "__char_strs";
+            cache_read->len = 11;
+            cache_read->type = cache_type;
+            cache_read->tok = node->tok;
+            Node* elem_read = create_node(ND_INDEX);
+            elem_read->left_child = cache_read;
+            elem_read->right_child = byte_read;
+            elem_read->type = iterable;
+            elem_read->tok = node->tok;
+            set_var->right_child = elem_read;
+            set_var->tok = node->tok;
+            Node* sincr = create_node(ND_ASSIGN);
+            sincr->left_child = rl_slot_node(node->idx_offset,
+                &ty_int, node->tok);
+            Node* sadd = create_node(ND_BINOP);
+            sadd->op.binop = OP_ADD;
+            sadd->left_child = rl_slot_node(node->idx_offset,
+                &ty_int, node->tok);
+            Node* sone = create_node(ND_NUM);
+            sone->val = 1;
+            sadd->right_child = sone;
+            sadd->tok = node->tok;
+            sincr->right_child = sadd;
+            sincr->tok = node->tok;
+            Node* sloop_body = create_node(ND_BLOCK);
+            sloop_body->body = set_var;
+            set_var->next = sincr;
+            sincr->next = node->then;
+            Node* scond = create_node(ND_BINOP);
+            scond->op.binop = OP_LT;
+            scond->left_child = rl_slot_node(node->idx_offset,
+                &ty_int, node->tok);
+            scond->right_child = rl_slot_node(len_off, &ty_int, node->tok);
+            scond->tok = node->tok;
+            Node* sloop = create_node(ND_WHILE);
+            sloop->cond = scond;
+            sloop->then = sloop_body;
+            sloop->tok = node->tok;
+            Node* chain_head = ensure_call;
+            ensure_call->next = str_assign;
+            str_assign->next = chars_assign;
+            chars_assign->next = slen_assign;
+            slen_assign->next = sidx_assign;
+            sidx_assign->next = sloop;
+            if (node->els) {
+                Node* flag_init = create_node(ND_ASSIGN);
+                Node* flag_var = create_node(ND_LVAR);
+                flag_var->offset = (int)node->val;
+                flag_init->left_child = flag_var;
+                Node* flag_one = create_node(ND_NUM);
+                flag_one->val = 1;
+                flag_init->right_child = flag_one;
+                Node* if_node = create_node(ND_IF);
+                Node* flag_cond = create_node(ND_LVAR);
+                flag_cond->offset = (int)node->val;
+                if_node->cond = flag_cond;
+                if_node->then = node->els;
+                flag_init->next = chain_head;
+                sloop->next = if_node;
+                chain_head = flag_init;
+            }
+            if (pre_stmts) {
+                Node* tail = pre_stmts;
+                while (tail->next) {
+                    tail = tail->next;
+                }
+                tail->next = chain_head;
+                node->body = pre_stmts;
+            } else {
+                node->body = chain_head;
+            }
+            // 配列ブランチと同じく、本体と else 節は連鎖の中へ
+            // 移したので元のフィールドから切り離す
+            node->then = NULL;
+            node->els = NULL;
+            return &ty_unknown;
+        }
     }
     // ループ変数への代入があれば、その結果を現在の要素へ書き戻す（step 58）。
     // 書き戻しはイテレータの任意メソッド __set_current__ で行い、本体の末尾と、
