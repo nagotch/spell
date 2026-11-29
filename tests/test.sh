@@ -5,6 +5,25 @@ cd "$(dirname "$0")"
 make -C ../src
 SPELL=../src/spell
 
+# バックエンド切替（step 103）: SPELL_BACKEND=c で C バックエンドを
+# テストする。既定はアセンブリ。エラーテストは前端で落ちるため
+# 両モードで同じ結果になる
+BACKEND=${SPELL_BACKEND:-asm}
+if [ "$BACKEND" = "c" ]; then
+    SRCEXT=c
+else
+    SRCEXT=s
+fi
+
+# spell でコンパイルして実行ファイルを作る（$1 = 出力名、$2 = ソース）
+compile_spell() {
+    if [ "$BACKEND" = "c" ]; then
+        "$SPELL" -C -o "$1.c" "$2" && cc -O2 -o "$1" "$1.c" funcs.o
+    else
+        "$SPELL" -S -o "$1" "$2" && cc -o "$1" "$1.s" funcs.o
+    fi
+}
+
 tests=(
     "def main() { i = 0; while (i < 1000000) i = i + 1; return 0; }|0"
     "def main() { s = 0; for i in 1000000 { s = s + 1; } return 0; }|0"
@@ -510,8 +529,7 @@ one_test() {
     IFS='|' read -r input expected <<< "${tests[$1]}"
     i=$(printf '%03d' $1)
     printf '%s' "$input" > tmp$i.sp
-    "$SPELL" -S -o tmp$i tmp$i.sp
-    cc -o tmp$i tmp$i.s funcs.o
+    compile_spell tmp$i tmp$i.sp
     ./tmp$i > /dev/null
     exit_code=$?
     if [ "$exit_code" != "$expected" ]; then
@@ -519,13 +537,17 @@ one_test() {
     else
         echo $i test passed. > result$i
     fi
-    rm tmp$i tmp$i.s tmp$i.sp
+    rm tmp$i tmp$i.$SRCEXT tmp$i.sp
 }
 
 one_error_test() {
     IFS='|' read -r input expected <<< "${error_tests[$1]}"
     printf '%s' "$input" > etmp.sp
-    "$SPELL" -S -o etmp etmp.sp 2> etmp.err
+    if [ "$BACKEND" = "c" ]; then
+        "$SPELL" -C -o etmp.c etmp.sp 2> etmp.err
+    else
+        "$SPELL" -S -o etmp etmp.sp 2> etmp.err
+    fi
     exit_code=$?
     if [ "$exit_code" = "1" ] && grep -q "$expected" etmp.err; then
         echo "error test passed, input $input" > /dev/null
@@ -534,13 +556,12 @@ one_error_test() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -rf -f etmp.sp etmp.err etmp.s
+    rm -rf -f etmp.sp etmp.err etmp.$SRCEXT
 }
 
 run_suite() {
     cp $1 suite_all.sp
-    "$SPELL" -S -o suite suite_all.sp
-    cc -o suite suite.s funcs.o
+    compile_spell suite suite_all.sp
     ./suite > suite.out
     exit_code=$?
     if [ "$exit_code" != "0" ] || ! grep -q done suite.out; then
@@ -549,13 +570,12 @@ run_suite() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f suite_all.sp suite suite.s suite.out
+    rm -f suite_all.sp suite suite.$SRCEXT suite.out
 }
 
 run_selfcheck() {
     cp test_selfcheck.sp suite_all.sp
-    "$SPELL" -S -o suite suite_all.sp
-    cc -o suite suite.s funcs.o
+    compile_spell suite suite_all.sp
     ./suite > suite.out
     exit_code=$?
     if [ "$exit_code" != "1" ]; then
@@ -564,14 +584,13 @@ run_selfcheck() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f suite_all.sp suite suite.s suite.out
+    rm -f suite_all.sp suite suite.$SRCEXT suite.out
 }
 
 one_io_test() {
     : > io_all.sp
     echo "$1" >> io_all.sp
-    "$SPELL" -S -o io_prog io_all.sp
-    cc -o io_prog io_prog.s funcs.o
+    compile_spell io_prog io_all.sp
     printf '%b' "$2" | ./io_prog > io_out.txt
     printf '%b' "$3" > io_expected.txt
     if ! cmp -s io_expected.txt io_out.txt; then
@@ -579,7 +598,7 @@ one_io_test() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -rf io_all.sp io_prog io_prog.s io_out.txt io_expected.txt
+    rm -rf io_all.sp io_prog io_prog.$SRCEXT io_out.txt io_expected.txt
 }
 
 n=${#tests[@]}
@@ -674,8 +693,7 @@ def main() {
 # $4=期待する終了コード 残り=プログラムへの引数
 one_driver_test() {
     printf '%s' "$1" > drv.sp
-    "$SPELL" -S -o drv drv.sp
-    cc -o drv drv.s funcs.o
+    compile_spell drv drv.sp
     local expected_out="$2" expected_err="$3" expected_code="$4"
     shift 4
     ./drv "$@" > drv.out 2> drv.err
@@ -687,7 +705,7 @@ one_driver_test() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f drv.sp drv drv.s drv.out drv.err drv.expout drv.experr drv_data.txt
+    rm -f drv.sp drv drv.$SRCEXT drv.out drv.err drv.expout drv.experr drv_data.txt
 }
 
 # 到達可能性（step 63）: 生成された asm に、入口から辿れる関数と使う
@@ -695,18 +713,29 @@ one_driver_test() {
 # $3=含まれてはいけないラベル断片
 one_reach_test() {
     printf '%s' "$1" > reach.sp
-    "$SPELL" -S -o reach reach.sp
-    if ! grep -q "$2" reach.s || grep -q "$3" reach.s; then
-        echo "reach test failed: $1 (want: $2, reject: $3)"
+    # $4 / $5 は C バックエンド用のパターン（省略時は $2 / $3 と同じ）。
+    # 生成名の形が違うものだけ呼び出し側で渡す
+    local want=$2 reject=$3
+    if [ "$BACKEND" = "c" ]; then
+        want=${4:-$2}
+        reject=${5:-$3}
+        "$SPELL" -C -o reach.c reach.sp
+        reach_src=reach.c
+    else
+        "$SPELL" -S -o reach reach.sp
+        reach_src=reach.s
+    fi
+    if ! grep -q "$want" $reach_src || grep -q "$reject" $reach_src; then
+        echo "reach test failed: $1 (want: $want, reject: $reject)"
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f reach.sp reach.s
+    rm -f reach.sp reach.s reach.c
 }
 
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
-one_reach_test "def main() { print(42); return 0; }" "__println" "Dict"
-one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars"
+one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
+one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars" "_uprintln"
 # (b) read_file を使うと対応するヘルパが出る。Deque は使わないので出ない
 one_reach_test "def main() { d = read_file(\"x\"); print(d.ok); return 0; }" "__rt_spell_read_file_chars" "Deque"
 # (c) 呼ばれない自作関数は出ず、呼ばれるものは出る
@@ -736,7 +765,7 @@ one_driver_test "def foo() { return 1; }" "" "" 0
 one_driver_test "class C { def main(self) -> int { return 5; } } print(42);" "42\n" "" 0
 # step 91: オーバーロードされた関数は署名つきラベルになり、呼ばれた
 # 側だけが出力される
-one_reach_test "def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main() { return f(1); }" 'spell_f_f$1$int:' 'spell_f_f$1$str:'
+one_reach_test "def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main() { return f(1); }" 'spell_f_f$1$int:' 'spell_f_f$1$str:' 'spell_f_f_s1_sint' 'spell_f_f_s1_sstr'
 # step 91: ユーザーが定義した getchar は外部シンボルではないので、
 # 32 ビットへの切り詰め（movsxd）を受けない
 one_io_test "def getchar() -> int { return 5000000000; } def main() { print(getchar()); return 0; }" "" "5000000000\n"

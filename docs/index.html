@@ -85,6 +85,15 @@
 cc -o hello hello.s tests/funcs.c
 ./hello</pre>
 
+<p>
+  C ソースを出す第2の生成器もあります（<code>-C</code>）。意味はどちらでも同じで、
+  C 経由の方が速いコードになることが多いです。既定はアセンブリのままです。
+</p>
+
+<pre class="plain">spell -C -o hello.c hello.sp   # hello.c ができる
+cc -O2 -o hello hello.c tests/funcs.c
+./hello</pre>
+
 <p class="note">
   コンパイラ自体のビルドは <code>make -C src</code> です（<code>spell</code> と言語サーバー <code>spell-lsp</code> ができます）。
   Nix ではリポジトリの flake がパッケージを用意しているので、<code>nix build</code> でも同じものが得られます。

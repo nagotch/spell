@@ -4,12 +4,15 @@
 
 int main(int argc, char **argv) {
     bool only_assembly = false;
+    bool emit_c = false;
     char* output_name = "a.out";
     src_name = NULL;
     char* input_name = NULL;
     for (int i=1; i<argc; i++) {
         if (strlen(argv[i]) == 2 && !memcmp(argv[i], "-S", 2)) {
             only_assembly = true;
+        } else if (strlen(argv[i]) == 2 && !memcmp(argv[i], "-C", 2)) {
+            emit_c = true;
         } else if (strlen(argv[i]) == 2 && !memcmp(argv[i], "-o", 2)) {
             output_name = argv[++i];
         } else {
@@ -38,6 +41,18 @@ int main(int argc, char **argv) {
     prog = ensure_entry_point(prog);
     desugar(prog);
     typecheck(prog);
+
+    if (emit_c) {
+        // C バックエンド（step 103）: -o で指定されたファイルへ C
+        // ソースを出す。アセンブリの -S と同じく、リンクはしない
+        // （cc でコンパイルするのは利用者・テスト側の役目）
+        if (!freopen(output_name, "w", stdout)) {
+            error_plain("ファイル`%s`を開けませんでした", output_name);
+        }
+        codegen_c(prog);
+        fflush(stdout);
+        return 0;
+    }
 
     char assembly_output_name[256];
     snprintf(assembly_output_name, 256, "%s.s", output_name);
