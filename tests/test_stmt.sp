@@ -254,8 +254,15 @@ def t113() { s = 0; for x in [1, 2, 3] { x = 99; s = s + 1; } return s; }
 def t114() { a = [1, 2, 3]; n = 0; for x in a { n = n + 1; a = [9, 9]; } return n * 100 + a.len * 10 + a[0]; }
 def t115() { a = [[1], [2], [3]]; for row in a { a[0] = [42]; } return a[0][0] * 10 + a[1][0]; }
 // step 101: 複数代入の一時スロットは対象の現在の値を別名で持つ
-// ため、束縛ではドロップしない（交換の意味論が保たれる）
+// ため、束縛そのものではドロップしない（交換の意味論が保たれる）
 def t116() { a = [[1]]; b = [[2]]; a, b = b, a; a[0][0] = 9; b[0][0] = 7; return a[0][0] * 10 + b[0][0]; }
+// step 101 残件: 複数代入の古い値は、束縛前に退避して束縛後に解放
+// する。作られたばかりの値と交換・回転はムーブになり、コピーも
+// 解放も起きない。値の意味論は従来どおり
+def t117() { a = [1, 2]; b = [3, 4]; a, b = [9], [8]; a[0] = 7; return a[0] * 100 + b[0] * 10 + a.len; }
+def t118() { a = [[1]]; b = [[2]]; a, b = a, a; a[0][0] = 9; return b[0][0] * 10 + a[0][0]; }
+def t119() { a = [[1]]; b = [[2]]; c = [[3]]; a, b, c = b, c, a; return a[0][0] * 100 + b[0][0] * 10 + c[0][0]; }
+def t120() { a = [1, 2]; b = [3]; a, b = a + b, a; return a.len * 100 + a[2] * 10 + b[0]; }
 
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
@@ -686,6 +693,10 @@ def main() {
     mark(114); fails=fails+check(t114(), 329);
     mark(115); fails=fails+check(t115(), 422);
     mark(116); fails=fails+check(t116(), 97);
+    mark(117); fails=fails+check(t117(), 781);
+    mark(118); fails=fails+check(t118(), 19);
+    mark(119); fails=fails+check(t119(), 231);
+    mark(120); fails=fails+check(t120(), 331);
 
     print_str("done"); putchar(10);
     return fails > 0;
