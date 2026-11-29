@@ -935,6 +935,101 @@ static void bind_copy_in_place(Node* e, Type* t) {
     e->next = nxt;
 }
 
+// ---- 配列の決定的解放 Drop（step 101） ----
+//
+// step 96 の値セマンティクスでは、配列の持ち主は常に1つに定まる。
+// そこで GC や参照カウントを持たず、Rust の Drop と同じ決定的な
+// タイミングで解放する: 変数の付け替えの直前（古い値）と、関数の
+// 終了時（全ての return 経路と末尾の落ち）。解放は
+// __rt_spell_free_array（構造複製ヘルパの鏡像）が静的な深さで行う。
+//
+// 安全の担保は「証明できなければ解放しない」こと:
+//  - `&` で取ったアドレスが保存・返却・捕捉・間接呼び出し・extern へ
+//    渡ると、その変数は「汚染」され一生解放しない（従来どおり漏れる）
+//  - 関数へ直接渡すだけの借用（`f(&a)` の形）は汚染しない。被呼び出し
+//    側がアドレス引数を逃がすかどうかは、後段解析が関数ごとの要約を
+//    固定点で求めて判定する
+//  - 型不明の値を束縛した変数、型不明の引数へ値を渡した先の変数も汚染
+//  - デリファレンス経由の格納・成長、借用スロット（借用モードの
+//    ループ変数と隠しスロット、複合代入の一時置き場、安全添え字の
+//    キャッシュ）は所有でないので解放しない
+// 汚染判定と注釈付けは、全ての本体検査が終わった後の後段解析
+// （drop_analysis）が行う。ここでは検査中の記録だけを用意する
+
+// 配列の入れ子の深さ引数（__rt_spell_copy_array /
+// __rt_spell_free_array と同じ規約: 段数 - 1）
+static int array_depth(Type* t) {
+    int d = 0;
+    for (; t && t->kind == TY_ARRAY; t = t->elem) {
+        d++;
+    }
+    return d > 0 ? d - 1 : 0;
+}
+
+// 借用モード（step 98）のループ変数の記録。ループ変数のスロットは
+// 反復対象の要素を借りているだけで所有しないため、終了時ドロップ・
+// 付け替えドロップ・return の所有移転（コピー省略）の全てから外す。
+// グローバルがループ変数の場合も同じ（付け替えドロップを付けない）
+typedef struct BorrowVar BorrowVar;
+struct BorrowVar {
+    Function* fn;   // ローカル用。グローバルでは NULL
+    int offset;     // ローカル用
+    char* name;     // グローバル用
+    int len;
+    bool is_global;
+    BorrowVar* next;
+};
+static BorrowVar* borrow_vars;
+
+static void mark_borrow_local(Function* fn, int offset) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (!b->is_global && b->fn == fn && b->offset == offset) {
+            return;
+        }
+    }
+    BorrowVar* b = calloc(1, sizeof(BorrowVar));
+    b->fn = fn;
+    b->offset = offset;
+    b->next = borrow_vars;
+    borrow_vars = b;
+}
+
+static void mark_borrow_global(char* name, int len) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (b->is_global && b->len == len && !memcmp(b->name, name, len)) {
+            return;
+        }
+    }
+    BorrowVar* b = calloc(1, sizeof(BorrowVar));
+    b->is_global = true;
+    b->name = name;
+    b->len = len;
+    b->next = borrow_vars;
+    borrow_vars = b;
+}
+
+static bool is_borrow_local(Function* fn, int offset) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (!b->is_global && b->fn == fn && b->offset == offset) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_borrow_global(char* name, int len) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (b->is_global && b->len == len && !memcmp(b->name, name, len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 本体の検査終了時点で Drop の候補を fn へ控える（定義は後段。
+// local_types と定義一覧が生きている間に呼ぶこと）
+static void snapshot_drop_candidates(Function* fn);
+
 static Type* check_assign(Node* node) {
     // 安全添え字は読み取り専用（step 81）。複合代入・入力対象・
     // 複数代入の対象も、脱糖や check_multiassign 経由でここへ来る。
@@ -1089,6 +1184,9 @@ static Type* check_assign(Node* node) {
     // 格納は被呼び出し側の引数コピーに任せる。内部の退避代入
     // （no_bind_copy）も対象外
     if (!node->no_bind_copy && node->kind == ND_ASSIGN) {
+        // Drop（step 101）: 本物の束縛である印。後段解析はこの印の
+        // ある代入だけに付け替えドロップを付ける
+        node->bind_real = true;
         node->right_child = bind_copy(node->right_child, rhs);
     }
     return rhs;
@@ -1606,6 +1704,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
         check_node(stmt);
     }
+    snapshot_drop_candidates(fn);
     defer_funcref = saved_defer;
     fn->lambda_checked = true;
     Type* params[6];
@@ -2189,6 +2288,9 @@ static Type* check_append(Node* node, Type* obj) {
         node->args = bind_copy(node->args, arg_types[0]);
     }
     node->kind = ND_APPEND;
+    // Drop（step 101）: 本物の append である印。成長時の古いブロック
+    // 解放は、後段解析が対象の根の無汚染を証明できた場合に付ける
+    node->append_checked = true;
     return &ty_int;
 }
 
@@ -3036,9 +3138,21 @@ static Type* check_return(Node* node) {
         bool self_return = current_fn && current_fn->klass &&
             node->left_child->kind == ND_LVAR &&
             node->left_child->offset == 8;
-        if (vt && vt->kind == TY_ARRAY &&
-            (node->left_child->kind != ND_LVAR || self_return)) {
-            node->left_child = bind_copy(node->left_child, vt);
+        // 借用モードのループ変数は反復対象の要素を借りているだけで
+        // 所有しないため、所有移転はできない（step 101）。従来どおり
+        // 複製して返す
+        bool borrow_return = current_fn &&
+            node->left_child->kind == ND_LVAR &&
+            is_borrow_local(current_fn, node->left_child->offset);
+        if (vt && vt->kind == TY_ARRAY) {
+            if (node->left_child->kind == ND_LVAR && !self_return && !borrow_return) {
+                // 所有移転（コピー省略）: 終了時ドロップ（step 101）で
+                // 戻り値まで解放されないよう、codegen がドロップ前に
+                // このスロットを 0 にする
+                node->ret_move_offset = node->left_child->offset;
+            } else if (node->left_child->kind != ND_LVAR || self_return || borrow_return) {
+                node->left_child = bind_copy(node->left_child, vt);
+            }
         }
     }
     return rt;
@@ -3733,6 +3847,10 @@ static Type* check_for(Node* node) {
     set_var->left_child = node->left_child;
     set_var->right_child = make_mcall(iter_slot_node(node), iklass, next_fn, "__next__", 8);
     set_var->next = node->then;
+    // スナップショット経路の要素束縛は、イテレータから渡された複製を
+    // ループ変数が所有する本物の束縛（step 101。借用モードでは
+    // このノード自体が使われない）
+    set_var->bind_real = true;
 
     Node* loop_body = create_node(ND_BLOCK);
     loop_body->body = set_var;
@@ -3769,6 +3887,13 @@ static Type* check_for(Node* node) {
     bool borrow = protocol_ok && iterable->kind == TY_ARRAY
             && is_borrowable_place(node->init);
     if (borrow) {
+        // Drop（step 101）: ループ変数は要素の借用であり所有でない
+        // ことを記録する（ドロップと return の所有移転から外すため）
+        if (var->kind == ND_LVAR) {
+            mark_borrow_local(current_fn, var->offset);
+        } else if (var->kind == ND_GVAR) {
+            mark_borrow_global(var->name, var->len);
+        }
         // 書き戻し文が check_node（本体）で check_assign を通るとき、
         // 左辺の添え字が配列として解決できるよう、借用スロットの型を
         // 先に記録しておく
@@ -3838,6 +3963,24 @@ static Type* check_for(Node* node) {
         loop->cond = cond;
         loop->then = loop_body;
         loop->tok = node->tok;
+        // Drop（step 101）: 反復対象の根をループへ記録する。後段解析は
+        // このループの本体の中では根に対するドロップを付けない
+        // （反復は開始時点のブロックを読み続けるため、付け替え・要素
+        // の上書き・append の成長でそのブロックを解放すると壊れる）
+        {
+            Node* root = node->init;
+            while (root->kind == ND_INDEX
+                    || (root->kind == ND_MEMBER && !root->func)) {
+                root = root->left_child;
+            }
+            if (root->kind == ND_LVAR) {
+                loop->pin_off = root->offset;
+            } else if (root->kind == ND_GVAR) {
+                loop->pin_global = true;
+                loop->pin_name = root->name;
+                loop->pin_len = root->len;
+            }
+        }
         if (node->els) {
             // break しなかったときだけ else 節が動く（プロトコル経路
             // と同じフラグ機構）
@@ -4018,6 +4161,10 @@ static Type* check_comprehension(Node* node, Type* expected) {
     append->left_child = append_target;
     append->args = node->right_child;
     append->tok = node->tok;
+    // 蓄積スロットは作られたばかりの配列を単独で所有し、アドレスが
+    // 外へ出ることもないため、成長時の古いブロックは解放してよい
+    // （step 101）
+    append->append_free_old = true;
 
     // 条件を内側から包む（並びの後ろの条件ほど内側になるため、
     // 評価は並び順に短絡する）
@@ -4091,6 +4238,9 @@ static Type* check_multiassign(Node* node) {
         Node* a = create_node(ND_ASSIGN);
         a->left_child = target;
         a->right_child = slot;
+        // Drop（step 101）: 一時スロットが対象の現在の値を別名で
+        // 持つため、この束縛では付け替えドロップをしない
+        a->multi_bind = true;
         check_node(a);
         *tail = a;
         tail = &a->next;
@@ -4610,6 +4760,58 @@ static bool check_init_stmts(Node* stmt, Class* klass, bool* assigned, int nfiel
 }
 
 // 関数本体を検査する（typecheck の各段で共通の手順）
+// 本体の検査終了時点で Drop の候補（配列型の引数と名前付きローカル）
+// を fn へ控える。local_types と定義一覧がこの関数のものを指して
+// いる間に呼ぶこと。汚染判定と終了時ドロップ一覧の確定は後段解析
+// （drop_analysis）が行う
+static void snapshot_drop_candidates(Function* fn) {
+    fn->drop_cands = NULL;
+    // 引数: プロローグの束縛コピーで呼び出しが所有権を持つ。
+    // メソッドの self（第0引数）は借用なので除く
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        if (fn->klass && i == 0) {
+            continue;
+        }
+        Type* pt = fn->param_types[i];
+        if (!pt || pt->kind != TY_ARRAY) {
+            continue;
+        }
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = (i + 1) * 8;
+        dv->type = pt;
+        dv->next = fn->drop_cands;
+        fn->drop_cands = dv;
+    }
+    // 名前付きローカル: 定義一覧にあるものだけが変数で、一時スロット
+    // （借用スロット・複合代入の退避・内包表記の蓄積など）は所有の
+    // 扱いが別なため候補に入れない
+    for (DefName* d = current_local_defs(); d; d = d->next) {
+        int slot = d->offset / 8;
+        if (slot < 0 || slot >= 1024) {
+            continue;
+        }
+        Type* t = local_types[slot];
+        if (!t || t->kind != TY_ARRAY) {
+            continue;
+        }
+        bool dup = false;
+        for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
+            if (dv->offset == d->offset) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = d->offset;
+        dv->type = t;
+        dv->next = fn->drop_cands;
+        fn->drop_cands = dv;
+    }
+}
+
 static void check_function_body(Function* fn) {
     memset(local_types, 0, sizeof(local_types));
     ensure_defs(fn);
@@ -4623,6 +4825,7 @@ static void check_function_body(Function* fn) {
     for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
         check_node(stmt);
     }
+    snapshot_drop_candidates(fn);
     fn->tc_done = true;
 }
 
@@ -4653,6 +4856,913 @@ static void collect_wanted(Node* n) {
     collect_wanted(n->next);
 }
 
+// ---- Drop の後段解析（step 101） ----
+//
+// 全ての本体検査が終わった後に1回だけ走る。検査の書き換えで本体の
+// 形が確定し、呼び出し先も解決済みになっていることが前提。やる事は:
+//  1. エスケープ要約: 各関数のアドレス引数が外へ逃げるかを、
+//     関数内の別名伝播と関数間の固定点で求める（fn->param_escape）
+//  2. 汚染走査: 解放すると危ない変数を集める。汚染された変数は
+//     付け替えでも関数終了でも解放しない（従来どおり漏れる）
+//  3. 注釈: 安全と証明できた代入・append に解放を付け、各関数の
+//     終了時ドロップ一覧（fn->drop_vars）を確定する
+// 検査でエラーが出た本体（LSP のキャプチャ継続時）でも落ちないよう、
+// 型や解決先が無いノードは保守側（解放しない）に倒す
+
+typedef struct IntSet IntSet;
+struct IntSet {
+    int v;
+    IntSet* next;
+};
+static bool iset_has(IntSet* s, int v) {
+    for (; s; s = s->next) {
+        if (s->v == v) {
+            return true;
+        }
+    }
+    return false;
+}
+static void iset_add(IntSet** s, int v) {
+    if (iset_has(*s, v)) {
+        return;
+    }
+    IntSet* n = calloc(1, sizeof(IntSet));
+    n->v = v;
+    n->next = *s;
+    *s = n;
+}
+
+typedef struct NameSet NameSet;
+struct NameSet {
+    char* name;
+    int len;
+    NameSet* next;
+};
+static bool nset_has(NameSet* s, char* name, int len) {
+    for (; s; s = s->next) {
+        if (s->len == len && !memcmp(s->name, name, len)) {
+            return true;
+        }
+    }
+    return false;
+}
+static void nset_add(NameSet** s, char* name, int len) {
+    if (nset_has(*s, name, len)) {
+        return;
+    }
+    NameSet* n = calloc(1, sizeof(NameSet));
+    n->name = name;
+    n->len = len;
+    n->next = *s;
+    *s = n;
+}
+
+// 関数ごとの汚染スロットと、プログラム全体の汚染グローバル
+typedef struct FnTaint FnTaint;
+struct FnTaint {
+    Function* fn;
+    IntSet* slots;
+    FnTaint* next;
+};
+static FnTaint* fn_taints;
+static NameSet* tainted_globals;
+
+static IntSet** taint_slots_of(Function* fn) {
+    for (FnTaint* t = fn_taints; t; t = t->next) {
+        if (t->fn == fn) {
+            return &t->slots;
+        }
+    }
+    FnTaint* t = calloc(1, sizeof(FnTaint));
+    t->fn = fn;
+    t->next = fn_taints;
+    fn_taints = t;
+    return &t->slots;
+}
+
+static bool fn_body_checked(Function* fn) {
+    return fn->is_lambda ? fn->lambda_checked : fn->tc_done;
+}
+
+// 式が「アドレス値」なら、その発生源（OP_ADDR ノード）を返す。
+// アドレス ± int の形は透過する。それ以外は NULL
+static Node* addr_source(Node* e) {
+    if (!e) {
+        return NULL;
+    }
+    if (e->kind == ND_UNARY && e->op.unop == OP_ADDR) {
+        return e;
+    }
+    if (e->kind == ND_BINOP && (e->op.binop == OP_ADD || e->op.binop == OP_SUB)) {
+        Node* s = addr_source(e->left_child);
+        if (s) {
+            return s;
+        }
+        if (e->op.binop == OP_ADD) {
+            return addr_source(e->right_child);
+        }
+    }
+    return NULL;
+}
+
+// `&` の対象の所有者。ローカルなら *off（*gname は NULL）、
+// グローバルなら *gname / *glen を設定して true を返す。フィールドや
+// デリファレンス経由など、所有が変数スロットに閉じない形は false
+// （指す先は変数のドロップ対象にならないため、汚染も不要）
+static bool addr_owner(Node* addr, int* off, char** gname, int* glen) {
+    Node* t = addr->left_child;
+    while (t && (t->kind == ND_INDEX || (t->kind == ND_MEMBER && !t->func))) {
+        t = t->left_child;
+    }
+    if (!t) {
+        return false;
+    }
+    if (t->kind == ND_LVAR && t->name) {
+        *off = t->offset;
+        *gname = NULL;
+        return true;
+    }
+    if (t->kind == ND_GVAR && t->name) {
+        *off = -1;
+        *gname = t->name;
+        *glen = t->len;
+        return true;
+    }
+    return false;
+}
+
+// 場所の読み取り（変数・要素・フィールド）の根の所有者。仕組みは
+// addr_owner と同じ。捕捉変数や特定できない形は false
+static bool place_owner(Node* e, int* off, char** gname, int* glen) {
+    while (e && (e->kind == ND_INDEX || (e->kind == ND_MEMBER && !e->func))) {
+        e = e->left_child;
+    }
+    if (!e) {
+        return false;
+    }
+    if (e->kind == ND_LVAR && e->name) {
+        *off = e->offset;
+        *gname = NULL;
+        return true;
+    }
+    if (e->kind == ND_GVAR && e->name) {
+        *off = -1;
+        *gname = e->name;
+        *glen = e->len;
+        return true;
+    }
+    return false;
+}
+
+// 式が「場所の読み取り」か（所有のある値がそのまま渡る形か）
+static bool is_place_read(Node* e) {
+    if (!e) {
+        return false;
+    }
+    switch (e->kind) {
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+        case ND_INDEX:
+            return true;
+        case ND_MEMBER:
+            return !e->func;
+        default:
+            return false;
+    }
+}
+
+// 束縛される右辺が「束縛先が単独で所有する新しい値」か。ND_COPY
+// 化済み・リテラル・[fill; n]・組み込みの生成物は常に所有。呼び出し
+// 結果は、戻り型が配列と確定している場合だけ所有（被呼び出し側の
+// 戻り値コピー／所有移転で独立性が保証されるため）。それ以外は
+// 他と共有されうるので所有でない
+static bool rhs_is_owned_fresh(Node* e) {
+    if (!e) {
+        return false;
+    }
+    if (e->builtin) {
+        return true;
+    }
+    switch (e->kind) {
+        case ND_COPY:
+        case ND_ARRAY:
+        case ND_NEWARRAY:
+            return true;
+        case ND_FUNCALL:
+        case ND_MCALL:
+            return e->func && e->func->return_type
+                && e->func->return_type->kind == TY_ARRAY;
+        case ND_VCALL: {
+            Type* lt = e->left_child ? e->left_child->type : NULL;
+            return lt && lt->kind == TY_FUNC && lt->func_ret
+                && lt->func_ret->kind == TY_ARRAY;
+        }
+        default:
+            return false;
+    }
+}
+
+// 引数の型が「被呼び出し側で束縛コピーがかかる」と保証するか。
+// 配列型で中まで型が確定している場合だけ、プロローグのコピーが
+// 値全体を独立させる。型不明を含む場合は内側が共有されうる
+static bool param_copies(Type* pt) {
+    return pt && pt->kind == TY_ARRAY && !type_has_unknown(pt);
+}
+
+// 呼び出しの引数 idx（メソッド・構築は self を除いた数え方）に
+// 対応する引数の型。分からなければ NULL
+static Type* call_param_type(Node* call, int idx) {
+    if (call->kind == ND_VCALL) {
+        Type* lt = call->left_child ? call->left_child->type : NULL;
+        if (lt && lt->kind == TY_FUNC && idx >= 0 && idx < lt->func_nparams) {
+            return lt->func_params[idx];
+        }
+        return NULL;
+    }
+    Function* fn = call->func;
+    if (!fn) {
+        return NULL;
+    }
+    int pi = idx + ((call->kind == ND_MCALL || call->klass) ? 1 : 0);
+    if (pi < 0 || pi >= 6) {
+        return NULL;
+    }
+    return fn->param_types[pi];
+}
+
+// 呼び出しの引数 idx へ渡したアドレスが、被呼び出し側で逃げるか。
+// idx = -1 はメソッドのレシーバ（第0引数）。組み込みプリミティブは
+// 値を保持しないため逃げない。関数値経由・extern・未解決は、
+// 逃げる側に倒す
+static bool call_addr_escapes(Node* call, int idx) {
+    if (call->builtin) {
+        return false;
+    }
+    if (call->kind == ND_VCALL) {
+        return true;
+    }
+    Function* fn = call->func;
+    if (!fn) {
+        return true;
+    }
+    int pi = idx + ((call->kind == ND_MCALL || call->klass) ? 1 : 0);
+    if (pi < 0 || pi >= 6) {
+        return true;
+    }
+    return fn->param_escape[pi];
+}
+
+// ---- エスケープ要約 ----
+//
+// 関数の引数の値が、関数の外へ逃げる（保存・返却・捕捉・逃がす
+// 関数への受け渡し）かどうかを、引数ごとに求める。アドレス引数の
+// 判定に使うが、値そのものの流れを追うため型は見ない（int の仮引数
+// 経由で住所が洗浄されることはない: 受け渡しの連鎖のどこかで
+// 型不明の引数に渡れば、そこでデリファレンス可能な住所として
+// 扱われうるため、連鎖は全部たどる）
+
+// 式が、追跡中のスロットの値そのもの（± int の演算と ND_COPY 越し
+// を含む）か
+static bool is_tracked_value(Node* e, IntSet* slots) {
+    if (!e) {
+        return false;
+    }
+    if (e->kind == ND_LVAR) {
+        return iset_has(slots, e->offset);
+    }
+    if (e->kind == ND_COPY) {
+        return is_tracked_value(e->left_child, slots);
+    }
+    if (e->kind == ND_BINOP && (e->op.binop == OP_ADD || e->op.binop == OP_SUB)) {
+        return is_tracked_value(e->left_child, slots)
+            || is_tracked_value(e->right_child, slots);
+    }
+    return false;
+}
+
+typedef struct {
+    IntSet* aliases;    // アドレスを保持するスロット（対象から伝播）
+    bool escaped;       // 逃げが見つかった
+    bool grew;          // 別名が増えた
+} SummaryScan;
+
+static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos);
+
+// 場所（代入先・append 対象）の部分式をたどる。添え字の中の呼び出し
+// などは通常の式として扱う
+static void summary_scan_place(Node* n, SummaryScan* sc) {
+    if (!n) {
+        return;
+    }
+    if (n->kind == ND_INDEX) {
+        summary_scan_place(n->left_child, sc);
+        summary_scan_expr(n->right_child, sc, false);
+        return;
+    }
+    if (n->kind == ND_MEMBER || n->kind == ND_UNARY) {
+        summary_scan_expr(n->left_child, sc, false);
+        return;
+    }
+    // LVAR / GVAR / CAPVAR は葉（読み取りではない）
+}
+
+// 文の並びをたどる
+static void summary_scan_list(Node* n, SummaryScan* sc) {
+    for (Node* m = n; m; m = m->next) {
+        summary_scan_expr(m, sc, false);
+    }
+}
+
+static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
+    if (!e || sc->escaped) {
+        return;
+    }
+    if (escape_pos && is_tracked_value(e, sc->aliases)) {
+        sc->escaped = true;
+        return;
+    }
+    switch (e->kind) {
+        case ND_ASSIGN: {
+            Node* t = e->left_child;
+            if (t->kind == ND_LVAR) {
+                // ローカルへの格納は別名の伝播（逃げではない）
+                if (is_tracked_value(e->right_child, sc->aliases)
+                        && !iset_has(sc->aliases, t->offset)) {
+                    iset_add(&sc->aliases, t->offset);
+                    sc->grew = true;
+                }
+                summary_scan_expr(e->right_child, sc, false);
+            } else {
+                // グローバル・フィールド・要素・捕捉変数への格納は逃げ
+                summary_scan_expr(e->right_child, sc, true);
+            }
+            summary_scan_place(t, sc);
+            return;
+        }
+        case ND_RETURN:
+            summary_scan_expr(e->left_child, sc, true);
+            return;
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL: {
+            if (e->kind == ND_MCALL) {
+                // レシーバは第0引数として扱う
+                summary_scan_expr(e->left_child, sc, call_addr_escapes(e, -1));
+            } else if (e->kind == ND_VCALL) {
+                summary_scan_expr(e->left_child, sc, false);
+            }
+            int i = 0;
+            for (Node* a = e->args; a; a = a->next, i++) {
+                summary_scan_expr(a, sc, call_addr_escapes(e, i));
+            }
+            return;
+        }
+        case ND_APPEND:
+            // ヒープの配列への格納は逃げ
+            summary_scan_expr(e->args, sc, true);
+            summary_scan_place(e->left_child, sc);
+            return;
+        case ND_ARRAY:
+            // リテラルの要素はヒープの配列へ格納される
+            for (Node* el = e->body; el; el = el->next) {
+                summary_scan_expr(el, sc, true);
+            }
+            return;
+        case ND_LAMBDA:
+            // 捕捉は環境への格納（逃げ）。本体は別の関数なので入らない
+            for (Capture* c = e->captures; c; c = c->next) {
+                if (!c->src_is_env && iset_has(sc->aliases, c->src_offset)) {
+                    sc->escaped = true;
+                    return;
+                }
+            }
+            return;
+        case ND_BLOCK: {
+            Node* body = e->body;
+            if (!body) {
+                return;
+            }
+            if (!escape_pos) {
+                summary_scan_list(body, sc);
+                return;
+            }
+            // ブロックの値は最後の文の値
+            Node* last = body;
+            while (last->next) {
+                last = last->next;
+            }
+            for (Node* s = body; s != last; s = s->next) {
+                summary_scan_expr(s, sc, false);
+            }
+            summary_scan_expr(last, sc, true);
+            return;
+        }
+        case ND_IF:
+            summary_scan_expr(e->cond, sc, false);
+            summary_scan_expr(e->then, sc, escape_pos);
+            summary_scan_expr(e->els, sc, escape_pos);
+            return;
+        default:
+            // その他の式では値はここで消費される。子を通常位置で辿る
+            // （入れ子の呼び出し・代入はそれぞれの分岐で扱われる）
+            summary_scan_expr(e->left_child, sc, false);
+            summary_scan_expr(e->right_child, sc, false);
+            summary_scan_expr(e->cond, sc, false);
+            summary_scan_expr(e->then, sc, false);
+            summary_scan_expr(e->els, sc, false);
+            summary_scan_expr(e->init, sc, false);
+            summary_scan_expr(e->inc, sc, false);
+            summary_scan_list(e->body, sc);
+            summary_scan_list(e->args, sc);
+            return;
+    }
+}
+
+// fn の第 pi 引数についてエスケープ要約を求める
+static void compute_param_escape(Function* fn, int pi) {
+    SummaryScan sc;
+    sc.aliases = NULL;
+    sc.escaped = false;
+    sc.grew = false;
+    iset_add(&sc.aliases, (pi + 1) * 8);
+    do {
+        sc.grew = false;
+        sc.escaped = false;
+        summary_scan_list(fn->body, &sc);
+    } while (sc.grew && !sc.escaped);
+    fn->param_escape[pi] = sc.escaped;
+    while (sc.aliases) {
+        IntSet* s = sc.aliases;
+        sc.aliases = s->next;
+        free(s);
+    }
+}
+
+static void compute_summaries(Function* prog) {
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (Function* fn = prog; fn; fn = fn->next) {
+            if (!fn_body_checked(fn)) {
+                continue;
+            }
+            for (int pi = 0; pi < fn->nparams && pi < 6; pi++) {
+                if (fn->param_escape[pi]) {
+                    continue;
+                }
+                compute_param_escape(fn, pi);
+                if (fn->param_escape[pi]) {
+                    changed = true;
+                }
+            }
+        }
+    }
+}
+
+// fn の Drop 候補（最終型が配列の名前付きローカル・引数）かどうか
+static bool is_drop_cand(Function* fn, int offset) {
+    for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
+        if (dv->offset == offset) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- 汚染走査 ----
+//
+// 解放すると危ない変数を集める。汚染事由は:
+//  - `&変数` / `&変数[...]` のアドレスが、保存・返却・捕捉されるか、
+//    逃がす引数・関数値経由・extern へ渡る（直接の借用は除く）
+//  - 型不明の値（他と共有されうる）を配列型の変数へ束縛した
+//  - 所有のある配列値を、コピーが保証されない（型不明を含む）
+//    引数へ渡した（被呼び出し側が別名で保持しうる）
+// 汚染された変数は付け替えでも関数終了でも解放しない
+
+typedef struct {
+    Function* fn;
+} TaintScan;
+
+static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe);
+static void taint_scan_list(Node* n, TaintScan* ts);
+
+static void taint_var(TaintScan* ts, int off, char* gname, int glen) {
+    if (gname) {
+        nset_add(&tainted_globals, gname, glen);
+    } else {
+        iset_add(taint_slots_of(ts->fn), off);
+    }
+}
+
+// `&` の対象の部分式（添え字の中など）をたどる
+static void taint_scan_addr_target(Node* t, TaintScan* ts) {
+    if (!t) {
+        return;
+    }
+    if (t->kind == ND_INDEX) {
+        taint_scan_addr_target(t->left_child, ts);
+        taint_scan_expr(t->right_child, ts, false);
+        return;
+    }
+    if (t->kind == ND_MEMBER || t->kind == ND_UNARY) {
+        taint_scan_expr(t->left_child, ts, false);
+        return;
+    }
+    // LVAR / GVAR / CAPVAR は葉
+}
+
+static void taint_scan_place(Node* n, TaintScan* ts) {
+    if (!n) {
+        return;
+    }
+    if (n->kind == ND_INDEX) {
+        taint_scan_place(n->left_child, ts);
+        taint_scan_expr(n->right_child, ts, false);
+        return;
+    }
+    if (n->kind == ND_MEMBER || n->kind == ND_UNARY) {
+        taint_scan_expr(n->left_child, ts, false);
+        return;
+    }
+}
+
+static void taint_scan_list(Node* n, TaintScan* ts) {
+    for (Node* m = n; m; m = m->next) {
+        taint_scan_expr(m, ts, false);
+    }
+}
+
+// addr_safe は「この位置に現れるアドレス値は借用で済む」かどうか
+// （逃がさない引数への直接渡しと、デリファレンスの相手）。
+// ± int の演算越しでも借用は借用のまま伝わる
+static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
+    if (!e) {
+        return;
+    }
+    switch (e->kind) {
+        case ND_UNARY: {
+            if (e->op.unop == OP_ADDR) {
+                if (!addr_safe) {
+                    int off;
+                    char* gname;
+                    int glen;
+                    if (addr_owner(e, &off, &gname, &glen)) {
+                        taint_var(ts, off, gname, glen);
+                    }
+                }
+                taint_scan_addr_target(e->left_child, ts);
+                return;
+            }
+            if (e->op.unop == OP_DEREF) {
+                // `*(&a + 8)` のような形は借用として扱う
+                taint_scan_expr(e->left_child, ts, addr_source(e->left_child) != NULL);
+                return;
+            }
+            taint_scan_expr(e->left_child, ts, false);
+            return;
+        }
+        case ND_BINOP:
+            if (e->op.binop == OP_ADD || e->op.binop == OP_SUB) {
+                taint_scan_expr(e->left_child, ts, addr_safe);
+                taint_scan_expr(e->right_child, ts, addr_safe);
+            } else {
+                taint_scan_expr(e->left_child, ts, false);
+                taint_scan_expr(e->right_child, ts, false);
+            }
+            return;
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL: {
+            if (e->kind == ND_MCALL) {
+                taint_scan_expr(e->left_child, ts, false);
+            } else if (e->kind == ND_VCALL) {
+                taint_scan_expr(e->left_child, ts, false);
+            }
+            int i = 0;
+            for (Node* a = e->args; a; a = a->next, i++) {
+                // 値渡しの汚染: コピーが保証されない引数へ、所有の
+                // ある配列値（場所の読み取り）を渡すと、被呼び出し側が
+                // 別名で保持しうる。型が int 等と確定している値は
+                // 対象外（言葉として渡るだけで共有にならない）
+                if (!e->builtin && !param_copies(call_param_type(e, i))
+                        && !rhs_is_owned_fresh(a) && is_place_read(a)) {
+                    Type* at = a->type;
+                    if (!at || at->kind == TY_ARRAY || at->kind == TY_UNKNOWN) {
+                        int off;
+                        char* gname;
+                        int glen;
+                        if (place_owner(a, &off, &gname, &glen)) {
+                            taint_var(ts, off, gname, glen);
+                        }
+                    }
+                }
+                taint_scan_expr(a, ts, !call_addr_escapes(e, i));
+            }
+            return;
+        }
+        case ND_ASSIGN: {
+            Node* t = e->left_child;
+            // 束縛の汚染: 型不明の値（他と共有されうる）を配列型の
+            // 変数へ入れると、その変数は共有先と運命を共にする
+            if (e->bind_real && (t->kind == ND_LVAR || t->kind == ND_GVAR)) {
+                bool array_var = false;
+                if (t->kind == ND_LVAR && t->name) {
+                    array_var = (t->type && t->type->kind == TY_ARRAY)
+                        || is_drop_cand(ts->fn, t->offset);
+                } else if (t->kind == ND_GVAR && t->name) {
+                    Node probe;
+                    memset(&probe, 0, sizeof(probe));
+                    probe.name = t->name;
+                    probe.len = t->len;
+                    Type* gt = find_global_type(&probe);
+                    array_var = (t->type && t->type->kind == TY_ARRAY)
+                        || (gt && gt->kind == TY_ARRAY);
+                }
+                Type* rt = e->right_child ? e->right_child->type : NULL;
+                if (array_var && !rhs_is_owned_fresh(e->right_child)
+                        && (!rt || rt->kind == TY_UNKNOWN)) {
+                    if (t->kind == ND_LVAR && t->name) {
+                        iset_add(taint_slots_of(ts->fn), t->offset);
+                    } else if (t->kind == ND_GVAR && t->name) {
+                        nset_add(&tainted_globals, t->name, t->len);
+                    }
+                }
+            }
+            taint_scan_expr(e->right_child, ts, false);
+            taint_scan_place(t, ts);
+            return;
+        }
+        case ND_APPEND:
+            taint_scan_expr(e->args, ts, false);
+            taint_scan_place(e->left_child, ts);
+            return;
+        case ND_LAMBDA:
+            // 本体は別の関数。捕捉は値コピーなので汚染事由にならない
+            return;
+        default:
+            taint_scan_expr(e->left_child, ts, false);
+            taint_scan_expr(e->right_child, ts, false);
+            taint_scan_expr(e->cond, ts, false);
+            taint_scan_expr(e->then, ts, false);
+            taint_scan_expr(e->els, ts, false);
+            taint_scan_expr(e->init, ts, false);
+            taint_scan_expr(e->inc, ts, false);
+            taint_scan_list(e->body, ts);
+            taint_scan_list(e->args, ts);
+            return;
+    }
+}
+
+// ---- 注釈と確定 ----
+//
+// 終了時ドロップ一覧（fn->drop_vars）を候補から確定し（汚染・借用を
+// 除く）、付け替えドロップと要素の上書きドロップ、append の成長
+// 解放を、証明できたノードへだけ付ける。借用モードのループ本体の
+// 中では、反復対象の根に対するドロップを付けない（ピンの仕組み）
+
+typedef struct {
+    Function* fn;
+    IntSet* drop_slots;     // この関数の終了時ドロップ対象スロット
+    struct {
+        int off;
+        bool global;
+        char* name;
+        int len;
+    } pins[32];
+    int npins;
+    // ピンが満杯で記録できなかった借用ループの本体を走査中である数。
+    // 記録できていない反復対象への解放を避けるため、この間は部分木
+    // 全体のドロップを禁止する（root_drop_blocked が見る）
+    int unpinned;
+} AnnotScan;
+
+static bool global_droppable(char* name, int len) {
+    if (nset_has(tainted_globals, name, len) || is_borrow_global(name, len)) {
+        return false;
+    }
+    Node probe;
+    memset(&probe, 0, sizeof(probe));
+    probe.name = name;
+    probe.len = len;
+    Type* gt = find_global_type(&probe);
+    return gt && gt->kind == TY_ARRAY;
+}
+
+static bool root_is_pinned(AnnotScan* as, bool global, int off, char* name, int len) {
+    for (int i = 0; i < as->npins; i++) {
+        if (as->pins[i].global != global) {
+            continue;
+        }
+        if (global) {
+            if (as->pins[i].len == len && !memcmp(as->pins[i].name, name, len)) {
+                return true;
+            }
+        } else if (as->pins[i].off == off) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// その根へのドロップが現在の文脈で禁止されているか。ピン満杯で
+// 反復対象を記録できていない借用ループの本体の中では、どの根が
+// 反復対象か分からないため、全ての根を禁止側に倒す
+static bool root_drop_blocked(AnnotScan* as, bool global, int off, char* name, int len) {
+    if (as->unpinned > 0) {
+        return true;
+    }
+    return root_is_pinned(as, global, off, name, len);
+}
+
+static void annot_scan(Node* n, AnnotScan* as);
+
+static void annot_scan_children(Node* n, AnnotScan* as) {
+    annot_scan(n->left_child, as);
+    annot_scan(n->right_child, as);
+    annot_scan(n->cond, as);
+    annot_scan(n->then, as);
+    annot_scan(n->els, as);
+    annot_scan(n->init, as);
+    annot_scan(n->inc, as);
+    annot_scan(n->body, as);
+    annot_scan(n->args, as);
+}
+
+static void annot_scan(Node* n, AnnotScan* as) {
+    if (!n) {
+        return;
+    }
+    if (n->kind == ND_WHILE && (n->pin_off != 0 || n->pin_global)) {
+        // 借用ループ: 本体の中では根へのドロップを付けない
+        annot_scan(n->cond, as);
+        if (as->npins < 32) {
+            as->pins[as->npins].off = n->pin_off;
+            as->pins[as->npins].global = n->pin_global;
+            as->pins[as->npins].name = n->pin_name;
+            as->pins[as->npins].len = n->pin_len;
+            as->npins++;
+            annot_scan(n->then, as);
+            as->npins--;
+        } else {
+            // ピンが満杯でこの反復対象を記録できない。本体の中では
+            // どの根が反復対象か分からないため、部分木全体の
+            // ドロップを禁止する（unpinned が効いている間は
+            // root_drop_blocked が常に真になる）
+            as->unpinned++;
+            annot_scan(n->then, as);
+            as->unpinned--;
+        }
+        annot_scan(n->next, as);
+        return;
+    }
+    if (n->kind == ND_ASSIGN && n->bind_real && !n->multi_bind) {
+        Node* t = n->left_child;
+        if (t->kind == ND_LVAR && t->name) {
+            // 付け替えドロップ: 終了時ドロップ対象の変数は、付け替え
+            // 時点の値もそのスロットの所有である。ただし、その変数を
+            // 反復中の借用ループの本体では解放しない（反復は開始時点
+            // のブロックを読み続ける）
+            if (root_drop_blocked(as, false, t->offset, NULL, 0)) {
+                n->drop_veto = true;
+                n->drop_old = false;
+            } else if (!n->drop_veto && iset_has(as->drop_slots, t->offset)) {
+                n->drop_old = true;
+                n->drop_depth = array_depth(t->type);
+            }
+        } else if (t->kind == ND_GVAR && t->name) {
+            if (root_drop_blocked(as, true, 0, t->name, t->len)) {
+                n->drop_veto = true;
+                n->drop_old = false;
+            } else if (!n->drop_veto && global_droppable(t->name, t->len)) {
+                n->drop_old = true;
+                n->drop_depth = array_depth(t->type);
+            }
+        } else if (t->kind == ND_INDEX) {
+            // 要素の上書きドロップ: 上書きされる要素は、根の変数が
+            // 所有する（根がドロップ対象で、借用ループの本体でない）
+            Type* elem = t->type;
+            if (elem && elem->kind == TY_ARRAY) {
+                Node* root = t;
+                while (root->kind == ND_INDEX) {
+                    root = root->left_child;
+                }
+                if (root->kind == ND_LVAR && root->name
+                        && root_drop_blocked(as, false, root->offset, NULL, 0)) {
+                    n->drop_veto = true;
+                    n->drop_old = false;
+                } else if (root->kind == ND_GVAR && root->name
+                        && root_drop_blocked(as, true, 0, root->name, root->len)) {
+                    n->drop_veto = true;
+                    n->drop_old = false;
+                } else if (!n->drop_veto && root->kind == ND_LVAR && root->name
+                        && iset_has(as->drop_slots, root->offset)) {
+                    n->drop_old = true;
+                    n->drop_depth = array_depth(elem);
+                } else if (!n->drop_veto && root->kind == ND_GVAR && root->name
+                        && global_droppable(root->name, root->len)) {
+                    n->drop_old = true;
+                    n->drop_depth = array_depth(elem);
+                }
+            }
+        }
+    }
+    if (n->kind == ND_APPEND && n->append_checked) {
+        // 成長時の古いブロック解放: 根の変数が所有し、借用ループの
+        // 本体でない場合だけ（浅い解放: 要素は新しいブロックへ移る）
+        Node* root = n->left_child;
+        while (root && root->kind == ND_INDEX) {
+            root = root->left_child;
+        }
+        if (root && root->kind == ND_LVAR && root->name
+                && root_drop_blocked(as, false, root->offset, NULL, 0)) {
+            n->drop_veto = true;
+            n->append_free_old = false;
+        } else if (root && root->kind == ND_GVAR && root->name
+                && root_drop_blocked(as, true, 0, root->name, root->len)) {
+            n->drop_veto = true;
+            n->append_free_old = false;
+        } else if (!n->drop_veto && root && root->kind == ND_LVAR && root->name
+                && iset_has(as->drop_slots, root->offset)) {
+            n->append_free_old = true;
+        } else if (!n->drop_veto && root && root->kind == ND_GVAR && root->name
+                && global_droppable(root->name, root->len)) {
+            n->append_free_old = true;
+        }
+    }
+    annot_scan_children(n, as);
+    annot_scan(n->next, as);
+}
+
+static void drop_analysis(Function* prog) {
+    // 状態を作り直す（同一プロセスで複数回コンパイルされても、
+    // 前のソースの判定が残らないように）
+    while (fn_taints) {
+        FnTaint* t = fn_taints;
+        fn_taints = t->next;
+        while (t->slots) {
+            IntSet* s = t->slots;
+            t->slots = s->next;
+            free(s);
+        }
+        free(t);
+    }
+    while (tainted_globals) {
+        NameSet* s = tainted_globals;
+        tainted_globals = s->next;
+        free(s);
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        fn->drop_vars = NULL;
+        for (int i = 0; i < 6; i++) {
+            fn->param_escape[i] = false;
+        }
+    }
+    compute_summaries(prog);
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn_body_checked(fn)) {
+            continue;
+        }
+        TaintScan ts;
+        ts.fn = fn;
+        taint_scan_list(fn->body, &ts);
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn_body_checked(fn)) {
+            continue;
+        }
+        IntSet* taints = NULL;
+        for (FnTaint* t = fn_taints; t; t = t->next) {
+            if (t->fn == fn) {
+                taints = t->slots;
+                break;
+            }
+        }
+        AnnotScan as;
+        as.fn = fn;
+        as.drop_slots = NULL;
+        as.npins = 0;
+        as.unpinned = 0;
+        for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
+            if (iset_has(taints, dv->offset) || is_borrow_local(fn, dv->offset)) {
+                continue;
+            }
+            iset_add(&as.drop_slots, dv->offset);
+            DropVar* nd = calloc(1, sizeof(DropVar));
+            nd->offset = dv->offset;
+            nd->type = dv->type;
+            nd->next = fn->drop_vars;
+            fn->drop_vars = nd;
+        }
+        annot_scan(fn->body, &as);
+        while (as.drop_slots) {
+            IntSet* s = as.drop_slots;
+            as.drop_slots = s->next;
+            free(s);
+        }
+    }
+}
+
 void typecheck(Function* prog) {
     functions = prog;
     // 同名・同じ引数シグネチャの再定義を止める（step 91）。実体化で
@@ -4674,6 +5784,12 @@ void typecheck(Function* prog) {
         DefName* d = global_defs;
         global_defs = d->next;
         free(d);
+    }
+    // Drop（step 101）の借用記録もコンパイル単位ごとに作り直す
+    while (borrow_vars) {
+        BorrowVar* b = borrow_vars;
+        borrow_vars = b->next;
+        free(b);
     }
     // 未定義変数の検出（step 79）に備え、先に全関数の代入を集める。
     // グローバルはプログラム全体が対象（前方参照を許すため）
@@ -4733,4 +5849,7 @@ void typecheck(Function* prog) {
             check_init(fn);
         }
     }
+    // Drop（step 101）の後段解析: エスケープ要約・汚染判定・解放の
+    // 注釈付け。本体検査が全て終わったこの時点でだけ可能
+    drop_analysis(prog);
 }

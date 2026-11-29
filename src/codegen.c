@@ -12,6 +12,7 @@ static void gen_rax(Node* node);
 static void gen_discard(Node* node);
 static void gen_push(Node* node);
 static void gen_rax_num(Node* node);
+static void emit_free_array_call(int depth);
 static bool fits_imm32(long val);
 static void emit_divmod_adjust(bool is_mod);
 static Function* find_plain_function(char* name, int len);
@@ -29,6 +30,14 @@ static int continue_label = -1;
 // 生成中の関数がラムダの場合、その環境ポインタ退避スロットのオフセット。
 // ラムダでなければ 0（捕捉変数や環境経由の捕捉は現れない）
 static int current_env_offset = 0;
+
+// 生成中の関数（step 101）。return の終了時ドロップが、その関数の
+// ドロップ対象スロットを引くために使う
+static Function* cg_current_fn = NULL;
+
+// __rt_spell_free_array を出すかどうか（step 101。到達可能性の
+// 走査と生成の両方から立てるため、ここで宣言する）
+static int cg_used_free_array;
 
 // 関数呼び出しの引数レジスタ（System V ABI の順）
 static char* arg_regs[] = {
@@ -411,6 +420,17 @@ static void gen_assign(Node* node) {
     gen(node->right_child);
     printf("  pop rdi\n");
     printf("  pop rax\n");
+    if (node->drop_old) {
+        // 要素の上書きドロップ（step 101）: 格納の直前に、上書き
+        // される要素の現在の値を解放する。右辺は束縛コピー済みで
+        // 独立しているため、右辺の評価後に解放しても壊れない
+        printf("  push rdi\n");
+        printf("  push rax\n");
+        printf("  mov rdi, [rax]\n");
+        emit_free_array_call(node->drop_depth);
+        printf("  pop rax\n");
+        printf("  pop rdi\n");
+    }
     printf("  mov [rax], rdi\n");
     printf("  push rdi\n");
 }
@@ -515,6 +535,13 @@ static void gen_append(Node* node) {
     printf("  mov [rax+8], r14\n");
     printf("  add rax, 16\n");
     printf("  mov [rbx], rax\n");
+    if (node->append_free_old) {
+        // 成長で要らなくなった古いブロックだけを解放する（step 101。
+        // 浅い解放: 要素は新しいブロックへ移し済みで、所有も移って
+        // いる）。r13 は古いブロックの要素0の位置
+        printf("  lea rdi, [r13-16]\n");
+        emit_call(new_label(), NULL, 4, "free");
+    }
     printf("  jmp .Lappend_done%d\n", label);
     printf(".Lappend_fast%d:\n", label);
     printf("  mov [r13+r14*8], r12\n");
@@ -1031,6 +1058,24 @@ static int copy_depth(Type* t) {
     return depth > 0 ? depth - 1 : 0;
 }
 
+// 配列の決定的解放 Drop（step 101）: rdi に入っている配列
+// （要素0の位置。0 なら何もしない）を深さ depth で解放する
+// 呼び出しを出す。深さの規約は束縛コピーと同じ（段数 - 1）
+static void emit_free_array_call(int depth) {
+    printf("  mov rsi, %d\n", depth);
+    emit_call(new_label(), NULL, 21, "__rt_spell_free_array");
+    cg_used_free_array = 1;
+}
+
+// 関数終了時のドロップ: fn のドロップ対象スロットを全て解放する。
+// 呼び出し側が戻り値の退避（push / pop）を担当する
+static void emit_exit_drops(Function* fn) {
+    for (DropVar* dv = fn->drop_vars; dv; dv = dv->next) {
+        printf("  mov rdi, [rbp-%d]\n", dv->offset);
+        emit_free_array_call(copy_depth(dv->type));
+    }
+}
+
 // 束縛コピー（step 96）: 子の値を rax で評価し、配列の構造複製に
 // 置き換える。深さは型検査が付けた静的な型から決める
 static void gen_rax_copy(Node* node) {
@@ -1087,12 +1132,31 @@ static void gen_rax_assign(Node* node) {
         // 単純なローカル代入: アドレスは rbp からの定数オフセットで副作用が
         // ないため、右辺を rax で評価してそのままストアできる
         gen_rax(node->right_child);
+        if (node->drop_old) {
+            // 付け替えドロップ（step 101）: 格納の直前に、スロットの
+            // 現在の値を解放する。右辺は評価済みで rax にあり、
+            // 束縛コピーで独立しているため解放と競合しない
+            printf("  push rax\n");
+            printf("  mov rdi, [rbp-%d]\n", left->offset);
+            emit_free_array_call(node->drop_depth);
+            printf("  pop rax\n");
+        }
         printf("  mov [rbp-%d], rax\n", left->offset);
         return;
     }
     if (left->kind == ND_GVAR) {
         // グローバルのアドレスも同様に副作用がない
         gen_rax(node->right_child);
+        if (node->drop_old) {
+            // 付け替えドロップ（step 101）。グローバルの初期値は
+            // .bss の 0 で、解放ヘルパは何もしない
+            printf("  push rax\n");
+            printf("  mov rdi, ");
+            print_global_ref(left->len, left->name);
+            printf("\n");
+            emit_free_array_call(node->drop_depth);
+            printf("  pop rax\n");
+        }
         printf("  mov ");
         print_global_ref(left->len, left->name);
         printf(", rax\n");
@@ -1107,6 +1171,18 @@ static void gen_rax_assign(Node* node) {
 
 static void gen_rax_return(Node* node) {
     gen_rax(node->left_child);
+    if (node->ret_move_offset) {
+        // 所有移転で返すローカルは、終了時ドロップで解放されない
+        // ようスロットを空にしておく（step 101）
+        printf("  mov qword ptr [rbp-%d], 0\n", node->ret_move_offset);
+    }
+    if (cg_current_fn && cg_current_fn->drop_vars) {
+        // 終了時ドロップ（step 101）: 戻り値を退避してから、この
+        // 関数のドロップ対象スロットを全て解放する
+        printf("  push rax\n");
+        emit_exit_drops(cg_current_fn);
+        printf("  pop rax\n");
+    }
     printf("  mov rsp, rbp\n");
     printf("  pop rbp\n");
     printf("  ret\n");
@@ -1748,6 +1824,52 @@ static void emit_rt_copy_array() {
     printf("  ret\n");
 }
 
+// 配列ブロックの決定的解放（step 101）: rdi = 要素0の位置
+// （0 なら何もしない）、rsi = 内側の配列をあと何段解放するか。
+// __rt_spell_copy_array の鏡像で、要素の配列を再帰的に解放してから
+// ブロック自身（要素0の16バイト手前）を free する
+static void emit_rt_free_array() {
+    printf("__rt_spell_free_array:\n");
+    printf("  test rdi, rdi\n");
+    printf("  jne .Lrt_free_go\n");
+    printf("  ret\n");
+    printf(".Lrt_free_go:\n");
+    printf("  push rbp\n");
+    printf("  mov rbp, rsp\n");
+    printf("  push rbx\n");
+    printf("  push r12\n");
+    printf("  push r13\n");
+    printf("  push r14\n");
+    printf("  push r15\n");
+    printf("  sub rsp, 8\n");
+    printf("  mov rbx, rdi\n");
+    printf("  mov r15, rsi\n");
+    printf("  mov r12, [rdi-8]\n");
+    printf("  cmp r15, 0\n");
+    printf("  je .Lrt_free_block\n");
+    printf("  xor r14, r14\n");
+    printf(".Lrt_free_loop:\n");
+    printf("  cmp r14, r12\n");
+    printf("  jae .Lrt_free_block\n");
+    printf("  mov rdi, [rbx+r14*8]\n");
+    printf("  mov rsi, r15\n");
+    printf("  sub rsi, 1\n");
+    printf("  call __rt_spell_free_array\n");
+    printf("  inc r14\n");
+    printf("  jmp .Lrt_free_loop\n");
+    printf(".Lrt_free_block:\n");
+    printf("  lea rdi, [rbx-16]\n");
+    printf("  call free\n");
+    printf("  add rsp, 8\n");
+    printf("  pop r15\n");
+    printf("  pop r14\n");
+    printf("  pop r13\n");
+    printf("  pop r12\n");
+    printf("  pop rbx\n");
+    printf("  pop rbp\n");
+    printf("  ret\n");
+}
+
 static void emit_runtime_helpers(int used) {
     if (used & ((1 << BUILTIN_READ_FILE_CHARS) | (1 << BUILTIN_WRITE_FILE_CHARS) | (1 << BUILTIN_STDERR_CHARS))) {
         emit_rt_chars_to_bytes();
@@ -1818,6 +1940,14 @@ static void walk_reachable(Node* node) {
             // 束縛コピー（step 96）も同じヘルパが要る
             cg_used_copy_array = 1;
         }
+        if (n->kind == ND_ASSIGN && n->drop_old) {
+            // 付け替え・要素の上書きドロップ（step 101）
+            cg_used_free_array = 1;
+        }
+        if (n->kind == ND_APPEND && n->append_free_old) {
+            // append の成長時の古いブロック解放（step 101）
+            cg_used_free_array = 1;
+        }
         if (n->kind == ND_FUNCALL) {
             if (n->builtin) {
                 cg_used_builtins |= 1 << n->builtin;
@@ -1878,6 +2008,10 @@ static void mark_function(Function* fn) {
         return;
     }
     fn->reachable = true;
+    if (fn->drop_vars) {
+        // 終了時ドロップ（step 101）が解放ヘルパを使う
+        cg_used_free_array = 1;
+    }
     walk_reachable(fn->body);
 }
 
@@ -1885,6 +2019,7 @@ static void mark_reachable(Function* prog) {
     cg_functions = prog;
     cg_used_builtins = 0;
     cg_used_copy_array = 0;
+    cg_used_free_array = 0;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass) {
             continue;
@@ -1942,6 +2077,7 @@ void codegen(Function* prog) {
             printf("  mov [rip + __spell_argc], rdi\n");
             printf("  mov [rip + __spell_argv], rsi\n");
         }
+        cg_current_fn = prog;
         printf("  push rbp\n");
         printf("  mov rbp, rsp\n");
         printf("  sub rsp, %d\n", prog->stack_size);
@@ -1976,10 +2112,24 @@ void codegen(Function* prog) {
             printf("  mov [rbp-%d], rax\n", (i+1)*8);
             cg_used_copy_array = 1;
         }
+        // Drop（step 101）: ドロップ対象のローカルスロットを 0 で
+        // 初期化する。0 は「何も所有していない」で、解放ヘルパは
+        // 何もしない。条件付きで束縛される変数でも、束縛前の値が
+        // 解放されることはない（ドロップフラグの代わり）。引数の
+        // スロットは引数の保存と束縛コピーが済んでいるため触らない
+        for (DropVar* dv = prog->drop_vars; dv; dv = dv->next) {
+            if (dv->offset > prog->nparams * 8) {
+                printf("  mov qword ptr [rbp-%d], 0\n", dv->offset);
+            }
+        }
         Node* tail = prog->body;
         while (tail) {
             gen_discard(tail);
             tail = tail->next;
+        }
+        if (prog->drop_vars) {
+            // 末尾まで落ちた場合の終了時ドロップ（step 101）
+            emit_exit_drops(prog);
         }
         if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // C の main と同じく、末尾まで落ちたら 0 を返す。return 文は
@@ -1994,5 +2144,8 @@ void codegen(Function* prog) {
     emit_runtime_helpers(cg_used_builtins);
     if (cg_used_copy_array) {
         emit_rt_copy_array();
+    }
+    if (cg_used_free_array) {
+        emit_rt_free_array();
     }
 }

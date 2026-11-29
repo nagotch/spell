@@ -249,6 +249,14 @@ def t112() { v = [1, 2, 3]; r = bump98(v); return r * 1000 + v[0]; }
 // step 98: リテラル（一時値）の反復は従来どおり
 def t113() { s = 0; for x in [1, 2, 3] { x = 99; s = s + 1; } return s; }
 
+// step 101: 借用ループの本体での付け替え・要素の上書きは、反復中
+// のブロックを解放しない（反復は開始時点のブロックを見続ける）
+def t114() { a = [1, 2, 3]; n = 0; for x in a { n = n + 1; a = [9, 9]; } return n * 100 + a.len * 10 + a[0]; }
+def t115() { a = [[1], [2], [3]]; for row in a { a[0] = [42]; } return a[0][0] * 10 + a[1][0]; }
+// step 101: 複数代入の一時スロットは対象の現在の値を別名で持つ
+// ため、束縛ではドロップしない（交換の意味論が保たれる）
+def t116() { a = [[1]]; b = [[2]]; a, b = b, a; a[0][0] = 9; b[0][0] = 7; return a[0][0] * 10 + b[0][0]; }
+
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
 def t077() { s = "abc"; n = 0; for x in s { n = n + x.len; } return n; }
@@ -675,6 +683,9 @@ def main() {
     mark(111); fails=fails+check(t111(), 99);
     mark(112); fails=fails+check(t112(), 234001);
     mark(113); fails=fails+check(t113(), 3);
+    mark(114); fails=fails+check(t114(), 329);
+    mark(115); fails=fails+check(t115(), 422);
+    mark(116); fails=fails+check(t116(), 97);
 
     print_str("done"); putchar(10);
     return fails > 0;

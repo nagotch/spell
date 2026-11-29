@@ -239,6 +239,17 @@ def t163() { a = [[1]]; b = [[2]]; a, b = b, a; a[0][0] = 9; return b[0][0] * 10
 // されて新しい配列に入るので、結果への書き換えは元へ届かない
 def t164() { a = [[1], [2]]; b = [r for r in a]; b[0][0] = 99; return a[0][0] * 10 + b[0][0]; }
 
+// step 101: Drop（決定的解放）。解放が観測可能な意味論を変えない
+// ことの回帰テスト群。値は step 100 以前と同一でなければならない
+def t165() { a = [[1, 2], [3, 4]]; i = 0; while i < 100 { a = [[i, i + 1], [i + 2, i + 3]]; i = i + 1; } return a[0][0] * 1000 + a[0][1] * 100 + a[1][0] * 10 + a[1][1]; }
+def t166() { a = [[1], [2], [3]]; a[0] = a[2]; a[1] = a[1]; a[2] = a[0]; a[0][0] = 42; return a[0][0] * 100 + a[1][0] * 10 + a[2][0]; }
+def t167() { g = [[0; 3]; 3]; i = 0; while i < 3 { g[i] = [i + 1; 3]; i = i + 1; } g[1] = g[0]; g[0][0] = 99; return g[0][0] * 100 + g[1][0] * 10 + g[2][2]; }
+def t168() { a = [0; 2]; i = 0; while i < 50 { a.append(i); i = i + 1; } b = [0; 2]; p = &b; j = 0; while j < 50 { b.append(j); j = j + 1; } return a.len * 100000 + b.len * 100 + (*p).len; }
+def t169() { a = [1, 2, 3]; q = &a[0]; a = [9, 9]; return (*q) * 100 + a[0] * 10 + a[1]; }
+def setfirst101(p) { (*p)[0] = 99; }
+def t170() { a = [1, 2, 3]; setfirst101(&a); a = [7, 7]; setfirst101(&a); b = [5, 5, 5]; setfirst101(&b); return a[0] * 100 + a[1] * 10 + b[0]; }
+def t171() { a = [[1], [2]]; b = [r for r in a]; b[0] = [42]; b[1][0] = 77; return a[0][0] * 1000 + a[1][0] * 100 + b[0][0] * 10 + b[1][0]; }
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -416,6 +427,13 @@ def main() {
     mark(162); fails=fails+check(t162(), 212);
     mark(163); fails=fails+check(t163(), 19);
     mark(164); fails=fails+check(t164(), 109);
+    mark(165); fails=fails+check(t165(), 110112);
+    mark(166); fails=fails+check(t166(), 4223);
+    mark(167); fails=fails+check(t167(), 9913);
+    mark(168); fails=fails+check(t168(), 5205252);
+    mark(169); fails=fails+check(t169(), 199);
+    mark(170); fails=fails+check(t170(), 10069);
+    mark(171); fails=fails+check(t171(), 1697);
 
     print_str("done"); putchar(10);
     return fails > 0;
