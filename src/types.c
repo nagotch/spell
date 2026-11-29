@@ -4,6 +4,7 @@
 // 型そのものの道具: 型の比較・表示・変換と、グローバル変数の型表。
 
 Type ty_int = { TY_INT, NULL };
+Type ty_inf = { TY_INF, NULL };
 Type ty_char = { TY_CHAR, NULL };
 Type ty_array = { TY_ARRAY, NULL };
 Type ty_unknown = { TY_UNKNOWN, NULL };
@@ -87,6 +88,9 @@ static char* type_text_write(Type* type, char* p) {
     switch (type->kind) {
         case TY_INT:
             p += sprintf(p, "int");
+            break;
+        case TY_INF:
+            p += sprintf(p, "inf");
             break;
         case TY_CHAR:
             p += sprintf(p, "char");

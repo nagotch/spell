@@ -102,6 +102,13 @@ def t101() { 2 * 3 ** 2; }
 def t102() { e = 0 - 3; 5 ** e; }
 def t103() { x = 3; x **= 4; x; }
 def t104() { a = 3; b = 5; a ** b; }
+def t105() { a: inf = INF; r = 0; if (a + 5 == INF) { r = r + 1; } if (a - 5 == INF) { r = r + 2; } if (5 - a == -INF) { r = r + 4; } if (-a + 5 == -INF) { r = r + 8; } b: inf = 4611686018427387903; if (b + b == INF) { r = r + 16; } if (b + 1 == INF) { r = r + 32; } c: inf = 7; if (c + 1 == 8) { r = r + 64; } return r; }
+def t106() { r = 0; if (INF * 2 == INF) { r = r + 1; } if (INF * -2 == -INF) { r = r + 2; } if (INF * INF == INF) { r = r + 4; } if (-INF * INF == -INF) { r = r + 8; } if (INF / 2 == INF) { r = r + 16; } if (INF / -2 == -INF) { r = r + 32; } if (5 / INF == 0) { r = r + 64; } if (5 % INF == 5) { r = r + 128; } if (INF % 3 == 1) { r = r + 256; } a: inf = 7; if (a / 2 == 3) { r = r + 512; } if (a % 2 == 1) { r = r + 1024; } if (a * 3 == 21) { r = r + 2048; } return r; }
+def addinf(x: inf, y: int) -> inf { return x + y; }
+def t107() { r = 0; v: inf = 42; if (v == 42) { r = r + 1; } if (addinf(10, 5) == 15) { r = r + 2; } if (addinf(INF, 5) == INF) { r = r + 4; } w: inf = 9223372036854775807; if (w == INF) { r = r + 8; } z: inf = -9223372036854775807; if (z == -INF) { r = r + 16; } if (int(INF) == 4611686018427387904) { r = r + 32; } if (int(-INF) == -4611686018427387904) { r = r + 64; } q = inf(5); if (q + 1 == 6) { r = r + 128; } return r; }
+def t108() { r = 0; if (min(INF, 3) == 3) { r = r + 1; } if (max(-INF, 3) == 3) { r = r + 2; } if (min(3, INF) == 3) { r = r + 4; } if (abs(-INF) == INF) { r = r + 8; } if (abs(INF) == INF) { r = r + 16; } a: inf = -7; if (abs(a) == 7) { r = r + 32; } if (INF > 4611686018427387903) { r = r + 64; } if (-INF < 0) { r = r + 128; } if (INF == INF) { r = r + 256; } if (INF != -INF) { r = r + 512; } return r; }
+def t109() { x: inf = 10; x += 5; r = 0; if (x == 15) { r = r + 1; } x += INF; if (x == INF) { r = r + 2; } x -= 5; if (x == INF) { r = r + 4; } x *= 2; if (x == INF) { r = r + 8; } x = 100; x /= 3; if (x == 33) { r = r + 16; } x %= 7; if (x == 5) { r = r + 32; } return r; }
+def t110() { n = 5; dp = [INF] * (n + 1); dp[0] = 0; i = 1; while (i <= n) { j = 0; while (j < i) { dp[i] = min(dp[i], dp[j] + i); j = j + 1; } i = i + 1; } return int(dp[n]); }
 
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
@@ -220,6 +227,12 @@ def main() {
     mark(102); fails=fails+check(t102(), 0);
     mark(103); fails=fails+check(t103(), 81);
     mark(104); fails=fails+check(t104(), 243);
+    mark(105); fails=fails+check(t105(), 127);
+    mark(106); fails=fails+check(t106(), 4095);
+    mark(107); fails=fails+check(t107(), 255);
+    mark(108); fails=fails+check(t108(), 1023);
+    mark(109); fails=fails+check(t109(), 63);
+    mark(110); fails=fails+check(t110(), 5);
 
     print_str("done"); putchar(10);
     return fails > 0;

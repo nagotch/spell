@@ -1046,6 +1046,7 @@ class Dict<K, V> {
 
 // Dict の既定値ファクトリ（型ごとのゼロ値）
 def zero_int() -> int { return 0; }
+def zero_inf() -> inf { return 0; }
 def zero_bool() -> bool { return 1 == 0; }
 def zero_str() -> str { return ""; }
 def zero_pos2() -> Pos2 { return Pos2(0, 0); }
@@ -1059,6 +1060,22 @@ def zero_array() { return []; }
 def abs(x: int) -> int {
     if (x < 0) { return -x; }
     return x;
+}
+
+// 絶対値（inf 用、step 112）。abs(-INF) は INF になる（符号反転は
+// 飽和演算なので、そのまま書ける）
+def abs(x: inf) -> inf {
+    if (x < 0) { return -x; }
+    return x;
+}
+
+// inf 型の値の文字列化（step 112）。コンパイラが表示の変換地点
+// （print / f-string / put / `__str__`）から呼ぶ。有限値は内部表現
+// の数値として int に直してから、int の __str__ に任せる
+def __inf_str(x: inf) -> str {
+    if (x == INF) { return "inf"; }
+    if (x == -INF) { return "-inf"; }
+    return int(x).__str__();
 }
 
 // 文字コード n から、長さ1の文字列を作る（`s[i]` で取り出す
