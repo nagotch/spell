@@ -1238,6 +1238,14 @@ static Node* assign() {
                 multi->offset = locals->offset;
             }
         }
+        // Drop（step 101 残件）: 束縛対象の古い値を束縛前に退避する
+        // 隠しスロット。一時スロットの直後に値の個数だけ確保する
+        for (int i = 0; i < nvalues; i++) {
+            register_any();
+            if (i == 0) {
+                multi->save_offset = locals->offset;
+            }
+        }
         return multi;
     }
     if (suppress_anno ? annotation_ahead() && consume(":") : consume(":")) {

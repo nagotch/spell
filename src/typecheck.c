@@ -4221,6 +4221,18 @@ static Type* check_comprehension(Node* node, Type* expected) {
     return result_t;
 }
 
+// 複数代入の束縛対象（変数）を読み取るノードを新しく作る。古い値の
+// 退避用で、対象ノード自体は束縛の左辺として使うため共有しない
+static Node* multi_target_read(Node* target) {
+    Node* r = create_node(target->kind);
+    r->offset = target->offset;
+    r->name = target->name;
+    r->len = target->len;
+    r->type = target->type;
+    r->tok = target->tok;
+    return r;
+}
+
 // 複数代入: 値を全部評価して一時置き場へ退避し、それから対象へ1つずつ代入する
 static Type* check_multiassign(Node* node) {
     int i = 0;
@@ -4240,6 +4252,10 @@ static Type* check_multiassign(Node* node) {
         *tail = a;
         tail = &a->next;
     }
+    // 束縛は先に全部作って検査する（退避と解放の合成を、束縛の前後に
+    // 差し込むため）
+    int n = node->array_len;
+    Node** binds = calloc(n > 0 ? n : 1, sizeof(Node*));
     i = 0;
     for (Node* target = node->body; target; target = target->next, i++) {
         Node* slot = create_node(ND_LVAR);
@@ -4248,12 +4264,111 @@ static Type* check_multiassign(Node* node) {
         a->left_child = target;
         a->right_child = slot;
         // Drop（step 101）: 一時スロットが対象の現在の値を別名で
-        // 持つため、この束縛では付け替えドロップをしない
+        // 持つため、この束縛では付け替えドロップをしない。古い値の
+        // 解放は下の退避＋事後解放が担う
         a->multi_bind = true;
         check_node(a);
-        *tail = a;
-        tail = &a->next;
+        binds[i] = a;
     }
+    // Drop（step 101 残件）: 配列型の変数対象については、束縛の前に
+    // 現在の値（ポインタ）を隠しスロットへ退避し、束縛が全部終わって
+    // から退避した値を解放する。束縛はコピーで行われるため、古い値
+    // そのものが新しい束縛に取り込まれることはなく（読み取られる
+    // だけ）、束縛完了時点で退避した値はどこからも参照されていない。
+    // 退避は右辺の評価（一時置き場への退避）が済んだ後なので、右辺の
+    // 評価順は乱さない。同じ変数が対象に2回現れる場合は退避を1つに
+    // まとめ、二重解放を避ける。解放の可否は後段解析が multi_free の
+    // 印を見て、通常の付け替えドロップと同じ条件で判定する。添え字・
+    // フィールド対象は、束縛前にアドレスを評価すると評価順が変わる
+    // ため対象にしない（従来どおり漏れる）
+    Node* saves = NULL;
+    Node** stail = &saves;
+    Node* frees = NULL;
+    Node** ftail = &frees;
+    if (node->save_offset != 0) {
+        int* saved_off = calloc(n > 0 ? n : 1, sizeof(int));
+        char** saved_name = calloc(n > 0 ? n : 1, sizeof(char*));
+        int* saved_len = calloc(n > 0 ? n : 1, sizeof(int));
+        bool* saved_global = calloc(n > 0 ? n : 1, sizeof(bool));
+        int nsaved = 0;
+        for (i = 0; i < n; i++) {
+            Node* a = binds[i];
+            if (!a || a->kind != ND_ASSIGN) {
+                continue;
+            }
+            Node* t = a->left_child;
+            if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
+                    || !t->type || t->type->kind != TY_ARRAY) {
+                continue;
+            }
+            bool dup = false;
+            for (int j = 0; j < nsaved; j++) {
+                if (saved_global[j] != (t->kind == ND_GVAR)) {
+                    continue;
+                }
+                if (saved_global[j]) {
+                    if (saved_len[j] == t->len
+                            && !memcmp(saved_name[j], t->name, t->len)) {
+                        dup = true;
+                        break;
+                    }
+                } else if (saved_off[j] == t->offset) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) {
+                continue;
+            }
+            saved_global[nsaved] = (t->kind == ND_GVAR);
+            saved_off[nsaved] = t->offset;
+            saved_name[nsaved] = t->name;
+            saved_len[nsaved] = t->len;
+            Node* sslot = create_node(ND_LVAR);
+            sslot->offset = node->save_offset + nsaved * 8;
+            Node* sa = create_node(ND_ASSIGN);
+            sa->left_child = sslot;
+            sa->right_child = multi_target_read(t);
+            sa->multi_save = true;
+            sa->tok = node->tok;
+            *stail = sa;
+            stail = &sa->next;
+            Node* fslot = create_node(ND_LVAR);
+            fslot->offset = node->save_offset + nsaved * 8;
+            Node* fa = create_node(ND_ASSIGN);
+            fa->left_child = fslot;
+            Node* zero = create_node(ND_NUM);
+            zero->val = 0;
+            fa->right_child = zero;
+            fa->multi_free = true;
+            fa->mf_global = (t->kind == ND_GVAR);
+            fa->mf_off = t->offset;
+            fa->mf_name = t->name;
+            fa->mf_len = t->len;
+            fa->drop_depth = array_depth(t->type);
+            fa->tok = node->tok;
+            *ftail = fa;
+            ftail = &fa->next;
+            nsaved++;
+        }
+        free(saved_off);
+        free(saved_name);
+        free(saved_len);
+        free(saved_global);
+    }
+    *tail = saves;
+    for (Node* s = saves; s; s = s->next) {
+        tail = &s->next;
+    }
+    for (i = 0; i < n; i++) {
+        *tail = binds[i];
+        tail = &binds[i]->next;
+    }
+    free(binds);
+    // 解放は本体の連鎖に入れず、ブロックの値（最後の束縛の値）を
+    // 保ったまま codegen が本体の後に生成できるよう、別に持つ
+    node->drop_frees = frees;
+    node->multi_assign = true;
     node->kind = ND_BLOCK;
     node->body = head;
     return &ty_unknown;
@@ -5598,6 +5713,197 @@ static void annot_scan_children(Node* n, AnnotScan* as) {
     annot_scan(n->args, as);
 }
 
+// 複数代入の対象の同一性（ローカルはオフセット、グローバルは名前）
+static bool multi_same_var(bool g1, int o1, char* n1, int l1,
+                           bool g2, int o2, char* n2, int l2) {
+    if (g1 != g2) {
+        return false;
+    }
+    if (g1) {
+        return l1 == l2 && !memcmp(n1, n2, l1);
+    }
+    return o1 == o2;
+}
+
+typedef struct {
+    bool global;
+    int off;
+    char* name;
+    int len;
+    int save_off;
+    Node* free_node;
+    int refs;
+} MultiOld;
+
+// 複数代入ブロックの後段処理: 束縛コピーを所有の移転（ムーブ）に
+// 置き換えられる束縛を判定する。
+//  - 一時スロットが右辺の評価で作られたばかりの値を持つ場合は、
+//    一時スロットがその値を単独で所有しているのでムーブする
+//  - 一時スロットが束縛対象自身の古い値と別名で、その値が右辺全体
+//    でちょうど1回だけ現れる場合は、退避した古い値をムーブで
+//    受け渡し、その古い値の解放を取り消す。受け渡しは、元の対象が
+//    解放可能な場合（無汚染で、借用ループのピンでない）だけにする
+// それ以外は従来どおり束縛コピーのままにする
+static void annot_multiassign(Node* block, AnnotScan* as) {
+    int n = block->array_len;
+    if (n <= 0) {
+        return;
+    }
+    Node** temps = calloc(n, sizeof(Node*));
+    Node** binds = calloc(n, sizeof(Node*));
+    MultiOld* olds = calloc(n, sizeof(MultiOld));
+    int ntemp = 0, nbind = 0, nold = 0;
+    for (Node* s = block->body; s; s = s->next) {
+        if (s->kind != ND_ASSIGN) {
+            continue;
+        }
+        if (s->multi_bind) {
+            if (nbind < n) {
+                binds[nbind++] = s;
+            }
+        } else if (s->multi_save) {
+            Node* r = s->right_child;
+            if (!r || nold >= n) {
+                continue;
+            }
+            MultiOld* o = &olds[nold++];
+            o->global = (r->kind == ND_GVAR);
+            o->off = r->offset;
+            o->name = r->name;
+            o->len = r->len;
+            o->save_off = s->left_child ? s->left_child->offset : 0;
+        } else if (!s->bind_real && s->left_child
+                && s->left_child->kind == ND_LVAR) {
+            if (ntemp < n) {
+                temps[ntemp++] = s;
+            }
+        }
+    }
+    for (Node* f = block->drop_frees; f; f = f->next) {
+        if (!f->multi_free) {
+            continue;
+        }
+        for (int j = 0; j < nold; j++) {
+            if (multi_same_var(olds[j].global, olds[j].off, olds[j].name,
+                               olds[j].len, f->mf_global, f->mf_off,
+                               f->mf_name, f->mf_len)) {
+                olds[j].free_node = f;
+                break;
+            }
+        }
+    }
+    // 右辺全体で、各対象の古い値が素の読み取りとして何回現れるか
+    for (int k = 0; k < ntemp; k++) {
+        Node* v = temps[k]->right_child;
+        if (!v || (v->kind != ND_LVAR && v->kind != ND_GVAR)) {
+            continue;
+        }
+        for (int j = 0; j < nold; j++) {
+            if (multi_same_var(olds[j].global, olds[j].off, olds[j].name,
+                               olds[j].len, v->kind == ND_GVAR, v->offset,
+                               v->name, v->len)) {
+                olds[j].refs++;
+                break;
+            }
+        }
+    }
+    for (int k = 0; k < nbind; k++) {
+        Node* b = binds[k];
+        if (b->kind != ND_ASSIGN || k >= ntemp) {
+            continue;
+        }
+        Node* rhs = b->right_child;
+        if (!rhs || rhs->kind != ND_COPY) {
+            continue;
+        }
+        Node* core = rhs->left_child;
+        if (!core || core->kind != ND_LVAR
+                || core->offset != block->offset + k * 8) {
+            continue;
+        }
+        Node* v = temps[k]->right_child;
+        if (!v) {
+            continue;
+        }
+        if (rhs_is_owned_fresh(v)) {
+            b->right_child = core;
+            b->multi_move = true;
+            continue;
+        }
+        if ((v->kind != ND_LVAR && v->kind != ND_GVAR)
+                || (b->left_child->kind != ND_LVAR
+                    && b->left_child->kind != ND_GVAR)) {
+            continue;
+        }
+        for (int j = 0; j < nold; j++) {
+            if (!multi_same_var(olds[j].global, olds[j].off, olds[j].name,
+                                olds[j].len, v->kind == ND_GVAR, v->offset,
+                                v->name, v->len)) {
+                continue;
+            }
+            if (olds[j].refs == 1) {
+                bool eligible;
+                if (olds[j].global) {
+                    eligible = global_droppable(olds[j].name, olds[j].len)
+                        && !root_drop_blocked(as, true, 0, olds[j].name,
+                                              olds[j].len);
+                } else {
+                    eligible = iset_has(as->drop_slots, olds[j].off)
+                        && !root_drop_blocked(as, false, olds[j].off,
+                                              NULL, 0);
+                }
+                if (eligible) {
+                    Node* rd = create_node(ND_LVAR);
+                    rd->offset = olds[j].save_off;
+                    rd->type = v->type;
+                    rd->tok = b->tok;
+                    b->right_child = rd;
+                    b->multi_move = true;
+                    if (olds[j].free_node) {
+                        olds[j].free_node->multi_free = false;
+                    }
+                }
+            }
+            break;
+        }
+    }
+    // 重複対象の上書きドロップ: 同じ変数が対象に2回以上現れる場合、
+    // 2回目以降の束縛は、先行する束縛がスロットへ入れた値を上書き
+    // する。複数代入の束縛は multi_bind のため付け替えドロップが
+    // 付かず、その値が漏れていた。右辺は全て束縛前に評価され切って
+    // おり、束縛と束縛の間にユーザーのコードは走らないため、先行
+    // 束縛が入れた値はスロットが排他的に所有している（作りたての
+    // ムーブ・コピー・退避した古い値のムーブのいずれでも）。通常の
+    // 付け替えドロップと同じく、格納の直前に現在の値を解放する。
+    // 退避した古い値をムーブで入れた場合はその退避の解放が取り消し
+    // 済みなので、このドロップが唯一の解放になる。コピーで入れた
+    // 場合はコピー元が退避の解放側で別途処理される（別の配列）
+    for (int k = 0; k < nbind; k++) {
+        Node* b = binds[k];
+        Node* t = b->left_child;
+        if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
+                || !t->type || t->type->kind != TY_ARRAY) {
+            continue;
+        }
+        for (int j = 0; j < k; j++) {
+            Node* pt = binds[j]->left_child;
+            if (!pt || (pt->kind != ND_LVAR && pt->kind != ND_GVAR)) {
+                continue;
+            }
+            if (multi_same_var(t->kind == ND_GVAR, t->offset, t->name,
+                               t->len, pt->kind == ND_GVAR, pt->offset,
+                               pt->name, pt->len)) {
+                b->drop_old = true;
+                b->drop_depth = array_depth(t->type);
+                break;
+            }
+        }
+    }
+    free(temps);
+    free(binds);
+    free(olds);
+}
+
 static void annot_scan(Node* n, AnnotScan* as) {
     if (!n) {
         return;
@@ -5624,6 +5930,29 @@ static void annot_scan(Node* n, AnnotScan* as) {
         }
         annot_scan(n->next, as);
         return;
+    }
+    if (n->kind == ND_BLOCK && n->multi_assign) {
+        annot_multiassign(n, as);
+    }
+    if (n->kind == ND_ASSIGN && n->multi_free) {
+        // 複数代入の事後解放: 元の束縛対象に対する通常の付け替え
+        // ドロップと同じ条件（無汚染・借用ループのピンでないこと）
+        // で判定する。drop_depth は合成時に設定済み
+        if (n->mf_global) {
+            if (root_drop_blocked(as, true, 0, n->mf_name, n->mf_len)) {
+                n->drop_veto = true;
+                n->drop_old = false;
+            } else if (!n->drop_veto && global_droppable(n->mf_name, n->mf_len)) {
+                n->drop_old = true;
+            }
+        } else {
+            if (root_drop_blocked(as, false, n->mf_off, NULL, 0)) {
+                n->drop_veto = true;
+                n->drop_old = false;
+            } else if (!n->drop_veto && iset_has(as->drop_slots, n->mf_off)) {
+                n->drop_old = true;
+            }
+        }
     }
     if (n->kind == ND_ASSIGN && n->bind_real && !n->multi_bind) {
         Node* t = n->left_child;
@@ -5700,6 +6029,9 @@ static void annot_scan(Node* n, AnnotScan* as) {
         }
     }
     annot_scan_children(n, as);
+    if (n->kind == ND_BLOCK && n->multi_assign) {
+        annot_scan(n->drop_frees, as);
+    }
     annot_scan(n->next, as);
 }
 

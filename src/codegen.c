@@ -432,6 +432,11 @@ static void gen_assign(Node* node) {
         printf("  pop rdi\n");
     }
     printf("  mov [rax], rdi\n");
+    if (node->multi_move && node->right_child->kind == ND_LVAR) {
+        // 複数代入のムーブ: 移転元のスロットを 0 にする。値は rdi に
+        // 移っているため、格納の後で消しても競合しない
+        printf("  mov qword ptr [rbp-%d], 0\n", node->right_child->offset);
+    }
     printf("  push rdi\n");
 }
 
@@ -1142,6 +1147,12 @@ static void gen_rax_assign(Node* node) {
             printf("  pop rax\n");
         }
         printf("  mov [rbp-%d], rax\n", left->offset);
+        if (node->multi_move && node->right_child->kind == ND_LVAR) {
+            // 複数代入のムーブ（step 101 残件）: 所有が移ったので、
+            // 移転元のスロット（一時置き場または退避スロット）を
+            // 0 にする
+            printf("  mov qword ptr [rbp-%d], 0\n", node->right_child->offset);
+        }
         return;
     }
     if (left->kind == ND_GVAR) {
@@ -1160,6 +1171,10 @@ static void gen_rax_assign(Node* node) {
         printf("  mov ");
         print_global_ref(left->len, left->name);
         printf(", rax\n");
+        if (node->multi_move && node->right_child->kind == ND_LVAR) {
+            // 複数代入のムーブ: 移転元のスロットを 0 にする
+            printf("  mov qword ptr [rbp-%d], 0\n", node->right_child->offset);
+        }
         return;
     }
     // 複雑な左辺（メンバ・添字・捕捉変数など）は従来の push 経路のまま。
@@ -1234,6 +1249,15 @@ static void gen_rax_block(Node* node) {
         tail = tail->next;
     }
     gen_rax(tail);
+    if (node->drop_frees) {
+        // 複数代入の事後解放（step 101 残件）: ブロックの値は rax に
+        // ある最後の束縛の値なので、退避してから解放代入を生成する
+        printf("  push rax\n");
+        for (Node* f = node->drop_frees; f; f = f->next) {
+            gen_discard(f);
+        }
+        printf("  pop rax\n");
+    }
 }
 
 // 除算・剰余以外の二項演算を `op rax, <operand>` の形で出す。
@@ -1381,6 +1405,10 @@ static void gen_discard(Node* node) {
     if (node->kind == ND_BLOCK) {
         for (Node* tail = node->body; tail; tail = tail->next) {
             gen_discard(tail);
+        }
+        // 複数代入の事後解放（step 101 残件）: 本体の後に生成する
+        for (Node* f = node->drop_frees; f; f = f->next) {
+            gen_discard(f);
         }
         return;
     }
@@ -2000,6 +2028,7 @@ static void walk_reachable(Node* node) {
         walk_reachable(n->inc);
         walk_reachable(n->body);
         walk_reachable(n->args);
+        walk_reachable(n->drop_frees);
     }
 }
 
