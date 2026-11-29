@@ -254,6 +254,9 @@ def t173() { b: [char] = [104, 105]; c = b; c[0] = 0; s = 0; for x in b { s = s 
 def t174() { c: [char] = []; i = 0; while i < 20 { c.append(65 + i); i = i + 1; } return c.len * 100 + c[19]; }
 def t175() { g: [[char]] = [[65], [66, 67]]; h = g[0]; h[0] = 0; u: [char] = [200, 3, 99]; v = u.sorted(); sl = u[0:1]; return g[1][0] * 10000 + g[0][0] * 1000 + v[0] * 10 + sl[0]; }
 def t176() { b: [char] = [104, 105]; for x in b { x = 65; } r = [c + 1 for c in b]; return b[0] * 100 + b[1] * 10 + r[0]; }
+def t177() { a = [INF; 3]; a[1] = 5; r = 0; if (a.sum() == INF) { r = r + 1; } if (a.min() == 5) { r = r + 2; } if (a.max() == INF) { r = r + 4; } if (a[0] == INF) { r = r + 8; } if (a.len == 3) { r = r + 16; } return r; }
+def t178() { a = [3, INF, 1, -INF]; a.sort(); r = 0; if (a[0] == -INF) { r = r + 1; } if (a[3] == INF) { r = r + 2; } b = [1, 2]; c = [INF, 2]; d2 = [INF, 3]; if (c != d2) { r = r + 4; } d = [INF, 2]; if (c == d) { r = r + 8; } e = [INF] * 2; if (e.len == 2 && e[1] == INF) { r = r + 16; } return r; }
+def t179() { a: [inf] = [0; 2]; a.append(7); a.append(INF); r = 0; if (a.len == 4) { r = r + 1; } if (a[2] == 7) { r = r + 2; } if (a.sum() == INF) { r = r + 4; } b: [inf] = [1, 2]; if (b.sum() == 3) { r = r + 8; } return r; }
 
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
@@ -444,6 +447,9 @@ def main() {
     mark(174); fails=fails+check(t174(), 2084);
     mark(175); fails=fails+check(t175(), 725230);
     mark(176); fails=fails+check(t176(), 7216);
+    mark(177); fails=fails+check(t177(), 31);
+    mark(178); fails=fails+check(t178(), 31);
+    mark(179); fails=fails+check(t179(), 15);
 
     print_str("done"); putchar(10);
     return fails > 0;

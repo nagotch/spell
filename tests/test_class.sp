@@ -1370,6 +1370,17 @@ def t105() {
     d["a"].append(99);
     return d["a"].sum() * 1000 + d["a"][0] * 100 + c.len * 10 + d["a"].len;
 }
+def t106() {
+    d: Dict<str, inf> = Dict(zero_inf);
+    r = 0;
+    if (d["x"] == 0) { r = r + 1; }
+    d["x"] = INF;
+    if (d["x"] + 1 == INF) { r = r + 2; }
+    d["y"] = 5;
+    if (d["y"] == 5) { r = r + 4; }
+    if (d.len == 2) { r = r + 8; }
+    return r;
+}
 
 def check(got, expected) {
     if (got != expected) return 1;
@@ -1478,6 +1489,7 @@ def main() {
     mark(103); fails=fails+check(t103(), 107);
     mark(104); fails=fails+check(t104(), 30521);
     mark(105); fails=fails+check(t105(), 105134);
+    mark(106); fails=fails+check(t106(), 15);
 
     print_str("done"); putchar(10);
     return fails > 0;

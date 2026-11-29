@@ -479,7 +479,7 @@ def main():
     "def main() { x = min(1, \"a\"); return 0; }|配列の要素は\`int\`ですが、\`str\`が含まれています"
     "def main() { b = min(true, false); return 0; }|クラス\`bool\`に演算子\`<\`は定義されていません"
     # step 92: abs は int 用（prelude 関数なので通常の引数照合が効く）
-    "def main() { x = abs(\"a\"); return 0; }|関数\`abs\`の引数には\`int\`が必要ですが"
+    "def main() { x = abs(\"a\"); return 0; }|関数\`abs\`に合うオーバーロードがありません"
     # step 93: f-string の構造エラーは全て位置つきエラー
     "def main() { s = f\"{}\"; return 0; }|f-string の\`{}\`には式が必要です"
     "def main() { s = f\"a}b\"; return 0; }|対応する\`{\`がありません"
@@ -562,6 +562,19 @@ def main():
     "def f(ro a: [int]) { a.sort(); } def main() { x = [2, 1]; f(x); return 0; }|読み取り専用でないメソッド\`sort\`は呼べません"
     # step 106: rw 引数を持つ関数は関数値にできない
     "def g(rw a: [int]) { a[0] = 1; } def main() { h = g; return 0; }|関数値として使えません"
+    # step 112: inf の未定義演算（定数形）はコンパイルエラー
+    "def main() { x = INF + -INF; return 0; }|\`inf\`の未定義演算です"
+    "def main() { x = INF - INF; return 0; }|\`inf\`の未定義演算です"
+    "def main() { x = INF * 0; return 0; }|\`inf\`の未定義演算です"
+    "def main() { x = INF / INF; return 0; }|\`inf\`の未定義演算です"
+    "def main() { x = INF % INF; return 0; }|\`inf\`の未定義演算です"
+    # step 112: inf が絡む累乗は v1 ではエラー
+    "def main() { x = 2 ** INF; return 0; }|\`inf\`型の値に演算子\`\*\*\`は使えません"
+    "def main() { x = INF ** 2; return 0; }|\`inf\`型の値に演算子\`\*\*\`は使えません"
+    # step 112: inf → int の暗黙変換はしない
+    "def main() { x: int = INF; return 0; }|変数\`x\`の型は\`int\`ですが、\`inf\`が代入されています"
+    # step 112: INF はリテラルなので代入できない
+    "def main() { INF = 5; return 0; }|\`INF\`には代入できません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -626,6 +639,27 @@ run_selfcheck() {
     fi
     n=$((n+1))
     rm -f suite_all.sp suite suite.$SRCEXT suite.out
+}
+
+# 実行時エラーのテスト（step 112）: コンパイルは通り、実行すると
+# 終了コード 1 で stderr に断片を含むメッセージを出して終わること
+one_runtime_error_test() {
+    if [ "$BACKEND" = "c" ]; then
+        n=$((n+1))
+        return
+    fi
+    printf '%s' "$1" > rtmp.sp
+    compile_spell rtmp_prog rtmp.sp
+    ./rtmp_prog > rtmp.out 2> rtmp.err
+    exit_code=$?
+    if [ "$exit_code" = "1" ] && grep -q "$2" rtmp.err; then
+        echo "runtime error test passed" > /dev/null
+    else
+        echo "runtime error test failed: $1, exit $exit_code"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -rf rtmp.sp rtmp_prog rtmp_prog.$SRCEXT rtmp.out rtmp.err
 }
 
 one_io_test() {
@@ -717,6 +751,15 @@ one_io_test "def main() { >> a, b
     print(a + b); return 0; }" "3 4\n" "7\n"
 one_io_test "def main() { << \"hi\"; return 0; }" "" "hi\n"
 one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
+one_io_test "def main() { print(INF); print(-INF); print(5); return 0; }" "" "inf\n-inf\n5\n"
+one_io_test "def main() { x: inf = 42; print(f\"v={x} w={INF}\"); return 0; }" "" "v=42 w=inf\n"
+one_io_test "def main() { put INF, 3; return 0; }" "" "inf 3\n"
+one_io_test "def main() { print([INF, 1]); return 0; }" "" "inf 1\n"
+one_io_test "def main() { s = \"n=\" + INF.__str__(); print(s); return 0; }" "" "n=inf\n"
+one_runtime_error_test "def main() { a: inf = INF; b: inf = a - a; return 0; }" "未定義演算"
+one_runtime_error_test "def main() { a: inf = INF; z = 0; print(a * z); return 0; }" "未定義演算"
+one_runtime_error_test "def main() { a: inf = INF; print(a / a); return 0; }" "未定義演算"
+one_runtime_error_test "def main() { a: inf = INF; print(a % a); return 0; }" "未定義演算"
 one_io_test "def main() { yn 1 < 2; yn 1 > 2; return 0; }" "" "Yes\nNo\n"
 one_io_test "def main() { a- = in[3]; print(a); return 0; }" "1 2 3\n" "0 1 2\n"
 one_io_test "def main() { print_int(0 - 10); putchar(10); print_int(0 - 100); putchar(10); print_int(0 - 1); putchar(10); return 0; }" "" "-10\n-100\n-1\n"
