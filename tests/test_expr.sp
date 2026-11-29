@@ -90,6 +90,18 @@ def t089() { true && false or not false; }
 def t090() { not 1 == 2; }
 def t091() { 0 and 10 % 0; }
 def t092() { 1 or 10 % 0; }
+def t093() { 2 ** 10; }
+def t094() { 2 ** 3 ** 2; }
+def t095() { -2 ** 2; }
+def t096() { (-2) ** 3; }
+def t097() { 2 ** 0; }
+def t098() { 0 ** 0; }
+def t099() { 0 ** 5; }
+def t100() { 2 ** 64; }
+def t101() { 2 * 3 ** 2; }
+def t102() { e = 0 - 3; 5 ** e; }
+def t103() { x = 3; x **= 4; x; }
+def t104() { a = 3; b = 5; a ** b; }
 
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
@@ -196,6 +208,18 @@ def main() {
     mark(90); fails=fails+check(t090(), 0);
     mark(91); fails=fails+check(t091(), 0);
     mark(92); fails=fails+check(t092(), 1);
+    mark(93); fails=fails+check(t093(), 1024);
+    mark(94); fails=fails+check(t094(), 512);
+    mark(95); fails=fails+check(t095(), -4);
+    mark(96); fails=fails+check(t096(), -8);
+    mark(97); fails=fails+check(t097(), 1);
+    mark(98); fails=fails+check(t098(), 1);
+    mark(99); fails=fails+check(t099(), 0);
+    mark(100); fails=fails+check(t100(), 0);
+    mark(101); fails=fails+check(t101(), 18);
+    mark(102); fails=fails+check(t102(), 0);
+    mark(103); fails=fails+check(t103(), 81);
+    mark(104); fails=fails+check(t104(), 243);
 
     print_str("done"); putchar(10);
     return fails > 0;

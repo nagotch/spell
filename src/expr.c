@@ -715,12 +715,34 @@ static Node* primary() {
     return node;
 }
 
+static Node* power();
+
 static Node* unary() {
+    // 冪乗の `**` が被演算子の位置に現れたら、二重の参照外しとして
+    // `*` 2つに割る（step 105）。`**p`（ポインタのポインタの参照
+    // 外し）は従来から書ける形で、冪乗の `**` は primary の後ろで
+    // だけ消費されるため、現れた位置で判別できる
+    if (token->kind == TK_SYMBOL && token->len == 2 && !memcmp(token->str, "**", 2)) {
+        Token* second = calloc(1, sizeof(Token));
+        second->kind = TK_SYMBOL;
+        second->str = token->str + 1;
+        second->len = 1;
+        second->line = token->line;
+        second->prev = token;
+        second->next = token->next;
+        if (token->next) {
+            token->next->prev = second;
+        }
+        token->next = second;
+        token->len = 1;
+    }
     Token* op_tok = token;
     if (consume("+")) {
-        return primary();
+        return power();
     } else if (consume("-")) {
-        Node* node = create_binary_operation_node(OP_SUB, create_number_node(0), primary());
+        // 単項マイナスは冪乗より弱く結ぶ（Python と同じ。`-2 ** 2` は
+        // `-(2 ** 2)` = -4）。被演算子は primary ではなく冪乗まで読む
+        Node* node = create_binary_operation_node(OP_SUB, create_number_node(0), power());
         node->tok = op_tok;
         return node;
     } else if (consume("*")) {
@@ -744,7 +766,22 @@ static Node* unary() {
         node->left_child = unary();
         return node;
     }
-    return primary();
+    return power();
+}
+
+// 冪乗（step 105）: `*` より強く結び、右結合（`2 ** 3 ** 2` = 512）。
+// 底は primary（末尾の呼び出し・添え字・メンバまで）、指数は unary で
+// 読むため、指数側の単項マイナス（`2 ** -1`）と右結合の入れ子が
+// どちらも自然に通る（Python の文法と同じ形）。継続は同じ行の中だけ
+static Node* power() {
+    Node* node = primary();
+    Token* op_tok = token;
+    if (!at_expr_line_break() && consume("**")) {
+        Node* exp = unary();
+        node = create_binary_operation_node(OP_POW, node, exp);
+        node->tok = op_tok;
+    }
+    return node;
 }
 
 static Node* mul() {
@@ -1306,6 +1343,17 @@ static Node* assign() {
         assign_node->offset = locals->offset;
         register_any();
         assign_node->op.binop = OP_MUL;
+        assign_node->tok = node->tok;
+        assign_node->left_child = node;
+        assign_node->right_child = assign();
+        node = assign_node;
+    } else if (consume("**=")) {
+        // 冪乗の複合代入（step 105）。他の複合代入と同じ仕組みに乗る
+        Node* assign_node = create_node(ND_OPASSIGN);
+        register_any();
+        assign_node->offset = locals->offset;
+        register_any();
+        assign_node->op.binop = OP_POW;
         assign_node->tok = node->tok;
         assign_node->left_child = node;
         assign_node->right_child = assign();

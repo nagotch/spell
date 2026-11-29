@@ -521,6 +521,10 @@ def main():
     "def main() { s = 0; for i in 3 { s = s + i; } return i; }|変数\`i\`は定義されていません"
     # step 102: for...else の else 側でもループ変数は見えない
     "def main() { for i in 3 { } else { print(i); } return 0; }|変数\`i\`は定義されていません"
+    # step 105: 負の指数の定数はコンパイルエラー（実行時の負数は 0）
+    "def main() { return 2 ** -1; }|冪乗の指数に負の定数は指定できません"
+    # step 105: `__pow__` を持たないクラスに `**` は使えない
+    "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(2); q = P(3); r = p ** q; return 0; }|演算子\`\*\*\`は定義されていません"
 )
 
 cc -c -o funcs.o funcs.c

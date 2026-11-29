@@ -1494,6 +1494,37 @@ static void gen_rax_binop(Node* node) {
     }
 }
 
+// int 同士の冪乗（step 105）: 繰り返し二乗法のループをその場に
+// 展開する。呼び出しも配列確保もない。指数が負なら 0（型検査で
+// 負の定数は弾いてあるので、ここに来るのは実行時に決まる負数
+// だけ）、指数 0 なら 1（0 ** 0 も 1）。溢れは imul の回り込み
+// （他の int 演算と同じ）。rcx = 指数、rax = 底、rdx = 結果
+static void gen_rax_pow(Node* node) {
+    int label = new_label();
+    gen_rax(node->left_child);
+    printf("  push rax\n");
+    gen_rax(node->right_child);
+    printf("  mov rcx, rax\n");
+    printf("  pop rax\n");
+    printf("  mov rdx, 1\n");
+    printf("  test rcx, rcx\n");
+    printf("  jns .Lpowtest%d\n", label);
+    printf("  mov rdx, 0\n");
+    printf("  jmp .Lpowdone%d\n", label);
+    printf(".Lpowloop%d:\n", label);
+    printf("  test rcx, 1\n");
+    printf("  je .Lpowsq%d\n", label);
+    printf("  imul rdx, rax\n");
+    printf(".Lpowsq%d:\n", label);
+    printf("  imul rax, rax\n");
+    printf("  shr rcx, 1\n");
+    printf(".Lpowtest%d:\n", label);
+    printf("  test rcx, rcx\n");
+    printf("  jne .Lpowloop%d\n", label);
+    printf(".Lpowdone%d:\n", label);
+    printf("  mov rax, rdx\n");
+}
+
 // 値を rax に入れて戻る（スタック増減なし）。
 // 移行済みの種別だけをここで扱い、それ以外は gen + pop に落とす。
 // gen は移行済みの種別に対してだけ gen_rax を呼ぶので、互いに
@@ -1508,6 +1539,7 @@ static void gen_rax(Node* node) {
         case ND_ASSIGN: gen_rax_assign(node); break;
         case ND_COPY: gen_rax_copy(node); break;
         case ND_MINMAX: gen_rax_minmax(node); break;
+        case ND_POW: gen_rax_pow(node); break;
         case ND_RETURN: gen_rax_return(node); break;
         case ND_IF: gen_rax_if(node); break;
         case ND_WHILE: gen_rax_while(node); break;
@@ -1552,6 +1584,7 @@ static void gen(Node* node) {
         case ND_ASSIGN:
         case ND_COPY:
         case ND_MINMAX:
+        case ND_POW:
         case ND_IF:
         case ND_WHILE:
         case ND_BLOCK:
