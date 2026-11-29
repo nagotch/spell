@@ -995,70 +995,9 @@ def abs(x: int) -> int {
 // 値自体はそのまま保持され、落ちることはない
 def chr(n: int) -> str { return str([n]); }
 
-// 伸びる配列。末尾への追加が容量の倍増で均し定数時間になる。生成は
-// Dict と同じく既定値ファクトリを受け取る（広げた領域の埋め草に使う）。
-// len と反復と to_array が見るのは論理長 n で、容量ではない（添字の
-// 範囲チェックは言語全体として未実装で、通常の配列と同じ）。反復は
-// 開始時点のスナップショットに対するもの（書き戻しもスナップショット側）
-class Vec<T> {
-    factory: fn() -> T;
-    buf: [T];
-    n: int;
-
-    def __init__(self, factory: fn() -> T) {
-        self.factory = factory;
-        self.buf = [];
-        self.n = 0;
-    }
-
-    def len(self) -> int {
-        return self.n;
-    }
-
-    def __bool__(self) -> bool {
-        return self.n > 0;
-    }
-
-    def append(self, v: T) {
-        if (self.n == self.buf.len) {
-            cap = self.buf.len * 2;
-            if (cap == 0) { cap = 8; }
-            // step 96: 新しい配列へ移し替えて代入すると束縛のコピー
-            // がかかる。buf を append で直接伸ばす（既存の要素はその
-            // まま残る）。n 以降の埋め草は読まれない
-            while (self.buf.len < cap) { self.buf.append(self.factory()); }
-        }
-        self.buf[self.n] = v;
-        self.n = self.n + 1;
-    }
-
-    def __getitem__(self, i: int) -> T {
-        return self.buf[i];
-    }
-
-    def __setitem__(self, i: int, v: T) {
-        self.buf[i] = v;
-    }
-
-    def __iter__(self) -> ArrayIter<T> {
-        return ArrayIter(self.to_array());
-    }
-
-    def to_array(self) -> [T] {
-        if (self.n == 0) { return []; }
-        r = [self.buf[0]; self.n];
-        i = 0;
-        while (i < self.n) {
-            r[i] = self.buf[i];
-            i = i + 1;
-        }
-        return r;
-    }
-}
-
 // 両端キュー（Queue としても Stack としても使える）。円環バッファで、
 // 先頭位置 head と要素数 n だけを動かすので、両端の出し入れは容量の
-// 倍増を除いて定数時間。生成は Vec / Dict と同じく既定値ファクトリを
+// 倍増を除いて定数時間。生成は Dict と同じく既定値ファクトリを
 // 受け取る（広げた領域の埋め草に使う）。添字は論理位置（0 が先頭）。
 // 空のときに pop_front / pop_back / front / back を呼ぶのは誤りで、
 // 結果は不定（配列の範囲外アクセスと同じで、検査はしない）。

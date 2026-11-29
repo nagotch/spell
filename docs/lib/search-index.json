@@ -357,41 +357,6 @@
   "w": "len len エントリ数（プロパティとして d.len と書く） Dict<K, V>"
  },
  {
-  "t": "Vec<T>",
-  "u": "vec.html",
-  "k": "クラス",
-  "s": "伸びる配列。末尾への追加が均し定数時間",
-  "w": "Vec<T> 伸びる配列。末尾への追加が均し定数時間 可変長配列 伸びる配列 vector リスト"
- },
- {
-  "t": "Vec<T>.append",
-  "u": "vec.html#m-append",
-  "k": "メソッド",
-  "s": "末尾へ追加する。戻り値はない",
-  "w": "append append(v: T) 末尾へ追加する。戻り値はない Vec<T>"
- },
- {
-  "t": "Vec<T>.len",
-  "u": "vec.html#m-len",
-  "k": "メソッド",
-  "s": "論理要素数（プロパティとして v.len と書く）",
-  "w": "len len 論理要素数（プロパティとして v.len と書く） Vec<T>"
- },
- {
-  "t": "Vec<T>.getitem",
-  "u": "vec.html#m-getitem",
-  "k": "メソッド",
-  "s": "内部バッファへの直接の読み書き（__getitem__ / __setitem__）。下の注意参照",
-  "w": "getitem v[i] 内部バッファへの直接の読み書き（__getitem__ / __setitem__）。下の注意参照 Vec<T>"
- },
- {
-  "t": "Vec<T>.to_array",
-  "u": "vec.html#m-to_array",
-  "k": "メソッド",
-  "s": "論理要素数分の通常配列のコピー",
-  "w": "to_array to_array() -> [T] 論理要素数分の通常配列のコピー Vec<T>"
- },
- {
   "t": "Deque<T>",
   "u": "deque.html",
   "k": "クラス",

@@ -40,7 +40,6 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
-    <li><a href="vec.html">Vec&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -114,7 +113,7 @@
   <figcaption>シグネチャ</figcaption>
 <pre>def zero_int() -&gt; int</pre>
 </figure>
-<p>呼ぶたびに 0 を返す関数です。<a href="dict.html">Dict</a> / <a href="vec.html">Vec</a> / <a href="deque.html">Deque</a> の構築に、既定値ファクトリとして渡します。</p>
+<p>呼ぶたびに 0 を返す関数です。<a href="dict.html">Dict</a> / <a href="deque.html">Deque</a> の構築に、既定値ファクトリとして渡します。</p>
 <figure class="code">
   <figcaption>例 — Dict の既定値にする</figcaption>
 <pre>d: Dict&lt;str, int&gt; = Dict(zero_int)
@@ -127,7 +126,6 @@
 <h2>関連項目</h2>
 <ul>
   <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
-  <li><a href="vec.html">Vec&lt;T&gt;</a> — 伸びる配列。末尾への追加が均し定数時間</li>
   <li><a href="deque.html">Deque&lt;T&gt;</a> — 両端キュー。Queue としても Stack としても使える</li>
   <li><a href="zero_bool.html">zero_bool</a> — 偽を返す初期値ファクトリ</li>
   <li><a href="zero_str.html">zero_str</a> — 空文字列を返す初期値ファクトリ</li>

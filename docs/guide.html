@@ -503,42 +503,12 @@ false</pre>
   生成には型の手がかり（注釈など）が要ります。辞書自体に文字列化は無いので、そのまま <code>put</code> には渡せません。
 </p>
 
-<h3>Vec（伸びる配列）</h3>
-<p>
-  <code>Vec&lt;T&gt;</code> は末尾へ追加していける配列です。通常の配列も <code>append</code> で伸ばせますが、
-  <code>Vec</code> は容量と論理長を分けて持つため、別名や引数経由でも伸びが常に見えます。
-  生成は引数なしの <code>v = Vec()</code>（要素型は <code>int</code>）が基本で、型引数つきの <code>Vec&lt;str&gt;()</code>、
-  型を渡す <code>Vec(str)</code>、注釈で受ける <code>v: Vec&lt;str&gt; = Vec()</code> の形も書けます。
-  要素型がクラスのときは <code>Dict</code> と同じく既定値ファクトリを渡します。<code>len</code> と反復が見るのは論理長（容量ではありません）で、
-  反復は開始時点のスナップショットをたどります。配列として取り出すには <code>to_array()</code> を使います。
-</p>
-
-<figure class="code">
-  <figcaption>例</figcaption>
-<pre>v = Vec();
-v.append(3);
-v.append(1);
-v.append(4);
-put v.len;
-put v.to_array();
-s = 0;
-for x in v { s += x; }
-put s;</pre>
-</figure>
-
-<figure class="out">
-  <figcaption>出力</figcaption>
-<pre>3
-3 1 4
-8</pre>
-</figure>
-
 <h3>Deque（両端キュー）</h3>
 <p>
   <code>Deque&lt;T&gt;</code> は両端から出し入れできるキューです。<code>push_back</code> と <code>pop_front</code> を使えば Queue、
   <code>push_back</code> と <code>pop_back</code> を使えば Stack として使えます（幅優先探索のキューは前者です）。
   中身は円環バッファで、両端の出し入れは容量の倍増を除いて定数時間です。
-  生成は <code>Vec</code> と同じく、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）が基本で、
+  生成は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）が基本で、
   <code>Deque&lt;str&gt;()</code>、<code>Deque(str)</code>、<code>Deque(Pos2)</code> のように型を指定する形も書けます。添字は論理位置で、<code>q[0]</code> が先頭です。
   <code>front()</code> と <code>back()</code> は取り出さずに両端を覗きます。反復は先頭から末尾へ、開始時点のスナップショットをたどります。
 </p>

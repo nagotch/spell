@@ -40,7 +40,6 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
-    <li><a href="vec.html">Vec&lt;T&gt;</a></li>
     <li><a href="deque.html" class="here">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -114,7 +113,7 @@
   <figcaption>シグネチャ</figcaption>
 <pre>class Deque&lt;T&gt;</pre>
 </figure>
-<p>円環バッファで実装された両端キューです。両端の出し入れは、容量の倍増を除いて定数時間です。構築は <code>Vec</code> と同じく、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code>、型を引数として渡す <code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の各形で書けます。</p>
+<p>円環バッファで実装された両端キューです。両端の出し入れは、容量の倍増を除いて定数時間です。構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code>、型を引数として渡す <code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の各形で書けます。</p>
 <p>出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、公開メソッドはその薄いラッパーです。矢印演算子でも出し入れできます。</p>
 <h2>メソッドと演算</h2>
 <table>
@@ -197,7 +196,6 @@ while q:
 </ul>
 <h2>関連項目</h2>
 <ul>
-  <li><a href="vec.html">Vec&lt;T&gt;</a> — 伸びる配列。末尾への追加が均し定数時間</li>
   <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
   <li><a href="pos2.html">Pos2</a> — 二次元座標。リテラル (1, 2) が作る</li>
   <li><a href="zero_int.html">zero_int</a> — 0 を返す初期値ファクトリ</li>

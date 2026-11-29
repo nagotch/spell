@@ -1192,13 +1192,12 @@ static Type* check_assign(Node* node) {
     return rhs;
 }
 
-// prelude の Vec / Deque かどうか（実体化済みなら origin で判定する）。
+// prelude の Deque かどうか（実体化済みなら origin で判定する）。
 // 要素型の既定 int と引数なし構築は、埋め草のファクトリが意味論を
-// 持たないこの2クラスだけの特例（step 76）
-static bool is_vec_or_deque(Class* klass) {
+// 持たないこのクラスだけの特例（step 76）
+static bool is_deque(Class* klass) {
     Class* o = klass->origin ? klass->origin : klass;
-    return (o->len == 3 && !memcmp(o->name, "Vec", 3))
-        || (o->len == 5 && !memcmp(o->name, "Deque", 5));
+    return (o->len == 5 && !memcmp(o->name, "Deque", 5));
 }
 
 // 要素型の既定値を返す prelude 関数の参照ノードを作る。自動で作れるのは
@@ -1442,10 +1441,10 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
                 }
             }
         }
-        // Vec / Deque は、それでも決まらない要素型の既定を int とする
+        // Deque は、それでも決まらない要素型の既定を int とする
         // （step 76）。Dict のファクトリは無いキーの初期値として観測
         // できる意味論を持つため、一般のジェネリッククラスには広げない
-        if (is_vec_or_deque(klass)) {
+        if (is_deque(klass)) {
             for (int i = 0; i < klass->tparam_count; i++) {
                 if (!gtargs[i]) {
                     gtargs[i] = &ty_int;
@@ -1473,7 +1472,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
     // 指定された場合は、その型のゼロ値ファクトリを合成して引数へ
     // 差し込む。ゼロ化できない要素型は、ファクトリを渡すよう促す
     // エラーにする。合成した引数は、この後の通常の引数照合にかける
-    if (node->ctor_type_arg && nargs == 0 && init && init->nparams == 2 && klass->targ_count == 1 && is_vec_or_deque(klass)) {
+    if (node->ctor_type_arg && nargs == 0 && init && init->nparams == 2 && klass->targ_count == 1 && is_deque(klass)) {
         Type* elem = klass->targs[0];
         Node* factory = make_zero_value_factory(node, elem);
         if (!factory) {
@@ -1490,11 +1489,11 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
         node->args = factory;
         nargs = 1;
     }
-    // Vec / Deque の引数なし構築（step 76）: 埋め草のファクトリを要素型の
+    // Deque の引数なし構築（step 76）: 埋め草のファクトリを要素型の
     // 既定値で補う。要素型が int / bool / str 以外（クラス・配列・関数型）
     // の既定値は自動で作れないため、ファクトリを渡すよう促すエラーに
     // する。補った引数は、この後の通常の引数照合にそのままかける
-    if (nargs == 0 && init && init->nparams == 2 && klass->targ_count == 1 && is_vec_or_deque(klass)) {
+    if (nargs == 0 && init && init->nparams == 2 && klass->targ_count == 1 && is_deque(klass)) {
         Type* elem = klass->targs[0];
         Node* fref = make_zero_factory(node, elem);
         if (!fref) {
