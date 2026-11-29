@@ -407,6 +407,7 @@ class bool {
 class array<T> {
     def __add__(self, o: [T]) -> [T] {
         if (self.len == 0 && o.len == 0) { return []; }
+        r: [T] = [];
         if (self.len > 0) {
             r = [self[0]; self.len + o.len];
         } else {

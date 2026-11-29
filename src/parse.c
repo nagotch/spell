@@ -262,9 +262,81 @@ static void note_top_used(int offset, int array_len) {
     }
 }
 
+// ---- ブロックスコープ（step 102） ----
+// 変数のスコープをブロック単位にする。ブロックの解析に入るときに
+// locals の先頭を控え（scope_begin）、出るときに復元する
+// （scope_end_collect）。復元された変数は名前解決から消えるが、
+// スロットのオフセットは関数の中で再利用しない: locals_hw
+// （これまでに使った終端オフセットの最大値）より小さいオフセットは
+// 割り当て直す。オフセットが一意なため、型検査の local_types や
+// 定義収集（オフセットで照合する）がスコープを意識せずに済む
+static int locals_hw = 0;
+
+typedef struct ScopeMark ScopeMark;
+struct ScopeMark {
+    LVar* head;
+    ScopeMark* next;
+};
+static ScopeMark* scope_marks = NULL;
+
+static void scope_reset() {
+    locals_hw = 0;
+    while (scope_marks) {
+        ScopeMark* m = scope_marks;
+        scope_marks = m->next;
+        free(m);
+    }
+}
+
+// ブロックの解析に入る。トップレベル（グローバルが対象）では
+// スコープを作らない
+static void scope_begin() {
+    if (is_top_level) {
+        return;
+    }
+    ScopeMark* m = calloc(1, sizeof(ScopeMark));
+    m->head = locals;
+    m->next = scope_marks;
+    scope_marks = m;
+}
+
+// ブロックの解析を終え、そのブロックで登録された名前付き変数を
+// 集めて返す。locals はブロックへ入る前の先頭へ戻る
+static ScopeVar* scope_end_collect() {
+    if (is_top_level || !scope_marks) {
+        return NULL;
+    }
+    ScopeMark* m = scope_marks;
+    scope_marks = m->next;
+    LVar* mark = m->head;
+    free(m);
+    ScopeVar* list = NULL;
+    LVar* v = locals;
+    int guard = 0;
+    while (v && v != mark && guard++ < 100000) {
+        if (v->name) {
+            ScopeVar* sv = calloc(1, sizeof(ScopeVar));
+            sv->name = v->name;
+            sv->len = v->len;
+            sv->offset = v->offset;
+            sv->next = list;
+            list = sv;
+        }
+        v = v->next;
+    }
+    locals = mark;
+    return list;
+}
+
 void register_any() {
     LVar* lvar = calloc(1, sizeof(LVar));
     lvar->offset = locals ? locals->offset + 8 * (locals->array_len + 1): 8;
+    if (lvar->offset < locals_hw) {
+        lvar->offset = locals_hw;
+    }
+    if (locals_hw < lvar->offset + 8) {
+        locals_hw = lvar->offset + 8;
+    }
     lvar->next = locals;
     locals = lvar;
     note_top_used(lvar->offset, 0);
@@ -302,7 +374,34 @@ void register_array(int array_len) {
     // フレーム上のリテラルは、要素と長さに加えて容量（cap）の置き場所も
     // 1スロット余分に取る（step 65: ブロックは [cap][len][要素...]）
     locals->array_len = array_len + 1;
+    if (locals_hw < locals->offset + 8 * (array_len + 2)) {
+        locals_hw = locals->offset + 8 * (array_len + 2);
+    }
     note_top_used(locals->offset, array_len + 1);
+}
+
+// 型注釈つきの束縛（宣言）の対象を仕上げる。対象が外側のブロックの
+// 変数を指している場合は、現在のブロックに新しい変数を作って
+// 対象をそちらへ差し替える（外側の同名を覆う）。現在のブロックの
+// 変数やグローバルが対象なら何もしない。右辺はこの差し替えより前に
+// 解析済みであること（右辺の同名参照は外側の変数を指す）
+void declare_shadow(Node* target) {
+    if (!target || target->kind != ND_LVAR || !target->tok) {
+        return;
+    }
+    LVar* found = find_lvar(target->tok);
+    if (!found) {
+        return;
+    }
+    // 現在のブロックの範囲（先頭から直近の印まで）にあれば同じ変数
+    LVar* mark = scope_marks ? scope_marks->head : NULL;
+    for (LVar* v = locals; v && v != mark; v = v->next) {
+        if (v == found) {
+            return;
+        }
+    }
+    LVar* fresh = register_lvar(target->tok);
+    target->offset = fresh->offset;
 }
 
 Node* create_ident_node(Token* tok) {
@@ -793,10 +892,15 @@ static Node* stmt() {
 // hdr は頭（if/while/for/@ など）のトークンで、suite のインデントが
 // 頭の行より深いことの判定に使う
 static Node* stmt_branch(Token* hdr) {
+    // 分岐の本体はそれ自体が1つのスコープ（step 102）。本体で作られた
+    // 変数は本体の外では見えない。集めた変数は本体の根ノードへ付ける
+    scope_begin();
+    Node* node;
     if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ':') {
-        Node* node = create_node(ND_BLOCK);
+        node = create_node(ND_BLOCK);
         node->tok = hdr;
         node->body = suite_body(hdr);
+        node->scope_vars = scope_end_collect();
         return node;
     }
     Token* t = token;
@@ -810,11 +914,14 @@ static Node* stmt_branch(Token* hdr) {
                 || (t->kind == TK_SYMBOL && t->len == 1 && (t->str[0] == '}' || t->str[0] == '|'))
                 || (t->kind == TK_KEYWORD && (t->keyword == KW_ELSE || t->keyword == KW_ELIF)))) {
         token = t;
-        Node* node = create_node(ND_BLOCK);
+        node = create_node(ND_BLOCK);
         node->tok = t;
+        node->scope_vars = scope_end_collect();
         return node;
     }
-    return stmt();
+    node = stmt();
+    node->scope_vars = scope_end_collect();
+    return node;
 }
 
 static bool token_is_char(Token* t, char c) {
@@ -1076,7 +1183,9 @@ static Node* parse_stmt_list() {
 static Node* stmt_block() {
     Node* node;
     node = create_node(ND_BLOCK);
+    scope_begin();
     node->body = parse_stmt_list();
+    node->scope_vars = scope_end_collect();
     return node;
 }
 
@@ -1153,18 +1262,50 @@ static Node* stmt_while(Token* kw) {
     return node;
 }
 
+// ループ変数用の新しいローカル変数ノード。外側に同名の変数が
+// あっても必ず新しい変数を作る（ループ変数はループのスコープの
+// もの、step 102）
+static Node* fresh_var_node(Token* tok) {
+    LVar* lvar = register_lvar(tok);
+    Node* node = create_node(ND_LVAR);
+    node->name = tok->str;
+    node->len = tok->len;
+    node->offset = lvar->offset;
+    node->tok = tok;
+    return node;
+}
+
 static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     reject_for_question();
     Node* node = create_node(ND_FOR);
     node->tok = kw;
     node->init = init;
+    // 反復スロットとループ変数はループのスコープに属する。本体の
+    // 解析が終わったら名前解決から外す（オフセットは残る）。
+    // トップレベルでは変数はグローバルであり、スコープの対象外
+    // （従来どおりグローバル変数をループ変数にする）
+    LVar* saved_head = locals;
     register_any();
     node->offset = locals->offset;
     // step 98: 借用モードの添え字スロットも並べて確保しておく
     register_any();
     node->idx_offset = locals->offset;
-    node->left_child = bind_target_node(create_ident_node(var));
+    if (is_top_level) {
+        node->left_child = bind_target_node(create_ident_node(var));
+    } else {
+        node->left_child = fresh_var_node(var);
+    }
     node->then = stmt_branch(kw);
+    if (!is_top_level) {
+        // ループ変数を ND_FOR の scope_vars へ付ける（ブロック終了時の
+        // ドロップの候補にするため）
+        ScopeVar* lv = calloc(1, sizeof(ScopeVar));
+        lv->name = var->str;
+        lv->len = var->len;
+        lv->offset = node->left_child->offset;
+        node->scope_vars = lv;
+        locals = saved_head;
+    }
     Token* else_tok = token;
     if (consume_keyword(KW_ELSE) || consume("|")) {
         // step 74: for...else でも `|` を else として受ける（v0 と同じ）
@@ -1185,6 +1326,8 @@ static Node* make_for_count(Node* count, Token* kw) {
     range_call->len = 13;
     range_call->args = count;
     node->init = range_call;
+    // 反復スロットと数え上げ変数もループのスコープに属する（step 102）
+    LVar* saved_head = locals;
     register_any();
     node->offset = locals->offset;
     register_any();
@@ -1192,6 +1335,9 @@ static Node* make_for_count(Node* count, Token* kw) {
     var->offset = locals->offset;
     node->left_child = var;
     node->then = stmt_branch(kw);
+    if (!is_top_level) {
+        locals = saved_head;
+    }
     Token* else_tok = token;
     if (consume_keyword(KW_ELSE) || consume("|")) {
         // step 74: for...else でも `|` を else として受ける（v0 と同じ）
@@ -1268,6 +1414,7 @@ static int parse_params(Type* param_types[6]) {
 
 static Function* function(Class* klass) {
     locals = NULL;
+    scope_reset();
     consume_keyword(KW_DEF);
     Token* tok = consume_ident();
     if (!tok) {
@@ -1315,16 +1462,10 @@ static Function* function(Class* klass) {
     if (klass && nparams > 0) {
         func->param_types[0] = klass->type;
     }
-    LVar* head_lvar = locals;
-    LVar* cur_lvar = head_lvar;
-    int max_offset = 0;
-    while (cur_lvar) {
-        int offset = cur_lvar->offset + 8 * (cur_lvar->array_len);
-        if (max_offset < offset) {
-            max_offset = offset;
-        }
-        cur_lvar = cur_lvar->next;
-    }
+    // フレーム使用量は、スコープで外れた変数も含めた最大値
+    // （locals_hw）から求める。リストを辿る従来の方法では、
+    // ブロックを抜けて外れた変数の分が数えられない（step 102）
+    int max_offset = locals_hw > 0 ? locals_hw - 8 : 0;
     func->stack_size = (max_offset + 15) / 16 * 16;
     return func;
 }
@@ -1374,6 +1515,11 @@ Node* parse_lambda(bool arrow, Token* kw) {
     bool saved_top = is_top_level;
     is_top_level = false;
     locals = NULL;
+    // スコープの状態もラムダ専用に切り替える（step 102）
+    int saved_hw = locals_hw;
+    ScopeMark* saved_marks = scope_marks;
+    scope_marks = NULL;
+    locals_hw = 0;
 
     Type* param_types[6] = {};
     int nparams = 0;
@@ -1438,15 +1584,9 @@ Node* parse_lambda(bool arrow, Token* kw) {
     func->is_lambda = true;
     func->captures = lp->captures;
     lp->func = func;
-    int max_offset = 0;
-    for (LVar* v = locals; v; v = v->next) {
-        int off = v->offset + 8 * v->array_len;
-        if (max_offset < off) {
-            max_offset = off;
-        }
-    }
-    // 環境ポインタの退避スロットは、ローカルの後ろに1つ取る
-    func->env_offset = max_offset + 8;
+    // 環境ポインタの退避スロットは、ローカルの後ろに1つ取る。
+    // フレーム使用量はスコープで外れた変数も含めた最大値から求める
+    func->env_offset = locals_hw > 0 ? locals_hw : 8;
     func->stack_size = (func->env_offset + 15) / 16 * 16;
     func->next = pending_lambdas;
     pending_lambdas = func;
@@ -1454,6 +1594,13 @@ Node* parse_lambda(bool arrow, Token* kw) {
     lambda_stack = lp->outer;
     locals = saved_locals;
     is_top_level = saved_top;
+    while (scope_marks) {
+        ScopeMark* m = scope_marks;
+        scope_marks = m->next;
+        free(m);
+    }
+    scope_marks = saved_marks;
+    locals_hw = saved_hw;
 
     Node* node = create_node(ND_LAMBDA);
     node->func = func;

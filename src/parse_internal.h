@@ -8,6 +8,7 @@ Token* consume_ident();
 Node* char_array();
 Node* create_ident_node(Token* tok);
 Node* bind_target_node(Node* node);
+void declare_shadow(Node* target);
 long expect_number();
 Node* create_number_node(long num);
 Node* create_binary_operation_node(BinOp kind, Node* left_child, Node* right_child);

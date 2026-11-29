@@ -495,6 +495,13 @@ def main():
     # 検査を迂回できてしまう）。int − アドレスはアドレスにならない
     "def main() { x = 1; y = 2; z = &x + &y; return 0; }|\`&int\`型と\`&int\`型の値に演算子\`+\`は使えません"
     "def main() { x = 1; p = &x; return *(3 - p); }|\`*\`にはアドレスが必要ですが、\`int\`が指定されています"
+    # step 102: ブロックの中で作った変数はブロックの外では見えない
+    "def main() { if (1) { y = 3; } return y; }|変数\`y\`は定義されていません"
+    # step 102: ループ変数もループの外では見えない（旧仕様の
+    # 「最後の値を保持」は撤回）
+    "def main() { s = 0; for i in 3 { s = s + i; } return i; }|変数\`i\`は定義されていません"
+    # step 102: for...else の else 側でもループ変数は見えない
+    "def main() { for i in 3 { } else { print(i); } return 0; }|変数\`i\`は定義されていません"
 )
 
 cc -c -o funcs.o funcs.c

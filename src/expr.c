@@ -1259,6 +1259,11 @@ static Node* assign() {
         assign_node->tok = node->tok;
         assign_node->left_child = node;
         assign_node->right_child = assign();
+        // 注釈つきの束縛は宣言: 対象が外側のブロックの変数なら、
+        // 現在のブロックに新しい変数を作って差し替える（step 102）。
+        // 右辺の解析が終わってから行うので、右辺の同名参照は
+        // 外側の変数を指したままになる
+        declare_shadow(node);
         node = assign_node;
     } else if (consume("=")) {
         Node* assign_node = create_node(ND_ASSIGN);

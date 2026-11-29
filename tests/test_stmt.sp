@@ -34,7 +34,7 @@ def t033() { total = 0; for i in 3 { for j in 10 { if (j == 2) { break; } total 
 def t034() { x: int = 40; x = x + 2; return x; }
 def t035() { s = 0; for i in 1..5 { s = s + i; } return s; }
 def t036() { s = 0; for 4 { s = s + 3; } return s; }
-def t037() { for i in 3 { } return i; }
+def t037() { i = 7; for i in 3 { } return i; }
 def t038() { s = 0; j = 0; for i in 3 { j = 99; s = s + 1; } return s; }
 def t039() { x = 2; if (x == 1) { return 1; } elif (x == 2) { return 2; } else { return 3; } }
 def t040() { s = 0; i = 0; while (i < 10) { i++; if (i == 3) { ^; } if (i == 6) { !; } s = s + i; } return s; }
@@ -615,7 +615,7 @@ def main() {
     mark(34); fails=fails+check(t034(), 42);
     mark(35); fails=fails+check(t035(), 10);
     mark(36); fails=fails+check(t036(), 12);
-    mark(37); fails=fails+check(t037(), 2);
+    mark(37); fails=fails+check(t037(), 7);
     mark(38); fails=fails+check(t038(), 3);
     mark(39); fails=fails+check(t039(), 2);
     mark(40); fails=fails+check(t040(), 12);
