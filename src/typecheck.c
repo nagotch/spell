@@ -983,6 +983,154 @@ static void bind_copy_in_place(Node* e, Type* t) {
 // 汚染判定と注釈付けは、全ての本体検査が終わった後の後段解析
 // （drop_analysis）が行う。ここでは検査中の記録だけを用意する
 
+// ---- 借用引数（step 106） ----
+//
+// `ro`（読み取り専用）/ `rw`（書き換え可能）の借用引数。被呼び出し側
+// はプロローグのコピーをせず、呼び出し側の配列を借りる。借りた
+// 引数は Drop の対象外（所有は呼び出し側）で、外へ出す場面
+// （return・格納・捕捉）では通常の束縛コピーに戻る。ro を通じた
+// 書き換えはコンパイルエラーにする。rw は呼び出し側のスロットの
+// アドレスを引数レジスタで受け取り、要素の書き換え・成長・
+// 付け替えの全てが呼び出し側へ反映される（アドレスは借用の範囲
+// 内でのみ使われ、逃がす経路は作らない）
+
+// ノードが「現在の関数の引数そのものの読み取り」なら、その引数の
+// 借用種別を返す。引数でなければ BORROW_NONE
+static int var_borrow_kind(Node* var) {
+    if (!current_fn || !var || var->kind != ND_LVAR) {
+        return BORROW_NONE;
+    }
+    int idx = var->offset / 8 - 1;
+    if (idx < 0 || idx >= current_fn->nparams || idx >= 6) {
+        return BORROW_NONE;
+    }
+    return current_fn->param_borrow[idx];
+}
+
+// 場所式の根を返す。添え字とフィールド（メソッド参照でないもの）は
+// 辿り、それ以外はそのノードを返す
+static Node* place_root(Node* e) {
+    while (e && (e->kind == ND_INDEX
+            || (e->kind == ND_MEMBER && !e->func))) {
+        e = e->left_child;
+    }
+    return e;
+}
+
+// 場所の根が借用引数なら、その借用種別を返す
+static int place_borrow_kind(Node* place) {
+    return var_borrow_kind(place_root(place));
+}
+
+// 借用引数の検査で使う一時スロットを取る（step 106）。呼び出し元の
+// 本体検査の開始時に current_fn->tc_temp_next が初期化されており、
+// 終了時に使った分だけ stack_size が伸ばされる
+static int tc_temp_slot() {
+    int off = current_fn->tc_temp_next;
+    current_fn->tc_temp_next += 8;
+    return off;
+}
+
+// 借用引数へ渡せる「場所」かどうか。変数・グローバル・捕捉変数・
+// 添え字・フィールド・デリファレンス結果は、アドレスが取れる
+static bool is_place_expr(Node* e) {
+    if (!e) {
+        return false;
+    }
+    switch (e->kind) {
+    case ND_LVAR:
+    case ND_GVAR:
+    case ND_CAPVAR:
+    case ND_INDEX:
+        return true;
+    case ND_MEMBER:
+        return !e->func;
+    case ND_UNARY:
+        return e->op.unop == OP_DEREF;
+    default:
+        return false;
+    }
+}
+
+// 1つの実引数（またはレシーバ）を、対応する引数の借用種別に合わせる
+// （step 106）。ro 引数へはそのまま渡す（被呼び出し側がコピーを
+// 省く）。rw 引数へは、場所なら borrow_addr 印付きのアドレス取りに
+// 包み、場所でない式は一時スロットへ実体化して（代入＋スロットの
+// アドレスのブロック式に化けさせる）借りる。実体化した値は呼び出し
+// の間だけ有効で、呼び出し後は残らない（解放もしない）
+static void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) {
+    (void)call;
+    if (!callee || pi < 0 || pi >= 6) {
+        return;
+    }
+    if (callee->param_borrow[pi] != BORROW_RW) {
+        return;
+    }
+    Node* arg = *argp;
+    if (!arg) {
+        return;
+    }
+    // 読み取り専用の引数を根に持つ場所は、書き換え借用へ渡せない
+    if (place_borrow_kind(arg) == BORROW_RO) {
+        Node* root = place_root(arg);
+        error_node(arg, "読み取り専用の引数`%.*s`は、書き換え借用引数へ渡せません", root->len, root->name);
+        return;
+    }
+    if (is_place_expr(arg)) {
+        Node* addr = create_node(ND_UNARY);
+        addr->op.unop = OP_ADDR;
+        addr->left_child = arg;
+        addr->borrow_addr = true;
+        addr->tok = arg->tok;
+        addr->type = arg->type;
+        // 引数リストの繋ぎを引き継ぐ
+        addr->next = arg->next;
+        arg->next = NULL;
+        *argp = addr;
+        return;
+    }
+    int off = tc_temp_slot();
+    if (off / 8 >= 0 && off / 8 < 1024 && arg->type) {
+        local_types[off / 8] = arg->type;
+    }
+    Node* slot = create_node(ND_LVAR);
+    slot->offset = off;
+    slot->tok = arg->tok;
+    slot->type = arg->type;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = slot;
+    assign->right_child = arg;
+    assign->no_bind_copy = true;
+    assign->tok = arg->tok;
+    Node* slot_read = create_node(ND_LVAR);
+    slot_read->offset = off;
+    slot_read->tok = arg->tok;
+    slot_read->type = arg->type;
+    Node* addr = create_node(ND_UNARY);
+    addr->op.unop = OP_ADDR;
+    addr->left_child = slot_read;
+    addr->borrow_addr = true;
+    addr->tok = arg->tok;
+    Node* block = create_node(ND_BLOCK);
+    block->body = assign;
+    assign->next = addr;
+    block->type = arg->type;
+    block->tok = arg->tok;
+    // 引数リストの繋ぎを引き継ぐ
+    block->next = arg->next;
+    arg->next = NULL;
+    *argp = block;
+}
+
+// 呼び出しの引数列へ借用を適用する。first は args の先頭が対応する
+// 引数番号（通常呼び出しは 0、メソッド呼び出しは 1）
+static void apply_borrow_args(Node* call, Function* callee, int first) {
+    int i = first;
+    for (Node** pp = &call->args; *pp; pp = &(*pp)->next, i++) {
+        apply_borrow_arg(pp, callee, i, call);
+    }
+}
+
 // 配列の入れ子の深さ引数（__rt_spell_copy_array /
 // __rt_spell_free_array と同じ規約: 段数 - 1）
 static int array_depth(Type* t) {
@@ -1058,6 +1206,13 @@ static bool is_borrow_global(char* name, int len) {
 static void snapshot_drop_candidates(Function* fn);
 
 static Type* check_assign(Node* node) {
+    // 借用引数（step 106）: 読み取り専用の引数を根に持つ場所への
+    // 代入は、要素への代入・付け替えとも禁止する。右辺の検査より
+    // 先に判定する（安全添え字と同じ理由）
+    if (place_borrow_kind(node->left_child) == BORROW_RO) {
+        Node* root = place_root(node->left_child);
+        error_node(node, "読み取り専用の引数`%.*s`は書き換えられません", root->len, root->name);
+    }
     // 安全添え字は読み取り専用（step 81）。複合代入・入力対象・
     // 複数代入の対象も、脱糖や check_multiassign 経由でここへ来る。
     // 右辺の検査より先に判定する（複合代入では対象ノードが右辺と
@@ -1569,6 +1724,10 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
             error_node(node, "クラス`%.*s`の`__init__`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, type_text(pt), type_text(arg_types[i]));
         }
     }
+    // 借用引数（step 106）: __init__ の引数への rw の適用
+    if (init) {
+        apply_borrow_args(node, init, 1);
+    }
     return klass->type;
 }
 
@@ -1576,6 +1735,15 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
 static Type* funcref_type(Node* node, Function* fn) {
     node->func = fn;
     node->funcref_deferred = false;
+    // 書き換え借用引数は呼び出し規約が違う（スロットのアドレスを
+    // 渡す）ため、借用を表せない関数型の値にはできない（step 106）。
+    // 読み取り専用だけなら規約は通常と同じなので許す
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        if (fn->param_borrow[i] == BORROW_RW) {
+            error_node(node, "書き換え借用引数を持つ関数`%.*s`は関数値として使えません", fn->len, fn->name);
+            break;
+        }
+    }
     Type* params[6];
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         params[i] = fn_param(fn, i);
@@ -1666,6 +1834,14 @@ static Type* check_lambda(Node* node, Type* expected) {
     if (!fn) {
         return &ty_unknown;
     }
+    // ラムダは常に関数値として呼ばれ、呼び出し側は借用規約を知らない
+    // ため、書き換え借用引数は付けられない（step 106）
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        if (fn->param_borrow[i] == BORROW_RW) {
+            error_node(node, "ラムダの引数に書き換え借用は付けられません");
+            break;
+        }
+    }
     if (fn->lambda_checked) {
         if (expected && expected->kind == TY_FUNC && fn->func_type && !type_equals(expected, fn->func_type)) {
             error_node(node, "ラムダの型は`%s`ですが、`%s`が期待されています", type_text(fn->func_type), type_text(expected));
@@ -1722,6 +1898,8 @@ static Type* check_lambda(Node* node, Type* expected) {
     current_fn = fn;
     current_return = fn->return_type;
     current_captures = fn->captures;
+    // 借用引数の実体化用の一時スロット（step 106）
+    fn->tc_temp_next = fn->stack_size + 8;
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         if (fn->param_types[i]) {
             local_types[i + 1] = fn->param_types[i];
@@ -1729,6 +1907,10 @@ static Type* check_lambda(Node* node, Type* expected) {
     }
     for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
         check_node(stmt);
+    }
+    if (fn->tc_temp_next > fn->stack_size + 8) {
+        int max_off = fn->tc_temp_next - 8;
+        fn->stack_size = (max_off + 15) / 16 * 16;
     }
     snapshot_drop_candidates(fn);
     defer_funcref = saved_defer;
@@ -2030,6 +2212,8 @@ static Type* check_funcall(Node* node, Type* expected) {
                 error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
             }
         }
+        // 借用引数（step 106）: rw 引数への渡し方を仕上げる
+        apply_borrow_args(node, callee, 0);
         return callee->return_type ? callee->return_type : &ty_unknown;
     }
     Function* callee = find_callable(NULL, node->name, node->len);
@@ -2174,6 +2358,8 @@ static Type* check_funcall(Node* node, Type* expected) {
             error_node(node->args, "`chr`の引数は0〜255の範囲でなければなりませんが、`%ld`が指定されています", v);
         }
     }
+    // 借用引数（step 106）: rw 引数への渡し方を仕上げる
+    apply_borrow_args(node, callee, 0);
     // 解決先を記録する。codegen はこれを見てラベルを出す（step 91）
     node->func = callee;
     return callee->return_type ? callee->return_type : &ty_unknown;
@@ -2302,6 +2488,11 @@ static Type* check_append(Node* node, Type* obj) {
     if (!lvalue) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
+    // 借用引数（step 106）: 読み取り専用の引数への append は禁止
+    if (place_borrow_kind(recv) == BORROW_RO) {
+        Node* root = place_root(recv);
+        error_node(node, "読み取り専用の引数`%.*s`は書き換えられません", root->len, root->name);
+    }
     Type* expected_list[6] = {};
     // [char] へ追加する値は int の文字コード（step 104）
     expected_list[0] = elem_value_type(obj->elem);
@@ -2354,6 +2545,13 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
         || (target->kind == ND_MEMBER && !target->func);
     if (!assignable) {
         error_node(node, "演算子`%s`の代入先は変数・フィールド・配列の要素でなければなりません", opname);
+        return &ty_unknown;
+    }
+    // 借用引数（step 106）: この代入は check_assign を通らないため、
+    // 読み取り専用の引数への矢印代入もここで止める
+    if (place_borrow_kind(target) == BORROW_RO) {
+        Node* root = place_root(target);
+        error_node(node, "読み取り専用の引数`%.*s`は書き換えられません", root->len, root->name);
         return &ty_unknown;
     }
     node->kind = ND_ASSIGN;
@@ -2502,6 +2700,25 @@ static Type* check_arrow(Node* node) {
     return &ty_unknown;
 }
 
+// メソッド呼び出しの借用を仕上げる（step 106）。レシーバが読み取り
+// 専用の引数を根に持つ配列なら、self が ro で宣言されたメソッド
+// だけ呼べる（通常の値からはどちらも呼べる）。レシーバの型が
+// 配列でない場合は対象外: スカラ要素の読み取りは値そのもので
+// 書き換え経路が無く、クラス要素の読み取りは参照（ポインタ相当）
+// で、借用の読み取り専用は参照先までは伝播しない。レシーバと
+// 引数への rw の適用もここで行う
+static void finish_mcall_borrow(Node* node, Function* method) {
+    Type* rt = node->left_child->type;
+    if (rt && rt->kind == TY_ARRAY
+            && place_borrow_kind(node->left_child) == BORROW_RO
+            && method->param_borrow[0] != BORROW_RO) {
+        Node* root = place_root(node->left_child);
+        error_node(node, "読み取り専用の引数`%.*s`には、読み取り専用でないメソッド`%.*s`は呼べません", root->len, root->name, node->len, node->name);
+    }
+    apply_borrow_arg(&node->left_child, method, 0, node);
+    apply_borrow_args(node, method, 1);
+}
+
 static Type* check_mcall(Node* node) {
     Type* obj = check_node(node->left_child);
     if (node->len == 3 && !memcmp(node->name, "len", 3) && (obj->kind == TY_ARRAY || obj->kind == TY_UNKNOWN)) {
@@ -2546,6 +2763,7 @@ static Type* check_mcall(Node* node) {
                 error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]));
             }
         }
+        finish_mcall_borrow(node, method);
         return method->return_type ? method->return_type : &ty_unknown;
     }
     Function* method = find_callable(klass, node->name, node->len);
@@ -2587,6 +2805,7 @@ static Type* check_mcall(Node* node) {
             error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]));
         }
     }
+    finish_mcall_borrow(node, method);
     return method->return_type ? method->return_type : &ty_unknown;
 }
 
@@ -3204,13 +3423,16 @@ static Type* check_return(Node* node) {
         bool borrow_return = current_fn &&
             node->left_child->kind == ND_LVAR &&
             is_borrow_local(current_fn, node->left_child->offset);
+        // 借用引数（step 106）も同じく、呼び出し側の所有物なので
+        // 所有移転はできず、複製して返す
+        bool borrowed_param_return = var_borrow_kind(node->left_child) != BORROW_NONE;
         if (vt && vt->kind == TY_ARRAY) {
-            if (node->left_child->kind == ND_LVAR && !self_return && !borrow_return) {
+            if (node->left_child->kind == ND_LVAR && !self_return && !borrow_return && !borrowed_param_return) {
                 // 所有移転（コピー省略）: 終了時ドロップ（step 101）で
                 // 戻り値まで解放されないよう、codegen がドロップ前に
                 // このスロットを 0 にする
                 node->ret_move_offset = node->left_child->offset;
-            } else if (node->left_child->kind != ND_LVAR || self_return || borrow_return) {
+            } else if (node->left_child->kind != ND_LVAR || self_return || borrow_return || borrowed_param_return) {
                 node->left_child = bind_copy(node->left_child, vt);
             }
         }
@@ -4113,7 +4335,12 @@ static Type* check_for(Node* node) {
     // （row[0] = 9 など）も元の配列へ届く。対象が一時値なら従来どおり
     // プロトコル経由のスナップショットにする
     bool borrow = protocol_ok && iterable->kind == TY_ARRAY
-            && is_borrowable_place(node->init);
+            && is_borrowable_place(node->init)
+            // 借用引数（step 106）: 読み取り専用の引数は借用モードに
+            // しない。借用モードではループ変数が要素そのものになり、
+            // 要素経由の書き換えが借用の内側へ届いてしまうため、
+            // スナップショット経由（プロトコル）にする
+            && place_borrow_kind(node->init) != BORROW_RO;
     if (borrow) {
         // Drop（step 101）: ループ変数は要素の借用であり所有でない
         // ことを記録する（ドロップと return の所有移転から外すため）
@@ -4897,6 +5124,15 @@ static Type* check_node(Node* node) {
                 if (!lvalue) {
                     error_node(node, "`&`の対象は変数・要素・フィールドでなければなりません");
                 }
+                // 借用引数（step 106）: 借りた引数とその要素のアドレスは
+                // 取れない。ro は仕様。rw も、呼び出し側のスロットや
+                // 配列を指すアドレスが逃げる経路を後段解析が追えない
+                // ため、同じく禁止する（合成した borrow_addr は型検査の
+                // 後付けなので、ここには来ない）
+                if (place_borrow_kind(target) != BORROW_NONE) {
+                    Node* root = place_root(target);
+                    error_node(node, "借用引数`%.*s`のアドレスは取れません", root->len, root->name);
+                }
                 result = addr_type(operand);
             } else if (node->op.unop == OP_DEREF) {
                 // `*` の対象はアドレスだけ（step 97）。型不明と型変数は
@@ -5198,13 +5434,19 @@ static void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx) {
 // パースが付けた scope_vars のうち、配列型のものをドロップ候補
 // （scope_cands）にする。local_types が生きている間に呼ぶこと
 static void collect_scope_cand_node(Node* node, void* ctx) {
-    (void)ctx;
+    Function* fn = ctx;
     if (!node->scope_vars || node->scope_cands) {
         return;
     }
     for (ScopeVar* sv = node->scope_vars; sv; sv = sv->next) {
         int slot = sv->offset / 8;
         if (slot < 0 || slot >= 1024) {
+            continue;
+        }
+        // 借用引数（step 106）: 引数スロットは所有でないため候補に
+        // しない（通常は引数はスコープ変数にならないが、念のため）
+        if (fn && slot >= 1 && slot - 1 < fn->nparams && slot - 1 < 6
+                && fn->param_borrow[slot - 1] != BORROW_NONE) {
             continue;
         }
         Type* t = local_types[slot];
@@ -5227,6 +5469,12 @@ static void snapshot_drop_candidates(Function* fn) {
         if (fn->klass && i == 0) {
             continue;
         }
+        // 借用引数（step 106）: 呼び出し側の所有物なので解放しない。
+        // ドロップ候補から外すことで、終了時ドロップ・付け替え
+        // ドロップ・ムーブ元の全てから外れる
+        if (fn->param_borrow[i] != BORROW_NONE) {
+            continue;
+        }
         Type* pt = fn->param_types[i];
         if (!pt || pt->kind != TY_ARRAY) {
             continue;
@@ -5243,6 +5491,11 @@ static void snapshot_drop_candidates(Function* fn) {
     for (DefName* d = current_local_defs(); d; d = d->next) {
         int slot = d->offset / 8;
         if (slot < 0 || slot >= 1024) {
+            continue;
+        }
+        // 借用引数（step 106）: 引数スロットは所有でない
+        if (slot >= 1 && slot - 1 < fn->nparams && slot - 1 < 6
+                && fn->param_borrow[slot - 1] != BORROW_NONE) {
             continue;
         }
         Type* t = local_types[slot];
@@ -5266,7 +5519,7 @@ static void snapshot_drop_candidates(Function* fn) {
         fn->drop_cands = dv;
     }
     // ブロックで作られた変数のドロップ候補も集める（step 102）
-    walk_scope_nodes(fn->body, collect_scope_cand_node, NULL);
+    walk_scope_nodes(fn->body, collect_scope_cand_node, fn);
 }
 
 static void check_function_body(Function* fn) {
@@ -5274,6 +5527,17 @@ static void check_function_body(Function* fn) {
     ensure_defs(fn);
     current_fn = fn;
     current_return = fn->return_type;
+    // 借用引数の実体化用の一時スロット（step 106）
+    fn->tc_temp_next = fn->stack_size + 8;
+    // 借用は配列型の引数だけ（step 106）。構文上の注釈は parse で
+    // 止めているが、ジェネリクス実体化で型引数がクラスに化ける
+    // 場合があるため、ここでも実体化後の型で止める
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        if (fn->param_borrow[i] != BORROW_NONE && fn->param_types[i]
+                && fn->param_types[i]->kind == TY_CLASS && fn->name_tok) {
+            error_at_token(fn->name_tok, "借用引数は配列型の引数にだけ付けられますが、関数`%.*s`の引数%dはクラス型です", fn->len, fn->name, i + 1);
+        }
+    }
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         if (fn->param_types[i]) {
             local_types[i + 1] = fn->param_types[i];
@@ -5281,6 +5545,10 @@ static void check_function_body(Function* fn) {
     }
     for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
         check_node(stmt);
+    }
+    if (fn->tc_temp_next > fn->stack_size + 8) {
+        int max_off = fn->tc_temp_next - 8;
+        fn->stack_size = (max_off + 15) / 16 * 16;
     }
     snapshot_drop_candidates(fn);
     fn->tc_done = true;
@@ -5865,6 +6133,13 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
     switch (e->kind) {
         case ND_UNARY: {
             if (e->op.unop == OP_ADDR) {
+                // 借用引数への合成アドレス（step 106）: 被呼び出し側の
+                // 借用規律で逃がさないことが保証されるため、借用と
+                // して扱い、所有者を汚染しない
+                if (e->borrow_addr) {
+                    taint_scan_addr_target(e->left_child, ts);
+                    return;
+                }
                 if (!addr_safe) {
                     int off;
                     char* gname;
