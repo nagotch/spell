@@ -263,6 +263,8 @@ def t117() { a = [1, 2]; b = [3, 4]; a, b = [9], [8]; a[0] = 7; return a[0] * 10
 def t118() { a = [[1]]; b = [[2]]; a, b = a, a; a[0][0] = 9; return b[0][0] * 10 + a[0][0]; }
 def t119() { a = [[1]]; b = [[2]]; c = [[3]]; a, b, c = b, c, a; return a[0][0] * 100 + b[0][0] * 10 + c[0][0]; }
 def t120() { a = [1, 2]; b = [3]; a, b = a + b, a; return a.len * 100 + a[2] * 10 + b[0]; }
+def t121() { a = [1, 2]; a, a = [9], [8, 7]; return a[0] * 100 + a[1] * 10 + a.len; }
+def t122() { a = [[7]]; a, a = a, [[9]]; a[0][0] = 5; return a[0][0] * 10 + a.len; }
 
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
@@ -697,6 +699,8 @@ def main() {
     mark(118); fails=fails+check(t118(), 19);
     mark(119); fails=fails+check(t119(), 231);
     mark(120); fails=fails+check(t120(), 331);
+    mark(121); fails=fails+check(t121(), 872);
+    mark(122); fails=fails+check(t122(), 51);
 
     print_str("done"); putchar(10);
     return fails > 0;

@@ -5867,6 +5867,38 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
             break;
         }
     }
+    // 重複対象の上書きドロップ: 同じ変数が対象に2回以上現れる場合、
+    // 2回目以降の束縛は、先行する束縛がスロットへ入れた値を上書き
+    // する。複数代入の束縛は multi_bind のため付け替えドロップが
+    // 付かず、その値が漏れていた。右辺は全て束縛前に評価され切って
+    // おり、束縛と束縛の間にユーザーのコードは走らないため、先行
+    // 束縛が入れた値はスロットが排他的に所有している（作りたての
+    // ムーブ・コピー・退避した古い値のムーブのいずれでも）。通常の
+    // 付け替えドロップと同じく、格納の直前に現在の値を解放する。
+    // 退避した古い値をムーブで入れた場合はその退避の解放が取り消し
+    // 済みなので、このドロップが唯一の解放になる。コピーで入れた
+    // 場合はコピー元が退避の解放側で別途処理される（別の配列）
+    for (int k = 0; k < nbind; k++) {
+        Node* b = binds[k];
+        Node* t = b->left_child;
+        if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
+                || !t->type || t->type->kind != TY_ARRAY) {
+            continue;
+        }
+        for (int j = 0; j < k; j++) {
+            Node* pt = binds[j]->left_child;
+            if (!pt || (pt->kind != ND_LVAR && pt->kind != ND_GVAR)) {
+                continue;
+            }
+            if (multi_same_var(t->kind == ND_GVAR, t->offset, t->name,
+                               t->len, pt->kind == ND_GVAR, pt->offset,
+                               pt->name, pt->len)) {
+                b->drop_old = true;
+                b->drop_depth = array_depth(t->type);
+                break;
+            }
+        }
+    }
     free(temps);
     free(binds);
     free(olds);
