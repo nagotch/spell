@@ -11,6 +11,10 @@ static Function* current_fn;
 static Type* current_return;
 Function* functions;
 
+// 本体末尾の暗黙リターンを return 文へ書き換える（定義は
+// check_function_body の直前）
+static Node* wrap_tail_return(Node* stmt);
+
 // プリミティブの署名表。引数と戻り値の型は呼び出しのたびに組み立てる
 // （[int] は array_type で新しく作る。型の同一性は構造で判定される）
 static Type* bool_type();
@@ -2259,8 +2263,12 @@ static Type* check_lambda(Node* node, Type* expected) {
             local_types[i + 1] = fn->param_types[i];
         }
     }
-    for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
-        check_node(stmt);
+    for (Node** link = &fn->body; *link; link = &(*link)->next) {
+        if (!(*link)->next) {
+            // 本体の最後の文は暗黙リターンの候補として書き換える
+            *link = wrap_tail_return(*link);
+        }
+        check_node(*link);
     }
     if (fn->tc_temp_next > fn->stack_size + 8) {
         int max_off = fn->tc_temp_next - 8;
@@ -6830,6 +6838,55 @@ static void snapshot_drop_candidates(Function* fn) {
     walk_scope_nodes(fn->body, collect_scope_cand_node, fn);
 }
 
+// 暗黙リターンの書き換え（末尾落ちの値の是正）: 戻り値の型が既知の
+// 関数の本体末尾にある値の文を、本物の return 文へ書き換える。
+// 書き換えないと末尾の文は「捨てる文」として扱われ、末尾落ちの値は
+// rax に残った値がそのまま返るだけになる。その場合、値は return の
+// 経路が持つ保護を一切受けない: 終了時ドロップの呼び出しに rax を
+// 壊される、配列の所有移転・複製を通らず解放済みの値が返る、
+// 文の一時値として文末で解放される。ブロックと if は値が素通り
+// するので、末尾を再帰して辿り、たどり着いた値の文を書き換える。
+// 戻り値の型が未知の関数（注釈も明示 return も無い）と main は
+// 対象外（main の末尾落ちは 0 を返す決まりのため）
+static Node* wrap_tail_return(Node* stmt) {
+    if (!stmt || !current_return) {
+        return stmt;
+    }
+    switch (stmt->kind) {
+        case ND_BLOCK: {
+            Node** link = &stmt->body;
+            while (*link && (*link)->next) {
+                link = &(*link)->next;
+            }
+            if (*link) {
+                *link = wrap_tail_return(*link);
+            }
+            return stmt;
+        }
+        case ND_IF:
+            if (stmt->then) {
+                stmt->then = wrap_tail_return(stmt->then);
+            }
+            if (stmt->els) {
+                stmt->els = wrap_tail_return(stmt->els);
+            }
+            return stmt;
+        case ND_WHILE:
+        case ND_FOR:
+        case ND_BREAK:
+        case ND_CONTINUE:
+        case ND_RETURN:
+            // 文としての意味しか持たないものは書き換えない
+            return stmt;
+        default: {
+            Node* ret = create_node(ND_RETURN);
+            ret->left_child = stmt;
+            ret->tok = stmt->tok;
+            return ret;
+        }
+    }
+}
+
 static void check_function_body(Function* fn) {
     memset(local_types, 0, sizeof(local_types));
     ensure_defs(fn);
@@ -6851,8 +6908,14 @@ static void check_function_body(Function* fn) {
             local_types[i + 1] = fn->param_types[i];
         }
     }
-    for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
-        check_node(stmt);
+    bool is_main_fn = !fn->klass && fn->len == 4 &&
+        !memcmp(fn->name, "main", 4);
+    for (Node** link = &fn->body; *link; link = &(*link)->next) {
+        if (!is_main_fn && !(*link)->next) {
+            // 本体の最後の文は暗黙リターンの候補として書き換える
+            *link = wrap_tail_return(*link);
+        }
+        check_node(*link);
     }
     if (fn->tc_temp_next > fn->stack_size + 8) {
         int max_off = fn->tc_temp_next - 8;
