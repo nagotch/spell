@@ -3904,6 +3904,30 @@ static Type* check_for(Node* node) {
     bool protocol_ok = check_iter_protocol(node, iterable, &klass, &iklass,
             &iter_fn, &has_next_fn, &next_fn, &set_current_fn, &elem);
 
+    // 共有インスタンスの書き戻しガード（step 104）: 反復対象が
+    // 文字列リテラルそのもの、または `s[i]` の共有1文字 str の
+    // とき、ループ変数への代入（__set_current__ による書き戻し）が
+    // 共有先を書き換えてしまう。本体に書き戻しがある場合だけ、
+    // 反復対象を複製へ差し替える。変数や関数の返り値を経由した
+    // 書き戻しはここでは守らない（判断待ちとして残す）
+    if (protocol_ok && set_current_fn
+            && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
+            && find_var_assign(node->then, node->left_child)
+            && (node->init->lit_id > 0
+                || (node->init->kind == ND_MCALL && is_str_type(iterable)))) {
+        Function* copy_fn = find_callable(NULL, "__copy_str", 10);
+        if (copy_fn) {
+            Node* call = create_node(ND_FUNCALL);
+            call->name = "__copy_str";
+            call->len = 10;
+            call->tok = node->init->tok;
+            call->args = node->init;
+            call->func = copy_fn;
+            call->type = iterable;
+            node->init = call;
+        }
+    }
+
     Node* get_iter = create_node(ND_ASSIGN);
     get_iter->left_child = iter_slot_node(node);
     get_iter->right_child = make_mcall(node->init, klass, iter_fn, "__iter__", 8);

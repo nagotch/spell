@@ -478,6 +478,56 @@ Node* bind_target_node(Node* node) {
     return v;
 }
 
+// 文字列リテラルの共有レジストリ（step 104）: 同じバイト列の
+// リテラルは、評価のたびに作り直さず、プログラム開始時に用意
+// した共有 str インスタンスを使い回す。ID は1始まりで、codegen
+// が ID 順に静的な実体を出す
+typedef struct StrLit StrLit;
+struct StrLit {
+    char* bytes;
+    int len;
+    StrLit* next;
+};
+static StrLit* str_lits_head;
+static StrLit* str_lits_tail;
+static int str_lit_count;
+
+int register_str_lit(char* bytes, int len) {
+    int id = 1;
+    for (StrLit* l = str_lits_head; l; l = l->next, id++) {
+        if (l->len == len && (len == 0 || !memcmp(l->bytes, bytes, len))) {
+            return id;
+        }
+    }
+    StrLit* l = calloc(1, sizeof(StrLit));
+    l->bytes = malloc(len > 0 ? len : 1);
+    if (len > 0) {
+        memcpy(l->bytes, bytes, len);
+    }
+    l->len = len;
+    if (str_lits_tail) {
+        str_lits_tail->next = l;
+    } else {
+        str_lits_head = l;
+    }
+    str_lits_tail = l;
+    str_lit_count++;
+    return str_lit_count;
+}
+
+int str_lit_total() {
+    return str_lit_count;
+}
+
+void str_lit_get(int id, char** bytes, int* len) {
+    StrLit* l = str_lits_head;
+    for (int i = 1; i < id && l; i++) {
+        l = l->next;
+    }
+    *bytes = l ? l->bytes : NULL;
+    *len = l ? l->len : 0;
+}
+
 Node* char_array() {
     Node* node;
     Token* str_token = token;
@@ -495,6 +545,8 @@ Node* char_array() {
     node->body = body.next;
     node->offset = locals->offset;
     node->tok = str_token;
+    // バイト列を共有レジストリへ登録する（step 104）
+    node->lit_id = register_str_lit(str_token->str, str_token->len);
     return node;
 }
 
@@ -554,6 +606,7 @@ static Node* make_input_fill(Token* name, int mode) {
     str_node->len = 3;
     str_node->tok = name;
     str_node->args = chars;
+    str_node->lit_id = chars->lit_id;
     return str_node;
 }
 

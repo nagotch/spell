@@ -933,6 +933,13 @@ static char* builtin_rt_name(int builtin) {
 }
 
 static void gen_funcall(Node* node) {
+    if (node->lit_id > 0) {
+        // 共有リテラル（step 104）: 構築せず、静的な共有
+        // インスタンスへの参照をそのまま返す
+        printf("  lea rax, [rip + __spell_lit_%d]\n", node->lit_id);
+        printf("  push rax\n");
+        return;
+    }
     if (node->klass) {
         gen_construct(node);
         return;
@@ -2308,6 +2315,37 @@ void codegen(Function* prog) {
         }
         if (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20)) {
             has_prelude_init = true;
+        }
+    }
+    // 文字列リテラルの共有インスタンス（step 104）: リテラルごとに
+    // [char] のバッキング（容量・長さのヘッダ＋バイト列）と、それを
+    // 指す str インスタンス（フィールドは _chars 1つだけなので、
+    // 実体はポインタ1つ）を静的に置く。どのコードより先に使える
+    // よう、データとして置くだけで初期化コードは要らない
+    int nlits = str_lit_total();
+    if (nlits > 0) {
+        printf(".data\n");
+        for (int id = 1; id <= nlits; id++) {
+            char* bytes;
+            int len;
+            str_lit_get(id, &bytes, &len);
+            printf(".balign 8\n");
+            printf("__spell_lit_chars_%d:\n", id);
+            printf("  .quad %d\n", len);
+            printf("  .quad %d\n", len);
+            if (len > 0) {
+                printf("  .byte ");
+                for (int i = 0; i < len; i++) {
+                    if (i) {
+                        printf(", ");
+                    }
+                    printf("%d", (unsigned char)bytes[i]);
+                }
+                printf("\n");
+            }
+            printf(".balign 8\n");
+            printf("__spell_lit_%d:\n", id);
+            printf("  .quad __spell_lit_chars_%d + 16\n", id);
         }
     }
     printf(".bss\n");

@@ -266,6 +266,7 @@ static Node* make_str_literal(char* decoded, int len, Token* tok) {
     node->len = 3;
     node->tok = tok;
     node->args = chars;
+    node->lit_id = chars->lit_id;
     return node;
 }
 
@@ -472,6 +473,7 @@ static Node* primary() {
         node->len = 3;
         node->tok = str_tok;
         node->args = arr;
+        node->lit_id = arr->lit_id;
     } else if (!ident_token && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '[') {
         Token* bracket = token;
         token = token->next;

@@ -253,6 +253,11 @@ struct Node {
     int len;
     Node* args;
     int array_len;
+    // 文字列リテラルの共有レジストリの ID（step 104、1始まり。
+    // 0 は対象外）。parse の char_array が ND_ARRAY へ付け、
+    // ラッパの str(...) 呼び出し（ND_FUNCALL）へ写される。
+    // codegen は ID から静的な共有インスタンスを参照する
+    int lit_id;
     // ND_FOR のときだけ使う（step 98）: 借用モードの添え字スロットの
     // オフセット。parse の make_for_iter が反復子スロット（offset）と
     // 並べて確保する。借用モードにならない for では使われない
@@ -556,6 +561,10 @@ char* decode_fstr_literal(char* start, char* end, int* out_len, char* first, cha
 // 構造検査済みの前提で、字句解析と同じ境界で読み飛ばす
 char* fstr_skip_literal(char* p);
 Function* program();
+// 文字列リテラルの共有レジストリ（step 104、parse.c が持つ）
+int register_str_lit(char* bytes, int len);
+int str_lit_total();
+void str_lit_get(int id, char** bytes, int* len);
 Function* ensure_entry_point(Function* prog);
 void desugar(Function* prog);
 void typecheck(Function* prog);
