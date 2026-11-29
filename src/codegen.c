@@ -415,6 +415,19 @@ static void gen_unary(Node* node) {
     }
 }
 
+// ムーブ元の変数を 0 にする（step 101 残件の複数代入ムーブと
+// step 102 の last-use ムーブで共用）。値はすでに移し終わって
+// いる前提で呼ぶ
+static void emit_zero_move_src(Node* src) {
+    if (src->kind == ND_LVAR) {
+        printf("  mov qword ptr [rbp-%d], 0\n", src->offset);
+    } else if (src->kind == ND_GVAR) {
+        printf("  mov qword ptr ");
+        print_global_ref(src->len, src->name);
+        printf(", 0\n");
+    }
+}
+
 static void gen_assign(Node* node) {
     gen_addr(node->left_child);
     gen(node->right_child);
@@ -432,10 +445,10 @@ static void gen_assign(Node* node) {
         printf("  pop rdi\n");
     }
     printf("  mov [rax], rdi\n");
-    if (node->multi_move && node->right_child->kind == ND_LVAR) {
-        // 複数代入のムーブ: 移転元のスロットを 0 にする。値は rdi に
-        // 移っているため、格納の後で消しても競合しない
-        printf("  mov qword ptr [rbp-%d], 0\n", node->right_child->offset);
+    if (node->multi_move) {
+        // ムーブ: 移転元を 0 にする。値は rdi に移っているため、
+        // 格納の後で消しても競合しない
+        emit_zero_move_src(node->right_child);
     }
     printf("  push rdi\n");
 }
@@ -687,6 +700,11 @@ static void gen_newarray(Node* node) {
 static bool arg_is_leaf(Node* arg) {
     if (arg->kind == ND_NUM) {
         return fits_imm32(arg->val);
+    }
+    // last-use ムーブの引数（step 102）は、読み取りの直後に
+    // スロットを 0 にする必要があるため、葉の近道は使わない
+    if (arg->move_read) {
+        return false;
     }
     return arg->kind == ND_LVAR || arg->kind == ND_GVAR;
 }
@@ -1041,12 +1059,20 @@ static void gen_rax_num(Node* node) {
 static void gen_rax_var(Node* node) {
     if (node->kind == ND_LVAR) {
         printf("  mov rax, [rbp-%d]\n", node->offset);
+        if (node->move_read) {
+            // last-use ムーブ（step 102）: 値を読んだ直後に
+            // スロットを 0 にする（所有は受け手へ移った）
+            emit_zero_move_src(node);
+        }
         return;
     }
     if (node->kind == ND_GVAR) {
         printf("  mov rax, ");
         print_global_ref(node->len, node->name);
         printf("\n");
+        if (node->move_read) {
+            emit_zero_move_src(node);
+        }
         return;
     }
     // ND_CAPVAR: フレームに退避済みの環境ポインタ経由で読む
@@ -1206,11 +1232,10 @@ static void gen_rax_assign(Node* node) {
             printf("  pop rax\n");
         }
         printf("  mov [rbp-%d], rax\n", left->offset);
-        if (node->multi_move && node->right_child->kind == ND_LVAR) {
-            // 複数代入のムーブ（step 101 残件）: 所有が移ったので、
-            // 移転元のスロット（一時置き場または退避スロット）を
-            // 0 にする
-            printf("  mov qword ptr [rbp-%d], 0\n", node->right_child->offset);
+        if (node->multi_move) {
+            // ムーブ: 所有が移ったので、移転元（一時置き場・
+            // 退避スロット・変数）を 0 にする
+            emit_zero_move_src(node->right_child);
         }
         return;
     }
@@ -1230,9 +1255,9 @@ static void gen_rax_assign(Node* node) {
         printf("  mov ");
         print_global_ref(left->len, left->name);
         printf(", rax\n");
-        if (node->multi_move && node->right_child->kind == ND_LVAR) {
-            // 複数代入のムーブ: 移転元のスロットを 0 にする
-            printf("  mov qword ptr [rbp-%d], 0\n", node->right_child->offset);
+        if (node->multi_move) {
+            // ムーブ: 移転元を 0 にする
+            emit_zero_move_src(node->right_child);
         }
         return;
     }

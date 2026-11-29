@@ -6606,6 +6606,450 @@ static void fill_scope_drop_node(Node* node, void* ctx) {
     }
 }
 
+// ---- last-use ムーブ（step 102 第4部） ----
+// 通常の束縛と引数渡しについて、源の変数がその地点の後に
+// （ループの戻り辺を含む全ての実行経路で）二度と使われない
+// ことが証明できる場合、束縛コピーをムーブに変える（源の
+// スロットは 0 化される）。証明できない場合は必ずコピーに
+// 倒す。汚染された変数（drop_slots に無いもの）と借用ピンの
+// 対象は除外する
+
+typedef struct LastUse LastUse;
+struct LastUse {
+    Node* site;          // 束縛文（ND_ASSIGN）または引数の読み取り
+    bool site_is_assign;
+    int src_off;         // ローカルの源のオフセット（グローバルなら 0）
+    bool src_global;
+    char* src_name;
+    int src_len;
+    bool passed;         // サイトを通過したか
+    bool ok;             // まだ資格があるか
+    bool site_pinned;    // サイトが借用ピンの内側にあるか
+    struct {
+        int off;
+        bool global;
+        char* name;
+        int len;
+    } pins[32];
+    int npins;
+    int unpinned;
+};
+
+// ノードが源の出現（読み書き・ラムダの捕捉）か
+static bool lu_is_occurrence(LastUse* lu, Node* n) {
+    if (lu->src_global) {
+        return n->kind == ND_GVAR && n->name && n->len == lu->src_len
+            && !memcmp(n->name, lu->src_name, (size_t)lu->src_len);
+    }
+    if (n->kind == ND_LVAR && n->offset == lu->src_off) {
+        return true;
+    }
+    if (n->kind == ND_LAMBDA && n->captures) {
+        for (Capture* c = n->captures; c; c = c->next) {
+            if (!c->src_is_env && c->src_offset == lu->src_off) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+typedef struct LuScan LuScan;
+struct LuScan {
+    LastUse* lu;
+    Node* target;
+    bool found;
+};
+
+static void lu_contains_cb(Node* n, void* ctx) {
+    LuScan* sc = ctx;
+    if (n == sc->target) {
+        sc->found = true;
+    }
+}
+
+static bool lu_contains(Node* n, Node* target) {
+    LuScan sc = { NULL, target, false };
+    walk_scope_nodes(n, lu_contains_cb, &sc);
+    return sc.found;
+}
+
+static void lu_occ_cb(Node* n, void* ctx) {
+    LuScan* sc = ctx;
+    if (lu_is_occurrence(sc->lu, n)) {
+        sc->found = true;
+    }
+}
+
+// 部分木の中に源の出現があるか
+static bool lu_any_occurrence(Node* n, LastUse* lu) {
+    LuScan sc = { lu, NULL, false };
+    walk_scope_nodes(n, lu_occ_cb, &sc);
+    return sc.found;
+}
+
+// 部分木の中に、サイトの転送読みを除く源の出現があるか。
+// サイトの部分木では枝刈りする（束縛サイトなら、対象の場所の
+// 部分式だけは転送より先に評価されるため走査する）
+static bool lu_scan_except(Node* n, LastUse* lu) {
+    if (!n) {
+        return false;
+    }
+    if (n == lu->site) {
+        if (lu->site_is_assign) {
+            return lu_any_occurrence(n->left_child, lu);
+        }
+        return false;
+    }
+    if (lu_is_occurrence(lu, n)) {
+        return true;
+    }
+    return lu_scan_except(n->left_child, lu)
+        || lu_scan_except(n->right_child, lu)
+        || lu_scan_except(n->cond, lu)
+        || lu_scan_except(n->then, lu)
+        || lu_scan_except(n->els, lu)
+        || lu_scan_except(n->init, lu)
+        || lu_scan_except(n->args, lu)
+        || lu_scan_except(n->body, lu)
+        || lu_scan_except(n->next, lu);
+}
+
+// 源が現在のピンの対象か
+static bool lu_src_pinned(LastUse* lu) {
+    for (int i = 0; i < lu->npins; i++) {
+        if (lu->src_global) {
+            if (lu->pins[i].global && lu->pins[i].len == lu->src_len
+                    && !memcmp(lu->pins[i].name, lu->src_name, (size_t)lu->src_len)) {
+                return true;
+            }
+        } else if (!lu->pins[i].global && lu->pins[i].off == lu->src_off) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// サイトが借用ピンの内側にあるかを調べる（annot_scan と同じ規則）
+static bool lu_pin_walk(Node* n, LastUse* lu) {
+    if (!n) {
+        return false;
+    }
+    if (n == lu->site) {
+        lu->site_pinned = lu->unpinned > 0 || lu_src_pinned(lu);
+        return true;
+    }
+    if (n->kind == ND_WHILE && (n->pin_off != 0 || n->pin_global)) {
+        if (lu_pin_walk(n->cond, lu)) {
+            return true;
+        }
+        bool found;
+        if (lu->npins < 32) {
+            lu->pins[lu->npins].off = n->pin_off;
+            lu->pins[lu->npins].global = n->pin_global;
+            lu->pins[lu->npins].name = n->pin_name;
+            lu->pins[lu->npins].len = n->pin_len;
+            lu->npins++;
+            found = lu_pin_walk(n->then, lu);
+            lu->npins--;
+        } else {
+            lu->unpinned++;
+            found = lu_pin_walk(n->then, lu);
+            lu->unpinned--;
+        }
+        if (found) {
+            return true;
+        }
+        return lu_pin_walk(n->next, lu);
+    }
+    return lu_pin_walk(n->left_child, lu)
+        || lu_pin_walk(n->right_child, lu)
+        || lu_pin_walk(n->cond, lu)
+        || lu_pin_walk(n->then, lu)
+        || lu_pin_walk(n->els, lu)
+        || lu_pin_walk(n->init, lu)
+        || lu_pin_walk(n->args, lu)
+        || lu_pin_walk(n->body, lu)
+        || lu_pin_walk(n->next, lu);
+}
+
+static void lu_walk(LastUse* lu, Node* n);
+
+static void lu_walk_chain(LastUse* lu, Node* n) {
+    for (; n && lu->ok; n = n->next) {
+        lu_walk(lu, n);
+    }
+}
+
+// 関数本体を実行順に辿り、サイトより後ろに源の出現が無いことを
+// 確かめる。出現があれば lu->ok が偽になる
+static void lu_walk(LastUse* lu, Node* n) {
+    if (!n || !lu->ok) {
+        return;
+    }
+    if (n == lu->site) {
+        if (lu->site_is_assign) {
+            // 対象の場所の部分式は転送より先に評価される
+            lu_walk(lu, n->left_child);
+            if (!lu->ok) {
+                return;
+            }
+        }
+        lu->passed = true;
+        return;
+    }
+    if (lu_is_occurrence(lu, n)) {
+        if (lu->passed) {
+            lu->ok = false;
+        }
+        return;
+    }
+    switch (n->kind) {
+        case ND_BLOCK:
+            lu_walk_chain(lu, n->body);
+            return;
+        case ND_IF: {
+            lu_walk(lu, n->cond);
+            bool p0 = lu->passed;
+            lu_walk(lu, n->then);
+            bool p1 = lu->passed;
+            lu->passed = p0;
+            lu_walk(lu, n->els);
+            lu->passed = lu->passed || p1;
+            return;
+        }
+        case ND_WHILE: {
+            if (!lu->passed && lu_contains(n, lu->site)) {
+                // サイトがループの中にある: 戻り辺によって
+                // サイトより前の出現も「後」になりうるため、
+                // 部分木全体（転送読みを除く）の出現を禁止する
+                if (lu_scan_except(n, lu)) {
+                    lu->ok = false;
+                }
+                lu->passed = true;
+                return;
+            }
+            lu_walk(lu, n->cond);
+            lu_walk(lu, n->then);
+            return;
+        }
+        case ND_FOR: {
+            if (!lu->passed && lu_contains(n, lu->site)) {
+                if (lu_scan_except(n, lu)) {
+                    lu->ok = false;
+                }
+                lu->passed = true;
+                return;
+            }
+            lu_walk(lu, n->init);
+            lu_walk(lu, n->then);
+            lu_walk(lu, n->els);
+            return;
+        }
+        case ND_ASSIGN:
+        case ND_OPASSIGN:
+        case ND_APPEND: {
+            // サイトが片側にある場合、もう片側の出現は評価順に
+            // かかわらず禁止する（アドレス評価と値評価の順序が
+            // 形によって違うため）
+            bool in_left = lu_contains(n->left_child, lu->site);
+            bool in_right = lu_contains(n->right_child, lu->site)
+                || lu_contains(n->args, lu->site);
+            if (in_left && in_right) {
+                lu->ok = false;
+                return;
+            }
+            if (in_left) {
+                if (lu_any_occurrence(n->right_child, lu)
+                        || lu_any_occurrence(n->args, lu)) {
+                    lu->ok = false;
+                    return;
+                }
+                lu_walk(lu, n->left_child);
+                return;
+            }
+            if (in_right) {
+                if (lu_any_occurrence(n->left_child, lu)) {
+                    lu->ok = false;
+                    return;
+                }
+                lu_walk(lu, n->right_child);
+                lu_walk_chain(lu, n->args);
+                return;
+            }
+            lu_walk(lu, n->right_child);
+            lu_walk_chain(lu, n->args);
+            lu_walk(lu, n->left_child);
+            return;
+        }
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL:
+            lu_walk(lu, n->left_child);
+            lu_walk_chain(lu, n->args);
+            return;
+        case ND_LAMBDA:
+            // 本体は別の関数。捕捉は出現として処理済み
+            return;
+        default:
+            lu_walk(lu, n->left_child);
+            lu_walk(lu, n->right_child);
+            lu_walk(lu, n->cond);
+            lu_walk(lu, n->init);
+            lu_walk_chain(lu, n->args);
+            lu_walk_chain(lu, n->body);
+            return;
+    }
+}
+
+// 他の関数の本体に、源グローバルの「読み」が残っているか。
+// 代入の対象そのもの（葉の代入先）は書き込みであり、ムーブ済みの
+// 値を読まないため数えない（初期化関数の代入を許すため）
+static bool lu_scan_other_fn(Node* n, LastUse* lu) {
+    if (!n) {
+        return false;
+    }
+    if (lu_is_occurrence(lu, n)) {
+        return true;
+    }
+    if ((n->kind == ND_ASSIGN || n->kind == ND_OPASSIGN)
+            && n->left_child && n->left_child->kind == ND_GVAR) {
+        return lu_scan_other_fn(n->right_child, lu)
+            || lu_scan_other_fn(n->args, lu)
+            || lu_scan_other_fn(n->next, lu);
+    }
+    return lu_scan_other_fn(n->left_child, lu)
+        || lu_scan_other_fn(n->right_child, lu)
+        || lu_scan_other_fn(n->cond, lu)
+        || lu_scan_other_fn(n->then, lu)
+        || lu_scan_other_fn(n->els, lu)
+        || lu_scan_other_fn(n->init, lu)
+        || lu_scan_other_fn(n->args, lu)
+        || lu_scan_other_fn(n->body, lu)
+        || lu_scan_other_fn(n->next, lu);
+}
+
+// サイトの源について、ムーブできるかを判定する
+static bool lu_eligible(Function* prog, Function* fn, LastUse* lu, AnnotScan* as) {
+    if (lu->src_global) {
+        if (!global_droppable(lu->src_name, lu->src_len)) {
+            return false;
+        }
+        // 他の関数の本体に同じグローバルの読みがあれば、その関数が
+        // ムーブの後に読むかもしれないため動かさない
+        for (Function* f = prog; f; f = f->next) {
+            if (f == fn || !f->body) {
+                continue;
+            }
+            if (lu_scan_other_fn(f->body, lu)) {
+                return false;
+            }
+        }
+    } else {
+        if (!iset_has(as->drop_slots, lu->src_off)) {
+            return false;
+        }
+    }
+    lu_pin_walk(fn->body, lu);
+    if (lu->site_pinned) {
+        return false;
+    }
+    lu->passed = false;
+    lu->ok = true;
+    lu_walk_chain(lu, fn->body);
+    // サイトに到達しない（到達不能な場所にある）場合は動かさない
+    return lu->ok && lu->passed;
+}
+
+static void lu_apply_bind(Node* assign) {
+    Node* copy = assign->right_child;
+    assign->right_child = copy->left_child;
+    assign->multi_move = true;
+}
+
+// 候補サイトを探して、証明できたものをムーブに変える
+static void lastuse_scan(Function* prog, Function* fn, Node* n, AnnotScan* as) {
+    if (!n) {
+        return;
+    }
+    // 束縛サイト: 本物の束縛で、右辺が変数の読み取りの複製
+    if (n->kind == ND_ASSIGN && n->bind_real && !n->multi_bind
+            && n->right_child && n->right_child->kind == ND_COPY) {
+        Node* t = n->left_child;
+        Node* src = n->right_child->left_child;
+        if ((t->kind == ND_LVAR || t->kind == ND_GVAR)
+                && src && (src->kind == ND_LVAR || src->kind == ND_GVAR)
+                && src->type && src->type->kind == TY_ARRAY
+                && !(t->kind == src->kind
+                    && ((t->kind == ND_LVAR && t->offset == src->offset)
+                        || (t->kind == ND_GVAR && t->len == src->len
+                            && !memcmp(t->name, src->name, (size_t)t->len))))) {
+            LastUse lu = { 0 };
+            lu.site = n;
+            lu.site_is_assign = true;
+            lu.src_global = src->kind == ND_GVAR;
+            lu.src_off = src->kind == ND_LVAR ? src->offset : 0;
+            lu.src_name = src->name;
+            lu.src_len = src->len;
+            if (lu_eligible(prog, fn, &lu, as)) {
+                lu_apply_bind(n);
+            }
+        }
+    }
+    // 引数サイト: 束縛コピーされる引数への変数の読み取り
+    if (n->kind == ND_FUNCALL || n->kind == ND_MCALL || n->kind == ND_VCALL) {
+        int i = 0;
+        for (Node* a = n->args; a; a = a->next, i++) {
+            if ((a->kind == ND_LVAR || a->kind == ND_GVAR)
+                    && a->type && a->type->kind == TY_ARRAY
+                    && param_copies(call_param_type(n, i))) {
+                LastUse lu = { 0 };
+                lu.site = a;
+                lu.site_is_assign = false;
+                lu.src_global = a->kind == ND_GVAR;
+                lu.src_off = a->kind == ND_LVAR ? a->offset : 0;
+                lu.src_name = a->name;
+                lu.src_len = a->len;
+                if (lu_eligible(prog, fn, &lu, as)) {
+                    a->move_read = true;
+                }
+            }
+        }
+    }
+    // append サイト: 追加する値が変数の読み取りの複製。
+    // コンテナ自身が源の場合は、成長で古いブロックが解放
+    // されるため除く
+    if (n->kind == ND_APPEND && n->append_checked
+            && n->args && n->args->kind == ND_COPY) {
+        Node* src = n->args->left_child;
+        if (src && (src->kind == ND_LVAR || src->kind == ND_GVAR)
+                && src->type && src->type->kind == TY_ARRAY) {
+            LastUse lu = { 0 };
+            lu.site = n->args;
+            lu.site_is_assign = false;
+            lu.src_global = src->kind == ND_GVAR;
+            lu.src_off = src->kind == ND_LVAR ? src->offset : 0;
+            lu.src_name = src->name;
+            lu.src_len = src->len;
+            if (!lu_any_occurrence(n->left_child, &lu)
+                    && lu_eligible(prog, fn, &lu, as)) {
+                Node* copy = n->args;
+                n->args = copy->left_child;
+                n->args->move_read = true;
+            }
+        }
+    }
+    lastuse_scan(prog, fn, n->left_child, as);
+    lastuse_scan(prog, fn, n->right_child, as);
+    lastuse_scan(prog, fn, n->cond, as);
+    lastuse_scan(prog, fn, n->then, as);
+    lastuse_scan(prog, fn, n->els, as);
+    lastuse_scan(prog, fn, n->init, as);
+    lastuse_scan(prog, fn, n->args, as);
+    lastuse_scan(prog, fn, n->body, as);
+    lastuse_scan(prog, fn, n->next, as);
+}
+
 static void drop_analysis(Function* prog) {
     // 状態を作り直す（同一プロセスで複数回コンパイルされても、
     // 前のソースの判定が残らないように）
@@ -6678,6 +7122,9 @@ static void drop_analysis(Function* prog) {
         // 直接 scope_drops を付けたノード（一時値の束縛ブロック）は
         // scope_cands を持たないため、ここでは触らない
         walk_scope_nodes(fn->body, fill_scope_drop_node, &as);
+        // last-use ムーブ（step 102 第4部）: 源が二度と使われない
+        // ことが証明できる束縛・引数を、コピーからムーブに変える
+        lastuse_scan(prog, fn, fn->body, &as);
         while (as.drop_slots) {
             IntSet* s = as.drop_slots;
             as.drop_slots = s->next;
