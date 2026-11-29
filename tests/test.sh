@@ -281,6 +281,8 @@ def main():
     # step 66: 矢印は dunder プロトコルへの書き換え。持たない型には使えない
     "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); p <- 1; return 0; }|値に演算子\`<-\`は使えません"
     "def main() { d: Dict<str, int> = Dict(zero_int); d <- 1; return 0; }|値に演算子\`<-\`は使えません"
+    # Vec は削除済み（2026-11-29）。未定義の型としてエラーになる
+    "def main() { v: Vec<int> = Vec(zero_int); return 0; }|型\`Vec\`は定義されていません"
     "def main() { q: Deque<int> = Deque(zero_int); a = 1; a <- q <- 2; return 0; }|矢印演算子は連鎖できません"
     "def main() { q: Deque<int> = Deque(zero_int); q <- 1; (1 + 2) <- q; return 0; }|代入先は変数・フィールド・配列の要素でなければなりません"
     # step 70: 真理値リテラルには代入できない
