@@ -6921,8 +6921,14 @@ static void check_function_body(Function* fn) {
     }
     bool is_main_fn = !fn->klass && fn->len == 4 &&
         !memcmp(fn->name, "main", 4);
+    // __init__ の末尾の値は戻り値ではない（構築はインスタンスを
+    // 返すもので、末尾の値を受け取る経路が無い）。書き換えると
+    // 全フィールド初期化検査の見え方と自明な __init__ の
+    // インライン化（本体が代入文だけの形が前提）を壊すため対象外
+    bool is_init_fn = fn->klass && fn->len == 8 &&
+        !memcmp(fn->name, "__init__", 8);
     for (Node** link = &fn->body; *link; link = &(*link)->next) {
-        if (!is_main_fn && !(*link)->next) {
+        if (!is_main_fn && !is_init_fn && !(*link)->next) {
             // 本体の最後の文は暗黙リターンの候補として書き換える
             *link = wrap_tail_return(*link);
         }
