@@ -7443,6 +7443,34 @@ static bool lu_scan_other_fn(Node* n, LastUse* lu) {
         || lu_scan_other_fn(n->next, lu);
 }
 
+// サイトがループの繰り返し領域（条件・本体）の中にあるか。
+// 繰り返し領域の中のサイトは戻り辺で再実行されるため、その転送
+// 読み自身が「サイトより後の出現」になる
+static bool lu_site_in_loop_region(Node* n, LastUse* lu) {
+    if (!n) {
+        return false;
+    }
+    if (n->kind == ND_WHILE || n->kind == ND_FOR) {
+        if (lu_contains(n->cond, lu->site)
+                || lu_contains(n->then, lu->site)) {
+            return true;
+        }
+        // else 節と初期化は1回だけ実行されるため繰り返し領域では
+        // ない。内側のループは else 節と後続の文の中を探す
+        return lu_site_in_loop_region(n->els, lu)
+            || lu_site_in_loop_region(n->next, lu);
+    }
+    return lu_site_in_loop_region(n->left_child, lu)
+        || lu_site_in_loop_region(n->right_child, lu)
+        || lu_site_in_loop_region(n->cond, lu)
+        || lu_site_in_loop_region(n->then, lu)
+        || lu_site_in_loop_region(n->els, lu)
+        || lu_site_in_loop_region(n->init, lu)
+        || lu_site_in_loop_region(n->args, lu)
+        || lu_site_in_loop_region(n->body, lu)
+        || lu_site_in_loop_region(n->next, lu);
+}
+
 // サイトの源について、ムーブできるかを判定する
 static bool lu_eligible(Function* prog, Function* fn, LastUse* lu, AnnotScan* as) {
     if (lu->src_global) {
@@ -7472,7 +7500,20 @@ static bool lu_eligible(Function* prog, Function* fn, LastUse* lu, AnnotScan* as
     lu->ok = true;
     lu_walk_chain(lu, fn->body);
     // サイトに到達しない（到達不能な場所にある）場合は動かさない
-    return lu->ok && lu->passed;
+    if (!lu->ok || !lu->passed) {
+        return false;
+    }
+    // サイトがループの繰り返し領域（条件・本体）の中にある場合は
+    // 動かさない。サイト自身の転送読みは戻り辺で再実行されるが、
+    // ループ内での源の束縛し直しは、代入先も出現として数える
+    // lu_scan_except が既に禁止しているため起こりえず、ムーブで
+    // ゼロ化した源を2周目に読み直してしまう（step 102 の
+    // back-edge 考慮の漏れ。束縛・引数・append の全サイト種別で
+    // segfault した）
+    if (lu_site_in_loop_region(fn->body, lu)) {
+        return false;
+    }
+    return true;
 }
 
 static void lu_apply_bind(Node* assign) {
