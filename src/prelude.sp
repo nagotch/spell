@@ -32,9 +32,10 @@ class str {
     // 利用者が直接触るための公開フィールドではない
     _chars: [char];
 
-    def __init__(self, _chars: [char]) {
-        // step 96: 引数の配列はプロローグで複製済みで、フィールド
-        // への代入でも複製される。要素ごとの移し替えは不要
+    def __init__(self, ro _chars: [char]) {
+        // step 96: フィールドへの代入で複製されるため、str が
+        // 所有する配列は引数と独立になる。引数は読み取り専用
+        // 借用（step 106）で受け、入口の複製は省く
         self._chars = _chars;
     }
 
@@ -50,7 +51,17 @@ class str {
     }
 
     def __add__(self, o: str) -> str {
-        return str(self._chars + o._chars);
+        // 自分の文字配列の複製へ、相手の文字を append で足す
+        // （step 106）。配列の __add__ 経由だと要素ごとのコピー
+        // ループが支配的になるため、複製と成長はランタイム側の
+        // 一括コピーに寄せる。結果の値は従来と変わらない
+        r: [char] = self._chars;
+        i = 0;
+        while (i < o._chars.len) {
+            r.append(o._chars[i]);
+            i = i + 1;
+        }
+        return str(r);
     }
 
     // 繰り返し（step 90）。配列の `__mul__` に委ねる。回数が 0 以下
@@ -196,16 +207,41 @@ class str {
         return r;
     }
 
-    // a の要素を、自分の文字列を区切りにしてつないだ文字列
-    def join(self, a: [str]) -> str {
-        r = "";
+    // a の要素を、自分の文字列を区切りにしてつないだ文字列。
+    // 合計長を先に数え、結果の [char] を最終サイズで1回だけ確保
+    // して添え字書き込みで埋める（step 106。__add__ の繰り返し
+    // だと、コピーが積み重なって二乗オーダーになる）。引数は
+    // 読み取り専用借用（ro）で受け、コピーしない
+    def join(self, ro a: [str]) -> str {
+        total = 0;
         i = 0;
         while (i < a.len) {
-            if (i > 0) { r = r + self; }
-            r = r + a[i];
+            total = total + a[i].len;
             i = i + 1;
         }
-        return r;
+        if (a.len > 1) { total = total + self.len * (a.len - 1); }
+        out: [char] = [0; total];
+        k = 0;
+        i = 0;
+        while (i < a.len) {
+            if (i > 0) {
+                j = 0;
+                while (j < self.len) {
+                    out[k] = self._chars[j];
+                    k = k + 1;
+                    j = j + 1;
+                }
+            }
+            s = a[i];
+            j = 0;
+            while (j < s.len) {
+                out[k] = s._chars[j];
+                k = k + 1;
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        return str(out);
     }
 
     // atoi 式の変換: 先頭の空白（空白・タブ・改行など）と符号を
@@ -440,7 +476,7 @@ class bool {
 }
 
 class array<T> {
-    def __add__(self, o: [T]) -> [T] {
+    def __add__(ro self, ro o: [T]) -> [T] {
         if (self.len == 0 && o.len == 0) { return []; }
         r: [T] = [];
         if (self.len > 0) {
@@ -461,7 +497,7 @@ class array<T> {
         return r;
     }
 
-    def __eq__(self, o: [T]) -> bool {
+    def __eq__(ro self, ro o: [T]) -> bool {
         if (self.len != o.len) { return 1==0; }
         i = 0;
         while (i < self.len) {
@@ -471,11 +507,11 @@ class array<T> {
         return 1==1;
     }
 
-    def __ne__(self, o: [T]) -> bool {
+    def __ne__(ro self, ro o: [T]) -> bool {
         return !(self == o);
     }
 
-    def __hash__(self) -> int {
+    def __hash__(ro self) -> int {
         // 要素のハッシュを合成する。配列は書き換え可能なので、辞書のキーに
         // 使ったあとで中身を変えると、そのエントリは引けなくなる
         h = 5381;
@@ -487,7 +523,7 @@ class array<T> {
         return h;
     }
 
-    def __mul__(self, n: int) -> [T] {
+    def __mul__(ro self, n: int) -> [T] {
         if (self.len == 0) { return []; }
         r: [T] = [self[0]; self.len * n];
         i = 0;
@@ -502,15 +538,15 @@ class array<T> {
         return r;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self.len > 0;
     }
 
-    def __iter__(self) -> ArrayIter<T> {
+    def __iter__(ro self) -> ArrayIter<T> {
         return ArrayIter(self);
     }
 
-    def rev(self) -> [T] {
+    def rev(ro self) -> [T] {
         if (self.len == 0) { return []; }
         r: [T] = [self[0]; self.len];
         i = 0;
@@ -577,7 +613,7 @@ class array<T> {
     // ソート済みの新しい配列を返す（元の配列は変更しない）。要素型に
     // `__lt__` が必要。中身のコピーを作って sort するので、中核の処理は
     // sort と共有する
-    def sorted(self) -> [T] {
+    def sorted(ro self) -> [T] {
         if (self.len == 0) { return []; }
         r: [T] = [self[0]; self.len];
         i = 0;
@@ -593,7 +629,7 @@ class array<T> {
     // 全要素を先頭から `+` で畳み込んだ値。要素型に `__add__` が必要で、
     // 戻り値は要素型そのもの（[str] なら連結、座標型なら成分ごとの和）。
     // 積算は最初の要素から始めるため、空の配列では結果は不定
-    def sum(self) -> T {
+    def sum(ro self) -> T {
         r = self[0];
         i = 1;
         n = self.len;
@@ -605,7 +641,7 @@ class array<T> {
     }
 
     // 最小の要素。要素型に `__lt__` が必要。空の配列では結果は不定
-    def min(self) -> T {
+    def min(ro self) -> T {
         r = self[0];
         i = 1;
         n = self.len;
@@ -617,7 +653,7 @@ class array<T> {
     }
 
     // 最大の要素。要素型に `__lt__` が必要。空の配列では結果は不定
-    def max(self) -> T {
+    def max(ro self) -> T {
         r = self[0];
         i = 1;
         n = self.len;
@@ -630,7 +666,7 @@ class array<T> {
 
     // v と等しい要素の個数。等しさは要素型の `==`（`__eq__` があれば
     // それ、無ければ同一性）で判定する
-    def count(self, v: T) -> int {
+    def count(ro self, v: T) -> int {
         c = 0;
         i = 0;
         n = self.len;
@@ -644,7 +680,7 @@ class array<T> {
     // 部分配列（スライス `a[lo:hi]` の実体）。境界は型検査が
     // 正規化済み（0 <= lo <= hi <= 長さ）で渡してくる。要素を
     // コピーした新しい配列を返す（元の配列は変わらない）
-    def __slice__(self, lo: int, hi: int) -> [T] {
+    def __slice__(ro self, lo: int, hi: int) -> [T] {
         n = hi - lo;
         if (n == 0) { return []; }
         r: [T] = [self[lo]; n];
@@ -656,7 +692,7 @@ class array<T> {
         return r;
     }
 
-    def __str__(self) -> str {
+    def __str__(ro self) -> str {
         r = "";
         i = 0;
         while (i < self.len) {

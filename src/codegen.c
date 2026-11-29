@@ -35,6 +35,18 @@ static int current_env_offset = 0;
 // ドロップ対象スロットを引くために使う
 static Function* cg_current_fn = NULL;
 
+// 借用引数（step 106）: ノードが「生成中の関数の rw 引数の読み取り」
+// なら true。rw 引数のスロットには呼び出し側のスロットのアドレスが
+// 入っているため、変数そのものへの読み書きは二重間接になる
+static bool lvar_is_rw_param(Node* n) {
+    if (!n || n->kind != ND_LVAR || !cg_current_fn) {
+        return false;
+    }
+    int idx = n->offset / 8 - 1;
+    return idx >= 0 && idx < cg_current_fn->nparams && idx < 6
+        && cg_current_fn->param_borrow[idx] == BORROW_RW;
+}
+
 // __rt_spell_free_array を出すかどうか（step 101。到達可能性の
 // 走査と生成の両方から立てるため、ここで宣言する）
 static int cg_used_free_array;
@@ -383,6 +395,13 @@ static void gen_addr(Node* node) {
         return;
     }
     if (node->kind == ND_LVAR) {
+        // rw 引数（step 106）: スロットには呼び出し側のスロットの
+        // アドレスが入っているので、それが変数そのもののアドレス
+        if (lvar_is_rw_param(node)) {
+            printf("  mov rax, [rbp-%d]\n", node->offset);
+            printf("  push rax\n");
+            return;
+        }
         printf("  mov rax, rbp\n");
         printf("  sub rax, %d\n", node->offset);
         printf("  push rax\n");
@@ -788,6 +807,11 @@ static void emit_leaf_to_reg(Node* arg, char* reg) {
         printf("  mov %s, %ld\n", reg, arg->val);
     } else if (arg->kind == ND_LVAR) {
         printf("  mov %s, [rbp-%d]\n", reg, arg->offset);
+        if (lvar_is_rw_param(arg)) {
+            // rw 引数（step 106）: 値そのものを渡す場面では
+            // 呼び出し側のスロットを辿って読む
+            printf("  mov %s, [%s]\n", reg, reg);
+        }
     } else {
         printf("  mov %s, ", reg);
         print_global_ref(arg->len, arg->name);
@@ -841,6 +865,14 @@ static void gen_call_args(Node* args, int n, int offset) {
 static bool init_is_trivial(Function* init, int nargs) {
     if (!init) {
         return false;
+    }
+    // 借用引数を持つ __init__（step 106）はインライン化しない。
+    // 引数レジスタの値の意味が通常と違い（rw はアドレス、ro は
+    // コピー無しでフィールドへ渡る）、本体の検査済み経路に任せる
+    for (int i = 0; i < init->nparams && i < 6; i++) {
+        if (init->param_borrow[i] != BORROW_NONE) {
+            return false;
+        }
     }
     for (Node* st = init->body; st; st = st->next) {
         if (st->kind != ND_ASSIGN) {
@@ -1038,6 +1070,16 @@ static void gen_lambda(Node* node) {
             printf("  mov rcx, [rcx + %d]\n", c->src_offset);
         } else {
             printf("  mov rcx, [rbp-%d]\n", c->src_offset);
+            // rw 引数の捕捉（step 106）: スロットには呼び出し側の
+            // スロットのアドレスが入っているため、値まで辿る。
+            // 捕捉は値コピー（配列はこの後の複製）なので、借用が
+            // 環境へ逃げることはない
+            if (cg_current_fn && c->src_offset >= 8
+                    && c->src_offset / 8 - 1 < cg_current_fn->nparams
+                    && c->src_offset / 8 - 1 < 6
+                    && cg_current_fn->param_borrow[c->src_offset / 8 - 1] == BORROW_RW) {
+                printf("  mov rcx, [rcx]\n");
+            }
         }
         if (c->type && c->type->kind == TY_ARRAY) {
             // キャプチャの束縛コピー（step 96）: 配列は値コピーの
@@ -1141,6 +1183,11 @@ static void gen_rax_num(Node* node) {
 static void gen_rax_var(Node* node) {
     if (node->kind == ND_LVAR) {
         printf("  mov rax, [rbp-%d]\n", node->offset);
+        if (lvar_is_rw_param(node)) {
+            // rw 引数（step 106）: スロットの値は呼び出し側の
+            // スロットのアドレスなので、もう一段辿る
+            printf("  mov rax, [rax]\n");
+        }
         if (node->move_read) {
             // last-use ムーブ（step 102）: 値を読んだ直後に
             // スロットを 0 にする（所有は受け手へ移った）
@@ -1301,7 +1348,9 @@ static void gen_rax_minmax(Node* node) {
 
 static void gen_rax_assign(Node* node) {
     Node* left = node->left_child;
-    if (left->kind == ND_LVAR) {
+    // rw 引数への代入（step 106）は、呼び出し側のスロットへの
+    // 間接ストアになるため、近道を使わず汎用路（gen_addr 経由）へ
+    if (left->kind == ND_LVAR && !lvar_is_rw_param(left)) {
         // 単純なローカル代入: アドレスは rbp からの定数オフセットで副作用が
         // ないため、右辺を rax で評価してそのままストアできる
         gen_rax(node->right_child);
@@ -1543,7 +1592,7 @@ static void gen_rax_binop(Node* node) {
         emit_binop_operand(node->op.binop, operand);
         return;
     }
-    if (!divmod && right->kind == ND_LVAR) {
+    if (!divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
         // 右辺が単純なローカル読みならメモリオペランドにする。
         // 読み取りは左辺の評価の後なので、左辺が同じ変数を書き換えても
         // 従来どおり新しい値が見える
@@ -1554,7 +1603,7 @@ static void gen_rax_binop(Node* node) {
     }
     if (divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
         printf("  mov rdi, %ld\n", right->val);
-    } else if (divmod && right->kind == ND_LVAR) {
+    } else if (divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
         printf("  mov rdi, [rbp-%d]\n", right->offset);
     } else {
         // 一般形: 左辺を退避してから右辺を評価し、rcx へ移す
@@ -2470,6 +2519,12 @@ void codegen(Function* prog) {
         // レジスタは用済みで、実引数の値は全てスロットにある
         for (int i = 0; i < prog->nparams; i++) {
             if (prog->klass && i == 0) {
+                continue;
+            }
+            // 借用引数（step 106）: ro / rw はコピーせず借りる。
+            // rw のスロットには呼び出し側のスロットのアドレスが
+            // そのまま入っている
+            if (prog->param_borrow[i] != BORROW_NONE) {
                 continue;
             }
             Type* pt = prog->param_types[i];

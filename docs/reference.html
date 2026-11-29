@@ -479,6 +479,43 @@ def main() -&gt; int {
 100</pre>
 </figure>
 
+<h3>借用引数 <code>ro</code> / <code>rw</code></h3>
+<p>
+  配列は値セマンティクスで、通常の引数は呼び出しのたびに中身を複製して渡されます。
+  関数定義で引数名の前に <code>ro</code>（記号形 <code>#</code>）を付けると、複製せずに
+  <strong>読み取り専用で借りる</strong>ことができます。借りた引数を通じた書き換え
+  （要素への代入、<code>append</code>、引数の付け替え、アドレスを取ること）はコンパイルエラーになります。
+  借りた引数を戻り値にする・変数へしまう・ラムダに捕捉する場面では、通常の複製に戻ります。
+  メソッドの <code>self</code> にも付けられ、<code>ro</code> な値に対して呼べるのは
+  <code>self</code> が <code>ro</code> で宣言されたメソッドだけです（通常の値からはどちらも呼べます）。
+</p>
+<p>
+  <code>rw</code>（記号形 <code>&amp;</code>）を付けると、複製せずに<strong>書き換え可能で借りる</strong>ことができます。
+  要素の書き換え・<code>append</code> による成長・引数の付け替えは、いずれも呼び出し側の配列に反映されます。
+  呼び出し側に印は要りません。所有は呼び出し側に残り、借りた側は解放しません。
+  引数が式（変数や要素でないもの）の場合は、呼び出しの間だけ有効な一時的な実体が借りられ、
+  呼び出し後の書き換えは残りません。対象は配列型の引数だけで、クラス型の引数に付けるとコンパイルエラーになります。
+  <code>rw</code> 引数を持つ関数は、関数値として使うことはできません。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>def add_first(ro a: [int]) -&gt; int { return a[0] + a[1] }
+def bump(rw a: [int]) { a[0] = a[0] + 1 }
+def main() {
+    x = [10, 20, 30]
+    put add_first(x)
+    bump(x)
+    put x[0]
+}</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>30
+11</pre>
+</figure>
+
 <h2 id="s06"><span class="no">06</span>関数値とラムダ</h2>
 <p>
   関数は値として扱えます。関数名をそのまま書くと関数値になり、型は <code>fn(引数の型) -&gt; 戻り値の型</code> です。

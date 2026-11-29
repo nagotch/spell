@@ -112,6 +112,8 @@ Token* tokenize(char* s) {
             "@",
             "^",
             "?",
+            // 借用引数の記号形（step 106）: 引数名の前置でのみ意味を持つ
+            "#",
         };
         size_t targets_size = sizeof(targets) / sizeof(targets[0]);
         for (int i = 0; i < targets_size; i++) {

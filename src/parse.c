@@ -1441,11 +1441,38 @@ static Node* stmt_for(Token* kw) {
     return make_for_count(header_expr(), kw);
 }
 
+// 引数名の前置の借用印（step 106）を読む。印があれば BORROW_* を、
+// 無ければ BORROW_NONE を返す。正規形 `ro` / `rw` は、その後に
+// 引数名（識別子）が続く場合だけ印として扱う（引数名そのものが
+// ro / rw の場合は印にならない）。記号形は `#`（ro）/ `&`（rw）
+static int parse_borrow_marker() {
+    if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '#') {
+        token = token->next;
+        return BORROW_RO;
+    }
+    if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '&') {
+        token = token->next;
+        return BORROW_RW;
+    }
+    if (token->kind == TK_IDENT && token->next && token->next->kind == TK_IDENT) {
+        if (token->len == 2 && !memcmp(token->str, "ro", 2)) {
+            token = token->next;
+            return BORROW_RO;
+        }
+        if (token->len == 2 && !memcmp(token->str, "rw", 2)) {
+            token = token->next;
+            return BORROW_RW;
+        }
+    }
+    return BORROW_NONE;
+}
+
 // 「(引数, ...)」の中身を読む。開き括弧は消費済み。引数の数を返す
-static int parse_params(Type* param_types[6]) {
+static int parse_params(Type* param_types[6], int param_borrow[6]) {
     int nparams = 0;
     if (!consume(")")) {
         do {
+            int borrow = parse_borrow_marker();
             Token* ptok = consume_ident();
             if (!ptok) {
                 // 名前の無いパラメータや、リストの途中での EOF。ここで
@@ -1458,10 +1485,20 @@ static int parse_params(Type* param_types[6]) {
                 }
             }
             register_lvar(ptok);
+            if (nparams < 6) {
+                param_borrow[nparams] = borrow;
+            }
             if (consume(":")) {
                 Type* pt = parse_type();
                 if (nparams < 6) {
                     param_types[nparams] = pt;
+                }
+                // 借用は配列型の引数だけ（step 106）。クラス型は
+                // 元々参照でコピーが無く、意味を持たないため
+                // ここで止める。型変数・無注釈は、実体化や推論で
+                // 決まるため通す
+                if (borrow != BORROW_NONE && pt && pt->kind == TY_CLASS) {
+                    error_at(token_start(ptok), token_end(ptok), "借用引数は配列型の引数にだけ付けられますが、`%.*s`はクラス型です", ptok->len, ptok->str);
                 }
             }
             nparams++;
@@ -1489,7 +1526,8 @@ static Function* function(Class* klass) {
         expect("(");
     }
     Type* param_types[6] = {};
-    int nparams = parse_params(param_types);
+    int param_borrow[6] = {};
+    int nparams = parse_params(param_types, param_borrow);
     if (nparams > 6) {
         error_at(token_start(tok), token_end(tok), "引数は6個までですが、%d個が指定されています", nparams);
     }
@@ -1515,6 +1553,7 @@ static Function* function(Class* klass) {
     func->nparams = nparams;
     func->return_type = return_type;
     memcpy(func->param_types, param_types, sizeof(param_types));
+    memcpy(func->param_borrow, param_borrow, sizeof(param_borrow));
     func->klass = klass;
     if (klass && nparams == 0) {
         error_at(token_start(tok), token_end(tok), "メソッドには最初の引数`self`が必要です");
@@ -1582,6 +1621,7 @@ Node* parse_lambda(bool arrow, Token* kw) {
     locals_hw = 0;
 
     Type* param_types[6] = {};
+    int param_borrow[6] = {};
     int nparams = 0;
     Type* return_type = NULL;
     Node* body;
@@ -1621,7 +1661,9 @@ Node* parse_lambda(bool arrow, Token* kw) {
     } else {
         token = token->next;
         expect("(");
-        nparams = parse_params(param_types);
+        int lambda_borrow[6] = {};
+        nparams = parse_params(param_types, lambda_borrow);
+        memcpy(param_borrow, lambda_borrow, sizeof(param_borrow));
         if (nparams > 6) {
             error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
         }
@@ -1642,6 +1684,7 @@ Node* parse_lambda(bool arrow, Token* kw) {
     func->nparams = nparams;
     func->return_type = return_type;
     memcpy(func->param_types, param_types, sizeof(param_types));
+    memcpy(func->param_borrow, param_borrow, sizeof(param_borrow));
     func->is_lambda = true;
     func->captures = lp->captures;
     lp->func = func;

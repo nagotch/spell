@@ -402,6 +402,11 @@ struct Node {
     // last-use ムーブの引数読み取り。codegen は値を読んだ直後に
     // そのスロット（またはグローバル）を 0 にする
     bool move_read;
+    // ND_UNARY（OP_ADDR）のときだけ使う（step 106）: 書き換え借用
+    // 引数へ渡すために型検査が合成したアドレス取りである印。
+    // 利用者の `&` と違い、被呼び出し側の借用規律で逃げないことが
+    // 保証されるため、後段解析の汚染判定では借用として扱う
+    bool borrow_addr;
 };
 
 // Drop の対象スロット（step 101）。offset はフレームスロットの
@@ -426,6 +431,15 @@ struct ScopeVar {
     ScopeVar* next;
 };
 
+// 借用引数（step 106）: Function.param_borrow の値。正規形は
+// 引数名の前置 `ro`（読み取り専用）/ `rw`（書き換え可能）で、
+// 記号形は `#` / `&`。対象は配列型の引数だけ
+enum {
+    BORROW_NONE = 0,
+    BORROW_RO = 1,
+    BORROW_RW = 2,
+};
+
 struct Function {
     Function* next;
     char* name;
@@ -433,6 +447,16 @@ struct Function {
     Node* body;
     int nparams;
     int stack_size;
+    // 借用引数（step 106）: 引数ごとの借用の種別（BORROW_*）。
+    // 型シグネチャには含めない（呼び出し側に印が無いため解決には
+    // 使えない。ro / rw だけが違う定義は重複定義になる）
+    int param_borrow[6];
+    // 型検査が使う一時スロットの次のオフセット（step 106）。
+    // 本体検査の開始時に stack_size + 8 へ初期化され、借用引数の
+    // 実体化などで使う。検査の後段（hoist）は stack_size の
+    // 後ろから取るため、ここで使った分は stack_size を伸ばして
+    // おく
+    int tc_temp_next;
     // Drop（step 101）: drop_cands は本体の検査終了時点で集めた
     // 「配列型の名前付きローカルと引数」の候補一覧。drop_vars は
     // 後段解析が汚染判定を経て確定した、関数終了時に解放する一覧
