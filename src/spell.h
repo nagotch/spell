@@ -366,6 +366,18 @@ struct Node {
     bool pin_global;
     char* pin_name;
     int pin_len;
+    // ブロックスコープ（step 102）: このノードが根である部分木の
+    // スコープで作られた名前付き変数。パースが付け（scope_vars）、
+    // 型検査が配列型のものだけ候補にし（scope_cands）、後段解析が
+    // 解放できるものだけを確定する（scope_drops）。codegen は
+    // scope_drops を、その部分木の生成を包む解放として出す
+    struct ScopeVar* scope_vars;
+    struct DropVar* scope_cands;
+    struct DropVar* scope_drops;
+    // ND_LVAR / ND_GVAR の読み取りのときだけ使う（step 102）:
+    // last-use ムーブの引数読み取り。codegen は値を読んだ直後に
+    // そのスロット（またはグローバル）を 0 にする
+    bool move_read;
 };
 
 // Drop の対象スロット（step 101）。offset はフレームスロットの
@@ -375,6 +387,19 @@ struct DropVar {
     int offset;
     Type* type;
     DropVar* next;
+};
+
+// ブロックで作られた名前付き変数の記録（step 102）。パースが
+// ブロック（分岐の本体・素のブロック）の解析を終えた時点で、その
+// ブロックで登録された変数を部分木の根ノードの scope_vars へ
+// 付ける。型検査はこれを候補（scope_cands）に変え、後段解析が
+// 解放可否を確定して scope_drops へ残す
+typedef struct ScopeVar ScopeVar;
+struct ScopeVar {
+    char* name;
+    int len;
+    int offset;
+    ScopeVar* next;
 };
 
 struct Function {

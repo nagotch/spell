@@ -3447,9 +3447,27 @@ static void error_undef(Node* node) {
     }
     if (best_name) {
         error_node(node, "変数`%.*s`は定義されていません ヒント: もしかして `%.*s` ですか（定義は %ld 行目）", node->len, node->name, best_len, best_name, best_line);
-    } else {
-        error_node(node, "変数`%.*s`は定義されていません", node->len, node->name);
+        return;
     }
+    // step 102: 同名の定義が関数の中にある場合は、その定義がブロックの
+    // 中（または後の行）にあって、ここからは見えないというヒントを出す
+    for (DefName* d = current_local_defs(); d; d = d->next) {
+        if (d->len != node->len || memcmp(d->name, node->name, node->len) != 0) {
+            continue;
+        }
+        long def_line = token_line_in_src(d->tok);
+        if (def_line == 0) {
+            continue;
+        }
+        long use_line = token_line_in_src(node->tok);
+        if (use_line > 0 && def_line > use_line) {
+            error_node(node, "変数`%.*s`は定義されていません ヒント: 定義は %ld 行目ですが、この場所ではまだ定義されていません", node->len, node->name, def_line);
+        } else {
+            error_node(node, "変数`%.*s`は定義されていません ヒント: 定義は %ld 行目ですが、そのブロックの外からは見えません", node->len, node->name, def_line);
+        }
+        return;
+    }
+    error_node(node, "変数`%.*s`は定義されていません", node->len, node->name);
 }
 
 // 未定義の関数呼び出しを報告する。変数の error_undef と同じ基準
