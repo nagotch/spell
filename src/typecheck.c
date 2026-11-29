@@ -5435,7 +5435,12 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
             }
             int i = 0;
             for (Node* a = e->args; a; a = a->next, i++) {
-                summary_scan_expr(a, sc, call_addr_escapes(e, i));
+                // 束縛コピーされる引数（step 96）は、呼び先が見るのが
+                // 複製だけなので、保存・返却されても元の値は逃げない
+                // （step 102 で精密化。レシーバは借用なので対象外）
+                bool esc = call_addr_escapes(e, i)
+                    && !param_copies(call_param_type(e, i));
+                summary_scan_expr(a, sc, esc);
             }
             return;
         }
@@ -6132,6 +6137,455 @@ static void annot_scan(Node* n, AnnotScan* as) {
     annot_scan(n->next, as);
 }
 
+// ---- 文の一時値のドロップ（step 102 第3部） ----
+// 変数に束縛されない配列の一時値（式の途中で作られて捨てられる
+// 値）は、従来は誰も解放しなかった。文の中で作られた一時値を、
+// 文頭の一時スロットへの束縛に退避し（相対的な評価順は維持する）、
+// 文の終わりにブロック終了ドロップの仕組みで解放する。
+// 所有が移る位置（束縛・return・格納・逃げる引数）にある値、
+// 条件つきで評価される位置にある値、副作用のあるノードより
+// 後ろにある値は退避しない（証明できるものだけを動かす）
+
+typedef struct TempHoist TempHoist;
+struct TempHoist {
+    Function* fn;
+    int next_offset;    // 次に使う一時スロットのオフセット
+    Node* binds;        // 現在の文の退避束縛の鎖
+    Node** binds_tail;
+    DropVar* drops;     // 現在の文の一時スロット一覧
+    bool seen_effect;   // 副作用のあるノードを通過したか
+    bool changed;       // この関数で1つでも退避したか
+};
+
+// 一時値として所有できる値を作る式か（step 96 の所有の前提と
+// 同じ集合: リテラル・複製・内包表記・配列を返す呼び出し）
+static bool temp_is_producer(Node* e) {
+    if (!e || !e->type || e->type->kind != TY_ARRAY) {
+        return false;
+    }
+    switch (e->kind) {
+        case ND_ARRAY:
+        case ND_NEWARRAY:
+        case ND_COPY:
+        case ND_COMPREHENSION:
+            return true;
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL:
+            return rhs_is_owned_fresh(e);
+        default:
+            return false;
+    }
+}
+
+// 評価順を変えてはいけない副作用のあるノードか
+static bool temp_is_effect(Node* e) {
+    switch (e->kind) {
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL:
+        case ND_ASSIGN:
+        case ND_OPASSIGN:
+        case ND_APPEND:
+        case ND_INPUT:
+        case ND_ARROW_L:
+        case ND_ARROW_R:
+        case ND_PUT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// 呼び出しの引数（idx は引数の位置、レシーバは -1）の値が
+// 呼び先へ逃げるか。束縛コピーされる引数は、呼び先が見るのが
+// 複製だけなので逃げない。レシーバは借用なので常に逃げ判定に
+// 従う
+static bool temp_call_escapes(Node* call, int idx) {
+    if (idx >= 0 && param_copies(call_param_type(call, idx))) {
+        return false;
+    }
+    return call_addr_escapes(call, idx);
+}
+
+static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always);
+
+// ノードの鎖（引数・要素など）を辿り、各要素を置き換える
+static void hoist_chain(Node** headp, TempHoist* th, bool escape, bool always) {
+    for (Node** cur = headp; *cur; cur = &(*cur)->next) {
+        Node* a = *cur;
+        // 退避は元のノードの next を切り離すため、先に控える
+        Node* nxt = a->next;
+        Node* r = hoist_expr(a, th, escape, always);
+        if (r != a) {
+            r->next = nxt;
+            *cur = r;
+        }
+    }
+}
+
+// 式の中の一時値を退避する。escape はこの式の値が所有の移る
+// 位置にあること、always はこの式が必ず評価されることを示す。
+// 退避した場合は一時スロットの読み取りノードを返す
+static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
+    if (!e) {
+        return NULL;
+    }
+    bool effect_before = th->seen_effect;
+    switch (e->kind) {
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+        case ND_NUM:
+        case ND_BOOL:
+        case ND_FUNCREF:
+        case ND_LAMBDA:
+        case ND_BREAK:
+        case ND_CONTINUE:
+            // 子を持たないものと、ラムダ本体（別の関数として
+            // 処理される）には入らない
+            return e;
+        case ND_ARRAY:
+            // 要素はリテラルへ格納される（所有が移る）ため、
+            // 要素の根は退避しない。中の一時値は通常どおり扱う
+            hoist_chain(&e->body, th, true, always);
+            break;
+        case ND_NEWARRAY:
+            e->left_child = hoist_expr(e->left_child, th, false, always);
+            e->right_child = hoist_expr(e->right_child, th, false, always);
+            break;
+        case ND_COPY:
+            // 複製元の値は複製元が所有し続ける
+            e->left_child = hoist_expr(e->left_child, th, false, always);
+            break;
+        case ND_INDEX:
+        case ND_SAFEIDX:
+            // 要素の値は対象の配列の別名になるため、逃げの
+            // 文脈は対象へ引き継ぐ
+            e->left_child = hoist_expr(e->left_child, th, escape, always);
+            e->right_child = hoist_expr(e->right_child, th, false, always);
+            break;
+        case ND_MEMBER:
+            e->left_child = hoist_expr(e->left_child, th, escape, always);
+            break;
+        case ND_SLICE:
+        case ND_LEN:
+            e->left_child = hoist_expr(e->left_child, th, false, always);
+            e->right_child = hoist_expr(e->right_child, th, false, always);
+            break;
+        case ND_MINMAX:
+            // 結果はどちらかの引数の別名になる
+            hoist_chain(&e->args, th, escape, always);
+            break;
+        case ND_BINOP:
+            if (e->op.binop == OP_AND || e->op.binop == OP_OR) {
+                // 右辺は条件つきでしか評価されない
+                e->left_child = hoist_expr(e->left_child, th, false, always);
+                e->right_child = hoist_expr(e->right_child, th, false, false);
+            } else {
+                e->left_child = hoist_expr(e->left_child, th, false, always);
+                e->right_child = hoist_expr(e->right_child, th, false, always);
+            }
+            break;
+        case ND_UNARY:
+            // アドレス取得を含むため、対象は逃げとして扱う
+            e->left_child = hoist_expr(e->left_child, th, true, always);
+            break;
+        case ND_IF:
+            e->cond = hoist_expr(e->cond, th, false, always);
+            e->then = hoist_expr(e->then, th, escape, false);
+            e->els = hoist_expr(e->els, th, escape, false);
+            break;
+        case ND_CHAIN:
+            // 被演算子は複数回評価されうるため退避しない
+            e->left_child = hoist_expr(e->left_child, th, false, false);
+            hoist_chain(&e->body, th, false, false);
+            break;
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL: {
+            if (e->kind == ND_MCALL) {
+                e->left_child = hoist_expr(e->left_child, th,
+                    temp_call_escapes(e, -1), always);
+            } else if (e->kind == ND_VCALL) {
+                e->left_child = hoist_expr(e->left_child, th, true, always);
+            }
+            int i = 0;
+            for (Node** cur = &e->args; *cur; cur = &(*cur)->next, i++) {
+                Node* a = *cur;
+                Node* nxt = a->next;
+                Node* r = hoist_expr(a, th, temp_call_escapes(e, i), always);
+                if (r != a) {
+                    r->next = nxt;
+                    *cur = r;
+                }
+            }
+            break;
+        }
+        case ND_APPEND:
+            // 追加する値はコンテナへ格納される（所有が移る）
+            e->left_child = hoist_expr(e->left_child, th, false, always);
+            hoist_chain(&e->args, th, true, always);
+            break;
+        case ND_ASSIGN:
+        case ND_OPASSIGN:
+            e->left_child = hoist_expr(e->left_child, th, true, always);
+            e->right_child = hoist_expr(e->right_child, th, true, always);
+            break;
+        case ND_ARROW_L:
+            e->left_child = hoist_expr(e->left_child, th, false, always);
+            e->right_child = hoist_expr(e->right_child, th, true, always);
+            break;
+        case ND_ARROW_R:
+            e->left_child = hoist_expr(e->left_child, th, true, always);
+            e->right_child = hoist_expr(e->right_child, th, false, always);
+            break;
+        case ND_COMPREHENSION:
+            // 内包表記の中には入らない（独自の仕組みがある）。
+            // 内包表記そのものは一時値として扱える
+            break;
+        case ND_BLOCK:
+        case ND_WHILE:
+        case ND_FOR:
+        case ND_MULTIASSIGN:
+        case ND_RETURN:
+            // 文の形は hoist_stmt が扱う。式の位置に現れる場合は
+            // 中に入らない（内包表記や for の書き換えで ND_BLOCK に
+            // なったノードには、書き換え前のフィールドが残って
+            // おり、辿ると同じ部分木を二重に評価してしまう）
+            return e;
+        default:
+            e->left_child = hoist_expr(e->left_child, th, false, always);
+            e->right_child = hoist_expr(e->right_child, th, false, always);
+            hoist_chain(&e->args, th, false, always);
+            break;
+    }
+    if (temp_is_producer(e) && !escape && always && !effect_before) {
+        int off = th->next_offset;
+        th->next_offset += 8;
+        th->changed = true;
+        // 一時スロットは関数のドロップ対象にも入れる（プロローグの
+        // 0 初期化と、関数終了時のバックストップのため）
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = off;
+        dv->type = e->type;
+        dv->next = th->fn->drop_vars;
+        th->fn->drop_vars = dv;
+        DropVar* sd = calloc(1, sizeof(DropVar));
+        sd->offset = off;
+        sd->type = e->type;
+        sd->next = th->drops;
+        th->drops = sd;
+        Node* slot = create_node(ND_LVAR);
+        slot->offset = off;
+        slot->type = e->type;
+        Node* bind = create_node(ND_ASSIGN);
+        bind->left_child = slot;
+        bind->right_child = e;
+        bind->type = e->type;
+        bind->tok = e->tok;
+        e->next = NULL;
+        *th->binds_tail = bind;
+        th->binds_tail = &bind->next;
+        Node* read = create_node(ND_LVAR);
+        read->offset = off;
+        read->type = e->type;
+        read->tok = e->tok;
+        return read;
+    }
+    if (temp_is_effect(e)) {
+        th->seen_effect = true;
+    }
+    return e;
+}
+
+static void hoist_reset_stmt(TempHoist* th) {
+    th->binds = NULL;
+    th->binds_tail = &th->binds;
+    th->drops = NULL;
+    th->seen_effect = false;
+}
+
+// 退避した束縛がある場合、文を「束縛の並び＋元の文」のブロック
+// で包む。ブロックの scope_drops が文の終わりの解放を担う
+static Node* hoist_wrap(TempHoist* th, Node* s) {
+    if (!th->binds) {
+        return s;
+    }
+    Node* w = create_node(ND_BLOCK);
+    w->tok = s->tok;
+    Node* tail = th->binds;
+    while (tail->next) {
+        tail = tail->next;
+    }
+    s->next = NULL;
+    tail->next = s;
+    w->body = th->binds;
+    w->scope_drops = th->drops;
+    hoist_reset_stmt(th);
+    return w;
+}
+
+static Node* hoist_stmt(Node* s, TempHoist* th);
+
+static Node* hoist_stmt_list(Node* head, TempHoist* th) {
+    Node* new_head = head;
+    Node* prev = NULL;
+    Node* s = head;
+    while (s) {
+        Node* next = s->next;
+        Node* r = hoist_stmt(s, th);
+        if (r != s) {
+            r->next = next;
+            if (prev) {
+                prev->next = r;
+            } else {
+                new_head = r;
+            }
+            s = r;
+        }
+        prev = s;
+        s = next;
+    }
+    return new_head;
+}
+
+static Node* hoist_stmt(Node* s, TempHoist* th) {
+    if (!s) {
+        return NULL;
+    }
+    switch (s->kind) {
+        case ND_BLOCK: {
+            if (s->multi_assign) {
+                // 複数代入のブロックは形を保つ。値の退避代入の
+                // 右辺にある一時値だけを、ブロック全体の前に
+                // 退避する（値は全て束縛より先に評価される）
+                hoist_reset_stmt(th);
+                for (Node* c = s->body; c; c = c->next) {
+                    if (c->kind == ND_ASSIGN && !c->bind_real && !c->multi_bind) {
+                        c->right_child = hoist_expr(c->right_child, th, true, true);
+                    }
+                }
+                return hoist_wrap(th, s);
+            }
+            s->body = hoist_stmt_list(s->body, th);
+            return s;
+        }
+        case ND_IF: {
+            hoist_reset_stmt(th);
+            s->cond = hoist_expr(s->cond, th, false, true);
+            Node* cond_binds = th->binds;
+            Node** cond_tail = th->binds_tail;
+            DropVar* cond_drops = th->drops;
+            s->then = hoist_stmt(s->then, th);
+            s->els = hoist_stmt(s->els, th);
+            if (!cond_binds) {
+                return s;
+            }
+            th->binds = cond_binds;
+            th->binds_tail = cond_tail;
+            th->drops = cond_drops;
+            return hoist_wrap(th, s);
+        }
+        case ND_WHILE: {
+            hoist_reset_stmt(th);
+            s->cond = hoist_expr(s->cond, th, false, true);
+            if (!th->binds) {
+                s->then = hoist_stmt(s->then, th);
+                return s;
+            }
+            // 条件の中の一時値は、反復ごとに作り直して捨てる形へ
+            // 書き換える: 条件の退避と評価をループ本体の先頭へ
+            // 移し、本来の条件が偽なら break する
+            Node* binds = th->binds;
+            DropVar* drops = th->drops;
+            hoist_reset_stmt(th);
+            Node* orig_then = hoist_stmt(s->then, th);
+            int doff = th->next_offset;
+            th->next_offset += 8;
+            th->changed = true;
+            Node* dslot = create_node(ND_LVAR);
+            dslot->offset = doff;
+            dslot->type = s->cond->type;
+            Node* dassign = create_node(ND_ASSIGN);
+            dassign->left_child = dslot;
+            dassign->right_child = s->cond;
+            dassign->type = s->cond->type;
+            dassign->tok = s->tok;
+            Node* dread = create_node(ND_LVAR);
+            dread->offset = doff;
+            dread->type = s->cond->type;
+            dread->tok = s->tok;
+            Node* brk = create_node(ND_BREAK);
+            brk->tok = s->tok;
+            Node* els = create_node(ND_BLOCK);
+            els->body = brk;
+            Node* ifn = create_node(ND_IF);
+            ifn->cond = dread;
+            ifn->then = orig_then;
+            ifn->els = els;
+            ifn->tok = s->tok;
+            Node* tail = binds;
+            while (tail->next) {
+                tail = tail->next;
+            }
+            tail->next = dassign;
+            dassign->next = ifn;
+            Node* w2 = create_node(ND_BLOCK);
+            w2->body = binds;
+            w2->scope_drops = drops;
+            w2->tok = s->tok;
+            Node* one = create_node(ND_NUM);
+            one->val = 1;
+            one->type = &ty_int;
+            one->tok = s->tok;
+            s->cond = one;
+            s->then = w2;
+            Node* w1 = create_node(ND_BLOCK);
+            s->next = NULL;
+            w1->body = s;
+            w1->tok = s->tok;
+            return w1;
+        }
+        case ND_FOR: {
+            // 検査後は ND_BLOCK へ書き換えられているはずだが、
+            // 残っている場合は安全側に倒して処理する
+            hoist_reset_stmt(th);
+            s->init = hoist_expr(s->init, th, true, true);
+            s->then = hoist_stmt(s->then, th);
+            s->els = hoist_stmt(s->els, th);
+            return hoist_wrap(th, s);
+        }
+        default: {
+            hoist_reset_stmt(th);
+            Node* r = s;
+            if (s->kind == ND_RETURN) {
+                s->left_child = hoist_expr(s->left_child, th, true, true);
+            } else if (s->kind == ND_ASSIGN || s->kind == ND_OPASSIGN) {
+                s->left_child = hoist_expr(s->left_child, th, true, true);
+                s->right_child = hoist_expr(s->right_child, th, true, true);
+            } else {
+                r = hoist_expr(s, th, false, true);
+            }
+            return hoist_wrap(th, r);
+        }
+    }
+}
+
+// 関数本体の全ての文へ一時値の退避を適用する
+static void hoist_temporaries(Function* fn) {
+    TempHoist th;
+    th.fn = fn;
+    th.next_offset = fn->stack_size + 8;
+    th.changed = false;
+    hoist_reset_stmt(&th);
+    fn->body = hoist_stmt_list(fn->body, &th);
+    if (th.changed) {
+        int max_off = th.next_offset - 8;
+        fn->stack_size = (max_off + 15) / 16 * 16;
+    }
+}
+
 // ブロック終了ドロップの確定（step 102）: scope_cands のうち、
 // この関数のドロップ対象スロット（drop_slots）に残ったものだけを
 // scope_drops へ移す
@@ -6196,6 +6650,10 @@ static void drop_analysis(Function* prog) {
                 break;
             }
         }
+        // 文の一時値のドロップ（step 102 第3部）: 一時値を文頭の
+        // スロット束縛へ退避する。汚染走査は元の木で済んでいる
+        // ため、退避先のスロットは無条件にドロップ対象になる
+        hoist_temporaries(fn);
         AnnotScan as;
         as.fn = fn;
         as.drop_slots = NULL;
