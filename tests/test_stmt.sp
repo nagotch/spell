@@ -293,6 +293,21 @@ def sum3x(a: [int]) -> int { return a[0] + a[1] + a[2]; }
 
 def t131() { a = [1, 2, 3]; s = 0; i = 0; while (i < 3) { s = s + sum3x(a); i = i + 1; } return s; }
 
+// step 109: 範囲ループの特殊化（カウンタ化）。意味論が従来の
+// RangeIter 経由と一致することの回帰テスト
+def t132() { s = 0; c = 0; for i in 5..0 { s = s + i; c = c + 1; } r = s * 10 + c; s = 0; c = 0; for i in 5..=0 { s = s + i; c = c + 1; } return r * 1000 + s * 10 + c; }
+def t133() { r = 0; q = (0..3).rev; for i in q { r = r * 10 + i; } s = 0; q2 = (1..=3).rev; for i in q2 { s = s * 10 + i; } return r * 1000 + s; }
+def t134() { r = 0..3; c = 0; for i in r { r.lo = 99; r = 0..100; c = c + 1; } n = 4; c2 = 0; for i in n { n = 100; c2 = c2 + 1; } return c * 10 + c2; }
+g135 = 0;
+def inc135() { g135 = g135 + 1; return g135; }
+def t135() { s = 0; for i in inc135()..inc135() + 1 { s = s + i; } return s * 10 + g135; }
+def t136() { lo = 9223372036854775806; c = 0; for i in lo..=9223372036854775807 { c = c + 1; } hi = 0 - 9223372036854775807 - 1; lo2 = hi + 1; c2 = 0; for i in lo2..=hi { c2 = c2 + 1; } c3 = 0; for i in lo..9223372036854775807 { c3 = c3 + 1; } return c * 100 + c2 * 10 + c3; }
+def t137() { a = Range(0, 3, 5); s = 0; for i in a { s = s + i; } b = Range(3, 0, 2); t = 0; for i in b { t = t + i; } c = Range(0, 3, 1); u = 0; for i in c { u = u + i; } return s * 100 + t * 10 + u; }
+def t138() { n = 0 - 3; c1 = 0; for i in n { c1 = c1 + 1; } c2 = 0; @n { c2 = c2 + 1; } c3 = 0; for i in 2..2 { c3 = c3 + 1; } s4 = 0; for i in 2..=2 { s4 = s4 + i; } return c1 + c2 * 10 + c3 * 100 + s4 * 1000; }
+def mk139() { return 2..5; }
+def sumr139(r: Range) { s = 0; for i in r { s = s + i; } return s; }
+def t139() { s = 0; for i in mk139() { j@i { if (j == 1) { !; } s = s + 1; } } return s * 100 + sumr139(9..6); }
+
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
 def t077() { s = "abc"; n = 0; for x in s { n = n + x.len; } return n; }
@@ -737,6 +752,14 @@ def main() {
     mark(129); fails=fails+check(t129(), 66);
     mark(130); fails=fails+check(t130(), 66);
     mark(131); fails=fails+check(t131(), 18);
+    mark(132); fails=fails+check(t132(), 105156);
+    mark(133); fails=fails+check(t133(), 210321);
+    mark(134); fails=fails+check(t134(), 34);
+    mark(135); fails=fails+check(t135(), 32);
+    mark(136); fails=fails+check(t136(), 221);
+    mark(137); fails=fails+check(t137(), 336);
+    mark(138); fails=fails+check(t138(), 2000);
+    mark(139); fails=fails+check(t139(), 321);
 
     print_str("done"); putchar(10);
     return fails > 0;
