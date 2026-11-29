@@ -4238,6 +4238,9 @@ static Type* check_multiassign(Node* node) {
         Node* a = create_node(ND_ASSIGN);
         a->left_child = target;
         a->right_child = slot;
+        // Drop（step 101）: 一時スロットが対象の現在の値を別名で
+        // 持つため、この束縛では付け替えドロップをしない
+        a->multi_bind = true;
         check_node(a);
         *tail = a;
         tail = &a->next;
@@ -5593,17 +5596,25 @@ static void annot_scan(Node* n, AnnotScan* as) {
         annot_scan(n->next, as);
         return;
     }
-    if (n->kind == ND_ASSIGN && n->bind_real) {
+    if (n->kind == ND_ASSIGN && n->bind_real && !n->multi_bind) {
         Node* t = n->left_child;
         if (t->kind == ND_LVAR && t->name) {
             // 付け替えドロップ: 終了時ドロップ対象の変数は、付け替え
-            // 時点の値もそのスロットの所有である
-            if (iset_has(as->drop_slots, t->offset)) {
+            // 時点の値もそのスロットの所有である。ただし、その変数を
+            // 反復中の借用ループの本体では解放しない（反復は開始時点
+            // のブロックを読み続ける）
+            if (root_is_pinned(as, false, t->offset, NULL, 0)) {
+                n->drop_veto = true;
+                n->drop_old = false;
+            } else if (!n->drop_veto && iset_has(as->drop_slots, t->offset)) {
                 n->drop_old = true;
                 n->drop_depth = array_depth(t->type);
             }
         } else if (t->kind == ND_GVAR && t->name) {
-            if (global_droppable(t->name, t->len)) {
+            if (root_is_pinned(as, true, 0, t->name, t->len)) {
+                n->drop_veto = true;
+                n->drop_old = false;
+            } else if (!n->drop_veto && global_droppable(t->name, t->len)) {
                 n->drop_old = true;
                 n->drop_depth = array_depth(t->type);
             }
@@ -5617,13 +5628,19 @@ static void annot_scan(Node* n, AnnotScan* as) {
                     root = root->left_child;
                 }
                 if (root->kind == ND_LVAR && root->name
-                        && iset_has(as->drop_slots, root->offset)
-                        && !root_is_pinned(as, false, root->offset, NULL, 0)) {
+                        && root_is_pinned(as, false, root->offset, NULL, 0)) {
+                    n->drop_veto = true;
+                    n->drop_old = false;
+                } else if (root->kind == ND_GVAR && root->name
+                        && root_is_pinned(as, true, 0, root->name, root->len)) {
+                    n->drop_veto = true;
+                    n->drop_old = false;
+                } else if (!n->drop_veto && root->kind == ND_LVAR && root->name
+                        && iset_has(as->drop_slots, root->offset)) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
-                } else if (root->kind == ND_GVAR && root->name
-                        && global_droppable(root->name, root->len)
-                        && !root_is_pinned(as, true, 0, root->name, root->len)) {
+                } else if (!n->drop_veto && root->kind == ND_GVAR && root->name
+                        && global_droppable(root->name, root->len)) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
                 }
@@ -5638,12 +5655,18 @@ static void annot_scan(Node* n, AnnotScan* as) {
             root = root->left_child;
         }
         if (root && root->kind == ND_LVAR && root->name
-                && iset_has(as->drop_slots, root->offset)
-                && !root_is_pinned(as, false, root->offset, NULL, 0)) {
-            n->append_free_old = true;
+                && root_is_pinned(as, false, root->offset, NULL, 0)) {
+            n->drop_veto = true;
+            n->append_free_old = false;
         } else if (root && root->kind == ND_GVAR && root->name
-                && global_droppable(root->name, root->len)
-                && !root_is_pinned(as, true, 0, root->name, root->len)) {
+                && root_is_pinned(as, true, 0, root->name, root->len)) {
+            n->drop_veto = true;
+            n->append_free_old = false;
+        } else if (!n->drop_veto && root && root->kind == ND_LVAR && root->name
+                && iset_has(as->drop_slots, root->offset)) {
+            n->append_free_old = true;
+        } else if (!n->drop_veto && root && root->kind == ND_GVAR && root->name
+                && global_droppable(root->name, root->len)) {
             n->append_free_old = true;
         }
     }
