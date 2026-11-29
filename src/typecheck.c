@@ -747,6 +747,24 @@ static bool const_inf_value(Node* node, long* out, bool* err) {
         return true;
     }
     if (node->kind == ND_BINOP) {
+        // int 型の部分木は int の回り込み意味論で畳んでから広げる
+        // （飽和意味論で畳むと、溢れる int 定数を未定義演算と
+        // 誤判定する。例: -INF + (9223372036854775807 + 1) は
+        // 内側が INT64_MIN に回り込んで -INF へ広がり、全体は
+        // -INF として正当）
+        if (node->type && node->type->kind == TY_INT) {
+            long v;
+            if (!const_int_value(node, &v)) {
+                return false;
+            }
+            if (v > SPELL_INF_VALUE) {
+                v = SPELL_INF_VALUE;
+            } else if (v < -SPELL_INF_VALUE) {
+                v = -SPELL_INF_VALUE;
+            }
+            *out = v;
+            return true;
+        }
         long l;
         long r;
         if (!const_inf_value(node->left_child, &l, err) || *err) {
