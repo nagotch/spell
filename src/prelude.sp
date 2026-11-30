@@ -973,6 +973,60 @@ class Dict<K, V> {
         if (done == 0) { self.insert_entry(key, h, v); }
     }
 
+    // 複合代入（`d[k]++`、`d[k] op= v`）の高速経路（step 118）。型検査が
+    // 組み立てるブロックから呼ばれる。__getitem__ と全く同じ探査と
+    // 工場の意味論のまま、値ではなく要素番号を返す。呼び出し側は
+    // __entry__ で今の値を読み、演算して __set_entry__ で書き戻す
+    // ため、探査は1回で済む（従来は __getitem__ と __setitem__ で
+    // 2回だった）。ミスのときに工場の前後で2回探査する理由も
+    // __getitem__ と同じ（工場が同じキーを入れていたら、その要素を
+    // 使う）。探査の埋め込みも has / __getitem__ と同じ形
+    def __probe_update__(self, key: K) -> int {
+        m = (1481765933 * 65536) * 65536 + 1284865837;
+        a = (335903614 * 65536) * 65536 - 144211633;
+        h = key.__hash__() * m + a;
+        if (self.cap > 0) {
+            i = h % self.cap;
+            s = 0;
+            while (1 == 1) {
+                sv = self.slots[i];
+                if (sv == 0) { s = -i - 1; break; }
+                e = sv - 1;
+                if (self.hs[e] == h && self.ks[e] == key) { s = i; break; }
+                i = i + 1;
+                if (i == self.cap) { i = 0; }
+            }
+            if (s >= 0) { return self.slots[s] - 1; }
+        }
+        v = self.factory();
+        if (self.cap > 0) {
+            i = h % self.cap;
+            s = 0;
+            while (1 == 1) {
+                sv = self.slots[i];
+                if (sv == 0) { s = -i - 1; break; }
+                e = sv - 1;
+                if (self.hs[e] == h && self.ks[e] == key) { s = i; break; }
+                i = i + 1;
+                if (i == self.cap) { i = 0; }
+            }
+            if (s >= 0) { return self.slots[s] - 1; }
+        }
+        self.insert_entry(key, h, v);
+        return self.count - 1;
+    }
+
+    // __probe_update__ が返した要素番号の値の読み書き（step 118）。
+    // 要素は挿入位置が動かない（追加のみ）ため、番号は Dict が
+    // 成長しても同じ要素を指し続ける
+    def __entry__(self, e: int) -> V {
+        return self.vs[e];
+    }
+
+    def __set_entry__(self, e: int, v: V) {
+        self.vs[e] = v;
+    }
+
     def __iter__(self) -> DictIter<K> {
         return DictIter(self.ks, self.count);
     }
