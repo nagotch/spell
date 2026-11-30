@@ -562,6 +562,9 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
 }
 
 static Type* check_node(Node* node);
+static bool is_dict_class(Class* klass);
+static Node* tc_slot_node(int off, Type* type, Token* tok);
+static Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
 static Type* elem_value_type(Type* elem);
 static Type* check_fstr(Node* node);
 static Type* check_funcref(Node* node, Type* expected);
@@ -1525,6 +1528,179 @@ static bool is_borrow_global(char* name, int len) {
 // local_types と定義一覧が生きている間に呼ぶこと）
 static void snapshot_drop_candidates(Function* fn);
 
+// ---- Dict への複合代入の高速経路（step 118） ----
+// `d[k]++` や `d[k] op= v` は、脱糖すると __getitem__ と __setitem__
+// の2回の探査になる。対象が prelude の Dict で、右辺が対象の Dict に
+// 触れられない単純な式のときだけ、step 108 と同じ ND_BLOCK 式へ
+// 書き換える:
+//   { base退避; key退避; e = d.__probe_update__(key);
+//     r = d.__entry__(e) op v; d.__set_entry__(e, r); r }
+// __probe_update__ は __getitem__ と同じ探査・工場の意味論で要素番号
+// を返すため、探査は1回で済み、工場の呼び出し回数・挿入順・格納値
+// は従来と一致する。要素番号は挿入位置が動かないため、右辺の評価を
+// またいで保持できるが、右辺が同じ Dict を書き換えると従来の
+// 「読み→右辺→書き」の観測順とずれる可能性があるため、呼び出し・
+// 代入・append・矢印・連鎖比較・入力を含む右辺と、対象 Dict の根の
+// 変数を参照する右辺は従来形に落とす（迷ったら従来形）
+// 式の値は新しい値になる。従来形の値は __setitem__（戻り値なし）の
+// 残り値で、配列・変数への複合代入（新しい値）とは揃っていなかった
+// ため、高速経路では言語の他の複合代入に合わせる
+
+// 式の根の変数（添え字・フィールドを辿った先）。変数でなければ NULL
+static Node* dict_opassign_root(Node* e) {
+    while (e && (e->kind == ND_INDEX || e->kind == ND_MEMBER)) {
+        e = e->left_child;
+    }
+    if (e && (e->kind == ND_LVAR || e->kind == ND_GVAR || e->kind == ND_CAPVAR)) {
+        return e;
+    }
+    return NULL;
+}
+
+// 文字列リテラルの形か（`str(文字コードの配列リテラル)` という
+// 呼び出しとして運ばれる。評価で利用者のコードは走らない）
+static bool dict_opassign_is_str_lit(Node* n) {
+    if (n->kind != ND_FUNCALL || n->len != 3 || memcmp(n->name, "str", 3)) {
+        return false;
+    }
+    Node* arg = n->args;
+    if (!arg || arg->next || arg->kind != ND_ARRAY) {
+        return false;
+    }
+    for (Node* e = arg->args; e; e = e->next) {
+        if (e->kind != ND_NUM) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool dict_opassign_rhs_simple(Node* n, Node* root) {
+    if (!n) {
+        return true;
+    }
+    switch (n->kind) {
+        case ND_FUNCALL:
+            // 文字列リテラルだけは呼び出しの形でも純粋（上記）
+            if (dict_opassign_is_str_lit(n)) {
+                break;
+            }
+            return false;
+        case ND_MCALL:
+        case ND_VCALL:
+        case ND_LAMBDA:
+        case ND_ASSIGN:
+        case ND_OPASSIGN:
+        case ND_APPEND:
+        case ND_INPUT:
+        case ND_PUT:
+        case ND_MULTIASSIGN:
+        case ND_ARROW_L:
+        case ND_ARROW_R:
+        case ND_CHAIN:
+            return false;
+        case ND_LVAR:
+        case ND_CAPVAR:
+            if (root && root->kind == n->kind && root->offset == n->offset) {
+                return false;
+            }
+            break;
+        case ND_GVAR:
+            if (root && root->kind == ND_GVAR && root->len == n->len
+                    && !memcmp(root->name, n->name, n->len)) {
+                return false;
+            }
+            break;
+        default:
+            break;
+    }
+    return dict_opassign_rhs_simple(n->left_child, root)
+        && dict_opassign_rhs_simple(n->right_child, root)
+        && dict_opassign_rhs_simple(n->cond, root)
+        && dict_opassign_rhs_simple(n->then, root)
+        && dict_opassign_rhs_simple(n->els, root)
+        && dict_opassign_rhs_simple(n->init, root)
+        && dict_opassign_rhs_simple(n->inc, root)
+        && dict_opassign_rhs_simple(n->body, root)
+        && dict_opassign_rhs_simple(n->args, root)
+        && dict_opassign_rhs_simple(n->next, root);
+}
+
+static Node* dict_opassign_mcall(Node* recv, const char* name, int len, Node* args, Token* tok) {
+    Node* c = create_node(ND_MCALL);
+    c->tok = tok;
+    c->name = (char*)name;
+    c->len = len;
+    c->left_child = recv;
+    c->args = args;
+    return c;
+}
+
+// 高速経路の本体。適用できなければ NULL を返す（呼び出し側は従来の
+// 検査を続ける）。node は脱糖済みの ND_ASSIGN で、step 87 の実体化が
+// lhs0（ND_INDEX）の子へ退避代入を差し込み済み、という前提
+static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
+    Node* base_assign = lhs0->left_child;
+    Node* idx_assign = lhs0->right_child;
+    Node* dict_expr = base_assign->right_child;
+    Type* dict_type = dict_expr->type;
+    if (!dict_type || dict_type->kind != TY_CLASS || !is_dict_class(class_of(dict_type))) {
+        return NULL;
+    }
+    // 入れ子の Dict（`d[k][j] op= v`）は対象外。コンテナが Dict の
+    // __getitem__ の結果なら従来形に任せる（step 108 の領分）
+    if (dict_expr->kind == ND_MCALL && dict_expr->len == 11
+            && !memcmp(dict_expr->name, "__getitem__", 11)) {
+        return NULL;
+    }
+    Node* binop = node->right_child;
+    Node* root = dict_opassign_root(dict_expr);
+    if (!dict_opassign_rhs_simple(binop->right_child, root)) {
+        return NULL;
+    }
+    Type* key_type = idx_assign->right_child->type;
+    Token* tok = node->tok;
+    int base_off = node->offset;
+    int idx_off = base_off + 8;
+    int e_off = tc_temp_slot();
+    int r_off = tc_temp_slot();
+    // e = d.__probe_update__(key): 探査1回（工場の意味論は __getitem__
+    // と同じ）。dict と key は step 87 の退避スロット読みで渡す
+    Node* probe = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
+            "__probe_update__", 16, tc_slot_node(idx_off, key_type, tok), tok);
+    check_node(probe);
+    Node* e_assign = tc_slot_assign(e_off, probe, &ty_int, tok);
+    // 二項演算の左辺を d.__entry__(e) に差し替えて通常どおり検査する
+    // （演算子の意味論・dunder 解決・inf の広げは従来と同一）
+    Node* entry = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
+            "__entry__", 9, tc_slot_node(e_off, &ty_int, tok), tok);
+    binop->left_child = entry;
+    Type* val_type = check_node(binop);
+    Node* r_assign = tc_slot_assign(r_off, binop, val_type, tok);
+    // d.__set_entry__(e, r)
+    Node* e_read = tc_slot_node(e_off, &ty_int, tok);
+    e_read->next = tc_slot_node(r_off, val_type, tok);
+    Node* store = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
+            "__set_entry__", 13, e_read, tok);
+    check_node(store);
+    // ブロックを組み立て、node 自身を置き換える（step 108 と同じ作法。
+    // 結果スロットはブロックの値なのでドロップ対象にしない）
+    Node* result = tc_slot_node(r_off, val_type, tok);
+    base_assign->next = idx_assign;
+    idx_assign->next = e_assign;
+    e_assign->next = r_assign;
+    r_assign->next = store;
+    store->next = result;
+    Node* block = create_node(ND_BLOCK);
+    block->tok = tok;
+    block->type = val_type;
+    block->body = base_assign;
+    Node* saved_next = node->next;
+    *node = *block;
+    node->next = saved_next;
+    return val_type;
+}
+
 static Type* check_assign(Node* node) {
     // 借用引数（step 106）: 読み取り専用の引数を根に持つ場所への
     // 代入は、要素への代入・付け替えとも禁止する。右辺の検査より
@@ -1556,10 +1732,12 @@ static Type* check_assign(Node* node) {
     // 動的な部分を一時スロットへ1回だけ評価する代入に置き換え、読み
     // 取り側はスロット読みで組み直す。スロットは parse 時に
     // ND_OPASSIGN が node->offset から2つ確保してある
+    Node* opassign_lhs0 = NULL;
     {
         Node* lhs0 = node->left_child;
         if (node->right_child->kind == ND_BINOP && node->right_child->left_child == lhs0
                 && (lhs0->kind == ND_INDEX || lhs0->kind == ND_MEMBER)) {
+            opassign_lhs0 = lhs0;
             int base_off = node->offset;
             Node* base_slot = create_node(ND_LVAR);
             base_slot->offset = base_off;
@@ -1601,6 +1779,14 @@ static Type* check_assign(Node* node) {
                 read->len = lhs0->len;
             }
             node->right_child->left_child = read;
+        }
+    }
+    // Dict への複合代入の高速経路（step 118）。実体化済みの添え字
+    // 対象にだけ効く。適用できなければ従来の検査を続ける
+    if (opassign_lhs0 && opassign_lhs0->kind == ND_INDEX) {
+        Type* fast = try_check_dict_opassign(node, opassign_lhs0);
+        if (fast) {
+            return fast;
         }
     }
     // 右辺への期待型: 注釈があれば注釈、なければ代入先の記録済みの型
