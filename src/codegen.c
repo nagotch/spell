@@ -1524,6 +1524,25 @@ static bool init_is_trivial(Function* init, int nargs) {
     return true;
 }
 
+// 自明な __init__ の代入文を、rdi の指す実体へそのまま書き込む。
+// 引数 p は arg_regs[p] にある（self が rdi のため 1 つずれる）。
+// 代入文の順序も、同じフィールドへの再代入の上書きも、呼び出し時
+// と同じになる
+static void gen_construct_stores(Node* node) {
+    for (Node* st = node->func->body; st; st = st->next) {
+        Node* rhs = st->right_child;
+        int foff = st->left_child->offset;
+        if (rhs->kind == ND_LVAR) {
+            printf("  mov [rdi + %d], %s\n", foff, arg_regs[rhs->offset / 8 - 1]);
+        } else if (fits_imm32(rhs->val)) {
+            printf("  mov qword ptr [rdi + %d], %ld\n", foff, rhs->val);
+        } else {
+            gen_rax_num(rhs);
+            printf("  mov [rdi + %d], rax\n", foff);
+        }
+    }
+}
+
 static void gen_construct(Node* node) {
     int args_cnt = 0;
     for (Node* arg = node->args; arg; arg = arg->next) {
@@ -1532,6 +1551,29 @@ static void gen_construct(Node* node) {
     }
     if (args_cnt > 5) {
         error_plain("`__init__`に渡せる引数は5個までですが、%d個が指定されています", args_cnt);
+    }
+    bool inlined = init_is_trivial(node->func, args_cnt);
+    if (node->view_off) {
+        // ビュー構築（step 119）: Dict の一時キー射影が作る、フレーム
+        // 上の一時スロット領域への構築。実体はどこにも保存されず、
+        // 探査（__probe_view__）の中だけで読まれる。型検査が
+        // __init__ の自明さと __hash__ / __eq__ の純粋さを検証済みの
+        // 構築にだけ付ける印で、ここでも自明でなければ内部エラーに
+        // する（__init__ をフレーム上の実体に対して呼ぶことはしない）
+        if (!inlined) {
+            error_plain("内部エラー: ビュー構築の対象が自明な__init__ではありません");
+        }
+        printf("  lea rdi, [rbp-%d]\n", node->view_off);
+        pop_args(args_cnt, 1);
+        // ヒープ構築（calloc）と同じ初期状態にするため、全
+        // フィールドを先にゼロで埋める。__init__ が代入しない
+        // フィールドは 0 のままになる
+        for (Field* f = node->klass->fields; f; f = f->next) {
+            printf("  mov qword ptr [rdi + %d], 0\n", f->offset);
+        }
+        gen_construct_stores(node);
+        printf("  push rdi\n");
+        return;
     }
     int size = 0;
     for (Field* f = node->klass->fields; f; f = f->next) {
@@ -1544,26 +1586,11 @@ static void gen_construct(Node* node) {
     printf("  mov rdi, 1\n");
     printf("  mov rsi, %d\n", size);
     emit_call(label, NULL, 6, "calloc");
-    bool inlined = init_is_trivial(node->func, args_cnt);
     printf("  mov rdi, rax\n");
     pop_args(args_cnt, 1);
     if (inlined) {
-        // calloc のゼロ埋めの上に __init__ の代入文をそのまま書き込む。
-        // 引数 p は arg_regs[p] にある（self が rdi のため 1 つずれる）。
-        // 代入文の順序も、同じフィールドへの再代入の上書きも、呼び出し時
-        // と同じになる
-        for (Node* st = node->func->body; st; st = st->next) {
-            Node* rhs = st->right_child;
-            int foff = st->left_child->offset;
-            if (rhs->kind == ND_LVAR) {
-                printf("  mov [rdi + %d], %s\n", foff, arg_regs[rhs->offset / 8 - 1]);
-            } else if (fits_imm32(rhs->val)) {
-                printf("  mov qword ptr [rdi + %d], %ld\n", foff, rhs->val);
-            } else {
-                gen_rax_num(rhs);
-                printf("  mov [rdi + %d], rax\n", foff);
-            }
-        }
+        // calloc のゼロ埋めの上に __init__ の代入文をそのまま書き込む
+        gen_construct_stores(node);
     }
     printf("  push rdi\n");
     if (node->func && !inlined) {
