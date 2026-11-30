@@ -586,6 +586,10 @@ def main():
     "def main() { return \"abc\"[-4]; }|添え字\`-4\`は長さ3の範囲外です"
     "def main() { return [7; 4][4]; }|添え字\`4\`は長さ4の範囲外です"
     "def main() { return [7; 0][0]; }|長さ0の対象に添え字\`0\`は使えません"
+    # step 115: ループ変数の値域が常に対象の範囲外ならコンパイルエラー
+    "def main() { a = [1, 2, 3]; i@10..20: print(a[i]); return 0; }|常に対象の範囲外です"
+    "def main() { a = [1, 2, 3]; i@a.len: print(a[i + 3]); return 0; }|常に対象の範囲外です"
+    "def main() { a = [1, 2, 3]; i@3: print(a[i - 6]); return 0; }|常に対象の範囲外です"
 )
 
 cc -c -o funcs.o funcs.c
@@ -936,6 +940,58 @@ i@3:
     ndp[2] = dp[2] + dp[1]
     dp = ndp
 print(dp[0] * 10000 + dp[1] * 100 + dp[2]);" "" "1030300\n"
+
+# step 115: ループ変数の値域証明。証明できる添え字は生成 asm で
+# 範囲確認（スタブへの条件ジャンプ）が消え、常に範囲外だと示せる
+# 形はコンパイルエラー、一部だけ外れうる形は実行時確認が残る。
+# $1=プログラム $2=関数ラベル $3=その関数内の確認ジャンプ数
+one_rangeproof_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > rpchk.sp
+    "$SPELL" -S -o rpchk rpchk.sp
+    awk -v lbl="^$2:" '$0 ~ lbl {f=1; print; next} f && /^[A-Za-z_$][A-Za-z0-9_.$]*:/{exit} f' rpchk.s > rpchk_fn.s
+    got=$(grep -cE 'j(ae|ge) __rt_spell_index_error' rpchk_fn.s)
+    if [ "$got" != "$3" ]; then
+        echo "rangeproof test failed: jumps=$got want=$3: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f rpchk.sp rpchk.s rpchk_fn.s
+}
+
+# カウンタ形: i@a.len の a[i] は確認が消える
+one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i]; print(s); return 0; }" "main" 0
+# 範囲形: i@0..a.len の読み書きとも消える
+one_rangeproof_test "def main() { a = [1, 2, 3]; i@0..a.len: a[i] = a[i] + 1; print(a.len); return 0; }" "main" 0
+# D の形: 長さ n+1 の配列へ j と j+1（j@n）が届く。末尾の
+# ループ外の添え字1つだけ確認が残る
+one_rangeproof_test "def main() { n = 5; dp = [9] * (n + 1); ndp = dp; j@n: ndp[j + 1] = dp[j]; print(ndp[n]); return 0; }" "main" 1
+# 降順形: i@a.len..0 の a[i] も消える
+one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]; print(s); return 0; }" "main" 0
+# 本体で append すると長さが変わるため証明しない（確認が残る）
+one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: { a.append(i); s = s + a[i]; } print(s); return 0; }" "main" 1
+# 本体で短い配列に付け替えると証明しない（確認が残る）
+one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@3: { a = [4, 5]; s = s + a[i]; } print(s); return 0; }" "main" 1
+# 負になりうる添え字は、正規化が要るため証明しない（確認が残る）
+one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }" "main" 1
+# 境界の変数を本体で書き換えると証明しない（確認が残る）
+one_rangeproof_test "def main() { a = [1, 2, 3]; m = 3; s = 0; i@m: { s = s + a[i]; m = 2; } print(s); return 0; }" "main" 1
+# 常に範囲外の形はコンパイルエラー（error_tests 配列の step 115 分）
+# 一部だけ外れる形は実行時確認が残り、範囲外で実行時エラー
+one_runtime_error_test "def main() { a = [1, 2, 3]; i@0..a.len + 1: print(a[i]); return 0; }" "範囲外"
+# 値の確認: 負の添え字は正規化されて読める（a[-1] は末尾）
+one_io_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }" "" "6\n"
+# 値の確認: D の形（j+1 への書き込み）
+one_io_test "def main() { n = 5; dp = [7] * (n + 1); ndp = dp; j@n: ndp[j + 1] = dp[j] + 1; print(ndp[5] * 10 + ndp[0]); return 0; }" "" "87\n"
+# 値の確認: 降順ループ
+one_io_test "def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]; print(s); return 0; }" "" "6\n"
+# 値の確認: 多段添え字（外側は証明、内側は従来どおり）
+one_io_test "def main() { g = [[1, 2], [3, 4]]; s = 0; i@g.len: j@g[i].len: s = s + g[i][j]; print(s); return 0; }" "" "10\n"
+# 空の範囲のループは本体が動かないため、範囲外の添え字があっても
+# コンパイルエラーにしない（実行もされない）
+one_io_test "def main() { a = [1, 2, 3]; i@5..5: print(a[i + 100]); print(7); return 0; }" "" "7\n"
 
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
