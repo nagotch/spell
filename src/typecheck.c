@@ -3580,6 +3580,9 @@ static Node* safe_elem(Node* at, Node* cont, Type* cont_type, Node* idx) {
     n->tok = at->tok;
     n->left_child = cont;
     n->right_child = idx;
+    // 安全添え字の値アクセス: guard が 0 <= idx < len を保証して
+    // いるときだけ評価されるため、範囲確認は混ぜない（step 114）
+    n->idx_trusted = true;
     n->type = cont_type->kind == TY_ARRAY ? cont_type->elem : &ty_unknown;
     return n;
 }
@@ -3833,11 +3836,76 @@ static Type* check_pos_index(Node* node, Type* lt, Type* it) {
     return cur_elem;
 }
 
+// 添え字の対象の長さがコンパイル時に分かる形かどうか（step 114）。
+// 配列リテラル（ND_ARRAY の array_len）と、個数が定数の
+// [fill; n]（ND_NEWARRAY）が対象
+static bool const_index_len(Node* e, long* out) {
+    if (e->kind == ND_ARRAY) {
+        *out = e->array_len;
+        return true;
+    }
+    if (e->kind == ND_NEWARRAY) {
+        long v;
+        if (const_int_value(e->right_child, &v) && v >= 0) {
+            *out = v;
+            return true;
+        }
+    }
+    return false;
+}
+
+// 添え字の定数チェック（step 114）: 添え字が定数で、対象の長さも
+// コンパイル時に分かる場合、許可範囲（-len..len-1）の外なら
+// 位置つきエラーにする。範囲内なら、配列については添え字を
+// 正規化済みの非負定数へ書き換え、実行時の確認を省く印を付ける
+// （str は __getitem__ 呼び出しへ書き換わるため、エラーの判定
+// だけを行い、実行時の確認は prelude 側の添え字が担う）
+static void check_index_const(Node* node, Type* lt) {
+    long ci;
+    if (!const_int_value(node->right_child, &ci)) {
+        return;
+    }
+    long len;
+    bool known = false;
+    if (lt->kind == TY_ARRAY) {
+        known = const_index_len(node->left_child, &len);
+    } else if (is_str_type(lt) && node->left_child->lit_id > 0) {
+        // 文字列リテラル: 共有レジストリから長さを引く
+        char* bytes;
+        int slen;
+        str_lit_get(node->left_child->lit_id, &bytes, &slen);
+        len = slen;
+        known = true;
+    }
+    if (!known) {
+        return;
+    }
+    if (ci < -len || ci >= len) {
+        if (len == 0) {
+            error_node(node->right_child, "長さ0の対象に添え字`%ld`は使えません", ci);
+        } else {
+            error_node(node->right_child, "添え字`%ld`は長さ%ldの範囲外です（使えるのは%ldから%ldまでです）", ci, len, -len, len - 1);
+        }
+        return;
+    }
+    if (lt->kind == TY_ARRAY) {
+        long norm = ci < 0 ? ci + len : ci;
+        Node* num = create_number_node(norm);
+        num->tok = node->right_child->tok;
+        num->type = &ty_int;
+        node->right_child = num;
+        node->idx_trusted = true;
+    }
+}
+
 static Type* check_index(Node* node) {
     Type* lt = check_node(node->left_child);
     Type* it = check_node(node->right_child);
     if (lt->kind == TY_ARRAY && it->kind == TY_CLASS && pos_dim(it->klass) > 0) {
         return check_pos_index(node, lt, it);
+    }
+    if (it->kind == TY_INT) {
+        check_index_const(node, lt);
     }
     if (lt->kind == TY_CLASS) {
         Type* margs[1] = { it };
@@ -4587,6 +4655,9 @@ static Node* make_borrow_writeback(Node* for_node, Type* elem) {
     Node* lhs = create_node(ND_INDEX);
     lhs->left_child = borrow_slot_node(for_node, for_node->offset);
     lhs->right_child = sub;
+    // 借用ループの書き戻し: 添え字は直前に読んだ要素の位置で、
+    // 構造上つねに範囲内のため範囲確認は混ぜない（step 114）
+    lhs->idx_trusted = true;
     lhs->tok = for_node->tok;
 
     Node* assign = create_node(ND_ASSIGN);
@@ -4688,9 +4759,15 @@ static Node* make_str_writeback(Node* for_node, int chars_off) {
     Node* lhs = create_node(ND_INDEX);
     lhs->left_child = borrow_slot_node(for_node, chars_off);
     lhs->right_child = sub;
+    // str 借用ループの書き戻し: 添え字は直前に読んだ文字の位置で、
+    // 構造上つねに範囲内のため範囲確認は混ぜない（step 114）
+    lhs->idx_trusted = true;
     lhs->tok = tok;
     Node* rhs = create_node(ND_INDEX);
     rhs->left_child = str_chars_member(var, tok);
+    // 書き戻す値の先頭文字の読み: 空でないことの条件の下でのみ
+    // 評価される内部アクセスのため範囲確認は混ぜない（step 114）
+    rhs->idx_trusted = true;
     Node* zero2 = create_node(ND_NUM);
     zero2->val = 0;
     zero2->tok = tok;
@@ -5456,6 +5533,9 @@ static Type* check_for(Node* node) {
         Node* elem_read = create_node(ND_INDEX);
         elem_read->left_child = borrow_slot_node(node, node->offset);
         elem_read->right_child = borrow_slot_node(node, node->idx_offset);
+        // 特殊化ループの要素読み: 添え字は 0 から長さ未満までを
+        // 数える内部変数のため範囲確認は混ぜない（step 114）
+        elem_read->idx_trusted = true;
         elem_read->tok = node->tok;
         set_var->right_child = elem_read;
         set_var->tok = node->tok;
@@ -5652,6 +5732,10 @@ static Type* check_for(Node* node) {
                 chars_field->type, node->tok);
             byte_read->right_child = rl_slot_node(node->idx_offset,
                 &ty_int, node->tok);
+            // str 特殊化ループの文字読み: 添え字は 0 から長さ未満
+            // までを数える内部変数のため範囲確認は混ぜない
+            // （step 114）
+            byte_read->idx_trusted = true;
             byte_read->type = &ty_int;
             byte_read->tok = node->tok;
             Node* cache_read = create_node(ND_GVAR);
@@ -5662,6 +5746,10 @@ static Type* check_for(Node* node) {
             Node* elem_read = create_node(ND_INDEX);
             elem_read->left_child = cache_read;
             elem_read->right_child = byte_read;
+            // 1文字キャッシュの読み: 添え字は文字コード（0〜255）
+            // でキャッシュの長さ 256 の範囲内のため範囲確認は
+            // 混ぜない（step 114）
+            elem_read->idx_trusted = true;
             elem_read->type = iterable;
             elem_read->tok = node->tok;
             set_var->right_child = elem_read;
