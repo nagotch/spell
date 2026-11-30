@@ -873,6 +873,50 @@ one_regalloc_test() {
 
 one_regalloc_test "def main() { s = 0; i = 0; while (i < 100) { s = s + i; i = i + 1; } return s % 7; }"
 
+# step 113: グローバルのレジスタ昇格の生成アセンブリ確認。
+# $1=プログラム $2=入口関数のラベル $3=グローバル名 $4=want(1=昇格するはず)
+one_gpromote_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > gpchk.sp
+    "$SPELL" -S -o gpchk gpchk.sp
+    awk -v lbl="^$2:" '$0 ~ lbl {f=1; print; next} f && /^[A-Za-z_.$][A-Za-z0-9_.$]*:/{exit} f' gpchk.s > gpchk_fn.s
+    if grep -Eq "mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_$3\]" gpchk_fn.s; then
+        got=1
+    else
+        got=0
+    fi
+    if [ "$got" != "$4" ]; then
+        echo "gpromote test failed: $3 promoted=$got want=$4: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f gpchk.sp gpchk.s gpchk_fn.s
+}
+
+# トップレベル形（入口は main）: 熱い配列グローバルが昇格する
+one_gpromote_test "g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; print(s);" "main" "g" 1
+# def main がある形では __spell_init が昇格先になる
+one_gpromote_test "g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; def main() { print(s); return 0; }" "__spell_init" "g" 1
+# 2関数で共有するグローバルは昇格しない
+one_gpromote_test "g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; def peek() -> int { return g[0]; } print(s + peek());" "main" "g" 0
+# append の対象は昇格しない
+one_gpromote_test "adj = []; i@50: adj.append(i); s = 0; x@adj: s = s + x; print(s);" "main" "adj" 0
+# アドレスを取るグローバルは昇格しない
+one_gpromote_test "g = 0; p = &g; i@50: j@50: *p = *p + g; print(g);" "main" "g" 0
+# 入口関数が本体から呼ばれるプログラムでは昇格しない
+one_gpromote_test "g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; def caller() { main(); } def main() { print(s); return 0; }" "__spell_init" "g" 0
+# 昇格したグローバルの付け替え（ドロップ対象外のまま、付け替え時の古い値の
+# 解放だけがレジスタ経由になる）の意味論: t156 と同じ計算をグローバルで
+one_io_test "dp = [100, 0, 0]
+i@3:
+    ndp = dp
+    ndp[1] = dp[1] + dp[0]
+    ndp[2] = dp[2] + dp[1]
+    dp = ndp
+print(dp[0] * 10000 + dp[1] * 100 + dp[2]);" "" "1030300\n"
+
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
 one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars" "_uprintln"
