@@ -9702,6 +9702,8 @@ typedef struct {
     int nvars;
     RpKey lens[RP_MAX_TOUCH];   // 長さだけ変わりうる変数（append の根）
     int nlens;
+    RpKey appends[RP_MAX_TOUCH];  // 変数そのものへの append（長さが +1 ずつ増える）
+    int nappends;
 } RpEffects;
 
 static void rp_touch(RpKey* arr, int* n, const RpKey* key) {
@@ -9722,6 +9724,17 @@ static bool rp_touched(const RpKey* arr, int n, const RpKey* key) {
         }
     }
     return false;
+}
+
+// append の対象を記録する。同じ変数への append が複数回あれば
+// その回数だけ長さが増えるため、重複を除かずに積む。追跡しき
+// れない場合は、対象を特定できない変更として全て落とす側に倒す
+static void rp_touch_append(RpEffects* eff, const RpKey* key) {
+    if (eff->nappends < RP_MAX_TOUCH) {
+        eff->appends[eff->nappends++] = *key;
+        return;
+    }
+    eff->clear_all = true;
 }
 
 // 式の中に関数値（ラムダ・関数参照）が現れるか。prelude の関数へ
@@ -9824,8 +9837,7 @@ static void rp_scan_stmt_parts(Node* s, RpEffects* eff) {
         }
         return;
     case ND_APPEND:
-        rp_scan_expr(s->left_child, eff);
-        rp_scan_args(s->args, eff);
+        rp_scan_expr(s, eff);
         return;
     default:
         rp_scan_expr(s, eff);
@@ -9875,10 +9887,22 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
         rp_scan_expr(e->left_child, eff);
         return;
     case ND_APPEND: {
-        Node* root = place_root(e->left_child);
-        if (root && (root->kind == ND_LVAR || root->kind == ND_GVAR)) {
-            RpKey k = rp_key_of_node(root);
-            rp_touch(eff->lens, &eff->nlens, &k);
+        Node* t = e->left_child;
+        if (t && (t->kind == ND_LVAR || t->kind == ND_GVAR)) {
+            // 変数そのものへの append: 長さが +1 される。事実の
+            // 転送は rp_apply_effects が行う（効果の適用前に長さ
+            // 事実が落ちていても転送できるよう、対象を記録する）
+            RpKey k = rp_key_of_node(t);
+            rp_touch_append(eff, &k);
+        } else {
+            // 要素などへの append は、根の変数自身の長さを変え
+            // ない。根の長さ事実は保守的に落とすだけにする
+            // （根の長さを +1 してはいけない）
+            Node* root = place_root(t);
+            if (root && (root->kind == ND_LVAR || root->kind == ND_GVAR)) {
+                RpKey k = rp_key_of_node(root);
+                rp_touch(eff->lens, &eff->nlens, &k);
+            }
         }
         rp_scan_expr(e->left_child, eff);
         rp_scan_args(e->args, eff);
@@ -9909,6 +9933,24 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
     }
 }
 
+// append 1回分の長さ事実の転送: 長さの形式の定数項を +1 する。
+// 事実が無い・定数項が表現上限に達している場合は、長さの事実を
+// 落とす（安全側）
+static void rp_apply_append_transfer(RpFacts* facts, const RpKey* key) {
+    int fi = rp_facts_find(facts, key, 1);
+    if (fi < 0) {
+        return;
+    }
+    AffForm nf = facts->v[fi].form;
+    if (nf.c >= AFF_COEFF_MAX) {
+        rp_facts_drop_len(facts, key);
+        return;
+    }
+    nf.c += 1;
+    rp_facts_drop_len(facts, key);
+    rp_facts_set(facts, key, 1, &nf);
+}
+
 static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     if (eff->clear_all) {
         facts->n = 0;
@@ -9922,6 +9964,11 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     }
     for (int i = 0; i < eff->nlens; i++) {
         rp_facts_drop_len(facts, &eff->lens[i]);
+    }
+    // append の転送は、他の無効化が済んだ後の事実に対して行う
+    // （落とされた事実は転送の対象にならない）
+    for (int i = 0; i < eff->nappends; i++) {
+        rp_apply_append_transfer(facts, &eff->appends[i]);
     }
 }
 
@@ -10157,7 +10204,8 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
     if (guard->clear_all
             || (key.global && guard->drops_globals)
             || rp_touched(guard->vars, guard->nvars, &key)
-            || rp_touched(guard->lens, guard->nlens, &key)) {
+            || rp_touched(guard->lens, guard->nlens, &key)
+            || rp_touched(guard->appends, guard->nappends, &key)) {
         return;
     }
     AffForm lenf;
@@ -10559,25 +10607,9 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts) {
     // 添え字・フィールドへの書き込みは、根の変数の長さを変えない
 }
 
-static void rp_transfer_append(Node* stmt, RpFacts* facts) {
-    Node* root = place_root(stmt->left_child);
-    if (!root || (root->kind != ND_LVAR && root->kind != ND_GVAR)) {
-        return;
-    }
-    RpKey key = rp_key_of_node(root);
-    int fi = rp_facts_find(facts, &key, 1);
-    if (fi < 0) {
-        return;
-    }
-    AffForm nf = facts->v[fi].form;
-    if (nf.c >= AFF_COEFF_MAX) {
-        rp_facts_drop_len(facts, &key);
-        return;
-    }
-    nf.c += 1;
-    rp_facts_drop_len(facts, &key);
-    rp_facts_set(facts, &key, 1, &nf);
-}
+// append の事実の転送は rp_apply_effects 内で行う（文位置・
+// 式位置のどちらの append も、効果の要約に記録された対象へ
+// 一律に効かせるため）
 
 // ---- 文の歩行（事実の伝播と印付け） ----
 static void rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs, bool mark);
@@ -10736,14 +10768,11 @@ static void rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs, bool mark) {
     }
     case ND_APPEND: {
         RpEffects eff = { 0 };
-        rp_scan_expr(stmt->left_child, &eff);
-        rp_scan_args(stmt->args, &eff);
+        rp_scan_expr(stmt, &eff);
         if (mark) {
-            rp_mark_expr(stmt->left_child, facts, ctxs, &eff);
-            rp_mark_args(stmt->args, facts, ctxs, &eff);
+            rp_mark_expr(stmt, facts, ctxs, &eff);
         }
         rp_apply_effects(facts, &eff);
-        rp_transfer_append(stmt, facts);
         return;
     }
     default: {
