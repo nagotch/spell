@@ -1080,6 +1080,9 @@ one_dict_opassign_test "d: Dict<int, int> = Dict(zero_int); x = 3; d[1] += x * 2
 one_dict_opassign_test "def f(v: int) -> int { return v; } d: Dict<int, int> = Dict(zero_int); d[1] += f(2);" 0
 one_dict_opassign_test "d: Dict<int, int> = Dict(zero_int); d[1] += d[2];" 0
 one_dict_opassign_test "def zd() -> Dict<int, int> { return Dict(zero_int); } d: Dict<int, Dict<int, int>> = Dict(zd); d[1][2]++;" 0
+# 式の位置での Dict 複合代入の値は新しい値（step 118 で言語の他の
+# 複合代入に揃えた。従来は __setitem__ の残り値で不定だった）
+one_io_test "d: Dict<int, int> = Dict(zero_int); x = (d[1] += 5); print(x); print(d[1]);" "" "5\n5\n"
 
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
