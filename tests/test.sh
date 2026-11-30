@@ -992,6 +992,32 @@ one_io_test "def main() { g = [[1, 2], [3, 4]]; s = 0; i@g.len: j@g[i].len: s = 
 # 空の範囲のループは本体が動かないため、範囲外の添え字があっても
 # コンパイルエラーにしない（実行もされない）
 one_io_test "def main() { a = [1, 2, 3]; i@5..5: print(a[i + 100]); print(7); return 0; }" "" "7\n"
+# step 115 修正: アドレスが逃げた変数は、利用者呼び出しでポインタ
+# 経由に書き換えられうるため、呼び出しのたびに事実を落とす。
+# `&a` の後で作った長さの事実が、f(q) を越えて残ると範囲外読みを
+# 素通りさせてしまう（修正前は 9 の後にゴミを出して exit 0）
+one_runtime_error_test "def f(p) { *p = [9]; } def main() { a = [0]; q = &a; a = [1, 2, 3]; f(q); i@3: print(a[i]); return 0; }" "範囲外"
+# 順序違い: 事実の後でアドレスを取る形（従来から正しく落ちる）
+one_runtime_error_test "def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; f(q); i@3: print(a[i]); return 0; }" "範囲外"
+# 呼び出しが2段の場合も同じ
+one_runtime_error_test "def f(p) { *p = [9]; } def g(p) { f(p); } def main() { a = [0]; q = &a; a = [1, 2, 3]; g(q); i@3: print(a[i]); return 0; }" "範囲外"
+# rw 借用で直接渡す形（従来から正しく落ちる）
+one_runtime_error_test "def f(&a: [int]) { a = [9]; } def main() { a = [1, 2, 3]; f(a); i@3: print(a[i]); return 0; }" "範囲外"
+# int 版: 値の事実が方向の絞り込みに効く形でも、呼び出しで落とす
+one_runtime_error_test "def f(p) { *p = 0 - 5; } def main() { n = 0; q = &n; n = 2; f(q); a = [10, 20]; i@0..n: print(a[i]); return 0; }" "範囲外"
+# ループ本体の中の利用者呼び出し: 境界（a.len の原子）がエスケープ
+# した変数のものなら安定とみなさず、確認を残す（修正前はゴミ）
+one_runtime_error_test "def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q); s = s + a[i]; } print(s); return 0; }" "範囲外"
+one_rangeproof_test "def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q); s = s + a[i]; } print(s); return 0; }" "main" 1
+# step 115 修正: append の長さ事実の転送は、文位置でも式位置でも
+# 効く（式位置は効果の適用で事実が落ちて転送が働かなかった）
+one_rangeproof_test "def main() { a = [0, 0]; a.append(0); s = 0; i@3: s = s + a[i]; print(s); return 0; }" "main" 0
+one_rangeproof_test "def main() { a = [0, 0]; x = a.append(0); s = 0; i@3: s = s + a[i]; print(s); return 0; }" "main" 0
+one_io_test "def main() { a = [1, 2]; x = a.append(3); s = 0; i@3: s = s + a[i]; print(s); return 0; }" "" "6\n"
+# step 115 修正: 要素への append は根の変数の長さを変えない。
+# 根の長さを +1 して証明に使うと範囲外読みが素通りする（修正前
+# は segfault した）
+one_runtime_error_test "def main() { b = [[0]]; b[0].append(9); s = 0; i@2: s = s + b[i][0]; print(s); return 0; }" "範囲外"
 
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
