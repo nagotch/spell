@@ -694,15 +694,19 @@ class array<T> {
         return r;
     }
 
+    // 要素の文字列を [str] に集めてから " " で join する（step 116）。
+    // `r = r + ...` の連結の繰り返しだと、連結のたびに新しい str が
+    // 確保され、中間文字列が解放されないまま残るため、要素数に
+    // 対して時間・メモリとも二乗オーダーに膨れる。join は合計長を
+    // 先に数えて1回だけ確保する（step 106）ので線形で済む
     def __str__(ro self) -> str {
-        r = "";
+        parts: [str] = [];
         i = 0;
         while (i < self.len) {
-            if (i > 0) { r = r + " "; }
-            r = r + self[i].__str__();
+            parts.append(self[i].__str__());
             i = i + 1;
         }
-        return r;
+        return " ".join(parts);
     }
 }
 
