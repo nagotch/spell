@@ -1,6 +1,7 @@
 #include "spell.h"
 #include "typecheck_internal.h"
 #include "parse_internal.h"
+#include <limits.h>
 
 // 型検査: AST を歩いて各ノードに型を付け、演算子を dunder メソッド呼び出しへ
 // 書き換える。main からコード生成の直前に呼ばれる。
@@ -5120,7 +5121,10 @@ static bool aff_add_term(AffForm* f, const AffAtom* at, long coeff) {
     }
     for (int i = 0; i < f->n; i++) {
         if (aff_atom_eq(&f->atoms[i], at)) {
-            long nc = f->coeff[i] + coeff;
+            long nc;
+            if (__builtin_add_overflow(f->coeff[i], coeff, &nc)) {
+                return false;
+            }
             if (nc > AFF_COEFF_MAX || nc < -AFF_COEFF_MAX) {
                 return false;
             }
@@ -5139,16 +5143,27 @@ static bool aff_add_term(AffForm* f, const AffAtom* at, long coeff) {
     return true;
 }
 
-// out = a + sign * b（sign は +1 / -1）
+// out = a + sign * b（sign は +1 / -1）。定数項・係数の乗算と
+// 加算は、上限チェックの前に long の範囲をあふれうる（定数項は
+// 式の定数がそのまま入るため上限で抑えられていない）ので、
+// 組み込みのあふれ判定で先に弾き、表現範囲外は失敗とする
 static bool aff_combine(AffForm* out, const AffForm* a, const AffForm* b, long sign) {
-    long nc = a->c + sign * b->c;
+    long bc, nc;
+    if (__builtin_mul_overflow(b->c, sign, &bc)
+            || __builtin_add_overflow(a->c, bc, &nc)) {
+        return false;
+    }
     if (nc > AFF_COEFF_MAX || nc < -AFF_COEFF_MAX) {
         return false;
     }
     *out = *a;
     out->c = nc;
     for (int i = 0; i < b->n; i++) {
-        if (!aff_add_term(out, &b->atoms[i], sign * b->coeff[i])) {
+        long sc;
+        if (__builtin_mul_overflow(b->coeff[i], sign, &sc)) {
+            return false;
+        }
+        if (!aff_add_term(out, &b->atoms[i], sc)) {
             return false;
         }
     }
@@ -5160,17 +5175,28 @@ static bool aff_scale(AffForm* f, long k) {
         aff_const(f, 0);
         return true;
     }
-    long nc = f->c * k;
+    long nc;
+    if (__builtin_mul_overflow(f->c, k, &nc)) {
+        return false;
+    }
     if (nc > AFF_COEFF_MAX || nc < -AFF_COEFF_MAX) {
         return false;
     }
-    f->c = nc;
+    // 係数は全て先に計算し、あふれる場合は形式を壊さずに失敗する
+    long ncoeff[AFF_MAX_ATOMS];
     for (int i = 0; i < f->n; i++) {
-        long v = f->coeff[i] * k;
+        long v;
+        if (__builtin_mul_overflow(f->coeff[i], k, &v)) {
+            return false;
+        }
         if (v > AFF_COEFF_MAX || v < -AFF_COEFF_MAX) {
             return false;
         }
-        f->coeff[i] = v;
+        ncoeff[i] = v;
+    }
+    f->c = nc;
+    for (int i = 0; i < f->n; i++) {
+        f->coeff[i] = ncoeff[i];
     }
     return true;
 }
@@ -9631,10 +9657,18 @@ static bool aff_prove_ge0(AffForm f, AffForm* assumps, int nassump) {
                     if (b == 0 || (a > 0) != (b > 0)) {
                         continue;
                     }
+                    if (a == LONG_MIN || b == LONG_MIN) {
+                        // 符号反転があふれるため、この仮定では消せない
+                        continue;
+                    }
                     long ab = b > 0 ? b : -b;
                     long sgn = b > 0 ? 1 : -1;
+                    long nsg;
+                    if (__builtin_mul_overflow(-a, sgn, &nsg)) {
+                        continue;
+                    }
                     AffForm nf;
-                    if (!aff_add_scaled(&nf, &f, ab, &assumps[j], -a * sgn)) {
+                    if (!aff_add_scaled(&nf, &f, ab, &assumps[j], nsg)) {
                         continue;
                     }
                     // x が消えていることの確認（数え違いの保険）
