@@ -1084,6 +1084,48 @@ one_dict_opassign_test "def zd() -> Dict<int, int> { return Dict(zero_int); } d:
 # 複合代入に揃えた。従来は __setitem__ の残り値で不定だった）
 one_io_test "d: Dict<int, int> = Dict(zero_int); x = (d[1] += 5); print(x); print(d[1]);" "" "5\n5\n"
 
+# step 119: その場で作られる新鮮なキー（タプルリテラル等）は、キー
+# 実体をヒープに作らずフィールド値のまま探査する（__probe_view__）。
+# ヒット時は実体化ゼロ、ミス時は実体化して従来の __getitem__ /
+# __probe_update__ に落ちる。キー式が変数など新鮮でない形、キー
+# クラスが構造条件（__hash__ はフィールド読みと算術だけ、__eq__ は
+# フィールド同士の等号の連言、__init__ は自明）を満たさない形では
+# 従来経路のままになることを、生成 asm の呼び出し先で確認する
+one_dict_keyproj_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > dochk.sp
+    "$SPELL" -S -o dochk dochk.sp
+    if grep -q '__probe_view__' dochk.s; then
+        got=1
+    else
+        got=0
+    fi
+    if [ "$got" != "$2" ]; then
+        echo "dict key projection test failed: probe_view=$got want=$2: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f dochk.sp dochk.s
+}
+
+one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); print(d[(1, 2)]);" 1
+one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); d[(1, 2)]++;" 1
+one_dict_keyproj_test "d: Dict<Pos3, int> = Dict(zero_int); print(d[(1, 2, 3)]);" 1
+one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); k = (1, 2); print(d[k]);" 0
+one_dict_keyproj_test "d: Dict<str, int> = Dict(zero_int); print(d[\"a\"]);" 0
+one_dict_keyproj_test "class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return self.a * 3; } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(zero_int); print(d[K(5)]);" 1
+one_dict_keyproj_test "def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return h(self.a); } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(zero_int); print(d[K(5)]);" 0
+# step 119: 射影経路でも意味論は従来と同一（集計・衝突・工場の
+# 呼び出し回数（値用＋埋め草用）・keys() の順序と格納キー実体）
+one_io_test "def main() { d: Dict<Pos2, int> = Dict(zero_int); i@30 { d[(i % 3, i % 2)]++; } print(d.len); print(d[(0, 0)]); print(d[(2, 1)]); s = 0; for k in d.keys() { s = s * 10 + k.x * 3 + k.y; } print(s); return 0; }" "" "6\n5\n5\n46137\n"
+one_io_test "def main() { d: Dict<Pos2, int> = Dict(zero_int); d[(0, 33)] = 1; d[(1, 0)] = 2; d[(2, 0 - 33)] = 3; print(d.len); print(d[(0, 33)]); print(d[(1, 0)]); print(d[(2, 0 - 33)]); return 0; }" "" "3\n1\n2\n3\n"
+one_io_test "calls = 0; def fac() -> int { calls++; return 7; } def main() { d: Dict<Pos2, int> = Dict(fac); print(d[(1, 1)]); print(d[(1, 1)]); print(calls); print(d[(2, 2)]); print(calls); return 0; }" "" "7\n7\n2\n7\n4\n"
+one_io_test "def main() { d: Dict<Pos3, str> = Dict(zero_str); d[(1, 2, 3)] = \"ab\"; d[(1, 2, 3)] = d[(1, 2, 3)] + \"c\"; print(d[(1, 2, 3)]); print(d.len); return 0; }" "" "abc\n1\n"
+one_io_test "def main() { d: Dict<Pos2, [int]> = Dict(zero_array); d[(1, 2)].append(10); d[(1, 2)].append(20); print(d[(1, 2)]); print(d.len); return 0; }" "" "10 20\n1\n"
+one_io_test "class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.b = b; } def __hash__(self) -> int { h = 7; h = h * 31 - self.a; return h * 31 + self.b; } def __eq__(self, o: K) -> bool { return self.a == o.a && self.b == o.b; } } def main() { d: Dict<K, int> = Dict(zero_int); d[K(1, 2)]++; d[K(1, 2)]++; d[K(3, 4)] += 5; print(d[K(1, 2)]); print(d[K(3, 4)]); print(d.len); return 0; }" "" "2\n5\n2\n"
+
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
 one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars" "_uprintln"
