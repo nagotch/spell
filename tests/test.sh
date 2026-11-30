@@ -1052,6 +1052,35 @@ one_io_test "def main() { a = [1, 2]; x = a.append(3); s = 0; i@3: s = s + a[i];
 # は segfault した）
 one_runtime_error_test "def main() { b = [[0]]; b[0].append(9); s = 0; i@2: s = s + b[i][0]; print(s); return 0; }" "範囲外"
 
+# step 118: Dict への複合代入の高速経路。単純な右辺では探査1回の
+# __probe_update__ が使われ、右辺に呼び出しや対象 Dict への参照が
+# ある形・入れ子の Dict では従来の __setitem__ 経路に落ちることを、
+# 生成 asm の呼び出し先で確認する
+one_dict_opassign_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > dochk.sp
+    "$SPELL" -S -o dochk dochk.sp
+    if grep -q '__probe_update__' dochk.s; then
+        got=1
+    else
+        got=0
+    fi
+    if [ "$got" != "$2" ]; then
+        echo "dict opassign test failed: probe=$got want=$2: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f dochk.sp dochk.s
+}
+
+one_dict_opassign_test "d: Dict<int, int> = Dict(zero_int); d[1]++; d[2] += 3;" 1
+one_dict_opassign_test "d: Dict<int, int> = Dict(zero_int); x = 3; d[1] += x * 2;" 1
+one_dict_opassign_test "def f(v: int) -> int { return v; } d: Dict<int, int> = Dict(zero_int); d[1] += f(2);" 0
+one_dict_opassign_test "d: Dict<int, int> = Dict(zero_int); d[1] += d[2];" 0
+one_dict_opassign_test "def zd() -> Dict<int, int> { return Dict(zero_int); } d: Dict<int, Dict<int, int>> = Dict(zd); d[1][2]++;" 0
+
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
 one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars" "_uprintln"
