@@ -119,7 +119,7 @@
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-len"><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）。プロパティとして <code>s.len</code> と書く</td></tr>
-  <tr id="m-getitem"><td><code>s[i]</code></td><td>i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じく回り込む（<code>s[-1]</code> は最後の文字、<code>s[s.len]</code> は先頭の文字）。空文字列への添え字は不定。添え字への代入はできない</td></tr>
+  <tr id="m-getitem"><td><code>s[i]</code></td><td>i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1 で、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー。添え字への代入はできない</td></tr>
   <tr id="m-safeindex"><td><code>s?[i]</code></td><td>安全添え字。範囲内かどうかを返し、比較の中では範囲外が比較全体を偽にする（詳しくは <a href="array.html">array</a> の安全添え字の節）</td></tr>
   <tr id="m-slice"><td><code>s[i:j]</code></td><td>スライス。i 以上 j 未満の部分文字列（新しい <code>str</code>）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める</td></tr>
   <tr id="m-add"><td><code>s + t</code></td><td>連結した新しい文字列（<code>__add__</code>）</td></tr>

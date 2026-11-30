@@ -16,6 +16,8 @@ static void gen_rax_assign(Node* node);
 static void emit_free_array_call(int depth);
 static bool fits_imm32(long val);
 static void emit_divmod_adjust(bool is_mod);
+// 定数畳み込み（expr.c。parse_internal.h で宣言されている）
+bool const_int_value(Node* node, long* out);
 static Function* find_plain_function(char* name, int len);
 static void print_global_ref(int len, char* name);
 static Function* cg_functions;
@@ -662,6 +664,9 @@ static int cg_used_free_array;
 // inf の実行時エラーのスタブを出すかどうか（step 112）
 static int cg_used_inf_error;
 
+// 添え字の範囲外エラーのスタブを出すかどうか（step 114）
+static int cg_used_index_error;
+
 // 関数呼び出しの引数レジスタ（System V ABI の順）
 static char* arg_regs[] = {
     "rdi",
@@ -946,48 +951,35 @@ static void gen_index_addr(Node* node) {
     gen(node->right_child);
     printf("  pop rdi\n");
     printf("  pop rax\n");
-    if (node->left_child->type && node->left_child->type->kind == TY_ARRAY) {
-        // 添え字の回り込み（step 86）: 配列の実効添え字は i % len
-        // （spell の `%` と同じ Python 式。負数でも 0 以上になる）。
-        // 長さは要素0の8バイト手前にある。長さ 0 のときは剰余を
-        // 取らず従来どおりにする（0 除算で落とさない。長さ 0 の
-        // 配列への添え字アクセスは従来どおり未定義）。
-        // 割り算は常用しない: 範囲内は比較だけ、1周分のはみ出しは
-        // 足し引きで直し、大きくはみ出した場合だけ idiv に落とす
-        int label_end = new_label();
-        int label_neg = new_label();
-        int label_slow = new_label();
-        printf("  mov rcx, [rax-8]\n");
-        printf("  test rcx, rcx\n");
-        printf("  je .Lwrap%d\n", label_end);
-        printf("  test rdi, rdi\n");
-        printf("  js .Lwrapneg%d\n", label_neg);
-        printf("  cmp rdi, rcx\n");
-        printf("  jl .Lwrap%d\n", label_end);
-        // len <= i: len <= i < 2*len なら i -= len、それ以外は割り算
-        printf("  lea rdx, [rcx+rcx]\n");
-        printf("  cmp rdi, rdx\n");
-        printf("  jge .Lwrapslow%d\n", label_slow);
-        printf("  sub rdi, rcx\n");
-        printf("  jmp .Lwrap%d\n", label_end);
-        printf(".Lwrapneg%d:\n", label_neg);
-        // i < 0: -len <= i なら i += len、それ以外は割り算
-        printf("  mov rdx, rcx\n");
-        printf("  neg rdx\n");
-        printf("  cmp rdi, rdx\n");
-        printf("  jl .Lwrapslow%d\n", label_slow);
-        printf("  add rdi, rcx\n");
-        printf("  jmp .Lwrap%d\n", label_end);
-        printf(".Lwrapslow%d:\n", label_slow);
-        printf("  push rax\n");
-        printf("  mov rax, rdi\n");
-        printf("  mov rdi, rcx\n");
-        printf("  cqo\n");
-        printf("  idiv rdi\n");
-        emit_divmod_adjust(true);
-        printf("  mov rdi, rdx\n");
-        printf("  pop rax\n");
-        printf(".Lwrap%d:\n", label_end);
+    if (node->left_child->type && node->left_child->type->kind == TY_ARRAY
+            && !node->idx_trusted) {
+        // 添え字の許可範囲（step 114、step 86 の回り込みを置き換え）:
+        // 長さ len に対して -len..len-1 のみ許可する。正規化は、
+        // 負なら len を足すだけ（割り算・剰余は使わない）。範囲外は
+        // __rt_spell_index_error へ飛んで異常終了する。長さは要素0
+        // の8バイト手前にある。長さ 0 のときは許可範囲が空なので、
+        // 全ての添え字が範囲外になる（step 86 までは未定義だった）。
+        // 正規化後も負のまま（= -len 未満だった）添え字は、符号なし
+        // 比較では大きな値として弾かれる。idx_trusted のアクセス
+        // （内部生成と、型検査で範囲内を証明済みのもの）は確認も
+        // 正規化も出さない
+        cg_used_index_error = 1;
+        long cv;
+        if (const_int_value(node->right_child, &cv) && cv >= 0) {
+            // 非負の定数添え字: 上限との比較だけでよい
+            printf("  mov rcx, [rax-8]\n");
+            printf("  cmp rdi, rcx\n");
+            printf("  jge __rt_spell_index_error\n");
+        } else {
+            int label_pos = new_label();
+            printf("  mov rcx, [rax-8]\n");
+            printf("  test rdi, rdi\n");
+            printf("  jns .Lidxpos%d\n", label_pos);
+            printf("  add rdi, rcx\n");
+            printf(".Lidxpos%d:\n", label_pos);
+            printf("  cmp rdi, rcx\n");
+            printf("  jae __rt_spell_index_error\n");
+        }
     }
     if (array_elem_size(node->left_child->type) == 1) {
         // [char] は要素が1バイトなので、添え字がそのままバイト
@@ -3179,6 +3171,30 @@ static void emit_rt_inf_error() {
     printf("\n");
 }
 
+// 添え字が許可範囲（-len..len-1）の外だったときの異常終了スタブ
+// （step 114）。inf のスタブと同じ形: stderr へメッセージを
+// 出して終了コード 1 で終わる
+static void emit_rt_index_error() {
+    static const char msg[] = "エラー: 添え字が範囲外です\n";
+    printf("__rt_spell_index_error:\n");
+    printf("  and rsp, -16\n");
+    printf("  mov rdi, 2\n");
+    printf("  lea rsi, [rip + __spell_index_err_msg]\n");
+    printf("  mov rdx, %d\n", (int)(sizeof(msg) - 1));
+    printf("  call write\n");
+    printf("  mov rdi, 1\n");
+    printf("  call exit\n");
+    printf("__spell_index_err_msg:\n");
+    printf("  .byte ");
+    for (int i = 0; msg[i]; i++) {
+        if (i) {
+            printf(", ");
+        }
+        printf("%d", (unsigned char)msg[i]);
+    }
+    printf("\n");
+}
+
 static void emit_runtime_helpers(int used) {
     if (used & ((1 << BUILTIN_READ_FILE_CHARS) | (1 << BUILTIN_WRITE_FILE_CHARS) | (1 << BUILTIN_STDERR_CHARS))) {
         emit_rt_chars_to_bytes();
@@ -3342,6 +3358,7 @@ static void mark_reachable(Function* prog) {
     cg_used_copy_array = 0;
     cg_used_free_array = 0;
     cg_used_inf_error = 0;
+    cg_used_index_error = 0;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass) {
             continue;
@@ -3600,5 +3617,8 @@ void codegen(Function* prog) {
     }
     if (cg_used_inf_error) {
         emit_rt_inf_error();
+    }
+    if (cg_used_index_error) {
+        emit_rt_index_error();
     }
 }

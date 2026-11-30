@@ -184,21 +184,25 @@ def t114() { a = "a,b,,c".split(","); r = a.len * 1000; if (a[0] == "a") { r = r
 def t115() { r = 0; if (",".join(["x", "y", "z"]) == "x,y,z") { r = r + 1; } if (",".join([]) == "") { r = r + 2; } if ("-".join(["one"]) == "one") { r = r + 4; } if ("".join(["a", "b"]) == "ab") { r = r + 8; } if ("::".join(["a", "b"]) == "a::b") { r = r + 16; } return r; }
 def t116() { return "123".to_int() * 1000000 + "-42".to_int() * 1000 + "  +17x".to_int() * 10 + "abc".to_int(); }
 def t117() { s = "abcdefgh"; r = 0; if (s[1:6][1:3] == "cd") { r = r + 1; } if (s[1:3] + "!" == "bc!") { r = r + 2; } t = ""; for part in "a,b,c".split(",") { t = t + part; } if (t == "abc") { r = r + 4; } if ("hello"[1:3] == "el") { r = r + 8; } return r; }
-def t118() { a = [10, 20, 30]; return a[-1] * 10000 + a[3] * 100 + a[4]; }
-def t119() { a = [10, 20, 30]; return a[-4] * 10000 + a[-7] * 100 + a[-3]; }
-def t120() { a = [10, 20, 30]; a[-1] = 99; a[3] = 11; a[5] = 77; return a[0] * 10000 + a[1] * 100 + a[2]; }
-def t121() { g = [[1, 2], [3, 4]]; return g[-1][-1] * 100 + g[2][3]; }
-def t122() { g = [[1, 2], [3, 4]]; p = (2, 3); q = (-1, -1); return g[p] * 100 + g[q]; }
-def t123() { a = [1, 2, 3]; a[-1] += 10; a[3] += 100; return a[0] * 10000 + a[2]; }
-def t124() { g = [[1], [2]]; g[-1].append(5); g[2].append(7); return g[0].len * 1000 + g[1].len * 100 + g[1][1] * 10 + g[0][1]; }
-def t125() { s = "abc"; r = 0; if (s[-1] == "c") { r = r + 1; } if (s[3] == "a") { r = r + 2; } if (s[4] == "b") { r = r + 4; } if (s[-4] == "c") { r = r + 8; } return r; }
+// t118〜t132 は step 86 の回り込み（i % len で何周でも回る）を
+// 固定していたが、step 114 で許可範囲が -len..len-1 に変わり、
+// 範囲外はエラーになったため、範囲内の形に書き換えた。範囲外の
+// 形は test.sh のエラー系テスト（コンパイル時・実行時）で固定する
+def t118() { a = [10, 20, 30]; return a[-1] * 10000 + a[0] * 100 + a[1]; }
+def t119() { a = [10, 20, 30]; return a[-3] * 10000 + a[-1] * 100 + a[-2]; }
+def t120() { a = [10, 20, 30]; a[-1] = 99; a[0] = 11; a[-3] = 77; return a[0] * 10000 + a[1] * 100 + a[2]; }
+def t121() { g = [[1, 2], [3, 4]]; return g[-1][-1] * 100 + g[0][1]; }
+def t122() { g = [[1, 2], [3, 4]]; p = (1, 0); q = (-1, -1); return g[p] * 100 + g[q]; }
+def t123() { a = [1, 2, 3]; a[-1] += 10; a[0] += 100; return a[0] * 10000 + a[2]; }
+def t124() { g = [[1], [2]]; g[-1].append(5); g[0].append(7); return g[0].len * 1000 + g[1].len * 100 + g[1][1] * 10 + g[0][1]; }
+def t125() { s = "abc"; r = 0; if (s[-1] == "c") { r = r + 1; } if (s[-3] == "a") { r = r + 2; } if (s[1] == "b") { r = r + 4; } if (s[-2] == "b") { r = r + 8; } return r; }
 def t126() { a = [10, 20, 30]; r = 0; if (a?[-1]) { r = r + 1; } if (a?[3] == 10) { r = r + 2; } if (a?[2] == 30) { r = r + 4; } s = "abc"; if (s?[-1]) { r = r + 8; } if (s?[3] == "a") { r = r + 16; } if (s?[2] == "c") { r = r + 32; } return r; }
-def t127() { a = [10, 20, 30]; return a[-3] * 1000000 + a[6] * 10000 + a[-4] * 100 + a[7]; }
-def t128() { b = [42]; return b[1] * 1000 + b[-1] * 100 + b[2] * 10 + b[-2]; }
-def t129() { a = [10, 20, 30]; a[-3] = 1; a[6] = 2; a[-4] = 3; a[7] = 4; return a[0] * 10000 + a[1] * 100 + a[2]; }
-def t130() { a = [10, 20, 30]; i = 0 - 3; r = a[i]; i = 6; r = r * 100 + a[i]; i = 0 - 4; r = r * 100 + a[i]; i = 7; r = r * 100 + a[i]; return r; }
-def t131() { s = "abc"; r = 0; if (s[-3] == "a") { r = r + 1; } if (s[6] == "a") { r = r + 2; } if (s[-4] == "c") { r = r + 4; } if (s[7] == "b") { r = r + 8; } return r; }
-def t132() { a = [10, 20, 30]; return a[5] * 100 + a[-2]; }
+def t127() { a = [10, 20, 30]; return a[-3] * 1000000 + a[2] * 10000 + a[-2] * 100 + a[0]; }
+def t128() { b = [42]; return b[0] * 1000 + b[-1] * 100 + b[0] * 10 + b[-1]; }
+def t129() { a = [10, 20, 30]; a[-3] = 1; a[2] = 2; a[-2] = 3; a[0] = 4; return a[0] * 10000 + a[1] * 100 + a[2]; }
+def t130() { a = [10, 20, 30]; i = 0 - 3; r = a[i]; i = 2; r = r * 100 + a[i]; i = 0 - 2; r = r * 100 + a[i]; i = 0; r = r * 100 + a[i]; return r; }
+def t131() { s = "abc"; r = 0; if (s[-3] == "a") { r = r + 1; } if (s[2] == "c") { r = r + 2; } if (s[-1] == "c") { r = r + 4; } if (s[1] == "b") { r = r + 8; } return r; }
+def t132() { a = [10, 20, 30]; return a[2] * 100 + a[-2]; }
 def t133() { r = 0; if ("hello world".replace("o", "0") == "hell0 w0rld") { r = r + 1; } if ("aaa".replace("a", "bb") == "bbbbbb") { r = r + 2; } if ("abc".replace("z", "!") == "abc") { r = r + 4; } if ("hello".replace("hello", "bye") == "bye") { r = r + 8; } if ("a-b-c".replace("-", "") == "abc") { r = r + 16; } if ("aaa".replace("aa", "b") == "ba") { r = r + 32; } return r; }
 def t134() { r = 0; if ("abc".replace("", "-") == "-a-b-c-") { r = r + 1; } if ("".replace("", "-") == "-") { r = r + 2; } if ("".replace("a", "b") == "") { r = r + 4; } if ("ab".replace("", "") == "ab") { r = r + 8; } if ("hello".replace("l", "") == "heo") { r = r + 16; } return r; }
 def t135() { return "aXbXc".count("X") * 10000 + "aaaa".count("aa") * 1000 + "abc".count("") * 100 + "".count("") * 10 + "abc".count("z") + "aaa".count("aa"); }
@@ -389,18 +393,18 @@ def main() {
     mark(116); fails=fails+check(t116(), 122958170);
     mark(117); fails=fails+check(t117(), 15);
     mark(118); fails=fails+check(t118(), 301020);
-    mark(119); fails=fails+check(t119(), 303010);
-    mark(120); fails=fails+check(t120(), 112077);
+    mark(119); fails=fails+check(t119(), 103020);
+    mark(120); fails=fails+check(t120(), 772099);
     mark(121); fails=fails+check(t121(), 402);
-    mark(122); fails=fails+check(t122(), 204);
+    mark(122); fails=fails+check(t122(), 304);
     mark(123); fails=fails+check(t123(), 1010013);
     mark(124); fails=fails+check(t124(), 2257);
     mark(125); fails=fails+check(t125(), 15);
     mark(126); fails=fails+check(t126(), 36);
-    mark(127); fails=fails+check(t127(), 10103020);
+    mark(127); fails=fails+check(t127(), 10302010);
     mark(128); fails=fails+check(t128(), 46662);
-    mark(129); fails=fails+check(t129(), 20403);
-    mark(130); fails=fails+check(t130(), 10103020);
+    mark(129); fails=fails+check(t129(), 40302);
+    mark(130); fails=fails+check(t130(), 10302010);
     mark(131); fails=fails+check(t131(), 15);
     mark(132); fails=fails+check(t132(), 3020);
     mark(133); fails=fails+check(t133(), 63);
