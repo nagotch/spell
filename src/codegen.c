@@ -17,6 +17,7 @@ static void emit_free_array_call(int depth);
 static bool fits_imm32(long val);
 static void emit_divmod_adjust(bool is_mod);
 static Function* find_plain_function(char* name, int len);
+static void print_global_ref(int len, char* name);
 static Function* cg_functions;
 
 static int max_label = 0;
@@ -77,9 +78,13 @@ static char* cg_alloc_reg_names[] = { "rbx", "r12", "r13", "r14", "r15" };
 
 typedef struct CgRegVar CgRegVar;
 struct CgRegVar {
-    int offset;      // 変数のフレームスロットオフセット
+    int offset;      // 変数のフレームスロットオフセット（ローカルのみ）
     int reg;         // cg_alloc_reg_names の添字
     int save_offset; // レジスタ退避先のフレームスロットオフセット
+    // グローバルの昇格（step 113）: 昇格したグローバルなら名前。
+    // NULL は通常のローカル。offset は使わない（-1 を入れる）
+    char* gname;
+    int glen;
 };
 static CgRegVar cg_regvars[5];
 static int cg_nregvars = 0;
@@ -87,7 +92,19 @@ static int cg_nregvars = 0;
 // オフセットがレジスタ割り当て済みならレジスタ名、なければ NULL
 static const char* reg_name_for_offset(int offset) {
     for (int i = 0; i < cg_nregvars; i++) {
-        if (cg_regvars[i].offset == offset) {
+        if (!cg_regvars[i].gname && cg_regvars[i].offset == offset) {
+            return cg_alloc_reg_names[cg_regvars[i].reg];
+        }
+    }
+    return NULL;
+}
+
+// 名前がレジスタへ昇格したグローバルならレジスタ名、なければ NULL
+// （step 113）。昇格は関数単位なので、現在の関数の割り当てだけを見る
+static const char* reg_name_for_global(int len, char* name) {
+    for (int i = 0; i < cg_nregvars; i++) {
+        if (cg_regvars[i].gname && cg_regvars[i].glen == len
+                && !memcmp(cg_regvars[i].gname, name, len)) {
             return cg_alloc_reg_names[cg_regvars[i].reg];
         }
     }
@@ -121,6 +138,45 @@ static void emit_zero_var(int offset) {
         printf("  mov %s, 0\n", r);
     } else {
         printf("  mov qword ptr [rbp-%d], 0\n", offset);
+    }
+}
+
+// グローバルの現在の値を reg へ読む命令を出す（step 113: 昇格して
+// いればレジスタから、そうでなければ .bss から）
+static void emit_mov_reg_from_gvar(const char* reg, int len, char* name) {
+    const char* r = reg_name_for_global(len, name);
+    if (r) {
+        printf("  mov %s, %s\n", reg, r);
+    } else {
+        printf("  mov %s, ", reg);
+        print_global_ref(len, name);
+        printf("\n");
+    }
+}
+
+// reg の値をグローバルへ書く命令を出す（step 113: 昇格していれば
+// レジスタへ、そうでなければ .bss へ）
+static void emit_mov_gvar_from_reg(int len, char* name, const char* reg) {
+    const char* r = reg_name_for_global(len, name);
+    if (r) {
+        printf("  mov %s, %s\n", r, reg);
+    } else {
+        printf("  mov ");
+        print_global_ref(len, name);
+        printf(", %s\n", reg);
+    }
+}
+
+// グローバルを 0 にする命令を出す（step 113: 昇格していれば
+// レジスタを 0 にする。ムーブ元の後始末用）
+static void emit_zero_gvar(int len, char* name) {
+    const char* r = reg_name_for_global(len, name);
+    if (r) {
+        printf("  mov %s, 0\n", r);
+    } else {
+        printf("  mov qword ptr ");
+        print_global_ref(len, name);
+        printf(", 0\n");
     }
 }
 
@@ -224,6 +280,250 @@ static void ra_scan(Node* n, int depth) {
     }
 }
 
+// ---- グローバルのレジスタ昇格（step 113） ----
+//
+// step 111 の割り当ては局所変数だけが対象で、トップレベル変数
+// （グローバル）は .bss に残る。そのため「ファイル全体がトップ
+// レベル文」という競プロの標準形では、最も熱い変数が割り当ての
+// 恩恵を受けられなかった。意味論を変えずに同じ効果を出すため、
+// プログラム全体を解析し、ちょうど1つの関数からしか触られない
+// グローバルを、その関数の中で局所変数同然に扱ってレジスタへ
+// 昇格させる。
+//
+// 昇格先は入口関数（__spell_init と引数なしの main）に限る。どちらも
+// プロセス中に1回だけ実行されるため、入口で .bss から読み込んで
+// レジスタに保持し続け、出口で書き戻さない形が安全に成立する
+// （唯一のアクセス元が去った後の .bss の値は誰にも読まれない）。
+// 通常の関数（複数回呼ばれうる・再帰しうる）は、呼び出しをまたいだ
+// 古さ（特に自己再帰で外側フレームの保持値が古くなる問題）を
+// 扱えないため v1 では対象外。また、入口関数がどこかの本体から
+// 呼ばれている（再帰する main 等）場合も、再入で同じ問題が起きる
+// ため、その関数のグローバルは昇格しない。
+//
+// 健全性の条件（1つでも当たれば昇格しない）:
+//   - 2つ以上の関数から触られる（ラムダ本体・メソッドも別関数
+//     として数える。到達可能性で刈られる関数も保守的に数える）
+//   - アクセス元の中でアドレスを取られる（`&g`、rw 引数へ渡す
+//     borrow_addr 包み。ポインタ経由のアクセスは追えないため）
+//   - アクセス元の中で append の直接の対象になる（スロットの
+//     アドレス経由で書き戻すため。step 111 の白リストと同じ）
+//   - 型が int / 配列に統一できない
+// 昇格したグローバルはドロップ対象にはしない（グローバルは元々
+// プログラム終了まで生き、付け替え時の古い値の扱いも現行の
+// グローバルと同じ経路を通す。違うのは値の置き場所だけ）
+
+typedef struct GPromo GPromo;
+struct GPromo {
+    char* name;
+    int len;
+    Function* accessor; // 唯一のアクセス元（入口関数のいずれか）
+};
+static GPromo* gp_promos = NULL;
+static int gp_npromos = 0;
+static bool gp_scanned = false;
+
+// アクセス元の集計用
+typedef struct GAcc GAcc;
+struct GAcc {
+    char* name;
+    int len;
+    Function* first; // 最初に見つけたアクセス元
+    bool multi;      // 2つ目以降の異なるアクセス元があった
+};
+
+static Function* gp_entry_init = NULL;
+static Function* gp_entry_main = NULL;
+static bool gp_entry_called = false; // 入口関数が本体から呼ばれている
+
+static void gp_walk(Node* n, Function* fn, GAcc* accs, int naccs) {
+    for (; n; n = n->next) {
+        if (n->kind == ND_GVAR) {
+            for (int i = 0; i < naccs; i++) {
+                if (accs[i].len == n->len
+                        && !memcmp(accs[i].name, n->name, n->len)) {
+                    if (!accs[i].first) {
+                        accs[i].first = fn;
+                    } else if (accs[i].first != fn) {
+                        accs[i].multi = true;
+                    }
+                    break;
+                }
+            }
+        }
+        if ((n->kind == ND_FUNCALL && !n->builtin)
+                || n->kind == ND_FUNCREF) {
+            // 入口関数への呼び出し・関数参照があると再入しうる
+            Function* t = n->func ? n->func
+                : find_plain_function(n->name, n->len);
+            if (t && (t == gp_entry_init || t == gp_entry_main)) {
+                gp_entry_called = true;
+            }
+        }
+        gp_walk(n->left_child, fn, accs, naccs);
+        gp_walk(n->right_child, fn, accs, naccs);
+        gp_walk(n->cond, fn, accs, naccs);
+        gp_walk(n->then, fn, accs, naccs);
+        gp_walk(n->els, fn, accs, naccs);
+        gp_walk(n->init, fn, accs, naccs);
+        gp_walk(n->inc, fn, accs, naccs);
+        gp_walk(n->body, fn, accs, naccs);
+        gp_walk(n->args, fn, accs, naccs);
+        gp_walk(n->drop_frees, fn, accs, naccs);
+    }
+}
+
+// プログラム全体を1回だけ解析し、昇格可能なグローバルの一覧を作る
+static void analyze_global_promotion(Function* prog) {
+    if (gp_scanned) {
+        return;
+    }
+    gp_scanned = true;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn->klass) {
+            continue;
+        }
+        if (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12)) {
+            gp_entry_init = fn;
+        }
+        if (fn->len == 4 && !memcmp(fn->name, "main", 4)
+                && fn->nparams == 0) {
+            gp_entry_main = fn;
+        }
+    }
+    if (!gp_entry_init && !gp_entry_main) {
+        return;
+    }
+    int ng = 0;
+    for (LVar* v = globals; v; v = v->next) {
+        ng++;
+    }
+    if (ng == 0) {
+        return;
+    }
+    GAcc* accs = calloc(ng, sizeof(GAcc));
+    int i = 0;
+    for (LVar* v = globals; v; v = v->next, i++) {
+        accs[i].name = v->name;
+        accs[i].len = v->len;
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        gp_walk(fn->body, fn, accs, ng);
+    }
+    if (gp_entry_called) {
+        // 入口が再入しうるプログラムでは昇格しない。main が本体
+        // から呼ばれると、そのプロローグが __spell_init を再び
+        // 呼ぶため、main への呼び出しは __spell_init の再入でも
+        // ある。__spell_init 単独への呼び出しでも、線引きを
+        // 単純に保つため両入口とも対象から外す（保守的）
+        free(accs);
+        return;
+    }
+    int count = 0;
+    for (int j = 0; j < ng; j++) {
+        if (accs[j].first && !accs[j].multi
+                && (accs[j].first == gp_entry_init
+                    || accs[j].first == gp_entry_main)) {
+            count++;
+        }
+    }
+    if (count == 0) {
+        free(accs);
+        return;
+    }
+    gp_promos = calloc(count, sizeof(GPromo));
+    gp_npromos = 0;
+    for (int j = 0; j < ng; j++) {
+        if (accs[j].first && !accs[j].multi
+                && (accs[j].first == gp_entry_init
+                    || accs[j].first == gp_entry_main)) {
+            gp_promos[gp_npromos].name = accs[j].name;
+            gp_promos[gp_npromos].len = accs[j].len;
+            gp_promos[gp_npromos].accessor = accs[j].first;
+            gp_npromos++;
+        }
+    }
+    free(accs);
+}
+
+// アクセス元の中での昇格候補の集計（step 111 の RaVar のグローバル版）
+typedef struct RaGVar RaGVar;
+struct RaGVar {
+    int kind;
+    bool kind_bad;
+    bool banned;
+    bool in_loop;
+    long heat;
+    GPromo* promo;
+};
+
+static void gp_ra_ban(RaGVar* gs, int ngs, Node* gvar) {
+    for (int i = 0; i < ngs; i++) {
+        if (gs[i].promo->len == gvar->len
+                && !memcmp(gs[i].promo->name, gvar->name, gvar->len)) {
+            gs[i].banned = true;
+            return;
+        }
+    }
+}
+
+static void gp_ra_scan(Node* n, int depth, RaGVar* gs, int ngs) {
+    for (; n; n = n->next) {
+        switch (n->kind) {
+            case ND_GVAR: {
+                for (int i = 0; i < ngs; i++) {
+                    if (gs[i].promo->len == n->len
+                            && !memcmp(gs[i].promo->name, n->name, n->len)) {
+                        RaGVar* v = &gs[i];
+                        v->heat += ra_weight(depth);
+                        if (depth >= 1) {
+                            v->in_loop = true;
+                        }
+                        if (!n->type) {
+                            v->kind_bad = true;
+                        } else if (v->kind < 0) {
+                            v->kind = n->type->kind;
+                        } else if (v->kind != n->type->kind) {
+                            v->kind_bad = true;
+                        }
+                        break;
+                    }
+                }
+                break;
+            }
+            case ND_UNARY:
+                // `&g` と rw 引数へ渡すためのアドレス取りは、
+                // スロットのアドレスが要る形
+                if (n->op.unop == OP_ADDR && n->left_child
+                        && n->left_child->kind == ND_GVAR) {
+                    gp_ra_ban(gs, ngs, n->left_child);
+                }
+                break;
+            case ND_APPEND:
+                // append は対象スロットのアドレス経由で書き戻す
+                if (n->left_child && n->left_child->kind == ND_GVAR) {
+                    gp_ra_ban(gs, ngs, n->left_child);
+                }
+                break;
+            default:
+                break;
+        }
+        int inner = depth;
+        if (n->kind == ND_WHILE || n->kind == ND_FOR) {
+            inner = depth + 1;
+        }
+        gp_ra_scan(n->left_child, depth, gs, ngs);
+        gp_ra_scan(n->right_child, depth, gs, ngs);
+        gp_ra_scan(n->cond, n->kind == ND_WHILE || n->kind == ND_FOR ? inner : depth, gs, ngs);
+        gp_ra_scan(n->then, inner, gs, ngs);
+        gp_ra_scan(n->els, depth, gs, ngs);
+        gp_ra_scan(n->init, depth, gs, ngs);
+        gp_ra_scan(n->inc, inner, gs, ngs);
+        gp_ra_scan(n->body, inner, gs, ngs);
+        gp_ra_scan(n->args, depth, gs, ngs);
+        gp_ra_scan(n->drop_frees, depth, gs, ngs);
+    }
+}
+
 // 関数のレジスタ割り当てを決める。本体の生成前に1回だけ呼ぶ
 static void analyze_regalloc(Function* fn) {
     cg_nregvars = 0;
@@ -234,48 +534,110 @@ static void analyze_regalloc(Function* fn) {
         ra_vars[i].kind = -1;
     }
     ra_scan(fn->body, 0);
-    // 候補を熱い順に並べる（決定的にするため同点はオフセット順）
+    // 昇格候補のグローバル（step 113）: この関数が唯一のアクセス元
+    // になっているものだけを、ローカルと同じ物差しで集計する
+    RaGVar* ra_gvars = NULL;
+    int ngs = 0;
+    for (int i = 0; i < gp_npromos; i++) {
+        if (gp_promos[i].accessor == fn) {
+            ngs++;
+        }
+    }
+    if (ngs > 0) {
+        ra_gvars = calloc(ngs, sizeof(RaGVar));
+        int gi = 0;
+        for (int i = 0; i < gp_npromos; i++) {
+            if (gp_promos[i].accessor == fn) {
+                ra_gvars[gi].kind = -1;
+                ra_gvars[gi].promo = &gp_promos[i];
+                gi++;
+            }
+        }
+        gp_ra_scan(fn->body, 0, ra_gvars, ngs);
+    }
+    // 候補（ローカルと昇格グローバル）を熱い順に並べ、上位5個を
+    // 取る（レジスタ枠は共有）。同点の決め方は決定的にする:
+    // ローカルを先に、ローカル同士はオフセット順、グローバル
+    // 同士は名前順
     int cand_off[5];
     long cand_heat[5];
+    GPromo* cand_promo[5];
     int ncand = 0;
-    for (int s = 1; s < nslots; s++) {
-        RaVar* v = &ra_vars[s];
-        if (v->kind_bad || v->banned || v->heat == 0 || !v->in_loop) {
-            continue;
-        }
-        if (v->kind != TY_INT && v->kind != TY_ARRAY) {
-            continue;
-        }
-        int pi = s - 1;
-        if (pi < fn->nparams) {
-            // 借用引数はスロットの中身の意味が通常と違うため対象外。
-            // 型は出現側でなく引数宣言で確定させる
-            if (fn->param_borrow[pi] != BORROW_NONE) {
-                continue;
+    // 候補（heat, off, promo）を上位リストへ挿入する
+    // off はローカルのフレームオフセット、promo はグローバルのとき
+    // 非 NULL（off は使わない）
+    for (int pass = 0; pass < 2; pass++) {
+        int count = pass == 0 ? nslots - 1 : ngs;
+        for (int idx = 0; idx < count; idx++) {
+            long heat;
+            int off = -1;
+            GPromo* promo = NULL;
+            if (pass == 0) {
+                RaVar* v = &ra_vars[idx + 1];
+                if (v->kind_bad || v->banned || v->heat == 0 || !v->in_loop) {
+                    continue;
+                }
+                if (v->kind != TY_INT && v->kind != TY_ARRAY) {
+                    continue;
+                }
+                int pi = idx;
+                if (pi < fn->nparams) {
+                    // 借用引数はスロットの中身の意味が通常と違うため
+                    // 対象外。型は出現側でなく引数宣言で確定させる
+                    if (fn->param_borrow[pi] != BORROW_NONE) {
+                        continue;
+                    }
+                    Type* pt = fn->param_types[pi];
+                    if (!pt || pt->kind != (TypeKind)v->kind) {
+                        continue;
+                    }
+                }
+                heat = v->heat;
+                off = (idx + 1) * 8;
+            } else {
+                RaGVar* v = &ra_gvars[idx];
+                if (v->kind_bad || v->banned || v->heat == 0 || !v->in_loop) {
+                    continue;
+                }
+                if (v->kind != TY_INT && v->kind != TY_ARRAY) {
+                    continue;
+                }
+                heat = v->heat;
+                promo = v->promo;
             }
-            Type* pt = fn->param_types[pi];
-            if (!pt || pt->kind != (TypeKind)v->kind) {
-                continue;
+            int pos = ncand;
+            for (int i = 0; i < ncand; i++) {
+                bool before;
+                if (heat != cand_heat[i]) {
+                    before = heat > cand_heat[i];
+                } else if ((promo == NULL) != (cand_promo[i] == NULL)) {
+                    before = promo == NULL;
+                } else if (!promo) {
+                    before = off < cand_off[i];
+                } else if (promo->len != cand_promo[i]->len) {
+                    before = promo->len < cand_promo[i]->len;
+                } else {
+                    before = memcmp(promo->name, cand_promo[i]->name,
+                                 promo->len) < 0;
+                }
+                if (before) {
+                    pos = i;
+                    break;
+                }
             }
-        }
-        int off = s * 8;
-        int pos = ncand;
-        for (int i = 0; i < ncand; i++) {
-            if (v->heat > cand_heat[i] || (v->heat == cand_heat[i] && off < cand_off[i])) {
-                pos = i;
-                break;
-            }
-        }
-        if (pos < 5) {
-            int top = ncand < 5 ? ncand : 4;
-            for (int i = top; i > pos; i--) {
-                cand_off[i] = cand_off[i - 1];
-                cand_heat[i] = cand_heat[i - 1];
-            }
-            cand_off[pos] = off;
-            cand_heat[pos] = v->heat;
-            if (ncand < 5) {
-                ncand++;
+            if (pos < 5) {
+                int top = ncand < 5 ? ncand : 4;
+                for (int i = top; i > pos; i--) {
+                    cand_off[i] = cand_off[i - 1];
+                    cand_heat[i] = cand_heat[i - 1];
+                    cand_promo[i] = cand_promo[i - 1];
+                }
+                cand_off[pos] = off;
+                cand_heat[pos] = heat;
+                cand_promo[pos] = promo;
+                if (ncand < 5) {
+                    ncand++;
+                }
             }
         }
     }
@@ -283,11 +645,14 @@ static void analyze_regalloc(Function* fn) {
         cg_regvars[i].offset = cand_off[i];
         cg_regvars[i].reg = i;
         cg_regvars[i].save_offset = fn->stack_size + 8 * (i + 1);
+        cg_regvars[i].gname = cand_promo[i] ? cand_promo[i]->name : NULL;
+        cg_regvars[i].glen = cand_promo[i] ? cand_promo[i]->len : 0;
     }
     cg_nregvars = ncand;
     free(ra_vars);
     ra_vars = NULL;
     ra_nslots = 0;
+    free(ra_gvars);
 }
 
 // __rt_spell_free_array を出すかどうか（step 101。到達可能性の
@@ -637,6 +1002,12 @@ static void gen_index_addr(Node* node) {
 // 左辺値のアドレスを push する
 static void gen_addr(Node* node) {
     if (node->kind == ND_GVAR) {
+        // レジスタへ昇格したグローバル（step 113）はアドレスを
+        // 持たない。白リストでアドレスを取る使われ方を全て対象外
+        // にしてあるため、ここへの到達は解析の漏れを意味する
+        if (reg_name_for_global(node->len, node->name)) {
+            error_internal("レジスタ昇格済みグローバルのアドレスは生成できません");
+        }
         printf("  lea rax, ");
         print_global_ref(node->len, node->name);
         printf("\n");
@@ -721,9 +1092,7 @@ static void emit_zero_move_src(Node* src) {
     if (src->kind == ND_LVAR) {
         emit_zero_var(src->offset);
     } else if (src->kind == ND_GVAR) {
-        printf("  mov qword ptr ");
-        print_global_ref(src->len, src->name);
-        printf(", 0\n");
+        emit_zero_gvar(src->len, src->name);
     }
 }
 
@@ -1076,9 +1445,7 @@ static void emit_leaf_to_reg(Node* arg, char* reg) {
             printf("  mov %s, [%s]\n", reg, reg);
         }
     } else {
-        printf("  mov %s, ", reg);
-        print_global_ref(arg->len, arg->name);
-        printf("\n");
+        emit_mov_reg_from_gvar(reg, arg->len, arg->name);
     }
 }
 
@@ -1469,9 +1836,7 @@ static void gen_rax_var(Node* node) {
         return;
     }
     if (node->kind == ND_GVAR) {
-        printf("  mov rax, ");
-        print_global_ref(node->len, node->name);
-        printf("\n");
+        emit_mov_reg_from_gvar("rax", node->len, node->name);
         if (node->move_read) {
             emit_zero_move_src(node);
         }
@@ -1649,17 +2014,15 @@ static void gen_rax_assign(Node* node) {
         gen_rax(node->right_child);
         if (node->drop_old) {
             // 付け替えドロップ（step 101）。グローバルの初期値は
-            // .bss の 0 で、解放ヘルパは何もしない
+            // .bss の 0 で、解放ヘルパは何もしない。昇格した
+            // グローバル（step 113）では現在の値をレジスタから
+            // 読む（.bss 側は古い値のままなので読んではいけない）
             printf("  push rax\n");
-            printf("  mov rdi, ");
-            print_global_ref(left->len, left->name);
-            printf("\n");
+            emit_mov_reg_from_gvar("rdi", left->len, left->name);
             emit_free_array_call(node->drop_depth);
             printf("  pop rax\n");
         }
-        printf("  mov ");
-        print_global_ref(left->len, left->name);
-        printf(", rax\n");
+        emit_mov_gvar_from_reg(left->len, left->name, "rax");
         if (node->multi_move) {
             // ムーブ: 移転元を 0 にする
             emit_zero_move_src(node->right_child);
@@ -2995,6 +3358,9 @@ static void mark_reachable(Function* prog) {
 
 void codegen(Function* prog) {
     mark_reachable(prog);
+    // グローバルの昇格（step 113）: プログラム全体のアクセス元を
+    // 先に確定させる（analyze_regalloc が関数ごとに引く）
+    analyze_global_promotion(prog);
     bool has_init = false;
     bool has_prelude_init = false;
     for (Function* fn = prog; fn; fn = fn->next) {
@@ -3169,6 +3535,9 @@ void codegen(Function* prog) {
         // 移し、ドロップ対象のローカルは 0 で始める。それ以外の
         // ローカルは従来のスロットと同じく未初期化のまま
         for (int i = 0; i < cg_nregvars; i++) {
+            if (cg_regvars[i].gname) {
+                continue;
+            }
             int off = cg_regvars[i].offset;
             const char* r = cg_alloc_reg_names[cg_regvars[i].reg];
             if (off <= prog->nparams * 8) {
@@ -3181,6 +3550,18 @@ void codegen(Function* prog) {
                     }
                 }
             }
+        }
+        // グローバルの昇格（step 113）: 昇格したグローバルは入口で
+        // .bss からレジスタへ読み込む。以後の読み書きはレジスタに
+        // 対して行い、出口での書き戻しはしない（唯一のアクセス元
+        // がこの関数であり、戻った後にその値を読む者はいない）
+        for (int i = 0; i < cg_nregvars; i++) {
+            if (!cg_regvars[i].gname) {
+                continue;
+            }
+            printf("  mov %s, ", cg_alloc_reg_names[cg_regvars[i].reg]);
+            print_global_ref(cg_regvars[i].glen, cg_regvars[i].gname);
+            printf("\n");
         }
         Node* tail = prog->body;
         while (tail) {
