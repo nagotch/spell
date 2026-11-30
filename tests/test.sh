@@ -577,6 +577,15 @@ def main():
     "def main() { x: int = INF; return 0; }|変数\`x\`の型は\`int\`ですが、\`inf\`が代入されています"
     # step 112: INF はリテラルなので代入できない
     "def main() { INF = 5; return 0; }|\`INF\`には代入できません"
+    # step 114: 定数添え字＋既知の長さで範囲外はコンパイルエラー
+    "def main() { return [1, 2, 3][3]; }|添え字\`3\`は長さ3の範囲外です"
+    "def main() { return [1, 2, 3][-4]; }|添え字\`-4\`は長さ3の範囲外です"
+    "def main() { return [1, 2, 3][1 + 2]; }|添え字\`3\`は長さ3の範囲外です"
+    "def main() { [1, 2, 3][5] = 9; return 0; }|添え字\`5\`は長さ3の範囲外です"
+    "def main() { return \"abc\"[3]; }|添え字\`3\`は長さ3の範囲外です"
+    "def main() { return \"abc\"[-4]; }|添え字\`-4\`は長さ3の範囲外です"
+    "def main() { return [7; 4][4]; }|添え字\`4\`は長さ4の範囲外です"
+    "def main() { return [7; 0][0]; }|長さ0の対象に添え字\`0\`は使えません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -763,6 +772,14 @@ one_runtime_error_test "def main() { a: inf = INF; b: inf = a - a; return 0; }" 
 one_runtime_error_test "def main() { a: inf = INF; z = 0; print(a * z); return 0; }" "未定義演算"
 one_runtime_error_test "def main() { a: inf = INF; print(a / a); return 0; }" "未定義演算"
 one_runtime_error_test "def main() { a: inf = INF; print(a % a); return 0; }" "未定義演算"
+# step 114: 添え字の範囲外（実行時に決まる形）は実行時エラー
+one_runtime_error_test "def main() { a = [1, 2, 3]; i = 3; print(a[i]); return 0; }" "範囲外"
+one_runtime_error_test "def main() { a = [1, 2, 3]; i = 0 - 4; print(a[i]); return 0; }" "範囲外"
+one_runtime_error_test "def main() { a = [1, 2, 3]; a[3] = 9; return 0; }" "範囲外"
+one_runtime_error_test "def main() { a = [1, 2, 3]; a[0 - 4] = 9; return 0; }" "範囲外"
+one_runtime_error_test "def main() { a: [int] = []; print(a[0]); return 0; }" "範囲外"
+one_runtime_error_test "def main() { s = \"abc\"; i = 3; print(s[i]); return 0; }" "範囲外"
+one_runtime_error_test "def main() { s = \"\"; print(s[0]); return 0; }" "範囲外"
 one_io_test "def main() { yn 1 < 2; yn 1 > 2; return 0; }" "" "Yes\nNo\n"
 one_io_test "def main() { a- = in[3]; print(a); return 0; }" "1 2 3\n" "0 1 2\n"
 one_io_test "def main() { print_int(0 - 10); putchar(10); print_int(0 - 100); putchar(10); print_int(0 - 1); putchar(10); return 0; }" "" "-10\n-100\n-1\n"
@@ -852,6 +869,9 @@ one_nasm_test() {
 }
 
 one_nasm_test "g = \"global\"; def main() { s = \"hello\"; e = \"\"; t = f\"v={1}\"; print(s + t + e + g); return 0; }"
+# step 114: 添え字の範囲確認（スタブへの条件ジャンプを含む形）も
+# NASM 変換で壊れないこと
+one_nasm_test "def main() { a = [1, 2, 3]; i = 1; print(a[i] + a[-1] + a[2]); return 0; }"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
