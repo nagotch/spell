@@ -1814,6 +1814,76 @@ def __println(s: str) {
     putchar(10);
 }
 
+// int の10進表示の長さ（符号込み、step 117）。桁取りは int.__str__
+// と同じ形で、負の数でも符号反転せずに数える（最も小さい int でも
+// あふれない）
+def __int_str_len(n: int) -> int {
+    if (n == 0) { return 1; }
+    c = 0;
+    if (n < 0) { c = 1; }
+    while (n != 0) {
+        d = n % 10;
+        q = n / 10;
+        if (n < 0 && d != 0) { q = q + 1; }
+        n = q;
+        c = c + 1;
+    }
+    return c;
+}
+
+// [int] の表示（array.__str__ と同じ「要素間は半角スペース1つ」の
+// 形）を、要素ごとの str 実体を作らずに文字配列として組み立てる
+// （step 117）。総長を先に数えて1回だけ確保し、添え字書き込みで
+// 埋める
+def __int_array_chars(ro a: [int]) -> [char] {
+    total = 0;
+    i = 0;
+    while (i < a.len) {
+        if (i > 0) { total = total + 1; }
+        total = total + __int_str_len(a[i]);
+        i = i + 1;
+    }
+    buf: [char] = [0; total];
+    pos = 0;
+    i = 0;
+    while (i < a.len) {
+        if (i > 0) { buf[pos] = 32; pos = pos + 1; }
+        v = a[i];
+        vl = __int_str_len(v);
+        stop = pos + vl;
+        if (v == 0) {
+            buf[pos] = 48;
+        } else {
+            if (v < 0) { buf[pos] = 45; }
+            p = stop;
+            while (v != 0) {
+                d = v % 10;
+                q = v / 10;
+                if (v < 0 && d != 0) { d = 10 - d; q = q + 1; }
+                p = p - 1;
+                buf[p] = 48 + d;
+                v = q;
+            }
+        }
+        pos = stop;
+        i = i + 1;
+    }
+    return buf;
+}
+
+// [int] の print 専用経路（step 117）。型検査が、出力文に由来する
+// print（`<<` を含む）をこちらへ振り替える。出力は array.__str__
+// 経由とバイト単位で同一
+def __print_int_array(ro a: [int]) {
+    __println(str(__int_array_chars(a)));
+}
+
+// [int] の put 専用経路（step 117）。改行と区切りは put 側が付ける
+// ため、こちらは文字だけを出す
+def __put_int_array(ro a: [int]) {
+    print_str(str(__int_array_chars(a)));
+}
+
 // ドライバ層（step 59）。コンパイラ組み込みプリミティブ（__spell_*）の
 // 薄いラッパで、argv・ファイル・stderr・終了コードを扱う
 

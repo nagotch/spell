@@ -788,6 +788,39 @@ one_io_test "def main() { yn 1 < 2; yn 1 > 2; return 0; }" "" "Yes\nNo\n"
 one_io_test "def main() { a- = in[3]; print(a); return 0; }" "1 2 3\n" "0 1 2\n"
 one_io_test "def main() { print_int(0 - 10); putchar(10); print_int(0 - 100); putchar(10); print_int(0 - 1); putchar(10); return 0; }" "" "-10\n-100\n-1\n"
 one_io_test "def main() { x = in; print_int(x); putchar(10); return 0; }" "-9223372036854775808\n" "-9223372036854775808\n"
+# step 117: [int] の print / put は専用経路（要素ごとの __str__ を
+# 経ない）へ振り替える。出力が従来とバイト単位で同一であること
+one_io_test "def main() { a: [int] = []; print(a); print([42]); print([1, 2, 3]); return 0; }" "" "\n42\n1 2 3\n"
+one_io_test "def main() { print([9223372036854775807, 0 - 9223372036854775807 - 1, 0, 0 - 1]); return 0; }" "" "9223372036854775807 -9223372036854775808 0 -1\n"
+one_io_test "def main() { a = [10, -20, 30]; print(a); a.append(40); print(a); return 0; }" "" "10 -20 30\n10 -20 30 40\n"
+one_io_test "def main() { put [1, 2], 3; put 3, [1, 2]; return 0; }" "" "1 2 3\n3 1 2\n"
+# put の引数は二重評価しない（inf 引数・[int] 引数の変換が次の引数を
+# 巻き込まないこと。g の副作用は1回だけ現れる）
+one_io_test "def g() -> int { print_int(9); return 7; } def main() { x: inf = INF; put x, g(); put [1], g(); return 0; }" "" "inf 97\n1 97\n"
+# step 117: [int] の print が専用経路へ振り替わっていること（生成
+# asm が __print_int_array を呼ぶ）。他の型の print では呼ばれない
+one_intprint_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > ipchk.sp
+    "$SPELL" -S -o ipchk ipchk.sp
+    # 呼び出しはスタック調整の分岐で2行に分かれるため、件数では
+    # なく有無（yes = 呼ばれる / no = 呼ばれない）で見る
+    got=$(grep -c 'call spell_f___print_int_array' ipchk.s)
+    ok=0
+    if [ "$2" = "yes" ] && [ "$got" -ge 1 ]; then ok=1; fi
+    if [ "$2" = "no" ] && [ "$got" = "0" ]; then ok=1; fi
+    if [ "$ok" != "1" ]; then
+        echo "intprint test failed: calls=$got want=$2: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f ipchk.sp ipchk.s
+}
+
+one_intprint_test "def main() { a = [1, 2, 3]; print(a); return 0; }" yes
+one_intprint_test "def main() { a = [1, 2, 3]; put a; print(\"x\"); return 0; }" no
 one_io_test "def main() { s = in_str; for x in s { if (x != \"A\") { x = \".\"; } } print(s); return 0; }" "ABCA\n" "A..A\n"
 # step 60: 短絡評価と連鎖比較の副作用回数（中間項はちょうど1回だけ評価される）
 one_io_test "cnt = 0;

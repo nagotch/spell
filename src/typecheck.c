@@ -2686,6 +2686,16 @@ static Type* check_funcall(Node* node, Type* expected) {
             }
             return &ty_unknown;
         }
+        if (is_print && at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
+            // [int] の print は、要素ごとの __str__ を経ずに prelude
+            // の専用関数へ振り替える（step 117）。対象は出力文に
+            // 由来する print だけで、利用者が直接書いた __str__
+            // 呼び出しは従来どおり。出力は従来とバイト単位で同一
+            node->name = "__print_int_array";
+            node->len = 17;
+            node->func = find_callable(NULL, "__print_int_array", 17);
+            return &ty_unknown;
+        }
         Class* klass = class_of(at);
         Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
         if (!method) {
@@ -6665,8 +6675,23 @@ static Type* check_fstr(Node* node) {
 static Type* check_put(Node* node) {
     Node* head = NULL;
     Node** tail = &head;
-    int i = 0;
-    for (Node* arg = node->args; arg; arg = arg->next, i++) {
+    // 引数は先に切り離して配列に集める。繋がったままだと、変換で
+    // 作った呼び出し（__inf_str や [int] 専用経路）の引数列が次の引数
+    // まで辿り、次の引数が二重に評価されてしまうため
+    int nargs = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        nargs++;
+    }
+    Node** args = malloc(sizeof(Node*) * (nargs > 0 ? nargs : 1));
+    int nai = 0;
+    for (Node* a = node->args; a; ) {
+        Node* nx = a->next;
+        a->next = NULL;
+        args[nai++] = a;
+        a = nx;
+    }
+    for (int i = 0; i < nargs; i++) {
+        Node* arg = args[i];
         if (i > 0) {
             Node* sep = create_node(ND_FUNCALL);
             sep->name = "putchar";
@@ -6691,6 +6716,19 @@ static Type* check_put(Node* node) {
             tail = &out->next;
             continue;
         }
+        if (at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
+            // [int] の引数は、要素ごとの __str__ を経ずに prelude の
+            // 専用関数で出す（step 117）。区切りと改行は従来どおり
+            // put 側が付ける
+            Node* out = create_node(ND_FUNCALL);
+            out->name = "__put_int_array";
+            out->len = 15;
+            out->args = arg;
+            out->func = find_callable(NULL, "__put_int_array", 15);
+            *tail = out;
+            tail = &out->next;
+            continue;
+        }
         if (at->kind == TY_UNKNOWN) {
             error_node(arg, "型が分からない値は put できません");
         } else if (!(klass = class_of(at)) || !(method = find_callable_arity(klass, "__str__", 7, 1))) {
@@ -6711,6 +6749,7 @@ static Type* check_put(Node* node) {
         *tail = out;
         tail = &out->next;
     }
+    free(args);
     Node* nl = create_node(ND_FUNCALL);
     nl->name = "putchar";
     nl->len = 7;
