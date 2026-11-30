@@ -1528,6 +1528,475 @@ static bool is_borrow_global(char* name, int len) {
 // local_types と定義一覧が生きている間に呼ぶこと）
 static void snapshot_drop_candidates(Function* fn);
 
+// ---- Dict の一時キー射影（step 119） ----
+// `d[(a, b)]` のように、添え字のキーがその場で作られる新鮮な構築の
+// とき、キー実体をヒープに作らずに探査する。実体はフレーム上の一時
+// スロット領域に作り（ビュー構築。codegen の gen_construct が
+// view_off の印を見て calloc の代わりにそこへ書く）、Dict の
+// __probe_view__（探査だけ・工場なし・挿入なし）へ渡す。ヒット
+// すれば実体化は丸ごと省ける。ミスしたら、フィールド値を退避した
+// スロットから通常の構築を実体化し、通常の __getitem__ /
+// __probe_update__ へフォールバックするため、工場の呼び出し回数・
+// 挿入順・格納されるキー実体は従来と完全に一致する。
+// ビューは探査の中で __hash__ / __eq__ から読まれるだけだが、その
+// 2つ（と __init__）が実体をどこかへ保存したり書き換えたりする
+// 形だと、フレーム上の実体が逃げて壊れる。そのため適用は、
+// コンパイラがメソッド本体の AST から純粋さを構造的に確認できる
+// クラスに限る:
+//   - フィールドは全て int
+//   - __init__ は「self.<フィールド> = 引数か整数リテラル」だけ
+//     （codegen の init_is_trivial と同じ判定。ビュー構築はその
+//     代入文をフレーム上へ書き込む形になる）
+//   - __hash__ は、局所変数への代入と return だけからなり、式は
+//     フィールド読み・局所変数・整数リテラル・算術だけ
+//   - __eq__ は、self.<フィールド> == o.<フィールド> の連言を
+//     return するだけ
+// 1つでも外れたら従来経路に落とす（迷ったら従来形）。
+// 対象は読み取り（__getitem__）と複合代入（step 118 の経路）。
+// キーが変数・フィールド・呼び出し結果などの「新鮮でない」式の
+// 場合は対象外。射影した読み取りブロックは proj_key に元の構築を
+// 控えてあり、step 108 の書き戻し・矢印代入など `__getitem__`
+// 呼び出しの形を必要とする箇所では dict_proj_undo で組み直す
+
+static Node* dict_opassign_mcall(Node* recv, const char* name, int len, Node* args, Token* tok);
+
+// 引数（オフセット指定）のフィールド読みか。self は引数0 =
+// オフセット8、__eq__ の相手 o は引数1 = オフセット16
+static bool proj_is_field_read(Node* n, int self_off) {
+    return n->kind == ND_MEMBER && !n->func
+        && n->left_child->kind == ND_LVAR && n->left_child->offset == self_off;
+}
+
+// __hash__ の本体に現れてよい式か（フィールド読み・局所変数・
+// 整数リテラル・算術だけ。呼び出し・大域・代入・アドレス取り
+// などは全て不可）
+static bool proj_hash_expr(Node* n) {
+    if (!n) {
+        return false;
+    }
+    switch (n->kind) {
+        case ND_NUM:
+            return true;
+        case ND_LVAR:
+            // self そのものを値として使う形は不可（実体が逃げる）
+            return n->offset != 8;
+        case ND_MEMBER:
+            return proj_is_field_read(n, 8);
+        case ND_BINOP:
+            switch (n->op.binop) {
+                case OP_ADD: case OP_SUB: case OP_MUL:
+                case OP_DIV: case OP_MOD: case OP_POW:
+                    return proj_hash_expr(n->left_child)
+                        && proj_hash_expr(n->right_child);
+                default:
+                    return false;
+            }
+        case ND_POW:
+            return proj_hash_expr(n->left_child)
+                && proj_hash_expr(n->right_child);
+        default:
+            return false;
+    }
+}
+
+static bool proj_hash_body(Function* fn) {
+    if (!fn || fn->nparams != 1 || !fn->body) {
+        return false;
+    }
+    for (Node* st = fn->body; st; st = st->next) {
+        if (st->kind == ND_RETURN) {
+            // return は最後の文だけに許す
+            return st->next == NULL && proj_hash_expr(st->left_child);
+        }
+        if (st->kind != ND_ASSIGN) {
+            return false;
+        }
+        Node* lhs = st->left_child;
+        if (lhs->kind != ND_LVAR || lhs->offset == 8) {
+            return false;
+        }
+        if (!proj_hash_expr(st->right_child)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+// __eq__ の本体に現れてよい式か（self.<フィールド> ==
+// o.<フィールド> の連言だけ）
+static bool proj_eq_expr(Node* n) {
+    if (n->kind != ND_BINOP) {
+        return false;
+    }
+    if (n->op.binop == OP_AND) {
+        return proj_eq_expr(n->left_child) && proj_eq_expr(n->right_child);
+    }
+    if (n->op.binop == OP_EQ) {
+        return (proj_is_field_read(n->left_child, 8) && proj_is_field_read(n->right_child, 16))
+            || (proj_is_field_read(n->left_child, 16) && proj_is_field_read(n->right_child, 8));
+    }
+    return false;
+}
+
+static bool proj_eq_body(Function* fn) {
+    if (!fn || fn->nparams != 2 || !fn->body) {
+        return false;
+    }
+    Node* st = fn->body;
+    return st->kind == ND_RETURN && st->next == NULL && proj_eq_expr(st->left_child);
+}
+
+// (K, K) の比較に実際に解決される __eq__ を一意に決める。
+// 決められなければ NULL（従来経路に落とす）
+static Function* proj_find_eq(Class* klass) {
+    Function* typed = NULL;
+    Function* untyped = NULL;
+    int n_untyped = 0;
+    int n_other = 0;
+    for (Function* fn = functions; fn; fn = fn->next) {
+        if (fn->klass != klass || fn->len != 6 || memcmp(fn->name, "__eq__", 6)) {
+            continue;
+        }
+        if (fn->nparams != 2) {
+            continue;
+        }
+        if (fn->param_types[1] && type_equals(fn->param_types[1], klass->type)) {
+            if (typed) {
+                return NULL;
+            }
+            typed = fn;
+        } else if (!fn->param_types[1]) {
+            untyped = fn;
+            n_untyped++;
+        } else {
+            n_other++;
+        }
+    }
+    if (typed) {
+        return typed;
+    }
+    // 型注釈の無い候補が1つだけで、他の候補が無ければそれが解決先
+    if (untyped && n_untyped == 1 && n_other == 0) {
+        return untyped;
+    }
+    return NULL;
+}
+
+static Function* proj_find_hash(Class* klass) {
+    Function* found = NULL;
+    for (Function* fn = functions; fn; fn = fn->next) {
+        if (fn->klass != klass || fn->len != 8 || memcmp(fn->name, "__hash__", 8)) {
+            continue;
+        }
+        if (fn->nparams != 1) {
+            continue;
+        }
+        if (found) {
+            return NULL;
+        }
+        found = fn;
+    }
+    return found;
+}
+
+// codegen の init_is_trivial と同じ判定（ビュー構築はその代入文を
+// フレーム上へ書き込むため、対象は完全に同じ形に限る）
+static bool proj_init_trivial(Function* init, int nargs) {
+    if (!init) {
+        return false;
+    }
+    // 借用引数を持つ __init__ は対象外（codegen と同じ）
+    for (int i = 0; i < init->nparams && i < 6; i++) {
+        if (init->param_borrow[i] != BORROW_NONE) {
+            return false;
+        }
+    }
+    for (Node* st = init->body; st; st = st->next) {
+        if (st->kind != ND_ASSIGN) {
+            return false;
+        }
+        Node* lhs = st->left_child;
+        if (lhs->kind != ND_MEMBER || lhs->func) {
+            return false;
+        }
+        Node* self = lhs->left_child;
+        if (self->kind != ND_LVAR || self->offset != 8) {
+            return false;
+        }
+        Node* rhs = st->right_child;
+        if (rhs->kind == ND_NUM) {
+            continue;
+        }
+        if (rhs->kind == ND_LVAR && rhs->offset % 8 == 0) {
+            int p = rhs->offset / 8 - 1;
+            if (1 <= p && p <= nargs) {
+                continue;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
+// キークラスが射影の条件を満たすか（満たさなければ従来経路）
+static bool proj_key_class(Class* klass, Function* init, int nargs) {
+    int nfields = 0;
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (!f->type || f->type->kind != TY_INT) {
+            return false;
+        }
+        nfields++;
+    }
+    if (nfields == 0) {
+        return false;
+    }
+    if (!proj_init_trivial(init, nargs)) {
+        return false;
+    }
+    Function* hash = proj_find_hash(klass);
+    if (!hash || !proj_hash_body(hash)) {
+        return false;
+    }
+    Function* eq = proj_find_eq(klass);
+    if (!eq || !proj_eq_body(eq)) {
+        return false;
+    }
+    return true;
+}
+
+// 添え字のキー式が「その場で作られる新鮮な構築」で、射影の条件を
+// 満たすか。満たせばキークラスを、そうでなければ NULL を返す
+static Class* proj_fresh_key(Node* key) {
+    if (key->kind != ND_FUNCALL || !key->klass || !key->func) {
+        return NULL;
+    }
+    if (key->lit_id > 0 || key->builtin || key->ctor_type_arg) {
+        return NULL;
+    }
+    int nargs = 0;
+    for (Node* a = key->args; a; a = a->next) {
+        // フィールド値としてそのまま運ぶため、引数は int のものだけ
+        if (!a->type || a->type->kind != TY_INT) {
+            return NULL;
+        }
+        nargs++;
+    }
+    if (!proj_key_class(key->klass, key->func, nargs)) {
+        return NULL;
+    }
+    return key->klass;
+}
+
+// 射影ブロック部品の一時スロットへの退避代入（束縛コピーはしない。
+// step 87 の実体化と同じく、値の束縛ではなく場所の借用として運ぶ）
+static Node* proj_slot_assign(int off, Node* value, Type* type, Token* tok) {
+    Node* a = tc_slot_assign(off, value, type, tok);
+    a->no_bind_copy = true;
+    return a;
+}
+
+// フィールド退避スロットとビュー実体の置き場を確保する。ビューは
+// フィールド数ぶんの連続スロットで、フィールド0のアドレス
+// （rbp - view_off）が実体の先頭になるよう、最後に確保した
+// （最大の）オフセットを view_off とする
+static void proj_alloc_slots(Class* kklass, int nargs, int** f_offs_out, int* view_off_out) {
+    int* f_offs = malloc(sizeof(int) * (nargs > 0 ? nargs : 1));
+    for (int i = 0; i < nargs; i++) {
+        f_offs[i] = tc_temp_slot();
+    }
+    int view_off = 0;
+    for (Field* f = kklass->fields; f; f = f->next) {
+        view_off = tc_temp_slot();
+    }
+    *f_offs_out = f_offs;
+    *view_off_out = view_off;
+}
+
+// キー構築の引数をフィールド退避スロットへ移す代入の連鎖を作る。
+// 引数の部分木は移動するだけで再検査しない。先頭を返し、
+// tail_out に連鎖の差し込み先を返す
+static Node* proj_field_assigns(Node* key, int* f_offs, Token* tok, Node*** tail_out) {
+    Node* head = NULL;
+    Node** tail = &head;
+    int i = 0;
+    for (Node* a = key->args; a; a = a->next, i++) {
+        Node* as = proj_slot_assign(f_offs[i], a, &ty_int, tok);
+        *tail = as;
+        tail = &as->next;
+    }
+    *tail_out = tail;
+    return head;
+}
+
+// フィールド退避スロットの読みを引数に並べた構築ノードを作る
+// （呼び出し側が check_node で検査する）。view_off が 0 でなければ
+// ビュー構築（フレーム上への構築）になる
+static Node* proj_key_node(Node* key, int* f_offs, int nargs, int view_off, Token* tok) {
+    Node* mat = create_node(ND_FUNCALL);
+    mat->tok = tok;
+    mat->name = key->name;
+    mat->len = key->len;
+    mat->view_off = view_off;
+    Node* head = NULL;
+    Node** tail = &head;
+    for (int i = 0; i < nargs; i++) {
+        Node* s = tc_slot_node(f_offs[i], &ty_int, tok);
+        *tail = s;
+        tail = &s->next;
+    }
+    mat->args = head;
+    return mat;
+}
+
+// e >= 0 の条件（比較は <= へ正規化される流儀に合わせ、0 <= e の
+// 形で作る）
+static Node* proj_hit_cond(int e_off, Token* tok) {
+    Node* zero = create_number_node(0);
+    zero->type = &ty_int;
+    zero->tok = tok;
+    Node* c = create_node(ND_BINOP);
+    c->tok = tok;
+    c->op.binop = OP_LE;
+    c->left_child = zero;
+    c->right_child = tc_slot_node(e_off, &ty_int, tok);
+    c->type = bool_type();
+    return c;
+}
+
+// e < 0 の条件（ミス側の分岐用）
+static Node* proj_miss_cond(int e_off, Token* tok) {
+    Node* zero = create_number_node(0);
+    zero->type = &ty_int;
+    zero->tok = tok;
+    Node* c = create_node(ND_BINOP);
+    c->tok = tok;
+    c->op.binop = OP_LT;
+    c->left_child = tc_slot_node(e_off, &ty_int, tok);
+    c->right_child = zero;
+    c->type = bool_type();
+    return c;
+}
+
+static Node* proj_if(Node* cond, Node* then, Node* els, Token* tok) {
+    Node* n = create_node(ND_IF);
+    n->tok = tok;
+    n->cond = cond;
+    n->then = then;
+    n->els = els;
+    n->type = &ty_unknown;
+    return n;
+}
+
+// 読み取りの射影本体。適用できなければ NULL（呼び出し側は通常の
+// __getitem__ 書き換えを続ける）。node は検査済みの ND_INDEX で、
+// 左辺が prelude の Dict、右辺がキー式という前提
+static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
+    Node* dict_expr = node->left_child;
+    Node* key = node->right_child;
+    Class* kklass = proj_fresh_key(key);
+    if (!kklass) {
+        return NULL;
+    }
+    Token* tok = node->tok;
+    int nargs = 0;
+    for (Node* a = key->args; a; a = a->next) {
+        nargs++;
+    }
+    int* f_offs;
+    int view_off;
+    proj_alloc_slots(kklass, nargs, &f_offs, &view_off);
+    int d_off = tc_temp_slot();
+    int e_off = tc_temp_slot();
+    int r_off = tc_temp_slot();
+
+    Node* assign_d = proj_slot_assign(d_off, dict_expr, lt, tok);
+    Node** tail;
+    Node* fchain = proj_field_assigns(key, f_offs, tok, &tail);
+    assign_d->next = fchain;
+    // e = d.__probe_view__(ビュー構築): 探査だけ。ヒットすれば
+    // 要素番号、ミスなら -1
+    Node* view = proj_key_node(key, f_offs, nargs, view_off, tok);
+    Node* probe = dict_opassign_mcall(tc_slot_node(d_off, lt, tok),
+            "__probe_view__", 14, view, tok);
+    check_node(probe);
+    Node* assign_e = proj_slot_assign(e_off, probe, &ty_int, tok);
+    *tail = assign_e;
+    tail = &assign_e->next;
+    // ヒット: r = d.__entry__(e)。ミス: r = d.__getitem__(実体化
+    // したキー)（工場・再探査・挿入は通常の __getitem__ が担う）
+    Node* entry = dict_opassign_mcall(tc_slot_node(d_off, lt, tok),
+            "__entry__", 9, tc_slot_node(e_off, &ty_int, tok), tok);
+    Type* val_type = check_node(entry);
+    Node* get = dict_opassign_mcall(tc_slot_node(d_off, lt, tok),
+            "__getitem__", 11, proj_key_node(key, f_offs, nargs, 0, tok), tok);
+    check_node(get);
+    Node* then_a = proj_slot_assign(r_off, entry, val_type, tok);
+    Node* else_a = proj_slot_assign(r_off, get, val_type, tok);
+    Node* ifn = proj_if(proj_hit_cond(e_off, tok), then_a, else_a, tok);
+    *tail = ifn;
+    tail = &ifn->next;
+    *tail = tc_slot_node(r_off, val_type, tok);
+    // ブロックへ置き換える。元の構築シェル（引数は退避へ移し済み）
+    // は、dict_proj_undo 用に proj_key へ控える
+    key->args = NULL;
+    Node* block = create_node(ND_BLOCK);
+    block->tok = tok;
+    block->type = val_type;
+    block->body = assign_d;
+    block->proj_key = key;
+    Node* saved_next = node->next;
+    *node = *block;
+    node->next = saved_next;
+    free(f_offs);
+    return val_type;
+}
+
+// 射影した読み取りブロックを、通常の __getitem__ 呼び出しへ
+// 組み直す（step 108 の書き戻し・矢印代入・値として先に検査された
+// 複合代入が、呼び出しの形を必要とする場合）。部品は全て検査済み
+// なので再検査せず、手で型を確定させる（check_pos_index と同じ
+// 方針）。組み直せなければ NULL
+static Node* dict_proj_undo(Node* block) {
+    if (!block || block->kind != ND_BLOCK || !block->proj_key) {
+        return NULL;
+    }
+    Node* key = block->proj_key;
+    Node* assign_d = block->body;
+    if (!assign_d || assign_d->kind != ND_ASSIGN) {
+        return NULL;
+    }
+    Node* dict_expr = assign_d->right_child;
+    Type* dict_type = dict_expr->type;
+    Class* dklass = dict_type ? class_of(dict_type) : NULL;
+    Function* get = dklass ? find_callable_arity(dklass, "__getitem__", 11, 2) : NULL;
+    if (!get) {
+        return NULL;
+    }
+    // フィールド退避代入から引数の部分木を取り戻す
+    int nargs = key->func ? key->func->nparams - 1 : 0;
+    Node* a = assign_d->next;
+    Node* args = NULL;
+    Node** tail = &args;
+    for (int i = 0; i < nargs && a; i++) {
+        Node* arg = a->right_child;
+        arg->next = NULL;
+        *tail = arg;
+        tail = &arg->next;
+        a = a->next;
+    }
+    key->args = args;
+    Node* call = create_node(ND_MCALL);
+    call->tok = block->tok;
+    call->name = "__getitem__";
+    call->len = 11;
+    call->klass = dklass;
+    call->func = get;
+    call->left_child = dict_expr;
+    call->args = key;
+    call->type = block->type;
+    return call;
+}
+
 // ---- Dict への複合代入の高速経路（step 118） ----
 // `d[k]++` や `d[k] op= v` は、脱糖すると __getitem__ と __setitem__
 // の2回の探査になる。対象が prelude の Dict で、右辺が対象の Dict に
@@ -1648,9 +2117,13 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
         return NULL;
     }
     // 入れ子の Dict（`d[k][j] op= v`）は対象外。コンテナが Dict の
-    // __getitem__ の結果なら従来形に任せる（step 108 の領分）
+    // __getitem__ の結果なら従来形に任せる（step 108 の領分）。
+    // step 119 の射影ブロックも同じ理由で対象外
     if (dict_expr->kind == ND_MCALL && dict_expr->len == 11
             && !memcmp(dict_expr->name, "__getitem__", 11)) {
+        return NULL;
+    }
+    if (dict_expr->kind == ND_BLOCK && dict_expr->proj_key) {
         return NULL;
     }
     Node* binop = node->right_child;
@@ -1662,6 +2135,76 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     Token* tok = node->tok;
     int base_off = node->offset;
     int idx_off = base_off + 8;
+    // 一時キーの射影（step 119）: キーがその場で作られる新鮮な構築
+    // なら、まずビューで探査する。ヒットすればそのまま要素番号を
+    // 使う。ミスしたら実体化して __probe_update__ で取り直す
+    // （工場・再探査・挿入はそちらが担う）ため、後段の演算と
+    // 書き戻しは通常の高速経路と共通になる
+    {
+        Node* key = idx_assign->right_child;
+        Class* kklass = proj_fresh_key(key);
+        if (kklass) {
+            int nargs = 0;
+            for (Node* a = key->args; a; a = a->next) {
+                nargs++;
+            }
+            int* f_offs;
+            int view_off;
+            proj_alloc_slots(kklass, nargs, &f_offs, &view_off);
+            int e_off = tc_temp_slot();
+            int r_off = tc_temp_slot();
+            int k_off = tc_temp_slot();
+            Node** ftail;
+            Node* fchain = proj_field_assigns(key, f_offs, tok, &ftail);
+            // e = d.__probe_view__(ビュー構築)
+            Node* view = proj_key_node(key, f_offs, nargs, view_off, tok);
+            Node* probe = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
+                    "__probe_view__", 14, view, tok);
+            check_node(probe);
+            Node* e_assign = proj_slot_assign(e_off, probe, &ty_int, tok);
+            // ミス側: k = 実体化したキー; e = d.__probe_update__(k)
+            Node* mat = proj_key_node(key, f_offs, nargs, 0, tok);
+            check_node(mat);
+            Node* k_assign = proj_slot_assign(k_off, mat, key_type, tok);
+            Node* probe2 = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
+                    "__probe_update__", 16, tc_slot_node(k_off, key_type, tok), tok);
+            check_node(probe2);
+            Node* e2_assign = proj_slot_assign(e_off, probe2, &ty_int, tok);
+            k_assign->next = e2_assign;
+            Node* miss_block = create_node(ND_BLOCK);
+            miss_block->tok = tok;
+            miss_block->type = &ty_unknown;
+            miss_block->body = k_assign;
+            Node* ifn = proj_if(proj_miss_cond(e_off, tok), miss_block, NULL, tok);
+            // 共通の後段（通常の高速経路と同じ）
+            Node* entry = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
+                    "__entry__", 9, tc_slot_node(e_off, &ty_int, tok), tok);
+            binop->left_child = entry;
+            Type* val_type = check_node(binop);
+            Node* r_assign = tc_slot_assign(r_off, binop, val_type, tok);
+            Node* e_read = tc_slot_node(e_off, &ty_int, tok);
+            e_read->next = tc_slot_node(r_off, val_type, tok);
+            Node* store = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
+                    "__set_entry__", 13, e_read, tok);
+            check_node(store);
+            Node* result = tc_slot_node(r_off, val_type, tok);
+            base_assign->next = fchain;
+            *ftail = e_assign;
+            e_assign->next = ifn;
+            ifn->next = r_assign;
+            r_assign->next = store;
+            store->next = result;
+            Node* block = create_node(ND_BLOCK);
+            block->tok = tok;
+            block->type = val_type;
+            block->body = base_assign;
+            Node* saved_next = node->next;
+            *node = *block;
+            node->next = saved_next;
+            free(f_offs);
+            return val_type;
+        }
+    }
     int e_off = tc_temp_slot();
     int r_off = tc_temp_slot();
     // e = d.__probe_update__(key): 探査1回（工場の意味論は __getitem__
@@ -1818,6 +2361,18 @@ static Type* check_assign(Node* node) {
         if (is_inf_type(target_hint) && rhs->kind == TY_INT) {
             node->right_child = widen_to_inf(node->right_child);
             rhs = &ty_inf;
+        }
+    }
+    // 一時キー射影（step 119）で作った読み取りブロックが代入先
+    // （右辺と共有される対象）のときは、通常の __getitem__ 呼び
+    // 出しへ組み直す。対象ノードは右辺の被演算子と共有されている
+    // ため、その場で中身を差し替えて両方へ反映させる
+    if (lhs->kind == ND_BLOCK && lhs->proj_key) {
+        Node* undo = dict_proj_undo(lhs);
+        if (undo) {
+            Node* saved_next = lhs->next;
+            *lhs = *undo;
+            lhs->next = saved_next;
         }
     }
     // func が設定されているのは、右辺の検査で添字が __getitem__ 呼び出しへ
@@ -3160,6 +3715,14 @@ static Type* check_append(Node* node, Type* obj) {
 // 組み替え、右辺は検査済みの前提で check_assign の対象側の型記録だけを
 // なぞる（対象を値として再検査すると添字の書き換えが二重になるため）
 static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* elem, const char* opname) {
+    // 一時キー射影（step 119）で作った読み取りブロックが対象なら、
+    // 通常の __getitem__ 呼び出しへ組み直してから従来の判定へ進む
+    if (target->kind == ND_BLOCK && target->proj_key) {
+        Node* undo = dict_proj_undo(target);
+        if (undo) {
+            target = undo;
+        }
+    }
     if (target->kind == ND_MCALL && target->func
             && target->len == 11 && !memcmp(target->name, "__getitem__", 11)) {
         Node* idx = malloc(sizeof(Node));
@@ -3593,6 +4156,16 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj) {
 static Type* check_mcall(Node* node) {
     Type* obj = check_node(node->left_child);
     Node* recv = node->left_child;
+    // 一時キー射影（step 119）で作った読み取りブロックがレシーバ
+    // のときは、step 108 の書き戻しが要るため、通常の __getitem__
+    // 呼び出しへ組み直してから従来の判定へ進む
+    if (recv->kind == ND_BLOCK && recv->proj_key) {
+        Node* undo = dict_proj_undo(recv);
+        if (undo) {
+            node->left_child = undo;
+            recv = undo;
+        }
+    }
     // レシーバが Dict への添え字（__getitem__ 呼び出しへ書き換え
     // 済み）なら、要素へのメソッド呼び出しを一時変数経由にする
     // （step 108）
@@ -4105,6 +4678,15 @@ static Type* check_index(Node* node) {
         check_index_const(node, lt);
     }
     if (lt->kind == TY_CLASS) {
+        // Dict への一時キー射影（step 119）: キーがその場で作られる
+        // 新鮮な構築なら、実体化を探査だけに置き換える。適用でき
+        // なければ通常の __getitem__ 書き換えを続ける
+        if (is_dict_class(class_of(lt))) {
+            Type* proj = try_check_dict_getitem_proj(node, lt);
+            if (proj) {
+                return proj;
+            }
+        }
         Type* margs[1] = { it };
         bool merr = false;
         Function* method = resolve_method_soft(node, class_of(lt), "__getitem__", 11, margs, 1, &merr);
@@ -7172,6 +7754,13 @@ static Type* check_node(Node* node) {
         case ND_BLOCK:
             for (Node* cur = node->body; cur; cur = cur->next) {
                 check_node(cur);
+            }
+            // 値を持つ合成ブロック（step 108 / 118 / 119 の書き換え
+            // 等）は型を記録してある。再検査の文脈（添え字の基底
+            // として代入側から辿られる等）でもその型を返す。
+            // パース由来の文ブロックは型が付いていないため従来どおり
+            if (node->type) {
+                result = node->type;
             }
             break;
         case ND_IF:
