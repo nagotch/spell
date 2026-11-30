@@ -9693,6 +9693,71 @@ static bool aff_prove_ge0(AffForm f, AffForm* assumps, int nassump) {
     return false;
 }
 
+// ---- 変数の集合（安定性走査とエスケープ集合で使う） ----
+typedef struct {
+    RpKey* v;
+    int n;
+    int cap;
+} RpKeySet;
+
+static void rp_keyset_add(RpKeySet* s, const RpKey* key) {
+    for (int i = 0; i < s->n; i++) {
+        if (rp_key_eq(&s->v[i], key)) {
+            return;
+        }
+    }
+    if (s->n >= s->cap) {
+        s->cap = s->cap ? s->cap * 2 : 16;
+        s->v = realloc(s->v, sizeof(RpKey) * s->cap);
+    }
+    s->v[s->n++] = *key;
+}
+
+static bool rp_keyset_has(const RpKeySet* s, const RpKey* key) {
+    for (int i = 0; i < s->n; i++) {
+        if (rp_key_eq(&s->v[i], key)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- エスケープ集合（関数の中でアドレスを取られた変数） ----
+// `&a` のようにアドレスが作られると、そのアドレスが利用者コード
+// へ渡った後に、ポインタ経由で a が書き換えられうる。アドレスを
+// 取る文と使う文が離れているため、文単位の副作用要約では捕捉
+// できない。そのため関数ごとに本体全体を先行走査して集めておき
+// （流れ非依存・単調）、利用者呼び出しのたびに、この集合に入っ
+// た変数の事実（値・長さとも）を落とす。rw 借用の引数包み
+// （borrow_addr の OP_ADDR）もアドレスが利用者コードへ渡る点で
+// 同じに扱う。step 101 の汚染解析は解放の可否のためのもので、
+// こちらは事実の無効化専用に別に持つ（実行順も後段解析の方が先）
+static RpKeySet rp_escaped;
+
+static void rp_scan_escaped(Node* e) {
+    if (!e || e->kind == ND_LAMBDA) {
+        return;
+    }
+    if (e->kind == ND_UNARY && e->op.unop == OP_ADDR) {
+        Node* root = place_root(e->left_child);
+        if (root && (root->kind == ND_LVAR || root->kind == ND_GVAR)) {
+            RpKey k = rp_key_of_node(root);
+            rp_keyset_add(&rp_escaped, &k);
+        }
+    }
+    rp_scan_escaped(e->left_child);
+    rp_scan_escaped(e->right_child);
+    rp_scan_escaped(e->cond);
+    rp_scan_escaped(e->then);
+    rp_scan_escaped(e->els);
+    rp_scan_escaped(e->init);
+    rp_scan_escaped(e->inc);
+    rp_scan_escaped(e->body);
+    rp_scan_escaped(e->args);
+    rp_scan_escaped(e->drop_frees);
+    rp_scan_escaped(e->next);
+}
+
 // ---- 式の副作用の要約（証明の無効化と、文内での証明の抑止に使う） ----
 #define RP_MAX_TOUCH 32
 typedef struct {
@@ -9958,6 +10023,11 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     }
     if (eff->drops_globals) {
         rp_facts_drop_globals(facts);
+        // アドレスが逃げた変数は、利用者呼び出しがポインタ経由
+        // で書き換えうるため、その事実（値・長さとも）も落とす
+        for (int i = 0; i < rp_escaped.n; i++) {
+            rp_facts_drop_key(facts, &rp_escaped.v[i]);
+        }
     }
     for (int i = 0; i < eff->nvars; i++) {
         rp_facts_drop_key(facts, &eff->vars[i]);
@@ -9975,34 +10045,6 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
 // ---- ループ本体の安定性走査 ----
 // 境界式と添え字の残り部分の原子が、ループ本体の実行中に変わら
 // ないことを確認するための書き込み集合
-typedef struct {
-    RpKey* v;
-    int n;
-    int cap;
-} RpKeySet;
-
-static void rp_keyset_add(RpKeySet* s, const RpKey* key) {
-    for (int i = 0; i < s->n; i++) {
-        if (rp_key_eq(&s->v[i], key)) {
-            return;
-        }
-    }
-    if (s->n >= s->cap) {
-        s->cap = s->cap ? s->cap * 2 : 16;
-        s->v = realloc(s->v, sizeof(RpKey) * s->cap);
-    }
-    s->v[s->n++] = *key;
-}
-
-static bool rp_keyset_has(const RpKeySet* s, const RpKey* key) {
-    for (int i = 0; i < s->n; i++) {
-        if (rp_key_eq(&s->v[i], key)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 typedef struct {
     RpKeySet written;     // 値が変わりうる変数
     RpKeySet lenchanged;  // 長さが変わりうる変数
@@ -10098,6 +10140,12 @@ static bool rp_atom_stable(const AffAtom* at, const RpCtx* ctx) {
     k.off = at->off;
     k.name = at->name;
     k.nlen = at->nlen;
+    if (ctx->stab.user_call && rp_keyset_has(&rp_escaped, &k)) {
+        // アドレスが逃げた変数は、本体内の利用者呼び出しが
+        // ポインタ経由で書き換えうるため安定とはみなさない
+        // （グローバルの原子と同じ扱い）
+        return false;
+    }
     if (at->kind == AFF_VAR) {
         return !rp_keyset_has(&ctx->stab.written, &k);
     }
@@ -10203,6 +10251,7 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
     // 文の添え字は地点の事実で判定しない（評価順の不確定さ回避）
     if (guard->clear_all
             || (key.global && guard->drops_globals)
+            || (guard->drops_globals && rp_keyset_has(&rp_escaped, &key))
             || rp_touched(guard->vars, guard->nvars, &key)
             || rp_touched(guard->lens, guard->nlens, &key)
             || rp_touched(guard->appends, guard->nappends, &key)) {
@@ -10794,11 +10843,18 @@ static void range_proof_analysis(Function* prog) {
         if (!fn_body_checked(fn)) {
             continue;
         }
+        // この関数の中でアドレスを取られた変数を先に集める
+        rp_escaped.n = 0;
+        rp_scan_escaped(fn->body);
         RpFacts facts;
         rp_facts_init(&facts);
         rp_walk_stmts(fn->body, &facts, NULL, true);
         rp_facts_dispose(&facts);
     }
+    free(rp_escaped.v);
+    rp_escaped.v = NULL;
+    rp_escaped.n = 0;
+    rp_escaped.cap = 0;
 }
 
 static void drop_analysis(Function* prog) {
