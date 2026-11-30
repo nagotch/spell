@@ -279,6 +279,31 @@ typedef enum {
     // int に入る）なので、codegen は子の評価だけを行う
     ND_TOINT,
 } NodeKind;
+
+// ---- 値域証明のための affine 形式（step 115） ----
+// 「定数 + Σ 係数×原子」の形の記号式。原子は int 変数の値
+// （AFF_VAR）か配列変数の長さ（AFF_LEN）。ループ変数の値域・
+// 配列の長さの事実・添え字式をこの形に直して比較することで、
+// 添え字が許可範囲（-len..len-1）に収まるか、あるいは常に
+// 範囲外になるかをコンパイル時に判定する。原子は正規化のため
+// aff_atom_cmp の順で整列させ、係数 0 の原子は持たない
+#define AFF_VAR 0
+#define AFF_LEN 1
+#define AFF_MAX_ATOMS 6
+typedef struct {
+    int kind;       // AFF_VAR / AFF_LEN
+    bool global;    // グローバルか（false ならローカルで off が効く）
+    int off;        // ローカルのスロットオフセット
+    char* name;     // グローバルの名前（トークンの文字列を指す）
+    int nlen;
+} AffAtom;
+typedef struct {
+    long c;
+    int n;
+    AffAtom atoms[AFF_MAX_ATOMS];
+    long coeff[AFF_MAX_ATOMS];
+} AffForm;
+
 typedef struct Node Node;
 struct Node {
     NodeKind kind;
@@ -322,6 +347,23 @@ struct Node {
     // 添え字には範囲確認も正規化も出さない。利用者が書いた添え字
     // そのものでは立たない（parse は立てず、calloc で 0 になる）
     bool idx_trusted;
+    // ND_WHILE のときだけ使う（step 115）: build_range_loop が
+    // 書き換えた範囲ループに、値域証明のためのメタデータを記録
+    // する。rl_lo / rl_hi はソースの範囲式（カウンタ形では
+    // lo = 0、hi = 個数式）を affine 形式に直したもので、証明の
+    // 後段解析がループ変数の取りうる値の区間をここから作る。
+    // 形式に直せない形（Range を変数経由で渡す等）では
+    // rl_proof が立たず、証明の対象外になる
+    bool rl_proof;
+    bool rl_var_global;
+    int rl_var_off;
+    char* rl_var_name;
+    int rl_var_nlen;
+    AffForm rl_lo;
+    AffForm rl_hi;
+    bool rl_incl;
+    // カウンタ形（`v@個数`）は上昇方向が確定している
+    bool rl_counter;
     // ND_MULTIASSIGN のときだけ使う: 束縛対象の古い値を退避する
     // 隠しスロット群の先頭オフセット。parse が一時スロット（offset）
     // の直後に値の個数だけ確保する。0 は未確保（退避しない）
