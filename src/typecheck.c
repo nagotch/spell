@@ -1083,6 +1083,19 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
             }
             return rewrite_to_mcall(node, lt, rt, dunder, 7, method);
         }
+        if (lt->kind == TY_INT && rt->kind == TY_CLASS) {
+            // int とクラスの混合演算（step 121）: int 側に相手の型を
+            // 取るオーバーロードがあれば、そちらへ委ねる（mint99 /
+            // mint17 との混合演算用）。解決は無言で試し、合うものが
+            // 無ければ従来どおり下の異型エラーに落とすため、既存の
+            // 診断と int 同士の解決は一切変わらない
+            Type* margs[1] = { rt };
+            ResKind rk;
+            Function* method = resolve_callable(class_of(lt), (char*)dunder, 7, margs, 1, &rk);
+            if (method) {
+                return rewrite_to_mcall(node, lt, rt, dunder, 7, method);
+            }
+        }
         if (lt->kind == TY_ARRAY || rt->kind == TY_ARRAY) {
             return check_array_arith(node, lt, rt);
         }
@@ -1135,6 +1148,17 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
                 eq_type_error(node, lt, rt);
             }
             return bool_type();
+        }
+        if (lt->kind == TY_INT && rt->kind == TY_CLASS) {
+            // int とクラスの混合比較（step 121）: 演算と同じく、int
+            // 側に相手の型を取るオーバーロードがあれば委ねる。無け
+            // れば従来どおり下の相性エラーに落とす
+            Type* margs[1] = { rt };
+            ResKind rk;
+            Function* method = resolve_callable(class_of(lt), (char*)cdunder, 6, margs, 1, &rk);
+            if (method) {
+                return rewrite_to_mcall(node, lt, rt, cdunder, 6, method);
+            }
         }
         if (lt->kind == TY_ARRAY || rt->kind == TY_ARRAY) {
             return check_array_cmp(node, lt, rt);
