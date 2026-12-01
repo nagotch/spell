@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mint99 — spell ライブラリ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="mast">
+  <a class="brand" href="../index.html">spell<span class="dot">.</span></a>
+  <nav>
+    <a href="../index.html">概要</a>
+    <a href="../guide.html">言語ツアー</a>
+    <a href="../reference.html">リファレンス</a>
+    <a href="index.html" class="here">ライブラリ</a>
+    <a href="../sugar.html">糖衣集</a>
+    <a href="../editor.html">エディタ連携</a>
+    <a href="https://github.com/nagotch/spell">GitHub</a>
+  </nav>
+</header>
+<div class="layout">
+<aside class="side">
+<div class="lib-search" data-lib-search>
+  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
+  <ul class="lib-search-results"></ul>
+</div>
+  <p class="side-h">基本の型</p>
+  <ul class="side-list">
+    <li><a href="str.html">str</a></li>
+    <li><a href="int.html">int</a></li>
+    <li><a href="bool.html">bool</a></li>
+    <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="mint99.html" class="here">mint99</a></li>
+    <li><a href="mint17.html">mint17</a></li>
+  </ul>
+  <p class="side-h">コレクション</p>
+  <ul class="side-list">
+    <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="deque.html">Deque&lt;T&gt;</a></li>
+    <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
+    <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="dsu.html">DSU</a></li>
+  </ul>
+  <p class="side-h">座標と範囲</p>
+  <ul class="side-list">
+    <li><a href="pos2.html">Pos2</a></li>
+    <li><a href="pos3.html">Pos3</a></li>
+    <li><a href="range.html">Range</a></li>
+  </ul>
+  <p class="side-h">組み込み</p>
+  <ul class="side-list">
+    <li><a href="print.html">print</a></li>
+    <li><a href="eprint.html">eprint</a></li>
+    <li><a href="exit.html">exit</a></li>
+    <li><a href="min.html">min</a></li>
+    <li><a href="max.html">max</a></li>
+    <li><a href="abs.html">abs</a></li>
+  </ul>
+  <p class="side-h">入力</p>
+  <ul class="side-list">
+    <li><a href="read_int.html">read_int</a></li>
+    <li><a href="read_ints.html">read_ints</a></li>
+    <li><a href="read_ints2.html">read_ints2</a></li>
+    <li><a href="read_ints_dec.html">read_ints_dec</a></li>
+    <li><a href="read_token.html">read_token</a></li>
+    <li><a href="read_tokens.html">read_tokens</a></li>
+    <li><a href="read_line.html">read_line</a></li>
+    <li><a href="read_str.html">read_str</a></li>
+  </ul>
+  <p class="side-h">出力</p>
+  <ul class="side-list">
+    <li><a href="print_int.html">print_int</a></li>
+    <li><a href="print_str.html">print_str</a></li>
+    <li><a href="print_yn.html">print_yn</a></li>
+  </ul>
+  <p class="side-h">引数とファイル</p>
+  <ul class="side-list">
+    <li><a href="filedata.html">FileData</a></li>
+    <li><a href="args.html">args</a></li>
+    <li><a href="read_file.html">read_file</a></li>
+    <li><a href="write_file.html">write_file</a></li>
+  </ul>
+  <p class="side-h">文字</p>
+  <ul class="side-list">
+    <li><a href="chr.html">chr</a></li>
+  </ul>
+  <p class="side-h">初期値ファクトリ</p>
+  <ul class="side-list">
+    <li><a href="zero_mint99.html">zero_mint99</a></li>
+    <li><a href="zero_mint17.html">zero_mint17</a></li>
+    <li><a href="zero_int.html">zero_int</a></li>
+    <li><a href="zero_bool.html">zero_bool</a></li>
+    <li><a href="zero_str.html">zero_str</a></li>
+    <li><a href="zero_pos2.html">zero_pos2</a></li>
+    <li><a href="zero_pos3.html">zero_pos3</a></li>
+    <li><a href="zero_array.html">zero_array</a></li>
+  </ul>
+  <p class="side-h">ドキュメント</p>
+  <ul class="side-list">
+    <li><a href="../index.html">概要</a></li>
+    <li><a href="../guide.html">言語ツアー</a></li>
+    <li><a href="../reference.html">リファレンス</a></li>
+    <li><a href="../sugar.html">糖衣集</a></li>
+    <li><a href="../editor.html">エディタ連携</a></li>
+  </ul>
+</aside>
+<main class="main">
+<p class="eyebrow">ライブラリ — クラス</p>
+<h1 class="page">mint99</h1>
+<p class="lede">法 998244353 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</p>
+<figure class="code">
+  <figcaption>シグネチャ</figcaption>
+<pre>class mint99（コンストラクタ mint99(x: int)）</pre>
+</figure>
+<p>法 998244353（素数）で割った剰余を表す値です。コンストラクタは引数を 0 以上 法 未満に正規化します（負数や法以上の値も渡せます）。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、<code>int</code> との混合演算は <code>m + 1</code> でも <code>1 + m</code> でも書けます。</p>
+<p>割り算は逆元との積で、逆元はフェルマーの小定理（a の 法−2 乗）で求めます。指数が負の累乗も逆元経由で計算します。0 の逆元と 0 での割り算は実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）になります。</p>
+<p>法 1000000007 版は <a href="mint17.html">mint17</a> で、法の違う値同士の演算は型エラーになります。順序比較（<code>&lt;</code> など）と剰余 <code>%</code> はありません。演算は被演算子を書き換えず、常に新しい値を返します。組み合わせ（nCk）などのヘルパは含みません。</p>
+<table>
+  <tr><th>シグネチャ</th><th>内容</th></tr>
+  <tr id="m-init"><td><code>mint99(x: int)</code></td><td>コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します</td></tr>
+  <tr id="m-val"><td><code>val() -&gt; int</code></td><td>保持している値（0 以上 法 未満）を <code>int</code> で返します</td></tr>
+  <tr id="m-inv"><td><code>inv() -&gt; mint99</code></td><td>逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります</td></tr>
+  <tr id="m-ops"><td><code>__add__ / __sub__ / __mul__ / __div__</code></td><td>四則演算。相手は <code>mint99</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー</td></tr>
+  <tr id="m-pow"><td><code>__pow__(n: int)</code></td><td>累乗（二分累乗）。負の指数は逆元の累乗になります</td></tr>
+  <tr id="m-eq"><td><code>__eq__ / __ne__</code></td><td>等号比較。相手は <code>mint99</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）</td></tr>
+</table>
+<figure class="code">
+  <figcaption>例 — 四則と逆元</figcaption>
+<pre>a = mint99(3)
+b = mint99(5)
+&lt;&lt; a + b
+&lt;&lt; a - b
+&lt;&lt; a * b
+&lt;&lt; a / b
+&lt;&lt; b.inv()
+&lt;&lt; a ** 10
+&lt;&lt; a ** -1</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>8
+998244351
+15
+798595483
+598946612
+59049
+332748118</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — int との混合演算（両方向）と正規化</figcaption>
+<pre>&lt;&lt; mint99(-1)
+&lt;&lt; 1 + mint99(2)
+&lt;&lt; mint99(10) - 15
+&lt;&lt; 3 * mint99(7)
+&lt;&lt; mint99(5) == 998244358
+&lt;&lt; 5 == mint99(5)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>998244352
+3
+998244348
+21
+true
+true</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — Dict のキーと値、配列の合計</figcaption>
+<pre>cnt: Dict&lt;mint99, int&gt; = Dict(zero_int)
+cnt[mint99(5)]++
+cnt[mint99(998244358)]++
+&lt;&lt; cnt.len
+&lt;&lt; cnt[mint99(5)]
+vals: Dict&lt;int, mint99&gt; = Dict(zero_mint99)
+vals[7] = vals[7] + 5
+&lt;&lt; vals[7]
+&lt;&lt; [mint99(1), mint99(2), mint99(3)].sum()</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1
+2
+5
+6</pre>
+</figure>
+<h2>関連項目</h2>
+<ul>
+  <li><a href="mint17.html">mint17</a> — 法 1000000007 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</li>
+  <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
+  <li><a href="zero_mint99.html">zero_mint99</a> — mint99 の 0 を返す初期値ファクトリ</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
+  <li><a href="segtree.html">SegTree&lt;T&gt;</a> — セグメント木。点更新と区間への二項演算がどちらも O(log n)</li>
+</ul>
+</main>
+</div>
+<footer>
+  <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
+  <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
+</footer>
+<script src="search.js"></script>
+</div>
+</body>
+</html>

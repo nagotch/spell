@@ -421,6 +421,25 @@ class int {
     def __ne__(self, o: int) -> bool { return self != o; }
     def __lt__(self, o: int) -> bool { return self < o; }
     def __le__(self, o: int) -> bool { return self <= o; }
+
+    // mint99 / mint17 との混合演算（step 121）。型検査が、int 左辺・
+    // クラス右辺の二項演算で相手の型に合うオーバーロードがある場合に
+    // こちらへ委ねる（check_binop_rest）。int 同士の演算は従来どおり
+    // スカラ経路で、ここは通らない。単項マイナス `-m` は `0 - m` に
+    // 脱糖されるため、__sub__ のオーバーロードでそのまま効く
+    def __add__(self, o: mint99) -> mint99 { return mint99(self) + o; }
+    def __sub__(self, o: mint99) -> mint99 { return mint99(self) - o; }
+    def __mul__(self, o: mint99) -> mint99 { return mint99(self) * o; }
+    def __div__(self, o: mint99) -> mint99 { return mint99(self) / o; }
+    def __eq__(self, o: mint99) -> bool { return mint99(self) == o; }
+    def __ne__(self, o: mint99) -> bool { return mint99(self) != o; }
+    def __add__(self, o: mint17) -> mint17 { return mint17(self) + o; }
+    def __sub__(self, o: mint17) -> mint17 { return mint17(self) - o; }
+    def __mul__(self, o: mint17) -> mint17 { return mint17(self) * o; }
+    def __div__(self, o: mint17) -> mint17 { return mint17(self) / o; }
+    def __eq__(self, o: mint17) -> bool { return mint17(self) == o; }
+    def __ne__(self, o: mint17) -> bool { return mint17(self) != o; }
+
     def __hash__(self) -> int { return self; }
 
     def __iter__(self) -> RangeIter {
@@ -1136,6 +1155,8 @@ def zero_bool() -> bool { return 1 == 0; }
 def zero_str() -> str { return ""; }
 def zero_pos2() -> Pos2 { return Pos2(0, 0); }
 def zero_pos3() -> Pos3 { return Pos3(0, 0, 0); }
+def zero_mint99() -> mint99 { return mint99(0); }
+def zero_mint17() -> mint17 { return mint17(0); }
 // 配列型のゼロ値（新しい空配列）。要素型は呼び出し側の文脈で決まるため、
 // 戻り値の注釈は付けず、空リテラルから推論される「要素型不明」のままにする
 def zero_array() { return []; }
@@ -1765,6 +1786,128 @@ class DSU {
         }
         return res;
     }
+}
+
+// 剰余つき累乗（step 121、mint99 / mint17 の内部用）。base は
+// 0..mod-1 に正規化済みの前提で、二分累乗する。法はどちらも 2^31
+// 未満なので、途中の積は 2^62 未満に収まり int からあふれない
+def __powmod(base: int, e: int, mod: int) -> int {
+    r = 1 % mod;
+    b = base;
+    while (e > 0) {
+        if (e % 2 == 1) { r = r * b % mod; }
+        b = b * b % mod;
+        e = e / 2;
+    }
+    return r;
+}
+
+// 0 の逆元を取ろうとした・0 で割った場合の実行時エラー（step 121）。
+// 他の実行時エラー（添え字・inf）と同じく、stderr に出して終了する
+def __mint_no_inverse() {
+    eprint("エラー: 0 の逆元は存在しません");
+    exit(1);
+}
+
+// 法 998244353 の剰余クラス（step 121）。値は常に 0..法-1 に正規化
+// して持つ。演算は被演算子を書き換えず常に新しい実体を返す（クラス
+// は参照型だが、書き換えるメソッドを持たないことで値らしく振る舞
+// う）。int との混合演算は両方向とも使える: mint 側は int 引数の
+// オーバーロード、int 左辺は class int 側のオーバーロードへ型検査が
+// 委ねる。法の違う mint17 との演算は型エラーになる。割り算は逆元
+// （フェルマーの小定理。法は素数）との積で、0 で割ると実行時エラー
+class mint99 {
+    _v: int;
+
+    def __init__(self, x: int) {
+        // spell の % は床剰余（step 53）なので、負数でも 0..法-1 に
+        // 収まる。法以上の値や大きな値もここで正規化される
+        self._v = x % 998244353;
+    }
+
+    // 中の値（0..法-1）
+    def val(self) -> int { return self._v; }
+
+    def __add__(self, o: mint99) -> mint99 { return mint99(self._v + o._v); }
+    def __sub__(self, o: mint99) -> mint99 { return mint99(self._v - o._v); }
+    def __mul__(self, o: mint99) -> mint99 { return mint99(self._v * o._v); }
+    def __div__(self, o: mint99) -> mint99 { return self * o.inv(); }
+
+    def __add__(self, o: int) -> mint99 { return self + mint99(o); }
+    def __sub__(self, o: int) -> mint99 { return self - mint99(o); }
+    def __mul__(self, o: int) -> mint99 { return self * mint99(o); }
+    def __div__(self, o: int) -> mint99 { return self / mint99(o); }
+
+    def __eq__(self, o: mint99) -> bool { return self._v == o._v; }
+    def __ne__(self, o: mint99) -> bool { return self._v != o._v; }
+    def __eq__(self, o: int) -> bool { return self._v == o % 998244353; }
+    def __ne__(self, o: int) -> bool { return self._v != o % 998244353; }
+
+    // 逆元（a^(法-2)。法は素数）。0 の逆元は存在しないので実行時
+    // エラーにする
+    def inv(self) -> mint99 {
+        if (self._v == 0) { __mint_no_inverse(); }
+        return mint99(__powmod(self._v, 998244353 - 2, 998244353));
+    }
+
+    // 累乗。負の指数は逆元の累乗（step 105 の `__pow__` ディスパッチ）。
+    // -n があふれる n = int 最小値でも正しくなるよう、指数は
+    // -(n + 1) で回して最後に逆元を1回掛ける（Luna レビュー P2）
+    def __pow__(self, n: int) -> mint99 {
+        if (n < 0) {
+            b = self.inv()._v;
+            return mint99(__powmod(b, -(n + 1), 998244353) * b % 998244353);
+        }
+        return mint99(__powmod(self._v, n, 998244353));
+    }
+
+    def __hash__(self) -> int { return self._v; }
+    def __bool__(self) -> bool { return self._v != 0; }
+    def __str__(self) -> str { return self._v.__str__(); }
+}
+
+// 法 1000000007 の剰余クラス（step 121）。mint99 と法の定数だけが
+// 違う同型のクラスで、仕様・注意は mint99 と同じ
+class mint17 {
+    _v: int;
+
+    def __init__(self, x: int) {
+        self._v = x % 1000000007;
+    }
+
+    def val(self) -> int { return self._v; }
+
+    def __add__(self, o: mint17) -> mint17 { return mint17(self._v + o._v); }
+    def __sub__(self, o: mint17) -> mint17 { return mint17(self._v - o._v); }
+    def __mul__(self, o: mint17) -> mint17 { return mint17(self._v * o._v); }
+    def __div__(self, o: mint17) -> mint17 { return self * o.inv(); }
+
+    def __add__(self, o: int) -> mint17 { return self + mint17(o); }
+    def __sub__(self, o: int) -> mint17 { return self - mint17(o); }
+    def __mul__(self, o: int) -> mint17 { return self * mint17(o); }
+    def __div__(self, o: int) -> mint17 { return self / mint17(o); }
+
+    def __eq__(self, o: mint17) -> bool { return self._v == o._v; }
+    def __ne__(self, o: mint17) -> bool { return self._v != o._v; }
+    def __eq__(self, o: int) -> bool { return self._v == o % 1000000007; }
+    def __ne__(self, o: int) -> bool { return self._v != o % 1000000007; }
+
+    def inv(self) -> mint17 {
+        if (self._v == 0) { __mint_no_inverse(); }
+        return mint17(__powmod(self._v, 1000000007 - 2, 1000000007));
+    }
+
+    def __pow__(self, n: int) -> mint17 {
+        if (n < 0) {
+            b = self.inv()._v;
+            return mint17(__powmod(b, -(n + 1), 1000000007) * b % 1000000007);
+        }
+        return mint17(__powmod(self._v, n, 1000000007));
+    }
+
+    def __hash__(self) -> int { return self._v; }
+    def __bool__(self) -> bool { return self._v != 0; }
+    def __str__(self) -> str { return self._v.__str__(); }
 }
 
 // 入力の一括読み（step 107）: 最初の入力操作のときに標準入力の

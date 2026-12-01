@@ -1497,6 +1497,192 @@ def t109() {
     return dsu_diff(40, 3000) + dsu_diff(7, 1500) + dsu_diff(1, 2000);
 }
 
+// ---- step 121: mint99 / mint17（prelude） ----
+def t110() {
+    r = 0;
+    if (mint99(-1).val() == 998244352) { r = r + 1; }
+    if (mint99(998244353).val() == 0) { r = r + 2; }
+    if (mint99(998244358).val() == 5) { r = r + 4; }
+    if (mint99(-998244353).val() == 0) { r = r + 8; }
+    if ((mint99(3) + mint99(4)).val() == 7) { r = r + 16; }
+    if ((mint99(3) - mint99(5)).val() == 998244351) { r = r + 32; }
+    if ((mint99(123456789) * mint99(987654321)).val() == 263684735) { r = r + 64; }
+    if ((mint99(1) / mint99(2)).val() == 499122177) { r = r + 128; }
+    if (mint99(2).inv().val() == 499122177) { r = r + 256; }
+    if ((mint99(2) ** 10).val() == 1024) { r = r + 512; }
+    if ((mint99(2) ** -1).val() == 499122177) { r = r + 1024; }
+    if ((mint99(2) ** -3).val() == 873463809) { r = r + 2048; }
+    if ((-mint99(1)).val() == 998244352) { r = r + 4096; }
+    if ((5 + mint99(1)).val() == 6) { r = r + 8192; }
+    if ((mint99(1) + 5).val() == 6) { r = r + 16384; }
+    if ((10 - mint99(3)).val() == 7) { r = r + 32768; }
+    if ((mint99(3) - 10).val() == 998244346) { r = r + 65536; }
+    if ((3 * mint99(7)).val() == 21) { r = r + 131072; }
+    if ((mint99(7) * 3).val() == 21) { r = r + 262144; }
+    if ((mint99(6) * 1000000000000).val() == 551438470) { r = r + 524288; }
+    if ((1 / mint99(2)).val() == 499122177) { r = r + 1048576; }
+    if ((mint99(1) / 2).val() == 499122177) { r = r + 2097152; }
+    if (mint99(5) == 5) { r = r + 4194304; }
+    if (5 == mint99(5)) { r = r + 8388608; }
+    if (mint99(5) != 6) { r = r + 16777216; }
+    if (6 != mint99(5)) { r = r + 33554432; }
+    if (mint99(5) == 998244358) { r = r + 67108864; }
+    m = mint99(1);
+    m += 2; m *= 10; m -= 5; m **= 2;
+    if (m.val() == 625) { r = r + 134217728; }
+    if (mint99(0)) { r = r + 1000000000; }
+    if (mint99(3)) { r = r + 268435456; }
+    if (mint99(42).__str__() == "42") { r = r + 536870912; }
+    return r;
+}
+def t111() {
+    r = 0;
+    if (mint17(-1).val() == 1000000006) { r = r + 1; }
+    if (mint17(1000000007).val() == 0) { r = r + 2; }
+    if (mint17(2).inv().val() == 500000004) { r = r + 4; }
+    if ((mint17(1) / mint17(2)).val() == 500000004) { r = r + 8; }
+    if ((mint17(2) ** -1).val() == 500000004) { r = r + 16; }
+    if ((mint17(3) * mint17(5)).val() == 15) { r = r + 32; }
+    if ((2 * mint17(3)).val() == 6) { r = r + 64; }
+    if ((mint17(10) - 15).val() == 1000000002) { r = r + 128; }
+    if (mint17(7) == 7) { r = r + 256; }
+    if (7 == mint17(7)) { r = r + 512; }
+    if ((mint17(2) ** 10).val() == 1024) { r = r + 1024; }
+    return r;
+}
+
+// mint の差分テスト用の決定的疑似乱数と、int だけで書いた参照モデル
+// （累乗は二分累乗、逆元は拡張ユークリッド。prelude のフェルマー
+// 小定理とは独立の計算で突き合わせる）
+mint_seed = 987654321;
+def mint_rnd(n: int) -> int {
+    mint_seed = (mint_seed * 1103515245 + 12345) % 2147483648;
+    return mint_seed % n;
+}
+def mint_model_pow(a: int, e: int, p: int) -> int {
+    r = 1 % p;
+    b = a % p;
+    while (e > 0) {
+        if (e % 2 == 1) { r = r * b % p; }
+        b = b * b % p;
+        e = e / 2;
+    }
+    return r;
+}
+def mint_model_inv(a: int, p: int) -> int {
+    aa = a % p;
+    b = p;
+    x = 1;
+    y = 0;
+    while (b != 0) {
+        q = aa / b;
+        t = b; b = aa % b; aa = t;
+        t = y; y = x - q * y; x = t;
+    }
+    return x % p;
+}
+def mint99_diff(steps: int) -> int {
+    p = 998244353;
+    bad = 0;
+    m = mint99(0);
+    v = 0;
+    k = 0;
+    while (k < steps) {
+        o = mint_rnd(6);
+        a = mint_rnd(2000000000);
+        if (o == 0) {
+            m = m + mint99(a);
+            v = (v + a) % p;
+        } else if (o == 1) {
+            m = m - a;
+            v = (v - a) % p;
+        } else if (o == 2) {
+            m = a * m;
+            v = (a % p) * v % p;
+        } else if (o == 3) {
+            d = (a % (p - 1)) + 1;
+            m = m / mint99(d);
+            v = v * mint_model_inv(d, p) % p;
+        } else if (o == 4) {
+            e = mint_rnd(20);
+            m = m ** e;
+            v = mint_model_pow(v, e, p);
+        } else {
+            e = mint_rnd(10) + 1;
+            if (v != 0) {
+                m = m ** (0 - e);
+                v = mint_model_pow(mint_model_inv(v, p), e, p);
+            } else {
+                m = m + 1;
+                v = (v + 1) % p;
+            }
+        }
+        if (m.val() != v) { bad = bad + 1; }
+        if (!(m == v)) { bad = bad + 1; }
+        if (!(v == m)) { bad = bad + 1; }
+        k = k + 1;
+    }
+    return bad;
+}
+def mint17_diff(steps: int) -> int {
+    p = 1000000007;
+    bad = 0;
+    m = mint17(0);
+    v = 0;
+    k = 0;
+    while (k < steps) {
+        o = mint_rnd(6);
+        a = mint_rnd(2000000000);
+        if (o == 0) {
+            m = m + mint17(a);
+            v = (v + a) % p;
+        } else if (o == 1) {
+            m = m - a;
+            v = (v - a) % p;
+        } else if (o == 2) {
+            m = a * m;
+            v = (a % p) * v % p;
+        } else if (o == 3) {
+            d = (a % (p - 1)) + 1;
+            m = m / mint17(d);
+            v = v * mint_model_inv(d, p) % p;
+        } else if (o == 4) {
+            e = mint_rnd(20);
+            m = m ** e;
+            v = mint_model_pow(v, e, p);
+        } else {
+            e = mint_rnd(10) + 1;
+            if (v != 0) {
+                m = m ** (0 - e);
+                v = mint_model_pow(mint_model_inv(v, p), e, p);
+            } else {
+                m = m + 1;
+                v = (v + 1) % p;
+            }
+        }
+        if (m.val() != v) { bad = bad + 1; }
+        if (!(m == v)) { bad = bad + 1; }
+        if (!(v == m)) { bad = bad + 1; }
+        k = k + 1;
+    }
+    return bad;
+}
+def t112() {
+    return mint99_diff(3000) + mint17_diff(3000);
+}
+
+// step 121 の境界（Luna レビュー P2 / P3）: int 最小値での正規化と、
+// 最小値の負の指数。期待値は Python の剰余・pow(a, -2**63, p) で確認
+def t113() {
+    lo = -9223372036854775807 - 1;
+    r = 0;
+    if (mint99(lo).val() != 532218398) { r = r + 1; }
+    if (mint17(lo).val() != 708828003) { r = r + 2; }
+    if (mint99(lo) != lo) { r = r + 4; }
+    if ((mint99(2) ** lo).val() != 915251816) { r = r + 8; }
+    return r;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -1608,6 +1794,10 @@ def main() {
     mark(107); fails=fails+check(t107(), 141315);
     mark(108); fails=fails+check(t108(), 3020103234015011);
     mark(109); fails=fails+check(t109(), 0);
+    mark(110); fails=fails+check(t110(), 1073741823);
+    mark(111); fails=fails+check(t111(), 2047);
+    mark(112); fails=fails+check(t112(), 0);
+    mark(113); fails=fails+check(t113(), 0);
 
     print_str("done"); putchar(10);
     return fails > 0;
