@@ -654,6 +654,134 @@ PAGES = [
     "related": ["dict", "array"],
 },
 
+# ---------------------------------------------------------------- mint99
+{
+    "slug": "mint99",
+    "name": "mint99",
+    "kind": "クラス",
+    "group": "基本の型",
+    "summary": "法 998244353 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）",
+    "keywords": ["剰余", "法", "mod", "modint", "998244353", "逆元", "素数"],
+    "signature": "class mint99（コンストラクタ mint99(x: int)）",
+    "intro": [
+        "法 998244353（素数）で割った剰余を表す値です。コンストラクタは引数を 0 以上 法 未満に"
+        "正規化します（負数や法以上の値も渡せます）。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、"
+        "<code>int</code> との混合演算は <code>m + 1</code> でも <code>1 + m</code> でも書けます。",
+        "割り算は逆元との積で、逆元はフェルマーの小定理（a の 法−2 乗）で求めます。"
+        "指数が負の累乗も逆元経由で計算します。0 の逆元と 0 での割り算は実行時エラー"
+        "（<code>エラー: 0 の逆元は存在しません</code>）になります。",
+        "法 1000000007 版は <a href=\"mint17.html\">mint17</a> で、法の違う値同士の演算は型エラーになります。"
+        "順序比較（<code>&lt;</code> など）と剰余 <code>%</code> はありません。"
+        "演算は被演算子を書き換えず、常に新しい値を返します。組み合わせ（nCk）などのヘルパは含みません。",
+    ],
+    "sections": [
+        ("methods", [
+            ("mint99(x: int)", "コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します", "init"),
+            ("val() -> int", "保持している値（0 以上 法 未満）を <code>int</code> で返します", "val"),
+            ("inv() -> mint99", "逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります", "inv"),
+            ("__add__ / __sub__ / __mul__ / __div__", "四則演算。相手は <code>mint99</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー", "ops"),
+            ("__pow__(n: int)", "累乗（二分累乗）。負の指数は逆元の累乗になります", "pow"),
+            ("__eq__ / __ne__", "等号比較。相手は <code>mint99</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）", "eq"),
+        ]),
+        ("example", {
+            "title": "四則と逆元",
+            "code": "a = mint99(3)\nb = mint99(5)\n<< a + b\n<< a - b\n<< a * b\n<< a / b\n<< b.inv()\n<< a ** 10\n<< a ** -1",
+            "stdout": "8\n998244351\n15\n798595483\n598946612\n59049\n332748118\n",
+        }),
+        ("example", {
+            "title": "int との混合演算（両方向）と正規化",
+            "code": "<< mint99(-1)\n<< 1 + mint99(2)\n<< mint99(10) - 15\n<< 3 * mint99(7)\n<< mint99(5) == 998244358\n<< 5 == mint99(5)",
+            "stdout": "998244352\n3\n998244348\n21\ntrue\ntrue\n",
+        }),
+        ("example", {
+            "title": "Dict のキーと値、配列の合計",
+            "code": "cnt: Dict<mint99, int> = Dict(zero_int)\ncnt[mint99(5)]++\ncnt[mint99(998244358)]++\n<< cnt.len\n<< cnt[mint99(5)]\nvals: Dict<int, mint99> = Dict(zero_mint99)\nvals[7] = vals[7] + 5\n<< vals[7]\n<< [mint99(1), mint99(2), mint99(3)].sum()",
+            "stdout": "1\n2\n5\n6\n",
+        }),
+    ],
+    "related": ["mint17", "int", "zero_mint99", "dict", "segtree"],
+},
+
+# ---------------------------------------------------------------- mint17
+{
+    "slug": "mint17",
+    "name": "mint17",
+    "kind": "クラス",
+    "group": "基本の型",
+    "summary": "法 1000000007 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）",
+    "keywords": ["剰余", "法", "mod", "modint", "1000000007", "逆元", "素数"],
+    "signature": "class mint17（コンストラクタ mint17(x: int)）",
+    "intro": [
+        "法 1000000007（素数）で割った剰余を表す値です。使い方は <a href=\"mint99.html\">mint99</a> と"
+        "全く同じで、法だけが違います。コンストラクタは引数を 0 以上 法 未満に正規化し、"
+        "四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code>（負の指数は逆元経由）が使えます。"
+        "<code>int</code> との混合演算は両方向とも書けます。",
+        "割り算は逆元との積（フェルマーの小定理）で、0 の逆元と 0 での割り算は実行時エラー"
+        "（<code>エラー: 0 の逆元は存在しません</code>）になります。"
+        "法の違う <code>mint99</code> の値との演算は型エラーになります。",
+    ],
+    "sections": [
+        ("methods", [
+            ("mint17(x: int)", "コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します", "init"),
+            ("val() -> int", "保持している値（0 以上 法 未満）を <code>int</code> で返します", "val"),
+            ("inv() -> mint17", "逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります", "inv"),
+            ("__add__ / __sub__ / __mul__ / __div__", "四則演算。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー", "ops"),
+            ("__pow__(n: int)", "累乗（二分累乗）。負の指数は逆元の累乗になります", "pow"),
+            ("__eq__ / __ne__", "等号比較。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）", "eq"),
+        ]),
+        ("example", {
+            "title": "四則と逆元",
+            "code": "<< mint17(2).inv()\n<< mint17(1) / mint17(2)\n<< mint17(2) ** -1\n<< mint17(-1)\n<< mint17(1000000007)\n<< 2 * mint17(3)",
+            "stdout": "500000004\n500000004\n500000004\n1000000006\n0\n6\n",
+        }),
+    ],
+    "related": ["mint99", "int", "zero_mint17", "dict", "segtree"],
+},
+
+# ---------------------------------------------------------------- zero_mint99 / zero_mint17
+{
+    "slug": "zero_mint99",
+    "name": "zero_mint99",
+    "kind": "関数",
+    "group": "初期値ファクトリ",
+    "summary": "mint99 の 0 を返す初期値ファクトリ",
+    "keywords": ["初期値", "ファクトリ", "剰余", "既定値"],
+    "signature": "def zero_mint99() -> mint99",
+    "intro": [
+        "呼ぶたびに <code>mint99(0)</code> を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、"
+        "既定値ファクトリとして渡します。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "Dict の既定値にする",
+            "code": "d: Dict<int, mint99> = Dict(zero_mint99)\nd[7] = d[7] + 5\n<< d[7]\n<< d[8]",
+            "stdout": "5\n0\n",
+        }),
+    ],
+    "related": ["mint99", "dict", "zero_mint17"],
+},
+{
+    "slug": "zero_mint17",
+    "name": "zero_mint17",
+    "kind": "関数",
+    "group": "初期値ファクトリ",
+    "summary": "mint17 の 0 を返す初期値ファクトリ",
+    "keywords": ["初期値", "ファクトリ", "剰余", "既定値"],
+    "signature": "def zero_mint17() -> mint17",
+    "intro": [
+        "呼ぶたびに <code>mint17(0)</code> を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、"
+        "既定値ファクトリとして渡します。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "Dict の既定値にする",
+            "code": "d: Dict<int, mint17> = Dict(zero_mint17)\nd[7] = d[7] + 5\n<< d[7]\n<< d[8]",
+            "stdout": "5\n0\n",
+        }),
+    ],
+    "related": ["mint17", "dict", "zero_mint99"],
+},
+
 # ---------------------------------------------------------------- Pos2
 {
     "slug": "pos2",

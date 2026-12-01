@@ -1399,6 +1399,8 @@ false 0</pre>
   <tr><td><a href="lib/lazysegtree.html"><code>Act&lt;T, F&gt;</code></a></td><td>遅延セグメント木の作用の3点セット（単位元・適用・合成）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>union</code> は既に同じ集合なら <code>true</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/filedata.html"><code>FileData</code></a></td><td><code>read_file</code> の結果（<code>ok</code> と <code>text</code>）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/mint99.html"><code>mint99</code></a></td><td>法 998244353 の剰余クラス（int との混合演算は両方向とも可。割り算は逆元との積で、0 で割ると実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/mint17.html"><code>mint17</code></a></td><td>法 1000000007 の剰余クラス（mint99 と同型で、法だけが違う。法の違う値同士の演算は型エラー）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/pos2.html"><code>Pos2</code></a></td><td>二次元座標（<code>x</code>、<code>y</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/pos3.html"><code>Pos3</code></a></td><td>三次元座標（<code>x</code>、<code>y</code>、<code>z</code>）</td><td><a href="#s11">§11</a></td></tr>
 </table>
@@ -1411,6 +1413,8 @@ false 0</pre>
   <tr><td><a href="lib/zero_str.html"><code>zero_str() -&gt; str</code></a></td><td>初期値ファクトリ（空文字列を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_pos2.html"><code>zero_pos2() -&gt; Pos2</code></a></td><td>初期値ファクトリ（原点 <code>(0, 0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_pos3.html"><code>zero_pos3() -&gt; Pos3</code></a></td><td>初期値ファクトリ（原点 <code>(0, 0, 0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/zero_mint99.html"><code>zero_mint99() -&gt; mint99</code></a></td><td>初期値ファクトリ（<code>mint99(0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/zero_mint17.html"><code>zero_mint17() -&gt; mint17</code></a></td><td>初期値ファクトリ（<code>mint17(0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/chr.html"><code>chr(n: int) -&gt; str</code></a></td><td>文字コードから長さ1の文字列を作る。定数が 0〜255 の範囲外ならコンパイルエラー。実行時の値が範囲外なら下位1バイトになる</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/min.html"><code>min(a, b, ...)</code></a></td><td>引数のうち最も小さい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
   <tr><td><a href="lib/max.html"><code>max(a, b, ...)</code></a></td><td>引数のうち最も大きい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
