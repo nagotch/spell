@@ -1382,6 +1382,121 @@ def t106() {
     return r;
 }
 
+// ---- step 120: DSU（prelude） ----
+def t107() {
+    d = DSU(5);
+    r = 0;
+    if (d.union(0, 1) == false) { r = r + 1; }
+    if (d.union(1, 2) == false) { r = r + 2; }
+    if (d.union(0, 2) == true) { r = r + 4; }
+    if (d.same(0, 2)) { r = r + 8; }
+    if (d.same(0, 3)) { r = r + 16; }
+    r = r + d.size(0) * 100;
+    r = r + d.size(3) * 1000;
+    r = r + d.find(4) * 10000;
+    if (d.find(2) == d.find(0)) { r = r + 100000; }
+    return r;
+}
+def t108() {
+    d = DSU(6);
+    d.union(0, 1); d.union(2, 3); d.union(3, 4);
+    gs = d.groups();
+    r = gs.len;
+    i = 0;
+    while (i < gs.len) {
+        r = r * 100 + gs[i].len;
+        j = 0;
+        while (j < gs[i].len) { r = r * 10 + gs[i][j]; j = j + 1; }
+        i = i + 1;
+    }
+    e = DSU(0);
+    r = r * 10 + e.groups().len;
+    o = DSU(1);
+    r = r * 10 + o.groups().len;
+    r = r * 10 + o.size(0);
+    return r;
+}
+
+// DSU の差分テスト用の決定的疑似乱数（LCG。seg 系と種を変える）
+dsu_seed = 555444333;
+def dsu_rnd(n: int) -> int {
+    dsu_seed = (dsu_seed * 1103515245 + 12345) % 2147483648;
+    return dsu_seed % n;
+}
+
+// DSU を愚直なラベル付けモデルと突き合わせる。モデルの union は
+// 片方のラベルを全要素に塗り直す。根の同一性は実装依存なので、
+// same の全ペア・size・groups（グループの並びと中身まで）で比較
+// する。不一致の数を返す（0 が正常。比較回数が不足したら 999）
+def dsu_diff(n: int, steps: int) -> int {
+    d = DSU(n);
+    lab = [0; n];
+    i = 0;
+    while (i < n) { lab[i] = i; i = i + 1; }
+    bad = 0;
+    cmps = 0;
+    k = 0;
+    while (k < steps) {
+        o = dsu_rnd(3);
+        x = dsu_rnd(n);
+        y = dsu_rnd(n);
+        if (o == 0) {
+            was_same = d.union(x, y);
+            if (was_same != (lab[x] == lab[y])) { bad = bad + 1; }
+            if (lab[x] != lab[y]) {
+                from = lab[y];
+                to = lab[x];
+                j = 0;
+                while (j < n) { if (lab[j] == from) { lab[j] = to; } j = j + 1; }
+            }
+        } else if (o == 1) {
+            cmps = cmps + 1;
+            if (d.same(x, y) != (lab[x] == lab[y])) { bad = bad + 1; }
+        } else {
+            cnt = 0;
+            j = 0;
+            while (j < n) { if (lab[j] == lab[x]) { cnt = cnt + 1; } j = j + 1; }
+            cmps = cmps + 1;
+            if (d.size(x) != cnt) { bad = bad + 1; }
+        }
+        k = k + 1;
+    }
+    // 全ペアの same と groups を最後に通しで比較する
+    x = 0;
+    while (x < n) {
+        y = 0;
+        while (y < n) {
+            cmps = cmps + 1;
+            if (d.same(x, y) != (lab[x] == lab[y])) { bad = bad + 1; }
+            y = y + 1;
+        }
+        x = x + 1;
+    }
+    gs = d.groups();
+    seen = [0; n];
+    gi = 0;
+    while (gi < gs.len) {
+        g = gs[gi];
+        if (g.len == 0) { bad = bad + 1; }
+        j = 0;
+        while (j < g.len) {
+            if (seen[g[j]] != 0) { bad = bad + 1; }
+            seen[g[j]] = 1;
+            if (lab[g[j]] != lab[g[0]]) { bad = bad + 1; }
+            if (j > 0 && g[j] <= g[j - 1]) { bad = bad + 1; }
+            j = j + 1;
+        }
+        gi = gi + 1;
+    }
+    i = 0;
+    while (i < n) { if (seen[i] == 0) { bad = bad + 1; } i = i + 1; }
+    if (cmps < 500) { return 999; }
+    return bad;
+}
+def t109() {
+    return dsu_diff(40, 3000) + dsu_diff(7, 1500) + dsu_diff(1, 2000);
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -1490,6 +1605,9 @@ def main() {
     mark(104); fails=fails+check(t104(), 30521);
     mark(105); fails=fails+check(t105(), 105134);
     mark(106); fails=fails+check(t106(), 15);
+    mark(107); fails=fails+check(t107(), 141315);
+    mark(108); fails=fails+check(t108(), 3020103234015011);
+    mark(109); fails=fails+check(t109(), 0);
 
     print_str("done"); putchar(10);
     return fails > 0;

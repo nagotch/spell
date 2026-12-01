@@ -581,6 +581,55 @@
   "w": "len len 要素数（プロパティとして t.len と書く） LazySegTree<T, F>"
  },
  {
+  "t": "DSU",
+  "u": "dsu.html",
+  "k": "クラス",
+  "s": "素集合データ構造（Union-Find）。集合の併合と所属判定がほぼ定数時間",
+  "w": "DSU 素集合データ構造（Union-Find）。集合の併合と所属判定がほぼ定数時間 素集合 union-find ユニオンファインド 連結成分 disjoint set グループ分け"
+ },
+ {
+  "t": "DSU.init",
+  "u": "dsu.html#m-init",
+  "k": "メソッド",
+  "s": "要素 0..n-1、各要素が自分の集合で構築する",
+  "w": "init DSU(n: int) 要素 0..n-1、各要素が自分の集合で構築する DSU"
+ },
+ {
+  "t": "DSU.find",
+  "u": "dsu.html#m-find",
+  "k": "メソッド",
+  "s": "x の属する集合の根を返す。内部状態を書き換える（経路圧縮）",
+  "w": "find find(x: int) -> int x の属する集合の根を返す。内部状態を書き換える（経路圧縮） DSU"
+ },
+ {
+  "t": "DSU.union",
+  "u": "dsu.html#m-union",
+  "k": "メソッド",
+  "s": "x と y の集合を併合する。既に同じ集合なら true（何もしない）、併合したら false",
+  "w": "union union(x: int, y: int) -> bool x と y の集合を併合する。既に同じ集合なら true（何もしない）、併合したら false DSU"
+ },
+ {
+  "t": "DSU.same",
+  "u": "dsu.html#m-same",
+  "k": "メソッド",
+  "s": "x と y が同じ集合に属するか",
+  "w": "same same(x: int, y: int) -> bool x と y が同じ集合に属するか DSU"
+ },
+ {
+  "t": "DSU.size",
+  "u": "dsu.html#m-size",
+  "k": "メソッド",
+  "s": "x の属する集合の要素数",
+  "w": "size size(x: int) -> int x の属する集合の要素数 DSU"
+ },
+ {
+  "t": "DSU.groups",
+  "u": "dsu.html#m-groups",
+  "k": "メソッド",
+  "s": "全グループを返す。要素を 0..n-1 の順に走査して最初に現れた根の順にグループが並び、各グループ内は要素の昇順",
+  "w": "groups groups() -> [[int]] 全グループを返す。要素を 0..n-1 の順に走査して最初に現れた根の順にグループが並び、各グループ内は要素の昇順 DSU"
+ },
+ {
   "t": "Pos2",
   "u": "pos2.html",
   "k": "クラス",

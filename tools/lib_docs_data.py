@@ -606,6 +606,54 @@ PAGES = [
     "related": ["segtree", "pos2", "array"],
 },
 
+# ---------------------------------------------------------------- DSU
+{
+    "slug": "dsu",
+    "name": "DSU",
+    "kind": "クラス",
+    "group": "コレクション",
+    "summary": "素集合データ構造（Union-Find）。集合の併合と所属判定がほぼ定数時間",
+    "keywords": ["素集合", "union-find", "ユニオンファインド", "連結成分", "disjoint set", "グループ分け"],
+    "signature": "class DSU",
+    "intro": [
+        "素集合データ構造（Union-Find）です。要素 0..n-1 について「同じ集合に属するか」の判定と"
+        "集合同士の併合を、どちらもほぼ定数時間で行います。連結成分の管理が典型的な用途です。",
+        "<code>find</code> は経路半減（辿りながら各要素を祖父へ付け替える）で木を浅く保ち、"
+        "<code>union</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、"
+        "操作の償却計算量はアッカーマン関数の逆関数のオーダーになります。"
+        "内部は AtCoder Library と同じく配列1本で、根には要素数の負数を、それ以外には親の添え字を持ちます。",
+    ],
+    "sections": [
+        ("h2", "メソッドと演算"),
+        ("methods", [
+            ("DSU(n: int)", "要素 0..n-1、各要素が自分の集合で構築する", "init"),
+            ("find(x: int) -> int", "<code>x</code> の属する集合の根を返す。内部状態を書き換える（経路圧縮）", "find"),
+            ("union(x: int, y: int) -> bool", "<code>x</code> と <code>y</code> の集合を併合する。既に同じ集合なら <code>true</code>（何もしない）、併合したら <code>false</code>", "union"),
+            ("same(x: int, y: int) -> bool", "<code>x</code> と <code>y</code> が同じ集合に属するか", "same"),
+            ("size(x: int) -> int", "<code>x</code> の属する集合の要素数", "size"),
+            ("groups() -> [[int]]", "全グループを返す。要素を 0..n-1 の順に走査して最初に現れた根の順にグループが並び、各グループ内は要素の昇順", "groups"),
+        ]),
+        ("h2", "注意"),
+        ("ul", [
+            "<strong><code>union</code> の返り値は「既に同じ集合だったら <code>true</code>」</strong>で、"
+            "AtCoder Library の「併合したら <code>true</code>」とは逆です",
+            "範囲外の要素を渡すと、配列の添え字エラー（実行時エラー）になります。独自の範囲検査はしていません",
+            "<code>find</code> は根を返すだけの読み取りに見えますが、経路圧縮で内部状態を書き換えます",
+        ]),
+        ("example", {
+            "title": "基本操作",
+            "code": "d = DSU(5)\n<< d.union(0, 1)\n<< d.union(0, 1)\n<< d.same(0, 1)\n<< d.same(0, 2)\nd.union(1, 2)\n<< d.size(0)\n<< d.groups()",
+            "stdout": "false\ntrue\ntrue\nfalse\n3\n0 1 2 3 4\n",
+        }),
+        ("example", {
+            "title": "グループ分け",
+            "code": "d = DSU(6)\nd.union(0, 1)\nd.union(1, 2)\nd.union(3, 4)\n<< d.groups().len\nfor g in d.groups():\n    << g",
+            "stdout": "3\n0 1 2\n3 4\n5\n",
+        }),
+    ],
+    "related": ["dict", "array"],
+},
+
 # ---------------------------------------------------------------- Pos2
 {
     "slug": "pos2",
