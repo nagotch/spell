@@ -1693,6 +1693,80 @@ class Pos3 {
     }
 }
 
+// 素集合データ構造（Union-Find、step 120）。経路圧縮つきの find と
+// サイズ基準の union（union by size）で、操作はほぼ定数時間になる
+// （アッカーマン関数の逆関数のオーダー）。内部は AtCoder Library と
+// 同じく _ps の1本だけで、根の要素には「その集合の要素数の負数」を、
+// それ以外の要素には親の添え字を入れる。根判定とサイズ取得が同じ
+// 1回の読みで済む。union の返り値は、既に同じ集合だったら true
+// （何もしない）、併合したら false で、利用者が手書きしていた版の
+// 規約をそのまま引き継ぐ
+class DSU {
+    _n: int;
+    _ps: [int];
+
+    def __init__(self, #n: int) {
+        self._n = n;
+        self._ps = [-1] * n;
+    }
+
+    // 根を返す。辿りながら各要素を祖父へ付け替える（経路半減）ため、
+    // 木は急速に浅くなる。再帰ではなく反復で書くので、深い木でも
+    // スタックはあふれない
+    def find(self, #x: int) -> int {
+        v = x;
+        while (self._ps[v] >= 0) {
+            p = self._ps[v];
+            if (self._ps[p] < 0) { return p; }
+            self._ps[v] = self._ps[p];
+            v = self._ps[v];
+        }
+        return v;
+    }
+
+    // x と y の集合を併合する。既に同じ集合なら true を返して何も
+    // しない。併合したら false。大きい方の集合の根を残す
+    def union(self, #x: int, #y: int) -> bool {
+        rx = self.find(x);
+        ry = self.find(y);
+        if (rx == ry) { return true; }
+        if (self._ps[rx] > self._ps[ry]) {
+            t = rx; rx = ry; ry = t;
+        }
+        self._ps[rx] = self._ps[rx] + self._ps[ry];
+        self._ps[ry] = rx;
+        return false;
+    }
+
+    def same(self, #x: int, #y: int) -> bool {
+        return self.find(x) == self.find(y);
+    }
+
+    // x の属する集合の要素数
+    def size(self, #x: int) -> int {
+        return -self._ps[self.find(x)];
+    }
+
+    // 全グループを返す。要素を 0..n-1 の順に走査して、最初に現れた
+    // 根の順にグループを並べ、各グループの中は要素の昇順になる
+    def groups(self) -> [[int]] {
+        d: Dict<int, [int]> = Dict(zero_array);
+        i = 0;
+        while (i < self._n) {
+            d[self.find(i)].append(i);
+            i = i + 1;
+        }
+        ks = d.keys();
+        res: [[int]] = [];
+        j = 0;
+        while (j < ks.len) {
+            res.append(d[ks[j]]);
+            j = j + 1;
+        }
+        return res;
+    }
+}
+
 // 入力の一括読み（step 107）: 最初の入力操作のときに標準入力の
 // 全内容を一度だけ読み、グローバルなバッファとカーソルで保持する。
 // 以後の read_int / read_token / read_line / read_str はバッファ上を
