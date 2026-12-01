@@ -1671,6 +1671,18 @@ def t112() {
     return mint99_diff(3000) + mint17_diff(3000);
 }
 
+// step 121 の境界（Luna レビュー P2 / P3）: int 最小値での正規化と、
+// 最小値の負の指数。期待値は Python の剰余・pow(a, -2**63, p) で確認
+def t113() {
+    lo = -9223372036854775807 - 1;
+    r = 0;
+    if (mint99(lo).val() != 532218398) { r = r + 1; }
+    if (mint17(lo).val() != 708828003) { r = r + 2; }
+    if (mint99(lo) != lo) { r = r + 4; }
+    if ((mint99(2) ** lo).val() != 915251816) { r = r + 8; }
+    return r;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -1785,6 +1797,7 @@ def main() {
     mark(110); fails=fails+check(t110(), 1073741823);
     mark(111); fails=fails+check(t111(), 2047);
     mark(112); fails=fails+check(t112(), 0);
+    mark(113); fails=fails+check(t113(), 0);
 
     print_str("done"); putchar(10);
     return fails > 0;

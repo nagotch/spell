@@ -1850,10 +1850,13 @@ class mint99 {
         return mint99(__powmod(self._v, 998244353 - 2, 998244353));
     }
 
-    // 累乗。負の指数は逆元の累乗（step 105 の `__pow__` ディスパッチ）
+    // 累乗。負の指数は逆元の累乗（step 105 の `__pow__` ディスパッチ）。
+    // -n があふれる n = int 最小値でも正しくなるよう、指数は
+    // -(n + 1) で回して最後に逆元を1回掛ける（Luna レビュー P2）
     def __pow__(self, n: int) -> mint99 {
         if (n < 0) {
-            return mint99(__powmod(self.inv()._v, -n, 998244353));
+            b = self.inv()._v;
+            return mint99(__powmod(b, -(n + 1), 998244353) * b % 998244353);
         }
         return mint99(__powmod(self._v, n, 998244353));
     }
@@ -1896,7 +1899,8 @@ class mint17 {
 
     def __pow__(self, n: int) -> mint17 {
         if (n < 0) {
-            return mint17(__powmod(self.inv()._v, -n, 1000000007));
+            b = self.inv()._v;
+            return mint17(__powmod(b, -(n + 1), 1000000007) * b % 1000000007);
         }
         return mint17(__powmod(self._v, n, 1000000007));
     }
