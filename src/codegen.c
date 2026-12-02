@@ -3447,12 +3447,20 @@ static bool parse_push_pop(const char* line, int len, bool* is_push, char* reg) 
         return false;
     }
     reg[j] = '\0';
-    // rsp はスタックポインタそのものなので対象外。先頭が数字の
-    // トークン（即値など）もレジスタではない
-    if (!memcmp(reg, "rsp", 4) || (reg[0] >= '0' && reg[0] <= '9')) {
-        return false;
+    // 対象は64ビット汎用レジスタだけに限定する（Luna レビュー P2:
+    // トークンの形だけでは esp や sp のような別幅・スタックポイン
+    // タの別名を排除できないため、許可リストで照合する。rsp はス
+    // タックポインタそのものなので含めない）
+    static const char* regs[] = {
+        "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp",
+        "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+    };
+    for (int i = 0; i < (int)(sizeof(regs) / sizeof(regs[0])); i++) {
+        if (!strcmp(reg, regs[i])) {
+            return true;
+        }
     }
-    return true;
+    return false;
 }
 
 static bool line_is(const char* line, int len, const char* text) {
