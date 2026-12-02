@@ -715,4 +715,5 @@ Function* ensure_entry_point(Function* prog);
 void desugar(Function* prog);
 void typecheck(Function* prog);
 void codegen(Function* prog);
+char* peephole_asm(char* src);
 void codegen_c(Function* prog);

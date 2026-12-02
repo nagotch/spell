@@ -3398,6 +3398,134 @@ static void mark_reachable(Function* prog) {
     }
 }
 
+// ---- 生成アセンブリのピープホール最適化（step 122） ----
+//
+// 生成テキストへの後処理。emit 層はラベルを断片 printf で組み立てる
+// 箇所が多く、1行保持の組み合わせが難しいため、最終テキストを
+// 行単位で書き換える方式にした。対象は .text セクションの命令
+// 行だけで、.data / .bss のディレクティブには触らない。隣接とは
+// 間に行が一切無いことで、ラベル定義行・セクション切り替え行が
+// 間に入れば組み合わせない。
+//
+// 規則（push/pop はフラグを変えず、組にすれば rsp も正味ゼロ）:
+//   push R  / pop R   （同じレジスタ）→ 両方消す
+//   push R1 / pop R2  （違うレジスタ）→ mov R2, R1
+// オペランドはレジスタのみ（rsp は除外。メモリ operand は対象外）。
+
+// 行が `push <reg>` / `pop <reg>` だけなら true を返し、reg に
+// レジスタ名、is_push に向きを返す
+static bool parse_push_pop(const char* line, int len, bool* is_push, char* reg) {
+    int i = 0;
+    while (i < len && line[i] == ' ') {
+        i++;
+    }
+    if (i + 5 <= len && !memcmp(line + i, "push ", 5)) {
+        *is_push = true;
+        i += 5;
+    } else if (i + 4 <= len && !memcmp(line + i, "pop ", 4)) {
+        *is_push = false;
+        i += 4;
+    } else {
+        return false;
+    }
+    int j = 0;
+    while (i < len && line[i] != ' ' && line[i] != '\n') {
+        if (j >= 15) {
+            return false;
+        }
+        char c = line[i];
+        if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')) {
+            return false;
+        }
+        reg[j++] = c;
+        i++;
+    }
+    while (i < len && line[i] == ' ') {
+        i++;
+    }
+    if (i != len || j == 0) {
+        return false;
+    }
+    reg[j] = '\0';
+    // rsp はスタックポインタそのものなので対象外。先頭が数字の
+    // トークン（即値など）もレジスタではない
+    if (!memcmp(reg, "rsp", 4) || (reg[0] >= '0' && reg[0] <= '9')) {
+        return false;
+    }
+    return true;
+}
+
+static bool line_is(const char* line, int len, const char* text) {
+    int tl = (int)strlen(text);
+    return len == tl && !memcmp(line, text, tl);
+}
+
+char* peephole_asm(char* src) {
+    int cap = (int)strlen(src) + 64;
+    char* out = malloc(cap);
+    int out_len = 0;
+    bool in_text = false;
+    // 保留中の push 行（次の行と組み合わせる候補）
+    bool has_pending = false;
+    char pending[64];
+    int pending_len = 0;
+    char pending_reg[16];
+    const char* p = src;
+    while (*p) {
+        const char* nl = strchr(p, '\n');
+        int len = nl ? (int)(nl - p) : (int)strlen(p);
+        bool is_push = false;
+        char reg[16];
+        bool is_pp = in_text && parse_push_pop(p, len, &is_push, reg);
+        if (is_pp && !is_push && has_pending) {
+            // 直前の push と組にする
+            if (!strcmp(reg, pending_reg)) {
+                // push R / pop R: 両方消す
+                has_pending = false;
+            } else {
+                // push R1 / pop R2: mov R2, R1 の1行にする
+                out_len += snprintf(out + out_len, cap - out_len,
+                                    "mov %s, %s\n", reg, pending_reg);
+                has_pending = false;
+            }
+            p += len + (nl ? 1 : 0);
+            continue;
+        }
+        if (has_pending) {
+            // 組にできなかったので保留していた push を先に出す
+            memcpy(out + out_len, pending, pending_len);
+            out_len += pending_len;
+            out[out_len++] = '\n';
+            has_pending = false;
+        }
+        if (line_is(p, len, ".text")) {
+            in_text = true;
+        } else if (line_is(p, len, ".data") || line_is(p, len, ".bss")
+                   || (len >= 8 && !memcmp(p, ".section", 8))) {
+            in_text = false;
+        }
+        if (is_pp && is_push) {
+            // 次の行との組み合わせに備えて保留する
+            memcpy(pending, p, len);
+            pending_len = len;
+            strcpy(pending_reg, reg);
+            has_pending = true;
+        } else {
+            memcpy(out + out_len, p, len);
+            out_len += len;
+            out[out_len++] = '\n';
+        }
+        p += len + (nl ? 1 : 0);
+    }
+    if (has_pending) {
+        memcpy(out + out_len, pending, pending_len);
+        out_len += pending_len;
+        out[out_len++] = '\n';
+    }
+    out[out_len] = '\0';
+    return out;
+}
+
 // ---- 関数ごとの出力 ----
 
 void codegen(Function* prog) {
