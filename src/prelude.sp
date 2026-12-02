@@ -1312,6 +1312,105 @@ class Deque<T> {
     }
 }
 
+// 優先度付きキュー（step 124）。最小ヒープ: 要素のうち `<` で最小の
+// ものを取り出す。内部は配列ベースの二分ヒープで、push / pop とも
+// O(log n)。順序は要素型の `<`（`__lt__`）で決まるため、int でも
+// Pos2（辞書順。同距離なら第2成分の小さい順）でも自作クラスでも
+// そのまま使える。Dijkstra の「（距離, 頂点）」が主用途。
+// 背後の配列は伸ばすだけで縮めず、論理サイズは _n で持つ（配列に
+// 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
+// 未定義（検査しない）
+class Heap<T> {
+    _a: [T];
+    _n: int;
+
+    def __init__(self) {
+        self._a = [];
+        self._n = 0;
+    }
+
+    def len(self) -> int {
+        return self._n;
+    }
+
+    def __bool__(self) -> bool {
+        return self._n > 0;
+    }
+
+    // 添字 i にある要素を、親より小さい間だけ上に泳がせる。要素の
+    // 実体は1回だけ読み、ずらした親を書き戻して最後に置く
+    def _sift_up(self, i: int) {
+        v = self._a[i];
+        while (i > 0) {
+            p = (i - 1) / 2;
+            if (v < self._a[p]) {
+                self._a[i] = self._a[p];
+                i = p;
+            } else {
+                break;
+            }
+        }
+        self._a[i] = v;
+    }
+
+    // 添字 i にある要素を、小さい方の子より大きい間だけ下に沈める
+    def _sift_down(self, i: int) {
+        v = self._a[i];
+        while (1 == 1) {
+            l = i * 2 + 1;
+            if (l >= self._n) { break; }
+            c = l;
+            r = l + 1;
+            if (r < self._n && self._a[r] < self._a[l]) { c = r; }
+            if (self._a[c] < v) {
+                self._a[i] = self._a[c];
+                i = c;
+            } else {
+                break;
+            }
+        }
+        self._a[i] = v;
+    }
+
+    // 矢印演算子 `<-` の実体（step 66 の dunder プロトコル、Deque と
+    // 同じ配線）。`pq <- x` がこの __push_back__、`x <- pq` が
+    // __pop_front__ へ書き換えられる。push 系は self を返す
+    def __push_back__(self, v: T) -> Heap<T> {
+        if (self._n == self._a.len) {
+            self._a.append(v);
+        } else {
+            self._a[self._n] = v;
+        }
+        self._n = self._n + 1;
+        self._sift_up(self._n - 1);
+        return self;
+    }
+
+    def __pop_front__(self) -> T {
+        r = self._a[0];
+        self._n = self._n - 1;
+        if (self._n > 0) {
+            self._a[0] = self._a[self._n];
+            self._sift_down(0);
+        }
+        return r;
+    }
+
+    // 公開メソッドは dunder の薄いラッパー（Deque と同じ形）
+    def push(self, v: T) {
+        self.__push_back__(v);
+    }
+
+    def pop(self) -> T {
+        return self.__pop_front__();
+    }
+
+    // 最小の要素を取り出さずに見る。空なら未定義
+    def peek(self) -> T {
+        return self._a[0];
+    }
+}
+
 // セグメント木（step 99）。区間への二項演算 op と単位元 e で、点更新と
 // 区間積をどちらも O(log n) で行う。演算は要素型の dunder では決められ
 // ない（同じ int でも和・最小・最大・gcd と変わる）ため、コンストラクタ
