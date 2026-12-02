@@ -117,9 +117,9 @@ static const char* reg_name_for_global(int len, char* name) {
 static void emit_mov_reg_from_var(const char* reg, int offset) {
     const char* r = reg_name_for_offset(offset);
     if (r) {
-        printf("  mov %s, %s\n", reg, r);
+        printf("mov %s, %s\n", reg, r);
     } else {
-        printf("  mov %s, [rbp-%d]\n", reg, offset);
+        printf("mov %s, [rbp-%d]\n", reg, offset);
     }
 }
 
@@ -127,9 +127,9 @@ static void emit_mov_reg_from_var(const char* reg, int offset) {
 static void emit_mov_var_from_reg(int offset, const char* reg) {
     const char* r = reg_name_for_offset(offset);
     if (r) {
-        printf("  mov %s, %s\n", r, reg);
+        printf("mov %s, %s\n", r, reg);
     } else {
-        printf("  mov [rbp-%d], %s\n", offset, reg);
+        printf("mov [rbp-%d], %s\n", offset, reg);
     }
 }
 
@@ -137,9 +137,9 @@ static void emit_mov_var_from_reg(int offset, const char* reg) {
 static void emit_zero_var(int offset) {
     const char* r = reg_name_for_offset(offset);
     if (r) {
-        printf("  mov %s, 0\n", r);
+        printf("mov %s, 0\n", r);
     } else {
-        printf("  mov qword ptr [rbp-%d], 0\n", offset);
+        printf("mov qword ptr [rbp-%d], 0\n", offset);
     }
 }
 
@@ -148,9 +148,9 @@ static void emit_zero_var(int offset) {
 static void emit_mov_reg_from_gvar(const char* reg, int len, char* name) {
     const char* r = reg_name_for_global(len, name);
     if (r) {
-        printf("  mov %s, %s\n", reg, r);
+        printf("mov %s, %s\n", reg, r);
     } else {
-        printf("  mov %s, ", reg);
+        printf("mov %s, ", reg);
         print_global_ref(len, name);
         printf("\n");
     }
@@ -161,9 +161,9 @@ static void emit_mov_reg_from_gvar(const char* reg, int len, char* name) {
 static void emit_mov_gvar_from_reg(int len, char* name, const char* reg) {
     const char* r = reg_name_for_global(len, name);
     if (r) {
-        printf("  mov %s, %s\n", r, reg);
+        printf("mov %s, %s\n", r, reg);
     } else {
-        printf("  mov ");
+        printf("mov ");
         print_global_ref(len, name);
         printf(", %s\n", reg);
     }
@@ -174,9 +174,9 @@ static void emit_mov_gvar_from_reg(int len, char* name, const char* reg) {
 static void emit_zero_gvar(int len, char* name) {
     const char* r = reg_name_for_global(len, name);
     if (r) {
-        printf("  mov %s, 0\n", r);
+        printf("mov %s, 0\n", r);
     } else {
-        printf("  mov qword ptr ");
+        printf("mov qword ptr ");
         print_global_ref(len, name);
         printf(", 0\n");
     }
@@ -185,7 +185,7 @@ static void emit_zero_gvar(int len, char* name) {
 // プロローグで退避した callee-saved を復元する（復帰経路の直前で呼ぶ）
 static void emit_restore_regs(void) {
     for (int i = 0; i < cg_nregvars; i++) {
-        printf("  mov %s, [rbp-%d]\n",
+        printf("mov %s, [rbp-%d]\n",
             cg_alloc_reg_names[cg_regvars[i].reg], cg_regvars[i].save_offset);
     }
 }
@@ -770,7 +770,7 @@ static bool is_plain_func_name(int len, char* name) {
 // rsp の 16 バイト境界をそろえてから call する。klass があればメソッド呼び出し。
 // mangle が真なら、素の関数のラベルとして接頭辞つきで出す
 static void print_call_target(Class* klass, int len, char* name, bool mangle) {
-    printf("  call ");
+    printf("call ");
     if (klass) {
         print_klass_label(klass);
         printf(".");
@@ -784,17 +784,17 @@ static void print_call_target(Class* klass, int len, char* name, bool mangle) {
 }
 
 static void emit_call_mangled(int label, Class* klass, int len, char* name, bool mangle) {
-    printf("  mov rax, rsp\n");
-    printf("  and rax, 15\n");
-    printf("  jnz .Lcall%d\n", label);
-    printf("  mov rax, 0\n");
+    printf("mov rax, rsp\n");
+    printf("and rax, 15\n");
+    printf("jnz .Lcall%d\n", label);
+    printf("mov rax, 0\n");
     print_call_target(klass, len, name, mangle);
-    printf("  jmp .Lend%d\n", label);
+    printf("jmp .Lend%d\n", label);
     printf(".Lcall%d:\n", label);
-    printf("  sub rsp, 8\n");
-    printf("  mov rax, 0\n");
+    printf("sub rsp, 8\n");
+    printf("mov rax, 0\n");
     print_call_target(klass, len, name, mangle);
-    printf("  add rsp, 8\n");
+    printf("add rsp, 8\n");
     printf(".Lend%d:\n", label);
 }
 
@@ -881,41 +881,41 @@ static void print_func_label_fn(Function* fn) {
 }
 
 static void print_call_target_fn(Function* fn) {
-    printf("  call ");
+    printf("call ");
     print_func_label_fn(fn);
     printf("\n");
 }
 
 // emit_call_mangled の関数渡し版（整列の処理は同じ）
 static void emit_call_func(int label, Function* fn) {
-    printf("  mov rax, rsp\n");
-    printf("  and rax, 15\n");
-    printf("  jnz .Lcall%d\n", label);
-    printf("  mov rax, 0\n");
+    printf("mov rax, rsp\n");
+    printf("and rax, 15\n");
+    printf("jnz .Lcall%d\n", label);
+    printf("mov rax, 0\n");
     print_call_target_fn(fn);
-    printf("  jmp .Lend%d\n", label);
+    printf("jmp .Lend%d\n", label);
     printf(".Lcall%d:\n", label);
-    printf("  sub rsp, 8\n");
-    printf("  mov rax, 0\n");
+    printf("sub rsp, 8\n");
+    printf("mov rax, 0\n");
     print_call_target_fn(fn);
-    printf("  add rsp, 8\n");
+    printf("add rsp, 8\n");
     printf(".Lend%d:\n", label);
 }
 
 // r11 に入っているコードポインタへの間接呼び出し（値経由の呼び出し用）。
 // 境界調整は rax と rsp だけを使い、引数レジスタと r10（環境）・r11 を壊さない
 static void emit_call_reg(int label) {
-    printf("  mov rax, rsp\n");
-    printf("  and rax, 15\n");
-    printf("  jnz .Lcall%d\n", label);
-    printf("  mov rax, 0\n");
-    printf("  call r11\n");
-    printf("  jmp .Lend%d\n", label);
+    printf("mov rax, rsp\n");
+    printf("and rax, 15\n");
+    printf("jnz .Lcall%d\n", label);
+    printf("mov rax, 0\n");
+    printf("call r11\n");
+    printf("jmp .Lend%d\n", label);
     printf(".Lcall%d:\n", label);
-    printf("  sub rsp, 8\n");
-    printf("  mov rax, 0\n");
-    printf("  call r11\n");
-    printf("  add rsp, 8\n");
+    printf("sub rsp, 8\n");
+    printf("mov rax, 0\n");
+    printf("call r11\n");
+    printf("add rsp, 8\n");
     printf(".Lend%d:\n", label);
 }
 
@@ -924,7 +924,7 @@ static void emit_call_reg(int label) {
 // スタック上の引数を arg_regs[offset] から逆順に pop する
 static void pop_args(int n, int offset) {
     for (int i = n - 1; i >= 0; i--) {
-        printf("  pop %s\n", arg_regs[i + offset]);
+        printf("pop %s\n", arg_regs[i + offset]);
     }
 }
 
@@ -949,8 +949,8 @@ static int type_leaf_is_char(Type* t) {
 static void gen_index_addr(Node* node) {
     gen(node->left_child);
     gen(node->right_child);
-    printf("  pop rdi\n");
-    printf("  pop rax\n");
+    printf("pop rdi\n");
+    printf("pop rax\n");
     if (node->left_child->type && node->left_child->type->kind == TY_ARRAY
             && !node->idx_trusted) {
         // 添え字の許可範囲（step 114、step 86 の回り込みを置き換え）:
@@ -967,27 +967,27 @@ static void gen_index_addr(Node* node) {
         long cv;
         if (const_int_value(node->right_child, &cv) && cv >= 0) {
             // 非負の定数添え字: 上限との比較だけでよい
-            printf("  mov rcx, [rax-8]\n");
-            printf("  cmp rdi, rcx\n");
-            printf("  jge __rt_spell_index_error\n");
+            printf("mov rcx, [rax-8]\n");
+            printf("cmp rdi, rcx\n");
+            printf("jge __rt_spell_index_error\n");
         } else {
             int label_pos = new_label();
-            printf("  mov rcx, [rax-8]\n");
-            printf("  test rdi, rdi\n");
-            printf("  jns .Lidxpos%d\n", label_pos);
-            printf("  add rdi, rcx\n");
+            printf("mov rcx, [rax-8]\n");
+            printf("test rdi, rdi\n");
+            printf("jns .Lidxpos%d\n", label_pos);
+            printf("add rdi, rcx\n");
             printf(".Lidxpos%d:\n", label_pos);
-            printf("  cmp rdi, rcx\n");
-            printf("  jae __rt_spell_index_error\n");
+            printf("cmp rdi, rcx\n");
+            printf("jae __rt_spell_index_error\n");
         }
     }
     if (array_elem_size(node->left_child->type) == 1) {
         // [char] は要素が1バイトなので、添え字がそのままバイト
         // オフセットになる（step 104）
-        printf("  add rax, rdi\n");
+        printf("add rax, rdi\n");
     } else {
-        printf("  imul rdi, 8\n");
-        printf("  add rax, rdi\n");
+        printf("imul rdi, 8\n");
+        printf("add rax, rdi\n");
     }
 }
 
@@ -1000,10 +1000,10 @@ static void gen_addr(Node* node) {
         if (reg_name_for_global(node->len, node->name)) {
             error_internal("レジスタ昇格済みグローバルのアドレスは生成できません");
         }
-        printf("  lea rax, ");
+        printf("lea rax, ");
         print_global_ref(node->len, node->name);
         printf("\n");
-        printf("  push rax\n");
+        printf("push rax\n");
         return;
     }
     if (node->kind == ND_LVAR) {
@@ -1016,20 +1016,20 @@ static void gen_addr(Node* node) {
         // rw 引数（step 106）: スロットには呼び出し側のスロットの
         // アドレスが入っているので、それが変数そのもののアドレス
         if (lvar_is_rw_param(node)) {
-            printf("  mov rax, [rbp-%d]\n", node->offset);
-            printf("  push rax\n");
+            printf("mov rax, [rbp-%d]\n", node->offset);
+            printf("push rax\n");
             return;
         }
-        printf("  mov rax, rbp\n");
-        printf("  sub rax, %d\n", node->offset);
-        printf("  push rax\n");
+        printf("mov rax, rbp\n");
+        printf("sub rax, %d\n", node->offset);
+        printf("push rax\n");
         return;
     }
     if (node->kind == ND_CAPVAR) {
         // 環境ポインタ（フレームに退避済み）＋環境内のスロットオフセット
-        printf("  mov rax, [rbp-%d]\n", current_env_offset);
-        printf("  add rax, %d\n", node->offset);
-        printf("  push rax\n");
+        printf("mov rax, [rbp-%d]\n", current_env_offset);
+        printf("add rax, %d\n", node->offset);
+        printf("push rax\n");
         return;
     }
     if (node->kind == ND_UNARY && node->op.unop == OP_DEREF) {
@@ -1038,14 +1038,14 @@ static void gen_addr(Node* node) {
     }
     if (node->kind == ND_INDEX) {
         gen_index_addr(node);
-        printf("  push rax\n");
+        printf("push rax\n");
         return;
     }
     if (node->kind == ND_MEMBER) {
         gen(node->left_child);
-        printf("  pop rax\n");
-        printf("  add rax, %d\n", node->offset);
-        printf("  push rax\n");
+        printf("pop rax\n");
+        printf("add rax, %d\n", node->offset);
+        printf("push rax\n");
         return;
     }
     error_internal("代入の処理で想定外の形式を検出しました");
@@ -1060,17 +1060,17 @@ static void gen_unary(Node* node) {
             break;
         case OP_DEREF:
             gen(node->left_child);
-            printf("  pop rax\n");
-            printf("  mov rax, [rax]\n");
-            printf("  push rax\n");
+            printf("pop rax\n");
+            printf("mov rax, [rax]\n");
+            printf("push rax\n");
             break;
         case OP_NOT:
             gen(node->left_child);
-            printf("  pop rax\n");
-            printf("  cmp rax, 0\n");
-            printf("  sete al\n");
-            printf("  movzb rax, al\n");
-            printf("  push rax\n");
+            printf("pop rax\n");
+            printf("cmp rax, 0\n");
+            printf("sete al\n");
+            printf("movzb rax, al\n");
+            printf("push rax\n");
             break;
         default:
             error_internal("単項演算の処理で想定外の演算子を検出しました");
@@ -1094,47 +1094,47 @@ static void gen_assign(Node* node) {
         // レジスタ割り当て済みの変数への代入（step 111）: アドレス
         // 経由では書けないため、rax 経路で書いてから push する
         gen_rax_assign(node);
-        printf("  push rax\n");
+        printf("push rax\n");
         return;
     }
     gen_addr(node->left_child);
     gen(node->right_child);
-    printf("  pop rdi\n");
-    printf("  pop rax\n");
+    printf("pop rdi\n");
+    printf("pop rax\n");
     if (node->drop_old) {
         // 要素の上書きドロップ（step 101）: 格納の直前に、上書き
         // される要素の現在の値を解放する。右辺は束縛コピー済みで
         // 独立しているため、右辺の評価後に解放しても壊れない
-        printf("  push rdi\n");
-        printf("  push rax\n");
-        printf("  mov rdi, [rax]\n");
+        printf("push rdi\n");
+        printf("push rax\n");
+        printf("mov rdi, [rax]\n");
         emit_free_array_call(node->drop_depth);
-        printf("  pop rax\n");
-        printf("  pop rdi\n");
+        printf("pop rax\n");
+        printf("pop rdi\n");
     }
     if (node->left_child->kind == ND_INDEX && array_elem_size(node->left_child->left_child->type) == 1) {
         // [char] の要素への書き込みは下位1バイトだけ（step 104）
-        printf("  mov byte ptr [rax], dil\n");
+        printf("mov byte ptr [rax], dil\n");
     } else {
-        printf("  mov [rax], rdi\n");
+        printf("mov [rax], rdi\n");
     }
     if (node->multi_move) {
         // ムーブ: 移転元を 0 にする。値は rdi に移っているため、
         // 格納の後で消しても競合しない
         emit_zero_move_src(node->right_child);
     }
-    printf("  push rdi\n");
+    printf("push rdi\n");
 }
 
 static void gen_num(Node* node) {
     if (fits_imm32(node->val)) {
-        printf("  push %ld\n", node->val);
+        printf("push %ld\n", node->val);
         return;
     }
     // push の即値は符号付き 32 ビットまでしか受け付けない。収まらない
     // リテラルは rax に載せてから push する（step 87）
-    printf("  mov rax, %ld\n", node->val);
-    printf("  push rax\n");
+    printf("mov rax, %ld\n", node->val);
+    printf("push rax\n");
 }
 
 static void gen_array(Node* node) {
@@ -1150,26 +1150,26 @@ static void gen_array(Node* node) {
     int es = array_elem_size(node->type);
     int label = new_label();
     if (es == 1) {
-        printf("  mov rdi, %d\n", node->array_len + 16);
+        printf("mov rdi, %d\n", node->array_len + 16);
     } else {
-        printf("  mov rdi, %d\n", 8 * (node->array_len + 2));
+        printf("mov rdi, %d\n", 8 * (node->array_len + 2));
     }
     emit_call(label, NULL, 6, "malloc");
-    printf("  mov rcx, %d\n", node->array_len);
-    printf("  mov [rax], rcx\n");
-    printf("  mov [rax+8], rcx\n");
-    printf("  add rax, 16\n");
+    printf("mov rcx, %d\n", node->array_len);
+    printf("mov [rax], rcx\n");
+    printf("mov [rax+8], rcx\n");
+    printf("add rax, 16\n");
     // 要素の評価の間、先頭ポインタをスタックに退避しておく
-    printf("  push rax\n");
+    printf("push rax\n");
     Node* tail = node->body;
     for (int i = 0; tail; i++) {
         gen(tail);
-        printf("  pop rax\n");
-        printf("  mov rcx, [rsp]\n");
+        printf("pop rax\n");
+        printf("mov rcx, [rsp]\n");
         if (es == 1) {
-            printf("  mov byte ptr [rcx+%d], al\n", i);
+            printf("mov byte ptr [rcx+%d], al\n", i);
         } else {
-            printf("  mov [rcx+%d], rax\n", 8 * i);
+            printf("mov [rcx+%d], rax\n", 8 * i);
         }
         tail = tail->next;
     }
@@ -1180,11 +1180,11 @@ static void gen_index(Node* node) {
     gen_index_addr(node);
     if (array_elem_size(node->left_child->type) == 1) {
         // [char] の要素は1バイトをゼロ拡張して読む（step 104）
-        printf("  movzx rax, byte ptr [rax]\n");
+        printf("movzx rax, byte ptr [rax]\n");
     } else {
-        printf("  mov rax, [rax]\n");
+        printf("mov rax, [rax]\n");
     }
-    printf("  push rax\n");
+    printf("push rax\n");
 }
 
 // 配列への append（step 65）。新しい長さを push して戻る。
@@ -1203,88 +1203,88 @@ static void gen_append(Node* node) {
     int es = array_elem_size(node->left_child->type);
     gen_addr(node->left_child);
     gen(node->args);
-    printf("  pop rdi\n");
-    printf("  pop rax\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  push r14\n");
-    printf("  push r15\n");
-    printf("  mov rbx, rax\n");
-    printf("  mov r12, rdi\n");
-    printf("  mov r13, [rbx]\n");
-    printf("  mov r14, [r13-8]\n");
+    printf("pop rdi\n");
+    printf("pop rax\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("push r15\n");
+    printf("mov rbx, rax\n");
+    printf("mov r12, rdi\n");
+    printf("mov r13, [rbx]\n");
+    printf("mov r14, [r13-8]\n");
     int label = new_label();
-    printf("  cmp r14, [r13-16]\n");
-    printf("  jb .Lappend_fast%d\n", label);
-    printf("  mov r15, [r13-16]\n");
-    printf("  add r15, r15\n");
-    printf("  cmp r15, 8\n");
-    printf("  jae .Lappend_cap%d\n", label);
-    printf("  mov r15, 8\n");
+    printf("cmp r14, [r13-16]\n");
+    printf("jb .Lappend_fast%d\n", label);
+    printf("mov r15, [r13-16]\n");
+    printf("add r15, r15\n");
+    printf("cmp r15, 8\n");
+    printf("jae .Lappend_cap%d\n", label);
+    printf("mov r15, 8\n");
     printf(".Lappend_cap%d:\n", label);
-    printf("  mov rdi, r15\n");
+    printf("mov rdi, r15\n");
     if (es == 8) {
-        printf("  imul rdi, 8\n");
+        printf("imul rdi, 8\n");
     }
-    printf("  add rdi, 16\n");
+    printf("add rdi, 16\n");
     emit_call(new_label(), NULL, 6, "malloc");
-    printf("  mov [rax], r15\n");
-    printf("  mov [rax+8], r14\n");
-    printf("  xor rcx, rcx\n");
+    printf("mov [rax], r15\n");
+    printf("mov [rax+8], r14\n");
+    printf("xor rcx, rcx\n");
     printf(".Lappend_copy%d:\n", label);
-    printf("  cmp rcx, r14\n");
-    printf("  jae .Lappend_copied%d\n", label);
+    printf("cmp rcx, r14\n");
+    printf("jae .Lappend_copied%d\n", label);
     if (es == 1) {
-        printf("  movzx rdx, byte ptr [r13+rcx]\n");
-        printf("  mov byte ptr [rax+rcx+16], dl\n");
+        printf("movzx rdx, byte ptr [r13+rcx]\n");
+        printf("mov byte ptr [rax+rcx+16], dl\n");
     } else {
-        printf("  mov rdx, [r13+rcx*8]\n");
-        printf("  mov [rax+rcx*8+16], rdx\n");
+        printf("mov rdx, [r13+rcx*8]\n");
+        printf("mov [rax+rcx*8+16], rdx\n");
     }
-    printf("  inc rcx\n");
-    printf("  jmp .Lappend_copy%d\n", label);
+    printf("inc rcx\n");
+    printf("jmp .Lappend_copy%d\n", label);
     printf(".Lappend_copied%d:\n", label);
     if (es == 1) {
-        printf("  mov byte ptr [rax+r14+16], r12b\n");
+        printf("mov byte ptr [rax+r14+16], r12b\n");
     } else {
-        printf("  mov [rax+r14*8+16], r12\n");
+        printf("mov [rax+r14*8+16], r12\n");
     }
-    printf("  inc r14\n");
-    printf("  mov [rax+8], r14\n");
-    printf("  add rax, 16\n");
-    printf("  mov [rbx], rax\n");
+    printf("inc r14\n");
+    printf("mov [rax+8], r14\n");
+    printf("add rax, 16\n");
+    printf("mov [rbx], rax\n");
     if (node->append_free_old) {
         // 成長で要らなくなった古いブロックだけを解放する（step 101。
         // 浅い解放: 要素は新しいブロックへ移し済みで、所有も移って
         // いる）。r13 は古いブロックの要素0の位置
-        printf("  lea rdi, [r13-16]\n");
+        printf("lea rdi, [r13-16]\n");
         emit_call(new_label(), NULL, 4, "free");
     }
-    printf("  jmp .Lappend_done%d\n", label);
+    printf("jmp .Lappend_done%d\n", label);
     printf(".Lappend_fast%d:\n", label);
     if (es == 1) {
-        printf("  mov byte ptr [r13+r14], r12b\n");
+        printf("mov byte ptr [r13+r14], r12b\n");
     } else {
-        printf("  mov [r13+r14*8], r12\n");
+        printf("mov [r13+r14*8], r12\n");
     }
-    printf("  inc r14\n");
-    printf("  mov [r13-8], r14\n");
+    printf("inc r14\n");
+    printf("mov [r13-8], r14\n");
     printf(".Lappend_done%d:\n", label);
-    printf("  mov rax, r14\n");
-    printf("  pop r15\n");
-    printf("  pop r14\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  push rax\n");
+    printf("mov rax, r14\n");
+    printf("pop r15\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("push rax\n");
 }
 
 static void gen_len(Node* node) {
     gen(node->left_child);
-    printf("  pop rax\n");
-    printf("  mov rax, [rax-8]\n");
-    printf("  push rax\n");
+    printf("pop rax\n");
+    printf("mov rax, [rax-8]\n");
+    printf("push rax\n");
 }
 
 // [fill; n] の fill の型が配列の場合の生成（step 82 でリテラル形に
@@ -1304,54 +1304,54 @@ static void gen_newarray_fresh(Node* node) {
     if (depth > 0) {
         depth--;
     }
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  push r14\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
     gen(node->left_child);
     gen(node->right_child);
-    printf("  pop rax\n");
+    printf("pop rax\n");
     // 負の長さは空配列として扱う（そのまま確保サイズの計算へ入れると
     // ヘッダの書き込みが確保領域を超えるため。step 82 で追加）
     int clamp_label = new_label();
-    printf("  cmp rax, 0\n");
-    printf("  jge .Lend%d\n", clamp_label);
-    printf("  mov rax, 0\n");
+    printf("cmp rax, 0\n");
+    printf("jge .Lend%d\n", clamp_label);
+    printf("mov rax, 0\n");
     printf(".Lend%d:\n", clamp_label);
-    printf("  push rax\n");
-    printf("  add rax, 2\n");
-    printf("  imul rax, 8\n");
-    printf("  mov rdi, rax\n");
+    printf("push rax\n");
+    printf("add rax, 2\n");
+    printf("imul rax, 8\n");
+    printf("mov rdi, rax\n");
     int label = new_label();
     emit_call(label, NULL, 6, "malloc");
-    printf("  pop r12\n");
+    printf("pop r12\n");
     // ブロックは [cap][len][要素...]（step 65）。生成時は cap = len
-    printf("  mov [rax], r12\n");
-    printf("  mov [rax+8], r12\n");
-    printf("  pop rbx\n");
-    printf("  add rax, 16\n");
-    printf("  mov r13, rax\n");
-    printf("  mov r14, rax\n");
+    printf("mov [rax], r12\n");
+    printf("mov [rax+8], r12\n");
+    printf("pop rbx\n");
+    printf("add rax, 16\n");
+    printf("mov r13, rax\n");
+    printf("mov r14, rax\n");
     label = new_label();
     printf(".Lbegin%d:\n", label);
-    printf("  cmp r12, 0\n");
-    printf("  jle .Lend%d\n", label);
-    printf("  mov rdi, rbx\n");
-    printf("  mov rsi, %d\n", depth);
-    printf("  mov rdx, %d\n", type_leaf_is_char(node->left_child->type));
+    printf("cmp r12, 0\n");
+    printf("jle .Lend%d\n", label);
+    printf("mov rdi, rbx\n");
+    printf("mov rsi, %d\n", depth);
+    printf("mov rdx, %d\n", type_leaf_is_char(node->left_child->type));
     int call_label = new_label();
     emit_call(call_label, NULL, 21, "__rt_spell_copy_array");
-    printf("  mov [r13], rax\n");
-    printf("  add r13, 8\n");
-    printf("  sub r12, 1\n");
-    printf("  jmp .Lbegin%d\n", label);
+    printf("mov [r13], rax\n");
+    printf("add r13, 8\n");
+    printf("sub r12, 1\n");
+    printf("jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
-    printf("  mov rax, r14\n");
-    printf("  pop r14\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  push rax\n");
+    printf("mov rax, r14\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("push rax\n");
 }
 
 static void gen_newarray(Node* node) {
@@ -1364,44 +1364,44 @@ static void gen_newarray(Node* node) {
     int label = new_label();
     gen(node->left_child);
     gen(node->right_child);
-    printf("  pop rax\n");
+    printf("pop rax\n");
     // 負の長さは空配列として扱う（gen_newarray_fresh と同じ。step 82）
-    printf("  cmp rax, 0\n");
-    printf("  jge .Lend%d\n", label);
-    printf("  mov rax, 0\n");
+    printf("cmp rax, 0\n");
+    printf("jge .Lend%d\n", label);
+    printf("mov rax, 0\n");
     printf(".Lend%d:\n", label);
     label = new_label();
-    printf("  push rax\n");
+    printf("push rax\n");
     if (es == 1) {
-        printf("  add rax, 16\n");
+        printf("add rax, 16\n");
     } else {
-        printf("  add rax, 2\n");
-        printf("  imul rax, 8\n");
+        printf("add rax, 2\n");
+        printf("imul rax, 8\n");
     }
-    printf("  mov rdi, rax\n");
-    printf("  mov rdi, rax\n");
+    printf("mov rdi, rax\n");
+    printf("mov rdi, rax\n");
     emit_call(label, NULL, 6, "malloc");
-    printf("  pop rcx\n");
+    printf("pop rcx\n");
     // ブロックは [cap][len][要素...]（step 65）。生成時は cap = len
-    printf("  mov [rax], rcx\n");
-    printf("  mov [rax+8], rcx\n");
-    printf("  pop rsi\n");
-    printf("  add rax, 16\n");
-    printf("  push rax\n");
+    printf("mov [rax], rcx\n");
+    printf("mov [rax+8], rcx\n");
+    printf("pop rsi\n");
+    printf("add rax, 16\n");
+    printf("push rax\n");
     label = new_label();
-    printf("  mov rdx, rax\n");
+    printf("mov rdx, rax\n");
     printf(".Lbegin%d:\n", label);
-    printf("  cmp rcx, 0\n");
-    printf("  je .Lend%d\n", label);
+    printf("cmp rcx, 0\n");
+    printf("je .Lend%d\n", label);
     if (es == 1) {
-        printf("  mov byte ptr [rdx], sil\n");
-        printf("  add rdx, 1\n");
+        printf("mov byte ptr [rdx], sil\n");
+        printf("add rdx, 1\n");
     } else {
-        printf("  mov [rdx], rsi\n");
-        printf("  add rdx, 8\n");
+        printf("mov [rdx], rsi\n");
+        printf("add rdx, 8\n");
     }
-    printf("  sub rcx, 1\n");
-    printf("  jmp .Lbegin%d\n", label);
+    printf("sub rcx, 1\n");
+    printf("jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
 }
 
@@ -1428,13 +1428,13 @@ static bool arg_is_leaf(Node* arg) {
 
 static void emit_leaf_to_reg(Node* arg, char* reg) {
     if (arg->kind == ND_NUM) {
-        printf("  mov %s, %ld\n", reg, arg->val);
+        printf("mov %s, %ld\n", reg, arg->val);
     } else if (arg->kind == ND_LVAR) {
         emit_mov_reg_from_var(reg, arg->offset);
         if (lvar_is_rw_param(arg)) {
             // rw 引数（step 106）: 値そのものを渡す場面では
             // 呼び出し側のスロットを辿って読む
-            printf("  mov %s, [%s]\n", reg, reg);
+            printf("mov %s, [%s]\n", reg, reg);
         }
     } else {
         emit_mov_reg_from_gvar(reg, arg->len, arg->name);
@@ -1462,7 +1462,7 @@ static void gen_call_args(Node* args, int n, int offset) {
     }
     if (n == 1) {
         gen_rax(args);
-        printf("  mov %s, rax\n", arg_regs[offset]);
+        printf("mov %s, rax\n", arg_regs[offset]);
         return;
     }
     Node* last = args;
@@ -1474,7 +1474,7 @@ static void gen_call_args(Node* args, int n, int offset) {
     }
     gen_rax(last);
     pop_args(n - 1, offset);
-    printf("  mov %s, rax\n", arg_regs[offset + n - 1]);
+    printf("mov %s, rax\n", arg_regs[offset + n - 1]);
 }
 
 // __init__ の本体が「self.<フィールド> = 引数かリテラル」という代入文
@@ -1533,12 +1533,12 @@ static void gen_construct_stores(Node* node) {
         Node* rhs = st->right_child;
         int foff = st->left_child->offset;
         if (rhs->kind == ND_LVAR) {
-            printf("  mov [rdi + %d], %s\n", foff, arg_regs[rhs->offset / 8 - 1]);
+            printf("mov [rdi + %d], %s\n", foff, arg_regs[rhs->offset / 8 - 1]);
         } else if (fits_imm32(rhs->val)) {
-            printf("  mov qword ptr [rdi + %d], %ld\n", foff, rhs->val);
+            printf("mov qword ptr [rdi + %d], %ld\n", foff, rhs->val);
         } else {
             gen_rax_num(rhs);
-            printf("  mov [rdi + %d], rax\n", foff);
+            printf("mov [rdi + %d], rax\n", foff);
         }
     }
 }
@@ -1563,16 +1563,16 @@ static void gen_construct(Node* node) {
         if (!inlined) {
             error_plain("内部エラー: ビュー構築の対象が自明な__init__ではありません");
         }
-        printf("  lea rdi, [rbp-%d]\n", node->view_off);
+        printf("lea rdi, [rbp-%d]\n", node->view_off);
         pop_args(args_cnt, 1);
         // ヒープ構築（calloc）と同じ初期状態にするため、全
         // フィールドを先にゼロで埋める。__init__ が代入しない
         // フィールドは 0 のままになる
         for (Field* f = node->klass->fields; f; f = f->next) {
-            printf("  mov qword ptr [rdi + %d], 0\n", f->offset);
+            printf("mov qword ptr [rdi + %d], 0\n", f->offset);
         }
         gen_construct_stores(node);
-        printf("  push rdi\n");
+        printf("push rdi\n");
         return;
     }
     int size = 0;
@@ -1583,16 +1583,16 @@ static void gen_construct(Node* node) {
         size = 8;
     }
     int label = new_label();
-    printf("  mov rdi, 1\n");
-    printf("  mov rsi, %d\n", size);
+    printf("mov rdi, 1\n");
+    printf("mov rsi, %d\n", size);
     emit_call(label, NULL, 6, "calloc");
-    printf("  mov rdi, rax\n");
+    printf("mov rdi, rax\n");
     pop_args(args_cnt, 1);
     if (inlined) {
         // calloc のゼロ埋めの上に __init__ の代入文をそのまま書き込む
         gen_construct_stores(node);
     }
-    printf("  push rdi\n");
+    printf("push rdi\n");
     if (node->func && !inlined) {
         emit_call_func(new_label(), node->func);
     }
@@ -1618,8 +1618,8 @@ static void gen_funcall(Node* node) {
     if (node->lit_id > 0) {
         // 共有リテラル（step 104）: 構築せず、静的な共有
         // インスタンスへの参照をそのまま返す
-        printf("  lea rax, [rip + __spell_lit_%d]\n", node->lit_id);
-        printf("  push rax\n");
+        printf("lea rax, [rip + __spell_lit_%d]\n", node->lit_id);
+        printf("push rax\n");
         return;
     }
     if (node->klass) {
@@ -1637,7 +1637,7 @@ static void gen_funcall(Node* node) {
         gen_call_args(node->args, args_cnt, 0);
         char* rt = builtin_rt_name(node->builtin);
         emit_call(label, NULL, (int)strlen(rt), rt);
-        printf("  push rax\n");
+        printf("push rax\n");
         return;
     }
     int label = new_label();
@@ -1659,17 +1659,17 @@ static void gen_funcall(Node* node) {
         emit_call_mangled(label, NULL, node->len, node->name,
                           is_plain_func_name(node->len, node->name));
         if (node->len == 7 && (!memcmp(node->name, "getchar", 7) || !memcmp(node->name, "putchar", 7))) {
-            printf("  movsxd rax, eax\n");
+            printf("movsxd rax, eax\n");
         }
     }
-    printf("  push rax\n");
+    printf("push rax\n");
 }
 
 // 関数値の組（[0]=コード、[8]=環境ポインタ）をヒープに作って push する
 static void gen_funcref(Node* node) {
-    printf("  mov rdi, 16\n");
+    printf("mov rdi, 16\n");
     emit_call(new_label(), NULL, 6, "malloc");
-    printf("  lea rcx, [rip + ");
+    printf("lea rcx, [rip + ");
     if (node->func) {
         print_func_label_fn(node->func);
     } else if (is_plain_func_name(node->len, node->name)) {
@@ -1678,9 +1678,9 @@ static void gen_funcref(Node* node) {
         printf("%.*s", node->len, node->name);
     }
     printf("]\n");
-    printf("  mov [rax], rcx\n");
-    printf("  mov qword ptr [rax + 8], 0\n");
-    printf("  push rax\n");
+    printf("mov [rax], rcx\n");
+    printf("mov qword ptr [rax + 8], 0\n");
+    printf("push rax\n");
 }
 
 // ラムダ式: 組と環境を1つのブロックに確保する（[0]=コード、[8]=環境、
@@ -1696,28 +1696,28 @@ static void gen_lambda(Node* node) {
         ncaptures++;
     }
     if (ncaptures == 0) {
-        printf("  mov rdi, 16\n");
+        printf("mov rdi, 16\n");
         emit_call(new_label(), NULL, 6, "malloc");
-        printf("  lea rcx, [rip + ");
+        printf("lea rcx, [rip + ");
         print_func_label_fn(node->func);
         printf("]\n");
-        printf("  mov [rax], rcx\n");
-        printf("  mov qword ptr [rax + 8], 0\n");
-        printf("  push rax\n");
+        printf("mov [rax], rcx\n");
+        printf("mov qword ptr [rax + 8], 0\n");
+        printf("push rax\n");
         return;
     }
-    printf("  mov rdi, %d\n", 16 + 8 * ncaptures);
+    printf("mov rdi, %d\n", 16 + 8 * ncaptures);
     emit_call(new_label(), NULL, 6, "malloc");
-    printf("  lea rcx, [rip + ");
+    printf("lea rcx, [rip + ");
     print_func_label_fn(node->func);
     printf("]\n");
-    printf("  mov [rax], rcx\n");
-    printf("  lea rcx, [rax + 16]\n");
-    printf("  mov [rax + 8], rcx\n");
+    printf("mov [rax], rcx\n");
+    printf("lea rcx, [rax + 16]\n");
+    printf("mov [rax + 8], rcx\n");
     for (Capture* c = node->captures; c; c = c->next) {
         if (c->src_is_env) {
-            printf("  mov rcx, [rbp-%d]\n", current_env_offset);
-            printf("  mov rcx, [rcx + %d]\n", c->src_offset);
+            printf("mov rcx, [rbp-%d]\n", current_env_offset);
+            printf("mov rcx, [rcx + %d]\n", c->src_offset);
         } else {
             emit_mov_reg_from_var("rcx", c->src_offset);
             // rw 引数の捕捉（step 106）: スロットには呼び出し側の
@@ -1728,24 +1728,24 @@ static void gen_lambda(Node* node) {
                     && c->src_offset / 8 - 1 < cg_current_fn->nparams
                     && c->src_offset / 8 - 1 < 6
                     && cg_current_fn->param_borrow[c->src_offset / 8 - 1] == BORROW_RW) {
-                printf("  mov rcx, [rcx]\n");
+                printf("mov rcx, [rcx]\n");
             }
         }
         if (c->type && c->type->kind == TY_ARRAY) {
             // キャプチャの束縛コピー（step 96）: 配列は値コピーの
             // 中身も独立させる。組のポインタ（rax）は呼び出しの間
             // スタックへ退避する
-            printf("  push rax\n");
-            printf("  mov rdi, rcx\n");
-            printf("  mov rsi, %d\n", copy_depth(c->type));
-            printf("  mov rdx, %d\n", type_leaf_is_char(c->type));
+            printf("push rax\n");
+            printf("mov rdi, rcx\n");
+            printf("mov rsi, %d\n", copy_depth(c->type));
+            printf("mov rdx, %d\n", type_leaf_is_char(c->type));
             emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
-            printf("  mov rcx, rax\n");
-            printf("  pop rax\n");
+            printf("mov rcx, rax\n");
+            printf("pop rax\n");
         }
-        printf("  mov [rax + %d], rcx\n", 16 + c->env_offset);
+        printf("mov [rax + %d], rcx\n", 16 + c->env_offset);
     }
-    printf("  push rax\n");
+    printf("push rax\n");
 }
 
 // 値経由の呼び出し: 組からコードと環境を取り、環境は r10 で渡す
@@ -1759,24 +1759,24 @@ static void gen_vcall(Node* node) {
         error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
     }
     gen_call_args(node->args, args_cnt, 0);
-    printf("  pop rax\n");
-    printf("  mov r11, [rax]\n");
-    printf("  mov r10, [rax + 8]\n");
+    printf("pop rax\n");
+    printf("mov r11, [rax]\n");
+    printf("mov r10, [rax + 8]\n");
     emit_call_reg(new_label());
-    printf("  push rax\n");
+    printf("push rax\n");
 }
 
 static void gen_member(Node* node) {
     gen(node->left_child);
     if (node->func) {
-        printf("  pop rdi\n");
+        printf("pop rdi\n");
         emit_call_func(new_label(), node->func);
-        printf("  push rax\n");
+        printf("push rax\n");
         return;
     }
-    printf("  pop rax\n");
-    printf("  mov rax, [rax + %d]\n", node->offset);
-    printf("  push rax\n");
+    printf("pop rax\n");
+    printf("mov rax, [rax + %d]\n", node->offset);
+    printf("push rax\n");
 }
 
 static void gen_mcall(Node* node) {
@@ -1789,9 +1789,9 @@ static void gen_mcall(Node* node) {
         error_plain("メソッドに渡せる引数は5個までですが、%d個が指定されています", args_cnt);
     }
     gen_call_args(node->args, args_cnt, 1);
-    printf("  pop rdi\n");
+    printf("pop rdi\n");
     emit_call_func(new_label(), node->func);
-    printf("  push rax\n");
+    printf("push rax\n");
 }
 
 // `/` と `%` は Python 式（床除算、剰余は除数と同じ符号）。
@@ -1799,15 +1799,15 @@ static void gen_mcall(Node* node) {
 // 呼び出し時点のレジスタ: rax = 商、rdx = 剰余、rdi = 除数。
 static void emit_divmod_adjust(bool is_mod) {
     int label = new_label();
-    printf("  test rdx, rdx\n");
-    printf("  je .Ldivmod%d\n", label);
-    printf("  mov rcx, rdx\n");
-    printf("  xor rcx, rdi\n");
-    printf("  jns .Ldivmod%d\n", label);
+    printf("test rdx, rdx\n");
+    printf("je .Ldivmod%d\n", label);
+    printf("mov rcx, rdx\n");
+    printf("xor rcx, rdi\n");
+    printf("jns .Ldivmod%d\n", label);
     if (is_mod) {
-        printf("  add rdx, rdi\n");
+        printf("add rdx, rdi\n");
     } else {
-        printf("  sub rax, 1\n");
+        printf("sub rax, 1\n");
     }
     printf(".Ldivmod%d:\n", label);
 }
@@ -1827,7 +1827,7 @@ static bool fits_imm32(long val) {
 
 static void gen_rax_num(Node* node) {
     // mov の即値は 64 ビットまで載るので、大きさによらず直接出せる
-    printf("  mov rax, %ld\n", node->val);
+    printf("mov rax, %ld\n", node->val);
 }
 
 static void gen_rax_var(Node* node) {
@@ -1835,17 +1835,17 @@ static void gen_rax_var(Node* node) {
         const char* r = reg_name_for_offset(node->offset);
         if (r && !lvar_is_rw_param(node)) {
             // レジスタ割り当て済みの変数（step 111）: 値はレジスタにある
-            printf("  mov rax, %s\n", r);
+            printf("mov rax, %s\n", r);
             if (node->move_read) {
                 emit_zero_move_src(node);
             }
             return;
         }
-        printf("  mov rax, [rbp-%d]\n", node->offset);
+        printf("mov rax, [rbp-%d]\n", node->offset);
         if (lvar_is_rw_param(node)) {
             // rw 引数（step 106）: スロットの値は呼び出し側の
             // スロットのアドレスなので、もう一段辿る
-            printf("  mov rax, [rax]\n");
+            printf("mov rax, [rax]\n");
         }
         if (node->move_read) {
             // last-use ムーブ（step 102）: 値を読んだ直後に
@@ -1862,8 +1862,8 @@ static void gen_rax_var(Node* node) {
         return;
     }
     // ND_CAPVAR: フレームに退避済みの環境ポインタ経由で読む
-    printf("  mov rax, [rbp-%d]\n", current_env_offset);
-    printf("  mov rax, [rax + %d]\n", node->offset);
+    printf("mov rax, [rbp-%d]\n", current_env_offset);
+    printf("mov rax, [rax + %d]\n", node->offset);
 }
 
 // __rt_spell_copy_array の深さ引数: 配列の入れ子段数 - 1
@@ -1879,7 +1879,7 @@ static int copy_depth(Type* t) {
 // （要素0の位置。0 なら何もしない）を深さ depth で解放する
 // 呼び出しを出す。深さの規約は束縛コピーと同じ（段数 - 1）
 static void emit_free_array_call(int depth) {
-    printf("  mov rsi, %d\n", depth);
+    printf("mov rsi, %d\n", depth);
     emit_call(new_label(), NULL, 21, "__rt_spell_free_array");
     cg_used_free_array = 1;
 }
@@ -1956,9 +1956,9 @@ static void cg_scope_pop_emit() {
 // 置き換える。深さは型検査が付けた静的な型から決める
 static void gen_rax_copy(Node* node) {
     gen_rax(node->left_child);
-    printf("  mov rdi, rax\n");
-    printf("  mov rsi, %d\n", copy_depth(node->type));
-    printf("  mov rdx, %d\n", type_leaf_is_char(node->type));
+    printf("mov rdi, rax\n");
+    printf("mov rsi, %d\n", copy_depth(node->type));
+    printf("mov rdx, %d\n", type_leaf_is_char(node->type));
     emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
 }
 
@@ -1975,32 +1975,32 @@ static void gen_rax_minmax(Node* node) {
     int tmp = node->offset + 8;
     Node* arg = node->args;
     gen_rax(arg);
-    printf("  mov [rbp-%d], rax\n", cur);
+    printf("mov [rbp-%d], rax\n", cur);
     for (arg = arg->next; arg; arg = arg->next) {
         gen_rax(arg);
-        printf("  mov [rbp-%d], rax\n", tmp);
+        printf("mov [rbp-%d], rax\n", tmp);
         if (node->func) {
             if (node->val) {
-                printf("  mov rdi, [rbp-%d]\n", tmp);
-                printf("  mov rsi, [rbp-%d]\n", cur);
+                printf("mov rdi, [rbp-%d]\n", tmp);
+                printf("mov rsi, [rbp-%d]\n", cur);
             } else {
-                printf("  mov rdi, [rbp-%d]\n", cur);
-                printf("  mov rsi, [rbp-%d]\n", tmp);
+                printf("mov rdi, [rbp-%d]\n", cur);
+                printf("mov rsi, [rbp-%d]\n", tmp);
             }
             emit_call_func(new_label(), node->func);
-            printf("  test rax, rax\n");
-            printf("  mov rax, [rbp-%d]\n", cur);
-            printf("  cmovne rax, [rbp-%d]\n", tmp);
-            printf("  mov [rbp-%d], rax\n", cur);
+            printf("test rax, rax\n");
+            printf("mov rax, [rbp-%d]\n", cur);
+            printf("cmovne rax, [rbp-%d]\n", tmp);
+            printf("mov [rbp-%d], rax\n", cur);
         } else {
-            printf("  mov rax, [rbp-%d]\n", cur);
-            printf("  mov rcx, [rbp-%d]\n", tmp);
-            printf("  cmp rcx, rax\n");
+            printf("mov rax, [rbp-%d]\n", cur);
+            printf("mov rcx, [rbp-%d]\n", tmp);
+            printf("cmp rcx, rax\n");
             printf(node->val ? "  cmovl rax, rcx\n" : "  cmovg rax, rcx\n");
-            printf("  mov [rbp-%d], rax\n", cur);
+            printf("mov [rbp-%d], rax\n", cur);
         }
     }
-    printf("  mov rax, [rbp-%d]\n", cur);
+    printf("mov rax, [rbp-%d]\n", cur);
 }
 
 static void gen_rax_assign(Node* node) {
@@ -2015,10 +2015,10 @@ static void gen_rax_assign(Node* node) {
             // 付け替えドロップ（step 101）: 格納の直前に、スロットの
             // 現在の値を解放する。右辺は評価済みで rax にあり、
             // 束縛コピーで独立しているため解放と競合しない
-            printf("  push rax\n");
+            printf("push rax\n");
             emit_mov_reg_from_var("rdi", left->offset);
             emit_free_array_call(node->drop_depth);
-            printf("  pop rax\n");
+            printf("pop rax\n");
         }
         emit_mov_var_from_reg(left->offset, "rax");
         if (node->multi_move) {
@@ -2036,10 +2036,10 @@ static void gen_rax_assign(Node* node) {
             // .bss の 0 で、解放ヘルパは何もしない。昇格した
             // グローバル（step 113）では現在の値をレジスタから
             // 読む（.bss 側は古い値のままなので読んではいけない）
-            printf("  push rax\n");
+            printf("push rax\n");
             emit_mov_reg_from_gvar("rdi", left->len, left->name);
             emit_free_array_call(node->drop_depth);
-            printf("  pop rax\n");
+            printf("pop rax\n");
         }
         emit_mov_gvar_from_reg(left->len, left->name, "rax");
         if (node->multi_move) {
@@ -2052,7 +2052,7 @@ static void gen_rax_assign(Node* node) {
     // 左辺のアドレス計算が右辺より先に走る評価順も従来どおり
     // ponytail: 複雑な左辺の rax 化は次ステップ送り
     gen_assign(node);
-    printf("  pop rax\n");
+    printf("pop rax\n");
 }
 
 static void gen_rax_return(Node* node) {
@@ -2067,17 +2067,17 @@ static void gen_rax_return(Node* node) {
         // （step 102）: 戻り値を退避してから、有効なスコープの
         // 変数を内側から順に解放し、関数のドロップ対象スロットを
         // 全て解放する
-        printf("  push rax\n");
+        printf("push rax\n");
         emit_scopes_above(0);
         if (cg_current_fn && cg_current_fn->drop_vars) {
             emit_exit_drops(cg_current_fn);
         }
-        printf("  pop rax\n");
+        printf("pop rax\n");
     }
     emit_restore_regs();
-    printf("  mov rsp, rbp\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("mov rsp, rbp\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 // 分岐の本体がブロックでない単文で、スコープの解放を持つ場合の
@@ -2090,23 +2090,23 @@ static void gen_rax_branch(Node* child) {
     }
     cg_scope_push(child->scope_drops);
     gen_rax(child);
-    printf("  push rax\n");
+    printf("push rax\n");
     cg_scope_pop_emit();
-    printf("  pop rax\n");
+    printf("pop rax\n");
 }
 
 static void gen_rax_if(Node* node) {
     int label = new_label();
     gen_rax(node->cond);
-    printf("  cmp rax, 0\n");
-    printf("  je .Lelse%d\n", label);
+    printf("cmp rax, 0\n");
+    printf("je .Lelse%d\n", label);
     gen_rax_branch(node->then);
-    printf("  jmp .Lend%d\n", label);
+    printf("jmp .Lend%d\n", label);
     printf(".Lelse%d:\n", label);
     if (node->els) {
         gen_rax_branch(node->els);
     } else {
-        printf("  mov rax, 0\n");
+        printf("mov rax, 0\n");
     }
     printf(".Lend%d:\n", label);
 }
@@ -2122,8 +2122,8 @@ static void gen_rax_while(Node* node) {
     printf(".Lbegin%d:\n", label);
     printf(".Lcont%d:\n", label);
     gen_rax(node->cond);
-    printf("  cmp rax, 0\n");
-    printf("  je .Lend%d\n", label);
+    printf("cmp rax, 0\n");
+    printf("je .Lend%d\n", label);
     if (node->then && node->then->scope_drops && node->then->kind != ND_BLOCK) {
         // 本体がブロックでない単文のスコープ解放（step 102）。
         // ブロックの場合は gen_discard が自分で面倒を見る
@@ -2136,9 +2136,9 @@ static void gen_rax_while(Node* node) {
     break_label = saved_break;
     continue_label = saved_continue;
     loop_scope_depth = saved_loop_depth;
-    printf("  jmp .Lbegin%d\n", label);
+    printf("jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
-    printf("  mov rax, 0\n");
+    printf("mov rax, 0\n");
 }
 
 static void gen_rax_block(Node* node) {
@@ -2157,14 +2157,14 @@ static void gen_rax_block(Node* node) {
         // 複数代入の事後解放（step 101 残件）とブロック終了ドロップ
         // （step 102）: ブロックの値は rax にある最後の束縛の値
         // なので、退避してから解放を生成する
-        printf("  push rax\n");
+        printf("push rax\n");
         for (Node* f = node->drop_frees; f; f = f->next) {
             gen_discard(f);
         }
         if (node->scope_drops) {
             cg_scope_pop_emit();
         }
-        printf("  pop rax\n");
+        printf("pop rax\n");
     }
 }
 
@@ -2174,33 +2174,33 @@ static void gen_rax_block(Node* node) {
 static void emit_binop_operand(BinOp op, char* operand) {
     switch (op) {
         case OP_ADD:
-            printf("  add rax, %s\n", operand);
+            printf("add rax, %s\n", operand);
             break;
         case OP_SUB:
-            printf("  sub rax, %s\n", operand);
+            printf("sub rax, %s\n", operand);
             break;
         case OP_MUL:
-            printf("  imul rax, %s\n", operand);
+            printf("imul rax, %s\n", operand);
             break;
         case OP_EQ:
-            printf("  cmp rax, %s\n", operand);
-            printf("  sete al\n");
-            printf("  movzb rax, al\n");
+            printf("cmp rax, %s\n", operand);
+            printf("sete al\n");
+            printf("movzb rax, al\n");
             break;
         case OP_NE:
-            printf("  cmp rax, %s\n", operand);
-            printf("  setne al\n");
-            printf("  movzb rax, al\n");
+            printf("cmp rax, %s\n", operand);
+            printf("setne al\n");
+            printf("movzb rax, al\n");
             break;
         case OP_LT:
-            printf("  cmp rax, %s\n", operand);
-            printf("  setl al\n");
-            printf("  movzb rax, al\n");
+            printf("cmp rax, %s\n", operand);
+            printf("setl al\n");
+            printf("movzb rax, al\n");
             break;
         case OP_LE:
-            printf("  cmp rax, %s\n", operand);
-            printf("  setle al\n");
-            printf("  movzb rax, al\n");
+            printf("cmp rax, %s\n", operand);
+            printf("setle al\n");
+            printf("movzb rax, al\n");
             break;
         default:
             error_internal("二項演算の処理で想定外の演算子を検出しました");
@@ -2212,29 +2212,29 @@ static void gen_rax_binop(Node* node) {
     if (node->op.binop == OP_AND) {
         int label = new_label();
         gen_rax(node->left_child);
-        printf("  cmp rax, 0\n");
-        printf("  je .Lfalse%d\n", label);
+        printf("cmp rax, 0\n");
+        printf("je .Lfalse%d\n", label);
         gen_rax(node->right_child);
-        printf("  cmp rax, 0\n");
-        printf("  je .Lfalse%d\n", label);
-        printf("  mov rax, 1\n");
-        printf("  jmp .Lend%d\n", label);
+        printf("cmp rax, 0\n");
+        printf("je .Lfalse%d\n", label);
+        printf("mov rax, 1\n");
+        printf("jmp .Lend%d\n", label);
         printf(".Lfalse%d:\n", label);
-        printf("  mov rax, 0\n");
+        printf("mov rax, 0\n");
         printf(".Lend%d:\n", label);
         return;
     } else if (node->op.binop == OP_OR) {
         int label = new_label();
         gen_rax(node->left_child);
-        printf("  cmp rax, 0\n");
-        printf("  jne .Ltrue%d\n", label);
+        printf("cmp rax, 0\n");
+        printf("jne .Ltrue%d\n", label);
         gen_rax(node->right_child);
-        printf("  cmp rax, 0\n");
-        printf("  jne .Ltrue%d\n", label);
-        printf("  mov rax, 0\n");
-        printf("  jmp .Lend%d\n", label);
+        printf("cmp rax, 0\n");
+        printf("jne .Ltrue%d\n", label);
+        printf("mov rax, 0\n");
+        printf("jmp .Lend%d\n", label);
         printf(".Ltrue%d:\n", label);
-        printf("  mov rax, 1\n");
+        printf("mov rax, 1\n");
         printf(".Lend%d:\n", label);
         return;
     }
@@ -2264,55 +2264,55 @@ static void gen_rax_binop(Node* node) {
         return;
     }
     if (divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
-        printf("  mov rdi, %ld\n", right->val);
+        printf("mov rdi, %ld\n", right->val);
     } else if (divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
         emit_mov_reg_from_var("rdi", right->offset);
     } else {
         // 一般形: 左辺を退避してから右辺を評価し、rcx へ移す
-        printf("  push rax\n");
+        printf("push rax\n");
         gen_rax(right);
-        printf("  mov rcx, rax\n");
-        printf("  pop rax\n");
+        printf("mov rcx, rax\n");
+        printf("pop rax\n");
         if (!divmod) {
             emit_binop_operand(node->op.binop, "rcx");
             return;
         }
-        printf("  mov rdi, rcx\n");
+        printf("mov rdi, rcx\n");
     }
     // ここへ来るのは除算・剰余だけ。除数は rdi にあり、rax が被除数
-    printf("  cqo\n");
-    printf("  idiv rdi\n");
+    printf("cqo\n");
+    printf("idiv rdi\n");
     emit_divmod_adjust(node->op.binop == OP_MOD);
     if (node->op.binop == OP_MOD) {
-        printf("  mov rax, rdx\n");
+        printf("mov rax, rdx\n");
     }
 }
 
 // int → inf の変換（step 112）: ±INF へのクランプ。rcx を壊す
 static void gen_rax_widen(Node* node) {
     gen_rax(node->left_child);
-    printf("  mov rcx, %ld\n", SPELL_INF_VALUE);
-    printf("  cmp rax, rcx\n");
-    printf("  cmovg rax, rcx\n");
-    printf("  neg rcx\n");
-    printf("  cmp rax, rcx\n");
-    printf("  cmovl rax, rcx\n");
+    printf("mov rcx, %ld\n", SPELL_INF_VALUE);
+    printf("cmp rax, rcx\n");
+    printf("cmovg rax, rcx\n");
+    printf("neg rcx\n");
+    printf("cmp rax, rcx\n");
+    printf("cmovl rax, rcx\n");
 }
 
 // 有限値同士の add / sub の結果を ±INF へ潰すクランプ。
 // |a|, |b| <= INF - 1 のため |結果| <= 2^63 - 2 で、int64 の
 // オーバーフローは起きない。rax = 結果、r8 を壊す
 static void emit_sat_clamp(int label) {
-    printf("  mov r8, %ld\n", SPELL_INF_VALUE);
-    printf("  cmp rax, r8\n");
-    printf("  jg .Lsatpos%d\n", label);
-    printf("  neg r8\n");
-    printf("  cmp rax, r8\n");
-    printf("  jge .Lsatdone%d\n", label);
-    printf("  mov rax, r8\n");
-    printf("  jmp .Lsatdone%d\n", label);
+    printf("mov r8, %ld\n", SPELL_INF_VALUE);
+    printf("cmp rax, r8\n");
+    printf("jg .Lsatpos%d\n", label);
+    printf("neg r8\n");
+    printf("cmp rax, r8\n");
+    printf("jge .Lsatdone%d\n", label);
+    printf("mov rax, r8\n");
+    printf("jmp .Lsatdone%d\n", label);
     printf(".Lsatpos%d:\n", label);
-    printf("  mov rax, %ld\n", SPELL_INF_VALUE);
+    printf("mov rax, %ld\n", SPELL_INF_VALUE);
     printf(".Lsatdone%d:\n", label);
 }
 
@@ -2324,9 +2324,9 @@ static void emit_sat_clamp(int label) {
 // 二分岐を出す用途に、呼び出し側で test を組み立てるための部品:
 // rdx に 4x を作る
 static void emit_4x(const char* reg) {
-    printf("  mov rdx, %s\n", reg);
-    printf("  add rdx, rdx\n");
-    printf("  add rdx, rdx\n");
+    printf("mov rdx, %s\n", reg);
+    printf("add rdx, rdx\n");
+    printf("add rdx, rdx\n");
 }
 
 // inf 型の飽和二項演算（step 112）。被演算子の評価順と副作用の
@@ -2337,117 +2337,117 @@ static void gen_rax_satop(Node* node) {
     BinOp op = node->op.binop;
     if (op == OP_DIV || op == OP_MOD) {
         gen_rax(node->left_child);
-        printf("  push rax\n");
+        printf("push rax\n");
         gen_rax(node->right_child);
-        printf("  mov rdi, rax\n");
-        printf("  pop rax\n");
+        printf("mov rdi, rax\n");
+        printf("pop rax\n");
         // |b| == INF の場合: inf / inf はエラー、有限 / inf は
         // div が 0・mod が被除数そのもの
         emit_4x("rdi");
-        printf("  test rdx, rdx\n");
-        printf("  jne .Lsatb%d\n", label);
-        printf("  test rdi, rdi\n");
-        printf("  je .Lsatb%d\n", label);
+        printf("test rdx, rdx\n");
+        printf("jne .Lsatb%d\n", label);
+        printf("test rdi, rdi\n");
+        printf("je .Lsatb%d\n", label);
         // |b| == INF が確定。|a| == INF ならエラー
         emit_4x("rax");
-        printf("  test rdx, rdx\n");
-        printf("  jne .Lsatbaf%d\n", label);
-        printf("  test rax, rax\n");
-        printf("  je .Lsatbaf%d\n", label);
-        printf("  jmp __rt_spell_inf_error\n");
+        printf("test rdx, rdx\n");
+        printf("jne .Lsatbaf%d\n", label);
+        printf("test rax, rax\n");
+        printf("je .Lsatbaf%d\n", label);
+        printf("jmp __rt_spell_inf_error\n");
         printf(".Lsatbaf%d:\n", label);
         if (op == OP_DIV) {
-            printf("  mov rax, 0\n");
+            printf("mov rax, 0\n");
         }
-        printf("  jmp .Lsatend%d\n", label);
+        printf("jmp .Lsatend%d\n", label);
         printf(".Lsatb%d:\n", label);
         if (op == OP_DIV) {
             // |a| == INF かつ b が有限（非ゼロ）なら符号で ±INF。
             // b == 0 は int と同じく無検査の経路（idiv の例外）へ
             emit_4x("rax");
-            printf("  test rdx, rdx\n");
-            printf("  jne .Lsatplain%d\n", label);
-            printf("  test rax, rax\n");
-            printf("  je .Lsatplain%d\n", label);
-            printf("  test rdi, rdi\n");
-            printf("  je .Lsatplain%d\n", label);
-            printf("  mov rcx, rax\n");
-            printf("  xor rcx, rdi\n");
-            printf("  test rcx, rcx\n");
-            printf("  js .Lsatneg%d\n", label);
-            printf("  mov rax, %ld\n", SPELL_INF_VALUE);
-            printf("  jmp .Lsatend%d\n", label);
+            printf("test rdx, rdx\n");
+            printf("jne .Lsatplain%d\n", label);
+            printf("test rax, rax\n");
+            printf("je .Lsatplain%d\n", label);
+            printf("test rdi, rdi\n");
+            printf("je .Lsatplain%d\n", label);
+            printf("mov rcx, rax\n");
+            printf("xor rcx, rdi\n");
+            printf("test rcx, rcx\n");
+            printf("js .Lsatneg%d\n", label);
+            printf("mov rax, %ld\n", SPELL_INF_VALUE);
+            printf("jmp .Lsatend%d\n", label);
             printf(".Lsatneg%d:\n", label);
-            printf("  mov rax, %ld\n", -SPELL_INF_VALUE);
-            printf("  jmp .Lsatend%d\n", label);
+            printf("mov rax, %ld\n", -SPELL_INF_VALUE);
+            printf("jmp .Lsatend%d\n", label);
         }
         printf(".Lsatplain%d:\n", label);
-        printf("  cqo\n");
-        printf("  idiv rdi\n");
+        printf("cqo\n");
+        printf("idiv rdi\n");
         emit_divmod_adjust(op == OP_MOD);
         if (op == OP_MOD) {
-            printf("  mov rax, rdx\n");
+            printf("mov rax, rdx\n");
         }
         printf(".Lsatend%d:\n", label);
         return;
     }
     gen_rax(node->left_child);
-    printf("  push rax\n");
+    printf("push rax\n");
     gen_rax(node->right_child);
-    printf("  mov rcx, rax\n");
-    printf("  pop rax\n");
+    printf("mov rcx, rax\n");
+    printf("pop rax\n");
     if (op == OP_MUL) {
         // エラー形: inf * 0（どちら側でも）。0 が絡む場合は積を
         // 計算する前に振り分ける
-        printf("  test rcx, rcx\n");
-        printf("  je .Lsatb0%d\n", label);
-        printf("  test rax, rax\n");
-        printf("  je .Lsata0%d\n", label);
-        printf("  jmp .Lsatdo%d\n", label);
+        printf("test rcx, rcx\n");
+        printf("je .Lsatb0%d\n", label);
+        printf("test rax, rax\n");
+        printf("je .Lsata0%d\n", label);
+        printf("jmp .Lsatdo%d\n", label);
         printf(".Lsatb0%d:\n", label);
         emit_4x("rax");
-        printf("  test rdx, rdx\n");
-        printf("  jne .Lsatzero%d\n", label);
-        printf("  test rax, rax\n");
-        printf("  je .Lsatzero%d\n", label);
-        printf("  jmp __rt_spell_inf_error\n");
+        printf("test rdx, rdx\n");
+        printf("jne .Lsatzero%d\n", label);
+        printf("test rax, rax\n");
+        printf("je .Lsatzero%d\n", label);
+        printf("jmp __rt_spell_inf_error\n");
         printf(".Lsata0%d:\n", label);
         emit_4x("rcx");
-        printf("  test rdx, rdx\n");
-        printf("  jne .Lsatzero%d\n", label);
-        printf("  jmp __rt_spell_inf_error\n");
+        printf("test rdx, rdx\n");
+        printf("jne .Lsatzero%d\n", label);
+        printf("jmp __rt_spell_inf_error\n");
         printf(".Lsatzero%d:\n", label);
-        printf("  mov rax, 0\n");
-        printf("  jmp .Lsatend%d\n", label);
+        printf("mov rax, 0\n");
+        printf("jmp .Lsatend%d\n", label);
         printf(".Lsatdo%d:\n", label);
         // 符号判定（オーバーフロー時）に a と b が要るため退避する
-        printf("  push rax\n");
-        printf("  push rcx\n");
-        printf("  imul rax, rcx\n");
-        printf("  jo .Lsatovf%d\n", label);
-        printf("  mov r8, %ld\n", SPELL_INF_VALUE);
-        printf("  cmp rax, r8\n");
-        printf("  jg .Lsatpos%d\n", label);
-        printf("  neg r8\n");
-        printf("  cmp rax, r8\n");
-        printf("  jge .Lsatdone%d\n", label);
-        printf("  mov rax, r8\n");
-        printf("  jmp .Lsatdone%d\n", label);
+        printf("push rax\n");
+        printf("push rcx\n");
+        printf("imul rax, rcx\n");
+        printf("jo .Lsatovf%d\n", label);
+        printf("mov r8, %ld\n", SPELL_INF_VALUE);
+        printf("cmp rax, r8\n");
+        printf("jg .Lsatpos%d\n", label);
+        printf("neg r8\n");
+        printf("cmp rax, r8\n");
+        printf("jge .Lsatdone%d\n", label);
+        printf("mov rax, r8\n");
+        printf("jmp .Lsatdone%d\n", label);
         printf(".Lsatpos%d:\n", label);
-        printf("  mov rax, %ld\n", SPELL_INF_VALUE);
-        printf("  jmp .Lsatdone%d\n", label);
+        printf("mov rax, %ld\n", SPELL_INF_VALUE);
+        printf("jmp .Lsatdone%d\n", label);
         printf(".Lsatovf%d:\n", label);
         // 積の符号は a と b の符号の xor で決まる（退避した値を使う）
-        printf("  mov rdx, [rsp+8]\n");
-        printf("  xor rdx, [rsp]\n");
-        printf("  test rdx, rdx\n");
-        printf("  js .Lsatneg%d\n", label);
-        printf("  mov rax, %ld\n", SPELL_INF_VALUE);
-        printf("  jmp .Lsatdone%d\n", label);
+        printf("mov rdx, [rsp+8]\n");
+        printf("xor rdx, [rsp]\n");
+        printf("test rdx, rdx\n");
+        printf("js .Lsatneg%d\n", label);
+        printf("mov rax, %ld\n", SPELL_INF_VALUE);
+        printf("jmp .Lsatdone%d\n", label);
         printf(".Lsatneg%d:\n", label);
-        printf("  mov rax, %ld\n", -SPELL_INF_VALUE);
+        printf("mov rax, %ld\n", -SPELL_INF_VALUE);
         printf(".Lsatdone%d:\n", label);
-        printf("  add rsp, 16\n");
+        printf("add rsp, 16\n");
         printf(".Lsatend%d:\n", label);
         return;
     }
@@ -2455,55 +2455,55 @@ static void gen_rax_satop(Node* node) {
     // （INF - 5 のように、結果を潰すだけでは番兵からずれてしまう
     // ため）。有限同士は通常演算＋クランプで足りる
     // a == +INF の場合
-    printf("  mov r8, %ld\n", SPELL_INF_VALUE);
-    printf("  cmp rax, r8\n");
-    printf("  je .Lsatainf%d\n", label);
+    printf("mov r8, %ld\n", SPELL_INF_VALUE);
+    printf("cmp rax, r8\n");
+    printf("je .Lsatainf%d\n", label);
     // a == -INF の場合
-    printf("  neg r8\n");
-    printf("  cmp rax, r8\n");
-    printf("  je .Lsataninf%d\n", label);
+    printf("neg r8\n");
+    printf("cmp rax, r8\n");
+    printf("je .Lsataninf%d\n", label);
     // b == +INF の場合（a は有限）
-    printf("  mov r8, %ld\n", SPELL_INF_VALUE);
-    printf("  cmp rcx, r8\n");
-    printf("  je .Lsatbinf%d\n", label);
+    printf("mov r8, %ld\n", SPELL_INF_VALUE);
+    printf("cmp rcx, r8\n");
+    printf("je .Lsatbinf%d\n", label);
     // b == -INF の場合（a は有限）
-    printf("  neg r8\n");
-    printf("  cmp rcx, r8\n");
-    printf("  je .Lsatbninf%d\n", label);
+    printf("neg r8\n");
+    printf("cmp rcx, r8\n");
+    printf("je .Lsatbninf%d\n", label);
     // 両方有限
     if (op == OP_ADD) {
-        printf("  add rax, rcx\n");
+        printf("add rax, rcx\n");
     } else {
-        printf("  sub rax, rcx\n");
+        printf("sub rax, rcx\n");
     }
     emit_sat_clamp(label);
-    printf("  jmp .Lsatend%d\n", label);
+    printf("jmp .Lsatend%d\n", label);
     // a == +INF: ADD は b == -INF、SUB は b == +INF がエラー形。
     // それ以外は +INF のまま
     printf(".Lsatainf%d:\n", label);
-    printf("  mov r8, %ld\n", op == OP_ADD ? -SPELL_INF_VALUE : SPELL_INF_VALUE);
-    printf("  cmp rcx, r8\n");
-    printf("  je .Lsaterr%d\n", label);
-    printf("  mov rax, %ld\n", SPELL_INF_VALUE);
-    printf("  jmp .Lsatend%d\n", label);
+    printf("mov r8, %ld\n", op == OP_ADD ? -SPELL_INF_VALUE : SPELL_INF_VALUE);
+    printf("cmp rcx, r8\n");
+    printf("je .Lsaterr%d\n", label);
+    printf("mov rax, %ld\n", SPELL_INF_VALUE);
+    printf("jmp .Lsatend%d\n", label);
     // a == -INF: ADD は b == +INF、SUB は b == -INF がエラー形。
     // それ以外は -INF のまま
     printf(".Lsataninf%d:\n", label);
-    printf("  mov r8, %ld\n", op == OP_ADD ? SPELL_INF_VALUE : -SPELL_INF_VALUE);
-    printf("  cmp rcx, r8\n");
-    printf("  je .Lsaterr%d\n", label);
-    printf("  mov rax, %ld\n", -SPELL_INF_VALUE);
-    printf("  jmp .Lsatend%d\n", label);
+    printf("mov r8, %ld\n", op == OP_ADD ? SPELL_INF_VALUE : -SPELL_INF_VALUE);
+    printf("cmp rcx, r8\n");
+    printf("je .Lsaterr%d\n", label);
+    printf("mov rax, %ld\n", -SPELL_INF_VALUE);
+    printf("jmp .Lsatend%d\n", label);
     // b == +INF（a は有限）: ADD は +INF、SUB は -INF
     printf(".Lsatbinf%d:\n", label);
-    printf("  mov rax, %ld\n", op == OP_ADD ? SPELL_INF_VALUE : -SPELL_INF_VALUE);
-    printf("  jmp .Lsatend%d\n", label);
+    printf("mov rax, %ld\n", op == OP_ADD ? SPELL_INF_VALUE : -SPELL_INF_VALUE);
+    printf("jmp .Lsatend%d\n", label);
     // b == -INF（a は有限）: ADD は -INF、SUB は +INF
     printf(".Lsatbninf%d:\n", label);
-    printf("  mov rax, %ld\n", op == OP_ADD ? -SPELL_INF_VALUE : SPELL_INF_VALUE);
-    printf("  jmp .Lsatend%d\n", label);
+    printf("mov rax, %ld\n", op == OP_ADD ? -SPELL_INF_VALUE : SPELL_INF_VALUE);
+    printf("jmp .Lsatend%d\n", label);
     printf(".Lsaterr%d:\n", label);
-    printf("  jmp __rt_spell_inf_error\n");
+    printf("jmp __rt_spell_inf_error\n");
     printf(".Lsatend%d:\n", label);
 }
 
@@ -2515,27 +2515,27 @@ static void gen_rax_satop(Node* node) {
 static void gen_rax_pow(Node* node) {
     int label = new_label();
     gen_rax(node->left_child);
-    printf("  push rax\n");
+    printf("push rax\n");
     gen_rax(node->right_child);
-    printf("  mov rcx, rax\n");
-    printf("  pop rax\n");
-    printf("  mov rdx, 1\n");
-    printf("  test rcx, rcx\n");
-    printf("  jns .Lpowtest%d\n", label);
-    printf("  mov rdx, 0\n");
-    printf("  jmp .Lpowdone%d\n", label);
+    printf("mov rcx, rax\n");
+    printf("pop rax\n");
+    printf("mov rdx, 1\n");
+    printf("test rcx, rcx\n");
+    printf("jns .Lpowtest%d\n", label);
+    printf("mov rdx, 0\n");
+    printf("jmp .Lpowdone%d\n", label);
     printf(".Lpowloop%d:\n", label);
-    printf("  test rcx, 1\n");
-    printf("  je .Lpowsq%d\n", label);
-    printf("  imul rdx, rax\n");
+    printf("test rcx, 1\n");
+    printf("je .Lpowsq%d\n", label);
+    printf("imul rdx, rax\n");
     printf(".Lpowsq%d:\n", label);
-    printf("  imul rax, rax\n");
-    printf("  shr rcx, 1\n");
+    printf("imul rax, rax\n");
+    printf("shr rcx, 1\n");
     printf(".Lpowtest%d:\n", label);
-    printf("  test rcx, rcx\n");
-    printf("  jne .Lpowloop%d\n", label);
+    printf("test rcx, rcx\n");
+    printf("jne .Lpowloop%d\n", label);
     printf(".Lpowdone%d:\n", label);
-    printf("  mov rax, rdx\n");
+    printf("mov rax, rdx\n");
 }
 
 // 値を rax に入れて戻る（スタック増減なし）。
@@ -2564,7 +2564,7 @@ static void gen_rax(Node* node) {
         case ND_BINOP: gen_rax_binop(node); break;
         default:
             gen(node);
-            printf("  pop rax\n");
+            printf("pop rax\n");
             break;
     }
 }
@@ -2611,7 +2611,7 @@ static void gen(Node* node) {
         case ND_BLOCK:
         case ND_BINOP:
             gen_rax(node);
-            printf("  push rax\n");
+            printf("push rax\n");
             break;
         case ND_RETURN:
             // return は値を push しない（従来どおり独自のエピローグで戻る）
@@ -2646,14 +2646,14 @@ static void gen_push(Node* node) {
             // ブロック終了ドロップ（step 102）: ループより内側の
             // スコープを解放してから飛ぶ
             emit_scopes_above(loop_scope_depth);
-            printf("  jmp .Lend%d\n", break_label);
+            printf("jmp .Lend%d\n", break_label);
             break;
         case ND_CONTINUE:
             if (continue_label < 0) {
                 error_plain("ここでは`continue`を使えません");
             }
             emit_scopes_above(loop_scope_depth);
-            printf("  jmp .Lcont%d\n", continue_label);
+            printf("jmp .Lcont%d\n", continue_label);
             break;
         default:
             error_internal("コード生成で想定外の形式を検出しました");
@@ -2677,185 +2677,185 @@ static void gen_push(Node* node) {
 // 入力 rdi = [char] 配列、出力 rax = バイト列、rdx = 長さ
 static void emit_rt_chars_to_bytes() {
     printf("__rt_spell_chars_to_bytes:\n");
-    printf("  push rbp\n");
-    printf("  mov rbp, rsp\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  mov rbx, rdi\n");
-    printf("  mov r12, [rdi-8]\n");
-    printf("  lea rdi, [r12+1]\n");
-    printf("  call malloc\n");
-    printf("  xor rcx, rcx\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, [rdi-8]\n");
+    printf("lea rdi, [r12+1]\n");
+    printf("call malloc\n");
+    printf("xor rcx, rcx\n");
     printf(".Lrt_c2b_loop:\n");
-    printf("  cmp rcx, r12\n");
-    printf("  jae .Lrt_c2b_done\n");
-    printf("  mov dl, byte ptr [rbx+rcx]\n");
-    printf("  mov byte ptr [rax+rcx], dl\n");
-    printf("  inc rcx\n");
-    printf("  jmp .Lrt_c2b_loop\n");
+    printf("cmp rcx, r12\n");
+    printf("jae .Lrt_c2b_done\n");
+    printf("mov dl, byte ptr [rbx+rcx]\n");
+    printf("mov byte ptr [rax+rcx], dl\n");
+    printf("inc rcx\n");
+    printf("jmp .Lrt_c2b_loop\n");
     printf(".Lrt_c2b_done:\n");
-    printf("  mov byte ptr [rax+r12], 0\n");
-    printf("  mov rdx, r12\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("mov byte ptr [rax+r12], 0\n");
+    printf("mov rdx, r12\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 static void emit_rt_argc() {
     printf("__rt_spell_argc:\n");
-    printf("  mov rax, [rip + __spell_argc]\n");
-    printf("  ret\n");
+    printf("mov rax, [rip + __spell_argc]\n");
+    printf("ret\n");
 }
 
 // argv[i] を [char] 配列として返す。範囲外は空配列
 static void emit_rt_argv_chars() {
     printf("__rt_spell_argv_chars:\n");
-    printf("  push rbp\n");
-    printf("  mov rbp, rsp\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  push r14\n");
-    printf("  mov rax, [rip + __spell_argv]\n");
-    printf("  test rax, rax\n");
-    printf("  je .Lrt_argv_empty\n");
-    printf("  cmp rdi, 0\n");
-    printf("  jl .Lrt_argv_empty\n");
-    printf("  cmp rdi, [rip + __spell_argc]\n");
-    printf("  jae .Lrt_argv_empty\n");
-    printf("  mov rbx, [rax+rdi*8]\n");
-    printf("  xor r12, r12\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("mov rax, [rip + __spell_argv]\n");
+    printf("test rax, rax\n");
+    printf("je .Lrt_argv_empty\n");
+    printf("cmp rdi, 0\n");
+    printf("jl .Lrt_argv_empty\n");
+    printf("cmp rdi, [rip + __spell_argc]\n");
+    printf("jae .Lrt_argv_empty\n");
+    printf("mov rbx, [rax+rdi*8]\n");
+    printf("xor r12, r12\n");
     printf(".Lrt_argv_len:\n");
-    printf("  cmp byte ptr [rbx+r12], 0\n");
-    printf("  je .Lrt_argv_alloc\n");
-    printf("  inc r12\n");
-    printf("  jmp .Lrt_argv_len\n");
+    printf("cmp byte ptr [rbx+r12], 0\n");
+    printf("je .Lrt_argv_alloc\n");
+    printf("inc r12\n");
+    printf("jmp .Lrt_argv_len\n");
     printf(".Lrt_argv_alloc:\n");
-    printf("  mov rdi, r12\n");
-    printf("  add rdi, 16\n");
-    printf("  call malloc\n");
-    printf("  mov r13, rax\n");
-    printf("  mov [r13], r12\n");
-    printf("  mov [r13+8], r12\n");
-    printf("  xor r14, r14\n");
+    printf("mov rdi, r12\n");
+    printf("add rdi, 16\n");
+    printf("call malloc\n");
+    printf("mov r13, rax\n");
+    printf("mov [r13], r12\n");
+    printf("mov [r13+8], r12\n");
+    printf("xor r14, r14\n");
     printf(".Lrt_argv_fill:\n");
-    printf("  cmp r14, r12\n");
-    printf("  jae .Lrt_argv_ret\n");
-    printf("  movzx rcx, byte ptr [rbx+r14]\n");
-    printf("  mov byte ptr [r13+r14+16], cl\n");
-    printf("  inc r14\n");
-    printf("  jmp .Lrt_argv_fill\n");
+    printf("cmp r14, r12\n");
+    printf("jae .Lrt_argv_ret\n");
+    printf("movzx rcx, byte ptr [rbx+r14]\n");
+    printf("mov byte ptr [r13+r14+16], cl\n");
+    printf("inc r14\n");
+    printf("jmp .Lrt_argv_fill\n");
     printf(".Lrt_argv_ret:\n");
-    printf("  lea rax, [r13+16]\n");
-    printf("  jmp .Lrt_argv_epilogue\n");
+    printf("lea rax, [r13+16]\n");
+    printf("jmp .Lrt_argv_epilogue\n");
     printf(".Lrt_argv_empty:\n");
-    printf("  mov rdi, 16\n");
-    printf("  call malloc\n");
-    printf("  mov qword ptr [rax], 0\n");
-    printf("  mov qword ptr [rax+8], 0\n");
-    printf("  add rax, 16\n");
+    printf("mov rdi, 16\n");
+    printf("call malloc\n");
+    printf("mov qword ptr [rax], 0\n");
+    printf("mov qword ptr [rax+8], 0\n");
+    printf("add rax, 16\n");
     printf(".Lrt_argv_epilogue:\n");
-    printf("  pop r14\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 // ファイル全体を [char] 配列として読む。成否は __spell_io_status へ
 // （1 = 読めた、0 = 開けない・読み取りエラー）。失敗時は空配列を返す
 static void emit_rt_read_file_chars() {
     printf("__rt_spell_read_file_chars:\n");
-    printf("  push rbp\n");
-    printf("  mov rbp, rsp\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  sub rsp, 24\n");
-    printf("  call __rt_spell_chars_to_bytes\n");
-    printf("  mov [rsp], rax\n");
-    printf("  mov word ptr [rsp+8], 0x6272\n");
-    printf("  mov byte ptr [rsp+10], 0\n");
-    printf("  mov rdi, [rsp]\n");
-    printf("  lea rsi, [rsp+8]\n");
-    printf("  call fopen\n");
-    printf("  test rax, rax\n");
-    printf("  je .Lrt_read_fail\n");
-    printf("  mov [rsp], rax\n");
-    printf("  xor rbx, rbx\n");
-    printf("  xor r12, r12\n");
-    printf("  xor r13, r13\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("sub rsp, 24\n");
+    printf("call __rt_spell_chars_to_bytes\n");
+    printf("mov [rsp], rax\n");
+    printf("mov word ptr [rsp+8], 0x6272\n");
+    printf("mov byte ptr [rsp+10], 0\n");
+    printf("mov rdi, [rsp]\n");
+    printf("lea rsi, [rsp+8]\n");
+    printf("call fopen\n");
+    printf("test rax, rax\n");
+    printf("je .Lrt_read_fail\n");
+    printf("mov [rsp], rax\n");
+    printf("xor rbx, rbx\n");
+    printf("xor r12, r12\n");
+    printf("xor r13, r13\n");
     printf(".Lrt_read_loop:\n");
-    printf("  mov rdi, [rsp]\n");
-    printf("  call fgetc\n");
-    printf("  cmp eax, -1\n");
-    printf("  je .Lrt_read_eof\n");
-    printf("  mov [rsp+8], eax\n");
-    printf("  cmp r12, r13\n");
-    printf("  jb .Lrt_read_store\n");
-    printf("  cmp r13, 0\n");
-    printf("  jne .Lrt_read_double\n");
-    printf("  mov r13, 256\n");
-    printf("  jmp .Lrt_read_grow\n");
+    printf("mov rdi, [rsp]\n");
+    printf("call fgetc\n");
+    printf("cmp eax, -1\n");
+    printf("je .Lrt_read_eof\n");
+    printf("mov [rsp+8], eax\n");
+    printf("cmp r12, r13\n");
+    printf("jb .Lrt_read_store\n");
+    printf("cmp r13, 0\n");
+    printf("jne .Lrt_read_double\n");
+    printf("mov r13, 256\n");
+    printf("jmp .Lrt_read_grow\n");
     printf(".Lrt_read_double:\n");
-    printf("  add r13, r13\n");
+    printf("add r13, r13\n");
     printf(".Lrt_read_grow:\n");
-    printf("  mov rdi, rbx\n");
-    printf("  mov rsi, r13\n");
-    printf("  call realloc\n");
-    printf("  test rax, rax\n");
-    printf("  je .Lrt_read_oom\n");
-    printf("  mov rbx, rax\n");
+    printf("mov rdi, rbx\n");
+    printf("mov rsi, r13\n");
+    printf("call realloc\n");
+    printf("test rax, rax\n");
+    printf("je .Lrt_read_oom\n");
+    printf("mov rbx, rax\n");
     printf(".Lrt_read_store:\n");
-    printf("  mov eax, [rsp+8]\n");
-    printf("  mov [rbx+r12], al\n");
-    printf("  inc r12\n");
-    printf("  jmp .Lrt_read_loop\n");
+    printf("mov eax, [rsp+8]\n");
+    printf("mov [rbx+r12], al\n");
+    printf("inc r12\n");
+    printf("jmp .Lrt_read_loop\n");
     printf(".Lrt_read_eof:\n");
-    printf("  mov rdi, [rsp]\n");
-    printf("  call ferror\n");
-    printf("  mov [rsp+16], rax\n");
-    printf("  mov rdi, [rsp]\n");
-    printf("  call fclose\n");
-    printf("  mov rax, [rsp+16]\n");
-    printf("  test rax, rax\n");
-    printf("  jne .Lrt_read_fail\n");
-    printf("  mov qword ptr [rip + __spell_io_status], 1\n");
-    printf("  mov rdi, r12\n");
-    printf("  add rdi, 16\n");
-    printf("  call malloc\n");
-    printf("  mov [rax], r12\n");
-    printf("  mov [rax+8], r12\n");
-    printf("  xor rcx, rcx\n");
+    printf("mov rdi, [rsp]\n");
+    printf("call ferror\n");
+    printf("mov [rsp+16], rax\n");
+    printf("mov rdi, [rsp]\n");
+    printf("call fclose\n");
+    printf("mov rax, [rsp+16]\n");
+    printf("test rax, rax\n");
+    printf("jne .Lrt_read_fail\n");
+    printf("mov qword ptr [rip + __spell_io_status], 1\n");
+    printf("mov rdi, r12\n");
+    printf("add rdi, 16\n");
+    printf("call malloc\n");
+    printf("mov [rax], r12\n");
+    printf("mov [rax+8], r12\n");
+    printf("xor rcx, rcx\n");
     printf(".Lrt_read_fill:\n");
-    printf("  cmp rcx, r12\n");
-    printf("  jae .Lrt_read_ret\n");
-    printf("  movzx rdx, byte ptr [rbx+rcx]\n");
-    printf("  mov byte ptr [rax+rcx+16], dl\n");
-    printf("  inc rcx\n");
-    printf("  jmp .Lrt_read_fill\n");
+    printf("cmp rcx, r12\n");
+    printf("jae .Lrt_read_ret\n");
+    printf("movzx rdx, byte ptr [rbx+rcx]\n");
+    printf("mov byte ptr [rax+rcx+16], dl\n");
+    printf("inc rcx\n");
+    printf("jmp .Lrt_read_fill\n");
     printf(".Lrt_read_ret:\n");
-    printf("  add rax, 16\n");
-    printf("  jmp .Lrt_read_epilogue\n");
+    printf("add rax, 16\n");
+    printf("jmp .Lrt_read_epilogue\n");
     printf(".Lrt_read_oom:\n");
-    printf("  mov rdi, [rsp]\n");
-    printf("  call fclose\n");
+    printf("mov rdi, [rsp]\n");
+    printf("call fclose\n");
     printf(".Lrt_read_fail:\n");
-    printf("  mov qword ptr [rip + __spell_io_status], 0\n");
-    printf("  mov rdi, 16\n");
-    printf("  call malloc\n");
-    printf("  mov qword ptr [rax], 0\n");
-    printf("  mov qword ptr [rax+8], 0\n");
-    printf("  add rax, 16\n");
+    printf("mov qword ptr [rip + __spell_io_status], 0\n");
+    printf("mov rdi, 16\n");
+    printf("call malloc\n");
+    printf("mov qword ptr [rax], 0\n");
+    printf("mov qword ptr [rax+8], 0\n");
+    printf("add rax, 16\n");
     printf(".Lrt_read_epilogue:\n");
-    printf("  add rsp, 24\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("add rsp, 24\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 // 標準入力（fd 0）の全内容を [char] 配列として読む（step 107 の
@@ -2864,164 +2864,164 @@ static void emit_rt_read_file_chars() {
 // stdio の FILE* には触らない
 static void emit_rt_read_stdin_chars() {
     printf("__rt_spell_read_stdin_chars:\n");
-    printf("  push rbp\n");
-    printf("  mov rbp, rsp\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  sub rsp, 8\n");
-    printf("  xor rbx, rbx\n");
-    printf("  xor r12, r12\n");
-    printf("  xor r13, r13\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("sub rsp, 8\n");
+    printf("xor rbx, rbx\n");
+    printf("xor r12, r12\n");
+    printf("xor r13, r13\n");
     printf(".Lrt_stdin_loop:\n");
-    printf("  cmp r12, r13\n");
-    printf("  jb .Lrt_stdin_read\n");
-    printf("  cmp r13, 0\n");
-    printf("  jne .Lrt_stdin_double\n");
-    printf("  mov r13, 65536\n");
-    printf("  jmp .Lrt_stdin_grow\n");
+    printf("cmp r12, r13\n");
+    printf("jb .Lrt_stdin_read\n");
+    printf("cmp r13, 0\n");
+    printf("jne .Lrt_stdin_double\n");
+    printf("mov r13, 65536\n");
+    printf("jmp .Lrt_stdin_grow\n");
     printf(".Lrt_stdin_double:\n");
-    printf("  add r13, r13\n");
+    printf("add r13, r13\n");
     printf(".Lrt_stdin_grow:\n");
-    printf("  mov rdi, rbx\n");
-    printf("  mov rsi, r13\n");
-    printf("  call realloc\n");
-    printf("  test rax, rax\n");
-    printf("  je .Lrt_stdin_done\n");
-    printf("  mov rbx, rax\n");
+    printf("mov rdi, rbx\n");
+    printf("mov rsi, r13\n");
+    printf("call realloc\n");
+    printf("test rax, rax\n");
+    printf("je .Lrt_stdin_done\n");
+    printf("mov rbx, rax\n");
     printf(".Lrt_stdin_read:\n");
-    printf("  xor rdi, rdi\n");
-    printf("  lea rsi, [rbx+r12]\n");
-    printf("  mov rdx, r13\n");
-    printf("  sub rdx, r12\n");
-    printf("  call read\n");
-    printf("  cmp rax, 0\n");
-    printf("  jle .Lrt_stdin_done\n");
-    printf("  add r12, rax\n");
-    printf("  jmp .Lrt_stdin_loop\n");
+    printf("xor rdi, rdi\n");
+    printf("lea rsi, [rbx+r12]\n");
+    printf("mov rdx, r13\n");
+    printf("sub rdx, r12\n");
+    printf("call read\n");
+    printf("cmp rax, 0\n");
+    printf("jle .Lrt_stdin_done\n");
+    printf("add r12, rax\n");
+    printf("jmp .Lrt_stdin_loop\n");
     printf(".Lrt_stdin_done:\n");
-    printf("  mov rdi, r12\n");
-    printf("  add rdi, 16\n");
-    printf("  call malloc\n");
-    printf("  mov [rax], r12\n");
-    printf("  mov [rax+8], r12\n");
-    printf("  mov [rsp], rax\n");
-    printf("  test r12, r12\n");
-    printf("  je .Lrt_stdin_ret\n");
-    printf("  lea rdi, [rax+16]\n");
-    printf("  mov rsi, rbx\n");
-    printf("  mov rdx, r12\n");
-    printf("  call memcpy\n");
+    printf("mov rdi, r12\n");
+    printf("add rdi, 16\n");
+    printf("call malloc\n");
+    printf("mov [rax], r12\n");
+    printf("mov [rax+8], r12\n");
+    printf("mov [rsp], rax\n");
+    printf("test r12, r12\n");
+    printf("je .Lrt_stdin_ret\n");
+    printf("lea rdi, [rax+16]\n");
+    printf("mov rsi, rbx\n");
+    printf("mov rdx, r12\n");
+    printf("call memcpy\n");
     printf(".Lrt_stdin_ret:\n");
-    printf("  mov rax, [rsp]\n");
-    printf("  add rax, 16\n");
-    printf("  add rsp, 8\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("mov rax, [rsp]\n");
+    printf("add rax, 16\n");
+    printf("add rsp, 8\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 static void emit_rt_io_ok() {
     printf("__rt_spell_io_ok:\n");
-    printf("  mov rax, [rip + __spell_io_status]\n");
-    printf("  ret\n");
+    printf("mov rax, [rip + __spell_io_status]\n");
+    printf("ret\n");
 }
 
 // 文字コード列をファイルへ書く。戻り値と __spell_io_status に成否
 // （1 = 全部書けて閉じられた、0 = 失敗）
 static void emit_rt_write_file_chars() {
     printf("__rt_spell_write_file_chars:\n");
-    printf("  push rbp\n");
-    printf("  mov rbp, rsp\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  push r14\n");
-    printf("  push r15\n");
-    printf("  sub rsp, 8\n");
-    printf("  mov r15, rsi\n");
-    printf("  call __rt_spell_chars_to_bytes\n");
-    printf("  mov r14, rax\n");
-    printf("  mov rdi, r15\n");
-    printf("  call __rt_spell_chars_to_bytes\n");
-    printf("  mov r12, rax\n");
-    printf("  mov r13, rdx\n");
-    printf("  mov word ptr [rsp], 0x6277\n");
-    printf("  mov byte ptr [rsp+2], 0\n");
-    printf("  mov rdi, r14\n");
-    printf("  lea rsi, [rsp]\n");
-    printf("  call fopen\n");
-    printf("  mov rbx, rax\n");
-    printf("  test rax, rax\n");
-    printf("  je .Lrt_write_fail\n");
-    printf("  mov rdi, r12\n");
-    printf("  mov rsi, 1\n");
-    printf("  mov rdx, r13\n");
-    printf("  mov rcx, rbx\n");
-    printf("  call fwrite\n");
-    printf("  cmp rax, r13\n");
-    printf("  jne .Lrt_write_bad\n");
-    printf("  mov rdi, rbx\n");
-    printf("  call fclose\n");
-    printf("  cmp eax, 0\n");
-    printf("  jne .Lrt_write_fail\n");
-    printf("  mov qword ptr [rip + __spell_io_status], 1\n");
-    printf("  mov rax, 1\n");
-    printf("  jmp .Lrt_write_epilogue\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("push r15\n");
+    printf("sub rsp, 8\n");
+    printf("mov r15, rsi\n");
+    printf("call __rt_spell_chars_to_bytes\n");
+    printf("mov r14, rax\n");
+    printf("mov rdi, r15\n");
+    printf("call __rt_spell_chars_to_bytes\n");
+    printf("mov r12, rax\n");
+    printf("mov r13, rdx\n");
+    printf("mov word ptr [rsp], 0x6277\n");
+    printf("mov byte ptr [rsp+2], 0\n");
+    printf("mov rdi, r14\n");
+    printf("lea rsi, [rsp]\n");
+    printf("call fopen\n");
+    printf("mov rbx, rax\n");
+    printf("test rax, rax\n");
+    printf("je .Lrt_write_fail\n");
+    printf("mov rdi, r12\n");
+    printf("mov rsi, 1\n");
+    printf("mov rdx, r13\n");
+    printf("mov rcx, rbx\n");
+    printf("call fwrite\n");
+    printf("cmp rax, r13\n");
+    printf("jne .Lrt_write_bad\n");
+    printf("mov rdi, rbx\n");
+    printf("call fclose\n");
+    printf("cmp eax, 0\n");
+    printf("jne .Lrt_write_fail\n");
+    printf("mov qword ptr [rip + __spell_io_status], 1\n");
+    printf("mov rax, 1\n");
+    printf("jmp .Lrt_write_epilogue\n");
     printf(".Lrt_write_bad:\n");
-    printf("  mov rdi, rbx\n");
-    printf("  call fclose\n");
+    printf("mov rdi, rbx\n");
+    printf("call fclose\n");
     printf(".Lrt_write_fail:\n");
-    printf("  mov qword ptr [rip + __spell_io_status], 0\n");
-    printf("  xor rax, rax\n");
+    printf("mov qword ptr [rip + __spell_io_status], 0\n");
+    printf("xor rax, rax\n");
     printf(".Lrt_write_epilogue:\n");
-    printf("  add rsp, 8\n");
-    printf("  pop r15\n");
-    printf("  pop r14\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("add rsp, 8\n");
+    printf("pop r15\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 // 文字コード列を fd 2（stderr）へ書く。write は部分的にしか書けない
 // ことがあるので、全部書けるまで繰り返す。戻り値は書けたバイト数
 static void emit_rt_stderr_chars() {
     printf("__rt_spell_stderr_chars:\n");
-    printf("  push rbp\n");
-    printf("  mov rbp, rsp\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  sub rsp, 8\n");
-    printf("  call __rt_spell_chars_to_bytes\n");
-    printf("  mov rbx, rax\n");
-    printf("  mov r12, rdx\n");
-    printf("  xor r13, r13\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("sub rsp, 8\n");
+    printf("call __rt_spell_chars_to_bytes\n");
+    printf("mov rbx, rax\n");
+    printf("mov r12, rdx\n");
+    printf("xor r13, r13\n");
     printf(".Lrt_stderr_loop:\n");
-    printf("  test r12, r12\n");
-    printf("  je .Lrt_stderr_done\n");
-    printf("  mov rdi, 2\n");
-    printf("  mov rsi, rbx\n");
-    printf("  mov rdx, r12\n");
-    printf("  call write\n");
-    printf("  cmp rax, 0\n");
-    printf("  jle .Lrt_stderr_done\n");
-    printf("  add rbx, rax\n");
-    printf("  add r13, rax\n");
-    printf("  sub r12, rax\n");
-    printf("  jmp .Lrt_stderr_loop\n");
+    printf("test r12, r12\n");
+    printf("je .Lrt_stderr_done\n");
+    printf("mov rdi, 2\n");
+    printf("mov rsi, rbx\n");
+    printf("mov rdx, r12\n");
+    printf("call write\n");
+    printf("cmp rax, 0\n");
+    printf("jle .Lrt_stderr_done\n");
+    printf("add rbx, rax\n");
+    printf("add r13, rax\n");
+    printf("sub r12, rax\n");
+    printf("jmp .Lrt_stderr_loop\n");
     printf(".Lrt_stderr_done:\n");
-    printf("  mov rax, r13\n");
-    printf("  add rsp, 8\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("mov rax, r13\n");
+    printf("add rsp, 8\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 // 終了コードは rdi。libc の exit を名前で呼ぶと、利用者が同名の関数を
@@ -3030,12 +3030,12 @@ static void emit_rt_stderr_chars() {
 // ので、観測できる挙動は exit と同じ）
 static void emit_rt_exit() {
     printf("__rt_spell_exit:\n");
-    printf("  push rdi\n");
-    printf("  xor edi, edi\n");
-    printf("  call fflush\n");
-    printf("  pop rdi\n");
-    printf("  sub rsp, 8\n");
-    printf("  call _exit\n");
+    printf("push rdi\n");
+    printf("xor edi, edi\n");
+    printf("call fflush\n");
+    printf("pop rdi\n");
+    printf("sub rsp, 8\n");
+    printf("call _exit\n");
 }
 
 // used は SpellBuiltin を添字とする使用ビット（到達可能性の走査で集める）。
@@ -3051,79 +3051,79 @@ static void emit_rt_exit() {
 // になる（[char] の複製）
 static void emit_rt_copy_array() {
     printf("__rt_spell_copy_array:\n");
-    printf("  push rbp\n");
-    printf("  mov rbp, rsp\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  push r14\n");
-    printf("  push r15\n");
-    printf("  sub rsp, 8\n");
-    printf("  mov rbx, rdi\n");
-    printf("  mov r15, rsi\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("push r15\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r15, rsi\n");
     // 葉フラグは詰め物スロットに退避する（再帰呼び出しでも渡す）
-    printf("  mov [rsp], rdx\n");
-    printf("  mov r12, [rdi-8]\n");
-    printf("  cmp r15, 0\n");
-    printf("  jne .Lrt_copy_alloc8\n");
-    printf("  cmp qword ptr [rsp], 0\n");
-    printf("  je .Lrt_copy_alloc8\n");
-    printf("  lea rdi, [r12+16]\n");
-    printf("  jmp .Lrt_copy_allocd\n");
+    printf("mov [rsp], rdx\n");
+    printf("mov r12, [rdi-8]\n");
+    printf("cmp r15, 0\n");
+    printf("jne .Lrt_copy_alloc8\n");
+    printf("cmp qword ptr [rsp], 0\n");
+    printf("je .Lrt_copy_alloc8\n");
+    printf("lea rdi, [r12+16]\n");
+    printf("jmp .Lrt_copy_allocd\n");
     printf(".Lrt_copy_alloc8:\n");
-    printf("  lea rdi, [r12+2]\n");
-    printf("  imul rdi, 8\n");
+    printf("lea rdi, [r12+2]\n");
+    printf("imul rdi, 8\n");
     printf(".Lrt_copy_allocd:\n");
-    printf("  call malloc\n");
-    printf("  mov r13, rax\n");
-    printf("  mov [r13], r12\n");
-    printf("  mov [r13+8], r12\n");
-    printf("  cmp r15, 0\n");
-    printf("  jne .Lrt_copy_elems\n");
-    printf("  cmp qword ptr [rsp], 0\n");
-    printf("  je .Lrt_copy_elems\n");
-    printf("  xor rcx, rcx\n");
+    printf("call malloc\n");
+    printf("mov r13, rax\n");
+    printf("mov [r13], r12\n");
+    printf("mov [r13+8], r12\n");
+    printf("cmp r15, 0\n");
+    printf("jne .Lrt_copy_elems\n");
+    printf("cmp qword ptr [rsp], 0\n");
+    printf("je .Lrt_copy_elems\n");
+    printf("xor rcx, rcx\n");
     printf(".Lrt_copy_bytes:\n");
-    printf("  cmp rcx, r12\n");
-    printf("  jae .Lrt_copy_recurse\n");
-    printf("  movzx rdx, byte ptr [rbx+rcx]\n");
-    printf("  mov byte ptr [r13+rcx+16], dl\n");
-    printf("  inc rcx\n");
-    printf("  jmp .Lrt_copy_bytes\n");
+    printf("cmp rcx, r12\n");
+    printf("jae .Lrt_copy_recurse\n");
+    printf("movzx rdx, byte ptr [rbx+rcx]\n");
+    printf("mov byte ptr [r13+rcx+16], dl\n");
+    printf("inc rcx\n");
+    printf("jmp .Lrt_copy_bytes\n");
     printf(".Lrt_copy_elems:\n");
-    printf("  xor rcx, rcx\n");
+    printf("xor rcx, rcx\n");
     printf(".Lrt_copy_elems_loop:\n");
-    printf("  cmp rcx, r12\n");
-    printf("  jae .Lrt_copy_recurse\n");
-    printf("  mov rdx, [rbx+rcx*8]\n");
-    printf("  mov [r13+rcx*8+16], rdx\n");
-    printf("  inc rcx\n");
-    printf("  jmp .Lrt_copy_elems_loop\n");
+    printf("cmp rcx, r12\n");
+    printf("jae .Lrt_copy_recurse\n");
+    printf("mov rdx, [rbx+rcx*8]\n");
+    printf("mov [r13+rcx*8+16], rdx\n");
+    printf("inc rcx\n");
+    printf("jmp .Lrt_copy_elems_loop\n");
     printf(".Lrt_copy_recurse:\n");
-    printf("  cmp r15, 0\n");
-    printf("  je .Lrt_copy_done\n");
-    printf("  xor r14, r14\n");
+    printf("cmp r15, 0\n");
+    printf("je .Lrt_copy_done\n");
+    printf("xor r14, r14\n");
     printf(".Lrt_copy_loop:\n");
-    printf("  cmp r14, r12\n");
-    printf("  jae .Lrt_copy_done\n");
-    printf("  mov rdi, [r13+r14*8+16]\n");
-    printf("  mov rsi, r15\n");
-    printf("  sub rsi, 1\n");
-    printf("  mov rdx, [rsp]\n");
-    printf("  call __rt_spell_copy_array\n");
-    printf("  mov [r13+r14*8+16], rax\n");
-    printf("  inc r14\n");
-    printf("  jmp .Lrt_copy_loop\n");
+    printf("cmp r14, r12\n");
+    printf("jae .Lrt_copy_done\n");
+    printf("mov rdi, [r13+r14*8+16]\n");
+    printf("mov rsi, r15\n");
+    printf("sub rsi, 1\n");
+    printf("mov rdx, [rsp]\n");
+    printf("call __rt_spell_copy_array\n");
+    printf("mov [r13+r14*8+16], rax\n");
+    printf("inc r14\n");
+    printf("jmp .Lrt_copy_loop\n");
     printf(".Lrt_copy_done:\n");
-    printf("  lea rax, [r13+16]\n");
-    printf("  add rsp, 8\n");
-    printf("  pop r15\n");
-    printf("  pop r14\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("lea rax, [r13+16]\n");
+    printf("add rsp, 8\n");
+    printf("pop r15\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 // 配列ブロックの決定的解放（step 101）: rdi = 要素0の位置
@@ -3132,44 +3132,44 @@ static void emit_rt_copy_array() {
 // ブロック自身（要素0の16バイト手前）を free する
 static void emit_rt_free_array() {
     printf("__rt_spell_free_array:\n");
-    printf("  test rdi, rdi\n");
-    printf("  jne .Lrt_free_go\n");
-    printf("  ret\n");
+    printf("test rdi, rdi\n");
+    printf("jne .Lrt_free_go\n");
+    printf("ret\n");
     printf(".Lrt_free_go:\n");
-    printf("  push rbp\n");
-    printf("  mov rbp, rsp\n");
-    printf("  push rbx\n");
-    printf("  push r12\n");
-    printf("  push r13\n");
-    printf("  push r14\n");
-    printf("  push r15\n");
-    printf("  sub rsp, 8\n");
-    printf("  mov rbx, rdi\n");
-    printf("  mov r15, rsi\n");
-    printf("  mov r12, [rdi-8]\n");
-    printf("  cmp r15, 0\n");
-    printf("  je .Lrt_free_block\n");
-    printf("  xor r14, r14\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("push r15\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r15, rsi\n");
+    printf("mov r12, [rdi-8]\n");
+    printf("cmp r15, 0\n");
+    printf("je .Lrt_free_block\n");
+    printf("xor r14, r14\n");
     printf(".Lrt_free_loop:\n");
-    printf("  cmp r14, r12\n");
-    printf("  jae .Lrt_free_block\n");
-    printf("  mov rdi, [rbx+r14*8]\n");
-    printf("  mov rsi, r15\n");
-    printf("  sub rsi, 1\n");
-    printf("  call __rt_spell_free_array\n");
-    printf("  inc r14\n");
-    printf("  jmp .Lrt_free_loop\n");
+    printf("cmp r14, r12\n");
+    printf("jae .Lrt_free_block\n");
+    printf("mov rdi, [rbx+r14*8]\n");
+    printf("mov rsi, r15\n");
+    printf("sub rsi, 1\n");
+    printf("call __rt_spell_free_array\n");
+    printf("inc r14\n");
+    printf("jmp .Lrt_free_loop\n");
     printf(".Lrt_free_block:\n");
-    printf("  lea rdi, [rbx-16]\n");
-    printf("  call free\n");
-    printf("  add rsp, 8\n");
-    printf("  pop r15\n");
-    printf("  pop r14\n");
-    printf("  pop r13\n");
-    printf("  pop r12\n");
-    printf("  pop rbx\n");
-    printf("  pop rbp\n");
-    printf("  ret\n");
+    printf("lea rdi, [rbx-16]\n");
+    printf("call free\n");
+    printf("add rsp, 8\n");
+    printf("pop r15\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
 }
 
 // inf の未定義演算（inf - inf、inf * 0 など）が実行時に発生した
@@ -3180,15 +3180,15 @@ static void emit_rt_free_array() {
 static void emit_rt_inf_error() {
     static const char msg[] = "エラー: inf の未定義演算です（inf - inf、inf * 0 など）\n";
     printf("__rt_spell_inf_error:\n");
-    printf("  and rsp, -16\n");
-    printf("  mov rdi, 2\n");
-    printf("  lea rsi, [rip + __spell_inf_err_msg]\n");
-    printf("  mov rdx, %d\n", (int)(sizeof(msg) - 1));
-    printf("  call write\n");
-    printf("  mov rdi, 1\n");
-    printf("  call exit\n");
+    printf("and rsp, -16\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_inf_err_msg]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
+    printf("call write\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
     printf("__spell_inf_err_msg:\n");
-    printf("  .byte ");
+    printf(".byte ");
     for (int i = 0; msg[i]; i++) {
         if (i) {
             printf(", ");
@@ -3204,15 +3204,15 @@ static void emit_rt_inf_error() {
 static void emit_rt_index_error() {
     static const char msg[] = "エラー: 添え字が範囲外です\n";
     printf("__rt_spell_index_error:\n");
-    printf("  and rsp, -16\n");
-    printf("  mov rdi, 2\n");
-    printf("  lea rsi, [rip + __spell_index_err_msg]\n");
-    printf("  mov rdx, %d\n", (int)(sizeof(msg) - 1));
-    printf("  call write\n");
-    printf("  mov rdi, 1\n");
-    printf("  call exit\n");
+    printf("and rsp, -16\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_index_err_msg]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
+    printf("call write\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
     printf("__spell_index_err_msg:\n");
-    printf("  .byte ");
+    printf(".byte ");
     for (int i = 0; msg[i]; i++) {
         if (i) {
             printf(", ");
@@ -3398,6 +3398,142 @@ static void mark_reachable(Function* prog) {
     }
 }
 
+// ---- 生成アセンブリのピープホール最適化（step 122） ----
+//
+// 生成テキストへの後処理。emit 層はラベルを断片 printf で組み立てる
+// 箇所が多く、1行保持の組み合わせが難しいため、最終テキストを
+// 行単位で書き換える方式にした。対象は .text セクションの命令
+// 行だけで、.data / .bss のディレクティブには触らない。隣接とは
+// 間に行が一切無いことで、ラベル定義行・セクション切り替え行が
+// 間に入れば組み合わせない。
+//
+// 規則（push/pop はフラグを変えず、組にすれば rsp も正味ゼロ）:
+//   push R  / pop R   （同じレジスタ）→ 両方消す
+//   push R1 / pop R2  （違うレジスタ）→ mov R2, R1
+// オペランドはレジスタのみ（rsp は除外。メモリ operand は対象外）。
+
+// 行が `push <reg>` / `pop <reg>` だけなら true を返し、reg に
+// レジスタ名、is_push に向きを返す
+static bool parse_push_pop(const char* line, int len, bool* is_push, char* reg) {
+    int i = 0;
+    while (i < len && line[i] == ' ') {
+        i++;
+    }
+    if (i + 5 <= len && !memcmp(line + i, "push ", 5)) {
+        *is_push = true;
+        i += 5;
+    } else if (i + 4 <= len && !memcmp(line + i, "pop ", 4)) {
+        *is_push = false;
+        i += 4;
+    } else {
+        return false;
+    }
+    int j = 0;
+    while (i < len && line[i] != ' ' && line[i] != '\n') {
+        if (j >= 15) {
+            return false;
+        }
+        char c = line[i];
+        if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')) {
+            return false;
+        }
+        reg[j++] = c;
+        i++;
+    }
+    while (i < len && line[i] == ' ') {
+        i++;
+    }
+    if (i != len || j == 0) {
+        return false;
+    }
+    reg[j] = '\0';
+    // 対象は64ビット汎用レジスタだけに限定する（Luna レビュー P2:
+    // トークンの形だけでは esp や sp のような別幅・スタックポイン
+    // タの別名を排除できないため、許可リストで照合する。rsp はス
+    // タックポインタそのものなので含めない）
+    static const char* regs[] = {
+        "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp",
+        "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+    };
+    for (int i = 0; i < (int)(sizeof(regs) / sizeof(regs[0])); i++) {
+        if (!strcmp(reg, regs[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool line_is(const char* line, int len, const char* text) {
+    int tl = (int)strlen(text);
+    return len == tl && !memcmp(line, text, tl);
+}
+
+char* peephole_asm(char* src) {
+    int cap = (int)strlen(src) + 64;
+    char* out = malloc(cap);
+    int out_len = 0;
+    bool in_text = false;
+    // 保留中の push 行（次の行と組み合わせる候補）
+    bool has_pending = false;
+    char pending[64];
+    int pending_len = 0;
+    char pending_reg[16];
+    const char* p = src;
+    while (*p) {
+        const char* nl = strchr(p, '\n');
+        int len = nl ? (int)(nl - p) : (int)strlen(p);
+        bool is_push = false;
+        char reg[16];
+        bool is_pp = in_text && parse_push_pop(p, len, &is_push, reg);
+        if (is_pp && !is_push && has_pending) {
+            // 直前の push と組にする
+            if (!strcmp(reg, pending_reg)) {
+                // push R / pop R: 両方消す
+                has_pending = false;
+            } else {
+                // push R1 / pop R2: mov R2, R1 の1行にする
+                out_len += snprintf(out + out_len, cap - out_len,
+                                    "mov %s, %s\n", reg, pending_reg);
+                has_pending = false;
+            }
+            p += len + (nl ? 1 : 0);
+            continue;
+        }
+        if (has_pending) {
+            // 組にできなかったので保留していた push を先に出す
+            memcpy(out + out_len, pending, pending_len);
+            out_len += pending_len;
+            out[out_len++] = '\n';
+            has_pending = false;
+        }
+        if (line_is(p, len, ".text")) {
+            in_text = true;
+        } else if (line_is(p, len, ".data") || line_is(p, len, ".bss")
+                   || (len >= 8 && !memcmp(p, ".section", 8))) {
+            in_text = false;
+        }
+        if (is_pp && is_push) {
+            // 次の行との組み合わせに備えて保留する
+            memcpy(pending, p, len);
+            pending_len = len;
+            strcpy(pending_reg, reg);
+            has_pending = true;
+        } else {
+            memcpy(out + out_len, p, len);
+            out_len += len;
+            out[out_len++] = '\n';
+        }
+        p += len + (nl ? 1 : 0);
+    }
+    if (has_pending) {
+        memcpy(out + out_len, pending, pending_len);
+        out_len += pending_len;
+        out[out_len++] = '\n';
+    }
+    out[out_len] = '\0';
+    return out;
+}
+
 // ---- 関数ごとの出力 ----
 
 void codegen(Function* prog) {
@@ -3429,10 +3565,10 @@ void codegen(Function* prog) {
             str_lit_get(id, &bytes, &len);
             printf(".balign 8\n");
             printf("__spell_lit_chars_%d:\n", id);
-            printf("  .quad %d\n", len);
-            printf("  .quad %d\n", len);
+            printf(".quad %d\n", len);
+            printf(".quad %d\n", len);
             if (len > 0) {
-                printf("  .byte ");
+                printf(".byte ");
                 for (int i = 0; i < len; i++) {
                     if (i) {
                         printf(", ");
@@ -3443,26 +3579,26 @@ void codegen(Function* prog) {
             }
             printf(".balign 8\n");
             printf("__spell_lit_%d:\n", id);
-            printf("  .quad __spell_lit_chars_%d + 16\n", id);
+            printf(".quad __spell_lit_chars_%d + 16\n", id);
         }
     }
     printf(".bss\n");
     printf("__spell_argc:\n");
-    printf("  .zero 8\n");
+    printf(".zero 8\n");
     printf("__spell_argv:\n");
-    printf("  .zero 8\n");
+    printf(".zero 8\n");
     printf("__spell_io_status:\n");
-    printf("  .zero 8\n");
+    printf(".zero 8\n");
     if (has_prelude_init) {
         // __spell_prelude_init の冪等化ガード用フラグ（step 104 修正）
         printf("__spell_prelude_init_done:\n");
-        printf("  .zero 8\n");
+        printf(".zero 8\n");
     }
     if (globals) {
         for (LVar* var = globals; var; var = var->next) {
             print_global_label(var->len, var->name);
             printf(":\n");
-            printf("  .zero 8\n");
+            printf(".zero 8\n");
         }
     }
     printf(".text\n");
@@ -3486,18 +3622,18 @@ void codegen(Function* prog) {
             // 即座に戻る。フラグは本体より先に立てる（初期化の途中
             // で再入しても止まる）。プロローグより前に置くため、
             // スタックは呼び出し時のまま（ret でそのまま戻れる）
-            printf("  cmp qword ptr [rip + __spell_prelude_init_done], 0\n");
-            printf("  je .Lspell_prelude_init_run\n");
-            printf("  ret\n");
+            printf("cmp qword ptr [rip + __spell_prelude_init_done], 0\n");
+            printf("je .Lspell_prelude_init_run\n");
+            printf("ret\n");
             printf(".Lspell_prelude_init_run:\n");
-            printf("  mov qword ptr [rip + __spell_prelude_init_done], 1\n");
+            printf("mov qword ptr [rip + __spell_prelude_init_done], 1\n");
         }
         if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // プロセスの入口: argc（rdi）と argv（rsi）を、プリミティブが
             // 読めるよう .bss へ退避する。引数レジスタはこの後も書き換え
             // られるため、プロローグより前に置く
-            printf("  mov [rip + __spell_argc], rdi\n");
-            printf("  mov [rip + __spell_argv], rsi\n");
+            printf("mov [rip + __spell_argc], rdi\n");
+            printf("mov [rip + __spell_argv], rsi\n");
         }
         cg_current_fn = prog;
         // ブロックスコープの解放の積み重ねは関数ごとに作り直す
@@ -3512,31 +3648,31 @@ void codegen(Function* prog) {
         // 呼び出しの多い関数で大きく遅くなる（fib で実測）
         analyze_regalloc(prog);
         int save_area = 16 * ((cg_nregvars + 1) / 2);
-        printf("  push rbp\n");
-        printf("  mov rbp, rsp\n");
-        printf("  sub rsp, %d\n", prog->stack_size + save_area);
+        printf("push rbp\n");
+        printf("mov rbp, rsp\n");
+        printf("sub rsp, %d\n", prog->stack_size + save_area);
         for (int i = 0; i < cg_nregvars; i++) {
-            printf("  mov [rbp-%d], %s\n", cg_regvars[i].save_offset,
+            printf("mov [rbp-%d], %s\n", cg_regvars[i].save_offset,
                 cg_alloc_reg_names[cg_regvars[i].reg]);
         }
         current_env_offset = prog->is_lambda ? prog->env_offset : 0;
         if (prog->is_lambda) {
             // 隠し引数（r10）の環境ポインタをフレームへ退避する
-            printf("  mov [rbp-%d], r10\n", prog->env_offset);
+            printf("mov [rbp-%d], r10\n", prog->env_offset);
         }
         if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // prelude の初期化（step 104）は利用者の初期化より先に
             // 走らせる。prelude のグローバルが、利用者のトップ
             // レベル文から使えるようにするため
             if (has_prelude_init) {
-                printf("  call __spell_prelude_init\n");
+                printf("call __spell_prelude_init\n");
             }
             if (has_init) {
-                printf("  call __spell_init\n");
+                printf("call __spell_init\n");
             }
         }
         for (int i = 0; i < prog->nparams; i++) {
-            printf("  mov [rbp-%d], %s\n", (i+1)*8, arg_regs[i]);
+            printf("mov [rbp-%d], %s\n", (i+1)*8, arg_regs[i]);
         }
         // 引数の束縛コピー（step 96）: 配列型の引数は、呼び出し側と
         // 独立な複製をスロットへ戻してから本体に入る。メソッドの
@@ -3558,11 +3694,11 @@ void codegen(Function* prog) {
             if (!pt || pt->kind != TY_ARRAY) {
                 continue;
             }
-            printf("  mov rdi, [rbp-%d]\n", (i+1)*8);
-            printf("  mov rsi, %d\n", copy_depth(pt));
-            printf("  mov rdx, %d\n", type_leaf_is_char(pt));
+            printf("mov rdi, [rbp-%d]\n", (i+1)*8);
+            printf("mov rsi, %d\n", copy_depth(pt));
+            printf("mov rdx, %d\n", type_leaf_is_char(pt));
             emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
-            printf("  mov [rbp-%d], rax\n", (i+1)*8);
+            printf("mov [rbp-%d], rax\n", (i+1)*8);
             cg_used_copy_array = 1;
         }
         // Drop（step 101）: ドロップ対象のローカルスロットを 0 で
@@ -3572,7 +3708,7 @@ void codegen(Function* prog) {
         // スロットは引数の保存と束縛コピーが済んでいるため触らない
         for (DropVar* dv = prog->drop_vars; dv; dv = dv->next) {
             if (dv->offset > prog->nparams * 8 && !reg_name_for_offset(dv->offset)) {
-                printf("  mov qword ptr [rbp-%d], 0\n", dv->offset);
+                printf("mov qword ptr [rbp-%d], 0\n", dv->offset);
             }
         }
         // レジスタ割り当て（step 111）: 引数はスロットからレジスタへ
@@ -3585,11 +3721,11 @@ void codegen(Function* prog) {
             int off = cg_regvars[i].offset;
             const char* r = cg_alloc_reg_names[cg_regvars[i].reg];
             if (off <= prog->nparams * 8) {
-                printf("  mov %s, [rbp-%d]\n", r, off);
+                printf("mov %s, [rbp-%d]\n", r, off);
             } else {
                 for (DropVar* dv = prog->drop_vars; dv; dv = dv->next) {
                     if (dv->offset == off) {
-                        printf("  mov %s, 0\n", r);
+                        printf("mov %s, 0\n", r);
                         break;
                     }
                 }
@@ -3603,7 +3739,7 @@ void codegen(Function* prog) {
             if (!cg_regvars[i].gname) {
                 continue;
             }
-            printf("  mov %s, ", cg_alloc_reg_names[cg_regvars[i].reg]);
+            printf("mov %s, ", cg_alloc_reg_names[cg_regvars[i].reg]);
             print_global_ref(cg_regvars[i].glen, cg_regvars[i].gname);
             printf("\n");
         }
@@ -3620,19 +3756,19 @@ void codegen(Function* prog) {
             // （gen_rax_return）と同じく push / pop で退避してから
             // 解放する。退避しないと解放呼び出しが rax を壊し、
             // 戻り値が化ける
-            printf("  push rax\n");
+            printf("push rax\n");
             emit_exit_drops(prog);
-            printf("  pop rax\n");
+            printf("pop rax\n");
         }
         if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // C の main と同じく、末尾まで落ちたら 0 を返す。return 文は
             // 独自のエピローグを持つので、ここは到達しない経路には影響しない
-            printf("  mov rax, 0\n");
+            printf("mov rax, 0\n");
         }
         emit_restore_regs();
-        printf("  mov rsp, rbp\n");
-        printf("  pop rbp\n");
-        printf("  ret\n");
+        printf("mov rsp, rbp\n");
+        printf("pop rbp\n");
+        printf("ret\n");
         prog = prog->next;
     }
     emit_runtime_helpers(cg_used_builtins);

@@ -56,9 +56,17 @@ int main(int argc, char **argv) {
 
     char assembly_output_name[256];
     snprintf(assembly_output_name, 256, "%s.s", output_name);
-    if (!freopen(assembly_output_name, "w", stdout)) {
-        error_plain("ファイル`%s`を開けませんでした", assembly_output_name);
+
+    // step 122: 生成テキストをメモリに集め、ピープホール最適化を
+    // 通してからファイルへ書く
+    char* asm_buf = NULL;
+    size_t asm_len = 0;
+    FILE* asm_mem = open_memstream(&asm_buf, &asm_len);
+    if (!asm_mem) {
+        error_plain("アセンブリのバッファを作成できませんでした");
     }
+    FILE* saved_stdout = stdout;
+    stdout = asm_mem;
 
     printf(".intel_syntax noprefix\n");
 
@@ -66,6 +74,15 @@ int main(int argc, char **argv) {
 
     printf(".section .note.GNU-stack,\"\",@progbits\n");
 
+    fflush(asm_mem);
+    stdout = saved_stdout;
+    fclose(asm_mem);
+
+    char* asm_opt = peephole_asm(asm_buf);
+    if (!freopen(assembly_output_name, "w", stdout)) {
+        error_plain("ファイル`%s`を開けませんでした", assembly_output_name);
+    }
+    fputs(asm_opt, stdout);
     fflush(stdout);
 
     char command[512];
