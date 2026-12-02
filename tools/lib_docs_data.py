@@ -654,6 +654,66 @@ PAGES = [
     "related": ["dict", "array"],
 },
 
+# ---------------------------------------------------------------- Heap
+{
+    "slug": "heap",
+    "name": "Heap<T>",
+    "kind": "クラス",
+    "group": "コレクション",
+    "summary": "優先度付きキュー（最小ヒープ）。要素のうち最も小さいものを取り出す",
+    "keywords": ["優先度付きキュー", "ヒープ", "priority queue", "heap", "Dijkstra", "ダイクストラ", "最小"],
+    "signature": "class Heap<T>",
+    "intro": [
+        "優先度付きキューです。入れた要素のうち最も小さいものを取り出します。"
+        "内部は配列ベースの二分ヒープで、<code>push</code> / <code>pop</code> はどちらも O(log n) です。"
+        "順序は要素型の <code>&lt;</code>（<code>__lt__</code>）で決まるため、"
+        "<code>int</code> でも、辞書順の <code>Pos2</code> でも、<code>__lt__</code> を持つ自作クラスでも使えます。",
+        "構築は型引数つきの <code>h = Heap&lt;Pos2&gt;()</code>、または注釈つきの "
+        "<code>h: Heap&lt;int&gt; = Heap()</code> と書きます。"
+        "Dijkstra では「（距離, 頂点）」を <code>Pos2</code> に入れて使うのが典型で、"
+        "辞書順により距離の小さい順、同距離なら頂点番号の小さい順に取り出せます。",
+        "出し入れの実体はダンダー <code>__push_back__</code> / <code>__pop_front__</code> で、"
+        "公開メソッドはその薄いラッパーです。矢印演算子でも出し入れできます。",
+    ],
+    "sections": [
+        ("h2", "メソッドと演算"),
+        ("methods", [
+            ("push(v: T)", "要素を追加する（戻り値なし）", "push"),
+            ("pop() -> T", "最も小さい要素を取り出して返す", "pop"),
+            ("peek() -> T", "最も小さい要素を覗く（取り出さない）", "peek"),
+            ("len", "要素数（プロパティとして <code>h.len</code> と書く）", "len"),
+        ]),
+        ("h2", "注意"),
+        ("ul", [
+            "<strong>空のときに <code>pop</code> / <code>peek</code> を呼ぶのは誤りで、結果は不定です</strong>"
+            "（検査はしません）。呼ぶ前に <code>len</code> を確認してください",
+            "等しい要素同士の取り出し順は規定されません（安定ではありません）",
+            "条件に書くと「空でなければ真」で判定されるため、<code>while h:</code> で空になるまで回せます",
+            "最大ヒープ（大きい順）はありません。符号を反転した値を入れるか、要素型の "
+            "<code>__lt__</code> を逆に定義した型を使ってください",
+        ]),
+        ("example", {
+            "title": "基本操作",
+            "code": "h = Heap<int>()\nh.push(5)\nh.push(1)\nh.push(4)\n<< h.len\n<< h.peek()\n<< h.pop()\n<< h.pop()\n<< h.pop()\n<< h.len",
+            "stdout": "3\n1\n1\n4\n5\n0\n",
+        }),
+        ("example", {
+            "title": "（距離, 頂点）のペアを Pos2 で",
+            "code": "h = Heap<Pos2>()\nh.push(Pos2(10, 2))\nh.push(Pos2(3, 5))\nh.push(Pos2(3, 1))\n<< h.pop()\n<< h.pop()\n<< h.pop()",
+            "stdout": "3 1\n3 5\n10 2\n",
+        }),
+        ("example", {
+            "title": "矢印演算子で出し入れ",
+            "code": "h = Heap<int>()\nh <- 3\nh <- 1\nh <- 2\nx <- h\n<< x\n<< h.len",
+            "stdout": "1\n2\n",
+        }),
+    ],
+    "sugar": [
+        ("矢印演算子 <- / ->（糖衣集 §04）", "../sugar.html#sugar-arrow"),
+    ],
+    "related": ["deque", "pos2"],
+},
+
 # ---------------------------------------------------------------- mint99
 {
     "slug": "mint99",
