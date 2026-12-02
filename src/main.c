@@ -78,7 +78,8 @@ int main(int argc, char **argv) {
     stdout = saved_stdout;
     fclose(asm_mem);
 
-    char* asm_opt = peephole_asm(asm_buf);
+    // step 123: ピープホールの後段で、カンマ直後の空白除去を通す
+    char* asm_opt = asm_strip_comma_spaces(peephole_asm(asm_buf));
     if (!freopen(assembly_output_name, "w", stdout)) {
         error_plain("ファイル`%s`を開けませんでした", assembly_output_name);
     }

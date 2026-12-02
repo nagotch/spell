@@ -3534,6 +3534,42 @@ char* peephole_asm(char* src) {
     return out;
 }
 
+// ---- 生成アセンブリのテキスト短縮（step 123） ----
+//
+// peephole_asm の後段に繋ぐパス。生成テキストへの決定的な書き換え
+// で、アセンブラが受理する意味は変えない。
+
+// カンマの直後の空白を落とす（`mov rax, rbx` → `mov rax,rbx`。
+// GAS / NASM とも空白なしで受理する）。引用符で囲まれた範囲の中は
+// 触らない（生成テキストの引用符は main.c が出す
+// `.section .note.GNU-stack,"",@progbits` の1行だけで、引用符は
+// 行をまたがないため、状態は行ごとにリセットする）
+char* asm_strip_comma_spaces(char* src) {
+    int n = (int)strlen(src);
+    char* out = malloc(n + 1);
+    int o = 0;
+    bool in_quote = false;
+    for (int i = 0; i < n; i++) {
+        char c = src[i];
+        if (c == '\n') {
+            in_quote = false;
+        } else if (in_quote && c == '\\' && i + 1 < n) {
+            out[o++] = c;
+            out[o++] = src[++i];
+            continue;
+        } else if (c == '"') {
+            in_quote = !in_quote;
+        } else if (c == ',' && !in_quote && i + 1 < n && src[i + 1] == ' ') {
+            out[o++] = c;
+            i++;  // カンマ直後の空白を読み飛ばす
+            continue;
+        }
+        out[o++] = c;
+    }
+    out[o] = '\0';
+    return out;
+}
+
 // ---- 関数ごとの出力 ----
 
 void codegen(Function* prog) {
