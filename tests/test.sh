@@ -923,7 +923,7 @@ one_regalloc_test() {
     printf '%s' "$1" > regchk.sp
     "$SPELL" -S -o regchk regchk.sp
     awk '/^main:/{f=1; print; next} f && /^[A-Za-z_.$][A-Za-z0-9_.$]*:/{exit} f' regchk.s > regchk_main.s
-    if ! grep -Eq 'mov \[rbp-[0-9]+\], (rbx|r12|r13|r14|r15)' regchk_main.s; then
+    if ! grep -Eq 'mov \[rbp-[0-9]+\],(rbx|r12|r13|r14|r15)' regchk_main.s; then
         echo "regalloc test failed: no callee-saved save in main: $1"
         fail_count=$((fail_count+1))
     fi
@@ -942,7 +942,7 @@ one_gpromote_test() {
     printf '%s' "$1" > gpchk.sp
     "$SPELL" -S -o gpchk gpchk.sp
     awk -v lbl="^$2:" '$0 ~ lbl {f=1; print; next} f && /^[A-Za-z_.$][A-Za-z0-9_.$]*:/{exit} f' gpchk.s > gpchk_fn.s
-    if grep -Eq "mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_$3\]" gpchk_fn.s; then
+    if grep -Eq "mov (rbx|r12|r13|r14|r15),\[rip \+ spell_g_$3\]" gpchk_fn.s; then
         got=1
     else
         got=0
