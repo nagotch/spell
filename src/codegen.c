@@ -3587,8 +3587,9 @@ char* asm_strip_comma_spaces(char* src) {
 //   - `spell_g_` で始まる名前（グローバル変数。ソースとの対応を
 //     保つ。テストも名前で参照する）
 // 定義されていない名前（malloc 等の extern）は定義集合に入らない
-// ので自動的に対象外になる。生成する名前は、定義済みラベルの中
-// に同名があればその番号を飛ばして衝突を避ける。
+// ので自動的に対象外になる。生成する名前は、テキストに現れる名前
+// （定義済みラベルと、参照だけが存在する extern 等の両方）の中に
+// 同名があればその番号を飛ばして衝突を避ける。
 //
 // 置換はトークン単位で、`.quad <ラベル> + 16` のような式の中の
 // 参照にも追随する。引用符の中は触らない（カンマ除去と同じ扱い）。
@@ -3695,6 +3696,69 @@ char* asm_shorten_labels(char* src) {
         }
         htable[h] = d + 1;
     }
+    // テキストに現れる全シンボルトークンの集合。付け替え候補が、
+    // 定義されていない参照名（extern 等）と衝突してそちらを取り
+    // 込んでしまう事故を防ぐため、候補の予約名として使う
+    const char** used_names = NULL;
+    int* used_lens = NULL;
+    int nused = 0, used_cap = 0;
+    {
+        bool q = false;
+        for (int i = 0; i < n;) {
+            char c = src[i];
+            if (c == '\n') {
+                q = false;
+                i++;
+                continue;
+            }
+            if (q && c == '\\' && i + 1 < n) {
+                i += 2;
+                continue;
+            }
+            if (c == '"') {
+                q = !q;
+                i++;
+                continue;
+            }
+            if (!q && is_symbol_start(c)) {
+                int j = i + 1;
+                while (j < n && is_symbol_char(src[j])) {
+                    j++;
+                }
+                if (nused == used_cap) {
+                    used_cap = used_cap ? used_cap * 2 : 1024;
+                    used_names = realloc(used_names, used_cap * sizeof(char*));
+                    used_lens = realloc(used_lens, used_cap * sizeof(int));
+                }
+                used_names[nused] = src + i;
+                used_lens[nused] = j - i;
+                nused++;
+                i = j;
+                continue;
+            }
+            i++;
+        }
+    }
+    int ucap = 1024;
+    while (ucap < (nused + 1) * 4) {
+        ucap *= 2;
+    }
+    int* utable = calloc(ucap, sizeof(int));
+    for (int t = 0; t < nused; t++) {
+        unsigned h = label_hash(used_names[t], used_lens[t]) & (ucap - 1);
+        bool dup = false;
+        while (utable[h]) {
+            if (used_lens[utable[h] - 1] == used_lens[t]
+                    && !memcmp(used_names[utable[h] - 1], used_names[t], used_lens[t])) {
+                dup = true;
+                break;
+            }
+            h = (h + 1) & (ucap - 1);
+        }
+        if (!dup) {
+            utable[h] = t + 1;
+        }
+    }
     // 番号の割り当て: main・.global 名・__rt_spell_・spell_g_ は
     // 付け替えない。候補の名前が定義済みラベルの中に既にあれば、
     // その番号は飛ばす
@@ -3752,6 +3816,19 @@ char* asm_shorten_labels(char* src) {
                 h = (h + 1) & (hcap - 1);
             }
             if (!clash) {
+                // 参照だけが存在する名前（extern 等）とも衝突
+                // させない
+                unsigned uh = label_hash(cand, clen) & (ucap - 1);
+                while (utable[uh]) {
+                    if (used_lens[utable[uh] - 1] == clen
+                            && !memcmp(used_names[utable[uh] - 1], cand, clen)) {
+                        clash = true;
+                        break;
+                    }
+                    uh = (uh + 1) & (ucap - 1);
+                }
+            }
+            if (!clash) {
                 memcpy(defs[d].newname, cand, clen + 1);
                 next_no++;
                 break;
@@ -3782,6 +3859,17 @@ char* asm_shorten_labels(char* src) {
             in_quote = !in_quote;
             buf_append(&out, &o, &ocap, &c, 1);
             i++;
+            continue;
+        }
+        if (!in_quote && c >= '0' && c <= '9') {
+            // 数値リテラル（10進・0x形）は丸ごと写す。`0x1F` の
+            // `x1F` 部分をシンボルとして誤って付け替えないため
+            int j = i + 1;
+            while (j < n && is_symbol_char(src[j])) {
+                j++;
+            }
+            buf_append(&out, &o, &ocap, src + i, j - i);
+            i = j;
             continue;
         }
         if (!in_quote && is_symbol_start(c)) {
@@ -3820,6 +3908,9 @@ char* asm_shorten_labels(char* src) {
     free(globals);
     free(global_lens);
     free(htable);
+    free(used_names);
+    free(used_lens);
+    free(utable);
     return out;
 }
 
