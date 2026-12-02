@@ -21,9 +21,12 @@ Class* class_of(Type* t) {
         case TY_ARRAY: {
             Class* arr = find_class("array", 5);
             if (arr && arr->tparam_count > 0) {
-                // 要素型が不明な配列は空リテラル由来で中身を持たないため、
-                // int の実体化で代用する（不明な型引数では実体化できない）
-                Type* elem = type_has_unknown(t->elem) ? &ty_int : t->elem;
+                // 要素型に不明な型を含む配列は空リテラル由来で中身を
+                // 持たないため、不明な部分だけを int で既定化して実体
+                // 化する（不明な型引数では実体化できない）。構造は保
+                // つ: [[unknown]] の要素型は [int] であって int では
+                // ない（潰すと `[[]] * n` の型が [int] に落ちる）
+                Type* elem = type_default_unknown(t->elem);
                 Type* targs[1] = { elem };
                 return instantiate(arr, targs, 1);
             }

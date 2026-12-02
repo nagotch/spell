@@ -296,6 +296,42 @@ bool type_has_unknown(Type* t) {
     }
 }
 
+// 不明な型（TY_UNKNOWN）を、型の構造を保ったまま int で置き換えた
+// 型を返す。空リテラル由来の [unknown] や [[unknown]] を実体化でき
+// る形にするための既定化で、不明な部分だけが int になる（[[unknown]]
+// は [[int]]。要素型ごと int に潰してはいけない）。不明を含まない
+// 型はそのまま返す
+Type* type_default_unknown(Type* t) {
+    if (!t || !type_has_unknown(t)) {
+        return t;
+    }
+    switch (t->kind) {
+        case TY_UNKNOWN:
+            return &ty_int;
+        case TY_ARRAY:
+            return array_type(type_default_unknown(t->elem));
+        case TY_ADDR:
+            return addr_type(t->elem ? type_default_unknown(t->elem) : NULL);
+        case TY_CLASS: {
+            Type* nt = calloc(1, sizeof(Type));
+            *nt = *t;
+            for (int i = 0; i < t->targ_count; i++) {
+                nt->targs[i] = type_default_unknown(t->targs[i]);
+            }
+            return nt;
+        }
+        case TY_FUNC: {
+            Type* params[6];
+            for (int i = 0; i < t->func_nparams && i < 6; i++) {
+                params[i] = type_default_unknown(t->func_params[i]);
+            }
+            return func_type(params, t->func_nparams, type_default_unknown(t->func_ret));
+        }
+        default:
+            return t;
+    }
+}
+
 Type* adopt_type(Type* anno, Type* rhs) {
     if (rhs->kind == TY_UNKNOWN) {
         return anno;
