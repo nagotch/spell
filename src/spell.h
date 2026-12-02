@@ -717,4 +717,5 @@ void typecheck(Function* prog);
 void codegen(Function* prog);
 char* peephole_asm(char* src);
 char* asm_strip_comma_spaces(char* src);
+char* asm_shorten_labels(char* src);
 void codegen_c(Function* prog);
