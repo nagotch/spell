@@ -1683,6 +1683,235 @@ def t113() {
     return r;
 }
 
+// step 124: Heap<T>（最小ヒープ）
+def t114() {
+    // int の push / pop 順序（重複あり）。小さい順に全部出る
+    h = Heap<int>();
+    xs = [5, 1, 4, 1, 5, 9, 2, 6, 3, 0];
+    i = 0;
+    while (i < xs.len) { h.push(xs[i]); i = i + 1; }
+    s = 0;
+    while (h) { s = s * 10 + h.pop(); }
+    return s;
+}
+
+def t115() {
+    // Pos2 は辞書順: 第1成分が同点なら第2成分の小さい順。peek は
+    // 取り出さない
+    h = Heap<Pos2>();
+    h.push(Pos2(3, 9));
+    h.push(Pos2(3, 2));
+    h.push(Pos2(1, 7));
+    h.push(Pos2(3, 2));
+    s = 0;
+    p = h.peek();
+    s = s * 10 + p.x;
+    s = s * 10 + p.y;
+    while (h) {
+        q = h.pop();
+        s = s * 10 + q.x;
+        s = s * 10 + q.y;
+    }
+    return s + h.len;
+}
+
+def t116() {
+    // push と pop の混在、len と __bool__ の遷移、空にした後の再利用
+    h = Heap<int>();
+    r = 0;
+    if (h) { r = r + 1; }
+    h.push(4);
+    h.push(2);
+    if (h.len != 2) { r = r + 2; }
+    if (h.pop() != 2) { r = r + 4; }
+    h.push(1);
+    h.push(3);
+    if (h.peek() != 1) { r = r + 8; }
+    if (h.pop() != 1) { r = r + 16; }
+    if (h.pop() != 3) { r = r + 32; }
+    if (h.pop() != 4) { r = r + 64; }
+    if (h) { r = r + 128; }
+    if (h.len != 0) { r = r + 256; }
+    h.push(7);
+    if (h.pop() != 7) { r = r + 512; }
+    return r;
+}
+
+def t117() {
+    // `<-`: pq <- x が push、x <- pq が pop（step 66 の dunder 配線）
+    h = Heap<int>();
+    h <- 4;
+    h <- 1;
+    h <- 3;
+    a <- h;
+    b = h.pop();
+    h <- 2;
+    c <- h;
+    return a * 1000 + b * 100 + c * 10 + h.len;
+}
+
+def t118() {
+    // 差分: 決定的シードのランダム列を全部 push して全部 pop した列が
+    // sorted() と一致する
+    h = Heap<int>();
+    xs: [int] = [];
+    s = 12345;
+    i = 0;
+    while (i < 500) {
+        s = (s * 1103515245 + 12345) % 2147483648;
+        xs.append(s % 1000);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < xs.len) { h.push(xs[i]); i = i + 1; }
+    ys = xs.sorted();
+    bad = 0;
+    sum = 0;
+    i = 0;
+    while (h) {
+        v = h.pop();
+        if (v != ys[i]) { bad = bad + 1; }
+        sum = sum + v * (i + 1);
+        i = i + 1;
+    }
+    return bad * 1000000000 + sum % 1000000000;
+}
+
+def t119() {
+    // 差分（混在操作）: 素朴なモデル（配列を線形走査して最小を抜く）と
+    // 各ステップで peek / pop / len が一致する
+    h = Heap<int>();
+    m: [int] = [];
+    s = 999331;
+    bad = 0;
+    i = 0;
+    while (i < 300) {
+        s = (s * 1103515245 + 12345) % 2147483648;
+        if (m.len == 0 || s % 3 != 0) {
+            v = s % 100;
+            h.push(v);
+            m.append(v);
+        } else {
+            mi = 0;
+            j = 1;
+            while (j < m.len) {
+                if (m[j] < m[mi]) { mi = j; }
+                j = j + 1;
+            }
+            if (h.peek() != m[mi]) { bad = bad + 1; }
+            if (h.pop() != m[mi]) { bad = bad + 1; }
+            m = m[0:mi] + m[mi + 1:m.len];
+        }
+        if (h.len != m.len) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}
+
+def t120() {
+    // Dijkstra の差分: Heap を使う Dijkstra と素朴な O(n^2) Dijkstra で
+    // 距離が一致する（小さいランダムグラフ、決定的シード）
+    n = 12;
+    g: [[Pos2]] = [];
+    i = 0;
+    while (i < n) { g.append([]); i = i + 1; }
+    s = 424243;
+    i = 0;
+    while (i < n) {
+        j = i + 1;
+        while (j < n) {
+            s = (s * 1103515245 + 12345) % 2147483648;
+            if (s % 5 < 2) {
+                w = s % 9 + 1;
+                g[i].append(Pos2(j, w));
+                g[j].append(Pos2(i, w));
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    big = 1000000000;
+    d1 = [big] * n;
+    d1[0] = 0;
+    pq = Heap<Pos2>();
+    pq.push(Pos2(0, 0));
+    while (pq) {
+        p = pq.pop();
+        if (p.x != d1[p.y]) { continue; }
+        k = 0;
+        while (k < g[p.y].len) {
+            e = g[p.y][k];
+            nd = p.x + e.y;
+            if (nd < d1[e.x]) {
+                d1[e.x] = nd;
+                pq.push(Pos2(nd, e.x));
+            }
+            k = k + 1;
+        }
+    }
+    d2 = [big] * n;
+    d2[0] = 0;
+    used = [0] * n;
+    rep = 0;
+    while (rep < n) {
+        v = -1;
+        i = 0;
+        while (i < n) {
+            if (used[i] == 0 && (v == -1 || d2[i] < d2[v])) { v = i; }
+            i = i + 1;
+        }
+        if (v == -1 || d2[v] == big) { break; }
+        used[v] = 1;
+        k = 0;
+        while (k < g[v].len) {
+            e = g[v][k];
+            if (d2[v] + e.y < d2[e.x]) { d2[e.x] = d2[v] + e.y; }
+            k = k + 1;
+        }
+        rep = rep + 1;
+    }
+    bad = 0;
+    sum = 0;
+    i = 0;
+    while (i < n) {
+        if (d1[i] != d2[i]) { bad = bad + 1; }
+        sum = sum + d1[i] * (i + 1);
+        i = i + 1;
+    }
+    return bad * 1000000000 + sum % 1000000000;
+}
+
+def t121() {
+    // str の Heap（辞書順）
+    h = Heap<str>();
+    h.push("pear");
+    h.push("apple");
+    h.push("orange");
+    h.push("apple");
+    r = 0;
+    if (h.pop() != "apple") { r = r + 1; }
+    if (h.pop() != "apple") { r = r + 2; }
+    if (h.pop() != "orange") { r = r + 4; }
+    if (h.pop() != "pear") { r = r + 8; }
+    return r + h.len;
+}
+
+class W {
+    v: int;
+    def __init__(self, v: int) { self.v = v; }
+    def __lt__(self, o: W) -> bool { return self.v < o.v; }
+    def __eq__(self, o: W) -> bool { return self.v == o.v; }
+}
+
+def t122() {
+    // 自作クラス（__lt__ を持つ型）の Heap
+    h = Heap<W>();
+    h.push(W(3));
+    h.push(W(1));
+    h.push(W(2));
+    return h.pop().v * 100 + h.pop().v * 10 + h.pop().v;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -1798,6 +2027,15 @@ def main() {
     mark(111); fails=fails+check(t111(), 2047);
     mark(112); fails=fails+check(t112(), 0);
     mark(113); fails=fails+check(t113(), 0);
+    mark(114); fails=fails+check(t114(), 112345569);
+    mark(115); fails=fails+check(t115(), 1717323239);
+    mark(116); fails=fails+check(t116(), 0);
+    mark(117); fails=fails+check(t117(), 1321);
+    mark(118); fails=fails+check(t118(), 80837439);
+    mark(119); fails=fails+check(t119(), 0);
+    mark(120); fails=fails+check(t120(), 424);
+    mark(121); fails=fails+check(t121(), 0);
+    mark(122); fails=fails+check(t122(), 123);
 
     print_str("done"); putchar(10);
     return fails > 0;
