@@ -262,6 +262,40 @@ def t177() { a = [INF; 3]; a[1] = 5; r = 0; if (a.sum() == INF) { r = r + 1; } i
 def t178() { a = [3, INF, 1, -INF]; a.sort(); r = 0; if (a[0] == -INF) { r = r + 1; } if (a[3] == INF) { r = r + 2; } b = [1, 2]; c = [INF, 2]; d2 = [INF, 3]; if (c != d2) { r = r + 4; } d = [INF, 2]; if (c == d) { r = r + 8; } e = [INF] * 2; if (e.len == 2 && e[1] == INF) { r = r + 16; } return r; }
 def t179() { a: [inf] = [0; 2]; a.append(7); a.append(INF); r = 0; if (a.len == 4) { r = r + 1; } if (a[2] == 7) { r = r + 2; } if (a.sum() == INF) { r = r + 4; } b: [inf] = [1, 2]; if (b.sum() == 3) { r = r + 8; } return r; }
 
+// 空配列リテラルの繰り返し・連結は [[int]] のまま（要素型に不明を
+// 含む配列の実体化で一段潰れないこと）。行の独立性も見る
+def t180() {
+    r = 0;
+    g = [[]] * 3;
+    g[0].append(1);
+    if (g.len == 3) { r = r + 1; }
+    if (g[0].len == 1) { r = r + 2; }
+    if (g[1].len == 0) { r = r + 4; }
+    h: [[int]] = [[]] * 2;
+    h[1].append(5);
+    if (h[1][0] == 5) { r = r + 8; }
+    k = [[0]] * 3;
+    k[0].append(1);
+    if (k[0].len == 2) { r = r + 16; }
+    if (k[1].len == 1) { r = r + 32; }
+    if (k[2][0] == 0) { r = r + 64; }
+    a = [[]];
+    m = a * 2;
+    m[1].append(9);
+    if (m[1][0] == 9) { r = r + 128; }
+    if (m[0].len == 0) { r = r + 256; }
+    t = [[[]]] * 2;
+    t[0][0].append(7);
+    if (t[0][0][0] == 7) { r = r + 512; }
+    if (t[1][0].len == 0) { r = r + 1024; }
+    c = [[]] + [[]];
+    c[0].append(3);
+    if (c.len == 2) { r = r + 2048; }
+    if (c[0][0] == 3) { r = r + 4096; }
+    if (c[1].len == 0) { r = r + 8192; }
+    return r;
+}
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -454,6 +488,7 @@ def main() {
     mark(177); fails=fails+check(t177(), 31);
     mark(178); fails=fails+check(t178(), 31);
     mark(179); fails=fails+check(t179(), 15);
+    mark(180); fails=fails+check(t180(), 16383);
 
     print_str("done"); putchar(10);
     return fails > 0;
