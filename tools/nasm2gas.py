@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
 import re, sys
 
-header = ["; Original spell source: https://github.com/nagotch/spell"]
-for path in sys.argv[1:]:
-    try:
-        with open(path) as f:
-            lines = f.read().splitlines()
-    except OSError:
-        print(f"cannot read {path}", file=sys.stderr)
-        sys.exit(1)
-    header.append(f"; --- {path} ---")
-    for line in lines:
-        header.append("; " + line);
+# 元の .sp ソースを ; コメントで埋め込むヘッダは --header を付けた
+# ときだけ出す（step 122: 提出時のコード長を短くするため既定では
+# 付けない）
+args = sys.argv[1:]
+with_header = '--header' in args
+args = [a for a in args if a != '--header']
+header = []
+if with_header:
+    header = ["; Original spell source: https://github.com/nagotch/spell"]
+if with_header:
+    for path in args:
+        try:
+            with open(path) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            print(f"cannot read {path}", file=sys.stderr)
+            sys.exit(1)
+        header.append(f"; --- {path} ---")
+        for line in lines:
+            header.append("; " + line);
 
 src = sys.stdin.read()
 defined = set(re.findall(r'^([A-Za-z_][\w]*):', src, re.M))
