@@ -14,6 +14,7 @@ static void gen_push(Node* node);
 static void gen_rax_num(Node* node);
 static void gen_rax_assign(Node* node);
 static void emit_free_array_call(int depth);
+static void emit_gen_clear(Node* node);
 static bool fits_imm32(long val);
 static void emit_divmod_adjust(bool is_mod);
 // 定数畳み込み（expr.c。parse_internal.h で宣言されている）
@@ -1057,6 +1058,9 @@ static void gen_unary(Node* node) {
     switch (node->op.unop) {
         case OP_ADDR:
             gen_addr(node->left_child);
+            // step 125: アドレス取得はエスケープ事象。アドレス値は
+            // スタックに残したまま、所有フラグだけを落とす
+            emit_gen_clear(node);
             break;
         case OP_DEREF:
             gen(node->left_child);
@@ -1745,6 +1749,11 @@ static void gen_lambda(Node* node) {
         }
         printf("mov [rax + %d], rcx\n", 16 + c->env_offset);
     }
+    // step 125: 捕捉はエスケープ事象。環境を組み立て終えた時点で、
+    // 捕捉された保持変数の所有フラグを落とす
+    for (GenClear* gc = node->gen_clears; gc; gc = gc->next) {
+        printf("mov qword ptr [rbp-%d], 0\n", gc->flag_off);
+    }
     printf("push rax\n");
 }
 
@@ -1830,6 +1839,13 @@ static void gen_rax_num(Node* node) {
     printf("mov rax, %ld\n", node->val);
 }
 
+// step 125: エスケープ位置の読み取り直後に所有フラグを落とす
+static void emit_gen_clear(Node* node) {
+    if (node->gen_clear_off) {
+        printf("mov qword ptr [rbp-%d], 0\n", node->gen_clear_off);
+    }
+}
+
 static void gen_rax_var(Node* node) {
     if (node->kind == ND_LVAR) {
         const char* r = reg_name_for_offset(node->offset);
@@ -1839,6 +1855,7 @@ static void gen_rax_var(Node* node) {
             if (node->move_read) {
                 emit_zero_move_src(node);
             }
+            emit_gen_clear(node);
             return;
         }
         printf("mov rax, [rbp-%d]\n", node->offset);
@@ -1852,6 +1869,7 @@ static void gen_rax_var(Node* node) {
             // スロットを 0 にする（所有は受け手へ移った）
             emit_zero_move_src(node);
         }
+        emit_gen_clear(node);
         return;
     }
     if (node->kind == ND_GVAR) {
@@ -1859,6 +1877,7 @@ static void gen_rax_var(Node* node) {
         if (node->move_read) {
             emit_zero_move_src(node);
         }
+        emit_gen_clear(node);
         return;
     }
     // ND_CAPVAR: フレームに退避済みの環境ポインタ経由で読む
@@ -1884,12 +1903,97 @@ static void emit_free_array_call(int depth) {
     cg_used_free_array = 1;
 }
 
+// ---- step 125: クラスインスタンスの解放 ----
+// クラスごとの解放ヘルパ __rt_spell_free_<Class> への呼び出し。
+// 使われたクラスを集めておき、エピローグでヘルパ本体を出す
+typedef struct FreeInstClass FreeInstClass;
+struct FreeInstClass {
+    Class* klass;
+    FreeInstClass* next;
+};
+static FreeInstClass* cg_free_inst_classes;
+
+static void emit_free_inst_call(Class* klass) {
+    bool found = false;
+    for (FreeInstClass* f = cg_free_inst_classes; f; f = f->next) {
+        if (f->klass == klass) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        FreeInstClass* f = calloc(1, sizeof(FreeInstClass));
+        f->klass = klass;
+        f->next = cg_free_inst_classes;
+        cg_free_inst_classes = f;
+    }
+    int label = new_label();
+    printf("mov rax, rsp\n");
+    printf("and rax, 15\n");
+    printf("jnz .Lcall%d\n", label);
+    printf("mov rax, 0\n");
+    printf("call __rt_spell_free_");
+    print_klass_label(klass);
+    printf("\n");
+    printf("jmp .Lend%d\n", label);
+    printf(".Lcall%d:\n", label);
+    printf("sub rsp, 8\n");
+    printf("mov rax, 0\n");
+    printf("call __rt_spell_free_");
+    print_klass_label(klass);
+    printf("\n");
+    printf("add rsp, 8\n");
+    printf(".Lend%d:\n", label);
+}
+
+// rdi に入っているインスタンスを、所有フラグ（flag_off、0 は
+// フラグ無し＝無条件）を見て解放する呼び出しを出す
+static void emit_free_inst_flagged(int flag_off, Class* klass) {
+    if (!flag_off) {
+        emit_free_inst_call(klass);
+        return;
+    }
+    int skip = new_label();
+    printf("cmp qword ptr [rbp-%d], 1\n", flag_off);
+    printf("jne .L%d\n", skip);
+    emit_free_inst_call(klass);
+    printf(".L%d:\n", skip);
+}
+
+// DropVar 1件のインスタンス解放。flag_off があれば所有フラグが
+// 立っている場合だけ解放する。clear なら解放後にフラグと
+// スロットを 0 にする（スコープ終了ドロップ用）
+static void emit_drop_instance(DropVar* dv, bool clear) {
+    if (dv->flag_off) {
+        int skip = new_label();
+        printf("cmp qword ptr [rbp-%d], 1\n", dv->flag_off);
+        printf("jne .L%d\n", skip);
+        emit_mov_reg_from_var("rdi", dv->offset);
+        emit_free_inst_call(dv->type->klass);
+        if (clear) {
+            printf("mov qword ptr [rbp-%d], 0\n", dv->flag_off);
+            emit_zero_var(dv->offset);
+        }
+        printf(".L%d:\n", skip);
+    } else {
+        emit_mov_reg_from_var("rdi", dv->offset);
+        emit_free_inst_call(dv->type->klass);
+        if (clear) {
+            emit_zero_var(dv->offset);
+        }
+    }
+}
+
 // 関数終了時のドロップ: fn のドロップ対象スロットを全て解放する。
 // 呼び出し側が戻り値の退避（push / pop）を担当する
 static void emit_exit_drops(Function* fn) {
     for (DropVar* dv = fn->drop_vars; dv; dv = dv->next) {
-        emit_mov_reg_from_var("rdi", dv->offset);
-        emit_free_array_call(copy_depth(dv->type));
+        if (dv->type && dv->type->kind == TY_CLASS) {
+            emit_drop_instance(dv, false);
+        } else {
+            emit_mov_reg_from_var("rdi", dv->offset);
+            emit_free_array_call(copy_depth(dv->type));
+        }
     }
 }
 
@@ -1922,6 +2026,10 @@ static void cg_scope_push(DropVar* drops) {
 // 1変数の解放: スロットの値を解放し、スロットを 0 にする
 // （終了時ドロップが後から同じスロットを見ても二重解放しない）
 static void emit_drop_var(DropVar* dv) {
+    if (dv->type && dv->type->kind == TY_CLASS) {
+        emit_drop_instance(dv, true);
+        return;
+    }
     emit_mov_reg_from_var("rdi", dv->offset);
     emit_free_array_call(copy_depth(dv->type));
     emit_zero_var(dv->offset);
@@ -2020,7 +2128,21 @@ static void gen_rax_assign(Node* node) {
             emit_free_array_call(node->drop_depth);
             printf("pop rax\n");
         }
+        if (node->gen_old) {
+            // インスタンスの付け替えドロップ（step 125）: 右辺を
+            // 評価し終えてから旧い生成を解放する（x = x + d の
+            // 自己参照でも旧値が評価中は生きている）
+            printf("push rax\n");
+            emit_mov_reg_from_var("rdi", left->offset);
+            emit_free_inst_flagged(node->gen_flag_off,
+                node->left_child->type->klass);
+            printf("pop rax\n");
+        }
         emit_mov_var_from_reg(left->offset, "rax");
+        if (node->gen_flag_off) {
+            printf("mov qword ptr [rbp-%d], %d\n", node->gen_flag_off,
+                node->gen_arm == 1 ? 1 : 0);
+        }
         if (node->multi_move) {
             // ムーブ: 所有が移ったので、移転元（一時置き場・
             // 退避スロット・変数）を 0 にする
@@ -2041,7 +2163,20 @@ static void gen_rax_assign(Node* node) {
             emit_free_array_call(node->drop_depth);
             printf("pop rax\n");
         }
+        if (node->gen_old) {
+            // インスタンスの付け替えドロップ（step 125）。
+            // 所有フラグはアクセス関数のフレームにある
+            printf("push rax\n");
+            emit_mov_reg_from_gvar("rdi", left->len, left->name);
+            emit_free_inst_flagged(node->gen_flag_off,
+                node->left_child->type->klass);
+            printf("pop rax\n");
+        }
         emit_mov_gvar_from_reg(left->len, left->name, "rax");
+        if (node->gen_flag_off) {
+            printf("mov qword ptr [rbp-%d], %d\n", node->gen_flag_off,
+                node->gen_arm == 1 ? 1 : 0);
+        }
         if (node->multi_move) {
             // ムーブ: 移転元を 0 にする
             emit_zero_move_src(node->right_child);
@@ -3172,6 +3307,38 @@ static void emit_rt_free_array() {
     printf("ret\n");
 }
 
+// クラスごとのインスタンス解放ヘルパ（step 125）: 配列フィールドは
+// __rt_spell_free_array で深く解放する（要素がクラス型の配列は、
+// free_array の深さ規約によりブロックだけが解放され、要素の
+// インスタンスには触れない）。クラス型フィールドは深く解放しない
+static void emit_rt_free_inst(Class* klass) {
+    printf("__rt_spell_free_");
+    print_klass_label(klass);
+    printf(":\n");
+    printf("test rdi, rdi\n");
+    int go = new_label();
+    printf("jne .L%d\n", go);
+    printf("ret\n");
+    printf(".L%d:\n", go);
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (f->type && f->type->kind == TY_ARRAY) {
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            emit_free_array_call(copy_depth(f->type));
+        }
+    }
+    printf("mov rdi, rbx\n");
+    emit_call(new_label(), NULL, 4, "free");
+    printf("add rsp, 8\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+}
+
 // inf の未定義演算（inf - inf、inf * 0 など）が実行時に発生した
 // ときの異常終了スタブ（step 112）。stderr へメッセージを出して
 // 終了コード 1 で終わる。戻らないため、rsp は libc 呼び出しの
@@ -4091,6 +4258,10 @@ void codegen(Function* prog) {
                 printf("mov qword ptr [rbp-%d], 0\n", dv->offset);
             }
         }
+        // step 125: 所有フラグスロットは 0（所有していない）で始める
+        for (GenFlagSlot* gf = prog->gen_flags; gf; gf = gf->next) {
+            printf("mov qword ptr [rbp-%d], 0\n", gf->offset);
+        }
         // レジスタ割り当て（step 111）: 引数はスロットからレジスタへ
         // 移し、ドロップ対象のローカルは 0 で始める。それ以外の
         // ローカルは従来のスロットと同じく未初期化のまま
@@ -4154,6 +4325,12 @@ void codegen(Function* prog) {
     emit_runtime_helpers(cg_used_builtins);
     if (cg_used_copy_array) {
         emit_rt_copy_array();
+    }
+    // step 125: インスタンス解放ヘルパは free_array を呼ぶことが
+    // あるため、free_array 本体より先に出す（cg_used_free_array が
+    // ここで立つことがある）
+    for (FreeInstClass* f = cg_free_inst_classes; f; f = f->next) {
+        emit_rt_free_inst(f->klass);
     }
     if (cg_used_free_array) {
         emit_rt_free_array();

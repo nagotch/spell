@@ -485,6 +485,12 @@ static void cg_scope_push(DropVar* drops) {
 
 // 1変数の解放: スロットの値を解放し、スロットを 0 にする
 static void emit_drop_var(DropVar* dv) {
+    // step 125: C バックエンドはインスタンス解放に未対応のため、
+    // クラス型のエントリは従来どおり漏れる側に倒す（配列として
+    // 解放するとヒープを壊す）
+    if (dv->type && dv->type->kind == TY_CLASS) {
+        return;
+    }
     out("__rt_spell_free_array(_f[%d], %d);", dv->offset / 8 - 1, copy_depth(dv->type));
     out("_f[%d] = 0;", dv->offset / 8 - 1);
 }
@@ -1218,6 +1224,9 @@ static int emit_expr(Node* node) {
             emit_scopes_above(0);
             if (cg_current_fn) {
                 for (DropVar* dv = cg_current_fn->drop_vars; dv; dv = dv->next) {
+                    if (dv->type && dv->type->kind == TY_CLASS) {
+                        continue;
+                    }
                     out("__rt_spell_free_array(_f[%d], %d);", dv->offset / 8 - 1, copy_depth(dv->type));
                 }
             }
@@ -1605,6 +1614,9 @@ static void emit_function(Function* fn, bool has_init) {
     if (fn->drop_vars) {
         // 末尾まで落ちた場合の終了時ドロップ（step 101）
         for (DropVar* dv = fn->drop_vars; dv; dv = dv->next) {
+            if (dv->type && dv->type->kind == TY_CLASS) {
+                continue;
+            }
             out("__rt_spell_free_array(_f[%d], %d);", dv->offset / 8 - 1, copy_depth(dv->type));
         }
     }

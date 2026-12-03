@@ -8683,6 +8683,8 @@ static void compute_param_escape(Function* fn, int pi) {
     }
 }
 
+static void compute_ret_owned(Function* prog);
+
 static void compute_summaries(Function* prog) {
     bool changed = true;
     while (changed) {
@@ -8699,6 +8701,387 @@ static void compute_summaries(Function* prog) {
                 if (fn->param_escape[pi]) {
                     changed = true;
                 }
+            }
+        }
+    }
+    // step 125: param_escape の確定後に returns_owned を求める
+    compute_ret_owned(prog);
+}
+
+// ---- step 125: クラスインスタンスの「生成」判定と returns_owned 要約 ----
+
+// 構築（コンストラクタ呼び出し）が生成として扱えるか。__init__ が
+// self を保持（格納・返却・捕捉・保持する呼び出しへの受け渡し）する
+// クラスの構築値は生成にしない（コンストラクタの門）。文字列
+// リテラルの共有インスタンス（lit_id）は静的に共有されるため対象外
+static bool construction_is_generation(Node* e) {
+    if (e->kind != ND_FUNCALL || !e->klass || e->view_off || e->builtin) {
+        return false;
+    }
+    if (e->lit_id != 0) {
+        return false;
+    }
+    return !e->func || !e->func->param_escape[0];
+}
+
+// 式が「生成」を生むか: 門を通過した構築か、returns_owned 要約の
+// 付いた呼び出しの戻り値。容器・フィールド・グローバルからの読み、
+// 引数、共有キャッシュ、pop 結果、要約のない呼び出しの戻り値は
+// 生成ではない（決して解放しない）
+static bool gen_is_generation_expr(Node* e) {
+    if (!e || !e->type || e->type->kind != TY_CLASS) {
+        return false;
+    }
+    if (e->kind == ND_FUNCALL && e->klass) {
+        return construction_is_generation(e);
+    }
+    if ((e->kind == ND_FUNCALL || e->kind == ND_MCALL) && e->func) {
+        return e->func->ret_owned;
+    }
+    return false;
+}
+
+// 候補スロットの値がそのまま辿れる形か（SummaryScan と同じ追跡形）
+static bool owned_is_tracked(Node* e, IntSet* aliases) {
+    if (!e) {
+        return false;
+    }
+    if (e->kind == ND_LVAR) {
+        return iset_has(aliases, e->offset);
+    }
+    if (e->kind == ND_COPY) {
+        return owned_is_tracked(e->left_child, aliases);
+    }
+    if (e->kind == ND_BINOP && (e->op.binop == OP_ADD || e->op.binop == OP_SUB)) {
+        return owned_is_tracked(e->left_child, aliases)
+            || owned_is_tracked(e->right_child, aliases);
+    }
+    return false;
+}
+
+// 候補値のエスケープ走査（SummaryScan の派生）。ND_RETURN で候補
+// そのものを返す場合は移転として扱い、エスケープに数えない
+typedef struct {
+    IntSet* aliases;
+    bool escaped;
+} OwnedScan;
+
+static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos);
+static void owned_scan_list(Node* n, OwnedScan* sc);
+
+static void owned_scan_place(Node* e, OwnedScan* sc) {
+    if (!e) {
+        return;
+    }
+    switch (e->kind) {
+        case ND_INDEX:
+            owned_scan_place(e->left_child, sc);
+            owned_scan_expr(e->right_child, sc, false);
+            return;
+        case ND_MEMBER:
+            owned_scan_place(e->left_child, sc);
+            return;
+        case ND_UNARY:
+            if (e->op.unop == OP_DEREF) {
+                owned_scan_expr(e->left_child, sc, false);
+                return;
+            }
+            owned_scan_expr(e, sc, false);
+            return;
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+            return;
+        default:
+            owned_scan_expr(e, sc, false);
+            return;
+    }
+}
+
+static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos) {
+    if (!e || sc->escaped) {
+        return;
+    }
+    if (escape_pos && owned_is_tracked(e, sc->aliases)) {
+        sc->escaped = true;
+        return;
+    }
+    switch (e->kind) {
+        case ND_BLOCK: {
+            if (!escape_pos) {
+                owned_scan_list(e->body, sc);
+                return;
+            }
+            // ブロックの値は最後の文の値
+            Node* last = e->body;
+            if (!last) {
+                return;
+            }
+            while (last->next) {
+                last = last->next;
+            }
+            for (Node* s = e->body; s != last; s = s->next) {
+                owned_scan_expr(s, sc, false);
+            }
+            owned_scan_expr(last, sc, true);
+            return;
+        }
+        case ND_IF:
+            owned_scan_expr(e->cond, sc, false);
+            owned_scan_expr(e->then, sc, escape_pos);
+            owned_scan_expr(e->els, sc, escape_pos);
+            return;
+        case ND_ASSIGN: {
+            Node* t = e->left_child;
+            if (t && t->kind == ND_LVAR && !e->multi_bind) {
+                owned_scan_place(t, sc);
+                owned_scan_expr(e->right_child, sc, false);
+                if (owned_is_tracked(e->right_child, sc->aliases)) {
+                    iset_add(&sc->aliases, t->offset);
+                }
+            } else {
+                owned_scan_place(t, sc);
+                owned_scan_expr(e->right_child, sc, true);
+            }
+            return;
+        }
+        case ND_RETURN: {
+            Node* c = e->left_child;
+            if (c && owned_is_tracked(c, sc->aliases)) {
+                // 候補そのものの返却は移転（エスケープではない）
+                return;
+            }
+            owned_scan_expr(c, sc, true);
+            return;
+        }
+        case ND_APPEND:
+            owned_scan_place(e->left_child, sc);
+            owned_scan_expr(e->args, sc, true);
+            return;
+        case ND_ARRAY: {
+            for (Node* a = e->body; a; a = a->next) {
+                owned_scan_expr(a, sc, true);
+            }
+            return;
+        }
+        case ND_LAMBDA: {
+            for (Capture* cap = e->captures; cap; cap = cap->next) {
+                if (!cap->src_is_env
+                        && iset_has(sc->aliases, cap->src_offset)) {
+                    sc->escaped = true;
+                    return;
+                }
+            }
+            return;
+        }
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL: {
+            if (e->kind == ND_MCALL) {
+                owned_scan_expr(e->left_child, sc,
+                    call_addr_escapes(e, -1));
+            } else if (e->kind == ND_VCALL) {
+                owned_scan_expr(e->left_child, sc, false);
+            }
+            int ai = 0;
+            for (Node* a = e->args; a; a = a->next, ai++) {
+                owned_scan_expr(a, sc, call_addr_escapes(e, ai));
+            }
+            return;
+        }
+        default:
+            owned_scan_expr(e->left_child, sc, false);
+            owned_scan_expr(e->right_child, sc, false);
+            owned_scan_expr(e->cond, sc, false);
+            owned_scan_expr(e->then, sc, false);
+            owned_scan_expr(e->els, sc, false);
+            owned_scan_expr(e->init, sc, false);
+            owned_scan_expr(e->inc, sc, false);
+            owned_scan_list(e->body, sc);
+            owned_scan_list(e->args, sc);
+            if (e->drop_frees) {
+                owned_scan_list(e->drop_frees, sc);
+            }
+            return;
+    }
+}
+
+static void owned_scan_list(Node* n, OwnedScan* sc) {
+    for (Node* m = n; m; m = m->next) {
+        owned_scan_expr(m, sc, false);
+    }
+}
+
+// 文リストが全ての経路で return するか（保守的な構造判定。
+// ループは数えない）
+static bool owned_always_returns(Node* s) {
+    if (!s) {
+        return false;
+    }
+    if (s->next) {
+        return owned_always_returns(s->next);
+    }
+    switch (s->kind) {
+        case ND_RETURN:
+            return true;
+        case ND_BLOCK:
+            return owned_always_returns(s->body);
+        case ND_IF:
+            return s->els && owned_always_returns(s->then)
+                && owned_always_returns(s->els);
+        default:
+            return false;
+    }
+}
+
+typedef struct RetList RetList;
+struct RetList {
+    Node* ret;
+    RetList* next;
+};
+
+static void owned_collect_returns(Node* e, RetList** out) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return;
+    }
+    if (e->kind == ND_RETURN) {
+        RetList* r = calloc(1, sizeof(RetList));
+        r->ret = e;
+        r->next = *out;
+        *out = r;
+    }
+    owned_collect_returns(e->left_child, out);
+    owned_collect_returns(e->right_child, out);
+    owned_collect_returns(e->cond, out);
+    owned_collect_returns(e->then, out);
+    owned_collect_returns(e->els, out);
+    owned_collect_returns(e->init, out);
+    owned_collect_returns(e->inc, out);
+    owned_collect_returns(e->body, out);
+    owned_collect_returns(e->args, out);
+    owned_collect_returns(e->next, out);
+    if (e->drop_frees) {
+        owned_collect_returns(e->drop_frees, out);
+    }
+}
+
+// 候補スロットへの束縛・アドレス取得を調べる走査
+typedef struct {
+    int slot;
+    bool ok;         // 全ての束縛が生成束縛で、アドレス取得が無い
+    bool any_bind;
+} CandCheck;
+
+static void cand_check_expr(Node* e, CandCheck* cc) {
+    if (!e || !cc->ok) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return;
+    }
+    if (e->kind == ND_UNARY && e->op.unop == OP_ADDR && !e->borrow_addr) {
+        int off;
+        char* gname;
+        int glen;
+        if (addr_owner(e, &off, &gname, &glen) && !gname
+                && off == cc->slot) {
+            cc->ok = false;
+            return;
+        }
+    }
+    if (e->kind == ND_ASSIGN && e->left_child
+            && e->left_child->kind == ND_LVAR
+            && e->left_child->offset == cc->slot) {
+        if (e->multi_bind) {
+            cc->ok = false;
+            return;
+        }
+        cc->any_bind = true;
+        if (!gen_is_generation_expr(e->right_child)) {
+            cc->ok = false;
+            return;
+        }
+    }
+    cand_check_expr(e->left_child, cc);
+    cand_check_expr(e->right_child, cc);
+    cand_check_expr(e->cond, cc);
+    cand_check_expr(e->then, cc);
+    cand_check_expr(e->els, cc);
+    cand_check_expr(e->init, cc);
+    cand_check_expr(e->inc, cc);
+    cand_check_expr(e->body, cc);
+    cand_check_expr(e->args, cc);
+    cand_check_expr(e->next, cc);
+    if (e->drop_frees) {
+        cand_check_expr(e->drop_frees, cc);
+    }
+}
+
+// fn が returns_owned か判定する（現在の要約での単調判定）
+static bool compute_ret_owned_one(Function* fn) {
+    if (!owned_always_returns(fn->body)) {
+        return false;
+    }
+    RetList* rets = NULL;
+    owned_collect_returns(fn->body, &rets);
+    if (!rets) {
+        return false;
+    }
+    int cand = -1;
+    for (RetList* r = rets; r; r = r->next) {
+        Node* c = r->ret->left_child;
+        if (!c) {
+            return false;
+        }
+        if (gen_is_generation_expr(c)) {
+            continue;
+        }
+        if (c->kind == ND_LVAR && c->offset > fn->nparams * 8) {
+            if (cand >= 0 && cand != c->offset) {
+                return false;
+            }
+            cand = c->offset;
+            continue;
+        }
+        return false;
+    }
+    if (cand < 0) {
+        // 全ての return が構築か owned 呼び出し: 候補なしで owned
+        return true;
+    }
+    CandCheck cc = { cand, true, false };
+    cand_check_expr(fn->body, &cc);
+    if (!cc.ok || !cc.any_bind) {
+        return false;
+    }
+    OwnedScan sc = { NULL, false };
+    iset_add(&sc.aliases, cand);
+    owned_scan_list(fn->body, &sc);
+    return !sc.escaped;
+}
+
+// returns_owned 要約の固定点。param_escape の確定後に呼ぶ
+static void compute_ret_owned(Function* prog) {
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (Function* fn = prog; fn; fn = fn->next) {
+            if (!fn_body_checked(fn) || fn->ret_owned) {
+                continue;
+            }
+            if (fn->klass && fn->len == 8
+                    && !memcmp(fn->name, "__init__", 8)) {
+                continue;
+            }
+            if (!fn->return_type || fn->return_type->kind != TY_CLASS) {
+                continue;
+            }
+            if (compute_ret_owned_one(fn)) {
+                fn->ret_owned = true;
+                changed = true;
             }
         }
     }
@@ -9325,7 +9708,16 @@ struct TempHoist {
 // 一時値として所有できる値を作る式か（step 96 の所有の前提と
 // 同じ集合: リテラル・複製・内包表記・配列を返す呼び出し）
 static bool temp_is_producer(Node* e) {
-    if (!e || !e->type || e->type->kind != TY_ARRAY) {
+    if (!e || !e->type) {
+        return false;
+    }
+    // step 125: クラスインスタンスの生成も文の一時値として持ち上げ、
+    // 文スコープのドロップで解放する（無条件。エスケープ位置では
+    // hoist 側の escape 追跡が持ち上げ自体を止める）
+    if (e->type->kind == TY_CLASS) {
+        return gen_is_generation_expr(e);
+    }
+    if (e->type->kind != TY_ARRAY) {
         return false;
     }
     switch (e->kind) {
@@ -11729,6 +12121,12 @@ static void drop_analysis(Function* prog) {
     }
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->drop_vars = NULL;
+        fn->ret_owned = false;
+        while (fn->gen_flags) {
+            GenFlagSlot* g = fn->gen_flags;
+            fn->gen_flags = g->next;
+            free(g);
+        }
         for (int i = 0; i < 6; i++) {
             fn->param_escape[i] = false;
         }
@@ -11789,6 +12187,942 @@ static void drop_analysis(Function* prog) {
             as.drop_slots = s->next;
             free(s);
         }
+    }
+}
+
+// ---- step 125: クラスインスタンスの生成管理（後段解析） ----
+//
+// 保持変数（holder）: クラス型の名前付きローカル変数と、単一の
+// エントリ関数だけが触ると証明できたグローバル。保持変数への
+// 束縛のうち「生成」（門を通過した構築か returns_owned 呼び出しの
+// 戻り値）を所有として記録し、死亡地点（付け替え・スコープ終了・
+// 関数終了）で解放する。エスケープ事象（格納・別名束縛・捕捉・
+// アドレス取得・保持しうる呼び出しへの受け渡し等）が構文的にあり
+// うる保持変数には実行時所有フラグ（フレームスロット）を割り、
+// エスケープ位置の読み取り直後にフラグを落とす注釈を付ける。
+// フラグ無しにできるのは、生成束縛のみでエスケープ事象が皆無の
+// 非引数ローカルだけ（無条件解放）。引数は入口状態が非所有のため
+// 常にフラグ付きにする
+
+typedef struct GenHolder GenHolder;
+struct GenHolder {
+    bool global;
+    int off;              // ローカル: スロットオフセット
+    char* name;           // グローバル: 名前
+    int len;
+    Type* type;           // TY_CLASS
+    int flag_off;         // 所有フラグのフレームオフセット（0 = 無し）
+    bool disqualified;
+    bool is_param;
+    bool has_gen_bind;
+    bool has_other_bind;
+    bool has_escape;
+    bool has_return_read;
+    GenHolder* next;
+};
+
+typedef struct GenBind GenBind;
+struct GenBind {
+    Node* assign;         // ND_ASSIGN
+    GenHolder* holder;
+    bool is_gen;
+    GenBind* next;
+};
+
+typedef struct GenClearSite GenClearSite;
+struct GenClearSite {
+    Node* node;           // 読み取りノード（または OP_ADDR の単項ノード）
+    GenHolder* holder;
+    GenClearSite* next;
+};
+
+typedef struct GenRetSite GenRetSite;
+struct GenRetSite {
+    Node* ret;            // ND_RETURN
+    Node* read;           // その子の素の読み取り
+    GenHolder* holder;
+    GenRetSite* next;
+};
+
+typedef struct GenLambdaSite GenLambdaSite;
+struct GenLambdaSite {
+    Node* lambda;         // ND_LAMBDA
+    GenHolder* holder;
+    GenLambdaSite* next;
+};
+
+typedef struct GenScan GenScan;
+struct GenScan {
+    Function* fn;
+    GenHolder* holders;
+    GenBind* binds;
+    GenClearSite* clears;
+    GenRetSite* rets;
+    GenLambdaSite* lambdas;
+};
+
+// 単一エントリだけが触るグローバルの門（step 113 の昇格解析と同じ
+// 証明を、型検査側で持ち直す）。gate_fn(name) が、そのグローバルを
+// 保持対象にできる関数（無ければ NULL）を返すための事前計算
+typedef struct GAccess GAccess;
+struct GAccess {
+    char* name;
+    int len;
+    Function* fn;
+    GAccess* next;
+};
+
+static GAccess* gen_gaccess;
+static Function** gen_entries;
+static int gen_nentries;
+
+static void gen_note_gvar(Node* e, Function* fn) {
+    if (e->kind != ND_GVAR || !e->name) {
+        return;
+    }
+    for (GAccess* a = gen_gaccess; a; a = a->next) {
+        if (a->fn == fn && a->len == e->len
+                && !memcmp(a->name, e->name, e->len)) {
+            return;
+        }
+    }
+    GAccess* a = calloc(1, sizeof(GAccess));
+    a->name = e->name;
+    a->len = e->len;
+    a->fn = fn;
+    a->next = gen_gaccess;
+    gen_gaccess = a;
+}
+
+static void gen_collect_walk(Node* e, Function* fn) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return;
+    }
+    gen_note_gvar(e, fn);
+    gen_collect_walk(e->left_child, fn);
+    gen_collect_walk(e->right_child, fn);
+    gen_collect_walk(e->cond, fn);
+    gen_collect_walk(e->then, fn);
+    gen_collect_walk(e->els, fn);
+    gen_collect_walk(e->init, fn);
+    gen_collect_walk(e->inc, fn);
+    gen_collect_walk(e->body, fn);
+    gen_collect_walk(e->args, fn);
+    gen_collect_walk(e->next, fn);
+    if (e->drop_frees) {
+        gen_collect_walk(e->drop_frees, fn);
+    }
+}
+
+// fn が他から呼ばれているか（step 113 の gp_walk と同じ走査）
+static bool gen_called_walk(Node* e, Function* target) {
+    if (!e) {
+        return false;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return false;
+    }
+    if ((e->kind == ND_FUNCALL || e->kind == ND_FUNCREF)
+            && e->func == target) {
+        return true;
+    }
+    return gen_called_walk(e->left_child, target)
+        || gen_called_walk(e->right_child, target)
+        || gen_called_walk(e->cond, target)
+        || gen_called_walk(e->then, target)
+        || gen_called_walk(e->els, target)
+        || gen_called_walk(e->init, target)
+        || gen_called_walk(e->inc, target)
+        || gen_called_walk(e->body, target)
+        || gen_called_walk(e->args, target)
+        || gen_called_walk(e->next, target)
+        || (e->drop_frees && gen_called_walk(e->drop_frees, target));
+}
+
+static bool gen_entry_called(Function* prog, Function* target) {
+    for (Function* f = prog; f; f = f->next) {
+        if (!f->body) {
+            continue;
+        }
+        if (gen_called_walk(f->body, target)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool gen_is_entry(Function* fn) {
+    for (int i = 0; i < gen_nentries; i++) {
+        if (gen_entries[i] == fn) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// グローバル name の保持対象関数（門を通過すればその関数、
+// しなければ NULL）
+static Function* gen_global_holder_fn(char* name, int len) {
+    Function* only = NULL;
+    for (GAccess* a = gen_gaccess; a; a = a->next) {
+        if (a->len == len && !memcmp(a->name, name, len)) {
+            if (only && only != a->fn) {
+                return NULL;
+            }
+            only = a->fn;
+        }
+    }
+    if (!only || !gen_is_entry(only)) {
+        return NULL;
+    }
+    if (nset_has(tainted_globals, name, len)) {
+        return NULL;
+    }
+    return only;
+}
+
+static void gen_prepare_globals(Function* prog) {
+    gen_gaccess = NULL;
+    int n = 0;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        n++;
+    }
+    gen_entries = calloc(n > 0 ? n : 1, sizeof(Function*));
+    gen_nentries = 0;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn->body) {
+            continue;
+        }
+        gen_collect_walk(fn->body, fn);
+        bool entry = (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
+            || (fn->len == 4 && !memcmp(fn->name, "main", 4)
+                && fn->nparams == 0);
+        if (entry) {
+            gen_entries[gen_nentries++] = fn;
+        }
+    }
+    // 呼ばれているエントリは対象から外す
+    int w = 0;
+    for (int i = 0; i < gen_nentries; i++) {
+        if (!gen_entry_called(prog, gen_entries[i])) {
+            gen_entries[w++] = gen_entries[i];
+        }
+    }
+    gen_nentries = w;
+}
+
+static GenHolder* gen_find_local(GenScan* gs, int off) {
+    for (GenHolder* h = gs->holders; h; h = h->next) {
+        if (!h->global && h->off == off) {
+            return h;
+        }
+    }
+    return NULL;
+}
+
+static GenHolder* gen_find_global(GenScan* gs, char* name, int len) {
+    for (GenHolder* h = gs->holders; h; h = h->next) {
+        if (h->global && h->len == len && !memcmp(h->name, name, len)) {
+            return h;
+        }
+    }
+    return NULL;
+}
+
+static GenHolder* gen_holder_of_read(GenScan* gs, Node* e) {
+    if (!e) {
+        return NULL;
+    }
+    if (e->kind == ND_LVAR) {
+        return gen_find_local(gs, e->offset);
+    }
+    if (e->kind == ND_GVAR && e->name) {
+        return gen_find_global(gs, e->name, e->len);
+    }
+    return NULL;
+}
+
+static GenHolder* gen_new_local(GenScan* gs, int off, Type* type) {
+    GenHolder* h = calloc(1, sizeof(GenHolder));
+    h->global = false;
+    h->off = off;
+    h->type = type;
+    h->is_param = off <= gs->fn->nparams * 8;
+    h->next = gs->holders;
+    gs->holders = h;
+    return h;
+}
+
+static GenHolder* gen_new_global(GenScan* gs, char* name, int len,
+        Type* type) {
+    GenHolder* h = calloc(1, sizeof(GenHolder));
+    h->global = true;
+    h->name = name;
+    h->len = len;
+    h->type = type;
+    h->next = gs->holders;
+    gs->holders = h;
+    return h;
+}
+
+// ---- 走査1: 保持変数の登録と束縛の分類 ----
+
+static void gen_record_bind(GenScan* gs, Node* assign, GenHolder* h) {
+    Node* rhs = assign->right_child;
+    // 自分自身への束縛（x = x）はコピーが生じないため対象外
+    if (rhs && ((rhs->kind == ND_LVAR && !h->global && rhs->offset == h->off)
+            || (rhs->kind == ND_GVAR && h->global && rhs->name
+                && rhs->len == h->len
+                && !memcmp(rhs->name, h->name, h->len)))) {
+        return;
+    }
+    bool is_gen = gen_is_generation_expr(rhs);
+    if (is_gen) {
+        h->has_gen_bind = true;
+    } else {
+        h->has_other_bind = true;
+    }
+    GenBind* b = calloc(1, sizeof(GenBind));
+    b->assign = assign;
+    b->holder = h;
+    b->is_gen = is_gen;
+    b->next = gs->binds;
+    gs->binds = b;
+}
+
+static void gen_walk1(Node* e, GenScan* gs) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return;
+    }
+    if (e->kind == ND_LVAR && e->name && e->type
+            && e->type->kind == TY_CLASS) {
+        if (!gen_find_local(gs, e->offset)) {
+            gen_new_local(gs, e->offset, e->type);
+        }
+    }
+    if (e->kind == ND_GVAR && e->name && e->type
+            && e->type->kind == TY_CLASS) {
+        if (!gen_find_global(gs, e->name, e->len)
+                && gen_global_holder_fn(e->name, e->len) == gs->fn) {
+            gen_new_global(gs, e->name, e->len, e->type);
+        }
+    }
+    if (e->kind == ND_ASSIGN && e->left_child && !e->multi_save
+            && !e->multi_free) {
+        Node* t = e->left_child;
+        GenHolder* h = NULL;
+        if (t->kind == ND_LVAR) {
+            h = gen_find_local(gs, t->offset);
+            if (!h && t->name && t->type && t->type->kind == TY_CLASS) {
+                h = gen_new_local(gs, t->offset, t->type);
+            }
+        } else if (t->kind == ND_GVAR && t->name) {
+            h = gen_find_global(gs, t->name, t->len);
+            if (!h && t->type && t->type->kind == TY_CLASS
+                    && gen_global_holder_fn(t->name, t->len) == gs->fn) {
+                h = gen_new_global(gs, t->name, t->len, t->type);
+            }
+        }
+        if (h) {
+            if (e->multi_bind) {
+                h->disqualified = true;
+            } else {
+                gen_record_bind(gs, e, h);
+            }
+        }
+    }
+    gen_walk1(e->left_child, gs);
+    gen_walk1(e->right_child, gs);
+    gen_walk1(e->cond, gs);
+    gen_walk1(e->then, gs);
+    gen_walk1(e->els, gs);
+    gen_walk1(e->init, gs);
+    gen_walk1(e->inc, gs);
+    gen_walk1(e->body, gs);
+    gen_walk1(e->args, gs);
+    gen_walk1(e->next, gs);
+    if (e->drop_frees) {
+        gen_walk1(e->drop_frees, gs);
+    }
+}
+
+// ---- 走査2: エスケープ事象の注釈 ----
+
+static void gen_add_clear(GenScan* gs, Node* node, GenHolder* h) {
+    h->has_escape = true;
+    GenClearSite* s = calloc(1, sizeof(GenClearSite));
+    s->node = node;
+    s->holder = h;
+    s->next = gs->clears;
+    gs->clears = s;
+}
+
+static void gen_scan_expr(Node* e, GenScan* gs);
+static void gen_scan_list(Node* n, GenScan* gs);
+static void gen_scan_place(Node* e, GenScan* gs);
+
+// 素の保持変数読み取りが値位置に現れた場合の処理。
+// store_pos ならエスケープ（フラグを落とす）
+static bool gen_bare_read(Node* e, GenScan* gs, bool store_pos) {
+    GenHolder* h = gen_holder_of_read(gs, e);
+    if (!h) {
+        return false;
+    }
+    if (store_pos) {
+        gen_add_clear(gs, e, h);
+    }
+    return true;
+}
+
+// 内包表記の中は保守的に扱う（要素式の読み取りは全てエスケープ側）
+static void gen_clear_all_reads(Node* e, GenScan* gs) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return;
+    }
+    GenHolder* h = gen_holder_of_read(gs, e);
+    if (h) {
+        gen_add_clear(gs, e, h);
+    }
+    gen_clear_all_reads(e->left_child, gs);
+    gen_clear_all_reads(e->right_child, gs);
+    gen_clear_all_reads(e->cond, gs);
+    gen_clear_all_reads(e->then, gs);
+    gen_clear_all_reads(e->els, gs);
+    gen_clear_all_reads(e->init, gs);
+    gen_clear_all_reads(e->inc, gs);
+    gen_clear_all_reads(e->body, gs);
+    gen_clear_all_reads(e->args, gs);
+    gen_clear_all_reads(e->next, gs);
+    if (e->drop_frees) {
+        gen_clear_all_reads(e->drop_frees, gs);
+    }
+}
+
+static void gen_scan_place(Node* e, GenScan* gs) {
+    if (!e) {
+        return;
+    }
+    switch (e->kind) {
+        case ND_INDEX:
+            gen_scan_place(e->left_child, gs);
+            gen_scan_expr(e->right_child, gs);
+            return;
+        case ND_MEMBER:
+            gen_scan_place(e->left_child, gs);
+            return;
+        case ND_UNARY:
+            if (e->op.unop == OP_DEREF) {
+                gen_scan_expr(e->left_child, gs);
+                return;
+            }
+            gen_scan_expr(e, gs);
+            return;
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+            return;
+        default:
+            gen_scan_expr(e, gs);
+            return;
+    }
+}
+
+static void gen_scan_expr(Node* e, GenScan* gs) {
+    if (!e) {
+        return;
+    }
+    switch (e->kind) {
+        case ND_LVAR:
+        case ND_GVAR:
+            gen_bare_read(e, gs, false);
+            return;
+        case ND_ASSIGN: {
+            gen_scan_place(e->left_child, gs);
+            Node* rhs = e->right_child;
+            if (rhs && (rhs->kind == ND_LVAR || rhs->kind == ND_GVAR)) {
+                // 束縛の右辺の素読みは別名・格納（エスケープ）。
+                // 対象自身への束縛だけは例外
+                Node* t = e->left_child;
+                bool self_bind = (t->kind == rhs->kind)
+                    && ((rhs->kind == ND_LVAR && t->offset == rhs->offset)
+                        || (rhs->kind == ND_GVAR && rhs->name && t->name
+                            && rhs->len == t->len
+                            && !memcmp(rhs->name, t->name, t->len)));
+                if (!self_bind) {
+                    gen_bare_read(rhs, gs, true);
+                }
+            } else {
+                gen_scan_expr(rhs, gs);
+            }
+            return;
+        }
+        case ND_RETURN: {
+            Node* c = e->left_child;
+            if (c && (c->kind == ND_LVAR || c->kind == ND_GVAR)) {
+                GenHolder* h = gen_holder_of_read(gs, c);
+                if (h) {
+                    h->has_return_read = true;
+                    GenRetSite* s = calloc(1, sizeof(GenRetSite));
+                    s->ret = e;
+                    s->read = c;
+                    s->holder = h;
+                    s->next = gs->rets;
+                    gs->rets = s;
+                    return;
+                }
+            }
+            gen_scan_expr(c, gs);
+            return;
+        }
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL: {
+            if (e->kind == ND_MCALL) {
+                Node* r = e->left_child;
+                if (r && (r->kind == ND_LVAR || r->kind == ND_GVAR)) {
+                    gen_bare_read(r, gs, call_addr_escapes(e, -1));
+                } else {
+                    gen_scan_expr(r, gs);
+                }
+            } else if (e->kind == ND_VCALL) {
+                gen_scan_expr(e->left_child, gs);
+            }
+            int ai = 0;
+            for (Node* a = e->args; a; a = a->next, ai++) {
+                if (a->kind == ND_LVAR || a->kind == ND_GVAR) {
+                    gen_bare_read(a, gs, call_addr_escapes(e, ai));
+                } else {
+                    gen_scan_expr(a, gs);
+                }
+            }
+            return;
+        }
+        case ND_APPEND: {
+            gen_scan_place(e->left_child, gs);
+            Node* a = e->args;
+            if (a && (a->kind == ND_LVAR || a->kind == ND_GVAR)) {
+                gen_bare_read(a, gs, true);
+            } else {
+                gen_scan_expr(a, gs);
+            }
+            return;
+        }
+        case ND_ARRAY: {
+            for (Node* a = e->body; a; a = a->next) {
+                if (a->kind == ND_LVAR || a->kind == ND_GVAR) {
+                    gen_bare_read(a, gs, true);
+                } else {
+                    gen_scan_expr(a, gs);
+                }
+            }
+            return;
+        }
+        case ND_MINMAX: {
+            for (Node* a = e->args; a; a = a->next) {
+                if (a->kind == ND_LVAR || a->kind == ND_GVAR) {
+                    // 結果が引数のどれかと別名になるため保守的に落とす
+                    gen_bare_read(a, gs, true);
+                } else {
+                    gen_scan_expr(a, gs);
+                }
+            }
+            return;
+        }
+        case ND_ARROW_L:
+            gen_scan_place(e->left_child, gs);
+            if (e->right_child && (e->right_child->kind == ND_LVAR
+                    || e->right_child->kind == ND_GVAR)) {
+                gen_bare_read(e->right_child, gs, true);
+            } else {
+                gen_scan_expr(e->right_child, gs);
+            }
+            return;
+        case ND_ARROW_R:
+            if (e->left_child && (e->left_child->kind == ND_LVAR
+                    || e->left_child->kind == ND_GVAR)) {
+                gen_bare_read(e->left_child, gs, true);
+            } else {
+                gen_scan_expr(e->left_child, gs);
+            }
+            gen_scan_place(e->right_child, gs);
+            return;
+        case ND_LAMBDA: {
+            {
+                for (Capture* cap = e->captures; cap; cap = cap->next) {
+                    if (cap->src_is_env) {
+                        continue;
+                    }
+                    GenHolder* h = gen_find_local(gs, cap->src_offset);
+                    if (h) {
+                        h->has_escape = true;
+                        GenLambdaSite* s = calloc(1,
+                            sizeof(GenLambdaSite));
+                        s->lambda = e;
+                        s->holder = h;
+                        s->next = gs->lambdas;
+                        gs->lambdas = s;
+                    }
+                }
+            }
+            return;
+        }
+        case ND_UNARY: {
+            if (e->op.unop == OP_ADDR && !e->borrow_addr) {
+                int off;
+                char* gname;
+                int glen;
+                if (addr_owner(e, &off, &gname, &glen)) {
+                    GenHolder* h = gname
+                        ? gen_find_global(gs, gname, glen)
+                        : gen_find_local(gs, off);
+                    if (h) {
+                        gen_add_clear(gs, e, h);
+                    }
+                }
+                gen_scan_place(e->left_child, gs);
+                return;
+            }
+            gen_scan_expr(e->left_child, gs);
+            return;
+        }
+        case ND_COMPREHENSION:
+            gen_clear_all_reads(e->left_child, gs);
+            gen_clear_all_reads(e->right_child, gs);
+            gen_clear_all_reads(e->cond, gs);
+            gen_clear_all_reads(e->then, gs);
+            gen_clear_all_reads(e->els, gs);
+            gen_clear_all_reads(e->init, gs);
+            gen_clear_all_reads(e->inc, gs);
+            gen_clear_all_reads(e->body, gs);
+            gen_clear_all_reads(e->args, gs);
+            return;
+        default:
+            gen_scan_expr(e->left_child, gs);
+            gen_scan_expr(e->right_child, gs);
+            gen_scan_expr(e->cond, gs);
+            gen_scan_expr(e->then, gs);
+            gen_scan_expr(e->els, gs);
+            gen_scan_expr(e->init, gs);
+            gen_scan_expr(e->inc, gs);
+            gen_scan_list(e->body, gs);
+            gen_scan_list(e->args, gs);
+            if (e->drop_frees) {
+                gen_scan_list(e->drop_frees, gs);
+            }
+            return;
+    }
+}
+
+static void gen_scan_list(Node* n, GenScan* gs) {
+    for (Node* m = n; m; m = m->next) {
+        gen_scan_expr(m, gs);
+    }
+}
+
+// ---- スコープ終了ドロップの付与 ----
+
+typedef struct {
+    GenScan* gs;
+} GenScopeCtx;
+
+static void gen_scope_drop_node(Node* node, void* ctx) {
+    GenScan* gs = ((GenScopeCtx*)ctx)->gs;
+    if (!node->scope_vars) {
+        return;
+    }
+    for (ScopeVar* sv = node->scope_vars; sv; sv = sv->next) {
+        GenHolder* h = gen_find_local(gs, sv->offset);
+        if (!h || h->disqualified) {
+            continue;
+        }
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = sv->offset;
+        dv->type = h->type;
+        dv->flag_off = h->flag_off;
+        dv->next = node->scope_drops;
+        node->scope_drops = dv;
+    }
+}
+
+// ---- Pos 添字の一時スロット（step 125 の対象分） ----
+//
+// check_pos_index が合成した退避束縛のうち、対象スロットの読みが
+// 全て「保持しないメソッドのレシーバ」に限られるものを、文末で
+// 解放する。文を ND_BLOCK で包み scope_drops に載せる
+
+typedef struct StashInfo StashInfo;
+struct StashInfo {
+    Node* assign;
+    int slot;
+    Type* type;
+    bool ok;
+    StashInfo* next;
+};
+
+static void stash_scan(Node* e, Node* parent, StashInfo** list,
+        bool is_root) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return;
+    }
+    // 文の根にある代入は対象にしない（hoist の一時束縛文がこれに
+    // 当たる。その読みは後続の文にあり、文単位の包みでは使用前に
+    // 解放してしまう）。Pos 添字の退避束縛は式の内部に埋まって
+    // いるため、根でなければよい
+    if (!is_root && e->kind == ND_ASSIGN && e->left_child
+            && e->left_child->kind == ND_LVAR && !e->left_child->name
+            && !e->bind_real && !e->multi_bind
+            && e->left_child->type && e->left_child->type->kind == TY_CLASS
+            && gen_is_generation_expr(e->right_child)) {
+        StashInfo* si = calloc(1, sizeof(StashInfo));
+        si->assign = e;
+        si->slot = e->left_child->offset;
+        si->type = e->left_child->type;
+        si->ok = true;
+        si->next = *list;
+        *list = si;
+    }
+    if (e->kind == ND_LVAR) {
+        for (StashInfo* si = *list; si; si = si->next) {
+            if (si->slot == e->offset && si->assign->left_child != e) {
+                // 読みは保持しないメソッドのレシーバ位置だけを許す
+                if (!parent || parent->kind != ND_MCALL
+                        || parent->left_child != e
+                        || call_addr_escapes(parent, -1)) {
+                    si->ok = false;
+                }
+            }
+        }
+    }
+    stash_scan(e->left_child, e, list, false);
+    stash_scan(e->right_child, e, list, false);
+    stash_scan(e->cond, e, list, false);
+    stash_scan(e->then, e, list, false);
+    stash_scan(e->els, e, list, false);
+    stash_scan(e->init, e, list, false);
+    stash_scan(e->inc, e, list, false);
+    stash_scan(e->body, e, list, false);
+    stash_scan(e->args, e, list, false);
+    stash_scan(e->next, e, list, false);
+    if (e->drop_frees) {
+        stash_scan(e->drop_frees, e, list, false);
+    }
+}
+
+static void gen_stash_stmt(Node** sp, GenScan* gs);
+
+static void gen_stash_list(Node** headp, GenScan* gs) {
+    for (Node** p = headp; *p; p = &(*p)->next) {
+        gen_stash_stmt(p, gs);
+    }
+}
+
+static void gen_stash_stmt(Node** sp, GenScan* gs) {
+    Node* s = *sp;
+    if (!s) {
+        return;
+    }
+    switch (s->kind) {
+        case ND_BLOCK:
+            gen_stash_list(&s->body, gs);
+            return;
+        case ND_IF:
+            gen_stash_stmt(&s->then, gs);
+            gen_stash_stmt(&s->els, gs);
+            return;
+        case ND_WHILE:
+            gen_stash_stmt(&s->then, gs);
+            return;
+        case ND_FOR:
+            gen_stash_stmt(&s->body, gs);
+            return;
+        default:
+            break;
+    }
+    StashInfo* list = NULL;
+    stash_scan(s, NULL, &list, true);
+    DropVar* dvs = NULL;
+    for (StashInfo* si = list; si; si = si->next) {
+        if (!si->ok) {
+            continue;
+        }
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = si->slot;
+        dv->type = si->type;
+        dv->next = dvs;
+        dvs = dv;
+        // 関数終了時の受け皿（プロローグの 0 初期化も兼ねる）
+        DropVar* back = calloc(1, sizeof(DropVar));
+        back->offset = si->slot;
+        back->type = si->type;
+        back->next = gs->fn->drop_vars;
+        gs->fn->drop_vars = back;
+    }
+    if (!dvs) {
+        return;
+    }
+    Node* w = calloc(1, sizeof(Node));
+    w->kind = ND_BLOCK;
+    w->body = s;
+    w->next = s->next;
+    w->scope_drops = dvs;
+    s->next = NULL;
+    *sp = w;
+}
+
+// ---- 関数ごとの確定 ----
+
+static int gen_transfer_candidate(Function* fn) {
+    if (!fn->ret_owned) {
+        return -1;
+    }
+    RetList* rets = NULL;
+    owned_collect_returns(fn->body, &rets);
+    int cand = -1;
+    for (RetList* r = rets; r; r = r->next) {
+        Node* c = r->ret->left_child;
+        if (!c || gen_is_generation_expr(c)) {
+            continue;
+        }
+        if (c->kind == ND_LVAR) {
+            if (cand >= 0 && cand != c->offset) {
+                return -1;
+            }
+            cand = c->offset;
+        } else {
+            return -1;
+        }
+    }
+    return cand;
+}
+
+static void gen_analysis_fn(Function* fn) {
+    GenScan gs;
+    memset(&gs, 0, sizeof(gs));
+    gs.fn = fn;
+    gen_walk1(fn->body, &gs);
+    gen_scan_list(fn->body, &gs);
+    IntSet* taints = *taint_slots_of(fn);
+    for (GenHolder* h = gs.holders; h; h = h->next) {
+        if (h->disqualified) {
+            continue;
+        }
+        if (!h->global) {
+            if (iset_has(taints, h->off) || is_borrow_local(fn, h->off)) {
+                h->disqualified = true;
+                continue;
+            }
+            if (fn->klass && h->off == 8) {
+                // メソッドの self は借用
+                h->disqualified = true;
+                continue;
+            }
+        }
+        if (!h->has_gen_bind) {
+            h->disqualified = true;
+        }
+    }
+    // フラグの割り当て
+    int cursor = fn->stack_size;
+    for (GenHolder* h = gs.holders; h; h = h->next) {
+        if (h->disqualified) {
+            continue;
+        }
+        bool needs_flag = h->global || h->is_param || h->has_escape
+            || h->has_other_bind || h->has_return_read;
+        if (needs_flag) {
+            cursor += 8;
+            h->flag_off = cursor;
+            GenFlagSlot* g = calloc(1, sizeof(GenFlagSlot));
+            g->offset = cursor;
+            g->next = fn->gen_flags;
+            fn->gen_flags = g;
+        }
+    }
+    if (cursor != fn->stack_size) {
+        fn->stack_size = (cursor + 15) & ~15;
+    }
+    // 束縛への注釈
+    for (GenBind* b = gs.binds; b; b = b->next) {
+        if (b->holder->disqualified) {
+            continue;
+        }
+        b->assign->gen_old = true;
+        b->assign->gen_flag_off = b->holder->flag_off;
+        b->assign->gen_arm = b->holder->flag_off
+            ? (b->is_gen ? 1 : 2) : 0;
+    }
+    // エスケープ読み取りへの注釈
+    for (GenClearSite* s = gs.clears; s; s = s->next) {
+        if (s->holder->disqualified || !s->holder->flag_off) {
+            continue;
+        }
+        s->node->gen_clear_off = s->holder->flag_off;
+    }
+    // ラムダ捕捉への注釈
+    for (GenLambdaSite* s = gs.lambdas; s; s = s->next) {
+        if (s->holder->disqualified || !s->holder->flag_off) {
+            continue;
+        }
+        GenClear* gc = calloc(1, sizeof(GenClear));
+        gc->flag_off = s->holder->flag_off;
+        gc->next = s->lambda->gen_clears;
+        s->lambda->gen_clears = gc;
+    }
+    // return の移転またはフラグ落とし
+    int cand = gen_transfer_candidate(fn);
+    for (GenRetSite* s = gs.rets; s; s = s->next) {
+        GenHolder* h = s->holder;
+        if (h->disqualified) {
+            continue;
+        }
+        if (!h->global && cand == h->off && !h->has_escape
+                && !h->has_other_bind) {
+            s->ret->ret_move_offset = h->off;
+        } else if (h->flag_off) {
+            s->read->gen_clear_off = h->flag_off;
+        }
+    }
+    // 死亡地点: 関数終了
+    for (GenHolder* h = gs.holders; h; h = h->next) {
+        if (h->disqualified || h->global) {
+            continue;
+        }
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = h->off;
+        dv->type = h->type;
+        dv->flag_off = h->flag_off;
+        dv->next = fn->drop_vars;
+        fn->drop_vars = dv;
+    }
+    // 死亡地点: スコープ終了
+    GenScopeCtx ctx;
+    ctx.gs = &gs;
+    walk_scope_nodes(fn->body, gen_scope_drop_node, &ctx);
+    // Pos 添字の一時スロット
+    Node* body_holder = fn->body;
+    (void)body_holder;
+    gen_stash_list(&fn->body, &gs);
+}
+
+static void gen_analysis(Function* prog) {
+    gen_prepare_globals(prog);
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn_body_checked(fn)) {
+            continue;
+        }
+        gen_analysis_fn(fn);
     }
 }
 
@@ -11885,4 +13219,8 @@ void typecheck(Function* prog) {
     // Drop（step 101）の後段解析: エスケープ要約・汚染判定・解放の
     // 注釈付け。本体検査が全て終わったこの時点でだけ可能
     drop_analysis(prog);
+    // クラスインスタンスの生成管理（step 125）: 要約（returns_owned
+    // 含む）と汚染集合が確定した後に、保持変数の所有フラグと
+    // 解放の注釈を付ける
+    gen_analysis(prog);
 }
