@@ -1169,6 +1169,63 @@ static bool token_starts_line(Token* tok) {
     return !tok->prev || tok->line > tok->prev->line;
 }
 
+// 文リストの文脈スタック（else の付き先の判定用）。suite（`:` 形式）
+// の中ではインデントがブロック境界そのものなので、その suite の文に
+// 付く else は、行頭にあって suite の段と一致するものだけに限る。
+// 内側の文（if の本体の末尾にある for など）が、外側の文の else を
+// 横取りしてしまうのを防ぐためのもの。波括弧ブロックの中と
+// トップレベルではインデントは意味を持たないため、段は -1（無条件）
+// として積む。
+// 積む値の符号化:
+//   0以上: ブロック形 suite の段。行頭の else は段が一致するときだけ付く
+//   -1: 無条件（波括弧ブロックの中）
+//   -2以下: 1行形 suite の境界。-(頭の行の段 + 2) で表す。1行形の
+//     中の文は頭と同じ行にあって自分自身の段を持たないため、行頭の
+//     else がその文に付くのは、頭の行の段より深いときだけとする
+//     （頭の行の段以下にある else は、頭の文＝外側の文のもの）
+#define BLOCK_CTX_MAX 256
+static int block_ctx_stack[BLOCK_CTX_MAX];
+static int block_ctx_depth = 0;
+
+static void block_ctx_push(int indent) {
+    if (block_ctx_depth >= BLOCK_CTX_MAX) {
+        // 上限を超えて無言で積めないと、pop だけが走って外側の文脈を
+        // 壊してしまう。256段の入れ子は実在しないため、内部エラーで
+        // 止める
+        error_internal("ブロック文脈の入れ子が上限（%d段）を超えました", BLOCK_CTX_MAX);
+    }
+    block_ctx_stack[block_ctx_depth++] = indent;
+}
+
+static void block_ctx_pop(void) {
+    if (block_ctx_depth > 0) {
+        block_ctx_depth--;
+    }
+}
+
+// 現在解析中の文に、else / elif（キーワード形と `|` の両方）が付くか
+// どうか。suite の中では、行頭の else の段が suite の段より浅ければ
+// それは外側の文のものなので、ここでは付けずに残す。同じ行にある
+// else（波括弧形式の `} | {` や1行形）は従来どおり無条件で付く
+static bool else_attaches_here(Token* tok) {
+    if (block_ctx_depth == 0) {
+        return true;
+    }
+    int ind = block_ctx_stack[block_ctx_depth - 1];
+    if (ind == -1) {
+        return true;
+    }
+    if (!token_starts_line(tok)) {
+        return true;
+    }
+    if (ind < -1) {
+        // 1行形 suite の中: 頭の行の段より深い else だけが内側の文の
+        // もの。頭の行の段以下は外側の文のものなので付けずに残す
+        return line_indent_of(tok) > -ind - 2;
+    }
+    return line_indent_of(tok) == ind;
+}
+
 // suite 内で文の解析に失敗したときのリカバリ（キャプチャ有効時）:
 // 失敗した文の残りを読み飛ばし、suite の段以下へ戻る行頭か、
 // 文の中で開いたブロックの閉じか、文の区切り `;` で止まる。
@@ -1228,7 +1285,14 @@ static Node* suite_body(Token* hdr) {
         if (token->kind == TK_EOF || token_is_char(token, '}') || token_is_char(token, ';')) {
             error_at(token_start(colon), token_end(colon), "`:`の後に文がありません");
         }
-        return stmt();
+        // 1行形でも文脈を積む: 中の文は頭と同じ行にあり自分の段を
+        // 持たないため、頭の行の段を境界として積む（else の判定は
+        // else_attaches_here）。積まないと、中の文が開くブロックの
+        // 後に来る外側の else を、中の文が横取りしてしまう
+        block_ctx_push(-(line_indent_of(hdr) + 2));
+        Node* s = stmt();
+        block_ctx_pop();
+        return s;
     }
     if (token->kind == TK_EOF) {
         error_at(token_start(colon), token_end(colon), "`:`の後に文がありません");
@@ -1243,6 +1307,11 @@ static Node* suite_body(Token* hdr) {
             error_at(token_start(token), token_end(token), "インデントされたブロックが必要ですが、ファイルの末尾に達しました");
         }
     }
+    // この suite の文に付く else の判定のため、文脈として段を積む
+    // （else_attaches_here）。1行形は頭の行の段を境界として積む
+    // （上の1行形の分岐を参照）
+    block_ctx_push(suite_indent);
+    int my_ctx_depth = block_ctx_depth;
     Node head;
     head.next = NULL;
     Node* cur = &head;
@@ -1300,12 +1369,16 @@ static Node* suite_body(Token* hdr) {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            // 失敗した文が内側の文脈を積んだまま戻ってきた場合に備え、
+            // この suite の文脈まで巻き戻す
+            block_ctx_depth = my_ctx_depth;
             if (token->kind == TK_EOF) {
                 break;
             }
             skip_suite_rest(suite_indent);
         }
     }
+    block_ctx_pop();
     if (attempts == 0) {
         error_at(token_start(colon), token_end(colon), "`:`の後に文がありません");
     }
@@ -1314,6 +1387,9 @@ static Node* suite_body(Token* hdr) {
 
 // 「}」まで文を読み、連結リストで返す
 static Node* parse_stmt_list() {
+    // 波括弧ブロックの中ではインデントは else の付き先に影響しない
+    block_ctx_push(-1);
+    int my_ctx_depth = block_ctx_depth;
     Node head;
     head.next = NULL;
     Node* cur = &head;
@@ -1344,12 +1420,14 @@ static Node* parse_stmt_list() {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            block_ctx_depth = my_ctx_depth;
             if (at_eof()) {
                 break;
             }
             skip_to_stmt_boundary(false);
         }
     }
+    block_ctx_pop();
     return head.next;
 }
 
@@ -1404,13 +1482,15 @@ static Node* stmt_if(Token* kw) {
     reject_cond_question();
     node->then = stmt_branch(kw);
     Token* else_tok = token;
-    if (consume_keyword(KW_ELSE)) {
+    // suite の中では、行頭の else / elif がこの if の段より浅ければ
+    // 外側の文のものなので付けない（else_attaches_here）
+    if (else_attaches_here(token) && consume_keyword(KW_ELSE)) {
         node->els = stmt_branch(else_tok);
-    } else if (token->kind == TK_KEYWORD && token->keyword == KW_ELIF) {
+    } else if (token->kind == TK_KEYWORD && token->keyword == KW_ELIF && else_attaches_here(token)) {
         Token* elif_tok = token;
         token = token->next;
         node->els = stmt_if(elif_tok);
-    } else if (token_is_char(token, '|')) {
+    } else if (token_is_char(token, '|') && else_attaches_here(token)) {
         // step 74: `|` は else / elif の糖衣（spell_v0 から移植）。
         // 直後がブロック開始（`:` か `{`）なら else、式が続けば elif
         // として読み、キーワード形と完全に同じ意味にする
@@ -1486,7 +1566,9 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
         locals = saved_head;
     }
     Token* else_tok = token;
-    if (consume_keyword(KW_ELSE) || consume("|")) {
+    // suite の中では、行頭の else がこの for の段より浅ければ外側の
+    // 文のものなので付けない（else_attaches_here）
+    if (else_attaches_here(token) && (consume_keyword(KW_ELSE) || consume("|"))) {
         // step 74: for...else でも `|` を else として受ける（v0 と同じ）
         register_any();
         node->val = locals->offset;
@@ -1518,7 +1600,9 @@ static Node* make_for_count(Node* count, Token* kw) {
         locals = saved_head;
     }
     Token* else_tok = token;
-    if (consume_keyword(KW_ELSE) || consume("|")) {
+    // suite の中では、行頭の else がこの for の段より浅ければ外側の
+    // 文のものなので付けない（else_attaches_here）
+    if (else_attaches_here(token) && (consume_keyword(KW_ELSE) || consume("|"))) {
         // step 74: for...else でも `|` を else として受ける（v0 と同じ）
         register_any();
         node->val = locals->offset;
@@ -1927,6 +2011,7 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             class_member(cur, klass, offset);
@@ -1938,6 +2023,9 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            // 失敗したメンバが文脈を積んだまま戻ってきた場合に備え、
+            // メンバを読み始める前の深さへ巻き戻す
+            block_ctx_depth = saved_ctx_depth;
             if (token->kind == TK_EOF) {
                 break;
             }
@@ -2022,6 +2110,7 @@ static void class_decl(Function** cur) {
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             class_member(cur, klass, &offset);
@@ -2033,6 +2122,9 @@ static void class_decl(Function** cur) {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            // 失敗したメンバが文脈を積んだまま戻ってきた場合に備え、
+            // メンバを読み始める前の深さへ巻き戻す
+            block_ctx_depth = saved_ctx_depth;
             if (at_eof()) {
                 break;
             }
@@ -2206,6 +2298,7 @@ Function* program() {
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             parse_top_item(&cur, &stmt_cur);
@@ -2217,6 +2310,10 @@ Function* program() {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            // 失敗した項目が文脈を積んだまま戻ってきた場合に備え、
+            // 項目を読み始める前の深さへ巻き戻す（1行形 suite の
+            // 文脈は内側にリカバリを持たないため、ここで戻す）
+            block_ctx_depth = saved_ctx_depth;
             is_top_level = false;
             if (at_eof()) {
                 break;
