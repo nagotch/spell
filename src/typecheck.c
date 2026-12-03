@@ -4111,7 +4111,260 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
 //   __setitem__ の引数コピーに任せるため、tmp 側の値は呼び出し後も
 //   tmp が所有し続け、解放してよい。読み取りだけのメソッドでも
 //   書き戻しが付くが、意味は変わらない
+// ---- Dict 要素への append の融合（step 126b） ----
+// `d[k].append(v)` の step 108 書き戻しは、要素の配列全体の
+// コピーを往復させる（読み取りコピー・成長・書き戻し格納で
+// Θ(長さ) が3回）。Dict の格納値は Dict 経由でしか届かず、
+// 読み取りは常に深いコピーを返すため、格納実体は Dict が一意に
+// 所有する。そこで append に限り、探査を __probe_update__ で
+// 1回にし、格納スロット d.vs[e] へ直接 append する形へ融合する。
+// 評価順は従来形と一致させる: 辞書式・キー式の評価 → 探査と
+// 工場（ミス時）→ 引数の準備 → その後にスロットを解決して
+// その場で append（成長時は旧バッキングだけを解放し、要素は
+// 移送する）。生の内部ポインタを引数の評価をまたいで保持する
+// ことはしない（引数は先にスロットへ退避し、場所は append の
+// 生成コードが最後に解決する）
+// ゲート: 引数の評価が対象 Dict を含む外部の状態を書き換え
+// ないこと。ユーザーコードの呼び出しを含む引数は従来形へ
+// 落とす（引数の中の呼び出しが同じキーへ書き込むと、従来形の
+// 「スナップショット→公開」の意味論と結果が変わるため）。
+// ただし __init__ が自明（フィールドへの代入のみ。step 119 の
+// 射影と同じ判定）なクラスの構築と、__init__ を持たない構築は、
+// 評価で利用者コードが実質走らないため許可する。
+// 環境変数 SPELL_DISABLE_DICT_APPEND_FUSION で融合を止められる
+
+static bool dict_append_fusion_disabled(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        cached = getenv("SPELL_DISABLE_DICT_APPEND_FUSION") ? 1 : 0;
+    }
+    return cached == 1;
+}
+
+// 融合の引数ゲート（検査済みの引数を走査する）。root は対象
+// Dict の根の変数で、それ自体への言及も従来形へ倒す
+static bool dict_append_arg_quiet(Node* n, Node* root) {
+    if (!n) {
+        return true;
+    }
+    switch (n->kind) {
+        case ND_FUNCALL:
+            // 文字列リテラルは呼び出しの形でも純粋
+            if (dict_opassign_is_str_lit(n)) {
+                break;
+            }
+            // 構築は、__init__ が自明か存在しない場合だけ許可
+            if (n->klass) {
+                if (!n->func) {
+                    break;
+                }
+                int nargs = 0;
+                for (Node* a = n->args; a; a = a->next) {
+                    nargs++;
+                }
+                if (proj_init_trivial(n->func, nargs)) {
+                    break;
+                }
+            }
+            return false;
+        case ND_MCALL:
+        case ND_VCALL:
+        case ND_ASSIGN:
+        case ND_OPASSIGN:
+        case ND_APPEND:
+        case ND_INPUT:
+        case ND_PUT:
+        case ND_MULTIASSIGN:
+        case ND_ARROW_L:
+        case ND_ARROW_R:
+        case ND_CHAIN:
+            return false;
+        case ND_LAMBDA:
+            // 生成自体は純粋（本体は評価されず、捕捉は値の複製）
+            return true;
+        case ND_LVAR:
+        case ND_CAPVAR:
+            if (root && root->kind == n->kind && root->offset == n->offset) {
+                return false;
+            }
+            break;
+        case ND_GVAR:
+            if (root && root->kind == ND_GVAR && root->len == n->len
+                    && !memcmp(root->name, n->name, n->len)) {
+                return false;
+            }
+            break;
+        default:
+            break;
+    }
+    return dict_append_arg_quiet(n->left_child, root)
+        && dict_append_arg_quiet(n->right_child, root)
+        && dict_append_arg_quiet(n->cond, root)
+        && dict_append_arg_quiet(n->then, root)
+        && dict_append_arg_quiet(n->els, root)
+        && dict_append_arg_quiet(n->init, root)
+        && dict_append_arg_quiet(n->inc, root)
+        && dict_append_arg_quiet(n->body, root)
+        && dict_append_arg_quiet(n->args, root)
+        && dict_append_arg_quiet(n->next, root);
+}
+
+// Dict 要素への append 専用の組み立て（step 126b）。融合できない
+// 場合は step 108 の書き戻し形を組み立てる（引数の検査は
+// 対象の形に依らないため、どちらの形でも検査は1回で済む）
+static Type* check_dict_elem_append(Node* node, Type* obj) {
+    Node* getitem = node->left_child;
+    Node* dict_expr = getitem->left_child;
+    Node* key_expr = getitem->args;
+    Class* dklass = getitem->klass;
+    Type* dict_type = dict_expr->type;
+    Type* key_type = key_expr->type;
+    Token* tok = node->tok;
+
+    int d_off = tc_temp_slot();
+    int k_off = tc_temp_slot();
+    int v_off = tc_temp_slot();
+    int r_off = tc_temp_slot();
+
+    Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
+    Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
+    // 呼び出し本体は複写へ移し、レシーバを書き戻し用の一時
+    // スロット読みにして通常どおり検査する
+    Node* call = create_node(ND_MCALL);
+    *call = *node;
+    call->next = NULL;
+    call->left_child = tc_slot_node(v_off, obj, tok);
+    Type* ret = check_mcall_checked(call, obj);
+    call->type = ret;
+
+    // 融合の条件: append の形が確定し、融合が有効で、引数が
+    // ゲートを通ること。格納配列 vs のフィールドも要る
+    Field* vs_field = NULL;
+    if (call->kind == ND_APPEND && !dict_append_fusion_disabled()) {
+        for (Field* f = dklass->fields; f; f = f->next) {
+            if (f->len == 2 && !memcmp(f->name, "vs", 2)) {
+                vs_field = f;
+                break;
+            }
+        }
+        if (vs_field && !dict_append_arg_quiet(call->args,
+                dict_opassign_root(dict_expr))) {
+            vs_field = NULL;
+        }
+    }
+    if (vs_field) {
+        int e_off = tc_temp_slot();
+        int a_off = tc_temp_slot();
+        // e = d.__probe_update__(k): __getitem__ と同じ探査・工場
+        // の意味論のまま要素番号だけを得る
+        Node* probe = dict_opassign_mcall(tc_slot_node(d_off, dict_type, tok),
+                "__probe_update__", 16, tc_slot_node(k_off, key_type, tok), tok);
+        check_node(probe);
+        Node* assign_e = tc_slot_assign(e_off, probe, &ty_int, tok);
+        // 引数は場所の解決より前にスロットへ退避する（評価順は
+        // 従来形と一致し、内部ポインタを引数評価をまたいで
+        // 保持しない）
+        Node* arg_node = call->args;
+        Type* arg_type = arg_node->type;
+        Node* assign_a = tc_slot_assign(a_off, arg_node, arg_type, tok);
+        // 対象場所 d.vs[e] を組み立てる（解決は生成コード側）
+        Node* member = create_node(ND_MEMBER);
+        member->tok = tok;
+        member->left_child = tc_slot_node(d_off, dict_type, tok);
+        member->name = vs_field->name;
+        member->len = vs_field->len;
+        member->klass = dklass;
+        member->offset = vs_field->offset;
+        member->type = vs_field->type;
+        Node* place = create_node(ND_INDEX);
+        place->tok = tok;
+        place->left_child = member;
+        place->right_child = tc_slot_node(e_off, &ty_int, tok);
+        place->type = obj;
+        call->left_child = place;
+        call->args = tc_slot_node(a_off, arg_type, tok);
+        // 格納実体は Dict が一意に所有するため、成長時の旧
+        // バッキングは解放してよい（step 108 の一時コピーと
+        // 同じ根拠。annot は名前のない一時スロット根を対象に
+        // しないため、ここで直接立てる）
+        call->append_free_old = true;
+        Node* assign_r = tc_slot_assign(r_off, call, ret, tok);
+        Node* block = create_node(ND_BLOCK);
+        block->tok = tok;
+        block->type = ret;
+        Node* result = tc_slot_node(r_off, ret, tok);
+        assign_d->next = assign_k;
+        assign_k->next = assign_e;
+        assign_e->next = assign_a;
+        assign_a->next = assign_r;
+        assign_r->next = result;
+        block->body = assign_d;
+        if (key_type && key_type->kind == TY_ARRAY) {
+            DropVar* dv = calloc(1, sizeof(DropVar));
+            dv->offset = k_off;
+            dv->type = key_type;
+            block->scope_drops = dv;
+        }
+        Node* saved_next = node->next;
+        *node = *block;
+        node->next = saved_next;
+        return ret;
+    }
+
+    // 従来形（step 108 の書き戻し）
+    getitem->left_child = tc_slot_node(d_off, dict_type, tok);
+    getitem->args = tc_slot_node(k_off, key_type, tok);
+    Node* assign_v = tc_slot_assign(v_off, getitem, obj, tok);
+    if (call->kind == ND_APPEND) {
+        call->append_free_old = true;
+    }
+    Node* assign_r = tc_slot_assign(r_off, call, ret, tok);
+    Node* wb = create_node(ND_MCALL);
+    wb->tok = tok;
+    rewrite_to_setitem(wb, dklass, tc_slot_node(d_off, dict_type, tok),
+            tc_slot_node(k_off, key_type, tok), key_type, obj,
+            tc_slot_node(v_off, obj, tok));
+    if (wb->func) {
+        wb->type = wb->func->return_type ? wb->func->return_type : &ty_unknown;
+    }
+    Node* block = create_node(ND_BLOCK);
+    block->tok = tok;
+    block->type = ret;
+    Node* result = tc_slot_node(r_off, ret, tok);
+    assign_d->next = assign_k;
+    assign_k->next = assign_v;
+    assign_v->next = assign_r;
+    assign_r->next = wb;
+    wb->next = result;
+    block->body = assign_d;
+    DropVar* drops = NULL;
+    if (key_type && key_type->kind == TY_ARRAY) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = k_off;
+        dv->type = key_type;
+        dv->next = drops;
+        drops = dv;
+    }
+    if (obj->kind == TY_ARRAY) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = v_off;
+        dv->type = obj;
+        dv->next = drops;
+        drops = dv;
+    }
+    block->scope_drops = drops;
+    Node* saved_next = node->next;
+    *node = *block;
+    node->next = saved_next;
+    return ret;
+}
+
 static Type* check_mcall_dict_elem(Node* node, Type* obj) {
+    // 要素への append は専用の組み立てへ（step 126b）
+    if (node->len == 6 && !memcmp(node->name, "append", 6)
+            && obj->kind == TY_ARRAY) {
+        return check_dict_elem_append(node, obj);
+    }
     Node* getitem = node->left_child;
     Node* dict_expr = getitem->left_child;
     Node* key_expr = getitem->args;
