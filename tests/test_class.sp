@@ -2235,6 +2235,269 @@ def t142() {
     return g125fill2[0].v * 10 + g125fill2[1].v;
 }
 
+def f125_churn() {
+    // 解放されたチャンクが再利用されるよう、同サイズの生成を
+    // 作っては付け替える。解放後使用があると、保持したはずの
+    // 値がこちらの値で上書きされて見える
+    i@20: tmp = F125(1000 + i);
+}
+
+def f125_build_assign_fill() -> [F125] {
+    x = F125(0);
+    a = [(x = F125(5)); 2];
+    return a;
+}
+
+def t143() {
+    // fill が代入式で新規生成を束縛する形（ラウンド2 の p4a）。
+    // 束縛された生成は fill への格納でエスケープしなければなら
+    // ない。格納が見えないと、build 終了時の x の死亡処理で
+    // 解放され、配列が解放済みを参照する
+    a = f125_build_assign_fill();
+    f125_churn();
+    return a[0].v + a[1].v;
+}
+
+def f125_build_self_fill() -> [F125] {
+    x = F125(5);
+    a = [(x = x); 2];
+    return a;
+}
+
+def t144() {
+    // fill が自分自身への束縛式の形。素読みの自己束縛例外は
+    // 束縛そのものの話で、fill への格納は別途エスケープになる
+    a = f125_build_self_fill();
+    f125_churn();
+    return a[0].v + a[1].v;
+}
+
+def f125_build_nested_fill() -> [F125] {
+    x = F125(0);
+    y = F125(1);
+    a = [(y = (x = F125(5))); 2];
+    return a;
+}
+
+def t145() {
+    // fill が入れ子の束縛式の形。内側の束縛が作った生成が、
+    // 外側の束縛を経て fill へ届く
+    a = f125_build_nested_fill();
+    f125_churn();
+    return a[0].v + a[1].v;
+}
+
+def f125_make5() -> F125 {
+    return F125(5);
+}
+
+def f125_build_owned_fill() -> [F125] {
+    x = F125(0);
+    a = [(x = f125_make5()); 2];
+    return a;
+}
+
+def t146() {
+    // fill が returns_owned 呼び出しの結果を束縛する形。束縛
+    // された生成は fill への格納でエスケープする
+    a = f125_build_owned_fill();
+    f125_churn();
+    return a[0].v + a[1].v;
+}
+
+def f125_build_assign_elem() -> [F125] {
+    x = F125(0);
+    a = [(x = F125(5)), F125(1)];
+    return a;
+}
+
+def t147() {
+    // 配列リテラルの要素が束縛式の形（fill と同じ格納位置）
+    a = f125_build_assign_elem();
+    f125_churn();
+    return a[0].v + a[1].v;
+}
+
+def f125_build_assign_append() -> [F125] {
+    x = F125(0);
+    a: [F125] = [];
+    a.append((x = F125(5)));
+    return a;
+}
+
+def t148() {
+    // append の引数が束縛式の形
+    a = f125_build_assign_append();
+    f125_churn();
+    return a[0].v;
+}
+
+def f125_build_assign_bind() -> F125 {
+    x = F125(0);
+    y = (x = F125(5));
+    return y;
+}
+
+def t149() {
+    // 右辺が束縛式の束縛。届いた生成は y へ別名として入り、
+    // x の死亡処理では解放されない
+    c = f125_build_assign_bind();
+    f125_churn();
+    return c.v;
+}
+
+def f125_build_assign_return() -> F125 {
+    x = F125(0);
+    return (x = F125(5));
+}
+
+def t150() {
+    // return の子が束縛式の形。届いた生成は呼び出し側へ渡る
+    c = f125_build_assign_return();
+    f125_churn();
+    return c.v;
+}
+
+class B125 {
+    f: F125;
+    def __init__(self, f0: F125) { self.f = f0; }
+    def setf(self, v: F125) { self.f = v; }
+}
+
+def f125_build_assign_field() -> B125 {
+    x = F125(0);
+    b = B125(F125(1));
+    b.f = (x = F125(5));
+    return b;
+}
+
+def t151() {
+    // フィールド格納の右辺が束縛式の形
+    b = f125_build_assign_field();
+    f125_churn();
+    return b.f.v;
+}
+
+def f125_build_assign_arg() -> B125 {
+    x = F125(0);
+    b = B125(F125(1));
+    b.setf((x = F125(5)));
+    return b;
+}
+
+def t152() {
+    // 保持するメソッドの引数が束縛式の形
+    b = f125_build_assign_arg();
+    f125_churn();
+    return b.f.v;
+}
+
+def f125_zero() -> F125 {
+    return F125(0);
+}
+
+def f125_build_assign_dict() -> Dict<int, F125> {
+    x = F125(0);
+    d: Dict<int, F125> = Dict(f125_zero);
+    d[1] = (x = F125(5));
+    return d;
+}
+
+def t153() {
+    // Dict への格納（__setitem__ 書き換え経由）が束縛式の形
+    d = f125_build_assign_dict();
+    f125_churn();
+    return d[1].v;
+}
+
+def f125_build_assign_arrow() -> Deque<F125> {
+    x = F125(0);
+    q: Deque<F125> = Deque(f125_zero);
+    q <- (x = F125(5));
+    return q;
+}
+
+def t154() {
+    // 矢印（__push_back__ 書き換え経由）の値が束縛式の形
+    q = f125_build_assign_arrow();
+    f125_churn();
+    v <- q;
+    return v.v;
+}
+
+class S125 {
+    a: [F125];
+    def __init__(self) { self.a = []; }
+    def __push_back__(self, v: F125) -> S125 {
+        self.a.append(v);
+        return self;
+    }
+}
+
+def f125_build_assign_arrow2() -> S125 {
+    x = F125(0);
+    s = S125();
+    s <- (x = F125(5));
+    return s;
+}
+
+def t155() {
+    // 同じ矢印でも、書き換え後の呼び出しノードは args と
+    // right_child の両方から同じ束縛に届く。束縛記録が複数
+    // できても、エスケープの印は全件に付かなければならない
+    s = f125_build_assign_arrow2();
+    f125_churn();
+    return s.a[0].v;
+}
+
+g125store: F125 = F125(0);
+
+def f125_setg() {
+    x = F125(1);
+    g125store = (x = F125(5));
+}
+
+def t156() {
+    // グローバル格納の右辺が束縛式の形
+    f125_setg();
+    f125_churn();
+    return g125store.v;
+}
+
+class H125 {
+    v: int;
+    def __init__(self, v: int) { self.v = v; }
+    def into(self, &a: [H125]) { a.append(self); }
+}
+
+def f125_build_assign_receiver() -> [H125] {
+    x = H125(0);
+    a: [H125] = [];
+    (x = H125(5)).into(a);
+    return a;
+}
+
+def t157() {
+    // self を保持するメソッドのレシーバが束縛式の形
+    a = f125_build_assign_receiver();
+    i@20: tmp = H125(1000 + i);
+    return a[0].v;
+}
+
+def f125_build_assign_index() -> [F125] {
+    x = F125(0);
+    a = [F125(1), F125(2)];
+    a[0] = (x = F125(5));
+    return a;
+}
+
+def t158() {
+    // 添え字格納の右辺が束縛式の形
+    a = f125_build_assign_index();
+    f125_churn();
+    return a[0].v + a[1].v;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -2379,6 +2642,22 @@ def main() {
     mark(140); fails=fails+check(t140(), 42);
     mark(141); fails=fails+check(t141(), 4201);
     mark(142); fails=fails+check(t142(), 55);
+    mark(143); fails=fails+check(t143(), 10);
+    mark(144); fails=fails+check(t144(), 10);
+    mark(145); fails=fails+check(t145(), 10);
+    mark(146); fails=fails+check(t146(), 10);
+    mark(147); fails=fails+check(t147(), 6);
+    mark(148); fails=fails+check(t148(), 5);
+    mark(149); fails=fails+check(t149(), 5);
+    mark(150); fails=fails+check(t150(), 5);
+    mark(151); fails=fails+check(t151(), 5);
+    mark(152); fails=fails+check(t152(), 5);
+    mark(153); fails=fails+check(t153(), 5);
+    mark(154); fails=fails+check(t154(), 5);
+    mark(155); fails=fails+check(t155(), 5);
+    mark(156); fails=fails+check(t156(), 5);
+    mark(157); fails=fails+check(t157(), 5);
+    mark(158); fails=fails+check(t158(), 7);
 
     print_str("done"); putchar(10);
     return fails > 0;
