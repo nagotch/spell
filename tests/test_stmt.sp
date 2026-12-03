@@ -690,6 +690,102 @@ g164 = [[1], [2], [3]]
 def f164() -> [int] { g164[0] = [7]; return [9, 9]; }
 def t164() { i = 0; while (i < 20) { g164[0] = f164(); i += 1; } return g164[0][0] * 100 + g164[0].len * 10 + g164.len; }
 
+// 複合代入の格納先の再解決: 値の読み取りは右辺より前（退避スロット）
+// だが、格納は右辺評価の後、その時点で対象コンテナが現在持って
+// いる配列へ行う。右辺が対象を伸長・付け替えすると、退避した基底
+// のままでは更新が旧ブロックへ行って黙って失われていた
+g165 = [10, 20]
+def grow165() -> int { i = 0; while (i < 200) { g165.append(0); i += 1; } return 5; }
+def t165() { g165[0] += grow165(); return g165.len * 1000 + g165[0]; }
+g166 = [10, 20]
+def ow166() -> int { g166[0] = 100; return 5; }
+def t166() { g166[0] += ow166(); return g166[0]; }
+g167 = [[1, 2], [3, 4]]
+def rep167() -> int { g167[0] = [50, 60]; return 5; }
+def t167() { g167[0][1] += rep167(); return g167[0][0] * 100 + g167[0][1]; }
+class Obj168 {
+    f: int;
+    def __init__(self, v: int) { self.f = v; }
+}
+g168 = [Obj168(10)]
+def rep168() -> int { g168[0] = Obj168(100); return 5; }
+def t168() { g168[0].f += rep168(); return g168[0].f; }
+class Inner169 {
+    f: int;
+    def __init__(self, v: int) { self.f = v; }
+}
+class Hold169 {
+    inner: Inner169;
+    def __init__(self, i: Inner169) { self.inner = i; }
+}
+g169 = Hold169(Inner169(10))
+def rep169() -> int { g169.inner = Inner169(100); return 5; }
+def t169() { g169.inner.f += rep169(); return g169.inner.f; }
+g170 = [[0, 0], [0, 0]]
+def rep170() -> int { g170[0] = [9, 9]; return 5; }
+def t170() { pos = (0, 1); g170[pos] += rep170(); return g170[0][0] * 10 + g170[0][1]; }
+d171 = Dict<str, int>(zero_int)
+e171 = Dict<str, int>(zero_int)
+def ow171() -> int { d171["k"] = 100; d171["new"] = 1; return 5; }
+def grow171() -> int { i = 0; while (i < 200) { e171[f"k{i}"] = i; i += 1; } e171["k"] = 100; return 5; }
+def t171() { d171["k"] = 10; d171["k"] += ow171(); e171["k"] = 10; e171["k"] += grow171(); return d171["k"] * 1000 + e171["k"] * 10 + e171["k7"]; }
+class Obj172 {
+    f: int;
+    def __init__(self, v: int) { self.f = v; }
+}
+d172 = Dict<str, Obj172>(fn() -> Obj172 { return Obj172(0); })
+def rep172() -> int { d172["k"] = Obj172(100); return 5; }
+def t172() { d172["k"] = Obj172(10); d172["k"].f += rep172(); return d172["k"].f; }
+c173: [char] = [97, 98]
+def grow173() -> int { i = 0; while (i < 200) { c173.append(99); i += 1; } return 1; }
+def t173() { c173[0] += grow173(); return c173[0] * 1000 + c173.len; }
+g174 = [[9, 9]]
+def reb174() -> int { g174 = [[100, 200]]; return 5; }
+def t174() { g174[0][0] += reb174(); return g174[0][0] * 100 + g174[0][1]; }
+def grow175(rw xs: [int]) -> int { i = 0; while (i < 200) { xs.append(0); i += 1; } return 5; }
+def t175() { a = [10, 20]; a[0] += grow175(a); return a.len * 100 + a[0]; }
+
+// 複合代入の読み取り値の実体化: 対象要素が配列型の場合、読みは
+// 要素ブロックへのポインタでしかなく、実体は二項演算の先で
+// 右辺の評価後にたどられる。右辺がコンテナを付け替えると旧
+// コンテナのドロップが要素ブロックまで解放し、たどる先が
+// 解放済みになっていた（範囲エラーや黙った化け）。読みを
+// ND_COPY で包み、右辺より前に値の実体を確保する
+g176 = [[1], [2]]
+def reb176() -> [int] { g176 = [[9], [9]]; return [5]; }
+def t176() { g176[0] += reb176(); return g176[0][0] * 1000 + g176[0][1] * 100 + g176[0].len * 10 + g176[1][0]; }
+class Hold177 {
+    arr: [[int]];
+    def __init__(self, a: [[int]]) { self.arr = a; }
+}
+g177 = Hold177([[1], [2]])
+def reb177() -> [int] { g177.arr = [[9], [9]]; return [5]; }
+def t177() { g177.arr[0] += reb177(); return g177.arr[0][0] * 1000 + g177.arr[0][1] * 100 + g177.arr[1][0]; }
+class Hold178 {
+    arr: [int];
+    def __init__(self, a: [int]) { self.arr = a; }
+}
+g178 = Hold178([1, 2])
+def reb178() -> [int] { g178.arr = [9, 9]; return [5]; }
+def t178() { g178.arr += reb178(); return g178.arr[2] * 1000 + g178.arr.len; }
+g179 = [[[1], [2]], [[3], [4]]]
+def rep179() -> [int] { g179[0] = [[9], [9]]; return [5]; }
+def t179() { g179[0][0] += rep179(); return g179[0][0][0] * 10000 + g179[0][0][1] * 1000 + g179[0][1][0] * 100 + g179[1][0][0]; }
+g180: [[char]] = [[104, 105], [106, 107]]
+def reb180() -> [char] { g180 = [[48, 48], [49, 49]]; return [33]; }
+def t180() { g180[0] += reb180(); return g180[0].len * 10000 + g180[0][0] * 100 + g180[0][2] * 10 + g180[1][0]; }
+g181 = [[1, 2], [3]]
+def reb181() -> int { g181 = [[9], [9]]; return 2; }
+def t181() { g181[0] *= reb181(); return g181[0].len * 1000 + g181[0][0] * 100 + g181[0][3] * 10 + g181[1][0]; }
+class Val182 {
+    v: int;
+    def __init__(self, v0: int) { self.v = v0; }
+    def __add__(self, o: Val182) -> Val182 { return Val182(self.v + o.v); }
+}
+g182 = [Val182(1), Val182(2)]
+def reb182() -> Val182 { g182 = [Val182(90), Val182(91)]; return Val182(5); }
+def t182() { g182[0] += reb182(); return g182[0].v * 100 + g182[1].v; }
+
 def main() {
     fails = 0;
 
@@ -857,6 +953,24 @@ def main() {
     mark(162); fails=fails+check(t162(), 5309);
     mark(163); fails=fails+check(t163(), 2535830);
     mark(164); fails=fails+check(t164(), 923);
+    mark(165); fails=fails+check(t165(), 202015);
+    mark(166); fails=fails+check(t166(), 15);
+    mark(167); fails=fails+check(t167(), 5007);
+    mark(168); fails=fails+check(t168(), 15);
+    mark(169); fails=fails+check(t169(), 15);
+    mark(170); fails=fails+check(t170(), 95);
+    mark(171); fails=fails+check(t171(), 15157);
+    mark(172); fails=fails+check(t172(), 15);
+    mark(173); fails=fails+check(t173(), 98202);
+    mark(174); fails=fails+check(t174(), 1600);
+    mark(175); fails=fails+check(t175(), 20215);
+    mark(176); fails=fails+check(t176(), 1529);
+    mark(177); fails=fails+check(t177(), 1509);
+    mark(178); fails=fails+check(t178(), 5003);
+    mark(179); fails=fails+check(t179(), 15903);
+    mark(180); fails=fails+check(t180(), 40779);
+    mark(181); fails=fails+check(t181(), 4129);
+    mark(182); fails=fails+check(t182(), 691);
 
     print_str("done"); putchar(10);
     return fails > 0;
