@@ -65,7 +65,9 @@ static bool lvar_is_rw_param(Node* n) {
 // 一切影響しない（出すテキストは従来の printf と同一）。
 // 手書きランタイム（emit_rt_*）は自前で整列を管理するため対象外で、
 // このヘルパ群を使わない。カウンタの種は codegen() が関数の
-// プロローグを出す直前に 1 へ戻す。
+// プロローグを出す直前に 1 へ戻す。return のエピローグは戻り経路
+// の深さにカウンタを動かすため、gen_rax_return が生成の継続に
+// 備えて入口の深さを保存・復元する。
 static int stack_depth = 0;
 
 static void emit_push(const char* reg) {
@@ -84,11 +86,19 @@ static void emit_push_imm(long val) {
 }
 
 static void emit_sub_rsp(int n) {
+    // 深度は8バイト単位で数えるため、8の倍数でない量は静かに
+    // ずれる。呼び出し側の不変条件として内部エラーで止める
+    if (n % 8 != 0) {
+        error_plain("内部エラー: sub rsp の量が8の倍数ではありません（%d）", n);
+    }
     printf("sub rsp, %d\n", n);
     stack_depth += n / 8;
 }
 
 static void emit_add_rsp(int n) {
+    if (n % 8 != 0) {
+        error_plain("内部エラー: add rsp の量が8の倍数ではありません（%d）", n);
+    }
     printf("add rsp, %d\n", n);
     stack_depth -= n / 8;
 }
@@ -2280,6 +2290,12 @@ static void gen_rax_assign(Node* node) {
 }
 
 static void gen_rax_return(Node* node) {
+    // エピローグを出すと stack_depth は戻り経路の値（1）になるが、
+    // 生成はこの後も続く（else 節や、条件付き return の後に続く文）。
+    // 生きている経路の深さを保存し、ret を出した後に戻す。関数末尾の
+    // 暗黙エピローグ（codegen 末尾）は次関数で再シードされるため
+    // 対象外
+    int saved_depth = stack_depth;
     gen_rax(node->left_child);
     if (node->ret_move_offset) {
         // 所有移転で返すローカルは、終了時ドロップで解放されない
@@ -2302,6 +2318,7 @@ static void gen_rax_return(Node* node) {
     emit_mov_rsp_rbp();
     emit_pop("rbp");
     printf("ret\n");
+    stack_depth = saved_depth;
 }
 
 // 分岐の本体がブロックでない単文で、スコープの解放を持つ場合の
