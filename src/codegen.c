@@ -1716,13 +1716,31 @@ static void gen_construct_stores(Node* node) {
 static void gen_construct(Node* node) {
     int args_cnt = 0;
     for (Node* arg = node->args; arg; arg = arg->next) {
-        gen(arg);
         args_cnt++;
     }
     if (args_cnt > 5) {
         error_plain("`__init__`に渡せる引数は5個までですが、%d個が指定されています", args_cnt);
     }
     bool inlined = init_is_trivial(node->func, args_cnt);
+    // step 131: 全引数が葉（arg_is_leaf: 副作用のない単純な読み
+    // 取りだけ。last-use ムーブや所有フラグ落としを伴う読みは
+    // 除外される）なら、引数の評価を確保の後へ回し、通常呼び出し
+    // （gen_call_args）と同じ要領で arg_regs[1..] へ直接置く。
+    // 葉の読み取りは calloc やゼロ埋めを跨いでも観測できる順序が
+    // 変わらず、各引数は従来どおり1回だけ読まれる。それ以外は
+    // 従来どおり先に push モデルで評価する
+    bool staged = true;
+    for (Node* arg = node->args; arg; arg = arg->next) {
+        if (!arg_is_leaf(arg)) {
+            staged = false;
+            break;
+        }
+    }
+    if (!staged) {
+        for (Node* arg = node->args; arg; arg = arg->next) {
+            gen(arg);
+        }
+    }
     if (node->view_off) {
         // ビュー構築（step 119）: Dict の一時キー射影が作る、フレーム
         // 上の一時スロット領域への構築。実体はどこにも保存されず、
@@ -1734,7 +1752,11 @@ static void gen_construct(Node* node) {
             error_plain("内部エラー: ビュー構築の対象が自明な__init__ではありません");
         }
         printf("lea rdi, [rbp-%d]\n", node->view_off);
-        pop_args(args_cnt, 1);
+        if (staged) {
+            gen_call_args(node->args, args_cnt, 1);
+        } else {
+            pop_args(args_cnt, 1);
+        }
         // ヒープ構築（calloc）と同じ初期状態にするため、全
         // フィールドを先にゼロで埋める。__init__ が代入しない
         // フィールドは 0 のままになる
@@ -1757,7 +1779,11 @@ static void gen_construct(Node* node) {
     printf("mov rsi, %d\n", size);
     emit_call(label, NULL, 6, "calloc");
     printf("mov rdi, rax\n");
-    pop_args(args_cnt, 1);
+    if (staged) {
+        gen_call_args(node->args, args_cnt, 1);
+    } else {
+        pop_args(args_cnt, 1);
+    }
     if (inlined) {
         // calloc のゼロ埋めの上に __init__ の代入文をそのまま書き込む
         gen_construct_stores(node);
@@ -2505,6 +2531,26 @@ static void emit_binop_operand(BinOp op, char* operand) {
     }
 }
 
+// 二項演算の右辺が「単純なメンバー読み」か（step 131）。ベースが
+// 副作用のない単純な変数読みで、フィールド読み自体も素の読みの
+// ときだけ、ベースを rcx に取って [rcx + off] を被演算子にできる。
+// 少しでも違う形（メソッド値の読み・rw 借用越しのベース・
+// last-use ムーブや所有フラグ落としを伴う読み・複雑なベース）は
+// false を返し、従来の一般形に落とす
+static bool binop_member_operand_ok(Node* right) {
+    if (right->func || right->move_read || right->gen_clear_off) {
+        return false;
+    }
+    Node* base = right->left_child;
+    if (!base || base->move_read || base->gen_clear_off) {
+        return false;
+    }
+    if (base->kind == ND_LVAR) {
+        return !lvar_is_rw_param(base);
+    }
+    return base->kind == ND_GVAR;
+}
+
 static void gen_rax_binop(Node* node) {
     if (node->op.binop == OP_AND) {
         int label = new_label();
@@ -2557,6 +2603,22 @@ static void gen_rax_binop(Node* node) {
         } else {
             snprintf(operand, sizeof(operand), "[rbp-%d]", right->offset);
         }
+        emit_binop_operand(node->op.binop, operand);
+        return;
+    }
+    if (!divmod && right->kind == ND_MEMBER && binop_member_operand_ok(right)) {
+        // 右辺が単純なメンバー読みなら、ベースを rcx に取って
+        // フィールドをメモリ被演算子で直接演算する（step 131）。
+        // ベースの読み取りは左辺の評価の後なので、左辺がベースを
+        // 書き換えても従来どおり新しい値が見える
+        Node* base = right->left_child;
+        if (base->kind == ND_LVAR) {
+            emit_mov_reg_from_var("rcx", base->offset);
+        } else {
+            emit_mov_reg_from_gvar("rcx", base->len, base->name);
+        }
+        char operand[40];
+        snprintf(operand, sizeof(operand), "[rcx + %d]", right->offset);
         emit_binop_operand(node->op.binop, operand);
         return;
     }
