@@ -9336,6 +9336,7 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
 typedef struct {
     Function* fn;
     IntSet* drop_slots;     // この関数の終了時ドロップ対象スロット
+    IntSet* taints;         // この関数の汚染スロット（step 126a）
     struct {
         int off;
         bool global;
@@ -9385,6 +9386,85 @@ static bool root_drop_blocked(AnnotScan* as, bool global, int off, char* name, i
         return true;
     }
     return root_is_pinned(as, global, off, name, len);
+}
+
+// 場所（代入・append の対象）を根まで辿る。ND_INDEX とフィールド
+// アクセス（メソッド参照でない ND_MEMBER）だけを降りる。経路に
+// メンバを含むかどうかを has_member に返す（step 126a）
+static Node* place_chain_root(Node* t, bool* has_member) {
+    *has_member = false;
+    Node* root = t;
+    while (root->kind == ND_INDEX
+            || (root->kind == ND_MEMBER && !root->func)) {
+        if (root->kind == ND_MEMBER) {
+            *has_member = true;
+        }
+        root = root->left_child;
+    }
+    return root;
+}
+
+// メンバを含む場所の根として認めるローカルか（step 126a）。
+// クラス型の変数やメソッドの self は終了時ドロップ候補
+// （drop_cands は配列型だけ）に入らないため、候補集合ではなく、
+// drop_slots のフィルタから候補集合の条件だけを外した
+// 「汚染されておらず、借用変数でもない」ことで判定する。
+// 場所の現在の値はその場所が一意に所有する（フィールド・要素の
+// 読み取りは常に複製を返すため、その値を指す別名は作れない）
+// ので、根の値そのものの所有は問わない
+static bool place_root_local_ok(AnnotScan* as, int off) {
+    if (as->taints && iset_has(as->taints, off)) {
+        return false;
+    }
+    return !is_borrow_local(as->fn, off);
+}
+
+// メンバを含む場所の根として認めるグローバルか（step 126a）。
+// global_droppable の型条件（グローバル自身が配列）は場所の所有
+// とは無関係なので、汚染と借用だけを見る
+static bool place_root_global_ok(char* name, int len) {
+    return !nset_has(tainted_globals, name, len)
+        && !is_borrow_global(name, len);
+}
+
+// メンバを含む場所への格納の右辺が、評価中にその場所の基底や
+// バッキングを書き換えうるか（step 126a）。生成コードは対象の
+// アドレスを右辺より先に計算するため、呼び出し・代入・append・
+// 入力・矢印を含む右辺ではドロップを付けない（漏れる側に倒す）。
+// ラムダ本体は生成時点で評価されないため降りない
+static bool place_rhs_quiet(Node* n) {
+    if (!n) {
+        return true;
+    }
+    switch (n->kind) {
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL:
+        case ND_ASSIGN:
+        case ND_OPASSIGN:
+        case ND_APPEND:
+        case ND_INPUT:
+        case ND_PUT:
+        case ND_MULTIASSIGN:
+        case ND_ARROW_L:
+        case ND_ARROW_R:
+        case ND_CHAIN:
+            return false;
+        case ND_LAMBDA:
+            return true;
+        default:
+            break;
+    }
+    return place_rhs_quiet(n->left_child)
+        && place_rhs_quiet(n->right_child)
+        && place_rhs_quiet(n->cond)
+        && place_rhs_quiet(n->then)
+        && place_rhs_quiet(n->els)
+        && place_rhs_quiet(n->init)
+        && place_rhs_quiet(n->inc)
+        && place_rhs_quiet(n->body)
+        && place_rhs_quiet(n->args)
+        && place_rhs_quiet(n->next);
 }
 
 static void annot_scan(Node* n, AnnotScan* as);
@@ -9664,15 +9744,20 @@ static void annot_scan(Node* n, AnnotScan* as) {
                 n->drop_old = true;
                 n->drop_depth = array_depth(t->type);
             }
-        } else if (t->kind == ND_INDEX) {
-            // 要素の上書きドロップ: 上書きされる要素は、根の変数が
-            // 所有する（根がドロップ対象で、借用ループの本体でない）
+        } else if (t->kind == ND_INDEX || t->kind == ND_MEMBER) {
+            // 場所の上書きドロップ: 上書きされる値は、その場所が
+            // 一意に所有する（根がドロップ対象で、借用ループの
+            // 本体でないこと）。経路にメンバを含む場所（フィールド
+            // への格納、`self.vs[i] = v` のようなフィールド配列の
+            // 要素への格納）は step 126a で対象に加えた: 根の値
+            // そのものの所有ではなく、根の無汚染をもって場所の
+            // 所有を根拠にする。生成コードは対象のアドレスを
+            // 右辺より先に計算するため、メンバを含む場所では
+            // 右辺が基底を書き換えうる形なら付けない
             Type* elem = t->type;
             if (elem && elem->kind == TY_ARRAY) {
-                Node* root = t;
-                while (root->kind == ND_INDEX) {
-                    root = root->left_child;
-                }
+                bool has_member;
+                Node* root = place_chain_root(t, &has_member);
                 if (root->kind == ND_LVAR && root->name
                         && root_drop_blocked(as, false, root->offset, NULL, 0)) {
                     n->drop_veto = true;
@@ -9682,11 +9767,17 @@ static void annot_scan(Node* n, AnnotScan* as) {
                     n->drop_veto = true;
                     n->drop_old = false;
                 } else if (!n->drop_veto && root->kind == ND_LVAR && root->name
-                        && iset_has(as->drop_slots, root->offset)) {
+                        && (has_member
+                            ? place_root_local_ok(as, root->offset)
+                                && place_rhs_quiet(n->right_child)
+                            : iset_has(as->drop_slots, root->offset))) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
                 } else if (!n->drop_veto && root->kind == ND_GVAR && root->name
-                        && global_droppable(root->name, root->len)) {
+                        && (has_member
+                            ? place_root_global_ok(root->name, root->len)
+                                && place_rhs_quiet(n->right_child)
+                            : global_droppable(root->name, root->len))) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
                 }
@@ -9695,11 +9786,14 @@ static void annot_scan(Node* n, AnnotScan* as) {
     }
     if (n->kind == ND_APPEND && n->append_checked) {
         // 成長時の古いブロック解放: 根の変数が所有し、借用ループの
-        // 本体でない場合だけ（浅い解放: 要素は新しいブロックへ移る）
-        Node* root = n->left_child;
-        while (root && root->kind == ND_INDEX) {
-            root = root->left_child;
-        }
+        // 本体でない場合だけ（浅い解放: 要素は新しいブロックへ移る）。
+        // 経路にメンバを含む対象（`self._a.append` のようなフィールド
+        // の配列への append）は step 126a で対象に加えた: バッキング
+        // はフィールドが一意に所有し、生成コードは引数の評価後に
+        // スロットから現在のポインタを読み直す規約のため、右辺の
+        // 干渉は問わない。根の判定は代入と同じく無汚染をもって行う
+        bool has_member;
+        Node* root = place_chain_root(n->left_child, &has_member);
         if (root && root->kind == ND_LVAR && root->name
                 && root_drop_blocked(as, false, root->offset, NULL, 0)) {
             n->drop_veto = true;
@@ -9709,10 +9803,14 @@ static void annot_scan(Node* n, AnnotScan* as) {
             n->drop_veto = true;
             n->append_free_old = false;
         } else if (!n->drop_veto && root && root->kind == ND_LVAR && root->name
-                && iset_has(as->drop_slots, root->offset)) {
+                && (has_member
+                    ? place_root_local_ok(as, root->offset)
+                    : iset_has(as->drop_slots, root->offset))) {
             n->append_free_old = true;
         } else if (!n->drop_veto && root && root->kind == ND_GVAR && root->name
-                && global_droppable(root->name, root->len)) {
+                && (has_member
+                    ? place_root_global_ok(root->name, root->len)
+                    : global_droppable(root->name, root->len))) {
             n->append_free_old = true;
         }
     }
@@ -9775,6 +9873,12 @@ static bool temp_is_producer(Node* e) {
 
 // 評価順を変えてはいけない副作用のあるノードか
 static bool temp_is_effect(Node* e) {
+    // 共有文字列リテラル（step 104）は静的な共有インスタンスへの
+    // 参照を返すだけで、実行時の評価を持たない（生成コードは
+    // アドレスの lea のみ）。呼び出しの形をしていても副作用は無い
+    if (e->kind == ND_FUNCALL && e->lit_id > 0) {
+        return false;
+    }
     switch (e->kind) {
         case ND_FUNCALL:
         case ND_MCALL:
@@ -9801,6 +9905,29 @@ static bool temp_call_escapes(Node* call, int idx) {
         return false;
     }
     return call_addr_escapes(call, idx);
+}
+
+// 射影（添え字・フィールド読み）の結果が、基底のバッキングを
+// 生かし続ける必要があるか（step 126a）。スカラーは値そのものが
+// 複製され、クラス参照と関数値はブロックの外の実体への参照
+// （解放は step 125 の生成管理や実体側の所有が担う）なので、
+// 結果を確保した後は基底を解放してよい。配列の読みは深い
+// ドロップで内側のブロックまで解放されるため、結果が基底の
+// 内側を指す別名になりうる。型が確定しないものも継承側に倒す
+static bool proj_result_keeps_base(Type* t) {
+    if (!t) {
+        return true;
+    }
+    switch (t->kind) {
+        case TY_INT:
+        case TY_INF:
+        case TY_CHAR:
+        case TY_CLASS:
+        case TY_FUNC:
+            return false;
+        default:
+            return true;
+    }
 }
 
 static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always);
@@ -9862,13 +9989,20 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             break;
         case ND_INDEX:
         case ND_SAFEIDX:
-            // 要素の値は対象の配列の別名になるため、逃げの
-            // 文脈は対象へ引き継ぐ
-            e->left_child = hoist_expr(e->left_child, th, escape, always);
+            // 射影の結果が何を生むかで切り分ける（step 126a）:
+            // スカラー読みは値が複製され、クラス参照・関数値の
+            // 読みはブロックの外の実体への参照なので、結果を
+            // 確保すれば基底のバッキングを生かす必要はない。
+            // 配列要素の読みは、値位置では ND_COPY に包まれる
+            // ため、escape の文脈でここへ来るのは場所・借用の
+            // 位置だけであり、そちらは従来どおり基底へ引き継ぐ
+            e->left_child = hoist_expr(e->left_child, th,
+                proj_result_keeps_base(e->type) ? escape : false, always);
             e->right_child = hoist_expr(e->right_child, th, false, always);
             break;
         case ND_MEMBER:
-            e->left_child = hoist_expr(e->left_child, th, escape, always);
+            e->left_child = hoist_expr(e->left_child, th,
+                proj_result_keeps_base(e->type) ? escape : false, always);
             break;
         case ND_SLICE:
         case ND_LEN:
@@ -12203,6 +12337,7 @@ static void drop_analysis(Function* prog) {
         AnnotScan as;
         as.fn = fn;
         as.drop_slots = NULL;
+        as.taints = taints;
         as.npins = 0;
         as.unpinned = 0;
         for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
