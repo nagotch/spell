@@ -2360,6 +2360,9 @@ static Type* check_assign(Node* node) {
                 read->len = lhs0->len;
             }
             node->right_child->left_child = read;
+            // 退避代入は対象のアドレス計算の中で走る形になった。
+            // コード生成が評価順を保てるよう印を付ける
+            node->opassign_hoisted = true;
         }
     }
     // Dict への複合代入の高速経路（step 118）。実体化済みの添え字

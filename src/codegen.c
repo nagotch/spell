@@ -1101,14 +1101,34 @@ static void gen_assign(Node* node) {
         printf("push rax\n");
         return;
     }
-    gen_addr(node->left_child);
-    gen(node->right_child);
-    printf("pop rdi\n");
-    printf("pop rax\n");
+    // 評価順は Python に揃える: 右辺を先に評価し、それから対象の
+    // アドレス（基底と添え字）を計算する。アドレスを先に計算する
+    // 旧順序では、右辺が対象の配列そのものを変更する（append の
+    // 伸長で再配置される、変数ごと付け替わる）と、古いアドレスへ
+    // 書いて壊れていた（添え字格納の右辺干渉。step 126 の作業中に
+    // 発見された既存バグの修正）。
+    // 例外は step 87 の複合代入の退避形（opassign_hoisted）: 対象の
+    // 基底・添え字の退避代入が対象ノードの子に埋め込まれ、右辺の
+    // 読み取りは退避スロット読みで組み直されている。退避はアド
+    // レス計算の中で走るため、この形だけはアドレス先行の順序を
+    // 保つ（複合代入の評価順そのものは従来どおり）
+    if (node->opassign_hoisted) {
+        gen_addr(node->left_child);
+        gen(node->right_child);
+        printf("pop rdi\n");
+        printf("pop rax\n");
+    } else {
+        gen(node->right_child);
+        gen_addr(node->left_child);
+        printf("pop rax\n");
+        printf("pop rdi\n");
+    }
     if (node->drop_old) {
         // 要素の上書きドロップ（step 101）: 格納の直前に、上書き
-        // される要素の現在の値を解放する。右辺は束縛コピー済みで
-        // 独立しているため、右辺の評価後に解放しても壊れない
+        // される要素の現在の値を解放する。アドレスは右辺の評価後に
+        // 計算してあるため、右辺が対象を変更していても現在の値が
+        // 読める。右辺は束縛コピー済みで独立しているため、右辺の
+        // 評価後に解放しても壊れない
         printf("push rdi\n");
         printf("push rax\n");
         printf("mov rdi, [rax]\n");
@@ -2189,7 +2209,7 @@ static void gen_rax_assign(Node* node) {
         return;
     }
     // 複雑な左辺（メンバ・添字・捕捉変数など）は従来の push 経路のまま。
-    // 左辺のアドレス計算が右辺より先に走る評価順も従来どおり
+    // 評価順は gen_assign 側で Python に揃えてある（右辺が先）
     // ponytail: 複雑な左辺の rax 化は次ステップ送り
     gen_assign(node);
     printf("pop rax\n");
