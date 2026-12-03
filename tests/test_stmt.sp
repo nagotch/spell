@@ -786,6 +786,102 @@ g182 = [Val182(1), Val182(2)]
 def reb182() -> Val182 { g182 = [Val182(90), Val182(91)]; return Val182(5); }
 def t182() { g182[0] += reb182(); return g182[0].v * 100 + g182[1].v; }
 
+// else の付き先（コロン形式）: if の本体末尾にある内側の構文が、
+// 外側の if の else を横取りしないこと
+def t183() {
+    r = 0
+    if 1 == 1:
+        for j in 2:
+            r = r + 1
+    |:
+        r = 99
+    s = 0
+    if 1 == 2:
+        for j in 2:
+            s = s + 1
+    |:
+        s = 7
+    return r * 10 + s
+}
+
+def t184() {
+    r = 0
+    if 1 == 1:
+        if 2 == 3:
+            r = 1
+    |:
+        r = 2
+    s = 0
+    if 3 == 4:
+        if 1 == 1:
+            s = 1
+    |:
+        s = 5
+    return r * 10 + s
+}
+
+def t185() {
+    s = 0
+    for i in 3:
+        if i == 1:
+            s = s + 10
+        |:
+            s = s + 1
+    t = 0
+    for j in 3:
+        t = t + 1
+    |:
+        t = t + 10
+    return s * 100 + t
+}
+
+def t186() {
+    r = 0
+    if 1 == 2:
+        for j in 2:
+            r = r + 1
+    else:
+        r = 9
+    w = 0
+    n = 0
+    if 1 == 2:
+        while n < 3:
+            n = n + 1
+    |:
+        w = 7
+    return r * 10 + w
+}
+
+def t187() {
+    r = 0
+    if 1 == 2:
+        @2:
+            r = r + 1
+    | 1 == 1:
+        r = 50
+    |:
+        r = 99
+    s = 0
+    if 1 == 1:
+        @2:
+            s = s + 1
+    |:
+        s = 99
+    return r * 100 + s
+}
+
+def t188() {
+    m = 0
+    k = 0
+    while k < 3:
+        if k == 1:
+            m = m + 10
+        |:
+            m = m + 1
+        k = k + 1
+    return m
+}
+
 def main() {
     fails = 0;
 
@@ -971,6 +1067,12 @@ def main() {
     mark(180); fails=fails+check(t180(), 40779);
     mark(181); fails=fails+check(t181(), 4129);
     mark(182); fails=fails+check(t182(), 691);
+    mark(183); fails=fails+check(t183(), 27);
+    mark(184); fails=fails+check(t184(), 5);
+    mark(185); fails=fails+check(t185(), 1213);
+    mark(186); fails=fails+check(t186(), 97);
+    mark(187); fails=fails+check(t187(), 5002);
+    mark(188); fails=fails+check(t188(), 12);
 
     print_str("done"); putchar(10);
     return fails > 0;

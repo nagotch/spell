@@ -1049,6 +1049,47 @@ static bool token_starts_line(Token* tok) {
     return !tok->prev || tok->line > tok->prev->line;
 }
 
+// 文リストの文脈スタック（else の付き先の判定用）。suite（`:` 形式）
+// の中ではインデントがブロック境界そのものなので、その suite の文に
+// 付く else は、行頭にあって suite の段と一致するものだけに限る。
+// 内側の文（if の本体の末尾にある for など）が、外側の文の else を
+// 横取りしてしまうのを防ぐためのもの。波括弧ブロックの中と
+// トップレベルではインデントは意味を持たないため、段は -1（無条件）
+// として積む
+#define BLOCK_CTX_MAX 256
+static int block_ctx_stack[BLOCK_CTX_MAX];
+static int block_ctx_depth = 0;
+
+static void block_ctx_push(int indent) {
+    if (block_ctx_depth < BLOCK_CTX_MAX) {
+        block_ctx_stack[block_ctx_depth++] = indent;
+    }
+}
+
+static void block_ctx_pop(void) {
+    if (block_ctx_depth > 0) {
+        block_ctx_depth--;
+    }
+}
+
+// 現在解析中の文に、else / elif（キーワード形と `|` の両方）が付くか
+// どうか。suite の中では、行頭の else の段が suite の段より浅ければ
+// それは外側の文のものなので、ここでは付けずに残す。同じ行にある
+// else（波括弧形式の `} | {` や1行形）は従来どおり無条件で付く
+static bool else_attaches_here(Token* tok) {
+    if (block_ctx_depth == 0) {
+        return true;
+    }
+    int ind = block_ctx_stack[block_ctx_depth - 1];
+    if (ind < 0) {
+        return true;
+    }
+    if (!token_starts_line(tok)) {
+        return true;
+    }
+    return line_indent_of(tok) == ind;
+}
+
 // suite 内で文の解析に失敗したときのリカバリ（キャプチャ有効時）:
 // 失敗した文の残りを読み飛ばし、suite の段以下へ戻る行頭か、
 // 文の中で開いたブロックの閉じか、文の区切り `;` で止まる。
@@ -1123,6 +1164,11 @@ static Node* suite_body(Token* hdr) {
             error_at(token_start(token), token_end(token), "インデントされたブロックが必要ですが、ファイルの末尾に達しました");
         }
     }
+    // この suite の文に付く else の判定のため、文脈として段を積む
+    // （else_attaches_here）。1行形は積まない: その文は頭と同じ行に
+    // あり、段の意味を持たないため、外側の文脈のままにする
+    block_ctx_push(suite_indent);
+    int my_ctx_depth = block_ctx_depth;
     Node head;
     head.next = NULL;
     Node* cur = &head;
@@ -1180,12 +1226,16 @@ static Node* suite_body(Token* hdr) {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            // 失敗した文が内側の文脈を積んだまま戻ってきた場合に備え、
+            // この suite の文脈まで巻き戻す
+            block_ctx_depth = my_ctx_depth;
             if (token->kind == TK_EOF) {
                 break;
             }
             skip_suite_rest(suite_indent);
         }
     }
+    block_ctx_pop();
     if (attempts == 0) {
         error_at(token_start(colon), token_end(colon), "`:`の後に文がありません");
     }
@@ -1194,6 +1244,9 @@ static Node* suite_body(Token* hdr) {
 
 // 「}」まで文を読み、連結リストで返す
 static Node* parse_stmt_list() {
+    // 波括弧ブロックの中ではインデントは else の付き先に影響しない
+    block_ctx_push(-1);
+    int my_ctx_depth = block_ctx_depth;
     Node head;
     head.next = NULL;
     Node* cur = &head;
@@ -1224,12 +1277,14 @@ static Node* parse_stmt_list() {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            block_ctx_depth = my_ctx_depth;
             if (at_eof()) {
                 break;
             }
             skip_to_stmt_boundary(false);
         }
     }
+    block_ctx_pop();
     return head.next;
 }
 
@@ -1284,13 +1339,15 @@ static Node* stmt_if(Token* kw) {
     reject_cond_question();
     node->then = stmt_branch(kw);
     Token* else_tok = token;
-    if (consume_keyword(KW_ELSE)) {
+    // suite の中では、行頭の else / elif がこの if の段より浅ければ
+    // 外側の文のものなので付けない（else_attaches_here）
+    if (else_attaches_here(token) && consume_keyword(KW_ELSE)) {
         node->els = stmt_branch(else_tok);
-    } else if (token->kind == TK_KEYWORD && token->keyword == KW_ELIF) {
+    } else if (token->kind == TK_KEYWORD && token->keyword == KW_ELIF && else_attaches_here(token)) {
         Token* elif_tok = token;
         token = token->next;
         node->els = stmt_if(elif_tok);
-    } else if (token_is_char(token, '|')) {
+    } else if (token_is_char(token, '|') && else_attaches_here(token)) {
         // step 74: `|` は else / elif の糖衣（spell_v0 から移植）。
         // 直後がブロック開始（`:` か `{`）なら else、式が続けば elif
         // として読み、キーワード形と完全に同じ意味にする
@@ -1366,7 +1423,9 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
         locals = saved_head;
     }
     Token* else_tok = token;
-    if (consume_keyword(KW_ELSE) || consume("|")) {
+    // suite の中では、行頭の else がこの for の段より浅ければ外側の
+    // 文のものなので付けない（else_attaches_here）
+    if (else_attaches_here(token) && (consume_keyword(KW_ELSE) || consume("|"))) {
         // step 74: for...else でも `|` を else として受ける（v0 と同じ）
         register_any();
         node->val = locals->offset;
@@ -1398,7 +1457,9 @@ static Node* make_for_count(Node* count, Token* kw) {
         locals = saved_head;
     }
     Token* else_tok = token;
-    if (consume_keyword(KW_ELSE) || consume("|")) {
+    // suite の中では、行頭の else がこの for の段より浅ければ外側の
+    // 文のものなので付けない（else_attaches_here）
+    if (else_attaches_here(token) && (consume_keyword(KW_ELSE) || consume("|"))) {
         // step 74: for...else でも `|` を else として受ける（v0 と同じ）
         register_any();
         node->val = locals->offset;
