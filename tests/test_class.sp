@@ -1912,6 +1912,131 @@ def t122() {
     return h.pop().v * 100 + h.pop().v * 10 + h.pop().v;
 }
 
+// ---- step 125: インスタンスの生成管理の回帰（解放が値の意味を
+// 変えないこと。解放そのものの確認は leakcheck / ASan 側） ----
+
+class G125 {
+    v: int;
+    child: G125;
+    a: [int];
+    def __init__(self, v: int) { self.v = v; self.child = self; self.a = [10, 20, 30]; }
+    def identity(self) -> G125 { return self; }
+    def mk(self, k: int) -> G125 { c = G125(k); return c; }
+}
+
+def t123() {
+    // 別名束縛の後に元の変数を付け替えても、別名は旧い値を指す
+    x = G125(42);
+    y = x;
+    x = G125(1);
+    return y.v * 100 + x.v;
+}
+
+class Box125 {
+    a: [G125];
+    def __init__(self) { self.a = [G125(0); 4]; }
+    def store(self, x: G125) { self.a[1] = x; }
+}
+
+def t124() {
+    // 保持するメソッドへ渡した値は、呼び出し側の付け替えで
+    // 解放されない
+    b = Box125();
+    x = G125(42);
+    b.store(x);
+    x = G125(1);
+    return b.a[1].v;
+}
+
+g125reg: [Pub125] = [];
+
+class Pub125 {
+    v: int;
+    def __init__(self, v: int) { self.v = v; g125reg.append(self); }
+}
+
+def t125() {
+    // __init__ が self を公開するクラスの構築値は生成扱いされず、
+    // 付け替えでも解放されない
+    p = Pub125(42);
+    p = Pub125(1);
+    return g125reg[0].v * 100 + g125reg[1].v;
+}
+
+def t126() {
+    // identity（self を返すメソッド）の結果は生成ではない
+    x = G125(42);
+    y = x.identity();
+    x = G125(1);
+    return y.v;
+}
+
+def t127() {
+    // 派生アドレス（&x.f / &x.a[i]）が外へ出たら付け替えで
+    // 解放されない
+    x = G125(42);
+    p = &x.v;
+    x = G125(1);
+    q = &x.a[1];
+    x = G125(2);
+    return *p * 100 + *q;
+}
+
+def t128() {
+    // a.child = b の後に a がスコープ終了で解放されても、
+    // クラス型フィールドの b は深く解放されない
+    b = G125(42);
+    r = 0;
+    {
+        a = G125(1);
+        a.child = b;
+        r = a.child.v;
+    }
+    return r * 100 + b.v;
+}
+
+def t129() {
+    // 生成の付け替えループと Deque の出し入れ（BFS の形の縮小版）
+    q = Deque<Pos2>();
+    q <- (0, 0);
+    acc = 0;
+    n = 0;
+    while (n < 20) {
+        now <- q;
+        acc = acc + now.x;
+        nxt = now + (1, 1);
+        q <- nxt;
+        n = n + 1;
+    }
+    return acc;
+}
+
+def t130() {
+    // [fill; n] の共有 fill は、作った文の後で読んでも生きている
+    acc = 0;
+    i = 0;
+    while (i < 100) {
+        arr = [G125(3); 10];
+        acc = acc + arr[5].v;
+        i = i + 1;
+    }
+    return acc;
+}
+
+def t131() {
+    // returns_owned なメソッドの結果の付け替えと、捨てられる
+    // 一時値（レシーバ位置・引数位置）
+    x = G125(1);
+    acc = 0;
+    i = 0;
+    while (i < 100) {
+        x = x.mk(i);
+        acc = acc + x.mk(1).v;
+        i = i + 1;
+    }
+    return acc + x.v;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -2036,6 +2161,15 @@ def main() {
     mark(120); fails=fails+check(t120(), 424);
     mark(121); fails=fails+check(t121(), 0);
     mark(122); fails=fails+check(t122(), 123);
+    mark(123); fails=fails+check(t123(), 4201);
+    mark(124); fails=fails+check(t124(), 42);
+    mark(125); fails=fails+check(t125(), 4201);
+    mark(126); fails=fails+check(t126(), 42);
+    mark(127); fails=fails+check(t127(), 4220);
+    mark(128); fails=fails+check(t128(), 4242);
+    mark(129); fails=fails+check(t129(), 190);
+    mark(130); fails=fails+check(t130(), 300);
+    mark(131); fails=fails+check(t131(), 199);
 
     print_str("done"); putchar(10);
     return fails > 0;
