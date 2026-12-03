@@ -110,6 +110,89 @@ static void emit_mov_rsp_rbp(void) {
     stack_depth = 2;
 }
 
+// ---- 呼び出し整列の静的パリティ化（step 129） ----
+//
+// 呼び出し地点の rsp のパリティは、gen_rax / gen_discard がどの
+// 実行経路でもスタック増減ゼロという不変条件のおかげで、コンパ
+// イル時に stack_depth から決まる（step 128 の簿記）。そのため
+// 従来の実行時検査ダンス（mov rax, rsp / and rax, 15 / jnz で
+// 分岐し、ずれていれば sub/add で寄せる12行）は不要になり:
+//   - stack_depth が偶数の地点: rsp は16バイト境界にそろって
+//     いるため、call だけを出す
+//   - 奇数の地点: sub rsp, 8 / call / add rsp, 8 の3行だけを出す
+// フレーム（プロローグの sub rsp）は codegen() 側で16バイト単位
+// に切り上げてあるため、文位置（一時 push が無い地点）の呼び出し
+// は常に対象の偶数側に寄る。
+//
+// AL（mov rax, 0）は可変長引数の被呼び出しのためだけに必要で、
+// 生成コードから呼ばれる先に可変長関数は存在しない（spell の
+// 関数・メソッド・__rt_spell_* ヘルパと、malloc / calloc / free /
+// putchar / getchar は全て非可変長）。そのため、解決済みの関数と
+// 既知の非可変長名では省略し、未解決の外部名（利用者が呼ぶ
+// printf 等）でのみ保守的に残す。
+//
+// 検証用のアサートモード: 環境変数 SPELL_ASSERT_CALL_ALIGN が
+// あると、各 call の直前に「rsp が16バイト境界にそろっている
+// こと」の実行時検査（ずれていれば __rt_spell_align_error へ
+// 飛ぶ）を残す。stack_depth の数え漏れはスタック破壊に直結する
+// ため、スイートとコーパスはこのモードでも通してから確定する。
+static int cg_used_align_error;
+
+static bool call_align_assert(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        cached = getenv("SPELL_ASSERT_CALL_ALIGN") ? 1 : 0;
+    }
+    return cached != 0;
+}
+
+// 名前で呼ぶ先が AL=0 を要するかどうか。要しないのは自前の
+// ランタイムヘルパと既知の非可変長 libc だけで、それ以外の
+// 未解決の外部名は可変長かもしれないため残す
+static bool call_name_needs_al(int len, const char* name) {
+    if (len >= 11 && !memcmp(name, "__rt_spell_", 11)) {
+        return false;
+    }
+    if (len == 6 && (!memcmp(name, "malloc", 6) || !memcmp(name, "calloc", 6))) {
+        return false;
+    }
+    if (len == 4 && !memcmp(name, "free", 4)) {
+        return false;
+    }
+    if (len == 7 && (!memcmp(name, "putchar", 7) || !memcmp(name, "getchar", 7))) {
+        return false;
+    }
+    return true;
+}
+
+// 呼び出しの前処理: 奇数深度なら sub rsp, 8 で寄せ、必要なら
+// アサート検査と mov rax, 0 を出す。戻り値は「調整したか」で、
+// emit_call_post が対の add rsp, 8 を出すために使う
+static bool emit_call_pre(bool need_al) {
+    bool adjusted = stack_depth % 2 != 0;
+    if (adjusted) {
+        emit_sub_rsp(8);
+    }
+    if (call_align_assert()) {
+        // rax は呼び出し地点では死んでいる（従来のダンスも rax を
+        // 壊していた）ため、検査に使ってよい
+        printf("mov rax, rsp\n");
+        printf("and rax, 15\n");
+        printf("jnz __rt_spell_align_error\n");
+        cg_used_align_error = 1;
+    }
+    if (need_al) {
+        printf("mov rax, 0\n");
+    }
+    return adjusted;
+}
+
+static void emit_call_post(bool adjusted) {
+    if (adjusted) {
+        emit_add_rsp(8);
+    }
+}
+
 // ---- 軽量レジスタ割り当て（step 111） ----
 //
 // 関数単位で、ループの中で熱い局所変数を最大5個まで callee-saved
@@ -826,7 +909,8 @@ static bool is_plain_func_name(int len, char* name) {
     return find_plain_function(name, len) != NULL;
 }
 
-// rsp の 16 バイト境界をそろえてから call する。klass があればメソッド呼び出し。
+// call 命令の宛先だけを出す（整列は emit_call_pre / emit_call_post
+// が担当する、step 129）。klass があればメソッド呼び出し。
 // mangle が真なら、素の関数のラベルとして接頭辞つきで出す
 static void print_call_target(Class* klass, int len, char* name, bool mangle) {
     printf("call ");
@@ -843,18 +927,15 @@ static void print_call_target(Class* klass, int len, char* name, bool mangle) {
 }
 
 static void emit_call_mangled(int label, Class* klass, int len, char* name, bool mangle) {
-    printf("mov rax, rsp\n");
-    printf("and rax, 15\n");
-    printf("jnz .Lcall%d\n", label);
-    printf("mov rax, 0\n");
+    // label は実行時ダンスの廃止で不要になった（呼び出し側の採番は
+    // そのままにしてある）
+    (void)label;
+    // メソッド（klass つき）と接頭辞つきで解決される素の関数は
+    // 非可変長が確定している。未解決の外部名だけ名前で判定する
+    bool need_al = !klass && !mangle && call_name_needs_al(len, name);
+    bool adjusted = emit_call_pre(need_al);
     print_call_target(klass, len, name, mangle);
-    printf("jmp .Lend%d\n", label);
-    printf(".Lcall%d:\n", label);
-    emit_sub_rsp(8);
-    printf("mov rax, 0\n");
-    print_call_target(klass, len, name, mangle);
-    emit_add_rsp(8);
-    printf(".Lend%d:\n", label);
+    emit_call_post(adjusted);
 }
 
 static void emit_call(int label, Class* klass, int len, char* name) {
@@ -945,37 +1026,23 @@ static void print_call_target_fn(Function* fn) {
     printf("\n");
 }
 
-// emit_call_mangled の関数渡し版（整列の処理は同じ）
+// emit_call_mangled の関数渡し版（整列の処理は同じ）。
+// 解決済みの関数は非可変長なので AL は出さない
 static void emit_call_func(int label, Function* fn) {
-    printf("mov rax, rsp\n");
-    printf("and rax, 15\n");
-    printf("jnz .Lcall%d\n", label);
-    printf("mov rax, 0\n");
+    (void)label;
+    bool adjusted = emit_call_pre(false);
     print_call_target_fn(fn);
-    printf("jmp .Lend%d\n", label);
-    printf(".Lcall%d:\n", label);
-    emit_sub_rsp(8);
-    printf("mov rax, 0\n");
-    print_call_target_fn(fn);
-    emit_add_rsp(8);
-    printf(".Lend%d:\n", label);
+    emit_call_post(adjusted);
 }
 
 // r11 に入っているコードポインタへの間接呼び出し（値経由の呼び出し用）。
-// 境界調整は rax と rsp だけを使い、引数レジスタと r10（環境）・r11 を壊さない
+// 境界調整は rax と rsp だけを使い、引数レジスタと r10（環境）・r11 を壊さない。
+// 指す先は spell の関数・ラムダなので非可変長で、AL は出さない
 static void emit_call_reg(int label) {
-    printf("mov rax, rsp\n");
-    printf("and rax, 15\n");
-    printf("jnz .Lcall%d\n", label);
-    printf("mov rax, 0\n");
+    (void)label;
+    bool adjusted = emit_call_pre(false);
     printf("call r11\n");
-    printf("jmp .Lend%d\n", label);
-    printf(".Lcall%d:\n", label);
-    emit_sub_rsp(8);
-    printf("mov rax, 0\n");
-    printf("call r11\n");
-    emit_add_rsp(8);
-    printf(".Lend%d:\n", label);
+    emit_call_post(adjusted);
 }
 
 // ---- アドレスの生成 ----
@@ -2026,23 +2093,12 @@ static void emit_free_inst_call(Class* klass) {
         f->next = cg_free_inst_classes;
         cg_free_inst_classes = f;
     }
-    int label = new_label();
-    printf("mov rax, rsp\n");
-    printf("and rax, 15\n");
-    printf("jnz .Lcall%d\n", label);
-    printf("mov rax, 0\n");
+    // 宛先は自前のランタイムヘルパ（非可変長）なので AL は出さない
+    bool adjusted = emit_call_pre(false);
     printf("call __rt_spell_free_");
     print_klass_label(klass);
     printf("\n");
-    printf("jmp .Lend%d\n", label);
-    printf(".Lcall%d:\n", label);
-    emit_sub_rsp(8);
-    printf("mov rax, 0\n");
-    printf("call __rt_spell_free_");
-    print_klass_label(klass);
-    printf("\n");
-    emit_add_rsp(8);
-    printf(".Lend%d:\n", label);
+    emit_call_post(adjusted);
 }
 
 // rdi に入っているインスタンスを、所有フラグ（flag_off、0 は
@@ -2803,6 +2859,17 @@ static void gen_rax(Node* node) {
         case ND_WHILE: gen_rax_while(node); break;
         case ND_BLOCK: gen_rax_block(node); break;
         case ND_BINOP: gen_rax_binop(node); break;
+        case ND_BREAK:
+        case ND_CONTINUE:
+            // break / continue は値を返さない: gen_push がスコープ
+            // 解放と jmp だけを出し、push しない。default の
+            // 「gen + pop」に落とすと、jmp の後ろに到達不能な pop が
+            // 出るだけでなく、その pop の分だけ stack_depth が
+            // ずれて、後続の呼び出しの静的パリティ（step 129）が
+            // 壊れる。到達不能な pop は従来も実行されなかったため、
+            // この変更で実行時の意味は変わらない
+            gen(node);
+            break;
         default:
             gen(node);
             emit_pop("rax");
@@ -3418,6 +3485,14 @@ static void emit_rt_free_array() {
 // free_array の深さ規約によりブロックだけが解放され、要素の
 // インスタンスには触れない）。クラス型フィールドは深く解放しない
 static void emit_rt_free_inst(Class* klass) {
+    // 手書きランタイムはヘルパ群を使わず自前で整列を管理するが、
+    // 本体の中の2つの呼び出し（配列フィールドの解放と free）だけは
+    // emit_call 系を通る（step 129）。その地点の rsp は、入口から
+    // push rbp / push rbx / sub rsp, 8 と積んだ分で16バイト境界に
+    // そろっている。stack_depth は生成中の利用者関数の簿記なので、
+    // この本体を出す間だけ実態に合わせて種を置き、後で戻す
+    int saved_depth = stack_depth;
+    stack_depth = 4;
     printf("__rt_spell_free_");
     print_klass_label(klass);
     printf(":\n");
@@ -3443,6 +3518,7 @@ static void emit_rt_free_inst(Class* klass) {
     printf("pop rbx\n");
     printf("pop rbp\n");
     printf("ret\n");
+    stack_depth = saved_depth;
 }
 
 // inf の未定義演算（inf - inf、inf * 0 など）が実行時に発生した
@@ -3485,6 +3561,31 @@ static void emit_rt_index_error() {
     printf("mov rdi, 1\n");
     printf("call exit\n");
     printf("__spell_index_err_msg:\n");
+    printf(".byte ");
+    for (int i = 0; msg[i]; i++) {
+        if (i) {
+            printf(", ");
+        }
+        printf("%d", (unsigned char)msg[i]);
+    }
+    printf("\n");
+}
+
+// 呼び出し整列のアサート（step 129）が検出したずれの異常終了
+// スタブ。アサートモード（SPELL_ASSERT_CALL_ALIGN）でコンパイル
+// した生成物でのみ出る。コンパイラの内部エラーを表すため、
+// メッセージはその旨を明記する。他のエラースタブと同じ形
+static void emit_rt_align_error() {
+    static const char msg[] = "内部エラー: 呼び出し地点のスタック整列がずれています\n";
+    printf("__rt_spell_align_error:\n");
+    printf("and rsp, -16\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_align_err_msg]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
+    printf("call write\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
+    printf("__spell_align_err_msg:\n");
     printf(".byte ");
     for (int i = 0; msg[i]; i++) {
         if (i) {
@@ -4305,7 +4406,12 @@ void codegen(Function* prog) {
         stack_depth = 1;
         emit_push("rbp");
         printf("mov rbp, rsp\n");
-        emit_sub_rsp(prog->stack_size + save_area);
+        // step 129: フレームは16バイト単位に切り上げる。スロットの
+        // rbp 相対オフセットは変わらない（余りはフレームの底に
+        // できる）ため安全で、文位置（一時 push が無い地点）での
+        // 呼び出しは全て整列側（stack_depth 偶数）に寄る
+        int frame_size = (prog->stack_size + save_area + 15) & ~15;
+        emit_sub_rsp(frame_size);
         for (int i = 0; i < cg_nregvars; i++) {
             printf("mov [rbp-%d], %s\n", cg_regvars[i].save_offset,
                 cg_alloc_reg_names[cg_regvars[i].reg]);
@@ -4448,5 +4554,8 @@ void codegen(Function* prog) {
     }
     if (cg_used_index_error) {
         emit_rt_index_error();
+    }
+    if (cg_used_align_error) {
+        emit_rt_align_error();
     }
 }
