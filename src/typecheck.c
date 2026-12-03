@@ -8561,6 +8561,16 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
         sc->escaped = true;
         return;
     }
+    if (escape_pos && e->kind == ND_ASSIGN && e->right_child
+            && is_tracked_value(e->right_child, sc->aliases)) {
+        // 束縛式の値は、束縛式そのものが置かれた位置へも流れる
+        // （連鎖比較の中間オペランド退避が、保持する演算子の
+        // 引数になる形など）。ローカルへの別名伝播だけを見ると
+        // この流れが漏れるため、エスケープ位置にある束縛式は
+        // 右辺の追跡値をそのまま逃がしたものとして扱う
+        sc->escaped = true;
+        return;
+    }
     switch (e->kind) {
         case ND_ASSIGN: {
             Node* t = e->left_child;
@@ -8581,6 +8591,11 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
         }
         case ND_RETURN:
             summary_scan_expr(e->left_child, sc, true);
+            return;
+        case ND_NEWARRAY:
+            // [fill; n] の fill は全スロットで共有される格納
+            summary_scan_expr(e->left_child, sc, true);
+            summary_scan_expr(e->right_child, sc, false);
             return;
         case ND_FUNCALL:
         case ND_MCALL:
@@ -8721,7 +8736,15 @@ static bool construction_is_generation(Node* e) {
     if (e->lit_id != 0) {
         return false;
     }
-    return !e->func || !e->func->param_escape[0];
+    if (e->func) {
+        return !e->func->param_escape[0];
+    }
+    // func が記録されていない構築は、check_construct が func に
+    // __init__ を記録する作り上、__init__ を持たないクラスの構築
+    // だけである。その場合は構築時に利用者コードが一切走らず、
+    // self が公開されようがないため生成としてよい。それ以外の
+    // 未解決は、正の証明が無い限り保守側（生成にしない）に倒す
+    return !find_callable(e->klass, "__init__", 8);
 }
 
 // 式が「生成」を生むか: 門を通過した構築か、returns_owned 要約の
@@ -8806,6 +8829,14 @@ static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos) {
         sc->escaped = true;
         return;
     }
+    if (escape_pos && e->kind == ND_ASSIGN && e->right_child
+            && owned_is_tracked(e->right_child, sc->aliases)) {
+        // 束縛式の値は束縛式そのものの位置へも流れる（連鎖比較の
+        // 中間オペランド退避が、保持する演算子の引数になる形
+        // など）。summary_scan_expr と同じ扱い
+        sc->escaped = true;
+        return;
+    }
     switch (e->kind) {
         case ND_BLOCK: {
             if (!escape_pos) {
@@ -8857,6 +8888,13 @@ static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos) {
         case ND_APPEND:
             owned_scan_place(e->left_child, sc);
             owned_scan_expr(e->args, sc, true);
+            return;
+        case ND_NEWARRAY:
+            // fill は全スロットで共有される格納（step 125 時点の
+            // 意味論）。候補が fill に現れたらエスケープとして扱う。
+            // 個数側は通常の読み
+            owned_scan_expr(e->left_child, sc, true);
+            owned_scan_expr(e->right_child, sc, false);
             return;
         case ND_ARRAY: {
             for (Node* a = e->body; a; a = a->next) {
@@ -12656,6 +12694,15 @@ static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
                 } else if (parent->kind == ND_BINOP
                         || parent->kind == ND_MEMBER
                         || parent->kind == ND_SAFEIDX) {
+                    // ND_BINOP の被演算子読みが安全なのは、クラス型の
+                    // 二項演算が検査の段階で全て ND_MCALL へ書き換え
+                    // られる（rewrite_to_mcall。合成された二項演算も
+                    // check_node を通る）ため、解析時点で残る
+                    // ND_BINOP の被演算子は int / inf / アドレスだけ
+                    // で、保持されようがないことによる。クラス値が
+                    // ND_MCALL の被演算子になる形は上の分岐と、
+                    // 束縛式が被演算子になる形（連鎖比較の退避）は
+                    // 下の ND_ASSIGN の分類で扱う
                     safe = true;
                 } else if (parent->kind == ND_INDEX
                         && parent->right_child == e) {
@@ -12673,6 +12720,46 @@ static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
                 if (!safe) {
                     t->bad = true;
                 }
+            }
+        }
+    }
+    if (e->kind == ND_ASSIGN && parent && e->left_child
+            && e->left_child->kind == ND_LVAR) {
+        TempSlot* t = gen_temp_find(list, e->left_child->offset);
+        // 退避束縛そのものが式の被演算子になっている形（連鎖比較
+        // の中間オペランド退避が比較＝メソッド呼び出しの被演算子
+        // になる）: 束縛式の値はそのまま親の位置へ流れるため、
+        // スロットの読みを親の位置で分類する。文として現れる
+        // 束縛（値は捨てられる）は、親の子フィールドにこの束縛が
+        // 入っている場合にだけ現れるので、被演算子の場合だけを
+        // 対象にする
+        bool operand = parent->left_child == e
+            || parent->right_child == e
+            || parent->cond == e
+            || parent->args == e;
+        if (t && operand) {
+            bool safe = false;
+            if (parent->kind == ND_MCALL
+                    && parent->left_child == e) {
+                safe = !call_addr_escapes(parent, -1);
+            } else if (parent->kind == ND_BINOP
+                    || parent->kind == ND_MEMBER
+                    || parent->kind == ND_SAFEIDX) {
+                safe = true;
+            } else if (parent->kind == ND_INDEX
+                    && parent->right_child == e) {
+                safe = true;
+            } else if (parent->kind == ND_ASSIGN
+                    && parent->right_child == e
+                    && parent->left_child
+                    && parent->left_child->kind == ND_LVAR
+                    && !parent->left_child->name) {
+                TempSlot* dst = gen_temp_find(list,
+                    parent->left_child->offset);
+                safe = dst && dst->transparent;
+            }
+            if (!safe) {
+                t->bad = true;
             }
         }
     }
@@ -12904,6 +12991,20 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
                     gen_scan_expr(a, gs);
                 }
             }
+            return;
+        }
+        case ND_NEWARRAY: {
+            // fill は全スロットで共有される格納（step 125 時点の
+            // 意味論）なので、保持変数の素読みはエスケープとして
+            // フラグを落とす。個数側は通常の式走査（生成の読みは
+            // 呼び出し側の規則で処理される）
+            Node* fill = e->left_child;
+            if (fill && (fill->kind == ND_LVAR || fill->kind == ND_GVAR)) {
+                gen_bare_read(fill, gs, true);
+            } else {
+                gen_scan_expr(fill, gs);
+            }
+            gen_scan_expr(e->right_child, gs);
             return;
         }
         case ND_MINMAX: {
