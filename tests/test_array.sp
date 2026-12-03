@@ -350,6 +350,90 @@ def t182() {
     return r;
 }
 
+// step 130: 配列への `<-` は append の糖衣（`a <- x` = `a.append(x)`、
+// 式の値は append と同じ新しい長さ）
+def t183() {
+    a = [1, 2];
+    a <- 3;
+    n = a <- 4;
+    return a.len * 1000 + a[2] * 100 + n * 10 + a[3];
+}
+
+class Box184 {
+    v: [int];
+    def __init__(self, v: [int]) {
+        self.v = v;
+    }
+}
+
+// step 130: 添え字の場所・フィールドへの矢印 append
+def t184() {
+    a = [[1], [2]];
+    a[0] <- 9;
+    a[1] <- 8;
+    b = Box184([5]);
+    b.v <- 6;
+    return a[0][1] * 1000 + a[1][1] * 100 + b.v[1] * 10 + a[0].len + a[1].len + b.v.len;
+}
+
+// step 130: Dict 要素への矢印 append（step 108 の書き戻し・step 126b
+// の融合と同じ経路。未登録キーにも効く）
+def t185() {
+    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    d["k"] = [1, 2];
+    d["k"] <- 7;
+    n = d["k"] <- 8;
+    d["new"] <- 42;
+    return d["k"].len * 10000 + d["k"][2] * 1000 + n * 100 + d["k"][3] * 10 + d["new"][0];
+}
+
+// step 130: 要素の種類（クラス・[char]・配列。配列要素は束縛コピーで
+// 独立する）
+def t186() {
+    ps = [Pos2(0, 0)];
+    ps <- Pos2(3, 4);
+    cs: [char] = [104];
+    cs <- 105;
+    a = [[1]];
+    b = [2, 3];
+    a <- b;
+    b <- 4;
+    return ps.len * 10000 + ps[1].x * 1000 + ps[1].y * 100 + cs[1] * 10 + a[1].len * 3 + a[1][1];
+}
+
+// step 130: 要素型が未確定の受け側は append で確定し、inf 要素への
+// int の追加は広げる（append と同じ）
+def t187() {
+    a = [];
+    a <- 10;
+    a <- 20;
+    ds: [inf] = [INF];
+    ds <- 5;
+    return a.len * 1000 + a[0] * 10 + a[1] + ds.len;
+}
+
+g188 = [1];
+
+// step 130: グローバルへの矢印 append
+def t188() {
+    g188 <- 2;
+    g188 <- 3;
+    return g188.len * 100 + g188[1] * 10 + g188[2];
+}
+
+// step 130: Dict 要素の要素への矢印 append は、append と同じく一時
+// コピーへの追加で結果は残らない（等価性の固定）。Deque の矢印は
+// 従来どおり両方向に効く
+def t189() {
+    d = Dict<str, [[int]]>(fn() -> [[int]] { return []; });
+    d["k"] = [[1], [2]];
+    d["k"][0] <- 9;
+    q: Deque<int> = Deque(zero_int);
+    q <- 5;
+    x <- q;
+    return d["k"][0].len * 100 + x * 10 + q.len;
+}
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -545,6 +629,13 @@ def main() {
     mark(180); fails=fails+check(t180(), 16383);
     mark(181); fails=fails+check(t181(), 255);
     mark(182); fails=fails+check(t182(), 31);
+    mark(183); fails=fails+check(t183(), 4344);
+    mark(184); fails=fails+check(t184(), 9866);
+    mark(185); fails=fails+check(t185(), 47522);
+    mark(186); fails=fails+check(t186(), 24459);
+    mark(187); fails=fails+check(t187(), 2122);
+    mark(188); fails=fails+check(t188(), 323);
+    mark(189); fails=fails+check(t189(), 150);
 
     print_str("done"); putchar(10);
     return fails > 0;
