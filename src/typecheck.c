@@ -9808,7 +9808,14 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             hoist_chain(&e->body, th, true, always);
             break;
         case ND_NEWARRAY:
-            e->left_child = hoist_expr(e->left_child, th, false, always);
+            // fill は各スロットへ格納される。配列の fill はスロット
+            // ごとに複製されるため元の値は文末で死ぬが、クラス型の
+            // fill は全スロットで共有される（step 125 時点の意味論）
+            // ため、格納として扱い退避しない
+            e->left_child = hoist_expr(e->left_child, th,
+                e->left_child->type
+                    && e->left_child->type->kind == TY_CLASS,
+                always);
             e->right_child = hoist_expr(e->right_child, th, false, always);
             break;
         case ND_COPY:
@@ -12251,9 +12258,12 @@ struct GenLambdaSite {
     GenLambdaSite* next;
 };
 
+typedef struct TempSlot TempSlot;
+
 typedef struct GenScan GenScan;
 struct GenScan {
     Function* fn;
+    TempSlot* temps;
     GenHolder* holders;
     GenBind* binds;
     GenClearSite* clears;
@@ -12552,6 +12562,171 @@ static void gen_walk1(Node* e, GenScan* gs) {
     }
 }
 
+// ---- 一時スロットの透過性 ----
+//
+// コンパイラが合成する退避束縛（安全添え字・Pos 添字・Dict 複合
+// 代入など）は、保持変数の素読みを無名の一時スロットへ移す。
+// そのスロットの読みが全て「保持しない位置」（非保持メソッドの
+// レシーバ・フィールド読み・添え字位置・別の一時スロットへの
+// 再退避）に限られる場合、その退避はエスケープではない（透過）。
+// 透過でない退避束縛の右辺読みは、通常の別名束縛と同じく
+// エスケープとして扱う
+
+typedef struct TempSlot TempSlot;
+struct TempSlot {
+    int slot;
+    bool transparent;
+    bool bad;             // 読みの位置に保持しうるものがあった
+    TempSlot* next;
+};
+
+static TempSlot* gen_temp_find(TempSlot* list, int slot) {
+    for (TempSlot* t = list; t; t = t->next) {
+        if (t->slot == slot) {
+            return t;
+        }
+    }
+    return NULL;
+}
+
+// 退避束縛の候補（一時スロットへの代入）を集める
+static void gen_temp_collect(Node* e, TempSlot** list) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return;
+    }
+    if (e->kind == ND_ASSIGN && e->left_child
+            && e->left_child->kind == ND_LVAR && !e->left_child->name
+            && !e->multi_bind && !e->multi_save && !e->multi_free) {
+        int slot = e->left_child->offset;
+        if (!gen_temp_find(*list, slot)) {
+            TempSlot* t = calloc(1, sizeof(TempSlot));
+            t->slot = slot;
+            t->next = *list;
+            *list = t;
+        }
+    }
+    gen_temp_collect(e->left_child, list);
+    gen_temp_collect(e->right_child, list);
+    gen_temp_collect(e->cond, list);
+    gen_temp_collect(e->then, list);
+    gen_temp_collect(e->els, list);
+    gen_temp_collect(e->init, list);
+    gen_temp_collect(e->inc, list);
+    gen_temp_collect(e->body, list);
+    gen_temp_collect(e->args, list);
+    gen_temp_collect(e->next, list);
+    if (e->drop_frees) {
+        gen_temp_collect(e->drop_frees, list);
+    }
+}
+
+// スロットの読みの位置を親ノードで判定し、保持しうる位置が
+// あれば bad にする。再退避先の一時スロットは、その透過性が
+// 確定してから判定するため、呼び出し側で固定点を回す
+static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        // 捕捉は保持（src_offset が一致するスロットは不透過）
+        for (Capture* cap = e->captures; cap; cap = cap->next) {
+            if (cap->src_is_env) {
+                continue;
+            }
+            TempSlot* t = gen_temp_find(list, cap->src_offset);
+            if (t) {
+                t->bad = true;
+            }
+        }
+        return;
+    }
+    if (e->kind == ND_LVAR) {
+        TempSlot* t = gen_temp_find(list, e->offset);
+        if (t && parent) {
+            bool is_target = parent->kind == ND_ASSIGN
+                && parent->left_child == e;
+            if (!is_target) {
+                bool safe = false;
+                if (parent->kind == ND_MCALL
+                        && parent->left_child == e) {
+                    safe = !call_addr_escapes(parent, -1);
+                } else if (parent->kind == ND_BINOP
+                        || parent->kind == ND_MEMBER
+                        || parent->kind == ND_SAFEIDX) {
+                    safe = true;
+                } else if (parent->kind == ND_INDEX
+                        && parent->right_child == e) {
+                    safe = true;
+                } else if (parent->kind == ND_ASSIGN
+                        && parent->right_child == e
+                        && parent->left_child
+                        && parent->left_child->kind == ND_LVAR
+                        && !parent->left_child->name) {
+                    // 別の一時スロットへの再退避: 退避先が透過なら安全
+                    TempSlot* dst = gen_temp_find(list,
+                        parent->left_child->offset);
+                    safe = dst && dst->transparent;
+                }
+                if (!safe) {
+                    t->bad = true;
+                }
+            }
+        }
+    }
+    if (e->kind == ND_UNARY && e->op.unop == OP_ADDR && !e->borrow_addr) {
+        int off;
+        char* gname;
+        int glen;
+        if (addr_owner(e, &off, &gname, &glen) && !gname) {
+            TempSlot* t = gen_temp_find(list, off);
+            if (t) {
+                t->bad = true;
+            }
+        }
+    }
+    gen_temp_check_reads(e->left_child, e, list);
+    gen_temp_check_reads(e->right_child, e, list);
+    gen_temp_check_reads(e->cond, e, list);
+    gen_temp_check_reads(e->then, e, list);
+    gen_temp_check_reads(e->els, e, list);
+    gen_temp_check_reads(e->init, e, list);
+    gen_temp_check_reads(e->inc, e, list);
+    gen_temp_check_reads(e->body, e, list);
+    gen_temp_check_reads(e->args, e, list);
+    gen_temp_check_reads(e->next, e, list);
+    if (e->drop_frees) {
+        gen_temp_check_reads(e->drop_frees, e, list);
+    }
+}
+
+static TempSlot* gen_transparent_temps(Function* fn) {
+    TempSlot* list = NULL;
+    gen_temp_collect(fn->body, &list);
+    // 全スロットを透過と仮置きし、悪い読みが見つかったものと、
+    // 悪いスロットへ再退避するものを単調に落とす
+    for (TempSlot* t = list; t; t = t->next) {
+        t->transparent = true;
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (TempSlot* t = list; t; t = t->next) {
+            t->bad = false;
+        }
+        gen_temp_check_reads(fn->body, NULL, list);
+        for (TempSlot* t = list; t; t = t->next) {
+            if (t->transparent && t->bad) {
+                t->transparent = false;
+                changed = true;
+            }
+        }
+    }
+    return list;
+}
+
 // ---- 走査2: エスケープ事象の注釈 ----
 
 static void gen_add_clear(GenScan* gs, Node* node, GenHolder* h) {
@@ -12650,14 +12825,19 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
             Node* rhs = e->right_child;
             if (rhs && (rhs->kind == ND_LVAR || rhs->kind == ND_GVAR)) {
                 // 束縛の右辺の素読みは別名・格納（エスケープ）。
-                // 対象自身への束縛だけは例外
+                // 対象自身への束縛と、透過な一時スロットへの
+                // 退避だけは例外
                 Node* t = e->left_child;
                 bool self_bind = (t->kind == rhs->kind)
                     && ((rhs->kind == ND_LVAR && t->offset == rhs->offset)
                         || (rhs->kind == ND_GVAR && rhs->name && t->name
                             && rhs->len == t->len
                             && !memcmp(rhs->name, t->name, t->len)));
-                if (!self_bind) {
+                bool stash = t->kind == ND_LVAR && !t->name
+                    && gs->temps
+                    && gen_temp_find(gs->temps, t->offset)
+                    && gen_temp_find(gs->temps, t->offset)->transparent;
+                if (!self_bind && !stash) {
                     gen_bare_read(rhs, gs, true);
                 }
             } else {
@@ -13012,6 +13192,7 @@ static void gen_analysis_fn(Function* fn) {
     memset(&gs, 0, sizeof(gs));
     gs.fn = fn;
     gen_walk1(fn->body, &gs);
+    gs.temps = gen_transparent_temps(fn);
     gen_scan_list(fn->body, &gs);
     IntSet* taints = *taint_slots_of(fn);
     for (GenHolder* h = gs.holders; h; h = h->next) {

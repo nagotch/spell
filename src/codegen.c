@@ -1427,6 +1427,11 @@ static bool arg_is_leaf(Node* arg) {
     if (arg->move_read) {
         return false;
     }
+    // step 125: エスケープ位置の引数読みは、読み取りの直後に
+    // 所有フラグを落とす必要があるため、葉の近道は使わない
+    if (arg->gen_clear_off) {
+        return false;
+    }
     return arg->kind == ND_LVAR || arg->kind == ND_GVAR;
 }
 
