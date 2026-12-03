@@ -310,6 +310,11 @@ def main():
     "def main() { v: Vec<int> = Vec(zero_int); return 0; }|型\`Vec\`は定義されていません"
     "def main() { q: Deque<int> = Deque(zero_int); a = 1; a <- q <- 2; return 0; }|矢印演算子は連鎖できません"
     "def main() { q: Deque<int> = Deque(zero_int); q <- 1; (1 + 2) <- q; return 0; }|代入先は変数・フィールド・配列の要素でなければなりません"
+    # step 130: 配列への `<-` は append の糖衣。エラーも append と同じ
+    "def main() { a = [1]; a <- \"x\"; return 0; }|\`append\`の引数には\`int\`が必要ですが、\`str\`が指定されています"
+    "def f() -> [int] { return [1]; } def main() { f() <- 1; return 0; }|の対象は変数・フィールド・配列の要素でなければなりません"
+    "def main() { a = [1, 2]; x = 0; x <- a; return 0; }|値に演算子\`<-\`は使えません"
+    "def f(ro a: [int]) { a <- 1; } def main() { x = [1]; f(x); return 0; }|読み取り専用の引数\`a\`は書き換えられません"
     # step 70: 真理値リテラルには代入できない
     "def main() { true = 1; return 0; }|\`true\`には代入できません"
     "def main() { T = 0; return 0; }|\`T\`には代入できません"

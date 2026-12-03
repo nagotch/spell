@@ -436,6 +436,7 @@ put g(1, 2)</pre>
 <h3 id="sugar-arrow">矢印演算子 <code>&lt;-</code> / <code>-&gt;</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
+  <tr><td><code>a &lt;- v</code>（左辺が配列）</td><td><code>a.append(v)</code></td></tr>
   <tr><td><code>q &lt;- v</code></td><td><code>q.__push_back__(v)</code></td></tr>
   <tr><td><code>v -&gt; q</code></td><td><code>q.__push_front__(v)</code></td></tr>
   <tr><td><code>x &lt;- q</code></td><td><code>x = q.__pop_front__()</code></td></tr>
@@ -445,7 +446,21 @@ put g(1, 2)</pre>
 </table>
 <p>
   解決はこの順（push → pop → 比較）で、該当するものが無い場合はエラーになります。連鎖（<code>a &lt;- b &lt;- c</code>）はできません。
+  左辺が配列のときだけは別で、<code>&lt;-</code> は <code>append</code> として解決されます（辞書の要素
+  <code>d[k] &lt;- v</code> も同じです）。配列からの取り出し（<code>x &lt;- a</code>）はありません。
 </p>
+
+<figure class="code">
+  <figcaption>例 — 配列への矢印</figcaption>
+<pre>a = [1, 2]
+a &lt;- 3
+put a, a.len</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 2 3 3</pre>
+</figure>
 
 <figure class="code">
   <figcaption>例</figcaption>
