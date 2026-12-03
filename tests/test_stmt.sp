@@ -660,6 +660,36 @@ def t104() {
     return a
 }
 
+// 添え字格納の評価順の修正: 右辺を先に評価し、対象のアドレス
+// （基底・添え字）はその後に計算する（Python の代入順）。右辺が
+// 対象の配列を変更すると、アドレス先行の旧順序では古いブロック
+// へ書いて壊れていた
+g158 = [[1], [2], [3]]
+def grow158() -> [int] { i = 0; while (i < 50) { g158.append([i]); i += 1; } return [9, 9, 9]; }
+def t158() { g158[0] = grow158(); return g158.len * 1000 + g158[0][0] * 10 + g158[0].len; }
+g159 = [1, 2, 3]
+def grow159() -> int { i = 0; while (i < 50) { g159.append(i); i += 1; } return 9; }
+def t159() { g159[0] = grow159(); return g159.len * 100 + g159[0]; }
+g160 = [1, 2, 3]
+def reb160() -> int { g160 = [10, 20, 30, 40]; return 9; }
+def t160() { g160[1] = reb160(); return g160.len * 100 + g160[1]; }
+g161: [int] = []
+def fr161() -> int { g161.append(1); return 9; }
+def gr161() -> int { g161.append(2); return 0; }
+def t161() { a = [0, 0, 0]; a[gr161()] = fr161(); return g161[0] * 1000 + g161[1] * 100 + a[0]; }
+class Hold162 {
+    arr: [int];
+    def __init__(self, a: [int]) { self.arr = a; }
+}
+g162 = Hold162([1, 2, 3])
+def grow162() -> int { i = 0; while (i < 50) { g162.arr.append(i); i += 1; } return 9; }
+def t162() { g162.arr[0] = grow162(); return g162.arr.len * 100 + g162.arr[0]; }
+def idx163() -> int { return 1; }
+def t163() { a = [10, 20, 30]; a[idx163()] += 5; a[0] += a[1]; d = Dict<str, int>(zero_int); d["k"] += 7; d["k"] += 1; s = [1, 2, 3]; s[2] *= 10; return a[1] * 100000 + a[0] * 1000 + d["k"] * 100 + s[2]; }
+g164 = [[1], [2], [3]]
+def f164() -> [int] { g164[0] = [7]; return [9, 9]; }
+def t164() { i = 0; while (i < 20) { g164[0] = f164(); i += 1; } return g164[0][0] * 100 + g164[0].len * 10 + g164.len; }
+
 def main() {
     fails = 0;
 
@@ -820,6 +850,13 @@ def main() {
     mark(155); fails=fails+check(t155(), 126);
     mark(156); fails=fails+check(t156(), 1030300);
     mark(157); fails=fails+check(t157(), 2520);
+    mark(158); fails=fails+check(t158(), 53093);
+    mark(159); fails=fails+check(t159(), 5309);
+    mark(160); fails=fails+check(t160(), 409);
+    mark(161); fails=fails+check(t161(), 1209);
+    mark(162); fails=fails+check(t162(), 5309);
+    mark(163); fails=fails+check(t163(), 2535830);
+    mark(164); fails=fails+check(t164(), 923);
 
     print_str("done"); putchar(10);
     return fails > 0;
