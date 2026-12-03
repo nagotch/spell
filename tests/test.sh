@@ -1863,6 +1863,75 @@ one_io_test "def main() { print(2147483648); print(9223372036854775807); print(-
 # step 87: read_int が先行空白（連続・先頭）を読み飛ばす
 one_io_test "def main() { a = read_ints(2); print(a[0]); print(a[1]); return 0; }" "12  34\n" "12\n34\n"
 one_io_test "def main() { print(in); print(in); return 0; }" " 12 34\n" "12\n34\n"
+
+# step 126: 漏れの回帰ガード。仮想メモリ上限の下で実行し、漏れる
+# 形（上限を超えて落ちる）が直っていることを見る。出力も照合する。
+# $1=プログラム $2=期待する標準出力 $3=上限 (KB)
+one_leak_test() {
+    printf '%s' "$1" > leakchk.sp
+    compile_spell leakchk leakchk.sp
+    out=$( (ulimit -v "$3"; ./leakchk) 2>/dev/null )
+    rc=$?
+    if [ $rc -ne 0 ] || [ "$out" != "$2" ]; then
+        echo "leak test failed: rc=$rc out=$out: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f leakchk.sp leakchk leakchk.$SRCEXT
+}
+
+# Dict 要素への書き戻し append（126a の漏れ修正＋126b の融合。
+# 修正前はピーク約 783 MB で上限に当たる）
+one_leak_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); i@10000: d[\"k\"].append(i); print(d[\"k\"].len); return 0; }" "10000" 262144
+# フィールドの上書きで追い出される旧値（126a）
+one_leak_test "class B { f: [int]; def __init__(self) { self.f = []; } } def main() { b = B(); i@500: b.f = [0; 100000]; print(b.f.len); return 0; }" "100000" 262144
+# 一時配列からの要素束縛（126a の hoist 切り分け）
+one_leak_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); i@100000: d[\"k\"].append((i, i)); s = 0; j@500: { p = d[\"k\"][50000]; s = s + p.x; } print(s); return 0; }" "25000000" 262144
+# 素の setitem の右辺一時値と追い出される旧値（126a）
+one_leak_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); d[\"k\"] = [0; 50000]; i@500: d[\"k\"] = d[\"k\"]; print(d[\"k\"].len); return 0; }" "50000" 262144
+
+# step 126b: Dict append 融合の回帰ガード。融合 ON の生成 asm に
+# __probe_update__ が現れること（$3=1 のとき。ゲートで従来形に
+# 落ちる形は $3=0）、OFF（環境変数）では現れないこと、ON/OFF で
+# 出力が一致し期待どおりであることを見る
+one_fusion_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > fusechk.sp
+    "$SPELL" -S -o fusechk fusechk.sp
+    cc -o fusechk fusechk.s funcs.o
+    out_on=$(./fusechk)
+    if grep -q "__probe_update__" fusechk.s; then got=1; else got=0; fi
+    if [ "$got" != "$3" ]; then
+        echo "fusion test failed: probe presence=$got want=$3 (on): $1"
+        fail_count=$((fail_count+1))
+    fi
+    SPELL_DISABLE_DICT_APPEND_FUSION=1 "$SPELL" -S -o fusechk fusechk.sp
+    cc -o fusechk fusechk.s funcs.o
+    out_off=$(./fusechk)
+    if grep -q "__probe_update__" fusechk.s; then
+        echo "fusion test failed: __probe_update__ present with fusion disabled: $1"
+        fail_count=$((fail_count+1))
+    fi
+    if [ "$out_on" != "$2" ] || [ "$out_off" != "$2" ]; then
+        echo "fusion test failed: on=$out_on off=$out_off want=$2: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f fusechk.sp fusechk fusechk.s
+}
+
+# 融合が効く形: ミス＋工場つきの基本形
+one_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [7]; }); d[\"a\"].append(1); d[\"b\"].append(2); d[\"a\"].append(3); print(d[\"a\"].len); print(d[\"a\"][2]); print(d[\"b\"].len); return 0; }" "3
+3
+2" 1
+# ゲートで従来形に落ちる形: 引数の中の呼び出しが同じキーへ書く。
+# 従来形は [0, 2]（スナップショット→公開）で、融合すると
+# [1, 2] になってしまう
+one_fusion_test "g = Dict<str, [int]>(fn() -> [int] { return []; }); def f() -> int { g[\"k\"] = [1]; return 2; } def main() { g[\"k\"] = [0]; g[\"k\"].append(f()); print(g[\"k\"].len); print(g[\"k\"][0]); print(g[\"k\"][1]); return 0; }" "2
+0
+2" 0
 # step 93: f-string の出力（埋め込み・複数箇所・波括弧エスケープ・
 # 入れ子の文字列と f-string・スライス・配列と bool の文字列化）
 one_io_test "def main() { x = 42; s = \"ab\"; print(f\"v={x}!\"); print(f\"{x + 1} and {s} and {1 < 2}\"); print(f\"{[1, 2, 3]}\"); print(f\"{{x}} {x}\"); print(f\"{ \"in\" }\"); print(f\"{f\"n{x}\"}\"); print(f'{s[0:1]}'); print(f\"\"); print(f\"end\"); return 0; }" "" "v=42!\n43 and ab and true\n1 2 3\n{x} 42\nin\nn42\na\n\nend\n"
