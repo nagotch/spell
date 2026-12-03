@@ -859,7 +859,8 @@ static int emit_expr(Node* node) {
                 break;
             }
             // 一般の左辺: アドレスを先に計算し、値を評価してから格納する
-            // （codegen.c の gen_assign と同じ評価順）
+            // （凍結中のため旧順序のまま。codegen.c の gen_assign は
+            // 添え字格納の右辺干渉の修正で右辺先行に変更済み）
             int a = emit_addr(left);
             int v = emit_expr(node->right_child);
             if (node->drop_old) {
