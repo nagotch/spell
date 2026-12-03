@@ -2864,6 +2864,15 @@ static Type* check_assign(Node* node) {
             error_node(lhs, "`%.*s`には代入できません", lhs->len, lhs->name);
         }
     }
+    // 入力修飾子 `-`（step 131）の読み取り代入は、対象の型が int の
+    // ときだけ許す。型が分かっていて int でない場合はここで弾く
+    // （対象が inf だと、上の広げ込みで読み取り代入が素通りし、
+    // 展開先の `-= 1` も inf の演算として通ってしまうため）
+    if (node->input_minus && lhs->type && lhs->type->kind != TY_INT
+            && lhs->type->kind != TY_UNKNOWN) {
+        error_node(lhs, "入力修飾子`-`は`int`の対象にだけ付けられますが、`%.*s`の型は`%s`です",
+                lhs->len, lhs->name, type_text(lhs->type));
+    }
     // 束縛コピー（step 96）: 配列型の右辺は、束縛先と独立な複製を
     // 格納する。__setitem__ への書き換え（上の早期 return と、添え字
     // 分岐で node 自体が ND_MCALL に書き換わった場合）は対象外で、

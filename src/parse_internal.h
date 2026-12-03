@@ -27,6 +27,7 @@ Node* parse_put_args();
 Node* parse_input_target();
 bool input_target_is_count_form();
 Node* parse_input_count(Token** name_out);
+Node* parse_input_count_brackets();
 Type* parse_type();
 // 式の括弧・角括弧の入れ子深さ。0 の場所では改行をまたいで式を
 // 継続しない（step 55）。parse.c の if/while 条件括弧からも増減する

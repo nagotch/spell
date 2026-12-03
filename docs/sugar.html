@@ -197,12 +197,19 @@ put a[1]</pre>
 4 5 6</pre>
 </figure>
 
-<h3 id="sugar-input-dec"><code>対象- = in[n]</code></h3>
+<h3 id="sugar-input-dec"><code>対象-</code>（入力修飾子）</h3>
 
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>a- = in[n]</code></td><td>整数を n 個読み、各値から 1 を引いた配列を代入する</td></tr>
+  <tr><td><code>&gt;&gt; a- b-</code></td><td><code>a = in; a -= 1; b = in; b -= 1</code>（左から順に読み、それぞれ 1 を引く。修飾なしの対象と混在できる）</td></tr>
+  <tr><td><code>&gt;&gt; a-[n]</code></td><td><code>&gt;&gt; a[n]</code> のあと、全要素から 1 を引く（個数形への修飾。二次元は <code>&gt;&gt; a-[n][m]</code>）</td></tr>
 </table>
+<p>
+  1 始まりの座標や頂点番号を 0 始まりに直すための修飾です。付けられるのは名前だけ（スカラーと個数形）で、
+  <code>&gt;&gt;&gt;</code>（文字列）には付けられません。個数形は新しく作る配列の名前だけが対象です。
+  対象の型は <code>int</code>（個数形は <code>int</code> の配列）に限ります。
+</p>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -218,6 +225,26 @@ put a</pre>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>0 1 2</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>例（<code>&gt;&gt;</code> 形）</figcaption>
+<pre>&gt;&gt; x1- y1- x2- y2-
+put x1, y1, x2, y2
+&gt;&gt; a-[3]
+put a</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>1 2 3 4
+10 20 30</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 1 2 3
+9 19 29</pre>
 </figure>
 
 <h2 id="s03"><span class="no">03</span>繰り返しの糖衣</h2>

@@ -462,6 +462,12 @@ struct Node {
     // 配列へ届くようにするため（基底の退避値のままだと、更新が
     // 旧ブロックへ行って黙って失われる）
     Node* reresolve;
+    // ND_ASSIGN のときだけ使う（step 131）: 入力修飾子 `-`（`>> a-`）
+    // の読み取り代入である印。対象の型が int でなければ型検査で
+    // エラーにする（inf への広げ込みで素通りする形を弾くため、
+    // 展開先の `-= 1` の検査だけには頼らない）。利用者の書いた
+    // 代入では立たない（parse は立てず、calloc で 0 になる）
+    bool input_minus;
     // ND_APPEND のときだけ使う（step 101）: check_append を通った
     // 本物の append である印（append_checked）と、成長時に古い
     // バッキングブロックだけを解放してよいか（append_free_old。

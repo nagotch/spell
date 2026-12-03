@@ -407,6 +407,14 @@ def main():
     "def main() { >> a[-2]; return 0; }|個数に負の数は指定できません"
     "def main() { >> a[2][-1]; return 0; }|個数に負の数は指定できません"
     "def main() { >>> s[-1]; return 0; }|個数に負の数は指定できません"
+    # step 131: 入力修飾子 `-` のエラー形。文字列入力には付けられず、
+    # 個数形は新しく作る配列の名前だけ、対象の型は int だけ
+    "def main() { >>> s-; return 0; }|入力修飾子\`-\`は文字列入力には付けられません"
+    "def main() { >>> s-[2]; return 0; }|入力修飾子\`-\`は文字列入力には付けられません"
+    "def main() { a = [1]; >> a-[2]; return 0; }|入力修飾子\`-\`の個数形は、新しく作る配列の名前にだけ付けられます"
+    "def main() { x: inf = 0; >> x-; return 0; }|入力修飾子\`-\`は\`int\`の対象にだけ付けられます"
+    "def main() { s = \"abc\"; >> s-; return 0; }|変数\`s\`の型は\`str\`ですが、\`int\`が代入されています"
+    "def main() { a = [0, 0]; >> a[0]-; return 0; }|数値が必要ですが"
     # step 87: 名前の無いパラメータ／パラメータリスト途中の EOF は
     # コンパイラが落ちず位置つきエラーになる
     "def f(x: int, : str) -> bool { return true; } def main() { return 0; }|引数名が必要ですが"
@@ -770,6 +778,20 @@ one_io_test "def main() { >> a, b, c, x; print(a + b + c + x); return 0; }" "1 2
 one_io_test "def main() { >> a, b, c, x; print(a + b + c + x); return 0; }" "1\n2\n3\n4\n" "10\n"
 one_io_test "def main() { arr = [0, 0, 0]; >> arr[0], n; print(arr[0] + n); return 0; }" "40 5\n" "45\n"
 one_io_test "class P { v: int; def __init__(self) { self.v = 0; } } def main() { p = P(); >> p.v, n; print(p.v + n); return 0; }" "10 20\n" "30\n"
+# step 131: 入力修飾子 `-`（読んだ値から1を引く。v0 由来で正規形は
+# `-= 1` への展開）。スカラーは修飾なしと混在でき、座標読み
+# （1始まり→0始まり）が1行で書ける。個数形は全要素を読んでから引く
+one_io_test "def main() { >> a-; print(a); return 0; }" "10\n" "9\n"
+one_io_test "def main() { >> n a- b-; print(n); print(a); print(b); return 0; }" "10 5 7\n" "10\n4\n6\n"
+one_io_test "def main() { >> x1- y1- x2- y2-; print(x1); print(y1); print(x2); print(y2); return 0; }" "1 2 3 4\n" "0\n1\n2\n3\n"
+one_io_test "def main() { x = 5; >> x-; print(x); return 0; }" "10\n" "9\n"
+one_io_test "def main() { >> a-[3]; print(a); return 0; }" "1 2 3\n" "0 1 2\n"
+one_io_test "def main() { >> a-[2][3]; print(a); print(a[1][2]); return 0; }" "1 2 3 4 5 6\n" "0 1 2 3 4 5\n5\n"
+one_io_test "def main() { >> a-[0]; print(a.len); return 0; }" "" "0\n"
+one_io_test "def main() { >> n a-[n] m-; print(a); print(m); return 0; }" "3 10 20 30 99\n" "9 19 29\n98\n"
+one_io_test "cnt = 0;
+def f() -> int { cnt = cnt + 1; return 3; }
+def main() { >> a-[f()]; print(cnt); print(a); return 0; }" "1 2 3\n" "1\n0 1 2\n"
 one_io_test "def main() { >> a, b
     print(a + b); return 0; }" "3 4\n" "7\n"
 one_io_test "def main() { << \"hi\"; return 0; }" "" "hi\n"

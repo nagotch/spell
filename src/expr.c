@@ -114,6 +114,12 @@ bool const_int_value(Node* node, long* out) {
 // （suppress_multi を立てる）
 Node* parse_input_count(Token** name_out) {
     *name_out = consume_ident();
+    return parse_input_count_brackets();
+}
+
+// 個数形の角括弧列 `[個数式][個数式]...` だけを読む（基底名は呼び出し
+// 側で消費済み。入力修飾子 `-` の個数形 `a-[n]` が使う）
+Node* parse_input_count_brackets() {
     Node head;
     head.next = NULL;
     Node* cur = &head;

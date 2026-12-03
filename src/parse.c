@@ -660,10 +660,15 @@ static Node* make_index_path(Token* name, int* var_offsets, int depth) {
 // 読むため、行同士が同じ配列を共有することはない（prelude の
 // read_ints2 と同じ作り方）。ループは make_for_count と同じ形の
 // ND_FOR（__count_range 経由）。負数や0の振る舞いは、展開先の
-// `[fill] * n` と回数ループの振る舞いそのまま
-static int append_count_input(Node** cur, Token* start, int mode) {
-    Token* name = NULL;
-    Node* counts = parse_input_count(&name);
+// `[fill] * n` と回数ループの振る舞いそのまま。
+// name_preset が非 NULL なら基底名は消費済みで、角括弧列だけを読む
+// （入力修飾子 `-` の個数形 `a-[...]`。minus が真なら、全要素を読み
+// 終えてから各要素へ `-= 1` する入れ子ループを後ろに足す。個数式は
+// tmp スロットへ評価済みなので再評価は起きず、ループ変数と反復子
+// のスロットは読み取り側とは別に確保する）
+static int append_count_input(Node** cur, Token* start, int mode, Token* name_preset, bool minus) {
+    Token* name = name_preset;
+    Node* counts = name_preset ? parse_input_count_brackets() : parse_input_count(&name);
     int k = 0;
     for (Node* c = counts; c; c = c->next) {
         k++;
@@ -746,10 +751,103 @@ static int append_count_input(Node** cur, Token* start, int mode) {
     (*cur)->next = inner;
     *cur = inner;
     nstmts++;
+    if (minus) {
+        // 全要素を読み終えてから、各要素へ `-= 1` する入れ子ループを
+        // 足す（読みの途中で引く形にはしない）。正規形は v0 と同じ
+        // `-= 1` への展開で、最深部は添え字パスへの複合代入
+        int* dec_loop_offsets = malloc(sizeof(int) * k);
+        int* dec_var_offsets = malloc(sizeof(int) * k);
+        for (j = 0; j < k; j++) {
+            register_any();
+            dec_loop_offsets[j] = locals->offset;
+            register_any();
+            dec_var_offsets[j] = locals->offset;
+        }
+        Node* dec = create_node(ND_OPASSIGN);
+        register_any();
+        dec->offset = locals->offset;
+        register_any();
+        dec->op.binop = OP_SUB;
+        dec->tok = name;
+        dec->left_child = make_index_path(name, dec_var_offsets, k);
+        Node* one = create_number_node(1);
+        one->tok = name;
+        dec->right_child = one;
+        Node* dec_inner = dec;
+        for (j = k - 1; j >= 0; j--) {
+            Node* block = create_node(ND_BLOCK);
+            block->body = dec_inner;
+            block->tok = name;
+            Node* loop = create_node(ND_FOR);
+            loop->tok = start;
+            Node* range_call = create_node(ND_FUNCALL);
+            range_call->name = "__count_range";
+            range_call->len = 13;
+            range_call->tok = name;
+            range_call->args = make_lvar_ref(tmp_offsets[j], name);
+            loop->init = range_call;
+            loop->offset = dec_loop_offsets[j];
+            loop->left_child = make_lvar_ref(dec_var_offsets[j], name);
+            loop->then = block;
+            dec_inner = loop;
+        }
+        (*cur)->next = dec_inner;
+        *cur = dec_inner;
+        nstmts++;
+        free(dec_loop_offsets);
+        free(dec_var_offsets);
+    }
     free(tmp_offsets);
     free(loop_offsets);
     free(var_offsets);
     return nstmts;
+}
+
+// 入力文の対象が入力修飾子 `-` 付きの名前（`a-`）かどうかを、現在の
+// トークン位置から判定する（消費はしない）。対象の位置で名前の直後
+// に来る `-` は、従来は二項演算の対象式として読まれて代入先エラーに
+// なるだけだったため、この形を修飾子に充てても既存の意味と衝突しない
+static bool input_target_has_minus() {
+    if (token->kind != TK_IDENT) {
+        return false;
+    }
+    Token* next = token->next;
+    return next && next->kind == TK_SYMBOL && next->len == 1 && next->str[0] == '-';
+}
+
+// 入力修飾子 `-` のスカラー形 `>> a-` 1つ分の展開を文の並びの末尾に
+// 足し、足した文の数を返す（step 131）:
+//   a = in
+//   a -= 1
+// 正規形は v0 と同じ `-= 1` への展開。読み取り代入には input_minus の
+// 印を付け、型検査で対象の型が int であることを確かめる（inf への
+// 広げ込みでは素通りしてしまうため、展開先の検査だけに頼らない）
+static int append_scalar_input_minus(Node** cur, Token* start) {
+    Token* name = consume_ident();
+    consume("-");
+    Node* input = create_node(ND_INPUT);
+    input->val = 0;
+    input->tok = start;
+    Node* node = create_node(ND_ASSIGN);
+    node->left_child = bind_target_node(create_ident_node(name));
+    node->right_child = input;
+    node->tok = name;
+    node->input_minus = true;
+    (*cur)->next = node;
+    *cur = node;
+    Node* dec = create_node(ND_OPASSIGN);
+    register_any();
+    dec->offset = locals->offset;
+    register_any();
+    dec->op.binop = OP_SUB;
+    dec->tok = name;
+    dec->left_child = create_ident_node(name);
+    Node* one = create_number_node(1);
+    one->tok = name;
+    dec->right_child = one;
+    (*cur)->next = dec;
+    *cur = dec;
+    return 2;
 }
 
 // 入力文 `>> 対象...` / `>>> 対象...`（step 72）。mode は ND_INPUT の
@@ -764,8 +862,30 @@ static Node* stmt_input(Token* start, int mode) {
     Node* cur = &head;
     int nstmts = 0;
     do {
-        if (input_target_is_count_form()) {
-            nstmts += append_count_input(&cur, start, mode);
+        if (input_target_has_minus()) {
+            // 入力修飾子 `-`（step 131）: 読んだ値から1を引く。対象は
+            // 名前だけ（スカラー形と個数形）で、文字列入力には付け
+            // られない。`-` の次が `[` なら個数形で、基底名が束縛
+            // 済みなら個数形にはならない（既存要素への読み込み形に
+            // は修飾を付けられない）
+            if (mode == 1) {
+                Token* minus = token->next;
+                error_at(token_start(minus), token_end(minus), "入力修飾子`-`は文字列入力には付けられません");
+            }
+            Token* name = token;
+            Token* after = name->next->next;
+            if (after && after->kind == TK_SYMBOL && after->len == 1 && after->str[0] == '[') {
+                if (ident_is_bound(name)) {
+                    error_at(token_start(name), token_end(name), "入力修飾子`-`の個数形は、新しく作る配列の名前にだけ付けられます");
+                }
+                consume_ident();
+                consume("-");
+                nstmts += append_count_input(&cur, start, mode, name, true);
+            } else {
+                nstmts += append_scalar_input_minus(&cur, start);
+            }
+        } else if (input_target_is_count_form()) {
+            nstmts += append_count_input(&cur, start, mode, NULL, false);
         } else {
             Node* target = parse_input_target();
             Node* input = create_node(ND_INPUT);
