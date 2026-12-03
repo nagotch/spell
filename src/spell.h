@@ -304,6 +304,21 @@ typedef struct {
     long coeff[AFF_MAX_ATOMS];
 } AffForm;
 
+// step 125: ラムダ生成地点で落とす所有フラグの一覧。捕捉された
+// 保持変数（generation holder）のフラグスロットのオフセットを並べる
+typedef struct GenClear GenClear;
+struct GenClear {
+    int flag_off;
+    GenClear* next;
+};
+
+// step 125: 関数のフレームに確保した所有フラグスロットの一覧
+typedef struct GenFlagSlot GenFlagSlot;
+struct GenFlagSlot {
+    int offset;
+    GenFlagSlot* next;
+};
+
 typedef struct Node Node;
 struct Node {
     NodeKind kind;
@@ -504,6 +519,26 @@ struct Node {
     // last-use ムーブの引数読み取り。codegen は値を読んだ直後に
     // そのスロット（またはグローバル）を 0 にする
     bool move_read;
+    // step 125（クラスインスタンスの生成管理）: この読み取りが保持
+    // 変数の生成をエスケープさせる位置にある印。codegen は値を
+    // 読んだ直後に、保持変数の所有フラグ（フレームスロット
+    // gen_clear_off）を 0 にする。ND_UNARY（OP_ADDR）のときも同じ
+    // 意味で使う（派生参照を含むアドレス取得はエスケープ事象）。
+    // 0 は対象外
+    int gen_clear_off;
+    // ND_LAMBDA のときだけ使う（step 125）: 捕捉でエスケープする
+    // 保持変数の所有フラグの一覧。codegen は環境を組み立てた直後に
+    // 全て 0 にする
+    GenClear* gen_clears;
+    // ND_ASSIGN のときだけ使う（step 125）: 対象が保持変数への束縛で、
+    // 格納の直前に現在の生成を解放する印（付け替えドロップの
+    // インスタンス版）。gen_flag_off は対象の所有フラグのフレーム
+    // オフセット（0 はフラグ無し＝無条件解放）。gen_arm は格納後に
+    // フラグへ書く値（1 = 新しい生成を所有、2 = 所有しない。
+    // 0 はフラグを書かない＝フラグ無しの保持変数）
+    bool gen_old;
+    int gen_arm;
+    int gen_flag_off;
     // ND_UNARY（OP_ADDR）のときだけ使う（step 106）: 書き換え借用
     // 引数へ渡すために型検査が合成したアドレス取りである印。
     // 利用者の `&` と違い、被呼び出し側の借用規律で逃げないことが
@@ -512,13 +547,19 @@ struct Node {
 };
 
 // Drop の対象スロット（step 101）。offset はフレームスロットの
-// オフセット、type はそのスロットの静的な型（解放の深さの決定に使う）
+// オフセット、type はそのスロットの静的な型（解放の深さの決定に使う）。
+// flag_off は step 125（クラスインスタンスの生成管理）で使う:
+// 0 でない場合、そのオフセットのフレームスロットが所有フラグで、
+// 解放はフラグが立っている場合だけ行う（解放時にフラグも 0 にする）。
+// 配列のエントリでは常に 0（静的に所有が確定している）
 typedef struct DropVar DropVar;
 struct DropVar {
     int offset;
     Type* type;
+    int flag_off;
     DropVar* next;
 };
+
 
 // ブロックで作られた名前付き変数の記録（step 102）。パースが
 // ブロック（分岐の本体・素のブロック）の解析を終えた時点で、その
@@ -567,6 +608,15 @@ struct Function {
     // アドレス引数が関数の外へ逃げるか（step 101 のエスケープ要約）。
     // 呼び出し側の汚染判定が使う。後段解析が固定点で求める
     bool param_escape[6];
+    // step 125: 戻り値の所有が呼び出し側へ移転するか（returns_owned
+    // 要約）。全ての return 経路が、構築か returns_owned 呼び出し
+    // 由来の値を、その値が関数内のどこでもエスケープ事象を受けずに
+    // 返す場合だけ真。呼び出し側は戻り値を「生成」として扱える。
+    // 後段解析が param_escape の確定後に固定点で求める
+    bool ret_owned;
+    // step 125: この関数のフレームにある所有フラグスロットの
+    // オフセット一覧。プロローグで全て 0 に初期化する
+    struct GenFlagSlot* gen_flags;
     Type* param_types[6];
     Type* return_type;
     Class* klass;
