@@ -296,6 +296,60 @@ def t180() {
     return r;
 }
 
+// 繰り返し形・連結形でも、fill形 [fill; n] と同じく宣言型（期待型）
+// が空リテラルの不明な要素へ伝わること。行の独立性も見る
+def t181() {
+    r = 0;
+    g: [[Pos3]] = [[]] * 3;
+    g[0].append(Pos3(1, 2, 3));
+    if (g[0].len == 1) { r = r + 1; }
+    if (g[1].len == 0) { r = r + 2; }
+    if (g[0][0] == Pos3(1, 2, 3)) { r = r + 4; }
+    h: [[[Pos3]]] = [[[]] * 2] * 3;
+    h[2][1].append(Pos3(4, 5, 6));
+    if (h[2][1].len == 1) { r = r + 8; }
+    if (h[0][0].len == 0) { r = r + 16; }
+    s: [[str]] = [[]] * 2;
+    s[1].append("ab");
+    if (s[1][0] == "ab") { r = r + 32; }
+    c: [[Pos3]] = [[]] + [[]];
+    c[1].append(Pos3(7, 8, 9));
+    if (c[1].len == 1) { r = r + 64; }
+    if (c[0].len == 0) { r = r + 128; }
+    return r;
+}
+
+def t182_ret() -> [[Pos3]] {
+    return [[]] * 3;
+}
+
+def t182_arg(g: [[Pos3]]) -> int {
+    g[0].append(Pos3(1, 2, 3));
+    return g[0].len;
+}
+
+// 期待型が効く他の位置（戻り値・引数・再代入・リテラルの要素・
+// 添え字への代入）でも、繰り返し形が fill形と揃うこと
+def t182() {
+    r = 0;
+    a = t182_ret();
+    a[0].append(Pos3(1, 2, 3));
+    if (a[0].len == 1) { r = r + 1; }
+    if (t182_arg([[]] * 2) == 1) { r = r + 2; }
+    b: [[Pos3]] = [];
+    b = [[]] * 3;
+    b[1].append(Pos3(1, 2, 3));
+    if (b[1].len == 1) { r = r + 4; }
+    x: [[[Pos3]]] = [[[]] * 3];
+    x[0][2].append(Pos3(1, 2, 3));
+    if (x[0][2].len == 1) { r = r + 8; }
+    y: [[[Pos3]]] = [[]; 1];
+    y[0] = [[]] * 3;
+    y[0][0].append(Pos3(1, 2, 3));
+    if (y[0][0].len == 1) { r = r + 16; }
+    return r;
+}
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -489,6 +543,8 @@ def main() {
     mark(178); fails=fails+check(t178(), 31);
     mark(179); fails=fails+check(t179(), 15);
     mark(180); fails=fails+check(t180(), 16383);
+    mark(181); fails=fails+check(t181(), 255);
+    mark(182); fails=fails+check(t182(), 31);
 
     print_str("done"); putchar(10);
     return fails > 0;
