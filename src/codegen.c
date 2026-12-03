@@ -52,6 +52,54 @@ static bool lvar_is_rw_param(Node* n) {
         && cg_current_fn->param_borrow[idx] == BORROW_RW;
 }
 
+// ---- スタック深度カウンタと rsp を触る命令の出力（step 128） ----
+//
+// gen 系で rsp を変更する命令（push / pop / sub rsp / add rsp と、
+// エピローグの mov rsp, rbp）は全てこのヘルパ群経由で出す。
+// stack_depth は、生成中の関数の入口（呼び出し側が戻りアドレスを
+// 積んだ時点で 1）からのスタック深度を 8 バイト単位で数える。
+// 関数入口の rsp は 16 バイト境界から 8 ずれている（mod 16 で 8）
+// ため、stack_depth が偶数の地点では rsp が 16 バイト境界にそろう。
+// step 129 の静的パリティ化（呼び出し時の整列をコンパイル時に
+// 決める）がこの値を参照する。このステップではカウンタは出力に
+// 一切影響しない（出すテキストは従来の printf と同一）。
+// 手書きランタイム（emit_rt_*）は自前で整列を管理するため対象外で、
+// このヘルパ群を使わない。カウンタの種は codegen() が関数の
+// プロローグを出す直前に 1 へ戻す。
+static int stack_depth = 0;
+
+static void emit_push(const char* reg) {
+    printf("push %s\n", reg);
+    stack_depth++;
+}
+
+static void emit_pop(const char* reg) {
+    printf("pop %s\n", reg);
+    stack_depth--;
+}
+
+static void emit_push_imm(long val) {
+    printf("push %ld\n", val);
+    stack_depth++;
+}
+
+static void emit_sub_rsp(int n) {
+    printf("sub rsp, %d\n", n);
+    stack_depth += n / 8;
+}
+
+static void emit_add_rsp(int n) {
+    printf("add rsp, %d\n", n);
+    stack_depth -= n / 8;
+}
+
+// エピローグの mov rsp, rbp: フレームと一時 push が全て巻き戻り、
+// 深度は「戻りアドレス + 退避した rbp」の 2 に戻る
+static void emit_mov_rsp_rbp(void) {
+    printf("mov rsp, rbp\n");
+    stack_depth = 2;
+}
+
 // ---- 軽量レジスタ割り当て（step 111） ----
 //
 // 関数単位で、ループの中で熱い局所変数を最大5個まで callee-saved
@@ -792,10 +840,10 @@ static void emit_call_mangled(int label, Class* klass, int len, char* name, bool
     print_call_target(klass, len, name, mangle);
     printf("jmp .Lend%d\n", label);
     printf(".Lcall%d:\n", label);
-    printf("sub rsp, 8\n");
+    emit_sub_rsp(8);
     printf("mov rax, 0\n");
     print_call_target(klass, len, name, mangle);
-    printf("add rsp, 8\n");
+    emit_add_rsp(8);
     printf(".Lend%d:\n", label);
 }
 
@@ -896,10 +944,10 @@ static void emit_call_func(int label, Function* fn) {
     print_call_target_fn(fn);
     printf("jmp .Lend%d\n", label);
     printf(".Lcall%d:\n", label);
-    printf("sub rsp, 8\n");
+    emit_sub_rsp(8);
     printf("mov rax, 0\n");
     print_call_target_fn(fn);
-    printf("add rsp, 8\n");
+    emit_add_rsp(8);
     printf(".Lend%d:\n", label);
 }
 
@@ -913,10 +961,10 @@ static void emit_call_reg(int label) {
     printf("call r11\n");
     printf("jmp .Lend%d\n", label);
     printf(".Lcall%d:\n", label);
-    printf("sub rsp, 8\n");
+    emit_sub_rsp(8);
     printf("mov rax, 0\n");
     printf("call r11\n");
-    printf("add rsp, 8\n");
+    emit_add_rsp(8);
     printf(".Lend%d:\n", label);
 }
 
@@ -925,7 +973,7 @@ static void emit_call_reg(int label) {
 // スタック上の引数を arg_regs[offset] から逆順に pop する
 static void pop_args(int n, int offset) {
     for (int i = n - 1; i >= 0; i--) {
-        printf("pop %s\n", arg_regs[i + offset]);
+        emit_pop(arg_regs[i + offset]);
     }
 }
 
@@ -950,8 +998,8 @@ static int type_leaf_is_char(Type* t) {
 static void gen_index_addr(Node* node) {
     gen(node->left_child);
     gen(node->right_child);
-    printf("pop rdi\n");
-    printf("pop rax\n");
+    emit_pop("rdi");
+    emit_pop("rax");
     if (node->left_child->type && node->left_child->type->kind == TY_ARRAY
             && !node->idx_trusted) {
         // 添え字の許可範囲（step 114、step 86 の回り込みを置き換え）:
@@ -1004,7 +1052,7 @@ static void gen_addr(Node* node) {
         printf("lea rax, ");
         print_global_ref(node->len, node->name);
         printf("\n");
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     if (node->kind == ND_LVAR) {
@@ -1018,19 +1066,19 @@ static void gen_addr(Node* node) {
         // アドレスが入っているので、それが変数そのもののアドレス
         if (lvar_is_rw_param(node)) {
             printf("mov rax, [rbp-%d]\n", node->offset);
-            printf("push rax\n");
+            emit_push("rax");
             return;
         }
         printf("mov rax, rbp\n");
         printf("sub rax, %d\n", node->offset);
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     if (node->kind == ND_CAPVAR) {
         // 環境ポインタ（フレームに退避済み）＋環境内のスロットオフセット
         printf("mov rax, [rbp-%d]\n", current_env_offset);
         printf("add rax, %d\n", node->offset);
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     if (node->kind == ND_UNARY && node->op.unop == OP_DEREF) {
@@ -1039,14 +1087,14 @@ static void gen_addr(Node* node) {
     }
     if (node->kind == ND_INDEX) {
         gen_index_addr(node);
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     if (node->kind == ND_MEMBER) {
         gen(node->left_child);
-        printf("pop rax\n");
+        emit_pop("rax");
         printf("add rax, %d\n", node->offset);
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     error_internal("代入の処理で想定外の形式を検出しました");
@@ -1064,17 +1112,17 @@ static void gen_unary(Node* node) {
             break;
         case OP_DEREF:
             gen(node->left_child);
-            printf("pop rax\n");
+            emit_pop("rax");
             printf("mov rax, [rax]\n");
-            printf("push rax\n");
+            emit_push("rax");
             break;
         case OP_NOT:
             gen(node->left_child);
-            printf("pop rax\n");
+            emit_pop("rax");
             printf("cmp rax, 0\n");
             printf("sete al\n");
             printf("movzb rax, al\n");
-            printf("push rax\n");
+            emit_push("rax");
             break;
         default:
             error_internal("単項演算の処理で想定外の演算子を検出しました");
@@ -1098,7 +1146,7 @@ static void gen_assign(Node* node) {
         // レジスタ割り当て済みの変数への代入（step 111）: アドレス
         // 経由では書けないため、rax 経路で書いてから push する
         gen_rax_assign(node);
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     // 評価順は Python に揃える: 右辺を先に評価し、それから対象の
@@ -1118,8 +1166,8 @@ static void gen_assign(Node* node) {
     if (node->opassign_hoisted) {
         gen_addr(node->left_child);
         gen(node->right_child);
-        printf("pop rdi\n");
-        printf("pop rax\n");
+        emit_pop("rdi");
+        emit_pop("rax");
         if (node->reresolve && (node->reresolve->kind == ND_INDEX
                 || node->reresolve->kind == ND_MEMBER)) {
             // 格納先の再解決: 上で計算したアドレスは右辺評価の前の
@@ -1128,16 +1176,16 @@ static void gen_assign(Node* node) {
             // 配列を伸長・付け替えしていても、更新が現在の配列へ
             // 届く（値を退避するのは、アドレス計算がレジスタを
             // 使うため）
-            printf("push rdi\n");
+            emit_push("rdi");
             gen_addr(node->reresolve);
-            printf("pop rax\n");
-            printf("pop rdi\n");
+            emit_pop("rax");
+            emit_pop("rdi");
         }
     } else {
         gen(node->right_child);
         gen_addr(node->left_child);
-        printf("pop rax\n");
-        printf("pop rdi\n");
+        emit_pop("rax");
+        emit_pop("rdi");
     }
     if (node->drop_old) {
         // 要素の上書きドロップ（step 101）: 格納の直前に、上書き
@@ -1145,12 +1193,12 @@ static void gen_assign(Node* node) {
         // 計算してあるため、右辺が対象を変更していても現在の値が
         // 読める。右辺は束縛コピー済みで独立しているため、右辺の
         // 評価後に解放しても壊れない
-        printf("push rdi\n");
-        printf("push rax\n");
+        emit_push("rdi");
+        emit_push("rax");
         printf("mov rdi, [rax]\n");
         emit_free_array_call(node->drop_depth);
-        printf("pop rax\n");
-        printf("pop rdi\n");
+        emit_pop("rax");
+        emit_pop("rdi");
     }
     if (node->left_child->kind == ND_INDEX && array_elem_size(node->left_child->left_child->type) == 1) {
         // [char] の要素への書き込みは下位1バイトだけ（step 104）
@@ -1163,18 +1211,18 @@ static void gen_assign(Node* node) {
         // 格納の後で消しても競合しない
         emit_zero_move_src(node->right_child);
     }
-    printf("push rdi\n");
+    emit_push("rdi");
 }
 
 static void gen_num(Node* node) {
     if (fits_imm32(node->val)) {
-        printf("push %ld\n", node->val);
+        emit_push_imm(node->val);
         return;
     }
     // push の即値は符号付き 32 ビットまでしか受け付けない。収まらない
     // リテラルは rax に載せてから push する（step 87）
     printf("mov rax, %ld\n", node->val);
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 static void gen_array(Node* node) {
@@ -1200,11 +1248,11 @@ static void gen_array(Node* node) {
     printf("mov [rax+8], rcx\n");
     printf("add rax, 16\n");
     // 要素の評価の間、先頭ポインタをスタックに退避しておく
-    printf("push rax\n");
+    emit_push("rax");
     Node* tail = node->body;
     for (int i = 0; tail; i++) {
         gen(tail);
-        printf("pop rax\n");
+        emit_pop("rax");
         printf("mov rcx, [rsp]\n");
         if (es == 1) {
             printf("mov byte ptr [rcx+%d], al\n", i);
@@ -1224,7 +1272,7 @@ static void gen_index(Node* node) {
     } else {
         printf("mov rax, [rax]\n");
     }
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 // 配列への append（step 65）。新しい長さを push して戻る。
@@ -1243,13 +1291,13 @@ static void gen_append(Node* node) {
     int es = array_elem_size(node->left_child->type);
     gen_addr(node->left_child);
     gen(node->args);
-    printf("pop rdi\n");
-    printf("pop rax\n");
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("push r13\n");
-    printf("push r14\n");
-    printf("push r15\n");
+    emit_pop("rdi");
+    emit_pop("rax");
+    emit_push("rbx");
+    emit_push("r12");
+    emit_push("r13");
+    emit_push("r14");
+    emit_push("r15");
     printf("mov rbx, rax\n");
     printf("mov r12, rdi\n");
     printf("mov r13, [rbx]\n");
@@ -1312,19 +1360,19 @@ static void gen_append(Node* node) {
     printf("mov [r13-8], r14\n");
     printf(".Lappend_done%d:\n", label);
     printf("mov rax, r14\n");
-    printf("pop r15\n");
-    printf("pop r14\n");
-    printf("pop r13\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("push rax\n");
+    emit_pop("r15");
+    emit_pop("r14");
+    emit_pop("r13");
+    emit_pop("r12");
+    emit_pop("rbx");
+    emit_push("rax");
 }
 
 static void gen_len(Node* node) {
     gen(node->left_child);
-    printf("pop rax\n");
+    emit_pop("rax");
     printf("mov rax, [rax-8]\n");
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 // [fill; n] の fill の型が配列の場合の生成（step 82 でリテラル形に
@@ -1344,13 +1392,13 @@ static void gen_newarray_fresh(Node* node) {
     if (depth > 0) {
         depth--;
     }
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("push r13\n");
-    printf("push r14\n");
+    emit_push("rbx");
+    emit_push("r12");
+    emit_push("r13");
+    emit_push("r14");
     gen(node->left_child);
     gen(node->right_child);
-    printf("pop rax\n");
+    emit_pop("rax");
     // 負の長さは空配列として扱う（そのまま確保サイズの計算へ入れると
     // ヘッダの書き込みが確保領域を超えるため。step 82 で追加）
     int clamp_label = new_label();
@@ -1358,17 +1406,17 @@ static void gen_newarray_fresh(Node* node) {
     printf("jge .Lend%d\n", clamp_label);
     printf("mov rax, 0\n");
     printf(".Lend%d:\n", clamp_label);
-    printf("push rax\n");
+    emit_push("rax");
     printf("add rax, 2\n");
     printf("imul rax, 8\n");
     printf("mov rdi, rax\n");
     int label = new_label();
     emit_call(label, NULL, 6, "malloc");
-    printf("pop r12\n");
+    emit_pop("r12");
     // ブロックは [cap][len][要素...]（step 65）。生成時は cap = len
     printf("mov [rax], r12\n");
     printf("mov [rax+8], r12\n");
-    printf("pop rbx\n");
+    emit_pop("rbx");
     printf("add rax, 16\n");
     printf("mov r13, rax\n");
     printf("mov r14, rax\n");
@@ -1387,11 +1435,11 @@ static void gen_newarray_fresh(Node* node) {
     printf("jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
     printf("mov rax, r14\n");
-    printf("pop r14\n");
-    printf("pop r13\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("push rax\n");
+    emit_pop("r14");
+    emit_pop("r13");
+    emit_pop("r12");
+    emit_pop("rbx");
+    emit_push("rax");
 }
 
 static void gen_newarray(Node* node) {
@@ -1404,14 +1452,14 @@ static void gen_newarray(Node* node) {
     int label = new_label();
     gen(node->left_child);
     gen(node->right_child);
-    printf("pop rax\n");
+    emit_pop("rax");
     // 負の長さは空配列として扱う（gen_newarray_fresh と同じ。step 82）
     printf("cmp rax, 0\n");
     printf("jge .Lend%d\n", label);
     printf("mov rax, 0\n");
     printf(".Lend%d:\n", label);
     label = new_label();
-    printf("push rax\n");
+    emit_push("rax");
     if (es == 1) {
         printf("add rax, 16\n");
     } else {
@@ -1421,13 +1469,13 @@ static void gen_newarray(Node* node) {
     printf("mov rdi, rax\n");
     printf("mov rdi, rax\n");
     emit_call(label, NULL, 6, "malloc");
-    printf("pop rcx\n");
+    emit_pop("rcx");
     // ブロックは [cap][len][要素...]（step 65）。生成時は cap = len
     printf("mov [rax], rcx\n");
     printf("mov [rax+8], rcx\n");
-    printf("pop rsi\n");
+    emit_pop("rsi");
     printf("add rax, 16\n");
-    printf("push rax\n");
+    emit_push("rax");
     label = new_label();
     printf("mov rdx, rax\n");
     printf(".Lbegin%d:\n", label);
@@ -1617,7 +1665,7 @@ static void gen_construct(Node* node) {
             printf("mov qword ptr [rdi + %d], 0\n", f->offset);
         }
         gen_construct_stores(node);
-        printf("push rdi\n");
+        emit_push("rdi");
         return;
     }
     int size = 0;
@@ -1637,7 +1685,7 @@ static void gen_construct(Node* node) {
         // calloc のゼロ埋めの上に __init__ の代入文をそのまま書き込む
         gen_construct_stores(node);
     }
-    printf("push rdi\n");
+    emit_push("rdi");
     if (node->func && !inlined) {
         emit_call_func(new_label(), node->func);
     }
@@ -1664,7 +1712,7 @@ static void gen_funcall(Node* node) {
         // 共有リテラル（step 104）: 構築せず、静的な共有
         // インスタンスへの参照をそのまま返す
         printf("lea rax, [rip + __spell_lit_%d]\n", node->lit_id);
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     if (node->klass) {
@@ -1682,7 +1730,7 @@ static void gen_funcall(Node* node) {
         gen_call_args(node->args, args_cnt, 0);
         char* rt = builtin_rt_name(node->builtin);
         emit_call(label, NULL, (int)strlen(rt), rt);
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     int label = new_label();
@@ -1707,7 +1755,7 @@ static void gen_funcall(Node* node) {
             printf("movsxd rax, eax\n");
         }
     }
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 // 関数値の組（[0]=コード、[8]=環境ポインタ）をヒープに作って push する
@@ -1725,7 +1773,7 @@ static void gen_funcref(Node* node) {
     printf("]\n");
     printf("mov [rax], rcx\n");
     printf("mov qword ptr [rax + 8], 0\n");
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 // ラムダ式: 組と環境を1つのブロックに確保する（[0]=コード、[8]=環境、
@@ -1748,7 +1796,7 @@ static void gen_lambda(Node* node) {
         printf("]\n");
         printf("mov [rax], rcx\n");
         printf("mov qword ptr [rax + 8], 0\n");
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
     printf("mov rdi, %d\n", 16 + 8 * ncaptures);
@@ -1780,13 +1828,13 @@ static void gen_lambda(Node* node) {
             // キャプチャの束縛コピー（step 96）: 配列は値コピーの
             // 中身も独立させる。組のポインタ（rax）は呼び出しの間
             // スタックへ退避する
-            printf("push rax\n");
+            emit_push("rax");
             printf("mov rdi, rcx\n");
             printf("mov rsi, %d\n", copy_depth(c->type));
             printf("mov rdx, %d\n", type_leaf_is_char(c->type));
             emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
             printf("mov rcx, rax\n");
-            printf("pop rax\n");
+            emit_pop("rax");
         }
         printf("mov [rax + %d], rcx\n", 16 + c->env_offset);
     }
@@ -1795,7 +1843,7 @@ static void gen_lambda(Node* node) {
     for (GenClear* gc = node->gen_clears; gc; gc = gc->next) {
         printf("mov qword ptr [rbp-%d], 0\n", gc->flag_off);
     }
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 // 値経由の呼び出し: 組からコードと環境を取り、環境は r10 で渡す
@@ -1809,24 +1857,24 @@ static void gen_vcall(Node* node) {
         error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
     }
     gen_call_args(node->args, args_cnt, 0);
-    printf("pop rax\n");
+    emit_pop("rax");
     printf("mov r11, [rax]\n");
     printf("mov r10, [rax + 8]\n");
     emit_call_reg(new_label());
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 static void gen_member(Node* node) {
     gen(node->left_child);
     if (node->func) {
-        printf("pop rdi\n");
+        emit_pop("rdi");
         emit_call_func(new_label(), node->func);
-        printf("push rax\n");
+        emit_push("rax");
         return;
     }
-    printf("pop rax\n");
+    emit_pop("rax");
     printf("mov rax, [rax + %d]\n", node->offset);
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 static void gen_mcall(Node* node) {
@@ -1839,9 +1887,9 @@ static void gen_mcall(Node* node) {
         error_plain("メソッドに渡せる引数は5個までですが、%d個が指定されています", args_cnt);
     }
     gen_call_args(node->args, args_cnt, 1);
-    printf("pop rdi\n");
+    emit_pop("rdi");
     emit_call_func(new_label(), node->func);
-    printf("push rax\n");
+    emit_push("rax");
 }
 
 // `/` と `%` は Python 式（床除算、剰余は除数と同じ符号）。
@@ -1978,12 +2026,12 @@ static void emit_free_inst_call(Class* klass) {
     printf("\n");
     printf("jmp .Lend%d\n", label);
     printf(".Lcall%d:\n", label);
-    printf("sub rsp, 8\n");
+    emit_sub_rsp(8);
     printf("mov rax, 0\n");
     printf("call __rt_spell_free_");
     print_klass_label(klass);
     printf("\n");
-    printf("add rsp, 8\n");
+    emit_add_rsp(8);
     printf(".Lend%d:\n", label);
 }
 
@@ -2164,20 +2212,20 @@ static void gen_rax_assign(Node* node) {
             // 付け替えドロップ（step 101）: 格納の直前に、スロットの
             // 現在の値を解放する。右辺は評価済みで rax にあり、
             // 束縛コピーで独立しているため解放と競合しない
-            printf("push rax\n");
+            emit_push("rax");
             emit_mov_reg_from_var("rdi", left->offset);
             emit_free_array_call(node->drop_depth);
-            printf("pop rax\n");
+            emit_pop("rax");
         }
         if (node->gen_old) {
             // インスタンスの付け替えドロップ（step 125）: 右辺を
             // 評価し終えてから旧い生成を解放する（x = x + d の
             // 自己参照でも旧値が評価中は生きている）
-            printf("push rax\n");
+            emit_push("rax");
             emit_mov_reg_from_var("rdi", left->offset);
             emit_free_inst_flagged(node->gen_flag_off,
                 node->left_child->type->klass);
-            printf("pop rax\n");
+            emit_pop("rax");
         }
         emit_mov_var_from_reg(left->offset, "rax");
         if (node->gen_flag_off) {
@@ -2199,19 +2247,19 @@ static void gen_rax_assign(Node* node) {
             // .bss の 0 で、解放ヘルパは何もしない。昇格した
             // グローバル（step 113）では現在の値をレジスタから
             // 読む（.bss 側は古い値のままなので読んではいけない）
-            printf("push rax\n");
+            emit_push("rax");
             emit_mov_reg_from_gvar("rdi", left->len, left->name);
             emit_free_array_call(node->drop_depth);
-            printf("pop rax\n");
+            emit_pop("rax");
         }
         if (node->gen_old) {
             // インスタンスの付け替えドロップ（step 125）。
             // 所有フラグはアクセス関数のフレームにある
-            printf("push rax\n");
+            emit_push("rax");
             emit_mov_reg_from_gvar("rdi", left->len, left->name);
             emit_free_inst_flagged(node->gen_flag_off,
                 node->left_child->type->klass);
-            printf("pop rax\n");
+            emit_pop("rax");
         }
         emit_mov_gvar_from_reg(left->len, left->name, "rax");
         if (node->gen_flag_off) {
@@ -2228,7 +2276,7 @@ static void gen_rax_assign(Node* node) {
     // 評価順は gen_assign 側で Python に揃えてある（右辺が先）
     // ponytail: 複雑な左辺の rax 化は次ステップ送り
     gen_assign(node);
-    printf("pop rax\n");
+    emit_pop("rax");
 }
 
 static void gen_rax_return(Node* node) {
@@ -2243,16 +2291,16 @@ static void gen_rax_return(Node* node) {
         // （step 102）: 戻り値を退避してから、有効なスコープの
         // 変数を内側から順に解放し、関数のドロップ対象スロットを
         // 全て解放する
-        printf("push rax\n");
+        emit_push("rax");
         emit_scopes_above(0);
         if (cg_current_fn && cg_current_fn->drop_vars) {
             emit_exit_drops(cg_current_fn);
         }
-        printf("pop rax\n");
+        emit_pop("rax");
     }
     emit_restore_regs();
-    printf("mov rsp, rbp\n");
-    printf("pop rbp\n");
+    emit_mov_rsp_rbp();
+    emit_pop("rbp");
     printf("ret\n");
 }
 
@@ -2266,9 +2314,9 @@ static void gen_rax_branch(Node* child) {
     }
     cg_scope_push(child->scope_drops);
     gen_rax(child);
-    printf("push rax\n");
+    emit_push("rax");
     cg_scope_pop_emit();
-    printf("pop rax\n");
+    emit_pop("rax");
 }
 
 static void gen_rax_if(Node* node) {
@@ -2333,14 +2381,14 @@ static void gen_rax_block(Node* node) {
         // 複数代入の事後解放（step 101 残件）とブロック終了ドロップ
         // （step 102）: ブロックの値は rax にある最後の束縛の値
         // なので、退避してから解放を生成する
-        printf("push rax\n");
+        emit_push("rax");
         for (Node* f = node->drop_frees; f; f = f->next) {
             gen_discard(f);
         }
         if (node->scope_drops) {
             cg_scope_pop_emit();
         }
-        printf("pop rax\n");
+        emit_pop("rax");
     }
 }
 
@@ -2445,10 +2493,10 @@ static void gen_rax_binop(Node* node) {
         emit_mov_reg_from_var("rdi", right->offset);
     } else {
         // 一般形: 左辺を退避してから右辺を評価し、rcx へ移す
-        printf("push rax\n");
+        emit_push("rax");
         gen_rax(right);
         printf("mov rcx, rax\n");
-        printf("pop rax\n");
+        emit_pop("rax");
         if (!divmod) {
             emit_binop_operand(node->op.binop, "rcx");
             return;
@@ -2513,10 +2561,10 @@ static void gen_rax_satop(Node* node) {
     BinOp op = node->op.binop;
     if (op == OP_DIV || op == OP_MOD) {
         gen_rax(node->left_child);
-        printf("push rax\n");
+        emit_push("rax");
         gen_rax(node->right_child);
         printf("mov rdi, rax\n");
-        printf("pop rax\n");
+        emit_pop("rax");
         // |b| == INF の場合: inf / inf はエラー、有限 / inf は
         // div が 0・mod が被除数そのもの
         emit_4x("rdi");
@@ -2568,10 +2616,10 @@ static void gen_rax_satop(Node* node) {
         return;
     }
     gen_rax(node->left_child);
-    printf("push rax\n");
+    emit_push("rax");
     gen_rax(node->right_child);
     printf("mov rcx, rax\n");
-    printf("pop rax\n");
+    emit_pop("rax");
     if (op == OP_MUL) {
         // エラー形: inf * 0（どちら側でも）。0 が絡む場合は積を
         // 計算する前に振り分ける
@@ -2597,8 +2645,8 @@ static void gen_rax_satop(Node* node) {
         printf("jmp .Lsatend%d\n", label);
         printf(".Lsatdo%d:\n", label);
         // 符号判定（オーバーフロー時）に a と b が要るため退避する
-        printf("push rax\n");
-        printf("push rcx\n");
+        emit_push("rax");
+        emit_push("rcx");
         printf("imul rax, rcx\n");
         printf("jo .Lsatovf%d\n", label);
         printf("mov r8, %ld\n", SPELL_INF_VALUE);
@@ -2623,7 +2671,7 @@ static void gen_rax_satop(Node* node) {
         printf(".Lsatneg%d:\n", label);
         printf("mov rax, %ld\n", -SPELL_INF_VALUE);
         printf(".Lsatdone%d:\n", label);
-        printf("add rsp, 16\n");
+        emit_add_rsp(16);
         printf(".Lsatend%d:\n", label);
         return;
     }
@@ -2691,10 +2739,10 @@ static void gen_rax_satop(Node* node) {
 static void gen_rax_pow(Node* node) {
     int label = new_label();
     gen_rax(node->left_child);
-    printf("push rax\n");
+    emit_push("rax");
     gen_rax(node->right_child);
     printf("mov rcx, rax\n");
-    printf("pop rax\n");
+    emit_pop("rax");
     printf("mov rdx, 1\n");
     printf("test rcx, rcx\n");
     printf("jns .Lpowtest%d\n", label);
@@ -2740,7 +2788,7 @@ static void gen_rax(Node* node) {
         case ND_BINOP: gen_rax_binop(node); break;
         default:
             gen(node);
-            printf("pop rax\n");
+            emit_pop("rax");
             break;
     }
 }
@@ -2787,7 +2835,7 @@ static void gen(Node* node) {
         case ND_BLOCK:
         case ND_BINOP:
             gen_rax(node);
-            printf("push rax\n");
+            emit_push("rax");
             break;
         case ND_RETURN:
             // return は値を push しない（従来どおり独自のエピローグで戻る）
@@ -4236,9 +4284,11 @@ void codegen(Function* prog) {
         // 呼び出しの多い関数で大きく遅くなる（fib で実測）
         analyze_regalloc(prog);
         int save_area = 16 * ((cg_nregvars + 1) / 2);
-        printf("push rbp\n");
+        // step 128: 深度カウンタの種（関数入口では戻りアドレス分で 1）
+        stack_depth = 1;
+        emit_push("rbp");
         printf("mov rbp, rsp\n");
-        printf("sub rsp, %d\n", prog->stack_size + save_area);
+        emit_sub_rsp(prog->stack_size + save_area);
         for (int i = 0; i < cg_nregvars; i++) {
             printf("mov [rbp-%d], %s\n", cg_regvars[i].save_offset,
                 cg_alloc_reg_names[cg_regvars[i].reg]);
@@ -4348,9 +4398,9 @@ void codegen(Function* prog) {
             // （gen_rax_return）と同じく push / pop で退避してから
             // 解放する。退避しないと解放呼び出しが rax を壊し、
             // 戻り値が化ける
-            printf("push rax\n");
+            emit_push("rax");
             emit_exit_drops(prog);
-            printf("pop rax\n");
+            emit_pop("rax");
         }
         if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // C の main と同じく、末尾まで落ちたら 0 を返す。return 文は
@@ -4358,8 +4408,8 @@ void codegen(Function* prog) {
             printf("mov rax, 0\n");
         }
         emit_restore_regs();
-        printf("mov rsp, rbp\n");
-        printf("pop rbp\n");
+        emit_mov_rsp_rbp();
+        emit_pop("rbp");
         printf("ret\n");
         prog = prog->next;
     }
