@@ -1907,7 +1907,7 @@ one_fusion_test() {
         echo "fusion test failed: probe presence=$got want=$3 (on): $1"
         fail_count=$((fail_count+1))
     fi
-    SPELL_DISABLE_DICT_APPEND_FUSION=1 "$SPELL" -S -o fusechk fusechk.sp
+    SPELL_DISABLE_DICT_APPEND_FUSION=1 SPELL_DISABLE_DICT_READ_FUSION=1 "$SPELL" -S -o fusechk fusechk.sp
     cc -o fusechk fusechk.s funcs.o
     out_off=$(./fusechk)
     if grep -q "__probe_update__" fusechk.s; then
@@ -1928,10 +1928,85 @@ one_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [7]; }
 2" 1
 # ゲートで従来形に落ちる形: 引数の中の呼び出しが同じキーへ書く。
 # 従来形は [0, 2]（スナップショット→公開）で、融合すると
-# [1, 2] になってしまう
-one_fusion_test "g = Dict<str, [int]>(fn() -> [int] { return []; }); def f() -> int { g[\"k\"] = [1]; return 2; } def main() { g[\"k\"] = [0]; g[\"k\"].append(f()); print(g[\"k\"].len); print(g[\"k\"][0]); print(g[\"k\"][1]); return 0; }" "2
+# [1, 2] になってしまう。読みは変数経由にして、probe の有無が
+# append 融合だけを反映するようにしてある（step 127 の read
+# 融合も __probe_update__ を使うため）
+one_fusion_test "g = Dict<str, [int]>(fn() -> [int] { return []; }); def f() -> int { g[\"k\"] = [1]; return 2; } def main() { g[\"k\"] = [0]; g[\"k\"].append(f()); x = g[\"k\"]; print(x.len); print(x[0]); print(x[1]); return 0; }" "2
 0
 2" 0
+# step 127: Dict getitem の read-through（.len 読みと単一要素読み
+# の融合）の回帰ガード。append 融合は両環境で止めて、生成 asm の
+# __probe_update__ が read 融合だけを反映するようにする。$3=1 で
+# 融合が効くこと、$3=x で有無を見ないこと、OFF
+# （SPELL_DISABLE_DICT_READ_FUSION）では現れないこと、ON/OFF で
+# 出力が一致し期待どおりであることを見る
+one_read_fusion_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > rfusechk.sp
+    SPELL_DISABLE_DICT_APPEND_FUSION=1 "$SPELL" -S -o rfusechk rfusechk.sp
+    cc -o rfusechk rfusechk.s funcs.o
+    out_on=$(./rfusechk)
+    if grep -q "__probe_update__" rfusechk.s; then got=1; else got=0; fi
+    if [ "$3" != "x" ] && [ "$got" != "$3" ]; then
+        echo "read fusion test failed: probe presence=$got want=$3 (on): $1"
+        fail_count=$((fail_count+1))
+    fi
+    SPELL_DISABLE_DICT_APPEND_FUSION=1 SPELL_DISABLE_DICT_READ_FUSION=1 "$SPELL" -S -o rfusechk rfusechk.sp
+    cc -o rfusechk rfusechk.s funcs.o
+    out_off=$(./rfusechk)
+    if grep -q "__probe_update__" rfusechk.s; then
+        echo "read fusion test failed: __probe_update__ present with read fusion disabled: $1"
+        fail_count=$((fail_count+1))
+    fi
+    if [ "$out_on" != "$2" ] || [ "$out_off" != "$2" ]; then
+        echo "read fusion test failed: on=$out_on off=$out_off want=$2: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f rfusechk.sp rfusechk rfusechk.s
+}
+
+# 融合が効く基本形: .len 読みと要素読み（ミス＋工場を含む）
+one_read_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [7]; }); print(d[\"a\"].len); print(d[\"a\"][0]); d[\"a\"] = [10, 20, 30]; print(d[\"a\"].len); print(d[\"a\"][0]); print(d[\"a\"][2]); print(d[\"a\"].len()); return 0; }" "1
+7
+3
+10
+30
+3" 1
+# ミス時の工場と挿入は融合でも従来と同じだけ観測できる（工場の
+# 回数は insert_entry の埋め草呼び出し込みで従来と一致する。
+# この並びでは値の生成＋埋め草で2回）
+one_read_fusion_test "cnt = [0]; def mk() -> [int] { cnt[0] = cnt[0] + 1; return [42]; } def main() { d = Dict<str, [int]>(mk); print(d[\"x\"].len); print(d[\"x\"][0]); print(d[\"x\"].len); print(cnt[0]); print(d.len); return 0; }" "1
+42
+1
+2
+1" 1
+# クラス要素の読み（格納実体とコピーで同じ参照が返る）
+one_read_fusion_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); d[\"k\"] = [(1, 2), (3, 4)]; p = d[\"k\"][1]; print(p.x); print(p.y); print(d[\"k\"][0].x); return 0; }" "3
+4
+1" 1
+# ループ内での繰り返し読み（BFS の tp[t][i] の形）
+one_read_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); d[\"k\"] = [5, 6, 7, 8]; s = 0; i@d[\"k\"].len: s += d[\"k\"][i]; print(s); print(d[\"k\"].len); return 0; }" "26
+4" 1
+# 干渉する添え字は従来形へ落ちる: 添え字の中の呼び出しが同じ
+# キーを付け替える。従来形はスナップショット [1, 2, 3] から
+# 読むため 1、ゲートなしで融合すると付け替え後の [9, 9, 9]
+# から読んで 9 になる
+one_read_fusion_test "g = Dict<str, [int]>(fn() -> [int] { return []; }); def f() -> int { g[\"k\"] = [9, 9, 9]; return 0; } def main() { g[\"k\"] = [1, 2, 3]; print(g[\"k\"][f()]); print(g[\"k\"][0]); return 0; }" "1
+9" x
+# 要素型が配列なら従来形へ落ちる（格納実体への別名になるため）
+one_read_fusion_test "def main() { d = Dict<str, [[int]]>(fn() -> [[int]] { return []; }); d[\"k\"] = [[1, 2], [3]]; x = d[\"k\"][0]; print(x.len); print(x[1]); print(d[\"k\"].len); return 0; }" "2
+2
+2" x
+# 格納対象は融合しない: 入れ子の要素格納は従来どおり一時コピー
+# への格納（結果は失われる）で、読みだけが融合する
+one_read_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [5, 6]; }); d[\"k\"][0] = 99; print(d[\"k\"][0]); print(d[\"k\"][1]); return 0; }" "5
+6" x
+# 融合経路でも範囲チェックが効く
+one_runtime_error_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [1]; }); print(d[\"k\"][5]); return 0; }" "範囲外"
+
 # step 93: f-string の出力（埋め込み・複数箇所・波括弧エスケープ・
 # 入れ子の文字列と f-string・スライス・配列と bool の文字列化）
 one_io_test "def main() { x = 42; s = \"ab\"; print(f\"v={x}!\"); print(f\"{x + 1} and {s} and {1 < 2}\"); print(f\"{[1, 2, 3]}\"); print(f\"{{x}} {x}\"); print(f\"{ \"in\" }\"); print(f\"{f\"n{x}\"}\"); print(f'{s[0:1]}'); print(f\"\"); print(f\"end\"); return 0; }" "" "v=42!\n43 and ab and true\n1 2 3\n{x} 42\nin\nn42\na\n\nend\n"
