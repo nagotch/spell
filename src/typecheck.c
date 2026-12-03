@@ -2143,6 +2143,125 @@ static Node* dict_opassign_mcall(Node* recv, const char* name, int len, Node* ar
     return c;
 }
 
+// ---- Dict getitem の read-through（step 127） ----
+// `d[k]` の読み取りは値セマンティクスで配列の深いコピーを返すため、
+// `d[k][i]` や `d[k].len` のような純粋な読みでも要素ごとに配列全体の
+// コピーが走る。Dict の格納値は Dict 経由でしか届かず、読み取りは
+// 常に深いコピーを返すため、格納実体は Dict が一意に所有し、誰も
+// 別名を持たない（step 126 の不変条件）。そこで、getitem の結果を
+// 直接消費する読みが次の2形だけのとき、コピーを作らず格納実体
+// `d.vs[e]` から直接読む形へ融合する:
+//   - `.len` 読み（値は逃げないため要素型は問わない）
+//   - 単一要素読み `d[k][i]`（添え字式が干渉フリーのときだけ。
+//     要素型が配列なら格納実体への別名になり値セマンティクスが
+//     壊れるため従来形へ落とす）
+// 融合形は step 118/126b と同じ ND_BLOCK 式:
+//   { d退避; k退避; e = d.__probe_update__(k); 読み }
+// __probe_update__ は __getitem__ と全く同じ探査・工場の意味論で
+// 要素番号を返すため、ミス時の工場実行・挿入の時点と回数は従来と
+// 一致する。キー式と辞書式の評価は退避が唯一の評価で、順序も従来
+// （辞書式→キー式→探査）と同じ。要素読みの範囲チェックは格納実体
+// の現在の長さに対して通常の添え字コード生成が行う（干渉フリーの
+// 添え字なら従来のスナップショットと長さは一致するが、チェック
+// 自体は省略しない）。
+// 一般的な「借用 getitem」は作らない。反復（`x@d[k]`）はループ
+// 本体が Dict を変更できるためライブビューと等価でなく、対象外
+// （従来のスナップショットのまま）。束縛位置も値セマンティクスで
+// コピーが意味そのものなので対象外。
+// 環境変数 SPELL_DISABLE_DICT_READ_FUSION で融合を止められる
+
+static bool dict_read_fusion_disabled(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        cached = getenv("SPELL_DISABLE_DICT_READ_FUSION") ? 1 : 0;
+    }
+    return cached == 1;
+}
+
+// 格納対象（代入の左辺・`&` の対象）として添え字を検査している間は
+// 融合しない。格納対象はブロック式では置き換えられず、従来形では
+// 一時コピーへの格納（結果として失われる）や一時コピーのアドレス
+// という既存の振る舞いがあるため、そのまま保つ
+static int tc_read_fusion_suppress = 0;
+
+// getitem の結果を直接消費する読み（consumer）の基底を、格納実体
+// への place（d.vs[e]）へ差し替えた融合ブロックを node へ書き込む。
+// consumer は検査済みで、その left_child が getitem 呼び出しに
+// なっていること。組み立てられなければ false（node は無変更）
+static bool dict_read_fuse_into(Node* node, Node* getitem, Type* val_type,
+        Node* consumer) {
+    Node* dict_expr = getitem->left_child;
+    Node* key_expr = getitem->args;
+    Class* dklass = getitem->klass;
+    Type* dict_type = dict_expr->type;
+    Type* key_type = key_expr->type;
+    Token* tok = node->tok;
+    Field* vs_field = NULL;
+    for (Field* f = dklass->fields; f; f = f->next) {
+        if (f->len == 2 && !memcmp(f->name, "vs", 2)) {
+            vs_field = f;
+            break;
+        }
+    }
+    if (!vs_field) {
+        return false;
+    }
+    int d_off = tc_temp_slot();
+    int k_off = tc_temp_slot();
+    int e_off = tc_temp_slot();
+    Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
+    Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
+    // e = d.__probe_update__(k): __getitem__ と同じ探査・工場の
+    // 意味論のまま要素番号だけを得る
+    Node* probe = dict_opassign_mcall(tc_slot_node(d_off, dict_type, tok),
+            "__probe_update__", 16, tc_slot_node(k_off, key_type, tok), tok);
+    check_node(probe);
+    Node* assign_e = tc_slot_assign(e_off, probe, &ty_int, tok);
+    // 対象場所 d.vs[e]（解決は生成コード側。e は探査が保証する
+    // 有効な要素番号）
+    Node* member = create_node(ND_MEMBER);
+    member->tok = tok;
+    member->left_child = tc_slot_node(d_off, dict_type, tok);
+    member->name = vs_field->name;
+    member->len = vs_field->len;
+    member->klass = dklass;
+    member->offset = vs_field->offset;
+    member->type = vs_field->type;
+    Node* place = create_node(ND_INDEX);
+    place->tok = tok;
+    place->left_child = member;
+    place->right_child = tc_slot_node(e_off, &ty_int, tok);
+    place->type = val_type;
+    consumer->left_child = place;
+    consumer->next = NULL;
+    Node* block = create_node(ND_BLOCK);
+    block->tok = tok;
+    block->type = consumer->type;
+    assign_d->next = assign_k;
+    assign_k->next = assign_e;
+    assign_e->next = consumer;
+    block->body = assign_d;
+    if (key_type && key_type->kind == TY_ARRAY) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = k_off;
+        dv->type = key_type;
+        block->scope_drops = dv;
+    }
+    Node* saved_next = node->next;
+    *node = *block;
+    node->next = saved_next;
+    return true;
+}
+
+// node の left_child が prelude Dict の __getitem__ 呼び出し
+// （検査済み）かどうか
+static bool dict_read_getitem_base(Node* node) {
+    Node* base = node->left_child;
+    return base && base->kind == ND_MCALL && base->func
+        && base->len == 11 && !memcmp(base->name, "__getitem__", 11)
+        && is_dict_class(base->klass);
+}
+
 // 高速経路の本体。適用できなければ NULL を返す（呼び出し側は従来の
 // 検査を続ける）。node は脱糖済みの ND_ASSIGN で、step 87 の実体化が
 // lhs0（ND_INDEX）の子へ退避代入を差し込み済み、という前提
@@ -2692,7 +2811,11 @@ static Type* check_assign(Node* node) {
             // （bt->klass はテンプレートで、引数型が型変数のままになる）
             rewrite_to_setitem(node, class_of(bt), lhs->left_child, lhs->right_child, it, rhs, node->right_child);
         } else {
+            // 格納対象としての検査では read-through を融合しない
+            // （step 127。格納先は一時コピーのまま保つ）
+            tc_read_fusion_suppress++;
             Type* elem = check_node(lhs);
+            tc_read_fusion_suppress--;
             // inf 型の要素への int の代入は広げる（step 112）
             if (is_inf_type(elem) && rhs->kind == TY_INT) {
                 node->right_child = widen_to_inf(node->right_child);
@@ -2714,7 +2837,12 @@ static Type* check_assign(Node* node) {
         }
         lhs->type = cap_type;
     } else {
+        // 格納対象としての検査では read-through を融合しない
+        // （step 127。`d[k].len` への代入エラーも従来どおり
+        // ND_LEN の判定で出す）
+        tc_read_fusion_suppress++;
         check_node(lhs);
+        tc_read_fusion_suppress--;
         if (lhs->kind == ND_LEN) {
             error_node(lhs, "`len`には代入できません");
         }
@@ -3841,6 +3969,18 @@ static Type* check_member(Node* node) {
         return &ty_unknown;
     }
     if (obj->kind == TY_ARRAY && node->len == 3 && !memcmp(node->name, "len", 3)) {
+        // Dict getitem の read-through（step 127）: 格納実体から
+        // 長さを直接読む。読みの前後で評価される式が無いため、
+        // 添え字の干渉ゲートは要らない
+        if (!tc_read_fusion_suppress && !dict_read_fusion_disabled()
+                && dict_read_getitem_base(node)) {
+            Node* consumer = create_node(ND_LEN);
+            consumer->tok = node->tok;
+            consumer->type = &ty_int;
+            if (dict_read_fuse_into(node, node->left_child, obj, consumer)) {
+                return &ty_int;
+            }
+        }
         node->kind = ND_LEN;
         return &ty_int;
     }
@@ -4610,6 +4750,19 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj) {
             && obj->kind == TY_ARRAY) {
         return check_dict_elem_append(node, obj);
     }
+    // 要素の len() は read-through へ（step 127）。引数なしの形
+    // だけここで扱い、引数がある形は従来形（check_mcall_checked
+    // が引数個数のエラーを出す）に任せる
+    if (node->len == 3 && !memcmp(node->name, "len", 3)
+            && obj->kind == TY_ARRAY && !node->args
+            && !tc_read_fusion_suppress && !dict_read_fusion_disabled()) {
+        Node* consumer = create_node(ND_LEN);
+        consumer->tok = node->tok;
+        consumer->type = &ty_int;
+        if (dict_read_fuse_into(node, node->left_child, obj, consumer)) {
+            return &ty_int;
+        }
+    }
     Node* getitem = node->left_child;
     Node* dict_expr = getitem->left_child;
     Node* key_expr = getitem->args;
@@ -5240,6 +5393,33 @@ static Type* check_index(Node* node) {
     }
     if (it->kind != TY_UNKNOWN && it->kind != TY_INT) {
         error_node(node->right_child, "添え字には`int`が必要ですが、`%s`が指定されています", type_text(it));
+    }
+    // Dict getitem の read-through（step 127）: 基底が Dict の
+    // __getitem__ で、要素型が配列でなく、添え字式が干渉フリー
+    // （step 126b の quiet ゲートと同じ判定。スナップショットが
+    // 取られる従来形と観測が一致する範囲）のときだけ、格納実体
+    // から要素を直接読む形へ融合する。添え字式に呼び出し等の
+    // 干渉があると、探査の後に添え字が評価される融合形では
+    // Dict が書き換わり得て従来のスナップショット意味論と
+    // ずれるため、従来形へ落とす
+    if (lt->kind == TY_ARRAY && it->kind == TY_INT
+            && !tc_read_fusion_suppress && !dict_read_fusion_disabled()
+            && dict_read_getitem_base(node)) {
+        Type* elem = elem_value_type(lt->elem);
+        if (elem->kind != TY_ARRAY && elem->kind != TY_UNKNOWN
+                && dict_append_arg_quiet(node->right_child,
+                        dict_opassign_root(node->left_child->left_child))) {
+            Node* consumer = create_node(ND_INDEX);
+            *consumer = *node;
+            consumer->next = NULL;
+            consumer->type = elem;
+            // 範囲チェックは格納実体の現在の長さに対して実行時に
+            // 行う（コンパイル時に確定した長さへの信頼は持ち込まない）
+            consumer->idx_trusted = false;
+            if (dict_read_fuse_into(node, node->left_child, lt, consumer)) {
+                return elem;
+            }
+        }
     }
     return lt->kind == TY_ARRAY ? elem_value_type(lt->elem) : &ty_unknown;
 }
@@ -8146,7 +8326,16 @@ static Type* check_node(Node* node) {
             result = find_global_type(node);
             break;
         case ND_UNARY: {
+            // `&` の対象は左辺値として検査するため、read-through
+            // を融合しない（step 127。対象は従来どおり一時コピー
+            // の要素として扱う）
+            if (node->op.unop == OP_ADDR) {
+                tc_read_fusion_suppress++;
+            }
             Type* operand = check_node(node->left_child);
+            if (node->op.unop == OP_ADDR) {
+                tc_read_fusion_suppress--;
+            }
             if (node->op.unop == OP_NOT) {
                 // `!` の被演算子は真理値として解釈する（step 79）
                 node->left_child = boolify(node->left_child, operand);
