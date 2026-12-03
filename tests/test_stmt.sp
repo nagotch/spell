@@ -745,6 +745,47 @@ def t174() { g174[0][0] += reb174(); return g174[0][0] * 100 + g174[0][1]; }
 def grow175(rw xs: [int]) -> int { i = 0; while (i < 200) { xs.append(0); i += 1; } return 5; }
 def t175() { a = [10, 20]; a[0] += grow175(a); return a.len * 100 + a[0]; }
 
+// 複合代入の読み取り値の実体化: 対象要素が配列型の場合、読みは
+// 要素ブロックへのポインタでしかなく、実体は二項演算の先で
+// 右辺の評価後にたどられる。右辺がコンテナを付け替えると旧
+// コンテナのドロップが要素ブロックまで解放し、たどる先が
+// 解放済みになっていた（範囲エラーや黙った化け）。読みを
+// ND_COPY で包み、右辺より前に値の実体を確保する
+g176 = [[1], [2]]
+def reb176() -> [int] { g176 = [[9], [9]]; return [5]; }
+def t176() { g176[0] += reb176(); return g176[0][0] * 1000 + g176[0][1] * 100 + g176[0].len * 10 + g176[1][0]; }
+class Hold177 {
+    arr: [[int]];
+    def __init__(self, a: [[int]]) { self.arr = a; }
+}
+g177 = Hold177([[1], [2]])
+def reb177() -> [int] { g177.arr = [[9], [9]]; return [5]; }
+def t177() { g177.arr[0] += reb177(); return g177.arr[0][0] * 1000 + g177.arr[0][1] * 100 + g177.arr[1][0]; }
+class Hold178 {
+    arr: [int];
+    def __init__(self, a: [int]) { self.arr = a; }
+}
+g178 = Hold178([1, 2])
+def reb178() -> [int] { g178.arr = [9, 9]; return [5]; }
+def t178() { g178.arr += reb178(); return g178.arr[2] * 1000 + g178.arr.len; }
+g179 = [[[1], [2]], [[3], [4]]]
+def rep179() -> [int] { g179[0] = [[9], [9]]; return [5]; }
+def t179() { g179[0][0] += rep179(); return g179[0][0][0] * 10000 + g179[0][0][1] * 1000 + g179[0][1][0] * 100 + g179[1][0][0]; }
+g180: [[char]] = [[104, 105], [106, 107]]
+def reb180() -> [char] { g180 = [[48, 48], [49, 49]]; return [33]; }
+def t180() { g180[0] += reb180(); return g180[0].len * 10000 + g180[0][0] * 100 + g180[0][2] * 10 + g180[1][0]; }
+g181 = [[1, 2], [3]]
+def reb181() -> int { g181 = [[9], [9]]; return 2; }
+def t181() { g181[0] *= reb181(); return g181[0].len * 1000 + g181[0][0] * 100 + g181[0][3] * 10 + g181[1][0]; }
+class Val182 {
+    v: int;
+    def __init__(self, v0: int) { self.v = v0; }
+    def __add__(self, o: Val182) -> Val182 { return Val182(self.v + o.v); }
+}
+g182 = [Val182(1), Val182(2)]
+def reb182() -> Val182 { g182 = [Val182(90), Val182(91)]; return Val182(5); }
+def t182() { g182[0] += reb182(); return g182[0].v * 100 + g182[1].v; }
+
 def main() {
     fails = 0;
 
@@ -923,6 +964,13 @@ def main() {
     mark(173); fails=fails+check(t173(), 98202);
     mark(174); fails=fails+check(t174(), 1600);
     mark(175); fails=fails+check(t175(), 20215);
+    mark(176); fails=fails+check(t176(), 1529);
+    mark(177); fails=fails+check(t177(), 1509);
+    mark(178); fails=fails+check(t178(), 5003);
+    mark(179); fails=fails+check(t179(), 15903);
+    mark(180); fails=fails+check(t180(), 40779);
+    mark(181); fails=fails+check(t181(), 4129);
+    mark(182); fails=fails+check(t182(), 691);
 
     print_str("done"); putchar(10);
     return fails > 0;
