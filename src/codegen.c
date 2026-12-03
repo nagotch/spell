@@ -3911,9 +3911,10 @@ static bool line_is(const char* line, int len, const char* text) {
 // 戻るため、rax の即値を直接 push しても観測は変わらない。ただし
 // それは「push の後ろで、rax が読まれる前に必ず上書きされる」場合
 // に限るので、後続の行を走査して確認できた場合だけ置き換える。
-// ラベル（別経路の合流点）・ジャンプ・ret・rax を読む行に当たった
-// ら諦める。push の即値は32ビット符号拡張なので、即値が32ビット
-// に収まる場合だけが対象
+// ラベル（別経路の合流点）・ジャンプ・ret・call・rax を読む行に
+// 当たったら諦める（call が中止条件の理由は rax_clobbered_before_read
+// のコメント参照）。push の即値は32ビット符号拡張なので、即値が
+// 32ビットに収まる場合だけが対象
 
 // (line, len) の範囲に "rax" の部分文字列があるか
 static bool range_mentions_rax(const char* line, int len) {
@@ -3974,11 +3975,13 @@ static bool rax_clobbered_before_read(const char* p) {
         if (p[0] == 'j' || line_is(p, len, "ret")) {
             return false;
         }
-        // call は rax を壊して戻る（可変長呼び出しでは直前に
-        // mov rax, 0 が出るので、先にそちらで検出される）。宛先
-        // として rax を読む形だけは読み扱いで中止する
+        // call は中止する。caller-saved は「壊してよい」であって
+        // 「必ず壊す」ではないため、rax を保存する被呼び出し（空に
+        // 近い void 関数など）を挟むと、変換後の rax 読みが変換前と
+        // 違う値を観測し得る。可変長呼び出しでは直前に mov rax, 0
+        // が出るので、その場合は先にそちらで検出される
         if (len > 5 && !memcmp(p, "call ", 5)) {
-            return !range_mentions_rax(p + 5, len - 5);
+            return false;
         }
         // rax への単純な書き込み（オペランドが rax を読まない形）
         if (len > 9 && !memcmp(p, "mov rax, ", 9)
