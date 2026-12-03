@@ -2037,6 +2037,204 @@ def t131() {
     return acc + x.v;
 }
 
+// ---- step 125 修正ラウンド: fill の格納扱い・連鎖比較の退避束縛・
+// 別名と return 移転の固定 ----
+
+class F125 {
+    v: int;
+    def __init__(self, v: int) { self.v = v; }
+}
+
+def f125_build() -> [F125] {
+    x = F125(5);
+    a = [x; 3];
+    return a;
+}
+
+def t132() {
+    // [fill; n] の fill は全スロットで共有される格納。fill を作った
+    // 保持変数が関数終了で死んでも、配列の要素は生きている
+    a = f125_build();
+    return a[0].v + a[1].v + a[2].v;
+}
+
+def t133() {
+    // 同じ形で、保持変数がブロック終了で死ぬ場合
+    a: [F125] = [F125(0); 1];
+    {
+        x = F125(5);
+        a = [x; 3];
+    }
+    return a[0].v + a[1].v + a[2].v;
+}
+
+def f125_alias() -> F125 {
+    x = F125(42);
+    y = x;
+    return x;
+}
+
+def t134() {
+    // 別名束縛のある名前付きローカルの return（p1 の形）。要約側は
+    // owned と言い、生成側は移転を取らずフラグを落とす。解放は
+    // 呼び出し側の所有でちょうど1回だけ起きる
+    c = f125_alias();
+    d = f125_alias();
+    return c.v * 100 + d.v;
+}
+
+def f125_make() -> F125 {
+    x = F125(7);
+    return x;
+}
+
+def t135() {
+    // 名前付きローカルの return 移転（p2 の形）。callee はスロットを
+    // 空にして返し、呼び出し側が所有して解放する（二重解放なし）
+    c = f125_make();
+    d = f125_make();
+    return c.v * 100 + d.v;
+}
+
+g125fill: [F125] = [];
+
+def f125_fillret() -> F125 {
+    x = F125(5);
+    a = [x; 3];
+    g125fill = a;
+    return x;
+}
+
+def t136() {
+    // fill で格納された候補は returns_owned にならない（配列が
+    // グローバルへ逃げているため、戻り値を呼び出し側が解放すると
+    // 配列側が宙に浮く）
+    r = 0;
+    {
+        c = f125_fillret();
+        r = c.v;
+    }
+    return r * 1000 + g125fill[0].v * 100 + g125fill[1].v * 10 + g125fill[2].v;
+}
+
+g125sink: [R125] = [];
+
+class R125 {
+    v: int;
+    def __init__(self, v: int) { self.v = v; }
+    def __lt__(self, o: R125) -> bool {
+        g125sink.append(o);
+        return self.v < o.v;
+    }
+}
+
+def t137() {
+    // 連鎖比較の中間オペランドは退避束縛を経て、保持する演算子の
+    // 引数へ流れる。退避が透過と誤判定されると付け替えで解放
+    // されてしまう
+    base = g125sink.len;
+    lo = R125(1);
+    mid = R125(5);
+    hi = R125(9);
+    r = 0;
+    if (lo < mid < hi) {
+        r = 1;
+    }
+    lo = R125(10);
+    mid = R125(50);
+    hi = R125(90);
+    return r * 10000 + g125sink[base].v * 100 + g125sink[base + 1].v;
+}
+
+def f125_check2(a: R125, o: R125, b: R125) -> bool {
+    return a < o < b;
+}
+
+def t138() {
+    // 同じ流れが関数の引数要約を通る形: 連鎖比較の中で引数が
+    // 保持される場合、呼び出し側でも引数はエスケープ扱いになる
+    base = g125sink.len;
+    lo = R125(1);
+    mid = R125(5);
+    hi = R125(9);
+    r = 0;
+    if (f125_check2(lo, mid, hi)) {
+        r = 1;
+    }
+    mid = R125(50);
+    return r * 10000 + g125sink[base].v * 100 + g125sink[base + 1].v;
+}
+
+def f125_make2() -> R125 {
+    x = R125(5);
+    lo = R125(1);
+    hi = R125(9);
+    b = lo < x < hi;
+    return x;
+}
+
+def t139() {
+    // 連鎖比較の中で保持された候補は returns_owned にならない
+    base = g125sink.len;
+    c = f125_make2();
+    r = c.v;
+    c = f125_make2();
+    return r * 10000 + g125sink[base].v * 100 + g125sink[base + 1].v;
+}
+
+g125lamreg: [F125] = [];
+g125lam: F125 = F125(0);
+
+def t140() {
+    // ラムダ本体からのグローバル参照も単一アクセス解析に数え
+    // られる。数えられないと、トップレベル側でそのグローバルが
+    // 所有扱いされ、ラムダが保持した旧い値が付け替えで解放
+    // されてしまう
+    f = fn() -> int {
+        g125lamreg.append(g125lam);
+        return 0;
+    };
+    g125lam = F125(42);
+    dummy = f();
+    g125lam = F125(1);
+    return g125lamreg[0].v + dummy;
+}
+
+g125greg: [Gen125<int>] = [];
+
+class Gen125<T> {
+    v: T;
+    def __init__(self, v0: T) {
+        self.v = v0;
+        g125greg.append(self);
+    }
+}
+
+def t141() {
+    // ジェネリッククラスの構築でも __init__ の保持要約が効く
+    // （実体化された __init__ が解決され、その param_escape で
+    // コンストラクタの門が判定される）
+    x = Gen125<int>(42);
+    x = Gen125<int>(1);
+    return g125greg[0].v * 100 + g125greg[1].v;
+}
+
+g125fill2: [F125] = [];
+
+def f125_putfill(p: F125) {
+    a = [p; 2];
+    g125fill2 = a;
+}
+
+def t142() {
+    // 引数が fill 経由で格納される場合も、引数の保持要約に
+    // エスケープとして現れる（呼び出し側は実引数を所有し続けない）
+    x = F125(5);
+    f125_putfill(x);
+    x = F125(1);
+    return g125fill2[0].v * 10 + g125fill2[1].v;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -2170,6 +2368,17 @@ def main() {
     mark(129); fails=fails+check(t129(), 190);
     mark(130); fails=fails+check(t130(), 300);
     mark(131); fails=fails+check(t131(), 199);
+    mark(132); fails=fails+check(t132(), 15);
+    mark(133); fails=fails+check(t133(), 15);
+    mark(134); fails=fails+check(t134(), 4242);
+    mark(135); fails=fails+check(t135(), 707);
+    mark(136); fails=fails+check(t136(), 5555);
+    mark(137); fails=fails+check(t137(), 10509);
+    mark(138); fails=fails+check(t138(), 10509);
+    mark(139); fails=fails+check(t139(), 50509);
+    mark(140); fails=fails+check(t140(), 42);
+    mark(141); fails=fails+check(t141(), 4201);
+    mark(142); fails=fails+check(t142(), 55);
 
     print_str("done"); putchar(10);
     return fails > 0;
