@@ -1111,12 +1111,28 @@ static void gen_assign(Node* node) {
     // 基底・添え字の退避代入が対象ノードの子に埋め込まれ、右辺の
     // 読み取りは退避スロット読みで組み直されている。退避はアド
     // レス計算の中で走るため、この形だけはアドレス先行の順序を
-    // 保つ（複合代入の評価順そのものは従来どおり）
+    // 保つ（複合代入の評価順そのものは従来どおり）。ただし格納先は
+    // そのアドレスを使わず、右辺の評価後に対象の場所を辿り直して
+    // 再解決する（reresolve）。読み取りは右辺より前の値、格納は
+    // 右辺後の現在のコンテナへ、という複合代入の意味論のため
     if (node->opassign_hoisted) {
         gen_addr(node->left_child);
         gen(node->right_child);
         printf("pop rdi\n");
         printf("pop rax\n");
+        if (node->reresolve && (node->reresolve->kind == ND_INDEX
+                || node->reresolve->kind == ND_MEMBER)) {
+            // 格納先の再解決: 上で計算したアドレスは右辺評価の前の
+            // 基底で求めたものなので捨て、対象の場所を辿り直して
+            // 現在の基底からアドレスを計算し直す。右辺が対象の
+            // 配列を伸長・付け替えしていても、更新が現在の配列へ
+            // 届く（値を退避するのは、アドレス計算がレジスタを
+            // 使うため）
+            printf("push rdi\n");
+            gen_addr(node->reresolve);
+            printf("pop rax\n");
+            printf("pop rdi\n");
+        }
     } else {
         gen(node->right_child);
         gen_addr(node->left_child);

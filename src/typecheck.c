@@ -2282,6 +2282,205 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     return val_type;
 }
 
+// ---- 複合代入の格納先の再解決 ----
+// step 87 の退避形は対象の基底ポインタを右辺評価の前に退避するが、
+// 右辺の中で対象の配列が伸長（再配置）・付け替えされると、退避した
+// 基底は旧ブロックを指したままになり、更新が旧ブロックへ行って
+// 黙って失われる。そこで格納は、右辺評価の後にその場所（変数
+// スロット・メンバー・連鎖）を辿り直して現在の基底から行う
+// （gen_append が引数評価後にスロットから現在のポインタを読み直す
+// のと同じ考え方）。値の読み取りは従来どおり退避スロット経由で
+// 右辺評価の前に行い、添え字も従来どおり1回だけ評価して退避する。
+// 再解決に必要なのは「場所の辿り直し」だけなので、コンテナ式の
+// 中の添え字も全部退避代入に包んでおき、辿り直しはスロット読み
+// だけで組み立てる
+
+// コンテナ式の背骨（添え字・メンバーの連鎖）を辿り、各段の添え字を
+// 一時スロットへの退避代入に置き換える。背骨でない形（呼び出し・
+// 安全添え字など）に当たったら、そこから先は辿らない
+static void opassign_stash_spine(Node* e) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_INDEX) {
+        opassign_stash_spine(e->left_child);
+        Node* slot = create_node(ND_LVAR);
+        slot->offset = tc_temp_slot();
+        slot->tok = e->tok;
+        Node* assign = create_node(ND_ASSIGN);
+        assign->tok = e->tok;
+        // 対象コンテナの退避は場所の借用で、値の束縛ではない（step 87）
+        assign->no_bind_copy = true;
+        assign->left_child = slot;
+        assign->right_child = e->right_child;
+        e->right_child = assign;
+    } else if (e->kind == ND_MEMBER) {
+        opassign_stash_spine(e->left_child);
+    }
+}
+
+// 検査済みの場所の式から、現在の値を辿り直して読む読み木を作る。
+// 辿り直せない形（呼び出し結果・書き換え済みの段など）が背骨に
+// あれば NULL を返す
+static Node* opassign_reresolve_expr(Node* e) {
+    if (!e) {
+        return NULL;
+    }
+    switch (e->kind) {
+        case ND_LVAR:
+        case ND_CAPVAR: {
+            Node* n = create_node(e->kind);
+            n->offset = e->offset;
+            n->tok = e->tok;
+            n->type = e->type;
+            return n;
+        }
+        case ND_GVAR: {
+            Node* n = create_node(ND_GVAR);
+            n->name = e->name;
+            n->len = e->len;
+            n->tok = e->tok;
+            n->type = e->type;
+            return n;
+        }
+        case ND_MEMBER: {
+            Node* obj = opassign_reresolve_expr(e->left_child);
+            if (!obj) {
+                return NULL;
+            }
+            Node* n = create_node(ND_MEMBER);
+            n->name = e->name;
+            n->len = e->len;
+            n->offset = e->offset;
+            n->tok = e->tok;
+            n->type = e->type;
+            n->left_child = obj;
+            return n;
+        }
+        case ND_INDEX: {
+            // 添え字が退避代入に包まれた段だけ辿り直せる
+            Node* ia = e->right_child;
+            if (ia && ia->kind == ND_ASSIGN && ia->no_bind_copy
+                    && ia->left_child && ia->left_child->kind == ND_LVAR) {
+                Node* base = opassign_reresolve_expr(e->left_child);
+                if (!base) {
+                    return NULL;
+                }
+                Node* n = create_node(ND_INDEX);
+                n->tok = e->tok;
+                n->offset = e->offset;
+                n->type = e->type;
+                n->idx_trusted = e->idx_trusted;
+                n->left_child = base;
+                n->right_child = tc_slot_node(ia->left_child->offset,
+                        ia->right_child->type, e->tok);
+                return n;
+            }
+            // Pos 添え字の書き換え後の段: 右の子は Pos の成分取り出し
+            // （__getitem__ 呼び出し）で、レシーバは Pos の退避代入か
+            // 退避スロット読み。成分番号は定数なので、呼び出しごと
+            // 複写して辿り直せる（レシーバの退避代入はスロット読みに
+            // 置き換える。退避そのものは退避側の評価で済んでいる）
+            Node* gi = e->right_child;
+            if (gi && gi->kind == ND_MCALL && gi->func && gi->len == 11
+                    && !memcmp(gi->name, "__getitem__", 11)
+                    && gi->args && !gi->args->next && gi->args->kind == ND_NUM) {
+                Class* pk = gi->klass
+                    ? (gi->klass->origin ? gi->klass->origin : gi->klass) : NULL;
+                bool is_pos = pk && pk->len == 4
+                    && (!memcmp(pk->name, "Pos2", 4) || !memcmp(pk->name, "Pos3", 4));
+                Node* recv = gi->left_child;
+                Node* recv_read = NULL;
+                if (recv && recv->kind == ND_ASSIGN && recv->left_child
+                        && recv->left_child->kind == ND_LVAR) {
+                    recv_read = create_node(ND_LVAR);
+                    recv_read->offset = recv->left_child->offset;
+                    recv_read->tok = gi->tok;
+                    recv_read->type = recv->left_child->type
+                        ? recv->left_child->type : recv->type;
+                } else if (recv && recv->kind == ND_LVAR) {
+                    recv_read = create_node(ND_LVAR);
+                    recv_read->offset = recv->offset;
+                    recv_read->tok = gi->tok;
+                    recv_read->type = recv->type;
+                }
+                if (is_pos && recv_read) {
+                    Node* base = opassign_reresolve_expr(e->left_child);
+                    if (!base) {
+                        return NULL;
+                    }
+                    Node* call = create_node(ND_MCALL);
+                    call->name = gi->name;
+                    call->len = gi->len;
+                    call->func = gi->func;
+                    call->klass = gi->klass;
+                    call->tok = gi->tok;
+                    call->type = gi->type;
+                    call->left_child = recv_read;
+                    Node* num = create_number_node(gi->args->val);
+                    num->tok = gi->args->tok;
+                    num->type = &ty_int;
+                    call->args = num;
+                    Node* n = create_node(ND_INDEX);
+                    n->tok = e->tok;
+                    n->offset = e->offset;
+                    n->type = e->type;
+                    n->idx_trusted = e->idx_trusted;
+                    n->left_child = base;
+                    n->right_child = call;
+                    return n;
+                }
+            }
+            return NULL;
+        }
+        case ND_MCALL: {
+            // Dict の要素読み（__getitem__ への書き換え済み）だけは
+            // 格納時点でもう一度読み直せる。キーは退避済みで、Dict の
+            // 読みはその時点の要素を返すため、右辺が要素の配列を
+            // 伸長・付け替えしていても現在の配列が得られる。それ
+            // 以外の呼び出し（利用者クラスの __getitem__ を含む）は
+            // 再評価できないので対象外
+            Node* arg = e->args;
+            if (!e->func || e->len != 11 || memcmp(e->name, "__getitem__", 11)
+                    || !is_dict_class(e->klass)
+                    || !arg || arg->next || arg->kind != ND_ASSIGN
+                    || !arg->no_bind_copy || !arg->left_child
+                    || arg->left_child->kind != ND_LVAR) {
+                return NULL;
+            }
+            Node* recv = opassign_reresolve_expr(e->left_child);
+            if (!recv) {
+                return NULL;
+            }
+            Node* n = create_node(ND_MCALL);
+            n->name = e->name;
+            n->len = e->len;
+            n->func = e->func;
+            n->klass = e->klass;
+            n->tok = e->tok;
+            n->type = e->type;
+            n->left_child = recv;
+            n->args = tc_slot_node(arg->left_child->offset,
+                    arg->right_child->type, e->tok);
+            return n;
+        }
+        default:
+            return NULL;
+    }
+}
+
+// 対象の基底の退避代入から、格納時点のコンテナ値を読む読み木を
+// 作る。背骨を辿り直せなければ、退避スロットの値（右辺評価の前の
+// 基底）をそのまま使う従来の形に落とす
+static Node* opassign_reresolve_base(Node* base_assign) {
+    Node* c = base_assign->right_child;
+    Node* r = opassign_reresolve_expr(c);
+    if (r) {
+        return r;
+    }
+    return tc_slot_node(base_assign->left_child->offset, c->type, base_assign->tok);
+}
+
 static Type* check_assign(Node* node) {
     // 借用引数（step 106）: 読み取り専用の引数を根に持つ場所への
     // 代入は、要素への代入・付け替えとも禁止する。右辺の検査より
@@ -2330,6 +2529,10 @@ static Type* check_assign(Node* node) {
             base_assign->no_bind_copy = true;
             base_assign->left_child = base_slot;
             base_assign->right_child = lhs0->left_child;
+            // 格納先の再解決に備え、コンテナ式の中の添え字も全部
+            // 退避代入に包んでおく（辿り直しはスロット読みだけで
+            // 組み立てるため）
+            opassign_stash_spine(base_assign->right_child);
             check_node(base_assign);
             Node* base_read = create_node(ND_LVAR);
             base_read->offset = base_off;
@@ -2339,12 +2542,13 @@ static Type* check_assign(Node* node) {
             read->offset = lhs0->offset;
             read->left_child = base_read;
             lhs0->left_child = base_assign;
+            Node* idx_assign = NULL;
+            int idx_off = base_off + 8;
             if (lhs0->kind == ND_INDEX) {
-                int idx_off = base_off + 8;
                 Node* idx_slot = create_node(ND_LVAR);
                 idx_slot->offset = idx_off;
                 idx_slot->tok = lhs0->tok;
-                Node* idx_assign = create_node(ND_ASSIGN);
+                idx_assign = create_node(ND_ASSIGN);
                 idx_assign->tok = lhs0->tok;
                 idx_assign->no_bind_copy = true;
                 idx_assign->left_child = idx_slot;
@@ -2358,6 +2562,25 @@ static Type* check_assign(Node* node) {
             } else {
                 read->name = lhs0->name;
                 read->len = lhs0->len;
+            }
+            // 格納先の再解決用の読み木: 対象の場所を、退避済みの
+            // 添え字スロット読みで辿り直す形。コード生成は右辺の
+            // 評価後にこの木でアドレスを計算し直す。検査を通して
+            // Pos 添え字の書き換えや型の確定も済ませておく
+            {
+                Node* rr = create_node(lhs0->kind);
+                rr->tok = lhs0->tok;
+                rr->offset = lhs0->offset;
+                rr->left_child = opassign_reresolve_base(base_assign);
+                if (lhs0->kind == ND_INDEX) {
+                    rr->right_child = tc_slot_node(idx_off,
+                            idx_assign->right_child->type, lhs0->tok);
+                } else {
+                    rr->name = lhs0->name;
+                    rr->len = lhs0->len;
+                }
+                check_node(rr);
+                node->reresolve = rr;
             }
             node->right_child->left_child = read;
             // 退避代入は対象のアドレス計算の中で走る形になった。
