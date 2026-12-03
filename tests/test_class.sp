@@ -2498,6 +2498,250 @@ def t158() {
     return a[0].v + a[1].v;
 }
 
+// ---- step 126: 場所の置換ドロップ（126a）と Dict append 融合（126b） ----
+
+class B126 {
+    f: [int];
+    def __init__(self) {
+        self.f = [];
+    }
+}
+
+def t159() {
+    // Dict スロットの上書きで追い出される旧値が落ちる（126a）。
+    // 漏れ自体は test.sh の one_leak_test が上限付きで見る
+    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    i@100:
+        d["k"] = [i; 3];
+    return d["k"].len * 1000 + d["k"][0] + d["k"][2];
+}
+
+def t160() {
+    // フィールドの上書きで追い出される旧値が落ちる（126a）
+    b = B126();
+    i@100:
+        b.f = [i; 2];
+    return b.f.len * 100 + b.f[0];
+}
+
+def t161() {
+    // 自己代入で壊れない（126a）: フィールドと Dict スロット
+    b = B126();
+    b.f = [1, 2, 3];
+    i@50:
+        b.f = b.f;
+    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    d["k"] = [4, 5];
+    i@50:
+        d["k"] = d["k"];
+    return b.f.len * 100 + b.f[2] * 10 + d["k"].len + d["k"][1];
+}
+
+class H126 {
+    a: [int];
+    def __init__(self) {
+        self.a = [];
+    }
+    def grow(self, n: int) {
+        i@n:
+            self.a.append(i);
+    }
+}
+
+def t162() {
+    // フィールドの配列への append の成長で旧バッキングが
+    // 落ちる（126a。Heap の伸長と同じ形）
+    h = H126();
+    h.grow(1000);
+    s = 0;
+    i@1000:
+        s += h.a[i];
+    return s;
+}
+
+def t163() {
+    // 一時配列（getitem のコピー）からの要素束縛で一時値が
+    // 落ちる（126a の hoist 切り分け）
+    d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; });
+    i@100:
+        d["k"].append((i, i * 2));
+    s = 0;
+    i@100:
+        p = d["k"][i];
+        s += p.y;
+    return s;
+}
+
+class I126 {
+    v: int;
+    def __init__(self, v: int) {
+        self.v = v;
+    }
+}
+
+class O126 {
+    inst: I126;
+    arr: [int];
+    n: int;
+    def __init__(self) {
+        self.inst = I126(42);
+        self.arr = [5, 6, 7];
+        self.n = 11;
+    }
+}
+
+def f126_outer() -> O126 {
+    return O126();
+}
+
+def t164() {
+    // 一時オブジェクトからのフィールド読み（126a）: クラス
+    // 参照・スカラー・配列（複製）とも、結果を確保すれば
+    // 基底を生かし続けなくてよい
+    p = f126_outer().inst;
+    a = f126_outer().arr;
+    return p.v * 1000 + f126_outer().n * 10 + a[1];
+}
+
+def t165() {
+    // 値セマンティクスの不変条件: 読み出したコピーを書き換
+    // えても格納値は変わらない。融合 append の後も同じ
+    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    j@5:
+        d["k"].append(j);
+    x = d["k"];
+    x[0] = 99;
+    x.append(7);
+    return d["k"][0] * 100 + d["k"].len;
+}
+
+def t166() {
+    // イテレータの捕捉: 要素の __iter__ は従来形（コピーの
+    // 上）で得るため、後の append は反復に見えない
+    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    j@3:
+        d["k"].append(j + 1);
+    it = d["k"].__iter__();
+    d["k"].append(99);
+    s = 0;
+    while (it.__has_next__()) {
+        s = s * 10 + it.__next__();
+    }
+    return s * 100 + d["k"].len;
+}
+
+g126 = Dict<str, [int]>(fn() -> [int] { return []; });
+
+def f126_side() -> int {
+    g126["k"].append(1);
+    return 2;
+}
+
+def t167() {
+    // 融合のゲート: 引数の中の呼び出しが同じキーへ書く形は
+    // 従来形（スナップショット→公開）になる。[0] へ 1 が
+    // 入ってから 2 が公開されるのではなく、[0, 2] になる
+    g126["k"] = [0];
+    g126["k"].append(f126_side());
+    return g126["k"].len * 100 + g126["k"][0] * 10 + g126["k"][1];
+}
+
+def t168() {
+    // 融合: ミス＋工場と複数キー
+    d = Dict<str, [int]>(fn() -> [int] { return [7]; });
+    d["a"].append(1);
+    d["b"].append(2);
+    d["a"].append(3);
+    return d["a"].len * 1000 + d["b"].len * 100 + d["a"][0] * 10 + d["a"][2];
+}
+
+def f126_inner() -> Dict<str, [int]> {
+    return Dict<str, [int]>(fn() -> [int] { return []; });
+}
+
+def t169() {
+    // 融合: 入れ子の Dict の要素への append と、戻り値
+    // （新しい長さ）
+    d = Dict<str, Dict<str, [int]>>(f126_inner);
+    n = d["a"]["b"].append(5);
+    m = d["a"]["b"].append(6);
+    return n * 1000 + m * 100 + d["a"]["b"][0] * 10 + d["a"]["b"][1];
+}
+
+def t170() {
+    // 借用ループの本体でのフィールド付け替え・append は
+    // ピンの対象（反復が読んでいるブロックを解放しない）
+    b = B126();
+    b.f = [1, 2, 3];
+    s = 0;
+    n = 0;
+    for x in b.f {
+        s += x;
+        n += 1;
+        if (n == 1) {
+            b.f = [10, 20, 30, 40];
+        }
+    }
+    s2 = 0;
+    for y in b.f {
+        s2 += y;
+        if (y == 10) {
+            b.f.append(50);
+        }
+    }
+    return s * 10000 + n * 1000 + s2 * 10 + b.f.len;
+}
+
+def f126_mk() -> [Pos2] {
+    return [(10, 1), (20, 2), (30, 3)];
+}
+
+def t171() {
+    // 安全添え字の一時基底（ヒット・ミス・負の添え字と
+    // bool 形）
+    r = 0;
+    if (f126_mk()?[1] == (20, 2)) {
+        r += 1;
+    }
+    if (f126_mk()?[7] == (20, 2)) {
+        r += 100;
+    }
+    if (f126_mk()?[0 - 1] == (10, 1)) {
+        r += 10000;
+    }
+    x = f126_mk()?[2];
+    if (x) {
+        r += 10;
+    }
+    return r;
+}
+
+def t172() {
+    // [char] 値への融合 append（要素サイズ1バイトの形）
+    d = Dict<str, [char]>(fn() -> [char] { return []; });
+    d["k"].append(97);
+    d["k"].append(98);
+    return d["k"].len * 100 + d["k"][0];
+}
+
+g126box = B126();
+
+def t173() {
+    // グローバルオブジェクトのフィールド上書き（126a）
+    i@50:
+        g126box.f = [i; 2];
+    return g126box.f.len * 100 + g126box.f[0];
+}
+
+def t174() {
+    // 融合の引数が配列リテラルの中の構築（自明な __init__）
+    // でも効き、値が正しい
+    d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; });
+    i@50:
+        d["k"].append((i, i + 1));
+    return d["k"].len * 1000 + d["k"][49].x + d["k"][49].y;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -2658,6 +2902,22 @@ def main() {
     mark(156); fails=fails+check(t156(), 5);
     mark(157); fails=fails+check(t157(), 5);
     mark(158); fails=fails+check(t158(), 7);
+    mark(159); fails=fails+check(t159(), 3198);
+    mark(160); fails=fails+check(t160(), 299);
+    mark(161); fails=fails+check(t161(), 337);
+    mark(162); fails=fails+check(t162(), 499500);
+    mark(163); fails=fails+check(t163(), 9900);
+    mark(164); fails=fails+check(t164(), 42116);
+    mark(165); fails=fails+check(t165(), 5);
+    mark(166); fails=fails+check(t166(), 12304);
+    mark(167); fails=fails+check(t167(), 202);
+    mark(168); fails=fails+check(t168(), 3273);
+    mark(169); fails=fails+check(t169(), 1256);
+    mark(170); fails=fails+check(t170(), 64005);
+    mark(171); fails=fails+check(t171(), 11);
+    mark(172); fails=fails+check(t172(), 297);
+    mark(173); fails=fails+check(t173(), 249);
+    mark(174); fails=fails+check(t174(), 50099);
 
     print_str("done"); putchar(10);
     return fails > 0;
