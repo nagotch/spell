@@ -12271,6 +12271,9 @@ struct GenBind {
     Node* assign;         // ND_ASSIGN
     GenHolder* holder;
     bool is_gen;
+    // 束縛された生成が、束縛式の値として格納位置へそのまま流れ
+    // る形（[(x = C(5)); n] など）。格納の直後にフラグを落とす
+    bool escape_after;
     GenBind* next;
 };
 
@@ -12828,6 +12831,97 @@ static void gen_add_clear(GenScan* gs, Node* node, GenHolder* h) {
 static void gen_scan_expr(Node* e, GenScan* gs);
 static void gen_scan_list(Node* n, GenScan* gs);
 static void gen_scan_place(Node* e, GenScan* gs);
+static void gen_scan_store_value(Node* e, GenScan* gs);
+static bool gen_bare_read(Node* e, GenScan* gs, bool store_pos);
+
+// 束縛されたばかりの生成が、束縛式の値として格納位置へそのまま
+// 流れる場合の記録。対象保持者のこの束縛は「束縛直後にエスケー
+// プ」として印を付け、注釈側で gen_arm を落とす（格納の直後に
+// フラグを 0 にする）。束縛記録が無い形（multi_bind で失格した
+// 保持者など）は、保持者側の has_escape だけで保守側に倒れる。
+// 一致する記録は全てに印を付ける: 書き換え後の呼び出しノードは
+// args と right_child の両方から同じ子に届くため（rewrite_to_mcall
+// は args = right_child とし、right_child を消さない）、走査1は
+// 同じ束縛を複数件記録しうる。1件だけに印を付けると、注釈側で
+// 印の無い記録が gen_arm を上書きしてしまう
+static void gen_mark_bind_escape(GenScan* gs, Node* assign,
+        GenHolder* h) {
+    h->has_escape = true;
+    for (GenBind* b = gs->binds; b; b = b->next) {
+        if (b->assign == assign && b->holder == h) {
+            b->escape_after = true;
+        }
+    }
+}
+
+// 式が「置かれた位置へ値をそのまま届ける」形か（束縛式・
+// ブロック・条件式）。summary_scan_expr / owned_scan_expr が
+// escape_pos を伝播させる形と対応する
+static bool gen_is_value_form(Node* e) {
+    return e && (e->kind == ND_ASSIGN || e->kind == ND_BLOCK
+        || e->kind == ND_IF);
+}
+
+// 格納位置（fill・配列リテラルの要素・append の引数・矢印の値・
+// 保持する呼び出しの引数など）に置かれた式の走査。その位置へ
+// 届いた値はヒープ側へ格納されるため、保持変数の素読みは
+// エスケープとして扱い、値を届ける複合形（束縛式・ブロック・
+// 条件式）の中へも格納の文脈を伝播させる。素読みだけを特別
+// 扱いして複合形を通常走査に落とすと、束縛式が束縛した新規
+// 生成が格納で落ちず、束縛先の死亡処理で解放されてしまう
+static void gen_scan_store_value(Node* e, GenScan* gs) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LVAR || e->kind == ND_GVAR) {
+        gen_bare_read(e, gs, true);
+        return;
+    }
+    if (e->kind == ND_ASSIGN) {
+        Node* t = e->left_child;
+        Node* rhs = e->right_child;
+        if (t && t->kind == ND_LVAR && !t->name) {
+            // コンパイラの一時スロットへの退避束縛は、透過性解析
+            // が読みの位置を別途分類しているため通常走査に任せる
+            gen_scan_expr(e, gs);
+            return;
+        }
+        gen_scan_place(t, gs);
+        gen_scan_store_value(rhs, gs);
+        // 束縛されたばかりの生成がそのまま格納へ流れる形:
+        // 対象保持者のこの束縛に印を付ける
+        if (rhs && t && (t->kind == ND_LVAR || t->kind == ND_GVAR)
+                && gen_is_generation_expr(rhs)) {
+            GenHolder* h = gen_holder_of_read(gs, t);
+            if (h) {
+                gen_mark_bind_escape(gs, e, h);
+            }
+        }
+        return;
+    }
+    if (e->kind == ND_BLOCK) {
+        // ブロックの値は最後の文の値（summary / owned と同じ）
+        Node* last = e->body;
+        if (!last) {
+            return;
+        }
+        while (last->next) {
+            last = last->next;
+        }
+        for (Node* s = e->body; s != last; s = s->next) {
+            gen_scan_expr(s, gs);
+        }
+        gen_scan_store_value(last, gs);
+        return;
+    }
+    if (e->kind == ND_IF) {
+        gen_scan_expr(e->cond, gs);
+        gen_scan_store_value(e->then, gs);
+        gen_scan_store_value(e->els, gs);
+        return;
+    }
+    gen_scan_expr(e, gs);
+}
 
 // 素の保持変数読み取りが値位置に現れた場合の処理。
 // store_pos ならエスケープ（フラグを落とす）
@@ -12927,6 +13021,23 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
                 if (!self_bind && !stash) {
                     gen_bare_read(rhs, gs, true);
                 }
+            } else if (gen_is_value_form(rhs)) {
+                // 束縛式・ブロック・条件式が値を届ける形では、
+                // 届いた値がこの束縛先へ別名として入る（格納と
+                // 同じ）ため、格納の文脈で辿る。透過な一時
+                // スロットへの退避だけは例外として通常走査に
+                // 任せる（対象自身への束縛にあたる例外は、
+                // 届ける側の内側の束縛ごとに判定される）
+                Node* t = e->left_child;
+                bool stash = t->kind == ND_LVAR && !t->name
+                    && gs->temps
+                    && gen_temp_find(gs->temps, t->offset)
+                    && gen_temp_find(gs->temps, t->offset)->transparent;
+                if (stash) {
+                    gen_scan_expr(rhs, gs);
+                } else {
+                    gen_scan_store_value(rhs, gs);
+                }
             } else {
                 gen_scan_expr(rhs, gs);
             }
@@ -12947,6 +13058,14 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
                     return;
                 }
             }
+            if (gen_is_value_form(c)) {
+                // 束縛式などが届ける値を返す形: 届いた生成は
+                // 呼び出し側へ渡るため、この関数では解放しない
+                // （素読みの移転候補にはせず、保守側の格納扱い
+                // にする）
+                gen_scan_store_value(c, gs);
+                return;
+            }
             gen_scan_expr(c, gs);
             return;
         }
@@ -12957,6 +13076,11 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
                 Node* r = e->left_child;
                 if (r && (r->kind == ND_LVAR || r->kind == ND_GVAR)) {
                     gen_bare_read(r, gs, call_addr_escapes(e, -1));
+                } else if (r && call_addr_escapes(e, -1)
+                        && gen_is_value_form(r)) {
+                    // 保持するメソッドのレシーバに、束縛式などが
+                    // 届ける値を渡す形は格納と同じ扱い
+                    gen_scan_store_value(r, gs);
                 } else {
                     gen_scan_expr(r, gs);
                 }
@@ -12967,6 +13091,11 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
             for (Node* a = e->args; a; a = a->next, ai++) {
                 if (a->kind == ND_LVAR || a->kind == ND_GVAR) {
                     gen_bare_read(a, gs, call_addr_escapes(e, ai));
+                } else if (call_addr_escapes(e, ai)
+                        && gen_is_value_form(a)) {
+                    // 保持する呼び出しの引数に、束縛式などが
+                    // 届ける値を渡す形は格納と同じ扱い
+                    gen_scan_store_value(a, gs);
                 } else {
                     gen_scan_expr(a, gs);
                 }
@@ -12975,35 +13104,21 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
         }
         case ND_APPEND: {
             gen_scan_place(e->left_child, gs);
-            Node* a = e->args;
-            if (a && (a->kind == ND_LVAR || a->kind == ND_GVAR)) {
-                gen_bare_read(a, gs, true);
-            } else {
-                gen_scan_expr(a, gs);
-            }
+            gen_scan_store_value(e->args, gs);
             return;
         }
         case ND_ARRAY: {
             for (Node* a = e->body; a; a = a->next) {
-                if (a->kind == ND_LVAR || a->kind == ND_GVAR) {
-                    gen_bare_read(a, gs, true);
-                } else {
-                    gen_scan_expr(a, gs);
-                }
+                gen_scan_store_value(a, gs);
             }
             return;
         }
         case ND_NEWARRAY: {
             // fill は全スロットで共有される格納（step 125 時点の
-            // 意味論）なので、保持変数の素読みはエスケープとして
-            // フラグを落とす。個数側は通常の式走査（生成の読みは
-            // 呼び出し側の規則で処理される）
-            Node* fill = e->left_child;
-            if (fill && (fill->kind == ND_LVAR || fill->kind == ND_GVAR)) {
-                gen_bare_read(fill, gs, true);
-            } else {
-                gen_scan_expr(fill, gs);
-            }
+            // 意味論）なので、届いた値はエスケープとして扱う。
+            // 個数側は通常の式走査（生成の読みは呼び出し側の
+            // 規則で処理される）
+            gen_scan_store_value(e->left_child, gs);
             gen_scan_expr(e->right_child, gs);
             return;
         }
@@ -13020,20 +13135,10 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
         }
         case ND_ARROW_L:
             gen_scan_place(e->left_child, gs);
-            if (e->right_child && (e->right_child->kind == ND_LVAR
-                    || e->right_child->kind == ND_GVAR)) {
-                gen_bare_read(e->right_child, gs, true);
-            } else {
-                gen_scan_expr(e->right_child, gs);
-            }
+            gen_scan_store_value(e->right_child, gs);
             return;
         case ND_ARROW_R:
-            if (e->left_child && (e->left_child->kind == ND_LVAR
-                    || e->left_child->kind == ND_GVAR)) {
-                gen_bare_read(e->left_child, gs, true);
-            } else {
-                gen_scan_expr(e->left_child, gs);
-            }
+            gen_scan_store_value(e->left_child, gs);
             gen_scan_place(e->right_child, gs);
             return;
         case ND_LAMBDA: {
@@ -13342,8 +13447,10 @@ static void gen_analysis_fn(Function* fn) {
         }
         b->assign->gen_old = true;
         b->assign->gen_flag_off = b->holder->flag_off;
+        // escape_after の束縛は、生成を束縛しても格納の直後に
+        // フラグが落ちるため、最初から arm しない（gen_arm = 2）
         b->assign->gen_arm = b->holder->flag_off
-            ? (b->is_gen ? 1 : 2) : 0;
+            ? ((b->is_gen && !b->escape_after) ? 1 : 2) : 0;
     }
     // エスケープ読み取りへの注釈
     for (GenClearSite* s = gs.clears; s; s = s->next) {
