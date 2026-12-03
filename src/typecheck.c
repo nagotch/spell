@@ -874,6 +874,13 @@ static Type* check_array_arith(Node* node, Type* lt, Type* rt) {
         Function* method = resolve_method_soft(node, class_of(lt), "__add__", 7, margs, 1, &merr);
         Type* result = merr ? &ty_unknown : rewrite_to_mcall(node, lt, rt, "__add__", 7, method);
         if (result->kind == TY_UNKNOWN) { result = lt; }
+        // 両辺とも空リテラル由来で要素型に不明を含むなら、実体化
+        // で既定化された戻り型ではなく被演算子の型をそのまま返し、
+        // 不明を残す（fill形 [fill; n] と同じ扱い。期待型のある
+        // 場所では adopt や緩い照合が不明を埋める）。片方だけが
+        // 不明を含む場合は、確定している側が要素型を決めるので
+        // 従来どおりメソッドの戻り型を使う
+        else if (type_has_unknown(lt) && rt->kind == TY_ARRAY && type_has_unknown(rt)) { result = lt; }
         return result;
     }
     if (node->op.binop == OP_MUL) {
@@ -885,6 +892,13 @@ static Type* check_array_arith(Node* node, Type* lt, Type* rt) {
         Function* method = resolve_method_soft(node, class_of(lt), "__mul__", 7, margs, 1, &merr);
         Type* result = merr ? &ty_unknown : rewrite_to_mcall(node, lt, rt, "__mul__", 7, method);
         if (result->kind == TY_UNKNOWN) { result = lt; }
+        // 被演算子が空リテラル由来で要素型に不明を含むなら、実体
+        // 化で既定化された戻り型ではなく被演算子の型をそのまま
+        // 返し、不明を残す（fill形 [fill; n] と同じ扱い。期待型の
+        // ある場所では adopt や緩い照合が不明を埋める）。不明を
+        // 含まない場合（[[0]] * n 等）は従来どおりで、本物の型の
+        // 不一致はそのままエラーになる
+        else if (type_has_unknown(lt)) { result = lt; }
         return result;
     }
     error_node(node, "`%s`型の値に演算子`%s`は使えません", type_text(lt), op_text(node->op.binop));
