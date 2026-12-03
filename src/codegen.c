@@ -3904,6 +3904,110 @@ static bool line_is(const char* line, int len, const char* text) {
     return len == tl && !memcmp(line, text, tl);
 }
 
+// ---- step 133: `mov rax, <imm>` + `push rax` → `push <imm>` ----
+//
+// リテラルの push は、生成モデルでは「左辺の値を rax に入れて退避」
+// の形で現れる。push の後ろでは rax は次の部分式の作業レジスタに
+// 戻るため、rax の即値を直接 push しても観測は変わらない。ただし
+// それは「push の後ろで、rax が読まれる前に必ず上書きされる」場合
+// に限るので、後続の行を走査して確認できた場合だけ置き換える。
+// ラベル（別経路の合流点）・ジャンプ・ret・call・rax を読む行に
+// 当たったら諦める（call が中止条件の理由は rax_clobbered_before_read
+// のコメント参照）。push の即値は32ビット符号拡張なので、即値が
+// 32ビットに収まる場合だけが対象
+
+// (line, len) の範囲に "rax" の部分文字列があるか
+static bool range_mentions_rax(const char* line, int len) {
+    for (int i = 0; i + 3 <= len; i++) {
+        if (!memcmp(line + i, "rax", 3)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 行が `mov rax, <整数>` だけなら true を返し、即値テキストを返す
+static bool parse_mov_rax_imm(const char* line, int len, char* imm) {
+    if (len <= 9 || memcmp(line, "mov rax, ", 9)) {
+        return false;
+    }
+    int i = 9;
+    int j = 0;
+    if (i < len && line[i] == '-') {
+        imm[j++] = '-';
+        i++;
+    }
+    bool any_digit = false;
+    while (i < len && line[i] >= '0' && line[i] <= '9') {
+        if (j >= 24) {
+            return false;
+        }
+        imm[j++] = line[i++];
+        any_digit = true;
+    }
+    if (!any_digit || i != len) {
+        return false;
+    }
+    imm[j] = '\0';
+    // strtol は範囲外を LONG_MAX / LONG_MIN に丸めるので、32ビット
+    // に収まらないもの（丸められたものを含む）は弾ける
+    long v = strtol(imm, NULL, 10);
+    return v >= INT32_MIN && v <= INT32_MAX;
+}
+
+// p 以降の行を走査し、rax が「読まれる前に上書きされる」ことが
+// 確実なら true を返す
+static bool rax_clobbered_before_read(const char* p) {
+    for (int n = 0; n < 256; n++) {
+        if (!*p) {
+            return false;
+        }
+        const char* nl = strchr(p, '\n');
+        int len = nl ? (int)(nl - p) : (int)strlen(p);
+        if (len == 0) {
+            return false;
+        }
+        // ラベル定義とディレクティブ: 別経路が合流し得るので中止
+        if (p[len - 1] == ':' || p[0] == '.') {
+            return false;
+        }
+        // ジャンプと ret: 制御が移るので中止
+        if (p[0] == 'j' || line_is(p, len, "ret")) {
+            return false;
+        }
+        // call は中止する。caller-saved は「壊してよい」であって
+        // 「必ず壊す」ではないため、rax を保存する被呼び出し（空に
+        // 近い void 関数など）を挟むと、変換後の rax 読みが変換前と
+        // 違う値を観測し得る。可変長呼び出しでは直前に mov rax, 0
+        // が出るので、その場合は先にそちらで検出される
+        if (len > 5 && !memcmp(p, "call ", 5)) {
+            return false;
+        }
+        // rax への単純な書き込み（オペランドが rax を読まない形）
+        if (len > 9 && !memcmp(p, "mov rax, ", 9)
+                && !range_mentions_rax(p + 9, len - 9)) {
+            return true;
+        }
+        if (line_is(p, len, "xor rax, rax")) {
+            return true;
+        }
+        {
+            bool is_push;
+            char reg[16];
+            if (parse_push_pop(p, len, &is_push, reg) && !is_push
+                    && !strcmp(reg, "rax")) {
+                return true;
+            }
+        }
+        // それ以外で rax に触れる行は読みの可能性があるので中止
+        if (range_mentions_rax(p, len)) {
+            return false;
+        }
+        p = nl ? nl + 1 : p + len;
+    }
+    return false;
+}
+
 char* peephole_asm(char* src) {
     int cap = (int)strlen(src) + 64;
     char* out = malloc(cap);
@@ -3947,6 +4051,42 @@ char* peephole_asm(char* src) {
         } else if (line_is(p, len, ".data") || line_is(p, len, ".bss")
                    || (len >= 8 && !memcmp(p, ".section", 8))) {
             in_text = false;
+        }
+        if (in_text) {
+            // step 133: `mov rax, <imm>` の直後が `push rax` で、その
+            // 後ろで rax が読まれる前に上書きされることが確認でき
+            // れば、`push <imm>` の1行に畳む
+            char imm[32];
+            if (parse_mov_rax_imm(p, len, imm) && nl) {
+                const char* np = nl + 1;
+                const char* nnl = strchr(np, '\n');
+                int nlen = nnl ? (int)(nnl - np) : (int)strlen(np);
+                bool npush;
+                char nreg[16];
+                // push の直後が pop rax なら、既存の push/pop 相殺
+                // （mov だけが残る）が勝るので、そちらに譲る
+                bool next_is_pop_rax = false;
+                if (nnl) {
+                    const char* ap = nnl + 1;
+                    const char* anl = strchr(ap, '\n');
+                    int alen = anl ? (int)(anl - ap) : (int)strlen(ap);
+                    bool apush;
+                    char areg[16];
+                    if (parse_push_pop(ap, alen, &apush, areg) && !apush
+                            && !strcmp(areg, "rax")) {
+                        next_is_pop_rax = true;
+                    }
+                }
+                if (!next_is_pop_rax
+                        && parse_push_pop(np, nlen, &npush, nreg) && npush
+                        && !strcmp(nreg, "rax")
+                        && rax_clobbered_before_read(nnl ? nnl + 1 : np + nlen)) {
+                    out_len += snprintf(out + out_len, cap - out_len,
+                                        "push %s\n", imm);
+                    p = nnl ? nnl + 1 : np + nlen;
+                    continue;
+                }
+            }
         }
         if (is_pp && is_push) {
             // 次の行との組み合わせに備えて保留する
@@ -4352,6 +4492,37 @@ char* asm_shorten_labels(char* src) {
 
 // ---- 関数ごとの出力 ----
 
+// 文が「必ず関数から戻る」かどうかの保守的な判定（step 133）。
+// 真と判定した文より後ろへ制御が落ちることは決してないので、本体
+// 末尾にそういう文がある関数は、素抜け前提の暗黙エピローグ（終了時
+// ドロップ・レジスタ復元・mov rsp, rbp / pop rbp / ret）を丸ごと
+// 省ける。判定は確実な形だけに限る:
+//   - return 文
+//   - 本体のどれか1つでも必ず戻るブロック（そこから先へは進まない）
+//   - else があり、両腕とも必ず戻る if
+// ループや式文など、それ以外は全て「落ち得る」として扱う
+static bool stmt_always_returns(Node* node) {
+    if (!node) {
+        return false;
+    }
+    switch (node->kind) {
+        case ND_RETURN:
+            return true;
+        case ND_BLOCK:
+            for (Node* s = node->body; s; s = s->next) {
+                if (stmt_always_returns(s)) {
+                    return true;
+                }
+            }
+            return false;
+        case ND_IF:
+            return node->els && stmt_always_returns(node->then)
+                && stmt_always_returns(node->els);
+        default:
+            return false;
+    }
+}
+
 void codegen(Function* prog) {
     mark_reachable(prog);
     // グローバルの昇格（step 113）: プログラム全体のアクセス元を
@@ -4570,12 +4741,24 @@ void codegen(Function* prog) {
             print_global_ref(cg_regvars[i].glen, cg_regvars[i].gname);
             printf("\n");
         }
+        // step 133: 本体のどこかで必ず関数から戻る文があれば、そこ
+        // から先の文も素抜け経路も到達不能なので、素抜け前提の後始
+        // 末（終了時ドロップ・main の 0 返し・レジスタ復元・エピ
+        // ローグ）は丸ごと出さない。戻り経路側の終了時ドロップは
+        // 各 return が gen_rax_return で済ませている
+        bool tail_dead = false;
+        for (Node* s = prog->body; s; s = s->next) {
+            if (stmt_always_returns(s)) {
+                tail_dead = true;
+                break;
+            }
+        }
         Node* tail = prog->body;
         while (tail) {
             gen_discard(tail);
             tail = tail->next;
         }
-        if (prog->drop_vars) {
+        if (!tail_dead && prog->drop_vars) {
             // 末尾まで落ちた場合の終了時ドロップ（step 101）。
             // 暗黙リターン（本体の最後の文の値が戻り値になる）では
             // その値が rax に残っている。emit_exit_drops は呼び出し
@@ -4587,15 +4770,17 @@ void codegen(Function* prog) {
             emit_exit_drops(prog);
             emit_pop("rax");
         }
-        if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
-            // C の main と同じく、末尾まで落ちたら 0 を返す。return 文は
-            // 独自のエピローグを持つので、ここは到達しない経路には影響しない
-            printf("mov rax, 0\n");
+        if (!tail_dead) {
+            if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+                // C の main と同じく、末尾まで落ちたら 0 を返す。return 文は
+                // 独自のエピローグを持つので、ここは到達しない経路には影響しない
+                printf("mov rax, 0\n");
+            }
+            emit_restore_regs();
+            emit_mov_rsp_rbp();
+            emit_pop("rbp");
+            printf("ret\n");
         }
-        emit_restore_regs();
-        emit_mov_rsp_rbp();
-        emit_pop("rbp");
-        printf("ret\n");
         prog = prog->next;
     }
     emit_runtime_helpers(cg_used_builtins);
