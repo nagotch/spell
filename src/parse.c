@@ -1055,15 +1055,26 @@ static bool token_starts_line(Token* tok) {
 // 内側の文（if の本体の末尾にある for など）が、外側の文の else を
 // 横取りしてしまうのを防ぐためのもの。波括弧ブロックの中と
 // トップレベルではインデントは意味を持たないため、段は -1（無条件）
-// として積む
+// として積む。
+// 積む値の符号化:
+//   0以上: ブロック形 suite の段。行頭の else は段が一致するときだけ付く
+//   -1: 無条件（波括弧ブロックの中）
+//   -2以下: 1行形 suite の境界。-(頭の行の段 + 2) で表す。1行形の
+//     中の文は頭と同じ行にあって自分自身の段を持たないため、行頭の
+//     else がその文に付くのは、頭の行の段より深いときだけとする
+//     （頭の行の段以下にある else は、頭の文＝外側の文のもの）
 #define BLOCK_CTX_MAX 256
 static int block_ctx_stack[BLOCK_CTX_MAX];
 static int block_ctx_depth = 0;
 
 static void block_ctx_push(int indent) {
-    if (block_ctx_depth < BLOCK_CTX_MAX) {
-        block_ctx_stack[block_ctx_depth++] = indent;
+    if (block_ctx_depth >= BLOCK_CTX_MAX) {
+        // 上限を超えて無言で積めないと、pop だけが走って外側の文脈を
+        // 壊してしまう。256段の入れ子は実在しないため、内部エラーで
+        // 止める
+        error_internal("ブロック文脈の入れ子が上限（%d段）を超えました", BLOCK_CTX_MAX);
     }
+    block_ctx_stack[block_ctx_depth++] = indent;
 }
 
 static void block_ctx_pop(void) {
@@ -1081,11 +1092,16 @@ static bool else_attaches_here(Token* tok) {
         return true;
     }
     int ind = block_ctx_stack[block_ctx_depth - 1];
-    if (ind < 0) {
+    if (ind == -1) {
         return true;
     }
     if (!token_starts_line(tok)) {
         return true;
+    }
+    if (ind < -1) {
+        // 1行形 suite の中: 頭の行の段より深い else だけが内側の文の
+        // もの。頭の行の段以下は外側の文のものなので付けずに残す
+        return line_indent_of(tok) > -ind - 2;
     }
     return line_indent_of(tok) == ind;
 }
@@ -1149,7 +1165,14 @@ static Node* suite_body(Token* hdr) {
         if (token->kind == TK_EOF || token_is_char(token, '}') || token_is_char(token, ';')) {
             error_at(token_start(colon), token_end(colon), "`:`の後に文がありません");
         }
-        return stmt();
+        // 1行形でも文脈を積む: 中の文は頭と同じ行にあり自分の段を
+        // 持たないため、頭の行の段を境界として積む（else の判定は
+        // else_attaches_here）。積まないと、中の文が開くブロックの
+        // 後に来る外側の else を、中の文が横取りしてしまう
+        block_ctx_push(-(line_indent_of(hdr) + 2));
+        Node* s = stmt();
+        block_ctx_pop();
+        return s;
     }
     if (token->kind == TK_EOF) {
         error_at(token_start(colon), token_end(colon), "`:`の後に文がありません");
@@ -1165,8 +1188,8 @@ static Node* suite_body(Token* hdr) {
         }
     }
     // この suite の文に付く else の判定のため、文脈として段を積む
-    // （else_attaches_here）。1行形は積まない: その文は頭と同じ行に
-    // あり、段の意味を持たないため、外側の文脈のままにする
+    // （else_attaches_here）。1行形は頭の行の段を境界として積む
+    // （上の1行形の分岐を参照）
     block_ctx_push(suite_indent);
     int my_ctx_depth = block_ctx_depth;
     Node head;
@@ -1868,6 +1891,7 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             class_member(cur, klass, offset);
@@ -1879,6 +1903,9 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            // 失敗したメンバが文脈を積んだまま戻ってきた場合に備え、
+            // メンバを読み始める前の深さへ巻き戻す
+            block_ctx_depth = saved_ctx_depth;
             if (token->kind == TK_EOF) {
                 break;
             }
@@ -1963,6 +1990,7 @@ static void class_decl(Function** cur) {
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             class_member(cur, klass, &offset);
@@ -1974,6 +2002,9 @@ static void class_decl(Function** cur) {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            // 失敗したメンバが文脈を積んだまま戻ってきた場合に備え、
+            // メンバを読み始める前の深さへ巻き戻す
+            block_ctx_depth = saved_ctx_depth;
             if (at_eof()) {
                 break;
             }
@@ -2147,6 +2178,7 @@ Function* program() {
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             parse_top_item(&cur, &stmt_cur);
@@ -2158,6 +2190,10 @@ Function* program() {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            // 失敗した項目が文脈を積んだまま戻ってきた場合に備え、
+            // 項目を読み始める前の深さへ巻き戻す（1行形 suite の
+            // 文脈は内側にリカバリを持たないため、ここで戻す）
+            block_ctx_depth = saved_ctx_depth;
             is_top_level = false;
             if (at_eof()) {
                 break;

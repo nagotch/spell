@@ -882,6 +882,50 @@ def t188() {
     return m
 }
 
+// else の付き先（1行形 suite）: 1行形の本体である内側の文が開く
+// ブロックの後に、頭の文の段で置いた else は頭の文に付くこと
+def t189() {
+    r = 0
+    if 1 == 1: for j in [1, 2]:
+            r = r + j
+    |:
+        r = 99
+    s = 0
+    if 1 == 2: for j in [1, 2]:
+            s = s + j
+    |:
+        s = 7
+    return r * 10 + s
+}
+
+def t190() {
+    r = 0
+    if 1 == 1: if 2 == 3:
+            r = 1
+    |:
+        r = 99
+    s = 0
+    if 1 == 2: if 2 == 2:
+            s = 1
+    |:
+        s = 7
+    return r * 10 + s
+}
+
+def t191() {
+    r = 0
+    if 1 == 2: @2:
+            r = r + 1
+    |:
+        r = 5
+    s = 0
+    if 1 == 1: @2:
+            s = s + 1
+    |:
+        s = 99
+    return r * 10 + s
+}
+
 def main() {
     fails = 0;
 
@@ -1073,6 +1117,9 @@ def main() {
     mark(186); fails=fails+check(t186(), 97);
     mark(187); fails=fails+check(t187(), 5002);
     mark(188); fails=fails+check(t188(), 12);
+    mark(189); fails=fails+check(t189(), 37);
+    mark(190); fails=fails+check(t190(), 7);
+    mark(191); fails=fails+check(t191(), 52);
 
     print_str("done"); putchar(10);
     return fails > 0;
