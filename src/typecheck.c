@@ -2513,6 +2513,7 @@ static Type* check_assign(Node* node) {
     // 取り側はスロット読みで組み直す。スロットは parse 時に
     // ND_OPASSIGN が node->offset から2つ確保してある
     Node* opassign_lhs0 = NULL;
+    Node* opassign_read = NULL;
     {
         Node* lhs0 = node->left_child;
         if (node->right_child->kind == ND_BINOP && node->right_child->left_child == lhs0
@@ -2583,6 +2584,7 @@ static Type* check_assign(Node* node) {
                 node->reresolve = rr;
             }
             node->right_child->left_child = read;
+            opassign_read = read;
             // 退避代入は対象のアドレス計算の中で走る形になった。
             // コード生成が評価順を保てるよう印を付ける
             node->opassign_hoisted = true;
@@ -2609,6 +2611,23 @@ static Type* check_assign(Node* node) {
     expected_type = NULL;
     if (node->anno) {
         rhs = adopt_type(node->anno, rhs);
+    }
+    // 複合代入の読み取り値の実体化: 対象要素が配列型の場合、上の
+    // 読み（read）は要素ブロックへのポインタ読みでしかなく、値の
+    // 実体は二項演算の被呼び出し側が右辺の評価後にたどる。右辺が
+    // 対象コンテナを付け替えると、追い出された旧コンテナのドロップ
+    // が要素ブロックまで深く解放するため、たどる先が解放済みに
+    // なる。通常の値位置の要素読みが ND_COPY で包まれるのと同様、
+    // 読みを複製で包んで、右辺より前に値の実体を確保する（スカラー
+    // 要素は読み自体が値の読みなので不要。クラス要素は参照読みで、
+    // コンテナのドロップでは実体は解放されないので不要）
+    if (opassign_read && node->right_child->left_child == opassign_read
+            && opassign_read->type && opassign_read->type->kind == TY_ARRAY) {
+        Node* copy = create_node(ND_COPY);
+        copy->left_child = opassign_read;
+        copy->type = opassign_read->type;
+        copy->tok = opassign_read->tok;
+        node->right_child->left_child = copy;
     }
     Node* lhs = node->left_child;
     // inf 型への代入（step 112）: 対象の型が inf で右辺が int なら、
