@@ -7,7 +7,10 @@ endif
 let b:did_indent = 1
 
 setlocal indentexpr=GetSpellIndent()
-setlocal indentkeys=0{,0},0\|,0=elif,0=else,:
+" indentkeys は上書きではなく += で足すこと。既定値の "o" が
+" 「<CR> を打ったときに新しい行の字下げを計算する」合図で、
+" 上書きして消すと改行で自動インデントが一切効かなくなる
+setlocal indentkeys+=0\|,0=elif,0=else
 setlocal autoindent
 setlocal nosmartindent
 setlocal nocindent
