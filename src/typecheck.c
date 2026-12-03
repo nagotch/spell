@@ -576,6 +576,8 @@ static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out);
 static Type* check_safe_cmp(Node* node);
 // 可変引数の min / max（step 92）
 static Type* check_minmax(Node* node, bool is_min, Type* expected);
+// Dict 要素へのメソッド呼び出し（step 108。定義はファイル後方）
+static Type* check_mcall_dict_elem(Node* node, Type* obj);
 
 // 引数を全部検査し、型を最大 6 個まで記録する。引数の数を返す。
 // expected_list があれば、各引数の期待型として渡す（ラムダの型決定用）
@@ -4203,6 +4205,86 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
     return elem;
 }
 
+// 配列への `<-`（step 130）: `a <- x` は `a.append(x)` の糖衣として、
+// check_append と同じ検証を経て ND_APPEND へ書き換える。対象が Dict
+// の要素（`__getitem__` 呼び出しへ書き換え済み）なら、step 108/126b
+// の書き戻し・融合の組み立て（check_mcall_dict_elem）に、合成した
+// append 呼び出しの形で渡す。そちらは引数を未検査で受ける前提の
+// ため、この関数では Dict 経路に限り値側 b をまだ検査しない。対象が
+// 通常の場所なら、b を要素型の期待つきで検査し、check_append の後段
+// （inf の広げ・型照合・要素型の確定・束縛コピー）をそのままなぞる。
+// 戻り値は append と同じ新しい長さ（int）
+static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
+    // 一時キー射影（step 119）の読み取りブロックが対象なら、通常の
+    // __getitem__ 呼び出しへ組み直す（check_mcall と同じ）
+    if (a->kind == ND_BLOCK && a->proj_key) {
+        Node* undo = dict_proj_undo(a);
+        if (undo) {
+            a = undo;
+            node->left_child = a;
+        }
+    }
+    // Dict 要素: `d[k] <- x` は `d[k].append(x)` と同じ組み立てへ
+    if (a->kind == ND_MCALL && a->func
+            && a->len == 11 && !memcmp(a->name, "__getitem__", 11)
+            && is_dict_class(a->klass)) {
+        Node* fake = create_node(ND_MCALL);
+        fake->tok = node->tok;
+        fake->name = (char*)"append";
+        fake->len = 6;
+        fake->left_child = a;
+        fake->args = b;
+        Type* ret = check_mcall_dict_elem(fake, lt);
+        // fake は書き戻しブロック等へ置き換え済みなので、矢印ノード
+        // 自身へ写す（文の連鎖は保つ）
+        Node* saved_next = node->next;
+        *node = *fake;
+        node->next = saved_next;
+        return ret;
+    }
+    bool lvalue = a->kind == ND_LVAR || a->kind == ND_GVAR
+        || a->kind == ND_CAPVAR || a->kind == ND_INDEX
+        || (a->kind == ND_MEMBER && !a->func);
+    if (!lvalue) {
+        error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
+    }
+    // 借用引数（step 106）: 読み取り専用の引数への append は禁止
+    // （check_append と同じ）
+    if (place_borrow_kind(a) == BORROW_RO) {
+        Node* root = place_root(a);
+        error_node(node, "読み取り専用の引数`%.*s`は書き換えられません", root->len, root->name);
+    }
+    // 値側は要素型を期待型として1回だけ検査する（check_append の
+    // check_args_expected と同じ。[char] の要素は int の文字コード）
+    expected_type = elem_value_type(lt->elem);
+    Type* rt = check_node(b);
+    expected_type = NULL;
+    // inf 型の要素への int の追加は広げる（step 112）
+    if (lt->elem && is_inf_type(lt->elem) && rt->kind == TY_INT) {
+        widen_in_place(b);
+        rt = &ty_inf;
+    }
+    if (rt->kind != TY_UNKNOWN && lt->elem->kind != TY_UNKNOWN
+            && !type_equals(elem_value_type(lt->elem), rt)) {
+        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています", type_text(elem_value_type(lt->elem)), type_text(rt));
+    } else if (lt->elem->kind == TY_UNKNOWN && rt->kind != TY_UNKNOWN) {
+        // 要素型がまだ決まっていない受け側は、この append で確定させる
+        refine_append_target(a, rt);
+    }
+    if (!lvalue) {
+        // 形が壊れた対象は書き換えない（check_append と同じ）
+        return &ty_unknown;
+    }
+    node->kind = ND_APPEND;
+    node->left_child = a;
+    // 束縛コピー（step 96）: 追加する値が配列なら、受け側と独立な
+    // 複製を追加する
+    node->args = bind_copy(b, rt);
+    // Drop（step 101）: 本物の append である印（check_append と同じ）
+    node->append_checked = true;
+    return &ty_int;
+}
+
 // 矢印演算子（step 66）: `A <- B` と `A -> B` を、オペランドの型で
 // dunder プロトコル呼び出し・代入・int の比較へ書き換える。演算子は
 // 通常メソッドを直接呼ばず、step 42 の dunder 書き換えと同じ規則で
@@ -4224,6 +4306,13 @@ static Type* check_arrow(Node* node) {
         return &ty_unknown;
     }
     Type* lt = check_node(a);
+    // 配列への `<-` は append の糖衣（step 130）。push 側の dunder
+    // 判定・pop 側より先に拾う（左が配列なら意味は append で確定
+    // させる。Deque/Heap はクラス型なのでここには来ない）。値側の
+    // 検査は check_arrow_append の側で行う
+    if (left_arrow && lt->kind == TY_ARRAY) {
+        return check_arrow_append(node, a, b, lt);
+    }
     Type* rt = check_node(b);
 
     // 1) push 側: `<-` は A の `__push_back__`、`->` は B の `__push_front__`
