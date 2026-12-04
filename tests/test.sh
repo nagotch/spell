@@ -986,6 +986,88 @@ one_nasm_test "def main() { a = [1, 2, 3]; i = 1; print(a[i] + a[-1] + a[2]); re
 # スタブ）も NASM 変換で壊れないこと
 one_nasm_test "def main() { a = [1, 2, 3]; print([x * 2 x@a].sum()); print([x x@a].min()); return 0; }"
 
+# step 142: debug モードの実行時エラー位置表示。--debug でコンパイル
+# したプログラムが、終了コード 1 で「（ファイル名: 行行目）」を含む
+# メッセージを出すこと。submit（既定）で位置が出ないことも含めて、
+# 既存の one_runtime_error_test 群が従来どおり通るのが submit 側の
+# 担保（生成アセンブリのバイト同一性は別途ベンチで確認している）
+one_debug_location_test() {
+    if [ "$BACKEND" = "c" ]; then
+        n=$((n+1))
+        return
+    fi
+    printf '%s' "$1" > dtmp.sp
+    "$SPELL" --debug -S -o dtmp dtmp.sp && cc -o dtmp_prog dtmp.s funcs.o
+    ./dtmp_prog > dtmp.out 2> dtmp.err
+    exit_code=$?
+    if [ "$exit_code" = "1" ] && grep -q "$2" dtmp.err; then
+        echo "debug location test passed" > /dev/null
+    else
+        echo "debug location test failed: exit $exit_code"
+        cat dtmp.err
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -rf dtmp.sp dtmp.s dtmp_prog dtmp.out dtmp.err
+}
+
+one_debug_location_test $'def f(a: [int], i: int) -> int {\n    return a[i];\n}\ndef main() {\n    a = [10, 20, 30];\n    print(f(a, 9));\n    return 0;\n}' "（dtmp.sp: 2行目）"
+one_debug_location_test $'def main() {\n    a: inf = INF;\n    b: inf = a - a;\n    return 0;\n}' "（dtmp.sp: 3行目）"
+
+# step 142: debug() の振る舞い。debug モードでは stderr へ print と
+# 同じ形で出し（引数の副作用も評価される）、submit モードでは文が
+# 引数の評価ごと消えること
+one_debug_call_test() {
+    if [ "$BACKEND" = "c" ]; then
+        n=$((n+1))
+        return
+    fi
+    printf '%s' "$1" > dtmp.sp
+    "$SPELL" --debug -S -o dtmp dtmp.sp && cc -o dtmp_prog dtmp.s funcs.o
+    ./dtmp_prog > dtmp.out 2> dtmp.err
+    printf '%b' "$2" > dtmp.err_expected
+    printf '%b' "$3" > dtmp.out_expected
+    if ! cmp -s dtmp.err_expected dtmp.err || ! cmp -s dtmp.out_expected dtmp.out; then
+        echo "debug call test (debug mode) failed: $1"
+        fail_count=$((fail_count+1))
+    fi
+    "$SPELL" -S -o dtmp dtmp.sp && cc -o dtmp_prog dtmp.s funcs.o
+    ./dtmp_prog > dtmp.out 2> dtmp.err
+    printf '%b' "$4" > dtmp.out_expected
+    if [ -s dtmp.err ] || ! cmp -s dtmp.out_expected dtmp.out; then
+        echo "debug call test (submit mode) failed: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -rf dtmp.sp dtmp.s dtmp_prog dtmp.out dtmp.err dtmp.out_expected dtmp.err_expected
+}
+
+one_debug_call_test "def g() -> int { print(100); return 7; } def main() { debug(1); debug(\"x\"); debug([1, 2]); debug(g()); print(9); return 0; }" "1\nx\n1 2\n7\n" "100\n9\n" "9\n"
+
+# step 142: debug() の型エラーは submit でも検出されることと、
+# --debug と --submit の同時指定がエラーになること
+one_debug_flag_test() {
+    if [ "$BACKEND" = "c" ]; then
+        n=$((n+1))
+        return
+    fi
+    printf '%s' "def main() { debug(1, 2); return 0; }" > dtmp.sp
+    "$SPELL" -S -o dtmp dtmp.sp 2> dtmp.err
+    if [ "$?" = "0" ] || ! grep -q "引数は1個" dtmp.err; then
+        echo "debug flag test failed: submit accepted debug(1, 2)"
+        fail_count=$((fail_count+1))
+    fi
+    printf '%s' "def main() { return 0; }" > dtmp.sp
+    if "$SPELL" --debug --submit -S -o dtmp dtmp.sp 2> /dev/null; then
+        echo "debug flag test failed: --debug --submit accepted"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -rf dtmp.sp dtmp.s dtmp.err
+}
+
+one_debug_flag_test
+
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
 # など）が main の中に現れるはず

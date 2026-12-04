@@ -517,6 +517,11 @@ struct Node {
     // このブロックを配列リテラルと同じ「フレッシュな生成子」と
     // して扱い、束縛コピーで包まない（所有は受け手へ移る）
     bool comp_block;
+    // ND_FUNCALL のときだけ使う（step 142）: 組み込み `debug()` の
+    // 呼び出しである印。型検査が付け、submit モードでは codegen が
+    // 引数の評価ごと生成を省略する（debug モードでは `__eprintln`
+    // への書き換えが済んでいるため、この印は submit でのみ残る）
+    bool debug_call;
     // ND_ASSIGN のときだけ使う: 複数代入で束縛対象の古い値を隠し
     // スロットへ退避する合成代入の印（ポインタの退避のみで、
     // コピーはしない）
@@ -788,6 +793,13 @@ Function* load_program_prelude(char* path);
 // prelude として読み込み中かどうか（step 104）。program() が
 // トップレベル文の包み先を __spell_prelude_init にするために使う
 extern bool spell_loading_prelude;
+// debug モードかどうか（step 142）。`--debug` で真になり、実行時
+// エラーへの位置付与と `debug()` の生成を有効にする。既定は submit
+// モード（偽）で、その場合の生成アセンブリは従来と同一に保つ
+extern bool spell_debug_mode;
+// prelude のソース名（表示用。debug モードの実行時エラー位置で
+// prelude 内の地点を示すときに使う）
+extern char* spell_prelude_src_name;
 Function* load_program_text(char* text, char* name);
 void spell_prelude_path(char* buf, long size);
 

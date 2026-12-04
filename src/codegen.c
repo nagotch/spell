@@ -831,6 +831,49 @@ static int cg_used_inf_error;
 // 添え字の範囲外エラーのスタブを出すかどうか（step 114）
 static int cg_used_index_error;
 
+// ---- debug モードの実行時エラー位置（step 142） ----
+//
+// debug モードでは、範囲外・inf のエラー地点ごとに専用のスタブ
+// （__spell_dbgerr<番号>）を用意し、チェック地点からはそこへ飛ぶ。地点
+// スタブは「行番号（ebx）・ファイル名へのポインタ（r12）・
+// ファイル名の長さ（r13）」を積んで共通のエラースタブへ飛び、
+// エラースタブはメッセージの後ろへ「（ファイル名: 行行目）」を
+// 続けて出す。チェック地点の実行経路には条件跳躍の飛び先が
+// 変わるだけで、追加の命令は入らない。submit モードでは地点を
+// 記録せず、生成コードは従来とバイト単位で同一になる
+typedef struct DbgSite DbgSite;
+struct DbgSite {
+    int label;
+    int line;
+    int from_prelude;
+    int is_inf;
+    DbgSite* next;
+};
+static DbgSite* cg_dbg_sites;
+static DbgSite* cg_dbg_sites_tail;
+static int cg_dbg_nsites;
+
+// 位置表示の断片（地点スタブ・エラースタブ共用）
+static const char DBG_LOC_OPEN[] = "（";
+static const char DBG_LOC_COLON[] = ": ";
+static const char DBG_LOC_TAIL[] = "行目）\n";
+
+// エラー地点を記録し、その地点専用スタブのラベル番号を返す
+static int new_dbg_site(Node* node, int is_inf) {
+    DbgSite* s = calloc(1, sizeof(DbgSite));
+    s->label = ++cg_dbg_nsites;
+    s->line = node && node->tok ? node->tok->line : 0;
+    s->from_prelude = cg_current_fn && cg_current_fn->from_prelude;
+    s->is_inf = is_inf;
+    if (cg_dbg_sites_tail) {
+        cg_dbg_sites_tail->next = s;
+    } else {
+        cg_dbg_sites = s;
+    }
+    cg_dbg_sites_tail = s;
+    return s->label;
+}
+
 // 関数呼び出しの引数レジスタ（System V ABI の順）
 static char* arg_regs[] = {
     "rdi",
@@ -1117,7 +1160,12 @@ static void gen_index_addr(Node* node) {
             // 非負の定数添え字: 上限との比較だけでよい
             printf("mov rcx, [rax-8]\n");
             printf("cmp rdi, rcx\n");
-            printf("jge __rt_spell_index_error\n");
+            if (spell_debug_mode) {
+                // debug モード（step 142）: 地点スタブ経由で位置を運ぶ
+                printf("jge __spell_dbgerr%d\n", new_dbg_site(node, 0));
+            } else {
+                printf("jge __rt_spell_index_error\n");
+            }
         } else {
             int label_pos = new_label();
             printf("mov rcx, [rax-8]\n");
@@ -1126,7 +1174,11 @@ static void gen_index_addr(Node* node) {
             printf("add rdi, rcx\n");
             printf(".Lidxpos%d:\n", label_pos);
             printf("cmp rdi, rcx\n");
-            printf("jae __rt_spell_index_error\n");
+            if (spell_debug_mode) {
+                printf("jae __spell_dbgerr%d\n", new_dbg_site(node, 0));
+            } else {
+                printf("jae __rt_spell_index_error\n");
+            }
         }
     }
     if (array_elem_size(node->left_child->type) == 1) {
@@ -1833,6 +1885,14 @@ static char* builtin_rt_name(int builtin) {
 }
 
 static void gen_funcall(Node* node) {
+    if (node->debug_call && !spell_debug_mode) {
+        // submit モードの debug() が式の位置に現れた場合（step 142）。
+        // 引数は評価せず、ダミーの 0 を値として残す。文の位置では
+        // gen_discard が先に捌くため、ここへ来るのは式の位置だけ
+        printf("mov rax, 0\n");
+        emit_push("rax");
+        return;
+    }
     if (node->lit_id > 0) {
         // 共有リテラル（step 104）: 構築せず、静的な共有
         // インスタンスへの参照をそのまま返す
@@ -2712,6 +2772,16 @@ static void emit_4x(const char* reg) {
     printf("add rdx, rdx\n");
 }
 
+// inf のエラー形への跳躍。debug モード（step 142）では地点スタブ
+// 経由にして位置を運ぶ
+static void emit_inf_error_jump(Node* node) {
+    if (spell_debug_mode) {
+        printf("jmp __spell_dbgerr%d\n", new_dbg_site(node, 1));
+    } else {
+        printf("jmp __rt_spell_inf_error\n");
+    }
+}
+
 // inf 型の飽和二項演算（step 112）。被演算子の評価順と副作用の
 // 順序は通常の二項演算と同じ（左→右）。エラー形は
 // __rt_spell_inf_error へ飛んで異常終了する
@@ -2737,7 +2807,7 @@ static void gen_rax_satop(Node* node) {
         printf("jne .Lsatbaf%d\n", label);
         printf("test rax, rax\n");
         printf("je .Lsatbaf%d\n", label);
-        printf("jmp __rt_spell_inf_error\n");
+        emit_inf_error_jump(node);
         printf(".Lsatbaf%d:\n", label);
         if (op == OP_DIV) {
             printf("mov rax, 0\n");
@@ -2793,12 +2863,12 @@ static void gen_rax_satop(Node* node) {
         printf("jne .Lsatzero%d\n", label);
         printf("test rax, rax\n");
         printf("je .Lsatzero%d\n", label);
-        printf("jmp __rt_spell_inf_error\n");
+        emit_inf_error_jump(node);
         printf(".Lsata0%d:\n", label);
         emit_4x("rcx");
         printf("test rdx, rdx\n");
         printf("jne .Lsatzero%d\n", label);
-        printf("jmp __rt_spell_inf_error\n");
+        emit_inf_error_jump(node);
         printf(".Lsatzero%d:\n", label);
         printf("mov rax, 0\n");
         printf("jmp .Lsatend%d\n", label);
@@ -2886,7 +2956,7 @@ static void gen_rax_satop(Node* node) {
     printf("mov rax, %ld\n", op == OP_ADD ? -SPELL_INF_VALUE : SPELL_INF_VALUE);
     printf("jmp .Lsatend%d\n", label);
     printf(".Lsaterr%d:\n", label);
-    printf("jmp __rt_spell_inf_error\n");
+    emit_inf_error_jump(node);
     printf(".Lsatend%d:\n", label);
 }
 
@@ -2965,6 +3035,11 @@ static void gen_rax(Node* node) {
 
 // 文として評価し、値を捨てる（スタック増減なし）。評価自体は省略しない
 static void gen_discard(Node* node) {
+    if (node->kind == ND_FUNCALL && node->debug_call && !spell_debug_mode) {
+        // submit モードの debug()（step 142）: 引数の評価ごと何も
+        // 出さない。debug_call の印は submit の型検査だけが付ける
+        return;
+    }
     if (node->kind == ND_BLOCK) {
         cg_scope_push(node->scope_drops);
         for (Node* tail = node->body; tail; tail = tail->next) {
@@ -3687,6 +3762,116 @@ static void emit_rt_align_error() {
     printf("\n");
 }
 
+// バイト列を `.byte` として出す（エラーメッセージの実体の形）
+static void emit_byte_list(const char* bytes, int len) {
+    if (len <= 0) {
+        printf(".byte 0\n");
+        return;
+    }
+    printf(".byte ");
+    for (int i = 0; i < len; i++) {
+        if (i) {
+            printf(", ");
+        }
+        printf("%d", (unsigned char)bytes[i]);
+    }
+    printf("\n");
+}
+
+// debug モードのエラースタブ本体（step 142）。地点スタブが運んだ
+// 位置（ebx = 行番号、r12 = ファイル名、r13 = その長さ）を、基本
+// メッセージの後ろへ「（ファイル名: 行行目）」の形で続けて出す。
+// 基本メッセージは改行なしで持ち、末尾の改行は位置の後ろに付く。
+// rbx / r12 / r13 は被呼び出し側保存レジスタなので、libc の write
+// を呼んでも位置情報は壊れない。rsp は切り捨て＋32バイトの作業
+// 領域で16バイト整列を保つ（行番号の10進化はその領域へ後ろから
+// 詰める）
+static void emit_rt_error_debug_body(const char* msg_label, const char* msg, int msg_len) {
+    printf("and rsp, -16\n");
+    printf("sub rsp, 32\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + %s]\n", msg_label);
+    printf("mov rdx, %d\n", msg_len);
+    printf("call write\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_dbg_open]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_OPEN) - 1));
+    printf("call write\n");
+    printf("mov rdi, 2\n");
+    printf("mov rsi, r12\n");
+    printf("mov rdx, r13\n");
+    printf("call write\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_dbg_colon]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_COLON) - 1));
+    printf("call write\n");
+    int digit_label = new_label();
+    printf("lea rcx, [rsp + 32]\n");
+    printf("mov eax, ebx\n");
+    printf("mov r8, 10\n");
+    printf(".Ldbgdigit%d:\n", digit_label);
+    printf("xor edx, edx\n");
+    printf("div r8\n");
+    printf("add rdx, 48\n");
+    printf("dec rcx\n");
+    printf("mov [rcx], dl\n");
+    printf("test rax, rax\n");
+    printf("jne .Ldbgdigit%d\n", digit_label);
+    printf("mov rdi, 2\n");
+    printf("mov rsi, rcx\n");
+    printf("lea rdx, [rsp + 32]\n");
+    printf("sub rdx, rcx\n");
+    printf("call write\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_dbg_tail]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_TAIL) - 1));
+    printf("call write\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
+    printf("%s:\n", msg_label);
+    emit_byte_list(msg, msg_len);
+}
+
+// debug モードの添え字エラー・スタブ（step 142）。submit モードの
+// emit_rt_index_error と同じ入口ラベルを持ち、位置つきで出す
+static void emit_rt_index_error_debug() {
+    static const char msg[] = "エラー: 添え字が範囲外です";
+    printf("__rt_spell_index_error:\n");
+    emit_rt_error_debug_body("__spell_index_err_msg", msg, (int)(sizeof(msg) - 1));
+}
+
+// debug モードの inf エラー・スタブ（step 142）
+static void emit_rt_inf_error_debug() {
+    static const char msg[] = "エラー: inf の未定義演算です（inf - inf、inf * 0 など）";
+    printf("__rt_spell_inf_error:\n");
+    emit_rt_error_debug_body("__spell_inf_err_msg", msg, (int)(sizeof(msg) - 1));
+}
+
+// 地点スタブと、位置表示の断片・ファイル名の実体を出す（step 142、
+// debug モード専用）。地点スタブは位置レジスタを積んで共通スタブ
+// へ飛ぶだけのもの
+static void emit_dbg_sites() {
+    const char* user_name = src_name ? src_name : "";
+    for (DbgSite* s = cg_dbg_sites; s; s = s->next) {
+        const char* file = s->from_prelude ? spell_prelude_src_name : user_name;
+        printf("__spell_dbgerr%d:\n", s->label);
+        printf("mov ebx, %d\n", s->line);
+        printf("lea r12, [rip + %s]\n", s->from_prelude ? "__spell_file_prelude" : "__spell_file_user");
+        printf("mov r13, %d\n", (int)strlen(file));
+        printf("jmp %s\n", s->is_inf ? "__rt_spell_inf_error" : "__rt_spell_index_error");
+    }
+    printf("__spell_dbg_open:\n");
+    emit_byte_list(DBG_LOC_OPEN, (int)(sizeof(DBG_LOC_OPEN) - 1));
+    printf("__spell_dbg_colon:\n");
+    emit_byte_list(DBG_LOC_COLON, (int)(sizeof(DBG_LOC_COLON) - 1));
+    printf("__spell_dbg_tail:\n");
+    emit_byte_list(DBG_LOC_TAIL, (int)(sizeof(DBG_LOC_TAIL) - 1));
+    printf("__spell_file_user:\n");
+    emit_byte_list(user_name, (int)strlen(user_name));
+    printf("__spell_file_prelude:\n");
+    emit_byte_list(spell_prelude_src_name, (int)strlen(spell_prelude_src_name));
+}
+
 static void emit_runtime_helpers(int used) {
     if (used & ((1 << BUILTIN_READ_FILE_CHARS) | (1 << BUILTIN_WRITE_FILE_CHARS) | (1 << BUILTIN_STDERR_CHARS))) {
         emit_rt_chars_to_bytes();
@@ -3776,8 +3961,13 @@ static void walk_reachable(Node* node) {
             // append の成長時の古いブロック解放（step 101）
             cg_used_free_array = 1;
         }
+        bool skip_children = false;
         if (n->kind == ND_FUNCALL) {
-            if (n->builtin) {
+            if (n->debug_call && !spell_debug_mode) {
+                // submit モードの debug()（step 142）: 引数の評価ごと
+                // 消えるため、引数側の到達可能性も数えない
+                skip_children = true;
+            } else if (n->builtin) {
                 cg_used_builtins |= 1 << n->builtin;
             } else if (n->func) {
                 mark_function(n->func);
@@ -3819,16 +4009,18 @@ static void walk_reachable(Node* node) {
                 }
             }
         }
-        walk_reachable(n->left_child);
-        walk_reachable(n->right_child);
-        walk_reachable(n->cond);
-        walk_reachable(n->then);
-        walk_reachable(n->els);
-        walk_reachable(n->init);
-        walk_reachable(n->inc);
-        walk_reachable(n->body);
-        walk_reachable(n->args);
-        walk_reachable(n->drop_frees);
+        if (!skip_children) {
+            walk_reachable(n->left_child);
+            walk_reachable(n->right_child);
+            walk_reachable(n->cond);
+            walk_reachable(n->then);
+            walk_reachable(n->els);
+            walk_reachable(n->init);
+            walk_reachable(n->inc);
+            walk_reachable(n->body);
+            walk_reachable(n->args);
+            walk_reachable(n->drop_frees);
+        }
     }
 }
 
@@ -4558,6 +4750,10 @@ static bool stmt_always_returns(Node* node) {
 }
 
 void codegen(Function* prog) {
+    // debug モードのエラー地点はコンパイルごとに作り直す（step 142）
+    cg_dbg_sites = NULL;
+    cg_dbg_sites_tail = NULL;
+    cg_dbg_nsites = 0;
     mark_reachable(prog);
     // グローバルの昇格（step 113）: プログラム全体のアクセス元を
     // 先に確定させる（analyze_regalloc が関数ごとに引く）
@@ -4831,10 +5027,21 @@ void codegen(Function* prog) {
         emit_rt_free_array();
     }
     if (cg_used_inf_error) {
-        emit_rt_inf_error();
+        if (spell_debug_mode) {
+            emit_rt_inf_error_debug();
+        } else {
+            emit_rt_inf_error();
+        }
     }
     if (cg_used_index_error) {
-        emit_rt_index_error();
+        if (spell_debug_mode) {
+            emit_rt_index_error_debug();
+        } else {
+            emit_rt_index_error();
+        }
+    }
+    if (spell_debug_mode && cg_dbg_sites) {
+        emit_dbg_sites();
     }
     if (cg_used_align_error) {
         emit_rt_align_error();
