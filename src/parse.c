@@ -2506,3 +2506,9 @@ Class* find_class(char* name, int len) {
     }
     return NULL;
 }
+
+// 登録済みクラスの一覧の先頭（step 141）。LSP の意味ハイライトが、
+// クラス定義位置とフィールド定義位置を辿るために使う
+Class* spell_all_classes(void) {
+    return classes;
+}
