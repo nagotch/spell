@@ -1170,6 +1170,7 @@ spell の色付けが構文ハイライトだけでは Python（treesitter）ほ
 - **Neovim 側（tools/neovim）**: spell-lsp.lua が `@lsp.type.*.spell` / `@lsp.typemod.variable.selfRef.spell` のリンクを張る（`class` / `type` → `@type`、`function` → `@function`、`method` → `@function.method`、`parameter` → `@variable.parameter`、`variable` → `@variable`、`property` → `@property`、`comment` → `@comment`、selfRef → `@variable.builtin`）。リンクは関数化し ColorScheme のたびに張り直す。syntax/spell.vim の `spellComment` のリンク先も `Comment` から `@comment` へ変更
 - **クラス一覧のアクセサ**: parse.c の static なクラス一覧を LSP から辿るため、`spell_all_classes()` を1関数だけ公開した（spell.h に宣言）。コンパイラ本体の挙動は不変
 - **検証**: スイート 658/658（通常モードと `SPELL_ASSERT_CALL_ALIGN=1` の両方）。lsp_smoke.py を拡張し、色見本プログラム（scratch の color-compare/sample.sp と同じ内容）への semanticTokens/full をデコードして対応表どおりであること（Point → class、int → type、self → variable+selfRef、self.x の x → property、引数 → parameter、judge 呼び出し → function、`.sum` → method、コメント行 → comment、日本語コメントの長さがバイト数でなく文字数であること）を固定。エラー文書・構文エラー文書・prelude.sp 自身（4,786トークン、約0.7秒）でも落ちないことを別プローブで確認。実 Neovim 0.11.4（headless）でも spell-lsp を接続し、`vim.lsp.semantic_tokens.get_at_pos` で主要位置の種別と全リンク（spellComment → @comment を含む）を確認した
+- **修正ラウンド（Luna レビュー指摘、プロトコル不備4件）**: utf-8 位置が文字数になっていたのをバイト数へ修正（LSP の utf-8 はバイト単位。utf-16 既定の挙動は不変）。複数行ブロックコメントは行ごとに分割して出す（意味トークンは1行以内）。`sem_ptr_in_user` の範囲判定は `uintptr_t` 変換経由にした（別アロケーション由来ポインタ同士の関係演算という C 標準の未定義動作を回避）。`positionEncodings` の交渉は「どこかに utf-8 があれば」から、クライアントの提示順で対応する最初のものを選ぶ形へ。スモークに複数行コメントの分割・utf-8 のバイト単位（日本語＋絵文字）・交渉順のケースを追加
 
 ## TODO: ABC486（2026-11-29）で判明した問題
 

@@ -664,6 +664,33 @@ send({"jsonrpc": "2.0", "method": "textDocument/didClose",
 diags = wait_diagnostics()
 check("意味ハイライト: didClose で空の診断", diags == [], json.dumps(diags, ensure_ascii=False))
 
+# 5.19 複数行ブロックコメント: 意味トークンは1行に収まる必要がある
+# ため、行ごとに分割されて返ること
+ML_URI = "file:///tmp/spell_lsp_multiline.sp"
+ML_PROGRAM = (
+    "def main():\n"
+    "    /* one\n"
+    "       two\n"
+    "       three */\n"
+    "    return 0\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+      "params": {"textDocument": {"uri": ML_URI, "languageId": "spell", "version": 1, "text": ML_PROGRAM}}})
+diags = wait_diagnostics()
+check("複数行コメント: 診断ゼロ", diags == [], json.dumps(diags, ensure_ascii=False))
+send({"jsonrpc": "2.0", "id": 12, "method": "textDocument/semanticTokens/full",
+      "params": {"textDocument": {"uri": ML_URI}}})
+resp = wait_for(lambda m: m.get("id") == 12, "semanticTokens/full（複数行コメント）応答")
+ml_tokens = decode_sem_tokens(resp.get("result", {}).get("data", []), ML_PROGRAM)
+ml_comments = [(t["line"], t["char"], t["len"]) for t in ml_tokens if t["type"] == "comment"]
+check("複数行コメント: 行ごとに3トークンへ分割される",
+      ml_comments == [(1, 4, 6), (2, 0, 10), (3, 0, 15)],
+      json.dumps(ml_comments))
+send({"jsonrpc": "2.0", "method": "textDocument/didClose",
+      "params": {"textDocument": {"uri": ML_URI}}})
+diags = wait_diagnostics()
+check("複数行コメント: didClose で空の診断", diags == [], json.dumps(diags, ensure_ascii=False))
+
 # 6. didClose: 空の診断が送られて消える
 send({"jsonrpc": "2.0", "method": "textDocument/didClose",
       "params": {"textDocument": {"uri": URI}}})
@@ -677,6 +704,118 @@ check("shutdown: result は null", resp.get("result") is None and "error" not in
 send({"jsonrpc": "2.0", "method": "exit"})
 code = proc.wait(timeout=10)
 check("exit: 終了コード 0", code == 0, "code=%s" % code)
+
+
+# 8. 別プロセスでの交渉と utf-8 セッション
+class MiniServer:
+    """initialize の交渉や utf-8 セッションを試すための使い捨て接続。"""
+
+    def __init__(self):
+        self.p = subprocess.Popen([SERVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.buf = b""
+
+    def send(self, obj):
+        body = json.dumps(obj).encode("utf-8")
+        self.p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.p.stdin.flush()
+
+    def read(self):
+        while True:
+            header, sep, rest = self.buf.partition(b"\r\n\r\n")
+            if sep:
+                length = None
+                for line in header.split(b"\r\n"):
+                    if line.lower().startswith(b"content-length:"):
+                        length = int(line.split(b":", 1)[1].strip())
+                if length is not None and len(rest) >= length:
+                    body, self.buf = rest[:length], rest[length:]
+                    return json.loads(body.decode("utf-8"))
+            chunk = os.read(self.p.stdout.fileno(), 65536)
+            if not chunk:
+                raise EOFError("サーバーが終了しました")
+            self.buf += chunk
+
+    def request(self, obj):
+        self.send(obj)
+        while True:
+            m = self.read()
+            if m.get("id") == obj.get("id"):
+                return m
+
+    def initialize(self, encs):
+        params = {"processId": None, "rootUri": None, "capabilities": {}}
+        if encs is not None:
+            params["capabilities"] = {"general": {"positionEncodings": encs}}
+        resp = self.request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
+        return resp.get("result", {}).get("capabilities", {})
+
+    def close(self):
+        try:
+            self.send({"jsonrpc": "2.0", "method": "exit"})
+            self.p.wait(timeout=10)
+        except Exception:
+            self.p.kill()
+
+
+# 8.1 交渉は提示順: 先に utf-16 があれば utf-16、対応しないものを
+# 飛ばして最初の対応可能（utf-8）を選ぶ
+s = MiniServer()
+caps = s.initialize(["utf-16", "utf-8"])
+check("交渉: [utf-16, utf-8] は提示順で utf-16（positionEncoding なし）",
+      "positionEncoding" not in caps, json.dumps(caps))
+s.close()
+s = MiniServer()
+caps = s.initialize(["utf-32", "utf-8"])
+check("交渉: [utf-32, utf-8] は対応する最初の utf-8",
+      caps.get("positionEncoding") == "utf-8", json.dumps(caps))
+
+# 8.2 utf-8 セッション: 列と長さはバイト単位（日本語・絵文字で確認）
+U8_URI = "file:///tmp/spell_lsp_utf8.sp"
+U8_PROGRAM = (
+    "def main():\n"
+    "    // コメント🎉\n"
+    "    x = 1 /* 複数行\n"
+    "       続き */\n"
+    "    return x\n"
+)
+s.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+s.send({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": U8_URI, "languageId": "spell", "version": 1, "text": U8_PROGRAM}}})
+resp = s.request({"jsonrpc": "2.0", "id": 10, "method": "textDocument/semanticTokens/full",
+                  "params": {"textDocument": {"uri": U8_URI}}})
+
+
+def decode_sem_tokens_bytes(data, text):
+    # utf-8 セッション用: 列・長さはバイト単位としてデコードする
+    lines = [ln.encode("utf-8") for ln in text.split("\n")]
+    out = []
+    line = 0
+    char = 0
+    for i in range(0, len(data), 5):
+        dl, dc, ln, ty, md = data[i:i + 5]
+        if dl == 0:
+            char += dc
+        else:
+            line += dl
+            char = dc
+        s = lines[line][char:char + ln].decode("utf-8")
+        out.append({"line": line, "char": char, "len": ln,
+                    "type": SEM_TYPES[ty], "mods": md, "text": s})
+    return out
+
+
+u8_tokens = decode_sem_tokens_bytes(resp.get("result", {}).get("data", []), U8_PROGRAM)
+u8_comments = [(t["line"], t["char"], t["len"], t["text"]) for t in u8_tokens if t["type"] == "comment"]
+check("utf-8: コメントはバイト単位で分割・長さが返る",
+      u8_comments == [(1, 4, 19, "// コメント🎉"), (2, 10, 12, "/* 複数行"), (3, 0, 16, "       続き */")],
+      json.dumps(u8_comments, ensure_ascii=False))
+check("utf-8: 変数 x の位置もバイト単位（line=2, char=4 / line=4, char=11）",
+      sem_find(u8_tokens, 2, "x", "variable") is not None
+      and sem_find(u8_tokens, 2, "x", "variable")["char"] == 4
+      and sem_find(u8_tokens, 4, "x", "variable") is not None
+      and sem_find(u8_tokens, 4, "x", "variable")["char"] == 11,
+      json.dumps(u8_tokens, ensure_ascii=False))
+s.close()
 
 print("---")
 if failures:

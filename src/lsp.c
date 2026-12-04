@@ -859,7 +859,11 @@ static void sem_emit(long offset, long len, int type, int mods) {
 }
 
 static bool sem_ptr_in_user(const char* p) {
-    return p >= sem_src && p < sem_src + sem_src_len;
+    // 別アロケーション由来のポインタ同士の関係演算は C 標準では
+    // 未定義動作のため、uintptr_t へ変換してから比較する
+    uintptr_t u = (uintptr_t)p;
+    uintptr_t lo = (uintptr_t)sem_src;
+    return u >= lo && u < lo + (uintptr_t)sem_src_len;
 }
 
 // 識別子トークンなら、その位置へ出す。prelude 側のトークンや合成
@@ -868,7 +872,7 @@ static void sem_emit_tok(Token* tok, int type, int mods) {
     if (!tok || tok->kind != TK_IDENT || !sem_ptr_in_user(tok->str)) {
         return;
     }
-    sem_emit(tok->str - sem_src, tok->len, type, mods);
+    sem_emit((long)((uintptr_t)tok->str - (uintptr_t)sem_src), tok->len, type, mods);
 }
 
 static bool sem_name_is(const char* s, long len, const char* lit) {
@@ -986,7 +990,20 @@ static void sem_scan_comments(const char* text, long n) {
                 j++;
             }
             long end = (j + 1 < n) ? j + 2 : n;
-            sem_emit(i, end - i, ST_COMMENT, 0);
+            // 意味トークンは1行に収まる必要があるため、複数行に
+            // わたる場合は行ごとに分割して出す
+            long seg = i;
+            for (long k = i; k < end; k++) {
+                if (text[k] == '\n') {
+                    if (k > seg) {
+                        sem_emit(seg, k - seg, ST_COMMENT, 0);
+                    }
+                    seg = k + 1;
+                }
+            }
+            if (end > seg) {
+                sem_emit(seg, end - seg, ST_COMMENT, 0);
+            }
             i = end;
             continue;
         }
@@ -1750,7 +1767,7 @@ static void run_semantic_child(const char* text, int out_fd, int is_prelude) {
     _exit(0);
 }
 
-// initialize で交渉した結果: true なら列は UTF-8（コードポイント）
+// initialize で交渉した結果: true なら列は UTF-8（バイト）
 // 単位、false なら LSP 標準の UTF-16 単位
 static bool client_prefers_utf8;
 
@@ -1759,6 +1776,10 @@ static int uri_is_prelude(const char* uri);
 
 // バイト範囲 [start, end) の列幅を、交渉したエンコーディング単位で数える
 static long sem_col_units(const char* text, long start, long end, bool utf16) {
+    if (!utf16) {
+        // UTF-8 の位置はバイト単位（文字数ではない）
+        return end - start;
+    }
     long units = 0;
     long i = start;
     while (i < end) {
@@ -1770,7 +1791,7 @@ static long sem_col_units(const char* text, long start, long end, bool utf16) {
             step = 1;
         }
         // BMP 外の文字は UTF-16 ではサロゲートペアで2単位
-        units += (utf16 && step == 4) ? 2 : 1;
+        units += (step == 4) ? 2 : 1;
         i += step;
     }
     return units;
@@ -1909,19 +1930,23 @@ int main(void) {
             continue;
         }
         if (!strcmp(method, "initialize")) {
-            // positionEncodings の交渉: utf-8 が提示されていればそれを
-            // 使い、列をコードポイント単位で返す。無ければ LSP 標準の
-            // UTF-16 単位にする
+            // positionEncodings の交渉: クライアントの提示順（優先順）
+            // で、サーバーが対応する最初のものを選ぶ。対応は utf-16 と
+            // utf-8 で、どちらも無ければ LSP 標準の UTF-16 単位にする
             Json* params = json_obj_get(msg, "params");
             Json* caps = json_obj_get(params, "capabilities");
             Json* general = json_obj_get(caps, "general");
             Json* encs = json_obj_get(general, "positionEncodings");
             bool utf8 = false;
+            bool decided = false;
             if (encs && encs->type == J_ARR) {
-                for (int i = 0; i < encs->count; i++) {
+                for (int i = 0; i < encs->count && !decided; i++) {
                     const char* e = json_str(encs->items[i]);
                     if (e && !strcmp(e, "utf-8")) {
                         utf8 = true;
+                        decided = true;
+                    } else if (e && !strcmp(e, "utf-16")) {
+                        decided = true;
                     }
                 }
             }
