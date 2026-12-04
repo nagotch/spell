@@ -10,6 +10,11 @@
 static Type* local_types[1024];
 static Function* current_fn;
 static Type* current_return;
+// 戻り型が未確定のまま値なし return を見た印（step 136）。値なし
+// return は void への確定として記録し、後続の値あり return を
+// エラーにする（逆順は current_return の確定で既にエラーになる
+// ため、両順序で対称になる）
+static bool current_bare_return;
 Function* functions;
 
 // 本体末尾の暗黙リターンを return 文へ書き換える（定義は
@@ -1687,7 +1692,7 @@ static bool proj_eq_body(Function* fn) {
         return false;
     }
     Node* st = fn->body;
-    return st->kind == ND_RETURN && st->next == NULL && proj_eq_expr(st->left_child);
+    return st->kind == ND_RETURN && st->next == NULL && st->left_child && proj_eq_expr(st->left_child);
 }
 
 // (K, K) の比較に実際に解決される __eq__ を一意に決める。
@@ -3413,6 +3418,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     memcpy(saved_types, local_types, sizeof(local_types));
     Function* saved_fn = current_fn;
     Type* saved_return = current_return;
+    bool saved_bare_return = current_bare_return;
     Capture* saved_captures = current_captures;
     // ラムダ本体は独立した解決の範囲。本体の中の関数参照は、外側の
     // オーバーロード呼び出しの保留（勝者の期待型での再検査）の対象に
@@ -3423,6 +3429,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     ensure_defs(fn);
     current_fn = fn;
     current_return = fn->return_type;
+    current_bare_return = false;
     current_captures = fn->captures;
     // 借用引数の実体化用の一時スロット（step 106）
     fn->tc_temp_next = fn->stack_size + 8;
@@ -3453,6 +3460,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     memcpy(local_types, saved_types, sizeof(local_types));
     current_fn = saved_fn;
     current_return = saved_return;
+    current_bare_return = saved_bare_return;
     current_captures = saved_captures;
     return fn->func_type;
 }
@@ -5672,6 +5680,19 @@ static Type* check_slice(Node* node, Type* expected) {
 }
 
 static Type* check_return(Node* node) {
+    if (!node->left_child) {
+        // 値なし return（step 136）。戻り型が既に確定している関数で
+        // 値を返さないのは書き忘れなのでエラーにする。確定前なら
+        // void への確定として記録して通す（末尾到達で落ちる経路の
+        // 検査は従来どおり行わない）。記録しておかないと、後から
+        // 値あり return が来たときに型だけが確定し、値なしで抜ける
+        // 経路が無言で残ってしまう
+        if (current_return) {
+            error_node(node, "関数`%.*s`の戻り値は`%s`ですが、値なしで return しています", current_fn->len, current_fn->name, type_text(current_return));
+        }
+        current_bare_return = true;
+        return &ty_unknown;
+    }
     expected_type = current_return;
     Type* rt = check_node(node->left_child);
     expected_type = NULL;
@@ -5682,6 +5703,9 @@ static Type* check_return(Node* node) {
     }
     if (rt->kind != TY_UNKNOWN) {
         if (!current_return) {
+            if (current_bare_return) {
+                error_node(node, "関数`%.*s`は前に値なしで return しているため戻り値はありませんが、`%s`が返されています", current_fn->len, current_fn->name, type_text(rt));
+            }
             current_fn->return_type = rt;
             current_return = rt;
         } else if (!type_equals(current_return, rt)) {
@@ -8994,6 +9018,7 @@ static void check_function_body(Function* fn) {
     ensure_defs(fn);
     current_fn = fn;
     current_return = fn->return_type;
+    current_bare_return = false;
     // 借用引数の実体化用の一時スロット（step 106）
     fn->tc_temp_next = fn->stack_size + 8;
     // 借用は配列型の引数だけ（step 106）。構文上の注釈は parse で

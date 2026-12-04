@@ -926,6 +926,40 @@ def t191() {
     return r * 10 + s
 }
 
+def t192() {
+    ?2 > 1: <- 40
+    <- 2
+}
+
+g193 = 0
+def h193(x) {
+    ?x == 0: <-;
+    g193 = g193 + 1
+    <-
+}
+def t193() {
+    h193(0)
+    a = g193
+    h193(5)
+    return a * 10 + g193
+}
+
+def t194() {
+    h = fn(x: int) -> int {
+        ?x > 10: <- 99
+        <- x + 1
+    }
+    return h(5) + h(20)
+}
+
+def t195() {
+    a = [3, 1]
+    a <- 4
+    s = 0
+    i@a: s += i
+    <- s
+}
+
 def main() {
     fails = 0;
 
@@ -1120,6 +1154,10 @@ def main() {
     mark(189); fails=fails+check(t189(), 37);
     mark(190); fails=fails+check(t190(), 7);
     mark(191); fails=fails+check(t191(), 52);
+    mark(192); fails=fails+check(t192(), 40);
+    mark(193); fails=fails+check(t193(), 1);
+    mark(194); fails=fails+check(t194(), 105);
+    mark(195); fails=fails+check(t195(), 8);
 
     print_str("done"); putchar(10);
     return fails > 0;
