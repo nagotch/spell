@@ -310,12 +310,17 @@ put n</pre>
 0</pre>
 </figure>
 
-<h3><code>!;</code> と <code>^;</code></h3>
+<h3><code>!;</code> と <code>^;</code> と <code>!!;</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>!;</code></td><td><code>break</code></td></tr>
   <tr><td><code>^;</code></td><td><code>continue</code></td></tr>
+  <tr><td><code>!!;</code></td><td><code>exit()</code>（プログラムを終了する）</td></tr>
 </table>
+<p>
+  <code>!!</code> が exit になるのは、直後が文の終わり（<code>;</code>・改行・<code>}</code>）の場合だけです。
+  <code>!!式</code> の形は従来どおり not の二重適用として解釈されます。
+</p>
 
 <figure class="code">
   <figcaption>例</figcaption>

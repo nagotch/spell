@@ -1308,7 +1308,7 @@ put a[1]</pre>
   <tr><td><code>args() -&gt; [str]</code></td><td>コマンドライン引数全体。<code>[0]</code> はプログラム名（起動されたときの文字列そのまま）</td></tr>
   <tr><td><code>read_file(path: str) -&gt; FileData</code></td><td>ファイル全体を読む。結果の意味は §11</td></tr>
   <tr><td><code>write_file(path: str, text: str) -&gt; bool</code></td><td>ファイル全体を書き出す（既存は置き換え）。成功したら真</td></tr>
-  <tr><td><code>exit(code: int)</code></td><td>その場で終了する（以降の文は実行されない）。戻らない関数のため、戻り値の型は無い</td></tr>
+  <tr><td><code>exit(code: int)</code></td><td>その場で終了する（以降の文は実行されない）。引数は省略できて、省略すると <code>exit(0)</code>。終了前に出力は全て流される。糖衣は <code>!!</code>。戻らない関数のため、戻り値の型は無い</td></tr>
 </table>
 
 <figure class="code">
