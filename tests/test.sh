@@ -193,6 +193,13 @@ tests=(
 error_tests=(
     "def f() -> str { 42; } def main() { return 0; }|の戻り値は\`str\`ですが、\`int\`が返されています"
     "def f() { { if (1) { return [1]; } 42; } } def main() { return 0; }|の戻り値は\`\\[int\\]\`ですが、\`int\`が返されています"
+    # step 136 修正: 値なし return と値あり return の混合は順序に
+    # よらずエラー（値なしが先だと型だけ確定して無言で通っていた）
+    "def f(x) { ?x>3: return; return 5; } def main() { return 0; }|前に値なしで return しているため戻り値はありませんが、\`int\`が返されています"
+    "def f(x) { ?x>3: return 5; return; } def main() { return 0; }|の戻り値は\`int\`ですが、値なしで return しています"
+    "def f(x) { if (x > 3) { return; } else { return 5; } } def main() { return 0; }|前に値なしで return しているため戻り値はありませんが、\`int\`が返されています"
+    "def f(x) { ?x>3: <-; return 5; } def main() { return 0; }|前に値なしで return しているため戻り値はありませんが、\`int\`が返されています"
+    "def f(x) { ?x>3: return; <- 5; } def main() { return 0; }|前に値なしで return しているため戻り値はありませんが、\`int\`が返されています"
     "class I { def __has_next__(self) -> bool { return 1 == 1; } def __next__(self, x: int) -> int { return x; } } class B { def __iter__(self) -> I { return I(); } } def main() { for i in B() { } return 0; }|\`__next__\`は引数を取れません"
     "class Q { a: int; def __init__(self, a: int) { self.a = a; } } def main() { for i in Q(1) { } return 0; }|型の値は反復できません"
     "def main() { a = [1,2,3]; return a.5; }|数値\`5\`が指定されています"
