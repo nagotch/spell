@@ -1165,6 +1165,64 @@ def t218() {
     return g218;
 }
 
+// step 140 修正: 値なし `return`（`;` なし）の直後の文を飲み込まない。
+// 値の式は `return` と同じ行で始まる場合に限る（ブロック途中形）
+g219 = 0
+def h219():
+    g219 = 1
+    return
+    g219 = 2
+def t219():
+    h219()
+    return g219
+
+// step 140 修正: `-> void` 関数で値なし return の後に代入文が続く形
+// （以前は「値が返されています」エラーになった）
+g220 = 0
+def h220() -> void:
+    g220 = 1
+    return
+    g220 = 3
+def t220():
+    h220()
+    return g220
+
+// step 140 修正: 値なし return の後に if 文が続く形
+// （以前は「数値が必要ですが、`if`が見つかりました」エラーになった）
+g221 = 0
+def h221() -> void:
+    g221 = 1
+    return
+    if true:
+        g221 = 2
+def t221():
+    h221()
+    return g221
+
+// step 140 修正: ブロック末尾の値なし return の後にトップレベルの
+// def が続く形（以前は def を式として飲もうとしてエラーになった）
+g222 = 0
+def h222() -> void:
+    g222 = 9
+    return
+def t222():
+    h222()
+    return g222
+
+// step 140 修正: 糖衣 `<-` の同形（ブロック途中・ブロック末尾）
+g223 = 0
+def h223():
+    g223 = 1
+    <-
+    g223 = 2
+def k223():
+    g223 = g223 + 10
+    <-
+def t223():
+    h223()
+    k223()
+    return g223
+
 
 def t192() {
     ?2 > 1: <- 40
@@ -1414,6 +1472,11 @@ def main() {
     mark(216); fails=fails+check(t216(), 12);
     mark(217); fails=fails+check(t217(), 7);
     mark(218); fails=fails+check(t218(), 1);
+    mark(219); fails=fails+check(t219(), 1);
+    mark(220); fails=fails+check(t220(), 1);
+    mark(221); fails=fails+check(t221(), 1);
+    mark(222); fails=fails+check(t222(), 9);
+    mark(223); fails=fails+check(t223(), 11);
     print_str("done"); putchar(10);
     return fails > 0;
 }
