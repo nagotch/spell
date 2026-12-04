@@ -2312,11 +2312,12 @@ static bool dict_read_getitem_base(Node* node) {
 //     コードで観測可能なため対象外（従来形に落とす）
 //   - len は要素型を問わない。要素式は全て評価してから捨てる形
 //     を保つ（副作用・エラーが消えない）
-//   - 空のとき: len は 0。sum / min / max は実体化版（prelude の
-//     Array.sum / min / max が先頭要素 self[0] を読む）が範囲外
-//     エラーで終わるため、融合形も同じ実行時エラーで終わるよう、
-//     蓄積が一度も起きなかった場合は長さ0の配列への添え字で同じ
-//     エラーを踏ませる
+//   - 空のとき: len は 0。sum も 0（step 139 で実体化版と一緒に
+//     変更。蓄積スロットの初期値 0 がそのまま答えになる）。min /
+//     max は実体化版（prelude の Array.min / max が先頭要素
+//     self[0] を読む）が範囲外エラーで終わるため、融合形も同じ
+//     実行時エラーで終わるよう、蓄積が一度も起きなかった場合は
+//     長さ0の配列への添え字で同じエラーを踏ませる
 // ソースのスナップショット意味論・要素の評価順は内包表記の
 // 書き換えそのまま（イテレータ取得とループは無変更）。
 // 環境変数 SPELL_DISABLE_COMP_FUSION で融合を止められる
@@ -2413,7 +2414,9 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
     }
     int seen_off = -1;
     int tmp_off = -1;
-    if (op != COMP_OP_LEN) {
+    if (op == COMP_OP_MIN || op == COMP_OP_MAX) {
+        // seen（蓄積回数）は min / max だけが使う（初回判定と空判定）。
+        // sum は step 139 で空でも 0 を返すため回数が要らない
         seen_off = tc_temp_slot();
         if (seen_off / 8 >= 0 && seen_off / 8 < 1024) {
             local_types[seen_off / 8] = &ty_int;
@@ -2443,11 +2446,6 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
             comp_fusion_binop(OP_ADD, tc_slot_node(acc_off, &ty_int, tok),
                 elem, &ty_int, tok),
             &ty_int, tok);
-        Node* inc = tc_slot_assign(seen_off,
-            comp_fusion_binop(OP_ADD, tc_slot_node(seen_off, &ty_int, tok),
-                comp_fusion_num(1, tok), &ty_int, tok),
-            &ty_int, tok);
-        add->next = inc;
         leaf->body = add;
     } else {
         // min / max: 要素式は一時スロットへ退避して1回だけ評価する
@@ -2496,10 +2494,12 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
     }
     block->body = acc_init;
 
-    // 末尾: len は個数の読み取り。他は空チェック（実体化版の
-    // self[0] と同じ範囲外エラーを踏む）の後に蓄積値の読み取り
+    // 末尾: len は個数の読み取り、sum は蓄積値の読み取り（空でも
+    // 初期値の 0 が答えになる。step 139）。min / max は空チェック
+    // （実体化版の self[0] と同じ範囲外エラーを踏む）の後に蓄積値
+    // の読み取り
     Node* acc_read = tc_slot_node(acc_off, &ty_int, tok);
-    if (op == COMP_OP_LEN) {
+    if (op == COMP_OP_LEN || op == COMP_OP_SUM) {
         loop->next = acc_read;
     } else {
         Node* empty_arr = create_node(ND_ARRAY);
@@ -2558,6 +2558,101 @@ static Type* comp_fusion_try_mcall(Node* node, Node* block, Type* obj) {
         }
     }
     return NULL;
+}
+
+// 空の sum は 0（step 139）: [int] / [inf] 配列への `.sum()` 呼び
+// 出しを「レシーバを一時スロットへ退避し、空なら 0、非空なら従来
+// の prelude 呼び出し」というブロックへ包む。要素型が不明な配列
+// （空リテラル等。実行時は int レイアウト）も対象に含める。
+// prelude の Array.sum 本体では書けない: 本体はジェネリックで、
+// 要素型 T に対して int リテラルの 0 を返す形は T が int / inf の
+// ときしか型が通らず、本体は実体化のたびに丸ごと検査されるため、
+// クラス・str 要素の非空 sum までコンパイルエラーになってしまう。
+// そのため int / inf 要素に限ってコンパイラ側で包み、他の要素型は
+// 従来どおり prelude 本体に任せる（空では従来の範囲外エラーの
+// まま。これが step 139 の決定範囲）。
+// 包んだ内側の呼び出しは検査済みの元ノードそのもので、レシーバ
+// だけ一時スロットの読み取りへ差し替える（step 108 の一時変数
+// 経由と同じ形）。レシーバの評価は1回だけ。レシーバがフレッシュ
+// な生成子のときは、その所有が一時スロットへ移るため、ブロック
+// の scope_drops へ解放を登録する（step 134 のイテレータと同じ
+// 方式。借り物のレシーバは登録しない）。
+// SPELL_DISABLE_COMP_FUSION で step 135 の融合と一緒に止まる
+// （止めた場合は prelude の従来挙動に完全に戻る）
+static Type* sum_zero_wrap(Node* node, Type* obj) {
+    if (!obj || obj->kind != TY_ARRAY || !obj->elem) {
+        return NULL;
+    }
+    // 要素型が int / inf のものが対象。型不明（空リテラルの要素型
+    // など）も、実行時のレイアウトは int として扱われるため対象に
+    // 含める（結果の型は検査済み呼び出しの戻り型に合わせる）
+    if (obj->elem->kind != TY_INT && obj->elem->kind != TY_INF
+            && obj->elem->kind != TY_UNKNOWN) {
+        return NULL;
+    }
+    if (node->kind != ND_MCALL || node->args) {
+        return NULL;
+    }
+    if (node->len != 3 || memcmp(node->name, "sum", 3)) {
+        return NULL;
+    }
+    if (!node->func || !node->func->from_prelude) {
+        return NULL;
+    }
+    Token* tok = node->tok;
+    Type* elem = obj->elem;
+    Type* ret_t = elem->kind == TY_UNKNOWN
+        ? (node->type ? node->type : &ty_int) : elem;
+    Node* recv = node->left_child;
+
+    int tmp_off = tc_temp_slot();
+    int res_off = tc_temp_slot();
+
+    // 内側の呼び出し: 元ノードを複製し、レシーバを一時スロットの
+    // 読み取りへ差し替える
+    Node* inner = create_node(node->kind);
+    *inner = *node;
+    inner->next = NULL;
+    inner->left_child = tc_slot_node(tmp_off, obj, tok);
+
+    // 本体: tmp = レシーバ; res = 0; if (0 < tmp.len) { res = 内側; } res
+    Node* assign_tmp = tc_slot_assign(tmp_off, recv, obj, tok);
+    Node* zero = comp_fusion_num(0, tok);
+    zero->type = ret_t;
+    Node* assign_res0 = tc_slot_assign(res_off, zero, ret_t, tok);
+    Node* len_node = create_node(ND_LEN);
+    len_node->left_child = tc_slot_node(tmp_off, obj, tok);
+    len_node->type = &ty_int;
+    len_node->tok = tok;
+    Node* cond = comp_fusion_binop(OP_LT, comp_fusion_num(0, tok),
+        len_node, bool_type(), tok);
+    Node* then_block = create_node(ND_BLOCK);
+    then_block->type = ret_t;
+    then_block->tok = tok;
+    then_block->body = tc_slot_assign(res_off, inner, ret_t, tok);
+    Node* if_node = comp_fusion_if(cond, then_block, tok);
+    Node* read_res = tc_slot_node(res_off, ret_t, tok);
+    assign_tmp->next = assign_res0;
+    assign_res0->next = if_node;
+    if_node->next = read_res;
+
+    Node* block = create_node(ND_BLOCK);
+    block->type = ret_t;
+    block->tok = tok;
+    block->body = assign_tmp;
+    if (expr_is_fresh(recv)) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = tmp_off;
+        dv->type = obj;
+        dv->next = block->scope_drops;
+        block->scope_drops = dv;
+    }
+
+    // 消費者へ差し込む（comp_fuse_into と同じ流儀）
+    Node* saved_next = node->next;
+    *node = *block;
+    node->next = saved_next;
+    return ret_t;
 }
 
 // 高速経路の本体。適用できなければ NULL を返す（呼び出し側は従来の
@@ -5244,6 +5339,17 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj) {
     call->left_child = tc_slot_node(v_off, obj, tok);
     Type* ret = check_mcall_checked(call, obj);
     call->type = ret;
+    // 空の sum は 0（step 139）: 要素への sum 呼び出しも同じ形へ
+    // 包む。レシーバは一時スロットの読み取り（フレッシュでない）
+    // ため、包む側での解放登録は要らない（v_off の解放はこの
+    // ブロックの scope_drops が担う）
+    if (!comp_fusion_disabled()) {
+        Type* wrapped = sum_zero_wrap(call, obj);
+        if (wrapped) {
+            ret = wrapped;
+            call->type = ret;
+        }
+    }
     if (call->kind == ND_APPEND) {
         // tmp のバッキングは作りたての独立なコピーで、他から参照
         // されない。成長時に古いバッキングを解放してよい（名前付き
@@ -5319,12 +5425,23 @@ static Type* check_mcall(Node* node) {
     // レシーバが Dict への添え字（__getitem__ 呼び出しへ書き換え
     // 済み）なら、要素へのメソッド呼び出しを一時変数経由にする
     // （step 108）
+    Type* result;
     if (obj->kind != TY_UNKNOWN && recv->kind == ND_MCALL && recv->func
             && recv->len == 11 && !memcmp(recv->name, "__getitem__", 11)
             && is_dict_class(recv->klass)) {
-        return check_mcall_dict_elem(node, obj);
+        result = check_mcall_dict_elem(node, obj);
+    } else {
+        result = check_mcall_checked(node, obj);
     }
-    return check_mcall_checked(node, obj);
+    // 空の sum は 0（step 139）: [int] / [inf] の sum 呼び出しを
+    // 空チェック付きの形へ包む
+    if (!comp_fusion_disabled()) {
+        Type* wrapped = sum_zero_wrap(node, obj);
+        if (wrapped) {
+            return wrapped;
+        }
+    }
+    return result;
 }
 
 static Type* check_arraylit(Node* node, Type* expected) {
