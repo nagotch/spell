@@ -29,8 +29,30 @@ static int max_label = 0;
 static int new_label() {
     return max_label++;
 }
-static int break_label = -1;
-static int continue_label = -1;
+// 生成中のループの積み重ね（step 137 でスタック化）。break /
+// continue は深さに応じて N 番目の要素を対象にする。各要素は
+// ループへ入った時点のラベルとスコープ深さを持つ
+typedef struct CgLoop CgLoop;
+struct CgLoop {
+    int label;
+    int scope_depth;
+    CgLoop* next;
+};
+static CgLoop* cg_loops = NULL;
+
+// ND_BREAK / ND_CONTINUE の深さ（step 137）。0（未設定）は1として読む
+static int node_exit_depth(Node* node) {
+    return node->exit_depth > 0 ? node->exit_depth : 1;
+}
+
+// 深さ depth のループ（1 = 最も内側）をスタックから引く
+static CgLoop* cg_loop_at(int depth) {
+    CgLoop* lp = cg_loops;
+    for (int i = 1; i < depth && lp; i++) {
+        lp = lp->next;
+    }
+    return lp;
+}
 
 // 生成中の関数がラムダの場合、その環境ポインタ退避スロットのオフセット。
 // ラムダでなければ 0（捕捉変数や環境経由の捕捉は現れない）
@@ -2190,8 +2212,6 @@ struct CgScope {
 };
 static CgScope* cg_scopes = NULL;
 static int cg_scope_depth = 0;
-// break / continue の対象（最も内側のループ）に入った時点の深さ
-static int loop_scope_depth = 0;
 
 static void cg_scope_push(DropVar* drops) {
     if (!drops) {
@@ -2436,12 +2456,14 @@ static void gen_rax_if(Node* node) {
 
 static void gen_rax_while(Node* node) {
     int label = new_label();
-    int saved_break = break_label;
-    int saved_continue = continue_label;
-    int saved_loop_depth = loop_scope_depth;
-    break_label = label;
-    continue_label = label;
-    loop_scope_depth = cg_scope_depth;
+    // ループへ入る: break / continue の対象として積む（step 137）。
+    // scope_depth は、このループより内側のスコープを解放する際の
+    // 境界（emit_scopes_above の引数）になる
+    CgLoop loop;
+    loop.label = label;
+    loop.scope_depth = cg_scope_depth;
+    loop.next = cg_loops;
+    cg_loops = &loop;
     printf(".Lbegin%d:\n", label);
     printf(".Lcont%d:\n", label);
     gen_rax(node->cond);
@@ -2456,9 +2478,7 @@ static void gen_rax_while(Node* node) {
     } else {
         gen_discard(node->then);
     }
-    break_label = saved_break;
-    continue_label = saved_continue;
-    loop_scope_depth = saved_loop_depth;
+    cg_loops = loop.next;
     printf("jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
     printf("mov rax, 0\n");
@@ -3009,22 +3029,27 @@ static void gen_push(Node* node) {
         case ND_FUNCALL: gen_funcall(node); break;
         case ND_MEMBER: gen_member(node); break;
         case ND_MCALL: gen_mcall(node); break;
-        case ND_BREAK:
-            if (break_label < 0) {
+        case ND_BREAK: {
+            // 深さ（step 137）: 対象ループより内側のスコープを全て
+            // 解放してから飛ぶ（emit_scopes_above が内側から順に
+            // 解放する。深さ1なら従来と同じ）
+            CgLoop* lp = cg_loop_at(node_exit_depth(node));
+            if (!lp) {
                 error_plain("ここでは`break`を使えません");
             }
-            // ブロック終了ドロップ（step 102）: ループより内側の
-            // スコープを解放してから飛ぶ
-            emit_scopes_above(loop_scope_depth);
-            printf("jmp .Lend%d\n", break_label);
+            emit_scopes_above(lp->scope_depth);
+            printf("jmp .Lend%d\n", lp->label);
             break;
-        case ND_CONTINUE:
-            if (continue_label < 0) {
+        }
+        case ND_CONTINUE: {
+            CgLoop* lp = cg_loop_at(node_exit_depth(node));
+            if (!lp) {
                 error_plain("ここでは`continue`を使えません");
             }
-            emit_scopes_above(loop_scope_depth);
-            printf("jmp .Lcont%d\n", continue_label);
+            emit_scopes_above(lp->scope_depth);
+            printf("jmp .Lcont%d\n", lp->label);
             break;
+        }
         default:
             error_internal("コード生成で想定外の形式を検出しました");
             break;
@@ -4627,7 +4652,7 @@ void codegen(Function* prog) {
         // （step 102）
         cg_scopes = NULL;
         cg_scope_depth = 0;
-        loop_scope_depth = 0;
+        cg_loops = NULL;
         // レジスタ割り当て（step 111）: 本体の生成前に決める。退避
         // スロットはフレームの末尾（stack_size の後ろ）に取る。
         // 退避領域は16バイト単位に切り上げる: フレームを8バイトだけ

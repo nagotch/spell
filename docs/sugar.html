@@ -315,6 +315,8 @@ put n</pre>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>!;</code></td><td><code>break</code></td></tr>
   <tr><td><code>^;</code></td><td><code>continue</code></td></tr>
+  <tr><td><code>!2;</code></td><td><code>break 2</code>（2段外のループまで抜ける）</td></tr>
+  <tr><td><code>^2;</code></td><td><code>continue 2</code>（2段外のループの次周へ進む）</td></tr>
 </table>
 
 <figure class="code">
@@ -331,6 +333,30 @@ put s</pre>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>16</pre>
+</figure>
+
+<p>
+  <code>break</code> / <code>continue</code> には深さを付けられます（正規形 <code>break N</code> / <code>continue N</code>、糖衣 <code>!N</code> / <code>^N</code>）。
+  深さはループの段数だけを数え、一番内側が 1 です。無指定は深さ 1 と同じです。
+  糖衣の数字は記号に隣接している場合だけ読みます（<code>! 2</code> は従来どおり単項 <code>!</code> の式文です）。
+</p>
+
+<figure class="code">
+  <figcaption>例（多段 break）</figcaption>
+<pre>s = 0
+for i in 3 {
+    for j in 3 {
+        if (j == 2) { !2 }
+        s = s + 1
+    }
+    s = s + 100
+}
+put s</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>2</pre>
 </figure>
 
 <h3>for...else</h3>

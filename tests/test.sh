@@ -606,6 +606,13 @@ def main():
     "def main() { a = [1, 2, 3]; i@10..20: print(a[i]); return 0; }|常に対象の範囲外です"
     "def main() { a = [1, 2, 3]; i@a.len: print(a[i + 3]); return 0; }|常に対象の範囲外です"
     "def main() { a = [1, 2, 3]; i@3: print(a[i - 6]); return 0; }|常に対象の範囲外です"
+    # step 137: 多段 break / continue の深さ検証
+    "def main() { for i in 3 { for j in 3 { break 3; } } return 0; }|を超えています"
+    "def main() { for i in 3 { ^3; } return 0; }|を超えています"
+    "def main() { for i in 3 { break 0; } return 0; }|深さは1以上の整数で指定してください"
+    "def main() { for i in 3 { !0; } return 0; }|深さは1以上の整数で指定してください"
+    "def main() { break 2; return 0; }|ループの外では\`break\`を使えません"
+    "def apply(f: fn(int) -> int, x: int) -> int { return f(x); } def main() { for i in 3 { y = apply(fn(v) { break 1; }, i); } return 0; }|ループの外では\`break\`を使えません"
 )
 
 cc -c -o funcs.o funcs.c

@@ -911,6 +911,28 @@ static Node* stmt_input(Token* start, int mode) {
     return block;
 }
 
+// break / continue の深さ（step 137）: 数字トークンを深さとして
+// 読む。1未満はその場でエラーにする（0 は Node の「未設定」と
+// 区別できないため、ここで止める）。大きすぎる値は丸める
+// （入れ子の上限は型検査が判定する）
+static int parse_exit_depth_num(Token* num) {
+    if (num->val < 1) {
+        error_at(token_start(num), token_end(num), "break / continue の深さは1以上の整数で指定してください");
+    }
+    return num->val > 65535 ? 65535 : (int)num->val;
+}
+
+// 正規形（break N / continue N）: キーワードと同じ行に整数
+// リテラルが続けば深さとして読み、無ければ1
+static int parse_exit_depth_opt(Token* kw) {
+    if (token->kind == TK_NUM && token->line == kw->line) {
+        int depth = parse_exit_depth_num(token);
+        token = token->next;
+        return depth;
+    }
+    return 1;
+}
+
 static Node* stmt() {
     Token* start = token;
     // 空文（余分な `;`）は読み飛ばす。1つ以上読み飛ばした直後が
@@ -945,6 +967,18 @@ static Node* stmt() {
     } else if (consume_keyword(KW_FOR)) {
         return stmt_for(start);
     } else if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '!'
+               && token->next->kind == TK_NUM && token->next->str == token->str + 1) {
+        // `!N` は break N の糖衣（step 137）。数字が記号に隣接して
+        // いる場合だけ深さとして読む。`! 2`（空白あり）は従来どおり
+        // 単項 `!` の式文として扱い、この分岐には入らない
+        consume("!");
+        Node* node = create_node(ND_BREAK);
+        node->tok = start;
+        node->exit_depth = parse_exit_depth_num(token);
+        token = token->next;
+        expect_stmt_end("文");
+        return node;
+    } else if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '!'
                && (token->next->kind == TK_EOF
                    || (token->next->kind == TK_SYMBOL && token->next->len == 1
                        && (token->next->str[0] == ';' || token->next->str[0] == '}'))
@@ -960,6 +994,13 @@ static Node* stmt() {
         // `^` は continue の省略形（式の先頭には現れないため曖昧さはない）
         Node* node = create_node(ND_CONTINUE);
         node->tok = start;
+        // `^N` は continue N の糖衣（step 137）。数字が記号に隣接
+        // している場合だけ深さとして読む（`^ 2` は従来どおり
+        // 文末チェックでエラーになる）
+        if (token->kind == TK_NUM && token->prev && token->str == token->prev->str + 1) {
+            node->exit_depth = parse_exit_depth_num(token);
+            token = token->next;
+        }
         expect_stmt_end("文");
         return node;
     } else if (consume("@")) {
@@ -1043,11 +1084,14 @@ static Node* stmt() {
     } else if (consume_keyword(KW_BREAK)) {
         Node* node = create_node(ND_BREAK);
         node->tok = start;
+        // `break N`（step 137）: 同じ行の整数リテラルを深さとして読む
+        node->exit_depth = parse_exit_depth_opt(token->prev);
         expect_stmt_end("文");
         return node;
     } else if (consume_keyword(KW_CONTINUE)) {
         Node* node = create_node(ND_CONTINUE);
         node->tok = start;
+        node->exit_depth = parse_exit_depth_opt(token->prev);
         expect_stmt_end("文");
         return node;
     } else {

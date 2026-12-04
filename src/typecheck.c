@@ -10,6 +10,15 @@
 static Type* local_types[1024];
 static Function* current_fn;
 static Type* current_return;
+// break / continue の深さ検証（step 137）: 検査中のループの
+// 入れ子段数。ループ本体の検査の間だけ増やし、関数・ラムダの
+// 境界では 0 に戻す（check_lambda が退避・復元する）
+static int tc_loop_depth = 0;
+
+// ND_BREAK / ND_CONTINUE の深さ（step 137）。0（未設定）は1として読む
+static int exit_depth_of(Node* node) {
+    return node->exit_depth > 0 ? node->exit_depth : 1;
+}
 Function* functions;
 
 // 本体末尾の暗黙リターンを return 文へ書き換える（定義は
@@ -3410,6 +3419,10 @@ static Type* check_lambda(Node* node, Type* expected) {
     Function* saved_fn = current_fn;
     Type* saved_return = current_return;
     Capture* saved_captures = current_captures;
+    // ループの入れ子は関数の境界でリセットされる（step 137）:
+    // ラムダの中の break / continue は外側のループに結びつかない
+    int saved_loop_depth = tc_loop_depth;
+    tc_loop_depth = 0;
     // ラムダ本体は独立した解決の範囲。本体の中の関数参照は、外側の
     // オーバーロード呼び出しの保留（勝者の期待型での再検査）の対象に
     // ならないため、保留はここで落とす（step 91）
@@ -3450,6 +3463,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     current_fn = saved_fn;
     current_return = saved_return;
     current_captures = saved_captures;
+    tc_loop_depth = saved_loop_depth;
     return fn->func_type;
 }
 
@@ -6153,37 +6167,55 @@ static Node* make_set_current_call(Node* for_node, Class* iklass, Function* set_
 }
 
 // このループ宛の break / continue を「書き戻してから break / continue」に
-// 書き換える。入れ子のループ本体には入らない（その break は入れ子側の
-// もの）が、入れ子の for の else 節はこのループの外側なので対象に含める
-// （rewrite_breaks_stmt と同じ歩き方）
-static void wrap_loop_exits(Node* node, Node* for_node, Class* iklass, Function* set_current_fn) {
+// 書き換える。深さ指定（step 137）に対応するため、入れ子のループ本体へも
+// 入る: dist は「このループから数えた入れ子の段数」で、深さが dist + 1
+// 以上の break / continue（このループが対象か通過点であるもの）だけを
+// 書き戻しの対象にする。入れ子の for の else 節はこのループの外側なので
+// dist を増やさずに対象に含める（rewrite_breaks_stmt と同じ歩き方）。
+// host は、外側のループのラップが作ったブロック（exit_wrap）の直接の
+// 子として break / continue が置かれている場合の、そのブロック。
+// 書き戻しは内側のループのものから順に実行されなければならないため、
+// host がある場合は新しい書き戻しをブロックの先頭へ差し込む
+static void wrap_loop_exits(Node* node, Node* for_node, Class* iklass, Function* set_current_fn, int dist, Node* host) {
     if (!node) {
         return;
     }
     switch (node->kind) {
         case ND_BREAK:
         case ND_CONTINUE: {
+            if (dist + 1 > exit_depth_of(node)) {
+                return;
+            }
             Node* call = make_set_current_call(for_node, iklass, set_current_fn);
+            if (host) {
+                call->next = host->body;
+                host->body = call;
+                return;
+            }
             Node* orig = create_node(node->kind);
             orig->tok = node->tok;
+            orig->exit_depth = node->exit_depth;
             call->next = orig;
             node->kind = ND_BLOCK;
             node->body = call;
+            node->exit_wrap = true;
             return;
         }
         case ND_WHILE:
+            wrap_loop_exits(node->then, for_node, iklass, set_current_fn, dist + 1, NULL);
             return;
         case ND_FOR:
-            wrap_loop_exits(node->els, for_node, iklass, set_current_fn);
+            wrap_loop_exits(node->then, for_node, iklass, set_current_fn, dist + 1, NULL);
+            wrap_loop_exits(node->els, for_node, iklass, set_current_fn, dist, NULL);
             return;
         case ND_BLOCK:
             for (Node* s = node->body; s; s = s->next) {
-                wrap_loop_exits(s, for_node, iklass, set_current_fn);
+                wrap_loop_exits(s, for_node, iklass, set_current_fn, dist, node->exit_wrap ? node : NULL);
             }
             return;
         case ND_IF:
-            wrap_loop_exits(node->then, for_node, iklass, set_current_fn);
-            wrap_loop_exits(node->els, for_node, iklass, set_current_fn);
+            wrap_loop_exits(node->then, for_node, iklass, set_current_fn, dist, NULL);
+            wrap_loop_exits(node->els, for_node, iklass, set_current_fn, dist, NULL);
             return;
         default:
             return;
@@ -6262,35 +6294,47 @@ static Node* make_borrow_writeback(Node* for_node, Type* elem) {
 
 // 借用モード版の wrap_loop_exits: このループ宛の break / continue を
 // 「書き戻してから break / continue」に書き換える。歩き方は
-// wrap_loop_exits と同じ（入れ子のループ本体には入らない）
-static void wrap_loop_exits_borrow(Node* node, Node* for_node, Type* elem) {
+// wrap_loop_exits と同じ（深さ指定 step 137 対応を含む）
+static void wrap_loop_exits_borrow(Node* node, Node* for_node, Type* elem, int dist, Node* host) {
     if (!node) {
         return;
     }
     switch (node->kind) {
         case ND_BREAK:
         case ND_CONTINUE: {
+            if (dist + 1 > exit_depth_of(node)) {
+                return;
+            }
             Node* wb = make_borrow_writeback(for_node, elem);
+            if (host) {
+                wb->next = host->body;
+                host->body = wb;
+                return;
+            }
             Node* orig = create_node(node->kind);
             orig->tok = node->tok;
+            orig->exit_depth = node->exit_depth;
             wb->next = orig;
             node->kind = ND_BLOCK;
             node->body = wb;
+            node->exit_wrap = true;
             return;
         }
         case ND_WHILE:
+            wrap_loop_exits_borrow(node->then, for_node, elem, dist + 1, NULL);
             return;
         case ND_FOR:
-            wrap_loop_exits_borrow(node->els, for_node, elem);
+            wrap_loop_exits_borrow(node->then, for_node, elem, dist + 1, NULL);
+            wrap_loop_exits_borrow(node->els, for_node, elem, dist, NULL);
             return;
         case ND_BLOCK:
             for (Node* s = node->body; s; s = s->next) {
-                wrap_loop_exits_borrow(s, for_node, elem);
+                wrap_loop_exits_borrow(s, for_node, elem, dist, node->exit_wrap ? node : NULL);
             }
             return;
         case ND_IF:
-            wrap_loop_exits_borrow(node->then, for_node, elem);
-            wrap_loop_exits_borrow(node->els, for_node, elem);
+            wrap_loop_exits_borrow(node->then, for_node, elem, dist, NULL);
+            wrap_loop_exits_borrow(node->els, for_node, elem, dist, NULL);
             return;
         default:
             return;
@@ -6383,34 +6427,46 @@ static Node* make_str_writeback(Node* for_node, int chars_off) {
 // 文字列ループ版の wrap_loop_exits: このループ宛の break /
 // continue を「書き戻してから break / continue」に書き換える。
 // 歩き方は wrap_loop_exits_borrow と同じ
-static void wrap_loop_exits_str(Node* node, Node* for_node, int chars_off) {
+static void wrap_loop_exits_str(Node* node, Node* for_node, int chars_off, int dist, Node* host) {
     if (!node) {
         return;
     }
     switch (node->kind) {
         case ND_BREAK:
         case ND_CONTINUE: {
+            if (dist + 1 > exit_depth_of(node)) {
+                return;
+            }
             Node* wb = make_str_writeback(for_node, chars_off);
+            if (host) {
+                wb->next = host->body;
+                host->body = wb;
+                return;
+            }
             Node* orig = create_node(node->kind);
             orig->tok = node->tok;
+            orig->exit_depth = node->exit_depth;
             wb->next = orig;
             node->kind = ND_BLOCK;
             node->body = wb;
+            node->exit_wrap = true;
             return;
         }
         case ND_WHILE:
+            wrap_loop_exits_str(node->then, for_node, chars_off, dist + 1, NULL);
             return;
         case ND_FOR:
-            wrap_loop_exits_str(node->els, for_node, chars_off);
+            wrap_loop_exits_str(node->then, for_node, chars_off, dist + 1, NULL);
+            wrap_loop_exits_str(node->els, for_node, chars_off, dist, NULL);
             return;
         case ND_BLOCK:
             for (Node* s = node->body; s; s = s->next) {
-                wrap_loop_exits_str(s, for_node, chars_off);
+                wrap_loop_exits_str(s, for_node, chars_off, dist, node->exit_wrap ? node : NULL);
             }
             return;
         case ND_IF:
-            wrap_loop_exits_str(node->then, for_node, chars_off);
-            wrap_loop_exits_str(node->els, for_node, chars_off);
+            wrap_loop_exits_str(node->then, for_node, chars_off, dist, NULL);
+            wrap_loop_exits_str(node->els, for_node, chars_off, dist, NULL);
             return;
         default:
             return;
@@ -6419,40 +6475,60 @@ static void wrap_loop_exits_str(Node* node, Node* for_node, int chars_off) {
 
 // for 文を「イテレータ取得 → while (__has_next__) { 変数 = __next__(); 本体 }」に書き換える。
 // プロトコルは Java 式（__iter__ / __has_next__ / __next__）。
-// for...else 用: この for 宛の break を「フラグを倒してから break」に書き換える。
-// 入れ子のループ本体には入らない（その break は入れ子側のもの）が、
-// 入れ子の for の else 節は外側のループの外側にあるので対象に含める
-static void rewrite_breaks_stmt(Node* node, int flag_offset) {
+// for...else 用: この for から抜ける break / continue を「フラグを
+// 倒してから break / continue」に書き換える。深さ指定（step 137）に
+// 対応するため入れ子のループ本体へも入る: dist はこのループから
+// 数えた入れ子の段数で、break は深さが dist + 1 以上（このループが
+// 対象か通過点）のもの、continue は深さが dist + 1 より大きい
+// もの（このループを通過して外へ出るもの。対象の continue は
+// ループが続くため else を抑止しない）が対象。入れ子の for の
+// else 節はこのループの外側なので dist を増やさずに対象に含める
+static void wrap_exit_with_flag_clear(Node* node, int flag_offset) {
+    Node* flag = create_node(ND_LVAR);
+    flag->offset = flag_offset;
+    Node* clear = create_node(ND_ASSIGN);
+    clear->left_child = flag;
+    Node* zero = create_node(ND_NUM);
+    zero->val = 0;
+    clear->right_child = zero;
+    Node* orig = create_node(node->kind);
+    orig->tok = node->tok;
+    orig->exit_depth = node->exit_depth;
+    clear->next = orig;
+    node->kind = ND_BLOCK;
+    node->body = clear;
+}
+
+static void rewrite_breaks_stmt(Node* node, int flag_offset, int dist) {
     if (!node) {
         return;
     }
     switch (node->kind) {
-        case ND_BREAK: {
-            Node* flag = create_node(ND_LVAR);
-            flag->offset = flag_offset;
-            Node* clear = create_node(ND_ASSIGN);
-            clear->left_child = flag;
-            Node* zero = create_node(ND_NUM);
-            zero->val = 0;
-            clear->right_child = zero;
-            clear->next = create_node(ND_BREAK);
-            node->kind = ND_BLOCK;
-            node->body = clear;
+        case ND_BREAK:
+            if (dist + 1 <= exit_depth_of(node)) {
+                wrap_exit_with_flag_clear(node, flag_offset);
+            }
             return;
-        }
+        case ND_CONTINUE:
+            if (dist + 1 < exit_depth_of(node)) {
+                wrap_exit_with_flag_clear(node, flag_offset);
+            }
+            return;
         case ND_WHILE:
+            rewrite_breaks_stmt(node->then, flag_offset, dist + 1);
             return;
         case ND_FOR:
-            rewrite_breaks_stmt(node->els, flag_offset);
+            rewrite_breaks_stmt(node->then, flag_offset, dist + 1);
+            rewrite_breaks_stmt(node->els, flag_offset, dist);
             return;
         case ND_BLOCK:
             for (Node* s = node->body; s; s = s->next) {
-                rewrite_breaks_stmt(s, flag_offset);
+                rewrite_breaks_stmt(s, flag_offset, dist);
             }
             return;
         case ND_IF:
-            rewrite_breaks_stmt(node->then, flag_offset);
-            rewrite_breaks_stmt(node->els, flag_offset);
+            rewrite_breaks_stmt(node->then, flag_offset, dist);
+            rewrite_breaks_stmt(node->els, flag_offset, dist);
             return;
         default:
             return;
@@ -7399,7 +7475,7 @@ static Type* check_for(Node* node) {
         if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
             Node* assign = find_var_assign(node->then, var);
             if (assign) {
-                wrap_loop_exits_borrow(node->then, node, elem);
+                wrap_loop_exits_borrow(node->then, node, elem, 0, NULL);
                 Node* tail = node->then;
                 while (tail->next) {
                     tail = tail->next;
@@ -7408,9 +7484,11 @@ static Type* check_for(Node* node) {
             }
         }
         if (node->els) {
-            rewrite_breaks_stmt(node->then, (int)node->val);
+            rewrite_breaks_stmt(node->then, (int)node->val, 0);
         }
+        tc_loop_depth++;
         check_node(node->then);
+        tc_loop_depth--;
         if (node->els) {
             check_node(node->els);
         }
@@ -7589,7 +7667,7 @@ static Type* check_for(Node* node) {
             if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
                 Node* assign = find_var_assign(node->then, var);
                 if (assign) {
-                    wrap_loop_exits_str(node->then, node, chars_off);
+                    wrap_loop_exits_str(node->then, node, chars_off, 0, NULL);
                     Node* tail = node->then;
                     while (tail->next) {
                         tail = tail->next;
@@ -7598,9 +7676,11 @@ static Type* check_for(Node* node) {
                 }
             }
             if (node->els) {
-                rewrite_breaks_stmt(node->then, (int)node->val);
+                rewrite_breaks_stmt(node->then, (int)node->val, 0);
             }
+            tc_loop_depth++;
             check_node(node->then);
+            tc_loop_depth--;
             if (node->els) {
                 check_node(node->els);
             }
@@ -7743,7 +7823,7 @@ static Type* check_for(Node* node) {
             error_node(assign, "`%s`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません", type_text(iterable));
         } else if (assign) {
             local_types[node->offset / 8] = iter_fn->return_type;
-            wrap_loop_exits(node->then, node, iklass, set_current_fn);
+            wrap_loop_exits(node->then, node, iklass, set_current_fn, 0, NULL);
             Node* tail = node->then;
             while (tail->next) {
                 tail = tail->next;
@@ -7752,9 +7832,11 @@ static Type* check_for(Node* node) {
         }
     }
     if (node->els) {
-        rewrite_breaks_stmt(node->then, (int)node->val);
+        rewrite_breaks_stmt(node->then, (int)node->val, 0);
     }
+    tc_loop_depth++;
     check_node(node->then);
+    tc_loop_depth--;
     if (node->els) {
         check_node(node->els);
     }
@@ -8596,11 +8678,28 @@ static Type* check_node(Node* node) {
         case ND_WHILE:
             check_node(node->cond);
             node->cond = boolify(node->cond, node->cond->type);
+            tc_loop_depth++;
             check_node(node->then);
+            tc_loop_depth--;
             break;
         case ND_FOR:
             result = check_for(node);
             break;
+        case ND_BREAK:
+        case ND_CONTINUE: {
+            // 深さの検証（step 137）: ループの外では使えず、深さは
+            // その時点の入れ子段数までに限る。関数の境界では
+            // tc_loop_depth が 0 に戻っているため、外側のループへは
+            // 結びつかない
+            int depth = exit_depth_of(node);
+            const char* kw = node->kind == ND_BREAK ? "break" : "continue";
+            if (tc_loop_depth == 0) {
+                error_node(node, "ループの外では`%s`を使えません", kw);
+            } else if (depth > tc_loop_depth) {
+                error_node(node, "`%s`の深さ%dは、ループの入れ子%d段を超えています", kw, depth, tc_loop_depth);
+            }
+            break;
+        }
         case ND_COMPREHENSION:
             result = check_comprehension(node, my_expected);
             break;

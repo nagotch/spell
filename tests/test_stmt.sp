@@ -926,6 +926,174 @@ def t191() {
     return r * 10 + s
 }
 
+// step 137: 多段 break / continue（深さ指定）
+def t192() {
+    s = 0;
+    for i in 5 {
+        for j in 5 {
+            if (j == 2) { !2; }
+            s = s + 1;
+        }
+        s = s + 100;
+    }
+    return s;
+}
+
+def t193() {
+    a = 0;
+    for i in 3 {
+        for j in 4 {
+            if (j == 1) { continue 2; }
+            a = a + 1;
+        }
+        a = a + 100;
+    }
+    b = 0;
+    for i in 5 {
+        for j in 5 {
+            if (j == 2) { break 2; }
+            b = b + 1;
+        }
+        b = b + 100;
+    }
+    return a * 100 + b;
+}
+
+def t194() {
+    s = 0;
+    i@3 {
+        j@3 {
+            k@3 {
+                ?k == 1: ^2;
+                s = s + 1;
+            }
+            s = s + 10;
+        }
+        s = s + 100;
+    }
+    return s;
+}
+
+def t195() {
+    a = 0;
+    for i in 10 { if (i == 3) { !; } a = a + 1; }
+    b = 0;
+    for i in 10 { if (i == 3) { !1; } b = b + 1; }
+    c = 0;
+    for i in 10 { if (i == 3) { break 1; } c = c + 1; }
+    d = 0;
+    for i in 10 { if (i == 3) { ^; } d = d + 1; }
+    e = 0;
+    for i in 10 { if (i == 3) { ^1; } e = e + 1; }
+    f = 0;
+    for i in 10 { if (i == 3) { continue 1; } f = f + 1; }
+    return a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f;
+}
+
+def t196() {
+    a = [0, 0, 0];
+    b = [0, 0, 0];
+    x@a {
+        x = 100;
+        y@b {
+            y = 200;
+            !2;
+        }
+    }
+    return a[0] + b[0];
+}
+
+def t197() {
+    a = [0, 0];
+    b = [0, 0];
+    x@a {
+        x = x + 1;
+        y@b {
+            y = y + 10;
+            ^2;
+        }
+        x = 999;
+    }
+    return a[0] * 1000 + a[1] * 100 + b[0] * 10 + b[1];
+}
+
+def t198() {
+    r = 7;
+    for i in 3 {
+        for j in 3 {
+            !2;
+        }
+    } else {
+        r = 100;
+    }
+    r2 = 0;
+    n = 0;
+    for i in 3 {
+        for j in 3 {
+            ^2;
+        }
+        n = 999;
+    } else {
+        r2 = 100;
+    }
+    return r * 1000 + r2 + n;
+}
+
+def t199() {
+    r = 0;
+    cnt = 0;
+    for i in 2 {
+        cnt = cnt + 1;
+        for j in 3 {
+            for k in 3 { ^3; }
+        } else {
+            r = 100;
+        }
+    }
+    s = 0;
+    i = 0;
+    while (i < 5) {
+        i = i + 1;
+        for j in 5 {
+            if (j == 2) { break 2; }
+            s = s + 1;
+        }
+        s = s + 100;
+    }
+    return cnt * 10000 + r * 10 + s;
+}
+
+def t200() {
+    t = "abc";
+    for c in t {
+        c = "z";
+        j@2 { !2; }
+    }
+    if (t == "zbc") { return 1; }
+    return 0;
+}
+
+log201 = [];
+class It201 {
+    n: int;
+    i: int;
+    def __init__(self, n: int) { self.n = n; self.i = 0; }
+    def __has_next__(self) -> bool { return self.i < self.n; }
+    def __next__(self) -> int { self.i = self.i + 1; return self.i; }
+    def __set_current__(self, v: int) { log201.append(v); }
+}
+class Coll201 {
+    def __iter__(self) -> It201 { return It201(3); }
+}
+def t201() {
+    c = Coll201();
+    x@c {
+        x = x * 10;
+        j@2 { !2; }
+    }
+    return log201.len * 100 + log201[0];
+}
+
 def main() {
     fails = 0;
 
@@ -1120,6 +1288,16 @@ def main() {
     mark(189); fails=fails+check(t189(), 37);
     mark(190); fails=fails+check(t190(), 7);
     mark(191); fails=fails+check(t191(), 52);
+    mark(192); fails=fails+check(t192(), 2);
+    mark(193); fails=fails+check(t193(), 302);
+    mark(194); fails=fails+check(t194(), 309);
+    mark(195); fails=fails+check(t195(), 333999);
+    mark(196); fails=fails+check(t196(), 300);
+    mark(197); fails=fails+check(t197(), 1300);
+    mark(198); fails=fails+check(t198(), 7100);
+    mark(199); fails=fails+check(t199(), 20002);
+    mark(200); fails=fails+check(t200(), 1);
+    mark(201); fails=fails+check(t201(), 110);
 
     print_str("done"); putchar(10);
     return fails > 0;
