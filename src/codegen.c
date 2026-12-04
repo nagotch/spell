@@ -2378,7 +2378,11 @@ static void gen_rax_return(Node* node) {
     // 暗黙エピローグ（codegen 末尾）は次関数で再シードされるため
     // 対象外
     int saved_depth = stack_depth;
-    gen_rax(node->left_child);
+    // 値なし return（step 136）は値を評価しない（rax はそのまま。
+    // void 関数の呼び出し側は rax を読まない）
+    if (node->left_child) {
+        gen_rax(node->left_child);
+    }
     if (node->ret_move_offset) {
         // 所有移転で返すローカルは、終了時ドロップで解放されない
         // ようスロットを空にしておく（step 101）

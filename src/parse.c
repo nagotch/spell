@@ -551,7 +551,7 @@ Node* char_array() {
 }
 
 static Node* stmt_block();
-static Node* stmt_return(Token* kw);
+static Node* stmt_return(Token* kw, bool sugar);
 static Node* stmt_if(Token* kw);
 static Node* stmt_while(Token* kw);
 static Node* stmt_for(Token* kw);
@@ -932,7 +932,15 @@ static Node* stmt() {
     if (consume("{")) {
         return stmt_block();
     } else if (consume_keyword(KW_RETURN)) {
-        return stmt_return(start);
+        return stmt_return(start, false);
+    } else if (consume("<-")) {
+        // 文頭の `<-` は return の糖衣（step 136）。`<` と `-` で
+        // 「値を呼び出し側へ送り返す」矢印。矢印形そのもの
+        // （`a <- x` の append／pop）は必ず左辺を持つ式なので、
+        // 文の先頭に `<-` が来る形は従来は構文エラーであり、
+        // 既存のプログラムの意味は変わらない。値の有無の判定
+        // （行末の `<-` は値なし）まで含めて stmt_return に寄せる
+        return stmt_return(start, true);
     } else if (consume_keyword(KW_IF)) {
         return stmt_if(start);
     } else if (consume("?")) {
@@ -1440,11 +1448,22 @@ static Node* stmt_block() {
     return node;
 }
 
-static Node* stmt_return(Token* kw) {
+static Node* stmt_return(Token* kw, bool sugar) {
     Node* node;
     node = create_node(ND_RETURN);
     node->tok = kw;
-    node->left_child = expr();
+    // 値なし形（step 136 で許可）: 次のトークンが文の終わり
+    // （`;`・`}`・ファイル末尾）なら値を読まず、left_child を
+    // NULL のままにする。糖衣 `<-` では行末も値なしとする
+    // （`<-;` と並んで仕様上の値なし形）。正規形の `return` は
+    // 従来どおり、値が次の行にあっても式として読む
+    bool bare = token->kind == TK_EOF
+        || (token->kind == TK_SYMBOL && token->len == 1
+            && (token->str[0] == ';' || token->str[0] == '}'))
+        || (sugar && token->prev && token->line > token->prev->line);
+    if (!bare) {
+        node->left_child = expr();
+    }
     expect_stmt_end("文");
     return node;
 }

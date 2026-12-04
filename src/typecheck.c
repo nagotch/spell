@@ -1683,7 +1683,7 @@ static bool proj_eq_body(Function* fn) {
         return false;
     }
     Node* st = fn->body;
-    return st->kind == ND_RETURN && st->next == NULL && proj_eq_expr(st->left_child);
+    return st->kind == ND_RETURN && st->next == NULL && st->left_child && proj_eq_expr(st->left_child);
 }
 
 // (K, K) の比較に実際に解決される __eq__ を一意に決める。
@@ -5668,6 +5668,16 @@ static Type* check_slice(Node* node, Type* expected) {
 }
 
 static Type* check_return(Node* node) {
+    if (!node->left_child) {
+        // 値なし return（step 136）。戻り型が既に確定している関数で
+        // 値を返さないのは書き忘れなのでエラーにする。確定前なら
+        // void 関数として通す（末尾到達で落ちる経路の検査は従来
+        // どおり行わない）
+        if (current_return) {
+            error_node(node, "関数`%.*s`の戻り値は`%s`ですが、値なしで return しています", current_fn->len, current_fn->name, type_text(current_return));
+        }
+        return &ty_unknown;
+    }
     expected_type = current_return;
     Type* rt = check_node(node->left_child);
     expected_type = NULL;
