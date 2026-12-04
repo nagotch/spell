@@ -328,42 +328,43 @@ def t077() { a = ",".join(["a", "bb", "ccc"]); b = ",".join([]); c = ",".join(["
 def b_stats(ro a: [int]) -> int { s = a.sorted(); return s[0] * 100 + a.sum(); }
 def t078() { x = [3, 1, 2]; return b_stats(x) * 10 + x[0]; }
 
-// 暗黙リターン（本体末尾の値が戻り値になる形）の回帰テスト群。
-// 末尾の文が return の経路を通らず、終了時ドロップに値を壊されたり
-// 解放済みの配列が返ったりしたバグの再発防止
-def t079() { a = [1, 2, 3]; s = a.sum(); r = 0; if (s == 6) { r = r + 1; } if (s == 6) { r = r + 2; } r; }
-def t080() { a = [1, 2, 3]; a.sum(); }
-def ir81() -> [int] { a = [1, 2, 3]; a; }
+// return の経路の保護（終了時ドロップに値を壊されない・解放済みの
+// 配列が返らない）の回帰テスト群。元は暗黙リターン（本体末尾の値が
+// 戻り値になる形）のテストだったが、step 140 で暗黙リターンが廃止
+// されたため、全て明示 return の形に書き換えた。保護の対象が末尾の
+// 式から明示 return へ移っただけで、検証する内容は同じ
+def t079() { a = [1, 2, 3]; s = a.sum(); r = 0; if (s == 6) { r = r + 1; } if (s == 6) { r = r + 2; } return r; }
+def t080() { a = [1, 2, 3]; return a.sum(); }
+def ir81() -> [int] { a = [1, 2, 3]; return a; }
 def t081() { b = ir81(); return b.sum() + b.len(); }
 def ir82() -> [int] { return [5, 6]; }
-def ir82f() -> [int] { a = [1, 2, 3]; ir82(); }
+def ir82f() -> [int] { a = [1, 2, 3]; return ir82(); }
 def t082() { b = ir82f(); return b.sum(); }
-def ir83() -> [int] { a = [1, 2, 3]; if (a.len() == 3) { a; } else { a; } }
+def ir83() -> [int] { a = [1, 2, 3]; if (a.len() == 3) { return a; } else { return a; } }
 def t083() { b = ir83(); return b.sum(); }
-def ir84() -> [int] { a = [1, 2, 3]; { a; } }
-def ir84b() -> [int] { { b = [1, 2]; b; } }
+def ir84() -> [int] { a = [1, 2, 3]; { return a; } }
+def ir84b() -> [int] { { b = [1, 2]; return b; } }
 def t084() { x = ir84(); y = ir84b(); return x.sum() * 10 + y.sum(); }
-def ir85() -> [int] { a = [1, 2, 3]; a + [4]; }
+def ir85() -> [int] { a = [1, 2, 3]; return a + [4]; }
 def t085() { b = ir85(); return b.sum(); }
-def ir86() -> [int] { a = [[1, 2], [3, 4]]; a[1]; }
+def ir86() -> [int] { a = [[1, 2], [3, 4]]; return a[1]; }
 def t086() { b = ir86(); return b.sum(); }
-def t087() { a = [1, 2, 3]; f = fn(x: int) -> int { s = a.sum(); s + x; }; return f(10); }
-def ir88() -> str { t = "abcde"; s = t.len(); t; }
+def t087() { a = [1, 2, 3]; f = fn(x: int) -> int { s = a.sum(); return s + x; }; return f(10); }
+def ir88() -> str { t = "abcde"; s = t.len(); return t; }
 def t088() { return ir88().len(); }
 
-// 戻り値の型が未宣言の関数の暗黙リターン（末尾からの推論）の回帰
-// テスト群。型が判明する末尾は明示 return と同格に扱われ、保護を
-// 受ける。判明しない場合は従来どおり対象外
-def ir89() { a = [1, 2, 3]; a; }
+// 戻り値の型が未宣言の関数（明示 return からの推論）の回帰テスト群。
+// 型が判明する return は保護を受ける
+def ir89() { a = [1, 2, 3]; return a; }
 def t089() { b = ir89(); c = [7, 7, 7]; return b.sum(); }
-def ir90() { ir82(); }
+def ir90() { return ir82(); }
 def t090() { b = ir90(); c = [7, 7, 7]; return b.sum(); }
-def ir91() { s = "ab"; s + "cd"; }
+def ir91() { s = "ab"; return s + "cd"; }
 def t091() { return ir91().len(); }
-def t092() { g = fn(x: int) { a = [1, 2, 3]; a; }; b = g(0); c = [7, 7, 7]; return b.sum(); }
-def ir93() { a = [1, 2, 3]; if (a.len() == 3) { a; } else { a; } }
+def t092() { g = fn(x: int) { a = [1, 2, 3]; return a; }; b = g(0); c = [7, 7, 7]; return b.sum(); }
+def ir93() { a = [1, 2, 3]; if (a.len() == 3) { return a; } else { return a; } }
 def t093() { b = ir93(); c = [7, 7, 7]; return b.sum(); }
-def ir94() { a = [1, 2, 3]; b = a; }
+def ir94() { a = [1, 2, 3]; b = a; return b; }
 def t094() { b = ir94(); c = [7, 7, 7]; return b.sum(); }
 class P95 { x: int; y: int; def __init__(self, a: int, b: int) { self.x = a; self.y = b; } }
 class Q95 { x: int; y: int; def __init__(self, a: int, b: int) { self.x = a; return self.y = b; } }

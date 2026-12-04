@@ -1820,7 +1820,7 @@ static Function* function(Class* klass) {
     }
     Type* return_type = NULL;
     if (consume("->")) {
-        return_type = parse_type();
+        return_type = parse_return_type();
     }
     Node* body;
     if (consume("{")) {
@@ -1955,7 +1955,7 @@ Node* parse_lambda(bool arrow, Token* kw) {
             error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
         }
         if (consume("->")) {
-            return_type = parse_type();
+            return_type = parse_return_type();
         }
         expect("{");
         body = parse_stmt_list();

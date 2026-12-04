@@ -197,8 +197,8 @@ tests=(
 
 error_tests=(
     "def main() { exit(1, 2); return 0; }|関数\`exit\`の引数は0個か1個ですが、2個が指定されています"
-    "def f() -> str { 42; } def main() { return 0; }|の戻り値は\`str\`ですが、\`int\`が返されています"
-    "def f() { { if (1) { return [1]; } 42; } } def main() { return 0; }|の戻り値は\`\\[int\\]\`ですが、\`int\`が返されています"
+    "def f() -> str { return 42; } def main() { return 0; }|の戻り値は\`str\`ですが、\`int\`が返されています"
+    "def f() { { if (1) { return [1]; } return 42; } } def main() { return 0; }|の戻り値は\`\\[int\\]\`ですが、\`int\`が返されています"
     # step 136 修正: 値なし return と値あり return の混合は順序に
     # よらずエラー（値なしが先だと型だけ確定して無言で通っていた）
     "def f(x) { ?x>3: return; return 5; } def main() { return 0; }|前に値なしで return しているため戻り値はありませんが、\`int\`が返されています"
@@ -206,6 +206,16 @@ error_tests=(
     "def f(x) { if (x > 3) { return; } else { return 5; } } def main() { return 0; }|前に値なしで return しているため戻り値はありませんが、\`int\`が返されています"
     "def f(x) { ?x>3: <-; return 5; } def main() { return 0; }|前に値なしで return しているため戻り値はありませんが、\`int\`が返されています"
     "def f(x) { ?x>3: return; <- 5; } def main() { return 0; }|前に値なしで return しているため戻り値はありませんが、\`int\`が返されています"
+    # step 140: `-> void` 注釈と暗黙リターン廃止
+    "def f() -> void { return 5; } def main() { return 0; }|の戻り値は\`void\`ですが、値が返されています"
+    "def f() -> void { <- 5; } def main() { return 0; }|の戻り値は\`void\`ですが、値が返されています"
+    "def main() { g = fn(x: int) -> void { return x; }; g(1); return 0; }|の戻り値は\`void\`ですが、値が返されています"
+    "def f(x: void) { return 0; } def main() { return 0; }|型\`void\`は関数の戻り値の位置にのみ書けます"
+    "class C { x: void; def __init__(self) { } } def main() { return 0; }|型\`void\`は関数の戻り値の位置にのみ書けます"
+    "def main() { x: [void] = []; return 0; }|型\`void\`は関数の戻り値の位置にのみ書けます"
+    "def f() -> void { return; } def main() { x = f(); return 0; }|戻り値のない呼び出しは値として使えません"
+    "def f() { 42; } def main() { x = f(); return 0; }|戻り値のない呼び出しは値として使えません"
+    "def f() -> void { return; } def main() { return f(); }|戻り値のない呼び出しは return できません"
     "class I { def __has_next__(self) -> bool { return 1 == 1; } def __next__(self, x: int) -> int { return x; } } class B { def __iter__(self) -> I { return I(); } } def main() { for i in B() { } return 0; }|\`__next__\`は引数を取れません"
     "class Q { a: int; def __init__(self, a: int) { self.a = a; } } def main() { for i in Q(1) { } return 0; }|型の値は反復できません"
     "def main() { a = [1,2,3]; return a.5; }|数値\`5\`が指定されています"

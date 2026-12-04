@@ -112,6 +112,10 @@ typedef enum {
     // 順序は通常の整数の順序そのものなので、比較と min/max は
     // 通常の int 演算のまま正しい
     TY_INF,
+    // 値を返さない関数の戻り型（step 140）。`-> void` の注釈でのみ
+    // 現れ、推論でも「明示 return が無い関数」はこの型に確定する。
+    // 値の型ではないため、式の値として現れたら型検査で止める
+    TY_VOID,
 } TypeKind;
 
 // inf 型の INF の内部表現（step 112）。2^62 を選ぶ理由: 有限値の
@@ -734,6 +738,7 @@ extern Type ty_inf;
 extern Type ty_char;
 extern Type ty_array;
 extern Type ty_unknown;
+extern Type ty_void;
 
 long token_start(Token* tok);
 long token_end(Token* tok);

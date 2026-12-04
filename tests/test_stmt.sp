@@ -1094,6 +1094,77 @@ def t213() {
     return log201.len * 100 + log201[0];
 }
 
+// step 140: `-> void`（値なし return の早期離脱と末尾落ち）
+g214 = 0
+def h214(x: int) -> void {
+    ?x == 0: return;
+    g214 = g214 + 1;
+}
+def t214() {
+    h214(0)
+    a = g214
+    h214(5)
+    h214(0)
+    return a * 10 + g214
+}
+
+// step 140: 末尾がメソッド呼び出しの void メソッド（値は捨てられる）
+class C215 {
+    xs: [int];
+    def __init__(self) { self.xs = []; }
+    def add(self, v: int) -> void {
+        self.xs.append(v);
+    }
+}
+def t215() {
+    c = C215();
+    c.add(3);
+    c.add(4);
+    return c.xs.sum();
+}
+
+// step 140: ラムダの `-> void`
+g216 = []
+def t216() {
+    h = fn(x: int) -> void {
+        ?x == 0: return;
+        g216.append(x);
+    };
+    h(0);
+    h(5);
+    h(7);
+    return g216.sum();
+}
+
+// step 140: 宣言 void 関数の関数値としての受け渡し（fn 型の戻り位置）
+g217 = 0
+def h217(x: int) -> void {
+    g217 = g217 + x;
+}
+def apply217(f: fn(int) -> void, v: int) {
+    f(v);
+}
+def t217() {
+    apply217(h217, 3);
+    apply217(h217, 4);
+    return g217;
+}
+
+// step 140: 末尾式だけの関数は void（文としてなら呼べる）。
+// `<-;` による void 関数からの早期離脱
+def tail218() { 42; }
+g218 = 0
+def h218() -> void {
+    g218 = 1;
+    <-;
+    g218 = 2;
+}
+def t218() {
+    tail218();
+    h218();
+    return g218;
+}
+
 
 def t192() {
     ?2 > 1: <- 40
@@ -1338,6 +1409,11 @@ def main() {
     mark(211); fails=fails+check(t211(), 20002);
     mark(212); fails=fails+check(t212(), 1);
     mark(213); fails=fails+check(t213(), 110);
+    mark(214); fails=fails+check(t214(), 1);
+    mark(215); fails=fails+check(t215(), 7);
+    mark(216); fails=fails+check(t216(), 12);
+    mark(217); fails=fails+check(t217(), 7);
+    mark(218); fails=fails+check(t218(), 1);
     print_str("done"); putchar(10);
     return fails > 0;
 }

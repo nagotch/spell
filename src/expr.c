@@ -1661,7 +1661,17 @@ static void expect_type_end() {
 // その要素にも伝わる。`fn(...)` の引数・戻り値や `Name<...>` の
 // 型引数の内側には伝わらない（深さで判定すると `[fn() -> char]`
 // のような形が漏れる）
+//
+// parsing_return_type は「いま読む型の先頭が関数の戻り値位置か」
+// （step 140）。`void` は戻り値位置の先頭でだけ許されるため、
+// char の elem_head と同じ流儀で、先頭でだけ読み取り、内側の
+// 再帰（配列要素・型引数・関数型の引数）には伝えない。関数型の
+// 戻り値位置は戻り値位置そのものなので、そこでは立て直す
+static bool parsing_return_type;
+
 static Type* parse_type_head(bool elem_head) {
+    bool allow_void = parsing_return_type;
+    parsing_return_type = false;
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
         token = token->next;
         expect("(");
@@ -1681,7 +1691,10 @@ static Type* parse_type_head(bool elem_head) {
             error_at(token_start(token), token_end(token), "関数型の引数は6個までですが、%d個が指定されています", nparams);
         }
         expect("->");
+        // 関数型の戻り値位置は戻り値位置そのもの（step 140）
+        parsing_return_type = true;
         Type* ret = parse_type_head(false);
+        parsing_return_type = false;
         return func_type(params, nparams, ret);
     }
     if (consume("[")) {
@@ -1714,6 +1727,15 @@ static Type* parse_type_head(bool elem_head) {
             error_at(token_start(ident), token_end(ident), "型`char`は単独では使えません。`[char]`のように配列の要素としてのみ使えます");
         }
         return &ty_char;
+    }
+    // `void` は値を返さない関数の戻り型（step 140）。戻り値の位置
+    // 以外（引数・変数・フィールド・要素型など）に書いたら、戻り値
+    // 専用であることが分かる文言で位置つきエラーにする
+    if (ident->len == 4 && !memcmp(ident->str, "void", 4)) {
+        if (!allow_void) {
+            error_at(token_start(ident), token_end(ident), "型`void`は関数の戻り値の位置にのみ書けます");
+        }
+        return &ty_void;
     }
     Type* anno = NULL;
     char* type_name[] = {
@@ -1763,4 +1785,13 @@ static Type* parse_type_head(bool elem_head) {
 // 型注釈などの通常の入口。先頭は要素位置ではない
 Type* parse_type() {
     return parse_type_head(false);
+}
+
+// 関数の戻り値注釈の入口（step 140）。先頭だけ戻り値位置として
+// `void` を許す
+Type* parse_return_type() {
+    parsing_return_type = true;
+    Type* t = parse_type_head(false);
+    parsing_return_type = false;
+    return t;
 }
