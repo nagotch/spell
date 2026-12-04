@@ -1202,7 +1202,30 @@ put d[(1, 2)], d[(3, 3)]</pre>
   <tr><td><code>put x, y, ...</code></td><td><code>print</code> の文形。複数の引数を空白区切りで並べて改行まで出す。引数は1つ以上</td></tr>
   <tr><td><code>&lt;&lt; x</code></td><td><code>print(x)</code> の糖衣（<a href="sugar.html">糖衣集</a>）</td></tr>
   <tr><td><code>eprint(x)</code></td><td><code>print</code> と同じ文字列化で、標準エラー出力へ改行つきで出す</td></tr>
+  <tr><td><code>debug(x)</code></td><td><code>eprint</code> と同じく標準エラー出力へ出すが、debug モード（下記）でのみ生成される。submit モードでは引数の評価ごと文が消える</td></tr>
 </table>
+
+<h3>debug モードと submit モード</h3>
+<p>
+  コンパイラには2つのモードがあり、フラグで選びます。同時指定はエラーで、既定は submit モードです。
+</p>
+<table>
+  <tr><th>フラグ</th><th>内容</th></tr>
+  <tr><td><code>--submit</code></td><td>提出用（既定）。従来どおりの生成で、<code>debug()</code> の文は引数の評価ごと消えます</td></tr>
+  <tr><td><code>--debug</code></td><td>手元での確認用。実行時エラーにソースの位置が付き、<code>debug()</code> が生成されます。C バックエンド（<code>-C</code>）とは併用できません</td></tr>
+</table>
+<p>
+  debug モードでは、添え字の範囲外と inf の未定義演算の実行時エラーに、発生した場所が
+  「<code>エラー: 添え字が範囲外です（main.sp: 42行目）</code>」のように付きます。
+  チェックが prelude のメソッド内部にある場合は prelude 側の位置が表示されます
+  （文字列の添え字など。範囲確認は <code>str.__getitem__</code> の内部で行われるため）。
+  落ちる条件と終了コードは両モードで同じです。
+</p>
+<p>
+  <code>debug()</code> の型検査（引数の個数・型・表示できる値かどうか）は両モードで行われるため、
+  型エラーは submit モードでもコンパイルエラーになります。同名の関数やクラスを利用者が定義している場合は、
+  <code>print</code> などと同じくそちらが優先されます。
+</p>
 
 <h3>入力</h3>
 <p>

@@ -4115,7 +4115,11 @@ static Type* check_funcall(Node* node, Type* expected) {
     widen_args(node->args, expected_list, arg_types, nargs);
     bool is_print = node->len == 5 && !memcmp(node->name, "print", 5);
     bool is_eprint = node->len == 6 && !memcmp(node->name, "eprint", 6);
-    if ((is_print || is_eprint) && !callee && !klass) {
+    // debug()（step 142）: debug モードでのみ stderr へ出す組み込み。
+    // 値の受け付け方は eprint と同じ。submit モードでは型検査だけ
+    // 行い、呼び出し自体は生成しない（下の debug_call の印）
+    bool is_debug = node->len == 5 && !memcmp(node->name, "debug", 5);
+    if ((is_print || is_eprint || is_debug) && !callee && !klass) {
         if (nargs != 1) {
             error_node(node, "`%.*s`の引数は1個ですが、%d個が指定されています", node->len, node->name, nargs);
             // 引数が無い場合は arg_types[0] が未初期化なので打ち切る
@@ -4126,10 +4130,29 @@ static Type* check_funcall(Node* node, Type* expected) {
             error_node(node, "型が分からない値は %.*s できません", node->len, node->name);
             return &ty_unknown;
         }
+        if (is_debug && !spell_debug_mode) {
+            // submit モード: 引数の型検査に加え、値が表示可能か
+            // （`__str__` の有無と形）まで検証する。ただし文字列化
+            // への書き換えはせず、印だけ付けて返す。codegen はこの
+            // 呼び出しを引数の評価ごと省略する
+            if (at->kind != TY_INF) {
+                Class* k2 = class_of(at);
+                Function* m2 = k2 ? find_callable_arity(k2, "__str__", 7, 1) : NULL;
+                if (!m2) {
+                    error_node(node, "`%s`型の値は %.*s できません", type_text(at), node->len, node->name);
+                    return &ty_unknown;
+                }
+                if (m2->nparams != 1 || (m2->return_type && m2->return_type->kind != TY_UNKNOWN && !(m2->return_type->kind == TY_CLASS && m2->return_type->klass == find_class("str", 3)))) {
+                    error_node(node, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", k2->len, k2->name);
+                }
+            }
+            node->debug_call = true;
+            return &ty_unknown;
+        }
         if (at->kind == TY_INF) {
             // inf 型の表示は prelude の __inf_str へ寄せる（step 112）
             node->args = make_inf_str_call(node->args);
-            if (is_eprint) {
+            if (is_eprint || is_debug) {
                 node->name = "__eprintln";
                 node->len = 10;
             } else {
@@ -4165,7 +4188,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         conv->klass = klass;
         conv->func = method;
         node->args = conv;
-        if (is_eprint) {
+        if (is_eprint || is_debug) {
             node->name = "__eprintln";
             node->len = 10;
         } else {
@@ -6412,6 +6435,7 @@ static void error_undef_func(Node* node) {
         }
         undef_func_candidate(node, "print", 5, &best_name, &best_len, &best_dist, &second_dist);
         undef_func_candidate(node, "eprint", 6, &best_name, &best_len, &best_dist, &second_dist);
+        undef_func_candidate(node, "debug", 5, &best_name, &best_len, &best_dist, &second_dist);
         undef_func_candidate(node, "exit", 4, &best_name, &best_len, &best_dist, &second_dist);
         int longer = node->len > best_len ? node->len : best_len;
         int limit = longer <= 2 ? 1 : longer <= 5 ? 2 : 3;

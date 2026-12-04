@@ -5,6 +5,8 @@
 int main(int argc, char **argv) {
     bool only_assembly = false;
     bool emit_c = false;
+    bool seen_debug = false;
+    bool seen_submit = false;
     char* output_name = "a.out";
     src_name = NULL;
     char* input_name = NULL;
@@ -15,6 +17,13 @@ int main(int argc, char **argv) {
             emit_c = true;
         } else if (strlen(argv[i]) == 2 && !memcmp(argv[i], "-o", 2)) {
             output_name = argv[++i];
+        } else if (!strcmp(argv[i], "--debug")) {
+            // debug モード（step 142）: 実行時エラーに位置を付け、
+            // `debug()` を生成する
+            seen_debug = true;
+        } else if (!strcmp(argv[i], "--submit")) {
+            // submit モード（step 142）: 従来どおりの生成。既定でもある
+            seen_submit = true;
         } else {
             input_name = argv[i];
         }
@@ -23,9 +32,22 @@ int main(int argc, char **argv) {
     if (!input_name) {
         error_plain("入力ファイルが指定されていません");
     }
+    if (seen_debug && seen_submit) {
+        error_plain("`--debug`と`--submit`は同時に指定できません");
+    }
+    spell_debug_mode = seen_debug;
+    if (emit_c && spell_debug_mode) {
+        // debug モードはアセンブリバックエンド専用。凍結中の C
+        // バックエンド（step 103）には持ち込まない
+        error_plain("`--debug`は C バックエンド（-C）では使えません");
+    }
 
     char prelude_path[4096];
     spell_prelude_path(prelude_path, sizeof(prelude_path));
+    // debug モードの位置表示で使う prelude の表示名はファイル名部分
+    // だけにする（フルパスはコンパイラの配置場所で変わり、冗長）
+    char* prelude_base = strrchr(prelude_path, '/');
+    spell_prelude_src_name = prelude_base ? prelude_base + 1 : prelude_path;
 
     Function* prog = load_program_prelude(prelude_path);
     Function* user_prog = load_program(input_name);

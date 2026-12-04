@@ -6,6 +6,11 @@
 char* src;
 char* src_name;
 
+// debug モードのフラグと prelude の表示名（step 142）。実体は
+// spell_loading_prelude と同じく共通オブジェクト側に置く
+bool spell_debug_mode = false;
+char* spell_prelude_src_name = "prelude.sp";
+
 static long utf8_read(long i, long* cp);
 static long char_width(long cp);
 
