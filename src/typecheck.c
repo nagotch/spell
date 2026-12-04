@@ -1286,6 +1286,10 @@ static bool expr_is_fresh(Node* expr) {
         case ND_VCALL:
         case ND_COPY:
             return true;
+        case ND_BLOCK:
+            // 内包表記の書き換えブロックは新しい配列を生む
+            // （step 134。通常のブロックは値を持たない）
+            return expr->comp_block;
         default:
             return false;
     }
@@ -7829,6 +7833,32 @@ static Type* check_for(Node* node) {
 // 構築した部分は再検査しない（check_for と同じ規律）。append は
 // ND_APPEND を直接構築する。結果配列の要素型は要素式の型で作る
 // ため、check_append の引数照合は自明に満たされる
+// prelude の反復プロトコルのイテレータクラスか（step 134）。
+// prelude の __iter__ は常に新しいイテレータを構築して返すため、
+// その結果は呼び出し側（内包表記の書き換え）が単独で所有する。
+// ユーザー定義の __iter__ は自分自身や共有物を返す可能性がある
+// ため、所有を主張できない（従来どおり解放しない）。同名の
+// ユーザークラスは prelude との重複で宣言エラーになるため、
+// 名前の一致は prelude のクラスであることと等しい
+static bool iter_class_is_prelude(Class* k) {
+    if (!k) {
+        return false;
+    }
+    if (k->origin) {
+        k = k->origin;
+    }
+    static const char* names[] = {
+        "RangeIter", "ArrayIter", "StrIter", "DictIter",
+    };
+    for (int i = 0; i < 4; i++) {
+        int len = (int)strlen(names[i]);
+        if (k->len == len && !memcmp(k->name, names[i], len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static Type* check_comprehension(Node* node, Type* expected) {
     Type* iterable = check_node(node->init);
     Class* klass = NULL;
@@ -7912,7 +7942,12 @@ static Type* check_comprehension(Node* node, Type* expected) {
     append_target->type = result_t;
     append_target->tok = node->tok;
     append->left_child = append_target;
-    append->args = node->right_child;
+    // 束縛コピー（step 96）: 通常の append と同じく、追加する値が
+    // 配列なら受け側と独立な複製を追加する（check_append と同じ
+    // 扱い）。step 134 で結果の消費側コピーをムーブへ変えたため、
+    // この複製が要素の単独所有を担う。フレッシュな生成子は
+    // bind_copy がそのまま通す
+    append->args = bind_copy(node->right_child, elem_t);
     append->tok = node->tok;
     // 蓄積スロットは作られたばかりの配列を単独で所有し、アドレスが
     // 外へ出ることもないため、成長時の古いブロックは解放してよい
@@ -7956,8 +7991,27 @@ static Type* check_comprehension(Node* node, Type* expected) {
     read_result->offset = (int)node->val;
     read_result->type = result_t;
     read_result->tok = node->tok;
+    // step 134: 蓄積スロットの配列はこの読み取りが唯一の所有者に
+    // なる。ムーブ読み取りにして、読み取り直後にスロットを 0 に
+    // する（残ったポインタが二重解放・再読み取りされるのを防ぐ）。
+    // 受け手側の所有扱いは comp_block の印が担う
+    read_result->move_read = true;
 
     node->kind = ND_BLOCK;
+    node->comp_block = true;
+    // step 134: prelude のイテレータはこのブロックだけが所有する
+    // ため、ブロックの終了ドロップで解放する（ArrayIter の場合は
+    // フィールドのスナップショット配列ごと解放される）。結果の
+    // 配列はイテレータとは別の物なので、値の読み取り後に解放
+    // されても影響しない（gen_rax_block が値を退避してから
+    // スコープドロップを出す）
+    if (iter_class_is_prelude(iklass)) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = (int)node->offset;
+        dv->type = iter_fn->return_type;
+        dv->next = node->scope_drops;
+        node->scope_drops = dv;
+    }
     node->body = init_result;
     init_result->next = get_iter;
     get_iter->next = loop;
@@ -9213,6 +9267,9 @@ static bool rhs_is_owned_fresh(Node* e) {
         case ND_ARRAY:
         case ND_NEWARRAY:
             return true;
+        case ND_BLOCK:
+            // 内包表記の書き換えブロック（step 134）
+            return e->comp_block;
         case ND_FUNCALL:
         case ND_MCALL:
             return e->func && e->func->return_type
@@ -10647,6 +10704,9 @@ static bool temp_is_producer(Node* e) {
         case ND_COPY:
         case ND_COMPREHENSION:
             return true;
+        case ND_BLOCK:
+            // 内包表記の書き換えブロック（step 134）
+            return e->comp_block;
         case ND_FUNCALL:
         case ND_MCALL:
         case ND_VCALL:
@@ -10658,6 +10718,13 @@ static bool temp_is_producer(Node* e) {
 
 // 評価順を変えてはいけない副作用のあるノードか
 static bool temp_is_effect(Node* e) {
+    // 内包表記の書き換えブロックは中へ入って走査できないが、反復
+    // プロトコルの呼び出しと要素式の評価を必ず伴うため、副作用の
+    // ある側に倒す（step 134。後ろの生成子がこのブロックを越えて
+    // 退避されるのを防ぐ）
+    if (e->kind == ND_BLOCK && e->comp_block) {
+        return true;
+    }
     // 共有文字列リテラル（step 104）は静的な共有インスタンスへの
     // 参照を返すだけで、実行時の評価を持たない（生成コードは
     // アドレスの lea のみ）。呼び出しの形をしていても副作用は無い
@@ -10866,14 +10933,21 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             // 内包表記そのものは一時値として扱える
             break;
         case ND_BLOCK:
+            // 内包表記の書き換えブロックは中に入らないが、それ
+            // 自体は一時値として扱える（step 134）。通常のブロック
+            // は従来どおり文の形として hoist_stmt に任せる
+            if (e->comp_block) {
+                break;
+            }
+            return e;
         case ND_WHILE:
         case ND_FOR:
         case ND_MULTIASSIGN:
         case ND_RETURN:
             // 文の形は hoist_stmt が扱う。式の位置に現れる場合は
-            // 中に入らない（内包表記や for の書き換えで ND_BLOCK に
-            // なったノードには、書き換え前のフィールドが残って
-            // おり、辿ると同じ部分木を二重に評価してしまう）
+            // 中に入らない（for の書き換えで ND_BLOCK になった
+            // ノードには、書き換え前のフィールドが残っており、
+            // 辿ると同じ部分木を二重に評価してしまう）
             return e;
         default:
             e->left_child = hoist_expr(e->left_child, th, false, always);
