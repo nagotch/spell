@@ -1,107 +1,107 @@
-def t001() { 3 - 45; }
-def t002() { 100 * 3; }
-def t003() { 0; }
-def t004() { 1; }
-def t005() { 42; }
-def t006() { 254; }
-def t007() { 255; }
-def t008() { 5+20-4; }
-def t009() { 10-3-2; }
-def t010() { 2*3+4; }
-def t011() { 2+3*4; }
-def t012() { (2+3)*4; }
-def t013() { 20/4; }
-def t014() { 7/2; }
-def t015() { 12 + 3 * ( 2 + 4 ); }
-def t016() { -10+20; }
-def t017() { -(3+5)+10; }
-def t018() { -3*+5+20; }
-def t019() { +42; }
-def t020() { -(-5); }
-def t021() { 2*-3+10; }
-def t022() { 0==1; }
-def t023() { 42==42; }
-def t024() { 0; }
-def t025() { 42; }
-def t026() { 0<1; }
-def t027() { 1<1; }
-def t028() { 2<1; }
-def t029() { 0<=1; }
-def t030() { 1<=1; }
-def t031() { 2<=1; }
-def t032() { 1>0; }
-def t033() { 1>1; }
-def t034() { 1>2; }
-def t035() { 1>=0; }
-def t036() { 1>=1; }
-def t037() { 1>=2; }
-def t038() { 1+2==3; }
-def t039() { 1<2==1; }
-def t040() { 10%3; }
-def t041() { 2+10%4; }
-def t042() { (0-10)%3; }
-def t043() { 1&&2; }
-def t044() { 1||0&&0; }
-def t045() { 0&&10%0; }
+def t001() { return 3 - 45; }
+def t002() { return 100 * 3; }
+def t003() { return 0; }
+def t004() { return 1; }
+def t005() { return 42; }
+def t006() { return 254; }
+def t007() { return 255; }
+def t008() { return 5+20-4; }
+def t009() { return 10-3-2; }
+def t010() { return 2*3+4; }
+def t011() { return 2+3*4; }
+def t012() { return (2+3)*4; }
+def t013() { return 20/4; }
+def t014() { return 7/2; }
+def t015() { return 12 + 3 * ( 2 + 4 ); }
+def t016() { return -10+20; }
+def t017() { return -(3+5)+10; }
+def t018() { return -3*+5+20; }
+def t019() { return +42; }
+def t020() { return -(-5); }
+def t021() { return 2*-3+10; }
+def t022() { return 0==1; }
+def t023() { return 42==42; }
+def t024() { return 0; }
+def t025() { return 42; }
+def t026() { return 0<1; }
+def t027() { return 1<1; }
+def t028() { return 2<1; }
+def t029() { return 0<=1; }
+def t030() { return 1<=1; }
+def t031() { return 2<=1; }
+def t032() { return 1>0; }
+def t033() { return 1>1; }
+def t034() { return 1>2; }
+def t035() { return 1>=0; }
+def t036() { return 1>=1; }
+def t037() { return 1>=2; }
+def t038() { return 1+2==3; }
+def t039() { return 1<2==1; }
+def t040() { return 10%3; }
+def t041() { return 2+10%4; }
+def t042() { return (0-10)%3; }
+def t043() { return 1&&2; }
+def t044() { return 1||0&&0; }
+def t045() { return 0&&10%0; }
 def t046() { a = 1; a += 2; return a; }
 def t047() { a = 10; a += 2 * 3; return a; }
 def t048() { a = 10; a -= 3; return a; }
 def t049() { a = 3; a *= 4; return a; }
 def t050() { a = 20; a /= 3; return a; }
 def t051() { a = 20; a %= 3; return a; }
-def t052() { 7/2; }
-def t053() { (0-7)/2; }
-def t054() { 7/(0-2); }
-def t055() { (0-7)/(0-2); }
-def t056() { 7%2; }
-def t057() { (0-7)%2; }
-def t058() { 7%(0-2); }
-def t059() { (0-7)%(0-2); }
-def t060() { (0-6)/2; }
-def t061() { (0-6)%2; }
-def t062() { 6/(0-2); }
-def t063() { 6%(0-2); }
-def t064() { (0-7)/2*2 + (0-7)%2; }
-def t065() { 7/(0-2)*(0-2) + 7%(0-2); }
+def t052() { return 7/2; }
+def t053() { return (0-7)/2; }
+def t054() { return 7/(0-2); }
+def t055() { return (0-7)/(0-2); }
+def t056() { return 7%2; }
+def t057() { return (0-7)%2; }
+def t058() { return 7%(0-2); }
+def t059() { return (0-7)%(0-2); }
+def t060() { return (0-6)/2; }
+def t061() { return (0-6)%2; }
+def t062() { return 6/(0-2); }
+def t063() { return 6%(0-2); }
+def t064() { return (0-7)/2*2 + (0-7)%2; }
+def t065() { return 7/(0-2)*(0-2) + 7%(0-2); }
 def t066() { a = 0-7; a /= 2; return a; }
 def t067() { a = 0-7; a %= 2; return a; }
-def t068() { (0-6)/(0-2); }
-def t069() { (0-6)%(0-2); }
-def t070() { true; }
-def t071() { false; }
-def t072() { T; }
-def t073() { F; }
-def t074() { !true; }
-def t075() { !F; }
-def t076() { true && false; }
-def t077() { T || F; }
-def t078() { true == T; }
-def t079() { false != T; }
-def t080() { true && (1 < 2); }
-def t081() { true and false; }
-def t082() { true or false; }
-def t083() { false or true and false; }
-def t084() { true or false and false; }
-def t085() { not true; }
-def t086() { not false and false; }
-def t087() { not not true; }
-def t088() { !false and not false; }
-def t089() { true && false or not false; }
-def t090() { not 1 == 2; }
-def t091() { 0 and 10 % 0; }
-def t092() { 1 or 10 % 0; }
-def t093() { 2 ** 10; }
-def t094() { 2 ** 3 ** 2; }
-def t095() { -2 ** 2; }
-def t096() { (-2) ** 3; }
-def t097() { 2 ** 0; }
-def t098() { 0 ** 0; }
-def t099() { 0 ** 5; }
-def t100() { 2 ** 64; }
-def t101() { 2 * 3 ** 2; }
-def t102() { e = 0 - 3; 5 ** e; }
-def t103() { x = 3; x **= 4; x; }
-def t104() { a = 3; b = 5; a ** b; }
+def t068() { return (0-6)/(0-2); }
+def t069() { return (0-6)%(0-2); }
+def t070() { return true; }
+def t071() { return false; }
+def t072() { return T; }
+def t073() { return F; }
+def t074() { return !true; }
+def t075() { return !F; }
+def t076() { return true && false; }
+def t077() { return T || F; }
+def t078() { return true == T; }
+def t079() { return false != T; }
+def t080() { return true && (1 < 2); }
+def t081() { return true and false; }
+def t082() { return true or false; }
+def t083() { return false or true and false; }
+def t084() { return true or false and false; }
+def t085() { return not true; }
+def t086() { return not false and false; }
+def t087() { return not not true; }
+def t088() { return !false and not false; }
+def t089() { return true && false or not false; }
+def t090() { return not 1 == 2; }
+def t091() { return 0 and 10 % 0; }
+def t092() { return 1 or 10 % 0; }
+def t093() { return 2 ** 10; }
+def t094() { return 2 ** 3 ** 2; }
+def t095() { return -2 ** 2; }
+def t096() { return (-2) ** 3; }
+def t097() { return 2 ** 0; }
+def t098() { return 0 ** 0; }
+def t099() { return 0 ** 5; }
+def t100() { return 2 ** 64; }
+def t101() { return 2 * 3 ** 2; }
+def t102() { e = 0 - 3; return 5 ** e; }
+def t103() { x = 3; x **= 4; return x; }
+def t104() { a = 3; b = 5; return a ** b; }
 def t105() { a: inf = INF; r = 0; if (a + 5 == INF) { r = r + 1; } if (a - 5 == INF) { r = r + 2; } if (5 - a == -INF) { r = r + 4; } if (-a + 5 == -INF) { r = r + 8; } b: inf = 4611686018427387903; if (b + b == INF) { r = r + 16; } if (b + 1 == INF) { r = r + 32; } c: inf = 7; if (c + 1 == 8) { r = r + 64; } return r; }
 def t106() { r = 0; if (INF * 2 == INF) { r = r + 1; } if (INF * -2 == -INF) { r = r + 2; } if (INF * INF == INF) { r = r + 4; } if (-INF * INF == -INF) { r = r + 8; } if (INF / 2 == INF) { r = r + 16; } if (INF / -2 == -INF) { r = r + 32; } if (5 / INF == 0) { r = r + 64; } if (5 % INF == 5) { r = r + 128; } if (INF % 3 == 1) { r = r + 256; } a: inf = 7; if (a / 2 == 3) { r = r + 512; } if (a % 2 == 1) { r = r + 1024; } if (a * 3 == 21) { r = r + 2048; } return r; }
 def addinf(x: inf, y: int) -> inf { return x + y; }

@@ -551,7 +551,7 @@ Node* char_array() {
 }
 
 static Node* stmt_block();
-static Node* stmt_return(Token* kw, bool sugar);
+static Node* stmt_return(Token* kw);
 static Node* stmt_if(Token* kw);
 static Node* stmt_while(Token* kw);
 static Node* stmt_for(Token* kw);
@@ -954,7 +954,7 @@ static Node* stmt() {
     if (consume("{")) {
         return stmt_block();
     } else if (consume_keyword(KW_RETURN)) {
-        return stmt_return(start, false);
+        return stmt_return(start);
     } else if (consume("<-")) {
         // 文頭の `<-` は return の糖衣（step 136）。`<` と `-` で
         // 「値を呼び出し側へ送り返す」矢印。矢印形そのもの
@@ -962,7 +962,7 @@ static Node* stmt() {
         // 文の先頭に `<-` が来る形は従来は構文エラーであり、
         // 既存のプログラムの意味は変わらない。値の有無の判定
         // （行末の `<-` は値なし）まで含めて stmt_return に寄せる
-        return stmt_return(start, true);
+        return stmt_return(start);
     } else if (consume_keyword(KW_IF)) {
         return stmt_if(start);
     } else if (consume("?")) {
@@ -1512,19 +1512,21 @@ static Node* stmt_block() {
     return node;
 }
 
-static Node* stmt_return(Token* kw, bool sugar) {
+static Node* stmt_return(Token* kw) {
     Node* node;
     node = create_node(ND_RETURN);
     node->tok = kw;
     // 値なし形（step 136 で許可）: 次のトークンが文の終わり
-    // （`;`・`}`・ファイル末尾）なら値を読まず、left_child を
-    // NULL のままにする。糖衣 `<-` では行末も値なしとする
-    // （`<-;` と並んで仕様上の値なし形）。正規形の `return` は
-    // 従来どおり、値が次の行にあっても式として読む
+    // （`;`・`}`・ファイル末尾）か、キーワードと違う行にあれば
+    // 値を読まず、left_child を NULL のままにする。値の式は
+    // `return` / `<-` と同じ行で始まる場合に限る（step 140 修正:
+    // 以前は正規形だけがこの行チェックを持たず、改行の先にある
+    // 次の文の式を値として静かに飲み込んでいた。糖衣 `<-` の
+    // 判定に揃えた）
     bool bare = token->kind == TK_EOF
         || (token->kind == TK_SYMBOL && token->len == 1
             && (token->str[0] == ';' || token->str[0] == '}'))
-        || (sugar && token->prev && token->line > token->prev->line);
+        || (token->prev && token->line > token->prev->line);
     if (!bare) {
         node->left_child = expr();
     }
@@ -1820,7 +1822,7 @@ static Function* function(Class* klass) {
     }
     Type* return_type = NULL;
     if (consume("->")) {
-        return_type = parse_type();
+        return_type = parse_return_type();
     }
     Node* body;
     if (consume("{")) {
@@ -1955,7 +1957,7 @@ Node* parse_lambda(bool arrow, Token* kw) {
             error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
         }
         if (consume("->")) {
-            return_type = parse_type();
+            return_type = parse_return_type();
         }
         expect("{");
         body = parse_stmt_list();

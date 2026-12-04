@@ -1,15 +1,15 @@
-def t001() { a=3; a; }
-def t002() { a=3; b=5*6-8; a+b/2; }
-def t003() { a=b=3; a+b; }
-def t004() { foo=3; foo; }
-def t005() { foo=3; bar=5; foo+bar; }
-def t006() { fo=1; foo=2; fo+foo; }
-def t007() { foo1=5; foo1; }
+def t001() { a=3; return a; }
+def t002() { a=3; b=5*6-8; return a+b/2; }
+def t003() { a=b=3; return a+b; }
+def t004() { foo=3; return foo; }
+def t005() { foo=3; bar=5; return foo+bar; }
+def t006() { fo=1; foo=2; return fo+foo; }
+def t007() { foo1=5; return foo1; }
 def t008() { return 42; }
 def t009() { return 5; return 8; }
 def t010() { a=3; b=5*6-8; return a+b/2; }
-def t011() { returnx=3; returnx; }
-def t012() { return1=7; return1; }
+def t011() { returnx=3; return returnx; }
+def t012() { return1=7; return return1; }
 def t013() { if (0) return 1; return 2; }
 def t014() { if (1) return 1; return 2; }
 def t015() { if (0) return 1; else return 2; }
@@ -1094,6 +1094,135 @@ def t213() {
     return log201.len * 100 + log201[0];
 }
 
+// step 140: `-> void`（値なし return の早期離脱と末尾落ち）
+g214 = 0
+def h214(x: int) -> void {
+    ?x == 0: return;
+    g214 = g214 + 1;
+}
+def t214() {
+    h214(0)
+    a = g214
+    h214(5)
+    h214(0)
+    return a * 10 + g214
+}
+
+// step 140: 末尾がメソッド呼び出しの void メソッド（値は捨てられる）
+class C215 {
+    xs: [int];
+    def __init__(self) { self.xs = []; }
+    def add(self, v: int) -> void {
+        self.xs.append(v);
+    }
+}
+def t215() {
+    c = C215();
+    c.add(3);
+    c.add(4);
+    return c.xs.sum();
+}
+
+// step 140: ラムダの `-> void`
+g216 = []
+def t216() {
+    h = fn(x: int) -> void {
+        ?x == 0: return;
+        g216.append(x);
+    };
+    h(0);
+    h(5);
+    h(7);
+    return g216.sum();
+}
+
+// step 140: 宣言 void 関数の関数値としての受け渡し（fn 型の戻り位置）
+g217 = 0
+def h217(x: int) -> void {
+    g217 = g217 + x;
+}
+def apply217(f: fn(int) -> void, v: int) {
+    f(v);
+}
+def t217() {
+    apply217(h217, 3);
+    apply217(h217, 4);
+    return g217;
+}
+
+// step 140: 末尾式だけの関数は void（文としてなら呼べる）。
+// `<-;` による void 関数からの早期離脱
+def tail218() { 42; }
+g218 = 0
+def h218() -> void {
+    g218 = 1;
+    <-;
+    g218 = 2;
+}
+def t218() {
+    tail218();
+    h218();
+    return g218;
+}
+
+// step 140 修正: 値なし `return`（`;` なし）の直後の文を飲み込まない。
+// 値の式は `return` と同じ行で始まる場合に限る（ブロック途中形）
+g219 = 0
+def h219():
+    g219 = 1
+    return
+    g219 = 2
+def t219():
+    h219()
+    return g219
+
+// step 140 修正: `-> void` 関数で値なし return の後に代入文が続く形
+// （以前は「値が返されています」エラーになった）
+g220 = 0
+def h220() -> void:
+    g220 = 1
+    return
+    g220 = 3
+def t220():
+    h220()
+    return g220
+
+// step 140 修正: 値なし return の後に if 文が続く形
+// （以前は「数値が必要ですが、`if`が見つかりました」エラーになった）
+g221 = 0
+def h221() -> void:
+    g221 = 1
+    return
+    if true:
+        g221 = 2
+def t221():
+    h221()
+    return g221
+
+// step 140 修正: ブロック末尾の値なし return の後にトップレベルの
+// def が続く形（以前は def を式として飲もうとしてエラーになった）
+g222 = 0
+def h222() -> void:
+    g222 = 9
+    return
+def t222():
+    h222()
+    return g222
+
+// step 140 修正: 糖衣 `<-` の同形（ブロック途中・ブロック末尾）
+g223 = 0
+def h223():
+    g223 = 1
+    <-
+    g223 = 2
+def k223():
+    g223 = g223 + 10
+    <-
+def t223():
+    h223()
+    k223()
+    return g223
+
 
 def t192() {
     ?2 > 1: <- 40
@@ -1338,6 +1467,16 @@ def main() {
     mark(211); fails=fails+check(t211(), 20002);
     mark(212); fails=fails+check(t212(), 1);
     mark(213); fails=fails+check(t213(), 110);
+    mark(214); fails=fails+check(t214(), 1);
+    mark(215); fails=fails+check(t215(), 7);
+    mark(216); fails=fails+check(t216(), 12);
+    mark(217); fails=fails+check(t217(), 7);
+    mark(218); fails=fails+check(t218(), 1);
+    mark(219); fails=fails+check(t219(), 1);
+    mark(220); fails=fails+check(t220(), 1);
+    mark(221); fails=fails+check(t221(), 1);
+    mark(222); fails=fails+check(t222(), 9);
+    mark(223); fails=fails+check(t223(), 11);
     print_str("done"); putchar(10);
     return fails > 0;
 }

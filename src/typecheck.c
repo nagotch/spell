@@ -15,6 +15,10 @@ static Type* current_return;
 // エラーにする（逆順は current_return の確定で既にエラーになる
 // ため、両順序で対称になる）
 static bool current_bare_return;
+// 値あり return を1つでも見た印（step 140）。戻り型が型不明の
+// まま確定しない値あり return（引数をそのまま返す等）がある関数を、
+// 「return が無いので void」と誤って確定させないために使う
+static bool current_valued_return;
 // break / continue の深さ検証（step 137）: 検査中のループの
 // 入れ子段数。ループ本体の検査の間だけ増やし、関数・ラムダの
 // 境界では 0 に戻す（check_lambda が退避・復元する）
@@ -27,7 +31,6 @@ static int exit_depth_of(Node* node) {
 
 // 本体末尾の暗黙リターンを return 文へ書き換える（定義は
 // check_function_body の直前）
-static Node* wrap_tail_return(Node* stmt);
 
 // プリミティブの署名表。引数と戻り値の型は呼び出しのたびに組み立てる
 // （[int] は array_type で新しく作る。型の同一性は構造で判定される）
@@ -592,6 +595,17 @@ static Type* check_minmax(Node* node, bool is_min, Type* expected);
 // Dict 要素へのメソッド呼び出し（step 108。定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj);
 
+// 値として消費される位置に void の値が来たらエラーにする
+// （step 140 修正ラウンド2）。消費側の型が未確定な位置（型なし引数・
+// 配列リテラルの要素など）では、型の不一致としては現れず void が
+// そのまま流れ込んでしまうため、消費の境界で一律に止める。文として
+// 捨てられる位置（式文としての呼び出し）だけが void を持ちうる
+static void reject_void_value(Node* node, Type* t) {
+    if (t && t->kind == TY_VOID) {
+        error_node(node, "戻り値のない呼び出しは値として使えません");
+    }
+}
+
 // 引数を全部検査し、型を最大 6 個まで記録する。引数の数を返す。
 // expected_list があれば、各引数の期待型として渡す（ラムダの型決定用）
 static int check_args_expected(Node* args, Type* arg_types[6], Type* expected_list[6]) {
@@ -600,6 +614,7 @@ static int check_args_expected(Node* args, Type* arg_types[6], Type* expected_li
         expected_type = expected_list && nargs < 6 ? expected_list[nargs] : NULL;
         Type* at = check_node(arg);
         expected_type = NULL;
+        reject_void_value(arg, at);
         if (nargs < 6) {
             arg_types[nargs] = at;
         }
@@ -3011,6 +3026,10 @@ static Type* check_assign(Node* node) {
     }
     Type* rhs = check_node(node->right_child);
     expected_type = NULL;
+    // 値を返さない呼び出しの結果は代入できない（step 140）
+    if (rhs && rhs->kind == TY_VOID) {
+        error_node(node->right_child, "戻り値のない呼び出しは値として使えません");
+    }
     if (node->anno) {
         rhs = adopt_type(node->anno, rhs);
     }
@@ -3691,6 +3710,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     Function* saved_fn = current_fn;
     Type* saved_return = current_return;
     bool saved_bare_return = current_bare_return;
+    bool saved_valued_return = current_valued_return;
     Capture* saved_captures = current_captures;
     // ループの入れ子は関数の境界でリセットされる（step 137）:
     // ラムダの中の break / continue は外側のループに結びつかない
@@ -3706,6 +3726,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     current_fn = fn;
     current_return = fn->return_type;
     current_bare_return = false;
+    current_valued_return = false;
     current_captures = fn->captures;
     // 借用引数の実体化用の一時スロット（step 106）
     fn->tc_temp_next = fn->stack_size + 8;
@@ -3715,15 +3736,18 @@ static Type* check_lambda(Node* node, Type* expected) {
         }
     }
     for (Node** link = &fn->body; *link; link = &(*link)->next) {
-        if (!(*link)->next) {
-            // 本体の最後の文は暗黙リターンの候補として書き換える
-            *link = wrap_tail_return(*link);
-        }
+        // 暗黙リターンは廃止（step 140）: 末尾の式文はただの文として
+        // 評価され、戻り値にはならない
         check_node(*link);
     }
     if (fn->tc_temp_next > fn->stack_size + 8) {
         int max_off = fn->tc_temp_next - 8;
         fn->stack_size = (max_off + 15) / 16 * 16;
+    }
+    // 明示 return で戻り型が決まらなかったラムダは void（step 140）。
+    // 型不明の値あり return がある場合は従来どおり未確定のまま
+    if (!fn->return_type && !current_valued_return) {
+        fn->return_type = &ty_void;
     }
     snapshot_drop_candidates(fn);
     defer_funcref = saved_defer;
@@ -3737,6 +3761,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     current_fn = saved_fn;
     current_return = saved_return;
     current_bare_return = saved_bare_return;
+    current_valued_return = saved_valued_return;
     current_captures = saved_captures;
     tc_loop_depth = saved_loop_depth;
     return fn->func_type;
@@ -5298,6 +5323,7 @@ static Type* check_arraylit(Node* node, Type* expected) {
         expected_type = elem_expected;
         Type* et = check_node(e);
         expected_type = NULL;
+        reject_void_value(e, et);
         // 束縛コピー（step 96）: 要素が配列なら、リテラルと独立な
         // 複製を要素として入れる
         bind_copy_in_place(e, et);
@@ -5989,16 +6015,30 @@ static Type* check_return(Node* node) {
         // void への確定として記録して通す（末尾到達で落ちる経路の
         // 検査は従来どおり行わない）。記録しておかないと、後から
         // 値あり return が来たときに型だけが確定し、値なしで抜ける
-        // 経路が無言で残ってしまう
-        if (current_return) {
+        // 経路が無言で残ってしまう。`-> void` と宣言された関数では
+        // 値なし return が正規の形なので常に通す（step 140）
+        if (current_return && current_return->kind != TY_VOID) {
             error_node(node, "関数`%.*s`の戻り値は`%s`ですが、値なしで return しています", current_fn->len, current_fn->name, type_text(current_return));
         }
         current_bare_return = true;
         return &ty_unknown;
     }
+    current_valued_return = true;
+    // `-> void` の関数で値を返すのは宣言との矛盾（step 140）
+    if (current_return && current_return->kind == TY_VOID) {
+        error_node(node, "関数`%.*s`の戻り値は`void`ですが、値が返されています", current_fn->len, current_fn->name);
+        return &ty_void;
+    }
     expected_type = current_return;
     Type* rt = check_node(node->left_child);
     expected_type = NULL;
+    // 値を返さない呼び出しの結果を return することはできない
+    // （step 140）。注釈なし関数では戻り型が void に推論されて
+    // しまうため、ここで止める
+    if (rt->kind == TY_VOID) {
+        error_node(node, "戻り値のない呼び出しは return できません");
+        return &ty_void;
+    }
     // inf 型の戻り値位置への int は広げる（step 112）
     if (current_return && is_inf_type(current_return) && rt->kind == TY_INT && node->left_child) {
         node->left_child = widen_to_inf(node->left_child);
@@ -8275,6 +8315,7 @@ static Type* check_comprehension(Node* node, Type* expected) {
     expected_type = elem_expected;
     Type* elem_t = check_node(node->right_child);
     expected_type = NULL;
+    reject_void_value(node->right_child, elem_t);
 
     // 条件は1つずつ検査して真理値化する（ND_IF の条件と同じ扱い）
     for (Node** cp = &node->cond; *cp;) {
@@ -8921,6 +8962,7 @@ static Type* check_node(Node* node) {
             break;
         case ND_NEWARRAY: {
             Type* fill = check_node(node->left_child);
+            reject_void_value(node->left_child, fill);
             Type* len = check_node(node->right_child);
             if (len->kind != TY_UNKNOWN && len->kind != TY_INT) {
                 error_node(node->right_child, "長さには`int`が必要ですが、`%s`が指定されています", type_text(len));
@@ -9346,67 +9388,13 @@ static void snapshot_drop_candidates(Function* fn) {
     walk_scope_nodes(fn->body, collect_scope_cand_node, fn);
 }
 
-// 暗黙リターンの書き換え（末尾落ちの値の是正）: 関数の本体末尾に
-// ある値の文を、本物の return 文へ書き換える。
-// 書き換えないと末尾の文は「捨てる文」として扱われ、末尾落ちの値は
-// rax に残った値がそのまま返るだけになる。その場合、値は return の
-// 経路が持つ保護を一切受けない: 終了時ドロップの呼び出しに rax を
-// 壊される、配列の所有移転・複製を通らず解放済みの値が返る、
-// 文の一時値として文末で解放される。ブロックと if は値が素通り
-// するので、末尾を再帰して辿り、たどり着いた値の文を書き換える。
-// 戻り値の型は、注釈・先行する明示 return・そして末尾の式自身から
-// 推論される。末尾からの推論は明示 return からの推論と同格で、
-// 書き換えた return の検査（check_return）が末尾の型で戻り値の型を
-// 確定させる。末尾の型が本当に判明しない場合は戻り値の型は未知の
-// ままになり、書き換えた return は末尾落ちの経路（戻り値の退避
-// あり）と等価になる。
-// main（末尾落ちは 0 を返す決まり）と __init__（末尾の値は戻り値
-// ではない）は呼び出し側で対象外にしている
-static Node* wrap_tail_return(Node* stmt) {
-    if (!stmt) {
-        return stmt;
-    }
-    switch (stmt->kind) {
-        case ND_BLOCK: {
-            Node** link = &stmt->body;
-            while (*link && (*link)->next) {
-                link = &(*link)->next;
-            }
-            if (*link) {
-                *link = wrap_tail_return(*link);
-            }
-            return stmt;
-        }
-        case ND_IF:
-            if (stmt->then) {
-                stmt->then = wrap_tail_return(stmt->then);
-            }
-            if (stmt->els) {
-                stmt->els = wrap_tail_return(stmt->els);
-            }
-            return stmt;
-        case ND_WHILE:
-        case ND_FOR:
-        case ND_BREAK:
-        case ND_CONTINUE:
-        case ND_RETURN:
-            // 文としての意味しか持たないものは書き換えない
-            return stmt;
-        default: {
-            Node* ret = create_node(ND_RETURN);
-            ret->left_child = stmt;
-            ret->tok = stmt->tok;
-            return ret;
-        }
-    }
-}
-
 static void check_function_body(Function* fn) {
     memset(local_types, 0, sizeof(local_types));
     ensure_defs(fn);
     current_fn = fn;
     current_return = fn->return_type;
     current_bare_return = false;
+    current_valued_return = false;
     // 借用引数の実体化用の一時スロット（step 106）
     fn->tc_temp_next = fn->stack_size + 8;
     // 借用は配列型の引数だけ（step 106）。構文上の注釈は parse で
@@ -9432,15 +9420,21 @@ static void check_function_body(Function* fn) {
     bool is_init_fn = fn->klass && fn->len == 8 &&
         !memcmp(fn->name, "__init__", 8);
     for (Node** link = &fn->body; *link; link = &(*link)->next) {
-        if (!is_main_fn && !is_init_fn && !(*link)->next) {
-            // 本体の最後の文は暗黙リターンの候補として書き換える
-            *link = wrap_tail_return(*link);
-        }
+        // 暗黙リターンは廃止（step 140）: 末尾の式文はただの文として
+        // 評価され、戻り値にはならない
         check_node(*link);
     }
     if (fn->tc_temp_next > fn->stack_size + 8) {
         int max_off = fn->tc_temp_next - 8;
         fn->stack_size = (max_off + 15) / 16 * 16;
+    }
+    // 明示 return で戻り型が決まらなかった関数は void として確定
+    // させる（step 140）。main（末尾落ちは 0 を返す決まり）と
+    // __init__（戻り値は構築されるインスタンス）は対象外。
+    // 型不明の値あり return がある関数（引数をそのまま返す等）は
+    // 従来どおり未確定のままにする
+    if (!fn->return_type && !current_valued_return && !is_main_fn && !is_init_fn) {
+        fn->return_type = &ty_void;
     }
     snapshot_drop_candidates(fn);
     fn->tc_done = true;

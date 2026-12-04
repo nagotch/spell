@@ -8,6 +8,7 @@ Type ty_inf = { TY_INF, NULL };
 Type ty_char = { TY_CHAR, NULL };
 Type ty_array = { TY_ARRAY, NULL };
 Type ty_unknown = { TY_UNKNOWN, NULL };
+Type ty_void = { TY_VOID, NULL };
 
 // 型の比較。strict でない間は「不明な型は全部と一致する」緩い比較、
 // strict では不明な型同士だけを一致とする厳密な比較（実体化のキャッシュ用）
@@ -102,6 +103,9 @@ static char* type_text_write(Type* type, char* p) {
             break;
         case TY_UNKNOWN:
             p += sprintf(p, "unknown");
+            break;
+        case TY_VOID:
+            p += sprintf(p, "void");
             break;
         case TY_CLASS:
             p += sprintf(p, "%.*s", type->klass->len, type->klass->name);
