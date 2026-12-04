@@ -2134,11 +2134,18 @@ one_comp_fusion_test "def main() { a = [[1, 2], [3, 4]]; print([[y y@x].sum() x@
 # クラス要素は融合しない（__add__ の従来経路）。出力だけが一致する
 one_comp_fusion_test "class V { v: int; def __init__(self, v: int) { self.v = v; } def __add__(self, o: V) -> V { return V(self.v + o.v); } } def main() { a = [V(1), V(2)]; print([x x@a].sum().v); print([x x@a].len); return 0; }" "3
 2" x
-# 空の内包: len は 0、sum / min / max は実体化版と同じ範囲外エラー
+# 空の内包: len は 0、min / max は実体化版と同じ範囲外エラー
 one_comp_fusion_test "def main() { a: [int] = []; print([x x@a].len); return 0; }" "0" x
-one_runtime_error_test "def main() { a: [int] = []; print([x x@a].sum()); return 0; }" "範囲外"
 one_runtime_error_test "def main() { a: [int] = []; print([x x@a].min()); return 0; }" "範囲外"
-one_runtime_error_test "def main() { a = [1, 2]; print([x x@a if x > 9].sum()); return 0; }" "範囲外"
+one_runtime_error_test "def main() { a: [int] = []; print([x x@a].max()); return 0; }" "範囲外"
+# 空の sum は 0（step 139。融合形・実体化形の両方）。キルスイッチで
+# 止めた場合は従来挙動（範囲外エラー）に完全に戻るため、ON/OFF の
+# 一致を前提とする one_comp_fusion_test ではなく io テストで固定する
+one_io_test "def main() { a: [int] = []; print([x x@a].sum()); return 0; }" "" "0\n"
+one_io_test "def main() { a = [1, 2]; print([x x@a if x > 9].sum()); return 0; }" "" "0\n"
+one_io_test "def main() { a: [int] = []; print(a.sum()); print([].sum()); return 0; }" "" "0\n0\n"
+one_io_test "def main() { a: [inf] = []; print(a.sum()); return 0; }" "" "0\n"
+one_io_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); print(d[\"k\"].sum()); return 0; }" "" "0\n"
 
 # step 93: f-string の出力（埋め込み・複数箇所・波括弧エスケープ・
 # 入れ子の文字列と f-string・スライス・配列と bool の文字列化）
