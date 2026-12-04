@@ -595,6 +595,17 @@ static Type* check_minmax(Node* node, bool is_min, Type* expected);
 // Dict 要素へのメソッド呼び出し（step 108。定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj);
 
+// 値として消費される位置に void の値が来たらエラーにする
+// （step 140 修正ラウンド2）。消費側の型が未確定な位置（型なし引数・
+// 配列リテラルの要素など）では、型の不一致としては現れず void が
+// そのまま流れ込んでしまうため、消費の境界で一律に止める。文として
+// 捨てられる位置（式文としての呼び出し）だけが void を持ちうる
+static void reject_void_value(Node* node, Type* t) {
+    if (t && t->kind == TY_VOID) {
+        error_node(node, "戻り値のない呼び出しは値として使えません");
+    }
+}
+
 // 引数を全部検査し、型を最大 6 個まで記録する。引数の数を返す。
 // expected_list があれば、各引数の期待型として渡す（ラムダの型決定用）
 static int check_args_expected(Node* args, Type* arg_types[6], Type* expected_list[6]) {
@@ -603,6 +614,7 @@ static int check_args_expected(Node* args, Type* arg_types[6], Type* expected_li
         expected_type = expected_list && nargs < 6 ? expected_list[nargs] : NULL;
         Type* at = check_node(arg);
         expected_type = NULL;
+        reject_void_value(arg, at);
         if (nargs < 6) {
             arg_types[nargs] = at;
         }
@@ -5311,6 +5323,7 @@ static Type* check_arraylit(Node* node, Type* expected) {
         expected_type = elem_expected;
         Type* et = check_node(e);
         expected_type = NULL;
+        reject_void_value(e, et);
         // 束縛コピー（step 96）: 要素が配列なら、リテラルと独立な
         // 複製を要素として入れる
         bind_copy_in_place(e, et);
@@ -8302,6 +8315,7 @@ static Type* check_comprehension(Node* node, Type* expected) {
     expected_type = elem_expected;
     Type* elem_t = check_node(node->right_child);
     expected_type = NULL;
+    reject_void_value(node->right_child, elem_t);
 
     // 条件は1つずつ検査して真理値化する（ND_IF の条件と同じ扱い）
     for (Node** cp = &node->cond; *cp;) {
@@ -8948,6 +8962,7 @@ static Type* check_node(Node* node) {
             break;
         case ND_NEWARRAY: {
             Type* fill = check_node(node->left_child);
+            reject_void_value(node->left_child, fill);
             Type* len = check_node(node->right_child);
             if (len->kind != TY_UNKNOWN && len->kind != TY_INT) {
                 error_node(node->right_child, "長さには`int`が必要ですが、`%s`が指定されています", type_text(len));

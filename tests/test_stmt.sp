@@ -1,15 +1,15 @@
-def t001() { a=3; a; }
-def t002() { a=3; b=5*6-8; a+b/2; }
-def t003() { a=b=3; a+b; }
-def t004() { foo=3; foo; }
-def t005() { foo=3; bar=5; foo+bar; }
-def t006() { fo=1; foo=2; fo+foo; }
-def t007() { foo1=5; foo1; }
+def t001() { a=3; return a; }
+def t002() { a=3; b=5*6-8; return a+b/2; }
+def t003() { a=b=3; return a+b; }
+def t004() { foo=3; return foo; }
+def t005() { foo=3; bar=5; return foo+bar; }
+def t006() { fo=1; foo=2; return fo+foo; }
+def t007() { foo1=5; return foo1; }
 def t008() { return 42; }
 def t009() { return 5; return 8; }
 def t010() { a=3; b=5*6-8; return a+b/2; }
-def t011() { returnx=3; returnx; }
-def t012() { return1=7; return1; }
+def t011() { returnx=3; return returnx; }
+def t012() { return1=7; return return1; }
 def t013() { if (0) return 1; return 2; }
 def t014() { if (1) return 1; return 2; }
 def t015() { if (0) return 1; else return 2; }
