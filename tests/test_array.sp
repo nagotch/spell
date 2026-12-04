@@ -434,6 +434,39 @@ def t189() {
     return d["k"][0].len * 100 + x * 10 + q.len;
 }
 
+// step 134 修正ラウンド: ユーザー定義 __iter__ がフィールドに保持
+// した共有の prelude イテレータを返す形。内包表記側が戻り値の型
+// だけで解放を決めると、この共有物を解放してしまい、2回目の反復
+// が解放済みメモリを読む（use-after-free）。解放は __iter__ の
+// 定義元（出自）で決めるため、2回目は消費済みの空として読める
+class Bag190 {
+    it: RangeIter;
+    def __init__(self) { self.it = RangeIter(0, 3, 1, 0); }
+    def __iter__(self) -> RangeIter { return self.it; }
+}
+
+def t190() {
+    b = Bag190();
+    a = [x * 10 for x in b];
+    c = [x * 100 for x in b];
+    return a.sum() * 100 + a.len * 10 + c.len;
+}
+
+// step 134 修正ラウンド: ユーザー定義 __iter__ が毎回新しい prelude
+// イテレータを作って返す形。こちらも定義元がユーザー側なので内包
+// 表記側は解放しない（所有は主張できない）。値が両回とも正しい
+// ことだけを固定する
+class Fresh191 {
+    def __iter__(self) -> RangeIter { return RangeIter(0, 3, 1, 0); }
+}
+
+def t191() {
+    b = Fresh191();
+    a = [x * 10 for x in b];
+    c = [x * 100 for x in b];
+    return a.sum() + c.sum();
+}
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -636,6 +669,8 @@ def main() {
     mark(187); fails=fails+check(t187(), 2122);
     mark(188); fails=fails+check(t188(), 323);
     mark(189); fails=fails+check(t189(), 150);
+    mark(190); fails=fails+check(t190(), 3030);
+    mark(191); fails=fails+check(t191(), 330);
 
     print_str("done"); putchar(10);
     return fails > 0;

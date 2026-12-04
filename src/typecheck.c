@@ -7833,31 +7833,16 @@ static Type* check_for(Node* node) {
 // 構築した部分は再検査しない（check_for と同じ規律）。append は
 // ND_APPEND を直接構築する。結果配列の要素型は要素式の型で作る
 // ため、check_append の引数照合は自明に満たされる
-// prelude の反復プロトコルのイテレータクラスか（step 134）。
-// prelude の __iter__ は常に新しいイテレータを構築して返すため、
-// その結果は呼び出し側（内包表記の書き換え）が単独で所有する。
-// ユーザー定義の __iter__ は自分自身や共有物を返す可能性がある
-// ため、所有を主張できない（従来どおり解放しない）。同名の
-// ユーザークラスは prelude との重複で宣言エラーになるため、
-// 名前の一致は prelude のクラスであることと等しい
-static bool iter_class_is_prelude(Class* k) {
-    if (!k) {
-        return false;
-    }
-    if (k->origin) {
-        k = k->origin;
-    }
-    static const char* names[] = {
-        "RangeIter", "ArrayIter", "StrIter", "DictIter",
-    };
-    for (int i = 0; i < 4; i++) {
-        int len = (int)strlen(names[i]);
-        if (k->len == len && !memcmp(k->name, names[i], len)) {
-            return true;
-        }
-    }
-    return false;
-}
+// イテレータを内包表記側で解放してよいか（step 134、修正ラウンド
+// で出自ベースへ変更）。判定はイテレータの型ではなく、解決された
+// __iter__ の定義元（Function.from_prelude）で決める。prelude の
+// __iter__ は全て新しいイテレータを構築して返すため、その結果は
+// 呼び出し側（内包表記の書き換え）が単独で所有する。ユーザー定義
+// の __iter__ は、自分自身やフィールドに保持した共有イテレータを
+// 返すことがありうる。その場合に戻り値の型だけを見て解放すると、
+// 共有物を壊す use-after-free になる（初版は型で判定していて、
+// 共有 RangeIter を返すユーザー定義 __iter__ で実際に踏んだ）。
+// ユーザー定義 __iter__ 経由は戻り値の型によらず解放しない
 
 static Type* check_comprehension(Node* node, Type* expected) {
     Type* iterable = check_node(node->init);
@@ -7999,13 +7984,14 @@ static Type* check_comprehension(Node* node, Type* expected) {
 
     node->kind = ND_BLOCK;
     node->comp_block = true;
-    // step 134: prelude のイテレータはこのブロックだけが所有する
-    // ため、ブロックの終了ドロップで解放する（ArrayIter の場合は
-    // フィールドのスナップショット配列ごと解放される）。結果の
-    // 配列はイテレータとは別の物なので、値の読み取り後に解放
-    // されても影響しない（gen_rax_block が値を退避してから
-    // スコープドロップを出す）
-    if (iter_class_is_prelude(iklass)) {
+    // step 134: __iter__ が prelude 定義なら、返されたイテレータ
+    // はこのブロックだけが所有するため、ブロックの終了ドロップで
+    // 解放する（ArrayIter の場合はフィールドのスナップショット
+    // 配列ごと解放される）。結果の配列はイテレータとは別の物な
+    // ので、値の読み取り後に解放されても影響しない（gen_rax_block
+    // が値を退避してからスコープドロップを出す）。ユーザー定義
+    // __iter__ の結果は共有物の可能性があるため解放しない
+    if (iter_fn->from_prelude) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = (int)node->offset;
         dv->type = iter_fn->return_type;
