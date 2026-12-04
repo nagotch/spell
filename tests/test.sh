@@ -962,6 +962,9 @@ one_nasm_test "g = \"global\"; def main() { s = \"hello\"; e = \"\"; t = f\"v={1
 # step 114: 添え字の範囲確認（スタブへの条件ジャンプを含む形）も
 # NASM 変換で壊れないこと
 one_nasm_test "def main() { a = [1, 2, 3]; i = 1; print(a[i] + a[-1] + a[2]); return 0; }"
+# step 135: 内包表記の集約融合形（蓄積ループ＋空チェックの添え字
+# スタブ）も NASM 変換で壊れないこと
+one_nasm_test "def main() { a = [1, 2, 3]; print([x * 2 x@a].sum()); print([x x@a].min()); return 0; }"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
@@ -2074,6 +2077,68 @@ one_read_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [
 6" x
 # 融合経路でも範囲チェックが効く
 one_runtime_error_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [1]; }); print(d[\"k\"][5]); return 0; }" "範囲外"
+
+# step 135: 内包表記の集約融合（sum / len / min / max）。融合 ON
+# では prelude の集約メソッド呼び出しが生成コードから消え、OFF
+# （SPELL_DISABLE_COMP_FUSION=1）では残ること、出力が両者と
+# 期待値で一致することを確認する。第3引数がメソッド名のときは
+# array$int.<name> の呼び出し有無も見る（"x" で省略）
+one_comp_fusion_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    printf '%s' "$1" > cfusechk.sp
+    "$SPELL" -S -o cfusechk cfusechk.sp
+    cc -o cfusechk cfusechk.s funcs.o
+    out_on=$(./cfusechk)
+    if [ "$3" != "x" ] && grep -q "call array\\\$int.$3" cfusechk.s; then
+        echo "comp fusion test failed: array\$int.$3 called with fusion on: $1"
+        fail_count=$((fail_count+1))
+    fi
+    SPELL_DISABLE_COMP_FUSION=1 "$SPELL" -S -o cfusechk cfusechk.sp
+    cc -o cfusechk cfusechk.s funcs.o
+    out_off=$(./cfusechk)
+    if [ "$3" != "x" ] && ! grep -q "call array\\\$int.$3" cfusechk.s; then
+        echo "comp fusion test failed: array\$int.$3 not called with fusion off: $1"
+        fail_count=$((fail_count+1))
+    fi
+    if [ "$out_on" != "$2" ] || [ "$out_off" != "$2" ]; then
+        echo "comp fusion test failed: on=$out_on off=$out_off want=$2: $1"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f cfusechk.sp cfusechk cfusechk.s
+}
+
+# 融合が効く基本形: int 要素の sum / min / max と len（両綴り）
+one_comp_fusion_test "def main() { a = [5, 3, 8, 1]; print([x * 2 x@a].sum()); return 0; }" "34" sum
+one_comp_fusion_test "def main() { a = [5, 3, 8, 1]; print([x x@a].min()); print([x x@a].max()); return 0; }" "1
+8" min
+one_comp_fusion_test "def main() { a = [5, 3, 8, 1]; print([x x@a].max()); return 0; }" "8" max
+one_comp_fusion_test "def main() { a = [5, 3, 8, 1]; print([x x@a].len); print([x x@a].len()); print([x x@a if x > 4].len); return 0; }" "4
+4
+2" x
+# 範囲・str・Dict ソース
+one_comp_fusion_test "def main() { print([x * x x@1..5].sum()); return 0; }" "30" sum
+one_comp_fusion_test "def main() { s = \"hello\"; print([c c@s].len); return 0; }" "5" x
+one_comp_fusion_test "def main() { d = Dict<str, int>(zero_int); d[\"a\"] = 1; d[\"b\"] = 2; print([d[k] k@d].sum()); print([k k@d].len); return 0; }" "3
+2" sum
+# 要素式の副作用は全形で要素ごとに1回ずつ（min/max の退避確認）
+one_comp_fusion_test "cnt = [0]; def bump(x: int) -> int { cnt[0] = cnt[0] + 1; return x; } def main() { a = [3, 1, 4]; print([bump(x) x@a].min()); print(cnt[0]); cnt[0] = 0; print([bump(x) x@a].sum()); print(cnt[0]); return 0; }" "1
+3
+8
+3" min
+# 入れ子内包（内側も外側も融合する）
+one_comp_fusion_test "def main() { a = [[1, 2], [3, 4]]; print([[y y@x].sum() x@a].sum()); print([[y y@x].len x@a].sum()); return 0; }" "10
+4" sum
+# クラス要素は融合しない（__add__ の従来経路）。出力だけが一致する
+one_comp_fusion_test "class V { v: int; def __init__(self, v: int) { self.v = v; } def __add__(self, o: V) -> V { return V(self.v + o.v); } } def main() { a = [V(1), V(2)]; print([x x@a].sum().v); print([x x@a].len); return 0; }" "3
+2" x
+# 空の内包: len は 0、sum / min / max は実体化版と同じ範囲外エラー
+one_comp_fusion_test "def main() { a: [int] = []; print([x x@a].len); return 0; }" "0" x
+one_runtime_error_test "def main() { a: [int] = []; print([x x@a].sum()); return 0; }" "範囲外"
+one_runtime_error_test "def main() { a: [int] = []; print([x x@a].min()); return 0; }" "範囲外"
+one_runtime_error_test "def main() { a = [1, 2]; print([x x@a if x > 9].sum()); return 0; }" "範囲外"
 
 # step 93: f-string の出力（埋め込み・複数箇所・波括弧エスケープ・
 # 入れ子の文字列と f-string・スライス・配列と bool の文字列化）
