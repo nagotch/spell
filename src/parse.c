@@ -953,6 +953,26 @@ static Node* stmt() {
     } else if (consume_keyword(KW_FOR)) {
         return stmt_for(start);
     } else if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '!'
+               && token->next->kind == TK_SYMBOL && token->next->len == 1 && token->next->str[0] == '!'
+               && (token->next->next->kind == TK_EOF
+                   || (token->next->next->kind == TK_SYMBOL && token->next->next->len == 1
+                       && (token->next->next->str[0] == ';' || token->next->next->str[0] == '}'))
+                   || token->next->next->line > token->next->line)) {
+        // `!!` の直後が文の終わり（`;`・改行・`}`・ファイル末尾）なら
+        // exit() の糖衣（step 138）。exit() 呼び出しと全く同じノードを
+        // 作るため、同名の利用者定義があればそちらが優先される扱いまで
+        // 含めて exit() と等価になる。`!!式` は not の二重適用の式文
+        // として従来どおり扱う（直後が文の終わりでないため、ここには
+        // 入らない）
+        consume("!");
+        consume("!");
+        consume(";");
+        Node* node = create_node(ND_FUNCALL);
+        node->name = "exit";
+        node->len = 4;
+        node->tok = start;
+        return node;
+    } else if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '!'
                && (token->next->kind == TK_EOF
                    || (token->next->kind == TK_SYMBOL && token->next->len == 1
                        && (token->next->str[0] == ';' || token->next->str[0] == '}'))

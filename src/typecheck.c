@@ -3901,12 +3901,20 @@ static Type* check_funcall(Node* node, Type* expected) {
     // exit と衝突し、ヘルパからの呼び出しが自分自身へ戻ってしまうため、
     // print と同じく型検査でプリミティブ呼び出しへ書き換える
     if (node->len == 4 && !memcmp(node->name, "exit", 4) && !callee && !klass) {
-        if (nargs != 1) {
-            error_node(node, "関数`exit`の引数は1個ですが、%d個が指定されています", nargs);
+        if (nargs > 1) {
+            error_node(node, "関数`exit`の引数は0個か1個ですが、%d個が指定されています", nargs);
             return &ty_unknown;
         }
-        if (arg_types[0]->kind != TY_UNKNOWN && !type_equals(&ty_int, arg_types[0])) {
+        if (nargs == 1 && arg_types[0]->kind != TY_UNKNOWN && !type_equals(&ty_int, arg_types[0])) {
             error_node(node, "関数`exit`の引数には`int`が必要ですが、`%s`が指定されています", type_text(arg_types[0]));
+        }
+        if (nargs == 0) {
+            // 引数の省略は exit(0) と同じ（step 138）。0 の引数を補い、
+            // 以後は従来の1引数の形として扱う
+            Node* zero = create_node(ND_NUM);
+            zero->val = 0;
+            zero->tok = node->tok;
+            node->args = zero;
         }
         node->name = "__spell_exit";
         node->len = 12;

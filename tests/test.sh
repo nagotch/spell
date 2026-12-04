@@ -188,9 +188,15 @@ tests=(
     # その呼び出しは利用者側へ解決され、prelude chr の定数範囲
     # チェックは掛からない
     "def chr(s: str) -> int { return 42; } def main() { return chr(\"a\"); }|42"
+    # step 138: `!!式` は従来どおり not の二重適用（exit の糖衣は
+    # 直後が文の終わりの場合だけ）
+    "def main() { b = !!true; if (b) { return 42; } return 0; }|42"
+    "def main() { x = true; !!x; return 7; }|7"
+    "def main() { if (!!false) { return 1; } return 42; }|42"
 )
 
 error_tests=(
+    "def main() { exit(1, 2); return 0; }|関数\`exit\`の引数は0個か1個ですが、2個が指定されています"
     "def f() -> str { 42; } def main() { return 0; }|の戻り値は\`str\`ですが、\`int\`が返されています"
     "def f() { { if (1) { return [1]; } 42; } } def main() { return 0; }|の戻り値は\`\\[int\\]\`ですが、\`int\`が返されています"
     # step 136 修正: 値なし return と値あり return の混合は順序に
@@ -1182,6 +1188,27 @@ one_driver_test "def main() { ok = write_file(\"drv_data.txt\", \"roundtrip 59\\
 one_driver_test "def main() { d = read_file(\"drv_missing.txt\"); print(d.ok); print(d.text.len); return 0; }" "false\n0\n" "" 0
 one_driver_test "def main() { print(\"out\"); eprint(\"err\"); eprint(42); return 0; }" "out\n" "err\n42\n" 0
 one_driver_test "def main() { print(\"before\"); exit(3); print(\"after\"); return 0; }" "before\n" "" 3
+# step 138: exit の引数省略は exit(0)。糖衣 `!!` は exit() と等価で、
+# 文の終わり（`;`・改行・`}`）が直後に続く場合だけが対象。出力は
+# リダイレクト（パイプ相当）でもフラッシュされて届くこと
+one_driver_test "def main() { print(\"before\"); exit(); print(\"after\"); return 0; }" "before\n" "" 0
+one_driver_test "def main() { print(\"before\"); !!; print(\"after\"); return 0; }" "before\n" "" 0
+one_driver_test "def main() { print(\"before\"); if (true) { !! } print(\"after\"); return 0; }" "before\n" "" 0
+one_driver_test "print(1); exit(); print(2);" "1\n" "" 0
+one_driver_test "print(1); !!; print(2);" "1\n" "" 0
+one_driver_test "def deep() { exit(5); } def main() { print(7); i = 0; while (i < 10) { if (i == 3) { deep(); } i = i + 1; } print(9); return 0; }" "7\n" "" 5
+one_driver_test "def main() {
+    print(1);
+    ? true: !!
+    print(2);
+    return 0;
+}" "1\n" "" 0
+one_driver_test "def main() {
+    print(1);
+    !!
+    print(2);
+    return 0;
+}" "1\n" "" 0
 # step 104 修正: __spell_prelude_init は冪等。利用者コードから
 # 明示的に呼び直しても、構築済みの1文字キャッシュ（256枠）が
 # リセットされず、chr / s[i] がそのまま動き続ける

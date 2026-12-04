@@ -4512,6 +4512,11 @@ static bool stmt_always_returns(Node* node) {
     switch (node->kind) {
         case ND_RETURN:
             return true;
+        case ND_FUNCALL:
+            // 組み込みとして解決された exit 呼び出しは戻らない
+            // （step 138）。利用者定義の exit は builtin が立たない
+            // 通常の呼び出しなので、ここには入らない
+            return node->builtin == BUILTIN_EXIT;
         case ND_BLOCK:
             for (Node* s = node->body; s; s = s->next) {
                 if (stmt_always_returns(s)) {
