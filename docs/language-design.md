@@ -1181,6 +1181,19 @@ step 134 で内包表記の結果は解放されるようになったが、集�
 - **検証**: スイート 667/667（通常モードと `SPELL_ASSERT_CALL_ALIGN=1` の両方。ベース 658＋新規9件のエラーテスト）。新規の stmt テスト t214〜t218（`-> void` の早期離脱、末尾がメソッド呼び出しの void メソッド、ラムダ `-> void`、宣言 void 関数の関数値受け渡し、末尾式だけの関数が void であること＋`<-;` の早期離脱）。プローブ: `-> void`＋値なし return の副作用観測、値あり return のエラー、引数・フィールド・`[void]` 注釈の専用エラー、代入・引数・print・return の各値位置でのエラー、`main() -> void` と空本体の void 関数
 - **修正ラウンド（同日）**: 値なし `return`（`;` なし）の直後に改行を挟んで別の文があると、次の文の式を return の値として飲み込むバグを修正（step 136 以前からの既存バグ。正規形だけが行チェックを持たず、糖衣 `<-` は正しく判定できていた）。値の式は `return` と同じ行で始まる場合に限り読むよう `stmt_return` の判定を糖衣側に揃えた。回帰テスト t219〜t223（ブロック途中・代入文・if 文・ブロック末尾＋後続 def の各形と、`<->` の同形）
 - **修正ラウンド2（同日、Luna 指摘）**: 消費側の型が未確定な位置では void の値が無言で流れ込む穴を塞いだ（型なし引数へ渡すと未定義の値が渡り、配列リテラルの要素にすると要素型が void になっていた）。一元的な境界として `reject_void_value` を置き、全呼び出しの引数検査（`check_args_expected`）・配列リテラルの要素・内包表記の要素・fill 形 `[式; n]` の fill に適用し、いずれも「戻り値のない呼び出しは値として使えません」で位置つきエラーにした。推論 void の呼び出しも同じ扱い。条件・添え字・レシーバ・f文字列・二項演算など型の確定した位置は従来どおり各検査が `void` を名指しで止める。文として捨てられる位置（式文としての呼び出し）は引き続き合法。回帰エラーテスト7件を test.sh に追加。あわせて、この穴を通して末尾式の値が rax に残る偶然で通っていた旧テスト（test_expr.sp の式評価テスト96件と test_stmt.sp の9件）を明示 return の形に書き換えた（期待値は不変）。スイート 674/674（両モード）
+## step 141: LSP の意味ハイライト（semantic tokens）（2026-12-04、先輩決定）
+
+spell の色付けが構文ハイライトだけでは Python（treesitter）ほど区別できない、という先輩の指摘から。LSP が semantic tokens を返し、Neovim 側で treesitter 系グループへリンクすることで、変数・引数・フィールド・self が別々に色分けされるようにする。対応表は先輩決定: クラス名（定義・使用）→ `class`、組み込み型（int / bool / str）と注釈位置の型名 → `type`、関数 → `function`、メソッド → `method`、引数 → `parameter`、ローカル変数 → `variable`、フィールド → `property`、`self` → `variable` + 独自修飾子 `selfRef`、コメント → `comment`。キーワード・文字列・数値・演算子は対象外（従来の構文ハイライトのまま）。コメントは LSP・構文フォールバックの両方で Python と同じ `@comment` の通り道に寄せる（先輩決定）
+
+- **サーバー（src/lsp.c）**: initialize の capabilities に semanticTokensProvider（凡例つき、full のみ。delta / range は無し）を追加し、`textDocument/semanticTokens/full` に応答する。収集は診断と同じ fork 子プロセス方式。定義位置はトークン列だけから（関数・メソッド名＋ `declaration` 修飾子、引数、戻り値・フィールド・束縛の型注釈、クラス名と型引数、フィールド）拾い、使用位置は型検査後の AST から解決済みの識別子だけを拾う。コメントはトークン列に残らないため本文を直接走査する（文字列・f-string の中の `//` は拾わない）。コンパイルエラーのある文書でも、打ち切られるまでに集まった分（最低でもコメントと定義位置）を返し、サーバーは落ちない
+- **使用位置の分類の要点**: 引数とローカルはスロットのオフセットで判別する（引数は登録順に先頭スロット、メソッドの先頭は self → `variable` + `selfRef`）。捕捉変数は名前で外側の関数の引数名と照合する。構築はコンストラクタ解決先が付いた呼び出しを `class`、print / eprint は型検査で `__println` 等へ名前が書き換わるため元の綴りで判定する、`.len` は ND_LEN への書き換えを `property` として拾う、といった個別の事情は、合成ノードの誤検出を防ぐガード（識別子トークンであること、ノード名とトークン文字列の一致、本物の識別子ノードは name がトークン文字列そのものを指すこと）の内側で処理する。内包表記の直後の `.sum()` 等は型検査の融合（step 135）で呼び出しノードごと消えるため、型検査前の木で先に拾う（融合しない形では型検査後の走査と重複し、最終段の重複除去で落ちる）
+- **位置のエンコーディング**: 列は LSP 標準の UTF-16 単位に合わせる（BMP 外の文字は2単位）。クライアントが `positionEncodings` で `utf-8` を提示した場合はそれに従い、`positionEncoding: "utf-8"` を返す。診断側の列（コードポイント単位）は従来どおりで変えていない
+- **Neovim 側（tools/neovim）**: spell-lsp.lua が `@lsp.type.*.spell` / `@lsp.typemod.variable.selfRef.spell` のリンクを張る（`class` / `type` → `@type`、`function` → `@function`、`method` → `@function.method`、`parameter` → `@variable.parameter`、`variable` → `@variable`、`property` → `@property`、`comment` → `@comment`、selfRef → `@variable.builtin`）。リンクは関数化し ColorScheme のたびに張り直す。syntax/spell.vim の `spellComment` のリンク先も `Comment` から `@comment` へ変更
+- **クラス一覧のアクセサ**: parse.c の static なクラス一覧を LSP から辿るため、`spell_all_classes()` を1関数だけ公開した（spell.h に宣言）。コンパイラ本体の挙動は不変
+- **検証**: スイート 658/658（通常モードと `SPELL_ASSERT_CALL_ALIGN=1` の両方）。lsp_smoke.py を拡張し、色見本プログラム（scratch の color-compare/sample.sp と同じ内容）への semanticTokens/full をデコードして対応表どおりであること（Point → class、int → type、self → variable+selfRef、self.x の x → property、引数 → parameter、judge 呼び出し → function、`.sum` → method、コメント行 → comment、日本語コメントの長さがバイト数でなく文字数であること）を固定。エラー文書・構文エラー文書・prelude.sp 自身（4,786トークン、約0.7秒）でも落ちないことを別プローブで確認。実 Neovim 0.11.4（headless）でも spell-lsp を接続し、`vim.lsp.semantic_tokens.get_at_pos` で主要位置の種別と全リンク（spellComment → @comment を含む）を確認した
+- **修正ラウンド（Luna レビュー指摘、プロトコル不備4件）**: utf-8 位置が文字数になっていたのをバイト数へ修正（LSP の utf-8 はバイト単位。utf-16 既定の挙動は不変）。複数行ブロックコメントは行ごとに分割して出す（意味トークンは1行以内）。`sem_ptr_in_user` の範囲判定は `uintptr_t` 変換経由にした（別アロケーション由来ポインタ同士の関係演算という C 標準の未定義動作を回避）。`positionEncodings` の交渉は「どこかに utf-8 があれば」から、クライアントの提示順で対応する最初のものを選ぶ形へ。スモークに複数行コメントの分割・utf-8 のバイト単位（日本語＋絵文字）・交渉順のケースを追加
+
+
 ## step 142: debug モード（実行時エラーの位置表示と `debug()`）（2026-12-04、先輩決定）
 
 コンパイラにモードを持たせる。手元で試すとき（ojts）は位置つきの実行時エラーと `debug()` が欲しく、提出時（subs）は今までどおりの生成にしたい、という先輩の切り分けが動機。モードはコンパイル時のフラグで選ぶ:
@@ -1204,8 +1217,7 @@ step 134 で内包表記の結果は解放されるようになったが、集�
 
 ### 検証
 
-スイート 662/662（通常モードと `SPELL_ASSERT_CALL_ALIGN=1` の両方。新規4件: 位置テスト2件＝関数内の添え字で定義行を指す形・inf の行、debug() テスト1件＝両モードの stdout / stderr を分離して照合し、submit では引数の副作用が評価されないことも含む、フラグテスト1件＝submit での引数個数エラーと `--debug --submit` の同時指定エラー）。手作業プローブ: 負の添え字・定数添え字（jge 形）・文字列添え字（prelude の行）・複数地点の取り違えなし、`debug()` の文字列・配列・bool・inf 表示、利用者定義 `debug` の優先、式位置の submit 生成。submit のバイト同一性は上記の5本で確認
-## TODO: ABC486（2026-11-29）で判明した問題
+スイート 662/662（通常モードと `SPELL_ASSERT_CALL_ALIGN=1` の両方。新規4件: 位置テスト2件＝関数内の添え字で定義行を指す形・inf の行、debug() テスト1件＝両モードの stdout / stderr を分離して照合し、submit では引数の副作用が評価されないことも含む、フラグテスト1件＝submit での引数個数エラーと `--debug --submit` の同時指定エラー）。手作業プローブ: 負の添え字・定数添え字（jge 形）・文字列添え字（prelude の行）・複数地点の取り違えなし、`debug()` の文字列・配列・bool・inf 表示、利用者定義 `debug` の優先、式位置の submit 生成。submit のバイト同一性は上記の5本で確認## TODO: ABC486（2026-11-29）で判明した問題
 
 本番コンテストで spell を使って洗い出した問題。実測の詳細はかなでのワークスペースの spell-contest-review/FINDINGS.md にある。大前提として、生成コードは free を一切呼ばないためピークメモリ＝総確保量になる（土台の床は 2〜3.5 MB と軽い）。
 

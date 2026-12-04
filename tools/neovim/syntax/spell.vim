@@ -40,7 +40,8 @@ syntax region spellString start=+"+ skip=+\\"+ end=+"+ contains=spellEscape
 " 演算子・糖衣記号
 syntax match spellOperator "->\|\.\.=\|\.\.\|<<\|>>\|++\|--\|&&\|||\|==\|!=\|<=\|>=\|+=\|-=\|\*=\|/=\|%=\|[-+*/%<>=!@^]"
 
-highlight default link spellComment Comment
+" コメントは Python（treesitter）と同じ @comment の通り道に寄せる（step 141）
+highlight default link spellComment @comment
 highlight default link spellTodo Todo
 highlight default link spellKeyword Statement
 highlight default link spellOperatorWord Operator

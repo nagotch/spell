@@ -751,6 +751,7 @@ char* token_text(Token* tok);
 
 Node* create_node(NodeKind kind);
 Class* find_class(char* name, int len);
+Class* spell_all_classes(void);
 
 Type* array_type(Type* elem);
 Type* func_type(Type* params[], int nparams, Type* ret);

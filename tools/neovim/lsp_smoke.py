@@ -85,6 +85,18 @@ send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
 resp = wait_for(lambda m: m.get("id") == 1, "initialize 応答")
 caps = resp.get("result", {}).get("capabilities", {})
 check("initialize: textDocumentSync が Full(1)", caps.get("textDocumentSync") == 1, json.dumps(caps))
+stp = caps.get("semanticTokensProvider", {})
+legend = stp.get("legend", {})
+check("initialize: semanticTokensProvider（full のみ）",
+      stp.get("full") is True and "delta" not in stp and "range" not in stp,
+      json.dumps(stp))
+check("initialize: 凡例の tokenTypes が対応表どおり",
+      legend.get("tokenTypes") == ["class", "type", "function", "method",
+                                   "parameter", "variable", "property", "comment"],
+      json.dumps(legend, ensure_ascii=False))
+check("initialize: 凡例の tokenModifiers に declaration と selfRef",
+      legend.get("tokenModifiers") == ["declaration", "selfRef"],
+      json.dumps(legend, ensure_ascii=False))
 send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
 # 2. didOpen: 正しいプログラム → 診断ゼロ
@@ -498,6 +510,187 @@ if len(diags) == 2:
     check("f-string・未定義変数: 2件目に「f-string に埋め込めません」",
           "f-string に埋め込めません" in diags[1]["message"], diags[1]["message"])
 
+# 5.18 意味ハイライト（step 141）: 色見本プログラムへ
+# semanticTokens/full を要求し、デコードした種別が対応表どおりか、
+# 日本語コメントを含む行で列がずれないかを確認する
+SEM_URI = "file:///tmp/spell_lsp_semantic.sp"
+SEM_PROGRAM = (
+    "// 色見本プログラム (TODO: 比較用)\n"
+    "/* 対応する Python と同じ意味です */\n"
+    "\n"
+    "class Point:\n"
+    "    x: int\n"
+    "    y: int\n"
+    "    def __init__(self, x: int, y: int):\n"
+    "        self.x = x\n"
+    "        self.y = y\n"
+    "    def __add__(self, o: Point) -> Point:\n"
+    "        return Point(self.x + o.x, self.y + o.y)\n"
+    "    def len2(self) -> int:\n"
+    "        return self.x * self.x + self.y * self.y\n"
+    "\n"
+    "def judge(n: int) -> str:\n"
+    "    if n >= 90:\n"
+    "        return \"A\"\n"
+    "    elif n >= 50:\n"
+    "        return \"B\"\n"
+    "    else:\n"
+    "        return \"C\"\n"
+    "\n"
+    "def main():\n"
+    "    p = Point(3, 4) + Point(1, 2)\n"
+    "    xs = [1, 2, 3, 4, 5]\n"
+    "    xs <- 6\n"
+    "    total = [v * 2 v@xs if v % 2 == 0].sum()\n"
+    "    d = fn(v: int) -> int { return v ** 2; }\n"
+    "    flag = true && !false\n"
+    "    msg = f\"p=({p.x},{p.y}) total={total} d={d(3)}\\t!\"\n"
+    "    << msg\n"
+    "    << judge(72)\n"
+    "    ?flag: << 1\n"
+    "    i = 0\n"
+    "    s = 0\n"
+    "    @? i < 5:\n"
+    "        i += 1\n"
+    "        ?i == 3: ^\n"
+    "        s += i\n"
+    "    << s\n"
+    "    j@1..=3: << j\n"
+    "    for k in 2: << k\n"
+)
+SEM_TYPES = ["class", "type", "function", "method", "parameter", "variable", "property", "comment"]
+
+
+def decode_sem_tokens(data, text):
+    # LSP の相対エンコーディングを (行, 列, 長さ, 種別, 修飾子, 文字列)
+    # へ戻す。列は UTF-16 単位（このスモークは utf-8 を提示しない）
+    lines = text.split("\n")
+    out = []
+    line = 0
+    char = 0
+    for i in range(0, len(data), 5):
+        dl, dc, ln, ty, md = data[i:i + 5]
+        if dl == 0:
+            char += dc
+        else:
+            line += dl
+            char = dc
+        # UTF-16 単位の列を Python の文字列インデックスへ変換する
+        units = [2 if ord(c) > 0xFFFF else 1 for c in lines[line]]
+        start = None
+        acc = 0
+        for j, u in enumerate(units):
+            if acc == char:
+                start = j
+                break
+            acc += u
+        s = ""
+        if start is not None:
+            acc = 0
+            j = start
+            while acc < ln and j < len(lines[line]):
+                s += lines[line][j]
+                acc += units[j]
+                j += 1
+        out.append({"line": line, "char": char, "len": ln,
+                    "type": SEM_TYPES[ty], "mods": md, "text": s})
+    return out
+
+
+def sem_find(tokens, line, text, type_=None):
+    for t in tokens:
+        if t["line"] == line and t["text"] == text and (type_ is None or t["type"] == type_):
+            return t
+    return None
+
+
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+      "params": {"textDocument": {"uri": SEM_URI, "languageId": "spell", "version": 1, "text": SEM_PROGRAM}}})
+diags = wait_diagnostics()
+check("意味ハイライト: 色見本は診断ゼロ", diags == [], json.dumps(diags, ensure_ascii=False))
+send({"jsonrpc": "2.0", "id": 10, "method": "textDocument/semanticTokens/full",
+      "params": {"textDocument": {"uri": SEM_URI}}})
+resp = wait_for(lambda m: m.get("id") == 10, "semanticTokens/full 応答")
+sem_data = resp.get("result", {}).get("data", [])
+check("意味ハイライト: データは5の倍数", len(sem_data) % 5 == 0 and len(sem_data) > 0,
+      "len=%d" % len(sem_data))
+sem_tokens = decode_sem_tokens(sem_data, SEM_PROGRAM)
+t0 = sem_tokens[0] if sem_tokens else {}
+check("意味ハイライト: 1行目はコメント全体（日本語でも長さ23＝バイト数でない）",
+      t0.get("type") == "comment" and t0.get("line") == 0 and t0.get("char") == 0 and t0.get("len") == 23,
+      json.dumps(t0, ensure_ascii=False))
+t1 = sem_tokens[1] if len(sem_tokens) > 1 else {}
+check("意味ハイライト: 2行目はブロックコメント全体（長さ25）",
+      t1.get("type") == "comment" and t1.get("line") == 1 and t1.get("len") == 25,
+      json.dumps(t1, ensure_ascii=False))
+check("意味ハイライト: クラス定義 Point は class",
+      sem_find(sem_tokens, 3, "Point", "class") is not None)
+check("意味ハイライト: フィールド x は property、注釈 int は type",
+      sem_find(sem_tokens, 4, "x", "property") is not None
+      and sem_find(sem_tokens, 4, "int", "type") is not None)
+self_tok = sem_find(sem_tokens, 6, "self", "variable")
+check("意味ハイライト: self は variable + selfRef(2)",
+      self_tok is not None and self_tok["mods"] & 2,
+      json.dumps(self_tok, ensure_ascii=False))
+check("意味ハイライト: 引数 x は parameter",
+      sem_find(sem_tokens, 6, "x", "parameter") is not None)
+check("意味ハイライト: self.x の x は property",
+      sem_find(sem_tokens, 7, "x", "property") is not None)
+add_tok = sem_find(sem_tokens, 9, "__add__", "method")
+check("意味ハイライト: メソッド定義 __add__ は method + declaration(1)",
+      add_tok is not None and add_tok["mods"] & 1,
+      json.dumps(add_tok, ensure_ascii=False))
+check("意味ハイライト: 引数注釈の Point は class",
+      sem_find(sem_tokens, 9, "Point", "class") is not None)
+judge_def = sem_find(sem_tokens, 14, "judge", "function")
+judge_call = sem_find(sem_tokens, 31, "judge", "function")
+check("意味ハイライト: judge 定義は function + declaration、呼び出しは function",
+      judge_def is not None and judge_def["mods"] & 1
+      and judge_call is not None and not (judge_call["mods"] & 1),
+      json.dumps([judge_def, judge_call], ensure_ascii=False))
+check("意味ハイライト: .sum は method（内包表記の融合形でも）",
+      sem_find(sem_tokens, 26, "sum", "method") is not None)
+check("意味ハイライト: fn の引数 v は parameter",
+      sem_find(sem_tokens, 27, "v", "parameter") is not None)
+check("意味ハイライト: ローカル変数 total は variable",
+      sem_find(sem_tokens, 26, "total", "variable") is not None)
+send({"jsonrpc": "2.0", "id": 11, "method": "textDocument/semanticTokens/full",
+      "params": {"textDocument": {"uri": "file:///tmp/spell_lsp_never_opened.sp"}}})
+resp = wait_for(lambda m: m.get("id") == 11, "semanticTokens/full（未知の文書）応答")
+check("意味ハイライト: 開いていない文書は空のデータ",
+      resp.get("result", {}).get("data") == [], json.dumps(resp.get("result"), ensure_ascii=False))
+send({"jsonrpc": "2.0", "method": "textDocument/didClose",
+      "params": {"textDocument": {"uri": SEM_URI}}})
+diags = wait_diagnostics()
+check("意味ハイライト: didClose で空の診断", diags == [], json.dumps(diags, ensure_ascii=False))
+
+# 5.19 複数行ブロックコメント: 意味トークンは1行に収まる必要がある
+# ため、行ごとに分割されて返ること
+ML_URI = "file:///tmp/spell_lsp_multiline.sp"
+ML_PROGRAM = (
+    "def main():\n"
+    "    /* one\n"
+    "       two\n"
+    "       three */\n"
+    "    return 0\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+      "params": {"textDocument": {"uri": ML_URI, "languageId": "spell", "version": 1, "text": ML_PROGRAM}}})
+diags = wait_diagnostics()
+check("複数行コメント: 診断ゼロ", diags == [], json.dumps(diags, ensure_ascii=False))
+send({"jsonrpc": "2.0", "id": 12, "method": "textDocument/semanticTokens/full",
+      "params": {"textDocument": {"uri": ML_URI}}})
+resp = wait_for(lambda m: m.get("id") == 12, "semanticTokens/full（複数行コメント）応答")
+ml_tokens = decode_sem_tokens(resp.get("result", {}).get("data", []), ML_PROGRAM)
+ml_comments = [(t["line"], t["char"], t["len"]) for t in ml_tokens if t["type"] == "comment"]
+check("複数行コメント: 行ごとに3トークンへ分割される",
+      ml_comments == [(1, 4, 6), (2, 0, 10), (3, 0, 15)],
+      json.dumps(ml_comments))
+send({"jsonrpc": "2.0", "method": "textDocument/didClose",
+      "params": {"textDocument": {"uri": ML_URI}}})
+diags = wait_diagnostics()
+check("複数行コメント: didClose で空の診断", diags == [], json.dumps(diags, ensure_ascii=False))
+
 # 6. didClose: 空の診断が送られて消える
 send({"jsonrpc": "2.0", "method": "textDocument/didClose",
       "params": {"textDocument": {"uri": URI}}})
@@ -511,6 +704,118 @@ check("shutdown: result は null", resp.get("result") is None and "error" not in
 send({"jsonrpc": "2.0", "method": "exit"})
 code = proc.wait(timeout=10)
 check("exit: 終了コード 0", code == 0, "code=%s" % code)
+
+
+# 8. 別プロセスでの交渉と utf-8 セッション
+class MiniServer:
+    """initialize の交渉や utf-8 セッションを試すための使い捨て接続。"""
+
+    def __init__(self):
+        self.p = subprocess.Popen([SERVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.buf = b""
+
+    def send(self, obj):
+        body = json.dumps(obj).encode("utf-8")
+        self.p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.p.stdin.flush()
+
+    def read(self):
+        while True:
+            header, sep, rest = self.buf.partition(b"\r\n\r\n")
+            if sep:
+                length = None
+                for line in header.split(b"\r\n"):
+                    if line.lower().startswith(b"content-length:"):
+                        length = int(line.split(b":", 1)[1].strip())
+                if length is not None and len(rest) >= length:
+                    body, self.buf = rest[:length], rest[length:]
+                    return json.loads(body.decode("utf-8"))
+            chunk = os.read(self.p.stdout.fileno(), 65536)
+            if not chunk:
+                raise EOFError("サーバーが終了しました")
+            self.buf += chunk
+
+    def request(self, obj):
+        self.send(obj)
+        while True:
+            m = self.read()
+            if m.get("id") == obj.get("id"):
+                return m
+
+    def initialize(self, encs):
+        params = {"processId": None, "rootUri": None, "capabilities": {}}
+        if encs is not None:
+            params["capabilities"] = {"general": {"positionEncodings": encs}}
+        resp = self.request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
+        return resp.get("result", {}).get("capabilities", {})
+
+    def close(self):
+        try:
+            self.send({"jsonrpc": "2.0", "method": "exit"})
+            self.p.wait(timeout=10)
+        except Exception:
+            self.p.kill()
+
+
+# 8.1 交渉は提示順: 先に utf-16 があれば utf-16、対応しないものを
+# 飛ばして最初の対応可能（utf-8）を選ぶ
+s = MiniServer()
+caps = s.initialize(["utf-16", "utf-8"])
+check("交渉: [utf-16, utf-8] は提示順で utf-16（positionEncoding なし）",
+      "positionEncoding" not in caps, json.dumps(caps))
+s.close()
+s = MiniServer()
+caps = s.initialize(["utf-32", "utf-8"])
+check("交渉: [utf-32, utf-8] は対応する最初の utf-8",
+      caps.get("positionEncoding") == "utf-8", json.dumps(caps))
+
+# 8.2 utf-8 セッション: 列と長さはバイト単位（日本語・絵文字で確認）
+U8_URI = "file:///tmp/spell_lsp_utf8.sp"
+U8_PROGRAM = (
+    "def main():\n"
+    "    // コメント🎉\n"
+    "    x = 1 /* 複数行\n"
+    "       続き */\n"
+    "    return x\n"
+)
+s.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+s.send({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": U8_URI, "languageId": "spell", "version": 1, "text": U8_PROGRAM}}})
+resp = s.request({"jsonrpc": "2.0", "id": 10, "method": "textDocument/semanticTokens/full",
+                  "params": {"textDocument": {"uri": U8_URI}}})
+
+
+def decode_sem_tokens_bytes(data, text):
+    # utf-8 セッション用: 列・長さはバイト単位としてデコードする
+    lines = [ln.encode("utf-8") for ln in text.split("\n")]
+    out = []
+    line = 0
+    char = 0
+    for i in range(0, len(data), 5):
+        dl, dc, ln, ty, md = data[i:i + 5]
+        if dl == 0:
+            char += dc
+        else:
+            line += dl
+            char = dc
+        s = lines[line][char:char + ln].decode("utf-8")
+        out.append({"line": line, "char": char, "len": ln,
+                    "type": SEM_TYPES[ty], "mods": md, "text": s})
+    return out
+
+
+u8_tokens = decode_sem_tokens_bytes(resp.get("result", {}).get("data", []), U8_PROGRAM)
+u8_comments = [(t["line"], t["char"], t["len"], t["text"]) for t in u8_tokens if t["type"] == "comment"]
+check("utf-8: コメントはバイト単位で分割・長さが返る",
+      u8_comments == [(1, 4, 19, "// コメント🎉"), (2, 10, 12, "/* 複数行"), (3, 0, 16, "       続き */")],
+      json.dumps(u8_comments, ensure_ascii=False))
+check("utf-8: 変数 x の位置もバイト単位（line=2, char=4 / line=4, char=11）",
+      sem_find(u8_tokens, 2, "x", "variable") is not None
+      and sem_find(u8_tokens, 2, "x", "variable")["char"] == 4
+      and sem_find(u8_tokens, 4, "x", "variable") is not None
+      and sem_find(u8_tokens, 4, "x", "variable")["char"] == 11,
+      json.dumps(u8_tokens, ensure_ascii=False))
+s.close()
 
 print("---")
 if failures:
