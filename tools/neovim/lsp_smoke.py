@@ -754,6 +754,22 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
 diags = wait_diagnostics()
 check("didChange（捕捉された束縛済み変数）: 診断ゼロ", diags == [], json.dumps(diags, ensure_ascii=False))
 
+# 長い識別子（70文字）でも診断メッセージの名前が切り詰められない
+# （名前はトークンの (str, len) をそのまま使う）
+LONG_NAME = "a" * 70
+UNDEF_LONG_PROGRAM = (
+    "def main():\n"
+    "    " + LONG_NAME + " += 1\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 34},
+                 "contentChanges": [{"text": UNDEF_LONG_PROGRAM}]}})
+diags = wait_diagnostics()
+undef_diags = [d for d in diags if "は定義されていません" in d["message"]]
+check("didChange（70文字の未定義変数）: 診断1件で名前が全文出る",
+      len(undef_diags) == 1 and LONG_NAME in undef_diags[0]["message"],
+      json.dumps(diags, ensure_ascii=False))
+
 # 6. didClose: 空の診断が送られて消える
 send({"jsonrpc": "2.0", "method": "textDocument/didClose",
       "params": {"textDocument": {"uri": URI}}})

@@ -1825,13 +1825,17 @@ static long sem_col_units(const char* text, long start, long end, bool utf16) {
 // 格納側）が関数全体（ローカルはオフセット単位）／プログラム全体
 // （グローバルは名前単位）に1つでもあれば、その読みは定義済みと
 // する。複合代入の対象だけは束縛に数えず、読みとして扱う。
+// ローカルをオフセットだけで照合できるのは、パーサが関数の中で
+// オフセットを再利用しないため（parse.c の locals_hw: 高水位より
+// 小さいオフセットは割り当て直す）。兄弟ブロックの別変数と衝突は
+// しないが、この前提はパーサ側の性質に依存する。
 // パースが通れば型検査の成否によらず集められる（run_check_child が
 // desugar の前に呼ぶ）。位置が利用者の文書内にある読みだけを出す。
 
 typedef struct {
     long start; // バイトオフセット
     long end;
-    char name[64];
+    const char* name; // ソース本文を指す（tok->str）。コピーは持たない
     int name_len;
 } UndefUse;
 
@@ -2036,9 +2040,8 @@ static void undef_record_use(Node* v) {
     UndefUse* u = &undef_uses[undef_use_count++];
     u->start = start;
     u->end = start + v->tok->len;
-    u->name_len = v->len < 63 ? v->len : 63;
-    memcpy(u->name, v->name, (size_t)u->name_len);
-    u->name[u->name_len] = '\0';
+    u->name = v->tok->str;
+    u->name_len = v->tok->len;
 }
 
 static bool undef_ctx_has_off(UndefCtx* ctx, int off) {
