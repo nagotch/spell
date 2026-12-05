@@ -691,6 +691,85 @@ send({"jsonrpc": "2.0", "method": "textDocument/didClose",
 diags = wait_diagnostics()
 check("複数行コメント: didClose で空の診断", diags == [], json.dumps(diags, ensure_ascii=False))
 
+# 5.20 未定義変数の検出（step 144）: 複合代入の対象は読み＋書きであり、
+# 束縛にはならない。型検査（step 79）が対象へ型を記録する都合で
+# すり抜けていた形を、LSP 側の走査が拾って診断に足す。素の読み取りは
+# step 79 と重複しない（同じ位置・同じ文言は1件だけ）
+UNDEF_OPASSIGN_PROGRAM = (
+    "def main():\n"
+    "    x += 1\n"
+    "    print(x)\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 30},
+                 "contentChanges": [{"text": UNDEF_OPASSIGN_PROGRAM}]}})
+diags = wait_diagnostics()
+undef_diags = [d for d in diags if "は定義されていません" in d["message"]]
+check("didChange（複合代入のみの未定義変数）: 未定義の診断2件（対象と後続の読み）",
+      len(undef_diags) == 2, json.dumps(diags, ensure_ascii=False))
+if len(undef_diags) == 2:
+    starts = sorted((d["range"]["start"]["line"], d["range"]["start"]["character"]) for d in undef_diags)
+    check("複合代入の未定義: 位置は対象（line=1, char=4）と print の引数（line=2, char=10）",
+          starts == [(1, 4), (2, 10)], json.dumps(starts))
+    check("複合代入の未定義: severity は Error(1)",
+          all(d.get("severity") == 1 for d in undef_diags), json.dumps(undef_diags, ensure_ascii=False))
+
+UNDEF_PLAIN_PROGRAM = (
+    "def main():\n"
+    "    print(x)\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 31},
+                 "contentChanges": [{"text": UNDEF_PLAIN_PROGRAM}]}})
+diags = wait_diagnostics()
+undef_diags = [d for d in diags if "は定義されていません" in d["message"]]
+check("didChange（素の未定義読み）: step 79 と重複せず未定義の診断1件",
+      len(undef_diags) == 1, json.dumps(diags, ensure_ascii=False))
+
+UNDEF_MIXED_PROGRAM = (
+    "def main():\n"
+    "    y: int = 1 < 2\n"
+    "    x -= 1\n"
+    "    print(y)\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 32},
+                 "contentChanges": [{"text": UNDEF_MIXED_PROGRAM}]}})
+diags = wait_diagnostics()
+check("didChange（型エラー＋複合代入の未定義）: 診断が併存して2件",
+      len(diags) == 2
+      and any("は定義されていません" in d["message"] for d in diags)
+      and any("が代入されています" in d["message"] for d in diags),
+      json.dumps(diags, ensure_ascii=False))
+
+UNDEF_CAPTURE_PROGRAM = (
+    "def main():\n"
+    "    a = 5\n"
+    "    f = fn() -> int { return a }\n"
+    "    print(f())\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 33},
+                 "contentChanges": [{"text": UNDEF_CAPTURE_PROGRAM}]}})
+diags = wait_diagnostics()
+check("didChange（捕捉された束縛済み変数）: 診断ゼロ", diags == [], json.dumps(diags, ensure_ascii=False))
+
+# 長い識別子（70文字）でも診断メッセージの名前が切り詰められない
+# （名前はトークンの (str, len) をそのまま使う）
+LONG_NAME = "a" * 70
+UNDEF_LONG_PROGRAM = (
+    "def main():\n"
+    "    " + LONG_NAME + " += 1\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 34},
+                 "contentChanges": [{"text": UNDEF_LONG_PROGRAM}]}})
+diags = wait_diagnostics()
+undef_diags = [d for d in diags if "は定義されていません" in d["message"]]
+check("didChange（70文字の未定義変数）: 診断1件で名前が全文出る",
+      len(undef_diags) == 1 and LONG_NAME in undef_diags[0]["message"],
+      json.dumps(diags, ensure_ascii=False))
+
 # 6. didClose: 空の診断が送られて消える
 send({"jsonrpc": "2.0", "method": "textDocument/didClose",
       "params": {"textDocument": {"uri": URI}}})
