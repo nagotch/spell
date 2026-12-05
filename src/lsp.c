@@ -597,6 +597,11 @@ static long utf8_len_at(const char* text, long off) {
     return 1;
 }
 
+// 未定義変数の検出（step 144）: 実装は意味ハイライトの節の後ろにある。
+// 診断の子プロセスでのみ使い、コンパイラ本体の挙動は変えない
+static void undef_analyze(Function* user_prog, const char* text);
+static void undef_merge(CheckResult* res, const char* text);
+
 // 子プロセス側: パイプラインを回し、結果をパイプへ書いて _exit する
 // is_prelude のときは組み込み prelude を読み込まず、本文だけで回す。
 // エラーは error.c のキャプチャで診断リストに集められ、parse は文単位、
@@ -629,6 +634,10 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
         } else {
             prog = user_prog;
         }
+        // 未定義変数の検出（step 144）: desugar / 型検査で書き換わる
+        // 前のパース直後の木で集める。型検査が打ち切られても、集めた
+        // 分は後段の undef_merge で診断に混ぜる
+        undef_analyze(user_prog, copy);
         error_capture_set_continue(true);
         desugar(prog);
         typecheck(prog);
@@ -701,6 +710,9 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
             res.diags[res.count++] = od;
         }
     }
+    // 未定義変数の検出（step 144）: 型検査（step 79）が同じ位置に
+    // 既に出している分は除き、漏れている分だけを追加する
+    undef_merge(&res, copy);
     const char* p = (const char*)&res;
     long left = (long)sizeof(res);
     while (left > 0) {
@@ -1795,6 +1807,423 @@ static long sem_col_units(const char* text, long start, long end, bool utf16) {
         i += step;
     }
     return units;
+}
+
+// ===== 未定義変数の検出（step 144） =====
+//
+// 型検査の step 79 は大半の未定義読みを拾うが、複合代入の対象
+// （`x += 1` や `x++` の x）は「読み＋書き」であるにもかかわらず、
+// 型検査が対象へ型を記録する都合で未定義検査をすり抜け、未初期化の
+// 読みが静かに通ってしまう。そこで診断の子プロセスでは、パース
+// 直後の木を独自に歩いて「束縛が一度も無い変数の読み」を集め、
+// 型検査由来の診断と位置で突き合わせて、漏れている分だけを
+// severity Error の診断として追加する（先輩指示: LSP でのみ出す。
+// コンパイラ本体の挙動は変えない）。
+//
+// 判定はフロー非感応: 束縛（引数・代入の対象・入力の対象・型注釈
+// つき宣言・for / 内包表記のループ変数・複数代入の対象・矢印の
+// 格納側）が関数全体（ローカルはオフセット単位）／プログラム全体
+// （グローバルは名前単位）に1つでもあれば、その読みは定義済みと
+// する。複合代入の対象だけは束縛に数えず、読みとして扱う。
+// パースが通れば型検査の成否によらず集められる（run_check_child が
+// desugar の前に呼ぶ）。位置が利用者の文書内にある読みだけを出す。
+
+typedef struct {
+    long start; // バイトオフセット
+    long end;
+    char name[64];
+    int name_len;
+} UndefUse;
+
+static UndefUse* undef_uses;
+static long undef_use_count;
+static long undef_use_cap;
+
+typedef struct UndefCtx UndefCtx;
+struct UndefCtx {
+    Function* fn;
+    UndefCtx* outer;
+    UndefCtx* next_all;
+    int* offs; // 束縛されたローカルのオフセット
+    long noffs;
+    long capoffs;
+    char** names; // 束縛されたローカルの名前（捕捉の照合用）
+    int* name_lens;
+    long nnames;
+    long capnames;
+};
+
+static UndefCtx* undef_ctxs;
+
+// プログラム全体で束縛されたグローバルの名前
+static char** undef_gnames;
+static int* undef_gname_lens;
+static long undef_gname_count;
+static long undef_gname_cap;
+
+static int undef_depth;
+#define UNDEF_MAX_DEPTH 1000
+
+static void undef_ctx_add_off(UndefCtx* ctx, int off) {
+    for (long i = 0; i < ctx->noffs; i++) {
+        if (ctx->offs[i] == off) {
+            return;
+        }
+    }
+    if (ctx->noffs == ctx->capoffs) {
+        ctx->capoffs = ctx->capoffs ? ctx->capoffs * 2 : 16;
+        ctx->offs = realloc(ctx->offs, (size_t)ctx->capoffs * sizeof(int));
+    }
+    ctx->offs[ctx->noffs++] = off;
+}
+
+static void undef_ctx_add_name(UndefCtx* ctx, char* name, int len) {
+    for (long i = 0; i < ctx->nnames; i++) {
+        if (ctx->name_lens[i] == len && !memcmp(ctx->names[i], name, (size_t)len)) {
+            return;
+        }
+    }
+    if (ctx->nnames == ctx->capnames) {
+        ctx->capnames = ctx->capnames ? ctx->capnames * 2 : 16;
+        ctx->names = realloc(ctx->names, (size_t)ctx->capnames * sizeof(char*));
+        ctx->name_lens = realloc(ctx->name_lens, (size_t)ctx->capnames * sizeof(int));
+    }
+    ctx->names[ctx->nnames] = name;
+    ctx->name_lens[ctx->nnames] = len;
+    ctx->nnames++;
+}
+
+static bool undef_gname_has(const char* name, int len) {
+    for (long i = 0; i < undef_gname_count; i++) {
+        if (undef_gname_lens[i] == len && !memcmp(undef_gnames[i], name, (size_t)len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void undef_gname_add(char* name, int len) {
+    if (undef_gname_has(name, len)) {
+        return;
+    }
+    if (undef_gname_count == undef_gname_cap) {
+        undef_gname_cap = undef_gname_cap ? undef_gname_cap * 2 : 32;
+        undef_gnames = realloc(undef_gnames, (size_t)undef_gname_cap * sizeof(char*));
+        undef_gname_lens = realloc(undef_gname_lens, (size_t)undef_gname_cap * sizeof(int));
+    }
+    undef_gnames[undef_gname_count] = name;
+    undef_gname_lens[undef_gname_count] = len;
+    undef_gname_count++;
+}
+
+// 関数の文脈を作る。引数（オフセット 8*(i+1)）は束縛として登録し、
+// 引数名は意味ハイライトの収集（sem_collect_defs /
+// sem_walk_lambda_def）が控えた一覧から引いて捕捉の照合に使う
+static UndefCtx* undef_ctx_new(Function* fn, UndefCtx* outer) {
+    UndefCtx* ctx = calloc(1, sizeof(UndefCtx));
+    ctx->fn = fn;
+    ctx->outer = outer;
+    ctx->next_all = undef_ctxs;
+    undef_ctxs = ctx;
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        undef_ctx_add_off(ctx, 8 * (i + 1));
+    }
+    SemParams* sp = sem_params_find(fn);
+    if (sp) {
+        for (int i = 0; i < sp->count; i++) {
+            undef_ctx_add_name(ctx, (char*)sp->names[i], (int)sp->lens[i]);
+        }
+    }
+    return ctx;
+}
+
+static UndefCtx* undef_ctx_find(Function* fn) {
+    for (UndefCtx* c = undef_ctxs; c; c = c->next_all) {
+        if (c->fn == fn) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+// ---- 第1段: 束縛の収集 ----
+
+static void undef_bind_var(UndefCtx* ctx, Node* v) {
+    if (!v || !v->name) {
+        return;
+    }
+    if (v->kind == ND_LVAR) {
+        undef_ctx_add_off(ctx, v->offset);
+        undef_ctx_add_name(ctx, v->name, v->len);
+    } else if (v->kind == ND_GVAR) {
+        undef_gname_add(v->name, v->len);
+    }
+}
+
+static void undef_collect_chain(Node* n, UndefCtx* ctx);
+
+static void undef_collect_node(Node* n, UndefCtx* ctx) {
+    if (!n || undef_depth >= UNDEF_MAX_DEPTH) {
+        return;
+    }
+    if (n->kind == ND_LAMBDA) {
+        // ラムダ本体は別の関数として個別に集める（next は呼び出し側で）
+        if (n->func) {
+            sem_walk_lambda_def(n);
+            UndefCtx* child = undef_ctx_new(n->func, ctx);
+            undef_collect_chain(n->func->body, child);
+        }
+        return;
+    }
+    undef_depth++;
+    switch (n->kind) {
+    case ND_ASSIGN:
+        undef_bind_var(ctx, n->left_child);
+        break;
+    case ND_MULTIASSIGN:
+        for (Node* t = n->body; t; t = t->next) {
+            undef_bind_var(ctx, t);
+        }
+        break;
+    case ND_FOR:
+    case ND_COMPREHENSION:
+        undef_bind_var(ctx, n->left_child);
+        break;
+    case ND_ARROW_L:
+        // 矢印の格納側は束縛（型検査の collect_defs と同じ扱い）
+        undef_bind_var(ctx, n->left_child);
+        break;
+    case ND_ARROW_R:
+        undef_bind_var(ctx, n->right_child);
+        break;
+    default:
+        break;
+    }
+    undef_collect_chain(n->left_child, ctx);
+    undef_collect_chain(n->right_child, ctx);
+    undef_collect_chain(n->cond, ctx);
+    undef_collect_chain(n->then, ctx);
+    undef_collect_chain(n->els, ctx);
+    undef_collect_chain(n->init, ctx);
+    undef_collect_chain(n->inc, ctx);
+    undef_collect_chain(n->body, ctx);
+    undef_collect_chain(n->args, ctx);
+    undef_depth--;
+}
+
+static void undef_collect_chain(Node* n, UndefCtx* ctx) {
+    for (Node* c = n; c; c = c->next) {
+        undef_collect_node(c, ctx);
+    }
+}
+
+// ---- 第2段: 読みの判定 ----
+
+static void undef_record_use(Node* v) {
+    if (!v->name || !v->tok || v->tok->kind != TK_IDENT || !sem_ptr_in_user(v->tok->str)) {
+        return;
+    }
+    long start = (long)((uintptr_t)v->tok->str - (uintptr_t)sem_src);
+    for (long i = 0; i < undef_use_count; i++) {
+        if (undef_uses[i].start == start) {
+            return;
+        }
+    }
+    if (undef_use_count == undef_use_cap) {
+        undef_use_cap = undef_use_cap ? undef_use_cap * 2 : 64;
+        undef_uses = realloc(undef_uses, (size_t)undef_use_cap * sizeof(UndefUse));
+    }
+    UndefUse* u = &undef_uses[undef_use_count++];
+    u->start = start;
+    u->end = start + v->tok->len;
+    u->name_len = v->len < 63 ? v->len : 63;
+    memcpy(u->name, v->name, (size_t)u->name_len);
+    u->name[u->name_len] = '\0';
+}
+
+static bool undef_ctx_has_off(UndefCtx* ctx, int off) {
+    for (long i = 0; i < ctx->noffs; i++) {
+        if (ctx->offs[i] == off) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 捕捉変数の照合: 内側の文脈から順に、束縛された名前とグローバルで探す
+static bool undef_name_bound(UndefCtx* ctx, char* name, int len) {
+    for (UndefCtx* c = ctx; c; c = c->outer) {
+        for (long i = 0; i < c->nnames; i++) {
+            if (c->name_lens[i] == len && !memcmp(c->names[i], name, (size_t)len)) {
+                return true;
+            }
+        }
+    }
+    return undef_gname_has(name, len);
+}
+
+static void undef_judge_chain(Node* n, UndefCtx* ctx);
+
+// 代入先として現れた場所の内側の読み（添え字・基底など）だけを判定する。
+// 素の変数が対象そのものなら束縛なので判定しない
+static void undef_judge_target_inner(Node* t, UndefCtx* ctx) {
+    if (!t || t->kind == ND_LVAR || t->kind == ND_GVAR) {
+        return;
+    }
+    undef_judge_chain(t, ctx);
+}
+
+static void undef_judge_node(Node* n, UndefCtx* ctx) {
+    if (!n || undef_depth >= UNDEF_MAX_DEPTH) {
+        return;
+    }
+    switch (n->kind) {
+    case ND_LAMBDA:
+        // 本体はその関数の文脈で別途判定する（undef_analyze の後段）
+        return;
+    case ND_LVAR:
+        if (n->name && !undef_ctx_has_off(ctx, n->offset)) {
+            undef_record_use(n);
+        }
+        return;
+    case ND_GVAR:
+        if (n->name && !undef_gname_has(n->name, n->len)) {
+            undef_record_use(n);
+        }
+        return;
+    case ND_CAPVAR:
+        if (n->name && !undef_name_bound(ctx, n->name, n->len)) {
+            undef_record_use(n);
+        }
+        return;
+    case ND_ASSIGN:
+        undef_judge_target_inner(n->left_child, ctx);
+        undef_judge_chain(n->right_child, ctx);
+        return;
+    case ND_OPASSIGN:
+        // 複合代入の対象は読み＋書き。他に束縛が無ければ未定義
+        if (n->left_child && (n->left_child->kind == ND_LVAR
+                || n->left_child->kind == ND_GVAR
+                || n->left_child->kind == ND_CAPVAR)) {
+            undef_judge_node(n->left_child, ctx);
+        } else {
+            undef_judge_target_inner(n->left_child, ctx);
+        }
+        undef_judge_chain(n->right_child, ctx);
+        return;
+    case ND_MULTIASSIGN:
+        for (Node* t = n->body; t; t = t->next) {
+            undef_judge_target_inner(t, ctx);
+        }
+        undef_judge_chain(n->args, ctx);
+        return;
+    case ND_FOR:
+        // ループ変数（left_child）は束縛。反復対象と本体・else を判定
+        undef_judge_chain(n->init, ctx);
+        undef_judge_chain(n->then, ctx);
+        undef_judge_chain(n->els, ctx);
+        return;
+    case ND_COMPREHENSION:
+        // ループ変数（left_child）は束縛。対象式は外側の評価だが、
+        // オフセットが外側の変数を指すため同じ文脈で判定できる
+        undef_judge_chain(n->init, ctx);
+        undef_judge_chain(n->right_child, ctx);
+        undef_judge_chain(n->cond, ctx);
+        return;
+    case ND_ARROW_L:
+        undef_judge_target_inner(n->left_child, ctx);
+        undef_judge_chain(n->right_child, ctx);
+        return;
+    case ND_ARROW_R:
+        undef_judge_chain(n->left_child, ctx);
+        undef_judge_target_inner(n->right_child, ctx);
+        return;
+    default:
+        break;
+    }
+    undef_depth++;
+    undef_judge_chain(n->left_child, ctx);
+    undef_judge_chain(n->right_child, ctx);
+    undef_judge_chain(n->cond, ctx);
+    undef_judge_chain(n->then, ctx);
+    undef_judge_chain(n->els, ctx);
+    undef_judge_chain(n->init, ctx);
+    undef_judge_chain(n->inc, ctx);
+    undef_judge_chain(n->body, ctx);
+    undef_judge_chain(n->args, ctx);
+    undef_depth--;
+}
+
+static void undef_judge_chain(Node* n, UndefCtx* ctx) {
+    for (Node* c = n; c; c = c->next) {
+        undef_judge_node(c, ctx);
+    }
+}
+
+// 診断の子プロセス用エントリ: パース直後の木（user_prog）から
+// 未定義の読みを集める。第1段で全関数の束縛を集めてから、第2段で
+// 文脈ごとに判定する（ラムダの文脈は第1段で作られたものを引く）
+static void undef_analyze(Function* user_prog, const char* text) {
+    sem_src = text;
+    sem_src_len = (long)strlen(text);
+    undef_use_count = 0;
+    undef_ctxs = NULL;
+    undef_gname_count = 0;
+    undef_depth = 0;
+    // 引数名の控え（捕捉の照合用）。定義位置への意味トークンも
+    // 集まるが、この子プロセスでは使わない
+    sem_collect_defs(user_prog);
+    for (Function* f = user_prog; f; f = f->next) {
+        if (f->is_lambda) {
+            continue;
+        }
+        UndefCtx* ctx = undef_ctx_new(f, NULL);
+        undef_collect_chain(f->body, ctx);
+    }
+    for (UndefCtx* c = undef_ctxs; c; c = c->next_all) {
+        undef_depth = 0;
+        undef_judge_chain(c->fn->body, c);
+    }
+}
+
+// 集めた未定義の読みを、型検査由来の診断（error_diags）と突き合わ
+// せて、漏れている分だけを結果へ足す。step 79 が同じ位置に
+// 「は定義されていません」を出していれば、そちらを正とする
+static void undef_merge(CheckResult* res, const char* text) {
+    for (long i = 0; i < undef_use_count; i++) {
+        UndefUse* u = &undef_uses[i];
+        bool covered = false;
+        for (int j = 0; j < error_diag_count; j++) {
+            ErrorDiag* d = &error_diags[j];
+            if (d->has_pos && d->src == text && d->start == u->start
+                    && strstr(d->message, "は定義されていません")) {
+                covered = true;
+                break;
+            }
+        }
+        if (covered) {
+            continue;
+        }
+        OneDiag od;
+        memset(&od, 0, sizeof(od));
+        snprintf(od.message, sizeof(od.message), "変数`%.*s`は定義されていません",
+                 u->name_len, u->name);
+        offset_to_pos(text, u->start, &od.start_line, &od.start_char);
+        offset_to_pos(text, u->end, &od.end_line, &od.end_char);
+        bool dup = false;
+        for (int j = 0; j < res->count; j++) {
+            OneDiag* e = &res->diags[j];
+            if (e->start_line == od.start_line && e->start_char == od.start_char
+                    && e->end_line == od.end_line && e->end_char == od.end_char
+                    && !strcmp(e->message, od.message)) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup && res->count < ERROR_DIAG_MAX) {
+            res->diags[res->count++] = od;
+        }
+    }
 }
 
 // textDocument/semanticTokens/full の result JSON を作る（malloc 済み）
