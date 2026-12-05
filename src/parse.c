@@ -184,6 +184,13 @@ static void pop_top_loop_var(TopLoopVar* v) {
     }
     if (*pp == v) {
         *pp = v->next;
+        // AST ノードは offset を値コピーし（create_ident_node）、
+        // name はトークンのソース文字列を指すので、外したノード
+        // 自体への参照はどこにも残らない。ここで解放してよい。
+        // ただし program() のエラー回復で積み重ねの先頭ポインタが
+        // 巻き戻される経路では、失敗した項目が積んだノードが pop を
+        // 経ずに放棄される（エラー経路のみの小さなリークとして許容）
+        free(v);
     }
 }
 
