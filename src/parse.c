@@ -139,6 +139,54 @@ static Capture* resolve_capture(Token* tok) {
 static LVar* find_lvar(Token* tok);
 static LVar* find_gvar(Token* tok);
 
+// ---- トップレベルのループ変数（step 143） ----
+// トップレベルでは名前解決が locals を見ない（本文の中で初めて
+// 作られる変数はグローバルになる、という従来の意味論を保つため）。
+// そのためループ変数の束縛は専用の積み重ねで持ち、本体の解析中
+// だけ create_ident_node がグローバルより先に見る。積み重ねは
+// 入れ子の内側が先頭に来るので、同名の外側ループ変数や同名
+// グローバルを自然に覆い隠す。本体を読み終えたら取り除き、
+// 名前は元どおりグローバル解決へ戻る（無ければ未定義エラー）
+typedef struct TopLoopVar TopLoopVar;
+struct TopLoopVar {
+    const char* name;
+    int len;
+    int offset;
+    TopLoopVar* next;
+};
+static TopLoopVar* top_loop_vars = NULL;
+
+static TopLoopVar* find_top_loop_var(Token* tok) {
+    for (TopLoopVar* v = top_loop_vars; v; v = v->next) {
+        if (v->len == tok->len && !memcmp(v->name, tok->str, tok->len)) {
+            return v;
+        }
+    }
+    return NULL;
+}
+
+static TopLoopVar* push_top_loop_var(Token* tok, int offset) {
+    TopLoopVar* v = calloc(1, sizeof(TopLoopVar));
+    v->name = tok->str;
+    v->len = tok->len;
+    v->offset = offset;
+    v->next = top_loop_vars;
+    top_loop_vars = v;
+    return v;
+}
+
+static void pop_top_loop_var(TopLoopVar* v) {
+    // make_for_iter の push / pop は必ず入れ子状に対応するが、
+    // 念のため同一性で外す（先頭とは限らない場合にも壊れない）
+    TopLoopVar** pp = &top_loop_vars;
+    while (*pp && *pp != v) {
+        pp = &(*pp)->next;
+    }
+    if (*pp == v) {
+        *pp = v->next;
+    }
+}
+
 // 名前が現在のスコープで束縛済みか（ローカル・捕捉可能な外側の変数・
 // グローバル・関数名のいずれかに解決されるか）。`x -> 式` の振り分けに
 // 使う（step 66）: 束縛済みなら矢印演算子、未束縛ならラムダの引数名。
@@ -166,6 +214,9 @@ bool ident_is_value_call(Token* tok) {
                 return true;
             }
         }
+    }
+    if (find_top_loop_var(tok)) {
+        return true;
     }
     return find_gvar(tok) != NULL;
 }
@@ -425,6 +476,19 @@ Node* create_ident_node(Token* tok) {
                 node->tok = tok;
                 return node;
             }
+        }
+    }
+    if (is_top_level) {
+        // トップレベルのループ変数（step 143）: 本体の解析中は
+        // 同名グローバルより優先してループ変数のスロットを指す
+        TopLoopVar* lv = find_top_loop_var(tok);
+        if (lv) {
+            Node* node = create_node(ND_LVAR);
+            node->name = tok->str;
+            node->len = tok->len;
+            node->offset = lv->offset;
+            node->tok = tok;
+            return node;
         }
     }
     LVar* gvar = find_gvar(tok);
@@ -1620,8 +1684,11 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     node->init = init;
     // 反復スロットとループ変数はループのスコープに属する。本体の
     // 解析が終わったら名前解決から外す（オフセットは残る）。
-    // トップレベルでは変数はグローバルであり、スコープの対象外
-    // （従来どおりグローバル変数をループ変数にする）
+    // トップレベルでも同じ意味論にする（step 143。以前はグローバル
+    // 変数をループ変数にしていたため、同名を違う要素型で再利用
+    // できなかった）。名前解決の経路だけが違い、トップレベルでは
+    // 束縛を top_loop_vars へ積んで本体の解析中だけそちらを先に
+    // 解決させる（本体の他の名前は従来どおりグローバルになる）
     LVar* saved_head = locals;
     register_any();
     node->offset = locals->offset;
@@ -1634,22 +1701,24 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     register_any();
     node->place_offset = locals->offset;
     register_any();
+    node->left_child = fresh_var_node(var);
+    TopLoopVar* pushed = NULL;
     if (is_top_level) {
-        node->left_child = bind_target_node(create_ident_node(var));
-    } else {
-        node->left_child = fresh_var_node(var);
+        pushed = push_top_loop_var(var, node->left_child->offset);
     }
     node->then = stmt_branch(kw);
-    if (!is_top_level) {
-        // ループ変数を ND_FOR の scope_vars へ付ける（ブロック終了時の
-        // ドロップの候補にするため）
-        ScopeVar* lv = calloc(1, sizeof(ScopeVar));
-        lv->name = var->str;
-        lv->len = var->len;
-        lv->offset = node->left_child->offset;
-        node->scope_vars = lv;
-        locals = saved_head;
+    if (pushed) {
+        pop_top_loop_var(pushed);
     }
+    // ループ変数を ND_FOR の scope_vars へ付ける（ブロック終了時の
+    // ドロップの候補にするため）。else 節の解析より前に名前解決から
+    // 外すため、復元は else の前に行う（関数内と同じ）
+    ScopeVar* lv = calloc(1, sizeof(ScopeVar));
+    lv->name = var->str;
+    lv->len = var->len;
+    lv->offset = node->left_child->offset;
+    node->scope_vars = lv;
+    locals = saved_head;
     Token* else_tok = token;
     // suite の中では、行頭の else がこの for の段より浅ければ外側の
     // 文のものなので付けない（else_attaches_here）
@@ -2381,6 +2450,7 @@ Function* program() {
         LVar* saved_locals = locals;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
+        TopLoopVar* saved_tlv = top_loop_vars;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
         int saved_ctx_depth = block_ctx_depth;
@@ -2393,6 +2463,7 @@ Function* program() {
             locals = saved_locals;
             globals = saved_globals;
             lambda_stack = saved_lambda;
+            top_loop_vars = saved_tlv;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
             // 失敗した項目が文脈を積んだまま戻ってきた場合に備え、

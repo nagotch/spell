@@ -1068,6 +1068,37 @@ one_debug_flag_test() {
 
 one_debug_flag_test
 
+# step 143: トップレベルのループ変数もループのスコープにする
+# （関数内と同じ step 102 の意味論）。同名を違う要素型で再利用
+# でき、入れ子では覆い隠しされ、同名グローバルはループ後に
+# 元の値で見える。本体の中で作られる別名の変数は従来どおり
+# グローバルになる
+one_io_test $'n = 3\na = ["x", "y"]\ni@n:\n    print(i)\ni@a:\n    print(i)\n' "" "0\n1\n2\nx\ny\n"
+one_io_test $'a = [1, 2]\nb = ["a", "b", "c"]\ni@a:\n    i@b:\n        print(i)\n    print(i)\n' "" "a\nb\nc\n1\na\nb\nc\n2\n"
+one_io_test $'i = 99\na = [1, 2]\ni@a:\n    print(i)\nprint(i)\n' "" "1\n2\n99\n"
+one_io_test $'a = [1, 2]\ni@a:\n    x = 5\nprint(x)\n' "" "5\n"
+one_io_test $'ps = [(1, 2), (3, 4)]\np@ps:\n    print(p.x)\nq = ["a"]\np@q:\n    print(p)\n' "" "1\n3\na\n"
+one_io_test $'g = [[1, 2], [3, 4]]\ns = 0\nk@100:\n    row@g:\n        s = s + row[0]\nprint(s)\nprint(g[1][1])\n' "" "400\n4\n"
+
+# step 143: ループ後のループ変数と、for...else の else 側からの
+# 参照は未定義エラーになること
+one_toplevel_loop_error_test() {
+    printf '%s' "$1" > dtmp.sp
+    if "$SPELL" -S -o dtmp dtmp.sp 2> dtmp.err; then
+        echo "toplevel loop error test failed: compiled successfully: $1"
+        fail_count=$((fail_count+1))
+    elif ! grep -q "は定義されていません" dtmp.err; then
+        echo "toplevel loop error test failed: unexpected error: $1"
+        cat dtmp.err
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -rf dtmp.sp dtmp.s dtmp.err
+}
+
+one_toplevel_loop_error_test $'a = [1, 2]\ni@a:\n    print(i)\nprint(i)\n'
+one_toplevel_loop_error_test $'a = [1, 2]\ni@a:\n    print(i)\nelse:\n    print(i)\n'
+
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
 # など）が main の中に現れるはず
@@ -2062,6 +2093,9 @@ one_leak_test "class B { f: [int]; def __init__(self) { self.f = []; } } def mai
 one_leak_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); i@100000: d[\"k\"].append((i, i)); s = 0; j@500: { p = d[\"k\"][50000]; s = s + p.x; } print(s); return 0; }" "25000000" 262144
 # 素の setitem の右辺一時値と追い出される旧値（126a）
 one_leak_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); d[\"k\"] = [0; 50000]; i@500: d[\"k\"] = d[\"k\"]; print(d[\"k\"].len); return 0; }" "50000" 262144
+# トップレベルのループ変数が所有する要素（プロトコル反復で毎回新しい
+# 配列が返る形）もループ終了で解放されること（step 143）
+one_leak_test "class ArrGen { n: int; i: int; def __init__(self, n: int) { self.n = n; self.i = 0; } def __has_next__(self) -> bool { return self.i < self.n; } def __next__(self) -> [int] { self.i = self.i + 1; return [0; 2000]; } } class ArrColl { def __iter__(self) -> ArrGen { return ArrGen(3); } } c = ArrColl(); s = 0; k@20000: row@c: s = s + row[0]; print(s);" "0" 262144
 
 # step 126b: Dict append 融合の回帰ガード。融合 ON の生成 asm に
 # __probe_update__ が現れること（$3=1 のとき。ゲートで従来形に
