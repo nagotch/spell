@@ -842,6 +842,79 @@ PAGES = [
     "related": ["mint17", "dict", "zero_mint99"],
 },
 
+# ---------------------------------------------------------------- frac
+{
+    "slug": "frac",
+    "name": "frac",
+    "kind": "クラス",
+    "group": "基本の型",
+    "summary": "有理数（分数）。常に既約に正規化。`//` 演算子で作れる。int との混合演算は両方向とも可",
+    "keywords": ["有理数", "分数", "rational", "分数演算子", "通分", "約分", "小数"],
+    "signature": "class frac（コンストラクタ frac(n: int) / frac(n: int, d: int)）",
+    "intro": [
+        "分子と分母（どちらも <code>int</code>）で有理数を表す値です。常に既約に約分し、"
+        "分母は正、0 は <code>0/1</code> に正規化して保持します。四則演算・比較・累乗 <code>**</code> が使え、"
+        "<code>int</code> との混合演算は <code>f + 1</code> でも <code>1 + f</code> でも書けます。",
+        "分数を作る演算子 <code>//</code> もあります。<code>x // y</code> は <code>frac(x) / frac(y)</code> と等価で、"
+        "優先順位は <code>*</code> や <code>/</code> と同じ（左結合）です。<code>int / int</code> は従来どおり整数除算のままです。",
+        "全ての演算は桁あふれを検査し、あふれたら実行時エラー（<code>エラー: 分数の演算が桁あふれしました</code>）に"
+        "なります（黙って回り込みません）。中間値を小さく保つため、加減は分母の gcd で割ってから、"
+        "乗算はクロス約分してから計算し、比較は通分して分子だけを比べます。"
+        "分母 0 の構築と 0 での割り算は実行時エラーになります。"
+        "演算は被演算子を書き換えず、常に新しい値を返します。",
+    ],
+    "sections": [
+        ("methods", [
+            ("frac(n: int)", "コンストラクタ。n / 1（整数）として保持します", "init1"),
+            ("frac(n: int, d: int)", "コンストラクタ。n / d を約分し、符号を分子側に寄せて保持します。d が 0 のときは実行時エラー", "init2"),
+            ("num() -> int", "正規化済みの分子を返します", "num"),
+            ("den() -> int", "正規化済みの分母（常に正）を返します", "den"),
+            ("inv() -> frac", "逆数を返します。値が 0 のときは実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）", "inv"),
+            ("decimal(k: int) -> str", "小数表記を文字列で返します。小数第 k 位までを四捨五入します（k は 0 以上）", "decimal"),
+            ("__add__ / __sub__ / __mul__ / __div__", "四則演算。相手は <code>frac</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆数との積で、0 で割ると実行時エラー。桁あふれも実行時エラー", "ops"),
+            ("__pow__(n: int)", "累乗（二分累乗）。負の指数は逆数の累乗になります", "pow"),
+            ("__eq__ / __ne__ / __lt__ / __le__", "比較。相手は <code>frac</code> と <code>int</code> の両方。順序比較は通分して分子だけを比べます", "cmp"),
+        ]),
+        ("example", {
+            "title": "四則と累乗",
+            "code": "<< frac(1, 2) + frac(1, 3)\n<< frac(2, 4)\n<< frac(1, 2) * frac(2, 3)\n<< frac(1, 2) / frac(3, 4)\n<< frac(2, 3) ** -2\n<< frac(1, 3) < frac(1, 2)",
+            "stdout": "5/6\n1/2\n1/3\n2/3\n9/4\ntrue\n",
+        }),
+        ("example", {
+            "title": "`//` 演算子と int との混合演算",
+            "code": "<< 1//2 + 1//3\n<< 6//3\n<< 1 + frac(1, 2)\n<< frac(1, 2) + 1\n<< 2 * frac(1, 3)",
+            "stdout": "5/6\n2\n3/2\n3/2\n2/3\n",
+        }),
+        ("example", {
+            "title": "decimal と Dict のキー",
+            "code": "<< frac(1, 3).decimal(10)\n<< frac(2, 3).decimal(5)\n<< frac(-7, 2).decimal(3)\ncnt: Dict<frac, int> = Dict(zero_int)\ncnt[frac(1, 2)]++\ncnt[frac(2, 4)]++\n<< cnt.len\n<< cnt[frac(1, 2)]",
+            "stdout": "0.3333333333\n0.66667\n-3.500\n1\n2\n",
+        }),
+    ],
+    "related": ["int", "zero_frac", "dict", "mint99"],
+},
+{
+    "slug": "zero_frac",
+    "name": "zero_frac",
+    "kind": "関数",
+    "group": "初期値ファクトリ",
+    "summary": "frac の 0 を返す初期値ファクトリ",
+    "keywords": ["初期値", "ファクトリ", "有理数", "分数", "既定値"],
+    "signature": "def zero_frac() -> frac",
+    "intro": [
+        "呼ぶたびに <code>frac(0)</code> を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、"
+        "既定値ファクトリとして渡します。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "Dict の既定値にする",
+            "code": "d: Dict<int, frac> = Dict(zero_frac)\nd[7] = d[7] + 1//2\n<< d[7]\n<< d[8]",
+            "stdout": "1/2\n0\n",
+        }),
+    ],
+    "related": ["frac", "dict", "zero_mint99"],
+},
+
 # ---------------------------------------------------------------- Pos2
 {
     "slug": "pos2",

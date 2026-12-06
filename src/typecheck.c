@@ -502,6 +502,7 @@ static const char* op_text(BinOp op) {
         case OP_SUB: return "-";
         case OP_MUL: return "*";
         case OP_DIV: return "/";
+        case OP_FDIV: return "//";
         case OP_MOD: return "%";
         case OP_POW: return "**";
         case OP_EQ: return "==";
@@ -1134,7 +1135,62 @@ static Type* check_array_cmp(Node* node, Type* lt, Type* rt) {
 }
 
 // 両辺の型が確定した後の二項演算の検査。子は検査しない
+static Type* check_binop_rest(Node* node, Type* lt, Type* rt);
+
+// int の被演算子を frac の構築で包む（step 150、make_copy_str_call
+// と同じ流儀で、検査済みの形として合成する）。構築先の `__init__`
+// は引数の型で選び、func / klass / type を記録する
+static Node* wrap_frac_ctor(Node* node, Node* child, Class* frac_class) {
+    Type* margs[1] = { child->type };
+    ResKind rk;
+    Function* init = resolve_callable(frac_class, "__init__", 8, margs, 1, &rk);
+    if (!init) {
+        error_node(node, "クラス`frac`の構築を解決できません");
+        return child;
+    }
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "frac";
+    call->len = 4;
+    call->tok = node->tok;
+    child->next = NULL;
+    call->args = child;
+    call->func = init;
+    call->klass = frac_class;
+    call->type = frac_class->type;
+    return call;
+}
+
+// 分数演算子 `//`（step 150）: 意味は `frac(x) / frac(y)`。被演算子
+// が int なら frac の構築で包み、frac ならそのままにして、演算子を
+// 通常の `/` に差し替えて frac の `__div__` へ委ねる。それ以外の型
+// （int・frac 以外のクラス、配列、inf、型不明など）は使えない
+static Type* check_fdiv(Node* node, Type* lt, Type* rt) {
+    Class* frac_class = find_class("frac", 4);
+    if (!frac_class) {
+        return &ty_unknown;
+    }
+    bool lok = lt->kind == TY_INT || (lt->kind == TY_CLASS && class_of(lt) == frac_class);
+    bool rok = rt->kind == TY_INT || (rt->kind == TY_CLASS && class_of(rt) == frac_class);
+    if (!lok || !rok) {
+        error_node(node, "`%s`型と`%s`型の値に演算子`//`は使えません", type_text(lt), type_text(rt));
+        return &ty_unknown;
+    }
+    if (lt->kind == TY_INT) {
+        node->left_child = wrap_frac_ctor(node, node->left_child, frac_class);
+        lt = frac_class->type;
+    }
+    if (rt->kind == TY_INT) {
+        node->right_child = wrap_frac_ctor(node, node->right_child, frac_class);
+        rt = frac_class->type;
+    }
+    node->op.binop = OP_DIV;
+    return check_binop_rest(node, lt, rt);
+}
+
 static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
+    if (node->op.binop == OP_FDIV) {
+        return check_fdiv(node, lt, rt);
+    }
     if (node->op.binop == OP_AND || node->op.binop == OP_OR) {
         // 論理演算の被演算子は真理値として解釈する（step 79）
         node->left_child = boolify(node->left_child, lt);

@@ -815,6 +815,11 @@ static Node* mul() {
         if (consume("*")) {
             node = create_binary_operation_node(OP_MUL, node, unary());
             node->tok = op_tok;
+        } else if (consume("//")) {
+            // 分数演算子（step 150）: `*` `/` と同じ強さで左結合。
+            // frac 化は型検査で行う（OP_FDIV のまま渡す）
+            node = create_binary_operation_node(OP_FDIV, node, unary());
+            node->tok = op_tok;
         } else if (consume("/")) {
             node = create_binary_operation_node(OP_DIV, node, unary());
             node->tok = op_tok;
@@ -1388,6 +1393,19 @@ static Node* assign() {
         assign_node->offset = locals->offset;
         register_any();
         assign_node->op.binop = OP_DIV;
+        assign_node->tok = node->tok;
+        assign_node->left_child = node;
+        assign_node->right_child = assign();
+        node = assign_node;
+    } else if (consume("//=")) {
+        // 分数演算子の複合代入（step 150）。他の複合代入と同じ仕組み
+        // に乗り、脱糖後の二項演算（OP_FDIV）を型検査が frac の
+        // `__div__` へ作り替える
+        Node* assign_node = create_node(ND_OPASSIGN);
+        register_any();
+        assign_node->offset = locals->offset;
+        register_any();
+        assign_node->op.binop = OP_FDIV;
         assign_node->tok = node->tok;
         assign_node->left_child = node;
         assign_node->right_child = assign();

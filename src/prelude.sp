@@ -448,6 +448,17 @@ class int {
     def __eq__(self, o: mint17) -> bool { return mint17(self) == o; }
     def __ne__(self, o: mint17) -> bool { return mint17(self) != o; }
 
+    # frac との混合演算（step 150）。mint と同じく、int 左辺は frac
+    # 側のオーバーロードへ委ねる。比較も両方向で使える
+    def __add__(self, o: frac) -> frac { return frac(self) + o; }
+    def __sub__(self, o: frac) -> frac { return frac(self) - o; }
+    def __mul__(self, o: frac) -> frac { return frac(self) * o; }
+    def __div__(self, o: frac) -> frac { return frac(self) / o; }
+    def __eq__(self, o: frac) -> bool { return frac(self) == o; }
+    def __ne__(self, o: frac) -> bool { return frac(self) != o; }
+    def __lt__(self, o: frac) -> bool { return frac(self) < o; }
+    def __le__(self, o: frac) -> bool { return frac(self) <= o; }
+
     def __hash__(self) -> int { return self; }
 
     def __iter__(self) -> RangeIter {
@@ -1167,6 +1178,7 @@ def zero_pos2() -> Pos2 { return Pos2(0, 0); }
 def zero_pos3() -> Pos3 { return Pos3(0, 0, 0); }
 def zero_mint99() -> mint99 { return mint99(0); }
 def zero_mint17() -> mint17 { return mint17(0); }
+def zero_frac() -> frac { return frac(0); }
 # 配列型のゼロ値（新しい空配列）。要素型は呼び出し側の文脈で決まるため、
 # 戻り値の注釈は付けず、空リテラルから推論される「要素型不明」のままにする
 def zero_array() { return []; }
@@ -2017,6 +2029,321 @@ class mint17 {
     def __hash__(self) -> int { return self._v; }
     def __bool__(self) -> bool { return self._v != 0; }
     def __str__(self) -> str { return self._v.__str__(); }
+}
+
+# 有理数（step 150、frac の内部用）。int の最大値と最小値。最小値は
+# リテラルでは書けない（9223372036854775808 が int に収まらない）
+# ため、式で組み立てる
+__frac_max = 9223372036854775807;
+__frac_min = -9223372036854775807 - 1;
+
+# frac の実行時エラー（step 150）。他の実行時エラーと同じく、
+# stderr に出して終了する
+def __frac_zero_denominator() {
+    eprint("エラー: 分母が0の分数は作れません");
+    exit(1);
+}
+
+def __frac_no_inverse() {
+    eprint("エラー: 0 の逆元は存在しません");
+    exit(1);
+}
+
+def __frac_overflow() {
+    eprint("エラー: 分数の演算が桁あふれしました");
+    exit(1);
+}
+
+def __frac_bad_digits() {
+    eprint("エラー: decimal の桁数は0以上でなければなりません");
+    exit(1);
+}
+
+# 桁あふれ検査つきの加減乗（step 150）。あふれる計算は黙って
+# 回り込まず、実行時エラーにする
+def __frac_chk_add(a: int, b: int) -> int {
+    if (b > 0 && a > __frac_max - b) { __frac_overflow(); }
+    if (b < 0 && a < __frac_min - b) { __frac_overflow(); }
+    return a + b;
+}
+
+def __frac_chk_sub(a: int, b: int) -> int {
+    if (b < 0 && a > __frac_max + b) { __frac_overflow(); }
+    if (b > 0 && a < __frac_min + b) { __frac_overflow(); }
+    return a - b;
+}
+
+def __frac_chk_mul(a: int, b: int) -> int {
+    if (a == 0 || b == 0) { return 0; }
+    # 積が int 最小値の符号反転になる形は、割り戻し検査の前に止める
+    if (a == -1 && b == __frac_min) { __frac_overflow(); }
+    if (b == -1 && a == __frac_min) { __frac_overflow(); }
+    r = a * b;
+    # あふれた積は割り戻すと相手と一致しない（床除算でも、ずれる
+    # 量は1以上になる）
+    if (r / a != b) { __frac_overflow(); }
+    return r;
+}
+
+def __frac_chk_neg(a: int) -> int {
+    if (a == __frac_min) { __frac_overflow(); }
+    return -a;
+}
+
+# 最大公約数（step 150、frac 内部用）。b > 0 の前提で、a は負でも
+# よい（床剰余で 0 <= a % b < b に落ちるため、そのままユークリッド
+# 互除法が回る）。結果は正
+def __frac_gcd(a: int, b: int) -> int {
+    a = a % b;
+    while (a != 0) {
+        t = b % a;
+        b = a;
+        a = t;
+    }
+    return b;
+}
+
+# 最大公約数（step 150 修正、frac の構築専用）。__frac_gcd と違い、
+# 分母が負・int 最小値でもよい生の入力を受ける。床剰余では
+# |a % b| < |b| が符号によらず成り立つため、符号つきのまま互除法が
+# 回り、最後に残った値の絶対値が gcd になる。返すのは正の gcd。
+# ただし真の gcd が 2^63 のとき（分子・分母の両方が int 最小値の
+# ときだけ起こる）は int 最小値を返し、呼び出し側は割り算で
+# 1 / 1 に落とす。剰余 INT_MIN % -1 だけは idiv があふれて落ちる
+# ので、除数が -1 の組は踏まない（そのとき gcd は 1）
+def __frac_gcd_raw(a: int, b: int) -> int {
+    while (b != 0) {
+        if (b == -1) { return 1; }
+        t = a % b;
+        a = b;
+        b = t;
+    }
+    if (a < 0 && a != __frac_min) { return -a; }
+    return a;
+}
+
+# 通分しての比較（step 150）。両辺の分母を gcd で割って共通分母に
+# 直し、分子だけを比べる。結果は -1 / 0 / 1
+def __frac_cmp(a: frac, b: frac) -> int {
+    g = __frac_gcd(a._den, b._den);
+    l = __frac_chk_mul(a._num, b._den / g);
+    r = __frac_chk_mul(b._num, a._den / g);
+    if (l < r) { return -1; }
+    if (l > r) { return 1; }
+    return 0;
+}
+
+# 非負の指数の累乗（step 150、frac の `__pow__` 内部用）。二分累乗。
+# 最後の1回で不要な二乗をしない（結果が収まるのに二乗側だけが
+# あふれて誤ってエラーになるのを防ぐ）
+def __frac_pow_pos(b: frac, e: int) -> frac {
+    r = frac(1);
+    while (e > 0) {
+        if (e % 2 == 1) { r = r * b; }
+        e = e / 2;
+        if (e > 0) { b = b * b; }
+    }
+    return r;
+}
+
+# 有理数（step 150）。分子と分母で持ち、常に既約・分母は正・0 は
+# 0/1 に正規化する。演算は被演算子を書き換えず常に新しい実体を
+# 返す（mint と同じ方針）。int との混合演算は両方向とも使える:
+# frac 側は int 引数のオーバーロード、int 左辺は class int 側の
+# オーバーロードへ型検査が委ねる。全ての演算は桁あふれを検査し、
+# あふれたら実行時エラーにする（黙って回り込まない）。中間値を
+# 小さく保つため、加減は分母の gcd で割ってから、乗算はクロス
+# 約分してから計算する。`int / int` は従来どおり整数除算で、
+# 分数が欲しいときは `//` 演算子（`frac(x) / frac(y)` と等価）か
+# frac への変換を使う
+class frac {
+    _num: int;
+    _den: int;
+
+    def __init__(self, n: int) {
+        self._num = n;
+        self._den = 1;
+    }
+
+    def __init__(self, n: int, d: int) {
+        if (d == 0) { __frac_zero_denominator(); }
+        if (n == 0) {
+            self._num = 0;
+            self._den = 1;
+            return;
+        }
+        # 先に約分してから符号を正規化する（step 150 修正）。符号
+        # 反転が先だと、frac(INT_MIN, -2) のように正規形が表現
+        # できる形まで INT_MIN の反転で桁あふれエラーになった。
+        # 約分後の値への反転は、正規形が表現できない場合にだけ
+        # （例: frac(INT_MIN, -1)）正しくエラーになる
+        g = __frac_gcd_raw(n, d);
+        n = n / g;
+        d = d / g;
+        if (d < 0) {
+            n = __frac_chk_neg(n);
+            d = __frac_chk_neg(d);
+        }
+        self._num = n;
+        self._den = d;
+    }
+
+    # frac の frac 化はそのもの（`//` の脱糖が両辺を frac で包む
+    # ため、その受け皿でもある）
+    def __init__(self, f: frac) {
+        self._num = f._num;
+        self._den = f._den;
+    }
+
+    # 分子と分母（正規化済み）
+    def num(self) -> int { return self._num; }
+    def den(self) -> int { return self._den; }
+
+    def __add__(self, o: frac) -> frac {
+        g = __frac_gcd(self._den, o._den);
+        bd = self._den / g;
+        od = o._den / g;
+        n = __frac_chk_add(__frac_chk_mul(self._num, od),
+                           __frac_chk_mul(o._num, bd));
+        return frac(n, __frac_chk_mul(self._den, od));
+    }
+
+    def __sub__(self, o: frac) -> frac {
+        g = __frac_gcd(self._den, o._den);
+        bd = self._den / g;
+        od = o._den / g;
+        n = __frac_chk_sub(__frac_chk_mul(self._num, od),
+                           __frac_chk_mul(o._num, bd));
+        return frac(n, __frac_chk_mul(self._den, od));
+    }
+
+    def __mul__(self, o: frac) -> frac {
+        # クロス約分してから掛ける
+        g1 = __frac_gcd(self._num, o._den);
+        g2 = __frac_gcd(o._num, self._den);
+        n = __frac_chk_mul(self._num / g1, o._num / g2);
+        d = __frac_chk_mul(self._den / g2, o._den / g1);
+        return frac(n, d);
+    }
+
+    def __div__(self, o: frac) -> frac { return self * o.inv(); }
+
+    def __add__(self, o: int) -> frac { return self + frac(o); }
+    def __sub__(self, o: int) -> frac { return self - frac(o); }
+    def __mul__(self, o: int) -> frac { return self * frac(o); }
+    def __div__(self, o: int) -> frac { return self / frac(o); }
+
+    def __eq__(self, o: frac) -> bool {
+        return self._num == o._num && self._den == o._den;
+    }
+    def __ne__(self, o: frac) -> bool { return !(self == o); }
+    def __lt__(self, o: frac) -> bool { return __frac_cmp(self, o) < 0; }
+    def __le__(self, o: frac) -> bool { return __frac_cmp(self, o) <= 0; }
+    def __eq__(self, o: int) -> bool {
+        return self._den == 1 && self._num == o;
+    }
+    def __ne__(self, o: int) -> bool { return !(self == o); }
+    def __lt__(self, o: int) -> bool { return __frac_cmp(self, frac(o)) < 0; }
+    def __le__(self, o: int) -> bool { return __frac_cmp(self, frac(o)) <= 0; }
+
+    # 逆数。0 の逆元は存在しないので実行時エラーにする
+    def inv(self) -> frac {
+        if (self._num == 0) { __frac_no_inverse(); }
+        if (self._num > 0) { return frac(self._den, self._num); }
+        return frac(__frac_chk_neg(self._den), __frac_chk_neg(self._num));
+    }
+
+    # 累乗。指数は int のみ。負の指数は逆数の累乗（step 105 の
+    # `__pow__` ディスパッチ）。-n があふれる n = int 最小値でも
+    # 正しくなるよう、指数は -(n + 1) で回して最後に逆数を1回
+    # 掛ける（mint と同じ形）
+    def __pow__(self, n: int) -> frac {
+        if (n < 0) {
+            b = self.inv();
+            return __frac_pow_pos(b, -(n + 1)) * b;
+        }
+        return __frac_pow_pos(self, n);
+    }
+
+    # 小数表記（step 150）。小数第 k 位までを四捨五入して文字列で
+    # 返す。k = 0 なら整数に丸める。符号は分子側に寄せ（分母は
+    # 常に正）、丸めは絶対値に対して行う
+    def decimal(self, k: int) -> str {
+        if (k < 0) { __frac_bad_digits(); }
+        neg = self._num < 0;
+        # 床除算の商と余りから、絶対値の整数部 a と余り rem
+        # （0 <= rem < 分母）に直す。符号は最後に付ける（整数部が
+        # 0 の負数でも符号が消えないように）
+        a = self._num / self._den;
+        rem = self._num % self._den;
+        if (rem == 0) {
+            # 割り切れるので値は整数 a そのもの。絶対値への符号
+            # 反転を経由しない（a が int 最小値だと -a が回り込み、
+            # 符号が二重になった。step 150 修正）。小数部は全て
+            # 0 で、丸めも起きない
+            s0 = a.__str__();
+            if (k > 0) {
+                s0 = s0 + ".";
+                i0 = 0;
+                while (i0 < k) {
+                    s0 = s0 + "0";
+                    i0 = i0 + 1;
+                }
+            }
+            return s0;
+        }
+        if (neg) {
+            a = -a - 1;
+            rem = self._den - rem;
+        }
+        ds: [int] = [];
+        i = 0;
+        while (i < k) {
+            rem = __frac_chk_mul(rem, 10);
+            ds.append(rem / self._den);
+            rem = rem % self._den;
+            i = i + 1;
+        }
+        # 四捨五入: 残りの尾が半分以上（rem / 分母 >= 1/2）なら
+        # 末尾の桁を繰り上げる
+        if (rem >= self._den - rem) {
+            carry = 1;
+            j = ds.len - 1;
+            while (j >= 0 && carry == 1) {
+                if (ds[j] == 9) {
+                    ds[j] = 0;
+                    j = j - 1;
+                } else {
+                    ds[j] = ds[j] + 1;
+                    carry = 0;
+                }
+            }
+            if (carry == 1) { a = a + 1; }
+        }
+        s = a.__str__();
+        if (neg) { s = "-" + s; }
+        if (k > 0) {
+            s = s + ".";
+            j = 0;
+            while (j < ds.len) {
+                s = s + chr(48 + ds[j]);
+                j = j + 1;
+            }
+        }
+        return s;
+    }
+
+    def __hash__(self) -> int {
+        h = 5381;
+        h = h * 33 + self._num;
+        h = h * 33 + self._den;
+        return h;
+    }
+    def __bool__(self) -> bool { return self._num != 0; }
+    def __str__(self) -> str {
+        if (self._den == 1) { return self._num.__str__(); }
+        return self._num.__str__() + "/" + self._den.__str__();
+    }
 }
 
 # 入力の一括読み（step 107）: 最初の入力操作のときに標準入力の

@@ -399,6 +399,10 @@ def main():
     # step 147: 添え字・メンバ対象でも、受け手が未定義ならエラー
     "def main() { a[0] += 1; return 0; }|変数\`a\`は定義されていません"
     "def main() { o.f += 1; return 0; }|変数\`o\`は定義されていません"
+    # step 150: `//` は int と frac にだけ使える
+    "def main() { return \"a\" // 2; }|演算子\`//\`は使えません"
+    "def main() { return [1] // 2; }|演算子\`//\`は使えません"
+    "def main() { return INF // 2; }|演算子\`//\`は使えません"
     # step 79: タイポ候補が1つだけ突出していればヒントを出す
     "def main() { count = 1; return cuont; }|もしかして \`count\` ですか"
     # step 79: __bool__ の無いクラスは条件に使えない
@@ -895,6 +899,23 @@ one_runtime_error_test "def main() { s = \"abc\"; s[0] = \"\"; return 0; }" "範
 one_runtime_error_test "def main() { print(mint99(1) / mint99(0)); return 0; }" "逆元は存在しません"
 one_runtime_error_test "def main() { print(mint17(0).inv()); return 0; }" "逆元は存在しません"
 one_runtime_error_test "def main() { print(mint99(1) / 998244353); return 0; }" "逆元は存在しません"
+# step 150: frac の実行時エラー（分母0・0での除算・桁あふれ）
+one_runtime_error_test "def main() { print(frac(1, 0)); return 0; }" "分母が0の分数は作れません"
+one_runtime_error_test "def main() { print(1//0); return 0; }" "逆元は存在しません"
+one_runtime_error_test "def main() { print(frac(1, 2) / frac(0, 1)); return 0; }" "逆元は存在しません"
+one_runtime_error_test "def main() { print(frac(0).inv()); return 0; }" "逆元は存在しません"
+one_runtime_error_test "def main() { print(frac(9223372036854775807) * frac(2)); return 0; }" "桁あふれ"
+one_runtime_error_test "def main() { print(frac(9223372036854775807) + frac(1)); return 0; }" "桁あふれ"
+one_runtime_error_test "def main() { print(frac(1, 2).decimal(-1)); return 0; }" "桁数は0以上"
+# step 150 修正: 正規形が表現できない int 最小値の形は桁あふれエラー
+one_runtime_error_test "def main() { print(frac(0 - 9223372036854775807 - 1, -1)); return 0; }" "桁あふれ"
+one_runtime_error_test "def main() { print(frac(1, 0 - 9223372036854775807 - 1)); return 0; }" "桁あふれ"
+# step 150: frac と `//` の出力
+one_io_test "def main() { print(frac(1, 2) + frac(1, 3)); print(frac(2, 4)); print(frac(-1, 2)); print(1//2//3); print(2 + 1//2); return 0; }" "" "5/6\n1/2\n-1/2\n1/6\n5/2\n"
+one_io_test "def main() { print(frac(1, 3).decimal(10)); print(frac(2, 3).decimal(5)); print(frac(-7, 2).decimal(3)); return 0; }" "" "0.3333333333\n0.66667\n-3.500\n"
+# step 150 修正: int 最小値が絡む frac の構築と decimal
+one_io_test "def main() { m = 0 - 9223372036854775807 - 1; print(frac(m, -2)); print(frac(2, m)); print(frac(m, m)); print(frac(m, 1).decimal(0)); print(frac(m, 3).decimal(5)); return 0; }" "" "4611686018427387904\n-1/4611686018427387904\n1\n-9223372036854775808\n-3074457345618258602.66667\n"
+one_io_test "def main() { d: Dict<frac, int> = Dict(zero_int); d[frac(1, 2)] = 5; print(d[frac(2, 4)]); print(7 / 2); return 0; }" "" "5\n3\n"
 one_io_test "def main() { yn 1 < 2; yn 1 > 2; return 0; }" "" "Yes\nNo\n"
 one_io_test "def main() { a- = in[3]; print(a); return 0; }" "1 2 3\n" "0 1 2\n"
 one_io_test "def main() { print_int(0 - 10); putchar(10); print_int(0 - 100); putchar(10); print_int(0 - 1); putchar(10); return 0; }" "" "-10\n-100\n-1\n"

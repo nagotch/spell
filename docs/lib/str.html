@@ -38,6 +38,7 @@
     <li><a href="array.html">array&lt;T&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
+    <li><a href="frac.html">frac</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
@@ -95,6 +96,7 @@
   <ul class="side-list">
     <li><a href="zero_mint99.html">zero_mint99</a></li>
     <li><a href="zero_mint17.html">zero_mint17</a></li>
+    <li><a href="zero_frac.html">zero_frac</a></li>
     <li><a href="zero_int.html">zero_int</a></li>
     <li><a href="zero_bool.html">zero_bool</a></li>
     <li><a href="zero_str.html">zero_str</a></li>
@@ -119,14 +121,13 @@
   <figcaption>シグネチャ</figcaption>
 <pre>class str</pre>
 </figure>
-<p>文字列リテラル（<code>"..."</code> と <code>'...'</code> の両方が使えます）を作ると、自動でこのクラスの値になります。中身は文字コードの列（<code>[char]</code>）ですが、内部実装で、利用者が直接触る公開フィールドはありません。添え字への代入で1文字を書き換えられますが、書き換わるのは代入先の文字列だけで、同じ値を指していた別の変数やリテラルには影響しません（値セマンティクス）。</p>
+<p>文字列リテラル（<code>"..."</code> と <code>'...'</code> の両方が使えます）を作ると、自動でこのクラスの値になります。中身は文字コードの列（<code>[char]</code>）ですが、内部実装で、利用者が直接触る公開フィールドはありません。文字列は不変です。添え字への代入はできず、書き換えはメソッドが返す新しい文字列で表します。</p>
 <p>エスケープは <code>\n</code> <code>\t</code> <code>\\</code> <code>\"</code> <code>\'</code> <code>\0</code> があり、それ以外の文字をエスケープするとその文字自体になります（<code>\r</code> は改行ではなく文字 <code>r</code> です）。</p>
 <h2>メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-len"><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）。プロパティとして <code>s.len</code> と書く</td></tr>
-  <tr id="m-getitem"><td><code>s[i]</code></td><td>i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1 で、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー</td></tr>
-  <tr id="m-setitem"><td><code>s[i] = t</code></td><td>i 番目の文字を <code>t</code> の先頭の文字で置き換える（<code>__setitem__</code>）。書き換わるのは代入先の文字列だけで、同じ値を共有していた別の変数・リテラルには影響しない。<code>t</code> が空文字列のときと、i が範囲外のときはエラー。負の添え字は末尾から数える</td></tr>
+  <tr id="m-getitem"><td><code>s[i]</code></td><td>i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1 で、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー。添え字への代入はできない</td></tr>
   <tr id="m-safeindex"><td><code>s?[i]</code></td><td>安全添え字。範囲内かどうかを返し、比較の中では範囲外が比較全体を偽にする（詳しくは <a href="array.html">array</a> の安全添え字の節）</td></tr>
   <tr id="m-slice"><td><code>s[i:j]</code></td><td>スライス。i 以上 j 未満の部分文字列（新しい <code>str</code>）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める</td></tr>
   <tr id="m-add"><td><code>s + t</code></td><td>連結した新しい文字列（<code>__add__</code>）</td></tr>
