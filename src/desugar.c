@@ -23,6 +23,9 @@ static Node* desugar_node(Node* node) {
         combined->right_child = node->right_child;
         node->kind = ND_ASSIGN;
         node->right_child = combined;
+        // 複合代入由来の印（step 147）。対象は読み取りでもあるため、
+        // step 79 の定義収集ではこの代入を定義として数えない
+        node->from_opassign = true;
     }
 
     return node;
