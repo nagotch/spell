@@ -663,6 +663,12 @@ def main():
     "def main() { for i in 3 { !0; } return 0; }|深さは1以上の整数で指定してください"
     "def main() { break 2; return 0; }|ループの外では\`break\`を使えません"
     "def apply(f: fn(int) -> int, x: int) -> int { return f(x); } def main() { for i in 3 { y = apply(fn(v) { break 1; }, i); } return 0; }|ループの外では\`break\`を使えません"
+    # step 146: << の値なし・文キーワードの継続は従来どおりエラー。
+    # 識別子と文字列リテラルの並置は、識別子が黙って捨てられていた
+    # 既存の primary の挙動を直し、エラーになる
+    "def main() { <<; return 0; }|数値が必要ですが"
+    "def main() { a = 1; << a return 0; }|改行が必要ですが"
+    "def main() { b = 4; print(b \"end\"); return 0; }|文字列が見つかりました"
 )
 
 cc -c -o funcs.o funcs.c
@@ -852,6 +858,16 @@ def main() { >> a-[f()]; print(cnt); print(a); return 0; }" "1 2 3\n" "1\n0 1 2\
 one_io_test "def main() { >> a, b
     print(a + b); return 0; }" "3 4\n" "7\n"
 one_io_test "def main() { << \"hi\"; return 0; }" "" "hi\n"
+# step 146: << の複数値形。同じ行に式を続けると空白区切りで出力する
+# （print(f"{a} {b}") と同じ）。区切りは貪欲な式パースで決まるため、
+# `<< a + b` は1つの式のまま。文字列化は f 文字列の埋め込みと同じ
+one_io_test "def main() { a = 3; b = 4; << a b; return 0; }" "" "3 4\n"
+one_io_test "def main() { a = 3; b = 4; << a + b; return 0; }" "" "7\n"
+one_io_test "def main() { s = \"hi\"; << s 5; << 5 s; return 0; }" "" "hi 5\n5 hi\n"
+one_io_test "def main() { << [1, 2, 3] true INF; return 0; }" "" "1 2 3 true inf\n"
+one_io_test "def main() { a = 3; << a \"ok\"; << a + 1 \"x\" 9; return 0; }" "" "3 ok\n4 x 9\n"
+one_io_test "def main() { a = 3; b = true; << a !b; return 0; }" "" "3 false\n"
+one_io_test "def main() { a = 1; << a in; return 0; }" "5" "1 5\n"
 one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
 one_io_test "def main() { print(INF); print(-INF); print(5); return 0; }" "" "inf\n-inf\n5\n"
 one_io_test "def main() { x: inf = 42; print(f\"v={x} w={INF}\"); return 0; }" "" "v=42 w=inf\n"

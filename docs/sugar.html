@@ -60,19 +60,25 @@
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>&lt;&lt; x</code></td><td><code>print(x)</code></td></tr>
+  <tr><td><code>&lt;&lt; a b</code></td><td><code>print(f"{a} {b}")</code></td></tr>
 </table>
+<p>
+  同じ行に式を続けると、空白区切りで複数の値を出します（step 146）。区切りは式の読み取りで決まるので、<code>&lt;&lt; a + b</code> は1つの式のままです。各値の文字列化は f-string の埋め込みと同じです。
+</p>
 
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>x = 40
 &lt;&lt; x + 2
-&lt;&lt; x * 2</pre>
+&lt;&lt; x * 2
+&lt;&lt; x x + 2</pre>
 </figure>
 
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>42
-80</pre>
+80
+40 42</pre>
 </figure>
 
 <h3 id="sugar-put"><code>put 値, 値, ...</code></h3>

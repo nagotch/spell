@@ -469,9 +469,12 @@ static Node* primary() {
         return node;
     }
     Token* ident_token = consume_ident();
-    if (token->kind == TK_FSTR) {
+    // 文字列リテラルの分岐は識別子が先行していない場合だけ。
+    // `b "end"` のような並置では識別子側を返し、文字列は呼び出し側
+    // の文脈に残す（step 146 以前は識別子が黙って捨てられていた）
+    if (!ident_token && token->kind == TK_FSTR) {
         node = parse_fstring(token);
-    } else if (token->kind == TK_STR) {
+    } else if (!ident_token && token->kind == TK_STR) {
         Token* str_tok = token;
         Node* arr = char_array();
         node = create_node(ND_FUNCALL);

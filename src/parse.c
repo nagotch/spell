@@ -681,6 +681,57 @@ static Node* make_input_fill(Token* name, int mode) {
     return str_node;
 }
 
+// `<<` の複数値形（step 146）で値と値の間に入れる " " の文字列
+// リテラル。make_input_fill の文字列形と同じ方式で、通常の文字列
+// リテラルと全く同じノード（文字コード配列を `str(...)` で包んだ
+// 形）を作る
+static Node* make_space_str_literal(Token* tok) {
+    Token* fake = calloc(1, sizeof(Token));
+    fake->kind = TK_STR;
+    fake->str = " ";
+    fake->len = 1;
+    fake->line = tok->line;
+    fake->next = token;
+    token = fake;
+    Node* chars = char_array();
+    chars->tok = tok;
+    Node* node = create_node(ND_FUNCALL);
+    node->name = "str";
+    node->len = 3;
+    node->tok = tok;
+    node->args = chars;
+    node->lit_id = chars->lit_id;
+    return node;
+}
+
+// そのトークンから式が始められるか（step 146）。`<<` の複数値形で、
+// 1つの値を読み終えた後に「同じ行の次の値が続くか」の判定に使う。
+// 文のキーワード（return / if / else 等）は式を始められないため、
+// そちらに当たった場合は従来どおり文終端のエラーになる
+static bool expr_can_start(Token* t) {
+    if (t->kind == TK_NUM || t->kind == TK_STR || t->kind == TK_FSTR || t->kind == TK_IDENT) {
+        return true;
+    }
+    if (t->kind == TK_KEYWORD) {
+        // 式の先頭に来られるキーワードは fn（ラムダ）、in 系
+        // （入力式）、not（単項）だけ
+        return t->keyword == KW_FN || t->keyword == KW_IN || t->keyword == KW_IN_STR
+            || t->keyword == KW_IN_LINE || t->keyword == KW_NOT;
+    }
+    if (t->kind == TK_SYMBOL) {
+        if (t->len == 2) {
+            // `**` は単項の二重参照外しとして式の先頭に来られる
+            return !memcmp(t->str, "**", 2);
+        }
+        if (t->len == 1) {
+            // `(` は括弧式、`[` は配列リテラル、他は単項演算子
+            char c = t->str[0];
+            return c == '(' || c == '[' || c == '+' || c == '-' || c == '*' || c == '&' || c == '!';
+        }
+    }
+    return false;
+}
+
 // 個数形の「下ごしらえ」リテラル: 深さ depth の入れ子配列リテラル
 // （要素は全て1つだけで、最深部が葉の値）。`[このリテラル] * 個数`
 // の形で使うと、目的の次元の型を持つ長さ1の雛形になる。雛形の
@@ -1126,12 +1177,43 @@ static Node* stmt() {
         consume("@");
         return make_for_iter(var, header_expr(), start);
     } else if (consume("<<")) {
-        // 出力の省略形: << 式（print と同じ）
+        // 出力の省略形: << 式（print と同じ）。step 146: 同じ行に式を
+        // 続けると、空白区切りで複数の値を出力する
+        // （print(f"{a} {b}") と同じ出力）
         Node* node = create_node(ND_FUNCALL);
         node->name = "print";
         node->len = 5;
         node->tok = start;
-        node->args = expr();
+        Node* first = expr();
+        // 値を読み終えた後、同じ行に式を開始できるトークンがあれば
+        // 次の値として読む（区切りは貪欲な式パースで決まるため、
+        // `<< a + b` は従来どおり1つの式）。改行が文の終端になる
+        Node* parts = NULL;
+        Node** ptail = &parts;
+        *ptail = first;
+        ptail = &first->next;
+        int nvalues = 1;
+        while (token->prev && token->line == token->prev->line && expr_can_start(token)) {
+            Node* sp = make_space_str_literal(start);
+            *ptail = sp;
+            ptail = &sp->next;
+            Node* v = expr();
+            *ptail = v;
+            ptail = &v->next;
+            nvalues++;
+        }
+        if (nvalues == 1) {
+            // 値が1つだけなら従来と全く同じノード形にする
+            node->args = first;
+        } else {
+            // 複数値のときだけ f 文字列相当の形（ND_FSTR）にする。
+            // 部品は 値・" "・値・… の並びで、文字列化は f 文字列の
+            // 埋め込みと同じ規則（check_fstr）に委ねられる
+            Node* fstr = create_node(ND_FSTR);
+            fstr->tok = start;
+            fstr->args = parts;
+            node->args = fstr;
+        }
         expect_stmt_end("文");
         return node;
     } else if (consume(">>>")) {
