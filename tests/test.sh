@@ -193,6 +193,10 @@ tests=(
     "def main() { b = !!true; if (b) { return 42; } return 0; }|42"
     "def main() { x = true; !!x; return 7; }|7"
     "def main() { if (!!false) { return 1; } return 42; }|42"
+    # step 147: 未定義検査はフロー非感応。複合代入の後に通常の束縛が
+    # あれば通る（複合代入自体は定義にならないが、定義は別にある）
+    "def main() { x += 1; x = 10; return 0; }|0"
+    "def main() { x = 1; x += 1; if (x == 2) { return 42; } return 0; }|42"
 )
 
 error_tests=(
