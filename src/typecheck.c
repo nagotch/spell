@@ -611,29 +611,48 @@ static bool is_str_type(Type* t);
 // （step 104）と同じ方針で、書き込む前に受け手を私物の複製へ
 // 付け替える:
 //   - 受け手が実在の格納場所なら、その場所自体を `__copy_str` で
-//     付け替えてから、付け替え先へ `__setitem__` する。全体は
-//     ND_BLOCK に組み替え、場所の動的部分（コンテナ・添え字）は
-//     一時スロットへ1回だけ評価する
-//   - 受け手が一時式なら、式自体を `__copy_str` で包んで複製へ
-//     書き込む（書き込み自体は捨てられるが、共有先は無事）
+//     付け替えてから、付け替え先へ `__setitem__` する
+//   - 受け手が一時式なら、式の複製へ `__setitem__` する
+//     （書き込み自体は捨てられるが、共有先は無事）
+// 評価順序は通常の添字代入と同じ Python 順（右辺 → 対象 → 添字
+// → 格納）に揃える。全体を ND_BLOCK に組み替え、右辺・対象
+// （場所の動的部分、または一時式そのもの）・添字の順に一時
+// スロットへ退避してから、付け替えと `__setitem__` を行う。
+// 付け替えを退避より先に行うと、添字式や右辺式の副作用（受け手
+// 自身への書き込み）が付け替え前の複製へ届き、本来の書き込みが
+// 失われる（step 145 修正ラウンド）
 static void rewrite_str_setitem(Node* node, Class* klass, Node* base, Node* index, Type* it, Type* rhs, Node* value, Type* str_type) {
     Function* copy_fn = find_callable(NULL, "__copy_str", 10);
     if (!copy_fn) {
         rewrite_to_setitem(node, klass, base, index, it, rhs, value);
         return;
     }
-    if (!is_assignable_place(base)) {
+    // 複合代入の巻き上げ形（check_assign が対象の動的部分を退避
+    // 済みで、node に opassign_hoisted と再解決木が載っている）は
+    // 従来の一時式形のままにする。ブロックへ組み替えると巻き上げ
+    // の構造（再解決木）が壊れてしまう。str の複合代入は連結・
+    // 繰り返しの先頭文字を変えられないため、この形で評価順序の
+    // 差は観測できない
+    if (node->opassign_hoisted) {
         rewrite_to_setitem(node, klass, make_copy_str_call(base, str_type, copy_fn), index, it, rhs, value);
         return;
     }
-    bool via_slots = base->kind == ND_MEMBER || base->kind == ND_INDEX;
+    Token* tok = node->tok;
+    bool is_place = is_assignable_place(base);
+    bool via_slots = is_place && (base->kind == ND_MEMBER || base->kind == ND_INDEX);
+    int val_off = tc_temp_slot();
+    int idx_off = tc_temp_slot();
+    // 1. 右辺を退避する
+    Node* head = tc_slot_assign(val_off, value, rhs, tok);
+    Node* tail = head;
+    // 2. 対象を退避する（場所の動的部分、または一時式そのもの）
     int base_off = 0;
-    Node* head = NULL;
-    Node* tail = NULL;
+    Node* receiver = NULL;
     if (via_slots) {
         base_off = tc_temp_slot();
-        tail = make_capture_assign(base_off, base->left_child);
-        head = tail;
+        Node* cap1 = make_capture_assign(base_off, base->left_child);
+        tail->next = cap1;
+        tail = cap1;
         if (base->kind == ND_INDEX) {
             // place_via_slots_off が base_off + 8 のスロットも使う
             tc_temp_slot();
@@ -641,17 +660,32 @@ static void rewrite_str_setitem(Node* node, Class* klass, Node* base, Node* inde
             tail->next = cap2;
             tail = cap2;
         }
+    } else if (!is_place) {
+        base_off = tc_temp_slot();
+        Node* cap = tc_slot_assign(base_off, base, str_type, tok);
+        tail->next = cap;
+        tail = cap;
+        receiver = make_copy_str_call(tc_slot_node(base_off, str_type, tok), str_type, copy_fn);
     }
-    // 付け替え: place = __copy_str(place)
-    Node* rebind = create_node(ND_ASSIGN);
-    rebind->tok = base->tok;
-    rebind->type = str_type;
-    rebind->left_child = via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL);
-    rebind->right_child = make_copy_str_call(via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL), str_type, copy_fn);
-    // `__setitem__` 本体（付け替え後の場所へ）
+    // 3. 添字を退避する
+    Node* idx_cap = tc_slot_assign(idx_off, index, it, tok);
+    tail->next = idx_cap;
+    tail = idx_cap;
+    // 4. 実在の場所なら付け替える: place = __copy_str(place)
+    if (is_place) {
+        Node* rebind = create_node(ND_ASSIGN);
+        rebind->tok = base->tok;
+        rebind->type = str_type;
+        rebind->left_child = via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL);
+        rebind->right_child = make_copy_str_call(via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL), str_type, copy_fn);
+        tail->next = rebind;
+        tail = rebind;
+        receiver = via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL);
+    }
+    // 5. `__setitem__` 本体（退避した添字・右辺で呼ぶ）
     Node* setnode = create_node(ND_MCALL);
-    setnode->tok = node->tok;
-    rewrite_to_setitem(setnode, klass, via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL), index, it, rhs, value);
+    setnode->tok = tok;
+    rewrite_to_setitem(setnode, klass, receiver, tc_slot_node(idx_off, it, tok), it, rhs, tc_slot_node(val_off, rhs, tok));
     if (!setnode->func) {
         // `__setitem__` の解決に失敗した場合は組み替えを続けられない
         // （通常モードでは error_node は戻らない。キャプチャ有効時
@@ -662,15 +696,10 @@ static void rewrite_str_setitem(Node* node, Class* klass, Node* base, Node* inde
         node->next = saved_next;
         return;
     }
+    tail->next = setnode;
     Node* block = create_node(ND_BLOCK);
-    block->tok = node->tok;
+    block->tok = tok;
     block->type = rhs;
-    if (tail) {
-        tail->next = rebind;
-    } else {
-        head = rebind;
-    }
-    rebind->next = setnode;
     block->body = head;
     Node* saved_next = node->next;
     *node = *block;
