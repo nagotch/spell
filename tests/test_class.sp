@@ -2805,6 +2805,18 @@ def t175() {
     if ([frac(1, 2), frac(1, 3), frac(3, 4)].sum() == frac(19, 12)
             && [frac(1, 2), frac(1, 3), frac(3, 4)].min() == frac(1, 3)
             && [frac(1, 2), frac(1, 3), frac(3, 4)].max() == frac(3, 4)) { r = r + 134217728; }
+    # step 150 修正: int 最小値が絡む構築（約分が符号反転より先）
+    mn = 0 - 9223372036854775807 - 1;
+    if (frac(mn, -2) == 4611686018427387904
+            && frac(2, mn) == frac(-1, 4611686018427387904)
+            && frac(-2, mn) == frac(1, 4611686018427387904)
+            && frac(mn, mn) == 1
+            && frac(0, mn) == 0
+            && frac(mn, 2) == -4611686018427387904) { r = r + 268435456; }
+    # step 150 修正: decimal の int 最小値（絶対値が int に収まらない）
+    if (frac(mn, 1).decimal(0) == "-9223372036854775808"
+            && frac(mn, 1).decimal(3) == "-9223372036854775808.000"
+            && frac(mn, 3).decimal(5) == "-3074457345618258602.66667") { r = r + 536870912; }
     return r;
 }
 
@@ -2984,7 +2996,7 @@ def main() {
     mark(172); fails=fails+check(t172(), 297);
     mark(173); fails=fails+check(t173(), 249);
     mark(174); fails=fails+check(t174(), 50099);
-    mark(175); fails=fails+check(t175(), 268435455);
+    mark(175); fails=fails+check(t175(), 1073741823);
 
     print_str("done"); putchar(10);
     return fails > 0;

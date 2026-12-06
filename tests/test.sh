@@ -907,9 +907,14 @@ one_runtime_error_test "def main() { print(frac(0).inv()); return 0; }" "逆元�
 one_runtime_error_test "def main() { print(frac(9223372036854775807) * frac(2)); return 0; }" "桁あふれ"
 one_runtime_error_test "def main() { print(frac(9223372036854775807) + frac(1)); return 0; }" "桁あふれ"
 one_runtime_error_test "def main() { print(frac(1, 2).decimal(-1)); return 0; }" "桁数は0以上"
+# step 150 修正: 正規形が表現できない int 最小値の形は桁あふれエラー
+one_runtime_error_test "def main() { print(frac(0 - 9223372036854775807 - 1, -1)); return 0; }" "桁あふれ"
+one_runtime_error_test "def main() { print(frac(1, 0 - 9223372036854775807 - 1)); return 0; }" "桁あふれ"
 # step 150: frac と `//` の出力
 one_io_test "def main() { print(frac(1, 2) + frac(1, 3)); print(frac(2, 4)); print(frac(-1, 2)); print(1//2//3); print(2 + 1//2); return 0; }" "" "5/6\n1/2\n-1/2\n1/6\n5/2\n"
 one_io_test "def main() { print(frac(1, 3).decimal(10)); print(frac(2, 3).decimal(5)); print(frac(-7, 2).decimal(3)); return 0; }" "" "0.3333333333\n0.66667\n-3.500\n"
+# step 150 修正: int 最小値が絡む frac の構築と decimal
+one_io_test "def main() { m = 0 - 9223372036854775807 - 1; print(frac(m, -2)); print(frac(2, m)); print(frac(m, m)); print(frac(m, 1).decimal(0)); print(frac(m, 3).decimal(5)); return 0; }" "" "4611686018427387904\n-1/4611686018427387904\n1\n-9223372036854775808\n-3074457345618258602.66667\n"
 one_io_test "def main() { d: Dict<frac, int> = Dict(zero_int); d[frac(1, 2)] = 5; print(d[frac(2, 4)]); print(7 / 2); return 0; }" "" "5\n3\n"
 one_io_test "def main() { yn 1 < 2; yn 1 > 2; return 0; }" "" "Yes\nNo\n"
 one_io_test "def main() { a- = in[3]; print(a); return 0; }" "1 2 3\n" "0 1 2\n"

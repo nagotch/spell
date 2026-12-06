@@ -2103,6 +2103,25 @@ def __frac_gcd(a: int, b: int) -> int {
     return b;
 }
 
+# 最大公約数（step 150 修正、frac の構築専用）。__frac_gcd と違い、
+# 分母が負・int 最小値でもよい生の入力を受ける。床剰余では
+# |a % b| < |b| が符号によらず成り立つため、符号つきのまま互除法が
+# 回り、最後に残った値の絶対値が gcd になる。返すのは正の gcd。
+# ただし真の gcd が 2^63 のとき（分子・分母の両方が int 最小値の
+# ときだけ起こる）は int 最小値を返し、呼び出し側は割り算で
+# 1 / 1 に落とす。剰余 INT_MIN % -1 だけは idiv があふれて落ちる
+# ので、除数が -1 の組は踏まない（そのとき gcd は 1）
+def __frac_gcd_raw(a: int, b: int) -> int {
+    while (b != 0) {
+        if (b == -1) { return 1; }
+        t = a % b;
+        a = b;
+        b = t;
+    }
+    if (a < 0 && a != __frac_min) { return -a; }
+    return a;
+}
+
 # 通分しての比較（step 150）。両辺の分母を gcd で割って共通分母に
 # 直し、分子だけを比べる。結果は -1 / 0 / 1
 def __frac_cmp(a: frac, b: frac) -> int {
@@ -2148,18 +2167,25 @@ class frac {
 
     def __init__(self, n: int, d: int) {
         if (d == 0) { __frac_zero_denominator(); }
-        if (d < 0) {
-            n = __frac_chk_neg(n);
-            d = __frac_chk_neg(d);
-        }
         if (n == 0) {
             self._num = 0;
             self._den = 1;
             return;
         }
-        g = __frac_gcd(n, d);
-        self._num = n / g;
-        self._den = d / g;
+        # 先に約分してから符号を正規化する（step 150 修正）。符号
+        # 反転が先だと、frac(INT_MIN, -2) のように正規形が表現
+        # できる形まで INT_MIN の反転で桁あふれエラーになった。
+        # 約分後の値への反転は、正規形が表現できない場合にだけ
+        # （例: frac(INT_MIN, -1)）正しくエラーになる
+        g = __frac_gcd_raw(n, d);
+        n = n / g;
+        d = d / g;
+        if (d < 0) {
+            n = __frac_chk_neg(n);
+            d = __frac_chk_neg(d);
+        }
+        self._num = n;
+        self._den = d;
     }
 
     # frac の frac 化はそのもの（`//` の脱糖が両辺を frac で包む
@@ -2250,13 +2276,25 @@ class frac {
         # 0 の負数でも符号が消えないように）
         a = self._num / self._den;
         rem = self._num % self._den;
-        if (neg) {
-            if (rem != 0) {
-                a = -a - 1;
-                rem = self._den - rem;
-            } else {
-                a = -a;
+        if (rem == 0) {
+            # 割り切れるので値は整数 a そのもの。絶対値への符号
+            # 反転を経由しない（a が int 最小値だと -a が回り込み、
+            # 符号が二重になった。step 150 修正）。小数部は全て
+            # 0 で、丸めも起きない
+            s0 = a.__str__();
+            if (k > 0) {
+                s0 = s0 + ".";
+                i0 = 0;
+                while (i0 < k) {
+                    s0 = s0 + "0";
+                    i0 = i0 + 1;
+                }
             }
+            return s0;
+        }
+        if (neg) {
+            a = -a - 1;
+            rem = self._den - rem;
         }
         ds: [int] = [];
         i = 0;
