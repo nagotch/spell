@@ -311,7 +311,8 @@ static Node* parse_fstr_expr(char* es, char* q, Token* ftok) {
             continue;
         }
         if (p[0] == '#' || (p[0] == '/' && p + 1 < q && p[1] == '*')) {
-            error_at(p - src, p - src + 2, "f-string の式の中ではコメントは書けません");
+            int mlen = (p[0] == '#') ? 1 : 2;
+            error_at(p - src, p - src + mlen, "f-string の式の中ではコメントは書けません");
         }
         p++;
     }
