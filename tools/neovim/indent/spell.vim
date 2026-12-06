@@ -19,12 +19,12 @@ if exists("*GetSpellIndent")
   finish
 endif
 
-" 文字列を含まない行だけ、末尾の // コメントを取り除く
+" 文字列を含まない行だけ、末尾の # コメントを取り除く
 function! s:StripComment(line)
   if a:line =~ '"'
     return a:line
   endif
-  return substitute(a:line, '\/\/.*$', '', '')
+  return substitute(a:line, '#.*$', '', '')
 endfunction
 
 function! GetSpellIndent()

@@ -234,7 +234,8 @@ error_tests=(
     "class Q { a: int; def __init__(self, a: int) { self.a = a; } } def main() { for i in Q(1) { } return 0; }|型の値は反復できません"
     "def main() { a = [1,2,3]; return a.5; }|数値\`5\`が指定されています"
     "def main() { return 1; } /*|コメントを閉じる"
-    "def main() { return #; }|数値が必要ですが、\`#\`が見つかりました"
+    "def main() { return $; }|数値が必要ですが、\`$\`が見つかりました"
+    "def main() { return #; }|数値が必要ですが、ファイルの末尾に達しました"
     "def main() { return (1 + 2; }|\`)\`が必要ですが、\`;\`が見つかりました"
     "def main() { return }; }|数値が必要ですが、\`}\`が見つかりました"
     "def main() { s = \"abc; return 1; }|文字列を閉じる"
@@ -551,7 +552,7 @@ def main():
     "def main() { x = 1; s = f'{x'; return 0; }|f-string の\`{\`を閉じる\`}\`がありません"
     "def main() { x = 1; s = f\"{x\"; return 0; }|f-string の\`{\`を閉じる\`}\`がありません"
     "def main() { s = f\"{fn(x: int) -> int { return x; }(3)}\"; return 0; }|式の中では\`{\`は使えません"
-    "def main() { x = 1; s = f\"{x // y}\"; return 0; }|コメントは書けません"
+    "def main() { x = 1; s = f\"{x # y}\"; return 0; }|コメントは書けません"
     # step 93: 書式指定は未対応。式の後に残る `:` で検出する
     "def main() { x = 1; s = f\"{x:03d}\"; return 0; }|書式指定（\`:\`以降）は未対応です"
     "def main() { x = 1; s = f\"{x: int}\"; return 0; }|書式指定（\`:\`以降）は未対応です"
@@ -1558,7 +1559,7 @@ one_io_test "def main():
     x = 0
     if (x == 0):
 
-        // コメントだけの行
+        # コメントだけの行
         x = 5
 
     print(x)
