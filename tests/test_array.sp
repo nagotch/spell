@@ -40,7 +40,7 @@ def t037() { s = 0; for a in [[1, 2], [3]] { for x in a { s = s + x; } } return 
 def t038() { r = [1, 2, 3].rev; return r[0] * 100 + r[1] * 10 + r[2]; }
 def t039() { s = 0; for i in (1..4).rev { s = s * 10 + i; } if ("abc".rev == "cba") { s = s + 1; } return s; }
 
-// step 65: 配列への append
+# step 65: 配列への append
 def addit(a: [int], v: int) { a.append(v); }
 def addlen(a: [int], v: int) -> int { a.append(v); return a.len; }
 def g100(a: [int]) -> int { a.append(100); return 7; }
@@ -54,11 +54,11 @@ def t042() { a = [0; 2]; a.append(5); return a.len * 10 + a[2]; }
 def t043() { a: [int] = []; i = 0; while (i < 1000) { a.append(i); i = i + 1; } s = 0; for x in a { s = s + x; } return s + a[999]; }
 def t044() { a = ["a", "b"]; a.append("c"); return a.len * 10 + a[2].len; }
 def t045() { a = [1, 2, 3]; b = a; a.append(4); return b.len * 10 + a.len; }
-// step 96: b = a はディープコピー。a への append も要素の書き換えも
-// b へ届かない（step 65 の別名意味論は廃止）
+# step 96: b = a はディープコピー。a への append も要素の書き換えも
+# b へ届かない（step 65 の別名意味論は廃止）
 def t046() { a = [1, 2, 3]; a.append(4); b = a; a.append(5); a[0] = 99; return b.len * 100 + b[0] * 10 + b[3]; }
-// step 96: 引数の配列はコピーされる。addit の append は引数の複製に
-// だけ効き、呼び出し側の a は変わらない
+# step 96: 引数の配列はコピーされる。addit の append は引数の複製に
+# だけ効き、呼び出し側の a は変わらない
 def t047() { a = [1]; a.append(2); addit(a, 3); return a.len * 10 + a[1]; }
 def t048() { a = [1, 2, 3]; r = addlen(a, 4); return r * 10 + a.len; }
 def t049() { rows = [[1, 2], [3]]; rows[0].append(9); return rows[0].len * 100 + rows[0][2]; }
@@ -66,10 +66,10 @@ def t050() { a = [1]; n = a.append(2); return n * 10 + a.len; }
 def t051() { a = [1, 2, 3]; a.append(g100(a)); return a.len * 1000 + a[3]; }
 def t052() { rows = [[1, 2], [3, 4]]; rows[nexti()].append(9); return icnt * 100 + rows[0].len; }
 def t053() { a = [1, 2, 3]; s = 0; n = 0; for x in a { s = s + x; n = n + 1; a.append(10 + n); } return s * 1000 + n * 100 + a.len; }
-// step 98: 左辺値の配列は借用モード。反復は開始時点のブロックを
-// 見て長さを読み直すので、容量内の append は反復に増える（step 65
-// のイテレータと同じ意味論。容量を超えて伸びると変数は新しい
-// ブロックへ付け替わり、反復は追随しない）
+# step 98: 左辺値の配列は借用モード。反復は開始時点のブロックを
+# 見て長さを読み直すので、容量内の append は反復に増える（step 65
+# のイテレータと同じ意味論。容量を超えて伸びると変数は新しい
+# ブロックへ付け替わり、反復は追随しない）
 def t054() { b = [1, 2, 3]; b.append(4); s = 0; n = 0; for x in b { s = s + x; n = n + 1; if (n < 4) { b.append(100); } } return s * 1000 + n * 10 + b.len; }
 def t055() { a = [1, 2, 3]; f = fn() -> int { a.append(4); return a.len; }; r = f(); return r * 10 + a.len; }
 def t056() { a: [int] = []; return a.append(10) * 100 + a.append(20) * 10 + a.len; }
@@ -80,7 +80,7 @@ def t060() { garr.append(40); garr.append(50); return garr.len * 100 + garr[3] +
 def t061() { r = [1, 2, 3].rev; r.append(4); return r.len * 1000 + r[0] * 100 + r[3]; }
 def t062() { s = "abc".rev; s = s + chr(100); if (s[3] == "d") { return s.len * 1000 + 100; } return 0; }
 
-// step 83: 配列メソッド sort / sorted / sum / min / max / count
+# step 83: 配列メソッド sort / sorted / sum / min / max / count
 class Item {
     v: int;
     def __init__(self, v: int) { self.v = v; }
@@ -144,8 +144,8 @@ def t088() { a = [5; 100]; a.sort(); return a[0] * 10 + a[99]; }
 def t089() { n = 1000; a = [0; n]; i = 0; while (i < n) { a[i] = n - i; i = i + 1; } a.sort(); return a[0] + a[999]; }
 def t090() { a = [(2, 1), (1, 5), (1, 3)]; a.sort(); return a[0].x * 100 + a[0].y * 10 + a[2].x; }
 
-// step 83: __lt__ / __add__ の無い要素型でも、それらを要求しない
-// メソッド（count・反復）は使える（実体化メソッドの遅延検査の回帰）
+# step 83: __lt__ / __add__ の無い要素型でも、それらを要求しない
+# メソッド（count・反復）は使える（実体化メソッドの遅延検査の回帰）
 class Cnt {
     v: int;
     def __init__(self, v: int) { self.v = v; }
@@ -169,9 +169,9 @@ def t102() { a = [[-1; 4]; 3]; a[1][0] = 7; return a[0][0] + a[2][0] + a[1][0]; 
 def t103() { a = [[[1; 2]; 3]; 4]; a[2][1][0] = 9; return a[2][1][0] * 10 + a[0][1][0] + a[2][0][0]; }
 def t104() { a = [[1, 2]; 3]; a[1][0] = 9; return a[0][0] + a[1][0] + a[2][0]; }
 def t105() { a = [[]; 3]; a[0].append(5); return a[0].len * 10 + a[1].len; }
-// step 96: [fill; n] は fill の型が配列なら、リテラルでなくても各
-// スロットが独立（step 82 ではリテラル形だけだった）。a[1] への
-// 書き込みは a[0] にも row にも届かない
+# step 96: [fill; n] は fill の型が配列なら、リテラルでなくても各
+# スロットが独立（step 82 ではリテラル形だけだった）。a[1] への
+# 書き込みは a[0] にも row にも届かない
 def t106() { row = [-1; 2]; a = [row; 2]; a[1][0] = 7; return a[0][0]; }
 def t107() { n = 0 - 1; a = [[1; 2]; n]; m = 0 - 2; b = [5; m]; return a.len + b.len; }
 def t108() { s = "hello world"; r = 0; if (s[0:5] == "hello") { r = r + 1; } if (s[6:11] == "world") { r = r + 2; } if (s[0:5].len == 5) { r = r + 4; } return r; }
@@ -184,10 +184,10 @@ def t114() { a = "a,b,,c".split(","); r = a.len * 1000; if (a[0] == "a") { r = r
 def t115() { r = 0; if (",".join(["x", "y", "z"]) == "x,y,z") { r = r + 1; } if (",".join([]) == "") { r = r + 2; } if ("-".join(["one"]) == "one") { r = r + 4; } if ("".join(["a", "b"]) == "ab") { r = r + 8; } if ("::".join(["a", "b"]) == "a::b") { r = r + 16; } return r; }
 def t116() { return "123".to_int() * 1000000 + "-42".to_int() * 1000 + "  +17x".to_int() * 10 + "abc".to_int(); }
 def t117() { s = "abcdefgh"; r = 0; if (s[1:6][1:3] == "cd") { r = r + 1; } if (s[1:3] + "!" == "bc!") { r = r + 2; } t = ""; for part in "a,b,c".split(",") { t = t + part; } if (t == "abc") { r = r + 4; } if ("hello"[1:3] == "el") { r = r + 8; } return r; }
-// t118〜t132 は step 86 の回り込み（i % len で何周でも回る）を
-// 固定していたが、step 114 で許可範囲が -len..len-1 に変わり、
-// 範囲外はエラーになったため、範囲内の形に書き換えた。範囲外の
-// 形は test.sh のエラー系テスト（コンパイル時・実行時）で固定する
+# t118〜t132 は step 86 の回り込み（i % len で何周でも回る）を
+# 固定していたが、step 114 で許可範囲が -len..len-1 に変わり、
+# 範囲外はエラーになったため、範囲内の形に書き換えた。範囲外の
+# 形は test.sh のエラー系テスト（コンパイル時・実行時）で固定する
 def t118() { a = [10, 20, 30]; return a[-1] * 10000 + a[0] * 100 + a[1]; }
 def t119() { a = [10, 20, 30]; return a[-3] * 10000 + a[-1] * 100 + a[-2]; }
 def t120() { a = [10, 20, 30]; a[-1] = 99; a[0] = 11; a[-3] = 77; return a[0] * 10000 + a[1] * 100 + a[2]; }
@@ -239,12 +239,12 @@ def t161() { src = [7, 8]; dst = [[0, 0]]; dst[0] = src; src[0] = 1; return dst[
 def t162() { a = [1, 2] * 3; a[0] = 9; return a[3] * 100 + a[4] * 10 + a[5]; }
 def t163() { a = [[1]]; b = [[2]]; a, b = b, a; a[0][0] = 9; return b[0][0] * 10 + a[0][0]; }
 
-// step 98: 内包表記は借用の対象外（step 95 のまま）。要素は複製
-// されて新しい配列に入るので、結果への書き換えは元へ届かない
+# step 98: 内包表記は借用の対象外（step 95 のまま）。要素は複製
+# されて新しい配列に入るので、結果への書き換えは元へ届かない
 def t164() { a = [[1], [2]]; b = [r for r in a]; b[0][0] = 99; return a[0][0] * 10 + b[0][0]; }
 
-// step 101: Drop（決定的解放）。解放が観測可能な意味論を変えない
-// ことの回帰テスト群。値は step 100 以前と同一でなければならない
+# step 101: Drop（決定的解放）。解放が観測可能な意味論を変えない
+# ことの回帰テスト群。値は step 100 以前と同一でなければならない
 def t165() { a = [[1, 2], [3, 4]]; i = 0; while i < 100 { a = [[i, i + 1], [i + 2, i + 3]]; i = i + 1; } return a[0][0] * 1000 + a[0][1] * 100 + a[1][0] * 10 + a[1][1]; }
 def t166() { a = [[1], [2], [3]]; a[0] = a[2]; a[1] = a[1]; a[2] = a[0]; a[0][0] = 42; return a[0][0] * 100 + a[1][0] * 10 + a[2][0]; }
 def t167() { g = [[0; 3]; 3]; i = 0; while i < 3 { g[i] = [i + 1; 3]; i = i + 1; } g[1] = g[0]; g[0][0] = 99; return g[0][0] * 100 + g[1][0] * 10 + g[2][2]; }
@@ -262,8 +262,8 @@ def t177() { a = [INF; 3]; a[1] = 5; r = 0; if (a.sum() == INF) { r = r + 1; } i
 def t178() { a = [3, INF, 1, -INF]; a.sort(); r = 0; if (a[0] == -INF) { r = r + 1; } if (a[3] == INF) { r = r + 2; } b = [1, 2]; c = [INF, 2]; d2 = [INF, 3]; if (c != d2) { r = r + 4; } d = [INF, 2]; if (c == d) { r = r + 8; } e = [INF] * 2; if (e.len == 2 && e[1] == INF) { r = r + 16; } return r; }
 def t179() { a: [inf] = [0; 2]; a.append(7); a.append(INF); r = 0; if (a.len == 4) { r = r + 1; } if (a[2] == 7) { r = r + 2; } if (a.sum() == INF) { r = r + 4; } b: [inf] = [1, 2]; if (b.sum() == 3) { r = r + 8; } return r; }
 
-// 空配列リテラルの繰り返し・連結は [[int]] のまま（要素型に不明を
-// 含む配列の実体化で一段潰れないこと）。行の独立性も見る
+# 空配列リテラルの繰り返し・連結は [[int]] のまま（要素型に不明を
+# 含む配列の実体化で一段潰れないこと）。行の独立性も見る
 def t180() {
     r = 0;
     g = [[]] * 3;
@@ -296,8 +296,8 @@ def t180() {
     return r;
 }
 
-// 繰り返し形・連結形でも、fill形 [fill; n] と同じく宣言型（期待型）
-// が空リテラルの不明な要素へ伝わること。行の独立性も見る
+# 繰り返し形・連結形でも、fill形 [fill; n] と同じく宣言型（期待型）
+# が空リテラルの不明な要素へ伝わること。行の独立性も見る
 def t181() {
     r = 0;
     g: [[Pos3]] = [[]] * 3;
@@ -328,8 +328,8 @@ def t182_arg(g: [[Pos3]]) -> int {
     return g[0].len;
 }
 
-// 期待型が効く他の位置（戻り値・引数・再代入・リテラルの要素・
-// 添え字への代入）でも、繰り返し形が fill形と揃うこと
+# 期待型が効く他の位置（戻り値・引数・再代入・リテラルの要素・
+# 添え字への代入）でも、繰り返し形が fill形と揃うこと
 def t182() {
     r = 0;
     a = t182_ret();
@@ -350,8 +350,8 @@ def t182() {
     return r;
 }
 
-// step 130: 配列への `<-` は append の糖衣（`a <- x` = `a.append(x)`、
-// 式の値は append と同じ新しい長さ）
+# step 130: 配列への `<-` は append の糖衣（`a <- x` = `a.append(x)`、
+# 式の値は append と同じ新しい長さ）
 def t183() {
     a = [1, 2];
     a <- 3;
@@ -366,7 +366,7 @@ class Box184 {
     }
 }
 
-// step 130: 添え字の場所・フィールドへの矢印 append
+# step 130: 添え字の場所・フィールドへの矢印 append
 def t184() {
     a = [[1], [2]];
     a[0] <- 9;
@@ -376,8 +376,8 @@ def t184() {
     return a[0][1] * 1000 + a[1][1] * 100 + b.v[1] * 10 + a[0].len + a[1].len + b.v.len;
 }
 
-// step 130: Dict 要素への矢印 append（step 108 の書き戻し・step 126b
-// の融合と同じ経路。未登録キーにも効く）
+# step 130: Dict 要素への矢印 append（step 108 の書き戻し・step 126b
+# の融合と同じ経路。未登録キーにも効く）
 def t185() {
     d = Dict<str, [int]>(fn() -> [int] { return []; });
     d["k"] = [1, 2];
@@ -387,8 +387,8 @@ def t185() {
     return d["k"].len * 10000 + d["k"][2] * 1000 + n * 100 + d["k"][3] * 10 + d["new"][0];
 }
 
-// step 130: 要素の種類（クラス・[char]・配列。配列要素は束縛コピーで
-// 独立する）
+# step 130: 要素の種類（クラス・[char]・配列。配列要素は束縛コピーで
+# 独立する）
 def t186() {
     ps = [Pos2(0, 0)];
     ps <- Pos2(3, 4);
@@ -401,8 +401,8 @@ def t186() {
     return ps.len * 10000 + ps[1].x * 1000 + ps[1].y * 100 + cs[1] * 10 + a[1].len * 3 + a[1][1];
 }
 
-// step 130: 要素型が未確定の受け側は append で確定し、inf 要素への
-// int の追加は広げる（append と同じ）
+# step 130: 要素型が未確定の受け側は append で確定し、inf 要素への
+# int の追加は広げる（append と同じ）
 def t187() {
     a = [];
     a <- 10;
@@ -414,16 +414,16 @@ def t187() {
 
 g188 = [1];
 
-// step 130: グローバルへの矢印 append
+# step 130: グローバルへの矢印 append
 def t188() {
     g188 <- 2;
     g188 <- 3;
     return g188.len * 100 + g188[1] * 10 + g188[2];
 }
 
-// step 130: Dict 要素の要素への矢印 append は、append と同じく一時
-// コピーへの追加で結果は残らない（等価性の固定）。Deque の矢印は
-// 従来どおり両方向に効く
+# step 130: Dict 要素の要素への矢印 append は、append と同じく一時
+# コピーへの追加で結果は残らない（等価性の固定）。Deque の矢印は
+# 従来どおり両方向に効く
 def t189() {
     d = Dict<str, [[int]]>(fn() -> [[int]] { return []; });
     d["k"] = [[1], [2]];
@@ -434,11 +434,11 @@ def t189() {
     return d["k"][0].len * 100 + x * 10 + q.len;
 }
 
-// step 134 修正ラウンド: ユーザー定義 __iter__ がフィールドに保持
-// した共有の prelude イテレータを返す形。内包表記側が戻り値の型
-// だけで解放を決めると、この共有物を解放してしまい、2回目の反復
-// が解放済みメモリを読む（use-after-free）。解放は __iter__ の
-// 定義元（出自）で決めるため、2回目は消費済みの空として読める
+# step 134 修正ラウンド: ユーザー定義 __iter__ がフィールドに保持
+# した共有の prelude イテレータを返す形。内包表記側が戻り値の型
+# だけで解放を決めると、この共有物を解放してしまい、2回目の反復
+# が解放済みメモリを読む（use-after-free）。解放は __iter__ の
+# 定義元（出自）で決めるため、2回目は消費済みの空として読める
 class Bag190 {
     it: RangeIter;
     def __init__(self) { self.it = RangeIter(0, 3, 1, 0); }
@@ -452,10 +452,10 @@ def t190() {
     return a.sum() * 100 + a.len * 10 + c.len;
 }
 
-// step 134 修正ラウンド: ユーザー定義 __iter__ が毎回新しい prelude
-// イテレータを作って返す形。こちらも定義元がユーザー側なので内包
-// 表記側は解放しない（所有は主張できない）。値が両回とも正しい
-// ことだけを固定する
+# step 134 修正ラウンド: ユーザー定義 __iter__ が毎回新しい prelude
+# イテレータを作って返す形。こちらも定義元がユーザー側なので内包
+# 表記側は解放しない（所有は主張できない）。値が両回とも正しい
+# ことだけを固定する
 class Fresh191 {
     def __iter__(self) -> RangeIter { return RangeIter(0, 3, 1, 0); }
 }

@@ -8,7 +8,7 @@ endif
 
 " コメント
 syntax keyword spellTodo contained TODO FIXME XXX
-syntax match spellComment "//.*$" contains=spellTodo
+syntax match spellComment "#.*$" contains=spellTodo
 syntax region spellComment start="/\*" end="\*/" contains=spellTodo
 
 " キーワード（tokenize.c の keywords[] と一致させる）

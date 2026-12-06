@@ -914,7 +914,7 @@ static bool sem_tok_is_sym(Token* t, const char* sym) {
 
 // ---- コメントの収集 ----
 // コメントはトークン列に残らない（字句解析が読み飛ばす）ため、
-// 本文テキストを直接走査して拾う。文字列の中の `//` は拾わない
+// 本文テキストを直接走査して拾う。文字列の中の `#` は拾わない
 
 static bool sem_is_ident_char(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -995,7 +995,7 @@ static void sem_scan_comments(const char* text, long n) {
             i = sem_skip_fstring(text, i, n, 0);
             continue;
         }
-        if (c == '/' && i + 1 < n && text[i + 1] == '/') {
+        if (c == '#') {
             long j = i;
             while (j < n && text[j] != '\n') {
                 j++;

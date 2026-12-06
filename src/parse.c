@@ -1891,9 +1891,10 @@ static Node* stmt_for(Token* kw) {
 // 引数名の前置の借用印（step 106）を読む。印があれば BORROW_* を、
 // 無ければ BORROW_NONE を返す。正規形 `ro` / `rw` は、その後に
 // 引数名（識別子）が続く場合だけ印として扱う（引数名そのものが
-// ro / rw の場合は印にならない）。記号形は `#`（ro）/ `&`（rw）
+// ro / rw の場合は印にならない）。記号形は `$`（ro、step 149 で
+// `#` から変更）/ `&`（rw）
 static int parse_borrow_marker() {
-    if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '#') {
+    if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '$') {
         token = token->next;
         return BORROW_RO;
     }

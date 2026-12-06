@@ -353,7 +353,7 @@ def t032() {
 }
 
 def t033() {
-    // 辞書: 文字列キーで単語を数える（未存在キーは 0 で生える）
+    # 辞書: 文字列キーで単語を数える（未存在キーは 0 で生える）
     cnt: Dict<str, int> = Dict(zero_int);
     words = ["a", "b", "a", "c", "b", "a"];
     for w in words { cnt[w]++; }
@@ -361,7 +361,7 @@ def t033() {
 }
 
 def t034() {
-    // 辞書: int キー、生やす読み取りと上書き
+    # 辞書: int キー、生やす読み取りと上書き
     d: Dict<int, int> = Dict(zero_int);
     d[5]++;
     d[5]++;
@@ -380,7 +380,7 @@ class Pt {
 }
 
 def t035() {
-    // 辞書: __hash__/__eq__ を定義した自作クラスがキーになる
+    # 辞書: __hash__/__eq__ を定義した自作クラスがキーになる
     d: Dict<Pt, int> = Dict(zero_int);
     d[Pt(1, 2)] = 5;
     d[Pt(1, 2)] = d[Pt(1, 2)] + 1;
@@ -389,7 +389,7 @@ def t035() {
 }
 
 def t036() {
-    // 辞書: ファクトリ既定値（キーごとに新しい配列が生える）
+    # 辞書: ファクトリ既定値（キーごとに新しい配列が生える）
     g: Dict<str, [int]> = Dict(fn() -> [int] { return []; });
     g["x"] = g["x"] + [7];
     g["x"] = g["x"] + [8];
@@ -398,7 +398,7 @@ def t036() {
 }
 
 def t037() {
-    // 辞書: 挿入順イテレーション（上書きしても位置は変わらない）と keys()
+    # 辞書: 挿入順イテレーション（上書きしても位置は変わらない）と keys()
     d: Dict<int, str> = Dict(zero_str);
     d[3] = "c";
     d[1] = "a";
@@ -414,7 +414,7 @@ def t037() {
 }
 
 def t038() {
-    // 辞書: has / len と zero_bool / zero_str の既定値
+    # 辞書: has / len と zero_bool / zero_str の既定値
     d: Dict<str, bool> = Dict(zero_bool);
     a = 0;
     if (d.has("x")) { a = 100; }
@@ -428,7 +428,7 @@ def t038() {
 }
 
 def t039() {
-    // 辞書: 大量挿入でリハッシュを繰り返したあとの全件検証
+    # 辞書: 大量挿入でリハッシュを繰り返したあとの全件検証
     d: Dict<int, int> = Dict(zero_int);
     i = 0;
     while (i < 5000) { d[i] = i * 3; i = i + 1; }
@@ -441,7 +441,7 @@ def t039() {
 }
 
 def t040() {
-    // 辞書: bool キーと、値で等しい配列キー
+    # 辞書: bool キーと、値で等しい配列キー
     d: Dict<bool, int> = Dict(zero_int);
     d[1 == 1] = 3;
     d[1 == 0] = 4;
@@ -483,7 +483,7 @@ def t042() {
 def make_pt() -> Pt { return Pt(0, 0); }
 
 def t048() {
-    // Deque: FIFO と push_front の混在。両端からの取り出し順
+    # Deque: FIFO と push_front の混在。両端からの取り出し順
     q: Deque<int> = Deque(zero_int);
     q.push_back(1);
     q.push_back(2);
@@ -497,7 +497,7 @@ def t048() {
 }
 
 def t049() {
-    // Deque: LIFO（後ろで出し入れする Stack、先頭で出し入れする Stack）
+    # Deque: LIFO（後ろで出し入れする Stack、先頭で出し入れする Stack）
     q: Deque<int> = Deque(zero_int);
     q.push_back(1);
     q.push_back(2);
@@ -511,8 +511,8 @@ def t049() {
 }
 
 def t050() {
-    // Deque: 巻き戻し。容量 8 を満たし、先頭を 5 つ抜いてから物理末尾を
-    // 越えて push_back し、全順序を drain で確認する
+    # Deque: 巻き戻し。容量 8 を満たし、先頭を 5 つ抜いてから物理末尾を
+    # 越えて push_back し、全順序を drain で確認する
     q: Deque<int> = Deque(zero_int);
     i = 0;
     while (i < 8) { q.push_back(i); i = i + 1; }
@@ -528,7 +528,7 @@ def t050() {
 }
 
 def t051() {
-    // Deque: 両端を交互に 100 個入れ、倍増をまたいでも全順序が保たれる
+    # Deque: 両端を交互に 100 個入れ、倍増をまたいでも全順序が保たれる
     q: Deque<int> = Deque(zero_int);
     i = 0;
     while (i < 100) {
@@ -542,7 +542,7 @@ def t051() {
 }
 
 def t052() {
-    // Deque: push_front 側から倍増させる（100 個入れて逆順に drain）
+    # Deque: push_front 側から倍増させる（100 個入れて逆順に drain）
     q: Deque<int> = Deque(zero_int);
     i = 0;
     while (i < 100) { q.push_front(i); i = i + 1; }
@@ -553,8 +553,8 @@ def t052() {
 }
 
 def t053() {
-    // Deque: 巻き戻した状態での添字・front・back と、物理的に巻き戻った
-    // 位置からの pop_back
+    # Deque: 巻き戻した状態での添字・front・back と、物理的に巻き戻った
+    # 位置からの pop_back
     q: Deque<int> = Deque(zero_int);
     i = 0;
     while (i < 8) { q.push_back(i); i = i + 1; }
@@ -569,7 +569,7 @@ def t053() {
 }
 
 def t054() {
-    // Deque: 巻き戻した状態での反復（先頭から末尾の順）
+    # Deque: 巻き戻した状態での反復（先頭から末尾の順）
     q: Deque<int> = Deque(zero_int);
     i = 0;
     while (i < 8) { q.push_back(i); i = i + 1; }
@@ -580,8 +580,8 @@ def t054() {
     s = 0;
     j = 0;
     for v in q { s = s + v * (j + 1); j = j + 1; }
-    // to_array も同じ並びを返し、反復はスナップショットなので反復中の
-    // push_back は周回回数に影響しない
+    # to_array も同じ並びを返し、反復はスナップショットなので反復中の
+    # push_back は周回回数に影響しない
     a = q.to_array();
     cnt = 0;
     sum2 = 0;
@@ -592,7 +592,7 @@ def t054() {
 }
 
 def t055() {
-    // Deque: str の Deque
+    # Deque: str の Deque
     d: Deque<str> = Deque(zero_str);
     d.push_back("b");
     d.push_front("a");
@@ -606,7 +606,7 @@ def t055() {
 }
 
 def t056() {
-    // Deque: クラスの Deque（ファクトリで Pt を生やす）
+    # Deque: クラスの Deque（ファクトリで Pt を生やす）
     q: Deque<Pt> = Deque(make_pt);
     q.push_back(Pt(1, 2));
     q.push_front(Pt(3, 4));
@@ -617,7 +617,7 @@ def t056() {
 }
 
 def t057() {
-    // Deque をキューにした幅優先探索（4x4 グリッドの最短路）
+    # Deque をキューにした幅優先探索（4x4 グリッドの最短路）
     rows = ["S..#", "##..", "...#", "..G."];
     dist = [0 - 1; 16];
     q: Deque<int> = Deque(zero_int);
@@ -645,7 +645,7 @@ def t057() {
     return dist[3 * 4 + 2];
 }
 
-// step 65: フィールドへの append、評価順序、ユーザークラスの append
+# step 65: フィールドへの append、評価順序、ユーザークラスの append
 class AppBox {
     a: [int];
     def __init__(self) { self.a = [1; 1]; }
@@ -685,8 +685,8 @@ def t060() {
     return r1 * 100 + r2 * 10 + bag.n;
 }
 
-// ジェネリックなクラスの中でも、[T] フィールドへ append できる
-// （実体化したクローン側で要素型つきに検査される）
+# ジェネリックなクラスの中でも、[T] フィールドへ append できる
+# （実体化したクローン側で要素型つきに検査される）
 class GBag<T> {
     a: [T];
     def __init__(self) { self.a = []; }
@@ -701,9 +701,9 @@ def t061() {
     return b.n() * 100 + b.get(0) * 10 + b.get(1);
 }
 
-// step 66: 矢印演算子は dunder プロトコルへの書き換え。
-// `q <- x` = __push_back__、`x <- q` = __pop_front__、
-// `x -> q` = __push_front__、`q -> x` = __pop_back__
+# step 66: 矢印演算子は dunder プロトコルへの書き換え。
+# `q <- x` = __push_back__、`x <- q` = __pop_front__、
+# `x -> q` = __push_front__、`q -> x` = __pop_back__
 def t062() {
     q: Deque<int> = Deque(zero_int);
     q <- 1;
@@ -716,7 +716,7 @@ def t062() {
 }
 
 def t063() {
-    // 矢印で書く幅優先探索（t057 と同じ迷路・同じ答え）
+    # 矢印で書く幅優先探索（t057 と同じ迷路・同じ答え）
     rows = ["S..#", "##..", "...#", "..G."];
     dist = [0 - 1; 16];
     q: Deque<int> = Deque(zero_int);
@@ -745,7 +745,7 @@ def t063() {
 }
 
 def t064() {
-    // push 系の矢印の値はコンテナ自身（dunder が self を返す）
+    # push 系の矢印の値はコンテナ自身（dunder が self を返す）
     q: Deque<int> = Deque(zero_int);
     r = (q <- 7);
     s = (8 -> q);
@@ -754,8 +754,8 @@ def t064() {
     return ok * 1000 + q[0] * 10 + q[1];
 }
 
-// dunder を自分で定義したクラスでも矢印が使える（プロトコルであって
-// Deque 専用の決め打ちではない）
+# dunder を自分で定義したクラスでも矢印が使える（プロトコルであって
+# Deque 専用の決め打ちではない）
 class ArrowSt {
     a: [int];
     n: int;
@@ -794,7 +794,7 @@ def t065() {
     return a * 100 + b * 10 + s.n;
 }
 
-// pop の代入先: 配列の要素・フィールド・__setitem__ を持つクラスへの添字
+# pop の代入先: 配列の要素・フィールド・__setitem__ を持つクラスへの添字
 class ArrowArr {
     a: [int];
     def __init__(self) { self.a = [0; 3]; }
@@ -820,7 +820,7 @@ def t066() {
 }
 
 def t067() {
-    // str の Deque でも矢印が使える
+    # str の Deque でも矢印が使える
     q: Deque<str> = Deque(zero_str);
     q <- "b";
     "a" -> q;
@@ -833,7 +833,7 @@ def t067() {
 }
 
 def t068() {
-    // コンテナが添字の先にある形（左辺が識別子でない矢印）
+    # コンテナが添字の先にある形（左辺が識別子でない矢印）
     qa: Deque<int> = Deque(zero_int);
     qb: Deque<int> = Deque(zero_int);
     qs = [qa, qb];
@@ -845,7 +845,7 @@ def t068() {
 }
 
 def t069() {
-    // 矢印で両端から 100 個入れ（倍増と巻き戻しをまたぐ）、前から drain
+    # 矢印で両端から 100 個入れ（倍増と巻き戻しをまたぐ）、前から drain
     q: Deque<int> = Deque(zero_int);
     i = 0;
     while (i < 50) { q <- i; i -> q; i = i + 1; }
@@ -866,8 +866,8 @@ class Cell<T> {
 }
 
 def t070() {
-    // step 70: 型パラメータ名 T とメンバ名 T は真理値リテラルと無関係に
-    // 従来どおり使え、式の位置の T / true はリテラルとして読める
+    # step 70: 型パラメータ名 T とメンバ名 T は真理値リテラルと無関係に
+    # 従来どおり使え、式の位置の T / true はリテラルとして読める
     c: Cell<bool> = Cell(F);
     o = NamedT(40);
     r = o.T;
@@ -876,13 +876,13 @@ def t070() {
 }
 
 def t071() {
-    // step 77: Pos2 リテラルとフィールド・添字読み
+    # step 77: Pos2 リテラルとフィールド・添字読み
     p = (3, 4);
     return p.x * 1000 + p.y * 100 + p[0] * 10 + p[1];
 }
 
 def t072() {
-    // step 77: Pos2 の要素ごとの演算（+ / - / スカラー倍）
+    # step 77: Pos2 の要素ごとの演算（+ / - / スカラー倍）
     a = (1, 2) + (10, 20);
     b = a - (1, 2);
     c = (1, 2) * 3;
@@ -890,7 +890,7 @@ def t072() {
 }
 
 def t073() {
-    // step 77: Pos2 の等価性と Dict のキーとしての読み書き
+    # step 77: Pos2 の等価性と Dict のキーとしての読み書き
     d: Dict<Pos2, int> = Dict(zero_int);
     d[(1, 2)] = 5;
     d[(1, 2)] = d[(1, 2)] + 3;
@@ -901,19 +901,19 @@ def t073() {
 }
 
 def t074() {
-    // step 77: Pos2 の __str__ は空白区切り
+    # step 77: Pos2 の __str__ は空白区切り
     if ((3, 5).__str__() == "3 5") { return 1; }
     return 0;
 }
 
 def t075() {
-    // step 77: Pos3 のリテラル・演算・添字
+    # step 77: Pos3 のリテラル・演算・添字
     q = (1, 2, 3) + (10, 20, 30);
     return q.x * 1000 + q.y * 100 + q.z * 10 + q[2];
 }
 
 def t076() {
-    // step 77: Pos3 の等価性と __str__
+    # step 77: Pos3 の等価性と __str__
     r = 0;
     if ((1, 2, 3) == (1, 2, 3) && (1, 2, 3) != (1, 2, 4)) { r = r + 1; }
     if ((1, 2, 3).__str__() == "1 2 3") { r = r + 10; }
@@ -921,13 +921,13 @@ def t076() {
 }
 
 def t077() {
-    // step 77: a[p] の読み（二次元配列への Pos 添字）
+    # step 77: a[p] の読み（二次元配列への Pos 添字）
     a = [[1, 2], [3, 4]];
     return a[(0, 1)] + a[(1, 0)] * 10;
 }
 
 def t078() {
-    // step 77: a[p] の代入（リテラルと変数の両方）
+    # step 77: a[p] の代入（リテラルと変数の両方）
     a = [[1, 2], [3, 4]];
     a[(1, 1)] = 99;
     p = (0, 1);
@@ -936,7 +936,7 @@ def t078() {
 }
 
 def t079() {
-    // step 77: a[p] の三次元版（読みと代入）
+    # step 77: a[p] の三次元版（読みと代入）
     b = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]];
     r = b[(1, 0, 1)];
     b[(0, 1, 0)] = 30;
@@ -944,8 +944,8 @@ def t079() {
 }
 
 def t080() {
-    // step 77: Pos リテラルを要素とする配列と、加算での隣接セル列挙
-    // （BFS の dirs イディオムの形）
+    # step 77: Pos リテラルを要素とする配列と、加算での隣接セル列挙
+    # （BFS の dirs イディオムの形）
     dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)];
     p = (5, 5);
     n1 = p + dirs[0];
@@ -953,7 +953,7 @@ def t080() {
     return n1.x * 1000 + n1.y * 100 + n2.x * 10 + n2.y;
 }
 
-// step 91: メソッドのオーバーロード（型違い・個数違い）
+# step 91: メソッドのオーバーロード（型違い・個数違い）
 class OvC {
     def m(self, x: int) -> int { return 10; }
     def m(self, x: str) -> int { return 20; }
@@ -961,7 +961,7 @@ class OvC {
 }
 def t081() { c = OvC(); return c.m(1) + c.m("a") + c.m(1, 2); }
 
-// step 91: __init__ のオーバーロードは引数で選ばれる
+# step 91: __init__ のオーバーロードは引数で選ばれる
 class OvP {
     x: int;
     def __init__(self, a: int) { self.x = a; }
@@ -969,23 +969,23 @@ class OvP {
 }
 def t082() { p = OvP(42); q = OvP("a"); return p.x + q.x; }
 
-// step 91: dunder（__add__）もオーバーロードできる
+# step 91: dunder（__add__）もオーバーロードできる
 class OvV {
     def __add__(self, o: int) -> int { return 100 + o; }
     def __add__(self, o: str) -> int { return 200; }
 }
 def t083() { v = OvV(); return (v + 1) + (v + "a"); }
 
-// step 91: ジェネリッククラスのメソッドのオーバーロードは、実体化
-// された型で解決される
+# step 91: ジェネリッククラスのメソッドのオーバーロードは、実体化
+# された型で解決される
 class OvBox<T> {
     def store(self, v: T) -> int { return 1; }
     def store(self, v: int) -> int { return 2; }
 }
 def t084() { b: OvBox<str> = OvBox(); return b.store("a") * 10 + b.store(3); }
 
-// step 91: テンプレート内では型変数同士でも別署名として共存し、
-// 実体化後の具体型で呼び分けられる
+# step 91: テンプレート内では型変数同士でも別署名として共存し、
+# 実体化後の具体型で呼び分けられる
 class OvPair<T, U> {
     def val(self, x: T) -> int { return 1; }
     def val(self, x: U) -> int { return 2; }
@@ -995,7 +995,7 @@ def t085() { p: OvPair<int, str> = OvPair(); return p.go(1, "a"); }
 def t086() { g = Grid96(); src = [[1, 2], [3, 4]]; g.rows = src; src[0][0] = 99; g.rows[1][1] = 44; return g.rows[0][0] * 1000 + src[1][1] * 10 + g.rows[1][1]; }
 def t087() { d: Dict<str, [int]> = Dict(zero_array); v = [10, 20]; d["k"] = v; v[0] = 99; got = d["k"]; got[1] = 88; return d["k"][0] * 100 + d["k"][1] * 10 + got[0]; }
 
-// step 98: フィールドで辿れる配列も借用できる
+# step 98: フィールドで辿れる配列も借用できる
 class Bag98 {
     rows: [[int]];
     vals: [int];
@@ -1003,7 +1003,7 @@ class Bag98 {
 }
 def t088() { b = Bag98([[1, 2], [3, 4]], [5, 6, 7]); for row in b.rows { row[0] = 99; } return b.rows[0][0] * 10 + b.rows[1][0]; }
 def t089() { b = Bag98([[1]], [5, 6, 7]); for x in b.vals { x = x * 2; } return b.vals[0] * 100 + b.vals[1] * 10 + b.vals[2]; }
-// ---- step 99: SegTree / LazySegTree ----
+# ---- step 99: SegTree / LazySegTree ----
 def seg_add(a: int, b: int) -> int { return a + b; }
 def seg_min(a: int, b: int) -> int { if (a < b) { return a; } return b; }
 def seg_max(a: int, b: int) -> int { if (a > b) { return a; } return b; }
@@ -1073,15 +1073,15 @@ def t095() {
     return r * 100 + u.all_prod().x;
 }
 
-// 差分テスト用の決定的疑似乱数（LCG）
+# 差分テスト用の決定的疑似乱数（LCG）
 seg_seed = 987654321;
 def seg_rnd(n: int) -> int {
     seg_seed = (seg_seed * 1103515245 + 12345) % 2147483648;
     return seg_seed % n;
 }
 
-// SegTree を素朴な配列実装と突き合わせる。折り畳みは素朴側も同じ
-// op / e で行う。不一致の数を返す（0 が正常。比較回数が不足したら 999）
+# SegTree を素朴な配列実装と突き合わせる。折り畳みは素朴側も同じ
+# op / e で行う。不一致の数を返す（0 が正常。比較回数が不足したら 999）
 def seg_diff(op: fn(int, int) -> int, e: int) -> int {
     n = 37;
     t = SegTree(n, e, op);
@@ -1120,7 +1120,7 @@ def t096() {
     return seg_diff(seg_add, 0) + seg_diff(seg_min, 1000000) + seg_diff(seg_max, -1000000);
 }
 
-// LazySegTree 区間 add・区間 max の差分
+# LazySegTree 区間 add・区間 max の差分
 def seg_diff_lazy_max() -> int {
     n = 33;
     act: Act<int, int> = Act(0, seg_add_map, seg_add);
@@ -1163,7 +1163,7 @@ def seg_diff_lazy_max() -> int {
     return bad;
 }
 
-// LazySegTree 区間 add・区間和（Pos2 で (合計, 長さ) を持つ）の差分
+# LazySegTree 区間 add・区間和（Pos2 で (合計, 長さ) を持つ）の差分
 def seg_diff_lazy_sum() -> int {
     n = 33;
     init = [Pos2(0, 1); n];
@@ -1210,7 +1210,7 @@ def t097() {
     return seg_diff_lazy_max() + seg_diff_lazy_sum();
 }
 
-// LazySegTree 区間代入の差分（区間 max と、Pos2 での区間和）
+# LazySegTree 区間代入の差分（区間 max と、Pos2 での区間和）
 def seg_diff_lazy_asg() -> int {
     n = 33;
     act: Act<int, int> = Act(-1, seg_asg_map, seg_asg_comp);
@@ -1298,7 +1298,7 @@ def t098() {
     return seg_diff_lazy_asg() + seg_diff_lazy_asg_sum();
 }
 
-// 非可換な演算（文字列連結）で prod の左から右への順序を固定する
+# 非可換な演算（文字列連結）で prod の左から右への順序を固定する
 def seg_cat(a: str, b: str) -> str { return a + b; }
 def t099() {
     t = SegTree(["a", "b", "c", "d"], "", seg_cat);
@@ -1312,7 +1312,7 @@ def t099() {
     return r;
 }
 
-// step 105: `**` は `__pow__` へディスパッチする
+# step 105: `**` は `__pow__` へディスパッチする
 class PowBox {
     v: int;
     def __init__(self, v: int) {
@@ -1329,7 +1329,7 @@ def t100() {
     return c.v;
 }
 
-// step 108: Dict の要素へのメソッド呼び出し（d[k].append(v) が届く）
+# step 108: Dict の要素へのメソッド呼び出し（d[k].append(v) が届く）
 def t101() {
     d: Dict<str, [int]> = Dict(zero_array);
     d["a"] = [1];
@@ -1382,7 +1382,7 @@ def t106() {
     return r;
 }
 
-// ---- step 120: DSU（prelude） ----
+# ---- step 120: DSU（prelude） ----
 def t107() {
     d = DSU(5);
     r = 0;
@@ -1417,17 +1417,17 @@ def t108() {
     return r;
 }
 
-// DSU の差分テスト用の決定的疑似乱数（LCG。seg 系と種を変える）
+# DSU の差分テスト用の決定的疑似乱数（LCG。seg 系と種を変える）
 dsu_seed = 555444333;
 def dsu_rnd(n: int) -> int {
     dsu_seed = (dsu_seed * 1103515245 + 12345) % 2147483648;
     return dsu_seed % n;
 }
 
-// DSU を愚直なラベル付けモデルと突き合わせる。モデルの union は
-// 片方のラベルを全要素に塗り直す。根の同一性は実装依存なので、
-// same の全ペア・size・groups（グループの並びと中身まで）で比較
-// する。不一致の数を返す（0 が正常。比較回数が不足したら 999）
+# DSU を愚直なラベル付けモデルと突き合わせる。モデルの union は
+# 片方のラベルを全要素に塗り直す。根の同一性は実装依存なので、
+# same の全ペア・size・groups（グループの並びと中身まで）で比較
+# する。不一致の数を返す（0 が正常。比較回数が不足したら 999）
 def dsu_diff(n: int, steps: int) -> int {
     d = DSU(n);
     lab = [0; n];
@@ -1461,7 +1461,7 @@ def dsu_diff(n: int, steps: int) -> int {
         }
         k = k + 1;
     }
-    // 全ペアの same と groups を最後に通しで比較する
+    # 全ペアの same と groups を最後に通しで比較する
     x = 0;
     while (x < n) {
         y = 0;
@@ -1497,7 +1497,7 @@ def t109() {
     return dsu_diff(40, 3000) + dsu_diff(7, 1500) + dsu_diff(1, 2000);
 }
 
-// ---- step 121: mint99 / mint17（prelude） ----
+# ---- step 121: mint99 / mint17（prelude） ----
 def t110() {
     r = 0;
     if (mint99(-1).val() == 998244352) { r = r + 1; }
@@ -1551,9 +1551,9 @@ def t111() {
     return r;
 }
 
-// mint の差分テスト用の決定的疑似乱数と、int だけで書いた参照モデル
-// （累乗は二分累乗、逆元は拡張ユークリッド。prelude のフェルマー
-// 小定理とは独立の計算で突き合わせる）
+# mint の差分テスト用の決定的疑似乱数と、int だけで書いた参照モデル
+# （累乗は二分累乗、逆元は拡張ユークリッド。prelude のフェルマー
+# 小定理とは独立の計算で突き合わせる）
 mint_seed = 987654321;
 def mint_rnd(n: int) -> int {
     mint_seed = (mint_seed * 1103515245 + 12345) % 2147483648;
@@ -1671,8 +1671,8 @@ def t112() {
     return mint99_diff(3000) + mint17_diff(3000);
 }
 
-// step 121 の境界（Luna レビュー P2 / P3）: int 最小値での正規化と、
-// 最小値の負の指数。期待値は Python の剰余・pow(a, -2**63, p) で確認
+# step 121 の境界（Luna レビュー P2 / P3）: int 最小値での正規化と、
+# 最小値の負の指数。期待値は Python の剰余・pow(a, -2**63, p) で確認
 def t113() {
     lo = -9223372036854775807 - 1;
     r = 0;
@@ -1683,9 +1683,9 @@ def t113() {
     return r;
 }
 
-// step 124: Heap<T>（最小ヒープ）
+# step 124: Heap<T>（最小ヒープ）
 def t114() {
-    // int の push / pop 順序（重複あり）。小さい順に全部出る
+    # int の push / pop 順序（重複あり）。小さい順に全部出る
     h = Heap<int>();
     xs = [5, 1, 4, 1, 5, 9, 2, 6, 3, 0];
     i = 0;
@@ -1696,8 +1696,8 @@ def t114() {
 }
 
 def t115() {
-    // Pos2 は辞書順: 第1成分が同点なら第2成分の小さい順。peek は
-    // 取り出さない
+    # Pos2 は辞書順: 第1成分が同点なら第2成分の小さい順。peek は
+    # 取り出さない
     h = Heap<Pos2>();
     h.push(Pos2(3, 9));
     h.push(Pos2(3, 2));
@@ -1716,7 +1716,7 @@ def t115() {
 }
 
 def t116() {
-    // push と pop の混在、len と __bool__ の遷移、空にした後の再利用
+    # push と pop の混在、len と __bool__ の遷移、空にした後の再利用
     h = Heap<int>();
     r = 0;
     if (h) { r = r + 1; }
@@ -1738,7 +1738,7 @@ def t116() {
 }
 
 def t117() {
-    // `<-`: pq <- x が push、x <- pq が pop（step 66 の dunder 配線）
+    # `<-`: pq <- x が push、x <- pq が pop（step 66 の dunder 配線）
     h = Heap<int>();
     h <- 4;
     h <- 1;
@@ -1751,8 +1751,8 @@ def t117() {
 }
 
 def t118() {
-    // 差分: 決定的シードのランダム列を全部 push して全部 pop した列が
-    // sorted() と一致する
+    # 差分: 決定的シードのランダム列を全部 push して全部 pop した列が
+    # sorted() と一致する
     h = Heap<int>();
     xs: [int] = [];
     s = 12345;
@@ -1778,8 +1778,8 @@ def t118() {
 }
 
 def t119() {
-    // 差分（混在操作）: 素朴なモデル（配列を線形走査して最小を抜く）と
-    // 各ステップで peek / pop / len が一致する
+    # 差分（混在操作）: 素朴なモデル（配列を線形走査して最小を抜く）と
+    # 各ステップで peek / pop / len が一致する
     h = Heap<int>();
     m: [int] = [];
     s = 999331;
@@ -1809,8 +1809,8 @@ def t119() {
 }
 
 def t120() {
-    // Dijkstra の差分: Heap を使う Dijkstra と素朴な O(n^2) Dijkstra で
-    // 距離が一致する（小さいランダムグラフ、決定的シード）
+    # Dijkstra の差分: Heap を使う Dijkstra と素朴な O(n^2) Dijkstra で
+    # 距離が一致する（小さいランダムグラフ、決定的シード）
     n = 12;
     g: [[Pos2]] = [];
     i = 0;
@@ -1882,7 +1882,7 @@ def t120() {
 }
 
 def t121() {
-    // str の Heap（辞書順）
+    # str の Heap（辞書順）
     h = Heap<str>();
     h.push("pear");
     h.push("apple");
@@ -1904,7 +1904,7 @@ class W {
 }
 
 def t122() {
-    // 自作クラス（__lt__ を持つ型）の Heap
+    # 自作クラス（__lt__ を持つ型）の Heap
     h = Heap<W>();
     h.push(W(3));
     h.push(W(1));
@@ -1912,8 +1912,8 @@ def t122() {
     return h.pop().v * 100 + h.pop().v * 10 + h.pop().v;
 }
 
-// ---- step 125: インスタンスの生成管理の回帰（解放が値の意味を
-// 変えないこと。解放そのものの確認は leakcheck / ASan 側） ----
+# ---- step 125: インスタンスの生成管理の回帰（解放が値の意味を
+# 変えないこと。解放そのものの確認は leakcheck / ASan 側） ----
 
 class G125 {
     v: int;
@@ -1925,7 +1925,7 @@ class G125 {
 }
 
 def t123() {
-    // 別名束縛の後に元の変数を付け替えても、別名は旧い値を指す
+    # 別名束縛の後に元の変数を付け替えても、別名は旧い値を指す
     x = G125(42);
     y = x;
     x = G125(1);
@@ -1939,8 +1939,8 @@ class Box125 {
 }
 
 def t124() {
-    // 保持するメソッドへ渡した値は、呼び出し側の付け替えで
-    // 解放されない
+    # 保持するメソッドへ渡した値は、呼び出し側の付け替えで
+    # 解放されない
     b = Box125();
     x = G125(42);
     b.store(x);
@@ -1956,15 +1956,15 @@ class Pub125 {
 }
 
 def t125() {
-    // __init__ が self を公開するクラスの構築値は生成扱いされず、
-    // 付け替えでも解放されない
+    # __init__ が self を公開するクラスの構築値は生成扱いされず、
+    # 付け替えでも解放されない
     p = Pub125(42);
     p = Pub125(1);
     return g125reg[0].v * 100 + g125reg[1].v;
 }
 
 def t126() {
-    // identity（self を返すメソッド）の結果は生成ではない
+    # identity（self を返すメソッド）の結果は生成ではない
     x = G125(42);
     y = x.identity();
     x = G125(1);
@@ -1972,8 +1972,8 @@ def t126() {
 }
 
 def t127() {
-    // 派生アドレス（&x.f / &x.a[i]）が外へ出たら付け替えで
-    // 解放されない
+    # 派生アドレス（&x.f / &x.a[i]）が外へ出たら付け替えで
+    # 解放されない
     x = G125(42);
     p = &x.v;
     x = G125(1);
@@ -1983,8 +1983,8 @@ def t127() {
 }
 
 def t128() {
-    // a.child = b の後に a がスコープ終了で解放されても、
-    // クラス型フィールドの b は深く解放されない
+    # a.child = b の後に a がスコープ終了で解放されても、
+    # クラス型フィールドの b は深く解放されない
     b = G125(42);
     r = 0;
     {
@@ -1996,7 +1996,7 @@ def t128() {
 }
 
 def t129() {
-    // 生成の付け替えループと Deque の出し入れ（BFS の形の縮小版）
+    # 生成の付け替えループと Deque の出し入れ（BFS の形の縮小版）
     q = Deque<Pos2>();
     q <- (0, 0);
     acc = 0;
@@ -2012,7 +2012,7 @@ def t129() {
 }
 
 def t130() {
-    // [fill; n] の共有 fill は、作った文の後で読んでも生きている
+    # [fill; n] の共有 fill は、作った文の後で読んでも生きている
     acc = 0;
     i = 0;
     while (i < 100) {
@@ -2024,8 +2024,8 @@ def t130() {
 }
 
 def t131() {
-    // returns_owned なメソッドの結果の付け替えと、捨てられる
-    // 一時値（レシーバ位置・引数位置）
+    # returns_owned なメソッドの結果の付け替えと、捨てられる
+    # 一時値（レシーバ位置・引数位置）
     x = G125(1);
     acc = 0;
     i = 0;
@@ -2037,8 +2037,8 @@ def t131() {
     return acc + x.v;
 }
 
-// ---- step 125 修正ラウンド: fill の格納扱い・連鎖比較の退避束縛・
-// 別名と return 移転の固定 ----
+# ---- step 125 修正ラウンド: fill の格納扱い・連鎖比較の退避束縛・
+# 別名と return 移転の固定 ----
 
 class F125 {
     v: int;
@@ -2052,14 +2052,14 @@ def f125_build() -> [F125] {
 }
 
 def t132() {
-    // [fill; n] の fill は全スロットで共有される格納。fill を作った
-    // 保持変数が関数終了で死んでも、配列の要素は生きている
+    # [fill; n] の fill は全スロットで共有される格納。fill を作った
+    # 保持変数が関数終了で死んでも、配列の要素は生きている
     a = f125_build();
     return a[0].v + a[1].v + a[2].v;
 }
 
 def t133() {
-    // 同じ形で、保持変数がブロック終了で死ぬ場合
+    # 同じ形で、保持変数がブロック終了で死ぬ場合
     a: [F125] = [F125(0); 1];
     {
         x = F125(5);
@@ -2075,9 +2075,9 @@ def f125_alias() -> F125 {
 }
 
 def t134() {
-    // 別名束縛のある名前付きローカルの return（p1 の形）。要約側は
-    // owned と言い、生成側は移転を取らずフラグを落とす。解放は
-    // 呼び出し側の所有でちょうど1回だけ起きる
+    # 別名束縛のある名前付きローカルの return（p1 の形）。要約側は
+    # owned と言い、生成側は移転を取らずフラグを落とす。解放は
+    # 呼び出し側の所有でちょうど1回だけ起きる
     c = f125_alias();
     d = f125_alias();
     return c.v * 100 + d.v;
@@ -2089,8 +2089,8 @@ def f125_make() -> F125 {
 }
 
 def t135() {
-    // 名前付きローカルの return 移転（p2 の形）。callee はスロットを
-    // 空にして返し、呼び出し側が所有して解放する（二重解放なし）
+    # 名前付きローカルの return 移転（p2 の形）。callee はスロットを
+    # 空にして返し、呼び出し側が所有して解放する（二重解放なし）
     c = f125_make();
     d = f125_make();
     return c.v * 100 + d.v;
@@ -2106,9 +2106,9 @@ def f125_fillret() -> F125 {
 }
 
 def t136() {
-    // fill で格納された候補は returns_owned にならない（配列が
-    // グローバルへ逃げているため、戻り値を呼び出し側が解放すると
-    // 配列側が宙に浮く）
+    # fill で格納された候補は returns_owned にならない（配列が
+    # グローバルへ逃げているため、戻り値を呼び出し側が解放すると
+    # 配列側が宙に浮く）
     r = 0;
     {
         c = f125_fillret();
@@ -2129,9 +2129,9 @@ class R125 {
 }
 
 def t137() {
-    // 連鎖比較の中間オペランドは退避束縛を経て、保持する演算子の
-    // 引数へ流れる。退避が透過と誤判定されると付け替えで解放
-    // されてしまう
+    # 連鎖比較の中間オペランドは退避束縛を経て、保持する演算子の
+    # 引数へ流れる。退避が透過と誤判定されると付け替えで解放
+    # されてしまう
     base = g125sink.len;
     lo = R125(1);
     mid = R125(5);
@@ -2151,8 +2151,8 @@ def f125_check2(a: R125, o: R125, b: R125) -> bool {
 }
 
 def t138() {
-    // 同じ流れが関数の引数要約を通る形: 連鎖比較の中で引数が
-    // 保持される場合、呼び出し側でも引数はエスケープ扱いになる
+    # 同じ流れが関数の引数要約を通る形: 連鎖比較の中で引数が
+    # 保持される場合、呼び出し側でも引数はエスケープ扱いになる
     base = g125sink.len;
     lo = R125(1);
     mid = R125(5);
@@ -2174,7 +2174,7 @@ def f125_make2() -> R125 {
 }
 
 def t139() {
-    // 連鎖比較の中で保持された候補は returns_owned にならない
+    # 連鎖比較の中で保持された候補は returns_owned にならない
     base = g125sink.len;
     c = f125_make2();
     r = c.v;
@@ -2186,10 +2186,10 @@ g125lamreg: [F125] = [];
 g125lam: F125 = F125(0);
 
 def t140() {
-    // ラムダ本体からのグローバル参照も単一アクセス解析に数え
-    // られる。数えられないと、トップレベル側でそのグローバルが
-    // 所有扱いされ、ラムダが保持した旧い値が付け替えで解放
-    // されてしまう
+    # ラムダ本体からのグローバル参照も単一アクセス解析に数え
+    # られる。数えられないと、トップレベル側でそのグローバルが
+    # 所有扱いされ、ラムダが保持した旧い値が付け替えで解放
+    # されてしまう
     f = fn() -> int {
         g125lamreg.append(g125lam);
         return 0;
@@ -2211,9 +2211,9 @@ class Gen125<T> {
 }
 
 def t141() {
-    // ジェネリッククラスの構築でも __init__ の保持要約が効く
-    // （実体化された __init__ が解決され、その param_escape で
-    // コンストラクタの門が判定される）
+    # ジェネリッククラスの構築でも __init__ の保持要約が効く
+    # （実体化された __init__ が解決され、その param_escape で
+    # コンストラクタの門が判定される）
     x = Gen125<int>(42);
     x = Gen125<int>(1);
     return g125greg[0].v * 100 + g125greg[1].v;
@@ -2227,8 +2227,8 @@ def f125_putfill(p: F125) {
 }
 
 def t142() {
-    // 引数が fill 経由で格納される場合も、引数の保持要約に
-    // エスケープとして現れる（呼び出し側は実引数を所有し続けない）
+    # 引数が fill 経由で格納される場合も、引数の保持要約に
+    # エスケープとして現れる（呼び出し側は実引数を所有し続けない）
     x = F125(5);
     f125_putfill(x);
     x = F125(1);
@@ -2236,9 +2236,9 @@ def t142() {
 }
 
 def f125_churn() {
-    // 解放されたチャンクが再利用されるよう、同サイズの生成を
-    // 作っては付け替える。解放後使用があると、保持したはずの
-    // 値がこちらの値で上書きされて見える
+    # 解放されたチャンクが再利用されるよう、同サイズの生成を
+    # 作っては付け替える。解放後使用があると、保持したはずの
+    # 値がこちらの値で上書きされて見える
     i@20: tmp = F125(1000 + i);
 }
 
@@ -2249,10 +2249,10 @@ def f125_build_assign_fill() -> [F125] {
 }
 
 def t143() {
-    // fill が代入式で新規生成を束縛する形（ラウンド2 の p4a）。
-    // 束縛された生成は fill への格納でエスケープしなければなら
-    // ない。格納が見えないと、build 終了時の x の死亡処理で
-    // 解放され、配列が解放済みを参照する
+    # fill が代入式で新規生成を束縛する形（ラウンド2 の p4a）。
+    # 束縛された生成は fill への格納でエスケープしなければなら
+    # ない。格納が見えないと、build 終了時の x の死亡処理で
+    # 解放され、配列が解放済みを参照する
     a = f125_build_assign_fill();
     f125_churn();
     return a[0].v + a[1].v;
@@ -2265,8 +2265,8 @@ def f125_build_self_fill() -> [F125] {
 }
 
 def t144() {
-    // fill が自分自身への束縛式の形。素読みの自己束縛例外は
-    // 束縛そのものの話で、fill への格納は別途エスケープになる
+    # fill が自分自身への束縛式の形。素読みの自己束縛例外は
+    # 束縛そのものの話で、fill への格納は別途エスケープになる
     a = f125_build_self_fill();
     f125_churn();
     return a[0].v + a[1].v;
@@ -2280,8 +2280,8 @@ def f125_build_nested_fill() -> [F125] {
 }
 
 def t145() {
-    // fill が入れ子の束縛式の形。内側の束縛が作った生成が、
-    // 外側の束縛を経て fill へ届く
+    # fill が入れ子の束縛式の形。内側の束縛が作った生成が、
+    # 外側の束縛を経て fill へ届く
     a = f125_build_nested_fill();
     f125_churn();
     return a[0].v + a[1].v;
@@ -2298,8 +2298,8 @@ def f125_build_owned_fill() -> [F125] {
 }
 
 def t146() {
-    // fill が returns_owned 呼び出しの結果を束縛する形。束縛
-    // された生成は fill への格納でエスケープする
+    # fill が returns_owned 呼び出しの結果を束縛する形。束縛
+    # された生成は fill への格納でエスケープする
     a = f125_build_owned_fill();
     f125_churn();
     return a[0].v + a[1].v;
@@ -2312,7 +2312,7 @@ def f125_build_assign_elem() -> [F125] {
 }
 
 def t147() {
-    // 配列リテラルの要素が束縛式の形（fill と同じ格納位置）
+    # 配列リテラルの要素が束縛式の形（fill と同じ格納位置）
     a = f125_build_assign_elem();
     f125_churn();
     return a[0].v + a[1].v;
@@ -2326,7 +2326,7 @@ def f125_build_assign_append() -> [F125] {
 }
 
 def t148() {
-    // append の引数が束縛式の形
+    # append の引数が束縛式の形
     a = f125_build_assign_append();
     f125_churn();
     return a[0].v;
@@ -2339,8 +2339,8 @@ def f125_build_assign_bind() -> F125 {
 }
 
 def t149() {
-    // 右辺が束縛式の束縛。届いた生成は y へ別名として入り、
-    // x の死亡処理では解放されない
+    # 右辺が束縛式の束縛。届いた生成は y へ別名として入り、
+    # x の死亡処理では解放されない
     c = f125_build_assign_bind();
     f125_churn();
     return c.v;
@@ -2352,7 +2352,7 @@ def f125_build_assign_return() -> F125 {
 }
 
 def t150() {
-    // return の子が束縛式の形。届いた生成は呼び出し側へ渡る
+    # return の子が束縛式の形。届いた生成は呼び出し側へ渡る
     c = f125_build_assign_return();
     f125_churn();
     return c.v;
@@ -2372,7 +2372,7 @@ def f125_build_assign_field() -> B125 {
 }
 
 def t151() {
-    // フィールド格納の右辺が束縛式の形
+    # フィールド格納の右辺が束縛式の形
     b = f125_build_assign_field();
     f125_churn();
     return b.f.v;
@@ -2386,7 +2386,7 @@ def f125_build_assign_arg() -> B125 {
 }
 
 def t152() {
-    // 保持するメソッドの引数が束縛式の形
+    # 保持するメソッドの引数が束縛式の形
     b = f125_build_assign_arg();
     f125_churn();
     return b.f.v;
@@ -2404,7 +2404,7 @@ def f125_build_assign_dict() -> Dict<int, F125> {
 }
 
 def t153() {
-    // Dict への格納（__setitem__ 書き換え経由）が束縛式の形
+    # Dict への格納（__setitem__ 書き換え経由）が束縛式の形
     d = f125_build_assign_dict();
     f125_churn();
     return d[1].v;
@@ -2418,7 +2418,7 @@ def f125_build_assign_arrow() -> Deque<F125> {
 }
 
 def t154() {
-    // 矢印（__push_back__ 書き換え経由）の値が束縛式の形
+    # 矢印（__push_back__ 書き換え経由）の値が束縛式の形
     q = f125_build_assign_arrow();
     f125_churn();
     v <- q;
@@ -2442,9 +2442,9 @@ def f125_build_assign_arrow2() -> S125 {
 }
 
 def t155() {
-    // 同じ矢印でも、書き換え後の呼び出しノードは args と
-    // right_child の両方から同じ束縛に届く。束縛記録が複数
-    // できても、エスケープの印は全件に付かなければならない
+    # 同じ矢印でも、書き換え後の呼び出しノードは args と
+    # right_child の両方から同じ束縛に届く。束縛記録が複数
+    # できても、エスケープの印は全件に付かなければならない
     s = f125_build_assign_arrow2();
     f125_churn();
     return s.a[0].v;
@@ -2458,7 +2458,7 @@ def f125_setg() {
 }
 
 def t156() {
-    // グローバル格納の右辺が束縛式の形
+    # グローバル格納の右辺が束縛式の形
     f125_setg();
     f125_churn();
     return g125store.v;
@@ -2478,7 +2478,7 @@ def f125_build_assign_receiver() -> [H125] {
 }
 
 def t157() {
-    // self を保持するメソッドのレシーバが束縛式の形
+    # self を保持するメソッドのレシーバが束縛式の形
     a = f125_build_assign_receiver();
     i@20: tmp = H125(1000 + i);
     return a[0].v;
@@ -2492,13 +2492,13 @@ def f125_build_assign_index() -> [F125] {
 }
 
 def t158() {
-    // 添え字格納の右辺が束縛式の形
+    # 添え字格納の右辺が束縛式の形
     a = f125_build_assign_index();
     f125_churn();
     return a[0].v + a[1].v;
 }
 
-// ---- step 126: 場所の置換ドロップ（126a）と Dict append 融合（126b） ----
+# ---- step 126: 場所の置換ドロップ（126a）と Dict append 融合（126b） ----
 
 class B126 {
     f: [int];
@@ -2508,8 +2508,8 @@ class B126 {
 }
 
 def t159() {
-    // Dict スロットの上書きで追い出される旧値が落ちる（126a）。
-    // 漏れ自体は test.sh の one_leak_test が上限付きで見る
+    # Dict スロットの上書きで追い出される旧値が落ちる（126a）。
+    # 漏れ自体は test.sh の one_leak_test が上限付きで見る
     d = Dict<str, [int]>(fn() -> [int] { return []; });
     i@100:
         d["k"] = [i; 3];
@@ -2517,7 +2517,7 @@ def t159() {
 }
 
 def t160() {
-    // フィールドの上書きで追い出される旧値が落ちる（126a）
+    # フィールドの上書きで追い出される旧値が落ちる（126a）
     b = B126();
     i@100:
         b.f = [i; 2];
@@ -2525,7 +2525,7 @@ def t160() {
 }
 
 def t161() {
-    // 自己代入で壊れない（126a）: フィールドと Dict スロット
+    # 自己代入で壊れない（126a）: フィールドと Dict スロット
     b = B126();
     b.f = [1, 2, 3];
     i@50:
@@ -2549,8 +2549,8 @@ class H126 {
 }
 
 def t162() {
-    // フィールドの配列への append の成長で旧バッキングが
-    // 落ちる（126a。Heap の伸長と同じ形）
+    # フィールドの配列への append の成長で旧バッキングが
+    # 落ちる（126a。Heap の伸長と同じ形）
     h = H126();
     h.grow(1000);
     s = 0;
@@ -2560,8 +2560,8 @@ def t162() {
 }
 
 def t163() {
-    // 一時配列（getitem のコピー）からの要素束縛で一時値が
-    // 落ちる（126a の hoist 切り分け）
+    # 一時配列（getitem のコピー）からの要素束縛で一時値が
+    # 落ちる（126a の hoist 切り分け）
     d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; });
     i@100:
         d["k"].append((i, i * 2));
@@ -2595,17 +2595,17 @@ def f126_outer() -> O126 {
 }
 
 def t164() {
-    // 一時オブジェクトからのフィールド読み（126a）: クラス
-    // 参照・スカラー・配列（複製）とも、結果を確保すれば
-    // 基底を生かし続けなくてよい
+    # 一時オブジェクトからのフィールド読み（126a）: クラス
+    # 参照・スカラー・配列（複製）とも、結果を確保すれば
+    # 基底を生かし続けなくてよい
     p = f126_outer().inst;
     a = f126_outer().arr;
     return p.v * 1000 + f126_outer().n * 10 + a[1];
 }
 
 def t165() {
-    // 値セマンティクスの不変条件: 読み出したコピーを書き換
-    // えても格納値は変わらない。融合 append の後も同じ
+    # 値セマンティクスの不変条件: 読み出したコピーを書き換
+    # えても格納値は変わらない。融合 append の後も同じ
     d = Dict<str, [int]>(fn() -> [int] { return []; });
     j@5:
         d["k"].append(j);
@@ -2616,8 +2616,8 @@ def t165() {
 }
 
 def t166() {
-    // イテレータの捕捉: 要素の __iter__ は従来形（コピーの
-    // 上）で得るため、後の append は反復に見えない
+    # イテレータの捕捉: 要素の __iter__ は従来形（コピーの
+    # 上）で得るため、後の append は反復に見えない
     d = Dict<str, [int]>(fn() -> [int] { return []; });
     j@3:
         d["k"].append(j + 1);
@@ -2638,16 +2638,16 @@ def f126_side() -> int {
 }
 
 def t167() {
-    // 融合のゲート: 引数の中の呼び出しが同じキーへ書く形は
-    // 従来形（スナップショット→公開）になる。[0] へ 1 が
-    // 入ってから 2 が公開されるのではなく、[0, 2] になる
+    # 融合のゲート: 引数の中の呼び出しが同じキーへ書く形は
+    # 従来形（スナップショット→公開）になる。[0] へ 1 が
+    # 入ってから 2 が公開されるのではなく、[0, 2] になる
     g126["k"] = [0];
     g126["k"].append(f126_side());
     return g126["k"].len * 100 + g126["k"][0] * 10 + g126["k"][1];
 }
 
 def t168() {
-    // 融合: ミス＋工場と複数キー
+    # 融合: ミス＋工場と複数キー
     d = Dict<str, [int]>(fn() -> [int] { return [7]; });
     d["a"].append(1);
     d["b"].append(2);
@@ -2660,8 +2660,8 @@ def f126_inner() -> Dict<str, [int]> {
 }
 
 def t169() {
-    // 融合: 入れ子の Dict の要素への append と、戻り値
-    // （新しい長さ）
+    # 融合: 入れ子の Dict の要素への append と、戻り値
+    # （新しい長さ）
     d = Dict<str, Dict<str, [int]>>(f126_inner);
     n = d["a"]["b"].append(5);
     m = d["a"]["b"].append(6);
@@ -2669,8 +2669,8 @@ def t169() {
 }
 
 def t170() {
-    // 借用ループの本体でのフィールド付け替え・append は
-    // ピンの対象（反復が読んでいるブロックを解放しない）
+    # 借用ループの本体でのフィールド付け替え・append は
+    # ピンの対象（反復が読んでいるブロックを解放しない）
     b = B126();
     b.f = [1, 2, 3];
     s = 0;
@@ -2697,8 +2697,8 @@ def f126_mk() -> [Pos2] {
 }
 
 def t171() {
-    // 安全添え字の一時基底（ヒット・ミス・負の添え字と
-    // bool 形）
+    # 安全添え字の一時基底（ヒット・ミス・負の添え字と
+    # bool 形）
     r = 0;
     if (f126_mk()?[1] == (20, 2)) {
         r += 1;
@@ -2717,7 +2717,7 @@ def t171() {
 }
 
 def t172() {
-    // [char] 値への融合 append（要素サイズ1バイトの形）
+    # [char] 値への融合 append（要素サイズ1バイトの形）
     d = Dict<str, [char]>(fn() -> [char] { return []; });
     d["k"].append(97);
     d["k"].append(98);
@@ -2727,15 +2727,15 @@ def t172() {
 g126box = B126();
 
 def t173() {
-    // グローバルオブジェクトのフィールド上書き（126a）
+    # グローバルオブジェクトのフィールド上書き（126a）
     i@50:
         g126box.f = [i; 2];
     return g126box.f.len * 100 + g126box.f[0];
 }
 
 def t174() {
-    // 融合の引数が配列リテラルの中の構築（自明な __init__）
-    // でも効き、値が正しい
+    # 融合の引数が配列リテラルの中の構築（自明な __init__）
+    # でも効き、値が正しい
     d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; });
     i@50:
         d["k"].append((i, i + 1));

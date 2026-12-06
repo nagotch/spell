@@ -527,7 +527,7 @@ if len(errs) == 2:
 # 日本語コメントを含む行で列がずれないかを確認する
 SEM_URI = "file:///tmp/spell_lsp_semantic.sp"
 SEM_PROGRAM = (
-    "// 色見本プログラム (TODO: 比較用)\n"
+    "# 色見本プログラム (TODO: 比較用)\n"
     "/* 対応する Python と同じ意味です */\n"
     "\n"
     "class Point:\n"
@@ -628,8 +628,8 @@ check("意味ハイライト: データは5の倍数", len(sem_data) % 5 == 0 an
       "len=%d" % len(sem_data))
 sem_tokens = decode_sem_tokens(sem_data, SEM_PROGRAM)
 t0 = sem_tokens[0] if sem_tokens else {}
-check("意味ハイライト: 1行目はコメント全体（日本語でも長さ23＝バイト数でない）",
-      t0.get("type") == "comment" and t0.get("line") == 0 and t0.get("char") == 0 and t0.get("len") == 23,
+check("意味ハイライト: 1行目はコメント全体（日本語でも長さ22＝バイト数でない）",
+      t0.get("type") == "comment" and t0.get("line") == 0 and t0.get("char") == 0 and t0.get("len") == 22,
       json.dumps(t0, ensure_ascii=False))
 t1 = sem_tokens[1] if len(sem_tokens) > 1 else {}
 check("意味ハイライト: 2行目はブロックコメント全体（長さ25）",
@@ -981,7 +981,7 @@ check("交渉: [utf-32, utf-8] は対応する最初の utf-8",
 U8_URI = "file:///tmp/spell_lsp_utf8.sp"
 U8_PROGRAM = (
     "def main():\n"
-    "    // コメント🎉\n"
+    "    # コメント🎉\n"
     "    x = 1 /* 複数行\n"
     "       続き */\n"
     "    return x\n"
@@ -1015,7 +1015,7 @@ def decode_sem_tokens_bytes(data, text):
 u8_tokens = decode_sem_tokens_bytes(resp.get("result", {}).get("data", []), U8_PROGRAM)
 u8_comments = [(t["line"], t["char"], t["len"], t["text"]) for t in u8_tokens if t["type"] == "comment"]
 check("utf-8: コメントはバイト単位で分割・長さが返る",
-      u8_comments == [(1, 4, 19, "// コメント🎉"), (2, 10, 12, "/* 複数行"), (3, 0, 16, "       続き */")],
+      u8_comments == [(1, 4, 18, "# コメント🎉"), (2, 10, 12, "/* 複数行"), (3, 0, 16, "       続き */")],
       json.dumps(u8_comments, ensure_ascii=False))
 check("utf-8: 変数 x の位置もバイト単位（line=2, char=4 / line=4, char=11）",
       sem_find(u8_tokens, 2, "x", "variable") is not None

@@ -42,7 +42,9 @@ Token* tokenize(char* s) {
             continue;
         }
 
-        if ((*endptr)[1] != '\0' && !memcmp(*endptr, "//", 2)) {
+        // 行コメント（step 149）: `#` から行末まで。文字列の外なら
+        // 行頭・行の途中を問わない（Python 式）
+        if (**endptr == '#') {
             while (**endptr != '\n' && **endptr != '\0') {
                 (*endptr)++;
             }
@@ -112,8 +114,9 @@ Token* tokenize(char* s) {
             "@",
             "^",
             "?",
-            // 借用引数の記号形（step 106）: 引数名の前置でのみ意味を持つ
-            "#",
+            // 借用引数の記号形（step 106、step 149 で `#` から変更）:
+            // 引数名の前置でのみ意味を持つ
+            "$",
         };
         size_t targets_size = sizeof(targets) / sizeof(targets[0]);
         for (int i = 0; i < targets_size; i++) {
