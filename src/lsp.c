@@ -2010,9 +2010,23 @@ static void unused_record_bind(UndefCtx* ctx, Node* v, bool is_loop) {
     unused_binds = b;
 }
 
+// 文脈がその名前を束縛しているか（step 144 の束縛情報で判定する。
+// 引数や `_` 始まりの名前など、警告対象として記録されない束縛も含む）
+static bool undef_ctx_has_name(UndefCtx* ctx, const char* name, int len) {
+    for (long i = 0; i < ctx->nnames; i++) {
+        if (ctx->name_lens[i] == len && !memcmp(ctx->names[i], name, (size_t)len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // 変数ノードの出現を、記録済みの束縛へ対応づける。捕捉変数は
 // step 144 の照合と同じく、内側の文脈から順に名前で探し、
-// 無ければグローバルを探す
+// 無ければグローバルを探す。ただし、外側の文脈に同名の束縛が
+// あれば（引数や `_` 始まりなど警告対象でない束縛でも）捕捉は
+// その束縛を指すので、そこで探索を止め、無関係な同名グローバル
+// へフォールバックしない
 static UnusedBind* unused_find_var(UndefCtx* ctx, Node* v) {
     if (!v || !v->name) {
         return NULL;
@@ -2036,12 +2050,16 @@ static UnusedBind* unused_find_var(UndefCtx* ctx, Node* v) {
     }
     if (v->kind == ND_CAPVAR) {
         for (UndefCtx* c = ctx; c; c = c->outer) {
+            if (!undef_ctx_has_name(c, v->name, v->len)) {
+                continue;
+            }
             for (UnusedBind* b = unused_binds; b; b = b->next) {
                 if (b->ctx == c && b->name_len == v->len
                         && !memcmp(b->name, v->name, (size_t)v->len)) {
                     return b;
                 }
             }
+            return NULL; // この文脈の束縛が捕捉先。警告対象でなくても止める
         }
         for (UnusedBind* b = unused_binds; b; b = b->next) {
             if (!b->ctx && b->name_len == v->len

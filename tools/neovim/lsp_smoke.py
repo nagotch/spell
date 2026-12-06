@@ -858,6 +858,47 @@ diags = wait_diagnostics()
 check("didChange（複合代入の対象・書き戻しループ変数）: 診断ゼロ",
       diags == [], json.dumps(diags, ensure_ascii=False))
 
+# 5.22 未使用警告の捕捉の対応づけ（step 148 修正）: ラムダが捕捉する
+# のが関数の同名引数の場合、捕捉は引数を指すので、無関係な同名
+# グローバルは「使用済み」にならず警告が出る。逆に、グローバルを
+# 本当に捕捉している場合は警告は出ない
+CAPTURE_PARAM_SHADOW_PROGRAM = (
+    "x = 1\n"
+    "def f(x: int) -> int:\n"
+    "    g = fn() -> int { return x }\n"
+    "    return g()\n"
+    "print(f(2))\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 39},
+                 "contentChanges": [{"text": CAPTURE_PARAM_SHADOW_PROGRAM}]}})
+diags = wait_diagnostics()
+warn_diags = [d for d in diags if "は使われていません" in d["message"]]
+check("didChange（引数に遮られたグローバル）: 未使用警告1件",
+      len(diags) == 1 and len(warn_diags) == 1, json.dumps(diags, ensure_ascii=False))
+if len(warn_diags) == 1:
+    d = warn_diags[0]
+    check("引数に遮られたグローバル: severity は Warning(2)", d.get("severity") == 2,
+          json.dumps(d, ensure_ascii=False))
+    r = d["range"]
+    check("引数に遮られたグローバル: 位置はグローバルの束縛（line=0, char=0-1）",
+          r["start"] == {"line": 0, "character": 0} and r["end"] == {"line": 0, "character": 1},
+          json.dumps(r))
+
+CAPTURE_GLOBAL_PROGRAM = (
+    "x = 1\n"
+    "def f(a: int) -> int:\n"
+    "    g = fn() -> int { return x }\n"
+    "    return g() + a\n"
+    "print(f(2))\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 40},
+                 "contentChanges": [{"text": CAPTURE_GLOBAL_PROGRAM}]}})
+diags = wait_diagnostics()
+check("didChange（グローバルを本当に捕捉）: 診断ゼロ",
+      diags == [], json.dumps(diags, ensure_ascii=False))
+
 # 6. didClose: 空の診断が送られて消える
 send({"jsonrpc": "2.0", "method": "textDocument/didClose",
       "params": {"textDocument": {"uri": URI}}})
