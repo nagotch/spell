@@ -200,9 +200,10 @@ a! b!</pre>
 <table>
   <tr><th>分類</th><th>演算子</th><th>備考</th></tr>
   <tr><td>算術</td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code> <code>**</code></td><td><code>/</code> は床除算、<code>%</code> は除数と同じ符号の剰余（Python 式）。<code>**</code> は冪乗で、クラスは <code>__pow__</code> へ展開される。型ごとの意味はダンダーメソッドで定義される</td></tr>
+  <tr><td>分数</td><td><code>//</code></td><td>有理数を作る演算子。<code>x // y</code> は <code>frac(x) / frac(y)</code> と等価で、結果は <a href="lib/frac.html"><code>frac</code></a>。優先順位は <code>*</code> や <code>/</code> と同じ（左結合）。被演算子は <code>int</code> と <code>frac</code> だけ。<code>int / int</code> は整数除算のまま</td></tr>
   <tr><td>比較</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code></td><td>連鎖できる（<code>0 &lt; x &lt; 10</code>）。中間の値は1回だけ評価される。配列と <code>str</code> に <code>&lt;</code> 系はない</td></tr>
   <tr><td>論理</td><td><code>&amp;&amp;</code> <code>||</code> <code>!</code></td><td><code>&amp;&amp;</code> と <code>||</code> は短絡評価。<code>!</code> は否定。英字形 <code>and</code> / <code>or</code> / <code>not</code> もあり、意味も優先順位も記号形と完全に同じ（混在可）</td></tr>
-  <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可</td></tr>
+  <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可</td></tr>
   <tr><td>増減</td><td><code>++</code> <code>--</code></td><td>後置のみ。<code>x++</code> は <code>x += 1</code> と同じで、式の値は代入後の値</td></tr>
   <tr><td>範囲</td><td><code>..</code> <code>..=</code></td><td><code>a..b</code> は半開、<code>a..=b</code> は終端を含む。降順も可（<a href="#s10">§10</a>）</td></tr>
   <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。0引数メソッドは括弧を省略できる</td></tr>
@@ -1436,6 +1437,7 @@ false 0</pre>
   <tr><td><a href="lib/filedata.html"><code>FileData</code></a></td><td><code>read_file</code> の結果（<code>ok</code> と <code>text</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/mint99.html"><code>mint99</code></a></td><td>法 998244353 の剰余クラス（int との混合演算は両方向とも可。割り算は逆元との積で、0 で割ると実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/mint17.html"><code>mint17</code></a></td><td>法 1000000007 の剰余クラス（mint99 と同型で、法だけが違う。法の違う値同士の演算は型エラー）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/frac.html"><code>frac</code></a></td><td>有理数（常に既約に正規化。int との混合演算は両方向とも可。桁あふれは実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/pos2.html"><code>Pos2</code></a></td><td>二次元座標（<code>x</code>、<code>y</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/pos3.html"><code>Pos3</code></a></td><td>三次元座標（<code>x</code>、<code>y</code>、<code>z</code>）</td><td><a href="#s11">§11</a></td></tr>
 </table>
@@ -1450,6 +1452,7 @@ false 0</pre>
   <tr><td><a href="lib/zero_pos3.html"><code>zero_pos3() -&gt; Pos3</code></a></td><td>初期値ファクトリ（原点 <code>(0, 0, 0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_mint99.html"><code>zero_mint99() -&gt; mint99</code></a></td><td>初期値ファクトリ（<code>mint99(0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/zero_mint17.html"><code>zero_mint17() -&gt; mint17</code></a></td><td>初期値ファクトリ（<code>mint17(0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/zero_frac.html"><code>zero_frac() -&gt; frac</code></a></td><td>初期値ファクトリ（<code>frac(0)</code> を返す）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/chr.html"><code>chr(n: int) -&gt; str</code></a></td><td>文字コードから長さ1の文字列を作る。定数が 0〜255 の範囲外ならコンパイルエラー。実行時の値が範囲外なら下位1バイトになる</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/min.html"><code>min(a, b, ...)</code></a></td><td>引数のうち最も小さい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
   <tr><td><a href="lib/max.html"><code>max(a, b, ...)</code></a></td><td>引数のうち最も大きい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>

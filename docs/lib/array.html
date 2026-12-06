@@ -38,6 +38,7 @@
     <li><a href="array.html" class="here">array&lt;T&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
+    <li><a href="frac.html">frac</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
@@ -95,6 +96,7 @@
   <ul class="side-list">
     <li><a href="zero_mint99.html">zero_mint99</a></li>
     <li><a href="zero_mint17.html">zero_mint17</a></li>
+    <li><a href="zero_frac.html">zero_frac</a></li>
     <li><a href="zero_int.html">zero_int</a></li>
     <li><a href="zero_bool.html">zero_bool</a></li>
     <li><a href="zero_str.html">zero_str</a></li>
@@ -135,8 +137,8 @@
   <tr id="m-eq"><td><code>a == b / a != b</code></td><td>中身の比較。順序比較（<code>&lt;</code> / <code>&lt;=</code>）は無く、エラーになる</td></tr>
   <tr id="m-sort"><td><code>sort()</code></td><td>昇順に並べ替える（インプレース）。<strong>安定ソートではない</strong>（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr id="m-sorted"><td><code>sorted() -&gt; [T]</code></td><td>並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要</td></tr>
-  <tr id="m-sum"><td><code>sum() -&gt; T</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。<strong>空の配列では、要素型が int / inf なら 0 を返す</strong>（その他の要素型では範囲外エラー）</td></tr>
-  <tr id="m-min"><td><code>min() -&gt; T / max() -&gt; T</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。<strong>空の配列では範囲外エラーになる</strong></td></tr>
+  <tr id="m-sum"><td><code>sum() -&gt; T</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。<strong>空の配列では結果は不定</strong></td></tr>
+  <tr id="m-min"><td><code>min() -&gt; T / max() -&gt; T</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。<strong>空の配列では結果は不定</strong></td></tr>
   <tr id="m-count"><td><code>count(v: T) -&gt; int</code></td><td><code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）</td></tr>
   <tr><td><code>sort_range(lo: int, hi: int)</code></td><td><code>sort</code> / <code>sorted</code> の内部補助。通常は直接使わない</td></tr>

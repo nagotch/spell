@@ -2742,6 +2742,72 @@ def t174() {
     return d["k"].len * 1000 + d["k"][49].x + d["k"][49].y;
 }
 
+# ---- step 150: frac（prelude）と `//` 演算子 ----
+def t175() {
+    r = 0;
+    if (frac(1, 2) + frac(1, 3) == frac(5, 6)) { r = r + 1; }
+    if (frac(2, 4) == frac(1, 2)) { r = r + 2; }
+    if (frac(6, 3) == 2) { r = r + 4; }
+    if (frac(-1, 2) == frac(1, -2)) { r = r + 8; }
+    if (frac(0, 5) == 0 && frac(0, 5).den() == 1) { r = r + 16; }
+    if (frac(6, 4).num() == 3 && frac(6, 4).den() == 2) { r = r + 32; }
+    if (1//2 + 1//3 == frac(5, 6)) { r = r + 64; }
+    if (1//2//3 == frac(1, 6)) { r = r + 128; }
+    if (6//3 == 2) { r = r + 256; }
+    if (2 + 1//2 == frac(5, 2)) { r = r + 512; }
+    if (frac(1, 2) // 2 == frac(1, 4)) { r = r + 1024; }
+    if (3 // frac(1, 2) == 6) { r = r + 2048; }
+    if (frac(1, 2) + 1 == frac(3, 2) && 1 + frac(1, 2) == frac(3, 2)) { r = r + 4096; }
+    if (2 * frac(1, 3) == frac(2, 3) && frac(1, 3) * 2 == frac(2, 3)) { r = r + 8192; }
+    if (1 / frac(1, 2) == 2 && frac(1, 2) / 2 == frac(1, 4)) { r = r + 16384; }
+    if (frac(1, 3) < frac(1, 2) && frac(1, 2) <= frac(1, 2)
+            && frac(3, 2) > 1 && 1 < frac(3, 2) && frac(3, 2) >= frac(3, 2)
+            && !(frac(1, 2) < frac(1, 3)) && frac(1, 2) != frac(1, 3)) { r = r + 32768; }
+    if (frac(2, 3) ** 3 == frac(8, 27) && frac(2, 3) ** -2 == frac(9, 4)
+            && frac(2, 3) ** 0 == 1) { r = r + 65536; }
+    if (frac(1, 2).inv() == 2 && frac(-2, 3).inv() == frac(-3, 2)) { r = r + 131072; }
+    if (-frac(1, 2) == frac(-1, 2) && -frac(-1, 2) == frac(1, 2)) { r = r + 262144; }
+    f = frac(1, 2);
+    f += frac(1, 3);
+    ok = f == frac(5, 6);
+    f *= 6;
+    ok = ok && f == 5;
+    f -= 2;
+    ok = ok && f == 3;
+    f /= 2;
+    ok = ok && f == frac(3, 2);
+    f **= 2;
+    ok = ok && f == frac(9, 4);
+    f //= 3;
+    ok = ok && f == frac(3, 4);
+    if (ok) { r = r + 524288; }
+    if (frac(1, 3).decimal(10) == "0.3333333333"
+            && frac(2, 3).decimal(5) == "0.66667"
+            && frac(-7, 2).decimal(3) == "-3.500"
+            && frac(-1, 3).decimal(2) == "-0.33"
+            && frac(99, 100).decimal(1) == "1.0"
+            && frac(7, 2).decimal(0) == "4") { r = r + 1048576; }
+    if (frac(3, 2).__str__() == "3/2" && frac(4, 2).__str__() == "2"
+            && frac(-1, 2).__str__() == "-1/2"
+            && frac(0, 7).__str__() == "0") { r = r + 2097152; }
+    d: Dict<frac, int> = Dict(zero_int);
+    d[frac(1, 2)] = 5;
+    if (d[frac(2, 4)] == 5 && d[frac(1, 3)] == 0) { r = r + 4194304; }
+    if (frac(1, 1000000007) > frac(1, 1000000009)
+            && frac(1000000007, 1000000009) > frac(1000000006, 1000000009)
+            && frac(123456789, 987654321) < frac(123456790, 987654321)) { r = r + 8388608; }
+    b = 0;
+    if (frac(3)) { b = b + 1; }
+    if (frac(0)) { b = b + 2; }
+    if (b == 1) { r = r + 16777216; }
+    if (frac(1000000007, 1000000009) * frac(1000000009, 1000000007) == 1) { r = r + 33554432; }
+    if (zero_frac() == 0) { r = r + 67108864; }
+    if ([frac(1, 2), frac(1, 3), frac(3, 4)].sum() == frac(19, 12)
+            && [frac(1, 2), frac(1, 3), frac(3, 4)].min() == frac(1, 3)
+            && [frac(1, 2), frac(1, 3), frac(3, 4)].max() == frac(3, 4)) { r = r + 134217728; }
+    return r;
+}
+
 def check(got, expected) {
     if (got != expected) return 1;
     return 0;
@@ -2918,6 +2984,7 @@ def main() {
     mark(172); fails=fails+check(t172(), 297);
     mark(173); fails=fails+check(t173(), 249);
     mark(174); fails=fails+check(t174(), 50099);
+    mark(175); fails=fails+check(t175(), 268435455);
 
     print_str("done"); putchar(10);
     return fails > 0;
