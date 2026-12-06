@@ -52,6 +52,14 @@ class str {
         return __char_strs[self._chars[i]];
     }
 
+    // 添字代入（step 145）: i 番目の文字を、v の先頭の文字で置き換える
+    // （StrIter.__set_current__ と同じ意味論）。v が空なら v._chars[0]
+    // の範囲外で実行時エラー、i の範囲外は _chars への格納の範囲
+    // エラー、負の添字は配列と同じ回り込みになる
+    def __setitem__(self, i: int, v: str) {
+        self._chars[i] = v._chars[0];
+    }
+
     def __add__(self, o: str) -> str {
         // 自分の文字配列の複製へ、相手の文字を append で足す
         // （step 106）。配列の __add__ 経由だと要素ごとのコピー
