@@ -564,6 +564,7 @@ typedef struct {
     long start_char;
     long end_line;
     long end_char;
+    int severity; // 1 = Error、2 = Warning（step 148）。0 は未設定で Error 扱い
     char message[4096];
 } OneDiag;
 
@@ -601,6 +602,8 @@ static long utf8_len_at(const char* text, long off) {
 // 診断の子プロセスでのみ使い、コンパイラ本体の挙動は変えない
 static void undef_analyze(Function* user_prog, const char* text);
 static void undef_merge(CheckResult* res, const char* text);
+// 未使用変数の警告（step 148）: 実装は undef と同じ節にある
+static void unused_merge(CheckResult* res, const char* text);
 
 // 子プロセス側: パイプラインを回し、結果をパイプへ書いて _exit する
 // is_prelude のときは組み込み prelude を読み込まず、本文だけで回す。
@@ -649,6 +652,7 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
         ErrorDiag* d = &error_diags[i];
         OneDiag od;
         memset(&od, 0, sizeof(od));
+        od.severity = 1;
         snprintf(od.message, sizeof(od.message), "%s", d->message);
         // 位置が利用者のソースを指している場合だけ範囲を変換する。
         // prelude 由来のエラーは先頭に出す
@@ -713,6 +717,9 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
     // 未定義変数の検出（step 144）: 型検査（step 79）が同じ位置に
     // 既に出している分は除き、漏れている分だけを追加する
     undef_merge(&res, copy);
+    // 未使用変数の警告（step 148）: undef_analyze が集めた束縛のうち、
+    // 読みが一度も無いものを severity Warning で追加する
+    unused_merge(&res, copy);
     const char* p = (const char*)&res;
     long left = (long)sizeof(res);
     while (left > 0) {
@@ -794,8 +801,9 @@ static void publish_diagnostics(const Doc* doc) {
         if (i > 0) {
             buf_adds(&b, ",");
         }
-        buf_addf(&b, "{\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},\"end\":{\"line\":%ld,\"character\":%ld}},\"severity\":1,\"source\":\"spell\",\"message\":",
-                 d->start_line, d->start_char, d->end_line, d->end_char);
+        buf_addf(&b, "{\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},\"end\":{\"line\":%ld,\"character\":%ld}},\"severity\":%d,\"source\":\"spell\",\"message\":",
+                 d->start_line, d->start_char, d->end_line, d->end_char,
+                 d->severity ? d->severity : 1);
         buf_add_json_string(&b, d->message);
         buf_adds(&b, "}");
     }
@@ -1855,6 +1863,8 @@ struct UndefCtx {
     int* name_lens;
     long nnames;
     long capnames;
+    int param_offs[6]; // 引数のオフセット（step 148: 未使用判定の引数除外用）
+    int nparam_offs;
 };
 
 static UndefCtx* undef_ctxs;
@@ -1920,6 +1930,143 @@ static void undef_gname_add(char* name, int len) {
     undef_gname_count++;
 }
 
+// ===== 未使用変数の警告（step 148） =====
+//
+// step 144 の2段走査に相乗りし、「束縛されたのに読みが一度も無い
+// 変数」を severity Warning で出す（先輩指示: LSP でのみ出す。
+// コンパイラ本体の挙動は変えない）。第1段（束縛の収集）で束縛
+// ごとに最初の束縛位置を記録し、第2段（読みの判定）で読み・書き
+// の出現を束縛へ対応づけ、最後に読みが無い束縛を警告に変える。
+//
+// 対象はローカル変数（トップレベルのグローバルを含む）とループ
+// 変数。引数（self を含む）は、コールバック等の都合で意図的に
+// 使わないことが多いため対象外。名前が `_` で始まる変数も、
+// 捨てるつもりの名前の慣習として警告しない。
+// 読みには、通常の読み・複合代入の対象・append の対象（矢印の
+// 格納側）・添字やメンバの受け手・メソッド呼び出しの受け手・
+// 借用引数としての渡し・ラムダからの捕捉を含める（第2段が読みと
+// して辿る出現がそのまま読みになる）。代入の対象としてだけ現れる
+// ものは読みではない。ただしループ変数だけは、本体での代入
+// （書き戻しループの書き込み先として使う形）を読みの代わりに
+// 使用とみなす。判定は step 144 と同じくフロー非感応。
+
+typedef struct UnusedBind UnusedBind;
+struct UnusedBind {
+    UndefCtx* ctx; // ローカルの所属文脈。グローバルは NULL
+    int off; // ローカルのオフセット。グローバルは -1
+    const char* name; // ソース本文を指す（tok->str）。コピーは持たない
+    int name_len;
+    long start, end; // 最初の束縛トークンの範囲（バイトオフセット）
+    bool is_loop; // for / 内包表記のループ変数
+    bool read; // 読みが1回でもあった
+    bool written; // 代入の対象として現れた（ループ変数の救済用）
+    UnusedBind* next;
+};
+
+static UnusedBind* unused_binds;
+
+// 束縛を1件記録する。同じ変数の2回目以降の束縛は、報告位置を
+// 最初の束縛に固定するため記録しない
+static void unused_record_bind(UndefCtx* ctx, Node* v, bool is_loop) {
+    if (!v || !v->name || !v->tok || v->tok->kind != TK_IDENT
+            || !sem_ptr_in_user(v->tok->str)) {
+        return;
+    }
+    if (v->tok->len >= 1 && v->tok->str[0] == '_') {
+        return; // 捨てるつもりの名前は警告しない
+    }
+    bool global = (v->kind == ND_GVAR);
+    if (!global && v->kind != ND_LVAR) {
+        return;
+    }
+    if (!global) {
+        for (int i = 0; i < ctx->nparam_offs; i++) {
+            if (ctx->param_offs[i] == v->offset) {
+                return; // 引数は対象外
+            }
+        }
+        for (UnusedBind* b = unused_binds; b; b = b->next) {
+            if (b->ctx == ctx && b->off == v->offset) {
+                return;
+            }
+        }
+    } else {
+        for (UnusedBind* b = unused_binds; b; b = b->next) {
+            if (!b->ctx && b->name_len == v->tok->len
+                    && !memcmp(b->name, v->tok->str, (size_t)v->tok->len)) {
+                return;
+            }
+        }
+    }
+    UnusedBind* b = calloc(1, sizeof(UnusedBind));
+    b->ctx = global ? NULL : ctx;
+    b->off = global ? -1 : v->offset;
+    b->name = v->tok->str;
+    b->name_len = v->tok->len;
+    b->start = (long)((uintptr_t)v->tok->str - (uintptr_t)sem_src);
+    b->end = b->start + v->tok->len;
+    b->is_loop = is_loop;
+    b->next = unused_binds;
+    unused_binds = b;
+}
+
+// 変数ノードの出現を、記録済みの束縛へ対応づける。捕捉変数は
+// step 144 の照合と同じく、内側の文脈から順に名前で探し、
+// 無ければグローバルを探す
+static UnusedBind* unused_find_var(UndefCtx* ctx, Node* v) {
+    if (!v || !v->name) {
+        return NULL;
+    }
+    if (v->kind == ND_LVAR) {
+        for (UnusedBind* b = unused_binds; b; b = b->next) {
+            if (b->ctx == ctx && b->off == v->offset) {
+                return b;
+            }
+        }
+        return NULL;
+    }
+    if (v->kind == ND_GVAR) {
+        for (UnusedBind* b = unused_binds; b; b = b->next) {
+            if (!b->ctx && b->name_len == v->len
+                    && !memcmp(b->name, v->name, (size_t)v->len)) {
+                return b;
+            }
+        }
+        return NULL;
+    }
+    if (v->kind == ND_CAPVAR) {
+        for (UndefCtx* c = ctx; c; c = c->outer) {
+            for (UnusedBind* b = unused_binds; b; b = b->next) {
+                if (b->ctx == c && b->name_len == v->len
+                        && !memcmp(b->name, v->name, (size_t)v->len)) {
+                    return b;
+                }
+            }
+        }
+        for (UnusedBind* b = unused_binds; b; b = b->next) {
+            if (!b->ctx && b->name_len == v->len
+                    && !memcmp(b->name, v->name, (size_t)v->len)) {
+                return b;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void unused_mark_read(UndefCtx* ctx, Node* v) {
+    UnusedBind* b = unused_find_var(ctx, v);
+    if (b) {
+        b->read = true;
+    }
+}
+
+static void unused_mark_write(UndefCtx* ctx, Node* v) {
+    UnusedBind* b = unused_find_var(ctx, v);
+    if (b) {
+        b->written = true;
+    }
+}
+
 // 関数の文脈を作る。引数（オフセット 8*(i+1)）は束縛として登録し、
 // 引数名は意味ハイライトの収集（sem_collect_defs /
 // sem_walk_lambda_def）が控えた一覧から引いて捕捉の照合に使う
@@ -1931,6 +2078,7 @@ static UndefCtx* undef_ctx_new(Function* fn, UndefCtx* outer) {
     undef_ctxs = ctx;
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         undef_ctx_add_off(ctx, 8 * (i + 1));
+        ctx->param_offs[ctx->nparam_offs++] = 8 * (i + 1);
     }
     SemParams* sp = sem_params_find(fn);
     if (sp) {
@@ -1952,7 +2100,7 @@ static UndefCtx* undef_ctx_find(Function* fn) {
 
 // ---- 第1段: 束縛の収集 ----
 
-static void undef_bind_var(UndefCtx* ctx, Node* v) {
+static void undef_bind_var(UndefCtx* ctx, Node* v, bool is_loop) {
     if (!v || !v->name) {
         return;
     }
@@ -1962,6 +2110,8 @@ static void undef_bind_var(UndefCtx* ctx, Node* v) {
     } else if (v->kind == ND_GVAR) {
         undef_gname_add(v->name, v->len);
     }
+    // 未使用変数の警告（step 148）: 束縛の位置も併せて記録する
+    unused_record_bind(ctx, v, is_loop);
 }
 
 static void undef_collect_chain(Node* n, UndefCtx* ctx);
@@ -1982,23 +2132,23 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
     undef_depth++;
     switch (n->kind) {
     case ND_ASSIGN:
-        undef_bind_var(ctx, n->left_child);
+        undef_bind_var(ctx, n->left_child, false);
         break;
     case ND_MULTIASSIGN:
         for (Node* t = n->body; t; t = t->next) {
-            undef_bind_var(ctx, t);
+            undef_bind_var(ctx, t, false);
         }
         break;
     case ND_FOR:
     case ND_COMPREHENSION:
-        undef_bind_var(ctx, n->left_child);
+        undef_bind_var(ctx, n->left_child, true);
         break;
     case ND_ARROW_L:
         // 矢印の格納側は束縛（型検査の collect_defs と同じ扱い）
-        undef_bind_var(ctx, n->left_child);
+        undef_bind_var(ctx, n->left_child, false);
         break;
     case ND_ARROW_R:
-        undef_bind_var(ctx, n->right_child);
+        undef_bind_var(ctx, n->right_child, false);
         break;
     default:
         break;
@@ -2085,21 +2235,26 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
         // 本体はその関数の文脈で別途判定する（undef_analyze の後段）
         return;
     case ND_LVAR:
+        unused_mark_read(ctx, n);
         if (n->name && !undef_ctx_has_off(ctx, n->offset)) {
             undef_record_use(n);
         }
         return;
     case ND_GVAR:
+        unused_mark_read(ctx, n);
         if (n->name && !undef_gname_has(n->name, n->len)) {
             undef_record_use(n);
         }
         return;
     case ND_CAPVAR:
+        unused_mark_read(ctx, n);
         if (n->name && !undef_name_bound(ctx, n->name, n->len)) {
             undef_record_use(n);
         }
         return;
     case ND_ASSIGN:
+        // 素の変数が対象そのものなら書き込み（step 148 の書き記録用）
+        unused_mark_write(ctx, n->left_child);
         undef_judge_target_inner(n->left_child, ctx);
         undef_judge_chain(n->right_child, ctx);
         return;
@@ -2109,6 +2264,7 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
                 || n->left_child->kind == ND_GVAR
                 || n->left_child->kind == ND_CAPVAR)) {
             undef_judge_node(n->left_child, ctx);
+            unused_mark_write(ctx, n->left_child);
         } else {
             undef_judge_target_inner(n->left_child, ctx);
         }
@@ -2116,6 +2272,7 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
         return;
     case ND_MULTIASSIGN:
         for (Node* t = n->body; t; t = t->next) {
+            unused_mark_write(ctx, t);
             undef_judge_target_inner(t, ctx);
         }
         undef_judge_chain(n->args, ctx);
@@ -2134,11 +2291,15 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
         undef_judge_chain(n->cond, ctx);
         return;
     case ND_ARROW_L:
+        // 矢印 append の格納側は、容器を読む出現でもある（step 148）
+        unused_mark_read(ctx, n->left_child);
         undef_judge_target_inner(n->left_child, ctx);
         undef_judge_chain(n->right_child, ctx);
         return;
     case ND_ARROW_R:
         undef_judge_chain(n->left_child, ctx);
+        // 取り出し側の格納先は書き込み（step 148）
+        unused_mark_write(ctx, n->right_child);
         undef_judge_target_inner(n->right_child, ctx);
         return;
     default:
@@ -2173,6 +2334,7 @@ static void undef_analyze(Function* user_prog, const char* text) {
     undef_ctxs = NULL;
     undef_gname_count = 0;
     undef_depth = 0;
+    unused_binds = NULL;
     // 引数名の控え（捕捉の照合用）。定義位置への意味トークンも
     // 集まるが、この子プロセスでは使わない
     sem_collect_defs(user_prog);
@@ -2209,6 +2371,7 @@ static void undef_merge(CheckResult* res, const char* text) {
         }
         OneDiag od;
         memset(&od, 0, sizeof(od));
+        od.severity = 1;
         snprintf(od.message, sizeof(od.message), "変数`%.*s`は定義されていません",
                  u->name_len, u->name);
         offset_to_pos(text, u->start, &od.start_line, &od.start_char);
@@ -2227,6 +2390,62 @@ static void undef_merge(CheckResult* res, const char* text) {
             res->diags[res->count++] = od;
         }
     }
+}
+
+// 未使用変数の警告（step 148）: undef_analyze が記録した束縛のうち、
+// 読みが一度も無いもの（ループ変数は本体での代入でも使用とみなす）
+// を、最初の束縛位置へ severity Warning の診断として追加する
+static void unused_merge(CheckResult* res, const char* text) {
+    long n = 0;
+    for (UnusedBind* b = unused_binds; b; b = b->next) {
+        n++;
+    }
+    if (n == 0) {
+        return;
+    }
+    UnusedBind** arr = malloc((size_t)n * sizeof(UnusedBind*));
+    long i = 0;
+    for (UnusedBind* b = unused_binds; b; b = b->next) {
+        arr[i++] = b;
+    }
+    // 記録は新しい順に積まれているため、開始位置の昇順に並べ替えて
+    // ソース順に出す（件数は小さいので単純な選択ソートで足りる）
+    for (long a = 0; a < n; a++) {
+        for (long c = a + 1; c < n; c++) {
+            if (arr[c]->start < arr[a]->start) {
+                UnusedBind* tmp = arr[a];
+                arr[a] = arr[c];
+                arr[c] = tmp;
+            }
+        }
+    }
+    for (long k = 0; k < n; k++) {
+        UnusedBind* b = arr[k];
+        if (b->read || (b->is_loop && b->written)) {
+            continue;
+        }
+        OneDiag od;
+        memset(&od, 0, sizeof(od));
+        od.severity = 2;
+        snprintf(od.message, sizeof(od.message), "変数`%.*s`は使われていません",
+                 b->name_len, b->name);
+        offset_to_pos(text, b->start, &od.start_line, &od.start_char);
+        offset_to_pos(text, b->end, &od.end_line, &od.end_char);
+        bool dup = false;
+        for (int j = 0; j < res->count; j++) {
+            OneDiag* e = &res->diags[j];
+            if (e->start_line == od.start_line && e->start_char == od.start_char
+                    && e->end_line == od.end_line && e->end_char == od.end_char
+                    && !strcmp(e->message, od.message)) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup && res->count < ERROR_DIAG_MAX) {
+            res->diags[res->count++] = od;
+        }
+    }
+    free(arr);
 }
 
 // textDocument/semanticTokens/full の result JSON を作る（malloc 済み）

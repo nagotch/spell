@@ -110,9 +110,12 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
       "params": {"textDocument": {"uri": URI, "version": 2},
                  "contentChanges": [{"text": TYPE_ERROR_PROGRAM}]}})
 diags = wait_diagnostics()
-check("didChange（型エラー）: 診断1件", len(diags) == 1, json.dumps(diags, ensure_ascii=False))
-if len(diags) == 1:
-    d = diags[0]
+# step 148 以降は未使用変数の警告（severity 2）も併せて出るため、
+# この節ではエラー（severity 1）だけを数える
+errs = [d for d in diags if d.get("severity") == 1]
+check("didChange（型エラー）: 診断1件", len(errs) == 1, json.dumps(diags, ensure_ascii=False))
+if len(errs) == 1:
+    d = errs[0]
     r = d["range"]
     check("型エラー: 位置は x の場所（line=1, char=4-5）",
           r["start"] == {"line": 1, "character": 4} and r["end"] == {"line": 1, "character": 5},
@@ -171,16 +174,17 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
       "params": {"textDocument": {"uri": URI, "version": 5},
                  "contentChanges": [{"text": MULTI_TYPE_PROGRAM}]}})
 diags = wait_diagnostics()
-check("didChange（型エラー×3）: 診断3件", len(diags) == 3, json.dumps(diags, ensure_ascii=False))
-if len(diags) == 3:
-    lines = sorted(d["range"]["start"]["line"] for d in diags)
+errs = [d for d in diags if d.get("severity") == 1]
+check("didChange（型エラー×3）: 診断3件", len(errs) == 3, json.dumps(diags, ensure_ascii=False))
+if len(errs) == 3:
+    lines = sorted(d["range"]["start"]["line"] for d in errs)
     check("型エラー×3: 行は 1, 5, 9", lines == [1, 5, 9], json.dumps(lines))
-    msgs = [d["message"] for d in diags]
+    msgs = [d["message"] for d in errs]
     check("型エラー×3: 代入エラー2件と戻り値エラー1件",
           sum("が代入されています" in m for m in msgs) == 2
           and sum("が返されています" in m for m in msgs) == 1,
           json.dumps(msgs, ensure_ascii=False))
-    check("型エラー×3: severity は全て Error(1)", all(d.get("severity") == 1 for d in diags))
+    check("型エラー×3: severity は全て Error(1)", all(d.get("severity") == 1 for d in errs))
 
 # 5.7 複数診断（構文エラー×2＋型エラー）: 文単位リカバリで全部返る
 MIXED_ERROR_PROGRAM = (
@@ -195,14 +199,15 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
       "params": {"textDocument": {"uri": URI, "version": 6},
                  "contentChanges": [{"text": MIXED_ERROR_PROGRAM}]}})
 diags = wait_diagnostics()
-check("didChange（構文×2＋型×1）: 診断3件", len(diags) == 3, json.dumps(diags, ensure_ascii=False))
-if len(diags) == 3:
-    msgs = [d["message"] for d in diags]
+errs = [d for d in diags if d.get("severity") == 1]
+check("didChange（構文×2＋型×1）: 診断3件", len(errs) == 3, json.dumps(diags, ensure_ascii=False))
+if len(errs) == 3:
+    msgs = [d["message"] for d in errs]
     check("構文×2＋型×1: 構文エラー2件と型エラー1件",
           sum("が必要ですが" in m for m in msgs) == 2
           and sum("が代入されています" in m for m in msgs) == 1,
           json.dumps(msgs, ensure_ascii=False))
-    lines = sorted(d["range"]["start"]["line"] for d in diags)
+    lines = sorted(d["range"]["start"]["line"] for d in errs)
     check("構文×2＋型×1: 行は 1, 2, 3", lines == [1, 2, 3], json.dumps(lines))
 
 # 5.8 カスケード抑制: 悪い代入1件の下流利用では追加の診断が出ない。
@@ -260,17 +265,19 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
                  "contentChanges": [{"text": EOF_LATE_LINE_PROGRAM}]}})
 diags = wait_diagnostics()
 # step 79 以降は、回復後に残った `b` の読み取りが未定義エラーとして
-# もう1件出る（1件目が従来の EOF 診断）
-check("didChange（EOF・後ろの行）: 診断2件", len(diags) == 2, json.dumps(diags, ensure_ascii=False))
-if len(diags) == 2:
-    r = diags[0]["range"]
+# もう1件出る（1件目が従来の EOF 診断）。step 148 以降は `a` の
+# 未使用警告も併せて出るため、エラー（severity 1）だけを数える
+errs = [d for d in diags if d.get("severity") == 1]
+check("didChange（EOF・後ろの行）: 診断2件", len(errs) == 2, json.dumps(diags, ensure_ascii=False))
+if len(errs) == 2:
+    r = errs[0]["range"]
     check("EOF・後ろの行: 範囲は b の位置（line=2, char=4-5）",
           r["start"] == {"line": 2, "character": 4} and r["end"] == {"line": 2, "character": 5},
           json.dumps(r))
     check("EOF・後ろの行: メッセージに「数値が必要ですが」",
-          "数値が必要ですが" in diags[0]["message"], diags[0]["message"])
+          "数値が必要ですが" in errs[0]["message"], errs[0]["message"])
     check("EOF・後ろの行: 2件目は未定義変数の診断",
-          "変数`b`は定義されていません" in diags[1]["message"], diags[1]["message"])
+          "変数`b`は定義されていません" in errs[1]["message"], errs[1]["message"])
 
 # 5.10 矢印演算子（step 66）: 正しい矢印は診断なし、dunder を持たない
 # クラスへの矢印はキャプチャモードでも位置つき診断になる
@@ -391,11 +398,12 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
       "params": {"textDocument": {"uri": URI, "version": 17},
                  "contentChanges": [{"text": CTOR_ERR_PROGRAM}]}})
 diags = wait_diagnostics()
-check("didChange（クラス要素の引数なし構築）: 診断1件", len(diags) == 1, json.dumps(diags, ensure_ascii=False))
-if len(diags) == 1:
+errs = [d for d in diags if d.get("severity") == 1]
+check("didChange（クラス要素の引数なし構築）: 診断1件", len(errs) == 1, json.dumps(diags, ensure_ascii=False))
+if len(errs) == 1:
     check("クラス要素の引数なし構築: メッセージに「ファクトリを渡してください」",
-          "ファクトリを渡してください" in diags[0]["message"], diags[0]["message"])
-    r = diags[0]["range"]
+          "ファクトリを渡してください" in errs[0]["message"], errs[0]["message"])
+    r = errs[0]["range"]
     check("クラス要素の引数なし構築: 範囲は Deque の位置（line=2, char=8-13）",
           r["start"] == {"line": 2, "character": 8} and r["end"] == {"line": 2, "character": 13},
           json.dumps(r))
@@ -444,13 +452,16 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
       "params": {"textDocument": {"uri": URI, "version": 20},
                  "contentChanges": [{"text": UNDEF_PROGRAM}]}})
 diags = wait_diagnostics()
-check("didChange（未定義変数）: 診断1件", len(diags) == 1, json.dumps(diags, ensure_ascii=False))
-if len(diags) == 1:
+# step 148 以降は、タイポで読まれなかった `count` 自体の未使用警告も
+# 併せて出るため、エラー（severity 1）だけを数える
+errs = [d for d in diags if d.get("severity") == 1]
+check("didChange（未定義変数）: 診断1件", len(errs) == 1, json.dumps(diags, ensure_ascii=False))
+if len(errs) == 1:
     check("未定義変数: メッセージに「変数`cuont`は定義されていません」",
-          "変数`cuont`は定義されていません" in diags[0]["message"], diags[0]["message"])
+          "変数`cuont`は定義されていません" in errs[0]["message"], errs[0]["message"])
     check("未定義変数: メッセージにタイポ候補「もしかして `count` ですか」",
-          "もしかして `count` ですか" in diags[0]["message"], diags[0]["message"])
-    r = diags[0]["range"]
+          "もしかして `count` ですか" in errs[0]["message"], errs[0]["message"])
+    r = errs[0]["range"]
     check("未定義変数: 範囲は cuont の位置（line=2, char=11-16）",
           r["start"] == {"line": 2, "character": 11} and r["end"] == {"line": 2, "character": 16},
           json.dumps(r))
@@ -479,7 +490,7 @@ FSTRING_OK_PROGRAM = (
     "def main() {\n"
     "    x = 42;\n"
     "    s = f\"v={x} and {x + 1}\";\n"
-    "    return 0;\n"
+    "    return s.len;\n"
     "}\n"
 )
 send({"jsonrpc": "2.0", "method": "textDocument/didChange",
@@ -498,17 +509,18 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
       "params": {"textDocument": {"uri": URI, "version": 23},
                  "contentChanges": [{"text": FSTRING_ERR_PROGRAM}]}})
 diags = wait_diagnostics()
+errs = [d for d in diags if d.get("severity") == 1]
 check("didChange（f-string・未定義変数）: 診断2件（未定義＋埋め込み不可）",
-      len(diags) == 2, json.dumps(diags, ensure_ascii=False))
-if len(diags) == 2:
+      len(errs) == 2, json.dumps(diags, ensure_ascii=False))
+if len(errs) == 2:
     check("f-string・未定義変数: 1件目に「変数`zzz`は定義されていません」",
-          "変数`zzz`は定義されていません" in diags[0]["message"], diags[0]["message"])
-    r = diags[0]["range"]
+          "変数`zzz`は定義されていません" in errs[0]["message"], errs[0]["message"])
+    r = errs[0]["range"]
     check("f-string・未定義変数: 範囲は zzz の位置（line=1, char=13-16）",
           r["start"] == {"line": 1, "character": 13} and r["end"] == {"line": 1, "character": 16},
           json.dumps(r))
     check("f-string・未定義変数: 2件目に「f-string に埋め込めません」",
-          "f-string に埋め込めません" in diags[1]["message"], diags[1]["message"])
+          "f-string に埋め込めません" in errs[1]["message"], errs[1]["message"])
 
 # 5.18 意味ハイライト（step 141）: 色見本プログラムへ
 # semanticTokens/full を要求し、デコードした種別が対応表どおりか、
@@ -769,6 +781,82 @@ undef_diags = [d for d in diags if "は定義されていません" in d["messag
 check("didChange（70文字の未定義変数）: 診断1件で名前が全文出る",
       len(undef_diags) == 1 and LONG_NAME in undef_diags[0]["message"],
       json.dumps(diags, ensure_ascii=False))
+
+# 5.21 未使用変数の警告（step 148）: 束縛されたのに読みが一度も無い
+# 変数を severity Warning(2) で出す。対象はローカル・グローバル・
+# ループ変数で、引数と `_` 始まりの名前は対象外。複合代入の対象や
+# 捕捉は読みに数え、書き戻しループ変数の本体での代入は使用とみなす
+UNUSED_LOCAL_PROGRAM = (
+    "def main():\n"
+    "    x = 5\n"
+    "    y = 6\n"
+    "    print(y)\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 35},
+                 "contentChanges": [{"text": UNUSED_LOCAL_PROGRAM}]}})
+diags = wait_diagnostics()
+warn_diags = [d for d in diags if "は使われていません" in d["message"]]
+check("didChange（未使用ローカル）: 警告1件だけ（使った y には出ない）",
+      len(diags) == 1 and len(warn_diags) == 1, json.dumps(diags, ensure_ascii=False))
+if len(warn_diags) == 1:
+    d = warn_diags[0]
+    check("未使用ローカル: severity は Warning(2)", d.get("severity") == 2,
+          json.dumps(d, ensure_ascii=False))
+    r = d["range"]
+    check("未使用ローカル: 位置は最初の束縛（line=1, char=4-5）",
+          r["start"] == {"line": 1, "character": 4} and r["end"] == {"line": 1, "character": 5},
+          json.dumps(r))
+
+UNUSED_LOOP_GLOBAL_PROGRAM = (
+    "g = 5\n"
+    "def main():\n"
+    "    i@3:\n"
+    "        print(1)\n"
+    "    print(0)\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 36},
+                 "contentChanges": [{"text": UNUSED_LOOP_GLOBAL_PROGRAM}]}})
+diags = wait_diagnostics()
+warn_diags = [d for d in diags if "は使われていません" in d["message"]]
+starts = sorted((d["range"]["start"]["line"], d["range"]["start"]["character"]) for d in warn_diags)
+check("didChange（未使用グローバル＋未使用ループ変数）: 警告2件",
+      len(warn_diags) == 2 and starts == [(0, 0), (2, 4)], json.dumps(diags, ensure_ascii=False))
+check("未使用グローバル＋ループ変数: severity は全て Warning(2)",
+      all(d.get("severity") == 2 for d in warn_diags), json.dumps(warn_diags, ensure_ascii=False))
+
+UNUSED_EXEMPT_PROGRAM = (
+    "def f(a: int) -> int:\n"
+    "    return 0\n"
+    "def main():\n"
+    "    _tmp = 5\n"
+    "    a = 5\n"
+    "    h = fn() -> int { return a }\n"
+    "    print(f(1) + h())\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 37},
+                 "contentChanges": [{"text": UNUSED_EXEMPT_PROGRAM}]}})
+diags = wait_diagnostics()
+check("didChange（引数・`_` 始まり・捕捉のみ使用）: 診断ゼロ",
+      diags == [], json.dumps(diags, ensure_ascii=False))
+
+UNUSED_READ_FORMS_PROGRAM = (
+    "def main():\n"
+    "    x = 0\n"
+    "    x += 1\n"
+    "    a = [1, 2, 3]\n"
+    "    v@a:\n"
+    "        v = 0\n"
+    "    print(a)\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 38},
+                 "contentChanges": [{"text": UNUSED_READ_FORMS_PROGRAM}]}})
+diags = wait_diagnostics()
+check("didChange（複合代入の対象・書き戻しループ変数）: 診断ゼロ",
+      diags == [], json.dumps(diags, ensure_ascii=False))
 
 # 6. didClose: 空の診断が送られて消える
 send({"jsonrpc": "2.0", "method": "textDocument/didClose",
