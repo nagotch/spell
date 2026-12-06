@@ -283,7 +283,7 @@ error_tests=(
     "class Arr { a: [int]; def __init__(self) { self.a = [0; 3]; } def __getitem__(self, i: int) -> int { return self.a[i]; } } def main() { arr = Arr(); arr[0] = 1; return 0; }|\`__setitem__\`は定義されていません"
     "def main() { if ([1] < [2]) { return 1; } return 0; }|型の値に演算子\`<\`は使えません"
     "def main() { a = [1]; b = a - a; return 0; }|型の値に演算子\`-\`は使えません"
-    "def main() { s = \"abc\"; s[0] = 65; return 0; }|クラス\`str\`に\`__setitem__\`は定義されていません"
+    "def main() { s = \"abc\"; s[0] = 65; return 0; }|クラス\`str\`のメソッド\`__setitem__\`の引数には\`str\`が必要ですが、\`int\`が指定されています"
     "class Q { x: int; } def main() { print(Q()); return 0; }|型の値は print できません"
     "def main() { x = int(42); return 0; }|はクラスではありません"
     "def main() { print(1, 2); return 0; }|引数は1個ですが、2個が指定されています"
@@ -773,6 +773,7 @@ run_suite test_stmt.sp
 run_suite test_func.sp
 run_suite test_array.sp
 run_suite test_class.sp
+run_suite test_str.sp
 run_selfcheck
 one_io_test "def main() { print_int(42); putchar(10); return 0; }" "" "42\n"
 one_io_test "def main() { print_int(0 - 42); putchar(10); return 0; }" "" "-42\n"
@@ -854,6 +855,9 @@ one_runtime_error_test "def main() { a = [1, 2, 3]; a[0 - 4] = 9; return 0; }" "
 one_runtime_error_test "def main() { a: [int] = []; print(a[0]); return 0; }" "範囲外"
 one_runtime_error_test "def main() { s = \"abc\"; i = 3; print(s[i]); return 0; }" "範囲外"
 one_runtime_error_test "def main() { s = \"\"; print(s[0]); return 0; }" "範囲外"
+# step 145: str への添字代入の範囲外と、空文字列の代入は実行時エラー
+one_runtime_error_test "def main() { s = \"abc\"; i = 3; s[i] = \"x\"; return 0; }" "範囲外"
+one_runtime_error_test "def main() { s = \"abc\"; s[0] = \"\"; return 0; }" "範囲外"
 one_runtime_error_test "def main() { print(mint99(1) / mint99(0)); return 0; }" "逆元は存在しません"
 one_runtime_error_test "def main() { print(mint17(0).inv()); return 0; }" "逆元は存在しません"
 one_runtime_error_test "def main() { print(mint99(1) / 998244353); return 0; }" "逆元は存在しません"

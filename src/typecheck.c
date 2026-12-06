@@ -594,6 +594,88 @@ static Type* check_safe_cmp(Node* node);
 static Type* check_minmax(Node* node, bool is_min, Type* expected);
 // Dict 要素へのメソッド呼び出し（step 108。定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj);
+// str への添字代入の値セマンティクスガード（step 145）で使う部品
+// （定義はファイル後方）
+static int tc_temp_slot();
+static Node* make_capture_assign(int offset, Node* value);
+static Node* dup_place(Node* place, Node* left, Node* right);
+static Node* place_via_slots_off(int base_off, Node* place);
+static Node* make_copy_str_call(Node* arg, Type* str_type, Function* copy_fn);
+static bool is_assignable_place(Node* node);
+static bool is_str_type(Type* t);
+
+// str への添字代入（step 145）: prelude の `__setitem__` は
+// self._chars をその場で書き換えるため、受け手が共有インスタンス
+// （文字列リテラル・別名経由の参照・`s[i]` の共有1文字 str など）
+// だと、書き換えが共有先まで届いてしまう。書き戻し反復のガード
+// （step 104）と同じ方針で、書き込む前に受け手を私物の複製へ
+// 付け替える:
+//   - 受け手が実在の格納場所なら、その場所自体を `__copy_str` で
+//     付け替えてから、付け替え先へ `__setitem__` する。全体は
+//     ND_BLOCK に組み替え、場所の動的部分（コンテナ・添え字）は
+//     一時スロットへ1回だけ評価する
+//   - 受け手が一時式なら、式自体を `__copy_str` で包んで複製へ
+//     書き込む（書き込み自体は捨てられるが、共有先は無事）
+static void rewrite_str_setitem(Node* node, Class* klass, Node* base, Node* index, Type* it, Type* rhs, Node* value, Type* str_type) {
+    Function* copy_fn = find_callable(NULL, "__copy_str", 10);
+    if (!copy_fn) {
+        rewrite_to_setitem(node, klass, base, index, it, rhs, value);
+        return;
+    }
+    if (!is_assignable_place(base)) {
+        rewrite_to_setitem(node, klass, make_copy_str_call(base, str_type, copy_fn), index, it, rhs, value);
+        return;
+    }
+    bool via_slots = base->kind == ND_MEMBER || base->kind == ND_INDEX;
+    int base_off = 0;
+    Node* head = NULL;
+    Node* tail = NULL;
+    if (via_slots) {
+        base_off = tc_temp_slot();
+        tail = make_capture_assign(base_off, base->left_child);
+        head = tail;
+        if (base->kind == ND_INDEX) {
+            // place_via_slots_off が base_off + 8 のスロットも使う
+            tc_temp_slot();
+            Node* cap2 = make_capture_assign(base_off + 8, base->right_child);
+            tail->next = cap2;
+            tail = cap2;
+        }
+    }
+    // 付け替え: place = __copy_str(place)
+    Node* rebind = create_node(ND_ASSIGN);
+    rebind->tok = base->tok;
+    rebind->type = str_type;
+    rebind->left_child = via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL);
+    rebind->right_child = make_copy_str_call(via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL), str_type, copy_fn);
+    // `__setitem__` 本体（付け替え後の場所へ）
+    Node* setnode = create_node(ND_MCALL);
+    setnode->tok = node->tok;
+    rewrite_to_setitem(setnode, klass, via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL), index, it, rhs, value);
+    if (!setnode->func) {
+        // `__setitem__` の解決に失敗した場合は組み替えを続けられない
+        // （通常モードでは error_node は戻らない。キャプチャ有効時
+        // のみここへ来る）。setnode の状態を node へ移して従来の
+        // 形に落とす
+        Node* saved_next = node->next;
+        *node = *setnode;
+        node->next = saved_next;
+        return;
+    }
+    Node* block = create_node(ND_BLOCK);
+    block->tok = node->tok;
+    block->type = rhs;
+    if (tail) {
+        tail->next = rebind;
+    } else {
+        head = rebind;
+    }
+    rebind->next = setnode;
+    block->body = head;
+    Node* saved_next = node->next;
+    *node = *block;
+    node->next = saved_next;
+}
 
 // 値として消費される位置に void の値が来たらエラーにする
 // （step 140 修正ラウンド2）。消費側の型が未確定な位置（型なし引数・
@@ -3206,7 +3288,16 @@ static Type* check_assign(Node* node) {
             Type* it = check_node(lhs->right_child);
             // ジェネリックなクラスでは実体化したクラスのメソッドを使う
             // （bt->klass はテンプレートで、引数型が型変数のままになる）
-            rewrite_to_setitem(node, class_of(bt), lhs->left_child, lhs->right_child, it, rhs, node->right_child);
+            if (node->kind == ND_ASSIGN && is_str_type(bt)) {
+                // str への通常代入は値セマンティクスガード経由
+                // （step 145）。複合代入は巻き上げ済みの形でここへ
+                // 来る（node は ND_OPASSIGN）が、str の複合代入は
+                // 連結・繰り返しの先頭文字を変えられないため、
+                // 従来の書き換えのままで観測可能な差は無い
+                rewrite_str_setitem(node, class_of(bt), lhs->left_child, lhs->right_child, it, rhs, node->right_child, bt);
+            } else {
+                rewrite_to_setitem(node, class_of(bt), lhs->left_child, lhs->right_child, it, rhs, node->right_child);
+            }
         } else {
             // 格納対象としての検査では read-through を融合しない
             // （step 127。格納先は一時コピーのまま保つ）
@@ -4611,6 +4702,19 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
         Node* idx = malloc(sizeof(Node));
         memcpy(idx, target->args, sizeof(Node));
         idx->next = NULL;
+        if (target->left_child->type && is_str_type(target->left_child->type)) {
+            // str への矢印代入も値セマンティクスガード経由
+            // （step 145）。読み取り専用借用を根に持つ場所は、
+            // 通常代入と同じくここで止める（`__setitem__` への
+            // 組み替えが先に走るこの分岐では、後段の借用チェック
+            // まで到達しないため）
+            if (place_borrow_kind(target->left_child) == BORROW_RO) {
+                Node* root = place_root(target->left_child);
+                error_node(node, "読み取り専用の引数`%.*s`は書き換えられません", root->len, root->name);
+            }
+            rewrite_str_setitem(node, target->klass, target->left_child, idx, target->args->type, elem, call, target->left_child->type);
+            return elem;
+        }
         rewrite_to_setitem(node, target->klass, target->left_child, idx, target->args->type, elem, call);
         return elem;
     }
@@ -7163,14 +7267,17 @@ static Node* dup_place(Node* place, Node* left, Node* right) {
 
 // 退避スロット経由で場所を読み直すノードを作る（place は
 // MEMBER / INDEX の検査済みノード）
-static Node* place_via_slots(Node* for_node, Node* place) {
-    int base_off = for_node->place_offset;
+static Node* place_via_slots_off(int base_off, Node* place) {
     Node* left = guard_slot_node(base_off, place->left_child->type, place->tok);
     Node* right = NULL;
     if (place->kind == ND_INDEX) {
         right = guard_slot_node(base_off + 8, place->right_child->type, place->tok);
     }
     return dup_place(place, left, right);
+}
+
+static Node* place_via_slots(Node* for_node, Node* place) {
+    return place_via_slots_off(for_node->place_offset, place);
 }
 
 // __copy_str(arg) の呼び出し（検査済みの形で合成する）
