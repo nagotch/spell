@@ -6380,7 +6380,13 @@ static void collect_defs_node(Node* node, DefName** locals) {
         return;
     }
     if (node->kind == ND_ASSIGN) {
-        collect_def_target(node->left_child, locals);
+        // 複合代入（desugar 済み。step 147）: 対象は読まれる側でも
+        // あるため、この代入だけでは定義として数えない。数えると
+        // 未定義変数への `x += 1` や `x++` が、対象への型記録と
+        // 定義収集の両方で検査をすり抜けてしまう
+        if (!node->from_opassign) {
+            collect_def_target(node->left_child, locals);
+        }
     } else if (node->kind == ND_MULTIASSIGN) {
         for (Node* t = node->body; t; t = t->next) {
             collect_def_target(t, locals);

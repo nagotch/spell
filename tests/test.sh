@@ -193,6 +193,10 @@ tests=(
     "def main() { b = !!true; if (b) { return 42; } return 0; }|42"
     "def main() { x = true; !!x; return 7; }|7"
     "def main() { if (!!false) { return 1; } return 42; }|42"
+    # step 147: 未定義検査はフロー非感応。複合代入の後に通常の束縛が
+    # あれば通る（複合代入自体は定義にならないが、定義は別にある）
+    "def main() { x += 1; x = 10; return 0; }|0"
+    "def main() { x = 1; x += 1; if (x == 2) { return 42; } return 0; }|42"
 )
 
 error_tests=(
@@ -381,6 +385,19 @@ def main():
     # step 79: 未定義変数の読み取りはエラー
     "def main() { return j; }|変数\`j\`は定義されていません"
     "def main() { x = y + 1; return x; }|変数\`y\`は定義されていません"
+    # step 147: 未定義変数への複合代入・++/-- もエラー（対象は読まれる
+    # ため、複合代入だけでは定義にならない）
+    "def main() { x += 1; return 0; }|変数\`x\`は定義されていません"
+    "def main() { x -= 1; return 0; }|変数\`x\`は定義されていません"
+    "def main() { x *= 2; return 0; }|変数\`x\`は定義されていません"
+    "def main() { x++; return 0; }|変数\`x\`は定義されていません"
+    "def main() { x--; return 0; }|変数\`x\`は定義されていません"
+    "def main() { y = x++; return 0; }|変数\`x\`は定義されていません"
+    "x += 1|変数\`x\`は定義されていません"
+    "def f() { g += 1; } def main() { return 0; }|変数\`g\`は定義されていません"
+    # step 147: 添え字・メンバ対象でも、受け手が未定義ならエラー
+    "def main() { a[0] += 1; return 0; }|変数\`a\`は定義されていません"
+    "def main() { o.f += 1; return 0; }|変数\`o\`は定義されていません"
     # step 79: タイポ候補が1つだけ突出していればヒントを出す
     "def main() { count = 1; return cuont; }|もしかして \`count\` ですか"
     # step 79: __bool__ の無いクラスは条件に使えない
