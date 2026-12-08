@@ -203,6 +203,15 @@ typedef enum {
     ND_MEMBER,
     ND_MCALL,
     ND_MULTIASSIGN,
+    // 分解代入の対象グループ（step 156）。`a, (b, c) = ...` の括弧
+    // グループを parse がこの種別で運ぶ。body が子対象の並び（葉か
+    // 入れ子の ND_TGROUP）。型検査の check_multiassign が展開して
+    // 消費するため、codegen には残らない
+    ND_TGROUP,
+    // 分解代入の配列長チェック（step 156）。left_child が配列、
+    // val が期待する要素数。文として評価され、長さが合わなければ
+    // 実行時エラー（__rt_spell_unpack_error）になる
+    ND_UNPACK_LEN,
     ND_CHAIN,
     ND_INPUT,
     ND_PUT,

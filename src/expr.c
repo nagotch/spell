@@ -1278,6 +1278,85 @@ static bool annotation_ahead() {
     return after && sym_is(after, "=");
 }
 
+// 分解代入の対象グループの先読み（step 156）。現在のトークンが
+// `(` のとき、対応する `)` の直後が `=` か `,` なら、Pos リテラル
+// ではなく対象グループとして読む。括弧の対応だけを数える（文字列や
+// f-string は1トークンなので、中の括弧が混ざることはない）
+static bool target_group_ahead() {
+    if (!sym_is(token, "(")) {
+        return false;
+    }
+    int depth = 0;
+    for (Token* t = token; t && t->kind != TK_EOF; t = t->next) {
+        if (sym_is(t, "(")) {
+            depth++;
+        } else if (sym_is(t, ")")) {
+            depth--;
+            if (depth == 0) {
+                Token* after = t->next;
+                return after && (sym_is(after, "=") || sym_is(after, ","));
+            }
+        }
+    }
+    return false;
+}
+
+// 代入先を1つ読む（step 156）。`(` で始まる場合は対象グループ
+// （ND_TGROUP）として再帰的に読み、要素が1つだけならグループに
+// せずその要素自身を返す。committed は「対象の文脈が確定している」
+// 印（グループの中と、多重代入の2つ目以降の対象）で、この場合は
+// 先読みなしで `(` をグループとして読む。それ以外は従来どおり
+// range() に委ねる（Pos リテラル等の値の形を壊さないため、
+// suppress_multi の間もグループにはしない）
+static Node* parse_target(bool committed) {
+    if (!suppress_multi && sym_is(token, "(")
+            && (committed || target_group_ahead())) {
+        Token* open = token;
+        consume("(");
+        Node* group = create_node(ND_TGROUP);
+        group->tok = open;
+        Node head;
+        head.next = NULL;
+        Node* tail = &head;
+        int count = 0;
+        for (;;) {
+            Node* child = parse_target(true);
+            tail->next = child;
+            tail = child;
+            count++;
+            if (!consume(",")) {
+                break;
+            }
+        }
+        expect(")");
+        if (count == 1) {
+            Node* only = head.next;
+            only->next = NULL;
+            return only;
+        }
+        group->body = head.next;
+        return group;
+    }
+    return range();
+}
+
+// 多重代入の対象並びへ bind_target_node を再帰的に適用する
+// （グループの中の葉にも、従来の平坦な対象と同じ束縛化を行う）
+static void bind_multi_targets(Node* t) {
+    for (; t; t = t->next) {
+        if (t->kind == ND_TGROUP) {
+            bind_multi_targets(t->body);
+            continue;
+        }
+        Node* bound = bind_target_node(t);
+        if (bound != t) {
+            Node* saved_next = t->next;
+            *t = *bound;
+            t->next = saved_next;
+        }
+    }
+}
+
 static Node* assign() {
     if (lambda_arrow_ahead()) {
         // `(x, y) -> 式` は形でラムダと区別できるので常に従来どおり。
@@ -1290,13 +1369,18 @@ static Node* assign() {
         }
     }
     Token* first_token = token;
-    Node* node = range();
+    Node* node = parse_target(false);
     Token* error_token = token;
+    // 対象グループ（step 156）の後には `,` か `=` しか続かない。
+    // 矢印や型注釈などの単独代入の形とは組み合わせない
+    if (node->kind == ND_TGROUP && !sym_is(token, ",") && !sym_is(token, "=")) {
+        error_at(token_start(first_token), token_end(token), "対象グループの後には`,`か`=`が必要です");
+    }
     // 矢印演算子（step 66）: 代入に準ずる低い優先順位で、右側は完全な式を
     // 取る。型による解決（dunder 呼び出し・代入・int の比較）は typecheck
     // で行う。代入先になり得る側は、通常の代入文と同じく bind_target_node
     // を通す（関数名と同名なら新しい変数への束縛として扱う）
-    if (!at_expr_line_break()) {
+    if (node->kind != ND_TGROUP && !at_expr_line_break()) {
         Token* arrow_tok = token;
         bool is_left_arrow = consume("<-");
         bool is_right_arrow = !is_left_arrow && consume("->");
@@ -1312,14 +1396,20 @@ static Node* assign() {
             return anode;
         }
     }
-    if (!suppress_multi && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ',') {
+    if (!suppress_multi && ((token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ',')
+            || (node->kind == ND_TGROUP && sym_is(token, "=")))) {
         // 複数代入: a, b = 値, 値。値は全部評価してから一時置き場経由で代入する
+        // 対象にはグループ（step 156 の分解代入）も混ぜられる
         Node* targets = node;
         Node* targets_tail = node;
         int ntargets = 1;
+        bool has_group = node->kind == ND_TGROUP;
         while (consume(",")) {
-            targets_tail->next = range();
+            targets_tail->next = parse_target(true);
             targets_tail = targets_tail->next;
+            if (targets_tail->kind == ND_TGROUP) {
+                has_group = true;
+            }
             ntargets++;
         }
         expect("=");
@@ -1334,7 +1424,7 @@ static Node* assign() {
             nvalues++;
         }
         suppress_multi = saved;
-        if (nvalues == 1 && values->kind == ND_INPUT && !values->args && values->val != 2 && ntargets > 1) {
+        if (!has_group && nvalues == 1 && values->kind == ND_INPUT && !values->args && values->val != 2 && ntargets > 1) {
             // a, b = in の形: 対象の数だけ読み取りを並べ替える
             Node* chain = NULL;
             Node** ctail = &chain;
@@ -1347,17 +1437,13 @@ static Node* assign() {
             values = chain;
             nvalues = ntargets;
         }
-        if (ntargets != nvalues) {
+        // 値が1個で対象が2個以上の場合は、分解代入（step 156）に
+        // なるかどうかが値の型で決まるため、個数の確定は型検査へ
+        // 遅らせる。それ以外の不一致は従来どおりここでエラーにする
+        if (ntargets != nvalues && !(nvalues == 1 && ntargets >= 2)) {
             error_at(token_start(first_token), token_end(first_token), "代入先と値の個数が一致しません（代入先%d個、値%d個）", ntargets, nvalues);
         }
-        for (Node* t = targets; t; t = t->next) {
-            Node* bound = bind_target_node(t);
-            if (bound != t) {
-                Node* saved_next = t->next;
-                *t = *bound;
-                t->next = saved_next;
-            }
-        }
+        bind_multi_targets(targets);
         Node* multi = create_node(ND_MULTIASSIGN);
         multi->tok = first_token;
         multi->body = targets;

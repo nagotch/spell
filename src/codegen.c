@@ -831,6 +831,9 @@ static int cg_used_inf_error;
 // 添え字の範囲外エラーのスタブを出すかどうか（step 114）
 static int cg_used_index_error;
 
+// 分解代入の個数不一致エラーのスタブを出すかどうか（step 156）
+static int cg_used_unpack_error;
+
 // ---- debug モードの実行時エラー位置（step 142） ----
 //
 // debug モードでは、範囲外・inf のエラー地点ごとに専用のスタブ
@@ -847,6 +850,7 @@ struct DbgSite {
     int line;
     int from_prelude;
     int is_inf;
+    int is_unpack;
     DbgSite* next;
 };
 static DbgSite* cg_dbg_sites;
@@ -872,6 +876,14 @@ static int new_dbg_site(Node* node, int is_inf) {
     }
     cg_dbg_sites_tail = s;
     return s->label;
+}
+
+// 分解代入の長さチェック地点（step 156）: 飛び先が個数不一致の
+// スタブになること以外は添え字・inf の地点と同じ
+static int new_dbg_site_unpack(Node* node) {
+    int label = new_dbg_site(node, 0);
+    cg_dbg_sites_tail->is_unpack = 1;
+    return label;
 }
 
 // 関数呼び出しの引数レジスタ（System V ABI の順）
@@ -1523,6 +1535,23 @@ static void gen_len(Node* node) {
     gen(node->left_child);
     emit_pop("rax");
     printf("mov rax, [rax-8]\n");
+    emit_push("rax");
+}
+
+// 分解代入の配列長チェック（step 156）: 長さが期待する個数と
+// 合わなければ実行時エラーにする。値は配列そのもの（文として
+// 使われるため捨てられる）
+static void gen_unpack_len(Node* node) {
+    gen(node->left_child);
+    emit_pop("rax");
+    cg_used_unpack_error = 1;
+    printf("cmp qword ptr [rax-8], %ld\n", node->val);
+    if (spell_debug_mode) {
+        // debug モード（step 142）: 地点スタブ経由で位置を運ぶ
+        printf("jne __spell_dbgerr%d\n", new_dbg_site_unpack(node));
+    } else {
+        printf("jne __rt_spell_unpack_error\n");
+    }
     emit_push("rax");
 }
 
@@ -3104,6 +3133,7 @@ static void gen_push(Node* node) {
         case ND_APPEND: gen_append(node); break;
         case ND_INDEX: gen_index(node); break;
         case ND_LEN: gen_len(node); break;
+        case ND_UNPACK_LEN: gen_unpack_len(node); break;
         case ND_NEWARRAY: gen_newarray(node); break;
         case ND_FUNCALL: gen_funcall(node); break;
         case ND_MEMBER: gen_member(node); break;
@@ -3840,6 +3870,36 @@ static void emit_rt_index_error_debug() {
     emit_rt_error_debug_body("__spell_index_err_msg", msg, (int)(sizeof(msg) - 1));
 }
 
+// 分解代入の個数が一致しない場合の異常終了スタブ（step 156）。
+// 添え字のスタブと同じ形: stderr へメッセージを出して終了する
+static void emit_rt_unpack_error() {
+    static const char msg[] = "エラー: 分解代入の個数が一致しません\n";
+    printf("__rt_spell_unpack_error:\n");
+    printf("and rsp, -16\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_unpack_err_msg]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
+    printf("call write\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
+    printf("__spell_unpack_err_msg:\n");
+    printf(".byte ");
+    for (int i = 0; msg[i]; i++) {
+        if (i) {
+            printf(", ");
+        }
+        printf("%d", (unsigned char)msg[i]);
+    }
+    printf("\n");
+}
+
+// debug モードの分解代入エラー・スタブ（step 142 の作法で位置つき）
+static void emit_rt_unpack_error_debug() {
+    static const char msg[] = "エラー: 分解代入の個数が一致しません";
+    printf("__rt_spell_unpack_error:\n");
+    emit_rt_error_debug_body("__spell_unpack_err_msg", msg, (int)(sizeof(msg) - 1));
+}
+
 // debug モードの inf エラー・スタブ（step 142）
 static void emit_rt_inf_error_debug() {
     static const char msg[] = "エラー: inf の未定義演算です（inf - inf、inf * 0 など）";
@@ -3858,7 +3918,7 @@ static void emit_dbg_sites() {
         printf("mov ebx, %d\n", s->line);
         printf("lea r12, [rip + %s]\n", s->from_prelude ? "__spell_file_prelude" : "__spell_file_user");
         printf("mov r13, %d\n", (int)strlen(file));
-        printf("jmp %s\n", s->is_inf ? "__rt_spell_inf_error" : "__rt_spell_index_error");
+        printf("jmp %s\n", s->is_inf ? "__rt_spell_inf_error" : s->is_unpack ? "__rt_spell_unpack_error" : "__rt_spell_index_error");
     }
     printf("__spell_dbg_open:\n");
     emit_byte_list(DBG_LOC_OPEN, (int)(sizeof(DBG_LOC_OPEN) - 1));
@@ -4043,6 +4103,7 @@ static void mark_reachable(Function* prog) {
     cg_used_free_array = 0;
     cg_used_inf_error = 0;
     cg_used_index_error = 0;
+    cg_used_unpack_error = 0;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass) {
             continue;
@@ -5038,6 +5099,13 @@ void codegen(Function* prog) {
             emit_rt_index_error_debug();
         } else {
             emit_rt_index_error();
+        }
+    }
+    if (cg_used_unpack_error) {
+        if (spell_debug_mode) {
+            emit_rt_unpack_error_debug();
+        } else {
+            emit_rt_unpack_error();
         }
     }
     if (spell_debug_mode && cg_dbg_sites) {

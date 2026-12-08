@@ -699,6 +699,14 @@ def main():
     "TESTCASE; @@; << 1|マーカーは1回だけ書けます"
     "TESTCASE; <- 42|戻り値は\`void\`ですが、値が返されています"
     "TESTCASE; !|ループの外では\`break\`を使えません"
+    # step 156: 分解代入の静的な個数違い・分解できない型は
+    # コンパイルエラー。値1個・対象複数の形で分解できない型の場合は
+    # 従来の個数エラーになる
+    "def main() { a, b = (1, 2, 3); return 0; }|\`Pos3\`は3個の要素を持ちますが、2個の代入先へは分解できません"
+    "def main() { a, b, c = (1, 2); return 0; }|\`Pos2\`は2個の要素を持ちますが、3個の代入先へは分解できません"
+    "def main() { (a, b) = 5; return 0; }|型\`int\`は分解できません"
+    "def main() { (a, b) = \"xy\"; return 0; }|型\`str\`は分解できません"
+    "def main() { a, b = 5; return 0; }|代入先と値の個数が一致しません（代入先2個、値1個）"
 )
 
 cc -c -o funcs.o funcs.c
@@ -1258,6 +1266,25 @@ one_io_test $'def add(a: int, b: int) -> int:\n    return a + b\n\nTESTCASE\n>> 
 one_io_test $'TESTCASE\n>> a\nif a < 0:\n    << "neg"\n    <-\n<< a * 2\n' "3\n5\n-1\n7\n" "10\nneg\n14\n"
 one_io_test $'TESTCASE\n<< 1\n' "0\n" ""
 one_io_test $'TESTCASE\n>> a\n<< dbl(a)\n\ndef dbl(x: int) -> int:\n    return x * 2\n' "2\n21\n3\n" "42\n6\n"
+
+# step 156: 分解代入。Pos2 / Pos3 は静的に、配列は実行時に長さを
+# 検査して要素を対象へ配る。対象は括弧グループで任意の深さに
+# 入れ子にでき、`_` は捨て専用。分解対象の式は1回だけ評価される
+one_io_test $'calls = 0\ndef get_edge():\n    calls = calls + 1\n    <- (7, 8, 9)\nedge = [(1, 2, 3), (4, 5, 6)]\nc, u, v = edge[1]\n<< c\n<< u\n<< v\ndef main():\n    c2, u2, v2 = get_edge()\n    << c2\n    << u2\n    << v2\n    << calls\n' "" "4\n5\n6\n7\n8\n9\n1\n"
+one_io_test "def main() { a, b = (3, 4); print(a); print(b); p = (5, 6); x, y = p; print(x); print(y); q = (7, 8, 9); i, j, k = q; print(i); print(j); print(k); return 0; }" "" "3\n4\n5\n6\n7\n8\n9\n"
+one_io_test "def main() { a, b = [10, 20]; print(a); print(b); arr = [30, 40]; x, y = arr; print(x); print(y); return 0; }" "" "10\n20\n30\n40\n"
+one_io_test "def main() { ps = [(1, 2), (3, 4)]; x, y = ps[1]; print(x); print(y); return 0; }" "" "3\n4\n"
+one_io_test "def main() { a, (b, c) = 1, (2, 3); print(a); print(b); print(c); return 0; }" "" "1\n2\n3\n"
+one_io_test "def main() { m = [[1, 2], [3, 4]]; (d, e), (f, g) = m; print(d); print(e); print(f); print(g); return 0; }" "" "1\n2\n3\n4\n"
+one_io_test "def main() { deep = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]; ((h, i), (j, k)), _ = deep; print(h); print(i); print(j); print(k); return 0; }" "" "1\n2\n3\n4\n"
+one_io_test "def main() { p = (11, 12); (s, t) = p; print(s); print(t); return 0; }" "" "11\n12\n"
+one_io_test "def main() { u, _ = (21, 22); print(u); _, _, w = (31, 32, 33); print(w); return 0; }" "" "21\n33\n"
+one_io_test "def main() { xs = [7, 8]; xs[0], xs[1] = (9, 10); print(xs[0]); print(xs[1]); return 0; }" "" "9\n10\n"
+one_io_test $'ga, gb = (1, 2)\n<< ga\n<< gb\n' "" "1\n2\n"
+one_io_test "def main() { m = [[1, 2], [3, 4]]; total = 0; old = [9, 9]; for i in 0..100 { (a, b), (c, d) = m; total = total + a + b + c + d; old, (e, f) = [7, 7], m[i % 2]; total = total + old[0] + e + f; } print(total); return 0; }" "" "2200\n"
+one_runtime_error_test "def main() { a = 100; b = 200; a, b = [1, 2, 3]; print(a); return 0; }" "分解代入の個数が一致しません"
+one_runtime_error_test "def main() { a, b, c = [1, 2]; return 0; }" "分解代入の個数が一致しません"
+one_runtime_error_test "def main() { x, (y, z) = [9, 9], [5]; return 0; }" "分解代入の個数が一致しません"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx

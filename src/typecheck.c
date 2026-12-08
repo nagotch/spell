@@ -6911,7 +6911,17 @@ static DefName* def_find_offset(DefName* list, int offset) {
 
 // 代入先になりうる場所に直接現れた変数を、定義として記録する
 static void collect_def_target(Node* target, DefName** locals) {
-    if (!target || !target->name) {
+    if (!target) {
+        return;
+    }
+    // 分解代入の対象グループ（step 156）は葉まで再帰して拾う
+    if (target->kind == ND_TGROUP) {
+        for (Node* c = target->body; c; c = c->next) {
+            collect_def_target(c, locals);
+        }
+        return;
+    }
+    if (!target->name) {
         return;
     }
     if (target->kind == ND_LVAR) {
@@ -7180,6 +7190,24 @@ static bool is_loop_var(Node* target, Node* var) {
     return false;
 }
 
+// 多重代入の対象（グループなら葉まで再帰）がループ変数そのものなら
+// その葉を返す（step 156）
+static Node* multi_target_loop_var(Node* t, Node* var) {
+    if (!t) {
+        return NULL;
+    }
+    if (t->kind == ND_TGROUP) {
+        for (Node* c = t->body; c; c = c->next) {
+            Node* found = multi_target_loop_var(c, var);
+            if (found) {
+                return found;
+            }
+        }
+        return NULL;
+    }
+    return is_loop_var(t, var) ? t : NULL;
+}
+
 // ループ本体の中から、ループ変数への代入（複合代入と後置 ++/-- は
 // desugar 済みで ND_ASSIGN になっている）を探し、最初に見つけた
 // 代入先ノードを返す。ラムダ本体の中は探さない（捕捉は値渡しで、
@@ -7193,8 +7221,9 @@ static Node* find_var_assign(Node* node, Node* var) {
     }
     if (node->kind == ND_MULTIASSIGN) {
         for (Node* t = node->body; t; t = t->next) {
-            if (is_loop_var(t, var)) {
-                return t;
+            Node* found = multi_target_loop_var(t, var);
+            if (found) {
+                return found;
             }
         }
     }
@@ -9157,8 +9186,92 @@ static Node* multi_target_read(Node* target) {
     return r;
 }
 
+// 束縛対象（配列型の変数）の古い値を退避・解放する代入の列を作る
+// （step 101 残件の合成を、平坦な複数代入と step 156 の分解代入で
+// 共有するために切り出したもの）。save_base は隠しスロット群の
+// 先頭オフセット。退避の意味は check_multiassign_flat 側のコメント
+// を参照
+static void build_multi_saves(Node* node, Node** binds, int nbinds, int save_base,
+                              Node** saves_out, Node** frees_out) {
+    Node* saves = NULL;
+    Node** stail = &saves;
+    Node* frees = NULL;
+    Node** ftail = &frees;
+    int* saved_off = calloc(nbinds > 0 ? nbinds : 1, sizeof(int));
+    char** saved_name = calloc(nbinds > 0 ? nbinds : 1, sizeof(char*));
+    int* saved_len = calloc(nbinds > 0 ? nbinds : 1, sizeof(int));
+    bool* saved_global = calloc(nbinds > 0 ? nbinds : 1, sizeof(bool));
+    int nsaved = 0;
+    for (int i = 0; i < nbinds; i++) {
+        Node* a = binds[i];
+        if (!a || a->kind != ND_ASSIGN) {
+            continue;
+        }
+        Node* t = a->left_child;
+        if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
+                || !t->type || t->type->kind != TY_ARRAY) {
+            continue;
+        }
+        bool dup = false;
+        for (int j = 0; j < nsaved; j++) {
+            if (saved_global[j] != (t->kind == ND_GVAR)) {
+                continue;
+            }
+            if (saved_global[j]) {
+                if (saved_len[j] == t->len
+                        && !memcmp(saved_name[j], t->name, t->len)) {
+                    dup = true;
+                    break;
+                }
+            } else if (saved_off[j] == t->offset) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        saved_global[nsaved] = (t->kind == ND_GVAR);
+        saved_off[nsaved] = t->offset;
+        saved_name[nsaved] = t->name;
+        saved_len[nsaved] = t->len;
+        Node* sslot = create_node(ND_LVAR);
+        sslot->offset = save_base + nsaved * 8;
+        Node* sa = create_node(ND_ASSIGN);
+        sa->left_child = sslot;
+        sa->right_child = multi_target_read(t);
+        sa->multi_save = true;
+        sa->tok = node->tok;
+        *stail = sa;
+        stail = &sa->next;
+        Node* fslot = create_node(ND_LVAR);
+        fslot->offset = save_base + nsaved * 8;
+        Node* fa = create_node(ND_ASSIGN);
+        fa->left_child = fslot;
+        Node* zero = create_node(ND_NUM);
+        zero->val = 0;
+        fa->right_child = zero;
+        fa->multi_free = true;
+        fa->mf_global = (t->kind == ND_GVAR);
+        fa->mf_off = t->offset;
+        fa->mf_name = t->name;
+        fa->mf_len = t->len;
+        fa->drop_depth = array_depth(t->type);
+        fa->tok = node->tok;
+        *ftail = fa;
+        ftail = &fa->next;
+        nsaved++;
+    }
+    free(saved_off);
+    free(saved_name);
+    free(saved_len);
+    free(saved_global);
+    *saves_out = saves;
+    *frees_out = frees;
+}
+
 // 複数代入: 値を全部評価して一時置き場へ退避し、それから対象へ1つずつ代入する
-static Type* check_multiassign(Node* node) {
+static Type* check_multiassign_flat(Node* node) {
     int i = 0;
     for (Node* v = node->args; v; v = v->next, i++) {
         Type* vt = check_node(v);
@@ -9206,79 +9319,9 @@ static Type* check_multiassign(Node* node) {
     // フィールド対象は、束縛前にアドレスを評価すると評価順が変わる
     // ため対象にしない（従来どおり漏れる）
     Node* saves = NULL;
-    Node** stail = &saves;
     Node* frees = NULL;
-    Node** ftail = &frees;
     if (node->save_offset != 0) {
-        int* saved_off = calloc(n > 0 ? n : 1, sizeof(int));
-        char** saved_name = calloc(n > 0 ? n : 1, sizeof(char*));
-        int* saved_len = calloc(n > 0 ? n : 1, sizeof(int));
-        bool* saved_global = calloc(n > 0 ? n : 1, sizeof(bool));
-        int nsaved = 0;
-        for (i = 0; i < n; i++) {
-            Node* a = binds[i];
-            if (!a || a->kind != ND_ASSIGN) {
-                continue;
-            }
-            Node* t = a->left_child;
-            if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
-                    || !t->type || t->type->kind != TY_ARRAY) {
-                continue;
-            }
-            bool dup = false;
-            for (int j = 0; j < nsaved; j++) {
-                if (saved_global[j] != (t->kind == ND_GVAR)) {
-                    continue;
-                }
-                if (saved_global[j]) {
-                    if (saved_len[j] == t->len
-                            && !memcmp(saved_name[j], t->name, t->len)) {
-                        dup = true;
-                        break;
-                    }
-                } else if (saved_off[j] == t->offset) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                continue;
-            }
-            saved_global[nsaved] = (t->kind == ND_GVAR);
-            saved_off[nsaved] = t->offset;
-            saved_name[nsaved] = t->name;
-            saved_len[nsaved] = t->len;
-            Node* sslot = create_node(ND_LVAR);
-            sslot->offset = node->save_offset + nsaved * 8;
-            Node* sa = create_node(ND_ASSIGN);
-            sa->left_child = sslot;
-            sa->right_child = multi_target_read(t);
-            sa->multi_save = true;
-            sa->tok = node->tok;
-            *stail = sa;
-            stail = &sa->next;
-            Node* fslot = create_node(ND_LVAR);
-            fslot->offset = node->save_offset + nsaved * 8;
-            Node* fa = create_node(ND_ASSIGN);
-            fa->left_child = fslot;
-            Node* zero = create_node(ND_NUM);
-            zero->val = 0;
-            fa->right_child = zero;
-            fa->multi_free = true;
-            fa->mf_global = (t->kind == ND_GVAR);
-            fa->mf_off = t->offset;
-            fa->mf_name = t->name;
-            fa->mf_len = t->len;
-            fa->drop_depth = array_depth(t->type);
-            fa->tok = node->tok;
-            *ftail = fa;
-            ftail = &fa->next;
-            nsaved++;
-        }
-        free(saved_off);
-        free(saved_name);
-        free(saved_len);
-        free(saved_global);
+        build_multi_saves(node, binds, n, node->save_offset, &saves, &frees);
     }
     *tail = saves;
     for (Node* s = saves; s; s = s->next) {
@@ -9296,6 +9339,319 @@ static Type* check_multiassign(Node* node) {
     node->kind = ND_BLOCK;
     node->body = head;
     return &ty_unknown;
+}
+
+// ---- 分解代入（step 156） ----
+// 対象は木（葉＝従来の代入先、ND_TGROUP＝括弧グループ）で、値との
+// 対応付けは再帰的に行う:
+//   - 値の個数 ＝ その階層の対象の個数なら一対一に対応させ、
+//     グループには対応する値を再帰的に分解する
+//   - 値が1個で対象が2個以上なら、その1個をその階層へ分解する
+// 分解できるのは Pos2 / Pos3（要素数は静的に決まるため個数違いは
+// コンパイルエラー）と配列（長さは実行時に検査し、合わなければ
+// その階層の書き込みを始める前に実行時エラー）だけ。それ以外は
+// コンパイルエラー。値は平坦な形と同じく先に全部評価して一時
+// 置き場へ退避し、分解対象は一時スロットへ1回だけ実体化してから
+// 要素を取り出す（対象式を要素ごとに再評価しない）。全ての長さ
+// 検査は束縛より前に置くため、検査に失敗した階層では書き込みは
+// 一切始まらない（外側の階層の束縛も同様）
+
+typedef struct {
+    Node* stmt;         // ND_MULTIASSIGN 本体（位置と値スロットの基準）
+    int ntargets_top;   // 最上位の対象数（エラーメッセージ用）
+    int nvalues_top;    // 最上位の値の数（エラーメッセージ用）
+    Node* pre;          // 前置文（コンテナ退避・長さ検査）の並び
+    Node** pre_tail;
+    Node** binds;       // 完成した束縛（ND_ASSIGN）の配列
+    int nbinds;
+    int binds_cap;
+} UnpackCtx;
+
+// 展開中の値の扱い（式ノードとその型）
+typedef struct {
+    Node* expr;
+    Type* type;
+} UnpackVal;
+
+static void unpack_add_pre(UnpackCtx* u, Node* s) {
+    *u->pre_tail = s;
+    u->pre_tail = &s->next;
+}
+
+static void unpack_add_bind(UnpackCtx* u, Node* target, Node* rhs) {
+    // `_` は捨て専用の葉: 束縛を作らない（個数検査には数え済み。
+    // 要素の取り出し自体に副作用は無いため、作らないことで足りる）
+    if ((target->kind == ND_LVAR || target->kind == ND_GVAR)
+            && target->name && target->len == 1 && target->name[0] == '_') {
+        return;
+    }
+    Node* a = create_node(ND_ASSIGN);
+    a->left_child = target;
+    a->right_child = rhs;
+    a->tok = target->tok ? target->tok : u->stmt->tok;
+    // Drop（step 101）: 平坦な形の束縛と同じく、一時置き場が対象の
+    // 現在の値を別名で持つため付け替えドロップはしない
+    a->multi_bind = true;
+    check_node(a);
+    if (u->nbinds >= u->binds_cap) {
+        u->binds_cap = u->binds_cap ? u->binds_cap * 2 : 16;
+        u->binds = realloc(u->binds, u->binds_cap * sizeof(Node*));
+    }
+    u->binds[u->nbinds++] = a;
+}
+
+// 値をコンテナとして使える形にする。既にスロット読み（一時置き場
+// や実体化済みのコンテナ）ならそのまま。要素式なら、ここで一度
+// だけ検査してから一時スロットへ退避する文を前置し、スロット読み
+// を返す（束縛の右辺として使う要素式は束縛側の check_node が
+// 検査するため、二重に検査しないよう経路を分けている）
+static UnpackVal unpack_materialize(UnpackCtx* u, UnpackVal v, Token* tok) {
+    if (v.expr->kind == ND_LVAR || v.expr->kind == ND_GVAR) {
+        return v;
+    }
+    Type* t = check_node(v.expr);
+    int off = tc_temp_slot();
+    unpack_add_pre(u, tc_slot_assign(off, v.expr, t, tok));
+    UnpackVal r;
+    r.expr = tc_slot_node(off, t, tok);
+    r.type = t;
+    return r;
+}
+
+// コンテナのスロット読みから要素を取り出す式（未検査。使う側が
+// 束縛の check_node か unpack_materialize で一度だけ検査する）
+static Node* unpack_index_expr(Node* cont_read, int i, Token* tok) {
+    Node* num = create_node(ND_NUM);
+    num->val = i;
+    num->tok = tok;
+    Node* idx = create_node(ND_INDEX);
+    idx->left_child = cont_read;
+    idx->right_child = num;
+    idx->tok = tok;
+    return idx;
+}
+
+// 配列の長さ検査: 専用ノード（ND_UNPACK_LEN）として置き、codegen
+// が添え字の範囲外と同じ作法の実行時エラースタブへ飛ばす（prelude
+// に文字列リテラルを足すと、使わないプログラムの生成物まで変わって
+// しまうため、prelude 経由にはしない）
+static Node* unpack_len_check(UnpackVal cont, int expected, Token* tok) {
+    Node* chk = create_node(ND_UNPACK_LEN);
+    chk->left_child = tc_slot_node(cont.expr->offset, cont.type, tok);
+    chk->val = expected;
+    chk->tok = tok;
+    check_node(chk);
+    return chk;
+}
+
+static void unpack_expand(UnpackCtx* u, Node* targets, UnpackVal* vals, int nvals);
+
+// 値1個を対象の並びへ分解する。count_style は最上位の「値1個・
+// 対象複数」の経路で、分解できない型なら従来の個数エラーを出す
+static void unpack_into(UnpackCtx* u, UnpackVal v, Node* targets, bool count_style) {
+    Token* tok = u->stmt->tok;
+    int nt = 0;
+    for (Node* t = targets; t; t = t->next) {
+        nt++;
+    }
+    Type* vt = v.type;
+    int dim = (vt && vt->kind == TY_CLASS) ? pos_dim(vt->klass) : 0;
+    if (dim > 0) {
+        if (dim != nt) {
+            error_node(v.expr, "`Pos%d`は%d個の要素を持ちますが、%d個の代入先へは分解できません", dim, dim, nt);
+            return;
+        }
+        UnpackVal cont = unpack_materialize(u, v, tok);
+        int i = 0;
+        for (Node* t = targets; t; t = t->next, i++) {
+            Node* elem = unpack_index_expr(tc_slot_node(cont.expr->offset, cont.type, tok), i, tok);
+            UnpackVal ev;
+            ev.expr = elem;
+            ev.type = &ty_int;
+            if (t->kind == ND_TGROUP) {
+                unpack_expand(u, t->body, &ev, 1);
+            } else {
+                unpack_add_bind(u, t, elem);
+            }
+        }
+        return;
+    }
+    if (vt && vt->kind == TY_ARRAY) {
+        UnpackVal cont = unpack_materialize(u, v, tok);
+        unpack_add_pre(u, unpack_len_check(cont, nt, tok));
+        Type* et = elem_value_type(vt->elem);
+        int i = 0;
+        for (Node* t = targets; t; t = t->next, i++) {
+            Node* elem = unpack_index_expr(tc_slot_node(cont.expr->offset, cont.type, tok), i, tok);
+            UnpackVal ev;
+            ev.expr = elem;
+            ev.type = et;
+            if (t->kind == ND_TGROUP) {
+                unpack_expand(u, t->body, &ev, 1);
+            } else {
+                unpack_add_bind(u, t, elem);
+            }
+        }
+        return;
+    }
+    if (count_style) {
+        error_at(token_start(tok), token_end(tok), "代入先と値の個数が一致しません（代入先%d個、値%d個）", u->ntargets_top, u->nvalues_top);
+    } else {
+        error_node(v.expr, "型`%s`は分解できません（分解できるのは`Pos2` / `Pos3`と配列だけです）", vt ? type_text(vt) : "?");
+    }
+}
+
+// 対象の並びと値の並びの対応付け
+static void unpack_expand(UnpackCtx* u, Node* targets, UnpackVal* vals, int nvals) {
+    int nt = 0;
+    for (Node* t = targets; t; t = t->next) {
+        nt++;
+    }
+    if (nvals == nt) {
+        int i = 0;
+        for (Node* t = targets; t; t = t->next, i++) {
+            if (t->kind == ND_TGROUP) {
+                unpack_expand(u, t->body, &vals[i], 1);
+            } else {
+                unpack_add_bind(u, t, vals[i].expr);
+            }
+        }
+        return;
+    }
+    if (nvals == 1 && nt >= 2) {
+        unpack_into(u, vals[0], targets, false);
+        return;
+    }
+    // ここへ来るのは最上位の個数不一致だけ（入れ子の対応付けは
+    // 上の2形に必ず収まる）
+    error_at(token_start(u->stmt->tok), token_end(u->stmt->tok), "代入先と値の個数が一致しません（代入先%d個、値%d個）", u->ntargets_top, u->nvalues_top);
+}
+
+// 対象ツリーの葉の数（退避スロットの確保数に使う）
+static int count_target_leaves(Node* t) {
+    int n = 0;
+    for (; t; t = t->next) {
+        if (t->kind == ND_TGROUP) {
+            n += count_target_leaves(t->body);
+        } else {
+            n++;
+        }
+    }
+    return n;
+}
+
+// 分解代入を含む複数代入の検査。値の退避までは平坦な形と同じ作法で、
+// その先は対象ツリーを再帰的に展開して平坦な束縛の列へ帰着させる
+static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
+    Type** vtypes = calloc(nvalues > 0 ? nvalues : 1, sizeof(Type*));
+    int i = 0;
+    for (Node* v = node->args; v; v = v->next, i++) {
+        Type* vt = check_node(v);
+        local_types[(node->offset + i * 8) / 8] = vt;
+        vtypes[i] = vt;
+    }
+    Node* head = NULL;
+    Node** tail = &head;
+    i = 0;
+    for (Node* v = node->args; v; v = v->next, i++) {
+        Node* slot = create_node(ND_LVAR);
+        slot->offset = node->offset + i * 8;
+        Node* a = create_node(ND_ASSIGN);
+        a->left_child = slot;
+        a->right_child = v;
+        *tail = a;
+        tail = &a->next;
+    }
+    UnpackCtx u;
+    memset(&u, 0, sizeof(u));
+    u.stmt = node;
+    u.ntargets_top = ntargets;
+    u.nvalues_top = nvalues;
+    u.pre_tail = &u.pre;
+    UnpackVal* vals = calloc(nvalues > 0 ? nvalues : 1, sizeof(UnpackVal));
+    for (i = 0; i < nvalues; i++) {
+        vals[i].expr = tc_slot_node(node->offset + i * 8, vtypes[i], node->tok);
+        vals[i].type = vtypes[i];
+    }
+    // 最上位の「値1個・対象複数」は、その値が分解できる場合だけ
+    // 分解代入になる。分解できない型なら従来の個数エラーにする
+    // （parse はこの形の確定を型検査へ遅らせている）
+    bool top_single_unpackable = false;
+    if (nvalues == 1 && ntargets >= 2) {
+        Type* vt = vtypes[0];
+        int dim = (vt && vt->kind == TY_CLASS) ? pos_dim(vt->klass) : 0;
+        top_single_unpackable = dim > 0 || (vt && vt->kind == TY_ARRAY);
+    }
+    if (nvalues == 1 && ntargets >= 2 && !top_single_unpackable) {
+        error_at(token_start(node->tok), token_end(node->tok), "代入先と値の個数が一致しません（代入先%d個、値%d個）", ntargets, nvalues);
+        // 通常モードでは error_at は戻らない。キャプチャモードで
+        // 戻ってきた場合は、値の退避だけのブロックに倒して続行する
+        node->multi_assign = true;
+        node->kind = ND_BLOCK;
+        node->body = head;
+        free(vals);
+        free(vtypes);
+        return &ty_unknown;
+    }
+    if (nvalues == 1 && ntargets >= 2) {
+        unpack_into(&u, vals[0], node->body, true);
+    } else {
+        unpack_expand(&u, node->body, vals, nvalues);
+    }
+    free(vals);
+    free(vtypes);
+    // 退避・解放は平坦な形と同じ作法。隠しスロットは parse の確保
+    // （値の個数分）では足りないため、型検査の一時枠から取る
+    Node* saves = NULL;
+    Node* frees = NULL;
+    if (u.nbinds > 0) {
+        int nleaves = count_target_leaves(node->body);
+        int save_base = tc_temp_slot();
+        for (int k = 1; k < nleaves; k++) {
+            tc_temp_slot();
+        }
+        build_multi_saves(node, u.binds, u.nbinds, save_base, &saves, &frees);
+    }
+    *tail = u.pre;
+    for (Node* s = u.pre; s; s = s->next) {
+        tail = &s->next;
+    }
+    *tail = saves;
+    for (Node* s = saves; s; s = s->next) {
+        tail = &s->next;
+    }
+    for (i = 0; i < u.nbinds; i++) {
+        *tail = u.binds[i];
+        tail = &u.binds[i]->next;
+    }
+    free(u.binds);
+    node->drop_frees = frees;
+    node->multi_assign = true;
+    node->kind = ND_BLOCK;
+    node->body = head;
+    return &ty_unknown;
+}
+
+// 複数代入の振り分け: グループを含まない平坦な形（個数一致）は
+// 従来の経路、それ以外（対象グループ・値1個の分解候補）は分解代入
+// の経路で検査する
+static Type* check_multiassign(Node* node) {
+    int ntargets = 0;
+    bool has_group = false;
+    for (Node* t = node->body; t; t = t->next) {
+        ntargets++;
+        if (t->kind == ND_TGROUP) {
+            has_group = true;
+        }
+    }
+    int nvalues = 0;
+    for (Node* v = node->args; v; v = v->next) {
+        nvalues++;
+    }
+    if (!has_group && nvalues == ntargets) {
+        return check_multiassign_flat(node);
+    }
+    return check_unpack_multiassign(node, ntargets, nvalues);
 }
 
 // 連鎖比較: 中間値を2つの一時置き場に交互へ退避しながら、比較を && でつなぐ
@@ -9752,6 +10108,12 @@ static Type* check_node(Node* node) {
             break;
         }
         case ND_LEN:
+            check_node(node->left_child);
+            result = &ty_int;
+            break;
+        case ND_UNPACK_LEN:
+            // 分解代入の配列長チェック（step 156）: 配列を検査する
+            // だけの文。値は使われない
             check_node(node->left_child);
             result = &ty_int;
             break;

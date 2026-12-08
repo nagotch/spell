@@ -204,7 +204,7 @@ a! b!</pre>
   <tr><td>比較</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code></td><td>連鎖できる（<code>0 &lt; x &lt; 10</code>）。中間の値は1回だけ評価される。配列と <code>str</code> に <code>&lt;</code> 系はない</td></tr>
   <tr><td>所属</td><td><code>x in a</code> <code>x not in a</code></td><td>所属判定（下記）。<code>a.__contains__(x)</code> へ展開され、配列・<code>str</code>・<code>Dict</code> と、<code>__contains__</code> を定義したクラスに使える。優先順位は <code>==</code> と同じで、連鎖にも乗る</td></tr>
   <tr><td>論理</td><td><code>&amp;&amp;</code> <code>||</code> <code>!</code></td><td><code>&amp;&amp;</code> と <code>||</code> は短絡評価。<code>!</code> は否定。英字形 <code>and</code> / <code>or</code> / <code>not</code> もあり、意味も優先順位も記号形と完全に同じ（混在可）</td></tr>
-  <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可</td></tr>
+  <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可。分解代入 <code>c, u, v = edge[j]</code>（Pos2 / Pos3・配列を分解）も可</td></tr>
   <tr><td>増減</td><td><code>++</code> <code>--</code></td><td>後置のみ。<code>x++</code> は <code>x += 1</code> と同じで、式の値は代入後の値</td></tr>
   <tr><td>範囲</td><td><code>..</code> <code>..=</code></td><td><code>a..b</code> は半開、<code>a..=b</code> は終端を含む。降順も可（<a href="#s10">§10</a>）</td></tr>
   <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。0引数メソッドは括弧を省略できる</td></tr>
@@ -334,6 +334,12 @@ put a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b</pre>
   複合代入 <code>x += e</code> は <code>x = x + e</code> と同じですが、代入先が添字の場合は添字式が2回評価されます（副作用のある添字式には注意してください）。
 </p>
 <p>
+  <strong>分解代入</strong>（step 156）: 値が1個で代入先が2個以上のとき、その値を分解して配ります。分解できるのは <code>Pos2</code> / <code>Pos3</code> と配列だけです。
+  <code>Pos2</code> / <code>Pos3</code> は要素数が静的に決まるため、個数が合わなければコンパイルエラーになります。配列は実行時に長さを検査し、合わなければ書き込みを始める前に実行時エラーになります。
+  分解対象の式は1回だけ評価されます。代入先は括弧でグループ化して任意の深さに入れ子にでき（<code>a, (b, c) = 1, (2, 3)</code>、グループが先頭に来る <code>(a, b) = p</code> も可）、値の個数と代入先の最上位の個数が一致する場合は一対一に対応し、グループには対応する値が再帰的に分解されます。
+  <code>_</code> は捨て専用の代入先で、何回でも書けます。<code>str</code> や一般のクラスは分解できず、コンパイルエラーになります。
+</p>
+<p>
   <strong>配列は値です</strong>。配列型の値は、代入・複数代入の最終束縛・関数の引数と戻り値・配列リテラルの要素・append の引数・添え字代入とフィールド代入の右辺・辞書への格納といった「束縛」のたびにディープコピーされます。
   そのため <code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わらず、使いまわし（エイリアス）を気にする必要はありません。
   対象は配列だけで、クラスインスタンス（<code>str</code> や <code>Dict</code> なども含む）は従来どおり参照として渡ります。メソッドのレシーバ <code>self</code> はコピーされません（<code>sort</code> や <code>append</code> が変数そのものを書き換えるため）。
@@ -356,14 +362,21 @@ put a, b
 x: int = 5
 s: str = "hi"
 arr: [int] = [1, 2]
-put x, s, arr</pre>
+put x, s, arr
+edge = [(1, 2, 3), (4, 5, 6)]
+c, u, v = edge[1]
+put c, u, v
+a2, (b2, c2) = 1, (2, 3)
+put a2, b2, c2</pre>
 </figure>
 
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>2 1
 3 3
-5 hi 1 2</pre>
+5 hi 1 2
+4 5 6
+1 2 3</pre>
 </figure>
 
 <h2 id="s04"><span class="no">04</span>文とブロック</h2>

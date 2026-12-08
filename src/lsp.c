@@ -2159,6 +2159,21 @@ static void undef_bind_var(UndefCtx* ctx, Node* v, bool is_loop) {
     unused_record_bind(ctx, v, is_loop);
 }
 
+// 多重代入の対象を束縛として記録する。分解代入の対象グループ
+// （step 156）は葉まで再帰する
+static void undef_bind_target(UndefCtx* ctx, Node* t) {
+    if (!t) {
+        return;
+    }
+    if (t->kind == ND_TGROUP) {
+        for (Node* c = t->body; c; c = c->next) {
+            undef_bind_target(ctx, c);
+        }
+        return;
+    }
+    undef_bind_var(ctx, t, false);
+}
+
 static void undef_collect_chain(Node* n, UndefCtx* ctx);
 
 static void undef_collect_node(Node* n, UndefCtx* ctx) {
@@ -2181,7 +2196,7 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
         break;
     case ND_MULTIASSIGN:
         for (Node* t = n->body; t; t = t->next) {
-            undef_bind_var(ctx, t, false);
+            undef_bind_target(ctx, t);
         }
         break;
     case ND_FOR:
@@ -2288,6 +2303,22 @@ static void undef_judge_target_inner(Node* t, UndefCtx* ctx) {
     undef_judge_chain(t, ctx);
 }
 
+// 多重代入の対象を書き込みとして判定する。分解代入の対象グループ
+// （step 156）は葉まで再帰する
+static void undef_judge_target(UndefCtx* ctx, Node* t) {
+    if (!t) {
+        return;
+    }
+    if (t->kind == ND_TGROUP) {
+        for (Node* c = t->body; c; c = c->next) {
+            undef_judge_target(ctx, c);
+        }
+        return;
+    }
+    unused_mark_write(ctx, t);
+    undef_judge_target_inner(t, ctx);
+}
+
 static void undef_judge_node(Node* n, UndefCtx* ctx) {
     if (!n || undef_depth >= UNDEF_MAX_DEPTH) {
         return;
@@ -2334,8 +2365,7 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
         return;
     case ND_MULTIASSIGN:
         for (Node* t = n->body; t; t = t->next) {
-            unused_mark_write(ctx, t);
-            undef_judge_target_inner(t, ctx);
+            undef_judge_target(ctx, t);
         }
         undef_judge_chain(n->args, ctx);
         return;
