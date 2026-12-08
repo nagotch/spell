@@ -604,6 +604,11 @@ static void undef_analyze(Function* user_prog, const char* text);
 static void undef_merge(CheckResult* res, const char* text);
 // 未使用変数の警告（step 148）: 実装は undef と同じ節にある
 static void unused_merge(CheckResult* res, const char* text);
+// 文書が prelude.sp 自身かどうか（step 153）。prelude の公開グローバル
+// （DIR4 / DIR8 など）は利用者のプログラムから使われるための API で、
+// prelude 内で使われないのが正常なので、prelude 自身を開いたときは
+// グローバルの未使用警告を出さない。run_check_child が解析前に立てる
+static bool unused_doc_is_prelude;
 
 // 子プロセス側: パイプラインを回し、結果をパイプへ書いて _exit する
 // is_prelude のときは組み込み prelude を読み込まず、本文だけで回す。
@@ -640,6 +645,7 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
         // 未定義変数の検出（step 144）: desugar / 型検査で書き換わる
         // 前のパース直後の木で集める。型検査が打ち切られても、集めた
         // 分は後段の undef_merge で診断に混ぜる
+        unused_doc_is_prelude = is_prelude != 0;
         undef_analyze(user_prog, copy);
         error_capture_set_continue(true);
         desugar(prog);
@@ -1996,6 +2002,9 @@ static void unused_record_bind(UndefCtx* ctx, Node* v, bool is_loop) {
     bool global = (v->kind == ND_GVAR);
     if (!global && v->kind != ND_LVAR) {
         return;
+    }
+    if (global && unused_doc_is_prelude) {
+        return; // prelude の公開グローバルは利用者向け API（step 153）
     }
     if (!global) {
         for (int i = 0; i < ctx->nparam_offs; i++) {

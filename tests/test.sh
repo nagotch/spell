@@ -682,6 +682,9 @@ def main():
     "def main() { print(1, sep=5); return 0; }|には\`str\`が必要ですが"
     "def main() { << 1 sep=\"\" 2; return 0; }|オプションの後に値は書けません"
     "def main() { print(1, sep=\"\", 2); return 0; }|名前つき引数の後に位置引数は書けません"
+    # step 153: DIR4 は prelude で [Pos2] と宣言済みのため、違う型での
+    # 再定義は型エラーになる（同じ型での上書きは利用者側が勝つ）
+    "DIR4 = 5; def main() { return DIR4; }|変数\`DIR4\`の型は\`\[Pos2\]\`ですが"
 )
 
 cc -c -o funcs.o funcs.c
@@ -906,6 +909,18 @@ one_io_test "n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { 
 # step 151 修正: 利用者定義 print では、名前つき引数の形は従来どおり
 # 代入式の位置引数として渡る（後に位置引数が続く形も含む）
 one_io_test "def print(s: str) -> void { put s; } def print(a: int, b: int) -> void { put a, b; } def main() { x = 0; print(x = 5, 1); put x; return 0; }" "" "5 1\n5\n"
+# step 153: グリッド移動の方向定数 DIR4 / DIR8（prelude のグローバル
+# 定数）。第0成分が行方向・第1成分が列方向、(1, 0) から時計回り
+one_io_test "def main() { << DIR4.len DIR8.len; for d in DIR4 { << d[0] d[1]; } return 0; }" "" "4 8\n1 0\n0 1\n-1 0\n0 -1\n"
+one_io_test "def main() { for d in DIR8 { << d[0] d[1]; } return 0; }" "" "1 0\n1 1\n0 1\n-1 1\n-1 0\n-1 -1\n0 -1\n1 -1\n"
+# 3x3 の各セルから範囲内の隣接セルを数える（DIR4 は 24、DIR8 は 40）
+one_io_test "def main() { t4 = 0; t8 = 0; y = 0; while (y < 3) { x = 0; while (x < 3) { for d in DIR4 { ny = y + d[0]; nx = x + d[1]; if (0 <= ny && ny < 3 && 0 <= nx && nx < 3) { t4 = t4 + 1; } } for d in DIR8 { ny = y + d[0]; nx = x + d[1]; if (0 <= ny && ny < 3 && 0 <= nx && nx < 3) { t8 = t8 + 1; } } x = x + 1; } y = y + 1; } << t4 t8; return 0; }" "" "24 40\n"
+# 束縛したコピーを書き換えても定数そのものは汚れない（値意味論）
+one_io_test "def main() { d = DIR4; d[0] = (9, 9); d.append((7, 7)); e = DIR8; e[0] = (9, 9); << DIR4.len DIR4[0][0] DIR4[0][1] DIR8.len DIR8[0][0] DIR8[0][1]; return 0; }" "" "4 1 0 8 1 0\n"
+# Pos2 との加算（BFS の now + dir の形）と、同じ型での利用者グローバル
+# による上書き（利用者側の初期化が後に走るため利用者側が勝つ）
+one_io_test "def main() { p = (2, 3); for d in DIR4 { q = p + d; << q[0] q[1]; } return 0; }" "" "3 3\n2 4\n1 3\n2 2\n"
+one_io_test "DIR4 = [(9, 9)]; def main() { << DIR4.len DIR4[0][0]; return 0; }" "" "1 9\n"
 one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
 one_io_test "def main() { print(INF); print(-INF); print(5); return 0; }" "" "inf\n-inf\n5\n"
 one_io_test "def main() { x: inf = 42; print(f\"v={x} w={INF}\"); return 0; }" "" "v=42 w=inf\n"
