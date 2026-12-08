@@ -6,6 +6,8 @@ bool consume_keyword(Keyword keyword);
 void expect(char* symbol);
 Token* consume_ident();
 Node* char_array();
+// 固定文字列のリテラルノード（step 157 で typecheck からも使う）
+Node* make_fixed_str_literal(Token* tok, const char* text, int len);
 Node* create_ident_node(Token* tok);
 Node* bind_target_node(Node* node);
 void declare_shadow(Node* target);

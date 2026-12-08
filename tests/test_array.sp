@@ -105,7 +105,7 @@ def t072() { a = [1, 2, 3, 4, 5]; return a.sum(); }
 def t073() { a = [-5, 3, -2, 10]; return a.sum(); }
 def t074() { a = [42]; return a.sum(); }
 def t075() { a = ["ab", "cd", "ef"]; if (a.sum() == "abcdef") { return 1; } return 0; }
-def t076() { a = [(1, 2), (3, 4), (10, 20)]; p = a.sum(); return p.x * 100 + p.y; }
+def t076() { a = [{1, 2}, {3, 4}, {10, 20}]; p = a.sum(); return p.x * 100 + p.y; }
 def t077() { a = [5, 2, 9, 1, 7]; return a.min(); }
 def t078() { a = [5, 2, 9, 1, 7]; return a.max(); }
 def t079() { a = [-3, -3, 0, -10, 5, 5]; return a.min() * 100 + a.max(); }
@@ -142,7 +142,7 @@ def t086() { a: [int] = []; b = a.sorted(); return b.len; }
 def t087() { a = [7]; return a.min() * 10 + a.max(); }
 def t088() { a = [5; 100]; a.sort(); return a[0] * 10 + a[99]; }
 def t089() { n = 1000; a = [0; n]; i = 0; while (i < n) { a[i] = n - i; i = i + 1; } a.sort(); return a[0] + a[999]; }
-def t090() { a = [(2, 1), (1, 5), (1, 3)]; a.sort(); return a[0].x * 100 + a[0].y * 10 + a[2].x; }
+def t090() { a = [{2, 1}, {1, 5}, {1, 3}]; a.sort(); return a[0].x * 100 + a[0].y * 10 + a[2].x; }
 
 # step 83: __lt__ / __add__ の無い要素型でも、それらを要求しない
 # メソッド（count・反復）は使える（実体化メソッドの遅延検査の回帰）
@@ -192,7 +192,7 @@ def t118() { a = [10, 20, 30]; return a[-1] * 10000 + a[0] * 100 + a[1]; }
 def t119() { a = [10, 20, 30]; return a[-3] * 10000 + a[-1] * 100 + a[-2]; }
 def t120() { a = [10, 20, 30]; a[-1] = 99; a[0] = 11; a[-3] = 77; return a[0] * 10000 + a[1] * 100 + a[2]; }
 def t121() { g = [[1, 2], [3, 4]]; return g[-1][-1] * 100 + g[0][1]; }
-def t122() { g = [[1, 2], [3, 4]]; p = (1, 0); q = (-1, -1); return g[p] * 100 + g[q]; }
+def t122() { g = [[1, 2], [3, 4]]; p = {1, 0}; q = {-1, -1}; return g[p] * 100 + g[q]; }
 def t123() { a = [1, 2, 3]; a[-1] += 10; a[0] += 100; return a[0] * 10000 + a[2]; }
 def t124() { g = [[1], [2]]; g[-1].append(5); g[0].append(7); return g[0].len * 1000 + g[1].len * 100 + g[1][1] * 10 + g[0][1]; }
 def t125() { s = "abc"; r = 0; if (s[-1] == "c") { r = r + 1; } if (s[-3] == "a") { r = r + 2; } if (s[1] == "b") { r = r + 4; } if (s[-2] == "b") { r = r + 8; } return r; }

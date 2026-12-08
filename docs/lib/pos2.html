@@ -116,12 +116,12 @@
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
 <h1 class="page">Pos2</h1>
-<p class="lede">二次元座標。リテラル (1, 2) が作る</p>
+<p class="lede">二次元座標。リテラル {1, 2} が作る</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>class Pos2 { x: int, y: int }</pre>
 </figure>
-<p>グリッド上の座標を表すクラスです。式の位置で <code>(1, 2)</code> と書くとこの型のリテラルになります（4つ以上の要素はエラーです）。要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます。</p>
+<p>グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます。</p>
 <h2>フィールド</h2>
 <table>
   <tr><th>名前</th><th>型</th><th>内容</th></tr>
@@ -148,17 +148,17 @@
 </ul>
 <figure class="code">
   <figcaption>例 — 演算と辞書のキー</figcaption>
-<pre>p = (1, 2)
-q = p + (0, 1)
+<pre>p = {1, 2}
+q = p + {0, 1}
 &lt;&lt; q
 &lt;&lt; q * 2
 &lt;&lt; p[0]
 &lt;&lt; p[1]
-&lt;&lt; p == (1, 2)
+&lt;&lt; p == {1, 2}
 d: Dict&lt;Pos2, int&gt; = Dict(zero_int)
 d[p] = 7
-&lt;&lt; d[(1, 2)]
-&lt;&lt; d[(3, 3)]</pre>
+&lt;&lt; d[{1, 2}]
+&lt;&lt; d[{3, 3}]</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
@@ -173,9 +173,9 @@ true
 <figure class="code">
   <figcaption>例 — 座標添え字</figcaption>
 <pre>g = [[1, 2], [3, 4]]
-p = (1, 0)
+p = {1, 0}
 &lt;&lt; g[p]
-&lt;&lt; g[(0, 1)]</pre>
+&lt;&lt; g[{0, 1}]</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
@@ -184,13 +184,13 @@ p = (1, 0)
 </figure>
 <h2>関係する糖衣構文</h2>
 <ul>
-  <li><a href="../sugar.html#sugar-pos-literal">座標リテラル (1, 2)（糖衣集 §04）</a></li>
+  <li><a href="../sugar.html#sugar-pos-literal">座標リテラル {1, 2}（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-pos-index">座標添え字 a[p]（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-safe-index">安全添え字 a?[i][j]（糖衣集 §04）</a></li>
 </ul>
 <h2>関連項目</h2>
 <ul>
-  <li><a href="pos3.html">Pos3</a> — 三次元座標。リテラル (1, 2, 3) が作る</li>
+  <li><a href="pos3.html">Pos3</a> — 三次元座標。リテラル {1, 2, 3} が作る</li>
   <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
   <li><a href="deque.html">Deque&lt;T&gt;</a> — 両端キュー。Queue としても Stack としても使える</li>
   <li><a href="zero_pos2.html">zero_pos2</a> — 原点 (0, 0) を返す初期値ファクトリ</li>

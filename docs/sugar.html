@@ -687,16 +687,16 @@ for i in (1..4).rev { put i }</pre>
 1</pre>
 </figure>
 
-<h3 id="sugar-pos-literal">座標リテラル <code>(1, 2)</code></h3>
+<h3 id="sugar-pos-literal">座標リテラル <code>{1, 2}</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
-  <tr><td><code>(式, 式)</code></td><td><code>Pos2(式, 式)</code></td></tr>
-  <tr><td><code>(式, 式, 式)</code></td><td><code>Pos3(式, 式, 式)</code></td></tr>
+  <tr><td><code>{式, 式}</code></td><td><code>Pos2(式, 式)</code></td></tr>
+  <tr><td><code>{式, 式, 式}</code></td><td><code>Pos3(式, 式, 式)</code></td></tr>
 </table>
 <p>
-  式の位置のカンマ区切り括弧リストは、座標クラス <code>Pos2</code> / <code>Pos3</code> の構築として読まれます。要素は任意の式です。
-  要素が4つ以上あるとエラーになります。<code>(式)</code> は従来どおりの括弧式で、関数呼び出しの引数リストや <code>(x, y) -&gt; 式</code> のラムダとは混同されません。
-  配列リテラルの要素位置でも使えるため、方向ベクトルの表をそのまま書けます。
+  式の位置の波括弧リストは、座標クラス <code>Pos2</code> / <code>Pos3</code> の構築として読まれます。要素は <code>int</code> の式です。
+  要素が1つだけ、または4つ以上あるとエラーになります。<code>(1, 2)</code> はタプルであり、座標ではありません。
+  配列リテラルの要素位置でも使えるため、方向ベクトルの表をそのまま書けます。最初の要素の後にコロンが続く <code>{キー: 値}</code> は <code>Dict</code> リテラルです。
 </p>
 
 <h3 id="sugar-pos-index">座標添え字 <code>a[p]</code></h3>
@@ -714,12 +714,12 @@ for i in (1..4).rev { put i }</pre>
 <figure class="code">
   <figcaption>例 — 方向ベクトルと座標添字</figcaption>
 <pre>q = Deque(Pos2)
-q &lt;- (1, 2)
-q &lt;- (3, 4)
+q &lt;- {1, 2}
+q &lt;- {3, 4}
 put q.pop_front(), q.pop_back()
 a = [[1, 2], [3, 4]]
-a[(0, 1)] = 9
-put a[(1, 0)], a[0][1]</pre>
+a[{0, 1}] = 9
+put a[{1, 0}], a[0][1]</pre>
 </figure>
 
 <figure class="out">
@@ -748,9 +748,9 @@ put a?[1][0] == 3
 put a?[2][0] == 3
 put a?[0][1]
 g = ["ab", "cd"]
-p = (1, 0)
+p = {1, 0}
 put g?[p]
-put g?[(0, 2)]</pre>
+put g?[{0, 2}]</pre>
 </figure>
 
 <figure class="out">

@@ -35,6 +35,17 @@ static bool type_cmp(Type* a, Type* b, bool strict) {
     if (a->kind == TY_ARRAY) {
         return type_cmp(a->elem, b->elem, strict);
     }
+    if (a->kind == TY_TUPLE) {
+        if (a->count != b->count) {
+            return false;
+        }
+        for (int i = 0; i < a->count; i++) {
+            if (!type_cmp(a->elems[i], b->elems[i], strict)) {
+                return false;
+            }
+        }
+        return true;
+    }
     if (a->kind == TY_ADDR) {
         Type* ea = a->elem ? a->elem : &ty_unknown;
         Type* eb = b->elem ? b->elem : &ty_unknown;
@@ -100,6 +111,19 @@ static char* type_text_write(Type* type, char* p) {
             p += sprintf(p, "[");
             p = type_text_write(type->elem, p);
             p += sprintf(p, "]");
+            break;
+        case TY_TUPLE:
+            p += sprintf(p, "(");
+            for (int i = 0; i < type->count; i++) {
+                if (i > 0) {
+                    p += sprintf(p, ", ");
+                }
+                p = type_text_write(type->elems[i], p);
+            }
+            if (type->count == 1) {
+                p += sprintf(p, ",");
+            }
+            p += sprintf(p, ")");
             break;
         case TY_UNKNOWN:
             p += sprintf(p, "unknown");
@@ -193,6 +217,19 @@ Type* array_type(Type* elem) {
     return t;
 }
 
+// タプル型（step 157）。要素型の並びは複製して持つ（呼び出し側の
+// 配列は使い捨てでよい）。同一性は構造比較（type_cmp）で決まる
+Type* tuple_type(Type* elems[], int count) {
+    Type* t = calloc(1, sizeof(Type));
+    t->kind = TY_TUPLE;
+    t->count = count;
+    t->elems = calloc(count > 0 ? count : 1, sizeof(Type*));
+    for (int i = 0; i < count; i++) {
+        t->elems[i] = elems[i];
+    }
+    return t;
+}
+
 // `&` の結果の型（step 97）。elem は指す先の型、不明なら NULL
 Type* addr_type(Type* elem) {
     Type* t = calloc(1, sizeof(Type));
@@ -227,6 +264,13 @@ static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
             return t;
         case TY_ARRAY:
             return array_type(subst_type_rec(t->elem, tmpl, targs));
+        case TY_TUPLE: {
+            Type* elems[SPELL_TUPLE_MAX];
+            for (int i = 0; i < t->count && i < SPELL_TUPLE_MAX; i++) {
+                elems[i] = subst_type_rec(t->elems[i], tmpl, targs);
+            }
+            return tuple_type(elems, t->count);
+        }
         case TY_ADDR:
             return addr_type(subst_type_rec(t->elem, tmpl, targs));
         case TY_CLASS:
@@ -279,6 +323,13 @@ bool type_has_unknown(Type* t) {
             return true;
         case TY_ARRAY:
             return type_has_unknown(t->elem);
+        case TY_TUPLE:
+            for (int i = 0; i < t->count; i++) {
+                if (type_has_unknown(t->elems[i])) {
+                    return true;
+                }
+            }
+            return false;
         case TY_ADDR:
             return !t->elem || type_has_unknown(t->elem);
         case TY_CLASS:
@@ -314,6 +365,13 @@ Type* type_default_unknown(Type* t) {
             return &ty_int;
         case TY_ARRAY:
             return array_type(type_default_unknown(t->elem));
+        case TY_TUPLE: {
+            Type* elems[SPELL_TUPLE_MAX];
+            for (int i = 0; i < t->count && i < SPELL_TUPLE_MAX; i++) {
+                elems[i] = type_default_unknown(t->elems[i]);
+            }
+            return tuple_type(elems, t->count);
+        }
         case TY_ADDR:
             return addr_type(t->elem ? type_default_unknown(t->elem) : NULL);
         case TY_CLASS: {
@@ -346,6 +404,23 @@ Type* adopt_type(Type* anno, Type* rhs) {
             return rhs;
         }
         return array_type(elem);
+    }
+    if (anno->kind == TY_TUPLE && rhs->kind == TY_TUPLE
+            && anno->count == rhs->count) {
+        // タプルは要素ごとに注釈側を取り込む（step 157。配列と同じ
+        // 流儀で、要素型が全て右辺と同じなら右辺の型をそのまま返す）
+        Type* elems[SPELL_TUPLE_MAX];
+        bool same = true;
+        for (int i = 0; i < anno->count && i < SPELL_TUPLE_MAX; i++) {
+            elems[i] = adopt_type(anno->elems[i], rhs->elems[i]);
+            if (elems[i] != rhs->elems[i]) {
+                same = false;
+            }
+        }
+        if (same) {
+            return rhs;
+        }
+        return tuple_type(elems, anno->count);
     }
     return rhs;
 }

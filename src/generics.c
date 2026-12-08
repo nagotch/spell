@@ -287,6 +287,13 @@ void unify_type(Type* pat, Type* arg, Class* tmpl, Type* gtargs[]) {
         unify_type(pat->elem, arg->elem, tmpl, gtargs);
         return;
     }
+    if (pat->kind == TY_TUPLE && arg->kind == TY_TUPLE
+            && pat->count == arg->count) {
+        for (int i = 0; i < pat->count; i++) {
+            unify_type(pat->elems[i], arg->elems[i], tmpl, gtargs);
+        }
+        return;
+    }
     if (pat->kind == TY_CLASS && arg->kind == TY_CLASS && pat->targ_count == arg->targ_count) {
         // 型引数への再帰は、同じクラス（実体化なら同じ origin）のときだけ。
         // 違うクラスの型引数から推論してはいけない

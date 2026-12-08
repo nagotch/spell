@@ -126,7 +126,17 @@ typedef enum {
     // 現れ、推論でも「明示 return が無い関数」はこの型に確定する。
     // 値の型ではないため、式の値として現れたら型検査で止める
     TY_VOID,
+    // タプル型（step 157）。要素の型と個数で同一性が決まる構造的な
+    // 型。値は要素スロットを並べたヒープレコード（先頭が要素0）で、
+    // 束縛ではスロットごとのコピー（要素は各要素型の規則に従う）、
+    // スコープ終了ではレコードと配列要素を解放する、配列に準じた
+    // 値セマンティクスを持つ。要素は不変で、添え字は定数だけ。
+    // 要素型の並びは Type.elems / Type.count に持つ（上限16個）
+    TY_TUPLE,
 } TypeKind;
+
+// タプルの要素数の実装上限（step 157）
+#define SPELL_TUPLE_MAX 16
 
 // inf 型の INF の内部表現（step 112）。2^62 を選ぶ理由: 有限値の
 // 範囲として ±4×10^18 級を確保しつつ、飽和加算のオーバーフロー
@@ -147,6 +157,10 @@ struct Type {
     Type* func_params[6];
     int func_nparams;
     Type* func_ret;
+    // TY_TUPLE のときだけ使う: 要素型の並び（malloc した配列）と
+    // 要素数。並びは不変として共有する（step 157）
+    Type** elems;
+    int count;
 };
 
 // ラムダが外側の変数を捕まえた記録。環境ブロック内のスロットと、
@@ -212,6 +226,25 @@ typedef enum {
     // val が期待する要素数。文として評価され、長さが合わなければ
     // 実行時エラー（__rt_spell_unpack_error）になる
     ND_UNPACK_LEN,
+    // タプルリテラル（step 157）。args が要素の並び、array_len が
+    // 要素数、type がタプル型。codegen が要素スロットを並べた
+    // ヒープレコードを確保して要素を格納する
+    ND_TUPLE,
+    // タプルの定数添え字（step 157）。left_child がタプル値、val が
+    // 正規化済みの要素番号。型検査が ND_INDEX から作り替える
+    // （動的添え字と範囲外はコンパイルエラー）。codegen は範囲
+    // チェックなしでスロットを読む
+    ND_TINDEX,
+    // タプルの束縛コピー（step 157）。ND_COPY のタプル版で、子の
+    // レコードをスロットごとに複製する（配列要素は構造複製、
+    // タプル要素は再帰複製、クラス要素は参照のまま）。type が
+    // タプル型
+    ND_TCOPY,
+    // Dict リテラル（step 157）。args がキーと値を交互に並べた列
+    // （k1, v1, k2, v2, ...）、array_len が組の数。型検査が
+    // Dict の構築＋ setitem の並び＋一時スロット読みの ND_BLOCK へ
+    // 書き換えるため、codegen には残らない
+    ND_DICTLIT,
     ND_CHAIN,
     ND_INPUT,
     ND_PUT,
@@ -788,6 +821,7 @@ Class* spell_all_classes(void);
 Type* array_type(Type* elem);
 Type* func_type(Type* params[], int nparams, Type* ret);
 Type* addr_type(Type* elem);
+Type* tuple_type(Type* elems[], int count);
 
 void error_at(long start, long end, char* fmt, ...);
 void error_at_v(long start, long end, char* fmt, va_list ap);

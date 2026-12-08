@@ -14,6 +14,11 @@ static void gen_push(Node* node);
 static void gen_rax_num(Node* node);
 static void gen_rax_assign(Node* node);
 static void emit_free_array_call(int depth);
+static void emit_copy_tuple_call(Type* t);
+static void emit_free_tuple_call(Type* t);
+static void emit_free_value_call(Type* t, int depth);
+bool type_strict_equals(Type* a, Type* b);
+static int cg_used_copy_array;
 static void emit_gen_clear(Node* node);
 static bool fits_imm32(long val);
 static void emit_divmod_adjust(bool is_mod);
@@ -1355,11 +1360,12 @@ static void gen_assign(Node* node) {
         // される要素の現在の値を解放する。アドレスは右辺の評価後に
         // 計算してあるため、右辺が対象を変更していても現在の値が
         // 読める。右辺は束縛コピー済みで独立しているため、右辺の
-        // 評価後に解放しても壊れない
+        // 評価後に解放しても壊れない。タプル型の場所（step 157）
+        // ではタプル用ヘルパで解放する
         emit_push("rdi");
         emit_push("rax");
         printf("mov rdi, [rax]\n");
-        emit_free_array_call(node->drop_depth);
+        emit_free_value_call(node->left_child->type, node->drop_depth);
         emit_pop("rax");
         emit_pop("rdi");
     }
@@ -1622,9 +1628,62 @@ static void gen_newarray_fresh(Node* node) {
     emit_push("rax");
 }
 
+// [fill; n] の fill の型がタプルの場合の生成（step 157）。
+// gen_newarray_fresh と同じ作法で、fill を1回だけ評価し、各
+// スロットへはタプル用ヘルパで複製を入れる（同じレコードを全
+// スロットで共有すると値セマンティクスに反するため）
+static void gen_newarray_tuple(Node* node) {
+    emit_push("rbx");
+    emit_push("r12");
+    emit_push("r13");
+    emit_push("r14");
+    gen(node->left_child);
+    gen(node->right_child);
+    emit_pop("rax");
+    int clamp_label = new_label();
+    printf("cmp rax, 0\n");
+    printf("jge .Lend%d\n", clamp_label);
+    printf("mov rax, 0\n");
+    printf(".Lend%d:\n", clamp_label);
+    emit_push("rax");
+    printf("add rax, 2\n");
+    printf("imul rax, 8\n");
+    printf("mov rdi, rax\n");
+    int label = new_label();
+    emit_call(label, NULL, 6, "malloc");
+    emit_pop("r12");
+    printf("mov [rax], r12\n");
+    printf("mov [rax+8], r12\n");
+    emit_pop("rbx");
+    printf("add rax, 16\n");
+    printf("mov r13, rax\n");
+    printf("mov r14, rax\n");
+    label = new_label();
+    printf(".Lbegin%d:\n", label);
+    printf("cmp r12, 0\n");
+    printf("jle .Lend%d\n", label);
+    printf("mov rdi, rbx\n");
+    emit_copy_tuple_call(node->left_child->type);
+    printf("mov [r13], rax\n");
+    printf("add r13, 8\n");
+    printf("sub r12, 1\n");
+    printf("jmp .Lbegin%d\n", label);
+    printf(".Lend%d:\n", label);
+    printf("mov rax, r14\n");
+    emit_pop("r14");
+    emit_pop("r13");
+    emit_pop("r12");
+    emit_pop("rbx");
+    emit_push("rax");
+}
+
 static void gen_newarray(Node* node) {
     if (node->left_child->type && node->left_child->type->kind == TY_ARRAY) {
         gen_newarray_fresh(node);
+        return;
+    }
+    if (node->left_child->type && node->left_child->type->kind == TY_TUPLE) {
+        gen_newarray_tuple(node);
         return;
     }
     // [char] は要素が1バイトずつ（step 104）
@@ -2050,6 +2109,15 @@ static void gen_lambda(Node* node) {
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
+        if (c->type && c->type->kind == TY_TUPLE) {
+            // タプルの捕捉（step 157）も値コピー: タプル用ヘルパで
+            // 複製してから環境へ入れる
+            emit_push("rax");
+            printf("mov rdi, rcx\n");
+            emit_copy_tuple_call(c->type);
+            printf("mov rcx, rax\n");
+            emit_pop("rax");
+        }
         printf("mov [rax + %d], rcx\n", 16 + c->env_offset);
     }
     // step 125: 捕捉はエスケープ事象。環境を組み立て終えた時点で、
@@ -2238,6 +2306,63 @@ static void emit_free_inst_call(Class* klass) {
     emit_call_post(adjusted);
 }
 
+// ---- step 157: タプルのコピー・解放ヘルパ ----
+// タプル型ごとに __rt_spell_copy_tuple_N / __rt_spell_free_tuple_N
+// を出す。使われた型を登録しておき、エピローグで本体を出す
+// （free_inst と同じ作法）。入れ子のタプル要素型は、本体の生成中
+// に呼び出しを出すことで推移的に登録される
+typedef struct TupleHelper TupleHelper;
+struct TupleHelper {
+    Type* type;
+    int id;
+    bool copy_emitted;
+    bool free_emitted;
+    TupleHelper* next;
+};
+static TupleHelper* cg_tuple_helpers;
+static int cg_tuple_helper_count;
+
+static int tuple_helper_id(Type* t) {
+    for (TupleHelper* h = cg_tuple_helpers; h; h = h->next) {
+        if (type_strict_equals(h->type, t)) {
+            return h->id;
+        }
+    }
+    TupleHelper* h = calloc(1, sizeof(TupleHelper));
+    h->type = t;
+    h->id = cg_tuple_helper_count++;
+    h->next = cg_tuple_helpers;
+    cg_tuple_helpers = h;
+    return h->id;
+}
+
+// rdi のタプル値を複製するヘルパへの呼び出し（結果は rax）
+static void emit_copy_tuple_call(Type* t) {
+    int id = tuple_helper_id(t);
+    bool adjusted = emit_call_pre(false);
+    printf("call __rt_spell_copy_tuple_%d\n", id);
+    emit_call_post(adjusted);
+}
+
+// rdi のタプル値を解放するヘルパへの呼び出し
+static void emit_free_tuple_call(Type* t) {
+    int id = tuple_helper_id(t);
+    bool adjusted = emit_call_pre(false);
+    printf("call __rt_spell_free_tuple_%d\n", id);
+    emit_call_post(adjusted);
+}
+
+// 値の解放呼び出し: タプル型ならタプル用ヘルパ、それ以外は従来の
+// 配列解放（深さ depth）。ドロップの各地点は、解放する値の型を
+// 持っているため、ここで振り分ける
+static void emit_free_value_call(Type* t, int depth) {
+    if (t && t->kind == TY_TUPLE) {
+        emit_free_tuple_call(t);
+    } else {
+        emit_free_array_call(depth);
+    }
+}
+
 // rdi に入っているインスタンスを、所有フラグ（flag_off、0 は
 // フラグ無し＝無条件）を見て解放する呼び出しを出す
 static void emit_free_inst_flagged(int flag_off, Class* klass) {
@@ -2284,7 +2409,7 @@ static void emit_exit_drops(Function* fn) {
             emit_drop_instance(dv, false);
         } else {
             emit_mov_reg_from_var("rdi", dv->offset);
-            emit_free_array_call(copy_depth(dv->type));
+            emit_free_value_call(dv->type, copy_depth(dv->type));
         }
     }
 }
@@ -2321,7 +2446,7 @@ static void emit_drop_var(DropVar* dv) {
         return;
     }
     emit_mov_reg_from_var("rdi", dv->offset);
-    emit_free_array_call(copy_depth(dv->type));
+    emit_free_value_call(dv->type, copy_depth(dv->type));
     emit_zero_var(dv->offset);
 }
 
@@ -2358,6 +2483,39 @@ static void gen_rax_copy(Node* node) {
     printf("mov rsi, %d\n", copy_depth(node->type));
     printf("mov rdx, %d\n", type_leaf_is_char(node->type));
     emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
+}
+
+// タプルリテラル（step 157）: 要素スロットを並べたレコードを
+// calloc で確保し、要素を左から評価して格納する。要素の評価の
+// 間、先頭ポインタはスタックに退避しておく（gen_array と同じ作法）
+static void gen_rax_tuple(Node* node) {
+    int label = new_label();
+    printf("mov rdi, 1\n");
+    printf("mov rsi, %d\n", node->array_len * 8);
+    emit_call(label, NULL, 6, "calloc");
+    emit_push("rax");
+    int i = 0;
+    for (Node* e = node->args; e; e = e->next, i++) {
+        gen_rax(e);
+        printf("mov rcx, [rsp]\n");
+        printf("mov [rcx + %d], rax\n", i * 8);
+    }
+    emit_pop("rax");
+}
+
+// タプルの定数添え字（step 157）: 範囲は型検査で確定済みのため、
+// チェックなしでスロットを読む
+static void gen_rax_tindex(Node* node) {
+    gen_rax(node->left_child);
+    printf("mov rax, [rax + %ld]\n", node->val * 8);
+}
+
+// タプルの束縛コピー（step 157）: 子の値を rax で評価し、タプル用
+// ヘルパでスロットごとの複製に置き換える
+static void gen_rax_tcopy(Node* node) {
+    gen_rax(node->left_child);
+    printf("mov rdi, rax\n");
+    emit_copy_tuple_call(node->type);
 }
 
 // スカラーの min / max（step 100）: 引数を左から1回ずつ評価して
@@ -2412,10 +2570,11 @@ static void gen_rax_assign(Node* node) {
         if (node->drop_old) {
             // 付け替えドロップ（step 101）: 格納の直前に、スロットの
             // 現在の値を解放する。右辺は評価済みで rax にあり、
-            // 束縛コピーで独立しているため解放と競合しない
+            // 束縛コピーで独立しているため解放と競合しない。
+            // タプル型（step 157）ではタプル用ヘルパで解放する
             emit_push("rax");
             emit_mov_reg_from_var("rdi", left->offset);
-            emit_free_array_call(node->drop_depth);
+            emit_free_value_call(left->type, node->drop_depth);
             emit_pop("rax");
         }
         if (node->gen_old) {
@@ -2447,10 +2606,11 @@ static void gen_rax_assign(Node* node) {
             // 付け替えドロップ（step 101）。グローバルの初期値は
             // .bss の 0 で、解放ヘルパは何もしない。昇格した
             // グローバル（step 113）では現在の値をレジスタから
-            // 読む（.bss 側は古い値のままなので読んではいけない）
+            // 読む（.bss 側は古い値のままなので読んではいけない）。
+            // タプル型（step 157）ではタプル用ヘルパで解放する
             emit_push("rax");
             emit_mov_reg_from_gvar("rdi", left->len, left->name);
-            emit_free_array_call(node->drop_depth);
+            emit_free_value_call(left->type, node->drop_depth);
             emit_pop("rax");
         }
         if (node->gen_old) {
@@ -3033,6 +3193,9 @@ static void gen_rax(Node* node) {
         case ND_CAPVAR: gen_rax_var(node); break;
         case ND_ASSIGN: gen_rax_assign(node); break;
         case ND_COPY: gen_rax_copy(node); break;
+        case ND_TUPLE: gen_rax_tuple(node); break;
+        case ND_TINDEX: gen_rax_tindex(node); break;
+        case ND_TCOPY: gen_rax_tcopy(node); break;
         case ND_MINMAX: gen_rax_minmax(node); break;
         case ND_POW: gen_rax_pow(node); break;
         case ND_INFLIT: gen_rax_num(node); break;
@@ -3098,6 +3261,9 @@ static void gen(Node* node) {
         case ND_CAPVAR:
         case ND_ASSIGN:
         case ND_COPY:
+        case ND_TUPLE:
+        case ND_TINDEX:
+        case ND_TCOPY:
         case ND_MINMAX:
         case ND_POW:
         case ND_INFLIT:
@@ -3707,6 +3873,11 @@ static void emit_rt_free_inst(Class* klass) {
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_free_array_call(copy_depth(f->type));
         }
+        if (f->type && f->type->kind == TY_TUPLE) {
+            // タプル型フィールド（step 157）はタプル用ヘルパで解放
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            emit_free_tuple_call(f->type);
+        }
     }
     printf("mov rdi, rbx\n");
     emit_call(new_label(), NULL, 4, "free");
@@ -3715,6 +3886,125 @@ static void emit_rt_free_inst(Class* klass) {
     printf("pop rbp\n");
     printf("ret\n");
     stack_depth = saved_depth;
+}
+
+// タプル型ごとのコピー・解放ヘルパ本体（step 157）。登録された
+// 型についてだけ出す。コピーは要素スロットごとの複製（配列要素は
+// 構造複製、タプル要素は再帰複製、それ以外は値のまま）で、解放は
+// その鏡像。フレームと stack_depth の種は emit_rt_free_inst と
+// 同じ作法（コピー側は保存レジスタが1つ多いため種が1つ大きい）
+static void emit_rt_copy_tuple(Type* t, int id) {
+    int saved_depth = stack_depth;
+    stack_depth = 5;
+    printf("__rt_spell_copy_tuple_%d:\n", id);
+    printf("test rdi, rdi\n");
+    int go = new_label();
+    printf("jne .L%d\n", go);
+    printf("mov rax, rdi\n");
+    printf("ret\n");
+    printf(".L%d:\n", go);
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov rdi, 1\n");
+    printf("mov rsi, %d\n", t->count * 8);
+    emit_call(new_label(), NULL, 6, "calloc");
+    printf("mov r12, rax\n");
+    for (int i = 0; i < t->count; i++) {
+        Type* et = t->elems[i];
+        if (et->kind == TY_ARRAY) {
+            printf("mov rdi, [rbx + %d]\n", i * 8);
+            printf("mov rsi, %d\n", copy_depth(et));
+            printf("mov rdx, %d\n", type_leaf_is_char(et));
+            emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
+            cg_used_copy_array = 1;
+            printf("mov [r12 + %d], rax\n", i * 8);
+        } else if (et->kind == TY_TUPLE) {
+            printf("mov rdi, [rbx + %d]\n", i * 8);
+            emit_copy_tuple_call(et);
+            printf("mov [r12 + %d], rax\n", i * 8);
+        } else {
+            printf("mov rax, [rbx + %d]\n", i * 8);
+            printf("mov [r12 + %d], rax\n", i * 8);
+        }
+    }
+    printf("mov rax, r12\n");
+    printf("add rsp, 8\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
+static void emit_rt_free_tuple(Type* t, int id) {
+    int saved_depth = stack_depth;
+    stack_depth = 4;
+    printf("__rt_spell_free_tuple_%d:\n", id);
+    printf("test rdi, rdi\n");
+    int go = new_label();
+    printf("jne .L%d\n", go);
+    printf("ret\n");
+    printf(".L%d:\n", go);
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    for (int i = 0; i < t->count; i++) {
+        Type* et = t->elems[i];
+        if (et->kind == TY_ARRAY) {
+            printf("mov rdi, [rbx + %d]\n", i * 8);
+            emit_free_array_call(copy_depth(et));
+        } else if (et->kind == TY_TUPLE) {
+            printf("mov rdi, [rbx + %d]\n", i * 8);
+            emit_free_tuple_call(et);
+        }
+    }
+    printf("mov rdi, rbx\n");
+    emit_call(new_label(), NULL, 4, "free");
+    printf("add rsp, 8\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
+// 登録されたタプル型全てのコピーヘルパ本体を出す。本体の生成中
+// に入れ子型が新規登録されることがあるため、全て出し終えるまで
+// 繰り返す。コピーヘルパは copy_array を使うことがあるため、
+// その使用判定より前に出す。解放ヘルパは free_inst の本体から
+// 登録される型もあるため、free_inst の後に出す（使う free_array
+// の判定はさらに後にある）
+static void emit_rt_tuple_copy_helpers(void) {
+    bool progress = true;
+    while (progress) {
+        progress = false;
+        for (TupleHelper* h = cg_tuple_helpers; h; h = h->next) {
+            if (!h->copy_emitted) {
+                h->copy_emitted = true;
+                progress = true;
+                emit_rt_copy_tuple(h->type, h->id);
+            }
+        }
+    }
+}
+
+static void emit_rt_tuple_free_helpers(void) {
+    bool progress = true;
+    while (progress) {
+        progress = false;
+        for (TupleHelper* h = cg_tuple_helpers; h; h = h->next) {
+            if (!h->free_emitted) {
+                h->free_emitted = true;
+                progress = true;
+                emit_rt_free_tuple(h->type, h->id);
+            }
+        }
+    }
 }
 
 // inf の未定義演算（inf - inf、inf * 0 など）が実行時に発生した
@@ -4976,15 +5266,21 @@ void codegen(Function* prog) {
                 continue;
             }
             Type* pt = prog->param_types[i];
-            if (!pt || pt->kind != TY_ARRAY) {
+            if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE)) {
                 continue;
             }
             printf("mov rdi, [rbp-%d]\n", (i+1)*8);
-            printf("mov rsi, %d\n", copy_depth(pt));
-            printf("mov rdx, %d\n", type_leaf_is_char(pt));
-            emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
+            if (pt->kind == TY_TUPLE) {
+                // タプル型の引数（step 157）も値セマンティクス:
+                // タプル用ヘルパで複製してスロットへ戻す
+                emit_copy_tuple_call(pt);
+            } else {
+                printf("mov rsi, %d\n", copy_depth(pt));
+                printf("mov rdx, %d\n", type_leaf_is_char(pt));
+                emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
+                cg_used_copy_array = 1;
+            }
             printf("mov [rbp-%d], rax\n", (i+1)*8);
-            cg_used_copy_array = 1;
         }
         // Drop（step 101）: ドロップ対象のローカルスロットを 0 で
         // 初期化する。0 は「何も所有していない」で、解放ヘルパは
@@ -5074,7 +5370,21 @@ void codegen(Function* prog) {
         }
         prog = prog->next;
     }
+    // step 157: インスタンス解放ヘルパが参照するタプル型の
+    // フィールドは、コピーヘルパの出力（copy_array の使用判定）
+    // より前に登録しておく（解放ヘルパの本体生成時に登録される
+    // のでは、コピー側の判定に間に合わないため）
+    for (FreeInstClass* f = cg_free_inst_classes; f; f = f->next) {
+        for (Field* fld = f->klass->fields; fld; fld = fld->next) {
+            if (fld->type && fld->type->kind == TY_TUPLE) {
+                tuple_helper_id(fld->type);
+            }
+        }
+    }
     emit_runtime_helpers(cg_used_builtins);
+    // タプルのコピーヘルパ（step 157）: copy_array を使うことが
+    // あるため、その使用判定より前に出す
+    emit_rt_tuple_copy_helpers();
     if (cg_used_copy_array) {
         emit_rt_copy_array();
     }
@@ -5084,6 +5394,9 @@ void codegen(Function* prog) {
     for (FreeInstClass* f = cg_free_inst_classes; f; f = f->next) {
         emit_rt_free_inst(f->klass);
     }
+    // タプルの解放ヘルパ（step 157）: free_array を使うことが
+    // あるため、その使用判定より前に出す
+    emit_rt_tuple_free_helpers();
     if (cg_used_free_array) {
         emit_rt_free_array();
     }

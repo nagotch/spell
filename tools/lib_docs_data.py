@@ -926,12 +926,12 @@ PAGES = [
     "name": "Pos2",
     "kind": "クラス",
     "group": "座標と範囲",
-    "summary": "二次元座標。リテラル (1, 2) が作る",
+    "summary": "二次元座標。リテラル {1, 2} が作る",
     "keywords": ["座標", "二次元", "グリッド", "position", "ベクトル"],
     "signature": "class Pos2 { x: int, y: int }",
     "intro": [
-        "グリッド上の座標を表すクラスです。式の位置で <code>(1, 2)</code> と書くとこの型のリテラルになります"
-        "（4つ以上の要素はエラーです）。要素ごとの演算と比較を備え、"
+        "グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります"
+        "（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、"
         "<code>__hash__</code> があるため <a href=\"dict.html\">Dict</a> のキーにできます。",
     ],
     "sections": [
@@ -962,17 +962,17 @@ PAGES = [
         ]),
         ("example", {
             "title": "演算と辞書のキー",
-            "code": "p = (1, 2)\nq = p + (0, 1)\n<< q\n<< q * 2\n<< p[0]\n<< p[1]\n<< p == (1, 2)\nd: Dict<Pos2, int> = Dict(zero_int)\nd[p] = 7\n<< d[(1, 2)]\n<< d[(3, 3)]",
+            "code": "p = {1, 2}\nq = p + {0, 1}\n<< q\n<< q * 2\n<< p[0]\n<< p[1]\n<< p == {1, 2}\nd: Dict<Pos2, int> = Dict(zero_int)\nd[p] = 7\n<< d[{1, 2}]\n<< d[{3, 3}]",
             "stdout": "1 3\n2 6\n1\n2\ntrue\n7\n0\n",
         }),
         ("example", {
             "title": "座標添え字",
-            "code": "g = [[1, 2], [3, 4]]\np = (1, 0)\n<< g[p]\n<< g[(0, 1)]",
+            "code": "g = [[1, 2], [3, 4]]\np = {1, 0}\n<< g[p]\n<< g[{0, 1}]",
             "stdout": "3\n2\n",
         }),
     ],
     "sugar": [
-        ("座標リテラル (1, 2)（糖衣集 §04）", "../sugar.html#sugar-pos-literal"),
+        ("座標リテラル {1, 2}（糖衣集 §04）", "../sugar.html#sugar-pos-literal"),
         ("座標添え字 a[p]（糖衣集 §04）", "../sugar.html#sugar-pos-index"),
         ("安全添え字 a?[i][j]（糖衣集 §04）", "../sugar.html#sugar-safe-index"),
     ],
@@ -985,11 +985,11 @@ PAGES = [
     "name": "Pos3",
     "kind": "クラス",
     "group": "座標と範囲",
-    "summary": "三次元座標。リテラル (1, 2, 3) が作る",
+    "summary": "三次元座標。リテラル {1, 2, 3} が作る",
     "keywords": ["座標", "三次元", "グリッド", "position", "ベクトル"],
     "signature": "class Pos3 { x: int, y: int, z: int }",
     "intro": [
-        "<a href=\"pos2.html\">Pos2</a> の三次元版です。式の位置で <code>(1, 2, 3)</code> と書くとこの型のリテラルになります。"
+        "<a href=\"pos2.html\">Pos2</a> の三次元版です。式の位置で <code>{1, 2, 3}</code> と書くとこの型のリテラルになります。"
         "要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href=\"dict.html\">Dict</a> のキーにできます。",
     ],
     "sections": [
@@ -1016,12 +1016,12 @@ PAGES = [
         ]),
         ("example", {
             "title": "基本",
-            "code": "p = (1, 2, 3)\n<< p + (10, 20, 30)\n<< p * 2\n<< p[2]\n<< p.x\n<< p.y\n<< p.z",
+            "code": "p = {1, 2, 3}\n<< p + {10, 20, 30}\n<< p * 2\n<< p[2]\n<< p.x\n<< p.y\n<< p.z",
             "stdout": "11 22 33\n2 4 6\n3\n1\n2\n3\n",
         }),
     ],
     "sugar": [
-        ("座標リテラル (1, 2)（糖衣集 §04）", "../sugar.html#sugar-pos-literal"),
+        ("座標リテラル {1, 2}（糖衣集 §04）", "../sugar.html#sugar-pos-literal"),
         ("座標添え字 a[p]（糖衣集 §04）", "../sugar.html#sugar-pos-index"),
     ],
     "related": ["pos2", "dict", "zero_pos3"],
@@ -1122,7 +1122,7 @@ PAGES = [
     "sections": [
         ("example", {
             "title": "いろいろな値の出力",
-            "code": "print(42)\nprint(\"abc\")\nprint([1, 2, 3])\nprint(1 < 2)\nx = (3, 4)\nprint(x)",
+            "code": "print(42)\nprint(\"abc\")\nprint([1, 2, 3])\nprint(1 < 2)\nx = {3, 4}\nprint(x)",
             "stdout": "42\nabc\n1 2 3\ntrue\n3 4\n",
         }),
     ],

@@ -255,10 +255,11 @@ static bool paren_has_top_assign() {
 }
 
 // 括弧で囲まれた式を読む。開き括弧は消費済み。
-// 中身がカンマ区切りの並びなら Pos リテラル（step 77）として読み、
-// 要素2つで Pos2、3つで Pos3 の構築に読み替える。要素が1つだけ
-// なら従来どおりの括弧式。`(x, y) -> 式` のラムダは assign 側で
-// 先に振り分けられるため、ここへは来ない
+// 中身がカンマ区切りの並びならタプルリテラル（step 157）として
+// 読む。要素が1つだけでカンマが無ければ従来どおりの括弧式、
+// `(x,)` は1要素タプル。Pos リテラルは step 157 で `{x, y}` へ
+// 移行したため、`(...)` はタプル専用になった。`(x, y) -> 式` の
+// ラムダは assign 側で先に振り分けられるため、ここへは来ない
 static Node* paren_expr(Token* open) {
     if (paren_has_top_assign()) {
         expr_depth++;
@@ -283,23 +284,119 @@ static Node* paren_expr(Token* open) {
     cur->next = first;
     cur = cur->next;
     int count = 1;
-    do {
+    // 末尾のカンマ（`(x,)` や `(1, 2,)`）も許す
+    bool at_close = token->kind == TK_SYMBOL && token->len == 1
+        && token->str[0] == ')';
+    while (!at_close) {
         cur->next = expr();
         cur = cur->next;
         count++;
-    } while (consume(","));
+        if (!consume(",")) {
+            break;
+        }
+        at_close = token->kind == TK_SYMBOL && token->len == 1
+            && token->str[0] == ')';
+    }
     suppress_multi = saved;
     expr_depth--;
     expect(")");
-    if (count > 3) {
-        error_at(token_start(open), token_end(open), "Pos リテラルの要素は2個か3個ですが、%d個が指定されています", count);
-    }
-    Node* node = create_node(ND_FUNCALL);
-    node->name = count == 2 ? "Pos2" : "Pos3";
-    node->len = 4;
+    Node* node = create_node(ND_TUPLE);
     node->tok = open;
     node->args = head.next;
+    node->array_len = count;
     return node;
+}
+
+// 波括弧リテラル（step 157）。式の位置の `{` から読む:
+//   `{x, y}` / `{x, y, z}` は Pos2 / Pos3 のリテラル（従来の
+//   `(x, y)` と全く同じ構築ノードにするため、生成コードは変わらない）
+//   `{k1: v1, ...}` は Dict リテラル（最初の要素の直後に `:`）
+//   `{}` は空の Dict リテラル
+// 文頭の `{` はブロックとして parse.c が読むため、ここへは来ない
+static Node* brace_literal(Token* open) {
+    token = token->next;
+    if (consume("}")) {
+        Node* node = create_node(ND_DICTLIT);
+        node->tok = open;
+        node->array_len = 0;
+        return node;
+    }
+    expr_depth++;
+    bool saved_multi = suppress_multi;
+    bool saved_anno = suppress_anno;
+    suppress_multi = true;
+    suppress_anno = true;
+    Node* first = expr();
+    if (consume(":")) {
+        // Dict リテラル: キーと値を交互に args へ並べる
+        Node head;
+        head.next = NULL;
+        Node* cur = &head;
+        cur->next = first;
+        cur = cur->next;
+        cur->next = expr();
+        cur = cur->next;
+        int pairs = 1;
+        while (consume(",")) {
+            if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '}') {
+                break;
+            }
+            cur->next = expr();
+            cur = cur->next;
+            expect(":");
+            cur->next = expr();
+            cur = cur->next;
+            pairs++;
+        }
+        suppress_multi = saved_multi;
+        suppress_anno = saved_anno;
+        expr_depth--;
+        expect("}");
+        Node* node = create_node(ND_DICTLIT);
+        node->tok = open;
+        node->args = head.next;
+        node->array_len = pairs;
+        return node;
+    }
+    if (consume(",")) {
+        Node head;
+        head.next = NULL;
+        Node* cur = &head;
+        cur->next = first;
+        cur = cur->next;
+        int count = 1;
+        bool at_close = token->kind == TK_SYMBOL && token->len == 1
+            && token->str[0] == '}';
+        while (!at_close) {
+            cur->next = expr();
+            cur = cur->next;
+            count++;
+            if (!consume(",")) {
+                break;
+            }
+            at_close = token->kind == TK_SYMBOL && token->len == 1
+                && token->str[0] == '}';
+        }
+        suppress_multi = saved_multi;
+        suppress_anno = saved_anno;
+        expr_depth--;
+        expect("}");
+        if (count == 2 || count == 3) {
+            Node* node = create_node(ND_FUNCALL);
+            node->name = count == 2 ? "Pos2" : "Pos3";
+            node->len = 4;
+            node->tok = open;
+            node->args = head.next;
+            return node;
+        }
+        error_at(token_start(open), token_end(open), "`{...}`のリテラルは要素2個か3個の`Pos2` / `Pos3`か、`{キー: 値}`の Dict リテラルだけです（%d個の要素が指定されています）。組には`(...)`、並びには`[...]`を使ってください", count);
+    }
+    suppress_multi = saved_multi;
+    suppress_anno = saved_anno;
+    expr_depth--;
+    expect("}");
+    error_at(token_start(open), token_end(open), "`{式}`の形は使えません。Pos リテラルは`{x, y}`、Dict リテラルは`{キー: 値}`の形で書いてください");
+    return first;
 }
 
 // デコード済みの文字列データから、通常の文字列リテラルと全く同じ
@@ -609,6 +706,9 @@ static Node* primary() {
         reserve_minmax_slots(node);
     } else if (ident_token) {
         node = create_ident_node(ident_token);
+    } else if (!ident_token && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '{') {
+        // 波括弧リテラル（step 157）: Pos リテラルと Dict リテラル
+        node = brace_literal(token);
     } else if (consume("(")) {
         node = paren_expr(token->prev);
     } else {
@@ -1877,6 +1977,36 @@ static Type* parse_type_head(bool elem_head) {
         Type* elem = parse_type_head(true);
         expect("]");
         return array_type(elem);
+    }
+    if (consume("(")) {
+        // タプル型（step 157）: `(int, str)` の形。要素は値の型の
+        // 位置として読む（char は要素になれない）。`(型)` の単独
+        // 括弧は従来どおり括弧つきの型として扱い、`(型,)` は
+        // 1要素タプルにする
+        Type* elems[SPELL_TUPLE_MAX];
+        int count = 0;
+        bool tuple_form = false;
+        do {
+            Type* et = parse_type_head(false);
+            if (count < SPELL_TUPLE_MAX) {
+                elems[count] = et;
+            }
+            count++;
+            if (consume(",")) {
+                tuple_form = true;
+            } else {
+                break;
+            }
+        } while (!(token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ')'));
+        Token* close = token;
+        expect(")");
+        if (!tuple_form) {
+            return elems[0];
+        }
+        if (count > SPELL_TUPLE_MAX) {
+            error_at(token_start(close), token_end(close), "タプルの要素は%d個までですが、%d個が指定されています", SPELL_TUPLE_MAX, count);
+        }
+        return tuple_type(elems, count);
     }
     Token* ident = consume_ident();
     if (!ident) {

@@ -723,7 +723,7 @@ def rep169() -> int { g169.inner = Inner169(100); return 5; }
 def t169() { g169.inner.f += rep169(); return g169.inner.f; }
 g170 = [[0, 0], [0, 0]]
 def rep170() -> int { g170[0] = [9, 9]; return 5; }
-def t170() { pos = (0, 1); g170[pos] += rep170(); return g170[0][0] * 10 + g170[0][1]; }
+def t170() { pos = {0, 1}; g170[pos] += rep170(); return g170[0][0] * 10 + g170[0][1]; }
 d171 = Dict<str, int>(zero_int)
 e171 = Dict<str, int>(zero_int)
 def ow171() -> int { d171["k"] = 100; d171["new"] = 1; return 5; }

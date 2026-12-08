@@ -598,7 +598,7 @@ put q.front();</pre>
 <h3>Pos2 / Pos3（座標）</h3>
 <p>
   <code>Pos2</code> と <code>Pos3</code> は座標を表す prelude のクラスで、フィールドは <code>x</code>、<code>y</code>（と <code>z</code>）です。
-  リテラルは <code>(1, 2)</code> の形で、要素が2つなら <code>Pos2</code>、3つなら <code>Pos3</code> になります。
+  リテラルは <code>{1, 2}</code> の形で、要素が2つなら <code>Pos2</code>、3つなら <code>Pos3</code> になります（<code>(1, 2)</code> はタプルです）。
   加減算は要素ごとで、<code>int</code> との乗算はスカラー倍です。<code>==</code> とハッシュも持つので、
   <code>Dict</code> のキーや <code>Deque</code> の要素としてそのまま使えます。
   二次元配列などへの添字に座標を渡すと、<code>g[p]</code> は <code>g[p[0]][p[1]]</code> の意味になります（次元が合わない場合はエラー）。
@@ -606,11 +606,11 @@ put q.front();</pre>
 
 <figure class="code">
   <figcaption>例 — 座標の演算と4方向</figcaption>
-<pre>p = (1, 2);
-q = (2, 3);
+<pre>p = {1, 2};
+q = {2, 3};
 put p + q;
 put p.x, p.y;
-dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
 for d in dirs { put p + d; }</pre>
 </figure>
 
@@ -627,11 +627,11 @@ for d in dirs { put p + d; }</pre>
 <figure class="code">
   <figcaption>例 — グリッドへの添字と辞書のキー</figcaption>
 <pre>g = [[1, 2], [3, 4]];
-put g[(0, 1)];
+put g[{0, 1}];
 dist: Dict&lt;Pos2, int&gt; = Dict(zero_int);
-dist[(0, 0)] = 5;
-put dist[(0, 0)];
-put dist.has((1, 1));</pre>
+dist[{0, 0}] = 5;
+put dist[{0, 0}];
+put dist.has({1, 1});</pre>
 </figure>
 
 <figure class="out">

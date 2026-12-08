@@ -116,12 +116,12 @@
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
 <h1 class="page">Pos3</h1>
-<p class="lede">三次元座標。リテラル (1, 2, 3) が作る</p>
+<p class="lede">三次元座標。リテラル {1, 2, 3} が作る</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>class Pos3 { x: int, y: int, z: int }</pre>
 </figure>
-<p><a href="pos2.html">Pos2</a> の三次元版です。式の位置で <code>(1, 2, 3)</code> と書くとこの型のリテラルになります。要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます。</p>
+<p><a href="pos2.html">Pos2</a> の三次元版です。式の位置で <code>{1, 2, 3}</code> と書くとこの型のリテラルになります。要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます。</p>
 <h2>フィールド</h2>
 <table>
   <tr><th>名前</th><th>型</th><th>内容</th></tr>
@@ -148,8 +148,8 @@
 </ul>
 <figure class="code">
   <figcaption>例 — 基本</figcaption>
-<pre>p = (1, 2, 3)
-&lt;&lt; p + (10, 20, 30)
+<pre>p = {1, 2, 3}
+&lt;&lt; p + {10, 20, 30}
 &lt;&lt; p * 2
 &lt;&lt; p[2]
 &lt;&lt; p.x
@@ -167,12 +167,12 @@
 </figure>
 <h2>関係する糖衣構文</h2>
 <ul>
-  <li><a href="../sugar.html#sugar-pos-literal">座標リテラル (1, 2)（糖衣集 §04）</a></li>
+  <li><a href="../sugar.html#sugar-pos-literal">座標リテラル {1, 2}（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-pos-index">座標添え字 a[p]（糖衣集 §04）</a></li>
 </ul>
 <h2>関連項目</h2>
 <ul>
-  <li><a href="pos2.html">Pos2</a> — 二次元座標。リテラル (1, 2) が作る</li>
+  <li><a href="pos2.html">Pos2</a> — 二次元座標。リテラル {1, 2} が作る</li>
   <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
   <li><a href="zero_pos3.html">zero_pos3</a> — 原点 (0, 0, 0) を返す初期値ファクトリ</li>
 </ul>

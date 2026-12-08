@@ -592,6 +592,11 @@ static Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
 static Type* elem_value_type(Type* elem);
 static Type* check_fstr(Node* node);
 static Type* check_funcref(Node* node, Type* expected);
+// タプル（step 157）: ネイティブな書き換え式の組み立て。本体は
+// print 変換の後ろ（make_mcall / print_value_conv_expr の後）に置く
+static Type* check_tuple_binop(Node* node, Type* lt, Type* rt);
+static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok);
+static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok);
 static Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
 static Node* boolify(Node* expr, Type* t);
 static void ensure_defs(Function* fn);
@@ -1371,6 +1376,11 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
         }
         // && / || は先頭で処理済み。それ以外は通常の経路へ
     }
+    // タプル（step 157）: 比較は要素ごとの比較の木へ書き換える。
+    // 算術演算子はタプルには無い
+    if (lt->kind == TY_TUPLE || rt->kind == TY_TUPLE) {
+        return check_tuple_binop(node, lt, rt);
+    }
     const char* dunder = arith_dunder(node->op.binop);
     if (dunder) {
         if (lt->kind == TY_CLASS) {
@@ -1572,6 +1582,8 @@ static bool expr_is_fresh(Node* expr) {
         case ND_MCALL:
         case ND_VCALL:
         case ND_COPY:
+        case ND_TUPLE:
+        case ND_TCOPY:
             return true;
         case ND_BLOCK:
             // 内包表記の書き換えブロックは新しい配列を生む
@@ -1583,12 +1595,15 @@ static bool expr_is_fresh(Node* expr) {
 }
 
 // 束縛地点で式を包む。型 t が配列型で、式がフレッシュでなければ
-// ND_COPY で包んだノードを返し、それ以外は式をそのまま返す
+// ND_COPY で包んだノードを返し、それ以外は式をそのまま返す。
+// タプル型（step 157）も値セマンティクスなので、同じ流儀で
+// ND_TCOPY で包む
 static Node* bind_copy(Node* expr, Type* t) {
-    if (!t || t->kind != TY_ARRAY || expr_is_fresh(expr)) {
+    if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE)
+            || expr_is_fresh(expr)) {
         return expr;
     }
-    Node* c = create_node(ND_COPY);
+    Node* c = create_node(t->kind == TY_TUPLE ? ND_TCOPY : ND_COPY);
     c->left_child = expr;
     c->type = t;
     c->tok = expr->tok;
@@ -1597,7 +1612,8 @@ static Node* bind_copy(Node* expr, Type* t) {
 
 // リテラルの要素など、連結リストの途中にあるノードをその場で包む版
 static void bind_copy_in_place(Node* e, Type* t) {
-    if (!t || t->kind != TY_ARRAY || expr_is_fresh(e)) {
+    if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE)
+            || expr_is_fresh(e)) {
         return;
     }
     Node* inner = malloc(sizeof(Node));
@@ -1606,7 +1622,7 @@ static void bind_copy_in_place(Node* e, Type* t) {
     Node* nxt = e->next;
     Token* tok = e->tok;
     memset(e, 0, sizeof(Node));
-    e->kind = ND_COPY;
+    e->kind = t->kind == TY_TUPLE ? ND_TCOPY : ND_COPY;
     e->left_child = inner;
     e->type = t;
     e->tok = tok;
@@ -3276,6 +3292,12 @@ static Type* check_assign(Node* node) {
     if (node->left_child->kind == ND_INFLIT) {
         error_node(node->left_child, "`INF`には代入できません");
     }
+    // タプルの要素は不変（step 157）。複合代入では対象ノードが
+    // 右辺の読みと共有され、先に読みが検査されると ND_TINDEX へ
+    // 作り替わっているため、そちらの形もここで先に弾く
+    if (node->left_child->kind == ND_TINDEX) {
+        error_node(node->left_child, "タプルの要素は書き換えられません");
+    }
     // 複合代入と ++/-- は脱糖で対象ノードが代入先と二項演算の被演算子に
     // 共有される（右辺の左の子と代入先が同一ノード）。対象が添え字・
     // フィールドだと、オブジェクト式と添え字が読み書きで2回評価され、
@@ -3287,6 +3309,25 @@ static Type* check_assign(Node* node) {
     Node* opassign_read = NULL;
     {
         Node* lhs0 = node->left_child;
+        // タプルの要素への複合代入（step 157）: 要素は不変なので、
+        // 巻き上げ（添え字を退避スロット読みへ作り替える処理）へ
+        // 進む前に弾く。作り替えた後の読みは定数添え字でなくなる
+        // ため、ここで判定しないと別のエラーメッセージになる
+        if (lhs0->kind == ND_INDEX && node->right_child->kind == ND_BINOP
+                && node->right_child->left_child == lhs0) {
+            Node* base = lhs0->left_child;
+            Type* bt = NULL;
+            if (base->kind == ND_LVAR) {
+                bt = local_types[base->offset / 8];
+            } else if (base->kind == ND_GVAR) {
+                bt = find_global_type(base);
+            } else {
+                bt = check_node(base);
+            }
+            if (bt && bt->kind == TY_TUPLE) {
+                error_node(node, "タプルの要素は書き換えられません");
+            }
+        }
         if (node->right_child->kind == ND_BINOP && node->right_child->left_child == lhs0
                 && (lhs0->kind == ND_INDEX || lhs0->kind == ND_MEMBER)) {
             opassign_lhs0 = lhs0;
@@ -3461,6 +3502,10 @@ static Type* check_assign(Node* node) {
         lhs->type = find_global_type(lhs);
     } else if (lhs->kind == ND_INDEX) {
         Type* bt = check_node(lhs->left_child);
+        if (bt->kind == TY_TUPLE) {
+            // タプルの要素は不変（step 157）
+            error_node(node, "タプルの要素は書き換えられません");
+        }
         if (bt->kind == TY_CLASS) {
             Type* it = check_node(lhs->right_child);
             // ジェネリックなクラスでは実体化したクラスのメソッドを使う
@@ -3628,6 +3673,25 @@ static Node* build_zero_expr(Node* node, Type* type, Type* path[], int path_len,
             call->len = 10;
             call->tok = node->tok;
             return call;
+        }
+        case TY_TUPLE: {
+            // タプル（step 157）は要素を再帰的にゼロ化したリテラル
+            Node* tup = create_node(ND_TUPLE);
+            tup->tok = node->tok;
+            tup->array_len = type->count;
+            Node head;
+            head.next = NULL;
+            Node* cur = &head;
+            for (int i = 0; i < type->count; i++) {
+                Node* ez = build_zero_expr(node, type->elems[i], path, path_len, depth + 1);
+                if (!ez) {
+                    return NULL;
+                }
+                cur->next = ez;
+                cur = ez;
+            }
+            tup->args = head.next;
+            return tup;
         }
         case TY_CLASS: {
             Class* klass = class_of(type);
@@ -4437,6 +4501,10 @@ static Node* print_int_array_stmt(Node* arg) {
 // 変換: inf は __inf_str、それ以外は __str__。[int] は対象外で、
 // 呼び出し側が専用経路で扱う）
 static Node* print_value_conv_expr(Node* arg, Type* at) {
+    if (at->kind == TY_TUPLE) {
+        // タプル（step 157）はネイティブに文字列化する
+        return tuple_str_expr(arg, at, arg->tok);
+    }
     if (at->kind == TY_INF) {
         return make_inf_str_call(arg);
     }
@@ -4479,6 +4547,242 @@ static bool print_named_shape(Node* na) {
     return na->left_child->kind == ND_LVAR
         || na->left_child->kind == ND_GVAR
         || na->left_child->kind == ND_CAPVAR;
+}
+
+// ---- タプル（step 157）: ネイティブ式の組み立て ----
+//
+// タプルはコンパイラが直接扱う型なので、比較・ハッシュ・文字列化は
+// 型検査が検査済みの式木へ書き換えて実現する（要素型が混在する
+// ため、prelude のクラスには落とせない）。基底の値は一時スロットへ
+// 退避して一度だけ評価し、要素読みは ND_TINDEX（検査済み形）で
+// 組む。退避した値がフレッシュな実体（呼び出し結果など）の場合、
+// その実体は式の評価後に解放されず残る（ND_CHAIN の退避と同じ扱い）
+
+// 文字列リテラルノードを作って検査済みの形にする
+static Node* str_lit_checked(Token* tok, const char* text, int len) {
+    Node* lit = make_fixed_str_literal(tok, text, len);
+    check_node(lit);
+    return lit;
+}
+
+// 検査済みのタプル値 base から要素 i を読むノード
+static Node* tuple_elem_read(Node* base, Type* tt, int i, Token* tok) {
+    Node* n = create_node(ND_TINDEX);
+    n->left_child = base;
+    n->val = i;
+    n->type = tt->elems[i];
+    n->tok = tok;
+    return n;
+}
+
+// str の `__add__` による連結（検査を通して組み立てる）
+static Node* str_concat(Node* l, Node* r, Token* tok) {
+    Node* b = create_node(ND_BINOP);
+    b->op.binop = OP_ADD;
+    b->left_child = l;
+    b->right_child = r;
+    b->tok = tok;
+    check_node(b);
+    return b;
+}
+
+// 型を確定済みにした int の二項演算ノード（ハッシュ合成用）
+static Node* int_binop_typed(BinOp op, Node* l, Node* r, Token* tok) {
+    Node* b = create_node(ND_BINOP);
+    b->op.binop = op;
+    b->left_child = l;
+    b->right_child = r;
+    b->type = &ty_int;
+    b->tok = tok;
+    return b;
+}
+
+static Node* num_node(int64_t v, Token* tok) {
+    Node* n = create_node(ND_NUM);
+    n->val = v;
+    n->type = &ty_int;
+    n->tok = tok;
+    return n;
+}
+
+// 要素1つの文字列化: str はそのまま、inf は専用の変換、タプルは
+// 再帰、それ以外は print と同じ変換規則に委ねる
+static Node* elem_str_expr(Node* e, Type* et, Token* tok) {
+    if (is_str_type(et)) {
+        return e;
+    }
+    if (et && et->kind == TY_INF) {
+        return make_inf_str_call(e);
+    }
+    if (et && et->kind == TY_TUPLE) {
+        return tuple_str_expr(e, et, tok);
+    }
+    return print_value_conv_expr(e, et);
+}
+
+// タプルの文字列化: `(a, b)` の形（1要素は `(a,)`）
+static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
+    int off = tc_temp_slot();
+    Node* acc = str_lit_checked(tok, "(", 1);
+    for (int i = 0; i < tt->count; i++) {
+        Node* base = i == 0 ? tc_slot_assign(off, recv, tt, tok)
+                            : tc_slot_node(off, tt, tok);
+        Node* er = tuple_elem_read(base, tt, i, tok);
+        acc = str_concat(acc, elem_str_expr(er, tt->elems[i], tok), tok);
+        if (i + 1 < tt->count) {
+            acc = str_concat(acc, str_lit_checked(tok, ", ", 2), tok);
+        } else if (tt->count == 1) {
+            acc = str_concat(acc, str_lit_checked(tok, ",", 1), tok);
+        }
+    }
+    acc = str_concat(acc, str_lit_checked(tok, ")", 1), tok);
+    return acc;
+}
+
+// 要素1つのハッシュ: タプルは再帰、それ以外は `__hash__` の
+// メソッド呼び出し（無ければタプルはハッシュできない）
+static Node* elem_hash_expr(Node* e, Type* et, Token* tok) {
+    if (et && et->kind == TY_TUPLE) {
+        return tuple_hash_expr(e, et, tok);
+    }
+    Class* klass = class_of(et);
+    Function* fn = klass ? find_callable_arity(klass, "__hash__", 8, 1) : NULL;
+    if (!fn) {
+        error_node(e, "型`%s`はハッシュできないため、このタプルは Dict のキーに使えません", type_text(et));
+        return num_node(0, tok);
+    }
+    Node* call = make_mcall(e, klass, fn, "__hash__", 8);
+    call->tok = tok;
+    call->type = &ty_int;
+    return call;
+}
+
+// タプルのハッシュ: prelude の Array.__hash__ と同じ合成式
+// （h = 5381 から始め、要素ごとに h = h * 33 + 要素ハッシュ）
+static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok) {
+    int off = tc_temp_slot();
+    Node* acc = num_node(5381, tok);
+    for (int i = 0; i < tt->count; i++) {
+        Node* base = i == 0 ? tc_slot_assign(off, recv, tt, tok)
+                            : tc_slot_node(off, tt, tok);
+        Node* er = tuple_elem_read(base, tt, i, tok);
+        Node* eh = elem_hash_expr(er, tt->elems[i], tok);
+        acc = int_binop_typed(OP_ADD,
+            int_binop_typed(OP_MUL, acc, num_node(33, tok), tok), eh, tok);
+    }
+    return acc;
+}
+
+// 型を確定済みにした bool の二項演算ノード（比較の組み立て用）
+static Node* bool_binop_typed(BinOp op, Node* l, Node* r, Token* tok) {
+    Node* b = create_node(ND_BINOP);
+    b->op.binop = op;
+    b->left_child = l;
+    b->right_child = r;
+    b->type = bool_type();
+    b->tok = tok;
+    return b;
+}
+
+// タプル比較の組み立て文脈: 両辺は最初の要素読みで退避代入し、
+// 以後はスロット読みで参照する（評価順は木の左から右なので、
+// 組み立て順と評価順が一致する）
+typedef struct {
+    Node* lassign;
+    Node* rassign;
+    int loff;
+    int roff;
+    Type* tt;
+    Token* tok;
+    bool lused;
+    bool rused;
+} TupleCmpCtx;
+
+static Node* tctx_lbase(TupleCmpCtx* c) {
+    if (!c->lused) {
+        c->lused = true;
+        return c->lassign;
+    }
+    return tc_slot_node(c->loff, c->tt, c->tok);
+}
+
+static Node* tctx_rbase(TupleCmpCtx* c) {
+    if (!c->rused) {
+        c->rused = true;
+        return c->rassign;
+    }
+    return tc_slot_node(c->roff, c->tt, c->tok);
+}
+
+// 要素 i の比較の葉（検査を通して組み立てる。要素がタプルや
+// クラスなら、その型の比較へ再帰的に書き換わる）
+static Node* tuple_elem_cmp(TupleCmpCtx* c, BinOp op, int i) {
+    Node* b = create_node(ND_BINOP);
+    b->op.binop = op;
+    b->left_child = tuple_elem_read(tctx_lbase(c), c->tt, i, c->tok);
+    b->right_child = tuple_elem_read(tctx_rbase(c), c->tt, i, c->tok);
+    b->tok = c->tok;
+    check_node(b);
+    return b;
+}
+
+// 辞書順の木: lt(i) または（eq(i) かつ残りの比較）。le のときは
+// 最後の要素だけ <= で比べる
+static Node* tuple_lex_tree(TupleCmpCtx* c, int i, bool le) {
+    if (i == c->tt->count - 1) {
+        return tuple_elem_cmp(c, le ? OP_LE : OP_LT, i);
+    }
+    Node* lt = tuple_elem_cmp(c, OP_LT, i);
+    Node* eq = tuple_elem_cmp(c, OP_EQ, i);
+    Node* rest = tuple_lex_tree(c, i + 1, le);
+    return bool_binop_typed(OP_OR, lt,
+        bool_binop_typed(OP_AND, eq, rest, c->tok), c->tok);
+}
+
+// タプル同士（またはタプルと他型）の二項演算。比較は要素ごとの
+// 比較の木へノード自体を書き換える。それ以外の演算子は無い
+static Type* check_tuple_binop(Node* node, Type* lt, Type* rt) {
+    BinOp op = node->op.binop;
+    if (op != OP_EQ && op != OP_NE && op != OP_LT && op != OP_LE) {
+        error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません", type_text(lt), type_text(rt), op_text(op));
+        return lt->kind == TY_TUPLE ? lt : rt;
+    }
+    if (lt->kind != TY_TUPLE || rt->kind != TY_TUPLE) {
+        if (lt->kind == TY_UNKNOWN || rt->kind == TY_UNKNOWN) {
+            return bool_type();
+        }
+        eq_type_error(node, lt, rt);
+        return bool_type();
+    }
+    if (lt->count != rt->count
+            || (!type_equals(lt, rt) && !type_has_unknown(lt) && !type_has_unknown(rt))) {
+        eq_type_error(node, lt, rt);
+        return bool_type();
+    }
+    TupleCmpCtx c;
+    c.loff = tc_temp_slot();
+    c.roff = tc_temp_slot();
+    c.tt = lt;
+    c.tok = node->tok;
+    c.lused = false;
+    c.rused = false;
+    c.lassign = tc_slot_assign(c.loff, node->left_child, lt, node->tok);
+    c.rassign = tc_slot_assign(c.roff, node->right_child, rt, node->tok);
+    Node* tree;
+    if (op == OP_EQ || op == OP_NE) {
+        BinOp leafop = op == OP_EQ ? OP_EQ : OP_NE;
+        BinOp join = op == OP_EQ ? OP_AND : OP_OR;
+        tree = tuple_elem_cmp(&c, leafop, 0);
+        for (int i = 1; i < lt->count; i++) {
+            tree = bool_binop_typed(join, tree, tuple_elem_cmp(&c, leafop, i), node->tok);
+        }
+    } else {
+        tree = tuple_lex_tree(&c, 0, op == OP_LE);
+    }
+    Node* nxt = node->next;
+    *node = *tree;
+    node->next = nxt;
+    return bool_type();
 }
 
 // 位置引数が2個以上、または名前つき引数（sep / end）がある
@@ -4798,7 +5102,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             // （`__str__` の有無と形）まで検証する。ただし文字列化
             // への書き換えはせず、印だけ付けて返す。codegen はこの
             // 呼び出しを引数の評価ごと省略する
-            if (at->kind != TY_INF) {
+            if (at->kind != TY_INF && at->kind != TY_TUPLE) {
                 Class* k2 = class_of(at);
                 Function* m2 = k2 ? find_callable_arity(k2, "__str__", 7, 1) : NULL;
                 if (!m2) {
@@ -4832,6 +5136,18 @@ static Type* check_funcall(Node* node, Type* expected) {
             node->name = "__print_int_array";
             node->len = 17;
             node->func = find_callable(NULL, "__print_int_array", 17);
+            return &ty_unknown;
+        }
+        if (at->kind == TY_TUPLE) {
+            // タプル（step 157）はネイティブに文字列化する
+            node->args = tuple_str_expr(node->args, at, node->tok);
+            if (is_eprint || is_debug) {
+                node->name = "__eprintln";
+                node->len = 10;
+            } else {
+                node->name = "__println";
+                node->len = 9;
+            }
             return &ty_unknown;
         }
         Class* klass = class_of(at);
@@ -5956,9 +6272,60 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj) {
     return ret;
 }
 
+// タプルへのメソッド呼び出し（step 157）。タプルはクラスでは
+// ないため、意味のあるダンダーだけをネイティブな式木へ書き換え、
+// それ以外は「メソッドが無い」エラーにする。Dict のキー照合や
+// Array の sort / __hash__ など、prelude の中からも `__hash__` /
+// `__eq__` 等がこの形で呼ばれる
+static Type* check_tuple_mcall(Node* node, Type* tt) {
+    Node* recv = node->left_child;
+    Token* tok = node->tok;
+    int nargs = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        nargs++;
+    }
+    bool is_cmp = node->len == 6 && (!memcmp(node->name, "__eq__", 6) || !memcmp(node->name, "__ne__", 6)
+        || !memcmp(node->name, "__lt__", 6) || !memcmp(node->name, "__le__", 6));
+    if ((node->len == 7 && !memcmp(node->name, "__str__", 7)) && nargs == 0) {
+        Node* s = tuple_str_expr(recv, tt, tok);
+        Node* nxt = node->next;
+        *node = *s;
+        node->next = nxt;
+        return s->type ? s->type : &ty_unknown;
+    }
+    if ((node->len == 8 && !memcmp(node->name, "__hash__", 8)) && nargs == 0) {
+        Node* h = tuple_hash_expr(recv, tt, tok);
+        Node* nxt = node->next;
+        *node = *h;
+        node->next = nxt;
+        return &ty_int;
+    }
+    if (is_cmp && nargs == 1) {
+        Type* at = check_node(node->args);
+        Node* b = create_node(ND_BINOP);
+        b->op.binop = !memcmp(node->name, "__eq__", 6) ? OP_EQ
+            : !memcmp(node->name, "__ne__", 6) ? OP_NE
+            : !memcmp(node->name, "__lt__", 6) ? OP_LT : OP_LE;
+        b->left_child = recv;
+        b->right_child = node->args;
+        b->tok = tok;
+        Type* r = check_tuple_binop(b, tt, at);
+        Node* nxt = node->next;
+        *node = *b;
+        node->next = nxt;
+        return r;
+    }
+    error_node(node, "`%s`型の値にメソッド`%.*s`はありません", type_text(tt), node->len, node->name);
+    return &ty_unknown;
+}
+
 static Type* check_mcall(Node* node) {
     Type* obj = check_node(node->left_child);
     Node* recv = node->left_child;
+    // タプルへのメソッド呼び出し（step 157）
+    if (obj->kind == TY_TUPLE) {
+        return check_tuple_mcall(node, obj);
+    }
     // 一時キー射影（step 119）で作った読み取りブロックがレシーバ
     // のときは、step 108 の書き戻しが要るため、通常の __getitem__
     // 呼び出しへ組み直してから従来の判定へ進む
@@ -6059,6 +6426,159 @@ static Type* check_arraylit(Node* node, Type* expected) {
         }
     }
     return array_type(elem);
+}
+
+// タプルリテラル（step 157）。要素を左から検査し、要素型の並びで
+// タプル型を決める。期待型が同じ要素数のタプル型なら、要素ごとに
+// 期待型を渡す（ラムダ要素や inf への拡大のため）
+static Type* check_tuplelit(Node* node, Type* expected) {
+    int n = 0;
+    for (Node* e = node->args; e; e = e->next) {
+        n++;
+    }
+    node->array_len = n;
+    if (n > SPELL_TUPLE_MAX) {
+        error_node(node, "タプルの要素は%d個までですが、%d個が指定されています", SPELL_TUPLE_MAX, n);
+    }
+    Type* texp = expected && expected->kind == TY_TUPLE && expected->count == n ? expected : NULL;
+    Type* elems[SPELL_TUPLE_MAX];
+    int i = 0;
+    for (Node* e = node->args; e; e = e->next) {
+        expected_type = texp ? texp->elems[i] : NULL;
+        Type* et = check_node(e);
+        expected_type = NULL;
+        reject_void_value(e, et);
+        if (texp && is_inf_type(texp->elems[i]) && et->kind == TY_INT) {
+            widen_in_place(e);
+            et = &ty_inf;
+        }
+        // 束縛コピー（step 96 / 157）: 要素が配列・タプルなら、
+        // リテラルと独立な複製を要素として入れる
+        bind_copy_in_place(e, et);
+        if (i < SPELL_TUPLE_MAX) {
+            elems[i] = et;
+        }
+        i++;
+    }
+    if (n == 0 || n > SPELL_TUPLE_MAX) {
+        node->type = &ty_unknown;
+        return &ty_unknown;
+    }
+    Type* tt = tuple_type(elems, n);
+    node->type = tt;
+    return tt;
+}
+
+// Dict リテラル（step 157）。キー型と値型は、期待型が Dict 型なら
+// そこから、無ければ最初の組から決める（混在はコンパイルエラー、
+// 重複キーは後勝ち）。Dict の構築には値のゼロ値ファクトリが要る
+// ため、合成できない値型では明示構築へ誘導する。検査が済んだら、
+// ノード自体を「一時スロットへ構築を退避し、組ごとに代入してから
+// 読み戻す」ND_BLOCK へ書き換える（内包表記のブロックと同じ流儀）
+static Type* check_dictlit(Node* node, Type* expected) {
+    Type* kt = NULL;
+    Type* vt = NULL;
+    if (expected && expected->kind == TY_CLASS && expected->klass
+            && expected->targ_count == 2) {
+        Class* o = expected->klass->origin ? expected->klass->origin : expected->klass;
+        if (o->len == 4 && !memcmp(o->name, "Dict", 4)) {
+            kt = expected->targs[0];
+            vt = expected->targs[1];
+        }
+    }
+    if (node->array_len == 0 && !kt) {
+        error_node(node, "空の Dict リテラル`{}`は、型注釈や代入先の型から要素型が決まる場所でだけ使えます");
+        node->type = &ty_unknown;
+        return &ty_unknown;
+    }
+    Type* ktype = kt;
+    Type* vtype = vt;
+    for (Node* a = node->args; a; a = a->next->next) {
+        Node* k = a;
+        Node* v = a->next;
+        expected_type = ktype;
+        Type* t1 = check_node(k);
+        expected_type = NULL;
+        reject_void_value(k, t1);
+        if (kt && is_inf_type(kt) && t1->kind == TY_INT) {
+            widen_in_place(k);
+            t1 = &ty_inf;
+        }
+        expected_type = vtype;
+        Type* t2 = check_node(v);
+        expected_type = NULL;
+        reject_void_value(v, t2);
+        if (vt && is_inf_type(vt) && t2->kind == TY_INT) {
+            widen_in_place(v);
+            t2 = &ty_inf;
+        }
+        if (!ktype) {
+            ktype = t1;
+        } else if (t1->kind != TY_UNKNOWN && !type_equals(ktype, t1)) {
+            error_node(k, "Dict のキーは全て`%s`型ですが、`%s`が含まれています", type_text(ktype), type_text(t1));
+        }
+        if (!vtype) {
+            vtype = t2;
+        } else if (t2->kind != TY_UNKNOWN && !type_equals(vtype, t2)) {
+            error_node(v, "Dict の値は全て`%s`型ですが、`%s`が含まれています", type_text(vtype), type_text(t2));
+        }
+    }
+    if (!ktype || !vtype || ktype->kind == TY_UNKNOWN || vtype->kind == TY_UNKNOWN) {
+        node->type = &ty_unknown;
+        return &ty_unknown;
+    }
+    Node* factory = make_zero_value_factory(node, vtype);
+    if (!factory) {
+        error_node(node, "値型`%s`のゼロ値は自動で作れないため、Dict リテラルは使えません。`Dict<%s, %s>(ファクトリ)`の形で構築してください", type_text(vtype), type_text(ktype), type_text(vtype));
+        node->type = &ty_unknown;
+        return &ty_unknown;
+    }
+    Node* ctor = create_node(ND_FUNCALL);
+    ctor->name = "Dict";
+    ctor->len = 4;
+    ctor->tok = node->tok;
+    ctor->ctor_targs[0] = ktype;
+    ctor->ctor_targs[1] = vtype;
+    ctor->ctor_targ_count = 2;
+    ctor->args = factory;
+    Type* dtype = check_node(ctor);
+    if (!dtype || dtype->kind == TY_UNKNOWN) {
+        node->type = &ty_unknown;
+        return &ty_unknown;
+    }
+    int off = tc_temp_slot();
+    Node head;
+    head.next = NULL;
+    Node* cur = &head;
+    cur->next = tc_slot_assign(off, ctor, dtype, node->tok);
+    cur = cur->next;
+    for (Node* a = node->args; a;) {
+        Node* k = a;
+        Node* v = a->next;
+        a = v->next;
+        k->next = NULL;
+        v->next = NULL;
+        Node* idx = create_node(ND_INDEX);
+        idx->left_child = tc_slot_node(off, dtype, node->tok);
+        idx->right_child = k;
+        idx->tok = node->tok;
+        Node* asg = create_node(ND_ASSIGN);
+        asg->left_child = idx;
+        asg->right_child = v;
+        asg->tok = node->tok;
+        check_node(asg);
+        cur->next = asg;
+        cur = asg;
+    }
+    cur->next = tc_slot_node(off, dtype, node->tok);
+    Node* nxt = node->next;
+    memset(node, 0, sizeof(Node));
+    node->kind = ND_BLOCK;
+    node->body = head.next;
+    node->type = dtype;
+    node->tok = head.next ? head.next->tok : NULL;
+    node->next = nxt;
+    return dtype;
 }
 
 // Pos2 / Pos3 かどうかと、その次元を返す（Pos でなければ 0）
@@ -6495,6 +7015,36 @@ static void check_index_const(Node* node, Type* lt) {
 static Type* check_index(Node* node) {
     Type* lt = check_node(node->left_child);
     Type* it = check_node(node->right_child);
+    if (lt->kind == TY_TUPLE) {
+        // タプルの添え字（step 157）: 定数だけが使え、要素型で
+        // 型付く。範囲外はコンパイルエラー、動的な添え字は分解か
+        // 定数添え字へ誘導する。読みは ND_TINDEX へ作り替える
+        if (it->kind != TY_INT && it->kind != TY_UNKNOWN) {
+            error_node(node, "タプルの添え字は`int`の定数でなければなりません");
+            return &ty_unknown;
+        }
+        long iv;
+        if (!const_int_value(node->right_child, &iv)) {
+            if (it->kind == TY_INT) {
+                error_node(node, "タプルの添え字には定数だけが使えます。要素を個別に取り出すには分解（`a, b = t`）を使ってください");
+            }
+            return &ty_unknown;
+        }
+        long idx = iv < 0 ? iv + lt->count : iv;
+        if (idx < 0 || idx >= lt->count) {
+            error_node(node, "`%s`型のタプルに要素番号%ldはありません（要素は%d個です）", type_text(lt), iv, lt->count);
+            return &ty_unknown;
+        }
+        Node* num = create_node(ND_NUM);
+        num->val = idx;
+        num->type = &ty_int;
+        num->tok = node->right_child->tok;
+        node->right_child = num;
+        node->val = idx;
+        node->kind = ND_TINDEX;
+        node->type = lt->elems[idx];
+        return lt->elems[idx];
+    }
     if (lt->kind == TY_ARRAY && it->kind == TY_CLASS && pos_dim(it->klass) > 0) {
         return check_pos_index(node, lt, it);
     }
@@ -6768,7 +7318,7 @@ static Type* check_return(Node* node) {
     // になってしまうので、self だけはコピーする（Luna 指摘）
     if (node->left_child) {
         Type* eff = current_return ? current_return : rt;
-        Type* vt = rt->kind == TY_ARRAY ? rt : eff;
+        Type* vt = rt->kind == TY_ARRAY || rt->kind == TY_TUPLE ? rt : eff;
         bool self_return = current_fn && current_fn->klass &&
             node->left_child->kind == ND_LVAR &&
             node->left_child->offset == 8;
@@ -6781,7 +7331,9 @@ static Type* check_return(Node* node) {
         // 借用引数（step 106）も同じく、呼び出し側の所有物なので
         // 所有移転はできず、複製して返す
         bool borrowed_param_return = var_borrow_kind(node->left_child) != BORROW_NONE;
-        if (vt && vt->kind == TY_ARRAY) {
+        // タプル（step 157）も配列と同じ値セマンティクスなので、
+        // 同じ所有移転と複製の規則を適用する
+        if (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE)) {
             if (node->left_child->kind == ND_LVAR && !self_return && !borrow_return && !borrowed_param_return) {
                 // 所有移転（コピー省略）: 終了時ドロップ（step 101）で
                 // 戻り値まで解放されないよう、codegen がドロップ前に
@@ -9229,7 +9781,7 @@ static void build_multi_saves(Node* node, Node** binds, int nbinds, int save_bas
         }
         Node* t = a->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
-                || !t->type || t->type->kind != TY_ARRAY) {
+                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)) {
             continue;
         }
         bool dup = false;
@@ -9277,6 +9829,12 @@ static void build_multi_saves(Node* node, Node** binds, int nbinds, int save_bas
         fa->mf_name = t->name;
         fa->mf_len = t->len;
         fa->drop_depth = array_depth(t->type);
+        if (t->type && t->type->kind == TY_TUPLE) {
+            // 解放側（codegen）がタプル用の解放ヘルパーを選べるよう、
+            // 退避スロットと解放ノードにタプル型を持たせる（step 157）
+            fslot->type = t->type;
+            fa->type = t->type;
+        }
         fa->tok = node->tok;
         *ftail = fa;
         ftail = &fa->next;
@@ -9379,10 +9937,10 @@ static Type* check_multiassign_flat(Node* node) {
 //   - 値の個数 ＝ その階層の対象の個数なら一対一に対応させ、
 //     グループには対応する値を再帰的に分解する
 //   - 値が1個で対象が2個以上なら、その1個をその階層へ分解する
-// 分解できるのは Pos2 / Pos3（要素数は静的に決まるため個数違いは
-// コンパイルエラー）と配列（長さは実行時に検査し、合わなければ
-// その階層の書き込みを始める前に実行時エラー）だけ。それ以外は
-// コンパイルエラー。値は平坦な形と同じく先に全部評価して一時
+// 分解できるのは Pos2 / Pos3 とタプル（step 157。要素数は静的に
+// 決まるため個数違いはコンパイルエラー）と配列（長さは実行時に
+// 検査し、合わなければその階層の書き込みを始める前に実行時
+// エラー）だけ。それ以外はコンパイルエラー。値は平坦な形と同じく先に全部評価して一時
 // 置き場へ退避し、分解対象は一時スロットへ1回だけ実体化してから
 // 要素を取り出す（対象式を要素ごとに再評価しない）。全ての長さ
 // 検査は束縛より前に置くため、検査に失敗した階層では書き込みは
@@ -9507,6 +10065,29 @@ static void unpack_into(UnpackCtx* u, UnpackVal v, Node* targets, bool count_sty
         }
         return;
     }
+    if (vt && vt->kind == TY_TUPLE) {
+        // タプル（step 157）: 要素数は静的に決まるため、個数違いは
+        // コンパイルエラー。要素読みは定数添え字（ND_TINDEX へ
+        // 書き換わる）で取り出す
+        if (vt->count != nt) {
+            error_node(v.expr, "`%s`は%d個の要素を持ちますが、%d個の代入先へは分解できません", type_text(vt), vt->count, nt);
+            return;
+        }
+        UnpackVal cont = unpack_materialize(u, v, tok);
+        int i = 0;
+        for (Node* t = targets; t; t = t->next, i++) {
+            Node* elem = unpack_index_expr(tc_slot_node(cont.expr->offset, cont.type, tok), i, tok);
+            UnpackVal ev;
+            ev.expr = elem;
+            ev.type = vt->elems[i];
+            if (t->kind == ND_TGROUP) {
+                unpack_expand(u, t->body, &ev, 1);
+            } else {
+                unpack_add_bind(u, t, elem);
+            }
+        }
+        return;
+    }
     if (vt && vt->kind == TY_ARRAY) {
         UnpackVal cont = unpack_materialize(u, v, tok);
         unpack_add_pre(u, unpack_len_check(cont, nt, tok));
@@ -9528,7 +10109,7 @@ static void unpack_into(UnpackCtx* u, UnpackVal v, Node* targets, bool count_sty
     if (count_style) {
         error_at(token_start(tok), token_end(tok), "代入先と値の個数が一致しません（代入先%d個、値%d個）", u->ntargets_top, u->nvalues_top);
     } else {
-        error_node(v.expr, "型`%s`は分解できません（分解できるのは`Pos2` / `Pos3`と配列だけです）", vt ? type_text(vt) : "?");
+        error_node(v.expr, "型`%s`は分解できません（分解できるのは`Pos2` / `Pos3`、タプルと配列だけです）", vt ? type_text(vt) : "?");
     }
 }
 
@@ -9611,7 +10192,7 @@ static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
     if (nvalues == 1 && ntargets >= 2) {
         Type* vt = vtypes[0];
         int dim = (vt && vt->kind == TY_CLASS) ? pos_dim(vt->klass) : 0;
-        top_single_unpackable = dim > 0 || (vt && vt->kind == TY_ARRAY);
+        top_single_unpackable = dim > 0 || (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE));
     }
     if (nvalues == 1 && ntargets >= 2 && !top_single_unpackable) {
         error_at(token_start(node->tok), token_end(node->tok), "代入先と値の個数が一致しません（代入先%d個、値%d個）", ntargets, nvalues);
@@ -9773,7 +10354,10 @@ static Type* check_fstr(Node* node) {
         part->next = NULL;
         Type* pt = check_node(part);
         Node* conv = part;
-        if (pt->kind == TY_INF) {
+        if (pt->kind == TY_TUPLE) {
+            // タプル（step 157）はネイティブに文字列化する
+            conv = tuple_str_expr(part, pt, part->tok);
+        } else if (pt->kind == TY_INF) {
             // inf 型の値は prelude の __inf_str で文字列化する
             conv = make_inf_str_call(part);
             conv->tok = part->tok;
@@ -9854,6 +10438,17 @@ static Type* check_put(Node* node) {
         Type* at = check_node(arg);
         Class* klass = NULL;
         Function* method = NULL;
+        if (at->kind == TY_TUPLE) {
+            // タプル（step 157）はネイティブに文字列化して出す
+            Node* conv = tuple_str_expr(arg, at, arg->tok);
+            Node* out = create_node(ND_FUNCALL);
+            out->name = "print_str";
+            out->len = 9;
+            out->args = conv;
+            *tail = out;
+            tail = &out->next;
+            continue;
+        }
         if (at->kind == TY_INF) {
             // inf 型の値は prelude の __inf_str で文字列化する
             Node* conv = make_inf_str_call(arg);
@@ -9918,7 +10513,7 @@ static Type* check_node(Node* node) {
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
-    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY) {
+    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT) {
         my_expected = expected_type;
     }
     expected_type = NULL;
@@ -10051,6 +10646,23 @@ static Type* check_node(Node* node) {
         case ND_ARRAY:
             result = check_arraylit(node, my_expected);
             break;
+        case ND_TUPLE:
+            result = check_tuplelit(node, my_expected);
+            break;
+        case ND_DICTLIT:
+            result = check_dictlit(node, my_expected);
+            break;
+        case ND_TINDEX:
+            // タプルの定数添え字（step 157）。型検査の書き換えが
+            // 作る検査済みの形なので、確定済みの型をそのまま返す
+            result = node->type ? node->type : &ty_unknown;
+            break;
+        case ND_TCOPY: {
+            // タプルの束縛コピー（step 157）。ND_COPY と同じ流儀
+            Type* ct = check_node(node->left_child);
+            result = node->type ? node->type : ct;
+            break;
+        }
         case ND_NEWARRAY: {
             Type* fill = check_node(node->left_child);
             reject_void_value(node->left_child, fill);
@@ -10413,7 +11025,7 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
             continue;
         }
         Type* t = local_types[slot];
-        if (!t || t->kind != TY_ARRAY) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -10439,7 +11051,7 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* pt = fn->param_types[i];
-        if (!pt || pt->kind != TY_ARRAY) {
+        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -10462,7 +11074,7 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* t = local_types[slot];
-        if (!t || t->kind != TY_ARRAY) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE)) {
             continue;
         }
         bool dup = false;
@@ -10754,6 +11366,8 @@ static bool rhs_is_owned_fresh(Node* e) {
     }
     switch (e->kind) {
         case ND_COPY:
+        case ND_TCOPY:
+        case ND_TUPLE:
         case ND_ARRAY:
         case ND_NEWARRAY:
             return true;
@@ -10763,11 +11377,13 @@ static bool rhs_is_owned_fresh(Node* e) {
         case ND_FUNCALL:
         case ND_MCALL:
             return e->func && e->func->return_type
-                && e->func->return_type->kind == TY_ARRAY;
+                && (e->func->return_type->kind == TY_ARRAY
+                    || e->func->return_type->kind == TY_TUPLE);
         case ND_VCALL: {
             Type* lt = e->left_child ? e->left_child->type : NULL;
             return lt && lt->kind == TY_FUNC && lt->func_ret
-                && lt->func_ret->kind == TY_ARRAY;
+                && (lt->func_ret->kind == TY_ARRAY
+                    || lt->func_ret->kind == TY_TUPLE);
         }
         default:
             return false;
@@ -10778,7 +11394,7 @@ static bool rhs_is_owned_fresh(Node* e) {
 // 配列型で中まで型が確定している場合だけ、プロローグのコピーが
 // 値全体を独立させる。型不明を含む場合は内側が共有されうる
 static bool param_copies(Type* pt) {
-    return pt && pt->kind == TY_ARRAY && !type_has_unknown(pt);
+    return pt && (pt->kind == TY_ARRAY || pt->kind == TY_TUPLE) && !type_has_unknown(pt);
 }
 
 // 呼び出しの引数 idx（メソッド・構築は self を除いた数え方）に
@@ -11691,7 +12307,7 @@ static bool global_droppable(char* name, int len) {
     probe.name = name;
     probe.len = len;
     Type* gt = find_global_type(&probe);
-    return gt && gt->kind == TY_ARRAY;
+    return gt && (gt->kind == TY_ARRAY || gt->kind == TY_TUPLE);
 }
 
 static bool root_is_pinned(AnnotScan* as, bool global, int off, char* name, int len) {
@@ -12013,7 +12629,7 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         Node* b = binds[k];
         Node* t = b->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
-                || !t->type || t->type->kind != TY_ARRAY) {
+                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)) {
             continue;
         }
         for (int j = 0; j < k; j++) {
@@ -12160,7 +12776,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
             // 右辺より先に計算するため、メンバを含む場所では
             // 右辺が基底を書き換えうる形なら付けない
             Type* elem = t->type;
-            if (elem && elem->kind == TY_ARRAY) {
+            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE)) {
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
                 if (root->kind == ND_LVAR && root->name
@@ -12258,13 +12874,15 @@ static bool temp_is_producer(Node* e) {
     if (e->type->kind == TY_CLASS) {
         return gen_is_generation_expr(e);
     }
-    if (e->type->kind != TY_ARRAY) {
+    if (e->type->kind != TY_ARRAY && e->type->kind != TY_TUPLE) {
         return false;
     }
     switch (e->kind) {
         case ND_ARRAY:
         case ND_NEWARRAY:
         case ND_COPY:
+        case ND_TUPLE:
+        case ND_TCOPY:
         case ND_COMPREHENSION:
             return true;
         case ND_BLOCK:
@@ -12386,6 +13004,21 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             // 要素はリテラルへ格納される（所有が移る）ため、
             // 要素の根は退避しない。中の一時値は通常どおり扱う
             hoist_chain(&e->body, th, true, always);
+            break;
+        case ND_TUPLE:
+            // タプルリテラル（step 157）: 配列リテラルと同じく、
+            // 要素はレコードへ格納される（所有が移る）
+            hoist_chain(&e->args, th, true, always);
+            break;
+        case ND_TCOPY:
+            // 複製元の値は複製元が所有し続ける（ND_COPY と同じ）
+            e->left_child = hoist_expr(e->left_child, th, false, always);
+            break;
+        case ND_TINDEX:
+            // タプルの要素読み（step 157）: 射影として ND_INDEX と
+            // 同じ扱い（添え字は定数で子を持たない）
+            e->left_child = hoist_expr(e->left_child, th,
+                proj_result_keeps_base(e->type) ? escape : false, always);
             break;
         case ND_NEWARRAY:
             // fill は各スロットへ格納される。配列の fill はスロット

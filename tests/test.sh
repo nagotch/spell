@@ -90,8 +90,8 @@ tests=(
     "def main() { a = [1]; if (a?[-1] == 1) { return 1; } return 42; }|42"
     "def main() { s = \"abc\"; if (s?[1]) { return 42; } return 0; }|42"
     "def main() { s = \"abc\"; if (s?[3] == \"x\") { return 1; } if (s?[-1] == \"x\") { return 1; } return 42; }|42"
-    "def main() { g = [\"ab\", \"cd\"]; c = g[(0, 1)]; if (g?[(1, 0)] && g?[(0, 1)]) { return 42; } return 0; }|42"
-    "def main() { g = [\"ab\", \"cd\"]; if (g?[(0, 2)] == \"x\") { return 1; } if (g?[(2, 0)] == \"x\") { return 1; } return 42; }|42"
+    "def main() { g = [\"ab\", \"cd\"]; c = g[{0, 1}]; if (g?[{1, 0}] && g?[{0, 1}]) { return 42; } return 0; }|42"
+    "def main() { g = [\"ab\", \"cd\"]; if (g?[{0, 2}] == \"x\") { return 1; } if (g?[{2, 0}] == \"x\") { return 1; } return 42; }|42"
     "def main() { a = [5]; if (5 == a?[0] && 6 == a?[1]) { return 1; } return 42; }|42"
     "cnt = 0; def idx() -> int { cnt = cnt + 1; return 5; } def main() { a = [1, 2]; r = 0; if (a?[idx()] == 1) { r = 1; } return cnt * 10 + r; }|10"
     "def main() { a = [10, 20]; if (a?[1] > 15 && a?[1] >= 20) { return 42; } return 0; }|42"
@@ -122,7 +122,7 @@ tests=(
     # step 87: append で要素型が確定し、育てたグリッドでも安全添え字の
     # 範囲チェックと Pos 添え字の深さ判定が効く
     "def main() { rows = []; rows.append([7]); if (rows[0]?[5]) { return 1; } if (rows[0]?[0]) { return 42; } return 0; }|42"
-    "def main() { d = []; d.append([0, 0]); d.append([0, 0]); d[(1, 1)] = 42; return d[(1, 1)]; }|42"
+    "def main() { d = []; d.append([0, 0]); d.append([0, 0]); d[{1, 1}] = 42; return d[{1, 1}]; }|42"
     # step 87: 複合代入・++ は代入先の添え字・オブジェクト式を1回だけ
     # 評価する（副作用つき添え字と、呼び出し結果へのフィールド代入）
     "cnt = 0; def idx() -> int { cnt = cnt + 1; return cnt - 1; } def main() { a = [10, 20]; a[idx()] += 5; if (a[0] == 15 && a[1] == 20 && cnt == 1) { return 42; } return 0; }|42"
@@ -368,10 +368,10 @@ def main():
     # step 76: 要素型が配列の引数なし構築も、既定値を自動で作れない
     "def main() { v = Deque<[int]>(); return 0; }|既定値は自動で作れないため、ファクトリを渡してください"
     # step 77: Pos リテラルの要素は2個か3個だけ
-    "def main() { x = (1, 2, 3, 4); return 0; }|Pos リテラルの要素は2個か3個ですが"
+    "def main() { x = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17); return 0; }|タプルの要素は16個までですが、17個が指定されています"
     # step 77: a[p] の次元は配列の入れ子の深さと一致しなければならない
-    "def main() { a = [[1, 2], [3, 4]]; print(a[(1, 0, 1)]); return 0; }|は3次元ですが、配列の入れ子は2段です"
-    "def main() { a = [1, 2]; print(a[(0, 1)]); return 0; }|は2次元ですが、配列の入れ子は1段です"
+    "def main() { a = [[1, 2], [3, 4]]; print(a[{1, 0, 1}]); return 0; }|は3次元ですが、配列の入れ子は2段です"
+    "def main() { a = [1, 2]; print(a[{0, 1}]); return 0; }|は2次元ですが、配列の入れ子は1段です"
     # step 77: ゼロ化できない要素型への型渡しは、ファクトリを促すエラー
     "class Wrap { f: fn() -> int; def __init__(self, f: fn() -> int) { self.f = f; } } def main() { q = Deque(Wrap); return 0; }|ゼロ値は自動で作れないため、ファクトリを渡してください"
     # step 78: 条件の直後の `?` は、静かに飲み込まないよう位置つき
@@ -427,8 +427,8 @@ def main():
     "def main() { a = [1, 2]; if (0 < a?[0] < 3) { return 1; } return 0; }|連鎖比較の中では安全添え字は使えません"
     "def main() { a = [1, 2]; if (0 < 1 < a?[0]) { return 1; } return 0; }|連鎖比較の中では安全添え字は使えません"
     # step 81: Pos の次元と深さの不一致（安全形・通常形とも）
-    "def main() { a = [1, 2]; if (a?[(0, 1)] == 1) { return 1; } return 0; }|は2次元ですが、配列の入れ子は1段です"
-    "def main() { g = [\"ab\"]; print(g[(0, 1, 2)]); return 0; }|は3次元ですが、配列の入れ子は2段です"
+    "def main() { a = [1, 2]; if (a?[{0, 1}] == 1) { return 1; } return 0; }|は2次元ですが、配列の入れ子は1段です"
+    "def main() { g = [\"ab\"]; print(g[{0, 1, 2}]); return 0; }|は3次元ですが、配列の入れ子は2段です"
     # step 81: for のヘッダの直後の `?` は入れ子の if として
     # 飲み込まずエラーにする（step 78 の残件）
     "def main() { a = [1, 2]; x@a ? x == 1: print(1); return 0; }|for のヘッダの直後に\`?\`は書けません"
@@ -702,8 +702,8 @@ def main():
     # step 156: 分解代入の静的な個数違い・分解できない型は
     # コンパイルエラー。値1個・対象複数の形で分解できない型の場合は
     # 従来の個数エラーになる
-    "def main() { a, b = (1, 2, 3); return 0; }|\`Pos3\`は3個の要素を持ちますが、2個の代入先へは分解できません"
-    "def main() { a, b, c = (1, 2); return 0; }|\`Pos2\`は2個の要素を持ちますが、3個の代入先へは分解できません"
+    "def main() { a, b = (1, 2, 3); return 0; }|は3個の要素を持ちますが、2個の代入先へは分解できません"
+    "def main() { a, b, c = (1, 2); return 0; }|は2個の要素を持ちますが、3個の代入先へは分解できません"
     "def main() { (a, b) = 5; return 0; }|型\`int\`は分解できません"
     "def main() { (a, b) = \"xy\"; return 0; }|型\`str\`は分解できません"
     "def main() { a, b = 5; return 0; }|代入先と値の個数が一致しません（代入先2個、値1個）"
@@ -712,6 +712,22 @@ def main():
     "def main() { _, x = 1, 2; return _; }|変数\`_\`は定義されていません"
     "def main() { p = (1, 2); (a, _) = p; return _; }|変数\`_\`は定義されていません"
     "def main() { xs = [1, 2]; _, x = xs; return _; }|変数\`_\`は定義されていません"
+    # step 157: タプルの不変・定数添え字・Pos との型の区別、Dict
+    # リテラルの形の誤りはコンパイルエラー
+    "def main() { t = (1, 2); t[0] = 9; return 0; }|タプルの要素は書き換えられません"
+    "def main() { t = (1, 2); t[0] += 1; return 0; }|タプルの要素は書き換えられません"
+    "def main() { t = (1, 2); i = 1; return t[i]; }|タプルの添え字には定数だけが使えます"
+    "def main() { t = (1, 2); return t[2]; }|要素番号2はありません"
+    "def main() { t = (1, 2); return t[-3]; }|要素番号-3はありません"
+    "def main() { x = (1, 2).x; return 0; }|型の値にフィールドは使えません"
+    "def main() { if ((1, 2) == {1, 2}) { return 1; } return 0; }|型と\`Pos2\`型の値に演算子\`==\`は使えません"
+    "def main() { p = {1, 2}; q = p + (0, 1); return 0; }|\`Pos2\`型と\`(int, int)\`型の値に演算子\`+\`は使えません"
+    "def main() { m = {}; return 0; }|空の Dict リテラル"
+    "def main() { x = {5}; return 0; }|の形は使えません"
+    "def main() { x = {1, 2, 3, 4}; return 0; }|リテラルは要素2個か3個の"
+    "def main() { m = {\"a\": 1, \"b\": \"s\"}; return 0; }|Dict の値は全て\`int\`型ですが"
+    "def main() { m = {1: \"a\", \"b\": \"c\"}; return 0; }|Dict のキーは全て\`int\`型ですが"
+    "def main() { t = (1, 2); return t.foo(); }|型の値にメソッド\`foo\`はありません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -946,11 +962,11 @@ one_io_test "def main() { for d in DIR8 { << d[0] d[1]; } return 0; }" "" "1 0\n
 # 3x3 の各セルから範囲内の隣接セルを数える（DIR4 は 24、DIR8 は 40）
 one_io_test "def main() { t4 = 0; t8 = 0; y = 0; while (y < 3) { x = 0; while (x < 3) { for d in DIR4 { ny = y + d[0]; nx = x + d[1]; if (0 <= ny && ny < 3 && 0 <= nx && nx < 3) { t4 = t4 + 1; } } for d in DIR8 { ny = y + d[0]; nx = x + d[1]; if (0 <= ny && ny < 3 && 0 <= nx && nx < 3) { t8 = t8 + 1; } } x = x + 1; } y = y + 1; } << t4 t8; return 0; }" "" "24 40\n"
 # 束縛したコピーを書き換えても定数そのものは汚れない（値意味論）
-one_io_test "def main() { d = DIR4; d[0] = (9, 9); d.append((7, 7)); e = DIR8; e[0] = (9, 9); << DIR4.len DIR4[0][0] DIR4[0][1] DIR8.len DIR8[0][0] DIR8[0][1]; return 0; }" "" "4 1 0 8 1 0\n"
+one_io_test "def main() { d = DIR4; d[0] = {9, 9}; d.append({7, 7}); e = DIR8; e[0] = {9, 9}; << DIR4.len DIR4[0][0] DIR4[0][1] DIR8.len DIR8[0][0] DIR8[0][1]; return 0; }" "" "4 1 0 8 1 0\n"
 # Pos2 との加算（BFS の now + dir の形）と、同じ型での利用者グローバル
 # による上書き（利用者側の初期化が後に走るため利用者側が勝つ）
-one_io_test "def main() { p = (2, 3); for d in DIR4 { q = p + d; << q[0] q[1]; } return 0; }" "" "3 3\n2 4\n1 3\n2 2\n"
-one_io_test "DIR4 = [(9, 9)]; def main() { << DIR4.len DIR4[0][0]; return 0; }" "" "1 9\n"
+one_io_test "def main() { p = {2, 3}; for d in DIR4 { q = p + d; << q[0] q[1]; } return 0; }" "" "3 3\n2 4\n1 3\n2 2\n"
+one_io_test "DIR4 = [{9, 9}]; def main() { << DIR4.len DIR4[0][0]; return 0; }" "" "1 9\n"
 # step 154: 文頭の単独の Y / N は Yes / No 出力の糖衣（<< "Yes" /
 # << "No" と等価）。直後が文の終わりの場合だけが対象で、それ以外
 # の位置では従来どおり変数として扱われる
@@ -1237,7 +1253,7 @@ one_io_test $'n = 3\na = ["x", "y"]\ni@n:\n    print(i)\ni@a:\n    print(i)\n' "
 one_io_test $'a = [1, 2]\nb = ["a", "b", "c"]\ni@a:\n    i@b:\n        print(i)\n    print(i)\n' "" "a\nb\nc\n1\na\nb\nc\n2\n"
 one_io_test $'i = 99\na = [1, 2]\ni@a:\n    print(i)\nprint(i)\n' "" "1\n2\n99\n"
 one_io_test $'a = [1, 2]\ni@a:\n    x = 5\nprint(x)\n' "" "5\n"
-one_io_test $'ps = [(1, 2), (3, 4)]\np@ps:\n    print(p.x)\nq = ["a"]\np@q:\n    print(p)\n' "" "1\n3\na\n"
+one_io_test $'ps = [{1, 2}, {3, 4}]\np@ps:\n    print(p.x)\nq = ["a"]\np@q:\n    print(p)\n' "" "1\n3\na\n"
 one_io_test $'g = [[1, 2], [3, 4]]\ns = 0\nk@100:\n    row@g:\n        s = s + row[0]\nprint(s)\nprint(g[1][1])\n' "" "400\n4\n"
 
 # step 143: ループ後のループ変数と、for...else の else 側からの
@@ -1278,7 +1294,7 @@ one_io_test $'TESTCASE\n>> a\n<< dbl(a)\n\ndef dbl(x: int) -> int:\n    return x
 one_io_test $'calls = 0\ndef get_edge():\n    calls = calls + 1\n    <- (7, 8, 9)\nedge = [(1, 2, 3), (4, 5, 6)]\nc, u, v = edge[1]\n<< c\n<< u\n<< v\ndef main():\n    c2, u2, v2 = get_edge()\n    << c2\n    << u2\n    << v2\n    << calls\n' "" "4\n5\n6\n7\n8\n9\n1\n"
 one_io_test "def main() { a, b = (3, 4); print(a); print(b); p = (5, 6); x, y = p; print(x); print(y); q = (7, 8, 9); i, j, k = q; print(i); print(j); print(k); return 0; }" "" "3\n4\n5\n6\n7\n8\n9\n"
 one_io_test "def main() { a, b = [10, 20]; print(a); print(b); arr = [30, 40]; x, y = arr; print(x); print(y); return 0; }" "" "10\n20\n30\n40\n"
-one_io_test "def main() { ps = [(1, 2), (3, 4)]; x, y = ps[1]; print(x); print(y); return 0; }" "" "3\n4\n"
+one_io_test "def main() { ps = [{1, 2}, {3, 4}]; x, y = ps[1]; print(x); print(y); return 0; }" "" "3\n4\n"
 one_io_test "def main() { a, (b, c) = 1, (2, 3); print(a); print(b); print(c); return 0; }" "" "1\n2\n3\n"
 one_io_test "def main() { m = [[1, 2], [3, 4]]; (d, e), (f, g) = m; print(d); print(e); print(f); print(g); return 0; }" "" "1\n2\n3\n4\n"
 one_io_test "def main() { deep = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]; ((h, i), (j, k)), _ = deep; print(h); print(i); print(j); print(k); return 0; }" "" "1\n2\n3\n4\n"
@@ -1294,6 +1310,22 @@ one_runtime_error_test "def main() { x, (y, z) = [9, 9], [5]; return 0; }" "分�
 # 定義した `_` は通常の変数で、複数代入の捨て葉に上書きされない
 one_io_test "def main() { _, _ = 1, 2; p = (7, 8); (a, _) = p; print(a); return 0; }" "" "7\n"
 one_io_test "def main() { _ = 5; _, x = 1, 2; print(_); print(x); return 0; }" "" "5\n2\n"
+
+# step 157: タプル型。`(式, ...)` は構造的なタプル、Pos リテラルは
+# `{x, y}` へ移行し、`{k: v}` は Dict リテラル。タプルは定数添え字・
+# 要素ごとの等価・辞書順・ハッシュ合成を持ち、値セマンティクスで
+# 束縛コピーされる
+one_io_test "def main() { t = (10, \"hi\", 30); print(t[0]); print(t[1]); print(t[-1]); print(t); u: (int, str) = (1, \"x\"); print(u); print((42,)); return 0; }" "" "10\nhi\n30\n(10, hi, 30)\n(1, x)\n(42,)\n"
+one_io_test "def main() { print((1, 2) == (1, 2)); print((1, 2) == (1, 3)); print((1, 2) != (1, 3)); print((1, 2) < (1, 3)); print((2, 1) > (1, 9)); print((1, 2) <= (1, 2)); print((1, 2) >= (1, 3)); return 0; }" "" "true\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\n"
+one_io_test "def main() { edges = [(3, 1), (1, 2), (1, 1), (2, 0)]; edges.sort(); print(edges); return 0; }" "" "(1, 1) (1, 2) (2, 0) (3, 1)\n"
+one_io_test "def main() { d: Dict<(int, int), str> = Dict(zero_str); d[(1, 2)] = \"a\"; d[(1, 2)] = \"b\"; d[(2, 1)] = \"c\"; print(d[(1, 2)]); print(d[(2, 1)]); print(d.len); return 0; }" "" "b\nc\n2\n"
+one_io_test "def main() { m = {\"x\": 1, \"y\": 2}; print(m[\"x\"] + m[\"y\"]); m2: Dict<str, int> = {}; print(m2.len); m3 = {\"a\": 1, \"a\": 5}; print(m3[\"a\"]); return 0; }" "" "3\n0\n5\n"
+one_io_test "def main() { arr = [1, 2]; t1 = (arr, 5); t2 = t1; t2[0][0] = 99; print(t1[0][0]); print(arr[0]); x = t1[0]; x[0] = 7; print(t1[0][0]); print(x[0]); return 0; }" "" "1\n1\n1\n7\n"
+one_io_test $'def get() -> (int, str):\n    return (7, "seven")\n\ndef main():\n    n, s = get()\n    print(n)\n    print(s)\n    (a, (b, c)) = (1, (2, 3))\n    print(a)\n    print(b)\n    print(c)\n    return 0\n' "" "7\nseven\n1\n2\n3\n"
+one_io_test "def main() { t: [(int, int)] = [(1, 2)]; f: fn() -> (int, int) = fn() -> (int, int) { return (3, 4); }; d: Dict<str, (int, int)> = Dict(fn() -> (int, int) { return (0, 0); }); d[\"k\"] = (5, 6); print(t[0]); print(f()); print(d[\"k\"]); return 0; }" "" "(1, 2)\n(3, 4)\n(5, 6)\n"
+one_io_test "def main() { p = {3, 4}; print(p.x); q = p + {1, 1}; print(q); r: Pos2 = {5, 6}; print(r[0] + r[1]); s = {1, 2, 3}; print(s.z); return 0; }" "" "3\n4 5\n11\n3\n"
+one_io_test "def main() { ts = [(1, \"a\"), (2, \"b\")]; s = 0; for t in ts { s = s + t[0]; } print(s); print(f\"t={ts[1]}\"); return 0; }" "" "3\nt=(2, b)\n"
+one_io_test "def main() { a = [(9, 9); 3]; a[0] = (1, 1); print(a[1]); print(a[0]); big = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16); print(big[15]); return 0; }" "" "(9, 9)\n(1, 1)\n16\n"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
@@ -1495,20 +1527,20 @@ one_dict_keyproj_test() {
     rm -f dochk.sp dochk.s
 }
 
-one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); print(d[(1, 2)]);" 1
-one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); d[(1, 2)]++;" 1
-one_dict_keyproj_test "d: Dict<Pos3, int> = Dict(zero_int); print(d[(1, 2, 3)]);" 1
-one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); k = (1, 2); print(d[k]);" 0
+one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); print(d[{1, 2}]);" 1
+one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); d[{1, 2}]++;" 1
+one_dict_keyproj_test "d: Dict<Pos3, int> = Dict(zero_int); print(d[{1, 2, 3}]);" 1
+one_dict_keyproj_test "d: Dict<Pos2, int> = Dict(zero_int); k = {1, 2}; print(d[k]);" 0
 one_dict_keyproj_test "d: Dict<str, int> = Dict(zero_int); print(d[\"a\"]);" 0
 one_dict_keyproj_test "class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return self.a * 3; } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(zero_int); print(d[K(5)]);" 1
 one_dict_keyproj_test "def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return h(self.a); } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(zero_int); print(d[K(5)]);" 0
 # step 119: 射影経路でも意味論は従来と同一（集計・衝突・工場の
 # 呼び出し回数（値用＋埋め草用）・keys() の順序と格納キー実体）
-one_io_test "def main() { d: Dict<Pos2, int> = Dict(zero_int); i@30 { d[(i % 3, i % 2)]++; } print(d.len); print(d[(0, 0)]); print(d[(2, 1)]); s = 0; for k in d.keys() { s = s * 10 + k.x * 3 + k.y; } print(s); return 0; }" "" "6\n5\n5\n46137\n"
-one_io_test "def main() { d: Dict<Pos2, int> = Dict(zero_int); d[(0, 33)] = 1; d[(1, 0)] = 2; d[(2, 0 - 33)] = 3; print(d.len); print(d[(0, 33)]); print(d[(1, 0)]); print(d[(2, 0 - 33)]); return 0; }" "" "3\n1\n2\n3\n"
-one_io_test "calls = 0; def fac() -> int { calls++; return 7; } def main() { d: Dict<Pos2, int> = Dict(fac); print(d[(1, 1)]); print(d[(1, 1)]); print(calls); print(d[(2, 2)]); print(calls); return 0; }" "" "7\n7\n2\n7\n4\n"
-one_io_test "def main() { d: Dict<Pos3, str> = Dict(zero_str); d[(1, 2, 3)] = \"ab\"; d[(1, 2, 3)] = d[(1, 2, 3)] + \"c\"; print(d[(1, 2, 3)]); print(d.len); return 0; }" "" "abc\n1\n"
-one_io_test "def main() { d: Dict<Pos2, [int]> = Dict(zero_array); d[(1, 2)].append(10); d[(1, 2)].append(20); print(d[(1, 2)]); print(d.len); return 0; }" "" "10 20\n1\n"
+one_io_test "def main() { d: Dict<Pos2, int> = Dict(zero_int); i@30 { d[{i % 3, i % 2}]++; } print(d.len); print(d[{0, 0}]); print(d[{2, 1}]); s = 0; for k in d.keys() { s = s * 10 + k.x * 3 + k.y; } print(s); return 0; }" "" "6\n5\n5\n46137\n"
+one_io_test "def main() { d: Dict<Pos2, int> = Dict(zero_int); d[{0, 33}] = 1; d[{1, 0}] = 2; d[{2, 0 - 33}] = 3; print(d.len); print(d[{0, 33}]); print(d[{1, 0}]); print(d[{2, 0 - 33}]); return 0; }" "" "3\n1\n2\n3\n"
+one_io_test "calls = 0; def fac() -> int { calls++; return 7; } def main() { d: Dict<Pos2, int> = Dict(fac); print(d[{1, 1}]); print(d[{1, 1}]); print(calls); print(d[{2, 2}]); print(calls); return 0; }" "" "7\n7\n2\n7\n4\n"
+one_io_test "def main() { d: Dict<Pos3, str> = Dict(zero_str); d[{1, 2, 3}] = \"ab\"; d[{1, 2, 3}] = d[{1, 2, 3}] + \"c\"; print(d[{1, 2, 3}]); print(d.len); return 0; }" "" "abc\n1\n"
+one_io_test "def main() { d: Dict<Pos2, [int]> = Dict(zero_array); d[{1, 2}].append(10); d[{1, 2}].append(20); print(d[{1, 2}]); print(d.len); return 0; }" "" "10 20\n1\n"
 one_io_test "class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.b = b; } def __hash__(self) -> int { h = 7; h = h * 31 - self.a; return h * 31 + self.b; } def __eq__(self, o: K) -> bool { return self.a == o.a && self.b == o.b; } } def main() { d: Dict<K, int> = Dict(zero_int); d[K(1, 2)]++; d[K(1, 2)]++; d[K(3, 4)] += 5; print(d[K(1, 2)]); print(d[K(3, 4)]); print(d.len); return 0; }" "" "2\n5\n2\n"
 
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
@@ -2028,14 +2060,14 @@ one_io_test "def main() {
 }" "" "7\n"
 # step 77: Pos リテラルの表示（__str__ は空白区切り）と演算
 one_io_test "def main() {
-    print((1, 2) + (2, 3));
-    print((1, 2, 3) * 2);
-    print((5, 5) - (1, 2));
+    print({1, 2} + {2, 3});
+    print({1, 2, 3} * 2);
+    print({5, 5} - {1, 2});
     return 0;
 }" "" "3 5\n2 4 6\n4 3\n"
 # step 77: a[p] の添字は一度だけ評価される（副作用の回数で固定する）
 one_io_test "calls = 0;
-def mk() -> Pos2 { calls = calls + 1; return (1, 0); }
+def mk() -> Pos2 { calls = calls + 1; return {1, 0}; }
 def main() {
     a = [[1, 2], [3, 4]];
     print(a[mk()]);
@@ -2059,12 +2091,12 @@ one_io_test "def main() {
     v.push_back(7);
     print(v[0]);
     pq = Deque(Pos2);
-    pq <- (1, 2);
-    pq <- (3, 4);
+    pq <- {1, 2};
+    pq <- {3, 4};
     print(pq.pop_front());
     print(pq.pop_back());
     z: Deque<Pos2> = Deque();
-    z <- (8, 9);
+    z <- {8, 9};
     print(z.pop_front());
     return 0;
 }" "" "10\nhi\n7\n1 2\n3 4\n8 9\n"
@@ -2102,11 +2134,11 @@ def main() {
 one_io_test "def main() {
     >> h, w
     >>> s[h]
-    dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+    dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}]
     dist: Dict<Pos2, int> = Dict(zero_int)
     q = Deque(Pos2)
-    start = (0, 0)
-    goal = (w - 1, h - 1)
+    start = {0, 0}
+    goal = {w - 1, h - 1}
     dist[start] = 0
     q <- start
     while q.len > 0:
@@ -2186,11 +2218,11 @@ def main() {
         dist.append([-1] * w)
         i += 1
     q = Deque(Pos2)
-    start = (0, 0)
-    goal = (w - 1, h - 1)
+    start = {0, 0}
+    goal = {w - 1, h - 1}
     dist[start] = 0
     q <- start
-    dirs = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+    dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}]
     while q:
         p <- q
         for d in dirs:
@@ -2213,7 +2245,7 @@ one_io_test "def main() { a = [[1, 2], [3, 4]]; print(a?[0][1]); print(a?[2][0])
 # step 81: [str] への Pos 安全添え字と、str 対象の安全添え字。
 # str の要素の値そのもの（int か str か）は固定せず、範囲チェックの
 # bool 形と、範囲外で比較が false になる形だけで確認する
-one_io_test "def main() { g = [\"ab\", \"cd\"]; print(g?[(0, 0)]); print(g?[(1, 1)]); print(g?[(1, 2)]); print(g?[(2, 0)]); s = \"xyz\"; print(s?[2]); print(s?[-1]); print(s?[1] == s[1]); print(s?[3] == s[0]); return 0; }" "" "true\ntrue\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\n"
+one_io_test "def main() { g = [\"ab\", \"cd\"]; print(g?[{0, 0}]); print(g?[{1, 1}]); print(g?[{1, 2}]); print(g?[{2, 0}]); s = \"xyz\"; print(s?[2]); print(s?[-1]); print(s?[1] == s[1]); print(s?[3] == s[0]); return 0; }" "" "true\ntrue\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\n"
 # step 82: 利用者の書き方そのままの BFS（step 81/84 の持ち越し）。
 # dist は [[-1; w]; h] で作り、隣接マスの判定は s?[np] == '.' の
 # 値比較つき安全添え字で行う。ゴールは添え字糖衣の成分順
@@ -2223,14 +2255,14 @@ def main() {
     >> h, w
     >>> s[h]
     dist = [[-1; w]; h]
-    start = (0, 0)
-    goal = (h - 1, w - 1)
+    start = {0, 0}
+    goal = {h - 1, w - 1}
     dist[start] = 0
     q = Deque(Pos2)
     q <- start
     @? q:
         p <- q
-        d@[(1, 0), (0, 1), (-1, 0), (0, -1)]:
+        d@[{1, 0}, {0, 1}, {-1, 0}, {0, -1}]:
             np = p + d
             ? dist?[np] == -1 && s?[np] == '.':
                 dist[np] = dist[p] + 1
@@ -2244,13 +2276,13 @@ def main() {
 one_io_test "
 s = [\"....\", \".##.\", \"....\"]
 dist = [[-1; 4]; 3]
-starts = [(0, 0), (0, 3)]
+starts = [{0, 0}, {0, 3}]
 n = 0
 si = 0
 while si < 2:
     p = starts[si]
     si = si + 1
-    d@[(1, 0), (0, 1), (-1, 0), (0, -1)]:
+    d@[{1, 0}, {0, 1}, {-1, 0}, {0, -1}]:
         np = p + d
         ? dist?[np] == -1 && s?[np] == '.':
             n = n + 1
@@ -2286,7 +2318,7 @@ one_leak_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); 
 # フィールドの上書きで追い出される旧値（126a）
 one_leak_test "class B { f: [int]; def __init__(self) { self.f = []; } } def main() { b = B(); i@500: b.f = [0; 100000]; print(b.f.len); return 0; }" "100000" 262144
 # 一時配列からの要素束縛（126a の hoist 切り分け）
-one_leak_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); i@100000: d[\"k\"].append((i, i)); s = 0; j@500: { p = d[\"k\"][50000]; s = s + p.x; } print(s); return 0; }" "25000000" 262144
+one_leak_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); i@100000: d[\"k\"].append({i, i}); s = 0; j@500: { p = d[\"k\"][50000]; s = s + p.x; } print(s); return 0; }" "25000000" 262144
 # 素の setitem の右辺一時値と追い出される旧値（126a）
 one_leak_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); d[\"k\"] = [0; 50000]; i@500: d[\"k\"] = d[\"k\"]; print(d[\"k\"].len); return 0; }" "50000" 262144
 # トップレベルのループ変数が所有する要素（プロトコル反復で毎回新しい
@@ -2387,7 +2419,7 @@ one_read_fusion_test "cnt = [0]; def mk() -> [int] { cnt[0] = cnt[0] + 1; return
 2
 1" 1
 # クラス要素の読み（格納実体とコピーで同じ参照が返る）
-one_read_fusion_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); d[\"k\"] = [(1, 2), (3, 4)]; p = d[\"k\"][1]; print(p.x); print(p.y); print(d[\"k\"][0].x); return 0; }" "3
+one_read_fusion_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); d[\"k\"] = [{1, 2}, {3, 4}]; p = d[\"k\"][1]; print(p.x); print(p.y); print(d[\"k\"][0].x); return 0; }" "3
 4
 1" 1
 # ループ内での繰り返し読み（BFS の tp[t][i] の形）

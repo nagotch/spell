@@ -706,8 +706,9 @@ static Node* make_space_str_literal(Token* tok) {
 }
 
 // 固定文字列のリテラルノード（make_space_str_literal の汎用版）。
-// 文頭の `Y` / `N` 糖衣（step 154）が "Yes" / "No" を作るために使う
-static Node* make_fixed_str_literal(Token* tok, const char* text, int len) {
+// 文頭の `Y` / `N` 糖衣（step 154）が "Yes" / "No" を作るために使う。
+// step 157 で typecheck のタプル文字列化からも使うため非 static にする
+Node* make_fixed_str_literal(Token* tok, const char* text, int len) {
     Token* fake = calloc(1, sizeof(Token));
     fake->kind = TK_STR;
     fake->str = (char*)text;

@@ -79,6 +79,7 @@
   <tr><td><code>bool</code></td><td>真偽値</td><td>リテラルは <code>true</code> / <code>false</code>（短縮形 <code>T</code> / <code>F</code>）。比較や論理演算も作る（後述）</td></tr>
   <tr><td><code>str</code></td><td>文字列</td><td>中身は文字コード（<code>int</code>）の配列</td></tr>
   <tr><td><code>[T]</code></td><td>配列</td><td>要素はすべて同じ型 <code>T</code></td></tr>
+  <tr><td><code>(T, U)</code></td><td>タプル</td><td>要素の型と個数で決まる構造的な型。要素は不変。リテラルは <code>(1, "x")</code>（後述）</td></tr>
   <tr><td><code>Range</code></td><td>範囲 <code>a..b</code> の値</td><td>反復専用に近い。文字列化はできない</td></tr>
   <tr><td><code>fn(A) -&gt; B</code></td><td>関数値</td><td>関数名そのもの、またはラムダ</td></tr>
   <tr><td>ユーザークラス</td><td><code>class</code> で定義した型</td><td>ジェネリクス（型パラメータ最大4つ）対応</td></tr>
@@ -170,6 +171,50 @@ put f"{{x}} は {x}"</pre>
   <tr><td><code>[]</code></td><td>空配列。要素の型は注釈や代入先から決まる</td></tr>
   <tr><td><code>[[1, 2], [3]]</code></td><td>配列の配列（<code>[[int]]</code>）</td></tr>
 </table>
+
+
+<h3>タプル</h3>
+<p>
+  要素の型と個数で同一性が決まる構造的な型です。型は <code>(int, str)</code> の形で書き、注釈・戻り値型・配列の要素型・<code>Dict</code> の型引数など、型が現れる全ての位置で使えます。
+  リテラルは <code>(式, ...)</code> で、<code>(x)</code> は従来どおりの括弧式、<code>(x,)</code> は1要素のタプル、<code>()</code> は値ではないためエラーです。要素数は最大16個までです（実装上の上限）。
+  要素は<strong>不変</strong>で、<code>t[i] = v</code> はコンパイルエラーです。添え字は定数だけが使え（<code>t[0]</code>、負数も可）、要素の型で型付けされ、範囲外はコンパイルエラーです。動的な添え字は使えないため、要素を個別に取り出すには分解代入を使います。
+  <code>==</code> / <code>!=</code> は要素ごとの比較で、全要素が順序付け可能なら辞書順の <code>&lt;</code> / <code>&lt;=</code> も使えます。全要素がハッシュ可能ならハッシュが合成され、<code>Dict</code> のキーにできます。
+  文字列化は <code>(1, x)</code> の形で、1要素は <code>(x,)</code> です。配列と同じ値セマンティクスで、束縛のたびにスロットがコピーされ、要素のコピーは各要素型の規則に従います（配列はディープコピー、クラス実体は参照）。
+  複数の戻り値は「タプルを1個返す」で表し、受け取りは分解代入で行います。
+</p>
+<figure class="code">
+  <figcaption>例 — タプル</figcaption>
+<pre>e = (3, 1)
+f = (1, "x")
+put e
+put f[1]
+put e &lt; (3, 2)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>(3, 1)
+x
+true</pre>
+</figure>
+
+<h3>Dict リテラル</h3>
+<p>
+  <code>{キー: 値, ...}</code> は <code>Dict</code> のリテラルです。キーは全て同じ型、値も全て同じ型でなければならず、キーが重複した場合は後勝ちです。
+  <code>{}</code> は空の <code>Dict</code> で、注釈や代入先から要素型が決まる場合だけ書けます。
+  コロンの無い <code>{x, y}</code> / <code>{x, y, z}</code> は座標リテラル（<code>Pos2</code> / <code>Pos3</code>）であり、<code>Dict</code> リテラルとは最初の要素の後のコロンの有無で区別されます。
+</p>
+<figure class="code">
+  <figcaption>例 — Dict リテラル</figcaption>
+<pre>m = {"a": 1, "b": 2}
+put m["a"] + m["b"]
+e: Dict&lt;str, int&gt; = {}
+put e.len</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3
+0</pre>
+</figure>
 
 <h3>内包表記</h3>
 <p>
@@ -1222,7 +1267,7 @@ put y, q.to_array()</pre>
 <h3>Pos2 / Pos3 — 座標</h3>
 <p>
   グリッド上の座標を表すクラスです。<code>Pos2</code> はフィールド <code>x: int</code>、<code>y: int</code>、<code>Pos3</code> はそれに <code>z: int</code> を加えたものを持ちます。
-  式の位置で <code>(1, 2)</code> と書くと <code>Pos2</code>、<code>(1, 2, 3)</code> と書くと <code>Pos3</code> のリテラルになります（糖衣集の「式の糖衣」参照）。
+  式の位置で <code>{1, 2}</code> と書くと <code>Pos2</code>、<code>{1, 2, 3}</code> と書くと <code>Pos3</code> のリテラルになります（糖衣集の「式の糖衣」参照）。<code>(1, 2)</code> はタプルであり、座標ではありません。
   要素ごとの <code>+</code> / <code>-</code>、<code>int</code> とのスカラー倍 <code>*</code>、等価性 <code>==</code> / <code>!=</code>、辞書順の <code>&lt;</code> / <code>&lt;=</code>（x、次に y、次に z の順で比較）、添字 <code>p[0]</code>（x が 0）を備え、
   <code>__hash__</code> があるため <code>Dict</code> のキーにできます。文字列化は空白区切り（<code>"1 2"</code> / <code>"1 2 3"</code>）です。
   添字の範囲外は他の添字アクセスと同じく検査されません。
@@ -1231,13 +1276,13 @@ put y, q.to_array()</pre>
 </p>
 <figure class="code">
   <figcaption>例 — 座標の演算と辞書のキー</figcaption>
-<pre>p = (1, 2)
-q = p + (0, 1)
+<pre>p = {1, 2}
+q = p + {0, 1}
 put q
 put q * 2
 d: Dict&lt;Pos2, int&gt; = Dict(zero_int)
 d[p] = 7
-put d[(1, 2)], d[(3, 3)]</pre>
+put d[{1, 2}], d[{3, 3}]</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
@@ -1248,8 +1293,8 @@ put d[(1, 2)], d[(3, 3)]</pre>
 
 <h3>DIR4 / DIR8 — 方向定数</h3>
 <p>
-  グリッド走査のための、移動方向を集めた <code>[Pos2]</code> の定数です。第0成分が行方向（下が +）、第1成分が列方向（右が +）で、どちらも <code>(1, 0)</code> から反時計回り（画面上の見た目）です。
-  <code>DIR4</code> は上下左右の4方向 <code>[(1, 0), (0, 1), (-1, 0), (0, -1)]</code>、<code>DIR8</code> は斜めを含む8方向 <code>[(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]</code> です。
+  グリッド走査のための、移動方向を集めた <code>[Pos2]</code> の定数です。第0成分が行方向（下が +）、第1成分が列方向（右が +）で、どちらも <code>{1, 0}</code> から反時計回り（画面上の見た目）です。
+  <code>DIR4</code> は上下左右の4方向 <code>[{1, 0}, {0, 1}, {-1, 0}, {0, -1}]</code>、<code>DIR8</code> は斜めを含む8方向 <code>[{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}]</code> です。
   配列は値意味論なので、束縛したコピーを書き換えても定数そのものは汚れません（定数そのものへの添字代入は、通常のグローバル変数と同じく自分のプログラム内では効きます）。
   予約語ではないため、同じ型のグローバル変数で上書きしたり、ローカル変数で影にしたりもできます。
 </p>
@@ -1572,8 +1617,8 @@ false 0</pre>
 <h3>定数</h3>
 <table>
   <tr><th>名前</th><th>概要</th><th>詳細</th></tr>
-  <tr><td><code>DIR4: [Pos2]</code></td><td>グリッドの4方向（上下左右）。<code>(1, 0)</code> から反時計回り（画面上の見た目）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><code>DIR8: [Pos2]</code></td><td>グリッドの8方向（斜めを含む）。<code>(1, 0)</code> から反時計回り（画面上の見た目）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><code>DIR4: [Pos2]</code></td><td>グリッドの4方向（上下左右）。<code>{1, 0}</code> から反時計回り（画面上の見た目）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><code>DIR8: [Pos2]</code></td><td>グリッドの8方向（斜めを含む）。<code>{1, 0}</code> から反時計回り（画面上の見た目）</td><td><a href="#s11">§11</a></td></tr>
 </table>
 
 <h3>内部用（利用側から直接使うものではありません）</h3>
