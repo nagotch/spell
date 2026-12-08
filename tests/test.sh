@@ -1326,6 +1326,11 @@ one_io_test "def main() { t: [(int, int)] = [(1, 2)]; f: fn() -> (int, int) = fn
 one_io_test "def main() { p = {3, 4}; print(p.x); q = p + {1, 1}; print(q); r: Pos2 = {5, 6}; print(r[0] + r[1]); s = {1, 2, 3}; print(s.z); return 0; }" "" "3\n4 5\n11\n3\n"
 one_io_test "def main() { ts = [(1, \"a\"), (2, \"b\")]; s = 0; for t in ts { s = s + t[0]; } print(s); print(f\"t={ts[1]}\"); return 0; }" "" "3\nt=(2, b)\n"
 one_io_test "def main() { a = [(9, 9); 3]; a[0] = (1, 1); print(a[1]); print(a[0]); big = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16); print(big[15]); return 0; }" "" "(9, 9)\n(1, 1)\n16\n"
+# step 157 修正 (Luna レビュー P2): 配列の中のタプルも値セマンティクス
+# どおり再帰的にコピー・解放されること。コピーの独立性と、unpack・
+# 多重代入の付け替えをまたいだ正しさを見る
+one_io_test "def main() { a = [(1, [10, 20]), (2, [30])]; b = a; x, ys = b[0]; ys.append(99); p, zs = a[0]; print(zs.len); print(a == b); arr, m = ([(7, 8)], 3); print(arr[0][1] + m); return 0; }" "" "2\ntrue\n11\n"
+one_io_test "def main() { a = [[(1, 2)], [(3, 4), (5, 6)]]; b = a; a = []; x, y = b[1][1]; print(x + y); t = ([(10, 20)], 1); u, v = t; print(u[0][0] + v); return 0; }" "" "11\n11\n"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
@@ -2324,6 +2329,11 @@ one_leak_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); 
 # トップレベルのループ変数が所有する要素（プロトコル反復で毎回新しい
 # 配列が返る形）もループ終了で解放されること（step 143）
 one_leak_test "class ArrGen { n: int; i: int; def __init__(self, n: int) { self.n = n; self.i = 0; } def __has_next__(self) -> bool { return self.i < self.n; } def __next__(self) -> [int] { self.i = self.i + 1; return [0; 2000]; } } class ArrColl { def __iter__(self) -> ArrGen { return ArrGen(3); } } c = ArrColl(); s = 0; k@20000: row@c: s = s + row[0]; print(s);" "0" 262144
+
+# step 157 修正 (Luna レビュー P2): 配列内タプルのコピー・解放と、
+# 比較書き換えの退避一時値の解放。どちらも反復で漏れると上限に当たる
+one_leak_test "def main() { s = 0; i@2000: { a = [(i, i + 1); 5000]; s = s + a[4999][1] - a[4999][0]; } print(s); return 0; }" "2000" 262144
+one_leak_test "def f(i: int) -> ([int], int) { return ([i; 1000], i); } def main() { s = 0; i@30000: { if (f(i) == f(i)) { s = s + 1; } } print(s); return 0; }" "30000" 262144
 
 # step 126b: Dict append 融合の回帰ガード。融合 ON の生成 asm に
 # __probe_update__ が現れること（$3=1 のとき。ゲートで従来形に

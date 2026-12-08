@@ -17,6 +17,7 @@ static void emit_free_array_call(int depth);
 static void emit_copy_tuple_call(Type* t);
 static void emit_free_tuple_call(Type* t);
 static void emit_free_value_call(Type* t, int depth);
+static void emit_copy_array_typed_call(Type* t);
 bool type_strict_equals(Type* a, Type* b);
 static int cg_used_copy_array;
 static void emit_gen_clear(Node* node);
@@ -1569,15 +1570,9 @@ static void gen_unpack_len(Node* node) {
 // セマンティクス（束縛ではディープコピー）により、変数や呼び出し
 // 結果の fill でも各スロットは独立になる
 static void gen_newarray_fresh(Node* node) {
-    // 複製の深さ: fill の型の配列の入れ子段数 - 1（fill の値そのものの
-    // ブロックは常時複製し、内側の配列を何段まで複製するか）
-    int depth = 0;
-    for (Type* t = node->left_child->type; t && t->kind == TY_ARRAY; t = t->elem) {
-        depth++;
-    }
-    if (depth > 0) {
-        depth--;
-    }
+    // 複製は fill の型で振り分ける（emit_copy_array_typed_call）。
+    // fill の値そのもののブロックは常時複製し、内側は型の構造に
+    // 従って再帰的に複製する
     emit_push("rbx");
     emit_push("r12");
     emit_push("r13");
@@ -1611,10 +1606,7 @@ static void gen_newarray_fresh(Node* node) {
     printf("cmp r12, 0\n");
     printf("jle .Lend%d\n", label);
     printf("mov rdi, rbx\n");
-    printf("mov rsi, %d\n", depth);
-    printf("mov rdx, %d\n", type_leaf_is_char(node->left_child->type));
-    int call_label = new_label();
-    emit_call(call_label, NULL, 21, "__rt_spell_copy_array");
+    emit_copy_array_typed_call(node->left_child->type);
     printf("mov [r13], rax\n");
     printf("add r13, 8\n");
     printf("sub r12, 1\n");
@@ -2103,9 +2095,7 @@ static void gen_lambda(Node* node) {
             // スタックへ退避する
             emit_push("rax");
             printf("mov rdi, rcx\n");
-            printf("mov rsi, %d\n", copy_depth(c->type));
-            printf("mov rdx, %d\n", type_leaf_is_char(c->type));
-            emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
+            emit_copy_array_typed_call(c->type);
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
@@ -2352,12 +2342,87 @@ static void emit_free_tuple_call(Type* t) {
     emit_call_post(adjusted);
 }
 
-// 値の解放呼び出し: タプル型ならタプル用ヘルパ、それ以外は従来の
-// 配列解放（深さ depth）。ドロップの各地点は、解放する値の型を
-// 持っているため、ここで振り分ける
+// ---- step 157 修正: 要素の連鎖にタプルを含む配列のコピー・解放 ----
+// __rt_spell_copy_array / __rt_spell_free_array は深さ（スカラ）しか
+// 受けないため、要素がタプル（またはタプルを含む配列）の配列は、
+// 深さ 0 として扱われてレコードが共有され、ドロップでも解放され
+// なかった。タプルは値型なので、配列の家族と同じく再帰的に複製・
+// 解放する。そのための型ごとのヘルパ __rt_spell_copy_atuple_N /
+// __rt_spell_free_atuple_N を、タプル用ヘルパと同じ作法で出す
+typedef struct ArrayHelper ArrayHelper;
+struct ArrayHelper {
+    Type* type;
+    int id;
+    bool copy_emitted;
+    bool free_emitted;
+    ArrayHelper* next;
+};
+static ArrayHelper* cg_array_helpers;
+static int cg_array_helper_count;
+
+// 配列型の要素連鎖にタプルが現れるか（[T]、[[T]] など。T はタプル）
+static bool array_type_has_tuple(Type* t) {
+    for (; t && t->kind == TY_ARRAY; t = t->elem) {
+        if (t->elem && t->elem->kind == TY_TUPLE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int array_helper_id(Type* t) {
+    for (ArrayHelper* h = cg_array_helpers; h; h = h->next) {
+        if (type_strict_equals(h->type, t)) {
+            return h->id;
+        }
+    }
+    ArrayHelper* h = calloc(1, sizeof(ArrayHelper));
+    h->type = t;
+    h->id = cg_array_helper_count++;
+    h->next = cg_array_helpers;
+    cg_array_helpers = h;
+    return h->id;
+}
+
+// rdi の配列値（要素連鎖にタプルを含む型）の複製ヘルパへの呼び出し
+static void emit_copy_atuple_call(Type* t) {
+    int id = array_helper_id(t);
+    bool adjusted = emit_call_pre(false);
+    printf("call __rt_spell_copy_atuple_%d\n", id);
+    emit_call_post(adjusted);
+}
+
+// rdi の配列値（要素連鎖にタプルを含む型）の解放ヘルパへの呼び出し
+static void emit_free_atuple_call(Type* t) {
+    int id = array_helper_id(t);
+    bool adjusted = emit_call_pre(false);
+    printf("call __rt_spell_free_atuple_%d\n", id);
+    emit_call_post(adjusted);
+}
+
+// rdi に入っている配列値（型 t）の構造複製の呼び出し。要素連鎖に
+// タプルを含む型は型ごとのヘルパ、それ以外は従来の深さ規約の
+// __rt_spell_copy_array（生成形は従来と同一）
+static void emit_copy_array_typed_call(Type* t) {
+    if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
+        emit_copy_atuple_call(t);
+    } else {
+        printf("mov rsi, %d\n", copy_depth(t));
+        printf("mov rdx, %d\n", type_leaf_is_char(t));
+        emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
+        cg_used_copy_array = 1;
+    }
+}
+
+// 値の解放呼び出し: タプル型ならタプル用ヘルパ、要素連鎖にタプルを
+// 含む配列なら配列用ヘルパ、それ以外は従来の配列解放（深さ
+// depth）。ドロップの各地点は、解放する値の型を持っているため、
+// ここで振り分ける
 static void emit_free_value_call(Type* t, int depth) {
     if (t && t->kind == TY_TUPLE) {
         emit_free_tuple_call(t);
+    } else if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
+        emit_free_atuple_call(t);
     } else {
         emit_free_array_call(depth);
     }
@@ -2480,9 +2545,7 @@ static void cg_scope_pop_emit() {
 static void gen_rax_copy(Node* node) {
     gen_rax(node->left_child);
     printf("mov rdi, rax\n");
-    printf("mov rsi, %d\n", copy_depth(node->type));
-    printf("mov rdx, %d\n", type_leaf_is_char(node->type));
-    emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
+    emit_copy_array_typed_call(node->type);
 }
 
 // タプルリテラル（step 157）: 要素スロットを並べたレコードを
@@ -3871,7 +3934,7 @@ static void emit_rt_free_inst(Class* klass) {
     for (Field* f = klass->fields; f; f = f->next) {
         if (f->type && f->type->kind == TY_ARRAY) {
             printf("mov rdi, [rbx + %d]\n", f->offset);
-            emit_free_array_call(copy_depth(f->type));
+            emit_free_value_call(f->type, copy_depth(f->type));
         }
         if (f->type && f->type->kind == TY_TUPLE) {
             // タプル型フィールド（step 157）はタプル用ヘルパで解放
@@ -3917,10 +3980,7 @@ static void emit_rt_copy_tuple(Type* t, int id) {
         Type* et = t->elems[i];
         if (et->kind == TY_ARRAY) {
             printf("mov rdi, [rbx + %d]\n", i * 8);
-            printf("mov rsi, %d\n", copy_depth(et));
-            printf("mov rdx, %d\n", type_leaf_is_char(et));
-            emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
-            cg_used_copy_array = 1;
+            emit_copy_array_typed_call(et);
             printf("mov [r12 + %d], rax\n", i * 8);
         } else if (et->kind == TY_TUPLE) {
             printf("mov rdi, [rbx + %d]\n", i * 8);
@@ -3958,7 +4018,7 @@ static void emit_rt_free_tuple(Type* t, int id) {
         Type* et = t->elems[i];
         if (et->kind == TY_ARRAY) {
             printf("mov rdi, [rbx + %d]\n", i * 8);
-            emit_free_array_call(copy_depth(et));
+            emit_free_value_call(et, copy_depth(et));
         } else if (et->kind == TY_TUPLE) {
             printf("mov rdi, [rbx + %d]\n", i * 8);
             emit_free_tuple_call(et);
@@ -3973,12 +4033,120 @@ static void emit_rt_free_tuple(Type* t, int id) {
     stack_depth = saved_depth;
 }
 
+// 要素連鎖にタプルを含む配列型のコピー・解放ヘルパ本体（step 157
+// 修正）。構造は __rt_spell_copy_array / free_array と同じ（要素数
+// は [rdi-8]、ブロックは要素0の16バイト手前）で、要素の複製・解放
+// だけを要素型で振り分ける: タプルはタプル用ヘルパ、タプルを含む
+// 配列は再帰的にこのヘルパ、それ以外の配列は従来の深さ規約、
+// スカラとクラス参照は値のまま（クラス実体はコンテナ内では回収
+// しない既存規約どおり触れない）。フレームと stack_depth の種は
+// タプル用ヘルパと同じ作法（保存レジスタの数に合わせる）
+static void emit_rt_copy_atuple(Type* t, int id) {
+    int saved_depth = stack_depth;
+    stack_depth = 7;
+    printf("__rt_spell_copy_atuple_%d:\n", id);
+    printf("test rdi, rdi\n");
+    int go = new_label();
+    printf("jne .L%d\n", go);
+    printf("mov rax, rdi\n");
+    printf("ret\n");
+    printf(".L%d:\n", go);
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, [rdi-8]\n");
+    printf("lea rdi, [r12+2]\n");
+    printf("imul rdi, 8\n");
+    emit_call(new_label(), NULL, 6, "malloc");
+    printf("mov r13, rax\n");
+    printf("mov [r13], r12\n");
+    printf("mov [r13+8], r12\n");
+    printf("xor r14, r14\n");
+    int loop = new_label();
+    int done = new_label();
+    printf(".L%d:\n", loop);
+    printf("cmp r14, r12\n");
+    printf("jae .L%d\n", done);
+    printf("mov rdi, [rbx+r14*8]\n");
+    Type* et = t->elem;
+    if (et->kind == TY_TUPLE) {
+        emit_copy_tuple_call(et);
+        printf("mov [r13+r14*8+16], rax\n");
+    } else if (et->kind == TY_ARRAY) {
+        emit_copy_array_typed_call(et);
+        printf("mov [r13+r14*8+16], rax\n");
+    } else {
+        printf("mov rax, rdi\n");
+        printf("mov [r13+r14*8+16], rax\n");
+    }
+    printf("inc r14\n");
+    printf("jmp .L%d\n", loop);
+    printf(".L%d:\n", done);
+    printf("lea rax, [r13+16]\n");
+    printf("add rsp, 8\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
+static void emit_rt_free_atuple(Type* t, int id) {
+    int saved_depth = stack_depth;
+    stack_depth = 6;
+    printf("__rt_spell_free_atuple_%d:\n", id);
+    printf("test rdi, rdi\n");
+    int go = new_label();
+    printf("jne .L%d\n", go);
+    printf("ret\n");
+    printf(".L%d:\n", go);
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, [rdi-8]\n");
+    printf("xor r13, r13\n");
+    int loop = new_label();
+    int done = new_label();
+    printf(".L%d:\n", loop);
+    printf("cmp r13, r12\n");
+    printf("jae .L%d\n", done);
+    Type* et = t->elem;
+    if (et->kind == TY_TUPLE || et->kind == TY_ARRAY) {
+        printf("mov rdi, [rbx+r13*8]\n");
+        emit_free_value_call(et, copy_depth(et));
+    }
+    printf("inc r13\n");
+    printf("jmp .L%d\n", loop);
+    printf(".L%d:\n", done);
+    printf("lea rdi, [rbx-16]\n");
+    emit_call(new_label(), NULL, 4, "free");
+    printf("add rsp, 8\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
 // 登録されたタプル型全てのコピーヘルパ本体を出す。本体の生成中
 // に入れ子型が新規登録されることがあるため、全て出し終えるまで
 // 繰り返す。コピーヘルパは copy_array を使うことがあるため、
 // その使用判定より前に出す。解放ヘルパは free_inst の本体から
 // 登録される型もあるため、free_inst の後に出す（使う free_array
-// の判定はさらに後にある）
+// の判定はさらに後にある）。要素連鎖にタプルを含む配列のヘルパ
+// （atuple）も同じ進捗ループで出す（相互に登録し合うため）
 static void emit_rt_tuple_copy_helpers(void) {
     bool progress = true;
     while (progress) {
@@ -3988,6 +4156,13 @@ static void emit_rt_tuple_copy_helpers(void) {
                 h->copy_emitted = true;
                 progress = true;
                 emit_rt_copy_tuple(h->type, h->id);
+            }
+        }
+        for (ArrayHelper* h = cg_array_helpers; h; h = h->next) {
+            if (!h->copy_emitted) {
+                h->copy_emitted = true;
+                progress = true;
+                emit_rt_copy_atuple(h->type, h->id);
             }
         }
     }
@@ -4002,6 +4177,13 @@ static void emit_rt_tuple_free_helpers(void) {
                 h->free_emitted = true;
                 progress = true;
                 emit_rt_free_tuple(h->type, h->id);
+            }
+        }
+        for (ArrayHelper* h = cg_array_helpers; h; h = h->next) {
+            if (!h->free_emitted) {
+                h->free_emitted = true;
+                progress = true;
+                emit_rt_free_atuple(h->type, h->id);
             }
         }
     }
@@ -5275,10 +5457,7 @@ void codegen(Function* prog) {
                 // タプル用ヘルパで複製してスロットへ戻す
                 emit_copy_tuple_call(pt);
             } else {
-                printf("mov rsi, %d\n", copy_depth(pt));
-                printf("mov rdx, %d\n", type_leaf_is_char(pt));
-                emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
-                cg_used_copy_array = 1;
+                emit_copy_array_typed_call(pt);
             }
             printf("mov [rbp-%d], rax\n", (i+1)*8);
         }

@@ -155,6 +155,15 @@ static void error_node(Node* node, char* fmt, ...) {
             return;
         }
     }
+    if (tok && tok->kind == TK_STR && tok->val > 0 && src
+            && tok->val - 1 < (long)strlen(src)) {
+        // 文字列トークンは str がデコード済みバッファのため上の範囲
+        // チェックでは位置を復元できない。字句解析時に val へ残した
+        // 開始クォートのオフセット（1 始まり）から位置を出す
+        error_at_v(tok->val - 1, tok->val, fmt, ap);
+        va_end(ap);
+        return;
+    }
     error_plain_v(fmt, ap);
     va_end(ap);
 }
@@ -9829,12 +9838,12 @@ static void build_multi_saves(Node* node, Node** binds, int nbinds, int save_bas
         fa->mf_name = t->name;
         fa->mf_len = t->len;
         fa->drop_depth = array_depth(t->type);
-        if (t->type && t->type->kind == TY_TUPLE) {
-            // 解放側（codegen）がタプル用の解放ヘルパーを選べるよう、
-            // 退避スロットと解放ノードにタプル型を持たせる（step 157）
-            fslot->type = t->type;
-            fa->type = t->type;
-        }
+        // 解放側（codegen）が値の型で解放ヘルパーを選べるよう、
+        // 退避スロットと解放ノードに対象の型を持たせる（step 157:
+        // タプル型。step 157 修正: 要素にタプルを含む配列型も、
+        // 型が無いと深さ 0 の汎用解放になり要素が漏れるため同様に）
+        fslot->type = t->type;
+        fa->type = t->type;
         fa->tok = node->tok;
         *ftail = fa;
         ftail = &fa->next;
@@ -16429,11 +16438,19 @@ static void gen_scope_drop_node(Node* node, void* ctx) {
     }
 }
 
-// ---- Pos 添字の一時スロット（step 125 の対象分） ----
+// ---- 退避一時スロットの文末解放（step 125 の対象分＋step 157 修正） ----
 //
-// check_pos_index が合成した退避束縛のうち、対象スロットの読みが
-// 全て「保持しないメソッドのレシーバ」に限られるものを、文末で
-// 解放する。文を ND_BLOCK で包み scope_drops に載せる
+// 合成した退避束縛のうち、対象スロットの読みが所有の所在を追える
+// 位置に限られるものを、文末で解放する。文を ND_BLOCK で包み
+// scope_drops に載せる。対象は2種類で、走査は分けてある:
+//   - クラス実体の生成（check_pos_index の退避）: stash_scan。
+//     読みは保持しないメソッドのレシーバ位置だけを許す
+//   - タプル値の生成（step 157 の比較・文字列化・ハッシュ書き換え
+//     の退避）: tuple_stash_scan。右辺がその式のために新規生成
+//     された所有値（temp_is_producer）のときだけ。読みは要素
+//     取り出し（ND_TINDEX の対象）か、入れ子のタプル退避への
+//     格納だけを許す。場所読み（変数・添え字など別名）は生成値
+//     でないため対象外で、解放してはいけない
 
 typedef struct StashInfo StashInfo;
 struct StashInfo {
@@ -16441,6 +16458,7 @@ struct StashInfo {
     int slot;
     Type* type;
     bool ok;
+    int reads;
     StashInfo* next;
 };
 
@@ -16496,6 +16514,134 @@ static void stash_scan(Node* e, Node* parent, StashInfo** list,
     }
 }
 
+// タプル退避専用の走査（step 157 修正）。stash_scan と違い、文の
+// 並び（next）を辿って兄弟文へ漏れてはいけない: hoist が作る
+// 束縛文と本体文は兄弟として並び、退避の実体が束縛文側の部分木に
+// あっても読みは本体文側にあるため、漏れて先に解放すると使用前
+// 解放になる。辿るのは式内部の並び（引数・要素の args 連鎖と、
+// 連鎖比較の body 連鎖）だけにする。2段に分け、第1段で退避束縛を
+// 集め、第2段で読みを検証する（評価順に依存しないため）。
+// 読みが1つも見つからない退避は、この単位の外（兄弟文など）で
+// 読まれている可能性があるため対象外に倒す
+static void tuple_stash_walk(Node* e, Node* parent, StashInfo** list,
+        bool is_root, bool collect, StashInfo* bound) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        return;
+    }
+    if (collect) {
+        if (!is_root && e->kind == ND_ASSIGN && e->left_child
+                && e->left_child->kind == ND_LVAR && !e->left_child->name
+                && !e->bind_real && !e->multi_bind
+                && e->left_child->type
+                && e->left_child->type->kind == TY_TUPLE
+                && temp_is_producer(e->right_child)) {
+            bool dup = false;
+            for (StashInfo* si = *list; si; si = si->next) {
+                if (si->assign == e) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                StashInfo* si = calloc(1, sizeof(StashInfo));
+                si->assign = e;
+                si->slot = e->left_child->offset;
+                si->type = e->left_child->type;
+                si->ok = true;
+                si->next = *list;
+                *list = si;
+            }
+        }
+    } else if (e->kind == ND_LVAR) {
+        // 検証は、この走査が集めた分（bound より前）だけを対象に
+        // する。stash_scan が集めたクラス分と一覧を共有する呼び方
+        // では、そちらへタプルの読み規則を誤って適用しないため
+        for (StashInfo* si = *list; si && si != bound; si = si->next) {
+            if (si->slot != e->offset || si->assign->left_child == e) {
+                continue;
+            }
+            si->reads++;
+            // 読みは要素取り出しの対象か、入れ子のタプル退避への
+            // 格納だけを許す。それ以外の読み（関数への引数渡し・
+            // 戻り値・普通の束縛など）は所有が移る可能性がある
+            // ため不許可に倒す
+            bool ok_read = false;
+            if (parent && parent->kind == ND_TINDEX
+                    && parent->left_child == e) {
+                ok_read = true;
+            } else if (parent && parent->kind == ND_ASSIGN
+                    && parent->right_child == e
+                    && parent->left_child
+                    && parent->left_child->kind == ND_LVAR
+                    && !parent->left_child->name
+                    && parent->left_child->type
+                    && parent->left_child->type->kind == TY_TUPLE) {
+                ok_read = true;
+            }
+            if (!ok_read) {
+                si->ok = false;
+            }
+        }
+    }
+    tuple_stash_walk(e->left_child, e, list, false, collect, bound);
+    tuple_stash_walk(e->right_child, e, list, false, collect, bound);
+    tuple_stash_walk(e->cond, e, list, false, collect, bound);
+    tuple_stash_walk(e->then, e, list, false, collect, bound);
+    tuple_stash_walk(e->els, e, list, false, collect, bound);
+    tuple_stash_walk(e->init, e, list, false, collect, bound);
+    tuple_stash_walk(e->inc, e, list, false, collect, bound);
+    // body は連鎖比較の対の並び（next 連鎖）を持つことがある。
+    // 文の並びとしての body（ブロック本体）は先頭の文だけを見る
+    // （兄弟文は呼び出し側が1文ずつ処理する）
+    if (e->kind == ND_CHAIN) {
+        for (Node* p = e->body; p; p = p->next) {
+            tuple_stash_walk(p, e, list, false, collect, bound);
+        }
+    } else {
+        tuple_stash_walk(e->body, e, list, false, collect, bound);
+    }
+    // 引数・要素の並びは式内部の連鎖なので next を辿る
+    for (Node* a = e->args; a; a = a->next) {
+        tuple_stash_walk(a, e, list, false, collect, bound);
+    }
+}
+
+static void tuple_stash_scan(Node* e, StashInfo** list) {
+    StashInfo* old_head = *list;
+    tuple_stash_walk(e, NULL, list, true, true, old_head);
+    tuple_stash_walk(e, NULL, list, true, false, old_head);
+    // 読みゼロの不許可化は、この走査で足した分（old_head より前）
+    // だけに適用する（stash_scan のクラス分は reads を数えない）
+    for (StashInfo* si = *list; si && si != old_head; si = si->next) {
+        if (si->reads == 0) {
+            si->ok = false;
+        }
+    }
+}
+
+// 文の並び全体を1単位とする走査（step 157 修正）: hoist が作る
+// 束縛文と本体文が兄弟として並ぶ形（print の変換など）では、
+// 退避の実体と読みが別の文に分かれるため、文単位の走査では
+// どちらも認定できない。ブロックの文全部を集めてから読みを
+// 検証し、解放はブロックの scope_drops へ載せる
+static void tuple_stash_scan_list(Node* body, StashInfo** list) {
+    StashInfo* old_head = *list;
+    for (Node* s = body; s; s = s->next) {
+        tuple_stash_walk(s, NULL, list, true, true, old_head);
+    }
+    for (Node* s = body; s; s = s->next) {
+        tuple_stash_walk(s, NULL, list, true, false, old_head);
+    }
+    for (StashInfo* si = *list; si && si != old_head; si = si->next) {
+        if (si->reads == 0) {
+            si->ok = false;
+        }
+    }
+}
+
 static void gen_stash_stmt(Node** sp, GenScan* gs);
 
 static void gen_stash_list(Node** headp, GenScan* gs) {
@@ -16504,30 +16650,11 @@ static void gen_stash_list(Node** headp, GenScan* gs) {
     }
 }
 
-static void gen_stash_stmt(Node** sp, GenScan* gs) {
-    Node* s = *sp;
-    if (!s) {
-        return;
-    }
-    switch (s->kind) {
-        case ND_BLOCK:
-            gen_stash_list(&s->body, gs);
-            return;
-        case ND_IF:
-            gen_stash_stmt(&s->then, gs);
-            gen_stash_stmt(&s->els, gs);
-            return;
-        case ND_WHILE:
-            gen_stash_stmt(&s->then, gs);
-            return;
-        case ND_FOR:
-            gen_stash_stmt(&s->body, gs);
-            return;
-        default:
-            break;
-    }
-    StashInfo* list = NULL;
-    stash_scan(s, NULL, &list, true);
+// 退避一覧のうち解放可能なものを DropVar の並びにし、関数終了時の
+// 受け皿（プロローグの 0 初期化も兼ねる）へも登録する。解放は
+// スロットを 0 化するため、条件式の短絡で退避が走らなかった経路や
+// 早期離脱の経路でも、受け皿側の解放は 0 に対して無害になる
+static DropVar* stash_collect_drops(StashInfo* list, GenScan* gs) {
     DropVar* dvs = NULL;
     for (StashInfo* si = list; si; si = si->next) {
         if (!si->ok) {
@@ -16538,16 +16665,18 @@ static void gen_stash_stmt(Node** sp, GenScan* gs) {
         dv->type = si->type;
         dv->next = dvs;
         dvs = dv;
-        // 関数終了時の受け皿（プロローグの 0 初期化も兼ねる）
         DropVar* back = calloc(1, sizeof(DropVar));
         back->offset = si->slot;
         back->type = si->type;
         back->next = gs->fn->drop_vars;
         gs->fn->drop_vars = back;
     }
-    if (!dvs) {
-        return;
-    }
+    return dvs;
+}
+
+// 文を ND_BLOCK で包み、包みの scope_drops に解放を載せる
+static void stash_wrap_stmt(Node** sp, DropVar* dvs) {
+    Node* s = *sp;
     Node* w = calloc(1, sizeof(Node));
     w->kind = ND_BLOCK;
     w->body = s;
@@ -16555,6 +16684,123 @@ static void gen_stash_stmt(Node** sp, GenScan* gs) {
     w->scope_drops = dvs;
     s->next = NULL;
     *sp = w;
+}
+
+static void gen_stash_stmt(Node** sp, GenScan* gs) {
+    Node* s = *sp;
+    if (!s) {
+        return;
+    }
+    switch (s->kind) {
+        case ND_BLOCK: {
+            // ブロック単位のタプル退避の回収（step 157 修正）:
+            // 退避の実体と読みがブロック内の別々の文に分かれる
+            // 形に備え、先にブロック全体で集めて検証し、解放を
+            // このブロックの scope_drops へ足す。文単位の回収と
+            // 重なっても、解放がスロットを 0 化するため二重解放
+            // にはならない
+            StashInfo* blist = NULL;
+            tuple_stash_scan_list(s->body, &blist);
+            DropVar* bdvs = stash_collect_drops(blist, gs);
+            if (bdvs) {
+                if (!s->scope_drops) {
+                    s->scope_drops = bdvs;
+                } else {
+                    DropVar* tail = s->scope_drops;
+                    while (tail->next) {
+                        tail = tail->next;
+                    }
+                    tail->next = bdvs;
+                }
+            }
+            gen_stash_list(&s->body, gs);
+            return;
+        }
+        case ND_IF:
+            gen_stash_stmt(&s->then, gs);
+            gen_stash_stmt(&s->els, gs);
+            // 条件式の中の退避（step 157 修正）: 条件は文の形を
+            // していないため、本体側の再帰では拾えない。条件の
+            // 評価後に解放したいので、if 文全体を包んで後始末する。
+            // 短絡で退避が評価されなかった場合はスロットが 0 の
+            // ままで、解放は無害
+            {
+                StashInfo* clist = NULL;
+                tuple_stash_scan(s->cond, &clist);
+                DropVar* cdvs = stash_collect_drops(clist, gs);
+                if (cdvs) {
+                    stash_wrap_stmt(sp, cdvs);
+                }
+            }
+            return;
+        case ND_WHILE:
+            gen_stash_stmt(&s->then, gs);
+            // 条件式の中の退避（step 157 修正）: 条件は反復のたびに
+            // 評価されるため、後始末は本体の末尾に付ける。本体が
+            // ブロックならその scope_drops へ足し、そうでなければ
+            // 本体を包む。解放はスロットを 0 化するため、次の
+            // 条件評価で退避が走らなかった経路でも無害
+            {
+                StashInfo* clist = NULL;
+                tuple_stash_scan(s->cond, &clist);
+                DropVar* cdvs = stash_collect_drops(clist, gs);
+                if (cdvs && s->then) {
+                    if (s->then->kind == ND_BLOCK) {
+                        if (!s->then->scope_drops) {
+                            s->then->scope_drops = cdvs;
+                        } else {
+                            DropVar* tail = s->then->scope_drops;
+                            while (tail->next) {
+                                tail = tail->next;
+                            }
+                            tail->next = cdvs;
+                        }
+                    } else {
+                        Node* w = calloc(1, sizeof(Node));
+                        w->kind = ND_BLOCK;
+                        w->body = s->then;
+                        w->scope_drops = cdvs;
+                        s->then->next = NULL;
+                        s->then = w;
+                    }
+                }
+            }
+            return;
+        case ND_FOR:
+            gen_stash_stmt(&s->body, gs);
+            // for の初期化・条件・増分の中の退避は文の形をして
+            // いないため包めない。受け皿（関数終了時のドロップと
+            // プロローグの 0 初期化）だけ登録する。初期化は一度
+            // だけ走り、増分の退避は合成式で所有値が残らない形の
+            // ため、実害は受け皿で足りる
+            {
+                StashInfo* clist = NULL;
+                tuple_stash_scan(s->init, &clist);
+                tuple_stash_scan(s->cond, &clist);
+                tuple_stash_scan(s->inc, &clist);
+                for (StashInfo* si = clist; si; si = si->next) {
+                    if (!si->ok) {
+                        continue;
+                    }
+                    DropVar* back = calloc(1, sizeof(DropVar));
+                    back->offset = si->slot;
+                    back->type = si->type;
+                    back->next = gs->fn->drop_vars;
+                    gs->fn->drop_vars = back;
+                }
+            }
+            return;
+        default:
+            break;
+    }
+    StashInfo* list = NULL;
+    stash_scan(s, NULL, &list, true);
+    tuple_stash_scan(s, &list);
+    DropVar* dvs = stash_collect_drops(list, gs);
+    if (!dvs) {
+        return;
+    }
+    stash_wrap_stmt(sp, dvs);
 }
 
 // ---- 関数ごとの確定 ----

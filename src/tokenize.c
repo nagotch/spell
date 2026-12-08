@@ -334,6 +334,14 @@ static Token* tokenize_str_literal(char** endptr, Token* last_token_ptr) {
     (*endptr)++;
     last_token_ptr->str = buf;
     last_token_ptr->len = len;
+    // str はデコード済みバッファで、利用者ソース内の位置を持たない。
+    // 診断の位置回復（error_node）用に、開始クォートのオフセットを
+    // 1 始まりで val へ残す（val は TK_STR では未使用）。prelude の
+    // トークンは対象外（val は利用者ソースのオフセットとして
+    // 解釈されるため、混ぜると誤った位置になる）
+    if (!spell_loading_prelude) {
+        last_token_ptr->val = (long)(first - src) + 1;
+    }
     return last_token_ptr;
 }
 
