@@ -120,6 +120,33 @@ yn 1 &gt; 2</pre>
 No</pre>
 </figure>
 
+<h3 id="sugar-yn-standalone"><code>Y</code> / <code>N</code>（単独の文）</h3>
+<table>
+  <tr><th>記号形</th><th>正規形</th></tr>
+  <tr><td><code>Y</code></td><td><code>&lt;&lt; "Yes"</code></td></tr>
+  <tr><td><code>N</code></td><td><code>&lt;&lt; "No"</code></td></tr>
+</table>
+<p>
+  文が <code>Y</code> だけ、または <code>N</code> だけでできている場合（直後が <code>;</code>・改行・<code>}</code>・ファイル末尾）、
+  それぞれ <code>Yes</code> / <code>No</code> を1行出す糖衣です。<code>if</code> の枝など、文が書ける場所ならどこでも使えます。
+  それ以外の位置（<code>Y = 5</code>、<code>&lt;&lt; Y</code>、<code>Y[0]</code>、<code>Y + 1</code> など）では従来どおり変数として扱われます。
+  注意点として、変数 <code>Y</code> / <code>N</code> を単独の文として書く形だけは、この糖衣が変数より優先されます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>ok = 3 &gt; 1
+if ok:
+    Y
+else:
+    N</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>Yes</pre>
+</figure>
+
 <h2 id="s02"><span class="no">02</span>入力の糖衣</h2>
 
 <h3 id="sugar-input"><code>&gt;&gt; 対象, 対象, ...</code></h3>

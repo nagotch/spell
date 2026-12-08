@@ -932,6 +932,14 @@ one_io_test "def main() { d = DIR4; d[0] = (9, 9); d.append((7, 7)); e = DIR8; e
 # による上書き（利用者側の初期化が後に走るため利用者側が勝つ）
 one_io_test "def main() { p = (2, 3); for d in DIR4 { q = p + d; << q[0] q[1]; } return 0; }" "" "3 3\n2 4\n1 3\n2 2\n"
 one_io_test "DIR4 = [(9, 9)]; def main() { << DIR4.len DIR4[0][0]; return 0; }" "" "1 9\n"
+# step 154: 文頭の単独の Y / N は Yes / No 出力の糖衣（<< "Yes" /
+# << "No" と等価）。直後が文の終わりの場合だけが対象で、それ以外
+# の位置では従来どおり変数として扱われる
+one_io_test "def main() { Y; return 0; }" "" "Yes\n"
+one_io_test "def main() { N; return 0; }" "" "No\n"
+one_io_test "def main() { c = 1; if c: Y; if c == 0: N; else: Y; return 0; }" "" "Yes\nYes\n"
+one_io_test "def main() { c = 0; if c { Y; } else { N; } return 0; }" "" "No\n"
+one_io_test "def main() { Y = 5; << Y; N = 3; << N + 1; << Y * N; return 0; }" "" "5\n4\n15\n"
 one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
 # step 152: 所属判定 `in` / `not in`。`x in a` は `a.__contains__(x)`
 # への展開で、配列（== の線形走査）・文字列（部分文字列）・Dict
