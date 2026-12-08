@@ -621,6 +621,7 @@ Node* char_array() {
     return node;
 }
 
+static bool marker_end_follows(Token* marker, Token* next);
 static Node* stmt_block();
 static Node* stmt_return(Token* kw);
 static Node* stmt_if(Token* kw);
@@ -1318,6 +1319,19 @@ static Node* stmt() {
         node->tok = start;
         node->exit_depth = parse_exit_depth_opt(token->prev);
         expect_stmt_end("文");
+        return node;
+    } else if (token->kind == TK_IDENT && token->len == 8
+               && !memcmp(token->str, "TESTCASE", 8)
+               && marker_end_follows(token, token->next)) {
+        // 単独の TESTCASE が文として現れるのは、トップレベルの
+        // マーカー（parse_top_item が先に拾う）だけ。それ以外の場所
+        // （関数の中・ブロックの中・本体の中）ではマーカーになら
+        // ないことを明示する（step 155）
+        error_at(token_start(start), token_end(start),
+                 "`TESTCASE`マーカーはトップレベルにだけ書けます");
+        token = token->next;
+        Node* node = create_node(ND_BLOCK);
+        node->tok = start;
         return node;
     } else {
         Node* node = expr();
@@ -2461,13 +2475,164 @@ static bool token_is_symbol(Token* t, char* symbol) {
     return t->kind == TK_SYMBOL && t->len == len && !memcmp(symbol, t->str, t->len);
 }
 
-// トップレベルの項目を1つ読む（クラス定義・関数定義・文）
-static void parse_top_item(Function** cur, Node** stmt_cur) {
-    if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
+// ---- step 155: 複数テストケースのセクション（TESTCASE / @@） ----
+// トップレベルに1回だけ置けるマーカー。以後のトップレベル文は
+// 「ケース本体」として合成関数 __spell_testcase の本体になり、
+// マーカー位置には「入力から T を読み、本体を T 回呼ぶ」駆動文が
+// 置かれる。本体を関数化することで、ローカル変数はケースごとに
+// まっさらになる（ケースの独立性）。マーカーより前の def・
+// グローバル初期化は従来どおり1回だけ実行される
+static bool tc_active = false;
+static Node tc_body_head;
+static Node* tc_body_cur = NULL;
+static int tc_body_hw = 0;
+static Token* tc_marker_tok = NULL;
+
+// マーカーの直後が文の終わり（EOF・`;`・`}`・改行）かどうか
+static bool marker_end_follows(Token* marker, Token* next) {
+    if (next->kind == TK_EOF) {
+        return true;
+    }
+    if (next->kind == TK_SYMBOL && next->len == 1
+            && (next->str[0] == ';' || next->str[0] == '}')) {
+        return true;
+    }
+    return next->line > marker->line;
+}
+
+// 現在のトークンが TESTCASE / @@ マーカーなら、そのトークンを返す
+// （消費はしない）。マーカーはトップレベル文頭の単独形だけ:
+// TESTCASE は識別子として読まれるため、代入や式の中の TESTCASE は
+// ここに掛からない。@@ は2つの `@` が隣接している場合だけを指す
+// （`@ @` は従来どおりループ糖衣の解析へ進み、エラーになる）
+static Token* testcase_marker_ahead() {
+    Token* t = token;
+    if (t->kind == TK_IDENT && t->len == 8 && !memcmp(t->str, "TESTCASE", 8)
+            && marker_end_follows(t, t->next)) {
+        return t;
+    }
+    if (t->kind == TK_SYMBOL && t->len == 1 && t->str[0] == '@'
+            && t->next->kind == TK_SYMBOL && t->next->len == 1
+            && t->next->str[0] == '@' && t->next->str == t->str + 1
+            && marker_end_follows(t, t->next->next)) {
+        return t;
+    }
+    return NULL;
+}
+
+// マーカー（と、あれば直後の `;`）を消費する
+static void consume_testcase_marker(Token* marker) {
+    if (marker->len == 8) {
+        token = token->next;
+    } else {
+        token = token->next->next;
+    }
+    if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ';') {
+        token = token->next;
+    }
+}
+
+// マーカー位置の駆動文をトップレベル文の並びへ足す:
+//   tmp = in; tmp 回 __spell_testcase() を呼ぶループ
+// ループは個数形入力の展開（append_count_input）と同じ ND_FOR
+// （__count_range 経由）の形で組み立てる。スロットはトップレベル
+// 文の枠から取るため、呼び出し側で is_top_level を立てておくこと
+static void append_testcase_driver(Node** stmt_cur, Token* mtok) {
+    register_any();
+    int tmp_offset = locals->offset;
+    register_any();
+    int iter_offset = locals->offset;
+    register_any();
+    int var_offset = locals->offset;
+    Node* input = create_node(ND_INPUT);
+    input->val = 0;
+    input->tok = mtok;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = make_lvar_ref(tmp_offset, mtok);
+    assign->right_child = input;
+    assign->tok = mtok;
+    Node* range_call = create_node(ND_FUNCALL);
+    range_call->name = "__count_range";
+    range_call->len = 13;
+    range_call->tok = mtok;
+    range_call->args = make_lvar_ref(tmp_offset, mtok);
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__spell_testcase";
+    call->len = 16;
+    call->tok = mtok;
+    Node* block = create_node(ND_BLOCK);
+    block->body = call;
+    block->tok = mtok;
+    Node* loop = create_node(ND_FOR);
+    loop->tok = mtok;
+    loop->init = range_call;
+    loop->offset = iter_offset;
+    loop->left_child = make_lvar_ref(var_offset, mtok);
+    loop->then = block;
+    (*stmt_cur)->next = assign;
+    assign->next = loop;
+    *stmt_cur = loop;
+}
+
+// TESTCASE 本体の解析中に現れた def / class を読む。定義そのものは
+// 従来どおりトップレベルの定義として扱う（ケースごとに定義される
+// わけではない）が、function() はパーサのローカル変数まわりを
+// 丸ごと初期化するため、本体側の状態を退避してから呼ぶ
+// （parse_lambda の退避と同じ作法）
+static void parse_toplevel_def_in_tc(Function** cur, bool is_class) {
+    LVar* saved_locals = locals;
+    int saved_hw = locals_hw;
+    ScopeMark* saved_marks = scope_marks;
+    scope_marks = NULL;
+    if (is_class) {
         class_decl(cur);
-    } else if (token->kind == TK_KEYWORD && token->keyword == KW_DEF || consume(":")) {
+    } else {
         (*cur)->next = function(NULL);
         *cur = (*cur)->next;
+    }
+    locals = saved_locals;
+    locals_hw = saved_hw;
+    scope_marks = saved_marks;
+}
+
+// トップレベルの項目を1つ読む（クラス定義・関数定義・文）
+static void parse_top_item(Function** cur, Node** stmt_cur) {
+    Token* mtok = testcase_marker_ahead();
+    if (mtok) {
+        if (tc_active) {
+            error_at(token_start(mtok), token_end(mtok),
+                     "`TESTCASE` / `@@`マーカーは1回だけ書けます");
+        }
+        consume_testcase_marker(mtok);
+        tc_active = true;
+        tc_marker_tok = mtok;
+        is_top_level = true;
+        append_testcase_driver(stmt_cur, mtok);
+        is_top_level = false;
+        // 以後の文は合成関数の本体として読む。関数本体と同じ初期化
+        locals = NULL;
+        scope_reset();
+        return;
+    }
+    if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
+        if (tc_active) {
+            parse_toplevel_def_in_tc(cur, true);
+        } else {
+            class_decl(cur);
+        }
+    } else if (token->kind == TK_KEYWORD && token->keyword == KW_DEF || consume(":")) {
+        if (tc_active) {
+            parse_toplevel_def_in_tc(cur, false);
+        } else {
+            (*cur)->next = function(NULL);
+            *cur = (*cur)->next;
+        }
+    } else if (tc_active) {
+        tc_body_cur->next = stmt();
+        tc_body_cur = tc_body_cur->next;
+        if (locals_hw > tc_body_hw) {
+            tc_body_hw = locals_hw;
+        }
     } else {
         is_top_level = true;
         (*stmt_cur)->next = stmt();
@@ -2478,6 +2643,12 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
 
 Function* program() {
     top_max_offset = 0;
+    // step 155: TESTCASE セクションの状態はプログラムごとに初期化
+    tc_active = false;
+    tc_body_head.next = NULL;
+    tc_body_cur = &tc_body_head;
+    tc_body_hw = 0;
+    tc_marker_tok = NULL;
     Token* head_t = token;
     for (Token* t = head_t; t->kind != TK_EOF; t = t->next) {
         if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
@@ -2588,6 +2759,11 @@ Function* program() {
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
         int saved_ctx_depth = block_ctx_depth;
+        // step 155: TESTCASE 本体の解析中に def / class の項目が失敗
+        // すると、function() の初期化で本体側の hw とスコープ印まで
+        // 巻き戻し損なうため、項目の開始時点へ戻せるよう控える
+        int saved_hw = locals_hw;
+        ScopeMark* saved_marks = scope_marks;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             parse_top_item(&cur, &stmt_cur);
@@ -2600,6 +2776,8 @@ Function* program() {
             top_loop_vars = saved_tlv;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            locals_hw = saved_hw;
+            scope_marks = saved_marks;
             // 失敗した項目が文脈を積んだまま戻ってきた場合に備え、
             // 項目を読み始める前の深さへ巻き戻す（1行形 suite の
             // 文脈は内側にリカバリを持たないため、ここで戻す）
@@ -2627,6 +2805,35 @@ Function* program() {
                 head.next = f;
             }
             tail = f;
+        }
+    }
+    // step 155: TESTCASE 本体を合成関数として関数チェーンの末尾へ
+    // 足す。戻り型は void として扱う（本体の中の値つき return は
+    // `-> void` の関数と同じエラーになる）。フレーム使用量は本体の
+    // 解析中に追った最大値（tc_body_hw）から function() と同じ式で
+    // 求める（型検査が後段で伸ばす分はそちらに任せる）
+    if (tc_active) {
+        Node* tc_block = create_node(ND_BLOCK);
+        tc_block->tok = tc_marker_tok;
+        tc_block->body = tc_body_head.next;
+        Function* tc_fn = calloc(1, sizeof(Function));
+        tc_fn->name = "__spell_testcase";
+        tc_fn->len = 16;
+        tc_fn->name_tok = tc_marker_tok;
+        tc_fn->from_prelude = spell_loading_prelude;
+        tc_fn->body = tc_block;
+        tc_fn->nparams = 0;
+        tc_fn->return_type = &ty_void;
+        int tc_max_offset = tc_body_hw > 0 ? tc_body_hw - 8 : 0;
+        tc_fn->stack_size = (tc_max_offset + 15) / 16 * 16;
+        Function* tail = head.next;
+        while (tail && tail->next) {
+            tail = tail->next;
+        }
+        if (tail) {
+            tail->next = tc_fn;
+        } else {
+            head.next = tc_fn;
         }
     }
     bool has_main = false;

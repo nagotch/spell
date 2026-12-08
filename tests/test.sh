@@ -682,6 +682,11 @@ def main():
     "def main() { print(1, sep=5); return 0; }|には\`str\`が必要ですが"
     "def main() { << 1 sep=\"\" 2; return 0; }|オプションの後に値は書けません"
     "def main() { print(1, sep=\"\", 2); return 0; }|名前つき引数の後に位置引数は書けません"
+    # step 155: TESTCASE / @@ マーカーの誤用はコンパイルエラー
+    "def f() { TESTCASE }|マーカーはトップレベルにだけ書けます"
+    "TESTCASE; @@; << 1|マーカーは1回だけ書けます"
+    "TESTCASE; <- 42|戻り値は\`void\`ですが、値が返されています"
+    "TESTCASE; !|ループの外では\`break\`を使えません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -1189,6 +1194,19 @@ one_toplevel_loop_error_test() {
 
 one_toplevel_loop_error_test $'a = [1, 2]\ni@a:\n    print(i)\nprint(i)\n'
 one_toplevel_loop_error_test $'a = [1, 2]\ni@a:\n    print(i)\nelse:\n    print(i)\n'
+
+# step 155: TESTCASE / @@ セクション。マーカー以降のトップレベル文が
+# ケース本体（合成関数 __spell_testcase）になり、マーカー位置で
+# T を読んで T 回呼ばれる。ローカル変数はケースごとにまっさらに
+# なり、マーカー前のグローバルへの書き込みはケースをまたいで残る
+one_io_test $'TESTCASE\n>> a b\n<< a + b\n' "3\n1 2\n10 20\n5 5\n" "3\n30\n10\n"
+one_io_test $'@@\n>> a b\n<< a + b\n' "3\n1 2\n10 20\n5 5\n" "3\n30\n10\n"
+one_io_test $'TESTCASE\nx = 0\nx += 1\n<< x\n' "3\n" "1\n1\n1\n"
+one_io_test $'g = 0\nTESTCASE\ng = g + 1\n<< g\n' "3\n" "1\n2\n3\n"
+one_io_test $'def add(a: int, b: int) -> int:\n    return a + b\n\nTESTCASE\n>> a b\n<< add(a, b)\n' "2\n3 4\n10 1\n" "7\n11\n"
+one_io_test $'TESTCASE\n>> a\nif a < 0:\n    << "neg"\n    <-\n<< a * 2\n' "3\n5\n-1\n7\n" "10\nneg\n14\n"
+one_io_test $'TESTCASE\n<< 1\n' "0\n" ""
+one_io_test $'TESTCASE\n>> a\n<< dbl(a)\n\ndef dbl(x: int) -> int:\n    return x * 2\n' "2\n21\n3\n" "42\n6\n"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx

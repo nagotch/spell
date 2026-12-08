@@ -321,6 +321,35 @@ put n</pre>
 0</pre>
 </figure>
 
+<h3 id="sugar-testcase"><code>@@</code>（複数テストケースのセクション）</h3>
+<p>
+  英字形は <code>TESTCASE</code> です。トップレベルに1回だけ置くマーカーで、それ以降のトップレベル文が「ケース本体」になります。マーカーの位置で入力からケース数 T を読み、本体を T 回実行します。本体は関数として切り出されるため、ローカル変数はケースごとにまっさらになります（マーカー前のグローバルへの書き込みはケースをまたいで残ります）。本体を1段インデントせずに書けるのが利点です。
+</p>
+<table>
+  <tr><th>記号形</th><th>英字形</th></tr>
+  <tr><td><code>@@</code></td><td><code>TESTCASE</code></td></tr>
+</table>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>TESTCASE
+&gt;&gt; a b
+&lt;&lt; a + b</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>2
+1 2
+10 20</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3
+30</pre>
+</figure>
+
 <h3><code>!;</code> と <code>^;</code> と <code>!!;</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
