@@ -503,6 +503,8 @@ static const char* op_text(BinOp op) {
         case OP_MUL: return "*";
         case OP_DIV: return "/";
         case OP_FDIV: return "//";
+        case OP_IN: return "in";
+        case OP_NOTIN: return "not in";
         case OP_MOD: return "%";
         case OP_POW: return "**";
         case OP_EQ: return "==";
@@ -1188,9 +1190,93 @@ static Type* check_fdiv(Node* node, Type* lt, Type* rt) {
     return check_binop_rest(node, lt, rt);
 }
 
+// 所属判定 `in` / `not in`（step 152）: `x in a` は `a.__contains__(x)`
+// への展開（ダンダーメソッド規約）。他の二項演算と違い、レシーバは
+// 右辺（容器）で、左辺（値）が引数になる。書き換え後の形は通常の
+// メソッド呼び出しと全く同じなので、評価は「容器→値」の順・各1回
+// （メソッド呼び出しの作法どおり）になる。`not in` は書き換えた
+// 呼び出しを単項 `!` で包む
+static Type* check_in(Node* node, Type* lt, Type* rt) {
+    bool negate = node->op.binop == OP_NOTIN;
+    if (rt->kind == TY_UNKNOWN || rt->kind == TY_VAR) {
+        // 容器の型が分からなければ `__contains__` を引けない。
+        // 型不明のレシーバへのメソッド呼び出しと同じ扱いにする
+        error_node(node, "型が分からない値に演算子`in`は使えません（型注釈で型を明示してください）");
+        return bool_type();
+    }
+    Class* klass = class_of(rt);
+    if (!klass) {
+        error_node(node, "`%s`型の値に演算子`in`は使えません", type_text(rt));
+        return bool_type();
+    }
+    Type* margs[1] = { lt };
+    bool merr = false;
+    Function* method = resolve_method_soft(node, klass, "__contains__", 12, margs, 1, &merr);
+    if (merr) {
+        return bool_type();
+    }
+    if (!method) {
+        error_node(node, "クラス`%.*s`に`__contains__`は定義されていません", klass->len, klass->name);
+        return bool_type();
+    }
+    if (method->nparams != 2) {
+        error_node(node, "クラス`%.*s`のメソッド`__contains__`の引数は1個ですが、%d個が定義されています", klass->len, klass->name, method->nparams - 1);
+        // キャプチャ有効時（error_node から戻る場合）は、個数の合わない
+        // メソッドの仮引数情報へ進まない
+        return bool_type();
+    }
+    // inf 型の引数への int の値は広げる（step 112。__setitem__ の
+    // 書き換えと同じ作法）
+    if (method->param_types[1] && is_inf_type(method->param_types[1]) && lt->kind == TY_INT) {
+        widen_in_place(node->left_child);
+        lt = &ty_inf;
+    }
+    if (method->param_types[1] && lt->kind != TY_UNKNOWN && !type_equals(method->param_types[1], lt)) {
+        error_node(node, "クラス`%.*s`のメソッド`__contains__`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, type_text(method->param_types[1]), type_text(lt));
+    }
+    if (method->return_type && method->return_type->kind != TY_UNKNOWN
+            && !type_equals(method->return_type, bool_type())) {
+        error_node(node, "クラス`%.*s`のメソッド`__contains__`の戻り値は`bool`でなければなりません", klass->len, klass->name);
+    }
+    Node* value = node->left_child;
+    Node* container = node->right_child;
+    node->kind = ND_MCALL;
+    node->name = "__contains__";
+    node->len = 12;
+    node->func = method;
+    node->klass = klass;
+    node->left_child = container;
+    value->next = NULL;
+    node->args = value;
+    // `in` の結果型は定義として bool。戻り値の型が不明な場合は検証を
+    // 省く代わりに bool として扱い、`not in`（常に bool）と揃える
+    Type* result = (method->return_type && method->return_type->kind != TY_UNKNOWN)
+        ? method->return_type : bool_type();
+    if (negate) {
+        Node* inner = create_node(ND_MCALL);
+        *inner = *node;
+        inner->next = NULL;
+        inner->type = result;
+        node->kind = ND_UNARY;
+        node->op.unop = OP_NOT;
+        node->left_child = inner;
+        node->right_child = NULL;
+        node->args = NULL;
+        node->func = NULL;
+        node->klass = NULL;
+        node->name = NULL;
+        node->len = 0;
+        return bool_type();
+    }
+    return result;
+}
+
 static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
     if (node->op.binop == OP_FDIV) {
         return check_fdiv(node, lt, rt);
+    }
+    if (node->op.binop == OP_IN || node->op.binop == OP_NOTIN) {
+        return check_in(node, lt, rt);
     }
     if (node->op.binop == OP_AND || node->op.binop == OP_OR) {
         // 論理演算の被演算子は真理値として解釈する（step 79）

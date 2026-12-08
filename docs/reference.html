@@ -202,6 +202,7 @@ a! b!</pre>
   <tr><td>算術</td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code> <code>**</code></td><td><code>/</code> は床除算、<code>%</code> は除数と同じ符号の剰余（Python 式）。<code>**</code> は冪乗で、クラスは <code>__pow__</code> へ展開される。型ごとの意味はダンダーメソッドで定義される</td></tr>
   <tr><td>分数</td><td><code>//</code></td><td>有理数を作る演算子。<code>x // y</code> は <code>frac(x) / frac(y)</code> と等価で、結果は <a href="lib/frac.html"><code>frac</code></a>。優先順位は <code>*</code> や <code>/</code> と同じ（左結合）。被演算子は <code>int</code> と <code>frac</code> だけ。<code>int / int</code> は整数除算のまま</td></tr>
   <tr><td>比較</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code></td><td>連鎖できる（<code>0 &lt; x &lt; 10</code>）。中間の値は1回だけ評価される。配列と <code>str</code> に <code>&lt;</code> 系はない</td></tr>
+  <tr><td>所属</td><td><code>x in a</code> <code>x not in a</code></td><td>所属判定（下記）。<code>a.__contains__(x)</code> へ展開され、配列・<code>str</code>・<code>Dict</code> と、<code>__contains__</code> を定義したクラスに使える。優先順位は <code>==</code> と同じで、連鎖にも乗る</td></tr>
   <tr><td>論理</td><td><code>&amp;&amp;</code> <code>||</code> <code>!</code></td><td><code>&amp;&amp;</code> と <code>||</code> は短絡評価。<code>!</code> は否定。英字形 <code>and</code> / <code>or</code> / <code>not</code> もあり、意味も優先順位も記号形と完全に同じ（混在可）</td></tr>
   <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可</td></tr>
   <tr><td>増減</td><td><code>++</code> <code>--</code></td><td>後置のみ。<code>x++</code> は <code>x += 1</code> と同じで、式の値は代入後の値</td></tr>
@@ -223,6 +224,35 @@ put 0 &lt; x &lt; 10, 0 &lt; x &lt; 5, 10 &gt; x &gt; 0</pre>
   <figcaption>出力</figcaption>
 <pre>3 -4 -4 1 -1
 true false true</pre>
+</figure>
+
+<h3>所属判定 <code>in</code> / <code>not in</code></h3>
+<p>
+  <code>x in a</code> は、<code>x</code> が <code>a</code> に含まれるかどうかを返す <code>bool</code> の演算子で、
+  <code>a.__contains__(x)</code> へ展開されます（<a href="#s12">§12</a>）。<code>x not in a</code> はその否定です。
+  組み込みの容器では、配列は要素型の <code>==</code> での線形走査、<code>str</code> は部分文字列の有無
+  （空文字列は常に含まれます）、<code>Dict</code> はキーの有無（値ではありません）で判定します。
+  優先順位は <code>==</code> と同じで、連鎖にも乗ります（<code>1 in [1, 2] in [[1, 2]]</code> のように隣同士の判定が連なります）。
+  容器に <code>__contains__</code> が無い型や、値の型が合わない場合はコンパイルエラーです。
+  なお、式の位置に書く <code>in</code> は従来どおり入力（<a href="#s13">§13</a>）で、<code>for x in a</code> の <code>in</code> は for の構文です。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 配列・文字列・Dict への所属判定</figcaption>
+<pre>a = [1, 2, 3]
+put 3 in a, 9 in a, 9 not in a
+s = "abcd"
+put "bc" in s, "bd" in s, "" in s
+d = Dict&lt;str, int&gt;(zero_int)
+d["x"] = 1
+put "x" in d, "y" in d</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>true false true
+true false true
+true false</pre>
 </figure>
 
 <h3>冪乗 <code>**</code></h3>
@@ -739,6 +769,7 @@ put dp[1], dp[2], dp[1] + INF</pre>
   <tr><td><code>starts_with(t)</code> / <code>ends_with(t)</code></td><td><code>t</code> で始まる／終わるかどうか</td></tr>
   <tr><td><code>find(t)</code></td><td><code>t</code> が最初に現れる位置。無ければ <code>-1</code>。空の <code>t</code> は 0</td></tr>
   <tr><td><code>contains(t)</code></td><td><code>t</code> を含むかどうか</td></tr>
+  <tr><td><code>__contains__(t)</code></td><td><code>t</code> を部分文字列として含むかどうか（演算子 <code>t in s</code> の実体。<code>contains</code> と同じ）</td></tr>
   <tr><td><code>split(sep)</code></td><td><code>sep</code> で分割した <code>[str]</code>。区切りが連続・端にある場合は空文字列が含まれる。<code>sep</code> が空文字列の場合は分割せず、自分だけからなる配列を返す</td></tr>
   <tr><td><code>join(a)</code></td><td>自分の文字列を区切りにして <code>[str]</code> の要素をつないだ文字列</td></tr>
   <tr><td><code>to_int()</code></td><td>atoi 式の変換。先頭の空白と符号を読み、数字が続く間だけ読む。数字以外で止まり、数字が無ければ 0</td></tr>
@@ -833,6 +864,7 @@ A ab</pre>
   <tr><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。空の配列では結果は不定</td></tr>
   <tr><td><code>min()</code> / <code>max()</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では結果は不定</td></tr>
   <tr><td><code>count(v)</code></td><td><code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code>（<code>__eq__</code> があればそれ、無ければ同一性）で判定する</td></tr>
+  <tr><td><code>__contains__(v)</code></td><td><code>v</code> と等しい要素があるかどうか（演算子 <code>v in a</code> の実体）。等しさは <code>count</code> と同じく要素型の <code>==</code> で判定する</td></tr>
   <tr><td><code>__str__</code></td><td>要素を空白区切りで並べた文字列。入れ子の配列も平らに並ぶ</td></tr>
   <tr><td><code>append(v)</code></td><td>末尾に要素を足す（下記）。戻り値は新しい要素数</td></tr>
 </table>
@@ -1070,6 +1102,7 @@ for v in Count(3) { put v }</pre>
   <tr><td><code>d[k]</code>（<code>__getitem__</code>）</td><td>読み取り。無ければ既定値を生やして返す</td></tr>
   <tr><td><code>d[k] = v</code>（<code>__setitem__</code>）</td><td>書き込み。上書きしてもキーの挿入位置は変わらない</td></tr>
   <tr><td><code>has(k)</code></td><td>キーの有無。<code>d[k]</code> の読み取りで生えたキーも「有り」になる</td></tr>
+  <tr><td><code>__contains__(k)</code></td><td>キーの有無（演算子 <code>k in d</code> の実体。<code>has</code> と同じ）</td></tr>
   <tr><td><code>len</code></td><td>エントリ数</td></tr>
   <tr><td><code>keys()</code></td><td>挿入順のキー配列のコピー</td></tr>
   <tr><td><code>__iter__</code></td><td>キーの列挙（開始時点のスナップショット）</td></tr>
@@ -1186,6 +1219,7 @@ put d[(1, 2)], d[(3, 3)]</pre>
   <tr><td><code>__add__</code> <code>__sub__</code> <code>__mul__</code> <code>__div__</code> <code>__mod__</code></td><td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code>、複合代入、<code>++</code> / <code>--</code></td><td><code>a += b</code> は <code>a = a.__add__(b)</code>。<code>++</code> は <code>__add__(1)</code></td></tr>
   <tr><td><code>__pow__</code></td><td><code>**</code>、<code>**=</code></td><td>int 同士の <code>**</code> は組み込みの繰り返し二乗法で計算され、クラス同士のときだけ呼ばれる（ModInt のような用途）</td></tr>
   <tr><td><code>__eq__</code> <code>__ne__</code></td><td><code>==</code> <code>!=</code>、<code>Dict</code> のキー照合</td><td><code>__eq__</code> が無いクラスの <code>==</code> は同一性</td></tr>
+  <tr><td><code>__contains__(v) -&gt; bool</code></td><td><code>v in obj</code> / <code>v not in obj</code></td><td>所属判定。戻り値は <code>bool</code> でなければならない。配列・<code>str</code>・<code>Dict</code> が実装している</td></tr>
   <tr><td><code>__lt__</code> <code>__le__</code></td><td><code>&lt;</code> <code>&lt;=</code> と連鎖比較</td><td><code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて <code>__lt__</code> / <code>__le__</code> に帰着。<code>&gt;=</code> の右辺が複合式だと左結合の意味に化ける既知の制限がある</td></tr>
   <tr><td><code>__hash__() -&gt; int</code></td><td><code>Dict</code> のキー</td><td><code>__eq__</code> と対で実装する。<code>Dict</code> は <code>__hash__</code> の無い型をキーにできない</td></tr>
   <tr><td><code>__bool__() -&gt; bool</code></td><td>条件（<code>if</code> / <code>while</code> の条件、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code> の被演算子）</td><td>クラス・配列・文字列を条件に使うとその結果で判定する。無いクラスを条件に使うのはコンパイルエラー。<code>str</code>・配列・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」で実装されている</td></tr>

@@ -79,6 +79,12 @@ typedef enum {
     // 現れ、型検査で被演算子を frac 化して frac の `__div__` 呼び出し
     // へ作り替えられるため、コード生成には現れない
     OP_FDIV,
+    // 所属判定 `in` / `not in`（step 152）。パーサから型検査までの
+    // 受け渡しにだけ現れ、型検査で右辺（容器）の `__contains__`
+    // 呼び出しへ作り替えられる（`not in` はその否定を単項 `!` で
+    // 包む）ため、コード生成には現れない
+    OP_IN,
+    OP_NOTIN,
 } BinOp;
 typedef enum {
     OP_ADDR,

@@ -988,6 +988,20 @@ static bool read_eq_op(BinOp* op) {
         *op = OP_EQ;
     } else if (consume("!=")) {
         *op = OP_NE;
+    } else if (token->kind == TK_KEYWORD && token->keyword == KW_IN) {
+        // 所属判定 `in`（step 152）: `==` と同じ段で読み、連鎖比較の
+        // 仕組みにもそのまま乗る。オペランド位置の `in`（入力）は
+        // primary が扱うため、ここへ来るのは被演算子の後ろだけ
+        token = token->next;
+        *op = OP_IN;
+    } else if (token->kind == TK_KEYWORD && token->keyword == KW_NOT
+            && token->next && token->next->kind == TK_KEYWORD
+            && token->next->keyword == KW_IN
+            && token->next->line == token->line) {
+        // 否定形 `not in`（step 152）。`not` の後ろに同じ行で `in` が
+        // 続く場合だけ2語で1つの演算子として読む
+        token = token->next->next;
+        *op = OP_NOTIN;
     } else {
         return false;
     }

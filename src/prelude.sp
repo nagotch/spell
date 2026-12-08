@@ -184,6 +184,13 @@ class str {
         return self.find(t) >= 0;
     }
 
+    # t を部分文字列として含むかどうか（演算子 `in` の実体、
+    # step 152）。空の t は find が 0 を返すため、Python と同じく
+    # 常に含む扱いになる
+    def __contains__(self, t: str) -> bool {
+        return self.find(t) >= 0;
+    }
+
     # sep で分割した部分文字列の配列。区切りが連続・端にある場合は
     # 空文字列が含まれる（Python の str.split(sep) と同じ）。
     # sep が空文字列の場合は分割せず、自分だけからなる配列を返す
@@ -719,6 +726,19 @@ class array<T> {
         return c;
     }
 
+    # v と等しい要素があるかどうか（演算子 `in` の実体、step 152）。
+    # 等しさは count と同じく要素型の `==` で判定し、見つけたら
+    # そこで打ち切る
+    def __contains__(ro self, v: T) -> bool {
+        i = 0;
+        n = self.len;
+        while (i < n) {
+            if (self[i] == v) { return 1 == 1; }
+            i = i + 1;
+        }
+        return 1 == 0;
+    }
+
     # 部分配列（スライス `a[lo:hi]` の実体）。境界は型検査が
     # 正規化済み（0 <= lo <= hi <= 長さ）で渡してくる。要素を
     # コピーした新しい配列を返す（元の配列は変わらない）
@@ -935,6 +955,12 @@ class Dict<K, V> {
             if (i == self.cap) { i = 0; }
         }
         return s >= 0;
+    }
+
+    # キーがあるかどうか（演算子 `in` の実体、step 152）。値では
+    # なくキーの有無を見る（Python の dict と同じ）
+    def __contains__(self, key: K) -> bool {
+        return self.has(key);
     }
 
     def keys(self) -> [K] {
