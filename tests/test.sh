@@ -689,6 +689,7 @@ def main():
     "def f(a) -> bool { return 1 in a; } def main() { return 0; }|型が分からない値に演算子\`in\`は使えません"
     "def main() { print(1 in INF); return 0; }|型の値に演算子\`in\`は使えません"
     "class NC { x: int; def __init__(self) { self.x = 1; } } def main() { print(1 in NC()); return 0; }|に\`__contains__\`は定義されていません"
+    "class WA { def __contains__(self) -> bool { return true; } } def main() { print(1 in WA()); return 0; }|メソッド\`__contains__\`の引数は1個ですが"
 )
 
 cc -c -o funcs.o funcs.c

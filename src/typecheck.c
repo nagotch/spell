@@ -1221,6 +1221,9 @@ static Type* check_in(Node* node, Type* lt, Type* rt) {
     }
     if (method->nparams != 2) {
         error_node(node, "クラス`%.*s`のメソッド`__contains__`の引数は1個ですが、%d個が定義されています", klass->len, klass->name, method->nparams - 1);
+        // キャプチャ有効時（error_node から戻る場合）は、個数の合わない
+        // メソッドの仮引数情報へ進まない
+        return bool_type();
     }
     // inf 型の引数への int の値は広げる（step 112。__setitem__ の
     // 書き換えと同じ作法）
@@ -1245,7 +1248,10 @@ static Type* check_in(Node* node, Type* lt, Type* rt) {
     node->left_child = container;
     value->next = NULL;
     node->args = value;
-    Type* result = method->return_type ? method->return_type : bool_type();
+    // `in` の結果型は定義として bool。戻り値の型が不明な場合は検証を
+    // 省く代わりに bool として扱い、`not in`（常に bool）と揃える
+    Type* result = (method->return_type && method->return_type->kind != TY_UNKNOWN)
+        ? method->return_type : bool_type();
     if (negate) {
         Node* inner = create_node(ND_MCALL);
         *inner = *node;
