@@ -345,6 +345,13 @@ struct Node {
     char* name;
     int len;
     Node* args;
+    // ND_FUNCALL（print 呼び出し）のときだけ使う（step 151）: 名前つき
+    // 引数（`sep=式` / `end=式`）の列。各要素は parse が通常の代入式
+    // として読んだ ND_ASSIGN で、左辺がオプション名、右辺が値。
+    // 型検査が、組み込み print なら sep / end オプションとして
+    // 解釈し、利用者定義の print（関数・クラス）がある場合は
+    // 代入式の位置引数へ戻して従来どおり解釈する
+    Node* named_args;
     int array_len;
     // 文字列リテラルの共有レジストリの ID（step 104、1始まり。
     // 0 は対象外）。parse の char_array が ND_ARRAY へ付け、

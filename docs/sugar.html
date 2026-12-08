@@ -61,9 +61,14 @@
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>&lt;&lt; x</code></td><td><code>print(x)</code></td></tr>
   <tr><td><code>&lt;&lt; a b</code></td><td><code>print(f"{a} {b}")</code></td></tr>
+  <tr><td><code>&lt;&lt; a b sep=""</code></td><td>空白を入れずにつなげて出す</td></tr>
+  <tr><td><code>&lt;&lt; a end=""</code></td><td>改行を付けずに出す</td></tr>
 </table>
 <p>
   同じ行に式を続けると、空白区切りで複数の値を出します（step 146）。区切りは式の読み取りで決まるので、<code>&lt;&lt; a + b</code> は1つの式のままです。各値の文字列化は f-string の埋め込みと同じです。
+</p>
+<p>
+  値の後ろには <code>sep=式</code> / <code>end=式</code> のオプションを書けます（step 151、<code>print</code> の名前つき引数と同じ）。<code>sep</code> は値と値の間に入れる文字列、<code>end</code> は最後に付ける文字列で、どちらも文字列の式です。順不同・どちらか一方だけでも書けます。
 </p>
 
 <figure class="code">

@@ -1207,8 +1207,9 @@ put d[(1, 2)], d[(3, 3)]</pre>
 <table>
   <tr><th>形</th><th>内容</th></tr>
   <tr><td><code>print(x)</code></td><td>値を文字列化して改行つきで出す。文字列化の規則: 文字列はそのまま、数値は10進、<code>bool</code> は <code>true</code> / <code>false</code>、配列は要素を空白区切り（入れ子も平らに）、クラスは <code>__str__</code> の結果。<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラー</td></tr>
+  <tr><td><code>print(x, y, ..., sep=s, end=e)</code></td><td>複数の値を <code>sep</code>（既定は空白1文字）でつないで出し、最後に <code>end</code>（既定は改行）を付ける。<code>sep</code> / <code>end</code> は名前つき引数で、文字列の式を書く。順不同・どちらか一方だけでもよい（step 151）</td></tr>
   <tr><td><code>put x, y, ...</code></td><td><code>print</code> の文形。複数の引数を空白区切りで並べて改行まで出す。引数は1つ以上</td></tr>
-  <tr><td><code>&lt;&lt; x</code></td><td><code>print(x)</code> の糖衣（<a href="sugar.html">糖衣集</a>）</td></tr>
+  <tr><td><code>&lt;&lt; x</code></td><td><code>print(x)</code> の糖衣（<a href="sugar.html">糖衣集</a>）。値の後ろに <code>sep=式</code> / <code>end=式</code> のオプションも書ける</td></tr>
   <tr><td><code>eprint(x)</code></td><td><code>print</code> と同じ文字列化で、標準エラー出力へ改行つきで出す</td></tr>
   <tr><td><code>debug(x)</code></td><td><code>eprint</code> と同じく標準エラー出力へ出すが、debug モード（下記）でのみ生成される。submit モードでは引数の評価ごと文が消える</td></tr>
 </table>

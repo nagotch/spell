@@ -593,6 +593,7 @@ static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out);
 static Type* check_safe_cmp(Node* node);
 // 可変引数の min / max（step 92）
 static Type* check_minmax(Node* node, bool is_min, Type* expected);
+static Type* check_print_multi(Node* node);
 // Dict 要素へのメソッド呼び出し（step 108。定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj);
 // str への添字代入の値セマンティクスガード（step 145）で使う部品
@@ -4307,7 +4308,184 @@ static Type* check_minmax(Node* node, bool is_min, Type* expected) {
     return t;
 }
 
+// ---- print の複数値・オプション形（step 151） ----
+
+static Node* make_print_str_call(Node* arg, Token* tok) {
+    Node* out = create_node(ND_FUNCALL);
+    out->name = "print_str";
+    out->len = 9;
+    out->args = arg;
+    out->tok = tok;
+    return out;
+}
+
+static Node* make_putchar_call(int ch, Token* tok) {
+    Node* out = create_node(ND_FUNCALL);
+    out->name = "putchar";
+    out->len = 7;
+    Node* n = create_node(ND_NUM);
+    n->val = ch;
+    n->tok = tok;
+    out->args = n;
+    out->tok = tok;
+    return out;
+}
+
+// print の値1個分の出力文を作る（put 文の check_put と同じ変換:
+// inf は __inf_str、[int] は専用経路、それ以外は __str__ して
+// print_str で出す）
+static Node* print_multi_value_stmt(Node* arg, Type* at) {
+    if (at->kind == TY_INF) {
+        Node* conv = make_inf_str_call(arg);
+        return make_print_str_call(conv, arg->tok);
+    }
+    if (at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
+        Node* out = create_node(ND_FUNCALL);
+        out->name = "__put_int_array";
+        out->len = 15;
+        out->args = arg;
+        out->func = find_callable(NULL, "__put_int_array", 15);
+        out->tok = arg->tok;
+        return out;
+    }
+    Class* klass = NULL;
+    Function* method = NULL;
+    if (at->kind == TY_UNKNOWN) {
+        error_node(arg, "型が分からない値は print できません");
+    } else if (!(klass = class_of(at)) || !(method = find_callable_arity(klass, "__str__", 7, 1))) {
+        error_node(arg, "`%s`型の値は print できません", type_text(at));
+    } else if (method->nparams != 1 || (method->return_type && method->return_type->kind != TY_UNKNOWN && !(method->return_type->kind == TY_CLASS && method->return_type->klass == find_class("str", 3)))) {
+        error_node(arg, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", klass->len, klass->name);
+    }
+    Node* conv = create_node(ND_MCALL);
+    conv->name = "__str__";
+    conv->len = 7;
+    conv->left_child = arg;
+    conv->klass = klass;
+    conv->func = method;
+    conv->tok = arg->tok;
+    return make_print_str_call(conv, arg->tok);
+}
+
+// 位置引数が2個以上、または名前つき引数（sep / end）がある
+// 組み込み print の呼び出し。各値を文字列化して print_str で
+// 出し、値の間には sep（既定は空白1文字）、最後には end
+// （既定は改行）を出す ND_BLOCK へ書き換える。sep の式は一時
+// スロットへ1回だけ評価し、end の式は1回だけそのまま評価する
+static Type* check_print_multi(Node* node) {
+    Class* str_class = find_class("str", 3);
+    Type* str_ty = str_class ? str_class->type : &ty_unknown;
+    // 引数は先に切り離して配列に集める。繋がったままだと、変換で
+    // 作った呼び出しの引数列が次の引数まで辿り、次の引数が二重に
+    // 評価されてしまうため（check_put と同じ理由）
+    int nargs = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        nargs++;
+    }
+    Node** args = malloc(sizeof(Node*) * (nargs > 0 ? nargs : 1));
+    Type** arg_types = malloc(sizeof(Type*) * (nargs > 0 ? nargs : 1));
+    int nai = 0;
+    for (Node* a = node->args; a;) {
+        Node* nx = a->next;
+        a->next = NULL;
+        args[nai++] = a;
+        a = nx;
+    }
+    node->args = NULL;
+    // 名前つき引数の検証と値の検査
+    Node* sep_value = NULL;
+    Node* end_value = NULL;
+    for (Node* na = node->named_args; na; na = na->next) {
+        Node* target = na->left_child;
+        Node* value = na->right_child;
+        value->next = NULL;
+        bool is_sep = target && target->len == 3 && !memcmp(target->name, "sep", 3);
+        bool is_end = target && target->len == 3 && !memcmp(target->name, "end", 3);
+        if (!is_sep && !is_end) {
+            error_node(na, "`print`で使える名前つき引数は`sep`と`end`だけですが、`%.*s`が指定されています",
+                       target ? target->len : 0, target ? target->name : "");
+            continue;
+        }
+        Node** slot = is_sep ? &sep_value : &end_value;
+        if (*slot) {
+            error_node(na, "名前つき引数`%.*s`が2回指定されています", target->len, target->name);
+            continue;
+        }
+        Type* vt = check_node(value);
+        reject_void_value(value, vt);
+        if (!is_str_type(vt)) {
+            error_node(value, "名前つき引数`%.*s`には`str`が必要ですが、`%s`が指定されています",
+                       target->len, target->name, type_text(vt));
+        }
+        *slot = value;
+    }
+    node->named_args = NULL;
+    if (nargs == 0) {
+        error_node(node, "`print`には出力する値が1個以上必要です");
+        free(args);
+        free(arg_types);
+        return &ty_unknown;
+    }
+    for (int i = 0; i < nargs; i++) {
+        arg_types[i] = check_node(args[i]);
+        reject_void_value(args[i], arg_types[i]);
+    }
+    // 出力文の組み立て
+    Node* head = NULL;
+    Node** tail = &head;
+    int sep_off = -1;
+    if (sep_value) {
+        if (nargs >= 2) {
+            // sep は一時スロットへ1回だけ評価して使い回す
+            sep_off = tc_temp_slot();
+            Node* asg = tc_slot_assign(sep_off, sep_value, str_ty, node->tok);
+            *tail = asg;
+            tail = &asg->next;
+        } else {
+            // 値が1個なら区切りは使わない。式の評価（副作用）だけ
+            // は行うため、文としてそのまま置く
+            *tail = sep_value;
+            tail = &sep_value->next;
+        }
+    }
+    for (int i = 0; i < nargs; i++) {
+        if (i > 0) {
+            Node* sep_stmt = sep_value
+                ? make_print_str_call(tc_slot_node(sep_off, str_ty, node->tok), node->tok)
+                : make_putchar_call(32, node->tok);
+            *tail = sep_stmt;
+            tail = &sep_stmt->next;
+        }
+        Node* stmt = print_multi_value_stmt(args[i], arg_types[i]);
+        *tail = stmt;
+        tail = &stmt->next;
+    }
+    Node* end_stmt = end_value ? make_print_str_call(end_value, node->tok)
+                               : make_putchar_call(10, node->tok);
+    *tail = end_stmt;
+    free(args);
+    free(arg_types);
+    node->kind = ND_BLOCK;
+    node->body = head;
+    node->type = &ty_unknown;
+    return &ty_unknown;
+}
+
 static Type* check_funcall(Node* node, Type* expected) {
+    // print の名前つき引数（step 151）: 利用者定義の print（関数・
+    // クラス）がある場合は、名前つき引数を代入式の位置引数へ戻し
+    // て従来どおり解釈する（組み込み print のオプションとして
+    // 扱うのは、名前が解決できない場合だけ）
+    if (node->named_args && node->len == 5 && !memcmp(node->name, "print", 5)
+            && (count_callables(NULL, node->name, node->len) > 0
+                || find_class(node->name, node->len))) {
+        Node** tail = &node->args;
+        while (*tail) {
+            tail = &(*tail)->next;
+        }
+        *tail = node->named_args;
+        node->named_args = NULL;
+    }
     // 同名の定義が複数ある場合はオーバーロード解決へ（step 91）
     if (count_callables(NULL, node->name, node->len) >= 2) {
         Type* arg_types[6];
@@ -4338,6 +4516,19 @@ static Type* check_funcall(Node* node, Type* expected) {
     bool is_max = node->len == 3 && !memcmp(node->name, "max", 3);
     if ((is_min || is_max) && !callee && !klass) {
         return check_minmax(node, is_min, expected);
+    }
+    // print の複数値・オプション形（step 151）: 位置引数が2個以上
+    // か、名前つき引数がある組み込み print は専用経路で処理する
+    // （引数の検査もそちらで行う）。位置引数1個・オプションなしの
+    // 従来形は下の既存経路のままにする（生成コードを変えないため）
+    if (node->len == 5 && !memcmp(node->name, "print", 5) && !callee && !klass) {
+        int npos = 0;
+        for (Node* a = node->args; a; a = a->next) {
+            npos++;
+        }
+        if (node->named_args || npos > 1) {
+            return check_print_multi(node);
+        }
     }
     // 引数の期待型を先に用意する（引数位置のラムダの型を決めるため）
     Type* expected_list[6] = {};
@@ -6607,6 +6798,9 @@ static void collect_defs_node(Node* node, DefName** locals) {
     collect_defs_node(node->inc, locals);
     collect_defs_node(node->body, locals);
     collect_defs_node(node->args, locals);
+    // print の名前つき引数（step 151）は代入式の形で保持されている
+    // ため、利用者定義 print へ戻す場合に備えて対象も定義として拾う
+    collect_defs_node(node->named_args, locals);
     collect_defs_node(node->next, locals);
 }
 
