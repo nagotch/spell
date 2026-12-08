@@ -1163,6 +1163,20 @@ static Node* stmt() {
         expect_stmt_end("文");
         return node;
     } else if (consume("@")) {
+        if (token->kind == TK_SYMBOL && token->len == 1
+                && token->str[0] == '@'
+                && token->prev && token->str == token->prev->str + 1
+                && marker_end_follows(token->prev, token->next)) {
+            // 単独の @@ はトップレベルのマーカー専用（step 155）。
+            // それ以外の場所ではマーカーにならないことを明示する
+            // （Luna レビューでの指摘）
+            error_at(token_start(start), token_end(start),
+                     "`@@`マーカーはトップレベルにだけ書けます");
+            token = token->next;
+            Node* node = create_node(ND_BLOCK);
+            node->tok = start;
+            return node;
+        }
         if (consume("?")) {
             // `@? 条件` は while の糖衣（step 80）。`@ x` が「x 回／x の
             // 反復」の意味を持つため、条件ループには条件の印 `?` を足して
