@@ -2171,6 +2171,12 @@ static void undef_bind_target(UndefCtx* ctx, Node* t) {
         }
         return;
     }
+    // 対象位置の `_` は捨て葉で束縛にならない（コンパイラの
+    // collect_def_target と同じ扱い。step 156 の Luna レビュー裁定）
+    if ((t->kind == ND_LVAR || t->kind == ND_GVAR)
+            && t->name && t->len == 1 && t->name[0] == '_') {
+        return;
+    }
     undef_bind_var(ctx, t, false);
 }
 

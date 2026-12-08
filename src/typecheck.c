@@ -582,6 +582,11 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
 
 static Type* check_node(Node* node);
 static bool is_dict_class(Class* klass);
+// クラス実体の生成値か（定義はファイル後方。step 125 の所有判定）
+static bool gen_is_generation_expr(Node* e);
+// 一時値として所有できる値を作る式か（定義はファイル後方。
+// step 102 第3部の文の一時値ドロップと同じ判定）
+static bool temp_is_producer(Node* e);
 static Node* tc_slot_node(int off, Type* type, Token* tok);
 static Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
 static Type* elem_value_type(Type* elem);
@@ -6909,16 +6914,31 @@ static DefName* def_find_offset(DefName* list, int offset) {
     return NULL;
 }
 
-// 代入先になりうる場所に直接現れた変数を、定義として記録する
-static void collect_def_target(Node* target, DefName** locals) {
+// 複数代入・分解代入の対象位置に現れた `_` か（捨て葉の判定）。
+// 対象位置の `_` は経路によらず常に捨て葉で、定義として数えず
+// 書き込みもしない（step 156 の Luna レビュー裁定）。したがって
+// その後で `_` を読むと未定義変数エラーになる。単独代入の `_`
+// （`_ = 5`）は対象外で、従来どおり通常の変数として扱う
+static bool is_discard_target(Node* t) {
+    return t && (t->kind == ND_LVAR || t->kind == ND_GVAR)
+        && t->name && t->len == 1 && t->name[0] == '_';
+}
+
+// 代入先になりうる場所に直接現れた変数を、定義として記録する。
+// in_multi は複数代入・分解代入の対象として呼ばれた場合で、この
+// とき対象位置の `_` は捨て葉として定義に数えない
+static void collect_def_target(Node* target, DefName** locals, bool in_multi) {
     if (!target) {
         return;
     }
     // 分解代入の対象グループ（step 156）は葉まで再帰して拾う
     if (target->kind == ND_TGROUP) {
         for (Node* c = target->body; c; c = c->next) {
-            collect_def_target(c, locals);
+            collect_def_target(c, locals, in_multi);
         }
+        return;
+    }
+    if (in_multi && is_discard_target(target)) {
         return;
     }
     if (!target->name) {
@@ -6946,18 +6966,18 @@ static void collect_defs_node(Node* node, DefName** locals) {
         // 未定義変数への `x += 1` や `x++` が、対象への型記録と
         // 定義収集の両方で検査をすり抜けてしまう
         if (!node->from_opassign) {
-            collect_def_target(node->left_child, locals);
+            collect_def_target(node->left_child, locals, false);
         }
     } else if (node->kind == ND_MULTIASSIGN) {
         for (Node* t = node->body; t; t = t->next) {
-            collect_def_target(t, locals);
+            collect_def_target(t, locals, true);
         }
     } else if (node->kind == ND_FOR) {
-        collect_def_target(node->left_child, locals);
+        collect_def_target(node->left_child, locals, false);
     } else if (node->kind == ND_COMPREHENSION) {
         // 内包表記のループ変数は、そのスロットへの読み取りを定義
         // 済みとして扱うために拾う（step 95。照合はオフセット）
-        collect_def_target(node->left_child, locals);
+        collect_def_target(node->left_child, locals, false);
     } else if (node->kind == ND_ARROW_L || node->kind == ND_ARROW_R) {
         // 矢印は向きと型で代入先が決まる。収集の段階では判別できないが、
         // 代入先になりうる側は向きで決まっている（`A <- B` なら A、
@@ -6965,9 +6985,9 @@ static void collect_defs_node(Node* node, DefName** locals) {
         // （step 87: `q <- misspelled` のような値側の未定義変数が
         // 定義済み扱いになって検査をすり抜けていた）
         if (node->kind == ND_ARROW_L) {
-            collect_def_target(node->left_child, locals);
+            collect_def_target(node->left_child, locals, false);
         } else {
-            collect_def_target(node->right_child, locals);
+            collect_def_target(node->right_child, locals, false);
         }
     }
     collect_defs_node(node->left_child, locals);
@@ -9295,6 +9315,15 @@ static Type* check_multiassign_flat(Node* node) {
     Node** binds = calloc(n > 0 ? n : 1, sizeof(Node*));
     i = 0;
     for (Node* target = node->body; target; target = target->next, i++) {
+        // 対象位置の `_` は捨て葉（step 156 の Luna レビュー裁定）:
+        // 束縛を作らない。捨てた値の解放は annot_multiassign が
+        // 退避スロットをブロックの scope_drops へ登録して担う
+        // （所有の判定は要約解析の後でないと確定しないため、検査
+        // 時点では登録しない）
+        if (is_discard_target(target)) {
+            binds[i] = NULL;
+            continue;
+        }
         Node* slot = create_node(ND_LVAR);
         slot->offset = node->offset + i * 8;
         Node* a = create_node(ND_ASSIGN);
@@ -9328,6 +9357,9 @@ static Type* check_multiassign_flat(Node* node) {
         tail = &s->next;
     }
     for (i = 0; i < n; i++) {
+        if (!binds[i]) {
+            continue;
+        }
         *tail = binds[i];
         tail = &binds[i]->next;
     }
@@ -9381,8 +9413,7 @@ static void unpack_add_pre(UnpackCtx* u, Node* s) {
 static void unpack_add_bind(UnpackCtx* u, Node* target, Node* rhs) {
     // `_` は捨て専用の葉: 束縛を作らない（個数検査には数え済み。
     // 要素の取り出し自体に副作用は無いため、作らないことで足りる）
-    if ((target->kind == ND_LVAR || target->kind == ND_GVAR)
-            && target->name && target->len == 1 && target->name[0] == '_') {
+    if (is_discard_target(target)) {
         return;
     }
     Node* a = create_node(ND_ASSIGN);
@@ -11804,6 +11835,29 @@ typedef struct {
     int refs;
 } MultiOld;
 
+// 部分木の中に、オフセット off のローカルスロットの読み取りが
+// あるか（annot_multiassign の退避スロット消費判定用。ラムダ本体
+// の中は別フレームなので入らない）
+static bool multi_refs_offset(Node* n, int off) {
+    if (!n || n->kind == ND_LAMBDA) {
+        return false;
+    }
+    if (n->kind == ND_LVAR && n->offset == off) {
+        return true;
+    }
+    return multi_refs_offset(n->left_child, off)
+        || multi_refs_offset(n->right_child, off)
+        || multi_refs_offset(n->cond, off)
+        || multi_refs_offset(n->then, off)
+        || multi_refs_offset(n->els, off)
+        || multi_refs_offset(n->init, off)
+        || multi_refs_offset(n->inc, off)
+        || multi_refs_offset(n->body, off)
+        || multi_refs_offset(n->args, off)
+        || multi_refs_offset(n->named_args, off)
+        || multi_refs_offset(n->next, off);
+}
+
 // 複数代入ブロックの後段処理: 束縛コピーを所有の移転（ムーブ）に
 // 置き換えられる束縛を判定する。
 //  - 一時スロットが右辺の評価で作られたばかりの値を持つ場合は、
@@ -11878,7 +11932,7 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
     }
     for (int k = 0; k < nbind; k++) {
         Node* b = binds[k];
-        if (b->kind != ND_ASSIGN || k >= ntemp) {
+        if (b->kind != ND_ASSIGN) {
             continue;
         }
         Node* rhs = b->right_child;
@@ -11886,11 +11940,19 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
             continue;
         }
         Node* core = rhs->left_child;
-        if (!core || core->kind != ND_LVAR
-                || core->offset != block->offset + k * 8) {
+        if (!core || core->kind != ND_LVAR) {
             continue;
         }
-        Node* v = temps[k]->right_child;
+        // 対応する退避は、束縛の並び順ではなく右辺スロットの
+        // オフセットで引く（捨て葉 `_` の束縛が無いと、並び順では
+        // 対応がずれるため。step 156 の Luna レビュー裁定の修正）
+        int ti = (int)((core->offset - block->offset) / 8);
+        if (ti < 0 || ti >= ntemp || !temps[ti]
+                || !temps[ti]->left_child
+                || temps[ti]->left_child->offset != core->offset) {
+            continue;
+        }
+        Node* v = temps[ti]->right_child;
         if (!v) {
             continue;
         }
@@ -11967,6 +12029,48 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
                 break;
             }
         }
+    }
+    // 退避スロットに残った生成値の解放: 捨て葉 `_` へ捨てた値や、
+    // コピー束縛で消費された生成値は、退避スロットが所有したまま
+    // 残るため、ブロックの scope_drops へ登録して解放する（文の
+    // 一時値のドロップと同じ作法）。所有が移ったものは対象外で、
+    // 移転の判定は型で分かれる: 配列の束縛はコピー（スロットに
+    // 残る）かムーブ（移る）かだが、クラス実体の束縛は参照の
+    // 受け渡しで、受け手のホルダが所有を引き継ぐため、束縛から
+    // 参照された時点で移ったものとして扱う。スロットが所有して
+    // いない場所読み（別名）は生成値でないため対象外。所有の
+    // 判定（temp_is_producer）は要約解析の結果を使うため、この
+    // 後段でだけ行う
+    for (int j = 0; j < ntemp; j++) {
+        Node* tv = temps[j]->right_child;
+        if (!tv || !temps[j]->left_child
+                || temps[j]->left_child->kind != ND_LVAR
+                || !temp_is_producer(tv)) {
+            continue;
+        }
+        int off = temps[j]->left_child->offset;
+        bool referenced = false;
+        bool moved = false;
+        for (int k = 0; k < nbind; k++) {
+            if (multi_refs_offset(binds[k]->right_child, off)) {
+                referenced = true;
+                if (binds[k]->multi_move) {
+                    moved = true;
+                }
+            }
+        }
+        if (tv->type && tv->type->kind == TY_CLASS) {
+            if (referenced) {
+                continue;
+            }
+        } else if (moved) {
+            continue;
+        }
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = off;
+        dv->type = tv->type;
+        dv->next = block->scope_drops;
+        block->scope_drops = dv;
     }
     free(temps);
     free(binds);

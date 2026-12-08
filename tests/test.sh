@@ -707,6 +707,11 @@ def main():
     "def main() { (a, b) = 5; return 0; }|型\`int\`は分解できません"
     "def main() { (a, b) = \"xy\"; return 0; }|型\`str\`は分解できません"
     "def main() { a, b = 5; return 0; }|代入先と値の個数が一致しません（代入先2個、値1個）"
+    # step 156 (Luna レビュー裁定): 対象位置の `_` は経路によらず
+    # 常に捨て葉で、定義として数えない。後から読むと未定義エラー
+    "def main() { _, x = 1, 2; return _; }|変数\`_\`は定義されていません"
+    "def main() { p = (1, 2); (a, _) = p; return _; }|変数\`_\`は定義されていません"
+    "def main() { xs = [1, 2]; _, x = xs; return _; }|変数\`_\`は定義されていません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -1285,6 +1290,10 @@ one_io_test "def main() { m = [[1, 2], [3, 4]]; total = 0; old = [9, 9]; for i i
 one_runtime_error_test "def main() { a = 100; b = 200; a, b = [1, 2, 3]; print(a); return 0; }" "分解代入の個数が一致しません"
 one_runtime_error_test "def main() { a, b, c = [1, 2]; return 0; }" "分解代入の個数が一致しません"
 one_runtime_error_test "def main() { x, (y, z) = [9, 9], [5]; return 0; }" "分解代入の個数が一致しません"
+# step 156 (Luna レビュー裁定): `_` の繰り返しは正常系。単独代入で
+# 定義した `_` は通常の変数で、複数代入の捨て葉に上書きされない
+one_io_test "def main() { _, _ = 1, 2; p = (7, 8); (a, _) = p; print(a); return 0; }" "" "7\n"
+one_io_test "def main() { _ = 5; _, x = 1, 2; print(_); print(x); return 0; }" "" "5\n2\n"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
