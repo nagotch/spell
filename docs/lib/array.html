@@ -140,6 +140,7 @@
   <tr id="m-sum"><td><code>sum() -&gt; T</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。<strong>空の配列では結果は不定</strong></td></tr>
   <tr id="m-min"><td><code>min() -&gt; T / max() -&gt; T</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。<strong>空の配列では結果は不定</strong></td></tr>
   <tr id="m-count"><td><code>count(v: T) -&gt; int</code></td><td><code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する</td></tr>
+  <tr id="m-in"><td><code>__contains__(v: T) -&gt; bool</code></td><td><code>v</code> と等しい要素があるかどうか（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）</td></tr>
   <tr><td><code>sort_range(lo: int, hi: int)</code></td><td><code>sort</code> / <code>sorted</code> の内部補助。通常は直接使わない</td></tr>
 </table>

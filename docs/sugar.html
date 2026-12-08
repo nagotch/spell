@@ -745,11 +745,13 @@ he
   <tr><td><code>a and b</code></td><td><code>a &amp;&amp; b</code></td></tr>
   <tr><td><code>a or b</code></td><td><code>a || b</code></td></tr>
   <tr><td><code>not a</code></td><td><code>!a</code></td></tr>
+  <tr><td><code>x not in a</code></td><td><code>!(x in a)</code></td></tr>
 </table>
 <p>
   英字形は記号形の別表記で、意味も優先順位も完全に同じです（短絡評価を含み、混在もできます）。
   <code>not</code> は <code>!</code> と同じく単項の前置で強く結ぶため、<code>not a == b</code> は <code>(!a) == b</code> になります（Python の <code>not</code> とは優先順位が違います）。
   3語ともキーワードで、識別子としては使えません。
+  <code>not in</code> は所属判定 <code>in</code> の否定形を2語で書く形で、<code>not</code> の後ろに同じ行で <code>in</code> が続く場合だけ1つの演算子として読まれます。
 </p>
 
 <figure class="code">

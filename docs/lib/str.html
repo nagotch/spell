@@ -137,6 +137,7 @@
   <tr id="m-ends_with"><td><code>ends_with(t: str) -&gt; bool</code></td><td><code>t</code> で終わるかどうか</td></tr>
   <tr id="m-find"><td><code>find(t: str) -&gt; int</code></td><td><code>t</code> が最初に現れる位置。無ければ <code>-1</code>。空の <code>t</code> は 0</td></tr>
   <tr id="m-contains"><td><code>contains(t: str) -&gt; bool</code></td><td><code>t</code> を含むかどうか</td></tr>
+  <tr id="m-in"><td><code>__contains__(t: str) -&gt; bool</code></td><td><code>t</code> を部分文字列として含むかどうか（演算子 <code>t in s</code> の実体。<code>contains</code> と同じ）</td></tr>
   <tr id="m-split"><td><code>split(sep: str) -&gt; [str]</code></td><td><code>sep</code> で分割した配列。区切りが連続・端にある場合は空文字列が含まれる。<code>sep</code> が空文字列の場合は分割せず、自分だけからなる配列を返す</td></tr>
   <tr id="m-join"><td><code>join(a: [str]) -&gt; str</code></td><td>自分の文字列を区切りにして <code>[str]</code> の要素をつないだ文字列。<code>sep.join(a)</code> の形で使う</td></tr>
   <tr id="m-to_int"><td><code>to_int() -&gt; int</code></td><td>atoi 式の変換。先頭の空白（スペース・タブ・改行など）と符号を読み、数字が続く間だけ読む。数字以外で止まり、数字が無ければ 0</td></tr>

@@ -84,6 +84,13 @@
   "w": "contains contains(t: str) -> bool t を含むかどうか str"
  },
  {
+  "t": "str.in",
+  "u": "str.html#m-in",
+  "k": "メソッド",
+  "s": "t を部分文字列として含むかどうか（演算子 t in s の実体。contains と同じ）",
+  "w": "in __contains__(t: str) -> bool t を部分文字列として含むかどうか（演算子 t in s の実体。contains と同じ） str"
+ },
+ {
   "t": "str.split",
   "u": "str.html#m-split",
   "k": "メソッド",
@@ -308,6 +315,13 @@
   "w": "count count(v: T) -> int v と等しい要素の個数。等しさは要素型の == で判定する array<T>"
  },
  {
+  "t": "array<T>.in",
+  "u": "array.html#m-in",
+  "k": "メソッド",
+  "s": "v と等しい要素があるかどうか（演算子 v in a の実体）。等しさは要素型の == で判定する",
+  "w": "in __contains__(v: T) -> bool v と等しい要素があるかどうか（演算子 v in a の実体）。等しさは要素型の == で判定する array<T>"
+ },
+ {
   "t": "array<T>.rev",
   "u": "array.html#m-rev",
   "k": "メソッド",
@@ -341,6 +355,13 @@
   "k": "メソッド",
   "s": "キーの有無。読み取りで生えたキーも「有り」になる",
   "w": "has has(key: K) -> bool キーの有無。読み取りで生えたキーも「有り」になる Dict<K, V>"
+ },
+ {
+  "t": "Dict<K, V>.in",
+  "u": "dict.html#m-in",
+  "k": "メソッド",
+  "s": "キーの有無（演算子 k in d の実体。has と同じ）",
+  "w": "in __contains__(key: K) -> bool キーの有無（演算子 k in d の実体。has と同じ） Dict<K, V>"
  },
  {
   "t": "Dict<K, V>.keys",

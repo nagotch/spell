@@ -129,6 +129,7 @@
   <tr id="m-getitem"><td><code>d[k]</code></td><td>読み取り。キーが無ければ既定値を生やして返す（<code>__getitem__</code>）</td></tr>
   <tr id="m-setitem"><td><code>d[k] = v</code></td><td>書き込み。上書きしてもキーの挿入位置は変わらない（<code>__setitem__</code>）</td></tr>
   <tr id="m-has"><td><code>has(key: K) -&gt; bool</code></td><td>キーの有無。読み取りで生えたキーも「有り」になる</td></tr>
+  <tr id="m-in"><td><code>__contains__(key: K) -&gt; bool</code></td><td>キーの有無（演算子 <code>k in d</code> の実体。<code>has</code> と同じ）</td></tr>
   <tr id="m-keys"><td><code>keys() -&gt; [K]</code></td><td>挿入順のキー配列のコピー</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>エントリ数（プロパティとして <code>d.len</code> と書く）</td></tr>
 </table>

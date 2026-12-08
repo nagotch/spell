@@ -76,6 +76,8 @@ PAGES = [
             ("ends_with(t: str) -> bool", "<code>t</code> で終わるかどうか", "ends_with"),
             ("find(t: str) -> int", "<code>t</code> が最初に現れる位置。無ければ <code>-1</code>。空の <code>t</code> は 0", "find"),
             ("contains(t: str) -> bool", "<code>t</code> を含むかどうか", "contains"),
+            ("__contains__(t: str) -> bool", "<code>t</code> を部分文字列として含むかどうか"
+             "（演算子 <code>t in s</code> の実体。<code>contains</code> と同じ）", "in"),
             ("split(sep: str) -> [str]", "<code>sep</code> で分割した配列。区切りが連続・端にある場合は"
              "空文字列が含まれる。<code>sep</code> が空文字列の場合は分割せず、自分だけからなる配列を返す", "split"),
             ("join(a: [str]) -> str", "自分の文字列を区切りにして <code>[str]</code> の要素をつないだ文字列。"
@@ -274,6 +276,8 @@ PAGES = [
             ("min() -> T / max() -> T", "最小・最大の要素。要素型に <code>__lt__</code> が必要。"
              "<strong>空の配列では結果は不定</strong>", "min"),
             ("count(v: T) -> int", "<code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する", "count"),
+            ("__contains__(v: T) -> bool", "<code>v</code> と等しい要素があるかどうか"
+             "（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する", "in"),
             ("rev", "逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）", "rev"),
             ("sort_range(lo: int, hi: int)", "<code>sort</code> / <code>sorted</code> の内部補助。通常は直接使わない"),
         ]),
@@ -379,6 +383,7 @@ PAGES = [
             ("d[k]", "読み取り。キーが無ければ既定値を生やして返す（<code>__getitem__</code>）", "getitem"),
             ("d[k] = v", "書き込み。上書きしてもキーの挿入位置は変わらない（<code>__setitem__</code>）", "setitem"),
             ("has(key: K) -> bool", "キーの有無。読み取りで生えたキーも「有り」になる", "has"),
+            ("__contains__(key: K) -> bool", "キーの有無（演算子 <code>k in d</code> の実体。<code>has</code> と同じ）", "in"),
             ("keys() -> [K]", "挿入順のキー配列のコピー", "keys"),
             ("len", "エントリ数（プロパティとして <code>d.len</code> と書く）", "len"),
         ]),

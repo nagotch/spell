@@ -682,6 +682,13 @@ def main():
     "def main() { print(1, sep=5); return 0; }|には\`str\`が必要ですが"
     "def main() { << 1 sep=\"\" 2; return 0; }|オプションの後に値は書けません"
     "def main() { print(1, sep=\"\", 2); return 0; }|名前つき引数の後に位置引数は書けません"
+    # step 152: `in` の右辺に `__contains__` が解決できない型は
+    # コンパイルエラー。要素型の不一致と型不明の容器も同様
+    "def main() { print(1 in 2); return 0; }|に\`__contains__\`は定義されていません"
+    "def main() { print(\"a\" in [1, 2]); return 0; }|メソッド\`__contains__\`の引数には\`int\`が必要ですが"
+    "def f(a) -> bool { return 1 in a; } def main() { return 0; }|型が分からない値に演算子\`in\`は使えません"
+    "def main() { print(1 in INF); return 0; }|型の値に演算子\`in\`は使えません"
+    "class NC { x: int; def __init__(self) { self.x = 1; } } def main() { print(1 in NC()); return 0; }|に\`__contains__\`は定義されていません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -881,7 +888,10 @@ one_io_test "def main() { s = \"hi\"; << s 5; << 5 s; return 0; }" "" "hi 5\n5 h
 one_io_test "def main() { << [1, 2, 3] true INF; return 0; }" "" "1 2 3 true inf\n"
 one_io_test "def main() { a = 3; << a \"ok\"; << a + 1 \"x\" 9; return 0; }" "" "3 ok\n4 x 9\n"
 one_io_test "def main() { a = 3; b = true; << a !b; return 0; }" "" "3 false\n"
-one_io_test "def main() { a = 1; << a in; return 0; }" "5" "1 5\n"
+# step 152: `in` が所属判定の演算子になったため、値の後に「入力の
+# in」を続ける形（旧 `<< a in`）は右辺のない形としてエラーになる。
+# 入力の in を << の値として使う意図は、先頭に置く形で固定する
+one_io_test "def main() { a = 1; << in a; return 0; }" "5" "5 1\n"
 # step 151: print / << の sep・end オプション。sep で値をつなぎ、
 # end で末尾（既定は改行）を差し替える。print も複数値を取れる
 one_io_test "def main() { << 1 2 3 sep=\"\"; return 0; }" "" "123\n"
@@ -907,6 +917,22 @@ one_io_test "n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { 
 # 代入式の位置引数として渡る（後に位置引数が続く形も含む）
 one_io_test "def print(s: str) -> void { put s; } def print(a: int, b: int) -> void { put a, b; } def main() { x = 0; print(x = 5, 1); put x; return 0; }" "" "5 1\n5\n"
 one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
+# step 152: 所属判定 `in` / `not in`。`x in a` は `a.__contains__(x)`
+# への展開で、配列（== の線形走査）・文字列（部分文字列）・Dict
+# （キーの有無）に効く。利用者クラスの `__contains__` にも効く
+one_io_test "def main() { print(3 in [1, 2, 3]); print(9 in [1, 2, 3]); print(\"b\" in [\"a\", \"b\"]); print(frac(1, 2) in [frac(1, 3), frac(2, 4)]); print(3 not in [1, 2, 3]); print(9 not in [1, 2, 3]); return 0; }" "" "true\nfalse\ntrue\ntrue\nfalse\ntrue\n"
+one_io_test "def main() { print(\"bc\" in \"abcd\"); print(\"bd\" in \"abcd\"); print(\"\" in \"abc\"); print(\"bd\" not in \"abcd\"); print(\"bc\" not in \"abcd\"); return 0; }" "" "true\nfalse\ntrue\ntrue\nfalse\n"
+one_io_test "def main() { d = Dict<str, int>(zero_int); d[\"x\"] = 5; print(\"x\" in d); print(\"y\" in d); print(\"y\" not in d); e = Dict<int, str>(zero_str); e[7] = \"a\"; print(7 in e); print(8 in e); print(8 not in e); return 0; }" "" "true\nfalse\ntrue\ntrue\nfalse\ntrue\n"
+one_io_test "class Bag { items: [int]; def __init__(self, items: [int]) { self.items = items; } def __contains__(self, v: int) -> bool { return v * 2 in self.items; } } def main() { b = Bag([2, 4, 6]); print(2 in b); print(5 in b); print(5 not in b); return 0; }" "" "true\nfalse\ntrue\n"
+one_io_test "def fro(ro a: [int], v: int) -> bool { return v in a; } def main() { a = [1, 2, 3]; print(fro(a, 2)); print(fro(a, 9)); return 0; }" "" "true\nfalse\n"
+# step 152: 評価はメソッド呼び出しの作法どおり「容器→値」の順で
+# 各1回（__contains__ への展開のため。この順序を仕様として固定）
+one_io_test "n = 0; def cv() -> int { print(\"v\"); n = n + 1; return 2; } def cc() -> [int] { print(\"c\"); n = n + 10; return [1, 2]; } def main() { r = cv() in cc(); print(r); print(n); return 0; }" "" "c\nv\ntrue\n11\n"
+# step 152: 連鎖は `==` と同じ段の中で効く（Python と同じく各辺が
+# 隣同士の比較になる）。`<` の段とは混ざらない（既存の `==` と
+# `<` の関係と同じ）
+one_io_test "def main() { print(1 in [1, 2] in [[1, 2], [3]]); print(1 + 1 == 2 in [2]); print(5 not in [1, 2] in [[1, 2]]); return 0; }" "" "true\ntrue\ntrue\n"
+one_io_test "def main() { print(INF in [INF, 1]); ia: [inf] = [1, INF]; print(1 in ia); print(5 in ia); print([1, 2] in [[1, 2], [3]]); print(true in [true, false]); return 0; }" "" "true\ntrue\nfalse\ntrue\ntrue\n"
 one_io_test "def main() { print(INF); print(-INF); print(5); return 0; }" "" "inf\n-inf\n5\n"
 one_io_test "def main() { x: inf = 42; print(f\"v={x} w={INF}\"); return 0; }" "" "v=42 w=inf\n"
 one_io_test "def main() { put INF, 3; return 0; }" "" "inf 3\n"
