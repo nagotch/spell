@@ -898,6 +898,10 @@ one_io_test "def main() { print([1, 2, 3], end=\"\"); << \"|\"; print(INF, frac(
 one_io_test "def f() -> int { print(\"f\"); return 1; } def h() -> str { print(\"h\"); return \"-\"; } def main() { print(f(), 2, sep=h()); return 0; }" "" "f\nh\n1-2\n"
 one_io_test "def f() -> int { print(\"f\"); return 1; } def h() -> str { print(\"h\"); return \"-\"; } def main() { << f() 2 sep=h(); return 0; }" "" "f\nh\n1-2\n"
 one_io_test "def f() -> int { print(\"f\"); return 1; } def h1() -> str { print(\"h1\"); return \"-\"; } def h2() -> str { print(\"h2\"); return \"!\"; } def main() { print(f(), 2, end=h2(), sep=h1()); print(\"\"); return 0; }" "" "f\nh2\nh1\n1-2!\n"
+# step 151 修正の既知の差: 値の文字列化（__str__）は引数式の評価の
+# 段階で起きるため、その副作用は sep・end の式より先に起きる
+# （CPython では変換は出力時。この順序を仕様として固定する）
+one_io_test "class V { def __str__(self) -> str { print_str(\"S\"); return \"V\"; } } def h() -> str { print_str(\"H\"); return \"-\"; } def main() { print(V(), 2, sep=h()); return 0; }" "" "SHV-2\n"
 one_io_test "n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { n = n + 10; return \"/\"; } def main() { print(cnt(), cnt(), sep=cs(), end=cs()); print(\"\"); print(n); return 0; }" "" "1/2/\n22\n"
 # step 151 修正: 利用者定義 print では、名前つき引数の形は従来どおり
 # 代入式の位置引数として渡る（後に位置引数が続く形も含む）
