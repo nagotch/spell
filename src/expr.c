@@ -48,6 +48,55 @@ static Node* parse_args() {
     return result;
 }
 
+// print 呼び出し専用の引数リスト（step 151）。位置引数の後に
+// `名前=式` の名前つき引数（sep / end）を書ける。名前つき引数の
+// 形（識別子の直後に単独の `=` が続く並び）は通常の代入式として
+// 読み、ND_ASSIGN のまま node->named_args へ繋ぐ。解釈は型検査が
+// 行う: 組み込み print では sep / end オプション、利用者定義の
+// print では代入式の位置引数へ戻す。名前つき引数の後に位置引数が
+// 続く形は、parse の段階では組み込み print か判別できないため
+// エラーにせず、並び順を保ったまま名前つき引数の列へ繋ぐ
+// （組み込み print では型検査がエラーにする。利用者定義の print
+// では全て位置引数として従来どおり読める）
+static Node* parse_print_args(Node* node) {
+    expr_depth++;
+    Node* result;
+    if (consume(")")) {
+        result = NULL;
+    } else {
+        Node head;
+        head.next = NULL;
+        Node* cur = &head;
+        Node nhead;
+        nhead.next = NULL;
+        Node* ncur = &nhead;
+        bool seen_named = false;
+        bool saved = suppress_multi;
+        suppress_multi = true;
+        do {
+            if (token->kind == TK_IDENT && token->next
+                    && token->next->kind == TK_SYMBOL && token->next->len == 1
+                    && token->next->str[0] == '=') {
+                seen_named = true;
+                ncur->next = expr();
+                ncur = ncur->next;
+            } else if (seen_named) {
+                ncur->next = expr();
+                ncur = ncur->next;
+            } else {
+                cur->next = expr();
+                cur = cur->next;
+            }
+        } while (consume(","));
+        suppress_multi = saved;
+        expect(")");
+        result = head.next;
+        node->named_args = nhead.next;
+    }
+    expr_depth--;
+    return result;
+}
+
 // `>>` 文の代入対象を1つ読む。対象の解析中はカンマ区切りの複数代入
 // （a, b = ...）と誤認しないよう suppress_multi を立てる。対象の形は
 // 単独形の `>>` と同じ（識別子・添字・メンバー）で、束縛まで行う
@@ -551,7 +600,12 @@ static Node* primary() {
         node->name = ident_token->str;
         node->len = ident_token->len;
         node->tok = ident_token;
-        node->args = parse_args();
+        // print だけは名前つき引数（sep / end、step 151）を読み分ける
+        if (ident_token->len == 5 && !memcmp(ident_token->str, "print", 5)) {
+            node->args = parse_print_args(node);
+        } else {
+            node->args = parse_args();
+        }
         reserve_minmax_slots(node);
     } else if (ident_token) {
         node = create_ident_node(ident_token);

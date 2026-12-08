@@ -291,7 +291,7 @@ error_tests=(
     "def main() { s = \"abc\"; s[0] = 65; return 0; }|クラス\`str\`のメソッド\`__setitem__\`の引数には\`str\`が必要ですが、\`int\`が指定されています"
     "class Q { x: int; } def main() { print(Q()); return 0; }|型の値は print できません"
     "def main() { x = int(42); return 0; }|はクラスではありません"
-    "def main() { print(1, 2); return 0; }|引数は1個ですが、2個が指定されています"
+    "def main() { eprint(1, 2); return 0; }|引数は1個ですが、2個が指定されています"
     "class P<T> { a: T; } def main() { p = P(); return 0; }|型引数を推論できません"
     "class P<A, B, C, D, E> { x: int; } def main() { return 0; }|型パラメータは4個までですが、5個が指定されています"
     "class P<A, B> { x: A; y: B; def __init__(self, x: A, y: B) { self.x = x; self.y = y; } } def main() { p: P<int> = P(1, 2); return 0; }|型引数は2個ですが、1個が指定されています"
@@ -674,6 +674,14 @@ def main():
     "def main() { <<; return 0; }|数値が必要ですが"
     "def main() { a = 1; << a return 0; }|改行が必要ですが"
     "def main() { b = 4; print(b \"end\"); return 0; }|文字列が見つかりました"
+    # step 151: sep / end オプションの誤りはコンパイルエラー
+    "def main() { << 1 sep=1; return 0; }|には\`str\`が必要ですが"
+    "def main() { << 1 sep=\"\" sep=\"-\"; return 0; }|が2回指定されています"
+    "def main() { << 1 foo=\"\"; return 0; }|使える名前つき引数は\`sep\`と\`end\`だけですが"
+    "def main() { print(1, foo=\"\"); return 0; }|使える名前つき引数は\`sep\`と\`end\`だけですが"
+    "def main() { print(1, sep=5); return 0; }|には\`str\`が必要ですが"
+    "def main() { << 1 sep=\"\" 2; return 0; }|オプションの後に値は書けません"
+    "def main() { print(1, sep=\"\", 2); return 0; }|名前つき引数の後に位置引数は書けません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -874,6 +882,26 @@ one_io_test "def main() { << [1, 2, 3] true INF; return 0; }" "" "1 2 3 true inf
 one_io_test "def main() { a = 3; << a \"ok\"; << a + 1 \"x\" 9; return 0; }" "" "3 ok\n4 x 9\n"
 one_io_test "def main() { a = 3; b = true; << a !b; return 0; }" "" "3 false\n"
 one_io_test "def main() { a = 1; << a in; return 0; }" "5" "1 5\n"
+# step 151: print / << の sep・end オプション。sep で値をつなぎ、
+# end で末尾（既定は改行）を差し替える。print も複数値を取れる
+one_io_test "def main() { << 1 2 3 sep=\"\"; return 0; }" "" "123\n"
+one_io_test "def main() { << 1 2 3 sep=\"-\"; return 0; }" "" "1-2-3\n"
+one_io_test "def main() { << 1 2 end=\"\"; << 3; return 0; }" "" "1 23\n"
+one_io_test "def main() { << 1 2 sep=\"\" end=\"\"; << 9; return 0; }" "" "129\n"
+one_io_test "def main() { print(1, 2); return 0; }" "" "1 2\n"
+one_io_test "def main() { print(1, 2, sep=\"-\", end=\"\"); print(9); return 0; }" "" "1-29\n"
+one_io_test "def main() { print(\"x\", end=\"\"); print(9); return 0; }" "" "x9\n"
+one_io_test "def main() { sep = 7; << 1 sep; end = 8; << 1 end; return 0; }" "" "1 7\n1 8\n"
+one_io_test "def main() { print([1, 2, 3], end=\"\"); << \"|\"; print(INF, frac(1, 2), sep=\"/\"); return 0; }" "" "1 2 3|\ninf/1/2\n"
+# step 151 修正: 引数式の評価はソース順（値→sep・end の書かれた順）
+# で全て終わってから出力が始まる。各式の評価は1回ずつ
+one_io_test "def f() -> int { print(\"f\"); return 1; } def h() -> str { print(\"h\"); return \"-\"; } def main() { print(f(), 2, sep=h()); return 0; }" "" "f\nh\n1-2\n"
+one_io_test "def f() -> int { print(\"f\"); return 1; } def h() -> str { print(\"h\"); return \"-\"; } def main() { << f() 2 sep=h(); return 0; }" "" "f\nh\n1-2\n"
+one_io_test "def f() -> int { print(\"f\"); return 1; } def h1() -> str { print(\"h1\"); return \"-\"; } def h2() -> str { print(\"h2\"); return \"!\"; } def main() { print(f(), 2, end=h2(), sep=h1()); print(\"\"); return 0; }" "" "f\nh2\nh1\n1-2!\n"
+one_io_test "n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { n = n + 10; return \"/\"; } def main() { print(cnt(), cnt(), sep=cs(), end=cs()); print(\"\"); print(n); return 0; }" "" "1/2/\n22\n"
+# step 151 修正: 利用者定義 print では、名前つき引数の形は従来どおり
+# 代入式の位置引数として渡る（後に位置引数が続く形も含む）
+one_io_test "def print(s: str) -> void { put s; } def print(a: int, b: int) -> void { put a, b; } def main() { x = 0; print(x = 5, 1); put x; return 0; }" "" "5 1\n5\n"
 one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
 one_io_test "def main() { print(INF); print(-INF); print(5); return 0; }" "" "inf\n-inf\n5\n"
 one_io_test "def main() { x: inf = 42; print(f\"v={x} w={INF}\"); return 0; }" "" "v=42 w=inf\n"

@@ -732,6 +732,14 @@ static bool expr_can_start(Token* t) {
     return false;
 }
 
+// そのトークンが print のオプション（`名前=式`、step 151）の開始か。
+// 識別子の直後に単独の `=` が続く並びだけが対象（`==` は含まない）。
+// `<<` の継続パースと print の引数リスト（expr.c）で判定を揃える
+static bool print_option_ahead(Token* t) {
+    return t->kind == TK_IDENT && t->next && t->next->kind == TK_SYMBOL
+        && t->next->len == 1 && t->next->str[0] == '=';
+}
+
 // 個数形の「下ごしらえ」リテラル: 深さ depth の入れ子配列リテラル
 // （要素は全て1つだけで、最深部が葉の値）。`[このリテラル] * 個数`
 // の形で使うと、目的の次元の型を持つ長さ1の雛形になる。雛形の
@@ -1179,7 +1187,10 @@ static Node* stmt() {
     } else if (consume("<<")) {
         // 出力の省略形: << 式（print と同じ）。step 146: 同じ行に式を
         // 続けると、空白区切りで複数の値を出力する
-        // （print(f"{a} {b}") と同じ出力）
+        // （print(f"{a} {b}") と同じ出力）。step 151: 値の後に
+        // `sep=式` / `end=式` のオプション（print の名前つき引数と
+        // 同じ形）を書ける。オプションがある場合は値を個別の引数
+        // として残し、解釈は型検査に任せる
         Node* node = create_node(ND_FUNCALL);
         node->name = "print";
         node->len = 5;
@@ -1188,31 +1199,64 @@ static Node* stmt() {
         // 値を読み終えた後、同じ行に式を開始できるトークンがあれば
         // 次の値として読む（区切りは貪欲な式パースで決まるため、
         // `<< a + b` は従来どおり1つの式）。改行が文の終端になる
-        Node* parts = NULL;
-        Node** ptail = &parts;
-        *ptail = first;
-        ptail = &first->next;
+        Node* values = NULL;
+        Node** vtail = &values;
+        *vtail = first;
+        vtail = &first->next;
         int nvalues = 1;
-        while (token->prev && token->line == token->prev->line && expr_can_start(token)) {
-            Node* sp = make_space_str_literal(start);
-            *ptail = sp;
-            ptail = &sp->next;
+        Node* named = NULL;
+        Node** ntail = &named;
+        bool seen_named = false;
+        while (token->prev && token->line == token->prev->line
+                && (expr_can_start(token) || print_option_ahead(token))) {
+            if (print_option_ahead(token)) {
+                // オプションは通常の代入式として読み、ND_ASSIGN の
+                // まま名前つき引数の列へ繋ぐ（解釈は型検査）
+                Node* na = expr();
+                *ntail = na;
+                ntail = &na->next;
+                seen_named = true;
+                continue;
+            }
+            if (seen_named) {
+                error_at(token_start(token), token_end(token),
+                         "オプションの後に値は書けません");
+            }
             Node* v = expr();
-            *ptail = v;
-            ptail = &v->next;
+            *vtail = v;
+            vtail = &v->next;
             nvalues++;
         }
-        if (nvalues == 1) {
-            // 値が1つだけなら従来と全く同じノード形にする
-            node->args = first;
+        if (!named) {
+            if (nvalues == 1) {
+                // 値が1つだけなら従来と全く同じノード形にする
+                node->args = first;
+            } else {
+                // 複数値のときだけ f 文字列相当の形（ND_FSTR）にする。
+                // 部品は 値・" "・値・… の並びで、文字列化は f 文字列の
+                // 埋め込みと同じ規則（check_fstr）に委ねられる
+                Node* parts = NULL;
+                Node** ptail = &parts;
+                for (Node* v = values; v;) {
+                    Node* nx = v->next;
+                    v->next = NULL;
+                    if (ptail != &parts) {
+                        Node* sp = make_space_str_literal(start);
+                        *ptail = sp;
+                        ptail = &sp->next;
+                    }
+                    *ptail = v;
+                    ptail = &v->next;
+                    v = nx;
+                }
+                Node* fstr = create_node(ND_FSTR);
+                fstr->tok = start;
+                fstr->args = parts;
+                node->args = fstr;
+            }
         } else {
-            // 複数値のときだけ f 文字列相当の形（ND_FSTR）にする。
-            // 部品は 値・" "・値・… の並びで、文字列化は f 文字列の
-            // 埋め込みと同じ規則（check_fstr）に委ねられる
-            Node* fstr = create_node(ND_FSTR);
-            fstr->tok = start;
-            fstr->args = parts;
-            node->args = fstr;
+            node->args = values;
+            node->named_args = named;
         }
         expect_stmt_end("文");
         return node;

@@ -1850,6 +1850,24 @@ typedef struct {
 static UndefUse* undef_uses;
 static long undef_use_count;
 static long undef_use_cap;
+// print の名前つき引数（step 151）の対象を束縛として扱うか。
+// 利用者定義の print がある場合、名前つき引数は代入式の位置引数
+// へ戻されるため対象も束縛になる。組み込み print の場合は
+// オプション名にすぎず、対象は束縛でも読みでもない
+static bool undef_print_shadowed;
+
+// 名前つき引数の列の要素が、名前つき引数の形（対象が素の変数な
+// 代入式）かどうか。parse は名前つき引数の後に置かれた位置引数も
+// 並び順を保って同じ列へ繋ぐため、形で見分ける（型検査側の
+// print_named_shape と同じ判定）
+static bool undef_named_shape(Node* na) {
+    if (!na || na->kind != ND_ASSIGN || !na->left_child) {
+        return false;
+    }
+    return na->left_child->kind == ND_LVAR
+        || na->left_child->kind == ND_GVAR
+        || na->left_child->kind == ND_CAPVAR;
+}
 
 typedef struct UndefCtx UndefCtx;
 struct UndefCtx {
@@ -2180,6 +2198,23 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
     undef_collect_chain(n->inc, ctx);
     undef_collect_chain(n->body, ctx);
     undef_collect_chain(n->args, ctx);
+    // print の名前つき引数（step 151）: 組み込み print では値だけを
+    // たどる（対象は束縛ではない）。利用者定義の print がある場合は
+    // 代入式そのものとしてたどる。名前つき引数の形でない要素
+    // （後に置かれた位置引数）は式そのものとしてたどる
+    if (n->named_args) {
+        if (undef_print_shadowed) {
+            undef_collect_chain(n->named_args, ctx);
+        } else {
+            for (Node* na = n->named_args; na; na = na->next) {
+                if (undef_named_shape(na)) {
+                    undef_collect_chain(na->right_child, ctx);
+                } else {
+                    undef_collect_node(na, ctx);
+                }
+            }
+        }
+    }
     undef_depth--;
 }
 
@@ -2333,6 +2368,22 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
     undef_judge_chain(n->inc, ctx);
     undef_judge_chain(n->body, ctx);
     undef_judge_chain(n->args, ctx);
+    // print の名前つき引数（step 151）: collect 側と同じ方針で、
+    // 組み込み print では値の読みだけを数える。名前つき引数の形
+    // でない要素（後に置かれた位置引数）は式そのものとして判定する
+    if (n->named_args) {
+        if (undef_print_shadowed) {
+            undef_judge_chain(n->named_args, ctx);
+        } else {
+            for (Node* na = n->named_args; na; na = na->next) {
+                if (undef_named_shape(na)) {
+                    undef_judge_chain(na->right_child, ctx);
+                } else {
+                    undef_judge_node(na, ctx);
+                }
+            }
+        }
+    }
     undef_depth--;
 }
 
@@ -2353,6 +2404,18 @@ static void undef_analyze(Function* user_prog, const char* text) {
     undef_gname_count = 0;
     undef_depth = 0;
     unused_binds = NULL;
+    undef_print_shadowed = false;
+    for (Function* f = user_prog; f; f = f->next) {
+        if (f->name && f->len == 5 && !memcmp(f->name, "print", 5)) {
+            undef_print_shadowed = true;
+        }
+    }
+    // 型検査側（check_funcall）のシャドウ判定と条件を揃える:
+    // 関数だけでなく、クラス `print` の定義でも組み込み print は
+    // シャドウされる
+    if (find_class("print", 5)) {
+        undef_print_shadowed = true;
+    }
     // 引数名の控え（捕捉の照合用）。定義位置への意味トークンも
     // 集まるが、この子プロセスでは使わない
     sem_collect_defs(user_prog);

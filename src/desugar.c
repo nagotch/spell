@@ -14,6 +14,7 @@ static Node* desugar_node(Node* node) {
     node->body = desugar_node(node->body);
     node->next = desugar_node(node->next);
     node->args = desugar_node(node->args);
+    node->named_args = desugar_node(node->named_args);
 
     if (node->kind == ND_OPASSIGN) {
         Node* combined = create_node(ND_BINOP);
