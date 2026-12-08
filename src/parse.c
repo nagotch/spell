@@ -704,6 +704,27 @@ static Node* make_space_str_literal(Token* tok) {
     return node;
 }
 
+// 固定文字列のリテラルノード（make_space_str_literal の汎用版）。
+// 文頭の `Y` / `N` 糖衣（step 154）が "Yes" / "No" を作るために使う
+static Node* make_fixed_str_literal(Token* tok, const char* text, int len) {
+    Token* fake = calloc(1, sizeof(Token));
+    fake->kind = TK_STR;
+    fake->str = (char*)text;
+    fake->len = len;
+    fake->line = tok->line;
+    fake->next = token;
+    token = fake;
+    Node* chars = char_array();
+    chars->tok = tok;
+    Node* node = create_node(ND_FUNCALL);
+    node->name = "str";
+    node->len = 3;
+    node->tok = tok;
+    node->args = chars;
+    node->lit_id = chars->lit_id;
+    return node;
+}
+
 // そのトークンから式が始められるか（step 146）。`<<` の複数値形で、
 // 1つの値を読み終えた後に「同じ行の次の値が続くか」の判定に使う。
 // 文のキーワード（return / if / else 等）は式を始められないため、
@@ -1281,6 +1302,28 @@ static Node* stmt() {
         node->len = 8;
         node->tok = start;
         node->args = expr();
+        expect_stmt_end("文");
+        return node;
+    } else if (token->kind == TK_IDENT && token->len == 1
+               && (token->str[0] == 'Y' || token->str[0] == 'N')
+               && (token->next->kind == TK_EOF
+                   || (token->next->kind == TK_SYMBOL && token->next->len == 1
+                       && (token->next->str[0] == ';' || token->next->str[0] == '}'))
+                   || token->next->line > token->line)) {
+        // 文頭の単独の `Y` / `N` は Yes / No 出力の糖衣（step 154）。
+        // 直後が文の終わり（`;`・改行・`}`・ファイル末尾）の場合だけ
+        // が対象で、`<< "Yes"` / `<< "No"` と全く同じノード（print
+        // への文字列リテラル渡し）を作る。それ以外（`Y = 5`、`<< Y`、
+        // `Y[0]`、`f(Y)`、`Y + 1` 等）は従来どおり変数として扱う。
+        // 変数 `Y` / `N` を単独の文として書く形だけは、この糖衣が
+        // 変数より優先される
+        bool yes = token->str[0] == 'Y';
+        token = token->next;
+        Node* node = create_node(ND_FUNCALL);
+        node->name = "print";
+        node->len = 5;
+        node->tok = start;
+        node->args = make_fixed_str_literal(start, yes ? "Yes" : "No", yes ? 3 : 2);
         expect_stmt_end("文");
         return node;
     } else if (token->kind == TK_IDENT && token->next->kind == TK_SYMBOL && token->next->len == 1 && token->next->str[0] == '-'

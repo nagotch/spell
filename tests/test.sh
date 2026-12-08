@@ -906,6 +906,14 @@ one_io_test "n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { 
 # step 151 修正: 利用者定義 print では、名前つき引数の形は従来どおり
 # 代入式の位置引数として渡る（後に位置引数が続く形も含む）
 one_io_test "def print(s: str) -> void { put s; } def print(a: int, b: int) -> void { put a, b; } def main() { x = 0; print(x = 5, 1); put x; return 0; }" "" "5 1\n5\n"
+# step 154: 文頭の単独の Y / N は Yes / No 出力の糖衣（<< "Yes" /
+# << "No" と等価）。直後が文の終わりの場合だけが対象で、それ以外
+# の位置では従来どおり変数として扱われる
+one_io_test "def main() { Y; return 0; }" "" "Yes\n"
+one_io_test "def main() { N; return 0; }" "" "No\n"
+one_io_test "def main() { c = 1; if c: Y; if c == 0: N; else: Y; return 0; }" "" "Yes\nYes\n"
+one_io_test "def main() { c = 0; if c { Y; } else { N; } return 0; }" "" "No\n"
+one_io_test "def main() { Y = 5; << Y; N = 3; << N + 1; << Y * N; return 0; }" "" "5\n4\n15\n"
 one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
 one_io_test "def main() { print(INF); print(-INF); print(5); return 0; }" "" "inf\n-inf\n5\n"
 one_io_test "def main() { x: inf = 42; print(f\"v={x} w={INF}\"); return 0; }" "" "v=42 w=inf\n"
