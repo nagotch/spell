@@ -893,6 +893,15 @@ one_io_test "def main() { print(1, 2, sep=\"-\", end=\"\"); print(9); return 0; 
 one_io_test "def main() { print(\"x\", end=\"\"); print(9); return 0; }" "" "x9\n"
 one_io_test "def main() { sep = 7; << 1 sep; end = 8; << 1 end; return 0; }" "" "1 7\n1 8\n"
 one_io_test "def main() { print([1, 2, 3], end=\"\"); << \"|\"; print(INF, frac(1, 2), sep=\"/\"); return 0; }" "" "1 2 3|\ninf/1/2\n"
+# step 151 修正: 引数式の評価はソース順（値→sep・end の書かれた順）
+# で全て終わってから出力が始まる。各式の評価は1回ずつ
+one_io_test "def f() -> int { print(\"f\"); return 1; } def h() -> str { print(\"h\"); return \"-\"; } def main() { print(f(), 2, sep=h()); return 0; }" "" "f\nh\n1-2\n"
+one_io_test "def f() -> int { print(\"f\"); return 1; } def h() -> str { print(\"h\"); return \"-\"; } def main() { << f() 2 sep=h(); return 0; }" "" "f\nh\n1-2\n"
+one_io_test "def f() -> int { print(\"f\"); return 1; } def h1() -> str { print(\"h1\"); return \"-\"; } def h2() -> str { print(\"h2\"); return \"!\"; } def main() { print(f(), 2, end=h2(), sep=h1()); print(\"\"); return 0; }" "" "f\nh2\nh1\n1-2!\n"
+one_io_test "n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { n = n + 10; return \"/\"; } def main() { print(cnt(), cnt(), sep=cs(), end=cs()); print(\"\"); print(n); return 0; }" "" "1/2/\n22\n"
+# step 151 修正: 利用者定義 print では、名前つき引数の形は従来どおり
+# 代入式の位置引数として渡る（後に位置引数が続く形も含む）
+one_io_test "def print(s: str) -> void { put s; } def print(a: int, b: int) -> void { put a, b; } def main() { x = 0; print(x = 5, 1); put x; return 0; }" "" "5 1\n5\n"
 one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
 one_io_test "def main() { print(INF); print(-INF); print(5); return 0; }" "" "inf\n-inf\n5\n"
 one_io_test "def main() { x: inf = 42; print(f\"v={x} w={INF}\"); return 0; }" "" "v=42 w=inf\n"

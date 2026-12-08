@@ -53,8 +53,11 @@ static Node* parse_args() {
 // 形（識別子の直後に単独の `=` が続く並び）は通常の代入式として
 // 読み、ND_ASSIGN のまま node->named_args へ繋ぐ。解釈は型検査が
 // 行う: 組み込み print では sep / end オプション、利用者定義の
-// print では代入式の位置引数へ戻す。名前つき引数の後に位置引数は
-// 書けない（Python の print と同じ並び）
+// print では代入式の位置引数へ戻す。名前つき引数の後に位置引数が
+// 続く形は、parse の段階では組み込み print か判別できないため
+// エラーにせず、並び順を保ったまま名前つき引数の列へ繋ぐ
+// （組み込み print では型検査がエラーにする。利用者定義の print
+// では全て位置引数として従来どおり読める）
 static Node* parse_print_args(Node* node) {
     expr_depth++;
     Node* result;
@@ -77,11 +80,10 @@ static Node* parse_print_args(Node* node) {
                 seen_named = true;
                 ncur->next = expr();
                 ncur = ncur->next;
+            } else if (seen_named) {
+                ncur->next = expr();
+                ncur = ncur->next;
             } else {
-                if (seen_named) {
-                    error_at(token_start(token), token_end(token),
-                             "名前つき引数の後に位置引数は書けません");
-                }
                 cur->next = expr();
                 cur = cur->next;
             }

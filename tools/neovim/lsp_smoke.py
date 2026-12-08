@@ -899,6 +899,23 @@ diags = wait_diagnostics()
 check("didChange（グローバルを本当に捕捉）: 診断ゼロ",
       diags == [], json.dumps(diags, ensure_ascii=False))
 
+# 5.23 print のシャドウ判定（step 151 修正）: クラス print の定義でも
+# 型検査と同じくシャドウ扱いになり、名前つき引数の形は組み込みの
+# オプションではなく代入式として走査される（対象の qq が束縛として
+# 集められ、未使用の警告が出る。関数 print の場合と同じ扱い）
+CLASS_PRINT_PROGRAM = (
+    "class print { x: int; }\n"
+    "def main():\n"
+    "    print(qq = 1)\n"
+)
+send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+      "params": {"textDocument": {"uri": URI, "version": 41},
+                 "contentChanges": [{"text": CLASS_PRINT_PROGRAM}]}})
+diags = wait_diagnostics()
+unused_diags = [d for d in diags if "は使われていません" in d["message"] and "`qq`" in d["message"]]
+check("didChange（クラス print のシャドウ）: 名前つき引数の対象 qq が未使用警告になる",
+      len(unused_diags) == 1, json.dumps(diags, ensure_ascii=False))
+
 # 6. didClose: 空の診断が送られて消える
 send({"jsonrpc": "2.0", "method": "textDocument/didClose",
       "params": {"textDocument": {"uri": URI}}})
