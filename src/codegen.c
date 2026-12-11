@@ -904,8 +904,19 @@ static char* arg_regs[] = {
 
 // ---- ラベルと呼び出し ----
 
-// ジェネリックな実体化は Box$int のようなラベルになる
+// ジェネリックな実体化は Box$int のようなラベルになる。型の同一性が
+// ラベルに正しく織り込まれないと、別々の実体化が同じシンボル名に
+// なって重複定義になる（step 158: タプル要素の配列2種の sort が
+// どちらも array$unknown.sort になった）。そのため全ての型種を
+// 区別できる形で出す。個数が自由に変わるタプルと関数型は個数を
+// 先に置いて連結の曖昧さをなくす（クラスは型引数の個数が宣言で
+// 固定されるため従来の形のままで単射になる）。int / inf / array /
+// クラスの引数なし・型引数つきの既存表記は変えない
 static void print_type_label(Type* t) {
+    if (!t) {
+        printf("unknown");
+        return;
+    }
     switch (t->kind) {
         case TY_INT:
             printf("int");
@@ -913,9 +924,22 @@ static void print_type_label(Type* t) {
         case TY_INF:
             printf("inf");
             break;
+        case TY_CHAR:
+            printf("char");
+            break;
+        case TY_VOID:
+            printf("void");
+            break;
         case TY_ARRAY:
             printf("array$");
             print_type_label(t->elem);
+            break;
+        case TY_TUPLE:
+            printf("tuple$%d", t->count);
+            for (int i = 0; i < t->count; i++) {
+                printf("$");
+                print_type_label(t->elems[i]);
+            }
             break;
         case TY_CLASS:
             printf("%.*s", t->klass->len, t->klass->name);
@@ -924,7 +948,27 @@ static void print_type_label(Type* t) {
                 print_type_label(t->targs[i]);
             }
             break;
+        case TY_VAR:
+            printf("var$%.*s", t->len, t->name);
+            break;
+        case TY_FUNC:
+            // 引数の個数も出す。個数が無いと、例えば
+            // fn() -> fn(int) -> str と fn(fn() -> int) -> str の
+            // ように別の型が同じ表記に潰れてしまう
+            printf("fn$%d", t->func_nparams);
+            for (int i = 0; i < t->func_nparams; i++) {
+                printf("$");
+                print_type_label(t->func_params[i]);
+            }
+            printf("$");
+            print_type_label(t->func_ret);
+            break;
+        case TY_ADDR:
+            printf("addr$");
+            print_type_label(t->elem);
+            break;
         default:
+            // TY_UNKNOWN。本当に型が分からない要素（空配列リテラル等）
             printf("unknown");
             break;
     }
@@ -1039,34 +1083,10 @@ static bool fn_overloaded(Function* fn) {
     return false;
 }
 
-// 署名つきラベル用の型表記。print_type_label とほぼ同じだが、関数型と
-// 型変数を unknown に潰すと別シグネチャ同士が衝突するため、ここでは
-// 区別できる形で出す
+// 署名つきラベル用の型表記。step 158 で print_type_label 自体が
+// 全型種を区別できる形になったため、そのまま委譲する
 static void print_sig_type_label(Type* t) {
-    if (!t) {
-        printf("unknown");
-        return;
-    }
-    switch (t->kind) {
-        case TY_VAR:
-            printf("var$%.*s", t->len, t->name);
-            break;
-        case TY_FUNC:
-            // 引数の個数も出す。個数が無いと、例えば
-            // fn() -> fn(int) -> str と fn(fn() -> int) -> str の
-            // ように別の型が同じ表記に潰れてしまう
-            printf("fn$%d", t->func_nparams);
-            for (int i = 0; i < t->func_nparams; i++) {
-                printf("$");
-                print_sig_type_label(t->func_params[i]);
-            }
-            printf("$");
-            print_sig_type_label(t->func_ret);
-            break;
-        default:
-            print_type_label(t);
-            break;
-    }
+    print_type_label(t);
 }
 
 // オーバーロードの接尾辞: $<引数の個数>$<型>$<型>...。個数を先に置く

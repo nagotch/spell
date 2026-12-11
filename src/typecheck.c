@@ -12384,46 +12384,6 @@ static bool place_root_global_ok(char* name, int len) {
         && !is_borrow_global(name, len);
 }
 
-// メンバを含む場所への格納の右辺が、評価中にその場所の基底や
-// バッキングを書き換えうるか（step 126a）。生成コードは対象の
-// アドレスを右辺より先に計算するため、呼び出し・代入・append・
-// 入力・矢印を含む右辺ではドロップを付けない（漏れる側に倒す）。
-// ラムダ本体は生成時点で評価されないため降りない
-static bool place_rhs_quiet(Node* n) {
-    if (!n) {
-        return true;
-    }
-    switch (n->kind) {
-        case ND_FUNCALL:
-        case ND_MCALL:
-        case ND_VCALL:
-        case ND_ASSIGN:
-        case ND_OPASSIGN:
-        case ND_APPEND:
-        case ND_INPUT:
-        case ND_PUT:
-        case ND_MULTIASSIGN:
-        case ND_ARROW_L:
-        case ND_ARROW_R:
-        case ND_CHAIN:
-            return false;
-        case ND_LAMBDA:
-            return true;
-        default:
-            break;
-    }
-    return place_rhs_quiet(n->left_child)
-        && place_rhs_quiet(n->right_child)
-        && place_rhs_quiet(n->cond)
-        && place_rhs_quiet(n->then)
-        && place_rhs_quiet(n->els)
-        && place_rhs_quiet(n->init)
-        && place_rhs_quiet(n->inc)
-        && place_rhs_quiet(n->body)
-        && place_rhs_quiet(n->args)
-        && place_rhs_quiet(n->next);
-}
-
 static void annot_scan(Node* n, AnnotScan* as);
 
 static void annot_scan_children(Node* n, AnnotScan* as) {
@@ -12781,9 +12741,18 @@ static void annot_scan(Node* n, AnnotScan* as) {
             // への格納、`self.vs[i] = v` のようなフィールド配列の
             // 要素への格納）は step 126a で対象に加えた: 根の値
             // そのものの所有ではなく、根の無汚染をもって場所の
-            // 所有を根拠にする。生成コードは対象のアドレスを
-            // 右辺より先に計算するため、メンバを含む場所では
-            // 右辺が基底を書き換えうる形なら付けない
+            // 所有を根拠にする。生成コードの評価順は右辺が先で、
+            // 対象のアドレスは右辺の評価後に計算し、解放は格納の
+            // 直前に現在のスロット値に対して行う（gen_assign。
+            // step 126 で Python 順に揃えた）。そのため右辺が呼び
+            // 出し等で基底やスロット自体を書き換えていても、解放
+            // 対象は常に「その場所が今所有する値」であり、右辺の
+            // 値は束縛コピー済みで独立している。step 158 までは
+            // 「アドレスを右辺より先に計算する」という古い前提で
+            // 副作用のある右辺では付けていなかったが、その前提は
+            // step 126 以降成り立っておらず、フィールド配列の
+            // 要素へ呼び出し結果を格納する形（LazySegTree の
+            // apply_node 等）が反復ごとに旧値を漏らしていた
             Type* elem = t->type;
             if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE)) {
                 bool has_member;
@@ -12799,14 +12768,12 @@ static void annot_scan(Node* n, AnnotScan* as) {
                 } else if (!n->drop_veto && root->kind == ND_LVAR && root->name
                         && (has_member
                             ? place_root_local_ok(as, root->offset)
-                                && place_rhs_quiet(n->right_child)
                             : iset_has(as->drop_slots, root->offset))) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
                 } else if (!n->drop_veto && root->kind == ND_GVAR && root->name
                         && (has_member
                             ? place_root_global_ok(root->name, root->len)
-                                && place_rhs_quiet(n->right_child)
                             : global_droppable(root->name, root->len))) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);

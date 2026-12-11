@@ -1331,6 +1331,12 @@ one_io_test "def main() { a = [(9, 9); 3]; a[0] = (1, 1); print(a[1]); print(a[0
 # 多重代入の付け替えをまたいだ正しさを見る
 one_io_test "def main() { a = [(1, [10, 20]), (2, [30])]; b = a; x, ys = b[0]; ys.append(99); p, zs = a[0]; print(zs.len); print(a == b); arr, m = ([(7, 8)], 3); print(arr[0][1] + m); return 0; }" "" "2\ntrue\n11\n"
 one_io_test "def main() { a = [[(1, 2)], [(3, 4), (5, 6)]]; b = a; a = []; x, y = b[1][1]; print(x + y); t = ([(10, 20)], 1); u, v = t; print(u[0][0] + v); return 0; }" "" "11\n11\n"
+# step 158: 異なるタプル型の配列を2つソートしても実体化シンボルが
+# 衝突しないこと（修正前はどちらも array$unknown.sort になって
+# アセンブルが重複定義で失敗した。Library Checker 検証で発見）。
+# 入れ子タプルの鏡像形と、要素数の違うタプルキー Dict の同居も見る
+one_io_test "def main() { a: [(int, int, int)] = [(2, 1, 0), (1, 5, 0)]; b: [(int, int, int, int, int)] = [(2, 1, 0, 0, 0), (1, 5, 0, 0, 0)]; a.sort(); b.sort(); print(a[0][0]); print(b[0][0]); return 0; }" "" "1\n1\n"
+one_io_test "def main() { c: [((int, int), int)] = [((2, 1), 0), ((1, 5), 0)]; d: [(int, (int, int))] = [(2, (1, 0)), (1, (5, 0))]; c.sort(); d.sort(); print(c[0][0][0]); print(d[0][0]); e: Dict<(int, int), int> = {(1, 2): 10}; f: Dict<(int, int, int), int> = {(1, 2, 3): 20}; print(e[(1, 2)] + f[(1, 2, 3)]); return 0; }" "" "1\n1\n30\n"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
@@ -2334,6 +2340,11 @@ one_leak_test "class ArrGen { n: int; i: int; def __init__(self, n: int) { self.
 # 比較書き換えの退避一時値の解放。どちらも反復で漏れると上限に当たる
 one_leak_test "def main() { s = 0; i@2000: { a = [(i, i + 1); 5000]; s = s + a[4999][1] - a[4999][0]; } print(s); return 0; }" "2000" 262144
 one_leak_test "def f(i: int) -> ([int], int) { return ([i; 1000], i); } def main() { s = 0; i@30000: { if (f(i) == f(i)) { s = s + 1; } } print(s); return 0; }" "30000" 262144
+# step 158: フィールド配列の要素へ呼び出し結果を格納する形
+# （LazySegTree の apply_node）で、追い出される旧値が解放される
+# こと。修正前は右辺に呼び出しがあると上書きドロップが付かず、
+# 反復ごとに旧タプル（中の配列ごと）が漏れて上限に当たった
+one_leak_test "def make(i: int) -> ([int], int) { return ([i; 1000], i); } class Seg { d: [([int], int)]; def __init__(self) { self.d = [([0], 0); 4]; } def step(self, i: int) { self.d[0] = make(i); } } def main() { seg = Seg(); i@50000: seg.step(i); print(seg.d[0][1]); return 0; }" "49999" 262144
 
 # step 126b: Dict append 融合の回帰ガード。融合 ON の生成 asm に
 # __probe_update__ が現れること（$3=1 のとき。ゲートで従来形に
