@@ -7855,6 +7855,18 @@ static Node* make_set_current_call(Node* for_node, Class* iklass, Function* set_
     return call;
 }
 
+// 書き戻し文（連鎖でもよい）を作るメーカー。単独ループ変数の
+// 書き戻し（step 58 / 98 / 110）と、ループ分解の葉の書き戻し
+// （step 160。再構成した要素の格納）で共用する
+typedef Node* (*LoopWritebackMaker)(void* ctx);
+
+static Node* stmt_chain_tail(Node* n) {
+    while (n->next) {
+        n = n->next;
+    }
+    return n;
+}
+
 // このループ宛の break / continue を「書き戻してから break / continue」に
 // 書き換える。深さ指定（step 137）に対応するため、入れ子のループ本体へも
 // 入る: dist は「このループから数えた入れ子の段数」で、深さが dist + 1
@@ -7865,7 +7877,7 @@ static Node* make_set_current_call(Node* for_node, Class* iklass, Function* set_
 // 子として break / continue が置かれている場合の、そのブロック。
 // 書き戻しは内側のループのものから順に実行されなければならないため、
 // host がある場合は新しい書き戻しをブロックの先頭へ差し込む
-static void wrap_loop_exits(Node* node, Node* for_node, Class* iklass, Function* set_current_fn, int dist, Node* host) {
+static void wrap_loop_exits_maker(Node* node, LoopWritebackMaker maker, void* ctx, int dist, Node* host) {
     if (!node) {
         return;
     }
@@ -7875,40 +7887,57 @@ static void wrap_loop_exits(Node* node, Node* for_node, Class* iklass, Function*
             if (dist + 1 > exit_depth_of(node)) {
                 return;
             }
-            Node* call = make_set_current_call(for_node, iklass, set_current_fn);
+            Node* wb = maker(ctx);
             if (host) {
-                call->next = host->body;
-                host->body = call;
+                stmt_chain_tail(wb)->next = host->body;
+                host->body = wb;
                 return;
             }
             Node* orig = create_node(node->kind);
             orig->tok = node->tok;
             orig->exit_depth = node->exit_depth;
-            call->next = orig;
+            stmt_chain_tail(wb)->next = orig;
             node->kind = ND_BLOCK;
-            node->body = call;
+            node->body = wb;
             node->exit_wrap = true;
             return;
         }
         case ND_WHILE:
-            wrap_loop_exits(node->then, for_node, iklass, set_current_fn, dist + 1, NULL);
+            wrap_loop_exits_maker(node->then, maker, ctx, dist + 1, NULL);
             return;
         case ND_FOR:
-            wrap_loop_exits(node->then, for_node, iklass, set_current_fn, dist + 1, NULL);
-            wrap_loop_exits(node->els, for_node, iklass, set_current_fn, dist, NULL);
+            wrap_loop_exits_maker(node->then, maker, ctx, dist + 1, NULL);
+            wrap_loop_exits_maker(node->els, maker, ctx, dist, NULL);
             return;
         case ND_BLOCK:
             for (Node* s = node->body; s; s = s->next) {
-                wrap_loop_exits(s, for_node, iklass, set_current_fn, dist, node->exit_wrap ? node : NULL);
+                wrap_loop_exits_maker(s, maker, ctx, dist, node->exit_wrap ? node : NULL);
             }
             return;
         case ND_IF:
-            wrap_loop_exits(node->then, for_node, iklass, set_current_fn, dist, NULL);
-            wrap_loop_exits(node->els, for_node, iklass, set_current_fn, dist, NULL);
+            wrap_loop_exits_maker(node->then, maker, ctx, dist, NULL);
+            wrap_loop_exits_maker(node->els, maker, ctx, dist, NULL);
             return;
         default:
             return;
     }
+}
+
+// プロトコル経路（step 58）の単独ループ変数の書き戻しメーカー
+typedef struct {
+    Node* for_node;
+    Class* iklass;
+    Function* set_current_fn;
+} SetCurrentWb;
+
+static Node* make_set_current_wb(void* ctx) {
+    SetCurrentWb* w = ctx;
+    return make_set_current_call(w->for_node, w->iklass, w->set_current_fn);
+}
+
+static void wrap_loop_exits(Node* node, Node* for_node, Class* iklass, Function* set_current_fn, int dist, Node* host) {
+    SetCurrentWb w = { for_node, iklass, set_current_fn };
+    wrap_loop_exits_maker(node, make_set_current_wb, &w, dist, host);
 }
 
 // 借用モード（step 98）: 反復対象が「実在の格納場所から辿れる配列」
@@ -7981,53 +8010,20 @@ static Node* make_borrow_writeback(Node* for_node, Type* elem) {
     return assign;
 }
 
-// 借用モード版の wrap_loop_exits: このループ宛の break / continue を
-// 「書き戻してから break / continue」に書き換える。歩き方は
-// wrap_loop_exits と同じ（深さ指定 step 137 対応を含む）
+// 借用モード（step 98）の単独ループ変数の書き戻しメーカー
+typedef struct {
+    Node* for_node;
+    Type* elem;
+} BorrowWb;
+
+static Node* make_borrow_wb(void* ctx) {
+    BorrowWb* w = ctx;
+    return make_borrow_writeback(w->for_node, w->elem);
+}
+
 static void wrap_loop_exits_borrow(Node* node, Node* for_node, Type* elem, int dist, Node* host) {
-    if (!node) {
-        return;
-    }
-    switch (node->kind) {
-        case ND_BREAK:
-        case ND_CONTINUE: {
-            if (dist + 1 > exit_depth_of(node)) {
-                return;
-            }
-            Node* wb = make_borrow_writeback(for_node, elem);
-            if (host) {
-                wb->next = host->body;
-                host->body = wb;
-                return;
-            }
-            Node* orig = create_node(node->kind);
-            orig->tok = node->tok;
-            orig->exit_depth = node->exit_depth;
-            wb->next = orig;
-            node->kind = ND_BLOCK;
-            node->body = wb;
-            node->exit_wrap = true;
-            return;
-        }
-        case ND_WHILE:
-            wrap_loop_exits_borrow(node->then, for_node, elem, dist + 1, NULL);
-            return;
-        case ND_FOR:
-            wrap_loop_exits_borrow(node->then, for_node, elem, dist + 1, NULL);
-            wrap_loop_exits_borrow(node->els, for_node, elem, dist, NULL);
-            return;
-        case ND_BLOCK:
-            for (Node* s = node->body; s; s = s->next) {
-                wrap_loop_exits_borrow(s, for_node, elem, dist, node->exit_wrap ? node : NULL);
-            }
-            return;
-        case ND_IF:
-            wrap_loop_exits_borrow(node->then, for_node, elem, dist, NULL);
-            wrap_loop_exits_borrow(node->els, for_node, elem, dist, NULL);
-            return;
-        default:
-            return;
-    }
+    BorrowWb w = { for_node, elem };
+    wrap_loop_exits_maker(node, make_borrow_wb, &w, dist, host);
 }
 
 // ---- 文字列ループの特殊化（step 110）の書き戻し部品 ----
@@ -8060,8 +8056,9 @@ static Node* str_chars_member(Node* var, Token* tok) {
     return m;
 }
 
-static Node* make_str_writeback(Node* for_node, int chars_off) {
-    Node* var = for_node->left_child;
+// var は書き戻す値を保持する変数（単独形はループ変数、`.enum`
+// 分解形は要素の葉。step 160）
+static Node* make_str_writeback(Node* for_node, int chars_off, Node* var) {
     Token* tok = for_node->tok;
     Node* len_node = create_node(ND_LEN);
     len_node->left_child = str_chars_member(var, tok);
@@ -8113,53 +8110,424 @@ static Node* make_str_writeback(Node* for_node, int chars_off) {
     return ifn;
 }
 
-// 文字列ループ版の wrap_loop_exits: このループ宛の break /
-// continue を「書き戻してから break / continue」に書き換える。
-// 歩き方は wrap_loop_exits_borrow と同じ
+// 文字列ループ（step 110）の書き戻しメーカー
+typedef struct {
+    Node* for_node;
+    int chars_off;
+    Node* var;
+} StrWb;
+
+static Node* make_str_wb(void* ctx) {
+    StrWb* w = ctx;
+    return make_str_writeback(w->for_node, w->chars_off, w->var);
+}
+
 static void wrap_loop_exits_str(Node* node, Node* for_node, int chars_off, int dist, Node* host) {
-    if (!node) {
+    StrWb w = { for_node, chars_off, for_node->left_child };
+    wrap_loop_exits_maker(node, make_str_wb, &w, dist, host);
+}
+
+// ---- ループ分解の葉の借用と書き戻し（step 160） ----
+//
+// step 159 の葉は値コピーで、書き換えが容器の要素へ戻らなかった。
+// 先輩決定で単独ループ変数の借用と同じ扱いにする:
+//   - 葉の束縛は成分をコピーせず借りる（check_multiassign 側で
+//     no_bind_copy）。要素経由の書き換え（row[0] = 99、row.sort()
+//     等）は共有ポインタ越しに即座に容器へ届く
+//   - 葉への代入（再束縛・複合代入）がある本体では、本体の末尾と
+//     このループ宛の break / continue の直前に、葉の現在値から
+//     要素を再構成して書き戻す（単独形の書き戻しと同じ出口。
+//     return では戻さない）。代入が無ければ書き戻し自体を付けない
+//     ため、append / 矢印で葉を伸ばすだけの形は単独形と同じく
+//     書き戻されない
+//   - 再構成で使う成分は、代入のある葉は葉の現在値、代入の無い
+//     葉・`_`・同名葉の先行位置は、分解直後に隠しスロットへ
+//     退避した元の成分を使う（同名葉は最後の位置だけが本体から
+//     見えるため、先行位置は元の成分を保つ）
+//   - 書き戻し先が無い反復（範囲・Dict のキー等、__set_current__
+//     の無いプロトコル）で葉へ代入するのは、単独形と同じく
+//     コンパイルエラー。`.enum` の添字の葉は要素ではないので
+//     代入してもよい
+
+// `.enum` 分解形か（分解代入文が「添字と要素」の2値形へ
+// 書き換え済みか）
+static bool loop_unpack_is_enum(Node* node) {
+    return node->unpack_stmt && node->unpack_stmt->array_len == 2;
+}
+
+// 要素全体に対応する単一の対象。`.enum` 分解形では2番目の対象、
+// 非 enum の単一グループ形 `(a, b) @ pairs:` ではそのグループ。
+// 非 enum の対象列そのものが要素に対応する形では NULL
+static Node* loop_unpack_elem_target(Node* node) {
+    if (!node->unpack_stmt) {
+        return NULL;
+    }
+    Node* t = node->unpack_stmt->body;
+    if (loop_unpack_is_enum(node)) {
+        return t ? t->next : NULL;
+    }
+    if (t && !t->next && t->kind == ND_TGROUP) {
+        return t;
+    }
+    return NULL;
+}
+
+// 本体の中で利用者が書いた文の先頭（分解代入文の次。`.enum` の
+// 添字増分が間に挟まる場合も、それは葉への代入ではないため
+// そのまま含めてよい）
+static Node* loop_unpack_user_body(Node* node) {
+    return node->unpack_stmt ? node->unpack_stmt->next : NULL;
+}
+
+// 要素側の葉への代入を探す。見つかれば代入先の葉を返す
+// （`.enum` の添字の葉は対象にしない）
+static Node* loop_unpack_leaf_assign(Node* node) {
+    if (!node->unpack_stmt) {
+        return NULL;
+    }
+    Node* single = loop_unpack_elem_target(node);
+    Node* targets = single ? single : node->unpack_stmt->body;
+    if (!targets) {
+        return NULL;
+    }
+    Node** leaves = NULL;
+    int nleaves = 0;
+    int leaves_cap = 0;
+    collect_loop_target_leaves(targets, &leaves, &nleaves, &leaves_cap);
+    Node* found = NULL;
+    for (int i = 0; i < nleaves && !found; i++) {
+        if (is_discard_target(leaves[i])) {
+            continue;
+        }
+        found = find_var_assign(loop_unpack_user_body(node), leaves[i]);
+    }
+    free(leaves);
+    return found;
+}
+
+// 葉を借用変数として記録する（ドロップ・return の所有移転から
+// 外すため。隠し要素変数と同じ扱い）。あわせて隠し要素変数と葉の
+// スロットの型記録を消す: スロットは関数・クラス定義を挟むと
+// 別の変数と再利用されることがあり、前のループの型記録が残ると
+// 新規ローカルである葉の束縛が誤って型エラーになる
+static void mark_loop_unpack_leaves(Node* node) {
+    if (!node->unpack_stmt) {
         return;
     }
-    switch (node->kind) {
-        case ND_BREAK:
-        case ND_CONTINUE: {
-            if (dist + 1 > exit_depth_of(node)) {
-                return;
-            }
-            Node* wb = make_str_writeback(for_node, chars_off);
-            if (host) {
-                wb->next = host->body;
-                host->body = wb;
-                return;
-            }
-            Node* orig = create_node(node->kind);
-            orig->tok = node->tok;
-            orig->exit_depth = node->exit_depth;
-            wb->next = orig;
-            node->kind = ND_BLOCK;
-            node->body = wb;
-            node->exit_wrap = true;
-            return;
-        }
-        case ND_WHILE:
-            wrap_loop_exits_str(node->then, for_node, chars_off, dist + 1, NULL);
-            return;
-        case ND_FOR:
-            wrap_loop_exits_str(node->then, for_node, chars_off, dist + 1, NULL);
-            wrap_loop_exits_str(node->els, for_node, chars_off, dist, NULL);
-            return;
-        case ND_BLOCK:
-            for (Node* s = node->body; s; s = s->next) {
-                wrap_loop_exits_str(s, for_node, chars_off, dist, node->exit_wrap ? node : NULL);
-            }
-            return;
-        case ND_IF:
-            wrap_loop_exits_str(node->then, for_node, chars_off, dist, NULL);
-            wrap_loop_exits_str(node->els, for_node, chars_off, dist, NULL);
-            return;
-        default:
-            return;
+    if (node->left_child->kind == ND_LVAR) {
+        local_types[node->left_child->offset / 8] = NULL;
     }
+    Node** leaves = NULL;
+    int nleaves = 0;
+    int leaves_cap = 0;
+    collect_loop_target_leaves(node->unpack_stmt->body, &leaves,
+            &nleaves, &leaves_cap);
+    for (int i = 0; i < nleaves; i++) {
+        if (is_discard_target(leaves[i])) {
+            continue;
+        }
+        if (leaves[i]->kind == ND_LVAR) {
+            mark_borrow_local(current_fn, leaves[i]->offset);
+            local_types[leaves[i]->offset / 8] = NULL;
+        }
+    }
+    free(leaves);
+}
+
+// 本体の末尾へ文（連鎖）を足す。分解形の本体は分解代入と利用者の
+// 文を包む ND_BLOCK なので、その中身の末尾へ足す
+static void append_loop_body_tail(Node* node, Node* stmt) {
+    Node* chain = node->unpack_stmt ? node->then->body : node->then;
+    stmt_chain_tail(chain)->next = stmt;
+}
+
+// 再構成の部品: 対象ツリーの各位置（葉・グループ・`_`）について、
+// 分解直後の成分を退避した隠しスロットと、葉への代入の有無を
+// 前順で記録する
+typedef struct {
+    Node* target;
+    Type* type;
+    int temp_off;
+    bool assigned;
+} UnpackPos;
+
+typedef struct {
+    Node* for_node;
+    Type* elem;
+    Class* iklass;
+    Function* set_current_fn;
+    UnpackPos* pos;
+    int npos;
+    int pos_cap;
+    int recon_idx;
+    bool ok;
+} LoopUnpackWb;
+
+// 対象の並びの i 番目に対応する成分の型。対象ツリーと要素型の
+// 形が合わなければ NULL（個数不一致等のエラーは分解代入側が
+// 出すため、ここでは書き戻しを諦めるだけにする）
+static Type* unpack_comp_type(Type* t, int i, int nt) {
+    if (!t) {
+        return NULL;
+    }
+    if (t->kind == TY_TUPLE) {
+        return t->count == nt ? t->elems[i] : NULL;
+    }
+    if (t->kind == TY_CLASS && pos_dim(t->klass) > 0) {
+        return pos_dim(t->klass) == nt ? &ty_int : NULL;
+    }
+    if (t->kind == TY_ARRAY) {
+        return elem_value_type(t->elem);
+    }
+    return NULL;
+}
+
+static int count_targets(Node* t) {
+    int n = 0;
+    for (; t; t = t->next) {
+        n++;
+    }
+    return n;
+}
+
+static void wb_add_pos(LoopUnpackWb* w, Node* target, Type* type,
+                       int temp_off, bool assigned) {
+    if (w->npos >= w->pos_cap) {
+        w->pos_cap = w->pos_cap ? w->pos_cap * 2 : 16;
+        w->pos = realloc(w->pos, w->pos_cap * sizeof(UnpackPos));
+    }
+    w->pos[w->npos].target = target;
+    w->pos[w->npos].type = type;
+    w->pos[w->npos].temp_off = temp_off;
+    w->pos[w->npos].assigned = assigned;
+    w->npos++;
+}
+
+// 成分を取り出す添え字式（未検査。本体と一緒に検査される）
+static Node* wb_index_expr(int cont_off, Type* cont_type, int i, Token* tok) {
+    Node* num = create_node(ND_NUM);
+    num->val = i;
+    num->tok = tok;
+    Node* idx = create_node(ND_INDEX);
+    idx->left_child = tc_slot_node(cont_off, cont_type, tok);
+    idx->right_child = num;
+    idx->tok = tok;
+    return idx;
+}
+
+// 対象1つ分の成分退避文を chain へ足し、位置を記録する。
+// source は成分そのものの式（隠し要素変数の読みか、親の退避
+// スロットからの添え字読み）
+static void wb_capture_target(LoopUnpackWb* w, Node* target, Node* source,
+                              Type* type, Node*** tail) {
+    Token* tok = w->for_node->tok;
+    int temp_off = tc_temp_slot();
+    local_types[temp_off / 8] = type;
+    Node* cap = tc_slot_assign(temp_off, source, type, tok);
+    // 成分の借用退避: コピーしない（書き戻しの再構成で束縛
+    // コピーされるため、ここで複製すると二重になる）
+    cap->no_bind_copy = true;
+    **tail = cap;
+    *tail = &cap->next;
+    bool assigned = target->kind != ND_TGROUP
+        && !is_discard_target(target)
+        && find_var_assign(loop_unpack_user_body(w->for_node), target);
+    wb_add_pos(w, target, type, temp_off, assigned);
+    if (target->kind == ND_TGROUP) {
+        int nt = count_targets(target->body);
+        int i = 0;
+        for (Node* c = target->body; c; c = c->next, i++) {
+            Type* ct = unpack_comp_type(type, i, nt);
+            if (!ct) {
+                w->ok = false;
+                return;
+            }
+            wb_capture_target(w, c,
+                    wb_index_expr(temp_off, type, i, tok), ct, tail);
+            if (!w->ok) {
+                return;
+            }
+        }
+    }
+}
+
+// 再構成の構築式（タプル・配列・Pos のリテラル形。未検査で、
+// 本体と一緒に検査されるため成分の束縛コピーは通常どおり働く）
+static Node* wb_construct(LoopUnpackWb* w, Type* type, Node* children, int nt) {
+    Token* tok = w->for_node->tok;
+    if (type->kind == TY_TUPLE) {
+        Node* n = create_node(ND_TUPLE);
+        n->tok = tok;
+        n->args = children;
+        n->array_len = nt;
+        return n;
+    }
+    if (type->kind == TY_ARRAY) {
+        Node* n = create_node(ND_ARRAY);
+        n->tok = tok;
+        n->body = children;
+        n->array_len = nt;
+        return n;
+    }
+    if (type->kind == TY_CLASS && pos_dim(type->klass) > 0) {
+        Node* n = create_node(ND_FUNCALL);
+        n->name = pos_dim(type->klass) == 2 ? "Pos2" : "Pos3";
+        n->len = 4;
+        n->tok = tok;
+        n->args = children;
+        return n;
+    }
+    w->ok = false;
+    Node* zero = create_node(ND_NUM);
+    zero->tok = tok;
+    return zero;
+}
+
+static Node* wb_recon_target(LoopUnpackWb* w, Node* target, Type* type) {
+    Token* tok = w->for_node->tok;
+    UnpackPos* p = &w->pos[w->recon_idx++];
+    if (target->kind == ND_TGROUP) {
+        int nt = count_targets(target->body);
+        Node head;
+        head.next = NULL;
+        Node* cur = &head;
+        int i = 0;
+        for (Node* c = target->body; c; c = c->next, i++) {
+            Type* ct = unpack_comp_type(type, i, nt);
+            cur->next = wb_recon_target(w, c, ct ? ct : &ty_unknown);
+            cur = cur->next;
+        }
+        return wb_construct(w, type, head.next, nt);
+    }
+    if (p->assigned) {
+        Node* r = create_node(ND_LVAR);
+        r->offset = target->offset;
+        r->name = target->name;
+        r->len = target->len;
+        r->type = type;
+        r->tok = tok;
+        return r;
+    }
+    return tc_slot_node(p->temp_off, type, tok);
+}
+
+// 要素全体の再構成式
+static Node* wb_recon_elem(LoopUnpackWb* w) {
+    Node* node = w->for_node;
+    w->recon_idx = 0;
+    Node* single = loop_unpack_elem_target(node);
+    if (single) {
+        return wb_recon_target(w, single, w->elem);
+    }
+    Node* targets = node->unpack_stmt->body;
+    int nt = count_targets(targets);
+    Node head;
+    head.next = NULL;
+    Node* cur = &head;
+    int i = 0;
+    for (Node* t = targets; t; t = t->next, i++) {
+        Type* ct = unpack_comp_type(w->elem, i, nt);
+        cur->next = wb_recon_target(w, t, ct ? ct : &ty_unknown);
+        cur = cur->next;
+    }
+    return wb_construct(w, w->elem, head.next, nt);
+}
+
+// 葉への代入がある場合だけ、成分退避文を分解代入の直後へ差し込み、
+// 書き戻しメーカーとして使える状態にする。代入が無い・形が合わない
+// 場合は偽（書き戻しを付けない）
+static bool loop_unpack_wb_prepare(LoopUnpackWb* w, Node* node, Type* elem) {
+    memset(w, 0, sizeof(*w));
+    w->for_node = node;
+    w->elem = elem;
+    w->ok = true;
+    if (!node->unpack_stmt || !elem || elem->kind == TY_UNKNOWN) {
+        return false;
+    }
+    if (!loop_unpack_leaf_assign(node)) {
+        return false;
+    }
+    Node* hidden = node->left_child;
+    Node* caps = NULL;
+    Node** tail = &caps;
+    Node* single = loop_unpack_elem_target(node);
+    if (single) {
+        Node* src = create_node(ND_LVAR);
+        src->offset = hidden->offset;
+        src->type = elem;
+        src->tok = node->tok;
+        wb_capture_target(w, single, src, elem, &tail);
+    } else {
+        Node* targets = node->unpack_stmt->body;
+        int nt = count_targets(targets);
+        int i = 0;
+        for (Node* t = targets; t; t = t->next, i++) {
+            Type* ct = unpack_comp_type(elem, i, nt);
+            if (!ct) {
+                w->ok = false;
+                break;
+            }
+            wb_capture_target(w, t,
+                    wb_index_expr(hidden->offset, elem, i, node->tok),
+                    ct, &tail);
+            if (!w->ok) {
+                break;
+            }
+        }
+    }
+    if (!w->ok) {
+        free(w->pos);
+        w->pos = NULL;
+        return false;
+    }
+    // 分解代入の直後（利用者の文より前）へ差し込む。`.enum` の
+    // 添字増分が間にあっても、退避は隠し要素変数だけを読むため
+    // 順序はどちらでもよい
+    stmt_chain_tail(caps)->next = node->unpack_stmt->next;
+    node->unpack_stmt->next = caps;
+    return true;
+}
+
+// 配列借用モードの書き戻し: `arr[idx - 1] = 再構成した要素`
+static Node* make_loop_unpack_wb_array(void* ctx) {
+    LoopUnpackWb* w = ctx;
+    Node* for_node = w->for_node;
+    Node* sub = create_node(ND_BINOP);
+    sub->op.binop = OP_SUB;
+    sub->left_child = borrow_slot_node(for_node, for_node->idx_offset);
+    Node* one = create_node(ND_NUM);
+    one->val = 1;
+    one->tok = for_node->tok;
+    sub->right_child = one;
+    sub->tok = for_node->tok;
+    Node* lhs = create_node(ND_INDEX);
+    lhs->left_child = borrow_slot_node(for_node, for_node->offset);
+    lhs->right_child = sub;
+    lhs->idx_trusted = true;
+    lhs->tok = for_node->tok;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = lhs;
+    assign->right_child = bind_copy(wb_recon_elem(w), w->elem);
+    assign->tok = for_node->tok;
+    return assign;
+}
+
+// プロトコル経路の書き戻し: 隠し要素変数へ再構成した要素を入れ、
+// __set_current__ で現在の要素へ戻す
+static Node* make_loop_unpack_wb_protocol(void* ctx) {
+    LoopUnpackWb* w = ctx;
+    Node* for_node = w->for_node;
+    Node* hidden = create_node(ND_LVAR);
+    hidden->offset = for_node->left_child->offset;
+    hidden->type = w->elem;
+    hidden->tok = for_node->tok;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = hidden;
+    assign->right_child = bind_copy(wb_recon_elem(w), w->elem);
+    assign->tok = for_node->tok;
+    assign->next = make_set_current_call(for_node, w->iklass,
+            w->set_current_fn);
+    return assign;
 }
 
 // for 文を「イテレータ取得 → while (__has_next__) { 変数 = __next__(); 本体 }」に書き換える。
@@ -9188,7 +9556,8 @@ static Type* check_for_rest(Node* node, Type* iterable) {
     Node* pre_stmts = NULL;
     if (protocol_ok && set_current_fn && is_str_type(iterable)
             && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
-            && find_var_assign(node->then, node->left_child)) {
+            && (find_var_assign(node->then, node->left_child)
+                || loop_unpack_leaf_assign(node))) {
         Function* copy_fn = find_callable(NULL, "__copy_str", 10);
         if (copy_fn && is_assignable_place(node->init)) {
             Node* place = node->init;
@@ -9305,7 +9674,18 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         // 先に記録しておく
         local_types[node->offset / 8] = iterable;
         local_types[node->idx_offset / 8] = &ty_int;
-        if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
+        if (node->unpack_stmt) {
+            // ループ分解の葉への代入は、再構成した要素の書き戻しで
+            // 戻す（step 160）
+            LoopUnpackWb wb;
+            if (loop_unpack_wb_prepare(&wb, node, elem)) {
+                wrap_loop_exits_maker(node->then,
+                        make_loop_unpack_wb_array, &wb, 0, NULL);
+                append_loop_body_tail(node,
+                        make_loop_unpack_wb_array(&wb));
+                free(wb.pos);
+            }
+        } else if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
             Node* assign = find_var_assign(node->then, var);
             if (assign) {
                 wrap_loop_exits_borrow(node->then, node, elem, 0, NULL);
@@ -9497,7 +9877,22 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             local_types[node->idx_offset / 8] = &ty_int;
             local_types[chars_off / 8] = chars_field->type;
             local_types[len_off / 8] = &ty_int;
-            if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
+            if (node->unpack_stmt) {
+                // `.enum` 分解形の要素の葉への代入は、単独形と同じ
+                // 文字の書き戻しで戻す（step 160）。要素の葉が
+                // グループや `_` の形は分解自体がエラーになるため
+                // ここでは扱わない
+                Node* leaf = loop_unpack_elem_target(node);
+                if (leaf && leaf->kind != ND_TGROUP
+                        && !is_discard_target(leaf)
+                        && find_var_assign(loop_unpack_user_body(node), leaf)) {
+                    StrWb wb = { node, chars_off, leaf };
+                    wrap_loop_exits_maker(node->then, make_str_wb, &wb,
+                            0, NULL);
+                    append_loop_body_tail(node,
+                            make_str_writeback(node, chars_off, leaf));
+                }
+            } else if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
                 Node* assign = find_var_assign(node->then, var);
                 if (assign) {
                     wrap_loop_exits_str(node->then, node, chars_off, 0, NULL);
@@ -9505,7 +9900,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
                     while (tail->next) {
                         tail = tail->next;
                     }
-                    tail->next = make_str_writeback(node, chars_off);
+                    tail->next = make_str_writeback(node, chars_off, var);
                 }
             }
             if (node->els) {
@@ -9650,7 +10045,27 @@ static Type* check_for_rest(Node* node, Type* iterable) {
     // 書き戻しはイテレータの任意メソッド __set_current__ で行い、本体の末尾と、
     // このループ宛の break / continue の直前に呼び出しを差し込む。
     // ponytail: return で抜ける場合は書き戻さない（要素はもう使われない）
-    if (protocol_ok && (var->kind == ND_LVAR || var->kind == ND_GVAR)) {
+    if (protocol_ok && node->unpack_stmt) {
+        // ループ分解の葉への代入（step 160）: 単独形と同じく、
+        // __set_current__ が無ければエラー、あれば再構成した要素を
+        // 隠し要素変数へ入れてから書き戻す
+        Node* assign = loop_unpack_leaf_assign(node);
+        if (assign && !set_current_fn) {
+            error_node(assign, "`%s`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません", type_text(iterable));
+        } else if (assign) {
+            local_types[node->offset / 8] = iter_fn->return_type;
+            LoopUnpackWb wb;
+            if (loop_unpack_wb_prepare(&wb, node, elem)) {
+                wb.iklass = iklass;
+                wb.set_current_fn = set_current_fn;
+                wrap_loop_exits_maker(node->then,
+                        make_loop_unpack_wb_protocol, &wb, 0, NULL);
+                append_loop_body_tail(node,
+                        make_loop_unpack_wb_protocol(&wb));
+                free(wb.pos);
+            }
+        }
+    } else if (protocol_ok && (var->kind == ND_LVAR || var->kind == ND_GVAR)) {
         Node* assign = find_var_assign(node->then, var);
         if (assign && !set_current_fn) {
             error_node(assign, "`%s`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません", type_text(iterable));
@@ -9755,6 +10170,8 @@ static Type* check_for(Node* node) {
             enum_rewrite_single(node, counter_off);
         }
     }
+    // ループ分解の葉は借用（step 160）
+    mark_loop_unpack_leaves(node);
     Type* result = check_for_rest(node, iterable);
     if (is_enum && node->kind == ND_BLOCK && node->body) {
         Node* zero = create_node(ND_NUM);
@@ -9808,6 +10225,10 @@ static Type* check_comprehension(Node* node, Type* expected) {
         // の分解可否は問わない
         validate_loop_unpack(node, elem);
     }
+    // ループ分解の葉は借用（step 160。内包表記では要素の
+    // スナップショットの成分を借りるため、要素経由の書き換えは
+    // 単独変数形と同じく元の容器へは届かない）
+    mark_loop_unpack_leaves(node);
 
     Node* var = node->left_child;
     // ループ本体の先頭へ差し込む文（分解代入・タプル束縛と添字の
@@ -10060,20 +10481,19 @@ static Type* check_comprehension(Node* node, Type* expected) {
         node->scope_drops = dv;
     }
     if (prefix) {
-        // 分解形・`.enum` 形（step 159）: 隠し要素変数と葉の
-        // 最終周の値をブロック終了時に解放する（毎周の旧値は
-        // 分解代入の退避・解放が担う）。配列・タプル型だけが対象
-        // で、単独変数形の従来の扱いは変えない
+        // 分解形・`.enum` 形（step 159）: 隠し要素変数の最終周の
+        // 値をブロック終了時に解放する。葉は借用（step 160）で
+        // 隠し要素の成分を指すため、葉自体は解放しない（隠し要素の
+        // 解放が成分まで担う）。単独 `.enum` 形のタプル束縛は
+        // 所有する値なので従来どおり解放する。配列・タプル型だけが
+        // 対象で、単独変数形の従来の扱いは変えない
         Node** drop_slots = NULL;
         int nslots = 0;
         int slots_cap = 0;
         Node* hidden_node = create_node(ND_LVAR);
         hidden_node->offset = var->offset;
         collect_loop_target_leaves(hidden_node, &drop_slots, &nslots, &slots_cap);
-        if (node->unpack_stmt) {
-            collect_loop_target_leaves(node->unpack_stmt->body, &drop_slots,
-                    &nslots, &slots_cap);
-        } else if (prefix->kind == ND_ASSIGN) {
+        if (!node->unpack_stmt && prefix->kind == ND_ASSIGN) {
             collect_loop_target_leaves(prefix->left_child, &drop_slots,
                     &nslots, &slots_cap);
         }
@@ -10262,6 +10682,11 @@ static Type* check_multiassign_flat(Node* node) {
         // 持つため、この束縛では付け替えドロップをしない。古い値の
         // 解放は下の退避＋事後解放が担う
         a->multi_bind = true;
+        // ループ分解の葉（step 160）は単独ループ変数と同じ借用で、
+        // 要素の成分をコピーせずそのまま借りる
+        if (node->loop_unpack) {
+            a->no_bind_copy = true;
+        }
         check_node(a);
         binds[i] = a;
     }
@@ -10278,7 +10703,10 @@ static Type* check_multiassign_flat(Node* node) {
     // ため対象にしない（従来どおり漏れる）
     Node* saves = NULL;
     Node* frees = NULL;
-    if (node->save_offset != 0) {
+    // ループ分解の葉は借用で、古い葉の値は容器の成分そのもの
+    // （または前周の再束縛値）なので、退避・解放はしない
+    // （step 160。単独ループ変数の付け替えと同じ扱い）
+    if (node->save_offset != 0 && !node->loop_unpack) {
         build_multi_saves(node, binds, n, node->save_offset, &saves, &frees);
     }
     *tail = saves;
@@ -10352,6 +10780,10 @@ static void unpack_add_bind(UnpackCtx* u, Node* target, Node* rhs) {
     // Drop（step 101）: 平坦な形の束縛と同じく、一時置き場が対象の
     // 現在の値を別名で持つため付け替えドロップはしない
     a->multi_bind = true;
+    // ループ分解の葉（step 160）は成分をコピーせず借りる
+    if (u->stmt->loop_unpack) {
+        a->no_bind_copy = true;
+    }
     check_node(a);
     if (u->nbinds >= u->binds_cap) {
         u->binds_cap = u->binds_cap ? u->binds_cap * 2 : 16;
@@ -10587,7 +11019,9 @@ static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
     // （値の個数分）では足りないため、型検査の一時枠から取る
     Node* saves = NULL;
     Node* frees = NULL;
-    if (u.nbinds > 0) {
+    // ループ分解の葉は借用なので古い葉の値の退避・解放はしない
+    // （step 160。平坦な形と同じ）
+    if (u.nbinds > 0 && !node->loop_unpack) {
         int nleaves = count_target_leaves(node->body);
         int save_base = tc_temp_slot();
         for (int k = 1; k < nleaves; k++) {
@@ -12815,6 +13249,13 @@ static bool multi_refs_offset(Node* n, int off) {
 //    解放可能な場合（無汚染で、借用ループのピンでない）だけにする
 // それ以外は従来どおり束縛コピーのままにする
 static void annot_multiassign(Node* block, AnnotScan* as) {
+    // ループ分解（step 160）の葉は借用で、束縛コピーが無いため
+    // ムーブ化の対象は無く、同名葉の重複束縛で先行する借用成分を
+    // 解放してはいけない。退避スロットは隠し要素変数・添字
+    // カウンタの読みを持つだけで生成値の所有も無い
+    if (block->loop_unpack) {
+        return;
+    }
     int n = block->array_len;
     if (n <= 0) {
         return;

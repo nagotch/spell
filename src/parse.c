@@ -2069,6 +2069,7 @@ void collect_loop_target_leaves(Node* t, Node*** arr, int* n, int* cap) {
 // 2枠ずつ確保する
 Node* make_loop_unpack_stmt(Node* targets, int hidden_offset, Token* tok) {
     Node* multi = create_node(ND_MULTIASSIGN);
+    multi->loop_unpack = true;
     multi->tok = tok;
     multi->body = targets;
     Node* read = create_node(ND_LVAR);
@@ -2087,9 +2088,9 @@ Node* make_loop_unpack_stmt(Node* targets, int hidden_offset, Token* tok) {
 
 // ループ分解のループを作る。要素は隠し変数（left_child）で受け、
 // 本体の先頭で対象ツリーへ分解する。葉はループスコープの新規
-// ローカルで、分解は通常の分解代入と同じ束縛（値のコピー）になる。
-// 単独のループ変数と違い、葉への代入が要素へ書き戻されることは
-// ない（`_` は捨て葉で登録しない）
+// ローカルで、単独ループ変数と同じ借用になる（step 160。成分を
+// コピーせず借り、葉への代入は要素へ書き戻される。書き戻しの
+// 合成は型検査側。`_` は捨て葉で登録しない）
 static Node* make_for_unpack(Node* targets, Node* init, Token* kw) {
     reject_for_question();
     Node* node = create_node(ND_FOR);

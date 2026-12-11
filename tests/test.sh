@@ -736,6 +736,10 @@ def main():
     "def main() { a = [1, 2]; e = a.enum; return 0; }|ループ頭と内包表記でのみ使えます"
     "def main() { ps = [(1, 2)]; for _, b in ps { print(_); } return 0; }|変数\`_\`は定義されていません"
     "def main() { a = [1, 2]; xs = [(i = 9) for i, x in a.enum]; return 0; }|内包表記の中ではループ変数\`i\`へ代入できません"
+    # step 160: 書き戻し先の無い反復での葉への代入は、単独ループ
+    # 変数と同じくコンパイルエラー（`.enum` の添字の葉は除く）
+    "def main() { for i, x in (0..3).enum { x = 99; } return 0; }|書き戻されないため、代入できません"
+    "def main() { d = {1: 100}; for i, k in d.enum { k = 99; } return 0; }|書き戻されないため、代入できません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -1367,8 +1371,19 @@ one_io_test $'a = [10, 20, 30]\ni, x @ a.enum:\n    << i x\nfor j, y in a.enum:\
 one_io_test $'a = [10, 20, 30]\ni, x @ a.enum:\n    if x == 20:\n        ^\n    << i x\nelse:\n    << "done"\n_, y @ a.enum:\n    << y\nx = 99\ni, x @ a.enum:\n    << x\n<< x\n' "" "0 10\n2 30\ndone\n10\n20\n30\n10\n20\n30\n99\n"
 one_io_test "def main() { a = [10, 20, 30]; print([i + x for i, x in a.enum]); print([i * x i, x @ a.enum]); edge = [(5, 1, 2), (7, 3, 4)]; print([c + u + v for c, u, v in edge]); print([p for p in a.enum]); print([x for i, x in a.enum if i != 1]); return 0; }" "" "10 21 32\n0 20 60\n8 14\n(0, 10) (1, 20) (2, 30)\n10 30\n"
 one_io_test $'class Box {\n    enum: [int];\n    def __init__(self, v: [int]) { self.enum = v; }\n}\nb = Box([7, 8])\nx @ b.enum:\n    << x\nclass Gen {\n    def enum(self) -> [int] { return [3, 4]; }\n}\ng = Gen()\nx @ g.enum:\n    << x\n' "" "7\n8\n3\n4\n"
-one_io_test $'grid = [[1, 2], [3, 4]]\ni, row @ grid.enum:\n    row[0] = 99\n<< grid[0][0] grid[1][0]\npairs = [(1, 2), (3, 4)]\nfs = []\na, b @ pairs:\n    fs.append(fn() -> int { return a + b; })\n<< fs[0]() fs[1]()\nd = {1: 100, 2: 200}\ni, k @ d.enum:\n    << i k d[k]\n' "" "1 3\n3 7\n0 1 100\n1 2 200\n"
+one_io_test $'grid = [[1, 2], [3, 4]]\ni, row @ grid.enum:\n    row[0] = 99\n<< grid[0][0] grid[1][0]\npairs = [(1, 2), (3, 4)]\nfs = []\na, b @ pairs:\n    fs.append(fn() -> int { return a + b; })\n<< fs[0]() fs[1]()\nd = {1: 100, 2: 200}\ni, k @ d.enum:\n    << i k d[k]\n' "" "99 99\n3 7\n0 1 100\n1 2 200\n"
 one_runtime_error_test $'rows = [[1, 2], [3]]\na, b @ rows:\n    << a b\n' "分解代入の個数が一致しません"
+# step 160: ループ分解の葉は単独ループ変数と同じ借用。要素経由の
+# 書き換えは即座に届き、葉への代入（再束縛・複合代入）は本体の
+# 末尾と break / continue の直前に再構成して書き戻す。append /
+# 矢印で伸ばすだけの形は単独形と同じく書き戻されない
+one_io_test $'grid = [[1, 2], [3, 4]]\ni, row @ grid.enum:\n    row[0] = 99\n    << grid[0][0]\n<< grid\ngrid2 = [[1, 2], [3, 4]]\ni, row @ grid2.enum:\n    row = [7, 7]\n    << grid2[0][0]\n    !\n<< grid2\ngrid3 = [[1], [2]]\ni, row @ grid3.enum:\n    row += [5]\n<< grid3\ngrid4 = [[1], [2]]\ni, row @ grid4.enum:\n    row.append(9)\n<< grid4\ngrid5 = [[1], [2]]\ni, row @ grid5.enum:\n    row <- 9\n<< grid5\n' "" "99\n99\n99 2 99 4\n1\n7 7 3 4\n1 5 2 5\n1 2\n1 2\n"
+one_io_test $'edge = [(5, 1), (7, 3)]\nc, u @ edge:\n    c += 100\n    u *= 2\n<< edge\npts = [{1, 2}, {3, 4}]\nx, y @ pts:\n    x = 99\n<< pts\nrows = [[1, 2], [3, 4]]\na, b @ rows:\n    a = 99\n<< rows\npairs = [(1, 2), (3, 4)]\n(a, b) @ pairs:\n    a, b = b, a\n<< pairs\n' "" "(105, 2) (107, 6)\n99 2 99 4\n99 2 99 4\n(2, 1) (4, 3)\n"
+one_io_test $'data = [(1, ([10, 20], 5)), (2, ([30, 40], 6))]\na, (row, n) @ data:\n    row[0] = 99\n    n = 0\n<< data\ngrid = [[1, 2], [3, 4]]\ni, row @ grid.enum:\n    j, x @ row.enum:\n        x = 99\n<< grid\npairs = [([1], [2]), ([3], [4])]\nrow, row @ pairs:\n    row = [9]\n<< pairs\npairs2 = [(1, 10), (2, 20)]\n_, n @ pairs2:\n    n = 99\n<< pairs2\n' "" "(1, (99 20, 0)) (2, (99 40, 0))\n99 99 99 99\n(1, 9) (3, 9)\n(1, 99) (2, 99)\n"
+one_io_test $'a = [1, 2, 3, 4]\ni, x @ a.enum:\n    x = x * 10\n    if i == 1:\n        ^\n    if i == 2:\n        !\n    x = 0\n<< a\nb = [1, 2]\ni, x @ b.enum:\n    x += 100\nelse:\n    << "done"\n<< b\nss = ["abc", "def"]\ni, s @ ss.enum:\n    s = "zz"\n<< ss\ns2 = "abc"\ni, c @ s2.enum:\n    c = "z"\n<< s2\n' "" "0 20 30 4\ndone\n101 102\nzz zz\nzzz\n"
+# 内包表記の葉は要素のスナップショットの成分を借りるため、要素
+# 経由の書き換えは単独変数形と同じく元の容器へは届かない
+one_io_test $'grid = [[1, 2], [3, 4]]\nys = [row[0] = 99 for i, row in grid.enum]\n<< grid\n<< ys\n' "" "1 2 3 4\n99 99\n"
 # step 159 Luna レビュー P3: 内包表記の反復対象で生まれた同名ローカルの
 # 退避が固定長64件だと、65件目以降が名前を失ったまま復元されなかった。
 # 65個のループ変数と同名ローカルで、内包表記の後も全て読めることを固定

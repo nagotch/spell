@@ -245,7 +245,11 @@ a! b!</pre>
   ループ変数の位置に名前をカンマで並べると、各要素を分解して受け取れます（<code>for idx, val in upd:</code>、糖衣形 <code>idx, val @ upd:</code>）。
   分解できる要素はタプル・<code>Pos2</code> / <code>Pos3</code>・配列で、対象は括弧で入れ子にでき（<code>i, (c, u, v) @ edge.enum:</code>）、<code>_</code> は捨て専用です。
   個数が合わない場合は、タプル・Pos ではコンパイルエラー、配列では実行時エラーになります。
-  分解した名前はループスコープの新しい変数で、値はコピーです（書き換えても元の要素へは戻りません。単独のループ変数の借用とは異なります）。
+  分解した名前はループスコープの新しい変数で、単独のループ変数と同じ借用です。
+  要素経由の書き換え（<code>row[0] = 99</code> など）は元の要素へ届き、名前自体への代入（再束縛・複合代入）も各反復の終わり（と <code>break</code> / <code>continue</code> の直前）に要素へ書き戻されます。
+  <code>append</code> や矢印で伸ばすだけの形は単独のループ変数と同じく書き戻されません。
+  書き戻し先の無い反復（範囲や Dict のキーなど）で要素側の名前へ代入するのはコンパイルエラーです（<code>.enum</code> の添字への代入はできます）。
+  内包表記では要素のスナップショットの成分を借りるため、要素経由の書き換えは元の容器へは届きません。
 </p>
 <p>
   反復対象に <code>.enum</code> を付けると、添字（0始まり）と要素の組を回せます（<code>i, x @ a.enum:</code>、<code>for i, x in a.enum:</code>）。
@@ -262,7 +266,11 @@ idx, val @ upd:
 a = [10, 20, 30]
 i, x @ a.enum:
     &lt;&lt; i x
-&lt;&lt; [i + x for i, x in a.enum]</pre>
+&lt;&lt; [i + x for i, x in a.enum]
+grid = [[1, 2], [3, 4]]
+i, row @ grid.enum:
+    row[0] = 99
+&lt;&lt; grid</pre>
 </figure>
 
 <figure class="out">
@@ -272,7 +280,8 @@ i, x @ a.enum:
 0 10
 1 20
 2 30
-10 21 32</pre>
+10 21 32
+99 2 99 4</pre>
 </figure>
 
 <h2 id="s02"><span class="no">02</span>演算子と優先順位</h2>
