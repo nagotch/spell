@@ -1384,6 +1384,13 @@ one_io_test $'a = [1, 2, 3, 4]\ni, x @ a.enum:\n    x = x * 10\n    if i == 1:\n
 # 内包表記の葉は要素のスナップショットの成分を借りるため、要素
 # 経由の書き換えは単独変数形と同じく元の容器へは届かない
 one_io_test $'grid = [[1, 2], [3, 4]]\nys = [row[0] = 99 for i, row in grid.enum]\n<< grid\n<< ys\n' "" "1 2 3 4\n99 99\n"
+# step 160 Luna レビュー P2: 借用葉を return しても、返却境界で値が
+# コピーされるため、元の容器が解放された後に確保を挟んでも
+# ダングリングしない（enum 経由・通常分解の両方）
+one_io_test $'def pick_enum() -> [int]:\n    grid = [[11, 22], [33, 44]]\n    i, row @ grid.enum:\n        if i == 1:\n            return row\n    return [0]\ndef pick_plain() -> [int]:\n    pairs = [(1, [55, 66]), (2, [77, 88])]\n    n, row @ pairs:\n        if n == 2:\n            return row\n    return [0]\na = pick_enum()\nb = pick_plain()\ns = 0\nk @ 0..100000:\n    tmp = [k, k + 1, k + 2]\n    s += tmp[0]\n<< a\n<< b\n<< s > 0\n' "" "33 44\n77 88\ntrue\n"
+# 借用葉のコンテナ保存とラムダ捕捉もスナップショットで、保存後に
+# 元の容器を書き換えて確保を挟んでも値は保たれる
+one_io_test $'grid = [[1, 2], [3, 4]]\nsaved = []\ni, row @ grid.enum:\n    saved <- row\ngrid[0][0] = 99\ngrid[1] = [7, 7]\ns = 0\nk @ 0..100000:\n    tmp = [k, k + 1, k + 2]\n    s += tmp[0]\n<< saved\n<< s > 0\ngrid2 = [[5, 6], [7, 8]]\nfs = []\ni, row @ grid2.enum:\n    fs.append(fn() -> int { return row[0] + row[1]; })\ngrid2[0][0] = 100\n<< fs[0]() fs[1]()\n' "" "1 2 3 4\ntrue\n11 15\n"
 # step 159 Luna レビュー P3: 内包表記の反復対象で生まれた同名ローカルの
 # 退避が固定長64件だと、65件目以降が名前を失ったまま復元されなかった。
 # 65個のループ変数と同名ローカルで、内包表記の後も全て読めることを固定
