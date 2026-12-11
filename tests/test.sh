@@ -1369,6 +1369,29 @@ one_io_test "def main() { a = [10, 20, 30]; print([i + x for i, x in a.enum]); p
 one_io_test $'class Box {\n    enum: [int];\n    def __init__(self, v: [int]) { self.enum = v; }\n}\nb = Box([7, 8])\nx @ b.enum:\n    << x\nclass Gen {\n    def enum(self) -> [int] { return [3, 4]; }\n}\ng = Gen()\nx @ g.enum:\n    << x\n' "" "7\n8\n3\n4\n"
 one_io_test $'grid = [[1, 2], [3, 4]]\ni, row @ grid.enum:\n    row[0] = 99\n<< grid[0][0] grid[1][0]\npairs = [(1, 2), (3, 4)]\nfs = []\na, b @ pairs:\n    fs.append(fn() -> int { return a + b; })\n<< fs[0]() fs[1]()\nd = {1: 100, 2: 200}\ni, k @ d.enum:\n    << i k d[k]\n' "" "1 3\n3 7\n0 1 100\n1 2 200\n"
 one_runtime_error_test $'rows = [[1, 2], [3]]\na, b @ rows:\n    << a b\n' "分解代入の個数が一致しません"
+# step 159 Luna レビュー P3: 内包表記の反復対象で生まれた同名ローカルの
+# 退避が固定長64件だと、65件目以降が名前を失ったまま復元されなかった。
+# 65個のループ変数と同名ローカルで、内包表記の後も全て読めることを固定
+comp65_leaves=""
+comp65_iter=""
+comp65_read=""
+comp65_out=""
+for i in $(seq 0 64); do
+    if [ -n "$comp65_leaves" ]; then
+        comp65_leaves="$comp65_leaves, "
+        comp65_iter="$comp65_iter, "
+        comp65_read="$comp65_read "
+        comp65_out="$comp65_out "
+    fi
+    comp65_leaves="${comp65_leaves}a$i"
+    comp65_iter="${comp65_iter}(a$i = $((i + 10)))"
+    comp65_read="${comp65_read}a$i"
+    comp65_out="${comp65_out}$((i + 10))"
+done
+one_io_test "def f() -> void:
+    xs = [0 for $comp65_leaves in [[$comp65_iter]]]
+    << $comp65_read
+f()" "" "$comp65_out\n"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx

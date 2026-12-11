@@ -1896,9 +1896,13 @@ static Node* parse_comprehension(CompClause* cc) {
     // を戻し、対象で生まれた外側の変数として後から見えるように
     // する（Luna レビューの指摘で修正。同名の暗黙登録は最初の
     // 参照で作られ、以降はそれが見つかるため、実際には高々1件）
-    LVar* hidden[64];
-    Token* hidden_toks[64];
+    // 退避先は件数に応じて伸ばす（固定長だと上限を超えた分が
+    // 名前を失ったまま復元されず、以後の名前解決が壊れる。
+    // step 159 Luna レビュー P3）
+    LVar** hidden = NULL;
+    Token** hidden_toks = NULL;
     int nhidden = 0;
+    int hidden_cap = 0;
     for (LVar* e = locals; e && e != mark; e = e->next) {
         if (!e->name) {
             continue;
@@ -1906,11 +1910,14 @@ static Node* parse_comprehension(CompClause* cc) {
         for (int i = 0; i < cc->nleaves; i++) {
             Token* lt = cc->leaves[i];
             if (e->len == lt->len && !memcmp(e->name, lt->str, e->len)) {
-                if (nhidden < 64) {
-                    hidden[nhidden] = e;
-                    hidden_toks[nhidden] = lt;
-                    nhidden++;
+                if (nhidden == hidden_cap) {
+                    hidden_cap = hidden_cap ? hidden_cap * 2 : 8;
+                    hidden = realloc(hidden, hidden_cap * sizeof(LVar*));
+                    hidden_toks = realloc(hidden_toks, hidden_cap * sizeof(Token*));
                 }
+                hidden[nhidden] = e;
+                hidden_toks[nhidden] = lt;
+                nhidden++;
                 e->name = NULL;
                 e->len = 0;
                 break;
@@ -1937,6 +1944,8 @@ static Node* parse_comprehension(CompClause* cc) {
         hidden[i]->name = hidden_toks[i]->str;
         hidden[i]->len = hidden_toks[i]->len;
     }
+    free(hidden);
+    free(hidden_toks);
     for (int i = 0; i < cc->nleaves; i++) {
         if (leaf_entries[i]) {
             leaf_entries[i]->name = NULL;
