@@ -1337,6 +1337,19 @@ one_io_test "def main() { a = [[(1, 2)], [(3, 4), (5, 6)]]; b = a; a = []; x, y 
 # 入れ子タプルの鏡像形と、要素数の違うタプルキー Dict の同居も見る
 one_io_test "def main() { a: [(int, int, int)] = [(2, 1, 0), (1, 5, 0)]; b: [(int, int, int, int, int)] = [(2, 1, 0, 0, 0), (1, 5, 0, 0, 0)]; a.sort(); b.sort(); print(a[0][0]); print(b[0][0]); return 0; }" "" "1\n1\n"
 one_io_test "def main() { c: [((int, int), int)] = [((2, 1), 0), ((1, 5), 0)]; d: [(int, (int, int))] = [(2, (1, 0)), (1, (5, 0))]; c.sort(); d.sort(); print(c[0][0][0]); print(d[0][0]); e: Dict<(int, int), int> = {(1, 2): 10}; f: Dict<(int, int, int), int> = {(1, 2, 3): 20}; print(e[(1, 2)] + f[(1, 2, 3)]); return 0; }" "" "1\n1\n30\n"
+# step 158 追加修正（Luna レビュー）: クラス型ラベルに型種接頭辞
+# class$ を付け、型種をまたいでも単射にした。class tuple_0 の
+# 解放ヘルパ __rt_spell_free_class$tuple_0 とタプル型の解放ヘルパ
+# __rt_spell_free_tuple_0 が衝突しないこと（修正前は重複定義で
+# アセンブル失敗）。atuple_0 と配列内タプルのコピー・解放も同様
+one_io_test "class tuple_0 { x: int; def __init__(self, x: int) { self.x = x; } } def make() -> (int, int) { return (1, 2); } def main() { i = 0; while (i < 3) { a = tuple_0(i); t = make(); print(a.x + t[0]); i = i + 1; } return 0; }" "" "1\n2\n3\n"
+one_io_test "class atuple_0 { x: int; def __init__(self, x: int) { self.x = x; } } def main() { i = 0; while (i < 3) { a = atuple_0(i); ts = [(i, i + 1), (i + 2, i + 3)]; us = ts; print(a.x + us[1][0]); i = i + 1; } return 0; }" "" "2\n4\n6\n"
+# 宣言可能な小文字クラス名（tuple / var / addr / void / char /
+# unknown のジェネリッククラス）が、タプル sort・配列 sort・
+# 関数型の実体化と同居しても衝突しないこと。fn / class は
+# キーワード、array / int / str / bool は prelude 定義済みで
+# 宣言自体が弾かれる
+one_io_test "class tuple<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class var<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class addr<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class void<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class char<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class unknown<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class Box<U> { x: U; def __init__(self, x: U) { self.x = x; } def get(self) -> U { return self.x; } } def main() { print(tuple(1).get() + var(2).get() + addr(3).get() + void(4).get() + char(5).get() + unknown(6).get()); print(Box(tuple(10)).get().get() + Box(var(20)).get().get() + Box(addr(30)).get().get()); a = [(2, \"b\"), (1, \"a\"), (2, \"a\")]; a.sort(); print(a[0][0] + a[1][0] + a[2][0]); b = [3, 1, 2]; b.sort(); print(b[0] + b[1] + b[2]); g: Box<fn(int) -> int> = Box(fn(x: int) -> int { return x + 200; }); print(g.get()(2)); return 0; }" "" "21\n60\n5\n6\n202\n"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
@@ -2467,7 +2480,7 @@ one_runtime_error_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return
 # では prelude の集約メソッド呼び出しが生成コードから消え、OFF
 # （SPELL_DISABLE_COMP_FUSION=1）では残ること、出力が両者と
 # 期待値で一致することを確認する。第3引数がメソッド名のときは
-# array$int.<name> の呼び出し有無も見る（"x" で省略）
+# class$array$int.<name> の呼び出し有無も見る（"x" で省略）
 one_comp_fusion_test() {
     if [ "$BACKEND" = "c" ]; then
         return
@@ -2476,15 +2489,15 @@ one_comp_fusion_test() {
     "$SPELL" -S -o cfusechk cfusechk.sp
     cc -o cfusechk cfusechk.s funcs.o
     out_on=$(./cfusechk)
-    if [ "$3" != "x" ] && grep -q "call array\\\$int.$3" cfusechk.s; then
-        echo "comp fusion test failed: array\$int.$3 called with fusion on: $1"
+    if [ "$3" != "x" ] && grep -q "call class\\\$array\\\$int.$3" cfusechk.s; then
+        echo "comp fusion test failed: class\$array\$int.$3 called with fusion on: $1"
         fail_count=$((fail_count+1))
     fi
     SPELL_DISABLE_COMP_FUSION=1 "$SPELL" -S -o cfusechk cfusechk.sp
     cc -o cfusechk cfusechk.s funcs.o
     out_off=$(./cfusechk)
-    if [ "$3" != "x" ] && ! grep -q "call array\\\$int.$3" cfusechk.s; then
-        echo "comp fusion test failed: array\$int.$3 not called with fusion off: $1"
+    if [ "$3" != "x" ] && ! grep -q "call class\\\$array\\\$int.$3" cfusechk.s; then
+        echo "comp fusion test failed: class\$array\$int.$3 not called with fusion off: $1"
         fail_count=$((fail_count+1))
     fi
     if [ "$out_on" != "$2" ] || [ "$out_off" != "$2" ]; then

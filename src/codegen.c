@@ -904,14 +904,25 @@ static char* arg_regs[] = {
 
 // ---- ラベルと呼び出し ----
 
-// ジェネリックな実体化は Box$int のようなラベルになる。型の同一性が
-// ラベルに正しく織り込まれないと、別々の実体化が同じシンボル名に
-// なって重複定義になる（step 158: タプル要素の配列2種の sort が
-// どちらも array$unknown.sort になった）。そのため全ての型種を
-// 区別できる形で出す。個数が自由に変わるタプルと関数型は個数を
-// 先に置いて連結の曖昧さをなくす（クラスは型引数の個数が宣言で
-// 固定されるため従来の形のままで単射になる）。int / inf / array /
-// クラスの引数なし・型引数つきの既存表記は変えない
+// ジェネリックな実体化は class$Box$int のようなラベルになる。型の
+// 同一性がラベルに正しく織り込まれないと、別々の実体化が同じ
+// シンボル名になって重複定義になる（step 158: タプル要素の配列2種
+// の sort がどちらも array$unknown.sort になった）。そのため全ての
+// 型種を区別できる形で出す。個数が自由に変わるタプルと関数型は
+// 個数を先に置いて連結の曖昧さをなくす。クラス型には型種接頭辞
+// class$ を付ける: 接頭辞がないと、宣言可能な小文字クラス名
+// （tuple / var / void / addr / char / unknown 等）の実体化ラベルが
+// 他の型種のラベルと同じ字面になり得る（例: class var<T> の
+// var$int と型変数の var$T、class tuple_0 の解放ヘルパ
+// __rt_spell_free_tuple_0 とタプル型の解放ヘルパの衝突は実測で
+// アセンブル失敗になった）。識別子に $ は含まれないため、
+// class$<クラス名>$<型引数...> の形は型種をまたいでも単射になる
+// （クラス同士は型引数の個数が宣言で固定されるため連結も曖昧に
+// ならない）。なお配列型のメソッドは prelude の array クラスの
+// 実体化として出るため class$array$<要素型> になり、仮に同名の
+// ユーザークラスが宣言できれば字面は重なるが、array / str / int /
+// bool 等の prelude クラス名は再定義が「既に定義されています」で
+// 弾かれるため到達しない
 static void print_type_label(Type* t) {
     if (!t) {
         printf("unknown");
@@ -942,7 +953,7 @@ static void print_type_label(Type* t) {
             }
             break;
         case TY_CLASS:
-            printf("%.*s", t->klass->len, t->klass->name);
+            printf("class$%.*s", t->klass->len, t->klass->name);
             for (int i = 0; i < t->targ_count; i++) {
                 printf("$");
                 print_type_label(t->targs[i]);
@@ -975,7 +986,10 @@ static void print_type_label(Type* t) {
 }
 
 static void print_klass_label(Class* klass) {
-    printf("%.*s", klass->len, klass->name);
+    // 型ラベルの TY_CLASS と同じ class$ 接頭辞（単射性の理由は
+    // print_type_label のコメント参照）。メソッドラベルと
+    // __rt_spell_free_<クラス> ヘルパ名の両方がここを通る
+    printf("class$%.*s", klass->len, klass->name);
     if (klass->origin) {
         for (int i = 0; i < klass->targ_count; i++) {
             printf("$");
