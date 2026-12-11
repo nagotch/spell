@@ -240,6 +240,41 @@ b = [x * 2 for x in a if x % 2 == 0]
 a! b!</pre>
 </figure>
 
+<h3>ループ分解と <code>.enum</code></h3>
+<p>
+  ループ変数の位置に名前をカンマで並べると、各要素を分解して受け取れます（<code>for idx, val in upd:</code>、糖衣形 <code>idx, val @ upd:</code>）。
+  分解できる要素はタプル・<code>Pos2</code> / <code>Pos3</code>・配列で、対象は括弧で入れ子にでき（<code>i, (c, u, v) @ edge.enum:</code>）、<code>_</code> は捨て専用です。
+  個数が合わない場合は、タプル・Pos ではコンパイルエラー、配列では実行時エラーになります。
+  分解した名前はループスコープの新しい変数で、値はコピーです（書き換えても元の要素へは戻りません。単独のループ変数の借用とは異なります）。
+</p>
+<p>
+  反復対象に <code>.enum</code> を付けると、添字（0始まり）と要素の組を回せます（<code>i, x @ a.enum:</code>、<code>for i, x in a.enum:</code>）。
+  単独の変数で受けると <code>(添字, 要素)</code> のタプルになります。
+  <code>.enum</code> はループ頭と内包表記の中だけで使える書き方で、値として取り出すことはできません（受け手に実在の <code>enum</code> フィールドやメソッドがある場合はそちらが優先されます）。
+  内包表記でも分解と <code>.enum</code> が使えます（<code>[i + x for i, x in a.enum]</code>）。
+</p>
+
+<figure class="code">
+  <figcaption>例 — ループ分解と .enum</figcaption>
+<pre>upd = [(1, 10), (2, 20)]
+idx, val @ upd:
+    &lt;&lt; idx val
+a = [10, 20, 30]
+i, x @ a.enum:
+    &lt;&lt; i x
+&lt;&lt; [i + x for i, x in a.enum]</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 10
+2 20
+0 10
+1 20
+2 30
+10 21 32</pre>
+</figure>
+
 <h2 id="s02"><span class="no">02</span>演算子と優先順位</h2>
 
 <table>

@@ -629,6 +629,10 @@ static Node* stmt_while(Token* kw);
 static Node* stmt_for(Token* kw);
 static Node* make_for_iter(Token* var, Node* init, Token* kw);
 static Node* make_for_count(Node* count, Token* kw);
+// ループ分解（step 159）。対象リストの先読み・読み取り・分解代入文の
+// 合成は内包表記（expr.c）と共有するため parse_internal.h にも宣言する
+static bool loop_unpack_ahead(bool at_form);
+static Node* make_for_unpack(Node* targets, Node* init, Token* kw);
 static Node* stmt_branch(Token* hdr);
 static Node* suite_body(Token* hdr);
 static Node* header_expr();
@@ -1217,6 +1221,13 @@ static Node* stmt() {
             return node;
         }
         return make_for_count(header_expr(), start);
+    } else if (loop_unpack_ahead(true)) {
+        // ループ分解の糖衣形（step 159）: `idx, val @ upd:`。
+        // 対象リストの直後が `@` の場合だけが対象で、`a, b = ...`
+        // の多重代入とは直後の記号で区別できる
+        Node* targets = parse_loop_targets();
+        consume("@");
+        return make_for_unpack(targets, header_expr(), start);
     } else if (token->kind == TK_IDENT && token->next->kind == TK_SYMBOL && token->next->len == 1 && token->next->str[0] == '@') {
         Token* var = consume_ident();
         consume("@");
@@ -1882,6 +1893,275 @@ static Node* fresh_var_node(Token* tok) {
     return node;
 }
 
+// ---- ループ分解の対象（step 159） ----
+// 対象は変数名の葉と括弧グループの木（step 156 の対象ツリーと同じ
+// 形。ただし葉は添え字・フィールドの場所ではなく、ループスコープの
+// 新規ローカルになる名前だけ）。`idx, val @ upd:` /
+// `for idx, val in upd:` / `i, (c, u, v) @ edge.enum:` の形を読む
+
+static bool tok_is_sym(Token* t, char c) {
+    return t && t->kind == TK_SYMBOL && t->len == 1 && t->str[0] == c;
+}
+
+// 対象1つ分をトークン列として読み飛ばし、直後のトークンを返す。
+// 対象の形でなければ NULL。消費はしない（先読み専用）
+static Token* scan_loop_target(Token* t) {
+    if (!t) {
+        return NULL;
+    }
+    if (t->kind == TK_IDENT) {
+        return t->next;
+    }
+    if (tok_is_sym(t, '(')) {
+        t = t->next;
+        // グループの中身は対象リスト。末尾カンマを許す
+        for (;;) {
+            t = scan_loop_target(t);
+            if (!t) {
+                return NULL;
+            }
+            if (!tok_is_sym(t, ',')) {
+                break;
+            }
+            t = t->next;
+            if (tok_is_sym(t, ')')) {
+                break;
+            }
+        }
+        if (!tok_is_sym(t, ')')) {
+            return NULL;
+        }
+        return t->next;
+    }
+    return NULL;
+}
+
+// 対象リスト（カンマ区切り）を読み飛ばし、直後のトークンを返す。
+// 末尾カンマ（`a, @ xs:` / `for a, in xs:`）も対象リストの一部と
+// して読み飛ばす。対象リストの形でなければ NULL
+Token* scan_loop_target_list(Token* t) {
+    t = scan_loop_target(t);
+    if (!t) {
+        return NULL;
+    }
+    while (tok_is_sym(t, ',')) {
+        Token* after = t->next;
+        if (tok_is_sym(after, '@')
+                || (after && after->kind == TK_KEYWORD && after->keyword == KW_IN)) {
+            return after;
+        }
+        t = scan_loop_target(after);
+        if (!t) {
+            return NULL;
+        }
+    }
+    return t;
+}
+
+// 現在位置から対象リストが始まり、その直後に `@`（at_form）か
+// `in` が続くか。単独の識別子1つは従来のループ変数形なので
+// 分解とはみなさない（グループ形 `(a) @ xs:` と末尾カンマ形
+// `a, @ xs:` は1要素の分解として扱う）
+static bool loop_unpack_ahead(bool at_form) {
+    Token* end = scan_loop_target_list(token);
+    if (!end) {
+        return false;
+    }
+    if (token->kind == TK_IDENT && end == token->next) {
+        return false;
+    }
+    if (at_form) {
+        return tok_is_sym(end, '@');
+    }
+    return end->kind == TK_KEYWORD && end->keyword == KW_IN;
+}
+
+// 対象1つを読む。葉は名前とトークンだけを持つ ND_LVAR（オフセット
+// は未確定で、反復対象を読み終えた後に materialize する。対象は
+// 反復対象より前に書かれるが、反復対象は外側のスコープで評価
+// されるため、葉の登録は反復対象の解析後でなければならない）
+static Node* parse_loop_target() {
+    if (tok_is_sym(token, '(')) {
+        Token* open = token;
+        consume("(");
+        Node* group = create_node(ND_TGROUP);
+        group->tok = open;
+        Node head;
+        head.next = NULL;
+        Node* tail = &head;
+        for (;;) {
+            Node* child = parse_loop_target();
+            tail->next = child;
+            tail = child;
+            if (!consume(",")) {
+                break;
+            }
+            if (tok_is_sym(token, ')')) {
+                break;
+            }
+        }
+        expect(")");
+        group->body = head.next;
+        return group;
+    }
+    Token* id = consume_ident();
+    if (!id) {
+        error_at(token_start(token), token_end(token),
+                 "ループ分解の対象は変数名でなければなりませんが、%sが見つかりました",
+                 token_text(token));
+    }
+    Node* leaf = create_node(ND_LVAR);
+    leaf->name = id->str;
+    leaf->len = id->len;
+    leaf->tok = id;
+    return leaf;
+}
+
+// 対象リストを読む（末尾カンマ可）。単独の対象が末尾カンマ付き
+// （`a, @ xs:`）の場合は、1要素の分解であることを型検査へ伝える
+// ためグループで包む（平坦な代入に落ちると要素の個数検査が
+// 消えてしまう）
+Node* parse_loop_targets() {
+    Node* first = parse_loop_target();
+    if (!tok_is_sym(token, ',')) {
+        return first;
+    }
+    Node head;
+    head.next = first;
+    Node* tail = first;
+    int count = 1;
+    while (consume(",")) {
+        if (tok_is_sym(token, '@')
+                || (token->kind == TK_KEYWORD && token->keyword == KW_IN)) {
+            break;
+        }
+        tail->next = parse_loop_target();
+        tail = tail->next;
+        count++;
+    }
+    if (count == 1) {
+        Node* group = create_node(ND_TGROUP);
+        group->tok = first->tok;
+        group->body = first;
+        return group;
+    }
+    return head.next;
+}
+
+// 対象ツリーの葉を出現順に集める
+void collect_loop_target_leaves(Node* t, Node*** arr, int* n, int* cap) {
+    for (; t; t = t->next) {
+        if (t->kind == ND_TGROUP) {
+            collect_loop_target_leaves(t->body, arr, n, cap);
+        } else {
+            if (*n >= *cap) {
+                *cap = *cap ? *cap * 2 : 8;
+                *arr = realloc(*arr, *cap * sizeof(Node*));
+            }
+            (*arr)[(*n)++] = t;
+        }
+    }
+}
+
+// 要素を隠し変数から対象ツリーへ分解する代入文を合成する
+// （step 156 の分解代入そのもの）。一時スロットと退避スロットは
+// `.enum` の書き換えで値2個の平坦形になる場合にも足りるよう
+// 2枠ずつ確保する
+Node* make_loop_unpack_stmt(Node* targets, int hidden_offset, Token* tok) {
+    Node* multi = create_node(ND_MULTIASSIGN);
+    multi->tok = tok;
+    multi->body = targets;
+    Node* read = create_node(ND_LVAR);
+    read->offset = hidden_offset;
+    read->tok = tok;
+    multi->args = read;
+    multi->array_len = 1;
+    register_any();
+    multi->offset = locals->offset;
+    register_any();
+    register_any();
+    multi->save_offset = locals->offset;
+    register_any();
+    return multi;
+}
+
+// ループ分解のループを作る。要素は隠し変数（left_child）で受け、
+// 本体の先頭で対象ツリーへ分解する。葉はループスコープの新規
+// ローカルで、分解は通常の分解代入と同じ束縛（値のコピー）になる。
+// 単独のループ変数と違い、葉への代入が要素へ書き戻されることは
+// ない（`_` は捨て葉で登録しない）
+static Node* make_for_unpack(Node* targets, Node* init, Token* kw) {
+    reject_for_question();
+    Node* node = create_node(ND_FOR);
+    node->tok = kw;
+    node->init = init;
+    LVar* saved_head = locals;
+    register_any();
+    node->offset = locals->offset;
+    register_any();
+    node->idx_offset = locals->offset;
+    register_any();
+    node->place_offset = locals->offset;
+    register_any();
+    int hidden_off = locals->offset;
+    Node* hidden = create_node(ND_LVAR);
+    hidden->offset = hidden_off;
+    hidden->tok = kw;
+    node->left_child = hidden;
+    // 隠し要素変数と葉をドロップ候補（scope_vars）にする。隠し変数は
+    // 無名で、借用モードでは型検査が借用印を付けて候補から外す
+    ScopeVar* scope_vars = calloc(1, sizeof(ScopeVar));
+    scope_vars->offset = hidden_off;
+    Node** leaves = NULL;
+    int nleaves = 0;
+    int leaves_cap = 0;
+    collect_loop_target_leaves(targets, &leaves, &nleaves, &leaves_cap);
+    TopLoopVar** pushed = calloc(nleaves > 0 ? nleaves : 1, sizeof(TopLoopVar*));
+    int npushed = 0;
+    for (int i = 0; i < nleaves; i++) {
+        Node* leaf = leaves[i];
+        if (leaf->len == 1 && leaf->name[0] == '_') {
+            continue;
+        }
+        Node* var = fresh_var_node(leaf->tok);
+        leaf->offset = var->offset;
+        ScopeVar* sv = calloc(1, sizeof(ScopeVar));
+        sv->name = leaf->name;
+        sv->len = leaf->len;
+        sv->offset = leaf->offset;
+        sv->next = scope_vars;
+        scope_vars = sv;
+        if (is_top_level) {
+            pushed[npushed++] = push_top_loop_var(leaf->tok, leaf->offset);
+        }
+    }
+    free(leaves);
+    Node* unpack = make_loop_unpack_stmt(targets, hidden_off, kw);
+    node->unpack_stmt = unpack;
+    Node* body = stmt_branch(kw);
+    // 本体は check_for が単一ノードとして検査するため、分解代入と
+    // 本体をブロックで包んで1つの本体にする（連鎖の先頭に差し込む
+    // だけでは、本体の検査が走らない）
+    Node* wrap = create_node(ND_BLOCK);
+    wrap->tok = kw;
+    unpack->next = body;
+    wrap->body = unpack;
+    node->then = wrap;
+    for (int i = 0; i < npushed; i++) {
+        pop_top_loop_var(pushed[i]);
+    }
+    free(pushed);
+    node->scope_vars = scope_vars;
+    locals = saved_head;
+    Token* else_tok = token;
+    if (else_attaches_here(token) && (consume_keyword(KW_ELSE) || consume("|"))) {
+        register_any();
+        node->val = locals->offset;
+        node->els = stmt_branch(else_tok);
+    }
+    return node;
+}
+
 static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     reject_for_question();
     Node* node = create_node(ND_FOR);
@@ -1996,6 +2276,12 @@ static Node* header_expr() {
 }
 
 static Node* stmt_for(Token* kw) {
+    if (loop_unpack_ahead(false)) {
+        // ループ分解（step 159）: `for idx, val in upd:`
+        Node* targets = parse_loop_targets();
+        consume_keyword(KW_IN);
+        return make_for_unpack(targets, header_expr(), kw);
+    }
     if (token->kind == TK_IDENT && token->next->kind == TK_KEYWORD && token->next->keyword == KW_IN) {
         Token* var = consume_ident();
         consume_keyword(KW_IN);

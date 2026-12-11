@@ -1693,44 +1693,89 @@ Node* expr() {
 // あれば内包表記の節の開始と決められ、`,` `;` `]` が先に来れば
 // 通常のリテラルと決められる。あくまで候補と変数名の特定までで、
 // 束縛と診断は実際のパース（parse_comprehension）が行う
-static Token* comprehension_var_ahead(bool* sugar) {
+// 内包表記の節の先読み結果（step 159 でループ分解に対応）。
+// leaves は対象リストの葉のトークンを出現順に並べたもの。
+// unpack は対象が単独の識別子でない（分解形）場合に真
+typedef struct {
+    bool sugar;
+    bool unpack;
+    Token** leaves;
+    int nleaves;
+} CompClause;
+
+static void comp_clause_collect_leaves(CompClause* cc, Token* from, Token* to) {
+    int cap = 0;
+    for (Token* t = from; t && t != to; t = t->next) {
+        if (t->kind != TK_IDENT) {
+            continue;
+        }
+        if (cc->nleaves >= cap) {
+            cap = cap ? cap * 2 : 8;
+            cc->leaves = realloc(cc->leaves, cap * sizeof(Token*));
+        }
+        cc->leaves[cc->nleaves++] = t;
+    }
+}
+
+static bool comprehension_clause_ahead(CompClause* cc) {
+    memset(cc, 0, sizeof(*cc));
     int depth = 0;
     for (Token* t = token; t && t->kind != TK_EOF; t = t->next) {
         if (t->kind == TK_SYMBOL && t->len == 1) {
             char c = t->str[0];
             if (c == '[' || c == '(' || c == '{') {
+                if (depth == 0 && c == '(') {
+                    // グループ対象の糖衣形 `[要素式 (i, x)@対象]`
+                    Token* end = scan_loop_target_list(t);
+                    if (end && end->kind == TK_SYMBOL && end->len == 1
+                            && end->str[0] == '@') {
+                        cc->sugar = true;
+                        cc->unpack = true;
+                        comp_clause_collect_leaves(cc, t, end);
+                        return true;
+                    }
+                }
                 depth++;
                 continue;
             }
             if (c == ']' || c == ')' || c == '}') {
                 if (depth == 0) {
-                    return NULL;
+                    return false;
                 }
                 depth--;
                 continue;
             }
             if (depth == 0 && (c == ',' || c == ';')) {
-                return NULL;
+                return false;
             }
         }
         if (depth != 0) {
             continue;
         }
         if (t->kind == TK_KEYWORD && t->keyword == KW_FOR) {
-            Token* var = t->next;
-            if (var && var->kind == TK_IDENT) {
-                *sugar = false;
-                return var;
+            Token* end = scan_loop_target_list(t->next);
+            if (!end) {
+                return false;
             }
-            return NULL;
+            cc->sugar = false;
+            cc->unpack = !(t->next->kind == TK_IDENT && end == t->next->next);
+            comp_clause_collect_leaves(cc, t->next, end);
+            return cc->nleaves > 0;
         }
-        if (t->kind == TK_IDENT && t->next && t->next->kind == TK_SYMBOL
-                && t->next->len == 1 && t->next->str[0] == '@') {
-            *sugar = true;
-            return t;
+        if (t->kind == TK_IDENT) {
+            // 糖衣形の節は対象リスト＋`@`。要素式の中の識別子は
+            // 対象リストの形に続かないため、ここで決められる
+            Token* end = scan_loop_target_list(t);
+            if (end && end->kind == TK_SYMBOL && end->len == 1
+                    && end->str[0] == '@') {
+                cc->sugar = true;
+                cc->unpack = !(end == t->next);
+                comp_clause_collect_leaves(cc, t, end);
+                return true;
+            }
         }
     }
-    return NULL;
+    return false;
 }
 
 // 内包表記（step 95）: `[要素式 for 変数 in 対象 if 条件...]` と糖衣形
@@ -1749,23 +1794,38 @@ static Token* comprehension_var_ahead(bool* sugar) {
 // トップレベル文の中では、ループ変数をグローバルにしないため
 // is_top_level を解析中だけ落とす（スロットは合成関数のフレームに
 // 取る。解析後にフレーム使用量へ反映し直す）
-static Node* parse_comprehension(Token* var_tok, bool sugar) {
+static Node* parse_comprehension(CompClause* cc) {
     bool saved_top = is_top_level;
     is_top_level = false;
     bool saved_multi = suppress_multi;
     suppress_multi = true;
 
-    LVar* var_entry = register_lvar(var_tok);
-    int var_offset = var_entry->offset;
+    // 葉を先に登録する（要素式中の参照を束縛するため）。`_` は
+    // 捨て葉なので登録しない（step 156 の裁定と同じ）
+    LVar** leaf_entries = calloc(cc->nleaves, sizeof(LVar*));
+    int* leaf_offsets = calloc(cc->nleaves, sizeof(int));
+    for (int i = 0; i < cc->nleaves; i++) {
+        Token* lt = cc->leaves[i];
+        if (lt->len == 1 && lt->str[0] == '_') {
+            continue;
+        }
+        leaf_entries[i] = register_lvar(lt);
+        leaf_offsets[i] = leaf_entries[i]->offset;
+    }
     Node* elem = expr();
 
-    if (sugar) {
-        Token* v = consume_ident();
-        if (!v) {
-            error_at(token_start(token), token_end(token), "内包表記のループ変数が必要ですが、%sが見つかりました", token_text(token));
-        }
-        if (v->len != var_tok->len || memcmp(v->str, var_tok->str, v->len)) {
-            error_at(token_start(v), token_end(v), "内包表記のループ変数は`%.*s`ですが、`%.*s`が見つかりました", var_tok->len, var_tok->str, v->len, v->str);
+    Node* targets = NULL;
+    if (cc->sugar) {
+        if (cc->unpack) {
+            targets = parse_loop_targets();
+        } else {
+            Token* v = consume_ident();
+            if (!v) {
+                error_at(token_start(token), token_end(token), "内包表記のループ変数が必要ですが、%sが見つかりました", token_text(token));
+            }
+            if (v->len != cc->leaves[0]->len || memcmp(v->str, cc->leaves[0]->str, v->len)) {
+                error_at(token_start(v), token_end(v), "内包表記のループ変数は`%.*s`ですが、`%.*s`が見つかりました", cc->leaves[0]->len, cc->leaves[0]->str, v->len, v->str);
+            }
         }
         expect("@");
     } else {
@@ -1777,12 +1837,16 @@ static Node* parse_comprehension(Token* var_tok, bool sugar) {
                 error_at(token_start(token), token_end(token), "内包表記の`for`が必要ですが、ファイルの末尾に達しました");
             }
         }
-        Token* v = consume_ident();
-        if (!v) {
-            error_at(token_start(token), token_end(token), "内包表記のループ変数が必要ですが、%sが見つかりました", token_text(token));
-        }
-        if (v->len != var_tok->len || memcmp(v->str, var_tok->str, v->len)) {
-            error_at(token_start(v), token_end(v), "内包表記のループ変数は`%.*s`ですが、`%.*s`が見つかりました", var_tok->len, var_tok->str, v->len, v->str);
+        if (cc->unpack) {
+            targets = parse_loop_targets();
+        } else {
+            Token* v = consume_ident();
+            if (!v) {
+                error_at(token_start(token), token_end(token), "内包表記のループ変数が必要ですが、%sが見つかりました", token_text(token));
+            }
+            if (v->len != cc->leaves[0]->len || memcmp(v->str, cc->leaves[0]->str, v->len)) {
+                error_at(token_start(v), token_end(v), "内包表記のループ変数は`%.*s`ですが、`%.*s`が見つかりました", cc->leaves[0]->len, cc->leaves[0]->str, v->len, v->str);
+            }
         }
         if (!consume_keyword(KW_IN)) {
             char* actual = token_text(token);
@@ -1793,12 +1857,39 @@ static Node* parse_comprehension(Token* var_tok, bool sugar) {
             }
         }
     }
+    if (targets) {
+        // 節の葉が先読みの葉と一致することを確かめ、要素式の参照と
+        // 同じスロットへ束縛する
+        Node** clause_leaves = NULL;
+        int nclause = 0;
+        int clause_cap = 0;
+        collect_loop_target_leaves(targets, &clause_leaves, &nclause, &clause_cap);
+        if (nclause != cc->nleaves) {
+            error_at(token_start(cc->leaves[0]), token_end(cc->leaves[0]),
+                     "内包表記のループ分解の対象が要素式と一致しません");
+        }
+        for (int i = 0; i < nclause && i < cc->nleaves; i++) {
+            Node* leaf = clause_leaves[i];
+            if (leaf->len != cc->leaves[i]->len
+                    || memcmp(leaf->name, cc->leaves[i]->str, leaf->len)) {
+                error_at(token_start(leaf->tok), token_end(leaf->tok),
+                         "内包表記のループ変数は`%.*s`ですが、`%.*s`が見つかりました",
+                         cc->leaves[i]->len, cc->leaves[i]->str, leaf->len, leaf->name);
+            }
+            leaf->offset = leaf_offsets[i];
+        }
+        free(clause_leaves);
+    }
     // 対象は外側のスコープで読む
     LVar* mark = locals;
-    var_entry->name = NULL;
-    var_entry->len = 0;
+    for (int i = 0; i < cc->nleaves; i++) {
+        if (leaf_entries[i]) {
+            leaf_entries[i]->name = NULL;
+            leaf_entries[i]->len = 0;
+        }
+    }
     Node* iterable = expr();
-    // 対象の解析中に変数と同じ名前が暗黙に生まれていたら、条件を
+    // 対象の解析中に葉と同じ名前が暗黙に生まれていたら、条件を
     // 読む間だけ無名化する（条件の参照が、対象で生まれた名前では
     // なくループ変数へ解決されるようにするため。対象側のノードは
     // オフセットで束縛済みなので影響しない）。閉じ括弧の後で名前
@@ -1806,18 +1897,32 @@ static Node* parse_comprehension(Token* var_tok, bool sugar) {
     // する（Luna レビューの指摘で修正。同名の暗黙登録は最初の
     // 参照で作られ、以降はそれが見つかるため、実際には高々1件）
     LVar* hidden[64];
+    Token* hidden_toks[64];
     int nhidden = 0;
     for (LVar* e = locals; e && e != mark; e = e->next) {
-        if (e->name && e->len == var_tok->len && !memcmp(e->name, var_tok->str, e->len)) {
-            if (nhidden < 64) {
-                hidden[nhidden++] = e;
+        if (!e->name) {
+            continue;
+        }
+        for (int i = 0; i < cc->nleaves; i++) {
+            Token* lt = cc->leaves[i];
+            if (e->len == lt->len && !memcmp(e->name, lt->str, e->len)) {
+                if (nhidden < 64) {
+                    hidden[nhidden] = e;
+                    hidden_toks[nhidden] = lt;
+                    nhidden++;
+                }
+                e->name = NULL;
+                e->len = 0;
+                break;
             }
-            e->name = NULL;
-            e->len = 0;
         }
     }
-    var_entry->name = var_tok->str;
-    var_entry->len = var_tok->len;
+    for (int i = 0; i < cc->nleaves; i++) {
+        if (leaf_entries[i]) {
+            leaf_entries[i]->name = cc->leaves[i]->str;
+            leaf_entries[i]->len = cc->leaves[i]->len;
+        }
+    }
     Node* conds = NULL;
     Node** cond_tail = &conds;
     while (consume_keyword(KW_IF)) {
@@ -1829,35 +1934,50 @@ static Node* parse_comprehension(Token* var_tok, bool sugar) {
     }
     expect("]");
     for (int i = 0; i < nhidden; i++) {
-        hidden[i]->name = var_tok->str;
-        hidden[i]->len = var_tok->len;
+        hidden[i]->name = hidden_toks[i]->str;
+        hidden[i]->len = hidden_toks[i]->len;
     }
-    var_entry->name = NULL;
-    var_entry->len = 0;
+    for (int i = 0; i < cc->nleaves; i++) {
+        if (leaf_entries[i]) {
+            leaf_entries[i]->name = NULL;
+            leaf_entries[i]->len = 0;
+        }
+    }
     suppress_multi = saved_multi;
     is_top_level = saved_top;
     if (saved_top) {
         note_top_all_locals();
     }
 
-    register_any();
-    int iter_offset = locals->offset;
-    register_any();
-    int result_offset = locals->offset;
-
     Node* node = create_node(ND_COMPREHENSION);
     node->init = iterable;
-    Node* var = create_node(ND_LVAR);
-    var->name = var_tok->str;
-    var->len = var_tok->len;
-    var->offset = var_offset;
-    var->tok = var_tok;
-    node->left_child = var;
     node->right_child = elem;
     node->cond = conds;
-    node->offset = iter_offset;
-    node->val = result_offset;
-    node->tok = var_tok;
+    node->tok = cc->leaves[0];
+    if (targets) {
+        // 分解形（step 159）: 要素は隠し変数で受け、型検査が
+        // ループ本体の先頭へ分解代入を差し込む
+        register_any();
+        int hidden_off = locals->offset;
+        Node* hidden = create_node(ND_LVAR);
+        hidden->offset = hidden_off;
+        hidden->tok = cc->leaves[0];
+        node->left_child = hidden;
+        node->unpack_stmt = make_loop_unpack_stmt(targets, hidden_off, cc->leaves[0]);
+    } else {
+        Node* var = create_node(ND_LVAR);
+        var->name = cc->leaves[0]->str;
+        var->len = cc->leaves[0]->len;
+        var->offset = leaf_offsets[0];
+        var->tok = cc->leaves[0];
+        node->left_child = var;
+    }
+    register_any();
+    node->offset = locals->offset;
+    register_any();
+    node->val = locals->offset;
+    free(leaf_entries);
+    free(leaf_offsets);
     return node;
 }
 
@@ -1873,10 +1993,10 @@ static Node* array_literal() {
         expr_depth--;
         return node;
     }
-    bool sugar = false;
-    Token* comp_var = comprehension_var_ahead(&sugar);
-    if (comp_var) {
-        node = parse_comprehension(comp_var, sugar);
+    CompClause cc;
+    if (comprehension_clause_ahead(&cc)) {
+        node = parse_comprehension(&cc);
+        free(cc.leaves);
         expr_depth--;
         return node;
     }

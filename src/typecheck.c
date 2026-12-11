@@ -5274,8 +5274,9 @@ static Type* check_funcall(Node* node, Type* expected) {
 }
 
 
-static Type* check_member(Node* node) {
-    Type* obj = check_node(node->left_child);
+// レシーバの型が検査済みのメンバアクセス（step 159 で `.enum`
+// 糖衣の判定と共有するため分けた。レシーバを二重に検査しない）
+static Type* check_member_typed(Node* node, Type* obj) {
     if (obj->kind == TY_UNKNOWN) {
         if (node->len == 3 && !memcmp(node->name, "len", 3)) {
             node->kind = ND_LEN;
@@ -5314,6 +5315,10 @@ static Type* check_member(Node* node) {
     }
     Class* klass = class_of(obj);
     if (!klass) {
+        if (node->len == 4 && !memcmp(node->name, "enum", 4)) {
+            error_node(node, "`.enum`はループ頭と内包表記でのみ使えます（値として取り出すことはできません）");
+            return &ty_unknown;
+        }
         error_node(node, "`%s`型の値にフィールドは使えません", type_text(obj));
         return &ty_unknown;
     }
@@ -5351,8 +5356,18 @@ static Type* check_member(Node* node) {
         error_node(node, "メソッド`%.*s`には引数が必要ですが、括弧なしで使われています", node->len, node->name);
         return &ty_unknown;
     }
+    if (node->len == 4 && !memcmp(node->name, "enum", 4)) {
+        // 実在の enum メンバが無い型への `.enum` は、ループ頭・
+        // 内包表記でのみ糖衣として働く（step 159）
+        error_node(node, "`.enum`はループ頭と内包表記でのみ使えます（値として取り出すことはできません）");
+        return &ty_unknown;
+    }
     error_node(node, "クラス`%.*s`にフィールド`%.*s`は定義されていません", klass->len, klass->name, node->len, node->name);
     return &ty_unknown;
+}
+
+static Type* check_member(Node* node) {
+    return check_member_typed(node, check_node(node->left_child));
 }
 
 // 配列への append（step 65）。prelude のメソッドではなく、型検査で
@@ -7560,6 +7575,12 @@ static void collect_defs_node(Node* node, DefName** locals) {
     collect_defs_node(node->inc, locals);
     collect_defs_node(node->body, locals);
     collect_defs_node(node->args, locals);
+    // 内包表記の分解代入（step 159）は本体の連鎖に入っていない
+    // ため、葉の定義をここで拾う（for 文の分解は本体の先頭に
+    // あるので通常の走査で拾える）
+    if (node->kind == ND_COMPREHENSION && node->unpack_stmt) {
+        collect_defs_node(node->unpack_stmt, locals);
+    }
     // print の名前つき引数（step 151）は代入式の形で保持されている
     // ため、利用者定義 print へ戻す場合に備えて対象も定義として拾う
     collect_defs_node(node->named_args, locals);
@@ -8987,8 +9008,146 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     node->els = NULL;
 }
 
-static Type* check_for(Node* node) {
-    Type* iterable = check_node(node->init);
+// ---- `.enum` 糖衣（step 159） ----
+// ループ頭・内包表記の反復対象が `対象.enum` の形で、レシーバ型に
+// 実在の `enum` メンバ（フィールド・メソッド）が無い場合だけ、
+// 添字つき反復の糖衣として剥がす。要素は `(添字, 要素)` の
+// タプルで、添字は0始まり。実在のメンバがある場合は従来どおり
+// そのメンバの値を反復する（利用者定義の `enum` を奪わない）
+// 戻り値が真なら糖衣で、node->init はレシーバへ差し替え済み。
+// 偽なら反復対象は通常どおり検査済みで、どちらの場合も
+// *iterable_out に反復対象の型が入る（レシーバを二重に検査しない）
+static bool strip_enum_sugar(Node* node, Type** iterable_out) {
+    Node* init = node->init;
+    if (init->kind != ND_MEMBER || init->len != 4
+            || memcmp(init->name, "enum", 4)) {
+        *iterable_out = check_node(init);
+        return false;
+    }
+    Type* recv = check_node(init->left_child);
+    Class* klass = recv->kind == TY_UNKNOWN ? NULL : class_of(recv);
+    bool has_member = false;
+    if (klass) {
+        for (Field* f = klass->fields; f; f = f->next) {
+            if (f->len == 4 && !memcmp(f->name, "enum", 4)) {
+                has_member = true;
+                break;
+            }
+        }
+        for (Function* fn = functions; fn && !has_member; fn = fn->next) {
+            if (fn->klass == klass && fn->len == 4
+                    && !memcmp(fn->name, "enum", 4)) {
+                has_member = true;
+            }
+        }
+    }
+    if (recv->kind == TY_UNKNOWN || has_member) {
+        *iterable_out = check_member_typed(init, recv);
+        return false;
+    }
+    node->init = init->left_child;
+    *iterable_out = recv;
+    return true;
+}
+
+// 添字カウンタを1進める文（型つきで合成する。本体の検査を通る
+// 経路でも、通らない経路でもそのまま生成できる形）
+static Node* enum_counter_incr(int counter_off, Token* tok) {
+    Node* add = create_node(ND_BINOP);
+    add->op.binop = OP_ADD;
+    add->left_child = tc_slot_node(counter_off, &ty_int, tok);
+    Node* one = create_node(ND_NUM);
+    one->val = 1;
+    one->tok = tok;
+    one->type = &ty_int;
+    add->right_child = one;
+    add->type = &ty_int;
+    add->tok = tok;
+    return tc_slot_assign(counter_off, add, &ty_int, tok);
+}
+
+// 分解形の `.enum`: 合成済みの分解代入文を「添字と要素」への
+// 束縛へ書き換える（対象の1つ目が添字、2つ目が要素。2つ目は
+// グループでもよく、その場合は要素がさらに分解される）
+static void enum_rewrite_unpack(Node* node, int counter_off) {
+    Node* unpack = node->unpack_stmt;
+    Node* targets = unpack->body;
+    if (targets && !targets->next && targets->kind == ND_TGROUP) {
+        targets = targets->body;
+    }
+    int nt = 0;
+    for (Node* t = targets; t; t = t->next) {
+        nt++;
+    }
+    if (nt != 2) {
+        error_node(node, "`.enum`の要素は`(添字, 要素)`の2個組なので、代入先は2個必要です（%d個あります）", nt);
+        return;
+    }
+    unpack->body = targets;
+    Node* counter_read = tc_slot_node(counter_off, &ty_int, node->tok);
+    Node* hidden_read = create_node(ND_LVAR);
+    hidden_read->offset = node->left_child->offset;
+    hidden_read->tok = node->tok;
+    counter_read->next = hidden_read;
+    unpack->args = counter_read;
+    unpack->array_len = 2;
+}
+
+// 単独変数形の `.enum`（`x @ a.enum:`）: 要素は隠し変数で受け、
+// 本体の先頭で `x = (添字, 要素)` と束縛する。隠し変数を
+// left_child に据えることで、借用・文字列・範囲・プロトコルの
+// 各特殊化は従来どおり隠し変数を相手に働く
+static void enum_rewrite_single(Node* node, int counter_off) {
+    Node* leaf = node->left_child;
+    int hidden_off = tc_temp_slot();
+    Node* hidden = create_node(ND_LVAR);
+    hidden->offset = hidden_off;
+    hidden->tok = node->tok;
+    node->left_child = hidden;
+    ScopeVar* sv = calloc(1, sizeof(ScopeVar));
+    sv->offset = hidden_off;
+    sv->next = node->scope_vars;
+    node->scope_vars = sv;
+    Node* tuple = create_node(ND_TUPLE);
+    tuple->tok = node->tok;
+    Node* counter_read = tc_slot_node(counter_off, &ty_int, node->tok);
+    Node* hidden_read = create_node(ND_LVAR);
+    hidden_read->offset = hidden_off;
+    hidden_read->tok = node->tok;
+    counter_read->next = hidden_read;
+    tuple->args = counter_read;
+    tuple->array_len = 2;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = leaf;
+    assign->right_child = tuple;
+    assign->tok = node->tok;
+    Node* incr = enum_counter_incr(counter_off, node->tok);
+    assign->next = incr;
+    incr->next = node->then;
+    Node* wrap = create_node(ND_BLOCK);
+    wrap->tok = node->tok;
+    wrap->body = assign;
+    node->then = wrap;
+}
+
+// ループ分解（`.enum` でない形）の要素型の事前検査。分解代入の
+// 機構に任せると、分解できない要素型では「代入先と値の個数が
+// 一致しません」という読みにくいエラーになるため、ここで
+// 要素型を名指しする。個数の不一致は分解代入側のエラーが
+// そのまま正確なので触らない
+static void validate_loop_unpack(Node* node, Type* elem) {
+    if (!node->unpack_stmt || node->unpack_stmt->array_len != 1) {
+        return;
+    }
+    if (!elem || elem->kind == TY_UNKNOWN || elem->kind == TY_TUPLE
+            || elem->kind == TY_ARRAY
+            || (elem->kind == TY_CLASS && pos_dim(elem->klass) > 0)) {
+        return;
+    }
+    error_node(node, "型`%s`の要素は分解できません（分解できるのは`Pos2` / `Pos3`、タプルと配列だけです）", type_text(elem));
+}
+
+static Type* check_for_rest(Node* node, Type* iterable) {
     // プロトコル検査。壊れている場合は protocol_ok を倒し、while への
     // 書き換えはしない。ただしループ変数の型記録と本体の検査は続け、
     // 本体側の独立したエラーを拾う（要素型は不明として扱う）
@@ -9001,6 +9160,9 @@ static Type* check_for(Node* node) {
     Type* elem = &ty_unknown;
     bool protocol_ok = check_iter_protocol(node, iterable, &klass, &iklass,
             &iter_fn, &has_next_fn, &next_fn, &set_current_fn, &elem);
+    if (protocol_ok) {
+        validate_loop_unpack(node, elem);
+    }
 
     // 共有インスタンスの書き戻しガード（step 104。2026-11-29 先輩
     // 決定「書き戻しのときだけコピーを差し込む」）: 文字列リテラルと
@@ -9571,6 +9733,41 @@ static Type* check_for(Node* node) {
     return &ty_unknown;
 }
 
+// for 文の入口。`.enum` 糖衣（step 159）の判定と書き換えをここで
+// 行い、本体・特殊化は check_for_rest に任せる。添字カウンタの
+// 初期化は、書き換え後の文の連鎖の先頭へ差し込む（借用・文字列・
+// 範囲・プロトコルのどの経路でも、ループより前に1回だけ動く。
+// 増分は本体の先頭で分解・束縛の直後に置くため、continue /
+// break で添字がずれることはない）
+static Type* check_for(Node* node) {
+    Type* iterable;
+    bool is_enum = strip_enum_sugar(node, &iterable);
+    int counter_off = 0;
+    if (is_enum) {
+        counter_off = tc_temp_slot();
+        local_types[counter_off / 8] = &ty_int;
+        if (node->unpack_stmt) {
+            enum_rewrite_unpack(node, counter_off);
+            Node* incr = enum_counter_incr(counter_off, node->tok);
+            incr->next = node->unpack_stmt->next;
+            node->unpack_stmt->next = incr;
+        } else {
+            enum_rewrite_single(node, counter_off);
+        }
+    }
+    Type* result = check_for_rest(node, iterable);
+    if (is_enum && node->kind == ND_BLOCK && node->body) {
+        Node* zero = create_node(ND_NUM);
+        zero->val = 0;
+        zero->tok = node->tok;
+        zero->type = &ty_int;
+        Node* init_counter = tc_slot_assign(counter_off, zero, &ty_int, node->tok);
+        init_counter->next = node->body;
+        node->body = init_counter;
+    }
+    return result;
+}
+
 // 内包表記（step 95）: for 文と同じ部品で ND_BLOCK へ書き換える。
 //   結果スロット = []
 //   イテレータスロット = 対象.__iter__()
@@ -9594,7 +9791,9 @@ static Type* check_for(Node* node) {
 // ユーザー定義 __iter__ 経由は戻り値の型によらず解放しない
 
 static Type* check_comprehension(Node* node, Type* expected) {
-    Type* iterable = check_node(node->init);
+    // `.enum` 糖衣（step 159）は for 文と同じ判定で剥がす
+    Type* iterable;
+    bool is_enum = strip_enum_sugar(node, &iterable);
     Class* klass = NULL;
     Class* iklass = NULL;
     Function* iter_fn = NULL;
@@ -9604,23 +9803,128 @@ static Type* check_comprehension(Node* node, Type* expected) {
     Type* elem = &ty_unknown;
     bool protocol_ok = check_iter_protocol(node, iterable, &klass, &iklass,
             &iter_fn, &has_next_fn, &next_fn, &set_current_fn, &elem);
+    if (protocol_ok && !is_enum) {
+        // `.enum` 形では分解対象は「添字と要素」で、要素型そのもの
+        // の分解可否は問わない
+        validate_loop_unpack(node, elem);
+    }
 
     Node* var = node->left_child;
-    if (elem->kind != TY_UNKNOWN) {
-        local_types[var->offset / 8] = elem;
+    // ループ本体の先頭へ差し込む文（分解代入・タプル束縛と添字の
+    // 増分）。要素式・条件の検査より前に検査して、葉の型を記録する
+    Node* prefix = NULL;
+    Node* prefix_tail = NULL;
+    int counter_off = 0;
+    // 分解形の葉は、分解代入の検査（対象ツリーの展開）で差し替わる
+    // 前に控えておく（要素式・条件での葉への代入検出に使う）
+    Node* leaf_copies = NULL;
+    int nleaf_copies = 0;
+    if (node->unpack_stmt) {
+        Node** leaves = NULL;
+        int nleaves = 0;
+        int leaves_cap = 0;
+        collect_loop_target_leaves(node->unpack_stmt->body, &leaves,
+                &nleaves, &leaves_cap);
+        leaf_copies = calloc(nleaves ? nleaves : 1, sizeof(Node));
+        for (int i = 0; i < nleaves; i++) {
+            leaf_copies[i] = *leaves[i];
+        }
+        nleaf_copies = nleaves;
+        free(leaves);
     }
-    var->type = elem;
+    if (is_enum) {
+        counter_off = tc_temp_slot();
+        local_types[counter_off / 8] = &ty_int;
+    }
+    if (node->unpack_stmt) {
+        // 分解形: var は隠し要素変数。分解代入を検査して葉の型を
+        // 記録する（`.enum` なら「添字と要素」への束縛へ書き換え）
+        if (elem->kind != TY_UNKNOWN) {
+            local_types[var->offset / 8] = elem;
+        }
+        var->type = elem;
+        if (is_enum) {
+            enum_rewrite_unpack(node, counter_off);
+        }
+        check_node(node->unpack_stmt);
+        prefix = node->unpack_stmt;
+        prefix_tail = prefix;
+    } else if (is_enum) {
+        // 単独変数形: 要素は隠し変数で受け、変数へは
+        // `(添字, 要素)` のタプルを束縛する
+        int hidden_off = tc_temp_slot();
+        if (elem->kind != TY_UNKNOWN) {
+            local_types[hidden_off / 8] = elem;
+        }
+        Node* tuple = create_node(ND_TUPLE);
+        tuple->tok = node->tok;
+        Node* counter_read = tc_slot_node(counter_off, &ty_int, node->tok);
+        Node* hidden_read = create_node(ND_LVAR);
+        hidden_read->offset = hidden_off;
+        hidden_read->tok = node->tok;
+        counter_read->next = hidden_read;
+        tuple->args = counter_read;
+        tuple->array_len = 2;
+        Node* bind = create_node(ND_ASSIGN);
+        bind->left_child = var;
+        bind->right_child = tuple;
+        bind->tok = node->tok;
+        check_node(bind);
+        prefix = bind;
+        prefix_tail = bind;
+        Node* hidden = create_node(ND_LVAR);
+        hidden->offset = hidden_off;
+        hidden->tok = node->tok;
+        hidden->type = elem;
+        node->left_child = hidden;
+        var = hidden;
+    } else {
+        if (elem->kind != TY_UNKNOWN) {
+            local_types[var->offset / 8] = elem;
+        }
+        var->type = elem;
+    }
+    if (is_enum && prefix_tail) {
+        Node* incr = enum_counter_incr(counter_off, node->tok);
+        prefix_tail->next = incr;
+        prefix_tail = incr;
+    }
 
     // ループ変数への代入は、for 文の __set_current__ 書き戻しを
     // 持ち込まず位置つきエラーにする（v1 の制限。黙って書き
     // 戻さないより明示する。複合代入と ++/-- は desugar 済みで
-    // ND_ASSIGN になっているため、find_var_assign で拾える）
-    Node* assign = find_var_assign(node->right_child, var);
-    if (!assign) {
-        assign = find_var_assign(node->cond, var);
+    // ND_ASSIGN になっているため、find_var_assign で拾える）。
+    // 分解形では葉の全てが対象になる
+    Node* assign = NULL;
+    Node* assign_var = NULL;
+    if (node->unpack_stmt) {
+        for (int i = 0; i < nleaf_copies && !assign; i++) {
+            Node* leaf = &leaf_copies[i];
+            if (!leaf->name
+                    || (leaf->len == 1 && leaf->name[0] == '_')) {
+                continue;
+            }
+            assign = find_var_assign(node->right_child, leaf);
+            if (!assign) {
+                assign = find_var_assign(node->cond, leaf);
+            }
+            if (assign) {
+                assign_var = leaf;
+            }
+        }
+        free(leaf_copies);
+    } else {
+        // 単独変数形の `.enum` では var が隠し変数へ差し替わって
+        // いるため、元の変数は prefix の束縛対象から取る
+        assign_var = (is_enum && prefix && prefix->kind == ND_ASSIGN)
+            ? prefix->left_child : var;
+        assign = find_var_assign(node->right_child, assign_var);
+        if (!assign) {
+            assign = find_var_assign(node->cond, assign_var);
+        }
     }
     if (assign) {
-        error_node(assign, "内包表記の中ではループ変数`%.*s`へ代入できません", var->len, var->name);
+        error_node(assign, "内包表記の中ではループ変数`%.*s`へ代入できません", assign_var->len, assign_var->name);
     }
 
     // 要素式の検査。期待型が配列なら要素型を伝播する（配列
@@ -9715,7 +10019,14 @@ static Type* check_comprehension(Node* node, Type* expected) {
 
     Node* loop_body = create_node(ND_BLOCK);
     loop_body->body = set_var;
-    set_var->next = stmt;
+    if (prefix) {
+        // 分解・束縛（と添字の増分）は条件・要素式の評価より前に
+        // 毎周実行する
+        set_var->next = prefix;
+        prefix_tail->next = stmt;
+    } else {
+        set_var->next = stmt;
+    }
 
     Node* loop = create_node(ND_WHILE);
     loop->cond = make_mcall(iter_slot_node(node), iklass, has_next_fn, "__has_next__", 12);
@@ -9748,10 +10059,61 @@ static Type* check_comprehension(Node* node, Type* expected) {
         dv->next = node->scope_drops;
         node->scope_drops = dv;
     }
+    if (prefix) {
+        // 分解形・`.enum` 形（step 159）: 隠し要素変数と葉の
+        // 最終周の値をブロック終了時に解放する（毎周の旧値は
+        // 分解代入の退避・解放が担う）。配列・タプル型だけが対象
+        // で、単独変数形の従来の扱いは変えない
+        Node** drop_slots = NULL;
+        int nslots = 0;
+        int slots_cap = 0;
+        Node* hidden_node = create_node(ND_LVAR);
+        hidden_node->offset = var->offset;
+        collect_loop_target_leaves(hidden_node, &drop_slots, &nslots, &slots_cap);
+        if (node->unpack_stmt) {
+            collect_loop_target_leaves(node->unpack_stmt->body, &drop_slots,
+                    &nslots, &slots_cap);
+        } else if (prefix->kind == ND_ASSIGN) {
+            collect_loop_target_leaves(prefix->left_child, &drop_slots,
+                    &nslots, &slots_cap);
+        }
+        for (int i = 0; i < nslots; i++) {
+            int off = drop_slots[i]->offset;
+            if (off <= 0 || off / 8 >= 1024) {
+                continue;
+            }
+            bool dup = false;
+            for (int j = 0; j < i; j++) {
+                if (drop_slots[j]->offset == off) {
+                    dup = true;
+                    break;
+                }
+            }
+            Type* t = local_types[off / 8];
+            if (dup || !t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE)) {
+                continue;
+            }
+            DropVar* dv = calloc(1, sizeof(DropVar));
+            dv->offset = off;
+            dv->type = t;
+            dv->next = node->scope_drops;
+            node->scope_drops = dv;
+        }
+        free(drop_slots);
+    }
     node->body = init_result;
     init_result->next = get_iter;
     get_iter->next = loop;
     loop->next = read_result;
+    if (is_enum) {
+        Node* zero = create_node(ND_NUM);
+        zero->val = 0;
+        zero->tok = node->tok;
+        zero->type = &ty_int;
+        Node* init_counter = tc_slot_assign(counter_off, zero, &ty_int, node->tok);
+        init_counter->next = node->body;
+        node->body = init_counter;
+    }
     return result_t;
 }
 

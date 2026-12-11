@@ -1902,6 +1902,33 @@ static long undef_gname_cap;
 static int undef_depth;
 #define UNDEF_MAX_DEPTH 1000
 
+// ループ分解（step 159）の合成された分解代入。for 文の本体先頭に
+// 置かれるため判定走査でも辿られるが、その書き込みは束縛そのもの
+// であって本体での使用ではない（未使用警告のループ変数救済に
+// 数えると葉が常に使用済みになってしまう）
+static Node** undef_synthetic_unpacks;
+static long undef_synthetic_unpack_count;
+static long undef_synthetic_unpack_cap;
+
+static void undef_note_synthetic_unpack(Node* n) {
+    if (undef_synthetic_unpack_count == undef_synthetic_unpack_cap) {
+        undef_synthetic_unpack_cap = undef_synthetic_unpack_cap
+            ? undef_synthetic_unpack_cap * 2 : 16;
+        undef_synthetic_unpacks = realloc(undef_synthetic_unpacks,
+                (size_t)undef_synthetic_unpack_cap * sizeof(Node*));
+    }
+    undef_synthetic_unpacks[undef_synthetic_unpack_count++] = n;
+}
+
+static bool undef_is_synthetic_unpack(Node* n) {
+    for (long i = 0; i < undef_synthetic_unpack_count; i++) {
+        if (undef_synthetic_unpacks[i] == n) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void undef_ctx_add_off(UndefCtx* ctx, int off) {
     for (long i = 0; i < ctx->noffs; i++) {
         if (ctx->offs[i] == off) {
@@ -2160,14 +2187,15 @@ static void undef_bind_var(UndefCtx* ctx, Node* v, bool is_loop) {
 }
 
 // 多重代入の対象を束縛として記録する。分解代入の対象グループ
-// （step 156）は葉まで再帰する
-static void undef_bind_target(UndefCtx* ctx, Node* t) {
+// （step 156）は葉まで再帰する。is_loop はループ分解（step 159）
+// の葉をループ変数として記録するための印
+static void undef_bind_target(UndefCtx* ctx, Node* t, bool is_loop) {
     if (!t) {
         return;
     }
     if (t->kind == ND_TGROUP) {
         for (Node* c = t->body; c; c = c->next) {
-            undef_bind_target(ctx, c);
+            undef_bind_target(ctx, c, is_loop);
         }
         return;
     }
@@ -2177,7 +2205,7 @@ static void undef_bind_target(UndefCtx* ctx, Node* t) {
             && t->name && t->len == 1 && t->name[0] == '_') {
         return;
     }
-    undef_bind_var(ctx, t, false);
+    undef_bind_var(ctx, t, is_loop);
 }
 
 static void undef_collect_chain(Node* n, UndefCtx* ctx);
@@ -2202,12 +2230,21 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
         break;
     case ND_MULTIASSIGN:
         for (Node* t = n->body; t; t = t->next) {
-            undef_bind_target(ctx, t);
+            undef_bind_target(ctx, t, false);
         }
         break;
     case ND_FOR:
     case ND_COMPREHENSION:
         undef_bind_var(ctx, n->left_child, true);
+        // ループ分解（step 159）の葉もループ変数として記録する
+        // （for 文では本体先頭の分解代入からも拾われるが、未使用
+        // 警告の記録は最初のものが残るため、ここで先に記録する）
+        if (n->unpack_stmt) {
+            undef_note_synthetic_unpack(n->unpack_stmt);
+            for (Node* t = n->unpack_stmt->body; t; t = t->next) {
+                undef_bind_target(ctx, t, true);
+            }
+        }
         break;
     case ND_ARROW_L:
         // 矢印の格納側は束縛（型検査の collect_defs と同じ扱い）
@@ -2370,8 +2407,10 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
         undef_judge_chain(n->right_child, ctx);
         return;
     case ND_MULTIASSIGN:
-        for (Node* t = n->body; t; t = t->next) {
-            undef_judge_target(ctx, t);
+        if (!undef_is_synthetic_unpack(n)) {
+            for (Node* t = n->body; t; t = t->next) {
+                undef_judge_target(ctx, t);
+            }
         }
         undef_judge_chain(n->args, ctx);
         return;
@@ -2448,6 +2487,7 @@ static void undef_analyze(Function* user_prog, const char* text) {
     undef_ctxs = NULL;
     undef_gname_count = 0;
     undef_depth = 0;
+    undef_synthetic_unpack_count = 0;
     unused_binds = NULL;
     undef_print_shadowed = false;
     for (Function* f = user_prog; f; f = f->next) {

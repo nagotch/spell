@@ -728,6 +728,14 @@ def main():
     "def main() { m = {\"a\": 1, \"b\": \"s\"}; return 0; }|Dict の値は全て\`int\`型ですが"
     "def main() { m = {1: \"a\", \"b\": \"c\"}; return 0; }|Dict のキーは全て\`int\`型ですが"
     "def main() { t = (1, 2); return t.foo(); }|型の値にメソッド\`foo\`はありません"
+    # step 159: ループ分解と `.enum` の誤りはコンパイルエラー。
+    # `.enum` はループ頭・内包表記でのみ使え、値としては取り出せない
+    "def main() { a = [1, 2]; for i, x, y in a.enum { print(i); } return 0; }|代入先は2個必要です"
+    "def main() { a = [1, 2]; for x, y in a { print(x); } return 0; }|型\`int\`の要素は分解できません"
+    "def main() { ps = [(1, 2)]; for a, b, c in ps { print(a); } return 0; }|は2個の要素を持ちますが、3個の代入先へは分解できません"
+    "def main() { a = [1, 2]; e = a.enum; return 0; }|ループ頭と内包表記でのみ使えます"
+    "def main() { ps = [(1, 2)]; for _, b in ps { print(_); } return 0; }|変数\`_\`は定義されていません"
+    "def main() { a = [1, 2]; xs = [(i = 9) for i, x in a.enum]; return 0; }|内包表記の中ではループ変数\`i\`へ代入できません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -1350,6 +1358,17 @@ one_io_test "class atuple_0 { x: int; def __init__(self, x: int) { self.x = x; }
 # キーワード、array / int / str / bool は prelude 定義済みで
 # 宣言自体が弾かれる
 one_io_test "class tuple<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class var<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class addr<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class void<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class char<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class unknown<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class Box<U> { x: U; def __init__(self, x: U) { self.x = x; } def get(self) -> U { return self.x; } } def main() { print(tuple(1).get() + var(2).get() + addr(3).get() + void(4).get() + char(5).get() + unknown(6).get()); print(Box(tuple(10)).get().get() + Box(var(20)).get().get() + Box(addr(30)).get().get()); a = [(2, \"b\"), (1, \"a\"), (2, \"a\")]; a.sort(); print(a[0][0] + a[1][0] + a[2][0]); b = [3, 1, 2]; b.sort(); print(b[0] + b[1] + b[2]); g: Box<fn(int) -> int> = Box(fn(x: int) -> int { return x + 200; }); print(g.get()(2)); return 0; }" "" "21\n60\n5\n6\n202\n"
+
+# step 159: ループ分解と `.enum`。要素（タプル・Pos2 / Pos3・配列）を
+# 本体の先頭で分解代入し、葉はループスコープの新規ローカルになる。
+# `.enum` は添字（0始まり）と要素の組を渡す。内包表記でも同じ形が使える
+one_io_test $'upd = [(1, 10), (2, 20)]\nidx, val @ upd:\n    << idx val\nfor a, b in upd:\n    << a + b\nedge = [(5, 1, 2), (7, 3, 4)]\nfor c, u, v in edge:\n    << c u v\npts = [{1, 2}, {3, 4}]\nx, y @ pts:\n    << x y\nrows = [[1, 2], [3, 4]]\nfor p, q in rows:\n    << p q\n' "" "1 10\n2 20\n11\n22\n5 1 2\n7 3 4\n1 2\n3 4\n1 2\n3 4\n"
+one_io_test $'a = [10, 20, 30]\ni, x @ a.enum:\n    << i x\nfor j, y in a.enum:\n    << j y\np @ a.enum:\n    << p\nedge = [(5, 1, 2), (7, 3, 4)]\ni, (c, u, v) @ edge.enum:\n    << i c u v\ns = "ab"\ni, ch @ s.enum:\n    << i ch\n' "" "0 10\n1 20\n2 30\n0 10\n1 20\n2 30\n(0, 10)\n(1, 20)\n(2, 30)\n0 5 1 2\n1 7 3 4\n0 a\n1 b\n"
+one_io_test $'a = [10, 20, 30]\ni, x @ a.enum:\n    if x == 20:\n        ^\n    << i x\nelse:\n    << "done"\n_, y @ a.enum:\n    << y\nx = 99\ni, x @ a.enum:\n    << x\n<< x\n' "" "0 10\n2 30\ndone\n10\n20\n30\n10\n20\n30\n99\n"
+one_io_test "def main() { a = [10, 20, 30]; print([i + x for i, x in a.enum]); print([i * x i, x @ a.enum]); edge = [(5, 1, 2), (7, 3, 4)]; print([c + u + v for c, u, v in edge]); print([p for p in a.enum]); print([x for i, x in a.enum if i != 1]); return 0; }" "" "10 21 32\n0 20 60\n8 14\n(0, 10) (1, 20) (2, 30)\n10 30\n"
+one_io_test $'class Box {\n    enum: [int];\n    def __init__(self, v: [int]) { self.enum = v; }\n}\nb = Box([7, 8])\nx @ b.enum:\n    << x\nclass Gen {\n    def enum(self) -> [int] { return [3, 4]; }\n}\ng = Gen()\nx @ g.enum:\n    << x\n' "" "7\n8\n3\n4\n"
+one_io_test $'grid = [[1, 2], [3, 4]]\ni, row @ grid.enum:\n    row[0] = 99\n<< grid[0][0] grid[1][0]\npairs = [(1, 2), (3, 4)]\nfs = []\na, b @ pairs:\n    fs.append(fn() -> int { return a + b; })\n<< fs[0]() fs[1]()\nd = {1: 100, 2: 200}\ni, k @ d.enum:\n    << i k d[k]\n' "" "1 3\n3 7\n0 1 100\n1 2 200\n"
+one_runtime_error_test $'rows = [[1, 2], [3]]\na, b @ rows:\n    << a b\n' "分解代入の個数が一致しません"
 
 # step 111: レジスタ割り当てが効いている形の生成アセンブリ確認。
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx

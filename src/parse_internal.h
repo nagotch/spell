@@ -16,6 +16,11 @@ Node* create_number_node(long num);
 Node* create_binary_operation_node(BinOp kind, Node* left_child, Node* right_child);
 void register_array(int array_len);
 void register_any();
+// ループ分解の対象（step 159、parse.c）。内包表記（expr.c）と共有する
+Token* scan_loop_target_list(Token* t);
+Node* parse_loop_targets();
+void collect_loop_target_leaves(Node* t, Node*** arr, int* n, int* cap);
+Node* make_loop_unpack_stmt(Node* targets, int hidden_offset, Token* tok);
 LVar* register_lvar(Token* tok);
 void note_top_all_locals();
 // トップレベル文の解析中かどうか（parse.c）。内包表記の解析では
