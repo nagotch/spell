@@ -12,11 +12,14 @@ Type ty_void = { TY_VOID, NULL };
 
 // ---- 格納レイアウト問い合わせ層（step 161） ----
 //
-// ここが「型から格納形を引く」唯一の入口。step 161 では従来レイアウト
-// （値1ワード、[char] 要素だけ1バイト、タプルはヒープレコードへの
-// ポインタ）を返すだけであり、生成コードは変わらない。後段で小型
-// スカラタプルをインライン化するときは、inline_active と storage /
-// stride の返し方を格納場所ごとに切り替える。
+// ここが「型と格納場所から格納形を引く」唯一の入口。step 161 では
+// 従来レイアウト（値1ワード、[char] 要素だけ1バイト、タプルは
+// ヒープレコードへのポインタ）を返すだけであり、生成コードは変わら
+// ない。単独格納サイズと配列要素ストライドは別の問い合わせであり、
+// 現行で食い違うのは char だけ（単独値・フィールドでは1ワード、
+// 配列要素では1バイト）。後段で小型スカラタプルをインライン化する
+// ときは、inline_active と storage / stride の返し方を格納場所ごとに
+// 切り替える。
 
 static bool type_is_bool_scalar(Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
@@ -44,12 +47,12 @@ bool type_inline_eligible(Type* type) {
     return true;
 }
 
-TypeLayout type_layout(Type* type) {
+TypeLayout type_layout_at(Type* type, LayoutPlace place) {
     TypeLayout layout;
     memset(&layout, 0, sizeof(layout));
     layout.logical_words = 1;
     layout.storage_bytes = 8;
-    layout.stride_bytes = 8;
+    layout.array_elem_stride_bytes = 8;
     layout.alignment_bytes = 8;
     layout.copy_kind = LAYOUT_COPY_BITWISE;
     if (!type) {
@@ -59,14 +62,18 @@ TypeLayout type_layout(Type* type) {
         case TY_VOID:
             layout.logical_words = 0;
             layout.storage_bytes = 0;
-            layout.stride_bytes = 0;
+            layout.array_elem_stride_bytes = 0;
             layout.alignment_bytes = 1;
             break;
         case TY_CHAR:
-            // [char] の要素としてだけ現れる格納形式（step 104）
-            layout.storage_bytes = 1;
-            layout.stride_bytes = 1;
-            layout.alignment_bytes = 1;
+            // 1バイト化は [char] の要素ストライドだけ（step 104）。
+            // 単独値・フィールド等の格納は従来どおり1ワードであり、
+            // フィールド配置に要素ストライドを流用してはいけない
+            layout.array_elem_stride_bytes = 1;
+            if (place == LAYOUT_PLACE_ARRAY_ELEM) {
+                layout.storage_bytes = 1;
+                layout.alignment_bytes = 1;
+            }
             break;
         case TY_ARRAY:
             layout.copy_kind = LAYOUT_COPY_ARRAY;
@@ -89,19 +96,20 @@ TypeLayout type_layout(Type* type) {
     return layout;
 }
 
-int type_storage_size(Type* type) {
-    return type_layout(type).storage_bytes;
+int layout_standalone_bytes(Type* type) {
+    return type_layout_at(type, LAYOUT_PLACE_LOCAL).storage_bytes;
 }
 
-int type_storage_stride(Type* type) {
-    return type_layout(type).stride_bytes;
+int layout_array_elem_stride_bytes(Type* elem_type) {
+    return type_layout_at(elem_type, LAYOUT_PLACE_ARRAY_ELEM).array_elem_stride_bytes;
 }
 
 ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowed) {
     if (borrowed) {
         return TRANSFER_BORROW;
     }
-    LayoutCopyKind copy_kind = type_layout(type).copy_kind;
+    // 束縛先はローカル等の単独格納。コピー種別は現行では場所によらない
+    LayoutCopyKind copy_kind = type_layout_at(type, LAYOUT_PLACE_LOCAL).copy_kind;
     if (copy_kind == LAYOUT_COPY_ARRAY || copy_kind == LAYOUT_COPY_TUPLE_RECORD) {
         // フレッシュ値は既に受け手だけのものなので、複製でなく所有移転。
         // そうでなければ値セマンティクスのため独立コピーが要る
@@ -177,7 +185,7 @@ int layout_array_elem_stride(Type* array_type) {
     if (!array_type || array_type->kind != TY_ARRAY || !array_type->elem) {
         return layout_word_bytes();
     }
-    return type_storage_stride(array_type->elem);
+    return layout_array_elem_stride_bytes(array_type->elem);
 }
 
 int layout_array_elem_offset(int index, int elem_stride) {
@@ -192,12 +200,17 @@ int layout_tuple_record_bytes(Type* tuple_type) {
 }
 
 int layout_tuple_component_offset(Type* tuple_type, int index) {
+    // ヒープレコード内部の成分オフセット。成分は現行では全て
+    // 1ワード刻みで、格納場所によらない。インライン格納の成分
+    // オフセットは step 1 で場所つき問い合わせとして分ける
     (void)tuple_type;
     return index * layout_word_bytes();
 }
 
 int layout_field_bytes(Type* field_type) {
-    return type_storage_size(field_type);
+    // フィールドは単独格納であり、配列要素ストライドとは別物
+    // （char フィールドが将来許されても1ワードを占める）
+    return type_layout_at(field_type, LAYOUT_PLACE_FIELD).storage_bytes;
 }
 
 int layout_class_instance_bytes(Class* klass) {

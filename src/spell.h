@@ -168,13 +168,33 @@ struct Type {
 // 型の意味（TypeKind）と、値が格納場所で占める形を分ける。step 161
 // 時点では全ての値が従来どおり1ワード（[char] の要素だけ1バイト）
 // で、タプルもヒープレコードへのポインタ1ワードとして格納される。
-// inline_eligible は後段でインライン化してよい候補かどうか、
-// inline_active は現在の生成コードで実際にインライン格納かどうかを
-// 表す。候補であることと有効であることを混同しないため、両方を持つ。
+// inline_eligible は後段でインライン化してよい候補かどうか（型だけ
+// で決まる判定）、inline_active は指定した格納場所で実際にインライン
+// 格納かどうかを表す。候補であることと有効であることを混同しない
+// ため、両方を持つ。同じ型でも格納場所によって実レイアウトが異なり
+// うる（char は配列要素では1バイト、単独値・フィールドでは1ワード。
+// 後段のタプルも場所ごとにインライン化の有無が変わりうる）ので、
+// 実レイアウトの問い合わせは必ず格納場所（LayoutPlace）と組で行う。
 // フレーム・引数・捕捉環境・配列要素・タプル成分のオフセット計算は、
 // 可能な限りこの層の関数を通す（step 1 以降で格納幅が型ごとに
 // 変わっても、問い合わせ側だけを差し替えられるようにするため）
 #define SPELL_LAYOUT_INLINE_MAX_WORDS 4
+
+// 値が置かれる格納場所。実レイアウトは型と場所の組で決まる
+typedef enum {
+    // ローカル変数・一時スロット等の単独値の格納
+    LAYOUT_PLACE_LOCAL = 0,
+    // 配列の要素としての格納（[char] の1バイト化はここだけ）
+    LAYOUT_PLACE_ARRAY_ELEM,
+    // クラスフィールドとしての格納
+    LAYOUT_PLACE_FIELD,
+    // クロージャ捕捉環境のスロット
+    LAYOUT_PLACE_CAPTURE,
+    // グローバル変数の格納
+    LAYOUT_PLACE_GLOBAL,
+    // 関数境界（引数・戻り値の受け渡し）
+    LAYOUT_PLACE_BOUNDARY,
+} LayoutPlace;
 
 typedef enum {
     // スカラ・参照・関数値など、ワードをそのまま写せばよい値
@@ -193,16 +213,21 @@ typedef struct {
     // 値そのものの論理ワード数。現行タプルは成分ごとに1ワード。
     // void は0、それ以外（[char] の要素を含む）は1
     int logical_words;
-    // 現在の格納場所で占めるバイト数。現行は char だけ1、void は0、
-    // それ以外は1ワード
+    // 指定した格納場所で占めるバイト数（単独格納サイズ）。現行は
+    // void が0、それ以外は1ワード。char も単独値・フィールドでは
+    // 1ワードであり、1バイトになるのは配列要素のストライドだけ
     int storage_bytes;
-    // 配列要素・フィールド等で隣の格納場所までの間隔
-    int stride_bytes;
+    // この型を要素とする配列での要素ストライド。単独格納サイズとは
+    // 別の問い合わせであり、現行で食い違うのは char（1バイト）だけ
+    int array_elem_stride_bytes;
+    // 指定した格納場所での整列要件
     int alignment_bytes;
     // 後段のインライン化候補か（2〜4ワードの int / inf / bool 成分
-    // だけからなるタプル）。step 161 では候補でも有効化しない
+    // だけからなるタプル）。型だけで決まる判定で、格納場所によらない。
+    // step 161 では候補でも有効化しない
     bool inline_eligible;
-    // 現在の生成コードでインライン格納が有効か。step 161 では常に false
+    // 指定した格納場所でインライン格納が有効か。step 161 では
+    // 全ての場所で常に false（step 1 で場所ごとに切り替える）
     bool inline_active;
     LayoutCopyKind copy_kind;
     // 配列・タプルのように、値そのものが所有する格納を伴うか。
@@ -210,9 +235,13 @@ typedef struct {
     bool owns_value_storage;
 } TypeLayout;
 
-TypeLayout type_layout(Type* type);
-int type_storage_size(Type* type);
-int type_storage_stride(Type* type);
+// 格納場所ごとの実レイアウト。候補判定（type_inline_eligible）とは
+// 別の問い合わせであり、場所を省略する入口は用意しない
+TypeLayout type_layout_at(Type* type, LayoutPlace place);
+// 単独値としての格納サイズ（ローカル等の既定の場所）。char も1ワード
+int layout_standalone_bytes(Type* type);
+// この型を要素とする配列での要素ストライド。char だけ1バイト
+int layout_array_elem_stride_bytes(Type* elem_type);
 bool type_inline_eligible(Type* type);
 int layout_word_bytes(void);
 int layout_stack_words(int bytes);
