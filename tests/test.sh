@@ -2622,6 +2622,18 @@ one_io_test "def main() { a: [(int, int)] = [(2, 1), (1, 5), (3, 0)]; a.sort(); 
 one_io_test "def main() { a: [(int, int)] = [(0, 0); 3]; a[2] = (4, 6); print(a[0]); print(a[2]); h = Heap<(int, int)>(); h.push((5, 1)); h.push((3, 2)); h.push((4, 3)); x, y = h.pop(); print(x); print(y); print(h.pop()); return 0; }" "" "(0, 0)\n(4, 6)\n3\n2\n(4, 3)\n"
 one_io_test "def main() { a: [(int, int)] = [(1, 2), (3, 4)]; for e in a { print(e); } for p, q in a { print(p + q); } for i, e in a.enum { print(i); print(e); e = (7, 7); } print(a[0]); print(min((2, 1), (1, 9))); print(max((2, 1), (1, 9))); return 0; }" "" "(1, 2)\n(3, 4)\n3\n7\n0\n(1, 2)\n1\n(3, 4)\n(7, 7)\n(1, 9)\n(2, 1)\n"
 one_io_test "class Holder { t: (int, int); def __init__(self, t: (int, int)) { self.t = t; } } def ident(t: (int, int)) -> (int, int) { return t; } g: (int, int) = (1, 2); def main() { a: [(int, int)] = [(2, 1), (1, 5)]; h = Holder(a[0]); a[0] = (9, 9); print(h.t); g = a[1]; a[1] = (8, 8); print(g); print(ident(a[0])); d: Dict<(int, int), int> = Dict(zero_int); d[(1, 2)] = 42; print(d[(1, 2)]); e: Dict<int, (int, int)> = Dict(fn() -> (int, int) { return (0, 0); }); e[1] = a[0]; a[0] = (6, 6); print(e[1]); nested = ((1, 2), 3); print(nested[0]); x = (10, 20); cap: fn() -> (int, int) = fn() -> (int, int) { return x; }; x = (30, 40); print(cap()); print(x); return 0; }" "" "(2, 1)\n(1, 5)\n(9, 9)\n42\n(9, 9)\n(1, 2)\n(10, 20)\n(30, 40)\n"
+# step 162 Luna レビュー P2 の回帰固定: グローバル初期化・再代入と
+# min/max 引数の箱が漏れないこと（実測ではどちらも漏れていなかった。
+# 分解代入の右辺に置いた min/max 形だけは実際に漏れていたため
+# 修正済みで、その形も含める）。漏れると上限に当たる反復数にする
+one_leak_test "g: (int, int) = (1, 2); i@10000000: g = (i, i + 1); print(g[0]);" "9999999" 262144
+one_leak_test "def f(i: int) -> (int, int) { return (i, i + 1); } def main() { s = 0; i@5000000: { x = min(f(i), f(i + 1)); s = s + x[0]; } print(s); return 0; }" "12499997500000" 262144
+one_leak_test "def f(i: int) -> (int, int) { return (i, i + 1); } s = 0; i@5000000: { x, y = min(f(i), f(i + 1)); s = s + x + y; } print(s);" "25000000000000" 262144
+one_io_test "def f(i: int) -> (int, int) { return (i, i + 1); } x, y = min(f(3), f(1)); print(x); print(y);" "" "1\n2\n"
+# 複数代入の対象が未初期化のグローバルタプルでも落ちないこと
+# （旧値退避が NULL 箱から成分コピーして segfault していた）
+one_io_test "x, y = (1, 2), (3, 4); print(x); print(y); x, y = y, x; print(x); print(y); _, y = (5, 6), (7, 8); print(y); x, x = (9, 9), (10, 10); print(x);" "" "(1, 2)\n(3, 4)\n(3, 4)\n(1, 2)\n(7, 8)\n(10, 10)\n"
+one_io_test "x, y = ((1, 2), 3); print(x); print(y); (a, b), c = ((4, 5), 6), 7; print(a); print(b); print(c);" "" "(1, 2)\n3\n(4, 5)\n6\n7\n"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

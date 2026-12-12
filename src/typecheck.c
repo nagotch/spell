@@ -14010,8 +14010,17 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             e->right_child = hoist_expr(e->right_child, th, false, always);
             break;
         case ND_MINMAX:
-            // 結果はどちらかの引数の別名になる
-            hoist_chain(&e->args, th, escape, always);
+            // 結果はどちらかの引数の別名になる。タプル型では
+            // ND_MINMAX 自体が fresh / 所有生成でないため、所有を
+            // 取る消費側（束縛・格納・return・引数）は必ず複写し、
+            // 別名そのものが文の外へ所有移転することはない。よって
+            // 引数の一時値は escape の文脈でも文末解放へ回せる
+            // （回さないと分解代入の値退避のように escape=true の
+            // 位置で引数の箱が漏れる）。クラス型は参照の受け渡しで
+            // 勝者がそのまま採用されうるため従来どおり伝播する
+            hoist_chain(&e->args, th,
+                e->type && e->type->kind == TY_TUPLE ? false : escape,
+                always);
             break;
         case ND_BINOP:
             if (e->op.binop == OP_AND || e->op.binop == OP_OR) {
@@ -14205,7 +14214,8 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
                 // 退避する（値は全て束縛より先に評価される）
                 hoist_reset_stmt(th);
                 for (Node* c = s->body; c; c = c->next) {
-                    if (c->kind == ND_ASSIGN && !c->bind_real && !c->multi_bind) {
+                    if (c->kind == ND_ASSIGN && !c->bind_real && !c->multi_bind
+                            && !c->multi_save) {
                         c->right_child = hoist_expr(c->right_child, th, true, true);
                     }
                 }

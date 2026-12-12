@@ -1426,8 +1426,12 @@ static void emit_zero_move_src(Node* src) {
 }
 
 static void gen_assign(Node* node) {
+    // 複数代入の旧値退避（multi_save）は値のコピーではなく、旧い
+    // 箱ポインタの所有移転。成分コピーにすると、未初期化の
+    // グローバルタプル（NULL 箱）から読んで落ちるうえ、解放対象
+    // が複写側にずれて元の箱が漏れる。素のワード格納に倒す
     if (node->right_child->type && cg_tuple_eligible(node->right_child->type)
-            && !node->opassign_hoisted) {
+            && !node->opassign_hoisted && !node->multi_save) {
         Node* lhs = node->left_child;
         Type* tt = node->right_child->type;
         InlineLocal* il = lhs->kind == ND_LVAR ? cg_inline_local(lhs->offset) : NULL;
