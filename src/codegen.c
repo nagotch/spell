@@ -5841,39 +5841,10 @@ char* peephole_asm(char* src) {
 
 // ---- 生成アセンブリのテキスト短縮（step 123） ----
 //
-// peephole_asm の後段に繋ぐ2つのパス。どちらも生成テキストへの
-// 決定的な書き換えで、アセンブラが受理する意味は変えない。
-
-// カンマの直後の空白を落とす（`mov rax, rbx` → `mov rax,rbx`。
-// GAS / NASM とも空白なしで受理する）。引用符で囲まれた範囲の中は
-// 触らない（生成テキストの引用符は main.c が出す
-// `.section .note.GNU-stack,"",@progbits` の1行だけで、引用符は
-// 行をまたがないため、状態は行ごとにリセットする）
-char* asm_strip_comma_spaces(char* src) {
-    int n = (int)strlen(src);
-    char* out = malloc(n + 1);
-    int o = 0;
-    bool in_quote = false;
-    for (int i = 0; i < n; i++) {
-        char c = src[i];
-        if (c == '\n') {
-            in_quote = false;
-        } else if (in_quote && c == '\\' && i + 1 < n) {
-            out[o++] = c;
-            out[o++] = src[++i];
-            continue;
-        } else if (c == '"') {
-            in_quote = !in_quote;
-        } else if (c == ',' && !in_quote && i + 1 < n && src[i + 1] == ' ') {
-            out[o++] = c;
-            i++;  // カンマ直後の空白を読み飛ばす
-            continue;
-        }
-        out[o++] = c;
-    }
-    out[o] = '\0';
-    return out;
-}
+// peephole_asm の後段に繋ぐパス。生成テキストへの決定的な
+// 書き換えで、アセンブラが受理する意味は変えない。
+// step 166: カンマ直後の空白除去はバイト数だけの短縮（行数は
+// 変わらない）ため外した。生成コード短縮の方針は行数基準。
 
 // ラベル短縮: ファイル内で定義されているラベルを短い名前へ付け
 // 替える。定義（行頭の `<名前>:` ）を集めて対応表を作り、参照は
