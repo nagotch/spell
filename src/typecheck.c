@@ -17799,14 +17799,17 @@ static MemoInfo* memo_info_of(Function* fn) {
 
 // キャッシュのキーに使える型か。Dict のキーと同じ条件で、タプルと
 // 配列は要素を再帰的に見る（配列は内容ハッシュ・内容等価が prelude
-// にあるためキーに使える）
+// にあるためキーに使える）。inf は __hash__ が無く Dict のキーに
+// 使えないため、ここでも不可。bool は __hash__ を持ち、等価は
+// スカラ比較で効く（__eq__ は定義されていない）ため例外として許可
+// する。str・mint99・frac・Pos2 等の値クラスは __hash__ と __eq__
+// の両方を持つので通常のクラス条件で通る
 static bool memo_type_hashable(Type* t) {
     if (!t) {
         return false;
     }
     switch (t->kind) {
         case TY_INT:
-        case TY_INF:
             return true;
         case TY_TUPLE:
             for (int i = 0; i < t->count; i++) {
@@ -17819,9 +17822,13 @@ static bool memo_type_hashable(Type* t) {
             return memo_type_hashable(t->elem);
         case TY_CLASS: {
             Class* klass = class_of(t);
-            return klass
-                && find_callable_arity(klass, "__hash__", 8, 1)
-                && find_callable_arity(klass, "__eq__", 6, 2);
+            if (!klass || !find_callable_arity(klass, "__hash__", 8, 1)) {
+                return false;
+            }
+            if (klass->len == 4 && !memcmp(klass->name, "bool", 4)) {
+                return true;
+            }
+            return find_callable_arity(klass, "__eq__", 6, 2) != NULL;
         }
         default:
             return false;
@@ -17833,6 +17840,26 @@ static char* memo_synth_name(const char* prefix, Function* fn, int counter) {
     char* name = malloc(cap);
     snprintf(name, cap, "%s%.*s_%d", prefix, fn->len, fn->name, counter);
     return name;
+}
+
+// 合成名が既存の定義と衝突するか。利用者が __memo_impl_f_0 のような
+// 名前を自分で定義していても壊れないよう、関数（メソッド含む）・
+// グローバル変数・クラスの全名前と照合する。先に合成した memo の
+// 実装関数とキャッシュ用グローバルは、それぞれ関数一覧と globals
+// へ登録済みなので、この照合で自然に避けられる
+static bool memo_name_taken(Function* prog, const char* name) {
+    int len = (int)strlen(name);
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn->len == len && !memcmp(fn->name, name, len)) {
+            return true;
+        }
+    }
+    for (LVar* var = globals; var; var = var->next) {
+        if (var->len == len && !memcmp(var->name, name, len)) {
+            return true;
+        }
+    }
+    return find_class((char*)name, len) != NULL;
 }
 
 // memo def の分解（第1段階）。再定義検査より前に走らせ、ラッパーが
@@ -17864,9 +17891,25 @@ static void memo_transform(Function* prog) {
         info->wrapper = fn;
         info->impl = impl;
         info->bad = bad;
-        info->cache_name = memo_synth_name("__memo_cache_", fn, counter);
+        // 合成名3つ（実装関数・キャッシュ・初期化済みフラグ）が
+        // すべて既存定義と衝突しない連番を選ぶ
+        char* impl_name;
+        for (;;) {
+            impl_name = memo_synth_name("__memo_impl_", fn, counter);
+            info->cache_name = memo_synth_name("__memo_cache_", fn, counter);
+            info->ready_name = memo_synth_name("__memo_ready_", fn, counter);
+            if (!memo_name_taken(prog, impl_name)
+                && !memo_name_taken(prog, info->cache_name)
+                && !memo_name_taken(prog, info->ready_name)) {
+                break;
+            }
+            free(impl_name);
+            free(info->cache_name);
+            free(info->ready_name);
+            counter++;
+        }
+        counter++;
         info->cache_len = (int)strlen(info->cache_name);
-        info->ready_name = memo_synth_name("__memo_ready_", fn, counter);
         info->ready_len = (int)strlen(info->ready_name);
         info->next = memo_infos;
         memo_infos = info;
@@ -17884,8 +17927,6 @@ static void memo_transform(Function* prog) {
             ready_var->next = globals;
             globals = ready_var;
         }
-        char* impl_name = memo_synth_name("__memo_impl_", fn, counter);
-        counter++;
         impl->name = impl_name;
         impl->len = (int)strlen(impl_name);
         // 合成名の関数は定義位置を持たない（LSP の定義トークンと
@@ -17979,10 +18020,12 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
         ktype = tuple_type(wrapper->param_types, wrapper->nparams);
     }
     // 引数参照の並び（キー構築と実装呼び出しで別々に作る）
-    // ローカル配置: 引数の直後にキー、結果の2スロット
+    // ローカル配置: 引数の直後にキー、結果、キャッシュ要素番号の
+    // 3スロット
     int key_off = layout_param_offset(wrapper->nparams);
     int res_off = layout_param_offset(wrapper->nparams + 1);
-    wrapper->stack_size = layout_align_frame_bytes(res_off);
+    int entry_off = layout_param_offset(wrapper->nparams + 2);
+    wrapper->stack_size = layout_align_frame_bytes(entry_off);
 
     Node* factory = info->bad ? NULL
         : make_zero_value_factory(memo_node(ND_NUM, tok), vtype);
@@ -18076,22 +18119,37 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
         cur->next = key_assign;
         cur = key_assign;
     }
-    // キャッシュにあれば返す
+    // キャッシュにあれば返す。Dict の内部探査 __probe_view__ で
+    // 要素番号を1回だけ引き、ヒット時は __entry__ で値を読む
+    // （has + 添え字の二重プローブにしない。__hash__ / __eq__ に
+    // 副作用があるキーでも、ヒット時の呼び出しは1回分で済む。
+    // ミス時はこの探査に加えて格納時の __setitem__ がもう1回
+    // 探査するが、これは従来の has ミス + 格納と同じ回数）
     {
-        Node* has = memo_node(ND_MCALL, tok);
-        has->left_child = memo_gvar(info->cache_name, info->cache_len, tok);
-        has->name = "has";
-        has->len = 3;
-        has->args = memo_lvar("__memo_key", key_off, tok);
+        Node* probe = memo_node(ND_MCALL, tok);
+        probe->left_child = memo_gvar(info->cache_name, info->cache_len, tok);
+        probe->name = "__probe_view__";
+        probe->len = 14;
+        probe->args = memo_lvar("__memo_key", key_off, tok);
+        Node* entry_assign = memo_assign(
+            memo_lvar("__memo_entry", entry_off, tok), probe, &ty_int, tok);
+        cur->next = entry_assign;
+        cur = entry_assign;
+        Node* cond = memo_node(ND_BINOP, tok);
+        cond->op.binop = OP_LE;
+        cond->left_child = memo_num(0, tok);
+        cond->right_child = memo_lvar("__memo_entry", entry_off, tok);
         Node* ret_node = memo_node(ND_RETURN, tok);
         if (!is_void) {
-            Node* idx = memo_node(ND_INDEX, tok);
-            idx->left_child = memo_gvar(info->cache_name, info->cache_len, tok);
-            idx->right_child = memo_lvar("__memo_key", key_off, tok);
-            ret_node->left_child = idx;
+            Node* entry = memo_node(ND_MCALL, tok);
+            entry->left_child = memo_gvar(info->cache_name, info->cache_len, tok);
+            entry->name = "__entry__";
+            entry->len = 9;
+            entry->args = memo_lvar("__memo_entry", entry_off, tok);
+            ret_node->left_child = entry;
         }
         Node* if_node = memo_node(ND_IF, tok);
-        if_node->cond = has;
+        if_node->cond = cond;
         if_node->then = memo_block(ret_node, tok);
         cur->next = if_node;
         cur = if_node;

@@ -697,7 +697,7 @@ def main() {
   注釈のない引数と戻り値は <code>int</code> として扱われます。本体の戻り値が <code>int</code> 以外
   （<code>str</code>・<code>bool</code>・<code>void</code> など）の場合は、<code>-&gt; str</code> のように
   戻り値の型注釈が必要です（注釈へ誘導するコンパイルエラーになります）。
-  引数はハッシュ可能な型だけが使えます（<code>int</code>・<code>str</code>・タプル・配列・
+  引数はハッシュ可能な型だけが使えます（<code>int</code>・<code>bool</code>・<code>str</code>・タプル・配列・
   <code>__hash__</code> と <code>__eq__</code> を持つクラスなど、辞書のキーと同じ条件です）。
   <code>Dict</code> や関数型などハッシュできない引数はコンパイルエラーになります。
   メソッドには付けられず、トップレベルの関数だけに付けられます。

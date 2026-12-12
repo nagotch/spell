@@ -743,6 +743,9 @@ def main():
     # step 163: memo def の誤りはコンパイルエラー。ハッシュできない
     # 引数型、メソッドへの付与、注釈なし戻り値が int 以外に推論される形
     "memo def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1: 2}); }|ハッシュできないため、キャッシュのキーに使えません"
+    # inf は __hash__ が無く Dict のキーに使えないため、memo でも不可
+    # （Luna レビュー P2: 以前は memo 側だけ通って内部 Dict で落ちた）
+    "memo def f(x: inf) -> int { return 1; } def main() { return f(INF); }|ハッシュできないため、キャッシュのキーに使えません"
     "class C { memo def f(self, n: int) -> int { return n; } } def main() { return 0; }|メソッドには付けられません"
     "memo def f(s: str) { return s + \"!\"; } def main() { print(f(\"hi\")); return 0; }|戻り値の型を注釈してください"
 )
@@ -1411,6 +1414,16 @@ one_io_test $'memo def f(n) -> [int]:\n    return [n, n + 1]\na = f(5)\na[0] = 9
 one_io_test $'memo def f(s: str) -> str:\n    return s + "!"\na = f("hi")\na[0] = "X"\n<< f("hi")\n' "" "hi!\n"
 one_io_test $'memo = 5\nmemo += 1\n<< memo\ndef memo2(x: int) -> int:\n    return x + 1\n<< memo2(41)\n' "" "6\n42\n"
 one_io_test $'def memo(x: int) -> int:\n    return x + 1\n<< memo(41)\n' "" "42\n"
+# step 163 Luna レビュー P2: bool 引数（__hash__ はあるが __eq__ が
+# 無く、等価はスカラ比較）と mint99・frac の値クラス引数もキーに
+# 使えること。合成名（__memo_impl_ 等）と同名の利用者定義があっても
+# 衝突しないこと。キャッシュヒット時の探査が1回だけであること
+# （副作用のある __hash__ の呼び出し回数で固定: ミスは探査+格納で
+# 2回、ヒットは1回）
+one_io_test $'memo def f(b: bool) -> int:\n    if b:\n        return 1\n    return 0\n<< f(true) f(false) f(true)\n' "" "1 0 1\n"
+one_io_test $'memo def g(x: mint99) -> int:\n    return x.val() * 2\nmemo def h(x: frac) -> int:\n    return x.num()\n<< g(mint99(5)) g(mint99(5)) h(1//2) h(2//4)\n' "" "10 10 1 1\n"
+one_io_test $'def __memo_impl_f_0(n: int) -> int:\n    return 99\n__memo_cache_f_1 = 7\nmemo def f(n: int) -> int:\n    return n + 1\n<< f(3) f(3) __memo_impl_f_0(0) __memo_cache_f_1\n' "" "4 4 99 7\n"
+one_io_test $'hash_calls = 0\nclass K {\n    x: int;\n    def __init__(self, x: int) { self.x = x; }\n    def __hash__(self) -> int { hash_calls += 1; return self.x; }\n    def __eq__(self, o: K) -> bool { return self.x == o.x; }\n}\nmemo def f(k: K) -> int:\n    return k.x * 10\n<< f(K(1)) hash_calls\n<< f(K(1)) hash_calls\n<< f(K(2)) hash_calls\n' "" "10 2\n10 3\n20 5\n"
 # step 159 Luna レビュー P3: 内包表記の反復対象で生まれた同名ローカルの
 # 退避が固定長64件だと、65件目以降が名前を失ったまま復元されなかった。
 # 65個のループ変数と同名ローカルで、内包表記の後も全て読めることを固定
