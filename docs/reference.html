@@ -684,6 +684,52 @@ def main() {
 11</pre>
 </figure>
 
+<h3>自動メモ化 <code>memo def</code></h3>
+<p>
+  <code>memo def 名前(引数, ...) ブロック</code>（コロン形は <code>memo:名前(引数, ...):</code>）で定義した関数は、
+  引数と戻り値の対応を自動でキャッシュします。同じ引数で再び呼ぶと本体を実行せず、キャッシュから返します。
+  再帰呼び出しもキャッシュを通るため、素朴な再帰のまま指数時間の計算を多項式時間にできます。
+  キャッシュは関数ごとに1つで、プログラム終了まで保持され、無効化はされません（純粋関数が前提です）。
+  副作用のある関数に付けた場合、同じ引数では2回目以降の副作用は実行されません。
+  戻り値が <code>void</code> の関数もキャッシュされ、同じ引数では再実行されません。
+</p>
+<p>
+  注釈のない引数と戻り値は <code>int</code> として扱われます。本体の戻り値が <code>int</code> 以外
+  （<code>str</code>・<code>bool</code>・<code>void</code> など）の場合は、<code>-&gt; str</code> のように
+  戻り値の型注釈が必要です（注釈へ誘導するコンパイルエラーになります）。
+  引数はハッシュ可能な型だけが使えます（<code>int</code>・<code>bool</code>・<code>str</code>・タプル・配列・
+  <code>__hash__</code> と <code>__eq__</code> を持つクラスなど、辞書のキーと同じ条件です）。
+  <code>Dict</code> や関数型などハッシュできない引数はコンパイルエラーになります。
+  メソッドには付けられず、トップレベルの関数だけに付けられます。
+</p>
+<p>
+  戻り値が配列・<code>str</code>・タプルの場合、返された値を呼び出し側で書き換えてもキャッシュは汚れません
+  （通常の束縛コピー規則に従います）。クラスインスタンスの戻り値は参照共有のため、
+  返されたインスタンスのフィールド書き換えはキャッシュ側にも見えます。
+  <code>memo</code> は文脈キーワードで、<code>memo def</code> の形でのみ特別扱いされます。
+  <code>memo = 5</code> のような変数名や <code>def memo(...)</code> のような関数名は従来どおり使えます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>memo def fib(n):
+    if n &lt; 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+put fib(50)
+memo def paths(a, b):
+    if a == 0 || b == 0:
+        return 1
+    return paths(a - 1, b) + paths(a, b - 1)
+put paths(10, 10)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>12586269025
+184756</pre>
+</figure>
+
 <h2 id="s06"><span class="no">06</span>関数値とラムダ</h2>
 <p>
   関数は値として扱えます。関数名をそのまま書くと関数値になり、型は <code>fn(引数の型) -&gt; 戻り値の型</code> です。
@@ -1554,6 +1600,8 @@ false 0</pre>
   <code>def</code> <code>class</code> <code>if</code> <code>elif</code> <code>else</code> <code>while</code> <code>for</code> <code>break</code> <code>continue</code> <code>return</code> <code>in</code> <code>in_str</code> <code>in_line</code> <code>put</code> <code>yn</code> <code>fn</code>
   の16語です。これらは識別子として使えません（変数名・関数名・フィールド名・メソッド名のどれにも使えません）。
   <code>in</code> は <code>for x in ...</code> のキーワードと、入力を読む式の両方に使われます。
+  <code>memo</code> はキーワードではなく文脈キーワードで、<code>memo def</code> の形でのみ自動メモ化の印として読まれ、
+  それ以外では通常の識別子として使えます（§05）。
 </p>
 
 <h3>型注釈を書ける場所</h3>

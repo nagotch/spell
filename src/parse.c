@@ -2794,6 +2794,19 @@ static void class_member(Function** cur, Class* klass, int* offset) {
         *cur = (*cur)->next;
         return;
     }
+    // memo def（step 163）はトップレベルの関数だけ。メソッドに付けた
+    // 場合は、フィールド宣言として読み違える前に案内を出す
+    // （キャプチャ継続時は通常のメソッドとして読み進める）
+    if (token->kind == TK_IDENT && token->len == 4 && !memcmp(token->str, "memo", 4)
+            && token->next && token->next->line == token->line
+            && token->next->kind == TK_KEYWORD && token->next->keyword == KW_DEF) {
+        error_at(token_start(token), token_end(token),
+                 "`memo def`はメソッドには付けられません。トップレベルの関数にだけ付けられます");
+        token = token->next;
+        (*cur)->next = function(klass);
+        *cur = (*cur)->next;
+        return;
+    }
     Token* field_tok = consume_ident();
     if (!field_tok) {
         error_at(token_start(token), token_end(token), "フィールド名が必要ですが、%sが見つかりました", token_text(token));
@@ -2940,6 +2953,32 @@ static void parse_toplevel_def_in_tc(Function** cur, bool is_class) {
     scope_marks = saved_marks;
 }
 
+// memo def（step 163）: 現在のトークンが文脈キーワード `memo` で、
+// 同じ行に `def` か、コロン形の関数定義（`:名前(`）が続く場合だけ
+// 真。`memo` は通常の識別子のままなので、変数・関数名としての
+// `memo` は壊れない。単独の `memo` 文の次の行に def が来る形も、
+// 同じ行の条件で従来どおり文として読まれる
+static bool memo_def_ahead() {
+    Token* t = token;
+    if (t->kind != TK_IDENT || t->len != 4 || memcmp(t->str, "memo", 4)) {
+        return false;
+    }
+    Token* n = t->next;
+    if (!n || n->line != t->line) {
+        return false;
+    }
+    if (n->kind == TK_KEYWORD && n->keyword == KW_DEF) {
+        return true;
+    }
+    // コロン形 `memo :fib(n):`。注釈つき変数 `memo: int = 5` は
+    // `:` の後に識別子が来ても `(` が続かないため当たらない
+    if (token_is_char(n, ':') && n->next && n->next->kind == TK_IDENT
+            && n->next->next && token_is_char(n->next->next, '(')) {
+        return true;
+    }
+    return false;
+}
+
 // トップレベルの項目を1つ読む（クラス定義・関数定義・文）
 static void parse_top_item(Function** cur, Node** stmt_cur) {
     Token* mtok = testcase_marker_ahead();
@@ -2965,12 +3004,24 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
         } else {
             class_decl(cur);
         }
-    } else if (token->kind == TK_KEYWORD && token->keyword == KW_DEF || consume(":")) {
+    } else if (memo_def_ahead()
+            || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)
+            || consume(":")) {
+        // memo def（step 163）: `memo` を消費してから通常の関数定義
+        // として読み、印だけを付ける。分解は typecheck が行う
+        bool is_memo = memo_def_ahead();
+        if (is_memo) {
+            token = token->next;
+            consume(":");
+        }
         if (tc_active) {
             parse_toplevel_def_in_tc(cur, false);
         } else {
             (*cur)->next = function(NULL);
             *cur = (*cur)->next;
+        }
+        if (is_memo) {
+            (*cur)->memo = true;
         }
     } else if (tc_active) {
         tc_body_cur->next = stmt();

@@ -740,6 +740,14 @@ def main():
     # 変数と同じくコンパイルエラー（`.enum` の添字の葉は除く）
     "def main() { for i, x in (0..3).enum { x = 99; } return 0; }|書き戻されないため、代入できません"
     "def main() { d = {1: 100}; for i, k in d.enum { k = 99; } return 0; }|書き戻されないため、代入できません"
+    # step 163: memo def の誤りはコンパイルエラー。ハッシュできない
+    # 引数型、メソッドへの付与、注釈なし戻り値が int 以外に推論される形
+    "memo def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1: 2}); }|ハッシュできないため、キャッシュのキーに使えません"
+    # inf は __hash__ が無く Dict のキーに使えないため、memo でも不可
+    # （Luna レビュー P2: 以前は memo 側だけ通って内部 Dict で落ちた）
+    "memo def f(x: inf) -> int { return 1; } def main() { return f(INF); }|ハッシュできないため、キャッシュのキーに使えません"
+    "class C { memo def f(self, n: int) -> int { return n; } } def main() { return 0; }|メソッドには付けられません"
+    "memo def f(s: str) { return s + \"!\"; } def main() { print(f(\"hi\")); return 0; }|戻り値の型を注釈してください"
 )
 
 cc -c -o funcs.o funcs.c
@@ -1391,6 +1399,31 @@ one_io_test $'def pick_enum() -> [int]:\n    grid = [[11, 22], [33, 44]]\n    i,
 # 借用葉のコンテナ保存とラムダ捕捉もスナップショットで、保存後に
 # 元の容器を書き換えて確保を挟んでも値は保たれる
 one_io_test $'grid = [[1, 2], [3, 4]]\nsaved = []\ni, row @ grid.enum:\n    saved <- row\ngrid[0][0] = 99\ngrid[1] = [7, 7]\ns = 0\nk @ 0..100000:\n    tmp = [k, k + 1, k + 2]\n    s += tmp[0]\n<< saved\n<< s > 0\ngrid2 = [[5, 6], [7, 8]]\nfs = []\ni, row @ grid2.enum:\n    fs.append(fn() -> int { return row[0] + row[1]; })\ngrid2[0][0] = 100\n<< fs[0]() fs[1]()\n' "" "1 2 3 4\ntrue\n11 15\n"
+# step 163: memo def（自動メモ化）。注釈なしの fib（引数・戻り値は
+# int 既定）、複数引数、str 引数、タプル引数、引数なし、void、
+# 副作用が2回目以降は実行されないこと、配列・str 戻り値が
+# 呼び出し側の書き換えで汚れないこと、`memo` を変数名・関数名に
+# 使う既存の形が壊れないこと
+one_io_test $'memo def fib(n):\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\n<< fib(50)\n<< fib(10)\n' "" "12586269025\n55\n"
+one_io_test $'memo def f(a, b):\n    return a * 100 + b\n<< f(1, 2) f(1, 2) f(2, 1)\n' "" "102 102 201\n"
+one_io_test $'memo def f(s: str) -> int:\n    return s.len\n<< f("hello") f("hello") f("hi")\n' "" "5 5 2\n"
+one_io_test $'memo def f(p: (int, int)) -> int:\n    x, y = p\n    return x * 10 + y\n<< f((1, 2)) f((1, 2))\n' "" "12 12\n"
+one_io_test $'calls = 0\nmemo def f() -> int:\n    calls += 1\n    return 42\n<< f() f() calls\n' "" "42 42 1\n"
+one_io_test $'calls = 0\nmemo def visit(n) -> void:\n    calls += 1\n    << n\nvisit(3)\nvisit(3)\nvisit(4)\n<< calls\n' "" "3\n4\n2\n"
+one_io_test $'memo def f(n) -> [int]:\n    return [n, n + 1]\na = f(5)\na[0] = 99\n<< f(5)\n' "" "5 6\n"
+one_io_test $'memo def f(s: str) -> str:\n    return s + "!"\na = f("hi")\na[0] = "X"\n<< f("hi")\n' "" "hi!\n"
+one_io_test $'memo = 5\nmemo += 1\n<< memo\ndef memo2(x: int) -> int:\n    return x + 1\n<< memo2(41)\n' "" "6\n42\n"
+one_io_test $'def memo(x: int) -> int:\n    return x + 1\n<< memo(41)\n' "" "42\n"
+# step 163 Luna レビュー P2: bool 引数（__hash__ はあるが __eq__ が
+# 無く、等価はスカラ比較）と mint99・frac の値クラス引数もキーに
+# 使えること。合成名（__memo_impl_ 等）と同名の利用者定義があっても
+# 衝突しないこと。キャッシュヒット時の探査が1回だけであること
+# （副作用のある __hash__ の呼び出し回数で固定: ミスは探査+格納で
+# 2回、ヒットは1回）
+one_io_test $'memo def f(b: bool) -> int:\n    if b:\n        return 1\n    return 0\n<< f(true) f(false) f(true)\n' "" "1 0 1\n"
+one_io_test $'memo def g(x: mint99) -> int:\n    return x.val() * 2\nmemo def h(x: frac) -> int:\n    return x.num()\n<< g(mint99(5)) g(mint99(5)) h(1//2) h(2//4)\n' "" "10 10 1 1\n"
+one_io_test $'def __memo_impl_f_0(n: int) -> int:\n    return 99\n__memo_cache_f_1 = 7\nmemo def f(n: int) -> int:\n    return n + 1\n<< f(3) f(3) __memo_impl_f_0(0) __memo_cache_f_1\n' "" "4 4 99 7\n"
+one_io_test $'hash_calls = 0\nclass K {\n    x: int;\n    def __init__(self, x: int) { self.x = x; }\n    def __hash__(self) -> int { hash_calls += 1; return self.x; }\n    def __eq__(self, o: K) -> bool { return self.x == o.x; }\n}\nmemo def f(k: K) -> int:\n    return k.x * 10\n<< f(K(1)) hash_calls\n<< f(K(1)) hash_calls\n<< f(K(2)) hash_calls\n' "" "10 2\n10 3\n20 5\n"
 # step 159 Luna レビュー P3: 内包表記の反復対象で生まれた同名ローカルの
 # 退避が固定長64件だと、65件目以降が名前を失ったまま復元されなかった。
 # 65個のループ変数と同名ローカルで、内包表記の後も全て読めることを固定
