@@ -10,6 +10,9 @@ Type ty_array = { TY_ARRAY, NULL };
 Type ty_unknown = { TY_UNKNOWN, NULL };
 Type ty_void = { TY_VOID, NULL };
 
+bool spell_rangesum_used = false;
+bool spell_emit_c = false;
+
 // ---- 格納レイアウト問い合わせ層（step 161） ----
 //
 // ここが「型と格納場所から格納形を引く」唯一の入口。step 162 では
@@ -184,9 +187,24 @@ int layout_closure_capture_offset(int env_offset) {
     return 2 * layout_word_bytes() + env_offset;
 }
 
+bool layout_rangesum_cache_active(void) {
+    return spell_rangesum_used && !spell_emit_c;
+}
+
 int layout_array_header_bytes(void) {
-    // [cap][len] の2ワード。要素0の位置が配列値のポインタになる
-    return 2 * layout_word_bytes();
+    // 通常は [cap][len] の2ワード。要素0の位置が配列値のポインタに
+    // なる。step 164 の区間和キャッシュが有効なプログラムでは
+    // 先頭にキャッシュポインタの1ワードが付いて [cache][cap][len]
+    // になり、cap / len の要素0からの距離は変わらない
+    return (layout_rangesum_cache_active() ? 3 : 2) * layout_word_bytes();
+}
+
+int layout_array_cap_offset(void) {
+    return layout_array_header_bytes() - 2 * layout_word_bytes();
+}
+
+int layout_array_len_offset(void) {
+    return layout_array_header_bytes() - layout_word_bytes();
 }
 
 int layout_array_block_bytes(int length, int elem_stride) {

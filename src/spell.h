@@ -253,6 +253,13 @@ int layout_capture_offset(int index);
 int layout_closure_size(int ncaptures);
 int layout_closure_capture_offset(int env_offset);
 int layout_array_header_bytes(void);
+// step 164: 区間和キャッシュ有効時の配列ヘッダは
+// [cache][cap][len] の3ワード、無効時は従来の [cap][len]。
+// cap / len の要素0からの距離（-16 / -8）は両形で同じで、
+// ブロック先頭からのオフセットだけがずれる
+bool layout_rangesum_cache_active(void);
+int layout_array_cap_offset(void);
+int layout_array_len_offset(void);
 int layout_array_block_bytes(int length, int elem_stride);
 int layout_array_elem_stride(Type* array_type);
 int layout_array_elem_offset(int index, int elem_stride);
@@ -479,6 +486,19 @@ typedef enum {
     // 値は内部表現の数値そのまま（INF は SPELL_INF_VALUE として
     // int に入る）なので、codegen は子の評価だけを行う
     ND_TOINT,
+    // キャッシュ付き区間和（step 164）。`a.sum(l..r)` / `a.sum(l..=r)`
+    // を型検査がこのノードへ書き換える。left_child がレシーバ
+    // （[int] 配列）、args が下限式、right_child が上限式で、val が
+    // 終端を含むかどうか（0 / 1）。引数が Range 値そのもの
+    // （変数・戻り値等）の形では args が Range 式で val = 2 になり、
+    // right_child は NULL。範囲の正規化はスライス `a[lo:hi]` と
+    // 同じ規約（負数は末尾から、[0, 長さ] へ丸め、逆転は空）
+    //   val=3: 区間和キャッシュの番兵化（型不明への逃避）。
+    //          left_child=対象の式、aux_type=対象の構造の型。
+    //          値は対象そのもの
+    //   val=4: val=3 の借用アドレス形。left_child=場所、
+    //          値はその場所のアドレス（rw 借用引数用）
+    ND_RANGESUM,
 } NodeKind;
 
 // ---- 値域証明のための affine 形式（step 115） ----
@@ -598,6 +618,10 @@ struct Node {
     Node* drop_frees;
     Type* type;
     Type* anno;
+    // ND_RANGESUM の無効化形（val=3/4、step 164）だけが使う:
+    // 番兵を打つ対象の構造を表す型（式自身の型が型不明のときは
+    // 受け側の型が入る）
+    Type* aux_type;
     Class* klass;
     Function* func;
     Token* tok;
@@ -1056,6 +1080,14 @@ extern bool spell_loading_prelude;
 // エラーへの位置付与と `debug()` の生成を有効にする。既定は submit
 // モード（偽）で、その場合の生成アセンブリは従来と同一に保つ
 extern bool spell_debug_mode;
+// step 164: プログラム内に `sum(範囲)` の使用があるか（型検査が
+// 立てる）と、C バックエンドで生成するか（main が型検査前に立てる）。
+// アセンブリ版で前者が真のときだけ配列ヘッダへキャッシュ用
+// スロットが付き、無効化チェックも生成される。使用が無い
+// プログラムの生成アセンブリは従来とバイト同一に保つ。凍結中の
+// C バックエンドはヘッダを従来形のまま区間和を直接計算する
+extern bool spell_rangesum_used;
+extern bool spell_emit_c;
 // prelude のソース名（表示用。debug モードの実行時エラー位置で
 // prelude 内の地点を示すときに使う）
 extern char* spell_prelude_src_name;

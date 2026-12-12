@@ -36,6 +36,7 @@ int main(int argc, char **argv) {
         error_plain("`--debug`と`--submit`は同時に指定できません");
     }
     spell_debug_mode = seen_debug;
+    spell_emit_c = emit_c;
     if (emit_c && spell_debug_mode) {
         // debug モードはアセンブリバックエンド専用。凍結中の C
         // バックエンド（step 103）には持ち込まない

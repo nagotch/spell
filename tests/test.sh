@@ -748,6 +748,13 @@ def main():
     "memo def f(x: inf) -> int { return 1; } def main() { return f(INF); }|ハッシュできないため、キャッシュのキーに使えません"
     "class C { memo def f(self, n: int) -> int { return n; } } def main() { return 0; }|メソッドには付けられません"
     "memo def f(s: str) { return s + \"!\"; } def main() { print(f(\"hi\")); return 0; }|戻り値の型を注釈してください"
+    # step 164: 区間和 sum(l..r) は [int] 専用。対応しない要素型・
+    # 範囲でない引数・引数の個数違いは明示エラー
+    "def main() { a: [inf] = [1, INF]; print(a.sum(0..2)); return 0; }|範囲付きの\`sum(l..r)\`は\`\\[int\\]\`にだけ使えます"
+    "def main() { a = [\"x\", \"y\"]; print(a.sum(0..1)); return 0; }|範囲付きの\`sum(l..r)\`は\`\\[int\\]\`にだけ使えます"
+    "def main() { a = [[1], [2]]; print(a.sum(0..1)); return 0; }|範囲付きの\`sum(l..r)\`は\`\\[int\\]\`にだけ使えます"
+    "def main() { a = [1, 2]; print(a.sum(1)); return 0; }|の範囲引数には\`l..r\`の形の範囲が必要ですが"
+    "def main() { a = [1, 2]; print(a.sum(0, 1)); return 0; }|の引数は0個か範囲1個ですが、2個が指定されています"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2667,6 +2674,25 @@ one_io_test "def f(i: int) -> (int, int) { return (i, i + 1); } x, y = min(f(3),
 # （旧値退避が NULL 箱から成分コピーして segfault していた）
 one_io_test "x, y = (1, 2), (3, 4); print(x); print(y); x, y = y, x; print(x); print(y); _, y = (5, 6), (7, 8); print(y); x, x = (9, 9), (10, 10); print(x);" "" "(1, 2)\n(3, 4)\n(3, 4)\n(1, 2)\n(7, 8)\n(10, 10)\n"
 one_io_test "x, y = ((1, 2), 3); print(x); print(y); (a, b), c = ((4, 5), 6), 7; print(a); print(b); print(c);" "" "(1, 2)\n3\n(4, 5)\n6\n7\n"
+
+# step 164: キャッシュ付き区間和 a.sum(l..r)。半開区間で、範囲の
+# 正規化はスライスと同じ規約（負数は末尾から、[0, 長さ] へ丸め、
+# 逆転・空は 0）。終端を含む ..= と Range 値の形も使える。
+# 引数なし sum() は従来どおり
+one_io_test "def main() { a = [1, 2, 3, 4]; print(a.sum(1..3)); print(a.sum()); print(a.sum(0..4)); print(a.sum(-2..4)); print(a.sum(0..99)); print(a.sum(3..1)); print(a.sum(2..2)); print(a.sum(1..=2)); print(a.sum(-2..=-1)); r = 1..3; print(a.sum(r)); print(a.sum(r.rev())); e: [int] = []; print(e.sum(0..0)); print(e.sum(-5..5)); e.append(7); print(e.sum(0..1)); return 0; }" "" "5\n10\n10\n7\n10\n0\n0\n5\n7\n5\n0\n0\n0\n7\n"
+# 変更経路ごとの再構築: 要素代入・複合代入・++・append・sort・
+# ループ変数の書き戻し・コピーの独立性・分解代入・連結
+one_io_test "def main() { a = [1, 2, 3, 4]; print(a.sum(0..4)); a[0] = 10; print(a.sum(0..4)); a[1] += 10; print(a.sum(0..4)); a[2]++; print(a.sum(0..4)); a.append(5); print(a.sum(0..5)); a.sort(); print(a); print(a.sum(0..2)); for x in a { x += 1; } print(a.sum(0..5)); b = a; b[0] = 100; print(a.sum(0..5)); print(b.sum(0..5)); a[0], a[4] = a[4], a[0]; print(a); print(a.sum(0..5)); c = a + [100]; print(c.sum(0..6)); print(a.sum(0..5)); return 0; }" "" "10\n19\n29\n30\n35\n4 4 5 10 12\n8\n40\n40\n135\n13 5 6 11 5\n40\n140\n40\n"
+# 借用（rw の書き換え・成長、ro での区間和）・入れ子・フィールド・
+# Dict 要素
+one_io_test "class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v; } def bump(self) { self.v[0] += 10; } } def rwmut(rw y: [int]) { y[1] = 20; y.append(9); } def rosum(ro y: [int]) -> int { return y.sum(0..y.len); } def main() { a = [1, 2, 3]; print(a.sum(0..3)); rwmut(a); print(a); print(a.sum(0..4)); print(rosum(a)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); g[0][1] = 20; print(g[0].sum(0..2)); g[1].append(5); print(g[1].sum(0..3)); h = Holder([5, 6]); print(h.v.sum(0..2)); h.bump(); print(h.v.sum(0..2)); d: Dict<str, [int]> = Dict(fn() -> [int] { return []; }); d[\"k\"] = [7, 8]; print(d[\"k\"].sum(0..2)); d[\"k\"].append(9); print(d[\"k\"].sum(0..3)); return 0; }" "" "6\n1 20 3 9\n33\n33\n3\n21\n12\n11\n21\n15\n24\n"
+# 要素アドレスの逃避（ポインタ・rw 要素引数）と型不明の引数への
+# 逃避では、キャッシュを禁止して直接計算に倒すため古くならない
+one_io_test "def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown_mut2(x) { x[0][0] = 99; } def main() { a = [1, 2, 3]; print(a.sum(0..3)); p = &a[0]; *p = 10; print(a.sum(0..3)); b = [1, 2, 3]; print(b.sum(0..3)); setelem(b[1]); print(b.sum(0..3)); c = [1, 2, 3]; print(c.sum(0..3)); unknown_mut(c); print(c); print(c.sum(0..3)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); unknown_mut2(g); print(g[0].sum(0..2)); return 0; }" "" "6\n15\n6\n54\n6\n99 2 3\n104\n3\n101\n"
+# キャッシュ構築・無効化・配列解放の反復で漏れないこと
+one_leak_test "def main() { s = 0; i@2000: { a = [i; 5000]; s = s + a.sum(0..5000); a[0] = 1; s = s + a.sum(0..5000); } print(s); return 0; }" "19988003000" 262144
+# 区間和・番兵化・文字列リテラルを含む生成形の NASM 変換ガード
+one_nasm_test "def unknown_mut(x) { x[0] = 99; } def main() { a = [1, 2, 3]; s = \"hi\"; print(a.sum(0..3)); unknown_mut(a); print(a.sum(0..3)); print(s); return 0; }"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

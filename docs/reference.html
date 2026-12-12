@@ -1035,6 +1035,7 @@ A ab</pre>
   <tr><td><code>sort()</code></td><td>昇順に並べ替える（インプレース）。安定ソートではない（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr><td><code>sorted()</code></td><td>並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。空の配列では結果は不定</td></tr>
+  <tr><td><code>sum(l..r)</code></td><td><code>[int]</code> 専用の区間和（下記）。半開区間 [l, r) の和を、累積和キャッシュで返す</td></tr>
   <tr><td><code>min()</code> / <code>max()</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では結果は不定</td></tr>
   <tr><td><code>count(v)</code></td><td><code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code>（<code>__eq__</code> があればそれ、無ければ同一性）で判定する</td></tr>
   <tr><td><code>__contains__(v)</code></td><td><code>v</code> と等しい要素があるかどうか（演算子 <code>v in a</code> の実体）。等しさは <code>count</code> と同じく要素型の <code>==</code> で判定する</td></tr>
@@ -1170,6 +1171,36 @@ put w.sum()</pre>
 3 1 2
 apple banana cherry
 applebananacherry</pre>
+</figure>
+
+<p>
+  <strong>区間和</strong> <code>a.sum(l..r)</code> は、<code>[int]</code> の半開区間 [l, r) の和です。
+  初回の呼び出しで累積和を構築し、以降の区間和は O(1) で返ります。
+  配列の要素代入・append・sort などで中身が変わるとキャッシュは自動で無効化され、次回の呼び出しで再構築されます（手動の更新は不要です）。
+  範囲の扱いはスライスと同じ規約で、負の境界は末尾から数え、範囲外の境界は端に丸められ、上限が下限以下なら 0 になります。
+  終端を含む <code>a.sum(l..=r)</code> と、Range 値をそのまま渡す形（<code>r = 1..3; a.sum(r)</code>）も使えます。
+  対象は <code>[int]</code> のみで、<code>[inf]</code> や <code>[str]</code> などではコンパイルエラーになります（全要素の和は引数なしの <code>sum()</code> を使ってください）。
+  要素のアドレスを取る（<code>&amp;a[i]</code>）など、キャッシュの無効化を追えない書き換え経路ができた配列では、以降の区間和は直接計算に切り替わります（値は常に正しく、速度だけが変わります）。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 区間和</figcaption>
+<pre>a = [1, 2, 3, 4]
+put a.sum(1..3)
+a[0] = 10
+put a.sum(0..4)
+put a.sum(-2..99)
+put a.sum(2..2)
+put a.sum(1..=2)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>5
+19
+7
+0
+5</pre>
 </figure>
 
 <h2 id="s10"><span class="no">10</span>範囲と反復プロトコル</h2>

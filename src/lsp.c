@@ -1576,8 +1576,13 @@ static void sem_walk_node(Node* n, SemCtx* ctx) {
         }
         break;
     case ND_APPEND:
-        // 配列への append は組み込みノードへ書き換えられる（step 65）。
-        // メンバ名の位置はメソッドとして出す
+    case ND_RANGESUM:
+        if (n->kind == ND_RANGESUM && n->val >= 3) {
+            break;
+        }
+        // 配列への append（step 65）と区間和 sum（step 164）は
+        // 組み込みノードへ書き換えられる。メンバ名の位置は
+        // メソッドとして出す
         if (sem_tok_matches(n->tok, n->name, n->len)) {
             sem_emit_tok(n->tok, ST_METHOD, 0);
         }

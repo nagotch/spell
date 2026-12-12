@@ -740,6 +740,48 @@ static int emit_expr(Node* node) {
             out("_t%d = ((int64_t*)(intptr_t)_t%d)[-1];", dst, v);
             break;
         }
+        case ND_RANGESUM: {
+            if (node->val >= 3) {
+                // 番兵化形はキャッシュのない C 版では素通し
+                int v = node->val == 4 ? emit_addr(node->left_child)
+                    : emit_expr(node->left_child);
+                out("_t%d = _t%d;", dst, v);
+                break;
+            }
+            // step 164: 凍結中の C バックエンドは配列ヘッダを
+            // 従来形のままにし、区間和はキャッシュなしで直接
+            // 計算する（正規化の規約はアセンブリ版と同じ）
+            int arr = emit_expr(node->left_child);
+            int lo = new_tmp();
+            int hi = new_tmp();
+            int incl = new_tmp();
+            if (node->val == 2) {
+                int r = emit_expr(node->args);
+                out("_t%d = ((int64_t*)(intptr_t)_t%d)[0];", lo, r);
+                out("_t%d = ((int64_t*)(intptr_t)_t%d)[1];", hi, r);
+                out("_t%d = ((int64_t*)(intptr_t)_t%d)[2];", incl, r);
+            } else {
+                int l = emit_expr(node->args);
+                int h = emit_expr(node->right_child);
+                out("_t%d = _t%d;", lo, l);
+                out("_t%d = _t%d;", hi, h);
+                out("_t%d = %ld;", incl, node->val);
+            }
+            int len = new_tmp();
+            out("_t%d = ((int64_t*)(intptr_t)_t%d)[-1];", len, arr);
+            out("if (_t%d < 0) _t%d += _t%d;", lo, lo, len);
+            out("if (_t%d < 0) _t%d = 0;", lo, lo);
+            out("if (_t%d > _t%d) _t%d = _t%d;", lo, len, lo, len);
+            out("if (_t%d != 0) { if (_t%d < 0) _t%d += _t%d; if (_t%d < -1) _t%d = -1; if (_t%d > _t%d - 1) _t%d = _t%d - 1; _t%d += 1; }",
+                incl, hi, hi, len, hi, hi, hi, len, hi, len, hi);
+            out("else { if (_t%d < 0) _t%d += _t%d; if (_t%d < 0) _t%d = 0; if (_t%d > _t%d) _t%d = _t%d; }",
+                hi, hi, len, hi, hi, hi, len, hi, len);
+            out("_t%d = 0;", dst);
+            int li = itr_counter++;
+            out("for (int64_t _i%d = _t%d; _i%d < _t%d; _i%d++) _t%d = (int64_t)((uint64_t)_t%d + (uint64_t)((int64_t*)(intptr_t)_t%d)[_i%d]);",
+                li, lo, li, hi, li, dst, dst, arr, li);
+            break;
+        }
         case ND_BINOP: {
             if (node->op.binop == OP_AND) {
                 int l = emit_expr(node->left_child);

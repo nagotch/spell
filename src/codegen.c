@@ -1224,6 +1224,107 @@ static void emit_call_reg(int label) {
     emit_call_post(adjusted);
 }
 
+
+// ---- キャッシュ付き区間和（step 164） ----
+//
+// `sum(範囲)` を使うプログラムでだけ、配列ヘッダが
+// [cache][cap][len] の3ワードになる（layout 層が決める）。
+// cache は累積和配列（長さ+1 ワード、cache[i] = 先頭 i 要素の和）
+// へのポインタで、0 は未構築、1 は「要素アドレスが逃げたため
+// キャッシュ禁止」の番兵、それ以外が構築済みキャッシュ。
+// 配列の中身・長さが変わる経路では、格納の直前に
+// emit_rangesum_invalidate でキャッシュを解放して 0 に戻す
+// （番兵 1 は保持する）。コピー先のヘッダは常に 0 で始め、
+// 配列の解放ではキャッシュも解放する。使用が無いプログラムでは
+// これらの生成は一切出ず、ヘッダも従来形のままになる
+
+static bool cg_rangesum_active(void) {
+    return layout_rangesum_cache_active();
+}
+
+// この型の配列が区間和キャッシュを持ちうるか。キャッシュを
+// 構築するのは [int] だけだが、要素型不明・型変数の配列も
+// 実行時は [int] でありうるため無効化の対象に含める
+static bool cg_array_may_cache(Type* t) {
+    // 基底の型が分からない添え字（型不明の引数等）は対象にしない:
+    // 実行時にタプルやクラス実体でありうる値の「ヘッダ」を触ると
+    // 壊れるため。型不明のまま渡された [int] の要素書き換えは
+    // 無効化できないが、その形は型注釈で [int] と明示すれば
+    // 通常経路に乗る
+    if (!t || t->kind != TY_ARRAY || !t->elem) {
+        return false;
+    }
+    return t->elem->kind == TY_INT || t->elem->kind == TY_UNKNOWN
+        || t->elem->kind == TY_VAR;
+}
+
+// ブロック先頭 base のヘッダへ cap / len を書く。キャッシュ
+// 有効時は先頭ワード（キャッシュ）を 0 にする。無効時の出力は
+// 従来の2行と同一
+static void emit_array_header_init(const char* base, const char* cap,
+        const char* len) {
+    if (cg_rangesum_active()) {
+        printf("mov qword ptr [%s], 0\n", base);
+        printf("mov [%s+%d], %s\n", base, layout_array_cap_offset(), cap);
+        printf("mov [%s+%d], %s\n", base, layout_array_len_offset(), len);
+    } else {
+        printf("mov [%s], %s\n", base, cap);
+        printf("mov [%s+%d], %s\n", base, layout_word_bytes(), len);
+    }
+}
+
+static void emit_array_header_init_zero(const char* base) {
+    if (cg_rangesum_active()) {
+        printf("mov qword ptr [%s], 0\n", base);
+        printf("mov qword ptr [%s+%d], 0\n", base, layout_array_cap_offset());
+        printf("mov qword ptr [%s+%d], 0\n", base, layout_array_len_offset());
+    } else {
+        printf("mov qword ptr [%s], 0\n", base);
+        printf("mov qword ptr [%s+%d], 0\n", base, layout_word_bytes());
+    }
+}
+
+// base（要素0の位置）のキャッシュを無効化する。未構築（0）と
+// 番兵（1）はそのまま、構築済みだけ解放して 0 に戻す。save1 /
+// save2 は free 呼び出しをまたいで保持するレジスタ（NULL 可）。
+// ホットパスでは cmp + jbe の2命令だけが残る
+static void emit_rangesum_invalidate(const char* base, const char* save1,
+        const char* save2) {
+    if (!cg_rangesum_active()) {
+        return;
+    }
+    int label = new_label();
+    printf("cmp qword ptr [%s-%d], 1\n", base, layout_array_header_bytes());
+    printf("jbe .Lrangesum_keep%d\n", label);
+    if (save1) emit_push(save1);
+    if (save2) emit_push(save2);
+    printf("mov rdi, [%s-%d]\n", base, layout_array_header_bytes());
+    printf("mov qword ptr [%s-%d], 0\n", base, layout_array_header_bytes());
+    emit_call(new_label(), NULL, 4, "free");
+    if (save2) emit_pop(save2);
+    if (save1) emit_pop(save1);
+    printf(".Lrangesum_keep%d:\n", label);
+}
+
+// 要素アドレスが逃げる地点（`&a[i]`・rw 要素引数）で、対象配列を
+// キャッシュ禁止（番兵 1）にする。構築済みキャッシュは解放する。
+// 以後の区間和は直接計算になり、ポインタ経由の書き込みが
+// キャッシュを古くすることはない。save1 は保持するレジスタ
+static void emit_rangesum_disable(const char* base, const char* save1) {
+    if (!cg_rangesum_active()) {
+        return;
+    }
+    int label = new_label();
+    printf("cmp qword ptr [%s-%d], 1\n", base, layout_array_header_bytes());
+    printf("je .Lrangesum_off%d\n", label);
+    if (save1) emit_push(save1);
+    printf("mov rdi, [%s-%d]\n", base, layout_array_header_bytes());
+    printf("mov qword ptr [%s-%d], 1\n", base, layout_array_header_bytes());
+    emit_call(new_label(), NULL, 4, "free");
+    if (save1) emit_pop(save1);
+    printf(".Lrangesum_off%d:\n", label);
+}
+
 // ---- アドレスの生成 ----
 
 // スタック上の引数を arg_regs[offset] から逆順に pop する
@@ -1245,11 +1346,17 @@ static int type_leaf_is_char(Type* t) {
     return t && t->kind == TY_CHAR ? 1 : 0;
 }
 
-static void gen_index_addr(Node* node) {
+// push_base のときは、要素アドレスの下に配列の先頭（要素0の位置）
+// も push する（step 164: 要素格納・要素アドレス取得の地点で
+// キャッシュ無効化・番兵化に使う。読み取り経路では使わない）
+static void gen_index_addr_base(Node* node, bool push_base) {
     gen(node->left_child);
     gen(node->right_child);
     emit_pop("rdi");
     emit_pop("rax");
+    if (push_base) {
+        emit_push("rax");
+    }
     if (node->left_child->type && node->left_child->type->kind == TY_ARRAY
             && !node->idx_trusted) {
         // 添え字の許可範囲（step 114、step 86 の回り込みを置き換え）:
@@ -1299,8 +1406,13 @@ static void gen_index_addr(Node* node) {
     }
 }
 
-// 左辺値のアドレスを push する
-static void gen_addr(Node* node) {
+static void gen_index_addr(Node* node) {
+    gen_index_addr_base(node, false);
+}
+
+// 左辺値のアドレスを push する。push_base のときは、添え字対象に
+// 限り要素アドレスの下に配列先頭も push する（step 164）
+static void gen_addr_base(Node* node, bool push_base) {
     if (node->kind == ND_GVAR) {
         // レジスタへ昇格したグローバル（step 113）はアドレスを
         // 持たない。白リストでアドレスを取る使われ方を全て対象外
@@ -1345,7 +1457,7 @@ static void gen_addr(Node* node) {
         return;
     }
     if (node->kind == ND_INDEX) {
-        gen_index_addr(node);
+        gen_index_addr_base(node, push_base);
         emit_push("rax");
         return;
     }
@@ -1360,6 +1472,10 @@ static void gen_addr(Node* node) {
 }
 
 // ---- 式と文の生成 ----
+
+static void gen_addr(Node* node) {
+    gen_addr_base(node, false);
+}
 
 static void gen_unary(Node* node) {
     switch (node->op.unop) {
@@ -1385,6 +1501,16 @@ static void gen_unary(Node* node) {
                     printf("mov rax, [rax]\n");
                     emit_push("rax");
                 }
+            } else if (cg_rangesum_active() && t->kind == ND_INDEX
+                    && cg_array_may_cache(t->left_child->type)) {
+                // step 164: [int] の要素アドレスが逃げる地点。対象
+                // 配列をキャッシュ禁止にして、ポインタ・rw 要素引数
+                // 経由の書き込みが累積和を古くしないようにする
+                gen_addr_base(t, true);
+                emit_pop("rax");
+                emit_pop("rcx");
+                emit_rangesum_disable("rcx", "rax");
+                emit_push("rax");
             } else {
                 gen_addr(t);
             }
@@ -1503,13 +1629,25 @@ static void gen_assign(Node* node) {
     // そのアドレスを使わず、右辺の評価後に対象の場所を辿り直して
     // 再解決する（reresolve）。読み取りは右辺より前の値、格納は
     // 右辺後の現在のコンテナへ、という複合代入の意味論のため
+    // step 164: [int] 要素への格納は、格納直前にその配列の
+    // 区間和キャッシュを無効化する。配列先頭はアドレス計算の
+    // ついでにスタックへ退避しておく（右辺評価後の現在の配列に
+    // 対して無効化するため、再解決形では再解決先の先頭を使う）
+    bool rs_need_base = cg_rangesum_active()
+        && node->left_child->kind == ND_INDEX
+        && cg_array_may_cache(node->left_child->left_child->type);
+    bool rs_reresolve = node->opassign_hoisted && node->reresolve
+        && (node->reresolve->kind == ND_INDEX
+            || node->reresolve->kind == ND_MEMBER);
+    bool rs_need_reresolve_base = cg_rangesum_active() && rs_reresolve
+        && node->reresolve->kind == ND_INDEX
+        && cg_array_may_cache(node->reresolve->left_child->type);
     if (node->opassign_hoisted) {
-        gen_addr(node->left_child);
+        gen_addr_base(node->left_child, rs_need_base);
         gen(node->right_child);
         emit_pop("rdi");
         emit_pop("rax");
-        if (node->reresolve && (node->reresolve->kind == ND_INDEX
-                || node->reresolve->kind == ND_MEMBER)) {
+        if (rs_reresolve) {
             // 格納先の再解決: 上で計算したアドレスは右辺評価の前の
             // 基底で求めたものなので捨て、対象の場所を辿り直して
             // 現在の基底からアドレスを計算し直す。右辺が対象の
@@ -1517,15 +1655,36 @@ static void gen_assign(Node* node) {
             // 届く（値を退避するのは、アドレス計算がレジスタを
             // 使うため）
             emit_push("rdi");
-            gen_addr(node->reresolve);
+            gen_addr_base(node->reresolve, rs_need_reresolve_base);
             emit_pop("rax");
-            emit_pop("rdi");
+            if (rs_need_reresolve_base) {
+                // スタックは [旧先頭, 値, 新先頭, 要素アドレス]
+                emit_pop("rcx");
+                emit_pop("rdi");
+                emit_rangesum_invalidate("rcx", "rax", "rdi");
+            } else {
+                emit_pop("rdi");
+            }
+            if (rs_need_base) {
+                // 右辺評価前の先頭は捨てる（格納先は再解決済み）
+                emit_pop("rcx");
+            }
+        } else if (rs_need_base) {
+            emit_pop("rcx");
+            emit_rangesum_invalidate("rcx", "rax", "rdi");
         }
     } else {
         gen(node->right_child);
-        gen_addr(node->left_child);
+        gen_addr_base(node->left_child, rs_need_base);
         emit_pop("rax");
-        emit_pop("rdi");
+        if (rs_need_base) {
+            // スタックは [右辺, 配列先頭, 要素アドレス]
+            emit_pop("rcx");
+            emit_pop("rdi");
+            emit_rangesum_invalidate("rcx", "rax", "rdi");
+        } else {
+            emit_pop("rdi");
+        }
     }
     if (node->drop_old) {
         // 要素の上書きドロップ（step 101）: 格納の直前に、上書き
@@ -1581,8 +1740,7 @@ static void gen_array(Node* node) {
     printf("mov rdi, %d\n", layout_array_block_bytes(node->array_len, es));
     emit_call(label, NULL, 6, "malloc");
     printf("mov rcx, %d\n", node->array_len);
-    printf("mov [rax], rcx\n");
-    printf("mov [rax+%d], rcx\n", layout_word_bytes());
+    emit_array_header_init("rax", "rcx", "rcx");
     printf("add rax, %d\n", layout_array_header_bytes());
     // 要素の評価の間、先頭ポインタをスタックに退避しておく
     emit_push("rax");
@@ -1648,10 +1806,16 @@ static void gen_append(Node* node) {
     printf("mov r12, rdi\n");
     printf("mov r13, [rbx]\n");
     printf("mov r14, [r13-%d]\n", layout_word_bytes());
+    // step 164: 長さが変わるため、容量内・成長のどちらの経路でも
+    // 先に区間和キャッシュを無効化する（成長時の古いブロックは
+    // 別名から見えるため、そのキャッシュもここで落とす）
+    if (cg_array_may_cache(node->left_child->type)) {
+        emit_rangesum_invalidate("r13", NULL, NULL);
+    }
     int label = new_label();
-    printf("cmp r14, [r13-%d]\n", layout_array_header_bytes());
+    printf("cmp r14, [r13-%d]\n", 2 * layout_word_bytes());
     printf("jb .Lappend_fast%d\n", label);
-    printf("mov r15, [r13-%d]\n", layout_array_header_bytes());
+    printf("mov r15, [r13-%d]\n", 2 * layout_word_bytes());
     printf("add r15, r15\n");
     printf("cmp r15, 8\n");
     printf("jae .Lappend_cap%d\n", label);
@@ -1663,8 +1827,7 @@ static void gen_append(Node* node) {
     }
     printf("add rdi, %d\n", layout_array_header_bytes());
     emit_call(new_label(), NULL, 6, "malloc");
-    printf("mov [rax], r15\n");
-    printf("mov [rax+%d], r14\n", layout_word_bytes());
+    emit_array_header_init("rax", "r15", "r14");
     if (es > layout_word_bytes()) {
         // インラインタプル要素: バイトオフセットで全ワードを写す
         printf("xor rcx, rcx\n");
@@ -1706,7 +1869,7 @@ static void gen_append(Node* node) {
     }
     }
     printf("inc r14\n");
-    printf("mov [rax+%d], r14\n", layout_word_bytes());
+    printf("mov [rax+%d], r14\n", layout_array_len_offset());
     printf("add rax, %d\n", layout_array_header_bytes());
     printf("mov [rbx], rax\n");
     if (node->append_free_old) {
@@ -1748,6 +1911,194 @@ static void gen_len(Node* node) {
     gen(node->left_child);
     emit_pop("rax");
     printf("mov rax, [rax-%d]\n", layout_word_bytes());
+    emit_push("rax");
+}
+
+// step 164: 番兵化の対象構造を表す記述子。型からバイト列を作り、
+// ランタイムヘルパ __rt_spell_rs_disable が辿る。
+//   'I'          … [int] そのもの（ヘッダへ番兵を打つ）
+//   'A' 子       … 配列の各要素へ子を適用
+//   'T' n (off 子)* … タプル/クラスの固定オフセット成分へ子を適用
+//   'D' 子       … アドレスの先へ子を適用
+//   '.'          … 対象なし
+typedef struct RsDesc {
+    int label;
+    unsigned char* bytes;
+    int len;
+    struct RsDesc* next;
+} RsDesc;
+static RsDesc* cg_rs_descs;
+static int cg_rs_desc_count;
+static unsigned char* cg_rs_buf;
+static int cg_rs_buf_len;
+static int cg_rs_buf_cap;
+static void cg_rs_put(int b) {
+    if (cg_rs_buf_len == cg_rs_buf_cap) {
+        cg_rs_buf_cap = cg_rs_buf_cap ? cg_rs_buf_cap * 2 : 64;
+        cg_rs_buf = realloc(cg_rs_buf, (size_t)cg_rs_buf_cap);
+    }
+    cg_rs_buf[cg_rs_buf_len++] = (unsigned char)b;
+}
+static bool cg_rs_contains_rec(Type* t, Class** seen, int nseen) {
+    if (!t) return false;
+    switch (t->kind) {
+        case TY_ARRAY:
+            if (!t->elem) return false;
+            if (t->elem->kind == TY_INT || t->elem->kind == TY_UNKNOWN
+                    || t->elem->kind == TY_VAR) return true;
+            return cg_rs_contains_rec(t->elem, seen, nseen);
+        case TY_TUPLE:
+            for (int i = 0; i < t->count; i++) {
+                if (cg_rs_contains_rec(t->elems[i], seen, nseen)) return true;
+            }
+            return false;
+        case TY_CLASS: {
+            if (!t->klass) return false;
+            for (int i = 0; i < nseen; i++) {
+                if (seen[i] == t->klass) return false;
+            }
+            if (nseen >= 16) return false;
+            seen[nseen] = t->klass;
+            for (Field* f = t->klass->fields; f; f = f->next) {
+                if (cg_rs_contains_rec(f->type, seen, nseen + 1)) return true;
+            }
+            return false;
+        }
+        case TY_ADDR:
+            return cg_rs_contains_rec(t->elem, seen, nseen);
+        default:
+            return false;
+    }
+}
+static void cg_rs_build_rec(Type* t, Class** seen, int nseen) {
+    if (!t || !cg_rs_contains_rec(t, seen, nseen)) {
+        cg_rs_put('.');
+        return;
+    }
+    switch (t->kind) {
+        case TY_ARRAY:
+            if (t->elem->kind == TY_INT || t->elem->kind == TY_UNKNOWN
+                    || t->elem->kind == TY_VAR) {
+                cg_rs_put('I');
+            } else {
+                cg_rs_put('A');
+                cg_rs_build_rec(t->elem, seen, nseen);
+            }
+            return;
+        case TY_TUPLE: {
+            int at = cg_rs_buf_len;
+            cg_rs_put('T');
+            cg_rs_put(0);
+            int n = 0;
+            for (int i = 0; i < t->count; i++) {
+                if (!cg_rs_contains_rec(t->elems[i], seen, nseen)) continue;
+                cg_rs_put(i);
+                cg_rs_build_rec(t->elems[i], seen, nseen);
+                n++;
+            }
+            cg_rs_buf[at + 1] = (unsigned char)n;
+            return;
+        }
+        case TY_CLASS: {
+            seen[nseen] = t->klass;
+            int at = cg_rs_buf_len;
+            cg_rs_put('T');
+            cg_rs_put(0);
+            int n = 0;
+            for (Field* f = t->klass->fields; f; f = f->next) {
+                if (!cg_rs_contains_rec(f->type, seen, nseen + 1)) continue;
+                cg_rs_put(f->offset / layout_word_bytes());
+                cg_rs_build_rec(f->type, seen, nseen + 1);
+                n++;
+            }
+            cg_rs_buf[at + 1] = (unsigned char)n;
+            return;
+        }
+        case TY_ADDR:
+            cg_rs_put('D');
+            cg_rs_build_rec(t->elem, seen, nseen);
+            return;
+        default:
+            cg_rs_put('.');
+            return;
+    }
+}
+static int cg_rs_desc_label(Type* t) {
+    cg_rs_buf_len = 0;
+    Class* seen[16];
+    cg_rs_build_rec(t, seen, 0);
+    RsDesc* d = calloc(1, sizeof(RsDesc));
+    d->label = ++cg_rs_desc_count;
+    d->len = cg_rs_buf_len;
+    d->bytes = malloc((size_t)d->len);
+    memcpy(d->bytes, cg_rs_buf, (size_t)d->len);
+    d->next = cg_rs_descs;
+    cg_rs_descs = d;
+    return d->label;
+}
+static void emit_rs_descs() {
+    if (!cg_rs_descs) return;
+    printf(".data\n");
+    for (RsDesc* d = cg_rs_descs; d; d = d->next) {
+        printf("__spell_rs_desc_%d:\n", d->label);
+        printf(".byte ");
+        for (int i = 0; i < d->len; i++) {
+            if (i) printf(", ");
+            printf("%d", d->bytes[i]);
+        }
+        printf("\n");
+    }
+}
+
+// キャッシュ付き区間和（step 164）。評価順はメソッド呼び出しと
+// 同じくレシーバ → 範囲の端の順。実体はランタイムヘルパ
+// __rt_spell_rangesum（正規化・キャッシュ構築・差分）に任せる
+static void gen_rangesum(Node* node) {
+    if (node->val >= 3) {
+        // 番兵化形（型不明への逃避）。区間和を使わないプログラム
+        // では素通しして従来の生成と一致させる
+        if (!cg_rangesum_active()) {
+            if (node->val == 4) {
+                gen_addr(node->left_child);
+            } else {
+                gen(node->left_child);
+            }
+            return;
+        }
+        int label = cg_rs_desc_label(node->aux_type);
+        gen(node->left_child);
+        emit_pop("rdi");
+        printf("lea rsi, [rip + __spell_rs_desc_%d]\n", label);
+        if (node->val == 3) {
+            emit_push("rdi");
+        }
+        emit_call(new_label(), NULL, 21, "__rt_spell_rs_disable");
+        if (node->val == 4) {
+            gen_addr(node->left_child);
+        } else {
+            emit_pop("rax");
+            emit_push("rax");
+        }
+        return;
+    }
+    gen(node->left_child);
+    if (node->val == 2) {
+        // Range 値の形: lo / hi / incl フィールドを読む
+        gen(node->args);
+        emit_pop("rax");
+        printf("mov rsi, [rax]\n");
+        printf("mov rdx, [rax+%d]\n", layout_word_bytes());
+        printf("mov rcx, [rax+%d]\n", 2 * layout_word_bytes());
+        emit_pop("rdi");
+    } else {
+        gen(node->args);
+        gen(node->right_child);
+        emit_pop("rdx");
+        emit_pop("rsi");
+        emit_pop("rdi");
+        printf("mov rcx, %ld\n", node->val);
+    }
+    emit_call(new_label(), NULL, 19, "__rt_spell_rangesum");
     emit_push("rax");
 }
 
@@ -1807,8 +2158,7 @@ static void gen_newarray_fresh(Node* node) {
     emit_call(label, NULL, 6, "malloc");
     emit_pop("r12");
     // ブロックは [cap][len][要素...]（step 65）。生成時は cap = len
-    printf("mov [rax], r12\n");
-    printf("mov [rax+%d], r12\n", layout_word_bytes());
+    emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
     printf("mov r13, rax\n");
@@ -1862,8 +2212,7 @@ static void gen_newarray_tuple(Node* node) {
     int label = new_label();
     emit_call(label, NULL, 6, "malloc");
     emit_pop("r12");
-    printf("mov [rax], r12\n");
-    printf("mov [rax+%d], r12\n", layout_word_bytes());
+    emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
     printf("mov r13, rax\n");
@@ -1931,8 +2280,7 @@ static void gen_newarray(Node* node) {
     emit_call(label, NULL, 6, "malloc");
     emit_pop("rcx");
     // ブロックは [cap][len][要素...]（step 65）。生成時は cap = len
-    printf("mov [rax], rcx\n");
-    printf("mov [rax+%d], rcx\n", layout_word_bytes());
+    emit_array_header_init("rax", "rcx", "rcx");
     emit_pop("rsi");
     printf("add rax, %d\n", layout_array_header_bytes());
     emit_push("rax");
@@ -1963,6 +2311,12 @@ static void gen_newarray(Node* node) {
 //  - 引数が 1 個だけなら rax 経由で渡す（push / pop の往復を省く）
 //  - それ以外は最後の引数だけ rax に残し、残りを従来どおり push する
 static bool arg_is_leaf(Node* arg) {
+    // 番兵化の包み（step 164）は、区間和を使わないプログラムでは
+    // 素通しなので葉の判定も中身で見る
+    if (arg->kind == ND_RANGESUM && arg->val == 3
+            && !cg_rangesum_active()) {
+        return arg_is_leaf(arg->left_child);
+    }
     if (arg->kind == ND_NUM) {
         return fits_imm32(arg->val);
     }
@@ -1980,7 +2334,9 @@ static bool arg_is_leaf(Node* arg) {
 }
 
 static void emit_leaf_to_reg(Node* arg, char* reg) {
-    if (arg->kind == ND_NUM) {
+    if (arg->kind == ND_RANGESUM && arg->val == 3) {
+        emit_leaf_to_reg(arg->left_child, reg);
+    } else if (arg->kind == ND_NUM) {
         printf("mov %s, %ld\n", reg, arg->val);
     } else if (arg->kind == ND_LVAR) {
         emit_mov_reg_from_var(reg, arg->offset);
@@ -2252,7 +2608,7 @@ static void gen_funcall(Node* node) {
 
 // 関数値の組（[0]=コード、[8]=環境ポインタ）をヒープに作って push する
 static void gen_funcref(Node* node) {
-    printf("mov rdi, %d\n", layout_array_header_bytes());
+    printf("mov rdi, %d\n", 2 * layout_word_bytes());
     emit_call(new_label(), NULL, 6, "malloc");
     printf("lea rcx, [rip + ");
     if (node->func) {
@@ -2281,7 +2637,7 @@ static void gen_lambda(Node* node) {
         ncaptures++;
     }
     if (ncaptures == 0) {
-        printf("mov rdi, %d\n", layout_array_header_bytes());
+        printf("mov rdi, %d\n", 2 * layout_word_bytes());
         emit_call(new_label(), NULL, 6, "malloc");
         printf("lea rcx, [rip + ");
         print_func_label_fn(node->func);
@@ -3556,6 +3912,14 @@ static void gen_rax(Node* node) {
         case ND_SATOP: gen_rax_satop(node); break;
         case ND_WIDEN: gen_rax_widen(node); break;
         case ND_TOINT: gen_rax(node->left_child); break;
+        case ND_RANGESUM:
+            if (node->val == 3 && !cg_rangesum_active()) {
+                gen_rax(node->left_child);
+            } else {
+                gen(node);
+                emit_pop("rax");
+            }
+            break;
         case ND_RETURN: gen_rax_return(node); break;
         case ND_IF: gen_rax_if(node); break;
         case ND_WHILE: gen_rax_while(node); break;
@@ -3654,6 +4018,7 @@ static void gen_push(Node* node) {
         case ND_APPEND: gen_append(node); break;
         case ND_INDEX: gen_index(node); break;
         case ND_LEN: gen_len(node); break;
+        case ND_RANGESUM: gen_rangesum(node); break;
         case ND_UNPACK_LEN: gen_unpack_len(node); break;
         case ND_NEWARRAY: gen_newarray(node); break;
         case ND_FUNCALL: gen_funcall(node); break;
@@ -3761,8 +4126,7 @@ static void emit_rt_argv_chars() {
     printf("add rdi, %d\n", layout_array_header_bytes());
     printf("call malloc\n");
     printf("mov r13, rax\n");
-    printf("mov [r13], r12\n");
-    printf("mov [r13+%d], r12\n", layout_word_bytes());
+    emit_array_header_init("r13", "r12", "r12");
     printf("xor r14, r14\n");
     printf(".Lrt_argv_fill:\n");
     printf("cmp r14, r12\n");
@@ -3777,8 +4141,7 @@ static void emit_rt_argv_chars() {
     printf(".Lrt_argv_empty:\n");
     printf("mov rdi, %d\n", layout_array_header_bytes());
     printf("call malloc\n");
-    printf("mov qword ptr [rax], 0\n");
-    printf("mov qword ptr [rax+%d], 0\n", layout_word_bytes());
+    emit_array_header_init_zero("rax");
     printf("add rax, %d\n", layout_array_header_bytes());
     printf(".Lrt_argv_epilogue:\n");
     printf("pop r14\n");
@@ -3851,8 +4214,7 @@ static void emit_rt_read_file_chars() {
     printf("mov rdi, r12\n");
     printf("add rdi, %d\n", layout_array_header_bytes());
     printf("call malloc\n");
-    printf("mov [rax], r12\n");
-    printf("mov [rax+%d], r12\n", layout_word_bytes());
+    emit_array_header_init("rax", "r12", "r12");
     printf("xor rcx, rcx\n");
     printf(".Lrt_read_fill:\n");
     printf("cmp rcx, r12\n");
@@ -3871,8 +4233,7 @@ static void emit_rt_read_file_chars() {
     printf("mov qword ptr [rip + __spell_io_status], 0\n");
     printf("mov rdi, %d\n", layout_array_header_bytes());
     printf("call malloc\n");
-    printf("mov qword ptr [rax], 0\n");
-    printf("mov qword ptr [rax+%d], 0\n", layout_word_bytes());
+    emit_array_header_init_zero("rax");
     printf("add rax, %d\n", layout_array_header_bytes());
     printf(".Lrt_read_epilogue:\n");
     printf("add rsp, 24\n");
@@ -3928,8 +4289,7 @@ static void emit_rt_read_stdin_chars() {
     printf("mov rdi, r12\n");
     printf("add rdi, %d\n", layout_array_header_bytes());
     printf("call malloc\n");
-    printf("mov [rax], r12\n");
-    printf("mov [rax+%d], r12\n", layout_word_bytes());
+    emit_array_header_init("rax", "r12", "r12");
     printf("mov [rsp], rax\n");
     printf("test r12, r12\n");
     printf("je .Lrt_stdin_ret\n");
@@ -4072,6 +4432,227 @@ static void emit_rt_exit() {
 // used は SpellBuiltin を添字とする使用ビット（到達可能性の走査で集める）。
 // chars_to_bytes は3つのヘルパから呼ばれる部品で、それ自体は
 // プリミティブではないため、呼び手の使用ビットから出すかどうかを決める
+// キャッシュ付き区間和の実体（step 164）: rdi = 配列（要素0の
+// 位置）、rsi = 下限、rdx = 上限、rcx = 終端を含むか。
+// 範囲の正規化はスライスと同じ規約: 負数は末尾から数え、
+// [0, 長さ] へ丸め、上限が下限以下なら空で 0（キャッシュは
+// 作らない）。終端を含む形は上限を添え字として [-1, 長さ-1] へ
+// 丸めてから +1 する。キャッシュ未構築（ヘッダ先頭ワードが 0）
+// なら累積和を構築して格納し、以降は差分で O(1)。番兵 1
+// （要素アドレスが逃げた配列）ではキャッシュせず直接足す
+static void emit_rt_rangesum() {
+    printf("__rt_spell_rangesum:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("push r15\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, rsi\n");
+    printf("mov r13, rdx\n");
+    printf("mov r14, [rbx-%d]\n", layout_word_bytes());
+    // 下限の正規化
+    printf("cmp r12, 0\n");
+    printf("jge .Lrs_lo_pos\n");
+    printf("add r12, r14\n");
+    printf(".Lrs_lo_pos:\n");
+    printf("cmp r12, 0\n");
+    printf("jge .Lrs_lo_hi\n");
+    printf("xor r12, r12\n");
+    printf(".Lrs_lo_hi:\n");
+    printf("cmp r12, r14\n");
+    printf("jle .Lrs_lo_done\n");
+    printf("mov r12, r14\n");
+    printf(".Lrs_lo_done:\n");
+    // 上限の正規化
+    printf("test rcx, rcx\n");
+    printf("je .Lrs_hi_excl\n");
+    printf("cmp r13, 0\n");
+    printf("jge .Lrs_hi_i_pos\n");
+    printf("add r13, r14\n");
+    printf(".Lrs_hi_i_pos:\n");
+    printf("cmp r13, -1\n");
+    printf("jge .Lrs_hi_i_hi\n");
+    printf("mov r13, -1\n");
+    printf(".Lrs_hi_i_hi:\n");
+    printf("mov rax, r14\n");
+    printf("dec rax\n");
+    printf("cmp r13, rax\n");
+    printf("jle .Lrs_hi_i_done\n");
+    printf("mov r13, rax\n");
+    printf(".Lrs_hi_i_done:\n");
+    printf("inc r13\n");
+    printf("jmp .Lrs_range\n");
+    printf(".Lrs_hi_excl:\n");
+    printf("cmp r13, 0\n");
+    printf("jge .Lrs_hi_pos\n");
+    printf("add r13, r14\n");
+    printf(".Lrs_hi_pos:\n");
+    printf("cmp r13, 0\n");
+    printf("jge .Lrs_hi_hi\n");
+    printf("xor r13, r13\n");
+    printf(".Lrs_hi_hi:\n");
+    printf("cmp r13, r14\n");
+    printf("jle .Lrs_range\n");
+    printf("mov r13, r14\n");
+    printf(".Lrs_range:\n");
+    printf("cmp r13, r12\n");
+    printf("jle .Lrs_empty\n");
+    printf("mov r15, [rbx-%d]\n", layout_array_header_bytes());
+    printf("cmp r15, 1\n");
+    printf("je .Lrs_direct\n");
+    printf("test r15, r15\n");
+    printf("jne .Lrs_have\n");
+    // 累積和の構築
+    printf("lea rdi, [r14+1]\n");
+    printf("imul rdi, %d\n", layout_word_bytes());
+    printf("call malloc\n");
+    printf("mov r15, rax\n");
+    printf("mov qword ptr [r15], 0\n");
+    printf("xor rcx, rcx\n");
+    printf(".Lrs_build:\n");
+    printf("cmp rcx, r14\n");
+    printf("jae .Lrs_built\n");
+    printf("mov rax, [r15+rcx*%d]\n", layout_word_bytes());
+    printf("add rax, [rbx+rcx*%d]\n", layout_word_bytes());
+    printf("mov [r15+rcx*%d+%d], rax\n", layout_word_bytes(), layout_word_bytes());
+    printf("inc rcx\n");
+    printf("jmp .Lrs_build\n");
+    printf(".Lrs_built:\n");
+    printf("mov [rbx-%d], r15\n", layout_array_header_bytes());
+    printf(".Lrs_have:\n");
+    printf("mov rax, [r15+r13*%d]\n", layout_word_bytes());
+    printf("sub rax, [r15+r12*%d]\n", layout_word_bytes());
+    printf("jmp .Lrs_ret\n");
+    printf(".Lrs_direct:\n");
+    printf("xor rax, rax\n");
+    printf("mov rcx, r12\n");
+    printf(".Lrs_dloop:\n");
+    printf("cmp rcx, r13\n");
+    printf("jae .Lrs_ret\n");
+    printf("add rax, [rbx+rcx*%d]\n", layout_word_bytes());
+    printf("inc rcx\n");
+    printf("jmp .Lrs_dloop\n");
+    printf(".Lrs_empty:\n");
+    printf("xor rax, rax\n");
+    printf(".Lrs_ret:\n");
+    printf("add rsp, 8\n");
+    printf("pop r15\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+}
+
+// 区間和キャッシュの番兵化（step 164）: rdi = 対象の値、
+// rsi = 構造記述子（cg_rs_build_rec が作るバイト列）。記述子を
+// 辿って、含まれる [int] 全てのヘッダへ番兵 1 を打つ（既存の
+// キャッシュは解放）。戻り値は記述子の終端の次（呼び出し側は
+// 捨てる）。rdi = 0 は記述子の読み飛ばしだけを行う
+static void emit_rt_rangesum_disable() {
+    printf("__rt_spell_rs_disable:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, rsi\n");
+    printf("movzx eax, byte ptr [r12]\n");
+    printf("cmp al, %d\n", 'I');
+    printf("je .Lrsd_i\n");
+    printf("cmp al, %d\n", 'A');
+    printf("je .Lrsd_a\n");
+    printf("cmp al, %d\n", 'T');
+    printf("je .Lrsd_t\n");
+    printf("cmp al, %d\n", 'D');
+    printf("je .Lrsd_d\n");
+    printf("lea rax, [r12+1]\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_i:\n");
+    printf("lea rax, [r12+1]\n");
+    printf("test rbx, rbx\n");
+    printf("je .Lrsd_ret\n");
+    printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
+    printf("jbe .Lrsd_ret\n");
+    printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
+    printf("mov qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
+    printf("mov r13, rax\n");
+    printf("call free\n");
+    printf("mov rax, r13\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_a:\n");
+    printf("test rbx, rbx\n");
+    printf("jne .Lrsd_a_live\n");
+    printf("xor edi, edi\n");
+    printf("lea rsi, [r12+1]\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_a_live:\n");
+    printf("mov r13, [rbx-%d]\n", layout_word_bytes());
+    printf("xor r14, r14\n");
+    printf(".Lrsd_a_loop:\n");
+    printf("cmp r14, r13\n");
+    printf("jae .Lrsd_a_done\n");
+    printf("mov rdi, [rbx+r14*%d]\n", layout_word_bytes());
+    printf("lea rsi, [r12+1]\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf("inc r14\n");
+    printf("jmp .Lrsd_a_loop\n");
+    printf(".Lrsd_a_done:\n");
+    printf("xor edi, edi\n");
+    printf("lea rsi, [r12+1]\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_t:\n");
+    printf("movzx r13, byte ptr [r12+1]\n");
+    printf("lea r12, [r12+2]\n");
+    printf("xor r14, r14\n");
+    printf(".Lrsd_t_loop:\n");
+    printf("cmp r14, r13\n");
+    printf("jae .Lrsd_t_done\n");
+    printf("movzx eax, byte ptr [r12]\n");
+    printf("inc r12\n");
+    printf("test rbx, rbx\n");
+    printf("jne .Lrsd_t_live\n");
+    printf("xor edi, edi\n");
+    printf("jmp .Lrsd_t_call\n");
+    printf(".Lrsd_t_live:\n");
+    printf("mov rdi, [rbx+rax*%d]\n", layout_word_bytes());
+    printf(".Lrsd_t_call:\n");
+    printf("mov rsi, r12\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf("mov r12, rax\n");
+    printf("inc r14\n");
+    printf("jmp .Lrsd_t_loop\n");
+    printf(".Lrsd_t_done:\n");
+    printf("mov rax, r12\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_d:\n");
+    printf("test rbx, rbx\n");
+    printf("jne .Lrsd_d_live\n");
+    printf("xor edi, edi\n");
+    printf("jmp .Lrsd_d_call\n");
+    printf(".Lrsd_d_live:\n");
+    printf("mov rdi, [rbx]\n");
+    printf(".Lrsd_d_call:\n");
+    printf("lea rsi, [r12+1]\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf(".Lrsd_ret:\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+}
+
 // 配列ブロックの構造複製（step 82）: rdi = 要素0の位置、
 // rsi = 内側の配列をあと何段複製するか、rdx = 最も内側の要素が
 // char かどうかの葉フラグ（step 104）。新しいブロック
@@ -4107,8 +4688,8 @@ static void emit_rt_copy_array() {
     printf(".Lrt_copy_allocd:\n");
     printf("call malloc\n");
     printf("mov r13, rax\n");
-    printf("mov [r13], r12\n");
-    printf("mov [r13+%d], r12\n", layout_word_bytes());
+    // step 164: コピーはキャッシュを引き継がない（ヘッダ初期化で 0）
+    emit_array_header_init("r13", "r12", "r12");
     printf("cmp r15, 0\n");
     printf("jne .Lrt_copy_elems\n");
     printf("cmp qword ptr [rsp], 0\n");
@@ -4191,7 +4772,18 @@ static void emit_rt_free_array() {
     printf("inc r14\n");
     printf("jmp .Lrt_free_loop\n");
     printf(".Lrt_free_block:\n");
+    if (cg_rangesum_active()) {
+        // step 164: 配列と一緒に区間和キャッシュも解放する
+        // （0 = 未構築、1 = 番兵は解放しない）
+        printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
+        printf("jbe .Lrt_free_nocache\n");
+        printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
+        printf("call free\n");
+        printf(".Lrt_free_nocache:\n");
+    }
     printf("lea rdi, [rbx-%d]\n", layout_array_header_bytes());
+    // 手書きヘルパ内の呼び出しは自前で整列済み（emit_call 系は
+    // 利用者関数の stack_depth を見るため使わない）
     printf("call free\n");
     printf("add rsp, 8\n");
     printf("pop r15\n");
@@ -4374,8 +4966,7 @@ static void emit_rt_copy_atuple(Type* t, int id) {
     }
     emit_call(new_label(), NULL, 6, "malloc");
     printf("mov r13, rax\n");
-    printf("mov [r13], r12\n");
-    printf("mov [r13+%d], r12\n", layout_word_bytes());
+    emit_array_header_init("r13", "r12", "r12");
     printf("xor r14, r14\n");
     int loop = new_label();
     int done = new_label();
@@ -4448,6 +5039,14 @@ static void emit_rt_free_atuple(Type* t, int id) {
     printf("inc r13\n");
     printf("jmp .L%d\n", loop);
     printf(".L%d:\n", done);
+    if (cg_rangesum_active()) {
+        int nocache = new_label();
+        printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
+        printf("jbe .L%d\n", nocache);
+        printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
+        emit_call(new_label(), NULL, 4, "free");
+        printf(".L%d:\n", nocache);
+    }
     printf("lea rdi, [rbx-%d]\n", layout_array_header_bytes());
     emit_call(new_label(), NULL, 4, "free");
     printf("add rsp, 8\n");
@@ -4817,6 +5416,8 @@ static void emit_runtime_helpers(int used) {
 
 static int cg_used_builtins;
 static int cg_used_copy_array;
+static int cg_used_rangesum;
+static int cg_used_rangesum_disable;
 
 static Function* find_plain_function(char* name, int len) {
     for (Function* fn = cg_functions; fn; fn = fn->next) {
@@ -4835,6 +5436,13 @@ static void walk_reachable(Node* node) {
                 && n->left_child->type->kind == TY_ARRAY) {
             // 配列型の fill の [fill; n] は構造複製のヘルパが要る
             cg_used_copy_array = 1;
+        }
+        if (n->kind == ND_RANGESUM) {
+            if (n->val >= 3) {
+                cg_used_rangesum_disable = 1;
+            } else {
+                cg_used_rangesum = 1;
+            }
         }
         if (n->kind == ND_COPY) {
             // 束縛コピー（step 96）も同じヘルパが要る
@@ -4935,6 +5543,10 @@ static void mark_reachable(Function* prog) {
     cg_functions = prog;
     cg_used_builtins = 0;
     cg_used_copy_array = 0;
+    cg_used_rangesum = 0;
+    cg_used_rangesum_disable = 0;
+    cg_rs_descs = NULL;
+    cg_rs_desc_count = 0;
     cg_used_free_array = 0;
     cg_used_inf_error = 0;
     cg_used_index_error = 0;
@@ -5651,6 +6263,11 @@ void codegen(Function* prog) {
     cg_dbg_sites_tail = NULL;
     cg_dbg_nsites = 0;
     mark_reachable(prog);
+    if (!cg_used_rangesum) {
+        // step 164: 区間和の使用が到達不能な場所だけなら、ヘッダ
+        // 拡張も無効化チェックも出さず従来の生成に戻す
+        spell_rangesum_used = false;
+    }
     // グローバルの昇格（step 113）: プログラム全体のアクセス元を
     // 先に確定させる（analyze_regalloc が関数ごとに引く）
     analyze_global_promotion(prog);
@@ -5678,6 +6295,10 @@ void codegen(Function* prog) {
             str_lit_get(id, &bytes, &len);
             printf(".balign %d\n", layout_word_bytes());
             printf("__spell_lit_chars_%d:\n", id);
+            if (cg_rangesum_active()) {
+                // step 164: キャッシュスロット（[char] では常に 0）
+                printf(".quad 0\n");
+            }
             printf(".quad %d\n", len);
             printf(".quad %d\n", len);
             if (len > 0) {
@@ -5972,6 +6593,13 @@ void codegen(Function* prog) {
     if (cg_used_free_array) {
         emit_rt_free_array();
     }
+    if (cg_used_rangesum) {
+        emit_rt_rangesum();
+        if (cg_used_rangesum_disable) {
+            emit_rt_rangesum_disable();
+        }
+    }
+    emit_rs_descs();
     if (cg_used_inf_error) {
         if (spell_debug_mode) {
             emit_rt_inf_error_debug();

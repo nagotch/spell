@@ -1588,6 +1588,10 @@ static Type* check_safe_cmp(Node* node) {
 // 戻り値コピーと引数コピーで独立性が保証される（組み込み・外部関数
 // で配列を返すものは、実行時ヘルパが毎回新しい配列を作るものだけ）
 static bool expr_is_fresh(Node* expr) {
+    // 番兵化の包み（step 164）は値をそのまま届ける
+    if (expr->kind == ND_RANGESUM && expr->val == 3) {
+        return expr_is_fresh(expr->left_child);
+    }
     switch (expr->kind) {
         case ND_ARRAY:
         case ND_NEWARRAY:
@@ -1656,6 +1660,57 @@ static void box_in_place(Node* e, Type* t, int category){
 // 関数境界: 引数は箱詰め表現のまま（step 2 で扱う）。呼び出し側では
 // 後続引数の副作用で源が動かないよう一時領域へ写し、被呼び出し側の
 // プロローグが param_copy として1回だけ箱詰めする。
+// step 164: 型 t の値の中に区間和キャッシュを持ちうる [int] が
+// 含まれるか（配列の入れ子・タプル成分・クラスフィールド・
+// アドレスの先を辿る。再帰クラスは訪問済みで打ち切る）
+static bool rangesum_contains_rec(Type* t, Class** seen, int nseen){
+ if(!t) return false;
+ switch(t->kind){
+  case TY_ARRAY:
+   if(!t->elem) return false;
+   if(t->elem->kind==TY_INT || t->elem->kind==TY_UNKNOWN
+       || t->elem->kind==TY_VAR) return true;
+   return rangesum_contains_rec(t->elem,seen,nseen);
+  case TY_TUPLE:
+   for(int i=0;i<t->count;i++)
+     if(rangesum_contains_rec(t->elems[i],seen,nseen)) return true;
+   return false;
+  case TY_CLASS: {
+   if(!t->klass) return false;
+   for(int i=0;i<nseen;i++) if(seen[i]==t->klass) return false;
+   if(nseen>=16) return false;
+   seen[nseen]=t->klass;
+   for(Field* f=t->klass->fields;f;f=f->next)
+     if(rangesum_contains_rec(f->type,seen,nseen+1)) return true;
+   return false;
+  }
+  case TY_ADDR:
+   return rangesum_contains_rec(t->elem,seen,nseen);
+  default:
+   return false;
+ }
+}
+static bool rangesum_contains(Type* t){
+ Class* seen[16];
+ return rangesum_contains_rec(t,seen,0);
+}
+// 型不明の受け側へ [int] を含む値が逃げるとき、区間和キャッシュを
+// 番兵化するノードで包む（step 164）。型不明のままでは要素書き換え
+// 時に無効化できないため、以後の区間和は直接計算に倒す。区間和を
+// 使わないプログラムでは codegen が素通しするので生成コードは
+// 変わらない
+static Node* rangesum_disable_wrap(Node* expr, Type* desc, bool addr_form){
+ if(!expr || !rangesum_contains(desc)) return expr;
+ Node* n=create_node(ND_RANGESUM);
+ n->val=addr_form?4:3;
+ n->left_child=expr;
+ n->aux_type=desc;
+ n->type=expr->type;
+ n->tok=expr->tok;
+ n->next=expr->next;
+ expr->next=NULL;
+ return n;
+}
 Node* prepare_boundary_arg(Node* arg, Type* param){
  Type* at=arg?arg->type:NULL;
  if(!arg || !at) return arg;
@@ -1663,7 +1718,13 @@ Node* prepare_boundary_arg(Node* arg, Type* param){
    if(tuple_inline_eligible(at)) return make_tbox_node(arg,at,TUPLE_ALLOC_BOUNDARY_BOX);
    if(type_contains_inline(at) && at->kind!=TY_TUPLE)
      error_node(arg,"インライン化対象タプルを含む型`%s`は型不明の引数へ渡せません。引数に型注釈を付けてください",type_text(at));
-   return arg;
+   // 型不明の引数へ渡した先では要素書き換えを無効化できない
+   return rangesum_disable_wrap(arg,at,false);
+ }
+ if(at->kind==TY_UNKNOWN && rangesum_contains(param)){
+   // 型不明の値を型付きの引数へ渡す形。被呼び出し側でキャッシュが
+   // 構築されても、呼び出し側の型不明の書き換えで無効化できない
+   return rangesum_disable_wrap(arg,param,false);
  }
  if(tuple_inline_eligible(at) && param && tuple_inline_eligible(param) && !expr_stable_tuple_addr(arg))
    return make_tcopy_node(arg,at);
@@ -1689,6 +1750,12 @@ static bool local_is_param_offset(int off){
 // タプル型（step 157）も値セマンティクスなので、同じ流儀で
 // ND_TCOPY で包む
 static Node* bind_copy(Node* expr, Type* t) {
+    // step 164: 型不明の束縛先へ [int] を含む値を格納すると、以後の
+    // 型不明の書き換えで区間和キャッシュを無効化できないため番兵化
+    if (t && (t->kind == TY_UNKNOWN || t->kind == TY_VAR)
+            && expr && expr->type && rangesum_contains(expr->type)) {
+        return rangesum_disable_wrap(expr, expr->type, false);
+    }
     // 束縛の受け渡し種別はレイアウト層が決める。ND_COPY / ND_TCOPY は
     // 「独立コピーが必要」という意味だけを持ち、複製の実体は格納形式
     // （現行はヒープレコード、後段では格納場所への複写）に委ねる
@@ -1830,11 +1897,27 @@ static void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) 
     if (!callee || pi < 0 || pi >= 6) {
         return;
     }
-    if (callee->param_borrow[pi] != BORROW_RW) {
-        return;
-    }
     Node* arg = *argp;
     if (!arg) {
+        return;
+    }
+    // step 164: 型不明の値を借用引数へ渡すと、被呼び出し側で構築
+    // された区間和キャッシュを呼び出し側の型不明の書き換えで
+    // 無効化できないため、先に番兵化する
+    if (callee->param_borrow[pi] != BORROW_NONE
+            && arg->type && arg->type->kind == TY_UNKNOWN
+            && callee->param_types[pi]
+            && rangesum_contains(callee->param_types[pi])) {
+        if (callee->param_borrow[pi] == BORROW_RO) {
+            *argp = rangesum_disable_wrap(arg, callee->param_types[pi], false);
+            return;
+        }
+        if (is_place_expr(arg)) {
+            *argp = rangesum_disable_wrap(arg, callee->param_types[pi], true);
+            return;
+        }
+    }
+    if (callee->param_borrow[pi] != BORROW_RW) {
         return;
     }
     // 読み取り専用の引数を根に持つ場所は、書き換え借用へ渡せない
@@ -5934,6 +6017,86 @@ static void finish_mcall_borrow(Node* node, Function* method) {
     apply_borrow_args(node, method, 1);
 }
 
+
+// キャッシュ付き区間和（step 164）: [int] 配列への `sum(l..r)` /
+// `sum(l..=r)` / `sum(Range値)` を ND_RANGESUM へ書き換える。
+// 引数なしの `sum()` は従来どおり prelude のメソッドに任せるため、
+// ここでは引数がある形だけを受ける。対象は [int] だけ: 累積和の
+// 差で区間和を出す方式は、inf の飽和加算（INF を含む累積和同士の
+// 差が不定になる）や str・クラス要素の `+` では成り立たないため、
+// 他の要素型は明示エラーにする。要素型不明（空リテラル等。実行時
+// レイアウトは int）と型変数（実体化で int に決まる形）は通す。
+// レシーバは読み取り専用として扱う（キャッシュの構築はヘッダへの
+// 内部的な書き込みで、観測できる変更ではない）ため、ro 借用引数
+// への呼び出しも許す。適用できなければ NULL（従来形へ落とす）
+static Type* check_rangesum(Node* node, Type* obj) {
+    if (obj->kind != TY_ARRAY || node->len != 3
+            || memcmp(node->name, "sum", 3) || !node->args) {
+        return NULL;
+    }
+    Type* arg_types[6];
+    int nargs = check_args(node->args, arg_types);
+    if (nargs != 1) {
+        error_node(node, "`sum`の引数は0個か範囲1個ですが、%d個が指定されています", nargs);
+        return &ty_unknown;
+    }
+    Type* elem = obj->elem;
+    if (!elem || (elem->kind != TY_INT && elem->kind != TY_UNKNOWN
+            && elem->kind != TY_VAR)) {
+        error_node(node, "範囲付きの`sum(l..r)`は`[int]`にだけ使えます（`%s`には使えません。全要素の和は引数なしの`sum()`を使ってください）", type_text(obj));
+        return &ty_unknown;
+    }
+    Node* arg = node->args;
+    Type* at = arg_types[0];
+    // `l..r` の字面形（Range の構築呼び出し）は、Range 実体を
+    // 作らずに端の式へ分解する。明示の `Range(l, r, incl)` も同じ
+    if (arg->kind == ND_FUNCALL && arg->klass
+            && arg->klass->len == 5 && !memcmp(arg->klass->name, "Range", 5)
+            && arg->args && arg->args->next && arg->args->next->next
+            && !arg->args->next->next->next
+            && arg->args->next->next->kind == ND_NUM) {
+        Node* lo = arg->args;
+        Node* hi = lo->next;
+        long incl = hi->next->val;
+        lo->next = NULL;
+        hi->next = NULL;
+        node->kind = ND_RANGESUM;
+        node->args = lo;
+        node->right_child = hi;
+        node->val = incl ? 1 : 0;
+        node->func = NULL;
+        node->klass = NULL;
+        node->type = &ty_int;
+        spell_rangesum_used = true;
+        return &ty_int;
+    }
+    // Range 値そのもの（変数・戻り値・rev 等）。フィールド配置が
+    // prelude の Range（lo / hi / incl）であることを確かめる
+    Class* rk = at && at->kind == TY_CLASS ? class_of(at) : NULL;
+    bool range_shape = rk && rk->len == 5 && !memcmp(rk->name, "Range", 5);
+    if (range_shape) {
+        int seen = 0;
+        for (Field* f = rk->fields; f; f = f->next) {
+            if (f->len == 2 && !memcmp(f->name, "lo", 2) && f->offset == 0) seen |= 1;
+            if (f->len == 2 && !memcmp(f->name, "hi", 2) && f->offset == layout_word_bytes()) seen |= 2;
+            if (f->len == 4 && !memcmp(f->name, "incl", 4) && f->offset == 2 * layout_word_bytes()) seen |= 4;
+        }
+        range_shape = seen == 7;
+    }
+    if (!range_shape) {
+        error_node(arg, "`sum`の範囲引数には`l..r`の形の範囲が必要ですが、`%s`が指定されています", type_text(at));
+        return &ty_unknown;
+    }
+    node->kind = ND_RANGESUM;
+    node->right_child = NULL;
+    node->val = 2;
+    node->func = NULL;
+    node->klass = NULL;
+    node->type = &ty_int;
+    spell_rangesum_used = true;
+    return &ty_int;
+}
+
 // レシーバ検査済みのメソッド呼び出しの本体。obj はレシーバの型
 static Type* check_mcall_checked(Node* node, Type* obj) {
     if (node->len == 3 && !memcmp(node->name, "len", 3) && (obj->kind == TY_ARRAY || obj->kind == TY_UNKNOWN)) {
@@ -5956,6 +6119,12 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
     }
     if (obj->kind == TY_ARRAY && node->len == 6 && !memcmp(node->name, "append", 6)) {
         return check_append(node, obj);
+    }
+    {
+        Type* rangesum = check_rangesum(node, obj);
+        if (rangesum) {
+            return rangesum;
+        }
     }
     if (obj->kind == TY_INF) {
         // inf 型の値で使えるメソッドは `__str__` だけ（step 112）。
@@ -11648,6 +11817,12 @@ static Type* check_node(Node* node) {
             // そのまま返す
             result = node->type ? node->type : &ty_unknown;
             break;
+        case ND_RANGESUM:
+            // 専用ノードは check_rangesum の書き換えで生まれ、通常は
+            // ここへ来ない。再検査の経路でも確定済みの型を返す
+            // （区間和は int、番兵化の包みは対象の型）
+            result = node->val >= 3 && node->type ? node->type : &ty_int;
+            break;
         case ND_POW:
             // 専用ノードは check_binop_rest の書き換えで生まれ、
             // 通常はここへ来ない（ND_MINMAX と同じ）
@@ -12284,7 +12459,8 @@ static bool addr_owner(Node* addr, int* off, char** gname, int* glen) {
 // 場所の読み取り（変数・要素・フィールド）の根の所有者。仕組みは
 // addr_owner と同じ。捕捉変数や特定できない形は false
 static bool place_owner(Node* e, int* off, char** gname, int* glen) {
-    while (e && (e->kind == ND_INDEX || (e->kind == ND_MEMBER && !e->func))) {
+    while (e && (e->kind == ND_INDEX || (e->kind == ND_MEMBER && !e->func)
+            || (e->kind == ND_RANGESUM && e->val == 3))) {
         e = e->left_child;
     }
     if (!e) {
@@ -12309,6 +12485,9 @@ static bool is_place_read(Node* e) {
     if (!e) {
         return false;
     }
+    if (e->kind == ND_RANGESUM && e->val == 3) {
+        return is_place_read(e->left_child);
+    }
     switch (e->kind) {
         case ND_LVAR:
         case ND_GVAR:
@@ -12330,6 +12509,9 @@ static bool is_place_read(Node* e) {
 static bool rhs_is_owned_fresh(Node* e) {
     if (!e) {
         return false;
+    }
+    if (e->kind == ND_RANGESUM && e->val == 3) {
+        return rhs_is_owned_fresh(e->left_child);
     }
     if (e->builtin) {
         return true;
@@ -12428,7 +12610,8 @@ static bool is_tracked_value(Node* e, IntSet* slots) {
     if (e->kind == ND_LVAR) {
         return iset_has(slots, e->offset);
     }
-    if (e->kind == ND_COPY) {
+    if (e->kind == ND_COPY
+            || (e->kind == ND_RANGESUM && e->val == 3)) {
         return is_tracked_value(e->left_child, slots);
     }
     if (e->kind == ND_BINOP && (e->op.binop == OP_ADD || e->op.binop == OP_SUB)) {
@@ -12580,6 +12763,11 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
             summary_scan_expr(e->then, sc, escape_pos);
             summary_scan_expr(e->els, sc, escape_pos);
             return;
+        case ND_RANGESUM:
+            // 番兵化の包み（step 164）は値をそのまま届ける
+            summary_scan_expr(e->left_child, sc,
+                e->val == 3 ? escape_pos : false);
+            return;
         default:
             // その他の式では値はここで消費される。子を通常位置で辿る
             // （入れ子の呼び出し・代入はそれぞれの分岐で扱われる）
@@ -12670,6 +12858,9 @@ static bool construction_is_generation(Node* e) {
 // 引数、共有キャッシュ、pop 結果、要約のない呼び出しの戻り値は
 // 生成ではない（決して解放しない）
 static bool gen_is_generation_expr(Node* e) {
+    if (e && e->kind == ND_RANGESUM && e->val == 3) {
+        return gen_is_generation_expr(e->left_child);
+    }
     if (!e || !e->type || e->type->kind != TY_CLASS) {
         return false;
     }
@@ -12690,7 +12881,8 @@ static bool owned_is_tracked(Node* e, IntSet* aliases) {
     if (e->kind == ND_LVAR) {
         return iset_has(aliases, e->offset);
     }
-    if (e->kind == ND_COPY) {
+    if (e->kind == ND_COPY
+            || (e->kind == ND_RANGESUM && e->val == 3)) {
         return owned_is_tracked(e->left_child, aliases);
     }
     if (e->kind == ND_BINOP && (e->op.binop == OP_ADD || e->op.binop == OP_SUB)) {
@@ -12779,6 +12971,10 @@ static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos) {
             owned_scan_expr(e->cond, sc, false);
             owned_scan_expr(e->then, sc, escape_pos);
             owned_scan_expr(e->els, sc, escape_pos);
+            return;
+        case ND_RANGESUM:
+            owned_scan_expr(e->left_child, sc,
+                e->val == 3 ? escape_pos : false);
             return;
         case ND_ASSIGN: {
             Node* t = e->left_child;
@@ -13229,6 +13425,11 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
             return;
         case ND_LAMBDA:
             // 本体は別の関数。捕捉は値コピーなので汚染事由にならない
+            return;
+        case ND_RANGESUM:
+            // 番兵化の包み（step 164）は値をそのまま届ける
+            taint_scan_expr(e->left_child, ts,
+                e->val == 3 ? addr_safe : false);
             return;
         default:
             taint_scan_expr(e->left_child, ts, false);
@@ -13871,6 +14072,7 @@ static bool temp_is_effect(Node* e) {
         case ND_ASSIGN:
         case ND_OPASSIGN:
         case ND_APPEND:
+        case ND_RANGESUM:
         case ND_INPUT:
         case ND_ARROW_L:
         case ND_ARROW_R:
@@ -14067,6 +14269,19 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             }
             break;
         }
+        case ND_RANGESUM:
+            if (e->val == 3) {
+                // 番兵化の包みは値をそのまま届ける
+                e->left_child = hoist_expr(e->left_child, th, escape, always);
+            } else if (e->val == 4) {
+                // 借用アドレス形はアドレス取得と同じ扱い
+                e->left_child = hoist_expr(e->left_child, th, true, always);
+            } else {
+                e->left_child = hoist_expr(e->left_child, th, false, always);
+                e->right_child = hoist_expr(e->right_child, th, false, always);
+                hoist_chain(&e->args, th, false, always);
+            }
+            break;
         case ND_APPEND:
             // 追加する値はコンテナへ格納される（所有が移る）
             e->left_child = hoist_expr(e->left_child, th, false, always);
@@ -17014,7 +17229,8 @@ static void gen_mark_bind_escape(GenScan* gs, Node* assign,
 // escape_pos を伝播させる形と対応する
 static bool gen_is_value_form(Node* e) {
     return e && (e->kind == ND_ASSIGN || e->kind == ND_BLOCK
-        || e->kind == ND_IF);
+        || e->kind == ND_IF
+        || (e->kind == ND_RANGESUM && e->val == 3));
 }
 
 // 格納位置（fill・配列リテラルの要素・append の引数・矢印の値・
@@ -17073,6 +17289,10 @@ static void gen_scan_store_value(Node* e, GenScan* gs) {
         gen_scan_expr(e->cond, gs);
         gen_scan_store_value(e->then, gs);
         gen_scan_store_value(e->els, gs);
+        return;
+    }
+    if (e->kind == ND_RANGESUM && e->val == 3) {
+        gen_scan_store_value(e->left_child, gs);
         return;
     }
     gen_scan_expr(e, gs);
@@ -18379,6 +18599,8 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
 
 void typecheck(Function* prog) {
     functions = prog;
+    // step 164: 区間和の使用有無はコンパイル単位ごとに数え直す
+    spell_rangesum_used = false;
     // memo def（step 163）の分解。再定義検査より前に行い、ラッパーが
     // 元の名前・署名で検査対象になるようにする
     memo_infos = NULL;
