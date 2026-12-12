@@ -899,6 +899,10 @@ struct Function {
     // 使う。合成された関数（ラムダ・入口・ゼロ値ファクトリ等）は
     // NULL のまま
     Token* name_tok;
+    // memo def（step 163）: parse が立てる印。typecheck が冒頭で
+    // 本体関数（実装）とキャッシュを引くラッパーへ分解し、印は
+    // そこで下ろす。ラッパーは通常の関数として検査される
+    bool memo;
 };
 
 typedef struct LVar LVar;

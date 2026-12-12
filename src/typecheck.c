@@ -17743,8 +17743,422 @@ static void gen_analysis(Function* prog) {
     }
 }
 
+// ---- memo def（step 163） ----
+//
+// `memo def f(...)` は、引数タプル→戻り値をキャッシュするラッパーと
+// 本体の実装関数への分解として実現する。parse は Function.memo の印
+// だけを付け、分解はここで行う:
+//   1. 冒頭（memo_transform）: 本体を __memo_impl_<名前>_<連番> へ
+//      改名し、元の名前・署名を持つラッパーをその位置へ挿入する。
+//      再帰呼び出しも利用者の呼び出しもラッパーへ解決される。
+//      注釈のない引数と戻り値は int として扱う（注釈なし引数の演算が
+//      int 前提で検査される現行の流儀に合わせる。戻り値の推論が
+//      int 以外になった場合は注釈へ誘導する）。引数型がハッシュ
+//      できない場合はここで止める
+//   2. ラッパーの本体検査の直前（memo_synthesize_wrapper）: 実装の
+//      本体を先に検査して戻り型を確定させてから、キャッシュを引く
+//      本体を合成する。キャッシュは関数ごとのグローバル Dict で、
+//      初回呼び出し時に遅延構築する（トップレベルの初期化順に
+//      依存しないため）。無効化はしない（純粋関数前提）
+//
+// キーは引数が1個ならその値、複数なら引数タプル、0個なら定数 0。
+// キャッシュの読み取りは Dict の読み取り（深いコピー）そのままで、
+// 格納も束縛コピー規則に従うため、返した値を呼び出し側が書き
+// 換えてもキャッシュは汚れない。戻り値が void の関数は、実行済みの
+// 印としてダミーの int を格納する
+
+typedef struct MemoInfo MemoInfo;
+struct MemoInfo {
+    Function* wrapper;
+    Function* impl;
+    char* cache_name;
+    int cache_len;
+    char* ready_name;
+    int ready_len;
+    bool synthesized;
+    // 戻り値注釈が無く、ラッパーの戻り型を int と既定したか。
+    // トップレベル文はラッパーより先に検査されるため、呼び出し側が
+    // 戻り型を見られるよう第1段階で確定させておく必要がある。
+    // 本体の推論が int 以外になった場合は注釈へ誘導するエラーにする
+    bool return_defaulted;
+    // 引数がハッシュ不能でエラー済み。ラッパーはキャッシュなしの
+    // 素通し本体にし、診断のカスケードを止める
+    bool bad;
+    MemoInfo* next;
+};
+static MemoInfo* memo_infos;
+
+static MemoInfo* memo_info_of(Function* fn) {
+    for (MemoInfo* info = memo_infos; info; info = info->next) {
+        if (info->wrapper == fn) {
+            return info;
+        }
+    }
+    return NULL;
+}
+
+// キャッシュのキーに使える型か。Dict のキーと同じ条件で、タプルと
+// 配列は要素を再帰的に見る（配列は内容ハッシュ・内容等価が prelude
+// にあるためキーに使える）
+static bool memo_type_hashable(Type* t) {
+    if (!t) {
+        return false;
+    }
+    switch (t->kind) {
+        case TY_INT:
+        case TY_INF:
+            return true;
+        case TY_TUPLE:
+            for (int i = 0; i < t->count; i++) {
+                if (!memo_type_hashable(t->elems[i])) {
+                    return false;
+                }
+            }
+            return true;
+        case TY_ARRAY:
+            return memo_type_hashable(t->elem);
+        case TY_CLASS: {
+            Class* klass = class_of(t);
+            return klass
+                && find_callable_arity(klass, "__hash__", 8, 1)
+                && find_callable_arity(klass, "__eq__", 6, 2);
+        }
+        default:
+            return false;
+    }
+}
+
+static char* memo_synth_name(const char* prefix, Function* fn, int counter) {
+    int cap = (int)strlen(prefix) + fn->len + 24;
+    char* name = malloc(cap);
+    snprintf(name, cap, "%s%.*s_%d", prefix, fn->len, fn->name, counter);
+    return name;
+}
+
+// memo def の分解（第1段階）。再定義検査より前に走らせ、ラッパーが
+// 元の名前・署名で検査対象になるようにする。連鎖の先頭が memo def
+// でも壊れないよう、元のノード自体をラッパーにし、本体は複製した
+// 実装ノードへ移して直後へ挿入する
+static void memo_transform(Function* prog) {
+    int counter = 0;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn->memo || fn->klass || fn->is_lambda) {
+            continue;
+        }
+        fn->memo = false;
+        bool bad = false;
+        for (int i = 0; i < fn->nparams && i < 6; i++) {
+            if (!fn->param_types[i]) {
+                fn->param_types[i] = &ty_int;
+            }
+            if (!memo_type_hashable(fn->param_types[i])) {
+                bad = true;
+                error_at_token(fn->name_tok,
+                    "memo def の引数%dの型`%s`はハッシュできないため、キャッシュのキーに使えません。int・str・タプルなどハッシュ可能な型に注釈してください",
+                    i + 1, type_text(fn->param_types[i]));
+            }
+        }
+        Function* impl = calloc(1, sizeof(Function));
+        *impl = *fn;
+        MemoInfo* info = calloc(1, sizeof(MemoInfo));
+        info->wrapper = fn;
+        info->impl = impl;
+        info->bad = bad;
+        info->cache_name = memo_synth_name("__memo_cache_", fn, counter);
+        info->cache_len = (int)strlen(info->cache_name);
+        info->ready_name = memo_synth_name("__memo_ready_", fn, counter);
+        info->ready_len = (int)strlen(info->ready_name);
+        info->next = memo_infos;
+        memo_infos = info;
+        // キャッシュと初期化済みフラグは .bss のグローバルとして
+        // 出力されるよう、parse が集める globals 一覧へ登録する
+        {
+            LVar* cache_var = calloc(1, sizeof(LVar));
+            cache_var->name = info->cache_name;
+            cache_var->len = info->cache_len;
+            cache_var->next = globals;
+            globals = cache_var;
+            LVar* ready_var = calloc(1, sizeof(LVar));
+            ready_var->name = info->ready_name;
+            ready_var->len = info->ready_len;
+            ready_var->next = globals;
+            globals = ready_var;
+        }
+        char* impl_name = memo_synth_name("__memo_impl_", fn, counter);
+        counter++;
+        impl->name = impl_name;
+        impl->len = (int)strlen(impl_name);
+        // 合成名の関数は定義位置を持たない（LSP の定義トークンと
+        // 重ならないようにする。本体内のエラー位置は各ノードの
+        // トークンが持つ）
+        impl->name_tok = NULL;
+        impl->next = fn->next;
+        fn->next = impl;
+        // 元のノードはラッパーになる。本体は合成時に作る
+        fn->body = NULL;
+        fn->stack_size = 0;
+        if (!fn->return_type) {
+            fn->return_type = &ty_int;
+            info->return_defaulted = true;
+        }
+        fn = impl;
+    }
+}
+
+static Node* memo_node(NodeKind kind, Token* tok) {
+    Node* node = create_node(kind);
+    node->tok = tok;
+    return node;
+}
+
+static Node* memo_lvar(char* name, int offset, Token* tok) {
+    Node* node = memo_node(ND_LVAR, tok);
+    node->name = name;
+    node->len = (int)strlen(name);
+    node->offset = offset;
+    return node;
+}
+
+static Node* memo_gvar(char* name, int len, Token* tok) {
+    Node* node = memo_node(ND_GVAR, tok);
+    node->name = name;
+    node->len = len;
+    return node;
+}
+
+static Node* memo_num(long val, Token* tok) {
+    Node* node = memo_node(ND_NUM, tok);
+    node->val = val;
+    return node;
+}
+
+static Node* memo_assign(Node* target, Node* value, Type* anno, Token* tok) {
+    Node* node = memo_node(ND_ASSIGN, tok);
+    node->left_child = target;
+    node->right_child = value;
+    node->anno = anno;
+    return node;
+}
+
+static Node* memo_block(Node* body, Token* tok) {
+    Node* node = memo_node(ND_BLOCK, tok);
+    node->body = body;
+    return node;
+}
+
+// ラッパー本体の合成（第2段階）。実装の本体検査が済み、戻り型が
+// 確定していることが前提
+static void memo_synthesize_wrapper(MemoInfo* info) {
+    Function* wrapper = info->wrapper;
+    Function* impl = info->impl;
+    Token* tok = wrapper->name_tok;
+    info->synthesized = true;
+    Type* ret = impl->return_type;
+    if (info->return_defaulted && ret && ret->kind != TY_INT) {
+        // 注釈なし戻り値は int 既定で呼び出し側へ見せているため、
+        // 本体の推論がそれ以外になったら注釈へ誘導する
+        error_at_token(tok,
+            "memo def の戻り値は注釈がない場合 int として扱われますが、本体からは`%s`が返されています。`-> %s`のように戻り値の型を注釈してください",
+            type_text(ret), type_text(ret));
+    }
+    bool is_void = ret && ret->kind == TY_VOID;
+    if (!ret) {
+        // 値あり return の型が最後まで決まらなかった場合（引数を
+        // そのまま返す等）は、注釈なし引数と同じく int として扱う
+        ret = &ty_int;
+        impl->return_type = ret;
+    }
+    wrapper->return_type = ret;
+    Type* vtype = is_void ? &ty_int : ret;
+    Type* ktype;
+    if (wrapper->nparams == 0) {
+        ktype = &ty_int;
+    } else if (wrapper->nparams == 1) {
+        ktype = wrapper->param_types[0];
+    } else {
+        ktype = tuple_type(wrapper->param_types, wrapper->nparams);
+    }
+    // 引数参照の並び（キー構築と実装呼び出しで別々に作る）
+    // ローカル配置: 引数の直後にキー、結果の2スロット
+    int key_off = layout_param_offset(wrapper->nparams);
+    int res_off = layout_param_offset(wrapper->nparams + 1);
+    wrapper->stack_size = layout_align_frame_bytes(res_off);
+
+    Node* factory = info->bad ? NULL
+        : make_zero_value_factory(memo_node(ND_NUM, tok), vtype);
+    if (!factory) {
+        if (!info->bad) {
+            error_at_token(tok,
+                "memo def の戻り値型`%s`のゼロ値が自動で作れないため、キャッシュを作れません。戻り値の型注釈を見直してください",
+                type_text(vtype));
+        }
+        // キャプチャ継続時は、キャッシュなしで実装を呼ぶ本体にして
+        // 検査を続けられるようにする
+        Node* call = memo_node(ND_FUNCALL, tok);
+        call->name = impl->name;
+        call->len = impl->len;
+        Node head;
+        head.next = NULL;
+        Node* cur = &head;
+        for (int i = 0; i < wrapper->nparams; i++) {
+            cur->next = memo_lvar("__memo_param", layout_param_offset(i), tok);
+            cur = cur->next;
+        }
+        call->args = head.next;
+        Node* ret_node = memo_node(ND_RETURN, tok);
+        if (!is_void) {
+            ret_node->left_child = call;
+            wrapper->body = memo_block(ret_node, tok);
+        } else {
+            call->next = ret_node;
+            wrapper->body = memo_block(call, tok);
+        }
+        return;
+    }
+
+    // Dict<K, V> 型（キャッシュ変数の注釈用）
+    Type* dtype = calloc(1, sizeof(Type));
+    dtype->kind = TY_CLASS;
+    dtype->klass = find_class("Dict", 4);
+    dtype->targs[0] = ktype;
+    dtype->targs[1] = vtype;
+    dtype->targ_count = 2;
+
+    Node head;
+    head.next = NULL;
+    Node* cur = &head;
+    // 初回だけキャッシュを構築する
+    {
+        Node* ctor = memo_node(ND_FUNCALL, tok);
+        ctor->name = "Dict";
+        ctor->len = 4;
+        ctor->ctor_targs[0] = ktype;
+        ctor->ctor_targs[1] = vtype;
+        ctor->ctor_targ_count = 2;
+        ctor->args = factory;
+        Node* init_cache = memo_assign(
+            memo_gvar(info->cache_name, info->cache_len, tok), ctor, dtype, tok);
+        Node* init_ready = memo_assign(
+            memo_gvar(info->ready_name, info->ready_len, tok),
+            memo_num(1, tok), &ty_int, tok);
+        init_cache->next = init_ready;
+        Node* cond = memo_node(ND_BINOP, tok);
+        cond->op.binop = OP_EQ;
+        cond->left_child = memo_gvar(info->ready_name, info->ready_len, tok);
+        cond->right_child = memo_num(0, tok);
+        Node* if_node = memo_node(ND_IF, tok);
+        if_node->cond = cond;
+        if_node->then = memo_block(init_cache, tok);
+        cur->next = if_node;
+        cur = if_node;
+    }
+    // キーを作る
+    {
+        Node* key_expr;
+        if (wrapper->nparams == 0) {
+            key_expr = memo_num(0, tok);
+        } else if (wrapper->nparams == 1) {
+            key_expr = memo_lvar("__memo_param", layout_param_offset(0), tok);
+        } else {
+            key_expr = memo_node(ND_TUPLE, tok);
+            key_expr->array_len = wrapper->nparams;
+            Node ahead;
+            ahead.next = NULL;
+            Node* acur = &ahead;
+            for (int i = 0; i < wrapper->nparams; i++) {
+                acur->next = memo_lvar("__memo_param", layout_param_offset(i), tok);
+                acur = acur->next;
+            }
+            key_expr->args = ahead.next;
+        }
+        Node* key_assign = memo_assign(
+            memo_lvar("__memo_key", key_off, tok), key_expr, ktype, tok);
+        cur->next = key_assign;
+        cur = key_assign;
+    }
+    // キャッシュにあれば返す
+    {
+        Node* has = memo_node(ND_MCALL, tok);
+        has->left_child = memo_gvar(info->cache_name, info->cache_len, tok);
+        has->name = "has";
+        has->len = 3;
+        has->args = memo_lvar("__memo_key", key_off, tok);
+        Node* ret_node = memo_node(ND_RETURN, tok);
+        if (!is_void) {
+            Node* idx = memo_node(ND_INDEX, tok);
+            idx->left_child = memo_gvar(info->cache_name, info->cache_len, tok);
+            idx->right_child = memo_lvar("__memo_key", key_off, tok);
+            ret_node->left_child = idx;
+        }
+        Node* if_node = memo_node(ND_IF, tok);
+        if_node->cond = has;
+        if_node->then = memo_block(ret_node, tok);
+        cur->next = if_node;
+        cur = if_node;
+    }
+    // 実装を呼ぶ
+    {
+        Node* call = memo_node(ND_FUNCALL, tok);
+        call->name = impl->name;
+        call->len = impl->len;
+        Node ahead;
+        ahead.next = NULL;
+        Node* acur = &ahead;
+        for (int i = 0; i < wrapper->nparams; i++) {
+            acur->next = memo_lvar("__memo_param", layout_param_offset(i), tok);
+            acur = acur->next;
+        }
+        call->args = ahead.next;
+        if (!is_void) {
+            Node* res_assign = memo_assign(
+                memo_lvar("__memo_result", res_off, tok), call, ret, tok);
+            cur->next = res_assign;
+            cur = res_assign;
+        } else {
+            cur->next = call;
+            cur = call;
+        }
+    }
+    // キャッシュへ格納して返す
+    {
+        Node* idx = memo_node(ND_INDEX, tok);
+        idx->left_child = memo_gvar(info->cache_name, info->cache_len, tok);
+        idx->right_child = memo_lvar("__memo_key", key_off, tok);
+        Node* value = is_void ? memo_num(0, tok)
+                              : memo_lvar("__memo_result", res_off, tok);
+        Node* store = memo_assign(idx, value, NULL, tok);
+        cur->next = store;
+        cur = store;
+        Node* ret_node = memo_node(ND_RETURN, tok);
+        if (!is_void) {
+            ret_node->left_child = memo_lvar("__memo_result", res_off, tok);
+        }
+        cur->next = ret_node;
+        cur = ret_node;
+    }
+    wrapper->body = memo_block(head.next, tok);
+    // 合成本体の定義（キー・結果ローカルとキャッシュのグローバル）を
+    // 定義収集へ足す。ラッパーの FnDefs は本体が空の時点で作られて
+    // いる場合があるため、既存の集合へ直接集める
+    bool found = false;
+    for (FnDefs* fd = fn_defs_list; fd; fd = fd->next) {
+        if (fd->fn == wrapper) {
+            collect_defs_node(wrapper->body, &fd->locals);
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        ensure_defs(wrapper);
+    }
+}
+
 void typecheck(Function* prog) {
     functions = prog;
+    // memo def（step 163）の分解。再定義検査より前に行い、ラッパーが
+    // 元の名前・署名で検査対象になるようにする
+    memo_infos = NULL;
+    memo_transform(prog);
     // 同名・同じ引数シグネチャの再定義を止める（step 91）。実体化で
     // 複製が増える前に、連結済みの定義だけを対象に走査する
     check_redefinitions();
@@ -17790,6 +18204,20 @@ void typecheck(Function* prog) {
             // 一律に検査すると、使わないメソッドが要求する dunder
             // （例: 配列の sort が要求する要素型の `__lt__`）の不足が、
             // 無関係なメソッドの呼び出しまで失敗させてしまうため
+            continue;
+        }
+        // memo def（step 163）: ラッパーの本体は、実装の本体を検査して
+        // 戻り型が確定してから合成する。実装は直後に並んでいるため、
+        // この順序で検査すると次周では検査済みとして飛ばせる
+        MemoInfo* minfo = memo_info_of(fn);
+        if (minfo && !minfo->synthesized) {
+            if (!minfo->impl->tc_done) {
+                check_function_body(minfo->impl);
+                collect_wanted(minfo->impl->body);
+            }
+            memo_synthesize_wrapper(minfo);
+        }
+        if (fn->tc_done) {
             continue;
         }
         check_function_body(fn);
