@@ -163,6 +163,98 @@ struct Type {
     int count;
 };
 
+// ---- 格納レイアウト問い合わせ層（step 161） ----
+//
+// 型の意味（TypeKind）と、値が格納場所で占める形を分ける。step 161
+// 時点では全ての値が従来どおり1ワード（[char] の要素だけ1バイト）
+// で、タプルもヒープレコードへのポインタ1ワードとして格納される。
+// inline_eligible は後段でインライン化してよい候補かどうか、
+// inline_active は現在の生成コードで実際にインライン格納かどうかを
+// 表す。候補であることと有効であることを混同しないため、両方を持つ。
+// フレーム・引数・捕捉環境・配列要素・タプル成分のオフセット計算は、
+// 可能な限りこの層の関数を通す（step 1 以降で格納幅が型ごとに
+// 変わっても、問い合わせ側だけを差し替えられるようにするため）
+#define SPELL_LAYOUT_INLINE_MAX_WORDS 4
+
+typedef enum {
+    // スカラ・参照・関数値など、ワードをそのまま写せばよい値
+    LAYOUT_COPY_BITWISE = 0,
+    // 配列の構造複製が必要な値
+    LAYOUT_COPY_ARRAY,
+    // タプルレコードのスロットごとの複製が必要な値。ND_TCOPY は
+    // 「独立コピーが必要」という意味だけを持ち、複製の実体（現行は
+    // ヒープレコード、後段では格納場所へのワード複写）はレイアウトが決める
+    LAYOUT_COPY_TUPLE_RECORD,
+    // クラス実体への参照。束縛では参照だけが写り、実体は共有される
+    LAYOUT_COPY_REFERENCE,
+} LayoutCopyKind;
+
+typedef struct {
+    // 値そのものの論理ワード数。現行タプルは成分ごとに1ワード。
+    // void は0、それ以外（[char] の要素を含む）は1
+    int logical_words;
+    // 現在の格納場所で占めるバイト数。現行は char だけ1、void は0、
+    // それ以外は1ワード
+    int storage_bytes;
+    // 配列要素・フィールド等で隣の格納場所までの間隔
+    int stride_bytes;
+    int alignment_bytes;
+    // 後段のインライン化候補か（2〜4ワードの int / inf / bool 成分
+    // だけからなるタプル）。step 161 では候補でも有効化しない
+    bool inline_eligible;
+    // 現在の生成コードでインライン格納が有効か。step 161 では常に false
+    bool inline_active;
+    LayoutCopyKind copy_kind;
+    // 配列・タプルのように、値そのものが所有する格納を伴うか。
+    // クラス参照の生成所有（step 125）とは別概念
+    bool owns_value_storage;
+} TypeLayout;
+
+TypeLayout type_layout(Type* type);
+int type_storage_size(Type* type);
+int type_storage_stride(Type* type);
+bool type_inline_eligible(Type* type);
+int layout_word_bytes(void);
+int layout_stack_words(int bytes);
+int layout_align_frame_bytes(int bytes);
+int layout_frame_slot_index(int offset);
+int layout_frame_slot_offset(int index);
+int layout_next_frame_offset(int offset);
+int layout_frame_offset_after(int offset, int slots);
+int layout_param_offset(int index);
+int layout_param_index(int offset);
+int layout_param_area_bytes(int nparams);
+int layout_capture_offset(int index);
+int layout_closure_size(int ncaptures);
+int layout_closure_capture_offset(int env_offset);
+int layout_array_header_bytes(void);
+int layout_array_block_bytes(int length, int elem_stride);
+int layout_array_elem_stride(Type* array_type);
+int layout_array_elem_offset(int index, int elem_stride);
+int layout_tuple_record_bytes(Type* tuple_type);
+int layout_tuple_component_offset(Type* tuple_type, int index);
+int layout_field_bytes(Type* field_type);
+int layout_class_instance_bytes(Class* klass);
+
+// 束縛・格納・所有移転・借用の区別（step 161）。同じ「代入」でも、
+// 独立コピーを作るのか、所有だけを移すのか、格納場所を借りるだけ
+// なのかをコード上で明示する。特に ND_COPY / ND_TCOPY は常に
+// TRANSFER_INDEPENDENT_COPY で、格納形式が変わっても意味は変わらない
+typedef enum {
+    TRANSFER_UNSPECIFIED = 0,
+    // スカラ・参照などをそのまま写す
+    TRANSFER_BITWISE,
+    // 受け手が独立に所有できるよう、値そのものを複製する
+    TRANSFER_INDEPENDENT_COPY,
+    // 複製せず、所有だけを受け手へ移す（フレッシュ値・ムーブ最適化）
+    TRANSFER_OWNERSHIP,
+    // 所有を移さず、元の格納場所を借りる（ro / rw 引数、ループ葉、
+    // 内部の場所退避など）
+    TRANSFER_BORROW,
+} ValueTransferKind;
+
+ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowed);
+
 // ラムダが外側の変数を捕まえた記録。環境ブロック内のスロットと、
 // 捕まえ元の場所（外側関数のローカル、または外側ラムダの環境スロット）を結ぶ
 typedef struct Capture Capture;
@@ -497,6 +589,12 @@ struct Node {
     // 対象から外す。利用者の書いた代入では立たない（parse は立てず、
     // create_node の calloc で 0 になる）
     bool no_bind_copy;
+    // このノードが表す値の受け渡し種別（step 161）。ND_COPY /
+    // ND_TCOPY では TRANSFER_INDEPENDENT_COPY、本物の束縛代入では
+    // 束縛時の判定（複製・所有移転・ビット複写）、借用アドレスや
+    // 場所退避では TRANSFER_BORROW。未分類の合成ノードでは
+    // TRANSFER_UNSPECIFIED のまま
+    int transfer_kind;
     // ND_ASSIGN のときだけ使う（step 101）: check_assign を通った
     // 「本物の束縛」である印。コンパイラが合成した代入（一時スロット
     // への退避、借用モードの要素束縛など）は立たない。Drop の後段解析
@@ -725,7 +823,7 @@ struct Function {
     // 使えない。ro / rw だけが違う定義は重複定義になる）
     int param_borrow[6];
     // 型検査が使う一時スロットの次のオフセット（step 106）。
-    // 本体検査の開始時に stack_size + 8 へ初期化され、借用引数の
+    // 本体検査の開始時に stack_size の次のスロットへ初期化され、借用引数の
     // 実体化などで使う。検査の後段（hoist）は stack_size の
     // 後ろから取るため、ここで使った分は stack_size を伸ばして
     // おく

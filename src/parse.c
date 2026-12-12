@@ -102,7 +102,7 @@ static Capture* add_capture(LambdaParse* lp, char* name, int len, int src_offset
     c->src_offset = src_offset;
     c->src_is_env = src_is_env;
     c->src_cap = src_cap;
-    c->env_offset = lp->ncaptures * 8;
+    c->env_offset = layout_capture_offset(lp->ncaptures);
     lp->ncaptures++;
     c->next = lp->captures;
     lp->captures = c;
@@ -313,7 +313,7 @@ static int top_max_offset = 0;
 
 static void note_top_used(int offset, int array_len) {
     if (is_top_level) {
-        int used = offset + 8 * array_len;
+        int used = layout_frame_offset_after(offset, array_len);
         if (top_max_offset < used) {
             top_max_offset = used;
         }
@@ -388,12 +388,12 @@ static ScopeVar* scope_end_collect() {
 
 void register_any() {
     LVar* lvar = calloc(1, sizeof(LVar));
-    lvar->offset = locals ? locals->offset + 8 * (locals->array_len + 1): 8;
+    lvar->offset = locals ? layout_frame_offset_after(locals->offset, locals->array_len + 1) : layout_frame_slot_offset(1);
     if (lvar->offset < locals_hw) {
         lvar->offset = locals_hw;
     }
-    if (locals_hw < lvar->offset + 8) {
-        locals_hw = lvar->offset + 8;
+    if (locals_hw < layout_next_frame_offset(lvar->offset)) {
+        locals_hw = layout_next_frame_offset(lvar->offset);
     }
     lvar->next = locals;
     locals = lvar;
@@ -432,8 +432,8 @@ void register_array(int array_len) {
     // フレーム上のリテラルは、要素と長さに加えて容量（cap）の置き場所も
     // 1スロット余分に取る（step 65: ブロックは [cap][len][要素...]）
     locals->array_len = array_len + 1;
-    if (locals_hw < locals->offset + 8 * (array_len + 2)) {
-        locals_hw = locals->offset + 8 * (array_len + 2);
+    if (locals_hw < layout_frame_offset_after(locals->offset, array_len + 2)) {
+        locals_hw = layout_frame_offset_after(locals->offset, array_len + 2);
     }
     note_top_used(locals->offset, array_len + 1);
 }
@@ -2415,8 +2415,8 @@ static Function* function(Class* klass) {
     // フレーム使用量は、スコープで外れた変数も含めた最大値
     // （locals_hw）から求める。リストを辿る従来の方法では、
     // ブロックを抜けて外れた変数の分が数えられない（step 102）
-    int max_offset = locals_hw > 0 ? locals_hw - 8 : 0;
-    func->stack_size = (max_offset + 15) / 16 * 16;
+    int max_offset = locals_hw > 0 ? locals_hw - layout_word_bytes() : 0;
+    func->stack_size = layout_align_frame_bytes(max_offset);
     return func;
 }
 
@@ -2541,8 +2541,8 @@ Node* parse_lambda(bool arrow, Token* kw) {
     lp->func = func;
     // 環境ポインタの退避スロットは、ローカルの後ろに1つ取る。
     // フレーム使用量はスコープで外れた変数も含めた最大値から求める
-    func->env_offset = locals_hw > 0 ? locals_hw : 8;
-    func->stack_size = (func->env_offset + 15) / 16 * 16;
+    func->env_offset = locals_hw > 0 ? locals_hw : layout_frame_slot_offset(1);
+    func->stack_size = layout_align_frame_bytes(func->env_offset);
     func->next = pending_lambdas;
     pending_lambdas = func;
 
@@ -2809,7 +2809,7 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     field->len = field_tok->len;
     field->type = parse_type();
     field->offset = *offset;
-    *offset += 8;
+    *offset += layout_field_bytes(field->type);
     field->next = klass->fields;
     klass->fields = field;
     expect_stmt_end("フィールド");
@@ -3169,8 +3169,8 @@ Function* program() {
         tc_fn->body = tc_block;
         tc_fn->nparams = 0;
         tc_fn->return_type = &ty_void;
-        int tc_max_offset = tc_body_hw > 0 ? tc_body_hw - 8 : 0;
-        tc_fn->stack_size = (tc_max_offset + 15) / 16 * 16;
+        int tc_max_offset = tc_body_hw > 0 ? tc_body_hw - layout_word_bytes() : 0;
+        tc_fn->stack_size = layout_align_frame_bytes(tc_max_offset);
         Function* tail = head.next;
         while (tail && tail->next) {
             tail = tail->next;
@@ -3197,7 +3197,7 @@ Function* program() {
     block->body = stmt_head.next;
     Function* init = calloc(1, sizeof(Function));
     init->body = block;
-    init->stack_size = (top_max_offset + 15) / 16 * 16;
+    init->stack_size = layout_align_frame_bytes(top_max_offset);
     if (spell_loading_prelude) {
         // prelude のトップレベル文は初期化として扱う（step 104）。
         // prelude には main が無いため、通常の規則では main に

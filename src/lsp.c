@@ -1441,7 +1441,7 @@ static bool sem_is_ident_node(Node* n) {
 }
 
 // ローカル変数の使用位置。引数は parse の登録順どおり先頭スロットに
-// 並ぶ（i 番目はオフセット 8*(i+1)）ため、オフセットで引数と判別
+// 並ぶ（i 番目はオフセット layout_param_offset(i)）ため、オフセットで引数と判別
 // できる。メソッドの先頭は self
 static void sem_classify_lvar(Node* n, SemCtx* ctx) {
     if (!sem_is_ident_node(n)) {
@@ -1450,7 +1450,7 @@ static void sem_classify_lvar(Node* n, SemCtx* ctx) {
     Function* f = ctx ? ctx->func : NULL;
     if (f) {
         for (int i = 0; i < f->nparams && i < 6; i++) {
-            if (n->offset == 8 * (i + 1)) {
+            if (n->offset == layout_param_offset(i)) {
                 if (f->klass && i == 0) {
                     sem_emit_tok(n->tok, ST_VARIABLE, SM_SELFREF);
                 } else {
@@ -2139,7 +2139,7 @@ static void unused_mark_write(UndefCtx* ctx, Node* v) {
     }
 }
 
-// 関数の文脈を作る。引数（オフセット 8*(i+1)）は束縛として登録し、
+// 関数の文脈を作る。引数（オフセット layout_param_offset(i)）は束縛として登録し、
 // 引数名は意味ハイライトの収集（sem_collect_defs /
 // sem_walk_lambda_def）が控えた一覧から引いて捕捉の照合に使う
 static UndefCtx* undef_ctx_new(Function* fn, UndefCtx* outer) {
@@ -2149,8 +2149,8 @@ static UndefCtx* undef_ctx_new(Function* fn, UndefCtx* outer) {
     ctx->next_all = undef_ctxs;
     undef_ctxs = ctx;
     for (int i = 0; i < fn->nparams && i < 6; i++) {
-        undef_ctx_add_off(ctx, 8 * (i + 1));
-        ctx->param_offs[ctx->nparam_offs++] = 8 * (i + 1);
+        undef_ctx_add_off(ctx, layout_param_offset(i));
+        ctx->param_offs[ctx->nparam_offs++] = layout_param_offset(i);
     }
     SemParams* sp = sem_params_find(fn);
     if (sp) {

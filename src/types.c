@@ -10,6 +10,207 @@ Type ty_array = { TY_ARRAY, NULL };
 Type ty_unknown = { TY_UNKNOWN, NULL };
 Type ty_void = { TY_VOID, NULL };
 
+// ---- 格納レイアウト問い合わせ層（step 161） ----
+//
+// ここが「型から格納形を引く」唯一の入口。step 161 では従来レイアウト
+// （値1ワード、[char] 要素だけ1バイト、タプルはヒープレコードへの
+// ポインタ）を返すだけであり、生成コードは変わらない。後段で小型
+// スカラタプルをインライン化するときは、inline_active と storage /
+// stride の返し方を格納場所ごとに切り替える。
+
+static bool type_is_bool_scalar(Type* type) {
+    if (!type || type->kind != TY_CLASS || !type->klass) {
+        return false;
+    }
+    Class* origin = type->klass->origin ? type->klass->origin : type->klass;
+    return origin->len == 4 && !memcmp(origin->name, "bool", 4);
+}
+
+static bool type_is_inline_scalar(Type* type) {
+    return type && (type->kind == TY_INT || type->kind == TY_INF
+        || type_is_bool_scalar(type));
+}
+
+bool type_inline_eligible(Type* type) {
+    if (!type || type->kind != TY_TUPLE || type->count < 2
+            || type->count > SPELL_LAYOUT_INLINE_MAX_WORDS) {
+        return false;
+    }
+    for (int i = 0; i < type->count; i++) {
+        if (!type_is_inline_scalar(type->elems[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+TypeLayout type_layout(Type* type) {
+    TypeLayout layout;
+    memset(&layout, 0, sizeof(layout));
+    layout.logical_words = 1;
+    layout.storage_bytes = 8;
+    layout.stride_bytes = 8;
+    layout.alignment_bytes = 8;
+    layout.copy_kind = LAYOUT_COPY_BITWISE;
+    if (!type) {
+        return layout;
+    }
+    switch (type->kind) {
+        case TY_VOID:
+            layout.logical_words = 0;
+            layout.storage_bytes = 0;
+            layout.stride_bytes = 0;
+            layout.alignment_bytes = 1;
+            break;
+        case TY_CHAR:
+            // [char] の要素としてだけ現れる格納形式（step 104）
+            layout.storage_bytes = 1;
+            layout.stride_bytes = 1;
+            layout.alignment_bytes = 1;
+            break;
+        case TY_ARRAY:
+            layout.copy_kind = LAYOUT_COPY_ARRAY;
+            layout.owns_value_storage = true;
+            break;
+        case TY_TUPLE:
+            layout.logical_words = type->count;
+            layout.copy_kind = LAYOUT_COPY_TUPLE_RECORD;
+            layout.owns_value_storage = true;
+            layout.inline_eligible = type_inline_eligible(type);
+            // step 161: 候補でも格納は従来どおりポインタ1ワード
+            layout.inline_active = false;
+            break;
+        case TY_CLASS:
+            layout.copy_kind = LAYOUT_COPY_REFERENCE;
+            break;
+        default:
+            break;
+    }
+    return layout;
+}
+
+int type_storage_size(Type* type) {
+    return type_layout(type).storage_bytes;
+}
+
+int type_storage_stride(Type* type) {
+    return type_layout(type).stride_bytes;
+}
+
+ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowed) {
+    if (borrowed) {
+        return TRANSFER_BORROW;
+    }
+    LayoutCopyKind copy_kind = type_layout(type).copy_kind;
+    if (copy_kind == LAYOUT_COPY_ARRAY || copy_kind == LAYOUT_COPY_TUPLE_RECORD) {
+        // フレッシュ値は既に受け手だけのものなので、複製でなく所有移転。
+        // そうでなければ値セマンティクスのため独立コピーが要る
+        return fresh ? TRANSFER_OWNERSHIP : TRANSFER_INDEPENDENT_COPY;
+    }
+    return TRANSFER_BITWISE;
+}
+
+int layout_word_bytes(void) {
+    return 8;
+}
+
+int layout_stack_words(int bytes) {
+    return bytes / layout_word_bytes();
+}
+
+int layout_align_frame_bytes(int bytes) {
+    return (bytes + 15) / 16 * 16;
+}
+
+int layout_frame_slot_index(int offset) {
+    return offset / layout_word_bytes();
+}
+
+int layout_frame_slot_offset(int index) {
+    return index * layout_word_bytes();
+}
+
+int layout_next_frame_offset(int offset) {
+    return offset + layout_word_bytes();
+}
+
+int layout_frame_offset_after(int offset, int slots) {
+    return offset + slots * layout_word_bytes();
+}
+
+int layout_param_offset(int index) {
+    // 引数スロットはフレーム先頭から1始まり（第0引数が offset 8）
+    return layout_frame_slot_offset(index + 1);
+}
+
+int layout_param_index(int offset) {
+    return layout_frame_slot_index(offset) - 1;
+}
+
+int layout_param_area_bytes(int nparams) {
+    return nparams * layout_word_bytes();
+}
+
+int layout_capture_offset(int index) {
+    return index * layout_word_bytes();
+}
+
+int layout_closure_size(int ncaptures) {
+    // 先頭2ワードがコードポインタと環境ポインタ、その後ろに捕捉スロット
+    return 2 * layout_word_bytes() + ncaptures * layout_word_bytes();
+}
+
+int layout_closure_capture_offset(int env_offset) {
+    return 2 * layout_word_bytes() + env_offset;
+}
+
+int layout_array_header_bytes(void) {
+    // [cap][len] の2ワード。要素0の位置が配列値のポインタになる
+    return 2 * layout_word_bytes();
+}
+
+int layout_array_block_bytes(int length, int elem_stride) {
+    return layout_array_header_bytes() + length * elem_stride;
+}
+
+int layout_array_elem_stride(Type* array_type) {
+    if (!array_type || array_type->kind != TY_ARRAY || !array_type->elem) {
+        return layout_word_bytes();
+    }
+    return type_storage_stride(array_type->elem);
+}
+
+int layout_array_elem_offset(int index, int elem_stride) {
+    return index * elem_stride;
+}
+
+int layout_tuple_record_bytes(Type* tuple_type) {
+    if (!tuple_type || tuple_type->kind != TY_TUPLE) {
+        return layout_word_bytes();
+    }
+    return tuple_type->count * layout_word_bytes();
+}
+
+int layout_tuple_component_offset(Type* tuple_type, int index) {
+    (void)tuple_type;
+    return index * layout_word_bytes();
+}
+
+int layout_field_bytes(Type* field_type) {
+    return type_storage_size(field_type);
+}
+
+int layout_class_instance_bytes(Class* klass) {
+    int size = 0;
+    if (klass) {
+        for (Field* field = klass->fields; field; field = field->next) {
+            size += layout_field_bytes(field->type);
+        }
+    }
+    // フィールドの無い実体も、従来どおり1ワード確保する
+    return size > 0 ? size : layout_word_bytes();
+}
+
 // 型の比較。strict でない間は「不明な型は全部と一致する」緩い比較、
 // strict では不明な型同士だけを一致とする厳密な比較（実体化のキャッシュ用）
 static bool type_cmp(Type* a, Type* b, bool strict) {

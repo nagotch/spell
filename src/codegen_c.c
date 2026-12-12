@@ -12,7 +12,8 @@
 // キャパシティが [-2]、長さが [-1]、要素は 64 ビット）。
 //
 // ローカルスロットは関数内の int64_t 配列 _f で表し、スロットのバイト
-// オフセット o は _f[o/8 - 1] に対応する（アセンブリ版の [rbp-o] と同じ）。
+// オフセット o は _f[layout_frame_slot_index(o) - 1] に対応する
+// （アセンブリ版の [rbp-o] と同じ。step 161 でレイアウト層経由）。
 //
 // 関数シグネチャは全て「環境ポインタ（int64_t）の隠し第1引数 + spell の
 // 引数」に統一する。素の関数とメソッドは環境を使わず、直接呼び出しでは
@@ -491,8 +492,8 @@ static void emit_drop_var(DropVar* dv) {
     if (dv->type && dv->type->kind == TY_CLASS) {
         return;
     }
-    out("__rt_spell_free_array(_f[%d], %d);", dv->offset / 8 - 1, copy_depth(dv->type));
-    out("_f[%d] = 0;", dv->offset / 8 - 1);
+    out("__rt_spell_free_array(_f[%d], %d);", layout_frame_slot_index(dv->offset) - 1, copy_depth(dv->type));
+    out("_f[%d] = 0;", layout_frame_slot_index(dv->offset) - 1);
 }
 
 // 深さ depth より上にあるスコープを内側から順に解放する（積み重ねは変えない）
@@ -521,7 +522,7 @@ static void cg_scope_pop_emit(void) {
 // ムーブ元の変数を 0 にする（codegen.c の emit_zero_move_src と同じ）
 static void emit_zero_move_src(Node* src) {
     if (src->kind == ND_LVAR) {
-        out("_f[%d] = 0;", src->offset / 8 - 1);
+        out("_f[%d] = 0;", layout_frame_slot_index(src->offset) - 1);
     } else if (src->kind == ND_GVAR) {
         char* g = global_cname(src->name, src->len);
         out("%s = 0;", g);
@@ -592,15 +593,15 @@ static bool init_is_trivial(Function* init, int nargs) {
             return false;
         }
         Node* self = lhs->left_child;
-        if (self->kind != ND_LVAR || self->offset != 8) {
+        if (self->kind != ND_LVAR || self->offset != layout_param_offset(0)) {
             return false;
         }
         Node* rhs = st->right_child;
         if (rhs->kind == ND_NUM) {
             continue;
         }
-        if (rhs->kind == ND_LVAR && rhs->offset % 8 == 0) {
-            int p = rhs->offset / 8 - 1;
+        if (rhs->kind == ND_LVAR && rhs->offset % layout_word_bytes() == 0) {
+            int p = layout_param_index(rhs->offset);
             if (1 <= p && p <= nargs) {
                 continue;
             }
@@ -621,11 +622,11 @@ static int emit_addr(Node* node) {
             return t;
         }
         case ND_LVAR:
-            out("_t%d = (int64_t)(intptr_t)&_f[%d];", t, node->offset / 8 - 1);
+            out("_t%d = (int64_t)(intptr_t)&_f[%d];", t, layout_frame_slot_index(node->offset) - 1);
             return t;
         case ND_CAPVAR:
             out("_t%d = (int64_t)(intptr_t)&((int64_t*)(intptr_t)_f[%d])[%d];",
-                t, current_env_offset / 8 - 1, node->offset / 8);
+                t, layout_frame_slot_index(current_env_offset) - 1, layout_frame_slot_index(node->offset));
             return t;
         case ND_UNARY:
             if (node->op.unop == OP_DEREF) {
@@ -643,7 +644,7 @@ static int emit_addr(Node* node) {
                 // __spell_idxw がアセンブリ版と同じ条件分岐で正規化する
                 out("_t%d = __spell_idxw(_t%d, _t%d);", t, base, idx);
             } else {
-                out("_t%d = (int64_t)((uint64_t)_t%d + (uint64_t)_t%d * 8ULL);", t, base, idx);
+                out("_t%d = (int64_t)((uint64_t)_t%d + (uint64_t)_t%d * %dULL);", t, base, idx, layout_word_bytes());
             }
             return t;
         }
@@ -696,7 +697,7 @@ static int emit_expr(Node* node) {
             out("_t%d = %ldLL;", dst, node->val);
             break;
         case ND_LVAR:
-            out("_t%d = _f[%d];", dst, node->offset / 8 - 1);
+            out("_t%d = _f[%d];", dst, layout_frame_slot_index(node->offset) - 1);
             if (node->move_read) {
                 // last-use ムーブ（step 102）: 読んだ直後にスロットを 0 にする
                 emit_zero_move_src(node);
@@ -712,7 +713,7 @@ static int emit_expr(Node* node) {
         }
         case ND_CAPVAR:
             out("_t%d = ((int64_t*)(intptr_t)_f[%d])[%d];",
-                dst, current_env_offset / 8 - 1, node->offset / 8);
+                dst, layout_frame_slot_index(current_env_offset) - 1, layout_frame_slot_index(node->offset));
             break;
         case ND_UNARY: {
             if (node->op.unop == OP_ADDR) {
@@ -836,9 +837,9 @@ static int emit_expr(Node* node) {
                 // 単純なローカル代入（codegen.c の gen_rax_assign と同じ順序）
                 int v = emit_expr(node->right_child);
                 if (node->drop_old) {
-                    out("__rt_spell_free_array(_f[%d], %d);", left->offset / 8 - 1, node->drop_depth);
+                    out("__rt_spell_free_array(_f[%d], %d);", layout_frame_slot_index(left->offset) - 1, node->drop_depth);
                 }
-                out("_f[%d] = _t%d;", left->offset / 8 - 1, v);
+                out("_f[%d] = _t%d;", layout_frame_slot_index(left->offset) - 1, v);
                 if (node->multi_move) {
                     emit_zero_move_src(node->right_child);
                 }
@@ -881,7 +882,7 @@ static int emit_expr(Node* node) {
                 ids[i++] = emit_expr(e);
             }
             int p = ptr_counter++;
-            out("int64_t* _p%d = (int64_t*)malloc(%d);", p, 8 * (n + 2));
+            out("int64_t* _p%d = (int64_t*)malloc(%d);", p, layout_word_bytes() * (n + 2));
             out("_p%d[0] = %d;", p, n);
             out("_p%d[1] = %d;", p, n);
             for (i = 0; i < n; i++) {
@@ -896,7 +897,7 @@ static int emit_expr(Node* node) {
             // 負の長さは空配列として扱う（codegen.c と同じ。step 82）
             out("if (_t%d < 0) _t%d = 0;", cnt, cnt);
             int p = ptr_counter++;
-            out("int64_t* _p%d = (int64_t*)malloc(((uint64_t)_t%d + 2ULL) * 8ULL);", p, cnt);
+            out("int64_t* _p%d = (int64_t*)malloc(((uint64_t)_t%d + 2ULL) * %dULL);", p, cnt, layout_word_bytes());
             out("_p%d[0] = _t%d;", p, cnt);
             out("_p%d[1] = _t%d;", p, cnt);
             int li = itr_counter++;
@@ -938,10 +939,10 @@ static int emit_expr(Node* node) {
                 }
                 int size = 0;
                 for (Field* f = node->klass->fields; f; f = f->next) {
-                    size += 8;
+                    size += layout_field_bytes(f->type);
                 }
                 if (size == 0) {
-                    size = 8;
+                    size = layout_word_bytes();
                 }
                 out("_t%d = (int64_t)(intptr_t)calloc(1, %d);", dst, size);
                 bool inlined = init_is_trivial(node->func, n);
@@ -951,12 +952,12 @@ static int emit_expr(Node* node) {
                         int foff = st->left_child->offset;
                         if (rhs->kind == ND_LVAR) {
                             out("((int64_t*)(intptr_t)_t%d)[%d] = _t%d;",
-                                dst, foff / 8, ids[rhs->offset / 8 - 2]);
+                                dst, layout_frame_slot_index(foff), ids[layout_frame_slot_index(rhs->offset) - 2]);
                         } else {
                             StrBuf sb;
                             sb_init(&sb);
                             sb_num(&sb, rhs->val);
-                            out("((int64_t*)(intptr_t)_t%d)[%d] = %s;", dst, foff / 8, sb.data);
+                            out("((int64_t*)(intptr_t)_t%d)[%d] = %s;", dst, layout_frame_slot_index(foff), sb.data);
                         }
                     }
                 } else if (node->func) {
@@ -1063,7 +1064,7 @@ static int emit_expr(Node* node) {
                 char* fname = func_cname(node->func);
                 out("_t%d = %s(0, _t%d);", dst, fname, recv);
             } else {
-                out("_t%d = ((int64_t*)(intptr_t)_t%d)[%d];", dst, recv, node->offset / 8);
+                out("_t%d = ((int64_t*)(intptr_t)_t%d)[%d];", dst, recv, layout_frame_slot_index(node->offset));
             }
             break;
         }
@@ -1088,7 +1089,7 @@ static int emit_expr(Node* node) {
                 target = sb.data;
             }
             int p = ptr_counter++;
-            out("int64_t* _p%d = (int64_t*)malloc(16);", p);
+            out("int64_t* _p%d = (int64_t*)malloc(%d);", p, layout_closure_size(0));
             out("_p%d[0] = (int64_t)(uintptr_t)(void*)%s;", p, target);
             out("_p%d[1] = 0;", p);
             out("_t%d = (int64_t)(intptr_t)_p%d;", dst, p);
@@ -1112,9 +1113,9 @@ static int emit_expr(Node* node) {
                 int v = new_tmp();
                 if (c->src_is_env) {
                     out("_t%d = ((int64_t*)(intptr_t)_f[%d])[%d];",
-                        v, current_env_offset / 8 - 1, c->src_offset / 8);
+                        v, layout_frame_slot_index(current_env_offset) - 1, layout_frame_slot_index(c->src_offset));
                 } else {
-                    out("_t%d = _f[%d];", v, c->src_offset / 8 - 1);
+                    out("_t%d = _f[%d];", v, layout_frame_slot_index(c->src_offset) - 1);
                 }
                 if (c->type && c->type->kind == TY_ARRAY) {
                     out("_t%d = __rt_spell_copy_array(_t%d, %d);", v, v, copy_depth(c->type));
@@ -1122,7 +1123,7 @@ static int emit_expr(Node* node) {
                 cap_ids[ci++] = v;
             }
             int p = ptr_counter++;
-            out("int64_t* _p%d = (int64_t*)malloc(%d);", p, 16 + 8 * ncaptures);
+            out("int64_t* _p%d = (int64_t*)malloc(%d);", p, layout_closure_size(ncaptures));
             out("_p%d[0] = (int64_t)(uintptr_t)(void*)%s;", p, fname);
             if (ncaptures == 0) {
                 out("_p%d[1] = 0;", p);
@@ -1130,7 +1131,7 @@ static int emit_expr(Node* node) {
                 out("_p%d[1] = (int64_t)(intptr_t)(_p%d + 2);", p, p);
                 ci = 0;
                 for (Capture* c = node->captures; c; c = c->next) {
-                    out("_p%d[%d] = _t%d;", p, 2 + c->env_offset / 8, cap_ids[ci++]);
+                    out("_p%d[%d] = _t%d;", p, 2 + layout_frame_slot_index(c->env_offset), cap_ids[ci++]);
                 }
             }
             out("_t%d = (int64_t)(intptr_t)_p%d;", dst, p);
@@ -1218,7 +1219,7 @@ static int emit_expr(Node* node) {
             if (node->ret_move_offset) {
                 // 所有移転で返すローカルは、終了時ドロップで解放されない
                 // ようスロットを空にしておく（step 101）
-                out("_f[%d] = 0;", node->ret_move_offset / 8 - 1);
+                out("_f[%d] = 0;", layout_frame_slot_index(node->ret_move_offset) - 1);
             }
             // 終了時ドロップとブロック終了ドロップ（戻り値は C の
             // 変数にあるため、解放をまたいでも壊れない）
@@ -1228,7 +1229,7 @@ static int emit_expr(Node* node) {
                     if (dv->type && dv->type->kind == TY_CLASS) {
                         continue;
                     }
-                    out("__rt_spell_free_array(_f[%d], %d);", dv->offset / 8 - 1, copy_depth(dv->type));
+                    out("__rt_spell_free_array(_f[%d], %d);", layout_frame_slot_index(dv->offset) - 1, copy_depth(dv->type));
                 }
             }
             out("return _t%d;", v);
@@ -1330,7 +1331,7 @@ static void emit_rt_definitions(void) {
         // __rt_spell_copy_array の鏡像
         printf("static int64_t __rt_spell_copy_array(int64_t arr, int64_t depth) {\n");
         printf("    int64_t len = ((int64_t*)(intptr_t)arr)[-1];\n");
-        printf("    int64_t* nb = (int64_t*)malloc(((uint64_t)len + 2ULL) * 8ULL);\n");
+        printf("    int64_t* nb = (int64_t*)malloc(((uint64_t)len + 2ULL) * %dULL);\n", layout_word_bytes());
         printf("    nb[0] = len;\n");
         printf("    nb[1] = len;\n");
         printf("    for (int64_t i = 0; i < len; i++) {\n");
@@ -1354,7 +1355,7 @@ static void emit_rt_definitions(void) {
         printf("            __rt_spell_free_array(((int64_t*)(intptr_t)arr)[i], depth - 1);\n");
         printf("        }\n");
         printf("    }\n");
-        printf("    free((void*)(intptr_t)(arr - 16));\n");
+        printf("    free((void*)(intptr_t)(arr - %d));\n", layout_array_header_bytes());
         printf("}\n\n");
     }
     if (cg_used_append) {
@@ -1372,10 +1373,10 @@ static void emit_rt_definitions(void) {
         printf("    }\n");
         printf("    int64_t ncap = cap * 2;\n");
         printf("    if (ncap < 8) ncap = 8;\n");
-        printf("    int64_t* nb = (int64_t*)malloc((size_t)ncap * 8 + 16);\n");
+        printf("    int64_t* nb = (int64_t*)malloc((size_t)ncap * %d + %d);\n", layout_word_bytes(), layout_array_header_bytes());
         printf("    nb[0] = ncap;\n");
         printf("    nb[1] = len + 1;\n");
-        printf("    memcpy(nb + 2, (void*)(intptr_t)arr, (size_t)len * 8);\n");
+        printf("    memcpy(nb + 2, (void*)(intptr_t)arr, (size_t)len * %d);\n", layout_word_bytes());
         printf("    nb[2 + len] = val;\n");
         printf("    *slot = (int64_t)(intptr_t)(nb + 2);\n");
         printf("    if (free_old) {\n");
@@ -1386,7 +1387,7 @@ static void emit_rt_definitions(void) {
     }
     if (cg_used_builtins & ((1 << BUILTIN_ARGV_CHARS) | (1 << BUILTIN_READ_FILE_CHARS))) {
         printf("static int64_t __spell_empty_array(void) {\n");
-        printf("    int64_t* b = (int64_t*)malloc(16);\n");
+        printf("    int64_t* b = (int64_t*)malloc(%d);\n", layout_array_header_bytes());
         printf("    b[0] = 0;\n");
         printf("    b[1] = 0;\n");
         printf("    return (int64_t)(intptr_t)(b + 2);\n");
@@ -1418,7 +1419,7 @@ static void emit_rt_definitions(void) {
         printf("    }\n");
         printf("    const char* s = __spell_argv[idx];\n");
         printf("    int64_t len = (int64_t)strlen(s);\n");
-        printf("    int64_t* b = (int64_t*)malloc(((uint64_t)len + 2ULL) * 8ULL);\n");
+        printf("    int64_t* b = (int64_t*)malloc(((uint64_t)len + 2ULL) * %dULL);\n", layout_word_bytes());
         printf("    b[0] = len;\n");
         printf("    b[1] = len;\n");
         printf("    for (int64_t i = 0; i < len; i++) {\n");
@@ -1462,7 +1463,7 @@ static void emit_rt_definitions(void) {
         printf("        return __spell_empty_array();\n");
         printf("    }\n");
         printf("    __spell_io_status = 1;\n");
-        printf("    int64_t* b = (int64_t*)malloc(((uint64_t)n + 2ULL) * 8ULL);\n");
+        printf("    int64_t* b = (int64_t*)malloc(((uint64_t)n + 2ULL) * %dULL);\n", layout_word_bytes());
         printf("    b[0] = n;\n");
         printf("    b[1] = n;\n");
         printf("    for (int64_t i = 0; i < n; i++) {\n");
@@ -1567,7 +1568,7 @@ static void emit_function(Function* fn, bool has_init) {
     sb_put(&sb, ") {");
     out("%s", sb.data);
     out_indent++;
-    out("int64_t _f[%d];", fn->stack_size / 8 + 2);
+    out("int64_t _f[%d];", layout_stack_words(fn->stack_size) + 2);
     out("int64_t _last = 0;");
     cg_current_fn = fn;
     cg_scopes = NULL;
@@ -1584,7 +1585,7 @@ static void emit_function(Function* fn, bool has_init) {
     }
     if (fn->is_lambda) {
         // 隠し引数の環境ポインタをフレームへ退避する
-        out("_f[%d] = _env;", fn->env_offset / 8 - 1);
+        out("_f[%d] = _env;", layout_frame_slot_index(fn->env_offset) - 1);
     }
     for (int i = 0; i < fn->nparams; i++) {
         out("_f[%d] = _a%d;", i, i);
@@ -1604,8 +1605,8 @@ static void emit_function(Function* fn, bool has_init) {
     }
     // Drop（step 101）: ドロップ対象のローカルスロットを 0 で初期化する
     for (DropVar* dv = fn->drop_vars; dv; dv = dv->next) {
-        if (dv->offset > fn->nparams * 8) {
-            out("_f[%d] = 0;", dv->offset / 8 - 1);
+        if (dv->offset > layout_param_area_bytes(fn->nparams)) {
+            out("_f[%d] = 0;", layout_frame_slot_index(dv->offset) - 1);
         }
     }
     for (Node* stmt = fn->body; stmt; stmt = stmt->next) {
@@ -1618,7 +1619,7 @@ static void emit_function(Function* fn, bool has_init) {
             if (dv->type && dv->type->kind == TY_CLASS) {
                 continue;
             }
-            out("__rt_spell_free_array(_f[%d], %d);", dv->offset / 8 - 1, copy_depth(dv->type));
+            out("__rt_spell_free_array(_f[%d], %d);", layout_frame_slot_index(dv->offset) - 1, copy_depth(dv->type));
         }
     }
     if (fn_is_entry_main(fn)) {
@@ -1737,7 +1738,7 @@ void codegen_c(Function* prog) {
     printf("    if ((uint64_t)i >= (uint64_t)len && len != 0) {\n");
     printf("        i = __spell_mod(i, len);\n");
     printf("    }\n");
-    printf("    return (int64_t)((uint64_t)base + (uint64_t)i * 8ULL);\n");
+    printf("    return (int64_t)((uint64_t)base + (uint64_t)i * %dULL);\n", layout_word_bytes());
     printf("}\n");
     printf("\n");
 
