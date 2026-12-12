@@ -534,6 +534,7 @@ static const char* cmp_dunder(BinOp op) {
     }
 }
 
+static Node* prepare_boundary_arg(Node* arg, Type* param);
 static Type* rewrite_to_mcall(Node* node, Type* lt, Type* rt, const char* name, int len, Function* method) {
     Class* klass = class_of(lt);
     if (method->nparams != 2) {
@@ -542,6 +543,7 @@ static Type* rewrite_to_mcall(Node* node, Type* lt, Type* rt, const char* name, 
     if (method->param_types[1] && rt->kind != TY_UNKNOWN && !type_equals(method->param_types[1], rt)) {
         error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, len, name, type_text(method->param_types[1]), type_text(rt));
     }
+    node->right_child = prepare_boundary_arg(node->right_child, method->nparams > 1 ? method->param_types[1] : NULL);
     node->kind = ND_MCALL;
     node->name = (char*)name;
     node->len = len;
@@ -579,6 +581,8 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
     if (method->param_types[2] && rhs->kind != TY_UNKNOWN && !type_equals(method->param_types[2], rhs)) {
         error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, type_text(method->param_types[2]), type_text(rhs));
     }
+    index = prepare_boundary_arg(index, method->nparams > 1 ? method->param_types[1] : NULL);
+    value = prepare_boundary_arg(value, method->nparams > 2 ? method->param_types[2] : NULL);
     index->next = value;
     node->kind = ND_MCALL;
     node->name = "__setitem__";
@@ -1593,6 +1597,7 @@ static bool expr_is_fresh(Node* expr) {
         case ND_COPY:
         case ND_TUPLE:
         case ND_TCOPY:
+        case ND_TBOX:
             return true;
         case ND_BLOCK:
             // 内包表記の書き換えブロックは新しい配列を生む
@@ -1601,6 +1606,82 @@ static bool expr_is_fresh(Node* expr) {
         default:
             return false;
     }
+}
+
+
+// ---- step 162: 小型スカラタプルのインライン化 ----
+// 表現不変条件: インライン対象タプルの式は、成分ワードが連続する
+// 領域（配列要素・ローカル拡張領域・一時領域・箱詰めレコード）の
+// アドレスを返す。所有する箱か否かは式の形で区別する。
+static bool tuple_inline_eligible(Type* t){ return type_inline_eligible(t); }
+static bool type_contains_inline(Type* t){
+ if(!t) return false;
+ if(tuple_inline_eligible(t)) return true;
+ if(t->kind==TY_ARRAY||t->kind==TY_ADDR) return type_contains_inline(t->elem);
+ if(t->kind==TY_TUPLE){ for(int i=0;i<t->count;i++) if(type_contains_inline(t->elems[i])) return true; }
+ if(t->kind==TY_FUNC){ if(type_contains_inline(t->elem)) return true; for(int i=0;i<t->count;i++) if(type_contains_inline(t->elems[i])) return true; }
+ return false;
+}
+static bool expr_owned_box(Node* e){
+ return e && (e->kind==ND_TBOX || e->kind==ND_FUNCALL || e->kind==ND_MCALL || e->kind==ND_VCALL);
+}
+static bool expr_stable_tuple_addr(Node* e){
+ return e && (e->kind==ND_TUPLE || e->kind==ND_TCOPY || expr_owned_box(e));
+}
+static int alloc_tuple_temp(Type* t){
+ // フレームオフセットは下向きに増えるため、成分0の置き場所は
+ // 確保した領域の最も大きいオフセット側になる
+ int off=current_fn->tc_temp_next + (t->count - 1) * layout_word_bytes();
+ for(int i=0;i<t->count;i++) tc_temp_slot();
+ return off;
+}
+static Node* make_tcopy_node(Node* expr, Type* t){
+ Node* c=create_node(ND_TCOPY); c->left_child=expr; c->type=t; c->tok=expr->tok;
+ c->transfer_kind=TRANSFER_INDEPENDENT_COPY;
+ if(tuple_inline_eligible(t) && current_fn) c->temp_offset=alloc_tuple_temp(t);
+ return c;
+}
+static Node* make_tbox_node(Node* expr, Type* t, int category){
+ if(!tuple_inline_eligible(t) || expr_owned_box(expr)) return expr;
+ Node* c=create_node(ND_TBOX); c->left_child=expr; c->type=t; c->tok=expr->tok; c->val=category;
+ c->transfer_kind=TRANSFER_INDEPENDENT_COPY; return c;
+}
+static void box_in_place(Node* e, Type* t, int category){
+ if(!tuple_inline_eligible(t) || expr_owned_box(e)) return;
+ Node* inner=malloc(sizeof(Node)); *inner=*e; inner->next=NULL;
+ Node* nxt=e->next; Token* tok=e->tok; memset(e,0,sizeof(Node));
+ e->kind=ND_TBOX; e->left_child=inner; e->type=t; e->tok=tok; e->val=category;
+ e->transfer_kind=TRANSFER_INDEPENDENT_COPY; e->next=nxt;
+}
+// 関数境界: 引数は箱詰め表現のまま（step 2 で扱う）。呼び出し側では
+// 後続引数の副作用で源が動かないよう一時領域へ写し、被呼び出し側の
+// プロローグが param_copy として1回だけ箱詰めする。
+Node* prepare_boundary_arg(Node* arg, Type* param){
+ Type* at=arg?arg->type:NULL;
+ if(!arg || !at) return arg;
+ if(!param || param->kind==TY_UNKNOWN || param->kind==TY_VAR){
+   if(tuple_inline_eligible(at)) return make_tbox_node(arg,at,TUPLE_ALLOC_BOUNDARY_BOX);
+   if(type_contains_inline(at) && at->kind!=TY_TUPLE)
+     error_node(arg,"インライン化対象タプルを含む型`%s`は型不明の引数へ渡せません。引数に型注釈を付けてください",type_text(at));
+   return arg;
+ }
+ if(tuple_inline_eligible(at) && param && tuple_inline_eligible(param) && !expr_stable_tuple_addr(arg))
+   return make_tcopy_node(arg,at);
+ return arg;
+}
+static void prepare_boundary_args(Node* call, Function* callee, int first){
+ if(!callee) return;
+ int i=first;
+ for(Node** pp=&call->args;*pp;pp=&(*pp)->next,i++){
+   if(i<6 && callee->param_borrow[i]==BORROW_NONE){
+     Node* nxt=(*pp)->next; Node* prepared=prepare_boundary_arg(*pp,callee->param_types[i]);
+     prepared->next=nxt; *pp=prepared;
+   }
+ }
+}
+static bool local_is_param_offset(int off){
+ if(!current_fn) return false; int idx=layout_param_index(off);
+ return idx>=0 && idx<current_fn->nparams;
 }
 
 // 束縛地点で式を包む。型 t が配列型で、式がフレッシュでなければ
@@ -1615,7 +1696,8 @@ static Node* bind_copy(Node* expr, Type* t) {
             != TRANSFER_INDEPENDENT_COPY) {
         return expr;
     }
-    Node* c = create_node(t->kind == TY_TUPLE ? ND_TCOPY : ND_COPY);
+    if (t->kind == TY_TUPLE) return make_tcopy_node(expr, t);
+    Node* c = create_node(ND_COPY);
     c->left_child = expr;
     c->type = t;
     c->tok = expr->tok;
@@ -1636,6 +1718,7 @@ static void bind_copy_in_place(Node* e, Type* t) {
     Token* tok = e->tok;
     memset(e, 0, sizeof(Node));
     e->kind = t->kind == TY_TUPLE ? ND_TCOPY : ND_COPY;
+    if (e->kind == ND_TCOPY && tuple_inline_eligible(t) && current_fn) e->temp_offset = alloc_tuple_temp(t);
     e->transfer_kind = TRANSFER_INDEPENDENT_COPY;
     e->left_child = inner;
     e->type = t;
@@ -1890,6 +1973,7 @@ static bool is_borrow_global(char* name, int len) {
 // 本体の検査終了時点で Drop の候補を fn へ控える（定義は後段。
 // local_types と定義一覧が生きている間に呼ぶこと）
 static void snapshot_drop_candidates(Function* fn);
+static void collect_inline_locals(Function* fn);
 
 // ---- Dict の一時キー射影（step 119） ----
 // `d[(a, b)]` のように、添え字のキーがその場で作られる新鮮な構築の
@@ -3607,7 +3691,21 @@ static Type* check_assign(Node* node) {
         // 内部の場所退避・ループ葉など、所有を移さず格納場所を借りる代入
         node->transfer_kind = TRANSFER_BORROW;
     }
-    if (!node->no_bind_copy && node->kind == ND_ASSIGN) {
+    if (node->kind == ND_ASSIGN && tuple_inline_eligible(rhs)) {
+        bool inline_dest = (lhs->kind == ND_LVAR && !local_is_param_offset(lhs->offset))
+            || lhs->kind == ND_INDEX
+            || (lhs->kind == ND_UNARY && lhs->op.unop == OP_DEREF);
+        if (!node->no_bind_copy) {
+            node->bind_real = true;
+            node->transfer_kind = layout_bind_transfer_kind(rhs,
+                expr_is_fresh(node->right_child), false);
+        }
+        if (inline_dest) {
+            if (!node->no_bind_copy) node->right_child = bind_copy(node->right_child, rhs);
+        } else {
+            node->right_child = make_tbox_node(node->right_child, rhs, TUPLE_ALLOC_BOXED_STORE);
+        }
+    } else if (!node->no_bind_copy && node->kind == ND_ASSIGN) {
         // Drop（step 101）: 本物の束縛である印。後段解析はこの印の
         // ある代入だけに付け替えドロップを付ける
         node->bind_real = true;
@@ -3998,6 +4096,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
     }
     // 借用引数（step 106）: __init__ の引数への rw の適用
     if (init) {
+        prepare_boundary_args(node, init, 1);
         apply_borrow_args(node, init, 1);
     }
     return klass->type;
@@ -4190,6 +4289,7 @@ static Type* check_lambda(Node* node, Type* expected) {
         // 評価され、戻り値にはならない
         check_node(*link);
     }
+    collect_inline_locals(fn);
     if (fn->tc_temp_next > layout_next_frame_offset(fn->stack_size)) {
         int max_off = fn->tc_temp_next - layout_word_bytes();
         fn->stack_size = layout_align_frame_bytes(max_off);
@@ -4234,6 +4334,7 @@ static Type* check_vcall(Node* node) {
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     defer_funcref = saved_defer;
     if (lt->kind == TY_UNKNOWN) {
+        for (Node** pp = &node->args; *pp; pp = &(*pp)->next) { Node* nxt = (*pp)->next; *pp = prepare_boundary_arg(*pp, &ty_unknown); (*pp)->next = nxt; }
         return &ty_unknown;
     }
     if (lt->kind != TY_FUNC) {
@@ -4250,6 +4351,7 @@ static Type* check_vcall(Node* node) {
             error_node(node, "関数値の引数には`%s`が必要ですが、`%s`が指定されています", type_text(pt), type_text(arg_types[i]));
         }
     }
+    { int i = 0; for (Node** pp = &node->args; *pp; pp = &(*pp)->next, i++) { if (i < lt->func_nparams) { Node* nxt = (*pp)->next; *pp = prepare_boundary_arg(*pp, lt->func_params[i]); (*pp)->next = nxt; } } }
     return lt->func_ret ? lt->func_ret : &ty_unknown;
 }
 
@@ -4470,6 +4572,11 @@ static Type* check_minmax(Node* node, bool is_min, Type* expected) {
         lt_fn = resolve_method_soft(node, class_of(t), "__lt__", 6, margs, 1, &merr);
         if (merr) {
             lt_fn = NULL;
+        }
+    }
+    if (tuple_inline_eligible(t)) {
+        for (Node** pp = &node->args; *pp; pp = &(*pp)->next) {
+            if (!expr_stable_tuple_addr(*pp)) { Node* nxt = (*pp)->next; *pp = make_tcopy_node(*pp, t); (*pp)->next = nxt; }
         }
     }
     Node* mm = create_node(ND_MINMAX);
@@ -5006,6 +5113,7 @@ static Type* check_funcall(Node* node, Type* expected) {
                 error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
             }
         }
+        prepare_boundary_args(node, callee, 0);
         // 借用引数（step 106）: rw 引数への渡し方を仕上げる
         apply_borrow_args(node, callee, 0);
         return callee->return_type ? callee->return_type : &ty_unknown;
@@ -5280,6 +5388,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             error_node(node->args, "`chr`の引数は0〜255の範囲でなければなりませんが、`%ld`が指定されています", v);
         }
     }
+    prepare_boundary_args(node, callee, 0);
     // 借用引数（step 106）: rw 引数への渡し方を仕上げる
     apply_borrow_args(node, callee, 0);
     // 解決先を記録する。codegen はこれを見てラベルを出す（step 91）
@@ -5820,6 +5929,7 @@ static void finish_mcall_borrow(Node* node, Function* method) {
         Node* root = place_root(node->left_child);
         error_node(node, "読み取り専用の引数`%.*s`には、読み取り専用でないメソッド`%.*s`は呼べません", root->len, root->name, node->len, node->name);
     }
+    prepare_boundary_args(node, method, 1);
     apply_borrow_arg(&node->left_child, method, 0, node);
     apply_borrow_args(node, method, 1);
 }
@@ -6463,6 +6573,7 @@ static Type* check_arraylit(Node* node, Type* expected) {
             }
         }
     }
+    if (elem->kind == TY_UNKNOWN && elem_expected && tuple_inline_eligible(elem_expected)) return expected;
     return array_type(elem);
 }
 
@@ -6504,6 +6615,13 @@ static Type* check_tuplelit(Node* node, Type* expected) {
     }
     Type* tt = tuple_type(elems, n);
     node->type = tt;
+    if (tuple_inline_eligible(tt)) {
+        if (current_fn) node->temp_offset = alloc_tuple_temp(tt);
+    } else {
+        for (Node* e = node->args; e; e = e->next) {
+            if (e->type && tuple_inline_eligible(e->type)) box_in_place(e, e->type, TUPLE_ALLOC_NESTED_COPY);
+        }
+    }
     return tt;
 }
 
@@ -7371,7 +7489,10 @@ static Type* check_return(Node* node) {
         bool borrowed_param_return = var_borrow_kind(node->left_child) != BORROW_NONE;
         // タプル（step 157）も配列と同じ値セマンティクスなので、
         // 同じ所有移転と複製の規則を適用する
-        if (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE)) {
+        if (vt && tuple_inline_eligible(vt)) {
+            node->left_child = make_tbox_node(node->left_child, vt, TUPLE_ALLOC_RETURN_BOX);
+            node->transfer_kind = TRANSFER_INDEPENDENT_COPY;
+        } else if (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE)) {
             if (node->left_child->kind == ND_LVAR && !self_return && !borrow_return && !borrowed_param_return) {
                 // 所有移転（コピー省略）: 終了時ドロップ（step 101）で
                 // 戻り値まで解放されないよう、codegen がドロップ前に
@@ -9611,6 +9732,8 @@ static Type* check_for_rest(Node* node, Type* iterable) {
     Node* set_var = create_node(ND_ASSIGN);
     set_var->left_child = node->left_child;
     set_var->right_child = make_mcall(iter_slot_node(node), iklass, next_fn, "__next__", 8);
+    set_var->right_child->type = elem;
+    set_var->type = elem;
     set_var->next = node->then;
     // スナップショット経路の要素束縛は、イテレータから渡された複製を
     // ループ変数が所有する本物の束縛（step 101。借用モードでは
@@ -9755,7 +9878,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         // 数える内部変数のため範囲確認は混ぜない（step 114）
         elem_read->idx_trusted = true;
         elem_read->tok = node->tok;
+        elem_read->type = elem;
         set_var->right_child = elem_read;
+        set_var->type = elem;
         set_var->tok = node->tok;
         Node* incr = create_node(ND_ASSIGN);
         incr->left_child = borrow_slot_node(node, node->idx_offset);
@@ -10410,6 +10535,8 @@ static Type* check_comprehension(Node* node, Type* expected) {
     Node* set_var = create_node(ND_ASSIGN);
     set_var->left_child = var;
     set_var->right_child = make_mcall(iter_slot_node(node), iklass, next_fn, "__next__", 8);
+    set_var->right_child->type = elem;
+    set_var->type = elem;
 
     Node* append = create_node(ND_APPEND);
     Node* append_target = create_node(ND_LVAR);
@@ -10526,7 +10653,7 @@ static Type* check_comprehension(Node* node, Type* expected) {
                 }
             }
             Type* t = local_types[layout_frame_slot_index(off)];
-            if (dup || !t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE)) {
+            if (dup || !t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE) || tuple_inline_eligible(t)) {
                 continue;
             }
             DropVar* dv = calloc(1, sizeof(DropVar));
@@ -10588,7 +10715,8 @@ static void build_multi_saves(Node* node, Node** binds, int nbinds, int save_bas
         }
         Node* t = a->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
-                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)) {
+                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)
+                || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))) {
             continue;
         }
         bool dup = false;
@@ -11827,6 +11955,26 @@ static void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx) {
     free(vs.items);
 }
 
+// step 162: 非引数ローカル／一時スロットのうちインライン対象
+// タプル型のものへ、成分ワード分の拡張領域を確保する。元の
+// 1ワードスロットには拡張領域のアドレスが入る（codegen の
+// プロローグが初期化する）。引数は箱詰めのままなので対象外。
+static void collect_inline_locals(Function* fn) {
+    fn->inline_locals = NULL;
+    for (int slot = 1; slot < 1024; slot++) {
+        if (slot <= fn->nparams) continue;
+        Type* t = local_types[slot];
+        if (!tuple_inline_eligible(t)) continue;
+        InlineLocal* il = calloc(1, sizeof(InlineLocal));
+        il->slot_offset = layout_frame_slot_offset(slot);
+        il->storage_offset = current_fn->tc_temp_next + (t->count - 1) * layout_word_bytes();
+        for (int i = 0; i < t->count; i++) tc_temp_slot();
+        il->type = t;
+        il->next = fn->inline_locals;
+        fn->inline_locals = il;
+    }
+}
+
 // パースが付けた scope_vars のうち、配列型のものをドロップ候補
 // （scope_cands）にする。local_types が生きている間に呼ぶこと
 static void collect_scope_cand_node(Node* node, void* ctx) {
@@ -11846,7 +11994,7 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
             continue;
         }
         Type* t = local_types[slot];
-        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE)) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE) || tuple_inline_eligible(t)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -11895,7 +12043,7 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* t = local_types[slot];
-        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE)) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE) || tuple_inline_eligible(t)) {
             continue;
         }
         bool dup = false;
@@ -11954,6 +12102,7 @@ static void check_function_body(Function* fn) {
         // 評価され、戻り値にはならない
         check_node(*link);
     }
+    collect_inline_locals(fn);
     if (fn->tc_temp_next > layout_next_frame_offset(fn->stack_size)) {
         int max_off = fn->tc_temp_next - layout_word_bytes();
         fn->stack_size = layout_align_frame_bytes(max_off);
@@ -13419,7 +13568,8 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         Node* b = binds[k];
         Node* t = b->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
-                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)) {
+                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)
+                || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))) {
             continue;
         }
         for (int j = 0; j < k; j++) {
@@ -13451,7 +13601,10 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         Node* tv = temps[j]->right_child;
         if (!tv || !temps[j]->left_child
                 || temps[j]->left_child->kind != ND_LVAR
-                || !temp_is_producer(tv)) {
+                || !temp_is_producer(tv)
+                || tuple_inline_eligible(tv->type)) {
+            // インライン対象タプルの退避スロットは成分の複写を持ち、
+            // 生成した箱は複写時点で解放済み（step 162）
             continue;
         }
         int off = temps[j]->left_child->offset;
@@ -13575,7 +13728,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
             // 要素へ呼び出し結果を格納する形（LazySegTree の
             // apply_node 等）が反復ごとに旧値を漏らしていた
             Type* elem = t->type;
-            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE)) {
+            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE) && !(t->kind == ND_INDEX && tuple_inline_eligible(elem))) {
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
                 if (root->kind == ND_LVAR && root->name
@@ -13674,12 +13827,14 @@ static bool temp_is_producer(Node* e) {
     if (e->type->kind != TY_ARRAY && e->type->kind != TY_TUPLE) {
         return false;
     }
+    if (tuple_inline_eligible(e->type) && (e->kind == ND_TUPLE || e->kind == ND_TCOPY)) return false;
     switch (e->kind) {
         case ND_ARRAY:
         case ND_NEWARRAY:
         case ND_COPY:
         case ND_TUPLE:
         case ND_TCOPY:
+        case ND_TBOX:
         case ND_COMPREHENSION:
             return true;
         case ND_BLOCK:
@@ -17328,6 +17483,7 @@ static void tuple_stash_walk(Node* e, Node* parent, StashInfo** list,
                 && !e->bind_real && !e->multi_bind
                 && e->left_child->type
                 && e->left_child->type->kind == TY_TUPLE
+                && !tuple_inline_eligible(e->left_child->type)
                 && temp_is_producer(e->right_child)) {
             bool dup = false;
             for (StashInfo* si = *list; si; si = si->next) {

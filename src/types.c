@@ -12,14 +12,12 @@ Type ty_void = { TY_VOID, NULL };
 
 // ---- 格納レイアウト問い合わせ層（step 161） ----
 //
-// ここが「型と格納場所から格納形を引く」唯一の入口。step 161 では
-// 従来レイアウト（値1ワード、[char] 要素だけ1バイト、タプルは
-// ヒープレコードへのポインタ）を返すだけであり、生成コードは変わら
-// ない。単独格納サイズと配列要素ストライドは別の問い合わせであり、
-// 現行で食い違うのは char だけ（単独値・フィールドでは1ワード、
-// 配列要素では1バイト）。後段で小型スカラタプルをインライン化する
-// ときは、inline_active と storage / stride の返し方を格納場所ごとに
-// 切り替える。
+// ここが「型と格納場所から格納形を引く」唯一の入口。step 162 では
+// 小型スカラタプルをローカルと配列要素でインライン化する。単独格納
+// サイズと配列要素ストライドは別の問い合わせであり、char は単独値・
+// フィールドでは1ワード、配列要素では1バイト。インラインタプルは
+// ローカル拡張領域と配列要素では成分ワード数ぶんを占め、フィールド・
+// 捕捉・グローバル・関数境界ではポインタ1ワードを占める。
 
 static bool type_is_bool_scalar(Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
@@ -84,8 +82,17 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
             layout.copy_kind = LAYOUT_COPY_TUPLE_RECORD;
             layout.owns_value_storage = true;
             layout.inline_eligible = type_inline_eligible(type);
-            // step 161: 候補でも格納は従来どおりポインタ1ワード
-            layout.inline_active = false;
+            if (layout.inline_eligible
+                    && (place == LAYOUT_PLACE_LOCAL
+                        || place == LAYOUT_PLACE_ARRAY_ELEM)) {
+                layout.inline_active = true;
+                layout.storage_bytes = type->count * layout_word_bytes();
+                layout.array_elem_stride_bytes = layout.storage_bytes;
+                // 成分はスカラだけなので、複製はワード複写で済み、
+                // インライン格納そのものは所有するヒープを持たない
+                layout.copy_kind = LAYOUT_COPY_BITWISE;
+                layout.owns_value_storage = false;
+            }
             break;
         case TY_CLASS:
             layout.copy_kind = LAYOUT_COPY_REFERENCE;
@@ -97,6 +104,8 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
 }
 
 int layout_standalone_bytes(Type* type) {
+    // 単独値の既定の場所はローカル。インラインタプルでは拡張領域の
+    // 大きさ（成分ワード数ぶん）を返す
     return type_layout_at(type, LAYOUT_PLACE_LOCAL).storage_bytes;
 }
 
@@ -110,7 +119,10 @@ ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowe
     }
     // 束縛先はローカル等の単独格納。コピー種別は現行では場所によらない
     LayoutCopyKind copy_kind = type_layout_at(type, LAYOUT_PLACE_LOCAL).copy_kind;
-    if (copy_kind == LAYOUT_COPY_ARRAY || copy_kind == LAYOUT_COPY_TUPLE_RECORD) {
+    // インラインタプルも値セマンティクスでは独立コピーが必要（step 162）。
+    // 複製の実体がワード複写でも、束縛地点では ND_TCOPY の意味を保つ
+    if (copy_kind == LAYOUT_COPY_ARRAY || copy_kind == LAYOUT_COPY_TUPLE_RECORD
+            || type_inline_eligible(type)) {
         // フレッシュ値は既に受け手だけのものなので、複製でなく所有移転。
         // そうでなければ値セマンティクスのため独立コピーが要る
         return fresh ? TRANSFER_OWNERSHIP : TRANSFER_INDEPENDENT_COPY;
@@ -200,9 +212,9 @@ int layout_tuple_record_bytes(Type* tuple_type) {
 }
 
 int layout_tuple_component_offset(Type* tuple_type, int index) {
-    // ヒープレコード内部の成分オフセット。成分は現行では全て
-    // 1ワード刻みで、格納場所によらない。インライン格納の成分
-    // オフセットは step 1 で場所つき問い合わせとして分ける
+    // 成分は、ヒープレコードでもインライン格納でも1ワード刻みで
+    // 連続して並ぶ。格納場所が違っても成分配置は同じであり、これが
+    // 「領域アドレス」で値を運べる理由になる
     (void)tuple_type;
     return index * layout_word_bytes();
 }

@@ -163,21 +163,18 @@ struct Type {
     int count;
 };
 
-// ---- 格納レイアウト問い合わせ層（step 161） ----
+// ---- 格納レイアウト問い合わせ層（step 161、step 162 で有効化） ----
 //
-// 型の意味（TypeKind）と、値が格納場所で占める形を分ける。step 161
-// 時点では全ての値が従来どおり1ワード（[char] の要素だけ1バイト）
-// で、タプルもヒープレコードへのポインタ1ワードとして格納される。
-// inline_eligible は後段でインライン化してよい候補かどうか（型だけ
-// で決まる判定）、inline_active は指定した格納場所で実際にインライン
-// 格納かどうかを表す。候補であることと有効であることを混同しない
-// ため、両方を持つ。同じ型でも格納場所によって実レイアウトが異なり
-// うる（char は配列要素では1バイト、単独値・フィールドでは1ワード。
-// 後段のタプルも場所ごとにインライン化の有無が変わりうる）ので、
-// 実レイアウトの問い合わせは必ず格納場所（LayoutPlace）と組で行う。
-// フレーム・引数・捕捉環境・配列要素・タプル成分のオフセット計算は、
-// 可能な限りこの層の関数を通す（step 1 以降で格納幅が型ごとに
-// 変わっても、問い合わせ側だけを差し替えられるようにするため）
+// 型の意味（TypeKind）と、値が格納場所で占める形を分ける。
+// inline_eligible はインライン化してよい候補かどうか（型だけで決まる
+// 判定）、inline_active は指定した格納場所で実際にインライン格納か
+// どうかを表す。step 162 では、2〜4ワードのスカラタプルを配列要素・
+// ローカル・一時領域でインライン化する。フィールド・捕捉・グローバル・
+// 関数境界では従来どおりヒープレコードへのポインタ1ワードであり、
+// 境界を越えるときは明示的に箱詰めする。同じ型でも格納場所によって
+// 実レイアウトが異なる（char は配列要素では1バイト、単独値・
+// フィールドでは1ワード）ので、実レイアウトの問い合わせは必ず
+// 格納場所（LayoutPlace）と組で行う。
 #define SPELL_LAYOUT_INLINE_MAX_WORDS 4
 
 // 値が置かれる格納場所。実レイアウトは型と場所の組で決まる
@@ -222,12 +219,11 @@ typedef struct {
     int array_elem_stride_bytes;
     // 指定した格納場所での整列要件
     int alignment_bytes;
-    // 後段のインライン化候補か（2〜4ワードの int / inf / bool 成分
-    // だけからなるタプル）。型だけで決まる判定で、格納場所によらない。
-    // step 161 では候補でも有効化しない
+    // インライン化候補か（2〜4ワードの int / inf / bool 成分だけから
+    // なるタプル）。型だけで決まる判定で、格納場所によらない
     bool inline_eligible;
-    // 指定した格納場所でインライン格納が有効か。step 161 では
-    // 全ての場所で常に false（step 1 で場所ごとに切り替える）
+    // 指定した格納場所でインライン格納が有効か。step 162 では
+    // ローカルと配列要素で true、その他の場所では false
     bool inline_active;
     LayoutCopyKind copy_kind;
     // 配列・タプルのように、値そのものが所有する格納を伴うか。
@@ -283,6 +279,24 @@ typedef enum {
 } ValueTransferKind;
 
 ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowed);
+
+// タプルレコード確保の分類（step 161、step 162 で境界箱詰めを追加）。
+// SPELL_COUNT_TUPLE_ALLOCS 有効時にだけ生成コードへカウンタが入る。
+// ND_TBOX の val にもこの分類を入れる
+enum {
+    TUPLE_ALLOC_LITERAL = 0,
+    TUPLE_ALLOC_INDEPENDENT_COPY,
+    TUPLE_ALLOC_PARAM_COPY,
+    TUPLE_ALLOC_FILL_COPY,
+    TUPLE_ALLOC_CAPTURE_COPY,
+    TUPLE_ALLOC_NESTED_COPY,
+    TUPLE_ALLOC_ARRAY_ELEM_COPY,
+    TUPLE_ALLOC_OTHER_COPY,
+    TUPLE_ALLOC_RETURN_BOX,
+    TUPLE_ALLOC_BOXED_STORE,
+    TUPLE_ALLOC_BOUNDARY_BOX,
+    TUPLE_ALLOC_CATEGORY_COUNT,
+};
 
 // ラムダが外側の変数を捕まえた記録。環境ブロック内のスロットと、
 // 捕まえ元の場所（外側関数のローカル、または外側ラムダの環境スロット）を結ぶ
@@ -348,19 +362,29 @@ typedef enum {
     // 実行時エラー（__rt_spell_unpack_error）になる
     ND_UNPACK_LEN,
     // タプルリテラル（step 157）。args が要素の並び、array_len が
-    // 要素数、type がタプル型。codegen が要素スロットを並べた
-    // ヒープレコードを確保して要素を格納する
+    // 要素数、type がタプル型。インライン対象なら codegen は
+    // フレーム上の一時領域へ成分を書き、そのアドレスを返す。
+    // 対象外なら従来どおりヒープレコードを確保する
     ND_TUPLE,
     // タプルの定数添え字（step 157）。left_child がタプル値、val が
     // 正規化済みの要素番号。型検査が ND_INDEX から作り替える
     // （動的添え字と範囲外はコンパイルエラー）。codegen は範囲
     // チェックなしでスロットを読む
     ND_TINDEX,
-    // タプルの束縛コピー（step 157）。ND_COPY のタプル版で、子の
-    // レコードをスロットごとに複製する（配列要素は構造複製、
-    // タプル要素は再帰複製、クラス要素は参照のまま）。type が
-    // タプル型
+    // タプルの束縛コピー（step 157）。ND_COPY のタプル版で、
+    // 「独立コピーが必要」という意味を持つ。インライン対象では
+    // フレーム上の一時領域へ成分ワードを写してそのアドレスを返し、
+    // 対象外では子のレコードをスロットごとに複製する（配列要素は
+    // 構造複製、タプル要素は再帰複製、クラス要素は参照のまま）。
+    // type がタプル型
     ND_TCOPY,
+    // インラインタプルの明示的な箱詰め（step 162）。子はタプル成分が
+    // 連続して並ぶ領域（インライン格納・一時領域・既存レコード）の
+    // アドレスを返し、このノードは成分を新しいヒープレコードへ写して
+    // そのポインタを返す。フィールド・グローバル・捕捉・戻り値・
+    // 外側タプル成分など、1ワードのポインタ格納へ逃げる境界でだけ
+    // 型検査が差し込む。val は確保分類（TUPLE_ALLOC_*）
+    ND_TBOX,
     // Dict リテラル（step 157）。args がキーと値を交互に並べた列
     // （k1, v1, k2, v2, ...）、array_len が組の数。型検査が
     // Dict の構築＋ setitem の並び＋一時スロット読みの ND_BLOCK へ
@@ -589,6 +613,12 @@ struct Node {
     // であることを検証した構築にだけ付ける。codegen は calloc の
     // 代わりにこの領域へフィールドを書き込む
     int view_off;
+    // ND_TUPLE / ND_TCOPY のときだけ使う（step 162）: インライン対象
+    // タプルの一時領域の先頭オフセット。型検査が現在の関数の
+    // フレームに成分ワード数だけ確保し、codegen はそこへ成分を書いて
+    // アドレス（rbp - temp_offset）を返す。0 は未確保で、その場合は
+    // 従来のヒープレコード経路へ落とす
+    int temp_offset;
     // ND_BLOCK のときだけ使う（step 119）: 一時キー射影で作った
     // 読み取りブロックの印。射影前のキー構築ノード（引数は
     // フィールド退避代入へ移し済み）を指す。step 108 の書き戻し・
@@ -619,7 +649,7 @@ struct Node {
     // create_node の calloc で 0 になる）
     bool no_bind_copy;
     // このノードが表す値の受け渡し種別（step 161）。ND_COPY /
-    // ND_TCOPY では TRANSFER_INDEPENDENT_COPY、本物の束縛代入では
+    // ND_TCOPY / ND_TBOX では TRANSFER_INDEPENDENT_COPY、本物の束縛代入では
     // 束縛時の判定（複製・所有移転・ビット複写）、借用アドレスや
     // 場所退避では TRANSFER_BORROW。未分類の合成ノードでは
     // TRANSFER_UNSPECIFIED のまま
@@ -840,6 +870,18 @@ enum {
     BORROW_RW = 2,
 };
 
+// インラインタプル用ローカル格納（step 162）。元の1ワードスロットは
+// 成分が連続して並ぶ拡張領域へのアドレスを持ち、拡張領域そのものは
+// フレーム内の別オフセットに置く。引数スロットは対象外で、従来どおり
+// ヒープレコードへのポインタを持つ
+typedef struct InlineLocal InlineLocal;
+struct InlineLocal {
+    int slot_offset;
+    int storage_offset;
+    Type* type;
+    InlineLocal* next;
+};
+
 struct Function {
     Function* next;
     char* name;
@@ -857,6 +899,9 @@ struct Function {
     // 後ろから取るため、ここで使った分は stack_size を伸ばして
     // おく
     int tc_temp_next;
+    // インラインタプル用ローカル格納の一覧（step 162）。本体検査の
+    // 終わりで local_types から集め、拡張領域をフレームへ確保する
+    InlineLocal* inline_locals;
     // Drop（step 101）: drop_cands は本体の検査終了時点で集めた
     // 「配列型の名前付きローカルと引数」の候補一覧。drop_vars は
     // 後段解析が汚染判定を経て確定した、関数終了時に解放する一覧

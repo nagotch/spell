@@ -2613,6 +2613,16 @@ one_io_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); pr
 # 入れ子の文字列と f-string・スライス・配列と bool の文字列化）
 one_io_test "def main() { x = 42; s = \"ab\"; print(f\"v={x}!\"); print(f\"{x + 1} and {s} and {1 < 2}\"); print(f\"{[1, 2, 3]}\"); print(f\"{{x}} {x}\"); print(f\"{ \"in\" }\"); print(f\"{f\"n{x}\"}\"); print(f'{s[0:1]}'); print(f\"\"); print(f\"end\"); return 0; }" "" "v=42!\n43 and ab and true\n1 2 3\n{x} 42\nin\nn42\na\n\nend\n"
 
+
+# step 162: 小型スカラタプルのインライン化。配列要素・ローカル・
+# 一時領域はワード列で持ち、関数境界・フィールド・グローバル・
+# 捕捉・入れ子では箱詰めへ落とす。未初期化ローカルは (0, 0)。
+one_io_test "def uninit() -> (int, int) { t: (int, int) = t; return t; } def main() { print(uninit()); return 0; }" "" "(0, 0)\n"
+one_io_test "def main() { a: [(int, int)] = [(2, 1), (1, 5), (3, 0)]; a.sort(); print(a[0]); print(a[1]); print(a[2]); v = a[1]; a[1] = (9, 9); print(v); print(a[1]); b = a; b[0] = (7, 7); print(a[0]); print(b[0]); return 0; }" "" "(1, 5)\n(2, 1)\n(3, 0)\n(2, 1)\n(9, 9)\n(1, 5)\n(7, 7)\n"
+one_io_test "def main() { a: [(int, int)] = [(0, 0); 3]; a[2] = (4, 6); print(a[0]); print(a[2]); h = Heap<(int, int)>(); h.push((5, 1)); h.push((3, 2)); h.push((4, 3)); x, y = h.pop(); print(x); print(y); print(h.pop()); return 0; }" "" "(0, 0)\n(4, 6)\n3\n2\n(4, 3)\n"
+one_io_test "def main() { a: [(int, int)] = [(1, 2), (3, 4)]; for e in a { print(e); } for p, q in a { print(p + q); } for i, e in a.enum { print(i); print(e); e = (7, 7); } print(a[0]); print(min((2, 1), (1, 9))); print(max((2, 1), (1, 9))); return 0; }" "" "(1, 2)\n(3, 4)\n3\n7\n0\n(1, 2)\n1\n(3, 4)\n(7, 7)\n(1, 9)\n(2, 1)\n"
+one_io_test "class Holder { t: (int, int); def __init__(self, t: (int, int)) { self.t = t; } } def ident(t: (int, int)) -> (int, int) { return t; } g: (int, int) = (1, 2); def main() { a: [(int, int)] = [(2, 1), (1, 5)]; h = Holder(a[0]); a[0] = (9, 9); print(h.t); g = a[1]; a[1] = (8, 8); print(g); print(ident(a[0])); d: Dict<(int, int), int> = Dict(zero_int); d[(1, 2)] = 42; print(d[(1, 2)]); e: Dict<int, (int, int)> = Dict(fn() -> (int, int) { return (0, 0); }); e[1] = a[0]; a[0] = (6, 6); print(e[1]); nested = ((1, 2), 3); print(nested[0]); x = (10, 20); cap: fn() -> (int, int) = fn() -> (int, int) { return x; }; x = (30, 40); print(cap()); print(x); return 0; }" "" "(2, 1)\n(1, 5)\n(9, 9)\n42\n(9, 9)\n(1, 2)\n(10, 20)\n(30, 40)\n"
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
