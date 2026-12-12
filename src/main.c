@@ -102,8 +102,9 @@ int main(int argc, char **argv) {
     fclose(asm_mem);
 
     // step 123: ピープホールの後段で、カンマ直後の空白除去と
-    // ラベル短縮を通す
-    char* asm_opt = asm_shorten_labels(asm_strip_comma_spaces(peephole_asm(asm_buf)));
+    // ラベル短縮を通す。step 165: 最後にインデントを付ける
+    char* asm_opt = asm_add_indent(
+        asm_shorten_labels(asm_strip_comma_spaces(peephole_asm(asm_buf))));
     if (!freopen(assembly_output_name, "w", stdout)) {
         error_plain("ファイル`%s`を開けませんでした", assembly_output_name);
     }

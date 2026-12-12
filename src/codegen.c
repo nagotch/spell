@@ -6219,6 +6219,61 @@ char* asm_shorten_labels(char* src) {
     return out;
 }
 
+// インデント復活（step 165）: 命令行とデータ定義（.zero / .byte /
+// .quad）の行頭に2スペースを付ける。ラベル定義（空白を含まず
+// `:` で終わる行）とセクション系ディレクティブ（.text / .data /
+// .bss / .global / .balign / .intel_syntax / .section 等、上記
+// データ定義以外のドット始まり行）は行頭のまま。空行と、既に
+// 字下げされている行（min/max の cmov が該当）もそのまま。
+// step 122 で字句圧縮として外した様式の復元で、生成コードの
+// 短縮で減らしたいのはバイト数ではなく行数という先輩の方針に
+// よる。行数は変わらない。ラベル短縮の後段に置くことで、前段
+// パスの行頭前提（ラベル定義・.text 等の検出）を壊さない
+char* asm_add_indent(char* src) {
+    int n = (int)strlen(src);
+    // 全行が字下げ対象でも増分は行数×2以下。行数は改行数+1以下
+    int lines = 1;
+    for (int i = 0; i < n; i++) {
+        if (src[i] == '\n') {
+            lines++;
+        }
+    }
+    char* out = malloc(n + 2 * lines + 1);
+    int o = 0;
+    const char* p = src;
+    while (*p) {
+        const char* nl = strchr(p, '\n');
+        int len = nl ? (int)(nl - p) : (int)strlen(p);
+        bool indent = len > 0 && p[0] != ' ' && p[0] != '\t';
+        if (indent && p[len - 1] == ':'
+                && !memchr(p, ' ', len) && !memchr(p, '\t', len)) {
+            indent = false;  // ラベル定義
+        }
+        if (indent && p[0] == '.') {
+            // データ定義だけ字下げし、それ以外のドット始まり
+            // （セクション系ディレクティブ）は行頭に置く
+            bool data = (len > 5 && !memcmp(p, ".zero", 5) && p[5] == ' ')
+                || (len > 5 && !memcmp(p, ".byte", 5) && p[5] == ' ')
+                || (len > 5 && !memcmp(p, ".quad", 5) && p[5] == ' ');
+            indent = data;
+        }
+        if (indent) {
+            out[o++] = ' ';
+            out[o++] = ' ';
+        }
+        memcpy(out + o, p, len);
+        o += len;
+        if (nl) {
+            out[o++] = '\n';
+            p = nl + 1;
+        } else {
+            p += len;
+        }
+    }
+    out[o] = '\0';
+    return out;
+}
+
 // ---- 関数ごとの出力 ----
 
 // 文が「必ず関数から戻る」かどうかの保守的な判定（step 133）。
