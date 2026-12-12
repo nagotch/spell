@@ -755,6 +755,10 @@ def main():
     "def main() { a = [[1], [2]]; print(a.sum(0..1)); return 0; }|範囲付きの\`sum(l..r)\`は\`\\[int\\]\`にだけ使えます"
     "def main() { a = [1, 2]; print(a.sum(1)); return 0; }|の範囲引数には\`l..r\`の形の範囲が必要ですが"
     "def main() { a = [1, 2]; print(a.sum(0, 1)); return 0; }|の引数は0個か範囲1個ですが、2個が指定されています"
+    # step 164 Luna レビュー P2: 再帰クラスを型不明で受けても、
+    # フィールド経由では子孫の [int] へ届けない（型不明値への
+    # フィールドアクセス自体がエラー）
+    "class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [Node]) { self.values = v; self.children = c; } } def unknown_mut(x) { x.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [])]); print(root.children[0].values.sum(0..2)); unknown_mut(root); return 0; }|型が分からない値にフィールド\`children\`は使えません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2689,6 +2693,18 @@ one_io_test "class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v;
 # 要素アドレスの逃避（ポインタ・rw 要素引数）と型不明の引数への
 # 逃避では、キャッシュを禁止して直接計算に倒すため古くならない
 one_io_test "def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown_mut2(x) { x[0][0] = 99; } def main() { a = [1, 2, 3]; print(a.sum(0..3)); p = &a[0]; *p = 10; print(a.sum(0..3)); b = [1, 2, 3]; print(b.sum(0..3)); setelem(b[1]); print(b.sum(0..3)); c = [1, 2, 3]; print(c.sum(0..3)); unknown_mut(c); print(c); print(c.sum(0..3)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); unknown_mut2(g); print(g[0].sum(0..2)); return 0; }" "" "6\n15\n6\n54\n6\n99 2 3\n104\n3\n101\n"
+# 入力で要素を書き換えても再構築されること（Luna レビュー P2 の
+# 実測固定）。入力対象は要素代入へ展開されるため、単独・複数対象・
+# 入れ子添字・型不明経由のいずれも要素ストアの無効化を通る。
+# 個数形は新しい配列を作るのでキャッシュは最初から無い
+one_io_test "def unknown_in(x) { >> x[0]; } def main() { a = [1, 2]; print(a.sum(0..2)); >> a[0]; print(a.sum(0..2)); >> a[1], a[0]; print(a.sum(0..2)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); >> g[0][1]; print(g[0].sum(0..2)); >> n, b[n]; print(b.sum(0..3)); unknown_in(a); print(a.sum(0..2)); return 0; }" "9\n8 7\n20\n3 10 20 30\n100\n" "3\n11\n15\n3\n21\n60\n108\n"
+# 再帰クラス（子・親ポインタで循環する形）を型不明へ渡しても、
+# 子孫の [int] のキャッシュが古くならないこと（Luna レビュー P2 の
+# 実測固定）。番兵化記述子は再帰クラスで打ち切られるが、型不明の
+# ままではフィールド・メソッド・反復・append 等が使えず、子孫の
+# 配列へ届く変更は型付きへ戻した先の要素ストアだけであり、そちらは
+# 無効化を通る
+one_io_test "class Node { values: [int]; children: [Node]; parent: Node; def __init__(self, values: [int], children: [Node]) { self.values = values; self.children = children; self.parent = self; } } def unknown_pass(x) { return x; } def unknown_stash(x) { t = (x, 1); return t[0]; } def typed_mut(n: Node) { n.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [Node([5, 6], [])])]); root.children[0].parent = root; print(root.children[0].values.sum(0..2)); print(root.children[0].children[0].values.sum(0..2)); y = unknown_pass(root); typed_mut(y); print(root.children[0].values.sum(0..2)); typed_mut(unknown_stash(root)); root.children[0].children[0].values[0] = 99; print(root.children[0].children[0].values.sum(0..2)); print(root.parent.children[0].values.sum(0..2)); return 0; }" "" "7\n11\n103\n105\n103\n"
 # キャッシュ構築・無効化・配列解放の反復で漏れないこと
 one_leak_test "def main() { s = 0; i@2000: { a = [i; 5000]; s = s + a.sum(0..5000); a[0] = 1; s = s + a.sum(0..5000); } print(s); return 0; }" "19988003000" 262144
 # 区間和・番兵化・文字列リテラルを含む生成形の NASM 変換ガード
