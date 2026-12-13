@@ -296,8 +296,9 @@ i, row @ grid.enum:
   <tr><td>分数</td><td><code>//</code></td><td>有理数を作る演算子。<code>x // y</code> は <code>frac(x) / frac(y)</code> と等価で、結果は <a href="lib/frac.html"><code>frac</code></a>。優先順位は <code>*</code> や <code>/</code> と同じ（左結合）。被演算子は <code>int</code> と <code>frac</code> だけ。<code>int / int</code> は整数除算のまま</td></tr>
   <tr><td>比較</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code></td><td>連鎖できる（<code>0 &lt; x &lt; 10</code>）。中間の値は1回だけ評価される。配列と <code>str</code> に <code>&lt;</code> 系はない</td></tr>
   <tr><td>所属</td><td><code>x in a</code> <code>x not in a</code></td><td>所属判定（下記）。<code>a.__contains__(x)</code> へ展開され、配列・<code>str</code>・<code>Dict</code> と、<code>__contains__</code> を定義したクラスに使える。優先順位は <code>==</code> と同じで、連鎖にも乗る</td></tr>
+  <tr><td>ビット</td><td><code>&amp;</code> <code>|</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> <code>~x</code></td><td><code>int</code> 同士だけ（<code>bool</code>・<code>inf</code>・クラスはエラー）。右シフトは算術シフト。シフト量が負ならエラー（定数はコンパイルエラー、実行時は実行時エラー）、64以上は左シフトが 0、右シフトが符号拡張の結果（0 か -1）になる。複合代入 <code>&amp;=</code> <code>|=</code> <code>^=</code> <code>&lt;&lt;=</code> <code>&gt;&gt;=</code> も可。優先順位は Python 準拠（下記）</td></tr>
   <tr><td>論理</td><td><code>&amp;&amp;</code> <code>||</code> <code>!</code></td><td><code>&amp;&amp;</code> と <code>||</code> は短絡評価。<code>!</code> は否定。英字形 <code>and</code> / <code>or</code> / <code>not</code> もあり、意味も優先順位も記号形と完全に同じ（混在可）</td></tr>
-  <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可。分解代入 <code>c, u, v = edge[j]</code>（Pos2 / Pos3・配列を分解）も可</td></tr>
+  <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code> <code>&amp;=</code> <code>|=</code> <code>^=</code> <code>&lt;&lt;=</code> <code>&gt;&gt;=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可。分解代入 <code>c, u, v = edge[j]</code>（Pos2 / Pos3・配列を分解）も可</td></tr>
   <tr><td>増減</td><td><code>++</code> <code>--</code></td><td>後置のみ。<code>x++</code> は <code>x += 1</code> と同じで、式の値は代入後の値</td></tr>
   <tr><td>範囲</td><td><code>..</code> <code>..=</code></td><td><code>a..b</code> は半開、<code>a..=b</code> は終端を含む。降順も可（<a href="#s10">§10</a>）</td></tr>
   <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。0引数メソッドは括弧を省略できる</td></tr>
@@ -317,6 +318,20 @@ put 0 &lt; x &lt; 10, 0 &lt; x &lt; 5, 10 &gt; x &gt; 0</pre>
   <figcaption>出力</figcaption>
 <pre>3 -4 -4 1 -1
 true false true</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>例 — ビット演算</figcaption>
+<pre>put 12 &amp; 10, 12 | 10, 12 ^ 10, 1 &lt;&lt; 10, -8 &gt;&gt; 2, ~5
+x = 1
+x &lt;&lt;= 20
+put x, x &gt;&gt; 64, -5 &gt;&gt; 64</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>8 14 6 1024 -2 -6
+1048576 0 -1</pre>
 </figure>
 
 <h3>所属判定 <code>in</code> / <code>not in</code></h3>
@@ -400,16 +415,20 @@ put a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b</pre>
 <table>
   <tr><th>順位</th><th>演算子</th></tr>
   <tr><td>1</td><td>後置: 呼び出し <code>()</code>、添字 <code>[]</code>、メンバ <code>.</code>、<code>++</code> <code>--</code></td></tr>
-  <tr><td>2</td><td>単項: <code>-</code> <code>+</code> <code>!</code> <code>&amp;</code> <code>*</code></td></tr>
+  <tr><td>2</td><td>単項: <code>-</code> <code>+</code> <code>!</code> <code>~</code> <code>&amp;</code> <code>*</code></td></tr>
   <tr><td>3</td><td><code>**</code>（右結合。ただし単項マイナスより強く結ぶため <code>-2 ** 2</code> は <code>-(2 ** 2)</code>。指数側は単項マイナスを取れる）</td></tr>
   <tr><td>4</td><td><code>*</code> <code>/</code> <code>%</code></td></tr>
   <tr><td>5</td><td><code>+</code> <code>-</code></td></tr>
-  <tr><td>6</td><td>関係: <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code>（連鎖可）</td></tr>
-  <tr><td>7</td><td>等値: <code>==</code> <code>!=</code>（連鎖可）</td></tr>
-  <tr><td>8</td><td><code>&amp;&amp;</code></td></tr>
-  <tr><td>9</td><td><code>||</code></td></tr>
-  <tr><td>10</td><td>範囲: <code>..</code> <code>..=</code></td></tr>
-  <tr><td>11</td><td>代入・複合代入・複数代入・矢印・型注釈つき代入（右結合）</td></tr>
+  <tr><td>6</td><td>シフト: <code>&lt;&lt;</code> <code>&gt;&gt;</code></td></tr>
+  <tr><td>7</td><td>ビット AND: <code>&amp;</code></td></tr>
+  <tr><td>8</td><td>ビット XOR: <code>^</code></td></tr>
+  <tr><td>9</td><td>ビット OR: <code>|</code></td></tr>
+  <tr><td>10</td><td>関係: <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code>（連鎖可）</td></tr>
+  <tr><td>11</td><td>等値: <code>==</code> <code>!=</code>（連鎖可）</td></tr>
+  <tr><td>12</td><td><code>&amp;&amp;</code></td></tr>
+  <tr><td>13</td><td><code>||</code></td></tr>
+  <tr><td>14</td><td>範囲: <code>..</code> <code>..=</code></td></tr>
+  <tr><td>15</td><td>代入・複合代入・複数代入・矢印・型注釈つき代入（右結合）</td></tr>
 </table>
 
 <h2 id="s03"><span class="no">03</span>変数・代入・スコープ</h2>

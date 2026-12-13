@@ -520,6 +520,11 @@ static const char* op_text(BinOp op) {
         case OP_NE: return "!=";
         case OP_LT: return "<";
         case OP_LE: return "<=";
+        case OP_BITAND: return "&";
+        case OP_BITOR: return "|";
+        case OP_BITXOR: return "^";
+        case OP_SHL: return "<<";
+        case OP_SHR: return ">>";
         default: return "?";
     }
 }
@@ -1300,6 +1305,31 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
     }
     if (node->op.binop == OP_IN || node->op.binop == OP_NOTIN) {
         return check_in(node, lt, rt);
+    }
+    if (node->op.binop == OP_BITAND || node->op.binop == OP_BITOR
+            || node->op.binop == OP_BITXOR || node->op.binop == OP_SHL
+            || node->op.binop == OP_SHR) {
+        // ビット演算（step 169）は int 同士だけ。bool・inf・配列・
+        // クラス（dunder 委譲もしない）・アドレスは明示エラー。
+        // 型不明・型変数は他の int 演算と同じく緩く通す
+        bool lok = lt->kind == TY_INT || lt->kind == TY_UNKNOWN || lt->kind == TY_VAR;
+        bool rok = rt->kind == TY_INT || rt->kind == TY_UNKNOWN || rt->kind == TY_VAR;
+        if (!lok || !rok) {
+            error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません（ビット演算は`int`同士だけです）", type_text(lt), type_text(rt), op_text(node->op.binop));
+            return &ty_unknown;
+        }
+        if (node->op.binop == OP_SHL || node->op.binop == OP_SHR) {
+            // 負のシフト量は、定数ならコンパイルエラー、実行時に
+            // 決まる場合は生成コードが実行時エラーにする（step 169）。
+            // 64以上はエラーにせず、左シフトは 0、右シフトは符号
+            // 拡張の結果（0 か -1）に丸める
+            long cv;
+            if (const_int_value(node->right_child, &cv) && cv < 0) {
+                error_node(node, "シフト量に負の定数は指定できません");
+                return &ty_unknown;
+            }
+        }
+        return &ty_int;
     }
     if (node->op.binop == OP_AND || node->op.binop == OP_OR) {
         // 論理演算の被演算子は真理値として解釈する（step 79）
@@ -11727,7 +11757,16 @@ static Type* check_node(Node* node) {
             if (node->op.unop == OP_ADDR) {
                 tc_read_fusion_suppress--;
             }
-            if (node->op.unop == OP_NOT) {
+            if (node->op.unop == OP_BITNOT) {
+                // ビット反転（step 169）は int だけ
+                if (operand->kind != TY_INT && operand->kind != TY_UNKNOWN
+                        && operand->kind != TY_VAR) {
+                    error_node(node, "`~`は`int`にだけ使えますが、`%s`が指定されています", type_text(operand));
+                    result = &ty_unknown;
+                } else {
+                    result = &ty_int;
+                }
+            } else if (node->op.unop == OP_NOT) {
                 // `!` の被演算子は真理値として解釈する（step 79）
                 node->left_child = boolify(node->left_child, operand);
                 result = bool_type();

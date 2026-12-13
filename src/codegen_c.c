@@ -725,6 +725,9 @@ static int emit_expr(Node* node) {
             } else if (node->op.unop == OP_NOT) {
                 int v = emit_expr(node->left_child);
                 out("_t%d = (_t%d == 0);", dst, v);
+            } else if (node->op.unop == OP_BITNOT) {
+                int v = emit_expr(node->left_child);
+                out("_t%d = ~_t%d;", dst, v);
             } else {
                 error_internal("単項演算の処理で想定外の演算子を検出しました");
             }
@@ -821,6 +824,21 @@ static int emit_expr(Node* node) {
                     break;
                 case OP_MOD:
                     out("_t%d = __spell_mod(_t%d, _t%d);", dst, l, r);
+                    break;
+                case OP_BITAND:
+                    out("_t%d = _t%d & _t%d;", dst, l, r);
+                    break;
+                case OP_BITOR:
+                    out("_t%d = _t%d | _t%d;", dst, l, r);
+                    break;
+                case OP_BITXOR:
+                    out("_t%d = _t%d ^ _t%d;", dst, l, r);
+                    break;
+                case OP_SHL:
+                    out("_t%d = __spell_shl(_t%d, _t%d);", dst, l, r);
+                    break;
+                case OP_SHR:
+                    out("_t%d = __spell_shr(_t%d, _t%d);", dst, l, r);
                     break;
                 case OP_EQ:
                     out("_t%d = (_t%d == _t%d);", dst, l, r);
@@ -1775,6 +1793,19 @@ void codegen_c(Function* prog) {
     // 結果は剰余そのものなので、C では範囲内だけを1回の比較で
     // 通し、それ以外は剰余に落として結果を一致させる。長さ 0 の
     // ときは正規化しない（アセンブリ版と同じ）
+    // シフト（step 169）: 量が負なら実行時エラー、64以上は
+    // 左シフト 0 / 右シフト符号拡張（アセンブリ版と同じ意味論。
+    // C のシフトは範囲外で未定義動作のため明示的に振り分ける）
+    printf("static inline int64_t __spell_shl(int64_t a, int64_t b) {\n");
+    printf("    if (b < 0) { fprintf(stderr, \"エラー: シフト量が負です\\n\"); exit(1); }\n");
+    printf("    if (b >= 64) return 0;\n");
+    printf("    return (int64_t)((uint64_t)a << b);\n");
+    printf("}\n");
+    printf("static inline int64_t __spell_shr(int64_t a, int64_t b) {\n");
+    printf("    if (b < 0) { fprintf(stderr, \"エラー: シフト量が負です\\n\"); exit(1); }\n");
+    printf("    if (b >= 64) return a < 0 ? -1 : 0;\n");
+    printf("    return a >> b;\n");
+    printf("}\n");
     printf("static inline int64_t __spell_idxw(int64_t base, int64_t i) {\n");
     printf("    int64_t len = ((int64_t*)(intptr_t)base)[-1];\n");
     printf("    if ((uint64_t)i >= (uint64_t)len && len != 0) {\n");

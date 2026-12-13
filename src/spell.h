@@ -85,11 +85,20 @@ typedef enum {
     // 包む）ため、コード生成には現れない
     OP_IN,
     OP_NOTIN,
+    // ビット演算（step 169）。int 同士だけに使え、クラスへの
+    // dunder 委譲はしない
+    OP_BITAND,
+    OP_BITOR,
+    OP_BITXOR,
+    OP_SHL,
+    OP_SHR,
 } BinOp;
 typedef enum {
     OP_ADDR,
     OP_DEREF,
     OP_NOT,
+    // ビット反転 `~x`（step 169）
+    OP_BITNOT,
 } UnaryOp;
 typedef union {
     BinOp binop;

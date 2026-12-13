@@ -145,6 +145,14 @@ bool const_int_value(Node* node, long* out) {
         *out = node->val;
         return true;
     }
+    if (node->kind == ND_UNARY && node->op.unop == OP_BITNOT) {
+        long v;
+        if (!const_int_value(node->left_child, &v)) {
+            return false;
+        }
+        *out = (long)~(unsigned long)v;
+        return true;
+    }
     if (node->kind == ND_BINOP) {
         long l;
         long r;
@@ -155,6 +163,21 @@ bool const_int_value(Node* node, long* out) {
             case OP_ADD: *out = (long)((unsigned long)l + (unsigned long)r); return true;
             case OP_SUB: *out = (long)((unsigned long)l - (unsigned long)r); return true;
             case OP_MUL: *out = (long)((unsigned long)l * (unsigned long)r); return true;
+            // ビット演算（step 169）も実行時と同じ意味で畳む。
+            // シフト量が負の形は定数形として扱わない（型検査が
+            // コンパイルエラーにする）。64以上は実行時と同じく
+            // 左シフトは 0、右シフトは符号拡張の結果になる
+            case OP_BITAND: *out = (long)((unsigned long)l & (unsigned long)r); return true;
+            case OP_BITOR: *out = (long)((unsigned long)l | (unsigned long)r); return true;
+            case OP_BITXOR: *out = (long)((unsigned long)l ^ (unsigned long)r); return true;
+            case OP_SHL:
+                if (r < 0) return false;
+                *out = r >= 64 ? 0 : (long)((unsigned long)l << r);
+                return true;
+            case OP_SHR:
+                if (r < 0) return false;
+                *out = r >= 64 ? (l < 0 ? -1 : 0) : (long)(l >> r);
+                return true;
             default: return false;
         }
     }
@@ -939,6 +962,13 @@ static Node* unary() {
         node->tok = op_tok;
         node->left_child = unary();
         return node;
+    } else if (consume("~")) {
+        // ビット反転（step 169）。`!` と同じく単項の前置で強く結ぶ
+        Node* node = create_node(ND_UNARY);
+        node->op.unop = OP_BITNOT;
+        node->tok = op_tok;
+        node->left_child = unary();
+        return node;
     } else if (consume("!") || consume_keyword(KW_NOT)) {
         // `not` は `!` の英字形（step 94）。意味も優先順位も `!` と
         // 完全に同じ（単項の前置で強く結ぶ。Python の `not` とは違う）
@@ -1059,8 +1089,63 @@ static Node* make_cmp_chain(Node* first, Node* pairs, int npairs) {
     return node;
 }
 
+
+// ビット演算（step 169）の優先順位は Python 準拠:
+// `<<` / `>>` > `&` > `^` > `|` で、比較より強く `+` / `-` より弱い。
+// 文頭の糖衣（`<<` 出力・`>>` 入力・`|` else・`^` continue・
+// 前置 `&` アドレス）とは位置が違うため衝突しない
+static Node* shift() {
+    Node* node = add();
+    while (true) {
+        Token* op_tok = token;
+        if (at_expr_line_break()) {
+            break;
+        }
+        if (consume("<<")) {
+            node = create_binary_operation_node(OP_SHL, node, add());
+            node->tok = op_tok;
+        } else if (consume(">>")) {
+            node = create_binary_operation_node(OP_SHR, node, add());
+            node->tok = op_tok;
+        } else {
+            break;
+        }
+    }
+    return node;
+}
+
+static Node* bitand() {
+    Node* node = shift();
+    while (!at_expr_line_break() && consume("&")) {
+        Token* op_tok = token->prev;
+        node = create_binary_operation_node(OP_BITAND, node, shift());
+        node->tok = op_tok;
+    }
+    return node;
+}
+
+static Node* bitxor() {
+    Node* node = bitand();
+    while (!at_expr_line_break() && consume("^")) {
+        Token* op_tok = token->prev;
+        node = create_binary_operation_node(OP_BITXOR, node, bitand());
+        node->tok = op_tok;
+    }
+    return node;
+}
+
+static Node* bitor() {
+    Node* node = bitxor();
+    while (!at_expr_line_break() && consume("|")) {
+        Token* op_tok = token->prev;
+        node = create_binary_operation_node(OP_BITOR, node, bitxor());
+        node->tok = op_tok;
+    }
+    return node;
+}
+
 static Node* relational() {
-    Node* first = add();
+    Node* first = bitor();
     BinOp op;
     bool swapped;
     Token* op_tok = token;
@@ -1074,7 +1159,7 @@ static Node* relational() {
         Node* pair = create_node(ND_BINOP);
         pair->op.binop = op;
         pair->tok = op_tok;
-        pair->left_child = add();
+        pair->left_child = bitor();
         pair->val = swapped ? 1 : 0;
         *tail = pair;
         tail = &pair->next;
@@ -1557,7 +1642,9 @@ static bool placeholder_ahead(int* arity_out) {
             // 代入を含むスロットは外側でラムダ化しない（右辺でする）
             if (sym_is(t, "=") || sym_is(t, "+=") || sym_is(t, "-=")
                     || sym_is(t, "*=") || sym_is(t, "**=") || sym_is(t, "/=")
-                    || sym_is(t, "//=") || sym_is(t, "%=")) {
+                    || sym_is(t, "//=") || sym_is(t, "%=")
+                    || sym_is(t, "&=") || sym_is(t, "|=") || sym_is(t, "^=")
+                    || sym_is(t, "<<=") || sym_is(t, ">>=")) {
                 return false;
             }
         }
@@ -1826,6 +1913,61 @@ static Node* assign() {
         assign_node->offset = locals->offset;
         register_any();
         assign_node->op.binop = OP_MOD;
+        assign_node->tok = node->tok;
+        assign_node->left_child = node;
+        assign_node->right_child = assign();
+        node = assign_node;
+    } else if (consume("&=")) {
+        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
+        Node* assign_node = create_node(ND_OPASSIGN);
+        register_any();
+        assign_node->offset = locals->offset;
+        register_any();
+        assign_node->op.binop = OP_BITAND;
+        assign_node->tok = node->tok;
+        assign_node->left_child = node;
+        assign_node->right_child = assign();
+        node = assign_node;
+    } else if (consume("|=")) {
+        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
+        Node* assign_node = create_node(ND_OPASSIGN);
+        register_any();
+        assign_node->offset = locals->offset;
+        register_any();
+        assign_node->op.binop = OP_BITOR;
+        assign_node->tok = node->tok;
+        assign_node->left_child = node;
+        assign_node->right_child = assign();
+        node = assign_node;
+    } else if (consume("^=")) {
+        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
+        Node* assign_node = create_node(ND_OPASSIGN);
+        register_any();
+        assign_node->offset = locals->offset;
+        register_any();
+        assign_node->op.binop = OP_BITXOR;
+        assign_node->tok = node->tok;
+        assign_node->left_child = node;
+        assign_node->right_child = assign();
+        node = assign_node;
+    } else if (consume("<<=")) {
+        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
+        Node* assign_node = create_node(ND_OPASSIGN);
+        register_any();
+        assign_node->offset = locals->offset;
+        register_any();
+        assign_node->op.binop = OP_SHL;
+        assign_node->tok = node->tok;
+        assign_node->left_child = node;
+        assign_node->right_child = assign();
+        node = assign_node;
+    } else if (consume(">>=")) {
+        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
+        Node* assign_node = create_node(ND_OPASSIGN);
+        register_any();
+        assign_node->offset = locals->offset;
+        register_any();
+        assign_node->op.binop = OP_SHR;
         assign_node->tok = node->tok;
         assign_node->left_child = node;
         assign_node->right_child = assign();

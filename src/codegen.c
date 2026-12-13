@@ -902,6 +902,9 @@ static int cg_used_index_error;
 // 分解代入の個数不一致エラーのスタブを出すかどうか（step 156）
 static int cg_used_unpack_error;
 
+// 負のシフト量エラーのスタブを出すかどうか（step 169）
+static int cg_used_shift_error;
+
 // ---- debug モードの実行時エラー位置（step 142） ----
 //
 // debug モードでは、範囲外・inf のエラー地点ごとに専用のスタブ
@@ -919,6 +922,7 @@ struct DbgSite {
     int from_prelude;
     int is_inf;
     int is_unpack;
+    int is_shift;
     DbgSite* next;
 };
 static DbgSite* cg_dbg_sites;
@@ -951,6 +955,13 @@ static int new_dbg_site(Node* node, int is_inf) {
 static int new_dbg_site_unpack(Node* node) {
     int label = new_dbg_site(node, 0);
     cg_dbg_sites_tail->is_unpack = 1;
+    return label;
+}
+
+// 負のシフト量のチェック地点（step 169）
+static int new_dbg_site_shift(Node* node) {
+    int label = new_dbg_site(node, 0);
+    cg_dbg_sites_tail->is_shift = 1;
     return label;
 }
 
@@ -1525,6 +1536,12 @@ static void gen_unary(Node* node) {
             if (!(node->type && cg_tuple_eligible(node->type))) {
                 printf("mov rax, [rax]\n");
             }
+            emit_push("rax");
+            break;
+        case OP_BITNOT:
+            gen(node->left_child);
+            emit_pop("rax");
+            printf("not rax\n");
             emit_push("rax");
             break;
         case OP_NOT:
@@ -3487,6 +3504,15 @@ static void emit_binop_operand(BinOp op, char* operand) {
         case OP_MUL:
             printf("imul rax, %s\n", operand);
             break;
+        case OP_BITAND:
+            printf("and rax, %s\n", operand);
+            break;
+        case OP_BITOR:
+            printf("or rax, %s\n", operand);
+            break;
+        case OP_BITXOR:
+            printf("xor rax, %s\n", operand);
+            break;
         case OP_EQ:
             printf("cmp rax, %s\n", operand);
             printf("sete al\n");
@@ -3561,6 +3587,54 @@ static void gen_rax_binop(Node* node) {
         printf(".Ltrue%d:\n", label);
         printf("mov rax, 1\n");
         printf(".Lend%d:\n", label);
+        return;
+    }
+    if (node->op.binop == OP_SHL || node->op.binop == OP_SHR) {
+        // シフト（step 169）: 量は rcx の下位バイト cl で渡すため、
+        // 即値・ローカル・メンバーの被演算子短絡は使わない。
+        // 意味論は Python の固定幅版: 量が負なら実行時エラー
+        // （定数は型検査がコンパイルエラーにする）、64以上なら
+        // 左シフトは 0、右シフトは符号拡張の結果（0 か -1）。
+        // x86 の量マスク（64 で割った余り）には任せない
+        bool left = node->op.binop == OP_SHL;
+        gen_rax(node->left_child);
+        Node* right = node->right_child;
+        if (right->kind == ND_NUM) {
+            if (right->val >= 64) {
+                if (left) {
+                    printf("xor eax, eax\n");
+                } else {
+                    printf("sar rax, 63\n");
+                }
+            } else if (right->val > 0) {
+                printf("%s rax, %ld\n", left ? "sal" : "sar", right->val);
+            }
+            return;
+        }
+        emit_push("rax");
+        gen_rax(right);
+        printf("mov rcx, rax\n");
+        emit_pop("rax");
+        cg_used_shift_error = 1;
+        printf("cmp rcx, 0\n");
+        if (spell_debug_mode) {
+            printf("jl __spell_dbgerr%d\n", new_dbg_site_shift(node));
+        } else {
+            printf("jl __rt_spell_shift_error\n");
+        }
+        int label_big = new_label();
+        int label_done = new_label();
+        printf("cmp rcx, 64\n");
+        printf("jae .Lshiftbig%d\n", label_big);
+        printf("%s rax, cl\n", left ? "sal" : "sar");
+        printf("jmp .Lshiftdone%d\n", label_done);
+        printf(".Lshiftbig%d:\n", label_big);
+        if (left) {
+            printf("xor eax, eax\n");
+        } else {
+            printf("sar rax, 63\n");
+        }
+        printf(".Lshiftdone%d:\n", label_done);
         return;
     }
     Node* right = node->right_child;
@@ -5334,6 +5408,36 @@ static void emit_rt_unpack_error_debug() {
     emit_rt_error_debug_body("__spell_unpack_err_msg", msg, (int)(sizeof(msg) - 1));
 }
 
+// 負のシフト量の異常終了スタブ（step 169）。添え字のスタブと
+// 同じ形: stderr へメッセージを出して終了コード 1 で終わる
+static void emit_rt_shift_error() {
+    static const char msg[] = "エラー: シフト量が負です\n";
+    printf("__rt_spell_shift_error:\n");
+    printf("and rsp, -16\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_shift_err_msg]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
+    printf("call write\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
+    printf("__spell_shift_err_msg:\n");
+    printf(".byte ");
+    for (int i = 0; msg[i]; i++) {
+        if (i) {
+            printf(", ");
+        }
+        printf("%d", (unsigned char)msg[i]);
+    }
+    printf("\n");
+}
+
+// debug モードの負シフト量エラー・スタブ（step 142 の作法で位置つき）
+static void emit_rt_shift_error_debug() {
+    static const char msg[] = "エラー: シフト量が負です";
+    printf("__rt_spell_shift_error:\n");
+    emit_rt_error_debug_body("__spell_shift_err_msg", msg, (int)(sizeof(msg) - 1));
+}
+
 // debug モードの inf エラー・スタブ（step 142）
 static void emit_rt_inf_error_debug() {
     static const char msg[] = "エラー: inf の未定義演算です（inf - inf、inf * 0 など）";
@@ -5352,7 +5456,7 @@ static void emit_dbg_sites() {
         printf("mov ebx, %d\n", s->line);
         printf("lea r12, [rip + %s]\n", s->from_prelude ? "__spell_file_prelude" : "__spell_file_user");
         printf("mov r13, %d\n", (int)strlen(file));
-        printf("jmp %s\n", s->is_inf ? "__rt_spell_inf_error" : s->is_unpack ? "__rt_spell_unpack_error" : "__rt_spell_index_error");
+        printf("jmp %s\n", s->is_inf ? "__rt_spell_inf_error" : s->is_unpack ? "__rt_spell_unpack_error" : s->is_shift ? "__rt_spell_shift_error" : "__rt_spell_index_error");
     }
     printf("__spell_dbg_open:\n");
     emit_byte_list(DBG_LOC_OPEN, (int)(sizeof(DBG_LOC_OPEN) - 1));
@@ -5551,6 +5655,7 @@ static void mark_reachable(Function* prog) {
     cg_used_inf_error = 0;
     cg_used_index_error = 0;
     cg_used_unpack_error = 0;
+    cg_used_shift_error = 0;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass) {
             continue;
@@ -6645,6 +6750,13 @@ void codegen(Function* prog) {
             emit_rt_unpack_error_debug();
         } else {
             emit_rt_unpack_error();
+        }
+    }
+    if (cg_used_shift_error) {
+        if (spell_debug_mode) {
+            emit_rt_shift_error_debug();
+        } else {
+            emit_rt_shift_error();
         }
     }
     if (spell_debug_mode && cg_dbg_sites) {

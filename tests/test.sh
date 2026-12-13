@@ -776,6 +776,13 @@ def main():
     "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { return apply(_1 + _2, 1); }|ラムダの引数は2個ですが、1個が期待されています"
     "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 10; return apply(_1 + _, 1); }|変数\`_1\`とプレースホルダが混ざっています"
     "def main() { print(_7 * 2); return 0; }|プレースホルダは\`_\`と\`_1\`から\`_6\`までです"
+    # step 169: ビット演算は int 同士だけ。bool・inf・配列と、
+    # 負のシフト量の定数はコンパイルエラー
+    "def main() { print(true & false); return 0; }|ビット演算は\`int\`同士だけです"
+    "def main() { print(INF & 1); return 0; }|ビット演算は\`int\`同士だけです"
+    "def main() { print([1] ^ 2); return 0; }|ビット演算は\`int\`同士だけです"
+    "def main() { print(~true); return 0; }|\`~\`は\`int\`にだけ使えます"
+    "def main() { print(1 << -1); return 0; }|シフト量に負の定数は指定できません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2726,6 +2733,9 @@ one_io_test "class Node { values: [int]; children: [Node]; parent: Node; def __i
 one_leak_test "def main() { s = 0; i@2000: { a = [i; 5000]; s = s + a.sum(0..5000); a[0] = 1; s = s + a.sum(0..5000); } print(s); return 0; }" "19988003000" 262144
 # 区間和・番兵化・文字列リテラルを含む生成形の NASM 変換ガード
 one_nasm_test "def unknown_mut(x) { x[0] = 99; } def main() { a = [1, 2, 3]; s = \"hi\"; print(a.sum(0..3)); unknown_mut(a); print(a.sum(0..3)); print(s); return 0; }"
+# step 169: シフト（量チェック・負シフトのエラースタブを含む形）と
+# ビット演算・プレースホルダラムダも NASM 変換で壊れないこと
+one_nasm_test "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { n = 3; print(apply(_ << n, 5) + (12 & 10) + ~0); return 0; }"
 
 # step 167: 整数リテラルの指数・桁区切り。範囲記法や e6 という
 # 変数名と衝突しないこと、0 の指数は大きくても 0 のままであること
@@ -2739,6 +2749,15 @@ one_io_test $'def apply(g: fn(int) -> int, x: int) -> int:\n    return g(x)\ndef
 one_io_test $'def make_adder(n: int) -> fn(int) -> int:\n    return _ + n\ng = make_adder(40)\n<< g(2)\ndef apply(g: fn(int) -> int, x: int) -> int:\n    return g(x)\ndef outer() -> int:\n    base = 40\n    return apply(_ + base, 2)\n<< outer()\n' "" "42\n42\n"
 one_io_test $'seg = SegTree([3, 1, 4, 1, 5], 0, _1 + _2)\n<< seg.prod(0, 5)\nact: Act<int, int> = Act(0, _1 + _2, _1 + _2)\nt = LazySegTree([3, 1, 4, 1, 5], 0, _1 + _2, act)\nt.apply(1, 4, 10)\n<< t.all_prod()\n' "" "14\n34\n"
 one_io_test $'>> _\n<< 1\nfor _ in 0..3:\n    << _\nps = [(1, 2), (3, 4)]\nfor _, b in ps:\n    << b\n_ = 5\n<< _ * 2\na, _ = 1, 2\n<< a\n' "99\n" "1\n0\n1\n2\n2\n4\n10\n1\n"
+
+# step 169: ビット演算子。優先順位は Python 準拠、複合代入、
+# シフト量64以上の丸め、文頭糖衣（<< 出力・>> 入力・|: else・
+# ^ continue・& アドレス）との干渉がないこと
+one_io_test $'<< 12 & 10\n<< 12 | 10\n<< 12 ^ 10\n<< 1 << 10\n<< 1024 >> 3\n<< -8 >> 2\n<< ~0\n<< ~5\n<< 1 + 2 << 3\n<< 1 << 2 + 1\n<< 1 | 2 & 3 ^ 4\na = 5\n<< a & 3 == 1\nx = 12\nx &= 10\n<< x\nx |= 3\n<< x\nx ^= 5\n<< x\nx <<= 2\n<< x\nx >>= 3\n<< x\nn = 64\n<< 1 << n\n<< 5 >> n\n<< -5 >> n\n<< 1 << 64\n<< -5 >> 64\ns = 0\ni @ 0..1<<4:\n    s += i\n<< s\n<< 3 << 2\n' "" "8\n14\n6\n1024\n128\n-2\n-1\n-6\n24\n8\n7\ntrue\n8\n11\n14\n56\n7\n0\n0\n-1\n0\n-1\n120\n12\n"
+one_io_test $'a = [10, 20, 30]\np = &a[1]\n<< *p\nif 1 | 0:\n    << 1\nelse:\n    << 2\n? 0:\n    << 3\n|:\n    << 4\ni = 0\nwhile i < 5:\n    i += 1\n    ? i == 3:\n        ^\n    << i\nx = 0\n>> x\n<< x >> 1\n' "42\n" "20\n1\n4\n1\n2\n4\n5\n21\n"
+one_io_test $'d = {1: 12}\nd[1] &= 10\n<< d[1]\nd[1] <<= 2\n<< d[1]\narr = [12, 7]\narr[0] |= 3\narr[1] >>= 1\n<< arr\nseg = SegTree([1, 2, 4], 0, _1 | _2)\n<< seg.prod(0, 3)\n' "" "8\n32\n15 3\n7\n"
+one_runtime_error_test $'x = 0 - 1\n<< 1 << x\n' "シフト量が負です"
+one_runtime_error_test $'x = 0 - 1\ny = 8\ny >>= x\n<< y\n' "シフト量が負です"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
