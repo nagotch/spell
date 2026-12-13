@@ -759,6 +759,15 @@ def main():
     # フィールド経由では子孫の [int] へ届けない（型不明値への
     # フィールドアクセス自体がエラー）
     "class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [Node]) { self.values = v; self.children = c; } } def unknown_mut(x) { x.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [])]); print(root.children[0].values.sum(0..2)); unknown_mut(root); return 0; }|型が分からない値にフィールド\`children\`は使えません"
+    # step 167: 整数リテラルの桁区切り・指数の誤りと溢れ
+    "def main() { print(1__000); return 0; }|整数リテラルの\`_\`は数字と数字の間にだけ書けます"
+    "def main() { print(1_); return 0; }|整数リテラルの\`_\`は数字と数字の間にだけ書けます"
+    "def main() { print(1_e6); return 0; }|整数リテラルの\`_\`は数字と数字の間にだけ書けます"
+    "def main() { print(1e_6); return 0; }|整数リテラルの指数は数字で始めてください"
+    "def main() { print(1e6_); return 0; }|整数リテラルの\`_\`は数字と数字の間にだけ書けます"
+    "def main() { print(1e-3); return 0; }|整数リテラルの指数に符号は書けません"
+    "def main() { print(1e19); return 0; }|int の範囲（最大 9223372036854775807）を超えています"
+    "def main() { print(9223372036854775808); return 0; }|int の範囲（最大 9223372036854775807）を超えています"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2709,6 +2718,10 @@ one_io_test "class Node { values: [int]; children: [Node]; parent: Node; def __i
 one_leak_test "def main() { s = 0; i@2000: { a = [i; 5000]; s = s + a.sum(0..5000); a[0] = 1; s = s + a.sum(0..5000); } print(s); return 0; }" "19988003000" 262144
 # 区間和・番兵化・文字列リテラルを含む生成形の NASM 変換ガード
 one_nasm_test "def unknown_mut(x) { x[0] = 99; } def main() { a = [1, 2, 3]; s = \"hi\"; print(a.sum(0..3)); unknown_mut(a); print(a.sum(0..3)); print(s); return 0; }"
+
+# step 167: 整数リテラルの指数・桁区切り。範囲記法や e6 という
+# 変数名と衝突しないこと、0 の指数は大きくても 0 のままであること
+one_io_test "def main() { print(1e6); print(1_000_000); print(12_3e1_0); print(1E3); print(0e999); print(9_223_372_036_854_775_807); e6 = 42; print(e6); s = 0; for i in 1..10 { s += i; } print(s); return 0; }" "" "1000000\n1000000\n1230000000000\n1000\n0\n9223372036854775807\n42\n45\n"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

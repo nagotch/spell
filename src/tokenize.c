@@ -26,6 +26,83 @@ static bool can_use_variables(char c) {
 static Token* tokenize_str_literal(char** endptr, Token* last_token_ptr);
 static Token* tokenize_fstr_literal(char** endptr, Token* last_token_ptr);
 
+// 整数リテラル（step 167）: 10進数字の並びに、桁区切りの `_` と
+// 指数部 `e<非負整数>` を書ける（`1_000_000`、`1e6`、`12_3e4_5`）。
+// `_` は数字と数字の間だけに置け、指数部の前後にも置けない。
+// 指数は 10 の冪を掛ける意味で、結果は int64 に収まらなければ
+// コンパイルエラー。`1..10` の範囲記法とは衝突しない（`.` は
+// リテラルの一部として読まない）。`e` の直後に数字も `_` も無い
+// 場合は指数部として読まず、従来どおり識別子として残す
+// （`1else` のような並置の診断を変えないため）。ただし `e-` /
+// `e+` は負・符号つき指数のつもりとみなして明示エラーにする
+static Token* tokenize_number_literal(char** endptr, Token* last_token_ptr) {
+    char* first = *endptr;
+    char* p = first;
+    unsigned long long value = 0;
+    bool overflow = false;
+    while (isdigit(*p) || *p == '_') {
+        if (*p == '_') {
+            if (!isdigit(p[1])) {
+                error_at(p - src, p - src + 1, "整数リテラルの`_`は数字と数字の間にだけ書けます");
+            }
+            p++;
+            continue;
+        }
+        unsigned int digit = (unsigned int)(*p - '0');
+        if (value > (9223372036854775807ULL - digit) / 10ULL) {
+            overflow = true;
+        } else if (!overflow) {
+            value = value * 10ULL + digit;
+        }
+        p++;
+    }
+    if ((*p == 'e' || *p == 'E') && (isdigit(p[1]) || p[1] == '_'
+            || p[1] == '-' || p[1] == '+')) {
+        char* exp_mark = p;
+        p++;
+        if (*p == '-' || *p == '+') {
+            error_at(exp_mark - src, p - src + 1, "整数リテラルの指数に符号は書けません（非負の整数だけです）");
+        }
+        if (!isdigit(*p)) {
+            error_at(exp_mark - src, p - src + 1, "整数リテラルの指数は数字で始めてください（`e`の直後に`_`は書けません）");
+        }
+        long exponent = 0;
+        while (isdigit(*p) || *p == '_') {
+            if (*p == '_') {
+                if (!isdigit(p[1])) {
+                    error_at(p - src, p - src + 1, "整数リテラルの`_`は数字と数字の間にだけ書けます");
+                }
+                p++;
+                continue;
+            }
+            // 指数が巨大でも、値が 0 の場合を除いて溢れるだけなので
+            // 途中で頭打ちにする（桁数ぶんのループを回さない）
+            if (exponent < 1000000L) {
+                exponent = exponent * 10L + (*p - '0');
+            }
+            p++;
+        }
+        if (value != 0) {
+            for (long i = 0; i < exponent; i++) {
+                if (value > 9223372036854775807ULL / 10ULL) {
+                    overflow = true;
+                    break;
+                }
+                value *= 10ULL;
+            }
+        }
+    }
+    if (overflow) {
+        error_at(first - src, p - src, "整数リテラル`%.*s`は int の範囲（最大 9223372036854775807）を超えています", (int)(p - first), first);
+    }
+    last_token_ptr = new_token(TK_NUM, last_token_ptr);
+    last_token_ptr->val = (long)value;
+    last_token_ptr->len = p - first;
+    last_token_ptr->str = first;
+    *endptr = p;
+    return last_token_ptr;
+}
+
 Token* tokenize(char* s) {
     Token first_token;
     first_token.next = NULL;
@@ -140,12 +217,7 @@ Token* tokenize(char* s) {
         }
 
         if (isdigit(**endptr)) {
-            char* prev_endptr = *endptr;
-            long num = strtol(*endptr, endptr, 10);
-            last_token_ptr = new_token(TK_NUM, last_token_ptr);
-            last_token_ptr->val = num;
-            last_token_ptr->len = *endptr - prev_endptr;
-            last_token_ptr->str = prev_endptr;
+            last_token_ptr = tokenize_number_literal(endptr, last_token_ptr);
             continue;
         }
 
