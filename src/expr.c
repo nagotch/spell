@@ -1566,7 +1566,10 @@ static void bind_multi_targets(Node* t) {
 //     ホルダ名への代入は従来どおり通常の変数の束縛
 //   - 既に束縛されている `_` / `_1` などは通常の変数として扱い、
 //     ラムダ化しない。束縛済みと未束縛が混ざる場合は曖昧なので
-//     エラーで案内する
+//     エラーで案内する。束縛済みの検出は括弧・添字・呼び出し引数・
+//     f-string 補間の中（ネストした式）も対象にする。外側がラムダ化
+//     されると内側の同名は引数に覆われ、束縛済み変数への参照に
+//     ならないため（Luna レビュー P2、step 168 追随）
 //   - メンバー名（`a._1`）はプレースホルダではない
 //   - 矢印ラムダ・fn ラムダで始まるスロットは通常のラムダとして読む
 static int placeholder_index(Token* t) {
@@ -1586,6 +1589,109 @@ static bool placeholder_like_invalid(Token* t) {
     return t && t->kind == TK_IDENT && t->len == 2 && t->str[0] == '_'
         && t->str[1] >= '0' && t->str[1] <= '9'
         && placeholder_index(t) == 0;
+}
+
+// f-string 補間の式部 [es, q) の中に、束縛済みのプレースホルダ名
+// （`_` / `_1` .. `_6`）への参照があるかを探す。見つかれば out に
+// その位置を指す偽トークンを入れて真を返す。文字列リテラルと
+// 入れ子の f-string のリテラル部、メンバー名（`a._1`）は対象外
+static bool fstr_bound_placeholder(Token* ftok, Token* out);
+
+static bool fstr_expr_bound_placeholder(char* es, char* q, Token* out) {
+    char* p = es;
+    while (p < q) {
+        if (fstr_at_literal(p, es)) {
+            char* np = fstr_skip_literal(p);
+            if (p[0] == 'f' && (p[1] == '"' || p[1] == '\'')) {
+                Token nested = {};
+                nested.kind = TK_FSTR;
+                nested.str = p;
+                nested.len = np - p;
+                if (fstr_bound_placeholder(&nested, out)) {
+                    return true;
+                }
+            }
+            p = np;
+            continue;
+        }
+        if ('0' <= *p && *p <= '9') {
+            // 数値リテラルの中の `_1`（桁区切り）を識別子と誤認しない
+            while (p < q && (('a' <= *p && *p <= 'z') || ('A' <= *p && *p <= 'Z')
+                    || ('0' <= *p && *p <= '9') || *p == '_')) {
+                p++;
+            }
+            continue;
+        }
+        if (('a' <= *p && *p <= 'z') || ('A' <= *p && *p <= 'Z') || *p == '_') {
+            char* start = p;
+            while (p < q && (('a' <= *p && *p <= 'z') || ('A' <= *p && *p <= 'Z')
+                    || ('0' <= *p && *p <= '9') || *p == '_')) {
+                p++;
+            }
+            int len = p - start;
+            bool placeholder = (len == 1 && start[0] == '_')
+                || (len == 2 && start[0] == '_' && '1' <= start[1] && start[1] <= '6');
+            if (placeholder) {
+                char* prev = start;
+                while (prev > es && (prev[-1] == ' ' || prev[-1] == '\t')) {
+                    prev--;
+                }
+                bool member = prev > es && prev[-1] == '.'
+                    && !(prev - 1 > es && prev[-2] == '.');
+                if (!member) {
+                    Token fake = {};
+                    fake.kind = TK_IDENT;
+                    fake.str = start;
+                    fake.len = len;
+                    if (ident_is_bound(&fake)) {
+                        *out = fake;
+                        return true;
+                    }
+                }
+            }
+            continue;
+        }
+        p++;
+    }
+    return false;
+}
+
+static bool fstr_bound_placeholder(Token* ftok, Token* out) {
+    char* raw = ftok->str;
+    char* inner = raw + 2;
+    char* inner_end = raw + ftok->len - 1;
+    char* p = inner;
+    while (p < inner_end) {
+        if ((p[0] == '{' || p[0] == '}') && p + 1 < inner_end && p[1] == p[0]) {
+            p += 2;
+            continue;
+        }
+        if (p[0] == '\\') {
+            p += 2;
+            continue;
+        }
+        if (p[0] == '{') {
+            char* es = p + 1;
+            char* q = es;
+            while (true) {
+                if (fstr_at_literal(q, es)) {
+                    q = fstr_skip_literal(q);
+                    continue;
+                }
+                if (*q == '}') {
+                    break;
+                }
+                q++;
+            }
+            if (fstr_expr_bound_placeholder(es, q, out)) {
+                return true;
+            }
+            p = q + 1;
+            continue;
+        }
+        p++;
+    }
+    return false;
 }
 
 static bool token_ends_value(Token* t) {
@@ -1621,6 +1727,7 @@ static bool placeholder_ahead(int* arity_out) {
     int max_index = 0;
     bool saw = false;
     Token* bound_tok = NULL;
+    Token bound_fake = {};
     Token* invalid_tok = NULL;
     Token* prev = NULL;
     for (Token* t = token; t && t->kind != TK_EOF; t = t->next) {
@@ -1655,20 +1762,30 @@ static bool placeholder_ahead(int* arity_out) {
                 break;
             }
             depth--;
-        } else if (depth == 0 && !sym_is(prev, ".")) {
+        } else if (!sym_is(prev, ".")) {
+            // 未束縛プレースホルダによるラムダ化は最上位だけが引き
+            // 起こすが、束縛済み名との混在はネストした式の中でも
+            // 検出する（外側がラムダ化されると内側の同名は引数に
+            // 覆われてしまうため）。範囲外番号（`_7` 等）の診断は
+            // 従来どおり最上位だけ（内包表記のループ変数など、
+            // 内側で束縛される名前を誤認しないため）
+            if (t->kind == TK_FSTR && !bound_tok
+                    && fstr_bound_placeholder(t, &bound_fake)) {
+                bound_tok = &bound_fake;
+            }
             int index = placeholder_index(t);
             if (index > 0) {
                 if (ident_is_bound(t)) {
                     if (!bound_tok) {
                         bound_tok = t;
                     }
-                } else {
+                } else if (depth == 0) {
                     saw = true;
                     if (index > max_index) {
                         max_index = index;
                     }
                 }
-            } else if (placeholder_like_invalid(t) && !ident_is_bound(t)) {
+            } else if (depth == 0 && placeholder_like_invalid(t) && !ident_is_bound(t)) {
                 if (!invalid_tok) {
                     invalid_tok = t;
                 }

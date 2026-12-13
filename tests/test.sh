@@ -775,6 +775,12 @@ def main():
     "def main() { f = _ * 2; return f(21); }|ラムダの引数の型が分かりません"
     "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { return apply(_1 + _2, 1); }|ラムダの引数は2個ですが、1個が期待されています"
     "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 10; return apply(_1 + _, 1); }|変数\`_1\`とプレースホルダが混ざっています"
+    # step 168 Luna レビュー P2: ネストした式（添字・呼び出し引数・
+    # f-string 補間）の中の束縛済み名も混在として検出する。外側が
+    # ラムダ化されると内側の同名は引数に覆われてしまうため
+    "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 10; xs = [100, 200]; return apply(xs[_1] + _, 1); }|変数\`_1\`とプレースホルダが混ざっています"
+    "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def ident(x: int) -> int { return x; } def main() { _1 = 10; return apply(_ + ident(_1), 1); }|変数\`_1\`とプレースホルダが混ざっています"
+    "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 100; return apply(f\"{_1}\".len + _, 1); }|変数\`_1\`とプレースホルダが混ざっています"
     "def main() { print(_7 * 2); return 0; }|プレースホルダは\`_\`と\`_1\`から\`_6\`までです"
     # step 169: ビット演算は int 同士だけ。bool・inf・配列と、
     # 負のシフト量の定数はコンパイルエラー
@@ -783,6 +789,12 @@ def main():
     "def main() { print([1] ^ 2); return 0; }|ビット演算は\`int\`同士だけです"
     "def main() { print(~true); return 0; }|\`~\`は\`int\`にだけ使えます"
     "def main() { print(1 << -1); return 0; }|シフト量に負の定数は指定できません"
+    # step 169 Luna レビュー P2: 定数畳み込みの変形（減算・~・
+    # 複合代入）でも負の定数シフト量はコンパイルエラー
+    "def main() { print(1 << (2 - 3)); return 0; }|シフト量に負の定数は指定できません"
+    "def main() { print(1 << ~0); return 0; }|シフト量に負の定数は指定できません"
+    "def main() { x = 8; x <<= -1; print(x); return 0; }|シフト量に負の定数は指定できません"
+    "def main() { x = 8; x >>= ~2; print(x); return 0; }|シフト量に負の定数は指定できません"
 )
 
 cc -c -o funcs.o funcs.c

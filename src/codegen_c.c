@@ -1795,7 +1795,10 @@ void codegen_c(Function* prog) {
     // ときは正規化しない（アセンブリ版と同じ）
     // シフト（step 169）: 量が負なら実行時エラー、64以上は
     // 左シフト 0 / 右シフト符号拡張（アセンブリ版と同じ意味論。
-    // C のシフトは範囲外で未定義動作のため明示的に振り分ける）
+    // C のシフトは範囲外で未定義動作のため明示的に振り分ける。
+    // 負数の右シフトは C では実装定義なので、正の値のシフトだけで
+    // 算術シフトを組み立てる: a < 0 のとき -1 - ((-(a + 1)) >> b)
+    // （Luna レビュー P3、step 169 追随）
     printf("static inline int64_t __spell_shl(int64_t a, int64_t b) {\n");
     printf("    if (b < 0) { fprintf(stderr, \"エラー: シフト量が負です\\n\"); exit(1); }\n");
     printf("    if (b >= 64) return 0;\n");
@@ -1804,7 +1807,7 @@ void codegen_c(Function* prog) {
     printf("static inline int64_t __spell_shr(int64_t a, int64_t b) {\n");
     printf("    if (b < 0) { fprintf(stderr, \"エラー: シフト量が負です\\n\"); exit(1); }\n");
     printf("    if (b >= 64) return a < 0 ? -1 : 0;\n");
-    printf("    return a >> b;\n");
+    printf("    return a >= 0 ? a >> b : -1 - ((-(a + 1)) >> b);\n");
     printf("}\n");
     printf("static inline int64_t __spell_idxw(int64_t base, int64_t i) {\n");
     printf("    int64_t len = ((int64_t*)(intptr_t)base)[-1];\n");
