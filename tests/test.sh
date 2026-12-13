@@ -734,7 +734,9 @@ def main():
     "def main() { a = [1, 2]; for x, y in a { print(x); } return 0; }|型\`int\`の要素は分解できません"
     "def main() { ps = [(1, 2)]; for a, b, c in ps { print(a); } return 0; }|は2個の要素を持ちますが、3個の代入先へは分解できません"
     "def main() { a = [1, 2]; e = a.enum; return 0; }|ループ頭と内包表記でのみ使えます"
-    "def main() { ps = [(1, 2)]; for _, b in ps { print(_); } return 0; }|変数\`_\`は定義されていません"
+    # step 168: 分解の破棄 `_` は変数を作らないため、本体の `_` は
+    # プレースホルダとして読まれる（型が決まらないので案内エラー）
+    "def main() { ps = [(1, 2)]; for _, b in ps { print(_); } return 0; }|ラムダの引数の型が分かりません"
     "def main() { a = [1, 2]; xs = [(i = 9) for i, x in a.enum]; return 0; }|内包表記の中ではループ変数\`i\`へ代入できません"
     # step 160: 書き戻し先の無い反復での葉への代入は、単独ループ
     # 変数と同じくコンパイルエラー（`.enum` の添字の葉は除く）
@@ -768,6 +770,12 @@ def main():
     "def main() { print(1e-3); return 0; }|整数リテラルの指数に符号は書けません"
     "def main() { print(1e19); return 0; }|int の範囲（最大 9223372036854775807）を超えています"
     "def main() { print(9223372036854775808); return 0; }|int の範囲（最大 9223372036854775807）を超えています"
+    # step 168: プレースホルダラムダの誤り。型が決まらない位置、
+    # 引数の個数違い、束縛済み変数との混在、範囲外の番号
+    "def main() { f = _ * 2; return f(21); }|ラムダの引数の型が分かりません"
+    "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { return apply(_1 + _2, 1); }|ラムダの引数は2個ですが、1個が期待されています"
+    "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 10; return apply(_1 + _, 1); }|変数\`_1\`とプレースホルダが混ざっています"
+    "def main() { print(_7 * 2); return 0; }|プレースホルダは\`_\`と\`_1\`から\`_6\`までです"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2722,6 +2730,15 @@ one_nasm_test "def unknown_mut(x) { x[0] = 99; } def main() { a = [1, 2, 3]; s =
 # step 167: 整数リテラルの指数・桁区切り。範囲記法や e6 という
 # 変数名と衝突しないこと、0 の指数は大きくても 0 のままであること
 one_io_test "def main() { print(1e6); print(1_000_000); print(12_3e1_0); print(1E3); print(0e999); print(9_223_372_036_854_775_807); e6 = 42; print(e6); s = 0; for i in 1..10 { s += i; } print(s); return 0; }" "" "1000000\n1000000\n1230000000000\n1000\n0\n9223372036854775807\n42\n45\n"
+
+# step 168: プレースホルダラムダ。引数位置・注釈つき束縛・return・
+# リテラル要素で期待型から引数型が決まること、捕捉、SegTree /
+# LazySegTree への直接渡し、既存の `_`（単独代入の変数・分解の
+# 破棄・入力の破棄先・ループ変数）を壊さないこと
+one_io_test $'def apply(g: fn(int) -> int, x: int) -> int:\n    return g(x)\ndef apply2(g: fn(int, int) -> int, x: int, y: int) -> int:\n    return g(x, y)\n<< apply(_ * 2, 21)\n<< apply2(_1 + _2, 30, 12)\n<< apply2(_2 - _1, 30, 12)\n<< apply2(_ + _2, 30, 12)\n<< apply(_ * _ + 1, 6)\nf: fn(int) -> int = _ + 1\n<< f(41)\nfs: [fn(int) -> int] = [_ * 2, _ + 3]\n<< fs[0](10) fs[1](10)\npair: (fn(int) -> int, int) = (_ + 1, 9)\n<< pair[0](41) pair[1]\nxs = [10, 20, 30]\n<< apply2(xs[_1] + _2, 1, 2)\n' "" "42\n42\n-18\n42\n37\n42\n20 13\n42 9\n22\n"
+one_io_test $'def make_adder(n: int) -> fn(int) -> int:\n    return _ + n\ng = make_adder(40)\n<< g(2)\ndef apply(g: fn(int) -> int, x: int) -> int:\n    return g(x)\ndef outer() -> int:\n    base = 40\n    return apply(_ + base, 2)\n<< outer()\n' "" "42\n42\n"
+one_io_test $'seg = SegTree([3, 1, 4, 1, 5], 0, _1 + _2)\n<< seg.prod(0, 5)\nact: Act<int, int> = Act(0, _1 + _2, _1 + _2)\nt = LazySegTree([3, 1, 4, 1, 5], 0, _1 + _2, act)\nt.apply(1, 4, 10)\n<< t.all_prod()\n' "" "14\n34\n"
+one_io_test $'>> _\n<< 1\nfor _ in 0..3:\n    << _\nps = [(1, 2), (3, 4)]\nfor _, b in ps:\n    << b\n_ = 5\n<< _ * 2\na, _ = 1, 2\n<< a\n' "99\n" "1\n0\n1\n2\n2\n4\n10\n1\n"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

@@ -46,6 +46,7 @@ extern bool suppress_anno;
 
 // parse.c（ラムダ）
 Node* parse_lambda(bool arrow, Token* kw);
+Node* parse_placeholder_lambda(int arity, Token* first);
 bool lambda_arrow_ahead();
 bool ident_is_value_call(Token* tok);
 bool ident_is_bound(Token* tok);

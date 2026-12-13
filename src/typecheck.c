@@ -4315,10 +4315,23 @@ static Type* check_lambda(Node* node, Type* expected) {
                 error_node(node, "ラムダの引数の型は`%s`ですが、`%s`が期待されています", type_text(fn->param_types[i]), type_text(et));
             }
             if (!fn->param_types[i]) {
-                fn->param_types[i] = et;
+                // 型変数の期待型は unknown として受ける（step 168）。
+                // 本体は型不明の値への演算として検査され、結果の型
+                // （_1 + _2 なら int）が呼び出し側の型変数解決への
+                // 手がかりになる。T のまま固定すると、解決済みの
+                // fn(int, int) -> int と fn(T, T) -> int が一致せず
+                // オーバーロード解決に落ちる
+                fn->param_types[i] = et->kind == TY_VAR ? &ty_unknown : et;
             }
         }
-        if (!fn->return_type && expected->func_ret && expected->func_ret->kind != TY_UNKNOWN) {
+        // 期待型の戻り値が型変数（ジェネリックな引数型 fn(T, T) -> T
+        // など）の場合は戻り型を先に固定しない。本体の推論結果
+        // （_1 + _2 なら int）をラムダの型とし、呼び出し側の型変数
+        // 解決で T = int と決まる。固定すると本体の int が
+        // 「戻り値は T ですが int」と誤って弾かれる（step 168:
+        // SegTree へプレースホルダラムダを直接渡す形）
+        if (!fn->return_type && expected->func_ret && expected->func_ret->kind != TY_UNKNOWN
+                && expected->func_ret->kind != TY_VAR) {
             fn->return_type = expected->func_ret;
         }
     }

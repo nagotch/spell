@@ -2456,20 +2456,85 @@ bool lambda_arrow_ahead() {
 
 // ラムダ式を解析する。arrow なら矢印形（x -> 式）、でなければ fn 完全形。
 // 生成した関数は pending_lambdas へ積み、program() がチェーンへ足す
-Node* parse_lambda(bool arrow, Token* kw) {
+// ラムダ解析の枠（外側スコープの退避と復元）。通常のラムダと
+// プレースホルダラムダ（step 168）で共有する
+typedef struct LambdaFrame LambdaFrame;
+struct LambdaFrame {
+    LambdaParse* lp;
+    LVar* saved_locals;
+    bool saved_top;
+    int saved_hw;
+    ScopeMark* saved_marks;
+};
+
+static void lambda_frame_begin(LambdaFrame* frame) {
     LambdaParse* lp = calloc(1, sizeof(LambdaParse));
     lp->outer_locals = locals;
     lp->outer = lambda_stack;
     lambda_stack = lp;
-    LVar* saved_locals = locals;
-    bool saved_top = is_top_level;
+    frame->lp = lp;
+    frame->saved_locals = locals;
+    frame->saved_top = is_top_level;
     is_top_level = false;
     locals = NULL;
     // スコープの状態もラムダ専用に切り替える（step 102）
-    int saved_hw = locals_hw;
-    ScopeMark* saved_marks = scope_marks;
+    frame->saved_hw = locals_hw;
+    frame->saved_marks = scope_marks;
     scope_marks = NULL;
     locals_hw = 0;
+}
+
+static Node* lambda_frame_finish(LambdaFrame* frame, Node* body, int nparams,
+        Type** param_types, int* param_borrow, Type* return_type, Token* kw) {
+    LambdaParse* lp = frame->lp;
+    Function* func = calloc(1, sizeof(Function));
+    char* name = malloc(32);
+    snprintf(name, 32, "__lambda_%d", lambda_counter++);
+    func->name = name;
+    func->len = (int)strlen(name);
+    func->from_prelude = spell_loading_prelude;
+    func->body = body;
+    func->nparams = nparams;
+    func->return_type = return_type;
+    if (param_types) {
+        memcpy(func->param_types, param_types, sizeof(func->param_types));
+    }
+    if (param_borrow) {
+        memcpy(func->param_borrow, param_borrow, sizeof(func->param_borrow));
+    }
+    func->is_lambda = true;
+    func->captures = lp->captures;
+    lp->func = func;
+    // 環境ポインタの退避スロットは、ローカルの後ろに1つ取る。
+    // フレーム使用量はスコープで外れた変数も含めた最大値から求める
+    func->env_offset = locals_hw > 0 ? locals_hw : layout_frame_slot_offset(1);
+    func->stack_size = layout_align_frame_bytes(func->env_offset);
+    func->next = pending_lambdas;
+    pending_lambdas = func;
+
+    lambda_stack = lp->outer;
+    locals = frame->saved_locals;
+    is_top_level = frame->saved_top;
+    while (scope_marks) {
+        ScopeMark* m = scope_marks;
+        scope_marks = m->next;
+        free(m);
+    }
+    scope_marks = frame->saved_marks;
+    locals_hw = frame->saved_hw;
+
+    Node* node = create_node(ND_LAMBDA);
+    node->func = func;
+    node->name = func->name;
+    node->len = func->len;
+    node->captures = lp->captures;
+    node->tok = kw;
+    return node;
+}
+
+Node* parse_lambda(bool arrow, Token* kw) {
+    LambdaFrame frame;
+    lambda_frame_begin(&frame);
 
     Type* param_types[6] = {};
     int param_borrow[6] = {};
@@ -2525,45 +2590,44 @@ Node* parse_lambda(bool arrow, Token* kw) {
         body = parse_stmt_list();
     }
 
-    Function* func = calloc(1, sizeof(Function));
-    char* name = malloc(32);
-    snprintf(name, 32, "__lambda_%d", lambda_counter++);
-    func->name = name;
-    func->len = (int)strlen(name);
-    func->from_prelude = spell_loading_prelude;
-    func->body = body;
-    func->nparams = nparams;
-    func->return_type = return_type;
-    memcpy(func->param_types, param_types, sizeof(param_types));
-    memcpy(func->param_borrow, param_borrow, sizeof(param_borrow));
-    func->is_lambda = true;
-    func->captures = lp->captures;
-    lp->func = func;
-    // 環境ポインタの退避スロットは、ローカルの後ろに1つ取る。
-    // フレーム使用量はスコープで外れた変数も含めた最大値から求める
-    func->env_offset = locals_hw > 0 ? locals_hw : layout_frame_slot_offset(1);
-    func->stack_size = layout_align_frame_bytes(func->env_offset);
-    func->next = pending_lambdas;
-    pending_lambdas = func;
+    return lambda_frame_finish(&frame, body, nparams, param_types,
+            param_borrow, return_type, kw);
+}
 
-    lambda_stack = lp->outer;
-    locals = saved_locals;
-    is_top_level = saved_top;
-    while (scope_marks) {
-        ScopeMark* m = scope_marks;
-        scope_marks = m->next;
-        free(m);
+// プレースホルダラムダ（step 168）: `_ * 2` や `_1 + _2` のような、
+// プレースホルダを含む式全体をラムダにする。引数は `_1` .. `_arity`
+// で、`_` は `_1` の別名（同じスロットを指す）。引数の型は通常の
+// 矢印ラムダと同じく期待型から決まる。式の読み取りは通常の expr()
+// で、プレースホルダ名は引数として束縛済みのため、内側のスロット
+// では再度ラムダ化されない。外側の変数は通常のラムダと同じく
+// 値コピーで捕捉される
+Node* parse_placeholder_lambda(int arity, Token* first) {
+    static char* names[6] = {"_1", "_2", "_3", "_4", "_5", "_6"};
+    LambdaFrame frame;
+    lambda_frame_begin(&frame);
+    int first_offset = 0;
+    for (int i = 0; i < arity; i++) {
+        Token param = {};
+        param.kind = TK_IDENT;
+        param.str = names[i];
+        param.len = 2;
+        LVar* var = register_lvar(&param);
+        if (i == 0) {
+            first_offset = var->offset;
+        }
     }
-    scope_marks = saved_marks;
-    locals_hw = saved_hw;
-
-    Node* node = create_node(ND_LAMBDA);
-    node->func = func;
-    node->name = func->name;
-    node->len = func->len;
-    node->captures = lp->captures;
-    node->tok = kw;
-    return node;
+    // `_` は第1引数の別名。新しいスロットは取らず、同じオフセットを
+    // 指す名前だけを locals の先頭へ足す
+    LVar* alias = calloc(1, sizeof(LVar));
+    alias->name = "_";
+    alias->len = 1;
+    alias->offset = first_offset;
+    alias->next = locals;
+    locals = alias;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = first;
+    ret->left_child = expr();
+    return lambda_frame_finish(&frame, ret, arity, NULL, NULL, NULL, first);
 }
 
 static Class* register_class(char* name, int len) {

@@ -10,6 +10,10 @@ static void expect_type_end();
 // 「(引数, ...)」の中身を読む。開き括弧は消費済み。引数なしなら NULL
 static bool suppress_multi = false;
 
+// 入力対象（`>> _`）の解析中は真。対象の `_` は破棄先の変数で
+// あってプレースホルダではないため、ラムダ化を止める（step 168）
+static bool suppress_placeholder = false;
+
 // for の頭の式（反復対象・回数）と if / while の条件を読んでいる
 // 間は真。その位置では式の直後の `:` が suite の区切りと競合する
 // ため、型注釈の `:` は「型 = 」と続く場合だけ注釈として扱う
@@ -102,9 +106,12 @@ static Node* parse_print_args(Node* node) {
 // 単独形の `>>` と同じ（識別子・添字・メンバー）で、束縛まで行う
 Node* parse_input_target() {
     bool saved = suppress_multi;
+    bool saved_placeholder = suppress_placeholder;
     suppress_multi = true;
+    suppress_placeholder = true;
     Node* target = bind_target_node(expr());
     suppress_multi = saved;
+    suppress_placeholder = saved_placeholder;
     return target;
 }
 
@@ -1457,7 +1464,153 @@ static void bind_multi_targets(Node* t) {
     }
 }
 
+
+// プレースホルダラムダ（step 168）の先読み。現在のスロット（引数・
+// 代入の右辺・return の値・リテラルの要素など、assign() が読む式
+// ひとつ分）の最上位に、未束縛の `_` / `_1` .. `_6` が現れるかを
+// トークン列だけで判定する。現れれば式全体がラムダになり、引数の
+// 個数は現れた最大の番号（`_` は1）になる。
+// 取り込み範囲の規則:
+//   - 括弧・角括弧・波括弧の中は別のスロットとして扱い、その中の
+//     プレースホルダは外側のラムダ化を引き起こさない（内側の
+//     スロットでそれぞれラムダ化される）。ただし外側がラムダ化
+//     される場合は、内側の同名は引数として束縛済みなので、
+//     `a[_1] + _2` のように内側でも引数を参照できる
+//   - 代入を含むスロット（`x = _ * 2`）は外側ではラムダ化せず、
+//     右辺のスロットでラムダ化する。`_ = 5` のようなプレース
+//     ホルダ名への代入は従来どおり通常の変数の束縛
+//   - 既に束縛されている `_` / `_1` などは通常の変数として扱い、
+//     ラムダ化しない。束縛済みと未束縛が混ざる場合は曖昧なので
+//     エラーで案内する
+//   - メンバー名（`a._1`）はプレースホルダではない
+//   - 矢印ラムダ・fn ラムダで始まるスロットは通常のラムダとして読む
+static int placeholder_index(Token* t) {
+    if (!t || t->kind != TK_IDENT || t->len < 1 || t->len > 2 || t->str[0] != '_') {
+        return 0;
+    }
+    if (t->len == 1) {
+        return 1;
+    }
+    if (t->str[1] >= '1' && t->str[1] <= '6') {
+        return t->str[1] - '0';
+    }
+    return 0;
+}
+
+static bool placeholder_like_invalid(Token* t) {
+    return t && t->kind == TK_IDENT && t->len == 2 && t->str[0] == '_'
+        && t->str[1] >= '0' && t->str[1] <= '9'
+        && placeholder_index(t) == 0;
+}
+
+static bool token_ends_value(Token* t) {
+    if (!t) {
+        return false;
+    }
+    if (t->kind == TK_IDENT || t->kind == TK_NUM || t->kind == TK_STR) {
+        return true;
+    }
+    return sym_is(t, ")") || sym_is(t, "]") || sym_is(t, "}");
+}
+
+static bool placeholder_ahead(int* arity_out) {
+    if (suppress_placeholder) {
+        return false;
+    }
+    if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
+        return false;
+    }
+    if (lambda_arrow_ahead()
+            && (token->kind != TK_IDENT || !ident_is_bound(token))) {
+        return false;
+    }
+    // 複数代入の対象リスト先頭の破棄 `_, y = ...` と、型注釈つき
+    // 束縛の対象 `_: int = ...` はプレースホルダではない。引数や
+    // リテラル要素のスロット（suppress_multi）では `_,` は
+    // プレースホルダ単独の引数としてラムダ化する
+    if (!suppress_multi && placeholder_index(token) > 0 && token->next
+            && (sym_is(token->next, ",") || sym_is(token->next, ":"))) {
+        return false;
+    }
+    int depth = 0;
+    int max_index = 0;
+    bool saw = false;
+    Token* bound_tok = NULL;
+    Token* invalid_tok = NULL;
+    Token* prev = NULL;
+    for (Token* t = token; t && t->kind != TK_EOF; t = t->next) {
+        if (depth == 0) {
+            // 文の終わり（改行）でスロットは終わる。演算子の後など
+            // 式が未完の位置では改行をまたいで続く
+            if (prev && t->line > prev->line && token_ends_value(prev)) {
+                break;
+            }
+            if (sym_is(t, ",") || sym_is(t, ")") || sym_is(t, "]")
+                    || sym_is(t, "}") || sym_is(t, ";") || sym_is(t, ":")) {
+                break;
+            }
+            if (t->kind == TK_KEYWORD
+                    && (t->keyword == KW_FOR || t->keyword == KW_IF
+                        || t->keyword == KW_ELSE || t->keyword == KW_ELIF)) {
+                break;
+            }
+            // 代入を含むスロットは外側でラムダ化しない（右辺でする）
+            if (sym_is(t, "=") || sym_is(t, "+=") || sym_is(t, "-=")
+                    || sym_is(t, "*=") || sym_is(t, "**=") || sym_is(t, "/=")
+                    || sym_is(t, "//=") || sym_is(t, "%=")) {
+                return false;
+            }
+        }
+        if (sym_is(t, "(") || sym_is(t, "[") || sym_is(t, "{")) {
+            depth++;
+        } else if (sym_is(t, ")") || sym_is(t, "]") || sym_is(t, "}")) {
+            if (depth == 0) {
+                break;
+            }
+            depth--;
+        } else if (depth == 0 && !sym_is(prev, ".")) {
+            int index = placeholder_index(t);
+            if (index > 0) {
+                if (ident_is_bound(t)) {
+                    if (!bound_tok) {
+                        bound_tok = t;
+                    }
+                } else {
+                    saw = true;
+                    if (index > max_index) {
+                        max_index = index;
+                    }
+                }
+            } else if (placeholder_like_invalid(t) && !ident_is_bound(t)) {
+                if (!invalid_tok) {
+                    invalid_tok = t;
+                }
+            }
+        }
+        prev = t;
+    }
+    if (invalid_tok && (saw || !bound_tok)) {
+        error_at(token_start(invalid_tok), token_end(invalid_tok),
+                "プレースホルダは`_`と`_1`から`_6`までです（`%.*s`は使えません）",
+                invalid_tok->len, invalid_tok->str);
+    }
+    if (!saw) {
+        return false;
+    }
+    if (bound_tok) {
+        error_at(token_start(bound_tok), token_end(bound_tok),
+                "変数`%.*s`とプレースホルダが混ざっています（プレースホルダラムダの中では`_` / `_1` .. `_6`は引数を指すため、同名の変数は名前を変えてください）",
+                bound_tok->len, bound_tok->str);
+    }
+    *arity_out = max_index;
+    return true;
+}
+
 static Node* assign() {
+    int placeholder_arity = 0;
+    if (placeholder_ahead(&placeholder_arity)) {
+        return parse_placeholder_lambda(placeholder_arity, token);
+    }
     if (lambda_arrow_ahead()) {
         // `(x, y) -> 式` は形でラムダと区別できるので常に従来どおり。
         // 裸の識別子 `x -> 式` は、x が現在のスコープで束縛済みなら
