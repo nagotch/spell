@@ -2981,6 +2981,35 @@ one_io_test $'def show_nested(p) {\n    q: (int, int) = p[0];\n    s: str = p[1]
 one_leak_test $'def rec_local(n: int) {\n    if (n > 0) {\n        x = rec_local(n - 1);\n        return x;\n    }\n    return (7, 8);\n}\ndef rec_temp(n: int) {\n    if (n > 0) {\n        return (rec_temp(n - 1)[0] + 1, 8);\n    }\n    return (7, 8);\n}\ndef mut_a(n: int) {\n    if (n > 0) {\n        x = mut_b(n - 1);\n        return x;\n    }\n    return (7, 8);\n}\ndef mut_b(n: int) {\n    y = mut_a(n);\n    return y;\n}\ndef main() {\n    s = 0;\n    for i in 0..100000 {\n        r1 = rec_local(8);\n        r2 = rec_temp(4);\n        r3 = mut_a(6);\n        s = s + r1[0] + r1[1] + r2[0] + r3[0];\n    }\n    print(s);\n    return 0;\n}\n' "3300000" 65536
 one_leak_test $'def f(x: int) -> (int, int) { return g(x); }\ndef g(x: int) { return h(x); }\ndef h(x: int) { return (x, x + 1); }\ndef main() {\n    s = 0;\n    for i in 0..1000000 {\n        r = f(i);\n        s = s + r[0];\n    }\n    print(s);\n    return 0;\n}\n' "499999500000" 65536
 
+# step 180: 条件の比較と短絡は左から一度ずつ評価する。値としての比較も確認する
+one_io_test $'trace = 0;\ndef mark(x: int) -> int { trace = trace * 10 + x; return x; }\ndef main() {\n    i = -2;\n    while (i < 1 && (i != -1 || mark(1) == 1)) { i = i + 1; }\n    if ((mark(2) < mark(3) && mark(4) <= 4) || mark(9) == 0) {\n        if (mark(5) != 5 && mark(9) == 0) { return 1; }\n    } else { return 2; }\n    a = [10];\n    if (a?[2] != 10 || frac(1, 3) >= frac(1, 2)) { return 3; }\n    print(i, trace, i == 1, i < -2);\n    return 0;\n}\n' "" "1 12345 true false\n"
+
+# step 180: 同じ比較でも条件では cmp/jcc、値では setcc を生成する
+if [ "$BACKEND" = "asm" ]; then
+    cat > branchchk.sp <<'SPEOF'
+def branch_step180(x: int) -> int {
+    if (x < 180) { return 7; }
+    return 9;
+}
+def value_step180(x: int) -> bool { return x < 180; }
+def main() { print(branch_step180(179), value_step180(179)); return 0; }
+SPEOF
+    if ! "$SPELL" -S -o branchchk branchchk.sp || ! awk '
+        /^spell_f_branch_step180:$/ { fn = "branch" }
+        /^spell_f_value_step180:$/ { fn = "value" }
+        /^[.]global / { fn = "" }
+        fn == "branch" && prev ~ /cmp rax, 180$/ && $1 == "jge" { branch = 1 }
+        fn == "value" && prev ~ /cmp rax, 180$/ && $1 == "setl" { value = 1 }
+        { prev = $0 }
+        END { exit !(branch && value) }
+    ' branchchk.s; then
+        echo "step 180 branch code generation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f branchchk.sp branchchk.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

@@ -3526,11 +3526,32 @@ static void gen_rax_branch(Node* child) {
     emit_pop("rax");
 }
 
+static void gen_cond_jump(Node* node, bool when_true, const char* target, int label);
+
+// 空ブロックは入ってきた rax をそのまま値として残す。
+static bool branch_keeps_rax(Node* node) {
+    if (!node || node->kind != ND_BLOCK) {
+        return false;
+    }
+    Node* tail = node->body;
+    if (!tail) {
+        return true;
+    }
+    while (tail->next) {
+        tail = tail->next;
+    }
+    return branch_keeps_rax(tail);
+}
+
 static void gen_rax_if(Node* node) {
     int label = new_label();
-    gen_rax(node->cond);
-    printf("cmp rax, 0\n");
-    printf("je .Lelse%d\n", label);
+    if (branch_keeps_rax(node->then) || branch_keeps_rax(node->els)) {
+        gen_rax(node->cond);
+        printf("cmp rax, 0\n");
+        printf("je .Lelse%d\n", label);
+    } else {
+        gen_cond_jump(node->cond, false, "else", label);
+    }
     gen_rax_branch(node->then);
     printf("jmp .Lend%d\n", label);
     printf(".Lelse%d:\n", label);
@@ -3554,9 +3575,7 @@ static void gen_rax_while(Node* node) {
     cg_loops = &loop;
     printf(".Lbegin%d:\n", label);
     printf(".Lcont%d:\n", label);
-    gen_rax(node->cond);
-    printf("cmp rax, 0\n");
-    printf("je .Lend%d\n", label);
+    gen_cond_jump(node->cond, false, "end", label);
     if (node->then && node->then->scope_drops && node->then->kind != ND_BLOCK) {
         // 本体がブロックでない単文のスコープ解放（step 102）。
         // ブロックの場合は gen_discard が自分で面倒を見る
@@ -3599,10 +3618,21 @@ static void gen_rax_block(Node* node) {
     }
 }
 
+// このバックエンドのワード比較に対応する x86 条件コード。
+static const char* comparison_cc(BinOp op, bool when_true) {
+    switch (op) {
+        case OP_EQ: return when_true ? "e" : "ne";
+        case OP_NE: return when_true ? "ne" : "e";
+        case OP_LT: return when_true ? "l" : "ge";
+        case OP_LE: return when_true ? "le" : "g";
+        default: return NULL;
+    }
+}
+
 // 除算・剰余以外の二項演算を `op rax, <operand>` の形で出す。
 // operand は即値・ローカルのメモリ参照・rcx のいずれかで、
 // 読み取りは左辺の評価が終わった後に行われる（従来の評価順と同じ）
-static void emit_binop_operand(BinOp op, char* operand) {
+static void emit_binop_operand(BinOp op, const char* operand, bool flags_only) {
     switch (op) {
         case OP_ADD:
             printf("add rax, %s\n", operand);
@@ -3623,24 +3653,14 @@ static void emit_binop_operand(BinOp op, char* operand) {
             printf("xor rax, %s\n", operand);
             break;
         case OP_EQ:
-            printf("cmp rax, %s\n", operand);
-            printf("sete al\n");
-            printf("movzb rax, al\n");
-            break;
         case OP_NE:
-            printf("cmp rax, %s\n", operand);
-            printf("setne al\n");
-            printf("movzb rax, al\n");
-            break;
         case OP_LT:
-            printf("cmp rax, %s\n", operand);
-            printf("setl al\n");
-            printf("movzb rax, al\n");
-            break;
         case OP_LE:
             printf("cmp rax, %s\n", operand);
-            printf("setle al\n");
-            printf("movzb rax, al\n");
+            if (!flags_only) {
+                printf("set%s al\n", comparison_cc(op, true));
+                printf("movzb rax, al\n");
+            }
             break;
         default:
             error_internal("二項演算の処理で想定外の演算子を検出しました");
@@ -3668,7 +3688,7 @@ static bool binop_member_operand_ok(Node* right) {
     return base->kind == ND_GVAR;
 }
 
-static void gen_rax_binop(Node* node) {
+static void gen_binop(Node* node, bool flags_only) {
     if (node->op.binop == OP_AND) {
         int label = new_label();
         gen_rax(node->left_child);
@@ -3753,7 +3773,7 @@ static void gen_rax_binop(Node* node) {
         // 右辺がリテラルなら即値オペランドにする（評価するものはない）
         char operand[32];
         snprintf(operand, sizeof(operand), "%ld", right->val);
-        emit_binop_operand(node->op.binop, operand);
+        emit_binop_operand(node->op.binop, operand, flags_only);
         return;
     }
     if (!divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
@@ -3768,7 +3788,7 @@ static void gen_rax_binop(Node* node) {
         } else {
             snprintf(operand, sizeof(operand), "[rbp-%d]", right->offset);
         }
-        emit_binop_operand(node->op.binop, operand);
+        emit_binop_operand(node->op.binop, operand, flags_only);
         return;
     }
     if (!divmod && right->kind == ND_MEMBER && binop_member_operand_ok(right)) {
@@ -3784,7 +3804,7 @@ static void gen_rax_binop(Node* node) {
         }
         char operand[40];
         snprintf(operand, sizeof(operand), "[rcx + %d]", right->offset);
-        emit_binop_operand(node->op.binop, operand);
+        emit_binop_operand(node->op.binop, operand, flags_only);
         return;
     }
     if (divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
@@ -3798,7 +3818,7 @@ static void gen_rax_binop(Node* node) {
         printf("mov rcx, rax\n");
         emit_pop("rax");
         if (!divmod) {
-            emit_binop_operand(node->op.binop, "rcx");
+            emit_binop_operand(node->op.binop, "rcx", flags_only);
             return;
         }
         printf("mov rdi, rcx\n");
@@ -3810,6 +3830,36 @@ static void gen_rax_binop(Node* node) {
     if (node->op.binop == OP_MOD) {
         printf("mov rax, rdx\n");
     }
+}
+
+// 条件が指定された真偽に一致したときだけ飛ぶ。比較の被演算子は
+// 値を生成する場合と同じ経路で評価する。
+static void gen_cond_jump(Node* node, bool when_true, const char* target, int label) {
+    if (node->kind == ND_BINOP) {
+        BinOp op = node->op.binop;
+        const char* cc = comparison_cc(op, when_true);
+        if (cc) {
+            gen_binop(node, true);
+            printf("j%s .L%s%d\n", cc, target, label);
+            return;
+        }
+        if (op == OP_AND || op == OP_OR) {
+            bool short_circuit_true = op == OP_OR;
+            if (when_true == short_circuit_true) {
+                gen_cond_jump(node->left_child, when_true, target, label);
+                gen_cond_jump(node->right_child, when_true, target, label);
+            } else {
+                int skip = new_label();
+                gen_cond_jump(node->left_child, short_circuit_true, "condskip", skip);
+                gen_cond_jump(node->right_child, when_true, target, label);
+                printf(".Lcondskip%d:\n", skip);
+            }
+            return;
+        }
+    }
+    gen_rax(node);
+    printf("cmp rax, 0\n");
+    printf("j%s .L%s%d\n", when_true ? "ne" : "e", target, label);
 }
 
 // int → inf の変換（step 112）: ±INF へのクランプ。rcx を壊す
@@ -4107,7 +4157,7 @@ static void gen_rax(Node* node) {
         case ND_IF: gen_rax_if(node); break;
         case ND_WHILE: gen_rax_while(node); break;
         case ND_BLOCK: gen_rax_block(node); break;
-        case ND_BINOP: gen_rax_binop(node); break;
+        case ND_BINOP: gen_binop(node, false); break;
         case ND_BREAK:
         case ND_CONTINUE:
             // break / continue は値を返さない: gen_push がスコープ
