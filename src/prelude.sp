@@ -74,6 +74,27 @@ class str {
         return str(r);
     }
 
+    # 文字演算（step 191）。長さは値を使う時点で検査する。
+    def __char_code(self) -> int {
+        if (self._chars.len != 1) {
+            eprint("エラー: 文字演算には長さ1の文字列が必要です");
+            exit(1);
+        }
+        return self._chars[0];
+    }
+
+    def __char_add(self, n: int) -> str {
+        return chr((self.__char_code() + (n & 255)) & 255);
+    }
+
+    def __char_sub(self, n: int) -> str {
+        return chr((self.__char_code() - (n & 255)) & 255);
+    }
+
+    def __char_diff(self, o: str) -> int {
+        return self.__char_code() - o.__char_code();
+    }
+
     # 繰り返し（step 90）。配列の `__mul__` に委ねる。回数が 0 以下
     # なら空文字列（Python と同じ）
     def __mul__(self, n: int) -> str {
@@ -450,6 +471,10 @@ class int {
     def __ne__(self, o: int) -> bool { return self != o; }
     def __lt__(self, o: int) -> bool { return self < o; }
     def __le__(self, o: int) -> bool { return self <= o; }
+
+    def __char_add(self, o: str) -> str {
+        return o.__char_add(self);
+    }
 
     # mint99 / mint17 との混合演算（step 121）。型検査が、int 左辺・
     # クラス右辺の二項演算で相手の型に合うオーバーロードがある場合に

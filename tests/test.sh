@@ -413,7 +413,7 @@ def main():
     "class NoLt { v: int; def __init__(self, v: int) { self.v = v; } def __add__(self, o: NoLt) -> NoLt { return NoLt(self.v + o.v); } def __eq__(self, o: NoLt) -> bool { return self.v == o.v; } def __ne__(self, o: NoLt) -> bool { return !(self == o); } def __hash__(self) -> int { return self.v; } def __str__(self) -> str { return self.v.__str__(); } } def main() { a = [NoLt(2), NoLt(1)]; a.sort(); return 0; }|クラス\`NoLt\`に演算子\`<\`は定義されていません"
     # step 83: 構築された実体化クラスの __init__ 本体は検査される
     # （遅延検査でも構築経由の呼び出しは拾う）
-    "class Box<T> { v: T; def __init__(self, v: T) { self.v = v + \"x\"; } } def main() { b = Box<int>(3); return 0; }|演算子\`+\`は使えません"
+    "class Box<T> { v: T; def __init__(self, v: T) { self.v = v / \"x\"; } } def main() { b = Box<int>(3); return 0; }|演算子\`/\`は使えません"
     # step 83: 要素型に __add__ が無い配列の sum は実体化時の型エラー
     "class NoAdd { v: int; def __init__(self, v: int) { self.v = v; } def __lt__(self, o: NoAdd) -> bool { return self.v < o.v; } def __le__(self, o: NoAdd) -> bool { return self.v <= o.v; } def __eq__(self, o: NoAdd) -> bool { return self.v == o.v; } def __ne__(self, o: NoAdd) -> bool { return !(self == o); } def __hash__(self) -> int { return self.v; } def __str__(self) -> str { return self.v.__str__(); } } def main() { a = [NoAdd(2), NoAdd(1)]; print(a.sum()); return 0; }|クラス\`NoAdd\`に演算子\`+\`は定義されていません"
     # step 81: 安全添え字は読み取り専用。代入・複合代入はエラー
@@ -603,6 +603,8 @@ def main():
     "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(2); q = P(3); r = p ** q; return 0; }|演算子\`\*\*\`は定義されていません"
     # step 104: char は単独の型としては使えない（配列の要素としてのみ）
     "def main() { x: char = 65; return 0; }|型\`char\`は単独では使えません"
+    # step 191: 単項 + には文字演算を適用しない
+    "def main() { print(+'a'); }|演算子"
     # step 104: chr の定数が範囲外ならコンパイルエラー
     "def main() { print(chr(256)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
     "def main() { print(chr(-1)); return 0; }|\`chr\`の引数は0〜255の範囲でなければなりません"
@@ -827,7 +829,7 @@ def main():
     "def main() { f = x => x; return f(1); }|ラムダの引数の型が分かりません"
     "def main() { f = x => x * 2; f(\"hi\"); return 0; }|int と既定しました"
     "def main() { f = _ * 2; f(\"hi\"); return 0; }|int と既定しました"
-    "def main() { f = x => x + \"a\"; return 0; }|int と既定しました"
+    "def main() { f = x => x / \"a\"; return 0; }|int と既定しました"
     "def main() { f = x => x * 2; g: fn(str) -> str = f; return 0; }|int と既定しました"
     $'def outer() -> int:\n    f = (n: int) -> int =>:\n        if n <= 1:\n            return 1\n        return n * f(n - 1)\n    return f(5)\ndef main() -> int:\n    return outer()\n|初期化される前にラムダへ捕捉されています'
     # step 171 レビュー指摘の回帰テスト（P2-4・P3-5・P3-6・P3-7）
@@ -3489,6 +3491,18 @@ SPEOF
     n=$((n+1))
     rm -f leaf189.sp leaf189.s leaf189_debug.s leaf189
 fi
+
+# step 191: 文字演算、コードの境界、従来の文字列連結。
+one_io_test $'s = \'cab\'\nprint(\'a\' + 1, 1 + \'a\', \'c\' - 1, s[0] - \'a\', \'a\' - s[0])\nprint(\'a\' + \'b\', "ab" + "cd", "" + "ab", f"n={42}")\n' "" "b b b 2 -2\nab abcd ab n=42\n"
+one_io_test "def main() { n = 9223372036854775807; print(chr(255) + 1 == chr(0), chr(0) - 1 == chr(255), chr(255) - chr(0), chr(0) - chr(255), chr(255) + n == chr(254), chr(0) - (-n - 1) == chr(0), 'a' + 256 == 'a'); }" "" "true true 255 -255 true true true\n"
+one_io_test $'def offset() -> int { print(1); return 1; }\ndef letter() -> str { print(2); return \'c\'; }\nprint(offset() + letter())\nprint(letter() - offset())\n' "" "1\n2\nd\n2\n1\nb\n"
+one_io_test $'s = "ab"\nt = s\ns[0] += 1\ns[1] -= 1\nprint(s, t, chr(97))\n' "" "ba ab a\n"
+one_runtime_error_test "def main() { print('ab' + 1); }" "文字演算には長さ1の文字列が必要です"
+one_runtime_error_test "def main() { s = 'ab'; print(1 + s); }" "文字演算には長さ1の文字列が必要です"
+one_runtime_error_test "def main() { s = 'ab'; print(s - 1); }" "文字演算には長さ1の文字列が必要です"
+one_runtime_error_test "def main() { print('ab' - 'a'); }" "文字演算には長さ1の文字列が必要です"
+one_runtime_error_test "def main() { print('a' - 'ab'); }" "文字演算には長さ1の文字列が必要です"
+one_runtime_error_test "def main() { print('' + 1); }" "文字演算には長さ1の文字列が必要です"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
