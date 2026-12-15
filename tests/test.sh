@@ -3240,6 +3240,68 @@ SPEOF
     rm -f index184.sp index184.s
 fi
 
+# step 186: 負の被除数、0回、内側ループと continue をまたぐ外出し
+step186_source=$(cat <<'SPEOF'
+def sum_step186(v: int, n: int) -> int:
+    s = 0
+    i = 0
+    while i < n:
+        s = s + v % 7
+        j = 0
+        while j < 2:
+            s = s + i % 3
+            j += 1
+            continue
+        i += 1
+        continue
+    return s
+def bump_step186(rw v: int):
+    v += 1
+def main():
+    print(sum_step186(-9, 3), sum_step186(-9, 0))
+    x = 1
+    y = 1
+    z = 1
+    p = &z
+    i = 0
+    a = 0
+    b = 0
+    c = 0
+    while i < 3:
+        a = a + x % 7
+        b = b + y % 7
+        c = c + z % 7
+        x += 1
+        bump_step186(y)
+        *p = z + 1
+        i += 1
+    print(a, b, c)
+    d = 0
+    while i < 0:
+        c += x % d
+    print(c)
+SPEOF
+)
+one_io_test "$step186_source" "" "21 0\n6 6 6\n6\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    printf '%s\n' "$step186_source" > loop186.sp
+    # sum_step186 の二つの剰余はそれぞれ入口で評価し、加算は退避先を読む。
+    if ! "$SPELL" -S -o loop186 loop186.sp || ! awk '
+        /^spell_f_sum_step186:$/ { fn = 1 }
+        /^[.]global / { fn = 0 }
+        fn && /idiv rdi$/ { divs++ }
+        fn && /add rax, \[rbp-[0-9]+\]$/ && divs { uses++ }
+        fn && /[[:space:]]jge / && divs == tests + 1 { tests++ }
+        END { exit !(divs == 2 && uses == 2 && tests == 2) }
+    ' loop186.s; then
+        echo "step 186 loop invariant code generation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f loop186.sp loop186.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
