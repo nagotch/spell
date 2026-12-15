@@ -6977,6 +6977,75 @@ static void emit_str_literals(int nlits) {
     }
 }
 
+static const char* leaf_param_reg(const Function* fn, const Node* node) {
+    if (!node || node->kind != ND_LVAR || !node->type || node->type->kind != TY_INT
+            || node->move_read || node->gen_clear_off) {
+        return NULL;
+    }
+    int index = layout_param_index(node->offset);
+    if (index < 0 || index >= fn->nparams || node->offset != layout_param_offset(index)) {
+        return NULL;
+    }
+    return arg_regs[index];
+}
+
+// step 189: 単一 return の整数葉関数は、引数レジスタから rax に
+// 直接結果を作る。適用可否を全て確認してから命令を出力する。
+static bool emit_frameless_leaf(const Function* fn) {
+    const Node* ret = fn->body;
+    if (spell_debug_mode || fn->klass || fn->is_lambda
+            || (fn->len == 4 && !memcmp(fn->name, "main", 4))
+            || (fn->len >= 8 && !memcmp(fn->name, "__spell_", 8))
+            || !fn->return_type || fn->return_type->kind != TY_INT
+            || fn->drop_vars || fn->gen_flags || fn->inline_locals
+            || fn->stack_size != layout_param_area_bytes(fn->nparams)
+            || !ret || ret->next || ret->kind != ND_RETURN || ret->ret_move_offset) {
+        return false;
+    }
+    for (int i = 0; i < fn->nparams; i++) {
+        if (fn->param_borrow[i] != BORROW_NONE
+                || !fn->param_types[i] || fn->param_types[i]->kind != TY_INT) {
+            return false;
+        }
+    }
+
+    const Node* value = ret->left_child;
+    if (!value || !value->type || value->type->kind != TY_INT) {
+        return false;
+    }
+    const char* reg = leaf_param_reg(fn, value);
+    if (reg) {
+        printf("mov rax, %s\n", reg);
+    } else if (value->kind == ND_NUM) {
+        printf("mov rax, %ld\n", value->val);
+    } else if (value->kind == ND_BINOP) {
+        const char* left = leaf_param_reg(fn, value->left_child);
+        const char* right = leaf_param_reg(fn, value->right_child);
+        if (!left || !right) {
+            return false;
+        }
+        switch (value->op.binop) {
+            case OP_ADD:
+                printf("lea rax, [%s + %s]\n", left, right);
+                break;
+            case OP_SUB:
+            case OP_MUL:
+            case OP_BITAND:
+            case OP_BITOR:
+            case OP_BITXOR:
+                printf("mov rax, %s\n", left);
+                emit_binop_operand(value->op.binop, right, false);
+                break;
+            default:
+                return false;
+        }
+    } else {
+        return false;
+    }
+    printf("ret\n");
+    return true;
+}
+
 void codegen(Function* prog) {
     // 到達性の走査で融合 f-string 用の "0" が登録されることがある。
     mark_reachable(prog);
@@ -7058,6 +7127,10 @@ void codegen(Function* prog) {
         printf("\n");
         print_func_label_fn(prog);
         printf(":\n");
+        if (emit_frameless_leaf(prog)) {
+            prog = prog->next;
+            continue;
+        }
         if (prog->len == 20 && !memcmp(prog->name, "__spell_prelude_init", 20)) {
             // 冪等化ガード（step 104 修正）: 2回目以降の呼び出しでは
             // prelude のグローバル（__char_strs 等）を初期化し直さず
