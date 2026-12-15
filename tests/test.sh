@@ -894,6 +894,9 @@ def main():
     "class BadVoid { x: int; def __init__(self, x: int) { self.x = x; } def __lt__(self, o: BadVoid) { print(self.x); } } def main() { a = [1, 2].sorted_by(x => BadVoid(x)); return 0; }|\`__lt__\`は\`bool\`を返す必要があります"
     "class BadInt { x: int; def __init__(self, x: int) { self.x = x; } def __lt__(self, o: BadInt) -> int { return self.x - o.x; } } def main() { a = [3, 1, 2].sorted_by(x => BadInt(x)); return 0; }|\`__lt__\`は\`bool\`を返す必要があります"
     "class BadStr { x: int; def __init__(self, x: int) { self.x = x; } def __lt__(self, o: BadStr) -> str { return \"a\"; } } def main() { a = [1, 2].min_by(x => (x, BadStr(x))); return 0; }|\`__lt__\`は\`bool\`を返す必要があります"
+    # step 173: インライン対象タプルを含む関数型を型不明の引数へ渡す形はエラー
+    "def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(f, x: int) { return f(x); } def main() { apply(mk, 5); return 0; }|インライン化対象タプルを含む型"
+    "def use_p(p: (int, int)) -> int { return p[0] + p[1]; } def apply(f, x: (int, int)) -> int { return f(x); } def main() { print(apply(use_p, (1, 2))); return 0; }|インライン化対象タプルを含む型"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2923,6 +2926,45 @@ one_leak_test $'def main() -> int:\n    s = 0\n    for i in 0..4000:\n        a 
 one_io_test $'def mk_dicts() -> [Dict<str, int>]:\n    return [1, 2].map(x => {})\ndef main() -> int:\n    g = [[1, 2, 3], [4], [5, 6]]\n    g.sort_by(_.len)\n    g[0][0] = 99\n    << g[0][0] g[1].len g[2].len\n    tp = [(3, [10, 20]), (1, [30]), (2, [40, 50, 60])]\n    tp.sort_with(_1[0] < _2[0])\n    tp[0][1][0] = 77\n    << tp[0][0] tp[0][1][0] tp[2][0] tp[2][1].len\n    << [3, 1, 2].sorted_with(fwd_gt)\n    << [1, 2, 3, 4].filter(fwd_even)\n    << [1, 2, 3].filter(fwd_ov)\n    << first_true(0..10, fwd_ge5) last_true(0..10, fwd_le5)\n    << [3, 1, 2].sorted_by(fwd_neg)\n    a = []\n    n = a.len\n    a.append("ok")\n    << n a[0]\n    b = []\n    c = b.map(x => x + 1)\n    b.append(10)\n    << c.len b[0]\n    << [3, 1, 2].sorted_by(x => GoodLt(x))\n    ds: [Dict<str, int>] = [1, 2].map(x => {})\n    ds[0]["k"] = 42\n    ds2 = mk_dicts()\n    ds2[1]["m"] = 7\n    fs: [fn(str) -> int] = [1, 2].map(k => (s => s.len + k))\n    infs: [inf] = [1, 2].map(x => x)\n    << ds[0]["k"] ds2[1]["m"] fs[0]("hi") fs[1]("abc") infs[0] infs[1]\n    return 0\ndef fwd_gt(a: int, b: int):\n    return a > b\ndef fwd_even(x: int):\n    return x % 2 == 0\ndef fwd_ov(x: int):\n    return x > 1\ndef fwd_ov(x: str):\n    return x.len > 1\ndef fwd_ge5(x: int):\n    return x >= 5\ndef fwd_le5(x: int):\n    return x <= 5\ndef fwd_neg(x: int):\n    return -x\nclass GoodLt {\n    x: int;\n    def __init__(self, x: int) { self.x = x; }\n    def __lt__(self, o: GoodLt) { return self.x < o.x; }\n}\n' "" "99 2 3\n1 77 3 2\n3 2 1\n2 4\n2 3\n5 5\n3 2 1\n0 ok\n0 10\n1 2 3\n42 7 3 5 1 2\n"
 # step 172: NASM 変換ガード
 one_nasm_test $'a = [3, 1, 4, 1, 5]\nb = a.sorted_by(-_)\nc = a.sorted_with(_1 > _2)\na.sort_by(-_)\n<< b[0] c[0] a[0] a.min_by(-_) a.max_by(-_)\n<< a.any(_ > 4) a.all(_ > 0) a.count_if(_ == 1) a.find_if(_ == 4)\n<< a.filter(_ > 2).map(_ * 2)\n<< first_true(0..10, _ * _ >= 50) last_true(0..=10, _ * _ <= 50)\n'
+
+# step 173: タプル非ヒープ化 step 2（関数境界のインライン受け渡し）
+# 6引数インラインタプル＋4成分戻り・引数再代入の独立性・5引数メソッド（2/3/4成分、int/inf/bool）・
+# 0引数メソッド括弧なし・終了時ドロップ付き3成分戻り（奇数ワード整列）・所有インスタンス解放前のフィールド戻り
+one_io_test $'class Box {\n    t: (int, int);\n    def __init__(self, t: (int, int)) { self.t = t; }\n    def get_t(self) -> (int, int) { return self.t; }\n    def take5(self, a: (int, int), b: (int, int, int), c: (int, int, int, int), d: (int, bool), e: (inf, int)) -> (int, int, int, int) {\n        flag = 0;\n        if (d[1]) { flag = 1; }\n        return (a[0] + b[0] + c[0], a[1] + b[1] + c[1], b[2] + c[2] + flag, c[3] + int(e[0]) + e[1]);\n    }\n}\ndef take6(a: (int, int), b: (int, int), c: (int, int), d: (int, int), e: (int, int), f: (int, int)) -> (int, int, int, int) {\n    a = (999, 999);\n    return (a[0] - 999 + b[0] + c[0], d[0] + e[0] + f[0], b[1] + c[1] + d[1], e[1] + f[1]);\n}\ndef ret3_drops(x: int) -> (int, int, int) {\n    tmp = [1, 2, 3, 4, 5];\n    b = Box((x, x + 10));\n    if (x == 1) { return (b.t[0], b.t[1], tmp.sum()); }\n    return (b.get_t()[0], b.get_t()[1], tmp.len);\n}\ndef ret2_field(x: int) -> (int, int) {\n    b = Box((x, x * 2));\n    return b.t;\n}\ndef main() {\n    x = (1, 2);\n    r4 = take6(x, (3, 4), (5, 6), (7, 8), (9, 10), (11, 12));\n    print(x, r4);\n    bx = Box((10, 20));\n    print(bx.get_t);\n    m4 = bx.take5((1, 2), (3, 4, 5), (6, 7, 8, 9), (0, true), (INF, 1));\n    print(m4[0], m4[1], m4[2], m4[3] == 10 + int(INF));\n    print(ret3_drops(1), ret3_drops(2));\n    print(ret2_field(21));\n    return 0;\n}\n' "" "(1, 2) (8, 27, 18, 22)\n(10, 20)\n10 13 14 true\n(1, 11, 15) (2, 12, 5)\n(21, 42)\n"
+# step 173: クロージャ捕捉・SegTree・Heap/Deque 矢印演算子・0引数 pop/peek・memo def・&param・未注釈再帰・非インラインタプル
+one_io_test $'def make_closure(p: (int, int)) -> fn() -> (int, int) {\n    f: fn() -> (int, int) = () => p;\n    p = (99, 99);\n    return f;\n}\ndef rec_unannot(n: int) {\n    if (n > 0) { return rec_unannot(n - 1); }\n    return (7, 8);\n}\nmemo def fib_pair(p: (int, int)) -> (int, int) {\n    a, b = p;\n    if (a <= 0) { return (0, b); }\n    r = fib_pair((a - 1, b));\n    return (r[0] + 1, r[1] + a);\n}\ndef addr_param(p: (int, int)) -> int {\n    q = &p;\n    return (*q)[0] + (*q)[1];\n}\ndef non_inline(a: (int, str), b: (int, int, int, int, int)) -> (int, str) {\n    return (a[0] + b[4], a[1]);\n}\ndef main() {\n    cf = make_closure((42, 43));\n    print(cf());\n    print(rec_unannot(5));\n    pq = Heap<(int, int)>();\n    pq <- (5, 1);\n    pq <- (2, 3);\n    pq <- (4, 2);\n    print(pq.peek);\n    p1: (int, int) = (0, 0);\n    p1 <- pq;\n    print(p1, pq.pop, pq.pop());\n    dq = Deque<(int, int)>(() => (0, 0));\n    dq <- (1, 10);\n    (2, 20) -> dq;\n    p2: (int, int) = (0, 0);\n    dq -> p2;\n    p3: (int, int) = (0, 0);\n    p3 <- dq;\n    print(p2, p3);\n    print(fib_pair((5, 100)), fib_pair((5, 100)));\n    print(addr_param((13, 29)));\n    seg = SegTree([(1, 2), (3, 4), (5, 6)], (0, 0), (a, b) => (a[0] + b[0], a[1] + b[1]));\n    print(seg.all_prod, seg.prod(0, 2));\n    print(non_inline((10, "ok"), (1, 2, 3, 4, 5)));\n    return 0;\n}\n' "" "(42, 43)\n(7, 8)\n(2, 3)\n(2, 3) (4, 2) (5, 1)\n(1, 10) (2, 20)\n(5, 115) (5, 115)\n42\n(9, 12) (4, 6)\n(15, ok)\n"
+# step 173: リークガード（Heap push/pop・3成分ドロップ戻り・グローバル再代入・min 分解・クロージャ）
+one_leak_test $'def mk(x: int) -> (int, int) { return (x, x + 1); }\ndef ret3_drops(x: int) -> (int, int, int) { a = [1, 2, 3]; return (x, x + 1, a.len); }\ng: (int, int) = (0, 0);\ndef main() {\n    pq = Heap<(int, int)>();\n    f: fn((int, int), (int, int)) -> (int, int) = (x, y) => (x[0] + y[0], x[1] + y[1]);\n    s = 0;\n    for i in 0..50000 {\n        pq.push((i, i + 1));\n        d, v = pq.pop();\n        r = ret3_drops(d);\n        a, b = min(mk(i), mk(i + 1));\n        g = mk(i);\n        q = f((d, v), (1, 2));\n        s = s + v + r[2] + a + b + g[0] + q[0] + q[1];\n    }\n    print(s);\n    return 0;\n}\n' "7500300000" 65536
+# step 173: タプル確保カウンタ回帰ガード（Heap push/pop・通常関数・ラムダで param_copy=0 / return_box=0）
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > tcnt173.sp
+def add_p(a: (int, int), b: (int, int)) -> (int, int) { return (a[0] + b[0], a[1] + b[1]); }
+def main() {
+    pq = Heap<(int, int)>();
+    f: fn((int, int), (int, int)) -> (int, int) = (x, y) => (x[0] + y[0], x[1] + y[1]);
+    s = 0;
+    for i in 0..200 {
+        pq.push((i, i + 1));
+        d, v = pq.pop();
+        r = f(add_p((d, v), (1, 2)), (3, 4));
+        s = s + r[0] + r[1];
+    }
+    print(s);
+    return 0;
+}
+SPEOF
+    SPELL_COUNT_TUPLE_ALLOCS=1 "$SPELL" -S -o tcnt173 tcnt173.sp && cc -o tcnt173 tcnt173.s funcs.o
+    out=$(./tcnt173 2> tcnt173.err)
+    if [ "$out" != "42000" ] || ! grep -q "param_copy=0" tcnt173.err || ! grep -q "return_box=0" tcnt173.err || ! grep -q "boxed_store=0" tcnt173.err; then
+        echo "tuple alloc count test failed: out=$out"
+        cat tcnt173.err
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f tcnt173.sp tcnt173.s tcnt173 tcnt173.err
+fi
+# step 173: NASM 変換ガード（インラインタプル関数境界・Heap・SegTree・ドロップ付き3成分戻り）
+one_nasm_test $'def f3(a: (int, int), b: (int, int, int)) -> (int, int, int) {\n    t = [1, 2];\n    return (a[0] + b[0], a[1] + b[1], b[2] + t.len);\n}\ndef main() {\n    pq = Heap<(int, int)>();\n    pq.push((2, 1));\n    d, v = pq.pop();\n    seg = SegTree([(d, v), (3, 4)], (0, 0), (x, y) => (x[0] + y[0], x[1] + y[1]));\n    r = f3(seg.all_prod, (1, 2, 3));\n    print(r);\n    return 0;\n}\n'
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

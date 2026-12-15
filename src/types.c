@@ -15,12 +15,13 @@ bool spell_emit_c = false;
 
 // ---- 格納レイアウト問い合わせ層（step 161） ----
 //
-// ここが「型と格納場所から格納形を引く」唯一の入口。step 162 では
-// 小型スカラタプルをローカルと配列要素でインライン化する。単独格納
+// ここが「型と格納場所から格納形を引く」唯一の入口。step 162 で
+// 小型スカラタプルをローカルと配列要素でインライン化し、step 173 で
+// 関数境界（引数・戻り値）もインライン化した。単独格納
 // サイズと配列要素ストライドは別の問い合わせであり、char は単独値・
 // フィールドでは1ワード、配列要素では1バイト。インラインタプルは
-// ローカル拡張領域と配列要素では成分ワード数ぶんを占め、フィールド・
-// 捕捉・グローバル・関数境界ではポインタ1ワードを占める。
+// ローカル拡張領域・配列要素・関数境界では成分ワード数ぶんを占め、
+// フィールド・捕捉・グローバルではポインタ1ワードを占める。
 
 static bool type_is_bool_scalar(Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
@@ -87,7 +88,8 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
             layout.inline_eligible = type_inline_eligible(type);
             if (layout.inline_eligible
                     && (place == LAYOUT_PLACE_LOCAL
-                        || place == LAYOUT_PLACE_ARRAY_ELEM)) {
+                        || place == LAYOUT_PLACE_ARRAY_ELEM
+                        || place == LAYOUT_PLACE_BOUNDARY)) {
                 layout.inline_active = true;
                 layout.storage_bytes = type->count * layout_word_bytes();
                 layout.array_elem_stride_bytes = layout.storage_bytes;
