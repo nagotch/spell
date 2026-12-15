@@ -5968,7 +5968,7 @@ static void emit_rt_fstr(void) {
 //   ND_FUNCREF … 関数値として使われるので、指す関数への辺
 //   ND_LAMBDA … node->func（ラムダ本体）への辺。値はどこからでも
 //     呼ばれうるが、辺はラムダ式のある場所からだけ張る
-// 子ノードは Node の全ポインタフィールドを辿る（desugar と同じ集合）。
+// コード生成が評価する子ノードを辿る。
 // 関数には辿る前に印を付けるので、再帰・相互再帰でも止まる
 
 static int cg_used_builtins;
@@ -5985,110 +5985,162 @@ static Function* find_plain_function(char* name, int len) {
     return NULL;
 }
 
+// step 183: prelude の方向配列だけ、参照から初期化文へ辺を張る。
+static Node* cg_direction_init[2];
+static bool cg_direction_used[2];
+
+static int direction_global(const Node* node) {
+    if (node->kind == ND_GVAR && node->len == 4 && !memcmp(node->name, "DIR", 3)) {
+        if (node->name[3] == '4') return 0;
+        if (node->name[3] == '8') return 1;
+    }
+    return -1;
+}
+
+// prelude を変更しても、定数だけで Pos2 を構築する形に限る。
+static int removable_direction_init(Node* stmt) {
+    if (stmt->kind != ND_ASSIGN || stmt->right_child->kind != ND_ARRAY) {
+        return -1;
+    }
+    int dir = direction_global(stmt->left_child);
+    if (dir < 0) {
+        return -1;
+    }
+    for (Node* elem = stmt->right_child->body; elem; elem = elem->next) {
+        if (elem->kind != ND_FUNCALL || !elem->klass
+                || elem->klass->len != 4 || memcmp(elem->klass->name, "Pos2", 4)
+                || !elem->func || !elem->func->from_prelude
+                || elem->func->nparams != 3 || !init_is_trivial(elem->func, 2)) {
+            return -1;
+        }
+        for (Node* arg = elem->args; arg; arg = arg->next) {
+            if (arg->kind != ND_NUM
+                    && !(arg->kind == ND_BINOP && arg->op.binop == OP_SUB
+                        && arg->left_child->kind == ND_NUM && arg->right_child->kind == ND_NUM)) {
+                return -1;
+            }
+        }
+    }
+    return dir;
+}
+
 static void mark_function(Function* fn);
+static void walk_reachable_node(Node* n);
 
 static void walk_reachable(Node* node) {
     for (Node* n = node; n; n = n->next) {
-        if (n->kind == ND_MCALL && n->fstr_parts) {
-            // 対象の式は呼び出しを含まない。合成した __add__ と
-            // __str__ の参照はアセンブリには出ない。
-            if (!cg_fstr_zero_lit) {
-                cg_fstr_zero_lit = register_str_lit("0", 1);
-            }
-            continue;
+        if (n != cg_direction_init[0] && n != cg_direction_init[1]) {
+            walk_reachable_node(n);
         }
-        if (n->kind == ND_NEWARRAY && n->left_child && n->left_child->type
-                && n->left_child->type->kind == TY_ARRAY) {
-            // 配列型の fill の [fill; n] は構造複製のヘルパが要る
-            cg_used_copy_array = 1;
+    }
+}
+
+static void walk_reachable_node(Node* n) {
+    int dir = direction_global(n);
+    if (dir >= 0 && cg_direction_init[dir] && !cg_direction_used[dir]) {
+        cg_direction_used[dir] = true;
+        walk_reachable_node(cg_direction_init[dir]);
+    }
+    if (n->kind == ND_MCALL && n->fstr_parts) {
+        // 対象の式は呼び出しも方向配列の参照も含まない。
+        // 合成した __add__ と __str__ の参照はアセンブリには出ない。
+        if (!cg_fstr_zero_lit) {
+            cg_fstr_zero_lit = register_str_lit("0", 1);
         }
-        if (n->kind == ND_RANGESUM) {
-            if (n->val >= 3) {
-                cg_used_rangesum_disable = 1;
-            } else {
-                cg_used_rangesum = 1;
-            }
+        return;
+    }
+    if (n->kind == ND_NEWARRAY && n->left_child && n->left_child->type
+            && n->left_child->type->kind == TY_ARRAY) {
+        // 配列型の fill の [fill; n] は構造複製のヘルパが要る
+        cg_used_copy_array = 1;
+    }
+    if (n->kind == ND_RANGESUM) {
+        if (n->val >= 3) {
+            cg_used_rangesum_disable = 1;
+        } else {
+            cg_used_rangesum = 1;
         }
-        if (n->kind == ND_COPY) {
-            // 束縛コピー（step 96）も同じヘルパが要る
-            cg_used_copy_array = 1;
-        }
-        if (n->kind == ND_ASSIGN && n->drop_old) {
-            // 付け替え・要素の上書きドロップ（step 101）
-            cg_used_free_array = 1;
-        }
-        if (n->kind == ND_SATOP) {
-            // inf の飽和演算はエラー形の飛び先が要る（step 112）
-            cg_used_inf_error = 1;
-        }
-        if (n->scope_drops) {
-            // ブロック終了ドロップ・文の一時値ドロップ（step 102）
-            cg_used_free_array = 1;
-        }
-        if (n->kind == ND_APPEND && n->append_free_old) {
-            // append の成長時の古いブロック解放（step 101）
-            cg_used_free_array = 1;
-        }
-        bool skip_children = false;
-        if (n->kind == ND_FUNCALL) {
-            if (n->debug_call && !spell_debug_mode) {
-                // submit モードの debug()（step 142）: 引数の評価ごと
-                // 消えるため、引数側の到達可能性も数えない
-                skip_children = true;
-            } else if (n->builtin) {
-                cg_used_builtins |= 1 << n->builtin;
-            } else if (n->func) {
-                mark_function(n->func);
-            } else if (!n->klass) {
-                mark_function(find_plain_function(n->name, n->len));
-            }
-        } else if (n->kind == ND_MCALL) {
+    }
+    if (n->kind == ND_COPY) {
+        // 束縛コピー（step 96）も同じヘルパが要る
+        cg_used_copy_array = 1;
+    }
+    if (n->kind == ND_ASSIGN && n->drop_old) {
+        // 付け替え・要素の上書きドロップ（step 101）
+        cg_used_free_array = 1;
+    }
+    if (n->kind == ND_SATOP) {
+        // inf の飽和演算はエラー形の飛び先が要る（step 112）
+        cg_used_inf_error = 1;
+    }
+    if (n->scope_drops) {
+        // ブロック終了ドロップ・文の一時値ドロップ（step 102）
+        cg_used_free_array = 1;
+    }
+    if (n->kind == ND_APPEND && n->append_free_old) {
+        // append の成長時の古いブロック解放（step 101）
+        cg_used_free_array = 1;
+    }
+    bool skip_children = false;
+    if (n->kind == ND_FUNCALL) {
+        if (n->debug_call && !spell_debug_mode) {
+            // submit モードの debug()（step 142）: 引数の評価ごと
+            // 消えるため、引数側の到達可能性も数えない
+            skip_children = true;
+        } else if (n->builtin) {
+            cg_used_builtins |= 1 << n->builtin;
+        } else if (n->func) {
             mark_function(n->func);
-        } else if (n->kind == ND_MINMAX) {
-            // クラス経路の `__lt__`（ネイティブ経路では NULL）
+        } else if (!n->klass) {
+            mark_function(find_plain_function(n->name, n->len));
+        }
+    } else if (n->kind == ND_MCALL) {
+        mark_function(n->func);
+    } else if (n->kind == ND_MINMAX) {
+        // クラス経路の `__lt__`（ネイティブ経路では NULL）
+        mark_function(n->func);
+    } else if (n->kind == ND_MEMBER) {
+        if (n->func) {
             mark_function(n->func);
-        } else if (n->kind == ND_MEMBER) {
-            if (n->func) {
-                mark_function(n->func);
+        }
+    } else if (n->kind == ND_FUNCREF) {
+        if (n->func) {
+            mark_function(n->func);
+        } else {
+            mark_function(find_plain_function(n->name, n->len));
+        }
+    } else if (n->kind == ND_LAMBDA) {
+        // 配列型のキャプチャは環境へ詰めるときに構造複製が要る
+        for (Capture* c = n->captures; c; c = c->next) {
+            if (c->type && c->type->kind == TY_ARRAY) {
+                cg_used_copy_array = 1;
             }
-        } else if (n->kind == ND_FUNCREF) {
-            if (n->func) {
-                mark_function(n->func);
-            } else {
-                mark_function(find_plain_function(n->name, n->len));
-            }
-        } else if (n->kind == ND_LAMBDA) {
-            // 配列型のキャプチャは環境へ詰めるときに構造複製が要る
-            for (Capture* c = n->captures; c; c = c->next) {
-                if (c->type && c->type->kind == TY_ARRAY) {
-                    cg_used_copy_array = 1;
+        }
+        if (n->func) {
+            mark_function(n->func);
+        } else {
+            // ジェネリクスのクローンでは func がリセットされることが
+            // ある（typecheck の check_lambda と同じ引き直し）
+            for (Function* f = cg_functions; f; f = f->next) {
+                if (f->is_lambda && f->len == n->len && !memcmp(f->name, n->name, n->len)) {
+                    mark_function(f);
+                    break;
                 }
             }
-            if (n->func) {
-                mark_function(n->func);
-            } else {
-                // ジェネリクスのクローンでは func がリセットされることが
-                // ある（typecheck の check_lambda と同じ引き直し）
-                for (Function* f = cg_functions; f; f = f->next) {
-                    if (f->is_lambda && f->len == n->len && !memcmp(f->name, n->name, n->len)) {
-                        mark_function(f);
-                        break;
-                    }
-                }
-            }
         }
-        if (!skip_children) {
-            walk_reachable(n->left_child);
-            walk_reachable(n->right_child);
-            walk_reachable(n->cond);
-            walk_reachable(n->then);
-            walk_reachable(n->els);
-            walk_reachable(n->init);
-            walk_reachable(n->inc);
-            walk_reachable(n->body);
-            walk_reachable(n->args);
-            walk_reachable(n->drop_frees);
-        }
+    }
+    if (!skip_children) {
+        walk_reachable(n->left_child);
+        walk_reachable(n->right_child);
+        walk_reachable(n->cond);
+        walk_reachable(n->then);
+        walk_reachable(n->els);
+        walk_reachable(n->init);
+        walk_reachable(n->inc);
+        walk_reachable(n->body);
+        walk_reachable(n->args);
+        walk_reachable(n->drop_frees);
+        walk_reachable(n->reresolve);
     }
 }
 
@@ -6118,6 +6170,23 @@ static void mark_reachable(Function* prog) {
     cg_used_index_error = 0;
     cg_used_unpack_error = 0;
     cg_used_shift_error = 0;
+    memset(cg_direction_init, 0, sizeof(cg_direction_init));
+    memset(cg_direction_used, 0, sizeof(cg_direction_used));
+    Node* prelude_body = NULL;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn->name_tok && !fn->klass && fn->len == 20
+                && !memcmp(fn->name, "__spell_prelude_init", 20)
+                && fn->body->kind == ND_BLOCK) {
+            prelude_body = fn->body;
+            for (Node* stmt = prelude_body->body; stmt; stmt = stmt->next) {
+                int dir = removable_direction_init(stmt);
+                if (dir >= 0) {
+                    cg_direction_init[dir] = stmt;
+                }
+            }
+            break;
+        }
+    }
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass) {
             continue;
@@ -6126,6 +6195,18 @@ static void mark_reachable(Function* prog) {
                 || (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
                 || (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20))) {
             mark_function(fn);
+        }
+    }
+    if (prelude_body) {
+        // 必要な文はその場に残し、初期化順序を保つ。
+        Node** link = &prelude_body->body;
+        while (*link) {
+            if ((*link == cg_direction_init[0] && !cg_direction_used[0])
+                    || (*link == cg_direction_init[1] && !cg_direction_used[1])) {
+                *link = (*link)->next;
+            } else {
+                link = &(*link)->next;
+            }
         }
     }
 }

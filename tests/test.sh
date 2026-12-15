@@ -1146,6 +1146,35 @@ one_io_test "def main() { d = DIR4; d[0] = {9, 9}; d.append({7, 7}); e = DIR8; e
 # による上書き（利用者側の初期化が後に走るため利用者側が勝つ）
 one_io_test "def main() { p = {2, 3}; for d in DIR4 { q = p + d; << q[0] q[1]; } return 0; }" "" "3 3\n2 4\n1 3\n2 2\n"
 one_io_test "DIR4 = [{9, 9}]; def main() { << DIR4.len DIR4[0][0]; return 0; }" "" "1 9\n"
+
+# step 183: ユーザー側の初期化が間接的に DIR4 を読み、参照型の要素を保持する。
+one_io_test "def first() -> Pos2 { return DIR4[0]; } p = first(); p.x = 42; def main() { print(DIR4[0].x, DIR8[0].x); }" "" "42 1\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    cat > dir183.sp <<'SPEOF'
+def unreachable() -> int { return DIR4.len + DIR8.len; }
+def main() { return 0; }
+SPEOF
+    if ! "$SPELL" -S -o dir183 dir183.sp ||
+            grep -Eq '\[rip \+ spell_g_DIR[48]\]' dir183.s; then
+        echo "step 183: unused direction array initialization was emitted"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+
+    cat > dir183.sp <<'SPEOF'
+def len8() -> int { return DIR8.len; }
+def main() { f = len8; print(f()); }
+SPEOF
+    if ! compile_spell dir183 dir183.sp ||
+            grep -Eq '\[rip \+ spell_g_DIR4\]' dir183.s ||
+            ! out=$(./dir183) || [ "$out" != "8" ]; then
+        echo "step 183: direction arrays were not selected independently"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f dir183.sp dir183.s dir183
+fi
 # step 154: 文頭の単独の Y / N は Yes / No 出力の糖衣（<< "Yes" /
 # << "No" と等価）。直後が文の終わりの場合だけが対象で、それ以外
 # の位置では従来どおり変数として扱われる
