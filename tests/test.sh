@@ -3404,6 +3404,55 @@ if [ "$BACKEND" = "asm" ]; then
     rm -f wrapper187.sp wrapper187.s
 fi
 
+# step 188: 辞書順の各経路と、副作用や途中の代入を伴う比較の従来経路
+compare188=$(cat <<'SPEOF'
+calls = 0
+def probe() -> int:
+    calls += 1
+    return calls
+def compare_step188(a: Pos2, b: Pos2) -> bool:
+    if a.x != b.x:
+        return a.x < b.x
+    return a.y < b.y
+def effect_step188() -> bool:
+    if probe() != 3:
+        return probe() < 3
+    return false
+def mutate_step188(a: int, b: int) -> bool:
+    if a != b:
+        a = b + 1
+        return a < b
+    return false
+def main():
+    if !compare_step188(Pos2(-5, 9), Pos2(2, 1)): return 1
+    if compare_step188(Pos2(2, 1), Pos2(-5, 9)): return 2
+    if !compare_step188(Pos2(2, 1), Pos2(2, 9)): return 3
+    if compare_step188(Pos2(2, 9), Pos2(2, 1)): return 4
+    if !effect_step188(): return 5
+    if mutate_step188(1, 2): return 6
+    print(calls)
+    return 0
+SPEOF
+)
+one_io_test "$compare188" "" "2\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    printf '%s\n' "$compare188" > compare188.sp
+    if ! "$SPELL" -S -o compare188 compare188.sp || ! awk '
+        /^spell_f_compare_step188:$/ { fn = 1 }
+        /^[.]global / { fn = 0 }
+        fn && $1 == "cmp" { comparisons++ }
+        fn && prev == "je" && $1 == "setl" { reused = 1 }
+        fn { prev = $1 }
+        END { exit !(comparisons == 2 && reused) }
+    ' compare188.s; then
+        echo "step 188 comparison flag reuse test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f compare188.sp compare188.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

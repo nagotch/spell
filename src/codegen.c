@@ -3821,7 +3821,12 @@ static bool can_forward_tuple_return(Node* call, Type* fn_ret) {
     return cg_tuple_eligible(ret) && ret->count == fn_ret->count;
 }
 
-static void gen_rax_return(Node* node) {
+static void emit_comparison_value(const char* cc) {
+    printf("set%s al\n", cc);
+    printf("movzb rax, al\n");
+}
+
+static void gen_rax_return(Node* node, const char* comparison_flags) {
     // エピローグを出すと stack_depth は戻り経路の値（1）になるが、
     // 生成はこの後も続く（else 節や、条件付き return の後に続く文）。
     // 生きている経路の深さを保存し、ret を出した後に戻す。関数末尾の
@@ -3838,8 +3843,10 @@ static void gen_rax_return(Node* node) {
     }
     // 値なし return（step 136）は値を評価しない（rax はそのまま。
     // void 関数の呼び出し側は rax を読まない）
-    if (node->left_child) {
-        gen_rax(node->left_child);
+    if (comparison_flags) {
+        emit_comparison_value(comparison_flags);
+    } else if (value) {
+        gen_rax(value);
     }
     if (node->ret_move_offset) {
         // 所有移転で返すローカルは、終了時ドロップで解放されない
@@ -3913,6 +3920,7 @@ static void gen_rax_branch(Node* child) {
 }
 
 static void gen_cond_jump(Node* node, bool when_true, const char* target, int label);
+static const char* reusable_return_comparison(Node* cond, Node* ret);
 
 // 空ブロックは入ってきた rax をそのまま値として残す。
 static bool branch_keeps_rax(Node* node) {
@@ -3931,14 +3939,24 @@ static bool branch_keeps_rax(Node* node) {
 
 static void gen_rax_if(Node* node) {
     int label = new_label();
-    if (branch_keeps_rax(node->then) || branch_keeps_rax(node->els)) {
+    bool keep_rax = branch_keeps_rax(node->then) || branch_keeps_rax(node->els);
+    if (keep_rax) {
         gen_rax(node->cond);
         printf("cmp rax, 0\n");
         printf("je .Lelse%d\n", label);
     } else {
         gen_cond_jump(node->cond, false, "else", label);
     }
-    gen_rax_branch(node->then);
+    Node* ret = node->then;
+    if (ret->kind == ND_BLOCK && !ret->scope_drops && !ret->drop_frees) {
+        ret = ret->body;
+    }
+    const char* cc = keep_rax ? NULL : reusable_return_comparison(node->cond, ret);
+    if (cc) {
+        gen_rax_return(ret, cc);
+    } else {
+        gen_rax_branch(node->then);
+    }
     printf("jmp .Lend%d\n", label);
     printf(".Lelse%d:\n", label);
     if (node->els) {
@@ -4056,8 +4074,7 @@ static void emit_binop_operand(BinOp op, const char* operand, bool flags_only) {
         case OP_LE:
             printf("cmp rax, %s\n", operand);
             if (!flags_only) {
-                printf("set%s al\n", comparison_cc(op, true));
-                printf("movzb rax, al\n");
+                emit_comparison_value(comparison_cc(op, true));
             }
             break;
         default:
@@ -4084,6 +4101,47 @@ static bool binop_member_operand_ok(Node* right) {
         return !lvar_is_rw_param(base);
     }
     return base->kind == ND_GVAR;
+}
+
+// 同じ場所から読む副作用のない整数オペランドだけを照合する。
+static bool same_comparison_operand(Node* a, Node* b) {
+    if (a->kind != b->kind || !a->type || !b->type ||
+        a->type->kind != TY_INT || b->type->kind != TY_INT ||
+        a->move_read || b->move_read || a->gen_clear_off || b->gen_clear_off) {
+        return false;
+    }
+    switch (a->kind) {
+        case ND_NUM:
+            return a->val == b->val;
+        case ND_LVAR:
+            return a->offset == b->offset && !lvar_is_rw_param(a) && !lvar_is_rw_param(b);
+        case ND_MEMBER:
+            return a->offset == b->offset &&
+                binop_member_operand_ok(a) && binop_member_operand_ok(b) &&
+                a->left_child->kind == ND_LVAR && b->left_child->kind == ND_LVAR &&
+                a->left_child->offset == b->left_child->offset;
+        default:
+            return false;
+    }
+}
+
+// 条件の cmp と直後の return の間には、フラグを保存する jcc だけがある。
+// 後始末が必要な return も、先に setcc で戻り値を確定してから処理する。
+static const char* reusable_return_comparison(Node* cond, Node* ret) {
+    if (cond->kind != ND_BINOP || !comparison_cc(cond->op.binop, false) ||
+        !ret || ret->kind != ND_RETURN || ret->next || ret->scope_drops || ret->drop_frees) {
+        return NULL;
+    }
+    Node* value = ret->left_child;
+    if (!value || value->kind != ND_BINOP) {
+        return NULL;
+    }
+    const char* cc = comparison_cc(value->op.binop, true);
+    if (cc && same_comparison_operand(cond->left_child, value->left_child) &&
+        same_comparison_operand(cond->right_child, value->right_child)) {
+        return cc;
+    }
+    return NULL;
 }
 
 // 正の 2^k による切り下げ除算は算術右シフト、剰余は下位 k ビット。
@@ -4600,7 +4658,7 @@ static void gen_rax(Node* node) {
                 emit_pop("rax");
             }
             break;
-        case ND_RETURN: gen_rax_return(node); break;
+        case ND_RETURN: gen_rax_return(node, NULL); break;
         case ND_IF: gen_rax_if(node); break;
         case ND_WHILE: gen_rax_while(node); break;
         case ND_BLOCK: gen_rax_block(node); break;
