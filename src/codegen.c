@@ -3817,6 +3817,31 @@ static bool binop_member_operand_ok(Node* right) {
     return base->kind == ND_GVAR;
 }
 
+// 正の 2^k による切り下げ除算は算術右シフト、剰余は下位 k ビット。
+// 被除数は評価済みで rax にある。
+static bool emit_pow2_divmod(BinOp op, long divisor) {
+    if (divisor <= 0 || (divisor & (divisor - 1))) {
+        return false;
+    }
+    if (op == OP_DIV) {
+        if (divisor != 1) {
+            printf("sar rax, %d\n", __builtin_ctzl((unsigned long)divisor));
+        }
+    } else if (divisor == 1) {
+        printf("xor eax, eax\n");
+    } else if (fits_imm32(divisor - 1)) {
+        printf("and rax, %ld\n", divisor - 1);
+    } else if (divisor == 4294967296L) {
+        printf("mov eax, eax\n");
+    } else {
+        // and r64 の即値は符号拡張されるため、シフトで上位ビットを落とす。
+        int clear = 64 - __builtin_ctzl((unsigned long)divisor);
+        printf("shl rax, %d\n", clear);
+        printf("shr rax, %d\n", clear);
+    }
+    return true;
+}
+
 static void gen_binop(Node* node, bool flags_only) {
     if (node->op.binop == OP_AND) {
         int label = new_label();
@@ -3898,6 +3923,9 @@ static void gen_binop(Node* node, bool flags_only) {
     Node* right = node->right_child;
     bool divmod = node->op.binop == OP_DIV || node->op.binop == OP_MOD;
     gen_rax(node->left_child);
+    if (divmod && right->kind == ND_NUM && emit_pow2_divmod(node->op.binop, right->val)) {
+        return;
+    }
     if (!divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
         // 右辺がリテラルなら即値オペランドにする（評価するものはない）
         char operand[32];
