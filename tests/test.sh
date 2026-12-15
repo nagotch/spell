@@ -2981,6 +2981,32 @@ one_io_test $'def show_nested(p) {\n    q: (int, int) = p[0];\n    s: str = p[1]
 one_leak_test $'def rec_local(n: int) {\n    if (n > 0) {\n        x = rec_local(n - 1);\n        return x;\n    }\n    return (7, 8);\n}\ndef rec_temp(n: int) {\n    if (n > 0) {\n        return (rec_temp(n - 1)[0] + 1, 8);\n    }\n    return (7, 8);\n}\ndef mut_a(n: int) {\n    if (n > 0) {\n        x = mut_b(n - 1);\n        return x;\n    }\n    return (7, 8);\n}\ndef mut_b(n: int) {\n    y = mut_a(n);\n    return y;\n}\ndef main() {\n    s = 0;\n    for i in 0..100000 {\n        r1 = rec_local(8);\n        r2 = rec_temp(4);\n        r3 = mut_a(6);\n        s = s + r1[0] + r1[1] + r2[0] + r3[0];\n    }\n    print(s);\n    return 0;\n}\n' "3300000" 65536
 one_leak_test $'def f(x: int) -> (int, int) { return g(x); }\ndef g(x: int) { return h(x); }\ndef h(x: int) { return (x, x + 1); }\ndef main() {\n    s = 0;\n    for i in 0..1000000 {\n        r = f(i);\n        s = s + r[0];\n    }\n    print(s);\n    return 0;\n}\n' "499999500000" 65536
 
+# step 178: 先行引数の値の保存、引数再代入の独立性、終了時ドロップ付き戻り
+one_io_test $'def take(p: (int, int), x: int) -> (int, int) { return (p[0], x); }\ndef adjust(x: int, p: (int, int, int, int)) -> (int, int, int, int) {\n    p = (p[0] + x, p[1], p[2], p[3]);\n    return p;\n}\ndef relay(p: (int, int, int, int)) -> (int, int, int, int) { return adjust(10, p); }\ndef relay_drop(p: (int, int, int, int)) -> (int, int, int, int) {\n    a = [2, 3];\n    return adjust(a.sum(), p);\n}\ndef main() {\n    p = (1, 2);\n    r = take(p, (p = (7, 8))[0]);\n    q = (1, 2, 3, 4);\n    print(r, p);\n    print(relay(q), relay_drop(q), q);\n    return 0;\n}\n' "" "(1, 7) (7, 8)\n(11, 2, 3, 4) (6, 2, 3, 4) (1, 2, 3, 4)\n"
+
+# ラッパーの入口コピー1回と、呼び出し後の戻りレジスタ直返しを確認する
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > forward178.sp
+def add(p: (int, int)) -> (int, int) { return (p[0] + 1, p[1] + 2); }
+def relay(p: (int, int)) -> (int, int) { return add(p); }
+def main() { print(relay((1, 2))); }
+SPEOF
+    if ! "$SPELL" -S -o forward178 forward178.sp || ! awk '
+        /^spell_f_relay:$/ { relay = 1 }
+        relay && /mov .*\[rsi \+ [08]\]/ { copied++ }
+        relay && /lea rcx, \[rbp-/ { extra_copy = 1 }
+        relay && /call spell_f_add$/ { called = 1; next }
+        called && /mov.*\[rbp-/ { spilled = 1 }
+        relay && /^ +ret$/ { found = called; exit }
+        END { exit !(found && copied == 2 && !extra_copy && !spilled) }
+    ' forward178.s; then
+        echo "step 178: tuple forwarding assembly test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f forward178.sp forward178.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

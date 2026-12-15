@@ -2394,7 +2394,27 @@ static void emit_leaf_to_reg(Node* arg, char* reg) {
     }
 }
 
-static void gen_call_args(Node* args, int n, int offset) {
+// 最終引数の評価後、通常関数の入口で独立コピーを作る場合だけ
+// 呼び出し側の複写を省く。先行引数のスナップショットは維持する。
+static Node* forward_final_tuple_arg(Node* arg, Function* callee, int index) {
+    if (!callee || callee->klass || callee->is_lambda || index >= callee->nparams
+            || (callee->len == 4 && memcmp(callee->name, "main", 4) == 0)
+            || callee->param_borrow[index] != BORROW_NONE
+            || arg->kind != ND_TCOPY || !arg->temp_offset
+            || !cg_tuple_eligible(arg->type)) {
+        return arg;
+    }
+    Node* source = arg->left_child;
+    Type* param = callee->param_types[index];
+    if (!cg_tuple_eligible(param) || param->count != arg->type->count
+            || source->kind != ND_LVAR || source->move_read || source->gen_clear_off
+            || !cg_inline_local(source->offset)) {
+        return arg;
+    }
+    return source;
+}
+
+static void gen_call_args(Node* args, int n, int offset, Function* callee) {
     if (n == 0) {
         return;
     }
@@ -2414,7 +2434,7 @@ static void gen_call_args(Node* args, int n, int offset) {
         return;
     }
     if (n == 1) {
-        gen_rax(args);
+        gen_rax(forward_final_tuple_arg(args, callee, offset));
         printf("mov %s, rax\n", arg_regs[offset]);
         return;
     }
@@ -2425,7 +2445,7 @@ static void gen_call_args(Node* args, int n, int offset) {
     for (Node* a = args; a != last; a = a->next) {
         gen(a);
     }
-    gen_rax(last);
+    gen_rax(forward_final_tuple_arg(last, callee, offset + n - 1));
     pop_args(n - 1, offset);
     printf("mov %s, rax\n", arg_regs[offset + n - 1]);
 }
@@ -2540,7 +2560,7 @@ static void gen_construct(Node* node) {
         }
         printf("lea rdi, [rbp-%d]\n", node->view_off);
         if (staged) {
-            gen_call_args(node->args, args_cnt, 1);
+            gen_call_args(node->args, args_cnt, 1, NULL);
         } else {
             pop_args(args_cnt, 1);
         }
@@ -2561,7 +2581,7 @@ static void gen_construct(Node* node) {
     emit_call(label, NULL, 6, "calloc");
     printf("mov rdi, rax\n");
     if (staged) {
-        gen_call_args(node->args, args_cnt, 1);
+        gen_call_args(node->args, args_cnt, 1, NULL);
     } else {
         pop_args(args_cnt, 1);
     }
@@ -2621,6 +2641,23 @@ static void emit_receive_inline_tuple_return(Node* node, Type* ret) {
     }
 }
 
+static int checked_funcall_arg_count(Node* node) {
+    int args_cnt = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        args_cnt++;
+    }
+    if (args_cnt > 6) {
+        error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
+    }
+    return args_cnt;
+}
+
+// 解決済みの直接呼び出しを出し、戻りレジスタをそのまま残す。
+static void emit_direct_funcall(Node* node, int label, int args_cnt) {
+    gen_call_args(node->args, args_cnt, 0, node->func);
+    emit_call_func(label, node->func);
+}
+
 static void gen_funcall(Node* node) {
     if (node->debug_call && !spell_debug_mode) {
         // submit モードの debug() が式の位置に現れた場合（step 142）。
@@ -2649,29 +2686,23 @@ static void gen_funcall(Node* node) {
         for (Node* a = node->args; a; a = a->next) {
             args_cnt++;
         }
-        gen_call_args(node->args, args_cnt, 0);
+        gen_call_args(node->args, args_cnt, 0, NULL);
         char* rt = builtin_rt_name(node->builtin);
         emit_call(label, NULL, (int)strlen(rt), rt);
         emit_push("rax");
         return;
     }
     int label = new_label();
-    int args_cnt = 0;
-    for (Node* a = node->args; a; a = a->next) {
-        args_cnt++;
-    }
-    if (args_cnt > 6) {
-        error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
-    }
-    gen_call_args(node->args, args_cnt, 0);
+    int args_cnt = checked_funcall_arg_count(node);
     if (node->func) {
         // 型検査で解決済みの関数（step 91）。オーバーロードされていて
         // も、解決先のラベルを出す
-        emit_call_func(label, node->func);
+        emit_direct_funcall(node, label, args_cnt);
         emit_receive_inline_tuple_return(node, node->func->return_type);
     } else {
         // プログラム内の素の関数なら接頭辞つきラベルへ、そうでなければ
         // libc の外部シンボル（getchar 等）としてそのまま呼ぶ（step 78）
+        gen_call_args(node->args, args_cnt, 0, NULL);
         emit_call_mangled(label, NULL, node->len, node->name,
                           is_plain_func_name(node->len, node->name));
         if (node->len == 7 && (!memcmp(node->name, "getchar", 7) || !memcmp(node->name, "putchar", 7))) {
@@ -2786,7 +2817,7 @@ static void gen_vcall(Node* node) {
     if (args_cnt > 6) {
         error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
     }
-    gen_call_args(node->args, args_cnt, 0);
+    gen_call_args(node->args, args_cnt, 0, NULL);
     emit_pop("rax");
     printf("mov r11, [rax]\n");
     printf("mov r10, [rax + 8]\n");
@@ -2818,7 +2849,7 @@ static void gen_mcall(Node* node) {
     if (args_cnt > 5) {
         error_plain("メソッドに渡せる引数は5個までですが、%d個が指定されています", args_cnt);
     }
-    gen_call_args(node->args, args_cnt, 1);
+    gen_call_args(node->args, args_cnt, 1, NULL);
     emit_pop("rdi");
     emit_call_func(new_label(), node->func);
     emit_receive_inline_tuple_return(node, node->func ? node->func->return_type : NULL);
@@ -3435,6 +3466,16 @@ static void gen_rax_assign(Node* node) {
     emit_pop("rax");
 }
 
+// 同じ個数の成分ワードを同じレジスタで返す ABI の直接呼び出し。
+static bool can_forward_tuple_return(Node* call, Type* fn_ret) {
+    if (!call || call->kind != ND_FUNCALL || !call->func || call->debug_call
+            || !call->temp_offset || !cg_tuple_eligible(fn_ret) || cg_owned_box(call)) {
+        return false;
+    }
+    Type* ret = cg_call_ret_type(call);
+    return cg_tuple_eligible(ret) && ret->count == fn_ret->count;
+}
+
 static void gen_rax_return(Node* node) {
     // エピローグを出すと stack_depth は戻り経路の値（1）になるが、
     // 生成はこの後も続く（else 節や、条件付き return の後に続く文）。
@@ -3442,6 +3483,14 @@ static void gen_rax_return(Node* node) {
     // 暗黙エピローグ（codegen 末尾）は次関数で再シードされるため
     // 対象外
     int saved_depth = stack_depth;
+    Type* fn_ret = cg_current_fn ? cg_current_fn->return_type : NULL;
+    bool need_drops = cg_scopes || (cg_current_fn && cg_current_fn->drop_vars);
+    Node* value = node->left_child;
+    if (!need_drops && !node->ret_move_offset && can_forward_tuple_return(value, fn_ret)) {
+        int label = new_label();
+        emit_direct_funcall(value, label, checked_funcall_arg_count(value));
+        goto epilogue;
+    }
     // 値なし return（step 136）は値を評価しない（rax はそのまま。
     // void 関数の呼び出し側は rax を読まない）
     if (node->left_child) {
@@ -3452,7 +3501,6 @@ static void gen_rax_return(Node* node) {
         // ようスロットを空にしておく（step 101）
         emit_zero_var(node->ret_move_offset);
     }
-    Type* fn_ret = cg_current_fn ? cg_current_fn->return_type : NULL;
     if (node->left_child && cg_tuple_eligible(fn_ret)) {
         // step 173: インライン対象タプルは rax, rdx, rcx, r8 の複数
         // レジスタで直接返す。終了時ドロップや一時箱解放がある場合は
@@ -3461,7 +3509,6 @@ static void gen_rax_return(Node* node) {
         static const char* ret_regs[4] = { "rax", "rdx", "rcx", "r8" };
         int cnt = fn_ret->count;
         bool need_free = cg_owned_box(node->left_child);
-        bool need_drops = cg_scopes || (cg_current_fn && cg_current_fn->drop_vars);
         if (need_free || need_drops) {
             for (int i = cnt - 1; i >= 0; i--) {
                 printf("mov rcx, [rax + %d]\n", i * layout_word_bytes());
@@ -3485,14 +3532,7 @@ static void gen_rax_return(Node* node) {
                 printf("mov %s, [rax + %d]\n", ret_regs[i], i * layout_word_bytes());
             }
         }
-        emit_restore_regs();
-        emit_mov_rsp_rbp();
-        emit_pop("rbp");
-        printf("ret\n");
-        stack_depth = saved_depth;
-        return;
-    }
-    if (cg_scopes || (cg_current_fn && cg_current_fn->drop_vars)) {
+    } else if (need_drops) {
         // 終了時ドロップ（step 101）とブロック終了ドロップ
         // （step 102）: 戻り値を退避してから、有効なスコープの
         // 変数を内側から順に解放し、関数のドロップ対象スロットを
@@ -3504,6 +3544,7 @@ static void gen_rax_return(Node* node) {
         }
         emit_pop("rax");
     }
+epilogue:
     emit_restore_regs();
     emit_mov_rsp_rbp();
     emit_pop("rbp");
