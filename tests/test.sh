@@ -3453,6 +3453,43 @@ if [ "$BACKEND" = "asm" ]; then
     rm -f compare188.sp compare188.s
 fi
 
+# step 189: 直接呼び出しと関数値呼び出しで引数レジスタの順を保つ。
+one_io_test "def add189(a: int, b: int) -> int { return a + b; } def sub189(a: int, b: int, c: int, d: int, e: int, f: int) -> int { return f - a; } def main() { f = sub189; print(add189(9223372036854775807, 1), f(12, 2, 3, 4, 5, 7)); return 0; }" "" "-9223372036854775808 -5\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > leaf189.sp
+def add189(a: int, b: int) -> int { return a + b; }
+def rw189(rw a: int, b: int) -> int { return a + b; }
+def call189(a: int, b: int) -> int { return add189(a, b); }
+def main() { x = 17; print(call189(1, 2), rw189(x, 5)); }
+SPEOF
+    if ! "$SPELL" -S -o leaf189 leaf189.sp ||
+        ! "$SPELL" --debug -S -o leaf189_debug leaf189.sp ||
+        ! cc -o leaf189 leaf189.s funcs.o ||
+        ! leaf_output=$(./leaf189) || [ "$leaf_output" != "3 22" ] ||
+        ! awk '
+            /^[.]global / { fn = "" }
+            /^spell_f_add189:$/ { fn = "add" }
+            /^spell_f_rw189:$/ { fn = "rw" }
+            /^spell_f_call189:$/ { fn = "call" }
+            fn == "add" && /^[[:space:]]/ {
+                if (FILENAME == "leaf189.s") {
+                    lines++
+                    if ($0 ~ /lea rax, \[rdi \+ rsi\]$/) lea = 1
+                    if ($0 ~ /ret$/) ret = 1
+                } else if ($0 ~ /push rbp$/) debug_frame = 1
+            }
+            FILENAME == "leaf189.s" && fn == "rw" && /push rbp$/ { rw_frame = 1 }
+            FILENAME == "leaf189.s" && fn == "call" && /push rbp$/ { call_frame = 1 }
+            END { exit !(lines == 2 && lea && ret && rw_frame && call_frame && debug_frame) }
+        ' leaf189.s leaf189_debug.s; then
+        echo "step 189 leaf frame code generation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f leaf189.sp leaf189.s leaf189_debug.s leaf189
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
