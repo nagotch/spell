@@ -2501,15 +2501,17 @@ static void lambda_frame_begin(LambdaFrame* frame) {
     if (is_top_level) {
         // トップレベルでは名前付き変数は globals にあるため、直前の
         // def / prelude の locals を捕捉対象にしない。トップレベルの
-        // ループ変数（top_loop_vars）だけを捕捉対象として写す
+        // ループ変数（top_loop_vars）だけを捕捉対象として写す。
+        // top_loop_vars は内側が先頭なので、末尾連結で順序を保つ
         LVar* head = NULL;
+        LVar** tail = &head;
         for (TopLoopVar* tv = top_loop_vars; tv; tv = tv->next) {
             LVar* lv = calloc(1, sizeof(LVar));
             lv->name = (char*)tv->name;
             lv->len = tv->len;
             lv->offset = tv->offset;
-            lv->next = head;
-            head = lv;
+            *tail = lv;
+            tail = &lv->next;
         }
         lp->outer_locals = head;
     } else {
@@ -2615,8 +2617,10 @@ Node* parse_lambda(bool arrow, Token* kw) {
         if (nparams > 6) {
             error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
         }
+        Token* arrow_tok = token;
         expect("->");
         Node* ret = create_node(ND_RETURN);
+        ret->tok = arrow_tok;
         ret->left_child = expr();
         body = ret;
     } else {
@@ -2632,11 +2636,24 @@ Node* parse_lambda(bool arrow, Token* kw) {
             return_type = parse_return_type();
         }
         expect("{");
+        int saved_depth = expr_depth;
+        bool saved_anno = suppress_anno;
+        int saved_suite = suite_lambda_ctx;
+        expr_depth = 0;
+        suppress_anno = false;
+        suite_lambda_ctx = SUITE_CTX_NONE;
         body = parse_stmt_list();
+        expr_depth = saved_depth;
+        suppress_anno = saved_anno;
+        suite_lambda_ctx = saved_suite;
     }
 
-    return lambda_frame_finish(&frame, body, nparams, param_types,
+    Node* node = lambda_frame_finish(&frame, body, nparams, param_types,
             param_borrow, return_type, kw);
+    if (arrow) {
+        node->func->lambda_expr_body = true;
+    }
+    return node;
 }
 
 // step 171: `=>` ラムダの先読み判定。
@@ -2686,9 +2703,14 @@ bool lambda_fat_arrow_ahead() {
                 int angle_d = 0;
                 int consumed = 0;
                 while (t && t->kind != TK_EOF) {
-                    if (paren_d == 0 && bracket_d == 0 && angle_d == 0
-                            && (tok_sym_eq(t, ",") || tok_sym_eq(t, ")"))) {
-                        break;
+                    if (paren_d == 0 && bracket_d == 0 && angle_d == 0) {
+                        if (tok_sym_eq(t, ",") || tok_sym_eq(t, ")")) {
+                            break;
+                        }
+                        // `(x: int = 1)` のような注釈つき代入式は引数リストではない
+                        if (tok_sym_eq(t, "=")) {
+                            return false;
+                        }
                     }
                     if (tok_sym_eq(t, "(")) {
                         paren_d++;
@@ -2736,14 +2758,65 @@ bool lambda_fat_arrow_ahead() {
         if (after && tok_sym_eq(after, "=>")) {
             return true;
         }
-        if (has_anno_or_borrow) {
-            int line = t->line;
-            for (Token* q = t->next; q && q->kind != TK_EOF && q->line == line; q = q->next) {
-                if (tok_sym_eq(q, "=>")) {
-                    return true;
-                }
-                if (tok_sym_eq(q, ";")) {
+        // 戻り型にタイポがある場合（例: `(x: int) -> Bogus => x` や
+        // `(x) -> Bogus =>:`）を `parse_return_type` の明示エラーへ流す。
+        // 括弧深さ0の区切り（`,`, `)`, `]`, `}`, `;`, `=`）を越えて別引数や
+        // 別式の `=>` を誤認しないよう深さを追跡して打ち切る。
+        // 引数注釈・借用印がない場合は旧矢印ラムダの入れ子（`(x) -> y => x + y`）
+        // と衝突するため、旧矢印ラムダでは書けない `=>:` のときだけ採用する
+        int line = t->line;
+        int paren_d = 0;
+        int bracket_d = 0;
+        int brace_d = 0;
+        int angle_d = 0;
+        for (Token* q = t->next; q && q->kind != TK_EOF && q->line == line; q = q->next) {
+            if (paren_d == 0 && bracket_d == 0 && brace_d == 0) {
+                if (angle_d == 0 && tok_sym_eq(q, "=>")) {
+                    if (has_anno_or_borrow || tok_sym_eq(q->next, ":")) {
+                        return true;
+                    }
                     break;
+                }
+                if (tok_sym_eq(q, ";") || tok_sym_eq(q, ")") || tok_sym_eq(q, "]")
+                        || tok_sym_eq(q, "}") || tok_sym_eq(q, "=")) {
+                    break;
+                }
+                if (angle_d == 0 && tok_sym_eq(q, ",")) {
+                    break;
+                }
+            }
+            if (tok_sym_eq(q, "(")) {
+                paren_d++;
+            } else if (tok_sym_eq(q, ")")) {
+                if (paren_d == 0) {
+                    break;
+                }
+                paren_d--;
+            } else if (tok_sym_eq(q, "[")) {
+                bracket_d++;
+            } else if (tok_sym_eq(q, "]")) {
+                if (bracket_d == 0) {
+                    break;
+                }
+                bracket_d--;
+            } else if (tok_sym_eq(q, "{")) {
+                brace_d++;
+            } else if (tok_sym_eq(q, "}")) {
+                if (brace_d == 0) {
+                    break;
+                }
+                brace_d--;
+            } else if (paren_d == 0 && bracket_d == 0 && brace_d == 0) {
+                if (tok_sym_eq(q, "<")) {
+                    angle_d++;
+                } else if (tok_sym_eq(q, ">")) {
+                    if (angle_d > 0) {
+                        angle_d--;
+                    }
+                } else if (tok_sym_eq(q, ">>")) {
+                    angle_d = angle_d >= 2 ? angle_d - 2 : 0;
+                } else if (tok_sym_eq(q, ">>>")) {
+                    angle_d = angle_d >= 3 ? angle_d - 3 : 0;
                 }
             }
         }

@@ -537,6 +537,7 @@ static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
                 nt->func_params[i] = subst_type_rec(t->func_params[i], tmpl, targs);
             }
             nt->func_ret = subst_type_rec(t->func_ret, tmpl, targs);
+            nt->func_param_defaulted = t->func_param_defaulted;
             return nt;
         }
         default:
@@ -631,7 +632,9 @@ Type* type_default_unknown(Type* t) {
             for (int i = 0; i < t->func_nparams && i < 6; i++) {
                 params[i] = type_default_unknown(t->func_params[i]);
             }
-            return func_type(params, t->func_nparams, type_default_unknown(t->func_ret));
+            Type* nt = func_type(params, t->func_nparams, type_default_unknown(t->func_ret));
+            nt->func_param_defaulted = t->func_param_defaulted;
+            return nt;
         }
         default:
             return t;

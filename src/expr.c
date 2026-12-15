@@ -983,7 +983,12 @@ static Node* unary() {
     }
     Token* op_tok = token;
     if (consume("+")) {
-        return power();
+        // 単項プラスも単項マイナスと同じく `0 + x` へ脱糖する。
+        // int / inf / mint99 / mint17 / frac で `int.__add__` 経由で効き、
+        // ラムダ引数の数値文脈判定（step 171）でも `+x` を数値演算として認識できる
+        Node* node = create_binary_operation_node(OP_ADD, create_number_node(0), power());
+        node->tok = op_tok;
+        return node;
     } else if (consume("-")) {
         // 単項マイナスは冪乗より弱く結ぶ（Python と同じ。`-2 ** 2` は
         // `-(2 ** 2)` = -4）。被演算子は primary ではなく冪乗まで読む
@@ -1942,16 +1947,22 @@ Node* parse_fat_lambda_body_expr() {
     if (lambda_fat_arrow_ahead()) {
         return parse_fat_lambda(token);
     }
+    int saved_suite = suite_lambda_ctx;
     int placeholder_arity = 0;
     if (placeholder_ahead(&placeholder_arity)) {
-        return parse_placeholder_lambda(placeholder_arity, token);
+        suite_lambda_ctx = SUITE_CTX_NONE;
+        Node* r = parse_placeholder_lambda(placeholder_arity, token);
+        suite_lambda_ctx = saved_suite;
+        return r;
     }
     if (lambda_arrow_ahead()) {
         if (token->kind != TK_IDENT || !ident_is_bound(token)) {
-            return parse_lambda(true, token);
+            suite_lambda_ctx = SUITE_CTX_NONE;
+            Node* r = parse_lambda(true, token);
+            suite_lambda_ctx = saved_suite;
+            return r;
         }
     }
-    int saved_suite = suite_lambda_ctx;
     suite_lambda_ctx = SUITE_CTX_NONE;
     Node* node = range();
     suite_lambda_ctx = saved_suite;
@@ -1960,6 +1971,10 @@ Node* parse_fat_lambda_body_expr() {
                 || (!suppress_multi && sym_is(token, ",") && comma_assign_ahead())) {
             error_at(token_start(token), token_end(token),
                 "ラムダの式本体で代入式を使う場合は括弧で囲んでください（例: `x => (y = x)`）");
+        }
+        if (sym_is(token, "->") || sym_is(token, "<-")) {
+            error_at(token_start(token), token_end(token),
+                "ラムダの式本体で矢印演算子（`->` / `<-`）を使う場合は括弧で囲んでください（例: `x => (y <- x)`）");
         }
     }
     return node;

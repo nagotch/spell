@@ -179,9 +179,62 @@ static Type* expected_type;
 // ラムダ本体の検査中に、その関数が捕まえた変数の一覧
 static Capture* current_captures;
 
+static bool type_has_defaulted_lambda(Type* t) {
+    if (!t) {
+        return false;
+    }
+    switch (t->kind) {
+        case TY_FUNC:
+            if (t->func_param_defaulted) {
+                return true;
+            }
+            for (int i = 0; i < t->func_nparams && i < 6; i++) {
+                if (type_has_defaulted_lambda(t->func_params[i])) {
+                    return true;
+                }
+            }
+            return type_has_defaulted_lambda(t->func_ret);
+        case TY_ARRAY:
+        case TY_ADDR:
+            return type_has_defaulted_lambda(t->elem);
+        case TY_TUPLE:
+            for (int i = 0; i < t->count; i++) {
+                if (type_has_defaulted_lambda(t->elems[i])) {
+                    return true;
+                }
+            }
+            return false;
+        case TY_CLASS:
+            for (int i = 0; i < t->targ_count; i++) {
+                if (type_has_defaulted_lambda(t->targs[i])) {
+                    return true;
+                }
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
 static const char* defaulted_lambda_suffix(Type* t) {
-    if (t && t->kind == TY_FUNC && t->func_param_defaulted) {
+    if (type_has_defaulted_lambda(t)) {
         return "（ラムダの引数は数値文脈のため int と既定しました。別の型で使う場合は型注釈を付けてください）";
+    }
+    return "";
+}
+
+static const char* defaulted_lambda_suffix_pair(Type* a, Type* b) {
+    if (type_has_defaulted_lambda(a) || type_has_defaulted_lambda(b)) {
+        return "（ラムダの引数は数値文脈のため int と既定しました。別の型で使う場合は型注釈を付けてください）";
+    }
+    return "";
+}
+
+static const char* defaulted_lambda_args_suffix(Type* arg_types[], int nargs) {
+    for (int i = 0; i < nargs && i < 6; i++) {
+        if (type_has_defaulted_lambda(arg_types[i])) {
+            return "（ラムダの引数は数値文脈のため int と既定しました。別の型で使う場合は型注釈を付けてください）";
+        }
     }
     return "";
 }
@@ -876,7 +929,7 @@ static Function* resolve_method_soft(Node* node, Class* klass, char* name, int l
     if (rk == RES_AMBIGUOUS) {
         error_node(node, "クラス`%.*s`のメソッド`%.*s`の呼び出しが曖昧です（候補: %s）", klass->len, klass->name, len, name, cands);
     } else {
-        error_node(node, "クラス`%.*s`のメソッド`%.*s`に合うオーバーロードがありません（候補: %s）", klass->len, klass->name, len, name, cands);
+        error_node(node, "クラス`%.*s`のメソッド`%.*s`に合うオーバーロードがありません（候補: %s）%s", klass->len, klass->name, len, name, cands, defaulted_lambda_args_suffix(arg_types, nargs));
     }
     *errored = true;
     return NULL;
@@ -991,7 +1044,7 @@ static Type* rewrite_to_mcall(Node* node, Type* lt, Type* rt, const char* name, 
         error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数は1個ですが、%d個が定義されています", klass->len, klass->name, len, name, method->nparams - 1);
     }
     if (method->param_types[1] && rt->kind != TY_UNKNOWN && !type_equals(method->param_types[1], rt)) {
-        error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, len, name, type_text(method->param_types[1]), type_text(rt));
+        error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, len, name, type_text(method->param_types[1]), type_text(rt), defaulted_lambda_suffix(rt));
     }
     node->right_child = prepare_boundary_arg(node->right_child, method->nparams > 1 ? method->param_types[1] : NULL);
     node->kind = ND_MCALL;
@@ -1021,7 +1074,7 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
         error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数は2個ですが、%d個が定義されています", klass->len, klass->name, method->nparams - 1);
     }
     if (method->param_types[1] && it->kind != TY_UNKNOWN && !type_equals(method->param_types[1], it)) {
-        error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, type_text(method->param_types[1]), type_text(it));
+        error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, type_text(method->param_types[1]), type_text(it), defaulted_lambda_suffix(it));
     }
     // inf 型の値への int の格納は広げる（step 112）
     if (method->param_types[2] && is_inf_type(method->param_types[2]) && rhs->kind == TY_INT) {
@@ -1029,7 +1082,7 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
         rhs = &ty_inf;
     }
     if (method->param_types[2] && rhs->kind != TY_UNKNOWN && !type_equals(method->param_types[2], rhs)) {
-        error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, type_text(method->param_types[2]), type_text(rhs));
+        error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, type_text(method->param_types[2]), type_text(rhs), defaulted_lambda_suffix(rhs));
     }
     index = prepare_boundary_arg(index, method->nparams > 1 ? method->param_types[1] : NULL);
     value = prepare_boundary_arg(value, method->nparams > 2 ? method->param_types[2] : NULL);
@@ -1476,7 +1529,7 @@ static Node* make_inf_str_call(Node* expr) {
 // 変数の型（注釈または記録済み）と代入する値の型が食い違えばエラー
 static void check_assign_type(Node* lhs, Type* expected, Type* rhs) {
     if (expected && expected->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(expected, rhs)) {
-        error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています%s", lhs->len, lhs->name, type_text(expected), type_text(rhs), defaulted_lambda_suffix(rhs));
+        error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています%s", lhs->len, lhs->name, type_text(expected), type_text(rhs), defaulted_lambda_suffix_pair(expected, rhs));
     }
 }
 
@@ -4213,7 +4266,7 @@ static Type* check_assign(Node* node) {
                 rhs = &ty_inf;
             }
             if (elem->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(elem, rhs)) {
-                error_node(node, "配列の要素は`%s`ですが、`%s`が代入されています", type_text(elem), type_text(rhs));
+                error_node(node, "配列の要素は`%s`ですが、`%s`が代入されています%s", type_text(elem), type_text(rhs), defaulted_lambda_suffix_pair(elem, rhs));
             }
         }
     } else if (lhs->kind == ND_CAPVAR) {
@@ -4224,7 +4277,7 @@ static Type* check_assign(Node* node) {
             rhs = &ty_inf;
         }
         if (cap_type->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(cap_type, rhs)) {
-            error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています", lhs->len, lhs->name, type_text(cap_type), type_text(rhs));
+            error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています%s", lhs->len, lhs->name, type_text(cap_type), type_text(rhs), defaulted_lambda_suffix_pair(cap_type, rhs));
         }
         lhs->type = cap_type;
     } else {
@@ -4661,7 +4714,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
             if (rk == RES_AMBIGUOUS) {
                 error_node(node, "クラス`%.*s`の`__init__`の呼び出しが曖昧です（候補: %s）", klass->len, klass->name, cands);
             } else {
-                error_node(node, "クラス`%.*s`の`__init__`に合うオーバーロードがありません（候補: %s）", klass->len, klass->name, cands);
+                error_node(node, "クラス`%.*s`の`__init__`に合うオーバーロードがありません（候補: %s）%s", klass->len, klass->name, cands, defaulted_lambda_args_suffix(arg_types, nargs));
             }
             return &ty_unknown;
         }
@@ -4914,9 +4967,39 @@ static void walk_param_use(Node* node, ParamRefTarget target, ParamUseInfo* info
             case ND_MULTIASSIGN:
                 if (n->array_len == 1 && is_param_ref(n->args, target)) {
                     info->saw_disallowed = true;
+                } else {
+                    // `(a, b), c = p, 1` のように複数値の片方が対象グループへ
+                    // 分解される形も、対応する右辺の引数が分解対象になる
+                    Node* t = n->body;
+                    Node* v = n->args;
+                    for (; t && v; t = t->next, v = v->next) {
+                        if (t->kind == ND_TGROUP && is_param_ref(v, target)) {
+                            info->saw_disallowed = true;
+                            break;
+                        }
+                    }
                 }
                 walk_param_use(n->body, target, info);
                 walk_param_use(n->args, target, info);
+                break;
+            case ND_FOR:
+            case ND_COMPREHENSION:
+                // `for x, y in a:` / `[x + y for x, y in a]` は要素を分解するため
+                // int では反復できない（単独の `for i in n:` は 0..n-1 で可）
+                if (n->unpack_stmt && is_param_ref(n->init, target)) {
+                    info->saw_disallowed = true;
+                }
+                walk_param_use(n->left_child, target, info);
+                walk_param_use(n->right_child, target, info);
+                walk_param_use(n->cond, target, info);
+                walk_param_use(n->then, target, info);
+                walk_param_use(n->els, target, info);
+                walk_param_use(n->init, target, info);
+                walk_param_use(n->inc, target, info);
+                walk_param_use(n->body, target, info);
+                walk_param_use(n->args, target, info);
+                walk_param_use(n->named_args, target, info);
+                walk_param_use(n->unpack_stmt, target, info);
                 break;
             case ND_LAMBDA: {
                 Function* inner = n->func;
@@ -5016,7 +5099,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     }
     if (fn->lambda_checked) {
         if (expected && expected->kind == TY_FUNC && !type_has_var(expected) && fn->func_type && !type_equals(expected, fn->func_type)) {
-            error_node(node, "ラムダの型は`%s`ですが、`%s`が期待されています", type_text(fn->func_type), type_text(expected));
+            error_node(node, "ラムダの型は`%s`ですが、`%s`が期待されています%s", type_text(fn->func_type), type_text(expected), defaulted_lambda_suffix(fn->func_type));
         }
         return fn->func_type ? fn->func_type : &ty_unknown;
     }
@@ -5386,13 +5469,13 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
             if (rk == RES_AMBIGUOUS) {
                 error_node(node, "クラス`%.*s`のメソッド`%.*s`の呼び出しが曖昧です（候補: %s）", klass->len, klass->name, len, name, cands);
             } else {
-                error_node(node, "クラス`%.*s`のメソッド`%.*s`に合うオーバーロードがありません（候補: %s）", klass->len, klass->name, len, name, cands);
+                error_node(node, "クラス`%.*s`のメソッド`%.*s`に合うオーバーロードがありません（候補: %s）%s", klass->len, klass->name, len, name, cands, defaulted_lambda_args_suffix(arg_types, nargs));
             }
         } else {
             if (rk == RES_AMBIGUOUS) {
                 error_node(node, "関数`%.*s`の呼び出しが曖昧です（候補: %s）", len, name, cands);
             } else {
-                error_node(node, "関数`%.*s`に合うオーバーロードがありません（候補: %s）", len, name, cands);
+                error_node(node, "関数`%.*s`に合うオーバーロードがありません（候補: %s）%s", len, name, cands, defaulted_lambda_args_suffix(arg_types, nargs));
             }
         }
         defer_funcref = saved_defer;
@@ -6497,7 +6580,7 @@ static Type* check_append(Node* node, Type* obj) {
         error_node(node, "`append`の引数は1個ですが、%d個が指定されています", nargs);
     } else if (arg_types[0]->kind != TY_UNKNOWN && obj->elem->kind != TY_UNKNOWN
             && !type_equals(elem_value_type(obj->elem), arg_types[0])) {
-        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています", type_text(elem_value_type(obj->elem)), type_text(arg_types[0]));
+        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています%s", type_text(elem_value_type(obj->elem)), type_text(arg_types[0]), defaulted_lambda_suffix_pair(elem_value_type(obj->elem), arg_types[0]));
     } else if (nargs == 1 && obj->elem->kind == TY_UNKNOWN && arg_types[0]->kind != TY_UNKNOWN) {
         // 要素型がまだ決まっていない受け側は、この append で確定させる
         refine_append_target(recv, arg_types[0]);
@@ -6591,14 +6674,14 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
         // target->type は値としての検査で確定した捕捉変数の型
         if (target->type && target->type->kind != TY_UNKNOWN && elem->kind != TY_UNKNOWN
                 && !type_equals(target->type, elem)) {
-            error_node(target, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています", target->len, target->name, type_text(target->type), type_text(elem));
+            error_node(target, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています%s", target->len, target->name, type_text(target->type), type_text(elem), defaulted_lambda_suffix_pair(target->type, elem));
         }
     } else if (target->kind == ND_INDEX) {
         // 配列の要素への代入（クラスへの添字は上で処理済み）。
         // target->type は要素の型
         if (target->type && target->type->kind != TY_UNKNOWN && elem->kind != TY_UNKNOWN
                 && !type_equals(target->type, elem)) {
-            error_node(node, "配列の要素は`%s`ですが、`%s`が代入されています", type_text(target->type), type_text(elem));
+            error_node(node, "配列の要素は`%s`ですが、`%s`が代入されています%s", type_text(target->type), type_text(elem), defaulted_lambda_suffix_pair(target->type, elem));
         }
     }
     // ND_MEMBER（フィールド）への代入は check_assign と同様に型照合しない
@@ -6667,7 +6750,7 @@ static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
     }
     if (rt->kind != TY_UNKNOWN && lt->elem->kind != TY_UNKNOWN
             && !type_equals(elem_value_type(lt->elem), rt)) {
-        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています", type_text(elem_value_type(lt->elem)), type_text(rt));
+        error_node(node, "`append`の引数には`%s`が必要ですが、`%s`が指定されています%s", type_text(elem_value_type(lt->elem)), type_text(rt), defaulted_lambda_suffix_pair(elem_value_type(lt->elem), rt));
     } else if (lt->elem->kind == TY_UNKNOWN && rt->kind != TY_UNKNOWN) {
         // 要素型がまだ決まっていない受け側は、この append で確定させる
         refine_append_target(a, rt);
@@ -6738,7 +6821,7 @@ static Type* check_arrow(Node* node) {
                 error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数は1個ですが、%d個が定義されています", klass->len, klass->name, dlen, dunder, method->nparams - 1);
             }
             if (method->param_types[1] && vt->kind != TY_UNKNOWN && !type_equals(method->param_types[1], vt)) {
-                error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, dlen, dunder, type_text(method->param_types[1]), type_text(vt));
+                error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, dlen, dunder, type_text(method->param_types[1]), type_text(vt), defaulted_lambda_suffix(vt));
             }
             node->kind = ND_MCALL;
             node->name = (char*)dunder;
@@ -7572,7 +7655,7 @@ static Type* check_arraylit(Node* node, Type* expected) {
             }
         }
         if (!type_equals(elem, et)) {
-            error_node(e, "配列の要素は`%s`ですが、`%s`が含まれています", type_text(elem), type_text(et));
+            error_node(e, "配列の要素は`%s`ですが、`%s`が含まれています%s", type_text(elem), type_text(et), defaulted_lambda_suffix_pair(elem, et));
         }
     }
     // 要素型が inf に決まった場合、先行する int 要素も広げる
@@ -7681,12 +7764,12 @@ static Type* check_dictlit(Node* node, Type* expected) {
         if (!ktype) {
             ktype = t1;
         } else if (t1->kind != TY_UNKNOWN && !type_equals(ktype, t1)) {
-            error_node(k, "Dict のキーは全て`%s`型ですが、`%s`が含まれています", type_text(ktype), type_text(t1));
+            error_node(k, "Dict のキーは全て`%s`型ですが、`%s`が含まれています%s", type_text(ktype), type_text(t1), defaulted_lambda_suffix_pair(ktype, t1));
         }
         if (!vtype) {
             vtype = t2;
         } else if (t2->kind != TY_UNKNOWN && !type_equals(vtype, t2)) {
-            error_node(v, "Dict の値は全て`%s`型ですが、`%s`が含まれています", type_text(vtype), type_text(t2));
+            error_node(v, "Dict の値は全て`%s`型ですが、`%s`が含まれています%s", type_text(vtype), type_text(t2), defaulted_lambda_suffix_pair(vtype, t2));
         }
     }
     if (!ktype || !vtype || ktype->kind == TY_UNKNOWN || vtype->kind == TY_UNKNOWN) {

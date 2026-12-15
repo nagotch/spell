@@ -830,6 +830,20 @@ def main():
     "def main() { f = x => x + \"a\"; return 0; }|int と既定しました"
     "def main() { f = x => x * 2; g: fn(str) -> str = f; return 0; }|int と既定しました"
     $'def outer() -> int:\n    f = (n: int) -> int =>:\n        if n <= 1:\n            return 1\n        return n * f(n - 1)\n    return f(5)\ndef main() -> int:\n    return outer()\n|初期化される前にラムダへ捕捉されています'
+    # step 171 レビュー指摘の回帰テスト（P2-4・P3-5・P3-6・P3-7）
+    "def main() { a = [1]; f = (x: int) => a <- x; return 0; }|括弧で囲んでください"
+    "def main() { q = Deque(); f = (x: int) => x -> q; return 0; }|括弧で囲んでください"
+    $'def main() -> int:\n    f = (x: int) => y -> z =>:\n        return x + y + z\n    return f(1)(2)(3)\n|スイート本体は書けません'
+    $'def main() -> int:\n    f = p =>:\n        (a, b), c = p, 1\n        if p == p:\n            return a + b + c\n        return 0\n    return 0\n|ラムダの引数の型が分かりません'
+    $'def main() -> int:\n    f = a =>:\n        s = 0\n        for x, y in a:\n            s += x + y\n        if a == a:\n            return s\n        return 0\n    return 0\n|ラムダの引数の型が分かりません'
+    "def main() { f = x => +x; f(\"hi\"); return 0; }|int と既定しました"
+    "def main() { a: [fn(str) -> str] = [(s: str) => s]; f = x => x * 2; a[0] = f; return 0; }|int と既定しました"
+    "def main() { f = x => x * 2; a: [fn(str) -> str] = [f]; return 0; }|int と既定しました"
+    "def main() { f = x => x * 2; g = (s: str) => s; a = [g, f]; return 0; }|int と既定しました"
+    "def main() { f = x => x * 2; t: (fn(str) -> str, int) = (f, 1); return 0; }|int と既定しました"
+    "def foo(f: fn(str) -> str) -> int { return 1; } def foo(n: int) -> int { return n; } def main() { return foo(x => x * 2); }|int と既定しました"
+    $'def main() -> int:\n    f = (x) -> Bogus =>:\n        return x\n    return 0\n|型\`Bogus\`は定義されていません'
+    $'def main() -> int:\n    f = () -> Bogus =>:\n        return 1\n    return 0\n|型\`Bogus\`は定義されていません'
 )
 
 cc -c -o funcs.o funcs.c
@@ -2834,6 +2848,8 @@ one_io_test $'f = (x: int, y: int) -> int =>:\n    s = 0\n    for i in x..=y:\n 
 one_io_test $'f1 = _ * 2\nf2 = _1 + _2\nf3 = x => x * 2\nf4 = (x, y) => (x & y) | (x ^ y)\nf5 = x => ~x\nf6 = x => 0 <= x < 10\nf7 = (a, b) => a > 0 && b > 0\nf8 = x => !x\nf9 = (x, y) =>:\n    if x > y:\n        return x\n    return y\nf10 = (a: [int], i) => a[i + 1]\n<< f1(21) f2(10, 32) f3(21) f4(12, 10) f5(0)\n<< f6(5) f6(10) f7(1, 2) f8(0) f9(3, 7) f10([10, 20, 30], 1)\n' "" "42 42 42 14 -1\ntrue false true true 7 30\n"
 # step 171: `=>`・`=>:`・`$a`・void 式ラムダ・int 既定の NASM 変換ガード
 one_nasm_test $'f = (x: int, y: int) -> int =>:\n    s = x + y\n    return s * 2\ng = ($a: [int]) => a.sum()\nh = () -> void => print(7)\nm = _ * 2\n<< f(3, 4) g([1, 2, 3]) m(21)\nh()\n'
+# step 171 レビュー指摘の回帰テスト（P1・P2-2・P2-3・P2-4・P3-5(b)・P3-6 単項+・P3-7 互換）
+one_io_test $'fs: [fn() -> int] = []\nfor i in [10]:\n    for i in [42]:\n        fs.append(() => i)\n<< fs[0]()\ndef pick_arg(q: Deque<int>, f: fn(int) -> int) -> int:\n    return f(41)\nq = Deque()\n<< pick_arg((x: int = 1) -> q, z => z + 1) q.pop_front()\nold_void = () -> print(77)\nold_void()\na = [1]\npush_a = (v: int) => (a <- v)\npush_a(42)\n<< a[1]\ndef run_cb(cb: fn() -> int) -> int:\n    return cb()\n<< run_cb(fn() -> int {\n    g = (x: int) -> int =>:\n        return x + 1\n    return g(41)\n})\npos_fn = x => +x\n<< pos_fn(42)\nnest_old: fn(int) -> fn(int) -> int = (x) -> y => x + y\n<< nest_old(10)(32)\n' "" "42\n42 1\n77\n42\n42\n42\n42\n"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

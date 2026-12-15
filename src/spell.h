@@ -961,7 +961,7 @@ struct Function {
     Class* klass;
     // ラムダのときだけ使う
     bool is_lambda;
-    // step 171: 式本体ラムダ（`=> 式` とプレースホルダ）の印。
+    // step 171: 式本体ラムダ（`=> 式`・旧 `-> 式`・プレースホルダ）の印。
     // 本体式が void 呼び出しなら void ラムダになり、`-> void` の
     // ときは非 void 式をエラーにする
     bool lambda_expr_body;
