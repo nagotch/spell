@@ -340,13 +340,27 @@ class str {
     # sub の重ならない出現回数。空の sub は Python と同じく
     # 長さ + 1 を返す
     def count(self, sub: str) -> int {
-        if (sub.len == 0) { return self.len + 1; }
+        n = self.len;
+        m = sub.len;
+        if (m == 0) { return n + 1; }
         c = 0;
         i = 0;
-        while (i + sub.len <= self.len) {
-            if (self.__slice__(i, i + sub.len) == sub) {
+        if (m == 1) {
+            ch = sub._chars[0];
+            while (i < n) {
+                if (self._chars[i] == ch) { c = c + 1; }
+                i = i + 1;
+            }
+            return c;
+        }
+        while (i + m <= n) {
+            j = 0;
+            while (j < m && self._chars[i + j] == sub._chars[j]) {
+                j = j + 1;
+            }
+            if (j == m) {
                 c = c + 1;
-                i = i + sub.len;
+                i = i + m;
             } else {
                 i = i + 1;
             }

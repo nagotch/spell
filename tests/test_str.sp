@@ -63,6 +63,18 @@ def t023() { g145ord = "abc"; g145ord[0] = rhs145b(); if (g145ord == "qz") { ret
 # 配列要素が受け手で、setitem の添字式がその要素を付け替える形
 def t024() { gg145arr = ["ab", "cd"]; gg145arr[0][idx145d()] = "x"; r = 0; if (gg145arr[0] == "xz") { r = r + 1; } if (gg145arr[1] == "cd") { r = r + 2; } return r; }
 
+# step 181: 空文字列・単一バイト・非重複・末尾境界
+def t025() {
+    if ("".count("") != 1 || "abc".count("") != 4) { return 0; }
+    if ("".count("a") != 0 || "abc".count("z") != 0 || "abaca".count("a") != 3) { return 0; }
+    if ("ab".count("aba") != 0 || "abac".count("abac") != 1) { return 0; }
+    if ("aaaaa".count("aa") != 2 || "abaab".count("ab") != 2) { return 0; }
+    if ("aaba".count("aba") != 1 || "aba".count("ac") != 0) { return 0; }
+    nul = chr(0);
+    if ((nul + "a" + nul).count(nul) != 2 || ("a" + nul).count("a" + nul) != 1) { return 0; }
+    return 1;
+}
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -100,6 +112,7 @@ def main() {
     mark(22); fails=fails+check(t022(), 1);
     mark(23); fails=fails+check(t023(), 1);
     mark(24); fails=fails+check(t024(), 3);
+    mark(25); fails=fails+check(t025(), 1);
     print_str("done"); putchar(10);
     return fails > 0;
 }
