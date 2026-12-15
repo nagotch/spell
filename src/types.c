@@ -21,7 +21,8 @@ bool spell_emit_c = false;
 // ラムダ捕捉環境もインライン化した。単独格納サイズと配列要素ストライドは
 // 別の問い合わせであり、char は単独値・フィールドでは1ワード、配列要素では
 // 1バイト。インラインタプルはローカル拡張領域・配列要素・関数境界・
-// グローバル・フィールド・捕捉環境で成分ワード数ぶんを占める。
+// 捕捉環境で成分ワード数ぶんを占める。グローバルとフィールドには
+// 成分と、最初の代入まで NULL の参照ワードを置く。
 
 static bool type_is_bool_scalar(Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
@@ -96,6 +97,10 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
                 layout.inline_active = true;
                 layout.storage_bytes = type->count * layout_word_bytes();
                 layout.array_elem_stride_bytes = layout.storage_bytes;
+                if (place == LAYOUT_PLACE_GLOBAL || place == LAYOUT_PLACE_FIELD) {
+                    // 先頭は未格納時の NULL を表現できる参照ワード。
+                    layout.storage_bytes += layout_word_bytes();
+                }
                 // 成分はスカラだけなので、複製はワード複写で済み、
                 // インライン格納そのものは所有するヒープを持たない
                 layout.copy_kind = LAYOUT_COPY_BITWISE;

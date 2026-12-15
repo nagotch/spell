@@ -28,6 +28,7 @@ bool const_int_value(Node* node, long* out);
 static Function* find_plain_function(char* name, int len);
 static void print_global_ref(int len, char* name);
 static Function* cg_functions;
+static bool* cg_used_str_lits;
 
 static int max_label = 0;
 
@@ -1611,8 +1612,8 @@ static void gen_assign(Node* node) {
     if (!node->opassign_hoisted && !node->multi_save && cg_tuple_eligible(tt)) {
         Node* lhs = node->left_child;
         InlineLocal* il = lhs->kind == ND_LVAR ? cg_inline_local(lhs->offset) : NULL;
-        bool inline_dest = il || cg_gvar_inline(lhs)
-            || field_tuple_inline(member_field(lhs))
+        bool inline_record = cg_gvar_inline(lhs) || field_tuple_inline(member_field(lhs));
+        bool inline_dest = il || inline_record
             || (lhs->kind == ND_CAPVAR && capture_tuple_inline(cg_cap_for_offset(lhs->offset)))
             || lhs->kind == ND_INDEX
             || (lhs->kind == ND_UNARY && lhs->op.unop == OP_DEREF);
@@ -1638,6 +1639,11 @@ static void gen_assign(Node* node) {
             if (il) {
                 printf("lea rax, [rbp-%d]\n", il->storage_offset);
                 printf("mov [rbp-%d], rax\n", lhs->offset);
+            } else if (inline_record) {
+                // 最初の代入までは従来どおり NULL。代入時に同じ領域内の成分を指す。
+                printf("lea rcx, [rax + %d]\n", layout_word_bytes());
+                printf("mov [rax], rcx\n");
+                printf("mov rax, rcx\n");
             }
             emit_copy_tuple_words("rax", "rdi", tt->count, "rcx");
             if (cg_owned_box(node->right_child)) {
@@ -2406,10 +2412,6 @@ static void emit_leaf_to_reg(Node* arg, char* reg) {
             // 呼び出し側のスロットを辿って読む
             printf("mov %s, [%s]\n", reg, reg);
         }
-    } else if (arg->kind == ND_GVAR && cg_gvar_inline(arg)) {
-        printf("lea %s, ", reg);
-        print_global_ref(arg->len, arg->name);
-        printf("\n");
     } else {
         emit_mov_reg_from_gvar(reg, arg->len, arg->name);
     }
@@ -2589,10 +2591,7 @@ static void gen_construct(Node* node) {
         // フィールドを先にゼロで埋める。__init__ が代入しない
         // フィールドは 0 のままになる
         for (Field* f = node->klass->fields; f; f = f->next) {
-            int words = field_tuple_inline(f) ? f->type->count : 1;
-            for (int w = 0; w < words; w++) {
-                printf("mov qword ptr [rdi + %d], 0\n", f->offset + w * layout_word_bytes());
-            }
+            printf("mov qword ptr [rdi + %d], 0\n", f->offset);
         }
         gen_construct_stores(node);
         emit_push("rdi");
@@ -2682,6 +2681,11 @@ static void emit_direct_funcall(Node* node, int label, int args_cnt) {
     emit_call_func(label, node->func);
 }
 
+static void emit_str_literal_ref(int id) {
+    cg_used_str_lits[id] = true;
+    printf("lea rax, [rip + __spell_lit_%d]\n", id);
+}
+
 static void gen_funcall(Node* node) {
     if (node->debug_call && !spell_debug_mode) {
         // submit モードの debug() が式の位置に現れた場合（step 142）。
@@ -2694,7 +2698,7 @@ static void gen_funcall(Node* node) {
     if (node->lit_id > 0) {
         // 共有リテラル（step 104）: 構築せず、静的な共有
         // インスタンスへの参照をそのまま返す
-        printf("lea rax, [rip + __spell_lit_%d]\n", node->lit_id);
+        emit_str_literal_ref(node->lit_id);
         emit_push("rax");
         return;
     }
@@ -2870,13 +2874,6 @@ static void gen_member(Node* node) {
         return;
     }
     emit_pop("rax");
-    if (field_tuple_inline(member_field(node))) {
-        if (node->offset != 0) {
-            printf("add rax, %d\n", node->offset);
-        }
-        emit_push("rax");
-        return;
-    }
     printf("mov rax, [rax + %d]\n", node->offset);
     emit_push("rax");
 }
@@ -2902,7 +2899,7 @@ static void gen_fstr(Node* node) {
         Node* part = parts[i];
         int offset = i * FSTR_PART_BYTES;
         if (part->lit_id > 0) {
-            printf("lea rax, [rip + __spell_lit_%d]\n", part->lit_id);
+            emit_str_literal_ref(part->lit_id);
         } else {
             gen_rax(part->left_child);
         }
@@ -3008,12 +3005,6 @@ static void gen_rax_var(Node* node) {
         return;
     }
     if (node->kind == ND_GVAR) {
-        if (cg_gvar_inline(node)) {
-            printf("lea rax, ");
-            print_global_ref(node->len, node->name);
-            printf("\n");
-            return;
-        }
         emit_mov_reg_from_gvar("rax", node->len, node->name);
         if (node->move_read) {
             emit_zero_move_src(node);
@@ -3792,8 +3783,7 @@ static void emit_binop_operand(BinOp op, char* operand) {
 // last-use ムーブや所有フラグ落としを伴う読み・複雑なベース）は
 // false を返し、従来の一般形に落とす
 static bool binop_member_operand_ok(Node* right) {
-    if (right->func || right->move_read || right->gen_clear_off
-            || field_tuple_inline(member_field(right))) {
+    if (right->func || right->move_read || right->gen_clear_off) {
         return false;
     }
     Node* base = right->left_child;
@@ -5771,7 +5761,7 @@ static void emit_rt_fstr(void) {
     printf("mov r8, rax\n");
     printf("test rax, rax\n");
     printf("jne .Lrt_fstr_integer\n");
-    printf("lea rax, [rip + __spell_lit_%d]\n", cg_fstr_zero_lit);
+    emit_str_literal_ref(cg_fstr_zero_lit);
     printf(".Lrt_fstr_literal:\n");
     printf("mov rdi, [rax]\n");
     printf("mov rcx, [rdi-8]\n");
@@ -6727,12 +6717,62 @@ static bool stmt_always_returns(Node* node) {
     }
 }
 
+static void emit_str_literals(int nlits) {
+    // 文字列リテラルの共有インスタンス（step 104）: リテラルごとに
+    // [char] のバッキング（容量・長さのヘッダ＋バイト列）と、それを
+    // 指す str インスタンス（フィールドは _chars 1つだけなので、
+    // 実体はポインタ1つ）を静的に置く。どのコードより先に使える
+    // よう、データとして置くだけで初期化コードは要らない
+    bool has_data = false;
+    for (int id = 1; id <= nlits; id++) {
+        if (!cg_used_str_lits[id]) {
+            continue;
+        }
+        if (!has_data) {
+            printf(".data\n");
+            has_data = true;
+        }
+        char* bytes;
+        int len;
+        str_lit_get(id, &bytes, &len);
+        printf(".balign %d\n", layout_word_bytes());
+        printf("__spell_lit_chars_%d:\n", id);
+        if (cg_rangesum_active()) {
+            // step 164: キャッシュスロット（[char] では常に 0）
+            printf(".quad 0\n");
+        }
+        printf(".quad %d\n", len);
+        printf(".quad %d\n", len);
+        if (len > 0) {
+            printf(".byte ");
+            for (int i = 0; i < len; i++) {
+                if (i) {
+                    printf(", ");
+                }
+                printf("%d", (unsigned char)bytes[i]);
+            }
+            printf("\n");
+        }
+        printf(".balign %d\n", layout_word_bytes());
+        printf("__spell_lit_%d:\n", id);
+        printf(".quad __spell_lit_chars_%d + %d\n", id, layout_array_header_bytes());
+    }
+}
+
 void codegen(Function* prog) {
+    // 到達性の走査で融合 f-string 用の "0" が登録されることがある。
+    mark_reachable(prog);
+    // step 179: 到達可能な関数の生成時に、実際に出力した参照を記録する。
+    // AST の別走査では、コード生成が辿る補助ノードも拾う必要がある。
+    int nlits = str_lit_total();
+    cg_used_str_lits = calloc((size_t)nlits + 1, sizeof(*cg_used_str_lits));
+    if (!cg_used_str_lits) {
+        error_plain("文字列リテラルの使用状況を記録できませんでした");
+    }
     // debug モードのエラー地点はコンパイルごとに作り直す（step 142）
     cg_dbg_sites = NULL;
     cg_dbg_sites_tail = NULL;
     cg_dbg_nsites = 0;
-    mark_reachable(prog);
     if (!cg_used_rangesum) {
         // step 164: 区間和の使用が到達不能な場所だけなら、ヘッダ
         // 拡張も無効化チェックも出さず従来の生成に戻す
@@ -6749,41 +6789,6 @@ void codegen(Function* prog) {
         }
         if (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20)) {
             has_prelude_init = true;
-        }
-    }
-    // 文字列リテラルの共有インスタンス（step 104）: リテラルごとに
-    // [char] のバッキング（容量・長さのヘッダ＋バイト列）と、それを
-    // 指す str インスタンス（フィールドは _chars 1つだけなので、
-    // 実体はポインタ1つ）を静的に置く。どのコードより先に使える
-    // よう、データとして置くだけで初期化コードは要らない
-    int nlits = str_lit_total();
-    if (nlits > 0) {
-        printf(".data\n");
-        for (int id = 1; id <= nlits; id++) {
-            char* bytes;
-            int len;
-            str_lit_get(id, &bytes, &len);
-            printf(".balign %d\n", layout_word_bytes());
-            printf("__spell_lit_chars_%d:\n", id);
-            if (cg_rangesum_active()) {
-                // step 164: キャッシュスロット（[char] では常に 0）
-                printf(".quad 0\n");
-            }
-            printf(".quad %d\n", len);
-            printf(".quad %d\n", len);
-            if (len > 0) {
-                printf(".byte ");
-                for (int i = 0; i < len; i++) {
-                    if (i) {
-                        printf(", ");
-                    }
-                    printf("%d", (unsigned char)bytes[i]);
-                }
-                printf("\n");
-            }
-            printf(".balign %d\n", layout_word_bytes());
-            printf("__spell_lit_%d:\n", id);
-            printf(".quad __spell_lit_chars_%d + %d\n", id, layout_array_header_bytes());
         }
     }
     printf(".bss\n");
@@ -6814,7 +6819,7 @@ void codegen(Function* prog) {
             probe.len = var->len;
             Type* gt = find_global_type(&probe);
             int gbytes = global_tuple_inline(&probe)
-                ? gt->count * layout_word_bytes() : layout_word_bytes();
+                ? type_layout_at(gt, LAYOUT_PLACE_GLOBAL).storage_bytes : layout_word_bytes();
             print_global_label(var->len, var->name);
             printf(":\n");
             printf(".zero %d\n", gbytes);
@@ -7130,4 +7135,7 @@ void codegen(Function* prog) {
     if (tuple_alloc_count_enabled()) {
         emit_tuple_alloc_report();
     }
+    emit_str_literals(nlits);
+    free(cg_used_str_lits);
+    cg_used_str_lits = NULL;
 }

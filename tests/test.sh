@@ -1399,6 +1399,57 @@ one_debug_call_test() {
 
 one_debug_call_test "def g() -> int { print(100); return 7; } def main() { debug(1); debug(\"x\"); debug([1, 2]); debug(g()); print(9); return 0; }" "1\nx\n1 2\n7\n" "100\n9\n" "9\n"
 
+# step 179: 未到達の関数と submit の debug 引数に固有のバイト列を
+# 出さず、初期化・ラムダ・特殊化メソッド・f-string の参照は残す。
+one_str_literal_reach_test() {
+    if [ "$BACKEND" = "c" ]; then
+        return
+    fi
+    cat > litreach.sp <<'EOF'
+g = "global"
+def unused() -> str { return "DEAD179"; }
+class Box<T> {
+    v: T;
+    def __init__(self, v: T) { self.v = v; }
+    def text(self) -> str { return "generic"; }
+}
+def main() {
+    f = () -> str => "lambda";
+    b = Box(1);
+    print(f"{g}/{f()}/{b.text()}");
+    debug("DBG179");
+}
+EOF
+    local dead_bytes='.byte 68, 69, 65, 68, 49, 55, 57'
+    local debug_bytes='.byte 68, 66, 71, 49, 55, 57'
+    printf 'global/lambda/generic\n' > litreach.expected
+    printf 'DBG179\n' > litreach.debug_expected
+    if "$SPELL" -S -o litreach litreach.sp &&
+            ! grep -Fq "$dead_bytes" litreach.s &&
+            ! grep -Fq "$debug_bytes" litreach.s &&
+            cc -o litreach litreach.s funcs.o &&
+            ./litreach > litreach.out 2> litreach.err &&
+            cmp -s litreach.expected litreach.out && [ ! -s litreach.err ] &&
+            "$SPELL" --debug -S -o litreach litreach.sp &&
+            ! grep -Fq "$dead_bytes" litreach.s &&
+            cc -o litreach litreach.s funcs.o &&
+            ./litreach > litreach.out 2> litreach.err &&
+            cmp -s litreach.expected litreach.out &&
+            cmp -s litreach.debug_expected litreach.err; then
+        :
+    else
+        echo "string literal reachability test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f litreach litreach.{sp,s,out,err,expected,debug_expected}
+}
+
+one_str_literal_reach_test
+
+# step 179: 融合 f-string だけが参照する断片とゼロ表記もリンクできる
+one_io_test 'def main() { n = 0; print(f"left179:{n}:right179"); }' "" "left179:0:right179\n"
+
 # step 142: debug() の型エラーは submit でも検出されることと、
 # --debug と --submit の同時指定がエラーになること
 one_debug_flag_test() {
@@ -3032,13 +3083,17 @@ def compose(f: (int, int), g: (int, int)) -> (int, int) {
 def make_pair(p: (int, int)) -> fn() -> (int, int) {
     return () => p;
 }
+def local_field(p: (int, int)) -> (int, int) {
+    tree = SegTree(1, p, compose);
+    return tree.e;
+}
 seg = SegTree([(2, 1), (3, 4)], (1, 0), compose)
 for i in 10 {
     seg.set(0, (i, i + 1));
     f = seg.prod(0, 2);
 }
 get = make_pair(f)
-print(get())
+print(local_field(get()))
 SPEOF
     if ! SPELL_COUNT_TUPLE_ALLOCS=1 "$SPELL" -S -o tcnt174 tcnt174.sp ||
             ! cc -o tcnt174 tcnt174.s funcs.o ||
