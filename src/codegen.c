@@ -2659,6 +2659,11 @@ static void emit_direct_funcall(Node* node, int label, int args_cnt) {
     emit_call_func(label, node->func);
 }
 
+static void emit_str_literal_ref(int id) {
+    cg_used_str_lits[id] = true;
+    printf("lea rax, [rip + __spell_lit_%d]\n", id);
+}
+
 static void gen_funcall(Node* node) {
     if (node->debug_call && !spell_debug_mode) {
         // submit モードの debug() が式の位置に現れた場合（step 142）。
@@ -2671,8 +2676,7 @@ static void gen_funcall(Node* node) {
     if (node->lit_id > 0) {
         // 共有リテラル（step 104）: 構築せず、静的な共有
         // インスタンスへの参照をそのまま返す
-        cg_used_str_lits[node->lit_id] = true;
-        printf("lea rax, [rip + __spell_lit_%d]\n", node->lit_id);
+        emit_str_literal_ref(node->lit_id);
         emit_push("rax");
         return;
     }
@@ -2863,7 +2867,7 @@ static void gen_fstr(Node* node) {
         Node* part = parts[i];
         int offset = i * FSTR_PART_BYTES;
         if (part->lit_id > 0) {
-            printf("lea rax, [rip + __spell_lit_%d]\n", part->lit_id);
+            emit_str_literal_ref(part->lit_id);
         } else {
             gen_rax(part->left_child);
         }
@@ -5716,7 +5720,7 @@ static void emit_rt_fstr(void) {
     printf("mov r8, rax\n");
     printf("test rax, rax\n");
     printf("jne .Lrt_fstr_integer\n");
-    printf("lea rax, [rip + __spell_lit_%d]\n", cg_fstr_zero_lit);
+    emit_str_literal_ref(cg_fstr_zero_lit);
     printf(".Lrt_fstr_literal:\n");
     printf("mov rdi, [rax]\n");
     printf("mov rcx, [rdi-8]\n");
@@ -6715,6 +6719,8 @@ static void emit_str_literals(int nlits) {
 }
 
 void codegen(Function* prog) {
+    // 到達性の走査で融合 f-string 用の "0" が登録されることがある。
+    mark_reachable(prog);
     // step 179: 到達可能な関数の生成時に、実際に出力した参照を記録する。
     // AST の別走査では、コード生成が辿る補助ノードも拾う必要がある。
     int nlits = str_lit_total();
@@ -6726,7 +6732,6 @@ void codegen(Function* prog) {
     cg_dbg_sites = NULL;
     cg_dbg_sites_tail = NULL;
     cg_dbg_nsites = 0;
-    mark_reachable(prog);
     if (!cg_used_rangesum) {
         // step 164: 区間和の使用が到達不能な場所だけなら、ヘッダ
         // 拡張も無効化チェックも出さず従来の生成に戻す

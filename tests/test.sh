@@ -1447,6 +1447,9 @@ EOF
 
 one_str_literal_reach_test
 
+# step 179: 融合 f-string だけが参照する断片とゼロ表記もリンクできる
+one_io_test 'def main() { n = 0; print(f"left179:{n}:right179"); }' "" "left179:0:right179\n"
+
 # step 142: debug() の型エラーは submit でも検出されることと、
 # --debug と --submit の同時指定がエラーになること
 one_debug_flag_test() {
