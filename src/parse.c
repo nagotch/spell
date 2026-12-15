@@ -2942,6 +2942,11 @@ static Class* register_class(char* name, int len) {
         klass->type = &ty_int;
     } else if (len == 5 && !memcmp(name, "array", 5)) {
         klass->type = array_type(&ty_unknown);
+    } else if (len == 11 && !memcmp(name, "__array_ext", 11)) {
+        // step 172: 追加の型変数を持つ配列メソッド（sort_by / sorted_by /
+        // min_by / max_by / map）用の内部テンプレート。self は array<T> と
+        // 同じく [T] として実体化される
+        klass->type = array_type(&ty_unknown);
     } else {
         klass->type = calloc(1, sizeof(Type));
         klass->type->kind = TY_CLASS;

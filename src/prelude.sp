@@ -754,6 +754,164 @@ class array<T> {
         return r;
     }
 
+    # 比較関数 cmp で安定ソートした新しい配列を返す（元の配列は変更しない、
+    # step 172）。cmp(a, b) は a が b より厳密に前なら真（C++ の厳密弱順序）。
+    # 小区間（幅16以下）は挿入ソート、以降はボトムアップのマージソートで
+    # 最悪 O(n log n) かつ安定（同点時は元の位置が先の要素を優先）
+    def sorted_with(ro self, cmp: fn(T, T) -> bool) -> [T] {
+        n = self.len;
+        if (n == 0) { return []; }
+        idx: [int] = [0; n];
+        i = 0;
+        while (i < n) {
+            idx[i] = i;
+            i = i + 1;
+        }
+        if (n > 1) {
+            run = 16;
+            lo = 0;
+            while (lo < n) {
+                hi = lo + run;
+                if (hi > n) { hi = n; }
+                i = lo + 1;
+                while (i < hi) {
+                    id = idx[i];
+                    j = i - 1;
+                    while (j >= lo && cmp(self[id], self[idx[j]])) {
+                        idx[j + 1] = idx[j];
+                        j = j - 1;
+                    }
+                    idx[j + 1] = id;
+                    i = i + 1;
+                }
+                lo = hi;
+            }
+            if (n > run) {
+                tmp: [int] = [0; n];
+                width = run;
+                while (width < n) {
+                    lo = 0;
+                    while (lo < n) {
+                        mid = lo + width;
+                        if (mid >= n) { break; }
+                        hi = mid + width;
+                        if (hi > n) { hi = n; }
+                        l = lo;
+                        r = mid;
+                        k = lo;
+                        while (l < mid && r < hi) {
+                            if (cmp(self[idx[r]], self[idx[l]])) {
+                                tmp[k] = idx[r];
+                                r = r + 1;
+                            } else {
+                                tmp[k] = idx[l];
+                                l = l + 1;
+                            }
+                            k = k + 1;
+                        }
+                        while (l < mid) {
+                            tmp[k] = idx[l];
+                            l = l + 1;
+                            k = k + 1;
+                        }
+                        while (r < hi) {
+                            tmp[k] = idx[r];
+                            r = r + 1;
+                            k = k + 1;
+                        }
+                        k = lo;
+                        while (k < hi) {
+                            idx[k] = tmp[k];
+                            k = k + 1;
+                        }
+                        lo = hi;
+                    }
+                    width = width * 2;
+                }
+            }
+        }
+        out: [T] = [];
+        i = 0;
+        while (i < n) {
+            out.append(self[idx[i]]);
+            i = i + 1;
+        }
+        return out;
+    }
+
+    # 比較関数 cmp でインプレース安定ソートする（step 172）。
+    # cmp(a, b) は a が b より厳密に前なら真（C++ 式）
+    def sort_with(self, cmp: fn(T, T) -> bool) {
+        n = self.len;
+        if (n <= 1) { return; }
+        out = self.sorted_with(cmp);
+        i = 0;
+        while (i < n && i < out.len) {
+            self[i] = out[i];
+            i = i + 1;
+        }
+    }
+
+    # pred を満たす要素が1つ以上あるか（短絡評価、step 172）。空配列は false
+    def any(ro self, pred: fn(T) -> bool) -> bool {
+        i = 0;
+        n = self.len;
+        while (i < n) {
+            if (pred(self[i])) { return 1 == 1; }
+            i = i + 1;
+        }
+        return 1 == 0;
+    }
+
+    # 全要素が pred を満たすか（短絡評価、step 172）。空配列は true
+    def all(ro self, pred: fn(T) -> bool) -> bool {
+        i = 0;
+        n = self.len;
+        while (i < n) {
+            if (!pred(self[i])) { return 1 == 0; }
+            i = i + 1;
+        }
+        return 1 == 1;
+    }
+
+    # pred を満たす要素の個数（step 172）
+    def count_if(ro self, pred: fn(T) -> bool) -> int {
+        c = 0;
+        i = 0;
+        n = self.len;
+        while (i < n) {
+            if (pred(self[i])) { c = c + 1; }
+            i = i + 1;
+        }
+        return c;
+    }
+
+    # pred を満たす最初の要素の添字（0始まり、短絡評価、step 172）。
+    # 見つからなければ -1（str.find の規約に揃える）
+    def find_if(ro self, pred: fn(T) -> bool) -> int {
+        i = 0;
+        n = self.len;
+        while (i < n) {
+            if (pred(self[i])) { return i; }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    # pred を満たす要素だけを元の順で集めた新しい配列を返す（step 172）
+    def filter(ro self, pred: fn(T) -> bool) -> [T] {
+        r: [T] = [];
+        i = 0;
+        n = self.len;
+        while (i < n) {
+            if (pred(self[i])) {
+                r.append(self[i]);
+            }
+            i = i + 1;
+        }
+        return r;
+    }
+
     # 要素の文字列を [str] に集めてから " " で join する（step 116）。
     # `r = r + ...` の連結の繰り返しだと、連結のたびに新しい str が
     # 確保され、中間文字列が解放されないまま残るため、要素数に
@@ -767,6 +925,158 @@ class array<T> {
             i = i + 1;
         }
         return " ".join(parts);
+    }
+}
+
+# 追加の型変数を持つ配列メソッドの内部テンプレート（step 172）。
+# typecheck が配列に対する sort_by / sorted_by / min_by / max_by / map
+# をここへ実体化する。self の型は [T] として扱われる
+class __array_ext<T, U> {
+    # キー関数 key の昇順で安定ソートした新しい配列を返す（step 172）。
+    # key は各要素について先頭から1回だけ評価し、キー型 U の `<` で比較する
+    def sorted_by(ro self, key: fn(T) -> U) -> [T] {
+        n = self.len;
+        if (n == 0) { return []; }
+        idx: [int] = [0; n];
+        keys: [U] = [];
+        i = 0;
+        while (i < n) {
+            idx[i] = i;
+            keys.append(key(self[i]));
+            i = i + 1;
+        }
+        if (n > 1) {
+            run = 16;
+            lo = 0;
+            while (lo < n) {
+                hi = lo + run;
+                if (hi > n) { hi = n; }
+                i = lo + 1;
+                while (i < hi) {
+                    id = idx[i];
+                    j = i - 1;
+                    while (j >= lo && keys[id] < keys[idx[j]]) {
+                        idx[j + 1] = idx[j];
+                        j = j - 1;
+                    }
+                    idx[j + 1] = id;
+                    i = i + 1;
+                }
+                lo = hi;
+            }
+            if (n > run) {
+                tmp: [int] = [0; n];
+                width = run;
+                while (width < n) {
+                    lo = 0;
+                    while (lo < n) {
+                        mid = lo + width;
+                        if (mid >= n) { break; }
+                        hi = mid + width;
+                        if (hi > n) { hi = n; }
+                        l = lo;
+                        r = mid;
+                        k = lo;
+                        while (l < mid && r < hi) {
+                            if (keys[idx[r]] < keys[idx[l]]) {
+                                tmp[k] = idx[r];
+                                r = r + 1;
+                            } else {
+                                tmp[k] = idx[l];
+                                l = l + 1;
+                            }
+                            k = k + 1;
+                        }
+                        while (l < mid) {
+                            tmp[k] = idx[l];
+                            l = l + 1;
+                            k = k + 1;
+                        }
+                        while (r < hi) {
+                            tmp[k] = idx[r];
+                            r = r + 1;
+                            k = k + 1;
+                        }
+                        k = lo;
+                        while (k < hi) {
+                            idx[k] = tmp[k];
+                            k = k + 1;
+                        }
+                        lo = hi;
+                    }
+                    width = width * 2;
+                }
+            }
+        }
+        out: [T] = [];
+        i = 0;
+        while (i < n) {
+            out.append(self[idx[i]]);
+            i = i + 1;
+        }
+        return out;
+    }
+
+    # キー関数 key の昇順でインプレース安定ソートする（step 172）。
+    # key は各要素について先頭から1回だけ評価する
+    def sort_by(self, key: fn(T) -> U) {
+        n = self.len;
+        if (n == 0) { return; }
+        out = self.sorted_by(key);
+        if (n <= 1) { return; }
+        i = 0;
+        while (i < n && i < out.len) {
+            self[i] = out[i];
+            i = i + 1;
+        }
+    }
+
+    # キー関数 key の値が最小の要素を返す（step 172）。
+    # 同点時は先に現れた要素。空配列では min() と同じく添字範囲外の実行時エラー
+    def min_by(ro self, key: fn(T) -> U) -> T {
+        best_i = 0;
+        best_k = key(self[0]);
+        i = 1;
+        n = self.len;
+        while (i < n) {
+            k = key(self[i]);
+            if (k < best_k) {
+                best_i = i;
+                best_k = k;
+            }
+            i = i + 1;
+        }
+        return self[best_i];
+    }
+
+    # キー関数 key の値が最大の要素を返す（step 172）。
+    # 同点時は先に現れた要素。空配列では max() と同じく添字範囲外の実行時エラー
+    def max_by(ro self, key: fn(T) -> U) -> T {
+        best_i = 0;
+        best_k = key(self[0]);
+        i = 1;
+        n = self.len;
+        while (i < n) {
+            k = key(self[i]);
+            if (best_k < k) {
+                best_i = i;
+                best_k = k;
+            }
+            i = i + 1;
+        }
+        return self[best_i];
+    }
+
+    # 各要素へ f を適用した結果を元の順で集めた新しい配列を返す（step 172）
+    def map(ro self, f: fn(T) -> U) -> [U] {
+        r: [U] = [];
+        i = 0;
+        n = self.len;
+        while (i < n) {
+            r.append(f(self[i]));
+            i = i + 1;
+        }
+        return r;
     }
 }
 
@@ -832,6 +1142,65 @@ class Range {
     def rev(self) -> Range {
         return Range(self.hi, self.lo, self.incl);
     }
+}
+
+# 範囲 r（l..r または l..=r）の中で pred が真になる最小の整数を返す二分探索
+# （step 172）。pred は範囲内で単調（false...false true...true）である前提。
+# 昇順の範囲として扱い、l..r は [l, r)（l >= r なら空）、l..=r は [l, r]
+# （l > r なら空）。範囲内に真が無い場合（空範囲を含む）は範囲外の番兵値
+# （l..r なら r、l..=r なら r + 1）を返す。中点計算はビット演算で溢れを避ける
+def first_true(r: Range, pred: fn(int) -> bool) -> int {
+    lo = r.lo;
+    hi = r.hi;
+    ans = hi;
+    if (r.incl == 0) {
+        if (lo >= hi) { return ans; }
+        hi = hi - 1;
+    } else {
+        ans = hi + 1;
+        if (lo > hi) { return ans; }
+    }
+    while (lo <= hi) {
+        mid = (lo & hi) + ((lo ^ hi) >> 1);
+        if (pred(mid)) {
+            ans = mid;
+            if (mid == lo) { break; }
+            hi = mid - 1;
+        } else {
+            if (mid == hi) { break; }
+            lo = mid + 1;
+        }
+    }
+    return ans;
+}
+
+# 範囲 r（l..r または l..=r）の中で pred が真になる最大の整数を返す二分探索
+# （step 172）。pred は範囲内で単調（true...true false...false）である前提。
+# 昇順の範囲として扱い、l..r は [l, r)（l >= r なら空）、l..=r は [l, r]
+# （l > r なら空）。範囲内に真が無い場合（空範囲を含む）は範囲外の番兵値
+# l - 1 を返す。中点計算はビット演算で溢れを避ける
+def last_true(r: Range, pred: fn(int) -> bool) -> int {
+    lo = r.lo;
+    hi = r.hi;
+    ans = lo - 1;
+    if (r.incl == 0) {
+        if (lo >= hi) { return ans; }
+        hi = hi - 1;
+    } else {
+        if (lo > hi) { return ans; }
+    }
+    while (lo <= hi) {
+        mid = (lo & hi) + ((lo ^ hi) >> 1);
+        if (pred(mid)) {
+            ans = mid;
+            if (mid == hi) { break; }
+            lo = mid + 1;
+        } else {
+            if (mid == lo) { break; }
+            hi = mid - 1;
+        }
+    }
+    return ans;
 }
 
 class ArrayIter<T> {

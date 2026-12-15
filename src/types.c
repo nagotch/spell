@@ -534,9 +534,11 @@ static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
             nt->kind = TY_FUNC;
             nt->func_nparams = t->func_nparams;
             for (int i = 0; i < t->func_nparams; i++) {
-                nt->func_params[i] = subst_type_rec(t->func_params[i], tmpl, targs);
+                Type* p = subst_type_rec(t->func_params[i], tmpl, targs);
+                nt->func_params[i] = (p && p->kind == TY_CHAR) ? &ty_int : p;
             }
-            nt->func_ret = subst_type_rec(t->func_ret, tmpl, targs);
+            Type* r = subst_type_rec(t->func_ret, tmpl, targs);
+            nt->func_ret = (r && r->kind == TY_CHAR) ? &ty_int : r;
             nt->func_param_defaulted = t->func_param_defaulted;
             return nt;
         }

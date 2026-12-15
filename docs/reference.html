@@ -1102,9 +1102,16 @@ A ab</pre>
   <tr><td><code>rev</code></td><td>逆順にした新しい配列（元の配列は変わらない）</td></tr>
   <tr><td><code>sort()</code></td><td>昇順に並べ替える（インプレース）。安定ソートではない（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr><td><code>sorted()</code></td><td>並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要</td></tr>
+  <tr><td><code>sort_by(key)</code> / <code>sorted_by(key)</code></td><td>キー関数 <code>key</code> の昇順で安定ソートする（下記）。<code>sort_by</code> は破壊的、<code>sorted_by</code> は新しい配列を返す。<code>key</code> は要素ごとに先頭から1回だけ評価</td></tr>
+  <tr><td><code>sort_with(cmp)</code> / <code>sorted_with(cmp)</code></td><td>比較関数 <code>cmp(a, b) -&gt; bool</code>（左が厳密に前なら真、C++ 式）で安定ソートする（下記）。<code>sort_with</code> は破壊的、<code>sorted_with</code> は新しい配列を返す</td></tr>
   <tr><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。空の配列では結果は不定</td></tr>
   <tr><td><code>sum(l..r)</code></td><td><code>[int]</code> 専用の区間和（下記）。半開区間 [l, r) の和を、累積和キャッシュで返す</td></tr>
-  <tr><td><code>min()</code> / <code>max()</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では結果は不定</td></tr>
+  <tr><td><code>min()</code> / <code>max()</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では添え字範囲外の実行時エラー</td></tr>
+  <tr><td><code>min_by(key)</code> / <code>max_by(key)</code></td><td>キー関数 <code>key</code> の値が最小・最大の要素（下記）。同点時は先に現れた要素。空の配列では <code>min()</code> / <code>max()</code> と同じく添え字範囲外の実行時エラー</td></tr>
+  <tr><td><code>any(pred)</code> / <code>all(pred)</code></td><td><code>pred</code> を満たす要素が1つ以上あるか / 全要素が満たすか（短絡評価、下記）。空配列では <code>any</code> が <code>false</code>、<code>all</code> が <code>true</code></td></tr>
+  <tr><td><code>count_if(pred)</code></td><td><code>pred</code> を満たす要素の個数（下記）</td></tr>
+  <tr><td><code>find_if(pred)</code></td><td><code>pred</code> を満たす最初の要素の0始まり添字（短絡評価、下記）。見つからなければ <code>-1</code></td></tr>
+  <tr><td><code>map(f)</code> / <code>filter(pred)</code></td><td>各要素へ <code>f</code> を適用した新しい配列 / <code>pred</code> を満たす要素だけを集めた新しい配列（下記）</td></tr>
   <tr><td><code>count(v)</code></td><td><code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code>（<code>__eq__</code> があればそれ、無ければ同一性）で判定する</td></tr>
   <tr><td><code>__contains__(v)</code></td><td><code>v</code> と等しい要素があるかどうか（演算子 <code>v in a</code> の実体）。等しさは <code>count</code> と同じく要素型の <code>==</code> で判定する</td></tr>
   <tr><td><code>__str__</code></td><td>要素を空白区切りで並べた文字列。入れ子の配列も平らに並ぶ</td></tr>
@@ -1271,6 +1278,56 @@ put a.sum(1..=2)</pre>
 5</pre>
 </figure>
 
+<p>
+  <strong>関数を受ける配列メソッド</strong>: <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> はいずれも、プレースホルダ（<code>_ * 2</code>、<code>_1 &gt; _2</code>）、<code>=&gt;</code> ラムダ、名前付き関数のいずれでも渡せます。破壊的な <code>sort_by</code> / <code>sort_with</code> は読み取り専用借用（<code>ro</code>）の配列には呼べず、その他の読み取り専用メソッドは <code>ro</code> 配列にも呼べます。
+</p>
+<ul>
+  <li><strong><code>sort_by(key)</code> / <code>sorted_by(key)</code></strong>: <code>key</code> の戻り値の昇順で安定ソートします（最悪 O(n log n) のマージソート）。<code>key</code> は各要素について先頭から1回だけ評価されます。キーの型は既存の <code>&lt;</code> 比較が効く型（<code>int</code>・<code>inf</code>・<code>str</code>・<code>Pos2</code>・<code>frac</code>・タプル・<code>__lt__</code> を持つクラスなど）に限られ、<code>bool</code> や配列など <code>&lt;</code> が無い型はコンパイルエラーになります。</li>
+  <li><strong><code>sort_with(cmp)</code> / <code>sorted_with(cmp)</code></strong>: <code>cmp(a, b) -&gt; bool</code> は左の要素 <code>a</code> が右の要素 <code>b</code> より厳密に前なら <code>true</code> を返す C++ 式の比較関数です（厳密弱順序を満たす前提）。同点時は元の順序を保つ安定ソートです。捕捉変数を書き換える状態付きクロージャなど、呼び出しごとに順序関係が変わる比較関数を渡した場合の並び順は未規定です（添字が範囲外へ出ることはありません）。</li>
+  <li><strong><code>min_by(key)</code> / <code>max_by(key)</code></strong>: <code>key</code> の値が最小・最大の要素を返します。<code>key</code> は各要素ごとに先頭から1回だけ評価され、同点時は先に現れた要素を返します。空配列で呼ぶと、既存の <code>min()</code> / <code>max()</code> と同じく添え字範囲外の実行時エラーになります。</li>
+  <li><strong><code>any(pred)</code> / <code>all(pred)</code> / <code>count_if(pred)</code> / <code>find_if(pred)</code></strong>: <code>any</code> / <code>all</code> / <code>find_if</code> は結果が確定した時点で残りの要素を評価しない短絡評価です。<code>find_if</code> は <code>str.find</code> と同じく最初に条件を満たした要素の 0 始まり添字（<code>int</code>）を返し、見つからなければ <code>-1</code> を返します。空配列では <code>any</code> は <code>false</code>、<code>all</code> は <code>true</code>、<code>count_if</code> は <code>0</code>、<code>find_if</code> は <code>-1</code> です。</li>
+  <li><strong><code>map(f)</code> / <code>filter(pred)</code></strong>: 新しい配列を返します（元の配列は変わりません）。<code>map</code> の戻り配列の要素型は <code>f</code> の戻り型から推論され、<code>void</code> を返す関数は渡せません。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — sort_by / sorted_by / sort_with / sorted_with / min_by / max_by</figcaption>
+<pre>w = ["banana", "fig", "apple", "kiwi", "date"]
+put w.sorted_by(s =&gt; (s.len, s))
+w.sort_by(_.len)
+put w
+a = [3, 1, 4, 1, 5]
+put a.sorted_with(_1 &gt; _2)
+a.sort_with(_1 &gt; _2)
+put a
+put w.min_by(_.len), w.max_by(_.len)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>fig date kiwi apple banana
+fig kiwi date apple banana
+5 4 3 1 1
+5 4 3 1 1
+fig banana</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>例 — any / all / count_if / find_if / map / filter</figcaption>
+<pre>a = [1, 2, 3, 4, 5]
+put a.any(_ &gt; 4), a.all(_ &gt; 0)
+put a.count_if(_ % 2 == 0), a.find_if(_ &gt; 3), a.find_if(_ &gt; 10)
+put a.filter(_ % 2 == 1).map(_ * 10)
+put ["a", "bb", "ccc"].map(_.len)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>true true
+2 3 -1
+10 30 50
+1 2 3</pre>
+</figure>
+
 <h2 id="s10"><span class="no">10</span>範囲と反復プロトコル</h2>
 
 <h3>Range</h3>
@@ -1300,6 +1357,39 @@ for i in r.rev { put i }</pre>
 3
 2
 1</pre>
+</figure>
+
+<h3>二分探索 <code>first_true</code> / <code>last_true</code></h3>
+<p>
+  <code>first_true(range, pred)</code> と <code>last_true(range, pred)</code> は、範囲 <code>l..r</code>（半開区間 [l, r)）または <code>l..=r</code>（閉区間 [l, r]）の上で述語 <code>pred: fn(int) -&gt; bool</code> を二分探索し、真になる最小・最大の整数を返します（<code>Range</code> 型の変数も渡せます）。
+  <code>first_true</code> は <code>false ... false, true ... true</code>、<code>last_true</code> は <code>true ... true, false ... false</code> の単調性を前提とします。
+  どちらも昇順の範囲として扱い、<code>l..r</code> で <code>l &gt;= r</code>・<code>l..=r</code> で <code>l &gt; r</code> の場合は空範囲として <code>pred</code> を呼ばずに番兵値を返します。
+</p>
+<table>
+  <tr><th>関数</th><th>見つかったとき</th><th>範囲内に真が無い（または空範囲の）とき</th></tr>
+  <tr><td><code>first_true(l..r, pred)</code></td><td><code>pred(x)</code> が真になる最小の <code>x</code>（<code>l &lt;= x &lt; r</code>）</td><td><code>r</code>（範囲外の右端番兵）</td></tr>
+  <tr><td><code>first_true(l..=r, pred)</code></td><td><code>pred(x)</code> が真になる最小の <code>x</code>（<code>l &lt;= x &lt;= r</code>）</td><td><code>r + 1</code>（範囲外の右端番兵）</td></tr>
+  <tr><td><code>last_true(l..r, pred)</code> / <code>last_true(l..=r, pred)</code></td><td><code>pred(x)</code> が真になる最大の <code>x</code></td><td><code>l - 1</code>（範囲外の左端番兵）</td></tr>
+</table>
+<p>
+  中点計算はビット演算で行い、負の範囲や <code>10**18</code> 級の大きな範囲でも桁あふれしません（ただし <code>r == 2^63 - 1</code> で全偽の <code>r + 1</code>、<code>l == -2^63</code> で全偽の <code>l - 1</code> は 64 ビット整数の端で回り込みます）。
+</p>
+
+<figure class="code">
+  <figcaption>例 — first_true / last_true</figcaption>
+<pre>a = [1, 3, 3, 5, 8]
+put first_true(0..a.len, i =&gt; a[i] &gt;= 3)
+put first_true(0..a.len, i =&gt; a[i] &gt;= 99)
+put last_true(0..=10, _ * _ &lt;= 50)
+put last_true(1..=10, _ * _ &lt;= 0)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1
+5
+7
+0</pre>
 </figure>
 
 <h3>反復プロトコル</h3>
@@ -1753,7 +1843,7 @@ false 0</pre>
   <tr><td><a href="lib/int.html"><code>int</code></a></td><td>整数</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/bool.html"><code>bool</code></a></td><td>真偽値</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/str.html"><code>str</code></a></td><td>文字列</td><td><a href="#s09">§09</a></td></tr>
-  <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>sort</code> / <code>sorted</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>count</code> などのメソッドを持つ）</td><td><a href="#s09">§09</a></td></tr>
+  <tr><td><a href="lib/array.html"><code>array&lt;T&gt;</code></a></td><td>配列（<code>sort</code> / <code>sorted</code> / <code>sort_by</code> / <code>sorted_by</code> / <code>sort_with</code> / <code>sorted_with</code> / <code>sum</code> / <code>min</code> / <code>max</code> / <code>min_by</code> / <code>max_by</code> / <code>any</code> / <code>all</code> / <code>count</code> / <code>count_if</code> / <code>find_if</code> / <code>map</code> / <code>filter</code> などのメソッドを持つ）</td><td><a href="#s09">§09</a></td></tr>
   <tr><td><a href="lib/range.html"><code>Range</code></a></td><td>範囲（<code>a..b</code> / <code>a..=b</code> が作る）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/range.html"><code>RangeIter</code></a></td><td><code>Range</code> の反復子</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/str.html"><code>StrIter</code></a></td><td><code>str</code> の反復子（1文字ずつの <code>str</code> を返す）</td><td><a href="#s10">§10</a></td></tr>
@@ -1789,6 +1879,8 @@ false 0</pre>
   <tr><td><a href="lib/min.html"><code>min(a, b, ...)</code></a></td><td>引数のうち最も小さい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
   <tr><td><a href="lib/max.html"><code>max(a, b, ...)</code></a></td><td>引数のうち最も大きい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
   <tr><td><a href="lib/abs.html"><code>abs(x: int) -&gt; int</code></a></td><td>絶対値。最も小さい <code>int</code> の絶対値は範囲に収まらないため未定義</td><td><a href="#s05">§05</a></td></tr>
+  <tr><td><code>first_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></td><td>単調な述語が真になる最小の整数を二分探索（無ければ <code>l..r</code> は <code>r</code>、<code>l..=r</code> は <code>r + 1</code>）</td><td><a href="#s10">§10</a></td></tr>
+  <tr><td><code>last_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></td><td>単調な述語が真になる最大の整数を二分探索（無ければ <code>l - 1</code>）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/args.html"><code>args() -&gt; [str]</code></a></td><td>コマンドライン引数全体</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/read_file.html"><code>read_file(path: str) -&gt; FileData</code></a></td><td>ファイル全体を読む</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/write_file.html"><code>write_file(path: str, text: str) -&gt; bool</code></a></td><td>ファイルへ書き出す</td><td><a href="#s13">§13</a></td></tr>
@@ -1820,6 +1912,7 @@ false 0</pre>
   <tr><td><code>__count_range(n: int) -&gt; Range</code></td><td><code>@n</code> リピートの実体</td></tr>
   <tr><td><a href="lib/zero_array.html"><code>zero_array()</code></a></td><td>型を引数に渡す構築のゼロ値合成が使う、空配列を返す補助</td></tr>
   <tr><td><code>__dict_is_prime</code> / <code>__dict_next_cap</code></td><td><code>Dict</code> の内部用</td></tr>
+  <tr><td><code>__array_ext&lt;T, U&gt;</code></td><td><code>sort_by</code> / <code>sorted_by</code> / <code>min_by</code> / <code>max_by</code> / <code>map</code> の実体化用テンプレート</td></tr>
 </table>
 <p>
   このほかに、prelude の実装が使う基盤としてコンパイラ組み込みの <code>__spell_*</code> があります（<a href="#s12">§12</a>）。

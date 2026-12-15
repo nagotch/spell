@@ -844,6 +844,27 @@ def main():
     "def foo(f: fn(str) -> str) -> int { return 1; } def foo(n: int) -> int { return n; } def main() { return foo(x => x * 2); }|int と既定しました"
     $'def main() -> int:\n    f = (x) -> Bogus =>:\n        return x\n    return 0\n|型\`Bogus\`は定義されていません'
     $'def main() -> int:\n    f = () -> Bogus =>:\n        return 1\n    return 0\n|型\`Bogus\`は定義されていません'
+    # step 172: ラムダを受ける prelude API の型エラー
+    "def main() { a = [1, 2]; a.sort_by(_ > 0); return 0; }|順序比較（\`<\`）に対応していません"
+    "def main() { a = [1, 2]; a.sorted_by(x => [x]); return 0; }|順序比較（\`<\`）に対応していません"
+    "class NoLt { x: int; def __init__(self, x: int) { self.x = x; } } def main() { a = [1, 2]; a.min_by(x => NoLt(x)); return 0; }|順序比較（\`<\`）に対応していません"
+    "def main() { a = [1, 2]; a.max_by(x => (x, x > 0)); return 0; }|順序比較（\`<\`）に対応していません"
+    "def main() { a = [1, 2]; a.map(x => print(x)); return 0; }|値を返す必要があります"
+    "def main() { a = [1, 2]; a.sort_by(x => print(x)); return 0; }|値を返す必要があります"
+    "def main() { a = [1, 2]; a.sort_with(_1 - _2); return 0; }|戻り値は\`bool\`ですが、\`int\`が返されています"
+    "def main() { a = [1, 2]; a.any(_ * 2); return 0; }|戻り値は\`bool\`ですが、\`int\`が返されています"
+    "def main() { a = [1, 2]; a.filter(_ + 1); return 0; }|戻り値は\`bool\`ですが、\`int\`が返されています"
+    "def main() { return first_true(0..10, _ * 2); }|戻り値は\`bool\`ですが、\`int\`が返されています"
+    "def main() { a = [1, 2]; a.map(123); return 0; }|引数には関数が必要ですが、\`int\`が指定されています"
+    "def main() { a = [1, 2]; a.map((x, y) => x + y); return 0; }|ラムダの引数は2個ですが、1個が期待されています"
+    "def main() { a = [1, 2]; a.map(); return 0; }|引数は1個ですが、0個が指定されています"
+    "def main() { a = [\"hi\"]; f = x => x * 2; b = a.map(f); return 0; }|int と既定しました"
+    $'def id(x):\n    return x\ndef main() -> int:\n    a = [1, 2]\n    b = a.map(id)\n    return 0\n|戻り型が分かりません'
+    "def f(ro a: [int]) { a.sort_by(-_); } def main() { f([1, 2]); return 0; }|読み取り専用でないメソッド\`sort_by\`は呼べません"
+    "def f(ro a: [int]) { a.sort_with(_1 < _2); } def main() { f([1, 2]); return 0; }|読み取り専用でないメソッド\`sort_with\`は呼べません"
+    "def main() { a = [1, 2]; f = a.sort_by; return 0; }|引数が必要ですが、括弧なしで使われています"
+    "def main() { a = [1, 2]; f: fn(fn(int) -> int) -> [int] = a.map; return 0; }|関数値として取り出すことはできません"
+    "def main() { return first_true(10, _ > 5); }|引数には\`Range\`が必要ですが、\`int\`が指定されています"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2850,6 +2871,25 @@ one_io_test $'f1 = _ * 2\nf2 = _1 + _2\nf3 = x => x * 2\nf4 = (x, y) => (x & y) 
 one_nasm_test $'f = (x: int, y: int) -> int =>:\n    s = x + y\n    return s * 2\ng = ($a: [int]) => a.sum()\nh = () -> void => print(7)\nm = _ * 2\n<< f(3, 4) g([1, 2, 3]) m(21)\nh()\n'
 # step 171 レビュー指摘の回帰テスト（P1・P2-2・P2-3・P2-4・P3-5(b)・P3-6 単項+・P3-7 互換）
 one_io_test $'fs: [fn() -> int] = []\nfor i in [10]:\n    for i in [42]:\n        fs.append(() => i)\n<< fs[0]()\ndef pick_arg(q: Deque<int>, f: fn(int) -> int) -> int:\n    return f(41)\nq = Deque()\n<< pick_arg((x: int = 1) -> q, z => z + 1) q.pop_front()\nold_void = () -> print(77)\nold_void()\na = [1]\npush_a = (v: int) => (a <- v)\npush_a(42)\n<< a[1]\ndef run_cb(cb: fn() -> int) -> int:\n    return cb()\n<< run_cb(fn() -> int {\n    g = (x: int) -> int =>:\n        return x + 1\n    return g(41)\n})\npos_fn = x => +x\n<< pos_fn(42)\nnest_old: fn(int) -> fn(int) -> int = (x) -> y => x + y\n<< nest_old(10)(32)\n' "" "42\n42 1\n77\n42\n42\n42\n42\n"
+
+# step 172: sort_by / sorted_by（安定性・要素ごと1回評価・各キー型・プレースホルダ/=>/名前付き/オーバーロード）
+one_io_test $'def neg(x: int) -> int:\n    return -x\ndef neg_u(x):\n    return -x\na = [3, -1, 4, -1, 5, -2]\nb = a.sorted_by(abs)\n<< a\n<< b\na.sort_by(abs)\n<< a\nps: [(int, int)] = []\nfor i in 0..40:\n    ps.append((i % 5, i))\nps.sort_by(_[0])\nok = true\nfor i in 1..40:\n    if ps[i - 1][0] > ps[i][0]:\n        ok = false\n    if ps[i - 1][0] == ps[i][0] && ps[i - 1][1] >= ps[i][1]:\n        ok = false\n<< ok\ng_cnt = 0\ndef cnt_key(x: int) -> int:\n    g_cnt += 1\n    return -x\ne0: [int] = []\ne0.sort_by(cnt_key)\nc0 = g_cnt\ne1 = [42]\ne1.sort_by(cnt_key)\nc1 = g_cnt\ne25 = [i for i in 0..25]\ne25.sort_by(cnt_key)\nc25 = g_cnt\n<< c0 c1 c25 e25[0] e25[24]\nws = ["banana", "fig", "apple", "kiwi", "date"]\n<< ws.sorted_by(s => (s.len, s))\npts = [Pos2(2, 1), Pos2(1, 5), Pos2(1, 3)]\n<< pts.sorted_by(p => p)\nfs = [frac(1, 2), frac(1, 3), frac(3, 4)]\n<< fs.sorted_by(x => x)\ninfs: [inf] = [INF, 3, -INF, 1]\n<< infs.sorted_by(abs)\n<< [3, 1, 2].sorted_by(neg)\n<< [3, 1, 2].sorted_by(neg_u)\n' "" "3 -1 4 -1 5 -2\n-1 -1 -2 3 4 5\n-1 -1 -2 3 4 5\ntrue\n0 1 26 24 0\nfig date kiwi apple banana\n1 3 1 5 2 1\n1/3 1/2 3/4\n1 3 inf -inf\n3 2 1\n3 2 1\n"
+# step 172: sort_with / sorted_with（安定性・C++式比較・Dict書き戻し・区間和キャッシュ無効化）
+one_io_test $'def gt_cmp(a: int, b: int) -> bool:\n    return a > b\nqs: [(int, int)] = []\nfor i in 0..40:\n    qs.append((i % 5, i))\nqs2 = qs.sorted_with((x, y) => x[0] > y[0])\nok = true\nfor i in 1..40:\n    if qs2[i - 1][0] < qs2[i][0]:\n        ok = false\n    if qs2[i - 1][0] == qs2[i][0] && qs2[i - 1][1] >= qs2[i][1]:\n        ok = false\n<< ok qs[0][0]\nnums = [3, 1, 4, 1, 5]\n<< nums.sorted_with(_1 > _2)\nnums.sort_with(gt_cmp)\n<< nums\ne0: [int] = []\ne0.sort_with(_1 < _2)\nput e0.len, [7].sorted_with(_1 > _2)[0]\nd = {"k": [3, 1, 2]}\nd["k"].sort_by(-_)\n<< d["k"]\nd["k"].sort_with(_1 < _2)\n<< d["k"]\na = [3, 1, 2]\ns1 = a.sum(0..2)\na.sort_by(-_)\ns2 = a.sum(0..2)\na.sort_with(_1 < _2)\ns3 = a.sum(0..2)\n<< s1 s2 s3\n' "" "true 0\n5 4 3 1 1\n5 4 3 1 1\n0 7\n3 2 1\n1 2 3\n4 5 3\n"
+# step 172: first_true / last_true（半開・閉区間・番兵・空範囲・負数・巨大範囲・INT64境界・Range変数・名前付き関数）
+one_io_test $'def ge5(x: int) -> bool:\n    return x >= 5\ndef le5(x: int) -> bool:\n    return x <= 5\n<< first_true(0..10, _ * _ >= 50) first_true(0..=10, _ * _ >= 100)\n<< first_true(0..10, _ * _ >= 100) first_true(0..=10, _ * _ >= 101)\n<< first_true(5..5, _ >= 0) first_true(6..5, _ >= 0) first_true(6..=5, _ >= 0)\n<< first_true(-10..0, _ >= -3) first_true(-10..0, _ >= 0) first_true(-10..=0, _ >= 0)\n<< last_true(0..10, _ * _ <= 50) last_true(0..=10, _ * _ <= 100)\n<< last_true(0..10, _ < 0) last_true(5..10, _ < 5) last_true(5..=10, _ < 5)\n<< last_true(5..5, _ >= 0) last_true(6..5, _ >= 0)\n<< last_true(-10..0, _ <= -7) last_true(-10..0, _ < -10)\n<< first_true(0..10**18, x => x >= 123456789012345)\n<< last_true(-10**18..=10**18, x => x <= -987654321098765)\nM = 9223372036854775807\n<< first_true(0..=M, x => x >= M) last_true(-M..=0, x => x <= -M)\nr = 0..10\n<< first_true(r, ge5) last_true(r, le5)\n' "" "8 10\n10 11\n5 5 6\n-3 0 0\n7 10\n-1 4 4\n4 5\n-7 -11\n123456789012345\n-987654321098765\n9223372036854775807 -9223372036854775807\n5 5\n"
+# step 172: min_by / max_by（同点時は先頭優先・単一要素・各キー型・名前付き関数）と空配列の実行時エラー
+one_io_test $'def len_key(s: str) -> int:\n    return s.len\nts = [(2, 10), (1, 20), (1, 30), (2, 40)]\nmn = ts.min_by(_[0])\nmx = ts.max_by(_[0])\n<< mn[0] mn[1] mx[0] mx[1]\nput ["aa", "b", "ccc", "d"].min_by(len_key), ["aa", "b", "ccc", "ddd"].max_by(s => s.len)\nput [42].min_by(-_), [42].max_by(-_)\n' "" "1 20 2 10\nb ccc\n42 42\n"
+one_runtime_error_test $'a: [int] = []\n<< a.min_by(_ * 2)\n' "範囲外"
+one_runtime_error_test $'a: [int] = []\n<< a.max_by(_ * 2)\n' "範囲外"
+# step 172: any / all / count_if / find_if（短絡評価・-1番兵・空配列・プレースホルダ/=>/名前付き）
+one_io_test $'sc = 0\ndef check_gt3(x: int) -> bool:\n    sc += 1\n    return x > 3\ndef check_lt5(x: int) -> bool:\n    sc += 1\n    return x < 5\ndef is_even(x: int) -> bool:\n    return x % 2 == 0\narr = [1, 2, 5, 6, 7]\nr1 = arr.any(check_gt3)\nc1 = sc\nsc = 0\nr2 = arr.all(check_lt5)\nc2 = sc\nsc = 0\nr3 = arr.find_if(check_gt3)\nc3 = sc\n<< r1 c1 r2 c2 r3 c3\n<< arr.any(x => x > 10) arr.all(_ > 0) arr.find_if(_ > 100) arr.count_if(is_even) arr.count_if(_ % 2 == 1)\ne: [int] = []\n<< e.any(_ > 0) e.all(_ > 0) e.count_if(_ > 0) e.find_if(_ > 0)\n' "" "true 3 false 3 2 3\nfalse true -1 2 3\nfalse true 0 -1\n"
+# step 172: map / filter（戻り要素型推論・連鎖・期待型[[str]]・[char]・ジェネリッククラス・SegTree合成・スイート変数・状態付きクロージャ・ro引数）
+one_io_test $'def dbl_str(x: int) -> str:\n    return f"v={x * 2}"\nclass Box<T> {\n    xs: [T];\n    def __init__(self, xs: [T]) { self.xs = xs; }\n    def mapped(self, f: fn(T) -> int) -> [int] { return self.xs.map(f); }\n    def sorted_desc(self) -> [T] { return self.xs.sorted_with(_1 > _2); }\n    def sorted_by_k(self, k: fn(T) -> int) -> [T] { return self.xs.sorted_by(k); }\n    def filtered(self, p: fn(T) -> bool) -> [T] { return self.xs.filter(p); }\n}\n<< [1, 2, 3, 4, 5].filter(_ % 2 == 0).map(_ * 10)\n<< [1, 2, 3].map(dbl_str)\n<< [1, 2, 3].map(x => (x, x * x)).map(_[1])\nnested: [[str]] = [1, 2].map(x => [])\nnested[0].append("hi")\n<< nested[0][0] nested[1].len\nch: [char] = [67, 65, 66]\nch.sort_with(_1 < _2)\n<< ch.map(_ - 65)\nbox = Box([3, 1, 4, 1, 5])\n<< box.sorted_desc()\n<< box.mapped(_ * 3)\n<< box.sorted_by_k(-_)\n<< box.filtered(_ >= 3)\nseg = SegTree([1, 2, 3, 4].filter(_ % 2 == 1).map(_ * 10), 0, _1 + _2)\n<< seg.prod(0, 2)\nsf = (x: int) -> int =>:\n    if x < 0:\n        return -x\n    return x\n<< [3, -1, 2].map(sf)\ndef test_stateful() -> int:\n    c = 0\n    f = (x: int) =>:\n        c += 1\n        return x + c\n    r = [10, 20, 30].map(f)\n    return c * 10000000 + f(0) * 1000000 + r[0] * 10000 + r[1] * 100 + r[2]\n<< test_stateful()\ndef ro_ok(ro xs: [int]) -> int:\n    b = xs.sorted_by(-_)\n    c = xs.sorted_with(_1 > _2)\n    mn = xs.min_by(-_)\n    mx = xs.max_by(-_)\n    m = xs.map(_ + 1)\n    fl = xs.filter(_ > 1)\n    if xs.any(_ == 3) && xs.all(_ > 0):\n        return b[0] + c[0] + mn + mx + m.sum() + fl.sum() + xs.count_if(_ >= 2) + xs.find_if(_ == 2)\n    return -1\n<< ro_ok([3, 1, 2])\n' "" "20 40\nv=2 v=4 v=6\n1 4 9\nhi 0\n0 1 2\n5 4 3 1 1\n9 3 12 3 15\n5 4 3 1 1\n3 4 5\n40\n3 1 2\n4112233\n28\n"
+# step 172: リークガード（反復してもメモリが平坦であること）
+one_leak_test $'def main() -> int:\n    s = 0\n    for i in 0..2000:\n        a = [j % 17 for j in 0..200]\n        b = a.sorted_by(x => (x, -x))\n        c = a.sorted_with(_1 > _2)\n        d = a.filter(_ < 10).map(x => (x, x + 1))\n        a.sort_by(-_)\n        s += b[0] + c[0] + d[0][0] + a[0]\n    << s\n    return 0\n' "64000" 262144
+# step 172: NASM 変換ガード
+one_nasm_test $'a = [3, 1, 4, 1, 5]\nb = a.sorted_by(-_)\nc = a.sorted_with(_1 > _2)\na.sort_by(-_)\n<< b[0] c[0] a[0] a.min_by(-_) a.max_by(-_)\n<< a.any(_ > 4) a.all(_ > 0) a.count_if(_ == 1) a.find_if(_ == 4)\n<< a.filter(_ > 2).map(_ * 2)\n<< first_true(0..10, _ * _ >= 50) last_true(0..=10, _ * _ <= 50)\n'
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
