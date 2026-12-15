@@ -2587,6 +2587,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_STDERR_CHARS: return "__rt_spell_stderr_chars";
         case BUILTIN_EXIT: return "__rt_spell_exit";
         case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
+        case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
     }
     return NULL;
 }
@@ -5579,7 +5580,61 @@ static void emit_dbg_sites() {
     emit_byte_list(spell_prelude_src_name, (int)strlen(spell_prelude_src_name));
 }
 
+// step 176: [rbp-32, rbp-12) に最大20文字を末尾から置く。
+// 大きさは符号なしで扱い、INT64_MIN も一桁につき div 一回で変換する。
+static void emit_rt_int_to_str(void) {
+    Class* str_class = find_class("str", 3);
+    int header = layout_array_header_bytes();
+    int saved_depth = stack_depth;
+    stack_depth = 6; // 戻りアドレス、rbp、32バイトの作業領域
+    printf("__rt_spell_int_to_str:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("sub rsp, 32\n");
+    printf("lea rsi, [rbp-12]\n");
+    printf("mov rax, rdi\n");
+    printf("neg rax\n");
+    printf("test rdi, rdi\n");
+    printf("cmovns rax, rdi\n");
+    printf("mov ecx, 10\n");
+    printf(".Lrt_int_to_str_digit:\n");
+    printf("xor edx, edx\n");
+    printf("div rcx\n");
+    printf("add dl, 48\n");
+    printf("dec rsi\n");
+    printf("mov [rsi], dl\n");
+    printf("test rax, rax\n");
+    printf("jne .Lrt_int_to_str_digit\n");
+    printf("test rdi, rdi\n");
+    printf("jns .Lrt_int_to_str_copy\n");
+    printf("dec rsi\n");
+    printf("mov byte ptr [rsi], 45\n");
+    printf(".Lrt_int_to_str_copy:\n");
+    printf("mov [rbp-8], rsi\n");
+    printf("lea rdi, [rbp-12+%d]\n", header);
+    printf("sub rdi, rsi\n");
+    emit_call(new_label(), NULL, 6, "malloc");
+    printf("mov rsi, [rbp-8]\n");
+    printf("lea rcx, [rbp-12]\n");
+    printf("sub rcx, rsi\n");
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("lea rdi, [rax+%d]\n", header);
+    printf("mov [rbp-8], rdi\n");
+    printf("rep movsb\n");
+    // 配列はフィールドへの書き戻し時に単独で解放され得る。
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    emit_call(new_label(), NULL, 6, "malloc");
+    printf("mov rcx, [rbp-8]\n");
+    printf("mov [rax+%d], rcx\n", str_class->fields->offset);
+    printf("leave\n");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
 static void emit_runtime_helpers(int used) {
+    if (used & (1 << BUILTIN_INT_TO_STR)) {
+        emit_rt_int_to_str();
+    }
     if (used & ((1 << BUILTIN_READ_FILE_CHARS) | (1 << BUILTIN_WRITE_FILE_CHARS) | (1 << BUILTIN_STDERR_CHARS))) {
         emit_rt_chars_to_bytes();
     }

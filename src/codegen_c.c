@@ -1042,6 +1042,7 @@ static int emit_expr(Node* node) {
                     "__rt_spell_stderr_chars",
                     "__rt_spell_exit",
                     "__rt_spell_read_stdin_chars",
+                    "__rt_spell_int_to_str",
                 };
                 int n = 0;
                 int* ids = emit_args(node->args, &n);
@@ -1340,6 +1341,9 @@ static int emit_discard(Node* node) {
 // 長さ。生成時は cap = len）
 
 static void emit_rt_prototypes(void) {
+    if (cg_used_builtins & (1 << BUILTIN_INT_TO_STR)) {
+        printf("static int64_t __rt_spell_int_to_str(int64_t);\n");
+    }
     if (cg_used_copy_array) {
         printf("static int64_t __rt_spell_copy_array(int64_t, int64_t);\n");
     }
@@ -1386,6 +1390,33 @@ static void emit_rt_prototypes(void) {
 }
 
 static void emit_rt_definitions(void) {
+    if (cg_used_builtins & (1 << BUILTIN_INT_TO_STR)) {
+        Class* str_class = find_class("str", 3);
+        int header = layout_array_header_bytes();
+        printf("static int64_t __rt_spell_int_to_str(int64_t n) {\n");
+        // C バックエンドの配列は [char] も1要素1ワードで格納する。
+        printf("    int64_t buf[20];\n");
+        printf("    int64_t* end = buf + 20;\n");
+        printf("    int64_t* p = end;\n");
+        printf("    uint64_t magnitude = n < 0 ? -(uint64_t)n : (uint64_t)n;\n");
+        printf("    do {\n");
+        printf("        uint64_t q = magnitude / 10;\n");
+        printf("        *--p = '0' + (magnitude - q * 10);\n");
+        printf("        magnitude = q;\n");
+        printf("    } while (magnitude);\n");
+        printf("    if (n < 0) *--p = '-';\n");
+        printf("    size_t len = (size_t)(end - p);\n");
+        printf("    size_t bytes = len * sizeof(*p);\n");
+        printf("    int64_t* block = malloc(bytes + %d);\n", header);
+        printf("    block[0] = len;\n");
+        printf("    block[1] = len;\n");
+        printf("    int64_t* chars = block + 2;\n");
+        printf("    memcpy(chars, p, bytes);\n");
+        printf("    char* str = malloc(%d);\n", layout_class_instance_bytes(str_class));
+        printf("    *(int64_t*)(str + %d) = (int64_t)(intptr_t)chars;\n", str_class->fields->offset);
+        printf("    return (int64_t)(intptr_t)str;\n");
+        printf("}\n\n");
+    }
     if (cg_used_copy_array) {
         // 配列ブロックの構造複製（step 82/96）。アセンブリ版
         // __rt_spell_copy_array の鏡像

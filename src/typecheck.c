@@ -6182,6 +6182,10 @@ static Type* check_print_multi(Node* node) {
 }
 
 static Type* check_funcall(Node* node, Type* expected) {
+    if (node->builtin == BUILTIN_INT_TO_STR) {
+        check_node(node->args);
+        return find_class("str", 3)->type;
+    }
     // print の名前つき引数（step 151）: 利用者定義の print（関数・
     // クラス）がある場合は、名前つき引数を代入式の位置引数へ戻し
     // て従来どおり解釈する（組み込み print のオプションとして
@@ -13904,8 +13908,35 @@ static void snapshot_drop_candidates(Function* fn) {
     walk_scope_nodes(fn->body, collect_scope_cand_node, fn);
 }
 
+// step 176: prelude の int.__str__ の先頭は共有ゼロ文字列の早期 return。
+// 利用者定義の str が str(r) の解決先になる場合は従来の本体を使う。
+static void lower_prelude_int_str(Function* fn) {
+    if (!fn->from_prelude || !fn->klass || fn->klass != find_class("int", 3)
+            || fn->nparams != 1 || fn->len != 7 || memcmp(fn->name, "__str__", 7)
+            || !fn->body || fn->body->kind != ND_IF
+            || find_callable(NULL, "str", 3)) {
+        return;
+    }
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = fn->body->tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_int_to_str";
+    call->len = (int)strlen(call->name);
+    call->tok = self->tok;
+    call->builtin = BUILTIN_INT_TO_STR;
+    call->args = self;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = self->tok;
+    ret->left_child = call;
+    fn->body->next = ret;
+}
+
 static void check_function_body(Function* fn) {
     fn->tc_in_progress = true;
+    lower_prelude_int_str(fn);
     // 戻り経路は検査前の元の AST で判定する（step 170）
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);

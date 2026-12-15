@@ -472,10 +472,10 @@ class int {
         return RangeIter(0, self, 1, 0);
     }
     def __str__(self) -> str {
-        n = self;
-        if (n == 0) {
-            return "0"; 
+        if (self == 0) {
+            return "0";
         }
+        n = self; # step 176: ここから下は str を利用者が定義した場合に使う。
         neg = 0;
         if (n < 0) {
             neg = 1;

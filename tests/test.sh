@@ -1216,6 +1216,12 @@ one_io_test "def main() { yn 1 < 2; yn 1 > 2; return 0; }" "" "Yes\nNo\n"
 one_io_test "def main() { a- = in[3]; print(a); return 0; }" "1 2 3\n" "0 1 2\n"
 one_io_test "def main() { print_int(0 - 10); putchar(10); print_int(0 - 100); putchar(10); print_int(0 - 1); putchar(10); return 0; }" "" "-10\n-100\n-1\n"
 one_io_test "def main() { x = in; print_int(x); putchar(10); return 0; }" "-9223372036854775808\n" "-9223372036854775808\n"
+# step 176: 端点、ゼロ、末尾が 0 の負数と、独立した変換結果
+one_io_test "def main() { lo = 0 - 9223372036854775807 - 1; hi = 9223372036854775807; z = 0; n = -100; print(f\"{lo} {hi} {z} {n}\"); a = n.__str__(); b = n.__str__(); a[0] = \"1\"; print(a, b); return 0; }" "" "-9223372036854775808 9223372036854775807 0 -100\n1100 -100\n"
+# キャッシュ付き配列ヘッダでも文字列の長さと内容が正しい
+one_io_test "def main() { a = [5, 7]; n = a.sum(0..2); s = n.__str__(); if (s.len != 2) { return 1; } print_str(s); putchar(10); return 0; }" "" "12\n"
+# str([char]) が利用者定義の関数へ解決される場合
+one_io_test "def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { n = 20; print(n.__str__()); return 0; }" "" "2\n"
 # step 117: [int] の print / put は専用経路（要素ごとの __str__ を
 # 経ない）へ振り替える。出力が従来とバイト単位で同一であること
 one_io_test "def main() { a: [int] = []; print(a); print([42]); print([1, 2, 3]); return 0; }" "" "\n42\n1 2 3\n"
