@@ -3104,6 +3104,49 @@ SPEOF
     rm -f branchchk.sp branchchk.s
 fi
 
+# step 182: 切り下げ、広いマスク、除数 1 でも左辺を一度ずつ評価することを確認
+pow2_divmod_src=$(cat <<'SPEOF'
+calls = 0;
+def mark(x: int) -> int { calls += 1; return x; }
+def pow2_edges(x: int) {
+    print(x / 2, x % 2, x / 256, x % 256);
+    print(x % 2147483648, x % 4294967296, x % 8589934592);
+    print(x / 4611686018427387904, x % 4611686018427387904);
+    print(mark(x) / 1, mark(x) % 1, calls);
+}
+class Custom {
+    def __div__(self, n: int) -> int { return n + 10; }
+    def __mod__(self, n: int) -> int { return n + 20; }
+}
+def main() {
+    pow2_edges(-257);
+    pow2_edges(257);
+    low = -9223372036854775807 - 1;
+    pow2_edges(low);
+    x = 257;
+    d = 3;
+    c = Custom();
+    print(x / -2, x % -2, x / d, x % d, c / 2, c % 2);
+}
+SPEOF
+)
+one_io_test "$pow2_divmod_src" "" "-129 1 -2 255\n2147483391 4294967039 8589934335\n-1 4611686018427387647\n-257 0 2\n128 1 1 1\n257 257 257\n0 257\n257 0 4\n-4611686018427387904 0 -36028797018963968 0\n0 0 0\n-2 0\n-9223372036854775808 0 6\n-129 -1 85 2 12 22\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    printf '%s\n' "$pow2_divmod_src" > pow2_divmod.sp
+    if ! "$SPELL" -S -o pow2_divmod pow2_divmod.sp || ! awk '
+        /^spell_f_pow2_edges:$/ { fn = 1; found = 1 }
+        /^[.]global / { fn = 0 }
+        fn && $1 == "idiv" { slow = 1 }
+        END { exit !(found && !slow) }
+    ' pow2_divmod.s; then
+        echo "step 182 power-of-two divmod code generation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f pow2_divmod.sp pow2_divmod.s
+fi
+
 # step 174: グローバルの同時代入・引数評価順、箱が必要なアドレス取得、推移的捕捉
 one_io_test $'class Box<T> {\n    head: int;\n    value: T;\n    tail: int;\n    def __init__(self, v: T) { self.head = 10; self.value = v; self.tail = 20; }\n    def set(self, v: T) { self.value = v; }\n    def get(self) -> T { return self.value; }\n}\ndef make(p: (int, int), i: int) -> fn() -> fn() -> int {\n    return () => () => p[0] + i;\n}\ndef take(p: (int, int), n: int) -> (int, int) { return (p[0], n); }\ng = (1, 2)\nh = (3, 4)\ng, h = h, g\nprint(g, h)\nprint(take(g, (g = (5, 6))[0]))\nb = Box((1, 2, 3, 4))\nold = b.get()\nb.set((5, 6, 7, 8))\nprint(b.head, old, b.get(), b.tail)\nf = make((40, 99), 2)\nprint(f()())\n' "" "(3, 4) (1, 2)\n(3, 5)\n10 (1, 2, 3, 4) (5, 6, 7, 8) 20\n42\n"
 one_io_test $'def forward() -> int { return later[0]; }\nclass B {\n    head: int;\n    value: (int, int);\n    tail: int;\n    def __init__(self) { self.head = 10; self.value = (1, 2); self.tail = 20; }\n}\ndef capture() -> int:\n    t = (4, 5)\n    f = () -> int =>:\n        ptr = &t\n        t = (6, 7)\n        return (*ptr)[0] * 10 + t[0]\n    return f()\nlater = (41, 42)\ng = (1, 2)\np = &g\ng = (3, 4)\nb = B()\nq = &b.value\nb.value = (3, 4)\nprint(forward(), (*p)[0], g[0], (*q)[0], b.value[0], capture())\n' "" "41 1 3 1 3 46\n"
