@@ -3142,6 +3142,32 @@ SPEOF
     rm -f tcnt174.sp tcnt174.s tcnt174 tcnt174.err
 fi
 
+# step 184: 負添え字、要素格納後の区間和、バイト読み出し、インラインタプル
+one_io_test $'def main() {\n    i = -2;\n    a = [10, 20, 30];\n    print(a[i], a.sum(0..3));\n    a[i] += 5;\n    a[i + 1] = 40;\n    print(a[i], a.sum(0..3));\n    bytes: [char] = [128, 255];\n    bytes[i] = 250;\n    print(bytes[i], bytes[i + 1]);\n    pairs = [(1, 2), (3, 4)];\n    p = pairs[i];\n    pairs[i] = (5, 6);\n    print(p, pairs[i]);\n    return 0;\n}\n' "" "20 60\n25 75\n250 255\n(1, 2) (5, 6)\n"
+
+# 一般式の添え字では配列式から先に一度ずつ評価する
+one_io_test $'trace = 0;\ndef base() -> [int] { trace = trace * 10 + 1; return [10, 20]; }\ndef index() -> int { trace = trace * 10 + 2; return -1; }\ndef main() { print(base()[index()], trace); return 0; }\n' "" "20 12\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > index184.sp
+def read_step184(ro a: [int], i: int) -> int { return a[i]; }
+def main() { print(read_step184([10, 20], -1)); return 0; }
+SPEOF
+    if ! "$SPELL" -S -o index184 index184.sp || ! awk '
+        /^spell_f_read_step184:$/ { fn = 1 }
+        /^[.]global / { fn = 0 }
+        fn && /mov rdi, (r(bx|1[2-5])|\[rbp-[0-9]+\])$/ { direct = 1 }
+        fn && /mov rdi, rax$|imul rdi, 8$/ { old = 1 }
+        fn && /mov rax, \[rax\+rdi\*8\]$/ { scaled = 1 }
+        END { exit !(direct && scaled && !old) }
+    ' index184.s; then
+        echo "step 184 index code generation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f index184.sp index184.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

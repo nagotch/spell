@@ -1390,14 +1390,20 @@ static int type_leaf_is_char(Type* t) {
     return t && t->kind == TY_CHAR ? 1 : 0;
 }
 
-// push_base のときは、要素アドレスの下に配列の先頭（要素0の位置）
-// も push する（step 164: 要素格納・要素アドレス取得の地点で
-// キャッシュ無効化・番兵化に使う。読み取り経路では使わない）
-static void gen_index_addr_base(Node* node, bool push_base) {
-    gen(node->left_child);
-    gen(node->right_child);
-    emit_pop("rdi");
-    emit_pop("rax");
+// 添え字アクセスの共通経路。境界検査後、rax に配列先頭、rdi に
+// 正規化済みの添え字を残す。push_base は格納時のキャッシュ無効化に使う。
+static void gen_index_operands(Node* node, bool push_base) {
+    Node* index = node->right_child;
+    if (index->kind == ND_LVAR && !lvar_is_rw_param(index)
+            && !index->move_read && !index->gen_clear_off) {
+        gen_rax(node->left_child);
+        emit_mov_reg_from_var("rdi", index->offset);
+    } else {
+        gen(node->left_child);
+        gen(index);
+        emit_pop("rdi");
+        emit_pop("rax");
+    }
     if (push_base) {
         emit_push("rax");
     }
@@ -1440,18 +1446,24 @@ static void gen_index_addr_base(Node* node, bool push_base) {
             }
         }
     }
-    if (layout_array_elem_stride(node->left_child->type) == 1) {
-        // [char] は要素が1バイトなので、添え字がそのままバイト
-        // オフセットになる（step 104）
-        printf("add rax, rdi\n");
-    } else {
-        printf("imul rdi, %d\n", layout_array_elem_stride(node->left_child->type));
-        printf("add rax, rdi\n");
-    }
 }
 
-static void gen_index_addr(Node* node) {
-    gen_index_addr_base(node, false);
+static void gen_index_access(Node* node, bool push_base, bool load) {
+    gen_index_operands(node, push_base);
+    int stride = layout_array_elem_stride(node->left_child->type);
+    int scale = stride;
+    if (scale != 1 && scale != 2 && scale != 4 && scale != 8) {
+        printf("imul rdi, %d\n", stride);
+        scale = 1;
+    }
+    // 左辺値とインラインタプルは要素領域のアドレスを使う。
+    if (!load) {
+        printf("lea rax, [rax+rdi*%d]\n", scale);
+    } else if (stride == 1) {
+        printf("movzx rax, byte ptr [rax+rdi]\n");
+    } else {
+        printf("mov rax, [rax+rdi*%d]\n", scale);
+    }
 }
 
 // 左辺値のアドレスを push する。push_base のときは、添え字対象に
@@ -1503,7 +1515,7 @@ static void gen_addr_base(Node* node, bool push_base) {
         return;
     }
     if (node->kind == ND_INDEX) {
-        gen_index_addr_base(node, push_base);
+        gen_index_access(node, push_base, false);
         emit_push("rax");
         return;
     }
@@ -1834,15 +1846,7 @@ static void gen_array(Node* node) {
 }
 
 static void gen_index(Node* node) {
-    gen_index_addr(node);
-    if (node->type && cg_tuple_eligible(node->type)) {
-        // 要素領域のアドレスそのものが値
-    } else if (layout_array_elem_stride(node->left_child->type) == 1) {
-        // [char] の要素は1バイトをゼロ拡張して読む（step 104）
-        printf("movzx rax, byte ptr [rax]\n");
-    } else {
-        printf("mov rax, [rax]\n");
-    }
+    gen_index_access(node, false, !cg_tuple_eligible(node->type));
     emit_push("rax");
 }
 
