@@ -268,6 +268,7 @@ int layout_param_area_bytes(int nparams);
 int layout_capture_offset(int index);
 int layout_closure_size(int ncaptures);
 int layout_closure_capture_offset(int env_offset);
+int layout_capture_bytes(Type* type);
 int layout_array_header_bytes(void);
 // step 164: 区間和キャッシュ有効時の配列ヘッダは
 // [cache][cap][len] の3ワード、無効時は従来の [cap][len]。
@@ -281,7 +282,6 @@ int layout_array_elem_stride(Type* array_type);
 int layout_array_elem_offset(int index, int elem_stride);
 int layout_tuple_record_bytes(Type* tuple_type);
 int layout_tuple_component_offset(Type* tuple_type, int index);
-int layout_tuple_inline_payload_offset(Type* tuple_type, int index);
 int layout_field_bytes(Type* field_type);
 int layout_class_instance_bytes(Class* klass);
 
@@ -335,6 +335,7 @@ struct Capture {
     // step 174: インライン対象タプルの捕捉を複数ワード展開するときの
     // 環境ブロック内実バイトオフセット（env_offset はパース時の識別IDを保つ）
     int env_byte_offset;
+    bool keep_tuple_box;
     Type* type;
     Capture* next;
 };
@@ -591,6 +592,9 @@ struct Node {
     // ラッパの str(...) 呼び出し（ND_FUNCALL）へ写される。
     // codegen は ID から静的な共有インスタンスを参照する
     int lit_id;
+    // ND_MCALL: 純粋な int 式とリテラルだけからなる f-string の部品数。
+    // アセンブリ生成で連結をまとめる。0 なら通常のメソッド呼び出し。
+    int fstr_parts;
     // ND_FOR のときだけ使う（step 98）: 借用モードの添え字スロットの
     // オフセット。parse の make_for_iter が反復子スロット（offset）と
     // 並べて確保する。借用モードにならない for では使われない
@@ -1023,6 +1027,7 @@ struct LVar {
     int offset;
     LVar* next;
     int array_len;
+    bool keep_tuple_box;
 };
 
 struct Field {
@@ -1031,6 +1036,7 @@ struct Field {
     int len;
     Type* type;
     int offset;
+    bool keep_tuple_box;
 };
 
 struct Class {
@@ -1155,6 +1161,11 @@ Function* ensure_entry_point(Function* prog);
 void desugar(Function* prog);
 void typecheck(Function* prog);
 Type* find_global_type(Node* node);
+LVar* find_global_slot(const Node* node);
+bool global_tuple_inline(Node* node);
+Field* member_field(const Node* node);
+bool field_tuple_inline(const Field* field);
+bool capture_tuple_inline(const Capture* capture);
 void codegen(Function* prog);
 char* peephole_asm(char* src);
 char* asm_shorten_labels(char* src);

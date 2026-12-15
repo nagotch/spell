@@ -2246,6 +2246,13 @@ static Node* make_tbox_node(Node* expr, Type* t, int category){
  Node* c=create_node(ND_TBOX); c->left_child=expr; c->type=t; c->tok=expr->tok; c->val=category;
  c->transfer_kind=TRANSFER_INDEPENDENT_COPY; return c;
 }
+static void box_in_place(Node* e, Type* t, int category){
+ if(!tuple_inline_eligible(t) || expr_owned_box(e)) return;
+ Node* inner=malloc(sizeof(Node)); *inner=*e; inner->next=NULL;
+ Node* nxt=e->next; Token* tok=e->tok; memset(e,0,sizeof(Node));
+ e->kind=ND_TBOX; e->left_child=inner; e->type=t; e->tok=tok; e->val=category;
+ e->transfer_kind=TRANSFER_INDEPENDENT_COPY; e->next=nxt;
+}
 // 関数境界: 引数は箱詰め表現のまま（step 2 で扱う）。呼び出し側では
 // 後続引数の副作用で源が動かないよう一時領域へ写し、被呼び出し側の
 // プロローグが param_copy として1回だけ箱詰めする。
@@ -2481,6 +2488,35 @@ static bool is_place_expr(Node* e) {
     }
 }
 
+static Capture* find_current_capture(int offset) {
+    for (Capture* c = current_captures; c; c = c->next) {
+        if (c->env_offset == offset) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+// ポインタや rw 引数が参照する場所では従来の箱の付け替えを維持する。
+static void keep_place_tuple_box(Node* place) {
+    if (place->kind == ND_GVAR) {
+        LVar* var = find_global_slot(place);
+        if (var) {
+            var->keep_tuple_box = true;
+        }
+    } else if (place->kind == ND_CAPVAR) {
+        Capture* c = find_current_capture(place->offset);
+        if (c) {
+            c->keep_tuple_box = true;
+        }
+    } else {
+        Field* f = member_field(place);
+        if (f) {
+            f->keep_tuple_box = true;
+        }
+    }
+}
+
 // 1つの実引数（またはレシーバ）を、対応する引数の借用種別に合わせる
 // （step 106）。ro 引数へはそのまま渡す（被呼び出し側がコピーを
 // 省く）。rw 引数へは、場所なら borrow_addr 印付きのアドレス取りに
@@ -2512,6 +2548,9 @@ static void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) 
             return;
         }
     }
+    if (callee->param_borrow[pi] == BORROW_RO && tuple_inline_eligible(arg->type)) {
+        keep_place_tuple_box(arg);
+    }
     if (callee->param_borrow[pi] != BORROW_RW) {
         return;
     }
@@ -2522,6 +2561,7 @@ static void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) 
         return;
     }
     if (is_place_expr(arg)) {
+        keep_place_tuple_box(arg);
         Node* addr = create_node(ND_UNARY);
         addr->op.unop = OP_ADDR;
         addr->left_child = arg;
@@ -2931,10 +2971,7 @@ static void proj_alloc_slots(Class* kklass, int nargs, int** f_offs_out, int* vi
     }
     int view_off = 0;
     for (Field* f = kklass->fields; f; f = f->next) {
-        int words = layout_field_bytes(f->type) / layout_word_bytes();
-        for (int w = 0; w < words; w++) {
-            view_off = tc_temp_slot();
-        }
+        view_off = tc_temp_slot();
     }
     *f_offs_out = f_offs;
     *view_off_out = view_off;
@@ -3920,6 +3957,7 @@ static Node* opassign_reresolve_expr(Node* e) {
             n->name = e->name;
             n->len = e->len;
             n->offset = e->offset;
+            n->klass = e->klass;
             n->tok = e->tok;
             n->type = e->type;
             n->left_child = obj;
@@ -4290,6 +4328,9 @@ static Type* check_assign(Node* node) {
             record_global_type(lhs, node->anno ? node->anno : rhs);
         }
         lhs->type = find_global_type(lhs);
+        if (lhs->type->kind == TY_UNKNOWN) {
+            keep_place_tuple_box(lhs);
+        }
     } else if (lhs->kind == ND_INDEX) {
         Type* bt = check_node(lhs->left_child);
         if (bt->kind == TY_TUPLE) {
@@ -4385,16 +4426,17 @@ static Type* check_assign(Node* node) {
             && type_unsafe_for_unknown(rhs)) {
         error_node(node->right_child, "インライン化対象タプルを含む型`%s`は型不明の格納先へ代入できません。格納先に型注釈を付けてください", type_text(rhs));
     }
+    if (node->kind == ND_ASSIGN && tuple_inline_eligible(lhs->type)
+            && !tuple_inline_eligible(rhs)) {
+        keep_place_tuple_box(lhs);
+    }
     if (node->kind == ND_ASSIGN && tuple_inline_eligible(rhs)) {
         bool lvar_inline = lhs->kind == ND_LVAR
             && (!local_is_param_offset(lhs->offset)
                 || param_is_inline_tuple(current_fn, layout_param_index(lhs->offset)));
-        bool gvar_inline = lhs->kind == ND_GVAR
-            && lhs->type && type_layout_at(lhs->type, LAYOUT_PLACE_GLOBAL).inline_active;
-        bool member_inline = lhs->kind == ND_MEMBER && !lhs->func
-            && lhs->type && type_layout_at(lhs->type, LAYOUT_PLACE_FIELD).inline_active;
-        bool cap_inline = lhs->kind == ND_CAPVAR
-            && lhs->type && type_layout_at(lhs->type, LAYOUT_PLACE_CAPTURE).inline_active;
+        bool gvar_inline = lhs->kind == ND_GVAR && global_tuple_inline(lhs);
+        bool member_inline = field_tuple_inline(member_field(lhs));
+        bool cap_inline = lhs->kind == ND_CAPVAR && capture_tuple_inline(find_current_capture(lhs->offset));
         bool inline_dest = lvar_inline
             || gvar_inline
             || member_inline
@@ -5183,9 +5225,6 @@ static bool type_has_var(Type* t) {
     return false;
 }
 
-// ラムダ本体のオンデマンド検査。本体は外側の関数の検査の途中で呼ばれるため、
-// 検査状態（local_types と現在関数まわり）を退避してから本体を歩く。
-// 期待型があれば引数型と戻り値型をそれで補い、捕捉の型は外側の文脈から確定する
 static void recompute_capture_offsets(Capture* c, int* off) {
     if (!c) {
         return;
@@ -5193,9 +5232,12 @@ static void recompute_capture_offsets(Capture* c, int* off) {
     // 捕捉連結リストは先頭追加の逆順なので、末尾（最初の捕捉）から配置する
     recompute_capture_offsets(c->next, off);
     c->env_byte_offset = *off;
-    *off += type_layout_at(c->type, LAYOUT_PLACE_CAPTURE).storage_bytes;
+    *off += layout_capture_bytes(c->type);
 }
 
+// ラムダ本体のオンデマンド検査。本体は外側の関数の検査の途中で呼ばれるため、
+// 検査状態（local_types と現在関数まわり）を退避してから本体を歩く。
+// 期待型があれば引数型と戻り値型をそれで補い、捕捉の型は外側の文脈から確定する
 static Type* check_lambda(Node* node, Type* expected) {
     Function* fn = node->func;
     if (!fn) {
@@ -8139,9 +8181,6 @@ static Type* check_tuplelit(Node* node, Type* expected) {
             widen_in_place(e);
             et = &ty_inf;
         }
-        if (et->kind == TY_UNKNOWN && texp && tuple_inline_eligible(texp->elems[i])) {
-            et = texp->elems[i];
-        }
         // 束縛コピー（step 96 / 157）: 要素が配列・タプルなら、
         // リテラルと独立な複製を要素として入れる
         bind_copy_in_place(e, et);
@@ -8158,6 +8197,10 @@ static Type* check_tuplelit(Node* node, Type* expected) {
     node->type = tt;
     if (tuple_inline_eligible(tt)) {
         if (current_fn) node->temp_offset = alloc_tuple_temp(tt);
+    } else {
+        for (Node* e = node->args; e; e = e->next) {
+            if (e->type && tuple_inline_eligible(e->type)) box_in_place(e, e->type, TUPLE_ALLOC_NESTED_COPY);
+        }
     }
     return tt;
 }
@@ -12343,8 +12386,7 @@ static void build_multi_saves(Node* node, Node** binds, int nbinds, int save_bas
         Node* t = a->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
                 || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)
-                || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))
-                || (t->kind == ND_GVAR && type_layout_at(t->type, LAYOUT_PLACE_GLOBAL).inline_active)) {
+                || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))) {
             continue;
         }
         bool dup = false;
@@ -12930,6 +12972,27 @@ static Type* check_input(Node* node) {
     return check_funcall(node, NULL);
 }
 
+// 後から共有リテラルを読んでも値が変わらない、呼び出しや書き込みを
+// 含まない int 式。単項マイナスは 0 からの減算として表される。
+static bool fstr_pure_int(Node* part) {
+    if (!part->type || part->type->kind != TY_INT) {
+        return false;
+    }
+    switch (part->kind) {
+        case ND_NUM:
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+            return true;
+        case ND_BINOP:
+            return (part->op.binop == OP_ADD || part->op.binop == OP_SUB
+                    || part->op.binop == OP_MUL)
+                && fstr_pure_int(part->left_child) && fstr_pure_int(part->right_child);
+        default:
+            return false;
+    }
+}
+
 // f-string（step 93）: 各部品を検査し、str でない部品は print と
 // 同じ検証で `__str__` 変換に包む。全体を str の `__add__` の連鎖へ
 // 書き換えて str 型を返す
@@ -12937,15 +13000,21 @@ static Type* check_fstr(Node* node) {
     Class* str_class = find_class("str", 3);
     Type* str_ty = str_class ? str_class->type : &ty_unknown;
     Node* acc = NULL;
+    int parts = 0;
+    bool can_fuse = node->tok && node->tok->kind == TK_FSTR;
+    bool has_int = false;
     for (Node* part = node->args; part;) {
         Node* next = part->next;
         part->next = NULL;
         Type* pt = check_node(part);
+        parts++;
         Node* conv = part;
         if (pt->kind == TY_TUPLE) {
+            can_fuse = false;
             // タプル（step 157）はネイティブに文字列化する
             conv = tuple_str_expr(part, pt, part->tok);
         } else if (pt->kind == TY_INF) {
+            can_fuse = false;
             // inf 型の値は prelude の __inf_str で文字列化する
             conv = make_inf_str_call(part);
             conv->tok = part->tok;
@@ -12966,6 +13035,13 @@ static Type* check_fstr(Node* node) {
             }
             conv = make_mcall(part, klass, method, "__str__", 7);
             conv->tok = part->tok;
+            if (method->from_prelude && fstr_pure_int(part)) {
+                has_int = true;
+            } else {
+                can_fuse = false;
+            }
+        } else if (part->lit_id <= 0) {
+            can_fuse = false;
         }
         if (!acc) {
             acc = conv;
@@ -12975,6 +13051,7 @@ static Type* check_fstr(Node* node) {
                 error_node(node, "クラス`str`に`__add__`は定義されていません");
                 return &ty_unknown;
             }
+            can_fuse = can_fuse && add_method->from_prelude;
             Node* bin = create_node(ND_BINOP);
             bin->op.binop = OP_ADD;
             bin->tok = node->tok;
@@ -12989,6 +13066,9 @@ static Type* check_fstr(Node* node) {
     *node = *acc;
     node->next = nxt;
     node->type = str_ty;
+    if (can_fuse && has_int && parts > 1) {
+        node->fstr_parts = parts;
+    }
     return str_ty;
 }
 
@@ -13220,6 +13300,7 @@ static Type* check_node(Node* node) {
                     Node* root = place_root(target);
                     error_node(node, "借用引数`%.*s`のアドレスは取れません", root->len, root->name);
                 }
+                keep_place_tuple_box(target);
                 result = addr_type(operand);
             } else if (node->op.unop == OP_DEREF) {
                 // `*` の対象はアドレスだけ（step 97）。型不明と型変数は
@@ -13595,10 +13676,8 @@ static void check_init(Function* fn) {
     if (!klass->fields) {
         return;
     }
-    int nslots = layout_stack_words(layout_class_instance_bytes(klass));
-    if (nslots <= 0) {
-        return;
-    }
+    // フィールドは宣言の逆順で、最大オフセットの先頭ワードまで追跡する。
+    int nslots = layout_frame_slot_index(klass->fields->offset) + 1;
     bool* assigned = calloc(nslots, sizeof(bool));
     if (!check_init_stmts(fn->body, klass, assigned, nslots)) {
         check_init_complete(klass, assigned);
@@ -13745,8 +13824,7 @@ static void validate_unknown_local_reads(Node* n) {
             int slot = layout_frame_slot_index(c->src_offset);
             if (slot > 0 && slot < 1024 && local_types[slot]
                     && (!c->type || type_has_unknown(c->type))
-                    && (type_unsafe_for_unknown(local_types[slot])
-                        || tuple_inline_eligible(local_types[slot]))) {
+                    && type_unsafe_for_unknown(local_types[slot])) {
                 error_node(n, "インライン化対象タプルを含む型`%s`の変数が型確定前に捕捉されています。変数に型注釈を付けてください",
                     type_text(local_types[slot]));
             }
@@ -13758,8 +13836,7 @@ static void validate_unknown_local_reads(Node* n) {
         int slot = layout_frame_slot_index(n->offset);
         if (slot > 0 && slot < 1024 && local_types[slot]
                 && (!n->type || type_has_unknown(n->type))
-                && (type_unsafe_for_unknown(local_types[slot])
-                    || tuple_inline_eligible(local_types[slot]))) {
+                && type_unsafe_for_unknown(local_types[slot])) {
             error_node(n, "インライン化対象タプルを含む型`%s`の変数が型確定前に参照されています。変数に型注釈を付けてください",
                 type_text(local_types[slot]));
         }
@@ -15254,7 +15331,7 @@ static bool global_droppable(char* name, int len) {
     probe.len = len;
     Type* gt = find_global_type(&probe);
     return gt && (gt->kind == TY_ARRAY || gt->kind == TY_TUPLE)
-        && !type_layout_at(gt, LAYOUT_PLACE_GLOBAL).inline_active;
+        && !global_tuple_inline(&probe);
 }
 
 static bool root_is_pinned(AnnotScan* as, bool global, int off, char* name, int len) {
@@ -15568,7 +15645,7 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
                 || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)
                 || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))
-                || (t->kind == ND_GVAR && type_layout_at(t->type, LAYOUT_PLACE_GLOBAL).inline_active)) {
+                || (t->kind == ND_GVAR && global_tuple_inline(t))) {
             continue;
         }
         for (int j = 0; j < k; j++) {
@@ -15732,7 +15809,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
             Type* elem = t->type;
             if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE)
                     && !(t->kind == ND_INDEX && tuple_inline_eligible(elem))
-                    && !(t->kind == ND_MEMBER && type_layout_at(elem, LAYOUT_PLACE_FIELD).inline_active)) {
+                    && !field_tuple_inline(member_field(t))) {
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
                 if (root->kind == ND_LVAR && root->name
@@ -20764,7 +20841,10 @@ static void validate_inline_unknown_node(Node* n) {
     }
     if (n->kind == ND_GVAR && (!n->type || type_has_unknown(n->type))) {
         Type* gt = find_global_type(n);
-        if (gt && (type_unsafe_for_unknown(gt) || tuple_inline_eligible(gt))) {
+        if (tuple_inline_eligible(gt)) {
+            keep_place_tuple_box(n);
+        }
+        if (gt && type_unsafe_for_unknown(gt)) {
             error_node(n, "インライン化対象タプルを含む型`%s`のグローバル変数`%.*s`が型確定前に参照されています。型注釈を付けてください",
                 type_text(gt), n->len, n->name);
         }

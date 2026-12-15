@@ -13,7 +13,6 @@ Node* create_number_node(long num);
 bool type_equals(Type* a, Type* b);
 bool type_strict_equals(Type* a, Type* b);
 char* type_text(Type* type);
-Type* find_global_type(Node* node);
 void record_global_type(Node* node, Type* type);
 Type* subst_type(Type* t, Class* tmpl, Type* targs[]);
 bool type_has_unknown(Type* t);

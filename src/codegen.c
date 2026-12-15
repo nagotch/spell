@@ -247,62 +247,19 @@ static bool cg_local_is_param(int offset) {
     int idx = layout_param_index(offset);
     return idx >= 0 && idx < cg_current_fn->nparams;
 }
-static Type* cg_gvar_type(Node* node) {
-    if (!node || node->kind != ND_GVAR) return NULL;
-    if (node->name) {
-        Type* gt = find_global_type(node);
-        if (gt && gt->kind != TY_UNKNOWN) return gt;
-    }
-    return node->type;
-}
 static bool cg_gvar_inline(Node* node) {
-    Type* gt = cg_gvar_type(node);
-    return gt && type_layout_at(gt, LAYOUT_PLACE_GLOBAL).inline_active;
+    return node->kind == ND_GVAR && global_tuple_inline(node);
 }
-static bool cg_member_inline(Node* node) {
-    return node && node->kind == ND_MEMBER && !node->func
-        && node->type && type_layout_at(node->type, LAYOUT_PLACE_FIELD).inline_active;
-}
+
 static Capture* cg_cap_for_offset(int offset) {
-    if (!cg_current_fn) return NULL;
     for (Capture* c = cg_current_fn->captures; c; c = c->next) {
-        if (c->env_offset == offset) return c;
+        if (c->env_offset == offset) {
+            return c;
+        }
     }
     return NULL;
 }
-static Type* cg_capvar_type(Node* node) {
-    if (!node || node->kind != ND_CAPVAR) return NULL;
-    Capture* c = cg_cap_for_offset(node->offset);
-    if (c && c->type && c->type->kind != TY_UNKNOWN) return c->type;
-    return node->type;
-}
-static bool cg_capvar_inline(Node* node) {
-    Type* ct = cg_capvar_type(node);
-    return ct && type_layout_at(ct, LAYOUT_PLACE_CAPTURE).inline_active;
-}
-static Type* cg_inline_dest_type(Node* lhs) {
-    if (!lhs) return NULL;
-    if (lhs->kind == ND_LVAR) {
-        InlineLocal* il = cg_inline_local(lhs->offset);
-        return il ? il->type : NULL;
-    }
-    if (cg_gvar_inline(lhs)) return cg_gvar_type(lhs);
-    if (cg_member_inline(lhs)) return lhs->type;
-    if (cg_capvar_inline(lhs)) return cg_capvar_type(lhs);
-    if (lhs->kind == ND_INDEX && lhs->type && cg_tuple_eligible(lhs->type)) return lhs->type;
-    if (lhs->kind == ND_UNARY && lhs->op.unop == OP_DEREF && lhs->type && cg_tuple_eligible(lhs->type)) return lhs->type;
-    return NULL;
-}
-static Type* cg_assign_inline_tuple_type(Node* node) {
-    if (node->opassign_hoisted || node->multi_save) return NULL;
-    Node* rhs = node->right_child;
-    if (rhs->type && cg_tuple_eligible(rhs->type)) return rhs->type;
-    if (rhs->kind == ND_NUM) return NULL;
-    if (!rhs->type || rhs->type->kind == TY_UNKNOWN) {
-        return cg_inline_dest_type(node->left_child);
-    }
-    return NULL;
-}
+
 // dst <- src の成分ワード複写。tmp は dst/src と異なるレジスタ
 static void emit_copy_tuple_words(const char* dst, const char* src, int count, const char* tmp) {
     for (int i = 0; i < count; i++) {
@@ -1574,8 +1531,7 @@ static void gen_unary(Node* node) {
                 if (t->kind == ND_LVAR && cg_inline_local(t->offset)) {
                     printf("lea rax, [rbp-%d]\n", cg_inline_local(t->offset)->storage_offset);
                     emit_push("rax");
-                } else if (t->kind == ND_INDEX || cg_gvar_inline(t)
-                        || cg_member_inline(t) || cg_capvar_inline(t)) {
+                } else if (t->kind == ND_INDEX) {
                     gen_addr(t);
                 } else if (t->kind == ND_UNARY && t->op.unop == OP_DEREF) {
                     gen(t->left_child);
@@ -1651,12 +1607,14 @@ static void gen_assign(Node* node) {
     // 箱ポインタの所有移転。成分コピーにすると、未初期化の
     // グローバルタプル（NULL 箱）から読んで落ちるうえ、解放対象
     // が複写側にずれて元の箱が漏れる。素のワード格納に倒す
-    Type* tt = cg_assign_inline_tuple_type(node);
-    if (tt) {
+    Type* tt = node->right_child->type;
+    if (!node->opassign_hoisted && !node->multi_save && cg_tuple_eligible(tt)) {
         Node* lhs = node->left_child;
         InlineLocal* il = lhs->kind == ND_LVAR ? cg_inline_local(lhs->offset) : NULL;
-        bool inline_dest = il || cg_gvar_inline(lhs) || cg_member_inline(lhs)
-            || cg_capvar_inline(lhs) || lhs->kind == ND_INDEX
+        bool inline_dest = il || cg_gvar_inline(lhs)
+            || field_tuple_inline(member_field(lhs))
+            || (lhs->kind == ND_CAPVAR && capture_tuple_inline(cg_cap_for_offset(lhs->offset)))
+            || lhs->kind == ND_INDEX
             || (lhs->kind == ND_UNARY && lhs->op.unop == OP_DEREF);
         gen(node->right_child);
         emit_pop("rdi");
@@ -2457,7 +2415,27 @@ static void emit_leaf_to_reg(Node* arg, char* reg) {
     }
 }
 
-static void gen_call_args(Node* args, int n, int offset) {
+// 最終引数の評価後、通常関数の入口で独立コピーを作る場合だけ
+// 呼び出し側の複写を省く。先行引数のスナップショットは維持する。
+static Node* forward_final_tuple_arg(Node* arg, Function* callee, int index) {
+    if (!callee || callee->klass || callee->is_lambda || index >= callee->nparams
+            || (callee->len == 4 && memcmp(callee->name, "main", 4) == 0)
+            || callee->param_borrow[index] != BORROW_NONE
+            || arg->kind != ND_TCOPY || !arg->temp_offset
+            || !cg_tuple_eligible(arg->type)) {
+        return arg;
+    }
+    Node* source = arg->left_child;
+    Type* param = callee->param_types[index];
+    if (!cg_tuple_eligible(param) || param->count != arg->type->count
+            || source->kind != ND_LVAR || source->move_read || source->gen_clear_off
+            || !cg_inline_local(source->offset)) {
+        return arg;
+    }
+    return source;
+}
+
+static void gen_call_args(Node* args, int n, int offset, Function* callee) {
     if (n == 0) {
         return;
     }
@@ -2477,7 +2455,7 @@ static void gen_call_args(Node* args, int n, int offset) {
         return;
     }
     if (n == 1) {
-        gen_rax(args);
+        gen_rax(forward_final_tuple_arg(args, callee, offset));
         printf("mov %s, rax\n", arg_regs[offset]);
         return;
     }
@@ -2488,7 +2466,7 @@ static void gen_call_args(Node* args, int n, int offset) {
     for (Node* a = args; a != last; a = a->next) {
         gen(a);
     }
-    gen_rax(last);
+    gen_rax(forward_final_tuple_arg(last, callee, offset + n - 1));
     pop_args(n - 1, offset);
     printf("mov %s, rax\n", arg_regs[offset + n - 1]);
 }
@@ -2603,7 +2581,7 @@ static void gen_construct(Node* node) {
         }
         printf("lea rdi, [rbp-%d]\n", node->view_off);
         if (staged) {
-            gen_call_args(node->args, args_cnt, 1);
+            gen_call_args(node->args, args_cnt, 1, NULL);
         } else {
             pop_args(args_cnt, 1);
         }
@@ -2611,7 +2589,7 @@ static void gen_construct(Node* node) {
         // フィールドを先にゼロで埋める。__init__ が代入しない
         // フィールドは 0 のままになる
         for (Field* f = node->klass->fields; f; f = f->next) {
-            int words = layout_field_bytes(f->type) / layout_word_bytes();
+            int words = field_tuple_inline(f) ? f->type->count : 1;
             for (int w = 0; w < words; w++) {
                 printf("mov qword ptr [rdi + %d], 0\n", f->offset + w * layout_word_bytes());
             }
@@ -2627,7 +2605,7 @@ static void gen_construct(Node* node) {
     emit_call(label, NULL, 6, "calloc");
     printf("mov rdi, rax\n");
     if (staged) {
-        gen_call_args(node->args, args_cnt, 1);
+        gen_call_args(node->args, args_cnt, 1, NULL);
     } else {
         pop_args(args_cnt, 1);
     }
@@ -2687,6 +2665,23 @@ static void emit_receive_inline_tuple_return(Node* node, Type* ret) {
     }
 }
 
+static int checked_funcall_arg_count(Node* node) {
+    int args_cnt = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        args_cnt++;
+    }
+    if (args_cnt > 6) {
+        error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
+    }
+    return args_cnt;
+}
+
+// 解決済みの直接呼び出しを出し、戻りレジスタをそのまま残す。
+static void emit_direct_funcall(Node* node, int label, int args_cnt) {
+    gen_call_args(node->args, args_cnt, 0, node->func);
+    emit_call_func(label, node->func);
+}
+
 static void gen_funcall(Node* node) {
     if (node->debug_call && !spell_debug_mode) {
         // submit モードの debug() が式の位置に現れた場合（step 142）。
@@ -2715,29 +2710,23 @@ static void gen_funcall(Node* node) {
         for (Node* a = node->args; a; a = a->next) {
             args_cnt++;
         }
-        gen_call_args(node->args, args_cnt, 0);
+        gen_call_args(node->args, args_cnt, 0, NULL);
         char* rt = builtin_rt_name(node->builtin);
         emit_call(label, NULL, (int)strlen(rt), rt);
         emit_push("rax");
         return;
     }
     int label = new_label();
-    int args_cnt = 0;
-    for (Node* a = node->args; a; a = a->next) {
-        args_cnt++;
-    }
-    if (args_cnt > 6) {
-        error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
-    }
-    gen_call_args(node->args, args_cnt, 0);
+    int args_cnt = checked_funcall_arg_count(node);
     if (node->func) {
         // 型検査で解決済みの関数（step 91）。オーバーロードされていて
         // も、解決先のラベルを出す
-        emit_call_func(label, node->func);
+        emit_direct_funcall(node, label, args_cnt);
         emit_receive_inline_tuple_return(node, node->func->return_type);
     } else {
         // プログラム内の素の関数なら接頭辞つきラベルへ、そうでなければ
         // libc の外部シンボル（getchar 等）としてそのまま呼ぶ（step 78）
+        gen_call_args(node->args, args_cnt, 0, NULL);
         emit_call_mangled(label, NULL, node->len, node->name,
                           is_plain_func_name(node->len, node->name));
         if (node->len == 7 && (!memcmp(node->name, "getchar", 7) || !memcmp(node->name, "putchar", 7))) {
@@ -2775,7 +2764,7 @@ static void gen_lambda(Node* node) {
     }
     int env_bytes = 0;
     for (Capture* c = node->captures; c; c = c->next) {
-        env_bytes += type_layout_at(c->type, LAYOUT_PLACE_CAPTURE).storage_bytes;
+        env_bytes += layout_capture_bytes(c->type);
     }
     if (env_bytes == 0) {
         printf("mov rdi, %d\n", 2 * layout_word_bytes());
@@ -2788,7 +2777,7 @@ static void gen_lambda(Node* node) {
         emit_push("rax");
         return;
     }
-    printf("mov rdi, %d\n", 2 * layout_word_bytes() + env_bytes);
+    printf("mov rdi, %d\n", layout_closure_capture_offset(env_bytes));
     emit_call(new_label(), NULL, 6, "malloc");
     printf("lea rcx, [rip + ");
     print_func_label_fn(node->func);
@@ -2797,24 +2786,14 @@ static void gen_lambda(Node* node) {
     printf("lea rcx, [rax + %d]\n", layout_closure_capture_offset(0));
     printf("mov [rax + %d], rcx\n", layout_word_bytes());
     for (Capture* c = node->captures; c; c = c->next) {
-        if (c->type && type_layout_at(c->type, LAYOUT_PLACE_CAPTURE).inline_active) {
-            if (c->src_is_env) {
-                int sboff = c->src_cap ? c->src_cap->env_byte_offset : c->src_offset;
-                printf("mov rcx, [rbp-%d]\n", current_env_offset);
-                if (sboff != 0) {
-                    printf("add rcx, %d\n", sboff);
-                }
-            } else {
-                emit_mov_reg_from_var("rcx", c->src_offset);
-            }
-            printf("lea rsi, [rax + %d]\n", layout_closure_capture_offset(c->env_byte_offset));
-            emit_copy_tuple_words("rsi", "rcx", c->type->count, "rdx");
-            continue;
-        }
         if (c->src_is_env) {
             int sboff = c->src_cap ? c->src_cap->env_byte_offset : c->src_offset;
             printf("mov rcx, [rbp-%d]\n", current_env_offset);
-            printf("mov rcx, [rcx + %d]\n", sboff);
+            if (capture_tuple_inline(c->src_cap)) {
+                printf("lea rcx, [rcx + %d]\n", sboff);
+            } else {
+                printf("mov rcx, [rcx + %d]\n", sboff);
+            }
         } else {
             emit_mov_reg_from_var("rcx", c->src_offset);
             // rw 引数の捕捉（step 106）: スロットには呼び出し側の
@@ -2827,6 +2806,11 @@ static void gen_lambda(Node* node) {
                     && cg_current_fn->param_borrow[layout_param_index(c->src_offset)] == BORROW_RW) {
                 printf("mov rcx, [rcx]\n");
             }
+        }
+        if (capture_tuple_inline(c)) {
+            printf("lea rsi, [rax + %d]\n", layout_closure_capture_offset(c->env_byte_offset));
+            emit_copy_tuple_words("rsi", "rcx", c->type->count, "rdx");
+            continue;
         }
         if (c->type && c->type->kind == TY_ARRAY) {
             // キャプチャの束縛コピー（step 96）: 配列は値コピーの
@@ -2867,7 +2851,7 @@ static void gen_vcall(Node* node) {
     if (args_cnt > 6) {
         error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
     }
-    gen_call_args(node->args, args_cnt, 0);
+    gen_call_args(node->args, args_cnt, 0, NULL);
     emit_pop("rax");
     printf("mov r11, [rax]\n");
     printf("mov r10, [rax + 8]\n");
@@ -2886,7 +2870,7 @@ static void gen_member(Node* node) {
         return;
     }
     emit_pop("rax");
-    if (cg_member_inline(node)) {
+    if (field_tuple_inline(member_field(node))) {
         if (node->offset != 0) {
             printf("add rax, %d\n", node->offset);
         }
@@ -2897,7 +2881,48 @@ static void gen_member(Node* node) {
     emit_push("rax");
 }
 
+// 各部品は値と種別の2ワードに加え、符号込み10進表記用に3ワード使う。
+// ヘルパは値と種別をデータポインタと長さで上書きする。
+enum { FSTR_PART_BYTES = 40 };
+static int cg_fstr_zero_lit;
+
+static void gen_fstr(Node* node) {
+    int count = node->fstr_parts;
+    Node** parts = malloc(sizeof(*parts) * (size_t)count);
+    Node* chain = node;
+    for (int i = count - 1; i > 0; i--) {
+        parts[i] = chain->args;
+        chain = chain->left_child;
+    }
+    parts[0] = chain;
+
+    int bytes = count * FSTR_PART_BYTES;
+    emit_sub_rsp(bytes);
+    for (int i = 0; i < count; i++) {
+        Node* part = parts[i];
+        int offset = i * FSTR_PART_BYTES;
+        if (part->lit_id > 0) {
+            printf("lea rax, [rip + __spell_lit_%d]\n", part->lit_id);
+        } else {
+            gen_rax(part->left_child);
+        }
+        printf("mov [rsp+%d], rax\n", offset);
+        printf("mov qword ptr [rsp+%d], %d\n", offset + layout_word_bytes(),
+            part->lit_id > 0 ? 0 : -1);
+    }
+    free(parts);
+    printf("mov rdi, rsp\n");
+    printf("mov esi, %d\n", count);
+    emit_call(new_label(), NULL, 15, "__rt_spell_fstr");
+    emit_add_rsp(bytes);
+}
+
 static void gen_mcall(Node* node) {
+    if (node->fstr_parts) {
+        gen_fstr(node);
+        emit_push("rax");
+        return;
+    }
     gen(node->left_child);
     int args_cnt = 0;
     for (Node* arg = node->args; arg; arg = arg->next) {
@@ -2906,7 +2931,7 @@ static void gen_mcall(Node* node) {
     if (args_cnt > 5) {
         error_plain("メソッドに渡せる引数は5個までですが、%d個が指定されています", args_cnt);
     }
-    gen_call_args(node->args, args_cnt, 1);
+    gen_call_args(node->args, args_cnt, 1, NULL);
     emit_pop("rdi");
     emit_call_func(new_label(), node->func);
     emit_receive_inline_tuple_return(node, node->func ? node->func->return_type : NULL);
@@ -3000,7 +3025,7 @@ static void gen_rax_var(Node* node) {
     Capture* cap = cg_cap_for_offset(node->offset);
     int boff = cap ? cap->env_byte_offset : node->offset;
     printf("mov rax, [rbp-%d]\n", current_env_offset);
-    if (cg_capvar_inline(node)) {
+    if (capture_tuple_inline(cap)) {
         if (boff != 0) {
             printf("add rax, %d\n", boff);
         }
@@ -3341,19 +3366,7 @@ static void gen_rax_tuple(Node* node) {
     for (Node* e = node->args; e; e = e->next, i++) {
         gen_rax(e);
         printf("mov rcx, [rsp]\n");
-        if (node->type && node->type->kind == TY_TUPLE && i < node->type->count
-                && cg_tuple_eligible(node->type->elems[i])) {
-            int poff = layout_tuple_inline_payload_offset(node->type, i);
-            printf("lea rsi, [rcx + %d]\n", poff);
-            emit_copy_tuple_words("rsi", "rax", node->type->elems[i]->count, "rdx");
-            printf("mov [rcx + %d], rsi\n", layout_tuple_component_offset(node->type, i));
-            if (cg_owned_box(e)) {
-                printf("mov rdi, rax\n");
-                emit_call(new_label(), NULL, 4, "free");
-            }
-        } else {
-            printf("mov [rcx + %d], rax\n", layout_tuple_component_offset(node->type, i));
-        }
+        printf("mov [rcx + %d], rax\n", layout_tuple_component_offset(node->type, i));
     }
     emit_pop("rax");
 }
@@ -3461,28 +3474,7 @@ static void gen_rax_minmax(Node* node) {
 
 static void gen_rax_assign(Node* node) {
     Node* left = node->left_child;
-    Type* tt = cg_assign_inline_tuple_type(node);
-    if (tt) {
-        InlineLocal* il = left->kind == ND_LVAR ? cg_inline_local(left->offset) : NULL;
-        if (il || cg_gvar_inline(left)) {
-            gen_rax(node->right_child);
-            printf("mov rdi, rax\n");
-            if (il) {
-                printf("lea rax, [rbp-%d]\n", il->storage_offset);
-                printf("mov [rbp-%d], rax\n", left->offset);
-            } else {
-                printf("lea rax, ");
-                print_global_ref(left->len, left->name);
-                printf("\n");
-            }
-            emit_copy_tuple_words("rax", "rdi", tt->count, "rcx");
-            if (cg_owned_box(node->right_child)) {
-                emit_push("rax");
-                emit_call(new_label(), NULL, 4, "free");
-                emit_pop("rax");
-            }
-            return;
-        }
+    if (node->right_child->type && cg_tuple_eligible(node->right_child->type)) {
         gen_assign(node);
         emit_pop("rax");
         return;
@@ -3570,6 +3562,16 @@ static void gen_rax_assign(Node* node) {
     emit_pop("rax");
 }
 
+// 同じ個数の成分ワードを同じレジスタで返す ABI の直接呼び出し。
+static bool can_forward_tuple_return(Node* call, Type* fn_ret) {
+    if (!call || call->kind != ND_FUNCALL || !call->func || call->debug_call
+            || !call->temp_offset || !cg_tuple_eligible(fn_ret) || cg_owned_box(call)) {
+        return false;
+    }
+    Type* ret = cg_call_ret_type(call);
+    return cg_tuple_eligible(ret) && ret->count == fn_ret->count;
+}
+
 static void gen_rax_return(Node* node) {
     // エピローグを出すと stack_depth は戻り経路の値（1）になるが、
     // 生成はこの後も続く（else 節や、条件付き return の後に続く文）。
@@ -3577,6 +3579,14 @@ static void gen_rax_return(Node* node) {
     // 暗黙エピローグ（codegen 末尾）は次関数で再シードされるため
     // 対象外
     int saved_depth = stack_depth;
+    Type* fn_ret = cg_current_fn ? cg_current_fn->return_type : NULL;
+    bool need_drops = cg_scopes || (cg_current_fn && cg_current_fn->drop_vars);
+    Node* value = node->left_child;
+    if (!need_drops && !node->ret_move_offset && can_forward_tuple_return(value, fn_ret)) {
+        int label = new_label();
+        emit_direct_funcall(value, label, checked_funcall_arg_count(value));
+        goto epilogue;
+    }
     // 値なし return（step 136）は値を評価しない（rax はそのまま。
     // void 関数の呼び出し側は rax を読まない）
     if (node->left_child) {
@@ -3587,7 +3597,6 @@ static void gen_rax_return(Node* node) {
         // ようスロットを空にしておく（step 101）
         emit_zero_var(node->ret_move_offset);
     }
-    Type* fn_ret = cg_current_fn ? cg_current_fn->return_type : NULL;
     if (node->left_child && cg_tuple_eligible(fn_ret)) {
         // step 173: インライン対象タプルは rax, rdx, rcx, r8 の複数
         // レジスタで直接返す。終了時ドロップや一時箱解放がある場合は
@@ -3596,7 +3605,6 @@ static void gen_rax_return(Node* node) {
         static const char* ret_regs[4] = { "rax", "rdx", "rcx", "r8" };
         int cnt = fn_ret->count;
         bool need_free = cg_owned_box(node->left_child);
-        bool need_drops = cg_scopes || (cg_current_fn && cg_current_fn->drop_vars);
         if (need_free || need_drops) {
             for (int i = cnt - 1; i >= 0; i--) {
                 printf("mov rcx, [rax + %d]\n", i * layout_word_bytes());
@@ -3620,14 +3628,7 @@ static void gen_rax_return(Node* node) {
                 printf("mov %s, [rax + %d]\n", ret_regs[i], i * layout_word_bytes());
             }
         }
-        emit_restore_regs();
-        emit_mov_rsp_rbp();
-        emit_pop("rbp");
-        printf("ret\n");
-        stack_depth = saved_depth;
-        return;
-    }
-    if (cg_scopes || (cg_current_fn && cg_current_fn->drop_vars)) {
+    } else if (need_drops) {
         // 終了時ドロップ（step 101）とブロック終了ドロップ
         // （step 102）: 戻り値を退避してから、有効なスコープの
         // 変数を内側から順に解放し、関数のドロップ対象スロットを
@@ -3639,6 +3640,7 @@ static void gen_rax_return(Node* node) {
         }
         emit_pop("rax");
     }
+epilogue:
     emit_restore_regs();
     emit_mov_rsp_rbp();
     emit_pop("rbp");
@@ -3791,7 +3793,7 @@ static void emit_binop_operand(BinOp op, char* operand) {
 // false を返し、従来の一般形に落とす
 static bool binop_member_operand_ok(Node* right) {
     if (right->func || right->move_read || right->gen_clear_off
-            || cg_member_inline(right)) {
+            || field_tuple_inline(member_field(right))) {
         return false;
     }
     Node* base = right->left_child;
@@ -5146,7 +5148,7 @@ static void emit_rt_free_inst(Class* klass) {
             emit_free_value_call(f->type, copy_depth(f->type));
         }
         if (f->type && f->type->kind == TY_TUPLE
-                && !type_layout_at(f->type, LAYOUT_PLACE_FIELD).inline_active) {
+                && !field_tuple_inline(f)) {
             // タプル型フィールド（step 157）はタプル用ヘルパで解放
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_free_tuple_call(f->type);
@@ -5197,12 +5199,6 @@ static void emit_rt_copy_tuple(Type* t, int id) {
             printf("mov rdi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
             emit_copy_array_typed_call(et);
             printf("mov [r12 + %d], rax\n", layout_tuple_component_offset(t, i));
-        } else if (et->kind == TY_TUPLE && cg_tuple_eligible(et)) {
-            int poff = layout_tuple_inline_payload_offset(t, i);
-            printf("mov rsi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
-            printf("lea rdi, [r12 + %d]\n", poff);
-            emit_copy_tuple_words("rdi", "rsi", et->count, "rax");
-            printf("mov [r12 + %d], rdi\n", layout_tuple_component_offset(t, i));
         } else if (et->kind == TY_TUPLE) {
             printf("mov rdi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
             emit_copy_tuple_call(et, TUPLE_ALLOC_NESTED_COPY);
@@ -5240,7 +5236,7 @@ static void emit_rt_free_tuple(Type* t, int id) {
         if (et->kind == TY_ARRAY) {
             printf("mov rdi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
             emit_free_value_call(et, copy_depth(et));
-        } else if (et->kind == TY_TUPLE && !cg_tuple_eligible(et)) {
+        } else if (et->kind == TY_TUPLE) {
             printf("mov rdi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
             emit_free_tuple_call(et);
         }
@@ -5752,6 +5748,88 @@ static void emit_runtime_helpers(int used) {
     }
 }
 
+// 純粋な補間式の評価後に、各 int をスタック上で一度だけ桁取りする。
+// リテラルと int.__str__ が 0 に返す共有 str は実行時の内容を読む。
+// 合計長が決まったら、最終 str が所有する配列へ各部品をまとめて写す。
+static void emit_rt_fstr(void) {
+    int saved_depth = stack_depth;
+    stack_depth = 1;
+    printf("__rt_spell_fstr:\n");
+    emit_push("rbx");
+    emit_push("r12");
+    emit_push("r13");
+    emit_push("r14");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, rdi\n");
+    printf("imul rsi, %d\n", FSTR_PART_BYTES);
+    printf("lea r13, [rdi+rsi]\n");
+    printf("xor r14d, r14d\n");
+    printf(".Lrt_fstr_measure:\n");
+    printf("mov rax, [r12]\n");
+    printf("cmp qword ptr [r12+8], 0\n");
+    printf("je .Lrt_fstr_literal\n");
+    printf("mov r8, rax\n");
+    printf("test rax, rax\n");
+    printf("jne .Lrt_fstr_integer\n");
+    printf("lea rax, [rip + __spell_lit_%d]\n", cg_fstr_zero_lit);
+    printf(".Lrt_fstr_literal:\n");
+    printf("mov rdi, [rax]\n");
+    printf("mov rcx, [rdi-8]\n");
+    printf("jmp .Lrt_fstr_part\n");
+    printf(".Lrt_fstr_integer:\n");
+    printf("lea rdi, [r12+%d]\n", FSTR_PART_BYTES);
+    printf("jns .Lrt_fstr_digits\n");
+    // MIN_INT も符号なしの絶対値として扱える。
+    printf("neg rax\n");
+    printf(".Lrt_fstr_digits:\n");
+    printf("mov esi, 10\n");
+    printf(".Lrt_fstr_digit:\n");
+    printf("xor edx, edx\n");
+    printf("div rsi\n");
+    printf("add dl, 48\n");
+    printf("dec rdi\n");
+    printf("mov [rdi], dl\n");
+    printf("test rax, rax\n");
+    printf("jne .Lrt_fstr_digit\n");
+    printf("test r8, r8\n");
+    printf("jns .Lrt_fstr_digit_len\n");
+    printf("dec rdi\n");
+    printf("mov byte ptr [rdi], 45\n");
+    printf(".Lrt_fstr_digit_len:\n");
+    printf("lea rcx, [r12+%d]\n", FSTR_PART_BYTES);
+    printf("sub rcx, rdi\n");
+    printf(".Lrt_fstr_part:\n");
+    printf("mov [r12], rdi\n");
+    printf("mov [r12+8], rcx\n");
+    printf("add r14, rcx\n");
+    printf("add r12, %d\n", FSTR_PART_BYTES);
+    printf("cmp r12, r13\n");
+    printf("jb .Lrt_fstr_measure\n");
+
+    int header = layout_array_header_bytes();
+    printf("lea rdi, [r14+%d]\n", header);
+    emit_call(new_label(), NULL, 6, "malloc");
+    emit_array_header_init("rax", "r14", "r14");
+    printf("lea r12, [rax+%d]\n", header);
+    printf("mov rdi, r12\n");
+    printf(".Lrt_fstr_copy:\n");
+    printf("mov rsi, [rbx]\n");
+    printf("mov rcx, [rbx+8]\n");
+    printf("rep movsb\n");
+    printf("add rbx, %d\n", FSTR_PART_BYTES);
+    printf("cmp rbx, r13\n");
+    printf("jb .Lrt_fstr_copy\n");
+    printf("mov edi, %d\n", layout_word_bytes());
+    emit_call(new_label(), NULL, 6, "malloc");
+    printf("mov [rax], r12\n");
+    emit_pop("r14");
+    emit_pop("r13");
+    emit_pop("r12");
+    emit_pop("rbx");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
 // ---- 到達可能性（step 63） ----
 //
 // 出力する関数を、入口（main と __spell_init）から実際に辿れるものだけに
@@ -5788,6 +5866,14 @@ static void mark_function(Function* fn);
 
 static void walk_reachable(Node* node) {
     for (Node* n = node; n; n = n->next) {
+        if (n->kind == ND_MCALL && n->fstr_parts) {
+            // 対象の式は呼び出しを含まない。合成した __add__ と
+            // __str__ の参照はアセンブリには出ない。
+            if (!cg_fstr_zero_lit) {
+                cg_fstr_zero_lit = register_str_lit("0", 1);
+            }
+            continue;
+        }
         if (n->kind == ND_NEWARRAY && n->left_child && n->left_child->type
                 && n->left_child->type->kind == TY_ARRAY) {
             // 配列型の fill の [fill; n] は構造複製のヘルパが要る
@@ -5897,6 +5983,7 @@ static void mark_function(Function* fn) {
 
 static void mark_reachable(Function* prog) {
     cg_functions = prog;
+    cg_fstr_zero_lit = 0;
     cg_used_builtins = 0;
     cg_used_copy_array = 0;
     cg_used_rangesum = 0;
@@ -6726,10 +6813,8 @@ void codegen(Function* prog) {
             probe.name = var->name;
             probe.len = var->len;
             Type* gt = find_global_type(&probe);
-            int gbytes = type_layout_at(gt, LAYOUT_PLACE_GLOBAL).storage_bytes;
-            if (gbytes < layout_word_bytes()) {
-                gbytes = layout_word_bytes();
-            }
+            int gbytes = global_tuple_inline(&probe)
+                ? gt->count * layout_word_bytes() : layout_word_bytes();
             print_global_label(var->len, var->name);
             printf(":\n");
             printf(".zero %d\n", gbytes);
@@ -6974,12 +7059,15 @@ void codegen(Function* prog) {
     for (FreeInstClass* f = cg_free_inst_classes; f; f = f->next) {
         for (Field* fld = f->klass->fields; fld; fld = fld->next) {
             if (fld->type && fld->type->kind == TY_TUPLE
-                    && !type_layout_at(fld->type, LAYOUT_PLACE_FIELD).inline_active) {
+                    && !field_tuple_inline(fld)) {
                 tuple_helper_id(fld->type);
             }
         }
     }
     emit_runtime_helpers(cg_used_builtins);
+    if (cg_fstr_zero_lit) {
+        emit_rt_fstr();
+    }
     // タプルのコピーヘルパ（step 157）: copy_array を使うことが
     // あるため、その使用判定より前に出す
     emit_rt_tuple_copy_helpers();

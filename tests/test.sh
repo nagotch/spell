@@ -2981,6 +2981,78 @@ one_io_test $'def show_nested(p) {\n    q: (int, int) = p[0];\n    s: str = p[1]
 one_leak_test $'def rec_local(n: int) {\n    if (n > 0) {\n        x = rec_local(n - 1);\n        return x;\n    }\n    return (7, 8);\n}\ndef rec_temp(n: int) {\n    if (n > 0) {\n        return (rec_temp(n - 1)[0] + 1, 8);\n    }\n    return (7, 8);\n}\ndef mut_a(n: int) {\n    if (n > 0) {\n        x = mut_b(n - 1);\n        return x;\n    }\n    return (7, 8);\n}\ndef mut_b(n: int) {\n    y = mut_a(n);\n    return y;\n}\ndef main() {\n    s = 0;\n    for i in 0..100000 {\n        r1 = rec_local(8);\n        r2 = rec_temp(4);\n        r3 = mut_a(6);\n        s = s + r1[0] + r1[1] + r2[0] + r3[0];\n    }\n    print(s);\n    return 0;\n}\n' "3300000" 65536
 one_leak_test $'def f(x: int) -> (int, int) { return g(x); }\ndef g(x: int) { return h(x); }\ndef h(x: int) { return (x, x + 1); }\ndef main() {\n    s = 0;\n    for i in 0..1000000 {\n        r = f(i);\n        s = s + r[0];\n    }\n    print(s);\n    return 0;\n}\n' "499999500000" 65536
 
+# step 175: ArrayIter のスナップショット、書き戻し、解放
+one_io_test "def main() { a = [[7], [8]]; it = a.__iter__(); a[0][0] = 9; print(it.__next__()[0]); it.__set_current__([11]); print(it.arr[0][0], a[0][0], it.__next__()[0]); }" "" "7\n11 9 8\n"
+one_io_test "def make_iter() -> ArrayIter<int> { return ArrayIter([7, 8]); } def main() { it = make_iter(); print(it.__next__(), it.__next__(), it.__has_next__()); }" "" "7 8 false\n"
+if [ "$BACKEND" = "asm" ]; then
+    one_leak_test "def main() { a = [7; 100000]; s = 0; for i in 2000 { it = a.__iter__(); s += it.__next__(); it.__set_current__(9); } print(s); return 0; }" "14000" 65536
+fi
+# step 177: 桁境界、最小・最大 int、並び順、バイト列、結果の独立性
+one_io_test $'def main() {\n    lo = -9223372036854775807 - 1;\n    hi = 9223372036854775807;\n    a = f"{{{lo}}} % {hi}";\n    print(a);\n    b = f"{0}{9}{10}{-99}:{100}:{-1000}";\n    print(b);\n    a[0] = "X";\n    print(a, f"{{{lo}}} % {hi}");\n    return 0;\n}\n' "" "{-9223372036854775808} % 9223372036854775807\n0910-99:100:-1000\nX-9223372036854775808} % 9223372036854775807 {-9223372036854775808} % 9223372036854775807\n"
+one_io_test $'def main() { s = f"{1}\\0\\xff{2}"; print(s.len, s[1] == "\\0", s[2] == "\\xff", s[3]); return 0; }\n' "" "4 true true 2\n"
+# step 177: 共有リテラルとゼロ表記の実行時の内容、および副作用付き補間の連結時点
+one_io_test $'shared = "A";\ncalls = 0;\nclass Text {\n    def __str__(self) -> str { calls = calls * 10 + 1; return shared; }\n}\ndef change() -> int {\n    calls = calls * 10 + 2;\n    shared.__setitem__(0, "Z");\n    return 9;\n}\ndef main() {\n    t = Text();\n    print(f"{t}{1}{change()}{shared}", calls);\n    zero = (0).__str__();\n    zero.__setitem__(0, "Q");\n    print(f"A{0}{-12}");\n    return 0;\n}\n' "" "A19Z 12\nZQ-12\n"
+one_nasm_test $'def main() {\n    i = 42;\n    print(f"{i} {-i}");\n    return 0;\n}\n'
+# step 178: 先行引数の値の保存、引数再代入の独立性、終了時ドロップ付き戻り
+one_io_test $'def take(p: (int, int), x: int) -> (int, int) { return (p[0], x); }\ndef adjust(x: int, p: (int, int, int, int)) -> (int, int, int, int) {\n    p = (p[0] + x, p[1], p[2], p[3]);\n    return p;\n}\ndef relay(p: (int, int, int, int)) -> (int, int, int, int) { return adjust(10, p); }\ndef relay_drop(p: (int, int, int, int)) -> (int, int, int, int) {\n    a = [2, 3];\n    return adjust(a.sum(), p);\n}\ndef main() {\n    p = (1, 2);\n    r = take(p, (p = (7, 8))[0]);\n    q = (1, 2, 3, 4);\n    print(r, p);\n    print(relay(q), relay_drop(q), q);\n    return 0;\n}\n' "" "(1, 7) (7, 8)\n(11, 2, 3, 4) (6, 2, 3, 4) (1, 2, 3, 4)\n"
+
+# ラッパーの入口コピー1回と、呼び出し後の戻りレジスタ直返しを確認する
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > forward178.sp
+def add(p: (int, int)) -> (int, int) { return (p[0] + 1, p[1] + 2); }
+def relay(p: (int, int)) -> (int, int) { return add(p); }
+def main() { print(relay((1, 2))); }
+SPEOF
+    if ! "$SPELL" -S -o forward178 forward178.sp || ! awk '
+        /^spell_f_relay:$/ { relay = 1 }
+        relay && /mov .*\[rsi \+ [08]\]/ { copied++ }
+        relay && /lea rcx, \[rbp-/ { extra_copy = 1 }
+        relay && /call spell_f_add$/ { called = 1; next }
+        called && /mov.*\[rbp-/ { spilled = 1 }
+        relay && /^ +ret$/ { found = called; exit }
+        END { exit !(found && copied == 2 && !extra_copy && !spilled) }
+    ' forward178.s; then
+        echo "step 178: tuple forwarding assembly test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f forward178.sp forward178.s
+fi
+
+# step 174: グローバルの同時代入・引数評価順、箱が必要なアドレス取得、推移的捕捉
+one_io_test $'class Box<T> {\n    head: int;\n    value: T;\n    tail: int;\n    def __init__(self, v: T) { self.head = 10; self.value = v; self.tail = 20; }\n    def set(self, v: T) { self.value = v; }\n    def get(self) -> T { return self.value; }\n}\ndef make(p: (int, int), i: int) -> fn() -> fn() -> int {\n    return () => () => p[0] + i;\n}\ndef take(p: (int, int), n: int) -> (int, int) { return (p[0], n); }\ng = (1, 2)\nh = (3, 4)\ng, h = h, g\nprint(g, h)\nprint(take(g, (g = (5, 6))[0]))\nb = Box((1, 2, 3, 4))\nold = b.get()\nb.set((5, 6, 7, 8))\nprint(b.head, old, b.get(), b.tail)\nf = make((40, 99), 2)\nprint(f()())\n' "" "(3, 4) (1, 2)\n(3, 5)\n10 (1, 2, 3, 4) (5, 6, 7, 8) 20\n42\n"
+one_io_test $'def forward() -> int { return later[0]; }\nclass B {\n    head: int;\n    value: (int, int);\n    tail: int;\n    def __init__(self) { self.head = 10; self.value = (1, 2); self.tail = 20; }\n}\ndef capture() -> int:\n    t = (4, 5)\n    f = () -> int =>:\n        ptr = &t\n        t = (6, 7)\n        return (*ptr)[0] * 10 + t[0]\n    return f()\nlater = (41, 42)\ng = (1, 2)\np = &g\ng = (3, 4)\nb = B()\nq = &b.value\nb.value = (3, 4)\nprint(forward(), (*p)[0], g[0], (*q)[0], b.value[0], capture())\n' "" "41 1 3 1 3 46\n"
+
+# step 174: トップレベルの SegTree 合成とタプル捕捉の確保カウンタ
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > tcnt174.sp
+def compose(f: (int, int), g: (int, int)) -> (int, int) {
+    return (g[0] * f[0], g[0] * f[1] + g[1]);
+}
+def make_pair(p: (int, int)) -> fn() -> (int, int) {
+    return () => p;
+}
+seg = SegTree([(2, 1), (3, 4)], (1, 0), compose)
+for i in 10 {
+    seg.set(0, (i, i + 1));
+    f = seg.prod(0, 2);
+}
+get = make_pair(f)
+print(get())
+SPEOF
+    if ! SPELL_COUNT_TUPLE_ALLOCS=1 "$SPELL" -S -o tcnt174 tcnt174.sp ||
+            ! cc -o tcnt174 tcnt174.s funcs.o ||
+            ! out=$(./tcnt174 2> tcnt174.err) ||
+            [ "$out" != "(27, 34)" ] ||
+            ! grep -qx 'spell tuple allocs: boxed_store=0' tcnt174.err ||
+            ! grep -qx 'spell tuple allocs: capture_copy=0' tcnt174.err; then
+        echo "step 174: tuple allocation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f tcnt174.sp tcnt174.s tcnt174 tcnt174.err
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

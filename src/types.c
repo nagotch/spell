@@ -90,9 +90,9 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
                     && (place == LAYOUT_PLACE_LOCAL
                         || place == LAYOUT_PLACE_ARRAY_ELEM
                         || place == LAYOUT_PLACE_BOUNDARY
-                        || place == LAYOUT_PLACE_GLOBAL
-                        || place == LAYOUT_PLACE_FIELD
-                        || place == LAYOUT_PLACE_CAPTURE)) {
+                        || (!spell_emit_c && (place == LAYOUT_PLACE_GLOBAL
+                            || place == LAYOUT_PLACE_FIELD
+                            || place == LAYOUT_PLACE_CAPTURE)))) {
                 layout.inline_active = true;
                 layout.storage_bytes = type->count * layout_word_bytes();
                 layout.array_elem_stride_bytes = layout.storage_bytes;
@@ -188,6 +188,11 @@ int layout_closure_size(int ncaptures) {
     return 2 * layout_word_bytes() + ncaptures * layout_word_bytes();
 }
 
+int layout_capture_bytes(Type* type) {
+    TypeLayout layout = type_layout_at(type, LAYOUT_PLACE_CAPTURE);
+    return layout.inline_active ? layout.storage_bytes : layout_word_bytes();
+}
+
 int layout_closure_capture_offset(int env_offset) {
     return 2 * layout_word_bytes() + env_offset;
 }
@@ -231,31 +236,7 @@ int layout_tuple_record_bytes(Type* tuple_type) {
     if (!tuple_type || tuple_type->kind != TY_TUPLE) {
         return layout_word_bytes();
     }
-    int bytes = tuple_type->count * layout_word_bytes();
-    // step 174: 非インラインな外側タプルの成分にインライン対象タプルが
-    // ある場合、成分スロット群の後ろへインライン領域を同梱し、スロット i
-    // にはその先頭アドレスを入れて 1 回の確保へまとめる（TY_UNKNOWN 越しの
-    // 1 ワード添字読みとの互換性を保つため）
-    if (!type_inline_eligible(tuple_type)) {
-        for (int i = 0; i < tuple_type->count; i++) {
-            Type* et = tuple_type->elems[i];
-            if (type_inline_eligible(et)) {
-                bytes += et->count * layout_word_bytes();
-            }
-        }
-    }
-    return bytes;
-}
-
-int layout_tuple_inline_payload_offset(Type* tuple_type, int index) {
-    int off = tuple_type->count * layout_word_bytes();
-    for (int i = 0; i < index && i < tuple_type->count; i++) {
-        Type* et = tuple_type->elems[i];
-        if (type_inline_eligible(et)) {
-            off += et->count * layout_word_bytes();
-        }
-    }
-    return off;
+    return tuple_type->count * layout_word_bytes();
 }
 
 int layout_tuple_component_offset(Type* tuple_type, int index) {
@@ -701,4 +682,48 @@ Type* adopt_type(Type* anno, Type* rhs) {
         return tuple_type(elems, anno->count);
     }
     return rhs;
+}
+
+// アドレスが外へ渡る格納先は付け替え前の箱を参照できるようにする。
+LVar* find_global_slot(const Node* node) {
+    if (!node->name) {
+        return NULL;
+    }
+    for (LVar* var = globals; var; var = var->next) {
+        if (var->len == node->len && !memcmp(var->name, node->name, var->len)) {
+            return var;
+        }
+    }
+    return NULL;
+}
+
+bool global_tuple_inline(Node* node) {
+    if (!type_layout_at(find_global_type(node), LAYOUT_PLACE_GLOBAL).inline_active) {
+        return false;
+    }
+    LVar* var = find_global_slot(node);
+    return var && !var->keep_tuple_box;
+}
+
+Field* member_field(const Node* node) {
+    if (node->kind != ND_MEMBER || node->func || !node->klass) {
+        return NULL;
+    }
+    for (Field* f = node->klass->fields; f; f = f->next) {
+        if (f->offset == node->offset && f->len == node->len
+                && !memcmp(f->name, node->name, f->len)) {
+            return f;
+        }
+    }
+    return NULL;
+}
+
+bool field_tuple_inline(const Field* field) {
+    return field && !field->keep_tuple_box
+        && type_layout_at(field->type, LAYOUT_PLACE_FIELD).inline_active;
+}
+
+bool capture_tuple_inline(const Capture* capture) {
+    return capture && !capture->keep_tuple_box
+        && type_layout_at(capture->type, LAYOUT_PLACE_CAPTURE).inline_active;
 }
