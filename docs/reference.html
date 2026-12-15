@@ -1494,11 +1494,11 @@ a</pre>
 <p>
   Queue としても Stack としても使える両端キューです。構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、
   型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code> の各形で書けます。
-  引数なしの場合、バッファの埋め草は要素型の既定値（<code>int</code> は 0、<code>bool</code> は偽、<code>str</code> は空文字列、<code>Pos2</code> / <code>Pos3</code> は原点）で補われます。
-  要素型がクラス・配列・関数型の場合は自動で補えないため、ファクトリを渡してください。
-  また、型を引数として渡す <code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の形もあり、要素型とゼロ値ファクトリが自動で決まります。
-  これは「要素型の指定＋ゼロ値ファクトリの自動生成」で、ゼロ値は再帰的に合成されます（<code>int</code> は 0、<code>[T]</code> は新しい空配列、ユーザークラスは <code>__init__</code> の引数をすべてゼロで埋めた構築）。
-  関数型などゼロ値を自動で作れない要素型の場合は、ファクトリを渡すよう促すエラーになります。
+  ファクトリを省略すると、バッファの埋め草には要素型のゼロ値を使います。
+  <code>int</code> / <code>inf</code> は 0、<code>bool</code> は偽、<code>str</code> は空文字列、<code>Pos2</code> / <code>Pos3</code> は原点、配列は新しい空配列です。
+  タプルは各要素のゼロ値から作り、クラスはコンストラクタの引数をゼロ値で補って構築します。
+  型を引数として渡す <code>q = Deque([int])</code> でも、同じ規則でファクトリを補います。
+  関数型など、要素型のゼロ値を合成できない場合はファクトリを明示してください。
   出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、
   公開メソッドはその薄いラッパーです。矢印演算子（§02）でも出し入れできます。
   空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは誤りで、結果は不定です（検査はしません）。
@@ -1514,6 +1514,18 @@ a</pre>
   <tr><td><code>__iter__</code></td><td>開始時点のスナップショットへの反復（先頭から末尾）</td></tr>
   <tr><td><code>__bool__</code></td><td>空でなければ真（条件での判定）</td></tr>
 </table>
+
+<figure class="code">
+  <figcaption>例 — 配列の Deque をファクトリなしで作る</figcaption>
+<pre>q = Deque&lt;[int]&gt;()
+q.push_back([42])
+print(q.pop_front())</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>42</pre>
+</figure>
 
 <figure class="code">
   <figcaption>例 — キューとして使う</figcaption>

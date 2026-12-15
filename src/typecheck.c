@@ -4477,7 +4477,7 @@ static bool is_deque(Class* klass) {
 }
 
 // 要素型の既定値を返す prelude 関数の参照ノードを作る。自動で作れるのは
-// int / bool / str / Pos2 / Pos3 だけで、それ以外は NULL を返す。
+// int / inf / bool / str / Pos2 / Pos3 だけで、それ以外は NULL を返す。
 // 利用者が手で書いた `Deque(zero_int)` の引数と全く同じ形のノードにする
 static Node* make_zero_factory(Node* node, Type* elem) {
     const char* name = NULL;
@@ -4772,46 +4772,30 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
     node->klass = klass;
     Function* init = find_callable(klass, "__init__", 8);
     node->func = init;
-    // 型を引数に渡す構築（step 77）: `Deque(int)` のように要素型だけが
-    // 指定された場合は、その型のゼロ値ファクトリを合成して引数へ
-    // 差し込む。ゼロ化できない要素型は、ファクトリを渡すよう促す
-    // エラーにする。合成した引数は、この後の通常の引数照合にかける
-    if (node->ctor_type_arg && nargs == 0 && init && init->nparams == 2 && klass->targ_count == 1 && is_deque(klass)) {
+    // 引数なしの Deque と型渡しの Deque(T) は、要素型のゼロ値で
+    // ファクトリを補う。合成した引数も通常の引数照合にかける
+    if (nargs == 0 && init && init->nparams == 2 && klass->targ_count == 1 && is_deque(klass)) {
         Type* elem = klass->targs[0];
         Node* factory = make_zero_value_factory(node, elem);
         if (!factory) {
-            error_node(node, "要素型`%s`のゼロ値は自動で作れないため、ファクトリを渡してください", type_text(elem));
+            if (node->ctor_type_arg) {
+                error_node(node, "要素型`%s`のゼロ値は自動で作れないため、ファクトリを渡してください", type_text(elem));
+            } else if (elem->kind == TY_CLASS) {
+                error_node(node, "要素型がクラスの場合はファクトリを渡してください");
+            } else {
+                error_node(node, "要素型`%s`の既定値は自動で作れないため、ファクトリを渡してください", type_text(elem));
+            }
             return &ty_unknown;
         }
         if (factory->kind == ND_FUNCREF) {
             arg_types[0] = check_funcref(factory, NULL);
         } else {
+            Type* saved_expected = expected_type;
             expected_type = func_type(NULL, 0, elem);
             arg_types[0] = check_node(factory);
-            expected_type = NULL;
+            expected_type = saved_expected;
         }
         node->args = factory;
-        nargs = 1;
-    }
-    // Deque の引数なし構築（step 76）: 埋め草のファクトリを要素型の
-    // 既定値で補う。要素型が int / bool / str 以外（クラス・配列・関数型）
-    // の既定値は自動で作れないため、ファクトリを渡すよう促すエラーに
-    // する。補った引数は、この後の通常の引数照合にそのままかける
-    if (nargs == 0 && init && init->nparams == 2 && klass->targ_count == 1 && is_deque(klass)) {
-        Type* elem = klass->targs[0];
-        Node* fref = make_zero_factory(node, elem);
-        if (!fref) {
-            if (elem->kind == TY_CLASS) {
-                error_node(node, "要素型がクラスの場合はファクトリを渡してください");
-            } else {
-                error_node(node, "要素型`%s`の既定値は自動で作れないため、ファクトリを渡してください", type_text(elem));
-            }
-            // 補えないまま個数照合へ進むと二重の診断になるため、
-            // キャプチャ有効時（error_node から戻る場合）は打ち切る
-            return &ty_unknown;
-        }
-        arg_types[0] = check_funcref(fref, NULL);
-        node->args = fref;
         nargs = 1;
     }
     // __init__ がオーバーロードされている場合は、最終的な引数（合成
