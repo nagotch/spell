@@ -587,6 +587,9 @@ struct Node {
     // ラッパの str(...) 呼び出し（ND_FUNCALL）へ写される。
     // codegen は ID から静的な共有インスタンスを参照する
     int lit_id;
+    // ND_MCALL: 純粋な int 式とリテラルだけからなる f-string の部品数。
+    // アセンブリ生成で連結をまとめる。0 なら通常のメソッド呼び出し。
+    int fstr_parts;
     // ND_FOR のときだけ使う（step 98）: 借用モードの添え字スロットの
     // オフセット。parse の make_for_iter が反復子スロット（offset）と
     // 並べて確保する。借用モードにならない for では使われない

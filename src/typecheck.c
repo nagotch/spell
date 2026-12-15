@@ -12913,6 +12913,27 @@ static Type* check_input(Node* node) {
     return check_funcall(node, NULL);
 }
 
+// 後から共有リテラルを読んでも値が変わらない、呼び出しや書き込みを
+// 含まない int 式。単項マイナスは 0 からの減算として表される。
+static bool fstr_pure_int(Node* part) {
+    if (!part->type || part->type->kind != TY_INT) {
+        return false;
+    }
+    switch (part->kind) {
+        case ND_NUM:
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+            return true;
+        case ND_BINOP:
+            return (part->op.binop == OP_ADD || part->op.binop == OP_SUB
+                    || part->op.binop == OP_MUL)
+                && fstr_pure_int(part->left_child) && fstr_pure_int(part->right_child);
+        default:
+            return false;
+    }
+}
+
 // f-string（step 93）: 各部品を検査し、str でない部品は print と
 // 同じ検証で `__str__` 変換に包む。全体を str の `__add__` の連鎖へ
 // 書き換えて str 型を返す
@@ -12920,15 +12941,21 @@ static Type* check_fstr(Node* node) {
     Class* str_class = find_class("str", 3);
     Type* str_ty = str_class ? str_class->type : &ty_unknown;
     Node* acc = NULL;
+    int parts = 0;
+    bool can_fuse = node->tok && node->tok->kind == TK_FSTR;
+    bool has_int = false;
     for (Node* part = node->args; part;) {
         Node* next = part->next;
         part->next = NULL;
         Type* pt = check_node(part);
+        parts++;
         Node* conv = part;
         if (pt->kind == TY_TUPLE) {
+            can_fuse = false;
             // タプル（step 157）はネイティブに文字列化する
             conv = tuple_str_expr(part, pt, part->tok);
         } else if (pt->kind == TY_INF) {
+            can_fuse = false;
             // inf 型の値は prelude の __inf_str で文字列化する
             conv = make_inf_str_call(part);
             conv->tok = part->tok;
@@ -12949,6 +12976,13 @@ static Type* check_fstr(Node* node) {
             }
             conv = make_mcall(part, klass, method, "__str__", 7);
             conv->tok = part->tok;
+            if (method->from_prelude && fstr_pure_int(part)) {
+                has_int = true;
+            } else {
+                can_fuse = false;
+            }
+        } else if (part->lit_id <= 0) {
+            can_fuse = false;
         }
         if (!acc) {
             acc = conv;
@@ -12958,6 +12992,7 @@ static Type* check_fstr(Node* node) {
                 error_node(node, "クラス`str`に`__add__`は定義されていません");
                 return &ty_unknown;
             }
+            can_fuse = can_fuse && add_method->from_prelude;
             Node* bin = create_node(ND_BINOP);
             bin->op.binop = OP_ADD;
             bin->tok = node->tok;
@@ -12972,6 +13007,9 @@ static Type* check_fstr(Node* node) {
     *node = *acc;
     node->next = nxt;
     node->type = str_ty;
+    if (can_fuse && has_int && parts > 1) {
+        node->fstr_parts = parts;
+    }
     return str_ty;
 }
 
