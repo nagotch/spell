@@ -1019,6 +1019,8 @@ put dp[1], dp[2], dp[1] + INF</pre>
   <tr><td><code>strip()</code></td><td>前後の空白（スペース・タブ・改行・CR など）を取り除いた新しい文字列</td></tr>
   <tr><td><code>upper()</code> / <code>lower()</code></td><td>ASCII の小文字（a-z）／大文字（A-Z）だけを変換した新しい文字列。それ以外の文字はそのまま</td></tr>
   <tr><td><code>__add__</code></td><td>連結</td></tr>
+  <tr><td><code>s + n</code> / <code>n + s</code> / <code>s - n</code></td><td>1バイトの文字列 <code>s</code> の文字コードを整数 <code>n</code> だけ増減し、結果の下位1バイトを長さ1の <code>str</code> として返す（step 191）</td></tr>
+  <tr><td><code>s - t</code></td><td>1バイトの文字列同士で左の文字コードから右の文字コードを引き、<code>int</code> を返す（step 191）</td></tr>
   <tr><td><code>__eq__</code> / <code>__ne__</code></td><td>中身の比較</td></tr>
   <tr><td><code>__lt__</code> / <code>__le__</code></td><td>辞書順（文字コードの列としての大小）。共通部分が等しければ短い方が小さい</td></tr>
   <tr><td><code>__hash__</code></td><td>文字コード列からのハッシュ</td></tr>
@@ -1047,6 +1049,19 @@ hello world
 true true
 A..A
 cba</pre>
+</figure>
+
+<p>文字演算の文字列オペランドは長さがちょうど1バイトでなければなりません。空文字列や2バイト以上の文字列は、リテラルでも実行時エラーになります。</p>
+
+<figure class="code">
+  <figcaption>例 — 文字演算</figcaption>
+<pre>s = 'cab'
+print('a' + 1, 1 + 'a', 'c' - 1, s[0] - 'a')</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>b b b 2</pre>
 </figure>
 
 <figure class="code">

@@ -987,6 +987,7 @@ static Node* unary() {
         // int / inf / mint99 / mint17 / frac で `int.__add__` 経由で効き、
         // ラムダ引数の数値文脈判定（step 171）でも `+x` を数値演算として認識できる
         Node* node = create_binary_operation_node(OP_ADD, create_number_node(0), power());
+        node->unary_plus = true;
         node->tok = op_tok;
         return node;
     } else if (consume("-")) {

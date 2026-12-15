@@ -1964,6 +1964,26 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
     if (lt->kind == TY_TUPLE || rt->kind == TY_TUPLE) {
         return check_tuple_binop(node, lt, rt);
     }
+    // 文字演算は型が確定した組にだけ適用し、既存の演算子解決を保つ。
+    const char* char_method = NULL;
+    if (node->op.binop == OP_ADD && !node->unary_plus
+            && ((is_str_type(lt) && rt->kind == TY_INT)
+                || (lt->kind == TY_INT && is_str_type(rt)))) {
+        char_method = "__char_add";
+    } else if (node->op.binop == OP_SUB && is_str_type(lt)) {
+        if (rt->kind == TY_INT) {
+            char_method = "__char_sub";
+        } else if (is_str_type(rt)) {
+            char_method = "__char_diff";
+        }
+    }
+    if (char_method) {
+        int len = strlen(char_method);
+        Function* method = find_callable_arity(class_of(lt), (char*)char_method, len, 2);
+        if (method && method->from_prelude) {
+            return rewrite_to_mcall(node, lt, rt, char_method, len, method);
+        }
+    }
     const char* dunder = arith_dunder(node->op.binop);
     if (dunder) {
         if (lt->kind == TY_CLASS) {
@@ -4341,7 +4361,25 @@ static Type* check_assign(Node* node) {
             Type* it = check_node(lhs->right_child);
             // ジェネリックなクラスでは実体化したクラスのメソッドを使う
             // （bt->klass はテンプレートで、引数型が型変数のままになる）
-            if (node->kind == ND_ASSIGN && is_str_type(bt)) {
+            Node* value = node->right_child;
+            if (is_str_type(bt) && node->opassign_hoisted && value->kind == ND_MCALL
+                    && value->left_child == opassign_read
+                    && value->func && value->func->from_prelude && value->len == 10
+                    && (!memcmp(value->name, "__char_add", 10) || !memcmp(value->name, "__char_sub", 10))) {
+                // 文字演算は先頭のバイトを変える。退避済みの添え字で
+                // 格納先を辿り直し、通常の文字列代入と同じ複製を行う。
+                Node* target = node->reresolve;
+                Node* store = create_node(ND_ASSIGN);
+                store->tok = node->tok;
+                rewrite_str_setitem(store, class_of(bt), target->left_child,
+                        target->args, it, rhs, value, bt);
+                lhs->left_child->next = lhs->right_child;
+                lhs->right_child->next = store;
+                node->kind = ND_BLOCK;
+                node->body = lhs->left_child;
+                node->left_child = node->right_child = node->reresolve = NULL;
+                node->opassign_hoisted = false;
+            } else if (node->kind == ND_ASSIGN && is_str_type(bt)) {
                 // str への通常代入は値セマンティクスガード経由
                 // （step 145）。複合代入は巻き上げ済みの形でここへ
                 // 来る（node は ND_OPASSIGN）が、str の複合代入は
