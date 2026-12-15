@@ -1531,10 +1531,39 @@ static Node* make_inf_str_call(Node* expr) {
     return call;
 }
 
+// 具体的な関数型の引数や変数へ、引数型・戻り型が不明な関数値（例: 未注釈の
+// 名前付き関数を一旦変数へ入れた値や再帰で戻り型が決まらない関数）が
+// 渡された場合に `type_equals` の TY_UNKNOWN 素通りを防ぐ（step 172 fix P2-2/P2-3）
+static void check_callback_type(Node* loc, Type* pt, Type* at) {
+    if (!pt || pt->kind != TY_FUNC || !at || at->kind != TY_FUNC
+            || pt->func_nparams != at->func_nparams) {
+        return;
+    }
+    for (int i = 0; i < pt->func_nparams && i < 6; i++) {
+        Type* ep = pt->func_params[i];
+        Type* ap = at->func_params[i];
+        if (ep && ep->kind != TY_UNKNOWN && !type_has_var(ep)
+                && (!ap || ap->kind == TY_UNKNOWN)) {
+            error_node(loc, "渡された関数の引数%dには型注釈が必要です（`%s`の型注釈を付けるか、ラムダを使ってください）",
+                i + 1, type_text(ep));
+            return;
+        }
+    }
+    Type* er = pt->func_ret;
+    Type* ar = at->func_ret;
+    if (er && er->kind != TY_UNKNOWN && !type_has_var(er)
+            && (!ar || ar->kind == TY_UNKNOWN)) {
+        error_node(loc, "渡された関数の戻り型が分かりません（戻り型を`-> %s`で注釈してください）",
+            type_text(er));
+    }
+}
+
 // 変数の型（注釈または記録済み）と代入する値の型が食い違えばエラー
 static void check_assign_type(Node* lhs, Type* expected, Type* rhs) {
     if (expected && expected->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(expected, rhs)) {
         error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています%s", lhs->len, lhs->name, type_text(expected), type_text(rhs), defaulted_lambda_suffix_pair(expected, rhs));
+    } else {
+        check_callback_type(lhs, expected, rhs);
     }
 }
 
@@ -4763,34 +4792,14 @@ static bool check_funcref_unannotated_params(Node* node, Function* fn, Type* exp
     return false;
 }
 
-// 関数型の引数位置へ、引数型・戻り型が不明な関数値（例: 未注釈の
-// 名前付き関数を一旦変数へ入れた値や再帰で戻り型が決まらない関数）が
-// 渡された場合に `type_equals` の TY_UNKNOWN 素通りを防ぐ（step 172 fix P2-2/P2-3）
-static bool check_func_arg_unknown(Node* call_node, Node* arg_node, Type* pt, Type* at) {
-    if (!pt || pt->kind != TY_FUNC || !at || at->kind != TY_FUNC
-            || pt->func_nparams != at->func_nparams) {
-        return false;
+// 前方参照でも関数値と比較演算子で同じ戻り型を使う。
+static Type* checked_return_type(Function* fn) {
+    Type* ret = effective_return_type(fn);
+    if (ret->kind == TY_UNKNOWN && !fn->tc_done) {
+        check_function_body_nested(fn);
+        ret = effective_return_type(fn);
     }
-    Node* loc = arg_node ? arg_node : call_node;
-    for (int i = 0; i < pt->func_nparams && i < 6; i++) {
-        Type* ep = pt->func_params[i];
-        Type* ap = at->func_params[i];
-        if (ep && ep->kind != TY_UNKNOWN && !type_has_var(ep)
-                && (!ap || ap->kind == TY_UNKNOWN)) {
-            error_node(loc, "渡された関数の引数%dには型注釈が必要です（`%s`の型注釈を付けるか、ラムダを使ってください）",
-                i + 1, type_text(ep));
-            return true;
-        }
-    }
-    Type* er = pt->func_ret;
-    Type* ar = at->func_ret;
-    if (er && er->kind != TY_UNKNOWN && !type_has_var(er)
-            && (!ar || ar->kind == TY_UNKNOWN)) {
-        error_node(loc, "渡された関数の戻り型が分かりません（戻り型を`-> %s`で注釈してください）",
-            type_text(er));
-        return true;
-    }
-    return false;
+    return ret;
 }
 
 // 関数参照の解決先を記録し、その関数型を返す
@@ -4806,13 +4815,7 @@ static Type* funcref_type(Node* node, Function* fn) {
             break;
         }
     }
-    // 前方参照された戻り型注釈なし関数は、この時点で本体をオンデマンド
-    // 検査して戻り型を確定する（step 172 fix P2-2）
-    Type* ret = effective_return_type(fn);
-    if (ret->kind == TY_UNKNOWN && !fn->tc_done) {
-        check_function_body_nested(fn);
-        ret = effective_return_type(fn);
-    }
+    Type* ret = checked_return_type(fn);
     Type* params[6];
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         params[i] = fn_param(fn, i);
@@ -4861,11 +4864,7 @@ static Type* check_funcref(Node* node, Type* expected) {
                 continue;
             }
             Type* er = expected->func_ret ? expected->func_ret : &ty_unknown;
-            Type* fr = effective_return_type(fn);
-            if (fr->kind == TY_UNKNOWN && !fn->tc_done) {
-                check_function_body_nested(fn);
-                fr = effective_return_type(fn);
-            }
+            Type* fr = checked_return_type(fn);
             if ((er->kind != TY_UNKNOWN && !type_has_var(er) && fr->kind == TY_UNKNOWN)
                     || !type_equals(er, fr)) {
                 ok = false;
@@ -6181,7 +6180,7 @@ static Type* check_funcall(Node* node, Type* expected) {
                 if (!type_equals(pt, arg_types[i])) {
                     error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
                 } else {
-                    check_func_arg_unknown(node, arg_cur, pt, arg_types[i]);
+                    check_callback_type(arg_cur ? arg_cur : node, pt, arg_types[i]);
                 }
             }
         }
@@ -6448,7 +6447,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             if (!type_equals(pt, arg_types[i])) {
                 error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
             } else {
-                check_func_arg_unknown(node, arg_cur, pt, arg_types[i]);
+                check_callback_type(arg_cur ? arg_cur : node, pt, arg_types[i]);
             }
         }
     }
@@ -7176,10 +7175,11 @@ static bool is_array_ext_method(char* name, int len, bool* needs_order, bool* is
     return false;
 }
 
-// 0: 順序比較可能、1: `<` に対応しない、2: `__lt__` が bool 以外を返す（step 172 fix P3-5）
-static int type_orderable_status(Type* t) {
+typedef enum { ORDER_OK, ORDER_UNSUPPORTED, ORDER_BAD_LT } OrderStatus;
+
+static OrderStatus type_orderable_status(Type* t) {
     if (!t) {
-        return 0;
+        return ORDER_OK;
     }
     switch (t->kind) {
         case TY_INT:
@@ -7188,39 +7188,34 @@ static int type_orderable_status(Type* t) {
         case TY_ADDR:
         case TY_UNKNOWN:
         case TY_VAR:
-            return 0;
+            return ORDER_OK;
         case TY_TUPLE:
             for (int i = 0; i < t->count; i++) {
-                int st = type_orderable_status(t->elems[i]);
-                if (st != 0) {
+                OrderStatus st = type_orderable_status(t->elems[i]);
+                if (st != ORDER_OK) {
                     return st;
                 }
             }
-            return 0;
+            return ORDER_OK;
         case TY_CLASS: {
             Class* k = class_of(t);
             if (!k) {
-                return 1;
+                return ORDER_UNSUPPORTED;
             }
             Type* margs[1] = { t };
             ResKind rk;
             Function* lt = resolve_callable(k, "__lt__", 6, margs, 1, &rk);
             if (!lt) {
-                return 1;
+                return ORDER_UNSUPPORTED;
             }
-            Type* lr = effective_return_type(lt);
-            if (lr->kind == TY_UNKNOWN && !lt->tc_done) {
-                check_function_body_nested(lt);
-                lr = effective_return_type(lt);
-            }
-            return is_bool_type(lr) ? 0 : 2;
+            Type* lr = checked_return_type(lt);
+            return is_bool_type(lr) ? ORDER_OK : ORDER_BAD_LT;
         }
         default:
-            return 1;
+            return ORDER_UNSUPPORTED;
     }
 }
 
-static Function* tc_nested_stack[64];
 static int tc_nested_depth = 0;
 
 // 戻り型注釈の無いトップレベル関数・非テンプレートメソッドを、関数参照や
@@ -7229,19 +7224,6 @@ static void check_function_body_nested(Function* fn) {
     if (!fn || fn->tc_done || fn->tc_in_progress || fn->is_lambda || fn->memo
             || (fn->klass && fn->klass->tparam_count > 0)) {
         return;
-    }
-    if (fn == current_fn) {
-        return;
-    }
-    for (int i = 0; i < tc_enclosing_depth; i++) {
-        if (tc_enclosing[i] == fn) {
-            return;
-        }
-    }
-    for (int i = 0; i < tc_nested_depth; i++) {
-        if (tc_nested_stack[i] == fn) {
-            return;
-        }
     }
     if (tc_nested_depth >= 64) {
         return;
@@ -7263,7 +7245,7 @@ static void check_function_body_nested(Function* fn) {
     Type* saved_expected = expected_type;
     int saved_rf_suppress = tc_read_fusion_suppress;
 
-    tc_nested_stack[tc_nested_depth++] = fn;
+    tc_nested_depth++;
     tc_loop_depth = 0;
     defer_funcref = false;
     expected_type = NULL;
@@ -7357,13 +7339,6 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
         return &ty_unknown;
     }
     Type* ret = ft->func_ret ? ft->func_ret : &ty_unknown;
-    if (ret->kind == TY_UNKNOWN && node->args && node->args->kind == ND_FUNCREF
-            && node->args->func) {
-        check_function_body_nested(node->args->func);
-        ft = funcref_type(node->args, node->args->func);
-        node->args->type = ft;
-        ret = ft->func_ret ? ft->func_ret : &ty_unknown;
-    }
     if (ret->kind == TY_VOID) {
         error_node(node->args, "クラス`array`のメソッド`%.*s`に渡す関数は値を返す必要があります（`void`は使えません）",
             node->len, node->name);
@@ -7388,13 +7363,13 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
         u_type = &ty_int;
     }
     if (needs_order) {
-        int ost = type_orderable_status(u_type);
-        if (ost == 2) {
+        OrderStatus ost = type_orderable_status(u_type);
+        if (ost == ORDER_BAD_LT) {
             error_node(node, "クラス`array`のメソッド`%.*s`のキー型`%s`は順序比較（`<`）に対応していません（`__lt__`は`bool`を返す必要があります）",
                 node->len, node->name, type_text(u_type));
             return &ty_unknown;
         }
-        if (ost != 0) {
+        if (ost != ORDER_OK) {
             error_node(node, "クラス`array`のメソッド`%.*s`のキー型`%s`は順序比較（`<`）に対応していません",
                 node->len, node->name, type_text(u_type));
             return &ty_unknown;
@@ -7499,7 +7474,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
                 if (!type_equals(pt, arg_types[i])) {
                     error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
                 } else {
-                    check_func_arg_unknown(node, arg_cur, pt, arg_types[i]);
+                    check_callback_type(arg_cur ? arg_cur : node, pt, arg_types[i]);
                 }
             }
         }
@@ -7548,7 +7523,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
             if (!type_equals(pt, arg_types[i])) {
                 error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
             } else {
-                check_func_arg_unknown(node, arg_cur, pt, arg_types[i]);
+                check_callback_type(arg_cur ? arg_cur : node, pt, arg_types[i]);
             }
         }
     }
