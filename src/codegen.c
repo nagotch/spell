@@ -2809,7 +2809,48 @@ static void gen_member(Node* node) {
     emit_push("rax");
 }
 
+// 各部品は値と種別の2ワードに加え、符号込み10進表記用に3ワード使う。
+// ヘルパは値と種別をデータポインタと長さで上書きする。
+enum { FSTR_PART_BYTES = 40 };
+static int cg_fstr_zero_lit;
+
+static void gen_fstr(Node* node) {
+    int count = node->fstr_parts;
+    Node** parts = malloc(sizeof(*parts) * (size_t)count);
+    Node* chain = node;
+    for (int i = count - 1; i > 0; i--) {
+        parts[i] = chain->args;
+        chain = chain->left_child;
+    }
+    parts[0] = chain;
+
+    int bytes = count * FSTR_PART_BYTES;
+    emit_sub_rsp(bytes);
+    for (int i = 0; i < count; i++) {
+        Node* part = parts[i];
+        int offset = i * FSTR_PART_BYTES;
+        if (part->lit_id > 0) {
+            printf("lea rax, [rip + __spell_lit_%d]\n", part->lit_id);
+        } else {
+            gen_rax(part->left_child);
+        }
+        printf("mov [rsp+%d], rax\n", offset);
+        printf("mov qword ptr [rsp+%d], %d\n", offset + layout_word_bytes(),
+            part->lit_id > 0 ? 0 : -1);
+    }
+    free(parts);
+    printf("mov rdi, rsp\n");
+    printf("mov esi, %d\n", count);
+    emit_call(new_label(), NULL, 15, "__rt_spell_fstr");
+    emit_add_rsp(bytes);
+}
+
 static void gen_mcall(Node* node) {
+    if (node->fstr_parts) {
+        gen_fstr(node);
+        emit_push("rax");
+        return;
+    }
     gen(node->left_child);
     int args_cnt = 0;
     for (Node* arg = node->args; arg; arg = arg->next) {
@@ -5609,6 +5650,88 @@ static void emit_runtime_helpers(int used) {
     }
 }
 
+// 純粋な補間式の評価後に、各 int をスタック上で一度だけ桁取りする。
+// リテラルと int.__str__ が 0 に返す共有 str は実行時の内容を読む。
+// 合計長が決まったら、最終 str が所有する配列へ各部品をまとめて写す。
+static void emit_rt_fstr(void) {
+    int saved_depth = stack_depth;
+    stack_depth = 1;
+    printf("__rt_spell_fstr:\n");
+    emit_push("rbx");
+    emit_push("r12");
+    emit_push("r13");
+    emit_push("r14");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, rdi\n");
+    printf("imul rsi, %d\n", FSTR_PART_BYTES);
+    printf("lea r13, [rdi+rsi]\n");
+    printf("xor r14d, r14d\n");
+    printf(".Lrt_fstr_measure:\n");
+    printf("mov rax, [r12]\n");
+    printf("cmp qword ptr [r12+8], 0\n");
+    printf("je .Lrt_fstr_literal\n");
+    printf("mov r8, rax\n");
+    printf("test rax, rax\n");
+    printf("jne .Lrt_fstr_integer\n");
+    printf("lea rax, [rip + __spell_lit_%d]\n", cg_fstr_zero_lit);
+    printf(".Lrt_fstr_literal:\n");
+    printf("mov rdi, [rax]\n");
+    printf("mov rcx, [rdi-8]\n");
+    printf("jmp .Lrt_fstr_part\n");
+    printf(".Lrt_fstr_integer:\n");
+    printf("lea rdi, [r12+%d]\n", FSTR_PART_BYTES);
+    printf("jns .Lrt_fstr_digits\n");
+    // MIN_INT も符号なしの絶対値として扱える。
+    printf("neg rax\n");
+    printf(".Lrt_fstr_digits:\n");
+    printf("mov esi, 10\n");
+    printf(".Lrt_fstr_digit:\n");
+    printf("xor edx, edx\n");
+    printf("div rsi\n");
+    printf("add dl, 48\n");
+    printf("dec rdi\n");
+    printf("mov [rdi], dl\n");
+    printf("test rax, rax\n");
+    printf("jne .Lrt_fstr_digit\n");
+    printf("test r8, r8\n");
+    printf("jns .Lrt_fstr_digit_len\n");
+    printf("dec rdi\n");
+    printf("mov byte ptr [rdi], 45\n");
+    printf(".Lrt_fstr_digit_len:\n");
+    printf("lea rcx, [r12+%d]\n", FSTR_PART_BYTES);
+    printf("sub rcx, rdi\n");
+    printf(".Lrt_fstr_part:\n");
+    printf("mov [r12], rdi\n");
+    printf("mov [r12+8], rcx\n");
+    printf("add r14, rcx\n");
+    printf("add r12, %d\n", FSTR_PART_BYTES);
+    printf("cmp r12, r13\n");
+    printf("jb .Lrt_fstr_measure\n");
+
+    int header = layout_array_header_bytes();
+    printf("lea rdi, [r14+%d]\n", header);
+    emit_call(new_label(), NULL, 6, "malloc");
+    emit_array_header_init("rax", "r14", "r14");
+    printf("lea r12, [rax+%d]\n", header);
+    printf("mov rdi, r12\n");
+    printf(".Lrt_fstr_copy:\n");
+    printf("mov rsi, [rbx]\n");
+    printf("mov rcx, [rbx+8]\n");
+    printf("rep movsb\n");
+    printf("add rbx, %d\n", FSTR_PART_BYTES);
+    printf("cmp rbx, r13\n");
+    printf("jb .Lrt_fstr_copy\n");
+    printf("mov edi, %d\n", layout_word_bytes());
+    emit_call(new_label(), NULL, 6, "malloc");
+    printf("mov [rax], r12\n");
+    emit_pop("r14");
+    emit_pop("r13");
+    emit_pop("r12");
+    emit_pop("rbx");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
 // ---- 到達可能性（step 63） ----
 //
 // 出力する関数を、入口（main と __spell_init）から実際に辿れるものだけに
@@ -5645,6 +5768,14 @@ static void mark_function(Function* fn);
 
 static void walk_reachable(Node* node) {
     for (Node* n = node; n; n = n->next) {
+        if (n->kind == ND_MCALL && n->fstr_parts) {
+            // 対象の式は呼び出しを含まない。合成した __add__ と
+            // __str__ の参照はアセンブリには出ない。
+            if (!cg_fstr_zero_lit) {
+                cg_fstr_zero_lit = register_str_lit("0", 1);
+            }
+            continue;
+        }
         if (n->kind == ND_NEWARRAY && n->left_child && n->left_child->type
                 && n->left_child->type->kind == TY_ARRAY) {
             // 配列型の fill の [fill; n] は構造複製のヘルパが要る
@@ -5754,6 +5885,7 @@ static void mark_function(Function* fn) {
 
 static void mark_reachable(Function* prog) {
     cg_functions = prog;
+    cg_fstr_zero_lit = 0;
     cg_used_builtins = 0;
     cg_used_copy_array = 0;
     cg_used_rangesum = 0;
@@ -6827,6 +6959,9 @@ void codegen(Function* prog) {
         }
     }
     emit_runtime_helpers(cg_used_builtins);
+    if (cg_fstr_zero_lit) {
+        emit_rt_fstr();
+    }
     // タプルのコピーヘルパ（step 157）: copy_array を使うことが
     // あるため、その使用判定より前に出す
     emit_rt_tuple_copy_helpers();

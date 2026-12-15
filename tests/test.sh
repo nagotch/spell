@@ -2987,6 +2987,12 @@ one_io_test "def make_iter() -> ArrayIter<int> { return ArrayIter([7, 8]); } def
 if [ "$BACKEND" = "asm" ]; then
     one_leak_test "def main() { a = [7; 100000]; s = 0; for i in 2000 { it = a.__iter__(); s += it.__next__(); it.__set_current__(9); } print(s); return 0; }" "14000" 65536
 fi
+# step 177: 桁境界、最小・最大 int、並び順、バイト列、結果の独立性
+one_io_test $'def main() {\n    lo = -9223372036854775807 - 1;\n    hi = 9223372036854775807;\n    a = f"{{{lo}}} % {hi}";\n    print(a);\n    b = f"{0}{9}{10}{-99}:{100}:{-1000}";\n    print(b);\n    a[0] = "X";\n    print(a, f"{{{lo}}} % {hi}");\n    return 0;\n}\n' "" "{-9223372036854775808} % 9223372036854775807\n0910-99:100:-1000\nX-9223372036854775808} % 9223372036854775807 {-9223372036854775808} % 9223372036854775807\n"
+one_io_test $'def main() { s = f"{1}\\0\\xff{2}"; print(s.len, s[1] == "\\0", s[2] == "\\xff", s[3]); return 0; }\n' "" "4 true true 2\n"
+# step 177: 共有リテラルとゼロ表記の実行時の内容、および副作用付き補間の連結時点
+one_io_test $'shared = "A";\ncalls = 0;\nclass Text {\n    def __str__(self) -> str { calls = calls * 10 + 1; return shared; }\n}\ndef change() -> int {\n    calls = calls * 10 + 2;\n    shared.__setitem__(0, "Z");\n    return 9;\n}\ndef main() {\n    t = Text();\n    print(f"{t}{1}{change()}{shared}", calls);\n    zero = (0).__str__();\n    zero.__setitem__(0, "Q");\n    print(f"A{0}{-12}");\n    return 0;\n}\n' "" "A19Z 12\nZQ-12\n"
+one_nasm_test $'def main() {\n    i = 42;\n    print(f"{i} {-i}");\n    return 0;\n}\n'
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
