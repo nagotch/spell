@@ -3240,6 +3240,47 @@ SPEOF
     rm -f index184.sp index184.s
 fi
 
+# step 185: 1バイト比較の両演算・両順序、負添字、評価順と評価回数
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > char185.sp
+trace = 0
+def text() -> str:
+    trace = trace * 10 + 1
+    return "ab\xff\0"
+def index(i: int) -> int:
+    trace = trace * 10 + 2
+    return i
+def main():
+    print(text()[index(0)] == "a", "\xff" == text()[index(-2)])
+    print(text()[index(-1)] != "b", "\0" != text()[index(-1)])
+    print(trace)
+SPEOF
+    if ! compile_spell char185_prog char185.sp ||
+            ! out=$(./char185_prog) ||
+            [ "$out" != $'true true\ntrue false\n12121212' ] ||
+            [ "$(grep -c 'cmp byte ptr \[rax+rdi\],' char185_prog.s)" -ne 4 ] ||
+            grep -qE 'class\$str\.__(getitem|eq|ne)__|spell_f___ensure_char_strs' char185_prog.s; then
+        echo "step 185 string comparison fusion test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f char185.sp char185_prog.s char185_prog
+fi
+
+one_runtime_error_test $'def check(s: str, i: int) -> bool { return s[i] == "a"; }\ndef main() { print(check("a", -2)); }\n' "添え字が範囲外"
+one_runtime_error_test $'def check(s: str) -> bool { return "a" != s[0]; }\ndef main() { print(check("")); }\n' "添え字が範囲外"
+one_debug_location_test $'def check(s: str, i: int) -> bool { return s[i] == "a"; }\ndef main() { print(check("a", 1)); }\n' "prelude.sp: 52行目"
+
+if [ "$BACKEND" = "asm" ]; then
+    # 利用者からキャッシュの初期化やエントリーの差し替えを観測できる。
+    one_io_test $'def main() { s = "abc"; print(s[0] == "a", __char_strs_ready, __char_strs.len); __char_strs[97] = "x"; print(s[0] == "a", s[0] == "x"); }\n' "" "true true 256\nfalse true\n"
+    # 明示メソッド呼び出しはキャッシュやリテラルへの別名を変更できる。
+    one_io_test $'def main() { s = "abc"; a = s[0]; a.__setitem__(0, "x"); print(s[0] == "x"); }\n' "" "true\n"
+    one_io_test $'def main() { s = "abc"; a = "x"; a._chars[0] = 97; print(s[0] == "x"); }\n' "" "true\n"
+    # 利用者定義の添字と比較、および長さ1以外のリテラルは従来の呼び出し。
+    one_io_test $'class Fake { def __getitem__(self, i: int) -> str { return "z"; } def __eq__(self, s: str) -> bool { return true; } }\ndef main() { f = Fake(); s = "abc"; print(f[99] == "z", f == "x", s[0] != "", "ab" == s[0]); }\n' "" "true true true false\n"
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

@@ -29,6 +29,8 @@ static Function* find_plain_function(char* name, int len);
 static void print_global_ref(int len, char* name);
 static Function* cg_functions;
 static bool* cg_used_str_lits;
+static Field* cg_char_compare_field;
+static Class* cg_str_class;
 
 static int max_label = 0;
 
@@ -1390,61 +1392,69 @@ static int type_leaf_is_char(Type* t) {
     return t && t->kind == TY_CHAR ? 1 : 0;
 }
 
-// 添え字アクセスの共通経路。境界検査後、rax に配列先頭、rdi に
-// 正規化済みの添え字を残す。push_base は格納時のキャッシュ無効化に使う。
-static void gen_index_operands(Node* node, bool push_base) {
-    Node* index = node->right_child;
+// 左から一度ずつ評価し、対象を rax、添え字を rdi に置く。
+static void gen_index_pair(Node* base, Node* index) {
     if (index->kind == ND_LVAR && !lvar_is_rw_param(index)
             && !index->move_read && !index->gen_clear_off) {
-        gen_rax(node->left_child);
+        gen_rax(base);
         emit_mov_reg_from_var("rdi", index->offset);
     } else {
-        gen(node->left_child);
+        gen(base);
         gen(index);
         emit_pop("rdi");
         emit_pop("rax");
     }
+}
+
+static void emit_index_bounds(Node* node, Node* index) {
+    // 添え字の許可範囲（step 114、step 86 の回り込みを置き換え）:
+    // 長さ len に対して -len..len-1 のみ許可する。正規化は、
+    // 負なら len を足すだけ（割り算・剰余は使わない）。範囲外は
+    // __rt_spell_index_error へ飛んで異常終了する。長さは要素0
+    // の8バイト手前にある。長さ 0 のときは許可範囲が空なので、
+    // 全ての添え字が範囲外になる（step 86 までは未定義だった）。
+    // 正規化後も負のまま（= -len 未満だった）添え字は、符号なし
+    // 比較では大きな値として弾かれる。idx_trusted のアクセス
+    // （内部生成と、型検査で範囲内を証明済みのもの）は確認も
+    // 正規化も出さない
+    cg_used_index_error = 1;
+    long cv;
+    if (const_int_value(index, &cv) && cv >= 0) {
+        // 非負の定数添え字: 上限との比較だけでよい
+        printf("mov rcx, [rax-%d]\n", layout_word_bytes());
+        printf("cmp rdi, rcx\n");
+        if (spell_debug_mode) {
+            // debug モード（step 142）: 地点スタブ経由で位置を運ぶ
+            printf("jge __spell_dbgerr%d\n", new_dbg_site(node, 0));
+        } else {
+            printf("jge __rt_spell_index_error\n");
+        }
+    } else {
+        int label_pos = new_label();
+        printf("mov rcx, [rax-%d]\n", layout_word_bytes());
+        printf("test rdi, rdi\n");
+        printf("jns .Lidxpos%d\n", label_pos);
+        printf("add rdi, rcx\n");
+        printf(".Lidxpos%d:\n", label_pos);
+        printf("cmp rdi, rcx\n");
+        if (spell_debug_mode) {
+            printf("jae __spell_dbgerr%d\n", new_dbg_site(node, 0));
+        } else {
+            printf("jae __rt_spell_index_error\n");
+        }
+    }
+}
+
+// 境界検査後、rax に配列先頭、rdi に正規化済みの添え字を残す。
+// push_base は格納時のキャッシュ無効化に使う。
+static void gen_index_operands(Node* node, bool push_base) {
+    gen_index_pair(node->left_child, node->right_child);
     if (push_base) {
         emit_push("rax");
     }
     if (node->left_child->type && node->left_child->type->kind == TY_ARRAY
             && !node->idx_trusted) {
-        // 添え字の許可範囲（step 114、step 86 の回り込みを置き換え）:
-        // 長さ len に対して -len..len-1 のみ許可する。正規化は、
-        // 負なら len を足すだけ（割り算・剰余は使わない）。範囲外は
-        // __rt_spell_index_error へ飛んで異常終了する。長さは要素0
-        // の8バイト手前にある。長さ 0 のときは許可範囲が空なので、
-        // 全ての添え字が範囲外になる（step 86 までは未定義だった）。
-        // 正規化後も負のまま（= -len 未満だった）添え字は、符号なし
-        // 比較では大きな値として弾かれる。idx_trusted のアクセス
-        // （内部生成と、型検査で範囲内を証明済みのもの）は確認も
-        // 正規化も出さない
-        cg_used_index_error = 1;
-        long cv;
-        if (const_int_value(node->right_child, &cv) && cv >= 0) {
-            // 非負の定数添え字: 上限との比較だけでよい
-            printf("mov rcx, [rax-%d]\n", layout_word_bytes());
-            printf("cmp rdi, rcx\n");
-            if (spell_debug_mode) {
-                // debug モード（step 142）: 地点スタブ経由で位置を運ぶ
-                printf("jge __spell_dbgerr%d\n", new_dbg_site(node, 0));
-            } else {
-                printf("jge __rt_spell_index_error\n");
-            }
-        } else {
-            int label_pos = new_label();
-            printf("mov rcx, [rax-%d]\n", layout_word_bytes());
-            printf("test rdi, rdi\n");
-            printf("jns .Lidxpos%d\n", label_pos);
-            printf("add rdi, rcx\n");
-            printf(".Lidxpos%d:\n", label_pos);
-            printf("cmp rdi, rcx\n");
-            if (spell_debug_mode) {
-                printf("jae __spell_dbgerr%d\n", new_dbg_site(node, 0));
-            } else {
-                printf("jae __rt_spell_index_error\n");
-            }
-        }
+        emit_index_bounds(node, node->right_child);
     }
 }
 
@@ -2919,9 +2929,63 @@ static void gen_fstr(Node* node) {
     emit_add_rsp(bytes);
 }
 
+static bool name_is(const char* name, int len, const char* expected) {
+    return name && (size_t)len == strlen(expected) && !memcmp(name, expected, len);
+}
+
+static bool str_method(Function* fn, const char* name) {
+    return fn && fn->from_prelude && fn->klass == cg_str_class
+        && name_is(fn->name, fn->len, name);
+}
+
+// 到達性解析と生成の両方で同じ条件を使う。リテラルの評価は共有
+// インスタンスのアドレスを読むだけなので、左右どちらでも省ける。
+static Node* char_compare_getitem(Node* node, unsigned char* byte, bool* unequal) {
+    if (!cg_char_compare_field || node->kind != ND_MCALL || node->fstr_parts
+            || !node->args || node->args->next) {
+        return NULL;
+    }
+    *unequal = str_method(node->func, "__ne__");
+    if (!*unequal && !str_method(node->func, "__eq__")) {
+        return NULL;
+    }
+    Node* literal = node->args;
+    Node* get = node->left_child;
+    if (get->kind == ND_FUNCALL && get->lit_id > 0) {
+        literal = get;
+        get = node->args;
+    }
+    if (literal->kind != ND_FUNCALL || literal->lit_id <= 0
+            || get->kind != ND_MCALL || !str_method(get->func, "__getitem__")
+            || !get->args || get->args->next || get->scope_drops) {
+        return NULL;
+    }
+    char* bytes;
+    int len;
+    str_lit_get(literal->lit_id, &bytes, &len);
+    if (len != 1) {
+        return NULL;
+    }
+    *byte = (unsigned char)bytes[0];
+    return get;
+}
+
 static void gen_mcall(Node* node) {
     if (node->fstr_parts) {
         gen_fstr(node);
+        emit_push("rax");
+        return;
+    }
+    unsigned char byte;
+    bool unequal;
+    Node* get = char_compare_getitem(node, &byte, &unequal);
+    if (get) {
+        gen_index_pair(get->left_child, get->args);
+        printf("mov rax, [rax+%d]\n", cg_char_compare_field->offset);
+        emit_index_bounds(get, get->args);
+        printf("cmp byte ptr [rax+rdi], %u\n", (unsigned)byte);
+        printf("%s al\n", unequal ? "setne" : "sete");
+        printf("movzx rax, al\n");
         emit_push("rax");
         return;
     }
@@ -6029,6 +6093,56 @@ static int removable_direction_init(Node* stmt) {
 }
 
 static void mark_function(Function* fn);
+// str は参照型で、キャッシュの要素や静的リテラルにも別名が
+// 付きうる。書き換え元の別名を証明しないので、利用者のコードに
+// 書き換え経路やキャッシュの直接参照があれば融合を無効にする。
+static bool observes_char_cache(Node* node) {
+    for (Node* n = node; n; n = n->next) {
+        if ((n->kind == ND_GVAR && (name_is(n->name, n->len, "__char_strs")
+                    || name_is(n->name, n->len, "__char_strs_ready")))
+                || (n->kind == ND_MEMBER && name_is(n->name, n->len, "_chars"))) {
+            return true;
+        }
+        if ((n->kind == ND_MEMBER || n->kind == ND_MCALL) && n->func) {
+            Function* fn = n->func;
+            if (str_method(fn, "__setitem__") || str_method(fn, "__init__")
+                    || (fn->from_prelude && fn->klass
+                        && name_is(fn->klass->name, fn->klass->len, "StrIter")
+                        && name_is(fn->name, fn->len, "__set_current__"))) {
+                return true;
+            }
+        }
+        Node* children[] = {n->left_child, n->right_child, n->cond, n->then,
+            n->els, n->init, n->inc, n->body, n->args == n->right_child ? NULL : n->args,
+            n->drop_frees, n->reresolve};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            if (observes_char_cache(children[i])) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static Field* char_compare_field(Function* prog, Node* prelude_body) {
+    // debug の範囲外エラーは従来の prelude 内の位置を表示する。
+    if (spell_debug_mode || !cg_str_class || !prelude_body) {
+        return NULL;
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn->from_prelude && fn->body != prelude_body
+                && observes_char_cache(fn->body)) {
+            return NULL;
+        }
+    }
+    Field* field = cg_str_class->fields;
+    if (field && !field->next && name_is(field->name, field->len, "_chars")
+            && field->type->kind == TY_ARRAY && field->type->elem->kind == TY_CHAR) {
+        return field;
+    }
+    return NULL;
+}
+
 static void walk_reachable_node(Node* n);
 
 static void walk_reachable(Node* node) {
@@ -6084,6 +6198,14 @@ static void walk_reachable_node(Node* n) {
     if (n->kind == ND_APPEND && n->append_free_old) {
         // append の成長時の古いブロック解放（step 101）
         cg_used_free_array = 1;
+    }
+    unsigned char byte;
+    bool unequal;
+    Node* get = char_compare_getitem(n, &byte, &unequal);
+    if (get) {
+        walk_reachable(get->left_child);
+        walk_reachable(get->args);
+        return;
     }
     bool skip_children = false;
     if (n->kind == ND_FUNCALL) {
@@ -6191,6 +6313,8 @@ static void mark_reachable(Function* prog) {
             break;
         }
     }
+    cg_str_class = find_class("str", 3);
+    cg_char_compare_field = char_compare_field(prog, prelude_body);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass) {
             continue;
