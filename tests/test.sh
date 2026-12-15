@@ -897,6 +897,16 @@ def main():
     # step 173: インライン対象タプルを含む関数型を型不明の引数へ渡す形はエラー
     "def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(f, x: int) { return f(x); } def main() { apply(mk, 5); return 0; }|インライン化対象タプルを含む型"
     "def use_p(p: (int, int)) -> int { return p[0] + p[1]; } def apply(f, x: (int, int)) -> int { return f(x); } def main() { print(apply(use_p, (1, 2))); return 0; }|インライン化対象タプルを含む型"
+    # step 173 レビュー指摘 P1 回帰テスト（タプル内 TY_FUNC/配列・in/not in・未注釈再帰関数参照・相互再帰・未確定変数参照・型不明格納先）
+    "def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(pair) { f = pair[0]; r: (int, int) = f(5); print(r); } def main() { apply((mk, mk, mk)); return 0; }|インライン化対象タプルを含む型"
+    "def show(p) { x: int = p[1]; print(x); } def main() { show(([(1, 2)], 1)); return 0; }|インライン化対象タプルを含む型"
+    "def mk(x: int) -> (int, int) { return (x, x + 1); } class Box { def __contains__(self, f) -> bool { r: (int, int) = f(5); return r[0] == 5; } } def main() { b = Box(); print(mk in b); return 0; }|インライン化対象タプルを含む型"
+    "def mk(x: int) -> (int, int) { return (x, x + 1); } class Box { def __contains__(self, f) -> bool { r: (int, int) = f(5); return r[0] == 5; } } def main() { b = Box(); print(mk not in b); return 0; }|インライン化対象タプルを含む型"
+    "def rec(n: int) { if (n > 0) { f = rec; return f(n - 1); } return (1, 2); } def main() { print(rec(3)); return 0; }|戻り型未確定のまま関数値として参照できません"
+    "def rec(n: int) { if (n > 0) { g = () => rec; f = g(); return f(n - 1); } return (1, 2); } def main() { print(rec(3)); return 0; }|戻り型未確定のまま関数値として参照できません"
+    "def mk(x: int) -> (int, int) { return (x, x + 1); } def a(n: int) { if (n > 0) { f = b(n - 1); r: (int, int) = f(5); print(r); } return mk; } def b(n: int) { return a(n); } def main() { f = a(1); print(f(3)); return 0; }|呼び出し時点で未確定です"
+    "def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(x) { f = x; for i in 0..2 { if (i == 1) { r: (int, int) = f(5); print(r); } f = mk; } } def main() { apply(0); return 0; }|型確定前に参照されています"
+    "def mk(x: int) -> (int, int) { return (x, x + 1); } def hijack(arr) { arr[0] = mk; f = arr[0]; r: (int, int) = f(5); print(r); } def main() { a = [0]; hijack(a); return 0; }|型不明の格納先へ代入できません"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2965,6 +2975,11 @@ SPEOF
 fi
 # step 173: NASM 変換ガード（インラインタプル関数境界・Heap・SegTree・ドロップ付き3成分戻り）
 one_nasm_test $'def f3(a: (int, int), b: (int, int, int)) -> (int, int, int) {\n    t = [1, 2];\n    return (a[0] + b[0], a[1] + b[1], b[2] + t.len);\n}\ndef main() {\n    pq = Heap<(int, int)>();\n    pq.push((2, 1));\n    d, v = pq.pop();\n    seg = SegTree([(d, v), (3, 4)], (0, 0), (x, y) => (x[0] + y[0], x[1] + y[1]));\n    r = f3(seg.all_prod, (1, 2, 3));\n    print(r);\n    return 0;\n}\n'
+# step 173 レビュー指摘回帰 I/O（P1d 前方参照関数値返し・ラムダ経由・0引数メソッド・注釈付き再帰関数参照・箱入りタプル非誤検知）
+one_io_test $'def show_nested(p) {\n    q: (int, int) = p[0];\n    s: str = p[1];\n    print(q, s);\n}\ndef rec_ok(n: int) -> (int, int) {\n    if (n > 0) {\n        f = rec_ok;\n        return f(n - 1);\n    }\n    return (1, 2);\n}\ndef main() {\n    f = get_f();\n    r: (int, int) = f(5);\n    g = () => get_f();\n    f2 = g();\n    c = Box();\n    f3 = c.get_f;\n    print(r, f2(10), f3(20), rec_ok(3));\n    show_nested(((3, 4), "ok"));\n    a = [];\n    n = a.len;\n    a.append((7, 8));\n    print(n, a[0]);\n    return 0;\n}\ndef mk(x: int) -> (int, int) { return (x, x + 1); }\ndef get_f() { return mk; }\nclass Box {\n    def get_f(self) { return mk; }\n}\n' "" "(5, 6) (10, 11) (20, 21) (1, 2)\n(3, 4) ok\n0 (7, 8)\n"
+# step 173 レビュー指摘 P2 回帰リークガード（未注釈再帰ローカル・上書き・一時式・相互再帰中継・未注釈前方参照中継 f->g->h）
+one_leak_test $'def rec_local(n: int) {\n    if (n > 0) {\n        x = rec_local(n - 1);\n        return x;\n    }\n    return (7, 8);\n}\ndef rec_temp(n: int) {\n    if (n > 0) {\n        return (rec_temp(n - 1)[0] + 1, 8);\n    }\n    return (7, 8);\n}\ndef mut_a(n: int) {\n    if (n > 0) {\n        x = mut_b(n - 1);\n        return x;\n    }\n    return (7, 8);\n}\ndef mut_b(n: int) {\n    y = mut_a(n);\n    return y;\n}\ndef main() {\n    s = 0;\n    for i in 0..100000 {\n        r1 = rec_local(8);\n        r2 = rec_temp(4);\n        r3 = mut_a(6);\n        s = s + r1[0] + r1[1] + r2[0] + r3[0];\n    }\n    print(s);\n    return 0;\n}\n' "3300000" 65536
+one_leak_test $'def f(x: int) -> (int, int) { return g(x); }\ndef g(x: int) { return h(x); }\ndef h(x: int) { return (x, x + 1); }\ndef main() {\n    s = 0;\n    for i in 0..1000000 {\n        r = f(i);\n        s = s + r[0];\n    }\n    print(s);\n    return 0;\n}\n' "499999500000" 65536
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

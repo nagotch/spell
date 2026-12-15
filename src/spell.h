@@ -707,6 +707,10 @@ struct Node {
     // 代入にだけ付ける
     bool drop_old;
     int drop_depth;
+    // ND_ASSIGN のときだけ使う（step 173 fix P2）: 付け替えドロップ対象が
+    // temp_offset==0 フォールバック由来の boundary_box（型不明スロット）である印。
+    // codegen は配列解放ではなく直接 free を呼ぶ
+    bool drop_box;
     // ND_ASSIGN のときだけ使う（step 87 の複合代入の退避）: 対象の
     // 基底・添え字が一時スロットへの代入として対象ノードの子に
     // 埋め込まれ、右辺の読み取りがそのスロット読みで組み直されて
@@ -958,6 +962,10 @@ struct Function {
     // 返す場合だけ真。呼び出し側は戻り値を「生成」として扱える。
     // 後段解析が param_escape の確定後に固定点で求める
     bool ret_owned;
+    // step 173 fix P2: 戻り型未確定（TY_UNKNOWN）の関数が、全経路で
+    // temp_offset==0 フォールバック由来の新鮮な boundary_box を返すときの
+    // 元タプル型。呼び出し側は戻り値を所有箱として解放できる
+    Type* ret_boundary_box;
     // step 125: この関数のフレームにある所有フラグスロットの
     // オフセット一覧。プロローグで全て 0 に初期化する
     struct GenFlagSlot* gen_flags;

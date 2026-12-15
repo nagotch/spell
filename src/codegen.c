@@ -231,6 +231,9 @@ static bool cg_owned_box(Node* e) {
     if ((e->kind == ND_FUNCALL || e->kind == ND_MCALL || e->kind == ND_VCALL
             || (e->kind == ND_MEMBER && e->func))
             && cg_tuple_eligible(cg_call_ret_type(e)) && !e->temp_offset) return true;
+    if ((e->kind == ND_FUNCALL || e->kind == ND_MCALL
+            || (e->kind == ND_MEMBER && e->func))
+            && e->func && e->func->ret_boundary_box) return true;
     return false;
 }
 static InlineLocal* cg_inline_local(int offset) {
@@ -1522,7 +1525,7 @@ static void gen_unary(Node* node) {
                     printf("mov rax, [rax + %d]\n", layout_tuple_component_offset(t->left_child->type, (int)t->val));
                     emit_push("rax");
                 } else {
-                    // 引数・グローバル・捕捉・フィールドは箱のアドレス
+                    // グローバル・捕捉・フィールドは箱のアドレス
                     gen_addr(t);
                     emit_pop("rax");
                     printf("mov rax, [rax]\n");
@@ -1632,7 +1635,11 @@ static void gen_assign(Node* node) {
             emit_push("rdi");
             emit_push("rax");
             printf("mov rdi, [rax]\n");
-            emit_free_value_call(lhs->type, node->drop_depth);
+            if (node->drop_box) {
+                emit_call(new_label(), NULL, 4, "free");
+            } else {
+                emit_free_value_call(lhs->type, node->drop_depth);
+            }
             emit_pop("rax");
             emit_pop("rdi");
         }
@@ -1729,7 +1736,11 @@ static void gen_assign(Node* node) {
         emit_push("rdi");
         emit_push("rax");
         printf("mov rdi, [rax]\n");
-        emit_free_value_call(node->left_child->type, node->drop_depth);
+        if (node->drop_box) {
+            emit_call(new_label(), NULL, 4, "free");
+        } else {
+            emit_free_value_call(node->left_child->type, node->drop_depth);
+        }
         emit_pop("rax");
         emit_pop("rdi");
     }
@@ -3354,7 +3365,11 @@ static void gen_rax_assign(Node* node) {
             // タプル型（step 157）ではタプル用ヘルパで解放する
             emit_push("rax");
             emit_mov_reg_from_var("rdi", left->offset);
-            emit_free_value_call(left->type, node->drop_depth);
+            if (node->drop_box) {
+                emit_call(new_label(), NULL, 4, "free");
+            } else {
+                emit_free_value_call(left->type, node->drop_depth);
+            }
             emit_pop("rax");
         }
         if (node->gen_old) {

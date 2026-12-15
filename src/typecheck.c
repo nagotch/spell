@@ -1038,6 +1038,7 @@ static const char* cmp_dunder(BinOp op) {
 }
 
 static Node* prepare_boundary_arg(Node* arg, Type* param);
+static Type* checked_return_type(Function* fn);
 static Type* rewrite_to_mcall(Node* node, Type* lt, Type* rt, const char* name, int len, Function* method) {
     Class* klass = class_of(lt);
     if (method->nparams != 2) {
@@ -1054,7 +1055,7 @@ static Type* rewrite_to_mcall(Node* node, Type* lt, Type* rt, const char* name, 
     node->klass = klass;
     node->args = node->right_child;
     node->args->next = NULL;
-    return effective_return_type(method);
+    return checked_return_type(method);
 }
 
 static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index, Type* it, Type* rhs, Node* value) {
@@ -1805,7 +1806,7 @@ static Type* check_in(Node* node, Type* lt, Type* rt) {
             && !type_equals(method->return_type, bool_type())) {
         error_node(node, "クラス`%.*s`のメソッド`__contains__`の戻り値は`bool`でなければなりません", klass->len, klass->name);
     }
-    Node* value = node->left_child;
+    Node* value = prepare_boundary_arg(node->left_child, method->nparams > 1 ? method->param_types[1] : NULL);
     Node* container = node->right_child;
     node->kind = ND_MCALL;
     node->name = "__contains__";
@@ -2194,14 +2195,28 @@ static bool expr_is_fresh(Node* expr) {
 // 領域（配列要素・ローカル拡張領域・一時領域・箱詰めレコード）の
 // アドレスを返す。所有する箱か否かは式の形で区別する。
 static bool tuple_inline_eligible(Type* t){ return type_inline_eligible(t); }
-static bool type_contains_inline(Type* t){
+// step 162 / step 173 fix P1: 型不明の値として渡すと表現・ABI 不整合を
+// 起こす型か。単体のインライン対象タプルは境界で箱詰めされ、非インライン
+// タプルの直接の成分にあるインライン対象タプルも箱詰め済みのため安全。
+// 一方、配列要素のストライド・ポインタ参照先・関数値の呼び出し規約に
+// インライン対象タプルが関わる型（タプルの成分にネストしたものを含む）は
+// 型不明越しに安全に扱えない
+static bool type_unsafe_for_unknown(Type* t){
  if(!t) return false;
- if(tuple_inline_eligible(t)) return true;
- if(t->kind==TY_ARRAY||t->kind==TY_ADDR) return type_contains_inline(t->elem);
- if(t->kind==TY_TUPLE){ for(int i=0;i<t->count;i++) if(type_contains_inline(t->elems[i])) return true; }
+ if(tuple_inline_eligible(t)) return false;
+ if(t->kind==TY_TUPLE){
+   for(int i=0;i<t->count;i++) if(type_unsafe_for_unknown(t->elems[i])) return true;
+   return false;
+ }
+ if(t->kind==TY_ARRAY||t->kind==TY_ADDR){
+   return tuple_inline_eligible(t->elem) || type_unsafe_for_unknown(t->elem);
+ }
  if(t->kind==TY_FUNC){
-   if(type_contains_inline(t->func_ret)) return true;
-   for(int i=0;i<t->func_nparams && i<6;i++) if(type_contains_inline(t->func_params[i])) return true;
+   if(tuple_inline_eligible(t->func_ret) || type_unsafe_for_unknown(t->func_ret)) return true;
+   for(int i=0;i<t->func_nparams && i<6;i++){
+     if(tuple_inline_eligible(t->func_params[i]) || type_unsafe_for_unknown(t->func_params[i])) return true;
+   }
+   return false;
  }
  return false;
 }
@@ -2297,7 +2312,7 @@ Node* prepare_boundary_arg(Node* arg, Type* param){
  if(!arg || !at) return arg;
  if(!param || param->kind==TY_UNKNOWN || param->kind==TY_VAR){
    if(tuple_inline_eligible(at)) return make_tbox_node(arg,at,TUPLE_ALLOC_BOUNDARY_BOX);
-   if(type_contains_inline(at) && at->kind!=TY_TUPLE)
+   if(type_unsafe_for_unknown(at))
      error_node(arg,"インライン化対象タプルを含む型`%s`は型不明の引数へ渡せません。引数に型注釈を付けてください",type_text(at));
    // 型不明の引数へ渡した先では要素書き換えを無効化できない
    return rangesum_disable_wrap(arg,at,false);
@@ -4369,6 +4384,11 @@ static Type* check_assign(Node* node) {
         // 内部の場所退避・ループ葉など、所有を移さず格納場所を借りる代入
         node->transfer_kind = TRANSFER_BORROW;
     }
+    if (node->kind == ND_ASSIGN && (lhs->kind == ND_INDEX || (lhs->kind == ND_UNARY && lhs->op.unop == OP_DEREF))
+            && (!lhs->type || lhs->type->kind == TY_UNKNOWN)
+            && type_unsafe_for_unknown(rhs)) {
+        error_node(node->right_child, "インライン化対象タプルを含む型`%s`は型不明の格納先へ代入できません。格納先に型注釈を付けてください", type_text(rhs));
+    }
     if (node->kind == ND_ASSIGN && tuple_inline_eligible(rhs)) {
         bool lvar_inline = lhs->kind == ND_LVAR
             && (!local_is_param_offset(lhs->offset)
@@ -6201,7 +6221,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         prepare_boundary_args(node, callee, 0);
         // 借用引数（step 106）: rw 引数への渡し方を仕上げる
         apply_borrow_args(node, callee, 0);
-        return effective_return_type(callee);
+        return checked_return_type(callee);
     }
     Function* callee = find_callable(NULL, node->name, node->len);
     Class* klass = callee ? NULL : find_class(node->name, node->len);
@@ -6483,7 +6503,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     apply_borrow_args(node, callee, 0);
     // 解決先を記録する。codegen はこれを見てラベルを出す（step 91）
     node->func = callee;
-    return effective_return_type(callee);
+    return checked_return_type(callee);
 }
 
 
@@ -6581,7 +6601,7 @@ static Type* check_member_typed(Node* node, Type* obj, Type* expected) {
         if (expected && expected->kind == TY_FUNC) {
             error_method_value(node, method, obj);
         }
-        return effective_return_type(method);
+        return checked_return_type(method);
     }
     if (!any_method && obj->kind == TY_ARRAY) {
         Class* ext = find_class("__array_ext", 11);
@@ -6981,7 +7001,7 @@ static Type* check_arrow(Node* node) {
             node->left_child = b;
             node->args = a;
             node->args->next = NULL;
-            return effective_return_type(method);
+            return checked_return_type(method);
         }
     }
 
@@ -6999,7 +7019,7 @@ static Type* check_arrow(Node* node) {
                 error_node(node, "クラス`%.*s`の`%.*s`は引数を取れません", klass->len, klass->name, dlen, dunder);
                 return &ty_unknown;
             }
-            Type* elem = method->return_type ? method->return_type : &ty_unknown;
+            Type* elem = checked_return_type(method);
             Node* call = create_node(ND_MCALL);
             call->tok = node->tok;
             call->left_child = cont;
@@ -7061,18 +7081,9 @@ static Node* tc_slot_node(int off, Type* type, Token* tok) {
     return n;
 }
 
-// 一時スロットへの合成代入（束縛コピーは呼び出し側で包む）
+// 一時スロットへの合成代入（束縛コピーは呼び出し側で包む）。
+// tc_slot_node が local_types へ型を記録する
 static Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok) {
-    // step 173: 合成一時スロット（分解代入の実体化・文字列化・ハッシュ・
-    // Dict 射影等）でも、インライン対象タプルなら local_types へ記録して
-    // InlineLocal として扱う（未登録のままだと gen_assign の安全網で
-    // boxed_store が走ってしまうため）
-    if (tuple_inline_eligible(type)) {
-        int slot = layout_frame_slot_index(off);
-        if (slot > 0 && slot < 1024 && !local_types[slot]) {
-            local_types[slot] = type;
-        }
-    }
     Node* a = create_node(ND_ASSIGN);
     a->left_child = tc_slot_node(off, type, tok);
     a->right_child = value;
@@ -7277,6 +7288,9 @@ static void check_function_body_nested(Function* fn) {
     current_captures = NULL;
     tc_read_fusion_suppress = 0;
 
+    if (fn->klass && fn->klass->origin) {
+        fn->tc_wanted = true;
+    }
     check_function_body(fn);
     collect_wanted(fn->body);
 
@@ -7504,7 +7518,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
             }
         }
         finish_mcall_borrow(node, method);
-        return effective_return_type(method);
+        return checked_return_type(method);
     }
     Function* method = find_callable(klass, node->name, node->len);
     if (!method) {
@@ -7553,7 +7567,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         }
     }
     finish_mcall_borrow(node, method);
-    return effective_return_type(method);
+    return checked_return_type(method);
 }
 
 // Dict の要素へのメソッド呼び出し（step 108）。配列は値セマンティクス
@@ -13698,12 +13712,86 @@ static void alloc_inline_call_temps(Node* n) {
     alloc_inline_call_temps(n->next);
 }
 
+// step 173 fix P1: 検査完了時点の local_types を参照し、型確定前に
+// TY_UNKNOWN（または未知要素を含む型）で参照されたローカル変数が
+// インライン対象タプルを含む型（fn(...) -> (int, int) や [(int, int)] 等）に
+// 確定している経路を捕捉する
+static void validate_unknown_local_reads(Node* n) {
+    if (!n) return;
+    if (n->kind == ND_FUNCALL && n->debug_call && !spell_debug_mode) {
+        validate_unknown_local_reads(n->next);
+        return;
+    }
+    if (n->kind == ND_LAMBDA) {
+        for (Capture* c = n->captures; c; c = c->next) {
+            if (c->src_is_env) continue;
+            int slot = layout_frame_slot_index(c->src_offset);
+            if (slot > 0 && slot < 1024 && local_types[slot]
+                    && (!c->type || type_has_unknown(c->type))
+                    && type_unsafe_for_unknown(local_types[slot])) {
+                error_node(n, "インライン化対象タプルを含む型`%s`の変数が型確定前に捕捉されています。変数に型注釈を付けてください",
+                    type_text(local_types[slot]));
+            }
+        }
+        validate_unknown_local_reads(n->next);
+        return;
+    }
+    if (n->kind == ND_LVAR) {
+        int slot = layout_frame_slot_index(n->offset);
+        if (slot > 0 && slot < 1024 && local_types[slot]
+                && (!n->type || type_has_unknown(n->type))
+                && type_unsafe_for_unknown(local_types[slot])) {
+            error_node(n, "インライン化対象タプルを含む型`%s`の変数が型確定前に参照されています。変数に型注釈を付けてください",
+                type_text(local_types[slot]));
+        }
+        validate_unknown_local_reads(n->next);
+        return;
+    }
+    if (n->kind == ND_ASSIGN) {
+        if (n->left_child && n->left_child->kind != ND_LVAR && n->left_child->kind != ND_GVAR) {
+            validate_unknown_local_reads(n->left_child);
+        }
+        validate_unknown_local_reads(n->right_child);
+        validate_unknown_local_reads(n->reresolve);
+        validate_unknown_local_reads(n->next);
+        return;
+    }
+    if (n->kind == ND_APPEND) {
+        if (n->left_child && n->left_child->kind != ND_LVAR && n->left_child->kind != ND_GVAR) {
+            validate_unknown_local_reads(n->left_child);
+        }
+        validate_unknown_local_reads(n->args);
+        validate_unknown_local_reads(n->next);
+        return;
+    }
+    if (n->kind == ND_LEN) {
+        if (n->left_child && n->left_child->kind != ND_LVAR && n->left_child->kind != ND_GVAR) {
+            validate_unknown_local_reads(n->left_child);
+        }
+        validate_unknown_local_reads(n->next);
+        return;
+    }
+    validate_unknown_local_reads(n->left_child);
+    validate_unknown_local_reads(n->right_child);
+    validate_unknown_local_reads(n->cond);
+    validate_unknown_local_reads(n->then);
+    validate_unknown_local_reads(n->els);
+    validate_unknown_local_reads(n->init);
+    validate_unknown_local_reads(n->inc);
+    validate_unknown_local_reads(n->body);
+    validate_unknown_local_reads(n->args);
+    validate_unknown_local_reads(n->drop_frees);
+    validate_unknown_local_reads(n->reresolve);
+    validate_unknown_local_reads(n->next);
+}
+
 // step 162 / step 173: ローカル・一時スロット・インライン対象タプル引数の
 // うちインライン対象タプル型のものへ、成分ワード分の拡張領域を確保する。
 // 元の1ワードスロットには拡張領域のアドレスが入る（codegen のプロローグが
 // ローカルは 0 初期化、引数は呼び出し側の領域からワード複写する）。
 // あわせて、インライン対象タプルを返す呼び出しノードへ一時領域を割り当てる
 static void collect_inline_locals(Function* fn) {
+    validate_unknown_local_reads(fn->body);
     alloc_inline_call_temps(fn->body);
     fn->inline_locals = NULL;
     for (int slot = 1; slot < 1024; slot++) {
@@ -14128,6 +14216,43 @@ static bool is_place_read(Node* e) {
     }
 }
 
+// step 173 fix P2: temp_offset == 0 フォールバック由来の boundary_box を
+// 生み出す式であれば元のタプル型を返す
+static Type* expr_boundary_box_type(Node* e) {
+    if (!e) {
+        return NULL;
+    }
+    if (e->kind == ND_RANGESUM && e->val == 3) {
+        return expr_boundary_box_type(e->left_child);
+    }
+    if (e->kind == ND_FUNCALL || e->kind == ND_MCALL || e->kind == ND_VCALL
+            || (e->kind == ND_MEMBER && e->func)) {
+        if (e->kind == ND_FUNCALL && (e->klass || e->builtin || e->lit_id > 0
+                || (e->debug_call && !spell_debug_mode))) {
+            return NULL;
+        }
+        if (e->temp_offset) {
+            return NULL;
+        }
+        Type* ret = NULL;
+        if (e->kind == ND_VCALL) {
+            Type* lt = e->left_child ? e->left_child->type : NULL;
+            if (lt && lt->kind == TY_FUNC) {
+                ret = lt->func_ret;
+            }
+        } else if (e->func) {
+            ret = e->func->return_type;
+        }
+        if (tuple_inline_eligible(ret)) {
+            return ret;
+        }
+        if (e->kind != ND_VCALL && e->func && e->func->ret_boundary_box) {
+            return e->func->ret_boundary_box;
+        }
+    }
+    return NULL;
+}
+
 // 束縛される右辺が「束縛先が単独で所有する新しい値」か。ND_COPY
 // 化済み・リテラル・[fill; n]・組み込みの生成物は常に所有。呼び出し
 // 結果は、戻り型が配列と確定している場合だけ所有（被呼び出し側の
@@ -14139,6 +14264,9 @@ static bool rhs_is_owned_fresh(Node* e) {
     }
     if (e->kind == ND_RANGESUM && e->val == 3) {
         return rhs_is_owned_fresh(e->left_child);
+    }
+    if (expr_boundary_box_type(e)) {
+        return true;
     }
     if (e->builtin) {
         return true;
@@ -15549,6 +15677,9 @@ static void annot_scan(Node* n, AnnotScan* as) {
             } else if (!n->drop_veto && iset_has(as->drop_slots, t->offset)) {
                 n->drop_old = true;
                 n->drop_depth = array_depth(t->type);
+                if (!t->type || t->type->kind == TY_UNKNOWN) {
+                    n->drop_box = true;
+                }
             }
         } else if (t->kind == ND_GVAR && t->name) {
             if (root_drop_blocked(as, true, 0, t->name, t->len)) {
@@ -15674,6 +15805,9 @@ static bool temp_is_producer(Node* e) {
     // hoist 側の escape 追跡が持ち上げ自体を止める）
     if (e->type->kind == TY_CLASS) {
         return gen_is_generation_expr(e);
+    }
+    if (expr_boundary_box_type(e)) {
+        return true;
     }
     if (e->type->kind != TY_ARRAY && e->type->kind != TY_TUPLE) {
         return false;
@@ -15851,8 +15985,10 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             // 配列要素の読みは、値位置では ND_COPY に包まれる
             // ため、escape の文脈でここへ来るのは場所・借用の
             // 位置だけであり、そちらは従来どおり基底へ引き継ぐ
+            bool keep_base = expr_boundary_box_type(e->left_child)
+                ? false : proj_result_keeps_base(e->type);
             e->left_child = hoist_expr(e->left_child, th,
-                proj_result_keeps_base(e->type) ? escape : false, always);
+                keep_base ? escape : false, always);
             e->right_child = hoist_expr(e->right_child, th, false, always);
             break;
         case ND_MEMBER:
@@ -15986,14 +16122,18 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         th->changed = true;
         // 一時スロットは関数のドロップ対象にも入れる（プロローグの
         // 0 初期化と、関数終了時のバックストップのため）
+        Type* drop_t = expr_boundary_box_type(e);
+        if (!drop_t) {
+            drop_t = e->type;
+        }
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = off;
-        dv->type = e->type;
+        dv->type = drop_t;
         dv->next = th->fn->drop_vars;
         th->fn->drop_vars = dv;
         DropVar* sd = calloc(1, sizeof(DropVar));
         sd->offset = off;
-        sd->type = e->type;
+        sd->type = drop_t;
         sd->next = th->drops;
         th->drops = sd;
         Node* slot = create_node(ND_LVAR);
@@ -18168,6 +18308,320 @@ static void range_proof_analysis(Function* prog) {
     rp_escaped.cap = 0;
 }
 
+// ---- step 173 fix P2: temp_offset==0 フォールバック（boundary_box）の所有追跡 ----
+// 未注釈再帰や未注釈相互再帰で temp_offset == 0 のままインライン対象タプル
+// 返し関数を呼ぶと、codegen の emit_receive_inline_tuple_return がヒープ箱
+// （boundary_box）を確保する。その箱を型不明ローカル経由や未注釈中継関数
+// 経由で返す経路でもリークしないよう、エスケープしない型不明ローカルを
+// drop_cands / scope_cands へ登録し、全経路で新鮮な boundary_box を返す
+// 未注釈関数に ret_boundary_box 要約を付ける
+
+typedef struct {
+    Function* fn;
+    Type* types[1024];
+    bool assigned[1024];
+    bool bad[1024];
+} BboxSlotScan;
+
+static bool bbox_is_self_call(Function* fn, Node* e) {
+    if (!e || !fn) return false;
+    if (e->kind == ND_RANGESUM && e->val == 3) return bbox_is_self_call(fn, e->left_child);
+    if ((e->kind == ND_FUNCALL || e->kind == ND_MCALL || (e->kind == ND_MEMBER && e->func))
+            && e->func == fn && !e->temp_offset) {
+        if (e->kind == ND_FUNCALL && (e->klass || e->builtin || e->lit_id > 0)) return false;
+        return true;
+    }
+    return false;
+}
+
+static void bbox_mark_bad(BboxSlotScan* sc, int off) {
+    int slot = layout_frame_slot_index(off);
+    if (slot > 0 && slot < 1024) {
+        sc->bad[slot] = true;
+    }
+}
+
+static void bbox_scan_node(Node* n, BboxSlotScan* sc);
+
+static void bbox_scan_list(Node* head, BboxSlotScan* sc) {
+    for (Node* cur = head; cur; cur = cur->next) {
+        bbox_scan_node(cur, sc);
+    }
+}
+
+static void bbox_scan_node(Node* n, BboxSlotScan* sc) {
+    if (!n) return;
+    if (n->kind == ND_FUNCALL && n->debug_call && !spell_debug_mode) {
+        return;
+    }
+    switch (n->kind) {
+        case ND_LAMBDA:
+            for (Capture* c = n->captures; c; c = c->next) {
+                if (!c->src_is_env) {
+                    bbox_mark_bad(sc, c->src_offset);
+                }
+            }
+            return;
+        case ND_LVAR:
+            bbox_mark_bad(sc, n->offset);
+            return;
+        case ND_ASSIGN: {
+            Node* lhs = n->left_child;
+            if (lhs && lhs->kind == ND_LVAR) {
+                int slot = layout_frame_slot_index(lhs->offset);
+                if (slot > 0 && slot < 1024) {
+                    Type* bt = expr_boundary_box_type(n->right_child);
+                    if (lhs->name && n->bind_real && !n->multi_bind && !n->multi_save
+                            && !n->multi_free && !n->no_bind_copy && bt) {
+                        sc->assigned[slot] = true;
+                        if (!sc->types[slot]) {
+                            sc->types[slot] = bt;
+                        }
+                    } else {
+                        sc->bad[slot] = true;
+                    }
+                }
+            } else {
+                bbox_scan_node(lhs, sc);
+            }
+            bbox_scan_node(n->right_child, sc);
+            bbox_scan_node(n->reresolve, sc);
+            return;
+        }
+        case ND_INDEX:
+        case ND_SAFEIDX:
+            if (!n->left_child || n->left_child->kind != ND_LVAR) {
+                bbox_scan_node(n->left_child, sc);
+            }
+            bbox_scan_node(n->right_child, sc);
+            return;
+        case ND_RETURN:
+            if (!n->left_child || n->left_child->kind != ND_LVAR) {
+                bbox_scan_node(n->left_child, sc);
+            }
+            return;
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL: {
+            if (n->kind == ND_MCALL || n->kind == ND_VCALL) {
+                bbox_scan_node(n->left_child, sc);
+            }
+            int i = 0;
+            for (Node* a = n->args; a; a = a->next, i++) {
+                Type* pt = call_param_type(n, i);
+                int pi = i + ((n->kind == ND_MCALL || n->klass) ? 1 : 0);
+                bool copies_inline = tuple_inline_eligible(pt)
+                    && (n->kind == ND_VCALL || !n->func
+                        || (pi >= 0 && pi < 6 && n->func->param_borrow[pi] == BORROW_NONE));
+                if (!(a->kind == ND_LVAR && copies_inline)) {
+                    bbox_scan_node(a, sc);
+                }
+            }
+            return;
+        }
+        case ND_FOR:
+            bbox_mark_bad(sc, n->offset);
+            bbox_scan_node(n->left_child, sc);
+            bbox_scan_node(n->right_child, sc);
+            bbox_scan_node(n->cond, sc);
+            bbox_scan_node(n->then, sc);
+            bbox_scan_node(n->els, sc);
+            bbox_scan_node(n->init, sc);
+            bbox_scan_node(n->inc, sc);
+            bbox_scan_list(n->body, sc);
+            return;
+        default:
+            bbox_scan_node(n->left_child, sc);
+            bbox_scan_node(n->right_child, sc);
+            bbox_scan_node(n->cond, sc);
+            bbox_scan_node(n->then, sc);
+            bbox_scan_node(n->els, sc);
+            bbox_scan_node(n->init, sc);
+            bbox_scan_node(n->inc, sc);
+            bbox_scan_list(n->body, sc);
+            bbox_scan_list(n->args, sc);
+            bbox_scan_list(n->drop_frees, sc);
+            bbox_scan_node(n->reresolve, sc);
+            return;
+    }
+}
+
+static void bbox_scan_function(Function* fn, BboxSlotScan* sc) {
+    memset(sc, 0, sizeof(*sc));
+    sc->fn = fn;
+    for (int i = 1; i <= fn->nparams && i < 1024; i++) {
+        sc->bad[i] = true;
+    }
+    for (InlineLocal* il = fn->inline_locals; il; il = il->next) {
+        bbox_mark_bad(sc, il->slot_offset);
+    }
+    for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
+        bbox_mark_bad(sc, dv->offset);
+    }
+    for (int slot = 1; slot < 1024; slot++) {
+        if (is_borrow_local(fn, layout_frame_slot_offset(slot))) {
+            sc->bad[slot] = true;
+        }
+    }
+    bbox_scan_list(fn->body, sc);
+}
+
+typedef struct {
+    Function* fn;
+    BboxSlotScan* slots;
+    bool ok;
+    Type* found_type;
+} BboxRetScan;
+
+static void bbox_check_returns(Node* n, BboxRetScan* rs) {
+    if (!n || !rs->ok) return;
+    if (n->kind == ND_LAMBDA) {
+        bbox_check_returns(n->next, rs);
+        return;
+    }
+    if (n->kind == ND_RETURN) {
+        if (!n->left_child) {
+            rs->ok = false;
+            return;
+        }
+        Type* bt = expr_boundary_box_type(n->left_child);
+        if (bt) {
+            if (!rs->found_type) rs->found_type = bt;
+        } else if (bbox_is_self_call(rs->fn, n->left_child)) {
+            // 自己再帰呼び出しは他経路に基底があれば境界箱返しを維持する
+        } else if (n->left_child->kind == ND_LVAR) {
+            int slot = layout_frame_slot_index(n->left_child->offset);
+            if (slot > 0 && slot < 1024 && rs->slots->assigned[slot]
+                    && !rs->slots->bad[slot] && rs->slots->types[slot]) {
+                if (!rs->found_type) rs->found_type = rs->slots->types[slot];
+            } else {
+                rs->ok = false;
+            }
+        } else {
+            rs->ok = false;
+        }
+        bbox_check_returns(n->next, rs);
+        return;
+    }
+    bbox_check_returns(n->left_child, rs);
+    bbox_check_returns(n->right_child, rs);
+    bbox_check_returns(n->cond, rs);
+    bbox_check_returns(n->then, rs);
+    bbox_check_returns(n->els, rs);
+    bbox_check_returns(n->init, rs);
+    bbox_check_returns(n->inc, rs);
+    bbox_check_returns(n->body, rs);
+    bbox_check_returns(n->args, rs);
+    bbox_check_returns(n->next, rs);
+}
+
+static void bbox_add_scope_cands(Node* node, void* ctx) {
+    BboxSlotScan* sc = ctx;
+    if (!node->scope_vars) return;
+    for (ScopeVar* sv = node->scope_vars; sv; sv = sv->next) {
+        int slot = layout_frame_slot_index(sv->offset);
+        if (slot <= 0 || slot >= 1024) continue;
+        if (!sc->assigned[slot] || sc->bad[slot] || !sc->types[slot]) continue;
+        bool dup = false;
+        for (DropVar* dv = node->scope_cands; dv; dv = dv->next) {
+            if (dv->offset == sv->offset) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = sv->offset;
+        dv->type = sc->types[slot];
+        dv->next = node->scope_cands;
+        node->scope_cands = dv;
+    }
+}
+
+static void bbox_mark_ret_moves(Node* n, BboxSlotScan* sc) {
+    if (!n) return;
+    if (n->kind == ND_LAMBDA) {
+        bbox_mark_ret_moves(n->next, sc);
+        return;
+    }
+    if (n->kind == ND_RETURN && !n->ret_move_offset
+            && n->left_child && n->left_child->kind == ND_LVAR) {
+        int slot = layout_frame_slot_index(n->left_child->offset);
+        if (slot > 0 && slot < 1024 && sc->assigned[slot]
+                && !sc->bad[slot] && sc->types[slot]) {
+            n->ret_move_offset = n->left_child->offset;
+        }
+    }
+    bbox_mark_ret_moves(n->left_child, sc);
+    bbox_mark_ret_moves(n->right_child, sc);
+    bbox_mark_ret_moves(n->cond, sc);
+    bbox_mark_ret_moves(n->then, sc);
+    bbox_mark_ret_moves(n->els, sc);
+    bbox_mark_ret_moves(n->init, sc);
+    bbox_mark_ret_moves(n->inc, sc);
+    bbox_mark_ret_moves(n->body, sc);
+    bbox_mark_ret_moves(n->args, sc);
+    bbox_mark_ret_moves(n->next, sc);
+}
+
+static void boundary_box_analysis(Function* prog) {
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (Function* fn = prog; fn; fn = fn->next) {
+            if (!fn_body_checked(fn) || fn->ret_boundary_box || fn->is_lambda) {
+                continue;
+            }
+            if (fn->return_type && fn->return_type->kind != TY_UNKNOWN) {
+                continue;
+            }
+            if (fn->klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {
+                continue;
+            }
+            if (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4)) {
+                continue;
+            }
+            if (seq_falls_through(fn->body)) {
+                continue;
+            }
+            BboxSlotScan sc;
+            bbox_scan_function(fn, &sc);
+            BboxRetScan rs = { fn, &sc, true, NULL };
+            bbox_check_returns(fn->body, &rs);
+            if (rs.ok && rs.found_type) {
+                fn->ret_boundary_box = rs.found_type;
+                changed = true;
+            }
+        }
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn_body_checked(fn)) {
+            continue;
+        }
+        BboxSlotScan sc;
+        bbox_scan_function(fn, &sc);
+        bool any = false;
+        for (int slot = 1; slot < 1024; slot++) {
+            if (!sc.assigned[slot] || sc.bad[slot] || !sc.types[slot]) {
+                continue;
+            }
+            int off = layout_frame_slot_offset(slot);
+            DropVar* dv = calloc(1, sizeof(DropVar));
+            dv->offset = off;
+            dv->type = sc.types[slot];
+            dv->next = fn->drop_cands;
+            fn->drop_cands = dv;
+            any = true;
+        }
+        if (any) {
+            walk_scope_nodes(fn->body, bbox_add_scope_cands, &sc);
+            if (!tuple_inline_eligible(fn->return_type)) {
+                bbox_mark_ret_moves(fn->body, &sc);
+            }
+        }
+    }
+}
+
 static void drop_analysis(Function* prog) {
     // 状態を作り直す（同一プロセスで複数回コンパイルされても、
     // 前のソースの判定が残らないように）
@@ -18189,6 +18643,7 @@ static void drop_analysis(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->drop_vars = NULL;
         fn->ret_owned = false;
+        fn->ret_boundary_box = NULL;
         while (fn->gen_flags) {
             GenFlagSlot* g = fn->gen_flags;
             fn->gen_flags = g->next;
@@ -18198,6 +18653,7 @@ static void drop_analysis(Function* prog) {
             fn->param_escape[i] = false;
         }
     }
+    boundary_box_analysis(prog);
     compute_summaries(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (!fn_body_checked(fn)) {
@@ -20250,6 +20706,93 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
     }
 }
 
+// step 173 fix P1: 全関数の本体検査完了後に、戻り型未確定のまま
+// インライン対象タプル返し関数へ到達しうる経路（自己再帰の関数参照、
+// 相互再帰・memo def 等で未確定のまま残った関数値返し呼び出し、
+// 型確定前のグローバル参照）をコンパイルエラーで捕捉する
+static void validate_inline_unknown_node(Node* n) {
+    if (!n) return;
+    if (n->kind == ND_FUNCALL && n->debug_call && !spell_debug_mode) {
+        validate_inline_unknown_node(n->next);
+        return;
+    }
+    if (n->kind == ND_LAMBDA) {
+        validate_inline_unknown_node(n->next);
+        return;
+    }
+    if (n->kind == ND_FUNCREF && n->func) {
+        Type* ret = n->func->return_type;
+        if (tuple_inline_eligible(ret) || type_unsafe_for_unknown(ret)) {
+            Type* nt = n->type;
+            if (!nt || nt->kind != TY_FUNC || !nt->func_ret || nt->func_ret->kind == TY_UNKNOWN) {
+                error_node(n, "インライン化対象タプルを含む戻り型の関数`%.*s`を戻り型未確定のまま関数値として参照できません。関数`%.*s`に戻り型注釈を付けてください",
+                    n->func->len, n->func->name, n->func->len, n->func->name);
+            }
+        }
+    }
+    if ((n->kind == ND_FUNCALL || n->kind == ND_MCALL || (n->kind == ND_MEMBER && n->func))
+            && n->func) {
+        bool is_plain_call = !(n->kind == ND_FUNCALL && (n->klass || n->builtin || n->lit_id > 0));
+        if (is_plain_call && type_unsafe_for_unknown(n->func->return_type)
+                && (!n->type || n->type->kind == TY_UNKNOWN)) {
+            error_node(n, "インライン化対象タプルを含む型を返す関数`%.*s`の戻り型が呼び出し時点で未確定です。関数`%.*s`に戻り型注釈を付けてください",
+                n->func->len, n->func->name, n->func->len, n->func->name);
+        }
+    }
+    if (n->kind == ND_GVAR && (!n->type || type_has_unknown(n->type))) {
+        Type* gt = find_global_type(n);
+        if (gt && type_unsafe_for_unknown(gt)) {
+            error_node(n, "インライン化対象タプルを含む型`%s`のグローバル変数`%.*s`が型確定前に参照されています。型注釈を付けてください",
+                type_text(gt), n->len, n->name);
+        }
+    }
+    if (n->kind == ND_ASSIGN) {
+        if (n->left_child && n->left_child->kind != ND_LVAR && n->left_child->kind != ND_GVAR) {
+            validate_inline_unknown_node(n->left_child);
+        }
+        validate_inline_unknown_node(n->right_child);
+        validate_inline_unknown_node(n->reresolve);
+        validate_inline_unknown_node(n->next);
+        return;
+    }
+    if (n->kind == ND_APPEND) {
+        if (n->left_child && n->left_child->kind != ND_LVAR && n->left_child->kind != ND_GVAR) {
+            validate_inline_unknown_node(n->left_child);
+        }
+        validate_inline_unknown_node(n->args);
+        validate_inline_unknown_node(n->next);
+        return;
+    }
+    if (n->kind == ND_LEN) {
+        if (n->left_child && n->left_child->kind != ND_LVAR && n->left_child->kind != ND_GVAR) {
+            validate_inline_unknown_node(n->left_child);
+        }
+        validate_inline_unknown_node(n->next);
+        return;
+    }
+    validate_inline_unknown_node(n->left_child);
+    validate_inline_unknown_node(n->right_child);
+    validate_inline_unknown_node(n->cond);
+    validate_inline_unknown_node(n->then);
+    validate_inline_unknown_node(n->els);
+    validate_inline_unknown_node(n->init);
+    validate_inline_unknown_node(n->inc);
+    validate_inline_unknown_node(n->body);
+    validate_inline_unknown_node(n->args);
+    validate_inline_unknown_node(n->drop_frees);
+    validate_inline_unknown_node(n->reresolve);
+    validate_inline_unknown_node(n->next);
+}
+
+static void validate_inline_unknown_paths(Function* prog) {
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn_body_checked(fn)) {
+            continue;
+        }
+        validate_inline_unknown_node(fn->body);
+    }
+}
+
 void typecheck(Function* prog) {
     functions = prog;
     // step 164: 区間和の使用有無はコンパイル単位ごとに数え直す
@@ -20356,6 +20899,9 @@ void typecheck(Function* prog) {
             check_init(fn);
         }
     }
+    // step 173 fix P1: 全関数の戻り型・グローバル型確定後に、型不明のまま
+    // インライン対象タプル返し関数へ到達する経路を捕捉する
+    validate_inline_unknown_paths(prog);
     // ループ変数の値域証明（step 115）: 範囲ループのメタデータと
     // 本体全体の流れが要るため、本体検査が全て終わったこの時点で
     // 行う（Drop の後段解析より前。idx_trusted の印は codegen が読む）

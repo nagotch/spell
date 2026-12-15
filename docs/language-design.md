@@ -1651,6 +1651,19 @@ step 162 で残っていた関数境界（引数・戻り値）でのタプル�
   - `point_set_range_composite`（`max_random_00`）: 公式 `.out` と完全一致。タプル確保 `29,461,335 → 250,391`（-99.15%。`param_copy` `19,724,093 → 0`、`return_box` `9,737,241 → 0`。残存 `boxed_store=250,391` はトップレベル記法でグローバル変数 `f` へ格納する分＋`SegTree.e` フィールド初期化の1回。`def main()` 内ローカル変数にすれば `29,461,335 → 1`）。時間中央値（5回）`1.422s → 0.708s`（約2.01倍）
 - **検証**: `make -C src clean && make -C src` のうえ、`bash tests/test.sh` を通常モードと `SPELL_ASSERT_CALL_ALIGN=1` の両方で 1076/1076（ベース 1069/1069 から回帰テスト7件追加: エラー2件・I/O 2件・リークガード1件・確保カウンタ1件・NASM ガード1件）を確認。インラインタプルを使わない既存プログラム（`tests/test_*.sp` 全7本）の生成アセンブリがベース `5d70fce` とバイト同一であること、および `shortest_path`・`point_set_range_composite`・回帰テストの生成アセンブリで `nasm2gas.py` 変換後に未変換ディレクティブが残らないことを確認
 
+### レビュー対応（step 173）
+
+- **P1（`ND_VCALL` 戻り型不明時の複数レジスタ返し ABI 不整合）**:
+  - **(1a) タプル内 `TY_FUNC` 等の `prepare_boundary_arg` すり抜け**: `type_contains_inline(at) && at->kind != TY_TUPLE` を精密な `type_unsafe_for_unknown(at)` に置き換え、非インラインタプルの直接成分にある箱詰め済みインラインタプル（`((int, int), str)` 等）は引き続き許容しつつ、タプル内にネストした `TY_FUNC`・`TY_ARRAY`・`TY_ADDR`（`(mk, mk, mk)` や `([(int, int)], 1)` 等）は型注釈を求めるコンパイルエラーで捕捉するようにした。あわせて `check_assign` で型不明の添字・デリファレンス先への同種代入も禁止した
+  - **(1b) `in` / `not in`（`__contains__` 展開）**: `check_in` の `ND_MCALL` 書き換えでも `value` に `prepare_boundary_arg` を適用した
+  - **(1c) 戻り型未注釈の再帰関数内での自己関数参照（`f = rec` 等）**: 全関数の本体検査完了後の検証パス（`validate_inline_unknown_paths`）とローカル検査（`validate_unknown_local_reads`）を追加し、戻り型未確定のまま `ND_FUNCREF` で参照された関数がインライン対象タプル（またはそれを含む型）を返す場合や、相互再帰・未確定変数経由で型不明のまま到達する経路をコンパイルエラーで捕捉するようにした
+  - **(1d) 戻り型未注釈の前方参照関数が関数値を返す経路（`f = get_f()`・`() => get_f()`・0引数メソッド等）**: `check_funcall` / `check_mcall_checked` / `check_member_typed` / `rewrite_to_mcall` / `check_arrow` で `effective_return_type` の代わりに `checked_return_type` を呼び、前方参照された未注釈関数の戻り型をオンデマンド確定させて正しい複数レジスタ返し ABI で呼べるようにした
+- **P2（`temp_offset == 0` フォールバック `boundary_box` のリーク）**:
+  - 前方参照の未注釈中継関数（`f -> g -> h`）は上記 `checked_return_type` により全段で戻り型が `(int, int)` として確定し `temp_offset != 0` のスタック一時領域へ載るようになった（`boundary_box = 0`）
+  - 未注釈自己再帰・相互再帰で `temp_offset == 0` が残る経路（`x = rec(n - 1); return x;`・上書き再代入・一時式 `rec(n - 1)[0]`・相互再帰中継 `a <-> b`）に対し、`drop_analysis` 先頭で `boundary_box_analysis` を実行する仕組みを追加。全経路で新鮮な `boundary_box` を返す未注釈関数に `Function.ret_boundary_box` 要約を付け、エスケープしない型不明ローカルを `drop_cands` / `scope_cands` へ登録（非インライン返し関数からの `return x` は `ret_move_offset` で所有移転、付け替えドロップは `Node.drop_box` で `free`）、あわせて `rhs_is_owned_fresh`・`temp_is_producer`・`hoist_expr`・`cg_owned_box` を `boundary_box` に対応させて全経路で漏れなく解放されるようにした
+- **P3（重複コードとコメントの整理）**: `tc_slot_assign` で `tc_slot_node` と重複していた `local_types` 書き込みを除去し、`src/codegen.c` の `OP_ADDR` else 側コメントをインライン引数移行後の実態に合わせて更新した
+- **追加検証**: `make -C src clean && make -C src` のうえ、`bash tests/test.sh` を通常モードと `SPELL_ASSERT_CALL_ALIGN=1` の両方で 1088/1088（回帰テスト12件追加: エラー9件・I/O 1件・リークガード2件）を確認
+
 ## TODO: ABC486（2026-11-29）で判明した問題
 
 本番コンテストで spell を使って洗い出した問題。実測の詳細はかなでのワークスペースの spell-contest-review/FINDINGS.md にある。大前提として、生成コードは free を一切呼ばないためピークメモリ＝総確保量になる（土台の床は 2〜3.5 MB と軽い）。
