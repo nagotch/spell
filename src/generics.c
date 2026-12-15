@@ -157,6 +157,16 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
 
 static Class* instances = NULL;
 
+static void recompute_field_offsets(Field* f, int* off) {
+    if (!f) {
+        return;
+    }
+    // フィールド連結リストは宣言の逆順なので、末尾（先頭宣言）から積み上げる
+    recompute_field_offsets(f->next, off);
+    f->offset = *off;
+    *off += layout_field_bytes(f->type);
+}
+
 Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
     for (Class* c = instances; c; c = c->next) {
         if (c->origin != tmpl || c->targ_count != targ_count) {
@@ -206,6 +216,8 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         }
         ftail = nf;
     }
+    int field_off = 0;
+    recompute_field_offsets(inst->fields, &field_off);
     inst->next = instances;
     instances = inst;
     Function* tail = functions;

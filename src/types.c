@@ -17,11 +17,11 @@ bool spell_emit_c = false;
 //
 // ここが「型と格納場所から格納形を引く」唯一の入口。step 162 で
 // 小型スカラタプルをローカルと配列要素でインライン化し、step 173 で
-// 関数境界（引数・戻り値）もインライン化した。単独格納
-// サイズと配列要素ストライドは別の問い合わせであり、char は単独値・
-// フィールドでは1ワード、配列要素では1バイト。インラインタプルは
-// ローカル拡張領域・配列要素・関数境界では成分ワード数ぶんを占め、
-// フィールド・捕捉・グローバルではポインタ1ワードを占める。
+// 関数境界（引数・戻り値）を、step 174 でグローバル・クラスフィールド・
+// ラムダ捕捉環境もインライン化した。単独格納サイズと配列要素ストライドは
+// 別の問い合わせであり、char は単独値・フィールドでは1ワード、配列要素では
+// 1バイト。インラインタプルはローカル拡張領域・配列要素・関数境界・
+// グローバル・フィールド・捕捉環境で成分ワード数ぶんを占める。
 
 static bool type_is_bool_scalar(Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
@@ -89,7 +89,10 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
             if (layout.inline_eligible
                     && (place == LAYOUT_PLACE_LOCAL
                         || place == LAYOUT_PLACE_ARRAY_ELEM
-                        || place == LAYOUT_PLACE_BOUNDARY)) {
+                        || place == LAYOUT_PLACE_BOUNDARY
+                        || place == LAYOUT_PLACE_GLOBAL
+                        || place == LAYOUT_PLACE_FIELD
+                        || place == LAYOUT_PLACE_CAPTURE)) {
                 layout.inline_active = true;
                 layout.storage_bytes = type->count * layout_word_bytes();
                 layout.array_elem_stride_bytes = layout.storage_bytes;
@@ -228,7 +231,31 @@ int layout_tuple_record_bytes(Type* tuple_type) {
     if (!tuple_type || tuple_type->kind != TY_TUPLE) {
         return layout_word_bytes();
     }
-    return tuple_type->count * layout_word_bytes();
+    int bytes = tuple_type->count * layout_word_bytes();
+    // step 174: 非インラインな外側タプルの成分にインライン対象タプルが
+    // ある場合、成分スロット群の後ろへインライン領域を同梱し、スロット i
+    // にはその先頭アドレスを入れて 1 回の確保へまとめる（TY_UNKNOWN 越しの
+    // 1 ワード添字読みとの互換性を保つため）
+    if (!type_inline_eligible(tuple_type)) {
+        for (int i = 0; i < tuple_type->count; i++) {
+            Type* et = tuple_type->elems[i];
+            if (type_inline_eligible(et)) {
+                bytes += et->count * layout_word_bytes();
+            }
+        }
+    }
+    return bytes;
+}
+
+int layout_tuple_inline_payload_offset(Type* tuple_type, int index) {
+    int off = tuple_type->count * layout_word_bytes();
+    for (int i = 0; i < index && i < tuple_type->count; i++) {
+        Type* et = tuple_type->elems[i];
+        if (type_inline_eligible(et)) {
+            off += et->count * layout_word_bytes();
+        }
+    }
+    return off;
 }
 
 int layout_tuple_component_offset(Type* tuple_type, int index) {

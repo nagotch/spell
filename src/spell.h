@@ -281,6 +281,7 @@ int layout_array_elem_stride(Type* array_type);
 int layout_array_elem_offset(int index, int elem_stride);
 int layout_tuple_record_bytes(Type* tuple_type);
 int layout_tuple_component_offset(Type* tuple_type, int index);
+int layout_tuple_inline_payload_offset(Type* tuple_type, int index);
 int layout_field_bytes(Type* field_type);
 int layout_class_instance_bytes(Class* klass);
 
@@ -331,6 +332,9 @@ struct Capture {
     bool src_is_env;
     Capture* src_cap;
     int env_offset;
+    // step 174: インライン対象タプルの捕捉を複数ワード展開するときの
+    // 環境ブロック内実バイトオフセット（env_offset はパース時の識別IDを保つ）
+    int env_byte_offset;
     Type* type;
     Capture* next;
 };
@@ -1150,6 +1154,7 @@ void str_lit_get(int id, char** bytes, int* len);
 Function* ensure_entry_point(Function* prog);
 void desugar(Function* prog);
 void typecheck(Function* prog);
+Type* find_global_type(Node* node);
 void codegen(Function* prog);
 char* peephole_asm(char* src);
 char* asm_shorten_labels(char* src);
