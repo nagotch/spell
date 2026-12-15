@@ -2993,6 +2993,31 @@ one_io_test $'def main() { s = f"{1}\\0\\xff{2}"; print(s.len, s[1] == "\\0", s[
 # step 177: 共有リテラルとゼロ表記の実行時の内容、および副作用付き補間の連結時点
 one_io_test $'shared = "A";\ncalls = 0;\nclass Text {\n    def __str__(self) -> str { calls = calls * 10 + 1; return shared; }\n}\ndef change() -> int {\n    calls = calls * 10 + 2;\n    shared.__setitem__(0, "Z");\n    return 9;\n}\ndef main() {\n    t = Text();\n    print(f"{t}{1}{change()}{shared}", calls);\n    zero = (0).__str__();\n    zero.__setitem__(0, "Q");\n    print(f"A{0}{-12}");\n    return 0;\n}\n' "" "A19Z 12\nZQ-12\n"
 one_nasm_test $'def main() {\n    i = 42;\n    print(f"{i} {-i}");\n    return 0;\n}\n'
+# step 178: 先行引数の値の保存、引数再代入の独立性、終了時ドロップ付き戻り
+one_io_test $'def take(p: (int, int), x: int) -> (int, int) { return (p[0], x); }\ndef adjust(x: int, p: (int, int, int, int)) -> (int, int, int, int) {\n    p = (p[0] + x, p[1], p[2], p[3]);\n    return p;\n}\ndef relay(p: (int, int, int, int)) -> (int, int, int, int) { return adjust(10, p); }\ndef relay_drop(p: (int, int, int, int)) -> (int, int, int, int) {\n    a = [2, 3];\n    return adjust(a.sum(), p);\n}\ndef main() {\n    p = (1, 2);\n    r = take(p, (p = (7, 8))[0]);\n    q = (1, 2, 3, 4);\n    print(r, p);\n    print(relay(q), relay_drop(q), q);\n    return 0;\n}\n' "" "(1, 7) (7, 8)\n(11, 2, 3, 4) (6, 2, 3, 4) (1, 2, 3, 4)\n"
+
+# ラッパーの入口コピー1回と、呼び出し後の戻りレジスタ直返しを確認する
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > forward178.sp
+def add(p: (int, int)) -> (int, int) { return (p[0] + 1, p[1] + 2); }
+def relay(p: (int, int)) -> (int, int) { return add(p); }
+def main() { print(relay((1, 2))); }
+SPEOF
+    if ! "$SPELL" -S -o forward178 forward178.sp || ! awk '
+        /^spell_f_relay:$/ { relay = 1 }
+        relay && /mov .*\[rsi \+ [08]\]/ { copied++ }
+        relay && /lea rcx, \[rbp-/ { extra_copy = 1 }
+        relay && /call spell_f_add$/ { called = 1; next }
+        called && /mov.*\[rbp-/ { spilled = 1 }
+        relay && /^ +ret$/ { found = called; exit }
+        END { exit !(found && copied == 2 && !extra_copy && !spilled) }
+    ' forward178.s; then
+        echo "step 178: tuple forwarding assembly test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f forward178.sp forward178.s
+fi
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
