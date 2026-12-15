@@ -1207,7 +1207,7 @@ class ArrayIter<T> {
     arr: [T];
     i: int;
 
-    def __init__(self, arr: [T]) {
+    def __init__(self, ro arr: [T]) {
         self.arr = arr;
         self.i = 0;
     }
