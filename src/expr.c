@@ -22,6 +22,9 @@ bool suppress_anno = false;
 
 int expr_depth = 0;
 
+// step 171: `=>:` スイート本体ラムダを許可する文脈
+int suite_lambda_ctx = SUITE_CTX_NONE;
+
 // 深さ0で、次のトークンが前のトークンより後の行にあれば、式はそこで
 // 終わり（文の終わりは改行でもよい: step 55）。演算子の後など、式が
 // 未完の位置ではこの判定を使わないため、被演算子は次の行に置ける
@@ -31,6 +34,8 @@ static bool at_expr_line_break() {
 
 static Node* parse_args() {
     expr_depth++;
+    int saved_suite = suite_lambda_ctx;
+    suite_lambda_ctx = SUITE_CTX_CALL_ARG;
     Node* result;
     if (consume(")")) {
         result = NULL;
@@ -48,6 +53,7 @@ static Node* parse_args() {
         expect(")");
         result = head.next;
     }
+    suite_lambda_ctx = saved_suite;
     expr_depth--;
     return result;
 }
@@ -64,6 +70,8 @@ static Node* parse_args() {
 // では全て位置引数として従来どおり読める）
 static Node* parse_print_args(Node* node) {
     expr_depth++;
+    int saved_suite = suite_lambda_ctx;
+    suite_lambda_ctx = SUITE_CTX_CALL_ARG;
     Node* result;
     if (consume(")")) {
         result = NULL;
@@ -97,6 +105,7 @@ static Node* parse_print_args(Node* node) {
         result = head.next;
         node->named_args = nhead.next;
     }
+    suite_lambda_ctx = saved_suite;
     expr_depth--;
     return result;
 }
@@ -107,11 +116,14 @@ static Node* parse_print_args(Node* node) {
 Node* parse_input_target() {
     bool saved = suppress_multi;
     bool saved_placeholder = suppress_placeholder;
+    int saved_suite = suite_lambda_ctx;
     suppress_multi = true;
     suppress_placeholder = true;
+    suite_lambda_ctx = SUITE_CTX_NONE;
     Node* target = bind_target_node(expr());
     suppress_multi = saved;
     suppress_placeholder = saved_placeholder;
+    suite_lambda_ctx = saved_suite;
     return target;
 }
 
@@ -205,11 +217,14 @@ Node* parse_input_count_brackets() {
     do {
         consume("[");
         bool saved = suppress_multi;
+        int saved_suite = suite_lambda_ctx;
         suppress_multi = true;
+        suite_lambda_ctx = SUITE_CTX_NONE;
         expr_depth++;
         Token* count_tok = token;
         cur->next = expr();
         expr_depth--;
+        suite_lambda_ctx = saved_suite;
         suppress_multi = saved;
         // 個数がリテラルの負数ならコンパイルエラー（step 85 の
         // 追加決定）。実行時に決まる負数は展開先で 0 に丸められる
@@ -230,11 +245,14 @@ Node* parse_put_args() {
     head.next = NULL;
     Node* cur = &head;
     bool saved = suppress_multi;
+    int saved_suite = suite_lambda_ctx;
     suppress_multi = true;
+    suite_lambda_ctx = SUITE_CTX_NONE;
     do {
         cur->next = expr();
         cur = cur->next;
     } while (consume(","));
+    suite_lambda_ctx = saved_suite;
     suppress_multi = saved;
     return head.next;
 }
@@ -291,10 +309,13 @@ static bool paren_has_top_assign() {
 // 移行したため、`(...)` はタプル専用になった。`(x, y) -> 式` の
 // ラムダは assign 側で先に振り分けられるため、ここへは来ない
 static Node* paren_expr(Token* open) {
+    int saved_suite = suite_lambda_ctx;
+    suite_lambda_ctx = SUITE_CTX_NONE;
     if (paren_has_top_assign()) {
         expr_depth++;
         Node* node = expr();
         expr_depth--;
+        suite_lambda_ctx = saved_suite;
         expect(")");
         return node;
     }
@@ -305,6 +326,7 @@ static Node* paren_expr(Token* open) {
     if (!consume(",")) {
         suppress_multi = saved;
         expr_depth--;
+        suite_lambda_ctx = saved_suite;
         expect(")");
         return first;
     }
@@ -329,6 +351,7 @@ static Node* paren_expr(Token* open) {
     }
     suppress_multi = saved;
     expr_depth--;
+    suite_lambda_ctx = saved_suite;
     expect(")");
     Node* node = create_node(ND_TUPLE);
     node->tok = open;
@@ -352,6 +375,8 @@ static Node* brace_literal(Token* open) {
         return node;
     }
     expr_depth++;
+    int saved_suite = suite_lambda_ctx;
+    suite_lambda_ctx = SUITE_CTX_NONE;
     bool saved_multi = suppress_multi;
     bool saved_anno = suppress_anno;
     suppress_multi = true;
@@ -380,6 +405,7 @@ static Node* brace_literal(Token* open) {
         }
         suppress_multi = saved_multi;
         suppress_anno = saved_anno;
+        suite_lambda_ctx = saved_suite;
         expr_depth--;
         expect("}");
         Node* node = create_node(ND_DICTLIT);
@@ -409,6 +435,7 @@ static Node* brace_literal(Token* open) {
         }
         suppress_multi = saved_multi;
         suppress_anno = saved_anno;
+        suite_lambda_ctx = saved_suite;
         expr_depth--;
         expect("}");
         if (count == 2 || count == 3) {
@@ -423,6 +450,7 @@ static Node* brace_literal(Token* open) {
     }
     suppress_multi = saved_multi;
     suppress_anno = saved_anno;
+    suite_lambda_ctx = saved_suite;
     expr_depth--;
     expect("}");
     error_at(token_start(open), token_end(open), "`{式}`の形は使えません。Pos リテラルは`{x, y}`、Dict リテラルは`{キー: 値}`の形で書いてください");
@@ -498,12 +526,15 @@ static Node* parse_fstr_expr(char* es, char* q, Token* ftok) {
     jmp_buf* saved_recover = error_capture_set_recover(NULL);
     bool saved_anno = suppress_anno;
     bool saved_multi = suppress_multi;
+    int saved_suite = suite_lambda_ctx;
     suppress_anno = true;
     suppress_multi = true;
+    suite_lambda_ctx = SUITE_CTX_NONE;
     token = tokenize(es);
     Node* e = expr();
     suppress_anno = saved_anno;
     suppress_multi = saved_multi;
+    suite_lambda_ctx = saved_suite;
     error_capture_set_recover(saved_recover);
     Token* after = token;
     token = saved_token;
@@ -629,7 +660,10 @@ static Node* primary() {
         int nb = 0;
         while (consume("[")) {
             expr_depth++;
+            int saved_suite = suite_lambda_ctx;
+            suite_lambda_ctx = SUITE_CTX_NONE;
             Node* elem = expr();
+            suite_lambda_ctx = saved_suite;
             expr_depth--;
             expect("]");
             *tail = elem;
@@ -801,12 +835,15 @@ static Node* primary() {
                     && (expr_depth > 0 || nb == 0 || token->line == token->prev->line)) {
                 consume("[");
                 expr_depth++;
+                int saved_suite = suite_lambda_ctx;
+                suite_lambda_ctx = SUITE_CTX_NONE;
                 // 角括弧の中では `:` はスライスの印なので、型注釈の
                 // 判定は先読み方式にする（条件式と同じ。step 85）
                 bool saved_anno = suppress_anno;
                 suppress_anno = true;
                 cur->next = expr();
                 suppress_anno = saved_anno;
+                suite_lambda_ctx = saved_suite;
                 expr_depth--;
                 cur = cur->next;
                 if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ':') {
@@ -833,6 +870,8 @@ static Node* primary() {
         }
         if (consume("[")) {
             expr_depth++;
+            int saved_suite = suite_lambda_ctx;
+            suite_lambda_ctx = SUITE_CTX_NONE;
             // スライス（step 85）: `[下限:上限]` の形。端は省略でき、
             // 省略した側は NULL で運ぶ。ステップ（2つ目の `:`）は無い。
             // 角括弧の中では `:` はスライスの印なので、境界の式を
@@ -863,6 +902,7 @@ static Node* primary() {
                 }
             }
             suppress_anno = saved_anno;
+            suite_lambda_ctx = saved_suite;
             expr_depth--;
             expect("]");
             if (is_slice) {
@@ -1358,6 +1398,9 @@ static bool type_name_known(Token* t) {
     if (t->len == 3 && !memcmp(t->str, "int", 3)) {
         return true;
     }
+    if (t->len == 3 && !memcmp(t->str, "inf", 3)) {
+        return true;
+    }
     if (find_class(t->str, t->len)) {
         return true;
     }
@@ -1375,7 +1418,7 @@ static bool type_name_known(Token* t) {
 // 型の形でなければ NULL。parse_type は破壊的（`>>` の書き換えや
 // エラーでの終了）なので、試し読みには使えない。型引数の中身は
 // 括弧の対応だけを見て読み飛ばす
-static Token* scan_type(Token* t) {
+static Token* scan_type_tok(Token* t, bool allow_void, bool allow_char) {
     if (!t || t->kind == TK_EOF) {
         return NULL;
     }
@@ -1387,7 +1430,7 @@ static Token* scan_type(Token* t) {
         t = t->next;
         if (!sym_is(t, ")")) {
             while (true) {
-                t = scan_type(t);
+                t = scan_type_tok(t, false, false);
                 if (!t) {
                     return NULL;
                 }
@@ -1405,16 +1448,49 @@ static Token* scan_type(Token* t) {
         if (!sym_is(t, "->")) {
             return NULL;
         }
-        return scan_type(t->next);
+        return scan_type_tok(t->next, true, false);
     }
     if (sym_is(t, "[")) {
-        t = scan_type(t->next);
+        t = scan_type_tok(t->next, false, true);
         if (!t || !sym_is(t, "]")) {
             return NULL;
         }
         return t->next;
     }
-    if (t->kind != TK_IDENT || !type_name_known(t)) {
+    if (sym_is(t, "(")) {
+        t = t->next;
+        if (sym_is(t, ")")) {
+            return NULL;
+        }
+        while (true) {
+            t = scan_type_tok(t, false, false);
+            if (!t) {
+                return NULL;
+            }
+            if (sym_is(t, ",")) {
+                t = t->next;
+                if (sym_is(t, ")")) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        if (!sym_is(t, ")")) {
+            return NULL;
+        }
+        return t->next;
+    }
+    if (t->kind != TK_IDENT) {
+        return NULL;
+    }
+    if (allow_void && t->len == 4 && !memcmp(t->str, "void", 4)) {
+        return t->next;
+    }
+    if (allow_char && t->len == 4 && !memcmp(t->str, "char", 4)) {
+        return t->next;
+    }
+    if (!type_name_known(t)) {
         return NULL;
     }
     t = t->next;
@@ -1455,6 +1531,14 @@ static Token* scan_type(Token* t) {
         return NULL;
     }
     return t;
+}
+
+static Token* scan_type(Token* t) {
+    return scan_type_tok(t, false, false);
+}
+
+Token* scan_return_type_tok(Token* t) {
+    return scan_type_tok(t, true, false);
 }
 
 // 現在のトークンの `:` が型注釈のものか。suite の `:` と競合する
@@ -1711,6 +1795,9 @@ static bool placeholder_ahead(int* arity_out) {
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
         return false;
     }
+    if (lambda_fat_arrow_ahead()) {
+        return false;
+    }
     if (lambda_arrow_ahead()
             && (token->kind != TK_IDENT || !ident_is_bound(token))) {
         return false;
@@ -1810,10 +1897,85 @@ static bool placeholder_ahead(int* arity_out) {
     return true;
 }
 
-static Node* assign() {
+// step 171: ラムダ式本体で `,` の後ろに `=` が続く複数代入の形か
+static bool comma_assign_ahead() {
+    int depth = 0;
+    Token* prev = NULL;
+    for (Token* t = token; t && t->kind != TK_EOF; t = t->next) {
+        if (depth == 0) {
+            if (prev && t->line > prev->line && token_ends_value(prev)) {
+                return false;
+            }
+            if (sym_is(t, ";") || sym_is(t, ")") || sym_is(t, "]") || sym_is(t, "}")) {
+                return false;
+            }
+            if (sym_is(t, "=")) {
+                return true;
+            }
+        }
+        if (sym_is(t, "(") || sym_is(t, "[") || sym_is(t, "{")) {
+            depth++;
+        } else if (sym_is(t, ")") || sym_is(t, "]") || sym_is(t, "}")) {
+            if (depth == 0) {
+                return false;
+            }
+            depth--;
+        }
+        prev = t;
+    }
+    return false;
+}
+
+static bool is_assign_op_token(Token* t) {
+    return sym_is(t, "=") || sym_is(t, "+=") || sym_is(t, "-=")
+        || sym_is(t, "*=") || sym_is(t, "**=") || sym_is(t, "/=")
+        || sym_is(t, "//=") || sym_is(t, "%=")
+        || sym_is(t, "&=") || sym_is(t, "|=") || sym_is(t, "^=")
+        || sym_is(t, "<<=") || sym_is(t, ">>=");
+}
+
+// step 171: `=>` 式ラムダの本体を読む。入れ子は右結合（`x => y => x + y`）で、
+// スイート本体の文脈（suite_lambda_ctx）は入れ子の末尾へ引き継ぐ。
+// 代入式を直接本体に置く形（`x => y = x` 等）は括弧を要求して案内する
+// （`x => (y = x)` は括弧式の中で assign() を通るため許可される）
+Node* parse_fat_lambda_body_expr() {
+    if (lambda_fat_arrow_ahead()) {
+        return parse_fat_lambda(token);
+    }
     int placeholder_arity = 0;
     if (placeholder_ahead(&placeholder_arity)) {
         return parse_placeholder_lambda(placeholder_arity, token);
+    }
+    if (lambda_arrow_ahead()) {
+        if (token->kind != TK_IDENT || !ident_is_bound(token)) {
+            return parse_lambda(true, token);
+        }
+    }
+    int saved_suite = suite_lambda_ctx;
+    suite_lambda_ctx = SUITE_CTX_NONE;
+    Node* node = range();
+    suite_lambda_ctx = saved_suite;
+    if (!at_expr_line_break()) {
+        if (is_assign_op_token(token) || annotation_ahead()
+                || (!suppress_multi && sym_is(token, ",") && comma_assign_ahead())) {
+            error_at(token_start(token), token_end(token),
+                "ラムダの式本体で代入式を使う場合は括弧で囲んでください（例: `x => (y = x)`）");
+        }
+    }
+    return node;
+}
+
+static Node* assign() {
+    int saved_suite = suite_lambda_ctx;
+    if (lambda_fat_arrow_ahead()) {
+        return parse_fat_lambda(token);
+    }
+    int placeholder_arity = 0;
+    if (placeholder_ahead(&placeholder_arity)) {
+        suite_lambda_ctx = SUITE_CTX_NONE;
+        Node* r = parse_placeholder_lambda(placeholder_arity, token);
+        suite_lambda_ctx = saved_suite;
+        return r;
     }
     if (lambda_arrow_ahead()) {
         // `(x, y) -> 式` は形でラムダと区別できるので常に従来どおり。
@@ -1822,15 +1984,20 @@ static Node* assign() {
         // ラムダの引数名として扱う。帰結として、束縛済みの変数と
         // 同名の引数を持つ裸ラムダは書けない（fn 形で書く）
         if (token->kind != TK_IDENT || !ident_is_bound(token)) {
-            return parse_lambda(true, token);
+            suite_lambda_ctx = SUITE_CTX_NONE;
+            Node* r = parse_lambda(true, token);
+            suite_lambda_ctx = saved_suite;
+            return r;
         }
     }
+    suite_lambda_ctx = SUITE_CTX_NONE;
     Token* first_token = token;
     Node* node = parse_target(false);
     Token* error_token = token;
     // 対象グループ（step 156）の後には `,` か `=` しか続かない。
     // 矢印や型注釈などの単独代入の形とは組み合わせない
     if (node->kind == ND_TGROUP && !sym_is(token, ",") && !sym_is(token, "=")) {
+        suite_lambda_ctx = saved_suite;
         error_at(token_start(first_token), token_end(token), "対象グループの後には`,`か`=`が必要です");
     }
     // 矢印演算子（step 66）: 代入に準ずる低い優先順位で、右側は完全な式を
@@ -1850,6 +2017,7 @@ static Node* assign() {
             Node* rhs = assign();
             suppress_multi = saved;
             anode->right_child = is_right_arrow ? bind_target_node(rhs) : rhs;
+            suite_lambda_ctx = saved_suite;
             return anode;
         }
     }
@@ -1898,6 +2066,7 @@ static Node* assign() {
         // なるかどうかが値の型で決まるため、個数の確定は型検査へ
         // 遅らせる。それ以外の不一致は従来どおりここでエラーにする
         if (ntargets != nvalues && !(nvalues == 1 && ntargets >= 2)) {
+            suite_lambda_ctx = saved_suite;
             error_at(token_start(first_token), token_end(first_token), "代入先と値の個数が一致しません（代入先%d個、値%d個）", ntargets, nvalues);
         }
         bind_multi_targets(targets);
@@ -1920,19 +2089,23 @@ static Node* assign() {
                 multi->save_offset = locals->offset;
             }
         }
+        suite_lambda_ctx = saved_suite;
         return multi;
     }
     if (suppress_anno ? annotation_ahead() && consume(":") : consume(":")) {
         Node* assign_node = create_node(ND_ASSIGN);
         node = bind_target_node(node);
         if (node->kind != ND_LVAR && node->kind != ND_GVAR) {
+            suite_lambda_ctx = saved_suite;
             error_at(token_start(error_token), token_end(error_token), "型注釈は変数にだけ付けられます");
         }
         assign_node->anno = parse_type();
         expect("=");
         assign_node->tok = node->tok;
         assign_node->left_child = node;
+        suite_lambda_ctx = saved_suite;
         assign_node->right_child = assign();
+        suite_lambda_ctx = SUITE_CTX_NONE;
         // 注釈つきの束縛は宣言: 対象が外側のブロックの変数なら、
         // 現在のブロックに新しい変数を作って差し替える（step 102）。
         // 右辺の解析が終わってから行うので、右辺の同名参照は
@@ -1943,7 +2116,9 @@ static Node* assign() {
         Node* assign_node = create_node(ND_ASSIGN);
         assign_node->tok = node->tok;
         assign_node->left_child = bind_target_node(node);
+        suite_lambda_ctx = saved_suite;
         assign_node->right_child = assign();
+        suite_lambda_ctx = SUITE_CTX_NONE;
         node = assign_node;
     } else if (consume("+=")) {
         Node* assign_node = create_node(ND_OPASSIGN);
@@ -2090,6 +2265,7 @@ static Node* assign() {
         assign_node->right_child = assign();
         node = assign_node;
     }
+    suite_lambda_ctx = saved_suite;
     return node;
 }
 
@@ -2405,12 +2581,15 @@ static Node* parse_comprehension(CompClause* cc) {
 static Node* array_literal() {
     Node* node;
     expr_depth++;
+    int saved_suite = suite_lambda_ctx;
+    suite_lambda_ctx = SUITE_CTX_NONE;
     if (consume("]")) {
         node = create_node(ND_ARRAY);
         register_array(0);
         node->array_len = 0;
         node->body = NULL;
         node->offset = locals->offset;
+        suite_lambda_ctx = saved_suite;
         expr_depth--;
         return node;
     }
@@ -2418,6 +2597,7 @@ static Node* array_literal() {
     if (comprehension_clause_ahead(&cc)) {
         node = parse_comprehension(&cc);
         free(cc.leaves);
+        suite_lambda_ctx = saved_suite;
         expr_depth--;
         return node;
     }
@@ -2455,6 +2635,7 @@ static Node* array_literal() {
     }
     suppress_multi = saved;
     expect("]");
+    suite_lambda_ctx = saved_suite;
     expr_depth--;
     return node;
 }

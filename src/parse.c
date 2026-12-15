@@ -638,10 +638,19 @@ static Node* suite_body(Token* hdr);
 static Node* header_expr();
 static Node* cond_expr();
 
+// step 171: 1行形 `=>:` スイート本体が末尾の `;` を消費済みである印
+static bool suite_lambda_ended = false;
+
 // 文（やフィールド）の終わり。`;` があれば消費する。なければ、次の
 // トークンが改行の後か、`}` か、ファイル末尾でなければならない
 // （step 55: `;` は省略できるが、その場合は改行が区切りになる）
 static void expect_stmt_end(const char* subject) {
+    if (suite_lambda_ended) {
+        suite_lambda_ended = false;
+        if (token->prev && token->prev->kind == TK_SYMBOL && token->prev->len == 1 && token->prev->str[0] == ';') {
+            return;
+        }
+    }
     if (consume(";")) {
         return;
     }
@@ -1403,7 +1412,11 @@ static Node* stmt() {
         node->tok = start;
         return node;
     } else {
+        int saved_suite = suite_lambda_ctx;
+        suite_lambda_ctx = SUITE_CTX_STMT;
+        suite_lambda_ended = false;
         Node* node = expr();
+        suite_lambda_ctx = saved_suite;
         expect_stmt_end("文");
         return node;
     }
@@ -1708,6 +1721,7 @@ static Node* suite_body(Token* hdr) {
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_suite = suite_lambda_ctx;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             Node* s = stmt();
@@ -1721,6 +1735,8 @@ static Node* suite_body(Token* hdr) {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            suite_lambda_ctx = saved_suite;
+            suite_lambda_ended = false;
             // 失敗した文が内側の文脈を積んだまま戻ってきた場合に備え、
             // この suite の文脈まで巻き戻す
             block_ctx_depth = my_ctx_depth;
@@ -1759,6 +1775,7 @@ static Node* parse_stmt_list() {
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_suite = suite_lambda_ctx;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             Node* s = stmt();
@@ -1772,6 +1789,8 @@ static Node* parse_stmt_list() {
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            suite_lambda_ctx = saved_suite;
+            suite_lambda_ended = false;
             block_ctx_depth = my_ctx_depth;
             if (at_eof()) {
                 break;
@@ -1808,7 +1827,11 @@ static Node* stmt_return(Token* kw) {
             && (token->str[0] == ';' || token->str[0] == '}'))
         || (token->prev && token->line > token->prev->line);
     if (!bare) {
+        int saved_suite = suite_lambda_ctx;
+        suite_lambda_ctx = SUITE_CTX_STMT;
+        suite_lambda_ended = false;
         node->left_child = expr();
+        suite_lambda_ctx = saved_suite;
     }
     expect_stmt_end("文");
     return node;
@@ -2259,9 +2282,12 @@ static Node* make_for_count(Node* count, Token* kw) {
 // 続く場合だけ注釈として扱う（expr.c の suppress_anno）
 static Node* cond_expr() {
     bool saved = suppress_anno;
+    int saved_suite = suite_lambda_ctx;
     suppress_anno = true;
+    suite_lambda_ctx = SUITE_CTX_NONE;
     Node* node = expr();
     suppress_anno = saved;
+    suite_lambda_ctx = saved_suite;
     return node;
 }
 
@@ -2270,9 +2296,12 @@ static Node* cond_expr() {
 // 注釈として扱う（expr.c の suppress_anno）
 static Node* header_expr() {
     bool saved = suppress_anno;
+    int saved_suite = suite_lambda_ctx;
     suppress_anno = true;
+    suite_lambda_ctx = SUITE_CTX_NONE;
     Node* node = expr();
     suppress_anno = saved;
+    suite_lambda_ctx = saved_suite;
     return node;
 }
 
@@ -2469,7 +2498,23 @@ struct LambdaFrame {
 
 static void lambda_frame_begin(LambdaFrame* frame) {
     LambdaParse* lp = calloc(1, sizeof(LambdaParse));
-    lp->outer_locals = locals;
+    if (is_top_level) {
+        // トップレベルでは名前付き変数は globals にあるため、直前の
+        // def / prelude の locals を捕捉対象にしない。トップレベルの
+        // ループ変数（top_loop_vars）だけを捕捉対象として写す
+        LVar* head = NULL;
+        for (TopLoopVar* tv = top_loop_vars; tv; tv = tv->next) {
+            LVar* lv = calloc(1, sizeof(LVar));
+            lv->name = (char*)tv->name;
+            lv->len = tv->len;
+            lv->offset = tv->offset;
+            lv->next = head;
+            head = lv;
+        }
+        lp->outer_locals = head;
+    } else {
+        lp->outer_locals = locals;
+    }
     lp->outer = lambda_stack;
     lambda_stack = lp;
     frame->lp = lp;
@@ -2594,6 +2639,185 @@ Node* parse_lambda(bool arrow, Token* kw) {
             param_borrow, return_type, kw);
 }
 
+// step 171: `=>` ラムダの先読み判定。
+//   1) `識別子 =>`（外側の同名変数が束縛済みでも常にラムダ）
+//   2) `([引数, ...]) [-> 戻り型] =>`（引数注釈・借用印・戻り型注釈可）
+// 戻り型注釈の判定は既知の型構文で照合するため、旧矢印ラムダの
+// `(x) -> y => x + y`（`y` は未定義の識別子＝内側ラムダの引数）とは
+// 衝突しない。引数リストに注釈・借用印がある場合は旧矢印形になら
+// ないため、未定義型名の typo（`(x: int) -> Bogus => x`）も拾って
+// `parse_return_type` の明示エラーへ流す
+static bool tok_sym_eq(Token* t, const char* s) {
+    int n = (int)strlen(s);
+    return t && t->kind == TK_SYMBOL && t->len == n && !memcmp(t->str, s, n);
+}
+
+bool lambda_fat_arrow_ahead() {
+    Token* t = token;
+    if (t->kind == TK_IDENT) {
+        return tok_sym_eq(t->next, "=>");
+    }
+    if (!tok_sym_eq(t, "(")) {
+        return false;
+    }
+    t = t->next;
+    bool has_anno_or_borrow = false;
+    if (tok_sym_eq(t, ")")) {
+        t = t->next;
+    } else {
+        while (true) {
+            if (tok_sym_eq(t, "$") || tok_sym_eq(t, "&")) {
+                has_anno_or_borrow = true;
+                t = t->next;
+            } else if (t && t->kind == TK_IDENT && t->next && t->next->kind == TK_IDENT
+                    && t->len == 2 && (!memcmp(t->str, "ro", 2) || !memcmp(t->str, "rw", 2))) {
+                has_anno_or_borrow = true;
+                t = t->next;
+            }
+            if (!t || t->kind != TK_IDENT) {
+                return false;
+            }
+            t = t->next;
+            if (tok_sym_eq(t, ":")) {
+                has_anno_or_borrow = true;
+                t = t->next;
+                int paren_d = 0;
+                int bracket_d = 0;
+                int angle_d = 0;
+                int consumed = 0;
+                while (t && t->kind != TK_EOF) {
+                    if (paren_d == 0 && bracket_d == 0 && angle_d == 0
+                            && (tok_sym_eq(t, ",") || tok_sym_eq(t, ")"))) {
+                        break;
+                    }
+                    if (tok_sym_eq(t, "(")) {
+                        paren_d++;
+                    } else if (tok_sym_eq(t, ")")) {
+                        paren_d--;
+                    } else if (tok_sym_eq(t, "[")) {
+                        bracket_d++;
+                    } else if (tok_sym_eq(t, "]")) {
+                        bracket_d--;
+                    } else if (tok_sym_eq(t, "<")) {
+                        angle_d++;
+                    } else if (tok_sym_eq(t, ">")) {
+                        angle_d--;
+                    } else if (tok_sym_eq(t, ">>")) {
+                        angle_d -= 2;
+                    } else if (tok_sym_eq(t, ">>>")) {
+                        angle_d -= 3;
+                    }
+                    if (paren_d < 0 || bracket_d < 0 || angle_d < 0) {
+                        return false;
+                    }
+                    consumed++;
+                    t = t->next;
+                }
+                if (consumed == 0) {
+                    return false;
+                }
+            }
+            if (tok_sym_eq(t, ",")) {
+                t = t->next;
+                continue;
+            }
+            if (tok_sym_eq(t, ")")) {
+                t = t->next;
+                break;
+            }
+            return false;
+        }
+    }
+    if (tok_sym_eq(t, "=>")) {
+        return true;
+    }
+    if (tok_sym_eq(t, "->")) {
+        Token* after = scan_return_type_tok(t->next);
+        if (after && tok_sym_eq(after, "=>")) {
+            return true;
+        }
+        if (has_anno_or_borrow) {
+            int line = t->line;
+            for (Token* q = t->next; q && q->kind != TK_EOF && q->line == line; q = q->next) {
+                if (tok_sym_eq(q, "=>")) {
+                    return true;
+                }
+                if (tok_sym_eq(q, ";")) {
+                    break;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// step 171: `=>` ラムダ（式本体と `=>:` スイート本体）を解析する
+Node* parse_fat_lambda(Token* kw) {
+    LambdaFrame frame;
+    lambda_frame_begin(&frame);
+
+    Type* param_types[6] = {};
+    int param_borrow[6] = {};
+    int nparams = 0;
+    Type* return_type = NULL;
+
+    if (consume("(")) {
+        nparams = parse_params(param_types, param_borrow);
+        if (nparams > 6) {
+            error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
+        }
+        if (consume("->")) {
+            return_type = parse_return_type();
+        }
+    } else {
+        Token* p = consume_ident();
+        if (!p) {
+            char* actual = token_text(token);
+            if (actual) {
+                error_at(token_start(token), token_end(token), "引数名が必要ですが、%sが見つかりました", actual);
+            } else {
+                error_at(token_start(token), token_end(token), "引数名が必要ですが、ファイルの末尾に達しました");
+            }
+        }
+        register_lvar(p);
+        nparams = 1;
+    }
+
+    Token* arrow_tok = token;
+    expect("=>");
+
+    Node* body;
+    bool expr_body = false;
+    if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ':') {
+        Token* colon = token;
+        if (suite_lambda_ctx == SUITE_CTX_CALL_ARG) {
+            error_at(token_start(colon), token_end(colon),
+                "呼び出し引数の中では`=>:`のスイート本体は書けません（`f = (...) =>:`のように変数へ代入してから渡してください）");
+        }
+        if (suite_lambda_ctx != SUITE_CTX_STMT || expr_depth > 0) {
+            error_at(token_start(colon), token_end(colon),
+                "この位置では`=>:`のスイート本体は書けません（代入の右辺や return に切り出して書いてください）");
+        }
+        int saved_suite = suite_lambda_ctx;
+        suite_lambda_ctx = SUITE_CTX_NONE;
+        body = suite_body(kw);
+        suite_lambda_ctx = saved_suite;
+        suite_lambda_ended = true;
+    } else {
+        expr_body = true;
+        Node* ret = create_node(ND_RETURN);
+        ret->tok = arrow_tok;
+        ret->left_child = parse_fat_lambda_body_expr();
+        body = ret;
+    }
+
+    Node* node = lambda_frame_finish(&frame, body, nparams, param_types,
+            param_borrow, return_type, kw);
+    node->func->lambda_expr_body = expr_body;
+    node->func->is_fat_lambda = true;
+    return node;
+}
+
 // プレースホルダラムダ（step 168）: `_ * 2` や `_1 + _2` のような、
 // プレースホルダを含む式全体をラムダにする。引数は `_1` .. `_arity`
 // で、`_` は `_1` の別名（同じスロットを指す）。引数の型は通常の
@@ -2627,7 +2851,10 @@ Node* parse_placeholder_lambda(int arity, Token* first) {
     Node* ret = create_node(ND_RETURN);
     ret->tok = first;
     ret->left_child = expr();
-    return lambda_frame_finish(&frame, ret, arity, NULL, NULL, NULL, first);
+    Node* node = lambda_frame_finish(&frame, ret, arity, NULL, NULL, NULL, first);
+    node->func->lambda_expr_body = true;
+    node->func->is_placeholder = true;
+    return node;
 }
 
 static Class* register_class(char* name, int len) {
@@ -3218,6 +3445,7 @@ Function* program() {
         TopLoopVar* saved_tlv = top_loop_vars;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
+        int saved_suite = suite_lambda_ctx;
         int saved_ctx_depth = block_ctx_depth;
         // step 155: TESTCASE 本体の解析中に def / class の項目が失敗
         // すると、function() の初期化で本体側の hw とスコープ印まで
@@ -3236,6 +3464,8 @@ Function* program() {
             top_loop_vars = saved_tlv;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
+            suite_lambda_ctx = saved_suite;
+            suite_lambda_ended = false;
             locals_hw = saved_hw;
             scope_marks = saved_marks;
             // 失敗した項目が文脈を積んだまま戻ってきた場合に備え、

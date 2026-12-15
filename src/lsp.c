@@ -1287,7 +1287,7 @@ static void sem_walk_func_def(Function* f) {
 static void sem_walk_lambda_def(Node* node) {
     Function* f = node->func;
     Token* kw = node->tok;
-    if (!f || !kw) {
+    if (!f || !kw || f->is_placeholder) {
         return;
     }
     SemParams* rec = sem_params_for(f);
@@ -1302,17 +1302,15 @@ static void sem_walk_lambda_def(Node* node) {
         return;
     }
     if (sem_tok_is_sym(kw, "(")) {
-        // 矢印形の括弧つき引数: 素の識別子が並ぶだけ
-        for (Token* t = kw->next; t && !sem_tok_is_sym(t, ")"); t = t->next) {
-            if (t->kind == TK_IDENT) {
-                sem_emit_tok(t, ST_PARAMETER, 0);
-                sem_record_param(rec, t);
-            }
+        // 括弧つき引数: 旧 `(x, y) ->` と新 `(x: int, $a: [int]) -> int =>` の両方に対応
+        Token* t = sem_walk_params(kw, NULL, false, rec);
+        if (f->is_fat_lambda && sem_tok_is_sym(t, "->")) {
+            sem_walk_type_span(t->next, NULL);
         }
         return;
     }
     if (kw->kind == TK_IDENT) {
-        // 矢印形の単一引数
+        // 単一引数 (`x ->` / `x =>`)
         sem_emit_tok(kw, ST_PARAMETER, 0);
         sem_record_param(rec, kw);
     }

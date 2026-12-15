@@ -61,6 +61,7 @@ static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]) {
     *nf = *fn;
     nf->next = NULL;
     nf->lambda_checked = false;
+    nf->param_int_defaulted = 0;
     nf->func_type = NULL;
     for (int i = 0; i < 6; i++) {
         nf->param_types[i] = subst_type(fn->param_types[i], tmpl, targs);

@@ -179,6 +179,13 @@ static Type* expected_type;
 // ラムダ本体の検査中に、その関数が捕まえた変数の一覧
 static Capture* current_captures;
 
+static const char* defaulted_lambda_suffix(Type* t) {
+    if (t && t->kind == TY_FUNC && t->func_param_defaulted) {
+        return "（ラムダの引数は数値文脈のため int と既定しました。別の型で使う場合は型注釈を付けてください）";
+    }
+    return "";
+}
+
 // ノードの代表トークンが現在のソース（利用者のファイル）の範囲内にあれば
 // 位置つきで、なければ位置なしでエラーを出す。prelude 由来のノードや
 // そのジェネリクスクローンは prelude のバッファを指すため、範囲チェック
@@ -186,6 +193,36 @@ static Capture* current_captures;
 static void error_node(Node* node, char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
+    bool annotate_defaulted = current_fn && current_fn->is_lambda
+        && current_fn->param_int_defaulted != 0;
+    char msg[4096];
+    if (annotate_defaulted) {
+        vsnprintf(msg, sizeof(msg), fmt, ap);
+        va_end(ap);
+        if (strstr(msg, "`int`") && !strstr(msg, "int と既定")) {
+            size_t cur = strlen(msg);
+            snprintf(msg + cur, sizeof(msg) - cur,
+                "（ラムダの引数は数値文脈のため int と既定しました。別の型で使う場合は型注釈を付けてください）");
+        }
+        Token* tok = node ? node->tok : NULL;
+        if (tok && tok->str && src) {
+            uintptr_t p = (uintptr_t)tok->str;
+            uintptr_t lo = (uintptr_t)src;
+            uintptr_t hi = lo + (uintptr_t)strlen(src);
+            if (p >= lo && p + (uintptr_t)tok->len <= hi) {
+                long start = (long)(p - lo);
+                error_at(start, start + tok->len, "%s", msg);
+                return;
+            }
+        }
+        if (tok && tok->kind == TK_STR && tok->val > 0 && src
+                && tok->val - 1 < (long)strlen(src)) {
+            error_at(tok->val - 1, tok->val, "%s", msg);
+            return;
+        }
+        error_plain("%s", msg);
+        return;
+    }
     Token* tok = node ? node->tok : NULL;
     if (tok && tok->str && src) {
         // 別バッファを指すトークンとの比較になるため、ポインタのままではなく
@@ -1439,7 +1476,7 @@ static Node* make_inf_str_call(Node* expr) {
 // 変数の型（注釈または記録済み）と代入する値の型が食い違えばエラー
 static void check_assign_type(Node* lhs, Type* expected, Type* rhs) {
     if (expected && expected->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(expected, rhs)) {
-        error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています", lhs->len, lhs->name, type_text(expected), type_text(rhs));
+        error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています%s", lhs->len, lhs->name, type_text(expected), type_text(rhs), defaulted_lambda_suffix(rhs));
     }
 }
 
@@ -4638,7 +4675,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
     for (int i = 0; init && i < nargs && i + 1 < init->nparams; i++) {
         Type* pt = init->param_types[i + 1];
         if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-            error_node(node, "クラス`%.*s`の`__init__`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, type_text(pt), type_text(arg_types[i]));
+            error_node(node, "クラス`%.*s`の`__init__`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
         }
     }
     // 借用引数（step 106）: __init__ の引数への rw の適用
@@ -4734,6 +4771,223 @@ static Type* check_funcref(Node* node, Type* expected) {
     return &ty_unknown;
 }
 
+static void finalize_return_value(Node* node, Type* rt);
+
+// step 171: 数値文脈だけの int 既定のための使用位置解析。
+// 期待型も型注釈もないラムダ引数について、本体の使用が算術・
+// ビット演算・数値比較・論理演算の範囲に収まる場合だけ int と
+// 既定する。添字アクセス・フィールドアクセス・メソッド呼び出し・
+// 呼び出し・分解・ポインタ演算・`in` 右辺などがある場合は既定化しない
+typedef struct {
+    bool saw_numeric;
+    bool saw_disallowed;
+    bool saw_index_member_method;
+} ParamUseInfo;
+
+typedef struct {
+    bool is_cap;
+    int offset;
+    Capture* cap;
+} ParamRefTarget;
+
+static bool is_param_ref(Node* n, ParamRefTarget target) {
+    if (!n) {
+        return false;
+    }
+    if (target.is_cap) {
+        return n->kind == ND_CAPVAR && n->offset == target.offset;
+    }
+    return n->kind == ND_LVAR && n->offset == target.offset;
+}
+
+static bool is_numeric_binop(BinOp op) {
+    switch (op) {
+        case OP_ADD:
+        case OP_SUB:
+        case OP_MUL:
+        case OP_DIV:
+        case OP_MOD:
+        case OP_POW:
+        case OP_FDIV:
+        case OP_BITAND:
+        case OP_BITOR:
+        case OP_BITXOR:
+        case OP_SHL:
+        case OP_SHR:
+        case OP_LT:
+        case OP_LE:
+        case OP_EQ:
+        case OP_NE:
+        case OP_AND:
+        case OP_OR:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool is_numeric_unop(UnaryOp op) {
+    return op == OP_BITNOT || op == OP_NOT;
+}
+
+static void walk_param_use(Node* node, ParamRefTarget target, ParamUseInfo* info) {
+    for (Node* n = node; n; n = n->next) {
+        switch (n->kind) {
+            case ND_BINOP:
+                if (n->op.binop == OP_IN || n->op.binop == OP_NOTIN) {
+                    if (is_param_ref(n->right_child, target)) {
+                        info->saw_disallowed = true;
+                    }
+                } else if (is_numeric_binop(n->op.binop)) {
+                    if (is_param_ref(n->left_child, target)
+                            || is_param_ref(n->right_child, target)) {
+                        info->saw_numeric = true;
+                    }
+                }
+                walk_param_use(n->left_child, target, info);
+                walk_param_use(n->right_child, target, info);
+                break;
+            case ND_CHAIN: {
+                Node* first = n->left_child;
+                Node* pairs = n->body;
+                if (pairs && is_param_ref(first, target)) {
+                    if (is_numeric_binop(pairs->op.binop)) {
+                        info->saw_numeric = true;
+                    }
+                }
+                walk_param_use(first, target, info);
+                for (Node* p = pairs; p; p = p->next) {
+                    if (is_param_ref(p->left_child, target)) {
+                        if (p->op.binop == OP_IN || p->op.binop == OP_NOTIN) {
+                            info->saw_disallowed = true;
+                        } else if (is_numeric_binop(p->op.binop)) {
+                            info->saw_numeric = true;
+                        }
+                        if (p->next && is_numeric_binop(p->next->op.binop)) {
+                            info->saw_numeric = true;
+                        }
+                    }
+                    walk_param_use(p->left_child, target, info);
+                }
+                break;
+            }
+            case ND_UNARY:
+                if (is_numeric_unop(n->op.unop)) {
+                    if (is_param_ref(n->left_child, target)) {
+                        info->saw_numeric = true;
+                    }
+                } else {
+                    if (is_param_ref(n->left_child, target)) {
+                        info->saw_disallowed = true;
+                    }
+                }
+                walk_param_use(n->left_child, target, info);
+                break;
+            case ND_INDEX:
+            case ND_SAFEIDX:
+            case ND_SLICE:
+                if (is_param_ref(n->left_child, target)) {
+                    info->saw_disallowed = true;
+                    info->saw_index_member_method = true;
+                }
+                walk_param_use(n->left_child, target, info);
+                walk_param_use(n->right_child, target, info);
+                walk_param_use(n->args, target, info);
+                break;
+            case ND_MEMBER:
+            case ND_MCALL:
+                if (is_param_ref(n->left_child, target)) {
+                    info->saw_disallowed = true;
+                    info->saw_index_member_method = true;
+                }
+                walk_param_use(n->left_child, target, info);
+                walk_param_use(n->args, target, info);
+                walk_param_use(n->named_args, target, info);
+                break;
+            case ND_VCALL:
+                if (is_param_ref(n->left_child, target)) {
+                    info->saw_disallowed = true;
+                }
+                walk_param_use(n->left_child, target, info);
+                walk_param_use(n->args, target, info);
+                break;
+            case ND_MULTIASSIGN:
+                if (n->array_len == 1 && is_param_ref(n->args, target)) {
+                    info->saw_disallowed = true;
+                }
+                walk_param_use(n->body, target, info);
+                walk_param_use(n->args, target, info);
+                break;
+            case ND_LAMBDA: {
+                Function* inner = n->func;
+                if (inner) {
+                    for (Capture* c = inner->captures; c; c = c->next) {
+                        bool match = target.is_cap
+                            ? (c->src_is_env && c->src_cap == target.cap)
+                            : (!c->src_is_env && c->src_offset == target.offset);
+                        if (match) {
+                            ParamRefTarget sub = { true, c->env_offset, c };
+                            walk_param_use(inner->body, sub, info);
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
+            default:
+                walk_param_use(n->left_child, target, info);
+                walk_param_use(n->right_child, target, info);
+                walk_param_use(n->cond, target, info);
+                walk_param_use(n->then, target, info);
+                walk_param_use(n->els, target, info);
+                walk_param_use(n->init, target, info);
+                walk_param_use(n->inc, target, info);
+                walk_param_use(n->body, target, info);
+                walk_param_use(n->args, target, info);
+                walk_param_use(n->named_args, target, info);
+                walk_param_use(n->unpack_stmt, target, info);
+                break;
+        }
+    }
+}
+
+static bool type_has_var(Type* t) {
+    if (!t) {
+        return false;
+    }
+    if (t->kind == TY_VAR) {
+        return true;
+    }
+    if (t->kind == TY_ARRAY || t->kind == TY_ADDR) {
+        return type_has_var(t->elem);
+    }
+    if (t->kind == TY_TUPLE) {
+        for (int i = 0; i < t->count; i++) {
+            if (type_has_var(t->elems[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (t->kind == TY_CLASS) {
+        for (int i = 0; i < t->targ_count; i++) {
+            if (type_has_var(t->targs[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (t->kind == TY_FUNC) {
+        for (int i = 0; i < t->func_nparams; i++) {
+            if (type_has_var(t->func_params[i])) {
+                return true;
+            }
+        }
+        return type_has_var(t->func_ret);
+    }
+    return false;
+}
+
 // ラムダ本体のオンデマンド検査。本体は外側の関数の検査の途中で呼ばれるため、
 // 検査状態（local_types と現在関数まわり）を退避してから本体を歩く。
 // 期待型があれば引数型と戻り値型をそれで補い、捕捉の型は外側の文脈から確定する
@@ -4761,7 +5015,7 @@ static Type* check_lambda(Node* node, Type* expected) {
         }
     }
     if (fn->lambda_checked) {
-        if (expected && expected->kind == TY_FUNC && fn->func_type && !type_equals(expected, fn->func_type)) {
+        if (expected && expected->kind == TY_FUNC && !type_has_var(expected) && fn->func_type && !type_equals(expected, fn->func_type)) {
             error_node(node, "ラムダの型は`%s`ですが、`%s`が期待されています", type_text(fn->func_type), type_text(expected));
         }
         return fn->func_type ? fn->func_type : &ty_unknown;
@@ -4775,7 +5029,7 @@ static Type* check_lambda(Node* node, Type* expected) {
             if (!et || et->kind == TY_UNKNOWN) {
                 continue;
             }
-            if (fn->param_types[i] && !type_equals(fn->param_types[i], et)) {
+            if (!type_has_var(et) && fn->param_types[i] && !type_equals(fn->param_types[i], et)) {
                 error_node(node, "ラムダの引数の型は`%s`ですが、`%s`が期待されています", type_text(fn->param_types[i]), type_text(et));
             }
             if (!fn->param_types[i]) {
@@ -4785,7 +5039,7 @@ static Type* check_lambda(Node* node, Type* expected) {
                 // 手がかりになる。T のまま固定すると、解決済みの
                 // fn(int, int) -> int と fn(T, T) -> int が一致せず
                 // オーバーロード解決に落ちる
-                fn->param_types[i] = et->kind == TY_VAR ? &ty_unknown : et;
+                fn->param_types[i] = type_has_var(et) ? &ty_unknown : et;
             }
         }
         // 期待型の戻り値が型変数（ジェネリックな引数型 fn(T, T) -> T
@@ -4795,13 +5049,28 @@ static Type* check_lambda(Node* node, Type* expected) {
         // 「戻り値は T ですが int」と誤って弾かれる（step 168:
         // SegTree へプレースホルダラムダを直接渡す形）
         if (!fn->return_type && expected->func_ret && expected->func_ret->kind != TY_UNKNOWN
-                && expected->func_ret->kind != TY_VAR) {
+                && !type_has_var(expected->func_ret)) {
             fn->return_type = expected->func_ret;
         }
     }
     for (int i = 0; i < fn->nparams; i++) {
         if (!fn->param_types[i]) {
-            error_node(node, "ラムダの引数の型が分かりません（型注釈を付けるか、関数型が期待される場所で使ってください）");
+            // step 171: 数値文脈だけの int 既定。期待型も注釈もなく、
+            // 借用印のない引数について、使用が算術・ビット演算・
+            // 数値比較・論理演算の範囲に収まる場合だけ int とみなす
+            ParamUseInfo uinfo = {};
+            if (fn->param_borrow[i] == BORROW_NONE) {
+                ParamRefTarget tgt = { false, layout_param_offset(i), NULL };
+                walk_param_use(fn->body, tgt, &uinfo);
+            }
+            if (uinfo.saw_numeric && !uinfo.saw_disallowed) {
+                fn->param_types[i] = &ty_int;
+                fn->param_int_defaulted |= (unsigned char)(1u << i);
+            } else if (uinfo.saw_index_member_method) {
+                error_node(node, "ラムダの引数の型が分かりません（添字アクセス・フィールドアクセス・メソッド呼び出しがある引数は int と既定されません。型注釈を付けるか、関数型が期待される場所で使ってください）");
+            } else {
+                error_node(node, "ラムダの引数の型が分かりません（数値演算・ビット演算・比較・論理演算のみに使う引数だけ int と既定されます。型注釈を付けるか、関数型が期待される場所で使ってください）");
+            }
         }
     }
     // 捕捉の型を確定する。直接捕捉は外側の local_types から、推移的捕捉は
@@ -4872,10 +5141,50 @@ static Type* check_lambda(Node* node, Type* expected) {
             local_types[i + 1] = fn->param_types[i];
         }
     }
-    for (Node** link = &fn->body; *link; link = &(*link)->next) {
-        // 暗黙リターンは廃止（step 140）: 末尾の式文はただの文として
-        // 評価され、戻り値にはならない
-        check_node(*link);
+    if (fn->lambda_expr_body && fn->body && fn->body->kind == ND_RETURN
+            && fn->body->left_child && !fn->body->next) {
+        // step 171: `=> 式` とプレースホルダラムダの式本体。
+        // void 呼び出しが本体なら void ラムダとし、非 void 式は値を返す
+        Node* ret_node = fn->body;
+        expected_type = current_return && current_return->kind != TY_VOID
+            ? current_return : NULL;
+        Type* rt = check_node(ret_node->left_child);
+        expected_type = NULL;
+        if (rt->kind == TY_VOID) {
+            if (current_return && current_return->kind != TY_VOID) {
+                error_node(ret_node, "ラムダの戻り値は`%s`ですが、戻り値のない式が本体になっています", type_text(current_return));
+            } else {
+                fn->body = ret_node->left_child;
+                fn->return_type = &ty_void;
+                current_return = &ty_void;
+                body_falls = false;
+            }
+        } else if (current_return && current_return->kind == TY_VOID) {
+            error_node(ret_node, "ラムダの戻り値は`void`ですが、`%s`が返されています", type_text(rt));
+        } else {
+            current_valued_return = true;
+            if (current_return && is_inf_type(current_return) && rt->kind == TY_INT) {
+                ret_node->left_child = widen_to_inf(ret_node->left_child);
+                rt = &ty_inf;
+            }
+            if (rt->kind != TY_UNKNOWN) {
+                if (!current_return) {
+                    fn->return_type = rt;
+                    current_return = rt;
+                } else if (!type_equals(current_return, rt)) {
+                    error_node(ret_node, "ラムダの戻り値は`%s`ですが、`%s`が返されています%s",
+                        type_text(current_return), type_text(rt), defaulted_lambda_suffix(rt));
+                }
+            }
+            finalize_return_value(ret_node, rt);
+            ret_node->type = rt;
+        }
+    } else {
+        for (Node** link = &fn->body; *link; link = &(*link)->next) {
+            // 暗黙リターンは廃止（step 140）: 末尾の式文はただの文として
+            // 評価され、戻り値にはならない
+            check_node(*link);
+        }
     }
     collect_inline_locals(fn);
     if (fn->tc_temp_next > layout_next_frame_offset(fn->stack_size)) {
@@ -4898,6 +5207,7 @@ static Type* check_lambda(Node* node, Type* expected) {
         params[i] = fn->param_types[i] ? fn->param_types[i] : &ty_unknown;
     }
     fn->func_type = func_type(params, fn->nparams, fn->return_type ? fn->return_type : &ty_unknown);
+    fn->func_type->func_param_defaulted = fn->param_int_defaulted;
     memcpy(local_types, saved_types, sizeof(local_types));
     memcpy(tc_assigned, saved_assigned, sizeof(tc_assigned));
     if (saved_fn && tc_enclosing_depth > 0
@@ -4944,7 +5254,11 @@ static Type* check_vcall(Node* node) {
     for (int i = 0; i < nargs && i < lt->func_nparams && i < 6; i++) {
         Type* pt = lt->func_params[i];
         if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-            error_node(node, "関数値の引数には`%s`が必要ですが、`%s`が指定されています", type_text(pt), type_text(arg_types[i]));
+            if (lt->func_param_defaulted & (1u << i)) {
+                error_node(node, "関数値の引数には`%s`が必要ですが、`%s`が指定されています（ラムダの引数は数値文脈のため int と既定しました。別の型で使う場合は型注釈を付けてください）", type_text(pt), type_text(arg_types[i]));
+            } else {
+                error_node(node, "関数値の引数には`%s`が必要ですが、`%s`が指定されています%s", type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+            }
         }
     }
     { int i = 0; for (Node** pp = &node->args; *pp; pp = &(*pp)->next, i++) { if (i < lt->func_nparams) { Node* nxt = (*pp)->next; *pp = prepare_boundary_arg(*pp, lt->func_params[i]); (*pp)->next = nxt; } } }
@@ -5673,8 +5987,8 @@ static Type* check_print_multi(Node* node) {
     free(arg_types);
     node->kind = ND_BLOCK;
     node->body = head;
-    node->type = &ty_unknown;
-    return &ty_unknown;
+    node->type = &ty_void;
+    return &ty_void;
 }
 
 static Type* check_funcall(Node* node, Type* expected) {
@@ -5706,7 +6020,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++) {
             Type* pt = callee->param_types[i];
             if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-                error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
+                error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
             }
         }
         prepare_boundary_args(node, callee, 0);
@@ -5841,7 +6155,7 @@ static Type* check_funcall(Node* node, Type* expected) {
                 }
             }
             node->debug_call = true;
-            return &ty_unknown;
+            return &ty_void;
         }
         if (at->kind == TY_INF) {
             // inf 型の表示は prelude の __inf_str へ寄せる（step 112）
@@ -5853,7 +6167,7 @@ static Type* check_funcall(Node* node, Type* expected) {
                 node->name = "__println";
                 node->len = 9;
             }
-            return &ty_unknown;
+            return &ty_void;
         }
         if (is_print && at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
             // [int] の print は、要素ごとの __str__ を経ずに prelude
@@ -5863,7 +6177,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             node->name = "__print_int_array";
             node->len = 17;
             node->func = find_callable(NULL, "__print_int_array", 17);
-            return &ty_unknown;
+            return &ty_void;
         }
         if (at->kind == TY_TUPLE) {
             // タプル（step 157）はネイティブに文字列化する
@@ -5875,13 +6189,13 @@ static Type* check_funcall(Node* node, Type* expected) {
                 node->name = "__println";
                 node->len = 9;
             }
-            return &ty_unknown;
+            return &ty_void;
         }
         Class* klass = class_of(at);
         Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
         if (!method) {
             error_node(node, "`%s`型の値は %.*s できません", type_text(at), node->len, node->name);
-            return &ty_unknown;
+            return &ty_void;
         }
         if (method->nparams != 1 || (method->return_type && method->return_type->kind != TY_UNKNOWN && !(method->return_type->kind == TY_CLASS && method->return_type->klass == find_class("str", 3)))) {
             error_node(node, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", klass->len, klass->name);
@@ -5901,7 +6215,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             node->name = "__println";
             node->len = 9;
         }
-        return &ty_unknown;
+        return &ty_void;
     }
     // exit は prelude 関数にはしない。spell 関数のラベル `exit` が libc の
     // exit と衝突し、ヘルパからの呼び出しが自分自身へ戻ってしまうため、
@@ -5909,7 +6223,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (node->len == 4 && !memcmp(node->name, "exit", 4) && !callee && !klass) {
         if (nargs > 1) {
             error_node(node, "関数`exit`の引数は0個か1個ですが、%d個が指定されています", nargs);
-            return &ty_unknown;
+            return &ty_void;
         }
         if (nargs == 1 && arg_types[0]->kind != TY_UNKNOWN && !type_equals(&ty_int, arg_types[0])) {
             error_node(node, "関数`exit`の引数には`int`が必要ですが、`%s`が指定されています", type_text(arg_types[0]));
@@ -5925,7 +6239,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         node->name = "__spell_exit";
         node->len = 12;
         node->builtin = BUILTIN_EXIT;
-        return &ty_unknown;
+        return &ty_void;
     }
     if (!callee) {
         if (klass) {
@@ -5968,7 +6282,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++) {
         Type* pt = callee->param_types[i];
         if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-            error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
+            error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
         }
     }
     // chr の定数範囲チェック（step 104）: 解決先が prelude の chr の
@@ -6694,7 +7008,7 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
         for (int i = 0; i < nargs && i + 1 < method->nparams; i++) {
             Type* pt = method->param_types[i + 1];
             if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-                error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]));
+                error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
             }
         }
         finish_mcall_borrow(node, method);
@@ -6738,7 +7052,7 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
     for (int i = 0; i < nargs && i + 1 < method->nparams; i++) {
         Type* pt = method->param_types[i + 1];
         if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-            error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]));
+            error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
         }
     }
     finish_mcall_borrow(node, method);
@@ -8150,9 +8464,14 @@ static Type* check_return(Node* node) {
             current_fn->return_type = rt;
             current_return = rt;
         } else if (!type_equals(current_return, rt)) {
-            error_node(node, "関数`%.*s`の戻り値は`%s`ですが、`%s`が返されています", current_fn->len, current_fn->name, type_text(current_return), type_text(rt));
+            error_node(node, "関数`%.*s`の戻り値は`%s`ですが、`%s`が返されています%s", current_fn->len, current_fn->name, type_text(current_return), type_text(rt), defaulted_lambda_suffix(rt));
         }
     }
+    finalize_return_value(node, rt);
+    return rt;
+}
+
+static void finalize_return_value(Node* node, Type* rt) {
     // 束縛コピー（step 96）: 配列を返すときは、呼び出し側と独立な
     // 複製を返す。深さは返す値自身の型から決める（値の型が配列で
     // なければ、宣言・推論された戻り型の深さで包む）。
@@ -8200,7 +8519,6 @@ static Type* check_return(Node* node) {
             }
         }
     }
-    return rt;
 }
 
 static Node* iter_slot_node(Node* for_node) {
@@ -12969,10 +13287,50 @@ static void check_function_body(Function* fn) {
     // インライン化（本体が代入文だけの形が前提）を壊すため対象外
     bool is_init_fn = fn->klass && fn->len == 8 &&
         !memcmp(fn->name, "__init__", 8);
-    for (Node** link = &fn->body; *link; link = &(*link)->next) {
-        // 暗黙リターンは廃止（step 140）: 末尾の式文はただの文として
-        // 評価され、戻り値にはならない
-        check_node(*link);
+    if (fn->lambda_expr_body && fn->body && fn->body->kind == ND_RETURN
+            && fn->body->left_child && !fn->body->next) {
+        // step 171: `=> 式` とプレースホルダラムダの式本体。
+        // void 呼び出しが本体なら void ラムダとし、非 void 式は値を返す
+        Node* ret_node = fn->body;
+        expected_type = current_return && current_return->kind != TY_VOID
+            ? current_return : NULL;
+        Type* rt = check_node(ret_node->left_child);
+        expected_type = NULL;
+        if (rt->kind == TY_VOID) {
+            if (current_return && current_return->kind != TY_VOID) {
+                error_node(ret_node, "ラムダの戻り値は`%s`ですが、戻り値のない式が本体になっています", type_text(current_return));
+            } else {
+                fn->body = ret_node->left_child;
+                fn->return_type = &ty_void;
+                current_return = &ty_void;
+                body_falls = false;
+            }
+        } else if (current_return && current_return->kind == TY_VOID) {
+            error_node(ret_node, "ラムダの戻り値は`void`ですが、`%s`が返されています", type_text(rt));
+        } else {
+            current_valued_return = true;
+            if (current_return && is_inf_type(current_return) && rt->kind == TY_INT) {
+                ret_node->left_child = widen_to_inf(ret_node->left_child);
+                rt = &ty_inf;
+            }
+            if (rt->kind != TY_UNKNOWN) {
+                if (!current_return) {
+                    fn->return_type = rt;
+                    current_return = rt;
+                } else if (!type_equals(current_return, rt)) {
+                    error_node(ret_node, "ラムダの戻り値は`%s`ですが、`%s`が返されています%s",
+                        type_text(current_return), type_text(rt), defaulted_lambda_suffix(rt));
+                }
+            }
+            finalize_return_value(ret_node, rt);
+            ret_node->type = rt;
+        }
+    } else {
+        for (Node** link = &fn->body; *link; link = &(*link)->next) {
+            // 暗黙リターンは廃止（step 140）: 末尾の式文はただの文として
+            // 評価され、戻り値にはならない
+            check_node(*link);
+        }
     }
     collect_inline_locals(fn);
     if (fn->tc_temp_next > layout_next_frame_offset(fn->stack_size)) {

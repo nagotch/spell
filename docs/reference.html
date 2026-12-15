@@ -500,7 +500,7 @@ put a2, b2, c2</pre>
   空の <code>:</code> ブロック（文が1つもないもの）はエラーです（<code>{ }</code> の空ブロックは可）。
   インデントは空白1つが1列、タブは次の8の倍数の列まで進めて数えます。空行とコメントだけの行は判定に使われません。
   どの段にも合わない位置への dedent はエラーになります。
-  対象は <code>def</code> / <code>class</code> / <code>if</code> / <code>elif</code> / <code>else</code> / <code>while</code> / <code>for</code> と <code>@</code> 系の糖衣で、ラムダ <code>fn</code> の本体だけは <code>{ }</code> のみです。
+  対象は <code>def</code> / <code>class</code> / <code>if</code> / <code>elif</code> / <code>else</code> / <code>while</code> / <code>for</code> と <code>@</code> 系の糖衣、および <code>=&gt;:</code> ラムダです（旧 <code>fn</code> ラムダの本体だけは <code>{ }</code> のみ）。
 </p>
 
 <figure class="code">
@@ -769,17 +769,29 @@ put paths(10, 10)</pre>
 </p>
 <table>
   <tr><th>形</th><th>意味</th></tr>
-  <tr><td><code>fn(x: int) -&gt; int { ... }</code></td><td>完全形。引数の型注釈とブロック本体を持ち、戻り値の型も書ける</td></tr>
-  <tr><td><code>x -&gt; 式</code></td><td>引数1つの糖衣。本体は式1つで、その値が戻り値</td></tr>
-  <tr><td><code>(x, y) -&gt; 式</code></td><td>引数が複数の糖衣</td></tr>
+  <tr><td><code>x =&gt; 式</code> / <code>(x, y) =&gt; 式</code> / <code>() =&gt; 式</code></td><td>式ラムダ。本体は式1つで値を返す（<code>void</code> 呼び出しなら <code>void</code> ラムダ）。入れ子は右結合（<code>x =&gt; y =&gt; x + y</code>）</td></tr>
+  <tr><td><code>(x: int, y: str) =&gt; 式</code> / <code>($a: [int]) =&gt; a.sum()</code></td><td>引数に型注釈・読み取り専用借用（<code>$</code> / <code>ro</code>、<code>rw</code> は不可）を付けた式ラムダ</td></tr>
+  <tr><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>() -&gt; [int] =&gt; []</code> / <code>() -&gt; void =&gt; 式</code></td><td>戻り値の型注釈つき式ラムダ</td></tr>
+  <tr><td><code>(x, y) =&gt;:</code>（次行インデント）</td><td>スイート本体の複数文ラムダ。明示的な <code>return</code> のみで値を返す。代入右辺・<code>return</code>・文末尾で使用可</td></tr>
   <tr><td><code>_ * 2</code> / <code>_1 + _2</code></td><td>プレースホルダラムダ（下記）</td></tr>
+  <tr><td><code>fn(x: int) -&gt; int { ... }</code> / <code>x -&gt; 式</code> / <code>(x, y) -&gt; 式</code></td><td>旧形式（移行期間中の互換表記）</td></tr>
 </table>
+<p>
+  <code>=&gt;</code> ラムダの引数は外側の同名変数を常に覆い隠します（外側に同名変数があっても構文は変わりません）。
+  式ラムダで代入式を本体にする場合は括弧で囲みます（<code>x =&gt; (y = x)</code> は可、<code>x =&gt; y = x</code> はエラー）。
+  スイート本体 <code>=&gt;:</code> は初版では代入の右辺・<code>return</code>・文末尾に限り、呼び出し引数の中に直接書くことはできません
+  （<code>f = (...) =&gt;:</code> のように変数へ代入してから渡してください）。
+  スイート本体では <code>def</code> と同じく末尾の式は戻り値にならず、明示的な <code>return</code> が必要です。
+</p>
 <p>
   プレースホルダ <code>_</code> / <code>_1</code> .. <code>_6</code> を含む式は、その式全体がラムダになります
   （<code>_</code> は第1引数で <code>_1</code> の別名。引数の個数は現れた最大の番号で決まります）。
-  関数型が期待される位置で使います: 呼び出しの引数（<code>SegTree(a, 0, _1 + _2)</code> など）、
-  <code>fn</code> 型注釈つきの束縛、<code>fn</code> 型を返す関数の <code>return</code>、<code>fn</code> 型の配列・タプルの要素。
-  引数の型は期待型から決まり、決まらない位置ではエラーになります。
+  呼び出しの引数（<code>SegTree(a, 0, _1 + _2)</code> など）、<code>fn</code> 型注釈つきの束縛、
+  <code>fn</code> 型を返す関数の <code>return</code>、<code>fn</code> 型の配列・タプルの要素では期待型から引数型が決まります。
+  期待型も型注釈もない単独束縛（<code>f = _ * 2</code> や <code>f = x =&gt; x * 2</code> など）では、
+  引数の使用が算術・ビット演算・数値比較・論理演算の範囲に収まる場合だけ <code>int</code> と既定されます。
+  添字アクセス・フィールドアクセス・メソッド呼び出しがある引数（<code>key = p =&gt; p[1]</code> 等）や
+  数値演算のない引数は既定されず、型注釈を求めるエラーになります。
   括弧・添字・リテラルの中は別の式として扱われ、その中のプレースホルダは内側でラムダ化されます
   （外側がラムダ化される場合は <code>xs[_1] + _2</code> のように内側でも引数を参照できます）。
   既に束縛されている <code>_</code> / <code>_1</code> は通常の変数として扱われ、ラムダ化されません
@@ -791,36 +803,42 @@ put paths(10, 10)</pre>
   ラムダが外側のローカル変数を使うと、その変数は<strong>ラムダ式を評価した時点の値でコピー</strong>されて捕捉されます。
   コピーはラムダ専用の環境に置かれ、ラムダの中での代入はそのコピーに対して行われて呼び出しをまたいで残りますが、外側の変数とは連動しません。
   グローバル変数は捕捉されず、そのまま読み書きされます。
-  引数の型は、注釈か、代入先・引数位置などの期待型から決まります。どちらからも決まらない場合はエラーになります。
+  引数の型は、注釈か、代入先・引数位置などの期待型、または数値文脈だけの <code>int</code> 既定から決まります。どれからも決まらない場合はエラーになります。
   捕捉は作成時点のコピーなので、まだ初期化されていない変数を捕捉することはできません。
   関数の中で自分自身を代入した変数経由で再帰するクロージャや、後から代入されるクロージャ同士の相互再帰はコンパイルエラーになります。
   再帰は <code>def</code> / <code>memo def</code> で書き、ローカルの状態が必要なら明示的な引数で渡してください。
   トップレベルのグローバル変数は捕捉されず呼び出し時点で読まれるため、トップレベルで自分自身を代入した変数経由の再帰は動きます。
-  <code>-&gt;</code> の振り分けは §02 の矢印演算子と同じ規則で、左辺の名前が束縛済みなら矢印演算子、未束縛ならラムダの引数名になります。
-  そのため、束縛済みの変数と同名の引数を持つ裸のラムダ（<code>x -&gt; ...</code>）は書けません（<code>fn</code> 形を使ってください）。
+  旧形式 <code>-&gt;</code> の振り分けは §02 の矢印演算子と同じ規則で、左辺の名前が束縛済みなら矢印演算子、未束縛ならラムダの引数名になります。
+  束縛済みの変数と同名の引数を使いたい場合は <code>=&gt;</code> を使ってください。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>def apply(f: fn(int) -&gt; int, v: int) -&gt; int { return f(v) }
-put apply(x -&gt; x * 2, 21)
-sq: fn(int) -&gt; int = x -&gt; x * x
-put sq(9)
-def make() -&gt; fn(int) -&gt; int {
+<pre>def apply(f: fn(int) -&gt; int, v: int) -&gt; int:
+    return f(v)
+put apply(x =&gt; x * 2, 21)
+dbl = _ * 2
+add = (x, y) =&gt; x + y
+put dbl(21), add(10, 32)
+total = ($a: [int]) =&gt; a.sum()
+put total([1, 2, 3, 4])
+clamp = (x: int) -&gt; int =&gt;:
+    if x &lt; 0:
+        return 0
+    return x
+put clamp(-5), clamp(7)
+def make() -&gt; fn(int) -&gt; int:
     base = 100
-    h = fn(v: int) -&gt; int { return v + base }
+    h = (v: int) -&gt; int =&gt; v + base
     base = 200
     return h
-}
 f = make()
 put f(1)
-def counter() -&gt; fn() -&gt; int {
+def counter() -&gt; fn() -&gt; int:
     n = 0
-    return fn() -&gt; int {
+    return () -&gt; int =&gt;:
         n = n + 1
         return n
-    }
-}
 c = counter()
 put c(), c(), c()</pre>
 </figure>
@@ -828,7 +846,9 @@ put c(), c(), c()</pre>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>42
-81
+42 42
+10
+0 7
 101
 1 2 3</pre>
 </figure>
@@ -1690,7 +1710,7 @@ false 0</pre>
   <tr><td>関数の引数</td><td><code>def f(a: int)</code></td><td>任意</td></tr>
   <tr><td>関数の戻り値</td><td><code>def f() -&gt; int</code></td><td>任意（§05 の推論の注意あり）</td></tr>
   <tr><td>クラスのフィールド</td><td><code>x: int</code></td><td><strong>必須</strong></td></tr>
-  <tr><td>ラムダの引数と戻り値</td><td><code>fn(x: int) -&gt; int { ... }</code></td><td>任意（期待型からも決まる）</td></tr>
+  <tr><td>ラムダの引数と戻り値</td><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>fn(x: int) -&gt; int { ... }</code></td><td>任意（期待型・数値既定からも決まる）</td></tr>
   <tr><td><code>for</code> の反復対象</td><td><code>for x in 式: [int] = ...</code></td><td>まれなケース用の任意注釈</td></tr>
 </table>
 <p>

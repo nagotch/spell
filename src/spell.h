@@ -166,6 +166,10 @@ struct Type {
     Type* func_params[6];
     int func_nparams;
     Type* func_ret;
+    // step 171: 数値文脈だけで int と既定した引数のビットマスク
+    // （診断で「int と既定した」ことを案内するためだけに使い、
+    // 型の同一性判定には含めない）
+    unsigned char func_param_defaulted;
     // TY_TUPLE のときだけ使う: 要素型の並び（malloc した配列）と
     // 要素数。並びは不変として共有する（step 157）
     Type** elems;
@@ -957,6 +961,17 @@ struct Function {
     Class* klass;
     // ラムダのときだけ使う
     bool is_lambda;
+    // step 171: 式本体ラムダ（`=> 式` とプレースホルダ）の印。
+    // 本体式が void 呼び出しなら void ラムダになり、`-> void` の
+    // ときは非 void 式をエラーにする
+    bool lambda_expr_body;
+    // step 171: プレースホルダラムダの印（LSP の定義走査で括弧式を
+    // 引数リストと誤認しないために使う）
+    bool is_placeholder;
+    // step 171: `=>` ラムダの印（LSP で `-> 戻り型` を旧矢印形本体と区別）
+    bool is_fat_lambda;
+    // step 171: 数値文脈だけで int と既定した引数のビットマスク
+    unsigned char param_int_defaulted;
     int env_offset;
     Capture* captures;
     bool lambda_checked;

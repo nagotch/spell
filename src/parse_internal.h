@@ -44,9 +44,23 @@ extern int expr_depth;
 // suite の `:` と競合するため、「型 = 」と続く場合だけ注釈にする
 extern bool suppress_anno;
 
+// step 171: `=>:` スイート本体ラムダを許可する文脈。初版では
+// 代入右辺・return・文末尾（SUITE_CTX_STMT）に絞り、呼び出し引数
+// （SUITE_CTX_CALL_ARG）では変数への代入へ切り出す案内エラーを出す
+typedef enum {
+    SUITE_CTX_NONE = 0,
+    SUITE_CTX_STMT,
+    SUITE_CTX_CALL_ARG,
+} SuiteLambdaCtx;
+extern int suite_lambda_ctx;
+
 // parse.c（ラムダ）
 Node* parse_lambda(bool arrow, Token* kw);
+Node* parse_fat_lambda(Token* kw);
 Node* parse_placeholder_lambda(int arity, Token* first);
 bool lambda_arrow_ahead();
+bool lambda_fat_arrow_ahead();
+Node* parse_fat_lambda_body_expr();
+Token* scan_return_type_tok(Token* t);
 bool ident_is_value_call(Token* tok);
 bool ident_is_bound(Token* tok);

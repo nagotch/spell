@@ -770,9 +770,11 @@ def main():
     "def main() { print(1e-3); return 0; }|整数リテラルの指数に符号は書けません"
     "def main() { print(1e19); return 0; }|int の範囲（最大 9223372036854775807）を超えています"
     "def main() { print(9223372036854775808); return 0; }|int の範囲（最大 9223372036854775807）を超えています"
-    # step 168: プレースホルダラムダの誤り。型が決まらない位置、
-    # 引数の個数違い、束縛済み変数との混在、範囲外の番号
-    "def main() { f = _ * 2; return f(21); }|ラムダの引数の型が分かりません"
+    # step 168: プレースホルダラムダの誤り。型が決まらない位置
+    # （step 171 で数値文脈の `f = _ * 2` は int 既定が効くように
+    # なったため、非数値の添字アクセスで固定）、引数の個数違い、
+    # 束縛済み変数との混在、範囲外の番号
+    "def main() { f = _[0]; return f([21]); }|ラムダの引数の型が分かりません"
     "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { return apply(_1 + _2, 1); }|ラムダの引数は2個ですが、1個が期待されています"
     "def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 10; return apply(_1 + _, 1); }|変数\`_1\`とプレースホルダが混ざっています"
     # step 168 Luna レビュー P2: ネストした式（添字・呼び出し引数・
@@ -809,6 +811,25 @@ def main():
     "def main() { f = fn(x: int) -> int { x + 1; }; print(f(41)); return 0; }|末尾の式は戻り値になりません"
     "def g(x: int) -> int { if (x > 0) { return x; } } def main() { return g(-1); }|戻り値\`int\`を返さずに本体の末尾へ落ちる経路があります"
     "def g(x: int) { if (x > 0) { return x; } } def main() { return 0; }|戻り値\`int\`を返さずに本体の末尾へ落ちる経路があります"
+    # step 171: `=>` 式ラムダ・`=>:` スイート本体・数値文脈だけの int 既定の誤り
+    "def main() { f = (x: int) => y = x; return f(1); }|括弧で囲んでください"
+    "def main() { y = 0; f = (x: int) => y += x; return f(1); }|括弧で囲んでください"
+    "def main() { f = (&a: [int]) => a.sum(); return f([1]); }|書き換え借用は付けられません"
+    "def main() { f = (\$a: [int]) => (a[0] = 1); return f([1]); }|読み取り専用"
+    "def main() { f = () -> void => 42; f(); return 0; }|戻り値は\`void\`ですが、\`int\`が返されています"
+    "def main() { f = () -> int => print(42); return f(); }|戻り値は\`int\`ですが、戻り値のない式が本体になっています"
+    $'def main() -> int:\n    f = (x: int) -> int =>:\n        x + 1\n    return f(41)\n|末尾の式は戻り値になりません'
+    $'def apply(g: fn(int) -> int, x: int) -> int:\n    return g(x)\ndef main() -> int:\n    return apply((x) =>:\n        return x * 2\n    , 21)\n|変数へ代入してから渡してください'
+    $'def main() -> int:\n    a = [(x: int) =>:\n        return x\n    ]\n    return a[0](1)\n|スイート本体は書けません'
+    "def main() { key = p => p[1]; return key((1, 2)); }|int と既定されません"
+    "def main() { f = p => p.len; return f([1, 2]); }|int と既定されません"
+    "def main() { f = a => a.sum(); return f([1, 2]); }|int と既定されません"
+    "def main() { f = x => x; return f(1); }|ラムダの引数の型が分かりません"
+    "def main() { f = x => x * 2; f(\"hi\"); return 0; }|int と既定しました"
+    "def main() { f = _ * 2; f(\"hi\"); return 0; }|int と既定しました"
+    "def main() { f = x => x + \"a\"; return 0; }|int と既定しました"
+    "def main() { f = x => x * 2; g: fn(str) -> str = f; return 0; }|int と既定しました"
+    $'def outer() -> int:\n    f = (n: int) -> int =>:\n        if n <= 1:\n            return 1\n        return n * f(n - 1)\n    return f(5)\ndef main() -> int:\n    return outer()\n|初期化される前にラムダへ捕捉されています'
 )
 
 cc -c -o funcs.o funcs.c
@@ -2796,6 +2817,23 @@ one_io_test $'def main() -> int:\n    a = [3, 1, 2]\n    f = a.len\n    << f\n  
 # step 170: 全経路 return（for-else・while true・if/else）と
 # void 関数の末尾式文（捨てる）
 one_io_test $'def find(a: [int], v: int) -> int:\n    for x in a:\n        if x == v:\n            return 1\n    else:\n        return 0\ndef pick(x: int) -> int:\n    while true:\n        return x\ndef sign(x: int) -> int:\n    if x > 0:\n        return 1\n    else:\n        return 0 - 1\ndef touch(x: int):\n    x + 1\n<< find([1, 2], 2) find([1, 2], 9) pick(3) sign(0 - 5)\ntouch(41)\n<< 42\n' "" "1 0 3 -1\n42\n"
+
+# step 171: `=>` 式ラムダ（0/1/複数引数、型注釈、ro 借用、戻り型注釈、
+# void 呼び出し本体、同名変数の覆い隠し、右結合の入れ子、括弧つき代入式）
+one_io_test $'f1 = (x: int) => x * 2\nf2 = (x: int, y: str) => y.len + x\nf3 = () => 42\nf4 = ($a: [int]) => a.sum()\nf5 = (ro a: [int]) => a.sum()\nf6 = (x: int) -> int => x * 3\nf7 = () -> [int] => []\n<< f1(21) f2(2, "abcd") f3() f4([1, 2, 3, 4]) f5([5, 6]) f6(7) f7().len\nx = 100\nsh = x => x + 1\n<< x sh(41)\ncur = x => y => x + y\n<< cur(10)(32) x\ny = 0\nsety = (v: int) => (y = v)\n<< sety(42) y\n' "" "42 6 42 10 11 21 0\n100 42\n42 100\n42 42\n"
+# step 171: void 本体の `=>` 式ラムダ（print・ユーザ void 関数・`-> void`）
+one_io_test $'def say(n: int) -> void:\n    << n\nf1 = () => print(11)\nf2 = () -> void => print(22)\nf3 = (x: int) => say(x)\ndef run(cb: fn() -> void):\n    cb()\nf1()\nf2()\nf3(33)\nrun(() => print(44))\n' "" "11\n22\n33\n44\n"
+# step 171: 期待型のある文脈（引数・注釈束縛・return・配列/タプル要素）
+# とジェネリック引数（SegTree / LazySegTree / Dict・明示注釈つき inf/mint99）
+one_io_test $'def apply(f: fn(int) -> int, v: int) -> int:\n    return f(v)\ndef make(k: int) -> fn(int) -> int:\n    return x => x + k\n<< apply(x => x * 2, 21)\n<< make(40)(2)\nfs: [fn(int) -> int] = [x => x + 1, x => x * 2]\n<< fs[0](10) fs[1](10)\npair: (fn(int) -> int, fn(int, int) -> int) = (x => x + 1, (x, y) => x * y)\n<< pair[0](41) pair[1](6, 7)\nseg = SegTree([3, 1, 4, 1, 5], 0, (a, b) => a + b)\n<< seg.prod(0, 5)\nseg_inf = SegTree([INF, 3, 1, 5], INF, (a: inf, b: inf) => min(a, b))\n<< seg_inf.prod(0, 4)\nact: Act<int, int> = Act(0, (a, b) => a + b, (a, b) => a + b)\nlseg = LazySegTree([3, 1, 4, 1, 5], 0, (a, b) => a + b, act)\nlseg.apply(1, 4, 10)\n<< lseg.all_prod()\nd: Dict<str, [int]> = Dict(() => [])\nd["a"].append(7)\n<< d["a"][0]\n' "" "42\n42\n11 20\n42 42\n14\n1\n34\n7\n"
+# step 171: スイート本体 `=>:`（代入右辺・注釈束縛・return・<-・入れ子末尾・
+# void スイート・1行形・if/else 入れ子・トップレベルのローカル変数）
+one_io_test $'f = (x: int, y: int) -> int =>:\n    s = 0\n    for i in x..=y:\n        s += i\n    return s\n<< f(1, 10)\ng: fn(int) -> int = x =>:\n    if x > 0:\n        return x\n    return -x\n<< g(-5) g(5)\ndef make(k: int) -> fn(int) -> int:\n    return x =>:\n        t = x * k\n        return t + 1\ndef make2(k: int) -> fn(int) -> int:\n    <- x =>:\n        return x + k\n<< make(4)(10) make2(40)(2)\nh = (x: int) => (y: int) =>:\n    t = x + y\n    return t\n<< h(10)(32)\nv = () -> void =>:\n    << 99\nv()\ns1 = (x: int) =>: return x + 1; << s1(41)\n' "" "55\n5 5\n41 42\n42\n99\n42\n"
+# step 171: 数値文脈だけの int 既定（プレースホルダ・`=>` 式・`=>:` スイート・
+# ビット演算・連鎖比較・論理演算・部分注釈・入れ子）
+one_io_test $'f1 = _ * 2\nf2 = _1 + _2\nf3 = x => x * 2\nf4 = (x, y) => (x & y) | (x ^ y)\nf5 = x => ~x\nf6 = x => 0 <= x < 10\nf7 = (a, b) => a > 0 && b > 0\nf8 = x => !x\nf9 = (x, y) =>:\n    if x > y:\n        return x\n    return y\nf10 = (a: [int], i) => a[i + 1]\n<< f1(21) f2(10, 32) f3(21) f4(12, 10) f5(0)\n<< f6(5) f6(10) f7(1, 2) f8(0) f9(3, 7) f10([10, 20, 30], 1)\n' "" "42 42 42 14 -1\ntrue false true true 7 30\n"
+# step 171: `=>`・`=>:`・`$a`・void 式ラムダ・int 既定の NASM 変換ガード
+one_nasm_test $'f = (x: int, y: int) -> int =>:\n    s = x + y\n    return s * 2\ng = ($a: [int]) => a.sum()\nh = () -> void => print(7)\nm = _ * 2\n<< f(3, 4) g([1, 2, 3]) m(21)\nh()\n'
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
