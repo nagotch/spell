@@ -28,6 +28,7 @@ bool const_int_value(Node* node, long* out);
 static Function* find_plain_function(char* name, int len);
 static void print_global_ref(int len, char* name);
 static Function* cg_functions;
+static bool* cg_used_str_lits;
 
 static int max_label = 0;
 
@@ -2670,6 +2671,7 @@ static void gen_funcall(Node* node) {
     if (node->lit_id > 0) {
         // 共有リテラル（step 104）: 構築せず、静的な共有
         // インスタンスへの参照をそのまま返す
+        cg_used_str_lits[node->lit_id] = true;
         printf("lea rax, [rip + __spell_lit_%d]\n", node->lit_id);
         emit_push("rax");
         return;
@@ -6670,7 +6672,56 @@ static bool stmt_always_returns(Node* node) {
     }
 }
 
+static void emit_str_literals(int nlits) {
+    // 文字列リテラルの共有インスタンス（step 104）: リテラルごとに
+    // [char] のバッキング（容量・長さのヘッダ＋バイト列）と、それを
+    // 指す str インスタンス（フィールドは _chars 1つだけなので、
+    // 実体はポインタ1つ）を静的に置く。どのコードより先に使える
+    // よう、データとして置くだけで初期化コードは要らない
+    bool has_data = false;
+    for (int id = 1; id <= nlits; id++) {
+        if (!cg_used_str_lits[id]) {
+            continue;
+        }
+        if (!has_data) {
+            printf(".data\n");
+            has_data = true;
+        }
+        char* bytes;
+        int len;
+        str_lit_get(id, &bytes, &len);
+        printf(".balign %d\n", layout_word_bytes());
+        printf("__spell_lit_chars_%d:\n", id);
+        if (cg_rangesum_active()) {
+            // step 164: キャッシュスロット（[char] では常に 0）
+            printf(".quad 0\n");
+        }
+        printf(".quad %d\n", len);
+        printf(".quad %d\n", len);
+        if (len > 0) {
+            printf(".byte ");
+            for (int i = 0; i < len; i++) {
+                if (i) {
+                    printf(", ");
+                }
+                printf("%d", (unsigned char)bytes[i]);
+            }
+            printf("\n");
+        }
+        printf(".balign %d\n", layout_word_bytes());
+        printf("__spell_lit_%d:\n", id);
+        printf(".quad __spell_lit_chars_%d + %d\n", id, layout_array_header_bytes());
+    }
+}
+
 void codegen(Function* prog) {
+    // step 179: 到達可能な関数の生成時に、実際に出力した参照を記録する。
+    // AST の別走査では、コード生成が辿る補助ノードも拾う必要がある。
+    int nlits = str_lit_total();
+    cg_used_str_lits = calloc((size_t)nlits + 1, sizeof(*cg_used_str_lits));
+    if (!cg_used_str_lits) {
+        error_plain("文字列リテラルの使用状況を記録できませんでした");
+    }
     // debug モードのエラー地点はコンパイルごとに作り直す（step 142）
     cg_dbg_sites = NULL;
     cg_dbg_sites_tail = NULL;
@@ -6692,41 +6743,6 @@ void codegen(Function* prog) {
         }
         if (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20)) {
             has_prelude_init = true;
-        }
-    }
-    // 文字列リテラルの共有インスタンス（step 104）: リテラルごとに
-    // [char] のバッキング（容量・長さのヘッダ＋バイト列）と、それを
-    // 指す str インスタンス（フィールドは _chars 1つだけなので、
-    // 実体はポインタ1つ）を静的に置く。どのコードより先に使える
-    // よう、データとして置くだけで初期化コードは要らない
-    int nlits = str_lit_total();
-    if (nlits > 0) {
-        printf(".data\n");
-        for (int id = 1; id <= nlits; id++) {
-            char* bytes;
-            int len;
-            str_lit_get(id, &bytes, &len);
-            printf(".balign %d\n", layout_word_bytes());
-            printf("__spell_lit_chars_%d:\n", id);
-            if (cg_rangesum_active()) {
-                // step 164: キャッシュスロット（[char] では常に 0）
-                printf(".quad 0\n");
-            }
-            printf(".quad %d\n", len);
-            printf(".quad %d\n", len);
-            if (len > 0) {
-                printf(".byte ");
-                for (int i = 0; i < len; i++) {
-                    if (i) {
-                        printf(", ");
-                    }
-                    printf("%d", (unsigned char)bytes[i]);
-                }
-                printf("\n");
-            }
-            printf(".balign %d\n", layout_word_bytes());
-            printf("__spell_lit_%d:\n", id);
-            printf(".quad __spell_lit_chars_%d + %d\n", id, layout_array_header_bytes());
         }
     }
     printf(".bss\n");
@@ -7065,4 +7081,7 @@ void codegen(Function* prog) {
     if (tuple_alloc_count_enabled()) {
         emit_tuple_alloc_report();
     }
+    emit_str_literals(nlits);
+    free(cg_used_str_lits);
+    cg_used_str_lits = NULL;
 }
