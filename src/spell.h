@@ -984,6 +984,7 @@ struct Function {
     // だけを typecheck が検査する。tc_done は検査済みの印
     bool tc_wanted;
     bool tc_done;
+    bool tc_in_progress;
     // prelude の読み込み中に定義された関数か（step 104 修正）。
     // parse.c が spell_loading_prelude を見て立てる。chr の定数
     // 範囲チェックを、名前でなく解決先で判定するために使う

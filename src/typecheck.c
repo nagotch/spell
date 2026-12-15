@@ -1125,6 +1125,9 @@ static Type* check_print_multi(Node* node);
 // Dict 要素へのメソッド呼び出し（step 108。定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected);
 static void check_function_body(Function* fn);
+static void check_function_body_nested(Function* fn);
+static bool type_has_var(Type* t);
+static bool is_assignable_place(Node* node);
 static void collect_wanted(Node* n);
 // str への添字代入の値セマンティクスガード（step 145）で使う部品
 // （定義はファイル後方）
@@ -4741,6 +4744,55 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
     return klass->type;
 }
 
+// 期待される関数型が具体的な引数型を要求しているのに、参照先の
+// 名前付き関数の引数に型注釈が無い場合は誤解釈を防ぐため案内エラーにする
+// （step 172 fix P2-3）
+static bool check_funcref_unannotated_params(Node* node, Function* fn, Type* expected) {
+    if (!expected || expected->kind != TY_FUNC || fn->nparams != expected->func_nparams) {
+        return false;
+    }
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        Type* et = expected->func_params[i];
+        Type* fp = fn_param(fn, i);
+        if (et && et->kind != TY_UNKNOWN && !type_has_var(et) && fp->kind == TY_UNKNOWN) {
+            error_node(node, "関数`%.*s`の引数%dには型注釈が必要です（`%s`の型注釈を付けるか、ラムダを使ってください）",
+                fn->len, fn->name, i + 1, type_text(et));
+            return true;
+        }
+    }
+    return false;
+}
+
+// 関数型の引数位置へ、引数型・戻り型が不明な関数値（例: 未注釈の
+// 名前付き関数を一旦変数へ入れた値や再帰で戻り型が決まらない関数）が
+// 渡された場合に `type_equals` の TY_UNKNOWN 素通りを防ぐ（step 172 fix P2-2/P2-3）
+static bool check_func_arg_unknown(Node* call_node, Node* arg_node, Type* pt, Type* at) {
+    if (!pt || pt->kind != TY_FUNC || !at || at->kind != TY_FUNC
+            || pt->func_nparams != at->func_nparams) {
+        return false;
+    }
+    Node* loc = arg_node ? arg_node : call_node;
+    for (int i = 0; i < pt->func_nparams && i < 6; i++) {
+        Type* ep = pt->func_params[i];
+        Type* ap = at->func_params[i];
+        if (ep && ep->kind != TY_UNKNOWN && !type_has_var(ep)
+                && (!ap || ap->kind == TY_UNKNOWN)) {
+            error_node(loc, "渡された関数の引数%dには型注釈が必要です（`%s`の型注釈を付けるか、ラムダを使ってください）",
+                i + 1, type_text(ep));
+            return true;
+        }
+    }
+    Type* er = pt->func_ret;
+    Type* ar = at->func_ret;
+    if (er && er->kind != TY_UNKNOWN && !type_has_var(er)
+            && (!ar || ar->kind == TY_UNKNOWN)) {
+        error_node(loc, "渡された関数の戻り型が分かりません（戻り型を`-> %s`で注釈してください）",
+            type_text(er));
+        return true;
+    }
+    return false;
+}
+
 // 関数参照の解決先を記録し、その関数型を返す
 static Type* funcref_type(Node* node, Function* fn) {
     node->func = fn;
@@ -4754,11 +4806,18 @@ static Type* funcref_type(Node* node, Function* fn) {
             break;
         }
     }
+    // 前方参照された戻り型注釈なし関数は、この時点で本体をオンデマンド
+    // 検査して戻り型を確定する（step 172 fix P2-2）
+    Type* ret = effective_return_type(fn);
+    if (ret->kind == TY_UNKNOWN && !fn->tc_done) {
+        check_function_body_nested(fn);
+        ret = effective_return_type(fn);
+    }
     Type* params[6];
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         params[i] = fn_param(fn, i);
     }
-    return func_type(params, fn->nparams, effective_return_type(fn));
+    return func_type(params, fn->nparams, ret);
 }
 
 // 関数参照: 関数のシグネチャから関数型を組み立てる。同名の定義が
@@ -4771,6 +4830,9 @@ static Type* check_funcref(Node* node, Type* expected) {
     if (count_callables(NULL, node->name, node->len) <= 1) {
         Function* fn = find_callable(NULL, node->name, node->len);
         if (!fn) {
+            return &ty_unknown;
+        }
+        if (check_funcref_unannotated_params(node, fn, expected)) {
             return &ty_unknown;
         }
         return funcref_type(node, fn);
@@ -4788,14 +4850,24 @@ static Type* check_funcref(Node* node, Type* expected) {
             bool ok = true;
             for (int i = 0; i < fn->nparams; i++) {
                 Type* et = expected->func_params[i] ? expected->func_params[i] : &ty_unknown;
-                if (!type_equals(et, fn_param(fn, i))) {
+                Type* fp = fn_param(fn, i);
+                if ((et->kind != TY_UNKNOWN && !type_has_var(et) && fp->kind == TY_UNKNOWN)
+                        || !type_equals(et, fp)) {
                     ok = false;
                     break;
                 }
             }
+            if (!ok) {
+                continue;
+            }
             Type* er = expected->func_ret ? expected->func_ret : &ty_unknown;
-            Type* fr = fn->return_type ? fn->return_type : &ty_unknown;
-            if (!type_equals(er, fr)) {
+            Type* fr = effective_return_type(fn);
+            if (fr->kind == TY_UNKNOWN && !fn->tc_done) {
+                check_function_body_nested(fn);
+                fr = effective_return_type(fn);
+            }
+            if ((er->kind != TY_UNKNOWN && !type_has_var(er) && fr->kind == TY_UNKNOWN)
+                    || !type_equals(er, fr)) {
                 ok = false;
             }
             if (ok) {
@@ -6102,10 +6174,15 @@ static Type* check_funcall(Node* node, Type* expected) {
         node->func = callee;
         // inf 型の引数への int の受け渡しは広げる（step 112）
         widen_args(node->args, callee->param_types, arg_types, nargs);
-        for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++) {
+        Node* arg_cur = node->args;
+        for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
             Type* pt = callee->param_types[i];
-            if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-                error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+            if (pt && arg_types[i]->kind != TY_UNKNOWN) {
+                if (!type_equals(pt, arg_types[i])) {
+                    error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+                } else {
+                    check_func_arg_unknown(node, arg_cur, pt, arg_types[i]);
+                }
             }
         }
         prepare_boundary_args(node, callee, 0);
@@ -6364,10 +6441,15 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (nargs != callee->nparams) {
         error_node(node, "関数`%.*s`の引数は%d個ですが、%d個が指定されています", node->len, node->name, callee->nparams, nargs);
     }
-    for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++) {
+    Node* arg_cur = node->args;
+    for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
         Type* pt = callee->param_types[i];
-        if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-            error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+        if (pt && arg_types[i]->kind != TY_UNKNOWN) {
+            if (!type_equals(pt, arg_types[i])) {
+                error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+            } else {
+                check_func_arg_unknown(node, arg_cur, pt, arg_types[i]);
+            }
         }
     }
     // chr の定数範囲チェック（step 104）: 解決先が prelude の chr の
@@ -6391,6 +6473,8 @@ static Type* check_funcall(Node* node, Type* expected) {
     return effective_return_type(callee);
 }
 
+
+static Type* finalize_empty_array_receiver(Node* node, Type* obj);
 
 // レシーバの型が検査済みのメンバアクセス（step 159 で `.enum`
 // 糖衣の判定と共有するため分けた。レシーバを二重に検査しない）
@@ -6430,6 +6514,13 @@ static Type* check_member_typed(Node* node, Type* obj, Type* expected) {
         }
         node->kind = ND_LEN;
         return &ty_int;
+    }
+    if (obj->kind == TY_ARRAY && type_has_unknown(obj->elem)
+            && !(node->len == 4 && !memcmp(node->name, "enum", 4))) {
+        obj = finalize_empty_array_receiver(node, obj);
+        if (obj->kind == TY_UNKNOWN) {
+            return &ty_unknown;
+        }
     }
     Class* klass = class_of(obj);
     if (!klass) {
@@ -6525,40 +6616,77 @@ static Type* replace_type_at_depth(Type* t, int depth, Type* new_sub) {
     return array_type(replace_type_at_depth(t->elem, depth - 1, new_sub));
 }
 
-// `x = []` のように要素型が unknown のまま育てる配列へ append したとき、
-// 引数の型で要素型を確定させ、受け側のルート変数の記録型へ反映する
-// （step 87）。確定しないと、戻り値型の検査をすり抜けたり、安全添え字が
-// 型不明として範囲チェック無しに落ちたり、Pos 添え字の深さ判定が
-// 育った配列を誤ったりする。ルートがローカル/グローバル変数でない
-// 受け側（フィールド・捕捉変数経由）は対象外で、従来どおり unknown の
-// まま緩く扱う
-static void refine_append_target(Node* recv, Type* arg) {
+static bool refine_array_place(Node* recv, Type* refined_recv) {
     int depth = 0;
     Node* root = recv;
     while (root->kind == ND_INDEX) {
         depth++;
         root = root->left_child;
     }
-    if (root->kind != ND_LVAR && root->kind != ND_GVAR) {
-        return;
-    }
-    Type* refined_recv = array_type(arg);
     if (root->kind == ND_LVAR) {
         Type* recorded = local_types[layout_frame_slot_index(root->offset)];
         if (!recorded || recorded->kind != TY_ARRAY) {
-            return;
+            return false;
         }
         local_types[layout_frame_slot_index(root->offset)] = replace_type_at_depth(recorded, depth, refined_recv);
         root->type = local_types[layout_frame_slot_index(root->offset)];
-    } else {
+        recv->type = refined_recv;
+        return true;
+    }
+    if (root->kind == ND_GVAR) {
         Type* recorded = find_global_type(root);
         if (!recorded || recorded->kind != TY_ARRAY) {
-            return;
+            return false;
         }
         record_global_type(root, replace_type_at_depth(recorded, depth, refined_recv));
         root->type = find_global_type(root);
+        recv->type = refined_recv;
+        return true;
     }
-    recv->type = refined_recv;
+    if (root->kind == ND_CAPVAR) {
+        for (Capture* c = current_captures; c; c = c->next) {
+            if (c->env_offset == root->offset) {
+                if (!c->type || c->type->kind != TY_ARRAY) {
+                    return false;
+                }
+                c->type = replace_type_at_depth(c->type, depth, refined_recv);
+                root->type = c->type;
+                recv->type = refined_recv;
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+// `x = []` のように要素型が unknown のまま育てる配列へ append したとき、
+// 引数の型で要素型を確定させ、受け側のルート変数の記録型へ反映する
+// （step 87）
+static void refine_append_target(Node* recv, Type* arg) {
+    refine_array_place(recv, array_type(arg));
+}
+
+// 要素型に unknown を含む空配列へ `len` / `append` 以外のメソッドを
+// 呼ぶ際、既定化した要素型をレシーバ変数にも確定させる（step 172 fix P2-4）。
+// 確定させないと、その後に別型を append しても型検査を素通りし、
+// ループ次周で実体化済みメソッドが別型要素を誤読する。書き戻せない
+// 場所（デリファレンス等）は案内エラーにし、一時リテラル `[]` は
+// 後から append できないため既定化のみ返す
+static Type* finalize_empty_array_receiver(Node* node, Type* obj) {
+    if (!obj || obj->kind != TY_ARRAY || !type_has_unknown(obj->elem)) {
+        return obj;
+    }
+    Type* refined = type_default_unknown(obj);
+    Node* recv = node->left_child;
+    if (!refine_array_place(recv, refined)
+            && (is_assignable_place(recv)
+                || (recv->kind == ND_UNARY && recv->op.unop == OP_DEREF))) {
+        error_node(node, "要素型が未確定の空配列にはメソッド`%.*s`を使えません（型注釈で要素型を明示してください）",
+            node->len, node->name);
+        return &ty_unknown;
+    }
+    return refined;
 }
 
 static Type* check_append(Node* node, Type* obj) {
@@ -7048,9 +7176,10 @@ static bool is_array_ext_method(char* name, int len, bool* needs_order, bool* is
     return false;
 }
 
-static bool type_is_orderable(Type* t) {
+// 0: 順序比較可能、1: `<` に対応しない、2: `__lt__` が bool 以外を返す（step 172 fix P3-5）
+static int type_orderable_status(Type* t) {
     if (!t) {
-        return true;
+        return 0;
     }
     switch (t->kind) {
         case TY_INT:
@@ -7059,35 +7188,46 @@ static bool type_is_orderable(Type* t) {
         case TY_ADDR:
         case TY_UNKNOWN:
         case TY_VAR:
-            return true;
+            return 0;
         case TY_TUPLE:
             for (int i = 0; i < t->count; i++) {
-                if (!type_is_orderable(t->elems[i])) {
-                    return false;
+                int st = type_orderable_status(t->elems[i]);
+                if (st != 0) {
+                    return st;
                 }
             }
-            return true;
+            return 0;
         case TY_CLASS: {
             Class* k = class_of(t);
             if (!k) {
-                return false;
+                return 1;
             }
             Type* margs[1] = { t };
             ResKind rk;
-            return resolve_callable(k, "__lt__", 6, margs, 1, &rk) != NULL;
+            Function* lt = resolve_callable(k, "__lt__", 6, margs, 1, &rk);
+            if (!lt) {
+                return 1;
+            }
+            Type* lr = effective_return_type(lt);
+            if (lr->kind == TY_UNKNOWN && !lt->tc_done) {
+                check_function_body_nested(lt);
+                lr = effective_return_type(lt);
+            }
+            return is_bool_type(lr) ? 0 : 2;
         }
         default:
-            return false;
+            return 1;
     }
 }
 
 static Function* tc_nested_stack[64];
 static int tc_nested_depth = 0;
 
-// 戻り型注釈の無いトップレベル関数を、配列の sort_by / map 等へ渡した
-// 時点でオンデマンド検査して戻り型を確定する（step 172）
+// 戻り型注釈の無いトップレベル関数・非テンプレートメソッドを、関数参照や
+// `__lt__` 判定の時点でオンデマンド検査して戻り型を確定する（step 172 / fix P2-2, P3-5）
 static void check_function_body_nested(Function* fn) {
-    if (!fn || fn->tc_done || fn->is_lambda || fn->klass || fn->memo) {
+    if (!fn || fn->tc_done || fn->tc_in_progress || fn->is_lambda || fn->memo
+            || (fn->klass && fn->klass->tparam_count > 0)) {
         return;
     }
     if (fn == current_fn) {
@@ -7168,7 +7308,17 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
     Type* elem = type_default_unknown(obj->elem);
     Type* elem_val = (elem && elem->kind == TY_CHAR) ? &ty_int : elem;
     Type* fparams[1] = { elem_val };
-    Type* exp_fn = func_type(fparams, 1, &ty_unknown);
+    // map は外側の期待配列型 [U] の要素型をラムダ本体の期待戻り型へ
+    // 伝播する（step 172 fix P3-6: 空 Dict・入れ子ラムダ・inf 拡張）
+    Type* exp_ret = &ty_unknown;
+    if (is_map && outer_expected && outer_expected->kind == TY_ARRAY
+            && outer_expected->elem && outer_expected->elem->kind != TY_UNKNOWN
+            && outer_expected->elem->kind != TY_VOID
+            && !type_has_unknown(outer_expected->elem)
+            && !type_has_var(outer_expected->elem)) {
+        exp_ret = elem_value_type(outer_expected->elem);
+    }
+    Type* exp_fn = func_type(fparams, 1, exp_ret);
     Type* expected_list[6] = { exp_fn };
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
@@ -7179,8 +7329,10 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
     }
     Type* ft = arg_types[0];
     if (ft->kind == TY_UNKNOWN) {
-        error_node(node->args, "メソッド`%.*s`に渡す関数の型が分かりません（型注釈を付けてください）",
-            node->len, node->name);
+        if (!node->args || node->args->kind != ND_FUNCREF) {
+            error_node(node->args, "メソッド`%.*s`に渡す関数の型が分かりません（型注釈を付けてください）",
+                node->len, node->name);
+        }
         return &ty_unknown;
     }
     if (ft->kind != TY_FUNC) {
@@ -7194,7 +7346,12 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
         return &ty_unknown;
     }
     Type* p0 = ft->func_params[0];
-    if (p0 && p0->kind != TY_UNKNOWN && !type_equals(elem_val, p0)) {
+    if (!p0 || p0->kind == TY_UNKNOWN) {
+        error_node(node->args, "クラス`array`のメソッド`%.*s`に渡す関数の引数には型注釈が必要です（`%s`の型注釈を付けるか、ラムダを使ってください）",
+            node->len, node->name, type_text(elem_val));
+        return &ty_unknown;
+    }
+    if (!type_equals(elem_val, p0)) {
         error_node(node->args, "クラス`array`のメソッド`%.*s`の関数引数には`%s`を受ける関数が必要ですが、`%s`が指定されています%s",
             node->len, node->name, type_text(elem_val), type_text(ft), defaulted_lambda_suffix(ft));
         return &ty_unknown;
@@ -7230,10 +7387,18 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
     if (u_type->kind == TY_CHAR) {
         u_type = &ty_int;
     }
-    if (needs_order && !type_is_orderable(u_type)) {
-        error_node(node, "クラス`array`のメソッド`%.*s`のキー型`%s`は順序比較（`<`）に対応していません",
-            node->len, node->name, type_text(u_type));
-        return &ty_unknown;
+    if (needs_order) {
+        int ost = type_orderable_status(u_type);
+        if (ost == 2) {
+            error_node(node, "クラス`array`のメソッド`%.*s`のキー型`%s`は順序比較（`<`）に対応していません（`__lt__`は`bool`を返す必要があります）",
+                node->len, node->name, type_text(u_type));
+            return &ty_unknown;
+        }
+        if (ost != 0) {
+            error_node(node, "クラス`array`のメソッド`%.*s`のキー型`%s`は順序比較（`<`）に対応していません",
+                node->len, node->name, type_text(u_type));
+            return &ty_unknown;
+        }
     }
     Type* targs[2] = { elem, u_type };
     Class* inst = instantiate(ext_tmpl, targs, 2);
@@ -7270,6 +7435,12 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     }
     if (obj->kind == TY_ARRAY && node->len == 6 && !memcmp(node->name, "append", 6)) {
         return check_append(node, obj);
+    }
+    if (obj->kind == TY_ARRAY && type_has_unknown(obj->elem)) {
+        obj = finalize_empty_array_receiver(node, obj);
+        if (obj->kind == TY_UNKNOWN) {
+            return &ty_unknown;
+        }
     }
     {
         Type* rangesum = check_rangesum(node, obj);
@@ -7321,10 +7492,15 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         node->klass = klass;
         // inf 型の引数への int の受け渡しは広げる（step 112）
         widen_args(node->args, method->param_types + 1, arg_types, nargs);
-        for (int i = 0; i < nargs && i + 1 < method->nparams; i++) {
+        Node* arg_cur = node->args;
+        for (int i = 0; i < nargs && i + 1 < method->nparams; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
             Type* pt = method->param_types[i + 1];
-            if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-                error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+            if (pt && arg_types[i]->kind != TY_UNKNOWN) {
+                if (!type_equals(pt, arg_types[i])) {
+                    error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+                } else {
+                    check_func_arg_unknown(node, arg_cur, pt, arg_types[i]);
+                }
             }
         }
         finish_mcall_borrow(node, method);
@@ -7365,10 +7541,15 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     if (nargs != method->nparams - 1) {
         error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数は%d個ですが、%d個が指定されています", klass->len, klass->name, node->len, node->name, method->nparams - 1, nargs);
     }
-    for (int i = 0; i < nargs && i + 1 < method->nparams; i++) {
+    Node* arg_cur = node->args;
+    for (int i = 0; i < nargs && i + 1 < method->nparams; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
         Type* pt = method->param_types[i + 1];
-        if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-            error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+        if (pt && arg_types[i]->kind != TY_UNKNOWN) {
+            if (!type_equals(pt, arg_types[i])) {
+                error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+            } else {
+                check_func_arg_unknown(node, arg_cur, pt, arg_types[i]);
+            }
         }
     }
     finish_mcall_borrow(node, method);
@@ -13567,6 +13748,7 @@ static void snapshot_drop_candidates(Function* fn) {
 }
 
 static void check_function_body(Function* fn) {
+    fn->tc_in_progress = true;
     // 戻り経路は検査前の元の AST で判定する（step 170）
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);
@@ -13666,6 +13848,7 @@ static void check_function_body(Function* fn) {
         fn->return_type = &ty_void;
     }
     snapshot_drop_candidates(fn);
+    fn->tc_in_progress = false;
     fn->tc_done = true;
 }
 
@@ -14913,6 +15096,27 @@ static bool place_root_local_ok(AnnotScan* as, int off) {
     return !is_borrow_local(as->fn, off);
 }
 
+// 配列クラス（array<T> / __array_ext<T, U> の実体）の書き換え可能な
+// メソッドの self を根とする要素の場所か（step 172 fix P2-1）。self は
+// 呼び出し側の配列を借りるため終了時ドロップ候補には入らないが、
+// 配列の各要素はその配列が一意に所有する（要素の読み取りは常に
+// 複製を返す）。step 126a のメンバ経路（`self.vs[i] = v`）と同じ根拠で、
+// 汚染されておらず借用変数でもなければ `self[i] = v` の旧要素を
+// 解放する。これが無いと sort_by / sort_with の書き戻しや sort の
+// 入れ替えが [[T]] や非インラインタプル要素で旧要素を毎回漏らす
+static bool array_method_self_root_ok(AnnotScan* as, Node* root) {
+    Function* fn = as->fn;
+    if (!fn || !fn->klass || !fn->klass->type || fn->klass->type->kind != TY_ARRAY) {
+        return false;
+    }
+    if (!root || root->kind != ND_LVAR || fn->nparams < 1
+            || layout_param_index(root->offset) != 0
+            || fn->param_borrow[0] != BORROW_NONE) {
+        return false;
+    }
+    return place_root_local_ok(as, root->offset);
+}
+
 // メンバを含む場所の根として認めるグローバルか（step 126a）。
 // global_droppable の型条件（グローバル自身が配列）は場所の所有
 // とは無関係なので、汚染と借用だけを見る
@@ -15318,7 +15522,8 @@ static void annot_scan(Node* n, AnnotScan* as) {
                 } else if (!n->drop_veto && root->kind == ND_LVAR && root->name
                         && (has_member
                             ? place_root_local_ok(as, root->offset)
-                            : iset_has(as->drop_slots, root->offset))) {
+                            : (iset_has(as->drop_slots, root->offset)
+                                || array_method_self_root_ok(as, root)))) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
                 } else if (!n->drop_veto && root->kind == ND_GVAR && root->name
