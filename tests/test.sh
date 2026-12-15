@@ -795,6 +795,20 @@ def main():
     "def main() { print(1 << ~0); return 0; }|シフト量に負の定数は指定できません"
     "def main() { x = 8; x <<= -1; print(x); return 0; }|シフト量に負の定数は指定できません"
     "def main() { x = 8; x >>= ~2; print(x); return 0; }|シフト量に負の定数は指定できません"
+    # step 170: 関数内再帰クロージャ・初期化前捕捉・メソッド値・
+    # 戻り経路。いずれも従来は segfault か未定義の戻り値だった
+    "def outer() -> int { f = fn(n: int) -> int { if (n <= 1) { return 1; } return n * f(n - 1); }; return f(5); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
+    "def outer() -> int { f: fn(int) -> int = n -> f(n); return f(1); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
+    "def outer() -> int { is_even = fn(n: int) -> int { if (n == 0) { return 1; } return is_odd(n - 1); }; is_odd = fn(n: int) -> int { if (n == 0) { return 0; } return is_even(n - 1); }; return is_even(4); } def main() { return outer(); }|相互再帰は def / memo def で書いてください"
+    "def outer() -> int { f = fn() -> int { return x; }; x = 42; return f(); } def main() { return outer(); }|まだ初期化されていません"
+    "def main() { a = [3, 1, 2]; f = a.sort; f(); return 0; }|メソッド\`sort\`を関数値として取り出すことはできません"
+    "def main() { a = [3, 1, 2]; f: fn() -> [int] = a.sorted; print(f()); return 0; }|ラムダで包んでください"
+    "def main() { s = \"abc\"; f: fn() -> str = s.upper; print(f()); return 0; }|ラムダで包んでください"
+    "def main() { s = \"abc\"; f: fn(str, str) -> str = s.replace; print(f(\"a\", \"b\")); return 0; }|メソッド\`replace\`を関数値として取り出すことはできません"
+    "def g(x: int) -> int { x + 1; } def main() { return g(41); }|末尾の式は戻り値になりません"
+    "def main() { f = fn(x: int) -> int { x + 1; }; print(f(41)); return 0; }|末尾の式は戻り値になりません"
+    "def g(x: int) -> int { if (x > 0) { return x; } } def main() { return g(-1); }|戻り値\`int\`を返さずに本体の末尾へ落ちる経路があります"
+    "def g(x: int) { if (x > 0) { return x; } } def main() { return 0; }|戻り値\`int\`を返さずに本体の末尾へ落ちる経路があります"
 )
 
 cc -c -o funcs.o funcs.c
@@ -2770,6 +2784,18 @@ one_io_test $'a = [10, 20, 30]\np = &a[1]\n<< *p\nif 1 | 0:\n    << 1\nelse:\n  
 one_io_test $'d = {1: 12}\nd[1] &= 10\n<< d[1]\nd[1] <<= 2\n<< d[1]\narr = [12, 7]\narr[0] |= 3\narr[1] >>= 1\n<< arr\nseg = SegTree([1, 2, 4], 0, _1 | _2)\n<< seg.prod(0, 3)\n' "" "8\n32\n15 3\n7\n"
 one_runtime_error_test $'x = 0 - 1\n<< 1 << x\n' "シフト量が負です"
 one_runtime_error_test $'x = 0 - 1\ny = 8\ny >>= x\n<< y\n' "シフト量が負です"
+
+# step 170: トップレベル再帰クロージャ（グローバル経由）は維持。
+# グローバルは呼び出し時点で読まれ、ローカル捕捉は作成時点の
+# コピー。前のクロージャへの再代入（ローカル）も有効
+one_io_test $'fact = fn(n: int) -> int { if (n <= 1) { return 1; } return n * fact(n - 1); }\n<< fact(5)\nx = 1\ng = fn() -> int { return x; }\nx = 2\n<< g() x\ndef outer() -> int:\n    h = fn() -> int { return 1; }\n    h = fn() -> int { return h() + 1; }\n    return h()\n<< outer()\n' "" "120\n2 2\n2\n"
+# step 170: 括弧なしメソッドは呼び出し。a.len の値読み、値返し
+# メソッドの括弧なし、変更系の文としての呼び出し、読み取り専用
+# メソッドのラムダ包み（対象は捕捉時点のコピーで固定）
+one_io_test $'def main() -> int:\n    a = [3, 1, 2]\n    f = a.len\n    << f\n    s = "abc"\n    u = s.upper\n    << u\n    b = a.sorted\n    << b\n    << a\n    a.sort\n    << a\n    g: fn() -> [int] = fn() -> [int] { return a.sorted(); }\n    a.append(0)\n    << g()\n    << a\n    return 0\n' "" "3\nABC\n1 2 3\n3 1 2\n1 2 3\n1 2 3\n1 2 3 0\n"
+# step 170: 全経路 return（for-else・while true・if/else）と
+# void 関数の末尾式文（捨てる）
+one_io_test $'def find(a: [int], v: int) -> int:\n    for x in a:\n        if x == v:\n            return 1\n    else:\n        return 0\ndef pick(x: int) -> int:\n    while true:\n        return x\ndef sign(x: int) -> int:\n    if x > 0:\n        return 1\n    else:\n        return 0 - 1\ndef touch(x: int):\n    x + 1\n<< find([1, 2], 2) find([1, 2], 9) pick(3) sign(0 - 5)\ntouch(41)\n<< 42\n' "" "1 0 3 -1\n42\n"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

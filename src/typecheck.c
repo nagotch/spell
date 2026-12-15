@@ -23,6 +23,53 @@ static bool current_valued_return;
 // 入れ子段数。ループ本体の検査の間だけ増やし、関数・ラムダの
 // 境界では 0 に戻す（check_lambda が退避・復元する）
 static int tc_loop_depth = 0;
+// step 170: ラムダ捕捉の初期化前検査。検査中の関数で「ここまでに
+// 必ず代入されている」ローカルスロットの集合。捕捉はラムダ作成
+// 時点の値のコピーなので、まだ代入されていない変数を捕捉すると
+// 未初期化の値（自分自身を代入する変数なら空のクロージャ）を
+// 掴んで実行時に落ちる。代入・引数・ループ変数で印を付け、
+// 分岐・ループ・短絡の右辺では合流点で絞り込む（check_node 側）。
+// スロットは関数内で再利用されない（parse の locals_hw が単調）
+// ため、スコープを出た変数の印が別の変数へ漏れることはない
+static bool tc_assigned[1024];
+// step 170: 検査中のラムダを囲む関数の積み重ね（内側が先頭）。
+// ラムダ本体で未定義になった名前が、外側の関数で後から束縛される
+// ローカル（相互参照・初期化前参照）かどうかを判定するために使う
+static Function* tc_enclosing[64];
+static int tc_enclosing_depth = 0;
+
+static void tc_mark_assigned_offset(int offset) {
+    int slot = layout_frame_slot_index(offset);
+    if (slot >= 0 && slot < 1024) {
+        tc_assigned[slot] = true;
+    }
+}
+
+static bool* tc_assigned_snapshot(void) {
+    bool* copy = malloc(sizeof(tc_assigned));
+    memcpy(copy, tc_assigned, sizeof(tc_assigned));
+    return copy;
+}
+
+static void tc_assigned_restore(bool* snapshot) {
+    memcpy(tc_assigned, snapshot, sizeof(tc_assigned));
+    free(snapshot);
+}
+
+static void tc_mark_assigned_target(Node* target) {
+    if (!target) {
+        return;
+    }
+    if (target->kind == ND_TGROUP) {
+        for (Node* c = target->body; c; c = c->next) {
+            tc_mark_assigned_target(c);
+        }
+        return;
+    }
+    if (target->kind == ND_LVAR) {
+        tc_mark_assigned_offset(target->offset);
+    }
+}
 
 // ND_BREAK / ND_CONTINUE の深さ（step 137）。0（未設定）は1として読む
 static int exit_depth_of(Node* node) {
@@ -168,6 +215,110 @@ static void error_node(Node* node, char* fmt, ...) {
     va_end(ap);
 }
 
+// 本体（検査前・検査後のどちらでもよい）に値あり return があるか
+// （step 170）。入れ子のラムダの中の return は数えない。戻り型が
+// まだ確定していない関数の void 判定と、戻り経路検査の前提に使う
+static bool body_has_valued_return(Node* node) {
+    for (Node* cur = node; cur; cur = cur->next) {
+        if (cur->kind == ND_RETURN && cur->left_child) {
+            return true;
+        }
+        if (cur->kind == ND_LAMBDA) {
+            continue;
+        }
+        if (body_has_valued_return(cur->left_child)
+                || body_has_valued_return(cur->right_child)
+                || body_has_valued_return(cur->cond)
+                || body_has_valued_return(cur->then)
+                || body_has_valued_return(cur->els)
+                || body_has_valued_return(cur->init)
+                || body_has_valued_return(cur->inc)
+                || body_has_valued_return(cur->body)
+                || body_has_valued_return(cur->args)
+                || body_has_valued_return(cur->named_args)
+                || body_has_valued_return(cur->unpack_stmt)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 呼び出し側から見た戻り型（step 170）。注釈・推論で確定していれば
+// それを返し、未確定でも値あり return が1つも無い本体は void と
+// して扱う。従来は本体検査の順序次第で未確定＝型不明のまま呼び出し
+// 側へ渡り、`f = a.sort`（括弧なしでも呼び出しで、戻り値は無い）
+// のような代入が素通りして、ゴミの値を関数として呼ぶ形で落ちていた。
+// 値あり return があるのに型が決まらない場合（型不明の値を返す等）
+// は従来どおり型不明にする
+static Type* effective_return_type(Function* fn) {
+    if (!fn) {
+        return &ty_unknown;
+    }
+    if (fn->return_type) {
+        return fn->return_type;
+    }
+    if (!body_has_valued_return(fn->body)) {
+        return &ty_void;
+    }
+    return &ty_unknown;
+}
+
+// メソッドを関数値として取り出そうとした形への案内（step 170）。
+// 括弧なしのメソッド参照は呼び出しなので、関数値の位置に置いても
+// メソッドそのものは得られない。読み取り専用（ro self、または
+// 不変な str / bool / int のメソッド）ならラムダで包む形が使えるが、
+// 対象は捕捉時点のコピーで固定される。変更しうるメソッドを包むと
+// コピーへの変更になって元の値へ反映されないため、直接呼び出しへ
+// 誘導する
+static void error_method_value(Node* node, Function* method, Type* obj) {
+    bool readonly = method->nparams > 0
+        && method->param_borrow[0] == BORROW_RO;
+    if (!readonly && obj && obj->kind == TY_CLASS && obj->klass) {
+        Class* o = obj->klass->origin ? obj->klass->origin : obj->klass;
+        readonly = (o->len == 3 && !memcmp(o->name, "str", 3))
+            || (o->len == 4 && !memcmp(o->name, "bool", 4))
+            || (o->len == 3 && !memcmp(o->name, "int", 3));
+    }
+    if (readonly) {
+        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません（括弧なしでも呼び出しです）。ラムダで包んでください（対象は捕捉時点のコピーで固定されます）",
+            node->len, node->name);
+    } else {
+        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません（括弧なしでも呼び出しです）。self が ro でないメソッドは対象を変更する可能性があり、ラムダで包むと捕捉したコピーへの変更になって元の値には反映されません。直接呼んでください",
+            node->len, node->name);
+    }
+}
+
+// ラムダ本体の中で捕捉変数が使われている最初の位置を探す
+// （step 170。初期化前捕捉のエラー位置に使う）
+static Node* find_capvar_use(Node* node, int env_offset, char* name, int len) {
+    for (Node* cur = node; cur; cur = cur->next) {
+        if (cur->kind == ND_CAPVAR && (cur->offset == env_offset
+            || (name && cur->name && cur->len == len && !memcmp(cur->name, name, len)))) {
+            return cur;
+        }
+        if (cur->kind == ND_LAMBDA) {
+            // 入れ子のラムダの中の使用も位置として指す（env の
+            // オフセットは段ごとに違うため名前で照合する）
+            Node* found = cur->func ? find_capvar_use(cur->func->body, -1, name, len) : NULL;
+            if (found) return found;
+            continue;
+        }
+        Node* found;
+        if ((found = find_capvar_use(cur->left_child, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->right_child, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->cond, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->then, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->els, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->init, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->inc, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->body, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->args, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->named_args, env_offset, name, len))) return found;
+        if ((found = find_capvar_use(cur->unpack_stmt, env_offset, name, len))) return found;
+    }
+    return NULL;
+}
+
 // 関数・メソッドを探す。klass が NULL なら通常の関数
 static Function* find_callable(Class* klass, char* name, int len) {
     for (Function* fn = functions; fn; fn = fn->next) {
@@ -263,6 +414,263 @@ static int count_callables(Class* klass, char* name, int len) {
         }
     }
     return n;
+}
+
+// ---- step 170: 戻り経路検査 ----
+// ブロック本体は明示 return のみで値を返す（step 140 の暗黙
+// リターン廃止の実態化）。従来は末尾の式文の値が rax に残って
+// そのまま戻り値として返る形があり、宣言・推論された戻り型と
+// 食い違っていた。非 void の関数（注釈がある、または値あり
+// return から推論される）は、全ての経路で値を返すか、戻らない
+// （exit・無限ループ）ことを検査する。判定は本体検査の前に
+// 元の AST で行う（for の書き換え後の形では for-else の
+// 「break しなければ else」という構造が失われるため）
+
+static bool stmt_falls_through(Node* node);
+static bool seq_falls_through(Node* node) {
+    for (Node* cur = node; cur; cur = cur->next) {
+        if (!stmt_falls_through(cur)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 定数として真偽が決まる条件か。決まれば *out に真偽を入れて真を返す
+static bool const_cond_value(Node* node, bool* out) {
+    if (!node) {
+        return false;
+    }
+    if (node->kind == ND_BOOL) {
+        *out = node->val != 0;
+        return true;
+    }
+    long v;
+    if (const_int_value(node, &v)) {
+        *out = v != 0;
+        return true;
+    }
+    if (node->kind == ND_UNARY && node->op.unop == OP_NOT) {
+        bool inner;
+        if (const_cond_value(node->left_child, &inner)) {
+            *out = !inner;
+            return true;
+        }
+        return false;
+    }
+    if (node->kind == ND_BINOP) {
+        long a, b;
+        bool av, bv;
+        switch (node->op.binop) {
+            case OP_EQ: case OP_NE: case OP_LT: case OP_LE:
+                if (const_int_value(node->left_child, &a)
+                        && const_int_value(node->right_child, &b)) {
+                    *out = node->op.binop == OP_EQ ? a == b
+                        : node->op.binop == OP_NE ? a != b
+                        : node->op.binop == OP_LT ? a < b : a <= b;
+                    return true;
+                }
+                return false;
+            case OP_AND:
+                if (const_cond_value(node->left_child, &av)) {
+                    if (!av) {
+                        *out = false;
+                        return true;
+                    }
+                    return const_cond_value(node->right_child, out);
+                }
+                return false;
+            case OP_OR:
+                if (const_cond_value(node->left_child, &av)) {
+                    if (av) {
+                        *out = true;
+                        return true;
+                    }
+                    return const_cond_value(node->right_child, out);
+                }
+                return false;
+            default:
+                (void)bv;
+                return false;
+        }
+    }
+    return false;
+}
+
+// 本体の中に、深さ depth のループ（0 = いま見ているループ）を
+// 抜ける break があるか。入れ子のループの中では対象の深さが
+// 1つ増え、ラムダの中は数えない
+static bool has_break_to(Node* node, int depth) {
+    for (Node* cur = node; cur; cur = cur->next) {
+        if (cur->kind == ND_BREAK && exit_depth_of(cur) == depth + 1) {
+            return true;
+        }
+        if (cur->kind == ND_LAMBDA) {
+            continue;
+        }
+        if (cur->kind == ND_WHILE || cur->kind == ND_FOR) {
+            if (has_break_to(cur->then, depth + 1)) {
+                return true;
+            }
+            // for-else の else 節の break は外側のループを抜ける
+            if (has_break_to(cur->els, depth)) {
+                return true;
+            }
+            continue;
+        }
+        if (has_break_to(cur->left_child, depth)
+                || has_break_to(cur->right_child, depth)
+                || has_break_to(cur->cond, depth)
+                || has_break_to(cur->then, depth)
+                || has_break_to(cur->els, depth)
+                || has_break_to(cur->init, depth)
+                || has_break_to(cur->inc, depth)
+                || has_break_to(cur->body, depth)
+                || has_break_to(cur->args, depth)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool stmt_falls_through(Node* node) {
+    if (!node) {
+        return true;
+    }
+    switch (node->kind) {
+        case ND_RETURN:
+        case ND_BREAK:
+        case ND_CONTINUE:
+            return false;
+        case ND_FUNCALL:
+            // 組み込み exit は戻らない。利用者定義の exit があれば
+            // 通常の呼び出しとして扱う（検査後の builtin の印でも判定）
+            if (node->builtin == BUILTIN_EXIT) {
+                return false;
+            }
+            return !(node->len == 4 && !memcmp(node->name, "exit", 4)
+                && count_callables(NULL, node->name, node->len) == 0);
+        case ND_BLOCK:
+            return seq_falls_through(node->body);
+        case ND_IF: {
+            bool cond;
+            if (const_cond_value(node->cond, &cond)) {
+                return cond ? seq_falls_through(node->then)
+                    : (node->els ? seq_falls_through(node->els) : true);
+            }
+            if (!node->els) {
+                return true;
+            }
+            return seq_falls_through(node->then)
+                || seq_falls_through(node->els);
+        }
+        case ND_WHILE: {
+            bool cond;
+            if (const_cond_value(node->cond, &cond) && cond) {
+                return has_break_to(node->then, 0);
+            }
+            return true;
+        }
+        case ND_FOR:
+            // 空の反復では本体が1回も動かない。else 節がある場合は
+            // break せずに終わる経路が else へ進むため、落ちるのは
+            // break する経路か、else 自体が落ちる場合だけ
+            if (node->els) {
+                return has_break_to(node->then, 0)
+                    || seq_falls_through(node->els);
+            }
+            return true;
+        default:
+            return true;
+    }
+}
+
+// 本体の末尾で「戻り値のつもりで書かれた」可能性のある式文を探す
+// （移行診断のヒント用）。代入文や制御文は対象にしない
+static Node* tail_expr_candidate(Node* body) {
+    Node* last = NULL;
+    for (Node* cur = body; cur; cur = cur->next) {
+        last = cur;
+        if (!stmt_falls_through(cur)) {
+            break;
+        }
+    }
+    if (!last) {
+        return NULL;
+    }
+    if (last->kind == ND_BLOCK) {
+        return tail_expr_candidate(last->body);
+    }
+    switch (last->kind) {
+        case ND_BINOP: case ND_UNARY: case ND_LVAR: case ND_GVAR:
+        case ND_CAPVAR: case ND_NUM: case ND_BOOL: case ND_FUNCALL:
+        case ND_MCALL: case ND_VCALL: case ND_MEMBER: case ND_INDEX:
+        case ND_ARRAY: case ND_TUPLE: case ND_LAMBDA: case ND_FUNCREF:
+        case ND_LEN: case ND_SLICE: case ND_SAFEIDX:
+        case ND_COMPREHENSION: case ND_FSTR: case ND_CHAIN:
+        case ND_INFLIT: case ND_DICTLIT:
+            return last;
+        default:
+            return NULL;
+    }
+}
+
+// 戻り経路検査の対象外か（main の末尾落ちは 0、__init__ の
+// 戻り値は構築されるインスタンス、入口関数はトップレベル文）
+static bool return_path_exempt(Function* fn) {
+    if (!fn->klass && fn->nparams == 0 && fn->len == 4
+            && !memcmp(fn->name, "main", 4)) {
+        return true;
+    }
+    if (fn->klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {
+        return true;
+    }
+    if (!fn->klass && ((fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
+            || (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20))
+            || (fn->len == 17 && !memcmp(fn->name, "__spell_testcase", 17)))) {
+        return true;
+    }
+    return false;
+}
+
+// 本体検査の後に呼ぶ。falls は検査前に元の AST で判定した
+// 「値を返さずに末尾へ落ちる経路があるか」、tail は末尾式の候補、
+// valued は値あり return を見たか、at はエラー位置の候補
+static void check_return_path(Function* fn, bool falls, Node* tail,
+        bool valued, Token* at) {
+    if (!falls || return_path_exempt(fn)) {
+        return;
+    }
+    Type* ret = fn->return_type;
+    if (ret && ret->kind == TY_VOID) {
+        return;
+    }
+    if (!ret && !valued) {
+        // 値あり return が無い関数は void として確定する（step 140）
+        return;
+    }
+    bool tail_hint = tail && tail->type && tail->type->kind != TY_VOID;
+    const char* hint = tail_hint
+        ? "（末尾の式は戻り値になりません。値を返すなら、その式に return を付けてください）"
+        : "（全ての経路に return を書いてください）";
+    Token* tok = fn->name_tok ? fn->name_tok
+        : (tail && tail->tok ? tail->tok : at);
+    if (fn->is_lambda) {
+        if (ret) {
+            error_at_token(tok, "ラムダは、戻り値`%s`を返さずに本体の末尾へ落ちる経路があります%s",
+                type_text(ret), hint);
+        } else {
+            error_at_token(tok, "ラムダは値あり return があるため全ての経路で値を返す必要がありますが、値を返さずに本体の末尾へ落ちる経路があります%s",
+                hint);
+        }
+    } else if (ret) {
+        error_at_token(tok, "%s`%.*s`は、戻り値`%s`を返さずに本体の末尾へ落ちる経路があります%s",
+            fn->klass ? "メソッド" : "関数", fn->len, fn->name,
+            type_text(ret), hint);
+    } else {
+        error_at_token(tok, "%s`%.*s`は値あり return があるため全ての経路で値を返す必要がありますが、値を返さずに本体の末尾へ落ちる経路があります%s",
+            fn->klass ? "メソッド" : "関数", fn->len, fn->name, hint);
+    }
 }
 
 // シグネチャの表示（エラー文用）: `f(int, str)`。メソッドは self を省く
@@ -556,7 +964,7 @@ static Type* rewrite_to_mcall(Node* node, Type* lt, Type* rt, const char* name, 
     node->klass = klass;
     node->args = node->right_child;
     node->args->next = NULL;
-    return method->return_type ? method->return_type : &ty_unknown;
+    return effective_return_type(method);
 }
 
 static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index, Type* it, Type* rhs, Node* value) {
@@ -745,7 +1153,14 @@ static void rewrite_str_setitem(Node* node, Class* klass, Node* base, Node* inde
 // 捨てられる位置（式文としての呼び出し）だけが void を持ちうる
 static void reject_void_value(Node* node, Type* t) {
     if (t && t->kind == TY_VOID) {
-        error_node(node, "戻り値のない呼び出しは値として使えません");
+        // 括弧なしメソッドはメソッド値の取り出しと誤解されやすい
+        // ため専用の案内にする（step 170）
+        if (node->kind == ND_MEMBER && node->func) {
+            error_method_value(node, node->func,
+                node->left_child ? node->left_child->type : NULL);
+        } else {
+            error_node(node, "戻り値のない呼び出しは値として使えません");
+        }
     }
 }
 
@@ -1541,7 +1956,14 @@ static Type* check_binop(Node* node) {
         return check_safe_cmp(node);
     }
     Type* lt = check_node(node->left_child);
+    // 短絡演算の右辺の代入は実行されないかもしれないため、後では
+    // 初期化済みにしない（step 170）
+    bool* pre = (node->op.binop == OP_AND || node->op.binop == OP_OR)
+        ? tc_assigned_snapshot() : NULL;
     Type* rt = check_node(node->right_child);
+    if (pre) {
+        tc_assigned_restore(pre);
+    }
     return check_binop_rest(node, lt, rt);
 }
 
@@ -3634,9 +4056,17 @@ static Type* check_assign(Node* node) {
     }
     Type* rhs = check_node(node->right_child);
     expected_type = NULL;
-    // 値を返さない呼び出しの結果は代入できない（step 140）
+    // 値を返さない呼び出しの結果は代入できない（step 140）。
+    // 括弧なしメソッド（step 170）はメソッド値の取り出しと
+    // 誤解されやすいため、専用の案内にする
     if (rhs && rhs->kind == TY_VOID) {
-        error_node(node->right_child, "戻り値のない呼び出しは値として使えません");
+        if (node->right_child->kind == ND_MEMBER && node->right_child->func) {
+            error_method_value(node->right_child, node->right_child->func,
+                node->right_child->left_child
+                    ? node->right_child->left_child->type : NULL);
+        } else {
+            error_node(node->right_child, "戻り値のない呼び出しは値として使えません");
+        }
     }
     if (node->anno) {
         rhs = adopt_type(node->anno, rhs);
@@ -3826,6 +4256,10 @@ static Type* check_assign(Node* node) {
             expr_is_fresh(node->right_child), false);
         node->right_child = bind_copy(node->right_child, rhs);
     }
+    // 初期化前捕捉の検査（step 170）: 右辺の検査が終わって初めて
+    // 代入先は初期化済みになる。右辺のラムダが代入先自身を捕捉
+    // する形は、ここへ来る前に check_lambda で止まる
+    tc_mark_assigned_target(lhs);
     return rhs;
 }
 
@@ -4232,7 +4666,7 @@ static Type* funcref_type(Node* node, Function* fn) {
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         params[i] = fn_param(fn, i);
     }
-    return func_type(params, fn->nparams, fn->return_type ? fn->return_type : &ty_unknown);
+    return func_type(params, fn->nparams, effective_return_type(fn));
 }
 
 // 関数参照: 関数のシグネチャから関数型を組み立てる。同名の定義が
@@ -4378,10 +4812,33 @@ static Type* check_lambda(Node* node, Type* expected) {
         } else {
             Type* t = local_types[layout_frame_slot_index(c->src_offset)];
             c->type = t ? t : &ty_unknown;
+            // 初期化前捕捉（step 170）: 捕捉は作成時点の値のコピー
+            // なので、自分自身を代入する変数や、まだ代入されて
+            // いない変数を捕捉しても後からの代入は見えず、未初期化
+            // の値を掴む。再帰は def / memo def へ誘導する。
+            // トップレベルのグローバルは捕捉されず呼び出し時点で
+            // 読まれるため、この検査の対象ではない
+            int slot = layout_frame_slot_index(c->src_offset);
+            if (slot >= 0 && slot < 1024 && !tc_assigned[slot]) {
+                Node* use = find_capvar_use(fn->body, c->env_offset, c->name, c->len);
+                Node* at = use ? use : node;
+                if (!t || t->kind == TY_UNKNOWN || t->kind == TY_FUNC) {
+                    error_node(at, "変数`%.*s`は初期化される前にラムダへ捕捉されています（捕捉はラムダ作成時点の値のコピーなので、自分自身や後から代入される値は見えません）。再帰する関数は def / memo def で書いてください。ローカルの状態が必要なら、明示的な引数で渡す形にしてください",
+                        c->len, c->name);
+                } else {
+                    error_node(at, "変数`%.*s`は初期化される前にラムダへ捕捉されています（捕捉はラムダ作成時点の値のコピーです。先に代入してください）",
+                        c->len, c->name);
+                }
+            }
         }
     }
+    // 戻り経路は検査前の元の AST で判定する（step 170）
+    bool body_falls = seq_falls_through(fn->body);
+    Node* tail_expr = tail_expr_candidate(fn->body);
     Type* saved_types[1024];
     memcpy(saved_types, local_types, sizeof(local_types));
+    bool saved_assigned[1024];
+    memcpy(saved_assigned, tc_assigned, sizeof(tc_assigned));
     Function* saved_fn = current_fn;
     Type* saved_return = current_return;
     bool saved_bare_return = current_bare_return;
@@ -4397,7 +4854,11 @@ static Type* check_lambda(Node* node, Type* expected) {
     bool saved_defer = defer_funcref;
     defer_funcref = false;
     memset(local_types, 0, sizeof(local_types));
+    memset(tc_assigned, 0, sizeof(tc_assigned));
     ensure_defs(fn);
+    if (saved_fn && tc_enclosing_depth < 64) {
+        tc_enclosing[tc_enclosing_depth++] = saved_fn;
+    }
     current_fn = fn;
     current_return = fn->return_type;
     current_bare_return = false;
@@ -4406,6 +4867,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     // 借用引数の実体化用の一時スロット（step 106）
     fn->tc_temp_next = layout_next_frame_offset(fn->stack_size);
     for (int i = 0; i < fn->nparams && i < 6; i++) {
+        tc_assigned[i + 1] = true;
         if (fn->param_types[i]) {
             local_types[i + 1] = fn->param_types[i];
         }
@@ -4420,6 +4882,9 @@ static Type* check_lambda(Node* node, Type* expected) {
         int max_off = fn->tc_temp_next - layout_word_bytes();
         fn->stack_size = layout_align_frame_bytes(max_off);
     }
+    // 戻り経路検査（step 170）: 非 void のラムダは全経路で返すこと
+    check_return_path(fn, body_falls, tail_expr, current_valued_return,
+        node->tok);
     // 明示 return で戻り型が決まらなかったラムダは void（step 140）。
     // 型不明の値あり return がある場合は従来どおり未確定のまま
     if (!fn->return_type && !current_valued_return) {
@@ -4434,6 +4899,11 @@ static Type* check_lambda(Node* node, Type* expected) {
     }
     fn->func_type = func_type(params, fn->nparams, fn->return_type ? fn->return_type : &ty_unknown);
     memcpy(local_types, saved_types, sizeof(local_types));
+    memcpy(tc_assigned, saved_assigned, sizeof(tc_assigned));
+    if (saved_fn && tc_enclosing_depth > 0
+            && tc_enclosing[tc_enclosing_depth - 1] == saved_fn) {
+        tc_enclosing_depth--;
+    }
     current_fn = saved_fn;
     current_return = saved_return;
     current_bare_return = saved_bare_return;
@@ -5242,7 +5712,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         prepare_boundary_args(node, callee, 0);
         // 借用引数（step 106）: rw 引数への渡し方を仕上げる
         apply_borrow_args(node, callee, 0);
-        return callee->return_type ? callee->return_type : &ty_unknown;
+        return effective_return_type(callee);
     }
     Function* callee = find_callable(NULL, node->name, node->len);
     Class* klass = callee ? NULL : find_class(node->name, node->len);
@@ -5519,13 +5989,13 @@ static Type* check_funcall(Node* node, Type* expected) {
     apply_borrow_args(node, callee, 0);
     // 解決先を記録する。codegen はこれを見てラベルを出す（step 91）
     node->func = callee;
-    return callee->return_type ? callee->return_type : &ty_unknown;
+    return effective_return_type(callee);
 }
 
 
 // レシーバの型が検査済みのメンバアクセス（step 159 で `.enum`
 // 糖衣の判定と共有するため分けた。レシーバを二重に検査しない）
-static Type* check_member_typed(Node* node, Type* obj) {
+static Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     if (obj->kind == TY_UNKNOWN) {
         if (node->len == 3 && !memcmp(node->name, "len", 3)) {
             node->kind = ND_LEN;
@@ -5587,10 +6057,12 @@ static Type* check_member_typed(Node* node, Type* obj) {
     // オーバーロードが複数あっても、引数なしのものは署名の重複に
     // ならないため最大で1件しかない（step 91）
     Function* method = NULL;
-    bool any_method = false;
+    Function* any_method = NULL;
     for (Function* fn = functions; fn; fn = fn->next) {
         if (fn->klass == klass && fn->len == node->len && !memcmp(fn->name, node->name, node->len)) {
-            any_method = true;
+            if (!any_method) {
+                any_method = fn;
+            }
             if (fn->nparams == 1) {
                 method = fn;
                 break;
@@ -5599,10 +6071,21 @@ static Type* check_member_typed(Node* node, Type* obj) {
     }
     if (method) {
         node->func = method;
-        return method->return_type ? method->return_type : &ty_unknown;
+        // 関数型が期待される位置の括弧なしメソッドは、メソッド値を
+        // 取り出そうとした形として案内する（step 170）。フィールド
+        // （関数型フィールド含む）は上で返しているため対象外で、
+        // a.len のような値読みもここには来ない
+        if (expected && expected->kind == TY_FUNC) {
+            error_method_value(node, method, obj);
+        }
+        return effective_return_type(method);
     }
     if (any_method) {
-        error_node(node, "メソッド`%.*s`には引数が必要ですが、括弧なしで使われています", node->len, node->name);
+        if (expected && expected->kind == TY_FUNC) {
+            error_method_value(node, any_method, obj);
+        } else {
+            error_node(node, "メソッド`%.*s`には引数が必要ですが、括弧なしで使われています", node->len, node->name);
+        }
         return &ty_unknown;
     }
     if (node->len == 4 && !memcmp(node->name, "enum", 4)) {
@@ -5615,8 +6098,8 @@ static Type* check_member_typed(Node* node, Type* obj) {
     return &ty_unknown;
 }
 
-static Type* check_member(Node* node) {
-    return check_member_typed(node, check_node(node->left_child));
+static Type* check_member(Node* node, Type* expected) {
+    return check_member_typed(node, check_node(node->left_child), expected);
 }
 
 // 配列への append（step 65）。prelude のメソッドではなく、型検査で
@@ -5805,6 +6288,7 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
         }
     }
     // ND_MEMBER（フィールド）への代入は check_assign と同様に型照合しない
+    tc_mark_assigned_target(target);
     return elem;
 }
 
@@ -5950,7 +6434,7 @@ static Type* check_arrow(Node* node) {
             node->left_child = b;
             node->args = a;
             node->args->next = NULL;
-            return method->return_type ? method->return_type : &ty_unknown;
+            return effective_return_type(method);
         }
     }
 
@@ -6214,7 +6698,7 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
             }
         }
         finish_mcall_borrow(node, method);
-        return method->return_type ? method->return_type : &ty_unknown;
+        return effective_return_type(method);
     }
     Function* method = find_callable(klass, node->name, node->len);
     if (!method) {
@@ -6258,7 +6742,7 @@ static Type* check_mcall_checked(Node* node, Type* obj) {
         }
     }
     finish_mcall_borrow(node, method);
-    return method->return_type ? method->return_type : &ty_unknown;
+    return effective_return_type(method);
 }
 
 // Dict の要素へのメソッド呼び出し（step 108）。配列は値セマンティクス
@@ -7954,13 +8438,88 @@ static void ensure_defs(Function* fn) {
     collect_defs_node(fn->body, &fd->locals);
 }
 
-static DefName* current_local_defs() {
+static DefName* local_defs_of(Function* fn) {
     for (FnDefs* fd = fn_defs_list; fd; fd = fd->next) {
-        if (fd->fn == current_fn) {
+        if (fd->fn == fn) {
             return fd->locals;
         }
     }
     return NULL;
+}
+
+static DefName* current_local_defs() {
+    return local_defs_of(current_fn);
+}
+
+// ラムダ本体で未定義になった名前が、外側の関数で束縛される
+// ローカルか、後から束縛されるグローバルかを判定し、相互参照・
+// 初期化前参照として案内する（step 170）。捕捉は作成時点のコピー
+// なので、後から代入されるクロージャ同士の相互再帰は書けない。
+// 案内したら真を返す
+// 名前への代入の右辺がラムダ（関数値）かどうか。相互参照の案内を
+// 出すか、単なる初期化前参照として案内するかの判定に使う
+static bool assign_rhs_is_lambda(Node* node, char* name, int len) {
+    for (; node; node = node->next) {
+        if (node->kind == ND_ASSIGN && node->left_child
+            && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
+            && node->left_child->name && node->left_child->len == len
+            && !memcmp(node->left_child->name, name, len)
+            && node->right_child
+            && (node->right_child->kind == ND_LAMBDA || node->right_child->kind == ND_FUNCREF)) {
+            return true;
+        }
+        if (node->kind == ND_LAMBDA) {
+            continue;
+        }
+        if (assign_rhs_is_lambda(node->cond, name, len)
+            || assign_rhs_is_lambda(node->then, name, len)
+            || assign_rhs_is_lambda(node->els, name, len)
+            || assign_rhs_is_lambda(node->init, name, len)
+            || assign_rhs_is_lambda(node->body, name, len)
+            || assign_rhs_is_lambda(node->args, name, len)
+            || assign_rhs_is_lambda(node->left_child, name, len)
+            || assign_rhs_is_lambda(node->right_child, name, len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool error_lambda_forward_ref(Node* node) {
+    if (!current_fn || !current_fn->is_lambda || !node->name) {
+        return false;
+    }
+    Function* enclosing_fn = NULL;
+    for (int i = tc_enclosing_depth - 1; i >= 0; i--) {
+        Function* outer = tc_enclosing[i];
+        if (outer->is_lambda) {
+            continue;
+        }
+        ensure_defs(outer);
+        DefName* def = def_find(local_defs_of(outer), node->name, node->len);
+        // 定義が使用位置より後にある場合だけ前方参照として扱う。
+        // 前にあるのに見えない場合はブロックの外という通常の診断に任せる
+        if (def && def->tok && node->tok && def->tok->str > node->tok->str) {
+            enclosing_fn = outer;
+            break;
+        }
+    }
+    if (enclosing_fn) {
+        if (assign_rhs_is_lambda(enclosing_fn->body, node->name, node->len)) {
+            error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ初期化されていません（捕捉は作成時点の値のコピーなので、後からの代入は見えません）。相互再帰は def / memo def で書いてください。ローカルの状態が必要なら、明示的な引数で渡す形にしてください",
+                node->len, node->name);
+        } else {
+            error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ初期化されていません（捕捉は作成時点の値のコピーなので、後からの代入は見えません）。ラムダを作る前に代入してください",
+                node->len, node->name);
+        }
+        return true;
+    }
+    if (def_find(global_defs, node->name, node->len)) {
+        error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ定義されていません。相互再帰は def / memo def で書くか、定義の順序を入れ替えてください",
+            node->len, node->name);
+        return true;
+    }
+    return false;
 }
 
 // トークンが現在のソース（利用者のファイル）の範囲内にある場合に
@@ -8013,6 +8572,9 @@ static int edit_distance(const char* a, int alen, const char* b, int blen) {
 // 変数の中に編集距離の近いものが1つだけ突出してあれば、ヒントとして
 // typo の候補を添える（同率・僅差なら出さない。最大1件）
 static void error_undef(Node* node) {
+    if (error_lambda_forward_ref(node)) {
+        return;
+    }
     const char* best_name = NULL;
     int best_len = 0;
     long best_line = 0;
@@ -8095,6 +8657,9 @@ static void undef_func_candidate(Node* node, const char* name, int len,
 }
 
 static void error_undef_func(Node* node) {
+    if (error_lambda_forward_ref(node)) {
+        return;
+    }
     const char* best_name = NULL;
     int best_len = 0;
     int best_dist = 1 << 20;
@@ -9758,7 +10323,7 @@ static bool strip_enum_sugar(Node* node, Type** iterable_out) {
         }
     }
     if (recv->kind == TY_UNKNOWN || has_member) {
-        *iterable_out = check_member_typed(init, recv);
+        *iterable_out = check_member_typed(init, recv, NULL);
         return false;
     }
     node->init = init->left_child;
@@ -11000,6 +11565,7 @@ static Type* check_multiassign_flat(Node* node) {
     int i = 0;
     for (Node* v = node->args; v; v = v->next, i++) {
         Type* vt = check_node(v);
+        reject_void_value(v, vt);
         local_types[layout_frame_slot_index(layout_frame_offset_after(node->offset, i))] = vt;
     }
     Node* head = NULL;
@@ -11318,6 +11884,7 @@ static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
     int i = 0;
     for (Node* v = node->args; v; v = v->next, i++) {
         Type* vt = check_node(v);
+        reject_void_value(v, vt);
         local_types[layout_frame_slot_index(layout_frame_offset_after(node->offset, i))] = vt;
         vtypes[i] = vt;
     }
@@ -11421,10 +11988,19 @@ static Type* check_multiassign(Node* node) {
     for (Node* v = node->args; v; v = v->next) {
         nvalues++;
     }
+    Type* result;
     if (!has_group && nvalues == ntargets) {
-        return check_multiassign_flat(node);
+        result = check_multiassign_flat(node);
+    } else {
+        result = check_unpack_multiassign(node, ntargets, nvalues);
     }
-    return check_unpack_multiassign(node, ntargets, nvalues);
+    // 値の検査が終わって初めて対象は初期化済みになる（step 170）。
+    // 右辺のラムダが対象自身を捕捉する形は check_lambda で止まる。
+    // 書き換えで対象の連鎖が移っている場合に備え、元の対象も辿る
+    for (Node* t = node->body; t; t = t->next) {
+        tc_mark_assigned_target(t);
+    }
+    return result;
 }
 
 // 連鎖比較: 中間値を2つの一時置き場に交互へ退避しながら、比較を && でつなぐ
@@ -11674,7 +12250,7 @@ static Type* check_node(Node* node) {
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
-    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT) {
+    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER) {
         my_expected = expected_type;
     }
     expected_type = NULL;
@@ -11948,23 +12524,70 @@ static Type* check_node(Node* node) {
                 result = node->type;
             }
             break;
-        case ND_IF:
+        case ND_IF: {
             check_node(node->cond);
             // 条件は真理値として解釈する（step 79）
             node->cond = boolify(node->cond, node->cond->type);
+            // 初期化前捕捉の検査（step 170）: 分岐の中でだけ代入
+            // される変数は、合流点では初期化済みにしない。戻らない
+            // 腕がある場合は、残りの腕の状態が合流点の状態になる
+            bool* pre = tc_assigned_snapshot();
             check_node(node->then);
+            bool then_falls = seq_falls_through(node->then);
+            bool* then_state = tc_assigned_snapshot();
+            tc_assigned_restore(pre);
             check_node(node->els);
+            bool els_falls = node->els ? seq_falls_through(node->els) : true;
+            if (then_falls && els_falls) {
+                for (int i = 0; i < 1024; i++) {
+                    tc_assigned[i] = tc_assigned[i] && then_state[i];
+                }
+            } else if (!then_falls && els_falls) {
+                // else 側の状態（現在の tc_assigned）がそのまま残る
+            } else if (then_falls && !els_falls) {
+                memcpy(tc_assigned, then_state, sizeof(tc_assigned));
+            } else {
+                for (int i = 0; i < 1024; i++) {
+                    tc_assigned[i] = tc_assigned[i] && then_state[i];
+                }
+            }
+            free(then_state);
             break;
-        case ND_WHILE:
+        }
+        case ND_WHILE: {
             check_node(node->cond);
             node->cond = boolify(node->cond, node->cond->type);
+            // 本体は1回も動かないかもしれないため、本体の中の代入は
+            // ループの後では初期化済みにしない（step 170）。条件の
+            // 中の代入は少なくとも1回評価されるため残す
+            bool* pre = tc_assigned_snapshot();
             tc_loop_depth++;
             check_node(node->then);
             tc_loop_depth--;
+            tc_assigned_restore(pre);
             break;
-        case ND_FOR:
+        }
+        case ND_FOR: {
+            // ループ変数（と分解の葉）は本体の中で初期化済み。
+            // 本体の中の代入は、反復が空かもしれないため後へ残さない
+            // （step 170）。反復対象の式の代入は1回評価されるため、
+            // 単純な代入形だけ後へ残す
+            bool* pre = tc_assigned_snapshot();
+            tc_mark_assigned_target(node->left_child);
+            if (node->unpack_stmt) {
+                for (Node* t = node->unpack_stmt->body; t; t = t->next) {
+                    tc_mark_assigned_target(t);
+                }
+            }
+            Node* iter_assign = node->init && node->init->kind == ND_ASSIGN
+                ? node->init->left_child : NULL;
             result = check_for(node);
+            tc_assigned_restore(pre);
+            if (iter_assign) {
+                tc_mark_assigned_target(iter_assign);
+            }
             break;
+        }
         case ND_BREAK:
         case ND_CONTINUE: {
             // 深さの検証（step 137）: ループの外では使えず、深さは
@@ -11980,9 +12603,25 @@ static Type* check_node(Node* node) {
             }
             break;
         }
-        case ND_COMPREHENSION:
+        case ND_COMPREHENSION: {
+            // ループ変数は要素式・条件の中で初期化済み。内包表記の
+            // 中の代入は、反復が空かもしれないため後へ残さない
+            bool* pre = tc_assigned_snapshot();
+            tc_mark_assigned_target(node->left_child);
+            if (node->unpack_stmt) {
+                for (Node* t = node->unpack_stmt->body; t; t = t->next) {
+                    tc_mark_assigned_target(t);
+                }
+            }
+            Node* iter_assign = node->init && node->init->kind == ND_ASSIGN
+                ? node->init->left_child : NULL;
             result = check_comprehension(node, my_expected);
+            tc_assigned_restore(pre);
+            if (iter_assign) {
+                tc_mark_assigned_target(iter_assign);
+            }
             break;
+        }
         case ND_MULTIASSIGN:
             result = check_multiassign(node);
             break;
@@ -11999,7 +12638,7 @@ static Type* check_node(Node* node) {
             result = check_return(node);
             break;
         case ND_MEMBER:
-            result = check_member(node);
+            result = check_member(node, my_expected);
             break;
         case ND_APPEND: {
             // 通常は check_mcall の書き換えで生まれ、ここへは来ない。
@@ -12294,7 +12933,12 @@ static void snapshot_drop_candidates(Function* fn) {
 }
 
 static void check_function_body(Function* fn) {
+    // 戻り経路は検査前の元の AST で判定する（step 170）
+    bool body_falls = seq_falls_through(fn->body);
+    Node* tail_expr = tail_expr_candidate(fn->body);
     memset(local_types, 0, sizeof(local_types));
+    memset(tc_assigned, 0, sizeof(tc_assigned));
+    tc_enclosing_depth = 0;
     ensure_defs(fn);
     current_fn = fn;
     current_return = fn->return_type;
@@ -12312,6 +12956,7 @@ static void check_function_body(Function* fn) {
         }
     }
     for (int i = 0; i < fn->nparams && i < 6; i++) {
+        tc_assigned[i + 1] = true;
         if (fn->param_types[i]) {
             local_types[i + 1] = fn->param_types[i];
         }
@@ -12334,6 +12979,10 @@ static void check_function_body(Function* fn) {
         int max_off = fn->tc_temp_next - layout_word_bytes();
         fn->stack_size = layout_align_frame_bytes(max_off);
     }
+    // 戻り経路検査（step 170）: 非 void の関数は全経路で返すこと。
+    // main / __init__ / 入口関数は check_return_path 側で除外する
+    check_return_path(fn, body_falls, tail_expr, current_valued_return,
+        fn->body ? fn->body->tok : NULL);
     // 明示 return で戻り型が決まらなかった関数は void として確定
     // させる（step 140）。main（末尾落ちは 0 を返す決まり）と
     // __init__（戻り値は構築されるインスタンス）は対象外。

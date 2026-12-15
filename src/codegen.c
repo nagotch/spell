@@ -6671,22 +6671,18 @@ void codegen(Function* prog) {
         }
         if (!tail_dead && prog->drop_vars) {
             // 末尾まで落ちた場合の終了時ドロップ（step 101）。
-            // 暗黙リターン（本体の最後の文の値が戻り値になる）では
-            // その値が rax に残っている。emit_exit_drops は呼び出し
-            // 側が戻り値を退避する契約なので、明示 return
-            // （gen_rax_return）と同じく push / pop で退避してから
-            // 解放する。退避しないと解放呼び出しが rax を壊し、
-            // 戻り値が化ける
-            emit_push("rax");
+            // 戻り値は直後で 0 にするため（step 170）、rax の退避は
+            // 要らない
             emit_exit_drops(prog);
-            emit_pop("rax");
         }
         if (!tail_dead) {
-            if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
-                // C の main と同じく、末尾まで落ちたら 0 を返す。return 文は
-                // 独自のエピローグを持つので、ここは到達しない経路には影響しない
-                printf("mov rax, 0\n");
-            }
+            // 末尾まで落ちた場合の戻り値は 0（step 170）。末尾の
+            // 式文の値が rax に残って暗黙の戻り値になる形を断つ。
+            // 非 void の関数は戻り経路検査で全経路の return が
+            // 保証されるため、ここへ落ちるのは void / main / 入口
+            // 関数だけだが、生成形は一律に揃える。return 文は独自の
+            // エピローグを持つので影響しない
+            printf("mov rax, 0\n");
             emit_restore_regs();
             emit_mov_rsp_rbp();
             emit_pop("rbp");
