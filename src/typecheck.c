@@ -627,7 +627,7 @@ static bool return_path_exempt(Function* fn) {
     }
     if (!fn->klass && ((fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
             || (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20))
-            || (fn->len == 17 && !memcmp(fn->name, "__spell_testcase", 17)))) {
+            || (fn->len == 16 && !memcmp(fn->name, "__spell_testcase", 16)))) {
         return true;
     }
     return false;
