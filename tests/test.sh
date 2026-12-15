@@ -200,6 +200,12 @@ tests=(
 )
 
 error_tests=(
+    # step 190: 条件付き更新には書き換え可能なスカラーの場所が必要
+    "def main() { chmin(3, 2); }|第1引数には代入可能な場所が必要"
+    "def f(ro a: [int]) { chmax(a[0], 2); } def main() { f([1]); }|読み取り専用の場所"
+    "def main() { a = (1, 2); chmin(a, (0, 1)); }|第1引数には"
+    "def main() { a = 1; chmax(a, INF); }|第2引数には"
+    "def main() { a = 1; chmin(a); }|引数が2個必要"
     "def main() { exit(1, 2); return 0; }|関数\`exit\`の引数は0個か1個ですが、2個が指定されています"
     "def f() -> str { return 42; } def main() { return 0; }|の戻り値は\`str\`ですが、\`int\`が返されています"
     "def f() { { if (1) { return [1]; } return 42; } } def main() { return 0; }|の戻り値は\`\\[int\\]\`ですが、\`int\`が返されています"
@@ -3489,6 +3495,38 @@ SPEOF
     n=$((n+1))
     rm -f leaf189.sp leaf189.s leaf189_debug.s leaf189
 fi
+
+# step 190: リファレンスの例と、両方の分岐での評価順・書き込み先
+one_io_test 'best: inf = INF
+print(chmin(best, 7), best)
+a = [4, 8]
+print(chmax(a[0], 6), chmax(a[1], 6), a)' "" "true 7\ntrue false 6 8\n"
+one_io_test 'trace = 0
+def index() -> int { trace = trace * 10 + 1; return 0; }
+def candidate() -> int { trace = trace * 10 + 2; return 3; }
+class Box {
+    value: int;
+    def __init__(self) { self.value = 4; }
+    def receiver(self) -> Box { trace = trace * 10 + 3; return self; }
+}
+def main() {
+    a = [[8, 9]];
+    print(chmin(a[index()][index()], candidate()), trace, a[0]);
+    print(chmin(a[index()][index()], candidate()), trace, a[0]);
+    b = Box();
+    print(chmax(b.receiver().value, 7), trace, b.value);
+    print(chmax(b.receiver().value, 6), trace, b.value);
+    x = -INF;
+    print(chmax(x, INF), chmin(x, 5), chmin(x, 5), x);
+    v = [4, 6];
+    print(v.sum(0..2), chmin(v[0], 1), v.sum(0..2));
+    print(chmax(v[0], (v = [2, 3])[1]), v);
+    y = 10;
+    print(chmin(y, y = 5), y);
+    ptr = &y;
+    print(chmax(*ptr, 7), y);
+}' "" "true 112 3 9\nfalse 112112 3 9\ntrue 1121123 7\nfalse 11211233 7\ntrue true false 5\n10 true 7\ntrue 3 3\ntrue 5\ntrue 7\n"
+one_io_test 'def chmin(a: int, b: int) -> int { return a + b; } print(chmin(40, 2));' "" "42\n"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

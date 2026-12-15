@@ -646,6 +646,29 @@ put 10</pre>
   （最も小さい <code>int</code> の絶対値は範囲に収まらないため未定義）。
 </p>
 
+<p>
+  <code>chmin(a, b)</code> は <code>a &gt; b</code>、<code>chmax(a, b)</code> は
+  <code>a &lt; b</code> の場合に <code>a</code> を更新して <code>true</code> を返します。
+  同値を含むその他の場合は <code>false</code> を返し、格納は行いません。
+  第1引数は <code>int</code> または <code>inf</code> 型の書き換え可能な変数、
+  組み込み配列の要素、フィールド、ポインタの参照先です。第2引数は同じ型で、
+  第1引数が <code>inf</code> なら <code>int</code> も渡せます。
+  対象の値を読み取ってから候補を評価し、両方の引数式はそれぞれ1回だけ評価します。
+  同名のユーザー定義関数やクラスがある場合はそちらが優先されます。
+</p>
+<figure class="code">
+  <figcaption>条件付き更新の例</figcaption>
+<pre>best: inf = INF
+print(chmin(best, 7), best)
+a = [4, 8]
+print(chmax(a[0], 6), chmax(a[1], 6), a)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>true 7
+true false 6 8</pre>
+</figure>
+
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>def fib(n: int) -&gt; int {

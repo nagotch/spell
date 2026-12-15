@@ -6240,6 +6240,106 @@ static Type* check_print_multi(Node* node) {
     return &ty_void;
 }
 
+// 動的な部分は読み側で退避し、書き込み側は退避済みの値を使う。
+static Node* change_extreme_save(Node** expr) {
+    Node* value = *expr;
+    int off = tc_temp_slot();
+    *expr = proj_slot_assign(off, value, value->type, value->tok);
+    return tc_slot_node(off, value->type, value->tok);
+}
+
+// 添え字は退避し、配列への経路は更新時に辿り直す。候補の評価中に
+// 配列が再配置されても、古い要素アドレスを使わない。
+static Node* change_extreme_store_place(Node** expr) {
+    Node* read = *expr;
+    if (!is_place_expr(read)) {
+        return change_extreme_save(expr);
+    }
+    Node* store = create_node(read->kind);
+    *store = *read;
+    if (read->kind == ND_INDEX) {
+        store->left_child = change_extreme_store_place(&read->left_child);
+        if (read->right_child->kind != ND_NUM) {
+            store->right_child = change_extreme_save(&read->right_child);
+        }
+    } else if (read->kind == ND_MEMBER || read->kind == ND_UNARY) {
+        store->left_child = change_extreme_save(&read->left_child);
+    }
+    return store;
+}
+
+static Type* check_change_extreme(Node* node, bool minimum) {
+    Node* target = node->args;
+    Node* candidate = target ? target->next : NULL;
+    if (!candidate || candidate->next) {
+        error_node(node, "`%.*s`には引数が2個必要です", node->len, node->name);
+        return bool_type();
+    }
+    target->next = NULL;
+    tc_read_fusion_suppress++;
+    Type* type = check_node(target);
+    tc_read_fusion_suppress--;
+    expected_type = type;
+    Type* source = check_node(candidate);
+    expected_type = NULL;
+    if (!is_place_expr(target)) {
+        error_node(target, "`%.*s`の第1引数には代入可能な場所が必要です", node->len, node->name);
+        return bool_type();
+    }
+    if (place_borrow_kind(target) == BORROW_RO) {
+        error_node(target, "読み取り専用の場所は`%.*s`で書き換えられません", node->len, node->name);
+        return bool_type();
+    }
+    if (type->kind != TY_INT && type->kind != TY_INF) {
+        error_node(target, "`%.*s`の第1引数には`int`または`inf`が必要です", node->len, node->name);
+        return bool_type();
+    }
+    if (type->kind == TY_INF && source->kind == TY_INT) {
+        candidate = widen_to_inf(candidate);
+    } else if (!type_strict_equals(type, source)) {
+        error_node(candidate, "`%.*s`の第2引数には`%s`が必要ですが、`%s`が指定されています",
+                   node->len, node->name, type_text(type), type_text(source));
+        return bool_type();
+    }
+
+    Token* tok = node->tok;
+    Node* store = create_node(ND_ASSIGN);
+    store->left_child = change_extreme_store_place(&target);
+    store->right_child = change_extreme_save(&candidate);
+    store->type = type;
+    store->tok = tok;
+
+    int old_off = tc_temp_slot();
+    Node* old = tc_slot_node(old_off, type, tok);
+    Node* value = tc_slot_node(store->right_child->offset, type, tok);
+    Node* cmp = bool_binop_typed(OP_LT, minimum ? value : old,
+                                minimum ? old : value, tok);
+    Node* yes = create_node(ND_BOOL);
+    yes->val = 1;
+    yes->type = bool_type();
+    yes->tok = tok;
+    Node* update = create_node(ND_BLOCK);
+    update->body = store;
+    update->type = bool_type();
+    update->tok = tok;
+    store->next = yes;
+
+    // 合成分岐の値は更新時に true、else を持たない偽の経路では 0。
+    Node* branch = create_node(ND_IF);
+    branch->cond = cmp;
+    branch->then = update;
+    branch->type = bool_type();
+    branch->tok = tok;
+
+    Node* old_save = tc_slot_assign(old_off, target, type, tok);
+    old_save->next = candidate;
+    candidate->next = branch;
+    node->kind = ND_BLOCK;
+    node->args = NULL;
+    node->body = old_save;
+    return bool_type();
+}
+
 static Type* check_funcall(Node* node, Type* expected) {
     if (node->builtin == BUILTIN_INT_TO_STR) {
         check_node(node->args);
@@ -6295,6 +6395,11 @@ static Type* check_funcall(Node* node, Type* expected) {
     bool is_max = node->len == 3 && !memcmp(node->name, "max", 3);
     if ((is_min || is_max) && !callee && !klass) {
         return check_minmax(node, is_min, expected);
+    }
+    bool is_chmin = node->len == 5 && !memcmp(node->name, "chmin", 5);
+    bool is_chmax = node->len == 5 && !memcmp(node->name, "chmax", 5);
+    if ((is_chmin || is_chmax) && !callee && !klass) {
+        return check_change_extreme(node, is_chmin);
     }
     // print の複数値・オプション形（step 151）: 位置引数が2個以上
     // か、名前つき引数がある組み込み print は専用経路で処理する
