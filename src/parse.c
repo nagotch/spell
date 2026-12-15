@@ -103,6 +103,7 @@ static Capture* add_capture(LambdaParse* lp, char* name, int len, int src_offset
     c->src_is_env = src_is_env;
     c->src_cap = src_cap;
     c->env_offset = layout_capture_offset(lp->ncaptures);
+    c->env_byte_offset = c->env_offset;
     lp->ncaptures++;
     c->next = lp->captures;
     lp->captures = c;

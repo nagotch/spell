@@ -157,6 +157,18 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
 
 static Class* instances = NULL;
 
+static void expand_field_offsets(Field* field, Field* original, int* extra) {
+    if (!field) {
+        return;
+    }
+    // リストは宣言の逆順。実体化で展開されたフィールドの増分を後続に足す。
+    expand_field_offsets(field->next, original->next, extra);
+    field->offset = original->offset + *extra;
+    if (type_layout_at(field->type, LAYOUT_PLACE_FIELD).inline_active) {
+        *extra += layout_field_bytes(field->type) - layout_field_bytes(original->type);
+    }
+}
+
 Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
     for (Class* c = instances; c; c = c->next) {
         if (c->origin != tmpl || c->targ_count != targ_count) {
@@ -197,7 +209,6 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         Field* nf = calloc(1, sizeof(Field));
         nf->name = f->name;
         nf->len = f->len;
-        nf->offset = f->offset;
         nf->type = subst_type(f->type, tmpl, targs);
         if (ftail) {
             ftail->next = nf;
@@ -206,6 +217,8 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         }
         ftail = nf;
     }
+    int extra = 0;
+    expand_field_offsets(inst->fields, tmpl->fields, &extra);
     inst->next = instances;
     instances = inst;
     Function* tail = functions;

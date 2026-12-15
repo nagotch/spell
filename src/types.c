@@ -17,11 +17,12 @@ bool spell_emit_c = false;
 //
 // ここが「型と格納場所から格納形を引く」唯一の入口。step 162 で
 // 小型スカラタプルをローカルと配列要素でインライン化し、step 173 で
-// 関数境界（引数・戻り値）もインライン化した。単独格納
-// サイズと配列要素ストライドは別の問い合わせであり、char は単独値・
-// フィールドでは1ワード、配列要素では1バイト。インラインタプルは
-// ローカル拡張領域・配列要素・関数境界では成分ワード数ぶんを占め、
-// フィールド・捕捉・グローバルではポインタ1ワードを占める。
+// 関数境界（引数・戻り値）を、step 174 でグローバル・クラスフィールド・
+// ラムダ捕捉環境もインライン化した。単独格納サイズと配列要素ストライドは
+// 別の問い合わせであり、char は単独値・フィールドでは1ワード、配列要素では
+// 1バイト。インラインタプルはローカル拡張領域・配列要素・関数境界・
+// 捕捉環境で成分ワード数ぶんを占める。グローバルとフィールドには
+// 成分と、最初の代入まで NULL の参照ワードを置く。
 
 static bool type_is_bool_scalar(Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
@@ -89,10 +90,17 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
             if (layout.inline_eligible
                     && (place == LAYOUT_PLACE_LOCAL
                         || place == LAYOUT_PLACE_ARRAY_ELEM
-                        || place == LAYOUT_PLACE_BOUNDARY)) {
+                        || place == LAYOUT_PLACE_BOUNDARY
+                        || (!spell_emit_c && (place == LAYOUT_PLACE_GLOBAL
+                            || place == LAYOUT_PLACE_FIELD
+                            || place == LAYOUT_PLACE_CAPTURE)))) {
                 layout.inline_active = true;
                 layout.storage_bytes = type->count * layout_word_bytes();
                 layout.array_elem_stride_bytes = layout.storage_bytes;
+                if (place == LAYOUT_PLACE_GLOBAL || place == LAYOUT_PLACE_FIELD) {
+                    // 先頭は未格納時の NULL を表現できる参照ワード。
+                    layout.storage_bytes += layout_word_bytes();
+                }
                 // 成分はスカラだけなので、複製はワード複写で済み、
                 // インライン格納そのものは所有するヒープを持たない
                 layout.copy_kind = LAYOUT_COPY_BITWISE;
@@ -183,6 +191,11 @@ int layout_capture_offset(int index) {
 int layout_closure_size(int ncaptures) {
     // 先頭2ワードがコードポインタと環境ポインタ、その後ろに捕捉スロット
     return 2 * layout_word_bytes() + ncaptures * layout_word_bytes();
+}
+
+int layout_capture_bytes(Type* type) {
+    TypeLayout layout = type_layout_at(type, LAYOUT_PLACE_CAPTURE);
+    return layout.inline_active ? layout.storage_bytes : layout_word_bytes();
 }
 
 int layout_closure_capture_offset(int env_offset) {
@@ -674,4 +687,48 @@ Type* adopt_type(Type* anno, Type* rhs) {
         return tuple_type(elems, anno->count);
     }
     return rhs;
+}
+
+// アドレスが外へ渡る格納先は付け替え前の箱を参照できるようにする。
+LVar* find_global_slot(const Node* node) {
+    if (!node->name) {
+        return NULL;
+    }
+    for (LVar* var = globals; var; var = var->next) {
+        if (var->len == node->len && !memcmp(var->name, node->name, var->len)) {
+            return var;
+        }
+    }
+    return NULL;
+}
+
+bool global_tuple_inline(Node* node) {
+    if (!type_layout_at(find_global_type(node), LAYOUT_PLACE_GLOBAL).inline_active) {
+        return false;
+    }
+    LVar* var = find_global_slot(node);
+    return var && !var->keep_tuple_box;
+}
+
+Field* member_field(const Node* node) {
+    if (node->kind != ND_MEMBER || node->func || !node->klass) {
+        return NULL;
+    }
+    for (Field* f = node->klass->fields; f; f = f->next) {
+        if (f->offset == node->offset && f->len == node->len
+                && !memcmp(f->name, node->name, f->len)) {
+            return f;
+        }
+    }
+    return NULL;
+}
+
+bool field_tuple_inline(const Field* field) {
+    return field && !field->keep_tuple_box
+        && type_layout_at(field->type, LAYOUT_PLACE_FIELD).inline_active;
+}
+
+bool capture_tuple_inline(const Capture* capture) {
+    return capture && !capture->keep_tuple_box
+        && type_layout_at(capture->type, LAYOUT_PLACE_CAPTURE).inline_active;
 }

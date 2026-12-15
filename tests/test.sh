@@ -3098,6 +3098,44 @@ SPEOF
     rm -f branchchk.sp branchchk.s
 fi
 
+# step 174: グローバルの同時代入・引数評価順、箱が必要なアドレス取得、推移的捕捉
+one_io_test $'class Box<T> {\n    head: int;\n    value: T;\n    tail: int;\n    def __init__(self, v: T) { self.head = 10; self.value = v; self.tail = 20; }\n    def set(self, v: T) { self.value = v; }\n    def get(self) -> T { return self.value; }\n}\ndef make(p: (int, int), i: int) -> fn() -> fn() -> int {\n    return () => () => p[0] + i;\n}\ndef take(p: (int, int), n: int) -> (int, int) { return (p[0], n); }\ng = (1, 2)\nh = (3, 4)\ng, h = h, g\nprint(g, h)\nprint(take(g, (g = (5, 6))[0]))\nb = Box((1, 2, 3, 4))\nold = b.get()\nb.set((5, 6, 7, 8))\nprint(b.head, old, b.get(), b.tail)\nf = make((40, 99), 2)\nprint(f()())\n' "" "(3, 4) (1, 2)\n(3, 5)\n10 (1, 2, 3, 4) (5, 6, 7, 8) 20\n42\n"
+one_io_test $'def forward() -> int { return later[0]; }\nclass B {\n    head: int;\n    value: (int, int);\n    tail: int;\n    def __init__(self) { self.head = 10; self.value = (1, 2); self.tail = 20; }\n}\ndef capture() -> int:\n    t = (4, 5)\n    f = () -> int =>:\n        ptr = &t\n        t = (6, 7)\n        return (*ptr)[0] * 10 + t[0]\n    return f()\nlater = (41, 42)\ng = (1, 2)\np = &g\ng = (3, 4)\nb = B()\nq = &b.value\nb.value = (3, 4)\nprint(forward(), (*p)[0], g[0], (*q)[0], b.value[0], capture())\n' "" "41 1 3 1 3 46\n"
+
+# step 174: トップレベルの SegTree 合成とタプル捕捉の確保カウンタ
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > tcnt174.sp
+def compose(f: (int, int), g: (int, int)) -> (int, int) {
+    return (g[0] * f[0], g[0] * f[1] + g[1]);
+}
+def make_pair(p: (int, int)) -> fn() -> (int, int) {
+    return () => p;
+}
+def local_field(p: (int, int)) -> (int, int) {
+    tree = SegTree(1, p, compose);
+    return tree.e;
+}
+seg = SegTree([(2, 1), (3, 4)], (1, 0), compose)
+for i in 10 {
+    seg.set(0, (i, i + 1));
+    f = seg.prod(0, 2);
+}
+get = make_pair(f)
+print(local_field(get()))
+SPEOF
+    if ! SPELL_COUNT_TUPLE_ALLOCS=1 "$SPELL" -S -o tcnt174 tcnt174.sp ||
+            ! cc -o tcnt174 tcnt174.s funcs.o ||
+            ! out=$(./tcnt174 2> tcnt174.err) ||
+            [ "$out" != "(27, 34)" ] ||
+            ! grep -qx 'spell tuple allocs: boxed_store=0' tcnt174.err ||
+            ! grep -qx 'spell tuple allocs: capture_copy=0' tcnt174.err; then
+        echo "step 174: tuple allocation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f tcnt174.sp tcnt174.s tcnt174 tcnt174.err
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

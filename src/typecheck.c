@@ -2488,6 +2488,35 @@ static bool is_place_expr(Node* e) {
     }
 }
 
+static Capture* find_current_capture(int offset) {
+    for (Capture* c = current_captures; c; c = c->next) {
+        if (c->env_offset == offset) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+// ポインタや rw 引数が参照する場所では従来の箱の付け替えを維持する。
+static void keep_place_tuple_box(Node* place) {
+    if (place->kind == ND_GVAR) {
+        LVar* var = find_global_slot(place);
+        if (var) {
+            var->keep_tuple_box = true;
+        }
+    } else if (place->kind == ND_CAPVAR) {
+        Capture* c = find_current_capture(place->offset);
+        if (c) {
+            c->keep_tuple_box = true;
+        }
+    } else {
+        Field* f = member_field(place);
+        if (f) {
+            f->keep_tuple_box = true;
+        }
+    }
+}
+
 // 1つの実引数（またはレシーバ）を、対応する引数の借用種別に合わせる
 // （step 106）。ro 引数へはそのまま渡す（被呼び出し側がコピーを
 // 省く）。rw 引数へは、場所なら borrow_addr 印付きのアドレス取りに
@@ -2519,6 +2548,9 @@ static void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) 
             return;
         }
     }
+    if (callee->param_borrow[pi] == BORROW_RO && tuple_inline_eligible(arg->type)) {
+        keep_place_tuple_box(arg);
+    }
     if (callee->param_borrow[pi] != BORROW_RW) {
         return;
     }
@@ -2529,6 +2561,7 @@ static void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) 
         return;
     }
     if (is_place_expr(arg)) {
+        keep_place_tuple_box(arg);
         Node* addr = create_node(ND_UNARY);
         addr->op.unop = OP_ADDR;
         addr->left_child = arg;
@@ -3924,6 +3957,7 @@ static Node* opassign_reresolve_expr(Node* e) {
             n->name = e->name;
             n->len = e->len;
             n->offset = e->offset;
+            n->klass = e->klass;
             n->tok = e->tok;
             n->type = e->type;
             n->left_child = obj;
@@ -4294,6 +4328,9 @@ static Type* check_assign(Node* node) {
             record_global_type(lhs, node->anno ? node->anno : rhs);
         }
         lhs->type = find_global_type(lhs);
+        if (lhs->type->kind == TY_UNKNOWN) {
+            keep_place_tuple_box(lhs);
+        }
     } else if (lhs->kind == ND_INDEX) {
         Type* bt = check_node(lhs->left_child);
         if (bt->kind == TY_TUPLE) {
@@ -4389,11 +4426,21 @@ static Type* check_assign(Node* node) {
             && type_unsafe_for_unknown(rhs)) {
         error_node(node->right_child, "インライン化対象タプルを含む型`%s`は型不明の格納先へ代入できません。格納先に型注釈を付けてください", type_text(rhs));
     }
+    if (node->kind == ND_ASSIGN && tuple_inline_eligible(lhs->type)
+            && !tuple_inline_eligible(rhs)) {
+        keep_place_tuple_box(lhs);
+    }
     if (node->kind == ND_ASSIGN && tuple_inline_eligible(rhs)) {
         bool lvar_inline = lhs->kind == ND_LVAR
             && (!local_is_param_offset(lhs->offset)
                 || param_is_inline_tuple(current_fn, layout_param_index(lhs->offset)));
+        bool gvar_inline = lhs->kind == ND_GVAR && global_tuple_inline(lhs);
+        bool member_inline = field_tuple_inline(member_field(lhs));
+        bool cap_inline = lhs->kind == ND_CAPVAR && capture_tuple_inline(find_current_capture(lhs->offset));
         bool inline_dest = lvar_inline
+            || gvar_inline
+            || member_inline
+            || cap_inline
             || lhs->kind == ND_INDEX
             || (lhs->kind == ND_UNARY && lhs->op.unop == OP_DEREF);
         if (!node->no_bind_copy) {
@@ -5178,6 +5225,16 @@ static bool type_has_var(Type* t) {
     return false;
 }
 
+static void recompute_capture_offsets(Capture* c, int* off) {
+    if (!c) {
+        return;
+    }
+    // 捕捉連結リストは先頭追加の逆順なので、末尾（最初の捕捉）から配置する
+    recompute_capture_offsets(c->next, off);
+    c->env_byte_offset = *off;
+    *off += layout_capture_bytes(c->type);
+}
+
 // ラムダ本体のオンデマンド検査。本体は外側の関数の検査の途中で呼ばれるため、
 // 検査状態（local_types と現在関数まわり）を退避してから本体を歩く。
 // 期待型があれば引数型と戻り値型をそれで補い、捕捉の型は外側の文脈から確定する
@@ -5291,6 +5348,8 @@ static Type* check_lambda(Node* node, Type* expected) {
             }
         }
     }
+    int cap_off = 0;
+    recompute_capture_offsets(fn->captures, &cap_off);
     // 戻り経路は検査前の元の AST で判定する（step 170）
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);
@@ -13241,6 +13300,7 @@ static Type* check_node(Node* node) {
                     Node* root = place_root(target);
                     error_node(node, "借用引数`%.*s`のアドレスは取れません", root->len, root->name);
                 }
+                keep_place_tuple_box(target);
                 result = addr_type(operand);
             } else if (node->op.unop == OP_DEREF) {
                 // `*` の対象はアドレスだけ（step 97）。型不明と型変数は
@@ -13613,15 +13673,13 @@ static bool check_init_stmt(Node* n, Class* klass, bool* assigned, int nfields) 
 
 static void check_init(Function* fn) {
     Class* klass = fn->klass;
-    int nfields = 0;
-    for (Field* f = klass->fields; f; f = f->next) {
-        nfields++;
-    }
-    if (nfields == 0) {
+    if (!klass->fields) {
         return;
     }
-    bool* assigned = calloc(nfields, sizeof(bool));
-    if (!check_init_stmts(fn->body, klass, assigned, nfields)) {
+    // フィールドは宣言の逆順で、最大オフセットの先頭ワードまで追跡する。
+    int nslots = layout_frame_slot_index(klass->fields->offset) + 1;
+    bool* assigned = calloc(nslots, sizeof(bool));
+    if (!check_init_stmts(fn->body, klass, assigned, nslots)) {
         check_init_complete(klass, assigned);
     }
     free(assigned);
@@ -15272,7 +15330,8 @@ static bool global_droppable(char* name, int len) {
     probe.name = name;
     probe.len = len;
     Type* gt = find_global_type(&probe);
-    return gt && (gt->kind == TY_ARRAY || gt->kind == TY_TUPLE);
+    return gt && (gt->kind == TY_ARRAY || gt->kind == TY_TUPLE)
+        && !global_tuple_inline(&probe);
 }
 
 static bool root_is_pinned(AnnotScan* as, bool global, int off, char* name, int len) {
@@ -15585,7 +15644,8 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         Node* t = b->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
                 || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)
-                || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))) {
+                || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))
+                || (t->kind == ND_GVAR && global_tuple_inline(t))) {
             continue;
         }
         for (int j = 0; j < k; j++) {
@@ -15747,7 +15807,9 @@ static void annot_scan(Node* n, AnnotScan* as) {
             // 要素へ呼び出し結果を格納する形（LazySegTree の
             // apply_node 等）が反復ごとに旧値を漏らしていた
             Type* elem = t->type;
-            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE) && !(t->kind == ND_INDEX && tuple_inline_eligible(elem))) {
+            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE)
+                    && !(t->kind == ND_INDEX && tuple_inline_eligible(elem))
+                    && !field_tuple_inline(member_field(t))) {
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
                 if (root->kind == ND_LVAR && root->name
@@ -20779,6 +20841,9 @@ static void validate_inline_unknown_node(Node* n) {
     }
     if (n->kind == ND_GVAR && (!n->type || type_has_unknown(n->type))) {
         Type* gt = find_global_type(n);
+        if (tuple_inline_eligible(gt)) {
+            keep_place_tuple_box(n);
+        }
         if (gt && type_unsafe_for_unknown(gt)) {
             error_node(n, "インライン化対象タプルを含む型`%s`のグローバル変数`%.*s`が型確定前に参照されています。型注釈を付けてください",
                 type_text(gt), n->len, n->name);
