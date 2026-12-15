@@ -3240,6 +3240,67 @@ SPEOF
     rm -f index184.sp index184.s
 fi
 
+# step 187: 受け手と引数を順に一度ずつ評価し、配列のコピー・借用と
+# タプルの戻り値を持つ呼び出しは従来どおり扱う。
+wrapper187=$(cat <<'SPEOF'
+trace = 0;
+class Forwarder {
+    def value(self, a: int, b: int) -> int { return a * 10 + b; }
+    def forward(self, a: int, b: int) -> int { return self.value(a, b); }
+    def swapped(self, a: int, b: int) -> int { return self.value(b, a); }
+    def change(self, a: [int]) -> int { a[0] = 9; return a[0]; }
+    def copy_array(self, a: [int]) -> int { return self.change(a); }
+    def update(self, rw a: [int]) { a[0] = 8; }
+    def borrow_array(self, rw a: [int]) { self.update(a); }
+    def pair(self) -> (int, int) { return (3, 4); }
+    def tuple_result(self) -> (int, int) { return self.pair(); }
+}
+def receiver() -> Forwarder { trace = trace * 10 + 1; return Forwarder(); }
+def digit(v: int) -> int { trace = trace * 10 + v; return v; }
+def main() {
+    print(receiver().forward(digit(2), digit(3)), trace);
+    f = Forwarder();
+    a = [1];
+    print(f.swapped(2, 3), f.copy_array(a), a[0]);
+    f.borrow_array(a);
+    print(a[0], f.tuple_result());
+    q = Deque<int>();
+    q.push_back(4);
+    q.push_front(3);
+    h = Heap<int>();
+    h.push(q.pop_back());
+    h.push(q.pop_front());
+    print(h.pop(), h.pop());
+}
+SPEOF
+)
+one_io_test "$wrapper187" "" "23 123\n32 9 1\n8 (3, 4)\n3 4\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    printf '%s\n' "$wrapper187" > wrapper187.sp
+    if ! "$SPELL" -S -o wrapper187 wrapper187.sp || ! awk '
+        /^class[$]Forwarder[.]forward:$/ ||
+        /^class[$]Deque[$]int[.](push_back|push_front|pop_back|pop_front):$/ ||
+        /^class[$]Heap[$]int[.](push|pop):$/ { wrapper = 1 }
+        /call class[$]Forwarder[.]value$/ { direct++ }
+        /call class[$]Deque[$]int[.]__push_back__$/ { deque = 1 }
+        /call class[$]Heap[$]int[.]__push_back__$/ { heap = 1 }
+        /call class[$]Forwarder[.]swapped$/ { swapped = 1 }
+        /call class[$]Forwarder[.]copy_array$/ { copy_array = 1 }
+        /call class[$]Forwarder[.]borrow_array$/ { borrow_array = 1 }
+        /call class[$]Forwarder[.]tuple_result$/ { tuple_result = 1 }
+        END {
+            exit !(!wrapper && direct == 2 && deque && heap && swapped &&
+                   copy_array && borrow_array && tuple_result)
+        }
+    ' wrapper187.s; then
+        echo "step 187 wrapper code generation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f wrapper187.sp wrapper187.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

@@ -2919,6 +2919,72 @@ static void gen_fstr(Node* node) {
     emit_add_rsp(bytes);
 }
 
+// step 187: フレームを挟まずに渡せるのは、借用でも所有値でもない
+// スカラと、同じクラスの self だけ。型検査後のコピーや解放を含む
+// 本体は従来どおり呼ぶ。
+static bool wrapper_scalar(Type* t) {
+    return t && (t->kind == TY_INT || t->kind == TY_INF || t->kind == TY_CHAR);
+}
+
+static bool wrapper_read(Node* n, int param) {
+    return n && n->kind == ND_LVAR && n->offset == layout_param_offset(param)
+        && !n->move_read && !n->gen_clear_off;
+}
+
+static Function* mcall_target(Node* node) {
+    Function* fn = node->func;
+    if (!fn || !fn->klass || !fn->tc_done || fn->nparams < 1 || fn->nparams > 6
+            || !fn->return_type || fn->drop_vars || fn->gen_flags || fn->inline_locals) {
+        return fn;
+    }
+    Node* stmt = fn->body;
+    if (stmt && stmt->kind == ND_BLOCK && !stmt->next
+            && !stmt->scope_drops && !stmt->drop_frees) {
+        stmt = stmt->body;
+    }
+    if (!stmt || stmt->next || stmt->scope_drops || stmt->drop_frees) {
+        return fn;
+    }
+    bool discard = fn->return_type->kind == TY_VOID;
+    Node* call = stmt;
+    if (!discard) {
+        if (!wrapper_scalar(fn->return_type) || stmt->kind != ND_RETURN
+                || stmt->ret_move_offset) {
+            return fn;
+        }
+        call = stmt->left_child;
+    }
+    if (!call || call->kind != ND_MCALL || call->fstr_parts
+            || call->scope_drops || !wrapper_read(call->left_child, 0)) {
+        return fn;
+    }
+    Function* target = call->func;
+    if (!target || target == fn || !target->tc_done || target->klass != fn->klass
+            || target->nparams != fn->nparams || !target->return_type
+            || target->ret_owned || target->ret_boundary_box) {
+        return fn;
+    }
+    Type* ret = target->return_type;
+    if (discard ? !(ret->kind == TY_VOID || wrapper_scalar(ret) || ret->kind == TY_CLASS)
+                : ret->kind != fn->return_type->kind) {
+        return fn;
+    }
+    if (fn->param_borrow[0] || target->param_borrow[0]) {
+        return fn;
+    }
+    Node* arg = call->args;
+    for (int i = 1; i < fn->nparams; i++) {
+        if (fn->param_borrow[i] || target->param_borrow[i]
+                || !wrapper_scalar(fn->param_types[i]) || !target->param_types[i]
+                || fn->param_types[i]->kind != target->param_types[i]->kind
+                || !wrapper_read(arg, i)) {
+            return fn;
+        }
+        arg = arg->next;
+    }
+    return arg ? fn : target;
+}
+
 static void gen_mcall(Node* node) {
     if (node->fstr_parts) {
         gen_fstr(node);
@@ -2935,7 +3001,12 @@ static void gen_mcall(Node* node) {
     }
     gen_call_args(node->args, args_cnt, 1, NULL);
     emit_pop("rdi");
-    emit_call_func(new_label(), node->func);
+    Function* target = mcall_target(node);
+    emit_call_func(new_label(), target);
+    if (target != node->func && node->func->return_type->kind == TY_VOID) {
+        // 末尾まで落ちた void ラッパーと同じ戻りレジスタの値。
+        printf("mov rax, 0\n");
+    }
     emit_receive_inline_tuple_return(node, node->func ? node->func->return_type : NULL);
     emit_push("rax");
 }
@@ -6099,7 +6170,7 @@ static void walk_reachable_node(Node* n) {
             mark_function(find_plain_function(n->name, n->len));
         }
     } else if (n->kind == ND_MCALL) {
-        mark_function(n->func);
+        mark_function(mcall_target(n));
     } else if (n->kind == ND_MINMAX) {
         // クラス経路の `__lt__`（ネイティブ経路では NULL）
         mark_function(n->func);
