@@ -23,6 +23,8 @@ static int cg_used_copy_array;
 static void emit_gen_clear(Node* node);
 static bool fits_imm32(long val);
 static void emit_divmod_adjust(bool is_mod);
+static const char* comparison_cc(BinOp op, bool when_true);
+static void gen_binop(Node* node, bool flags_only);
 // 定数畳み込み（expr.c。parse_internal.h で宣言されている）
 bool const_int_value(Node* node, long* out);
 static Function* find_plain_function(char* name, int len);
@@ -45,6 +47,8 @@ typedef struct CgLoop CgLoop;
 struct CgLoop {
     int label;
     int scope_depth;
+    Node* invariant_mod;
+    int invariant_offset;
     CgLoop* next;
 };
 static CgLoop* cg_loops = NULL;
@@ -549,6 +553,117 @@ static void ra_scan(Node* n, int depth) {
     }
 }
 
+// step 186: 除算命令を伴う整数剰余をループ入口で一度だけ計算する。
+typedef struct LoopInvariant LoopInvariant;
+struct LoopInvariant {
+    Node* loop;
+    Node* mod;
+    int offset;
+    LoopInvariant* next;
+};
+static LoopInvariant* loop_invariants;
+
+static Node* find_codegen_node(Node* list, bool skip_loops,
+                               bool (*match)(Node*, void*), void* ctx) {
+    for (Node* n = list; n; n = n->next) {
+        if (match(n, ctx)) {
+            return n;
+        }
+        if (n->kind == ND_LAMBDA
+                || (skip_loops && (n->kind == ND_WHILE || n->kind == ND_FOR))) {
+            continue;
+        }
+        Node* children[] = { n->left_child, n->right_child, n->cond, n->then,
+                            n->els, n->init, n->inc, n->body, n->args,
+                            n->drop_frees, n->reresolve };
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            Node* found = find_codegen_node(children[i], skip_loops, match, ctx);
+            if (found) {
+                return found;
+            }
+        }
+    }
+    return NULL;
+}
+
+static bool writes_invariant_local(Node* n, void* ctx) {
+    int offset = *(int*)ctx;
+    Node* left = n->left_child;
+    if (n->kind == ND_FOR || n->kind == ND_MULTIASSIGN
+            || n->kind == ND_ARROW_L || n->kind == ND_ARROW_R) {
+        return true; // 書き込み先を明示する形に降りていない
+    }
+    if (left && left->kind == ND_LVAR && left->offset == offset
+            && (n->kind == ND_ASSIGN || n->kind == ND_OPASSIGN
+                || n->kind == ND_APPEND
+                || (n->kind == ND_UNARY && n->op.unop == OP_ADDR))) {
+        return true;
+    }
+    if (n->kind == ND_ASSIGN && left && left->kind == ND_TGROUP) {
+        return true;
+    }
+    if (n->gen_clear_off == offset || n->ret_move_offset == offset
+            || (n->kind == ND_LVAR && n->offset == offset && n->move_read)) {
+        return true;
+    }
+    for (DropVar* d = n->scope_drops; d; d = d->next) {
+        if (d->offset == offset) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool invariant_mod_candidate(Node* n, void* ctx) {
+    if (n->kind != ND_BINOP || n->op.binop != OP_MOD
+            || !n->type || n->type->kind != TY_INT) {
+        return false;
+    }
+    Node* left = n->left_child;
+    Node* right = n->right_child;
+    if (left->kind != ND_LVAR || !left->type || left->type->kind != TY_INT
+            || left->move_read || left->gen_clear_off || lvar_is_rw_param(left)
+            || right->kind != ND_NUM || right->val <= 0
+            || (right->val & (right->val - 1)) == 0) {
+        return false;
+    }
+    int slot = layout_frame_slot_index(left->offset);
+    // レジスタ割り当てと同じ関数全体のアドレス取り・捕捉の検査を
+    // 使う。実際にレジスタを獲得できたかには依存しない。
+    if (slot <= 0 || slot >= ra_nslots || ra_vars[slot].banned
+            || ra_vars[slot].kind_bad || ra_vars[slot].kind != TY_INT) {
+        return false;
+    }
+    Node* loop = ctx;
+    int offset = left->offset;
+    return !find_codegen_node(loop->cond, false, writes_invariant_local, &offset)
+        && !find_codegen_node(loop->then, false, writes_invariant_local, &offset);
+}
+
+static bool plan_loop_invariant(Node* n, void* ctx) {
+    if (n->kind != ND_WHILE) {
+        return false;
+    }
+    // 入口の剰余で rax を使うので、条件が受け取った rax を読まずに
+    // 評価を始める形に限る。
+    Node* cond = n->cond;
+    if (cond->kind == ND_BINOP && comparison_cc(cond->op.binop, true)) {
+        cond = cond->left_child;
+    }
+    if (cond->kind != ND_LVAR && cond->kind != ND_NUM && cond->kind != ND_BOOL) {
+        return false;
+    }
+    Node* mod = find_codegen_node(n->then, true, invariant_mod_candidate, n);
+    if (mod) {
+        int* offset = ctx;
+        *offset = layout_next_frame_offset(*offset);
+        LoopInvariant* plan = calloc(1, sizeof(LoopInvariant));
+        *plan = (LoopInvariant){ n, mod, *offset, loop_invariants };
+        loop_invariants = plan;
+    }
+    return false;
+}
+
 // ---- グローバルのレジスタ昇格（step 113） ----
 //
 // step 111 の割り当ては局所変数だけが対象で、トップレベル変数
@@ -794,7 +909,7 @@ static void gp_ra_scan(Node* n, int depth, RaGVar* gs, int ngs) {
 }
 
 // 関数のレジスタ割り当てを決める。本体の生成前に1回だけ呼ぶ
-static void analyze_regalloc(Function* fn) {
+static int analyze_regalloc(Function* fn) {
     cg_nregvars = 0;
     int nslots = layout_stack_words(fn->stack_size) + 2;
     ra_vars = calloc(nslots, sizeof(RaVar));
@@ -918,10 +1033,13 @@ static void analyze_regalloc(Function* fn) {
         cg_regvars[i].glen = cand_promo[i] ? cand_promo[i]->len : 0;
     }
     cg_nregvars = ncand;
+    int frame_end = fn->stack_size + layout_align_frame_bytes(ncand * layout_word_bytes());
+    find_codegen_node(fn->body, false, plan_loop_invariant, &frame_end);
     free(ra_vars);
     ra_vars = NULL;
     ra_nslots = 0;
     free(ra_gvars);
+    return frame_end;
 }
 
 // __rt_spell_free_array を出すかどうか（step 101。到達可能性の
@@ -3765,7 +3883,15 @@ static void gen_rax_while(Node* node) {
     // ループへ入る: break / continue の対象として積む（step 137）。
     // scope_depth は、このループより内側のスコープを解放する際の
     // 境界（emit_scopes_above の引数）になる
-    CgLoop loop;
+    CgLoop loop = {0};
+    LoopInvariant* plan = loop_invariants;
+    for (; plan; plan = plan->next) {
+        if (plan->loop == node) {
+            gen_binop(plan->mod, false);
+            printf("mov [rbp-%d], rax\n", plan->offset);
+            break;
+        }
+    }
     loop.label = label;
     loop.scope_depth = cg_scope_depth;
     loop.next = cg_loops;
@@ -3773,6 +3899,10 @@ static void gen_rax_while(Node* node) {
     printf(".Lbegin%d:\n", label);
     printf(".Lcont%d:\n", label);
     gen_cond_jump(node->cond, false, "end", label);
+    if (plan) {
+        loop.invariant_mod = plan->mod;
+        loop.invariant_offset = plan->offset;
+    }
     if (node->then && node->then->scope_drops && node->then->kind != ND_BLOCK) {
         // 本体がブロックでない単文のスコープ解放（step 102）。
         // ブロックの場合は gen_discard が自分で面倒を見る
@@ -3910,7 +4040,21 @@ static bool emit_pow2_divmod(BinOp op, long divisor) {
     return true;
 }
 
+static int loop_invariant_offset(Node* node) {
+    for (CgLoop* loop = cg_loops; loop; loop = loop->next) {
+        if (loop->invariant_mod == node) {
+            return loop->invariant_offset;
+        }
+    }
+    return 0;
+}
+
 static void gen_binop(Node* node, bool flags_only) {
+    int invariant = loop_invariant_offset(node);
+    if (invariant) {
+        printf("mov rax, [rbp-%d]\n", invariant);
+        return;
+    }
     if (node->op.binop == OP_AND) {
         int label = new_label();
         gen_rax(node->left_child);
@@ -3998,6 +4142,13 @@ static void gen_binop(Node* node, bool flags_only) {
         // 右辺がリテラルなら即値オペランドにする（評価するものはない）
         char operand[32];
         snprintf(operand, sizeof(operand), "%ld", right->val);
+        emit_binop_operand(node->op.binop, operand, flags_only);
+        return;
+    }
+    int right_invariant = right->kind == ND_BINOP ? loop_invariant_offset(right) : 0;
+    if (!divmod && right_invariant) {
+        char operand[32];
+        snprintf(operand, sizeof(operand), "[rbp-%d]", right_invariant);
         emit_binop_operand(node->op.binop, operand, flags_only);
         return;
     }
@@ -7212,8 +7363,7 @@ void codegen(Function* prog) {
         // 退避領域は16バイト単位に切り上げる: フレームを8バイトだけ
         // 伸ばすと呼び出し位置のスタック整列のパリティが反転し、
         // 呼び出しの多い関数で大きく遅くなる（fib で実測）
-        analyze_regalloc(prog);
-        int save_area = layout_align_frame_bytes(cg_nregvars * layout_word_bytes());
+        int frame_end = analyze_regalloc(prog);
         // step 128: 深度カウンタの種（関数入口では戻りアドレス分で 1）
         stack_depth = 1;
         emit_push("rbp");
@@ -7222,7 +7372,7 @@ void codegen(Function* prog) {
         // rbp 相対オフセットは変わらない（余りはフレームの底に
         // できる）ため安全で、文位置（一時 push が無い地点）での
         // 呼び出しは全て整列側（stack_depth 偶数）に寄る
-        int frame_size = layout_align_frame_bytes(prog->stack_size + save_area);
+        int frame_size = layout_align_frame_bytes(frame_end);
         emit_sub_rsp(frame_size);
         for (int i = 0; i < cg_nregvars; i++) {
             printf("mov [rbp-%d], %s\n", cg_regvars[i].save_offset,
@@ -7377,6 +7527,11 @@ void codegen(Function* prog) {
         while (tail) {
             gen_discard(tail);
             tail = tail->next;
+        }
+        while (loop_invariants) {
+            LoopInvariant* plan = loop_invariants;
+            loop_invariants = plan->next;
+            free(plan);
         }
         if (!tail_dead && prog->drop_vars) {
             // 末尾まで落ちた場合の終了時ドロップ（step 101）。
