@@ -363,10 +363,6 @@ def main():
     "class Pair<A, B> { a: A; b: B; def __init__(self, a: A, b: B) { self.a = a; self.b = b; } } def main() { p = Pair<int>(1); return 0; }|型引数は2個ですが、1個が指定されています"
     # step 76: 明示的な型引数が期待型（注釈）と矛盾する
     "def main() { q: Deque<int> = Deque<str>(); return 0; }|と矛盾します"
-    # step 76: 要素型がクラスの引数なし構築は、ファクトリを渡すよう促す
-    "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { q = Deque<P>(); return 0; }|要素型がクラスの場合はファクトリを渡してください"
-    # step 76: 要素型が配列の引数なし構築も、既定値を自動で作れない
-    "def main() { v = Deque<[int]>(); return 0; }|既定値は自動で作れないため、ファクトリを渡してください"
     # step 77: Pos リテラルの要素は2個か3個だけ
     "def main() { x = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17); return 0; }|タプルの要素は16個までですが、17個が指定されています"
     # step 77: a[p] の次元は配列の入れ子の深さと一致しなければならない
@@ -374,6 +370,9 @@ def main():
     "def main() { a = [1, 2]; print(a[{0, 1}]); return 0; }|は2次元ですが、配列の入れ子は1段です"
     # step 77: ゼロ化できない要素型への型渡しは、ファクトリを促すエラー
     "class Wrap { f: fn() -> int; def __init__(self, f: fn() -> int) { self.f = f; } } def main() { q = Deque(Wrap); return 0; }|ゼロ値は自動で作れないため、ファクトリを渡してください"
+    # step 192: 既定値が作れない要素型には引き続きファクトリが必要
+    "class Wrap { f: fn() -> int; def __init__(self, f: fn() -> int) { self.f = f; } } def main() { q = Deque<Wrap>(); return 0; }|要素型がクラスの場合はファクトリを渡してください"
+    "def main() { q = Deque<fn() -> int>(); return 0; }|既定値は自動で作れないため、ファクトリを渡してください"
     # step 78: 条件の直後の `?` は、静かに飲み込まないよう位置つき
     # エラーにする（if / while / elif）。step 81 で安全添え字
     # `a?[0] == 10` が有効な形になったため、ここでは `[` を伴わない
@@ -2406,6 +2405,39 @@ def main() {
     print(n[0]);
     return 0;
 }" "" "42\nxy\nfalse\n0\n7\n"
+# step 192: 型引数や注釈から配列・タプル・クラスのファクトリを合成する
+one_io_test "class Cell {
+    v: int;
+    def __init__(self, v: int) { self.v = v; }
+}
+def main() {
+    q = Deque<[int]>();
+    q.push_back([42]);
+    print(q.pop_front());
+    print(q.factory().len);
+    cells = Deque<Cell>();
+    cells.push_back(Cell(7));
+    print(cells.pop_back().v);
+    print(cells.factory().v);
+    pairs: Deque<(int, str)> = Deque();
+    pairs.push_back((1, \"a\"));
+    print(pairs.pop_front());
+    print(pairs.factory());
+    return 0;
+}" "" "42\n0\n7\n0\n(1, a)\n(0, )\n"
+# step 192: 明示ファクトリの呼び出しと戻り値を維持する
+one_io_test "calls = 0;
+def custom_zero() -> int { calls = calls + 1; return 41; }
+def main() {
+    q = Deque<int>(custom_zero);
+    print(calls);
+    q.push_back(5);
+    print(calls);
+    print(q.pop_front());
+    print(q.factory());
+    print(calls);
+    return 0;
+}" "" "0\n1\n5\n41\n2\n"
 # step 76: Dict<str, int>(zero_int) を注釈なしで構築できる（型引数の
 # 明示は一般機能）。無いキーの読み取りでは初期値が入る（意味論は不変）
 one_io_test "def main() {
