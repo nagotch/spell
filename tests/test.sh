@@ -1456,6 +1456,8 @@ one_nasm_test "def main() { a = [1, 2, 3]; i = 1; print(a[i] + a[-1] + a[2]); re
 # step 135: 内包表記の集約融合形（蓄積ループ＋空チェックの添え字
 # スタブ）も NASM 変換で壊れないこと
 one_nasm_test "def main() { a = [1, 2, 3]; print([x * 2 x@a].sum()); print([x x@a].min()); return 0; }"
+# step 208: 1バイト置換と汎用経路が同居する生成形。
+one_nasm_test 'def main() { print("aba".replace("a", "x"), "aba".replace("ab", "")); }'
 
 # step 207: 整数配列の等値比較から libc を呼び出す。
 one_nasm_test 'def main() { print([1, -2] == [1, -2]); }' memcmp
@@ -3903,6 +3905,22 @@ def main() {
     print(s.find("a"), t.find("a"), s.find("cb"), t.find("cb"), s.find(s));
     print(Finder().find("ab"), memchr(), memmem());
 }' "" "3 0 0 -1 0\n42 3 5\n"
+
+# step 208: バイト値と置換結果の独立性、長さによる実行時の経路選択。
+one_io_test 'def main() {
+    s = "\xff\0\0a\xff";
+    r = s.replace("\0", "\xff");
+    t = s.replace("\xff", "\0");
+    print(r == "\xff\xff\xffa\xff", t == "\0\0\0a\0", s == "\xff\0\0a\xff");
+    r[0] = "x";
+    print(s == "\xff\0\0a\xff", r == "x\xff\xffa\xff");
+    print("aaa".replace("a", "a"), "".replace("a", "b").len);
+    for old in ["a", "aa", ""] {
+        for new in ["b", "xy", ""] {
+            print("aaa".replace(old, new));
+        }
+    }
+}' "" "true true true\ntrue true\naaa 0\nbbb\nxyxyxy\n\nba\nxya\na\nbababab\nxyaxyaxyaxy\naaa\n"
 
 # step 200: 回数式は反復前に1回評価し、continue 後も次の値を束縛する。
 # 負・ゼロ回と通常終了では else を実行し、break では飛ばす。
