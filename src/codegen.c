@@ -2982,21 +2982,93 @@ static void gen_lambda(Node* node) {
     emit_push("rax");
 }
 
+static void emit_binop_operand(BinOp op, const char* operand, bool flags_only);
+static bool fits_imm32(long val);
+
+static bool vcall_int_operand(Node* operand, int nargs) {
+    if (!operand || !operand->type || operand->type->kind != TY_INT) {
+        return false;
+    }
+    if (operand->kind == ND_NUM) {
+        return true;
+    }
+    return operand->kind == ND_LVAR && operand->offset > 0
+        && operand->offset <= layout_param_area_bytes(nargs)
+        && operand->offset % layout_word_bytes() == 0;
+}
+
+// 引数は呼び出しと同じ順で全て評価済み。演算側ではそのレジスタを読む。
+static bool emit_vcall_int_expr(Function* fn, int nargs) {
+    Node* ret = fn->body;
+    if (is_entry_symbol(fn->len, fn->name)
+            || !fn->return_type || fn->return_type->kind != TY_INT
+            || !ret || ret->next || ret->kind != ND_RETURN || nargs != fn->nparams
+            || nargs > 2) {
+        return false;
+    }
+    for (int i = 0; i < nargs; i++) {
+        if (!fn->param_types[i] || fn->param_types[i]->kind != TY_INT
+                || fn->param_borrow[i] != BORROW_NONE) {
+            return false;
+        }
+    }
+    Node* expr = ret->left_child;
+    if (!expr || expr->kind != ND_BINOP || !expr->type || expr->type->kind != TY_INT
+            || !vcall_int_operand(expr->left_child, nargs)
+            || !vcall_int_operand(expr->right_child, nargs)) {
+        return false;
+    }
+    switch (expr->op.binop) {
+        case OP_ADD: case OP_SUB: case OP_MUL:
+        case OP_BITAND: case OP_BITOR: case OP_BITXOR:
+            break;
+        default:
+            return false;
+    }
+    Node* lhs = expr->left_child;
+    Node* rhs = expr->right_child;
+    if (lhs->kind == ND_NUM) {
+        printf("mov rax, %ld\n", lhs->val);
+    } else {
+        printf("mov rax, %s\n", arg_regs[layout_param_index(lhs->offset)]);
+    }
+    char immediate[32];
+    const char* operand;
+    if (rhs->kind == ND_LVAR) {
+        operand = arg_regs[layout_param_index(rhs->offset)];
+    } else if (fits_imm32(rhs->val)) {
+        snprintf(immediate, sizeof(immediate), "%ld", rhs->val);
+        operand = immediate;
+    } else {
+        printf("mov rcx, %ld\n", rhs->val);
+        operand = "rcx";
+    }
+    emit_binop_operand(expr->op.binop, operand, false);
+    return true;
+}
+
 // 値経由の呼び出し: 組からコードと環境を取り、環境は r10 で渡す
 static void gen_vcall(Node* node) {
-    gen(node->left_child);
-    int args_cnt = 0;
-    for (Node* arg = node->args; arg; arg = arg->next) {
-        args_cnt++;
+    Function* target = node->vcall_target;
+    if (!target) {
+        gen(node->left_child);
     }
-    if (args_cnt > 6) {
-        error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
-    }
+    // 関数値経由で用意した引数と戻り値の規約をそのまま使う。
+    int args_cnt = checked_funcall_arg_count(node);
     gen_call_args(node->args, args_cnt, 0, NULL);
-    emit_pop("rax");
-    printf("mov r11, [rax]\n");
-    printf("mov r10, [rax + 8]\n");
-    emit_call_reg(new_label());
+    if (target) {
+        if (!emit_vcall_int_expr(target, args_cnt)) {
+            if (target->is_lambda) {
+                printf("xor r10d, r10d\n");
+            }
+            emit_call_func(new_label(), target);
+        }
+    } else {
+        emit_pop("rax");
+        printf("mov r11, [rax]\n");
+        printf("mov r10, [rax + 8]\n");
+        emit_call_reg(new_label());
+    }
     emit_receive_inline_tuple_return(node, cg_call_ret_type(node));
     emit_push("rax");
 }
@@ -6634,6 +6706,8 @@ static void walk_reachable_node(Node* n) {
         if (n->func) {
             mark_function(n->func);
         }
+    } else if (n->kind == ND_VCALL && n->vcall_target) {
+        mark_function(n->vcall_target);
     } else if (n->kind == ND_FUNCREF) {
         if (n->func) {
             mark_function(n->func);

@@ -21146,6 +21146,145 @@ static void validate_inline_unknown_paths(Function* prog) {
     }
 }
 
+// step 206: 本体直下の初期化が先行し、初期化と呼び出し以外に
+// スロットの用途がない場合に限る。フィールドではレシーバ全体に
+// この条件を課し、構築以降の書き換え・別名化を排除する。
+typedef struct {
+    Node* init;
+    bool ready;
+    bool rejected;
+} VcallBinding;
+
+static Function* named_vcall_target(Node* ref) {
+    Function* fn = ref ? ref->func : NULL;
+    if (!fn || fn->klass || !fn_body_checked(fn)) {
+        return NULL;
+    }
+    if (ref->kind == ND_FUNCREF && !fn->is_lambda) {
+        return fn;
+    }
+    // ローカル def も、外側の値と自己参照用の環境が不要なら既知。
+    if (ref->kind == ND_LAMBDA && fn->name_tok && !ref->captures
+            && !fn->captures && !fn->local_def_self_offset) {
+        return fn;
+    }
+    return NULL;
+}
+
+static Function* vcall_field_target(Node* ctor, Node* member) {
+    if (ctor->kind != ND_FUNCALL || !ctor->klass || ctor->klass != member->klass
+            || member->func || !ctor->func || !fn_body_checked(ctor->func)) {
+        return NULL;
+    }
+    int nargs = 0;
+    for (Node* arg = ctor->args; arg; arg = arg->next) {
+        nargs++;
+    }
+    if (!proj_init_trivial(ctor->func, nargs)) {
+        return NULL;
+    }
+    Node* value = NULL;
+    for (Node* st = ctor->func->body; st; st = st->next) {
+        if (st->left_child->offset == member->offset) {
+            value = st->right_child;
+        }
+    }
+    if (!value || value->kind != ND_LVAR) {
+        return NULL;
+    }
+    int index = layout_param_index(value->offset);
+    Node* arg = ctor->args;
+    for (int i = 1; i < index; i++) {
+        arg = arg->next;
+    }
+    return named_vcall_target(arg);
+}
+
+static void visit_vcall_bindings(Node* node, VcallBinding* bindings, bool annotate,
+                                 Node* allowed, Node* statement) {
+    if (!annotate && node->kind == ND_LVAR && node != allowed) {
+        bindings[layout_frame_slot_index(node->offset)].rejected = true;
+    }
+    if (node->kind == ND_LAMBDA) {
+        if (!annotate) {
+            for (Capture* c = node->captures; c; c = c->next) {
+                if (!c->src_is_env) {
+                    bindings[layout_frame_slot_index(c->src_offset)].rejected = true;
+                }
+            }
+        }
+        return;
+    }
+    Node* left = node->left_child;
+    Node* allowed_left = NULL;
+    if (node == statement && node->kind == ND_ASSIGN && left->kind == ND_LVAR
+            && bindings[layout_frame_slot_index(left->offset)].init == node) {
+        allowed_left = left;
+    }
+    if (node->kind == ND_MEMBER && node == allowed) {
+        allowed_left = left;
+    }
+    if (node->kind == ND_VCALL) {
+        Function* target = named_vcall_target(left);
+        Node* root = left->kind == ND_MEMBER ? left->left_child : left;
+        if (root->kind == ND_LVAR) {
+            VcallBinding* binding = &bindings[layout_frame_slot_index(root->offset)];
+            if (binding->ready && !binding->rejected
+                    && !root->move_read && !root->gen_clear_off) {
+                Node* rhs = binding->init->right_child;
+                target = left == root ? named_vcall_target(rhs) : vcall_field_target(rhs, left);
+                if (target) {
+                    allowed_left = left;
+                }
+            }
+        }
+        if (annotate) {
+            node->vcall_target = target;
+        }
+    }
+    Node* children[] = {left, node->right_child, node->cond, node->then, node->els,
+        node->init, node->inc, node->body, node->args, node->named_args,
+        node->drop_frees, node->reresolve, node->unpack_stmt};
+    for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+        for (Node* child = children[i]; child; child = child->next) {
+            visit_vcall_bindings(child, bindings, annotate,
+                                 i == 0 ? allowed_left : NULL, NULL);
+        }
+    }
+}
+
+static void analyze_vcall_bindings(Function* fn) {
+    int slots = layout_frame_slot_index(fn->stack_size) + 1;
+    VcallBinding* bindings = calloc(slots, sizeof(*bindings));
+    for (Node* st = fn->body; st; st = st->next) {
+        if (st->kind != ND_ASSIGN || !st->bind_real || st->left_child->kind != ND_LVAR
+                || layout_param_index(st->left_child->offset) < fn->nparams) {
+            continue;
+        }
+        VcallBinding* binding = &bindings[layout_frame_slot_index(st->left_child->offset)];
+        if (binding->init) {
+            binding->rejected = true;
+        }
+        binding->init = st;
+    }
+    // 先に全用途を検査し、後方の再代入や借用を見た後で注釈する。
+    for (int pass = 0; pass < 2; pass++) {
+        for (Node* st = fn->body; st; st = st->next) {
+            visit_vcall_bindings(st, bindings, pass == 1, NULL, st);
+            if (st->kind == ND_ASSIGN && st->left_child->kind == ND_LVAR) {
+                VcallBinding* binding = &bindings[layout_frame_slot_index(st->left_child->offset)];
+                if (binding->init == st) {
+                    binding->ready = true;
+                }
+            }
+        }
+        for (int i = 0; i < slots; i++) {
+            bindings[i].ready = false;
+        }
+    }
+    free(bindings);
+}
+
 void typecheck(Function* prog) {
     functions = prog;
     // step 164: 区間和の使用有無はコンパイル単位ごとに数え直す
@@ -21273,4 +21412,9 @@ void typecheck(Function* prog) {
     // 含む）と汚染集合が確定した後に、保持変数の所有フラグと
     // 解放の注釈を付ける
     gen_analysis(prog);
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            analyze_vcall_bindings(fn);
+        }
+    }
 }
