@@ -217,32 +217,55 @@ class str {
     # 空文字列が含まれる（Python の str.split(sep) と同じ）。
     # sep が空文字列の場合は分割せず、自分だけからなる配列を返す
     def split(self, sep: str) -> [str] {
-        if (sep.len == 0) { return [self]; }
+        m = sep.len;
+        if (m == 0) { return [self]; }
+        n = self.len;
         cnt = 1;
         i = 0;
-        while (i + sep.len <= self.len) {
-            if (self.__slice__(i, i + sep.len) == sep) {
-                cnt = cnt + 1;
-                i = i + sep.len;
-            } else {
+        # 1バイト区切りは、照合用のスライスを作らずに比較する。
+        sep_byte = 0;
+        if (m == 1) {
+            sep_byte = sep._chars[0];
+            while (i < n) {
+                if (self._chars[i] == sep_byte) { cnt = cnt + 1; }
                 i = i + 1;
+            }
+        } else {
+            while (i + m <= n) {
+                if (self.__slice__(i, i + m) == sep) {
+                    cnt = cnt + 1;
+                    i = i + m;
+                } else {
+                    i = i + 1;
+                }
             }
         }
         r = [self; cnt];
         k = 0;
         start = 0;
         i = 0;
-        while (i + sep.len <= self.len) {
-            if (self.__slice__(i, i + sep.len) == sep) {
-                r[k] = self.__slice__(start, i);
-                k = k + 1;
-                i = i + sep.len;
-                start = i;
-            } else {
+        if (m == 1) {
+            while (i < n) {
+                if (self._chars[i] == sep_byte) {
+                    r[k] = self.__slice__(start, i);
+                    k = k + 1;
+                    start = i + 1;
+                }
                 i = i + 1;
             }
+        } else {
+            while (i + m <= n) {
+                if (self.__slice__(i, i + m) == sep) {
+                    r[k] = self.__slice__(start, i);
+                    k = k + 1;
+                    i = i + m;
+                    start = i;
+                } else {
+                    i = i + 1;
+                }
+            }
         }
-        r[k] = self.__slice__(start, self.len);
+        r[k] = self.__slice__(start, n);
         return r;
     }
 
