@@ -33,6 +33,8 @@ tests=(
     "class G { a: [int]; def __init__(self) { self.a = []; } def get(self) -> int { x = self.a.len; return x; } } def main() { g = G(); return g.get(); }|0"
     "def main() { print(42); }|0"
     "def main() { putchar(65); }|0"
+    # step 203: 利用者定義の putchar は整数の print からも呼ばれる。
+    "def putchar(c: int) { if (c == 52) { exit(42); } } def main() { print(42); return 1; }|42"
     "def main() -> int { return 3; }|3"
     # step 196: 捕捉なしの自己再帰と、戻り型を推論できる非再帰の定義
     "def main() { def fact(n) -> int { if n <= 1 { return 1; } return n * fact(n - 1); } return fact(5); }|120"
@@ -1306,6 +1308,11 @@ one_io_test "def main() { lo = 0 - 9223372036854775807 - 1; hi = 922337203685477
 one_io_test "def main() { a = [5, 7]; n = a.sum(0..2); s = n.__str__(); if (s.len != 2) { return 1; } print_str(s); putchar(10); return 0; }" "" "12\n"
 # str([char]) が利用者定義の関数へ解決される場合
 one_io_test "def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { n = 20; print(n.__str__()); return 0; }" "" "2\n"
+# step 203: 符号と端点、引数の一度だけの評価、同じ stdout 内での順序。
+one_io_test "def value() -> int { print_str(\"v=\"); return -100; } def main() { putchar(62); print(value()); print(0); print(9223372036854775807); print(0 - 9223372036854775807 - 1); print(\"done\"); return 0; }" "" ">v=-100\n0\n9223372036854775807\n-9223372036854775808\ndone\n"
+one_io_test "def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { print(20); return 1; }" "" "2\n"
+one_io_test "def print(s: str) { put s; } def print(n: int) { putchar(n + 1); } def main() { print(64); return 0; }" "" "A"
+one_io_test "def print_str(n: int) { putchar(n); } def main() { print(42); return 0; }" "" "42\n"
 # step 117: [int] の print / put は専用経路（要素ごとの __str__ を
 # 経ない）へ振り替える。出力が従来とバイト単位で同一であること
 one_io_test "def main() { a: [int] = []; print(a); print([42]); print([1, 2, 3]); return 0; }" "" "\n42\n1 2 3\n"
@@ -1997,8 +2004,9 @@ one_io_test "def main() { d: Dict<Pos2, [int]> = Dict(zero_array); d[{1, 2}].app
 one_io_test "class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.b = b; } def __hash__(self) -> int { h = 7; h = h * 31 - self.a; return h * 31 + self.b; } def __eq__(self, o: K) -> bool { return self.a == o.a && self.b == o.b; } } def main() { d: Dict<K, int> = Dict(zero_int); d[K(1, 2)]++; d[K(1, 2)]++; d[K(3, 4)] += 5; print(d[K(1, 2)]); print(d[K(3, 4)]); print(d.len); return 0; }" "" "2\n5\n2\n"
 
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
-one_reach_test "def main() { print(42); return 0; }" "__println" "Dict" "_uprintln"
-one_reach_test "def main() { print(42); return 0; }" "__println" "__rt_spell_read_file_chars" "_uprintln"
+one_reach_test "def main() { print(42); return 0; }" "__rt_spell_print_int" "__rt_spell_int_to_str\|println"
+one_reach_test "def main() { print(42, end=\"!\"); return 0; }" "__rt_spell_int_to_str" "__rt_spell_print_int"
+one_reach_test "def main() { print(\"42\"); return 0; }" "__println" "__rt_spell_read_file_chars" "_uprintln"
 # (b) read_file を使うと対応するヘルパが出る。Deque は使わないので出ない
 one_reach_test "def main() { d = read_file(\"x\"); print(d.ok); return 0; }" "__rt_spell_read_file_chars" "Deque"
 # (c) 呼ばれない自作関数は出ず、呼ばれるものは出る
