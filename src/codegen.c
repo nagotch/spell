@@ -4052,7 +4052,7 @@ static bool same_stable_leaf(Node* a, Node* b) {
 
 // 比較直後に単純な代入へ進む場合、比較で検査したアドレスを使う。
 // 配列・添え字・比較相手・右辺の評価には呼び出しや書き込みがない。
-static bool gen_if_index_store(Node* cond, Node* then, int label) {
+static bool gen_if_index_store(Node* cond, Node* then, const char* false_target, int label) {
     if (then->scope_drops || then->drop_frees) {
         return false;
     }
@@ -4104,7 +4104,7 @@ static bool gen_if_index_store(Node* cond, Node* then, int label) {
         emit_leaf_to_reg(other, "rdi");
     }
     printf("cmp %s, %s\n", index_first ? elem : value, index_first ? value : elem);
-    printf("j%s .Lelse%d\n", cc, label);
+    printf("j%s .L%s%d\n", cc, false_target, label);
     if (!same_stable_leaf(other, assign->right_child)) {
         emit_leaf_to_reg(assign->right_child, "rdi");
     } else if (!index_first) {
@@ -4124,7 +4124,7 @@ static void gen_rax_if(Node* node, bool discard) {
     bool needs_merge = has_false_arm && !stmt_ends_path(node->then, true);
     const char* false_target = has_false_arm ? "else" : "end";
     bool keep_rax = branch_keeps_rax(node->then) || branch_keeps_rax(node->els);
-    bool index_store = has_false_arm && !keep_rax && gen_if_index_store(node->cond, node->then, label);
+    bool index_store = !keep_rax && gen_if_index_store(node->cond, node->then, false_target, label);
     if (!index_store) {
         if (keep_rax) {
             gen_rax(node->cond);
