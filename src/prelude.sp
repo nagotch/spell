@@ -743,14 +743,14 @@ class array<T> {
     # `__lt__` が必要。中身のコピーを作って sort するので、中核の処理は
     # sort と共有する
     def sorted(ro self) -> [T] {
-        if (self.len == 0) { return []; }
-        r: [T] = [self[0]; self.len];
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            r[i] = self[i];
-            i = i + 1;
-        }
+        # 借用した self を通常の値束縛でコピーする。
+        # 配列の複製と要素のコピーには型ごとの既存規則が適用される。
+        # 空配列も同じ経路で独立した配列になる。
+
+        # コピーをローカルで所有し、既存 sort で並べ替える。
+        # return はその所有権を呼び出し側に渡す。
+        # 後続の prelude 診断の行番号を保つため、従来と行数を揃える。
+        r: [T] = self;
         r.sort();
         return r;
     }
