@@ -360,6 +360,7 @@ typedef enum {
     BUILTIN_PRINT_INT,
     BUILTIN_CHAR_ARRAY_EQ,
     BUILTIN_STR_FIND,
+    BUILTIN_INT_ARRAY_EQ,
 } SpellBuiltin;
 
 typedef enum {

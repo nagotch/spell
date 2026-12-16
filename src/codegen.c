@@ -2778,6 +2778,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
         case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
+        case BUILTIN_INT_ARRAY_EQ: return "__rt_spell_int_array_eq";
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
     }
     return NULL;
@@ -6491,15 +6492,18 @@ static void emit_rt_print_int(void) {
     stack_depth = saved_depth;
 }
 
-static void emit_rt_char_array_eq(void) {
+static void emit_rt_array_eq(SpellBuiltin builtin) {
     int different = new_label();
     int same = new_label();
-    printf("__rt_spell_char_array_eq:\n");
+    printf("%s:\n", builtin_rt_name(builtin));
     printf("mov rdx, [rdi-%d]\n", layout_word_bytes());
     printf("cmp rdx, [rsi-%d]\n", layout_word_bytes());
     printf("jne .L%d\n", different);
     printf("test rdx, rdx\n");
     printf("jz .L%d\n", same);
+    if (builtin == BUILTIN_INT_ARRAY_EQ) {
+        printf("lea rdx, [rdx*%d]\n", layout_word_bytes());
+    }
     // ヘルパ入口では戻りアドレスの1ワードが積まれている。
     int saved_depth = stack_depth;
     stack_depth = 1;
@@ -6557,7 +6561,10 @@ static void emit_runtime_helpers(int used) {
         emit_rt_str_find();
     }
     if (used & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
-        emit_rt_char_array_eq();
+        emit_rt_array_eq(BUILTIN_CHAR_ARRAY_EQ);
+    }
+    if (used & (1 << BUILTIN_INT_ARRAY_EQ)) {
+        emit_rt_array_eq(BUILTIN_INT_ARRAY_EQ);
     }
     if (used & (1 << BUILTIN_PRINT_INT)) {
         emit_rt_print_int();

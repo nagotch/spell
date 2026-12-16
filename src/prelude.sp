@@ -584,7 +584,7 @@ class array<T> {
         return r;
     }
 
-    # 型検査で prelude の [char] 版だけをバイト列比較へ特殊化する。
+    # 型検査で prelude の [char] と [int] 版だけをバイト列比較へ特殊化する。
     def __eq__(ro self, ro o: [T]) -> bool {
         if (self.len != o.len) { return 1==0; }
         i = 0;

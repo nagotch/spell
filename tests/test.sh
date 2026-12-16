@@ -1432,9 +1432,16 @@ one_nasm_test() {
         return
     fi
     printf '%s' "$1" > nasmchk.sp
-    "$SPELL" -S -o nasmchk nasmchk.sp
-    python3 ../tools/nasm2gas.py nasmchk.sp < nasmchk.s > nasmchk.asm
-    if grep -Eq '^[[:space:]]*\.(quad|byte|balign|data|bss|text|zero|global|intel_syntax|section)\b' nasmchk.asm; then
+    if ! "$SPELL" -S -o nasmchk nasmchk.sp ||
+       ! python3 ../tools/nasm2gas.py nasmchk.sp < nasmchk.s > nasmchk.asm; then
+        echo "nasm test failed: compilation or conversion failed: $1"
+        fail_count=$((fail_count+1))
+    elif [[ -n "$2" ]] &&
+         { ! grep -Fxq "extern $2" nasmchk.asm ||
+           ! grep -Eq "^[[:space:]]*call $2 wrt [.][.]plt$" nasmchk.asm; }; then
+        echo "nasm test failed: missing external call to $2: $1"
+        fail_count=$((fail_count+1))
+    elif grep -Eq '^[[:space:]]*\.(quad|byte|balign|data|bss|text|zero|global|intel_syntax|section)\b' nasmchk.asm; then
         echo "nasm test failed: GAS directive left unconverted: $1"
         fail_count=$((fail_count+1))
     fi
@@ -1449,6 +1456,9 @@ one_nasm_test "def main() { a = [1, 2, 3]; i = 1; print(a[i] + a[-1] + a[2]); re
 # step 135: 内包表記の集約融合形（蓄積ループ＋空チェックの添え字
 # スタブ）も NASM 変換で壊れないこと
 one_nasm_test "def main() { a = [1, 2, 3]; print([x * 2 x@a].sum()); print([x x@a].min()); return 0; }"
+
+# step 207: 整数配列の等値比較から libc を呼び出す。
+one_nasm_test 'def main() { print([1, -2] == [1, -2]); }' memcmp
 
 # step 142: debug モードの実行時エラー位置表示。--debug でコンパイル
 # したプログラムが、終了コード 1 で「（ファイル名: 行行目）」を含む
@@ -3857,6 +3867,20 @@ def main() {
     print([Parity(1), Parity(2)] == [Parity(2), Parity(4)]);
     print(calls);
 }' "" "true\nfalse\n3\n"
+# step 207: 容量を無視し、負数と上位バイトを含む全要素を比較する。
+one_io_test 'def memcmp() -> int { return 42; }
+def main() {
+    empty: [int] = [];
+    other_empty: [int] = [];
+    a = [-9223372036854775807 - 1, -1, 7];
+    b: [int] = [];
+    b.append(a[0]);
+    b.append(a[1]);
+    b.append(a[2]);
+    print(empty == other_empty, empty == a, a == [-1], a == b);
+    b[2] = 7 + (1 << 40);
+    print(a.__eq__(b), a != b, a == a, memcmp());
+}' "" "true false false true\nfalse true true 42\n"
 # step 202: 空・長さ超過・最初の一致・バイト添字・埋め込み NUL。
 one_io_test 'def main() {
     print("".find(""), "".find("x"), "a".find("ab"), "abc".find(""));

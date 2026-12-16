@@ -6391,7 +6391,8 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args);
         return &ty_void;
     }
-    if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_STR_FIND) {
+    if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
+            || node->builtin == BUILTIN_STR_FIND) {
         check_node(node->args);
         check_node(node->args->next);
         return node->builtin == BUILTIN_STR_FIND ? &ty_int : bool_type();
@@ -14217,12 +14218,17 @@ static void lower_prelude_int_str(Function* fn) {
     fn->body->next = ret;
 }
 
-// step 198: 要素比較がバイトの等値と一致する prelude の [char] 版。
-static void lower_prelude_char_array_eq(Function* fn) {
+// step 198 / 207: 要素比較がバイト列の等値と一致する prelude の [char] / [int] 版。
+static void lower_prelude_array_eq(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
-            || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_CHAR
+            || fn->klass->type->kind != TY_ARRAY
             || fn->nparams != 2 || fn->len != 6 || memcmp(fn->name, "__eq__", 6)
             || !fn->body) {
+        return;
+    }
+
+    TypeKind elem = fn->klass->type->elem->kind;
+    if (elem != TY_CHAR && elem != TY_INT) {
         return;
     }
 
@@ -14240,10 +14246,10 @@ static void lower_prelude_char_array_eq(Function* fn) {
     self->next = other;
 
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_char_array_eq";
+    call->name = elem == TY_CHAR ? "__rt_spell_char_array_eq" : "__rt_spell_int_array_eq";
     call->len = (int)strlen(call->name);
     call->tok = tok;
-    call->builtin = BUILTIN_CHAR_ARRAY_EQ;
+    call->builtin = elem == TY_CHAR ? BUILTIN_CHAR_ARRAY_EQ : BUILTIN_INT_ARRAY_EQ;
     call->args = self;
     Node* ret = create_node(ND_RETURN);
     ret->tok = tok;
@@ -14287,7 +14293,7 @@ static void lower_prelude_str_find(Function* fn) {
 }
 
 static void check_function_body(Function* fn) {
-    lower_prelude_char_array_eq(fn);
+    lower_prelude_array_eq(fn);
     lower_prelude_str_find(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);

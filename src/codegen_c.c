@@ -1044,7 +1044,8 @@ static int emit_expr(Node* node) {
                     "__rt_spell_read_stdin_chars",
                     "__rt_spell_int_to_str",
                     "__rt_spell_print_int",
-                    "__rt_spell_char_array_eq",
+                    [BUILTIN_CHAR_ARRAY_EQ] = "__rt_spell_word_array_eq",
+                    [BUILTIN_INT_ARRAY_EQ] = "__rt_spell_word_array_eq",
                 };
                 int n = 0;
                 int* ids = emit_args(node->args, &n);
@@ -1346,8 +1347,8 @@ static void emit_rt_prototypes(void) {
     if (cg_used_builtins & (1 << BUILTIN_PRINT_INT)) {
         printf("static int64_t __rt_spell_print_int(int64_t);\n");
     }
-    if (cg_used_builtins & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
-        printf("static int64_t __rt_spell_char_array_eq(int64_t, int64_t);\n");
+    if (cg_used_builtins & ((1 << BUILTIN_CHAR_ARRAY_EQ) | (1 << BUILTIN_INT_ARRAY_EQ))) {
+        printf("static int64_t __rt_spell_word_array_eq(int64_t, int64_t);\n");
     }
     if (cg_used_builtins & (1 << BUILTIN_INT_TO_STR)) {
         printf("static int64_t __rt_spell_int_to_str(int64_t);\n");
@@ -1418,9 +1419,9 @@ static void emit_rt_definitions(void) {
         printf("    return 0;\n");
         printf("}\n\n");
     }
-    if (cg_used_builtins & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
+    if (cg_used_builtins & ((1 << BUILTIN_CHAR_ARRAY_EQ) | (1 << BUILTIN_INT_ARRAY_EQ))) {
         // C バックエンドでは [char] の各要素も int64_t で格納する。
-        printf("static int64_t __rt_spell_char_array_eq(int64_t a, int64_t b) {\n");
+        printf("static int64_t __rt_spell_word_array_eq(int64_t a, int64_t b) {\n");
         printf("    const int64_t* left = (const int64_t*)(intptr_t)a;\n");
         printf("    const int64_t* right = (const int64_t*)(intptr_t)b;\n");
         printf("    return left[-1] == right[-1]\n");
