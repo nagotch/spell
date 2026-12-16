@@ -1432,10 +1432,10 @@ one_nasm_test() {
         return
     fi
     printf '%s' "$1" > nasmchk.sp
-    "$SPELL" -S -o nasmchk nasmchk.sp
-    python3 ../tools/nasm2gas.py nasmchk.sp < nasmchk.s > nasmchk.asm
-    if grep -Eq '^[[:space:]]*\.(quad|byte|balign|data|bss|text|zero|global|intel_syntax|section)\b' nasmchk.asm; then
-        echo "nasm test failed: GAS directive left unconverted: $1"
+    if ! "$SPELL" -S -o nasmchk nasmchk.sp ||
+            ! python3 ../tools/nasm2gas.py nasmchk.sp < nasmchk.s > nasmchk.asm ||
+            grep -Eq '^[[:space:]]*\.(quad|byte|balign|data|bss|text|zero|global|intel_syntax|section)\b' nasmchk.asm; then
+        echo "nasm test failed: $1"
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
@@ -4117,6 +4117,24 @@ SPELL
     fi
     n=$((n+1))
     rm -f vcall206_local vcall206_local.sp vcall206_local.s
+fi
+
+if [ "$BACKEND" = "asm" ]; then
+    # step 212: 参照の種類と、削除できる定義の範囲を後処理単体で確認する。
+    label_trim_objects=()
+    for obj in ../src/*.o; do
+        case "$obj" in
+            ../src/main.o|../src/lsp.o|../src/funcs.o) ;;
+            *) label_trim_objects+=("$obj") ;;
+        esac
+    done
+    if ! cc -o labeltrim212 test_label_trim.c "${label_trim_objects[@]}" || ! ./labeltrim212; then
+        echo "step 212: unused local label trim failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f labeltrim212
+    one_nasm_test 'def main() { s = "a,b,c"; print(s.replace(",", "!")); }'
 fi
 
 echo $(($n-$fail_count)) / $n tests passed.
