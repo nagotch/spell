@@ -4119,6 +4119,83 @@ SPELL
     rm -f vcall206_local vcall206_local.sp vcall206_local.s
 fi
 
+# step 210: 境界値と、証明できないときの通常の剰余を確かめる。
+step210_source=$(cat <<'SPEOF'
+def bounded_step210():
+    a = 0;
+    b = 0;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 0;
+    b = 6;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 6;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 2147483646;
+    b = 2147483646;
+    for i in 1 { c = (a + b) % 2147483647; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 6;
+    while a == 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 1;
+    for i in 0 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+def change_step210(rw a: int) -> bool:
+    a = -3;
+    return true;
+def unbounded_step210():
+    a = 7;
+    b = 7;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 9223372036854775807;
+    b = 1;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 2;
+    while b == 2 && change_step210(a) {
+        c = (a + b) % 7;
+        a = b;
+        b = c;
+    }
+    print(b);
+    a = 1;
+    b = 2;
+    for i in 2 { c = (a + b) % 7; a = b; b = c; a = -10; }
+    print(b);
+def main():
+    bounded_step210();
+    unbounded_step210();
+SPEOF
+)
+one_io_test "$step210_source" "" "0\n6\n0\n2147483645\n0\n1\n0\n6\n6\n0\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    printf '%s\n' "$step210_source" > mod210.sp
+    if ! "$SPELL" -S -o mod210 mod210.sp || ! awk '
+        /^spell_f_bounded_step210:$/ { fn = "bounded" }
+        /^spell_f_unbounded_step210:$/ { fn = "unbounded" }
+        /^[.]global / { fn = "" }
+        fn == "bounded" && /cmovns rax, rdx$/ { subtractions++ }
+        fn == "bounded" && /idiv rdi$/ { unexpected++ }
+        fn == "unbounded" && /idiv rdi$/ { divisions++ }
+        END { exit !(subtractions == 6 && !unexpected && divisions == 4) }
+    ' mod210.s; then
+        echo "step 210 conditional subtraction code generation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f mod210.sp mod210.s
+    one_nasm_test "$step210_source"
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
