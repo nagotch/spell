@@ -327,34 +327,52 @@ class str {
             while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
             return str(out);
         }
-        cnt = 0;
-        i = 0;
-        while (i + m <= n) {
-            if (self.__slice__(i, i + m) == old) {
-                cnt = cnt + 1;
-                i = i + m;
-            } else {
+        # 1バイト同士なら長さは変わらず、出現回数の走査は不要。
+        single_byte = m == 1 && new.len == 1;
+        size = n;
+        if (!single_byte) {
+            cnt = 0;
+            i = 0;
+            while (i + m <= n) {
+                if (self.__slice__(i, i + m) == old) {
+                    cnt = cnt + 1;
+                    i = i + m;
+                } else {
+                    i = i + 1;
+                }
+            }
+            size = n + cnt * (new.len - m);
+        }
+        out: [char] = [0; size];
+        if (single_byte) {
+            from_byte = old._chars[0];
+            to_byte = new._chars[0];
+            i = 0;
+            while (i < n) {
+                b = self._chars[i];
+                if (b == from_byte) { b = to_byte; }
+                out[i] = b;
                 i = i + 1;
             }
-        }
-        out: [char] = [0; n + cnt * (new.len - m)];
-        k = 0;
-        i = 0;
-        while (i + m <= n) {
-            if (self.__slice__(i, i + m) == old) {
-                j = 0;
-                while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
-                i = i + m;
-            } else {
+        } else {
+            k = 0;
+            i = 0;
+            while (i + m <= n) {
+                if (self.__slice__(i, i + m) == old) {
+                    j = 0;
+                    while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
+                    i = i + m;
+                } else {
+                    out[k] = self._chars[i];
+                    k = k + 1;
+                    i = i + 1;
+                }
+            }
+            while (i < n) {
                 out[k] = self._chars[i];
                 k = k + 1;
                 i = i + 1;
             }
-        }
-        while (i < n) {
-            out[k] = self._chars[i];
-            k = k + 1;
-            i = i + 1;
         }
         return str(out);
     }
