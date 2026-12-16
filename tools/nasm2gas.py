@@ -22,10 +22,13 @@ _regs |= {f'r{i}' for i in range(8, 16)}
 called -= _regs
 called -= {f'r{i}{sfx}' for i in range(8, 16) for sfx in ('d', 'w', 'b')}
 called -= {'eax', 'ebx', 'ecx', 'edx', 'esi', 'edi', 'ebp', 'esp'}
-externs = sorted(called - defined)
+# 外部データのアドレスは GOT を経由して読み出す。
+got_ref = re.compile(r'\[rip \+ ([A-Za-z_][\w]*)@GOTPCREL\]')
+got_symbols = set(got_ref.findall(src))
+externs = called - defined
 
 out = ['default rel']
-out += [f'extern {name}' for name in externs]
+out += [f'extern {name}' for name in sorted(externs | got_symbols)]
 section = None
 for line in src.splitlines():
     if line.startswith('.intel_syntax') or line.startswith('.section'):
@@ -56,6 +59,7 @@ for line in src.splitlines():
             line = re.sub(r'^(\s*)\.balign\s+(\d+)\s*$', r'\1alignb \2', line)
         else:
             line = re.sub(r'^(\s*)\.balign\s+(\d+)\s*$', r'\1align \2', line)
+    line = got_ref.sub(r'[rel \1 wrt ..got]', line)
     # GAS の [rip + x] は NASM では default rel 前提で [x] と書く
     line = re.sub(r'\[rip \+ ([^\]]+)\]', r'[\1]', line)
     m = re.match(r'^(\s*call\s+)([A-Za-z_][\w]*)\s*$', line)

@@ -33,6 +33,8 @@ tests=(
     "class G { a: [int]; def __init__(self) { self.a = []; } def get(self) -> int { x = self.a.len; return x; } } def main() { g = G(); return g.get(); }|0"
     "def main() { print(42); }|0"
     "def main() { putchar(65); }|0"
+    # step 214: 利用者定義の putchar は文字列出力からも呼ばれる。
+    "def putchar(c: int) { if (c == 66) { exit(42); } } def main() { print_str(\"ABC\"); return 1; }|42"
     # step 203: 利用者定義の putchar は整数の print からも呼ばれる。
     "def putchar(c: int) { if (c == 52) { exit(42); } } def main() { print(42); return 1; }|42"
     "def main() -> int { return 3; }|3"
@@ -518,6 +520,8 @@ def main():
     "def main() { x: int = minimum(3, 5); return x; }|関数\`minimum\`は定義されていません"
     "def main() { x = getchr(); return x; }|関数\`getchr\`は定義されていません ヒント: もしかして \`getchar\` ですか"
     "def main() { nosuchfunc(); return 0; }|関数\`nosuchfunc\`は定義されていません"
+    # step 214: prelude と同じ署名の再定義は従来どおりエラー。
+    "def print_str(s: str) {} def main() { print_str(\"a\"); }|関数\`print_str(str)\`は既に定義されています"
     # step 88: 外部関数（署名表）も引数の個数と型を照合する
     "def main() { putchar(1, 2); return 0; }|関数\`putchar\`の引数は1個ですが"
     "def main() { fflush(\"x\"); return 0; }|関数\`fflush\`の引数には\`int\`が必要ですが"
@@ -1326,6 +1330,11 @@ one_io_test "def value() -> int { print_str(\"v=\"); return -100; } def main() {
 one_io_test "def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { print(20); return 1; }" "" "2\n"
 one_io_test "def print(s: str) { put s; } def print(n: int) { putchar(n + 1); } def main() { print(64); return 0; }" "" "A"
 one_io_test "def print_str(n: int) { putchar(n); } def main() { print(42); return 0; }" "" "42\n"
+# step 214: 空文字列と埋め込み NUL を含む出力をバイト単位で確認する。
+step214_source='def main() { a: [char] = [65, 0, 255, 10, 66]; putchar(62); print_str(""); print_str(str(a)); print(42); print("end", end="!"); }'
+one_io_test "$step214_source" "" ">A\0000\0377\nB42\nend!"
+one_io_test 'def print_str(n: int) { putchar(n); } def main() { print_str(65); print_str("B"); }' "" "AB"
+
 # step 117: [int] の print / put は専用経路（要素ごとの __str__ を
 # 経ない）へ振り替える。出力が従来とバイト単位で同一であること
 one_io_test "def main() { a: [int] = []; print(a); print([42]); print([1, 2, 3]); return 0; }" "" "\n42\n1 2 3\n"
@@ -1442,6 +1451,11 @@ one_nasm_test() {
            ! grep -Eq "^[[:space:]]*call $2 wrt [.][.]plt$" nasmchk.asm; }; then
         echo "nasm test failed: missing external call to $2: $1"
         fail_count=$((fail_count+1))
+    elif [[ -n "$3" ]] &&
+         { ! grep -Fxq "extern $3" nasmchk.asm ||
+           ! grep -Fq "[rel $3 wrt ..got]" nasmchk.asm; }; then
+        echo "nasm test failed: missing GOT reference to $3: $1"
+        fail_count=$((fail_count+1))
     elif grep -Eq '^[[:space:]]*\.(quad|byte|balign|data|bss|text|zero|global|intel_syntax|section)\b' nasmchk.asm; then
         echo "nasm test failed: GAS directive left unconverted: $1"
         fail_count=$((fail_count+1))
@@ -1465,6 +1479,9 @@ one_nasm_test 'def main() { print([1, -2] == [1, -2]); }' memcmp
 
 # step 213: 文字列の順序比較から libc を呼び出す。
 one_nasm_test 'def main() { print("ab" < "abc"); }' memcmp
+
+# step 214: fwrite の PLT 呼び出しと stdout の GOT 参照。
+one_nasm_test "$step214_source" fwrite stdout
 
 # step 209: 単一 int 要素の乗算から生成した充填ループ。
 one_nasm_test "def main() { a = [7] * 4; print(a.sum()); }"
