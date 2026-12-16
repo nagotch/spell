@@ -9,6 +9,7 @@
 
 static void gen(Node* node);
 static void gen_rax(Node* node);
+static void gen_rax_tindex(Node* node);
 static void gen_discard(Node* node);
 static void gen_push(Node* node);
 static void gen_rax_num(Node* node);
@@ -1677,8 +1678,7 @@ static void gen_unary(Node* node) {
                 } else if (t->kind == ND_UNARY && t->op.unop == OP_DEREF) {
                     gen(t->left_child);
                 } else if (t->kind == ND_TINDEX) {
-                    gen_rax(t->left_child);
-                    printf("mov rax, [rax + %d]\n", layout_tuple_component_offset(t->left_child->type, (int)t->val));
+                    gen_rax_tindex(t);
                     emit_push("rax");
                 } else {
                     // 型不明スロット等の箱ポインタ
@@ -3589,42 +3589,124 @@ static void gen_rax_copy(Node* node) {
     emit_copy_array_typed_call(node->type);
 }
 
-// タプルリテラル（step 157）: 要素スロットを並べたレコードを
-// calloc で確保し、要素を左から評価して格納する。要素の評価の
-// 間、先頭ポインタはスタックに退避しておく（gen_array と同じ作法）
+// rbx のレコードから r12 のゼロ初期化済みレコードへ転送する。
+// コピー元はスロットを辿り、コピー先は自分の子領域を指す。
+static void emit_copy_tuple_components(Type* type, int dst, bool deep) {
+    for (int i = 0; i < type->count; i++) {
+        Type* elem = type->elems[i];
+        int slot = layout_tuple_component_offset(i);
+        if (elem->kind == TY_TUPLE) {
+            int child = dst + layout_tuple_payload_offset(type, i);
+            int absent = new_label();
+            printf("mov rax, [rbx + %d]\n", slot);
+            printf("test rax, rax\n");
+            printf("je .L%d\n", absent);
+            printf("lea rcx, [r12 + %d]\n", child);
+            printf("mov [r12 + %d], rcx\n", dst + slot);
+            if (cg_tuple_eligible(elem)) {
+                emit_copy_tuple_words("rcx", "rax", elem->count, "rdx");
+            } else {
+                emit_push("rbx");
+                printf("mov rbx, rax\n");
+                emit_copy_tuple_components(elem, child, deep);
+                emit_pop("rbx");
+            }
+            printf(".L%d:\n", absent);
+        } else {
+            if (deep && elem->kind == TY_ARRAY) {
+                printf("mov rdi, [rbx + %d]\n", slot);
+                emit_copy_array_typed_call(elem);
+            } else {
+                printf("mov rax, [rbx + %d]\n", slot);
+            }
+            printf("mov [r12 + %d], rax\n", dst + slot);
+        }
+    }
+}
+
+// スタック先頭にあるレコードへ左から格納する。子リテラルは
+// 親の領域で直接構築し、場所からのコピーもそこへ書き込む。
+static void gen_tuple_components(Node* node, int base) {
+    Type* type = node->type;
+    int i = 0;
+    for (Node* e = node->args; e; e = e->next, i++) {
+        int slot = base + layout_tuple_component_offset(i);
+        Type* elem = type->elems[i];
+        if (elem->kind != TY_TUPLE) {
+            gen_rax(e);
+            printf("mov rcx, [rsp]\n");
+            printf("mov [rcx + %d], rax\n", slot);
+            continue;
+        }
+
+        int payload = layout_tuple_payload_offset(type, i);
+        if (e->kind == ND_TUPLE) {
+            gen_tuple_components(e, base + payload);
+            printf("mov rcx, [rsp]\n");
+            printf("lea rax, [rcx + %d]\n", base + payload);
+            printf("mov [rcx + %d], rax\n", slot);
+            continue;
+        }
+
+        bool scalar = cg_tuple_eligible(elem);
+        // 束縛コピーは親の領域で行う。未注釈のスカラコピーだけは
+        // 箱を返す既存経路に従う。
+        bool direct_copy = e->kind == ND_TCOPY && (!scalar || e->temp_offset);
+        Node* source = direct_copy ? e->left_child : e;
+        gen_rax(source);
+        bool boxed = cg_owned_box(source) || (!scalar && !direct_copy);
+        int absent = -1;
+        if (!scalar || (boxed && !direct_copy)) {
+            absent = new_label();
+            printf("test rax, rax\n");
+            printf("je .L%d\n", absent);
+        }
+        printf("mov rcx, [rsp]\n");
+        printf("lea rdx, [rcx + %d]\n", base + payload);
+        printf("mov [rcx + %d], rdx\n", slot);
+        if (scalar) {
+            emit_copy_tuple_words("rdx", "rax", elem->count, "rcx");
+        } else {
+            emit_push("rbx");
+            emit_push("r12");
+            printf("mov rbx, rax\n");
+            printf("mov r12, rdx\n");
+            emit_copy_tuple_components(elem, 0, direct_copy);
+            if (boxed) {
+                printf("mov rax, rbx\n");
+            }
+            emit_pop("r12");
+            emit_pop("rbx");
+        }
+        if (boxed) {
+            // 所有成分は移転済みなので、元の外箱だけを解放する。
+            printf("mov rdi, rax\n");
+            emit_call(new_label(), NULL, 4, "free");
+        }
+        if (absent >= 0) {
+            printf(".L%d:\n", absent);
+        }
+    }
+}
+
 static void gen_rax_tuple(Node* node) {
     if (cg_tuple_eligible(node->type) && node->temp_offset) {
         printf("lea rax, [rbp-%d]\n", node->temp_offset);
-        emit_push("rax");
-        int i = 0;
-        for (Node* e = node->args; e; e = e->next, i++) {
-            gen_rax(e);
-            printf("mov rcx, [rsp]\n");
-            printf("mov [rcx + %d], rax\n", layout_tuple_component_offset(node->type, i));
-        }
-        emit_pop("rax");
-        return;
+    } else {
+        printf("mov rdi, 1\n");
+        printf("mov rsi, %d\n", layout_tuple_record_bytes(node->type));
+        emit_call(new_label(), NULL, 6, "calloc");
+        emit_tuple_alloc_count(TUPLE_ALLOC_LITERAL);
     }
-    int label = new_label();
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", layout_tuple_record_bytes(node->type));
-    emit_call(label, NULL, 6, "calloc");
-    emit_tuple_alloc_count(TUPLE_ALLOC_LITERAL);
     emit_push("rax");
-    int i = 0;
-    for (Node* e = node->args; e; e = e->next, i++) {
-        gen_rax(e);
-        printf("mov rcx, [rsp]\n");
-        printf("mov [rcx + %d], rax\n", layout_tuple_component_offset(node->type, i));
-    }
+    gen_tuple_components(node, 0);
     emit_pop("rax");
 }
 
-// タプルの定数添え字（step 157）: 範囲は型検査で確定済みのため、
-// チェックなしでスロットを読む
+// 定数添え字の成分を読む。子タプルのスロットは親の領域内を指す。
 static void gen_rax_tindex(Node* node) {
     gen_rax(node->left_child);
-    printf("mov rax, [rax + %d]\n", layout_tuple_component_offset(node->left_child->type, (int)node->val));
+    printf("mov rax, [rax + %d]\n", layout_tuple_component_offset((int)node->val));
 }
 
 // タプルの束縛コピー（step 157）: 子の値を rax で評価し、タプル用
@@ -5610,21 +5692,7 @@ static void emit_rt_copy_tuple(Type* t, int id) {
     printf("mov rsi, %d\n", layout_tuple_record_bytes(t));
     emit_call(new_label(), NULL, 6, "calloc");
     printf("mov r12, rax\n");
-    for (int i = 0; i < t->count; i++) {
-        Type* et = t->elems[i];
-        if (et->kind == TY_ARRAY) {
-            printf("mov rdi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
-            emit_copy_array_typed_call(et);
-            printf("mov [r12 + %d], rax\n", layout_tuple_component_offset(t, i));
-        } else if (et->kind == TY_TUPLE) {
-            printf("mov rdi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
-            emit_copy_tuple_call(et, TUPLE_ALLOC_NESTED_COPY);
-            printf("mov [r12 + %d], rax\n", layout_tuple_component_offset(t, i));
-        } else {
-            printf("mov rax, [rbx + %d]\n", layout_tuple_component_offset(t, i));
-            printf("mov [r12 + %d], rax\n", layout_tuple_component_offset(t, i));
-        }
-    }
+    emit_copy_tuple_components(t, 0, true);
     printf("mov rax, r12\n");
     printf("add rsp, 8\n");
     printf("pop r12\n");
@@ -5632,6 +5700,21 @@ static void emit_rt_copy_tuple(Type* t, int id) {
     printf("pop rbp\n");
     printf("ret\n");
     stack_depth = saved_depth;
+}
+
+// 子の格納領域は親が所有する。未格納の子領域は calloc の 0 の
+// ままなので、配列の解放ヘルパへはそのまま渡せる。
+static void emit_free_tuple_components(Type* type, int base) {
+    for (int i = 0; i < type->count; i++) {
+        Type* elem = type->elems[i];
+        if (elem->kind == TY_ARRAY) {
+            int slot = base + layout_tuple_component_offset(i);
+            printf("mov rdi, [rbx + %d]\n", slot);
+            emit_free_value_call(elem, copy_depth(elem));
+        } else if (elem->kind == TY_TUPLE) {
+            emit_free_tuple_components(elem, base + layout_tuple_payload_offset(type, i));
+        }
+    }
 }
 
 static void emit_rt_free_tuple(Type* t, int id) {
@@ -5648,16 +5731,7 @@ static void emit_rt_free_tuple(Type* t, int id) {
     printf("push rbx\n");
     printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
-    for (int i = 0; i < t->count; i++) {
-        Type* et = t->elems[i];
-        if (et->kind == TY_ARRAY) {
-            printf("mov rdi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
-            emit_free_value_call(et, copy_depth(et));
-        } else if (et->kind == TY_TUPLE) {
-            printf("mov rdi, [rbx + %d]\n", layout_tuple_component_offset(t, i));
-            emit_free_tuple_call(et);
-        }
-    }
+    emit_free_tuple_components(t, 0);
     printf("mov rdi, rbx\n");
     emit_call(new_label(), NULL, 4, "free");
     printf("add rsp, 8\n");
