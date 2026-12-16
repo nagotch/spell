@@ -3624,6 +3624,47 @@ def main() {
 }' "" "true 112 3 9\nfalse 112112 3 9\ntrue 1121123 7\nfalse 11211233 7\ntrue true false 5\n10 true 7\ntrue 3 3\ntrue 5\ntrue 7\n"
 one_io_test 'def chmin(a: int, b: int) -> int { return a + b; } print(chmin(40, 2));' "" "42\n"
 
+# step 200: 回数式は反復前に1回評価し、continue 後も次の値を束縛する。
+# 負・ゼロ回と通常終了では else を実行し、break では飛ばす。
+one_io_test 'calls = 0
+def count(n: int) -> int {
+    calls = calls + 1;
+    return n;
+}
+def run(n: int, stop: int) {
+    for i in count(n):
+        if i == stop: break
+        if i == 1: continue
+        print(i)
+    else:
+        print(99)
+}
+run(-1, 9)
+run(0, 9)
+run(4, 9)
+run(4, 2)
+print(calls)' "" "99\n99\n0\n2\n3\n99\n0\n4\n"
+
+# 上端を取り出した配列が本体で短くなる場合は添え字の検査を残す。
+one_rangeproof_test "def main() { a = [1, 2, 3]; for i in a.len { a = [4]; print(a[i]); } return 0; }" "main" 1
+
+# 単純な整数反復の比較はカウンタと上端の比較1つ。
+if [ "$BACKEND" = "asm" ]; then
+    printf '%s\n' 'def sum(n: int) -> int { s = 0; for i in n { s = s + i; } return s; } def main() { return sum(3); }' > intforchk.sp
+    if ! "$SPELL" -S -o intforchk intforchk.sp ||
+            ! awk '
+                /^spell_f_sum:/ { in_sum = 1; next }
+                in_sum && /^[^[:space:].]/ { in_sum = 0 }
+                in_sum && /^[[:space:]]+cmp[[:space:]]/ { comparisons++ }
+                END { exit comparisons != 1 }
+            ' intforchk.s; then
+        echo "step 200: integer for comparison count test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f intforchk.sp intforchk.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
