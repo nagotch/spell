@@ -3927,6 +3927,131 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f ifmergechk.s
+# step 204: 負添え字の比較・格納、偽側、構築済み区間和キャッシュ。
+one_io_test 'def update(rw a: [int], i: int, v: int) {
+    if v > a[i] { a[i] = v; } else { print(99); }
+}
+def main() {
+    a = [1, 2, 3];
+    print(a.sum(0..3));
+    update(a, -1, 10);
+    print(a.sum(0..3));
+    update(a, -1, 7);
+    print(a.sum(0..3));
+}' "" "6\n13\n99\n13\n"
+# 比較の右側に添え字が来る形、比較相手と右辺が異なる形、[char] の隣接バイト保護。
+one_io_test 'def update_min(rw a: [int], i: int, v: int) {
+    if v < a[i] { a[i] = v; } else { print(88); }
+}
+def main() {
+    a = [10, 20, 30];
+    print(a.sum(0..3));
+    update_min(a, -1, 5);
+    print(a.sum(0..3));
+    update_min(a, -1, 7);
+    print(a.sum(0..3));
+    i = -2;
+    w = 42;
+    if a[i] == 20 { a[i] = w; }
+    if 10 == a[0] { a[0] = 99; }
+    print(a);
+}' "" "60\n35\n88\n35\n99 42 5\n"
+one_io_test 'def main() {
+    a: [char] = [128, 255, 130];
+    i = -3;
+    v = 250;
+    if a[i] < v { a[i] = v; }
+    if v > a[i + 1] { a[i + 1] = v; }
+    u = 129;
+    if u < a[-2] { a[-2] = u; }
+    if 130 == a[-1] { a[-1] = 200; }
+    print(a[0], a[1], a[2]);
+}' "" "250 129 200\n"
+# 大域配列・大域添え字・rw 添え字・負添え字そのものの格納・idx_trusted 経路。
+one_io_test 'ga = [5, 6, 7];
+gi = -1;
+gv = 2;
+def rw_upd(rw a: [int], rw i: int, rw v: int) {
+    if v < a[i] { a[i] = v; }
+}
+def main() {
+    if gv < ga[gi] { ga[gi] = gv; }
+    if 5 == ga[0] { ga[0] = 1; }
+    rw_upd(ga, gi, gv);
+    i = -1;
+    if i < ga[i] { ga[i] = i; }
+    print(ga);
+    b = [3, 1, 4, 2];
+    for k in 0..b.len {
+        if 3 > b[k] { b[k] = 3; }
+    }
+    print(b);
+}' "" "1 6 -1\n3 3 4 3\n"
+# 右辺の呼び出しで配列が伸びると、負添え字の格納先も変わる。
+one_io_test 'def grow(rw a: [int]) -> int { a.append(7); return 9; }
+def main() {
+    a = [1, 2];
+    i = -1;
+    if 8 > a[i] { a[i] = grow(a); }
+    print(a);
+    i = 0;
+    if 8 > a[i] { i = 1; a[i] = 6; }
+    print(a);
+    if 8 > a[i] { a[0] = 4; }
+    print(a);
+}' "" "1 2 9\n1 6 9\n4 6 9\n"
+one_runtime_error_test 'def main() { a = [1]; i = -2; v = 9; if v > a[i] { a[i] = v; } }' "添え字が範囲外"
+one_debug_location_test $'def main() {\n    a = [1]; i = -2; v = 9;\n    if v > a[i] {\n        a[i] = v;\n    }\n}' "（dtmp.sp: 3行目）"
+
+if [ "$BACKEND" = "asm" ]; then
+    cat <<'SPEOF' > index204.sp
+def update_max(rw a: [int], i: int, v: int) {
+    if v > a[i] { a[i] = v; }
+}
+def update_min(rw a: [int], i: int, v: int) {
+    if v < a[i] { a[i] = v; }
+}
+def clamp_trusted(rw a: [int], v: int) {
+    for i in 0..a.len {
+        if v > a[i] { a[i] = v; }
+    }
+}
+def main() {
+    a = [1, 2];
+    update_max(a, -1, 9);
+    update_min(a, -2, 0);
+    clamp_trusted(a, 5);
+    print(a);
+}
+SPEOF
+    if ! "$SPELL" -S -o index204 index204.sp || ! awk '
+        /^spell_f_update_max:$/ { fn = "max"; next }
+        /^spell_f_update_min:$/ { fn = "min"; next }
+        /^spell_f_clamp_trusted:$/ { fn = "trust"; next }
+        /^[.]global / { fn = "" }
+        fn == "max" && /jae __rt_spell_index_error$/ { max_checks++ }
+        fn == "max" && /lea rax, \[rax\+rdi\*8\]$/ { max_addrs++ }
+        fn == "max" && /cmp qword ptr \[rax\], rdi$/ { max_reads++ }
+        fn == "max" && /mov \[rax\], rdi$/ { max_stores++ }
+        fn == "min" && /jae __rt_spell_index_error$/ { min_checks++ }
+        fn == "min" && /lea rax, \[rax\+rdi\*8\]$/ { min_addrs++ }
+        fn == "min" && /cmp rsi, qword ptr \[rax\]$/ { min_reads++ }
+        fn == "min" && /mov \[rax\], rdi$/ { min_stores++ }
+        fn == "trust" && /__rt_spell_index_error/ { trust_checks++ }
+        fn == "trust" && /lea rax, \[rax\+rdi\*8\]$/ { trust_addrs++ }
+        fn == "trust" && /cmp qword ptr \[rax\], rdi$/ { trust_reads++ }
+        fn == "trust" && /mov \[rax\], rdi$/ { trust_stores++ }
+        END {
+            exit !(max_checks == 1 && max_addrs == 1 && max_reads == 1 && max_stores == 1 &&
+                   min_checks == 1 && min_addrs == 1 && min_reads == 1 && min_stores == 1 &&
+                   trust_checks == 0 && trust_addrs == 1 && trust_reads == 1 && trust_stores == 1)
+        }
+    ' index204.s; then
+        echo "step 204 index address reuse test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f index204.sp index204.s
 fi
 
 echo $(($n-$fail_count)) / $n tests passed.
