@@ -1611,6 +1611,19 @@ static Type* check_array_arith(Node* node, Type* lt, Type* rt) {
         bool merr = false;
         Function* method = resolve_method_soft(node, class_of(lt), "__mul__", 7, margs, 1, &merr);
         Type* result = merr ? &ty_unknown : rewrite_to_mcall(node, lt, rt, "__mul__", 7, method);
+        Node* recv = node->left_child;
+        long count;
+        // 乗算の AST を残し、定数添え字や期待型の検査に充填配列の規則が
+        // 適用されるのを防ぐ。キャッシュ付きの3ワードのヘッダを含め、
+        // 確保サイズが符号付き64ビットに収まる形に限る。
+        if (!spell_emit_c && !merr && method->from_prelude && result->kind == TY_ARRAY
+                && result->elem->kind == TY_INT && lt->elem->kind == TY_INT
+                && recv->kind == ND_ARRAY && recv->array_len == 1
+                && rt->kind == TY_INT && const_int_value(node->args, &count)
+                && count >= 0
+                && count <= INT64_MAX / layout_word_bytes() - 3) {
+            node->array_repeat_fill = true;
+        }
         if (result->kind == TY_UNKNOWN) { result = lt; }
         // 被演算子が空リテラル由来で要素型に不明を含むなら、実体
         // 化で既定化された戻り型ではなく被演算子の型をそのまま
@@ -16448,8 +16461,10 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         case ND_MCALL:
         case ND_VCALL: {
             if (e->kind == ND_MCALL) {
+                // 充填生成は要素式を直接評価する。リテラルの中は走査し、
+                // 配列自身の確保・解放を一時変数へ持ち上げない。
                 e->left_child = hoist_expr(e->left_child, th,
-                    temp_call_escapes(e, -1), always);
+                    e->array_repeat_fill || temp_call_escapes(e, -1), always);
             } else if (e->kind == ND_VCALL) {
                 e->left_child = hoist_expr(e->left_child, th, true, always);
             }
