@@ -1280,6 +1280,7 @@ one_runtime_error_test "def main() { a: inf = INF; z = 0; print(a * z); return 0
 one_runtime_error_test "def main() { a: inf = INF; print(a / a); return 0; }" "未定義演算"
 one_runtime_error_test "def main() { a: inf = INF; print(a % a); return 0; }" "未定義演算"
 # step 114: 添え字の範囲外（実行時に決まる形）は実行時エラー
+one_runtime_error_test "def main() { print(([7] * 0)[0]); }" "範囲外"
 one_runtime_error_test "def main() { a = [1, 2, 3]; i = 3; print(a[i]); return 0; }" "範囲外"
 one_runtime_error_test "def main() { a = [1, 2, 3]; i = 0 - 4; print(a[i]); return 0; }" "範囲外"
 one_runtime_error_test "def main() { a = [1, 2, 3]; a[3] = 9; return 0; }" "範囲外"
@@ -1449,6 +1450,8 @@ one_nasm_test "def main() { a = [1, 2, 3]; i = 1; print(a[i] + a[-1] + a[2]); re
 # step 135: 内包表記の集約融合形（蓄積ループ＋空チェックの添え字
 # スタブ）も NASM 変換で壊れないこと
 one_nasm_test "def main() { a = [1, 2, 3]; print([x * 2 x@a].sum()); print([x x@a].min()); return 0; }"
+# step 209: 単一 int 要素の乗算から生成した充填ループ。
+one_nasm_test "def main() { a = [7] * 4; print(a.sum()); }"
 
 # step 142: debug モードの実行時エラー位置表示。--debug でコンパイル
 # したプログラムが、終了コード 1 で「（ファイル名: 行行目）」を含む
@@ -4117,6 +4120,21 @@ SPELL
     fi
     n=$((n+1))
     rm -f vcall206_local vcall206_local.sp vcall206_local.s
+fi
+
+# step 209: 要素の評価回数、空配列、整数の全幅、汎用経路の評価順。
+one_io_test "g = 0; def value() -> int { g = g * 10 + 1; return -5000000000; } def count() -> int { g = g * 10 + 2; return 2; } def main() { a = [value()] * (1 + 2); b = 0 * [value()]; c = [value()] * -1; d = count() * [value()]; print(a.len, a[-1], b.len, c.len, d.sum(), g); }" "" "3 -5000000000 0 0 -10000000000 11112\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    printf '%s' 'def main() { a = [7] * 4; a[0] = 9; print(a[0], a[1], a.len); }' > array209.sp
+    if ! compile_spell array209 array209.sp ||
+            [ "$(./array209)" != "9 7 4" ] ||
+            grep -Fq 'class$array$int.__mul__' array209.s; then
+        echo "step 209: singleton int array repeat specialization failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f array209 array209.sp array209.s
 fi
 
 echo $(($n-$fail_count)) / $n tests passed.
