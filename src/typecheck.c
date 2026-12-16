@@ -16249,6 +16249,12 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
     if (!e) {
         return NULL;
     }
+    // アセンブリでは共有リテラルを静的参照として出力する。
+    // 構築用の文字配列を走査すると、使わない確保と解放が残る。
+    // C バックエンドでは構築引数を実際に評価する。
+    if (!spell_emit_c && e->kind == ND_FUNCALL && e->lit_id > 0) {
+        return e;
+    }
     bool effect_before = th->seen_effect;
     switch (e->kind) {
         case ND_LVAR:
@@ -20122,7 +20128,11 @@ static void stash_scan(Node* e, Node* parent, StashInfo** list,
     stash_scan(e->inc, e, list, false);
     stash_scan(e->body, e, list, false);
     stash_scan(e->args, e, list, false);
-    stash_scan(e->next, e, list, false);
+    // 後続の文の退避は、その文を処理するときに回収する。
+    // 式の内部では引数などの並びも走査する。
+    if (!is_root) {
+        stash_scan(e->next, e, list, false);
+    }
     if (e->drop_frees) {
         stash_scan(e->drop_frees, e, list, false);
     }
