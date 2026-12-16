@@ -2850,6 +2850,31 @@ print(n)
 " "" "4\n"
 # step 85: スライスと文字列メソッド第1弾の出力
 one_io_test "def main() { s = \"hello world\"; print(s[0:5]); print(s[6:]); print(s[-5:]); print(s[3:2].len); a = [10, 20, 30, 40]; print(a[1:3]); print(a[-2:]); print(s.find(\"o\")); print(s.find(\"zz\")); print(\"a,b,,c\".split(\",\")); print(\"-\".join([\"a\", \"b\", \"c\"])); print(\"  -42abc\".to_int()); print(\"x\".starts_with(\"\")); print(\"x\".ends_with(\"y\")); return 0; }" "" "hello\nworld\nworld\n0\n20 30\n30 40\n4\n-1\na b  c\na-b-c\n-42\ntrue\nfalse\n"
+# step 215: 区切り長は実行時に決まり、各要素の内容と空要素の位置も照合する。
+split_case='def check(s: str, sep: str, want: [str]) -> bool {
+    got = s.split(sep);
+    if (got.len != want.len) { return false; }
+    for i in got.len { if (got[i] != want[i]) { return false; } }
+    return true;
+}
+def main() {
+    print(check(",a,,b,", ",", ["", "a", "", "b", ""]));
+    print(check(",", ",", ["", ""]));
+    print(check("", ",", [""]));
+    print(check("abc", ",", ["abc"]));
+    print(check("abc", "", ["abc"]));
+    print(check("", "", [""]));
+    print(check("aaaaa", "aa", ["", "", "a"]));
+    print(check("a::b::", "::", ["a", "b", ""]));
+    print(check("a", "::", ["a"]));
+    print(check("甲界乙界", "界", ["甲", "乙", ""]));
+    nul = str([0]);
+    high = str([255]);
+    print(check(nul + "a" + nul, nul, ["", "a", ""]));
+    print(check(high + "a" + high, high, ["", "a", ""]));
+}'
+one_io_test "$split_case" "" "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"
+one_nasm_test "$split_case"
 # step 87: 32ビットに収まらない整数リテラルの値そのもの
 one_io_test "def main() { print(2147483648); print(9223372036854775807); print(-2147483649); return 0; }" "" "2147483648\n9223372036854775807\n-2147483649\n"
 # step 87: read_int が先行空白（連続・先頭）を読み飛ばす
@@ -4274,9 +4299,12 @@ SPELL
 )"
 one_io_test "$dsu_find_source" "" "6 6 -1\n1 2 3 4 5 6 -7 -1\n6\n2 2 4 4 6 6 -7 -1\n6\n4 2 4 4 6 6 -7 -1\n"
 one_nasm_test "$dsu_find_source"
-one_debug_location_test 'def main() { d = DSU(1); print(d.find(-2)); }' "prelude.sp: 2326行目"
-one_debug_location_test 'def main() { d = DSU(1); d._ps[0] = 1; print(d.find(0)); }' "prelude.sp: 2328行目"
-one_debug_location_test 'def main() { d = DSU(2); d._ps = [1, 2]; print(d.find(0)); }' "prelude.sp: 2326行目"
+# prelude の前方にメソッドが追加されても、親と祖父の読み出し位置を照合する。
+dsu_parent_line=$(awk '$0 == "        while (true) { p = self._ps[v];" { print NR }' ../src/prelude.sp)
+dsu_grandparent_line=$(awk '$0 == "            g = self._ps[p];" { print NR }' ../src/prelude.sp)
+one_debug_location_test 'def main() { d = DSU(1); print(d.find(-2)); }' "prelude.sp: ${dsu_parent_line}行目"
+one_debug_location_test 'def main() { d = DSU(1); d._ps[0] = 1; print(d.find(0)); }' "prelude.sp: ${dsu_grandparent_line}行目"
+one_debug_location_test 'def main() { d = DSU(2); d._ps = [1, 2]; print(d.find(0)); }' "prelude.sp: ${dsu_parent_line}行目"
 
 
 if [ "$BACKEND" = "asm" ]; then
