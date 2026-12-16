@@ -619,6 +619,127 @@ static bool writes_invariant_local(Node* n, void* ctx) {
     return false;
 }
 
+// step 210: 初期化とループの帰納法で剰余の被除数を制限する。
+typedef struct BoundedMod BoundedMod;
+struct BoundedMod {
+    Node* expr;
+    BoundedMod* next;
+};
+static BoundedMod* bounded_mods;
+
+static bool plain_int_expr(Node* n, NodeKind kind) {
+    return n && n->kind == kind && n->type && n->type->kind == TY_INT
+        && !n->gen_clear_off && !n->move_read;
+}
+
+static int plain_int_local(Node* n) {
+    return plain_int_expr(n, ND_LVAR) && !lvar_is_rw_param(n) ? n->offset : 0;
+}
+
+static int plain_int_assignment(Node* n) {
+    if (!n || n->kind != ND_ASSIGN || n->scope_drops || n->drop_frees
+            || n->drop_old || n->gen_old || n->gen_flag_off || n->multi_move
+            || n->gen_clear_off || n->move_read) {
+        return 0;
+    }
+    return plain_int_local(n->left_child);
+}
+
+static bool plain_block(Node* n) {
+    return n && n->kind == ND_BLOCK && !n->scope_drops && !n->drop_frees
+        && !n->gen_clear_off && !n->move_read;
+}
+
+static bool plan_bounded_mod(Node* first, void* ctx) {
+    int a = plain_int_assignment(first);
+    if (!a || !plain_int_expr(first->right_child, ND_NUM)) {
+        return false;
+    }
+    Node* second = first->next;
+    int b = plain_int_assignment(second);
+    if (!b || a == b || !plain_int_expr(second->right_child, ND_NUM)) {
+        return false;
+    }
+
+    // 整数 for の展開形では、定数の回数とカウンタを設定してから
+    // while に入り、各反復の冒頭で反復変数の束縛と加算を行う。
+    Node* loop = second->next;
+    Node* setup = NULL;
+    if (plain_block(loop)) {
+        setup = loop->body;
+        if (!plain_int_assignment(setup) || !plain_int_assignment(setup->next)
+                || !plain_int_expr(setup->right_child, ND_NUM)
+                || !plain_int_expr(setup->next->right_child, ND_NUM)) {
+            return false;
+        }
+        loop = setup->next->next;
+        if (!loop || loop->next || !loop->rl_proof || !loop->rl_counter) {
+            return false;
+        }
+    }
+    if (!loop || loop->kind != ND_WHILE || !plain_block(loop->then)
+            || loop->scope_drops || loop->drop_frees || loop->gen_clear_off) {
+        return false;
+    }
+    Node* body = loop->then;
+    Node* advance = NULL;
+    if (setup) {
+        advance = body->body;
+        if (!plain_block(advance) || !plain_block(advance->next) || advance->next->next) {
+            return false;
+        }
+        body = advance->next;
+    }
+
+    // c = (a + b) % M; a = b; b = c
+    Node* assign = body->body;
+    int c = plain_int_assignment(assign);
+    if (!c || c == a || c == b || plain_int_assignment(assign->next) != a
+            || plain_int_assignment(assign->next->next) != b
+            || assign->next->next->next
+            || plain_int_local(assign->next->right_child) != b
+            || plain_int_local(assign->next->next->right_child) != c) {
+        return false;
+    }
+    Node* mod = assign->right_child;
+    if (!plain_int_expr(mod, ND_BINOP) || mod->op.binop != OP_MOD
+            || !plain_int_expr(mod->right_child, ND_NUM)
+            || !plain_int_expr(mod->left_child, ND_BINOP)
+            || mod->left_child->op.binop != OP_ADD) {
+        return false;
+    }
+    Node* sum = mod->left_child;
+    if (plain_int_local(sum->left_child) != a || plain_int_local(sum->right_child) != b) {
+        return false;
+    }
+    long m = mod->right_child->val;
+    long av = first->right_child->val;
+    long bv = second->right_child->val;
+    // 即値で減算できる法に限る。最大の和 2*(M-1) は signed 64-bit に収まる。
+    if (m <= 0 || !fits_imm32(m) || (m & (m - 1)) == 0
+            || av < 0 || av >= m || bv < 0 || bv >= m) {
+        return false;
+    }
+    int locals[] = { a, b, c };
+    for (size_t i = 0; i < sizeof(locals) / sizeof(*locals); i++) {
+        int offset = locals[i];
+        int slot = layout_frame_slot_index(offset);
+        if (slot <= 0 || slot >= ra_nslots || ra_vars[slot].banned
+                || ra_vars[slot].kind_bad || ra_vars[slot].kind != TY_INT
+                || find_codegen_node(loop->cond, false, writes_invariant_local, &offset)
+                || (setup && (plain_int_assignment(setup) == offset
+                              || plain_int_assignment(setup->next) == offset
+                              || find_codegen_node(advance->body, false,
+                                                   writes_invariant_local, &offset)))) {
+            return false;
+        }
+    }
+    BoundedMod* plan = calloc(1, sizeof(BoundedMod));
+    *plan = (BoundedMod){ mod, bounded_mods };
+    bounded_mods = plan;
+    return false;
+}
+
 static bool invariant_mod_candidate(Node* n, void* ctx) {
     if (n->kind != ND_BINOP || n->op.binop != OP_MOD
             || !n->type || n->type->kind != TY_INT) {
@@ -1040,6 +1161,7 @@ static int analyze_regalloc(Function* fn) {
     cg_nregvars = ncand;
     int frame_end = fn->stack_size + layout_align_frame_bytes(ncand * layout_word_bytes());
     find_codegen_node(fn->body, false, plan_loop_invariant, &frame_end);
+    find_codegen_node(fn->body, false, plan_bounded_mod, NULL);
     free(ra_vars);
     ra_vars = NULL;
     ra_nslots = 0;
@@ -4542,6 +4664,16 @@ static void gen_binop(Node* node, bool flags_only) {
     gen_rax(node->left_child);
     if (divmod && right->kind == ND_NUM && emit_pow2_divmod(node->op.binop, right->val)) {
         return;
+    }
+    if (node->op.binop == OP_MOD) {
+        for (BoundedMod* plan = bounded_mods; plan; plan = plan->next) {
+            if (plan->expr == node) {
+                printf("lea rdx, [rax-%ld]\n", right->val);
+                printf("test rdx, rdx\n");
+                printf("cmovns rax, rdx\n");
+                return;
+            }
+        }
     }
     if (!divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
         // 右辺がリテラルなら即値オペランドにする（評価するものはない）
@@ -8133,6 +8265,11 @@ void codegen(Function* prog) {
         while (loop_invariants) {
             LoopInvariant* plan = loop_invariants;
             loop_invariants = plan->next;
+            free(plan);
+        }
+        while (bounded_mods) {
+            BoundedMod* plan = bounded_mods;
+            bounded_mods = plan->next;
             free(plan);
         }
         if (!tail_dead && prog->drop_vars) {
