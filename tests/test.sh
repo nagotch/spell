@@ -4258,6 +4258,26 @@ if [ "$BACKEND" = "asm" ]; then
     one_nasm_test "$step210_source"
 fi
 
+# step 211: 根と根の子をそのまま返し、長い経路は各探索で半減する。
+dsu_find_source="$(cat <<'SPELL'
+def main() {
+    d = DSU(8);
+    d._ps = [1, 2, 3, 4, 5, 6, -7, -1];
+    print(d.find(6), d.find(5), d.find(-1));
+    print(d._ps);
+    print(d.find(0));
+    print(d._ps);
+    print(d.find(0));
+    print(d._ps);
+}
+SPELL
+)"
+one_io_test "$dsu_find_source" "" "6 6 -1\n1 2 3 4 5 6 -7 -1\n6\n2 2 4 4 6 6 -7 -1\n6\n4 2 4 4 6 6 -7 -1\n"
+one_nasm_test "$dsu_find_source"
+one_debug_location_test 'def main() { d = DSU(1); print(d.find(-2)); }' "prelude.sp: 2326行目"
+one_debug_location_test 'def main() { d = DSU(1); d._ps[0] = 1; print(d.find(0)); }' "prelude.sp: 2328行目"
+one_debug_location_test 'def main() { d = DSU(2); d._ps = [1, 2]; print(d.find(0)); }' "prelude.sp: 2326行目"
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
