@@ -656,6 +656,8 @@ struct Node {
     Class* klass;
     Function* func;
     Token* tok;
+    // ND_VCALL (step 206): 確定した環境不要の呼び出し先。
+    Function* vcall_target;
     // ND_LAMBDA のときだけ使う: このラムダの捕捉一覧
     Capture* captures;
     // ND_FUNCALL のときだけ使う: 組み込みプリミティブならその種類

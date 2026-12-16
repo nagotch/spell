@@ -49,6 +49,18 @@ tests=(
     "def one(v: int) -> int { return v; } def main() { s = 0; i = 0; while (i + one(0) < 5) { s = s + one(i); i = i + 1; } return s; }|10"
     "def plus(a: int, b: int) -> int { return a + b; } def inc(v: int) -> int { return v + 1; } def main() { f = plus; g = inc; return f(g(10), 5); }|16"
     "def add2(a: int, b: int) -> int { return a + b; } def main() { base = 100; f = (v: int) -> int => v + base; return f(add2(1, 2)); }|103"
+    # step 206: 再代入・借用・捕捉で変わりうる呼び出し先は実行時に読む。
+    "def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } def main() { f = inc; x = f(10); if x == 11 { f = twice; } return f(21); }|42"
+    "def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Callback { op: fn(int) -> int; def __init__(self, op: fn(int) -> int) { self.op = op; } } def change(c: Callback) { c.op = twice; } def main() { c = Callback(inc); change(c); return c.op(21); }|42"
+    "def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Callback { op: fn(int) -> int; def __init__(self, op: fn(int) -> int) { self.op = op; } } def main() { c = Callback(inc); c.op = twice; return c.op(21); }|42"
+    "def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Callback { op: fn(int) -> int; def __init__(self, op: fn(int) -> int) { self.op = op; } } def main() { c = Callback(inc); d = c; d.op = twice; return c.op(21); }|42"
+    "def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Swap { op: fn(int) -> int; def __init__(self, a: fn(int) -> int, b: fn(int) -> int) { self.op = a; self.op = b; } } def main() { c = Swap(inc, twice); return c.op(21); }|42"
+    "def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } def change(rw f: fn(int) -> int) { f = twice; } def main() { f = inc; change(f); return f(21); }|42"
+    "def main() { base = 39; def add(x: int) -> int { return x + base; } return add(3); }|42"
+    "def pair(a: int, b: int) -> (int, int) { return (a, b); } def main() { f = pair; (x, y) = f(40, 2); return x + y; }|42"
+    "def rsub(a: int, b: int) -> int { return b - a; } def big_add(x: int) -> int { return x + 5000000000; } def big_sub(x: int) -> int { return 5000000000 - x; } def main() { f = rsub; g = big_add; h = big_sub; return f(3, 10) + (g(35) - 5000000000) + (h(5000000000) ); }|42"
+    "def band(a: int, b: int) -> int { return a & b; } def bxor(a: int, b: int) -> int { return a ^ b; } def main() { fa = band; fx = bxor; return fa(63, 42) + fx(7, 7); }|42"
+    "def ov(x: int) -> int { return x + 1; } def ov(x: int, y: int) -> int { return x + y; } def sum3(a: int, b: int, c: int) -> int { return a + b + c; } def main() { f: fn(int, int) -> int = ov; g = sum3; return f(10, 2) + g(10, 10, 10); }|42"
     # step 61: 引数の評価順（リーフな前の引数は、後の引数の代入より先に読まれる）
     "def two(a: int, b: int) -> int { return a * 100 + b; } def main() { x = 1; r = two(x, x = 7); return r; }|107"
     # step 61: 単純な __init__ の埋め込み（引数の入れ替え・同じフィールドへの再代入）
@@ -4054,6 +4066,57 @@ SPEOF
     fi
     n=$((n+1))
     rm -f index204.sp index204.s
+fi
+
+# step 206: 直接呼び出しと整数式への展開は、結果と生成形の両方を確認する。
+if [ "$BACKEND" = "asm" ]; then
+    cat > vcall206.sp <<'SPELL'
+def subtract(a: int, b: int) -> int { return a - b; }
+def divide(a: int, b: int) -> int { return a / b; }
+class Callback<T> {
+    op: fn(T, T) -> T;
+    def __init__(self, op: fn(T, T) -> T) { self.op = op; }
+}
+def main() {
+    def plus_one(a: int) -> int { return a + 1; }
+    f = divide;
+    g = subtract;
+    box = Callback<int>(subtract);
+    x = 9;
+    print(f(-7, 3), g(x, x = 2), box.op(10, 4), plus_one(2));
+}
+SPELL
+    if ! compile_spell vcall206 vcall206.sp ||
+            [ "$(./vcall206)" != "-3 7 6 3" ] ||
+            ! grep -q 'call spell_f_divide$' vcall206.s ||
+            grep -Eq 'call (r11|spell_f_subtract|spell_f___lambda_[0-9]+)$' vcall206.s; then
+        echo "step 206: direct function values and integer expansion failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f vcall206 vcall206.sp vcall206.s
+
+    cat > vcall206_local.sp <<'SPELL'
+def bor(a: int, b: int) -> int { return a | b; }
+def main() {
+    def abs_val(x: int) -> int {
+        if x < 0 { return -x; }
+        return x;
+    }
+    fo = bor;
+    print(abs_val(-42), abs_val(7), fo(32, 10));
+}
+SPELL
+    if ! compile_spell vcall206_local vcall206_local.sp ||
+            [ "$(./vcall206_local)" != "42 7 42" ] ||
+            ! grep -Eq 'call spell_f___lambda_[0-9]+$' vcall206_local.s ||
+            ! grep -q 'xor r10d, r10d$' vcall206_local.s ||
+            grep -Eq 'call (r11|spell_f_bor)$' vcall206_local.s; then
+        echo "step 206: capture-free local def direct call failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f vcall206_local vcall206_local.sp vcall206_local.s
 fi
 
 echo $(($n-$fail_count)) / $n tests passed.
