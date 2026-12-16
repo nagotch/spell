@@ -4007,6 +4007,7 @@ static void gen_rax_branch(Node* child) {
 
 static void gen_cond_jump(Node* node, bool when_true, const char* target, int label);
 static const char* reusable_return_comparison(Node* cond, Node* ret);
+static bool stmt_ends_path(Node* node, bool include_loop_exits);
 
 // 空ブロックは入ってきた rax をそのまま値として残す。
 static bool branch_keeps_rax(Node* node) {
@@ -4023,15 +4024,18 @@ static bool branch_keeps_rax(Node* node) {
     return branch_keeps_rax(tail);
 }
 
-static void gen_rax_if(Node* node) {
+static void gen_rax_if(Node* node, bool discard) {
     int label = new_label();
+    bool has_false_arm = node->els || !discard;
+    bool needs_merge = has_false_arm && !stmt_ends_path(node->then, true);
+    const char* false_target = has_false_arm ? "else" : "end";
     bool keep_rax = branch_keeps_rax(node->then) || branch_keeps_rax(node->els);
     if (keep_rax) {
         gen_rax(node->cond);
         printf("cmp rax, 0\n");
-        printf("je .Lelse%d\n", label);
+        printf("je .L%s%d\n", false_target, label);
     } else {
-        gen_cond_jump(node->cond, false, "else", label);
+        gen_cond_jump(node->cond, false, false_target, label);
     }
     Node* ret = node->then;
     if (ret->kind == ND_BLOCK && !ret->scope_drops && !ret->drop_frees) {
@@ -4043,14 +4047,20 @@ static void gen_rax_if(Node* node) {
     } else {
         gen_rax_branch(node->then);
     }
-    printf("jmp .Lend%d\n", label);
-    printf(".Lelse%d:\n", label);
-    if (node->els) {
-        gen_rax_branch(node->els);
-    } else {
-        printf("mov rax, 0\n");
+    if (needs_merge) {
+        printf("jmp .Lend%d\n", label);
     }
-    printf(".Lend%d:\n", label);
+    if (has_false_arm) {
+        printf(".Lelse%d:\n", label);
+        if (node->els) {
+            gen_rax_branch(node->els);
+        } else {
+            printf("mov rax, 0\n");
+        }
+    }
+    if (needs_merge || !has_false_arm) {
+        printf(".Lend%d:\n", label);
+    }
 }
 
 static void gen_rax_while(Node* node) {
@@ -4765,7 +4775,7 @@ static void gen_rax(Node* node) {
             }
             break;
         case ND_RETURN: gen_rax_return(node, NULL); break;
-        case ND_IF: gen_rax_if(node); break;
+        case ND_IF: gen_rax_if(node, false); break;
         case ND_WHILE: gen_rax_while(node); break;
         case ND_BLOCK: gen_rax_block(node); break;
         case ND_BINOP: gen_binop(node, false); break;
@@ -4792,6 +4802,10 @@ static void gen_discard(Node* node) {
     if (node->kind == ND_FUNCALL && node->debug_call && !spell_debug_mode) {
         // submit モードの debug()（step 142）: 引数の評価ごと何も
         // 出さない。debug_call の印は submit の型検査だけが付ける
+        return;
+    }
+    if (node->kind == ND_IF) {
+        gen_rax_if(node, true);
         return;
     }
     if (node->kind == ND_BLOCK) {
@@ -7428,22 +7442,19 @@ char* asm_add_indent(char* src) {
 
 // ---- 関数ごとの出力 ----
 
-// 文が「必ず関数から戻る」かどうかの保守的な判定（step 133）。
-// 真と判定した文より後ろへ制御が落ちることは決してないので、本体
-// 末尾にそういう文がある関数は、素抜け前提の暗黙エピローグ（終了時
-// ドロップ・レジスタ復元・mov rsp, rbp / pop rbp / ret）を丸ごと
-// 省ける。判定は確実な形だけに限る:
-//   - return 文
-//   - 本体のどれか1つでも必ず戻るブロック（そこから先へは進まない）
-//   - else があり、両腕とも必ず戻る if
-// ループや式文など、それ以外は全て「落ち得る」として扱う
-static bool stmt_always_returns(Node* node) {
+// 文の直後に素抜ける経路がないかを保守的に判定する。
+// 関数の暗黙エピローグの判定では、ループからの脱出は数えない。
+// ループ文自体は素抜け得るとする。
+static bool stmt_ends_path(Node* node, bool include_loop_exits) {
     if (!node) {
         return false;
     }
     switch (node->kind) {
         case ND_RETURN:
             return true;
+        case ND_BREAK:
+        case ND_CONTINUE:
+            return include_loop_exits;
         case ND_FUNCALL:
             // 組み込みとして解決された exit 呼び出しは戻らない
             // （step 138）。利用者定義の exit は builtin が立たない
@@ -7451,14 +7462,14 @@ static bool stmt_always_returns(Node* node) {
             return node->builtin == BUILTIN_EXIT;
         case ND_BLOCK:
             for (Node* s = node->body; s; s = s->next) {
-                if (stmt_always_returns(s)) {
+                if (stmt_ends_path(s, include_loop_exits)) {
                     return true;
                 }
             }
             return false;
         case ND_IF:
-            return node->els && stmt_always_returns(node->then)
-                && stmt_always_returns(node->els);
+            return node->els && stmt_ends_path(node->then, include_loop_exits)
+                && stmt_ends_path(node->els, include_loop_exits);
         default:
             return false;
     }
@@ -7850,7 +7861,7 @@ void codegen(Function* prog) {
         // 各 return が gen_rax_return で済ませている
         bool tail_dead = false;
         for (Node* s = prog->body; s; s = s->next) {
-            if (stmt_always_returns(s)) {
+            if (stmt_ends_path(s, false)) {
                 tail_dead = true;
                 break;
             }

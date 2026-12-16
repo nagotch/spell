@@ -3878,6 +3878,26 @@ if [ "$BACKEND" = "asm" ]; then
     rm -f intforchk.sp intforchk.s
 fi
 
+# step 205: if の副作用、戻り値と、ループ脱出時のスコープ解放を確認する。
+one_io_test "$(cat test_if_merge.sp)" "" "2 1 2 92133\n9 0\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    if ! "$SPELL" -S -o ifmergechk test_if_merge.sp || ! awk '
+        /^spell_f_trim205:$/ { fn = "trim" }
+        /^spell_f_loop205:$/ { fn = "loop" }
+        /^[.]global / { fn = "" }
+        fn == "trim" && $1 == "call" { calls++ }
+        fn == "trim" && ($1 == "jmp" || ($0 ~ /mov rax, 0$/)) { extra++ }
+        fn == "loop" && $1 == "jmp" { loop_jumps++ }
+        END { exit !(calls == 4 && !extra && loop_jumps == 3) }
+    ' ifmergechk.s; then
+        echo "step 205: if merge assembly test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f ifmergechk.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
