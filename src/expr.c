@@ -114,16 +114,40 @@ static Node* parse_print_args(Node* node) {
 // （a, b = ...）と誤認しないよう suppress_multi を立てる。対象の形は
 // 単独形の `>>` と同じ（識別子・添字・メンバー）で、束縛まで行う
 Node* parse_input_target() {
+    // 裸の名前（括弧で囲んだ名前も含む）は、読み取りや捕捉をせず宣言する。
+    Token* name = token;
+    int parens = 0;
+    while (name->kind == TK_SYMBOL && name->len == 1 && name->str[0] == '(') {
+        name = name->next;
+        parens++;
+    }
+    if (name->kind == TK_IDENT) {
+        Token* after = name->next;
+        while (parens && after->kind == TK_SYMBOL && after->len == 1 && after->str[0] == ')') {
+            after = after->next;
+            parens--;
+        }
+        if (!parens && (after->line > after->prev->line || after->kind != TK_SYMBOL
+                || (after->len == 1 && strchr(",;}", after->str[0])))) {
+            token = after;
+            return declare_input_var(name);
+        }
+    }
+
     bool saved = suppress_multi;
     bool saved_placeholder = suppress_placeholder;
     int saved_suite = suite_lambda_ctx;
     suppress_multi = true;
     suppress_placeholder = true;
     suite_lambda_ctx = SUITE_CTX_NONE;
-    Node* target = bind_target_node(expr());
+    Node* target = expr();
     suppress_multi = saved;
     suppress_placeholder = saved_placeholder;
     suite_lambda_ctx = saved_suite;
+    if (target->tok && (target->kind == ND_LVAR || target->kind == ND_GVAR
+            || target->kind == ND_CAPVAR || target->kind == ND_FUNCREF)) {
+        return declare_input_var(target->tok);
+    }
     return target;
 }
 
@@ -1794,6 +1818,14 @@ static bool token_ends_value(Token* t) {
     return sym_is(t, ")") || sym_is(t, "]") || sym_is(t, "}");
 }
 
+static bool is_assign_op_token(Token* t) {
+    return sym_is(t, ":=") || sym_is(t, "=") || sym_is(t, "+=") || sym_is(t, "-=")
+        || sym_is(t, "*=") || sym_is(t, "**=") || sym_is(t, "/=")
+        || sym_is(t, "//=") || sym_is(t, "%=")
+        || sym_is(t, "&=") || sym_is(t, "|=") || sym_is(t, "^=")
+        || sym_is(t, "<<=") || sym_is(t, ">>=");
+}
+
 static bool placeholder_ahead(int* arity_out) {
     if (suppress_placeholder) {
         return false;
@@ -1840,11 +1872,7 @@ static bool placeholder_ahead(int* arity_out) {
                 break;
             }
             // 代入を含むスロットは外側でラムダ化しない（右辺でする）
-            if (sym_is(t, "=") || sym_is(t, "+=") || sym_is(t, "-=")
-                    || sym_is(t, "*=") || sym_is(t, "**=") || sym_is(t, "/=")
-                    || sym_is(t, "//=") || sym_is(t, "%=")
-                    || sym_is(t, "&=") || sym_is(t, "|=") || sym_is(t, "^=")
-                    || sym_is(t, "<<=") || sym_is(t, ">>=")) {
+            if (is_assign_op_token(t)) {
                 return false;
             }
         }
@@ -1932,14 +1960,6 @@ static bool comma_assign_ahead() {
     return false;
 }
 
-static bool is_assign_op_token(Token* t) {
-    return sym_is(t, "=") || sym_is(t, "+=") || sym_is(t, "-=")
-        || sym_is(t, "*=") || sym_is(t, "**=") || sym_is(t, "/=")
-        || sym_is(t, "//=") || sym_is(t, "%=")
-        || sym_is(t, "&=") || sym_is(t, "|=") || sym_is(t, "^=")
-        || sym_is(t, "<<=") || sym_is(t, ">>=");
-}
-
 // step 171: `=>` 式ラムダの本体を読む。入れ子は右結合（`x => y => x + y`）で、
 // スイート本体の文脈（suite_lambda_ctx）は入れ子の末尾へ引き継ぐ。
 // 代入式を直接本体に置く形（`x => y = x` 等）は括弧を要求して案内する
@@ -1981,6 +2001,30 @@ Node* parse_fat_lambda_body_expr() {
     return node;
 }
 
+static Node* assign();
+
+// 右辺を先に解析し、同名参照を外側の束縛へ解決してから宣言する。
+static Node* parse_declaration(Token* name, bool inferred, int suite) {
+    Node* node = create_node(ND_ASSIGN);
+    node->tok = name;
+    LVar* current = find_block_var(name);
+    if (!inferred) {
+        node->anno = parse_type();
+        expect("=");
+        // 型付きの関数値の自己捕捉は、従来どおり初期化前の捕捉として診断する。
+        if (node->anno->kind == TY_FUNC && !ident_is_bound(name)) {
+            node->left_child = declare_var(name, current);
+        }
+    }
+    suite_lambda_ctx = suite;
+    node->right_child = assign();
+    suite_lambda_ctx = SUITE_CTX_NONE;
+    if (!node->left_child) {
+        node->left_child = declare_var(name, current);
+    }
+    return node;
+}
+
 static Node* assign() {
     int saved_suite = suite_lambda_ctx;
     if (lambda_fat_arrow_ahead()) {
@@ -2008,6 +2052,16 @@ static Node* assign() {
     }
     suite_lambda_ctx = SUITE_CTX_NONE;
     Token* first_token = token;
+    if (first_token->kind == TK_IDENT && first_token->line == first_token->next->line) {
+        token = first_token->next;
+        bool inferred = consume(":=");
+        if (inferred || (suppress_anno ? annotation_ahead() && consume(":") : consume(":"))) {
+            Node* decl = parse_declaration(first_token, inferred, saved_suite);
+            suite_lambda_ctx = saved_suite;
+            return decl;
+        }
+        token = first_token;
+    }
     Node* node = parse_target(false);
     Token* error_token = token;
     // 対象グループ（step 156）の後には `,` か `=` しか続かない。
@@ -2108,26 +2162,14 @@ static Node* assign() {
         suite_lambda_ctx = saved_suite;
         return multi;
     }
-    if (suppress_anno ? annotation_ahead() && consume(":") : consume(":")) {
-        Node* assign_node = create_node(ND_ASSIGN);
-        node = bind_target_node(node);
-        if (node->kind != ND_LVAR && node->kind != ND_GVAR) {
-            suite_lambda_ctx = saved_suite;
-            error_at(token_start(error_token), token_end(error_token), "型注釈は変数にだけ付けられます");
+    bool inferred = consume(":=");
+    if (inferred || (suppress_anno ? annotation_ahead() && consume(":") : consume(":"))) {
+        if (!node->tok || (node->kind != ND_LVAR && node->kind != ND_GVAR
+                && node->kind != ND_CAPVAR && node->kind != ND_FUNCREF)) {
+            error_at(token_start(error_token), token_end(error_token),
+                     inferred ? "`:=`の左辺には変数名が必要です" : "型注釈は変数にだけ付けられます");
         }
-        assign_node->anno = parse_type();
-        expect("=");
-        assign_node->tok = node->tok;
-        assign_node->left_child = node;
-        suite_lambda_ctx = saved_suite;
-        assign_node->right_child = assign();
-        suite_lambda_ctx = SUITE_CTX_NONE;
-        // 注釈つきの束縛は宣言: 対象が外側のブロックの変数なら、
-        // 現在のブロックに新しい変数を作って差し替える（step 102）。
-        // 右辺の解析が終わってから行うので、右辺の同名参照は
-        // 外側の変数を指したままになる
-        declare_shadow(node);
-        node = assign_node;
+        node = parse_declaration(node->tok, inferred, saved_suite);
     } else if (consume("=")) {
         Node* assign_node = create_node(ND_ASSIGN);
         assign_node->tok = node->tok;

@@ -34,6 +34,8 @@ tests=(
     "def main() { print(42); }|0"
     "def main() { putchar(65); }|0"
     "def main() -> int { return 3; }|3"
+    # step 193: 宣言の右辺は通常の代入と同じくプレースホルダラムダを読める。
+    "def main() { f := _ * 2; return f(21); }|42"
     # step 60: rax 経路の評価順・位置合わせの回帰テスト
     "g = 0; def f() -> int { g = 100; return 1; } def main() { g = 10; r = g + f(); return r; }|11"
     "def main() { x = 5; y = (x = 9) - x; return y; }|0"
@@ -804,6 +806,20 @@ def main():
     "def main() { print(1 << ~0); return 0; }|シフト量に負の定数は指定できません"
     "def main() { x = 8; x <<= -1; print(x); return 0; }|シフト量に負の定数は指定できません"
     "def main() { x = 8; x >>= ~2; print(x); return 0; }|シフト量に負の定数は指定できません"
+    # step 193: トップレベルのブロック境界と入力の移行診断
+    "if true { x = 1; } print(x);|そのブロックの外からは見えません"
+    "while false { x = 1; } print(x);|そのブロックの外からは見えません"
+    "for i in 2 { x = i; } print(x);|そのブロックの外からは見えません"
+    "{ x := 1; } print(x);|そのブロックの外からは見えません"
+    "{ >> x; } print(x);|そのブロックの外からは見えません"
+    "{ >>> words[2]; } print(words);|そのブロックの外からは見えません"
+    "{ x = 1; } def main() { return x; }|は定義されていません"
+    "x = 0; if true { >> x; }|外側の変数と同名です"
+    "s = \"outer\"; { >>> s; }|外側の変数と同名です"
+    "def input(x: int) { { >> x-; } }|外側の変数と同名です"
+    "def input() { x = 0; f = fn() { >> x; }; }|外側の変数と同名です"
+    "def input() { >> x; } x = 0;|外側の変数と同名です"
+    "a = [1]; a[0] := 2;|左辺には変数名が必要です"
     # step 170: 関数内再帰クロージャ・初期化前捕捉・メソッド値・
     # 戻り経路。いずれも従来は segfault か未定義の戻り値だった
     "def outer() -> int { f = fn(n: int) -> int { if (n <= 1) { return 1; } return n * f(n - 1); }; return f(5); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
@@ -1519,12 +1535,12 @@ one_debug_flag_test
 # step 143: トップレベルのループ変数もループのスコープにする
 # （関数内と同じ step 102 の意味論）。同名を違う要素型で再利用
 # でき、入れ子では覆い隠しされ、同名グローバルはループ後に
-# 元の値で見える。本体の中で作られる別名の変数は従来どおり
-# グローバルになる
+# 元の値で見える。step 193 以降、本体と外側で共有する変数は
+# ループの前で束縛する。
 one_io_test $'n = 3\na = ["x", "y"]\ni@n:\n    print(i)\ni@a:\n    print(i)\n' "" "0\n1\n2\nx\ny\n"
 one_io_test $'a = [1, 2]\nb = ["a", "b", "c"]\ni@a:\n    i@b:\n        print(i)\n    print(i)\n' "" "a\nb\nc\n1\na\nb\nc\n2\n"
 one_io_test $'i = 99\na = [1, 2]\ni@a:\n    print(i)\nprint(i)\n' "" "1\n2\n99\n"
-one_io_test $'a = [1, 2]\ni@a:\n    x = 5\nprint(x)\n' "" "5\n"
+one_io_test $'a = [1, 2]\nx = 0\ni@a:\n    x = 5\nprint(x)\n' "" "5\n"
 one_io_test $'ps = [{1, 2}, {3, 4}]\np@ps:\n    print(p.x)\nq = ["a"]\np@q:\n    print(p)\n' "" "1\n3\na\n"
 one_io_test $'g = [[1, 2], [3, 4]]\ns = 0\nk@100:\n    row@g:\n        s = s + row[0]\nprint(s)\nprint(g[1][1])\n' "" "400\n4\n"
 
@@ -1546,6 +1562,16 @@ one_toplevel_loop_error_test() {
 
 one_toplevel_loop_error_test $'a = [1, 2]\ni@a:\n    print(i)\nprint(i)\n'
 one_toplevel_loop_error_test $'a = [1, 2]\ni@a:\n    print(i)\nelse:\n    print(i)\n'
+
+# step 193: 大域の更新、型推論と型注釈による遮蔽、入力と再入力。
+one_io_test $'x := 40\nif true:\n    x = x + 2\n    x := x + 1\n    print(x)\n    { x: str = "local"; print(x); }\n    print(x)\nprint(x)\n' "" "43\nlocal\n43\n42\n"
+one_io_test $'x = 9\n{\n    x := 0\n    >> x\n    print(x)\n    >> x\n    >>> s\n    print(x, s)\n    >>> s\n    print(s)\n}\nprint(x)\n' "1\n2\nhello\nworld\n" "1\n2 hello\nworld\n9\n"
+one_io_test $'x = 9\n{\n    x: int = 0\n    >> x-\n    print(x)\n}\n{ x = in; }\nprint(x)\n' "42\n7\n" "41\n7\n"
+one_io_test $'>> x\n>> x\nprint(x)\n{ >> a[2]; print(a); }\n{ >>> a[2]; print(a); }\n' "1\n2\n3 4\nhello world\n" "2\n3 4\nhello world\n"
+one_io_test $'def from_later() -> int { { later := later + 1; return later; } }\nlater = 41\nprint(from_later(), later)\n' "" "42 41\n"
+one_io_test $'def from_later() -> int { print(later); later: int = later + 1; return later; }\nlater = 41\nprint(from_later(), later)\n' "" "41\n42 41\n"
+one_io_test $'def zero() -> int { return 0; }\nf = zero\ndef main() { print(f()); }\n{ a := [42]; f = () => a[0]; a[0] = 99; }\n' "" "42\n"
+one_io_test $'for i in 0..6 {\n    a := [i, 10];\n    for j in 0..2 {\n        b := [j, 20];\n        if i < 2 { continue 2; }\n        if i == 4 { break 2; }\n        print(a[0], b[0]);\n    }\n}\n{\n    c := [42];\n    print(c);\n    return 0;\n}\n' "" "2 0\n2 1\n3 0\n3 1\n42\n"
 
 # step 155: TESTCASE / @@ セクション。マーカー以降のトップレベル文が
 # ケース本体（合成関数 __spell_testcase）になり、マーカー位置で
@@ -2934,8 +2960,8 @@ one_io_test "def main() { x = 42; s = \"ab\"; print(f\"v={x}!\"); print(f\"{x + 
 
 # step 162: 小型スカラタプルのインライン化。配列要素・ローカル・
 # 一時領域はワード列で持ち、関数境界・フィールド・グローバル・
-# 捕捉・入れ子では箱詰めへ落とす。未初期化ローカルは (0, 0)。
-one_io_test "def uninit() -> (int, int) { t: (int, int) = t; return t; } def main() { print(uninit()); return 0; }" "" "(0, 0)\n"
+# 捕捉・入れ子では箱詰めへ落とす。既存の未初期化スロットは (0, 0)。
+one_io_test "def uninit() -> (int, int) { t = t; t: (int, int) = t; return t; } def main() { print(uninit()); return 0; }" "" "(0, 0)\n"
 one_io_test "def main() { a: [(int, int)] = [(2, 1), (1, 5), (3, 0)]; a.sort(); print(a[0]); print(a[1]); print(a[2]); v = a[1]; a[1] = (9, 9); print(v); print(a[1]); b = a; b[0] = (7, 7); print(a[0]); print(b[0]); return 0; }" "" "(1, 5)\n(2, 1)\n(3, 0)\n(2, 1)\n(9, 9)\n(1, 5)\n(7, 7)\n"
 one_io_test "def main() { a: [(int, int)] = [(0, 0); 3]; a[2] = (4, 6); print(a[0]); print(a[2]); h = Heap<(int, int)>(); h.push((5, 1)); h.push((3, 2)); h.push((4, 3)); x, y = h.pop(); print(x); print(y); print(h.pop()); return 0; }" "" "(0, 0)\n(4, 6)\n3\n2\n(4, 3)\n"
 one_io_test "def main() { a: [(int, int)] = [(1, 2), (3, 4)]; for e in a { print(e); } for p, q in a { print(p + q); } for i, e in a.enum { print(i); print(e); e = (7, 7); } print(a[0]); print(min((2, 1), (1, 9))); print(max((2, 1), (1, 9))); return 0; }" "" "(1, 2)\n(3, 4)\n3\n7\n0\n(1, 2)\n1\n(3, 4)\n(7, 7)\n(1, 9)\n(2, 1)\n"
@@ -3234,6 +3260,7 @@ def local_field(p: (int, int)) -> (int, int) {
     return tree.e;
 }
 seg = SegTree([(2, 1), (3, 4)], (1, 0), compose)
+f = (0, 0)
 for i in 10 {
     seg.set(0, (i, i + 1));
     f = seg.prod(0, 2);

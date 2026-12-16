@@ -140,61 +140,6 @@ static Capture* resolve_capture(Token* tok) {
 static LVar* find_lvar(Token* tok);
 static LVar* find_gvar(Token* tok);
 
-// ---- トップレベルのループ変数（step 143） ----
-// トップレベルでは名前解決が locals を見ない（本文の中で初めて
-// 作られる変数はグローバルになる、という従来の意味論を保つため）。
-// そのためループ変数の束縛は専用の積み重ねで持ち、本体の解析中
-// だけ create_ident_node がグローバルより先に見る。積み重ねは
-// 入れ子の内側が先頭に来るので、同名の外側ループ変数や同名
-// グローバルを自然に覆い隠す。本体を読み終えたら取り除き、
-// 名前は元どおりグローバル解決へ戻る（無ければ未定義エラー）
-typedef struct TopLoopVar TopLoopVar;
-struct TopLoopVar {
-    const char* name;
-    int len;
-    int offset;
-    TopLoopVar* next;
-};
-static TopLoopVar* top_loop_vars = NULL;
-
-static TopLoopVar* find_top_loop_var(Token* tok) {
-    for (TopLoopVar* v = top_loop_vars; v; v = v->next) {
-        if (v->len == tok->len && !memcmp(v->name, tok->str, tok->len)) {
-            return v;
-        }
-    }
-    return NULL;
-}
-
-static TopLoopVar* push_top_loop_var(Token* tok, int offset) {
-    TopLoopVar* v = calloc(1, sizeof(TopLoopVar));
-    v->name = tok->str;
-    v->len = tok->len;
-    v->offset = offset;
-    v->next = top_loop_vars;
-    top_loop_vars = v;
-    return v;
-}
-
-static void pop_top_loop_var(TopLoopVar* v) {
-    // make_for_iter の push / pop は必ず入れ子状に対応するが、
-    // 念のため同一性で外す（先頭とは限らない場合にも壊れない）
-    TopLoopVar** pp = &top_loop_vars;
-    while (*pp && *pp != v) {
-        pp = &(*pp)->next;
-    }
-    if (*pp == v) {
-        *pp = v->next;
-        // AST ノードは offset を値コピーし（create_ident_node）、
-        // name はトークンのソース文字列を指すので、外したノード
-        // 自体への参照はどこにも残らない。ここで解放してよい。
-        // ただし program() のエラー回復で積み重ねの先頭ポインタが
-        // 巻き戻される経路では、失敗した項目が積んだノードが pop を
-        // 経ずに放棄される（エラー経路のみの小さなリークとして許容）
-        free(v);
-    }
-}
-
 // 名前が現在のスコープで束縛済みか（ローカル・捕捉可能な外側の変数・
 // グローバル・関数名のいずれかに解決されるか）。`x -> 式` の振り分けに
 // 使う（step 66）: 束縛済みなら矢印演算子、未束縛ならラムダの引数名。
@@ -212,18 +157,8 @@ bool ident_is_bound(Token* tok) {
 // より優先される: 変数（ローカル・捕捉可能な外側の変数・グローバル）に
 // 解決されれば値経由の呼び出しにする
 bool ident_is_value_call(Token* tok) {
-    if (!is_top_level) {
-        if (find_lvar(tok)) {
-            return true;
-        }
-        if (lambda_stack) {
-            CaptureHit hit;
-            if (find_outer(tok, &hit)) {
-                return true;
-            }
-        }
-    }
-    if (find_top_loop_var(tok)) {
+    CaptureHit hit;
+    if (find_lvar(tok) || find_outer(tok, &hit)) {
         return true;
     }
     return find_gvar(tok) != NULL;
@@ -347,12 +282,8 @@ static void scope_reset() {
     }
 }
 
-// ブロックの解析に入る。トップレベル（グローバルが対象）では
-// スコープを作らない
+// ブロックの解析に入る（ファイル直下の文も含む）
 static void scope_begin() {
-    if (is_top_level) {
-        return;
-    }
     ScopeMark* m = calloc(1, sizeof(ScopeMark));
     m->head = locals;
     m->next = scope_marks;
@@ -362,7 +293,7 @@ static void scope_begin() {
 // ブロックの解析を終え、そのブロックで登録された名前付き変数を
 // 集めて返す。locals はブロックへ入る前の先頭へ戻る
 static ScopeVar* scope_end_collect() {
-    if (is_top_level || !scope_marks) {
+    if (!scope_marks) {
         return NULL;
     }
     ScopeMark* m = scope_marks;
@@ -439,115 +370,93 @@ void register_array(int array_len) {
     note_top_used(locals->offset, array_len + 1);
 }
 
-// 型注釈つきの束縛（宣言）の対象を仕上げる。対象が外側のブロックの
-// 変数を指している場合は、現在のブロックに新しい変数を作って
-// 対象をそちらへ差し替える（外側の同名を覆う）。現在のブロックの
-// 変数やグローバルが対象なら何もしない。右辺はこの差し替えより前に
-// 解析済みであること（右辺の同名参照は外側の変数を指す）
-void declare_shadow(Node* target) {
-    if (!target || target->kind != ND_LVAR || !target->tok) {
-        return;
-    }
-    LVar* found = find_lvar(target->tok);
-    if (!found) {
-        return;
-    }
-    // 現在のブロックの範囲（先頭から直近の印まで）にあれば同じ変数
-    LVar* mark = scope_marks ? scope_marks->head : NULL;
-    for (LVar* v = locals; v && v != mark; v = v->next) {
-        if (v == found) {
-            return;
-        }
-    }
-    LVar* fresh = register_lvar(target->tok);
-    target->offset = fresh->offset;
+static bool at_file_scope(void) {
+    return is_top_level && !scope_marks;
 }
 
-Node* create_ident_node(Token* tok) {
-    if (!is_top_level) {
-        LVar* lvar = find_lvar(tok);
-        if (lvar) {
-            Node* node = create_node(ND_LVAR);
-            node->name = tok->str;
-            node->len = tok->len;
-            node->offset = lvar->offset;
-            node->tok = tok;
-            return node;
-        }
-        if (lambda_stack) {
-            Capture* cap = resolve_capture(tok);
-            if (cap) {
-                Node* node = create_node(ND_CAPVAR);
-                node->name = tok->str;
-                node->len = tok->len;
-                node->offset = cap->env_offset;
-                node->tok = tok;
-                return node;
-            }
-        }
-    }
-    if (is_top_level) {
-        // トップレベルのループ変数（step 143）: 本体の解析中は
-        // 同名グローバルより優先してループ変数のスロットを指す
-        TopLoopVar* lv = find_top_loop_var(tok);
-        if (lv) {
-            Node* node = create_node(ND_LVAR);
-            node->name = tok->str;
-            node->len = tok->len;
-            node->offset = lv->offset;
-            node->tok = tok;
-            return node;
-        }
-    }
-    LVar* gvar = find_gvar(tok);
-    if (!gvar) {
-        if (is_func_name(tok->str, tok->len)) {
-            Node* node = create_node(ND_FUNCREF);
-            node->name = tok->str;
-            node->len = tok->len;
-            node->tok = tok;
-            return node;
-        }
-        if (!is_top_level) {
-            register_lvar(tok);
-            Node* node = create_node(ND_LVAR);
-            node->name = tok->str;
-            node->len = tok->len;
-            node->offset = locals->offset;
-            node->tok = tok;
-            return node;
-        }
-        register_gvar(tok);
-    }
-    Node* node = create_node(ND_GVAR);
+static Node* var_node(NodeKind kind, Token* tok, int offset) {
+    Node* node = create_node(kind);
     node->name = tok->str;
     node->len = tok->len;
+    node->offset = offset;
     node->tok = tok;
     return node;
 }
 
-// 代入先として使われた関数参照ノードを、新しい変数への束縛に作り替える。
-// 関数名と同じ名前への代入は、関数ではなく変数の初回束縛として扱う
-// （読み取りでは関数値のまま）。それ以外のノードはそのまま返す
+static Node* fresh_var_node(Token* tok) {
+    return var_node(ND_LVAR, tok, register_lvar(tok)->offset);
+}
+
+LVar* find_block_var(Token* tok) {
+    LVar* mark = scope_marks ? scope_marks->head : NULL;
+    for (LVar* v = locals; v && v != mark; v = v->next) {
+        if (v->len == tok->len && !memcmp(v->name, tok->str, tok->len)) {
+            return v->implicit_read ? NULL : v;
+        }
+    }
+    return NULL;
+}
+
+Node* declare_var(Token* tok, LVar* current) {
+    if (at_file_scope()) {
+        if (!find_gvar(tok)) {
+            register_gvar(tok);
+        }
+        return var_node(ND_GVAR, tok, 0);
+    }
+    return current ? var_node(ND_LVAR, tok, current->offset) : fresh_var_node(tok);
+}
+
+Node* declare_input_var(Token* tok) {
+    LVar* current = find_block_var(tok);
+    if (!at_file_scope() && !current) {
+        LVar* outer = find_lvar(tok);
+        CaptureHit hit;
+        if ((outer && !outer->implicit_read) || find_outer(tok, &hit)) {
+            error_input_shadow(tok);
+        }
+    }
+    Node* target = declare_var(tok, current);
+    // 後方にあるグローバルも含め、型検査の定義収集後に照合する。
+    target->input_decl = target->kind == ND_LVAR && !current;
+    return target;
+}
+
+Node* create_ident_node(Token* tok) {
+    LVar* lvar = find_lvar(tok);
+    if (lvar) {
+        return var_node(ND_LVAR, tok, lvar->offset);
+    }
+    Capture* cap = resolve_capture(tok);
+    if (cap) {
+        return var_node(ND_CAPVAR, tok, cap->env_offset);
+    }
+    if (!find_gvar(tok)) {
+        if (is_func_name(tok->str, tok->len)) {
+            return var_node(ND_FUNCREF, tok, 0);
+        }
+        if (!at_file_scope()) {
+            Node* node = fresh_var_node(tok);
+            locals->implicit_read = true;
+            return node;
+        }
+        register_gvar(tok);
+    }
+    return var_node(ND_GVAR, tok, 0);
+}
+
+// 関数名と同じ名前への代入は変数の初回束縛として扱う。
 Node* bind_target_node(Node* node) {
-    if (node->kind != ND_FUNCREF || !node->tok) {
-        return node;
+    if (node->kind == ND_FUNCREF && node->tok) {
+        return declare_var(node->tok, NULL);
     }
-    if (is_top_level) {
-        register_gvar(node->tok);
-        Node* g = create_node(ND_GVAR);
-        g->name = node->name;
-        g->len = node->len;
-        g->tok = node->tok;
-        return g;
+    if (node->kind == ND_LVAR && node->tok) {
+        LVar* var = find_lvar(node->tok);
+        if (var && var->offset == node->offset) {
+            var->implicit_read = false;
+        }
     }
-    register_lvar(node->tok);
-    Node* v = create_node(ND_LVAR);
-    v->name = node->name;
-    v->len = node->len;
-    v->tok = node->tok;
-    v->offset = locals->offset;
-    return v;
+    return node;
 }
 
 // 文字列リテラルの共有レジストリ（step 104）: 同じバイト列の
@@ -870,7 +779,7 @@ static int append_count_input(Node** cur, Token* start, int mode, Token* name_pr
         make_lvar_ref(tmp_offsets[0], name));
     mul->tok = name;
     Node* s2 = create_node(ND_ASSIGN);
-    s2->left_child = bind_target_node(create_ident_node(name));
+    s2->left_child = declare_input_var(name);
     s2->right_child = mul;
     s2->tok = name;
     (*cur)->next = s2;
@@ -996,7 +905,7 @@ static int append_scalar_input_minus(Node** cur, Token* start) {
     input->val = 0;
     input->tok = start;
     Node* node = create_node(ND_ASSIGN);
-    node->left_child = bind_target_node(create_ident_node(name));
+    node->left_child = declare_input_var(name);
     node->right_child = input;
     node->tok = name;
     node->input_minus = true;
@@ -1112,7 +1021,7 @@ static Node* stmt() {
     while (consume(";")) {
         skipped_semi = true;
     }
-    if (skipped_semi && !is_top_level
+    if (skipped_semi && !at_file_scope()
             && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '}') {
         Node* node = create_node(ND_BLOCK);
         node->tok = start;
@@ -1459,7 +1368,16 @@ static Node* stmt_branch(Token* hdr) {
         return node;
     }
     node = stmt();
-    node->scope_vars = scope_end_collect();
+    ScopeVar* vars = scope_end_collect();
+    if (vars && node->scope_vars) {
+        Node* block = create_node(ND_BLOCK);
+        block->tok = hdr;
+        block->body = node;
+        node = block;
+    }
+    if (vars) {
+        node->scope_vars = vars;
+    }
     return node;
 }
 
@@ -1718,6 +1636,9 @@ static Node* suite_body(Token* hdr) {
         // （parse_stmt_list のリカバリと同じ方針）
         jmp_buf jb;
         LVar* saved_locals = locals;
+        ScopeMark* saved_marks = scope_marks;
+        int saved_hw = locals_hw;
+        bool saved_top = is_top_level;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
@@ -1732,6 +1653,9 @@ static Node* suite_body(Token* hdr) {
         } else {
             error_capture_set_recover(saved_recover);
             locals = saved_locals;
+            scope_marks = saved_marks;
+            locals_hw = saved_hw;
+            is_top_level = saved_top;
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
@@ -1772,6 +1696,9 @@ static Node* parse_stmt_list() {
         // 境界まで読み飛ばし、次の文から再開する（診断は記録済み）
         jmp_buf jb;
         LVar* saved_locals = locals;
+        ScopeMark* saved_marks = scope_marks;
+        int saved_hw = locals_hw;
+        bool saved_top = is_top_level;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
@@ -1786,6 +1713,9 @@ static Node* parse_stmt_list() {
         } else {
             error_capture_set_recover(saved_recover);
             locals = saved_locals;
+            scope_marks = saved_marks;
+            locals_hw = saved_hw;
+            is_top_level = saved_top;
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
@@ -1901,19 +1831,6 @@ static Node* stmt_while(Token* kw) {
     node->cond = cond_expr();
     reject_cond_question();
     node->then = stmt_branch(kw);
-    return node;
-}
-
-// ループ変数用の新しいローカル変数ノード。外側に同名の変数が
-// あっても必ず新しい変数を作る（ループ変数はループのスコープの
-// もの、step 102）
-static Node* fresh_var_node(Token* tok) {
-    LVar* lvar = register_lvar(tok);
-    Node* node = create_node(ND_LVAR);
-    node->name = tok->str;
-    node->len = tok->len;
-    node->offset = lvar->offset;
-    node->tok = tok;
     return node;
 }
 
@@ -2141,8 +2058,6 @@ static Node* make_for_unpack(Node* targets, Node* init, Token* kw) {
     int nleaves = 0;
     int leaves_cap = 0;
     collect_loop_target_leaves(targets, &leaves, &nleaves, &leaves_cap);
-    TopLoopVar** pushed = calloc(nleaves > 0 ? nleaves : 1, sizeof(TopLoopVar*));
-    int npushed = 0;
     for (int i = 0; i < nleaves; i++) {
         Node* leaf = leaves[i];
         if (leaf->len == 1 && leaf->name[0] == '_') {
@@ -2156,9 +2071,6 @@ static Node* make_for_unpack(Node* targets, Node* init, Token* kw) {
         sv->offset = leaf->offset;
         sv->next = scope_vars;
         scope_vars = sv;
-        if (is_top_level) {
-            pushed[npushed++] = push_top_loop_var(leaf->tok, leaf->offset);
-        }
     }
     free(leaves);
     Node* unpack = make_loop_unpack_stmt(targets, hidden_off, kw);
@@ -2172,10 +2084,6 @@ static Node* make_for_unpack(Node* targets, Node* init, Token* kw) {
     unpack->next = body;
     wrap->body = unpack;
     node->then = wrap;
-    for (int i = 0; i < npushed; i++) {
-        pop_top_loop_var(pushed[i]);
-    }
-    free(pushed);
     node->scope_vars = scope_vars;
     locals = saved_head;
     Token* else_tok = token;
@@ -2194,11 +2102,6 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     node->init = init;
     // 反復スロットとループ変数はループのスコープに属する。本体の
     // 解析が終わったら名前解決から外す（オフセットは残る）。
-    // トップレベルでも同じ意味論にする（step 143。以前はグローバル
-    // 変数をループ変数にしていたため、同名を違う要素型で再利用
-    // できなかった）。名前解決の経路だけが違い、トップレベルでは
-    // 束縛を top_loop_vars へ積んで本体の解析中だけそちらを先に
-    // 解決させる（本体の他の名前は従来どおりグローバルになる）
     LVar* saved_head = locals;
     register_any();
     node->offset = locals->offset;
@@ -2212,14 +2115,7 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     node->place_offset = locals->offset;
     register_any();
     node->left_child = fresh_var_node(var);
-    TopLoopVar* pushed = NULL;
-    if (is_top_level) {
-        pushed = push_top_loop_var(var, node->left_child->offset);
-    }
     node->then = stmt_branch(kw);
-    if (pushed) {
-        pop_top_loop_var(pushed);
-    }
     // ループ変数を ND_FOR の scope_vars へ付ける（ブロック終了時の
     // ドロップの候補にするため）。else 節の解析より前に名前解決から
     // 外すため、復元は else の前に行う（関数内と同じ）
@@ -2260,9 +2156,7 @@ static Node* make_for_count(Node* count, Token* kw) {
     var->offset = locals->offset;
     node->left_child = var;
     node->then = stmt_branch(kw);
-    if (!is_top_level) {
-        locals = saved_head;
-    }
+    locals = saved_head;
     Token* else_tok = token;
     // suite の中では、行頭の else がこの for の段より浅ければ外側の
     // 文のものなので付けない（else_attaches_here）
@@ -2499,25 +2393,7 @@ struct LambdaFrame {
 
 static void lambda_frame_begin(LambdaFrame* frame) {
     LambdaParse* lp = calloc(1, sizeof(LambdaParse));
-    if (is_top_level) {
-        // トップレベルでは名前付き変数は globals にあるため、直前の
-        // def / prelude の locals を捕捉対象にしない。トップレベルの
-        // ループ変数（top_loop_vars）だけを捕捉対象として写す。
-        // top_loop_vars は内側が先頭なので、末尾連結で順序を保つ
-        LVar* head = NULL;
-        LVar** tail = &head;
-        for (TopLoopVar* tv = top_loop_vars; tv; tv = tv->next) {
-            LVar* lv = calloc(1, sizeof(LVar));
-            lv->name = (char*)tv->name;
-            lv->len = tv->len;
-            lv->offset = tv->offset;
-            *tail = lv;
-            tail = &lv->next;
-        }
-        lp->outer_locals = head;
-    } else {
-        lp->outer_locals = locals;
-    }
+    lp->outer_locals = locals;
     lp->outer = lambda_stack;
     lambda_stack = lp;
     frame->lp = lp;
@@ -3302,12 +3178,8 @@ static void append_testcase_driver(Node** stmt_cur, Token* mtok) {
     *stmt_cur = loop;
 }
 
-// TESTCASE 本体の解析中に現れた def / class を読む。定義そのものは
-// 従来どおりトップレベルの定義として扱う（ケースごとに定義される
-// わけではない）が、function() はパーサのローカル変数まわりを
-// 丸ごと初期化するため、本体側の状態を退避してから呼ぶ
-// （parse_lambda の退避と同じ作法）
-static void parse_toplevel_def_in_tc(Function** cur, bool is_class) {
+// def / class の解析中は、合成関数のローカル名とフレームを退避する。
+static void parse_toplevel_def(Function** cur, bool is_class) {
     LVar* saved_locals = locals;
     int saved_hw = locals_hw;
     ScopeMark* saved_marks = scope_marks;
@@ -3369,11 +3241,7 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
         return;
     }
     if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
-        if (tc_active) {
-            parse_toplevel_def_in_tc(cur, true);
-        } else {
-            class_decl(cur);
-        }
+        parse_toplevel_def(cur, true);
     } else if (memo_def_ahead()
             || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)
             || consume(":")) {
@@ -3384,12 +3252,7 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
             token = token->next;
             consume(":");
         }
-        if (tc_active) {
-            parse_toplevel_def_in_tc(cur, false);
-        } else {
-            (*cur)->next = function(NULL);
-            *cur = (*cur)->next;
-        }
+        parse_toplevel_def(cur, false);
         if (is_memo) {
             (*cur)->memo = true;
         }
@@ -3408,6 +3271,8 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
 }
 
 Function* program() {
+    locals = NULL;
+    scope_reset();
     top_max_offset = 0;
     // step 155: TESTCASE セクションの状態はプログラムごとに初期化
     tc_active = false;
@@ -3521,7 +3386,6 @@ Function* program() {
         LVar* saved_locals = locals;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
-        TopLoopVar* saved_tlv = top_loop_vars;
         int saved_depth = expr_depth;
         bool saved_anno = suppress_anno;
         int saved_suite = suite_lambda_ctx;
@@ -3540,7 +3404,6 @@ Function* program() {
             locals = saved_locals;
             globals = saved_globals;
             lambda_stack = saved_lambda;
-            top_loop_vars = saved_tlv;
             expr_depth = saved_depth;
             suppress_anno = saved_anno;
             suite_lambda_ctx = saved_suite;

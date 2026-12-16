@@ -429,18 +429,22 @@ put a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b</pre>
   <tr><td>12</td><td><code>&amp;&amp;</code></td></tr>
   <tr><td>13</td><td><code>||</code></td></tr>
   <tr><td>14</td><td>範囲: <code>..</code> <code>..=</code></td></tr>
-  <tr><td>15</td><td>代入・複合代入・複数代入・矢印・型注釈つき代入（右結合）</td></tr>
+  <tr><td>15</td><td>代入・複合代入・複数代入・矢印・宣言（<code>:=</code> / 型注釈付き、右結合）</td></tr>
 </table>
 
 <h2 id="s03"><span class="no">03</span>変数・代入・スコープ</h2>
 <p>
   変数は代入で生まれます。型は代入した値から推論され、<code>x: int = 5</code> のように注釈で縛ることもできます。
   一度決まった型と違う型の値を代入するとエラーになります。
-  スコープはブロック単位です。<code>if</code> / <code>while</code> / <code>for</code> の本体や素のブロックの中で初めて束縛した変数は、そのブロックの中でだけ見えます。
-  名前は外側のスコープへ辿って解決され、どのスコープにも無ければ現在のブロックに新しい変数が作られます。型注釈つきの束縛は宣言として、現在のブロックに新しい変数を作ります（外側の同名を覆います）。
-  ループ変数はループのスコープに属し、本体でのみ見えます。ブロックを抜けた変数を読むとコンパイルエラーになります。
-  トップレベルでの代入はグローバル変数を作り、関数の中から読み書きできます。
-  関数の中の代入は、同名のグローバルがあればそのグローバルへ、なければ新しいローカル変数へ行われます。
+  ファイル直下で束縛した変数はグローバルで、関数からも読み書きできます。
+  関数の内外を問わず、<code>if</code> / <code>while</code> / <code>for</code> の本体や素のブロックで初めて束縛した変数は、そのブロックの中でだけ見えます。
+  ループ変数もループ本体でだけ見えます。
+</p>
+<p>
+  <code>x = 値</code> は、外側も含めて最も近い既存の変数を更新し、名前が見つからなければ現在のスコープに束縛します。
+  <code>x := 値</code> は型推論付きの宣言で、<code>x: 型 = 値</code> は型注釈付きの宣言です。
+  どちらも現在のスコープに束縛し、外側の同名変数を隠します。右辺では宣言前の束縛が見えます。
+  ブロック内外で同じ変数を使うコードを移行するときは、ブロックの手前で変数を初期化します。
 </p>
 <p>
   代入は式であり、値は代入した値です。複数代入 <code>a, b = 値1, 値2</code> は、値を全部評価してから代入するので、交換がそのまま書けます。
@@ -490,6 +494,26 @@ put a2, b2, c2</pre>
 5 hi 1 2
 4 5 6
 1 2 3</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>ブロック内の代入と宣言</figcaption>
+<pre>x := 40
+if true:
+    x = x + 2
+    x := x + 1
+    print(x)
+    { x: str = "local"; print(x); }
+    print(x)
+print(x)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>43
+local
+43
+42</pre>
 </figure>
 
 <h2 id="s04"><span class="no">04</span>文とブロック</h2>
@@ -1709,6 +1733,10 @@ for d in DIR4 {
 <h3 id="search-入力">入力</h3>
 <p>
   <code>in</code> は代入の右辺だけでなく、式の途中でも使えます。
+  <code>&gt;&gt;</code> / <code>&gt;&gt;&gt;</code> の名前だけの対象は現在のスコープに束縛し、同じスコープで再入力するとその変数を更新します。
+  外側にしか同名の変数がない場合はコンパイルエラーになります。内側で受け取るには <code>:=</code> または型注釈付き代入で先に宣言し、
+  外側の変数に入力するには <code>x = in</code> または <code>s = in_str</code> を使います。
+  添え字・フィールドを対象にした入力はその場所に書き込みます。
 </p>
 <table>
   <tr><th>形</th><th>内容</th></tr>
@@ -1719,10 +1747,10 @@ for d in DIR4 {
   <tr><td><code>in_str</code></td><td>空白区切りのトークンを1つ読む</td></tr>
   <tr><td><code>in_str[n]</code></td><td>トークンを n 個読んで <code>[str]</code> にする</td></tr>
   <tr><td><code>in_line</code></td><td>1行をそのまま読む（行末の改行は含まない）</td></tr>
-  <tr><td><code>&gt;&gt; a, b, c</code></td><td><code>a = in; b = in; c = in</code> の糖衣。左から順に読む。対象は複数代入の左辺と同じ形が使える。対象は空白区切りでも並べられ、カンマと混在できる（<code>&gt;&gt; a b, c</code>。空白区切りの継続は同じ行の中だけ）</td></tr>
-  <tr><td><code>&gt;&gt;&gt; s, t</code></td><td><code>s = in_str; t = in_str</code> の糖衣。空白区切りのトークンを左から順に読む。対象の並べ方は <code>&gt;&gt;</code> と同じ</td></tr>
+  <tr><td><code>&gt;&gt; a, b, c</code></td><td>整数を左から順に読む。名前・添え字・フィールドを対象にできる。対象は空白区切りでも並べられ、カンマと混在できる（<code>&gt;&gt; a b, c</code>。空白区切りの継続は同じ行の中だけ）</td></tr>
+  <tr><td><code>&gt;&gt;&gt; s, t</code></td><td>空白区切りのトークンを左から順に読む。対象の並べ方は <code>&gt;&gt;</code> と同じ</td></tr>
   <tr><td><code>&gt;&gt; a[n][m]...</code> / <code>&gt;&gt;&gt; s[n][m]...</code></td><td>個数形。基底名が未束縛なら、角括弧の並びを全て個数として、入れ子配列を作って全要素を行順に読む（一次元は <code>a = [0] * n</code> のあと各要素へ順に読むのと同じ。<code>&gt;&gt;&gt;</code> 形は <code>[""] * n</code>）。角括弧を重ねれば n 次元になる（直方体のみ）。個数式はそれぞれ1回だけ評価される。小配列は枠ごとに作られ、行同士で共有されない。いずれかの個数が 0 ならその方向は空になる。基底名が束縛済みなら通常の添字形（既存配列の1要素へ1つ読む）。個数形の対象は識別子のみ</td></tr>
-  <tr><td><code>&gt;&gt; a- b-</code></td><td>入力修飾子 <code>-</code>。名前の直後に <code>-</code> を付けると、読んだ値から 1 を引く（<code>a = in; a -= 1</code> への展開）。1 始まりの座標や頂点番号を 0 始まりに直す用途。修飾なしの対象と混在できる。対象は名前だけで、型は <code>int</code> に限る</td></tr>
+  <tr><td><code>&gt;&gt; a- b-</code></td><td>入力修飾子 <code>-</code>。名前の直後に <code>-</code> を付けると、読んだ値から 1 を引く。1 始まりの座標や頂点番号を 0 始まりに直す用途。修飾なしの対象と混在できる。対象は名前だけで、型は <code>int</code> に限る</td></tr>
   <tr><td><code>&gt;&gt; a-[n][m]...</code></td><td>個数形への入力修飾子 <code>-</code>。全要素を読んでから、各要素から 1 を引く。新しく作る配列の名前にだけ付けられる（基底名が束縛済みの添字形には付けられない）。<code>&gt;&gt;&gt;</code> には付けられない</td></tr>
   <tr><td><code>yn 式</code></td><td>式が真なら <code>Yes</code>、偽なら <code>No</code> を1行出す糖衣</td></tr>
 </table>
@@ -1731,6 +1759,30 @@ for d in DIR4 {
   空白1つ（または改行）で区切られた通常の入力では続けて読めますが、先頭に空白がある入力や空白の重なりでは 0 になります。
   <code>in_str</code> は先行する空白を読み飛ばし、<code>in_line</code> は行末までをそのまま取ります。
 </p>
+
+<figure class="code">
+  <figcaption>外側と同名の変数を宣言して再入力</figcaption>
+<pre>x = 9
+{
+    x := 0
+    &gt;&gt; x
+    &gt;&gt; x
+    print(x)
+}
+print(x)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>1
+2</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>2
+9</pre>
+</figure>
 
 <figure class="code">
   <figcaption>例</figcaption>
