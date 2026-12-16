@@ -401,77 +401,95 @@ footer .fname {
   .mast nav { margin-left: 0; }
 }
 
-/* ---------- ライブラリ検索 ---------- */
+/* ---------- ドキュメント検索 ---------- */
 
-.lib-search { margin: 0 0 30px; }
-
-.lib-search input {
-  width: 100%;
-  padding: 9px 12px;
-  font: inherit;
-  font-size: 15px;
-  color: var(--ink);
+.docs-search-button,
+.docs-search-header button {
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
   background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.docs-search-button:hover,
+.docs-search-header button:hover { color: var(--accent); }
+
+.docs-search {
+  width: min(640px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 20px;
   border: 1px solid var(--rule-dark);
-  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
 }
 
-.lib-search input:focus {
+.docs-search::backdrop { background: rgb(0 0 0 / 40%); }
+
+.docs-search-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.docs-search-header h2 {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  font-size: 20px;
+}
+
+.docs-search input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--rule-dark);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.docs-search :focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
-.lib-search-results {
-  list-style: none;
+.docs-search-status {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.docs-search-results {
   margin: 0;
   padding: 0;
-  display: none;
+  list-style: none;
 }
 
-.lib-search.active .lib-search-results {
-  display: block;
-  margin-top: 10px;
-  border-top: 1px solid var(--rule-dark);
-}
-
-.lib-search-results li {
+.docs-search-results li {
   margin: 0;
   border-bottom: 1px solid var(--rule);
 }
 
-.lib-search-results li::marker { content: none; }
-
-.lib-search-results a {
+.docs-search-results a {
   display: block;
   padding: 8px 2px;
+  color: var(--ink);
   text-decoration: none;
-  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
-.lib-search-results .rk {
+.docs-search-results a:hover strong { color: var(--accent); }
+
+.docs-search-results span {
   display: block;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  color: var(--accent);
-}
-
-.lib-search-results .rn {
-  font-family: "IBM Plex Mono", monospace;
-  font-size: 14.5px;
-  font-weight: 600;
-}
-
-.lib-search-results .rs {
-  display: block;
-  font-size: 13.5px;
   color: var(--ink-2);
-}
-
-.lib-search-results .none {
-  padding: 8px 2px;
   font-size: 14px;
-  color: var(--ink-2);
+  line-height: 1.5;
 }
+
+.docs-search-results span:empty { display: none; }
 
 tr[id] { scroll-margin-top: 28px; }

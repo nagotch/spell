@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,14 +112,14 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">FileData</h1>
+<h1 class="page" id="search-filedata">FileData</h1>
 <p class="lede">read_file の結果。ok と text を持つ</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>class FileData { ok: bool, text: str }</pre>
 </figure>
 <p><a href="read_file.html">read_file</a> が返す結果の型です。直接構築するものではありません。</p>
-<h2>フィールド</h2>
+<h2 id="search-フィールド">フィールド</h2>
 <table>
   <tr><th>名前</th><th>型</th><th>内容</th></tr>
   <tr><td><code>ok</code></td><td><code>bool</code></td><td>開けて最後まで読めたときだけ真。空のファイルは真で <code>text</code> は空</td></tr>
@@ -147,7 +144,7 @@ abc
 false
 0</pre>
 </figure>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="read_file.html">read_file</a> — ファイル全体を読んで FileData で返す</li>
   <li><a href="write_file.html">write_file</a> — ファイル全体を書き出す。成功したら真</li>
@@ -158,7 +155,6 @@ false
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

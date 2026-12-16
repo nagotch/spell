@@ -4,8 +4,8 @@
 tools/lib_docs_data.py の PAGES を唯一の情報源として、次を生成する。
 
   docs/lib/<slug>.html      クラス・関数ごとの個別ページ
-  docs/lib/index.html       ライブラリ目次（全項目の一覧と検索ボックス）
-  docs/lib/search-index.json サイト内検索のインデックス
+  docs/lib/index.html       ライブラリ目次（全項目の一覧）
+  docs/search-index.json    ドキュメント全体の検索インデックス
 
 生成の前に、データ中の全コード例を実際に src/spell でコンパイル・
 実行し、期待出力（標準出力・標準エラー・終了コード）と一致する
@@ -19,7 +19,6 @@ tools/lib_docs_data.py の PAGES を唯一の情報源として、次を生成�
 """
 
 import html
-import json
 import re
 import subprocess
 import sys
@@ -30,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True  # tools/__pycache__ を作らない
 sys.path.insert(0, str(ROOT / "tools"))
 
+from gen_docs_search import build as build_search  # noqa: E402
 from lib_docs_data import GROUPS, PAGES  # noqa: E402
 
 LIB_DIR = ROOT / "docs" / "lib"
@@ -41,11 +41,6 @@ FOOTER = """<footer>
 
 def esc(s):
     return html.escape(s, quote=False)
-
-
-def plain(s):
-    """HTML 断片からタグを落とし、エンティティを復号して検索用の素テキストにする。"""
-    return html.unescape(re.sub(r"<[^>]+>", "", s))
 
 
 # ---------------------------------------------------------------- データ検証
@@ -201,14 +196,8 @@ def head(title, here_lib):
 </header>"""
 
 
-SEARCH_BOX = """<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>"""
-
-
 def sidebar(current_slug):
-    parts = ['<aside class="side">', SEARCH_BOX]
+    parts = ['<aside class="side">']
     for group in GROUPS:
         members = [p for p in PAGES if p["group"] == group]
         if not members:
@@ -334,7 +323,6 @@ def render_page(page):
     parts.append('</main>')
     parts.append('</div>')
     parts.append(FOOTER)
-    parts.append('<script src="search.js"></script>')
     parts.append('</div>')
     parts.append('</body>')
     parts.append('</html>')
@@ -350,9 +338,7 @@ def render_index():
     parts.append('<h1 class="page">ライブラリ</h1>')
     parts.append('<p class="lede">'
                  '起動時に読み込まれる prelude が用意する型と関数、およびコンパイラ組み込みの'
-                 '一覧です。項目ごとに個別ページがあり、使い方と実行確認済みの例を載せています。'
-                 '名前やメソッド名、日本語のキーワードで検索できます。</p>')
-    parts.append(SEARCH_BOX)
+                 '一覧です。項目ごとに個別ページがあり、使い方と実行確認済みの例を載せています。</p>')
     for group in GROUPS:
         members = [p for p in PAGES if p["group"] == group]
         if not members:
@@ -374,39 +360,10 @@ def render_index():
     parts.append('</main>')
     parts.append('</div>')
     parts.append(FOOTER)
-    parts.append('<script src="search.js"></script>')
     parts.append('</div>')
     parts.append('</body>')
     parts.append('</html>')
     return "\n".join(parts) + "\n"
-
-
-def render_search_index():
-    entries = []
-    for p in PAGES:
-        words = [p["name"], p["summary"], *p.get("keywords", [])]
-        entries.append({
-            "t": p["name"],
-            "u": f'{p["slug"]}.html',
-            "k": p["kind"],
-            "s": p["summary"],
-            "w": " ".join(words),
-        })
-        for block in p.get("sections", []):
-            if block[0] != "methods":
-                continue
-            for entry in block[1]:
-                if len(entry) < 3:
-                    continue
-                sig, desc, name = entry
-                entries.append({
-                    "t": f'{p["name"]}.{name}',
-                    "u": f'{p["slug"]}.html#m-{name}',
-                    "k": "メソッド",
-                    "s": plain(desc),
-                    "w": " ".join([name, sig, plain(desc), p["name"]]),
-                })
-    return json.dumps(entries, ensure_ascii=False, indent=1) + "\n"
 
 
 # ---------------------------------------------------------------- リンク検査
@@ -469,8 +426,7 @@ def main():
         (LIB_DIR / f'{page["slug"]}.html').write_text(
             render_page(page), encoding="utf-8")
     (LIB_DIR / "index.html").write_text(render_index(), encoding="utf-8")
-    (LIB_DIR / "search-index.json").write_text(
-        render_search_index(), encoding="utf-8")
+    build_search()
     print(f"生成: 個別ページ {len(PAGES)} 件 + 目次 + 検索インデックス")
 
     broken = check_links()

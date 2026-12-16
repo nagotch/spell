@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,7 +112,7 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">DSU</h1>
+<h1 class="page" id="search-dsu">DSU</h1>
 <p class="lede">素集合データ構造（Union-Find）。集合の併合と所属判定がほぼ定数時間</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
@@ -123,7 +120,7 @@
 </figure>
 <p>素集合データ構造（Union-Find）です。要素 0..n-1 について「同じ集合に属するか」の判定と集合同士の併合を、どちらもほぼ定数時間で行います。連結成分の管理が典型的な用途です。</p>
 <p><code>find</code> は経路半減（辿りながら各要素を祖父へ付け替える）で木を浅く保ち、<code>union</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、操作の償却計算量はアッカーマン関数の逆関数のオーダーになります。内部は AtCoder Library と同じく配列1本で、根には要素数の負数を、それ以外には親の添え字を持ちます。</p>
-<h2>メソッドと演算</h2>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>DSU(n: int)</code></td><td>要素 0..n-1、各要素が自分の集合で構築する</td></tr>
@@ -133,7 +130,7 @@
   <tr id="m-size"><td><code>size(x: int) -&gt; int</code></td><td><code>x</code> の属する集合の要素数</td></tr>
   <tr id="m-groups"><td><code>groups() -&gt; [[int]]</code></td><td>全グループを返す。要素を 0..n-1 の順に走査して最初に現れた根の順にグループが並び、各グループ内は要素の昇順</td></tr>
 </table>
-<h2>注意</h2>
+<h2 id="search-注意">注意</h2>
 <ul>
   <li><strong><code>union</code> の返り値は「既に同じ集合だったら <code>true</code>」</strong>で、AtCoder Library の「併合したら <code>true</code>」とは逆です</li>
   <li>範囲外の要素を渡すと、配列の添え字エラー（実行時エラー）になります。独自の範囲検査はしていません</li>
@@ -176,7 +173,7 @@ for g in d.groups():
 3 4
 5</pre>
 </figure>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
   <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
@@ -187,7 +184,6 @@ for g in d.groups():
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

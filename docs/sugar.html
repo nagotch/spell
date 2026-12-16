@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<script defer src="search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -47,7 +48,7 @@
 </aside>
 <main class="main">
 
-<h1 class="page">糖衣集</h1>
+<h1 class="page" id="search-糖衣集">糖衣集</h1>
 <p class="lede">
   spell の糖衣構文だけを集めたページです。糖衣はどれも、読みにくい記号の裏に素直な正規形を持ちます。
   各項目に「記号形 → 正規形」の対応と、実行できる短い例を付けます。
@@ -377,7 +378,7 @@ put n</pre>
 30</pre>
 </figure>
 
-<h3><code>!;</code> と <code>^;</code> と <code>!!;</code></h3>
+<h3 id="search-と-と"><code>!;</code> と <code>^;</code> と <code>!!;</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>!;</code></td><td><code>break</code></td></tr>
@@ -430,7 +431,7 @@ put s</pre>
 <pre>2</pre>
 </figure>
 
-<h3>for...else</h3>
+<h3 id="search-for-else">for...else</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>for ... { } else { }</code></td><td><code>break</code> しなかった（反復が最後まで回った）ときだけ <code>else</code> 側を実行する</td></tr>
@@ -457,7 +458,7 @@ put 3</pre>
 3</pre>
 </figure>
 
-<h3><code>|</code> の else / elif</h3>
+<h3 id="search-の-else-elif"><code>|</code> の else / elif</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>| 式 ブロック</code></td><td><code>elif 式 ブロック</code></td></tr>
@@ -489,7 +490,7 @@ for i in 3 {
 
 <h2 id="s04"><span class="no">04</span>式の糖衣</h2>
 
-<h3>連鎖比較</h3>
+<h3 id="search-連鎖比較">連鎖比較</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>a &lt; b &lt; c</code></td><td><code>a &lt; b &amp;&amp; b &lt; c</code>（ただし中間の <code>b</code> は1回だけ評価される）</td></tr>
@@ -513,7 +514,7 @@ put 0 &lt; mid() &lt; 10, n</pre>
 true 1</pre>
 </figure>
 
-<h3>複数代入</h3>
+<h3 id="search-複数代入">複数代入</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>a, b = x, y</code></td><td>右辺を全部評価してから、左から順に代入する</td></tr>
@@ -531,7 +532,7 @@ put a, b</pre>
 <pre>2 1</pre>
 </figure>
 
-<h3>ラムダの矢印 <code>x -&gt; 式</code></h3>
+<h3 id="search-ラムダの矢印-x---式">ラムダの矢印 <code>x -&gt; 式</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>x -&gt; 式</code></td><td><code>fn(x) { return 式 }</code></td></tr>
@@ -623,7 +624,7 @@ put 3 &lt;- 5, 3 -&gt; 5</pre>
 false true</pre>
 </figure>
 
-<h3>複合代入</h3>
+<h3 id="search-複合代入">複合代入</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>x += e</code>（<code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> も同様）</td><td><code>x = x + e</code>（演算はダンダーへ展開される）</td></tr>
@@ -645,7 +646,7 @@ put x</pre>
 <pre>1</pre>
 </figure>
 
-<h3><code>++</code> / <code>--</code></h3>
+<h3 id="search-section"><code>++</code> / <code>--</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>x++</code></td><td><code>x = x + 1</code>（式の値も代入後の値）</td></tr>
@@ -857,7 +858,7 @@ put f"{{x}} は {x}"</pre>
 
 <h2 id="s05"><span class="no">05</span>文とブロックの糖衣</h2>
 
-<h3>セミコロンの省略</h3>
+<h3 id="search-セミコロンの省略">セミコロンの省略</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td>改行で文を終える</td><td><code>;</code> で文を終える</td></tr>
@@ -879,7 +880,7 @@ put a + b</pre>
 <pre>3</pre>
 </figure>
 
-<h3><code>:</code> ＋インデントのブロック</h3>
+<h3 id="search-インデントのブロック"><code>:</code> ＋インデントのブロック</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>def f(): 文...</code>（インデントで区切る）</td><td><code>def f() { 文... }</code></td></tr>
@@ -904,7 +905,7 @@ put f(5), f(0)</pre>
 <pre>1 2</pre>
 </figure>
 
-<h3>文頭の <code>?</code>（if の糖衣）</h3>
+<h3 id="search-文頭の-if-の糖衣">文頭の <code>?</code>（if の糖衣）</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
   <tr><td><code>? 条件:</code> 文...</td><td><code>if 条件:</code> 文...</td></tr>

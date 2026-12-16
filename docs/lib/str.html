@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html" class="here">str</a></li>
@@ -115,7 +112,7 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">str</h1>
+<h1 class="page" id="search-str">str</h1>
 <p class="lede">文字列。文字コードの列を包む組み込みクラス</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
@@ -123,7 +120,7 @@
 </figure>
 <p>文字列リテラル（<code>"..."</code> と <code>'...'</code> の両方が使えます）を作ると、自動でこのクラスの値になります。中身は文字コードの列（<code>[char]</code>）ですが、内部実装で、利用者が直接触る公開フィールドはありません。文字列は不変です。添え字への代入はできず、書き換えはメソッドが返す新しい文字列で表します。</p>
 <p>エスケープは <code>\n</code> <code>\t</code> <code>\\</code> <code>\"</code> <code>\'</code> <code>\0</code> があり、それ以外の文字をエスケープするとその文字自体になります（<code>\r</code> は改行ではなく文字 <code>r</code> です）。</p>
-<h2>メソッドと演算</h2>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-len"><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）。プロパティとして <code>s.len</code> と書く</td></tr>
@@ -148,7 +145,7 @@
   <tr id="m-lower"><td><code>lower() -&gt; str</code></td><td>ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。それ以外の文字はそのまま</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>逆順にした新しい文字列（プロパティとして <code>s.rev</code> と書く）</td></tr>
 </table>
-<h2>条件と反復</h2>
+<h2 id="search-条件と反復">条件と反復</h2>
 <p>条件（<code>if</code> / <code>while</code> の条件など）に文字列を書くと、<code>__bool__</code> により「空でなければ真」で判定されます。<code>for c in s</code> は1文字ずつの <code>str</code> を返し、ループ変数への代入は元の文字列へ書き戻されます（代入された文字列の先頭の文字で置き換わり、空文字列なら何もしません）。</p>
 <figure class="code">
   <figcaption>例 — 基本</figcaption>
@@ -245,21 +242,21 @@ he
 A..A
 cba</pre>
 </figure>
-<h2>StrIter — 文字列の反復子</h2>
+<h2 id="search-striter-文字列の反復子">StrIter — 文字列の反復子</h2>
 <p><code>s.__iter__()</code> が返す反復子です。直接作るものではありません。<code>__next__()</code> は1文字の <code>str</code> を返し、<code>__set_current__(v)</code> が、現在位置の文字を <code>v</code> の先頭の文字で置き換えます（これが <code>for</code> のループ変数への代入の書き戻しの実体です）。</p>
-<h2>注意</h2>
+<h2 id="search-注意">注意</h2>
 <ul>
   <li>文字列に <code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます</li>
   <li><code>__str__</code> は自分自身を返します</li>
   <li>長さは文字コードの個数です。マルチバイト文字もコード列として数えるため、見た目の文字数とは一致しないことがあります</li>
 </ul>
-<h2>関係する糖衣構文</h2>
+<h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
   <li><a href="../sugar.html#sugar-slice">スライス x[i:j]（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-safe-index">安全添え字 a?[i][j]（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-noparen">0引数メソッドの括弧省略（糖衣集 §05）</a></li>
 </ul>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="chr.html">chr</a> — 文字コードから長さ1の文字列を作る</li>
   <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
@@ -272,7 +269,6 @@ cba</pre>
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

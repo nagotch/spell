@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,7 +112,7 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">Dict&lt;K, V&gt;</h1>
+<h1 class="page" id="search-dict-k-v">Dict&lt;K, V&gt;</h1>
 <p class="lede">辞書。キーが無ければ既定値を生やす defaultdict 式</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
@@ -123,7 +120,7 @@
 </figure>
 <p>構築には既定値ファクトリが必須で、<code>d: Dict&lt;str, int&gt; = Dict(zero_int)</code> のように書きます。ファクトリは「無かったキー」を生やすための既定値を作る関数で、キーごとに呼ばれます。型引数を構築に明示すれば、注釈なしでも <code>d = Dict&lt;str, int&gt;(zero_int)</code> と書けます。</p>
 <p>読み取り <code>d[k]</code> は、キーが無ければファクトリで作った既定値を登録してから返します（grow-on-read、Python の defaultdict 式）。そのため、存在確認だけのつもりの読み取りでも辞書は育ちます。存在だけを見たいときは <code>has</code> を使ってください。ファクトリの値が読み取りで観測できるため、<code>Deque</code> のような引数なし構築や、型を引数に渡す構築はありません。</p>
-<h2>メソッドと演算</h2>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-getitem"><td><code>d[k]</code></td><td>読み取り。キーが無ければ既定値を生やして返す（<code>__getitem__</code>）</td></tr>
@@ -133,9 +130,9 @@
   <tr id="m-keys"><td><code>keys() -&gt; [K]</code></td><td>挿入順のキー配列のコピー</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>エントリ数（プロパティとして <code>d.len</code> と書く）</td></tr>
 </table>
-<h2>キーに使える型</h2>
+<h2 id="search-キーに使える型">キーに使える型</h2>
 <p>キーに使えるのは <code>__hash__</code> と <code>__eq__</code> を持つ型で、等しいキーは等しいハッシュを返す必要があります。<code>int</code> / <code>bool</code> / <code>str</code> / 配列 / <code>Pos2</code> / <code>Pos3</code> などが使えます。<code>Dict</code> 自身には <code>__hash__</code> が無いため、辞書をキーにはできません。また <code>__str__</code> も無いため、辞書そのものを出力することはできません。</p>
-<h2>反復</h2>
+<h2 id="search-反復">反復</h2>
 <p><code>for k in d</code> はキーを挿入順に列挙します。反復は開始時点のキー並びのスナップショットに対するもので、反復中に増えたキーは列挙されません。反復子（DictIter）には書き戻しが無いため、ループ変数への代入はコンパイルエラーになります。条件に辞書を書くと「空でなければ真」で判定されます。</p>
 <figure class="code">
   <figcaption>例 — 数え上げ</figcaption>
@@ -184,7 +181,7 @@ a</pre>
 <pre>100</pre>
 </figure>
 <p class="note">内部では <code>mixed_hash</code> / <code>find_slot</code> / <code>insert_entry</code> / <code>grow_table</code> というメソッドも持っていますが、実装の都合で公開されているだけで、利用側から呼ぶものではありません。</p>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="zero_int.html">zero_int</a> — 0 を返す初期値ファクトリ</li>
   <li><a href="zero_bool.html">zero_bool</a> — 偽を返す初期値ファクトリ</li>
@@ -198,7 +195,6 @@ a</pre>
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

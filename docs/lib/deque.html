@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,7 +112,7 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">Deque&lt;T&gt;</h1>
+<h1 class="page" id="search-deque-t">Deque&lt;T&gt;</h1>
 <p class="lede">両端キュー。Queue としても Stack としても使える</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
@@ -123,7 +120,7 @@
 </figure>
 <p>円環バッファで実装された両端キューです。両端の出し入れは、容量の倍増を除いて定数時間です。構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code>、型を引数として渡す <code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の各形で書けます。</p>
 <p>出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、公開メソッドはその薄いラッパーです。矢印演算子でも出し入れできます。</p>
-<h2>メソッドと演算</h2>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-push_back"><td><code>push_back(v: T)</code></td><td>末尾へ追加する（戻り値なし）</td></tr>
@@ -136,7 +133,7 @@
   <tr id="m-getitem"><td><code>q[i]</code></td><td>論理位置の読み取り（0 が先頭）。書き込み用の <code>__setitem__</code> は無い</td></tr>
   <tr id="m-to_array"><td><code>to_array() -&gt; [T]</code></td><td>先頭から末尾の順の通常配列のコピー</td></tr>
 </table>
-<h2>注意</h2>
+<h2 id="search-注意">注意</h2>
 <ul>
   <li><strong>空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは誤りで、結果は不定です</strong>（検査はしません）。呼ぶ前に <code>len</code> を確認してください</li>
   <li>反復と <code>to_array()</code> は開始時点のスナップショットに対するものです</li>
@@ -198,11 +195,11 @@ while q:
   <figcaption>出力</figcaption>
 <pre>3</pre>
 </figure>
-<h2>関係する糖衣構文</h2>
+<h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
   <li><a href="../sugar.html#sugar-arrow">矢印演算子 &lt;- / -&gt;（糖衣集 §04）</a></li>
 </ul>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
   <li><a href="pos2.html">Pos2</a> — 二次元座標。リテラル {1, 2} が作る</li>
@@ -214,7 +211,6 @@ while q:
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

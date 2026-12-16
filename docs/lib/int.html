@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,14 +112,14 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">int</h1>
+<h1 class="page" id="search-int">int</h1>
 <p class="lede">64ビット符号つき整数</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>class int</pre>
 </figure>
 <p>整数は64ビット符号つきで、コンパイラが直接扱う生の値です（箱詰めされません）。大きなリテラルもそのまま書けます。オーバーフローは2の補数で巻き戻り、エラーにはなりません。ゼロ除算は未定義です（多くの場合クラッシュします）。</p>
-<h2>演算</h2>
+<h2 id="search-演算">演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr><td><code>a + b / a - b / a * b</code></td><td>加減乗（<code>__add__</code> / <code>__sub__</code> / <code>__mul__</code>）</td></tr>
@@ -132,7 +129,7 @@
   <tr id="m-hash"><td><code>__hash__()</code></td><td>恒等（値そのもの）。<code>Dict</code> のキーに使える</td></tr>
   <tr id="m-str"><td><code>__str__()</code></td><td>10進表記。負数もそのまま変換できる</td></tr>
 </table>
-<h2>反復</h2>
+<h2 id="search-反復">反復</h2>
 <p><code>for i in n</code> のように整数を反復対象にすると、<code>__iter__</code> が <code>RangeIter(0, n, 1, 0)</code> を返し、<code>0</code> から <code>n - 1</code> までを返します。<code>n</code> が 0 以下なら1回も回りません。糖衣の <code>i@n</code> や <code>@n</code> も同じ実体です。</p>
 <figure class="code">
   <figcaption>例 — 除算と剰余は Python 式</figcaption>
@@ -169,11 +166,11 @@ for i in 5:
   <figcaption>出力</figcaption>
 <pre>10</pre>
 </figure>
-<h2>関係する糖衣構文</h2>
+<h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
   <li><a href="../sugar.html#sugar-repeat">@ 系の繰り返し（糖衣集 §03）</a></li>
 </ul>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="bool.html">bool</a> — 真偽値。true / false と短縮形の T / F</li>
   <li><a href="range.html">Range</a> — 範囲。a..b / a..=b が作る</li>
@@ -186,7 +183,6 @@ for i in 5:
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

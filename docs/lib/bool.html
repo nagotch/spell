@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,20 +112,20 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">bool</h1>
+<h1 class="page" id="search-bool">bool</h1>
 <p class="lede">真偽値。true / false と短縮形の T / F</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>class bool</pre>
 </figure>
 <p>リテラルは <code>true</code> / <code>false</code> で、短縮形の <code>T</code> / <code>F</code> も同じ意味です（型注釈の位置の <code>T</code> は型パラメータのままです）。実体は <code>int</code> と同じ生の値で、真は 1、偽は 0 として扱われます。比較の結果や、<code>__bool__</code> を持つ値の条件判定の結果がこの型になります。</p>
-<h2>メソッド</h2>
+<h2 id="search-メソッド">メソッド</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-hash"><td><code>__hash__()</code></td><td>真は 1、偽は 0。<code>Dict</code> のキーに使える</td></tr>
   <tr id="m-str"><td><code>__str__()</code></td><td><code>true</code> / <code>false</code></td></tr>
 </table>
-<h2>注意</h2>
+<h2 id="search-注意">注意</h2>
 <ul>
   <li><code>int</code> との比較（<code>1 == true</code> など）はできます</li>
   <li>条件にクラス・配列・文字列を書くと、その <code>__bool__</code> で判定されます。<code>__bool__</code> の無いクラスを条件に使うのはコンパイルエラーです</li>
@@ -153,7 +150,7 @@ false
 true
 yes</pre>
 </figure>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
   <li><a href="print_yn.html">print_yn</a> — 真なら Yes、偽なら No を1行出す。yn の実体</li>
@@ -164,7 +161,6 @@ yes</pre>
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

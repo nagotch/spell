@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,7 +112,7 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — 関数</p>
-<h1 class="page">read_ints</h1>
+<h1 class="page" id="search-read_ints">read_ints</h1>
 <p class="lede">整数を n 個読んで [int] にする。in[n] の実体</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
@@ -151,11 +148,11 @@
   <figcaption>出力</figcaption>
 <pre>10 20 30</pre>
 </figure>
-<h2>関係する糖衣構文</h2>
+<h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
   <li><a href="../sugar.html#sugar-input-count">&gt;&gt; 名前[個数]（個数形）（糖衣集 §02）</a></li>
 </ul>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="read_int.html">read_int</a> — 標準入力から整数を1つ読む。in の実体</li>
   <li><a href="read_ints2.html">read_ints2</a> — 整数を h 行 × w 列で読んで [[int]] にする。in[h][w] の実体</li>
@@ -167,7 +164,6 @@
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

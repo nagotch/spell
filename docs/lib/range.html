@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,14 +112,14 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">Range</h1>
+<h1 class="page" id="search-range">Range</h1>
 <p class="lede">範囲。a..b / a..=b が作る</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>class Range { lo: int, hi: int, incl: int }</pre>
 </figure>
 <p><code>a..b</code> は終端を含まない範囲、<code>a..=b</code> は終端を含む範囲で、値はこの型になります。変数に保持できます。<code>a &gt; b</code> のときは降順になります（並びの集合は昇順の場合と同じで、順序だけが逆です。たとえば <code>5..0</code> は 4, 3, 2, 1, 0）。</p>
-<h2>フィールドとメソッド</h2>
+<h2 id="search-フィールドとメソッド">フィールドとメソッド</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-lo"><td><code>lo</code></td><td>開始値（フィールド）</td></tr>
@@ -130,7 +127,7 @@
   <tr id="m-incl"><td><code>incl</code></td><td>終端を含むなら 1、含まないなら 0（フィールド）</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）</td></tr>
 </table>
-<h2>注意</h2>
+<h2 id="search-注意">注意</h2>
 <ul>
   <li><code>Range</code> に <code>__str__</code> は無いので、そのまま出力はできません</li>
   <li>反復子 RangeIter には書き戻し（<code>__set_current__</code>）が無いため、<code>for</code> のループ変数への代入はコンパイルエラーになります</li>
@@ -171,14 +168,14 @@ for i in r.rev:
 2
 3</pre>
 </figure>
-<h2>RangeIter — 範囲の反復子</h2>
+<h2 id="search-rangeiter-範囲の反復子">RangeIter — 範囲の反復子</h2>
 <p><code>Range.__iter__()</code> と <code>int.__iter__()</code> が返す反復子です。直接作るものではありません。昇順・降順の両方を扱い、終端を含む範囲では端の値を返し終えたことを内部の印で覚えます。</p>
-<h2>関係する糖衣構文</h2>
+<h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
   <li><a href="../sugar.html#sugar-repeat">@ 系の繰り返し（糖衣集 §03）</a></li>
   <li><a href="../sugar.html#sugar-rev">.rev（糖衣集 §04）</a></li>
 </ul>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
 </ul>
@@ -188,7 +185,6 @@ for i in r.rev:
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

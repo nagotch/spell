@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,7 +112,7 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">array&lt;T&gt;</h1>
+<h1 class="page" id="search-array-t">array&lt;T&gt;</h1>
 <p class="lede">配列。リテラル [1, 2, 3] が作る、要素型 T の列</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
@@ -124,7 +121,7 @@
 <p>配列リテラル <code>[1, 2, 3]</code>、詰め物つきの生成 <code>[fill; n]</code>、空の <code>[]</code> が作ります。リテラルは評価のたびに新しい配列が作られます（前に作った配列が上書きされることはありません）。<code>[fill; n]</code> の fill が配列のときは、形（リテラル・変数・呼び出し結果）によらずスロットごとに複製が入るため、行同士が共有されることはありません。</p>
 <p>配列は<strong>値</strong>です。代入・関数の引数と戻り値・リテラルの要素・辞書への格納など、値が束縛されるたびにディープコピーされるため、<code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わりません（使いまわし＝エイリアスはありません。クラスインスタンスは対象外で、参照のままです）。</p>
 <p>配列は容量を持ちます。作りたての配列は容量＝要素数です。</p>
-<h2>メソッドと演算</h2>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>a.len</code> と書く）</td></tr>
@@ -144,11 +141,11 @@
   <tr id="m-rev"><td><code>rev</code></td><td>逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）</td></tr>
   <tr><td><code>sort_range(lo: int, hi: int)</code></td><td><code>sort</code> / <code>sorted</code> の内部補助。通常は直接使わない</td></tr>
 </table>
-<h2>添え字の範囲</h2>
+<h2 id="search-添え字の範囲">添え字の範囲</h2>
 <p>通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から <code>n - 1</code> までです。負の添え字は末尾から数え（<code>a[-1]</code> は最後の要素、<code>a[-n]</code> は先頭の要素）、読み書きのどちらでも同じです。範囲外の添え字はエラーになります（添え字と長さがともに定数ならコンパイル時、それ以外は実行時）。長さ 0 の配列では全ての添え字が範囲外です。何周も回す繰り返しが要る場合は <code>a[i % a.len]</code> と明示的に書いてください。入れ子の配列では段ごとに判定され、座標添え字 <code>a[p]</code> も成分ごとに判定されます。範囲外を値として判定したい場合は安全添え字を使ってください。<code>str</code> の添え字も同じ規則です。</p>
-<h2>安全添え字</h2>
+<h2 id="search-安全添え字">安全添え字</h2>
 <p><code>a?[i][j]...</code> は範囲チェックつきの読み取りです。対象の直後に <code>?</code> を1回だけ置き、後ろに通常の添え字の連鎖を続けます。単独で書くと「連鎖の全段とも範囲内か」を表す <code>bool</code> になり、比較の直接の被演算子として書くと、どこかの段で範囲外なら比較全体が <code>false</code>（<code>!=</code> でも <code>false</code>）になります。対象と各添え字はちょうど1回だけ評価され、範囲チェックは浅い段から順に短絡します。対象にできるのは配列と <code>str</code> だけで、代入先には使えず、連鎖比較の中でも使えません（どちらもコンパイルエラー）。</p>
-<h2>append と値セマンティクス</h2>
+<h2 id="search-append-と値セマンティクス">append と値セマンティクス</h2>
 <p><code>append</code> は prelude のメソッドではなく、コンパイラが処理する組み込み操作です（メソッドでは呼び出し元の変数を付け替えられないため）。対象にできるのは、変数・フィールド・配列の要素など、スロットを持つ場所だけです（<code>(a + b).append(x)</code> のような一時値への append はエラー）。配列は値なので、append の効果は対象のスロットそのものにだけ及びます。他の変数が同じ配列を持っていることはなく、引数として渡した先での append も呼び出し元には伝わりません。内部では容量を持ち、容量を超える append では新しいブロックへ移して対象だけが付け替わります。</p>
 <p>条件に配列を書くと「空でなければ真」で判定されます（<code>__bool__</code>）。配列には <code>__hash__</code> がありますが、書き換え可能なため、辞書のキーにした後で中身を変えるとそのエントリは引けなくなります。</p>
 <figure class="code">
@@ -253,7 +250,7 @@ b = [3, 1, 2]
 0 0 0
 3 2 1</pre>
 </figure>
-<h2>ArrayIter — 配列の反復子</h2>
+<h2 id="search-arrayiter-配列の反復子">ArrayIter — 配列の反復子</h2>
 <p><code>a.__iter__()</code> が返す反復子で、<code>Deque</code> の反復にも使われます。ただし <code>for</code> の対象が変数・フィールド・添え字で辿れる配列のときは、反復子を介さず元の配列そのものを回ります（借用モード）。その場合、ループ変数への代入は元の配列へ書き戻され、要素経由の書き換えも届き、容量内の <code>append</code> は反復にも増えます。<code>ArrayIter</code> 自体は受け取った時点のスナップショットを回るため、一時値の配列の反復では書き戻しはスナップショットに効きます。</p>
 <figure class="code">
   <figcaption>例 — 反復と書き戻し（借用モード）</figcaption>
@@ -270,14 +267,14 @@ for x in a:
 <pre>60
 10 20 30</pre>
 </figure>
-<h2>関係する糖衣構文</h2>
+<h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
   <li><a href="../sugar.html#sugar-safe-index">安全添え字 a?[i][j]（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-slice">スライス x[i:j]（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-rev">.rev（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-noparen">0引数メソッドの括弧省略（糖衣集 §05）</a></li>
 </ul>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="str.html">str</a> — 文字列。文字コードの列を包む組み込みクラス</li>
   <li><a href="deque.html">Deque&lt;T&gt;</a> — 両端キュー。Queue としても Stack としても使える</li>
@@ -289,7 +286,6 @@ for x in a:
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

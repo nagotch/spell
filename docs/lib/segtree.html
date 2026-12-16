@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,7 +112,7 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">SegTree&lt;T&gt;</h1>
+<h1 class="page" id="search-segtree-t">SegTree&lt;T&gt;</h1>
 <p class="lede">セグメント木。点更新と区間への二項演算がどちらも O(log n)</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
@@ -123,7 +120,7 @@
 </figure>
 <p>セグメント木です。区間への二項演算 <code>op</code> とその単位元 <code>e</code> を持ち、1点の更新と、半開区間 <code>[l, r)</code> への演算（積）をどちらも O(log n) で行います。演算は要素型では決められない（同じ <code>int</code> でも和・最小・最大・gcd と変わる）ため、コンストラクタで関数値として受け取ります（AtCoder Library と同じ方式）。</p>
 <p>構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。<code>op</code> には名前付き関数か、<code>fn</code> 型の注釈つき変数へ入れたラムダを渡してください。型変数を含む引数型へラムダを直接渡す書き方は、型検査の制限で通りません。</p>
-<h2>メソッドと演算</h2>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>SegTree(n: int, e: T, op: fn(T, T) -&gt; T)</code></td><td>長さ <code>n</code>、全要素 <code>e</code> で構築する</td></tr>
@@ -134,7 +131,7 @@
   <tr id="m-all_prod"><td><code>all_prod() -&gt; T</code></td><td>全区間の積</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>t.len</code> と書く）</td></tr>
 </table>
-<h2>注意</h2>
+<h2 id="search-注意">注意</h2>
 <ul>
   <li><strong>添字・区間の範囲外アクセスは未定義です</strong>（他のコンテナと同様、検査はしません）。<code>0 &lt;= l &lt;= r &lt;= len</code> の範囲で使ってください</li>
   <li><code>op</code> は結合法則を満たし、<code>e</code> がその単位元であることが前提です（<code>op(e, x) == op(x, e) == x</code>）。交換法則は不要で、左から右への順序が保たれます</li>
@@ -202,7 +199,7 @@ t = SegTree([12, 18, 30, 7], 0, gcd)
 6
 7</pre>
 </figure>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a> — 遅延セグメント木。区間への作用の適用と区間の積がどちらも O(log n)</li>
   <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
@@ -213,7 +210,6 @@ t = SegTree([12, 18, 30, 7], 0, gcd)
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

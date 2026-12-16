@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<script defer src="search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -48,7 +49,7 @@
 <main class="main">
 
 <p class="eyebrow">自作プログラミング言語</p>
-<h1 class="title">spell</h1>
+<h1 class="title" id="search-spell">spell</h1>
 <p class="lede">
   spell は、競技プログラミングのために作っている小さなコンパイル言語です。
   Python に似た読みやすい基本構文に、頻出する処理を一文字で書ける記号糖衣を重ね、
@@ -101,21 +102,21 @@ cc -O2 -o hello hello.c tests/funcs.c
 
 <h2 id="s02"><span class="no">02</span>どんな言語か</h2>
 
-<h3>意味論は Python 式</h3>
+<h3 id="search-意味論は-python-式">意味論は Python 式</h3>
 <p>
   迷うところは Python に寄せてあります。除算は床除算で、<code>-7 / 2</code> は <code>-4</code>、
   <code>-7 % 2</code> は <code>1</code> です。比較は <code>0 &lt; x &lt; 10</code> と連鎖でき、
   <code>for</code> には <code>else</code> が付き、反復はイテレータプロトコルで統一されています。
 </p>
 
-<h3>記号糖衣は、必ず正規形を持つ</h3>
+<h3 id="search-記号糖衣は-必ず正規形を持つ">記号糖衣は、必ず正規形を持つ</h3>
 <p>
   入力は <code>&gt;&gt; x;</code>、出力は <code>&lt;&lt; x;</code>、繰り返しは <code>i@n { }</code> のように短く書けます。
   ただし糖衣は見た目の遊びではなく、すべて通常の構文へ一意に展開できるものだけを採用しています。
   頻度が低い記号は、慣れが効かないので入れません。
 </p>
 
-<h3>コンパイラは最小限、豊かさはライブラリで</h3>
+<h3 id="search-コンパイラは最小限-豊かさはライブラリで">コンパイラは最小限、豊かさはライブラリで</h3>
 <p>
   配列・文字列・辞書の振る舞いは、コンパイラの特殊扱いではなく、起動時に読み込まれる
   <code>prelude</code> のクラス定義として書かれています。添字や演算子は
@@ -124,7 +125,7 @@ cc -O2 -o hello hello.c tests/funcs.c
   <code>Dict&lt;str, int&gt;</code> のような型ごとに専用のコードを生成します。
 </p>
 
-<h3>エラーは日本語で、場所を示す</h3>
+<h3 id="search-エラーは日本語で-場所を示す">エラーは日本語で、場所を示す</h3>
 <p>
   型エラーや構文エラーは、ファイル名・行・列と、問題の範囲への下線つきで報告されます。
   最初のエラーで止まるので、直す順番に迷いません。
@@ -137,7 +138,7 @@ cc -O2 -o hello hello.c tests/funcs.c
   | ^</pre>
 </figure>
 
-<h3>速さについて</h3>
+<h3 id="search-速さについて">速さについて</h3>
 <p>
   参考値として、作者の環境（2026年11月）での単純なベンチマークでは、ループ加算・再帰・配列走査で
   CPython のおよそ2倍から18倍の速度でした。ネイティブコードになる以上、桁はスクリプト言語と変わります。

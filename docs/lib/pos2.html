@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -26,10 +27,6 @@
 </header>
 <div class="layout">
 <aside class="side">
-<div class="lib-search" data-lib-search>
-  <input type="search" placeholder="名前・メソッド・キーワードで検索" aria-label="ライブラリ内検索">
-  <ul class="lib-search-results"></ul>
-</div>
   <p class="side-h">基本の型</p>
   <ul class="side-list">
     <li><a href="str.html">str</a></li>
@@ -115,20 +112,20 @@
 </aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
-<h1 class="page">Pos2</h1>
+<h1 class="page" id="search-pos2">Pos2</h1>
 <p class="lede">二次元座標。リテラル {1, 2} が作る</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>class Pos2 { x: int, y: int }</pre>
 </figure>
 <p>グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます。</p>
-<h2>フィールド</h2>
+<h2 id="search-フィールド">フィールド</h2>
 <table>
   <tr><th>名前</th><th>型</th><th>内容</th></tr>
   <tr><td><code>x</code></td><td><code>int</code></td><td>第0成分</td></tr>
   <tr><td><code>y</code></td><td><code>int</code></td><td>第1成分</td></tr>
 </table>
-<h2>メソッドと演算</h2>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-add"><td><code>p + q / p - q</code></td><td>要素ごとの加減（<code>__add__</code> / <code>__sub__</code>）</td></tr>
@@ -139,9 +136,9 @@
   <tr id="m-hash"><td><code>__hash__()</code></td><td>成分からのハッシュ。<code>Dict</code> のキーに使える</td></tr>
   <tr id="m-str"><td><code>__str__()</code></td><td>空白区切り（<code>"1 2"</code> の形）</td></tr>
 </table>
-<h2>座標添え字 a[p]</h2>
+<h2 id="search-座標添え字-a-p">座標添え字 a[p]</h2>
 <p>入れ子配列への添え字としても使えます。<code>a[p]</code> は <code>a[p[0]][p[1]]</code> と同じで、<strong>第0成分が外側（グリッドでは行）</strong>です。添え字は段ごとに範囲が判定されます（許可範囲は各段の長さに対して -長さ..長さ-1）。座標はちょうど1回だけ評価され、代入先（<code>a[p] = v</code>）でも使えます。安全添え字 <code>a?[p]</code> の形もあり、その場合は座標の段も含めて範囲が検査されます。</p>
-<h2>注意</h2>
+<h2 id="search-注意">注意</h2>
 <ul>
   <li><code>__bool__</code> は無いため、座標を条件に書くのはコンパイルエラーです</li>
   <li>ゼロ値は <a href="zero_pos2.html">zero_pos2()</a> で、<code>Deque&lt;Pos2&gt;()</code> のような引数なし構築の埋め草にも自動で使われます</li>
@@ -182,13 +179,13 @@ p = {1, 0}
 <pre>3
 2</pre>
 </figure>
-<h2>関係する糖衣構文</h2>
+<h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
   <li><a href="../sugar.html#sugar-pos-literal">座標リテラル {1, 2}（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-pos-index">座標添え字 a[p]（糖衣集 §04）</a></li>
   <li><a href="../sugar.html#sugar-safe-index">安全添え字 a?[i][j]（糖衣集 §04）</a></li>
 </ul>
-<h2>関連項目</h2>
+<h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="pos3.html">Pos3</a> — 三次元座標。リテラル {1, 2, 3} が作る</li>
   <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
@@ -201,7 +198,6 @@ p = {1, 0}
   <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
   <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
 </footer>
-<script src="search.js"></script>
 </div>
 </body>
 </html>

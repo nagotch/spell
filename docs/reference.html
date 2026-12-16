@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<script defer src="search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -60,7 +61,7 @@
 </aside>
 <main class="main">
 
-<h1 class="page">リファレンス</h1>
+<h1 class="page" id="search-リファレンス">リファレンス</h1>
 <p class="lede">
   spell の全機能の一覧です。値と型、演算子、文、prelude が用意する型とメソッド、
   ダンダープロトコル、入出力の形を、実装に即してまとめます。
@@ -71,7 +72,7 @@
 
 <h2 id="s01"><span class="no">01</span>値とリテラル</h2>
 
-<h3>組み込みの型</h3>
+<h3 id="search-組み込みの型">組み込みの型</h3>
 <table>
   <tr><th>型</th><th>内容</th><th>備考</th></tr>
   <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td>オーバーフローは2の補数で巻き戻る</td></tr>
@@ -85,7 +86,7 @@
   <tr><td>ユーザークラス</td><td><code>class</code> で定義した型</td><td>ジェネリクス（型パラメータ最大4つ）対応</td></tr>
 </table>
 
-<h3>整数リテラル</h3>
+<h3 id="search-整数リテラル">整数リテラル</h3>
 <p>
   10進数だけです（<code>0x10</code> のような16進表記はありません）。
   桁区切りの <code>_</code> と指数部を書けます（<code>1_000_000</code>、<code>1e6</code>、<code>12_3e1_0</code>）。
@@ -109,7 +110,7 @@ put 12_3e1_0</pre>
 1230000000000</pre>
 </figure>
 
-<h3>bool 値</h3>
+<h3 id="search-bool-値">bool 値</h3>
 <p>
   リテラルは <code>true</code> / <code>false</code>（短縮形 <code>T</code> / <code>F</code>）で、比較や論理演算の結果としても得ます。
   表示すると <code>true</code> / <code>false</code> になります。
@@ -120,7 +121,7 @@ put 12_3e1_0</pre>
   <code>__bool__</code> の無いクラスを条件に使うとコンパイルエラーになります。
 </p>
 
-<h3>文字列リテラル</h3>
+<h3 id="search-文字列リテラル">文字列リテラル</h3>
 <p>
   <code>"..."</code> または <code>'...'</code> で囲みます（Python と同じで、どちらの形でも同じ <code>str</code> です）。エスケープは <code>\n</code>（改行）、<code>\t</code>（タブ）、<code>\r</code>（復帰）、<code>\\</code>、<code>\"</code>、<code>\'</code>、<code>\0</code> と、<code>\xHH</code>（16進2桁で文字コードを直接指定）です。
   この表に無いエスケープはコンパイルエラーになります。
@@ -144,7 +145,7 @@ q"q
 true</pre>
 </figure>
 
-<h3>f-string</h3>
+<h3 id="search-f-string">f-string</h3>
 <p>
   先頭に <code>f</code> を付けると f-string になります（<code>f"..."</code> と <code>f'...'</code> の両形があり、通常の文字列と同じ <code>str</code> です）。
   中の <code>{式}</code> が、式の値を文字列化したもので置き換わります。文字列化は <code>print</code> と同じで、<code>__str__</code> の無い型の値と、型の分からない値は埋め込めません（コンパイルエラー）。
@@ -167,7 +168,7 @@ put f"{{x}} は {x}"</pre>
 {x} は 42</pre>
 </figure>
 
-<h3>配列リテラル</h3>
+<h3 id="search-配列リテラル">配列リテラル</h3>
 <table>
   <tr><th>形</th><th>意味</th></tr>
   <tr><td><code>[1, 2, 3]</code></td><td>要素を並べた配列。要素の型はすべて同じでなければならない（混ぜるとエラー）</td></tr>
@@ -177,7 +178,7 @@ put f"{{x}} は {x}"</pre>
 </table>
 
 
-<h3>タプル</h3>
+<h3 id="search-タプル">タプル</h3>
 <p>
   要素の型と個数で同一性が決まる構造的な型です。型は <code>(int, str)</code> の形で書き、注釈・戻り値型・配列の要素型・<code>Dict</code> の型引数など、型が現れる全ての位置で使えます。
   リテラルは <code>(式, ...)</code> で、<code>(x)</code> は従来どおりの括弧式、<code>(x,)</code> は1要素のタプル、<code>()</code> は値ではないためエラーです。要素数は最大16個までです（実装上の上限）。
@@ -201,7 +202,7 @@ x
 true</pre>
 </figure>
 
-<h3>Dict リテラル</h3>
+<h3 id="search-dict-リテラル">Dict リテラル</h3>
 <p>
   <code>{キー: 値, ...}</code> は <code>Dict</code> のリテラルです。キーは全て同じ型、値も全て同じ型でなければならず、キーが重複した場合は後勝ちです。
   <code>{}</code> は空の <code>Dict</code> で、注釈や代入先から要素型が決まる場合だけ書けます。
@@ -220,7 +221,7 @@ put e.len</pre>
 0</pre>
 </figure>
 
-<h3>内包表記</h3>
+<h3 id="search-内包表記">内包表記</h3>
 <p>
   <code>[要素式 for 変数 in 対象]</code> は、対象の各要素について要素式を評価して集めた新しい配列です。対象は for 文と同じく反復できるもの（配列・Range・<code>str</code>・<code>Dict</code> のキー・イテレータプロトコルを持つクラス）で、1回だけ評価されます。末尾に <code>if 条件</code> を付けると条件を満たす要素だけが入り、<code>if</code> は複数並べてもよく（並び順に短絡します）、for 節は1つだけです。糖衣形 <code>[要素式 変数@対象]</code> もあります（<a href="sugar.html">糖衣集</a>）。
 </p>
@@ -244,7 +245,7 @@ b = [x * 2 for x in a if x % 2 == 0]
 a! b!</pre>
 </figure>
 
-<h3>ループ分解と <code>.enum</code></h3>
+<h3 id="search-ループ分解と-enum">ループ分解と <code>.enum</code></h3>
 <p>
   ループ変数の位置に名前をカンマで並べると、各要素を分解して受け取れます（<code>for idx, val in upd:</code>、糖衣形 <code>idx, val @ upd:</code>）。
   分解できる要素はタプル・<code>Pos2</code> / <code>Pos3</code>・配列で、対象は括弧で入れ子にでき（<code>i, (c, u, v) @ edge.enum:</code>）、<code>_</code> は捨て専用です。
@@ -334,7 +335,7 @@ put x, x &gt;&gt; 64, -5 &gt;&gt; 64</pre>
 1048576 0 -1</pre>
 </figure>
 
-<h3>所属判定 <code>in</code> / <code>not in</code></h3>
+<h3 id="search-所属判定-in-not-in">所属判定 <code>in</code> / <code>not in</code></h3>
 <p>
   <code>x in a</code> は、<code>x</code> が <code>a</code> に含まれるかどうかを返す <code>bool</code> の演算子で、
   <code>a.__contains__(x)</code> へ展開されます（<a href="#s12">§12</a>）。<code>x not in a</code> はその否定です。
@@ -363,7 +364,7 @@ true false true
 true false</pre>
 </figure>
 
-<h3>冪乗 <code>**</code></h3>
+<h3 id="search-冪乗">冪乗 <code>**</code></h3>
 <p>
   <code>a ** b</code> は冪乗です。右結合で、<code>*</code> より強く結びます。単項マイナスは冪乗全体に掛かるため
   <code>-2 ** 2</code> は <code>-(2 ** 2)</code> で -4 になります（指数側は <code>2 ** -1</code> のように単項マイナスを取れます）。
@@ -382,7 +383,7 @@ true false</pre>
 <pre>1024 512 -4 18</pre>
 </figure>
 
-<h3>矢印演算子 <code>&lt;-</code> / <code>-&gt;</code></h3>
+<h3 id="search-矢印演算子">矢印演算子 <code>&lt;-</code> / <code>-&gt;</code></h3>
 <p>
   オペランドの型で意味が決まります。解決順は次のとおりです。
 </p>
@@ -410,7 +411,7 @@ put a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b</pre>
 <pre>false true false true</pre>
 </figure>
 
-<h3>優先順位</h3>
+<h3 id="search-優先順位">優先順位</h3>
 <p>高い順に並べます。</p>
 <table>
   <tr><th>順位</th><th>演算子</th></tr>
@@ -493,7 +494,7 @@ put a2, b2, c2</pre>
 
 <h2 id="s04"><span class="no">04</span>文とブロック</h2>
 
-<h3>ブロックの2形式</h3>
+<h3 id="search-ブロックの2形式">ブロックの2形式</h3>
 <p>
   ブロックは <code>{ }</code> 形式と、<code>:</code> ＋インデント形式のどちらでも書け、ブロックごとに独立に選べます（同じファイル・同じ入れ子で混ぜても構いません）。
   <code>:</code> 形式では、インデントが戻ったところでブロックが終わります。<code>:</code> の同じ行に文を1つ書く1行形も使えます。
@@ -524,7 +525,7 @@ if (1 &lt; 2): put 5</pre>
 5</pre>
 </figure>
 
-<h3>文の終わりと改行</h3>
+<h3 id="search-文の終わりと改行">文の終わりと改行</h3>
 <p>
   文は <code>;</code> で終えますが、<code>;</code> は省略できます。その場合、文の終わりは改行でなければなりません
   （同じ行に文を続けるには <code>;</code> が要ります）。ブロック <code>{ }</code> の直後はどちらも要りません。余分な <code>;</code>（空文）は読み飛ばされます。
@@ -555,7 +556,7 @@ put z</pre>
 1 2</pre>
 </figure>
 
-<h3>複数テストケースのセクション <code>TESTCASE</code> / <code>@@</code></h3>
+<h3 id="search-複数テストケースのセクション-testcase">複数テストケースのセクション <code>TESTCASE</code> / <code>@@</code></h3>
 <p>
   入力の先頭にケース数 T があり、独立したケースが T 個続く形式（複数テストケース問題）のためのセクションです。トップレベルに1回だけ <code>TESTCASE</code>（糖衣は <code>@@</code>）と置くと、それ以降のトップレベル文が「ケース本体」になり、マーカーの位置で T を読んで本体を T 回実行します。本体は関数として切り出されるため、ローカル変数はケースごとにまっさらになります。本体より前に書かれた def・グローバル初期化は1回だけ実行され、本体からは通常の関数の作法で見えます（グローバルへの代入はケースをまたいで残ります）。本体の中の <code>&lt;-</code> / <code>return</code>（値なし）は「このケースを終えて次へ」で、値を返す形はエラーです。マーカーの後に書かれた def・class も通常のトップレベル定義として扱います。糖衣については<a href="sugar.html#sugar-testcase">糖衣集</a>も参照してください。
 </p>
@@ -580,7 +581,7 @@ put z</pre>
 30</pre>
 </figure>
 
-<h3>分岐とループ</h3>
+<h3 id="search-分岐とループ">分岐とループ</h3>
 <table>
   <tr><th>文</th><th>形</th><th>備考</th></tr>
   <tr><td>条件分岐</td><td><code>if 式 ブロック</code>、<code>elif</code>、<code>else</code></td><td>条件の括弧は任意（<code>if (式)</code> とも書ける）。<code>elif</code> は <code>else</code> の中の <code>if</code> と同じ。文頭の <code>?</code> でも始められる（<code>? 式 ブロック</code>。<code>if</code> の糖衣）。<code>else</code> / <code>elif</code> は糖衣として <code>|</code> でも書ける（<code>| ブロック</code> が <code>else</code>、<code>| 式 ブロック</code> が <code>elif</code>。for...else の <code>else</code> も同様。いずれも<a href="sugar.html">糖衣集</a>参照）</td></tr>
@@ -696,7 +697,7 @@ def main() -&gt; int {
 100</pre>
 </figure>
 
-<h3>借用引数 <code>ro</code> / <code>rw</code></h3>
+<h3 id="search-借用引数-ro-rw">借用引数 <code>ro</code> / <code>rw</code></h3>
 <p>
   配列は値セマンティクスで、通常の引数は呼び出しのたびに中身を複製して渡されます。
   関数定義で引数名の前に <code>ro</code>（記号形 <code>$</code>）を付けると、複製せずに
@@ -733,7 +734,7 @@ def main() {
 11</pre>
 </figure>
 
-<h3>自動メモ化 <code>memo def</code></h3>
+<h3 id="search-自動メモ化-memo-def">自動メモ化 <code>memo def</code></h3>
 <p>
   <code>memo def 名前(引数, ...) ブロック</code>（コロン形は <code>memo:名前(引数, ...):</code>）で定義した関数は、
   引数と戻り値の対応を自動でキャッシュします。同じ引数で再び呼ぶと本体を実行せず、キャッシュから返します。
@@ -973,7 +974,7 @@ a 7
   起動時に読み込まれる prelude が定義する型です。メソッドのうち引数を取らないものは、呼び出しの括弧を省略できます（例: <code>a.len</code>）。
 </p>
 
-<h3>int</h3>
+<h3 id="search-int">int</h3>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>__add__</code> <code>__sub__</code> <code>__mul__</code> <code>__div__</code> <code>__mod__</code></td><td>四則演算と剰余。除算・剰余は床方式（§01）</td></tr>
@@ -983,7 +984,7 @@ a 7
   <tr><td><code>__str__</code></td><td>10進表記</td></tr>
 </table>
 
-<h3>inf</h3>
+<h3 id="search-inf">inf</h3>
 <p>
   有限の整数に +INF と −INF を加えた、<code>int</code> の拡張型です。DP の「到達不能」を表す INF のためにあります。
   値のリテラルは <code>INF</code> で、<code>-INF</code> は単項マイナスで得ます。有限値の範囲は ±4611686018427387903（2<sup>62</sup>−1）までです。
@@ -1015,14 +1016,14 @@ put dp[1], dp[2], dp[1] + INF</pre>
 <pre>7 inf inf</pre>
 </figure>
 
-<h3>bool</h3>
+<h3 id="search-bool">bool</h3>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>__hash__</code></td><td>真は 1、偽は 0</td></tr>
   <tr><td><code>__str__</code></td><td><code>true</code> / <code>false</code></td></tr>
 </table>
 
-<h3>str</h3>
+<h3 id="search-str">str</h3>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）</td></tr>
@@ -1124,7 +1125,7 @@ ABC abc
 A ab</pre>
 </figure>
 
-<h3>配列 <code>[T]</code></h3>
+<h3 id="search-配列-t">配列 <code>[T]</code></h3>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>len</code></td><td>要素数</td></tr>
@@ -1368,7 +1369,7 @@ put ["a", "bb", "ccc"].map(_.len)</pre>
 
 <h2 id="s10"><span class="no">10</span>範囲と反復プロトコル</h2>
 
-<h3>Range</h3>
+<h3 id="search-range">Range</h3>
 <p>
   <code>a..b</code> は終端を含まない範囲、<code>a..=b</code> は終端を含む範囲です。値は <code>Range</code> 型で、変数に保持できます。
   <code>a &gt; b</code> のときは降順になります（並びの集合は昇順の場合と同じで、順序だけが逆です。たとえば <code>5..0</code> は 4, 3, 2, 1, 0）。
@@ -1397,7 +1398,7 @@ for i in r.rev { put i }</pre>
 1</pre>
 </figure>
 
-<h3>二分探索 <code>first_true</code> / <code>last_true</code></h3>
+<h3 id="search-二分探索-first_true-last_true">二分探索 <code>first_true</code> / <code>last_true</code></h3>
 <p>
   <code>first_true(range, pred)</code> と <code>last_true(range, pred)</code> は、範囲 <code>l..r</code>（半開区間 [l, r)）または <code>l..=r</code>（閉区間 [l, r]）の上で述語 <code>pred: fn(int) -&gt; bool</code> を二分探索し、真になる最小・最大の整数を返します（<code>Range</code> 型の変数も渡せます）。
   <code>first_true</code> は <code>false ... false, true ... true</code>、<code>last_true</code> は <code>true ... true, false ... false</code> の単調性を前提とします。
@@ -1430,7 +1431,7 @@ put last_true(1..=10, _ * _ &lt;= 0)</pre>
 0</pre>
 </figure>
 
-<h3>反復プロトコル</h3>
+<h3 id="search-反復プロトコル">反復プロトコル</h3>
 <p>
   <code>for x in 式</code> は、式の値の <code>__iter__()</code> が返すイテレータに対して、
   <code>__has_next__()</code>（<code>bool</code> を返す）が真の間 <code>__next__()</code> で値を取り出す形に展開されます。
@@ -1485,7 +1486,7 @@ for v in Count(3) { put v }</pre>
 
 <h2 id="s11"><span class="no">11</span>コレクション</h2>
 
-<h3>Dict&lt;K, V&gt; — 辞書</h3>
+<h3 id="search-dict-k-v-辞書">Dict&lt;K, V&gt; — 辞書</h3>
 <p>
   構築には既定値ファクトリが必須で、<code>d: Dict&lt;str, int&gt; = Dict(zero_int)</code> のように書きます
   （ファクトリは「無かったキー」を生やすための既定値を作る関数で、キーごとに呼ばれます）。
@@ -1528,7 +1529,7 @@ true false
 a</pre>
 </figure>
 
-<h3>Deque&lt;T&gt; — 両端キュー</h3>
+<h3 id="search-deque-t-両端キュー">Deque&lt;T&gt; — 両端キュー</h3>
 <p>
   Queue としても Stack としても使える両端キューです。構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、
   型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code> の各形で書けます。
@@ -1586,14 +1587,14 @@ put y, q.to_array()</pre>
 2 30 1</pre>
 </figure>
 
-<h3>FileData — read_file の結果</h3>
+<h3 id="search-filedata-read_file-の結果">FileData — read_file の結果</h3>
 <table>
   <tr><th>フィールド</th><th>内容</th></tr>
   <tr><td><code>ok: bool</code></td><td>開けて最後まで読めたときだけ真。空のファイルは真で <code>text</code> は空</td></tr>
   <tr><td><code>text: str</code></td><td>ファイル全体の内容。読めなかったときは空</td></tr>
 </table>
 
-<h3>Pos2 / Pos3 — 座標</h3>
+<h3 id="search-pos2-pos3-座標">Pos2 / Pos3 — 座標</h3>
 <p>
   グリッド上の座標を表すクラスです。<code>Pos2</code> はフィールド <code>x: int</code>、<code>y: int</code>、<code>Pos3</code> はそれに <code>z: int</code> を加えたものを持ちます。
   式の位置で <code>{1, 2}</code> と書くと <code>Pos2</code>、<code>{1, 2, 3}</code> と書くと <code>Pos3</code> のリテラルになります（糖衣集の「式の糖衣」参照）。<code>(1, 2)</code> はタプルであり、座標ではありません。
@@ -1620,7 +1621,7 @@ put d[{1, 2}], d[{3, 3}]</pre>
 7 0</pre>
 </figure>
 
-<h3>DIR4 / DIR8 — 方向定数</h3>
+<h3 id="search-dir4-dir8-方向定数">DIR4 / DIR8 — 方向定数</h3>
 <p>
   グリッド走査のための、移動方向を集めた <code>[Pos2]</code> の定数です。第0成分が行方向（下が +）、第1成分が列方向（右が +）で、どちらも <code>{1, 0}</code> から反時計回り（画面上の見た目）です。
   <code>DIR4</code> は上下左右の4方向 <code>[{1, 0}, {0, 1}, {-1, 0}, {0, -1}]</code>、<code>DIR8</code> は斜めを含む8方向 <code>[{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}]</code> です。
@@ -1672,7 +1673,7 @@ for d in DIR4 {
 
 <h2 id="s13"><span class="no">13</span>入出力</h2>
 
-<h3>出力</h3>
+<h3 id="search-出力">出力</h3>
 <table>
   <tr><th>形</th><th>内容</th></tr>
   <tr><td><code>print(x)</code></td><td>値を文字列化して改行つきで出す。文字列化の規則: 文字列はそのまま、数値は10進、<code>bool</code> は <code>true</code> / <code>false</code>、配列は要素を空白区切り（入れ子も平らに）、クラスは <code>__str__</code> の結果。<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラー</td></tr>
@@ -1683,7 +1684,7 @@ for d in DIR4 {
   <tr><td><code>debug(x)</code></td><td><code>eprint</code> と同じく標準エラー出力へ出すが、debug モード（下記）でのみ生成される。submit モードでは引数の評価ごと文が消える</td></tr>
 </table>
 
-<h3>debug モードと submit モード</h3>
+<h3 id="search-debug-モードと-submit-モード">debug モードと submit モード</h3>
 <p>
   コンパイラには2つのモードがあり、フラグで選びます。同時指定はエラーで、既定は submit モードです。
 </p>
@@ -1705,7 +1706,7 @@ for d in DIR4 {
   <code>print</code> などと同じくそちらが優先されます。
 </p>
 
-<h3>入力</h3>
+<h3 id="search-入力">入力</h3>
 <p>
   <code>in</code> は代入の右辺だけでなく、式の途中でも使えます。
 </p>
@@ -1805,7 +1806,7 @@ put a[1]</pre>
 4 5 6</pre>
 </figure>
 
-<h3>コマンドライン引数とファイル</h3>
+<h3 id="search-コマンドライン引数とファイル">コマンドライン引数とファイル</h3>
 <table>
   <tr><th>関数</th><th>内容</th></tr>
   <tr><td><code>args() -&gt; [str]</code></td><td>コマンドライン引数全体。<code>[0]</code> はプログラム名（起動されたときの文字列そのまま）</td></tr>
@@ -1834,7 +1835,7 @@ false 0</pre>
 
 <h2 id="s14"><span class="no">14</span>キーワードと型注釈</h2>
 
-<h3>キーワード</h3>
+<h3 id="search-キーワード">キーワード</h3>
 <p>
   <code>def</code> <code>class</code> <code>if</code> <code>elif</code> <code>else</code> <code>while</code> <code>for</code> <code>break</code> <code>continue</code> <code>return</code> <code>in</code> <code>in_str</code> <code>in_line</code> <code>put</code> <code>yn</code> <code>fn</code>
   の16語です。これらは識別子として使えません（変数名・関数名・フィールド名・メソッド名のどれにも使えません）。
@@ -1843,7 +1844,7 @@ false 0</pre>
   それ以外では通常の識別子として使えます（§05）。
 </p>
 
-<h3>型注釈を書ける場所</h3>
+<h3 id="search-型注釈を書ける場所">型注釈を書ける場所</h3>
 <table>
   <tr><th>場所</th><th>形</th><th>必須かどうか</th></tr>
   <tr><td>変数の束縛</td><td><code>x: int = 5</code></td><td>任意。再代入の型も縛る</td></tr>
@@ -1887,7 +1888,7 @@ false 0</pre>
   <code>print</code> / <code>eprint</code> / <code>exit</code> は prelude の関数ではなく、コンパイラが直接書き換える組み込みです（<a href="#s13">§13</a>）。<code>min</code> / <code>max</code> も組み込みで、可変引数を受けます。
 </p>
 
-<h3>型・クラス</h3>
+<h3 id="search-型-クラス">型・クラス</h3>
 <table>
   <tr><th>名前</th><th>概要</th><th>詳細</th></tr>
   <tr><td><a href="lib/int.html"><code>int</code></a></td><td>整数</td><td><a href="#s09">§09</a></td></tr>
@@ -1914,7 +1915,7 @@ false 0</pre>
   <tr><td><a href="lib/pos3.html"><code>Pos3</code></a></td><td>三次元座標（<code>x</code>、<code>y</code>、<code>z</code>）</td><td><a href="#s11">§11</a></td></tr>
 </table>
 
-<h3>関数</h3>
+<h3 id="search-関数">関数</h3>
 <table>
   <tr><th>名前</th><th>概要</th><th>詳細</th></tr>
   <tr><td><a href="lib/zero_int.html"><code>zero_int() -&gt; int</code></a></td><td>初期値ファクトリ（0 を返す）。<code>Dict</code> / <code>Deque</code> の構築に渡す</td><td><a href="#s11">§11</a></td></tr>
@@ -1947,14 +1948,14 @@ false 0</pre>
   <tr><td><a href="lib/print_str.html"><code>print_str(s: str)</code></a></td><td>文字列を改行つきで出す（prelude 内部の出力補助）</td><td><a href="#s13">§13</a></td></tr>
 </table>
 
-<h3>定数</h3>
+<h3 id="search-定数">定数</h3>
 <table>
   <tr><th>名前</th><th>概要</th><th>詳細</th></tr>
   <tr><td><code>DIR4: [Pos2]</code></td><td>グリッドの4方向（上下左右）。<code>{1, 0}</code> から反時計回り（画面上の見た目）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><code>DIR8: [Pos2]</code></td><td>グリッドの8方向（斜めを含む）。<code>{1, 0}</code> から反時計回り（画面上の見た目）</td><td><a href="#s11">§11</a></td></tr>
 </table>
 
-<h3>内部用（利用側から直接使うものではありません）</h3>
+<h3 id="search-内部用-利用側から直接使うものではありません">内部用（利用側から直接使うものではありません）</h3>
 <table>
   <tr><th>名前</th><th>役割</th></tr>
   <tr><td><code>__println(s: str)</code></td><td><code>print</code> の実体</td></tr>
