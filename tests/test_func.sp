@@ -62,43 +62,49 @@ def sort_with(a: [int], cmp: fn(int, int) -> int) -> [int] {
 }
 def t019() { g = dbl; return g(10); }
 def t020() { return apply1(dbl, 1); }
-def t021() { return apply1(fn(v: int) -> int { return v + 100; }, 1); }
-def t022() { return apply1(fn(v) { return v + 1000; }, 1); }
-def t023() { return apply1(v -> v + 5, 1); }
-def t024() { return (fn(x: int) -> int { return x * 3; })(7); }
-def t025() { x = 10; f = fn() -> int { return x + 1; }; return f(); }
+def t021() { return apply1((v: int) -> int => v + 100, 1); }
+def t022() { return apply1((v) => v + 1000, 1); }
+def t023() { return apply1(_ + 5, 1); }
+def t024() { return ((x: int) -> int => x * 3)(7); }
+def t025() { x = 10; f = () -> int => x + 1; return f(); }
 def t026() {
     y = 1;
-    c = fn() -> int { y = y + 1; return y; };
+    c = () -> int =>:
+        y = y + 1;
+        return y;
     c();
     return c();
 }
 def t027() {
     y = 1;
-    c = fn() -> int { y = y + 1; return y; };
+    c = () -> int =>:
+        y = y + 1;
+        return y;
     c();
     c();
     return y;
 }
-def t028() { z = 1; g = fn() -> int { return z; }; z = 99; return g(); }
+def t028() { z = 1; g = () -> int => z; z = 99; return g(); }
 def t029() {
     w = 7;
-    maker = fn() -> fn() -> int { return fn() -> int { return w; }; };
+    maker = () -> fn() -> int => () -> int => w;
     inner = maker();
     return inner();
 }
 def t030() {
-    maker = fn() -> fn() -> int { local = 5; return fn() -> int { return local; }; };
+    maker = () -> fn() -> int =>:
+        local = 5;
+        return () -> int => local;
     inner = maker();
     return inner();
 }
-def t031() { a = [1, 2, 3]; s = fn() -> int { return a[0] + a[1] + a[2]; }; return s(); }
+def t031() { a = [1, 2, 3]; s = () -> int => a[0] + a[1] + a[2]; return s(); }
 def t032() {
-    fs = [fn() -> int { return 0; }; 3];
+    fs = [() -> int => 0; 3];
     i = 0;
     while (i < 3) {
         v = i * 10;
-        fs[i] = fn() -> int { return v; };
+        fs[i] = () -> int => v;
         i = i + 1;
     }
     f0 = fs[0];
@@ -107,7 +113,7 @@ def t032() {
     return f0() + f1() + f2();
 }
 def t033() {
-    factory = fn() -> [int] { return [0; 2]; };
+    factory = () -> [int] => [0; 2];
     a1 = factory();
     a2 = factory();
     a1[0] = 5;
@@ -115,26 +121,25 @@ def t033() {
 }
 def t034() {
     h = dbl;
-    return apply6(fn(a: int, b: int, c: int, d: int, e: int, g: int) -> int { return a + b + c + d + e + g; }, h(1) - 1);
+    return apply6((a: int, b: int, c: int, d: int, e: int, g: int) -> int => a + b + c + d + e + g, h(1) - 1);
 }
 def t035() {
     base = dbl;
-    wrap = fn(x: int) -> int { return base(x) + 1; };
+    wrap = (x: int) -> int => base(x) + 1;
     return wrap(5);
 }
 def t036() {
     a = [3, 1, 2];
     # step 96: 引数の配列はコピーされるため、並べ替えた結果は
     # 戻り値で受け取る（引数経由の書き換えは呼び出し側へ届かない）
-    a = sort_with(a, (x, y) -> x - y);
+    a = sort_with(a, _1 - _2);
     return a[0] * 100 + a[1] * 10 + a[2];
 }
 def t037() {
     x = 1;
-    maker = fn() -> fn() -> int {
+    maker = () -> fn() -> int =>:
         x = x + 10;
-        return fn() -> int { return x; };
-    };
+        return () -> int => x;
     inner = maker();
     r = inner();
     if (x != 1) { return -1; }
@@ -167,9 +172,9 @@ def t039() {
 def t040() {
     # step 66: ラムダの3形は従来どおり（裸の識別子は未束縛名のとき、
     # (x, y) 形と fn 形は形で区別される）
-    f: fn(int) -> int = v -> v * 3;
-    g: fn(int, int) -> int = (p, q) -> p - q;
-    h = fn(x: int) -> int { return x + 1; };
+    f: fn(int) -> int = v => v * 3;
+    g: fn(int, int) -> int = (p, q) => p - q;
+    h = (x: int) -> int => x + 1;
     return f(10) + g(10, 3) + h(1);
 }
 
@@ -305,7 +310,13 @@ def depth101(n: int) { a = [n, n + 1]; if (n <= 0) { return a[0] + a[1]; } retur
 def t068() { return depth101(50); }
 # step 101: ラムダに捕捉された変数はドロップされない（捕捉先が
 # 生きている間、付け替えも安全でなければならない）
-def t069() { a = [1, 2, 3]; f = fn() -> int { a.append(4); return a.len; }; r = f(); a = [9]; return r * 100 + a.len * 10 + a[0]; }
+def t069() {
+    a = [1, 2, 3];
+    f = () -> int =>:
+        a.append(4);
+        return a.len;
+    r = f(); a = [9]; return r * 100 + a.len * 10 + a[0];
+}
 
 # step 106: 借用引数（ro / rw）
 def b_upd(rw a: [int]) { a[0] = 99; a.append(7); }
@@ -349,7 +360,13 @@ def ir85() -> [int] { a = [1, 2, 3]; return a + [4]; }
 def t085() { b = ir85(); return b.sum(); }
 def ir86() -> [int] { a = [[1, 2], [3, 4]]; return a[1]; }
 def t086() { b = ir86(); return b.sum(); }
-def t087() { a = [1, 2, 3]; f = fn(x: int) -> int { s = a.sum(); return s + x; }; return f(10); }
+def t087() {
+    a = [1, 2, 3];
+    f = (x: int) -> int =>:
+        s = a.sum();
+        return s + x;
+    return f(10);
+}
 def ir88() -> str { t = "abcde"; s = t.len(); return t; }
 def t088() { return ir88().len(); }
 
@@ -361,7 +378,12 @@ def ir90() { return ir82(); }
 def t090() { b = ir90(); c = [7, 7, 7]; return b.sum(); }
 def ir91() { s = "ab"; return s + "cd"; }
 def t091() { return ir91().len(); }
-def t092() { g = fn(x: int) { a = [1, 2, 3]; return a; }; b = g(0); c = [7, 7, 7]; return b.sum(); }
+def t092() {
+    g = (x: int) =>:
+        a = [1, 2, 3];
+        return a;
+    b = g(0); c = [7, 7, 7]; return b.sum();
+}
 def ir93() { a = [1, 2, 3]; if (a.len() == 3) { return a; } else { return a; } }
 def t093() { b = ir93(); c = [7, 7, 7]; return b.sum(); }
 def ir94() { a = [1, 2, 3]; b = a; return b; }

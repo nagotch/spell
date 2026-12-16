@@ -173,7 +173,7 @@ a</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — ラムダをファクトリにする</figcaption>
-<pre>d: Dict&lt;str, int&gt; = Dict(fn() -&gt; int { return 100 })
+<pre>d: Dict&lt;str, int&gt; = Dict(() -&gt; int =&gt; 100)
 &lt;&lt; d["missing"]</pre>
 </figure>
 <figure class="out">

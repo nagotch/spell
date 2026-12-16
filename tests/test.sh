@@ -43,7 +43,7 @@ tests=(
     "def one(v: int) -> int { return v; } def two(a: int, b: int) -> int { return a * 10 + b; } def main() { return two(one(1) + one(2), one(3) + one(4) * one(5)); }|53"
     "def one(v: int) -> int { return v; } def main() { s = 0; i = 0; while (i + one(0) < 5) { s = s + one(i); i = i + 1; } return s; }|10"
     "def plus(a: int, b: int) -> int { return a + b; } def inc(v: int) -> int { return v + 1; } def main() { f = plus; g = inc; return f(g(10), 5); }|16"
-    "def add2(a: int, b: int) -> int { return a + b; } def main() { base = 100; f = fn(v: int) -> int { return v + base; }; return f(add2(1, 2)); }|103"
+    "def add2(a: int, b: int) -> int { return a + b; } def main() { base = 100; f = (v: int) -> int => v + base; return f(add2(1, 2)); }|103"
     # step 61: 引数の評価順（リーフな前の引数は、後の引数の代入より先に読まれる）
     "def two(a: int, b: int) -> int { return a * 100 + b; } def main() { x = 1; r = two(x, x = 7); return r; }|107"
     # step 61: 単純な __init__ の埋め込み（引数の入れ替え・同じフィールドへの再代入）
@@ -155,7 +155,7 @@ tests=(
     "def main(x: int) -> int { return 1; } def main() { return 42; }|42"
     # step 91: 関数型を引数に取るオーバーロード同士でラベルが衝突
     # しないこと（fn 型の表記には引数の個数も入る）
-    "def f(g: fn() -> fn(int) -> str) -> int { return 1; } def f(g: fn(fn() -> int) -> str) -> int { return 2; } def main() { a: fn() -> fn(int) -> str = fn() -> fn(int) -> str { return fn(x: int) -> str { return \"a\"; }; }; b: fn(fn() -> int) -> str = fn(g: fn() -> int) -> str { return \"b\"; }; return f(a) * 10 + f(b); }|12"
+    "def f(g: fn() -> fn(int) -> str) -> int { return 1; } def f(g: fn(fn() -> int) -> str) -> int { return 2; } def main() { a: fn() -> fn(int) -> str = () -> fn(int) -> str => (x: int) -> str => \"a\"; b: fn(fn() -> int) -> str = (g: fn() -> int) -> str => \"b\"; return f(a) * 10 + f(b); }|12"
     # step 92: 可変引数の min / max と abs。ユーザ定義の同名関数が
     # あればそちらが優先される（print と同じ方針）
     "def main() { return min(3, 5) * 10 + max(3, 5) + 7; }|42"
@@ -221,7 +221,7 @@ error_tests=(
     # step 140: `-> void` 注釈と暗黙リターン廃止
     "def f() -> void { return 5; } def main() { return 0; }|の戻り値は\`void\`ですが、値が返されています"
     "def f() -> void { <- 5; } def main() { return 0; }|の戻り値は\`void\`ですが、値が返されています"
-    "def main() { g = fn(x: int) -> void { return x; }; g(1); return 0; }|の戻り値は\`void\`ですが、値が返されています"
+    $'def main():\n    g = (x: int) -> void =>:\n        return x\n    g(1)\n    return 0\n|の戻り値は`void`ですが、値が返されています'
     "def f(x: void) { return 0; } def main() { return 0; }|型\`void\`は関数の戻り値の位置にのみ書けます"
     "class C { x: void; def __init__(self) { } } def main() { return 0; }|型\`void\`は関数の戻り値の位置にのみ書けます"
     "def main() { x: [void] = []; return 0; }|型\`void\`は関数の戻り値の位置にのみ書けます"
@@ -307,7 +307,7 @@ error_tests=(
     "class B1<T> { v: T; def __init__(self, v: T) { self.v = v; } } class B2<T> { v: T; def __init__(self, v: T) { self.v = v; } } class W<T> { v: B1<T>; def __init__(self, v: B1<T>) { self.v = v; } } def main() { w = W(B2(5)); return 0; }|型引数を推論できません"
     "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { d: Dict<P, int> = Dict(zero_int); d[P(1)] = 1; return 0; }|メソッド\`__hash__\`は定義されていません"
     "def main() { d = Dict(zero_int); return 0; }|型引数を推論できません"
-    "def main() { g = x -> x; return 0; }|ラムダの引数の型が分かりません"
+    "def main() { g = x => x; return 0; }|ラムダの引数の型が分かりません"
     "def id_str(s: str) -> str { return s; } def main() { f: fn(int) -> int = id_str; return 0; }|fn(int) -> int"
     "def main() { x = 5; return x(1); }|型の値は呼び出せません"
     "def twice(x: int) -> int { return x * 2; } def main() { twice += 1; return 0; }|fn(int) -> int\`型と"
@@ -481,7 +481,6 @@ def main():
     # コンパイラが落ちず位置つきエラーになる
     "def f(x: int, : str) -> bool { return true; } def main() { return 0; }|引数名が必要ですが"
     "def main (|引数名が必要ですが"
-    "def main() { f = fn(: int) -> int { return 1; }; return f(0); }|引数名が必要ですが"
     # step 87: append で要素型が確定するため、宣言済みの戻り値型と
     # 違う要素を append して返すと検査で止まる。確定後の型違いの
     # append もエラーになる
@@ -562,7 +561,7 @@ def main():
     "def main() { s = f\"a}b\"; return 0; }|対応する\`{\`がありません"
     "def main() { x = 1; s = f'{x'; return 0; }|f-string の\`{\`を閉じる\`}\`がありません"
     "def main() { x = 1; s = f\"{x\"; return 0; }|f-string の\`{\`を閉じる\`}\`がありません"
-    "def main() { s = f\"{fn(x: int) -> int { return x; }(3)}\"; return 0; }|式の中では\`{\`は使えません"
+    "def main() { s = f\"{ {1: 2}[1] }\"; return 0; }|式の中では\`{\`は使えません"
     "def main() { x = 1; s = f\"{x # y}\"; return 0; }|コメントは書けません"
     # step 93: 書式指定は未対応。式の後に残る `:` で検出する
     "def main() { x = 1; s = f\"{x:03d}\"; return 0; }|書式指定（\`:\`以降）は未対応です"
@@ -676,7 +675,7 @@ def main():
     "def main() { for i in 3 { break 0; } return 0; }|深さは1以上の整数で指定してください"
     "def main() { for i in 3 { !0; } return 0; }|深さは1以上の整数で指定してください"
     "def main() { break 2; return 0; }|ループの外では\`break\`を使えません"
-    "def apply(f: fn(int) -> int, x: int) -> int { return f(x); } def main() { for i in 3 { y = apply(fn(v) { break 1; }, i); } return 0; }|ループの外では\`break\`を使えません"
+    $'def apply(f: fn(int) -> int, x: int) -> int:\n    return f(x)\ndef main():\n    for i in 3:\n        f: fn(int) -> int = v =>:\n            break 1\n        y = apply(f, i)\n    return 0\n|ループの外では`break`を使えません'
     # step 146: << の値なし・文キーワードの継続は従来どおりエラー。
     # 識別子と文字列リテラルの並置は、識別子が黙って捨てられていた
     # 既存の primary の挙動を直し、エラーになる
@@ -817,23 +816,32 @@ def main():
     "x = 0; if true { >> x; }|外側の変数と同名です"
     "s = \"outer\"; { >>> s; }|外側の変数と同名です"
     "def input(x: int) { { >> x-; } }|外側の変数と同名です"
-    "def input() { x = 0; f = fn() { >> x; }; }|外側の変数と同名です"
+    $'def input():\n    x = 0\n    f = () =>:\n        >> x\n|外側の変数と同名です'
     "def input() { >> x; } x = 0;|外側の変数と同名です"
     "a = [1]; a[0] := 2;|左辺には変数名が必要です"
     # step 170: 関数内再帰クロージャ・初期化前捕捉・メソッド値・
     # 戻り経路。いずれも従来は segfault か未定義の戻り値だった
-    "def outer() -> int { f = fn(n: int) -> int { if (n <= 1) { return 1; } return n * f(n - 1); }; return f(5); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
-    "def outer() -> int { f: fn(int) -> int = n -> f(n); return f(1); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
-    "def outer() -> int { is_even = fn(n: int) -> int { if (n == 0) { return 1; } return is_odd(n - 1); }; is_odd = fn(n: int) -> int { if (n == 0) { return 0; } return is_even(n - 1); }; return is_even(4); } def main() { return outer(); }|相互再帰は def / memo def で書いてください"
-    "def outer() -> int { f = fn() -> int { return x; }; x = 42; return f(); } def main() { return outer(); }|まだ初期化されていません"
+    $'def outer() -> int:\n    f = (n: int) -> int =>:\n        if n <= 1:\n            return 1\n        return n * f(n - 1)\n    return f(5)\ndef main():\n    return outer()\n|初期化される前にラムダへ捕捉されています'
+    "def outer() -> int { f: fn(int) -> int = n => f(n); return f(1); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
+    $'def outer() -> int:\n    is_even = (n: int) -> int =>:\n        if n == 0:\n            return 1\n        return is_odd(n - 1)\n    is_odd = (n: int) -> int =>:\n        if n == 0:\n            return 0\n        return is_even(n - 1)\n    return is_even(4)\ndef main():\n    return outer()\n|相互再帰は def / memo def で書いてください'
+    "def outer() -> int { f = () -> int => x; x = 42; return f(); } def main() { return outer(); }|まだ初期化されていません"
     "def main() { a = [3, 1, 2]; f = a.sort; f(); return 0; }|メソッド\`sort\`を関数値として取り出すことはできません"
     "def main() { a = [3, 1, 2]; f: fn() -> [int] = a.sorted; print(f()); return 0; }|ラムダで包んでください"
     "def main() { s = \"abc\"; f: fn() -> str = s.upper; print(f()); return 0; }|ラムダで包んでください"
     "def main() { s = \"abc\"; f: fn(str, str) -> str = s.replace; print(f(\"a\", \"b\")); return 0; }|メソッド\`replace\`を関数値として取り出すことはできません"
     "def g(x: int) -> int { x + 1; } def main() { return g(41); }|末尾の式は戻り値になりません"
-    "def main() { f = fn(x: int) -> int { x + 1; }; print(f(41)); return 0; }|末尾の式は戻り値になりません"
+    $'def main():\n    f = (x: int) -> int =>:\n        x + 1\n    print(f(41))\n    return 0\n|末尾の式は戻り値になりません'
     "def g(x: int) -> int { if (x > 0) { return x; } } def main() { return g(-1); }|戻り値\`int\`を返さずに本体の末尾へ落ちる経路があります"
     "def g(x: int) { if (x > 0) { return x; } } def main() { return 0; }|戻り値\`int\`を返さずに本体の末尾へ落ちる経路があります"
+    # step 194: 旧ラムダからの書き換え案内
+    "f = x -> x + 1|\`->\`を\`=>\`に書き換えてください"
+    "f = (x, y) -> x + y|\`->\`を\`=>\`に書き換えてください"
+    "f = () -> print(77)|\`->\`を\`=>\`に書き換えてください"
+    "f = x => y -> x + y|\`->\`を\`=>\`に書き換えてください"
+    "f = (x) -> y => x + y|\`->\`を\`=>\`に書き換えてください"
+    "f = fn(x: int) -> int { return x; }|式本体は\`(引数) => 式\`、複数文は\`(引数) =>:\`"
+    "a = [1, 2].map(fn(x) { return x + 1; })|式本体は\`(引数) => 式\`、複数文は\`(引数) =>:\`"
+    "def main() { f = fn(: int) -> int { return 1; }; return f(0); }|旧形式の\`fn\`ラムダは廃止されました"
     # step 171: `=>` 式ラムダ・`=>:` スイート本体・数値文脈だけの int 既定の誤り
     "def main() { f = (x: int) => y = x; return f(1); }|括弧で囲んでください"
     "def main() { y = 0; f = (x: int) => y += x; return f(1); }|括弧で囲んでください"
@@ -856,7 +864,7 @@ def main():
     # step 171 レビュー指摘の回帰テスト（P2-4・P3-5・P3-6・P3-7）
     "def main() { a = [1]; f = (x: int) => a <- x; return 0; }|括弧で囲んでください"
     "def main() { q = Deque(); f = (x: int) => x -> q; return 0; }|括弧で囲んでください"
-    $'def main() -> int:\n    f = (x: int) => y -> z =>:\n        return x + y + z\n    return f(1)(2)(3)\n|スイート本体は書けません'
+    $'def main() -> int:\n    f = (x: int) => _ + (z =>:\n        return x + z\n    )\n    return 0\n|スイート本体は書けません'
     $'def main() -> int:\n    f = p =>:\n        (a, b), c = p, 1\n        if p == p:\n            return a + b + c\n        return 0\n    return 0\n|ラムダの引数の型が分かりません'
     $'def main() -> int:\n    f = a =>:\n        s = 0\n        for x, y in a:\n            s += x + y\n        if a == a:\n            return s\n        return 0\n    return 0\n|ラムダの引数の型が分かりません'
     "def main() { f = x => +x; f(\"hi\"); return 0; }|int と既定しました"
@@ -865,8 +873,8 @@ def main():
     "def main() { f = x => x * 2; g = (s: str) => s; a = [g, f]; return 0; }|int と既定しました"
     "def main() { f = x => x * 2; t: (fn(str) -> str, int) = (f, 1); return 0; }|int と既定しました"
     "def foo(f: fn(str) -> str) -> int { return 1; } def foo(n: int) -> int { return n; } def main() { return foo(x => x * 2); }|int と既定しました"
-    $'def main() -> int:\n    f = (x) -> Bogus =>:\n        return x\n    return 0\n|型\`Bogus\`は定義されていません'
-    $'def main() -> int:\n    f = () -> Bogus =>:\n        return 1\n    return 0\n|型\`Bogus\`は定義されていません'
+    $'def main() -> int:\n    f = (x) -> Bogus =>:\n        return x\n    return 0\n|型`Bogus`は定義されていません'
+    $'def main() -> int:\n    f = () -> Bogus =>:\n        return 1\n    return 0\n|型`Bogus`は定義されていません'
     # step 172: ラムダを受ける prelude API の型エラー
     "def main() { a = [1, 2]; a.sort_by(_ > 0); return 0; }|順序比較（\`<\`）に対応していません"
     "def main() { a = [1, 2]; a.sorted_by(x => [x]); return 0; }|順序比較（\`<\`）に対応していません"
@@ -950,7 +958,9 @@ one_test() {
 }
 
 one_error_test() {
-    IFS='|' read -r input expected <<< "${error_tests[$1]}"
+    local test_case="${error_tests[$1]}"
+    local input="${test_case%|*}"
+    local expected="${test_case##*|}"
     printf '%s' "$input" > etmp.sp
     if [ "$BACKEND" = "c" ]; then
         "$SPELL" -C -o etmp.c etmp.sp 2> etmp.err
@@ -1620,7 +1630,7 @@ one_io_test "def main() { d: Dict<(int, int), str> = Dict(zero_str); d[(1, 2)] =
 one_io_test "def main() { m = {\"x\": 1, \"y\": 2}; print(m[\"x\"] + m[\"y\"]); m2: Dict<str, int> = {}; print(m2.len); m3 = {\"a\": 1, \"a\": 5}; print(m3[\"a\"]); return 0; }" "" "3\n0\n5\n"
 one_io_test "def main() { arr = [1, 2]; t1 = (arr, 5); t2 = t1; t2[0][0] = 99; print(t1[0][0]); print(arr[0]); x = t1[0]; x[0] = 7; print(t1[0][0]); print(x[0]); return 0; }" "" "1\n1\n1\n7\n"
 one_io_test $'def get() -> (int, str):\n    return (7, "seven")\n\ndef main():\n    n, s = get()\n    print(n)\n    print(s)\n    (a, (b, c)) = (1, (2, 3))\n    print(a)\n    print(b)\n    print(c)\n    return 0\n' "" "7\nseven\n1\n2\n3\n"
-one_io_test "def main() { t: [(int, int)] = [(1, 2)]; f: fn() -> (int, int) = fn() -> (int, int) { return (3, 4); }; d: Dict<str, (int, int)> = Dict(fn() -> (int, int) { return (0, 0); }); d[\"k\"] = (5, 6); print(t[0]); print(f()); print(d[\"k\"]); return 0; }" "" "(1, 2)\n(3, 4)\n(5, 6)\n"
+one_io_test "def main() { t: [(int, int)] = [(1, 2)]; f: fn() -> (int, int) = () -> (int, int) => (3, 4); d: Dict<str, (int, int)> = Dict(() -> (int, int) => (0, 0)); d[\"k\"] = (5, 6); print(t[0]); print(f()); print(d[\"k\"]); return 0; }" "" "(1, 2)\n(3, 4)\n(5, 6)\n"
 one_io_test "def main() { p = {3, 4}; print(p.x); q = p + {1, 1}; print(q); r: Pos2 = {5, 6}; print(r[0] + r[1]); s = {1, 2, 3}; print(s.z); return 0; }" "" "3\n4 5\n11\n3\n"
 one_io_test "def main() { ts = [(1, \"a\"), (2, \"b\")]; s = 0; for t in ts { s = s + t[0]; } print(s); print(f\"t={ts[1]}\"); return 0; }" "" "3\nt=(2, b)\n"
 one_io_test "def main() { a = [(9, 9); 3]; a[0] = (1, 1); print(a[1]); print(a[0]); big = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16); print(big[15]); return 0; }" "" "(9, 9)\n(1, 1)\n16\n"
@@ -1647,7 +1657,7 @@ one_io_test "class atuple_0 { x: int; def __init__(self, x: int) { self.x = x; }
 # 関数型の実体化と同居しても衝突しないこと。fn / class は
 # キーワード、array / int / str / bool は prelude 定義済みで
 # 宣言自体が弾かれる
-one_io_test "class tuple<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class var<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class addr<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class void<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class char<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class unknown<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class Box<U> { x: U; def __init__(self, x: U) { self.x = x; } def get(self) -> U { return self.x; } } def main() { print(tuple(1).get() + var(2).get() + addr(3).get() + void(4).get() + char(5).get() + unknown(6).get()); print(Box(tuple(10)).get().get() + Box(var(20)).get().get() + Box(addr(30)).get().get()); a = [(2, \"b\"), (1, \"a\"), (2, \"a\")]; a.sort(); print(a[0][0] + a[1][0] + a[2][0]); b = [3, 1, 2]; b.sort(); print(b[0] + b[1] + b[2]); g: Box<fn(int) -> int> = Box(fn(x: int) -> int { return x + 200; }); print(g.get()(2)); return 0; }" "" "21\n60\n5\n6\n202\n"
+one_io_test "class tuple<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class var<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class addr<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class void<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class char<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class unknown<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class Box<U> { x: U; def __init__(self, x: U) { self.x = x; } def get(self) -> U { return self.x; } } def main() { print(tuple(1).get() + var(2).get() + addr(3).get() + void(4).get() + char(5).get() + unknown(6).get()); print(Box(tuple(10)).get().get() + Box(var(20)).get().get() + Box(addr(30)).get().get()); a = [(2, \"b\"), (1, \"a\"), (2, \"a\")]; a.sort(); print(a[0][0] + a[1][0] + a[2][0]); b = [3, 1, 2]; b.sort(); print(b[0] + b[1] + b[2]); g: Box<fn(int) -> int> = Box((x: int) -> int => x + 200); print(g.get()(2)); return 0; }" "" "21\n60\n5\n6\n202\n"
 
 # step 159: ループ分解と `.enum`。要素（タプル・Pos2 / Pos3・配列）を
 # 本体の先頭で分解代入し、葉はループスコープの新規ローカルになる。
@@ -1657,7 +1667,7 @@ one_io_test $'a = [10, 20, 30]\ni, x @ a.enum:\n    << i x\nfor j, y in a.enum:\
 one_io_test $'a = [10, 20, 30]\ni, x @ a.enum:\n    if x == 20:\n        ^\n    << i x\nelse:\n    << "done"\n_, y @ a.enum:\n    << y\nx = 99\ni, x @ a.enum:\n    << x\n<< x\n' "" "0 10\n2 30\ndone\n10\n20\n30\n10\n20\n30\n99\n"
 one_io_test "def main() { a = [10, 20, 30]; print([i + x for i, x in a.enum]); print([i * x i, x @ a.enum]); edge = [(5, 1, 2), (7, 3, 4)]; print([c + u + v for c, u, v in edge]); print([p for p in a.enum]); print([x for i, x in a.enum if i != 1]); return 0; }" "" "10 21 32\n0 20 60\n8 14\n(0, 10) (1, 20) (2, 30)\n10 30\n"
 one_io_test $'class Box {\n    enum: [int];\n    def __init__(self, v: [int]) { self.enum = v; }\n}\nb = Box([7, 8])\nx @ b.enum:\n    << x\nclass Gen {\n    def enum(self) -> [int] { return [3, 4]; }\n}\ng = Gen()\nx @ g.enum:\n    << x\n' "" "7\n8\n3\n4\n"
-one_io_test $'grid = [[1, 2], [3, 4]]\ni, row @ grid.enum:\n    row[0] = 99\n<< grid[0][0] grid[1][0]\npairs = [(1, 2), (3, 4)]\nfs = []\na, b @ pairs:\n    fs.append(fn() -> int { return a + b; })\n<< fs[0]() fs[1]()\nd = {1: 100, 2: 200}\ni, k @ d.enum:\n    << i k d[k]\n' "" "99 99\n3 7\n0 1 100\n1 2 200\n"
+one_io_test $'grid = [[1, 2], [3, 4]]\ni, row @ grid.enum:\n    row[0] = 99\n<< grid[0][0] grid[1][0]\npairs = [(1, 2), (3, 4)]\nfs = []\na, b @ pairs:\n    fs.append(() -> int => a + b)\n<< fs[0]() fs[1]()\nd = {1: 100, 2: 200}\ni, k @ d.enum:\n    << i k d[k]\n' "" "99 99\n3 7\n0 1 100\n1 2 200\n"
 one_runtime_error_test $'rows = [[1, 2], [3]]\na, b @ rows:\n    << a b\n' "分解代入の個数が一致しません"
 # step 160: ループ分解の葉は単独ループ変数と同じ借用。要素経由の
 # 書き換えは即座に届き、葉への代入（再束縛・複合代入）は本体の
@@ -1676,7 +1686,7 @@ one_io_test $'grid = [[1, 2], [3, 4]]\nys = [row[0] = 99 for i, row in grid.enum
 one_io_test $'def pick_enum() -> [int]:\n    grid = [[11, 22], [33, 44]]\n    i, row @ grid.enum:\n        if i == 1:\n            return row\n    return [0]\ndef pick_plain() -> [int]:\n    pairs = [(1, [55, 66]), (2, [77, 88])]\n    n, row @ pairs:\n        if n == 2:\n            return row\n    return [0]\na = pick_enum()\nb = pick_plain()\ns = 0\nk @ 0..100000:\n    tmp = [k, k + 1, k + 2]\n    s += tmp[0]\n<< a\n<< b\n<< s > 0\n' "" "33 44\n77 88\ntrue\n"
 # 借用葉のコンテナ保存とラムダ捕捉もスナップショットで、保存後に
 # 元の容器を書き換えて確保を挟んでも値は保たれる
-one_io_test $'grid = [[1, 2], [3, 4]]\nsaved = []\ni, row @ grid.enum:\n    saved <- row\ngrid[0][0] = 99\ngrid[1] = [7, 7]\ns = 0\nk @ 0..100000:\n    tmp = [k, k + 1, k + 2]\n    s += tmp[0]\n<< saved\n<< s > 0\ngrid2 = [[5, 6], [7, 8]]\nfs = []\ni, row @ grid2.enum:\n    fs.append(fn() -> int { return row[0] + row[1]; })\ngrid2[0][0] = 100\n<< fs[0]() fs[1]()\n' "" "1 2 3 4\ntrue\n11 15\n"
+one_io_test $'grid = [[1, 2], [3, 4]]\nsaved = []\ni, row @ grid.enum:\n    saved <- row\ngrid[0][0] = 99\ngrid[1] = [7, 7]\ns = 0\nk @ 0..100000:\n    tmp = [k, k + 1, k + 2]\n    s += tmp[0]\n<< saved\n<< s > 0\ngrid2 = [[5, 6], [7, 8]]\nfs = []\ni, row @ grid2.enum:\n    fs.append(() -> int => row[0] + row[1])\ngrid2[0][0] = 100\n<< fs[0]() fs[1]()\n' "" "1 2 3 4\ntrue\n11 15\n"
 # step 163: memo def（自動メモ化）。注釈なしの fib（引数・戻り値は
 # int 既定）、複数引数、str 引数、タプル引数、引数なし、void、
 # 副作用が2回目以降は実行されないこと、配列・str 戻り値が
@@ -1950,7 +1960,7 @@ one_reach_test "def main() { d = read_file(\"x\"); print(d.ok); return 0; }" "__
 # (c) 呼ばれない自作関数は出ず、呼ばれるものは出る
 one_reach_test "def alpha() -> int { return 1; } def omega() -> int { return 2; } def main() { return alpha(); }" "alpha" "omega"
 # (d) 関数値を保持して後から呼ぶ・クロージャ・Dict のファクトリ関数名渡し
-one_io_test "def main() { base = 40; f = fn(v: int) -> int { return v + base; }; print(f(2)); return 0; }" "" "42\n"
+one_io_test "def main() { base = 40; f = (v: int) -> int => v + base; print(f(2)); return 0; }" "" "42\n"
 one_io_test "def main() { d: Dict<str, int> = Dict(zero_int); d[\"a\"] = 40; d[\"b\"] = 2; s = 0; for k in d.keys() { s = s + d[k]; } print(s); return 0; }" "" "42\n"
 
 one_driver_test "def main() { a = args(); print(a[1]); print(a[2]); return 0; }" "hello\nworld\n" "" 0 hello world
@@ -2432,7 +2442,7 @@ def main() {
     print(p.b);
     c = Cell<bool>(F);
     print(c.get());
-    w = Deque<Deque<int>>(fn() -> Deque<int> { return Deque(zero_int); });
+    w = Deque<Deque<int>>(() -> Deque<int> => Deque(zero_int));
     print(w.len);
     n = Deque<int>();
     n.push_back(7);
@@ -2746,13 +2756,13 @@ one_leak_test() {
 
 # Dict 要素への書き戻し append（126a の漏れ修正＋126b の融合。
 # 修正前はピーク約 783 MB で上限に当たる）
-one_leak_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); i@10000: d[\"k\"].append(i); print(d[\"k\"].len); return 0; }" "10000" 262144
+one_leak_test "def main() { d = Dict<str, [int]>(() -> [int] => []); i@10000: d[\"k\"].append(i); print(d[\"k\"].len); return 0; }" "10000" 262144
 # フィールドの上書きで追い出される旧値（126a）
 one_leak_test "class B { f: [int]; def __init__(self) { self.f = []; } } def main() { b = B(); i@500: b.f = [0; 100000]; print(b.f.len); return 0; }" "100000" 262144
 # 一時配列からの要素束縛（126a の hoist 切り分け）
-one_leak_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); i@100000: d[\"k\"].append({i, i}); s = 0; j@500: { p = d[\"k\"][50000]; s = s + p.x; } print(s); return 0; }" "25000000" 262144
+one_leak_test "def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); i@100000: d[\"k\"].append({i, i}); s = 0; j@500: { p = d[\"k\"][50000]; s = s + p.x; } print(s); return 0; }" "25000000" 262144
 # 素の setitem の右辺一時値と追い出される旧値（126a）
-one_leak_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); d[\"k\"] = [0; 50000]; i@500: d[\"k\"] = d[\"k\"]; print(d[\"k\"].len); return 0; }" "50000" 262144
+one_leak_test "def main() { d = Dict<str, [int]>(() -> [int] => []); d[\"k\"] = [0; 50000]; i@500: d[\"k\"] = d[\"k\"]; print(d[\"k\"].len); return 0; }" "50000" 262144
 # トップレベルのループ変数が所有する要素（プロトコル反復で毎回新しい
 # 配列が返る形）もループ終了で解放されること（step 143）
 one_leak_test "class ArrGen { n: int; i: int; def __init__(self, n: int) { self.n = n; self.i = 0; } def __has_next__(self) -> bool { return self.i < self.n; } def __next__(self) -> [int] { self.i = self.i + 1; return [0; 2000]; } } class ArrColl { def __iter__(self) -> ArrGen { return ArrGen(3); } } c = ArrColl(); s = 0; k@20000: row@c: s = s + row[0]; print(s);" "0" 262144
@@ -2800,7 +2810,7 @@ one_fusion_test() {
 }
 
 # 融合が効く形: ミス＋工場つきの基本形
-one_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [7]; }); d[\"a\"].append(1); d[\"b\"].append(2); d[\"a\"].append(3); print(d[\"a\"].len); print(d[\"a\"][2]); print(d[\"b\"].len); return 0; }" "3
+one_fusion_test "def main() { d = Dict<str, [int]>(() -> [int] => [7]); d[\"a\"].append(1); d[\"b\"].append(2); d[\"a\"].append(3); print(d[\"a\"].len); print(d[\"a\"][2]); print(d[\"b\"].len); return 0; }" "3
 3
 2" 1
 # ゲートで従来形に落ちる形: 引数の中の呼び出しが同じキーへ書く。
@@ -2808,7 +2818,7 @@ one_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [7]; }
 # [1, 2] になってしまう。読みは変数経由にして、probe の有無が
 # append 融合だけを反映するようにしてある（step 127 の read
 # 融合も __probe_update__ を使うため）
-one_fusion_test "g = Dict<str, [int]>(fn() -> [int] { return []; }); def f() -> int { g[\"k\"] = [1]; return 2; } def main() { g[\"k\"] = [0]; g[\"k\"].append(f()); x = g[\"k\"]; print(x.len); print(x[0]); print(x[1]); return 0; }" "2
+one_fusion_test "g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g[\"k\"] = [1]; return 2; } def main() { g[\"k\"] = [0]; g[\"k\"].append(f()); x = g[\"k\"]; print(x.len); print(x[0]); print(x[1]); return 0; }" "2
 0
 2" 0
 # step 127: Dict getitem の read-through（.len 読みと単一要素読み
@@ -2846,7 +2856,7 @@ one_read_fusion_test() {
 }
 
 # 融合が効く基本形: .len 読みと要素読み（ミス＋工場を含む）
-one_read_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [7]; }); print(d[\"a\"].len); print(d[\"a\"][0]); d[\"a\"] = [10, 20, 30]; print(d[\"a\"].len); print(d[\"a\"][0]); print(d[\"a\"][2]); print(d[\"a\"].len()); return 0; }" "1
+one_read_fusion_test "def main() { d = Dict<str, [int]>(() -> [int] => [7]); print(d[\"a\"].len); print(d[\"a\"][0]); d[\"a\"] = [10, 20, 30]; print(d[\"a\"].len); print(d[\"a\"][0]); print(d[\"a\"][2]); print(d[\"a\"].len()); return 0; }" "1
 7
 3
 10
@@ -2861,28 +2871,28 @@ one_read_fusion_test "cnt = [0]; def mk() -> [int] { cnt[0] = cnt[0] + 1; return
 2
 1" 1
 # クラス要素の読み（格納実体とコピーで同じ参照が返る）
-one_read_fusion_test "def main() { d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; }); d[\"k\"] = [{1, 2}, {3, 4}]; p = d[\"k\"][1]; print(p.x); print(p.y); print(d[\"k\"][0].x); return 0; }" "3
+one_read_fusion_test "def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); d[\"k\"] = [{1, 2}, {3, 4}]; p = d[\"k\"][1]; print(p.x); print(p.y); print(d[\"k\"][0].x); return 0; }" "3
 4
 1" 1
 # ループ内での繰り返し読み（BFS の tp[t][i] の形）
-one_read_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); d[\"k\"] = [5, 6, 7, 8]; s = 0; i@d[\"k\"].len: s += d[\"k\"][i]; print(s); print(d[\"k\"].len); return 0; }" "26
+one_read_fusion_test "def main() { d = Dict<str, [int]>(() -> [int] => []); d[\"k\"] = [5, 6, 7, 8]; s = 0; i@d[\"k\"].len: s += d[\"k\"][i]; print(s); print(d[\"k\"].len); return 0; }" "26
 4" 1
 # 干渉する添え字は従来形へ落ちる: 添え字の中の呼び出しが同じ
 # キーを付け替える。従来形はスナップショット [1, 2, 3] から
 # 読むため 1、ゲートなしで融合すると付け替え後の [9, 9, 9]
 # から読んで 9 になる
-one_read_fusion_test "g = Dict<str, [int]>(fn() -> [int] { return []; }); def f() -> int { g[\"k\"] = [9, 9, 9]; return 0; } def main() { g[\"k\"] = [1, 2, 3]; print(g[\"k\"][f()]); print(g[\"k\"][0]); return 0; }" "1
+one_read_fusion_test "g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g[\"k\"] = [9, 9, 9]; return 0; } def main() { g[\"k\"] = [1, 2, 3]; print(g[\"k\"][f()]); print(g[\"k\"][0]); return 0; }" "1
 9" x
 # 要素型が配列なら従来形へ落ちる（格納実体への別名になるため）
-one_read_fusion_test "def main() { d = Dict<str, [[int]]>(fn() -> [[int]] { return []; }); d[\"k\"] = [[1, 2], [3]]; x = d[\"k\"][0]; print(x.len); print(x[1]); print(d[\"k\"].len); return 0; }" "2
+one_read_fusion_test "def main() { d = Dict<str, [[int]]>(() -> [[int]] => []); d[\"k\"] = [[1, 2], [3]]; x = d[\"k\"][0]; print(x.len); print(x[1]); print(d[\"k\"].len); return 0; }" "2
 2
 2" x
 # 格納対象は融合しない: 入れ子の要素格納は従来どおり一時コピー
 # への格納（結果は失われる）で、読みだけが融合する
-one_read_fusion_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [5, 6]; }); d[\"k\"][0] = 99; print(d[\"k\"][0]); print(d[\"k\"][1]); return 0; }" "5
+one_read_fusion_test "def main() { d = Dict<str, [int]>(() -> [int] => [5, 6]); d[\"k\"][0] = 99; print(d[\"k\"][0]); print(d[\"k\"][1]); return 0; }" "5
 6" x
 # 融合経路でも範囲チェックが効く
-one_runtime_error_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return [1]; }); print(d[\"k\"][5]); return 0; }" "範囲外"
+one_runtime_error_test "def main() { d = Dict<str, [int]>(() -> [int] => [1]); print(d[\"k\"][5]); return 0; }" "範囲外"
 
 # step 135: 内包表記の集約融合（sum / len / min / max）。融合 ON
 # では prelude の集約メソッド呼び出しが生成コードから消え、OFF
@@ -2951,7 +2961,7 @@ one_io_test "def main() { a: [int] = []; print([x x@a].sum()); return 0; }" "" "
 one_io_test "def main() { a = [1, 2]; print([x x@a if x > 9].sum()); return 0; }" "" "0\n"
 one_io_test "def main() { a: [int] = []; print(a.sum()); print([].sum()); return 0; }" "" "0\n0\n"
 one_io_test "def main() { a: [inf] = []; print(a.sum()); return 0; }" "" "0\n"
-one_io_test "def main() { d = Dict<str, [int]>(fn() -> [int] { return []; }); print(d[\"k\"].sum()); return 0; }" "" "0\n"
+one_io_test "def main() { d = Dict<str, [int]>(() -> [int] => []); print(d[\"k\"].sum()); return 0; }" "" "0\n"
 
 # step 93: f-string の出力（埋め込み・複数箇所・波括弧エスケープ・
 # 入れ子の文字列と f-string・スライス・配列と bool の文字列化）
@@ -2965,7 +2975,7 @@ one_io_test "def uninit() -> (int, int) { t = t; t: (int, int) = t; return t; } 
 one_io_test "def main() { a: [(int, int)] = [(2, 1), (1, 5), (3, 0)]; a.sort(); print(a[0]); print(a[1]); print(a[2]); v = a[1]; a[1] = (9, 9); print(v); print(a[1]); b = a; b[0] = (7, 7); print(a[0]); print(b[0]); return 0; }" "" "(1, 5)\n(2, 1)\n(3, 0)\n(2, 1)\n(9, 9)\n(1, 5)\n(7, 7)\n"
 one_io_test "def main() { a: [(int, int)] = [(0, 0); 3]; a[2] = (4, 6); print(a[0]); print(a[2]); h = Heap<(int, int)>(); h.push((5, 1)); h.push((3, 2)); h.push((4, 3)); x, y = h.pop(); print(x); print(y); print(h.pop()); return 0; }" "" "(0, 0)\n(4, 6)\n3\n2\n(4, 3)\n"
 one_io_test "def main() { a: [(int, int)] = [(1, 2), (3, 4)]; for e in a { print(e); } for p, q in a { print(p + q); } for i, e in a.enum { print(i); print(e); e = (7, 7); } print(a[0]); print(min((2, 1), (1, 9))); print(max((2, 1), (1, 9))); return 0; }" "" "(1, 2)\n(3, 4)\n3\n7\n0\n(1, 2)\n1\n(3, 4)\n(7, 7)\n(1, 9)\n(2, 1)\n"
-one_io_test "class Holder { t: (int, int); def __init__(self, t: (int, int)) { self.t = t; } } def ident(t: (int, int)) -> (int, int) { return t; } g: (int, int) = (1, 2); def main() { a: [(int, int)] = [(2, 1), (1, 5)]; h = Holder(a[0]); a[0] = (9, 9); print(h.t); g = a[1]; a[1] = (8, 8); print(g); print(ident(a[0])); d: Dict<(int, int), int> = Dict(zero_int); d[(1, 2)] = 42; print(d[(1, 2)]); e: Dict<int, (int, int)> = Dict(fn() -> (int, int) { return (0, 0); }); e[1] = a[0]; a[0] = (6, 6); print(e[1]); nested = ((1, 2), 3); print(nested[0]); x = (10, 20); cap: fn() -> (int, int) = fn() -> (int, int) { return x; }; x = (30, 40); print(cap()); print(x); return 0; }" "" "(2, 1)\n(1, 5)\n(9, 9)\n42\n(9, 9)\n(1, 2)\n(10, 20)\n(30, 40)\n"
+one_io_test "class Holder { t: (int, int); def __init__(self, t: (int, int)) { self.t = t; } } def ident(t: (int, int)) -> (int, int) { return t; } g: (int, int) = (1, 2); def main() { a: [(int, int)] = [(2, 1), (1, 5)]; h = Holder(a[0]); a[0] = (9, 9); print(h.t); g = a[1]; a[1] = (8, 8); print(g); print(ident(a[0])); d: Dict<(int, int), int> = Dict(zero_int); d[(1, 2)] = 42; print(d[(1, 2)]); e: Dict<int, (int, int)> = Dict(() -> (int, int) => (0, 0)); e[1] = a[0]; a[0] = (6, 6); print(e[1]); nested = ((1, 2), 3); print(nested[0]); x = (10, 20); cap: fn() -> (int, int) = () -> (int, int) => x; x = (30, 40); print(cap()); print(x); return 0; }" "" "(2, 1)\n(1, 5)\n(9, 9)\n42\n(9, 9)\n(1, 2)\n(10, 20)\n(30, 40)\n"
 # step 162 Luna レビュー P2 の回帰固定: グローバル初期化・再代入と
 # min/max 引数の箱が漏れないこと（実測ではどちらも漏れていなかった。
 # 分解代入の右辺に置いた min/max 形だけは実際に漏れていたため
@@ -2989,7 +2999,7 @@ one_io_test "def main() { a = [1, 2, 3, 4]; print(a.sum(1..3)); print(a.sum()); 
 one_io_test "def main() { a = [1, 2, 3, 4]; print(a.sum(0..4)); a[0] = 10; print(a.sum(0..4)); a[1] += 10; print(a.sum(0..4)); a[2]++; print(a.sum(0..4)); a.append(5); print(a.sum(0..5)); a.sort(); print(a); print(a.sum(0..2)); for x in a { x += 1; } print(a.sum(0..5)); b = a; b[0] = 100; print(a.sum(0..5)); print(b.sum(0..5)); a[0], a[4] = a[4], a[0]; print(a); print(a.sum(0..5)); c = a + [100]; print(c.sum(0..6)); print(a.sum(0..5)); return 0; }" "" "10\n19\n29\n30\n35\n4 4 5 10 12\n8\n40\n40\n135\n13 5 6 11 5\n40\n140\n40\n"
 # 借用（rw の書き換え・成長、ro での区間和）・入れ子・フィールド・
 # Dict 要素
-one_io_test "class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v; } def bump(self) { self.v[0] += 10; } } def rwmut(rw y: [int]) { y[1] = 20; y.append(9); } def rosum(ro y: [int]) -> int { return y.sum(0..y.len); } def main() { a = [1, 2, 3]; print(a.sum(0..3)); rwmut(a); print(a); print(a.sum(0..4)); print(rosum(a)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); g[0][1] = 20; print(g[0].sum(0..2)); g[1].append(5); print(g[1].sum(0..3)); h = Holder([5, 6]); print(h.v.sum(0..2)); h.bump(); print(h.v.sum(0..2)); d: Dict<str, [int]> = Dict(fn() -> [int] { return []; }); d[\"k\"] = [7, 8]; print(d[\"k\"].sum(0..2)); d[\"k\"].append(9); print(d[\"k\"].sum(0..3)); return 0; }" "" "6\n1 20 3 9\n33\n33\n3\n21\n12\n11\n21\n15\n24\n"
+one_io_test "class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v; } def bump(self) { self.v[0] += 10; } } def rwmut(rw y: [int]) { y[1] = 20; y.append(9); } def rosum(ro y: [int]) -> int { return y.sum(0..y.len); } def main() { a = [1, 2, 3]; print(a.sum(0..3)); rwmut(a); print(a); print(a.sum(0..4)); print(rosum(a)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); g[0][1] = 20; print(g[0].sum(0..2)); g[1].append(5); print(g[1].sum(0..3)); h = Holder([5, 6]); print(h.v.sum(0..2)); h.bump(); print(h.v.sum(0..2)); d: Dict<str, [int]> = Dict(() -> [int] => []); d[\"k\"] = [7, 8]; print(d[\"k\"].sum(0..2)); d[\"k\"].append(9); print(d[\"k\"].sum(0..3)); return 0; }" "" "6\n1 20 3 9\n33\n33\n3\n21\n12\n11\n21\n15\n24\n"
 # 要素アドレスの逃避（ポインタ・rw 要素引数）と型不明の引数への
 # 逃避では、キャッシュを禁止して直接計算に倒すため古くならない
 one_io_test "def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown_mut2(x) { x[0][0] = 99; } def main() { a = [1, 2, 3]; print(a.sum(0..3)); p = &a[0]; *p = 10; print(a.sum(0..3)); b = [1, 2, 3]; print(b.sum(0..3)); setelem(b[1]); print(b.sum(0..3)); c = [1, 2, 3]; print(c.sum(0..3)); unknown_mut(c); print(c); print(c.sum(0..3)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); unknown_mut2(g); print(g[0].sum(0..2)); return 0; }" "" "6\n15\n6\n54\n6\n99 2 3\n104\n3\n101\n"
@@ -3038,11 +3048,11 @@ one_runtime_error_test $'x = 0 - 1\ny = 8\ny >>= x\n<< y\n' "シフト量が負�
 # step 170: トップレベル再帰クロージャ（グローバル経由）は維持。
 # グローバルは呼び出し時点で読まれ、ローカル捕捉は作成時点の
 # コピー。前のクロージャへの再代入（ローカル）も有効
-one_io_test $'fact = fn(n: int) -> int { if (n <= 1) { return 1; } return n * fact(n - 1); }\n<< fact(5)\nx = 1\ng = fn() -> int { return x; }\nx = 2\n<< g() x\ndef outer() -> int:\n    h = fn() -> int { return 1; }\n    h = fn() -> int { return h() + 1; }\n    return h()\n<< outer()\n' "" "120\n2 2\n2\n"
+one_io_test $'fact = (n: int) -> int =>:\n    if n <= 1:\n        return 1\n    return n * fact(n - 1)\n<< fact(5)\nx = 1\ng = () -> int => x\nx = 2\n<< g() x\ndef outer() -> int:\n    h = () -> int => 1\n    h = () -> int => h() + 1\n    return h()\n<< outer()\n' "" "120\n2 2\n2\n"
 # step 170: 括弧なしメソッドは呼び出し。a.len の値読み、値返し
 # メソッドの括弧なし、変更系の文としての呼び出し、読み取り専用
 # メソッドのラムダ包み（対象は捕捉時点のコピーで固定）
-one_io_test $'def main() -> int:\n    a = [3, 1, 2]\n    f = a.len\n    << f\n    s = "abc"\n    u = s.upper\n    << u\n    b = a.sorted\n    << b\n    << a\n    a.sort\n    << a\n    g: fn() -> [int] = fn() -> [int] { return a.sorted(); }\n    a.append(0)\n    << g()\n    << a\n    return 0\n' "" "3\nABC\n1 2 3\n3 1 2\n1 2 3\n1 2 3\n1 2 3 0\n"
+one_io_test $'def main() -> int:\n    a = [3, 1, 2]\n    f = a.len\n    << f\n    s = "abc"\n    u = s.upper\n    << u\n    b = a.sorted\n    << b\n    << a\n    a.sort\n    << a\n    g: fn() -> [int] = () -> [int] => a.sorted()\n    a.append(0)\n    << g()\n    << a\n    return 0\n' "" "3\nABC\n1 2 3\n3 1 2\n1 2 3\n1 2 3\n1 2 3 0\n"
 # step 170: 全経路 return（for-else・while true・if/else）と
 # void 関数の末尾式文（捨てる）
 one_io_test $'def find(a: [int], v: int) -> int:\n    for x in a:\n        if x == v:\n            return 1\n    else:\n        return 0\ndef pick(x: int) -> int:\n    while true:\n        return x\ndef sign(x: int) -> int:\n    if x > 0:\n        return 1\n    else:\n        return 0 - 1\ndef touch(x: int):\n    x + 1\n<< find([1, 2], 2) find([1, 2], 9) pick(3) sign(0 - 5)\ntouch(41)\n<< 42\n' "" "1 0 3 -1\n42\n"
@@ -3063,8 +3073,8 @@ one_io_test $'f = (x: int, y: int) -> int =>:\n    s = 0\n    for i in x..=y:\n 
 one_io_test $'f1 = _ * 2\nf2 = _1 + _2\nf3 = x => x * 2\nf4 = (x, y) => (x & y) | (x ^ y)\nf5 = x => ~x\nf6 = x => 0 <= x < 10\nf7 = (a, b) => a > 0 && b > 0\nf8 = x => !x\nf9 = (x, y) =>:\n    if x > y:\n        return x\n    return y\nf10 = (a: [int], i) => a[i + 1]\n<< f1(21) f2(10, 32) f3(21) f4(12, 10) f5(0)\n<< f6(5) f6(10) f7(1, 2) f8(0) f9(3, 7) f10([10, 20, 30], 1)\n' "" "42 42 42 14 -1\ntrue false true true 7 30\n"
 # step 171: `=>`・`=>:`・`$a`・void 式ラムダ・int 既定の NASM 変換ガード
 one_nasm_test $'f = (x: int, y: int) -> int =>:\n    s = x + y\n    return s * 2\ng = ($a: [int]) => a.sum()\nh = () -> void => print(7)\nm = _ * 2\n<< f(3, 4) g([1, 2, 3]) m(21)\nh()\n'
-# step 171 レビュー指摘の回帰テスト（P1・P2-2・P2-3・P2-4・P3-5(b)・P3-6 単項+・P3-7 互換）
-one_io_test $'fs: [fn() -> int] = []\nfor i in [10]:\n    for i in [42]:\n        fs.append(() => i)\n<< fs[0]()\ndef pick_arg(q: Deque<int>, f: fn(int) -> int) -> int:\n    return f(41)\nq = Deque()\n<< pick_arg((x: int = 1) -> q, z => z + 1) q.pop_front()\nold_void = () -> print(77)\nold_void()\na = [1]\npush_a = (v: int) => (a <- v)\npush_a(42)\n<< a[1]\ndef run_cb(cb: fn() -> int) -> int:\n    return cb()\n<< run_cb(fn() -> int {\n    g = (x: int) -> int =>:\n        return x + 1\n    return g(41)\n})\npos_fn = x => +x\n<< pos_fn(42)\nnest_old: fn(int) -> fn(int) -> int = (x) -> y => x + y\n<< nest_old(10)(32)\n' "" "42\n42 1\n77\n42\n42\n42\n42\n"
+# step 171 レビュー指摘の回帰テスト（P1・P2-2・P2-3・P2-4・P3-5(b)・P3-6 単項+・入れ子ラムダ）
+one_io_test $'fs: [fn() -> int] = []\nfor i in [10]:\n    for i in [42]:\n        fs.append(() => i)\n<< fs[0]()\ndef pick_arg(q: Deque<int>, f: fn(int) -> int) -> int:\n    return f(41)\nq = Deque()\n<< pick_arg((x: int = 1) -> q, z => z + 1) q.pop_front()\nsay77 = () => print(77)\nsay77()\na = [1]\npush_a = (v: int) => (a <- v)\npush_a(42)\n<< a[1]\ndef run_cb(cb: fn() -> int) -> int:\n    return cb()\ncb = () -> int =>:\n    g = (x: int) -> int =>:\n        return x + 1\n    return g(41)\n<< run_cb(cb)\npos_fn = x => +x\n<< pos_fn(42)\ncurried: fn(int) -> fn(int) -> int = x => y => x + y\n<< curried(10)(32)\n' "" "42\n42 1\n77\n42\n42\n42\n42\n"
 
 # step 172: sort_by / sorted_by（安定性・要素ごと1回評価・各キー型・プレースホルダ/=>/名前付き/オーバーロード）
 one_io_test $'def neg(x: int) -> int:\n    return -x\ndef neg_u(x: int):\n    return -x\na = [3, -1, 4, -1, 5, -2]\nb = a.sorted_by(abs)\n<< a\n<< b\na.sort_by(abs)\n<< a\nps: [(int, int)] = []\nfor i in 0..40:\n    ps.append((i % 5, i))\nps.sort_by(_[0])\nok = true\nfor i in 1..40:\n    if ps[i - 1][0] > ps[i][0]:\n        ok = false\n    if ps[i - 1][0] == ps[i][0] && ps[i - 1][1] >= ps[i][1]:\n        ok = false\n<< ok\ng_cnt = 0\ndef cnt_key(x: int) -> int:\n    g_cnt += 1\n    return -x\ne0: [int] = []\ne0.sort_by(cnt_key)\nc0 = g_cnt\ne1 = [42]\ne1.sort_by(cnt_key)\nc1 = g_cnt\ne25 = [i for i in 0..25]\ne25.sort_by(cnt_key)\nc25 = g_cnt\n<< c0 c1 c25 e25[0] e25[24]\nws = ["banana", "fig", "apple", "kiwi", "date"]\n<< ws.sorted_by(s => (s.len, s))\npts = [Pos2(2, 1), Pos2(1, 5), Pos2(1, 3)]\n<< pts.sorted_by(p => p)\nfs = [frac(1, 2), frac(1, 3), frac(3, 4)]\n<< fs.sorted_by(x => x)\ninfs: [inf] = [INF, 3, -INF, 1]\n<< infs.sorted_by(abs)\n<< [3, 1, 2].sorted_by(neg)\n<< [3, 1, 2].sorted_by(neg_u)\n' "" "3 -1 4 -1 5 -2\n-1 -1 -2 3 4 5\n-1 -1 -2 3 4 5\ntrue\n0 1 26 24 0\nfig date kiwi apple banana\n1 3 1 5 2 1\n1/3 1/2 3/4\n1 3 inf -inf\n3 2 1\n3 2 1\n"

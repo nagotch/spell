@@ -669,7 +669,8 @@ static void reserve_minmax_slots(Node* node) {
 static Node* primary() {
     Node* node;
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
-        return parse_lambda(false, token);
+        error_at(token_start(token), token_end(token),
+            "旧形式の`fn`ラムダは廃止されました。式本体は`(引数) => 式`、複数文は`(引数) =>:`とインデントした本体で書いてください");
     }
     if (token->kind == TK_KEYWORD && (token->keyword == KW_IN || token->keyword == KW_IN_STR || token->keyword == KW_IN_LINE)) {
         // 入力構文: in / in[n] / in[h][w]、in_str / in_str[n]、in_line
@@ -1685,7 +1686,7 @@ static void bind_multi_targets(Node* t) {
 //     されると内側の同名は引数に覆われ、束縛済み変数への参照に
 //     ならないため（Luna レビュー P2、step 168 追随）
 //   - メンバー名（`a._1`）はプレースホルダではない
-//   - 矢印ラムダ・fn ラムダで始まるスロットは通常のラムダとして読む
+//   - 名前つきラムダで始まるスロットはそのラムダとして読む
 static int placeholder_index(Token* t) {
     if (!t || t->kind != TK_IDENT || t->len < 1 || t->len > 2 || t->str[0] != '_') {
         return 0;
@@ -1826,18 +1827,46 @@ static bool is_assign_op_token(Token* t) {
         || sym_is(t, "<<=") || sym_is(t, ">>=");
 }
 
+// 旧ラムダとして解釈されていた先頭だけを診断する。
+static void reject_old_arrow_lambda(void) {
+    Token* arrow = token;
+    if (arrow->kind == TK_IDENT) {
+        if (!sym_is(arrow->next, "->") || ident_is_bound(arrow)) {
+            return;
+        }
+        arrow = arrow->next;
+    } else if (sym_is(arrow, "(")) {
+        arrow = arrow->next;
+        if (!sym_is(arrow, ")")) {
+            do {
+                if (arrow->kind != TK_IDENT) {
+                    return;
+                }
+                arrow = arrow->next;
+                if (!sym_is(arrow, ",")) {
+                    break;
+                }
+                arrow = arrow->next;
+            } while (true);
+        }
+        if (!sym_is(arrow, ")")) {
+            return;
+        }
+        arrow = arrow->next;
+    } else {
+        return;
+    }
+    if (sym_is(arrow, "->")) {
+        error_at(token_start(arrow), token_end(arrow),
+            "旧形式の矢印ラムダは廃止されました。`->`を`=>`に書き換えてください");
+    }
+}
+
 static bool placeholder_ahead(int* arity_out) {
     if (suppress_placeholder) {
         return false;
     }
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
-        return false;
-    }
-    if (lambda_fat_arrow_ahead()) {
-        return false;
-    }
-    if (lambda_arrow_ahead()
-            && (token->kind != TK_IDENT || !ident_is_bound(token))) {
         return false;
     }
     // 複数代入の対象リスト先頭の破棄 `_, y = ...` と、型注釈つき
@@ -1968,6 +1997,7 @@ Node* parse_fat_lambda_body_expr() {
     if (lambda_fat_arrow_ahead()) {
         return parse_fat_lambda(token);
     }
+    reject_old_arrow_lambda();
     int saved_suite = suite_lambda_ctx;
     int placeholder_arity = 0;
     if (placeholder_ahead(&placeholder_arity)) {
@@ -1975,14 +2005,6 @@ Node* parse_fat_lambda_body_expr() {
         Node* r = parse_placeholder_lambda(placeholder_arity, token);
         suite_lambda_ctx = saved_suite;
         return r;
-    }
-    if (lambda_arrow_ahead()) {
-        if (token->kind != TK_IDENT || !ident_is_bound(token)) {
-            suite_lambda_ctx = SUITE_CTX_NONE;
-            Node* r = parse_lambda(true, token);
-            suite_lambda_ctx = saved_suite;
-            return r;
-        }
     }
     suite_lambda_ctx = SUITE_CTX_NONE;
     Node* node = range();
@@ -2030,25 +2052,13 @@ static Node* assign() {
     if (lambda_fat_arrow_ahead()) {
         return parse_fat_lambda(token);
     }
+    reject_old_arrow_lambda();
     int placeholder_arity = 0;
     if (placeholder_ahead(&placeholder_arity)) {
         suite_lambda_ctx = SUITE_CTX_NONE;
         Node* r = parse_placeholder_lambda(placeholder_arity, token);
         suite_lambda_ctx = saved_suite;
         return r;
-    }
-    if (lambda_arrow_ahead()) {
-        // `(x, y) -> 式` は形でラムダと区別できるので常に従来どおり。
-        // 裸の識別子 `x -> 式` は、x が現在のスコープで束縛済みなら
-        // 矢印演算子（step 66）として通常の解析へ進み、未束縛なら
-        // ラムダの引数名として扱う。帰結として、束縛済みの変数と
-        // 同名の引数を持つ裸ラムダは書けない（fn 形で書く）
-        if (token->kind != TK_IDENT || !ident_is_bound(token)) {
-            suite_lambda_ctx = SUITE_CTX_NONE;
-            Node* r = parse_lambda(true, token);
-            suite_lambda_ctx = saved_suite;
-            return r;
-        }
     }
     suite_lambda_ctx = SUITE_CTX_NONE;
     Token* first_token = token;

@@ -1291,26 +1291,15 @@ static void sem_walk_lambda_def(Node* node) {
         return;
     }
     SemParams* rec = sem_params_for(f);
-    if (kw->kind == TK_KEYWORD && kw->keyword == KW_FN) {
-        Token* t = kw->next;
-        if (sem_tok_is_sym(t, "(")) {
-            t = sem_walk_params(t, NULL, false, rec);
-            if (sem_tok_is_sym(t, "->")) {
-                sem_walk_type_span(t->next, NULL);
-            }
-        }
-        return;
-    }
     if (sem_tok_is_sym(kw, "(")) {
-        // 括弧つき引数: 旧 `(x, y) ->` と新 `(x: int, $a: [int]) -> int =>` の両方に対応
         Token* t = sem_walk_params(kw, NULL, false, rec);
-        if (f->is_fat_lambda && sem_tok_is_sym(t, "->")) {
+        if (sem_tok_is_sym(t, "->")) {
             sem_walk_type_span(t->next, NULL);
         }
         return;
     }
     if (kw->kind == TK_IDENT) {
-        // 単一引数 (`x ->` / `x =>`)
+        // 単一引数 (`x =>`)
         sem_emit_tok(kw, ST_PARAMETER, 0);
         sem_record_param(rec, kw);
     }

@@ -71,7 +71,13 @@ def t053() { a = [1, 2, 3]; s = 0; n = 0; for x in a { s = s + x; n = n + 1; a.a
 # のイテレータと同じ意味論。容量を超えて伸びると変数は新しい
 # ブロックへ付け替わり、反復は追随しない）
 def t054() { b = [1, 2, 3]; b.append(4); s = 0; n = 0; for x in b { s = s + x; n = n + 1; if (n < 4) { b.append(100); } } return s * 1000 + n * 10 + b.len; }
-def t055() { a = [1, 2, 3]; f = fn() -> int { a.append(4); return a.len; }; r = f(); return r * 10 + a.len; }
+def t055() {
+    a = [1, 2, 3];
+    f = () -> int =>:
+        a.append(4);
+        return a.len;
+    r = f(); return r * 10 + a.len;
+}
 def t056() { a: [int] = []; return a.append(10) * 100 + a.append(20) * 10 + a.len; }
 def t057() { a = [0; 1]; i = 0; while (i < 100) { a.append(i * i); i = i + 1; } return a[51] + a.len; }
 def t058() { r = [[1, 2]]; r[0].append(growrows(r)); return r.len * 1000 + r[0].len * 100 + r[0][2]; }
@@ -155,7 +161,13 @@ class Cnt {
     def __str__(self) -> str { return self.v.__str__(); }
 }
 def t091() { a = [Cnt(1), Cnt(2), Cnt(1)]; return a.count(Cnt(1)); }
-def t092() { f = fn() -> int { a = [3, 1, 2]; a.sort(); return a[0] * 10 + a[2]; }; return f(); }
+def t092() {
+    f = () -> int =>:
+        a = [3, 1, 2];
+        a.sort();
+        return a[0] * 10 + a[2];
+    return f();
+}
 def t093() { a = [Cnt(1), Cnt(2), Cnt(3)]; s = 0; for x in a { s = s + x.v; } return s; }
 def t094() { s = "hello"; c = s[1]; if (c == "e" && c.len == 1) { return 1; } return 0; }
 def t095() { s = "abc"; t = s[0] + s[2]; if (t == "ac") { return 1; } return 0; }
@@ -379,7 +391,7 @@ def t184() {
 # step 130: Dict 要素への矢印 append（step 108 の書き戻し・step 126b
 # の融合と同じ経路。未登録キーにも効く）
 def t185() {
-    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    d = Dict<str, [int]>(() -> [int] => []);
     d["k"] = [1, 2];
     d["k"] <- 7;
     n = d["k"] <- 8;
@@ -425,7 +437,7 @@ def t188() {
 # コピーへの追加で結果は残らない（等価性の固定）。Deque の矢印は
 # 従来どおり両方向に効く
 def t189() {
-    d = Dict<str, [[int]]>(fn() -> [[int]] { return []; });
+    d = Dict<str, [[int]]>(() -> [[int]] => []);
     d["k"] = [[1], [2]];
     d["k"][0] <- 9;
     q: Deque<int> = Deque(zero_int);

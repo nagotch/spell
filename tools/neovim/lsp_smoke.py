@@ -554,7 +554,7 @@ SEM_PROGRAM = (
     "    xs = [1, 2, 3, 4, 5]\n"
     "    xs <- 6\n"
     "    total = [v * 2 v@xs if v % 2 == 0].sum()\n"
-    "    d = fn(v: int) -> int { return v ** 2; }\n"
+    "    d = (v: int) -> int => v ** 2\n"
     "    flag = true && !false\n"
     "    msg = f\"p=({p.x},{p.y}) total={total} d={d(3)}\\t!\"\n"
     "    << msg\n"
@@ -757,7 +757,7 @@ check("didChange（型エラー＋複合代入の未定義）: 診断が併存�
 UNDEF_CAPTURE_PROGRAM = (
     "def main():\n"
     "    a = 5\n"
-    "    f = fn() -> int { return a }\n"
+    "    f = () -> int => a\n"
     "    print(f())\n"
 )
 send({"jsonrpc": "2.0", "method": "textDocument/didChange",
@@ -832,7 +832,7 @@ UNUSED_EXEMPT_PROGRAM = (
     "def main():\n"
     "    _tmp = 5\n"
     "    a = 5\n"
-    "    h = fn() -> int { return a }\n"
+    "    h = () -> int => a\n"
     "    print(f(1) + h())\n"
 )
 send({"jsonrpc": "2.0", "method": "textDocument/didChange",
@@ -865,7 +865,7 @@ check("didChange（複合代入の対象・書き戻しループ変数）: 診�
 CAPTURE_PARAM_SHADOW_PROGRAM = (
     "x = 1\n"
     "def f(x: int) -> int:\n"
-    "    g = fn() -> int { return x }\n"
+    "    g = () -> int => x\n"
     "    return g()\n"
     "print(f(2))\n"
 )
@@ -888,7 +888,7 @@ if len(warn_diags) == 1:
 CAPTURE_GLOBAL_PROGRAM = (
     "x = 1\n"
     "def f(a: int) -> int:\n"
-    "    g = fn() -> int { return x }\n"
+    "    g = () -> int => x\n"
     "    return g() + a\n"
     "print(f(2))\n"
 )

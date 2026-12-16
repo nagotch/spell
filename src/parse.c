@@ -2346,40 +2346,6 @@ static Function* function(Class* klass) {
 
 static int lambda_counter = 0;
 
-// 矢印形ラムダの先読み判定: 「識別子 ->」または「(識別子, ...) ->」で始まるか
-bool lambda_arrow_ahead() {
-    Token* t = token;
-    if (t->kind == TK_IDENT) {
-        Token* n = t->next;
-        return n && n->kind == TK_SYMBOL && n->len == 2 && !memcmp(n->str, "->", 2);
-    }
-    if (t->kind == TK_SYMBOL && t->len == 1 && t->str[0] == '(') {
-        t = t->next;
-        if (t->kind == TK_SYMBOL && t->len == 1 && t->str[0] == ')') {
-            t = t->next;
-            return t->kind == TK_SYMBOL && t->len == 2 && !memcmp(t->str, "->", 2);
-        }
-        while (true) {
-            if (t->kind != TK_IDENT) {
-                return false;
-            }
-            t = t->next;
-            if (t->kind == TK_SYMBOL && t->len == 1 && t->str[0] == ',') {
-                t = t->next;
-                continue;
-            }
-            if (t->kind == TK_SYMBOL && t->len == 1 && t->str[0] == ')') {
-                t = t->next;
-                return t->kind == TK_SYMBOL && t->len == 2 && !memcmp(t->str, "->", 2);
-            }
-            return false;
-        }
-    }
-    return false;
-}
-
-// ラムダ式を解析する。arrow なら矢印形（x -> 式）、でなければ fn 完全形。
-// 生成した関数は pending_lambdas へ積み、program() がチェーンへ足す
 // ラムダ解析の枠（外側スコープの退避と復元）。通常のラムダと
 // プレースホルダラムダ（step 168）で共有する
 typedef struct LambdaFrame LambdaFrame;
@@ -2453,83 +2419,6 @@ static Node* lambda_frame_finish(LambdaFrame* frame, Node* body, int nparams,
     node->len = func->len;
     node->captures = lp->captures;
     node->tok = kw;
-    return node;
-}
-
-Node* parse_lambda(bool arrow, Token* kw) {
-    LambdaFrame frame;
-    lambda_frame_begin(&frame);
-
-    Type* param_types[6] = {};
-    int param_borrow[6] = {};
-    int nparams = 0;
-    Type* return_type = NULL;
-    Node* body;
-    if (arrow) {
-        if (consume("(")) {
-            if (!consume(")")) {
-                do {
-                    Token* p = consume_ident();
-                    if (!p) {
-                        error_at(token_start(token), token_end(token), "引数名が必要ですが、%sが見つかりました", token_text(token));
-                    }
-                    register_lvar(p);
-                    nparams++;
-                } while (consume(","));
-                expect(")");
-            }
-        } else {
-            Token* p = consume_ident();
-            if (!p) {
-                char* actual = token_text(token);
-                if (actual) {
-                    error_at(token_start(token), token_end(token), "引数名が必要ですが、%sが見つかりました", actual);
-                } else {
-                    error_at(token_start(token), token_end(token), "引数名が必要ですが、ファイルの末尾に達しました");
-                }
-            }
-            register_lvar(p);
-            nparams = 1;
-        }
-        if (nparams > 6) {
-            error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
-        }
-        Token* arrow_tok = token;
-        expect("->");
-        Node* ret = create_node(ND_RETURN);
-        ret->tok = arrow_tok;
-        ret->left_child = expr();
-        body = ret;
-    } else {
-        token = token->next;
-        expect("(");
-        int lambda_borrow[6] = {};
-        nparams = parse_params(param_types, lambda_borrow);
-        memcpy(param_borrow, lambda_borrow, sizeof(param_borrow));
-        if (nparams > 6) {
-            error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
-        }
-        if (consume("->")) {
-            return_type = parse_return_type();
-        }
-        expect("{");
-        int saved_depth = expr_depth;
-        bool saved_anno = suppress_anno;
-        int saved_suite = suite_lambda_ctx;
-        expr_depth = 0;
-        suppress_anno = false;
-        suite_lambda_ctx = SUITE_CTX_NONE;
-        body = parse_stmt_list();
-        expr_depth = saved_depth;
-        suppress_anno = saved_anno;
-        suite_lambda_ctx = saved_suite;
-    }
-
-    Node* node = lambda_frame_finish(&frame, body, nparams, param_types,
-            param_borrow, return_type, kw);
-    if (arrow) {
-        node->func->lambda_expr_body = true;
-    }
     return node;
 }
 
@@ -2764,14 +2653,13 @@ Node* parse_fat_lambda(Token* kw) {
     Node* node = lambda_frame_finish(&frame, body, nparams, param_types,
             param_borrow, return_type, kw);
     node->func->lambda_expr_body = expr_body;
-    node->func->is_fat_lambda = true;
     return node;
 }
 
 // プレースホルダラムダ（step 168）: `_ * 2` や `_1 + _2` のような、
 // プレースホルダを含む式全体をラムダにする。引数は `_1` .. `_arity`
 // で、`_` は `_1` の別名（同じスロットを指す）。引数の型は通常の
-// 矢印ラムダと同じく期待型から決まる。式の読み取りは通常の expr()
+// 名前つきラムダと同じく期待型から決まる。式の読み取りは通常の expr()
 // で、プレースホルダ名は引数として束縛済みのため、内側のスロット
 // では再度ラムダ化されない。外側の変数は通常のラムダと同じく
 // 値コピーで捕捉される

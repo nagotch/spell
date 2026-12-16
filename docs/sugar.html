@@ -532,23 +532,22 @@ put a, b</pre>
 <pre>2 1</pre>
 </figure>
 
-<h3 id="search-ラムダの矢印-x---式">ラムダの矢印 <code>x -&gt; 式</code></h3>
+<h3 id="search-ラムダの矢印-x---式">プレースホルダラムダ</h3>
 <table>
-  <tr><th>記号形</th><th>正規形</th></tr>
-  <tr><td><code>x -&gt; 式</code></td><td><code>fn(x) { return 式 }</code></td></tr>
-  <tr><td><code>(x, y) -&gt; 式</code></td><td><code>fn(x, y) { return 式 }</code></td></tr>
+  <tr><th>プレースホルダ形</th><th>名前つきの形</th></tr>
+  <tr><td><code>_ * 3</code></td><td><code>x =&gt; x * 3</code></td></tr>
+  <tr><td><code>_1 + _2</code></td><td><code>(x, y) =&gt; x + y</code></td></tr>
 </table>
 <p>
-  引数の型は、注釈や関数の引数位置などの期待型から決まります（上の例の <code>fn(int) -&gt; int</code> という注釈がそれです）。
-  期待型が無い場所では引数の型が決まらず、エラーになります。
-  ただし、左辺の名前がすでに束縛されている場合は、ラムダではなく矢印演算子として解決されます（次の項目）。
+  <code>_</code> は <code>_1</code> の別名です。引数の型は期待型や型注釈、数値文脈の <code>int</code> 既定から決まります。
+  詳細は<a href="reference.html#s06">関数値とラムダ</a>を参照してください。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>f: fn(int) -&gt; int = x -&gt; x * 3
+<pre>f: fn(int) -&gt; int = _ * 3
 put f(4)
-g: fn(int, int) -&gt; int = (x, y) -&gt; x + y
+g: fn(int, int) -&gt; int = _1 + _2
 put g(1, 2)</pre>
 </figure>
 
