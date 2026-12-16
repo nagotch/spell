@@ -6405,7 +6405,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         return &ty_void;
     }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
-            || node->builtin == BUILTIN_STR_FIND) {
+            || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT) {
         check_node(node->args);
         check_node(node->args->next);
         return node->builtin == BUILTIN_STR_FIND ? &ty_int : bool_type();
@@ -14270,24 +14270,29 @@ static void lower_prelude_array_eq(Function* fn) {
     fn->body = ret;
 }
 
-// step 202: prelude の str.find の文字配列を長さ付き検索に渡す。
-static void lower_prelude_str_find(Function* fn) {
+// step 202 / 213: prelude の str.find / str.__lt__ に文字配列を渡す。
+static void lower_prelude_str_pair(Function* fn) {
     if (spell_emit_c || !fn->from_prelude || !fn->klass
-            || fn->klass != find_class("str", 3) || fn->nparams != 2
-            || fn->len != 4 || memcmp(fn->name, "find", 4) || !fn->body) {
+            || fn->klass != find_class("str", 3) || fn->nparams != 2 || !fn->body) {
+        return;
+    }
+
+    bool is_find = fn->len == 4 && !memcmp(fn->name, "find", 4);
+    bool is_lt = fn->len == 6 && !memcmp(fn->name, "__lt__", 6);
+    if (!is_find && !is_lt) {
         return;
     }
 
     Token* tok = fn->body->tok;
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_str_find";
+    call->name = is_find ? "__rt_spell_str_find" : "__rt_spell_str_lt";
     call->len = (int)strlen(call->name);
     call->tok = tok;
-    call->builtin = BUILTIN_STR_FIND;
+    call->builtin = is_find ? BUILTIN_STR_FIND : BUILTIN_STR_LT;
     Node** arg = &call->args;
     for (int i = 0; i < 2; i++) {
         Node* str = create_node(ND_LVAR);
-        str->name = i == 0 ? "self" : "t";
+        str->name = i == 0 ? "self" : (is_find ? "t" : "o");
         str->len = i == 0 ? 4 : 1;
         str->offset = layout_param_offset(i);
         str->tok = tok;
@@ -14307,7 +14312,7 @@ static void lower_prelude_str_find(Function* fn) {
 
 static void check_function_body(Function* fn) {
     lower_prelude_array_eq(fn);
-    lower_prelude_str_find(fn);
+    lower_prelude_str_pair(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);
     // 戻り経路は検査前の元の AST で判定する（step 170）

@@ -2902,6 +2902,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
         case BUILTIN_INT_ARRAY_EQ: return "__rt_spell_int_array_eq";
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
+        case BUILTIN_STR_LT: return "__rt_spell_str_lt";
     }
     return NULL;
 }
@@ -6657,6 +6658,36 @@ static void emit_rt_array_eq(SpellBuiltin builtin) {
     printf(".L%d:\nxor eax, eax\nret\n", different);
 }
 
+static void emit_rt_str_lt(void) {
+    int result = new_label();
+    int word = layout_word_bytes();
+    printf("__rt_spell_str_lt:\n");
+    printf("mov rax, [rdi-%d]\n", word);
+    printf("mov rcx, [rsi-%d]\n", word);
+    printf("mov rdx, rax\n");
+    printf("cmp rax, rcx\n");
+    printf("cmova rdx, rcx\n");
+    // 共通部分が空または同値なら、長さの差の符号を使う。
+    printf("sub rax, rcx\n");
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", result);
+
+    // 戻りアドレスと長さの差の2ワードで libc 呼び出しを整列する。
+    int saved_depth = stack_depth;
+    stack_depth = 1;
+    emit_push("rax");
+    emit_call(new_label(), NULL, 6, "memcmp");
+    emit_pop("rdx");
+    stack_depth = saved_depth;
+
+    printf("movsxd rax, eax\n");
+    printf("test eax, eax\n");
+    printf("cmovz rax, rdx\n");
+    printf(".L%d:\n", result);
+    printf("shr rax, 63\n");
+    printf("ret\n");
+}
+
 static void emit_rt_str_find(void) {
     int empty = new_label();
     int missing = new_label();
@@ -6699,6 +6730,9 @@ static void emit_rt_str_find(void) {
 }
 
 static void emit_runtime_helpers(int used) {
+    if (used & (1 << BUILTIN_STR_LT)) {
+        emit_rt_str_lt();
+    }
     if (used & (1 << BUILTIN_STR_FIND)) {
         emit_rt_str_find();
     }

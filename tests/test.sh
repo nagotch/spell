@@ -1463,6 +1463,9 @@ one_nasm_test 'def main() { print("aba".replace("a", "x"), "aba".replace("ab", "
 # step 207: 整数配列の等値比較から libc を呼び出す。
 one_nasm_test 'def main() { print([1, -2] == [1, -2]); }' memcmp
 
+# step 213: 文字列の順序比較から libc を呼び出す。
+one_nasm_test 'def main() { print("ab" < "abc"); }' memcmp
+
 # step 209: 単一 int 要素の乗算から生成した充填ループ。
 one_nasm_test "def main() { a = [7] * 4; print(a.sum()); }"
 

@@ -111,7 +111,7 @@ class str {
     }
 
     # 辞書順（文字コードの列としての大小）。共通部分が等しければ
-    # 短い方が小さい
+    # 短い方が小さい。アセンブリ版は文字配列を一括比較する（step 213）
     def __lt__(self, o: str) -> bool {
         n = self._chars.len;
         if (o._chars.len < n) { n = o._chars.len; }

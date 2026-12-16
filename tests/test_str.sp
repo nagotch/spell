@@ -75,6 +75,37 @@ def t025() {
     return 1;
 }
 
+# step 213: 空・前方一致・NUL 後の差・符号なしバイト順。
+def t026() {
+    nul = chr(0);
+    lo = chr(127);
+    hi = chr(128);
+    xs = ["", nul, nul + "a", nul + "b", "a", "aa", lo, hi, chr(255)];
+    for i in xs.len {
+        for j in xs.len {
+            a = xs[i];
+            b = xs[j];
+            if ((a < b) != (i < j) || (a <= b) != (i <= j)
+                || (a > b) != (i > j) || (a >= b) != (i >= j)
+                || (a == b) != (i == j) || (a != b) != (i != j)) { return 0; }
+        }
+    }
+    return 1;
+}
+
+class Reverse213 {
+    s: str;
+    def __init__(self, s: str) { self.s = s; }
+    def __lt__(self, o: Reverse213) -> bool { return o.s < self.s; }
+}
+
+def t027() {
+    a = Reverse213("a");
+    b = Reverse213("b");
+    if (b < a && !(a < b)) { return 1; }
+    return 0;
+}
+
 def mark(n) {
     print_int(n); putchar(10); fflush(0);
     return 0;
@@ -113,6 +144,8 @@ def main() {
     mark(23); fails=fails+check(t023(), 1);
     mark(24); fails=fails+check(t024(), 3);
     mark(25); fails=fails+check(t025(), 1);
+    mark(26); fails=fails+check(t026(), 1);
+    mark(27); fails=fails+check(t027(), 1);
     print_str("done"); putchar(10);
     return fails > 0;
 }
