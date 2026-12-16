@@ -6383,6 +6383,11 @@ static Type* check_change_extreme(Node* node, bool minimum) {
 }
 
 static Type* check_funcall(Node* node, Type* expected) {
+    if (node->builtin == BUILTIN_CHAR_ARRAY_EQ) {
+        check_node(node->args);
+        check_node(node->args->next);
+        return bool_type();
+    }
     if (node->builtin == BUILTIN_INT_TO_STR) {
         check_node(node->args);
         return find_class("str", 3)->type;
@@ -14194,7 +14199,42 @@ static void lower_prelude_int_str(Function* fn) {
     fn->body->next = ret;
 }
 
+// step 198: 要素比較がバイトの等値と一致する prelude の [char] 版。
+static void lower_prelude_char_array_eq(Function* fn) {
+    if (!fn->from_prelude || !fn->klass || !fn->klass->origin
+            || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_CHAR
+            || fn->nparams != 2 || fn->len != 6 || memcmp(fn->name, "__eq__", 6)
+            || !fn->body) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* other = create_node(ND_LVAR);
+    other->name = "o";
+    other->len = 1;
+    other->offset = layout_param_offset(1);
+    other->tok = tok;
+    self->next = other;
+
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_char_array_eq";
+    call->len = (int)strlen(call->name);
+    call->tok = tok;
+    call->builtin = BUILTIN_CHAR_ARRAY_EQ;
+    call->args = self;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
 static void check_function_body(Function* fn) {
+    lower_prelude_char_array_eq(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);
     // 戻り経路は検査前の元の AST で判定する（step 170）
