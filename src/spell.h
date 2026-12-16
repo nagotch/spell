@@ -750,6 +750,8 @@ struct Node {
     // 展開先の `-= 1` の検査だけには頼らない）。利用者の書いた
     // 代入では立たない（parse は立てず、calloc で 0 になる）
     bool input_minus;
+    // 入力で新しく作ったローカル。後方のグローバルとの衝突検査に使う。
+    bool input_decl;
     // ND_APPEND のときだけ使う（step 101）: check_append を通った
     // 本物の append である印（append_checked）と、成長時に古い
     // バッキングブロックだけを解放してよいか（append_free_old。
@@ -1030,6 +1032,7 @@ struct LVar {
     int offset;
     LVar* next;
     int array_len;
+    bool implicit_read; // 定義が見つかるまで読み取りに割り当てた仮のスロット
     bool keep_tuple_box;
 };
 
@@ -1090,6 +1093,7 @@ Type* func_type(Type* params[], int nparams, Type* ret);
 Type* addr_type(Type* elem);
 Type* tuple_type(Type* elems[], int count);
 
+void error_input_shadow(Token* tok);
 void error_at(long start, long end, char* fmt, ...);
 void error_at_v(long start, long end, char* fmt, va_list ap);
 void error_plain(char* fmt, ...);

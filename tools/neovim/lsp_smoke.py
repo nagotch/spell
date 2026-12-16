@@ -916,6 +916,28 @@ unused_diags = [d for d in diags if "は使われていません" in d["message"
 check("didChange（クラス print のシャドウ）: 名前つき引数の対象 qq が未使用警告になる",
       len(unused_diags) == 1, json.dumps(diags, ensure_ascii=False))
 
+# 5.23 トップレベルのブロックと名前への入力（step 193）
+for version, program, expected in [
+    (42, "x = 9\n{\n    x := 0\n    >> x\n    print(x)\n}\nprint(x)\n", []),
+    (43, "x = 9\n{\n    >> x\n}\nprint(x)\n",
+     [(2, 7, "外側の変数と同名です")]),
+    (44, "{\n    x := 1\n    print(x)\n}\nreturn x\n",
+     [(4, 7, "そのブロックの外からは見えません")]),
+    (45, "def f() {\n    >> x\n    print(x)\n}\nx = 0\nprint(x)\n",
+     [(1, 7, "外側の変数と同名です")]),
+]:
+    send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+          "params": {"textDocument": {"uri": URI, "version": version},
+                     "contentChanges": [{"text": program}]}})
+    diags = wait_diagnostics()
+    errors = [d for d in diags if d.get("severity") == 1]
+    check("step 193: ブロックスコープの診断 %d" % version,
+          len(errors) == len(expected) and all(
+              d["range"]["start"] == {"line": line, "character": char}
+              and message in d["message"]
+              for d, (line, char, message) in zip(errors, expected)),
+          json.dumps(diags, ensure_ascii=False))
+
 # 6. didClose: 空の診断が送られて消える
 send({"jsonrpc": "2.0", "method": "textDocument/didClose",
       "params": {"textDocument": {"uri": URI}}})

@@ -305,6 +305,13 @@ static void error_node(Node* node, char* fmt, ...) {
     va_end(ap);
 }
 
+void error_input_shadow(Token* tok) {
+    Node site = { .tok = tok };
+    error_node(&site,
+             "入力先`%.*s`は外側の変数と同名です（先に`:=`か型注釈で宣言するか、`= in` / `= in_str`で代入してください）",
+             tok->len, tok->str);
+}
+
 // 本体（検査前・検査後のどちらでもよい）に値あり return があるか
 // （step 170）。入れ子のラムダの中の return は数えない。戻り型が
 // まだ確定していない関数の void 判定と、戻り経路検査の前提に使う
@@ -9299,6 +9306,7 @@ struct DefName {
     int len;
     int offset;   // ローカル用。グローバルでは -1
     Token* tok;   // 定義位置（タイポ候補の行表示用）
+    bool input_decl;
     DefName* next;
 };
 
@@ -9313,17 +9321,18 @@ static FnDefs* fn_defs_list;
 // プログラム全体で代入されるグローバルの名前
 static DefName* global_defs;
 
-static void def_add(DefName** list, char* name, int len, int offset, Token* tok) {
+static void def_add(DefName** list, Node* target, int offset) {
     for (DefName* d = *list; d; d = d->next) {
-        if (d->len == len && d->offset == offset && !memcmp(d->name, name, len)) {
+        if (d->len == target->len && d->offset == offset && !memcmp(d->name, target->name, d->len)) {
             return;
         }
     }
     DefName* d = calloc(1, sizeof(DefName));
-    d->name = name;
-    d->len = len;
+    d->name = target->name;
+    d->len = target->len;
     d->offset = offset;
-    d->tok = tok;
+    d->tok = target->tok;
+    d->input_decl = target->input_decl;
     d->next = *list;
     *list = d;
 }
@@ -9377,9 +9386,9 @@ static void collect_def_target(Node* target, DefName** locals, bool in_multi) {
         return;
     }
     if (target->kind == ND_LVAR) {
-        def_add(locals, target->name, target->len, target->offset, target->tok);
+        def_add(locals, target, target->offset);
     } else if (target->kind == ND_GVAR) {
-        def_add(&global_defs, target->name, target->len, -1, target->tok);
+        def_add(&global_defs, target, -1);
     }
 }
 
@@ -21092,6 +21101,13 @@ void typecheck(Function* prog) {
     // グローバルはプログラム全体が対象（前方参照を許すため）
     for (Function* fn = prog; fn; fn = fn->next) {
         ensure_defs(fn);
+    }
+    for (FnDefs* fd = fn_defs_list; fd; fd = fd->next) {
+        for (DefName* d = fd->locals; d; d = d->next) {
+            if (d->input_decl && def_find(global_defs, d->name, d->len)) {
+                error_input_shadow(d->tok);
+            }
+        }
     }
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass && fn->klass->tparam_count > 0) {
