@@ -161,6 +161,13 @@ tests=(
     "def main() { return min(3, 5) * 10 + max(3, 5) + 7; }|42"
     "def min(a: int, b: int) -> int { return a - b; } def main() { return min(45, 3); }|42"
     "def main() { return abs(0 - 42); }|42"
+    # step 195: 符号・ゼロ・int 最小値と、積より先に割る lcm
+    "def main() { if (gcd(18, 24) == 6 && gcd(-18, 24) == 6 && gcd(18, -24) == 6 && gcd(-18, -24) == 6) { return 42; } return 0; }|42"
+    "def main() { if (gcd(0, 0) == 0 && gcd(-18, 0) == 18 && gcd(0, -24) == 24) { return 42; } return 0; }|42"
+    "def main() { if (lcm(18, 24) == 72 && lcm(-18, 24) == 72 && lcm(18, -24) == 72 && lcm(-18, -24) == 72) { return 42; } return 0; }|42"
+    "def main() { if (lcm(0, 0) == 0 && lcm(-18, 0) == 0 && lcm(0, -24) == 0) { return 42; } return 0; }|42"
+    "def main() { lo = -9223372036854775807 - 1; if (gcd(lo, -1) == 1 && gcd(lo, 6) == 2 && gcd(6, lo) == 2 && lcm(lo, 0) == 0) { return 42; } return 0; }|42"
+    "def main() { if (lcm(4000000000, -6000000000) == 12000000000) { return 42; } return 0; }|42"
     # step 93: f-string。埋め込み・連結・後置（添え字・len）が通常の
     # str と同じに効くこと（出力の照合は io テスト側）
     "def main() { x = 40; s = f\"{x + 2}\"; if (s == \"42\") { return 42; } return 0; }|42"

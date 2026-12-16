@@ -804,6 +804,25 @@ put paths(10, 10)</pre>
 184756</pre>
 </figure>
 
+<h3 id="gcd-lcm">最大公約数 gcd と最小公倍数 lcm</h3>
+<p>
+  prelude の <code>gcd(a: int, b: int) -&gt; int</code> は最大公約数を、
+  <code>lcm(a: int, b: int) -&gt; int</code> は最小公倍数を返します。
+  負の引数も受け付け、結果は非負です。片方が 0 のとき、
+  <code>gcd</code> はもう片方の絶対値を返し、<code>gcd(0, 0)</code> は 0 を返します。
+  <code>lcm</code> は片方でも 0 なら 0 を返します。
+  <code>lcm</code> は最大公約数で割ってから掛けることで、中間積の桁あふれを避けます。
+  数学上の結果が <code>int</code> の範囲外なら未定義です。
+</p>
+<figure class="code">
+  <figcaption>負数、ゼロ、大きい整数での例</figcaption>
+<pre>print(gcd(-18, 24))                 # 6
+print(gcd(0, 0))                    # 0
+print(lcm(-18, 24))                 # 72
+print(lcm(18, 0))                   # 0
+print(lcm(4000000000, -6000000000))  # 12000000000</pre>
+</figure>
+
 <h2 id="s06"><span class="no">06</span>関数値とラムダ</h2>
 <p>
   関数は値として扱えます。関数名をそのまま書くと関数値になり、型は <code>fn(引数の型) -&gt; 戻り値の型</code> です。
@@ -1982,6 +2001,8 @@ false 0</pre>
   <tr><td><a href="lib/min.html"><code>min(a, b, ...)</code></a></td><td>引数のうち最も小さい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
   <tr><td><a href="lib/max.html"><code>max(a, b, ...)</code></a></td><td>引数のうち最も大きい値を返す（組み込み・可変引数、1個以上）。引数は全て同じ型で、<code>__lt__</code> を持つ型に使える</td><td><a href="#s05">§05</a></td></tr>
   <tr><td><a href="lib/abs.html"><code>abs(x: int) -&gt; int</code></a></td><td>絶対値。最も小さい <code>int</code> の絶対値は範囲に収まらないため未定義</td><td><a href="#s05">§05</a></td></tr>
+  <tr><td><code>gcd(a: int, b: int) -&gt; int</code></td><td>最大公約数。両方 0 なら 0</td><td><a href="#gcd-lcm">§05</a></td></tr>
+  <tr><td><code>lcm(a: int, b: int) -&gt; int</code></td><td>最小公倍数。片方でも 0 なら 0</td><td><a href="#gcd-lcm">§05</a></td></tr>
   <tr><td><code>first_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></td><td>単調な述語が真になる最小の整数を二分探索（無ければ <code>l..r</code> は <code>r</code>、<code>l..=r</code> は <code>r + 1</code>）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><code>last_true(r: Range, pred: fn(int) -&gt; bool) -&gt; int</code></td><td>単調な述語が真になる最大の整数を二分探索（無ければ <code>l - 1</code>）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/args.html"><code>args() -&gt; [str]</code></a></td><td>コマンドライン引数全体</td><td><a href="#s13">§13</a></td></tr>

@@ -2549,15 +2549,11 @@ def __frac_gcd(a: int, b: int) -> int {
     return b;
 }
 
-# 最大公約数（step 150 修正、frac の構築専用）。__frac_gcd と違い、
-# 分母が負・int 最小値でもよい生の入力を受ける。床剰余では
-# |a % b| < |b| が符号によらず成り立つため、符号つきのまま互除法が
-# 回り、最後に残った値の絶対値が gcd になる。返すのは正の gcd。
-# ただし真の gcd が 2^63 のとき（分子・分母の両方が int 最小値の
-# ときだけ起こる）は int 最小値を返し、呼び出し側は割り算で
-# 1 / 1 に落とす。剰余 INT_MIN % -1 だけは idiv があふれて落ちる
-# ので、除数が -1 の組は踏まない（そのとき gcd は 1）
-def __frac_gcd_raw(a: int, b: int) -> int {
+# 符号つきのまま互除法を回す。床剰余では |a % b| < |b| が
+# 成り立つ。int 最小値 % -1 は除算があふれるため、先に 1 を返す。
+# 真の gcd が 2^63 のときは int 最小値を返す。frac の構築では
+# その値で分子と分母を割って約分できる。
+def __gcd_int(a: int, b: int) -> int {
     while (b != 0) {
         if (b == -1) { return 1; }
         t = a % b;
@@ -2566,6 +2562,17 @@ def __frac_gcd_raw(a: int, b: int) -> int {
     }
     if (a < 0 && a != __frac_min) { return -a; }
     return a;
+}
+
+def gcd(a: int, b: int) -> int {
+    return __gcd_int(a, b);
+}
+
+def lcm(a: int, b: int) -> int {
+    if (a == 0 || b == 0) { return 0; }
+    m = (a / __gcd_int(a, b)) * b;
+    if (m < 0) { return -m; }
+    return m;
 }
 
 # 通分しての比較（step 150）。両辺の分母を gcd で割って共通分母に
@@ -2623,7 +2630,7 @@ class frac {
         # できる形まで INT_MIN の反転で桁あふれエラーになった。
         # 約分後の値への反転は、正規形が表現できない場合にだけ
         # （例: frac(INT_MIN, -1)）正しくエラーになる
-        g = __frac_gcd_raw(n, d);
+        g = __gcd_int(n, d);
         n = n / g;
         d = d / g;
         if (d < 0) {
