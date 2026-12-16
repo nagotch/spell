@@ -914,6 +914,7 @@ def main():
     # step 172: ラムダを受ける prelude API の型エラー
     "def main() { a = [1, 2]; a.sort_by(_ > 0); return 0; }|順序比較（\`<\`）に対応していません"
     "def main() { a = [1, 2]; a.sorted_by(x => [x]); return 0; }|順序比較（\`<\`）に対応していません"
+    "def main() { a: [bool] = []; a.sorted(); return 0; }|クラス\`bool\`に演算子\`<\`は定義されていません"
     "class NoLt { x: int; def __init__(self, x: int) { self.x = x; } } def main() { a = [1, 2]; a.min_by(x => NoLt(x)); return 0; }|順序比較（\`<\`）に対応していません"
     "def main() { a = [1, 2]; a.max_by(x => (x, x > 0)); return 0; }|順序比較（\`<\`）に対応していません"
     "def main() { a = [1, 2]; a.map(x => print(x)); return 0; }|値を返す必要があります"
@@ -3199,6 +3200,10 @@ one_io_test $'f1 = _ * 2\nf2 = _1 + _2\nf3 = x => x * 2\nf4 = (x, y) => (x & y) 
 one_nasm_test $'f = (x: int, y: int) -> int =>:\n    s = x + y\n    return s * 2\ng = ($a: [int]) => a.sum()\nh = () -> void => print(7)\nm = _ * 2\n<< f(3, 4) g([1, 2, 3]) m(21)\nh()\n'
 # step 171 レビュー指摘の回帰テスト（P1・P2-2・P2-3・P2-4・P3-5(b)・P3-6 単項+・入れ子ラムダ）
 one_io_test $'fs: [fn() -> int] = []\nfor i in [10]:\n    for i in [42]:\n        fs.append(() => i)\n<< fs[0]()\ndef pick_arg(q: Deque<int>, f: fn(int) -> int) -> int:\n    return f(41)\nq = Deque()\n<< pick_arg((x: int = 1) -> q, z => z + 1) q.pop_front()\nsay77 = () => print(77)\nsay77()\na = [1]\npush_a = (v: int) => (a <- v)\npush_a(42)\n<< a[1]\ndef run_cb(cb: fn() -> int) -> int:\n    return cb()\ncb = () -> int =>:\n    g = (x: int) -> int =>:\n        return x + 1\n    return g(41)\n<< run_cb(cb)\npos_fn = x => +x\n<< pos_fn(42)\ncurried: fn(int) -> fn(int) -> int = x => y => x + y\n<< curried(10)(32)\n' "" "42\n42 1\n77\n42\n42\n42\n42\n"
+
+# step 216: ro 配列の sorted と文字列要素の独立性（空・単要素・重複）。
+one_io_test $'def sorted_copy(ro items: [str]) -> [str]:\n    return items.sorted()\ndef main():\n    empty: [str] = []\n    << sorted_copy(empty).len\n    original = ["ef", "ab", "cd", "ab"]\n    out = sorted_copy(original)\n    << out\n    out[0][0] = "X"\n    original[0][0] = "Y"\n    << original\n    << out\n    single = ["one"]\n    singleton = sorted_copy(single)\n    singleton[0][0] = "d"\n    << single[0] singleton[0]\n' "" "0\nab ab cd ef\nYf ab cd ab\nXb ab cd ef\none dne\n"
+one_nasm_test 'def main() { a = ["cd", "ab"]; b = a.sorted(); b[0][0] = "X"; print(a, b); }'
 
 # step 172: sort_by / sorted_by（安定性・要素ごと1回評価・各キー型・プレースホルダ/=>/名前付き/オーバーロード）
 one_io_test $'def neg(x: int) -> int:\n    return -x\ndef neg_u(x: int):\n    return -x\na = [3, -1, 4, -1, 5, -2]\nb = a.sorted_by(abs)\n<< a\n<< b\na.sort_by(abs)\n<< a\nps: [(int, int)] = []\nfor i in 0..40:\n    ps.append((i % 5, i))\nps.sort_by(_[0])\nok = true\nfor i in 1..40:\n    if ps[i - 1][0] > ps[i][0]:\n        ok = false\n    if ps[i - 1][0] == ps[i][0] && ps[i - 1][1] >= ps[i][1]:\n        ok = false\n<< ok\ng_cnt = 0\ndef cnt_key(x: int) -> int:\n    g_cnt += 1\n    return -x\ne0: [int] = []\ne0.sort_by(cnt_key)\nc0 = g_cnt\ne1 = [42]\ne1.sort_by(cnt_key)\nc1 = g_cnt\ne25 = [i for i in 0..25]\ne25.sort_by(cnt_key)\nc25 = g_cnt\n<< c0 c1 c25 e25[0] e25[24]\nws = ["banana", "fig", "apple", "kiwi", "date"]\n<< ws.sorted_by(s => (s.len, s))\npts = [Pos2(2, 1), Pos2(1, 5), Pos2(1, 3)]\n<< pts.sorted_by(p => p)\nfs = [frac(1, 2), frac(1, 3), frac(3, 4)]\n<< fs.sorted_by(x => x)\ninfs: [inf] = [INF, 3, -INF, 1]\n<< infs.sorted_by(abs)\n<< [3, 1, 2].sorted_by(neg)\n<< [3, 1, 2].sorted_by(neg_u)\n' "" "3 -1 4 -1 5 -2\n-1 -1 -2 3 4 5\n-1 -1 -2 3 4 5\ntrue\n0 1 26 24 0\nfig date kiwi apple banana\n1 3 1 5 2 1\n1/3 1/2 3/4\n1 3 inf -inf\n3 2 1\n3 2 1\n"
