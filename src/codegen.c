@@ -2903,7 +2903,7 @@ static void gen_lambda(Node* node) {
     for (Capture* c = node->captures; c; c = c->next) {
         env_bytes += layout_capture_bytes(c->type);
     }
-    if (env_bytes == 0) {
+    if (env_bytes == 0 && !node->func->local_def_self_offset) {
         printf("mov rdi, %d\n", 2 * layout_word_bytes());
         emit_call(new_label(), NULL, 6, "malloc");
         printf("lea rcx, [rip + ");
@@ -7584,6 +7584,11 @@ void codegen(Function* prog) {
         if (prog->is_lambda) {
             // 隠し引数（r10）の環境ポインタをフレームへ退避する
             printf("mov [rbp-%d], r10\n", prog->env_offset);
+            if (prog->local_def_self_offset) {
+                // 環境の直前にある関数値を再利用し、毎回の再帰で確保し直さない。
+                printf("lea rax, [r10 - %d]\n", layout_closure_capture_offset(0));
+                printf("mov [rbp-%d], rax\n", prog->local_def_self_offset);
+            }
         }
         if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             if (tuple_alloc_count_enabled()) {

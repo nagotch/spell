@@ -1186,7 +1186,7 @@ static int emit_expr(Node* node) {
             int p = ptr_counter++;
             out("int64_t* _p%d = (int64_t*)malloc(%d);", p, layout_closure_size(ncaptures));
             out("_p%d[0] = (int64_t)(uintptr_t)(void*)%s;", p, fname);
-            if (ncaptures == 0) {
+            if (ncaptures == 0 && !node->func->local_def_self_offset) {
                 out("_p%d[1] = 0;", p);
             } else {
                 out("_p%d[1] = (int64_t)(intptr_t)(_p%d + 2);", p, p);
@@ -1677,6 +1677,10 @@ static void emit_function(Function* fn, bool has_init) {
     if (fn->is_lambda) {
         // 隠し引数の環境ポインタをフレームへ退避する
         out("_f[%d] = _env;", layout_frame_slot_index(fn->env_offset) - 1);
+        if (fn->local_def_self_offset) {
+            out("_f[%d] = (int64_t)(intptr_t)((int64_t*)(intptr_t)_env - 2);",
+                layout_frame_slot_index(fn->local_def_self_offset) - 1);
+        }
     }
     for (int i = 0; i < fn->nparams; i++) {
         out("_f[%d] = _a%d;", i, i);

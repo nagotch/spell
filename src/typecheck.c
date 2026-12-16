@@ -5360,7 +5360,7 @@ static Type* check_lambda(Node* node, Type* expected) {
             // 初期化前捕捉（step 170）: 捕捉は作成時点の値のコピー
             // なので、自分自身を代入する変数や、まだ代入されて
             // いない変数を捕捉しても後からの代入は見えず、未初期化
-            // の値を掴む。再帰は def / memo def へ誘導する。
+            // の値を掴む。自己再帰はローカル def へ誘導する。
             // トップレベルのグローバルは捕捉されず呼び出し時点で
             // 読まれるため、この検査の対象ではない
             int slot = layout_frame_slot_index(c->src_offset);
@@ -5368,7 +5368,7 @@ static Type* check_lambda(Node* node, Type* expected) {
                 Node* use = find_capvar_use(fn->body, c->env_offset, c->name, c->len);
                 Node* at = use ? use : node;
                 if (!t || t->kind == TY_UNKNOWN || t->kind == TY_FUNC) {
-                    error_node(at, "変数`%.*s`は初期化される前にラムダへ捕捉されています（捕捉はラムダ作成時点の値のコピーなので、自分自身や後から代入される値は見えません）。再帰する関数は def / memo def で書いてください。ローカルの状態が必要なら、明示的な引数で渡す形にしてください",
+                    error_node(at, "変数`%.*s`は初期化される前にラムダへ捕捉されています（捕捉はラムダ作成時点の値のコピーなので、自分自身や後から代入される値は見えません）。自己再帰する関数はローカル def で書いてください（外側の変数は定義文の実行時に値コピーされます）",
                         c->len, c->name);
                 } else {
                     error_node(at, "変数`%.*s`は初期化される前にラムダへ捕捉されています（捕捉はラムダ作成時点の値のコピーです。先に代入してください）",
@@ -5418,6 +5418,19 @@ static Type* check_lambda(Node* node, Type* expected) {
         if (fn->param_types[i]) {
             local_types[i + 1] = fn->param_types[i];
         }
+    }
+    if (fn->local_def_self_offset) {
+        Type* ret = effective_return_type(fn);
+        if (ret->kind == TY_UNKNOWN) {
+            error_node(node, "値を返す再帰ローカル def には戻り値の型注釈が必要です（例: `-> int`）");
+        }
+        Type* params[6];
+        for (int i = 0; i < fn->nparams; i++) {
+            params[i] = fn->param_types[i] ? fn->param_types[i] : &ty_unknown;
+        }
+        int slot = layout_frame_slot_index(fn->local_def_self_offset);
+        local_types[slot] = func_type(params, fn->nparams, ret);
+        tc_assigned[slot] = true;
     }
     if (fn->lambda_expr_body && fn->body && fn->body->kind == ND_RETURN
             && fn->body->left_child && !fn->body->next) {
@@ -9525,21 +9538,24 @@ static bool error_lambda_forward_ref(Node* node) {
     Function* enclosing_fn = NULL;
     for (int i = tc_enclosing_depth - 1; i >= 0; i--) {
         Function* outer = tc_enclosing[i];
-        if (outer->is_lambda) {
-            continue;
-        }
         ensure_defs(outer);
         DefName* def = def_find(local_defs_of(outer), node->name, node->len);
         // 定義が使用位置より後にある場合だけ前方参照として扱う。
         // 前にあるのに見えない場合はブロックの外という通常の診断に任せる
         if (def && def->tok && node->tok && def->tok->str > node->tok->str) {
+            Token* before = def->tok->prev;
+            if (before && before->kind == TK_KEYWORD && before->keyword == KW_DEF) {
+                error_node(node, "ローカル def `%.*s`は、この位置ではまだ定義されていません。使う前に定義してください",
+                    node->len, node->name);
+                return true;
+            }
             enclosing_fn = outer;
             break;
         }
     }
     if (enclosing_fn) {
         if (assign_rhs_is_lambda(enclosing_fn->body, node->name, node->len)) {
-            error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ初期化されていません（捕捉は作成時点の値のコピーなので、後からの代入は見えません）。相互再帰は def / memo def で書いてください。ローカルの状態が必要なら、明示的な引数で渡す形にしてください",
+            error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ初期化されていません（捕捉は作成時点の値のコピーなので、後からの代入は見えません）。相互再帰はトップレベルの def / memo def で書いてください。ローカルの状態は引数で渡してください",
                 node->len, node->name);
         } else {
             error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ初期化されていません（捕捉は作成時点の値のコピーなので、後からの代入は見えません）。ラムダを作る前に代入してください",
@@ -9548,7 +9564,7 @@ static bool error_lambda_forward_ref(Node* node) {
         return true;
     }
     if (def_find(global_defs, node->name, node->len)) {
-        error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ定義されていません。相互再帰は def / memo def で書くか、定義の順序を入れ替えてください",
+        error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ定義されていません。相互再帰はトップレベルの def / memo def で書くか、定義の順序を入れ替えてください",
             node->len, node->name);
         return true;
     }
@@ -9691,6 +9707,18 @@ static void undef_func_candidate(Node* node, const char* name, int len,
 
 static void error_undef_func(Node* node) {
     if (error_lambda_forward_ref(node)) {
+        return;
+    }
+    DefName* def = def_find(current_local_defs(), node->name, node->len);
+    Token* before = def && def->tok ? def->tok->prev : NULL;
+    if (before && before->kind == TK_KEYWORD && before->keyword == KW_DEF) {
+        if (node->tok && def->tok->str > node->tok->str) {
+            error_node(node, "ローカル def `%.*s`は、この位置ではまだ定義されていません。使う前に定義してください",
+                node->len, node->name);
+        } else {
+            error_node(node, "ローカル def `%.*s`は、そのブロックの外からは見えません",
+                node->len, node->name);
+        }
         return;
     }
     const char* best_name = NULL;

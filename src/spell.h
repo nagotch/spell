@@ -999,6 +999,8 @@ struct Function {
     // step 171: 数値文脈だけで int と既定した引数のビットマスク
     unsigned char param_int_defaulted;
     int env_offset;
+    // ローカル def の自己参照用スロット（自己参照が無ければ 0）
+    int local_def_self_offset;
     Capture* captures;
     bool lambda_checked;
     Type* func_type;
@@ -1032,6 +1034,7 @@ struct LVar {
     int offset;
     LVar* next;
     int array_len;
+    bool referenced;
     bool implicit_read; // 定義が見つかるまで読み取りに割り当てた仮のスロット
     bool keep_tuple_box;
 };

@@ -1290,6 +1290,10 @@ static void sem_walk_lambda_def(Node* node) {
     if (!f || !kw || f->is_placeholder) {
         return;
     }
+    if (kw->kind == TK_KEYWORD && kw->keyword == KW_DEF) {
+        sem_walk_func_def(f);
+        return;
+    }
     SemParams* rec = sem_params_for(f);
     if (kw->kind == TK_KEYWORD && kw->keyword == KW_FN) {
         Token* t = kw->next;
