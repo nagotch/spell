@@ -7481,6 +7481,7 @@ static bool is_symbol_char(char c) {
 typedef struct {
     const char* name;  // src 内を指す
     int len;
+    bool removable;   // 単独行の局所ラベル定義で、参照が未検出
     char newname[24];  // 付け替え先（付け替えないものは空）
 } LabelDef;
 
@@ -7490,6 +7491,19 @@ static unsigned label_hash(const char* s, int len) {
         h = h * 33 + (unsigned char)s[i];
     }
     return h;
+}
+
+static LabelDef* find_label_def(LabelDef* defs, const int* htable, int hcap,
+                                const char* name, int len) {
+    unsigned h = label_hash(name, len) & (hcap - 1);
+    while (htable[h]) {
+        LabelDef* def = &defs[htable[h] - 1];
+        if (def->len == len && !memcmp(def->name, name, len)) {
+            return def;
+        }
+        h = (h + 1) & (hcap - 1);
+    }
+    return NULL;
 }
 
 char* asm_shorten_labels(char* src) {
@@ -7528,6 +7542,7 @@ char* asm_shorten_labels(char* src) {
                 }
                 defs[ndefs].name = line;
                 defs[ndefs].len = j;
+                defs[ndefs].removable = j + 1 == len && line[0] == '.';
                 defs[ndefs].newname[0] = '\0';
                 ndefs++;
             }
@@ -7586,6 +7601,14 @@ char* asm_shorten_labels(char* src) {
                 int j = i + 1;
                 while (j < n && is_symbol_char(src[j])) {
                     j++;
+                }
+                // step 212: アドレス式やデータ式も含む全シンボル参照と、
+                // 同名の重複定義がある場合はラベルを残す。
+                if (c == '.') {
+                    LabelDef* def = find_label_def(defs, htable, hcap, src + i, j - i);
+                    if (def && def->name != src + i) {
+                        def->removable = false;
+                    }
                 }
                 if (nused == used_cap) {
                     used_cap = used_cap ? used_cap * 2 : 1024;
@@ -7740,22 +7763,17 @@ char* asm_shorten_labels(char* src) {
                 j++;
             }
             int tlen = j - i;
-            unsigned h = label_hash(src + i, tlen) & (hcap - 1);
-            const char* replacement = NULL;
-            int rlen = 0;
-            while (htable[h]) {
-                LabelDef* d = &defs[htable[h] - 1];
-                if (d->len == tlen && !memcmp(d->name, src + i, tlen)) {
-                    if (d->newname[0]) {
-                        replacement = d->newname;
-                        rlen = (int)strlen(d->newname);
-                    }
-                    break;
+            LabelDef* def = find_label_def(defs, htable, hcap, src + i, tlen);
+            if (def && def->removable && def->name == src + i && def->newname[0] == '.') {
+                // 短縮名が .L<数字> になる定義を落とし、残る番号を保つ。
+                i = j + 1;  // コロン
+                if (i < n) {
+                    i++;    // 改行
                 }
-                h = (h + 1) & (hcap - 1);
+                continue;
             }
-            if (replacement) {
-                buf_append(&out, &o, &ocap, replacement, rlen);
+            if (def && def->newname[0]) {
+                buf_append(&out, &o, &ocap, def->newname, (int)strlen(def->newname));
             } else {
                 buf_append(&out, &o, &ocap, src + i, tlen);
             }
