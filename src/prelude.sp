@@ -2305,13 +2305,14 @@ class DSU {
     # スタックはあふれない
     def find(self, $x: int) -> int {
         v = x;
-        while (self._ps[v] >= 0) {
-            p = self._ps[v];
-            if (self._ps[p] < 0) { return p; }
-            self._ps[v] = self._ps[p];
-            v = self._ps[v];
+        while (true) { p = self._ps[v];
+            if (p < 0) { return v; }
+            g = self._ps[p];
+            if (g < 0) { return p; }
+            # 保持している祖父の添え字から探索を続ける
+            self._ps[v] = g;
+            v = g;
         }
-        return v;
     }
 
     # x と y の集合を併合する。既に同じ集合なら true を返して何も
