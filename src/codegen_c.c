@@ -1043,6 +1043,7 @@ static int emit_expr(Node* node) {
                     "__rt_spell_exit",
                     "__rt_spell_read_stdin_chars",
                     "__rt_spell_int_to_str",
+                    "__rt_spell_char_array_eq",
                 };
                 int n = 0;
                 int* ids = emit_args(node->args, &n);
@@ -1341,6 +1342,9 @@ static int emit_discard(Node* node) {
 // 長さ。生成時は cap = len）
 
 static void emit_rt_prototypes(void) {
+    if (cg_used_builtins & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
+        printf("static int64_t __rt_spell_char_array_eq(int64_t, int64_t);\n");
+    }
     if (cg_used_builtins & (1 << BUILTIN_INT_TO_STR)) {
         printf("static int64_t __rt_spell_int_to_str(int64_t);\n");
     }
@@ -1390,6 +1394,15 @@ static void emit_rt_prototypes(void) {
 }
 
 static void emit_rt_definitions(void) {
+    if (cg_used_builtins & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
+        // C バックエンドでは [char] の各要素も int64_t で格納する。
+        printf("static int64_t __rt_spell_char_array_eq(int64_t a, int64_t b) {\n");
+        printf("    const int64_t* left = (const int64_t*)(intptr_t)a;\n");
+        printf("    const int64_t* right = (const int64_t*)(intptr_t)b;\n");
+        printf("    return left[-1] == right[-1]\n");
+        printf("        && (left[-1] == 0 || memcmp(left, right, (size_t)left[-1] * sizeof(*left)) == 0);\n");
+        printf("}\n\n");
+    }
     if (cg_used_builtins & (1 << BUILTIN_INT_TO_STR)) {
         Class* str_class = find_class("str", 3);
         int header = layout_array_header_bytes();

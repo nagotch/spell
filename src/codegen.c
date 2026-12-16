@@ -286,6 +286,9 @@ static bool call_name_needs_al(int len, const char* name) {
     if (len == 6 && (!memcmp(name, "malloc", 6) || !memcmp(name, "calloc", 6))) {
         return false;
     }
+    if (len == 6 && !memcmp(name, "memcmp", 6)) {
+        return false;
+    }
     if (len == 4 && !memcmp(name, "free", 4)) {
         return false;
     }
@@ -2763,6 +2766,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_EXIT: return "__rt_spell_exit";
         case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
         case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
+        case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
     }
     return NULL;
 }
@@ -6260,7 +6264,30 @@ static void emit_rt_int_to_str(void) {
     stack_depth = saved_depth;
 }
 
+static void emit_rt_char_array_eq(void) {
+    int different = new_label();
+    int same = new_label();
+    printf("__rt_spell_char_array_eq:\n");
+    printf("mov rdx, [rdi-%d]\n", layout_word_bytes());
+    printf("cmp rdx, [rsi-%d]\n", layout_word_bytes());
+    printf("jne .L%d\n", different);
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", same);
+    // ヘルパ入口では戻りアドレスの1ワードが積まれている。
+    int saved_depth = stack_depth;
+    stack_depth = 1;
+    emit_call(new_label(), NULL, 6, "memcmp");
+    stack_depth = saved_depth;
+    printf("test eax, eax\n");
+    printf("jne .L%d\n", different);
+    printf(".L%d:\nmov eax, 1\nret\n", same);
+    printf(".L%d:\nxor eax, eax\nret\n", different);
+}
+
 static void emit_runtime_helpers(int used) {
+    if (used & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
+        emit_rt_char_array_eq();
+    }
     if (used & (1 << BUILTIN_INT_TO_STR)) {
         emit_rt_int_to_str();
     }

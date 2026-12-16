@@ -357,6 +357,7 @@ typedef enum {
     BUILTIN_EXIT,
     BUILTIN_READ_STDIN_CHARS,
     BUILTIN_INT_TO_STR,
+    BUILTIN_CHAR_ARRAY_EQ,
 } SpellBuiltin;
 
 typedef enum {

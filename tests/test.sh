@@ -3746,6 +3746,37 @@ def main() {
     print(s);
 }' "9999900000" 65536
 fi
+# step 198: 長さ・容量・NUL と、要素の独自比較を確認する。
+one_io_test 'def main() {
+    empty: [char] = [];
+    other_empty: [char] = [];
+    a: [char] = [255, 0, 65];
+    b: [char] = [];
+    b.append(255);
+    b.append(0);
+    b.append(65);
+    short: [char] = [255, 0];
+    print(empty == other_empty, empty == a, a == short, a == b);
+    b[2] = 66;
+    print(a.__eq__(b), a != b, a == a);
+    s = "\xff\0A";
+    t = "\xff\0B";
+    print(s == "\xff\0A", s == t, s != t);
+}' "" "true false false true\nfalse true true\ntrue false true\n"
+one_io_test 'calls = 0;
+class Parity {
+    value: int;
+    def __init__(self, value: int) { self.value = value; }
+    def __ne__(self, other: Parity) -> bool {
+        calls += 1;
+        return self.value % 2 != other.value % 2;
+    }
+}
+def main() {
+    print([Parity(1), Parity(2)] == [Parity(3), Parity(4)]);
+    print([Parity(1), Parity(2)] == [Parity(2), Parity(4)]);
+    print(calls);
+}' "" "true\nfalse\n3\n"
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
