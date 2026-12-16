@@ -4707,7 +4707,6 @@ static Node* make_zero_value_factory(Node* node, Type* elem) {
     ret->tok = node->tok;
     fn->body = ret;
     // ローカルを持たない本体なので、フレームは環境スロット分だけ
-    // （parse_lambda の最小形と同じ）
     fn->env_offset = 8;
     fn->stack_size = 16;
     Function* tail = functions;

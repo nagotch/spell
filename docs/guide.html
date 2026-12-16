@@ -476,16 +476,16 @@ spell</pre>
 <h2 id="s09"><span class="no">09</span>関数値とクロージャ</h2>
 <p>
   関数は第一級の値です。型は <code>fn(int) -&gt; int</code> のように書きます。
-  無名関数は <code>fn(x: int) -&gt; int { }</code> の形と、式だけの <code>x -&gt; x * x</code> という矢印形があります。
+  無名関数は <code>x =&gt; x * x</code> のように書きます。単純な式は <code>_ * 2</code> のようにプレースホルダでも書けます。
   外側の変数は値で捕捉され、クロージャになります。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>def apply(f: fn(int) -&gt; int, x: int) -&gt; int { return f(x); }
-put apply(x -&gt; x * x, 7);
+put apply(x =&gt; x * x, 7);
 base = 10;
-add = fn(y: int) -&gt; int { return y + base; };
+add = (y: int) =&gt; y + base;
 put add(5);</pre>
 </figure>
 
@@ -525,7 +525,7 @@ false</pre>
 
 <p class="note">
   <code>zero_int</code>、<code>zero_bool</code>、<code>zero_str</code>、<code>zero_pos2</code>、<code>zero_pos3</code> は prelude が用意する既定値ファクトリです。
-  配列のような値は <code>Dict(fn() -&gt; [int] { return []; })</code> のようにラムダで渡します。
+  配列のような値は <code>Dict(() -&gt; [int] =&gt; [])</code> のようにラムダで渡します。
   生成には型の手がかり（注釈など）が要ります。辞書自体に文字列化は無いので、そのまま <code>put</code> には渡せません。
 </p>
 

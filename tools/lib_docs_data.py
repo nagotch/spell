@@ -408,7 +408,7 @@ PAGES = [
         }),
         ("example", {
             "title": "ラムダをファクトリにする",
-            "code": "d: Dict<str, int> = Dict(fn() -> int { return 100 })\n<< d[\"missing\"]",
+            "code": "d: Dict<str, int> = Dict(() -> int => 100)\n<< d[\"missing\"]",
             "stdout": "100\n",
         }),
         ("note", "内部では <code>mixed_hash</code> / <code>find_slot</code> / <code>insert_entry</code> / "

@@ -318,7 +318,14 @@ def t142() { a = [1, 2, 3]; s = 0; for x in a + a { a[0] = 99; s = s + x; } retu
 g143 = [1, 2, 3];
 def sum143(ro a: [int]) -> int { s = 0; for x in a { g143[0] = 99; s = s + x; } return s; }
 def t143() { return sum143(g143) * 1000 + g143[0]; }
-def t144() { a = [[1], [2]]; f = fn() -> int { s = 0; for x in a { x[0] = 99; s = s + 1; } return s; }; r = f(); return r * 100 + a[0][0] * 10 + a[1][0]; }
+def t144() {
+    a = [[1], [2]];
+    f = () -> int =>:
+        s = 0;
+        for x in a { x[0] = 99; s = s + 1; }
+        return s;
+    r = f(); return r * 100 + a[0][0] * 10 + a[1][0];
+}
 def t145() { s = "abc"; n = 0; for c in s { c = "z"; if (s[0] == "a") { n = n + 1; } } if (s == "zzz") { return 10 + n; } return 0; }
 g146 = "abc";
 def f146() -> int { for c in g146 { c = "z"; return 1; } return 0; }
@@ -348,7 +355,7 @@ def t155() { return rec155(5); }
 def t156() { dp = [100, 0, 0]; i = 0; while (i < 3) { ndp = dp; ndp[1] = dp[1] + dp[0]; ndp[2] = dp[2] + dp[1]; dp = ndp; i += 1; } return dp[0] * 10000 + dp[1] * 100 + dp[2]; }
 # step 111: 対象外の形（捕捉される変数・アドレスを取られる変数）が
 # ループ内でも従来どおり正しいこと
-def t157() { base = 3; f: fn(int) -> int = fn(v: int) -> int { return v + base; }; x = 10; p = &x; s = 0; i = 0; while (i < 5) { s += f(i); *p += 2; i += 1; } return s * 100 + x; }
+def t157() { base = 3; f: fn(int) -> int = (v: int) -> int => v + base; x = 10; p = &x; s = 0; i = 0; while (i < 5) { s += f(i); *p += 2; i += 1; } return s * 100 + x; }
 
 def t076() { s = "ABCA"; for x in s { if (x != "A") { x = "."; } } if (s == "A..A") { return 1; } return 0; }
 
@@ -733,7 +740,7 @@ class Obj172 {
     f: int;
     def __init__(self, v: int) { self.f = v; }
 }
-d172 = Dict<str, Obj172>(fn() -> Obj172 { return Obj172(0); })
+d172 = Dict<str, Obj172>(() -> Obj172 => Obj172(0))
 def rep172() -> int { d172["k"] = Obj172(100); return 5; }
 def t172() { d172["k"] = Obj172(10); d172["k"].f += rep172(); return d172["k"].f; }
 c173: [char] = [97, 98]
@@ -1126,10 +1133,9 @@ def t215() {
 # step 140: ラムダの `-> void`
 g216 = []
 def t216() {
-    h = fn(x: int) -> void {
+    h = (x: int) -> void =>:
         ?x == 0: return;
         g216.append(x);
-    };
     h(0);
     h(5);
     h(7);
@@ -1243,10 +1249,9 @@ def t193() {
 }
 
 def t194() {
-    h = fn(x: int) -> int {
+    h = (x: int) -> int =>:
         ?x > 10: <- 99
         <- x + 1
-    }
     return h(5) + h(20)
 }
 

@@ -57,10 +57,8 @@ typedef enum {
 extern int suite_lambda_ctx;
 
 // parse.c（ラムダ）
-Node* parse_lambda(bool arrow, Token* kw);
 Node* parse_fat_lambda(Token* kw);
 Node* parse_placeholder_lambda(int arity, Token* first);
-bool lambda_arrow_ahead();
 bool lambda_fat_arrow_ahead();
 Node* parse_fat_lambda_body_expr();
 Token* scan_return_type_tok(Token* t);

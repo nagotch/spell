@@ -305,7 +305,7 @@ i, row @ grid.enum:
   <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。0引数メソッドは括弧を省略できる</td></tr>
   <tr><td>矢印</td><td><code>&lt;-</code> <code>-&gt;</code></td><td>型で解決される（下記）。連鎖はエラー</td></tr>
   <tr><td>アドレス</td><td><code>&amp;x</code> <code>*p</code></td><td><code>&amp;</code> は変数・要素・フィールドのアドレスを取り、<code>*</code> はアドレス経由で読み書きする。配列のコピーを避けて関数に書き換えさせたいときの逃げ道。型が確定していてアドレスでない値への <code>*</code> はコンパイルエラー</td></tr>
-  <tr><td>関数値</td><td><code>x -&gt; 式</code>、<code>fn(...) { }</code></td><td>矢印形は式1つの無名関数。<code>fn</code> 形は本体がブロック（<a href="#s06">§06</a>）</td></tr>
+  <tr><td>関数値</td><td><code>x =&gt; 式</code>、<code>(x, y) =&gt;:</code>、<code>_ * 2</code></td><td>式ラムダ、スイート本体のラムダ、プレースホルダラムダ（<a href="#s06">§06</a>）</td></tr>
 </table>
 
 <figure class="code">
@@ -396,7 +396,6 @@ true false</pre>
   比較として解決される場合、<code>a &lt;- b</code> は <code>a &lt; -b</code>、<code>a -&gt; b</code> は <code>a &gt; -b</code> と同じです
   （符号反転される側は1回だけ評価されます）。pop 側の代入先は、通常の代入先と同じ形（変数・添字・フィールド）が使え、新しい変数への束縛もできます。
   演算子は通常メソッドを直接呼ばず、ダンダーへだけ展開されます（<a href="#s12">§12</a>）。
-  <code>-&gt;</code> はラムダの矢印と字面が重なりますが、左辺の名前が束縛済みなら矢印演算子、未束縛ならラムダの引数名として解決されます（<a href="#s06">§06</a>）。
 </p>
 
 <figure class="code">
@@ -525,7 +524,7 @@ local
   空の <code>:</code> ブロック（文が1つもないもの）はエラーです（<code>{ }</code> の空ブロックは可）。
   インデントは空白1つが1列、タブは次の8の倍数の列まで進めて数えます。空行とコメントだけの行は判定に使われません。
   どの段にも合わない位置への dedent はエラーになります。
-  対象は <code>def</code> / <code>class</code> / <code>if</code> / <code>elif</code> / <code>else</code> / <code>while</code> / <code>for</code> と <code>@</code> 系の糖衣、および <code>=&gt;:</code> ラムダです（旧 <code>fn</code> ラムダの本体だけは <code>{ }</code> のみ）。
+  対象は <code>def</code> / <code>class</code> / <code>if</code> / <code>elif</code> / <code>else</code> / <code>while</code> / <code>for</code> と <code>@</code> 系の糖衣、および <code>=&gt;:</code> ラムダです。
 </p>
 
 <figure class="code">
@@ -873,12 +872,11 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   <tr><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>() -&gt; [int] =&gt; []</code> / <code>() -&gt; void =&gt; 式</code></td><td>戻り値の型注釈つき式ラムダ</td></tr>
   <tr><td><code>(x, y) =&gt;:</code>（次行インデント）</td><td>スイート本体の複数文ラムダ。明示的な <code>return</code> のみで値を返す。代入右辺・<code>return</code>・文末尾で使用可</td></tr>
   <tr><td><code>_ * 2</code> / <code>_1 + _2</code></td><td>プレースホルダラムダ（下記）</td></tr>
-  <tr><td><code>fn(x: int) -&gt; int { ... }</code> / <code>x -&gt; 式</code> / <code>(x, y) -&gt; 式</code></td><td>旧形式（移行期間中の互換表記）</td></tr>
 </table>
 <p>
   <code>=&gt;</code> ラムダの引数は外側の同名変数を常に覆い隠します（外側に同名変数があっても構文は変わりません）。
   式ラムダで代入式を本体にする場合は括弧で囲みます（<code>x =&gt; (y = x)</code> は可、<code>x =&gt; y = x</code> はエラー）。
-  スイート本体 <code>=&gt;:</code> は初版では代入の右辺・<code>return</code>・文末尾に限り、呼び出し引数の中に直接書くことはできません
+  スイート本体 <code>=&gt;:</code> は代入の右辺・<code>return</code>・文末尾に限り、呼び出し引数の中に直接書くことはできません
   （<code>f = (...) =&gt;:</code> のように変数へ代入してから渡してください）。
   スイート本体では <code>def</code> と同じく末尾の式は戻り値にならず、明示的な <code>return</code> が必要です。
 </p>
@@ -908,8 +906,12 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   自己再帰は <a href="#local-def">ローカル <code>def</code></a> で書くと、外側の変数を値コピーで捕捉できます。
   相互再帰はトップレベルの <code>def</code> / <code>memo def</code> で書き、ローカルの状態は明示的な引数で渡します。
   トップレベルのグローバル変数は捕捉されず呼び出し時点で読まれるため、トップレベルで自分自身を代入した変数経由の再帰は動きます。
-  旧形式 <code>-&gt;</code> の振り分けは §02 の矢印演算子と同じ規則で、左辺の名前が束縛済みなら矢印演算子、未束縛ならラムダの引数名になります。
-  束縛済みの変数と同名の引数を使いたい場合は <code>=&gt;</code> を使ってください。
+</p>
+
+<p>
+  step 194 で旧ラムダ構文を廃止しました。旧矢印ラムダは <code>=&gt;</code> に書き換えます。
+  <code>fn</code> で始まる旧リテラルは、式1つなら <code>=&gt;</code>、複数文なら <code>=&gt;:</code> とインデントした本体で書きます。
+  呼び出し引数に渡す複数文のラムダは、先に変数へ代入します。関数型は <code>fn(A) -&gt; R</code> と書きます。
 </p>
 
 <figure class="code">
@@ -1334,7 +1336,7 @@ put e.len</pre>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>1 2 3 4 4
-5 5
+5 4
 20</pre>
 </figure>
 
@@ -1955,7 +1957,7 @@ false 0</pre>
   <tr><td>関数の引数</td><td><code>def f(a: int)</code></td><td>任意</td></tr>
   <tr><td>関数の戻り値</td><td><code>def f() -&gt; int</code></td><td>任意（§05 の推論の注意あり）</td></tr>
   <tr><td>クラスのフィールド</td><td><code>x: int</code></td><td><strong>必須</strong></td></tr>
-  <tr><td>ラムダの引数と戻り値</td><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>fn(x: int) -&gt; int { ... }</code></td><td>任意（期待型・数値既定からも決まる）</td></tr>
+  <tr><td>ラムダの引数と戻り値</td><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>(x: int) -&gt; int =&gt;:</code></td><td>任意（期待型・数値既定からも決まる）</td></tr>
   <tr><td><code>for</code> の反復対象</td><td><code>for x in 式: [int] = ...</code></td><td>まれなケース用の任意注釈</td></tr>
 </table>
 <p>

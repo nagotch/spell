@@ -331,7 +331,7 @@ class Handler {
 }
 
 def t031() {
-    h = Handler(fn(v: int) -> int { return v * 2; });
+    h = Handler((v: int) -> int => v * 2);
     return h.run(21);
 }
 
@@ -339,7 +339,7 @@ class FnBox<T> {
     v: T;
     def __init__(self, v: T) { self.v = v; }
     def getter(self) -> fn() -> T {
-        return fn() -> T { return self.v; };
+        return () -> T => self.v;
     }
 }
 
@@ -390,7 +390,7 @@ def t035() {
 
 def t036() {
     # 辞書: ファクトリ既定値（キーごとに新しい配列が生える）
-    g: Dict<str, [int]> = Dict(fn() -> [int] { return []; });
+    g: Dict<str, [int]> = Dict(() -> [int] => []);
     g["x"] = g["x"] + [7];
     g["x"] = g["x"] + [8];
     gy = g["y"];
@@ -2190,10 +2190,9 @@ def t140() {
     # られる。数えられないと、トップレベル側でそのグローバルが
     # 所有扱いされ、ラムダが保持した旧い値が付け替えで解放
     # されてしまう
-    f = fn() -> int {
+    f = () -> int =>:
         g125lamreg.append(g125lam);
         return 0;
-    };
     g125lam = F125(42);
     dummy = f();
     g125lam = F125(1);
@@ -2510,7 +2509,7 @@ class B126 {
 def t159() {
     # Dict スロットの上書きで追い出される旧値が落ちる（126a）。
     # 漏れ自体は test.sh の one_leak_test が上限付きで見る
-    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    d = Dict<str, [int]>(() -> [int] => []);
     i@100:
         d["k"] = [i; 3];
     return d["k"].len * 1000 + d["k"][0] + d["k"][2];
@@ -2530,7 +2529,7 @@ def t161() {
     b.f = [1, 2, 3];
     i@50:
         b.f = b.f;
-    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    d = Dict<str, [int]>(() -> [int] => []);
     d["k"] = [4, 5];
     i@50:
         d["k"] = d["k"];
@@ -2562,7 +2561,7 @@ def t162() {
 def t163() {
     # 一時配列（getitem のコピー）からの要素束縛で一時値が
     # 落ちる（126a の hoist 切り分け）
-    d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; });
+    d = Dict<str, [Pos2]>(() -> [Pos2] => []);
     i@100:
         d["k"].append({i, i * 2});
     s = 0;
@@ -2606,7 +2605,7 @@ def t164() {
 def t165() {
     # 値セマンティクスの不変条件: 読み出したコピーを書き換
     # えても格納値は変わらない。融合 append の後も同じ
-    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    d = Dict<str, [int]>(() -> [int] => []);
     j@5:
         d["k"].append(j);
     x = d["k"];
@@ -2618,7 +2617,7 @@ def t165() {
 def t166() {
     # イテレータの捕捉: 要素の __iter__ は従来形（コピーの
     # 上）で得るため、後の append は反復に見えない
-    d = Dict<str, [int]>(fn() -> [int] { return []; });
+    d = Dict<str, [int]>(() -> [int] => []);
     j@3:
         d["k"].append(j + 1);
     it = d["k"].__iter__();
@@ -2630,7 +2629,7 @@ def t166() {
     return s * 100 + d["k"].len;
 }
 
-g126 = Dict<str, [int]>(fn() -> [int] { return []; });
+g126 = Dict<str, [int]>(() -> [int] => []);
 
 def f126_side() -> int {
     g126["k"].append(1);
@@ -2648,7 +2647,7 @@ def t167() {
 
 def t168() {
     # 融合: ミス＋工場と複数キー
-    d = Dict<str, [int]>(fn() -> [int] { return [7]; });
+    d = Dict<str, [int]>(() -> [int] => [7]);
     d["a"].append(1);
     d["b"].append(2);
     d["a"].append(3);
@@ -2656,7 +2655,7 @@ def t168() {
 }
 
 def f126_inner() -> Dict<str, [int]> {
-    return Dict<str, [int]>(fn() -> [int] { return []; });
+    return Dict<str, [int]>(() -> [int] => []);
 }
 
 def t169() {
@@ -2718,7 +2717,7 @@ def t171() {
 
 def t172() {
     # [char] 値への融合 append（要素サイズ1バイトの形）
-    d = Dict<str, [char]>(fn() -> [char] { return []; });
+    d = Dict<str, [char]>(() -> [char] => []);
     d["k"].append(97);
     d["k"].append(98);
     return d["k"].len * 100 + d["k"][0];
@@ -2736,7 +2735,7 @@ def t173() {
 def t174() {
     # 融合の引数が配列リテラルの中の構築（自明な __init__）
     # でも効き、値が正しい
-    d = Dict<str, [Pos2]>(fn() -> [Pos2] { return []; });
+    d = Dict<str, [Pos2]>(() -> [Pos2] => []);
     i@50:
         d["k"].append({i, i + 1});
     return d["k"].len * 1000 + d["k"][49].x + d["k"][49].y;

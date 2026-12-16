@@ -995,7 +995,6 @@ struct Function {
     // 引数リストと誤認しないために使う）
     bool is_placeholder;
     // step 171: `=>` ラムダの印（LSP で `-> 戻り型` を旧矢印形本体と区別）
-    bool is_fat_lambda;
     // step 171: 数値文脈だけで int と既定した引数のビットマスク
     unsigned char param_int_defaulted;
     int env_offset;
