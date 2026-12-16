@@ -6434,6 +6434,10 @@ static void walk_reachable(Node* node) {
 }
 
 static void walk_reachable_node(Node* n) {
+    if (n->kind == ND_FUNCALL && n->lit_id > 0) {
+        // gen_funcall は静的参照だけを出し、構築処理を呼ばない。
+        return;
+    }
     int dir = direction_global(n);
     if (dir >= 0 && cg_direction_init[dir] && !cg_direction_used[dir]) {
         cg_direction_used[dir] = true;

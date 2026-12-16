@@ -1523,6 +1523,28 @@ EOF
 
 one_str_literal_reach_test
 
+# step 199: 比較用の共有リテラルは一時配列や str の構築を必要としない。
+if [ "$BACKEND" = "asm" ]; then
+    cat > littemp199.sp <<'EOF'
+def matches199(s: str) -> bool { return s == "abc"; }
+def main() { print(matches199("abc"), matches199("abd")); }
+EOF
+    if ! compile_spell littemp199 littemp199.sp ||
+        ! littemp_output=$(./littemp199) || [ "$littemp_output" != "true false" ] ||
+        ! awk '
+            /^class[$]str\.__init__[^:]*:$/ { constructor = 1 }
+            /^[.]global / { fn = 0 }
+            /^spell_f_matches199:$/ { fn = 1; found = 1 }
+            fn && $1 == "call" && $2 ~ /^(malloc|__rt_spell_free_array)$/ { temporary = 1 }
+            END { exit !(found && !temporary && !constructor) }
+        ' littemp199.s; then
+        echo "step 199 shared string literal temporary test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f littemp199 littemp199.{sp,s}
+fi
+
 # step 179: 融合 f-string だけが参照する断片とゼロ表記もリンクできる
 one_io_test 'def main() { n = 0; print(f"left179:{n}:right179"); }' "" "left179:0:right179\n"
 
