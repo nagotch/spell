@@ -3837,6 +3837,29 @@ def main() {
     print([Parity(1), Parity(2)] == [Parity(2), Parity(4)]);
     print(calls);
 }' "" "true\nfalse\n3\n"
+# step 202: 空・長さ超過・最初の一致・バイト添字・埋め込み NUL。
+one_io_test 'def main() {
+    print("".find(""), "".find("x"), "a".find("ab"), "abc".find(""));
+    print("banana".find("a"), "banana".find("q"), "banana".find("ana"));
+    print("ababab".find("abab"), "aaaab".find("aaab"), "abc".find("bc"));
+    print("abc".find("abc"), "abc".find("bd"));
+    s = "a\0\xff\0z";
+    print(s.find("\0"), s.find("\xff"), s.find("\0z"), s.find("\xff\0"), s.find("\0x"));
+    print("日本語".find("本"), s.contains("\0z"), "\xff\0" in s, "" in "", "ax" in s);
+}' "" "0 -1 -1 0\n1 -1 1\n0 1 1\n0 -1\n1 2 3 2 -1\n3 true true true false\n"
+one_io_test 'class Finder {
+    def find(self, t: str) -> int { return t.len + 40; }
+}
+def memchr() -> int { return 3; }
+def memmem() -> int { return 5; }
+def main() {
+    s = "abba";
+    t = s;
+    s[0] = "c";
+    print(s.find("a"), t.find("a"), s.find("cb"), t.find("cb"), s.find(s));
+    print(Finder().find("ab"), memchr(), memmem());
+}' "" "3 0 0 -1 0\n42 3 5\n"
+
 # step 200: 回数式は反復前に1回評価し、continue 後も次の値を束縛する。
 # 負・ゼロ回と通常終了では else を実行し、break では飛ばす。
 one_io_test 'calls = 0

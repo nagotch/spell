@@ -6375,10 +6375,10 @@ static Type* check_change_extreme(Node* node, bool minimum) {
 }
 
 static Type* check_funcall(Node* node, Type* expected) {
-    if (node->builtin == BUILTIN_CHAR_ARRAY_EQ) {
+    if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_STR_FIND) {
         check_node(node->args);
         check_node(node->args->next);
-        return bool_type();
+        return node->builtin == BUILTIN_STR_FIND ? &ty_int : bool_type();
     }
     if (node->builtin == BUILTIN_INT_TO_STR) {
         check_node(node->args);
@@ -14232,8 +14232,44 @@ static void lower_prelude_char_array_eq(Function* fn) {
     fn->body = ret;
 }
 
+// step 202: prelude の str.find の文字配列を長さ付き検索に渡す。
+static void lower_prelude_str_find(Function* fn) {
+    if (spell_emit_c || !fn->from_prelude || !fn->klass
+            || fn->klass != find_class("str", 3) || fn->nparams != 2
+            || fn->len != 4 || memcmp(fn->name, "find", 4) || !fn->body) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_str_find";
+    call->len = (int)strlen(call->name);
+    call->tok = tok;
+    call->builtin = BUILTIN_STR_FIND;
+    Node** arg = &call->args;
+    for (int i = 0; i < 2; i++) {
+        Node* str = create_node(ND_LVAR);
+        str->name = i == 0 ? "self" : "t";
+        str->len = i == 0 ? 4 : 1;
+        str->offset = layout_param_offset(i);
+        str->tok = tok;
+        Node* chars = create_node(ND_MEMBER);
+        chars->name = "_chars";
+        chars->len = 6;
+        chars->tok = tok;
+        chars->left_child = str;
+        *arg = chars;
+        arg = &chars->next;
+    }
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
 static void check_function_body(Function* fn) {
     lower_prelude_char_array_eq(fn);
+    lower_prelude_str_find(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);
     // 戻り経路は検査前の元の AST で判定する（step 170）

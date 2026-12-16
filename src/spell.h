@@ -358,6 +358,7 @@ typedef enum {
     BUILTIN_READ_STDIN_CHARS,
     BUILTIN_INT_TO_STR,
     BUILTIN_CHAR_ARRAY_EQ,
+    BUILTIN_STR_FIND,
 } SpellBuiltin;
 
 typedef enum {
