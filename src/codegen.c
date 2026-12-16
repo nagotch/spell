@@ -1580,14 +1580,18 @@ static void gen_index_operands(Node* node, bool push_base) {
     }
 }
 
+static int emit_index_scale(int stride) {
+    if (stride == 1 || stride == 2 || stride == 4 || stride == 8) {
+        return stride;
+    }
+    printf("imul rdi, %d\n", stride);
+    return 1;
+}
+
 static void gen_index_access(Node* node, bool push_base, bool load) {
     gen_index_operands(node, push_base);
     int stride = layout_array_elem_stride(node->left_child->type);
-    int scale = stride;
-    if (scale != 1 && scale != 2 && scale != 4 && scale != 8) {
-        printf("imul rdi, %d\n", stride);
-        scale = 1;
-    }
+    int scale = emit_index_scale(stride);
     // 左辺値とインラインタプルは要素領域のアドレスを使う。
     if (!load) {
         printf("lea rax, [rax+rdi*%d]\n", scale);
@@ -1743,6 +1747,16 @@ static void emit_zero_move_src(Node* src) {
         emit_zero_var(src->offset);
     } else if (src->kind == ND_GVAR) {
         emit_zero_gvar(src->len, src->name);
+    }
+}
+
+static void emit_scalar_store(Node* left) {
+    if (left->kind == ND_INDEX
+            && layout_array_elem_stride(left->left_child->type) == 1) {
+        // [char] の要素への書き込みは下位1バイトだけ（step 104）
+        printf("mov byte ptr [rax], dil\n");
+    } else {
+        printf("mov [rax], rdi\n");
     }
 }
 
@@ -1910,12 +1924,7 @@ static void gen_assign(Node* node) {
         emit_pop("rax");
         emit_pop("rdi");
     }
-    if (node->left_child->kind == ND_INDEX && layout_array_elem_stride(node->left_child->left_child->type) == 1) {
-        // [char] の要素への書き込みは下位1バイトだけ（step 104）
-        printf("mov byte ptr [rax], dil\n");
-    } else {
-        printf("mov [rax], rdi\n");
-    }
+    emit_scalar_store(node->left_child);
     if (node->multi_move) {
         // ムーブ: 移転元を 0 にする。値は rdi に移っているため、
         // 格納の後で消しても競合しない
@@ -4023,25 +4032,110 @@ static bool branch_keeps_rax(Node* node) {
     return branch_keeps_rax(tail);
 }
 
+// 同じスロットを読むリーフと同じ値の定数だけを照合する。
+static bool same_stable_leaf(Node* a, Node* b) {
+    if (a->kind != b->kind || a->move_read || b->move_read
+            || a->gen_clear_off || b->gen_clear_off) {
+        return false;
+    }
+    switch (a->kind) {
+        case ND_LVAR: return a->offset == b->offset;
+        case ND_GVAR: return a->len == b->len && memcmp(a->name, b->name, a->len) == 0;
+        case ND_NUM: return a->val == b->val;
+        default: return false;
+    }
+}
+
+// 比較直後に単純な代入へ進む場合、比較で検査したアドレスを使う。
+// 配列・添え字・比較相手・右辺の評価には呼び出しや書き込みがない。
+static bool gen_if_index_store(Node* cond, Node* then, int label) {
+    if (then->scope_drops || then->drop_frees) {
+        return false;
+    }
+    Node* assign = then->kind == ND_BLOCK ? then->body : then;
+    if (!assign || (then->kind == ND_BLOCK && assign->next)
+            || assign->kind != ND_ASSIGN || assign->scope_drops
+            || assign->opassign_hoisted || assign->drop_old || assign->multi_move
+            || !arg_is_leaf(assign->right_child) || cond->kind != ND_BINOP) {
+        return false;
+    }
+    const char* cc = comparison_cc(cond->op.binop, false);
+    Node* dest = assign->left_child;
+    bool index_first = cond->left_child->kind == ND_INDEX;
+    Node* read = index_first ? cond->left_child : cond->right_child;
+    Node* other = index_first ? cond->right_child : cond->left_child;
+    if (!cc || dest->kind != ND_INDEX || read->kind != ND_INDEX
+            || !arg_is_leaf(other) || !read->type
+            || (read->type->kind != TY_INT && read->type->kind != TY_CHAR)
+            || !dest->type || dest->type->kind != read->type->kind
+            || !dest->left_child->type || dest->left_child->type->kind != TY_ARRAY
+            || !read->left_child->type || read->left_child->type->kind != TY_ARRAY
+            || read->idx_trusted != dest->idx_trusted
+            || !same_stable_leaf(read->left_child, dest->left_child)
+            || !same_stable_leaf(read->right_child, dest->right_child)) {
+        return false;
+    }
+    int stride = layout_array_elem_stride(read->left_child->type);
+    if (stride != layout_array_elem_stride(dest->left_child->type)) {
+        return false;
+    }
+    // リーフだけの添え字計算は rsi を壊さない。
+    if (!index_first) {
+        emit_leaf_to_reg(other, "rsi");
+    }
+    gen_index_operands(read, false);
+    int scale = emit_index_scale(stride);
+    bool invalidate = cg_rangesum_active() && cg_array_may_cache(dest->left_child->type);
+    if (invalidate) {
+        printf("mov rcx, rax\n");
+    }
+    printf("lea rax, [rax+rdi*%d]\n", scale);
+    const char* elem = "qword ptr [rax]";
+    if (stride == 1) {
+        printf("movzx rdx, byte ptr [rax]\n");
+        elem = "rdx";
+    }
+    const char* value = index_first ? "rdi" : "rsi";
+    if (index_first) {
+        emit_leaf_to_reg(other, "rdi");
+    }
+    printf("cmp %s, %s\n", index_first ? elem : value, index_first ? value : elem);
+    printf("j%s .Lelse%d\n", cc, label);
+    if (!same_stable_leaf(other, assign->right_child)) {
+        emit_leaf_to_reg(assign->right_child, "rdi");
+    } else if (!index_first) {
+        printf("mov rdi, rsi\n");
+    }
+    if (invalidate) {
+        emit_rangesum_invalidate("rcx", "rax", "rdi");
+    }
+    emit_scalar_store(dest);
+    printf("mov rax, rdi\n");
+    return true;
+}
+
 static void gen_rax_if(Node* node) {
     int label = new_label();
     bool keep_rax = branch_keeps_rax(node->then) || branch_keeps_rax(node->els);
-    if (keep_rax) {
-        gen_rax(node->cond);
-        printf("cmp rax, 0\n");
-        printf("je .Lelse%d\n", label);
-    } else {
-        gen_cond_jump(node->cond, false, "else", label);
-    }
-    Node* ret = node->then;
-    if (ret->kind == ND_BLOCK && !ret->scope_drops && !ret->drop_frees) {
-        ret = ret->body;
-    }
-    const char* cc = keep_rax ? NULL : reusable_return_comparison(node->cond, ret);
-    if (cc) {
-        gen_rax_return(ret, cc);
-    } else {
-        gen_rax_branch(node->then);
+    bool index_store = !keep_rax && gen_if_index_store(node->cond, node->then, label);
+    if (!index_store) {
+        if (keep_rax) {
+            gen_rax(node->cond);
+            printf("cmp rax, 0\n");
+            printf("je .Lelse%d\n", label);
+        } else {
+            gen_cond_jump(node->cond, false, "else", label);
+        }
+        Node* ret = node->then;
+        if (ret->kind == ND_BLOCK && !ret->scope_drops && !ret->drop_frees) {
+            ret = ret->body;
+        }
+        const char* cc = keep_rax ? NULL : reusable_return_comparison(node->cond, ret);
+        if (cc) {
+            gen_rax_return(ret, cc);
+        } else {
+            gen_rax_branch(node->then);
+        }
     }
     printf("jmp .Lend%d\n", label);
     printf(".Lelse%d:\n", label);
