@@ -241,15 +241,24 @@ int layout_tuple_record_bytes(Type* tuple_type) {
     if (!tuple_type || tuple_type->kind != TY_TUPLE) {
         return layout_word_bytes();
     }
-    return tuple_type->count * layout_word_bytes();
+    return layout_tuple_payload_offset(tuple_type, tuple_type->count);
 }
 
-int layout_tuple_component_offset(Type* tuple_type, int index) {
-    // 成分は、ヒープレコードでもインライン格納でも1ワード刻みで
-    // 連続して並ぶ。格納場所が違っても成分配置は同じであり、これが
-    // 「領域アドレス」で値を運べる理由になる
-    (void)tuple_type;
+int layout_tuple_component_offset(int index) {
     return index * layout_word_bytes();
+}
+
+// 成分スロットの後ろに子レコードを並べる。タプル成分のスロット
+// には親レコード内のアドレス（未格納なら従来どおり 0）が入る。
+int layout_tuple_payload_offset(Type* tuple_type, int index) {
+    int offset = layout_tuple_component_offset(tuple_type->count);
+    for (int i = 0; i < index; i++) {
+        Type* elem = tuple_type->elems[i];
+        if (elem->kind == TY_TUPLE) {
+            offset += layout_tuple_record_bytes(elem);
+        }
+    }
+    return offset;
 }
 
 int layout_field_bytes(Type* field_type) {

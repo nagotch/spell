@@ -281,7 +281,8 @@ int layout_array_block_bytes(int length, int elem_stride);
 int layout_array_elem_stride(Type* array_type);
 int layout_array_elem_offset(int index, int elem_stride);
 int layout_tuple_record_bytes(Type* tuple_type);
-int layout_tuple_component_offset(Type* tuple_type, int index);
+int layout_tuple_component_offset(int index);
+int layout_tuple_payload_offset(Type* tuple_type, int index);
 int layout_field_bytes(Type* field_type);
 int layout_class_instance_bytes(Class* klass);
 

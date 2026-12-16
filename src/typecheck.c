@@ -2224,7 +2224,7 @@ static bool expr_is_fresh(Node* expr) {
 static bool tuple_inline_eligible(Type* t){ return type_inline_eligible(t); }
 // step 162 / step 173 fix P1: 型不明の値として渡すと表現・ABI 不整合を
 // 起こす型か。単体のインライン対象タプルは境界で箱詰めされ、非インライン
-// タプルの直接の成分にあるインライン対象タプルも箱詰め済みのため安全。
+// タプルも領域アドレスで渡せる。
 // 一方、配列要素のストライド・ポインタ参照先・関数値の呼び出し規約に
 // インライン対象タプルが関わる型（タプルの成分にネストしたものを含む）は
 // 型不明越しに安全に扱えない
@@ -2272,13 +2272,6 @@ static Node* make_tbox_node(Node* expr, Type* t, int category){
  if(!tuple_inline_eligible(t) || expr_owned_box(expr)) return expr;
  Node* c=create_node(ND_TBOX); c->left_child=expr; c->type=t; c->tok=expr->tok; c->val=category;
  c->transfer_kind=TRANSFER_INDEPENDENT_COPY; return c;
-}
-static void box_in_place(Node* e, Type* t, int category){
- if(!tuple_inline_eligible(t) || expr_owned_box(e)) return;
- Node* inner=malloc(sizeof(Node)); *inner=*e; inner->next=NULL;
- Node* nxt=e->next; Token* tok=e->tok; memset(e,0,sizeof(Node));
- e->kind=ND_TBOX; e->left_child=inner; e->type=t; e->tok=tok; e->val=category;
- e->transfer_kind=TRANSFER_INDEPENDENT_COPY; e->next=nxt;
 }
 // 関数境界: 引数は箱詰め表現のまま（step 2 で扱う）。呼び出し側では
 // 後続引数の副作用で源が動かないよう一時領域へ写し、被呼び出し側の
@@ -8347,10 +8340,6 @@ static Type* check_tuplelit(Node* node, Type* expected) {
     node->type = tt;
     if (tuple_inline_eligible(tt)) {
         if (current_fn) node->temp_offset = alloc_tuple_temp(tt);
-    } else {
-        for (Node* e = node->args; e; e = e->next) {
-            if (e->type && tuple_inline_eligible(e->type)) box_in_place(e, e->type, TUPLE_ALLOC_NESTED_COPY);
-        }
     }
     return tt;
 }
@@ -16240,9 +16229,15 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             hoist_chain(&e->body, th, true, always);
             break;
         case ND_TUPLE:
-            // タプルリテラル（step 157）: 配列リテラルと同じく、
-            // 要素はレコードへ格納される（所有が移る）
-            hoist_chain(&e->args, th, true, always);
+            for (Node** arg = &e->args; *arg; arg = &(*arg)->next) {
+                Node* next = (*arg)->next;
+                // スカラタプルの場所読みは成分複写なので、基底は逃げない。
+                // 新規生成値は格納側が引き受ける。
+                bool move = !tuple_inline_eligible((*arg)->type)
+                    || expr_stable_tuple_addr(*arg);
+                *arg = hoist_expr(*arg, th, move, always);
+                (*arg)->next = next;
+            }
             break;
         case ND_TCOPY:
         case ND_TBOX:

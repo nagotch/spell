@@ -3638,6 +3638,115 @@ def main() {
 }' "" "true 112 3 9\nfalse 112112 3 9\ntrue 1121123 7\nfalse 11211233 7\ntrue true false 5\n10 true 7\ntrue 3 3\ntrue 5\ntrue 7\n"
 one_io_test 'def chmin(a: int, b: int) -> int { return a + b; } print(chmin(40, 2));' "" "42\n"
 
+# step 197: 入れ子の配列は独立コピー、クラスは参照。分解と負の添え字も確認。
+one_io_test 'class Box {
+    n: int;
+    def __init__(self, n: int) { self.n = n; }
+}
+def make(x: int) -> ([int], (bool, inf)) {
+    return ([x, x + 1], (true, INF));
+}
+def take(t: (int, (([int], (bool, inf)), Box), (int, int))) {
+    return t;
+}
+def main() {
+    b = Box(7);
+    child = make(10);
+    t = (1, (child, b), (2, 3));
+    child[0][0] = 99;
+    u = take(t);
+    u[1][0][0][1] = 88;
+    b.n = 9;
+    a = [t; 2];
+    a[0][1][0][0][0] = 77;
+    _, mid, last = a[0];
+    print(child[0], t[1][0][0], u[1][0][0], mid[0][0], a[1][1][0][0]);
+    print(t[1][1].n, u[1][1].n, mid[0][1], last);
+    v = (make(40), 2);
+    print(v[0][0], v[-1]);
+}' "" "99 11 10 11 10 88 77 11 10 11\n9 9 (true, inf) (2, 3)\n40 41 2\n"
+
+# 型不明の添え字、関数値、Heap の比較、Dict のハッシュと等値比較。
+one_io_test 'def wrap(p: (int, int)) -> ((int, int), int) { return (p, 31); }
+def get(x) { return x[0][1] + x[1]; }
+def main() {
+    q = Heap<((int, int), int)>();
+    q.push(wrap((2, 11)));
+    q.push(((1, 5), 12));
+    q.push(((1, 5), 10));
+    print(q.pop(), q.pop(), q.pop());
+    f = () => wrap((6, 11));
+    print(get(f()));
+    d = {((1, 2), 3): 42};
+    print(d[((1, 2), 3)]);
+}' "" "((1, 5), 10) ((1, 5), 12) ((2, 11), 31)\n42\n42\n"
+
+# 型不明の書き込み後は、現在の成分スロットが指す値を複製する。
+one_io_test 'def replace(p, child) {
+    p[0] = child;
+    return 0;
+}
+def main() {
+    t = ((1, 2), 3);
+    replace(t, (6, 7));
+    u = t;
+    print(t, u);
+}' "" "((6, 7), 3) ((6, 7), 3)\n"
+
+# 左からの評価と、後続成分の副作用より前の格納。
+one_io_test 'trace = 0
+g = (1, 2)
+def mark(n: int) -> int {
+    trace = trace * 10 + n;
+    g = (n, n);
+    return n;
+}
+def main() {
+    t = (g, ((mark(3), mark(4)), mark(5)));
+    print(t, g, trace);
+}' "" "((1, 2), ((3, 4), 5)) (5, 5) 345\n"
+
+if [ "$BACKEND" = "asm" ]; then
+    # 入れ子の箱と、その構造コピーに伴う箱の確保を数える。
+    cat <<'SPEOF' > tcnt197.sp
+def main() {
+    s = 0;
+    for i in 0..1000 {
+        t = ((i, i + 1), 3);
+        u = t;
+        s += u[0][0] + u[0][1] + u[1];
+    }
+    print(s);
+}
+SPEOF
+    if ! SPELL_COUNT_TUPLE_ALLOCS=1 "$SPELL" -S -o tcnt197 tcnt197.sp ||
+        ! cc -o tcnt197 tcnt197.s funcs.o ||
+        ! out=$(./tcnt197 2> tcnt197.err) ||
+        [ "$out" != "1003000" ] ||
+        ! grep -qx 'spell tuple allocs: literal=1000' tcnt197.err ||
+        ! grep -qx 'spell tuple allocs: independent_copy=1000' tcnt197.err ||
+        ! grep -qx 'spell tuple allocs: nested_copy=0' tcnt197.err ||
+        ! awk -F= '{ total += $2 } END { exit !(total == 2000) }' tcnt197.err; then
+        echo "step 197: tuple allocation test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f tcnt197.sp tcnt197.s tcnt197 tcnt197.err
+
+    # 一時の関数戻りと、複製・上書きされた所有配列を解放する。
+    one_leak_test 'def child(n: int) -> ([int], int) { return ([n; 128], n); }
+def main() {
+    s = 0;
+    t = (child(0), 0);
+    for i in 0..100000 {
+        t = (child(i), i);
+        u = t;
+        s += u[0][0][0] + u[1];
+    }
+    print(s);
+}' "9999900000" 65536
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
