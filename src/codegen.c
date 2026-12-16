@@ -287,7 +287,7 @@ static bool call_name_needs_al(int len, const char* name) {
         return false;
     }
     if (len == 6 && (!memcmp(name, "memcmp", 6) || !memcmp(name, "memchr", 6)
-            || !memcmp(name, "memmem", 6))) {
+            || !memcmp(name, "memmem", 6) || !memcmp(name, "fwrite", 6))) {
         return false;
     }
     if (len == 4 && (!memcmp(name, "free", 4) || !memcmp(name, "puts", 4))) {
@@ -2899,6 +2899,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
         case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
         case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
+        case BUILTIN_PRINT_STR: return "__rt_spell_print_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
         case BUILTIN_INT_ARRAY_EQ: return "__rt_spell_int_array_eq";
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
@@ -6634,6 +6635,22 @@ static void emit_rt_print_int(void) {
     stack_depth = saved_depth;
 }
 
+static void emit_rt_print_str(void) {
+    int done = new_label();
+    printf("__rt_spell_print_str:\n");
+    printf("mov rdx, [rdi-%d]\n", layout_word_bytes());
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", done);
+    printf("mov esi, 1\n");
+    printf("mov rcx, [rip + stdout@GOTPCREL]\n");
+    printf("mov rcx, [rcx]\n");
+    int saved_depth = stack_depth;
+    stack_depth = 1; // 戻りアドレス
+    emit_call(new_label(), NULL, 6, "fwrite");
+    stack_depth = saved_depth;
+    printf(".L%d:\nxor eax, eax\nret\n", done);
+}
+
 static void emit_rt_array_eq(SpellBuiltin builtin) {
     int different = new_label();
     int same = new_label();
@@ -6699,6 +6716,9 @@ static void emit_rt_str_find(void) {
 }
 
 static void emit_runtime_helpers(int used) {
+    if (used & (1 << BUILTIN_PRINT_STR)) {
+        emit_rt_print_str();
+    }
     if (used & (1 << BUILTIN_STR_FIND)) {
         emit_rt_str_find();
     }

@@ -6400,7 +6400,7 @@ static bool can_print_int_directly(Function* conversion) {
 }
 
 static Type* check_funcall(Node* node, Type* expected) {
-    if (node->builtin == BUILTIN_PRINT_INT) {
+    if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_STR) {
         check_node(node->args);
         return &ty_void;
     }
@@ -14305,7 +14305,31 @@ static void lower_prelude_str_find(Function* fn) {
     fn->body = ret;
 }
 
+// step 214: 呼び出し解決はそのままに、標準の出力ループだけを置き換える。
+static void lower_prelude_print_str(Function* fn) {
+    if (spell_emit_c || !fn->from_prelude || fn->klass || fn->nparams != 1
+            || fn->len != 9 || memcmp(fn->name, "print_str", 9) || !fn->body
+            || find_callable(NULL, "putchar", 7) || find_class("putchar", 7)) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* s = create_node(ND_LVAR);
+    s->name = "s";
+    s->len = 1;
+    s->offset = layout_param_offset(0);
+    s->tok = tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_print_str";
+    call->len = (int)strlen(call->name);
+    call->builtin = BUILTIN_PRINT_STR;
+    call->tok = tok;
+    call->args = str_chars_member(s, tok);
+    fn->body = call;
+}
+
 static void check_function_body(Function* fn) {
+    lower_prelude_print_str(fn);
     lower_prelude_array_eq(fn);
     lower_prelude_str_find(fn);
     fn->tc_in_progress = true;

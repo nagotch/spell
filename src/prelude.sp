@@ -3009,6 +3009,7 @@ def print_int(n: int) {
     print_str(s);
 }
 
+# step 214: アセンブリでは標準 putchar の場合に限り一括出力に置き換える。
 def print_str(s: str) {
     for c in s._chars {
         putchar(c);
