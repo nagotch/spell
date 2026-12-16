@@ -185,6 +185,7 @@ class str {
     }
 
     # t が最初に現れる位置。無ければ -1。空の t は 0（Python と同じ）
+    # step 202: アセンブリでは長さ付きのバイト列検索に置き換える。
     def find(self, t: str) -> int {
         n = self.len;
         m = t.len;

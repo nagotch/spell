@@ -286,7 +286,8 @@ static bool call_name_needs_al(int len, const char* name) {
     if (len == 6 && (!memcmp(name, "malloc", 6) || !memcmp(name, "calloc", 6))) {
         return false;
     }
-    if (len == 6 && !memcmp(name, "memcmp", 6)) {
+    if (len == 6 && (!memcmp(name, "memcmp", 6) || !memcmp(name, "memchr", 6)
+            || !memcmp(name, "memmem", 6))) {
         return false;
     }
     if (len == 4 && !memcmp(name, "free", 4)) {
@@ -2767,6 +2768,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
         case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
+        case BUILTIN_STR_FIND: return "__rt_spell_str_find";
     }
     return NULL;
 }
@@ -6304,7 +6306,51 @@ static void emit_rt_char_array_eq(void) {
     printf(".L%d:\nxor eax, eax\nret\n", different);
 }
 
+static void emit_rt_str_find(void) {
+    int empty = new_label();
+    int missing = new_label();
+    int single = new_label();
+    int result = new_label();
+    int word = layout_word_bytes();
+    printf("__rt_spell_str_find:\n");
+    printf("mov rcx, [rsi-%d]\n", word);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", empty);
+    printf("mov rax, [rdi-%d]\n", word);
+    printf("cmp rax, rcx\n");
+    printf("jb .L%d\n", missing);
+
+    // libc 呼び出し後に添字へ戻せるよう、検索元を退避する。
+    // 戻りアドレスと退避したポインタの2ワードで呼び出しは整列する。
+    int saved_depth = stack_depth;
+    stack_depth = 1;
+    emit_push("rdi");
+    printf("cmp rcx, 1\n");
+    printf("je .L%d\n", single);
+    printf("mov rdx, rsi\n");
+    printf("mov rsi, rax\n");
+    emit_call(new_label(), NULL, 6, "memmem");
+    printf("jmp .L%d\n", result);
+    printf(".L%d:\n", single);
+    printf("movzx esi, byte ptr [rsi]\n");
+    printf("mov rdx, rax\n");
+    emit_call(new_label(), NULL, 6, "memchr");
+    printf(".L%d:\n", result);
+    emit_pop("rdx");
+    stack_depth = saved_depth;
+
+    printf("test rax, rax\n");
+    printf("jz .L%d\n", missing);
+    printf("sub rax, rdx\n");
+    printf("ret\n");
+    printf(".L%d:\nxor eax, eax\nret\n", empty);
+    printf(".L%d:\nmov rax, -1\nret\n", missing);
+}
+
 static void emit_runtime_helpers(int used) {
+    if (used & (1 << BUILTIN_STR_FIND)) {
+        emit_rt_str_find();
+    }
     if (used & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
         emit_rt_char_array_eq();
     }
