@@ -839,13 +839,13 @@ def main():
     "def main() { memo def f() { return 1; } }|トップレベルの関数にだけ付けられます"
     # step 170: 関数内再帰クロージャ・初期化前捕捉・メソッド値・
     # 戻り経路。いずれも従来は segfault か未定義の戻り値だった
-    "def outer() -> int { f = fn(n: int) -> int { if (n <= 1) { return 1; } return n * f(n - 1); }; return f(5); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
-    "def outer() -> int { f: fn(int) -> int = n -> f(n); return f(1); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
-    "def outer() -> int { is_even = fn(n: int) -> int { if (n == 0) { return 1; } return is_odd(n - 1); }; is_odd = fn(n: int) -> int { if (n == 0) { return 0; } return is_even(n - 1); }; return is_even(4); } def main() { return outer(); }|相互再帰はトップレベルの def / memo def で書いてください"
-    "def outer() -> int { f = fn() -> int { return x; }; x = 42; return f(); } def main() { return outer(); }|まだ初期化されていません"
+    $'def outer() -> int {\n    f = (n: int) -> int =>:\n        if (n <= 1) { return 1; }\n        return n * f(n - 1)\n    return f(5);\n}\ndef main() { return outer(); }|初期化される前にラムダへ捕捉されています'
+    "def outer() -> int { f: fn(int) -> int = (n) => f(n); return f(1); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
+    $'def outer() -> int {\n    is_even = (n: int) -> int =>:\n        if (n == 0) { return 1; }\n        return is_odd(n - 1)\n    is_odd = (n: int) -> int =>:\n        if (n == 0) { return 0; }\n        return is_even(n - 1)\n    return is_even(4);\n}\ndef main() { return outer(); }|相互再帰はトップレベルの def / memo def で書いてください'
+    $'def outer() -> int {\n    f = () -> int =>:\n        return x\n    x = 42;\n    return f();\n}\ndef main() { return outer(); }|まだ初期化されていません'
     $'def outer() -> int:\n    f = (n: int) -> int =>:\n        if n <= 1:\n            return 1\n        return n * f(n - 1)\n    return f(5)\ndef main():\n    return outer()\n|初期化される前にラムダへ捕捉されています'
     "def outer() -> int { f: fn(int) -> int = n => f(n); return f(1); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
-    $'def outer() -> int:\n    is_even = (n: int) -> int =>:\n        if n == 0:\n            return 1\n        return is_odd(n - 1)\n    is_odd = (n: int) -> int =>:\n        if n == 0:\n            return 0\n        return is_even(n - 1)\n    return is_even(4)\ndef main():\n    return outer()\n|相互再帰は def / memo def で書いてください'
+    $'def outer() -> int:\n    is_even = (n: int) -> int =>:\n        if n == 0:\n            return 1\n        return is_odd(n - 1)\n    is_odd = (n: int) -> int =>:\n        if n == 0:\n            return 0\n        return is_even(n - 1)\n    return is_even(4)\ndef main():\n    return outer()\n|相互再帰はトップレベルの def / memo def で書いてください'
     "def outer() -> int { f = () -> int => x; x = 42; return f(); } def main() { return outer(); }|まだ初期化されていません"
     "def main() { a = [3, 1, 2]; f = a.sort; f(); return 0; }|メソッド\`sort\`を関数値として取り出すことはできません"
     "def main() { a = [3, 1, 2]; f: fn() -> [int] = a.sorted; print(f()); return 0; }|ラムダで包んでください"
