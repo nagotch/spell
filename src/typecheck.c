@@ -6374,7 +6374,23 @@ static Type* check_change_extreme(Node* node, bool minimum) {
     return bool_type();
 }
 
+// step 203: 標準の変換と出力を通る場合だけ整数を直接出力する。
+static bool can_print_int_directly(Function* conversion) {
+    Function* println = find_callable(NULL, "__println", 9);
+    Function* print_str = find_callable(NULL, "print_str", 9);
+    return conversion->from_prelude && !find_callable(NULL, "str", 3)
+        && println && println->from_prelude
+        && count_callables(NULL, "__println", 9) == 1
+        && print_str && print_str->from_prelude
+        && count_callables(NULL, "print_str", 9) == 1
+        && !find_callable(NULL, "putchar", 7) && !find_class("putchar", 7);
+}
+
 static Type* check_funcall(Node* node, Type* expected) {
+    if (node->builtin == BUILTIN_PRINT_INT) {
+        check_node(node->args);
+        return &ty_void;
+    }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ) {
         check_node(node->args);
         check_node(node->args->next);
@@ -6601,6 +6617,9 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         if (method->nparams != 1 || (method->return_type && method->return_type->kind != TY_UNKNOWN && !(method->return_type->kind == TY_CLASS && method->return_type->klass == find_class("str", 3)))) {
             error_node(node, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", klass->len, klass->name);
+        } else if (is_print && at->kind == TY_INT && can_print_int_directly(method)) {
+            node->builtin = BUILTIN_PRINT_INT;
+            return &ty_void;
         }
         Node* conv = calloc(1, sizeof(Node));
         conv->kind = ND_MCALL;

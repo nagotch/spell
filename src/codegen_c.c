@@ -1043,6 +1043,7 @@ static int emit_expr(Node* node) {
                     "__rt_spell_exit",
                     "__rt_spell_read_stdin_chars",
                     "__rt_spell_int_to_str",
+                    "__rt_spell_print_int",
                     "__rt_spell_char_array_eq",
                 };
                 int n = 0;
@@ -1342,6 +1343,9 @@ static int emit_discard(Node* node) {
 // 長さ。生成時は cap = len）
 
 static void emit_rt_prototypes(void) {
+    if (cg_used_builtins & (1 << BUILTIN_PRINT_INT)) {
+        printf("static int64_t __rt_spell_print_int(int64_t);\n");
+    }
     if (cg_used_builtins & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
         printf("static int64_t __rt_spell_char_array_eq(int64_t, int64_t);\n");
     }
@@ -1393,7 +1397,27 @@ static void emit_rt_prototypes(void) {
     }
 }
 
+static void emit_int_decimal_digits(void) {
+    printf("    uint64_t magnitude = n < 0 ? -(uint64_t)n : (uint64_t)n;\n");
+    printf("    do {\n");
+    printf("        uint64_t q = magnitude / 10;\n");
+    printf("        *--p = '0' + (magnitude - q * 10);\n");
+    printf("        magnitude = q;\n");
+    printf("    } while (magnitude);\n");
+    printf("    if (n < 0) *--p = '-';\n");
+}
+
 static void emit_rt_definitions(void) {
+    if (cg_used_builtins & (1 << BUILTIN_PRINT_INT)) {
+        printf("static int64_t __rt_spell_print_int(int64_t n) {\n");
+        printf("    char buf[21];\n");
+        printf("    char* p = buf + 20;\n");
+        printf("    *p = 0;\n");
+        emit_int_decimal_digits();
+        printf("    puts(p);\n");
+        printf("    return 0;\n");
+        printf("}\n\n");
+    }
     if (cg_used_builtins & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
         // C バックエンドでは [char] の各要素も int64_t で格納する。
         printf("static int64_t __rt_spell_char_array_eq(int64_t a, int64_t b) {\n");
@@ -1411,13 +1435,7 @@ static void emit_rt_definitions(void) {
         printf("    int64_t buf[20];\n");
         printf("    int64_t* end = buf + 20;\n");
         printf("    int64_t* p = end;\n");
-        printf("    uint64_t magnitude = n < 0 ? -(uint64_t)n : (uint64_t)n;\n");
-        printf("    do {\n");
-        printf("        uint64_t q = magnitude / 10;\n");
-        printf("        *--p = '0' + (magnitude - q * 10);\n");
-        printf("        magnitude = q;\n");
-        printf("    } while (magnitude);\n");
-        printf("    if (n < 0) *--p = '-';\n");
+        emit_int_decimal_digits();
         printf("    size_t len = (size_t)(end - p);\n");
         printf("    size_t bytes = len * sizeof(*p);\n");
         printf("    int64_t* block = malloc(bytes + %d);\n", header);

@@ -289,7 +289,7 @@ static bool call_name_needs_al(int len, const char* name) {
     if (len == 6 && !memcmp(name, "memcmp", 6)) {
         return false;
     }
-    if (len == 4 && !memcmp(name, "free", 4)) {
+    if (len == 4 && (!memcmp(name, "free", 4) || !memcmp(name, "puts", 4))) {
         return false;
     }
     if (len == 7 && (!memcmp(name, "putchar", 7) || !memcmp(name, "getchar", 7))) {
@@ -2766,6 +2766,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_EXIT: return "__rt_spell_exit";
         case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
         case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
+        case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
     }
     return NULL;
@@ -6235,6 +6236,31 @@ static void emit_dbg_sites() {
 
 // step 176: [rbp-32, rbp-12) に最大20文字を末尾から置く。
 // 大きさは符号なしで扱い、INT64_MIN も一桁につき div 一回で変換する。
+// 入力は rdi、結果の先頭は rsi。
+static void emit_int_decimal_digits(void) {
+    int digit = new_label();
+    int done = new_label();
+    printf("lea rsi, [rbp-12]\n");
+    printf("mov rax, rdi\n");
+    printf("neg rax\n");
+    printf("test rdi, rdi\n");
+    printf("cmovns rax, rdi\n");
+    printf("mov ecx, 10\n");
+    printf(".L%d:\n", digit);
+    printf("xor edx, edx\n");
+    printf("div rcx\n");
+    printf("add dl, 48\n");
+    printf("dec rsi\n");
+    printf("mov [rsi], dl\n");
+    printf("test rax, rax\n");
+    printf("jne .L%d\n", digit);
+    printf("test rdi, rdi\n");
+    printf("jns .L%d\n", done);
+    printf("dec rsi\n");
+    printf("mov byte ptr [rsi], 45\n");
+    printf(".L%d:\n", done);
+}
+
 static void emit_rt_int_to_str(void) {
     Class* str_class = find_class("str", 3);
     int header = layout_array_header_bytes();
@@ -6244,25 +6270,7 @@ static void emit_rt_int_to_str(void) {
     printf("push rbp\n");
     printf("mov rbp, rsp\n");
     printf("sub rsp, 32\n");
-    printf("lea rsi, [rbp-12]\n");
-    printf("mov rax, rdi\n");
-    printf("neg rax\n");
-    printf("test rdi, rdi\n");
-    printf("cmovns rax, rdi\n");
-    printf("mov ecx, 10\n");
-    printf(".Lrt_int_to_str_digit:\n");
-    printf("xor edx, edx\n");
-    printf("div rcx\n");
-    printf("add dl, 48\n");
-    printf("dec rsi\n");
-    printf("mov [rsi], dl\n");
-    printf("test rax, rax\n");
-    printf("jne .Lrt_int_to_str_digit\n");
-    printf("test rdi, rdi\n");
-    printf("jns .Lrt_int_to_str_copy\n");
-    printf("dec rsi\n");
-    printf("mov byte ptr [rsi], 45\n");
-    printf(".Lrt_int_to_str_copy:\n");
+    emit_int_decimal_digits();
     printf("mov [rbp-8], rsi\n");
     printf("lea rdi, [rbp-12+%d]\n", header);
     printf("sub rdi, rsi\n");
@@ -6279,6 +6287,23 @@ static void emit_rt_int_to_str(void) {
     emit_call(new_label(), NULL, 6, "malloc");
     printf("mov rcx, [rbp-8]\n");
     printf("mov [rax+%d], rcx\n", str_class->fields->offset);
+    printf("leave\n");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
+static void emit_rt_print_int(void) {
+    int saved_depth = stack_depth;
+    stack_depth = 6; // 戻りアドレス、rbp、32バイトの作業領域
+    printf("__rt_spell_print_int:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("sub rsp, 32\n");
+    emit_int_decimal_digits();
+    printf("mov byte ptr [rbp-12], 0\n");
+    printf("mov rdi, rsi\n");
+    emit_call(new_label(), NULL, 4, "puts");
+    printf("xor eax, eax\n");
     printf("leave\n");
     printf("ret\n");
     stack_depth = saved_depth;
@@ -6307,6 +6332,9 @@ static void emit_rt_char_array_eq(void) {
 static void emit_runtime_helpers(int used) {
     if (used & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
         emit_rt_char_array_eq();
+    }
+    if (used & (1 << BUILTIN_PRINT_INT)) {
+        emit_rt_print_int();
     }
     if (used & (1 << BUILTIN_INT_TO_STR)) {
         emit_rt_int_to_str();
