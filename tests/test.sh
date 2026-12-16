@@ -3927,6 +3927,8 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f ifmergechk.s
+fi
+
 # step 204: 負添え字の比較・格納、偽側、構築済み区間和キャッシュ。
 one_io_test 'def update(rw a: [int], i: int, v: int) {
     if v > a[i] { a[i] = v; } else { print(99); }
