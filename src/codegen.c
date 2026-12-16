@@ -6,6 +6,7 @@
 // 移行済みのノード種別では gen は gen_rax + push として定義され、
 // gen_rax のフォールバックは未移行の種別に対してだけ gen + pop を使う（片方向）。
 #include "spell.h"
+#include <limits.h>
 
 static void gen(Node* node);
 static void gen_rax(Node* node);
@@ -6896,6 +6897,65 @@ static int removable_direction_init(Node* stmt) {
     return dir;
 }
 
+// step 217: コンパイラが合成した prelude 入口で、既知の初期値を
+// 代入する文だけを、グローバルからの到達辺に変える。
+static struct {
+    const char* name;
+    NodeKind kind;
+    long value;
+    Node* init;
+    bool used;
+} cg_std_globals[] = {
+    {"__char_strs", ND_ARRAY, 0, NULL, false},
+    {"__char_strs_ready", ND_BINOP, 0, NULL, false},
+    {"__frac_max", ND_NUM, LONG_MAX, NULL, false},
+    {"__frac_min", ND_NUM, LONG_MIN, NULL, false},
+    {"__stdin_buf", ND_ARRAY, 0, NULL, false},
+    {"__stdin_pos", ND_NUM, 0, NULL, false},
+    {"__stdin_len", ND_NUM, 0, NULL, false},
+    {"__stdin_ready", ND_BINOP, 0, NULL, false},
+};
+
+static int std_global_index(const char* name, int len) {
+    if (len < 2 || name[0] != '_' || name[1] != '_') {
+        return -1;
+    }
+    for (size_t i = 0; i < sizeof(cg_std_globals) / sizeof(*cg_std_globals); i++) {
+        if (name_is(name, len, cg_std_globals[i].name)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static int std_init_index(Node* stmt) {
+    return stmt->kind == ND_ASSIGN && stmt->left_child->kind == ND_GVAR
+        ? std_global_index(stmt->left_child->name, stmt->left_child->len) : -1;
+}
+
+static bool matches_std_init(Node* stmt, int i) {
+    Node* rhs = stmt->right_child;
+    if (stmt->scope_drops || stmt->drop_frees) {
+        return false;
+    }
+    switch (cg_std_globals[i].kind) {
+        case ND_ARRAY:
+            return rhs->kind == ND_ARRAY && !rhs->body;
+        case ND_BINOP:
+            return rhs->kind == ND_BINOP && rhs->op.binop == OP_EQ
+                && rhs->left_child->kind == ND_NUM && rhs->left_child->val == 1
+                && rhs->right_child->kind == ND_NUM && rhs->right_child->val == 0;
+        default: {
+            long value;
+            return const_int_value(rhs, &value) && value == cg_std_globals[i].value;
+        }
+    }
+}
+
+static bool unused_std_global(int i) {
+    return i >= 0 && cg_std_globals[i].init && !cg_std_globals[i].used;
+}
+
 static void mark_function(Function* fn);
 // str は参照型で、キャッシュの要素や静的リテラルにも別名が
 // 付きうる。書き換え元の別名を証明しないので、利用者のコードに
@@ -6951,7 +7011,11 @@ static void walk_reachable_node(Node* n);
 
 static void walk_reachable(Node* node) {
     for (Node* n = node; n; n = n->next) {
-        if (n != cg_direction_init[0] && n != cg_direction_init[1]) {
+        if (n == cg_direction_init[0] || n == cg_direction_init[1]) {
+            continue;
+        }
+        int i = std_init_index(n);
+        if (i < 0 || n != cg_std_globals[i].init) {
             walk_reachable_node(n);
         }
     }
@@ -6967,9 +7031,26 @@ static void walk_reachable_node(Node* n) {
         cg_direction_used[dir] = true;
         walk_reachable_node(cg_direction_init[dir]);
     }
+    if (n->kind == ND_GVAR) {
+        int i = std_global_index(n->name, n->len);
+        if (unused_std_global(i)) {
+            cg_std_globals[i].used = true;
+            walk_reachable_node(cg_std_globals[i].init);
+        }
+    }
     if (n->kind == ND_MCALL && n->fstr_parts) {
-        // 対象の式は呼び出しも方向配列の参照も含まない。
-        // 合成した __add__ と __str__ の参照はアセンブリには出ない。
+        // gen_fstr が評価する整数式だけを辿る。合成された
+        // __add__ と __str__ は呼ばれないが、式中のグローバルは読む。
+        Node* chain = n;
+        for (int i = n->fstr_parts - 1; i > 0; i--) {
+            if (chain->args->lit_id <= 0) {
+                walk_reachable_node(chain->args->left_child);
+            }
+            chain = chain->left_child;
+        }
+        if (chain->lit_id <= 0) {
+            walk_reachable_node(chain->left_child);
+        }
         if (!cg_fstr_zero_lit) {
             cg_fstr_zero_lit = register_str_lit("0", 1);
         }
@@ -7092,7 +7173,7 @@ static void mark_function(Function* fn) {
     walk_reachable(fn->body);
 }
 
-static void mark_reachable(Function* prog) {
+static Node* mark_reachable(Function* prog) {
     cg_functions = prog;
     cg_fstr_zero_lit = 0;
     cg_used_builtins = 0;
@@ -7108,6 +7189,10 @@ static void mark_reachable(Function* prog) {
     cg_used_shift_error = 0;
     memset(cg_direction_init, 0, sizeof(cg_direction_init));
     memset(cg_direction_used, 0, sizeof(cg_direction_used));
+    for (size_t i = 0; i < sizeof(cg_std_globals) / sizeof(*cg_std_globals); i++) {
+        cg_std_globals[i].init = NULL;
+        cg_std_globals[i].used = false;
+    }
     Node* prelude_body = NULL;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (!fn->name_tok && !fn->klass && fn->len == 20
@@ -7118,6 +7203,10 @@ static void mark_reachable(Function* prog) {
                 int dir = removable_direction_init(stmt);
                 if (dir >= 0) {
                     cg_direction_init[dir] = stmt;
+                }
+                int i = std_init_index(stmt);
+                if (i >= 0 && !cg_std_globals[i].init && matches_std_init(stmt, i)) {
+                    cg_std_globals[i].init = stmt;
                 }
             }
             break;
@@ -7147,6 +7236,7 @@ static void mark_reachable(Function* prog) {
             }
         }
     }
+    return prelude_body;
 }
 
 // ---- 生成アセンブリのピープホール最適化（step 122） ----
@@ -7997,7 +8087,7 @@ static bool emit_frameless_leaf(const Function* fn) {
 
 void codegen(Function* prog) {
     // 到達性の走査で融合 f-string 用の "0" が登録されることがある。
-    mark_reachable(prog);
+    Node* prelude_body = mark_reachable(prog);
     // step 179: 到達可能な関数の生成時に、実際に出力した参照を記録する。
     // AST の別走査では、コード生成が辿る補助ノードも拾う必要がある。
     int nlits = str_lit_total();
@@ -8017,6 +8107,18 @@ void codegen(Function* prog) {
     // グローバルの昇格（step 113）: プログラム全体のアクセス元を
     // 先に確定させる（analyze_regalloc が関数ごとに引く）
     analyze_global_promotion(prog);
+    if (prelude_body) {
+        // 昇格の解析が初期化をアクセス元として数えた後、不要な文だけを外す。
+        Node** link = &prelude_body->body;
+        while (*link) {
+            int i = std_init_index(*link);
+            if (unused_std_global(i) && *link == cg_std_globals[i].init) {
+                *link = (*link)->next;
+            } else {
+                link = &(*link)->next;
+            }
+        }
+    }
     bool has_init = false;
     bool has_prelude_init = false;
     for (Function* fn = prog; fn; fn = fn->next) {
@@ -8049,6 +8151,9 @@ void codegen(Function* prog) {
     }
     if (globals) {
         for (LVar* var = globals; var; var = var->next) {
+            if (unused_std_global(std_global_index(var->name, var->len))) {
+                continue;
+            }
             Node probe;
             memset(&probe, 0, sizeof(probe));
             probe.name = var->name;

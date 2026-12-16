@@ -1466,6 +1466,10 @@ one_nasm_test 'def main() { print([1, -2] == [1, -2]); }' memcmp
 # step 209: 単一 int 要素の乗算から生成した充填ループ。
 one_nasm_test "def main() { a = [7] * 4; print(a.sum()); }"
 
+# step 217: 数値出力だけの入口と、標準グローバルを使う生成形。
+one_nasm_test 'def main() { print(42); }'
+one_nasm_test 'def main() { for c in "ab" { print(c); } print(f"max={__frac_max}"); }'
+
 # step 142: debug モードの実行時エラー位置表示。--debug でコンパイル
 # したプログラムが、終了コード 1 で「（ファイル名: 行行目）」を含む
 # メッセージを出すこと。submit（既定）で位置が出ないことも含めて、
@@ -2030,6 +2034,19 @@ one_io_test "calls = 0; def fac() -> int { calls++; return 7; } def main() { d: 
 one_io_test "def main() { d: Dict<Pos3, str> = Dict(zero_str); d[{1, 2, 3}] = \"ab\"; d[{1, 2, 3}] = d[{1, 2, 3}] + \"c\"; print(d[{1, 2, 3}]); print(d.len); return 0; }" "" "abc\n1\n"
 one_io_test "def main() { d: Dict<Pos2, [int]> = Dict(zero_array); d[{1, 2}].append(10); d[{1, 2}].append(20); print(d[{1, 2}]); print(d.len); return 0; }" "" "10 20\n1\n"
 one_io_test "class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.b = b; } def __hash__(self) -> int { h = 7; h = h * 31 - self.a; return h * 31 + self.b; } def __eq__(self, o: K) -> bool { return self.a == o.a && self.b == o.b; } } def main() { d: Dict<K, int> = Dict(zero_int); d[K(1, 2)]++; d[K(1, 2)]++; d[K(3, 4)] += 5; print(d[K(1, 2)]); print(d[K(3, 4)]); print(d.len); return 0; }" "" "2\n5\n2\n"
+
+# step 217: 未到達の関数が参照しても、標準の初期化・領域や
+# その初期化専用の解放ヘルパは出さない。利用者の初期化は残す。
+if [ "$BACKEND" = "asm" ]; then
+    one_reach_test 'g = 42; def unused() -> int { return __char_strs.len + __stdin_buf.len + __frac_max; } def main() { print(g); }' \
+        '^spell_g_g:' 'spell_g___\(char_strs\|stdin_\|frac_\)\|__rt_spell_free_array'
+    one_reach_test 'def main() { print(f"max={__frac_max}"); }' \
+        '^spell_g___frac_max:' 'spell_g___\(char_strs\|stdin_\|frac_min\)\|__rt_spell_free_array'
+fi
+one_io_test 'def main() { print(f"{__frac_min}:{__frac_max - 1}"); }' "" "-9223372036854775808:9223372036854775806\n"
+one_io_test 'n = __char_strs.len; def main() { print(n); for c in "ab" { print(c); } }' "" "0\na\nb\n"
+one_io_test 'n = __stdin_buf.len; def main() { print(n); print(read_int()); }' "-42\n" "0\n-42\n"
+one_io_test 'def main() { for c in "ab" { print(c); } }' "" "a\nb\n"
 
 # (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
 one_reach_test "def main() { print(42); return 0; }" "__rt_spell_print_int" "__rt_spell_int_to_str\|println"
