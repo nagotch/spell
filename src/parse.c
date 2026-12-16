@@ -119,6 +119,7 @@ static Capture* resolve_capture(Token* tok) {
     }
     Capture* cap;
     if (hit.lvar) {
+        hit.lvar->referenced = true;
         cap = add_capture(hit.level, tok->str, tok->len, hit.lvar->offset, false, NULL);
     } else {
         cap = add_capture(hit.level, tok->str, tok->len, hit.cap->env_offset, true, hit.cap);
@@ -425,6 +426,7 @@ Node* declare_input_var(Token* tok) {
 Node* create_ident_node(Token* tok) {
     LVar* lvar = find_lvar(tok);
     if (lvar) {
+        lvar->referenced = true;
         return var_node(ND_LVAR, tok, lvar->offset);
     }
     Capture* cap = resolve_capture(tok);
@@ -533,6 +535,8 @@ Node* char_array() {
 
 static bool marker_end_follows(Token* marker, Token* next);
 static Node* stmt_block();
+static Node* local_def(Token* kw);
+static bool memo_def_ahead(void);
 static Node* stmt_return(Token* kw);
 static Node* stmt_if(Token* kw);
 static Node* stmt_while(Token* kw);
@@ -1026,6 +1030,15 @@ static Node* stmt() {
         Node* node = create_node(ND_BLOCK);
         node->tok = start;
         return node;
+    }
+    if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
+        Token* kw = token;
+        token = token->next;
+        return local_def(kw);
+    }
+    if (memo_def_ahead()) {
+        error_at(token_start(token), token_end(token),
+            "`memo def`はトップレベルの関数にだけ付けられます");
     }
     if (consume("{")) {
         return stmt_block();
@@ -2456,6 +2469,43 @@ static Node* lambda_frame_finish(LambdaFrame* frame, Node* body, int nparams,
     return node;
 }
 
+// 定義文の実行時に現在のブロックへ関数値を束縛する。自己参照は
+// 外側の代入先を捕捉せず、呼び出し時に初期化される本体側のスロットを使う。
+static Node* local_def(Token* kw) {
+    Token* name = consume_ident();
+    if (!name) {
+        error_at(token_start(token), token_end(token), "ローカル def には関数名が必要です");
+    }
+    if (find_block_var(name)) {
+        error_at(token_start(name), token_end(name),
+            "名前`%.*s`はこのブロックで既に束縛されています", name->len, name->str);
+    }
+    LambdaFrame frame;
+    lambda_frame_begin(&frame);
+    expect("(");
+    Type* param_types[6] = {};
+    int param_borrow[6] = {};
+    int nparams = parse_params(param_types, param_borrow);
+    if (nparams > 6) {
+        error_at(token_start(name), token_end(name), "引数は6個までですが、%d個が指定されています", nparams);
+    }
+    Type* return_type = consume("->") ? parse_return_type() : NULL;
+    LVar* self = find_lvar(name) ? NULL : register_lvar(name);
+    Node* body = consume("{") ? parse_stmt_list() : suite_body(kw);
+    Node* closure = lambda_frame_finish(&frame, body, nparams, param_types,
+        param_borrow, return_type, kw);
+    closure->func->name_tok = name;
+    if (self && self->referenced) {
+        closure->func->local_def_self_offset = self->offset;
+    }
+
+    Node* node = create_node(ND_ASSIGN);
+    node->tok = kw;
+    node->left_child = fresh_var_node(name);
+    node->right_child = closure;
+    return node;
+}
+
 Node* parse_lambda(bool arrow, Token* kw) {
     LambdaFrame frame;
     lambda_frame_begin(&frame);
@@ -3200,7 +3250,7 @@ static void parse_toplevel_def(Function** cur, bool is_class) {
 // 真。`memo` は通常の識別子のままなので、変数・関数名としての
 // `memo` は壊れない。単独の `memo` 文の次の行に def が来る形も、
 // 同じ行の条件で従来どおり文として読まれる
-static bool memo_def_ahead() {
+static bool memo_def_ahead(void) {
     Token* t = token;
     if (t->kind != TK_IDENT || t->len != 4 || memcmp(t->str, "memo", 4)) {
         return false;

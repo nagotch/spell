@@ -82,7 +82,7 @@
   <tr><td><code>[T]</code></td><td>配列</td><td>要素はすべて同じ型 <code>T</code></td></tr>
   <tr><td><code>(T, U)</code></td><td>タプル</td><td>要素の型と個数で決まる構造的な型。要素は不変。リテラルは <code>(1, "x")</code>（後述）</td></tr>
   <tr><td><code>Range</code></td><td>範囲 <code>a..b</code> の値</td><td>反復専用に近い。文字列化はできない</td></tr>
-  <tr><td><code>fn(A) -&gt; B</code></td><td>関数値</td><td>関数名そのもの、またはラムダ</td></tr>
+  <tr><td><code>fn(A) -&gt; B</code></td><td>関数値</td><td>関数名そのもの、ローカル関数、またはラムダ</td></tr>
   <tr><td>ユーザークラス</td><td><code>class</code> で定義した型</td><td>ジェネリクス（型パラメータ最大4つ）対応</td></tr>
 </table>
 
@@ -758,6 +758,38 @@ def main() {
 11</pre>
 </figure>
 
+<h3 id="local-def">ローカル関数</h3>
+<p>
+  関数の中や入れ子のブロックにも <code>def 名前(引数, ...):</code> を書けます。
+  本体はコロンのスイートか <code>{ }</code> で書きます。名前は定義文の位置から、そのブロック内で使えます。
+  同じブロックでの重複定義はエラーです。関数値として渡したり、ブロックの外へ返したりできます。
+</p>
+<p>
+  外側のローカル変数は定義文を実行した時点で、ラムダと同じ規則で値コピーされます。クラスは参照のままです。
+  自分自身の名前で再帰でき、値を返す自己再帰には戻り値の型注釈が必要です。
+  引数の型は注釈か数値文脈から決め、値は明示的な <code>return</code> で返します。
+  値経由で呼ぶため、読み取り専用借用 <code>ro</code> を使えます。<code>rw</code> はエラーになります。
+  相互再帰にはトップレベルの <code>def</code> を使い、必要な状態を引数で渡します。
+  <code>memo def</code> はトップレベルで使えます。
+</p>
+<figure class="ex">
+  <figcaption>隣接リストを捕捉して木の頂点を数える DFS</figcaption>
+<pre>def tree_size(adj: [[int]], root: int) -&gt; int:
+    def dfs(v: int, parent: int) -&gt; int:
+        size = 1
+        for u in adj[v]:
+            if u != parent:
+                size += dfs(u, v)
+        return size
+    return dfs(root, -1)
+
+print(tree_size([[1, 2], [0, 3], [0], [1]], 0))</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>4</pre>
+</figure>
+
 <h3 id="search-自動メモ化-memo-def">自動メモ化 <code>memo def</code></h3>
 <p>
   <code>memo def 名前(引数, ...) ブロック</code>（コロン形は <code>memo:名前(引数, ...):</code>）で定義した関数は、
@@ -873,7 +905,8 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   引数の型は、注釈か、代入先・引数位置などの期待型、または数値文脈だけの <code>int</code> 既定から決まります。どれからも決まらない場合はエラーになります。
   捕捉は作成時点のコピーなので、まだ初期化されていない変数を捕捉することはできません。
   関数の中で自分自身を代入した変数経由で再帰するクロージャや、後から代入されるクロージャ同士の相互再帰はコンパイルエラーになります。
-  再帰は <code>def</code> / <code>memo def</code> で書き、ローカルの状態が必要なら明示的な引数で渡してください。
+  自己再帰は <a href="#local-def">ローカル <code>def</code></a> で書くと、外側の変数を値コピーで捕捉できます。
+  相互再帰はトップレベルの <code>def</code> / <code>memo def</code> で書き、ローカルの状態は明示的な引数で渡します。
   トップレベルのグローバル変数は捕捉されず呼び出し時点で読まれるため、トップレベルで自分自身を代入した変数経由の再帰は動きます。
   旧形式 <code>-&gt;</code> の振り分けは §02 の矢印演算子と同じ規則で、左辺の名前が束縛済みなら矢印演算子、未束縛ならラムダの引数名になります。
   束縛済みの変数と同名の引数を使いたい場合は <code>=&gt;</code> を使ってください。

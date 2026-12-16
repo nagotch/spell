@@ -34,6 +34,9 @@ tests=(
     "def main() { print(42); }|0"
     "def main() { putchar(65); }|0"
     "def main() -> int { return 3; }|3"
+    # step 196: 捕捉なしの自己再帰と、戻り型を推論できる非再帰の定義
+    "def main() { def fact(n) -> int { if n <= 1 { return 1; } return n * fact(n - 1); } return fact(5); }|120"
+    "def main() { def inc(n) { return n + 1; } return inc(41); }|42"
     # step 193: 宣言の右辺は通常の代入と同じくプレースホルダラムダを読める。
     "def main() { f := _ * 2; return f(21); }|42"
     # step 60: rax 経路の評価順・位置合わせの回帰テスト
@@ -827,11 +830,19 @@ def main():
     "def input() { x = 0; f = fn() { >> x; }; }|外側の変数と同名です"
     "def input() { >> x; } x = 0;|外側の変数と同名です"
     "a = [1]; a[0] := 2;|左辺には変数名が必要です"
+    # step 196: 定義順、ブロックスコープ、再帰の注釈、ラムダからの移行案内
+    "def main() { f = (n: int) => f(n); return 0; }|自己再帰する関数はローカル def で書いてください"
+    "def main() { f = (n: int) => g(n); g = (n: int) => f(n); return 0; }|相互再帰はトップレベルの def / memo def で書いてください"
+    "def main() { def f(n: int) { return f(n); } return 0; }|値を返す再帰ローカル def には戻り値の型注釈が必要です"
+    "def main() { def f() -> int { return g(); } def g() -> int { return 1; } return f(); }|この位置ではまだ定義されていません"
+    "def main() { if true { def f() -> int { return 42; } } return f(); }|そのブロックの外からは見えません"
+    "def main() { def f() {} def f() {} }|このブロックで既に束縛されています"
+    "def main() { memo def f() { return 1; } }|トップレベルの関数にだけ付けられます"
     # step 170: 関数内再帰クロージャ・初期化前捕捉・メソッド値・
     # 戻り経路。いずれも従来は segfault か未定義の戻り値だった
     "def outer() -> int { f = fn(n: int) -> int { if (n <= 1) { return 1; } return n * f(n - 1); }; return f(5); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
     "def outer() -> int { f: fn(int) -> int = n -> f(n); return f(1); } def main() { return outer(); }|初期化される前にラムダへ捕捉されています"
-    "def outer() -> int { is_even = fn(n: int) -> int { if (n == 0) { return 1; } return is_odd(n - 1); }; is_odd = fn(n: int) -> int { if (n == 0) { return 0; } return is_even(n - 1); }; return is_even(4); } def main() { return outer(); }|相互再帰は def / memo def で書いてください"
+    "def outer() -> int { is_even = fn(n: int) -> int { if (n == 0) { return 1; } return is_odd(n - 1); }; is_odd = fn(n: int) -> int { if (n == 0) { return 0; } return is_even(n - 1); }; return is_even(4); } def main() { return outer(); }|相互再帰はトップレベルの def / memo def で書いてください"
     "def outer() -> int { f = fn() -> int { return x; }; x = 42; return f(); } def main() { return outer(); }|まだ初期化されていません"
     "def main() { a = [3, 1, 2]; f = a.sort; f(); return 0; }|メソッド\`sort\`を関数値として取り出すことはできません"
     "def main() { a = [3, 1, 2]; f: fn() -> [int] = a.sorted; print(f()); return 0; }|ラムダで包んでください"
@@ -3041,6 +3052,12 @@ one_io_test $'a = [10, 20, 30]\np = &a[1]\n<< *p\nif 1 | 0:\n    << 1\nelse:\n  
 one_io_test $'d = {1: 12}\nd[1] &= 10\n<< d[1]\nd[1] <<= 2\n<< d[1]\narr = [12, 7]\narr[0] |= 3\narr[1] >>= 1\n<< arr\nseg = SegTree([1, 2, 4], 0, _1 | _2)\n<< seg.prod(0, 3)\n' "" "8\n32\n15 3\n7\n"
 one_runtime_error_test $'x = 0 - 1\n<< 1 << x\n' "シフト量が負です"
 one_runtime_error_test $'x = 0 - 1\ny = 8\ny >>= x\n<< y\n' "シフト量が負です"
+
+# step 196: DFS、値コピーと環境の独立性、自己参照の推移的捕捉、void 再帰
+one_io_test $'def tree_size(adj: [[int]], root: int) -> int:\n    def dfs(v: int, parent: int) -> int:\n        size = 1\n        for u in adj[v]:\n            if u != parent:\n                size += dfs(u, v)\n        return size\n    return dfs(root, -1)\n\nprint(tree_size([[1, 2], [0, 3], [0], [1]], 0))\n' "" "4\n"
+one_io_test $'def make(base: int) -> fn(int) -> int:\n    a = [base]\n    def walk(n: int) -> int:\n        if n == 0:\n            a[0] += 1\n            return a[0]\n        return walk(n - 1)\n    a[0] = 100\n    return walk\n\nfirst = make(10)\nsecond = make(20)\nprint(first(2))\nprint(second(2))\nprint(first(2))\n' "" "11\n21\n12\n"
+one_io_test $'def main():\n    base = 40\n    def f(n: int) -> int:\n        if n == 0:\n            return base\n        def step() -> int:\n            return f(n - 1) + 1\n        return step()\n    g = f\n    f = (n: int) => n + 100\n    print(g(2))\n    print(f(2))\n' "" "42\n102\n"
+one_io_test $'def main():\n    def visit(n: int):\n        if n == 0:\n            return\n        print(n)\n        visit(n - 1)\n    visit(2)\n' "" "2\n1\n"
 
 # step 170: トップレベル再帰クロージャ（グローバル経由）は維持。
 # グローバルは呼び出し時点で読まれ、ローカル捕捉は作成時点の
