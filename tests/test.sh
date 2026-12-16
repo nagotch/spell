@@ -2437,6 +2437,44 @@ one_io_test "def main() {
     print(v[1]);
     return 0;
 }" "" "20\n38\n99\n2\n"
+# step 201: 外から差し替えた buf の長さで判定する。負の論理添字、
+# 先頭をまたぐコピー、非 2 冪からの倍増、容量 1 も確認する。
+one_io_test "def main() {
+    q = Deque();
+    q.buf = [10, 20, 30, 40];
+    q.head = 3;
+    q.n = 2;
+    print(q[-4], q[-5], q.back());
+    q.push_back(50);
+    print(q.to_array(), q.pop_back());
+    q.push_back(60);
+    q.push_back(70);
+    q.push_back(80);
+    print(q.buf.len, q.to_array());
+
+    q.buf = [10, 20, 30];
+    q.head = 2;
+    q.n = 2;
+    print(q[-3], q[-4], q.back());
+    q.push_back(50);
+    print(q.to_array(), q.pop_back());
+    q.push_back(60);
+    q.push_back(70);
+    print(q.buf.len, q.to_array());
+
+    q.buf = [99];
+    q.head = 0;
+    q.n = 1;
+    print(q[-100], q.pop_back());
+    return 0;
+}" "" "40 30 10\n40 10 50 50\n8 40 10 60 70 80\n30 20 10\n30 10 50 50\n6 30 10 60 70\n99 99\n"
+# step 201: 配列長を除数にしても、左右はこの順に一度だけ評価する。
+one_io_test "def dividend() -> int { print(1); return -5; }
+def divisor() -> [int] { print(2); return [0; 4]; }
+def main() {
+    print(dividend() % divisor().len);
+    return 0;
+}" "" "1\n2\n3\n"
 # step 76: 構築時の型引数（Deque<str> / Deque<bool>）
 one_io_test "def main() {
     q = Deque<str>();

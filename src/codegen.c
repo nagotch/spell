@@ -4414,12 +4414,32 @@ static void gen_binop(Node* node, bool flags_only) {
         }
         printf("mov rdi, rcx\n");
     }
+    // 配列長を使う円環添字（Deque 等）。成長規則や元の長さに
+    // 依存せず、評価済みの長さが正の 2 冪だった場合だけマスクする。
+    // 正の 2 冪での床剰余は負の被除数でも下位ビットに等しい。
+    bool array_len_mod = node->op.binop == OP_MOD && right->kind == ND_LEN
+        && right->left_child->type && right->left_child->type->kind == TY_ARRAY;
+    int mod_label = 0;
+    if (array_len_mod) {
+        mod_label = new_label();
+        printf("test rdi, rdi\n");
+        printf("jle .Lmodlen_div%d\n", mod_label);
+        printf("lea rcx, [rdi - 1]\n");
+        printf("test rdi, rcx\n");
+        printf("jne .Lmodlen_div%d\n", mod_label);
+        printf("and rax, rcx\n");
+        printf("jmp .Lmodlen_done%d\n", mod_label);
+        printf(".Lmodlen_div%d:\n", mod_label);
+    }
     // ここへ来るのは除算・剰余だけ。除数は rdi にあり、rax が被除数
     printf("cqo\n");
     printf("idiv rdi\n");
     emit_divmod_adjust(node->op.binop == OP_MOD);
     if (node->op.binop == OP_MOD) {
         printf("mov rax, rdx\n");
+    }
+    if (array_len_mod) {
+        printf(".Lmodlen_done%d:\n", mod_label);
     }
 }
 
