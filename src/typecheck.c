@@ -17867,6 +17867,7 @@ static bool rp_keyset_has(const RpKeySet* s, const RpKey* key) {
 // 同じに扱う。step 101 の汚染解析は解放の可否のためのもので、
 // こちらは事実の無効化専用に別に持つ（実行順も後段解析の方が先）
 static RpKeySet rp_escaped;
+static int rp_param_bytes;
 
 static void rp_scan_escaped(Node* e) {
     if (!e || e->kind == ND_LAMBDA) {
@@ -18371,11 +18372,47 @@ static int rp_hypotheses(const RpCtx* ctx, RpHyp* hyps,
     return n;
 }
 
+// 0 <= i < a.len のとき、i - a.len の正規化結果は i、
+// i - 1 は -1..a.len-2 に収まる。長さが不変のローカル配列に限る。
+static bool rp_try_wrapped_index(Node* node, const RpKey* key, const RpCtx* ctx) {
+    if (key->global || key->off <= rp_param_bytes
+            || ctx->var_key.global || ctx->var_key.off <= rp_param_bytes
+            || rp_keyset_has(&rp_escaped, key)
+            || rp_keyset_has(&rp_escaped, &ctx->var_key)
+            || ctx->incl || ctx->lo.n != 0 || ctx->lo.c != 0
+            || ctx->hi.n != 1 || ctx->hi.c != 0 || ctx->hi.coeff[0] != 1) {
+        return false;
+    }
+    AffAtom len = rp_len_atom(key);
+    if (!aff_atom_eq(&ctx->hi.atoms[0], &len) || !rp_atom_stable(&len, ctx)) {
+        return false;
+    }
+    Node* index = node->right_child;
+    if (index->kind != ND_BINOP || index->op.binop != OP_SUB
+            || index->left_child->kind != ND_LVAR
+            || index->left_child->offset != ctx->var_key.off) {
+        return false;
+    }
+    Node* sub = index->right_child;
+    if (sub->kind == ND_LEN && sub->left_child->kind == ND_LVAR
+            && sub->left_child->offset == key->off) {
+        node->right_child = index->left_child;
+        node->idx_trusted = true;
+        return true;
+    }
+    long value;
+    if (const_int_value(sub, &value) && value == 1) {
+        node->idx_normalize_only = true;
+        return true;
+    }
+    return false;
+}
+
 // 添え字1つ分の証明を試す。trusted 化できれば印を付け、常に
 // 範囲外だと示せれば位置つきエラーにする
 static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
                          const RpEffects* guard) {
-    if (node->idx_trusted) {
+    if (node->idx_trusted || node->idx_normalize_only) {
         return;
     }
     Node* base = node->left_child;
@@ -18396,6 +18433,12 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
             || rp_touched(guard->appends, guard->nappends, &key)) {
         return;
     }
+    for (const RpCtx* ctx = ctxs; ctx; ctx = ctx->next) {
+        if (ctx->var_stable && rp_try_wrapped_index(node, &key, ctx)) {
+            return;
+        }
+    }
+
     AffForm lenf;
     int fi = rp_facts_find(facts, &key, 1);
     bool have_fact = fi >= 0;
@@ -18984,6 +19027,7 @@ static void range_proof_analysis(Function* prog) {
         }
         // この関数の中でアドレスを取られた変数を先に集める
         rp_escaped.n = 0;
+        rp_param_bytes = layout_param_area_bytes(fn->nparams);
         rp_scan_escaped(fn->body);
         RpFacts facts;
         rp_facts_init(&facts);

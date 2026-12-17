@@ -1700,7 +1700,14 @@ static void gen_index_operands(Node* node, bool push_base) {
     }
     if (node->left_child->type && node->left_child->type->kind == TY_ARRAY
             && !node->idx_trusted) {
-        emit_index_bounds(node, node->right_child);
+        if (node->idx_normalize_only) {
+            printf("mov rcx, [rax-%d]\n", layout_word_bytes());
+            printf("lea rcx, [rdi+rcx]\n");
+            printf("test rdi, rdi\n");
+            printf("cmovs rdi, rcx\n");
+        } else {
+            emit_index_bounds(node, node->right_child);
+        }
     }
 }
 
@@ -3382,10 +3389,26 @@ static void gen_mcall(Node* node) {
     bool unequal;
     Node* get = char_compare_getitem(node, &byte, &unequal);
     if (get) {
-        gen_index_pair(get->left_child, get->args);
-        printf("mov rax, [rax+%d]\n", cg_char_compare_field->offset);
-        emit_index_bounds(get, get->args);
-        printf("cmp byte ptr [rax+rdi], %u\n", (unsigned)byte);
+        Node* base = get->left_child;
+        long index;
+        int len = 0;
+        if (base->kind == ND_FUNCALL && base->lit_id > 0) {
+            char* bytes;
+            str_lit_get(base->lit_id, &bytes, &len);
+        }
+        if (len > 0 && const_int_value(get->args, &index)
+                && index >= -len && index < len) {
+            // 比較融合の前提により、リテラルのバイト列の長さは一定。
+            gen_rax(base);
+            printf("mov rax, [rax+%d]\n", cg_char_compare_field->offset);
+            printf("cmp byte ptr [rax+%ld], %u\n",
+                index < 0 ? index + len : index, (unsigned)byte);
+        } else {
+            gen_index_pair(base, get->args);
+            printf("mov rax, [rax+%d]\n", cg_char_compare_field->offset);
+            emit_index_bounds(get, get->args);
+            printf("cmp byte ptr [rax+rdi], %u\n", (unsigned)byte);
+        }
         printf("%s al\n", unequal ? "setne" : "sete");
         printf("movzx rax, al\n");
         emit_push("rax");
@@ -4283,6 +4306,7 @@ static bool gen_if_index_store(Node* cond, Node* then, const char* false_target,
             || !dest->left_child->type || dest->left_child->type->kind != TY_ARRAY
             || !read->left_child->type || read->left_child->type->kind != TY_ARRAY
             || read->idx_trusted != dest->idx_trusted
+            || read->idx_normalize_only != dest->idx_normalize_only
             || !same_stable_leaf(read->left_child, dest->left_child)
             || !same_stable_leaf(read->right_child, dest->right_child)) {
         return false;
