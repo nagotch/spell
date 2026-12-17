@@ -1,6 +1,6 @@
 #include "spell.h"
 #include "typecheck_internal.h"
-#include "parse_internal.h"
+#include "parse/parse_internal.h"
 #include <limits.h>
 
 // 型検査: AST を歩いて各ノードに型を付け、演算子を dunder メソッド呼び出しへ

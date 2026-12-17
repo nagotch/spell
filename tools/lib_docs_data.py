@@ -2,7 +2,7 @@
 #
 # このファイルが唯一の正本で、tools/gen_lib_docs.py がここから
 # docs/lib/ の個別ページ・目次・検索インデックスを生成する。
-# 内容の正しさは src/prelude.sp と src/typecheck.c の実装に従う。
+# 内容の正しさは src/prelude.sp と src/typecheck/typecheck.c の実装に従う。
 #
 # ページの形:
 #   slug      URL のファイル名（docs/lib/<slug>.html）
