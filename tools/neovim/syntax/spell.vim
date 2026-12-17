@@ -11,7 +11,7 @@ syntax keyword spellTodo contained TODO FIXME XXX
 syntax match spellComment "#.*$" contains=spellTodo
 syntax region spellComment start="/\*" end="\*/" contains=spellTodo
 
-" キーワード（tokenize.c の keywords[] と一致させる）
+" キーワード（src/parse/tokenize.c の keywords[] と一致させる）
 " Python の python.vim に寄せる: 文キーワードは Statement、in は Operator、
 " 組み込み型は pythonBuiltin と同じ Function、True/False は Boolean
 syntax keyword spellKeyword return if else elif while for break continue def class fn

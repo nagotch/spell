@@ -1,17 +1,138 @@
 [
   {
-    "file": "codegen.c",
+    "file": "codegen/asm_format.c",
     "arguments": [
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
       "-std=c11",
       "-g",
+      "-I.",
       "-c",
       "-o",
-      "codegen.o",
-      "codegen.c"
+      "codegen/asm_format.o",
+      "codegen/asm_format.c"
     ],
     "directory": "/home/nagotch/spell/src",
-    "output": "codegen.o"
+    "output": "codegen/asm_format.o"
+  },
+  {
+    "file": "codegen/asm_peephole.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "codegen/asm_peephole.o",
+      "codegen/asm_peephole.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "codegen/asm_peephole.o"
+  },
+  {
+    "file": "codegen/asm_runtime_array.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "codegen/asm_runtime_array.o",
+      "codegen/asm_runtime_array.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "codegen/asm_runtime_array.o"
+  },
+  {
+    "file": "codegen/asm_runtime_error.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "codegen/asm_runtime_error.o",
+      "codegen/asm_runtime_error.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "codegen/asm_runtime_error.o"
+  },
+  {
+    "file": "codegen/asm_runtime_io.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "codegen/asm_runtime_io.o",
+      "codegen/asm_runtime_io.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "codegen/asm_runtime_io.o"
+  },
+  {
+    "file": "codegen/asm_runtime_mem.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "codegen/asm_runtime_mem.o",
+      "codegen/asm_runtime_mem.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "codegen/asm_runtime_mem.o"
+  },
+  {
+    "file": "codegen/asm_runtime_str.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "codegen/asm_runtime_str.o",
+      "codegen/asm_runtime_str.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "codegen/asm_runtime_str.o"
+  },
+  {
+    "file": "codegen/codegen.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "codegen/codegen.o",
+      "codegen/codegen.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "codegen/codegen.o"
+  },
+  {
+    "file": "codegen/codegen_c.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "codegen/codegen_c.o",
+      "codegen/codegen_c.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "codegen/codegen_c.o"
   },
   {
     "file": "desugar.c",
@@ -19,6 +140,7 @@
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
       "-std=c11",
       "-g",
+      "-I.",
       "-c",
       "-o",
       "desugar.o",
@@ -28,11 +150,27 @@
     "output": "desugar.o"
   },
   {
+    "file": "driver.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "driver.o",
+      "driver.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "driver.o"
+  },
+  {
     "file": "error.c",
     "arguments": [
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
       "-std=c11",
       "-g",
+      "-I.",
       "-c",
       "-o",
       "error.o",
@@ -42,18 +180,49 @@
     "output": "error.o"
   },
   {
-    "file": "expr.c",
+    "file": "lsp/lsp.c",
     "arguments": [
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
       "-std=c11",
       "-g",
+      "-I.",
       "-c",
       "-o",
-      "expr.o",
-      "expr.c"
+      "lsp/lsp.o",
+      "lsp/lsp.c"
     ],
     "directory": "/home/nagotch/spell/src",
-    "output": "expr.o"
+    "output": "lsp/lsp.o"
+  },
+  {
+    "file": "lsp/lsp_diagnostics.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "lsp/lsp_diagnostics.o",
+      "lsp/lsp_diagnostics.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "lsp/lsp_diagnostics.o"
+  },
+  {
+    "file": "lsp/lsp_semantic.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "lsp/lsp_semantic.o",
+      "lsp/lsp_semantic.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "lsp/lsp_semantic.o"
   },
   {
     "file": "main.c",
@@ -61,6 +230,7 @@
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
       "-std=c11",
       "-g",
+      "-I.",
       "-c",
       "-o",
       "main.o",
@@ -70,45 +240,93 @@
     "output": "main.o"
   },
   {
-    "file": "parse.c",
+    "file": "parse/expr.c",
     "arguments": [
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
       "-std=c11",
       "-g",
+      "-I.",
       "-c",
       "-o",
-      "parse.o",
-      "parse.c"
+      "parse/expr.o",
+      "parse/expr.c"
     ],
     "directory": "/home/nagotch/spell/src",
-    "output": "parse.o"
+    "output": "parse/expr.o"
   },
   {
-    "file": "tokenize.c",
+    "file": "parse/parse.c",
     "arguments": [
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
       "-std=c11",
       "-g",
+      "-I.",
       "-c",
       "-o",
-      "tokenize.o",
-      "tokenize.c"
+      "parse/parse.o",
+      "parse/parse.c"
     ],
     "directory": "/home/nagotch/spell/src",
-    "output": "tokenize.o"
+    "output": "parse/parse.o"
   },
   {
-    "file": "typecheck.c",
+    "file": "parse/tokenize.c",
     "arguments": [
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
       "-std=c11",
       "-g",
+      "-I.",
       "-c",
       "-o",
-      "typecheck.o",
-      "typecheck.c"
+      "parse/tokenize.o",
+      "parse/tokenize.c"
     ],
     "directory": "/home/nagotch/spell/src",
-    "output": "typecheck.o"
+    "output": "parse/tokenize.o"
+  },
+  {
+    "file": "typecheck/generics.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "typecheck/generics.o",
+      "typecheck/generics.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "typecheck/generics.o"
+  },
+  {
+    "file": "typecheck/typecheck.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "typecheck/typecheck.o",
+      "typecheck/typecheck.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "typecheck/typecheck.o"
+  },
+  {
+    "file": "typecheck/types.c",
+    "arguments": [
+      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
+      "-std=c11",
+      "-g",
+      "-I.",
+      "-c",
+      "-o",
+      "typecheck/types.o",
+      "typecheck/types.c"
+    ],
+    "directory": "/home/nagotch/spell/src",
+    "output": "typecheck/types.o"
   }
 ]
