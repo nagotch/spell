@@ -4356,6 +4356,91 @@ static void gen_binop(Node* node, bool flags_only) {
     }
 }
 
+// 型検査で作った整数ペア比較の退避先を照合する。
+static bool tuple_cmp_slot_read(Node* node, int component, Node* slot) {
+    return node->kind == ND_TINDEX && node->type && node->type->kind == TY_INT
+        && node->val == component
+        && node->left_child->kind == ND_LVAR
+        && node->left_child->offset == slot->offset
+        && !node->left_child->move_read && !node->left_child->gen_clear_off;
+}
+
+static Node* tuple_cmp_save(Node* node) {
+    if (node->kind != ND_TINDEX || node->val != 0
+            || !node->type || node->type->kind != TY_INT) {
+        return NULL;
+    }
+    Node* save = node->left_child;
+    if (save->kind != ND_ASSIGN || save->left_child->kind != ND_LVAR
+            || save->left_child->name || !cg_inline_local(save->left_child->offset)
+            || !cg_tuple_eligible(save->type) || save->type->count != 2) {
+        return NULL;
+    }
+    return save;
+}
+
+// 添え字と配列フィールドが単純な読み取りなら、右辺を評価しても
+// 左辺の成分は変わらない。添え字の範囲検査は通常どおり行う。
+static bool tuple_cmp_read_only(Node* node) {
+    if (node->kind == ND_LVAR) {
+        return !node->move_read && !node->gen_clear_off;
+    }
+    return node->kind == ND_INDEX && node->right_child->kind == ND_LVAR
+        && tuple_cmp_read_only(node->right_child)
+        && node->left_child->kind == ND_MEMBER && binop_member_operand_ok(node->left_child);
+}
+
+// (a0 < b0) || (a0 == b0 && a1 <[=] b1) の a0/b0 を1回だけ比較する。
+// 右辺に書き換え経路があれば、その評価より先に左辺の値を退避する。
+// 右辺の成分は評価直後に読むので、複写は不要。
+static bool gen_int_pair_cond(Node* node, bool when_true, const char* target, int label) {
+    Node* first = node->left_child;
+    Node* rest = node->right_child;
+    if (first->kind != ND_BINOP || first->op.binop != OP_LT
+            || rest->kind != ND_BINOP || rest->op.binop != OP_AND) {
+        return false;
+    }
+    Node* equal = rest->left_child;
+    Node* last = rest->right_child;
+    if (equal->kind != ND_BINOP || equal->op.binop != OP_EQ || last->kind != ND_BINOP
+            || (last->op.binop != OP_LT && last->op.binop != OP_LE)) {
+        return false;
+    }
+    Node* left = tuple_cmp_save(first->left_child);
+    Node* right = tuple_cmp_save(first->right_child);
+    if (!left || !right || left->left_child->offset == right->left_child->offset
+            || !cg_tuple_eligible(right->right_child->type) || cg_owned_box(right->right_child)
+            || !tuple_cmp_slot_read(equal->left_child, 0, left->left_child)
+            || !tuple_cmp_slot_read(equal->right_child, 0, right->left_child)
+            || !tuple_cmp_slot_read(last->left_child, 1, left->left_child)
+            || !tuple_cmp_slot_read(last->right_child, 1, right->left_child)) {
+        return false;
+    }
+    bool read_only = tuple_cmp_read_only(right->right_child)
+        && cg_tuple_eligible(left->right_child->type) && !cg_owned_box(left->right_child);
+    if (read_only) {
+        gen_rax(left->right_child);
+        emit_push("rax");
+        gen_rax(right->right_child);
+        emit_pop("rcx");
+    } else {
+        gen_rax(left);
+        gen_rax(right->right_child);
+        int offset = cg_inline_local(left->left_child->offset)->storage_offset;
+        printf("lea rcx, [rbp-%d]\n", offset);
+    }
+    printf("mov rdx, [rcx]\n");
+    printf("cmp rdx, [rax]\n");
+    int done = new_label();
+    printf("j%s .L%s%d\n", when_true ? "l" : "g", target, label);
+    printf("jne .Lpair_done%d\n", done);
+    printf("mov rdx, [rcx+%d]\n", layout_word_bytes());
+    printf("cmp rdx, [rax+%d]\n", layout_word_bytes());
+    printf("j%s .L%s%d\n", comparison_cc(last->op.binop, when_true), target, label);
+    printf(".Lpair_done%d:\n", done);
+    return true;
+}
+
 // 条件が指定された真偽に一致したときだけ飛ぶ。比較の被演算子は
 // 値を生成する場合と同じ経路で評価する。
 static void gen_cond_jump(Node* node, bool when_true, const char* target, int label) {
@@ -4365,6 +4450,9 @@ static void gen_cond_jump(Node* node, bool when_true, const char* target, int la
         if (cc) {
             gen_binop(node, true);
             printf("j%s .L%s%d\n", cc, target, label);
+            return;
+        }
+        if (op == OP_OR && gen_int_pair_cond(node, when_true, target, label)) {
             return;
         }
         if (op == OP_AND || op == OP_OR) {
