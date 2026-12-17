@@ -366,6 +366,7 @@ typedef enum {
 
     BUILTIN_PRINT_STR,
     BUILTIN_INT_ARRAY_COUNT,
+    BUILTIN_INT_ARRAY_SLICE,
 } SpellBuiltin;
 
 typedef enum {

@@ -9159,6 +9159,11 @@ static Type* check_slice(Node* node, Type* expected) {
                                   &ty_int),
                          &ty_int);
     Node* call = make_mcall(recv, klass, fn, "__slice__", 9);
+    // 正規化済みの標準 [int] スライスだけを一括コピーへ送る。
+    if (!spell_emit_c && lt->kind == TY_ARRAY && lt->elem->kind == TY_INT
+            && fn->from_prelude && fn->klass == klass && klass->origin) {
+        call->builtin = BUILTIN_INT_ARRAY_SLICE;
+    }
     call->tok = node->tok;
     call->args = lo_arg;
     lo_arg->next = hi_arg;
