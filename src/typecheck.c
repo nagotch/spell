@@ -3690,6 +3690,7 @@ static Type* comp_fusion_try_mcall(Node* node, Node* block, Type* obj) {
 // 出しを「レシーバを一時スロットへ退避し、空なら 0、非空なら従来
 // の prelude 呼び出し」というブロックへ包む。要素型が不明な配列
 // （空リテラル等。実行時は int レイアウト）も対象に含める。
+// ASM の標準 [int] では、ブロック内で空にも対応する専用走査を使う。
 // prelude の Array.sum 本体では書けない: 本体はジェネリックで、
 // 要素型 T に対して int リテラルの 0 を返す形は T が int / inf の
 // ときしか型が通らず、本体は実体化のたびに丸ごと検査されるため、
@@ -3734,33 +3735,48 @@ static Type* sum_zero_wrap(Node* node, Type* obj) {
     int tmp_off = tc_temp_slot();
     int res_off = tc_temp_slot();
 
-    // 内側の呼び出し: 元ノードを複製し、レシーバを一時スロットの
-    // 読み取りへ差し替える
-    Node* inner = create_node(node->kind);
-    *inner = *node;
-    inner->next = NULL;
-    inner->left_child = tc_slot_node(tmp_off, obj, tok);
-
-    // 本体: tmp = レシーバ; res = 0; if (0 < tmp.len) { res = 内側; } res
     Node* assign_tmp = tc_slot_assign(tmp_off, recv, obj, tok);
-    Node* zero = comp_fusion_num(0, tok);
-    zero->type = ret_t;
-    Node* assign_res0 = tc_slot_assign(res_off, zero, ret_t, tok);
-    Node* len_node = create_node(ND_LEN);
-    len_node->left_child = tc_slot_node(tmp_off, obj, tok);
-    len_node->type = &ty_int;
-    len_node->tok = tok;
-    Node* cond = comp_fusion_binop(OP_LT, comp_fusion_num(0, tok),
-        len_node, bool_type(), tok);
-    Node* then_block = create_node(ND_BLOCK);
-    then_block->type = ret_t;
-    then_block->tok = tok;
-    then_block->body = tc_slot_assign(res_off, inner, ret_t, tok);
-    Node* if_node = comp_fusion_if(cond, then_block, tok);
     Node* read_res = tc_slot_node(res_off, ret_t, tok);
-    assign_tmp->next = assign_res0;
-    assign_res0->next = if_node;
-    if_node->next = read_res;
+    if (!spell_emit_c && elem->kind == TY_INT && node->func->nparams == 1
+            && node->func->klass && node->func->klass->origin
+            && node->func->klass->type->kind == TY_ARRAY
+            && node->func->klass->type->elem->kind == TY_INT) {
+        // step 221: 専用走査は空配列にも対応する。
+        Node* call = create_node(ND_FUNCALL);
+        call->name = "__rt_spell_int_array_sum";
+        call->len = (int)strlen(call->name);
+        call->tok = tok;
+        call->type = &ty_int;
+        call->builtin = BUILTIN_INT_ARRAY_SUM;
+        call->args = tc_slot_node(tmp_off, obj, tok);
+        Node* assign_res = tc_slot_assign(res_off, call, ret_t, tok);
+        assign_tmp->next = assign_res;
+        assign_res->next = read_res;
+    } else {
+        Node* inner = create_node(node->kind);
+        *inner = *node;
+        inner->next = NULL;
+        inner->left_child = tc_slot_node(tmp_off, obj, tok);
+
+        // 本体: tmp = レシーバ; res = 0; if (0 < tmp.len) { res = 内側; } res
+        Node* zero = comp_fusion_num(0, tok);
+        zero->type = ret_t;
+        Node* assign_res0 = tc_slot_assign(res_off, zero, ret_t, tok);
+        Node* len_node = create_node(ND_LEN);
+        len_node->left_child = tc_slot_node(tmp_off, obj, tok);
+        len_node->type = &ty_int;
+        len_node->tok = tok;
+        Node* cond = comp_fusion_binop(OP_LT, comp_fusion_num(0, tok),
+            len_node, bool_type(), tok);
+        Node* then_block = create_node(ND_BLOCK);
+        then_block->type = ret_t;
+        then_block->tok = tok;
+        then_block->body = tc_slot_assign(res_off, inner, ret_t, tok);
+        Node* if_node = comp_fusion_if(cond, then_block, tok);
+        assign_tmp->next = assign_res0;
+        assign_res0->next = if_node;
+        if_node->next = read_res;
+    }
 
     Node* block = create_node(ND_BLOCK);
     block->type = ret_t;

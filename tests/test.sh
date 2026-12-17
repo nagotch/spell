@@ -4441,6 +4441,34 @@ if [ "$BACKEND" = "asm" ]; then
 fi
 one_io_test 'def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { print("a".upper()); }' "" "A\n"
 
+# step 221: 空、単要素、偶数長、奇数長と 64 ビット加算を確認する。
+step221_source="$(cat <<'SPELL'
+calls = 0;
+def values() -> [int] {
+    calls += 1;
+    return [5000000000, -7000000000, 42];
+}
+def main() {
+    empty: [int] = [];
+    a = [5000000000];
+    a.append(-7000000000);
+    a.append(42);
+    print(empty.sum(), [-5000000000].sum(), [5000000000, 42].sum());
+    print(a.sum(), a[0], values().sum(), calls);
+    print([i * 2 i@4].sum());
+    print(["ab", "cd"].sum());
+}
+SPELL
+)"
+one_io_test "$step221_source" "" "0 -5000000000 5000000042\n-1999999958 5000000000 -1999999958 1\n12\nabcd\n"
+one_nasm_test "$step221_source"
+if [ "$BACKEND" = "asm" ]; then
+    one_io_test 'def main() { print([9223372036854775807, 1].sum(), [9223372036854775807, 1, -1].sum()); }' "" "-9223372036854775808 9223372036854775807\n"
+    one_io_test 'def main() { a = [1, 2, 3]; r = 1..3; print(a.sum(r), a.sum(r)); a[2] = 40; b: [inf] = [5000000000, 42]; print(a.sum(r), a.sum(), b.sum()); }' "" "5 5\n42 43 5000000042\n"
+    one_reach_test 'def main() { print([1, 2, 3].sum()); }' '__rt_spell_int_array_sum' 'class$array$int.sum'
+    one_reach_test 'def main() { a = [1, 2, 3]; print(a.sum(0..2), [i * 2 i@4].sum()); }' '__rt_spell_rangesum' '__rt_spell_int_array_sum'
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
