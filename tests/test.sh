@@ -2888,6 +2888,37 @@ print(n)
 " "" "4\n"
 # step 85: スライスと文字列メソッド第1弾の出力
 one_io_test "def main() { s = \"hello world\"; print(s[0:5]); print(s[6:]); print(s[-5:]); print(s[3:2].len); a = [10, 20, 30, 40]; print(a[1:3]); print(a[-2:]); print(s.find(\"o\")); print(s.find(\"zz\")); print(\"a,b,,c\".split(\",\")); print(\"-\".join([\"a\", \"b\", \"c\"])); print(\"  -42abc\".to_int()); print(\"x\".starts_with(\"\")); print(\"x\".ends_with(\"y\")); return 0; }" "" "hello\nworld\nworld\n0\n20 30\n30 40\n4\n-1\na b  c\na-b-c\n-42\ntrue\nfalse\n"
+# step 220: 正規化、評価順、コピーの独立性、直接呼び出しを確認する。
+slice_case='order = 0;
+def source() -> [int] { order = order * 10 + 1; return [11, 22, 33]; }
+def lo() -> int { order = order * 10 + 2; return -2; }
+def hi() -> int { order = order * 10 + 3; return 100; }
+def main() {
+    part = source()[lo():hi()];
+    print(order, part[0], part[1]);
+    a = [11, 22, 33];
+    b = a[:];
+    b[0] = 7;
+    a[1] = 8;
+    b.append(44);
+    print(a.len, a[0], b.len, b[1], b[3]);
+    e: [int] = [];
+    x = e[:];
+    y = a[3:1];
+    print(x.len, y.len, a[100:].len);
+    x.append(9);
+    y.append(10);
+    print(e.len, x[0], y[0]);
+    direct = a.__slice__(-1, 1);
+    print(direct[0], direct[1]);
+    nested = [[4], [5]];
+    ns = nested[:1];
+    ns[0][0] = 6;
+    print(nested[0][0], ns[0][0]);
+}'
+one_io_test "$slice_case" "" "123 22 33\n3 11 4 22 44\n0 0 0\n0 9 10\n33 11\n4 6\n"
+one_nasm_test "$slice_case" memcpy
+one_runtime_error_test 'def main() { a = [1, 2]; print(a.__slice__(1, 3)); }' "添え字が範囲外"
 # step 215: 区切り長は実行時に決まり、各要素の内容と空要素の位置も照合する。
 split_case='def check(s: str, sep: str, want: [str]) -> bool {
     got = s.split(sep);

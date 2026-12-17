@@ -2903,6 +2903,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_PRINT_STR: return "__rt_spell_print_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
         case BUILTIN_INT_ARRAY_EQ: return "__rt_spell_int_array_eq";
+        case BUILTIN_INT_ARRAY_SLICE: return "__rt_spell_int_array_slice";
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
         case BUILTIN_STR_LT: return "__rt_spell_str_lt";
     }
@@ -3407,6 +3408,12 @@ static void gen_mcall(Node* node) {
     }
     gen_call_args(node->args, args_cnt, 1, NULL);
     emit_pop("rdi");
+    if (node->builtin == BUILTIN_INT_ARRAY_SLICE) {
+        char* rt = builtin_rt_name(node->builtin);
+        emit_call(new_label(), NULL, (int)strlen(rt), rt);
+        emit_push("rax");
+        return;
+    }
     Function* target = mcall_target(node);
     emit_call_func(new_label(), target);
     if (target != node->func && node->func->return_type->kind == TY_VOID) {
@@ -6747,7 +6754,40 @@ static void emit_rt_str_find(void) {
     printf(".L%d:\nmov rax, -1\nret\n", missing);
 }
 
+// rdi = self、rsi = lo、rdx = hi。境界は 0 <= lo <= hi <= self.len。
+static void emit_rt_int_array_slice(void) {
+    int header = layout_array_header_bytes();
+    int stride = layout_word_bytes();
+    int saved_depth = stack_depth;
+    int done = new_label();
+    stack_depth = 4; // 戻りアドレスと24バイトの作業領域
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_SLICE));
+    printf("sub rsp, 24\n");
+    printf("sub rdx, rsi\n");
+    printf("lea rsi, [rdi+rsi*%d]\n", stride);
+    printf("mov [rsp], rsi\n");
+    printf("mov [rsp+8], rdx\n");
+    printf("lea rdi, [rdx*%d+%d]\n", stride, header);
+    emit_call(new_label(), NULL, 6, "malloc");
+    printf("mov rdx, [rsp+8]\n");
+    emit_array_header_init("rax", "rdx", "rdx");
+    printf("add rax, %d\n", header);
+    printf("test rdx, rdx\n");
+    printf("je .L%d\n", done);
+    printf("mov rdi, rax\n");
+    printf("mov rsi, [rsp]\n");
+    printf("imul rdx, %d\n", stride);
+    emit_call(new_label(), NULL, 6, "memcpy");
+    printf(".L%d:\n", done);
+    printf("add rsp, 24\n");
+    printf("ret\n");
+    stack_depth = saved_depth;
+}
+
 static void emit_runtime_helpers(int used) {
+    if (used & (1 << BUILTIN_INT_ARRAY_SLICE)) {
+        emit_rt_int_array_slice();
+    }
     if (used & (1 << BUILTIN_STR_LT)) {
         emit_rt_str_lt();
     }
@@ -7164,7 +7204,11 @@ static void walk_reachable_node(Node* n) {
             mark_function(find_plain_function(n->name, n->len));
         }
     } else if (n->kind == ND_MCALL && !n->array_repeat_fill) {
-        mark_function(mcall_target(n));
+        if (n->builtin == BUILTIN_INT_ARRAY_SLICE) {
+            cg_used_builtins |= 1 << n->builtin;
+        } else {
+            mark_function(mcall_target(n));
+        }
     } else if (n->kind == ND_MINMAX) {
         // クラス経路の `__lt__`（ネイティブ経路では NULL）
         mark_function(n->func);

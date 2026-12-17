@@ -364,6 +364,7 @@ typedef enum {
     BUILTIN_STR_LT,
 
     BUILTIN_PRINT_STR,
+    BUILTIN_INT_ARRAY_SLICE,
 } SpellBuiltin;
 
 typedef enum {
