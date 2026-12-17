@@ -64,13 +64,13 @@
 <p>
   プログラムはトップレベルに文を並べて書きます。文は <code>;</code> で終えますが、<code>;</code> は省略できます。その場合、文の終わりは改行でなければなりません（同じ行に次の文を続けるには <code>;</code> が要ります）。ブロック <code>{ }</code> の直後はどちらも要りません。
   式の途中での改行は、括弧の中では自由です。演算子の直後なら被演算子を次の行に置けますが、行末で式が完結していると次の行は新しい文として読まれます。
-  出力の基本は <code>put</code> で、複数の値を空白区切りで1行に出します。
+  出力の基本は <code>print</code> で、複数の引数を空白区切りで1行に出します。
   糖衣として、<code>&lt;&lt;</code> も同じ出力です。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>put 1, 2, 3;
+<pre>print(1, 2, 3);
 &lt;&lt; "moji";
 &lt;&lt; 40 + 2;</pre>
 </figure>
@@ -121,7 +121,7 @@ eprint("eraa");</pre>
 <pre>a = 1;
 b = 2;
 a, b = b, a;
-put a, b;</pre>
+print(a, b);</pre>
 </figure>
 
 <figure class="out">
@@ -140,8 +140,8 @@ put a, b;</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>put -7 / 2, -7 % 2;
-put 2 + 3 * 4, (2 + 3) * 4;</pre>
+<pre>print(-7 / 2, -7 % 2);
+print(2 + 3 * 4, (2 + 3) * 4);</pre>
 </figure>
 
 <figure class="out">
@@ -162,10 +162,10 @@ put 2 + 3 * 4, (2 + 3) * 4;</pre>
 <figure class="code">
   <figcaption>例 — FizzBuzz</figcaption>
 <pre>for i in 1..=20 {
-    if (i % 15 == 0) { put "FizzBuzz"; }
-    elif (i % 3 == 0) { put "Fizz"; }
-    elif (i % 5 == 0) { put "Buzz"; }
-    else { put i; }
+    if (i % 15 == 0) { print("FizzBuzz"); }
+    elif (i % 3 == 0) { print("Fizz"); }
+    elif (i % 5 == 0) { print("Buzz"); }
+    else { print(i); }
 }</pre>
 </figure>
 
@@ -186,11 +186,11 @@ Buzz</pre>
 <figure class="code">
   <figcaption>例 — 連鎖比較と for...else</figcaption>
 <pre>x = 5;
-if (0 &lt; x &lt; 10) { put "in range"; }
+if (0 &lt; x &lt; 10) { print("in range"); }
 for i in 5 {
     if (i == 9) { break; }
 } else {
-    put "not found";
+    print("not found");
 }</pre>
 </figure>
 
@@ -214,13 +214,13 @@ while (1 == 1) {
     i += 1;
     if (i == 3) { !; }
 }
-put i;
+print(i);
 s = 0;
 for k in 6 {
     if (k % 2 == 1) { ^; }
     s += k;
 }
-put s;</pre>
+print(s);</pre>
 </figure>
 
 <figure class="out">
@@ -235,7 +235,7 @@ put s;</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>for i in 3..0 { put i; }</pre>
+<pre>for i in 3..0 { print(i); }</pre>
 </figure>
 
 <figure class="out">
@@ -256,12 +256,12 @@ put s;</pre>
   <figcaption>例 — 書き戻し</figcaption>
 <pre>a = [1, 2, 3];
 for x in a { x = x * 2; }
-put a;
+print(a);
 s = "ABCA";
 for c in s {
     if (c != "A") { c = "."; }
 }
-put s;</pre>
+print(s);</pre>
 </figure>
 
 <figure class="out">
@@ -283,12 +283,12 @@ A..A</pre>
 <pre>a = [3, 1, 4, 1, 5];
 s = 0;
 for x in a { s += x; }
-put s;
-put a.len;
-put a.rev;
+print(s);
+print(a.len);
+print(a.rev);
 b = [0; 5];
 b[2] = 7;
-put b;</pre>
+print(b);</pre>
 </figure>
 
 <figure class="out">
@@ -301,8 +301,8 @@ put b;</pre>
 
 <figure class="code">
   <figcaption>例 — 連結と繰り返し</figcaption>
-<pre>put [1, 2] + [3];
-put [7] * 3;</pre>
+<pre>print([1, 2] + [3]);
+print([7] * 3);</pre>
 </figure>
 
 <figure class="out">
@@ -328,10 +328,10 @@ put [7] * 3;</pre>
 <pre>a = [3, 1, 4];
 a &lt;- 1;
 a &lt;- 5;
-put a;
+print(a);
 n = a &lt;- 9;
-put n;
-put a;</pre>
+print(n);
+print(a);</pre>
 </figure>
 
 <figure class="out">
@@ -346,11 +346,11 @@ put a;</pre>
 <pre>a = [3, 1, 4];
 a.append(1);
 a.append(5);
-put a;
-put a.len;
+print(a);
+print(a.len);
 n = a.append(9);
-put n;
-put a;</pre>
+print(n);
+print(a);</pre>
 </figure>
 
 <figure class="out">
@@ -376,7 +376,7 @@ put a;</pre>
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>&lt;&lt; "abc".rev;
-put "A"[0];</pre>
+print("A"[0]);</pre>
 </figure>
 
 <figure class="out">
@@ -397,7 +397,7 @@ A</pre>
     if (n &lt; 2) { return n; }
     return fib(n - 1) + fib(n - 2);
 }
-put fib(20);</pre>
+print(fib(20));</pre>
 </figure>
 
 <figure class="out">
@@ -429,7 +429,7 @@ put fib(20);</pre>
     }
 }
 r = Rect(3, 4);
-put r.area();
+print(r.area());
 &lt;&lt; r;</pre>
 </figure>
 
@@ -462,7 +462,7 @@ put r.area();
     def get(self) -&gt; T { return self.v; }
 }
 b: Box&lt;int&gt; = Box(42);
-put b.get();
+print(b.get());
 s: Box&lt;str&gt; = Box("spell");
 &lt;&lt; s.get();</pre>
 </figure>
@@ -483,10 +483,10 @@ spell</pre>
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>def apply(f: fn(int) -&gt; int, x: int) -&gt; int { return f(x); }
-put apply(x =&gt; x * x, 7);
+print(apply(x =&gt; x * x, 7));
 base = 10;
 add = (y: int) =&gt; y + base;
-put add(5);</pre>
+print(add(5));</pre>
 </figure>
 
 <figure class="out">
@@ -509,9 +509,9 @@ put add(5);</pre>
 <pre>ws = ["a", "b", "a", "c", "b", "a"];
 cnt: Dict&lt;str, int&gt; = Dict(zero_int);
 for w in ws { cnt[w] += 1; }
-for k in cnt { put k, cnt[k]; }
-put cnt.len;
-put cnt.has("z");</pre>
+for k in cnt { print(k, cnt[k]); }
+print(cnt.len);
+print(cnt.has("z"));</pre>
 </figure>
 
 <figure class="out">
@@ -526,7 +526,7 @@ false</pre>
 <p class="note">
   <code>zero_int</code>、<code>zero_bool</code>、<code>zero_str</code>、<code>zero_pos2</code>、<code>zero_pos3</code> は prelude が用意する既定値ファクトリです。
   配列のような値は <code>Dict(() -&gt; [int] =&gt; [])</code> のようにラムダで渡します。
-  生成には型の手がかり（注釈など）が要ります。辞書自体に文字列化は無いので、そのまま <code>put</code> には渡せません。
+  生成には型の手がかり（注釈など）が要ります。辞書自体に文字列化は無いので、そのまま <code>print</code> には渡せません。
 </p>
 
 <h3 id="search-deque-両端キュー">Deque（両端キュー）</h3>
@@ -545,10 +545,10 @@ false</pre>
 q.push_back(1);
 q.push_back(2);
 q.push_front(0);
-put q.len;
-put q.pop_front();
-put q.pop_back();
-put q.front();</pre>
+print(q.len);
+print(q.pop_front());
+print(q.pop_back());
+print(q.front());</pre>
 </figure>
 
 <figure class="out">
@@ -578,10 +578,10 @@ put q.front();</pre>
 q &lt;- 1;
 q &lt;- 2;
 0 -&gt; q;
-put q.pop_front();
+print(q.pop_front());
 q -&gt; x;
-put x;
-put q.front();</pre>
+print(x);
+print(q.front());</pre>
 </figure>
 
 <figure class="out">
@@ -609,10 +609,10 @@ put q.front();</pre>
   <figcaption>例 — 座標の演算と4方向</figcaption>
 <pre>p = {1, 2};
 q = {2, 3};
-put p + q;
-put p.x, p.y;
+print(p + q);
+print(p.x, p.y);
 dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
-for d in dirs { put p + d; }</pre>
+for d in dirs { print(p + d); }</pre>
 </figure>
 
 <figure class="out">
@@ -628,11 +628,11 @@ for d in dirs { put p + d; }</pre>
 <figure class="code">
   <figcaption>例 — グリッドへの添字と辞書のキー</figcaption>
 <pre>g = [[1, 2], [3, 4]];
-put g[{0, 1}];
+print(g[{0, 1}]);
 dist: Dict&lt;Pos2, int&gt; = Dict(zero_int);
 dist[{0, 0}] = 5;
-put dist[{0, 0}];
-put dist.has({1, 1});</pre>
+print(dist[{0, 0}]);
+print(dist.has({1, 1}));</pre>
 </figure>
 
 <figure class="out">
@@ -657,7 +657,7 @@ false</pre>
 a = in[n];
 s = 0;
 for x in a { s += x; }
-put s;</pre>
+print(s);</pre>
 </figure>
 
 <figure class="out">
@@ -674,7 +674,7 @@ put s;</pre>
 <figure class="code">
   <figcaption>例 — 複数の入力</figcaption>
 <pre>>> a, b, c;
-put a + b + c;</pre>
+print(a + b + c);</pre>
 </figure>
 
 <figure class="out">
@@ -686,7 +686,7 @@ put a + b + c;</pre>
   <figcaption>例 — 1始まりの入力</figcaption>
 <pre>n = in;
 a- = in[n];
-put a;</pre>
+print(a);</pre>
 </figure>
 
 <figure class="out">
@@ -710,12 +710,12 @@ put a;</pre>
 <figure class="code">
   <figcaption>例 — 引数を1つ受け取って実行したとき</figcaption>
 <pre>a = args();
-put a.len;
-put a[1];
+print(a.len);
+print(a[1]);
 ok = write_file("memo.txt", "hi");
 d = read_file("memo.txt");
-put d.ok;
-put d.text;</pre>
+print(d.ok);
+print(d.text);</pre>
 </figure>
 
 <figure class="out">

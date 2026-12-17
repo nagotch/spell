@@ -15,7 +15,7 @@ syntax region spellComment start="/\*" end="\*/" contains=spellTodo
 " Python の python.vim に寄せる: 文キーワードは Statement、in は Operator、
 " 組み込み型は pythonBuiltin と同じ Function、True/False は Boolean
 syntax keyword spellKeyword return if else elif while for break continue def class fn
-syntax keyword spellKeyword in_str in_line put yn
+syntax keyword spellKeyword in_str in_line yn
 syntax keyword spellOperatorWord in
 syntax keyword spellConstant true false
 

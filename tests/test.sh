@@ -32,6 +32,10 @@ tests=(
     "class B<T> { n: int; def __init__(self) { self.n = 7; } def get(self) -> int { return self.n; } } def main() { b: B<str> = B(); return b.get(); }|7"
     "class G { a: [int]; def __init__(self) { self.a = []; } def get(self) -> int { x = self.a.len; return x; } } def main() { g = G(); return g.get(); }|0"
     "def main() { print(42); }|0"
+    # step 225: put を関数名・変数名として使える
+    "def put(x: int) -> int { return x + 1; } def main() { put(0); put (1); return put(41); }|42"
+    "def main() { put: [int] = [0]; put [0] = 42; put not in [[0]]; return put[0]; }|42"
+    "def main() { put := 40; put += 2; return put; }|42"
     "def main() { putchar(65); }|0"
     # step 214: 利用者定義の putchar は文字列出力からも呼ばれる。
     "def putchar(c: int) { if (c == 66) { exit(42); } } def main() { print_str(\"ABC\"); return 1; }|42"
@@ -873,6 +877,12 @@ def main():
     $'def main():\n    f = (x: int) -> int =>:\n        x + 1\n    print(f(41))\n    return 0\n|末尾の式は戻り値になりません'
     "def g(x: int) -> int { if (x > 0) { return x; } } def main() { return g(-1); }|戻り値\`int\`を返さずに本体の末尾へ落ちる経路があります"
     "def g(x: int) { if (x > 0) { return x; } } def main() { return 0; }|戻り値\`int\`を返さずに本体の末尾へ落ちる経路があります"
+    # step 225: 旧出力文の書き換え案内
+    'put x, y|`print(...)`に書き換えてください'
+    'def main() { put "x"; }|`print(...)`に書き換えてください'
+    'def main() { put [1, 2], 3; }|`print(...)`に書き換えてください'
+    'def main() { put -1; }|`print(...)`に書き換えてください'
+    'def main() { put = 0; put not true; }|`print(...)`に書き換えてください'
     # step 194: 旧ラムダからの書き換え案内
     "f = x -> x + 1|\`->\`を\`=>\`に書き換えてください"
     "f = (x, y) -> x + y|\`->\`を\`=>\`に書き換えてください"
@@ -1145,7 +1155,7 @@ one_io_test "def main() { >> x; << x; return 0; }" "9\n" "9\n"
 one_io_test "def main() {
     >> x
     << x
-    put x, x
+    print(x, x)
     yn x == 9
     return 0
 }" "9\n" "9\n9 9\nYes\n"
@@ -1207,7 +1217,7 @@ one_io_test "class V { def __str__(self) -> str { print_str(\"S\"); return \"V\"
 one_io_test "n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { n = n + 10; return \"/\"; } def main() { print(cnt(), cnt(), sep=cs(), end=cs()); print(\"\"); print(n); return 0; }" "" "1/2/\n22\n"
 # step 151 修正: 利用者定義 print では、名前つき引数の形は従来どおり
 # 代入式の位置引数として渡る（後に位置引数が続く形も含む）
-one_io_test "def print(s: str) -> void { put s; } def print(a: int, b: int) -> void { put a, b; } def main() { x = 0; print(x = 5, 1); put x; return 0; }" "" "5 1\n5\n"
+one_io_test "def print(s: str) -> void { __println(s); } def print(a: int, b: int) -> void { print_int(a); putchar(32); print_int(b); putchar(10); } def main() { x = 0; print(x = 5, 1); print_int(x); putchar(10); return 0; }" "" "5 1\n5\n"
 # step 153: グリッド移動の方向定数 DIR4 / DIR8（prelude のグローバル
 # 定数）。第0成分が行方向・第1成分が列方向、(1, 0) から反時計回り（画面上の見た目）
 one_io_test "def main() { << DIR4.len DIR8.len; for d in DIR4 { << d[0] d[1]; } return 0; }" "" "4 8\n1 0\n0 1\n-1 0\n0 -1\n"
@@ -1257,7 +1267,7 @@ one_io_test "def main() { N; return 0; }" "" "No\n"
 one_io_test "def main() { c = 1; if c: Y; if c == 0: N; else: Y; return 0; }" "" "Yes\nYes\n"
 one_io_test "def main() { c = 0; if c { Y; } else { N; } return 0; }" "" "No\n"
 one_io_test "def main() { Y = 5; << Y; N = 3; << N + 1; << Y * N; return 0; }" "" "5\n4\n15\n"
-one_io_test "def main() { put 1, 2; return 0; }" "" "1 2\n"
+one_io_test "def main() { print(1, 2); return 0; }" "" "1 2\n"
 # step 152: 所属判定 `in` / `not in`。`x in a` は `a.__contains__(x)`
 # への展開で、配列（== の線形走査）・文字列（部分文字列）・Dict
 # （キーの有無）に効く。利用者クラスの `__contains__` にも効く
@@ -1276,7 +1286,7 @@ one_io_test "def main() { print(1 in [1, 2] in [[1, 2], [3]]); print(1 + 1 == 2 
 one_io_test "def main() { print(INF in [INF, 1]); ia: [inf] = [1, INF]; print(1 in ia); print(5 in ia); print([1, 2] in [[1, 2], [3]]); print(true in [true, false]); return 0; }" "" "true\ntrue\nfalse\ntrue\ntrue\n"
 one_io_test "def main() { print(INF); print(-INF); print(5); return 0; }" "" "inf\n-inf\n5\n"
 one_io_test "def main() { x: inf = 42; print(f\"v={x} w={INF}\"); return 0; }" "" "v=42 w=inf\n"
-one_io_test "def main() { put INF, 3; return 0; }" "" "inf 3\n"
+one_io_test "def main() { print(INF, 3); return 0; }" "" "inf 3\n"
 one_io_test "def main() { print([INF, 1]); return 0; }" "" "inf 1\n"
 one_io_test "def main() { s = \"n=\" + INF.__str__(); print(s); return 0; }" "" "n=inf\n"
 one_io_test "def main() { x: inf = -INF + (9223372036854775807 + 1); print(x); return 0; }" "" "-inf\n"
@@ -1329,22 +1339,22 @@ one_io_test "def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } 
 # step 203: 符号と端点、引数の一度だけの評価、同じ stdout 内での順序。
 one_io_test "def value() -> int { print_str(\"v=\"); return -100; } def main() { putchar(62); print(value()); print(0); print(9223372036854775807); print(0 - 9223372036854775807 - 1); print(\"done\"); return 0; }" "" ">v=-100\n0\n9223372036854775807\n-9223372036854775808\ndone\n"
 one_io_test "def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { print(20); return 1; }" "" "2\n"
-one_io_test "def print(s: str) { put s; } def print(n: int) { putchar(n + 1); } def main() { print(64); return 0; }" "" "A"
+one_io_test "def print(s: str) { __println(s); } def print(n: int) { putchar(n + 1); } def main() { print(64); return 0; }" "" "A"
 one_io_test "def print_str(n: int) { putchar(n); } def main() { print(42); return 0; }" "" "42\n"
 # step 214: 空文字列と埋め込み NUL を含む出力をバイト単位で確認する。
 step214_source='def main() { a: [char] = [65, 0, 255, 10, 66]; putchar(62); print_str(""); print_str(str(a)); print(42); print("end", end="!"); }'
 one_io_test "$step214_source" "" ">A\0000\0377\nB42\nend!"
 one_io_test 'def print_str(n: int) { putchar(n); } def main() { print_str(65); print_str("B"); }' "" "AB"
 
-# step 117: [int] の print / put は専用経路（要素ごとの __str__ を
+# step 117: [int] の print は専用経路（要素ごとの __str__ を
 # 経ない）へ振り替える。出力が従来とバイト単位で同一であること
 one_io_test "def main() { a: [int] = []; print(a); print([42]); print([1, 2, 3]); return 0; }" "" "\n42\n1 2 3\n"
 one_io_test "def main() { print([9223372036854775807, 0 - 9223372036854775807 - 1, 0, 0 - 1]); return 0; }" "" "9223372036854775807 -9223372036854775808 0 -1\n"
 one_io_test "def main() { a = [10, -20, 30]; print(a); a.append(40); print(a); return 0; }" "" "10 -20 30\n10 -20 30 40\n"
-one_io_test "def main() { put [1, 2], 3; put 3, [1, 2]; return 0; }" "" "1 2 3\n3 1 2\n"
-# put の引数は二重評価しない（inf 引数・[int] 引数の変換が次の引数を
+one_io_test "def main() { print([1, 2], 3); print(3, [1, 2]); return 0; }" "" "1 2 3\n3 1 2\n"
+# print の引数は二重評価しない（inf 引数・[int] 引数の変換が次の引数を
 # 巻き込まないこと。g の副作用は1回だけ現れる）
-one_io_test "def g() -> int { print_int(9); return 7; } def main() { x: inf = INF; put x, g(); put [1], g(); return 0; }" "" "inf 97\n1 97\n"
+one_io_test "def g() -> int { print_int(9); return 7; } def main() { x: inf = INF; print(x, g()); print([1], g()); return 0; }" "" "inf 97\n1 97\n"
 # step 117: [int] の print が専用経路へ振り替わっていること（生成
 # asm が __print_int_array を呼ぶ）。他の型の print では呼ばれない
 one_intprint_test() {
@@ -1355,7 +1365,7 @@ one_intprint_test() {
     "$SPELL" -S -o ipchk ipchk.sp
     # 呼び出しはスタック調整の分岐で2行に分かれるため、件数では
     # なく有無（yes = 呼ばれる / no = 呼ばれない）で見る
-    got=$(grep -c 'call spell_f___print_int_array' ipchk.s)
+    got=$(grep -Ec 'call spell_f___print_int_array([[:space:]]|$)' ipchk.s)
     ok=0
     if [ "$2" = "yes" ] && [ "$got" -ge 1 ]; then ok=1; fi
     if [ "$2" = "no" ] && [ "$got" = "0" ]; then ok=1; fi
@@ -1368,7 +1378,7 @@ one_intprint_test() {
 }
 
 one_intprint_test "def main() { a = [1, 2, 3]; print(a); return 0; }" yes
-one_intprint_test "def main() { a = [1, 2, 3]; put a; print(\"x\"); return 0; }" no
+one_intprint_test "def main() { a = [1, 2, 3]; print(a, \"x\"); return 0; }" no
 one_io_test "def main() { s = in_str; for x in s { if (x != \"A\") { x = \".\"; } } print(s); return 0; }" "ABCA\n" "A..A\n"
 # step 60: 短絡評価と連鎖比較の副作用回数（中間項はちょうど1回だけ評価される）
 one_io_test "cnt = 0;
@@ -3306,11 +3316,11 @@ one_nasm_test "$step219_source"
 # step 172: sort_by / sorted_by（安定性・要素ごと1回評価・各キー型・プレースホルダ/=>/名前付き/オーバーロード）
 one_io_test $'def neg(x: int) -> int:\n    return -x\ndef neg_u(x: int):\n    return -x\na = [3, -1, 4, -1, 5, -2]\nb = a.sorted_by(abs)\n<< a\n<< b\na.sort_by(abs)\n<< a\nps: [(int, int)] = []\nfor i in 0..40:\n    ps.append((i % 5, i))\nps.sort_by(_[0])\nok = true\nfor i in 1..40:\n    if ps[i - 1][0] > ps[i][0]:\n        ok = false\n    if ps[i - 1][0] == ps[i][0] && ps[i - 1][1] >= ps[i][1]:\n        ok = false\n<< ok\ng_cnt = 0\ndef cnt_key(x: int) -> int:\n    g_cnt += 1\n    return -x\ne0: [int] = []\ne0.sort_by(cnt_key)\nc0 = g_cnt\ne1 = [42]\ne1.sort_by(cnt_key)\nc1 = g_cnt\ne25 = [i for i in 0..25]\ne25.sort_by(cnt_key)\nc25 = g_cnt\n<< c0 c1 c25 e25[0] e25[24]\nws = ["banana", "fig", "apple", "kiwi", "date"]\n<< ws.sorted_by(s => (s.len, s))\npts = [Pos2(2, 1), Pos2(1, 5), Pos2(1, 3)]\n<< pts.sorted_by(p => p)\nfs = [frac(1, 2), frac(1, 3), frac(3, 4)]\n<< fs.sorted_by(x => x)\ninfs: [inf] = [INF, 3, -INF, 1]\n<< infs.sorted_by(abs)\n<< [3, 1, 2].sorted_by(neg)\n<< [3, 1, 2].sorted_by(neg_u)\n' "" "3 -1 4 -1 5 -2\n-1 -1 -2 3 4 5\n-1 -1 -2 3 4 5\ntrue\n0 1 26 24 0\nfig date kiwi apple banana\n1 3 1 5 2 1\n1/3 1/2 3/4\n1 3 inf -inf\n3 2 1\n3 2 1\n"
 # step 172: sort_with / sorted_with（安定性・C++式比較・Dict書き戻し・区間和キャッシュ無効化）
-one_io_test $'def gt_cmp(a: int, b: int) -> bool:\n    return a > b\nqs: [(int, int)] = []\nfor i in 0..40:\n    qs.append((i % 5, i))\nqs2 = qs.sorted_with((x, y) => x[0] > y[0])\nok = true\nfor i in 1..40:\n    if qs2[i - 1][0] < qs2[i][0]:\n        ok = false\n    if qs2[i - 1][0] == qs2[i][0] && qs2[i - 1][1] >= qs2[i][1]:\n        ok = false\n<< ok qs[0][0]\nnums = [3, 1, 4, 1, 5]\n<< nums.sorted_with(_1 > _2)\nnums.sort_with(gt_cmp)\n<< nums\ne0: [int] = []\ne0.sort_with(_1 < _2)\nput e0.len, [7].sorted_with(_1 > _2)[0]\nd = {"k": [3, 1, 2]}\nd["k"].sort_by(-_)\n<< d["k"]\nd["k"].sort_with(_1 < _2)\n<< d["k"]\na = [3, 1, 2]\ns1 = a.sum(0..2)\na.sort_by(-_)\ns2 = a.sum(0..2)\na.sort_with(_1 < _2)\ns3 = a.sum(0..2)\n<< s1 s2 s3\n' "" "true 0\n5 4 3 1 1\n5 4 3 1 1\n0 7\n3 2 1\n1 2 3\n4 5 3\n"
+one_io_test $'def gt_cmp(a: int, b: int) -> bool:\n    return a > b\nqs: [(int, int)] = []\nfor i in 0..40:\n    qs.append((i % 5, i))\nqs2 = qs.sorted_with((x, y) => x[0] > y[0])\nok = true\nfor i in 1..40:\n    if qs2[i - 1][0] < qs2[i][0]:\n        ok = false\n    if qs2[i - 1][0] == qs2[i][0] && qs2[i - 1][1] >= qs2[i][1]:\n        ok = false\n<< ok qs[0][0]\nnums = [3, 1, 4, 1, 5]\n<< nums.sorted_with(_1 > _2)\nnums.sort_with(gt_cmp)\n<< nums\ne0: [int] = []\ne0.sort_with(_1 < _2)\nprint(e0.len, [7].sorted_with(_1 > _2)[0])\nd = {"k": [3, 1, 2]}\nd["k"].sort_by(-_)\n<< d["k"]\nd["k"].sort_with(_1 < _2)\n<< d["k"]\na = [3, 1, 2]\ns1 = a.sum(0..2)\na.sort_by(-_)\ns2 = a.sum(0..2)\na.sort_with(_1 < _2)\ns3 = a.sum(0..2)\n<< s1 s2 s3\n' "" "true 0\n5 4 3 1 1\n5 4 3 1 1\n0 7\n3 2 1\n1 2 3\n4 5 3\n"
 # step 172: first_true / last_true（半開・閉区間・番兵・空範囲・負数・巨大範囲・INT64境界・Range変数・名前付き関数）
 one_io_test $'def ge5(x: int) -> bool:\n    return x >= 5\ndef le5(x: int) -> bool:\n    return x <= 5\n<< first_true(0..10, _ * _ >= 50) first_true(0..=10, _ * _ >= 100)\n<< first_true(0..10, _ * _ >= 100) first_true(0..=10, _ * _ >= 101)\n<< first_true(5..5, _ >= 0) first_true(6..5, _ >= 0) first_true(6..=5, _ >= 0)\n<< first_true(-10..0, _ >= -3) first_true(-10..0, _ >= 0) first_true(-10..=0, _ >= 0)\n<< last_true(0..10, _ * _ <= 50) last_true(0..=10, _ * _ <= 100)\n<< last_true(0..10, _ < 0) last_true(5..10, _ < 5) last_true(5..=10, _ < 5)\n<< last_true(5..5, _ >= 0) last_true(6..5, _ >= 0)\n<< last_true(-10..0, _ <= -7) last_true(-10..0, _ < -10)\n<< first_true(0..10**18, x => x >= 123456789012345)\n<< last_true(-10**18..=10**18, x => x <= -987654321098765)\nM = 9223372036854775807\n<< first_true(0..=M, x => x >= M) last_true(-M..=0, x => x <= -M)\nr = 0..10\n<< first_true(r, ge5) last_true(r, le5)\n' "" "8 10\n10 11\n5 5 6\n-3 0 0\n7 10\n-1 4 4\n4 5\n-7 -11\n123456789012345\n-987654321098765\n9223372036854775807 -9223372036854775807\n5 5\n"
 # step 172: min_by / max_by（同点時は先頭優先・単一要素・各キー型・名前付き関数）と空配列の実行時エラー
-one_io_test $'def len_key(s: str) -> int:\n    return s.len\nts = [(2, 10), (1, 20), (1, 30), (2, 40)]\nmn = ts.min_by(_[0])\nmx = ts.max_by(_[0])\n<< mn[0] mn[1] mx[0] mx[1]\nput ["aa", "b", "ccc", "d"].min_by(len_key), ["aa", "b", "ccc", "ddd"].max_by(s => s.len)\nput [42].min_by(-_), [42].max_by(-_)\n' "" "1 20 2 10\nb ccc\n42 42\n"
+one_io_test $'def len_key(s: str) -> int:\n    return s.len\nts = [(2, 10), (1, 20), (1, 30), (2, 40)]\nmn = ts.min_by(_[0])\nmx = ts.max_by(_[0])\n<< mn[0] mn[1] mx[0] mx[1]\nprint(["aa", "b", "ccc", "d"].min_by(len_key), ["aa", "b", "ccc", "ddd"].max_by(s => s.len))\nprint([42].min_by(-_), [42].max_by(-_))\n' "" "1 20 2 10\nb ccc\n42 42\n"
 one_runtime_error_test $'a: [int] = []\n<< a.min_by(_ * 2)\n' "範囲外"
 one_runtime_error_test $'a: [int] = []\n<< a.max_by(_ * 2)\n' "範囲外"
 # step 172: any / all / count_if / find_if（短絡評価・-1番兵・空配列・プレースホルダ/=>/名前付き）

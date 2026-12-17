@@ -263,24 +263,6 @@ Node* parse_input_count_brackets() {
     return head.next;
 }
 
-// put 文の引数列（括弧なし、カンマ区切り）を読む
-Node* parse_put_args() {
-    Node head;
-    head.next = NULL;
-    Node* cur = &head;
-    bool saved = suppress_multi;
-    int saved_suite = suite_lambda_ctx;
-    suppress_multi = true;
-    suite_lambda_ctx = SUITE_CTX_NONE;
-    do {
-        cur->next = expr();
-        cur = cur->next;
-    } while (consume(","));
-    suite_lambda_ctx = saved_suite;
-    suppress_multi = saved;
-    return head.next;
-}
-
 // 真理値リテラル（step 70）: 式の位置で `true` / `T` を真、`false` / `F`
 // を偽として扱う。該当すれば 1 / 0、しなければ -1 を返す。型の位置
 // （型パラメータ `T` など）やメンバ名は primary を通らないので、

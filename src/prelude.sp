@@ -1675,7 +1675,7 @@ def abs(x: inf) -> inf {
 }
 
 # inf 型の値の文字列化（step 112）。コンパイラが表示の変換地点
-# （print / f-string / put / `__str__`）から呼ぶ。有限値は内部表現
+# （print / f-string / `__str__`）から呼ぶ。有限値は内部表現
 # の数値として int に直してから、int の __str__ に任せる
 def __inf_str(x: inf) -> str {
     if (x == INF) { return "inf"; }
@@ -3108,9 +3108,8 @@ def __print_int_array(ro a: [int]) {
     __println(str(__int_array_chars(a)));
 }
 
-# [int] の put 専用経路（step 117）。改行と区切りは put 側が付ける
-# ため、こちらは文字だけを出す
-def __put_int_array(ro a: [int]) {
+# 複数値の print 用。区切りと改行は呼び出し側が出す
+def __print_int_array_no_newline(ro a: [int]) {
     print_str(str(__int_array_chars(a)));
 }
 

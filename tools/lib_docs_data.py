@@ -1110,11 +1110,10 @@ PAGES = [
     "group": "組み込み",
     "summary": "値を文字列化して改行つきで標準出力へ出す",
     "keywords": ["出力", "表示", "print", "標準出力"],
-    "signature": "print(x)",
+    "signature": "print(x, ..., sep=s, end=e)",
     "intro": [
-        "prelude の関数ではなく、コンパイラが直接書き換える組み込みです。引数は1つだけです。"
-        "値を文字列化して、改行つきで標準出力へ出します。複数値を空白区切りで出したいときは文形の "
-        "<code>put</code> を使います。",
+        "値を文字列化して標準出力へ出す組み込みです。複数の値を渡すと、<code>sep</code>（既定は空白1文字）でつなぎます。"
+        "最後に <code>end</code>（既定は改行）を出します。",
         "文字列化の規則: 文字列はそのまま、数値は10進、<code>bool</code> は <code>true</code> / <code>false</code>、"
         "配列は要素を空白区切り（入れ子も平らに）、クラスは <code>__str__</code> の結果です。"
         "<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラーになります。",
@@ -1128,7 +1127,6 @@ PAGES = [
     ],
     "sugar": [
         ("<< 式（糖衣集 §01）", "../sugar.html#sugar-print"),
-        ("put 値, 値, ...（糖衣集 §01）", "../sugar.html#sugar-put"),
     ],
     "related": ["eprint", "print_int", "print_str", "print_yn"],
 },

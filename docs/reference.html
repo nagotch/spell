@@ -98,9 +98,9 @@
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>put 1e6
-put 1_000_000
-put 12_3e1_0</pre>
+<pre>print(1e6)
+print(1_000_000)
+print(12_3e1_0)</pre>
 </figure>
 
 <figure class="out">
@@ -132,9 +132,9 @@ put 12_3e1_0</pre>
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>s = "a\tb\nc"
-put s
-put "q\"q"
-put "a\rb"[1] == "\r"</pre>
+print(s)
+print("q\"q")
+print("a\rb"[1] == "\r")</pre>
 </figure>
 
 <figure class="out">
@@ -158,8 +158,8 @@ true</pre>
   <figcaption>例 — f-string</figcaption>
 <pre>x = 42
 s = f"value={x}, next={x + 1}"
-put s
-put f"{{x}} は {x}"</pre>
+print(s)
+print(f"{{x}} は {x}")</pre>
 </figure>
 
 <figure class="out">
@@ -191,9 +191,9 @@ put f"{{x}} は {x}"</pre>
   <figcaption>例 — タプル</figcaption>
 <pre>e = (3, 1)
 f = (1, "x")
-put e
-put f[1]
-put e &lt; (3, 2)</pre>
+print(e)
+print(f[1])
+print(e &lt; (3, 2))</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
@@ -211,9 +211,9 @@ true</pre>
 <figure class="code">
   <figcaption>例 — Dict リテラル</figcaption>
 <pre>m = {"a": 1, "b": 2}
-put m["a"] + m["b"]
+print(m["a"] + m["b"])
 e: Dict&lt;str, int&gt; = {}
-put e.len</pre>
+print(e.len)</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
@@ -310,9 +310,9 @@ i, row @ grid.enum:
 
 <figure class="code">
   <figcaption>例 — 除算・剰余と比較の連鎖</figcaption>
-<pre>put 7 / 2, -7 / 2, 7 / -2, -7 % 2, 7 % -2
+<pre>print(7 / 2, -7 / 2, 7 / -2, -7 % 2, 7 % -2)
 x = 5
-put 0 &lt; x &lt; 10, 0 &lt; x &lt; 5, 10 &gt; x &gt; 0</pre>
+print(0 &lt; x &lt; 10, 0 &lt; x &lt; 5, 10 &gt; x &gt; 0)</pre>
 </figure>
 
 <figure class="out">
@@ -323,10 +323,10 @@ true false true</pre>
 
 <figure class="code">
   <figcaption>例 — ビット演算</figcaption>
-<pre>put 12 &amp; 10, 12 | 10, 12 ^ 10, 1 &lt;&lt; 10, -8 &gt;&gt; 2, ~5
+<pre>print(12 &amp; 10, 12 | 10, 12 ^ 10, 1 &lt;&lt; 10, -8 &gt;&gt; 2, ~5)
 x = 1
 x &lt;&lt;= 20
-put x, x &gt;&gt; 64, -5 &gt;&gt; 64</pre>
+print(x, x &gt;&gt; 64, -5 &gt;&gt; 64)</pre>
 </figure>
 
 <figure class="out">
@@ -349,12 +349,12 @@ put x, x &gt;&gt; 64, -5 &gt;&gt; 64</pre>
 <figure class="code">
   <figcaption>例 — 配列・文字列・Dict への所属判定</figcaption>
 <pre>a = [1, 2, 3]
-put 3 in a, 9 in a, 9 not in a
+print(3 in a, 9 in a, 9 not in a)
 s = "abcd"
-put "bc" in s, "bd" in s, "" in s
+print("bc" in s, "bd" in s, "" in s)
 d = Dict&lt;str, int&gt;(zero_int)
 d["x"] = 1
-put "x" in d, "y" in d</pre>
+print("x" in d, "y" in d)</pre>
 </figure>
 
 <figure class="out">
@@ -375,7 +375,7 @@ true false</pre>
 
 <figure class="code">
   <figcaption>例 — 冪乗の結合と優先順位</figcaption>
-<pre>put 2 ** 10, 2 ** 3 ** 2, -2 ** 2, 2 * 3 ** 2</pre>
+<pre>print(2 ** 10, 2 ** 3 ** 2, -2 ** 2, 2 * 3 ** 2)</pre>
 </figure>
 
 <figure class="out">
@@ -402,7 +402,7 @@ true false</pre>
   <figcaption>例 — int 同士の矢印は比較</figcaption>
 <pre>a = 3
 b = 5
-put a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b</pre>
+print(a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b)</pre>
 </figure>
 
 <figure class="out">
@@ -472,18 +472,18 @@ put a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b</pre>
   <figcaption>例</figcaption>
 <pre>p, q = 1, 2
 p, q = q, p
-put p, q
+print(p, q)
 a = b = 3
-put a, b
+print(a, b)
 x: int = 5
 s: str = "hi"
 arr: [int] = [1, 2]
-put x, s, arr
+print(x, s, arr)
 edge = [(1, 2, 3), (4, 5, 6)]
 c, u, v = edge[1]
-put c, u, v
+print(c, u, v)
 a2, (b2, c2) = 1, (2, 3)
-put a2, b2, c2</pre>
+print(a2, b2, c2)</pre>
 </figure>
 
 <figure class="out">
@@ -533,12 +533,12 @@ local
     if (n == 0):
         return 1
     return n * fact(n - 1)
-put fact(5)
+print(fact(5))
 i = 0
 while (i &lt; 3):
     i = i + 1
-put i
-if (1 &lt; 2): put 5</pre>
+print(i)
+if (1 &lt; 2): print(5)</pre>
 </figure>
 
 <figure class="out">
@@ -561,15 +561,15 @@ if (1 &lt; 2): put 5</pre>
 <pre># 行コメント
 /* 複数行
    コメント */
-a = 1; b = 2; put a + b
+a = 1; b = 2; print(a + b)
 x = 1 +
     2
-put x
+print(x)
 z = [
     1,
     2
 ]
-put z</pre>
+print(z)</pre>
 </figure>
 
 <figure class="out">
@@ -619,16 +619,16 @@ put z</pre>
 <figure class="code">
   <figcaption>例 — for...else</figcaption>
 <pre>for i in 0 {
-    put 999
+    print(999)
 } else {
-    put 7
+    print(7)
 }
 for i in 3 {
     if (i == 1) { break }
 } else {
-    put 8
+    print(8)
 }
-put 10</pre>
+print(10)</pre>
 </figure>
 
 <figure class="out">
@@ -642,7 +642,7 @@ put 10</pre>
   <code>def 名前(引数, ...) -&gt; 戻り値の型 ブロック</code> で定義します。引数は最大6つです。
   引数と戻り値の型注釈は省略でき、戻り値の型は <code>return</code> 文から推論されます。
   ただし、推論が済む前の位置（トップレベルの文など）から呼ぶと、戻り値は型不明の値として扱われ、
-  <code>put</code> のような型の要る操作には直接渡せません。使い回す関数には戻り値の注釈を付けるのが確実です。
+  <code>print</code> のような型の要る操作には直接渡せません。使い回す関数には戻り値の注釈を付けるのが確実です。
   再帰も使えます。非 <code>void</code> の戻り値を宣言した関数（値あり <code>return</code> から非 <code>void</code> と推論される関数も含みます）は、
   全ての経路で値を返す必要があります。値を返さずに本体の末尾へ落ちる経路があるとコンパイルエラーになります。
 </p>
@@ -699,15 +699,15 @@ true false 6 8</pre>
     if (n &lt; 2) { return n }
     return fib(n - 1) + fib(n - 2)
 }
-put fib(10)
+print(fib(10))
 g = 10
 def getg() -&gt; int { return g }
 def setg(v: int) { g = v }
-put getg()
+print(getg())
 setg(33)
-put getg()
+print(getg())
 def main() -&gt; int {
-    put 100
+    print(100)
     return 7
 }</pre>
 </figure>
@@ -745,9 +745,9 @@ def main() -&gt; int {
 def bump(rw a: [int]) { a[0] = a[0] + 1 }
 def main() {
     x = [10, 20, 30]
-    put add_first(x)
+    print(add_first(x))
     bump(x)
-    put x[0]
+    print(x[0])
 }</pre>
 </figure>
 
@@ -821,12 +821,12 @@ print(tree_size([[1, 2], [0, 3], [0], [1]], 0))</pre>
     if n &lt; 2:
         return n
     return fib(n - 1) + fib(n - 2)
-put fib(50)
+print(fib(50))
 memo def paths(a, b):
     if a == 0 || b == 0:
         return 1
     return paths(a - 1, b) + paths(a, b - 1)
-put paths(10, 10)</pre>
+print(paths(10, 10))</pre>
 </figure>
 
 <figure class="out">
@@ -918,31 +918,31 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   <figcaption>例</figcaption>
 <pre>def apply(f: fn(int) -&gt; int, v: int) -&gt; int:
     return f(v)
-put apply(x =&gt; x * 2, 21)
+print(apply(x =&gt; x * 2, 21))
 dbl = _ * 2
 add = (x, y) =&gt; x + y
-put dbl(21), add(10, 32)
+print(dbl(21), add(10, 32))
 total = ($a: [int]) =&gt; a.sum()
-put total([1, 2, 3, 4])
+print(total([1, 2, 3, 4]))
 clamp = (x: int) -&gt; int =&gt;:
     if x &lt; 0:
         return 0
     return x
-put clamp(-5), clamp(7)
+print(clamp(-5), clamp(7))
 def make() -&gt; fn(int) -&gt; int:
     base = 100
     h = (v: int) -&gt; int =&gt; v + base
     base = 200
     return h
 f = make()
-put f(1)
+print(f(1))
 def counter() -&gt; fn() -&gt; int:
     n = 0
     return () -&gt; int =&gt;:
         n = n + 1
         return n
 c = counter()
-put c(), c(), c()</pre>
+print(c(), c(), c())</pre>
 </figure>
 
 <figure class="out">
@@ -991,13 +991,13 @@ put c(), c(), c()</pre>
 }
 a = Pt(1, 2)
 b = Pt(3, 4)
-put a + b
-put a == Pt(1, 2), a == b
+print(a + b)
+print(a == Pt(1, 2), a == b)
 class Empty {
     n: int
 }
 e = Empty()
-put e.n</pre>
+print(e.n)</pre>
 </figure>
 
 <figure class="out">
@@ -1033,11 +1033,11 @@ true false
     }
 }
 p: Pair&lt;int, str&gt; = Pair(42, "x")
-put p.fst, p.snd
+print(p.fst, p.snd)
 q = Pair("a", 7)
-put q.fst, q.snd
+print(q.fst, q.snd)
 r = Pair&lt;int, str&gt;(7, "y")
-put r.fst, r.snd</pre>
+print(r.fst, r.snd)</pre>
 </figure>
 
 <figure class="out">
@@ -1086,7 +1086,7 @@ a 7
 <pre>dp = [INF] * 4
 dp[0] = 0
 dp[1] = dp[0] + 7
-put dp[1], dp[2], dp[1] + INF</pre>
+print(dp[1], dp[2], dp[1] + INF)</pre>
 </figure>
 
 <figure class="out">
@@ -1135,13 +1135,13 @@ put dp[1], dp[2], dp[1] + INF</pre>
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>s = "hello"
-put s.len, s[0], s[4]
-put s + " " + "world"
-put s == "hello", s != "bye"
+print(s.len, s[0], s[4])
+print(s + " " + "world")
+print(s == "hello", s != "bye")
 t = "ABCA"
 for c in t { if (c != "A") { c = "." } }
-put t
-put "abc".rev</pre>
+print(t)
+print("abc".rev)</pre>
 </figure>
 
 <figure class="out">
@@ -1169,11 +1169,11 @@ print('a' + 1, 1 + 'a', 'c' - 1, s[0] - 'a')</pre>
 <figure class="code">
   <figcaption>例 — 文字列メソッド</figcaption>
 <pre>s = "hello world"
-put s.starts_with("hello"), s.ends_with("world")
-put s.find("o"), s.find("zz")
-put "a,b,,c".split(",")
-put "-".join(["a", "b", "c"])
-put "  -42abc".to_int()</pre>
+print(s.starts_with("hello"), s.ends_with("world"))
+print(s.find("o"), s.find("zz"))
+print("a,b,,c".split(","))
+print("-".join(["a", "b", "c"]))
+print("  -42abc".to_int())</pre>
 </figure>
 
 <figure class="out">
@@ -1187,11 +1187,11 @@ a-b-c
 
 <figure class="code">
   <figcaption>例 — 文字列メソッド（置換・整形・変換）</figcaption>
-<pre>put "hello world".replace("o", "0")
-put "  hi  ".strip()
-put "aXbXc".count("X")
-put "aBc".upper(), "AbC".lower()
-put chr(65), chr(97) + chr(98)</pre>
+<pre>print("hello world".replace("o", "0"))
+print("  hi  ".strip())
+print("aXbXc".count("X"))
+print("aBc".upper(), "AbC".lower())
+print(chr(65), chr(97) + chr(98))</pre>
 </figure>
 
 <figure class="out">
@@ -1252,11 +1252,11 @@ A ab</pre>
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>a = [10, 20, 30]
-put a[-1]
-put a[-3]
-put a[1]
+print(a[-1])
+print(a[-3])
+print(a[1])
 a[-1] = 99
-put a[2]</pre>
+print(a[2])</pre>
 </figure>
 
 <figure class="out">
@@ -1279,10 +1279,10 @@ put a[2]</pre>
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>a = [10, 20, 30]
-put a?[1]
-put a?[3]
-put a?[1] == 20
-put a?[5] != 20</pre>
+print(a?[1])
+print(a?[3])
+print(a?[1] == 20)
+print(a?[5] != 20)</pre>
 </figure>
 
 <figure class="out">
@@ -1303,12 +1303,12 @@ false</pre>
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>a = [10, 20, 30, 40]
-put a[1:3]
-put a[-2:]
+print(a[1:3])
+print(a[-2:])
 s = "hello"
-put s[1:3]
-put s[:2]
-put s[3:2].len</pre>
+print(s[1:3])
+print(s[:2])
+print(s[3:2].len)</pre>
 </figure>
 
 <figure class="out">
@@ -1324,13 +1324,13 @@ he
   <figcaption>例</figcaption>
 <pre>a = [1, 2, 3]
 r = a.append(4)
-put a, r
+print(a, r)
 b = a
 a.append(5)
-put a.len, b.len
+print(a.len, b.len)
 e: [int] = []
 for i in 20 { e.append(i) }
-put e.len</pre>
+print(e.len)</pre>
 </figure>
 
 <figure class="out">
@@ -1343,16 +1343,16 @@ put e.len</pre>
 <figure class="code">
   <figcaption>例 — sort / sum / min / max / count</figcaption>
 <pre>a = [5, 2, 9, 1, 7]
-put a.sum(), a.min(), a.max(), a.count(2)
+print(a.sum(), a.min(), a.max(), a.count(2))
 a.sort()
-put a
+print(a)
 b = [3, 1, 2]
-put b.sorted()
-put b
+print(b.sorted())
+print(b)
 w = ["banana", "apple", "cherry"]
 w.sort()
-put w
-put w.sum()</pre>
+print(w)
+print(w.sum())</pre>
 </figure>
 
 <figure class="out">
@@ -1378,12 +1378,12 @@ applebananacherry</pre>
 <figure class="code">
   <figcaption>例 — 区間和</figcaption>
 <pre>a = [1, 2, 3, 4]
-put a.sum(1..3)
+print(a.sum(1..3))
 a[0] = 10
-put a.sum(0..4)
-put a.sum(-2..99)
-put a.sum(2..2)
-put a.sum(1..=2)</pre>
+print(a.sum(0..4))
+print(a.sum(-2..99))
+print(a.sum(2..2))
+print(a.sum(1..=2))</pre>
 </figure>
 
 <figure class="out">
@@ -1409,14 +1409,14 @@ put a.sum(1..=2)</pre>
 <figure class="code">
   <figcaption>例 — sort_by / sorted_by / sort_with / sorted_with / min_by / max_by</figcaption>
 <pre>w = ["banana", "fig", "apple", "kiwi", "date"]
-put w.sorted_by(s =&gt; (s.len, s))
+print(w.sorted_by(s =&gt; (s.len, s)))
 w.sort_by(_.len)
-put w
+print(w)
 a = [3, 1, 4, 1, 5]
-put a.sorted_with(_1 &gt; _2)
+print(a.sorted_with(_1 &gt; _2))
 a.sort_with(_1 &gt; _2)
-put a
-put w.min_by(_.len), w.max_by(_.len)</pre>
+print(a)
+print(w.min_by(_.len), w.max_by(_.len))</pre>
 </figure>
 
 <figure class="out">
@@ -1431,10 +1431,10 @@ fig banana</pre>
 <figure class="code">
   <figcaption>例 — any / all / count_if / find_if / map / filter</figcaption>
 <pre>a = [1, 2, 3, 4, 5]
-put a.any(_ &gt; 4), a.all(_ &gt; 0)
-put a.count_if(_ % 2 == 0), a.find_if(_ &gt; 3), a.find_if(_ &gt; 10)
-put a.filter(_ % 2 == 1).map(_ * 10)
-put ["a", "bb", "ccc"].map(_.len)</pre>
+print(a.any(_ &gt; 4), a.all(_ &gt; 0))
+print(a.count_if(_ % 2 == 0), a.find_if(_ &gt; 3), a.find_if(_ &gt; 10))
+print(a.filter(_ % 2 == 1).map(_ * 10))
+print(["a", "bb", "ccc"].map(_.len))</pre>
 </figure>
 
 <figure class="out">
@@ -1457,10 +1457,10 @@ put ["a", "bb", "ccc"].map(_.len)</pre>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>for i in 5..0 { put i }
-put 99
+<pre>for i in 5..0 { print(i) }
+print(99)
 r = 1..4
-for i in r.rev { put i }</pre>
+for i in r.rev { print(i) }</pre>
 </figure>
 
 <figure class="out">
@@ -1495,10 +1495,10 @@ for i in r.rev { put i }</pre>
 <figure class="code">
   <figcaption>例 — first_true / last_true</figcaption>
 <pre>a = [1, 3, 3, 5, 8]
-put first_true(0..a.len, i =&gt; a[i] &gt;= 3)
-put first_true(0..a.len, i =&gt; a[i] &gt;= 99)
-put last_true(0..=10, _ * _ &lt;= 50)
-put last_true(1..=10, _ * _ &lt;= 0)</pre>
+print(first_true(0..a.len, i =&gt; a[i] &gt;= 3))
+print(first_true(0..a.len, i =&gt; a[i] &gt;= 99))
+print(last_true(0..=10, _ * _ &lt;= 50))
+print(last_true(1..=10, _ * _ &lt;= 0))</pre>
 </figure>
 
 <figure class="out">
@@ -1552,7 +1552,7 @@ class CountIter {
         return self.left
     }
 }
-for v in Count(3) { put v }</pre>
+for v in Count(3) { print(v) }</pre>
 </figure>
 
 <figure class="out">
@@ -1593,11 +1593,11 @@ for v in Count(3) { put v }</pre>
 <pre>cnt: Dict&lt;int, int&gt; = Dict(zero_int)
 a = [1, 2, 2, 3, 3, 3]
 for v in a { cnt[v] = cnt[v] + 1 }
-put cnt[1], cnt[2], cnt[3], cnt[9], cnt.len
+print(cnt[1], cnt[2], cnt[3], cnt[9], cnt.len)
 d: Dict&lt;str, int&gt; = Dict(zero_int)
 d["a"] = 5
-put d.has("a"), d.has("zzz")
-put d.keys()</pre>
+print(d.has("a"), d.has("zzz"))
+print(d.keys())</pre>
 </figure>
 
 <figure class="out">
@@ -1650,12 +1650,12 @@ print(q.pop_front())</pre>
 q &lt;- 1
 q &lt;- 2
 q.push_front(0)
-put q.len, q.front(), q.back()
+print(q.len, q.front(), q.back())
 x &lt;- q
-put x
+print(x)
 30 -&gt; q
 q -&gt; y
-put y, q.to_array()</pre>
+print(y, q.to_array())</pre>
 </figure>
 
 <figure class="out">
@@ -1686,11 +1686,11 @@ put y, q.to_array()</pre>
   <figcaption>例 — 座標の演算と辞書のキー</figcaption>
 <pre>p = {1, 2}
 q = p + {0, 1}
-put q
-put q * 2
+print(q)
+print(q * 2)
 d: Dict&lt;Pos2, int&gt; = Dict(zero_int)
 d[p] = 7
-put d[{1, 2}], d[{3, 3}]</pre>
+print(d[{1, 2}], d[{3, 3}])</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
@@ -1737,7 +1737,7 @@ for d in DIR4 {
   <tr><td><code>__lt__</code> <code>__le__</code></td><td><code>&lt;</code> <code>&lt;=</code> と連鎖比較</td><td><code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて <code>__lt__</code> / <code>__le__</code> に帰着。<code>&gt;=</code> の右辺が複合式だと左結合の意味に化ける既知の制限がある</td></tr>
   <tr><td><code>__hash__() -&gt; int</code></td><td><code>Dict</code> のキー</td><td><code>__eq__</code> と対で実装する。<code>Dict</code> は <code>__hash__</code> の無い型をキーにできない</td></tr>
   <tr><td><code>__bool__() -&gt; bool</code></td><td>条件（<code>if</code> / <code>while</code> の条件、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code> の被演算子）</td><td>クラス・配列・文字列を条件に使うとその結果で判定する。無いクラスを条件に使うのはコンパイルエラー。<code>str</code>・配列・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」で実装されている</td></tr>
-  <tr><td><code>__str__() -&gt; str</code></td><td><code>print</code> / <code>put</code>、文字列連結での自動変換</td><td>無ければ出力時にエラー（<code>Range</code> や <code>Dict</code> はこちら）</td></tr>
+  <tr><td><code>__str__() -&gt; str</code></td><td><code>print</code>、文字列連結での自動変換</td><td>無ければ出力時にエラー（<code>Range</code> や <code>Dict</code> はこちら）</td></tr>
   <tr><td><code>__getitem__(i)</code> / <code>__setitem__(i, v)</code></td><td><code>a[i]</code> の読み書き、複合代入の対象</td><td>添字の型は任意（辞書のキーは任意の型）</td></tr>
   <tr><td><code>__iter__() -&gt; イテレータ</code></td><td><code>for x in obj</code></td><td>イテレータ側は <code>__has_next__() -&gt; bool</code> と <code>__next__()</code> を実装。任意で <code>__set_current__(v)</code>（ループ変数の書き戻し）</td></tr>
   <tr><td><code>__push_back__(v)</code> / <code>__push_front__(v)</code></td><td>矢印 <code>q &lt;- v</code> / <code>v -&gt; q</code></td><td>どちらか片方だけでもよい（使う側だけ解決される）</td></tr>
@@ -1746,7 +1746,7 @@ for d in DIR4 {
 <p>
   これ以外に、prelude のクラスが内部で使う <code>__spell_*</code> 始まりの基盤関数がありますが、利用側のコードから直接使うものではありません。
   型変換は自動的には行われません（<code>int</code> と <code>str</code> の <code>+</code> はエラーで、<code>x.__str__()</code> と明示します）。
-  例外として <code>print</code> / <code>put</code> だけは、引数を自動で文字列化します。
+  出力用の <code>print</code> は、引数を自動で文字列化します。
 </p>
 
 <h2 id="s13"><span class="no">13</span>入出力</h2>
@@ -1756,7 +1756,6 @@ for d in DIR4 {
   <tr><th>形</th><th>内容</th></tr>
   <tr><td><code>print(x)</code></td><td>値を文字列化して改行つきで出す。文字列化の規則: 文字列はそのまま、数値は10進、<code>bool</code> は <code>true</code> / <code>false</code>、配列は要素を空白区切り（入れ子も平らに）、クラスは <code>__str__</code> の結果。<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラー</td></tr>
   <tr><td><code>print(x, y, ..., sep=s, end=e)</code></td><td>複数の値を <code>sep</code>（既定は空白1文字）でつないで出し、最後に <code>end</code>（既定は改行）を付ける。<code>sep</code> / <code>end</code> は名前つき引数で、文字列の式を書く。順不同・どちらか一方だけでもよい（step 151）</td></tr>
-  <tr><td><code>put x, y, ...</code></td><td><code>print</code> の文形。複数の引数を空白区切りで並べて改行まで出す。引数は1つ以上</td></tr>
   <tr><td><code>&lt;&lt; x</code></td><td><code>print(x)</code> の糖衣（<a href="sugar.html">糖衣集</a>）。値の後ろに <code>sep=式</code> / <code>end=式</code> のオプションも書ける</td></tr>
   <tr><td><code>eprint(x)</code></td><td><code>print</code> と同じ文字列化で、標準エラー出力へ改行つきで出す</td></tr>
   <tr><td><code>debug(x)</code></td><td><code>eprint</code> と同じく標準エラー出力へ出すが、debug モード（下記）でのみ生成される。submit モードでは引数の評価ごと文が消える</td></tr>
@@ -1846,11 +1845,11 @@ grid = in[2][3]
 s = in_str
 toks = in_str[2]
 line = in_line
-put n, a + b
-put grid
-put s, toks, line
+print(n, a + b)
+print(grid)
+print(s, toks, line)
 z = in + 5
-put z</pre>
+print(z)</pre>
 </figure>
 
 <figure class="out">
@@ -1877,8 +1876,8 @@ tok foo bar hello world foo
   <figcaption>例（&gt;&gt;&gt; と個数形）</figcaption>
 <pre>&gt;&gt; n, a[n];
 &gt;&gt;&gt; s t;
-put a;
-put s, t;</pre>
+print(a);
+print(s, t);</pre>
 </figure>
 
 <figure class="out">
@@ -1896,8 +1895,8 @@ foo bar</pre>
 <figure class="code">
   <figcaption>例（個数形の二次元）</figcaption>
 <pre>&gt;&gt; h, w, a[h][w]
-put a[0]
-put a[1]</pre>
+print(a[0])
+print(a[1])</pre>
 </figure>
 
 <figure class="out">
@@ -1924,12 +1923,12 @@ put a[1]</pre>
 <figure class="code">
   <figcaption>例 — 引数を1つ受け取って実行した場合</figcaption>
 <pre>a = args()
-put a.len, a[1]
+print(a.len, a[1])
 ok = write_file("memo.txt", "abc")
 f = read_file("memo.txt")
-put ok, f.ok, f.text
+print(ok, f.ok, f.text)
 g = read_file("nope.txt")
-put g.ok, g.text.len</pre>
+print(g.ok, g.text.len)</pre>
 </figure>
 
 <figure class="out">
@@ -1943,7 +1942,7 @@ false 0</pre>
 
 <h3 id="search-キーワード">キーワード</h3>
 <p>
-  <code>def</code> <code>class</code> <code>if</code> <code>elif</code> <code>else</code> <code>while</code> <code>for</code> <code>break</code> <code>continue</code> <code>return</code> <code>in</code> <code>in_str</code> <code>in_line</code> <code>put</code> <code>yn</code> <code>fn</code>
+  <code>def</code> <code>class</code> <code>if</code> <code>elif</code> <code>else</code> <code>while</code> <code>for</code> <code>break</code> <code>continue</code> <code>return</code> <code>in</code> <code>in_str</code> <code>in_line</code> <code>yn</code> <code>fn</code>
   の16語です。これらは識別子として使えません（変数名・関数名・フィールド名・メソッド名のどれにも使えません）。
   <code>in</code> は <code>for x in ...</code> のキーワードと、入力を読む式の両方に使われます。
   <code>memo</code> はキーワードではなく文脈キーワードで、<code>memo def</code> の形でのみ自動メモ化の印として読まれ、

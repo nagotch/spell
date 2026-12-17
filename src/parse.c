@@ -682,6 +682,44 @@ static bool expr_can_start(Token* t) {
     return false;
 }
 
+// 呼び出しの括弧は通常の式として読む。添え字や二項演算にもなる
+// 記号は、put が束縛済みか記号と隣接していれば通常の式を優先する。
+static void reject_old_put(Token* start) {
+    if (start->kind != TK_IDENT || start->len != 3 || memcmp(start->str, "put", 3)) {
+        return;
+    }
+    Token* arg = start->next;
+    if (arg->line != start->line) {
+        return;
+    }
+    Token* in = arg;
+    if (arg->kind == TK_KEYWORD && arg->keyword == KW_NOT
+            && arg->next->line == arg->line) {
+        in = arg->next;
+    }
+    if (in->kind == TK_KEYWORD && in->keyword == KW_IN
+            && expr_can_start(in->next) && ident_is_bound(start)) {
+        return;
+    }
+    if (arg->kind == TK_SYMBOL) {
+        if (arg->len == 1 && arg->str[0] == '(') {
+            return;
+        }
+        if ((arg->len == 1 && strchr("[+-*&", arg->str[0]))
+                || (arg->len == 2 && !memcmp(arg->str, "**", 2))) {
+            if (arg->str == start->str + start->len || ident_is_bound(start)) {
+                return;
+            }
+        }
+    }
+    bool extra_prefix = arg->kind == TK_SYMBOL && arg->len == 1
+        && (arg->str[0] == '~' || arg->str[0] == '{');
+    if (expr_can_start(arg) || extra_prefix) {
+        error_at(token_start(start), token_end(start),
+                 "旧形式の`put`文は廃止されました。`print(...)`に書き換えてください");
+    }
+}
+
 // そのトークンが print のオプション（`名前=式`、step 151）の開始か。
 // 識別子の直後に単独の `=` が続く並びだけが対象（`==` は含まない）。
 // `<<` の継続パースと print の引数リスト（expr.c）で判定を揃える
@@ -1249,12 +1287,6 @@ static Node* stmt() {
         // 展開する（>> a, b は a = in; b = in; と同じ）。対象が1つなら
         // 従来どおり代入文そのものを返す
         return stmt_input(start, 0);
-    } else if (consume_keyword(KW_PUT)) {
-        Node* node = create_node(ND_PUT);
-        node->tok = start;
-        node->args = parse_put_args();
-        expect_stmt_end("文");
-        return node;
     } else if (consume_keyword(KW_YN)) {
         Node* node = create_node(ND_FUNCALL);
         node->name = "print_yn";
@@ -1335,6 +1367,7 @@ static Node* stmt() {
         node->tok = start;
         return node;
     } else {
+        reject_old_put(start);
         int saved_suite = suite_lambda_ctx;
         suite_lambda_ctx = SUITE_CTX_STMT;
         suite_lambda_ended = false;

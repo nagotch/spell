@@ -1525,7 +1525,7 @@ static void widen_args(Node* args, Type* params[], Type* arg_types[6], int nargs
 }
 
 // inf 型の値の文字列化（step 112）: prelude の `__inf_str` への
-// 関数呼び出し（検査済みの形）を作る。print / f-string / put /
+// 関数呼び出し（検査済みの形）を作る。print / f-string /
 // `__str__` メソッド呼び出しの変換地点で共用する
 static Node* make_inf_str_call(Node* expr) {
     Node* call = create_node(ND_FUNCALL);
@@ -3260,7 +3260,6 @@ static bool dict_opassign_rhs_simple(Node* n, Node* root) {
         case ND_OPASSIGN:
         case ND_APPEND:
         case ND_INPUT:
-        case ND_PUT:
         case ND_MULTIASSIGN:
         case ND_ARROW_L:
         case ND_ARROW_R:
@@ -5841,17 +5840,16 @@ static Node* make_putchar_call(int ch, Token* tok) {
 // [int] の値を専用経路で出す文（step 117）
 static Node* print_int_array_stmt(Node* arg) {
     Node* out = create_node(ND_FUNCALL);
-    out->name = "__put_int_array";
-    out->len = 15;
+    out->name = "__print_int_array_no_newline";
+    out->len = sizeof("__print_int_array_no_newline") - 1;
     out->args = arg;
-    out->func = find_callable(NULL, "__put_int_array", 15);
+    out->func = find_callable(NULL, out->name, out->len);
     out->tok = arg->tok;
     return out;
 }
 
-// print の値1個を文字列化する式を作る（put 文の check_put と同じ
-// 変換: inf は __inf_str、それ以外は __str__。[int] は対象外で、
-// 呼び出し側が専用経路で扱う）
+// print の値1個を文字列化する式を作る。
+// [int] は呼び出し側が専用経路で扱う
 static Node* print_value_conv_expr(Node* arg, Type* at) {
     if (at->kind == TY_TUPLE) {
         // タプル（step 157）はネイティブに文字列化する
@@ -6149,7 +6147,7 @@ static Type* check_print_multi(Node* node) {
     Type* str_ty = str_class ? str_class->type : &ty_unknown;
     // 引数は先に切り離して配列に集める。繋がったままだと、変換で
     // 作った呼び出しの引数列が次の引数まで辿り、次の引数が二重に
-    // 評価されてしまうため（check_put と同じ理由）
+    // 評価されてしまうため
     int nargs = 0;
     for (Node* a = node->args; a; a = a->next) {
         nargs++;
@@ -7907,7 +7905,6 @@ static bool dict_append_arg_quiet(Node* n, Node* root) {
         case ND_OPASSIGN:
         case ND_APPEND:
         case ND_INPUT:
-        case ND_PUT:
         case ND_MULTIASSIGN:
         case ND_ARROW_L:
         case ND_ARROW_R:
@@ -13303,108 +13300,6 @@ static Type* check_fstr(Node* node) {
     return str_ty;
 }
 
-// put 文: 各値を __str__ で文字列化し、空白区切りで出して改行する
-static Type* check_put(Node* node) {
-    Node* head = NULL;
-    Node** tail = &head;
-    // 引数は先に切り離して配列に集める。繋がったままだと、変換で
-    // 作った呼び出し（__inf_str や [int] 専用経路）の引数列が次の引数
-    // まで辿り、次の引数が二重に評価されてしまうため
-    int nargs = 0;
-    for (Node* a = node->args; a; a = a->next) {
-        nargs++;
-    }
-    Node** args = malloc(sizeof(Node*) * (nargs > 0 ? nargs : 1));
-    int nai = 0;
-    for (Node* a = node->args; a; ) {
-        Node* nx = a->next;
-        a->next = NULL;
-        args[nai++] = a;
-        a = nx;
-    }
-    for (int i = 0; i < nargs; i++) {
-        Node* arg = args[i];
-        if (i > 0) {
-            Node* sep = create_node(ND_FUNCALL);
-            sep->name = "putchar";
-            sep->len = 7;
-            Node* sp = create_node(ND_NUM);
-            sp->val = 32;
-            sep->args = sp;
-            *tail = sep;
-            tail = &sep->next;
-        }
-        Type* at = check_node(arg);
-        Class* klass = NULL;
-        Function* method = NULL;
-        if (at->kind == TY_TUPLE) {
-            // タプル（step 157）はネイティブに文字列化して出す
-            Node* conv = tuple_str_expr(arg, at, arg->tok);
-            Node* out = create_node(ND_FUNCALL);
-            out->name = "print_str";
-            out->len = 9;
-            out->args = conv;
-            *tail = out;
-            tail = &out->next;
-            continue;
-        }
-        if (at->kind == TY_INF) {
-            // inf 型の値は prelude の __inf_str で文字列化する
-            Node* conv = make_inf_str_call(arg);
-            Node* out = create_node(ND_FUNCALL);
-            out->name = "print_str";
-            out->len = 9;
-            out->args = conv;
-            *tail = out;
-            tail = &out->next;
-            continue;
-        }
-        if (at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
-            // [int] の引数は、要素ごとの __str__ を経ずに prelude の
-            // 専用関数で出す（step 117）。区切りと改行は従来どおり
-            // put 側が付ける
-            Node* out = create_node(ND_FUNCALL);
-            out->name = "__put_int_array";
-            out->len = 15;
-            out->args = arg;
-            out->func = find_callable(NULL, "__put_int_array", 15);
-            *tail = out;
-            tail = &out->next;
-            continue;
-        }
-        if (at->kind == TY_UNKNOWN) {
-            error_node(arg, "型が分からない値は put できません");
-        } else if (!(klass = class_of(at)) || !(method = find_callable_arity(klass, "__str__", 7, 1))) {
-            error_node(arg, "`%s`型の値は put できません", type_text(at));
-        } else if (method->nparams != 1 || (method->return_type && method->return_type->kind != TY_UNKNOWN && !(method->return_type->kind == TY_CLASS && method->return_type->klass == find_class("str", 3)))) {
-            error_node(arg, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", klass->len, klass->name);
-        }
-        Node* conv = create_node(ND_MCALL);
-        conv->name = "__str__";
-        conv->len = 7;
-        conv->left_child = arg;
-        conv->klass = klass;
-        conv->func = method;
-        Node* out = create_node(ND_FUNCALL);
-        out->name = "print_str";
-        out->len = 9;
-        out->args = conv;
-        *tail = out;
-        tail = &out->next;
-    }
-    free(args);
-    Node* nl = create_node(ND_FUNCALL);
-    nl->name = "putchar";
-    nl->len = 7;
-    Node* lf = create_node(ND_NUM);
-    lf->val = 10;
-    nl->args = lf;
-    *tail = nl;
-    node->kind = ND_BLOCK;
-    node->body = head;
-    return &ty_unknown;
-}
-
 static Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
@@ -13794,9 +13689,6 @@ static Type* check_node(Node* node) {
             break;
         case ND_INPUT:
             result = check_input(node);
-            break;
-        case ND_PUT:
-            result = check_put(node);
             break;
         case ND_RETURN:
             result = check_return(node);
@@ -16417,7 +16309,6 @@ static bool temp_is_effect(Node* e) {
         case ND_INPUT:
         case ND_ARROW_L:
         case ND_ARROW_R:
-        case ND_PUT:
             return true;
         default:
             return false;
