@@ -2148,15 +2148,6 @@ static UndefCtx* undef_ctx_new(Function* fn, UndefCtx* outer) {
     return ctx;
 }
 
-static UndefCtx* undef_ctx_find(Function* fn) {
-    for (UndefCtx* c = undef_ctxs; c; c = c->next_all) {
-        if (c->fn == fn) {
-            return c;
-        }
-    }
-    return NULL;
-}
-
 // ---- 第1段: 束縛の収集 ----
 
 static void undef_bind_var(UndefCtx* ctx, Node* v, bool is_loop) {
