@@ -1932,14 +1932,19 @@ one_rangeproof_test() {
         return
     fi
     printf '%s' "$1" > rpchk.sp
-    "$SPELL" -S -o rpchk rpchk.sp
+    n=$((n+1))
+    if ! "$SPELL" -S -o rpchk rpchk.sp; then
+        echo "rangeproof test failed: compilation failed: $1"
+        fail_count=$((fail_count+1))
+        rm -f rpchk.sp rpchk.s
+        return
+    fi
     awk -v lbl="^$2:" '$0 ~ lbl {f=1; print; next} f && /^[A-Za-z_$][A-Za-z0-9_.$]*:/{exit} f' rpchk.s > rpchk_fn.s
     got=$(grep -cE 'j(ae|ge) __rt_spell_index_error' rpchk_fn.s)
     if [ "$got" != "$3" ]; then
         echo "rangeproof test failed: jumps=$got want=$3: $1"
         fail_count=$((fail_count+1))
     fi
-    n=$((n+1))
     rm -f rpchk.sp rpchk.s rpchk_fn.s
 }
 
@@ -1956,8 +1961,26 @@ one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]
 one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: { a.append(i); s = s + a[i]; } print(s); return 0; }" "main" 1
 # 本体で短い配列に付け替えると証明しない（確認が残る）
 one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@3: { a = [4, 5]; s = s + a[i]; } print(s); return 0; }" "main" 1
-# 負になりうる添え字は、正規化が要るため証明しない（確認が残る）
-one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }" "main" 1
+# step 238: i - 1 は正規化のみ。i - a.len は i に正規化できる。
+one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }" "main" 0
+one_rangeproof_test 'def main() { a = [11, 22, 33]; for i in 0..a.len { print(a[i - a.len]); } }' main 0
+one_rangeproof_test 'def main() { a = [11, 22, 33]; for i in a.len { a.append(44); print(a[i - 1], a[i - a.len]); } }' main 2
+one_rangeproof_test 'def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 2]); } }' main 1
+one_rangeproof_test 'def main() { print("abc"[-3] == "a", "c" == "abc"[2]); }' main 0
+one_rangeproof_test 'def main() { i = -1; print("abc"[i] == "c"); }' main 1
+one_io_test 'def main() { print("abc"[-3] == "a", "c" == "abc"[2], "abc"[-1] != "c"); }' '' 'true true false\n'
+one_runtime_error_test 'def main() { i = 0; print(""[i] == "c"); }' "範囲外"
+one_runtime_error_test 'def main() { i = -4; print("abc"[i] == "c"); }' "範囲外"
+one_runtime_error_test 'def main() { i = 3; print("abc"[i] == "c"); }' "範囲外"
+one_io_test 'def main() { a: [int] = []; for i in a.len { print(a[i - 1], a[i - a.len]); } print(42); }' '' '42\n'
+one_io_test 'def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 1], a[i - a.len]); } }' '' '33 11\n11 22\n22 33\n'
+one_io_test 'def main() { a = [11, 22, 33]; for i in a.len { a[i - a.len] = a[i - 1] + 1; } print(a); }' '' '34 35 36\n'
+one_io_test 'def main() { a = [11, 22]; for i in a.len { a.append(44); print(a[i - 1], a[i - a.len]); } }' '' '44 11\n11 22\n'
+one_runtime_error_test 'def main() { a = [11, 22, 33]; for i in a.len { a = [44]; print(a[i - a.len]); } }' "範囲外"
+one_runtime_error_test 'def main() { a = [11, 22, 33]; for i in a.len { a = []; print(a[i - 1]); } }' "範囲外"
+one_runtime_error_test 'def shrink(rw a: [int]) { a = [44]; } def main() { a = [11, 22, 33]; for i in a.len { shrink(a); print(a[i - a.len]); } }' "範囲外"
+one_runtime_error_test 'def shift() -> int { return -4; } def main() { a = [11, 22, 33]; for i in a.len { print(a[i + shift()]); } }' "範囲外"
+one_nasm_test 'def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 1], a[i - a.len]); } print("abc"[-1] == "c"); }'
 # 境界の変数を本体で書き換えると証明しない（確認が残る）
 one_rangeproof_test "def main() { a = [1, 2, 3]; m = 3; s = 0; i@m: { s = s + a[i]; m = 2; } print(s); return 0; }" "main" 1
 # 常に範囲外の形はコンパイルエラー（error_tests 配列の step 115 分）

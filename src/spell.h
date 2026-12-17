@@ -657,6 +657,8 @@ struct Node {
     // 添え字には範囲確認も正規化も出さない。利用者が書いた添え字
     // そのものでは立たない（parse は立てず、calloc で 0 になる）
     bool idx_trusted;
+    // 許可範囲は証明済みで、負の添え字の正規化だけが必要。
+    bool idx_normalize_only;
     // 単項 + を 0 + x に脱糖したノード。文字の加算は二項 + のみ。
     bool unary_plus;
     // ND_WHILE のときだけ使う（step 115）: build_range_loop が
