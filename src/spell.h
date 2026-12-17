@@ -1170,8 +1170,8 @@ void spell_prelude_path(char* buf, long size);
 
 Token* tokenize(char* s);
 // f-string のリテラル部分 [start, end) をデコードして malloc した
-// バッファを返す（step 93）。`{{` は `{`、`}}` は `}` になり、
-// バックスラッシュエスケープは通常の文字列と同じ対応表で解釈する。
+// バッファを返す。`\{` は `{`、`\}` は `}` になり、
+// それ以外のエスケープは通常の文字列と同じ対応表で解釈する。
 // first は f-string の `f` の位置、quote は引用符（エラー表示用）
 char* decode_fstr_literal(char* start, char* end, int* out_len, char* first, char quote);
 // リテラル1つ分（通常の文字列、または `f` の位置から始まる

@@ -475,19 +475,20 @@ static char* scan_fstr_literal(char* first) {
             break;
         }
         if (c == '\\') {
-            // エスケープの次の文字は、引用符でも波括弧でもないもの
-            // として読み飛ばす（正しさはデコード時に判定する）
+            // エスケープされた文字を読み飛ばす（正しさはデコード時に判定する）
             if (p[1] == '\0') {
                 error_at(first - src, first - src + 2, "文字列を閉じる`%c`がないまま、ファイルの末尾に達しました", quote);
             }
             p += 2;
             continue;
         }
+        if ((c == '{' || c == '}') && p[1] == c) {
+            error_at(p - src, p - src + 2,
+                "f-string の旧形式のエスケープ`%c%c`は廃止されました。`\\%c`に書き換えてください", c, c, c);
+            p += 2;
+            continue;
+        }
         if (c == '{') {
-            if (p[1] == '{') {
-                p += 2;
-                continue;
-            }
             // 式部: 対応する `}` まで。中の文字列は丸ごと読み飛ばし、
             // 波括弧の入れ子（ラムダ本体などのブロック）は v1 では
             // 未対応としてエラーにする
@@ -527,10 +528,6 @@ static char* scan_fstr_literal(char* first) {
             continue;
         }
         if (c == '}') {
-            if (p[1] == '}') {
-                p += 2;
-                continue;
-            }
             error_at(p - src, p - src + 1, "f-string の`}`には対応する`{`がありません");
         }
         p++;
@@ -564,10 +561,6 @@ char* fstr_skip_literal(char* p) {
                 continue;
             }
             if (*p == '{') {
-                if (p[1] == '{') {
-                    p += 2;
-                    continue;
-                }
                 p++;
                 while (*p != '}') {
                     if (*p == '"' || *p == '\'' ||
@@ -596,25 +589,20 @@ char* fstr_skip_literal(char* p) {
 }
 
 // f-string のリテラル部分 [start, end) をデコードする（spell.h の
-// 宣言を参照）。波括弧のエスケープ（`{{` と `}}`）はここで処理し、
-// バックスラッシュエスケープは通常の文字列と共通の decode_escape
-// で解釈する
+// 宣言を参照）。波括弧以外のエスケープは通常の文字列と同じ
+// decode_escape で解釈する
 char* decode_fstr_literal(char* start, char* end, int* out_len, char* first, char quote) {
     char* buf = malloc((end - start) + 1);
     int len = 0;
     char* p = start;
     while (p < end) {
-        if (p[0] == '{' && p + 1 < end && p[1] == '{') {
-            buf[len++] = '{';
+        if (*p != '\\') {
+            buf[len++] = *p++;
+        } else if (p[1] == '{' || p[1] == '}') {
+            buf[len++] = p[1];
             p += 2;
-        } else if (p[0] == '}' && p + 1 < end && p[1] == '}') {
-            buf[len++] = '}';
-            p += 2;
-        } else if (p[0] == '\\') {
-            buf[len++] = decode_escape(&p, first, quote);
         } else {
-            buf[len++] = *p;
-            p++;
+            buf[len++] = decode_escape(&p, first, quote);
         }
     }
     buf[len] = '\0';

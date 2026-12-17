@@ -953,10 +953,6 @@ static long sem_skip_fstring(const char* text, long i, long n, int depth) {
             continue;
         }
         if (c == '{') {
-            if (i + 1 < n && text[i + 1] == '{') {
-                i += 2;
-                continue;
-            }
             i++;
             int brace = 1;
             while (i < n && brace > 0) {
@@ -977,10 +973,6 @@ static long sem_skip_fstring(const char* text, long i, long n, int depth) {
                 }
                 i++;
             }
-            continue;
-        }
-        if (c == '}' && i + 1 < n && text[i + 1] == '}') {
-            i += 2;
             continue;
         }
         i++;
