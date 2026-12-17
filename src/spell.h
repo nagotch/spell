@@ -432,7 +432,24 @@ typedef enum {
     // 書き換えるため、codegen には残らない
     ND_DICTLIT,
     ND_CHAIN,
-    ND_INPUT,
+    ND_INPUT, // 呼び先は脱糖で確定し、期待型なしで型検査する。
+    // 型検査前に desugar が正規形へ変換する。
+    ND_INPUT_STMT,
+    ND_MULTI_INPUT,
+    ND_INPUT_COUNT,
+    ND_INPUT_TARGET,
+    ND_TESTCASE_DRIVER,
+    ND_STRLIT,
+    ND_PRINT_SUGAR,
+    ND_EXIT_SUGAR,
+    ND_YN_SUGAR,
+    ND_READ_DEC,
+    ND_COUNT_FOR,
+    ND_FOREVER,
+    ND_POSLIT,
+    ND_RANGE_SUGAR,
+    ND_SIGN_SUGAR,
+    ND_LOOP_UNPACK,
     ND_FUNCREF,
     ND_LAMBDA,
     ND_VCALL,
@@ -574,6 +591,15 @@ struct GenFlagSlot {
 };
 
 typedef struct Node Node;
+// 個数形入力の各次元。名前解決とスロット確保はパーサで済ませる。
+typedef struct InputDim {
+    int count_offset;
+    int iter_offset;
+    int index_offset;
+    int dec_iter_offset;
+    int dec_index_offset;
+    Node* placeholder;
+} InputDim;
 struct Node {
     NodeKind kind;
     Op op;
@@ -598,10 +624,12 @@ struct Node {
     // 解釈し、利用者定義の print（関数・クラス）がある場合は
     // 代入式の位置引数へ戻して従来どおり解釈する
     Node* named_args;
+    Token* literal_tok; // ND_STRLIT のデコード済みバイト列
+    InputDim* input_dims; // ND_INPUT_COUNT の次元別スロット
     int array_len;
     // 文字列リテラルの共有レジストリの ID（step 104、1始まり。
-    // 0 は対象外）。parse の char_array が ND_ARRAY へ付け、
-    // ラッパの str(...) 呼び出し（ND_FUNCALL）へ写される。
+    // 0 は対象外）。パース時に登録し、脱糖で ND_ARRAY と
+    // str(...) 呼び出し（ND_FUNCALL）へ写す。
     // codegen は ID から静的な共有インスタンスを参照する
     int lit_id;
     // ND_MCALL: 純粋な int 式とリテラルだけからなる f-string の部品数。
@@ -1102,6 +1130,7 @@ long token_end(Token* tok);
 char* token_text(Token* tok);
 
 Node* create_node(NodeKind kind);
+Node* create_number_node(long num);
 Class* find_class(char* name, int len);
 Class* spell_all_classes(void);
 
@@ -1183,6 +1212,7 @@ int str_lit_total();
 void str_lit_get(int id, char** bytes, int* len);
 Function* ensure_entry_point(Function* prog);
 void desugar(Function* prog);
+Node* desugar_string(Node* node);
 void typecheck(Function* prog);
 Type* find_global_type(Node* node);
 LVar* find_global_slot(const Node* node);

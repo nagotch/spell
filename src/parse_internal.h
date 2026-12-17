@@ -5,7 +5,8 @@ bool consume(char* symbol);
 bool consume_keyword(Keyword keyword);
 void expect(char* symbol);
 Token* consume_ident();
-Node* char_array();
+Node* reserve_string(Token* source, Token* chars);
+Node* reserve_fixed_string(Token* tok, const char* text, int len, bool synthetic_array_tok);
 // 固定文字列のリテラルノード（step 157 で typecheck からも使う）
 Node* make_fixed_str_literal(Token* tok, const char* text, int len);
 Node* create_ident_node(Token* tok);
@@ -14,7 +15,6 @@ LVar* find_block_var(Token* tok);
 Node* declare_var(Token* tok, LVar* current);
 Node* declare_input_var(Token* tok);
 long expect_number();
-Node* create_number_node(long num);
 Node* create_binary_operation_node(BinOp kind, Node* left_child, Node* right_child);
 void register_array(int array_len);
 void register_any();
@@ -22,7 +22,7 @@ void register_any();
 Token* scan_loop_target_list(Token* t);
 Node* parse_loop_targets();
 void collect_loop_target_leaves(Node* t, Node*** arr, int* n, int* cap);
-Node* make_loop_unpack_stmt(Node* targets, int hidden_offset, Token* tok);
+Node* reserve_loop_unpack(Node* targets, int hidden_offset, Token* tok);
 LVar* register_lvar(Token* tok);
 void note_top_all_locals();
 // トップレベル文の解析中かどうか（parse.c）。内包表記の解析では

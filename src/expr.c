@@ -189,6 +189,14 @@ bool const_int_value(Node* node, long* out) {
         *out = (long)~(unsigned long)v;
         return true;
     }
+    if (node->kind == ND_SIGN_SUGAR) {
+        long value;
+        if (!const_int_value(node->right_child, &value)) {
+            return false;
+        }
+        *out = node->unary_plus ? value : (long)(0UL - (unsigned long)value);
+        return true;
+    }
     if (node->kind == ND_BINOP) {
         long l;
         long r;
@@ -445,9 +453,8 @@ static Node* brace_literal(Token* open) {
         expr_depth--;
         expect("}");
         if (count == 2 || count == 3) {
-            Node* node = create_node(ND_FUNCALL);
-            node->name = count == 2 ? "Pos2" : "Pos3";
-            node->len = 4;
+            Node* node = create_node(ND_POSLIT);
+            node->val = count;
             node->tok = open;
             node->args = head.next;
             return node;
@@ -461,29 +468,6 @@ static Node* brace_literal(Token* open) {
     expect("}");
     error_at(token_start(open), token_end(open), "`{式}`の形は使えません。Pos リテラルは`{x, y}`、Dict リテラルは`{キー: 値}`の形で書いてください");
     return first;
-}
-
-// デコード済みの文字列データから、通常の文字列リテラルと全く同じ
-// ノード（文字コード配列を `str(...)` で包んだ形）を作る。char_array
-// が現在のトークンを読むため、偽の TK_STR トークンを一時的に差し
-// 込む（parse.c の make_input_fill と同じ方式）
-static Node* make_str_literal(char* decoded, int len, Token* tok) {
-    Token* fake = calloc(1, sizeof(Token));
-    fake->kind = TK_STR;
-    fake->str = decoded;
-    fake->len = len;
-    fake->line = tok->line;
-    fake->next = token;
-    token = fake;
-    Node* chars = char_array();
-    chars->tok = tok;
-    Node* node = create_node(ND_FUNCALL);
-    node->name = "str";
-    node->len = 3;
-    node->tok = tok;
-    node->args = chars;
-    node->lit_id = chars->lit_id;
-    return node;
 }
 
 // 式部の中の位置 p がリテラルの開始かどうか。引用符そのものか、
@@ -593,7 +577,7 @@ static Node* parse_fstring(Token* ftok) {
             if (p > lit) {
                 int dlen;
                 char* decoded = decode_fstr_literal(lit, p, &dlen, raw, quote);
-                *tail = make_str_literal(decoded, dlen, ftok);
+                *tail = reserve_fixed_string(ftok, decoded, dlen, false);
                 tail = &(*tail)->next;
             }
             char* es = p + 1;
@@ -620,13 +604,13 @@ static Node* parse_fstring(Token* ftok) {
     if (inner_end > lit) {
         int dlen;
         char* decoded = decode_fstr_literal(lit, inner_end, &dlen, raw, quote);
-        *tail = make_str_literal(decoded, dlen, ftok);
+        *tail = reserve_fixed_string(ftok, decoded, dlen, false);
         tail = &(*tail)->next;
     }
     if (!has_expr) {
         if (!head) {
             // f"" : 空の文字列リテラル
-            return make_str_literal("", 0, ftok);
+            return reserve_fixed_string(ftok, "", 0, false);
         }
         return head;
     }
@@ -693,14 +677,8 @@ static Node* primary() {
     if (!ident_token && token->kind == TK_FSTR) {
         node = parse_fstring(token);
     } else if (!ident_token && token->kind == TK_STR) {
-        Token* str_tok = token;
-        Node* arr = char_array();
-        node = create_node(ND_FUNCALL);
-        node->name = "str";
-        node->len = 3;
-        node->tok = str_tok;
-        node->args = arr;
-        node->lit_id = arr->lit_id;
+        node = reserve_string(token, token);
+        token = token->next;
     } else if (!ident_token && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '[') {
         Token* bracket = token;
         token = token->next;
@@ -814,7 +792,6 @@ static Node* primary() {
             assign_node->op.binop = inc ? OP_ADD : OP_SUB;
             assign_node->tok = postfix_tok;
             assign_node->left_child = node;
-            assign_node->right_child = create_number_node(1);
             node = assign_node;
             continue;
         }
@@ -989,19 +966,14 @@ static Node* unary() {
         token->len = 1;
     }
     Token* op_tok = token;
-    if (consume("+")) {
-        // 単項プラスも単項マイナスと同じく `0 + x` へ脱糖する。
-        // int / inf / mint99 / mint17 / frac で `int.__add__` 経由で効き、
-        // ラムダ引数の数値文脈判定（step 171）でも `+x` を数値演算として認識できる
-        Node* node = create_binary_operation_node(OP_ADD, create_number_node(0), power());
-        node->unary_plus = true;
+    bool plus = consume("+");
+    if (plus || consume("-")) {
+        // 単項符号は冪乗より弱く結ぶ。
+        Node* node = create_node(ND_SIGN_SUGAR);
+        node->op.binop = plus ? OP_ADD : OP_SUB;
+        node->unary_plus = plus;
         node->tok = op_tok;
-        return node;
-    } else if (consume("-")) {
-        // 単項マイナスは冪乗より弱く結ぶ（Python と同じ。`-2 ** 2` は
-        // `-(2 ** 2)` = -4）。被演算子は primary ではなく冪乗まで読む
-        Node* node = create_binary_operation_node(OP_SUB, create_number_node(0), power());
-        node->tok = op_tok;
+        node->right_child = power();
         return node;
     } else if (consume("*")) {
         Node* node = create_node(ND_UNARY);
@@ -1317,13 +1289,11 @@ static Node* range() {
         return node;
     }
     Node* rhs = or();
-    Node* call = create_node(ND_FUNCALL);
-    call->name = "Range";
-    call->len = 5;
+    Node* call = create_node(ND_RANGE_SUGAR);
     call->tok = op_tok;
-    node->next = rhs;
-    rhs->next = create_number_node(incl);
-    call->args = node;
+    call->val = incl;
+    call->left_child = node;
+    call->right_child = rhs;
     return call;
 }
 
@@ -2111,17 +2081,9 @@ static Node* assign() {
             nvalues++;
         }
         suppress_multi = saved;
-        if (!has_group && nvalues == 1 && values->kind == ND_INPUT && !values->args && values->val != 2 && ntargets > 1) {
-            // a, b = in の形: 対象の数だけ読み取りを並べ替える
-            Node* chain = NULL;
-            Node** ctail = &chain;
-            for (int i = 0; i < ntargets; i++) {
-                Node* in_node = create_node(ND_INPUT);
-                in_node->val = values->val;
-                *ctail = in_node;
-                ctail = &in_node->next;
-            }
-            values = chain;
+        bool repeat_input = !has_group && nvalues == 1 && values->kind == ND_INPUT
+            && !values->args && values->val != 2 && ntargets > 1;
+        if (repeat_input) {
             nvalues = ntargets;
         }
         // 値が1個で対象が2個以上の場合は、分解代入（step 156）に
@@ -2132,7 +2094,7 @@ static Node* assign() {
             error_at(token_start(first_token), token_end(first_token), "代入先と値の個数が一致しません（代入先%d個、値%d個）", ntargets, nvalues);
         }
         bind_multi_targets(targets);
-        Node* multi = create_node(ND_MULTIASSIGN);
+        Node* multi = create_node(repeat_input ? ND_MULTI_INPUT : ND_MULTIASSIGN);
         multi->tok = first_token;
         multi->body = targets;
         multi->args = values;
@@ -2610,7 +2572,7 @@ static Node* parse_comprehension(CompClause* cc) {
         hidden->offset = hidden_off;
         hidden->tok = cc->leaves[0];
         node->left_child = hidden;
-        node->unpack_stmt = make_loop_unpack_stmt(targets, hidden_off, cc->leaves[0]);
+        node->unpack_stmt = reserve_loop_unpack(targets, hidden_off, cc->leaves[0]);
     } else {
         Node* var = create_node(ND_LVAR);
         var->name = cc->leaves[0]->str;
