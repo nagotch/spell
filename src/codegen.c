@@ -7633,14 +7633,18 @@ static bool rax_clobbered_before_read(const char* p) {
     return false;
 }
 
+static bool is_peephole_mov_reg(const char* reg, int len) {
+    return is_gp64_without_rsp(reg, len)
+        && !(len == 3 && !memcmp(reg, "rbp", 3));
+}
+
 // step 223: 生成書式の mov で使う整数リテラルと64ビット汎用レジスタ。
 static bool is_dead_mov_source(const char* operand, int len) {
     if (len == 0) {
         return false;
     }
     if (operand[0] == 'r') {
-        return is_gp64_without_rsp(operand, len)
-            && !(len == 3 && !memcmp(operand, "rbp", 3));
+        return is_peephole_mov_reg(operand, len);
     }
     int i = operand[0] == '-';
     if (i == len) {
@@ -7667,8 +7671,7 @@ static bool mov_overwritten_on_next_line(const char* line, int len,
     int dest_len = comma - dest;
     int prefix_len = comma - line + 2;
     if (prefix_len >= len || comma[1] != ' '
-            || !is_gp64_without_rsp(dest, dest_len)
-            || (dest_len == 3 && !memcmp(dest, "rbp", 3))
+            || !is_peephole_mov_reg(dest, dest_len)
             || !is_dead_mov_source(line + prefix_len, len - prefix_len)
             || strncmp(line, next, prefix_len)) {
         return false;
@@ -7679,10 +7682,35 @@ static bool mov_overwritten_on_next_line(const char* line, int len,
         && (source_len != dest_len || memcmp(source, dest, dest_len));
 }
 
+// step 224: mov A, B の後も B は元の値を保持する。
+static bool mov_reverses_previous_line(const char* line, int len,
+                                       const char* previous, int previous_len) {
+    if (len < 10 || len != previous_len || memcmp(line, "mov ", 4)
+            || memcmp(previous, "mov ", 4)) {
+        return false;
+    }
+    const char* dest = line + 4;
+    const char* comma = memchr(dest, ',', len - 4);
+    if (!comma || line + len - comma <= 2 || comma[1] != ' ') {
+        return false;
+    }
+    const char* source = comma + 2;
+    int dest_len = comma - dest;
+    int source_len = line + len - source;
+    const char* previous_dest = previous + 4;
+    return !memcmp(previous_dest, source, source_len)
+        && !memcmp(previous_dest + source_len, ", ", 2)
+        && !memcmp(previous_dest + source_len + 2, dest, dest_len)
+        && is_peephole_mov_reg(dest, dest_len)
+        && is_peephole_mov_reg(source, source_len);
+}
+
 // push/pop から生成された mov も、後処理後の隣接行として調べる。
-static void remove_overwritten_movs(char* asm_text) {
+static void remove_redundant_movs(char* asm_text) {
     bool in_text = false;
     char* out = asm_text;
+    const char* previous = asm_text;
+    int previous_len = 0;
     for (const char* line = asm_text; *line;) {
         int len = strcspn(line, "\n");
         const char* next = line + len + (line[len] == '\n');
@@ -7692,7 +7720,11 @@ static void remove_overwritten_movs(char* asm_text) {
                    || (len >= 8 && !memcmp(line, ".section", 8))) {
             in_text = false;
         }
-        if (!(in_text && mov_overwritten_on_next_line(line, len, next))) {
+        if (!(in_text && (mov_overwritten_on_next_line(line, len, next)
+                          || mov_reverses_previous_line(line, len,
+                                                        previous, previous_len)))) {
+            previous = out;
+            previous_len = len;
             memmove(out, line, next - line);
             out += next - line;
         }
@@ -7800,7 +7832,7 @@ char* peephole_asm(char* src) {
         out[out_len++] = '\n';
     }
     out[out_len] = '\0';
-    remove_overwritten_movs(out);
+    remove_redundant_movs(out);
     return out;
 }
 

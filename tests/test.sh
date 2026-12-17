@@ -4400,9 +4400,9 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f labeltrim212
-    # step 223: 隣接 mov の除去条件を後処理単体で確認する。
+    # step 223・224: 隣接 mov の除去条件を後処理単体で確認する。
     if ! cc -o deadmov223 test_dead_mov.c "${codegen_test_objects[@]}" || ! ./deadmov223; then
-        echo "step 223: dead mov peephole failed"
+        echo "steps 223 and 224: redundant mov peephole failed"
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
