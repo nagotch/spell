@@ -4367,6 +4367,44 @@ if [ "$BACKEND" = "asm" ]; then
     one_nasm_test 'def main() { s = "a,b,c"; print(s.replace(",", "!")); }'
 fi
 
+# step 218: 全バイト値と、16バイト境界の前後で ASCII 大文字化を確認する。
+step218_source="$(cat <<'SPELL'
+def check_upper(n: int, start: int) -> bool {
+    bytes: [char] = [0; n];
+    for i in n { bytes[i] = (start + i) % 256; }
+    s = str(bytes);
+    u = s.upper();
+    if (u.len != n) { return false; }
+    for i in n {
+        c = (start + i) % 256;
+        expected = c;
+        if (c >= 97 && c <= 122) { expected = c - 32; }
+        if (u._chars[i] != expected || s._chars[i] != c) { return false; }
+    }
+    return true;
+}
+
+def main() {
+    for n in 34 {
+        if (!check_upper(n, 95)) { print(false); return; }
+    }
+    print(check_upper(257, 0));
+    s = "aBcdefghijklmnopqz";
+    u = s.upper();
+    u.__setitem__(0, "X");
+    s.__setitem__(1, "y");
+    print(s, u);
+}
+SPELL
+)"
+one_io_test "$step218_source" "" "true\naycdefghijklmnopqz XBCDEFGHIJKLMNOPQZ\n"
+one_nasm_test "$step218_source"
+if [ "$BACKEND" = "asm" ]; then
+    one_reach_test 'def main() { print("abc".upper()); }' '__rt_spell_str_upper' 'class$str.len'
+    one_reach_test 'def main() { print("ABC".lower()); }' 'class$str.lower' '__rt_spell_str_upper'
+fi
+one_io_test 'def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { print("a".upper()); }' "" "A\n"
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
