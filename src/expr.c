@@ -577,14 +577,6 @@ static Node* parse_fstring(Token* ftok) {
     char* p = inner;
     char* lit = inner;
     while (p < inner_end) {
-        if (p[0] == '{' && p + 1 < inner_end && p[1] == '{') {
-            p += 2;
-            continue;
-        }
-        if (p[0] == '}' && p + 1 < inner_end && p[1] == '}') {
-            p += 2;
-            continue;
-        }
         if (p[0] == '\\') {
             p += 2;
             continue;
@@ -1759,10 +1751,6 @@ static bool fstr_bound_placeholder(Token* ftok, Token* out) {
     char* inner_end = raw + ftok->len - 1;
     char* p = inner;
     while (p < inner_end) {
-        if ((p[0] == '{' || p[0] == '}') && p + 1 < inner_end && p[1] == p[0]) {
-            p += 2;
-            continue;
-        }
         if (p[0] == '\\') {
             p += 2;
             continue;

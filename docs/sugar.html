@@ -816,7 +816,7 @@ true</pre>
   <tr><th>記号形</th><th>意味</th></tr>
   <tr><td><code>f"...{式}..."</code></td><td>式の値を文字列化して埋め込んだ文字列</td></tr>
   <tr><td><code>f'...{式}...'</code></td><td>単一引用符の形（意味は同じ）</td></tr>
-  <tr><td><code>{{</code> / <code>}}</code></td><td>波括弧そのもの（<code>{</code> / <code>}</code>）</td></tr>
+  <tr><td><code>\{</code> / <code>\}</code></td><td>波括弧そのもの（<code>{</code> / <code>}</code>）</td></tr>
 </table>
 <p>
   正規形は、リテラル部と式部品の文字列連結です。各式部品は <code>print</code> と同じ <code>__str__</code> 変換で文字列化され、<code>str</code> の <code>+</code> でつながります。
@@ -830,7 +830,7 @@ true</pre>
 <pre>x = 42
 s = f"value={x}, next={x + 1}"
 print(s)
-print(f"{{x}} は {x}")</pre>
+print(f"\{x\} は {x}")</pre>
 </figure>
 
 <figure class="out">
