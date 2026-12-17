@@ -383,6 +383,32 @@ true false</pre>
 <pre>1024 512 -4 18</pre>
 </figure>
 
+<h3 id="search-条件式">条件式 <code>a if c else b</code></h3>
+<p>
+  条件式の正規形は <code>a if c else b</code> です。記号形の <code>a?c|b</code> も同じ意味です。
+  <code>c</code> は <code>bool</code> 型で、最初に一度だけ評価されます。
+  真なら <code>a</code>、偽なら <code>b</code> だけを評価します。
+  両側は同じ型の値を返す必要があり、配列やタプルには通常の値コピーの規則が適用されます。
+</p>
+<pre><code>def main():
+    n = 7
+    print(n + 1 if n &gt; 0 else 0)
+    print(n + 1?n &gt; 0|0)</code></pre>
+<p>どちらも <code>8</code> を出力します。</p>
+<p>
+  算術・比較・論理演算より弱く、代入より強く結びます。
+  <code>a if c else b if d else e</code> と <code>a?c|b?d|e</code> は右結合です。
+  真側や条件の中に条件式を入れるときは括弧で囲みます。
+  内包表記の反復対象やフィルターに正規形を書くときも括弧で囲みます。
+</p>
+<p>
+  記号形では条件内の同じ深さにある最初の <code>|</code> が区切りです。
+  区切りより後の <code>|</code> は偽側のビット OR です。たとえば <code>10?false|4 | 8</code> は <code>12</code> になります。
+  条件内でビット OR を使うときは <code>10?(1 | 2) == 3|4</code> のように囲みます。
+  <code>?[</code> で始まる後置部分は安全添え字になるため、記号形の条件が配列リテラルから始まる場合は条件を括弧で囲みます。
+  文頭の <code>?</code> は <code>if</code> 文の別名です。
+</p>
+
 <h3 id="search-矢印演算子">矢印演算子 <code>&lt;-</code> / <code>-&gt;</code></h3>
 <p>
   オペランドの型で意味が決まります。解決順は次のとおりです。
@@ -428,7 +454,8 @@ print(a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b)</pre>
   <tr><td>12</td><td><code>&amp;&amp;</code></td></tr>
   <tr><td>13</td><td><code>||</code></td></tr>
   <tr><td>14</td><td>範囲: <code>..</code> <code>..=</code></td></tr>
-  <tr><td>15</td><td>代入・複合代入・複数代入・矢印・宣言（<code>:=</code> / 型注釈付き、右結合）</td></tr>
+  <tr><td>15</td><td>条件式 <code>a if c else b</code> / <code>a?c|b</code>（右結合）</td></tr>
+  <tr><td>16</td><td>代入・複合代入・複数代入・矢印・宣言（<code>:=</code> / 型注釈付き、右結合）</td></tr>
 </table>
 
 <h2 id="s03"><span class="no">03</span>変数・代入・スコープ</h2>
