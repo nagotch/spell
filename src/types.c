@@ -24,7 +24,7 @@ bool spell_emit_c = false;
 // 捕捉環境で成分ワード数ぶんを占める。グローバルとフィールドには
 // 成分と、最初の代入まで NULL の参照ワードを置く。
 
-static bool type_is_bool_scalar(Type* type) {
+static bool type_is_bool_scalar(const Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
         return false;
     }
@@ -32,7 +32,7 @@ static bool type_is_bool_scalar(Type* type) {
     return origin->len == 4 && !memcmp(origin->name, "bool", 4);
 }
 
-static bool type_is_inline_scalar(Type* type) {
+bool type_is_inline_scalar(const Type* type) {
     return type && (type->kind == TY_INT || type->kind == TY_INF
         || type_is_bool_scalar(type));
 }

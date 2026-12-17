@@ -8235,7 +8235,7 @@ void codegen(Function* prog) {
             // 借用引数（step 106）: ro / rw はコピーせず借りる。
             // rw のスロットには呼び出し側のスロットのアドレスが
             // そのまま入っている
-            if (prog->param_borrow[i] != BORROW_NONE) {
+            if (prog->param_borrow[i] != BORROW_NONE || (prog->implicit_ro_params & (1u << i))) {
                 continue;
             }
             Type* pt = prog->param_types[i];

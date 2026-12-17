@@ -4539,6 +4539,42 @@ else
     one_io_test 'def main() { n = 7; print(n + 1 if n > 0 else 0); print(n + 1?n > 0|0); }' "" '8\n8\n'
 fi
 
+# step 239: 値セマンティクスと、入口コピー・終了時解放の生成形。
+if [ "$BACKEND" = "asm" ]; then
+    step239_source="$(cat test_implicit_ro.sp)"
+    one_io_test "$step239_source" "" '14 13 7 66\n42 5 2\n3 30\n30 31\n4 41\n50 5 5 51\n53 51\n51 51 51 52\n'
+    one_nasm_test "$step239_source"
+    # 最終使用の引数でも呼び出し元が解放する。関数値の呼び先は実行時に決まる。
+    one_leak_test 'def first(a: [int]) -> int { return a[0]; }
+def direct(i: int) -> int { a = [i; 100000]; return first(a); }
+def indirect(f: fn([int]) -> int, i: int) -> int { a = [i; 100000]; return f(a); }
+def main() { s = 0; i@150: { s += direct(i) + indirect(first, i); } print(s); }' "22350" 65536
+    if ! "$SPELL" -S -o implicit_ro test_implicit_ro.sp ||
+       ! awk '
+           /^\.global / { fn = $2 }
+           /^spell_f_/ { seen[fn] = 1 }
+           /call __rt_spell_copy_array$/ { copies[fn]++ }
+           /call __rt_spell_free_array$/ { drops[fn]++ }
+           END {
+               split("read nested chars write", borrowed)
+               for (i in borrowed) {
+                   fn = "spell_f_" borrowed[i] "239"
+                   if (!seen[fn] || copies[fn] || drops[fn]) exit 1
+               }
+               split("mutate recurse even odd capture field through alias pointer identity escape", owned)
+               for (i in owned) {
+                   fn = "spell_f_" owned[i] "239"
+                   if (!seen[fn] || !copies[fn]) exit 1
+               }
+           }
+        ' implicit_ro.s; then
+        echo "step 239: unexpected array copy or drop in generated functions"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f implicit_ro.s
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

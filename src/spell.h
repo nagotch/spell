@@ -253,6 +253,7 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place);
 int layout_standalone_bytes(Type* type);
 // この型を要素とする配列での要素ストライド。char だけ1バイト
 int layout_array_elem_stride_bytes(Type* elem_type);
+bool type_is_inline_scalar(const Type* type);
 bool type_inline_eligible(Type* type);
 int layout_word_bytes(void);
 int layout_stack_words(int bytes);
@@ -996,6 +997,8 @@ struct Function {
     // 型シグネチャには含めない（呼び出し側に印が無いため解決には
     // 使えない。ro / rw だけが違う定義は重複定義になる）
     int param_borrow[6];
+    // ASM のみ。証明済みの通常配列引数から入口コピーと所有を除く。
+    unsigned implicit_ro_params;
     // 型検査が使う一時スロットの次のオフセット（step 106）。
     // 本体検査の開始時に stack_size の次のスロットへ初期化され、借用引数の
     // 実体化などで使う。検査の後段（hoist）は stack_size の

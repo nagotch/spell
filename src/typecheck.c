@@ -15320,6 +15320,146 @@ static bool owned_always_returns(Node* s) {
     }
 }
 
+// step 239: 入場時コピーを省くには、引数自身の変更・流出と、
+// 別名からの変更の両方を排除する。検査後の木の許可リストで証明する。
+static bool implicit_ro_array(const Type* type) {
+    if (!type || type->kind != TY_ARRAY) {
+        return false;
+    }
+    do {
+        type = type->elem;
+    } while (type && type->kind == TY_ARRAY);
+    return type && (type->kind == TY_INT || type->kind == TY_INF || type->kind == TY_CHAR);
+}
+
+static bool implicit_ro_read(const Function* fn, const Node* node) {
+    if (!node || node->borrow_addr || node->move_read || node->gen_clear_off
+            || node->scope_drops || node->drop_frees) {
+        return false;
+    }
+    bool scalar = type_is_inline_scalar(node->type);
+    switch (node->kind) {
+        case ND_NUM:
+        case ND_BOOL:
+        case ND_INFLIT:
+            return scalar;
+        case ND_LVAR: {
+            int i = layout_param_index(node->offset);
+            if (i < 0 || i >= fn->nparams || node->offset != layout_param_offset(i)) {
+                return false;
+            }
+            return (scalar && type_is_inline_scalar(fn->param_types[i]))
+                || (implicit_ro_array(node->type) && implicit_ro_array(fn->param_types[i]));
+        }
+        case ND_LEN:
+            return scalar && implicit_ro_array(node->left_child->type)
+                && implicit_ro_read(fn, node->left_child);
+        case ND_INDEX:
+            return (scalar || implicit_ro_array(node->type))
+                && implicit_ro_array(node->left_child->type)
+                && type_is_inline_scalar(node->right_child->type)
+                && implicit_ro_read(fn, node->left_child)
+                && implicit_ro_read(fn, node->right_child);
+        case ND_BINOP:
+        case ND_SATOP:
+        case ND_POW:
+            return scalar && type_is_inline_scalar(node->left_child->type)
+                && type_is_inline_scalar(node->right_child->type)
+                && implicit_ro_read(fn, node->left_child)
+                && implicit_ro_read(fn, node->right_child);
+        case ND_UNARY:
+            if (node->op.unop != OP_NOT && node->op.unop != OP_BITNOT) {
+                return false;
+            }
+            // fall through
+        case ND_WIDEN:
+        case ND_TOINT:
+            return scalar && type_is_inline_scalar(node->left_child->type)
+                && implicit_ro_read(fn, node->left_child);
+        case ND_CONDITIONAL:
+            return scalar && type_is_inline_scalar(node->cond->type)
+                && type_is_inline_scalar(node->then->type)
+                && type_is_inline_scalar(node->els->type)
+                && implicit_ro_read(fn, node->cond)
+                && implicit_ro_read(fn, node->then)
+                && implicit_ro_read(fn, node->els);
+        default:
+            return false;
+    }
+}
+
+static bool implicit_ro_body(const Function* fn, const Node* node) {
+    for (; node; node = node->next) {
+        if (node->scope_drops || node->drop_frees) {
+            return false;
+        }
+        switch (node->kind) {
+            case ND_RETURN:
+                if (node->ret_move_offset || !node->left_child
+                        || !type_is_inline_scalar(node->left_child->type)
+                        || !implicit_ro_read(fn, node->left_child)) {
+                    return false;
+                }
+                break;
+            case ND_IF:
+                if (!type_is_inline_scalar(node->cond->type)
+                        || !implicit_ro_read(fn, node->cond)
+                        || !implicit_ro_body(fn, node->then)
+                        || !implicit_ro_body(fn, node->els)) {
+                    return false;
+                }
+                break;
+            case ND_BLOCK:
+                if (!implicit_ro_body(fn, node->body)) {
+                    return false;
+                }
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
+static unsigned implicit_ro_params(const Function* fn) {
+    if (fn->klass || fn->is_lambda || !fn->name_tok
+            || (fn->len == 4 && !memcmp(fn->name, "main", 4))
+            || !type_is_inline_scalar(fn->return_type)) {
+        return 0;
+    }
+    unsigned params = 0;
+    for (int i = 0; i < fn->nparams; i++) {
+        if (fn->param_borrow[i] == BORROW_RW) {
+            return 0;
+        }
+        if (fn->param_borrow[i] == BORROW_NONE && implicit_ro_array(fn->param_types[i])) {
+            params |= 1u << i;
+        }
+    }
+    return params && owned_always_returns(fn->body) && implicit_ro_body(fn, fn->body)
+        ? params : 0;
+}
+
+// 関数値呼び出しは実行時に借用する関数を指し得る。候補がある位置の
+// 引数は呼び出し元に所有を残す。通常の直接呼び出しには要約を使う。
+static bool call_may_implicitly_borrow(Function* prog, const Node* call, int index) {
+    unsigned bit = 1u << index;
+    if (call->kind != ND_VCALL) {
+        return call->kind == ND_FUNCALL && !call->klass && call->func
+            && (call->func->implicit_ro_params & bit);
+    }
+    const Type* type = call->left_child->type;
+    if (!type || type->kind != TY_FUNC) {
+        return false;
+    }
+    for (const Function* fn = prog; fn; fn = fn->next) {
+        if ((fn->implicit_ro_params & bit) && fn->nparams == type->func_nparams) {
+            return true;
+        }
+    }
+    return false;
+}
+
 typedef struct RetList RetList;
 struct RetList {
     Node* ret;
@@ -17323,7 +17463,8 @@ static void lastuse_scan(Function* prog, Function* fn, Node* n, AnnotScan* as) {
         for (Node* a = n->args; a; a = a->next, i++) {
             if ((a->kind == ND_LVAR || a->kind == ND_GVAR)
                     && a->type && a->type->kind == TY_ARRAY
-                    && param_copies(call_param_type(n, i))) {
+                    && param_copies(call_param_type(n, i))
+                    && !call_may_implicitly_borrow(prog, n, i)) {
                 LastUse lu = { 0 };
                 lu.site = a;
                 lu.site_is_assign = false;
@@ -19165,6 +19306,7 @@ static void drop_analysis(Function* prog) {
     }
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->drop_vars = NULL;
+        fn->implicit_ro_params = !spell_emit_c && fn_body_checked(fn) ? implicit_ro_params(fn) : 0;
         fn->ret_owned = false;
         fn->ret_boundary_box = NULL;
         while (fn->gen_flags) {
@@ -19208,6 +19350,11 @@ static void drop_analysis(Function* prog) {
         as.npins = 0;
         as.unpinned = 0;
         for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
+            int i = layout_param_index(dv->offset);
+            if (i >= 0 && i < fn->nparams && dv->offset == layout_param_offset(i)
+                    && (fn->implicit_ro_params & (1u << i))) {
+                continue;
+            }
             if (iset_has(taints, dv->offset) || is_borrow_local(fn, dv->offset)) {
                 continue;
             }
