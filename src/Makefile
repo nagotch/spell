@@ -1,8 +1,9 @@
-CFLAGS=-std=c11 -g
+CFLAGS=-std=c11 -g -I.
 
-SRCS=$(filter-out funcs.c,$(wildcard *.c))
+SRCS=$(sort $(filter-out funcs.c,$(wildcard *.c */*.c)))
 OBJS=$(SRCS:.c=.o)
-LSP_OBJS=lsp.o lsp_diagnostics.o lsp_semantic.o
+LSP_SRCS=$(sort $(wildcard lsp/*.c lsp.c lsp_*.c))
+LSP_OBJS=$(LSP_SRCS:.c=.o)
 COMMON_OBJS=$(filter-out main.o $(LSP_OBJS),$(OBJS))
 
 all: spell spell-lsp
@@ -18,10 +19,13 @@ codegen.o asm_runtime_io.o asm_runtime_str.o asm_runtime_array.o asm_runtime_mem
 $(LSP_OBJS): lsp_diagnostics.h
 lsp.o lsp_semantic.o: lsp_internal.h
 
+print-common-objs:
+	@printf '%s\n' $(COMMON_OBJS)
+
 test: spell
 	./test.sh
 
 clean:
-	rm -f spell spell-lsp *.o *~ tmp*
+	rm -f spell spell-lsp *.o */*.o *~ tmp*
 
-.PHONY: test clean
+.PHONY: all test clean print-common-objs

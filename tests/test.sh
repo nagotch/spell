@@ -4431,12 +4431,9 @@ one_debug_location_test 'def main() { d = DSU(2); d._ps = [1, 2]; print(d.find(0
 if [ "$BACKEND" = "asm" ]; then
     # step 212: 参照の種類と、削除できる定義の範囲を後処理単体で確認する。
     codegen_test_objects=()
-    for obj in ../src/*.o; do
-        case "$obj" in
-            ../src/main.o|../src/lsp.o|../src/lsp_diagnostics.o|../src/lsp_semantic.o|../src/funcs.o) ;;
-            *) codegen_test_objects+=("$obj") ;;
-        esac
-    done
+    while IFS= read -r obj; do
+        [ -n "$obj" ] && codegen_test_objects+=("../src/$obj")
+    done < <(make -s --no-print-directory -C ../src print-common-objs)
     if ! cc -o labeltrim212 test_label_trim.c "${codegen_test_objects[@]}" || ! ./labeltrim212; then
         echo "step 212: unused local label trim failed"
         fail_count=$((fail_count+1))
