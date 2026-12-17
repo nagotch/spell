@@ -7469,6 +7469,19 @@ static Node* mark_reachable(Function* prog) {
 //   push R1 / pop R2  （違うレジスタ）→ mov R2, R1
 // オペランドはレジスタのみ（rsp は除外。メモリ operand は対象外）。
 
+static bool is_gp64_without_rsp(const char* reg, int len) {
+    static const char* regs[] = {
+        "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp",
+        "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+    };
+    for (int i = 0; i < (int)(sizeof(regs) / sizeof(regs[0])); i++) {
+        if (len == (int)strlen(regs[i]) && !memcmp(reg, regs[i], len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // 行が `push <reg>` / `pop <reg>` だけなら true を返し、reg に
 // レジスタ名、is_push に向きを返す
 static bool parse_push_pop(const char* line, int len, bool* is_push, char* reg) {
@@ -7508,16 +7521,7 @@ static bool parse_push_pop(const char* line, int len, bool* is_push, char* reg) 
     // トークンの形だけでは esp や sp のような別幅・スタックポイン
     // タの別名を排除できないため、許可リストで照合する。rsp はス
     // タックポインタそのものなので含めない）
-    static const char* regs[] = {
-        "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp",
-        "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
-    };
-    for (int i = 0; i < (int)(sizeof(regs) / sizeof(regs[0])); i++) {
-        if (!strcmp(reg, regs[i])) {
-            return true;
-        }
-    }
-    return false;
+    return is_gp64_without_rsp(reg, j);
 }
 
 static bool line_is(const char* line, int len, const char* text) {
@@ -7629,6 +7633,74 @@ static bool rax_clobbered_before_read(const char* p) {
     return false;
 }
 
+// step 223: 生成書式の mov で使う整数リテラルと64ビット汎用レジスタ。
+static bool is_dead_mov_source(const char* operand, int len) {
+    if (len == 0) {
+        return false;
+    }
+    if (operand[0] == 'r') {
+        return is_gp64_without_rsp(operand, len)
+            && !(len == 3 && !memcmp(operand, "rbp", 3));
+    }
+    int i = operand[0] == '-';
+    if (i == len) {
+        return false;
+    }
+    for (; i < len; i++) {
+        if (operand[i] < '0' || operand[i] > '9') {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool mov_overwritten_on_next_line(const char* line, int len,
+                                         const char* next) {
+    if (len < 9 || memcmp(line, "mov ", 4)) {
+        return false;
+    }
+    const char* dest = line + 4;
+    const char* comma = memchr(dest, ',', len - 4);
+    if (!comma) {
+        return false;
+    }
+    int dest_len = comma - dest;
+    int prefix_len = comma - line + 2;
+    if (prefix_len >= len || comma[1] != ' '
+            || !is_gp64_without_rsp(dest, dest_len)
+            || (dest_len == 3 && !memcmp(dest, "rbp", 3))
+            || !is_dead_mov_source(line + prefix_len, len - prefix_len)
+            || strncmp(line, next, prefix_len)) {
+        return false;
+    }
+    const char* source = next + prefix_len;
+    int source_len = strcspn(source, "\n");
+    return is_dead_mov_source(source, source_len)
+        && (source_len != dest_len || memcmp(source, dest, dest_len));
+}
+
+// push/pop から生成された mov も、後処理後の隣接行として調べる。
+static void remove_overwritten_movs(char* asm_text) {
+    bool in_text = false;
+    char* out = asm_text;
+    for (const char* line = asm_text; *line;) {
+        int len = strcspn(line, "\n");
+        const char* next = line + len + (line[len] == '\n');
+        if (line_is(line, len, ".text")) {
+            in_text = true;
+        } else if (line_is(line, len, ".data") || line_is(line, len, ".bss")
+                   || (len >= 8 && !memcmp(line, ".section", 8))) {
+            in_text = false;
+        }
+        if (!(in_text && mov_overwritten_on_next_line(line, len, next))) {
+            memmove(out, line, next - line);
+            out += next - line;
+        }
+        line = next;
+    }
+    *out = '\0';
+}
+
 char* peephole_asm(char* src) {
     int cap = (int)strlen(src) + 64;
     char* out = malloc(cap);
@@ -7728,6 +7800,7 @@ char* peephole_asm(char* src) {
         out[out_len++] = '\n';
     }
     out[out_len] = '\0';
+    remove_overwritten_movs(out);
     return out;
 }
 

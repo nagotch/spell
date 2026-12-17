@@ -4387,19 +4387,26 @@ one_debug_location_test 'def main() { d = DSU(2); d._ps = [1, 2]; print(d.find(0
 
 if [ "$BACKEND" = "asm" ]; then
     # step 212: 参照の種類と、削除できる定義の範囲を後処理単体で確認する。
-    label_trim_objects=()
+    codegen_test_objects=()
     for obj in ../src/*.o; do
         case "$obj" in
             ../src/main.o|../src/lsp.o|../src/funcs.o) ;;
-            *) label_trim_objects+=("$obj") ;;
+            *) codegen_test_objects+=("$obj") ;;
         esac
     done
-    if ! cc -o labeltrim212 test_label_trim.c "${label_trim_objects[@]}" || ! ./labeltrim212; then
+    if ! cc -o labeltrim212 test_label_trim.c "${codegen_test_objects[@]}" || ! ./labeltrim212; then
         echo "step 212: unused local label trim failed"
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
     rm -f labeltrim212
+    # step 223: 隣接 mov の除去条件を後処理単体で確認する。
+    if ! cc -o deadmov223 test_dead_mov.c "${codegen_test_objects[@]}" || ! ./deadmov223; then
+        echo "step 223: dead mov peephole failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f deadmov223
     one_nasm_test 'def main() { s = "a,b,c"; print(s.replace(",", "!")); }'
 fi
 
