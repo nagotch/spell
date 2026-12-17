@@ -14,6 +14,7 @@ spell-lsp: $(COMMON_OBJS) $(LSP_OBJS)
 	$(CC) -o spell-lsp $(COMMON_OBJS) $(LSP_OBJS) $(LDFLAGS)
 
 $(OBJS): spell.h
+codegen.o asm_runtime_io.o: codegen_internal.h
 $(LSP_OBJS): lsp_diagnostics.h
 lsp.o lsp_semantic.o: lsp_internal.h
 
