@@ -2715,3 +2715,9 @@ main の `03ee609` と変更後を x86-64 上で GCC 16.2.0 により
 生成 ASM のピープホール最適化を `src/codegen.c` から
 `src/asm_peephole.c` へ移した。`main.c` は従来どおり、
 生成テキストを `peephole_asm` に通してからラベル短縮とインデントを適用する。
+
+## step 232: ASM ラベル短縮・インデント処理の分離
+
+生成 ASM のラベル短縮 `asm_shorten_labels` とインデント処理
+`asm_add_indent` を `src/codegen.c` から `src/asm_format.c` へ移した。
+`main.c` は生成テキストにピープホール最適化、ラベル短縮、インデントの順で適用する。
