@@ -2796,3 +2796,13 @@ i5-14400F の CPU 2 に固定し、ウォームアップ後に実行順を交互
 `src/types.c` へ移し、`src/spell.h` で宣言して両バックエンドから共有した。
 あわせて `src/codegen_c.c` の `[fill; n]` での深さ計算も `copy_depth` に
 統一し、関数参照の解決での重複呼び出しをまとめた。生成コードと振る舞いは不変。
+
+## step 235: ASM I/O・CLI ランタイムヘルパの分離
+
+`src/codegen.c` から I/O・CLI 系の ASM ランタイムヘルパ出力（`__rt_spell_chars_to_bytes`、
+`__rt_spell_argc`、`__rt_spell_argv_chars`、`__rt_spell_read_file_chars`、
+`__rt_spell_read_stdin_chars`、`__rt_spell_io_ok`、`__rt_spell_write_file_chars`、
+`__rt_spell_stderr_chars`、`__rt_spell_exit`）を `src/asm_runtime_io.c` へ分離した。
+`emit_runtime_helpers` からは `asm_emit_io_runtime_helpers` を呼ぶ形にし、
+配列ヘッダ初期化ヘルパ `emit_array_header_init` / `emit_array_header_init_zero` と
+ともに `src/codegen_internal.h` で宣言した。ヘルパの出力順・生成コード・振る舞いは不変。
