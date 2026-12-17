@@ -1,0 +1,200 @@
+#include "codegen_internal.h"
+
+// ---- 実行時エラースタブ・debug 位置情報（step 142 / step 236 分離） ----
+
+typedef struct DbgSite DbgSite;
+struct DbgSite {
+    int label;
+    int line;
+    bool from_prelude;
+    DbgSiteKind kind;
+    DbgSite* next;
+};
+
+static DbgSite* dbg_sites;
+static DbgSite* dbg_sites_tail;
+static int dbg_nsites;
+
+// 位置表示の断片（地点スタブ・エラースタブ共用）
+static const char DBG_LOC_OPEN[] = "（";
+static const char DBG_LOC_COLON[] = ": ";
+static const char DBG_LOC_TAIL[] = "行目）\n";
+
+void asm_rt_dbg_reset(void) {
+    dbg_sites = NULL;
+    dbg_sites_tail = NULL;
+    dbg_nsites = 0;
+}
+
+int asm_rt_new_dbg_site(Node* node, bool from_prelude, DbgSiteKind kind) {
+    DbgSite* s = calloc(1, sizeof(DbgSite));
+    s->label = ++dbg_nsites;
+    s->line = node && node->tok ? node->tok->line : 0;
+    s->from_prelude = from_prelude;
+    s->kind = kind;
+    if (dbg_sites_tail) {
+        dbg_sites_tail->next = s;
+    } else {
+        dbg_sites = s;
+    }
+    dbg_sites_tail = s;
+    return s->label;
+}
+
+// バイト列を `.byte` として出す
+void asm_emit_byte_list(const char* bytes, int len) {
+    if (len <= 0) {
+        printf(".byte 0\n");
+        return;
+    }
+    printf(".byte ");
+    for (int i = 0; i < len; i++) {
+        if (i) {
+            printf(", ");
+        }
+        printf("%d", (unsigned char)bytes[i]);
+    }
+    printf("\n");
+}
+
+// submit モードおよび内部エラー用の異常終了スタブ共通本体。
+// stderr へメッセージを出して終了コード 1 で終わる。戻らないため、
+// rsp は libc 呼び出しの整列に合わせて切り捨てるだけでよい。
+static void emit_rt_error_body(const char* fn_label, const char* msg_label,
+        const char* msg, int msg_len) {
+    printf("%s:\n", fn_label);
+    printf("and rsp, -16\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + %s]\n", msg_label);
+    printf("mov rdx, %d\n", msg_len);
+    printf("call write\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
+    printf("%s:\n", msg_label);
+    asm_emit_byte_list(msg, msg_len);
+}
+
+// debug モードのエラースタブ本体（step 142）。地点スタブが運んだ
+// 位置（ebx = 行番号、r12 = ファイル名、r13 = その長さ）を、基本
+// メッセージの後ろへ「（ファイル名: 行行目）」の形で続けて出す。
+static void emit_rt_error_debug_body(const char* fn_label, const char* msg_label,
+        const char* msg, int msg_len) {
+    printf("%s:\n", fn_label);
+    printf("and rsp, -16\n");
+    printf("sub rsp, 32\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + %s]\n", msg_label);
+    printf("mov rdx, %d\n", msg_len);
+    printf("call write\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_dbg_open]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_OPEN) - 1));
+    printf("call write\n");
+    printf("mov rdi, 2\n");
+    printf("mov rsi, r12\n");
+    printf("mov rdx, r13\n");
+    printf("call write\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_dbg_colon]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_COLON) - 1));
+    printf("call write\n");
+    int digit_label = cg_new_label();
+    printf("lea rcx, [rsp + 32]\n");
+    printf("mov eax, ebx\n");
+    printf("mov r8, 10\n");
+    printf(".Ldbgdigit%d:\n", digit_label);
+    printf("xor edx, edx\n");
+    printf("div r8\n");
+    printf("add rdx, 48\n");
+    printf("dec rcx\n");
+    printf("mov [rcx], dl\n");
+    printf("test rax, rax\n");
+    printf("jne .Ldbgdigit%d\n", digit_label);
+    printf("mov rdi, 2\n");
+    printf("mov rsi, rcx\n");
+    printf("lea rdx, [rsp + 32]\n");
+    printf("sub rdx, rcx\n");
+    printf("call write\n");
+    printf("mov rdi, 2\n");
+    printf("lea rsi, [rip + __spell_dbg_tail]\n");
+    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_TAIL) - 1));
+    printf("call write\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
+    printf("%s:\n", msg_label);
+    asm_emit_byte_list(msg, msg_len);
+}
+
+static void emit_rt_user_error(const char* fn_label, const char* msg_label,
+        const char* base_msg) {
+    int base_len = (int)strlen(base_msg);
+    if (spell_debug_mode) {
+        emit_rt_error_debug_body(fn_label, msg_label, base_msg, base_len);
+    } else {
+        char buf[256];
+        int len = snprintf(buf, sizeof(buf), "%s\n", base_msg);
+        emit_rt_error_body(fn_label, msg_label, buf, len);
+    }
+}
+
+static const char* dbg_site_target(DbgSiteKind kind) {
+    switch (kind) {
+        case DBG_SITE_INF:    return "__rt_spell_inf_error";
+        case DBG_SITE_UNPACK: return "__rt_spell_unpack_error";
+        case DBG_SITE_SHIFT:  return "__rt_spell_shift_error";
+        default:              return "__rt_spell_index_error";
+    }
+}
+
+// 地点スタブと、位置表示の断片・ファイル名の実体を出す（step 142、
+// debug モード専用）。地点スタブは位置レジスタを積んで共通スタブ
+// へ飛ぶだけのもの
+static void emit_dbg_sites(void) {
+    const char* user_name = src_name ? src_name : "";
+    for (DbgSite* s = dbg_sites; s; s = s->next) {
+        const char* file = s->from_prelude ? spell_prelude_src_name : user_name;
+        printf("__spell_dbgerr%d:\n", s->label);
+        printf("mov ebx, %d\n", s->line);
+        printf("lea r12, [rip + %s]\n", s->from_prelude ? "__spell_file_prelude" : "__spell_file_user");
+        printf("mov r13, %d\n", (int)strlen(file));
+        printf("jmp %s\n", dbg_site_target(s->kind));
+    }
+    printf("__spell_dbg_open:\n");
+    asm_emit_byte_list(DBG_LOC_OPEN, (int)(sizeof(DBG_LOC_OPEN) - 1));
+    printf("__spell_dbg_colon:\n");
+    asm_emit_byte_list(DBG_LOC_COLON, (int)(sizeof(DBG_LOC_COLON) - 1));
+    printf("__spell_dbg_tail:\n");
+    asm_emit_byte_list(DBG_LOC_TAIL, (int)(sizeof(DBG_LOC_TAIL) - 1));
+    printf("__spell_file_user:\n");
+    asm_emit_byte_list(user_name, (int)strlen(user_name));
+    printf("__spell_file_prelude:\n");
+    asm_emit_byte_list(spell_prelude_src_name, (int)strlen(spell_prelude_src_name));
+}
+
+void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
+        bool used_unpack, bool used_shift, bool used_align) {
+    if (used_inf) {
+        emit_rt_user_error("__rt_spell_inf_error", "__spell_inf_err_msg",
+            "エラー: inf の未定義演算です（inf - inf、inf * 0 など）");
+    }
+    if (used_index) {
+        emit_rt_user_error("__rt_spell_index_error", "__spell_index_err_msg",
+            "エラー: 添え字が範囲外です");
+    }
+    if (used_unpack) {
+        emit_rt_user_error("__rt_spell_unpack_error", "__spell_unpack_err_msg",
+            "エラー: 分解代入の個数が一致しません");
+    }
+    if (used_shift) {
+        emit_rt_user_error("__rt_spell_shift_error", "__spell_shift_err_msg",
+            "エラー: シフト量が負です");
+    }
+    if (spell_debug_mode && dbg_sites) {
+        emit_dbg_sites();
+    }
+    if (used_align) {
+        static const char msg[] = "内部エラー: 呼び出し地点のスタック整列がずれています\n";
+        emit_rt_error_body("__rt_spell_align_error", "__spell_align_err_msg",
+            msg, (int)(sizeof(msg) - 1));
+    }
+}

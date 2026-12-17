@@ -1,0 +1,295 @@
+#include "codegen_internal.h"
+
+// ---- 文字列・数値変換・出力・f-string ランタイムヘルパ（step 236 分離） ----
+
+// step 176: [rbp-32, rbp-12) に最大20文字を末尾から置く。
+// 大きさは符号なしで扱い、INT64_MIN も一桁につき div 一回で変換する。
+// 入力は rdi、結果の先頭は rsi。
+static void emit_int_decimal_digits(void) {
+    int digit = cg_new_label();
+    int done = cg_new_label();
+    printf("lea rsi, [rbp-12]\n");
+    printf("mov rax, rdi\n");
+    printf("neg rax\n");
+    printf("test rdi, rdi\n");
+    printf("cmovns rax, rdi\n");
+    printf("mov ecx, 10\n");
+    printf(".L%d:\n", digit);
+    printf("xor edx, edx\n");
+    printf("div rcx\n");
+    printf("add dl, 48\n");
+    printf("dec rsi\n");
+    printf("mov [rsi], dl\n");
+    printf("test rax, rax\n");
+    printf("jne .L%d\n", digit);
+    printf("test rdi, rdi\n");
+    printf("jns .L%d\n", done);
+    printf("dec rsi\n");
+    printf("mov byte ptr [rsi], 45\n");
+    printf(".L%d:\n", done);
+}
+
+void asm_emit_rt_int_to_str(void) {
+    Class* str_class = find_class("str", 3);
+    int header = layout_array_header_bytes();
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス、rbp、32バイトの作業領域
+    printf("__rt_spell_int_to_str:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("sub rsp, 32\n");
+    emit_int_decimal_digits();
+    printf("mov [rbp-8], rsi\n");
+    printf("lea rdi, [rbp-12+%d]\n", header);
+    printf("sub rdi, rsi\n");
+    cg_emit_rt_call("malloc");
+    printf("mov rsi, [rbp-8]\n");
+    printf("lea rcx, [rbp-12]\n");
+    printf("sub rcx, rsi\n");
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("lea rdi, [rax+%d]\n", header);
+    printf("mov [rbp-8], rdi\n");
+    printf("rep movsb\n");
+    // 配列はフィールドへの書き戻し時に単独で解放され得る。
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rbp-8]\n");
+    printf("mov [rax+%d], rcx\n", str_class->fields->offset);
+    printf("leave\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+void asm_emit_rt_print_int(void) {
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス、rbp、32バイトの作業領域
+    printf("__rt_spell_print_int:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("sub rsp, 32\n");
+    emit_int_decimal_digits();
+    printf("mov byte ptr [rbp-12], 0\n");
+    printf("mov rdi, rsi\n");
+    cg_emit_rt_call("puts");
+    printf("xor eax, eax\n");
+    printf("leave\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+void asm_emit_rt_print_str(void) {
+    int done = cg_new_label();
+    printf("__rt_spell_print_str:\n");
+    printf("mov rdx, [rdi-%d]\n", layout_word_bytes());
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", done);
+    printf("mov esi, 1\n");
+    printf("mov rcx, [rip + stdout@GOTPCREL]\n");
+    printf("mov rcx, [rcx]\n");
+    int saved_depth = cg_set_stack_depth(1); // 戻りアドレス
+    cg_emit_rt_call("fwrite");
+    cg_set_stack_depth(saved_depth);
+    printf(".L%d:\nxor eax, eax\nret\n", done);
+}
+
+void asm_emit_rt_str_lt(void) {
+    int result = cg_new_label();
+    int word = layout_word_bytes();
+    printf("__rt_spell_str_lt:\n");
+    printf("mov rax, [rdi-%d]\n", word);
+    printf("mov rcx, [rsi-%d]\n", word);
+    printf("mov rdx, rax\n");
+    printf("cmp rax, rcx\n");
+    printf("cmova rdx, rcx\n");
+    // 共通部分が空または同値なら、長さの差の符号を使う。
+    printf("sub rax, rcx\n");
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", result);
+
+    // 戻りアドレスと長さの差の2ワードで libc 呼び出しを整列する。
+    int saved_depth = cg_set_stack_depth(1);
+    cg_emit_push("rax");
+    cg_emit_rt_call("memcmp");
+    cg_emit_pop("rdx");
+    cg_set_stack_depth(saved_depth);
+
+    printf("movsxd rax, eax\n");
+    printf("test eax, eax\n");
+    printf("cmovz rax, rdx\n");
+    printf(".L%d:\n", result);
+    printf("shr rax, 63\n");
+    printf("ret\n");
+}
+
+void asm_emit_rt_str_find(void) {
+    int empty = cg_new_label();
+    int missing = cg_new_label();
+    int single = cg_new_label();
+    int result = cg_new_label();
+    int word = layout_word_bytes();
+    printf("__rt_spell_str_find:\n");
+    printf("mov rcx, [rsi-%d]\n", word);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", empty);
+    printf("mov rax, [rdi-%d]\n", word);
+    printf("cmp rax, rcx\n");
+    printf("jb .L%d\n", missing);
+
+    // libc 呼び出し後に添字へ戻せるよう、検索元を退避する。
+    // 戻りアドレスと退避したポインタの2ワードで呼び出しは整列する。
+    int saved_depth = cg_set_stack_depth(1);
+    cg_emit_push("rdi");
+    printf("cmp rcx, 1\n");
+    printf("je .L%d\n", single);
+    printf("mov rdx, rsi\n");
+    printf("mov rsi, rax\n");
+    cg_emit_rt_call("memmem");
+    printf("jmp .L%d\n", result);
+    printf(".L%d:\n", single);
+    printf("movzx esi, byte ptr [rsi]\n");
+    printf("mov rdx, rax\n");
+    cg_emit_rt_call("memchr");
+    printf(".L%d:\n", result);
+    cg_emit_pop("rdx");
+    cg_set_stack_depth(saved_depth);
+
+    printf("test rax, rax\n");
+    printf("jz .L%d\n", missing);
+    printf("sub rax, rdx\n");
+    printf("ret\n");
+    printf(".L%d:\nxor eax, eax\nret\n", empty);
+    printf(".L%d:\nmov rax, -1\nret\n", missing);
+}
+
+// step 218: 新しい str が所有する配列に ASCII 大文字化の結果を直接書く。
+void asm_emit_rt_str_upper(void) {
+    Class* str_class = find_class("str", 3);
+    int word = layout_word_bytes();
+    int header = layout_array_header_bytes();
+    int vector_loop = cg_new_label();
+    int tail = cg_new_label();
+    int scalar_loop = cg_new_label();
+    int done = cg_new_label();
+    int saved_depth = cg_set_stack_depth(1); // 戻りアドレス
+    printf("__rt_spell_str_upper:\n");
+    cg_emit_push("rdi");
+    printf("mov rdi, [rdi-%d]\n", word);
+    printf("add rdi, %d\n", header);
+    cg_emit_rt_call("malloc");
+    cg_emit_pop("rsi");
+    printf("mov rdx, [rsi-%d]\n", word);
+    emit_array_header_init("rax", "rdx", "rdx");
+    printf("lea rdi, [rax+%d]\n", header);
+    cg_emit_push("rdi");
+
+    // SSE2: 31 を足すと a-z は符号付きの -128 から -103 に写る。
+    // -102 との比較でその範囲だけを選ぶ。
+    printf("cmp rdx, 16\njb .L%d\n", tail);
+    printf("mov eax, 0x1f1f1f1f\nmovd xmm2, eax\npshufd xmm2, xmm2, 0\n");
+    printf("mov eax, 0x9a9a9a9a\nmovd xmm3, eax\npshufd xmm3, xmm3, 0\n");
+    printf("mov eax, 0x20202020\nmovd xmm4, eax\npshufd xmm4, xmm4, 0\n");
+    printf(".L%d:\n", vector_loop);
+    printf("movdqu xmm0, [rsi]\n");
+    printf("movdqa xmm1, xmm3\n");
+    printf("movdqa xmm5, xmm0\npaddb xmm5, xmm2\n");
+    printf("pcmpgtb xmm1, xmm5\npand xmm1, xmm4\npsubb xmm0, xmm1\n");
+    printf("movdqu [rdi], xmm0\n");
+    printf("add rsi, 16\nadd rdi, 16\nsub rdx, 16\n");
+    printf("cmp rdx, 16\njae .L%d\n", vector_loop);
+
+    printf(".L%d:\ntest rdx, rdx\njz .L%d\n", tail, done);
+    printf(".L%d:\n", scalar_loop);
+    printf("movzx eax, byte ptr [rsi]\n");
+    printf("lea ecx, [rax-97]\nlea r8d, [rax-32]\n");
+    printf("cmp ecx, 25\ncmovbe eax, r8d\n");
+    printf("mov [rdi], al\ninc rsi\ninc rdi\ndec rdx\n");
+    printf("jnz .L%d\n", scalar_loop);
+
+    // 配列はフィールドへの書き戻し時に単独で解放され得る。
+    printf(".L%d:\n", done);
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    cg_emit_rt_call("malloc");
+    cg_emit_pop("rcx");
+    printf("mov [rax+%d], rcx\n", str_class->fields->offset);
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+// 純粋な補間式の評価後に、各 int をスタック上で一度だけ桁取りする。
+// リテラルと int.__str__ が 0 に返す共有 str は実行時の内容を読む。
+// 合計長が決まったら、最終 str が所有する配列へ各部品をまとめて写す。
+void asm_emit_rt_fstr(int zero_lit) {
+    int saved_depth = cg_set_stack_depth(1);
+    printf("__rt_spell_fstr:\n");
+    cg_emit_push("rbx");
+    cg_emit_push("r12");
+    cg_emit_push("r13");
+    cg_emit_push("r14");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, rdi\n");
+    printf("imul rsi, %d\n", FSTR_PART_BYTES);
+    printf("lea r13, [rdi+rsi]\n");
+    printf("xor r14d, r14d\n");
+    printf(".Lrt_fstr_measure:\n");
+    printf("mov rax, [r12]\n");
+    printf("cmp qword ptr [r12+8], 0\n");
+    printf("je .Lrt_fstr_literal\n");
+    printf("mov r8, rax\n");
+    printf("test rax, rax\n");
+    printf("jne .Lrt_fstr_integer\n");
+    cg_emit_str_literal_ref(zero_lit);
+    printf(".Lrt_fstr_literal:\n");
+    printf("mov rdi, [rax]\n");
+    printf("mov rcx, [rdi-8]\n");
+    printf("jmp .Lrt_fstr_part\n");
+    printf(".Lrt_fstr_integer:\n");
+    printf("lea rdi, [r12+%d]\n", FSTR_PART_BYTES);
+    printf("jns .Lrt_fstr_digits\n");
+    // MIN_INT も符号なしの絶対値として扱える。
+    printf("neg rax\n");
+    printf(".Lrt_fstr_digits:\n");
+    printf("mov esi, 10\n");
+    printf(".Lrt_fstr_digit:\n");
+    printf("xor edx, edx\n");
+    printf("div rsi\n");
+    printf("add dl, 48\n");
+    printf("dec rdi\n");
+    printf("mov [rdi], dl\n");
+    printf("test rax, rax\n");
+    printf("jne .Lrt_fstr_digit\n");
+    printf("test r8, r8\n");
+    printf("jns .Lrt_fstr_digit_len\n");
+    printf("dec rdi\n");
+    printf("mov byte ptr [rdi], 45\n");
+    printf(".Lrt_fstr_digit_len:\n");
+    printf("lea rcx, [r12+%d]\n", FSTR_PART_BYTES);
+    printf("sub rcx, rdi\n");
+    printf(".Lrt_fstr_part:\n");
+    printf("mov [r12], rdi\n");
+    printf("mov [r12+8], rcx\n");
+    printf("add r14, rcx\n");
+    printf("add r12, %d\n", FSTR_PART_BYTES);
+    printf("cmp r12, r13\n");
+    printf("jb .Lrt_fstr_measure\n");
+
+    int header = layout_array_header_bytes();
+    printf("lea rdi, [r14+%d]\n", header);
+    cg_emit_rt_call("malloc");
+    emit_array_header_init("rax", "r14", "r14");
+    printf("lea r12, [rax+%d]\n", header);
+    printf("mov rdi, r12\n");
+    printf(".Lrt_fstr_copy:\n");
+    printf("mov rsi, [rbx]\n");
+    printf("mov rcx, [rbx+8]\n");
+    printf("rep movsb\n");
+    printf("add rbx, %d\n", FSTR_PART_BYTES);
+    printf("cmp rbx, r13\n");
+    printf("jb .Lrt_fstr_copy\n");
+    printf("mov edi, %d\n", layout_word_bytes());
+    cg_emit_rt_call("malloc");
+    printf("mov [rax], r12\n");
+    cg_emit_pop("r14");
+    cg_emit_pop("r13");
+    cg_emit_pop("r12");
+    cg_emit_pop("rbx");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}

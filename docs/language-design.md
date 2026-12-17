@@ -2806,3 +2806,28 @@ i5-14400F の CPU 2 に固定し、ウォームアップ後に実行順を交互
 `emit_runtime_helpers` からは `asm_emit_io_runtime_helpers` を呼ぶ形にし、
 配列ヘッダ初期化ヘルパ `emit_array_header_init` / `emit_array_header_init_zero` と
 ともに `src/codegen_internal.h` で宣言した。ヘルパの出力順・生成コード・振る舞いは不変。
+
+## step 236: ASM ランタイムヘルパ残りの機能単位分離
+
+step 235 に続き、`src/codegen.c` に残っていた ASM ランタイムヘルパ出力および
+関連する登録・記述子生成を機能単位で4ファイルへ分離した。
+
+- `src/asm_runtime_str.c`: 文字列・数値変換・出力・f-string 系（`__rt_spell_int_to_str`、
+  `__rt_spell_print_int`、`__rt_spell_print_str`、`__rt_spell_str_lt`、
+  `__rt_spell_str_find`、`__rt_spell_str_upper`、`__rt_spell_fstr`）
+- `src/asm_runtime_array.c`: 配列組み込み・区間和キャッシュ系（`__rt_spell_int_array_slice`、
+  `__rt_spell_char_array_eq`、`__rt_spell_int_array_eq`、`__rt_spell_int_array_count`、
+  `__rt_spell_int_array_max`、`__rt_spell_int_array_sum`、`__rt_spell_rangesum`、
+  `__rt_spell_rs_disable`、および区間和構造記述子 `__spell_rs_desc_*`）
+- `src/asm_runtime_mem.c`: 値セマンティクスに基づく複製・解放およびタプル確保統計
+  （`__rt_spell_copy_array`、`__rt_spell_free_array`、`__rt_spell_free_<Class>`、
+  `__rt_spell_copy_tuple_*`、`__rt_spell_free_tuple_*`、`__rt_spell_copy_atuple_*`、
+  `__rt_spell_free_atuple_*`、`__spell_tuple_alloc_report`、および呼び出し・登録ヘルパ）
+- `src/asm_runtime_error.c`: 実行時エラースタブ（submit / debug 共通化）と debug 位置
+  情報スタブ（`__rt_spell_inf_error`、`__rt_spell_index_error`、`__rt_spell_unpack_error`、
+  `__rt_spell_shift_error`、`__rt_spell_align_error`、`__spell_dbgerr*`、および共通の
+  `.byte` 出力 `asm_emit_byte_list`）
+
+`src/codegen.c` 側との境界は `src/codegen_internal.h` に集約し、重複していた submit 向け
+エラースタブ本体・NULL ガード・`.byte` 出力ループを共通化した。ヘルパの出力順・
+生成コード・振る舞いは不変。

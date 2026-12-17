@@ -1,0 +1,495 @@
+#include "codegen_internal.h"
+
+// ---- 配列組み込み・キャッシュ付き区間和ランタイムヘルパ（step 236 分離） ----
+
+// rdi = self、rsi = lo、rdx = hi。境界は 0 <= lo <= hi <= self.len。
+void asm_emit_rt_int_array_slice(void) {
+    int header = layout_array_header_bytes();
+    int stride = layout_word_bytes();
+    int done = cg_new_label();
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレスと24バイトの作業領域
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_SLICE));
+    printf("sub rsp, 24\n");
+    printf("sub rdx, rsi\n");
+    printf("lea rsi, [rdi+rsi*%d]\n", stride);
+    printf("mov [rsp], rsi\n");
+    printf("mov [rsp+8], rdx\n");
+    printf("lea rdi, [rdx*%d+%d]\n", stride, header);
+    cg_emit_rt_call("malloc");
+    printf("mov rdx, [rsp+8]\n");
+    emit_array_header_init("rax", "rdx", "rdx");
+    printf("add rax, %d\n", header);
+    printf("test rdx, rdx\n");
+    printf("je .L%d\n", done);
+    printf("mov rdi, rax\n");
+    printf("mov rsi, [rsp]\n");
+    printf("imul rdx, %d\n", stride);
+    cg_emit_rt_call("memcpy");
+    printf(".L%d:\n", done);
+    printf("add rsp, 24\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+void asm_emit_rt_array_eq(SpellBuiltin builtin) {
+    int different = cg_new_label();
+    int same = cg_new_label();
+    printf("%s:\n", builtin_rt_name(builtin));
+    printf("mov rdx, [rdi-%d]\n", layout_word_bytes());
+    printf("cmp rdx, [rsi-%d]\n", layout_word_bytes());
+    printf("jne .L%d\n", different);
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", same);
+    if (builtin == BUILTIN_INT_ARRAY_EQ) {
+        printf("lea rdx, [rdx*%d]\n", layout_word_bytes());
+    }
+    // ヘルパ入口では戻りアドレスの1ワードが積まれている。
+    int saved_depth = cg_set_stack_depth(1);
+    cg_emit_rt_call("memcmp");
+    cg_set_stack_depth(saved_depth);
+    printf("test eax, eax\n");
+    printf("jne .L%d\n", different);
+    printf(".L%d:\nmov eax, 1\nret\n", same);
+    printf(".L%d:\nxor eax, eax\nret\n", different);
+}
+
+void asm_emit_rt_int_array_count(void) {
+    int loop = cg_new_label();
+    int done = cg_new_label();
+    int word = layout_word_bytes();
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_COUNT));
+    printf("xor eax, eax\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", done);
+    printf("lea rcx, [rdi+rcx*%d]\n", word);
+    printf("xor edx, edx\n");
+    printf(".L%d:\n", loop);
+    printf("cmp [rdi], rsi\n");
+    printf("sete dl\n");
+    printf("add rax, rdx\n");
+    printf("add rdi, %d\n", word);
+    printf("cmp rdi, rcx\n");
+    printf("jne .L%d\n", loop);
+    printf(".L%d:\nret\n", done);
+}
+
+void asm_emit_rt_int_array_sum(void) {
+    int loop = cg_new_label();
+    int tail = cg_new_label();
+    int done = cg_new_label();
+    int word = layout_word_bytes();
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_SUM));
+    printf("xor eax, eax\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("mov rdx, rcx\n");
+    printf("shr rdx, 1\n");
+    printf("jz .L%d\n", tail);
+    // SSE2 の各レーンも通常の int 加算と同じく下位 64 ビットを残す。
+    printf("pxor xmm0, xmm0\n");
+    printf(".L%d:\n", loop);
+    printf("movdqu xmm1, [rdi]\n");
+    printf("paddq xmm0, xmm1\n");
+    printf("add rdi, %d\n", 2 * word);
+    printf("dec rdx\n");
+    printf("jnz .L%d\n", loop);
+    printf("movdqa xmm1, xmm0\n");
+    printf("psrldq xmm1, %d\n", word);
+    printf("paddq xmm0, xmm1\n");
+    printf("movq rax, xmm0\n");
+    printf(".L%d:\n", tail);
+    printf("test cl, 1\n");
+    printf("jz .L%d\n", done);
+    printf("add rax, [rdi]\n");
+    printf(".L%d:\nret\n", done);
+}
+
+void asm_emit_rt_int_array_max(void) {
+    int loop = cg_new_label();
+    int done = cg_new_label();
+    int word = layout_word_bytes();
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_MAX));
+    printf("mov rax, rsi\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("lea rcx, [rdi+rcx*%d]\n", word);
+    printf("add rdi, %d\n", word);
+    printf("cmp rdi, rcx\n");
+    printf("je .L%d\n", done);
+    printf(".L%d:\n", loop);
+    printf("mov rdx, [rdi]\n");
+    printf("cmp rax, rdx\n");
+    printf("cmovl rax, rdx\n");
+    printf("add rdi, %d\n", word);
+    printf("cmp rdi, rcx\n");
+    printf("jne .L%d\n", loop);
+    printf(".L%d:\nret\n", done);
+}
+
+// ---- キャッシュ付き区間和の構造記述子・ランタイム本体（step 164） ----
+
+typedef struct RsDesc {
+    int label;
+    unsigned char* bytes;
+    int len;
+    struct RsDesc* next;
+} RsDesc;
+
+static RsDesc* rs_descs;
+static int rs_desc_count;
+static unsigned char* rs_buf;
+static int rs_buf_len;
+static int rs_buf_cap;
+
+void asm_rt_rs_reset(void) {
+    rs_descs = NULL;
+    rs_desc_count = 0;
+}
+
+static void rs_put(int b) {
+    if (rs_buf_len == rs_buf_cap) {
+        rs_buf_cap = rs_buf_cap ? rs_buf_cap * 2 : 64;
+        rs_buf = realloc(rs_buf, (size_t)rs_buf_cap);
+    }
+    rs_buf[rs_buf_len++] = (unsigned char)b;
+}
+
+static bool rs_contains_rec(Type* t, Class** seen, int nseen) {
+    if (!t) return false;
+    switch (t->kind) {
+        case TY_ARRAY:
+            if (!t->elem) return false;
+            if (t->elem->kind == TY_INT || t->elem->kind == TY_UNKNOWN
+                    || t->elem->kind == TY_VAR) return true;
+            return rs_contains_rec(t->elem, seen, nseen);
+        case TY_TUPLE:
+            for (int i = 0; i < t->count; i++) {
+                if (rs_contains_rec(t->elems[i], seen, nseen)) return true;
+            }
+            return false;
+        case TY_CLASS: {
+            if (!t->klass) return false;
+            for (int i = 0; i < nseen; i++) {
+                if (seen[i] == t->klass) return false;
+            }
+            if (nseen >= 16) return false;
+            seen[nseen] = t->klass;
+            for (Field* f = t->klass->fields; f; f = f->next) {
+                if (rs_contains_rec(f->type, seen, nseen + 1)) return true;
+            }
+            return false;
+        }
+        case TY_ADDR:
+            return rs_contains_rec(t->elem, seen, nseen);
+        default:
+            return false;
+    }
+}
+
+static void rs_build_rec(Type* t, Class** seen, int nseen) {
+    if (!t || !rs_contains_rec(t, seen, nseen)) {
+        rs_put('.');
+        return;
+    }
+    switch (t->kind) {
+        case TY_ARRAY:
+            if (t->elem->kind == TY_INT || t->elem->kind == TY_UNKNOWN
+                    || t->elem->kind == TY_VAR) {
+                rs_put('I');
+            } else {
+                rs_put('A');
+                rs_build_rec(t->elem, seen, nseen);
+            }
+            return;
+        case TY_TUPLE: {
+            int at = rs_buf_len;
+            rs_put('T');
+            rs_put(0);
+            int n = 0;
+            for (int i = 0; i < t->count; i++) {
+                if (!rs_contains_rec(t->elems[i], seen, nseen)) continue;
+                rs_put(i);
+                rs_build_rec(t->elems[i], seen, nseen);
+                n++;
+            }
+            rs_buf[at + 1] = (unsigned char)n;
+            return;
+        }
+        case TY_CLASS: {
+            seen[nseen] = t->klass;
+            int at = rs_buf_len;
+            rs_put('T');
+            rs_put(0);
+            int n = 0;
+            for (Field* f = t->klass->fields; f; f = f->next) {
+                if (!rs_contains_rec(f->type, seen, nseen + 1)) continue;
+                rs_put(f->offset / layout_word_bytes());
+                rs_build_rec(f->type, seen, nseen + 1);
+                n++;
+            }
+            rs_buf[at + 1] = (unsigned char)n;
+            return;
+        }
+        case TY_ADDR:
+            rs_put('D');
+            rs_build_rec(t->elem, seen, nseen);
+            return;
+        default:
+            rs_put('.');
+            return;
+    }
+}
+
+int asm_rt_rs_desc_label(Type* t) {
+    rs_buf_len = 0;
+    Class* seen[16];
+    rs_build_rec(t, seen, 0);
+    RsDesc* d = calloc(1, sizeof(RsDesc));
+    d->label = ++rs_desc_count;
+    d->len = rs_buf_len;
+    d->bytes = malloc((size_t)d->len);
+    memcpy(d->bytes, rs_buf, (size_t)d->len);
+    d->next = rs_descs;
+    rs_descs = d;
+    return d->label;
+}
+
+static void emit_rs_descs(void) {
+    if (!rs_descs) return;
+    printf(".data\n");
+    for (RsDesc* d = rs_descs; d; d = d->next) {
+        printf("__spell_rs_desc_%d:\n", d->label);
+        asm_emit_byte_list((const char*)d->bytes, d->len);
+    }
+}
+
+// キャッシュ付き区間和の実体（step 164）: rdi = 配列（要素0の
+// 位置）、rsi = 下限、rdx = 上限、rcx = 終端を含むか。
+// 範囲の正規化はスライスと同じ規約: 負数は末尾から数え、
+// [0, 長さ] へ丸め、上限が下限以下なら空で 0（キャッシュは
+// 作らない）。終端を含む形は上限を添え字として [-1, 長さ-1] へ
+// 丸めてから +1 する。キャッシュ未構築（ヘッダ先頭ワードが 0）
+// なら累積和を構築して格納し、以降は差分で O(1)。番兵 1
+// （要素アドレスが逃げた配列）ではキャッシュせず直接足す
+static void emit_rt_rangesum(void) {
+    printf("__rt_spell_rangesum:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("push r15\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, rsi\n");
+    printf("mov r13, rdx\n");
+    printf("mov r14, [rbx-%d]\n", layout_word_bytes());
+    // 下限の正規化
+    printf("cmp r12, 0\n");
+    printf("jge .Lrs_lo_pos\n");
+    printf("add r12, r14\n");
+    printf(".Lrs_lo_pos:\n");
+    printf("cmp r12, 0\n");
+    printf("jge .Lrs_lo_hi\n");
+    printf("xor r12, r12\n");
+    printf(".Lrs_lo_hi:\n");
+    printf("cmp r12, r14\n");
+    printf("jle .Lrs_lo_done\n");
+    printf("mov r12, r14\n");
+    printf(".Lrs_lo_done:\n");
+    // 上限の正規化
+    printf("test rcx, rcx\n");
+    printf("je .Lrs_hi_excl\n");
+    printf("cmp r13, 0\n");
+    printf("jge .Lrs_hi_i_pos\n");
+    printf("add r13, r14\n");
+    printf(".Lrs_hi_i_pos:\n");
+    printf("cmp r13, -1\n");
+    printf("jge .Lrs_hi_i_hi\n");
+    printf("mov r13, -1\n");
+    printf(".Lrs_hi_i_hi:\n");
+    printf("mov rax, r14\n");
+    printf("dec rax\n");
+    printf("cmp r13, rax\n");
+    printf("jle .Lrs_hi_i_done\n");
+    printf("mov r13, rax\n");
+    printf(".Lrs_hi_i_done:\n");
+    printf("inc r13\n");
+    printf("jmp .Lrs_range\n");
+    printf(".Lrs_hi_excl:\n");
+    printf("cmp r13, 0\n");
+    printf("jge .Lrs_hi_pos\n");
+    printf("add r13, r14\n");
+    printf(".Lrs_hi_pos:\n");
+    printf("cmp r13, 0\n");
+    printf("jge .Lrs_hi_hi\n");
+    printf("xor r13, r13\n");
+    printf(".Lrs_hi_hi:\n");
+    printf("cmp r13, r14\n");
+    printf("jle .Lrs_range\n");
+    printf("mov r13, r14\n");
+    printf(".Lrs_range:\n");
+    printf("cmp r13, r12\n");
+    printf("jle .Lrs_empty\n");
+    printf("mov r15, [rbx-%d]\n", layout_array_header_bytes());
+    printf("cmp r15, 1\n");
+    printf("je .Lrs_direct\n");
+    printf("test r15, r15\n");
+    printf("jne .Lrs_have\n");
+    // 累積和の構築
+    printf("lea rdi, [r14+1]\n");
+    printf("imul rdi, %d\n", layout_word_bytes());
+    printf("call malloc\n");
+    printf("mov r15, rax\n");
+    printf("mov qword ptr [r15], 0\n");
+    printf("xor rcx, rcx\n");
+    printf(".Lrs_build:\n");
+    printf("cmp rcx, r14\n");
+    printf("jae .Lrs_built\n");
+    printf("mov rax, [r15+rcx*%d]\n", layout_word_bytes());
+    printf("add rax, [rbx+rcx*%d]\n", layout_word_bytes());
+    printf("mov [r15+rcx*%d+%d], rax\n", layout_word_bytes(), layout_word_bytes());
+    printf("inc rcx\n");
+    printf("jmp .Lrs_build\n");
+    printf(".Lrs_built:\n");
+    printf("mov [rbx-%d], r15\n", layout_array_header_bytes());
+    printf(".Lrs_have:\n");
+    printf("mov rax, [r15+r13*%d]\n", layout_word_bytes());
+    printf("sub rax, [r15+r12*%d]\n", layout_word_bytes());
+    printf("jmp .Lrs_ret\n");
+    printf(".Lrs_direct:\n");
+    printf("xor rax, rax\n");
+    printf("mov rcx, r12\n");
+    printf(".Lrs_dloop:\n");
+    printf("cmp rcx, r13\n");
+    printf("jae .Lrs_ret\n");
+    printf("add rax, [rbx+rcx*%d]\n", layout_word_bytes());
+    printf("inc rcx\n");
+    printf("jmp .Lrs_dloop\n");
+    printf(".Lrs_empty:\n");
+    printf("xor rax, rax\n");
+    printf(".Lrs_ret:\n");
+    printf("add rsp, 8\n");
+    printf("pop r15\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+}
+
+// 区間和キャッシュの番兵化（step 164）: rdi = 対象の値、
+// rsi = 構造記述子（rs_build_rec が作るバイト列）。記述子を
+// 辿って、含まれる [int] 全てのヘッダへ番兵 1 を打つ（既存の
+// キャッシュは解放）。戻り値は記述子の終端の次（呼び出し側は
+// 捨てる）。rdi = 0 は記述子の読み飛ばしだけを行う
+static void emit_rt_rangesum_disable(void) {
+    printf("__rt_spell_rs_disable:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("push r14\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, rsi\n");
+    printf("movzx eax, byte ptr [r12]\n");
+    printf("cmp al, %d\n", 'I');
+    printf("je .Lrsd_i\n");
+    printf("cmp al, %d\n", 'A');
+    printf("je .Lrsd_a\n");
+    printf("cmp al, %d\n", 'T');
+    printf("je .Lrsd_t\n");
+    printf("cmp al, %d\n", 'D');
+    printf("je .Lrsd_d\n");
+    printf("lea rax, [r12+1]\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_i:\n");
+    printf("lea rax, [r12+1]\n");
+    printf("test rbx, rbx\n");
+    printf("je .Lrsd_ret\n");
+    printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
+    printf("jbe .Lrsd_ret\n");
+    printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
+    printf("mov qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
+    printf("mov r13, rax\n");
+    printf("call free\n");
+    printf("mov rax, r13\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_a:\n");
+    printf("test rbx, rbx\n");
+    printf("jne .Lrsd_a_live\n");
+    printf("xor edi, edi\n");
+    printf("lea rsi, [r12+1]\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_a_live:\n");
+    printf("mov r13, [rbx-%d]\n", layout_word_bytes());
+    printf("xor r14, r14\n");
+    printf(".Lrsd_a_loop:\n");
+    printf("cmp r14, r13\n");
+    printf("jae .Lrsd_a_done\n");
+    printf("mov rdi, [rbx+r14*%d]\n", layout_word_bytes());
+    printf("lea rsi, [r12+1]\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf("inc r14\n");
+    printf("jmp .Lrsd_a_loop\n");
+    printf(".Lrsd_a_done:\n");
+    printf("xor edi, edi\n");
+    printf("lea rsi, [r12+1]\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_t:\n");
+    printf("movzx r13, byte ptr [r12+1]\n");
+    printf("lea r12, [r12+2]\n");
+    printf("xor r14, r14\n");
+    printf(".Lrsd_t_loop:\n");
+    printf("cmp r14, r13\n");
+    printf("jae .Lrsd_t_done\n");
+    printf("movzx eax, byte ptr [r12]\n");
+    printf("inc r12\n");
+    printf("test rbx, rbx\n");
+    printf("jne .Lrsd_t_live\n");
+    printf("xor edi, edi\n");
+    printf("jmp .Lrsd_t_call\n");
+    printf(".Lrsd_t_live:\n");
+    printf("mov rdi, [rbx+rax*%d]\n", layout_word_bytes());
+    printf(".Lrsd_t_call:\n");
+    printf("mov rsi, r12\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf("mov r12, rax\n");
+    printf("inc r14\n");
+    printf("jmp .Lrsd_t_loop\n");
+    printf(".Lrsd_t_done:\n");
+    printf("mov rax, r12\n");
+    printf("jmp .Lrsd_ret\n");
+    printf(".Lrsd_d:\n");
+    printf("test rbx, rbx\n");
+    printf("jne .Lrsd_d_live\n");
+    printf("xor edi, edi\n");
+    printf("jmp .Lrsd_d_call\n");
+    printf(".Lrsd_d_live:\n");
+    printf("mov rdi, [rbx]\n");
+    printf(".Lrsd_d_call:\n");
+    printf("lea rsi, [r12+1]\n");
+    printf("call __rt_spell_rs_disable\n");
+    printf(".Lrsd_ret:\n");
+    printf("pop r14\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+}
+
+void asm_emit_rangesum_runtime_helpers(bool used_rangesum,
+        bool used_rangesum_disable) {
+    if (used_rangesum) {
+        emit_rt_rangesum();
+        if (used_rangesum_disable) {
+            emit_rt_rangesum_disable();
+        }
+    }
+    emit_rs_descs();
+}

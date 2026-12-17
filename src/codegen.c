@@ -15,13 +15,6 @@ static void gen_discard(Node* node);
 static void gen_push(Node* node);
 static void gen_rax_num(Node* node);
 static void gen_rax_assign(Node* node);
-static void emit_free_array_call(int depth);
-static void emit_copy_tuple_call(Type* t, int category);
-static void emit_free_tuple_call(Type* t);
-static void emit_free_value_call(Type* t, int depth);
-static void emit_copy_array_typed_call(Type* t);
-bool type_strict_equals(Type* a, Type* b);
-static int cg_used_copy_array;
 static void emit_gen_clear(Node* node);
 static bool fits_imm32(long val);
 static void emit_divmod_adjust(bool is_mod);
@@ -207,13 +200,6 @@ static void emit_tuple_alloc_count(int category) {
     }
     printf("inc qword ptr [rip + __spell_tuple_alloc_counts + %d]\n",
         category * layout_word_bytes());
-}
-
-static void emit_tuple_copy_category(int category) {
-    if (!tuple_alloc_count_enabled()) {
-        return;
-    }
-    printf("mov qword ptr [rip + __spell_tuple_alloc_category], %d\n", category);
 }
 
 // step 162 / step 173: インライン対象タプルの式は成分ワード領域のアドレスを返す
@@ -1169,10 +1155,6 @@ static int analyze_regalloc(Function* fn) {
     return frame_end;
 }
 
-// __rt_spell_free_array を出すかどうか（step 101。到達可能性の
-// 走査と生成の両方から立てるため、ここで宣言する）
-static int cg_used_free_array;
-
 // inf の実行時エラーのスタブを出すかどうか（step 112）
 static int cg_used_inf_error;
 
@@ -1185,64 +1167,9 @@ static int cg_used_unpack_error;
 // 負のシフト量エラーのスタブを出すかどうか（step 169）
 static int cg_used_shift_error;
 
-// ---- debug モードの実行時エラー位置（step 142） ----
-//
-// debug モードでは、範囲外・inf のエラー地点ごとに専用のスタブ
-// （__spell_dbgerr<番号>）を用意し、チェック地点からはそこへ飛ぶ。地点
-// スタブは「行番号（ebx）・ファイル名へのポインタ（r12）・
-// ファイル名の長さ（r13）」を積んで共通のエラースタブへ飛び、
-// エラースタブはメッセージの後ろへ「（ファイル名: 行行目）」を
-// 続けて出す。チェック地点の実行経路には条件跳躍の飛び先が
-// 変わるだけで、追加の命令は入らない。submit モードでは地点を
-// 記録せず、生成コードは従来とバイト単位で同一になる
-typedef struct DbgSite DbgSite;
-struct DbgSite {
-    int label;
-    int line;
-    int from_prelude;
-    int is_inf;
-    int is_unpack;
-    int is_shift;
-    DbgSite* next;
-};
-static DbgSite* cg_dbg_sites;
-static DbgSite* cg_dbg_sites_tail;
-static int cg_dbg_nsites;
-
-// 位置表示の断片（地点スタブ・エラースタブ共用）
-static const char DBG_LOC_OPEN[] = "（";
-static const char DBG_LOC_COLON[] = ": ";
-static const char DBG_LOC_TAIL[] = "行目）\n";
-
-// エラー地点を記録し、その地点専用スタブのラベル番号を返す
-static int new_dbg_site(Node* node, int is_inf) {
-    DbgSite* s = calloc(1, sizeof(DbgSite));
-    s->label = ++cg_dbg_nsites;
-    s->line = node && node->tok ? node->tok->line : 0;
-    s->from_prelude = cg_current_fn && cg_current_fn->from_prelude;
-    s->is_inf = is_inf;
-    if (cg_dbg_sites_tail) {
-        cg_dbg_sites_tail->next = s;
-    } else {
-        cg_dbg_sites = s;
-    }
-    cg_dbg_sites_tail = s;
-    return s->label;
-}
-
-// 分解代入の長さチェック地点（step 156）: 飛び先が個数不一致の
-// スタブになること以外は添え字・inf の地点と同じ
-static int new_dbg_site_unpack(Node* node) {
-    int label = new_dbg_site(node, 0);
-    cg_dbg_sites_tail->is_unpack = 1;
-    return label;
-}
-
-// 負のシフト量のチェック地点（step 169）
-static int new_dbg_site_shift(Node* node) {
-    int label = new_dbg_site(node, 0);
-    cg_dbg_sites_tail->is_shift = 1;
-    return label;
+// debug モードのエラー地点登録（実体は asm_runtime_error.c）
+static int new_dbg_site(Node* node, DbgSiteKind kind) {
+    return asm_rt_new_dbg_site(node, cg_current_fn && cg_current_fn->from_prelude, kind);
 }
 
 // 関数呼び出しの引数レジスタ（System V ABI の順）
@@ -1628,15 +1555,6 @@ static void pop_args(int n, int offset) {
 // 配列要素のストライドはレイアウト層が返す（step 161）。現行は
 // [char] の要素だけ1バイトで、それ以外は1ワード
 
-// 型の最も内側の要素が char かどうか（複製ヘルパの葉フラグ用、
-// step 104）。[[char]] のような入れ子でも葉は1バイト格納
-static int type_leaf_is_char(Type* t) {
-    while (t && t->kind == TY_ARRAY) {
-        t = t->elem;
-    }
-    return t && t->kind == TY_CHAR ? 1 : 0;
-}
-
 // 左から一度ずつ評価し、対象を rax、添え字を rdi に置く。
 static void gen_index_pair(Node* base, Node* index) {
     if (index->kind == ND_LVAR && !lvar_is_rw_param(index)
@@ -1670,7 +1588,7 @@ static void emit_index_bounds(Node* node, Node* index) {
         printf("cmp rdi, rcx\n");
         if (spell_debug_mode) {
             // debug モード（step 142）: 地点スタブ経由で位置を運ぶ
-            printf("jge __spell_dbgerr%d\n", new_dbg_site(node, 0));
+            printf("jge __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_INDEX));
         } else {
             printf("jge __rt_spell_index_error\n");
         }
@@ -1683,7 +1601,7 @@ static void emit_index_bounds(Node* node, Node* index) {
         printf(".Lidxpos%d:\n", label_pos);
         printf("cmp rdi, rcx\n");
         if (spell_debug_mode) {
-            printf("jae __spell_dbgerr%d\n", new_dbg_site(node, 0));
+            printf("jae __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_INDEX));
         } else {
             printf("jae __rt_spell_index_error\n");
         }
@@ -2251,135 +2169,6 @@ static void gen_len(Node* node) {
 //   'T' n (off 子)* … タプル/クラスの固定オフセット成分へ子を適用
 //   'D' 子       … アドレスの先へ子を適用
 //   '.'          … 対象なし
-typedef struct RsDesc {
-    int label;
-    unsigned char* bytes;
-    int len;
-    struct RsDesc* next;
-} RsDesc;
-static RsDesc* cg_rs_descs;
-static int cg_rs_desc_count;
-static unsigned char* cg_rs_buf;
-static int cg_rs_buf_len;
-static int cg_rs_buf_cap;
-static void cg_rs_put(int b) {
-    if (cg_rs_buf_len == cg_rs_buf_cap) {
-        cg_rs_buf_cap = cg_rs_buf_cap ? cg_rs_buf_cap * 2 : 64;
-        cg_rs_buf = realloc(cg_rs_buf, (size_t)cg_rs_buf_cap);
-    }
-    cg_rs_buf[cg_rs_buf_len++] = (unsigned char)b;
-}
-static bool cg_rs_contains_rec(Type* t, Class** seen, int nseen) {
-    if (!t) return false;
-    switch (t->kind) {
-        case TY_ARRAY:
-            if (!t->elem) return false;
-            if (t->elem->kind == TY_INT || t->elem->kind == TY_UNKNOWN
-                    || t->elem->kind == TY_VAR) return true;
-            return cg_rs_contains_rec(t->elem, seen, nseen);
-        case TY_TUPLE:
-            for (int i = 0; i < t->count; i++) {
-                if (cg_rs_contains_rec(t->elems[i], seen, nseen)) return true;
-            }
-            return false;
-        case TY_CLASS: {
-            if (!t->klass) return false;
-            for (int i = 0; i < nseen; i++) {
-                if (seen[i] == t->klass) return false;
-            }
-            if (nseen >= 16) return false;
-            seen[nseen] = t->klass;
-            for (Field* f = t->klass->fields; f; f = f->next) {
-                if (cg_rs_contains_rec(f->type, seen, nseen + 1)) return true;
-            }
-            return false;
-        }
-        case TY_ADDR:
-            return cg_rs_contains_rec(t->elem, seen, nseen);
-        default:
-            return false;
-    }
-}
-static void cg_rs_build_rec(Type* t, Class** seen, int nseen) {
-    if (!t || !cg_rs_contains_rec(t, seen, nseen)) {
-        cg_rs_put('.');
-        return;
-    }
-    switch (t->kind) {
-        case TY_ARRAY:
-            if (t->elem->kind == TY_INT || t->elem->kind == TY_UNKNOWN
-                    || t->elem->kind == TY_VAR) {
-                cg_rs_put('I');
-            } else {
-                cg_rs_put('A');
-                cg_rs_build_rec(t->elem, seen, nseen);
-            }
-            return;
-        case TY_TUPLE: {
-            int at = cg_rs_buf_len;
-            cg_rs_put('T');
-            cg_rs_put(0);
-            int n = 0;
-            for (int i = 0; i < t->count; i++) {
-                if (!cg_rs_contains_rec(t->elems[i], seen, nseen)) continue;
-                cg_rs_put(i);
-                cg_rs_build_rec(t->elems[i], seen, nseen);
-                n++;
-            }
-            cg_rs_buf[at + 1] = (unsigned char)n;
-            return;
-        }
-        case TY_CLASS: {
-            seen[nseen] = t->klass;
-            int at = cg_rs_buf_len;
-            cg_rs_put('T');
-            cg_rs_put(0);
-            int n = 0;
-            for (Field* f = t->klass->fields; f; f = f->next) {
-                if (!cg_rs_contains_rec(f->type, seen, nseen + 1)) continue;
-                cg_rs_put(f->offset / layout_word_bytes());
-                cg_rs_build_rec(f->type, seen, nseen + 1);
-                n++;
-            }
-            cg_rs_buf[at + 1] = (unsigned char)n;
-            return;
-        }
-        case TY_ADDR:
-            cg_rs_put('D');
-            cg_rs_build_rec(t->elem, seen, nseen);
-            return;
-        default:
-            cg_rs_put('.');
-            return;
-    }
-}
-static int cg_rs_desc_label(Type* t) {
-    cg_rs_buf_len = 0;
-    Class* seen[16];
-    cg_rs_build_rec(t, seen, 0);
-    RsDesc* d = calloc(1, sizeof(RsDesc));
-    d->label = ++cg_rs_desc_count;
-    d->len = cg_rs_buf_len;
-    d->bytes = malloc((size_t)d->len);
-    memcpy(d->bytes, cg_rs_buf, (size_t)d->len);
-    d->next = cg_rs_descs;
-    cg_rs_descs = d;
-    return d->label;
-}
-static void emit_rs_descs() {
-    if (!cg_rs_descs) return;
-    printf(".data\n");
-    for (RsDesc* d = cg_rs_descs; d; d = d->next) {
-        printf("__spell_rs_desc_%d:\n", d->label);
-        printf(".byte ");
-        for (int i = 0; i < d->len; i++) {
-            if (i) printf(", ");
-            printf("%d", d->bytes[i]);
-        }
-        printf("\n");
-    }
-}
-
 // キャッシュ付き区間和（step 164）。評価順はメソッド呼び出しと
 // 同じくレシーバ → 範囲の端の順。実体はランタイムヘルパ
 // __rt_spell_rangesum（正規化・キャッシュ構築・差分）に任せる
@@ -2395,7 +2184,7 @@ static void gen_rangesum(Node* node) {
             }
             return;
         }
-        int label = cg_rs_desc_label(node->aux_type);
+        int label = asm_rt_rs_desc_label(node->aux_type);
         gen(node->left_child);
         emit_pop("rdi");
         printf("lea rsi, [rip + __spell_rs_desc_%d]\n", label);
@@ -2442,7 +2231,7 @@ static void gen_unpack_len(Node* node) {
     printf("cmp qword ptr [rax-%d], %ld\n", layout_word_bytes(), node->val);
     if (spell_debug_mode) {
         // debug モード（step 142）: 地点スタブ経由で位置を運ぶ
-        printf("jne __spell_dbgerr%d\n", new_dbg_site_unpack(node));
+        printf("jne __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_UNPACK));
     } else {
         printf("jne __rt_spell_unpack_error\n");
     }
@@ -2883,7 +2672,7 @@ static void gen_construct(Node* node) {
 
 // 組み込みプリミティブ（step 59）の呼び出し先ラベル。利用者や libc の
 // シンボルと衝突しないよう `__rt_spell_` を付ける
-static char* builtin_rt_name(int builtin) {
+char* builtin_rt_name(int builtin) {
     switch (builtin) {
         case BUILTIN_ARGC: return "__rt_spell_argc";
         case BUILTIN_ARGV_CHARS: return "__rt_spell_argv_chars";
@@ -3225,7 +3014,6 @@ static void gen_member(Node* node) {
 
 // 各部品は値と種別の2ワードに加え、符号込み10進表記用に3ワード使う。
 // ヘルパは値と種別をデータポインタと長さで上書きする。
-enum { FSTR_PART_BYTES = 40 };
 static int cg_fstr_zero_lit;
 
 static void gen_fstr(Node* node) {
@@ -3527,183 +3315,6 @@ static void gen_rax_var(Node* node) {
     printf("mov rax, [rax + %d]\n", boff);
 }
 
-// 配列の決定的解放 Drop（step 101）: rdi に入っている配列
-// （要素0の位置。0 なら何もしない）を深さ depth で解放する
-// 呼び出しを出す。深さの規約は束縛コピーと同じ（段数 - 1）
-static void emit_free_array_call(int depth) {
-    printf("mov rsi, %d\n", depth);
-    emit_call(new_label(), NULL, 21, "__rt_spell_free_array");
-    cg_used_free_array = 1;
-}
-
-// ---- step 125: クラスインスタンスの解放 ----
-// クラスごとの解放ヘルパ __rt_spell_free_<Class> への呼び出し。
-// 使われたクラスを集めておき、エピローグでヘルパ本体を出す
-typedef struct FreeInstClass FreeInstClass;
-struct FreeInstClass {
-    Class* klass;
-    FreeInstClass* next;
-};
-static FreeInstClass* cg_free_inst_classes;
-
-static void emit_free_inst_call(Class* klass) {
-    bool found = false;
-    for (FreeInstClass* f = cg_free_inst_classes; f; f = f->next) {
-        if (f->klass == klass) {
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
-        FreeInstClass* f = calloc(1, sizeof(FreeInstClass));
-        f->klass = klass;
-        f->next = cg_free_inst_classes;
-        cg_free_inst_classes = f;
-    }
-    // 宛先は自前のランタイムヘルパ（非可変長）なので AL は出さない
-    bool adjusted = emit_call_pre(false);
-    printf("call __rt_spell_free_");
-    print_klass_label(klass);
-    printf("\n");
-    emit_call_post(adjusted);
-}
-
-// ---- step 157: タプルのコピー・解放ヘルパ ----
-// タプル型ごとに __rt_spell_copy_tuple_N / __rt_spell_free_tuple_N
-// を出す。使われた型を登録しておき、エピローグで本体を出す
-// （free_inst と同じ作法）。入れ子のタプル要素型は、本体の生成中
-// に呼び出しを出すことで推移的に登録される
-typedef struct TupleHelper TupleHelper;
-struct TupleHelper {
-    Type* type;
-    int id;
-    bool copy_emitted;
-    bool free_emitted;
-    TupleHelper* next;
-};
-static TupleHelper* cg_tuple_helpers;
-static int cg_tuple_helper_count;
-
-static int tuple_helper_id(Type* t) {
-    for (TupleHelper* h = cg_tuple_helpers; h; h = h->next) {
-        if (type_strict_equals(h->type, t)) {
-            return h->id;
-        }
-    }
-    TupleHelper* h = calloc(1, sizeof(TupleHelper));
-    h->type = t;
-    h->id = cg_tuple_helper_count++;
-    h->next = cg_tuple_helpers;
-    cg_tuple_helpers = h;
-    return h->id;
-}
-
-// rdi のタプル値を複製するヘルパへの呼び出し（結果は rax）
-static void emit_copy_tuple_call(Type* t, int category) {
-    int id = tuple_helper_id(t);
-    emit_tuple_copy_category(category);
-    bool adjusted = emit_call_pre(false);
-    printf("call __rt_spell_copy_tuple_%d\n", id);
-    emit_call_post(adjusted);
-    // 分類は1回の複製だけに効かせる。分類指定のない将来の経路が
-    // 直前の分類を引き継がず other_copy に落ちるようにする
-    emit_tuple_copy_category(TUPLE_ALLOC_OTHER_COPY);
-}
-
-// rdi のタプル値を解放するヘルパへの呼び出し
-static void emit_free_tuple_call(Type* t) {
-    int id = tuple_helper_id(t);
-    bool adjusted = emit_call_pre(false);
-    printf("call __rt_spell_free_tuple_%d\n", id);
-    emit_call_post(adjusted);
-}
-
-// ---- step 157 修正: 要素の連鎖にタプルを含む配列のコピー・解放 ----
-// __rt_spell_copy_array / __rt_spell_free_array は深さ（スカラ）しか
-// 受けないため、要素がタプル（またはタプルを含む配列）の配列は、
-// 深さ 0 として扱われてレコードが共有され、ドロップでも解放され
-// なかった。タプルは値型なので、配列の家族と同じく再帰的に複製・
-// 解放する。そのための型ごとのヘルパ __rt_spell_copy_atuple_N /
-// __rt_spell_free_atuple_N を、タプル用ヘルパと同じ作法で出す
-typedef struct ArrayHelper ArrayHelper;
-struct ArrayHelper {
-    Type* type;
-    int id;
-    bool copy_emitted;
-    bool free_emitted;
-    ArrayHelper* next;
-};
-static ArrayHelper* cg_array_helpers;
-static int cg_array_helper_count;
-
-// 配列型の要素連鎖にタプルが現れるか（[T]、[[T]] など。T はタプル）
-static bool array_type_has_tuple(Type* t) {
-    for (; t && t->kind == TY_ARRAY; t = t->elem) {
-        if (t->elem && t->elem->kind == TY_TUPLE) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static int array_helper_id(Type* t) {
-    for (ArrayHelper* h = cg_array_helpers; h; h = h->next) {
-        if (type_strict_equals(h->type, t)) {
-            return h->id;
-        }
-    }
-    ArrayHelper* h = calloc(1, sizeof(ArrayHelper));
-    h->type = t;
-    h->id = cg_array_helper_count++;
-    h->next = cg_array_helpers;
-    cg_array_helpers = h;
-    return h->id;
-}
-
-// rdi の配列値（要素連鎖にタプルを含む型）の複製ヘルパへの呼び出し
-static void emit_copy_atuple_call(Type* t) {
-    int id = array_helper_id(t);
-    bool adjusted = emit_call_pre(false);
-    printf("call __rt_spell_copy_atuple_%d\n", id);
-    emit_call_post(adjusted);
-}
-
-// rdi の配列値（要素連鎖にタプルを含む型）の解放ヘルパへの呼び出し
-static void emit_free_atuple_call(Type* t) {
-    int id = array_helper_id(t);
-    bool adjusted = emit_call_pre(false);
-    printf("call __rt_spell_free_atuple_%d\n", id);
-    emit_call_post(adjusted);
-}
-
-// rdi に入っている配列値（型 t）の構造複製の呼び出し。要素連鎖に
-// タプルを含む型は型ごとのヘルパ、それ以外は従来の深さ規約の
-// __rt_spell_copy_array（生成形は従来と同一）
-static void emit_copy_array_typed_call(Type* t) {
-    if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
-        emit_copy_atuple_call(t);
-    } else {
-        printf("mov rsi, %d\n", copy_depth(t));
-        printf("mov rdx, %d\n", type_leaf_is_char(t));
-        emit_call(new_label(), NULL, 21, "__rt_spell_copy_array");
-        cg_used_copy_array = 1;
-    }
-}
-
-// 値の解放呼び出し: タプル型ならタプル用ヘルパ、要素連鎖にタプルを
-// 含む配列なら配列用ヘルパ、それ以外は従来の配列解放（深さ
-// depth）。ドロップの各地点は、解放する値の型を持っているため、
-// ここで振り分ける
-static void emit_free_value_call(Type* t, int depth) {
-    if (t && t->kind == TY_TUPLE) {
-        emit_free_tuple_call(t);
-    } else if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
-        emit_free_atuple_call(t);
-    } else {
-        emit_free_array_call(depth);
-    }
-}
-
 // rdi に入っているインスタンスを、所有フラグ（flag_off、0 は
 // フラグ無し＝無条件）を見て解放する呼び出しを出す
 static void emit_free_inst_flagged(int flag_off, Class* klass) {
@@ -3822,41 +3433,6 @@ static void gen_rax_copy(Node* node) {
     gen_rax(node->left_child);
     printf("mov rdi, rax\n");
     emit_copy_array_typed_call(node->type);
-}
-
-// rbx のレコードから r12 のゼロ初期化済みレコードへ転送する。
-// コピー元はスロットを辿り、コピー先は自分の子領域を指す。
-static void emit_copy_tuple_components(Type* type, int dst, bool deep) {
-    for (int i = 0; i < type->count; i++) {
-        Type* elem = type->elems[i];
-        int slot = layout_tuple_component_offset(i);
-        if (elem->kind == TY_TUPLE) {
-            int child = dst + layout_tuple_payload_offset(type, i);
-            int absent = new_label();
-            printf("mov rax, [rbx + %d]\n", slot);
-            printf("test rax, rax\n");
-            printf("je .L%d\n", absent);
-            printf("lea rcx, [r12 + %d]\n", child);
-            printf("mov [r12 + %d], rcx\n", dst + slot);
-            if (cg_tuple_eligible(elem)) {
-                emit_copy_tuple_words("rcx", "rax", elem->count, "rdx");
-            } else {
-                emit_push("rbx");
-                printf("mov rbx, rax\n");
-                emit_copy_tuple_components(elem, child, deep);
-                emit_pop("rbx");
-            }
-            printf(".L%d:\n", absent);
-        } else {
-            if (deep && elem->kind == TY_ARRAY) {
-                printf("mov rdi, [rbx + %d]\n", slot);
-                emit_copy_array_typed_call(elem);
-            } else {
-                printf("mov rax, [rbx + %d]\n", slot);
-            }
-            printf("mov [r12 + %d], rax\n", dst + slot);
-        }
-    }
 }
 
 // スタック先頭にあるレコードへ左から格納する。子リテラルは
@@ -4655,7 +4231,7 @@ static void gen_binop(Node* node, bool flags_only) {
         cg_used_shift_error = 1;
         printf("cmp rcx, 0\n");
         if (spell_debug_mode) {
-            printf("jl __spell_dbgerr%d\n", new_dbg_site_shift(node));
+            printf("jl __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_SHIFT));
         } else {
             printf("jl __rt_spell_shift_error\n");
         }
@@ -4855,7 +4431,7 @@ static void emit_4x(const char* reg) {
 // 経由にして位置を運ぶ
 static void emit_inf_error_jump(Node* node) {
     if (spell_debug_mode) {
-        printf("jmp __spell_dbgerr%d\n", new_dbg_site(node, 1));
+        printf("jmp __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_INF));
     } else {
         printf("jmp __rt_spell_inf_error\n");
     }
@@ -5238,1427 +4814,72 @@ static void gen_push(Node* node) {
     }
 }
 
-// ---- ランタイムヘルパ（I/O・CLI 系は asm_runtime_io.c） ----
+// ---- ランタイムヘルパ向け低レベル橋渡し（実体は asm_runtime_*.c） ----
 
-// キャッシュ付き区間和の実体（step 164）: rdi = 配列（要素0の
-// 位置）、rsi = 下限、rdx = 上限、rcx = 終端を含むか。
-// 範囲の正規化はスライスと同じ規約: 負数は末尾から数え、
-// [0, 長さ] へ丸め、上限が下限以下なら空で 0（キャッシュは
-// 作らない）。終端を含む形は上限を添え字として [-1, 長さ-1] へ
-// 丸めてから +1 する。キャッシュ未構築（ヘッダ先頭ワードが 0）
-// なら累積和を構築して格納し、以降は差分で O(1)。番兵 1
-// （要素アドレスが逃げた配列）ではキャッシュせず直接足す
-static void emit_rt_rangesum() {
-    printf("__rt_spell_rangesum:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("push r13\n");
-    printf("push r14\n");
-    printf("push r15\n");
-    printf("sub rsp, 8\n");
-    printf("mov rbx, rdi\n");
-    printf("mov r12, rsi\n");
-    printf("mov r13, rdx\n");
-    printf("mov r14, [rbx-%d]\n", layout_word_bytes());
-    // 下限の正規化
-    printf("cmp r12, 0\n");
-    printf("jge .Lrs_lo_pos\n");
-    printf("add r12, r14\n");
-    printf(".Lrs_lo_pos:\n");
-    printf("cmp r12, 0\n");
-    printf("jge .Lrs_lo_hi\n");
-    printf("xor r12, r12\n");
-    printf(".Lrs_lo_hi:\n");
-    printf("cmp r12, r14\n");
-    printf("jle .Lrs_lo_done\n");
-    printf("mov r12, r14\n");
-    printf(".Lrs_lo_done:\n");
-    // 上限の正規化
-    printf("test rcx, rcx\n");
-    printf("je .Lrs_hi_excl\n");
-    printf("cmp r13, 0\n");
-    printf("jge .Lrs_hi_i_pos\n");
-    printf("add r13, r14\n");
-    printf(".Lrs_hi_i_pos:\n");
-    printf("cmp r13, -1\n");
-    printf("jge .Lrs_hi_i_hi\n");
-    printf("mov r13, -1\n");
-    printf(".Lrs_hi_i_hi:\n");
-    printf("mov rax, r14\n");
-    printf("dec rax\n");
-    printf("cmp r13, rax\n");
-    printf("jle .Lrs_hi_i_done\n");
-    printf("mov r13, rax\n");
-    printf(".Lrs_hi_i_done:\n");
-    printf("inc r13\n");
-    printf("jmp .Lrs_range\n");
-    printf(".Lrs_hi_excl:\n");
-    printf("cmp r13, 0\n");
-    printf("jge .Lrs_hi_pos\n");
-    printf("add r13, r14\n");
-    printf(".Lrs_hi_pos:\n");
-    printf("cmp r13, 0\n");
-    printf("jge .Lrs_hi_hi\n");
-    printf("xor r13, r13\n");
-    printf(".Lrs_hi_hi:\n");
-    printf("cmp r13, r14\n");
-    printf("jle .Lrs_range\n");
-    printf("mov r13, r14\n");
-    printf(".Lrs_range:\n");
-    printf("cmp r13, r12\n");
-    printf("jle .Lrs_empty\n");
-    printf("mov r15, [rbx-%d]\n", layout_array_header_bytes());
-    printf("cmp r15, 1\n");
-    printf("je .Lrs_direct\n");
-    printf("test r15, r15\n");
-    printf("jne .Lrs_have\n");
-    // 累積和の構築
-    printf("lea rdi, [r14+1]\n");
-    printf("imul rdi, %d\n", layout_word_bytes());
-    printf("call malloc\n");
-    printf("mov r15, rax\n");
-    printf("mov qword ptr [r15], 0\n");
-    printf("xor rcx, rcx\n");
-    printf(".Lrs_build:\n");
-    printf("cmp rcx, r14\n");
-    printf("jae .Lrs_built\n");
-    printf("mov rax, [r15+rcx*%d]\n", layout_word_bytes());
-    printf("add rax, [rbx+rcx*%d]\n", layout_word_bytes());
-    printf("mov [r15+rcx*%d+%d], rax\n", layout_word_bytes(), layout_word_bytes());
-    printf("inc rcx\n");
-    printf("jmp .Lrs_build\n");
-    printf(".Lrs_built:\n");
-    printf("mov [rbx-%d], r15\n", layout_array_header_bytes());
-    printf(".Lrs_have:\n");
-    printf("mov rax, [r15+r13*%d]\n", layout_word_bytes());
-    printf("sub rax, [r15+r12*%d]\n", layout_word_bytes());
-    printf("jmp .Lrs_ret\n");
-    printf(".Lrs_direct:\n");
-    printf("xor rax, rax\n");
-    printf("mov rcx, r12\n");
-    printf(".Lrs_dloop:\n");
-    printf("cmp rcx, r13\n");
-    printf("jae .Lrs_ret\n");
-    printf("add rax, [rbx+rcx*%d]\n", layout_word_bytes());
-    printf("inc rcx\n");
-    printf("jmp .Lrs_dloop\n");
-    printf(".Lrs_empty:\n");
-    printf("xor rax, rax\n");
-    printf(".Lrs_ret:\n");
-    printf("add rsp, 8\n");
-    printf("pop r15\n");
-    printf("pop r14\n");
-    printf("pop r13\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
+int cg_new_label(void) { return new_label(); }
+
+int cg_set_stack_depth(int depth) {
+    int old = stack_depth;
+    stack_depth = depth;
+    return old;
 }
 
-// 区間和キャッシュの番兵化（step 164）: rdi = 対象の値、
-// rsi = 構造記述子（cg_rs_build_rec が作るバイト列）。記述子を
-// 辿って、含まれる [int] 全てのヘッダへ番兵 1 を打つ（既存の
-// キャッシュは解放）。戻り値は記述子の終端の次（呼び出し側は
-// 捨てる）。rdi = 0 は記述子の読み飛ばしだけを行う
-static void emit_rt_rangesum_disable() {
-    printf("__rt_spell_rs_disable:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("push r13\n");
-    printf("push r14\n");
-    printf("mov rbx, rdi\n");
-    printf("mov r12, rsi\n");
-    printf("movzx eax, byte ptr [r12]\n");
-    printf("cmp al, %d\n", 'I');
-    printf("je .Lrsd_i\n");
-    printf("cmp al, %d\n", 'A');
-    printf("je .Lrsd_a\n");
-    printf("cmp al, %d\n", 'T');
-    printf("je .Lrsd_t\n");
-    printf("cmp al, %d\n", 'D');
-    printf("je .Lrsd_d\n");
-    printf("lea rax, [r12+1]\n");
-    printf("jmp .Lrsd_ret\n");
-    printf(".Lrsd_i:\n");
-    printf("lea rax, [r12+1]\n");
-    printf("test rbx, rbx\n");
-    printf("je .Lrsd_ret\n");
-    printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
-    printf("jbe .Lrsd_ret\n");
-    printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
-    printf("mov qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
-    printf("mov r13, rax\n");
-    printf("call free\n");
-    printf("mov rax, r13\n");
-    printf("jmp .Lrsd_ret\n");
-    printf(".Lrsd_a:\n");
-    printf("test rbx, rbx\n");
-    printf("jne .Lrsd_a_live\n");
-    printf("xor edi, edi\n");
-    printf("lea rsi, [r12+1]\n");
-    printf("call __rt_spell_rs_disable\n");
-    printf("jmp .Lrsd_ret\n");
-    printf(".Lrsd_a_live:\n");
-    printf("mov r13, [rbx-%d]\n", layout_word_bytes());
-    printf("xor r14, r14\n");
-    printf(".Lrsd_a_loop:\n");
-    printf("cmp r14, r13\n");
-    printf("jae .Lrsd_a_done\n");
-    printf("mov rdi, [rbx+r14*%d]\n", layout_word_bytes());
-    printf("lea rsi, [r12+1]\n");
-    printf("call __rt_spell_rs_disable\n");
-    printf("inc r14\n");
-    printf("jmp .Lrsd_a_loop\n");
-    printf(".Lrsd_a_done:\n");
-    printf("xor edi, edi\n");
-    printf("lea rsi, [r12+1]\n");
-    printf("call __rt_spell_rs_disable\n");
-    printf("jmp .Lrsd_ret\n");
-    printf(".Lrsd_t:\n");
-    printf("movzx r13, byte ptr [r12+1]\n");
-    printf("lea r12, [r12+2]\n");
-    printf("xor r14, r14\n");
-    printf(".Lrsd_t_loop:\n");
-    printf("cmp r14, r13\n");
-    printf("jae .Lrsd_t_done\n");
-    printf("movzx eax, byte ptr [r12]\n");
-    printf("inc r12\n");
-    printf("test rbx, rbx\n");
-    printf("jne .Lrsd_t_live\n");
-    printf("xor edi, edi\n");
-    printf("jmp .Lrsd_t_call\n");
-    printf(".Lrsd_t_live:\n");
-    printf("mov rdi, [rbx+rax*%d]\n", layout_word_bytes());
-    printf(".Lrsd_t_call:\n");
-    printf("mov rsi, r12\n");
-    printf("call __rt_spell_rs_disable\n");
-    printf("mov r12, rax\n");
-    printf("inc r14\n");
-    printf("jmp .Lrsd_t_loop\n");
-    printf(".Lrsd_t_done:\n");
-    printf("mov rax, r12\n");
-    printf("jmp .Lrsd_ret\n");
-    printf(".Lrsd_d:\n");
-    printf("test rbx, rbx\n");
-    printf("jne .Lrsd_d_live\n");
-    printf("xor edi, edi\n");
-    printf("jmp .Lrsd_d_call\n");
-    printf(".Lrsd_d_live:\n");
-    printf("mov rdi, [rbx]\n");
-    printf(".Lrsd_d_call:\n");
-    printf("lea rsi, [r12+1]\n");
-    printf("call __rt_spell_rs_disable\n");
-    printf(".Lrsd_ret:\n");
-    printf("pop r14\n");
-    printf("pop r13\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
+void cg_emit_push(const char* reg) { emit_push(reg); }
+void cg_emit_pop(const char* reg) { emit_pop(reg); }
+bool cg_emit_call_pre(bool need_al) { return emit_call_pre(need_al); }
+void cg_emit_call_post(bool adjusted) { emit_call_post(adjusted); }
+
+void cg_emit_rt_call(const char* name) {
+    emit_call(new_label(), NULL, (int)strlen(name), (char*)name);
 }
 
-// 配列ブロックの構造複製（step 82）: rdi = 要素0の位置、
-// rsi = 内側の配列をあと何段複製するか、rdx = 最も内側の要素が
-// char かどうかの葉フラグ（step 104）。新しいブロック
-// （cap = len）を malloc して要素を写し、深さが残っていれば
-// 要素の配列も再帰的に複製する。[fill; n] でリテラルな fill を
-// 各スロットへ独立に入れるために使う。深さ 0 で葉が char の
-// ときは要素が1バイトずつなので、確保サイズとコピーがバイト単位
-// になる（[char] の複製）
-static void emit_rt_copy_array() {
-    printf("__rt_spell_copy_array:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("push r13\n");
-    printf("push r14\n");
-    printf("push r15\n");
-    printf("sub rsp, 8\n");
-    printf("mov rbx, rdi\n");
-    printf("mov r15, rsi\n");
-    // 葉フラグは詰め物スロットに退避する（再帰呼び出しでも渡す）
-    printf("mov [rsp], rdx\n");
-    printf("mov r12, [rdi-%d]\n", layout_word_bytes());
-    printf("cmp r15, 0\n");
-    printf("jne .Lrt_copy_alloc8\n");
-    printf("cmp qword ptr [rsp], 0\n");
-    printf("je .Lrt_copy_alloc8\n");
-    printf("lea rdi, [r12+%d]\n", layout_array_header_bytes());
-    printf("jmp .Lrt_copy_allocd\n");
-    printf(".Lrt_copy_alloc8:\n");
-    printf("lea rdi, [r12+%d]\n", layout_array_header_bytes() / layout_word_bytes());
-    printf("imul rdi, %d\n", layout_word_bytes());
-    printf(".Lrt_copy_allocd:\n");
-    printf("call malloc\n");
-    printf("mov r13, rax\n");
-    // step 164: コピーはキャッシュを引き継がない（ヘッダ初期化で 0）
-    emit_array_header_init("r13", "r12", "r12");
-    printf("cmp r15, 0\n");
-    printf("jne .Lrt_copy_elems\n");
-    printf("cmp qword ptr [rsp], 0\n");
-    printf("je .Lrt_copy_elems\n");
-    printf("xor rcx, rcx\n");
-    printf(".Lrt_copy_bytes:\n");
-    printf("cmp rcx, r12\n");
-    printf("jae .Lrt_copy_recurse\n");
-    printf("movzx rdx, byte ptr [rbx+rcx]\n");
-    printf("mov byte ptr [r13+rcx+%d], dl\n", layout_array_header_bytes());
-    printf("inc rcx\n");
-    printf("jmp .Lrt_copy_bytes\n");
-    printf(".Lrt_copy_elems:\n");
-    printf("xor rcx, rcx\n");
-    printf(".Lrt_copy_elems_loop:\n");
-    printf("cmp rcx, r12\n");
-    printf("jae .Lrt_copy_recurse\n");
-    printf("mov rdx, [rbx+rcx*%d]\n", layout_word_bytes());
-    printf("mov [r13+rcx*%d+%d], rdx\n", layout_word_bytes(), layout_array_header_bytes());
-    printf("inc rcx\n");
-    printf("jmp .Lrt_copy_elems_loop\n");
-    printf(".Lrt_copy_recurse:\n");
-    printf("cmp r15, 0\n");
-    printf("je .Lrt_copy_done\n");
-    printf("xor r14, r14\n");
-    printf(".Lrt_copy_loop:\n");
-    printf("cmp r14, r12\n");
-    printf("jae .Lrt_copy_done\n");
-    printf("mov rdi, [r13+r14*%d+%d]\n", layout_word_bytes(), layout_array_header_bytes());
-    printf("mov rsi, r15\n");
-    printf("sub rsi, 1\n");
-    printf("mov rdx, [rsp]\n");
-    printf("call __rt_spell_copy_array\n");
-    printf("mov [r13+r14*%d+%d], rax\n", layout_word_bytes(), layout_array_header_bytes());
-    printf("inc r14\n");
-    printf("jmp .Lrt_copy_loop\n");
-    printf(".Lrt_copy_done:\n");
-    printf("lea rax, [r13+%d]\n", layout_array_header_bytes());
-    printf("add rsp, 8\n");
-    printf("pop r15\n");
-    printf("pop r14\n");
-    printf("pop r13\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
-}
+bool cg_tuple_alloc_count_enabled(void) { return tuple_alloc_count_enabled(); }
+void cg_print_klass_label(Class* klass) { print_klass_label(klass); }
+void cg_emit_str_literal_ref(int id) { emit_str_literal_ref(id); }
 
-// 配列ブロックの決定的解放（step 101）: rdi = 要素0の位置
-// （0 なら何もしない）、rsi = 内側の配列をあと何段解放するか。
-// __rt_spell_copy_array の鏡像で、要素の配列を再帰的に解放してから
-// ブロック自身（要素0の16バイト手前）を free する
-static void emit_rt_free_array() {
-    printf("__rt_spell_free_array:\n");
-    printf("test rdi, rdi\n");
-    printf("jne .Lrt_free_go\n");
-    printf("ret\n");
-    printf(".Lrt_free_go:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("push r13\n");
-    printf("push r14\n");
-    printf("push r15\n");
-    printf("sub rsp, 8\n");
-    printf("mov rbx, rdi\n");
-    printf("mov r15, rsi\n");
-    printf("mov r12, [rdi-%d]\n", layout_word_bytes());
-    printf("cmp r15, 0\n");
-    printf("je .Lrt_free_block\n");
-    printf("xor r14, r14\n");
-    printf(".Lrt_free_loop:\n");
-    printf("cmp r14, r12\n");
-    printf("jae .Lrt_free_block\n");
-    printf("mov rdi, [rbx+r14*%d]\n", layout_word_bytes());
-    printf("mov rsi, r15\n");
-    printf("sub rsi, 1\n");
-    printf("call __rt_spell_free_array\n");
-    printf("inc r14\n");
-    printf("jmp .Lrt_free_loop\n");
-    printf(".Lrt_free_block:\n");
-    if (cg_rangesum_active()) {
-        // step 164: 配列と一緒に区間和キャッシュも解放する
-        // （0 = 未構築、1 = 番兵は解放しない）
-        printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
-        printf("jbe .Lrt_free_nocache\n");
-        printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
-        printf("call free\n");
-        printf(".Lrt_free_nocache:\n");
-    }
-    printf("lea rdi, [rbx-%d]\n", layout_array_header_bytes());
-    // 手書きヘルパ内の呼び出しは自前で整列済み（emit_call 系は
-    // 利用者関数の stack_depth を見るため使わない）
-    printf("call free\n");
-    printf("add rsp, 8\n");
-    printf("pop r15\n");
-    printf("pop r14\n");
-    printf("pop r13\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
-}
-
-// クラスごとのインスタンス解放ヘルパ（step 125）: 配列フィールドは
-// __rt_spell_free_array で深く解放する（要素がクラス型の配列は、
-// free_array の深さ規約によりブロックだけが解放され、要素の
-// インスタンスには触れない）。クラス型フィールドは深く解放しない
-static void emit_rt_free_inst(Class* klass) {
-    // 手書きランタイムはヘルパ群を使わず自前で整列を管理するが、
-    // 本体の中の2つの呼び出し（配列フィールドの解放と free）だけは
-    // emit_call 系を通る（step 129）。その地点の rsp は、入口から
-    // push rbp / push rbx / sub rsp, 8 と積んだ分で16バイト境界に
-    // そろっている。stack_depth は生成中の利用者関数の簿記なので、
-    // この本体を出す間だけ実態に合わせて種を置き、後で戻す
-    int saved_depth = stack_depth;
-    stack_depth = 4;
-    printf("__rt_spell_free_");
-    print_klass_label(klass);
-    printf(":\n");
-    printf("test rdi, rdi\n");
-    int go = new_label();
-    printf("jne .L%d\n", go);
-    printf("ret\n");
-    printf(".L%d:\n", go);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("sub rsp, 8\n");
-    printf("mov rbx, rdi\n");
-    for (Field* f = klass->fields; f; f = f->next) {
-        if (f->type && f->type->kind == TY_ARRAY) {
-            printf("mov rdi, [rbx + %d]\n", f->offset);
-            emit_free_value_call(f->type, copy_depth(f->type));
-        }
-        if (f->type && f->type->kind == TY_TUPLE
-                && !field_tuple_inline(f)) {
-            // タプル型フィールド（step 157）はタプル用ヘルパで解放
-            printf("mov rdi, [rbx + %d]\n", f->offset);
-            emit_free_tuple_call(f->type);
-        }
-    }
-    printf("mov rdi, rbx\n");
-    emit_call(new_label(), NULL, 4, "free");
-    printf("add rsp, 8\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
-    stack_depth = saved_depth;
-}
-
-// タプル型ごとのコピー・解放ヘルパ本体（step 157）。登録された
-// 型についてだけ出す。コピーは要素スロットごとの複製（配列要素は
-// 構造複製、タプル要素は再帰複製、それ以外は値のまま）で、解放は
-// その鏡像。フレームと stack_depth の種は emit_rt_free_inst と
-// 同じ作法（コピー側は保存レジスタが1つ多いため種が1つ大きい）
-static void emit_rt_copy_tuple(Type* t, int id) {
-    int saved_depth = stack_depth;
-    stack_depth = 5;
-    printf("__rt_spell_copy_tuple_%d:\n", id);
-    printf("test rdi, rdi\n");
-    int go = new_label();
-    printf("jne .L%d\n", go);
-    printf("mov rax, rdi\n");
-    printf("ret\n");
-    printf(".L%d:\n", go);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("sub rsp, 8\n");
-    printf("mov rbx, rdi\n");
-    if (tuple_alloc_count_enabled()) {
-        printf("mov rcx, [rip + __spell_tuple_alloc_category]\n");
-        printf("lea rdx, [rip + __spell_tuple_alloc_counts]\n");
-        printf("inc qword ptr [rdx+rcx*%d]\n", layout_word_bytes());
-    }
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", layout_tuple_record_bytes(t));
-    emit_call(new_label(), NULL, 6, "calloc");
-    printf("mov r12, rax\n");
-    emit_copy_tuple_components(t, 0, true);
-    printf("mov rax, r12\n");
-    printf("add rsp, 8\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
-    stack_depth = saved_depth;
-}
-
-// 子の格納領域は親が所有する。未格納の子領域は calloc の 0 の
-// ままなので、配列の解放ヘルパへはそのまま渡せる。
-static void emit_free_tuple_components(Type* type, int base) {
-    for (int i = 0; i < type->count; i++) {
-        Type* elem = type->elems[i];
-        if (elem->kind == TY_ARRAY) {
-            int slot = base + layout_tuple_component_offset(i);
-            printf("mov rdi, [rbx + %d]\n", slot);
-            emit_free_value_call(elem, copy_depth(elem));
-        } else if (elem->kind == TY_TUPLE) {
-            emit_free_tuple_components(elem, base + layout_tuple_payload_offset(type, i));
-        }
-    }
-}
-
-static void emit_rt_free_tuple(Type* t, int id) {
-    int saved_depth = stack_depth;
-    stack_depth = 4;
-    printf("__rt_spell_free_tuple_%d:\n", id);
-    printf("test rdi, rdi\n");
-    int go = new_label();
-    printf("jne .L%d\n", go);
-    printf("ret\n");
-    printf(".L%d:\n", go);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("sub rsp, 8\n");
-    printf("mov rbx, rdi\n");
-    emit_free_tuple_components(t, 0);
-    printf("mov rdi, rbx\n");
-    emit_call(new_label(), NULL, 4, "free");
-    printf("add rsp, 8\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
-    stack_depth = saved_depth;
-}
-
-// 要素連鎖にタプルを含む配列型のコピー・解放ヘルパ本体（step 157
-// 修正）。構造は __rt_spell_copy_array / free_array と同じ（要素数
-// は [rdi-8]、ブロックは要素0の16バイト手前）で、要素の複製・解放
-// だけを要素型で振り分ける: タプルはタプル用ヘルパ、タプルを含む
-// 配列は再帰的にこのヘルパ、それ以外の配列は従来の深さ規約、
-// スカラとクラス参照は値のまま（クラス実体はコンテナ内では回収
-// しない既存規約どおり触れない）。フレームと stack_depth の種は
-// タプル用ヘルパと同じ作法（保存レジスタの数に合わせる）
-static void emit_rt_copy_atuple(Type* t, int id) {
-    int es = layout_array_elem_stride(t);
-    int saved_depth = stack_depth;
-    stack_depth = 7;
-    printf("__rt_spell_copy_atuple_%d:\n", id);
-    printf("test rdi, rdi\n");
-    int go = new_label();
-    printf("jne .L%d\n", go);
-    printf("mov rax, rdi\n");
-    printf("ret\n");
-    printf(".L%d:\n", go);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("push r13\n");
-    printf("push r14\n");
-    printf("sub rsp, 8\n");
-    printf("mov rbx, rdi\n");
-    printf("mov r12, [rdi-%d]\n", layout_word_bytes());
-    if (es == layout_word_bytes()) {
-        printf("lea rdi, [r12+%d]\n", layout_array_header_bytes() / layout_word_bytes());
-        printf("imul rdi, %d\n", es);
-    } else {
-        printf("mov rdi, r12\n");
-        printf("imul rdi, %d\n", es);
-        printf("add rdi, %d\n", layout_array_header_bytes());
-    }
-    emit_call(new_label(), NULL, 6, "malloc");
-    printf("mov r13, rax\n");
-    emit_array_header_init("r13", "r12", "r12");
-    printf("xor r14, r14\n");
-    int loop = new_label();
-    int done = new_label();
-    printf(".L%d:\n", loop);
-    printf("cmp r14, r12\n");
-    printf("jae .L%d\n", done);
-    Type* et = t->elem;
-    if (cg_tuple_eligible(et)) {
-        printf("mov rax, r14\n");
-        printf("imul rax, %d\n", es);
-        printf("lea rsi, [rbx+rax]\n");
-        printf("lea rdi, [r13+rax+%d]\n", layout_array_header_bytes());
-        emit_copy_tuple_words("rdi", "rsi", et->count, "rax");
-    } else if (et->kind == TY_TUPLE) {
-        printf("mov rdi, [rbx+r14*%d]\n", es);
-        emit_copy_tuple_call(et, TUPLE_ALLOC_ARRAY_ELEM_COPY);
-        printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
-    } else if (et->kind == TY_ARRAY) {
-        printf("mov rdi, [rbx+r14*%d]\n", es);
-        emit_copy_array_typed_call(et);
-        printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
-    } else {
-        printf("mov rdi, [rbx+r14*%d]\n", es);
-        printf("mov rax, rdi\n");
-        printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
-    }
-    printf("inc r14\n");
-    printf("jmp .L%d\n", loop);
-    printf(".L%d:\n", done);
-    printf("lea rax, [r13+%d]\n", layout_array_header_bytes());
-    printf("add rsp, 8\n");
-    printf("pop r14\n");
-    printf("pop r13\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
-    stack_depth = saved_depth;
-}
-
-static void emit_rt_free_atuple(Type* t, int id) {
-    int es = layout_array_elem_stride(t);
-    int saved_depth = stack_depth;
-    stack_depth = 6;
-    printf("__rt_spell_free_atuple_%d:\n", id);
-    printf("test rdi, rdi\n");
-    int go = new_label();
-    printf("jne .L%d\n", go);
-    printf("ret\n");
-    printf(".L%d:\n", go);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("push rbx\n");
-    printf("push r12\n");
-    printf("push r13\n");
-    printf("sub rsp, 8\n");
-    printf("mov rbx, rdi\n");
-    printf("mov r12, [rdi-%d]\n", layout_word_bytes());
-    printf("xor r13, r13\n");
-    int loop = new_label();
-    int done = new_label();
-    printf(".L%d:\n", loop);
-    printf("cmp r13, r12\n");
-    printf("jae .L%d\n", done);
-    Type* et = t->elem;
-    if ((et->kind == TY_TUPLE && !cg_tuple_eligible(et)) || et->kind == TY_ARRAY) {
-        printf("mov rdi, [rbx+r13*%d]\n", es);
-        emit_free_value_call(et, copy_depth(et));
-    }
-    printf("inc r13\n");
-    printf("jmp .L%d\n", loop);
-    printf(".L%d:\n", done);
-    if (cg_rangesum_active()) {
-        int nocache = new_label();
-        printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
-        printf("jbe .L%d\n", nocache);
-        printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
-        emit_call(new_label(), NULL, 4, "free");
-        printf(".L%d:\n", nocache);
-    }
-    printf("lea rdi, [rbx-%d]\n", layout_array_header_bytes());
-    emit_call(new_label(), NULL, 4, "free");
-    printf("add rsp, 8\n");
-    printf("pop r13\n");
-    printf("pop r12\n");
-    printf("pop rbx\n");
-    printf("pop rbp\n");
-    printf("ret\n");
-    stack_depth = saved_depth;
-}
-
-// 登録されたタプル型全てのコピーヘルパ本体を出す。本体の生成中
-// に入れ子型が新規登録されることがあるため、全て出し終えるまで
-// 繰り返す。コピーヘルパは copy_array を使うことがあるため、
-// その使用判定より前に出す。解放ヘルパは free_inst の本体から
-// 登録される型もあるため、free_inst の後に出す（使う free_array
-// の判定はさらに後にある）。要素連鎖にタプルを含む配列のヘルパ
-// （atuple）も同じ進捗ループで出す（相互に登録し合うため）
-static void emit_rt_tuple_copy_helpers(void) {
-    bool progress = true;
-    while (progress) {
-        progress = false;
-        for (TupleHelper* h = cg_tuple_helpers; h; h = h->next) {
-            if (!h->copy_emitted) {
-                h->copy_emitted = true;
-                progress = true;
-                emit_rt_copy_tuple(h->type, h->id);
-            }
-        }
-        for (ArrayHelper* h = cg_array_helpers; h; h = h->next) {
-            if (!h->copy_emitted) {
-                h->copy_emitted = true;
-                progress = true;
-                emit_rt_copy_atuple(h->type, h->id);
-            }
-        }
-    }
-}
-
-static void emit_rt_tuple_free_helpers(void) {
-    bool progress = true;
-    while (progress) {
-        progress = false;
-        for (TupleHelper* h = cg_tuple_helpers; h; h = h->next) {
-            if (!h->free_emitted) {
-                h->free_emitted = true;
-                progress = true;
-                emit_rt_free_tuple(h->type, h->id);
-            }
-        }
-        for (ArrayHelper* h = cg_array_helpers; h; h = h->next) {
-            if (!h->free_emitted) {
-                h->free_emitted = true;
-                progress = true;
-                emit_rt_free_atuple(h->type, h->id);
-            }
-        }
-    }
-}
-
-// タプル確保カウンタの終了時レポート（step 161）。カウンタ有効時
-// だけ出す。stderr へ fd 2 の dprintf で分類ごとに1行出す
-static void emit_tuple_alloc_report(void) {
-    static const char* names[TUPLE_ALLOC_CATEGORY_COUNT] = {
-        "literal",
-        "independent_copy",
-        "param_copy",
-        "fill_copy",
-        "capture_copy",
-        "nested_copy",
-        "array_elem_copy",
-        "other_copy",
-        "return_box",
-        "boxed_store",
-        "boundary_box",
-    };
-    printf("__spell_tuple_alloc_report:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    for (int i = 0; i < TUPLE_ALLOC_CATEGORY_COUNT; i++) {
-        printf("mov rdi, 2\n");
-        printf("lea rsi, [rip + __spell_tuple_alloc_fmt_%d]\n", i);
-        printf("mov rdx, [rip + __spell_tuple_alloc_counts + %d]\n",
-            i * layout_word_bytes());
-        printf("xor eax, eax\n");
-        printf("call dprintf\n");
-    }
-    printf("pop rbp\n");
-    printf("ret\n");
-    for (int i = 0; i < TUPLE_ALLOC_CATEGORY_COUNT; i++) {
-        char fmt[128];
-        snprintf(fmt, sizeof(fmt), "spell tuple allocs: %s=%%ld\n", names[i]);
-        printf("__spell_tuple_alloc_fmt_%d:\n", i);
-        printf(".byte ");
-        for (int j = 0; fmt[j]; j++) {
-            if (j) {
-                printf(", ");
-            }
-            printf("%d", (unsigned char)fmt[j]);
-        }
-        printf(", 0\n");
-    }
-}
-
-// inf の未定義演算（inf - inf、inf * 0 など）が実行時に発生した
-// ときの異常終了スタブ（step 112）。stderr へメッセージを出して
-// 終了コード 1 で終わる。戻らないため、rsp は libc 呼び出しの
-// 整列に合わせて切り捨てるだけでよい。メッセージバイト列は
-// exit の直後に置く（実行がここへ落ちることはない）
-static void emit_rt_inf_error() {
-    static const char msg[] = "エラー: inf の未定義演算です（inf - inf、inf * 0 など）\n";
-    printf("__rt_spell_inf_error:\n");
-    printf("and rsp, -16\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + __spell_inf_err_msg]\n");
-    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
-    printf("call write\n");
-    printf("mov rdi, 1\n");
-    printf("call exit\n");
-    printf("__spell_inf_err_msg:\n");
-    printf(".byte ");
-    for (int i = 0; msg[i]; i++) {
-        if (i) {
-            printf(", ");
-        }
-        printf("%d", (unsigned char)msg[i]);
-    }
-    printf("\n");
-}
-
-// 添え字が許可範囲（-len..len-1）の外だったときの異常終了スタブ
-// （step 114）。inf のスタブと同じ形: stderr へメッセージを
-// 出して終了コード 1 で終わる
-static void emit_rt_index_error() {
-    static const char msg[] = "エラー: 添え字が範囲外です\n";
-    printf("__rt_spell_index_error:\n");
-    printf("and rsp, -16\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + __spell_index_err_msg]\n");
-    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
-    printf("call write\n");
-    printf("mov rdi, 1\n");
-    printf("call exit\n");
-    printf("__spell_index_err_msg:\n");
-    printf(".byte ");
-    for (int i = 0; msg[i]; i++) {
-        if (i) {
-            printf(", ");
-        }
-        printf("%d", (unsigned char)msg[i]);
-    }
-    printf("\n");
-}
-
-// 呼び出し整列のアサート（step 129）が検出したずれの異常終了
-// スタブ。アサートモード（SPELL_ASSERT_CALL_ALIGN）でコンパイル
-// した生成物でのみ出る。コンパイラの内部エラーを表すため、
-// メッセージはその旨を明記する。他のエラースタブと同じ形
-static void emit_rt_align_error() {
-    static const char msg[] = "内部エラー: 呼び出し地点のスタック整列がずれています\n";
-    printf("__rt_spell_align_error:\n");
-    printf("and rsp, -16\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + __spell_align_err_msg]\n");
-    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
-    printf("call write\n");
-    printf("mov rdi, 1\n");
-    printf("call exit\n");
-    printf("__spell_align_err_msg:\n");
-    printf(".byte ");
-    for (int i = 0; msg[i]; i++) {
-        if (i) {
-            printf(", ");
-        }
-        printf("%d", (unsigned char)msg[i]);
-    }
-    printf("\n");
-}
-
-// バイト列を `.byte` として出す（エラーメッセージの実体の形）
-static void emit_byte_list(const char* bytes, int len) {
-    if (len <= 0) {
-        printf(".byte 0\n");
-        return;
-    }
-    printf(".byte ");
-    for (int i = 0; i < len; i++) {
-        if (i) {
-            printf(", ");
-        }
-        printf("%d", (unsigned char)bytes[i]);
-    }
-    printf("\n");
-}
-
-// debug モードのエラースタブ本体（step 142）。地点スタブが運んだ
-// 位置（ebx = 行番号、r12 = ファイル名、r13 = その長さ）を、基本
-// メッセージの後ろへ「（ファイル名: 行行目）」の形で続けて出す。
-// 基本メッセージは改行なしで持ち、末尾の改行は位置の後ろに付く。
-// rbx / r12 / r13 は被呼び出し側保存レジスタなので、libc の write
-// を呼んでも位置情報は壊れない。rsp は切り捨て＋32バイトの作業
-// 領域で16バイト整列を保つ（行番号の10進化はその領域へ後ろから
-// 詰める）
-static void emit_rt_error_debug_body(const char* msg_label, const char* msg, int msg_len) {
-    printf("and rsp, -16\n");
-    printf("sub rsp, 32\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + %s]\n", msg_label);
-    printf("mov rdx, %d\n", msg_len);
-    printf("call write\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + __spell_dbg_open]\n");
-    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_OPEN) - 1));
-    printf("call write\n");
-    printf("mov rdi, 2\n");
-    printf("mov rsi, r12\n");
-    printf("mov rdx, r13\n");
-    printf("call write\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + __spell_dbg_colon]\n");
-    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_COLON) - 1));
-    printf("call write\n");
-    int digit_label = new_label();
-    printf("lea rcx, [rsp + 32]\n");
-    printf("mov eax, ebx\n");
-    printf("mov r8, 10\n");
-    printf(".Ldbgdigit%d:\n", digit_label);
-    printf("xor edx, edx\n");
-    printf("div r8\n");
-    printf("add rdx, 48\n");
-    printf("dec rcx\n");
-    printf("mov [rcx], dl\n");
-    printf("test rax, rax\n");
-    printf("jne .Ldbgdigit%d\n", digit_label);
-    printf("mov rdi, 2\n");
-    printf("mov rsi, rcx\n");
-    printf("lea rdx, [rsp + 32]\n");
-    printf("sub rdx, rcx\n");
-    printf("call write\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + __spell_dbg_tail]\n");
-    printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_TAIL) - 1));
-    printf("call write\n");
-    printf("mov rdi, 1\n");
-    printf("call exit\n");
-    printf("%s:\n", msg_label);
-    emit_byte_list(msg, msg_len);
-}
-
-// debug モードの添え字エラー・スタブ（step 142）。submit モードの
-// emit_rt_index_error と同じ入口ラベルを持ち、位置つきで出す
-static void emit_rt_index_error_debug() {
-    static const char msg[] = "エラー: 添え字が範囲外です";
-    printf("__rt_spell_index_error:\n");
-    emit_rt_error_debug_body("__spell_index_err_msg", msg, (int)(sizeof(msg) - 1));
-}
-
-// 分解代入の個数が一致しない場合の異常終了スタブ（step 156）。
-// 添え字のスタブと同じ形: stderr へメッセージを出して終了する
-static void emit_rt_unpack_error() {
-    static const char msg[] = "エラー: 分解代入の個数が一致しません\n";
-    printf("__rt_spell_unpack_error:\n");
-    printf("and rsp, -16\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + __spell_unpack_err_msg]\n");
-    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
-    printf("call write\n");
-    printf("mov rdi, 1\n");
-    printf("call exit\n");
-    printf("__spell_unpack_err_msg:\n");
-    printf(".byte ");
-    for (int i = 0; msg[i]; i++) {
-        if (i) {
-            printf(", ");
-        }
-        printf("%d", (unsigned char)msg[i]);
-    }
-    printf("\n");
-}
-
-// debug モードの分解代入エラー・スタブ（step 142 の作法で位置つき）
-static void emit_rt_unpack_error_debug() {
-    static const char msg[] = "エラー: 分解代入の個数が一致しません";
-    printf("__rt_spell_unpack_error:\n");
-    emit_rt_error_debug_body("__spell_unpack_err_msg", msg, (int)(sizeof(msg) - 1));
-}
-
-// 負のシフト量の異常終了スタブ（step 169）。添え字のスタブと
-// 同じ形: stderr へメッセージを出して終了コード 1 で終わる
-static void emit_rt_shift_error() {
-    static const char msg[] = "エラー: シフト量が負です\n";
-    printf("__rt_spell_shift_error:\n");
-    printf("and rsp, -16\n");
-    printf("mov rdi, 2\n");
-    printf("lea rsi, [rip + __spell_shift_err_msg]\n");
-    printf("mov rdx, %d\n", (int)(sizeof(msg) - 1));
-    printf("call write\n");
-    printf("mov rdi, 1\n");
-    printf("call exit\n");
-    printf("__spell_shift_err_msg:\n");
-    printf(".byte ");
-    for (int i = 0; msg[i]; i++) {
-        if (i) {
-            printf(", ");
-        }
-        printf("%d", (unsigned char)msg[i]);
-    }
-    printf("\n");
-}
-
-// debug モードの負シフト量エラー・スタブ（step 142 の作法で位置つき）
-static void emit_rt_shift_error_debug() {
-    static const char msg[] = "エラー: シフト量が負です";
-    printf("__rt_spell_shift_error:\n");
-    emit_rt_error_debug_body("__spell_shift_err_msg", msg, (int)(sizeof(msg) - 1));
-}
-
-// debug モードの inf エラー・スタブ（step 142）
-static void emit_rt_inf_error_debug() {
-    static const char msg[] = "エラー: inf の未定義演算です（inf - inf、inf * 0 など）";
-    printf("__rt_spell_inf_error:\n");
-    emit_rt_error_debug_body("__spell_inf_err_msg", msg, (int)(sizeof(msg) - 1));
-}
-
-// 地点スタブと、位置表示の断片・ファイル名の実体を出す（step 142、
-// debug モード専用）。地点スタブは位置レジスタを積んで共通スタブ
-// へ飛ぶだけのもの
-static void emit_dbg_sites() {
-    const char* user_name = src_name ? src_name : "";
-    for (DbgSite* s = cg_dbg_sites; s; s = s->next) {
-        const char* file = s->from_prelude ? spell_prelude_src_name : user_name;
-        printf("__spell_dbgerr%d:\n", s->label);
-        printf("mov ebx, %d\n", s->line);
-        printf("lea r12, [rip + %s]\n", s->from_prelude ? "__spell_file_prelude" : "__spell_file_user");
-        printf("mov r13, %d\n", (int)strlen(file));
-        printf("jmp %s\n", s->is_inf ? "__rt_spell_inf_error" : s->is_unpack ? "__rt_spell_unpack_error" : s->is_shift ? "__rt_spell_shift_error" : "__rt_spell_index_error");
-    }
-    printf("__spell_dbg_open:\n");
-    emit_byte_list(DBG_LOC_OPEN, (int)(sizeof(DBG_LOC_OPEN) - 1));
-    printf("__spell_dbg_colon:\n");
-    emit_byte_list(DBG_LOC_COLON, (int)(sizeof(DBG_LOC_COLON) - 1));
-    printf("__spell_dbg_tail:\n");
-    emit_byte_list(DBG_LOC_TAIL, (int)(sizeof(DBG_LOC_TAIL) - 1));
-    printf("__spell_file_user:\n");
-    emit_byte_list(user_name, (int)strlen(user_name));
-    printf("__spell_file_prelude:\n");
-    emit_byte_list(spell_prelude_src_name, (int)strlen(spell_prelude_src_name));
-}
-
-// step 176: [rbp-32, rbp-12) に最大20文字を末尾から置く。
-// 大きさは符号なしで扱い、INT64_MIN も一桁につき div 一回で変換する。
-// 入力は rdi、結果の先頭は rsi。
-static void emit_int_decimal_digits(void) {
-    int digit = new_label();
-    int done = new_label();
-    printf("lea rsi, [rbp-12]\n");
-    printf("mov rax, rdi\n");
-    printf("neg rax\n");
-    printf("test rdi, rdi\n");
-    printf("cmovns rax, rdi\n");
-    printf("mov ecx, 10\n");
-    printf(".L%d:\n", digit);
-    printf("xor edx, edx\n");
-    printf("div rcx\n");
-    printf("add dl, 48\n");
-    printf("dec rsi\n");
-    printf("mov [rsi], dl\n");
-    printf("test rax, rax\n");
-    printf("jne .L%d\n", digit);
-    printf("test rdi, rdi\n");
-    printf("jns .L%d\n", done);
-    printf("dec rsi\n");
-    printf("mov byte ptr [rsi], 45\n");
-    printf(".L%d:\n", done);
-}
-
-static void emit_rt_int_to_str(void) {
-    Class* str_class = find_class("str", 3);
-    int header = layout_array_header_bytes();
-    int saved_depth = stack_depth;
-    stack_depth = 6; // 戻りアドレス、rbp、32バイトの作業領域
-    printf("__rt_spell_int_to_str:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("sub rsp, 32\n");
-    emit_int_decimal_digits();
-    printf("mov [rbp-8], rsi\n");
-    printf("lea rdi, [rbp-12+%d]\n", header);
-    printf("sub rdi, rsi\n");
-    emit_call(new_label(), NULL, 6, "malloc");
-    printf("mov rsi, [rbp-8]\n");
-    printf("lea rcx, [rbp-12]\n");
-    printf("sub rcx, rsi\n");
-    emit_array_header_init("rax", "rcx", "rcx");
-    printf("lea rdi, [rax+%d]\n", header);
-    printf("mov [rbp-8], rdi\n");
-    printf("rep movsb\n");
-    // 配列はフィールドへの書き戻し時に単独で解放され得る。
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    emit_call(new_label(), NULL, 6, "malloc");
-    printf("mov rcx, [rbp-8]\n");
-    printf("mov [rax+%d], rcx\n", str_class->fields->offset);
-    printf("leave\n");
-    printf("ret\n");
-    stack_depth = saved_depth;
-}
-
-static void emit_rt_print_int(void) {
-    int saved_depth = stack_depth;
-    stack_depth = 6; // 戻りアドレス、rbp、32バイトの作業領域
-    printf("__rt_spell_print_int:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
-    printf("sub rsp, 32\n");
-    emit_int_decimal_digits();
-    printf("mov byte ptr [rbp-12], 0\n");
-    printf("mov rdi, rsi\n");
-    emit_call(new_label(), NULL, 4, "puts");
-    printf("xor eax, eax\n");
-    printf("leave\n");
-    printf("ret\n");
-    stack_depth = saved_depth;
-}
-
-static void emit_rt_print_str(void) {
-    int done = new_label();
-    printf("__rt_spell_print_str:\n");
-    printf("mov rdx, [rdi-%d]\n", layout_word_bytes());
-    printf("test rdx, rdx\n");
-    printf("jz .L%d\n", done);
-    printf("mov esi, 1\n");
-    printf("mov rcx, [rip + stdout@GOTPCREL]\n");
-    printf("mov rcx, [rcx]\n");
-    int saved_depth = stack_depth;
-    stack_depth = 1; // 戻りアドレス
-    emit_call(new_label(), NULL, 6, "fwrite");
-    stack_depth = saved_depth;
-    printf(".L%d:\nxor eax, eax\nret\n", done);
-}
-
-static void emit_rt_array_eq(SpellBuiltin builtin) {
-    int different = new_label();
-    int same = new_label();
-    printf("%s:\n", builtin_rt_name(builtin));
-    printf("mov rdx, [rdi-%d]\n", layout_word_bytes());
-    printf("cmp rdx, [rsi-%d]\n", layout_word_bytes());
-    printf("jne .L%d\n", different);
-    printf("test rdx, rdx\n");
-    printf("jz .L%d\n", same);
-    if (builtin == BUILTIN_INT_ARRAY_EQ) {
-        printf("lea rdx, [rdx*%d]\n", layout_word_bytes());
-    }
-    // ヘルパ入口では戻りアドレスの1ワードが積まれている。
-    int saved_depth = stack_depth;
-    stack_depth = 1;
-    emit_call(new_label(), NULL, 6, "memcmp");
-    stack_depth = saved_depth;
-    printf("test eax, eax\n");
-    printf("jne .L%d\n", different);
-    printf(".L%d:\nmov eax, 1\nret\n", same);
-    printf(".L%d:\nxor eax, eax\nret\n", different);
-}
-
-static void emit_rt_int_array_count(void) {
-    int loop = new_label();
-    int done = new_label();
-    int word = layout_word_bytes();
-    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_COUNT));
-    printf("xor eax, eax\n");
-    printf("mov rcx, [rdi-%d]\n", word);
-    printf("test rcx, rcx\n");
-    printf("jz .L%d\n", done);
-    printf("lea rcx, [rdi+rcx*%d]\n", word);
-    printf("xor edx, edx\n");
-    printf(".L%d:\n", loop);
-    printf("cmp [rdi], rsi\n");
-    printf("sete dl\n");
-    printf("add rax, rdx\n");
-    printf("add rdi, %d\n", word);
-    printf("cmp rdi, rcx\n");
-    printf("jne .L%d\n", loop);
-    printf(".L%d:\nret\n", done);
-}
-
-static void emit_rt_int_array_sum(void) {
-    int loop = new_label();
-    int tail = new_label();
-    int done = new_label();
-    int word = layout_word_bytes();
-    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_SUM));
-    printf("xor eax, eax\n");
-    printf("mov rcx, [rdi-%d]\n", word);
-    printf("mov rdx, rcx\n");
-    printf("shr rdx, 1\n");
-    printf("jz .L%d\n", tail);
-    // SSE2 の各レーンも通常の int 加算と同じく下位 64 ビットを残す。
-    printf("pxor xmm0, xmm0\n");
-    printf(".L%d:\n", loop);
-    printf("movdqu xmm1, [rdi]\n");
-    printf("paddq xmm0, xmm1\n");
-    printf("add rdi, %d\n", 2 * word);
-    printf("dec rdx\n");
-    printf("jnz .L%d\n", loop);
-    printf("movdqa xmm1, xmm0\n");
-    printf("psrldq xmm1, %d\n", word);
-    printf("paddq xmm0, xmm1\n");
-    printf("movq rax, xmm0\n");
-    printf(".L%d:\n", tail);
-    printf("test cl, 1\n");
-    printf("jz .L%d\n", done);
-    printf("add rax, [rdi]\n");
-    printf(".L%d:\nret\n", done);
-}
-
-static void emit_rt_int_array_max(void) {
-    int loop = new_label();
-    int done = new_label();
-    int word = layout_word_bytes();
-    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_MAX));
-    printf("mov rax, rsi\n");
-    printf("mov rcx, [rdi-%d]\n", word);
-    printf("lea rcx, [rdi+rcx*%d]\n", word);
-    printf("add rdi, %d\n", word);
-    printf("cmp rdi, rcx\n");
-    printf("je .L%d\n", done);
-    printf(".L%d:\n", loop);
-    printf("mov rdx, [rdi]\n");
-    printf("cmp rax, rdx\n");
-    printf("cmovl rax, rdx\n");
-    printf("add rdi, %d\n", word);
-    printf("cmp rdi, rcx\n");
-    printf("jne .L%d\n", loop);
-    printf(".L%d:\nret\n", done);
-}
-
-static void emit_rt_str_lt(void) {
-    int result = new_label();
-    int word = layout_word_bytes();
-    printf("__rt_spell_str_lt:\n");
-    printf("mov rax, [rdi-%d]\n", word);
-    printf("mov rcx, [rsi-%d]\n", word);
-    printf("mov rdx, rax\n");
-    printf("cmp rax, rcx\n");
-    printf("cmova rdx, rcx\n");
-    // 共通部分が空または同値なら、長さの差の符号を使う。
-    printf("sub rax, rcx\n");
-    printf("test rdx, rdx\n");
-    printf("jz .L%d\n", result);
-
-    // 戻りアドレスと長さの差の2ワードで libc 呼び出しを整列する。
-    int saved_depth = stack_depth;
-    stack_depth = 1;
-    emit_push("rax");
-    emit_call(new_label(), NULL, 6, "memcmp");
-    emit_pop("rdx");
-    stack_depth = saved_depth;
-
-    printf("movsxd rax, eax\n");
-    printf("test eax, eax\n");
-    printf("cmovz rax, rdx\n");
-    printf(".L%d:\n", result);
-    printf("shr rax, 63\n");
-    printf("ret\n");
-}
-
-static void emit_rt_str_find(void) {
-    int empty = new_label();
-    int missing = new_label();
-    int single = new_label();
-    int result = new_label();
-    int word = layout_word_bytes();
-    printf("__rt_spell_str_find:\n");
-    printf("mov rcx, [rsi-%d]\n", word);
-    printf("test rcx, rcx\n");
-    printf("jz .L%d\n", empty);
-    printf("mov rax, [rdi-%d]\n", word);
-    printf("cmp rax, rcx\n");
-    printf("jb .L%d\n", missing);
-
-    // libc 呼び出し後に添字へ戻せるよう、検索元を退避する。
-    // 戻りアドレスと退避したポインタの2ワードで呼び出しは整列する。
-    int saved_depth = stack_depth;
-    stack_depth = 1;
-    emit_push("rdi");
-    printf("cmp rcx, 1\n");
-    printf("je .L%d\n", single);
-    printf("mov rdx, rsi\n");
-    printf("mov rsi, rax\n");
-    emit_call(new_label(), NULL, 6, "memmem");
-    printf("jmp .L%d\n", result);
-    printf(".L%d:\n", single);
-    printf("movzx esi, byte ptr [rsi]\n");
-    printf("mov rdx, rax\n");
-    emit_call(new_label(), NULL, 6, "memchr");
-    printf(".L%d:\n", result);
-    emit_pop("rdx");
-    stack_depth = saved_depth;
-
-    printf("test rax, rax\n");
-    printf("jz .L%d\n", missing);
-    printf("sub rax, rdx\n");
-    printf("ret\n");
-    printf(".L%d:\nxor eax, eax\nret\n", empty);
-    printf(".L%d:\nmov rax, -1\nret\n", missing);
-}
-
-// step 218: 新しい str が所有する配列に ASCII 大文字化の結果を直接書く。
-static void emit_rt_str_upper(void) {
-    Class* str_class = find_class("str", 3);
-    int word = layout_word_bytes();
-    int header = layout_array_header_bytes();
-    int vector_loop = new_label();
-    int tail = new_label();
-    int scalar_loop = new_label();
-    int done = new_label();
-    int saved_depth = stack_depth;
-    stack_depth = 1; // 戻りアドレス
-    printf("__rt_spell_str_upper:\n");
-    emit_push("rdi");
-    printf("mov rdi, [rdi-%d]\n", word);
-    printf("add rdi, %d\n", header);
-    emit_call(new_label(), NULL, 6, "malloc");
-    emit_pop("rsi");
-    printf("mov rdx, [rsi-%d]\n", word);
-    emit_array_header_init("rax", "rdx", "rdx");
-    printf("lea rdi, [rax+%d]\n", header);
-    emit_push("rdi");
-
-    // SSE2: 31 を足すと a-z は符号付きの -128 から -103 に写る。
-    // -102 との比較でその範囲だけを選ぶ。
-    printf("cmp rdx, 16\njb .L%d\n", tail);
-    printf("mov eax, 0x1f1f1f1f\nmovd xmm2, eax\npshufd xmm2, xmm2, 0\n");
-    printf("mov eax, 0x9a9a9a9a\nmovd xmm3, eax\npshufd xmm3, xmm3, 0\n");
-    printf("mov eax, 0x20202020\nmovd xmm4, eax\npshufd xmm4, xmm4, 0\n");
-    printf(".L%d:\n", vector_loop);
-    printf("movdqu xmm0, [rsi]\n");
-    printf("movdqa xmm1, xmm3\n");
-    printf("movdqa xmm5, xmm0\npaddb xmm5, xmm2\n");
-    printf("pcmpgtb xmm1, xmm5\npand xmm1, xmm4\npsubb xmm0, xmm1\n");
-    printf("movdqu [rdi], xmm0\n");
-    printf("add rsi, 16\nadd rdi, 16\nsub rdx, 16\n");
-    printf("cmp rdx, 16\njae .L%d\n", vector_loop);
-
-    printf(".L%d:\ntest rdx, rdx\njz .L%d\n", tail, done);
-    printf(".L%d:\n", scalar_loop);
-    printf("movzx eax, byte ptr [rsi]\n");
-    printf("lea ecx, [rax-97]\nlea r8d, [rax-32]\n");
-    printf("cmp ecx, 25\ncmovbe eax, r8d\n");
-    printf("mov [rdi], al\ninc rsi\ninc rdi\ndec rdx\n");
-    printf("jnz .L%d\n", scalar_loop);
-
-    // 配列はフィールドへの書き戻し時に単独で解放され得る。
-    printf(".L%d:\n", done);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    emit_call(new_label(), NULL, 6, "malloc");
-    emit_pop("rcx");
-    printf("mov [rax+%d], rcx\n", str_class->fields->offset);
-    printf("ret\n");
-    stack_depth = saved_depth;
-}
-
-// rdi = self、rsi = lo、rdx = hi。境界は 0 <= lo <= hi <= self.len。
-static void emit_rt_int_array_slice(void) {
-    int header = layout_array_header_bytes();
-    int stride = layout_word_bytes();
-    int saved_depth = stack_depth;
-    int done = new_label();
-    stack_depth = 4; // 戻りアドレスと24バイトの作業領域
-    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_SLICE));
-    printf("sub rsp, 24\n");
-    printf("sub rdx, rsi\n");
-    printf("lea rsi, [rdi+rsi*%d]\n", stride);
-    printf("mov [rsp], rsi\n");
-    printf("mov [rsp+8], rdx\n");
-    printf("lea rdi, [rdx*%d+%d]\n", stride, header);
-    emit_call(new_label(), NULL, 6, "malloc");
-    printf("mov rdx, [rsp+8]\n");
-    emit_array_header_init("rax", "rdx", "rdx");
-    printf("add rax, %d\n", header);
-    printf("test rdx, rdx\n");
-    printf("je .L%d\n", done);
-    printf("mov rdi, rax\n");
-    printf("mov rsi, [rsp]\n");
-    printf("imul rdx, %d\n", stride);
-    emit_call(new_label(), NULL, 6, "memcpy");
-    printf(".L%d:\n", done);
-    printf("add rsp, 24\n");
-    printf("ret\n");
-    stack_depth = saved_depth;
+void cg_emit_copy_tuple_words(const char* dst, const char* src, int count,
+        const char* tmp) {
+    emit_copy_tuple_words(dst, src, count, tmp);
 }
 
 static void emit_runtime_helpers(int used) {
     if (used & (1 << BUILTIN_STR_UPPER)) {
-        emit_rt_str_upper();
+        asm_emit_rt_str_upper();
     }
     if (used & (1 << BUILTIN_INT_ARRAY_SLICE)) {
-        emit_rt_int_array_slice();
+        asm_emit_rt_int_array_slice();
     }
     if (used & (1 << BUILTIN_STR_LT)) {
-        emit_rt_str_lt();
+        asm_emit_rt_str_lt();
     }
     if (used & (1 << BUILTIN_PRINT_STR)) {
-        emit_rt_print_str();
+        asm_emit_rt_print_str();
     }
     if (used & (1 << BUILTIN_STR_FIND)) {
-        emit_rt_str_find();
+        asm_emit_rt_str_find();
     }
     if (used & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
-        emit_rt_array_eq(BUILTIN_CHAR_ARRAY_EQ);
+        asm_emit_rt_array_eq(BUILTIN_CHAR_ARRAY_EQ);
     }
     if (used & (1 << BUILTIN_INT_ARRAY_EQ)) {
-        emit_rt_array_eq(BUILTIN_INT_ARRAY_EQ);
+        asm_emit_rt_array_eq(BUILTIN_INT_ARRAY_EQ);
     }
     if (used & (1 << BUILTIN_INT_ARRAY_COUNT)) {
-        emit_rt_int_array_count();
+        asm_emit_rt_int_array_count();
     }
     if (used & (1 << BUILTIN_INT_ARRAY_MAX)) {
-        emit_rt_int_array_max();
+        asm_emit_rt_int_array_max();
     }
     if (used & (1 << BUILTIN_INT_ARRAY_SUM)) {
-        emit_rt_int_array_sum();
+        asm_emit_rt_int_array_sum();
     }
     if (used & (1 << BUILTIN_PRINT_INT)) {
-        emit_rt_print_int();
+        asm_emit_rt_print_int();
     }
     if (used & (1 << BUILTIN_INT_TO_STR)) {
-        emit_rt_int_to_str();
+        asm_emit_rt_int_to_str();
     }
     asm_emit_io_runtime_helpers(used, tuple_alloc_count_enabled());
-}
-
-// 純粋な補間式の評価後に、各 int をスタック上で一度だけ桁取りする。
-// リテラルと int.__str__ が 0 に返す共有 str は実行時の内容を読む。
-// 合計長が決まったら、最終 str が所有する配列へ各部品をまとめて写す。
-static void emit_rt_fstr(void) {
-    int saved_depth = stack_depth;
-    stack_depth = 1;
-    printf("__rt_spell_fstr:\n");
-    emit_push("rbx");
-    emit_push("r12");
-    emit_push("r13");
-    emit_push("r14");
-    printf("mov rbx, rdi\n");
-    printf("mov r12, rdi\n");
-    printf("imul rsi, %d\n", FSTR_PART_BYTES);
-    printf("lea r13, [rdi+rsi]\n");
-    printf("xor r14d, r14d\n");
-    printf(".Lrt_fstr_measure:\n");
-    printf("mov rax, [r12]\n");
-    printf("cmp qword ptr [r12+8], 0\n");
-    printf("je .Lrt_fstr_literal\n");
-    printf("mov r8, rax\n");
-    printf("test rax, rax\n");
-    printf("jne .Lrt_fstr_integer\n");
-    emit_str_literal_ref(cg_fstr_zero_lit);
-    printf(".Lrt_fstr_literal:\n");
-    printf("mov rdi, [rax]\n");
-    printf("mov rcx, [rdi-8]\n");
-    printf("jmp .Lrt_fstr_part\n");
-    printf(".Lrt_fstr_integer:\n");
-    printf("lea rdi, [r12+%d]\n", FSTR_PART_BYTES);
-    printf("jns .Lrt_fstr_digits\n");
-    // MIN_INT も符号なしの絶対値として扱える。
-    printf("neg rax\n");
-    printf(".Lrt_fstr_digits:\n");
-    printf("mov esi, 10\n");
-    printf(".Lrt_fstr_digit:\n");
-    printf("xor edx, edx\n");
-    printf("div rsi\n");
-    printf("add dl, 48\n");
-    printf("dec rdi\n");
-    printf("mov [rdi], dl\n");
-    printf("test rax, rax\n");
-    printf("jne .Lrt_fstr_digit\n");
-    printf("test r8, r8\n");
-    printf("jns .Lrt_fstr_digit_len\n");
-    printf("dec rdi\n");
-    printf("mov byte ptr [rdi], 45\n");
-    printf(".Lrt_fstr_digit_len:\n");
-    printf("lea rcx, [r12+%d]\n", FSTR_PART_BYTES);
-    printf("sub rcx, rdi\n");
-    printf(".Lrt_fstr_part:\n");
-    printf("mov [r12], rdi\n");
-    printf("mov [r12+8], rcx\n");
-    printf("add r14, rcx\n");
-    printf("add r12, %d\n", FSTR_PART_BYTES);
-    printf("cmp r12, r13\n");
-    printf("jb .Lrt_fstr_measure\n");
-
-    int header = layout_array_header_bytes();
-    printf("lea rdi, [r14+%d]\n", header);
-    emit_call(new_label(), NULL, 6, "malloc");
-    emit_array_header_init("rax", "r14", "r14");
-    printf("lea r12, [rax+%d]\n", header);
-    printf("mov rdi, r12\n");
-    printf(".Lrt_fstr_copy:\n");
-    printf("mov rsi, [rbx]\n");
-    printf("mov rcx, [rbx+8]\n");
-    printf("rep movsb\n");
-    printf("add rbx, %d\n", FSTR_PART_BYTES);
-    printf("cmp rbx, r13\n");
-    printf("jb .Lrt_fstr_copy\n");
-    printf("mov edi, %d\n", layout_word_bytes());
-    emit_call(new_label(), NULL, 6, "malloc");
-    printf("mov [rax], r12\n");
-    emit_pop("r14");
-    emit_pop("r13");
-    emit_pop("r12");
-    emit_pop("rbx");
-    printf("ret\n");
-    stack_depth = saved_depth;
 }
 
 // ---- 到達可能性（step 63） ----
@@ -6680,7 +4901,6 @@ static void emit_rt_fstr(void) {
 // 関数には辿る前に印を付けるので、再帰・相互再帰でも止まる
 
 static int cg_used_builtins;
-static int cg_used_copy_array;
 static int cg_used_rangesum;
 static int cg_used_rangesum_disable;
 
@@ -6885,7 +5105,7 @@ static void walk_reachable_node(Node* n) {
     if (n->kind == ND_NEWARRAY && n->left_child && n->left_child->type
             && n->left_child->type->kind == TY_ARRAY) {
         // 配列型の fill の [fill; n] は構造複製のヘルパが要る
-        cg_used_copy_array = 1;
+        asm_rt_mark_copy_array();
     }
     if (n->kind == ND_RANGESUM) {
         if (n->val >= 3) {
@@ -6896,11 +5116,11 @@ static void walk_reachable_node(Node* n) {
     }
     if (n->kind == ND_COPY) {
         // 束縛コピー（step 96）も同じヘルパが要る
-        cg_used_copy_array = 1;
+        asm_rt_mark_copy_array();
     }
     if (n->kind == ND_ASSIGN && n->drop_old) {
         // 付け替え・要素の上書きドロップ（step 101）
-        cg_used_free_array = 1;
+        asm_rt_mark_free_array();
     }
     if (n->kind == ND_SATOP) {
         // inf の飽和演算はエラー形の飛び先が要る（step 112）
@@ -6908,11 +5128,11 @@ static void walk_reachable_node(Node* n) {
     }
     if (n->scope_drops) {
         // ブロック終了ドロップ・文の一時値ドロップ（step 102）
-        cg_used_free_array = 1;
+        asm_rt_mark_free_array();
     }
     if (n->kind == ND_APPEND && n->append_free_old) {
         // append の成長時の古いブロック解放（step 101）
-        cg_used_free_array = 1;
+        asm_rt_mark_free_array();
     }
     unsigned char byte;
     bool unequal;
@@ -6960,7 +5180,7 @@ static void walk_reachable_node(Node* n) {
         // 配列型のキャプチャは環境へ詰めるときに構造複製が要る
         for (Capture* c = n->captures; c; c = c->next) {
             if (c->type && c->type->kind == TY_ARRAY) {
-                cg_used_copy_array = 1;
+                asm_rt_mark_copy_array();
             }
         }
         if (n->func) {
@@ -6998,7 +5218,7 @@ static void mark_function(Function* fn) {
     fn->reachable = true;
     if (fn->drop_vars) {
         // 終了時ドロップ（step 101）が解放ヘルパを使う
-        cg_used_free_array = 1;
+        asm_rt_mark_free_array();
     }
     walk_reachable(fn->body);
 }
@@ -7007,12 +5227,10 @@ static Node* mark_reachable(Function* prog) {
     cg_functions = prog;
     cg_fstr_zero_lit = 0;
     cg_used_builtins = 0;
-    cg_used_copy_array = 0;
+    asm_rt_mem_reset();
     cg_used_rangesum = 0;
     cg_used_rangesum_disable = 0;
-    cg_rs_descs = NULL;
-    cg_rs_desc_count = 0;
-    cg_used_free_array = 0;
+    asm_rt_rs_reset();
     cg_used_inf_error = 0;
     cg_used_index_error = 0;
     cg_used_unpack_error = 0;
@@ -7131,14 +5349,7 @@ static void emit_str_literals(int nlits) {
         printf(".quad %d\n", len);
         printf(".quad %d\n", len);
         if (len > 0) {
-            printf(".byte ");
-            for (int i = 0; i < len; i++) {
-                if (i) {
-                    printf(", ");
-                }
-                printf("%d", (unsigned char)bytes[i]);
-            }
-            printf("\n");
+            asm_emit_byte_list(bytes, len);
         }
         printf(".balign %d\n", layout_word_bytes());
         printf("__spell_lit_%d:\n", id);
@@ -7226,9 +5437,7 @@ void codegen(Function* prog) {
         error_plain("文字列リテラルの使用状況を記録できませんでした");
     }
     // debug モードのエラー地点はコンパイルごとに作り直す（step 142）
-    cg_dbg_sites = NULL;
-    cg_dbg_sites_tail = NULL;
-    cg_dbg_nsites = 0;
+    asm_rt_dbg_reset();
     if (!cg_used_rangesum) {
         // step 164: 区間和の使用が到達不能な場所だけなら、ヘッダ
         // 拡張も無効化チェックも出さず従来の生成に戻す
@@ -7546,83 +5755,17 @@ void codegen(Function* prog) {
         }
         prog = prog->next;
     }
-    // step 157: インスタンス解放ヘルパが参照するタプル型の
-    // フィールドは、コピーヘルパの出力（copy_array の使用判定）
-    // より前に登録しておく（解放ヘルパの本体生成時に登録される
-    // のでは、コピー側の判定に間に合わないため）
-    for (FreeInstClass* f = cg_free_inst_classes; f; f = f->next) {
-        for (Field* fld = f->klass->fields; fld; fld = fld->next) {
-            if (fld->type && fld->type->kind == TY_TUPLE
-                    && !field_tuple_inline(fld)) {
-                tuple_helper_id(fld->type);
-            }
-        }
-    }
+    asm_rt_prepare_free_inst_tuples();
     emit_runtime_helpers(cg_used_builtins);
     if (cg_fstr_zero_lit) {
-        emit_rt_fstr();
+        asm_emit_rt_fstr(cg_fstr_zero_lit);
     }
-    // タプルのコピーヘルパ（step 157）: copy_array を使うことが
-    // あるため、その使用判定より前に出す
-    emit_rt_tuple_copy_helpers();
-    if (cg_used_copy_array) {
-        emit_rt_copy_array();
-    }
-    // step 125: インスタンス解放ヘルパは free_array を呼ぶことが
-    // あるため、free_array 本体より先に出す（cg_used_free_array が
-    // ここで立つことがある）
-    for (FreeInstClass* f = cg_free_inst_classes; f; f = f->next) {
-        emit_rt_free_inst(f->klass);
-    }
-    // タプルの解放ヘルパ（step 157）: free_array を使うことが
-    // あるため、その使用判定より前に出す
-    emit_rt_tuple_free_helpers();
-    if (cg_used_free_array) {
-        emit_rt_free_array();
-    }
-    if (cg_used_rangesum) {
-        emit_rt_rangesum();
-        if (cg_used_rangesum_disable) {
-            emit_rt_rangesum_disable();
-        }
-    }
-    emit_rs_descs();
-    if (cg_used_inf_error) {
-        if (spell_debug_mode) {
-            emit_rt_inf_error_debug();
-        } else {
-            emit_rt_inf_error();
-        }
-    }
-    if (cg_used_index_error) {
-        if (spell_debug_mode) {
-            emit_rt_index_error_debug();
-        } else {
-            emit_rt_index_error();
-        }
-    }
-    if (cg_used_unpack_error) {
-        if (spell_debug_mode) {
-            emit_rt_unpack_error_debug();
-        } else {
-            emit_rt_unpack_error();
-        }
-    }
-    if (cg_used_shift_error) {
-        if (spell_debug_mode) {
-            emit_rt_shift_error_debug();
-        } else {
-            emit_rt_shift_error();
-        }
-    }
-    if (spell_debug_mode && cg_dbg_sites) {
-        emit_dbg_sites();
-    }
-    if (cg_used_align_error) {
-        emit_rt_align_error();
-    }
+    asm_emit_copy_free_runtime_helpers();
+    asm_emit_rangesum_runtime_helpers(cg_used_rangesum, cg_used_rangesum_disable);
+    asm_emit_error_runtime_helpers(cg_used_inf_error, cg_used_index_error,
+        cg_used_unpack_error, cg_used_shift_error, cg_used_align_error);
     if (tuple_alloc_count_enabled()) {
-        emit_tuple_alloc_report();
+        asm_emit_tuple_alloc_report();
     }
     emit_str_literals(nlits);
     free(cg_used_str_lits);
