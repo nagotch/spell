@@ -741,3 +741,22 @@ bool capture_tuple_inline(const Capture* capture) {
     return capture && !capture->keep_tuple_box
         && type_layout_at(capture->type, LAYOUT_PLACE_CAPTURE).inline_active;
 }
+
+// __rt_spell_copy_array / __rt_spell_free_array の深さ引数: 配列の入れ子段数 - 1
+int copy_depth(Type* t) {
+    int depth = 0;
+    for (; t && t->kind == TY_ARRAY; t = t->elem) {
+        depth++;
+    }
+    return depth > 0 ? depth - 1 : 0;
+}
+
+// プログラム関数リストからクラスに属さない素の関数を名前で引く
+Function* find_plain_function(Function* prog, const char* name, int len) {
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn->klass && fn->len == len && !memcmp(fn->name, name, len)) {
+            return fn;
+        }
+    }
+    return NULL;
+}

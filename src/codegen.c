@@ -29,7 +29,6 @@ static const char* comparison_cc(BinOp op, bool when_true);
 static void gen_binop(Node* node, bool flags_only);
 // 定数畳み込み（expr.c。parse_internal.h で宣言されている）
 bool const_int_value(Node* node, long* out);
-static Function* find_plain_function(char* name, int len);
 static void print_global_ref(int len, char* name);
 static Function* cg_functions;
 static bool* cg_used_str_lits;
@@ -865,7 +864,7 @@ static void gp_walk(Node* n, Function* fn, GAcc* accs, int naccs) {
                 || n->kind == ND_FUNCREF) {
             // 入口関数への呼び出し・関数参照があると再入しうる
             Function* t = n->func ? n->func
-                : find_plain_function(n->name, n->len);
+                : find_plain_function(cg_functions, n->name, n->len);
             if (t && (t == gp_entry_init || t == gp_entry_main)) {
                 gp_entry_called = true;
             }
@@ -1401,7 +1400,7 @@ static void print_global_ref(int len, char* name) {
 // 名前がプログラム内の素の関数（prelude の関数を含む）を指すか。
 // 指さない名前は libc 側の外部シンボルとしてそのまま出す
 static bool is_plain_func_name(int len, char* name) {
-    return find_plain_function(name, len) != NULL;
+    return find_plain_function(cg_functions, name, len) != NULL;
 }
 
 // call 命令の宛先だけを出す（整列は emit_call_pre / emit_call_post
@@ -3036,8 +3035,6 @@ static void gen_funcref(Node* node) {
 
 // ラムダ式: 組と環境を1つのブロックに確保する（[0]=コード、[8]=環境、
 // 環境はブロックの16バイト目から）。捕捉は生成時点の値をコピーする
-static int copy_depth(Type* t);
-
 static void gen_lambda(Node* node) {
     if (!node->func) {
         error_internal("ラムダの関数が解決されていません");
@@ -3528,15 +3525,6 @@ static void gen_rax_var(Node* node) {
         return;
     }
     printf("mov rax, [rax + %d]\n", boff);
-}
-
-// __rt_spell_copy_array の深さ引数: 配列の入れ子段数 - 1
-static int copy_depth(Type* t) {
-    int depth = 0;
-    for (; t && t->kind == TY_ARRAY; t = t->elem) {
-        depth++;
-    }
-    return depth > 0 ? depth - 1 : 0;
 }
 
 // 配列の決定的解放 Drop（step 101）: rdi に入っている配列
@@ -7101,15 +7089,6 @@ static int cg_used_copy_array;
 static int cg_used_rangesum;
 static int cg_used_rangesum_disable;
 
-static Function* find_plain_function(char* name, int len) {
-    for (Function* fn = cg_functions; fn; fn = fn->next) {
-        if (!fn->klass && fn->len == len && !memcmp(fn->name, name, len)) {
-            return fn;
-        }
-    }
-    return NULL;
-}
-
 // step 183: prelude の方向配列だけ、参照から初期化文へ辺を張る。
 static Node* cg_direction_init[2];
 static bool cg_direction_used[2];
@@ -7359,7 +7338,7 @@ static void walk_reachable_node(Node* n) {
         } else if (n->func) {
             mark_function(n->func);
         } else if (!n->klass) {
-            mark_function(find_plain_function(n->name, n->len));
+            mark_function(find_plain_function(cg_functions, n->name, n->len));
         }
     } else if (n->kind == ND_MCALL && !n->array_repeat_fill) {
         if (n->builtin == BUILTIN_INT_ARRAY_SLICE) {
@@ -7380,7 +7359,7 @@ static void walk_reachable_node(Node* n) {
         if (n->func) {
             mark_function(n->func);
         } else {
-            mark_function(find_plain_function(n->name, n->len));
+            mark_function(find_plain_function(cg_functions, n->name, n->len));
         }
     } else if (n->kind == ND_LAMBDA) {
         // 配列型のキャプチャは環境へ詰めるときに構造複製が要る

@@ -293,15 +293,6 @@ static int cg_used_copy_array;
 static int cg_used_free_array;
 static int cg_used_append;
 
-static Function* find_plain_function(char* name, int len) {
-    for (Function* fn = cg_functions; fn; fn = fn->next) {
-        if (!fn->klass && fn->len == len && !memcmp(fn->name, name, len)) {
-            return fn;
-        }
-    }
-    return NULL;
-}
-
 static void mark_function(Function* fn);
 
 static void walk_reachable(Node* node) {
@@ -331,7 +322,7 @@ static void walk_reachable(Node* node) {
             } else if (n->func) {
                 mark_function(n->func);
             } else if (!n->klass) {
-                mark_function(find_plain_function(n->name, n->len));
+                mark_function(find_plain_function(cg_functions, n->name, n->len));
             }
         } else if (n->kind == ND_MCALL) {
             mark_function(n->func);
@@ -342,10 +333,9 @@ static void walk_reachable(Node* node) {
                 mark_function(n->func);
             }
         } else if (n->kind == ND_FUNCREF) {
-            if (n->func) {
-                mark_function(n->func);
-            } else if (find_plain_function(n->name, n->len)) {
-                mark_function(find_plain_function(n->name, n->len));
+            Function* fn = n->func ? n->func : find_plain_function(cg_functions, n->name, n->len);
+            if (fn) {
+                mark_function(fn);
             } else {
                 const ExtInfo* ext = find_ext(n->name, n->len);
                 if (ext) {
@@ -450,16 +440,6 @@ static void sb_num(StrBuf* sb, long val) {
         return;
     }
     sb_printf(sb, "%ldLL", val);
-}
-
-// __rt_spell_copy_array の深さ引数: 配列の入れ子段数 - 1
-// （codegen.c の copy_depth と同じ）
-static int copy_depth(Type* t) {
-    int depth = 0;
-    for (; t && t->kind == TY_ARRAY; t = t->elem) {
-        depth++;
-    }
-    return depth > 0 ? depth - 1 : 0;
 }
 
 // ---- ブロックスコープの解放（step 102。codegen.c と同じ積み重ね） ----
@@ -963,15 +943,8 @@ static int emit_expr(Node* node) {
             int li = itr_counter++;
             if (node->left_child->type && node->left_child->type->kind == TY_ARRAY) {
                 // fill が配列なら各スロットへ構造複製を入れる（step 82/96）
-                int depth = 0;
-                for (Type* t = node->left_child->type; t && t->kind == TY_ARRAY; t = t->elem) {
-                    depth++;
-                }
-                if (depth > 0) {
-                    depth--;
-                }
                 out("for (int64_t _i%d = 0; _i%d < _t%d; _i%d++) _p%d[2 + _i%d] = __rt_spell_copy_array(_t%d, %d);",
-                    li, li, cnt, li, p, li, fill, depth);
+                    li, li, cnt, li, p, li, fill, copy_depth(node->left_child->type));
             } else {
                 out("for (int64_t _i%d = 0; _i%d < _t%d; _i%d++) _p%d[2 + _i%d] = _t%d;",
                     li, li, cnt, li, p, li, fill);
@@ -1069,7 +1042,7 @@ static int emit_expr(Node* node) {
             }
             Function* target = node->func;
             if (!target) {
-                target = find_plain_function(node->name, node->len);
+                target = find_plain_function(cg_functions, node->name, node->len);
             }
             if (target) {
                 char* fname = func_cname(target);
@@ -1136,11 +1109,9 @@ static int emit_expr(Node* node) {
             // 関数値の組（[0]=コード、[8]=環境ポインタ）をヒープに作る
             const char* target = NULL;
             char* fname = NULL;
-            if (node->func) {
-                fname = func_cname(node->func);
-                target = fname;
-            } else if (find_plain_function(node->name, node->len)) {
-                fname = func_cname(find_plain_function(node->name, node->len));
+            Function* fn = node->func ? node->func : find_plain_function(cg_functions, node->name, node->len);
+            if (fn) {
+                fname = func_cname(fn);
                 target = fname;
             } else {
                 const ExtInfo* ext = find_ext(node->name, node->len);

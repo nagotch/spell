@@ -1227,6 +1227,8 @@ bool global_tuple_inline(Node* node);
 Field* member_field(const Node* node);
 bool field_tuple_inline(const Field* field);
 bool capture_tuple_inline(const Capture* capture);
+int copy_depth(Type* t);
+Function* find_plain_function(Function* prog, const char* name, int len);
 void codegen(Function* prog);
 char* peephole_asm(char* src);
 char* asm_shorten_labels(char* src);
