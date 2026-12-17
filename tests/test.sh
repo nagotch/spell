@@ -4476,6 +4476,37 @@ if [ "$BACKEND" = "asm" ]; then
     one_reach_test 'def main() { a = [1, 2, 3]; print(a.sum(0..2), [i * 2 i@4].sum()); }' '__rt_spell_rangesum' '__rt_spell_int_array_sum'
 fi
 
+# step 222: 符号付き 64 ビット比較、論理長、レシーバの評価回数。
+step222_source="$(cat <<'SPELL'
+calls = 0;
+def values() -> [int] {
+    calls += 1;
+    return [-7, 5000000000, -1, 5000000000];
+}
+def main() {
+    a: [int] = [];
+    a.append(-5000000000);
+    print(a.max());
+    a.append(-6000000000);
+    a.append(-3);
+    print(a.max(), a.min(), a[0], a.len);
+    print(values().max(), calls);
+    print(["ab", "cd", "aa"].max());
+}
+SPELL
+)"
+one_io_test "$step222_source" "" "-5000000000\n-3 -6000000000 -5000000000 3\n5000000000 1\ncd\n"
+one_nasm_test "$step222_source"
+step222_empty='def main() { a: [int] = []; print(a.max()); }'
+one_runtime_error_test "$step222_empty" "添え字が範囲外"
+step222_first_line=$(awk '/def max\(ro self\) -> T/ {print NR + 1}' ../src/prelude.sp)
+one_debug_location_test "$step222_empty" "prelude.sp: ${step222_first_line}行目"
+if [ "$BACKEND" = "asm" ]; then
+    one_io_test 'def main() { b: [inf] = [-INF, 7, INF]; print(b.max()); }' "" "inf\n"
+    one_reach_test 'def main() { print([1, 2, 3].max()); }' '__rt_spell_int_array_max' 'class$array$int.min'
+    one_reach_test 'def main() { print([1, 2, 3].min(), ["a", "b"].max()); }' 'class$array$int.min' '__rt_spell_int_array_max'
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
