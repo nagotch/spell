@@ -2057,17 +2057,6 @@ static void gen_assign(Node* node) {
     emit_push("rdi");
 }
 
-static void gen_num(Node* node) {
-    if (fits_imm32(node->val)) {
-        emit_push_imm(node->val);
-        return;
-    }
-    // push の即値は符号付き 32 ビットまでしか受け付けない。収まらない
-    // リテラルは rax に載せてから push する（step 87）
-    printf("mov rax, %ld\n", node->val);
-    emit_push("rax");
-}
-
 static void gen_array(Node* node) {
     // リテラルは評価のたびに新しいヒープブロックを作る。フレーム上の
     // 固定スロットに置くと、同じリテラルを再評価したときに前に作って
