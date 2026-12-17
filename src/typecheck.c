@@ -6410,6 +6410,11 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args->next);
         return node->builtin == BUILTIN_STR_FIND ? &ty_int : bool_type();
     }
+    if (node->builtin == BUILTIN_INT_ARRAY_COUNT) {
+        check_node(node->args);
+        check_node(node->args->next);
+        return &ty_int;
+    }
     if (node->builtin == BUILTIN_INT_TO_STR || node->builtin == BUILTIN_STR_UPPER) {
         check_node(node->args);
         return find_class("str", 3)->type;
@@ -14270,6 +14275,40 @@ static void lower_prelude_array_eq(Function* fn) {
     fn->body = ret;
 }
 
+// step 219: 標準 [int] の == はスカラーの整数比較に解決される。
+static void lower_prelude_int_array_count(Function* fn) {
+    if (spell_emit_c || !fn->from_prelude || !fn->klass || !fn->klass->origin
+            || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
+            || fn->nparams != 2 || fn->len != 5 || memcmp(fn->name, "count", 5)
+            || !fn->body) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* value = create_node(ND_LVAR);
+    value->name = "v";
+    value->len = 1;
+    value->offset = layout_param_offset(1);
+    value->tok = tok;
+    self->next = value;
+
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_int_array_count";
+    call->len = (int)strlen(call->name);
+    call->tok = tok;
+    call->builtin = BUILTIN_INT_ARRAY_COUNT;
+    call->args = self;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
 // step 202 / 213: prelude の str.find / str.__lt__ に文字配列を渡す。
 static void lower_prelude_str_pair(Function* fn) {
     if (spell_emit_c || !fn->from_prelude || !fn->klass
@@ -14364,6 +14403,7 @@ static void check_function_body(Function* fn) {
     lower_prelude_str_upper(fn);
     lower_prelude_print_str(fn);
     lower_prelude_array_eq(fn);
+    lower_prelude_int_array_count(fn);
     lower_prelude_str_pair(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);

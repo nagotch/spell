@@ -2903,6 +2903,7 @@ static char* builtin_rt_name(int builtin) {
         case BUILTIN_PRINT_STR: return "__rt_spell_print_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
         case BUILTIN_INT_ARRAY_EQ: return "__rt_spell_int_array_eq";
+        case BUILTIN_INT_ARRAY_COUNT: return "__rt_spell_int_array_count";
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
         case BUILTIN_STR_LT: return "__rt_spell_str_lt";
         case BUILTIN_STR_UPPER: return "__rt_spell_str_upper";
@@ -6677,6 +6678,27 @@ static void emit_rt_array_eq(SpellBuiltin builtin) {
     printf(".L%d:\nxor eax, eax\nret\n", different);
 }
 
+static void emit_rt_int_array_count(void) {
+    int loop = new_label();
+    int done = new_label();
+    int word = layout_word_bytes();
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_COUNT));
+    printf("xor eax, eax\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", done);
+    printf("lea rcx, [rdi+rcx*%d]\n", word);
+    printf("xor edx, edx\n");
+    printf(".L%d:\n", loop);
+    printf("cmp [rdi], rsi\n");
+    printf("sete dl\n");
+    printf("add rax, rdx\n");
+    printf("add rdi, %d\n", word);
+    printf("cmp rdi, rcx\n");
+    printf("jne .L%d\n", loop);
+    printf(".L%d:\nret\n", done);
+}
+
 static void emit_rt_str_lt(void) {
     int result = new_label();
     int word = layout_word_bytes();
@@ -6821,6 +6843,9 @@ static void emit_runtime_helpers(int used) {
     }
     if (used & (1 << BUILTIN_INT_ARRAY_EQ)) {
         emit_rt_array_eq(BUILTIN_INT_ARRAY_EQ);
+    }
+    if (used & (1 << BUILTIN_INT_ARRAY_COUNT)) {
+        emit_rt_int_array_count();
     }
     if (used & (1 << BUILTIN_PRINT_INT)) {
         emit_rt_print_int();
