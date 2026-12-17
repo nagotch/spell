@@ -642,13 +642,12 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
         } else {
             prog = user_prog;
         }
-        // 未定義変数の検出（step 144）: desugar / 型検査で書き換わる
-        // 前のパース直後の木で集める。型検査が打ち切られても、集めた
-        // 分は後段の undef_merge で診断に混ぜる
+        // 型検査で書き換わる前に未定義の読みを集める（step 144）。
+        // 型検査が打ち切られても、後段の undef_merge で診断に混ぜる。
+        desugar(prog);
         unused_doc_is_prelude = is_prelude != 0;
         undef_analyze(user_prog, copy);
         error_capture_set_continue(true);
-        desugar(prog);
         typecheck(prog);
         error_capture_set_continue(false);
     }
@@ -1738,12 +1737,12 @@ static void run_semantic_child(const char* text, int out_fd, int is_prelude) {
         } else {
             prog = user_prog;
         }
+        desugar(prog);
         // 定義位置は型検査なしで拾える。型エラーで打ち切られても残る
         sem_collect_defs(user_prog);
         // 融合で消える呼び出しは、型検査前の形のうちに拾う
         sem_collect_pre(user_prog);
         error_capture_set_continue(true);
-        desugar(prog);
         typecheck(prog);
         error_capture_set_continue(false);
         sem_collect_uses(user_prog);
@@ -1855,7 +1854,7 @@ static bool undef_print_shadowed;
 // 並び順を保って同じ列へ繋ぐため、形で見分ける（型検査側の
 // print_named_shape と同じ判定）
 static bool undef_named_shape(Node* na) {
-    if (!na || na->kind != ND_ASSIGN || !na->left_child) {
+    if (!na || na->kind != ND_ASSIGN || na->from_opassign || !na->left_child) {
         return false;
     }
     return na->left_child->kind == ND_LVAR
@@ -2214,7 +2213,9 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
     undef_depth++;
     switch (n->kind) {
     case ND_ASSIGN:
-        undef_bind_var(ctx, n->left_child, false);
+        if (!n->from_opassign) {
+            undef_bind_var(ctx, n->left_child, false);
+        }
         break;
     case ND_MULTIASSIGN:
         for (Node* t = n->body; t; t = t->next) {
@@ -2245,7 +2246,8 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
         break;
     }
     undef_collect_chain(n->left_child, ctx);
-    undef_collect_chain(n->right_child, ctx);
+    Node* right = n->from_opassign ? n->right_child->right_child : n->right_child;
+    undef_collect_chain(right, ctx);
     undef_collect_chain(n->cond, ctx);
     undef_collect_chain(n->then, ctx);
     undef_collect_chain(n->els, ctx);
@@ -2377,22 +2379,21 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
         }
         return;
     case ND_ASSIGN:
-        // 素の変数が対象そのものなら書き込み（step 148 の書き記録用）
         unused_mark_write(ctx, n->left_child);
-        undef_judge_target_inner(n->left_child, ctx);
-        undef_judge_chain(n->right_child, ctx);
-        return;
-    case ND_OPASSIGN:
-        // 複合代入の対象は読み＋書き。他に束縛が無ければ未定義
-        if (n->left_child && (n->left_child->kind == ND_LVAR
-                || n->left_child->kind == ND_GVAR
-                || n->left_child->kind == ND_CAPVAR)) {
-            undef_judge_node(n->left_child, ctx);
-            unused_mark_write(ctx, n->left_child);
+        if (n->from_opassign) {
+            // 展開した二項演算から元の右辺だけを辿り、対象の読みは一度数える。
+            if (n->left_child && (n->left_child->kind == ND_LVAR
+                    || n->left_child->kind == ND_GVAR
+                    || n->left_child->kind == ND_CAPVAR)) {
+                undef_judge_node(n->left_child, ctx);
+            } else {
+                undef_judge_target_inner(n->left_child, ctx);
+            }
+            undef_judge_chain(n->right_child->right_child, ctx);
         } else {
             undef_judge_target_inner(n->left_child, ctx);
+            undef_judge_chain(n->right_child, ctx);
         }
-        undef_judge_chain(n->right_child, ctx);
         return;
     case ND_MULTIASSIGN:
         if (!undef_is_synthetic_unpack(n)) {
@@ -2465,7 +2466,7 @@ static void undef_judge_chain(Node* n, UndefCtx* ctx) {
     }
 }
 
-// 診断の子プロセス用エントリ: パース直後の木（user_prog）から
+// 診断の子プロセス用エントリ: 脱糖後の木（user_prog）から
 // 未定義の読みを集める。第1段で全関数の束縛を集めてから、第2段で
 // 文脈ごとに判定する（ラムダの文脈は第1段で作られたものを引く）
 static void undef_analyze(Function* user_prog, const char* text) {

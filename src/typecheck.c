@@ -5087,6 +5087,12 @@ static bool is_numeric_unop(UnaryOp op) {
     return op == OP_BITNOT || op == OP_NOT;
 }
 
+// 脱糖済みの比較から、退避前の右オペランドを取り出す。
+static Node* chain_operand(Node* comparison) {
+    Node* store = comparison->val ? comparison->left_child : comparison->right_child;
+    return store->right_child;
+}
+
 static void walk_param_use(Node* node, ParamRefTarget target, ParamUseInfo* info) {
     for (Node* n = node; n; n = n->next) {
         switch (n->kind) {
@@ -5105,8 +5111,8 @@ static void walk_param_use(Node* node, ParamRefTarget target, ParamUseInfo* info
                 walk_param_use(n->right_child, target, info);
                 break;
             case ND_CHAIN: {
-                Node* first = n->left_child;
                 Node* pairs = n->body;
+                Node* first = pairs->val ? pairs->right_child : pairs->left_child;
                 if (pairs && is_param_ref(first, target)) {
                     if (is_numeric_binop(pairs->op.binop)) {
                         info->saw_numeric = true;
@@ -5114,7 +5120,8 @@ static void walk_param_use(Node* node, ParamRefTarget target, ParamUseInfo* info
                 }
                 walk_param_use(first, target, info);
                 for (Node* p = pairs; p; p = p->next) {
-                    if (is_param_ref(p->left_child, target)) {
+                    Node* operand = chain_operand(p);
+                    if (is_param_ref(operand, target)) {
                         if (p->op.binop == OP_IN || p->op.binop == OP_NOTIN) {
                             info->saw_disallowed = true;
                         } else if (is_numeric_binop(p->op.binop)) {
@@ -5124,7 +5131,7 @@ static void walk_param_use(Node* node, ParamRefTarget target, ParamUseInfo* info
                             info->saw_numeric = true;
                         }
                     }
-                    walk_param_use(p->left_child, target, info);
+                    walk_param_use(operand, target, info);
                 }
                 break;
             }
@@ -8299,7 +8306,7 @@ static Type* check_arraylit(Node* node, Type* expected) {
     Type* elem_expected = expected && expected->kind == TY_ARRAY ? expected->elem : NULL;
     // 期待型が [char] のリテラル（step 104）: 要素は int の文字
     // コードで、格納は1バイトずつになる。文字列リテラルの糖衣展開
-    // （parse の char_array）がこの形で [char] を組み立てる
+    // （desugar_string）がこの形で [char] を組み立てる
     if (elem_expected && elem_expected->kind == TY_CHAR) {
         for (Node* e = node->body; e; e = e->next) {
             Type* et = check_node(e);
@@ -13125,39 +13132,26 @@ static Type* check_multiassign(Node* node) {
     return result;
 }
 
-// 連鎖比較: 中間値を2つの一時置き場に交互へ退避しながら、比較を && でつなぐ
+// 脱糖済みの比較を順に検査し、検査済みの式を短絡論理積でつなぐ。
 static Type* check_chain(Node* node) {
-    // 安全添え字は連鎖比較の中では扱わない（step 81）。被演算子の
-    // 位置にあると、範囲チェックの無い bool として静かに比較されて
-    // しまうため、位置つきエラーにする
-    if (node->left_child->kind == ND_SAFEIDX) {
-        error_node(node->left_child, "連鎖比較の中では安全添え字は使えません");
+    // 安全添え字は連鎖比較の被演算子として使えない（step 81）。
+    Node* first = node->body->val ? node->body->right_child : node->body->left_child;
+    if (first->kind == ND_SAFEIDX) {
+        error_node(first, "連鎖比較の中では安全添え字は使えません");
     }
     for (Node* pair = node->body; pair; pair = pair->next) {
-        if (pair->left_child->kind == ND_SAFEIDX) {
-            error_node(pair->left_child, "連鎖比較の中では安全添え字は使えません");
+        Node* operand = chain_operand(pair);
+        if (operand->kind == ND_SAFEIDX) {
+            error_node(operand, "連鎖比較の中では安全添え字は使えません");
         }
     }
-    Node* prev_operand = node->left_child;
+
     Node* combined = NULL;
-    int i = 0;
-    for (Node* pair = node->body; pair; pair = pair->next, i++) {
-        int cur_offset = layout_frame_offset_after(node->offset, i % 2);
-        Node* slot = create_node(ND_LVAR);
-        slot->offset = cur_offset;
-        Node* store = create_node(ND_ASSIGN);
-        store->left_child = slot;
-        store->right_child = pair->left_child;
-        Node* comp = create_node(ND_BINOP);
-        comp->op.binop = pair->op.binop;
-        comp->tok = pair->tok;
-        if (pair->val) {
-            comp->left_child = store;
-            comp->right_child = prev_operand;
-        } else {
-            comp->left_child = prev_operand;
-            comp->right_child = store;
-        }
+    for (Node* comp = node->body; comp;) {
+        Node* next = comp->next;
+        comp->next = NULL;
+        // val は元の比較の向きを運ぶ印。正規の二項演算には残さない。
+        comp->val = 0;
         check_node(comp);
         if (combined) {
             // && の検査は両辺の再検査と bool を返すだけなので、済んだ両辺は
@@ -13171,34 +13165,12 @@ static Type* check_chain(Node* node) {
         } else {
             combined = comp;
         }
-        Node* prev_slot = create_node(ND_LVAR);
-        prev_slot->offset = cur_offset;
-        prev_operand = prev_slot;
+        comp = next;
     }
     Node* nxt = node->next;
     *node = *combined;
     node->next = nxt;
     return bool_type();
-}
-
-// 入力構文: 形に応じて prelude の読み取り関数への呼び出しに置き換える
-static Type* check_input(Node* node) {
-    int nargs = 0;
-    for (Node* a = node->args; a; a = a->next) {
-        nargs++;
-    }
-    const char* fname;
-    if (node->val == 0) {
-        fname = nargs == 0 ? "read_int" : nargs == 1 ? "read_ints" : "read_ints2";
-    } else if (node->val == 1) {
-        fname = nargs == 0 ? "read_token" : "read_tokens";
-    } else {
-        fname = "read_line";
-    }
-    node->kind = ND_FUNCALL;
-    node->name = (char*)fname;
-    node->len = (int)strlen(fname);
-    return check_funcall(node, NULL);
 }
 
 // 後から共有リテラルを読んでも値が変わらない、呼び出しや書き込みを
@@ -13746,7 +13718,9 @@ static Type* check_node(Node* node) {
             result = check_chain(node);
             break;
         case ND_INPUT:
-            result = check_input(node);
+            // 脱糖で選んだ読み取り関数を、従来どおり期待型なしで解決する。
+            node->kind = ND_FUNCALL;
+            result = check_funcall(node, NULL);
             break;
         case ND_RETURN:
             result = check_return(node);
@@ -16571,8 +16545,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             e->els = hoist_expr(e->els, th, escape, false);
             break;
         case ND_CHAIN:
-            // 被演算子は複数回評価されうるため退避しない
-            e->left_child = hoist_expr(e->left_child, th, false, false);
+            // 後続の比較は条件つきでしか評価されない。
             hoist_chain(&e->body, th, false, false);
             break;
         case ND_FUNCALL:

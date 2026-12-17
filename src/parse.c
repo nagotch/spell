@@ -511,25 +511,14 @@ void str_lit_get(int id, char** bytes, int* len) {
     *len = l ? l->len : 0;
 }
 
-Node* char_array() {
-    Node* node;
-    Token* str_token = token;
-    token = token->next;
-    node = create_node(ND_ARRAY);
-    Node body;
-    body.next = NULL;
-    Node* cur = &body;
-    for (int i = 0; i < str_token->len; i++) {
-        cur->next = create_number_node(str_token->str[i]);
-        cur = cur->next;
-    }
-    register_array(str_token->len);
-    node->array_len = str_token->len;
-    node->body = body.next;
+// 共有 ID とフレーム上の領域は従来と同じ順に確保する。
+Node* reserve_string(Token* source, Token* chars) {
+    register_array(chars->len);
+    Node* node = create_node(ND_STRLIT);
+    node->tok = source;
     node->offset = locals->offset;
-    node->tok = str_token;
-    // バイト列を共有レジストリへ登録する（step 104）
-    node->lit_id = register_str_lit(str_token->str, str_token->len);
+    node->lit_id = register_str_lit(chars->str, chars->len);
+    node->literal_tok = chars;
     return node;
 }
 
@@ -583,75 +572,20 @@ static void expect_stmt_end(const char* subject) {
     }
 }
 
-// 個数形の葉の値（整数形（>>）は 0、文字列形（>>>）は ""）を
-// 毎回新しいノードで作る
-static Node* make_input_fill(Token* name, int mode) {
-    if (mode == 0) {
-        Node* zero = create_number_node(0);
-        zero->tok = name;
-        return zero;
-    }
-    // "" の文字配列を str へ変換する（文字列リテラルと同じ形）
-    Token* fake = calloc(1, sizeof(Token));
-    fake->kind = TK_STR;
-    fake->str = "";
-    fake->len = 0;
-    fake->line = name->line;
-    fake->next = token;
-    token = fake;
-    Node* chars = char_array();
-    Node* str_node = create_node(ND_FUNCALL);
-    str_node->name = "str";
-    str_node->len = 3;
-    str_node->tok = name;
-    str_node->args = chars;
-    str_node->lit_id = chars->lit_id;
-    return str_node;
-}
-
-// `<<` の複数値形（step 146）で値と値の間に入れる " " の文字列
-// リテラル。make_input_fill の文字列形と同じ方式で、通常の文字列
-// リテラルと全く同じノード（文字コード配列を `str(...)` で包んだ
-// 形）を作る
-static Node* make_space_str_literal(Token* tok) {
-    Token* fake = calloc(1, sizeof(Token));
-    fake->kind = TK_STR;
-    fake->str = " ";
-    fake->len = 1;
-    fake->line = tok->line;
-    fake->next = token;
-    token = fake;
-    Node* chars = char_array();
-    chars->tok = tok;
-    Node* node = create_node(ND_FUNCALL);
-    node->name = "str";
-    node->len = 3;
-    node->tok = tok;
-    node->args = chars;
-    node->lit_id = chars->lit_id;
+Node* reserve_fixed_string(Token* tok, const char* text, int len, bool synthetic_array_tok) {
+    Token* chars = calloc(1, sizeof(Token));
+    chars->kind = TK_STR;
+    chars->str = (char*)text;
+    chars->len = len;
+    chars->line = tok->line;
+    Node* node = reserve_string(tok, chars);
+    // 空の入力雛形だけは元の合成トークンが配列側に付く。
+    node->val = synthetic_array_tok;
     return node;
 }
 
-// 固定文字列のリテラルノード（make_space_str_literal の汎用版）。
-// 文頭の `Y` / `N` 糖衣（step 154）が "Yes" / "No" を作るために使う。
-// step 157 で typecheck のタプル文字列化からも使うため非 static にする
 Node* make_fixed_str_literal(Token* tok, const char* text, int len) {
-    Token* fake = calloc(1, sizeof(Token));
-    fake->kind = TK_STR;
-    fake->str = (char*)text;
-    fake->len = len;
-    fake->line = tok->line;
-    fake->next = token;
-    token = fake;
-    Node* chars = char_array();
-    chars->tok = tok;
-    Node* node = create_node(ND_FUNCALL);
-    node->name = "str";
-    node->len = 3;
-    node->tok = tok;
-    node->args = chars;
-    node->lit_id = chars->lit_id;
-    return node;
+    return desugar_string(reserve_fixed_string(tok, text, len, false));
 }
 
 // そのトークンから式が始められるか（step 146）。`<<` の複数値形で、
@@ -728,18 +662,19 @@ static bool print_option_ahead(Token* t) {
         && t->next->len == 1 && t->next->str[0] == '=';
 }
 
-// 個数形の「下ごしらえ」リテラル: 深さ depth の入れ子配列リテラル
-// （要素は全て1つだけで、最深部が葉の値）。`[このリテラル] * 個数`
-// の形で使うと、目的の次元の型を持つ長さ1の雛形になる。雛形の
-// 小配列は、読み取りループの中で枠ごとに新しい配列へ置き換えられ
-// てから使われるので、共有されても書き換えられることはない
-static Node* make_input_placeholder(Token* name, int mode, int depth) {
+// 雛形の各配列に必要なフレーム領域を確保する。
+static Node* reserve_input_placeholder(Token* name, int mode, int depth) {
     if (depth == 0) {
-        return make_input_fill(name, mode);
+        if (mode == 1) {
+            return reserve_fixed_string(name, "", 0, true);
+        }
+        Node* zero = create_number_node(0);
+        zero->tok = name;
+        return zero;
     }
-    Node* inner = make_input_placeholder(name, mode, depth - 1);
-    Node* lit = create_node(ND_ARRAY);
+    Node* inner = reserve_input_placeholder(name, mode, depth - 1);
     register_array(1);
+    Node* lit = create_node(ND_ARRAY);
     lit->array_len = 1;
     lit->offset = locals->offset;
     lit->tok = name;
@@ -747,178 +682,51 @@ static Node* make_input_placeholder(Token* name, int mode, int depth) {
     return lit;
 }
 
-static Node* make_lvar_ref(int offset, Token* tok) {
-    Node* node = create_node(ND_LVAR);
-    node->offset = offset;
-    node->tok = tok;
-    return node;
-}
-
-// 添字列のパス `名前[i0][i1]...`（depth 個の添字）を新しいノードで作る
-static Node* make_index_path(Token* name, int* var_offsets, int depth) {
-    Node* node = create_ident_node(name);
-    for (int d = 0; d < depth; d++) {
-        Node* idx = create_node(ND_INDEX);
-        idx->tok = name;
-        idx->left_child = node;
-        idx->right_child = make_lvar_ref(var_offsets[d], name);
-        node = idx;
-    }
-    return node;
-}
-
-// 個数形の対象 `a[d1][d2]...[dk]` 1つ分の展開を文の並びの末尾に
-// 足し、足した文の数を返す（step 72、step 75 で n 次元化）:
-//   tmp1 = d1; ...; tmpk = dk
-//   a = [雛形] * tmp1
-//   @tmp1 { a[i1] = [雛形] * tmp2; @tmp2 { ... @tmpk { a[i1]...[ik] = 入力 } } }
-// 個数式は一時スロットへ左から順に1回だけ評価する。葉の fill は
-// 整数形（>>）が 0、文字列形（>>>）が ""。小配列は、ループの中で
-// 枠ごとに `[雛形] * 個数` で新しい配列を作って割り当ててから中身を
-// 読むため、行同士が同じ配列を共有することはない（prelude の
-// read_ints2 と同じ作り方）。ループは make_for_count と同じ形の
-// ND_FOR（__count_range 経由）。負数や0の振る舞いは、展開先の
-// `[fill] * n` と回数ループの振る舞いそのまま。
-// name_preset が非 NULL なら基底名は消費済みで、角括弧列だけを読む
-// （入力修飾子 `-` の個数形 `a-[...]`。minus が真なら、全要素を読み
-// 終えてから各要素へ `-= 1` する入れ子ループを後ろに足す。個数式は
-// tmp スロットへ評価済みなので再評価は起きず、ループ変数と反復子
-// のスロットは読み取り側とは別に確保する）
-static int append_count_input(Node** cur, Token* start, int mode, Token* name_preset, bool minus) {
-    Token* name = name_preset;
-    Node* counts = name_preset ? parse_input_count_brackets() : parse_input_count(&name);
-    int k = 0;
+static Node* parse_count_input(Token* start, int mode, Token* name, bool minus) {
+    Node* counts = name ? parse_input_count_brackets() : parse_input_count(&name);
+    int depth = 0;
     for (Node* c = counts; c; c = c->next) {
-        k++;
+        depth++;
     }
-    int* tmp_offsets = malloc(sizeof(int) * k);
-    int* loop_offsets = malloc(sizeof(int) * k);
-    int* var_offsets = malloc(sizeof(int) * k);
-    int nstmts = 0;
-    // tmp_j = 個数式（左から順に、評価は1回だけ）
-    int j = 0;
-    for (Node* c = counts; c; c = c->next, j++) {
+    InputDim* dims = calloc(depth, sizeof(InputDim));
+    for (int i = 0; i < depth; i++) {
         register_any();
-        tmp_offsets[j] = locals->offset;
-        Node* s = create_node(ND_ASSIGN);
-        s->left_child = make_lvar_ref(tmp_offsets[j], name);
-        s->right_child = c;
-        s->tok = name;
-        (*cur)->next = s;
-        *cur = s;
-        nstmts++;
+        dims[i].count_offset = locals->offset;
     }
-    // ループ変数と反復子のスロットを先に確保する
-    for (j = 0; j < k; j++) {
+    for (int i = 0; i < depth; i++) {
         register_any();
-        loop_offsets[j] = locals->offset;
+        dims[i].iter_offset = locals->offset;
         register_any();
-        var_offsets[j] = locals->offset;
+        dims[i].index_offset = locals->offset;
     }
-    // a = [雛形] * tmp1 で束縛する
-    Node* mul = create_binary_operation_node(
-        OP_MUL, make_input_placeholder(name, mode, k),
-        make_lvar_ref(tmp_offsets[0], name));
-    mul->tok = name;
-    Node* s2 = create_node(ND_ASSIGN);
-    s2->left_child = declare_input_var(name);
-    s2->right_child = mul;
-    s2->tok = name;
-    (*cur)->next = s2;
-    *cur = s2;
-    nstmts++;
-    // 入れ子のループを内側から組み立てる。最深部は要素への読み取り、
-    // それより外の各段では、まずその枠へ新しい小配列を割り当てる
-    Node* input = create_node(ND_INPUT);
-    input->val = mode;
-    input->tok = start;
-    Node* inner = create_node(ND_ASSIGN);
-    inner->left_child = make_index_path(name, var_offsets, k);
-    inner->right_child = input;
-    inner->tok = name;
-    for (j = k - 1; j >= 0; j--) {
-        Node* body_head = inner;
-        if (j < k - 1) {
-            Node* cmul = create_binary_operation_node(
-                OP_MUL, make_input_placeholder(name, mode, k - j - 1),
-                make_lvar_ref(tmp_offsets[j + 1], name));
-            cmul->tok = name;
-            Node* ca = create_node(ND_ASSIGN);
-            ca->left_child = make_index_path(name, var_offsets, j + 1);
-            ca->right_child = cmul;
-            ca->tok = name;
-            ca->next = inner;
-            body_head = ca;
-        }
-        Node* block = create_node(ND_BLOCK);
-        block->body = body_head;
-        block->tok = name;
-        Node* loop = create_node(ND_FOR);
-        loop->tok = start;
-        Node* range_call = create_node(ND_FUNCALL);
-        range_call->name = "__count_range";
-        range_call->len = 13;
-        range_call->tok = name;
-        range_call->args = make_lvar_ref(tmp_offsets[j], name);
-        loop->init = range_call;
-        loop->offset = loop_offsets[j];
-        loop->left_child = make_lvar_ref(var_offsets[j], name);
-        loop->then = block;
-        inner = loop;
+    dims[0].placeholder = reserve_input_placeholder(name, mode, depth);
+    Node* target = declare_input_var(name);
+    Node* read = create_ident_node(name);
+    for (int i = depth - 1; i > 0; i--) {
+        dims[i].placeholder = reserve_input_placeholder(name, mode, depth - i);
     }
-    (*cur)->next = inner;
-    *cur = inner;
-    nstmts++;
+
+    Node* node = create_node(ND_INPUT_COUNT);
+    node->tok = start;
+    node->val = mode;
+    node->left_child = target;
+    node->right_child = read;
+    node->args = counts;
+    node->array_len = depth;
+    node->input_dims = dims;
+    node->input_minus = minus;
     if (minus) {
-        // 全要素を読み終えてから、各要素へ `-= 1` する入れ子ループを
-        // 足す（読みの途中で引く形にはしない）。正規形は v0 と同じ
-        // `-= 1` への展開で、最深部は添え字パスへの複合代入
-        int* dec_loop_offsets = malloc(sizeof(int) * k);
-        int* dec_var_offsets = malloc(sizeof(int) * k);
-        for (j = 0; j < k; j++) {
+        for (int i = 0; i < depth; i++) {
             register_any();
-            dec_loop_offsets[j] = locals->offset;
+            dims[i].dec_iter_offset = locals->offset;
             register_any();
-            dec_var_offsets[j] = locals->offset;
+            dims[i].dec_index_offset = locals->offset;
         }
-        Node* dec = create_node(ND_OPASSIGN);
         register_any();
-        dec->offset = locals->offset;
+        node->offset = locals->offset;
         register_any();
-        dec->op.binop = OP_SUB;
-        dec->tok = name;
-        dec->left_child = make_index_path(name, dec_var_offsets, k);
-        Node* one = create_number_node(1);
-        one->tok = name;
-        dec->right_child = one;
-        Node* dec_inner = dec;
-        for (j = k - 1; j >= 0; j--) {
-            Node* block = create_node(ND_BLOCK);
-            block->body = dec_inner;
-            block->tok = name;
-            Node* loop = create_node(ND_FOR);
-            loop->tok = start;
-            Node* range_call = create_node(ND_FUNCALL);
-            range_call->name = "__count_range";
-            range_call->len = 13;
-            range_call->tok = name;
-            range_call->args = make_lvar_ref(tmp_offsets[j], name);
-            loop->init = range_call;
-            loop->offset = dec_loop_offsets[j];
-            loop->left_child = make_lvar_ref(dec_var_offsets[j], name);
-            loop->then = block;
-            dec_inner = loop;
-        }
-        (*cur)->next = dec_inner;
-        *cur = dec_inner;
-        nstmts++;
-        free(dec_loop_offsets);
-        free(dec_var_offsets);
     }
-    free(tmp_offsets);
-    free(loop_offsets);
-    free(var_offsets);
-    return nstmts;
+    return node;
 }
 
 // 入力文の対象が入力修飾子 `-` 付きの名前（`a-`）かどうかを、現在の
@@ -933,59 +741,14 @@ static bool input_target_has_minus() {
     return next && next->kind == TK_SYMBOL && next->len == 1 && next->str[0] == '-';
 }
 
-// 入力修飾子 `-` のスカラー形 `>> a-` 1つ分の展開を文の並びの末尾に
-// 足し、足した文の数を返す（step 131）:
-//   a = in
-//   a -= 1
-// 正規形は v0 と同じ `-= 1` への展開。読み取り代入には input_minus の
-// 印を付け、型検査で対象の型が int であることを確かめる（inf への
-// 広げ込みでは素通りしてしまうため、展開先の検査だけに頼らない）
-static int append_scalar_input_minus(Node** cur, Token* start) {
-    Token* name = consume_ident();
-    consume("-");
-    Node* input = create_node(ND_INPUT);
-    input->val = 0;
-    input->tok = start;
-    Node* node = create_node(ND_ASSIGN);
-    node->left_child = declare_input_var(name);
-    node->right_child = input;
-    node->tok = name;
-    node->input_minus = true;
-    (*cur)->next = node;
-    *cur = node;
-    Node* dec = create_node(ND_OPASSIGN);
-    register_any();
-    dec->offset = locals->offset;
-    register_any();
-    dec->op.binop = OP_SUB;
-    dec->tok = name;
-    dec->left_child = create_ident_node(name);
-    Node* one = create_number_node(1);
-    one->tok = name;
-    dec->right_child = one;
-    (*cur)->next = dec;
-    *cur = dec;
-    return 2;
-}
-
-// 入力文 `>> 対象...` / `>>> 対象...`（step 72）。mode は ND_INPUT の
-// val（0 = 整数 in、1 = 文字列トークン in_str）。対象はカンマ区切り・
-// 空白区切りのどちらでも並べられ、混在もできる。空白区切りの継続は
-// 同じ行の中だけにする（次の行の先頭の識別子を対象として飲み込ま
-// ない）。対象は複数文に展開されることがある（個数形は次元の数＋2文）
-// ため、文の並びを作って、1つならそのまま、複数ならブロックに包んで返す
+// 入力文の対象を左から順に解決し、展開は脱糖パスに渡す。
 static Node* stmt_input(Token* start, int mode) {
-    Node head;
-    head.next = NULL;
-    Node* cur = &head;
-    int nstmts = 0;
+    Node* stmt = create_node(ND_INPUT_STMT);
+    stmt->tok = start;
+    Node** tail = &stmt->body;
     do {
+        Node* item;
         if (input_target_has_minus()) {
-            // 入力修飾子 `-`（step 131）: 読んだ値から1を引く。対象は
-            // 名前だけ（スカラー形と個数形）で、文字列入力には付け
-            // られない。`-` の次が `[` なら個数形で、基底名が束縛
-            // 済みなら個数形にはならない（既存要素への読み込み形に
-            // は修飾を付けられない）
             if (mode == 1) {
                 Token* minus = token->next;
                 error_at(token_start(minus), token_end(minus), "入力修飾子`-`は文字列入力には付けられません");
@@ -998,35 +761,31 @@ static Node* stmt_input(Token* start, int mode) {
                 }
                 consume_ident();
                 consume("-");
-                nstmts += append_count_input(&cur, start, mode, name, true);
+                item = parse_count_input(start, mode, name, true);
             } else {
-                nstmts += append_scalar_input_minus(&cur, start);
+                consume_ident();
+                consume("-");
+                item = create_node(ND_INPUT_TARGET);
+                item->left_child = declare_input_var(name);
+                item->input_minus = true;
+                register_any();
+                item->offset = locals->offset;
+                register_any();
+                item->right_child = create_ident_node(name);
             }
         } else if (input_target_is_count_form()) {
-            nstmts += append_count_input(&cur, start, mode, NULL, false);
+            item = parse_count_input(start, mode, NULL, false);
         } else {
-            Node* target = parse_input_target();
-            Node* input = create_node(ND_INPUT);
-            input->val = mode;
-            input->tok = start;
-            Node* node = create_node(ND_ASSIGN);
-            node->left_child = target;
-            node->right_child = input;
-            node->tok = target->tok;
-            cur->next = node;
-            cur = node;
-            nstmts++;
+            item = create_node(ND_INPUT_TARGET);
+            item->left_child = parse_input_target();
         }
+        item->val = mode;
+        *tail = item;
+        tail = &item->next;
     } while (consume(",")
              || (token->kind == TK_IDENT && token->prev && token->line == token->prev->line));
     expect_stmt_end("文");
-    if (nstmts == 1) {
-        return head.next;
-    }
-    Node* block = create_node(ND_BLOCK);
-    block->body = head.next;
-    block->tok = start;
-    return block;
+    return stmt;
 }
 
 // break / continue の深さ（step 137）: 数字トークンを深さとして
@@ -1116,9 +875,7 @@ static Node* stmt() {
         consume("!");
         consume("!");
         consume(";");
-        Node* node = create_node(ND_FUNCALL);
-        node->name = "exit";
-        node->len = 4;
+        Node* node = create_node(ND_EXIT_SUGAR);
         node->tok = start;
         return node;
     } else if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '!'
@@ -1182,11 +939,8 @@ static Node* stmt() {
         }
         if (token->kind == TK_SYMBOL && token->len == 1 && (token->str[0] == '{' || token->str[0] == ':')) {
             // `@ {}` / `@:` は while true の省略形（無限ループ）
-            Node* node = create_node(ND_WHILE);
+            Node* node = create_node(ND_FOREVER);
             node->tok = start;
-            node->cond = create_node(ND_NUM);
-            node->cond->val = 1;
-            node->cond->tok = start;
             node->then = stmt_branch(start);
             return node;
         }
@@ -1209,9 +963,7 @@ static Node* stmt() {
         // `sep=式` / `end=式` のオプション（print の名前つき引数と
         // 同じ形）を書ける。オプションがある場合は値を個別の引数
         // として残し、解釈は型検査に任せる
-        Node* node = create_node(ND_FUNCALL);
-        node->name = "print";
-        node->len = 5;
+        Node* node = create_node(ND_PRINT_SUGAR);
         node->tok = start;
         Node* first = expr();
         // 値を読み終えた後、同じ行に式を開始できるトークンがあれば
@@ -1221,7 +973,6 @@ static Node* stmt() {
         Node** vtail = &values;
         *vtail = first;
         vtail = &first->next;
-        int nvalues = 1;
         Node* named = NULL;
         Node** ntail = &named;
         bool seen_named = false;
@@ -1243,38 +994,16 @@ static Node* stmt() {
             Node* v = expr();
             *vtail = v;
             vtail = &v->next;
-            nvalues++;
         }
+        node->args = values;
+        node->named_args = named;
         if (!named) {
-            if (nvalues == 1) {
-                // 値が1つだけなら従来と全く同じノード形にする
-                node->args = first;
-            } else {
-                // 複数値のときだけ f 文字列相当の形（ND_FSTR）にする。
-                // 部品は 値・" "・値・… の並びで、文字列化は f 文字列の
-                // 埋め込みと同じ規則（check_fstr）に委ねられる
-                Node* parts = NULL;
-                Node** ptail = &parts;
-                for (Node* v = values; v;) {
-                    Node* nx = v->next;
-                    v->next = NULL;
-                    if (ptail != &parts) {
-                        Node* sp = make_space_str_literal(start);
-                        *ptail = sp;
-                        ptail = &sp->next;
-                    }
-                    *ptail = v;
-                    ptail = &v->next;
-                    v = nx;
-                }
-                Node* fstr = create_node(ND_FSTR);
-                fstr->tok = start;
-                fstr->args = parts;
-                node->args = fstr;
+            // 区切りリテラルの領域を値の解析後に確保する。
+            Node** space = &node->body;
+            for (Node* v = values->next; v; v = v->next) {
+                *space = reserve_fixed_string(start, " ", 1, false);
+                space = &(*space)->next;
             }
-        } else {
-            node->args = values;
-            node->named_args = named;
         }
         expect_stmt_end("文");
         return node;
@@ -1288,9 +1017,7 @@ static Node* stmt() {
         // 従来どおり代入文そのものを返す
         return stmt_input(start, 0);
     } else if (consume_keyword(KW_YN)) {
-        Node* node = create_node(ND_FUNCALL);
-        node->name = "print_yn";
-        node->len = 8;
+        Node* node = create_node(ND_YN_SUGAR);
         node->tok = start;
         node->args = expr();
         expect_stmt_end("文");
@@ -1310,11 +1037,9 @@ static Node* stmt() {
         // 変数より優先される
         bool yes = token->str[0] == 'Y';
         token = token->next;
-        Node* node = create_node(ND_FUNCALL);
-        node->name = "print";
-        node->len = 5;
+        Node* node = create_node(ND_PRINT_SUGAR);
         node->tok = start;
-        node->args = make_fixed_str_literal(start, yes ? "Yes" : "No", yes ? 3 : 2);
+        node->args = reserve_fixed_string(start, yes ? "Yes" : "No", yes ? 3 : 2, false);
         expect_stmt_end("文");
         return node;
     } else if (token->kind == TK_IDENT && token->next->kind == TK_SYMBOL && token->next->len == 1 && token->next->str[0] == '-'
@@ -1331,9 +1056,7 @@ static Node* stmt() {
         Node* n = expr();
         expect("]");
         expect_stmt_end("文");
-        Node* call = create_node(ND_FUNCALL);
-        call->name = "read_ints_dec";
-        call->len = 13;
+        Node* call = create_node(ND_READ_DEC);
         call->args = n;
         Node* node = create_node(ND_ASSIGN);
         node->left_child = bind_target_node(create_ident_node(var));
@@ -2054,20 +1777,13 @@ void collect_loop_target_leaves(Node* t, Node*** arr, int* n, int* cap) {
     }
 }
 
-// 要素を隠し変数から対象ツリーへ分解する代入文を合成する
-// （step 156 の分解代入そのもの）。一時スロットと退避スロットは
-// `.enum` の書き換えで値2個の平坦形になる場合にも足りるよう
-// 2枠ずつ確保する
-Node* make_loop_unpack_stmt(Node* targets, int hidden_offset, Token* tok) {
-    Node* multi = create_node(ND_MULTIASSIGN);
-    multi->loop_unpack = true;
+// .enum の書き換えで値2個の平坦形になる場合にも足りるよう、
+// 分解代入の一時スロットと退避スロットを2枠ずつ確保する。
+Node* reserve_loop_unpack(Node* targets, int hidden_offset, Token* tok) {
+    Node* multi = create_node(ND_LOOP_UNPACK);
     multi->tok = tok;
     multi->body = targets;
-    Node* read = create_node(ND_LVAR);
-    read->offset = hidden_offset;
-    read->tok = tok;
-    multi->args = read;
-    multi->array_len = 1;
+    multi->val = hidden_offset;
     register_any();
     multi->offset = locals->offset;
     register_any();
@@ -2123,17 +1839,8 @@ static Node* make_for_unpack(Node* targets, Node* init, Token* kw) {
         scope_vars = sv;
     }
     free(leaves);
-    Node* unpack = make_loop_unpack_stmt(targets, hidden_off, kw);
-    node->unpack_stmt = unpack;
-    Node* body = stmt_branch(kw);
-    // 本体は check_for が単一ノードとして検査するため、分解代入と
-    // 本体をブロックで包んで1つの本体にする（連鎖の先頭に差し込む
-    // だけでは、本体の検査が走らない）
-    Node* wrap = create_node(ND_BLOCK);
-    wrap->tok = kw;
-    unpack->next = body;
-    wrap->body = unpack;
-    node->then = wrap;
+    node->unpack_stmt = reserve_loop_unpack(targets, hidden_off, kw);
+    node->then = stmt_branch(kw);
     node->scope_vars = scope_vars;
     locals = saved_head;
     Token* else_tok = token;
@@ -2190,13 +1897,9 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
 static Node* make_for_count(Node* count, Token* kw) {
     reject_for_question();
     // 束縛なしの回数リピートは Range(0, n) の要素走査として扱う
-    Node* node = create_node(ND_FOR);
+    Node* node = create_node(ND_COUNT_FOR);
     node->tok = kw;
-    Node* range_call = create_node(ND_FUNCALL);
-    range_call->name = "__count_range";
-    range_call->len = 13;
-    range_call->args = count;
-    node->init = range_call;
+    node->init = count;
     // 反復スロットと数え上げ変数もループのスコープに属する（step 102）
     LVar* saved_head = locals;
     register_any();
@@ -3115,46 +2818,18 @@ static void consume_testcase_marker(Token* marker) {
     }
 }
 
-// マーカー位置の駆動文をトップレベル文の並びへ足す:
-//   tmp = in; tmp 回 __spell_testcase() を呼ぶループ
-// ループは個数形入力の展開（append_count_input）と同じ ND_FOR
-// （__count_range 経由）の形で組み立てる。スロットはトップレベル
-// 文の枠から取るため、呼び出し側で is_top_level を立てておくこと
+// マーカー位置と駆動文のスロットを記録する。本体の分離は構文解析で行う。
 static void append_testcase_driver(Node** stmt_cur, Token* mtok) {
+    Node* node = create_node(ND_TESTCASE_DRIVER);
+    node->tok = mtok;
     register_any();
-    int tmp_offset = locals->offset;
+    node->offset = locals->offset;
     register_any();
-    int iter_offset = locals->offset;
+    node->idx_offset = locals->offset;
     register_any();
-    int var_offset = locals->offset;
-    Node* input = create_node(ND_INPUT);
-    input->val = 0;
-    input->tok = mtok;
-    Node* assign = create_node(ND_ASSIGN);
-    assign->left_child = make_lvar_ref(tmp_offset, mtok);
-    assign->right_child = input;
-    assign->tok = mtok;
-    Node* range_call = create_node(ND_FUNCALL);
-    range_call->name = "__count_range";
-    range_call->len = 13;
-    range_call->tok = mtok;
-    range_call->args = make_lvar_ref(tmp_offset, mtok);
-    Node* call = create_node(ND_FUNCALL);
-    call->name = "__spell_testcase";
-    call->len = 16;
-    call->tok = mtok;
-    Node* block = create_node(ND_BLOCK);
-    block->body = call;
-    block->tok = mtok;
-    Node* loop = create_node(ND_FOR);
-    loop->tok = mtok;
-    loop->init = range_call;
-    loop->offset = iter_offset;
-    loop->left_child = make_lvar_ref(var_offset, mtok);
-    loop->then = block;
-    (*stmt_cur)->next = assign;
-    assign->next = loop;
-    *stmt_cur = loop;
+    node->place_offset = locals->offset;
+    (*stmt_cur)->next = node;
+    *stmt_cur = node;
 }
 
 // def / class の解析中は、合成関数のローカル名とフレームを退避する。
