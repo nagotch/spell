@@ -2,17 +2,19 @@ CFLAGS=-std=c11 -g
 
 SRCS=$(filter-out funcs.c,$(wildcard *.c))
 OBJS=$(SRCS:.c=.o)
-COMMON_OBJS=$(filter-out main.o lsp.o,$(OBJS))
+LSP_OBJS=lsp.o lsp_diagnostics.o
+COMMON_OBJS=$(filter-out main.o $(LSP_OBJS),$(OBJS))
 
 all: spell spell-lsp
 
 spell: $(COMMON_OBJS) main.o
 	$(CC) -o spell $(COMMON_OBJS) main.o $(LDFLAGS)
 
-spell-lsp: $(COMMON_OBJS) lsp.o
-	$(CC) -o spell-lsp $(COMMON_OBJS) lsp.o $(LDFLAGS)
+spell-lsp: $(COMMON_OBJS) $(LSP_OBJS)
+	$(CC) -o spell-lsp $(COMMON_OBJS) $(LSP_OBJS) $(LDFLAGS)
 
 $(OBJS): spell.h
+$(LSP_OBJS): lsp_diagnostics.h
 
 test: spell
 	./test.sh

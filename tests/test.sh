@@ -4412,7 +4412,7 @@ if [ "$BACKEND" = "asm" ]; then
     codegen_test_objects=()
     for obj in ../src/*.o; do
         case "$obj" in
-            ../src/main.o|../src/lsp.o|../src/funcs.o) ;;
+            ../src/main.o|../src/lsp.o|../src/lsp_diagnostics.o|../src/funcs.o) ;;
             *) codegen_test_objects+=("$obj") ;;
         esac
     done
