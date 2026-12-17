@@ -120,6 +120,7 @@
 </figure>
 <p>セグメント木です。区間への二項演算 <code>op</code> とその単位元 <code>e</code> を持ち、1点の更新と、半開区間 <code>[l, r)</code> への演算（積）をどちらも O(log n) で行います。演算は要素型では決められない（同じ <code>int</code> でも和・最小・最大・gcd と変わる）ため、コンストラクタで関数値として受け取ります（AtCoder Library と同じ方式）。</p>
 <p>構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。<code>op</code> には名前付き関数か、<code>fn</code> 型の注釈つき変数へ入れたラムダを渡してください。型変数を含む引数型へラムダを直接渡す書き方は、型検査の制限で通りません。</p>
+<p>二項演算を保持するフィールド <code>op</code> は <code>private</code> です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>

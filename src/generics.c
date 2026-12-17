@@ -209,6 +209,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         Field* nf = calloc(1, sizeof(Field));
         nf->name = f->name;
         nf->len = f->len;
+        nf->is_private = f->is_private;
         nf->type = subst_type(f->type, tmpl, targs);
         if (ftail) {
             ftail->next = nf;

@@ -988,6 +988,8 @@ print(c(), c(), c())</pre>
 </p>
 <ul>
   <li>フィールドは <code>名前: 型</code> で宣言し、<strong>型が必須</strong>です。同じ名前のフィールドは二重に宣言できません。フィールドの初期値は書けず、<code>__init__</code> での代入に集約します</li>
+  <li><code>private 名前: 型</code> は、宣言したクラスの内側でだけ読み書きできます。同じクラスの別インスタンスにもアクセスできます。クラス外からの読み書きや関数型の private フィールドの呼び出しは、フィールド名を示すコンパイルエラーになります</li>
+  <li><code>public 名前: 型</code> と修飾子を省いた宣言は、どちらもクラス外から読み書きできます</li>
   <li>メソッドはクラスの中でも <code>def</code> で書き、最初の引数 <code>self</code> が必須です（<code>self</code> の型は所属クラスから決まります）。フィールドへは <code>self.名前</code> でアクセスします</li>
   <li>構築は <code>クラス名(引数, ...)</code> で、<code>__init__</code> が呼ばれます。<code>__init__</code> があるクラスでは、正常に終わる全経路で全フィールドが初期化されることが検査され、漏れるとエラーになります</li>
   <li><code>__init__</code> が無いクラスは引数なしで構築でき、フィールドはゼロ値（数値なら 0、参照型なら null 相当）で初期化されます</li>
@@ -1032,6 +1034,36 @@ print(e.n)</pre>
 <pre>(4,6)
 true false
 0</pre>
+</figure>
+
+<p>
+  慣習として、クラス内の全フィールドに <code>private</code> / <code>public</code> を明記するか、
+  全フィールドで修飾子を省き、内部用の名前を <code>_</code> で始めます。
+  <code>_</code> は名前の目印です。宣言の書き方は混在できます。
+</p>
+<figure class="code">
+  <figcaption>例 — private フィールドをメソッドから更新する</figcaption>
+<pre>class Counter:
+    private count: int
+    public step: int
+
+    def __init__(self, step: int):
+        self.count = 0
+        self.step = step
+
+    def advance(self) -&gt; int:
+        self.count += self.step
+        return self.count
+
+c = Counter(2)
+print(c.advance())
+c.step = 3
+print(c.advance())</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>2
+5</pre>
 </figure>
 
 <h2 id="s08"><span class="no">08</span>ジェネリクス</h2>
@@ -1645,6 +1677,7 @@ a</pre>
   関数型など、要素型のゼロ値を合成できない場合はファクトリを明示してください。
   出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、
   公開メソッドはその薄いラッパーです。矢印演算子（§02）でも出し入れできます。
+  内部フィールド <code>buf</code> / <code>head</code> / <code>n</code> は <code>private</code> です。
   空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは誤りで、結果は不定です（検査はしません）。
 </p>
 <table>
@@ -2034,7 +2067,7 @@ false 0</pre>
   <tr><td><a href="lib/dict.html"><code>DictIter&lt;K&gt;</code></a></td><td><code>Dict</code> のキー反復子（挿入順）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/dict.html"><code>Dict&lt;K, V&gt;</code></a></td><td>辞書</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></td><td>両端キュー</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>Act&lt;T, F&gt;</code></a></td><td>遅延セグメント木の作用の3点セット（単位元・適用・合成）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>union</code> は既に同じ集合なら <code>true</code>）</td><td><a href="#s11">§11</a></td></tr>

@@ -1701,10 +1701,10 @@ def chr(n: int) -> str {
 # 結果は不定（配列の範囲外アクセスと同じで、検査はしない）。
 # 反復と to_array は開始時点のスナップショットに対するもの
 class Deque<T> {
-    factory: fn() -> T;
-    buf: [T];
-    head: int;
-    n: int;
+    public factory: fn() -> T;
+    private buf: [T];
+    private head: int;
+    private n: int;
 
     def __init__(self, factory: fn() -> T) {
         self.factory = factory;
@@ -1922,11 +1922,11 @@ class Heap<T> {
 # 同様に未定義で、検査はしない。実装はボトムアップ（長さを 2 の冪に
 # 切り上げ、葉を後半に並べる）
 class SegTree<T> {
-    n: int;
-    size: int;
-    d: [T];
-    e: T;
-    op: fn(T, T) -> T;
+    public n: int;
+    public size: int;
+    public d: [T];
+    public e: T;
+    private op: fn(T, T) -> T;
 
     def __init__(self, n: int, e: T, op: fn(T, T) -> T) {
         self.n = n;

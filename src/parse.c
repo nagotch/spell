@@ -2735,6 +2735,15 @@ static void class_member(Function** cur, Class* klass, int* offset) {
         *cur = (*cur)->next;
         return;
     }
+    // フィールド名の前でだけ可視性修飾子として扱う。
+    bool is_private = false;
+    if (token->kind == TK_IDENT && token->next->kind == TK_IDENT
+            && token->next->line == token->line) {
+        is_private = token->len == 7 && !memcmp(token->str, "private", 7);
+        if (is_private || (token->len == 6 && !memcmp(token->str, "public", 6))) {
+            token = token->next;
+        }
+    }
     Token* field_tok = consume_ident();
     if (!field_tok) {
         error_at(token_start(token), token_end(token), "フィールド名が必要ですが、%sが見つかりました", token_text(token));
@@ -2748,6 +2757,7 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     Field* field = calloc(1, sizeof(Field));
     field->name = field_tok->str;
     field->len = field_tok->len;
+    field->is_private = is_private;
     field->type = parse_type();
     field->offset = *offset;
     *offset += layout_field_bytes(field->type);

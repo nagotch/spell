@@ -25,6 +25,9 @@ compile_spell() {
 }
 
 tests=(
+    # step 240: 可視性の混在、別インスタンス、ジェネリック、ラムダ、関数型フィールド
+    "class Box<T> { private value: T; public _hint: int; extra: int; private op: fn(int) -> int; def __init__(self, v: T) { self.value = v; self._hint = 0; self.extra = 0; self.op = (x: int) => x + 1; } def transfer(self, other: Box<T>) -> int { self.value = other.value; f = () => self.op(self._hint); return f() + other.extra; } } def main() { a = Box(3); b = Box(4); a._hint = 20; b.extra = 21; return a.transfer(b); }|42"
+    "class Names { private: int; public: int; _n: int; } def main() { x = Names(); x.private = 12; x.public = 10; x._n = 20; return x.private + x.public + x._n; }|42"
     "def main() { i = 0; while (i < 1000000) i = i + 1; return 0; }|0"
     "def main() { s = 0; for i in 1000000 { s = s + 1; } return 0; }|0"
     "x = 30; y = 12; return x + y;|42"
@@ -232,6 +235,15 @@ tests=(
 )
 
 error_tests=(
+    # step 240: クラス外の読み取り・代入・関数値呼び出しはフィールド名つきで拒否する
+    'class Box { private value: int; } def main() { b = Box(); return b.value; }|フィールド`value`はprivate'
+    'class Box<T> { private value: T; def __init__(self, v: T) { self.value = v; } } def main() { b = Box(0); b.value = 1; }|フィールド`value`はprivate'
+    'class Box { private value: int; } class Other { def read(self, b: Box) -> int { return b.value; } } def main() { return Other().read(Box()); }|フィールド`value`はprivate'
+    'def main() { q = Deque(); return q.buf.len; }|フィールド`buf`はprivate'
+    'def main() { q = Deque(); q.head = 1; }|フィールド`head`はprivate'
+    'def main() { q = Deque(); q.n += 1; }|フィールド`n`はprivate'
+    'def main() { t = SegTree([1, 2], 0, _1 + _2); return t.op(1, 2); }|フィールド`op`はprivate'
+    'def main() { t = SegTree([1, 2], 0, _1 + _2); t.op = (a: int, b: int) => a * b; }|フィールド`op`はprivate'
     'def main() { return 1 if 1 else 2; }|条件式の条件には bool が必要です'
     "def main() { return 1?1|2; }|条件式の条件には bool が必要です"
     'def main() { return 1 if true else false; }|条件式の分岐の型が一致しません'
@@ -2530,37 +2542,23 @@ one_io_test "def main() {
     print(v[1]);
     return 0;
 }" "" "20\n38\n99\n2\n"
-# step 201: 外から差し替えた buf の長さで判定する。負の論理添字、
-# 先頭をまたぐコピー、非 2 冪からの倍増、容量 1 も確認する。
+# step 201 / 240: 公開操作で円環をまたぎ、添字・スナップショット・倍増を確認する。
 one_io_test "def main() {
     q = Deque();
-    q.buf = [10, 20, 30, 40];
-    q.head = 3;
-    q.n = 2;
-    print(q[-4], q[-5], q.back());
+    q.push_front(40);
+    q.push_back(10);
+    print(q[-8], q[-7], q.back());
     q.push_back(50);
     print(q.to_array(), q.pop_back());
-    q.push_back(60);
-    q.push_back(70);
-    q.push_back(80);
-    print(q.buf.len, q.to_array());
-
-    q.buf = [10, 20, 30];
-    q.head = 2;
-    q.n = 2;
-    print(q[-3], q[-4], q.back());
-    q.push_back(50);
-    print(q.to_array(), q.pop_back());
-    q.push_back(60);
-    q.push_back(70);
-    print(q.buf.len, q.to_array());
-
-    q.buf = [99];
-    q.head = 0;
-    q.n = 1;
-    print(q[-100], q.pop_back());
+    for i in 7 { q.push_back(60 + 10 * i); }
+    print(q.len, q.to_array());
     return 0;
-}" "" "40 30 10\n40 10 50 50\n8 40 10 60 70 80\n30 20 10\n30 10 50 50\n6 30 10 60 70\n99 99\n"
+}" "" "40 10 10\n40 10 50 50\n9 40 10 60 70 80 90 100 110 120\n"
+# 非 2 冪と長さ 1 でも、配列長を除数にした剰余の汎用経路が動く。
+one_io_test "def mod_len(x: int, a: [int]) -> int { return x % a.len; }
+def main() {
+    print(mod_len(-4, [0; 3]), mod_len(-100, [0; 1]));
+}" "" "2 0\n"
 # step 201: 配列長を除数にしても、左右はこの順に一度だけ評価する。
 one_io_test "def dividend() -> int { print(1); return -5; }
 def divisor() -> [int] { print(2); return [0; 4]; }
