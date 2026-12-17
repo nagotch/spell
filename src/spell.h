@@ -1089,6 +1089,7 @@ struct Field {
     Type* type;
     int offset;
     bool keep_tuple_box;
+    bool is_private;
 };
 
 struct Class {

@@ -6776,6 +6776,24 @@ static Type* check_funcall(Node* node, Type* expected) {
 
 static Type* finalize_empty_array_receiver(Node* node, Type* obj);
 
+static bool check_field_access(Node* node, Class* klass, Field* field) {
+    if (!field->is_private) {
+        return true;
+    }
+    Class* owner = klass->origin ? klass->origin : klass;
+    Class* scope = current_fn ? current_fn->klass : NULL;
+    // ローカル関数・ラムダは外側のメソッドの可視性を引き継ぐ。
+    for (int i = tc_enclosing_depth - 1; !scope && i >= 0; i--) {
+        scope = tc_enclosing[i]->klass;
+    }
+    if (scope && (scope->origin ? scope->origin : scope) == owner) {
+        return true;
+    }
+    error_node(node, "クラス`%.*s`のフィールド`%.*s`はprivateです（宣言したクラス内からのみアクセスできます）",
+               owner->len, owner->name, field->len, field->name);
+    return false;
+}
+
 // レシーバの型が検査済みのメンバアクセス（step 159 で `.enum`
 // 糖衣の判定と共有するため分けた。レシーバを二重に検査しない）
 static Type* check_member_typed(Node* node, Type* obj, Type* expected) {
@@ -6840,6 +6858,9 @@ static Type* check_member_typed(Node* node, Type* obj, Type* expected) {
         }
     }
     if (field) {
+        if (!check_field_access(node, klass, field)) {
+            return &ty_unknown;
+        }
         node->offset = field->offset;
         return field->type;
     }
@@ -7793,6 +7814,9 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         // 値経由の呼び出しに書き換える（設計メモの決定）
         for (Field* f = klass->fields; f; f = f->next) {
             if (f->len == node->len && !memcmp(f->name, node->name, f->len)) {
+                if (!check_field_access(node, klass, f)) {
+                    return &ty_unknown;
+                }
                 Node* member = create_node(ND_MEMBER);
                 member->left_child = node->left_child;
                 member->name = node->name;
