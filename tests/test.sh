@@ -3377,7 +3377,7 @@ one_io_test $'class Box {\n    t: (int, int);\n    def __init__(self, t: (int, i
 one_io_test $'def make_closure(p: (int, int)) -> fn() -> (int, int) {\n    f: fn() -> (int, int) = () => p;\n    p = (99, 99);\n    return f;\n}\ndef rec_unannot(n: int) {\n    if (n > 0) { return rec_unannot(n - 1); }\n    return (7, 8);\n}\nmemo def fib_pair(p: (int, int)) -> (int, int) {\n    a, b = p;\n    if (a <= 0) { return (0, b); }\n    r = fib_pair((a - 1, b));\n    return (r[0] + 1, r[1] + a);\n}\ndef addr_param(p: (int, int)) -> int {\n    q = &p;\n    return (*q)[0] + (*q)[1];\n}\ndef non_inline(a: (int, str), b: (int, int, int, int, int)) -> (int, str) {\n    return (a[0] + b[4], a[1]);\n}\ndef main() {\n    cf = make_closure((42, 43));\n    print(cf());\n    print(rec_unannot(5));\n    pq = Heap<(int, int)>();\n    pq <- (5, 1);\n    pq <- (2, 3);\n    pq <- (4, 2);\n    print(pq.peek);\n    p1: (int, int) = (0, 0);\n    p1 <- pq;\n    print(p1, pq.pop, pq.pop());\n    dq = Deque<(int, int)>(() => (0, 0));\n    dq <- (1, 10);\n    (2, 20) -> dq;\n    p2: (int, int) = (0, 0);\n    dq -> p2;\n    p3: (int, int) = (0, 0);\n    p3 <- dq;\n    print(p2, p3);\n    print(fib_pair((5, 100)), fib_pair((5, 100)));\n    print(addr_param((13, 29)));\n    seg = SegTree([(1, 2), (3, 4), (5, 6)], (0, 0), (a, b) => (a[0] + b[0], a[1] + b[1]));\n    print(seg.all_prod, seg.prod(0, 2));\n    print(non_inline((10, "ok"), (1, 2, 3, 4, 5)));\n    return 0;\n}\n' "" "(42, 43)\n(7, 8)\n(2, 3)\n(2, 3) (4, 2) (5, 1)\n(1, 10) (2, 20)\n(5, 115) (5, 115)\n42\n(9, 12) (4, 6)\n(15, ok)\n"
 # step 173: リークガード（Heap push/pop・3成分ドロップ戻り・グローバル再代入・min 分解・クロージャ）
 one_leak_test $'def mk(x: int) -> (int, int) { return (x, x + 1); }\ndef ret3_drops(x: int) -> (int, int, int) { a = [1, 2, 3]; return (x, x + 1, a.len); }\ng: (int, int) = (0, 0);\ndef main() {\n    pq = Heap<(int, int)>();\n    f: fn((int, int), (int, int)) -> (int, int) = (x, y) => (x[0] + y[0], x[1] + y[1]);\n    s = 0;\n    for i in 0..50000 {\n        pq.push((i, i + 1));\n        d, v = pq.pop();\n        r = ret3_drops(d);\n        a, b = min(mk(i), mk(i + 1));\n        g = mk(i);\n        q = f((d, v), (1, 2));\n        s = s + v + r[2] + a + b + g[0] + q[0] + q[1];\n    }\n    print(s);\n    return 0;\n}\n' "7500300000" 65536
-# step 173: タプル確保カウンタ回帰ガード（Heap push/pop・通常関数・ラムダで param_copy=0 / return_box=0）
+# step 173: タプル確保カウンタ回帰ガード（Heap push/pop・通常関数・ラムダ。step 242 で全カテゴリの確保ゼロを確認）
 if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > tcnt173.sp
 def add_p(a: (int, int), b: (int, int)) -> (int, int) { return (a[0] + b[0], a[1] + b[1]); }
@@ -3397,7 +3397,7 @@ def main() {
 SPEOF
     SPELL_COUNT_TUPLE_ALLOCS=1 "$SPELL" -S -o tcnt173 tcnt173.sp && cc -o tcnt173 tcnt173.s funcs.o
     out=$(./tcnt173 2> tcnt173.err)
-    if [ "$out" != "42000" ] || ! grep -q "param_copy=0" tcnt173.err || ! grep -q "return_box=0" tcnt173.err || ! grep -q "boxed_store=0" tcnt173.err; then
+    if [ "$out" != "42000" ] || [ "$(grep -cE '^spell tuple allocs: [a-z_]+=0$' tcnt173.err)" -ne 11 ]; then
         echo "tuple alloc count test failed: out=$out"
         cat tcnt173.err
         fail_count=$((fail_count+1))
@@ -3405,6 +3405,23 @@ SPEOF
     n=$((n+1))
     rm -f tcnt173.sp tcnt173.s tcnt173 tcnt173.err
 fi
+# step 242: 左辺の値を右辺の副作用より先に退避し、同距離では第2成分で比較する。
+one_io_test 'g = (0, 0);
+def right() -> (int, int) { g = (9, 9); return (0, 1); }
+def main() {
+    if g < right() { print(g); }
+    if (0, 1) <= (0, 1) || (0, 0) < (0, 0) { print(42); }
+    q = Heap<(int, int)>();
+    p = (-1, 5);
+    q.push(p);
+    p = (9, 9);
+    q.push((-1, -5));
+    q.push((0, -9));
+    print(q.peek(), q.pop(), q.pop(), q.pop(), p);
+    q.push((-2, -3));
+    print(q.pop());
+}' "" "(9, 9)\n42\n(-1, -5) (-1, -5) (-1, 5) (0, -9) (9, 9)\n(-2, -3)\n"
+
 # step 173: NASM 変換ガード（インラインタプル関数境界・Heap・SegTree・ドロップ付き3成分戻り）
 one_nasm_test $'def f3(a: (int, int), b: (int, int, int)) -> (int, int, int) {\n    t = [1, 2];\n    return (a[0] + b[0], a[1] + b[1], b[2] + t.len);\n}\ndef main() {\n    pq = Heap<(int, int)>();\n    pq.push((2, 1));\n    d, v = pq.pop();\n    seg = SegTree([(d, v), (3, 4)], (0, 0), (x, y) => (x[0] + y[0], x[1] + y[1]));\n    r = f3(seg.all_prod, (1, 2, 3));\n    print(r);\n    return 0;\n}\n'
 # step 173 レビュー指摘回帰 I/O（P1d 前方参照関数値返し・ラムダ経由・0引数メソッド・注釈付き再帰関数参照・箱入りタプル非誤検知）
