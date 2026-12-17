@@ -1220,6 +1220,7 @@ static int emit_expr(Node* node) {
             out("%s", sb.data);
             break;
         }
+        case ND_CONDITIONAL:
         case ND_IF: {
             int cond = emit_expr(node->cond);
             out("if (_t%d != 0) {", cond);

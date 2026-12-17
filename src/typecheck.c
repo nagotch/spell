@@ -2210,6 +2210,7 @@ static bool expr_is_fresh(Node* expr) {
         return expr_is_fresh(expr->left_child);
     }
     switch (expr->kind) {
+        case ND_CONDITIONAL:
         case ND_ARRAY:
         case ND_NEWARRAY:
         case ND_FUNCALL:
@@ -13405,6 +13406,60 @@ static Type* check_put(Node* node) {
     return &ty_unknown;
 }
 
+static Type* check_conditional(Node* node, Type* expected) {
+    Type* cond = check_node(node->cond);
+    if (!type_strict_equals(cond, bool_type())) {
+        error_node(node->cond, "条件式の条件には bool が必要です（%s が指定されています）",
+                   type_text(cond));
+    }
+    bool* before = tc_assigned_snapshot();
+    expected_type = expected;
+    Type* then_type = check_node(node->then);
+    bool* then_assigned = tc_assigned_snapshot();
+    tc_assigned_restore(before);
+    expected_type = expected;
+    Type* else_type = check_node(node->els);
+    for (int i = 0; i < 1024; i++) {
+        tc_assigned[i] = tc_assigned[i] && then_assigned[i];
+    }
+    free(then_assigned);
+
+    // 空リテラルの要素型は、注釈かもう一方の枝の配列型で補える。
+    if (node->then->kind == ND_ARRAY && !node->then->body && then_type->kind == TY_ARRAY
+            && then_type->elem->kind == TY_UNKNOWN) {
+        Type* hint = expected && expected->kind == TY_ARRAY ? expected : else_type;
+        if (hint->kind == TY_ARRAY) {
+            node->then->type = then_type = hint;
+        }
+    }
+    if (node->els->kind == ND_ARRAY && !node->els->body && else_type->kind == TY_ARRAY
+            && else_type->elem->kind == TY_UNKNOWN) {
+        Type* hint = expected && expected->kind == TY_ARRAY ? expected : then_type;
+        if (hint->kind == TY_ARRAY) {
+            node->els->type = else_type = hint;
+        }
+    }
+    if (!type_strict_equals(then_type, else_type)) {
+        error_node(node, "条件式の分岐の型が一致しません（%s と %s）",
+                   type_text(then_type), type_text(else_type));
+        return &ty_unknown;
+    }
+    if (then_type->kind == TY_VOID) {
+        error_node(node, "条件式の分岐には値が必要です");
+        return &ty_unknown;
+    }
+    if (type_has_unknown(then_type)) {
+        error_node(node, "条件式の分岐の型を確定できません");
+        return &ty_unknown;
+    }
+    // 分岐内で所有をそろえ、選んだ値だけを複写または移転する。
+    if (then_type->kind == TY_ARRAY || then_type->kind == TY_TUPLE) {
+        node->then = bind_copy(node->then, then_type);
+        node->els = bind_copy(node->els, else_type);
+    }
+    return then_type;
+}
+
 static Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
@@ -13412,7 +13467,7 @@ static Type* check_node(Node* node) {
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
-    if (node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER || node->kind == ND_MCALL) {
+    if (node->kind == ND_CONDITIONAL || node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER || node->kind == ND_MCALL) {
         my_expected = expected_type;
     }
     expected_type = NULL;
@@ -13687,6 +13742,9 @@ static Type* check_node(Node* node) {
             if (node->type) {
                 result = node->type;
             }
+            break;
+        case ND_CONDITIONAL:
+            result = check_conditional(node, my_expected);
             break;
         case ND_IF: {
             check_node(node->cond);
@@ -14823,6 +14881,7 @@ static bool rhs_is_owned_fresh(Node* e) {
         return true;
     }
     switch (e->kind) {
+        case ND_CONDITIONAL:
         case ND_COPY:
         case ND_TCOPY:
         case ND_TBOX:
@@ -15065,6 +15124,7 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
             summary_scan_expr(last, sc, true);
             return;
         }
+        case ND_CONDITIONAL:
         case ND_IF:
             summary_scan_expr(e->cond, sc, false);
             summary_scan_expr(e->then, sc, escape_pos);
@@ -15274,6 +15334,7 @@ static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos) {
             owned_scan_expr(last, sc, true);
             return;
         }
+        case ND_CONDITIONAL:
         case ND_IF:
             owned_scan_expr(e->cond, sc, false);
             owned_scan_expr(e->then, sc, escape_pos);
@@ -15655,6 +15716,11 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
             taint_scan_expr(e->left_child, ts, false);
             return;
         }
+        case ND_CONDITIONAL:
+            taint_scan_expr(e->cond, ts, false);
+            taint_scan_expr(e->then, ts, addr_safe);
+            taint_scan_expr(e->els, ts, addr_safe);
+            return;
         case ND_BINOP:
             if (e->op.binop == OP_ADD || e->op.binop == OP_SUB) {
                 taint_scan_expr(e->left_child, ts, addr_safe);
@@ -16347,6 +16413,7 @@ struct TempHoist {
     DropVar* drops;     // 現在の文の一時スロット一覧
     bool seen_effect;   // 副作用のあるノードを通過したか
     bool changed;       // この関数で1つでも退避したか
+    bool stash_in_place; // 条件式の一時値は評価位置で退避する
 };
 
 // 一時値として所有できる値を作る式か（step 96 の所有の前提と
@@ -16371,6 +16438,8 @@ static bool temp_is_producer(Node* e) {
             || ((e->kind == ND_FUNCALL || e->kind == ND_MCALL || e->kind == ND_VCALL
                 || (e->kind == ND_MEMBER && e->func)) && e->temp_offset))) return false;
     switch (e->kind) {
+        case ND_CONDITIONAL:
+            return !tuple_inline_eligible(e->type);
         case ND_ARRAY:
         case ND_NEWARRAY:
         case ND_COPY:
@@ -16594,6 +16663,17 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             // アドレス取得を含むため、対象は逃げとして扱う
             e->left_child = hoist_expr(e->left_child, th, true, always);
             break;
+        case ND_CONDITIONAL: {
+            bool saved = th->stash_in_place;
+            th->stash_in_place = true;
+            e->cond = hoist_expr(e->cond, th, false, always);
+            // 複合値の枝は、合流点へ所有を渡す。
+            bool carries_value = e->type->kind == TY_ARRAY || e->type->kind == TY_TUPLE;
+            e->then = hoist_expr(e->then, th, escape || carries_value, false);
+            e->els = hoist_expr(e->els, th, escape || carries_value, false);
+            th->stash_in_place = saved;
+            break;
+        }
         case ND_IF:
             e->cond = hoist_expr(e->cond, th, false, always);
             e->then = hoist_expr(e->then, th, escape, false);
@@ -16685,7 +16765,8 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             hoist_chain(&e->args, th, false, always);
             break;
     }
-    if (temp_is_producer(e) && !escape && always && !effect_before) {
+    bool stash = th->stash_in_place || e->kind == ND_CONDITIONAL;
+    if (temp_is_producer(e) && !escape && (stash || (always && !effect_before))) {
         int off = th->next_offset;
         th->next_offset = layout_next_frame_offset(th->next_offset);
         th->changed = true;
@@ -16714,6 +16795,10 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         bind->type = e->type;
         bind->tok = e->tok;
         e->next = NULL;
+        if (stash) {
+            th->seen_effect = true;
+            return bind;
+        }
         *th->binds_tail = bind;
         th->binds_tail = &bind->next;
         Node* read = create_node(ND_LVAR);
@@ -16722,7 +16807,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         read->tok = e->tok;
         return read;
     }
-    if (temp_is_effect(e)) {
+    if (e->kind == ND_CONDITIONAL || temp_is_effect(e)) {
         th->seen_effect = true;
     }
     return e;
@@ -16733,22 +16818,19 @@ static void hoist_reset_stmt(TempHoist* th) {
     th->binds_tail = &th->binds;
     th->drops = NULL;
     th->seen_effect = false;
+    th->stash_in_place = false;
 }
 
 // 退避した束縛がある場合、文を「束縛の並び＋元の文」のブロック
 // で包む。ブロックの scope_drops が文の終わりの解放を担う
 static Node* hoist_wrap(TempHoist* th, Node* s) {
-    if (!th->binds) {
+    if (!th->drops) {
         return s;
     }
     Node* w = create_node(ND_BLOCK);
     w->tok = s->tok;
-    Node* tail = th->binds;
-    while (tail->next) {
-        tail = tail->next;
-    }
     s->next = NULL;
-    tail->next = s;
+    *th->binds_tail = s;
     w->body = th->binds;
     w->scope_drops = th->drops;
     hoist_reset_stmt(th);
@@ -16805,22 +16887,24 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
             hoist_reset_stmt(th);
             s->cond = hoist_expr(s->cond, th, false, true);
             Node* cond_binds = th->binds;
-            Node** cond_tail = th->binds_tail;
             DropVar* cond_drops = th->drops;
             s->then = hoist_stmt(s->then, th);
             s->els = hoist_stmt(s->els, th);
-            if (!cond_binds) {
+            if (!cond_drops) {
                 return s;
             }
             th->binds = cond_binds;
-            th->binds_tail = cond_tail;
+            th->binds_tail = &th->binds;
+            while (*th->binds_tail) {
+                th->binds_tail = &(*th->binds_tail)->next;
+            }
             th->drops = cond_drops;
             return hoist_wrap(th, s);
         }
         case ND_WHILE: {
             hoist_reset_stmt(th);
             s->cond = hoist_expr(s->cond, th, false, true);
-            if (!th->binds) {
+            if (!th->drops) {
                 s->then = hoist_stmt(s->then, th);
                 return s;
             }
@@ -16855,11 +16939,11 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
             ifn->then = orig_then;
             ifn->els = els;
             ifn->tok = s->tok;
-            Node* tail = binds;
-            while (tail->next) {
-                tail = tail->next;
+            Node** tail = &binds;
+            while (*tail) {
+                tail = &(*tail)->next;
             }
-            tail->next = dassign;
+            *tail = dassign;
             dassign->next = ifn;
             Node* w2 = create_node(ND_BLOCK);
             w2->body = binds;
@@ -17138,6 +17222,7 @@ static void lu_walk(LastUse* lu, Node* n) {
         case ND_BLOCK:
             lu_walk_chain(lu, n->body);
             return;
+        case ND_CONDITIONAL:
         case ND_IF: {
             lu_walk(lu, n->cond);
             bool p0 = lu->passed;
@@ -17937,6 +18022,11 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
         return;
     }
     switch (e->kind) {
+    case ND_CONDITIONAL:
+        rp_scan_expr(e->cond, eff);
+        rp_scan_expr(e->then, eff);
+        rp_scan_expr(e->els, eff);
+        return;
     case ND_IF:
     case ND_WHILE:
     case ND_FOR:
@@ -19907,7 +19997,7 @@ static void gen_mark_bind_escape(GenScan* gs, Node* assign,
 // escape_pos を伝播させる形と対応する
 static bool gen_is_value_form(Node* e) {
     return e && (e->kind == ND_ASSIGN || e->kind == ND_BLOCK
-        || e->kind == ND_IF
+        || e->kind == ND_IF || e->kind == ND_CONDITIONAL
         || (e->kind == ND_RANGESUM && e->val == 3));
 }
 
@@ -19963,7 +20053,7 @@ static void gen_scan_store_value(Node* e, GenScan* gs) {
         gen_scan_store_value(last, gs);
         return;
     }
-    if (e->kind == ND_IF) {
+    if (e->kind == ND_IF || e->kind == ND_CONDITIONAL) {
         gen_scan_expr(e->cond, gs);
         gen_scan_store_value(e->then, gs);
         gen_scan_store_value(e->els, gs);

@@ -228,6 +228,12 @@ tests=(
 )
 
 error_tests=(
+    'def main() { return 1 if 1 else 2; }|条件式の条件には bool が必要です'
+    "def main() { return 1?1|2; }|条件式の条件には bool が必要です"
+    'def main() { return 1 if true else false; }|条件式の分岐の型が一致しません'
+    "def main() { return [1]?true|[false]; }|条件式の分岐の型が一致しません"
+    'def main() { return ([1], 2) if false else ([1], false); }|条件式の分岐の型が一致しません'
+    'def main() { return 1 if true; }|条件式には else が必要です'
     # step 190: 条件付き更新には書き換え可能なスカラーの場所が必要
     "def main() { chmin(3, 2); }|第1引数には代入可能な場所が必要"
     "def f(ro a: [int]) { chmax(a[0], 2); } def main() { f([1]); }|読み取り専用の場所"
@@ -4505,6 +4511,16 @@ if [ "$BACKEND" = "asm" ]; then
     one_io_test 'def main() { b: [inf] = [-INF, 7, INF]; print(b.max()); }' "" "inf\n"
     one_reach_test 'def main() { print([1, 2, 3].max()); }' '__rt_spell_int_array_max' 'class$array$int.min'
     one_reach_test 'def main() { print([1, 2, 3].min(), ["a", "b"].max()); }' 'class$array$int.min' '__rt_spell_int_array_max'
+fi
+
+# step 227: 条件を先に一度だけ評価し、選んだ枝だけを評価する。
+step227_source="$(cat test_conditional.sp)"
+if [ "$BACKEND" = "asm" ]; then
+    one_io_test "$step227_source" "" '2 4 1234\n1\n1\n2 2\n14\n10 12\n1 20\n2\n1 2 9 8\n1 2 6 10\n7 4\n40 2\n1 2\n12 12\n123 123\n0 4 5\n3\n'
+    one_nasm_test "$step227_source"
+    one_leak_test 'def main() { i = 0; while ([i; 10000] if i < 1000 else [0])[0] < 999: { i += 1; } print(i); }' "999" 65536
+else
+    one_io_test 'def main() { n = 7; print(n + 1 if n > 0 else 0); print(n + 1?n > 0|0); }' "" '8\n8\n'
 fi
 
 echo $(($n-$fail_count)) / $n tests passed.

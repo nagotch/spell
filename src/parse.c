@@ -1655,6 +1655,7 @@ static Node* suite_body(Token* hdr) {
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
+        int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
         int saved_suite = suite_lambda_ctx;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
@@ -1672,6 +1673,7 @@ static Node* suite_body(Token* hdr) {
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
+            comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
             suite_lambda_ctx = saved_suite;
             suite_lambda_ended = false;
@@ -1715,6 +1717,7 @@ static Node* parse_stmt_list() {
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
+        int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
         int saved_suite = suite_lambda_ctx;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
@@ -1732,6 +1735,7 @@ static Node* parse_stmt_list() {
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
+            comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
             suite_lambda_ctx = saved_suite;
             suite_lambda_ended = false;
@@ -2841,6 +2845,7 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
+        int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
         int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
@@ -2853,6 +2858,7 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
+            comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
             // 失敗したメンバが文脈を積んだまま戻ってきた場合に備え、
             // メンバを読み始める前の深さへ巻き戻す
@@ -2940,6 +2946,7 @@ static void class_decl(Function** cur) {
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
+        int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
         int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
@@ -2952,6 +2959,7 @@ static void class_decl(Function** cur) {
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
+            comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
             // 失敗したメンバが文脈を積んだまま戻ってきた場合に備え、
             // メンバを読み始める前の深さへ巻き戻す
@@ -3325,6 +3333,7 @@ Function* program() {
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
+        int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
         int saved_suite = suite_lambda_ctx;
         int saved_ctx_depth = block_ctx_depth;
@@ -3343,6 +3352,7 @@ Function* program() {
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
+            comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
             suite_lambda_ctx = saved_suite;
             suite_lambda_ended = false;

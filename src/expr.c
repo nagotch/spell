@@ -6,6 +6,7 @@ static bool ctor_typeargs_ahead(Token* ident);
 static bool typearg_ctor_ahead(Token* ident);
 static Token* scan_type(Token* t);
 static void expect_type_end();
+static bool token_ends_value(Token* t);
 
 // 「(引数, ...)」の中身を読む。開き括弧は消費済み。引数なしなら NULL
 static bool suppress_multi = false;
@@ -21,6 +22,8 @@ static bool suppress_placeholder = false;
 bool suppress_anno = false;
 
 int expr_depth = 0;
+int comp_filter_depth = -1;
+static Token* conditional_bar;
 
 // step 171: `=>:` スイート本体ラムダを許可する文脈
 int suite_lambda_ctx = SUITE_CTX_NONE;
@@ -547,6 +550,8 @@ static Node* parse_fstr_expr(char* es, char* q, Token* ftok) {
     char saved = *q;
     *q = '\0';
     Token* saved_token = token;
+    int saved_filter_depth = comp_filter_depth;
+    comp_filter_depth = -1;
     jmp_buf* saved_recover = error_capture_set_recover(NULL);
     bool saved_anno = suppress_anno;
     bool saved_multi = suppress_multi;
@@ -556,6 +561,7 @@ static Node* parse_fstr_expr(char* es, char* q, Token* ftok) {
     suite_lambda_ctx = SUITE_CTX_NONE;
     token = tokenize(es);
     Node* e = expr();
+    comp_filter_depth = saved_filter_depth;
     suppress_anno = saved_anno;
     suppress_multi = saved_multi;
     suite_lambda_ctx = saved_suite;
@@ -841,9 +847,8 @@ static Node* primary() {
                 && (expr_depth > 0 || token->next->line == token->line)) {
             // 安全添え字（step 81）: 対象の直後の `?` と、それに続く
             // 添え字の連鎖 `[i][j]...`。`?` の直後に `[` が続く場合
-            // だけ式として読み、それ以外の `?` は従来どおり式を
-            // 終端させる（文頭の if 糖衣や、条件の直後の `?` の
-            // エラー判定は parse.c 側の担当）。改行が文終端になる
+            // 場合は安全添字として読む。それ以外の `?` は
+            // conditional_tail または文のパーサーに委ねる。改行が文終端になる
             // 文脈（入れ子の外）では、角括弧の継続は個数形の入力
             // 対象と同じく同じ行の中だけとする。括弧の中では通常の
             // 添え字と同じく行をまたげる
@@ -1207,7 +1212,7 @@ static Node* bitxor() {
 
 static Node* bitor() {
     Node* node = bitxor();
-    while (!at_expr_line_break() && consume("|")) {
+    while (token != conditional_bar && !at_expr_line_break() && consume("|")) {
         Token* op_tok = token->prev;
         node = create_binary_operation_node(OP_BITOR, node, bitxor());
         node->tok = op_tok;
@@ -1348,6 +1353,71 @@ static Node* range() {
 static bool sym_is(Token* t, const char* symbol) {
     int len = (int)strlen(symbol);
     return t && t->kind == TK_SYMBOL && t->len == len && !memcmp(symbol, t->str, t->len);
+}
+
+// 記号形の条件では同じ深さの最初の | を区切りにする。
+// スイートの直前では if が単文の開始でもあるため、else も先読みする。
+static Token* find_conditional_separator(Token* op, bool symbolic) {
+    int nesting = 0;
+    for (Token* t = op->next; t->kind != TK_EOF; t = t->next) {
+        if (nesting == 0) {
+            if (t != op->next && expr_depth == 0 && t->line > t->prev->line
+                    && token_ends_value(t->prev)) {
+                return NULL;
+            }
+            if (symbolic ? sym_is(t, "|")
+                         : t->kind == TK_KEYWORD && t->keyword == KW_ELSE) {
+                return t;
+            }
+            if (sym_is(t, ")") || sym_is(t, "]") || sym_is(t, "}")
+                    || sym_is(t, "{") || sym_is(t, ":") || sym_is(t, ",")
+                    || sym_is(t, ";") || sym_is(t, "=")) {
+                return NULL;
+            }
+            if (!symbolic && t != op->next && token_ends_value(t->prev)
+                    && (t->kind == TK_IDENT || t->kind == TK_NUM
+                        || (t->kind == TK_KEYWORD && (t->keyword == KW_IF
+                            || t->keyword == KW_RETURN)))) {
+                return NULL;
+            }
+        }
+        if (sym_is(t, "(") || sym_is(t, "[") || sym_is(t, "{")) {
+            nesting++;
+        } else if (sym_is(t, ")") || sym_is(t, "]") || sym_is(t, "}")) {
+            nesting--;
+        }
+    }
+    return NULL;
+}
+
+static Node* conditional_tail(Node* value) {
+    if (at_expr_line_break()) {
+        return value;
+    }
+    Token* op = token;
+    bool keyword = expr_depth != comp_filter_depth
+        && op->kind == TK_KEYWORD && op->keyword == KW_IF
+        && (!suppress_anno || find_conditional_separator(op, false));
+    Token* bar = sym_is(op, "?") ? find_conditional_separator(op, true) : NULL;
+    if (!keyword && !bar) {
+        return value;
+    }
+    token = token->next;
+    Node* node = create_node(ND_CONDITIONAL);
+    node->tok = op;
+    node->then = value;
+    Token* saved_bar = conditional_bar;
+    if (bar) conditional_bar = bar;
+    node->cond = range();
+    conditional_bar = saved_bar;
+    if (bar) {
+        expect("|");
+    } else if (at_expr_line_break() || !consume_keyword(KW_ELSE)) {
+        error_at(token_start(token), token_end(token), "条件式には else が必要です");
+    }
+    node->els = lambda_fat_arrow_ahead() ? parse_fat_lambda(token)
+                                        : conditional_tail(range());
+    return node;
 }
 
 // 構築時の明示的な型引数 `名前<型, ...>(` が続くかの先読み（step 76）。
@@ -1880,6 +1950,7 @@ static bool placeholder_ahead(int* arity_out) {
     int depth = 0;
     int max_index = 0;
     bool saw = false;
+    bool conditional = false;
     Token* bound_tok = NULL;
     Token bound_fake = {};
     Token* invalid_tok = NULL;
@@ -1895,10 +1966,17 @@ static bool placeholder_ahead(int* arity_out) {
                     || sym_is(t, "}") || sym_is(t, ";") || sym_is(t, ":")) {
                 break;
             }
-            if (t->kind == TK_KEYWORD
-                    && (t->keyword == KW_FOR || t->keyword == KW_IF
-                        || t->keyword == KW_ELSE || t->keyword == KW_ELIF)) {
-                break;
+            if (t->kind == TK_KEYWORD) {
+                if (t->keyword == KW_FOR || t->keyword == KW_ELIF
+                        || (t->keyword == KW_IF && expr_depth == comp_filter_depth)
+                        || (t->keyword == KW_ELSE && !conditional)) {
+                    break;
+                }
+                if (t->keyword == KW_IF) {
+                    conditional = true;
+                } else if (t->keyword == KW_ELSE) {
+                    conditional = false;
+                }
             }
             // 代入を含むスロットは外側でラムダ化しない（右辺でする）
             if (is_assign_op_token(t)) {
@@ -2007,7 +2085,7 @@ Node* parse_fat_lambda_body_expr() {
         return r;
     }
     suite_lambda_ctx = SUITE_CTX_NONE;
-    Node* node = range();
+    Node* node = conditional_tail(range());
     suite_lambda_ctx = saved_suite;
     if (!at_expr_line_break()) {
         if (is_assign_op_token(token) || annotation_ahead()
@@ -2073,6 +2151,9 @@ static Node* assign() {
         token = first_token;
     }
     Node* node = parse_target(false);
+    if (node->kind != ND_TGROUP) {
+        node = conditional_tail(node);
+    }
     Token* error_token = token;
     // 対象グループ（step 156）の後には `,` か `=` しか続かない。
     // 矢印や型注釈などの単独代入の形とは組み合わせない
@@ -2544,6 +2625,9 @@ static Node* parse_comprehension(CompClause* cc) {
             leaf_entries[i]->len = 0;
         }
     }
+    // 同じ深さの if はフィルターの開始。括弧内では条件式を読める。
+    int saved_filter_depth = comp_filter_depth;
+    comp_filter_depth = expr_depth;
     Node* iterable = expr();
     // 対象の解析中に葉と同じ名前が暗黙に生まれていたら、条件を
     // 読む間だけ無名化する（条件の参照が、対象で生まれた名前では
@@ -2592,6 +2676,7 @@ static Node* parse_comprehension(CompClause* cc) {
         *cond_tail = expr();
         cond_tail = &(*cond_tail)->next;
     }
+    comp_filter_depth = saved_filter_depth;
     if (token->kind == TK_KEYWORD && token->keyword == KW_FOR) {
         error_at(token_start(token), token_end(token), "内包表記の`for`節は1つだけです");
     }

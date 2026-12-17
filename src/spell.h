@@ -378,6 +378,7 @@ typedef enum {
     ND_GVAR,
     ND_RETURN,
     ND_IF,
+    ND_CONDITIONAL,
     ND_WHILE,
     ND_FOR,
     ND_BLOCK,
