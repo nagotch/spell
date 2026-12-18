@@ -592,9 +592,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             work = require_size(a, n, size, "スライス元の配列の長さが不明");
             break;
         case SORT: case SORT_COPY:
-            work = require_size(a, n, combine(a, PRODUCT, size, size), "ソートする配列の長さが不明");
-            conditional_cost(a, n, "sort", "平均", combine(a, PRODUCT, size, logarithm(a, size)),
-                    "相異なる要素の一様ランダム順列、比較 O(1)");
+            work = require_size(a, n, combine(a, PRODUCT, size, logarithm(a, size)), "ソートする配列の長さが不明");
             if (op == SORT_COPY) {
                 result.bound = size;
                 work = combine(a, SUM, work, copy_cost(a, n, n->type, first, "sorted 内の配列コピー"));

@@ -25,6 +25,9 @@ compile_spell() {
 }
 
 tests=(
+    # step 244: 強制フォールバック、部分区間、重複、境界長。
+    "def main() { a = [99, 8, 3, 8, 1, 7, 2, 6, 4, 5, 0, 9, 3, 8, 1, 77]; a.sort_intro(1, 15, 0); if a != [99, 0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 8, 8, 8, 9, 77] { return 1; } return 0; }|0"
+    "def main() { a = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]; a.sort(); if a != [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] { return 1; } b: [int] = []; b.sort(); return b.len; }|0"
     # step 240: 可視性の混在、別インスタンス、ジェネリック、ラムダ、関数型フィールド
     "class Box<T> { private value: T; public _hint: int; extra: int; private op: fn(int) -> int; def __init__(self, v: T) { self.value = v; self._hint = 0; self.extra = 0; self.op = (x: int) => x + 1; } def transfer(self, other: Box<T>) -> int { self.value = other.value; f = () => self.op(self._hint); return f() + other.extra; } } def main() { a = Box(3); b = Box(4); a._hint = 20; b.extra = 21; return a.transfer(b); }|42"
     "class Names { private: int; public: int; _n: int; } def main() { x = Names(); x.private = 12; x.public = 10; x._n = 20; return x.private + x.public + x._n; }|42"

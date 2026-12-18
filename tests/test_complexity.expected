@@ -17,10 +17,9 @@ descending（14行）  最悪 O(n)
 empty（21行）  最悪 O(1)
   21行 n = 入口の整数 n の絶対値（桁数とは独立）
   22行 反復上限 0 回
-sort_values（27行）  最悪 O(a.len^2)
+sort_values（27行）  最悪 O(a.len * log(a.len))
   27行 a.len = 入口の配列 a の要素数
   27行 入口の値コピー O(a.len)
-  28行 sort 平均（1回） O(a.len * log(a.len)) / 相異なる要素の一様ランダム順列、比較 O(1)
   28行 sorted 内の配列コピー O(a.len)
 heap_pop（30行）  最悪 O(log(h.size))
   30行 h.size = 入口の h の論理サイズ

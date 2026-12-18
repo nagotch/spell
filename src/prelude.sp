@@ -692,12 +692,18 @@ class array<T> {
         self.sort_range(0, self.len);
     }
 
-    # [lo, hi) を並べ替える（sort の実体）。median-of-three のピボットを
-    # 持つクイックソート（Hoare 分割）で、分割後は小さい方へだけ再帰し
-    # 大きい方はループで続けるため、スタックの深さは log n 程度に収まる。
-    # 区間が小さい間は挿入ソートに切り替える
+    # 分割深さを制限し、超えた区間はヒープソートに切り替える。
     def sort_range(self, lo: int, hi: int) {
+        depth = 0;
+        n = hi - lo;
+        while (n > 1) { n = n / 2; depth = depth + 2; }
+        self.sort_intro(lo, hi, depth);
+    }
+
+    def sort_intro(self, lo: int, hi: int, depth: int) {
         while (hi - lo > 12) {
+            if (depth == 0) { self.sort_heap(lo, hi); return; }
+            depth = depth - 1;
             mid = lo + (hi - lo) / 2;
             # lo, mid, hi - 1 の中央値が self[mid] に来るよう並べ替える
             if (self[mid] < self[lo]) { t = self[lo]; self[lo] = self[mid]; self[mid] = t; }
@@ -718,10 +724,10 @@ class array<T> {
             }
             # 分割点は j。[lo, j + 1) の各要素は [j + 1, hi) の各要素以下
             if (j + 1 - lo < hi - j - 1) {
-                self.sort_range(lo, j + 1);
+                self.sort_intro(lo, j + 1, depth);
                 lo = j + 1;
             } else {
-                self.sort_range(j + 1, hi);
+                self.sort_intro(j + 1, hi, depth);
                 hi = j + 1;
             }
         }
@@ -736,6 +742,33 @@ class array<T> {
             }
             self[j + 1] = v;
             i = i + 1;
+        }
+    }
+
+    # [lo, hi) を最大ヒープにして末尾から取り出す。
+    def sort_heap(self, lo: int, hi: int) {
+        n = hi - lo;
+        start = n / 2;
+        while (start > 0) {
+            start = start - 1;
+            self.sort_sift(lo, start, n);
+        }
+        while (n > 1) {
+            n = n - 1;
+            t = self[lo]; self[lo] = self[lo + n]; self[lo + n] = t;
+            self.sort_sift(lo, 0, n);
+        }
+    }
+
+    def sort_sift(self, lo: int, root: int, n: int) {
+        while (root < n / 2) {
+            child = root * 2 + 1;
+            if (child + 1 < n && self[lo + child] < self[lo + child + 1]) {
+                child = child + 1;
+            }
+            if (!(self[lo + root] < self[lo + child])) { break; }
+            t = self[lo + root]; self[lo + root] = self[lo + child]; self[lo + child] = t;
+            root = child;
         }
     }
 
