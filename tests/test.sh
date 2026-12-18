@@ -4610,6 +4610,21 @@ def main() { s = 0; i@150: { s += direct(i) + indirect(first, i); } print(s); }'
     rm -f implicit_ro.s
 fi
 
+# step 243: 推定は ASM を生成せず、既知部分と未推定理由を表示する。
+complexity_tmp=$(mktemp -d)
+if [ -z "$complexity_tmp" ] \
+    || ! "$SPELL" --complexity -o "$complexity_tmp/program" test_complexity.sp > "$complexity_tmp/actual" \
+    || ! diff -u test_complexity.expected "$complexity_tmp/actual" \
+    || [ -e "$complexity_tmp/program.s" ] || [ -e "$complexity_tmp/program" ]; then
+    echo "step 243: unexpected complexity report or generated output"
+    fail_count=$((fail_count+1))
+fi
+if [ -n "$complexity_tmp" ]; then
+    rm -f "$complexity_tmp/actual"
+    rmdir "$complexity_tmp"
+fi
+n=$((n+1))
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
