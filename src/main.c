@@ -5,6 +5,7 @@
 int main(int argc, char **argv) {
     bool only_assembly = false;
     bool emit_c = false;
+    bool complexity = false;
     bool seen_debug = false;
     bool seen_submit = false;
     char* output_name = "a.out";
@@ -17,6 +18,8 @@ int main(int argc, char **argv) {
             emit_c = true;
         } else if (strlen(argv[i]) == 2 && !memcmp(argv[i], "-o", 2)) {
             output_name = argv[++i];
+        } else if (!strcmp(argv[i], "--complexity")) {
+            complexity = true;
         } else if (!strcmp(argv[i], "--debug")) {
             // debug モード（step 142）: 実行時エラーに位置を付け、
             // `debug()` を生成する
@@ -34,6 +37,9 @@ int main(int argc, char **argv) {
     }
     if (seen_debug && seen_submit) {
         error_plain("`--debug`と`--submit`は同時に指定できません");
+    }
+    if (complexity && (emit_c || only_assembly)) {
+        error_plain("`--complexity`は`-C`や`-S`と同時に指定できません");
     }
     spell_debug_mode = seen_debug;
     spell_emit_c = emit_c;
@@ -64,6 +70,10 @@ int main(int argc, char **argv) {
     prog = ensure_entry_point(prog);
     desugar(prog);
     typecheck(prog);
+    if (complexity) {
+        report_complexity(prog);
+        return 0;
+    }
 
     if (emit_c) {
         // C バックエンド（step 103）: -o で指定されたファイルへ C

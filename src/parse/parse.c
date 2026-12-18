@@ -1996,7 +1996,7 @@ static int parse_borrow_marker() {
 }
 
 // 「(引数, ...)」の中身を読む。開き括弧は消費済み。引数の数を返す
-static int parse_params(Type* param_types[6], int param_borrow[6]) {
+static int parse_params(Type* param_types[6], int param_borrow[6], Token** param_tokens) {
     int nparams = 0;
     if (!consume(")")) {
         do {
@@ -2015,6 +2015,7 @@ static int parse_params(Type* param_types[6], int param_borrow[6]) {
             register_lvar(ptok);
             if (nparams < 6) {
                 param_borrow[nparams] = borrow;
+                if (param_tokens) param_tokens[nparams] = ptok;
             }
             if (consume(":")) {
                 Type* pt = parse_type();
@@ -2055,7 +2056,8 @@ static Function* function(Class* klass) {
     }
     Type* param_types[6] = {};
     int param_borrow[6] = {};
-    int nparams = parse_params(param_types, param_borrow);
+    Token* param_tokens[6] = {};
+    int nparams = parse_params(param_types, param_borrow, param_tokens);
     if (nparams > 6) {
         error_at(token_start(tok), token_end(tok), "引数は6個までですが、%d個が指定されています", nparams);
     }
@@ -2080,6 +2082,7 @@ static Function* function(Class* klass) {
     func->body = body;
     func->nparams = nparams;
     func->return_type = return_type;
+    memcpy(func->param_tokens, param_tokens, sizeof(param_tokens));
     memcpy(func->param_types, param_types, sizeof(param_types));
     memcpy(func->param_borrow, param_borrow, sizeof(param_borrow));
     func->klass = klass;
@@ -2191,7 +2194,7 @@ static Node* local_def(Token* kw) {
     expect("(");
     Type* param_types[6] = {};
     int param_borrow[6] = {};
-    int nparams = parse_params(param_types, param_borrow);
+    int nparams = parse_params(param_types, param_borrow, NULL);
     if (nparams > 6) {
         error_at(token_start(name), token_end(name), "引数は6個までですが、%d個が指定されています", nparams);
     }
@@ -2391,7 +2394,7 @@ Node* parse_fat_lambda(Token* kw) {
     Type* return_type = NULL;
 
     if (consume("(")) {
-        nparams = parse_params(param_types, param_borrow);
+        nparams = parse_params(param_types, param_borrow, NULL);
         if (nparams > 6) {
             error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
         }

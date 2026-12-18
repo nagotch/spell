@@ -679,6 +679,12 @@ struct Node {
     bool rl_incl;
     // カウンタ形（`v@個数`）は上昇方向が確定している
     bool rl_counter;
+    // 計算量表示用。特殊化した for の反復対象を保持する内部スロット。
+    // int は回数、Range は範囲オブジェクト、配列は捕捉した配列。
+    int complexity_iter_off;
+    int complexity_cursor_off;
+    bool complexity_array_loop;
+    bool complexity_live_length;
     // ND_MULTIASSIGN のときだけ使う: 束縛対象の古い値を退避する
     // 隠しスロット群の先頭オフセット。parse が一時スロット（offset）
     // の直後に値の個数だけ確保する。0 は未確保（退避しない）
@@ -1031,6 +1037,7 @@ struct Function {
     // step 125: この関数のフレームにある所有フラグスロットの
     // オフセット一覧。プロローグで全て 0 に初期化する
     struct GenFlagSlot* gen_flags;
+    Token* param_tokens[6];
     Type* param_types[6];
     Type* return_type;
     Class* klass;
@@ -1135,6 +1142,8 @@ extern Type ty_void;
 long token_start(Token* tok);
 long token_end(Token* tok);
 char* token_text(Token* tok);
+
+void report_complexity(Function* prog);
 
 Node* create_node(NodeKind kind);
 Node* create_number_node(long num);

@@ -11401,6 +11401,8 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     loop->cond = cond;
     loop->then = loop_body;
     loop->tok = tok;
+    loop->complexity_iter_off = is_range ? obj_off : end_off;
+    loop->complexity_cursor_off = cur_off;
     if (md_ok) {
         // 値域証明（step 115）のメタデータを while へ残す
         loop->rl_proof = true;
@@ -11846,6 +11848,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         loop->cond = cond;
         loop->then = loop_body;
         loop->tok = node->tok;
+        loop->complexity_iter_off = node->offset;
+        loop->complexity_array_loop = true;
+        loop->complexity_live_length = !capture_copy;
         // Drop（step 101）: 反復対象の根をループへ記録する。後段解析は
         // このループの本体の中では根に対するドロップを付けない
         // （反復は開始時点のブロックを読み続けるため、付け替え・要素
