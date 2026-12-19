@@ -5631,6 +5631,30 @@ void codegen(Function* prog) {
             printf("mov [rip + __spell_argc], rdi\n");
             printf("mov [rip + __spell_argv], rsi\n");
         }
+        // 実操作を入口で検査し、公開ラッパーと矢印の両方を捕捉する。
+        if (spell_debug_mode && prog->from_prelude && prog->klass) {
+            Class* k = prog->klass;
+            bool heap = name_is(k->name, k->len, "Heap");
+            bool deque = name_is(k->name, k->len, "Deque");
+            bool pop_front = name_is(prog->name, prog->len, "__pop_front__");
+            bool checked = (heap && (pop_front || name_is(prog->name, prog->len, "peek")))
+                || (deque && (pop_front || name_is(prog->name, prog->len, "__pop_back__")
+                    || name_is(prog->name, prog->len, "front")
+                    || name_is(prog->name, prog->len, "back")));
+            if (checked) {
+                const char* size_name = heap ? "_n" : "n";
+                for (Field* f = k->fields; f; f = f->next) {
+                    if (name_is(f->name, f->len, size_name)) {
+                        Node site = {0};
+                        site.tok = prog->name_tok;
+                        printf("cmp qword ptr [rdi + %d], 0\n", f->offset);
+                        printf("je __spell_dbgerr%d\n", asm_rt_new_dbg_site(&site, true,
+                            heap ? DBG_SITE_EMPTY_HEAP : DBG_SITE_EMPTY_DEQUE));
+                        break;
+                    }
+                }
+            }
+        }
         cg_current_fn = prog;
         // ブロックスコープの解放の積み重ねは関数ごとに作り直す
         // （step 102）
