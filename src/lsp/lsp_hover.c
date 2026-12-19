@@ -1,0 +1,121 @@
+#define _POSIX_C_SOURCE 200809L
+#include "lsp_internal.h"
+#include <stdint.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <errno.h>
+
+static bool at_token(const Token* t, const char* text, long offset) {
+    if (!t || t->kind != TK_IDENT) return false;
+    uintptr_t base = (uintptr_t)text, pos = (uintptr_t)t->str;
+    uintptr_t cursor = (uintptr_t)(text + offset);
+    return pos >= base && pos <= cursor && cursor - pos < (uintptr_t)t->len;
+}
+
+static Function* hover_target(Node* list, const char* text, long offset,
+        unsigned* budget, unsigned depth) {
+    if (depth >= 128) return NULL;
+    for (Node* n = list; n && *budget; n = n->next) {
+        --*budget;
+        if (at_token(n->tok, text, offset)) {
+            if (n->kind == ND_FUNCALL || n->kind == ND_MCALL || n->kind == ND_MEMBER
+                    || n->kind == ND_FUNCREF) {
+                if (n->func) return n->func;
+            } else if (n->kind == ND_VCALL && n->vcall_target) return n->vcall_target;
+        }
+        Node* children[] = {n->left_child, n->right_child, n->cond, n->then,
+            n->els, n->init, n->inc, n->body,
+            n->args == n->right_child ? NULL : n->args, n->named_args};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            Function* f = hover_target(children[i], text, offset, budget, depth + 1);
+            if (f) return f;
+        }
+    }
+    return NULL;
+}
+
+static void hover_child(const char* text, long offset, bool prelude, int fd) {
+    int devnull = open("/dev/null", O_WRONLY);
+    if (devnull >= 0) {
+        dup2(devnull, STDOUT_FILENO);
+        dup2(devnull, STDERR_FILENO);
+        close(devnull);
+    }
+    char* copy = strdup(text);
+    if (setjmp(*error_capture_begin()) == 0) {
+        Function* prog = NULL;
+        if (!prelude) {
+            char path[4096];
+            spell_prelude_path(path, sizeof(path));
+            prog = load_program_prelude(path);
+        }
+        Function* user = load_program_text(copy, (char*)"spell-lsp");
+        if (prog) {
+            Function* tail = prog;
+            while (tail->next) tail = tail->next;
+            tail->next = user;
+        } else prog = user;
+        prog = ensure_entry_point(prog);
+        desugar(prog);
+        typecheck(prog);
+        Function* selected = NULL;
+        unsigned budget = 4000000;
+        for (Function* f = user; f && !selected; f = f->next) {
+            if (at_token(f->name_tok, copy, offset)) selected = f;
+            if (!selected) selected = hover_target(f->body, copy, offset, &budget, 0);
+        }
+        if (selected && !selected->from_prelude) {
+            FILE* out = fdopen(fd, "w");
+            if (out) {
+                report_complexity_to(out, prog, selected);
+                fclose(out);
+            }
+        }
+    }
+    error_capture_end();
+    _exit(0);
+}
+
+char* lsp_complexity_hover(const char* text, long line, long column,
+        bool utf8, bool prelude) {
+    if (!text || line < 0 || column < 0) return NULL;
+    long off = 0;
+    for (long i = 0; i < line; i++) {
+        while (text[off] && text[off] != '\n') off++;
+        if (!text[off]) return NULL;
+        off++;
+    }
+    long units = 0;
+    while (text[off] && text[off] != '\n' && units < column) {
+        long step = utf8_len_at(text, off);
+        units += utf8 ? step : step == 4 ? 2 : 1;
+        off += step;
+    }
+    if (units != column) return NULL;
+    int pipefd[2];
+    if (pipe(pipefd)) return NULL;
+    pid_t child = fork();
+    if (child == 0) {
+        close(pipefd[0]);
+        hover_child(text, off, prelude, pipefd[1]);
+    }
+    close(pipefd[1]);
+    if (child < 0) { close(pipefd[0]); return NULL; }
+    Buf b = {0};
+    char chunk[4096];
+    for (;;) {
+        ssize_t n = read(pipefd[0], chunk, sizeof(chunk));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        buf_addn(&b, chunk, n);
+    }
+    close(pipefd[0]);
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    if (!WIFEXITED(status) || WEXITSTATUS(status)) {
+        free(b.data);
+        return NULL;
+    }
+    return b.data;
+}

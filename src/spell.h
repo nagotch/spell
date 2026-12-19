@@ -1144,6 +1144,7 @@ long token_end(Token* tok);
 char* token_text(Token* tok);
 
 void report_complexity(Function* prog);
+void report_complexity_to(FILE* out, Function* prog, Function* only);
 
 Node* create_node(NodeKind kind);
 Node* create_number_node(long num);

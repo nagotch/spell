@@ -16,13 +16,15 @@ static const Bound zero = {ATOM, "0", NULL, NULL};
 static const Bound one = {ATOM, "1", NULL, NULL};
 
 typedef enum { SCALAR, ARRAY, RANGE, HEAP, DICT, TREE, DSU, STRING } SizeKind;
-typedef struct {
+typedef struct Size Size;
+struct Size {
     const Bound* bound;
     const Bound* iterations; // Range only
     SizeKind kind;
     bool exact;
     long number;
-} Size;
+    const Size* element; // maximum size of any element (ragged arrays included)
+};
 
 typedef struct Binding Binding;
 struct Binding {
@@ -44,7 +46,8 @@ struct Note {
     const char* text;
 };
 
-typedef struct {
+typedef struct Analysis Analysis;
+struct Analysis {
     Function* fn;
     Function* program;
     Allocation* allocations;
@@ -56,7 +59,13 @@ typedef struct {
     bool custom_putchar;
     bool address_taken;
     unsigned mutation_epoch;
-} Analysis;
+    Analysis* parent;
+    const Node* recursive_call;
+    const Bound* recursive_count;
+    Size returns;
+    bool has_return;
+    unsigned* fuel;
+};
 
 typedef struct {
     const Bound* cost;
@@ -244,6 +253,12 @@ static void invalidate(Analysis* a, unsigned kinds, bool globals, bool all) {
     }
 }
 
+static const Size* save_size(Analysis* a, Size value) {
+    Size* p = allocate(a, sizeof(*p));
+    *p = value;
+    return p;
+}
+
 static Size join_size(Analysis* a, Size x, Size y) {
     if (x.kind != y.kind) return (Size){0};
     if (x.exact && y.exact && x.number == y.number) return x;
@@ -251,6 +266,8 @@ static Size join_size(Analysis* a, Size x, Size y) {
         .bound = combine(a, MAXIMUM, x.bound, y.bound),
         .iterations = combine(a, MAXIMUM, x.iterations, y.iterations),
         .kind = x.kind,
+        .element = x.element && y.element
+            ? save_size(a, join_size(a, *x.element, *y.element)) : NULL,
     };
 }
 
@@ -409,6 +426,72 @@ static bool may_call_user(Operation op) {
         || op == TREE_NEW || op == TREE_LOG || op == DICT_LOOKUP;
 }
 
+static bool modeled_node(NodeKind kind) {
+    switch (kind) {
+        case ND_NUM: case ND_BOOL: case ND_INFLIT: case ND_STRLIT:
+        case ND_LVAR: case ND_GVAR: case ND_CAPVAR: case ND_FUNCREF: case ND_LAMBDA:
+        case ND_BLOCK: case ND_IF: case ND_CONDITIONAL: case ND_WHILE:
+        case ND_BINOP: case ND_UNARY: case ND_POW: case ND_SATOP: case ND_MINMAX:
+        case ND_INDEX: case ND_TINDEX: case ND_LEN: case ND_RETURN: case ND_MEMBER:
+        case ND_WIDEN: case ND_TOINT: case ND_ASSIGN: case ND_ARRAY: case ND_NEWARRAY:
+        case ND_COPY: case ND_APPEND: case ND_RANGESUM: case ND_BREAK: case ND_CONTINUE:
+        case ND_FUNCALL: case ND_MCALL: case ND_VCALL:
+            return true;
+        default: return false;
+    }
+}
+
+static bool preserves_function(Analysis* a, const Function* f, unsigned depth, unsigned* budget);
+
+static bool preserves_nodes(Analysis* a, const Node* list, unsigned depth, unsigned* budget) {
+    for (const Node* n = list; n; n = n->next) {
+        if (!*budget || !modeled_node(n->kind)) return false;
+        --*budget;
+        if (n->kind == ND_CAPVAR || (n->kind == ND_UNARY
+                && n->op.unop == OP_ADDR && !n->borrow_addr)) return false;
+        if (n->kind == ND_ASSIGN || n->kind == ND_APPEND) {
+            const Node* target = n->left_child;
+            if (!target || (target->kind != ND_LVAR && target->kind != ND_INDEX)) return false;
+            const Node* root = target;
+            while (root && root->kind == ND_INDEX) root = root->left_child;
+            if (!root || root->kind != ND_LVAR) return false;
+            // Index writes to value parameters/local arrays cannot escape.
+        }
+        if (is_call(n)) {
+            Operation op = operation(a, n);
+            if (op == UNMODELED) {
+                if (!preserves_function(a, call_target(a, n), depth + 1, budget)) return false;
+            } else if (call_effects(op) || (a->custom_putchar
+                    && (op == PRINT_INT || op == PRINT_ARRAY || op == PRINT_STRING))) return false;
+        }
+        const Node* children[] = {n->left_child, n->right_child, n->cond, n->then,
+            n->els, n->body, n->init, n->inc,
+            n->args == n->right_child ? NULL : n->args, n->named_args};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            if (!preserves_nodes(a, children[i], depth, budget)) return false;
+        }
+    }
+    return true;
+}
+
+static bool preserves_function(Analysis* a, const Function* f, unsigned depth, unsigned* budget) {
+    if (!f || !f->body || f->from_prelude || f->klass || f->is_lambda || depth >= 8
+            || !f->tc_done || named(f->name, f->len, "main")) return false;
+    for (int i = 0; i < f->nparams; i++) {
+        const Type* t = f->param_types[i];
+        if (f->param_borrow[i] == BORROW_RW || !t
+                || (t->kind != TY_ARRAY && !scalar_element(t))) return false;
+    }
+    return preserves_nodes(a, f->body, depth, budget);
+}
+
+static unsigned node_effects(Analysis* a, const Node* n) {
+    Operation op = operation(a, n);
+    unsigned budget = 4096;
+    if (op == UNMODELED && preserves_function(a, call_target(a, n), 0, &budget)) return 0;
+    return call_effects(op);
+}
+
 static bool prints(Operation op) {
     return op == PRINT_INT || op == PRINT_ARRAY || op == PRINT_STRING;
 }
@@ -429,6 +512,8 @@ static void forget_write(Analysis* a, const Node* target) {
     if (variable(target)) {
         Size value = lookup(a->state, target);
         if (value.bound || value.iterations) store(a, target, (Size){.kind = value.kind});
+    } else if (target && target->kind == ND_INDEX && target->type && target->type->kind == TY_ARRAY) {
+        invalidate(a, 1u << ARRAY, false, false);
     } else if (target && target->kind != ND_INDEX) {
         invalidate(a, AGGREGATES, true, target->kind != ND_MEMBER);
     }
@@ -440,19 +525,21 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
         if (ignored_debug(n)) continue;
         if (n->kind == ND_ASSIGN || n->kind == ND_APPEND) {
             forget_write(a, n->left_child);
-            if (n->kind == ND_APPEND) effects |= 1u << ARRAY;
+            if (n->kind == ND_APPEND || (n->left_child && n->left_child->kind == ND_INDEX
+                    && n->left_child->type && n->left_child->type->kind == TY_ARRAY)) effects |= 1u << ARRAY;
             if (rw_slot(a, n->left_child) ||
                     (!variable(n->left_child) && n->left_child && n->left_child->kind != ND_INDEX)) {
                 effects |= AGGREGATES;
             }
         } else if (is_call(n)) {
             Operation op = operation(a, n);
-            effects |= call_effects(op);
+            unsigned call_changes = node_effects(a, n);
+            effects |= call_changes;
             if ((n->kind == ND_MCALL || n->kind == ND_MEMBER)
                     && (op == EMPTY || op == DSU_NEW || op == RANGE_NEW || op == STRING_NEW)) {
                 effects |= AGGREGATES;
             }
-            if (may_call_user(op) || (a->custom_putchar && prints(op))) {
+            if ((may_call_user(op) && call_changes) || (a->custom_putchar && prints(op))) {
                 invalidate(a, AGGREGATES, true, a->address_taken);
                 effects |= AGGREGATES;
             }
@@ -470,11 +557,26 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
 }
 
 static Estimate estimate(Analysis* a, const Node* n);
+static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* args, int argc, Size receiver, bool method);
 
-static void check_drops(Analysis* a, const Node* n, const DropVar* drops) {
+static const Bound* volume(Analysis* a, const Type* type, Size size) {
+    if (!type || type->kind != TY_ARRAY) return scalar_element(type) ? &one : NULL;
+    if (!size.bound) return NULL;
+    if (size.bound == &zero) return &one;
+    const Bound* child = scalar_element(type->elem) ? &one
+        : size.element ? volume(a, type->elem, *size.element) : NULL;
+    return combine(a, PRODUCT, size.bound, child);
+}
+
+static const Bound* check_drops(Analysis* a, const Node* n, const DropVar* drops) {
+    const Bound* cost = &one;
     for (const DropVar* d = drops; d; d = d->next) {
-        if (copy_depth(d->type) > 0) unknown(a, n, "入れ子の配列の解放");
+        if (copy_depth(d->type) > 0) {
+            const Bound* b = volume(a, d->type, local(a->state, d->offset));
+            cost = combine(a, SUM, cost, require_size(a, n, b, "入れ子の配列の解放量が不明"));
+        }
     }
+    return cost;
 }
 
 static Estimate estimate_list(Analysis* a, const Node* n) {
@@ -491,12 +593,9 @@ static Estimate estimate_list(Analysis* a, const Node* n) {
 
 static const Bound* copy_cost(Analysis* a, const Node* n, const Type* type, Size size,
         const char* detail) {
-    if (!flat_array(type)) {
-        unknown(a, n, "一次元の固定サイズ要素以外の値コピー");
-        return &one;
-    }
-    const Bound* b = require_size(a, n, size.bound, "コピーする配列の長さが不明");
-    if (size.bound) note(a, n, format(a, "%s O(%s)", detail, b == &zero ? "1" : b->text));
+    const Bound* total = volume(a, type, size);
+    const Bound* b = require_size(a, n, total, "コピーする値のディープコピー量が不明");
+    if (total) note(a, n, format(a, "%s O(%s)", detail, b == &zero ? "1" : b->text));
     return b;
 }
 
@@ -556,13 +655,17 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     const Bound* work = &one;
     Size result = {.kind = size_kind(n->type)};
 
-    if (f && !f->from_prelude && !ctor) {
-        for (int i = method ? 1 : 0; i < f->nparams && i - (int)method < argc; i++) {
+    bool has_receiver = method || ctor;
+    if (f && !f->from_prelude) {
+        for (int i = has_receiver ? 1 : 0; i < f->nparams && i - (int)has_receiver < argc; i++) {
+            if (f->param_types[i] && f->param_types[i]->kind == TY_TUPLE) {
+                unknown(a, n, "タプル引数の受け渡し");
+            }
             if (!f->param_types[i] || f->param_types[i]->kind != TY_ARRAY || f->param_borrow[i]) continue;
             if (f->implicit_ro_params & (1u << i)) {
                 note(a, n, format(a, "引数%dの入口コピー省略（証明済み暗黙 ro）", i + 1));
             } else {
-                const Bound* copy = copy_cost(a, n, f->param_types[i], args[i - (int)method],
+                const Bound* copy = copy_cost(a, n, f->param_types[i], args[i - (int)has_receiver],
                         "呼び出し先の入口コピー");
                 cost = combine(a, SUM, cost, copy);
             }
@@ -669,14 +772,18 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
                     "初期化からのサイズ併合と経路半減の操作列");
             break;
         case UNMODELED:
-            if (f == a->fn) unknown(a, n, "自己再帰の反復上限");
-            else if (f) unknown(a, n, format(a, "呼び出し先 %.*s の本体費（関数間推定の対象外）", f->len, f->name));
+            if (n == a->recursive_call) break;
+            if (f && !f->from_prelude) {
+                Estimate callee = analyze_call(a, n, (Function*)f, args, argc, receiver.size, has_receiver);
+                work = callee.cost;
+                if (!ctor) result = callee.size;
+            } else if (f) unknown(a, n, format(a, "呼び出し先 %.*s の本体費（未対応の prelude 操作）", f->len, f->name));
             else if (n->name) unknown(a, n, format(a, "外部呼び出し %.*s または組み込み操作の費用",
                         n->len, n->name));
             else unknown(a, n, "呼び出し先または組み込み操作の費用");
             break;
     }
-    unsigned effects = call_effects(op);
+    unsigned effects = node_effects(a, n);
     if (a->custom_putchar && prints(op)) {
         unknown(a, n, "利用者定義 putchar の呼び出し費");
         effects = AGGREGATES;
@@ -697,10 +804,99 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     return (Estimate){combine(a, SUM, cost, work), result};
 }
 
+/* Proofs deliberately accept a small syntactic subset. Any alias, hidden
+ * write, skipped update, or unproved cycle keeps the unknown diagnostic. */
+static bool stable_counter(Analysis* a, const Node* list, const Node* key,
+        const Node* allowed_write, const Node* allowed_call) {
+    for (const Node* n = list; n; n = n->next) {
+        if (!modeled_node(n->kind) || n->kind == ND_GVAR || n->kind == ND_CAPVAR
+                || n->kind == ND_CONTINUE
+                || (n->kind == ND_UNARY && n->op.unop == OP_ADDR)) return false;
+        if ((n->kind == ND_ASSIGN || n->kind == ND_APPEND) && n != allowed_write
+                && variable(n->left_child) && same_slot(n->left_child, key)) return false;
+        if (is_call(n) && n != allowed_call && may_call_user(operation(a, n))) return false;
+        const Node* children[] = {n->left_child, n->right_child, n->cond, n->then,
+            n->els, n->body, n->init, n->inc,
+            n->args == n->right_child ? NULL : n->args, n->named_args};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            if (!stable_counter(a, children[i], key, allowed_write, allowed_call)) return false;
+        }
+    }
+    return true;
+}
+
+static const Node* statements(const Node* n) {
+    return n && n->kind == ND_BLOCK ? n->body : n;
+}
+
+static bool decreasing(const Node* expr, const Node* key, bool* logarithmic) {
+    if (!expr || expr->kind != ND_BINOP || !variable(expr->left_child)
+            || !same_slot(expr->left_child, key) || !expr->right_child
+            || expr->right_child->kind != ND_NUM) return false;
+    long step = expr->right_child->val;
+    *logarithmic = expr->op.binop == OP_DIV && step >= 2;
+    return *logarithmic || (expr->op.binop == OP_SUB && step > 0);
+}
+
+static const Bound* while_count(Analysis* a, const Node* n, const Node** counter) {
+    const Node* c = n->cond;
+    if (!c || c->kind != ND_BINOP || (c->op.binop != OP_LT && c->op.binop != OP_LE)
+            || !c->left_child || c->left_child->kind != ND_NUM
+            || !c->right_child || c->right_child->kind != ND_LVAR) return NULL;
+    // c < i, or c <= i with c >= 1: the update starts strictly positive.
+    if (c->left_child->val < (c->op.binop == OP_LE ? 1 : 0)) return NULL;
+    const Node* key = c->right_child;
+    const Node* last = statements(n->then);
+    if (!last) return NULL;
+    while (last->next) last = last->next;
+    bool log = false;
+    if (last->kind != ND_ASSIGN || !variable(last->left_child)
+            || !same_slot(last->left_child, key) || !decreasing(last->right_child, key, &log)
+            || !stable_counter(a, n->then, key, last, NULL)
+            || a->address_taken || rw_slot(a, key)) return NULL;
+    *counter = key;
+    const Bound* b = lookup(a->state, key).bound;
+    return log ? logarithm(a, b) : b;
+}
+
+static void prove_recursion(Analysis* a) {
+    Function* f = a->fn;
+    if (f->nparams != 1 || !f->param_types[0] || f->param_types[0]->kind != TY_INT
+            || f->param_borrow[0]) return;
+    Node key = {.kind = ND_LVAR, .offset = layout_param_offset(0)};
+    const Node* body = statements(f->body);
+    const Node* guard = NULL;
+    const Node* last = NULL;
+    for (const Node* p = body; p; p = p->next) {
+        last = p;
+        if (p->kind != ND_IF || p->els) continue;
+        const Node* c = p->cond;
+        const Node* ret = statements(p->then);
+        if (c && c->kind == ND_BINOP && (c->op.binop == OP_LE || c->op.binop == OP_LT)
+                && variable(c->left_child) && same_slot(c->left_child, &key)
+                && c->right_child && c->right_child->kind == ND_NUM
+                && c->right_child->val >= (c->op.binop == OP_LT ? 1 : 0)
+                && ret && ret->kind == ND_RETURN && !ret->next) guard = p;
+    }
+    if (!guard || !last || last->kind != ND_RETURN) return;
+    const Node* call = last->left_child;
+    bool log = false;
+    if (!call || call_target(a, call) != f || !call->args || call->args->next
+            || !decreasing(call->args, &key, &log)) return;
+    if (!stable_counter(a, body, &key, NULL, call)) return;
+    a->recursive_call = call;
+    const Bound* b = lookup(a->state, &key).bound;
+    a->recursive_count = log ? logarithm(a, b) : b == &zero ? &one : b;
+    note(a, call, format(a, "減少引数で再帰段数 O(%s)", a->recursive_count ? a->recursive_count->text : "不明"));
+}
+
 static Estimate estimate_loop(Analysis* a, const Node* n) {
+    const Node* counter = NULL;
+    const Bound* proven = !n->complexity_iter_off ? while_count(a, n, &counter) : NULL;
+    Size counter_size = counter ? lookup(a->state, counter) : (Size){0};
     Size iter = local(a->state, n->complexity_iter_off);
     const Bound* count = iter.kind == RANGE ? iter.iterations : iter.bound;
-    if (!n->complexity_iter_off) count = NULL;
+    if (!n->complexity_iter_off) count = proven;
     if (!n->complexity_array_loop && iter.exact && iter.number <= 0) count = &zero;
     if (count == &zero) {
         note(a, n, "反復上限 0 回");
@@ -719,6 +915,7 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
         // Even after the synthesized increment, |cursor| <= max(|ends|)+1.
         store(a, &cursor, (Size){.bound = combine(a, SUM, iter.bound, &one)});
     }
+    if (counter) store(a, counter, counter_size);
     Estimate condition = estimate(a, n->cond);
     Estimate body = estimate_list(a, n->then);
     a->state = exit;
@@ -768,10 +965,9 @@ static Size binary_size(Analysis* a, BinOp op, Size x, Size y) {
     return (Size){.bound = b};
 }
 
-static Estimate estimate(Analysis* a, const Node* n) {
+static Estimate estimate_node(Analysis* a, const Node* n) {
     Estimate unit = {&one, {0}};
     if (!n) return (Estimate){&zero, {0}};
-    check_drops(a, n, n->scope_drops);
     if (is_call(n)) return estimate_call(a, n);
     switch (n->kind) {
         case ND_NUM: case ND_BOOL: case ND_INFLIT:
@@ -816,8 +1012,11 @@ static Estimate estimate(Analysis* a, const Node* n) {
         }
         case ND_POW: case ND_SATOP: case ND_INDEX: case ND_TINDEX: {
             Estimate lhs = estimate(a, n->left_child);
+            unsigned epoch = a->mutation_epoch;
             Estimate rhs = estimate(a, n->right_child);
-            return (Estimate){combine(a, SUM, &one, combine(a, SUM, lhs.cost, rhs.cost)), {0}};
+            return (Estimate){combine(a, SUM, &one, combine(a, SUM, lhs.cost, rhs.cost)),
+                n->kind == ND_INDEX && a->mutation_epoch == epoch && lhs.size.element
+                    ? *lhs.size.element : (Size){0}};
         }
         case ND_MINMAX: {
             Estimate args = estimate_list(a, n->args);
@@ -830,6 +1029,8 @@ static Estimate estimate(Analysis* a, const Node* n) {
         }
         case ND_RETURN: {
             Estimate value = estimate(a, n->left_child);
+            a->returns = a->has_return ? join_size(a, a->returns, value.size) : value.size;
+            a->has_return = true;
             value.stops = true;
             return value;
         }
@@ -840,7 +1041,7 @@ static Estimate estimate(Analysis* a, const Node* n) {
             if (n->op.unop == OP_ADDR) {
                 a->address_taken = true;
                 if (!n->borrow_addr) forget_write(a, n->left_child);
-                child.size = (Size){0};
+                if (!n->borrow_addr) child.size = (Size){0};
             } else if (n->op.unop == OP_DEREF) {
                 child.size = (Size){.kind = size_kind(n->type)};
             } else if (n->op.unop == OP_NOT) {
@@ -858,7 +1059,10 @@ static Estimate estimate(Analysis* a, const Node* n) {
             const Node* target = n->left_child;
             Estimate value = estimate(a, n->right_child);
             Estimate addr = estimate(a, target);
-            if (n->drop_old && n->drop_depth > 1) unknown(a, n, "入れ子の値の解放");
+            if (n->drop_old && n->drop_depth > 1) {
+                addr.cost = combine(a, SUM, addr.cost, require_size(a, n,
+                    volume(a, target->type, addr.size), "入れ子の値の解放量が不明"));
+            }
             if (variable(target) && !n->multi_free) {
                 if (rw_slot(a, target)) invalidate(a, 1u << ARRAY, false, false);
                 store(a, target, value.size);
@@ -878,16 +1082,31 @@ static Estimate estimate(Analysis* a, const Node* n) {
             return (Estimate){combine(a, SUM, addr.cost, value.cost), value.size};
         }
         case ND_ARRAY: {
-            Estimate items = estimate_list(a, n->body);
-            items.size = (Size){.kind = ARRAY, .bound = n->body ? &one : &zero};
+            Estimate items = {&one, {0}};
+            Size child = {0};
+            bool first = true;
+            for (const Node* p = n->body; p; p = p->next) {
+                Estimate item = estimate(a, p);
+                items.cost = combine(a, SUM, items.cost, item.cost);
+                child = first ? item.size : join_size(a, child, item.size);
+                first = false;
+            }
+            items.size = (Size){.kind = ARRAY, .bound = n->body ? &one : &zero,
+                .element = save_size(a, child)};
             return items;
         }
         case ND_NEWARRAY: {
             Estimate fill = estimate(a, n->left_child);
+            unsigned epoch = a->mutation_epoch;
             Estimate count = estimate(a, n->right_child);
+            if (a->mutation_epoch != epoch && fill.size.kind == ARRAY) {
+                fill.size = (Size){.kind = ARRAY};
+            }
             const Bound* b = require_size(a, n, count.size.bound, "生成する配列の長さが不明");
-            return (Estimate){combine(a, SUM, b, combine(a, SUM, fill.cost, count.cost)),
-                {.kind = ARRAY, .bound = count.size.bound}};
+            const Bound* per = scalar_element(n->type->elem) ? &one
+                : require_size(a, n, volume(a, n->type->elem, fill.size), "配列初期値のディープコピー量が不明");
+            return (Estimate){combine(a, SUM, combine(a, PRODUCT, b, per), combine(a, SUM, fill.cost, count.cost)),
+                {.kind = ARRAY, .bound = count.size.bound, .element = save_size(a, fill.size)}};
         }
         case ND_COPY: {
             Estimate child = estimate(a, n->left_child);
@@ -937,6 +1156,25 @@ static Estimate estimate(Analysis* a, const Node* n) {
     }
 }
 
+static Estimate estimate(Analysis* a, const Node* n) {
+    Estimate e = estimate_node(a, n);
+    if (n) e.cost = combine(a, SUM, e.cost, check_drops(a, n, n->scope_drops));
+    return e;
+}
+
+static Size entry_shape(Analysis* a, const Type* t, const char* name) {
+    Size s = {.kind = size_kind(t)};
+    if (t && t->kind == TY_ARRAY) {
+        s.bound = atom(a, format(a, "%s.len", name));
+        if (!scalar_element(t->elem)) {
+            const char* child = format(a, "%s[]", name);
+            s.element = save_size(a, entry_shape(a, t->elem, child));
+            if (s.element->bound) note(a, NULL, format(a, "%s = 入口の各要素の最大サイズ", s.element->bound->text));
+        }
+    }
+    return s;
+}
+
 static void bind_parameters(Analysis* a, const Bound** entry) {
     Function* fn = a->fn;
     for (int i = 0; i < fn->nparams; i++) {
@@ -970,6 +1208,7 @@ static void bind_parameters(Analysis* a, const Bound** entry) {
             size.bound = atom(a, symbol);
             note(a, &key, format(a, "%s = %s", symbol, meaning));
         }
+        if (size.kind == ARRAY) size = entry_shape(a, t, name);
         store(a, &key, size);
         if (!t || (fn->klass && i == 0)) continue;
         if (t->kind == TY_ARRAY) {
@@ -988,36 +1227,113 @@ static void bind_parameters(Analysis* a, const Bound** entry) {
     }
 }
 
-void report_complexity(Function* prog) {
+static const Bound* analyze_body(Analysis* a, const Bound* entry) {
+    prove_recursion(a);
+    const Bound* cost = estimate_list(a, a->fn->body).cost;
+    cost = combine(a, SUM, cost, check_drops(a, a->fn->body, a->fn->drop_vars));
+    cost = combine(a, SUM, entry, cost);
+    if (a->recursive_call) {
+        cost = combine(a, PRODUCT, require_size(a, a->recursive_call,
+            a->recursive_count, "再帰入口の引数サイズが不明"), cost);
+    }
+    return cost;
+}
+
+static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* args,
+        int argc, Size receiver, bool method) {
+    if (!*a->fuel) {
+        unknown(a, n, "関数間解析の作業量上限");
+        return (Estimate){&one, {0}};
+    }
+    --*a->fuel;
+    if (!fn->klass && named(fn->name, fn->len, "main")) {
+        unknown(a, n, "main 呼び出しによる初期化処理の再入");
+        return (Estimate){&one, {0}};
+    }
+    unsigned depth = 0;
+    for (Analysis* p = a; p; p = p->parent) {
+        if (p->fn == fn || ++depth >= 64) {
+            unknown(a, n, "再帰サイクルまたは解析深さの上限（停止を証明できない）");
+            return (Estimate){&one, {0}};
+        }
+    }
+    if (!(fn->is_lambda ? fn->lambda_checked : fn->tc_done) || !fn->body) {
+        unknown(a, n, "呼び出し先が未検査または本体なし");
+        return (Estimate){&one, {0}};
+    }
+    Analysis child = {.fn = fn, .program = a->program, .parent = a,
+        .custom_putchar = a->custom_putchar, .allocations = a->allocations,
+        .input_count = a->input_count, .fuel = a->fuel};
+    child.note_tail = &child.notes;
+    // Global bindings are visible at this call boundary; frame locals are not.
+    for (const Binding* b = a->state; b; b = b->next) {
+        if (b->key.kind == ND_GVAR) store(&child, &b->key, lookup(a->state, &b->key));
+    }
+    for (int i = 0; i < fn->nparams; i++) {
+        int j = i - (int)method;
+        Size size = method && i == 0 ? receiver : j >= 0 && j < argc ? args[j] : (Size){0};
+        Node key = {.kind = ND_LVAR, .offset = layout_param_offset(i)};
+        store(&child, &key, size);
+    }
+    const Bound* work = analyze_body(&child, &one);
+    a->allocations = child.allocations;
+    a->input_count = child.input_count;
+    a->unknowns += child.unknowns;
+    note(a, n, format(a, "呼び出し先 %.*s の本体: %s O(%s)", fn->len, fn->name,
+        child.unknowns ? "既知部分" : "最悪", work->text));
+    for (Note* p = child.notes; p; p = p->next) note(a, NULL,
+        format(a, "呼び出し先 %.*s の%d行: %s", fn->len, fn->name, p->line, p->text));
+    return (Estimate){work, child.has_return ? child.returns : (Size){0}};
+}
+
+void report_complexity_to(FILE* out, Function* prog, Function* only) {
     bool custom_putchar = false;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (!fn->from_prelude && !fn->klass && named(fn->name, fn->len, "putchar")) {
             custom_putchar = true;
         }
     }
-    puts("ASM 時間計算量（正常入力・範囲内の演算・メモリ確保成功を仮定。O 記法のサイズと対数は最低1）");
+    fputs("ASM 時間計算量（正常入力・範囲内の演算・メモリ確保成功を仮定。O 記法のサイズと対数は最低1）\n", out);
     for (Function* fn = prog; fn; fn = fn->next) {
-        if (fn->from_prelude || named(fn->name, fn->len, "__spell_prelude_init")
+        if ((only && fn != only) || fn->from_prelude || named(fn->name, fn->len, "__spell_prelude_init")
                 || !fn->body) continue;
-        Analysis a = {.fn = fn, .program = prog, .custom_putchar = custom_putchar};
+        unsigned fuel = 4096;
+        Analysis a = {.fn = fn, .program = prog, .custom_putchar = custom_putchar, .fuel = &fuel};
         a.note_tail = &a.notes;
         const Bound* cost = &one;
+        if (!fn->klass && named(fn->name, fn->len, "main")) {
+            for (Function* init = prog; init; init = init->next) {
+                if (init->klass || !named(init->name, init->len, "__spell_init")) continue;
+                a.fn = init;
+                if (init->tc_done) cost = analyze_body(&a, cost);
+                else unknown(&a, init->body, "トップレベルの初期化本体が未検査");
+                const Binding* initial = a.state;
+                a.state = NULL;
+                for (const Binding* b = initial; b; b = b->next) {
+                    if (b->key.kind == ND_GVAR) store(&a, &b->key, lookup(initial, &b->key));
+                }
+                a.fn = fn;
+                a.has_return = false;
+                a.recursive_call = NULL;
+                a.recursive_count = NULL;
+            }
+        }
         if (fn->is_lambda ? fn->lambda_checked : fn->tc_done) {
             bind_parameters(&a, &cost);
-            check_drops(&a, fn->body, fn->drop_vars);
-            cost = combine(&a, SUM, cost, estimate_list(&a, fn->body).cost);
+            cost = analyze_body(&a, cost);
         } else {
             unknown(&a, fn->body, "未検査の型具体化または関数本体");
         }
-        if (fn->klass) printf("%.*s.", fn->klass->len, fn->klass->name);
-        printf("%.*s", fn->len, fn->name);
-        if (fn->name_tok) printf("（%d行）", fn->name_tok->line);
-        if (a.unknowns) printf("  全体は未推定 / 既知部分 O(%s)\n", cost->text);
-        else printf("  最悪 O(%s)\n", cost->text);
+        if (!fn->klass && named(fn->name, fn->len, "main")) fprintf(out, "トップレベル（実行全体） / ");
+        if (fn->klass) fprintf(out, "%.*s.", fn->klass->len, fn->klass->name);
+        fprintf(out, "%.*s", fn->len, fn->name);
+        if (fn->name_tok) fprintf(out, "（%d行）", fn->name_tok->line);
+        if (a.unknowns) fprintf(out, "  全体は未推定 / 既知部分 O(%s)\n", cost->text);
+        else fprintf(out, "  最悪 O(%s)\n", cost->text);
         for (Note* p = a.notes; p; p = p->next) {
-            if (p->line > 0) printf("  %d行 ", p->line);
-            else printf("  ");
-            puts(p->text);
+            if (p->line > 0) fprintf(out, "  %d行 ", p->line);
+            else fprintf(out, "  ");
+            fprintf(out, "%s\n", p->text);
         }
         while (a.allocations) {
             Allocation* p = a.allocations;
@@ -1025,4 +1341,8 @@ void report_complexity(Function* prog) {
             free(p);
         }
     }
+}
+
+void report_complexity(Function* prog) {
+    report_complexity_to(stdout, prog, NULL);
 }

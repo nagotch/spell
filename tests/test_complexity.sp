@@ -114,3 +114,137 @@ def capture(ro a: [int]) -> fn() -> int:
 
 def print_scalars():
     print(1, 2)
+
+# step 243 phase 1: call-site substitution and returned sizes.
+def sum_ro(ro a: [int]) -> int:
+    return a.sum()
+
+def make_array(n: int) -> [int]:
+    return [0; n]
+
+def relay(n: int, m: int) -> int:
+    generated = make_array(n)
+    for i in m:
+        sum_ro(generated)
+    return sum_ro(generated)
+
+def nested_copy(ro a: [[int]]) -> int:
+    b = a
+    b[0][0] = 1
+    return b.len
+
+def rectangular(n: int, m: int) -> int:
+    matrix = [[0; m]; n]
+    return nested_copy(matrix)
+
+def ragged(n: int, m: int) -> int:
+    matrix = [[0; n], [0; m]]
+    return nested_copy(matrix)
+
+def triple_copy(a: [[[int]]]) -> int:
+    a[0][0][0] = 1
+    return a.len
+
+def halving(n: int):
+    while n > 0:
+        n /= 2
+
+def skip_update(n: int):
+    while n > 0:
+        if n == 2:
+            continue
+        n -= 1
+
+def reset_counter(n: int):
+    while n > 0:
+        n = in
+        n -= 1
+
+def zero_halving(n: int):
+    while n >= 0:
+        n /= 2
+
+def recurse_half(n: int) -> int:
+    if n <= 1:
+        return 1
+    return recurse_half(n / 2)
+
+def recurse_unproved(n: int) -> int:
+    return recurse_unproved(n)
+
+def recurse_zero(n: int) -> int:
+    if n < 0:
+        return 0
+    return recurse_zero(n / 2)
+
+def cycle_a(n: int) -> int:
+    return cycle_b(n)
+
+def cycle_b(n: int) -> int:
+    return cycle_a(n)
+
+def twice_read(n: int):
+    x = in
+    y = in
+    relay(x, y)
+
+relay(n, m)
+rectangular(n, m)
+
+def replaced_shape(n: int, m: int) -> int:
+    rows = [[0]; n]
+    rows[0] = [0; m]
+    return nested_copy(rows)
+
+def recurse_growing(n: int) -> int:
+    if n <= 0:
+        return 0
+    return recurse_growing(n + 1)
+
+def recurse_rebound(n: int) -> int:
+    if n <= 0:
+        return 0
+    n = in
+    return recurse_rebound(n - 1)
+
+def subtract_two(n: int):
+    while n >= 1:
+        n -= 2
+
+
+def recurse_to_zero(n: int) -> int:
+    if n <= 0:
+        return 0
+    return recurse_to_zero(n / 2)
+
+# The size of a previously evaluated fill/index must not survive a mutation.
+grid = [[0]]
+
+def grow_grid(n: int) -> int:
+    grid[0] = [0; n]
+    return 1
+
+def filled_after_effect(n: int) -> int:
+    filled = [grid; grow_grid(n)]
+    return filled.len
+
+def indexed_after_effect(n: int) -> int:
+    return copy_value(grid[grow_grid(n) - 1])
+
+def recurse_empty() -> int:
+    return recurse(0)
+
+class ArrayBox246:
+    values: [int]
+    def __init__(self, values: [int]):
+        values[0] = 1
+        self.values = values
+
+def construct_box(ro values: [int]) -> ArrayBox246:
+    return ArrayBox246(values)
+
+def ignore_tuple(value: (int, [int])):
+    0
+
+def pass_tuple(value: (int, [int])):
+    ignore_tuple(value)
