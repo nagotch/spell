@@ -143,3 +143,9 @@ bool call_may_implicitly_borrow(Function* prog, const Node* call, int index);
 
 // generation.c
 void gen_analysis(Function* prog);
+
+// aggregate.c
+bool comp_fusion_disabled(void);
+Type* comp_fusion_try_len(Node* node, Node* block);
+Type* comp_fusion_try_mcall(Node* node, Node* block, Type* obj);
+Type* sum_zero_wrap(Node* node, Type* obj);
