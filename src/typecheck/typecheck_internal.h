@@ -23,3 +23,13 @@ Type* adopt_type(Type* anno, Type* rhs);
 Class* class_of(Type* t);
 Class* instantiate(Class* tmpl, Type* targs[], int targ_count);
 void unify_type(Type* pat, Type* arg, Class* tmpl, Type* gtargs[]);
+
+// typecheck.c（memo 合成と共有する検査の道具）
+Function* find_callable_arity(Class* klass, char* name, int len, int nparams);
+Node* make_zero_value_factory(Node* node, Type* elem);
+void tc_collect_synthesized_defs(Function* wrapper);
+
+// memo.c（実装本体の検査は呼び出し側で行ってから合成する）
+void memo_transform(Function* prog);
+Function* memo_pending_impl(Function* wrapper);
+void memo_synthesize(Function* wrapper);
