@@ -6,6 +6,7 @@
 // 移行済みのノード種別では gen は gen_rax + push として定義され、
 // gen_rax のフォールバックは未移行の種別に対してだけ gen + pop を使う（片方向）。
 #include "codegen_internal.h"
+#include "run.h"
 #include <limits.h>
 
 static void gen(Node* node);
@@ -3956,6 +3957,12 @@ static void gen_rax_if(Node* node, bool discard) {
     }
 }
 
+static void emit_run_statement(Node* node) {
+    if (spell_run_mode && node->kind != ND_BLOCK) {
+        asm_emit_run_location(node->tok, cg_current_fn->from_prelude);
+    }
+}
+
 static void gen_rax_while(Node* node) {
     int label = new_label();
     // ループへ入る: break / continue の対象として積む（step 137）。
@@ -3976,6 +3983,7 @@ static void gen_rax_while(Node* node) {
     cg_loops = &loop;
     printf(".Lbegin%d:\n", label);
     printf(".Lcont%d:\n", label);
+    emit_run_statement(node);
     gen_cond_jump(node->cond, false, "end", label);
     if (plan) {
         loop.invariant_mod = plan->mod;
@@ -4007,6 +4015,7 @@ static void gen_rax_block(Node* node) {
         gen_discard(tail);
         tail = tail->next;
     }
+    emit_run_statement(tail);
     gen_rax(tail);
     if (node->drop_frees || node->scope_drops) {
         // 複数代入の事後解放（step 101 残件）とブロック終了ドロップ
@@ -4791,6 +4800,9 @@ static void gen_rax(Node* node) {
 
 // 文として評価し、値を捨てる（スタック増減なし）。評価自体は省略しない
 static void gen_discard(Node* node) {
+    if (node->kind != ND_WHILE) {
+        emit_run_statement(node);
+    }
     if (node->kind == ND_FUNCALL && node->debug_call && !spell_debug_mode) {
         // submit モードの debug()（step 142）: 引数の評価ごと何も
         // 出さない。debug_call の印は submit の型検査だけが付ける
@@ -5557,6 +5569,10 @@ void codegen(Function* prog) {
         }
     }
     printf(".bss\n");
+    if (spell_run_mode) {
+        printf("__spell_run_location:\n");
+        printf(".zero 8\n");
+    }
     printf("__spell_argc:\n");
     printf(".zero %d\n", layout_word_bytes());
     printf("__spell_argv:\n");
@@ -5656,6 +5672,9 @@ void codegen(Function* prog) {
             }
         }
         cg_current_fn = prog;
+        if (spell_run_mode && (prog->klass || !name_is(prog->name, prog->len, "main"))) {
+            asm_emit_run_location(prog->name_tok, prog->from_prelude);
+        }
         // ブロックスコープの解放の積み重ねは関数ごとに作り直す
         // （step 102）
         cg_scopes = NULL;
@@ -5692,6 +5711,11 @@ void codegen(Function* prog) {
             }
         }
         if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+            if (spell_run_mode && !prog->klass) {
+                bool adjusted = emit_call_pre(false);
+                printf("call __spell_run_map_location\n");
+                emit_call_post(adjusted);
+            }
             if (tuple_alloc_count_enabled()) {
                 // 終了時レポートを1回だけ登録する（main の再入でも
                 // 二重に報告しない）。分類の初期値は other_copy

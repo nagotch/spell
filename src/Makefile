@@ -4,17 +4,18 @@ SRCS=$(sort $(filter-out funcs.c,$(wildcard *.c */*.c)))
 OBJS=$(SRCS:.c=.o)
 LSP_SRCS=$(sort $(wildcard lsp/*.c))
 LSP_OBJS=$(LSP_SRCS:.c=.o)
-COMMON_OBJS=$(filter-out main.o $(LSP_OBJS),$(OBJS))
+COMMON_OBJS=$(filter-out main.o run.o $(LSP_OBJS),$(OBJS))
 
 all: spell spell-lsp
 
-spell: $(COMMON_OBJS) main.o
-	$(CC) -o spell $(COMMON_OBJS) main.o $(LDFLAGS)
+spell: $(COMMON_OBJS) main.o run.o
+	$(CC) -o spell $(COMMON_OBJS) main.o run.o $(LDFLAGS)
 
 spell-lsp: $(COMMON_OBJS) $(LSP_OBJS)
 	$(CC) -o spell-lsp $(COMMON_OBJS) $(LSP_OBJS) $(LDFLAGS)
 
 $(OBJS): spell.h
+main.o run.o codegen/codegen.o codegen/asm_runtime_error.o: run.h
 parse/parse.o parse/expr.o typecheck/typecheck.o: parse/parse_internal.h
 typecheck/typecheck.o typecheck/types.o typecheck/generics.o typecheck/memo.o: typecheck/typecheck_internal.h
 codegen/codegen.o codegen/asm_runtime_io.o codegen/asm_runtime_str.o codegen/asm_runtime_array.o codegen/asm_runtime_mem.o codegen/asm_runtime_error.o: codegen/codegen_internal.h

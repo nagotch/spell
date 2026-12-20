@@ -1,63 +1,37 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "spell.h"
+#include "run.h"
+#include <errno.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
-int main(int argc, char **argv) {
-    bool only_assembly = false;
-    bool emit_c = false;
-    bool complexity = false;
-    bool seen_debug = false;
-    bool seen_submit = false;
-    char* output_name = "a.out";
-    src_name = NULL;
-    char* input_name = NULL;
-    for (int i=1; i<argc; i++) {
-        if (strlen(argv[i]) == 2 && !memcmp(argv[i], "-S", 2)) {
-            only_assembly = true;
-        } else if (strlen(argv[i]) == 2 && !memcmp(argv[i], "-C", 2)) {
-            emit_c = true;
-        } else if (strlen(argv[i]) == 2 && !memcmp(argv[i], "-o", 2)) {
-            output_name = argv[++i];
-        } else if (!strcmp(argv[i], "--complexity")) {
-            complexity = true;
-        } else if (!strcmp(argv[i], "--debug")) {
-            // debug モード（step 142）: 実行時エラーに位置を付け、
-            // `debug()` を生成する
-            seen_debug = true;
-        } else if (!strcmp(argv[i], "--submit")) {
-            // submit モード（step 142）: 従来どおりの生成。既定でもある
-            seen_submit = true;
-        } else {
-            input_name = argv[i];
+static void link_binary(const char* output, const char* assembly, FILE* input) {
+    pid_t child = fork();
+    if (child < 0) {
+        error_plain("リンカーを起動できませんでした");
+    }
+    if (child == 0) {
+        if (!input || dup2(fileno(input), STDIN_FILENO) >= 0) {
+            execlp("cc", "cc", "-o", output, "-x", "assembler", assembly, (char*)NULL);
         }
+        fprintf(stderr, "cc: %s\n", strerror(errno));
+        _exit(1);
     }
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(child, &status, 0);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        error_plain("実行ファイルを作成できませんでした");
+    }
+}
 
-    if (!input_name) {
-        error_plain("入力ファイルが指定されていません");
-    }
-    if (seen_debug && seen_submit) {
-        error_plain("`--debug`と`--submit`は同時に指定できません");
-    }
-    if (complexity && (emit_c || only_assembly)) {
-        error_plain("`--complexity`は`-C`や`-S`と同時に指定できません");
-    }
-    spell_debug_mode = seen_debug;
-    spell_emit_c = emit_c;
-    if (emit_c && spell_debug_mode) {
-        // debug モードはアセンブリバックエンド専用。凍結中の C
-        // バックエンド（step 103）には持ち込まない
-        error_plain("`--debug`は C バックエンド（-C）では使えません");
-    }
-
-    char prelude_path[4096];
-    spell_prelude_path(prelude_path, sizeof(prelude_path));
-    // debug モードの位置表示で使う prelude の表示名はファイル名部分
-    // だけにする（フルパスはコンパイラの配置場所で変わり、冗長）
-    char* prelude_base = strrchr(prelude_path, '/');
-    spell_prelude_src_name = prelude_base ? prelude_base + 1 : prelude_path;
-
-    Function* prog = load_program_prelude(prelude_path);
-    Function* user_prog = load_program(input_name);
+static void compile(RunSource input, RunSource prelude, const char* output_name,
+        bool complexity, bool emit_c, bool only_assembly) {
+    Function* prog = prelude.text ? load_program_prelude_text(prelude.text, prelude.path)
+                                  : load_program_prelude(prelude.path);
+    Function* user_prog = input.text ? load_program_text(input.text, input.path) : load_program(input.path);
     if (prog) {
         Function* tail = prog;
         while (tail->next) {
@@ -72,7 +46,7 @@ int main(int argc, char **argv) {
     typecheck(prog);
     if (complexity) {
         report_complexity(prog);
-        return 0;
+        return;
     }
 
     if (emit_c) {
@@ -84,11 +58,8 @@ int main(int argc, char **argv) {
         }
         codegen_c(prog);
         fflush(stdout);
-        return 0;
+        return;
     }
-
-    char assembly_output_name[256];
-    snprintf(assembly_output_name, 256, "%s.s", output_name);
 
     // step 122: 生成テキストをメモリに集め、ピープホール最適化を
     // 通してからファイルへ書く
@@ -107,28 +78,161 @@ int main(int argc, char **argv) {
 
     printf(".section .note.GNU-stack,\"\",@progbits\n");
 
-    fflush(asm_mem);
     stdout = saved_stdout;
-    fclose(asm_mem);
+    if (ferror(asm_mem) || fclose(asm_mem) == EOF) {
+        error_plain("アセンブリのバッファに書き込めませんでした");
+    }
 
     // step 123: ピープホールの後段でラベル短縮を通す。
     // step 165: 最後にインデントを付ける。
     // step 166: カンマ直後の空白除去（step 123）はバイト数だけの
     // 短縮なので外し、`mov rax, rbx` の空白を残す
     char* asm_opt = asm_add_indent(asm_shorten_labels(peephole_asm(asm_buf)));
-    if (!freopen(assembly_output_name, "w", stdout)) {
-        error_plain("ファイル`%s`を開けませんでした", assembly_output_name);
+    char* assembly_name = NULL;
+    FILE* assembly;
+    if (spell_run_mode) {
+        assembly = tmpfile();
+    } else {
+        if (asprintf(&assembly_name, "%s.s", output_name) < 0) {
+            error_plain("アセンブリのパスを作成できませんでした");
+        }
+        assembly = fopen(assembly_name, "w");
     }
-    fputs(asm_opt, stdout);
-    fflush(stdout);
+    if (!assembly || fputs(asm_opt, assembly) == EOF || fflush(assembly) == EOF) {
+        error_plain("アセンブリを書き込めませんでした");
+    }
+    if (spell_run_mode) {
+        if (fseek(assembly, 0, SEEK_SET) < 0) {
+            error_plain("アセンブリを読み戻せませんでした");
+        }
+        link_binary(output_name, "-", assembly);
+    } else if (!only_assembly) {
+        link_binary(output_name, assembly_name, NULL);
+    }
+    fclose(assembly);
+    free(assembly_name);
+}
 
-    char command[512];
-    snprintf(command, 512, "cc -o \"%s\" \"%s\"", output_name, assembly_output_name);
-    if (!only_assembly) {
-        if (system(command)) {
-            error_plain("実行ファイルを作成できませんでした");
+static void compile_for_run(RunSource input, RunSource prelude, const char* output) {
+    compile(input, prelude, output, false, false, false);
+}
+
+static struct timespec parse_timeout(const char* value) {
+    char* end;
+    errno = 0;
+    double seconds = strtod(value, &end);
+    if (!*value || strspn(value, "0123456789.") != strlen(value)
+            || *end || errno || !(seconds >= 0 && seconds <= 2147483647)) {
+        error_plain("--timeout には 0 以上 2147483647 以下の秒数を指定してください");
+    }
+    time_t whole = (time_t)seconds;
+    long nanos = (long)((seconds - whole) * 1000000000);
+    if (seconds > 0 && !whole && !nanos) {
+        nanos = 1;
+    }
+    return (struct timespec){whole, nanos};
+}
+
+int main(int argc, char **argv) {
+    bool only_assembly = false;
+    bool emit_c = false;
+    bool complexity = false;
+    bool seen_debug = false;
+    bool seen_submit = false;
+    bool seen_timeout = false;
+    struct timespec timeout = {.tv_sec = 5};
+    char* output_name = NULL;
+    char* input_name = NULL;
+    int separator = argc;
+    for (int i = 1; i < argc; i++) {
+        const char* arg = argv[i];
+        if (!strcmp(arg, "-S")) {
+            only_assembly = true;
+        } else if (!strcmp(arg, "-C")) {
+            emit_c = true;
+        } else if (!strcmp(arg, "-o")) {
+            if (++i == argc || !*argv[i] || !strcmp(argv[i], "--")) {
+                error_plain("-o には出力先を指定してください");
+            }
+            output_name = argv[i];
+        } else if (!strcmp(arg, "--complexity")) {
+            complexity = true;
+        } else if (!strcmp(arg, "--debug")) {
+            seen_debug = true;
+        } else if (!strcmp(arg, "--submit")) {
+            seen_submit = true;
+        } else if (!strcmp(arg, "--timeout")) {
+            if (++i == argc) {
+                error_plain("--timeout には秒数を指定してください");
+            }
+            seen_timeout = true;
+            timeout = parse_timeout(argv[i]);
+        } else if (!strcmp(arg, "--")) {
+            separator = i;
+            break;
+        } else if (arg[0] == '-') {
+            error_plain("不明なオプションです: %s", arg);
+        } else if (input_name) {
+            error_plain("入力ファイルは 1 個です。プログラム引数は -- の後に指定してください");
+        } else {
+            input_name = argv[i];
         }
     }
+    if (!input_name) {
+        error_plain("入力ファイルが指定されていません");
+    }
+    if (seen_debug && seen_submit) {
+        error_plain("--debug と --submit は同時に指定できません");
+    }
+    if (emit_c && only_assembly) {
+        error_plain("-C と -S は同時に指定できません");
+    }
+    if (complexity && (emit_c || only_assembly)) {
+        error_plain("--complexity は -C や -S と同時に指定できません");
+    }
+    spell_run_mode = !output_name && !emit_c && !only_assembly && !complexity;
+    if (spell_run_mode && seen_submit) {
+        error_plain("--submit は実行モードでは使えません。出力には -o、-S、-C を指定してください");
+    }
+    if (!spell_run_mode && (seen_timeout || separator < argc)) {
+        error_plain("--timeout と -- は実行モード専用です");
+    }
+    if (emit_c && seen_debug) {
+        error_plain("--debug は C バックエンド（-C）では使えません");
+    }
+    spell_debug_mode = spell_run_mode || seen_debug;
+    spell_emit_c = emit_c;
 
+    char prelude_path[4096];
+    spell_prelude_path(prelude_path, sizeof(prelude_path));
+    // debug モードの位置表示で使う prelude の表示名はファイル名部分
+    // だけにする（フルパスはコンパイラの配置場所で変わり、冗長）
+    char* prelude_base = strrchr(prelude_path, '/');
+    spell_prelude_src_name = prelude_base ? prelude_base + 1 : prelude_path;
+
+    if (spell_run_mode) {
+        RunSource input = run_read_source(input_name);
+        RunSource prelude = run_read_source(prelude_path);
+        int binary = run_cached_binary(input, prelude, compile_for_run);
+        free(input.text);
+        free(prelude.text);
+        // -- のスロットを argv[0] に使う。末尾の NULL は共通。
+        char** program_args = argv + (separator < argc ? separator : argc - 1);
+        program_args[0] = input_name;
+        return run_program(binary, program_args, timeout);
+    }
+
+    if (!output_name) {
+        output_name = "a.out";
+    }
+    if (!emit_c && output_name[0] == '-') {
+        char* relative;
+        if (asprintf(&relative, "./%s", output_name) < 0) {
+            error_plain("出力先のパスを作成できませんでした");
+        }
+        output_name = relative;
+    }
+    compile((RunSource){.path = input_name}, (RunSource){.path = prelude_path},
+        output_name, complexity, emit_c, only_assembly);
     return 0;
 }

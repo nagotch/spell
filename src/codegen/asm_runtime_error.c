@@ -1,4 +1,8 @@
 #include "codegen_internal.h"
+#include "run.h"
+#include <sys/mman.h>
+
+bool spell_run_mode;
 
 // ---- 実行時エラースタブ・debug 位置情報（step 142 / step 236 分離） ----
 
@@ -24,6 +28,18 @@ void asm_rt_dbg_reset(void) {
     dbg_sites = NULL;
     dbg_sites_tail = NULL;
     dbg_nsites = 0;
+}
+
+// エラー地点と同じトークンの行番号・prelude 区分を使う。
+void asm_emit_run_location(Token* tok, bool from_prelude) {
+    if (!tok || tok->line <= 0) {
+        return;
+    }
+    unsigned site = (unsigned)tok->line | (from_prelude ? SPELL_RUN_PRELUDE_BIT : 0);
+    // 文と関数の境界では r11 は空いている。間接呼び出しは引数
+    // 評価を終えてから r11 に呼び出し先をロードする。
+    printf("mov r11, [rip + __spell_run_location]\n");
+    printf("mov dword ptr [r11], 0x%08x\n", site);
 }
 
 int asm_rt_new_dbg_site(Node* node, bool from_prelude, DbgSiteKind kind) {
@@ -72,6 +88,31 @@ static void emit_rt_error_body(const char* fn_label, const char* msg_label,
     printf("call exit\n");
     printf("%s:\n", msg_label);
     asm_emit_byte_list(msg, msg_len);
+}
+
+static void emit_run_location_runtime(void) {
+    printf("__spell_run_map_location:\n");
+    printf("cmp qword ptr [rip + __spell_run_location], 0\n");
+    printf("jne .Lspell_run_mapped\n");
+    printf("sub rsp, 8\n");
+    printf("xor edi, edi\n");
+    printf("mov esi, %d\n", SPELL_RUN_LOCATION_SIZE);
+    printf("mov edx, %d\n", PROT_WRITE);
+    printf("mov ecx, %d\n", MAP_SHARED);
+    printf("mov r8d, %d\n", SPELL_RUN_LOCATION_FD);
+    printf("xor r9d, r9d\n");
+    printf("call mmap\n");
+    printf("cmp rax, -1\n");
+    printf("je __spell_run_map_failed\n");
+    printf("mov [rip + __spell_run_location], rax\n");
+    printf("mov edi, %d\n", SPELL_RUN_LOCATION_FD);
+    printf("call close\n");
+    printf("add rsp, 8\n");
+    printf(".Lspell_run_mapped:\n");
+    printf("ret\n");
+    static const char msg[] = "実行位置を共有できません\n";
+    emit_rt_error_body("__spell_run_map_failed", "__spell_run_map_msg",
+        msg, (int)(sizeof(msg) - 1));
 }
 
 // debug モードのエラースタブ本体（step 142）。地点スタブが運んだ
@@ -175,6 +216,9 @@ static void emit_dbg_sites(void) {
 
 void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
         bool used_unpack, bool used_shift, bool used_align) {
+    if (spell_run_mode) {
+        emit_run_location_runtime();
+    }
     if (used_inf) {
         emit_rt_user_error("__rt_spell_inf_error", "__spell_inf_err_msg",
             "エラー: inf の未定義演算です（inf - inf、inf * 0 など）");

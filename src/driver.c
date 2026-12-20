@@ -29,8 +29,12 @@ Function* load_program(char* path) {
 // prelude 専用の読み込み。prelude のトップレベル文は利用者の
 // main とは別に __spell_prelude_init へ包まれる（step 104）
 Function* load_program_prelude(char* path) {
+    return load_program_prelude_text(read_file(path), path);
+}
+
+Function* load_program_prelude_text(char* text, char* path) {
     spell_loading_prelude = true;
-    Function* prog = load_program(path);
+    Function* prog = load_program_with(text, path);
     spell_loading_prelude = false;
     return prog;
 }

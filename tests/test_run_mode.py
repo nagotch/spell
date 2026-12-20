@@ -1,0 +1,181 @@
+"""Exercise the real CLI with an isolated cache and working directory."""
+import os
+from pathlib import Path
+import select
+import shutil
+import signal
+import subprocess
+import tempfile
+
+
+SPELL = Path(__file__).resolve().parents[1] / "src" / "spell"
+
+
+def test_run(work):
+    env = dict(os.environ, HOME=str(work))
+    cache = work / ".cache" / "spell"
+
+    def run(*args, input="", environment=env):
+        return subprocess.run([SPELL, *args], cwd=work, env=environment,
+                              input=input, capture_output=True, text=True, timeout=15)
+
+    def binaries():
+        return {p for p in cache.iterdir() if not p.name.startswith(".")}
+
+    program = work / "main.sp"
+    program.write_text('print(read_int() + 2);\n')
+    result = run("main.sp", input="40\n")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "42\n", ""), result
+    assert {p.name for p in work.iterdir()} == {"main.sp", ".cache"}
+    first, = binaries()
+    original = first.stat()
+    no_cc = dict(env, PATH=str(work))
+    result = run("main.sp", input="10\n", environment=no_cc)
+    assert (result.returncode, result.stdout) == (0, "12\n"), result
+    assert binaries() == {first} and first.stat().st_ino == original.st_ino
+
+    program.write_text('print(read_int() + 3);\n')
+    result = run("main.sp", input="40\n", environment=no_cc)
+    assert result.returncode != 0 and "cc:" in result.stderr, result
+    assert binaries() == {first}
+    result = run("main.sp", input="40\n")
+    assert (result.returncode, result.stdout) == (0, "43\n"), result
+    assert len(binaries()) == 2
+
+    program.write_text('a = args();\nprint(a.len);\nfor s in a { print(s); }\neprint("err");\nexit(42);\n')
+    result = run("--debug", "main.sp", "--", "a b", "", "--timeout", "0", "--")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        42, "6\nmain.sp\na b\n\n--timeout\n0\n--\n", "err\n"), result
+
+    program.write_text(
+        "def apply(f: fn(int) -> int, v: int) -> int { return f(v); }\n"
+        "def inc(v: int) -> int { return v + 1; }\n"
+        "def dec(v: int) -> int { return v - 1; }\n"
+        "f = inc; if args().len > 1 { f = dec; }\n"
+        "print(apply(f, 41));\n"
+    )
+    assert run("main.sp").stdout == "42\n"
+    assert run("main.sp", "--", "dec").stdout == "40\n"
+
+    program.write_text('debug(42);\n')
+    result = run("main.sp")
+    assert result.returncode == 0 and "42" in result.stdout + result.stderr, result
+
+    program.write_text('a = [0];\nprint(a[2]);\n')
+    result = run("main.sp")
+    assert result.returncode == 1 and "main.sp: 2行目" in result.stderr, result
+
+    program.write_text('q = Deque();\nprint(q.front());\n')
+    result = run("main.sp")
+    assert result.returncode == 1 and "空の Deque" in result.stderr, result
+
+    program.write_text('print(unknown_variable);\n')
+    result = run("main.sp")
+    explicit = run("-o", "program", "main.sp")
+    assert result.returncode != 0 and result.stdout == "", result
+    assert result.stderr == explicit.stderr and "unknown_variable" in result.stderr, result
+    assert not list(cache.glob(".build-*"))
+    assert not (work / "program").exists()
+
+    program.write_text('print(42);\n')
+    for args in [
+        ("--submit",), ("--debug", "--submit"), ("-S", "-C"),
+        ("-C", "--debug"), ("--complexity", "-S"), ("-S", "--timeout", "0"),
+        ("-S", "--"), ("--timeout", "-1"), ("--timeout", "no"), ("--bad",),
+    ]:
+        result = run("main.sp", *args)
+        assert result.returncode != 0 and result.stderr, result
+    for flag in ("--timeout", "-o"):
+        result = run("main.sp", flag)
+        assert result.returncode != 0 and flag in result.stderr, result
+
+    result = run("--submit", "-S", "-o", "submission", "main.sp")
+    assert result.returncode == 0 and (work / "submission.s").is_file(), result
+    assert not (work / "submission").exists()
+    result = run("-o", "my program", "main.sp")
+    assert result.returncode == 0 and (work / "my program.s").is_file(), result
+    assert subprocess.check_output([work / "my program"], text=True) == "42\n"
+    result = run("-C", "-o", "program.c", "main.sp")
+    assert result.returncode == 0 and (work / "program.c").is_file(), result
+
+    # The cache also invalidates when the compiler or its prelude is replaced.
+    copy = work / "spell"
+    prelude = work / "prelude.sp"
+    shutil.copyfile(SPELL, copy)
+    copy.chmod(0o755)
+    shutil.copyfile(SPELL.with_name("prelude.sp"), prelude)
+
+    def run_copy(environment):
+        return subprocess.run([copy, "main.sp"], cwd=work, env=environment,
+                              capture_output=True, text=True, timeout=15)
+
+    assert run_copy(env).stdout == "42\n"
+    assert run_copy(no_cc).stdout == "42\n"
+    os.utime(copy, (1, 1))
+    assert run_copy(no_cc).returncode != 0
+    assert run_copy(env).stdout == "42\n"
+    with prelude.open("a") as file:
+        file.write("\n")
+    assert run_copy(no_cc).returncode != 0
+    assert run_copy(env).stdout == "42\n"
+
+    # Place older files in the cache and verify that a hit refreshes the binary
+    # even when its previous timestamp would make it the first eviction.
+    os.utime(first, (1, 1))
+    stale = []
+    for i in range(70):
+        path = cache / f"{i:016x}"
+        path.touch()
+        os.utime(path, (100 + i, 100 + i))
+        stale.append(path)
+    unrelated = cache / "keep-me"
+    unrelated.touch()
+    program.write_text('print(read_int() + 2);\n')
+    result = run("main.sp", input="40\n", environment=no_cc)
+    assert (result.returncode, result.stdout) == (0, "42\n"), result
+    assert first.exists() and unrelated.exists()
+    assert len(binaries() - {unrelated}) == 64
+    remaining = [path for path in stale if path.exists()]
+    assert remaining and remaining == stale[-len(remaining):]
+
+    program.write_text('def spin() {\n    n = 0;\n    while true {\n        n += 1;\n    }\n}\nspin();\n')
+    result = run("main.sp", "--timeout", "0.15")
+    assert result.returncode == 124 and "タイムアウト（0.15 秒）" in result.stderr, result
+    assert any(f"main.sp:{line} で止まっていました" in result.stderr for line in (3, 4)), result
+
+    # The unlimited invocation waits for input across the default deadline.
+    blocked = work / "blocked.sp"
+    blocked.write_text('print(read_int());\n')
+    with subprocess.Popen([SPELL, "blocked.sp", "--timeout", "0"], cwd=work, env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, start_new_session=True) as unlimited:
+        try:
+            result = run("main.sp")
+            assert result.returncode == 124 and "タイムアウト（5 秒）" in result.stderr, result
+            assert unlimited.poll() is None
+            assert unlimited.communicate("42\n", timeout=5) == ("42\n", "")
+            assert unlimited.returncode == 0
+        finally:
+            if unlimited.poll() is None:
+                os.killpg(unlimited.pid, signal.SIGKILL)
+
+    blocked.write_text('eprint("ready");\nprint(read_int());\n')
+    with subprocess.Popen([SPELL, "blocked.sp", "--timeout", "0"], cwd=work, env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, start_new_session=True) as interrupted:
+        try:
+            assert select.select([interrupted.stderr], [], [], 5)[0]
+            assert interrupted.stderr.readline() == "ready\n"
+            # Deliver the same foreground-process-group signal as Ctrl-C.
+            os.killpg(interrupted.pid, signal.SIGINT)
+            _, stderr = interrupted.communicate(timeout=5)
+            assert interrupted.returncode == -signal.SIGINT and "タイムアウト" not in stderr
+        finally:
+            if interrupted.poll() is None:
+                os.killpg(interrupted.pid, signal.SIGKILL)
+
+
+
+with tempfile.TemporaryDirectory() as home:
+    test_run(Path(home))
+print("run mode tests passed")

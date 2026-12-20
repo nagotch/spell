@@ -80,7 +80,14 @@
 <pre>hello, world</pre>
 </figure>
 
-<p>ビルドは2段です。コンパイラがアセンブリを出し、小さな C のランタイムと一緒にリンクします。</p>
+<pre class="plain">spell hello.sp</pre>
+<p>
+  コンパイルしてすぐ実行します。初回はリンクに <code>cc</code> を使用し、実行ファイルは
+  <code>~/.cache/spell/</code> に保存されます。実行モードでは <code>debug()</code> と位置付きの実行時エラーが有効です。
+  制限時間は既定5秒で、<code>--timeout 0</code> で無制限にできます。
+  詳細は<a href="reference.html#search-実行モード">実行モード</a>を参照してください。
+</p>
+<p>実行ファイルを保存するには <code>spell -o hello hello.sp</code> を使います。アセンブリだけを生成するには <code>-S</code> を使います。</p>
 
 <pre class="plain">spell -S -o hello hello.sp   # hello.s ができる
 cc -o hello hello.s tests/funcs.c

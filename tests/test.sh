@@ -4681,6 +4681,14 @@ if ! python3 test_bounds_lsp.py; then
 fi
 n=$((n+1))
 
+if [ "$BACKEND" = "asm" ]; then
+    if ! python3 test_run_mode.py; then
+        echo "run mode CLI test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+fi
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
