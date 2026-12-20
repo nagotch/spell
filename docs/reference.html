@@ -1822,13 +1822,47 @@ for d in DIR4 {
   <tr><td><code>debug(x)</code></td><td><code>eprint</code> と同じく標準エラー出力へ出すが、debug モード（下記）でのみ生成される。submit モードでは引数の評価ごと文が消える</td></tr>
 </table>
 
+<h3 id="search-実行モード">実行モード</h3>
+<p>
+  <code>spell main.sp</code> はコンパイルしてすぐ実行します。標準入出力と標準エラー出力は実行プログラムが直接使い、
+  終了コードをそのまま返します。<code>--</code> の後ろはすべてプログラムに渡り、
+  <code>args()[0]</code> には指定したソース名が入ります。例えば、次を <code>greet.sp</code> に保存します。
+</p>
+<pre>a = args()
+print(a[1], read_int())</pre>
+<pre class="plain">printf '42\n' | spell --timeout 2 greet.sp -- hello
+# hello 42</pre>
+<p>
+  制限時間は実行開始から既定5秒です。<code>--timeout 秒数</code> には小数も指定でき、0 は無制限です。
+  時間切れでは実行を停止し、標準エラー出力に <code>タイムアウト（5 秒）</code> と
+  <code>main.sp:12 で止まっていました</code> のような最後の実行位置を表示して、終了コード124を返します。
+  Ctrl-C で中断した場合のシェルの終了ステータスは130です。
+</p>
+<p>
+  実行モードでは debug が常に有効で、<code>--debug</code> も明示できます。
+  実行モードで <code>--submit</code> を指定するとエラーになります。
+  <code>--timeout</code> と <code>--</code> は実行モード専用です。
+</p>
+<table>
+  <tr><th>指定</th><th>動作</th></tr>
+  <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> とアセンブリ <code>program.s</code> を出力する</td></tr>
+  <tr><td><code>-S -o program</code></td><td>アセンブリ <code>program.s</code> を出力する</td></tr>
+  <tr><td><code>-C -o program.c</code></td><td>C ソース <code>program.c</code> を出力する</td></tr>
+  <tr><td><code>--complexity</code></td><td>計算量を表示する。<code>-o</code> の指定も受け付ける</td></tr>
+</table>
+<p>
+  <code>-S</code> と <code>-C</code> は排他的です。<code>--complexity</code> は <code>-S</code>、
+  <code>-C</code> と併用できません。コンパイルエラーは従来の診断を表示して終了します。
+  実行ファイルは <code>~/.cache/spell/</code> に保存され、最後に使った時刻が新しい64件まで残ります。
+</p>
+
 <h3 id="search-debug-モードと-submit-モード">debug モードと submit モード</h3>
 <p>
-  コンパイラには2つのモードがあり、フラグで選びます。同時指定はエラーで、既定は submit モードです。
+  生成時の debug と submit はフラグで選べます。同時指定はエラーです。明示的なファイル出力では submit が既定です。
 </p>
 <table>
   <tr><th>フラグ</th><th>内容</th></tr>
-  <tr><td><code>--submit</code></td><td>提出用（既定）。従来どおりの生成で、<code>debug()</code> の文は引数の評価ごと消えます</td></tr>
+  <tr><td><code>--submit</code></td><td>提出用。<code>debug()</code> の文は引数の評価ごと消えます</td></tr>
   <tr><td><code>--debug</code></td><td>手元での確認用。実行時エラーにソースの位置が付き、<code>debug()</code> が生成されます。C バックエンド（<code>-C</code>）とは併用できません</td></tr>
 </table>
 <p>
@@ -1836,7 +1870,7 @@ for d in DIR4 {
   「<code>エラー: 添え字が範囲外です（main.sp: 42行目）</code>」のように付きます。
   チェックが prelude のメソッド内部にある場合は prelude 側の位置が表示されます
   （文字列の添え字など。範囲確認は <code>str.__getitem__</code> の内部で行われるため）。
-  落ちる条件と終了コードは両モードで同じです。
+  debug モードでは空の Heap や Deque の参照・取り出しも実行時エラーになります。
 </p>
 <p>
   <code>debug()</code> の型検査（引数の個数・型・表示できる値かどうか）は両モードで行われるため、
