@@ -53,3 +53,36 @@ bool is_str_type(Type* t);
 bool can_print_int_directly(Function* conversion);
 bool fn_body_checked(Function* fn);
 bool tok_in_src(Token* tok);
+
+typedef void (*ScopeNodeFn)(Node* node, void* ctx);
+
+typedef struct RetList RetList;
+struct RetList {
+    Node* ret;
+    RetList* next;
+};
+
+typedef struct IntSet IntSet;
+bool global_is_tainted(char* name, int len);
+
+// typecheck.c
+bool tuple_inline_eligible(Type* t);
+Function* find_callable(Class* klass, char* name, int len);
+bool is_borrow_global(char* name, int len);
+bool is_borrow_local(Function* fn, int offset);
+int array_depth(Type* t);
+bool expr_stable_tuple_addr(Node* e);
+void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx);
+bool seq_falls_through(Node* node);
+
+// drop.c
+void drop_analysis(Function* prog);
+bool call_addr_escapes(Node* call, int idx);
+bool addr_owner(Node* addr, int* off, char** gname, int* glen);
+IntSet** taint_slots_of(Function* fn);
+bool iset_has(IntSet* s, int v);
+void owned_collect_returns(Node* e, RetList** out);
+bool gen_is_generation_expr(Node* e);
+
+// drop.c
+bool temp_is_producer(Node* e);
