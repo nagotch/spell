@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Exercise complexity hovers over JSON-RPC, including edits and encodings."""
+import json
+import subprocess
+from pathlib import Path
+
+SERVER = Path(__file__).resolve().parents[1] / "src" / "spell-lsp"
+URI = "file:///tmp/complexity-hover.sp"
+SOURCE = '''def cost(n: int):
+    for i in n:
+        0
+label = "🎉"; cost(3)
+class Runner246:
+    def work(self, n: int):
+        for i in n:
+            0
+runner = Runner246()
+runner.work(2)
+def uncertain(n: int):
+    while n > 0:
+        if n == 2:
+            continue
+        n -= 1
+'''
+
+
+def run(encoding):
+    messages = []
+
+    def send(method, params=None, ident=None):
+        message = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            message["params"] = params
+        if ident is not None:
+            message["id"] = ident
+        body = json.dumps(message).encode()
+        messages.append(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+
+    def hover(ident, line, char):
+        send("textDocument/hover", {"textDocument": {"uri": URI},
+             "position": {"line": line, "character": char}}, ident)
+
+    send("initialize", {"capabilities": {"general": {"positionEncodings": [encoding]}}}, 1)
+    send("textDocument/didOpen", {"textDocument": {
+        "uri": URI, "languageId": "spell", "version": 1, "text": SOURCE}})
+    hover(2, 0, 5)  # definition
+    prefix = SOURCE.splitlines()[3].split("cost")[0]
+    char = len(prefix.encode("utf-8")) if encoding == "utf-8" else len(prefix.encode("utf-16-le")) // 2
+    hover(3, 3, char + 1)  # resolved call after a non-BMP character
+    hover(4, 0, 10)  # parameter, not a function
+    hover(10, 5, 9)  # method definition
+    hover(11, 9, 8)  # resolved method call
+    hover(12, 10, 5)  # preserve the unknown reason
+    changed = SOURCE.replace("    for i in n:\n        0", "    for i in n:\n        for j in n:\n            0", 1)
+    send("textDocument/didChange", {"textDocument": {"uri": URI, "version": 2},
+                                   "contentChanges": [{"text": changed}]})
+    hover(5, 0, 5)
+    send("textDocument/didChange", {"textDocument": {"uri": URI, "version": 3},
+                                   "contentChanges": [{"text": "def broken(:\n"}]})
+    hover(6, 0, 5)
+    send("textDocument/didChange", {"textDocument": {"uri": URI, "version": 4},
+                                   "contentChanges": [{"text": SOURCE}]})
+    hover(7, 0, 5)
+    send("textDocument/didClose", {"textDocument": {"uri": URI}})
+    hover(8, 0, 5)
+    send("shutdown", ident=9)
+    send("exit")
+    result = subprocess.run([str(SERVER)], input=b"".join(messages), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=60, check=True)
+    replies = {}
+    wire = result.stdout
+    while wire:
+        header, wire = wire.split(b"\r\n\r\n", 1)
+        length = int(header.split(b":", 1)[1])
+        message = json.loads(wire[:length])
+        wire = wire[length:]
+        if "id" in message:
+            replies[message["id"]] = message["result"]
+    assert replies[1]["capabilities"]["hoverProvider"] is True
+    for ident in (2, 3, 7, 10, 11):
+        assert "最悪 O(n)" in replies[ident]["contents"]["value"], replies[ident]
+    assert "while の反復上限が不明" in replies[12]["contents"]["value"]
+    assert "全体は未推定" in replies[12]["contents"]["value"]
+    assert "最悪 O(n^2)" in replies[5]["contents"]["value"], replies[5]
+    for ident in (4, 6, 8):
+        assert replies[ident] is None, replies[ident]
+
+
+for encoding in ("utf-16", "utf-8"):
+    run(encoding)
+print("complexity hover: definitions, calls, edits, errors, utf-16/utf-8 passed")

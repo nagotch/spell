@@ -19,7 +19,7 @@ parse/parse.o parse/expr.o typecheck/typecheck.o: parse/parse_internal.h
 typecheck/typecheck.o typecheck/types.o typecheck/generics.o typecheck/memo.o: typecheck/typecheck_internal.h
 codegen/codegen.o codegen/asm_runtime_io.o codegen/asm_runtime_str.o codegen/asm_runtime_array.o codegen/asm_runtime_mem.o codegen/asm_runtime_error.o: codegen/codegen_internal.h
 $(LSP_OBJS): lsp/lsp_diagnostics.h
-lsp/lsp.o lsp/lsp_semantic.o: lsp/lsp_internal.h
+lsp/lsp.o lsp/lsp_semantic.o lsp/lsp_hover.o: lsp/lsp_internal.h
 
 print-common-objs:
 	@printf '%s\n' $(COMMON_OBJS)

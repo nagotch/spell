@@ -804,7 +804,7 @@ int main(void) {
             }
             client_prefers_utf8 = utf8;
             Buf b = {0};
-            buf_adds(&b, "{\"capabilities\":{\"textDocumentSync\":1,");
+            buf_adds(&b, "{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,");
             buf_adds(&b, lsp_semantic_tokens_capability);
             if (utf8) {
                 buf_adds(&b, ",\"positionEncoding\":\"utf-8\"");
@@ -812,6 +812,31 @@ int main(void) {
             buf_adds(&b, "},\"serverInfo\":{\"name\":\"spell-lsp\",\"version\":\"0.1.0\"}}");
             respond_result(id, b.data);
             free(b.data);
+        } else if (!strcmp(method, "textDocument/hover")) {
+            if (id) {
+                Json* params = json_obj_get(msg, "params");
+                const char* uri = json_str(json_obj_get(json_obj_get(params, "textDocument"), "uri"));
+                Json* position = json_obj_get(params, "position");
+                Json* line = json_obj_get(position, "line");
+                Json* column = json_obj_get(position, "character");
+                const Doc* doc = uri ? find_doc(uri) : NULL;
+                bool valid_position = doc && line && column
+                    && line->type == J_NUM && column->type == J_NUM
+                    && line->num >= 0 && column->num >= 0
+                    && line->num <= strlen(doc->text) && column->num <= strlen(doc->text);
+                char* hover = valid_position ? lsp_complexity_hover(doc->text,
+                    (long)line->num, (long)column->num, client_prefers_utf8,
+                    uri_is_prelude(doc->uri)) : NULL;
+                if (hover) {
+                    Buf b = {0};
+                    buf_adds(&b, "{\"contents\":{\"kind\":\"plaintext\",\"value\":");
+                    buf_add_json_string(&b, hover);
+                    buf_adds(&b, "}}");
+                    respond_result(id, b.data);
+                    free(b.data);
+                } else respond_result(id, "null");
+                free(hover);
+            }
         } else if (!strcmp(method, "textDocument/semanticTokens/full")) {
             if (id) {
                 Json* params = json_obj_get(msg, "params");

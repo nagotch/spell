@@ -4652,16 +4652,23 @@ fi
 
 # step 243: 推定は ASM を生成せず、既知部分と未推定理由を表示する。
 complexity_tmp=$(mktemp -d)
-if [ -z "$complexity_tmp" ] \
-    || ! "$SPELL" --complexity -o "$complexity_tmp/program" test_complexity.sp > "$complexity_tmp/actual" \
-    || ! diff -u test_complexity.expected "$complexity_tmp/actual" \
-    || [ -e "$complexity_tmp/program.s" ] || [ -e "$complexity_tmp/program" ]; then
-    echo "step 243: unexpected complexity report or generated output"
-    fail_count=$((fail_count+1))
-fi
+for complexity_case in test_complexity test_complexity_top; do
+    if [ -z "$complexity_tmp" ] \
+        || ! "$SPELL" --complexity -o "$complexity_tmp/program" "$complexity_case.sp" > "$complexity_tmp/actual" \
+        || ! diff -u "$complexity_case.expected" "$complexity_tmp/actual" \
+        || [ -e "$complexity_tmp/program.s" ] || [ -e "$complexity_tmp/program" ]; then
+        echo "step 243: unexpected complexity report or generated output ($complexity_case)"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+done
 if [ -n "$complexity_tmp" ]; then
     rm -f "$complexity_tmp/actual"
     rmdir "$complexity_tmp"
+fi
+if ! python3 test_complexity_lsp.py; then
+    echo "step 243: unexpected complexity hover"
+    fail_count=$((fail_count+1))
 fi
 n=$((n+1))
 
