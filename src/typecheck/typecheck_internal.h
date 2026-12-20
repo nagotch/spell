@@ -89,3 +89,40 @@ bool temp_is_producer(Node* e);
 
 // generation.c
 void gen_analysis(Function* prog);
+
+// typecheck.c
+Node* bind_copy(Node* expr, Type* t);
+Type* bool_type();
+Node* boolify(Node* expr, Type* t);
+void check_assign_type(Node* lhs, Type* expected, Type* rhs);
+Type* check_member_typed(Node* node, Type* obj, Type* expected);
+Type* check_node(Node* node);
+Type* elem_value_type(Type* elem);
+int exit_depth_of(Node* node);
+bool is_discard_target(Node* t);
+Node* iter_slot_node(Node* for_node);
+Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
+void mark_borrow_global(char* name, int len);
+void mark_borrow_local(Function* fn, int offset);
+int place_borrow_kind(Node* place);
+int pos_dim(Class* klass);
+void reject_void_value(Node* node, Type* t);
+Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
+Node* tc_slot_node(int off, Type* type, Token* tok);
+int tc_temp_slot();
+
+// loops.c
+Type* check_comprehension(Node* node, Type* expected);
+Type* check_for(Node* node);
+Node* str_chars_member(Node* var, Token* tok);
+bool is_assignable_place(Node* node);
+Node* make_capture_assign(int offset, Node* value);
+Node* dup_place(Node* place, Node* left, Node* right);
+Node* place_via_slots_off(int base_off, Node* place);
+Node* make_copy_str_call(Node* arg, Type* str_type, Function* copy_fn);
+
+// ループの検査と共有する本体検査の状態
+extern Type* local_types[1024];
+extern Function* current_fn;
+extern Type* expected_type;
+extern int tc_loop_depth;
