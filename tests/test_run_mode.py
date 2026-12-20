@@ -160,9 +160,12 @@ def test_run(work):
                 os.killpg(unlimited.pid, signal.SIGKILL)
 
     blocked.write_text('eprint("ready");\nprint(read_int());\n')
+    # A background test runner can inherit SIGINT ignored. Recreate the
+    # disposition a foreground command gets before sending the group signal.
     with subprocess.Popen([SPELL, "blocked.sp", "--timeout", "0"], cwd=work, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          text=True, start_new_session=True) as interrupted:
+                          text=True, start_new_session=True,
+                          preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)) as interrupted:
         try:
             assert select.select([interrupted.stderr], [], [], 5)[0]
             assert interrupted.stderr.readline() == "ready\n"
