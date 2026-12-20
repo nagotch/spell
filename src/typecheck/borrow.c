@@ -1,0 +1,353 @@
+#include "typecheck_internal.h"
+#include "parse/parse_internal.h"
+
+// ---- 配列の束縛コピー（step 96） ----
+//
+// 配列は値セマンティクス: 束縛（代入・戻り値・リテラルの要素・
+// append の引数）ではディープコピーされ、使いまわし（エイリアス）の
+// 概念を持たない。コピーの深さは静的な型から決める（配列の入れ子
+// 段数。__rt_spell_copy_array の深さ引数は段数 - 1）。型が分からない
+// 値（型不明を含む型）は深さが決められないのでコピーできない
+// （現状維持。language-design.md の step 96 の節に明記）。
+// クラスインスタンスは対象外で、従来どおり参照のまま
+
+// 検査済みの式が「他と共有されない新しい配列」を生む種別かどうか。
+// リテラルは評価ごとに malloc され（step 87）、[fill; n] の各スロット
+// は独立（step 96 の fill 規則）。呼び出し結果は、被呼び出し側の
+// 戻り値コピーと引数コピーで独立性が保証される（組み込み・外部関数
+// で配列を返すものは、実行時ヘルパが毎回新しい配列を作るものだけ）
+bool expr_is_fresh(Node* expr) {
+    // 番兵化の包み（step 164）は値をそのまま届ける
+    if (expr->kind == ND_RANGESUM && expr->val == 3) {
+        return expr_is_fresh(expr->left_child);
+    }
+    switch (expr->kind) {
+        case ND_CONDITIONAL:
+        case ND_ARRAY:
+        case ND_NEWARRAY:
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL:
+        case ND_COPY:
+        case ND_TUPLE:
+        case ND_TCOPY:
+        case ND_TBOX:
+            return true;
+        case ND_BLOCK:
+            // 内包表記の書き換えブロックは新しい配列を生む
+            // （step 134。通常のブロックは値を持たない）
+            return expr->comp_block;
+        default:
+            return false;
+    }
+}
+
+// 束縛地点で式を包む。型 t が配列型で、式がフレッシュでなければ
+// ND_COPY で包んだノードを返し、それ以外は式をそのまま返す。
+// タプル型（step 157）も値セマンティクスなので、同じ流儀で
+// ND_TCOPY で包む
+Node* bind_copy(Node* expr, Type* t) {
+    // step 164: 型不明の束縛先へ [int] を含む値を格納すると、以後の
+    // 型不明の書き換えで区間和キャッシュを無効化できないため番兵化
+    if (t && (t->kind == TY_UNKNOWN || t->kind == TY_VAR)
+            && expr && expr->type && rangesum_contains(expr->type)) {
+        return rangesum_disable_wrap(expr, expr->type, false);
+    }
+    // 束縛の受け渡し種別はレイアウト層が決める。ND_COPY / ND_TCOPY は
+    // 「独立コピーが必要」という意味だけを持ち、複製の実体は格納形式
+    // （現行はヒープレコード、後段では格納場所への複写）に委ねる
+    if (layout_bind_transfer_kind(t, expr_is_fresh(expr), false)
+            != TRANSFER_INDEPENDENT_COPY) {
+        return expr;
+    }
+    if (t->kind == TY_TUPLE) return make_tcopy_node(expr, t);
+    Node* c = create_node(ND_COPY);
+    c->left_child = expr;
+    c->type = t;
+    c->tok = expr->tok;
+    c->transfer_kind = TRANSFER_INDEPENDENT_COPY;
+    return c;
+}
+
+// リテラルの要素など、連結リストの途中にあるノードをその場で包む版
+void bind_copy_in_place(Node* e, Type* t) {
+    if (layout_bind_transfer_kind(t, expr_is_fresh(e), false)
+            != TRANSFER_INDEPENDENT_COPY) {
+        return;
+    }
+    Node* inner = malloc(sizeof(Node));
+    *inner = *e;
+    inner->next = NULL;
+    Node* nxt = e->next;
+    Token* tok = e->tok;
+    memset(e, 0, sizeof(Node));
+    e->kind = t->kind == TY_TUPLE ? ND_TCOPY : ND_COPY;
+    if (e->kind == ND_TCOPY && tuple_inline_eligible(t) && current_fn) e->temp_offset = alloc_tuple_temp(t);
+    e->transfer_kind = TRANSFER_INDEPENDENT_COPY;
+    e->left_child = inner;
+    e->type = t;
+    e->tok = tok;
+    e->next = nxt;
+}
+
+// ---- 借用引数（step 106） ----
+//
+// `ro`（読み取り専用）/ `rw`（書き換え可能）の借用引数。被呼び出し側
+// はプロローグのコピーをせず、呼び出し側の配列を借りる。借りた
+// 引数は Drop の対象外（所有は呼び出し側）で、外へ出す場面
+// （return・格納・捕捉）では通常の束縛コピーに戻る。ro を通じた
+// 書き換えはコンパイルエラーにする。rw は呼び出し側のスロットの
+// アドレスを引数レジスタで受け取り、要素の書き換え・成長・
+// 付け替えの全てが呼び出し側へ反映される（アドレスは借用の範囲
+// 内でのみ使われ、逃がす経路は作らない）
+
+// ノードが「現在の関数の引数そのものの読み取り」なら、その引数の
+// 借用種別を返す。引数でなければ BORROW_NONE
+int var_borrow_kind(Node* var) {
+    if (!current_fn || !var || var->kind != ND_LVAR) {
+        return BORROW_NONE;
+    }
+    int idx = layout_param_index(var->offset);
+    if (idx < 0 || idx >= current_fn->nparams || idx >= 6) {
+        return BORROW_NONE;
+    }
+    return current_fn->param_borrow[idx];
+}
+
+// 場所式の根を返す。添え字とフィールド（メソッド参照でないもの）と
+// デリファレンスは辿り、それ以外はそのノードを返す。デリファレンスを
+// 辿らないと、アドレス要素を持つ ro 配列への *a[i] = v のような書き込みが
+// 「根は借用引数でない」と誤判定され、読み取り専用をすり抜ける
+Node* place_root(Node* e) {
+    while (e && (e->kind == ND_INDEX
+            || (e->kind == ND_MEMBER && !e->func)
+            || (e->kind == ND_UNARY && e->op.unop == OP_DEREF))) {
+        e = e->left_child;
+    }
+    return e;
+}
+
+// 場所の根が借用引数なら、その借用種別を返す
+int place_borrow_kind(Node* place) {
+    return var_borrow_kind(place_root(place));
+}
+
+// 借用引数へ渡せる「場所」かどうか。変数・グローバル・捕捉変数・
+// 添え字・フィールド・デリファレンス結果は、アドレスが取れる
+bool is_place_expr(Node* e) {
+    if (!e) {
+        return false;
+    }
+    switch (e->kind) {
+    case ND_LVAR:
+    case ND_GVAR:
+    case ND_CAPVAR:
+    case ND_INDEX:
+        return true;
+    case ND_MEMBER:
+        return !e->func;
+    case ND_UNARY:
+        return e->op.unop == OP_DEREF;
+    default:
+        return false;
+    }
+}
+
+void keep_place_tuple_box(Node* place) {
+    if (place->kind == ND_GVAR) {
+        LVar* var = find_global_slot(place);
+        if (var) {
+            var->keep_tuple_box = true;
+        }
+    } else if (place->kind == ND_CAPVAR) {
+        Capture* c = find_current_capture(place->offset);
+        if (c) {
+            c->keep_tuple_box = true;
+        }
+    } else {
+        Field* f = member_field(place);
+        if (f) {
+            f->keep_tuple_box = true;
+        }
+    }
+}
+
+// 1つの実引数（またはレシーバ）を、対応する引数の借用種別に合わせる
+// （step 106）。ro 引数へはそのまま渡す（被呼び出し側がコピーを
+// 省く）。rw 引数へは、場所なら borrow_addr 印付きのアドレス取りに
+// 包み、場所でない式は一時スロットへ実体化して（代入＋スロットの
+// アドレスのブロック式に化けさせる）借りる。実体化した値は呼び出し
+// の間だけ有効で、呼び出し後は残らない（解放もしない）
+void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) {
+    (void)call;
+    if (!callee || pi < 0 || pi >= 6) {
+        return;
+    }
+    Node* arg = *argp;
+    if (!arg) {
+        return;
+    }
+    // step 164: 型不明の値を借用引数へ渡すと、被呼び出し側で構築
+    // された区間和キャッシュを呼び出し側の型不明の書き換えで
+    // 無効化できないため、先に番兵化する
+    if (callee->param_borrow[pi] != BORROW_NONE
+            && arg->type && arg->type->kind == TY_UNKNOWN
+            && callee->param_types[pi]
+            && rangesum_contains(callee->param_types[pi])) {
+        if (callee->param_borrow[pi] == BORROW_RO) {
+            *argp = rangesum_disable_wrap(arg, callee->param_types[pi], false);
+            return;
+        }
+        if (is_place_expr(arg)) {
+            *argp = rangesum_disable_wrap(arg, callee->param_types[pi], true);
+            return;
+        }
+    }
+    if (callee->param_borrow[pi] == BORROW_RO && tuple_inline_eligible(arg->type)) {
+        keep_place_tuple_box(arg);
+    }
+    if (callee->param_borrow[pi] != BORROW_RW) {
+        return;
+    }
+    // 読み取り専用の引数を根に持つ場所は、書き換え借用へ渡せない
+    if (place_borrow_kind(arg) == BORROW_RO) {
+        Node* root = place_root(arg);
+        error_node(arg, "読み取り専用の引数`%.*s`は、書き換え借用引数へ渡せません", root->len, root->name);
+        return;
+    }
+    if (is_place_expr(arg)) {
+        keep_place_tuple_box(arg);
+        Node* addr = create_node(ND_UNARY);
+        addr->op.unop = OP_ADDR;
+        addr->left_child = arg;
+        addr->borrow_addr = true;
+        addr->transfer_kind = TRANSFER_BORROW;
+        addr->tok = arg->tok;
+        addr->type = arg->type;
+        // 引数リストの繋ぎを引き継ぐ
+        addr->next = arg->next;
+        arg->next = NULL;
+        *argp = addr;
+        return;
+    }
+    int off = tc_temp_slot();
+    if (layout_frame_slot_index(off) >= 0 && layout_frame_slot_index(off) < 1024 && arg->type) {
+        local_types[layout_frame_slot_index(off)] = arg->type;
+    }
+    Node* slot = create_node(ND_LVAR);
+    slot->offset = off;
+    slot->tok = arg->tok;
+    slot->type = arg->type;
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = slot;
+    assign->right_child = arg;
+    assign->no_bind_copy = true;
+    assign->tok = arg->tok;
+    Node* slot_read = create_node(ND_LVAR);
+    slot_read->offset = off;
+    slot_read->tok = arg->tok;
+    slot_read->type = arg->type;
+    Node* addr = create_node(ND_UNARY);
+    addr->op.unop = OP_ADDR;
+    addr->left_child = slot_read;
+    addr->borrow_addr = true;
+    addr->transfer_kind = TRANSFER_BORROW;
+    addr->tok = arg->tok;
+    Node* block = create_node(ND_BLOCK);
+    block->body = assign;
+    assign->next = addr;
+    block->type = arg->type;
+    block->tok = arg->tok;
+    // 引数リストの繋ぎを引き継ぐ
+    block->next = arg->next;
+    arg->next = NULL;
+    *argp = block;
+}
+
+// 呼び出しの引数列へ借用を適用する。first は args の先頭が対応する
+// 引数番号（通常呼び出しは 0、メソッド呼び出しは 1）
+void apply_borrow_args(Node* call, Function* callee, int first) {
+    int i = first;
+    for (Node** pp = &call->args; *pp; pp = &(*pp)->next, i++) {
+        apply_borrow_arg(pp, callee, i, call);
+    }
+}
+
+// 配列の入れ子の深さ引数（__rt_spell_copy_array /
+// __rt_spell_free_array と同じ規約: 段数 - 1）
+int array_depth(Type* t) {
+    int d = 0;
+    for (; t && t->kind == TY_ARRAY; t = t->elem) {
+        d++;
+    }
+    return d > 0 ? d - 1 : 0;
+}
+
+// 借用モード（step 98）のループ変数の記録。ループ変数のスロットは
+// 反復対象の要素を借りているだけで所有しないため、終了時ドロップ・
+// 付け替えドロップ・return の所有移転（コピー省略）の全てから外す。
+// グローバルがループ変数の場合も同じ（付け替えドロップを付けない）
+typedef struct BorrowVar BorrowVar;
+struct BorrowVar {
+    Function* fn;   // ローカル用。グローバルでは NULL
+    int offset;     // ローカル用
+    char* name;     // グローバル用
+    int len;
+    bool is_global;
+    BorrowVar* next;
+};
+static BorrowVar* borrow_vars;
+
+void mark_borrow_local(Function* fn, int offset) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (!b->is_global && b->fn == fn && b->offset == offset) {
+            return;
+        }
+    }
+    BorrowVar* b = calloc(1, sizeof(BorrowVar));
+    b->fn = fn;
+    b->offset = offset;
+    b->next = borrow_vars;
+    borrow_vars = b;
+}
+
+void mark_borrow_global(char* name, int len) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (b->is_global && b->len == len && !memcmp(b->name, name, len)) {
+            return;
+        }
+    }
+    BorrowVar* b = calloc(1, sizeof(BorrowVar));
+    b->is_global = true;
+    b->name = name;
+    b->len = len;
+    b->next = borrow_vars;
+    borrow_vars = b;
+}
+
+bool is_borrow_local(Function* fn, int offset) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (!b->is_global && b->fn == fn && b->offset == offset) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_borrow_global(char* name, int len) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (b->is_global && b->len == len && !memcmp(b->name, name, len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void reset_borrow_vars(void) {
+    // Drop（step 101）の借用記録もコンパイル単位ごとに作り直す
+    while (borrow_vars) {
+        BorrowVar* b = borrow_vars;
+        borrow_vars = b->next;
+        free(b);
+    }
+}
