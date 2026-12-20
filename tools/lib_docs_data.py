@@ -271,6 +271,7 @@ PAGES = [
             ("sort()", "昇順に並べ替える（インプレース）。<strong>安定ソートではない</strong>"
              "（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要", "sort"),
             ("sorted() -> [T]", "並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要", "sorted"),
+            ("unique() -> [T]", "最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)", "unique"),
             ("sum() -> T", "全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。"
              "<strong>空の配列では結果は不定</strong>", "sum"),
             ("min() -> T / max() -> T", "最小・最大の要素。要素型に <code>__lt__</code> が必要。"
@@ -326,6 +327,11 @@ PAGES = [
             "title": "append と値セマンティクス",
             "code": "a = [1, 2, 3]\nr = a.append(4)\n<< a\n<< r\nb = a\na.append(5)\n<< a.len\n<< b.len\ne: [int] = []\nfor i in 20:\n    e.append(i)\n<< e.len",
             "stdout": "1 2 3 4\n4\n5\n4\n20\n",
+        }),
+        ("example", {
+            "title": "unique と座標圧縮",
+            "code": "a = [30, 10, 30, 20]\n<< a.unique()\nxs = a.unique().sorted()\n<< xs\n<< a",
+            "stdout": "30 10 20\n10 20 30\n30 10 30 20\n",
         }),
         ("example", {
             "title": "sort / sum / min / max / count",

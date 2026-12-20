@@ -788,6 +788,22 @@ class array<T> {
         return r;
     }
 
+    # 最初の出現順を保って重複を除いた新しい配列を返す。
+    def unique(ro self) -> [T] {
+        seen: Dict<T, bool> = Dict(zero_bool);
+        result: [T] = [];
+        i = 0;
+        while (i < self.len) {
+            v = self[i];
+            if (!seen.has(v)) {
+                seen[v] = 1 == 1;
+                result.append(v);
+            }
+            i = i + 1;
+        }
+        return result;
+    }
+
     # 全要素を先頭から `+` で畳み込んだ値。要素型に `__add__` が必要で、
     # 戻り値は要素型そのもの（[str] なら連結、座標型なら成分ごとの和）。
     # 積算は最初の要素から始めるため、この本体が空で呼ばれることは
