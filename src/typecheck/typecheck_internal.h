@@ -126,3 +126,22 @@ extern Type* local_types[1024];
 extern Function* current_fn;
 extern Type* expected_type;
 extern int tc_loop_depth;
+
+// borrow.c
+void reset_borrow_vars(void);
+
+// typecheck.c
+bool rangesum_contains(Type* t);
+Node* rangesum_disable_wrap(Node* expr, Type* desc, bool addr_form);
+Node* make_tcopy_node(Node* expr, Type* t);
+int alloc_tuple_temp(Type* t);
+Capture* find_current_capture(int offset);
+
+// borrow.c
+bool expr_is_fresh(Node* expr);
+void keep_place_tuple_box(Node* place);
+void apply_borrow_args(Node* call, Function* callee, int first);
+bool is_place_expr(Node* e);
+void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call);
+void bind_copy_in_place(Node* e, Type* t);
+int var_borrow_kind(Node* var);
