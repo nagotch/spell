@@ -25,6 +25,8 @@ compile_spell() {
 }
 
 tests=(
+    'def main() { a: [int] = []; if a.unique().len != 0 { return 1; } if [7, 7, 7].unique() != [7] { return 2; } if [3, 1, 2].unique() != [3, 1, 2] { return 3; } a = [3, 1, 3, 2, 1]; if a.unique() != [3, 1, 2] { return 4; } if a.unique().sorted() != [1, 2, 3] { return 5; } if a != [3, 1, 3, 2, 1] { return 6; } return 0; }|0'
+    'def main() { a = ["bb", "aa", "bb"]; b = a.unique(); b[0][0] = "X"; if !(a[0] == "bb" && b[0] == "Xb" && b[1] == "aa") { return 1; } p = [(1, 2), (2, 1), (1, 2)]; q = p.unique(); if !(q.len == 2 && q[0] == (1, 2) && q[1] == (2, 1)) { return 2; } return 0; }|0'
     # step 244: 強制フォールバック、部分区間、重複、境界長。
     "def main() { a = [99, 8, 3, 8, 1, 7, 2, 6, 4, 5, 0, 9, 3, 8, 1, 77]; a.sort_intro(1, 15, 0); if a != [99, 0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 8, 8, 8, 9, 77] { return 1; } return 0; }|0"
     "def main() { a = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]; a.sort(); if a != [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] { return 1; } b: [int] = []; b.sort(); return b.len; }|0"
@@ -238,6 +240,7 @@ tests=(
 )
 
 error_tests=(
+    'class NoHash { x: int; } def main() { a: [NoHash] = []; a.unique(); }|クラス`NoHash`にメソッド`__hash__`は定義されていません'
     # step 240: クラス外の読み取り・代入・関数値呼び出しはフィールド名つきで拒否する
     'class Box { private value: int; } def main() { b = Box(); return b.value; }|フィールド`value`はprivate'
     'class Box<T> { private value: T; def __init__(self, v: T) { self.value = v; } } def main() { b = Box(0); b.value = 1; }|フィールド`value`はprivate'
