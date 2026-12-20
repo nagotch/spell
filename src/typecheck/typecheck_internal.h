@@ -33,3 +33,23 @@ void tc_collect_synthesized_defs(Function* wrapper);
 void memo_transform(Function* prog);
 Function* memo_pending_impl(Function* wrapper);
 void memo_synthesize(Function* wrapper);
+
+// range_proof.c
+void aff_const(AffForm* f, long c);
+bool aff_form_of_expr(Node* e, AffForm* out);
+void range_proof_analysis(Function* prog);
+bool is_extern_name(char* name, int len);
+
+// range_proof.c
+bool const_index_len(Node* e, long* out);
+bool index_outside(long index, long len);
+void warn_index(Node* access, Node* index, long value, long len,
+                       const long* iteration);
+
+// typecheck.c
+Node* place_root(Node* e);
+void error_node(Node* node, char* fmt, ...);
+bool is_str_type(Type* t);
+bool can_print_int_directly(Function* conversion);
+bool fn_body_checked(Function* fn);
+bool tok_in_src(Token* tok);
