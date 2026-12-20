@@ -24,12 +24,15 @@ static jmp_buf* capture_recover;
 static bool capture_continue;
 ErrorDiag error_diags[ERROR_DIAG_MAX];
 int error_diag_count;
+ErrorDiag warning_diags[ERROR_DIAG_MAX];
+int warning_diag_count;
 
 jmp_buf* error_capture_begin(void) {
     capture_enabled = true;
     capture_recover = NULL;
     capture_continue = false;
     error_diag_count = 0;
+    warning_diag_count = 0;
     return &capture_jmp;
 }
 
@@ -53,11 +56,12 @@ jmp_buf* error_capture_set_recover(jmp_buf* jb) {
     return prev;
 }
 
-static void record_diag(long start, long end, bool has_pos, char* fmt, va_list ap) {
-    if (error_diag_count >= ERROR_DIAG_MAX) {
+static void record_diag(ErrorDiag* diags, int* count, long start, long end,
+                        bool has_pos, char* fmt, va_list ap) {
+    if (*count >= ERROR_DIAG_MAX) {
         return;
     }
-    ErrorDiag* d = &error_diags[error_diag_count++];
+    ErrorDiag* d = &diags[(*count)++];
     vsnprintf(d->message, sizeof(d->message), fmt, ap);
     d->start = start;
     d->end = end;
@@ -65,11 +69,28 @@ static void record_diag(long start, long end, bool has_pos, char* fmt, va_list a
     d->src = src;
 }
 
+// 警告はエラーの回収枠や検査の継続に影響させない。
+void warning_at(long start, long end, char* fmt, ...) {
+    if (!capture_enabled || warning_diag_count >= ERROR_DIAG_MAX) {
+        return;
+    }
+    for (int i = 0; i < warning_diag_count; i++) {
+        ErrorDiag* d = &warning_diags[i];
+        if (d->src == src && d->start == start && d->end == end) {
+            return;
+        }
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    record_diag(warning_diags, &warning_diag_count, start, end, true, fmt, ap);
+    va_end(ap);
+}
+
 // 注意: ここから longjmp することがあるため、呼び出し側（error_at 等）の
 // va_end は実行されない場合がある。対象環境（gcc/glibc）では va_end は
 // 無処理なので実害はないが、規格厳密には未定義寄りの使い方
 static void capture_error(long start, long end, bool has_pos, char* fmt, va_list ap) {
-    record_diag(start, end, has_pos, fmt, ap);
+    record_diag(error_diags, &error_diag_count, start, end, has_pos, fmt, ap);
     if (error_diag_count >= ERROR_DIAG_MAX) {
         // 上限に達したら暴走を防ぐためチェック全体を打ち切る
         longjmp(capture_jmp, 1);
@@ -213,7 +234,7 @@ void error_internal(char* fmt, ...) {
     if (capture_enabled) {
         // 内部エラーはどのモードでも致命的。診断として記録してから
         // チェック全体を打ち切る
-        record_diag(0, 0, false, fmt, ap);
+        record_diag(error_diags, &error_diag_count, 0, 0, false, fmt, ap);
         longjmp(capture_jmp, 1);
     }
     fprintf(stderr, "内部エラー: ");

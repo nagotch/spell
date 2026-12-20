@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Check bounds warnings over LSP's publishDiagnostics notification."""
+import json
+import subprocess
+from pathlib import Path
+
+SERVER = Path(__file__).resolve().parents[1] / "src" / "spell-lsp"
+CASES = [
+    ('def main() { return [1, 2][2]; }', [2]),
+    ('def main() { return [7; 0][0]; }', [0]),
+    ('def main() { return [1, 2][-3]; }', [-3]),
+    ('def main() { print("a\\n"[2]); }', [2]),
+    ('def main() { s = "🎉"; return s[-5]; }', [-5]),
+    ('def main() { a = [1, 2]; return a[2]; }', [2]),
+    ('def main() { s = "abc"; print(s[3]); }', [3]),
+    ('def main() { a = [1, 2]; s = 0; for i in a.len { s = s + a[i + 1]; } return s; }', [2]),
+    ('def main() { a = [1, 2, 3]; for i in 2..=0 { print(a[i + 1]); } }', [3]),
+    ('def main() { a = [1, 2, 3]; for i in 0..a.len { print(a[i + 1]); } }', [3]),
+    ('def main() { a = [1, 2, 3]; n = 3; for i in 0..n { print(a[i + 1]); } }', [3]),
+    ('def main() { a = [1, 2, 3]; for i in 10..20 { print(a[i]); } }', [10]),
+    ('def main() { a = [1, 2, 3]; for i in 3 { print(a[i - 6]); } }', [-6]),
+    ('def get(a: [int], x: int) -> int { return a[x]; }', []),
+    ('def get(dp: [int], i: int) -> int { return dp[i-1]; }', []),
+    ('def get(a: [int]) -> int { return a[-1]; }', []),
+    ('def get(a: [int]) { for i in a.len { print(a[i + 1]); } }', []),
+    ('def main() { print([1, 2][-2], [1, 2][1], "🎉"[-4], "🎉"[3]); }', []),
+    ('def main() { a = [1, 2]; for i in a.len { print(a[i - 1]); } }', []),
+    ('def main() { a: [int] = []; for i in a.len { print(a[i + 1]); } }', []),
+    ('def main() { a = [1, 2]; for i in 0..0 { print(a[i + 10]); } }', []),
+    ('def main() { a = [1, 2]; for i in a.len { if i + 1 < a.len { print(a[i + 1]); } } }', []),
+    ('def main() { a = [1, 2]; for i in a.len { print(a[i + 1]); break; } }', []),
+    ('def main() { a = [1, 2]; for i in a.len { a.append(i); print(a[i + 1]); } }', []),
+    ('def main() { a = [1, 2]; for i in 2 { if i == 1 { continue; } print(a[i + 1]); } }', []),
+    ('def main() { a = [1, 2]; b = [(a = [1, 2, 3])]; return a[b.len + 1]; }', []),
+    ('def main() { a = [1, 2]; b = [(a = [1, 2, 3])]; return a[2] + b.len; }', []),
+    ('def main() { a = [1, 2]; for i in 1..3 { print(a[i + 9223372036854775807]); } }', []),
+    ('def grow(rw a: [int]) { a.append(3); } def main() { a = [1, 2]; grow(a); print(a[2]); }', []),
+    ('def main() { a = [1, 2, 3]; print(a?[3]); }', []),
+    ('def main() { print([1, 2][1.0]); }', None),
+]
+
+
+def frame(method, params=None, ident=None):
+    message = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        message["params"] = params
+    if ident is not None:
+        message["id"] = ident
+    body = json.dumps(message).encode()
+    return b"Content-Length: %d\r\n\r\n" % len(body) + body
+
+
+messages = [frame("initialize", {}, 1)]
+for number, (source, _) in enumerate(CASES):
+    uri = f"file:///tmp/spell-bounds-{number}.sp"
+    messages.append(frame("textDocument/didOpen", {"textDocument": {
+        "uri": uri, "languageId": "spell", "version": 1, "text": source}}))
+messages.extend([frame("shutdown", ident=2), frame("exit")])
+result = subprocess.run([str(SERVER)], input=b"".join(messages), capture_output=True,
+                        timeout=60, check=True)
+published = {}
+wire = result.stdout
+while wire:
+    header, wire = wire.split(b"\r\n\r\n", 1)
+    length = int(header.split(b":", 1)[1])
+    message = json.loads(wire[:length])
+    wire = wire[length:]
+    if message.get("method") == "textDocument/publishDiagnostics":
+        params = message["params"]
+        published[params["uri"]] = params["diagnostics"]
+
+for number, (source, expected) in enumerate(CASES):
+    diagnostics = published[f"file:///tmp/spell-bounds-{number}.sp"]
+    bounds = [d for d in diagnostics if "範囲外" in d["message"]]
+    errors = [d for d in diagnostics if d["severity"] == 1]
+    if expected is None:
+        assert errors and not bounds, (source, diagnostics)
+        continue
+    assert not errors, (source, diagnostics)
+    assert len(bounds) == len(expected), (source, diagnostics)
+    for diagnostic, index in zip(bounds, expected):
+        assert diagnostic["severity"] == 2, diagnostic
+        assert f"添え字{index}は" in diagnostic["message"], diagnostic
+        start = diagnostic["range"]["start"]
+        assert start["line"] == 0 and start["character"] > 0, diagnostic
+
+print(f"bounds diagnostics: {len(CASES)} cases passed")

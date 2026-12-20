@@ -4675,6 +4675,12 @@ if ! python3 test_complexity_lsp.py; then
 fi
 n=$((n+1))
 
+if ! python3 test_bounds_lsp.py; then
+    echo "step 248: unexpected bounds diagnostics"
+    fail_count=$((fail_count+1))
+fi
+n=$((n+1))
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0

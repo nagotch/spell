@@ -635,6 +635,17 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
             res.diags[res.count++] = od;
         }
     }
+    for (int i = 0; i < warning_diag_count && res.count < ERROR_DIAG_MAX; i++) {
+        const ErrorDiag* d = &warning_diags[i];
+        if (d->src != copy) {
+            continue;
+        }
+        OneDiag* od = &res.diags[res.count++];
+        od->severity = 2;
+        memcpy(od->message, d->message, sizeof(od->message));
+        offset_to_pos(copy, d->start, &od->start_line, &od->start_char);
+        offset_to_pos(copy, d->end, &od->end_line, &od->end_char);
+    }
     lsp_merge_variable_diagnostics(&res, copy);
     const char* p = (const char*)&res;
     long left = (long)sizeof(res);
