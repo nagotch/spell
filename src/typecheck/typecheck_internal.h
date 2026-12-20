@@ -86,3 +86,6 @@ bool gen_is_generation_expr(Node* e);
 
 // drop.c
 bool temp_is_producer(Node* e);
+
+// generation.c
+void gen_analysis(Function* prog);
