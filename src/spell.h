@@ -1181,6 +1181,9 @@ typedef struct {
 } ErrorDiag;
 extern ErrorDiag error_diags[ERROR_DIAG_MAX];
 extern int error_diag_count;
+extern ErrorDiag warning_diags[ERROR_DIAG_MAX];
+extern int warning_diag_count;
+void warning_at(long start, long end, char* fmt, ...);
 
 jmp_buf* error_capture_begin(void);
 void error_capture_end(void);

@@ -8932,13 +8932,34 @@ static bool const_index_len(Node* e, long* out) {
     return false;
 }
 
+static bool index_outside(long index, long len) {
+    return index < -len || index >= len;
+}
+
+static void warn_index(Node* access, Node* index, long value, long len,
+                       const long* iteration) {
+    Token* bracket = access->tok;
+    Token* tok = index->tok;
+    if (!tok_in_src(bracket) || bracket->len != 1 || bracket->str[0] != '['
+            || !tok_in_src(tok) || tok->len <= 0) {
+        return;
+    }
+    long start = (long)((uintptr_t)tok->str - (uintptr_t)src);
+    if (iteration) {
+        warning_at(start, start + tok->len,
+            "ループ変数が%ldのとき、添え字%ldは長さ%ldの範囲外です", *iteration, value, len);
+    } else {
+        warning_at(start, start + tok->len, "添え字%ldは長さ%ldの範囲外です", value, len);
+    }
+}
+
 // 添え字の定数チェック（step 114）: 添え字が定数で、対象の長さも
 // コンパイル時に分かる場合、許可範囲（-len..len-1）の外なら
 // 位置つきエラーにする。範囲内なら、配列については添え字を
 // 正規化済みの非負定数へ書き換え、実行時の確認を省く印を付ける
 // （str は __getitem__ 呼び出しへ書き換わるため、エラーの判定
 // だけを行い、実行時の確認は prelude 側の添え字が担う）
-static void check_index_const(Node* node, Type* lt) {
+static void check_index_const(Node* node, Type* lt, Function* method) {
     long ci;
     if (!const_int_value(node->right_child, &ci)) {
         return;
@@ -8958,7 +8979,13 @@ static void check_index_const(Node* node, Type* lt) {
     if (!known) {
         return;
     }
-    if (ci < -len || ci >= len) {
+    if (index_outside(ci, len)) {
+        if (error_capture_enabled()) {
+            if (lt->kind == TY_ARRAY || (method && method->from_prelude)) {
+                warn_index(node, node->right_child, ci, len, NULL);
+            }
+            return;
+        }
         if (len == 0) {
             error_node(node->right_child, "長さ0の対象に添え字`%ld`は使えません", ci);
         } else {
@@ -9012,8 +9039,8 @@ static Type* check_index(Node* node) {
     if (lt->kind == TY_ARRAY && it->kind == TY_CLASS && pos_dim(it->klass) > 0) {
         return check_pos_index(node, lt, it);
     }
-    if (it->kind == TY_INT) {
-        check_index_const(node, lt);
+    if (it->kind == TY_INT && (lt->kind == TY_ARRAY || !error_capture_enabled())) {
+        check_index_const(node, lt, NULL);
     }
     if (lt->kind == TY_CLASS) {
         // Dict への一時キー射影（step 119）: キーがその場で作られる
@@ -9034,6 +9061,9 @@ static Type* check_index(Node* node) {
         if (!method) {
             error_node(node, "`%s`型の値に添え字は使えません", type_text(lt));
             return &ty_unknown;
+        }
+        if (error_capture_enabled() && is_str_type(lt) && it->kind == TY_INT) {
+            check_index_const(node, lt, method);
         }
         return rewrite_to_mcall(node, lt, it, "__getitem__", 11, method);
     }
@@ -18600,7 +18630,7 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
             node->idx_trusted = true;
             return;
         }
-        if (all_disjoint) {
+        if (all_disjoint && !error_capture_enabled()) {
             error_node(node->right_child,
                 "添え字は常に対象の範囲外です（使えるのは-長さから長さ-1までです）");
             return;
@@ -19024,6 +19054,282 @@ static void rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs, bool mark) {
     }
 }
 
+// LSP の警告には、直線的な文列で確定した値と長さだけを使う。
+// 分岐・ループを抜けた後や、副作用を絞れない式の後は事実を捨てる。
+static bool bounds_var(Node* e) {
+    return e && (e->kind == ND_LVAR || e->kind == ND_GVAR);
+}
+
+static bool bounds_fact(const RpFacts* facts, Node* var, int kind, long* out) {
+    if (!bounds_var(var)) {
+        return false;
+    }
+    RpKey key = rp_key_of_node(var);
+    int pos = rp_facts_find(facts, &key, kind);
+    if (pos < 0) {
+        return false;
+    }
+    *out = facts->v[pos].form.c;
+    return true;
+}
+
+static bool bounds_value(Node* e, const RpFacts* facts, long* out) {
+    if (!e || !e->type || e->type->kind != TY_INT) {
+        return false;
+    }
+    return const_int_value(e, out) || bounds_fact(facts, e, 0, out)
+        || (e->kind == ND_LEN && bounds_fact(facts, e->left_child, 1, out));
+}
+
+static bool bounds_length(Node* e, const RpFacts* facts, long* out) {
+    if (!e || !e->type) {
+        return false;
+    }
+    if (e->type->kind == TY_ARRAY) {
+        return const_index_len(e, out) || bounds_fact(facts, e, 1, out);
+    }
+    if (is_str_type(e->type)) {
+        if (e->lit_id > 0) {
+            char* bytes;
+            int len;
+            str_lit_get(e->lit_id, &bytes, &len);
+            *out = len;
+            return true;
+        }
+        return bounds_fact(facts, e, 1, out);
+    }
+    return false;
+}
+
+static bool bounds_index_parts(Node* e, Node** base, Node** index) {
+    if (!e) {
+        return false;
+    }
+    *base = e->left_child;
+    if (e->kind == ND_INDEX && *base && (*base)->type
+            && (*base)->type->kind == TY_ARRAY) {
+        *index = e->right_child;
+    } else if (e->kind == ND_MCALL && *base && is_str_type((*base)->type)
+            && e->func && e->func->from_prelude
+            && e->len == 11 && !memcmp(e->name, "__getitem__", 11)) {
+        *index = e->args;
+    } else {
+        return false;
+    }
+    return *index && (*index)->type && (*index)->type->kind == TY_INT;
+}
+
+// 許可する文は、添え字を必ず評価する単純な形だけ。ループ内では
+// この文が本体の全体であることも確認する。
+static bool bounds_scalar(Node* e) {
+    return e && e->type && e->type->kind == TY_INT && (e->kind == ND_NUM || bounds_var(e));
+}
+
+static Node* bounds_access(Node* stmt) {
+    Node* e = stmt;
+    if (stmt->kind == ND_ASSIGN && bounds_var(stmt->left_child)) {
+        e = stmt->right_child;
+    } else if (stmt->kind == ND_FUNCALL && stmt->builtin == BUILTIN_PRINT_INT
+            && stmt->args && !stmt->args->next) {
+        e = stmt->args;
+    } else if (stmt->kind == ND_FUNCALL && stmt->len == 9
+            && !memcmp(stmt->name, "__println", 9) && stmt->args && !stmt->args->next) {
+        Node* conversion = stmt->args;
+        if (conversion->kind == ND_MCALL && conversion->len == 7
+                && !memcmp(conversion->name, "__str__", 7) && conversion->func
+                && conversion->left_child && is_str_type(conversion->left_child->type)
+                && can_print_int_directly(conversion->func)) {
+            e = conversion->left_child;
+        }
+    } else if (stmt->kind == ND_RETURN) {
+        e = stmt->left_child;
+    }
+    // 整数の加減乗算は両辺を評価する。もう片方が副作用のない
+    // 単純な値なら、添え字まで評価が到達する。
+    while (e && e->kind == ND_BINOP && e->type && e->type->kind == TY_INT
+            && (e->op.binop == OP_ADD || e->op.binop == OP_SUB || e->op.binop == OP_MUL)) {
+        if (bounds_scalar(e->left_child)) {
+            e = e->right_child;
+        } else if (bounds_scalar(e->right_child)) {
+            e = e->left_child;
+        } else {
+            break;
+        }
+    }
+    return e;
+}
+
+static bool bounds_loop_index(Node* e, const RpKey* var, long iter, long* out) {
+    Node* ref = e;
+    long delta = 0;
+    bool subtract = false;
+    if (e->kind == ND_BINOP && (e->op.binop == OP_ADD || e->op.binop == OP_SUB)
+            && const_int_value(e->right_child, &delta)) {
+        ref = e->left_child;
+        subtract = e->op.binop == OP_SUB;
+    }
+    if (!bounds_var(ref)) {
+        return false;
+    }
+    RpKey key = rp_key_of_node(ref);
+    if (!rp_key_eq(&key, var)) {
+        return false;
+    }
+    return subtract ? !__builtin_sub_overflow(iter, delta, out)
+                    : !__builtin_add_overflow(iter, delta, out);
+}
+
+static void bounds_warn_loop(Node* wrapper, Node* loop, const RpFacts* facts) {
+    // 値域証明と同じ while のメタデータを使う。先頭文は反復変数を
+    // 束縛する合成文。残りが添え字を必ず読む単文なら、break や
+    // continue で境界の反復を飛ばすことはない。
+    Node* user_body = loop->then->body->next;
+    if (user_body && user_body->kind == ND_BLOCK && !user_body->next) {
+        user_body = user_body->body;
+    }
+    if (!user_body || user_body->next || user_body->kind == ND_RETURN) {
+        return;
+    }
+    Node* access = bounds_access(user_body);
+    Node* base;
+    Node* index;
+    long len;
+    if (!bounds_index_parts(access, &base, &index)
+            || !bounds_var(base) || !bounds_length(base, facts, &len)) {
+        return;
+    }
+    RpKey var = {loop->rl_var_global, loop->rl_var_off,
+                 loop->rl_var_name, loop->rl_var_nlen};
+    RpKey base_key = rp_key_of_node(base);
+    if (rp_key_eq(&base_key, &var)) {
+        return;
+    }
+    if (user_body->kind == ND_ASSIGN) {
+        Node* dest = user_body->left_child;
+        RpKey target = rp_key_of_node(dest);
+        if (dest->kind != ND_LVAR || dest->offset <= rp_param_bytes
+                || rp_key_eq(&target, &base_key) || rp_keyset_has(&rp_escaped, &target)) {
+            return;
+        }
+    }
+
+    Node* init = wrapper->init;
+    long first = 0;
+    long last;
+    if (loop->rl_counter) {
+        if (!bounds_value(init, facts, &last) || last <= 0) {
+            return;
+        }
+        last--;
+    } else {
+        Node* lo = init->args;
+        Node* hi = lo->next;
+        if (!init->func || !init->func->from_prelude
+                || !bounds_value(lo, facts, &first) || !bounds_value(hi, facts, &last)) {
+            return;
+        }
+        if (!loop->rl_incl) {
+            if (first == last) {
+                return;
+            }
+            if (first < last) {
+                last--;
+            } else {
+                first--;
+            }
+        }
+    }
+    // i +/- 定数が両端でオーバーフローしなければ区間内でもしない。
+    // どちらかの端が許可範囲外なら、そこで使われる具体値を報告する。
+    long first_index, last_index;
+    if (bounds_loop_index(index, &var, first, &first_index)
+            && bounds_loop_index(index, &var, last, &last_index)) {
+        if (index_outside(first_index, len)) {
+            warn_index(access, index, first_index, len, &first);
+        } else if (index_outside(last_index, len)) {
+            warn_index(access, index, last_index, len, &last);
+        }
+    }
+}
+
+// リテラル同士の隣接した束縛を追えるよう、明らかに副作用のない
+// 初期化式だけは、それまでの事実を引き継ぐ。
+static bool bounds_quiet(Node* e, const RpFacts* facts) {
+    long value;
+    if (bounds_value(e, facts, &value) || bounds_var(e)) {
+        return true;
+    }
+    if (e->lit_id > 0 && is_str_type(e->type) && e->func && e->func->from_prelude) {
+        return true;
+    }
+    if (e->kind == ND_NEWARRAY) {
+        return bounds_quiet(e->left_child, facts) && bounds_quiet(e->right_child, facts);
+    }
+    if (e->kind != ND_ARRAY) {
+        return false;
+    }
+    for (Node* item = e->body; item; item = item->next) {
+        if (!bounds_quiet(item, facts)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void bounds_warn_statements(Node* chain) {
+    RpFacts facts;
+    rp_facts_init(&facts);
+    for (Node* stmt = chain; stmt; stmt = stmt->next) {
+        if (stmt->kind == ND_BLOCK && stmt->init) {
+            for (Node* part = stmt->body; part; part = part->next) {
+                if (part->kind == ND_WHILE && part->rl_proof && part->tok == stmt->tok) {
+                    bounds_warn_loop(stmt, part, &facts);
+                    break;
+                }
+            }
+        }
+        Node* access = bounds_access(stmt);
+        Node* base;
+        Node* index;
+        long len, value;
+        if (bounds_index_parts(access, &base, &index)
+                && bounds_length(base, &facts, &len)
+                && const_int_value(index, &value) && index_outside(value, len)) {
+            warn_index(access, index, value, len, NULL);
+        }
+
+        if (stmt->kind != ND_ASSIGN || !bounds_var(stmt->left_child)) {
+            facts.n = 0;
+            continue;
+        }
+        RpKey key = rp_key_of_node(stmt->left_child);
+        if ((!key.global && key.off <= rp_param_bytes) || rp_keyset_has(&rp_escaped, &key)) {
+            facts.n = 0;
+            continue;
+        }
+        Node* rhs = stmt->right_child;
+        while (rhs && rhs->kind == ND_COPY) {
+            rhs = rhs->left_child;
+        }
+        if (!rhs || !bounds_quiet(rhs, &facts)) {
+            facts.n = 0;
+        }
+        int kind = 0;
+        bool known = bounds_value(rhs, &facts, &value);
+        if (!known) {
+            kind = 1;
+            known = bounds_length(rhs, &facts, &value);
+        }
+        rp_facts_drop_key(&facts, &key);
+        if (known) {
+            AffForm form;
+            aff_const(&form, value);
+            rp_facts_set(&facts, &key, kind, &form);
+        }
+    }
+    rp_facts_dispose(&facts);
+}
+
 // 値域証明の入口: 検査済みの関数ごとに本体を歩く。本体検査が
 // 全て終わった後（drop_analysis の直前）にだけ呼ぶ
 static void range_proof_analysis(Function* prog) {
@@ -19035,6 +19341,9 @@ static void range_proof_analysis(Function* prog) {
         rp_escaped.n = 0;
         rp_param_bytes = layout_param_area_bytes(fn->nparams);
         rp_scan_escaped(fn->body);
+        if (error_capture_enabled() && error_diag_count == 0 && !fn->from_prelude) {
+            bounds_warn_statements(fn->body);
+        }
         RpFacts facts;
         rp_facts_init(&facts);
         rp_walk_stmts(fn->body, &facts, NULL, true);
