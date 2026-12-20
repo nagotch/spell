@@ -1851,7 +1851,7 @@ class Deque<T> {
 # そのまま使える。Dijkstra の「（距離, 頂点）」が主用途。
 # 背後の配列は伸ばすだけで縮めず、論理サイズは _n で持つ（配列に
 # 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
-# 未定義（検査しない）
+# debug ではエラー、submit では未定義（検査しない）
 class Heap<T> {
     _a: [T];
     _n: int;
@@ -1937,7 +1937,7 @@ class Heap<T> {
         return self.__pop_front__();
     }
 
-    # 最小の要素を取り出さずに見る。空なら未定義
+    # 最小の要素を取り出さずに見る。空なら debug でエラー
     def peek(self) -> T {
         return self._a[0];
     }

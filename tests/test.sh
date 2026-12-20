@@ -1553,6 +1553,43 @@ one_debug_location_test() {
 one_debug_location_test $'def f(a: [int], i: int) -> int {\n    return a[i];\n}\ndef main() {\n    a = [10, 20, 30];\n    print(f(a, 9));\n    return 0;\n}' "（dtmp.sp: 2行目）"
 one_debug_location_test $'def main() {\n    a: inf = INF;\n    b: inf = a - a;\n    return 0;\n}' "（dtmp.sp: 3行目）"
 
+# 空の実操作は、確保前と使い切った後の両方で専用エラーになる。
+one_debug_empty_test() {
+    if [ "$BACKEND" = "c" ]; then n=$((n+1)); return; fi
+    printf '%s' "$1" > dtmp.sp
+    if "$SPELL" --debug -S -o dtmp dtmp.sp && cc -o dtmp_prog dtmp.s funcs.o; then
+        ./dtmp_prog > dtmp.out 2> dtmp.err
+        exit_code=$?
+    else
+        exit_code=0
+    fi
+    if [ "$exit_code" != 1 ] || ! grep -q "空の $2" dtmp.err || ! grep -q '（prelude.sp: [0-9]*行目）' dtmp.err; then
+        echo "debug empty test failed: $1 (exit $exit_code)"
+        cat dtmp.err
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
+    rm -f dtmp.sp dtmp.s dtmp_prog dtmp.out dtmp.err
+}
+for operation in 'h.pop()' 'h.peek()' 'x <- h'; do
+    one_debug_empty_test "def main() { h = Heap<int>(); $operation; }" Heap
+    one_debug_empty_test "def main() { h = Heap<int>(); h.push(7); h.pop(); $operation; }" Heap
+done
+for operation in 'q.pop_back()' 'q.pop_front()' 'q.front()' 'q.back()' 'x <- q' 'q -> x'; do
+    one_debug_empty_test "def main() { q = Deque<int>(); $operation; }" Deque
+    one_debug_empty_test "def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); $operation; }" Deque
+done
+if [ "$BACKEND" != "c" ]; then
+    printf '%s' 'def main() { h = Heap<int>(); h.push(9); h.push(3); q = Deque<int>(); q.push_back(4); q.push_front(2); print(h.peek(), h.pop(), h.pop(), q.front(), q.back(), q.pop_front(), q.pop_back()); }' > dtmp.sp
+    if ! "$SPELL" --debug -S -o dtmp dtmp.sp || ! cc -o dtmp_prog dtmp.s funcs.o || ! ./dtmp_prog > dtmp.out 2> dtmp.err || [ "$(cat dtmp.out)" != '3 3 9 2 4 2 4' ]; then
+        echo 'debug nonempty containers test failed'
+        cat dtmp.err
+        fail_count=$((fail_count+1))
+    fi
+    rm -f dtmp.sp dtmp.s dtmp_prog dtmp.out dtmp.err
+fi
+n=$((n+1))
+
 # step 142: debug() の振る舞い。debug モードでは stderr へ print と
 # 同じ形で出し（引数の副作用も評価される）、submit モードでは文が
 # 引数の評価ごと消えること

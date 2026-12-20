@@ -142,6 +142,8 @@ static const char* dbg_site_target(DbgSiteKind kind) {
         case DBG_SITE_INF:    return "__rt_spell_inf_error";
         case DBG_SITE_UNPACK: return "__rt_spell_unpack_error";
         case DBG_SITE_SHIFT:  return "__rt_spell_shift_error";
+        case DBG_SITE_EMPTY_HEAP: return "__rt_spell_empty_heap_error";
+        case DBG_SITE_EMPTY_DEQUE: return "__rt_spell_empty_deque_error";
         default:              return "__rt_spell_index_error";
     }
 }
@@ -190,6 +192,10 @@ void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
             "エラー: シフト量が負です");
     }
     if (spell_debug_mode && dbg_sites) {
+        emit_rt_user_error("__rt_spell_empty_heap_error", "__spell_empty_heap_msg",
+            "エラー: 空の Heap は取り出し・参照できません");
+        emit_rt_user_error("__rt_spell_empty_deque_error", "__spell_empty_deque_msg",
+            "エラー: 空の Deque は取り出し・参照できません");
         emit_dbg_sites();
     }
     if (used_align) {

@@ -10,6 +10,8 @@ typedef enum {
     DBG_SITE_INF,
     DBG_SITE_UNPACK,
     DBG_SITE_SHIFT,
+    DBG_SITE_EMPTY_HEAP,
+    DBG_SITE_EMPTY_DEQUE,
 } DbgSiteKind;
 
 bool type_strict_equals(Type* a, Type* b);
