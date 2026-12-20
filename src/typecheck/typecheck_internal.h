@@ -24,74 +24,30 @@ Class* class_of(Type* t);
 Class* instantiate(Class* tmpl, Type* targs[], int targ_count);
 void unify_type(Type* pat, Type* arg, Class* tmpl, Type* gtargs[]);
 
-// typecheck.c（memo 合成と共有する検査の道具）
-Function* find_callable_arity(Class* klass, char* name, int len, int nparams);
-Node* make_zero_value_factory(Node* node, Type* elem);
-void tc_collect_synthesized_defs(Function* wrapper);
-
 // memo.c（実装本体の検査は呼び出し側で行ってから合成する）
 void memo_transform(Function* prog);
 Function* memo_pending_impl(Function* wrapper);
 void memo_synthesize(Function* wrapper);
 
-// range_proof.c
-void aff_const(AffForm* f, long c);
-bool aff_form_of_expr(Node* e, AffForm* out);
-void range_proof_analysis(Function* prog);
-bool is_extern_name(char* name, int len);
-
-// range_proof.c
-bool const_index_len(Node* e, long* out);
-bool index_outside(long index, long len);
-void warn_index(Node* access, Node* index, long value, long len,
-                       const long* iteration);
-
 // typecheck.c
-Node* place_root(Node* e);
+extern Type* local_types[1024];
+extern Function* current_fn;
+extern Type* expected_type;
+extern int tc_loop_depth;
+
+typedef void (*ScopeNodeFn)(Node* node, void* ctx);
+
+bool is_extern_name(char* name, int len);
 void error_node(Node* node, char* fmt, ...);
 bool is_str_type(Type* t);
 bool can_print_int_directly(Function* conversion);
 bool fn_body_checked(Function* fn);
 bool tok_in_src(Token* tok);
-
-typedef void (*ScopeNodeFn)(Node* node, void* ctx);
-
-typedef struct RetList RetList;
-struct RetList {
-    Node* ret;
-    RetList* next;
-};
-
-typedef struct IntSet IntSet;
-bool global_is_tainted(char* name, int len);
-
-// typecheck.c
 bool tuple_inline_eligible(Type* t);
 Function* find_callable(Class* klass, char* name, int len);
-bool is_borrow_global(char* name, int len);
-bool is_borrow_local(Function* fn, int offset);
-int array_depth(Type* t);
 bool expr_stable_tuple_addr(Node* e);
 void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx);
 bool seq_falls_through(Node* node);
-
-// drop.c
-void drop_analysis(Function* prog);
-bool call_addr_escapes(Node* call, int idx);
-bool addr_owner(Node* addr, int* off, char** gname, int* glen);
-IntSet** taint_slots_of(Function* fn);
-bool iset_has(IntSet* s, int v);
-void owned_collect_returns(Node* e, RetList** out);
-bool gen_is_generation_expr(Node* e);
-
-// drop.c
-bool temp_is_producer(Node* e);
-
-// generation.c
-void gen_analysis(Function* prog);
-
-// typecheck.c
-Node* bind_copy(Node* expr, Type* t);
 Type* bool_type();
 Node* boolify(Node* expr, Type* t);
 void check_assign_type(Node* lhs, Type* expected, Type* rhs);
@@ -102,14 +58,28 @@ int exit_depth_of(Node* node);
 bool is_discard_target(Node* t);
 Node* iter_slot_node(Node* for_node);
 Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
-void mark_borrow_global(char* name, int len);
-void mark_borrow_local(Function* fn, int offset);
-int place_borrow_kind(Node* place);
 int pos_dim(Class* klass);
 void reject_void_value(Node* node, Type* t);
 Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
 Node* tc_slot_node(int off, Type* type, Token* tok);
 int tc_temp_slot();
+bool rangesum_contains(Type* t);
+Node* rangesum_disable_wrap(Node* expr, Type* desc, bool addr_form);
+Node* make_tcopy_node(Node* expr, Type* t);
+int alloc_tuple_temp(Type* t);
+Capture* find_current_capture(int offset);
+Function* find_callable_arity(Class* klass, char* name, int len, int nparams);
+Node* make_zero_value_factory(Node* node, Type* elem);
+void tc_collect_synthesized_defs(Function* wrapper);
+
+// range_proof.c
+void aff_const(AffForm* f, long c);
+bool aff_form_of_expr(Node* e, AffForm* out);
+void range_proof_analysis(Function* prog);
+bool const_index_len(Node* e, long* out);
+bool index_outside(long index, long len);
+void warn_index(Node* access, Node* index, long value, long len,
+                       const long* iteration);
 
 // loops.c
 Type* check_comprehension(Node* node, Type* expected);
@@ -121,23 +91,16 @@ Node* dup_place(Node* place, Node* left, Node* right);
 Node* place_via_slots_off(int base_off, Node* place);
 Node* make_copy_str_call(Node* arg, Type* str_type, Function* copy_fn);
 
-// ループの検査と共有する本体検査の状態
-extern Type* local_types[1024];
-extern Function* current_fn;
-extern Type* expected_type;
-extern int tc_loop_depth;
-
 // borrow.c
+Node* place_root(Node* e);
+bool is_borrow_global(char* name, int len);
+bool is_borrow_local(Function* fn, int offset);
+int array_depth(Type* t);
+Node* bind_copy(Node* expr, Type* t);
+void mark_borrow_global(char* name, int len);
+void mark_borrow_local(Function* fn, int offset);
+int place_borrow_kind(Node* place);
 void reset_borrow_vars(void);
-
-// typecheck.c
-bool rangesum_contains(Type* t);
-Node* rangesum_disable_wrap(Node* expr, Type* desc, bool addr_form);
-Node* make_tcopy_node(Node* expr, Type* t);
-int alloc_tuple_temp(Type* t);
-Capture* find_current_capture(int offset);
-
-// borrow.c
 bool expr_is_fresh(Node* expr);
 void keep_place_tuple_box(Node* place);
 void apply_borrow_args(Node* call, Function* callee, int first);
@@ -145,3 +108,38 @@ bool is_place_expr(Node* e);
 void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call);
 void bind_copy_in_place(Node* e, Type* t);
 int var_borrow_kind(Node* var);
+
+// drop.c
+typedef struct IntSet IntSet;
+struct IntSet {
+    int v;
+    IntSet* next;
+};
+
+bool global_is_tainted(char* name, int len);
+void drop_analysis(Function* prog);
+IntSet** taint_slots_of(Function* fn);
+bool iset_has(IntSet* s, int v);
+bool temp_is_producer(Node* e);
+void iset_add(IntSet** s, int v);
+
+// escape.c
+typedef struct RetList RetList;
+struct RetList {
+    Node* ret;
+    RetList* next;
+};
+
+bool call_addr_escapes(Node* call, int idx);
+bool addr_owner(Node* addr, int* off, char** gname, int* glen);
+void owned_collect_returns(Node* e, RetList** out);
+bool gen_is_generation_expr(Node* e);
+Node* addr_source(Node* e);
+bool param_copies(Type* pt);
+Type* call_param_type(Node* call, int idx);
+void compute_summaries(Function* prog);
+unsigned implicit_ro_params(const Function* fn);
+bool call_may_implicitly_borrow(Function* prog, const Node* call, int index);
+
+// generation.c
+void gen_analysis(Function* prog);
