@@ -5616,6 +5616,268 @@ static Node* change_extreme_store_place(Node** expr) {
     return store;
 }
 
+// 読み書きで書き換えられる場所の背骨を複製する。動的な部分は
+// exchange_stage_place で確保したスロットだけを読む。
+static Node* exchange_copy_place(Node* place) {
+    Node* copy = create_node(place->kind);
+    *copy = *place;
+    copy->next = NULL;
+    if (place->kind == ND_INDEX || place->kind == ND_MEMBER || place->kind == ND_UNARY) {
+        copy->left_child = exchange_copy_place(place->left_child);
+        if (place->kind == ND_INDEX) {
+            copy->right_child = exchange_copy_place(place->right_child);
+        }
+    }
+    return copy;
+}
+
+static Node* exchange_save(Node* value, Node*** tail) {
+    int offset = tc_temp_slot();
+    **tail = proj_slot_assign(offset, value, value->type, value->tok);
+    *tail = &(**tail)->next;
+    return tc_slot_node(offset, value->type, value->tok);
+}
+
+static Node* exchange_save_receiver(Node* value, Node*** tail, Node* block) {
+    // 括弧なしのメソッドも通常の呼び出しとして退避し、戻り値の
+    // 所有を Drop が同じ方法で判定できるようにする。
+    if (value->kind == ND_MEMBER && value->func) {
+        value->kind = ND_MCALL;
+    }
+    Node** entry = *tail;
+    Node* slot = exchange_save(value, tail);
+    if (value->type->kind == TY_ARRAY) {
+        // 呼び出し結果を所有するかどうかは Drop の要約確定後に決める。
+        (*entry)->exchange_array_base = true;
+    } else if (value->type->kind == TY_CLASS
+            && (value->kind == ND_FUNCALL || value->kind == ND_MCALL)) {
+        // 生成したレシーバの寿命も、通常のクラス束縛と同じ要約と
+        // 所有フラグで扱う。この名前は利用者には見えない。
+        slot->name = (*entry)->left_child->name = "$exchange";
+        slot->len = (*entry)->left_child->len = sizeof("$exchange") - 1;
+        ScopeVar* scope = calloc(1, sizeof(ScopeVar));
+        scope->name = slot->name;
+        scope->len = slot->len;
+        scope->offset = slot->offset;
+        scope->next = block->scope_vars;
+        block->scope_vars = scope;
+    }
+    return slot;
+}
+
+// 場所の計算だけを左から右へ済ませる。配列や文字列の根は場所と
+// して残し、添え字式が根を付け替えても古い領域を持ち越さない。
+// クラス添え字の受け手とフィールドのオブジェクトは参照を退避する。
+static void exchange_stage_place(Node* place, Node*** tail, Node* block) {
+    if (place->kind == ND_INDEX) {
+        Node* base = place->left_child;
+        bool base_is_place = is_place_expr(base);
+        if (base_is_place) {
+            exchange_stage_place(base, tail, block);
+        }
+        Node* resolved = base_is_place ? exchange_copy_place(base) : base;
+        Type* type = check_node(resolved);
+        if (!base_is_place || !is_place_expr(resolved)
+                || (type->kind == TY_CLASS && !is_str_type(type))) {
+            place->left_child = exchange_save_receiver(resolved, tail, block);
+        }
+        if (place->right_child->kind != ND_NUM) {
+            check_node(place->right_child);
+            place->right_child = exchange_save(place->right_child, tail);
+        }
+    } else if (place->kind == ND_MEMBER || place->kind == ND_UNARY) {
+        Node* base = place->left_child;
+        if (place->kind == ND_UNARY || (base->kind != ND_LVAR
+                && base->kind != ND_GVAR && base->kind != ND_CAPVAR)) {
+            check_node(base);
+            place->left_child = exchange_save_receiver(base, tail, block);
+        }
+    }
+}
+
+static bool exchange_variable(Node* place) {
+    return place->kind == ND_LVAR || place->kind == ND_GVAR || place->kind == ND_CAPVAR;
+}
+
+static bool exchange_same_variable(Node* a, Node* b) {
+    if (a->kind != b->kind || !exchange_variable(a)) {
+        return false;
+    }
+    if (a->kind == ND_GVAR) {
+        return a->len == b->len && !memcmp(a->name, b->name, a->len);
+    }
+    return a->offset == b->offset;
+}
+
+static bool exchange_native_place(Node* place) {
+    if (place->kind == ND_INDEX) {
+        return place->left_child->type->kind == TY_ARRAY
+            && layout_array_elem_stride_bytes(place->left_child->type->elem) != 1
+            && exchange_native_place(place->left_child);
+    }
+    return is_place_expr(place);
+}
+
+static Node* exchange_address(Node* place, Node*** tail) {
+    Node* addr = create_node(ND_UNARY);
+    addr->op.unop = OP_ADDR;
+    addr->left_child = place;
+    addr->borrow_addr = true;
+    addr->val = 1;  // 交換文内でしか使わないアドレス
+    addr->type = addr_type(place->type);
+    addr->tok = place->tok;
+    Node* indirect = create_node(ND_UNARY);
+    indirect->op.unop = OP_DEREF;
+    indirect->left_child = exchange_save(addr, tail);
+    indirect->type = place->type;
+    indirect->tok = place->tok;
+    return indirect;
+}
+
+static Node* exchange_store(Node* place, Node* value, Token* tok, bool raw) {
+    Node* store = create_node(ND_ASSIGN);
+    store->tok = tok;
+    store->left_child = place;
+    store->right_child = value;
+    store->no_bind_copy = raw;
+    store->type = raw ? place->type : check_assign(store);
+    return store;
+}
+
+static Type* check_exchange(Node* node) {
+    Node* places[] = {node->left_child, node->right_child};
+    Node* read[2];
+    Node* prefix = NULL;
+    Node** tail = &prefix;
+    Token* tok = node->tok;
+    for (int i = 0; i < 2; i++) {
+        Node* place = places[i];
+        if (!is_place_expr(place) || place_borrow_kind(place) == BORROW_RO) {
+            error_node(place, "`%.*s`には書き換え可能な場所が必要です", tok->len, tok->str);
+            return &ty_void;
+        }
+        tc_read_fusion_suppress++;
+        exchange_stage_place(place, &tail, node);
+        read[i] = exchange_copy_place(place);
+        Type* type = check_node(read[i]);
+        tc_read_fusion_suppress--;
+        // 添え字は __getitem__ / __setitem__ を持つクラスにも使える。
+        if (type->kind == TY_VOID || (!is_place_expr(read[i]) && !(place->kind == ND_INDEX
+                && read[i]->kind == ND_MCALL && read[i]->func))) {
+            error_node(place, "`%.*s`には書き換え可能な場所が必要です", tok->len, tok->str);
+            return &ty_void;
+        }
+    }
+    Type* type = read[0]->type;
+    if (type->kind == TY_UNKNOWN || read[1]->type->kind == TY_UNKNOWN
+            || !type_strict_equals(type, read[1]->type)) {
+        error_node(node, "`%.*s`の両辺は同じ型でなければなりません（`%s`と`%s`）",
+                   tok->len, tok->str, type_text(type), type_text(read[1]->type));
+        return &ty_void;
+    }
+
+    bool ordered = node->val;
+    bool owns_value = type->kind == TY_ARRAY || type->kind == TY_TUPLE;
+    bool direct_vars = exchange_variable(read[0]) && exchange_variable(read[1]);
+    bool direct_slots = (read[0]->kind == ND_LVAR || read[0]->kind == ND_GVAR)
+        && (read[1]->kind == ND_LVAR || read[1]->kind == ND_GVAR)
+        && place_borrow_kind(read[0]) == BORROW_NONE
+        && place_borrow_kind(read[1]) == BORROW_NONE;
+    bool ref_slots = direct_slots && type->kind == TY_CLASS;
+    bool same_variable = direct_vars && exchange_same_variable(read[0], read[1]);
+    // アドレス値の書き戻しは通常の代入に通し、エスケープ解析が
+    // 別の場所へ移ったアドレスを追えるようにする。
+    bool scalar = !owns_value && type->kind != TY_CLASS && type->kind != TY_FUNC
+        && type->kind != TY_ADDR && type->kind != TY_UNKNOWN && type->kind != TY_VAR;
+    bool same_array = !ordered && read[0]->kind == ND_INDEX && read[1]->kind == ND_INDEX
+        && exchange_same_variable(read[0]->left_child, read[1]->left_child);
+    // 同じ配列の要素は同じ所有規則を持つ。領域を交換するだけで、
+    // 要素の持つ配列も現在の所有者から別の要素へそのまま移せる。
+    bool borrowed_arrays = type->kind == TY_ARRAY && direct_vars
+        && place_borrow_kind(read[0]) == BORROW_RW && place_borrow_kind(read[1]) == BORROW_RW;
+    bool raw = borrowed_arrays || ((scalar || (same_array && type->kind != TY_TUPLE))
+        && !direct_vars && exchange_native_place(read[0]) && exchange_native_place(read[1]));
+    if (raw) {
+        for (int i = 0; i < 2; i++) {
+            read[i] = exchange_address(read[i], &tail);
+            places[i] = exchange_copy_place(read[i]);
+        }
+    }
+
+    Node* cmp = NULL;
+    if (ordered) {
+        // __lt__ を呼び得る場所では読み取った値も退避する。
+        // 比較と格納で getter や添え字式を呼び直さない。
+        if (!raw && !ref_slots && !(scalar && direct_vars)) {
+            for (int i = 0; i < 2; i++) {
+                read[i] = exchange_save(read[i], &tail);
+            }
+        }
+        cmp = bool_binop_typed(OP_LT, exchange_copy_place(read[1]),
+                              exchange_copy_place(read[0]), tok);
+        Type* result = check_binop_rest(cmp, type, type);
+        cmp->type = result;
+        if (!type_strict_equals(result, bool_type())) {
+            error_node(node, "`<=>`で使う`__lt__`は`bool`を返す必要があります");
+        }
+    }
+
+    // 所有規則が異なり得る場所では普通の束縛を使う。先に左の値を
+    // 独立コピーするので、左右が同一の場所でも解放済みの値を読まない。
+    Node* swap = create_node(ND_BLOCK);
+    swap->type = &ty_void;
+    swap->tok = tok;
+    if (ref_slots) {
+        swap->kind = ND_EXCHANGE_SLOTS;
+        swap->left_child = read[0];
+        swap->right_child = read[1];
+    } else {
+        int saved = tc_temp_slot();
+        Node* old_left = tc_slot_node(saved, type, tok);
+        swap->body = exchange_store(old_left, read[0], tok, raw);
+        if (!raw && (type->kind == TY_ARRAY
+                || (type->kind == TY_TUPLE && !tuple_inline_eligible(type)))) {
+            DropVar* drop = calloc(1, sizeof(DropVar));
+            drop->offset = saved;
+            drop->type = type;
+            swap->scope_drops = drop;
+        }
+        Node* first = exchange_store(places[0], read[1], tok, raw);
+        swap->body->next = first;
+        first->next = exchange_store(places[1], tc_slot_node(saved, type, tok), tok, raw);
+        if (!ordered && direct_slots && type->kind == TY_ARRAY) {
+            // Drop の解析で両スロットの所有を確認できれば、複製と
+            // 置き換えの代わりに配列ブロックをそのまま交換する。
+            Node* move = create_node(ND_EXCHANGE_SLOTS);
+            move->left_child = exchange_copy_place(places[0]);
+            move->right_child = exchange_copy_place(places[1]);
+            move->body = swap;
+            move->type = &ty_void;
+            move->tok = tok;
+            swap = move;
+        }
+    }
+
+    if (cmp) {
+        Node* branch = create_node(ND_IF);
+        branch->cond = cmp;
+        branch->then = swap;
+        branch->tok = tok;
+        branch->type = &ty_void;
+        swap = branch;
+    }
+    // 同じ変数は型検査だけを行い、代入も比較も実行しない。
+    if (!same_variable) {
+        *tail = swap;
+    } else {
+        prefix = NULL;
+    }
+    node->kind = ND_BLOCK;
+    node->left_child = node->right_child = NULL;
+    node->body = prefix;
+    return &ty_void;
+}
+
 static Type* check_change_extreme(Node* node, bool minimum) {
     Node* target = node->args;
     Node* candidate = target ? target->next : NULL;
@@ -9915,6 +10177,12 @@ Type* check_node(Node* node) {
         case ND_ARROW_L:
         case ND_ARROW_R:
             result = check_arrow(node);
+            break;
+        case ND_EXCHANGE:
+            result = check_exchange(node);
+            break;
+        case ND_EXCHANGE_SLOTS:
+            result = &ty_void;
             break;
         case ND_ASSIGN:
             result = check_assign(node);

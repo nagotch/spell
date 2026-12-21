@@ -889,6 +889,15 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
         rp_scan_args(e->args, eff);
         return;
     }
+    case ND_EXCHANGE_SLOTS: {
+        Node* slots[] = {e->left_child, e->right_child};
+        for (int i = 0; i < 2; i++) {
+            RpKey k = rp_key_of_node(slots[i]);
+            rp_touch(eff->vars, &eff->nvars, &k);
+            rp_touch(eff->lens, &eff->nlens, &k);
+        }
+        return;
+    }
     case ND_ASSIGN: {
         Node* t = e->left_child;
         if (t && (t->kind == ND_LVAR || t->kind == ND_GVAR)) {
@@ -973,6 +982,15 @@ static void rp_scan_stability(Node* e, RpStab* st, const RpKey* suppress_var) {
         return;
     }
     switch (e->kind) {
+    case ND_EXCHANGE_SLOTS: {
+        Node* slots[] = {e->left_child, e->right_child};
+        for (int i = 0; i < 2; i++) {
+            RpKey k = rp_key_of_node(slots[i]);
+            rp_keyset_add(&st->written, &k);
+            rp_keyset_add(&st->lenchanged, &k);
+        }
+        break;
+    }
     case ND_ASSIGN: {
         Node* t = e->left_child;
         if (t && (t->kind == ND_LVAR || t->kind == ND_GVAR)) {

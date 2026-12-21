@@ -839,9 +839,26 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
     free(olds);
 }
 
+static bool exchange_owns_slot(AnnotScan* as, Node* slot) {
+    if (slot->kind == ND_GVAR) {
+        return global_droppable(slot->name, slot->len)
+            && !root_drop_blocked(as, true, 0, slot->name, slot->len);
+    }
+    return iset_has(as->drop_slots, slot->offset)
+        && !root_drop_blocked(as, false, slot->offset, NULL, 0);
+}
+
 static void annot_scan(Node* n, AnnotScan* as) {
     if (!n) {
         return;
+    }
+    if (n->kind == ND_EXCHANGE_SLOTS && n->body) {
+        if (exchange_owns_slot(as, n->left_child) && exchange_owns_slot(as, n->right_child)) {
+            n->body = NULL;
+        } else {
+            n->kind = ND_BLOCK;
+            n->left_child = n->right_child = NULL;
+        }
     }
     if (n->kind == ND_WHILE && (n->pin_off != 0 || n->pin_global)) {
         // 借用ループ: 本体の中では根へのドロップを付けない
@@ -1483,6 +1500,16 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
                     }
                 }
                 return hoist_wrap(th, s);
+            }
+            for (Node* c = s->body; c; c = c->next) {
+                if (!c->exchange_array_base || !temp_is_producer(c->right_child)) {
+                    continue;
+                }
+                DropVar* drop = calloc(1, sizeof(DropVar));
+                drop->offset = c->left_child->offset;
+                drop->type = c->right_child->type;
+                drop->next = s->scope_drops;
+                s->scope_drops = drop;
             }
             s->body = hoist_stmt_list(s->body, th);
             return s;

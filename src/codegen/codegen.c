@@ -1751,7 +1751,11 @@ static void gen_unary(Node* node) {
                 gen_addr_base(t, true);
                 emit_pop("rax");
                 emit_pop("rcx");
-                emit_rangesum_disable("rcx", "rax");
+                if (node->val) {
+                    emit_rangesum_invalidate("rcx", "rax", NULL);
+                } else {
+                    emit_rangesum_disable("rcx", "rax");
+                }
                 emit_push("rax");
             } else {
                 gen_addr(t);
@@ -4743,6 +4747,34 @@ static void gen_rax_pow(Node* node) {
     printf("mov rax, rdx\n");
 }
 
+static void gen_exchange_slots(Node* node) {
+    Node* left = node->left_child;
+    Node* right = node->right_child;
+    gen_rax_var(left);
+    printf("mov rcx, rax\n");
+    gen_rax_var(right);
+    if (left->kind == ND_LVAR) {
+        emit_mov_var_from_reg(left->offset, "rax");
+    } else {
+        emit_mov_gvar_from_reg(left->len, left->name, "rax");
+    }
+    if (right->kind == ND_LVAR) {
+        emit_mov_var_from_reg(right->offset, "rcx");
+    } else {
+        emit_mov_gvar_from_reg(right->len, right->name, "rcx");
+    }
+    int left_flag = node->gen_flag_off;
+    int right_flag = node->save_offset;
+    if (left_flag && right_flag) {
+        printf("mov rax, [rbp-%d]\n", left_flag);
+        printf("mov rcx, [rbp-%d]\n", right_flag);
+        printf("mov [rbp-%d], rcx\n", left_flag);
+        printf("mov [rbp-%d], rax\n", right_flag);
+    } else if (left_flag || right_flag) {
+        printf("mov qword ptr [rbp-%d], 0\n", left_flag ? left_flag : right_flag);
+    }
+}
+
 // 値を rax に入れて戻る（スタック増減なし）。
 // 移行済みの種別だけをここで扱い、それ以外は gen + pop に落とす。
 // gen は移行済みの種別に対してだけ gen_rax を呼ぶので、互いに
@@ -4755,6 +4787,7 @@ static void gen_rax(Node* node) {
         case ND_GVAR:
         case ND_CAPVAR: gen_rax_var(node); break;
         case ND_ASSIGN: gen_rax_assign(node); break;
+        case ND_EXCHANGE_SLOTS: gen_exchange_slots(node); break;
         case ND_COPY: gen_rax_copy(node); break;
         case ND_TUPLE: gen_rax_tuple(node); break;
         case ND_TINDEX: gen_rax_tindex(node); break;
@@ -4840,6 +4873,7 @@ static void gen(Node* node) {
         case ND_GVAR:
         case ND_CAPVAR:
         case ND_ASSIGN:
+        case ND_EXCHANGE_SLOTS:
         case ND_COPY:
         case ND_TUPLE:
         case ND_TINDEX:

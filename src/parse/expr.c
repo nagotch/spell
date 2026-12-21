@@ -2065,7 +2065,7 @@ static Node* parse_declaration(Token* name, bool inferred, int suite) {
     return node;
 }
 
-static Node* assign() {
+static Node* assign_impl(bool statement) {
     int saved_suite = suite_lambda_ctx;
     if (lambda_fat_arrow_ahead()) {
         return parse_fat_lambda(token);
@@ -2095,6 +2095,27 @@ static Node* assign() {
         node = conditional_tail(node);
     }
     Token* error_token = token;
+    if (!at_expr_line_break() && (sym_is(token, "<=>") || sym_is(token, "<->"))) {
+        Token* op = token;
+        token = token->next;
+        Node* rhs = range();
+        if (!statement) {
+            error_at(token_start(op), token_end(op),
+                     "`%.*s`は文にだけ使えます（式には使えません）", op->len, op->str);
+            suite_lambda_ctx = saved_suite;
+            return node;
+        }
+        if (!at_expr_line_break() && (sym_is(token, "<=>") || sym_is(token, "<->"))) {
+            error_at(token_start(token), token_end(token), "交換文の対象は2つだけです");
+        }
+        Node* exchange = create_node(ND_EXCHANGE);
+        exchange->tok = op;
+        exchange->val = sym_is(op, "<=>");
+        exchange->left_child = node;
+        exchange->right_child = rhs;
+        suite_lambda_ctx = saved_suite;
+        return exchange;
+    }
     // 対象グループ（step 156）の後には `,` か `=` しか続かない。
     // 矢印や型注釈などの単独代入の形とは組み合わせない
     if (node->kind == ND_TGROUP && !sym_is(token, ",") && !sym_is(token, "=")) {
@@ -2350,8 +2371,16 @@ static Node* assign() {
     return node;
 }
 
+static Node* assign() {
+    return assign_impl(false);
+}
+
 Node* expr() {
     return assign();
+}
+
+Node* stmt_expr(void) {
+    return assign_impl(true);
 }
 
 // 内包表記の先読み（step 95）: `[` の内側の先頭からトークンをたどり、

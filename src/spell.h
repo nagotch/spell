@@ -395,6 +395,8 @@ typedef enum {
     ND_MEMBER,
     ND_MCALL,
     ND_MULTIASSIGN,
+    ND_EXCHANGE,
+    ND_EXCHANGE_SLOTS,  // スロット交換。body は配列向けのコピー経路
     // 分解代入の対象グループ（step 156）。`a, (b, c) = ...` の括弧
     // グループを parse がこの種別で運ぶ。body が子対象の並び（葉か
     // 入れ子の ND_TGROUP）。型検査の check_multiassign が展開して
@@ -609,6 +611,8 @@ struct Node {
     Node* right_child;
     long val;
     int offset;
+    // 交換文で、添え字の基底として退避した配列の一時値。
+    bool exchange_array_base;
     Node* cond;
     Node* then;
     Node* els;
