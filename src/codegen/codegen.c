@@ -1818,6 +1818,72 @@ static void emit_scalar_store(Node* left) {
     }
 }
 
+static bool stable_update_leaf(Node* node) {
+    return node && !node->move_read && !node->gen_clear_off
+        && (node->kind == ND_NUM || node->kind == ND_GVAR
+            || (node->kind == ND_LVAR && !lvar_is_rw_param(node)));
+}
+
+static bool stable_update_int(Node* node, int depth) {
+    if (!node || !node->type || node->type->kind != TY_INT || depth == 0
+            || node->move_read || node->gen_clear_off) {
+        return false;
+    }
+    if (stable_update_leaf(node)) {
+        return true;
+    }
+    if (node->kind == ND_INDEX) {
+        Node* base = node->left_child;
+        return stable_update_leaf(base) && base->type->kind == TY_ARRAY
+            && stable_update_int(node->right_child, depth - 1);
+    }
+    return node->kind == ND_BINOP
+        && (node->op.binop == OP_ADD || node->op.binop == OP_SUB
+            || node->op.binop == OP_MUL || node->op.binop == OP_MOD)
+        && stable_update_int(node->left_child, depth - 1)
+        && stable_update_int(node->right_child, depth - 1);
+}
+
+// 退避形の単純な int 配列更新では、最初に検査した添え字と
+// アドレスを読み取りと格納で共有できる。右辺は読み取り専用。
+static bool gen_checked_index_update(Node* assign, bool push_base) {
+    Node* dest = assign->left_child;
+    Node* rhs = assign->right_child;
+    if (!assign->reresolve || assign->drop_old || assign->multi_move
+            || dest->kind != ND_INDEX || !dest->type || dest->type->kind != TY_INT
+            || rhs->kind != ND_BINOP || !rhs->type || rhs->type->kind != TY_INT
+            || !stable_update_int(rhs->right_child, 8)) {
+        return false;
+    }
+    Node* base = dest->left_child;
+    Node* index = dest->right_child;
+    Node* read = rhs->left_child;
+    if (base->kind != ND_ASSIGN || !base->type || base->type->kind != TY_ARRAY
+            || !stable_update_leaf(base->right_child)
+            || index->kind != ND_ASSIGN || !stable_update_int(index->right_child, 8)
+            || read->kind != ND_INDEX
+            || read->left_child->kind != ND_LVAR
+            || read->left_child->offset != base->left_child->offset
+            || read->right_child->kind != ND_LVAR
+            || read->right_child->offset != index->left_child->offset) {
+        return false;
+    }
+    Node checked_dest = *dest;
+    checked_dest.right_child = index->right_child;
+    gen_index_operands(&checked_dest, push_base);
+    emit_mov_var_from_reg(index->left_child->offset, "rdi");
+    int scale = emit_index_scale(layout_array_elem_stride(base->type));
+    printf("lea rax, [rax+rdi*%d]\n", scale);
+    emit_push("rax");
+
+    Node checked_read = *read;
+    checked_read.idx_trusted = true;
+    Node value = *rhs;
+    value.left_child = &checked_read;
+    gen(&value);
+    return true;
+}
+
 static void gen_assign(Node* node) {
     // 複数代入の旧値退避（multi_save）は値のコピーではなく、旧い
     // 箱ポインタの所有移転。成分コピーにすると、未初期化の
@@ -1921,11 +1987,14 @@ static void gen_assign(Node* node) {
         && node->reresolve->kind == ND_INDEX
         && cg_array_may_cache(node->reresolve->left_child->type);
     if (node->opassign_hoisted) {
-        gen_addr_base(node->left_child, rs_need_base);
-        gen(node->right_child);
+        bool reused = gen_checked_index_update(node, rs_need_base);
+        if (!reused) {
+            gen_addr_base(node->left_child, rs_need_base);
+            gen(node->right_child);
+        }
         emit_pop("rdi");
         emit_pop("rax");
-        if (rs_reresolve) {
+        if (rs_reresolve && !reused) {
             // 格納先の再解決: 上で計算したアドレスは右辺評価の前の
             // 基底で求めたものなので捨て、対象の場所を辿り直して
             // 現在の基底からアドレスを計算し直す。右辺が対象の

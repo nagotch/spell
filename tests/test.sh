@@ -2108,6 +2108,82 @@ one_io_test "def main() { a = [1, 2]; x = a.append(3); s = 0; i@3: s = s + a[i];
 # は segfault した）
 one_runtime_error_test "def main() { b = [[0]]; b[0].append(9); s = 0; i@2: s = s + b[i][0]; print(s); return 0; }" "範囲外"
 
+# step 257: 地点の長さ等式、局所の別名、検査済み添え字の再利用。
+step257_equal='def work(n: int) -> int {
+    a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
+    for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
+    for i in z { s += a[i]; }
+    for i in z..0 { s += c[i]; }
+    return s;
+}
+print(work(read_int()));'
+one_rangeproof_test "$step257_equal" spell_f_work 0
+one_io_test "$step257_equal" '0\n' '0\n'
+one_io_test "$step257_equal" '1\n' '9\n'
+one_io_test "$step257_equal" '-1\n' '0\n'
+step257_update='def update(n: int, i: int, x: int) -> int {
+    a = [2; n]; a[i]++; a[i] += x; return a.sum(0..a.len);
+}
+print(update(read_int(), read_int(), 3));'
+one_rangeproof_test 'def work(n: int) { a = [1; n]; for i in a.len { a[i]++; } print(a); } work(1);' spell_f_work 0
+one_io_test 'def work(i: int) {
+    a = [1, 2, 3]; print(a.sum(0..a.len)); a[i]++; print(a.sum(0..a.len));
+} work(-1);' '' '6\n7\n'
+one_rangeproof_test "$step257_update" spell_f_update 2
+one_io_test "$step257_update" '1 -1\n' '6\n'
+one_io_test "$step257_update" '1 0\n' '6\n'
+one_io_test "$step257_update" '3 -3\n' '10\n'
+one_io_test "$step257_update" '3 -1\n' '10\n'
+one_io_test "$step257_update" '3 2\n' '10\n'
+one_runtime_error_test 'def update(n: int, i: int) { a = [2; n]; a[i]++; } update(0, 0);' "範囲外"
+one_runtime_error_test 'def update(n: int, i: int) { a = [2; n]; a[i]++; } update(3, -4);' "範囲外"
+one_runtime_error_test 'def update(n: int, i: int) { a = [2; n]; a[i] += 1; } update(3, 3);' "範囲外"
+
+one_runtime_error_test 'def work(n: int) { a = [1; n]; b = a; a.append(2); for i in a.len { print(b[i]); } } work(1);' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [1; n]; b = a; b = b[:0]; for i in a.len { print(b[i]); } } work(1);' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [1; n]; n = 0; b = [2; n]; for i in a.len { print(b[i]); } } work(1);' "範囲外"
+one_runtime_error_test 'def shrink(rw b: [int]) { b = []; } def work(n: int) { a = [1; n]; b = a; shrink(b); for i in a.len { print(b[i]); } } work(1);' "範囲外"
+one_io_test 'def change(rw a: [int], rw i: int) -> int { a.append(10); i = 0; return 5; }
+def work(i: int) { a = [1, 2]; j = i; a[j] += change(a, j); print(a, j); }
+work(-1);' '' '1 2 7 0\n'
+one_rangeproof_test 'def delta() -> int { return 1; } def work(i: int) { a = [1, 2]; a[i] += delta(); } work(-1);' spell_f_work 3
+one_io_test 'calls = 0; def idx() -> int { calls++; return -1; }
+a = [1, 2]; a[idx()]++; print(a, calls);' '' '1 3 1\n'
+
+one_runtime_error_test 'def work(use: bool) { a = [1]; v = use && a.append(2) > 0; for i in 2 { print(a[i]); } } work(false);' "範囲外"
+one_runtime_error_test 'def work(use: bool) { a = [1]; v = a.append(2) if use else 0; for i in 2 { print(a[i]); } } work(false);' "範囲外"
+one_runtime_error_test 'def work() { a = [1, 2]; for i in 1 { a = [3]; break; a = [1, 2]; } for j in 2 { print(a[j]); } } work();' "範囲外"
+one_runtime_error_test 'def work() { a = [1, 2]; for i in 2 { if i == 1 { for j in 2 { print(a[j]); } } a = [3]; ^; a = [1, 2]; } } work();' "範囲外"
+one_runtime_error_test 'def work(n: int) { p = [0; n + 1]; for i in n { print(p[i + 1]); break; } } work(9223372036854775807);' "範囲外"
+one_rangeproof_test 'def work(n: int) { a = [0; n]; for i in 0..n + 1 { print(a[i]); } } work(1);' spell_f_work 1
+
+# 式の副作用が追跡枠を超えた場合も、最後の短縮を見落とさない。
+step257_touch='def work() { a = [1, 2];'
+for ((step257_i=0; step257_i<32; step257_i++)); do
+    step257_touch+=" x${step257_i} = 0;"
+done
+step257_touch+=' v = 0 + ('
+for ((step257_i=0; step257_i<32; step257_i++)); do
+    step257_touch+="(x${step257_i} = 1) + "
+done
+step257_touch+='(a = [3]).len); for i in 2 { print(a[i]); } } work();'
+one_runtime_error_test "$step257_touch" "範囲外"
+
+one_runtime_error_test 'a = [1, 2];
+class Shrinker {
+    def __lt__(self, other: Shrinker) -> bool { a = [3]; return true; }
+}
+x = Shrinker(); y = Shrinker(); a = [1, 2];
+for i in 2 { v = min(x, y); print(a[i]); }' "範囲外"
+
+# 長い等式列は途中で打ち切り、添え字の検査を保持する。
+step257_alias='def work(n: int) { a = [1; n]; for i in a.len { j0 = i;'
+for ((step257_i=1; step257_i<=17; step257_i++)); do
+    step257_alias+=" j${step257_i} = j$((step257_i - 1));"
+done
+step257_alias+=' print(a[j17]); } } work(1);'
+one_rangeproof_test "$step257_alias" spell_f_work 1
+
 # step 118: Dict への複合代入の高速経路。単純な右辺では探査1回の
 # __probe_update__ が使われ、右辺に呼び出しや対象 Dict への参照が
 # ある形・入れ子の Dict では従来の __setitem__ 経路に落ちることを、
