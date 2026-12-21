@@ -65,6 +65,14 @@ struct GenLambdaSite {
     GenLambdaSite* next;
 };
 
+typedef struct GenExchange GenExchange;
+struct GenExchange {
+    Node* node;
+    GenHolder* left;
+    GenHolder* right;
+    GenExchange* next;
+};
+
 typedef struct TempSlot TempSlot;
 
 typedef struct GenScan GenScan;
@@ -76,6 +84,7 @@ struct GenScan {
     GenClearSite* clears;
     GenRetSite* rets;
     GenLambdaSite* lambdas;
+    GenExchange* exchanges;
 };
 
 // 単一エントリだけが触るグローバルの門（step 113 の昇格解析と同じ
@@ -768,6 +777,19 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
         return;
     }
     switch (e->kind) {
+        case ND_EXCHANGE_SLOTS: {
+            if (e->body) {
+                gen_scan_list(e->body, gs);
+                return;
+            }
+            GenExchange* exchange = calloc(1, sizeof(GenExchange));
+            exchange->node = e;
+            exchange->left = gen_holder_of_read(gs, e->left_child);
+            exchange->right = gen_holder_of_read(gs, e->right_child);
+            exchange->next = gs->exchanges;
+            gs->exchanges = exchange;
+            return;
+        }
         case ND_LVAR:
         case ND_GVAR:
             gen_bare_read(e, gs, false);
@@ -1429,14 +1451,36 @@ static void gen_analysis_fn(Function* fn) {
                 continue;
             }
         }
-        if (!h->has_gen_bind) {
-            h->disqualified = true;
+    }
+    // 交換相手から所有を受け取れる。片側が追跡外なら、追跡できる
+    // 側のフラグを落とす（追跡外の参照は所有として受け取らない）。
+    bool changed;
+    do {
+        changed = false;
+        for (GenExchange* e = gs.exchanges; e; e = e->next) {
+            GenHolder* a = e->left;
+            GenHolder* b = e->right;
+            if (!a || !b || a->disqualified || b->disqualified) {
+                continue;
+            }
+            if (a->has_gen_bind != b->has_gen_bind) {
+                a->has_gen_bind = b->has_gen_bind = true;
+                changed = true;
+            }
         }
+    } while (changed);
+    for (GenExchange* e = gs.exchanges; e; e = e->next) {
+        if (e->left) e->left->has_other_bind = true;
+        if (e->right) e->right->has_other_bind = true;
     }
     // フラグの割り当て
     int cursor = fn->stack_size;
     for (GenHolder* h = gs.holders; h; h = h->next) {
         if (h->disqualified) {
+            continue;
+        }
+        if (!h->has_gen_bind) {
+            h->disqualified = true;
             continue;
         }
         bool needs_flag = h->global || h->is_param || h->has_escape
@@ -1452,6 +1496,13 @@ static void gen_analysis_fn(Function* fn) {
     }
     if (cursor != fn->stack_size) {
         fn->stack_size = layout_align_frame_bytes(cursor);
+    }
+    for (GenExchange* e = gs.exchanges; e;) {
+        GenExchange* next = e->next;
+        e->node->gen_flag_off = e->left && !e->left->disqualified ? e->left->flag_off : 0;
+        e->node->save_offset = e->right && !e->right->disqualified ? e->right->flag_off : 0;
+        free(e);
+        e = next;
     }
     // 束縛への注釈
     for (GenBind* b = gs.binds; b; b = b->next) {

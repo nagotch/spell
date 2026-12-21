@@ -573,6 +573,12 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
             undef_record_use(n);
         }
         return;
+    case ND_EXCHANGE:
+        unused_mark_write(ctx, n->left_child);
+        unused_mark_write(ctx, n->right_child);
+        undef_judge_chain(n->left_child, ctx);
+        undef_judge_chain(n->right_child, ctx);
+        return;
     case ND_ASSIGN:
         unused_mark_write(ctx, n->left_child);
         if (n->from_opassign) {

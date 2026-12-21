@@ -1094,7 +1094,7 @@ static Node* stmt() {
         int saved_suite = suite_lambda_ctx;
         suite_lambda_ctx = SUITE_CTX_STMT;
         suite_lambda_ended = false;
-        Node* node = expr();
+        Node* node = stmt_expr();
         suite_lambda_ctx = saved_suite;
         expect_stmt_end("文");
         return node;

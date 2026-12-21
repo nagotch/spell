@@ -31,6 +31,7 @@ extern bool is_top_level;
 
 // expr.c
 Node* expr();
+Node* stmt_expr(void);
 bool const_int_value(Node* node, long* out);
 Node* parse_input_target();
 bool input_target_is_count_form();

@@ -178,6 +178,24 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
         return;
     }
     switch (e->kind) {
+        case ND_EXCHANGE_SLOTS: {
+            Node* slots[] = {e->left_child, e->right_child};
+            for (int i = 0; i < 2; i++) {
+                Node* from = slots[i];
+                Node* to = slots[1 - i];
+                if (from->type->kind != TY_CLASS || !is_tracked_value(from, sc->aliases)) {
+                    continue;
+                }
+                if (to->kind != ND_LVAR) {
+                    sc->escaped = true;
+                } else if (!iset_has(sc->aliases, to->offset)) {
+                    iset_add(&sc->aliases, to->offset);
+                    sc->grew = true;
+                }
+            }
+            summary_scan_list(e->body, sc);
+            return;
+        }
         case ND_ASSIGN: {
             Node* t = e->left_child;
             if (t->kind == ND_LVAR) {
@@ -482,6 +500,13 @@ static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos) {
         case ND_RANGESUM:
             owned_scan_expr(e->left_child, sc,
                 e->val == 3 ? escape_pos : false);
+            return;
+        case ND_EXCHANGE_SLOTS:
+            // この要約は格納先ごとのフラグを持たないため、交換で
+            // 追跡中の参照が移る場合は返り値の所有を保証しない。
+            owned_scan_expr(e->left_child, sc, true);
+            owned_scan_expr(e->right_child, sc, true);
+            owned_scan_list(e->body, sc);
             return;
         case ND_ASSIGN: {
             Node* t = e->left_child;

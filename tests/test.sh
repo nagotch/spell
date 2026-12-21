@@ -243,6 +243,12 @@ tests=(
 )
 
 error_tests=(
+    'def main() { a = 1; b = 2; return a<=>b; }|式には使えません'
+    'def main() { a = 1; b = 2; x = (a<->b); }|式には使えません'
+    'def main() { a = 1; b = "x"; a<=>b; }|両辺は同じ型'
+    'def main() { a = [1]; b = ["x"]; a<->b; }|両辺は同じ型'
+    'def main() { a = 1; a<->2; }|書き換え可能な場所'
+    'def f(ro a: [int]) { a[0]<=>a[1]; } def main() { f([2, 1]); }|書き換え可能な場所'
     'class NoHash { x: int; } def main() { a: [NoHash] = []; a.unique(); }|クラス`NoHash`にメソッド`__hash__`は定義されていません'
     # step 240: クラス外の読み取り・代入・関数値呼び出しはフィールド名つきで拒否する
     'class Box { private value: int; } def main() { b = Box(); return b.value; }|フィールド`value`はprivate'
@@ -1149,6 +1155,7 @@ run_suite test_func.sp
 run_suite test_array.sp
 run_suite test_class.sp
 run_suite test_str.sp
+run_suite test_exchange.sp
 run_selfcheck
 one_io_test "def main() { print_int(42); putchar(10); return 0; }" "" "42\n"
 one_io_test "def main() { print_int(0 - 42); putchar(10); return 0; }" "" "-42\n"
@@ -1815,6 +1822,7 @@ one_io_test "def main() { t: [(int, int)] = [(1, 2)]; f: fn() -> (int, int) = ()
 one_io_test "def main() { p = {3, 4}; print(p.x); q = p + {1, 1}; print(q); r: Pos2 = {5, 6}; print(r[0] + r[1]); s = {1, 2, 3}; print(s.z); return 0; }" "" "3\n4 5\n11\n3\n"
 one_io_test "def main() { ts = [(1, \"a\"), (2, \"b\")]; s = 0; for t in ts { s = s + t[0]; } print(s); print(f\"t={ts[1]}\"); return 0; }" "" "3\nt=(2, b)\n"
 one_io_test "def main() { a = [(9, 9); 3]; a[0] = (1, 1); print(a[1]); print(a[0]); big = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16); print(big[15]); return 0; }" "" "(9, 9)\n(1, 1)\n16\n"
+
 # step 157 修正 (Luna レビュー P2): 配列の中のタプルも値セマンティクス
 # どおり再帰的にコピー・解放されること。コピーの独立性と、unpack・
 # 多重代入の付け替えをまたいだ正しさを見る
@@ -3051,6 +3059,28 @@ one_leak_test() {
     n=$((n+1))
     rm -f leakchk.sp leakchk leakchk.$SRCEXT
 }
+
+if [ "$BACKEND" = "asm" ]; then
+    one_leak_test 'def exchange_arrays(rw a: [int], rw b: [int]) { a<->b; }
+    def main() {
+        a = [1; 50000]; b = [2; 50000]; rows = [[3; 50000], [4; 50000]];
+        i@300: { a<->b; exchange_arrays(a, b); rows[0]<->rows[1]; rows[0]<->rows[-2]; }
+        print(a[0], b[0], rows[0][0], rows[1][0]);
+    }' "1 2 3 4" 65536
+    one_leak_test 'class Box {
+        items: [int];
+        def __init__(self, v: int) { self.items = [v; 50000]; }
+        def __lt__(self, o: Box) -> bool { return self.items[0] < o.items[0]; }
+    }
+    def main() {
+        i@250: {
+            a = Box(1); b = Box(2); a<->b; a<=>b; a.items<->b.items;
+            Box(i).items[0]<->b.items[0];
+            [i; 50000][0]<->b.items[0];
+        }
+        print("done");
+    }' "done" 65536
+fi
 
 # Dict 要素への書き戻し append（126a の漏れ修正＋126b の融合。
 # 修正前はピーク約 783 MB で上限に当たる）

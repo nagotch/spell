@@ -871,6 +871,14 @@ static int emit_expr(Node* node) {
             out("_t%d = _t%d;", dst, cur);
             break;
         }
+        case ND_EXCHANGE_SLOTS: {
+            int left = emit_addr(node->left_child);
+            int right = emit_addr(node->right_child);
+            out("_t%d = *(int64_t*)(intptr_t)_t%d;", dst, left);
+            out("*(int64_t*)(intptr_t)_t%d = *(int64_t*)(intptr_t)_t%d;", left, right);
+            out("*(int64_t*)(intptr_t)_t%d = _t%d;", right, dst);
+            break;
+        }
         case ND_ASSIGN: {
             Node* left = node->left_child;
             if (left->kind == ND_LVAR) {
