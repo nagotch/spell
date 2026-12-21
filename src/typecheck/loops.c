@@ -989,6 +989,51 @@ bool is_assignable_place(Node* node) {
     }
 }
 
+static Node* guard_str_iteration(Node* node, Type* iterable) {
+    Node* pre_stmts = NULL;
+    Function* copy_fn = find_callable(NULL, "__copy_str", 10);
+    if (copy_fn && is_assignable_place(node->init)) {
+        Node* place = node->init;
+        Node* rebind = create_node(ND_ASSIGN);
+        rebind->tok = place->tok;
+        rebind->type = iterable;
+        if (place->kind == ND_MEMBER || place->kind == ND_INDEX) {
+            Node* cap = make_capture_assign(node->place_offset, place->left_child);
+            Node* tail = cap;
+            if (place->kind == ND_INDEX) {
+                Node* cap2 = make_capture_assign(layout_next_frame_offset(node->place_offset), place->right_child);
+                tail->next = cap2;
+                tail = cap2;
+            }
+            rebind->left_child = place_via_slots(node, place);
+            rebind->right_child = make_copy_str_call(place_via_slots(node, place), iterable, copy_fn);
+            tail->next = rebind;
+            node->init = place_via_slots(node, place);
+            pre_stmts = cap;
+        } else {
+            // 変数そのものが場所: 動的部分は無いので、そのまま
+            // 付け替える。反復対象の読み取りは元のノードを使う
+            rebind->left_child = dup_place(place, NULL, NULL);
+            rebind->right_child = make_copy_str_call(dup_place(place, NULL, NULL), iterable, copy_fn);
+            pre_stmts = rebind;
+        }
+    } else if (copy_fn) {
+        node->init = make_copy_str_call(node->init, iterable, copy_fn);
+    }
+    return pre_stmts;
+}
+
+static void pin_iteration_root(Node* owner, Node* root) {
+    while (root->kind == ND_INDEX || (root->kind == ND_MEMBER && !root->func)) {
+        root = root->left_child;
+    }
+    if (root->kind == ND_LVAR || root->kind == ND_GVAR) {
+        Node* pin = dup_place(root, NULL, NULL);
+        pin->next = owner->loop_pins;
+        owner->loop_pins = pin;
+    }
+}
+
 // ---- 範囲ループの特殊化（step 109）の部品 ----
 //
 // 反復対象が静的に int / Range と分かる文の for は、RangeIter の
@@ -1518,35 +1563,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
             && (find_var_assign(node->then, node->left_child)
                 || loop_unpack_leaf_assign(node))) {
-        Function* copy_fn = find_callable(NULL, "__copy_str", 10);
-        if (copy_fn && is_assignable_place(node->init)) {
-            Node* place = node->init;
-            Node* rebind = create_node(ND_ASSIGN);
-            rebind->tok = place->tok;
-            rebind->type = iterable;
-            if (place->kind == ND_MEMBER || place->kind == ND_INDEX) {
-                Node* cap = make_capture_assign(node->place_offset, place->left_child);
-                Node* tail = cap;
-                if (place->kind == ND_INDEX) {
-                    Node* cap2 = make_capture_assign(layout_next_frame_offset(node->place_offset), place->right_child);
-                    tail->next = cap2;
-                    tail = cap2;
-                }
-                rebind->left_child = place_via_slots(node, place);
-                rebind->right_child = make_copy_str_call(place_via_slots(node, place), iterable, copy_fn);
-                tail->next = rebind;
-                node->init = place_via_slots(node, place);
-                pre_stmts = cap;
-            } else {
-                // 変数そのものが場所: 動的部分は無いので、そのまま
-                // 付け替える。反復対象の読み取りは元のノードを使う
-                rebind->left_child = dup_place(place, NULL, NULL);
-                rebind->right_child = make_copy_str_call(dup_place(place, NULL, NULL), iterable, copy_fn);
-                pre_stmts = rebind;
-            }
-        } else if (copy_fn) {
-            node->init = make_copy_str_call(node->init, iterable, copy_fn);
-        }
+        pre_stmts = guard_str_iteration(node, iterable);
     }
 
     Node* get_iter = create_node(ND_ASSIGN);
@@ -1747,20 +1764,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         // このループの本体の中では根に対するドロップを付けない
         // （反復は開始時点のブロックを読み続けるため、付け替え・要素
         // の上書き・append の成長でそのブロックを解放すると壊れる）
-        {
-            Node* root = node->init;
-            while (root->kind == ND_INDEX
-                    || (root->kind == ND_MEMBER && !root->func)) {
-                root = root->left_child;
-            }
-            if (root->kind == ND_LVAR) {
-                loop->pin_off = root->offset;
-            } else if (root->kind == ND_GVAR) {
-                loop->pin_global = true;
-                loop->pin_name = root->name;
-                loop->pin_len = root->len;
-            }
-        }
+        pin_iteration_root(loop, node->init);
         if (node->els) {
             // break しなかったときだけ else 節が動く（プロトコル経路
             // と同じフラグ機構）
@@ -2115,6 +2119,223 @@ static Type* check_for_rest(Node* node, Type* iterable) {
     return &ty_unknown;
 }
 
+// zip はループの頭でだけ使う糖衣。捕捉と束縛は対象ごとに行い、
+// 添え字とループ出口は全対象で一つにする。
+typedef struct ZipWriteback {
+    Node lane;
+    Type* elem;
+    int chars_off;
+    struct ZipWriteback* next;
+} ZipWriteback;
+
+static Node* make_zip_writeback(void* ctx) {
+    Node head = {0};
+    Node* tail = &head;
+    for (ZipWriteback* w = ctx; w; w = w->next) {
+        tail->next = w->chars_off
+            ? make_str_writeback(&w->lane, w->chars_off, w->lane.left_child)
+            : make_borrow_writeback(&w->lane, w->elem);
+        tail = tail->next;
+    }
+    return head.next;
+}
+
+static Node* iteration_index(Node* array, Node* index, Type* elem, Token* tok) {
+    Node* read = create_node(ND_INDEX);
+    read->left_child = array;
+    read->right_child = index;
+    read->type = elem;
+    read->tok = tok;
+    read->idx_trusted = true;
+    return read;
+}
+
+static bool is_zip_header(Node* init) {
+    return init->kind == ND_FUNCALL && init->len == 3
+        && !memcmp(init->name, "zip", 3) && !init->ctor_targ_count;
+}
+
+static Type* check_zip_for(Node* node) {
+    Node* sources = node->init->args;
+    Node* targets = node->unpack_stmt ? node->unpack_stmt->body : NULL;
+    int count = count_targets(sources);
+    if (count < 2 || count_targets(targets) != count) {
+        error_node(node, "zipには2個以上の反復対象と、同じ個数のループ変数が必要です");
+        return &ty_unknown;
+    }
+    for (Node* target = targets; target; target = target->next) {
+        if (target->kind != ND_LVAR) {
+            error_node(target, "zipの代入先はループ変数または `_` にしてください");
+            return &ty_unknown;
+        }
+    }
+
+    Token* tok = node->tok;
+    int idx_off = node->idx_offset;
+    Node* user_body = node->unpack_stmt->next;
+    Node* checked_body = rl_block_node(user_body, tok);
+    Node setup = {0};
+    Node bindings = {0};
+    Node* setup_tail = &setup;
+    Node* bind_tail = &bindings;
+    Node* cond = NULL;
+    ZipWriteback* writebacks = calloc(count, sizeof(ZipWriteback));
+    ZipWriteback* first_wb = NULL;
+    ZipWriteback** next_wb = &first_wb;
+    bool chars_ready = false;
+    int wb_count = 0;
+    local_types[layout_frame_slot_index(idx_off)] = &ty_int;
+
+    for (Node* source = sources, *target = targets; source; target = target->next) {
+        Node* next = source->next;
+        source->next = NULL;
+        Node lane = { .init = source, .tok = tok, .idx_offset = idx_off };
+        Type* iterable;
+        if (strip_enum_sugar(&lane, &iterable)) {
+            error_node(source, "zipの反復対象では `.enum` 糖衣を使えません");
+            free(writebacks);
+            return &ty_unknown;
+        }
+        bool str = is_str_type(iterable);
+        if (!str && iterable->kind != TY_ARRAY) {
+            if (iterable->kind != TY_UNKNOWN) {
+                error_node(source, "zipの反復対象には配列または文字列が必要です");
+            }
+            free(writebacks);
+            return &ty_unknown;
+        }
+
+        bool discard = is_discard_target(target);
+        bool writes = !discard && find_var_assign(user_body, target);
+        bool snapshot = !str && !(is_borrowable_place(lane.init)
+                && place_borrow_kind(lane.init) != BORROW_RO);
+        if (!snapshot) {
+            pin_iteration_root(node, lane.init);
+        }
+        if (str && writes) {
+            lane.place_offset = tc_temp_slot();
+            tc_temp_slot();
+            setup_tail->next = guard_str_iteration(&lane, iterable);
+            setup_tail = stmt_chain_tail(setup_tail);
+        }
+
+        int source_off = tc_temp_slot();
+        lane.offset = source_off;
+        Node* captured = snapshot ? bind_copy(lane.init, iterable) : lane.init;
+        setup_tail->next = make_capture_assign(source_off, captured);
+        setup_tail = setup_tail->next;
+        int array_off = source_off;
+        Type* array = iterable;
+        Type* elem = iterable->elem;
+        Node cache = { .kind = ND_GVAR, .name = "__char_strs", .len = 11, .tok = tok };
+        if (str) {
+            Class* klass = class_of(iterable);
+            Node* chars = rl_field_node(source_off, iterable, klass, "_chars", tok);
+            Function* ensure = find_callable(NULL, "__ensure_char_strs", 18);
+            cache.type = find_global_type(&cache);
+            if (!chars->type || !ensure || cache.type->kind != TY_ARRAY) {
+                error_node(source, "zipの文字列反復に必要な prelude 定義がありません");
+                free(writebacks);
+                return &ty_unknown;
+            }
+            if (!discard && !chars_ready) {
+                Node* call = create_node(ND_FUNCALL);
+                call->name = "__ensure_char_strs";
+                call->len = 18;
+                call->func = ensure;
+                call->type = ensure->return_type;
+                call->tok = tok;
+                setup_tail->next = call;
+                setup_tail = call;
+                chars_ready = true;
+            }
+            array_off = tc_temp_slot();
+            array = chars->type;
+            elem = iterable;
+            setup_tail->next = make_capture_assign(array_off, chars);
+            setup_tail = setup_tail->next;
+        }
+
+        Node* len = create_node(ND_LEN);
+        len->left_child = rl_slot_node(array_off, array, tok);
+        len->type = &ty_int;
+        len->tok = tok;
+        if (snapshot || str) {
+            int len_off = tc_temp_slot();
+            setup_tail->next = tc_slot_assign(len_off, len, &ty_int, tok);
+            setup_tail = setup_tail->next;
+            len = rl_slot_node(len_off, &ty_int, tok);
+        }
+        Node* bound = rl_bin_node(OP_LT, rl_slot_node(idx_off, &ty_int, tok),
+                len, bool_type(), tok);
+        cond = cond ? rl_bin_node(OP_AND, cond, bound, bool_type(), tok) : bound;
+
+        if (!discard) {
+            Node* var = dup_place(target, NULL, NULL);
+            var->type = elem;
+            local_types[layout_frame_slot_index(var->offset)] = elem;
+            mark_borrow_local(current_fn, var->offset);
+            Node* read = iteration_index(rl_slot_node(array_off, array, tok),
+                    rl_slot_node(idx_off, &ty_int, tok), array->elem, tok);
+            if (str) {
+                read = iteration_index(dup_place(&cache, NULL, NULL), read, elem, tok);
+            }
+            bind_tail->next = rl_assign_node(var, read, tok);
+            bind_tail = bind_tail->next;
+
+            if (writes) {
+                ZipWriteback* w = &writebacks[wb_count++];
+                w->lane = (Node){ .tok = tok, .offset = source_off,
+                    .idx_offset = idx_off, .left_child = var };
+                w->elem = elem;
+                w->chars_off = str ? array_off : 0;
+                *next_wb = w;
+                next_wb = &w->next;
+            }
+        }
+        source = next;
+    }
+
+    if (first_wb) {
+        wrap_loop_exits_maker(user_body, make_zip_writeback, first_wb, 0, NULL);
+        stmt_chain_tail(user_body)->next = make_zip_writeback(first_wb);
+    }
+    free(writebacks);
+    if (node->els) {
+        rewrite_breaks_stmt(user_body, (int)node->val, 0);
+    }
+    tc_loop_depth++;
+    check_node(checked_body);
+    tc_loop_depth--;
+
+    bind_tail->next = enum_counter_incr(idx_off, tok);
+    bind_tail->next->next = checked_body;
+    Node* loop = create_node(ND_WHILE);
+    loop->tok = tok;
+    loop->cond = cond;
+    loop->then = rl_block_node(bindings.next, tok);
+    setup_tail->next = tc_slot_assign(idx_off, rl_num_node(0, tok), &ty_int, tok);
+    setup_tail->next->next = loop;
+
+    Node* body = setup.next;
+    if (node->els) {
+        check_node(node->els);
+        int flag_off = (int)node->val;
+        Node* flag = tc_slot_assign(flag_off, rl_num_node(1, tok), &ty_int, tok);
+        flag->next = body;
+        body = flag;
+        Node* after = create_node(ND_IF);
+        after->tok = tok;
+        after->cond = rl_slot_node(flag_off, &ty_int, tok);
+        after->then = node->els;
+        loop->next = after;
+    }
+    node->kind = ND_BLOCK;
+    node->body = body;
+    node->init = node->left_child = node->then = node->els = node->unpack_stmt = NULL;
+    return &ty_unknown;
+}
+
 // for 文の入口。`.enum` 糖衣（step 159）の判定と書き換えをここで
 // 行い、本体・特殊化は check_for_rest に任せる。添字カウンタの
 // 初期化は、書き換え後の文の連鎖の先頭へ差し込む（借用・文字列・
@@ -2122,6 +2343,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
 // 増分は本体の先頭で分解・束縛の直後に置くため、continue /
 // break で添字がずれることはない）
 Type* check_for(Node* node) {
+    if (is_zip_header(node->init)) {
+        return check_zip_for(node);
+    }
     Type* iterable;
     bool is_enum = strip_enum_sugar(node, &iterable);
     int counter_off = 0;

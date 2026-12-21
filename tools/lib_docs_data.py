@@ -128,6 +128,8 @@ PAGES = [
             "code": "s = \"hello\"\n<< s[1:3]\n<< s[:2]\nt = \"ABCA\"\nfor c in t:\n    if c != \"A\":\n        c = \".\"\n<< t\n<< \"abc\".rev",
             "stdout": "el\nhe\nA..A\ncba\n",
         }),
+        ("p", "<a href=\"array.html#search-zip-並行反復\"><code>zip</code> の並行反復</a>では文字列と配列を混ぜられます。"
+              "文字列のループ変数に空でない文字列を代入すると、その先頭の文字を書き戻します。"),
         ("h2", "StrIter — 文字列の反復子"),
         ("p", "<code>s.__iter__()</code> が返す反復子です。直接作るものではありません。"
               "<code>__next__()</code> は1文字の <code>str</code> を返し、"
@@ -344,6 +346,20 @@ PAGES = [
             "title": "連結・繰り返し・逆順",
             "code": "<< [1, 2] + [3]\n<< [0] * 3\n<< [1, 2, 3].rev",
             "stdout": "1 2 3\n0 0 0\n3 2 1\n",
+        }),
+        ("h2", "zip — 並行反復"),
+        ("p", "<code>x,y@a,b:</code> と <code>for x, y in zip(a, b):</code> は、同じ位置の要素を束縛し、"
+              "いずれかの対象が尽きた時点で終了します。対象は配列または文字列で、2個以上を指定します。"
+              "対象の式は左から右へ1回ずつ評価します。各対象につきループ変数を1つ書き、"
+              "不要な要素には <code>_</code> が使えます。"),
+        ("p", "各要素の借用・コピー・書き戻しは個別に反復した場合と同じです。"
+              "<code>!</code>（<code>break</code>）や <code>^</code>（<code>continue</code>）の直前にも"
+              "ループ変数への代入を書き戻します。<code>zip</code> は <code>for</code> の反復対象に書く糖衣です。"
+              "<code>.enum</code> 糖衣と組み合わせることはできません。"),
+        ("example", {
+            "title": "配列を並行に回して書き戻す",
+            "code": "a = [1, 2, 3]\nb = [10, 20]\nfor x, y in zip(a, b):\n    x += y\n<< a",
+            "stdout": "11 22 3\n",
         }),
         ("h2", "ArrayIter — 配列の反復子"),
         ("p", "<code>a.__iter__()</code> が返す反復子で、<code>Deque</code> の反復にも使われます。"

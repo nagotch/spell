@@ -267,6 +267,21 @@ b = [3, 1, 2]
 0 0 0
 3 2 1</pre>
 </figure>
+<h2 id="search-zip-並行反復">zip — 並行反復</h2>
+<p><code>x,y@a,b:</code> と <code>for x, y in zip(a, b):</code> は、同じ位置の要素を束縛し、いずれかの対象が尽きた時点で終了します。対象は配列または文字列で、2個以上を指定します。対象の式は左から右へ1回ずつ評価します。各対象につきループ変数を1つ書き、不要な要素には <code>_</code> が使えます。</p>
+<p>各要素の借用・コピー・書き戻しは個別に反復した場合と同じです。<code>!</code>（<code>break</code>）や <code>^</code>（<code>continue</code>）の直前にもループ変数への代入を書き戻します。<code>zip</code> は <code>for</code> の反復対象に書く糖衣です。<code>.enum</code> 糖衣と組み合わせることはできません。</p>
+<figure class="code">
+  <figcaption>例 — 配列を並行に回して書き戻す</figcaption>
+<pre>a = [1, 2, 3]
+b = [10, 20]
+for x, y in zip(a, b):
+    x += y
+&lt;&lt; a</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>11 22 3</pre>
+</figure>
 <h2 id="search-arrayiter-配列の反復子">ArrayIter — 配列の反復子</h2>
 <p><code>a.__iter__()</code> が返す反復子で、<code>Deque</code> の反復にも使われます。ただし <code>for</code> の対象が変数・フィールド・添え字で辿れる配列のときは、反復子を介さず元の配列そのものを回ります（借用モード）。その場合、ループ変数への代入は元の配列へ書き戻され、要素経由の書き換えも届き、容量内の <code>append</code> は反復にも増えます。<code>ArrayIter</code> 自体は受け取った時点のスナップショットを回るため、一時値の配列の反復では書き戻しはスナップショットに効きます。</p>
 <figure class="code">

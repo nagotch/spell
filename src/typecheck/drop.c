@@ -437,12 +437,7 @@ typedef struct {
     Function* fn;
     IntSet* drop_slots;     // この関数の終了時ドロップ対象スロット
     IntSet* taints;         // この関数の汚染スロット（step 126a）
-    struct {
-        int off;
-        bool global;
-        char* name;
-        int len;
-    } pins[32];
+    Node* pins[32];
     int npins;
     // ピンが満杯で記録できなかった借用ループの本体を走査中である数。
     // 記録できていない反復対象への解放を避けるため、この間は部分木
@@ -465,14 +460,14 @@ static bool global_droppable(char* name, int len) {
 
 static bool root_is_pinned(AnnotScan* as, bool global, int off, char* name, int len) {
     for (int i = 0; i < as->npins; i++) {
-        if (as->pins[i].global != global) {
+        if ((as->pins[i]->kind == ND_GVAR) != global) {
             continue;
         }
         if (global) {
-            if (as->pins[i].len == len && !memcmp(as->pins[i].name, name, len)) {
+            if (as->pins[i]->len == len && !memcmp(as->pins[i]->name, name, len)) {
                 return true;
             }
-        } else if (as->pins[i].off == off) {
+        } else if (as->pins[i]->offset == off) {
             return true;
         }
     }
@@ -850,6 +845,17 @@ static bool exchange_owns_slot(AnnotScan* as, Node* slot) {
         && !root_drop_blocked(as, false, slot->offset, NULL, 0);
 }
 
+// 満杯なら、安全のためその部分木のドロップをすべて止める。
+static bool push_loop_pins(Node* pin, Node** pins, int* count) {
+    for (; pin; pin = pin->next) {
+        if (*count == 32) {
+            return true;
+        }
+        pins[(*count)++] = pin;
+    }
+    return false;
+}
+
 static void annot_scan(Node* n, AnnotScan* as) {
     if (!n) {
         return;
@@ -862,26 +868,16 @@ static void annot_scan(Node* n, AnnotScan* as) {
             n->left_child = n->right_child = NULL;
         }
     }
-    if (n->kind == ND_WHILE && (n->pin_off != 0 || n->pin_global)) {
-        // 借用ループ: 本体の中では根へのドロップを付けない
-        annot_scan(n->cond, as);
-        if (as->npins < 32) {
-            as->pins[as->npins].off = n->pin_off;
-            as->pins[as->npins].global = n->pin_global;
-            as->pins[as->npins].name = n->pin_name;
-            as->pins[as->npins].len = n->pin_len;
-            as->npins++;
-            annot_scan(n->then, as);
-            as->npins--;
-        } else {
-            // ピンが満杯でこの反復対象を記録できない。本体の中では
-            // どの根が反復対象か分からないため、部分木全体の
-            // ドロップを禁止する（unpinned が効いている間は
-            // root_drop_blocked が常に真になる）
-            as->unpinned++;
-            annot_scan(n->then, as);
-            as->unpinned--;
+    if (n->loop_pins && (n->kind == ND_WHILE || n->kind == ND_BLOCK)) {
+        if (n->kind == ND_WHILE) {
+            annot_scan(n->cond, as);
         }
+        int saved = as->npins;
+        bool overflow = push_loop_pins(n->loop_pins, as->pins, &as->npins);
+        as->unpinned += overflow;
+        annot_scan(n->kind == ND_WHILE ? n->then : n->body, as);
+        as->unpinned -= overflow;
+        as->npins = saved;
         annot_scan(n->next, as);
         return;
     }
@@ -1676,12 +1672,7 @@ struct LastUse {
     bool passed;         // サイトを通過したか
     bool ok;             // まだ資格があるか
     bool site_pinned;    // サイトが借用ピンの内側にあるか
-    struct {
-        int off;
-        bool global;
-        char* name;
-        int len;
-    } pins[32];
+    Node* pins[32];
     int npins;
     int unpinned;
 };
@@ -1770,11 +1761,11 @@ static bool lu_scan_except(Node* n, LastUse* lu) {
 static bool lu_src_pinned(LastUse* lu) {
     for (int i = 0; i < lu->npins; i++) {
         if (lu->src_global) {
-            if (lu->pins[i].global && lu->pins[i].len == lu->src_len
-                    && !memcmp(lu->pins[i].name, lu->src_name, (size_t)lu->src_len)) {
+            if (lu->pins[i]->kind == ND_GVAR && lu->pins[i]->len == lu->src_len
+                    && !memcmp(lu->pins[i]->name, lu->src_name, (size_t)lu->src_len)) {
                 return true;
             }
-        } else if (!lu->pins[i].global && lu->pins[i].off == lu->src_off) {
+        } else if (lu->pins[i]->kind != ND_GVAR && lu->pins[i]->offset == lu->src_off) {
             return true;
         }
     }
@@ -1790,28 +1781,17 @@ static bool lu_pin_walk(Node* n, LastUse* lu) {
         lu->site_pinned = lu->unpinned > 0 || lu_src_pinned(lu);
         return true;
     }
-    if (n->kind == ND_WHILE && (n->pin_off != 0 || n->pin_global)) {
-        if (lu_pin_walk(n->cond, lu)) {
+    if (n->loop_pins && (n->kind == ND_WHILE || n->kind == ND_BLOCK)) {
+        if (n->kind == ND_WHILE && lu_pin_walk(n->cond, lu)) {
             return true;
         }
-        bool found;
-        if (lu->npins < 32) {
-            lu->pins[lu->npins].off = n->pin_off;
-            lu->pins[lu->npins].global = n->pin_global;
-            lu->pins[lu->npins].name = n->pin_name;
-            lu->pins[lu->npins].len = n->pin_len;
-            lu->npins++;
-            found = lu_pin_walk(n->then, lu);
-            lu->npins--;
-        } else {
-            lu->unpinned++;
-            found = lu_pin_walk(n->then, lu);
-            lu->unpinned--;
-        }
-        if (found) {
-            return true;
-        }
-        return lu_pin_walk(n->next, lu);
+        int saved = lu->npins;
+        bool overflow = push_loop_pins(n->loop_pins, lu->pins, &lu->npins);
+        lu->unpinned += overflow;
+        bool found = lu_pin_walk(n->kind == ND_WHILE ? n->then : n->body, lu);
+        lu->unpinned -= overflow;
+        lu->npins = saved;
+        return found || lu_pin_walk(n->next, lu);
     }
     return lu_pin_walk(n->left_child, lu)
         || lu_pin_walk(n->right_child, lu)

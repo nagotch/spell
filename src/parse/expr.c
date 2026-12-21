@@ -2392,6 +2392,14 @@ Node* expr() {
     return assign();
 }
 
+Node* expr_list_item(void) {
+    bool saved = suppress_multi;
+    suppress_multi = true;
+    Node* item = expr();
+    suppress_multi = saved;
+    return item;
+}
+
 Node* stmt_expr(void) {
     return assign_impl(true);
 }
