@@ -394,6 +394,14 @@ void asm_emit_io_runtime_helpers(int used, bool tuple_alloc_count) {
     if (used & (1 << BUILTIN_READ_FILE_CHARS)) {
         emit_rt_read_file_chars();
     }
+    if (used & (1 << BUILTIN_STDIN_CHAR)) {
+        printf("__rt_spell_stdin_char:\n");
+        printf("sub rsp, 8\n");
+        printf("call getchar\n");
+        printf("add rsp, 8\n");
+        printf("movsxd rax, eax\n");
+        printf("ret\n");
+    }
     if (used & (1 << BUILTIN_READ_STDIN_CHARS)) {
         emit_rt_read_stdin_chars();
     }

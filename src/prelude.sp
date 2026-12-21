@@ -3268,3 +3268,61 @@ def ceil_div(a: int, b: int) -> int {
     if a % b != 0 { return q + 1; }
     return q;
 }
+
+# step 256: debug では区切り文字まで読み、次の入力を先取りしない。
+# 先行空白、終端1文字の消費、EOF での戻り値は一括読みと揃える。
+def __debug_read_int() -> int {
+    c = __spell_stdin_char();
+    while c == 32 || c == 10 || c == 13 || c == 9 {
+        c = __spell_stdin_char();
+    }
+    negative = c == 45;
+    if negative { c = __spell_stdin_char(); }
+    v = 0;
+    while 48 <= c && c <= 57 {
+        v = v * 10 + c - 48;
+        c = __spell_stdin_char();
+    }
+    if negative { return -v; }
+    return v;
+}
+
+def __debug_read_ints(n: int) -> [int] {
+    a = [0; n];
+    for i in n { a[i] = read_int(); }
+    return a;
+}
+
+def __debug_read_token() -> str {
+    c = __spell_stdin_char();
+    while c == 32 || c == 10 || c == 13 || c == 9 {
+        c = __spell_stdin_char();
+    }
+    a: [char] = [];
+    while c != -1 && c != 32 && c != 10 && c != 13 && c != 9 {
+        a.append(c);
+        c = __spell_stdin_char();
+    }
+    return str(a);
+}
+
+def __debug_read_line() -> str {
+    a: [char] = [];
+    c = __spell_stdin_char();
+    while c != -1 && c != 10 {
+        a.append(c);
+        c = __spell_stdin_char();
+    }
+    return str(a);
+}
+
+# 残り全体を返す read_str の終端は EOF。
+def __debug_read_str() -> str {
+    a: [char] = [];
+    c = __spell_stdin_char();
+    while c != -1 {
+        a.append(c);
+        c = __spell_stdin_char();
+    }
+    return str(a);
+}

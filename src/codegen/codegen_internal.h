@@ -77,6 +77,7 @@ void asm_emit_tuple_alloc_report(void);
 void asm_emit_byte_list(const char* bytes, int len);
 void asm_rt_dbg_reset(void);
 void asm_emit_run_location(Token* tok, bool from_prelude);
+void asm_emit_location_frame(int offset, bool restore);
 int asm_rt_new_dbg_site(Node* node, bool from_prelude, DbgSiteKind kind);
 void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
     bool used_unpack, bool used_shift, bool used_align);

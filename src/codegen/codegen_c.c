@@ -1025,6 +1025,7 @@ static int emit_expr(Node* node) {
                     "__rt_spell_read_stdin_chars",
                     "__rt_spell_int_to_str",
                     "__rt_spell_print_int",
+                    [BUILTIN_STDIN_CHAR] = "(int64_t)getchar",
                     [BUILTIN_CHAR_ARRAY_EQ] = "__rt_spell_word_array_eq",
                     [BUILTIN_INT_ARRAY_EQ] = "__rt_spell_word_array_eq",
                 };

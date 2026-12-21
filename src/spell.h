@@ -370,6 +370,7 @@ typedef enum {
     BUILTIN_INT_ARRAY_SLICE,
     BUILTIN_INT_ARRAY_SUM,
     BUILTIN_INT_ARRAY_MAX,
+    BUILTIN_STDIN_CHAR,
 } SpellBuiltin;
 
 typedef enum {

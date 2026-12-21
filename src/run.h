@@ -1,11 +1,16 @@
 #ifndef SPELL_RUN_H
 #define SPELL_RUN_H
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <time.h>
 
 #define SPELL_RUN_LOCATION_FD 198
 #define SPELL_RUN_PRELUDE_BIT 0x80000000u
-#define SPELL_RUN_LOCATION_SIZE 4
+typedef struct {
+    uint32_t site;
+    uint32_t user_line;
+} RunLocation;
 
 extern bool spell_run_mode;
 

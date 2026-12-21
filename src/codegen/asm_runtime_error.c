@@ -1,6 +1,7 @@
 #include "codegen_internal.h"
 #include "run.h"
 #include <sys/mman.h>
+#include <stddef.h>
 
 bool spell_run_mode;
 
@@ -32,14 +33,39 @@ void asm_rt_dbg_reset(void) {
 
 // エラー地点と同じトークンの行番号・prelude 区分を使う。
 void asm_emit_run_location(Token* tok, bool from_prelude) {
-    if (!tok || tok->line <= 0) {
+    if (!spell_debug_mode || !tok || tok->line <= 0 || (from_prelude && !spell_run_mode)) {
         return;
     }
     unsigned site = (unsigned)tok->line | (from_prelude ? SPELL_RUN_PRELUDE_BIT : 0);
     // 文と関数の境界では r11 は空いている。間接呼び出しは引数
     // 評価を終えてから r11 に呼び出し先をロードする。
-    printf("mov r11, [rip + __spell_run_location]\n");
-    printf("mov dword ptr [r11], 0x%08x\n", site);
+    if (spell_run_mode) {
+        printf("mov r11, [rip + __spell_run_location]\n");
+        if (!from_prelude) {
+            printf("mov dword ptr [r11 + %zu], %d\n", offsetof(RunLocation, user_line), tok->line);
+        }
+        printf("mov dword ptr [r11], 0x%08x\n", site);
+    } else {
+        printf("mov dword ptr [rip + __spell_user_line], %d\n", tok->line);
+    }
+}
+
+// prelude が利用者のコールバックを呼ぶ場合も、復帰時に元の位置へ戻す。
+void asm_emit_location_frame(int offset, bool restore) {
+    const char* addr = "[rip + __spell_user_line]";
+    const char* reg = "r10d";
+    if (spell_run_mode) {
+        printf("mov r11, [rip + __spell_run_location]\n");
+        addr = "[r11]";
+        reg = "r10";
+    }
+    if (restore) {
+        printf("mov %s, [rbp-%d]\n", reg, offset);
+        printf("mov %s, %s\n", addr, reg);
+    } else {
+        printf("mov %s, %s\n", reg, addr);
+        printf("mov [rbp-%d], %s\n", offset, reg);
+    }
 }
 
 int asm_rt_new_dbg_site(Node* node, bool from_prelude, DbgSiteKind kind) {
@@ -96,7 +122,7 @@ static void emit_run_location_runtime(void) {
     printf("jne .Lspell_run_mapped\n");
     printf("sub rsp, 8\n");
     printf("xor edi, edi\n");
-    printf("mov esi, %d\n", SPELL_RUN_LOCATION_SIZE);
+    printf("mov esi, %zu\n", sizeof(RunLocation));
     printf("mov edx, %d\n", PROT_WRITE);
     printf("mov ecx, %d\n", MAP_SHARED);
     printf("mov r8d, %d\n", SPELL_RUN_LOCATION_FD);
@@ -160,6 +186,24 @@ static void emit_rt_error_debug_body(const char* fn_label, const char* msg_label
     printf("lea rsi, [rip + __spell_dbg_tail]\n");
     printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_TAIL) - 1));
     printf("call write\n");
+    printf("lea rax, [rip + __spell_file_prelude]\n");
+    printf("cmp r12, rax\n");
+    printf("jne .Ldbg_no_caller%d\n", digit_label);
+    if (spell_run_mode) {
+        printf("mov rax, [rip + __spell_run_location]\n");
+        printf("mov r8d, [rax + %zu]\n", offsetof(RunLocation, user_line));
+    } else {
+        printf("mov r8d, [rip + __spell_user_line]\n");
+    }
+    printf("test r8d, r8d\n");
+    printf("je .Ldbg_no_caller%d\n", digit_label);
+    printf("mov edi, 2\n");
+    printf("lea rsi, [rip + __spell_dbg_caller]\n");
+    printf("mov edx, %zu\n", src_name ? strlen(src_name) : 0);
+    printf("lea rcx, [rip + __spell_file_user]\n");
+    printf("xor eax, eax\n");
+    printf("call dprintf\n");
+    printf(".Ldbg_no_caller%d:\n", digit_label);
     printf("mov rdi, 1\n");
     printf("call exit\n");
     printf("%s:\n", msg_label);
@@ -208,6 +252,9 @@ static void emit_dbg_sites(void) {
     asm_emit_byte_list(DBG_LOC_COLON, (int)(sizeof(DBG_LOC_COLON) - 1));
     printf("__spell_dbg_tail:\n");
     asm_emit_byte_list(DBG_LOC_TAIL, (int)(sizeof(DBG_LOC_TAIL) - 1));
+    static const char caller[] = "呼び出し元: %.*s: %u行目\n";
+    printf("__spell_dbg_caller:\n");
+    asm_emit_byte_list(caller, sizeof(caller));
     printf("__spell_file_user:\n");
     asm_emit_byte_list(user_name, (int)strlen(user_name));
     printf("__spell_file_prelude:\n");

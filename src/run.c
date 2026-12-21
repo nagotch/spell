@@ -236,10 +236,10 @@ static pid_t reap(pid_t child, int* status, int flags) {
 
 int run_program(int binary, char** argv, struct timespec timeout) {
     int fd = memfd_create("spell-location", MFD_CLOEXEC);
-    if (fd < 0 || ftruncate(fd, SPELL_RUN_LOCATION_SIZE) < 0) {
+    if (fd < 0 || ftruncate(fd, sizeof(RunLocation)) < 0) {
         os_error("実行位置の共有ファイルを作成できません");
     }
-    const volatile uint32_t* location = mmap(NULL, SPELL_RUN_LOCATION_SIZE,
+    const volatile RunLocation* location = mmap(NULL, sizeof(RunLocation),
         PROT_READ, MAP_SHARED, fd, 0);
     if (location == MAP_FAILED) {
         os_error("実行位置を共有できません");
@@ -305,17 +305,20 @@ int run_program(int binary, char** argv, struct timespec timeout) {
             int killed = kill(child, SIGKILL);
             result = reap(child, &status, 0);
             if (result > 0 && killed == 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) {
-                uint32_t site = *location;
+                uint32_t site = location->site;
                 fprintf(stderr, "タイムアウト（%.9g 秒）\n",
                     timeout.tv_sec + timeout.tv_nsec / 1e9);
                 if (site) {
                     fprintf(stderr, "%s:%" PRIu32 " で止まっていました\n",
                         site & SPELL_RUN_PRELUDE_BIT ? spell_prelude_src_name : argv[0],
                         site & ~SPELL_RUN_PRELUDE_BIT);
+                    if ((site & SPELL_RUN_PRELUDE_BIT) && location->user_line) {
+                        fprintf(stderr, "呼び出し元: %s:%" PRIu32 "\n", argv[0], location->user_line);
+                    }
                 } else {
                     fprintf(stderr, "ソースの実行位置を取得できませんでした\n");
                 }
-                munmap((void*)location, SPELL_RUN_LOCATION_SIZE);
+                munmap((void*)location, sizeof(RunLocation));
                 return 124;
             }
         }
@@ -325,6 +328,6 @@ int run_program(int binary, char** argv, struct timespec timeout) {
     } else if (reap(child, &status, 0) < 0) {
         os_error("実行用の子プロセスを回収できません");
     }
-    munmap((void*)location, SPELL_RUN_LOCATION_SIZE);
+    munmap((void*)location, sizeof(RunLocation));
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }

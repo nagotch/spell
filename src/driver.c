@@ -36,6 +36,41 @@ Function* load_program_prelude_text(char* text, char* path) {
     spell_loading_prelude = true;
     Function* prog = load_program_with(text, path);
     spell_loading_prelude = false;
+
+    // debug 用の定義を取り出し、元の関数とコンパイル時に差し替える。
+    // 提出用の生成コードにはモード判定を入れない。
+    static const char prefix[] = "__debug_read_";
+    Function* debug_readers = NULL;
+    for (Function** link = &prog; *link;) {
+        Function* fn = *link;
+        if (fn->klass || fn->len < sizeof(prefix) - 1
+                || memcmp(fn->name, prefix, sizeof(prefix) - 1)) {
+            link = &fn->next;
+            continue;
+        }
+        *link = fn->next;
+        fn->next = debug_readers;
+        debug_readers = fn;
+    }
+    if (spell_debug_mode) {
+        const int debug_len = sizeof("__debug_") - 1;
+        for (Function* fn = debug_readers; fn;) {
+            Function* next = fn->next;
+            Function** original = &prog;
+            while (*original && ((*original)->klass || (*original)->len != fn->len - debug_len
+                    || memcmp((*original)->name, fn->name + debug_len, fn->len - debug_len))) {
+                original = &(*original)->next;
+            }
+            if (!*original) {
+                error_internal("debug 用入力関数に対応する prelude の定義がありません");
+            }
+            fn->name = (*original)->name;
+            fn->len = (*original)->len;
+            fn->next = (*original)->next;
+            *original = fn;
+            fn = next;
+        }
+    }
     return prog;
 }
 

@@ -178,7 +178,80 @@ def test_run(work):
                 os.killpg(interrupted.pid, signal.SIGKILL)
 
 
+def test_stdin(work):
+    env = dict(os.environ, HOME=str(work))
+
+    def compile_mode(mode):
+        subprocess.run([SPELL, mode, "-o", "program", "main.sp"],
+                       cwd=work, env=env, check=True, timeout=15)
+        return [work / "program"]
+
+    def run(command, sample):
+        return subprocess.run(command, cwd=work, env=env, input=sample,
+                              capture_output=True, timeout=15)
+
+    def without_eof(command, sample):
+        with subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              start_new_session=True) as child:
+            try:
+                child.stdin.write(sample)
+                child.stdin.flush()
+                child.wait(timeout=10)
+                return child.returncode, child.stdout.read(), child.stderr.read()
+            finally:
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+
+    program = work / "main.sp"
+    program.write_text(
+        ">> x-, y;\n"
+        ">> a-[2];\n"
+        ">> m[1][2];\n"
+        ">>> t;\n"
+        ">>> ts[2];\n"
+        "line = in_line;\n"
+        'print(x, y, a, m[0], t, ts, line, sep="|");\n'
+    )
+    sample = b" -12x3\t4 5 6 7 token two three rest of line\r\n"
+    expected = (0, b"-13|3|3 4|6 7|token|two three|rest of line\r\n", b"")
+    result = run(compile_mode("--submit"), sample)
+    assert (result.returncode, result.stdout, result.stderr) == expected, result
+    assert without_eof(compile_mode("--debug"), sample) == expected
+    assert without_eof([SPELL, "main.sp"], sample) == expected
+
+    program.write_text(
+        'print(read_token().len);\n'
+        'print(read_line().len);\n'
+        'print(read_str().len);\n'
+        'print(read_ints_dec(2));\n'
+        'print(read_token().len, read_line().len, read_str().len);\n'
+    )
+    for mode in ("--submit", "--debug"):
+        command = compile_mode(mode)
+        for sample, expected_out in [
+            (b"", b"0\n0\n0\n-1 -1\n0 0 0\n"),
+            (b"\x00\xff a\r\nrest", b"2\n2\n4\n-1 -1\n0 0 0\n"),
+        ]:
+            result = run(command, sample)
+            assert (result.returncode, result.stdout, result.stderr) == (0, expected_out, b""), result
+
+    program.write_text('s = read_token();\nprint(\n    s[0]\n);\n')
+    for command in (compile_mode("--debug"), [SPELL, "main.sp"]):
+        result = run(command, b"")
+        assert result.returncode == 1 and b"prelude.sp: 52" in result.stderr, result
+        assert "呼び出し元: main.sp: 3行目" in result.stderr.decode(), result
+
+    program.write_text('print(\n    read_ints(2)\n);\n')
+    result = without_eof([SPELL, "main.sp", "--timeout", "0.5"], b"42\n")
+    assert result[0] == 124 and result[1] == b"", result
+    assert "prelude.sp:" in result[2].decode(), result
+    assert "呼び出し元: main.sp:2" in result[2].decode(), result
+
+
 
 with tempfile.TemporaryDirectory() as home:
     test_run(Path(home))
+with tempfile.TemporaryDirectory() as home:
+    test_stdin(Path(home))
 print("run mode tests passed")

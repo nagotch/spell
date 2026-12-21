@@ -445,8 +445,13 @@ static void emit_zero_gvar(int len, char* name) {
     }
 }
 
-// プロローグで退避した callee-saved を復元する（復帰経路の直前で呼ぶ）
+static int cg_saved_location;
+
+// プロローグで退避した実行位置と callee-saved を復元する。
 static void emit_restore_regs(void) {
+    if (cg_saved_location) {
+        asm_emit_location_frame(cg_saved_location, true);
+    }
     for (int i = 0; i < cg_nregvars; i++) {
         printf("mov %s, [rbp-%d]\n",
             cg_alloc_reg_names[cg_regvars[i].reg], cg_regvars[i].save_offset);
@@ -2600,6 +2605,12 @@ static void gen_construct_stores(Node* node) {
     }
 }
 
+static void emit_call_location(Node* node) {
+    if (spell_debug_mode && cg_current_fn) {
+        asm_emit_run_location(node->tok, cg_current_fn->from_prelude);
+    }
+}
+
 static void gen_construct(Node* node) {
     int args_cnt = 0;
     for (Node* arg = node->args; arg; arg = arg->next) {
@@ -2671,6 +2682,7 @@ static void gen_construct(Node* node) {
     }
     emit_push("rdi");
     if (node->func && !inlined) {
+        emit_call_location(node);
         emit_call_func(new_label(), node->func);
     }
 }
@@ -2686,6 +2698,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_WRITE_FILE_CHARS: return "__rt_spell_write_file_chars";
         case BUILTIN_STDERR_CHARS: return "__rt_spell_stderr_chars";
         case BUILTIN_EXIT: return "__rt_spell_exit";
+        case BUILTIN_STDIN_CHAR: return "__rt_spell_stdin_char";
         case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
         case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
         case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
@@ -2747,6 +2760,7 @@ static int checked_funcall_arg_count(Node* node) {
 // 解決済みの直接呼び出しを出し、戻りレジスタをそのまま残す。
 static void emit_direct_funcall(Node* node, int label, int args_cnt) {
     gen_call_args(node->args, args_cnt, 0, node->func);
+    emit_call_location(node);
     emit_call_func(label, node->func);
 }
 
@@ -2785,6 +2799,7 @@ static void gen_funcall(Node* node) {
         }
         gen_call_args(node->args, args_cnt, 0, NULL);
         char* rt = builtin_rt_name(node->builtin);
+        emit_call_location(node);
         emit_call(label, NULL, (int)strlen(rt), rt);
         emit_push("rax");
         return;
@@ -2800,6 +2815,7 @@ static void gen_funcall(Node* node) {
         // プログラム内の素の関数なら接頭辞つきラベルへ、そうでなければ
         // libc の外部シンボル（getchar 等）としてそのまま呼ぶ（step 78）
         gen_call_args(node->args, args_cnt, 0, NULL);
+        emit_call_location(node);
         emit_call_mangled(label, NULL, node->len, node->name,
                           is_plain_func_name(node->len, node->name));
         if (node->len == 7 && (!memcmp(node->name, "getchar", 7) || !memcmp(node->name, "putchar", 7))) {
@@ -2986,6 +3002,7 @@ static void gen_vcall(Node* node) {
     // 関数値経由で用意した引数と戻り値の規約をそのまま使う。
     int args_cnt = checked_funcall_arg_count(node);
     gen_call_args(node->args, args_cnt, 0, NULL);
+    emit_call_location(node);
     if (target) {
         if (!emit_vcall_int_expr(target, args_cnt)) {
             if (target->is_lambda) {
@@ -3007,6 +3024,7 @@ static void gen_member(Node* node) {
     gen(node->left_child);
     if (node->func) {
         emit_pop("rdi");
+        emit_call_location(node);
         emit_call_func(new_label(), node->func);
         emit_receive_inline_tuple_return(node, node->func->return_type);
         emit_push("rax");
@@ -3221,6 +3239,7 @@ static void gen_mcall(Node* node) {
         return;
     }
     Function* target = mcall_target(node);
+    emit_call_location(node);
     emit_call_func(new_label(), target);
     if (target != node->func && node->func->return_type->kind == TY_VOID) {
         // 末尾まで落ちた void ラッパーと同じ戻りレジスタの値。
@@ -3585,6 +3604,7 @@ static void gen_rax_minmax(Node* node) {
                 printf("mov rdi, [rbp-%d]\n", cur);
                 printf("mov rsi, [rbp-%d]\n", tmp);
             }
+            emit_call_location(node);
             emit_call_func(new_label(), node->func);
             printf("test rax, rax\n");
             printf("mov rax, [rbp-%d]\n", cur);
@@ -3962,7 +3982,7 @@ static void gen_rax_if(Node* node, bool discard) {
 }
 
 static void emit_run_statement(Node* node) {
-    if (spell_run_mode && node->kind != ND_BLOCK) {
+    if (spell_debug_mode && node->kind != ND_BLOCK) {
         asm_emit_run_location(node->tok, cg_current_fn->from_prelude);
     }
 }
@@ -5606,6 +5626,9 @@ void codegen(Function* prog) {
     if (spell_run_mode) {
         printf("__spell_run_location:\n");
         printf(".zero 8\n");
+    } else if (spell_debug_mode) {
+        printf("__spell_user_line:\n");
+        printf(".zero 4\n");
     }
     printf("__spell_argc:\n");
     printf(".zero %d\n", layout_word_bytes());
@@ -5717,7 +5740,7 @@ void codegen(Function* prog) {
             }
         }
         cg_current_fn = prog;
-        if (spell_run_mode && (prog->klass || !name_is(prog->name, prog->len, "main"))) {
+        if (spell_run_mode && prog->from_prelude) {
             asm_emit_run_location(prog->name_tok, prog->from_prelude);
         }
         // ブロックスコープの解放の積み重ねは関数ごとに作り直す
@@ -5731,6 +5754,11 @@ void codegen(Function* prog) {
         // 伸ばすと呼び出し位置のスタック整列のパリティが反転し、
         // 呼び出しの多い関数で大きく遅くなる（fib で実測）
         int frame_end = analyze_regalloc(prog);
+        cg_saved_location = 0;
+        if (spell_debug_mode && !prog->from_prelude) {
+            frame_end += layout_word_bytes();
+            cg_saved_location = frame_end;
+        }
         // step 128: 深度カウンタの種（関数入口では戻りアドレス分で 1）
         stack_depth = 1;
         emit_push("rbp");
@@ -5773,6 +5801,14 @@ void codegen(Function* prog) {
                 printf("call atexit\n");
                 printf(".Lspell_tuple_alloc_registered:\n");
             }
+        }
+        if (cg_saved_location) {
+            asm_emit_location_frame(cg_saved_location, false);
+            if (spell_run_mode && (prog->klass || !name_is(prog->name, prog->len, "main"))) {
+                asm_emit_run_location(prog->name_tok, false);
+            }
+        }
+        if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // prelude の初期化（step 104）は利用者の初期化より先に
             // 走らせる。prelude のグローバルが、利用者のトップ
             // レベル文から使えるようにするため
