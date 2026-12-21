@@ -1022,6 +1022,7 @@ static const char* op_text(BinOp op) {
         case OP_MUL: return "*";
         case OP_DIV: return "/";
         case OP_FDIV: return "//";
+        case OP_CEILDIV: return "/^";
         case OP_IN: return "in";
         case OP_NOTIN: return "not in";
         case OP_MOD: return "%";
@@ -1860,6 +1861,23 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
     if (node->op.binop == OP_FDIV) {
         return check_fdiv(node, lt, rt);
     }
+    if (node->op.binop == OP_CEILDIV) {
+        if (lt->kind != TY_INT || rt->kind != TY_INT) {
+            error_node(node, "演算子`/^`はint同士にのみ使えます");
+            return &ty_unknown;
+        }
+        Node* left = node->left_child;
+        Node* right = node->right_child;
+        left->next = right;
+        right->next = NULL;
+        node->kind = ND_FUNCALL;
+        node->name = "ceil_div";
+        node->len = 8;
+        node->args = left;
+        node->func = find_callable(NULL, "ceil_div", 8);
+        node->left_child = node->right_child = NULL;
+        return &ty_int;
+    }
     if (node->op.binop == OP_IN || node->op.binop == OP_NOTIN) {
         return check_in(node, lt, rt);
     }
@@ -2438,7 +2456,7 @@ static bool proj_hash_expr(Node* n) {
         case ND_BINOP:
             switch (n->op.binop) {
                 case OP_ADD: case OP_SUB: case OP_MUL:
-                case OP_DIV: case OP_MOD: case OP_POW:
+                case OP_DIV: case OP_MOD: case OP_POW: case OP_CEILDIV:
                     return proj_hash_expr(n->left_child)
                         && proj_hash_expr(n->right_child);
                 default:
@@ -4345,6 +4363,7 @@ static bool is_numeric_binop(BinOp op) {
         case OP_MOD:
         case OP_POW:
         case OP_FDIV:
+        case OP_CEILDIV:
         case OP_BITAND:
         case OP_BITOR:
         case OP_BITXOR:

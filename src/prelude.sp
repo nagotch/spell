@@ -3229,3 +3229,10 @@ def __eprintln(s: str) {
     nl: [char] = [10];
     __spell_stderr_chars(s._chars + nl);
 }
+
+# 整数の数学的な切り上げ除算。床商と剰余を使い、加算前のオーバーフローを避ける。
+def ceil_div(a: int, b: int) -> int {
+    q = a / b;
+    if a % b != 0 { return q + 1; }
+    return q;
+}
