@@ -25,6 +25,8 @@ compile_spell() {
 }
 
 tests=(
+    # step 253: 符号、優先順位、複合代入、continue と正規形。
+    'def main() { if 5/^2 != 3 or 6/^2 != 3 or -3/^2 != -1 or 3/^-2 != -1 or -3/^-2 != 2 or 0/^-2 != 0 { return 1; } if 1 + 5/^2 * 2 != 7 or 12/^5/^2 != 2 { return 2; } a = [7]; a[0] /^= -2; if a[0] != -3 { return 3; } s = 0; for i in 5 { if i == 2 { ^; } s += i; } if s != 8 { return 4; } for x in [-7, -6, -1, 0, 1, 6, 7] { for y in [-3, -2, 1, 2, 3] { if x /^ y != ceil_div(x, y) { return 5; } q = x /^ y; if (q - 1) * y >= x && y > 0 { return 6; } if q * y < x && y > 0 { return 7; } } } return 0; }|0'
     # step 250: 累積結果と値セマンティクス
     'def mx(a: int, b: int) -> int { if a > b { return a; } return b; } def main() { a = [3, -2, 4, -6]; if a.cumsum != [3, 1, 5, -1] { return 1; } if a.cumsum() != [3, 1, 5, -1] { return 2; } if a != [3, -2, 4, -6] { return 3; } if a.scan(mx) != [3, 3, 4, 4] { return 4; } if a.scan(_1 ^ _2) != [3, -3, -7, 3] { return 5; } e: [int] = []; if !(e.cumsum.len == 0 && e.scan(mx).len == 0) { return 6; } if !([7].cumsum == [7] && [7].scan(mx) == [7]) { return 7; } a = a.cumsum; if a != [3, 1, 5, -1] { return 8; } return 0; }|0'
     'def main() { a = ["ab", "c", "d"]; b = a.cumsum; if b != ["ab", "abc", "abcd"] { return 1; } b[0][0] = "X"; if !(a[0] == "ab" && b[1] == "abc") { return 2; } m = [mint99(1), mint99(2), mint99(3)]; n = m.cumsum; if !(n[0] == mint99(1) && n[1] == mint99(3) && n[2] == mint99(6) && m[1] == mint99(2)) { return 3; } return 0; }|0'
@@ -243,6 +245,8 @@ tests=(
 )
 
 error_tests=(
+    "def main() { return INF /^ 2; }|演算子\`/^\`はint同士にのみ使えます"
+    "def main() { return \"a\" /^ 2; }|演算子\`/^\`はint同士にのみ使えます"
     'class NoHash { x: int; } def main() { a: [NoHash] = []; a.unique(); }|クラス`NoHash`にメソッド`__hash__`は定義されていません'
     # step 240: クラス外の読み取り・代入・関数値呼び出しはフィールド名つきで拒否する
     'class Box { private value: int; } def main() { b = Box(); return b.value; }|フィールド`value`はprivate'
@@ -4691,6 +4695,26 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
 fi
+
+# step 253: ゼロ除数は整数 / と同じ終了状態になる。
+ceil_zero_dir=$(mktemp -d)
+ceil_zero_ok=1
+for op in / '/^'; do
+    printf 'def main() { b = 0; print(1 %s b); }\n' "$op" > "$ceil_zero_dir/input.sp"
+    if ! compile_spell "$ceil_zero_dir/program" "$ceil_zero_dir/input.sp"; then
+        ceil_zero_ok=0
+        break
+    fi
+    ("$ceil_zero_dir/program" > /dev/null 2>&1) 2>/dev/null
+    status=$?
+    if [ "$op" = / ]; then floor_zero_status=$status; else ceil_zero_status=$status; fi
+done
+if [ "$ceil_zero_ok" != 1 ] || [ "$floor_zero_status" = 0 ] || [ "$floor_zero_status" != "$ceil_zero_status" ]; then
+    echo "step 253: division by zero behavior differs"
+    fail_count=$((fail_count+1))
+fi
+rm -rf "$ceil_zero_dir"
+n=$((n+1))
 
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then

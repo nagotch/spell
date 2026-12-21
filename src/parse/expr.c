@@ -1033,6 +1033,9 @@ static Node* mul() {
             // frac 化は型検査で行う（OP_FDIV のまま渡す）
             node = create_binary_operation_node(OP_FDIV, node, unary());
             node->tok = op_tok;
+        } else if (consume("/^")) {
+            node = create_binary_operation_node(OP_CEILDIV, node, unary());
+            node->tok = op_tok;
         } else if (consume("/")) {
             node = create_binary_operation_node(OP_DIV, node, unary());
             node->tok = op_tok;
@@ -1832,7 +1835,7 @@ static bool token_ends_value(Token* t) {
 static bool is_assign_op_token(Token* t) {
     return sym_is(t, ":=") || sym_is(t, "=") || sym_is(t, "+=") || sym_is(t, "-=")
         || sym_is(t, "*=") || sym_is(t, "**=") || sym_is(t, "/=")
-        || sym_is(t, "//=") || sym_is(t, "%=")
+        || sym_is(t, "//=") || sym_is(t, "/^=") || sym_is(t, "%=")
         || sym_is(t, "&=") || sym_is(t, "|=") || sym_is(t, "^=")
         || sym_is(t, "<<=") || sym_is(t, ">>=");
 }
@@ -2260,6 +2263,16 @@ static Node* assign() {
         assign_node->offset = locals->offset;
         register_any();
         assign_node->op.binop = OP_DIV;
+        assign_node->tok = node->tok;
+        assign_node->left_child = node;
+        assign_node->right_child = assign();
+        node = assign_node;
+    } else if (consume("/^=")) {
+        Node* assign_node = create_node(ND_OPASSIGN);
+        register_any();
+        assign_node->offset = locals->offset;
+        register_any();
+        assign_node->op.binop = OP_CEILDIV;
         assign_node->tok = node->tok;
         assign_node->left_child = node;
         assign_node->right_child = assign();
