@@ -25,6 +25,12 @@ compile_spell() {
 }
 
 tests=(
+    # step 255: 集合の構築、所属確認、参照、反復と集合演算。
+    'def main() { s = Set<int>(); if s or s.len != 0 or 8 in s or !(8 not in s) { return 1; } if s.len != 0 { return 2; } s.add(2); s.add(2); s.add(3); if !s or s.len != 2 or 2 not in s or 4 in s { return 3; } t = s; t.add(4); s.add(5); if 4 not in s or 5 not in t or t.len != 4 or s.len != 4 { return 4; } a = [3, 1, 3, 2]; u = Set(a); if u.len != 3 { return 5; } n = 0; x@u: { n = n * 10 + x; u.add(9); } if n != 312 or u.len != 4 { return 6; } return 0; }|0'
+    'def main() { a = Set([1, 2, 3]); b = Set([3, 4]); u = a.union(b); i = a.intersection(b); d = a.diff(b); if a.len != 3 or b.len != 2 or u.len != 4 or i.len != 1 or 3 not in i or d.len != 2 or 1 not in d or 2 not in d { return 1; } u.add(8); if 8 in a or 8 in b { return 2; } return 0; }|0'
+    'def main() { a = Set(["aa", "bb", "aa"]); b = a; b.add("cc"); if a.len != 3 or "cc" not in a or "bb" not in b { return 1; } p = Set([{1, 2}, {2, 1}, {1, 2}]); q = p; q.add({3, 4}); if p.len != 3 or {1, 2} not in p or {3, 4} not in p or q.len != 3 { return 2; } return 0; }|0'
+    'def takes(s: Set<str>) -> int { s.add("x"); return s.len; } def make() -> Set<str> { return Set(); } def main() { s = Set(); s.add(42); if 42 not in s { return 1; } t: Set<str> = Set(); t.add("a"); if "a" not in t or takes(Set()) != 1 { return 2; } u = make(); u.add("b"); if "b" not in u { return 3; } return 0; }|0'
+    'def count(s: Set) -> int { return s.len; } def main() { s: Set = Set(); s.add(7); if 7 not in s or count(s) != 1 { return 1; } return 0; }|0'
     # step 253: 符号、優先順位、複合代入、continue と正規形。
     'def main() { if 5/^2 != 3 or 6/^2 != 3 or -3/^2 != -1 or 3/^-2 != -1 or -3/^-2 != 2 or 0/^-2 != 0 { return 1; } if 1 + 5/^2 * 2 != 7 or 12/^5/^2 != 2 { return 2; } a = [7]; a[0] /^= -2; if a[0] != -3 { return 3; } s = 0; for i in 5 { if i == 2 { ^; } s += i; } if s != 8 { return 4; } for x in [-7, -6, -1, 0, 1, 6, 7] { for y in [-3, -2, 1, 2, 3] { if x /^ y != ceil_div(x, y) { return 5; } q = x /^ y; if (q - 1) * y >= x && y > 0 { return 6; } if q * y < x && y > 0 { return 7; } } } return 0; }|0'
     # step 250: 累積結果と値セマンティクス
@@ -248,6 +254,7 @@ error_tests=(
     'def main() { for x, y in zip([1], [2], [3]) {} }|同じ個数のループ変数'
     'def main() { x,y@[1].enum,[2] {} }|糖衣を使えません'
     'def main() { for x, y in zip([1], 2) {} }|配列または文字列が必要です'
+    "class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { s = Set<P>(); s.add(P(1)); return 0; }|メソッド\`__hash__\`は定義されていません"
     'def main() { a = 1; b = 2; return a<=>b; }|式には使えません'
     'def main() { a = 1; b = 2; x = (a<->b); }|式には使えません'
     'def main() { a = 1; b = "x"; a<=>b; }|両辺は同じ型'

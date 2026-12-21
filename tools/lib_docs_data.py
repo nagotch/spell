@@ -439,7 +439,39 @@ PAGES = [
                  "<code>grow_table</code> というメソッドも持っていますが、実装の都合で公開されているだけで、"
                  "利用側から呼ぶものではありません。"),
     ],
-    "related": ["zero_int", "zero_bool", "zero_str", "pos2", "array"],
+    "related": ["zero_int", "zero_bool", "zero_str", "pos2", "array", "set"],
+},
+
+# ---------------------------------------------------------------- Set
+{
+    "slug": "set",
+    "name": "Set<T>",
+    "kind": "クラス",
+    "group": "コレクション",
+    "summary": "重複しない要素の集合",
+    "keywords": ["集合", "set", "ハッシュ"],
+    "signature": "class Set<T>",
+    "intro": [
+        "<code>Set&lt;int&gt;()</code> は空集合を作り、<code>Set([1, 2, 1])</code> は配列から要素型を推論します。"
+        "<code>Set()</code> は期待型があればそれを使い、型が決まらなければ <code>int</code> になります。型注釈の <code>Set</code> は <code>Set&lt;int&gt;</code> の省略形です。"
+        "波括弧は <code>Pos2</code> / <code>Pos3</code> のリテラルで、集合リテラルはありません。",
+        "<code>Set</code> は <code>Dict</code> と同じ参照セマンティクスのクラスです。代入した変数は同じ集合を共有し、一方への変更は他方からも見えます。",
+    ],
+    "sections": [
+        ("h2", "メソッドと演算"),
+        ("methods", [
+            ("add(x: T)", "要素を追加する。既存の要素なら変化しない", "add"),
+            ("x in s / x not in s", "所属を調べる", "in"),
+            ("len", "要素数（s.len）", "len"),
+            ("union(other: Set<T>) -> Set<T>", "和集合を新しく作る", "union"),
+            ("intersection(other: Set<T>) -> Set<T>", "積集合を新しく作る", "intersection"),
+            ("diff(other: Set<T>) -> Set<T>", "差集合を新しく作る", "diff"),
+        ]),
+        ("p", "要素には <a href=\"dict.html\">Dict</a> のキーと同じく <code>__hash__</code> と <code>__eq__</code> が必要です。等しい要素は等しいハッシュを返す必要があります。削除メソッドはありません。"),
+        ("p", "条件では空でなければ真です。<code>x@s:</code> による反復は挿入順で、開始時点のスナップショットを使います。反復中に追加した要素はその反復には現れません。"),
+        ("example", {"title": "構築と集合演算", "code": "a = Set([1, 2, 1])\nb = Set([2, 3])\na.add(4)\n<< a.len\n<< 2 in a\n<< a.intersection(b).len\nx@a:\n    << x", "stdout": "3\ntrue\n1\n1\n2\n4\n"}),
+    ],
+    "related": ["dict", "array", "pos2"],
 },
 
 # ---------------------------------------------------------------- Deque

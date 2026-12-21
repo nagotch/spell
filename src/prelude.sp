@@ -1762,6 +1762,38 @@ def chr(n: int) -> str {
     return __char_strs[n % 256];
 }
 
+# 集合。所属確認は Dict.has を使い、欠損キーを作らない。
+# 反復は Dict と同じく開始時点の挿入順のスナップショット。
+class Set<T> {
+    private data: Dict<T, bool>;
+    def __init__(self) { self.data = Dict<T, bool>(zero_bool); }
+    def __init__(self, a: [T]) {
+        self.data = Dict<T, bool>(zero_bool);
+        for x in a { self.add(x); }
+    }
+    def add(self, x: T) { self.data[x] = true; }
+    def __contains__(self, x: T) -> bool { return self.data.has(x); }
+    def len(self) -> int { return self.data.len; }
+    def __bool__(self) -> bool { return self.data.__bool__(); }
+    def __iter__(self) -> DictIter<T> { return self.data.__iter__(); }
+    def union(self, other: Set<T>) -> Set<T> {
+        result = Set<T>();
+        for x in self { result.add(x); }
+        for x in other { result.add(x); }
+        return result;
+    }
+    def intersection(self, other: Set<T>) -> Set<T> {
+        result = Set<T>();
+        for x in self { if (x in other) { result.add(x); } }
+        return result;
+    }
+    def diff(self, other: Set<T>) -> Set<T> {
+        result = Set<T>();
+        for x in self { if (x not in other) { result.add(x); } }
+        return result;
+    }
+}
+
 # 両端キュー（Queue としても Stack としても使える）。円環バッファで、
 # 先頭位置 head と要素数 n だけを動かすので、両端の出し入れは容量の
 # 倍増を除いて定数時間。生成は Dict と同じく既定値ファクトリを

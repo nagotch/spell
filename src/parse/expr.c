@@ -2936,6 +2936,15 @@ static Type* parse_type_head(bool elem_head) {
                 }
                 return applied;
             }
+            // 型注釈の Set は Set<int> の省略形。
+            if (klass->len == 3 && !memcmp(klass->name, "Set", 3) && klass->tparam_count == 1) {
+                Type* applied = calloc(1, sizeof(Type));
+                applied->kind = TY_CLASS;
+                applied->klass = klass;
+                applied->targ_count = 1;
+                applied->targs[0] = &ty_int;
+                return applied;
+            }
             anno = klass->type;
         }
     }

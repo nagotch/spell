@@ -3840,6 +3840,11 @@ static bool is_deque(Class* klass) {
     return (o->len == 5 && !memcmp(o->name, "Deque", 5));
 }
 
+static bool is_set(Class* klass) {
+    Class* o = klass->origin ? klass->origin : klass;
+    return (o->len == 3 && !memcmp(o->name, "Set", 3));
+}
+
 // 要素型の既定値を返す prelude 関数の参照ノードを作る。自動で作れるのは
 // int / inf / bool / str / Pos2 / Pos3 だけで、それ以外は NULL を返す。
 // 利用者が手で書いた `Deque(zero_int)` の引数と全く同じ形のノードにする
@@ -4108,10 +4113,10 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
                 }
             }
         }
-        // Deque は、それでも決まらない要素型の既定を int とする
+        // Deque と Set は、それでも決まらない要素型の既定を int とする
         // （step 76）。Dict のファクトリは無いキーの初期値として観測
         // できる意味論を持つため、一般のジェネリッククラスには広げない
-        if (is_deque(klass)) {
+        if (is_deque(klass) || is_set(klass)) {
             for (int i = 0; i < klass->tparam_count; i++) {
                 if (!gtargs[i]) {
                     gtargs[i] = &ty_int;
