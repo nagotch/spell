@@ -25,6 +25,9 @@ compile_spell() {
 }
 
 tests=(
+    # step 250: 累積結果と値セマンティクス
+    'def mx(a: int, b: int) -> int { if a > b { return a; } return b; } def main() { a = [3, -2, 4, -6]; if a.cumsum != [3, 1, 5, -1] { return 1; } if a.cumsum() != [3, 1, 5, -1] { return 2; } if a != [3, -2, 4, -6] { return 3; } if a.scan(mx) != [3, 3, 4, 4] { return 4; } if a.scan(_1 ^ _2) != [3, -3, -7, 3] { return 5; } e: [int] = []; if !(e.cumsum.len == 0 && e.scan(mx).len == 0) { return 6; } if !([7].cumsum == [7] && [7].scan(mx) == [7]) { return 7; } a = a.cumsum; if a != [3, 1, 5, -1] { return 8; } return 0; }|0'
+    'def main() { a = ["ab", "c", "d"]; b = a.cumsum; if b != ["ab", "abc", "abcd"] { return 1; } b[0][0] = "X"; if !(a[0] == "ab" && b[1] == "abc") { return 2; } m = [mint99(1), mint99(2), mint99(3)]; n = m.cumsum; if !(n[0] == mint99(1) && n[1] == mint99(3) && n[2] == mint99(6) && m[1] == mint99(2)) { return 3; } return 0; }|0'
     'def main() { a: [int] = []; if a.unique().len != 0 { return 1; } if [7, 7, 7].unique() != [7] { return 2; } if [3, 1, 2].unique() != [3, 1, 2] { return 3; } a = [3, 1, 3, 2, 1]; if a.unique() != [3, 1, 2] { return 4; } if a.unique().sorted() != [1, 2, 3] { return 5; } if a != [3, 1, 3, 2, 1] { return 6; } return 0; }|0'
     'def main() { a = ["bb", "aa", "bb"]; b = a.unique(); b[0][0] = "X"; if !(a[0] == "bb" && b[0] == "Xb" && b[1] == "aa") { return 1; } p = [(1, 2), (2, 1), (1, 2)]; q = p.unique(); if !(q.len == 2 && q[0] == (1, 2) && q[1] == (2, 1)) { return 2; } return 0; }|0'
     # step 244: 強制フォールバック、部分区間、重複、境界長。
