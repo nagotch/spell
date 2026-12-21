@@ -245,6 +245,9 @@ tests=(
 )
 
 error_tests=(
+    'def main() { for x, y in zip([1], [2], [3]) {} }|同じ個数のループ変数'
+    'def main() { x,y@[1].enum,[2] {} }|糖衣を使えません'
+    'def main() { for x, y in zip([1], 2) {} }|配列または文字列が必要です'
     'def main() { a = 1; b = 2; return a<=>b; }|式には使えません'
     'def main() { a = 1; b = 2; x = (a<->b); }|式には使えません'
     'def main() { a = 1; b = "x"; a<=>b; }|両辺は同じ型'
@@ -1157,6 +1160,7 @@ run_suite test_expr.sp
 run_suite test_stmt.sp
 run_suite test_func.sp
 run_suite test_array.sp
+run_suite test_zip.sp
 run_suite test_class.sp
 run_suite test_str.sp
 run_suite test_exchange.sp

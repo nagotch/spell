@@ -30,6 +30,7 @@ void note_top_all_locals();
 extern bool is_top_level;
 
 // expr.c
+Node* expr_list_item(void);
 Node* expr();
 Node* stmt_expr(void);
 bool const_int_value(Node* node, long* out);

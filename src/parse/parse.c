@@ -539,6 +539,7 @@ static Node* make_for_unpack(Node* targets, Node* init, Token* kw);
 static Node* stmt_branch(Token* hdr);
 static Node* suite_body(Token* hdr);
 static Node* header_expr();
+static Node* parallel_header_expr();
 static Node* cond_expr();
 
 // step 171: 1行形 `=>:` スイート本体が末尾の `;` を消費済みである印
@@ -951,7 +952,7 @@ static Node* stmt() {
         // の多重代入とは直後の記号で区別できる
         Node* targets = parse_loop_targets();
         consume("@");
-        return make_for_unpack(targets, header_expr(), start);
+        return make_for_unpack(targets, parallel_header_expr(), start);
     } else if (token->kind == TK_IDENT && token->next->kind == TK_SYMBOL && token->next->len == 1 && token->next->str[0] == '@') {
         Token* var = consume_ident();
         consume("@");
@@ -1942,15 +1943,38 @@ static Node* cond_expr() {
 // for の頭の式（反復対象・回数）を読む。その直後の `:` は suite の
 // 区切りになり得るため、式の中の型注釈は「型 = 」と続く場合だけ
 // 注釈として扱う（expr.c の suppress_anno）
-static Node* header_expr() {
+static Node* read_header_expr(bool list_item) {
     bool saved = suppress_anno;
     int saved_suite = suite_lambda_ctx;
     suppress_anno = true;
     suite_lambda_ctx = SUITE_CTX_NONE;
-    Node* node = expr();
+    Node* node = list_item ? expr_list_item() : expr();
     suppress_anno = saved;
     suite_lambda_ctx = saved_suite;
     return node;
+}
+
+static Node* header_expr() {
+    return read_header_expr(false);
+}
+
+// 記号形の対象列は、正規形と同じ呼び出しノードへまとめる。
+static Node* parallel_header_expr() {
+    Node* first = read_header_expr(true);
+    if (!consume(",")) {
+        return first;
+    }
+    Node* zip = create_node(ND_FUNCALL);
+    zip->name = "zip";
+    zip->len = 3;
+    zip->tok = first->tok;
+    zip->args = first;
+    Node* tail = first;
+    do {
+        tail->next = read_header_expr(true);
+        tail = tail->next;
+    } while (consume(","));
+    return zip;
 }
 
 static Node* stmt_for(Token* kw) {
