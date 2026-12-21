@@ -22,6 +22,10 @@ bool expr_is_fresh(Node* expr) {
         return expr_is_fresh(expr->left_child);
     }
     switch (expr->kind) {
+        case ND_MEMBER:
+            // 配列を返す括弧なしメソッドも、通常の呼び出しと同じ所有規則。
+            return expr->func && expr->func->return_type
+                && expr->func->return_type->kind == TY_ARRAY;
         case ND_CONDITIONAL:
         case ND_ARRAY:
         case ND_NEWARRAY:

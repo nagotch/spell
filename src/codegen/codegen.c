@@ -5658,6 +5658,17 @@ void codegen(Function* prog) {
         printf("\n");
         print_func_label_fn(prog);
         printf(":\n");
+        // int の加算と新しい配列の構築を同じ走査で行う。
+        // Debug とその他の要素型では prelude の本体を生成する。
+        Class* klass = prog->klass;
+        if (!spell_debug_mode && prog->from_prelude && klass && klass->origin
+                && name_is(klass->origin->name, klass->origin->len, "array")
+                && klass->targ_count == 1 && klass->targs[0]->kind == TY_INT
+                && name_is(prog->name, prog->len, "cumsum")) {
+            asm_emit_int_array_cumsum();
+            prog = prog->next;
+            continue;
+        }
         if (emit_frameless_leaf(prog)) {
             prog = prog->next;
             continue;

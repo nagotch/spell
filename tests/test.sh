@@ -2007,8 +2007,8 @@ one_rangeproof_test() {
     fi
     awk -v lbl="^$2:" '$0 ~ lbl {f=1; print; next} f && /^[A-Za-z_$][A-Za-z0-9_.$]*:/{exit} f' rpchk.s > rpchk_fn.s
     got=$(grep -cE 'j(ae|ge) __rt_spell_index_error' rpchk_fn.s)
-    if [ "$got" != "$3" ]; then
-        echo "rangeproof test failed: jumps=$got want=$3: $1"
+    if [ ! -s rpchk_fn.s ] || [ "$got" != "$3" ]; then
+        echo "rangeproof test failed: label=$2 jumps=$got want=$3: $1"
         fail_count=$((fail_count+1))
     fi
     rm -f rpchk.sp rpchk.s rpchk_fn.s
@@ -2027,6 +2027,9 @@ one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]
 one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: { a.append(i); s = s + a[i]; } print(s); return 0; }" "main" 1
 # 本体で短い配列に付け替えると証明しない（確認が残る）
 one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@3: { a = [4, 5]; s = s + a[i]; } print(s); return 0; }" "main" 1
+# step 252: 累積配列のループ内には境界検査を生成しない。
+one_rangeproof_test 'def main() { print([1, 2, 3].cumsum); }' 'class[$]array[$]int[.]cumsum' 0
+one_rangeproof_test 'def add(a: int, b: int) -> int { return a + b; } def main() { print([1, 2, 3].scan(add)); }' 'class[$]array[$]int[.]scan' 0
 # step 238: i - 1 は正規化のみ。i - a.len は i に正規化できる。
 one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }" "main" 0
 one_rangeproof_test 'def main() { a = [11, 22, 33]; for i in 0..a.len { print(a[i - a.len]); } }' main 0
@@ -4604,6 +4607,7 @@ one_io_test "$step221_source" "" "0 -5000000000 5000000042\n-1999999958 50000000
 one_nasm_test "$step221_source"
 if [ "$BACKEND" = "asm" ]; then
     one_io_test 'def main() { print([9223372036854775807, 1].sum(), [9223372036854775807, 1, -1].sum()); }' "" "-9223372036854775808 9223372036854775807\n"
+    one_io_test 'def main() { a = [9223372036854775807, 1, -1]; b = a.cumsum; print(b); r = 0..2; print(b.sum(r)); b[0] = 2; print(b.sum(r), a[0]); }' "" "9223372036854775807 -9223372036854775808 9223372036854775807\n-1\n-9223372036854775806 9223372036854775807\n"
     one_io_test 'def main() { a = [1, 2, 3]; r = 1..3; print(a.sum(r), a.sum(r)); a[2] = 40; b: [inf] = [5000000000, 42]; print(a.sum(r), a.sum(), b.sum()); }' "" "5 5\n42 43 5000000042\n"
     one_reach_test 'def main() { print([1, 2, 3].sum()); }' '__rt_spell_int_array_sum' 'class$array$int.sum'
     one_reach_test 'def main() { a = [1, 2, 3]; print(a.sum(0..2), [i * 2 i@4].sum()); }' '__rt_spell_rangesum' '__rt_spell_int_array_sum'

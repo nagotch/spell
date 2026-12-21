@@ -807,11 +807,10 @@ class array<T> {
     # 元の配列を変更せず、先頭からの累積和を返す。
     def cumsum(ro self) -> [T] {
         r: [T] = self;
-        i = 1;
-        n = r.len;
-        while (i < n) {
-            r[i] = r[i - 1] + r[i];
-            i = i + 1;
+        # カウンタ反復では空配列・1要素ともに本体を実行しない。
+        # r.len を上限の式に残し、i と i + 1 の範囲を証明できるようにする。
+        for i in r.len - 1 {
+            r[i + 1] = r[i] + r[i + 1];
         }
         return r;
     }
@@ -819,11 +818,8 @@ class array<T> {
     # 最初の要素を種に、左から f を適用した途中結果を返す。
     def scan(ro self, f: fn(T, T) -> T) -> [T] {
         r: [T] = self;
-        i = 1;
-        n = r.len;
-        while (i < n) {
-            r[i] = f(r[i - 1], r[i]);
-            i = i + 1;
+        for i in r.len - 1 {
+            r[i + 1] = f(r[i], r[i + 1]);
         }
         return r;
     }
