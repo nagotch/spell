@@ -48,6 +48,7 @@ void asm_emit_rt_fstr(int zero_lit);
 
 // asm_runtime_array.c
 void asm_emit_rt_int_array_slice(void);
+void asm_emit_int_array_cumsum(void);
 void asm_emit_rt_array_eq(SpellBuiltin builtin);
 void asm_emit_rt_int_array_count(void);
 void asm_emit_rt_int_array_max(void);

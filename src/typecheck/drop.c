@@ -197,6 +197,8 @@ static bool rhs_is_owned_fresh(Node* e) {
         case ND_BLOCK:
             // 内包表記の書き換えブロック（step 134）
             return e->comp_block;
+        case ND_MEMBER:
+            return expr_is_fresh(e);
         case ND_FUNCALL:
         case ND_MCALL:
             return e->func && e->func->return_type
@@ -1060,6 +1062,7 @@ bool temp_is_producer(Node* e) {
         case ND_FUNCALL:
         case ND_MCALL:
         case ND_VCALL:
+        case ND_MEMBER:
             return rhs_is_owned_fresh(e);
         default:
             return false;
@@ -1082,6 +1085,8 @@ static bool temp_is_effect(Node* e) {
         return false;
     }
     switch (e->kind) {
+        case ND_MEMBER:
+            return e->func != NULL;
         case ND_FUNCALL:
         case ND_MCALL:
         case ND_VCALL:
@@ -1233,8 +1238,9 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             e->right_child = hoist_expr(e->right_child, th, false, always);
             break;
         case ND_MEMBER:
-            e->left_child = hoist_expr(e->left_child, th,
-                proj_result_keeps_base(e->type) ? escape : false, always);
+            e->left_child = hoist_expr(e->left_child, th, expr_is_fresh(e)
+                ? temp_call_escapes(e, -1) : proj_result_keeps_base(e->type) && escape,
+                always);
             break;
         case ND_SLICE:
         case ND_LEN:

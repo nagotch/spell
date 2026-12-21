@@ -1,5 +1,37 @@
 #include "codegen_internal.h"
 
+// [int].cumsum の本体。入力は借用し、結果の配列を1回の走査で埋める。
+void asm_emit_int_array_cumsum(void) {
+    int header = layout_array_header_bytes();
+    int word = layout_word_bytes();
+    int loop = cg_new_label();
+    int done = cg_new_label();
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレスと24バイトの作業領域
+    printf("sub rsp, 24\n");
+    printf("mov [rsp], rdi\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("mov [rsp+8], rcx\n");
+    printf("lea rdi, [rcx*%d+%d]\n", word, header);
+    cg_emit_rt_call("malloc");
+    printf("mov rsi, [rsp]\n");
+    printf("mov rcx, [rsp+8]\n");
+    printf("add rsp, 24\n");
+    cg_set_stack_depth(saved_depth);
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("add rax, %d\n", header);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", done);
+    printf("xor edx, edx\n");
+    printf("xor edi, edi\n");
+    printf(".L%d:\n", loop);
+    printf("add rdx, [rsi+rdi*%d]\n", word);
+    printf("mov [rax+rdi*%d], rdx\n", word);
+    printf("inc rdi\n");
+    printf("cmp rdi, rcx\n");
+    printf("jb .L%d\n", loop);
+    printf(".L%d:\nret\n", done);
+}
+
 // ---- 配列組み込み・キャッシュ付き区間和ランタイムヘルパ（step 236 分離） ----
 
 // rdi = self、rsi = lo、rdx = hi。境界は 0 <= lo <= hi <= self.len。
