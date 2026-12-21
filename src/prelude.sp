@@ -804,6 +804,30 @@ class array<T> {
         return result;
     }
 
+    # 元の配列を変更せず、先頭からの累積和を返す。
+    def cumsum(ro self) -> [T] {
+        r: [T] = self;
+        i = 1;
+        n = r.len;
+        while (i < n) {
+            r[i] = r[i - 1] + r[i];
+            i = i + 1;
+        }
+        return r;
+    }
+
+    # 最初の要素を種に、左から f を適用した途中結果を返す。
+    def scan(ro self, f: fn(T, T) -> T) -> [T] {
+        r: [T] = self;
+        i = 1;
+        n = r.len;
+        while (i < n) {
+            r[i] = f(r[i - 1], r[i]);
+            i = i + 1;
+        }
+        return r;
+    }
+
     # 全要素を先頭から `+` で畳み込んだ値。要素型に `__add__` が必要で、
     # 戻り値は要素型そのもの（[str] なら連結、座標型なら成分ごとの和）。
     # 積算は最初の要素から始めるため、この本体が空で呼ばれることは
