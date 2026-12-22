@@ -40,10 +40,10 @@ void warn_index(Node* access, Node* index, long value, long len,
         return;
     }
     if (iteration) {
-        warning_at(start, end,
+        error_at(start, end,
             "ループ変数が%ldのとき、添え字%ldは長さ%ldの範囲外です", *iteration, value, len);
     } else {
-        warning_at(start, end, "添え字%ldは長さ%ldの範囲外です", value, len);
+        error_at(start, end, "添え字%ldは長さ%ldの範囲外です", value, len);
     }
 }
 
@@ -2281,14 +2281,14 @@ static void rp_warn_outside(Node* access, const AffForm* len, const RpBounds* bo
     }
     if (len->n == 0) {
         if (have_val) {
-            warning_at(start, end, "添え字%ldは長さ%ldの範囲外です", value, len->c);
+            error_at(start, end, "添え字%ldは長さ%ldの範囲外です", value, len->c);
         } else {
-            warning_at(start, end, "添え字は長さ%ldの範囲外です", len->c);
+            error_at(start, end, "添え字は長さ%ldの範囲外です", len->c);
         }
     } else if (have_val) {
-        warning_at(start, end, "添え字%ldは常に対象の範囲外です", value);
+        error_at(start, end, "添え字%ldは常に対象の範囲外です", value);
     } else {
-        warning_at(start, end, "添え字は常に対象の範囲外です");
+        error_at(start, end, "添え字は常に対象の範囲外です");
     }
 }
 
@@ -2598,7 +2598,7 @@ static void rp_flow_join(RpFacts* out, RpFacts* a, RpFacts* b) {
             const RpFacts* other = paths[1 - edge];
             for (int i = 0; i < from->n; i++) {
                 const RpFact* fact = &from->v[i];
-                if (fact->kind != AFF_LEN || !fact->clamped || rp_facts_has(out, fact)) {
+                if (fact->kind != AFF_LEN || rp_facts_has(out, fact)) {
                     continue;
                 }
                 int j = rp_facts_find(other, &fact->key, AFF_LEN);
@@ -2614,7 +2614,8 @@ static void rp_flow_join(RpFacts* out, RpFacts* a, RpFacts* b) {
                         && count.n == 0 && (count.c < 0 ? 0 : count.c) == other->v[j].form.c) {
                     RpHyp hyp = {0};
                     RpBounds bounds = {from, &clean, NULL, &hyp};
-                    if (count.c >= 0 && rp_ge(&common.form, &(AffForm){0}, &bounds)) {
+                    if (!fact->clamped
+                            || (count.c >= 0 && rp_ge(&common.form, &(AffForm){0}, &bounds))) {
                         common.clamped = false;
                     }
                     if (!rp_facts_has(out, &common)) {
@@ -3566,10 +3567,15 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guar
                     clamped = false;
                 }
             }
-            long min;
-            if (have && clamped && rp_fits_int(&expanded)
-                    && aff_lower_bound(&expanded, &min) && min >= 0) {
-                clamped = false;
+            if (have && clamped) {
+                long min;
+                RpHyp hyp = {0};
+                RpBounds bounds = {facts, guard, NULL, &hyp};
+                if ((rp_fits_int(&expanded) && aff_lower_bound(&expanded, &min) && min >= 0)
+                        || (rp_fits_at(&expanded, &bounds)
+                            && rp_ge(&expanded, &(AffForm){0}, &bounds))) {
+                    clamped = false;
+                }
             }
             if (have && kind == AFF_VAR && !rp_fits_int(&expanded)) {
                 kind = RP_WRAP;

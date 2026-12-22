@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check bounds warnings over LSP's publishDiagnostics notification."""
+"""Check provably out-of-bounds errors over LSP's publishDiagnostics notification."""
 import json
 import subprocess
 from pathlib import Path
@@ -48,6 +48,9 @@ CASES = [
     ('a = [1, 2, 3]\n<< a[2]\n<< a[-3]\n<< a?[3]\n', []),
     ('a = [1, 2]\ndef grow() { a.append(3) }\ngrow()\n<< a[2]\n', []),
     ('a = [1, 2]\nif a.len > 2 { << a[2] }\n', []),
+    ('>>n::1<=n<=1e5\na=[0]*n\n<<a[n]\n', ['']),
+    ('>>n::1<=n<=1e5\na=[0; n]\n<<a[n]\n', ['']),
+    ('>>n::1<=n<=1e5\na=[0]*n\n<<a[n-1]\n', []),
 ]
 
 
@@ -87,11 +90,14 @@ for number, (source, expected) in enumerate(CASES):
     if expected is None:
         assert errors and not bounds, (source, diagnostics)
         continue
-    assert not errors, (source, diagnostics)
     assert len(bounds) == len(expected), (source, diagnostics)
+    assert len(errors) == len(expected), (source, diagnostics)
     for diagnostic, index in zip(bounds, expected):
-        assert diagnostic["severity"] == 2, diagnostic
-        assert f"添え字{index}は" in diagnostic["message"], diagnostic
+        assert diagnostic["severity"] == 1, diagnostic
+        if index == '':
+            assert "範囲外" in diagnostic["message"], diagnostic
+        else:
+            assert f"添え字{index}は" in diagnostic["message"], diagnostic
         start = diagnostic["range"]["start"]
         expected_line = source.count("\n") - 1 if source.endswith("\n") else 0
         assert start["line"] == expected_line and start["character"] > 0, diagnostic
