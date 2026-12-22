@@ -2378,6 +2378,12 @@ Type* check_for(Node* node) {
     mark_loop_unpack_leaves(node);
     Type* result = check_for_rest(node, iterable);
     if (is_enum && node->kind == ND_BLOCK && node->body) {
+        for (Node* part = node->body; part; part = part->next) {
+            if (part->kind == ND_WHILE && part->complexity_array_loop) {
+                part->proof_enum_counter = counter_off;
+                break;
+            }
+        }
         Node* zero = create_node(ND_NUM);
         zero->val = 0;
         zero->tok = node->tok;
