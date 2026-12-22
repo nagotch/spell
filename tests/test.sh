@@ -2108,6 +2108,65 @@ one_io_test "def main() { a = [1, 2]; x = a.append(3); s = 0; i@3: s = s + a[i];
 # は segfault した）
 one_runtime_error_test "def main() { b = [[0]]; b[0].append(9); s = 0; i@2: s = s + b[i][0]; print(s); return 0; }" "範囲外"
 
+# step 259: 分岐と短絡の通過条件、検査後の再アクセス、while の帰納範囲。
+step259_branches='def work(a: [int], k: int) {
+    ?0<=k<a.len: <<a[k];
+    print(a[k] if 0 <= k < a.len else 0);
+    if 0 <= k && k < a.len && a[k] == 7 { print(1); }
+    if k < 0 || k >= a.len || a[k] == 7 { print(2); }
+}
+work([],0); work([7],-1); work([7],0); work([7],1);'
+one_rangeproof_test "$step259_branches" spell_f_work 0
+one_io_test "$step259_branches" '' '0\n2\n0\n2\n7\n7\n1\n2\n0\n2\n'
+step259_short='def work(a: [int], k: int) {
+    if 0 <= k < a.len && (true || (k = 1) == 1) { print(a[k]); }
+    if 0 <= k < a.len && !(false && (k = 1) == 1) { print(a[k]); }
+}
+work([7],0);'
+one_rangeproof_test "$step259_short" spell_f_work 0
+one_io_test "$step259_short" '' '7\n7\n'
+
+step259_checked='def work(a: [int], k: int) { print(a[k]); print(a[k]); }
+def constant(a: [int]) { print(a[1]); print(a[0], a[-2]); }
+work([7],-1); constant([3,4]);'
+one_rangeproof_test "$step259_checked" spell_f_work 1
+one_rangeproof_test "$step259_checked" spell_f_constant 1
+one_io_test "$step259_checked" '' '7\n7\n4\n3 3\n'
+one_runtime_error_test 'def work(a: [int], k: int) { print(a[k]); print(a[k]); } work([],0);' "範囲外"
+one_runtime_error_test 'def work(a: [int], k: int) { print(a[k]); print(a[k]); } work([7],-2);' "範囲外"
+
+step259_edges='def stop(a: [int], i: int, j: int) {
+    while true { if i+j >= a.len { !; } if i+j < 0 { return; } print(a[i+j]); !; }
+}
+def skip(a: [int], k: int) { for i in 2 { if k < 0 || k >= a.len { ^; } print(a[k]); } }
+def early(a: [int], k: int) { if k < 0 || k >= a.len { return; } print(a[k]); }
+stop([],0,0); stop([7],0,0); stop([7],9223372036854775807,1);
+skip([],0); skip([8],0); early([],0); early([9],0);'
+one_rangeproof_test "$step259_edges" spell_f_stop 0
+one_rangeproof_test "$step259_edges" spell_f_skip 0
+one_rangeproof_test "$step259_edges" spell_f_early 0
+one_io_test "$step259_edges" '' '7\n8\n8\n9\n'
+
+step259_affine='def work(n: int) {
+    a = [7;11]; m = n+1;
+    if 0 <= n && n < 10 { print(a[m]); }
+}
+def count(a: [int]) { i = 0; while i < a.len { print(a[i]); i++; } }
+work(9); work(10); work(9223372036854775807); count([]); count([8]);'
+one_rangeproof_test "$step259_affine" spell_f_work 0
+one_rangeproof_test "$step259_affine" spell_f_count 0
+one_io_test "$step259_affine" '' '7\n8\n'
+
+one_runtime_error_test 'def work(a: [int], k: int, flag: bool) { if flag { print(a[k]); } print(a[k]); } work([],0,false);' "範囲外"
+one_runtime_error_test 'def work(a: [int], k: int, flag: bool) { if flag && a[k] == 7 { print(0); } print(a[k]); } work([],0,false);' "範囲外"
+one_runtime_error_test 'def work(a: [int], k: int) { if k < a.len || (k = 0) == 0 { print(a[k]); } } work([7],-2);' "範囲外"
+one_runtime_error_test 'def work(a: [int], k: int) { if 0 <= k && k < a.len && (k = 1) == 1 { print(a[k]); } } work([7],0);' "範囲外"
+one_runtime_error_test 'def work(a: [int], k: int) { if 0 <= k < (k = 1) { print(a[k]); } } work([7],0);' "範囲外"
+one_runtime_error_test 'def shrink(rw a: [int]) { a = []; } def work(a: [int], k: int) { print(a[k]); shrink(a); print(a[k]); } work([7],0);' "範囲外"
+one_runtime_error_test 'def work(a: [int], k: int) { debug(a[k]); print(a[k]); } work([],0);' "範囲外"
+one_runtime_error_test 'def work(a: [int]) { i = 0; while i < a.len { print(a[i]); i = -2; ^; i++; } } work([7]);' "範囲外"
+one_runtime_error_test 'def work(a: [int], k: int) { while a.len > 0 { if 0 <= k < a.len { !; } return; } print(a[k]); } work([],0);' "範囲外"
+
 # step 258: 入力長、符号付き affine 添え字、床剰余、int の min/max。
 step258_input='def work(n: int) {
     >>a[n];

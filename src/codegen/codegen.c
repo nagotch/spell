@@ -3941,6 +3941,7 @@ static bool same_stable_leaf(Node* a, Node* b) {
 
 // 比較直後に単純な代入へ進む場合、比較で検査したアドレスを使う。
 // 配列・添え字・比較相手・右辺の評価には呼び出しや書き込みがない。
+// 書き込み側の証明結果にかかわらず、読み取り側で得たアドレスを使える。
 static bool gen_if_index_store(Node* cond, Node* then, const char* false_target, int label) {
     if (then->scope_drops || then->drop_frees) {
         return false;
@@ -3963,8 +3964,6 @@ static bool gen_if_index_store(Node* cond, Node* then, const char* false_target,
             || !dest->type || dest->type->kind != read->type->kind
             || !dest->left_child->type || dest->left_child->type->kind != TY_ARRAY
             || !read->left_child->type || read->left_child->type->kind != TY_ARRAY
-            || read->idx_trusted != dest->idx_trusted
-            || read->idx_normalize_only != dest->idx_normalize_only
             || !same_stable_leaf(read->left_child, dest->left_child)
             || !same_stable_leaf(read->right_child, dest->right_child)) {
         return false;
