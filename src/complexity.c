@@ -1,19 +1,43 @@
 #include "spell.h"
 #include <stddef.h>
+#include <inttypes.h>
+#include <limits.h>
 
 /* The estimates use the checked ASM tree. Bounds describe magnitudes (for
  * integers) or lengths, and NULL means that no bound is known. */
 typedef enum { ATOM, SUM, PRODUCT, MAXIMUM } BoundKind;
+/* Saturate rather than wrap when composing large estimates. A partial
+ * quantity retains the contributions we could estimate. */
+typedef struct {
+    uint64_t value;
+    bool partial;
+} Quantity;
+
+static Quantity quantity(BoundKind kind, Quantity x, Quantity y) {
+    uint64_t value;
+    if (kind == PRODUCT) {
+        if ((!x.partial && !x.value) || (!y.partial && !y.value)) return (Quantity){0};
+        value = y.value && x.value > UINT64_MAX / y.value ? UINT64_MAX : x.value * y.value;
+    } else if (kind == SUM) {
+        value = x.value > UINT64_MAX - y.value ? UINT64_MAX : x.value + y.value;
+    } else {
+        value = x.value > y.value ? x.value : y.value;
+    }
+    return (Quantity){value, x.partial || y.partial};
+}
+
 typedef struct Bound Bound;
 struct Bound {
     BoundKind kind;
     const char* text;
     const Bound* left;
     const Bound* right;
+    Quantity numeric;
 };
 
 static const Bound zero = {ATOM, "0", NULL, NULL};
-static const Bound one = {ATOM, "1", NULL, NULL};
+static const Bound one = {ATOM, "1", NULL, NULL, {1}};
+static const Bound operand = {ATOM, "1", NULL, NULL, {0}};
 
 typedef enum { SCALAR, ARRAY, RANGE, HEAP, DICT, TREE, DSU, STRING } SizeKind;
 typedef struct Size Size;
@@ -23,6 +47,9 @@ struct Size {
     SizeKind kind;
     bool exact;
     long number;
+    bool constrained;
+    long lower, upper;
+    bool pure_factory; // Dict with known O(1) side-effect-free factory
     const Size* element; // maximum size of any element (ragged arrays included)
 };
 
@@ -46,17 +73,28 @@ struct Note {
     const char* text;
 };
 
+typedef struct UsedSymbol UsedSymbol;
+struct UsedSymbol {
+    const UsedSymbol* next;
+    const char* name;
+};
+
 typedef struct Analysis Analysis;
 struct Analysis {
     Function* fn;
     Function* program;
     Allocation* allocations;
     const Binding* state;
+    const UsedSymbol* used_symbols;
+    const char* pending_input_name;
+    int pending_input_len;
     Note* notes;
     Note** note_tail;
     unsigned unknowns;
     unsigned input_count;
     bool custom_putchar;
+    bool reads_stdin;
+    bool has_amortized;
     bool address_taken;
     unsigned mutation_epoch;
     Analysis* parent;
@@ -65,6 +103,7 @@ struct Analysis {
     Size returns;
     bool has_return;
     unsigned* fuel;
+    Quantity array_bytes;
 };
 
 typedef struct {
@@ -96,12 +135,24 @@ static const char* format(Analysis* a, const char* fmt, ...) {
 static const Bound* bound(Analysis* a, BoundKind kind, const char* text,
         const Bound* left, const Bound* right) {
     Bound* b = allocate(a, sizeof(*b));
-    *b = (Bound){kind, text, left, right};
+    *b = (Bound){kind, text, left, right, {0, true}};
     return b;
 }
 
 static const Bound* atom(Analysis* a, const char* text) {
     return bound(a, ATOM, text, NULL, NULL);
+}
+
+static const Bound* with_numeric(Analysis* a, const Bound* b, Quantity numeric) {
+    if (b->numeric.value == numeric.value && b->numeric.partial == numeric.partial) return b;
+    Bound* copy = allocate(a, sizeof(*copy));
+    *copy = *b;
+    copy->numeric = numeric;
+    return copy;
+}
+
+static const Bound* same_as_constant(Analysis* a, uint64_t value) {
+    return with_numeric(a, value ? &one : &zero, (Quantity){value});
 }
 
 static bool same(const Bound* x, const Bound* y) {
@@ -112,16 +163,19 @@ static bool same(const Bound* x, const Bound* y) {
  * variable is interpreted with a constant floor of one. Exact zero is kept
  * separately so an empty range can skip the body. */
 static bool dominates(const Bound* x, const Bound* y) {
-    if (same(x, y) || y == &zero) return true;
-    if (x == &zero) return false;
-    if (y == &one) return true;
+    if (same(x, y) || same(y, &zero)) return true;
+    if (same(x, &zero)) return false;
+    if (same(y, &one)) return true;
     if (y->kind == SUM || y->kind == MAXIMUM) {
         return dominates(x, y->left) && dominates(x, y->right);
     }
+    if (x->kind == PRODUCT && y->kind == PRODUCT &&
+            ((dominates(x->left, y->left) && dominates(x->right, y->right)) ||
+             (dominates(x->left, y->right) && dominates(x->right, y->left)))) return true;
     return x->kind != ATOM && (dominates(x->left, y) || dominates(x->right, y));
 }
 
-static const Bound* combine(Analysis* a, BoundKind kind, const Bound* x, const Bound* y) {
+static const Bound* symbolic_combine(Analysis* a, BoundKind kind, const Bound* x, const Bound* y) {
     if (!x || !y) return NULL;
     if (kind != PRODUCT) {
         if (dominates(x, y)) return x;
@@ -131,9 +185,9 @@ static const Bound* combine(Analysis* a, BoundKind kind, const Bound* x, const B
         }
         return bound(a, kind, format(a, "%s + %s", x->text, y->text), x, y);
     }
-    if (x == &zero || y == &zero) return &zero;
-    if (x == &one) return y;
-    if (y == &one) return x;
+    if (same(x, &zero) || same(y, &zero)) return &zero;
+    if (same(x, &one)) return y;
+    if (same(y, &one)) return x;
     const char* lhs = x->kind == SUM ? format(a, "(%s)", x->text) : x->text;
     const char* rhs = y->kind == SUM ? format(a, "(%s)", y->text) : y->text;
     const char* text;
@@ -146,9 +200,18 @@ static const Bound* combine(Analysis* a, BoundKind kind, const Bound* x, const B
     return bound(a, kind, text, x, y);
 }
 
+static const Bound* combine(Analysis* a, BoundKind kind, const Bound* x, const Bound* y) {
+    if (!x || !y) return NULL;
+    return with_numeric(a, symbolic_combine(a, kind, x, y), quantity(kind, x->numeric, y->numeric));
+}
+
 static const Bound* logarithm(Analysis* a, const Bound* n) {
-    if (!n || n == &zero || n == &one) return n ? &one : NULL;
-    return atom(a, format(a, "log(%s)", n->text));
+    if (!n) return NULL;
+    const Bound* b = same(n, &zero) || same(n, &one) ? &one : atom(a, format(a, "log(%s)", n->text));
+    uint64_t value = n->numeric.value;
+    unsigned bits = 0;
+    for (; value; value >>= 1) bits++;
+    return with_numeric(a, b, (Quantity){bits ? bits : 1, n->numeric.partial});
 }
 
 static void note(Analysis* a, const Node* n, const char* text) {
@@ -164,6 +227,7 @@ static void note(Analysis* a, const Node* n, const char* text) {
 
 static void unknown(Analysis* a, const Node* n, const char* reason) {
     a->unknowns++;
+    a->array_bytes.partial = true;
     note(a, n, format(a, "未推定: %s", reason));
 }
 
@@ -204,8 +268,21 @@ static SizeKind size_kind(const Type* t) {
     return SCALAR;
 }
 
-static Size constant(long n) {
-    return (Size){.bound = n ? &one : &zero, .exact = true, .number = n};
+static uint64_t magnitude(long n) {
+    return n < 0 ? -(uint64_t)n : (uint64_t)n;
+}
+
+static Size constant(Analysis* a, long n) {
+    return (Size){.bound = same_as_constant(a, magnitude(n)), .exact = true, .number = n};
+}
+
+static const Bound* extent(Analysis* a, Size s) {
+    if (!s.bound) return NULL;
+    if (s.exact) return same_as_constant(a, s.number > 0 ? (uint64_t)s.number : 0);
+    if (s.constrained && s.upper != LONG_MAX) {
+        return with_numeric(a, s.bound, (Quantity){s.upper > 0 ? (uint64_t)s.upper : 0});
+    }
+    return s.bound;
 }
 
 static bool variable(const Node* n) {
@@ -240,6 +317,20 @@ static void store(Analysis* a, const Node* key, Size size) {
     a->state = b;
 }
 
+static bool symbol_used(const Analysis* a, const char* name, int len) {
+    for (const UsedSymbol* u = a->used_symbols; u; u = u->next) {
+        if ((int)strlen(u->name) == len && !memcmp(u->name, name, len)) return true;
+    }
+    return false;
+}
+
+static void mark_symbol_used(Analysis* a, const char* name) {
+    UsedSymbol* u = allocate(a, sizeof(*u));
+    u->name = name;
+    u->next = a->used_symbols;
+    a->used_symbols = u;
+}
+
 static void invalidate(Analysis* a, unsigned kinds, bool globals, bool all) {
     if (kinds || all || globals) a->mutation_epoch++;
     const Binding* state = a->state;
@@ -247,7 +338,8 @@ static void invalidate(Analysis* a, unsigned kinds, bool globals, bool all) {
         if (all || (globals && b->key.kind == ND_GVAR) || (kinds & (1u << b->size.kind))) {
             Size current = lookup(a->state, &b->key);
             if (current.bound || current.iterations) {
-                store(a, &b->key, (Size){.kind = current.kind});
+                store(a, &b->key, (Size){.kind = current.kind,
+                    .pure_factory = current.kind == DICT && current.pure_factory});
             }
         }
     }
@@ -266,9 +358,48 @@ static Size join_size(Analysis* a, Size x, Size y) {
         .bound = combine(a, MAXIMUM, x.bound, y.bound),
         .iterations = combine(a, MAXIMUM, x.iterations, y.iterations),
         .kind = x.kind,
+        .pure_factory = x.pure_factory && y.pure_factory,
         .element = x.element && y.element
             ? save_size(a, join_size(a, *x.element, *y.element)) : NULL,
     };
+}
+
+static void constrain(Analysis* a, const Node* key, const Node* rhs, bool upper, bool strict) {
+    if (!variable(key) || !key->type || key->type->kind != TY_INT || !rhs) return;
+    Size s = lookup(a->state, key);
+    if (!s.bound || s.exact) return;
+    Size limit = rhs->kind == ND_NUM ? constant(a, rhs->val) : lookup(a->state, rhs);
+    if (!limit.exact && !limit.constrained) return;
+    long value = limit.exact ? limit.number : upper ? limit.upper : limit.lower;
+    if ((!limit.exact && value == (upper ? LONG_MAX : LONG_MIN)) ||
+            (strict && value == (upper ? LONG_MIN : LONG_MAX))) return;
+    if (strict) value += upper ? -1 : 1;
+    if (!s.constrained) {
+        s.constrained = true;
+        s.lower = LONG_MIN;
+        s.upper = LONG_MAX;
+    }
+    if (upper && value < s.upper) s.upper = value;
+    if (!upper && value > s.lower) s.lower = value;
+    if (s.lower != LONG_MIN && s.upper != LONG_MAX) {
+        uint64_t lo = magnitude(s.lower), hi = magnitude(s.upper);
+        s.bound = with_numeric(a, s.bound, (Quantity){lo > hi ? lo : hi});
+    }
+    store(a, key, s);
+}
+
+static void apply_constraint(Analysis* a, const Node* n) {
+    if (n->left_child) return; // element constraints do not bound the array length
+    for (const Node* cmp = n->body; cmp; cmp = cmp->next) {
+        BinOp op = cmp->op.binop;
+        if (op == OP_NE) continue;
+        constrain(a, cmp->left_child, cmp->right_child, true, op == OP_LT);
+        constrain(a, cmp->right_child, cmp->left_child, false, op == OP_LT);
+        if (op == OP_EQ) {
+            constrain(a, cmp->left_child, cmp->right_child, false, false);
+            constrain(a, cmp->right_child, cmp->left_child, true, false);
+        }
+    }
 }
 
 static void join_states(Analysis* a, const Binding* before, const Binding* lhs,
@@ -283,8 +414,8 @@ static void join_states(Analysis* a, const Binding* before, const Binding* lhs,
 }
 
 typedef enum {
-    UNMODELED, UNIT, LENGTH, LINEAR, ARRAY_RESULT, CONCAT, REPEAT, SLICE, SORT,
-    SORT_COPY, SORT_CALLBACK, SORT_KEY, READ_INT, READ_ARRAY, PRINT_INT, PRINT_ARRAY, PRINT_STRING, TO_STRING, STRING_NEW,
+    UNMODELED, UNIT, LENGTH, LINEAR, ARRAY_RESULT, UNIQUE, CONCAT, REPEAT, SLICE, SORT,
+    SORT_COPY, SORT_CALLBACK, SORT_KEY, READ_INT, READ_ARRAY, PRINT_INT, PRINT_ARRAY, PRINT_STRING, COUNT_RANGE, TO_STRING, STRING_NEW,
     RANGE_NEW, SIZE_PRESERVING, EMPTY, HEAP_PUSH, HEAP_POP, DICT_SEARCH, DICT_INSERT, DICT_LOOKUP,
     TREE_NEW, TREE_LOG, DSU_NEW, DSU_LOG
 } Operation;
@@ -341,6 +472,7 @@ static Operation operation(const Analysis* a, const Node* n) {
     if (!f || !f->from_prelude) return UNMODELED;
     static const Rule plain[] = {
         {"read_int", READ_INT}, {"read_ints", READ_ARRAY}, {"read_ints_dec", READ_ARRAY},
+        {"__count_range", COUNT_RANGE},
         {"print_int", PRINT_INT}, {"__print_int_array", PRINT_ARRAY},
         {"__print_int_array_no_newline", PRINT_ARRAY}, {"print_yn", PRINT_INT},
         {"print_str", PRINT_STRING}, {"__println", PRINT_STRING}, {"__eprintln", PRINT_STRING},
@@ -348,8 +480,9 @@ static Operation operation(const Analysis* a, const Node* n) {
     };
     static const Rule array[] = {
         {"__bool__", UNIT}, {"__add__", CONCAT}, {"__mul__", REPEAT},
-        {"__eq__", LINEAR}, {"__ne__", LINEAR}, {"__slice__", SLICE},
-        {"rev", ARRAY_RESULT}, {"sum", LINEAR}, {"min", LINEAR}, {"max", LINEAR},
+        {"__eq__", LINEAR}, {"__ne__", LINEAR}, {"__hash__", LINEAR}, {"__slice__", SLICE},
+        {"rev", ARRAY_RESULT}, {"cumsum", ARRAY_RESULT}, {"unique", UNIQUE},
+        {"sum", LINEAR}, {"min", LINEAR}, {"max", LINEAR},
         {"count", LINEAR}, {"__contains__", LINEAR}, {"sort", SORT}, {"sorted", SORT_COPY},
         {"sort_range", SORT}, {"sort_with", SORT_CALLBACK}, {"sorted_with", SORT_CALLBACK},
     };
@@ -485,8 +618,33 @@ static bool preserves_function(Analysis* a, const Function* f, unsigned depth, u
     return preserves_nodes(a, f->body, depth, budget);
 }
 
+static bool node_has_pure_dict_lookup(const Analysis* a, const Node* n) {
+    return operation(a, n) == DICT_LOOKUP && n->left_child
+        && lookup(a->state, n->left_child).pure_factory;
+}
+
+static bool is_pure_o1_factory(Analysis* a, const Node* arg) {
+    if (!arg) return false;
+    if (arg->kind == ND_FUNCREF && arg->func) {
+        const Function* f = arg->func;
+        if (f->from_prelude && !f->klass && f->len >= 5 && !memcmp(f->name, "zero_", 5)) return true;
+        unsigned budget = 256;
+        return preserves_function(a, f, 0, &budget);
+    }
+    if (arg->kind == ND_LAMBDA && arg->func && arg->func->body) {
+        const Node* body = arg->func->body;
+        if (body->kind == ND_BLOCK) body = body->body;
+        if (body && body->kind == ND_RETURN && !body->next && body->left_child) {
+            NodeKind k = body->left_child->kind;
+            return k == ND_NUM || k == ND_BOOL || k == ND_INFLIT || k == ND_STRLIT;
+        }
+    }
+    return false;
+}
+
 static unsigned node_effects(Analysis* a, const Node* n) {
     Operation op = operation(a, n);
+    if (node_has_pure_dict_lookup(a, n)) return 1u << DICT;
     unsigned budget = 4096;
     if (op == UNMODELED && preserves_function(a, call_target(a, n), 0, &budget)) return 0;
     return call_effects(op);
@@ -522,7 +680,7 @@ static void forget_write(Analysis* a, const Node* target) {
 static unsigned loop_effects(Analysis* a, const Node* list) {
     unsigned effects = 0;
     for (const Node* n = list; n; n = n->next) {
-        if (ignored_debug(n)) continue;
+        if (ignored_debug(n) || n->constraint_debug || n->kind == ND_INPUT_CONSTRAINT) continue;
         if (n->kind == ND_ASSIGN || n->kind == ND_APPEND) {
             forget_write(a, n->left_child);
             if (n->kind == ND_APPEND || (n->left_child && n->left_child->kind == ND_INDEX
@@ -539,7 +697,8 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
                     && (op == EMPTY || op == DSU_NEW || op == RANGE_NEW || op == STRING_NEW)) {
                 effects |= AGGREGATES;
             }
-            if ((may_call_user(op) && call_changes) || (a->custom_putchar && prints(op))) {
+            if (((may_call_user(op) && !node_has_pure_dict_lookup(a, n)) && call_changes)
+                    || (a->custom_putchar && prints(op))) {
                 invalidate(a, AGGREGATES, true, a->address_taken);
                 effects |= AGGREGATES;
             }
@@ -568,8 +727,25 @@ static const Bound* volume(Analysis* a, const Type* type, Size size) {
     return combine(a, PRODUCT, size.bound, child);
 }
 
+static Quantity array_storage(const Type* type, Size size) {
+    if (!type || type->kind != TY_ARRAY || !size.bound) return (Quantity){0, true};
+    Quantity len = size.bound->numeric;
+    Quantity element = {layout_array_elem_stride((Type*)type)};
+    if (type->elem->kind == TY_ARRAY) {
+        Quantity child = size.element ? array_storage(type->elem, *size.element) : (Quantity){0, true};
+        element = quantity(SUM, element, child);
+    } else if (!scalar_element(type->elem)) {
+        element.partial = true;
+    }
+    return quantity(SUM, (Quantity){layout_array_header_bytes()}, quantity(PRODUCT, len, element));
+}
+
+static void allocate_array(Analysis* a, const Type* type, Size size) {
+    a->array_bytes = quantity(SUM, a->array_bytes, array_storage(type, size));
+}
+
 static const Bound* check_drops(Analysis* a, const Node* n, const DropVar* drops) {
-    const Bound* cost = &one;
+    const Bound* cost = &zero;
     for (const DropVar* d = drops; d; d = d->next) {
         if (copy_depth(d->type) > 0) {
             const Bound* b = volume(a, d->type, local(a->state, d->offset));
@@ -593,6 +769,7 @@ static Estimate estimate_list(Analysis* a, const Node* n) {
 
 static const Bound* copy_cost(Analysis* a, const Node* n, const Type* type, Size size,
         const char* detail) {
+    allocate_array(a, type, size);
     const Bound* total = volume(a, type, size);
     const Bound* b = require_size(a, n, total, "コピーする値のディープコピー量が不明");
     if (total) note(a, n, format(a, "%s O(%s)", detail, b == &zero ? "1" : b->text));
@@ -601,7 +778,11 @@ static const Bound* copy_cost(Analysis* a, const Node* n, const Type* type, Size
 
 static Size range_size(Analysis* a, Size lo, Size hi, Size inclusive) {
     Size range = {.kind = RANGE, .bound = combine(a, MAXIMUM, lo.bound, hi.bound)};
-    range.iterations = range.bound;
+    const Bound* distance = combine(a, SUM, lo.bound, hi.bound);
+    if (distance && range.bound) {
+        Quantity trips = quantity(SUM, distance->numeric, (Quantity){1});
+        range.iterations = with_numeric(a, range.bound, trips);
+    }
     if (lo.exact && hi.exact && inclusive.exact && lo.number == hi.number && !inclusive.number) {
         range.iterations = &zero;
     } else if (range.iterations == &zero) {
@@ -675,17 +856,26 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     switch (op) {
         case UNIT: break;
         case LENGTH: result.bound = size; break;
-        case LINEAR: case ARRAY_RESULT: case PRINT_ARRAY: case PRINT_STRING: case STRING_NEW:
-            if (op == ARRAY_RESULT || op == STRING_NEW) result.bound = size;
+        case LINEAR: case ARRAY_RESULT: case UNIQUE: case PRINT_ARRAY: case PRINT_STRING: case STRING_NEW:
+            if (op == ARRAY_RESULT || op == UNIQUE || op == STRING_NEW) result.bound = size;
             work = require_size(a, n, size, op == PRINT_STRING
                     ? "出力する文字列のバイト数が不明" : "操作対象の要素数が不明");
+            if (op == UNIQUE) {
+                a->has_amortized = true;
+                conditional_cost(a, n, "unique", "期待", size, "ハッシュが十分に分散");
+                if (size) {
+                    // Internal Dict<T, bool> hash table overhead (~48 bytes per unique element).
+                    a->array_bytes = quantity(SUM, a->array_bytes,
+                        quantity(PRODUCT, size->numeric, (Quantity){48}));
+                }
+            }
             break;
         case CONCAT:
             result.bound = combine(a, SUM, size, args[0].bound);
             work = require_size(a, n, result.bound, "連結する配列の長さが不明");
             break;
         case REPEAT:
-            result.bound = combine(a, PRODUCT, size, args[0].bound);
+            result.bound = combine(a, PRODUCT, size, extent(a, args[0]));
             // The general prelude loop can still visit n iterations for a
             // nonempty receiver whose length is bounded by a constant.
             work = require_size(a, n, result.bound, "配列の繰り返し後の長さが不明");
@@ -712,16 +902,24 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             result.bound = size;
             break;
         case READ_INT: case READ_ARRAY: {
-            const Bound* bytes = atom(a, "B(stdin)");
-            note(a, NULL, "B(stdin) = 標準入力全体のバイト数（初回バッファ読み込みを含む）");
-            work = bytes;
+            a->reads_stdin = true;
+            work = &one;
             if (op == READ_INT) {
-                const char* name = format(a, "in@%u", ++a->input_count);
+                const char* name = NULL;
+                if (a->pending_input_name && a->pending_input_len > 0
+                        && !symbol_used(a, a->pending_input_name, a->pending_input_len)) {
+                    name = format(a, "%.*s", a->pending_input_len, a->pending_input_name);
+                } else {
+                    name = format(a, "in@%u", ++a->input_count);
+                }
+                a->pending_input_name = NULL;
+                a->pending_input_len = 0;
+                mark_symbol_used(a, name);
                 result.bound = atom(a, name);
                 note(a, n, format(a, "%s = この読み取り位置で得る整数の絶対値の上限", name));
             } else {
-                result.bound = size;
-                work = combine(a, SUM, work, require_size(a, n, size, "読み込む要素数が不明"));
+                result.bound = extent(a, first);
+                work = combine(a, SUM, work, require_size(a, n, result.bound, "読み込む要素数が不明"));
             }
             break;
         }
@@ -730,10 +928,19 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             break;
         case TO_STRING: result = (Size){.kind = STRING, .bound = &one}; break;
         case RANGE_NEW: result = range_size(a, args[0], args[1], args[2]); break;
+        case COUNT_RANGE:
+            result.kind = RANGE;
+            result.bound = result.iterations = extent(a, first);
+            break;
         case SIZE_PRESERVING: result = first; break;
         case EMPTY:
-            if (ctor) result.bound = &zero;
-            else unknown(a, n, "初期化メソッドの直接呼び出し後のサイズ");
+            if (ctor) {
+                result.bound = &zero;
+                if (result.kind == DICT) {
+                    result.pure_factory = is_pure_o1_factory(a, n->args);
+                    a->array_bytes = quantity(SUM, a->array_bytes, (Quantity){64});
+                }
+            } else unknown(a, n, "初期化メソッドの直接呼び出し後のサイズ");
             break;
         case HEAP_PUSH:
             work = require_size(a, n, size, "push 前の Heap の要素数が不明");
@@ -744,14 +951,20 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             work = require_size(a, n, logarithm(a, size), "pop 前の Heap の要素数が不明");
             break;
         case DICT_SEARCH: case DICT_INSERT: case DICT_LOOKUP:
+            a->has_amortized = true;
+            work = &one;
             if (op == DICT_SEARCH) {
-                work = require_size(a, n, size, "検索する Dict の登録数が不明");
                 conditional_cost(a, n, "Dict.has", "期待", &one, "キーのハッシュが十分に分散");
-            } else {
-                work = require_size(a, n, combine(a, PRODUCT, size, size), "挿入前の Dict の登録数が不明");
+            } else if (op == DICT_INSERT) {
                 conditional_cost(a, n, "Dict の挿入", "期待償却", &one,
+                        "空からの操作列、ハッシュが十分に分散");
+                // Amortized per-entry hash table storage (ks, vs, hs, slots with growth).
+                a->array_bytes = quantity(SUM, a->array_bytes, (Quantity){64});
+            } else {
+                conditional_cost(a, n, "Dict の参照", "期待償却", &one,
                         "空からの操作列、ハッシュが十分に分散し factory O(1)");
-                if (op == DICT_LOOKUP) unknown(a, n, "欠損キーの factory の費用");
+                if (!first.pure_factory) unknown(a, n, "欠損キーの factory の費用");
+                else a->array_bytes = quantity(SUM, a->array_bytes, (Quantity){64});
             }
             break;
         case TREE_NEW: case TREE_LOG:
@@ -801,6 +1014,13 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     if ((op == EMPTY || op == DSU_NEW || op == RANGE_NEW || op == STRING_NEW) && method) {
         invalidate(a, AGGREGATES, false, false);
     }
+    if (result.kind == ARRAY && op != UNMODELED && op != SORT_COPY) {
+        allocate_array(a, n->type, result);
+    }
+    if (result.kind == STRING || result.kind == HEAP ||
+            result.kind == TREE || result.kind == DSU || op == HEAP_PUSH ||
+            (result.kind == DICT && op != EMPTY) ||
+            (op == DICT_LOOKUP && !first.pure_factory)) a->array_bytes.partial = true;
     return (Estimate){combine(a, SUM, cost, work), result};
 }
 
@@ -855,7 +1075,7 @@ static const Bound* while_count(Analysis* a, const Node* n, const Node** counter
             || !stable_counter(a, n->then, key, last, NULL)
             || a->address_taken || rw_slot(a, key)) return NULL;
     *counter = key;
-    const Bound* b = lookup(a->state, key).bound;
+    const Bound* b = extent(a, lookup(a->state, key));
     return log ? logarithm(a, b) : b;
 }
 
@@ -895,7 +1115,7 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     const Bound* proven = !n->complexity_iter_off ? while_count(a, n, &counter) : NULL;
     Size counter_size = counter ? lookup(a->state, counter) : (Size){0};
     Size iter = local(a->state, n->complexity_iter_off);
-    const Bound* count = iter.kind == RANGE ? iter.iterations : iter.bound;
+    const Bound* count = iter.kind == RANGE ? iter.iterations : extent(a, iter);
     if (!n->complexity_iter_off) count = proven;
     if (!n->complexity_array_loop && iter.exact && iter.number <= 0) count = &zero;
     if (count == &zero) {
@@ -916,8 +1136,16 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
         store(a, &cursor, (Size){.bound = combine(a, SUM, iter.bound, &one)});
     }
     if (counter) store(a, counter, counter_size);
+    Quantity before = a->array_bytes;
+    a->array_bytes = (Quantity){0};
     Estimate condition = estimate(a, n->cond);
+    Quantity condition_memory = a->array_bytes;
+    a->array_bytes = (Quantity){0};
     Estimate body = estimate_list(a, n->then);
+    Quantity trips = count ? count->numeric : (Quantity){0, true};
+    Quantity per_iteration = quantity(SUM, condition_memory, a->array_bytes);
+    a->array_bytes = quantity(SUM, quantity(SUM, before, condition_memory),
+        quantity(PRODUCT, trips, per_iteration));
     a->state = exit;
     const Bound* iteration = combine(a, SUM, condition.cost, body.cost);
     if (!count) {
@@ -933,14 +1161,24 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
 static Estimate estimate_branch(Analysis* a, const Node* n) {
     Estimate condition = estimate(a, n->cond);
     const Binding* before = a->state;
+    Quantity before_memory = a->array_bytes;
+    a->array_bytes = (Quantity){0};
     Estimate lhs = estimate_list(a, n->then);
+    Quantity left_memory = a->array_bytes;
+    a->array_bytes = (Quantity){0};
     const Binding* left = a->state;
     a->state = before;
     Estimate rhs = estimate_list(a, n->els);
+    a->array_bytes = quantity(SUM, before_memory, quantity(MAXIMUM, left_memory, a->array_bytes));
     if (rhs.stops) a->state = left;
     else if (!lhs.stops) join_states(a, before, left, a->state);
     return (Estimate){combine(a, SUM, condition.cost, combine(a, MAXIMUM, lhs.cost, rhs.cost)),
         join_size(a, lhs.size, rhs.size), lhs.stops && rhs.stops};
+}
+
+static long endpoint(Size s, bool upper) {
+    return s.exact ? s.number : s.constrained ? (upper ? s.upper : s.lower)
+        : upper ? LONG_MAX : LONG_MIN;
 }
 
 static Size binary_size(Analysis* a, BinOp op, Size x, Size y) {
@@ -962,18 +1200,47 @@ static Size binary_size(Analysis* a, BinOp op, Size x, Size y) {
             break;
         default: b = NULL; break;
     }
-    return (Size){.bound = b};
+    if (x.exact && y.exact) {
+        long value;
+        if ((op == OP_ADD && !__builtin_add_overflow(x.number, y.number, &value)) ||
+                (op == OP_SUB && !__builtin_sub_overflow(x.number, y.number, &value)) ||
+                (op == OP_MUL && !__builtin_mul_overflow(x.number, y.number, &value))) {
+            return constant(a, value);
+        }
+    }
+    Size result = {.bound = b};
+    if (op == OP_ADD || op == OP_SUB) {
+        long xl = endpoint(x, false), xu = endpoint(x, true);
+        long yl = endpoint(y, op == OP_SUB), yu = endpoint(y, op == OP_ADD);
+        result.constrained = true;
+        result.lower = LONG_MIN;
+        result.upper = LONG_MAX;
+        long v;
+        if (xl != LONG_MIN && yl != (op == OP_ADD ? LONG_MIN : LONG_MAX)
+                && !(op == OP_ADD ? __builtin_add_overflow(xl, yl, &v) : __builtin_sub_overflow(xl, yl, &v))) {
+            result.lower = v;
+        }
+        if (xu != LONG_MAX && yu != (op == OP_ADD ? LONG_MAX : LONG_MIN)
+                && !(op == OP_ADD ? __builtin_add_overflow(xu, yu, &v) : __builtin_sub_overflow(xu, yu, &v))) {
+            result.upper = v;
+        }
+    }
+    return result;
 }
 
 static Estimate estimate_node(Analysis* a, const Node* n) {
     Estimate unit = {&one, {0}};
     if (!n) return (Estimate){&zero, {0}};
+    if (n->constraint_debug) return (Estimate){&zero, {0}};
     if (is_call(n)) return estimate_call(a, n);
     switch (n->kind) {
+        case ND_INPUT_CONSTRAINT:
+            apply_constraint(a, n);
+            return (Estimate){&zero, {0}};
         case ND_NUM: case ND_BOOL: case ND_INFLIT:
-            return (Estimate){&one, constant(n->val)};
+            return (Estimate){&operand, constant(a, n->val)};
         case ND_LVAR: case ND_GVAR:
-            return (Estimate){&one, lookup(a->state, n)};
+            return (Estimate){&operand, lookup(a->state, n)};
         case ND_CAPVAR: case ND_FUNCREF:
             return unit;
         case ND_LAMBDA:
@@ -1007,7 +1274,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             if (n->op.binop == OP_AND || n->op.binop == OP_OR) {
                 join_states(a, before, before, a->state);
             }
-            return (Estimate){combine(a, SUM, lhs.cost, rhs.cost),
+            return (Estimate){combine(a, SUM, &one, combine(a, SUM, lhs.cost, rhs.cost)),
                 binary_size(a, n->op.binop, lhs.size, rhs.size)};
         }
         case ND_POW: case ND_SATOP: case ND_INDEX: case ND_TINDEX: {
@@ -1025,7 +1292,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
         }
         case ND_LEN: {
             Estimate target = estimate(a, n->left_child);
-            return (Estimate){target.cost, {.bound = target.size.bound}};
+            return (Estimate){combine(a, SUM, &one, target.cost), {.bound = target.size.bound}};
         }
         case ND_RETURN: {
             Estimate value = estimate(a, n->left_child);
@@ -1047,7 +1314,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             } else if (n->op.unop == OP_NOT) {
                 child.size = (Size){.bound = &one};
             } else {
-                child.size.exact = false;
+                child.size = (Size){0};
             }
             return child;
         }
@@ -1057,7 +1324,16 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
         }
         case ND_ASSIGN: {
             const Node* target = n->left_child;
+            if (variable(target) && target->name && target->len > 0
+                    && !(target->len >= 2 && target->name[0] == '_' && target->name[1] == '_')
+                    && n->right_child && is_call(n->right_child)
+                    && operation(a, n->right_child) == READ_INT) {
+                a->pending_input_name = target->name;
+                a->pending_input_len = target->len;
+            }
             Estimate value = estimate(a, n->right_child);
+            a->pending_input_name = NULL;
+            a->pending_input_len = 0;
             Estimate addr = estimate(a, target);
             if (n->drop_old && n->drop_depth > 1) {
                 addr.cost = combine(a, SUM, addr.cost, require_size(a, n,
@@ -1079,7 +1355,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             } else if (target && !variable(target)) {
                 forget_write(a, target);
             }
-            return (Estimate){combine(a, SUM, addr.cost, value.cost), value.size};
+            return (Estimate){combine(a, SUM, &one, combine(a, SUM, addr.cost, value.cost)), value.size};
         }
         case ND_ARRAY: {
             Estimate items = {&one, {0}};
@@ -1091,8 +1367,13 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                 child = first ? item.size : join_size(a, child, item.size);
                 first = false;
             }
-            items.size = (Size){.kind = ARRAY, .bound = n->body ? &one : &zero,
+            items.size = (Size){.kind = ARRAY, .bound = same_as_constant(a, n->array_len),
                 .element = save_size(a, child)};
+            if (n->type->elem->kind == TY_ARRAY) {
+                // Nested literal items were already evaluated and counted.
+                a->array_bytes = quantity(SUM, a->array_bytes,
+                    (Quantity){layout_array_block_bytes(n->array_len, layout_array_elem_stride(n->type))});
+            } else allocate_array(a, n->type, items.size);
             return items;
         }
         case ND_NEWARRAY: {
@@ -1102,11 +1383,14 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             if (a->mutation_epoch != epoch && fill.size.kind == ARRAY) {
                 fill.size = (Size){.kind = ARRAY};
             }
-            const Bound* b = require_size(a, n, count.size.bound, "生成する配列の長さが不明");
+            const Bound* len = extent(a, count.size);
+            const Bound* b = require_size(a, n, len, "生成する配列の長さが不明");
             const Bound* per = scalar_element(n->type->elem) ? &one
                 : require_size(a, n, volume(a, n->type->elem, fill.size), "配列初期値のディープコピー量が不明");
+            Size result = {.kind = ARRAY, .bound = len, .element = save_size(a, fill.size)};
+            allocate_array(a, n->type, result);
             return (Estimate){combine(a, SUM, combine(a, PRODUCT, b, per), combine(a, SUM, fill.cost, count.cost)),
-                {.kind = ARRAY, .bound = count.size.bound, .element = save_size(a, fill.size)}};
+                result};
         }
         case ND_COPY: {
             Estimate child = estimate(a, n->left_child);
@@ -1128,6 +1412,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             conditional_cost(a, n, "append", "償却", &one, "空からの追加列、固定サイズ要素");
             invalidate(a, 1u << ARRAY, false, false);
             store(a, n->left_child, (Size){.kind = ARRAY, .bound = combine(a, SUM, size, &one)});
+            a->array_bytes.partial = true; // append capacity and reallocation
             return (Estimate){combine(a, SUM, work, combine(a, SUM, target.cost, args.cost)), {0}};
         }
         case ND_RANGESUM: {
@@ -1205,6 +1490,7 @@ static void bind_parameters(Analysis* a, const Bound** entry) {
                 break;
         }
         if (meaning) {
+            mark_symbol_used(a, symbol);
             size.bound = atom(a, symbol);
             note(a, &key, format(a, "%s = %s", symbol, meaning));
         }
@@ -1233,8 +1519,12 @@ static const Bound* analyze_body(Analysis* a, const Bound* entry) {
     cost = combine(a, SUM, cost, check_drops(a, a->fn->body, a->fn->drop_vars));
     cost = combine(a, SUM, entry, cost);
     if (a->recursive_call) {
-        cost = combine(a, PRODUCT, require_size(a, a->recursive_call,
-            a->recursive_count, "再帰入口の引数サイズが不明"), cost);
+        const Bound* count = require_size(a, a->recursive_call,
+            a->recursive_count, "再帰入口の引数サイズが不明");
+        count = with_numeric(a, count, quantity(SUM, count->numeric, (Quantity){1}));
+        cost = combine(a, PRODUCT, count, cost);
+        a->array_bytes = quantity(PRODUCT, a->array_bytes,
+            a->recursive_count ? count->numeric : (Quantity){0, true});
     }
     return cost;
 }
@@ -1263,7 +1553,7 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     }
     Analysis child = {.fn = fn, .program = a->program, .parent = a,
         .custom_putchar = a->custom_putchar, .allocations = a->allocations,
-        .input_count = a->input_count, .fuel = a->fuel};
+        .used_symbols = a->used_symbols, .input_count = a->input_count, .fuel = a->fuel};
     child.note_tail = &child.notes;
     // Global bindings are visible at this call boundary; frame locals are not.
     for (const Binding* b = a->state; b; b = b->next) {
@@ -1276,7 +1566,11 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
         store(&child, &key, size);
     }
     const Bound* work = analyze_body(&child, &one);
+    a->array_bytes = quantity(SUM, a->array_bytes, child.array_bytes);
+    a->reads_stdin |= child.reads_stdin;
+    a->has_amortized |= child.has_amortized;
     a->allocations = child.allocations;
+    a->used_symbols = child.used_symbols;
     a->input_count = child.input_count;
     a->unknowns += child.unknowns;
     note(a, n, format(a, "呼び出し先 %.*s の本体: %s O(%s)", fn->len, fn->name,
@@ -1286,6 +1580,32 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     return (Estimate){work, child.has_return ? child.returns : (Size){0}};
 }
 
+static void print_quantity(FILE* out, Quantity amount, const char* unit) {
+    if (amount.partial) fputs("未推定あり / 既知部分 ", out);
+    if (amount.value == UINT64_MAX) fputs("≥", out);
+    fprintf(out, "%" PRIu64 " %s", amount.value, unit);
+}
+
+static void print_limits(FILE* out, const Analysis* a, const Bound* cost) {
+    Quantity work = cost->numeric;
+    work.partial |= a->unknowns != 0;
+    fputs("時間 (2 sec、目安): ", out);
+    print_quantity(out, work, "回相当");
+    if (work.value > 100000000) fputs(" / 【警告】目安の上限 1e8 回を超過", out);
+    else if (work.partial) fputs(" / 判定未推定", out);
+    else if (work.value > 10000000) fputs(" / 1e7〜1e8 回の範囲、要計測", out);
+    else fputs(" / 1e7 回以内、収まりそう", out);
+    fputc('\n', out);
+
+    Quantity memory = a->array_bytes;
+    fputs("メモリ (1024 MiB、目安): 配列等の累積確保量 ", out);
+    print_quantity(out, memory, "bytes");
+    if (memory.value > 1024ULL * 1024 * 1024) fputs(" / 【警告】1024 MiB を超過、ピーク使用量を要確認", out);
+    else if (memory.partial) fputs(" / 判定未推定", out);
+    else fputs(" / 収まりそう", out);
+    fputs("\n  時間は単純操作換算（stdin のバイト処理・I/O 待ち・入力制約のデバッグ検査を除く）。メモリは配列・辞書の実行中の確保量を合算（解放、スタック、I/O バッファは計算外）。\n", out);
+}
+
 void report_complexity_to(FILE* out, Function* prog, Function* only) {
     bool custom_putchar = false;
     for (Function* fn = prog; fn; fn = fn->next) {
@@ -1293,15 +1613,15 @@ void report_complexity_to(FILE* out, Function* prog, Function* only) {
             custom_putchar = true;
         }
     }
-    fputs("ASM 時間計算量（正常入力・範囲内の演算・メモリ確保成功を仮定。O 記法のサイズと対数は最低1）\n", out);
+    if (only) fputs("ASM 時間計算量（正常入力・範囲内の演算・メモリ確保成功を仮定。O 記法のサイズと対数は最低1）\n", out);
     for (Function* fn = prog; fn; fn = fn->next) {
-        if ((only && fn != only) || fn->from_prelude || named(fn->name, fn->len, "__spell_prelude_init")
-                || !fn->body) continue;
+        bool main = !fn->klass && named(fn->name, fn->len, "main");
+        if ((only ? fn != only : !main) || fn->from_prelude || !fn->body) continue;
         unsigned fuel = 4096;
         Analysis a = {.fn = fn, .program = prog, .custom_putchar = custom_putchar, .fuel = &fuel};
         a.note_tail = &a.notes;
         const Bound* cost = &one;
-        if (!fn->klass && named(fn->name, fn->len, "main")) {
+        if (main) {
             for (Function* init = prog; init; init = init->next) {
                 if (init->klass || !named(init->name, init->len, "__spell_init")) continue;
                 a.fn = init;
@@ -1324,16 +1644,45 @@ void report_complexity_to(FILE* out, Function* prog, Function* only) {
         } else {
             unknown(&a, fn->body, "未検査の型具体化または関数本体");
         }
-        if (!fn->klass && named(fn->name, fn->len, "main")) fprintf(out, "トップレベル（実行全体） / ");
-        if (fn->klass) fprintf(out, "%.*s.", fn->klass->len, fn->klass->name);
-        fprintf(out, "%.*s", fn->len, fn->name);
-        if (fn->name_tok) fprintf(out, "（%d行）", fn->name_tok->line);
-        if (a.unknowns) fprintf(out, "  全体は未推定 / 既知部分 O(%s)\n", cost->text);
-        else fprintf(out, "  最悪 O(%s)\n", cost->text);
-        for (Note* p = a.notes; p; p = p->next) {
-            if (p->line > 0) fprintf(out, "  %d行 ", p->line);
-            else fprintf(out, "  ");
-            fprintf(out, "%s\n", p->text);
+        if (a.reads_stdin) {
+            const Bound* bytes = with_numeric(&a, atom(&a, "B(stdin)"), (Quantity){0});
+            cost = combine(&a, SUM, bytes, cost);
+            note(&a, NULL, "B(stdin) = 標準入力全体のバイト数（初回バッファ読み込みと読み取りを含む）");
+        }
+        if (!only) {
+            const char* label = a.unknowns
+                ? "プログラム全体の時間計算量は未推定（既知部分）"
+                : a.has_amortized
+                    ? "プログラム全体の時間計算量（期待・償却を含む）"
+                    : "プログラム全体の最悪時間計算量";
+            fprintf(out, "O(%s) %s\n", same(cost, &zero) ? "1" : cost->text, label);
+            print_limits(out, &a, cost);
+            if (a.unknowns) {
+                unsigned shown = 0, hidden = 0;
+                for (Note* p = a.notes; p; p = p->next) {
+                    if (!strstr(p->text, "未推定:")) continue;
+                    if (shown < 8) {
+                        if (p->line > 0) fprintf(out, "  %d行 ", p->line);
+                        else fprintf(out, "  ");
+                        fprintf(out, "%s\n", p->text);
+                        shown++;
+                    } else {
+                        hidden++;
+                    }
+                }
+                if (hidden) fprintf(out, "  ... 他 %u 件の未推定\n", hidden);
+            }
+        } else {
+            if (fn->klass) fprintf(out, "%.*s.", fn->klass->len, fn->klass->name);
+            fprintf(out, "%.*s", fn->len, fn->name);
+            if (fn->name_tok) fprintf(out, "（%d行）", fn->name_tok->line);
+            if (a.unknowns) fprintf(out, "  全体は未推定 / 既知部分 O(%s)\n", cost->text);
+            else fprintf(out, "  最悪 O(%s)\n", cost->text);
+            for (Note* p = a.notes; p; p = p->next) {
+                if (p->line > 0) fprintf(out, "  %d行 ", p->line);
+                else fprintf(out, "  ");
+                fprintf(out, "%s\n", p->text);
+            }
         }
         while (a.allocations) {
             Allocation* p = a.allocations;
