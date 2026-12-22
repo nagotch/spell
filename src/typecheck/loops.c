@@ -1168,10 +1168,22 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
             aff_const(&md_lo, 0);
             md_counter = true;
             md_ok = aff_form_of_expr(node->init->args, &md_hi);
-        } else if (node->init && node->init->kind == ND_FUNCALL
-                && node->init->klass && node->init->klass->len == 5
-                && !memcmp(node->init->klass->name, "Range", 5)) {
-            Node* a0 = node->init->args;
+        } else {
+            Node* range = node->init;
+            bool reversed = (range->kind == ND_MCALL || range->kind == ND_MEMBER)
+                && range->func && range->func->from_prelude && range->func->klass == klass
+                && range->func->len == 3 && !memcmp(range->func->name, "rev", 3)
+                && !range->args;
+            if (reversed) {
+                range = range->left_child;
+            }
+            if (!range || range->kind != ND_FUNCALL || !range->func
+                    || !range->func->from_prelude || range->klass != klass
+                    || range->func->klass != klass || range->func->len != 8
+                    || memcmp(range->func->name, "__init__", 8)) {
+                range = NULL;
+            }
+            Node* a0 = range ? range->args : NULL;
             Node* a1 = a0 ? a0->next : NULL;
             Node* a2 = a1 ? a1->next : NULL;
             long incl_val;
@@ -1181,6 +1193,11 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
                     && const_int_value(a2, &incl_val)) {
                 md_incl = incl_val != 0;
                 md_ok = true;
+                if (reversed) {
+                    AffForm swap = md_lo;
+                    md_lo = md_hi;
+                    md_hi = swap;
+                }
             }
         }
     }
@@ -1985,6 +2002,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             sloop->cond = scond;
             sloop->then = sloop_body;
             sloop->tok = node->tok;
+            sloop->proof_string_scan_body = node->then;
+            sloop->rl_hi = (AffForm){.n = 1,
+                .atoms = {{.kind = AFF_VAR, .off = len_off}}, .coeff = {1}};
             Node* chain_head = ensure_call;
             ensure_call->next = str_assign;
             str_assign->next = chars_assign;

@@ -437,7 +437,7 @@ static bool rp_form_mentions_call_writable_global(const AffForm* f) {
     return false;
 }
 
-enum { RP_REMAINDER = 2, RP_GE, RP_WRAP, RP_ELEMENT, RP_NE };
+enum { RP_REMAINDER = 2, RP_GE, RP_WRAP, RP_ELEMENT, RP_NE, RP_DSU_COUNT };
 static const AffAtom rp_element_value = {.kind = AFF_VAR, .off = -1};
 
 typedef struct {
@@ -727,7 +727,7 @@ static bool rp_call_may_write_global(const RpKey* key) {
 }
 static int rp_param_bytes;
 static const Function* rp_function;
-static bool rp_solving_loop;
+static int rp_solving_loop;
 
 static bool rp_rw_key(const RpKey* key) {
     int i = key->global ? -1 : layout_param_index(key->off);
@@ -804,6 +804,8 @@ static void rp_scan_references(Node* e, bool entry, bool escapes) {
 #define RP_MAX_TOUCH 32
 typedef struct {
     bool has_continue;
+    bool has_break;
+    bool changes_dsu_length;
     int loop_depth;
     bool writes_array_slots; // rw の配列スロットと別名になりうる書き込み
     bool writes_places;   // 要素やフィールドの付け替えを含む
@@ -914,6 +916,37 @@ static bool rp_zero_int_refs(Node* e) {
         }
     }
     return true;
+}
+
+static bool rp_named_method(const Node* call, const char* owner, const char* name) {
+    const Function* fn = call->func;
+    return fn && fn->from_prelude && fn->klass
+        && fn->klass->len == (int)strlen(owner) && !memcmp(fn->klass->name, owner, fn->klass->len)
+        && fn->len == (int)strlen(name) && !memcmp(fn->name, name, fn->len);
+}
+
+static bool rp_integer_tuple(const Type* type) {
+    if (!type) {
+        return false;
+    }
+    if (type->kind == TY_INT) {
+        return true;
+    }
+    if (type->kind != TY_TUPLE) {
+        return false;
+    }
+    for (int i = 0; i < type->count; i++) {
+        if (!rp_integer_tuple(type->elems[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool rp_plain_array_sort(Node* call) {
+    Node* base = call->left_child;
+    return base && base->type && base->type->kind == TY_ARRAY && !call->args
+        && rp_named_method(call, "array", "sort") && rp_integer_tuple(base->type->elem);
 }
 
 static bool rp_prelude_local_call(Node* e) {
@@ -1051,6 +1084,15 @@ static void rp_scan_args(Node* a, RpEffects* eff) {
 }
 
 static void rp_scan_store(Node* target, RpEffects* eff) {
+    for (Node* place = target; place && (place->kind == ND_INDEX || place->kind == ND_MEMBER);
+            place = place->left_child) {
+        Node* recv = place->left_child;
+        if (place->kind == ND_MEMBER && recv && recv->type && recv->type->kind == TY_CLASS
+                && recv->type->klass && recv->type->klass->len == 3
+                && !memcmp(recv->type->klass->name, "DSU", 3)) {
+            eff->changes_dsu_length = true;
+        }
+    }
     if (target && target->kind != ND_LVAR && target->kind != ND_GVAR) {
         eff->writes_places = true;
         eff->writes_array_slots |= !target->type || target->type->kind == TY_ARRAY;
@@ -1083,6 +1125,9 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
         }
         rp_scan_expr(e->left_child, eff);
         rp_scan_expr(e->right_child, eff);
+        return;
+    case ND_BREAK:
+        eff->has_break |= exit_depth_of(e) > eff->loop_depth;
         return;
     case ND_CONTINUE:
         eff->has_continue |= exit_depth_of(e) > eff->loop_depth;
@@ -1122,6 +1167,9 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
         return;
     case ND_MEMBER:
         if (!e->func) {
+            Type* recv = e->left_child ? e->left_child->type : NULL;
+            eff->changes_dsu_length |= recv && recv->kind == TY_CLASS && recv->klass
+                && recv->klass->len == 3 && !memcmp(recv->klass->name, "DSU", 3);
             rp_scan_expr(e->left_child, eff);
             return;
         }
@@ -1130,6 +1178,17 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
     case ND_FUNCALL:
     case ND_MCALL:
     case ND_VCALL:
+        if (rp_plain_array_sort(e)) {
+            Node* recv = e->left_child;
+            Node* base = rp_takes_address(recv) ? recv->left_child : recv;
+            if ((base->kind == ND_LVAR || base->kind == ND_GVAR)
+                    && !rp_aliasable_slot(base)) {
+                RpKey key = rp_key_of_node(base);
+                rp_touch(eff, eff->elements, &eff->nelements, &key);
+                return;
+            }
+        }
+        eff->changes_dsu_length |= e->kind != ND_FUNCALL && rp_named_method(e, "DSU", "__init__");
         if (rp_call_is_user(e)) {
             eff->drops_globals = true;
         }
@@ -1242,6 +1301,13 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
             rp_facts_drop_key(facts, &rp_escaped.v[i]);
         }
     }
+    if (eff->changes_dsu_length || eff->drops_globals) {
+        for (int i = facts->n - 1; i >= 0; i--) {
+            if (facts->v[i].kind == RP_DSU_COUNT) {
+                rp_facts_remove_at(facts, i);
+            }
+        }
+    }
     if (eff->writes_places) {
         for (int i = 0; i < rp_function->nparams && i < 6; i++) {
             Type* type = rp_function->param_types[i];
@@ -1276,6 +1342,7 @@ typedef struct RpCtx {
     AffForm lo, hi;     // ソースの範囲の端
     bool incl;
     bool counter;
+    Node* first_read;   // Unconditional first-statement read in an inclusive range.
     bool var_stable;    // ループ変数自身が本体で書き換えられない
     const RpEffects* effects; // 利用者本体の書き込み集合
     struct RpCtx* next;
@@ -1963,12 +2030,14 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         if (!rp_form_stable(&ctx->lo, ctx) || !rp_form_stable(&ctx->hi, ctx)) {
             continue;
         }
+        bounds.iter = NULL;
+        bounds.hyp = &no_hyp;
         RpCtx expanded = *ctx;
         AffForm idx, var, rest;
         budget = RP_EXPANSION_LIMIT;
         if (!rp_expand(&expanded.lo, &ctx->lo, facts, guard, &ctx->var, &budget)
                 || !rp_expand(&expanded.hi, &ctx->hi, facts, guard, &ctx->var, &budget)
-                || !rp_fits_int(&expanded.lo) || !rp_fits_int(&expanded.hi)) {
+                || !rp_fits_at(&expanded.lo, &bounds) || !rp_fits_at(&expanded.hi, &bounds)) {
             continue;
         }
         RpHyp hyps[2];
@@ -1980,6 +2049,10 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         AffForm direction;
         if (nh == 2 && aff_combine(&direction, &expanded.hi, &expanded.lo, -1)
                 && rp_ge(&direction, &(AffForm){0}, &bounds)) {
+            nh = 1;
+        } else if (nh == 2 && !expanded.incl
+                && rp_ge(&expanded.lo, &expanded.hi, &bounds)) {
+            hyps[0] = hyps[1];
             nh = 1;
         }
         bool all_inside = nh > 0;
@@ -2273,6 +2346,37 @@ static void rp_mark_stmt_parts(Node* s, const RpFacts* facts,
     }
 }
 
+static Node* rp_first_eager_read(Node* e) {
+    if (!e) {
+        return NULL;
+    }
+    switch (e->kind) {
+    case ND_INDEX:
+        return e;
+    case ND_BINOP: {
+        Node* left = rp_first_eager_read(e->left_child);
+        return left || e->op.binop == OP_AND || e->op.binop == OP_OR
+            ? left : rp_first_eager_read(e->right_child);
+    }
+    case ND_COPY:
+    case ND_WIDEN:
+        return rp_first_eager_read(e->left_child);
+    case ND_MINMAX:
+        for (Node* arg = e->args; arg; arg = arg->next) {
+            Node* read = rp_first_eager_read(arg);
+            if (read) {
+                return read;
+            }
+        }
+        return NULL;
+    default:
+        return NULL;
+    }
+}
+
+static void rp_record_first_read(Node* evaluated, RpFacts* facts, const RpCtx* ctxs,
+                                 const RpEffects* guard);
+
 static void rp_mark_expr(Node* e, const RpFacts* facts, RpCtx* ctxs,
                          const RpEffects* guard) {
     if (rp_solving_loop || facts->unreachable || !e || e->kind == ND_LAMBDA) {
@@ -2323,6 +2427,7 @@ static void rp_mark_expr(Node* e, const RpFacts* facts, RpCtx* ctxs,
         rp_facts_copy(&later, facts);
         rp_mark_expr(e->left_child, facts, ctxs, guard);
         rp_record_accesses(e->left_child, &later, guard);
+        rp_record_first_read(e->left_child, &later, ctxs, guard);
         rp_mark_expr(e->right_child, &later, ctxs, guard);
         rp_facts_dispose(&later);
         return;
@@ -2333,6 +2438,7 @@ static void rp_mark_expr(Node* e, const RpFacts* facts, RpCtx* ctxs,
         for (Node* arg = e->args; arg; arg = arg->next) {
             rp_mark_expr(arg, &later, ctxs, guard);
             rp_record_accesses(arg, &later, guard);
+            rp_record_first_read(arg, &later, ctxs, guard);
         }
         rp_facts_dispose(&later);
         return;
@@ -2545,6 +2651,47 @@ static bool rp_prefix_slice_length(Node* slice, const RpFacts* facts,
     return true;
 }
 
+// A strict upper comparison against an int suffices for incrementing by one.
+static bool rp_below_int_max(const AffAtom* value, const RpBounds* bounds) {
+    for (int i = 0; i < bounds->facts->n; i++) {
+        const RpFact* fact = &bounds->facts->v[i];
+        const AffForm* form = &fact->form;
+        if (fact->kind != RP_GE || form->c >= 0 || form->n > 2) {
+            continue;
+        }
+        bool bounded = false;
+        for (int j = 0; j < form->n; j++) {
+            if (aff_atom_eq(value, &form->atoms[j])) {
+                bounded = form->coeff[j] == -1;
+            } else if (form->coeff[j] != 1 || !rp_atom_untouched(&form->atoms[j], bounds->guard)) {
+                bounded = false;
+                break;
+            }
+        }
+        if (bounded && rp_atom_untouched(value, bounds->guard)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool rp_nonnegative_assignment(Node* rhs, const RpBounds* bounds) {
+    long constant;
+    if (const_int_value(rhs, &constant)) {
+        return constant >= 0;
+    }
+    if (rhs->kind != ND_BINOP || rhs->op.binop != OP_ADD) {
+        return false;
+    }
+    long step;
+    AffForm before;
+    return const_int_value(rhs->right_child, &step) && step == 1
+        && aff_form_of_expr(rhs->left_child, &before) && before.n == 1
+        && before.c == 0 && before.coeff[0] == 1
+        && rp_enclosed(rhs->left_child, &(AffForm){0}, true, bounds, 16)
+        && rp_below_int_max(&before.atoms[0], bounds);
+}
+
 static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guard) {
     Node* target = stmt->left_child;
     Node* rhs = stmt->right_child;
@@ -2574,6 +2721,10 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guar
                         && rp_safe_affine(divisor, &bounds)
                         && rp_positive_divisor(&f, &bounds, &hi);
                 }
+            } else if (rhs->kind == ND_FUNCALL && !rhs->left_child
+                    && rp_named_method(rhs, "DSU", "__init__") && rhs->args && !rhs->args->next) {
+                kind = RP_DSU_COUNT;
+                have = aff_form_of_expr(rhs->args, &f);
             } else if (rhs->type->kind == TY_ARRAY) {
                 kind = 1;
                 have = rp_len_form_of_rhs(rhs, &f, &clamped);
@@ -2679,6 +2830,55 @@ static bool rp_access_forms(Node* e, const RpEffects* guard, AffForm* len,
     return aff_add_term(len, &length, 1) && rp_value_form(index, &raw);
 }
 
+// The prelude DSU constructor fixes the parent count. Both find calls
+// in same evaluate their initial parent access before returning a bool.
+static void rp_record_dsu_same(Node* call, RpFacts* facts, const RpEffects* guard) {
+    Node* recv = call->left_child;
+    if (guard->changes_dsu_length || guard->drops_globals
+            || !rp_named_method(call, "DSU", "same") || !recv
+            || (recv->kind != ND_LVAR && recv->kind != ND_GVAR)) {
+        return;
+    }
+    RpKey key = rp_key_of_node(recv);
+    AffAtom receiver = rp_var_atom(&key);
+    int fi = rp_facts_find(facts, &key, RP_DSU_COUNT);
+    if (fi < 0 || !rp_atom_untouched(&receiver, guard)) {
+        return;
+    }
+    AffForm count = facts->v[fi].form;
+    AffForm indices[2], len, neg_len;
+    Node* a = call->args;
+    Node* b = a ? a->next : NULL;
+    int budget = RP_EXPANSION_LIMIT;
+    AffForm stable;
+    if (!b || b->next || !rp_expand(&stable, &count, facts, guard, NULL, &budget)
+            || !rp_fits_int(&stable) || !aff_form_of_expr(a, &indices[0])
+            || !aff_form_of_expr(b, &indices[1])) {
+        return;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (!rp_value_form(&indices[i], &indices[i])) {
+            return;
+        }
+        budget = RP_EXPANSION_LIMIT;
+        if (!rp_expand(&stable, &indices[i], facts, guard, NULL, &budget)) {
+            return;
+        }
+    }
+    // A normal return establishes a positive count, so the constructor's
+    // clamp is inactive. Either sign of index must still be supported.
+    len = count;
+    neg_len = count;
+    if (!aff_scale(&neg_len, -1)) {
+        return;
+    }
+    rp_assume_ge(facts, &len, &(AffForm){.c = 1}, false);
+    for (int i = 0; i < 2; i++) {
+        rp_assume_ge(facts, &len, &indices[i], true);
+        rp_assume_ge(facts, &indices[i], &neg_len, false);
+    }
+}
+
 // Record accesses that necessarily completed. The whole expression's effects
 // guard both operands against writes before or after the actual check.
 static void rp_record_accesses(Node* e, RpFacts* facts, const RpEffects* guard) {
@@ -2692,11 +2892,22 @@ static void rp_record_accesses(Node* e, RpFacts* facts, const RpEffects* guard) 
             rp_assume_ge(facts, &len, &index, true);
             // A nonnegative access that completed requires a positive
             // generated length, so the count was not clamped to zero.
-            const AffForm* count = rp_clamped_count(&len, facts, guard);
-            AffForm value;
-            if (count && index.n == 0 && index.c >= 0
-                    && rp_value_form(&value, count)) {
-                rp_assume_ge(facts, &value, &index, true);
+            const AffForm* found = rp_clamped_count(&len, facts, guard);
+            if (found) {
+                AffForm count = *found, value;
+                if (index.n == 0 && index.c >= 0 && rp_value_form(&value, &count)) {
+                    rp_assume_ge(facts, &value, &index, true);
+                }
+                if (count.n == 1 && count.coeff[0] == 1
+                        && count.atoms[0].kind == AFF_VAR && count.c >= 0) {
+                    // Adding a nonnegative constant to one int can wrap only
+                    // into negative values. A successful read excludes that.
+                    rp_assume_ge(facts, &len, &count, false);
+                    rp_assume_ge(facts, &count, &len, false);
+                    AffForm var = count;
+                    var.c = 0;
+                    rp_assume_ge(facts, &var, &(AffForm){.c = 1 - count.c}, false);
+                }
             }
             rp_assume_ge(facts, &len, &(AffForm){.c = 1}, false);
             if (index.n == 0 && index.c < 0 && index.c > LONG_MIN) {
@@ -2723,6 +2934,9 @@ static void rp_record_accesses(Node* e, RpFacts* facts, const RpEffects* guard) 
         if (e->debug_call || e->lit_id > 0) {
             return;
         }
+        if (e->kind == ND_MCALL) {
+            rp_record_dsu_same(e, facts, guard);
+        }
         for (Node* arg = e->args; arg; arg = arg->next) {
             rp_record_accesses(arg, facts, guard);
         }
@@ -2743,6 +2957,41 @@ static void rp_record_accesses(Node* e, RpFacts* facts, const RpEffects* guard) 
     }
     rp_record_accesses(e->left_child, facts, guard);
     rp_record_accesses(e->right_child, facts, guard);
+}
+
+// Once the dominating access completes, it has completed on iteration
+// zero too. The inclusive range starts at lo in either direction.
+static void rp_record_first_read(Node* evaluated, RpFacts* facts, const RpCtx* ctxs,
+                                 const RpEffects* guard) {
+    const RpCtx* ctx = ctxs;
+    if (!ctx || !ctx->first_read || rp_first_eager_read(evaluated) != ctx->first_read) {
+        return;
+    }
+    Node* read = ctx->first_read;
+    AffForm len, idx, signed_idx;
+    if (!rp_access_forms(read, guard, &len, &signed_idx)
+            || !rp_form_stable(&len, ctx) || !aff_form_of_expr(read->right_child, &idx)) {
+        return;
+    }
+    long k = 0;
+    for (int i = 0; i < idx.n; i++) {
+        if (aff_atom_eq(&idx.atoms[i], &ctx->var)) {
+            k = idx.coeff[i];
+            break;
+        }
+    }
+    if (!k || !aff_add_term(&idx, &ctx->var, -k) || !rp_form_stable(&idx, ctx)
+            || !aff_add_scaled(&idx, &idx, 1, &ctx->lo, k)
+            || !rp_value_form(&signed_idx, &idx)) {
+        return;
+    }
+    const AffForm* generated = rp_clamped_count(&len, facts, guard);
+    if (generated && generated->n == 1 && generated->coeff[0] == 1
+            && generated->atoms[0].kind == AFF_VAR && generated->c >= 0
+            && rp_form_stable(generated, ctx)) {
+        AffForm count = *generated;
+        rp_assume_ge(facts, &count, &signed_idx, true);
+    }
 }
 
 static bool rp_comparison_form(Node* operand, const RpBounds* bounds,
@@ -2920,7 +3169,7 @@ static void rp_loop_head(Node* stmt, const RpFacts* entry, RpFacts* head,
                          RpCtx* ctxs) {
     RpFacts candidate;
     rp_facts_copy(&candidate, entry);
-    rp_solving_loop = true;
+    rp_solving_loop++;
     for (int round = 0; round < 8; round++) {
         RpFacts body, done, next;
         rp_condition(stmt->cond, &candidate, ctxs, &body, &done);
@@ -2937,12 +3186,141 @@ static void rp_loop_head(Node* stmt, const RpFacts* entry, RpFacts* head,
         if (stable) {
             rp_facts_dispose(head);
             *head = candidate;
-            rp_solving_loop = false;
+            rp_solving_loop--;
             return;
         }
     }
     rp_facts_dispose(&candidate);
-    rp_solving_loop = false;
+    rp_solving_loop--;
+}
+
+// A single final append per iteration gives an exact length on normal
+// loop exit. For a unit update, early exits only reduce the update count.
+static void rp_counted_updates(Node* stmt, const RpFacts* entry, RpFacts* exit,
+                               Node* user_body) {
+    bool string_scan = stmt->proof_string_scan_body != NULL;
+    if ((!stmt->rl_proof && !string_scan) || stmt->rl_incl || !user_body || user_body->next
+            || user_body->kind != ND_BLOCK || user_body->drop_frees) {
+        return;
+    }
+    AffForm count = stmt->rl_hi;
+    if (!stmt->rl_counter && aff_eq(&count, &(AffForm){0})) {
+        count = stmt->rl_lo;
+    } else if (!aff_eq(&stmt->rl_lo, &(AffForm){0})) {
+        return;
+    }
+    RpEffects other = {0};
+    rp_scan_expr(stmt->cond, &other);
+    rp_scan_args(stmt->then->drop_frees, &other);
+    Node* prefix = stmt->then->body;
+    for (; prefix && prefix != user_body; prefix = prefix->next) {
+        rp_scan_expr(prefix, &other);
+    }
+    if (!prefix) {
+        return;
+    }
+    Node* last = user_body->body;
+    while (last && last->next) {
+        rp_scan_expr(last, &other);
+        last = last->next;
+    }
+    if (!last) {
+        return;
+    }
+    if (string_scan && last->kind == ND_IF && !last->els && last->then
+            && last->then->kind == ND_BLOCK && !last->then->drop_frees
+            && last->then->body && !last->then->body->next) {
+        rp_scan_expr(last->cond, &other);
+        last = last->then->body;
+    }
+    bool append = last->kind == ND_APPEND && last->append_checked;
+    Node* target = last->left_child;
+    if ((!append && last->kind != ND_ASSIGN) || !target
+            || (target->kind != ND_LVAR && target->kind != ND_GVAR)
+            || rp_aliasable_slot(target)) {
+        return;
+    }
+    RpKey key = rp_key_of_node(target);
+    AffAtom slot = append ? rp_len_atom(&key) : rp_var_atom(&key);
+    rp_scan_args(last->args, &other);
+    RpHyp hyp = {0};
+    RpBounds bounds = {entry, &other, NULL, &hyp};
+    AffForm expanded, initial;
+    int budget = RP_EXPANSION_LIMIT;
+    if (!rp_atom_untouched(&slot, &other)
+            || rp_form_mentions_key(&count, &key)
+            || !rp_expand(&expanded, &count, entry, &other, NULL, &budget)
+            || !rp_fits_at(&expanded, &bounds)) {
+        return;
+    }
+    AffForm value = {.n = 1, .atoms = {slot}, .coeff = {1}};
+    AffForm zero = {0};
+    if (!rp_expand(&initial, &value, entry, &other, NULL, &budget)) {
+        return;
+    }
+    if (append) {
+        if (stmt->rl_counter && !other.has_break && !other.has_continue
+                && aff_eq(&initial, &zero)) {
+            rp_facts_set(exit, &key, AFF_LEN, &count, true);
+        }
+        return;
+    }
+    if (!string_scan && !rp_ge(&expanded, &zero, &bounds)) {
+        return;
+    }
+    AffForm rhs, up, down;
+    if (!aff_form_of_expr(last->right_child, &rhs)
+            || !aff_combine(&up, &value, &(AffForm){.c = 1}, 1)
+            || !aff_combine(&down, &value, &(AffForm){.c = 1}, -1)) {
+        return;
+    }
+    if ((aff_eq(&initial, &zero) && aff_eq(&rhs, &up))
+            || (aff_eq(&initial, &expanded) && aff_eq(&rhs, &down))) {
+        // Both directions stay in [0,count] during at most count updates.
+        rp_assume_ge(exit, &value, &zero, false);
+        rp_assume_ge(exit, &count, &value, false);
+    }
+}
+
+// For j in an ascending 1..=k, a leading break on n <= i+j
+// makes 1 <= i+j <= n inductive when an outer counter gives 0 <= i < n.
+static bool rp_guarded_sum(Node* first, const RpCtx* inner, const RpFacts* facts,
+                           AffForm* value) {
+    if (!first || first->kind != ND_IF || first->els || !inner->incl
+            || !aff_eq(&inner->lo, &(AffForm){.c = 1}) || !first->cond
+            || first->cond->kind != ND_BINOP || first->cond->op.binop != OP_LE) {
+        return false;
+    }
+    Node* leave = first->then;
+    if (leave && leave->kind == ND_BLOCK && !leave->drop_frees) {
+        leave = leave->body;
+    }
+    if (!leave || leave->next || leave->kind != ND_BREAK || exit_depth_of(leave) != 1) {
+        return false;
+    }
+    AffForm limit, sum;
+    if (!aff_form_of_expr(first->cond->left_child, &limit)
+            || !aff_form_of_expr(first->cond->right_child, &sum)
+            || sum.c != 0 || sum.n != 2 || sum.coeff[0] != 1 || sum.coeff[1] != 1
+            || !aff_mentions(&sum, &inner->var) || !rp_form_stable(&inner->hi, inner)
+            || !rp_form_stable(&limit, inner)) {
+        return false;
+    }
+    RpHyp hyp = {0};
+    RpBounds bounds = {facts, inner->effects, NULL, &hyp};
+    if (!rp_fits_at(&inner->hi, &bounds)
+            || !rp_ge(&inner->hi, &(AffForm){.c = 1}, &bounds)) {
+        return false;
+    }
+    for (const RpCtx* outer = inner->next; outer; outer = outer->next) {
+        if (outer->counter && aff_eq(&outer->lo, &(AffForm){0})
+                && aff_eq(&outer->hi, &limit) && aff_mentions(&sum, &outer->var)
+                && rp_form_stable(&limit, outer) && rp_fits_at(&limit, &bounds)
+                && rp_atom_stable(&outer->var, inner)) {
+            return rp_value_form(value, &sum);
+        }
+    }
+    return false;
 }
 
 static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
@@ -2965,13 +3343,19 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     rp_apply_effects(&head, &effects);
     RpFacts condition, bf, done;
     rp_facts_copy(&condition, &head);
-    if (!rp_solving_loop && !effects.has_continue && !writes_capture) {
+    if (rp_solving_loop < 2 && !effects.has_continue && !writes_capture) {
         rp_loop_head(stmt, facts, &condition, ctxs);
     }
     rp_while_counter(stmt, facts, &condition);
     rp_condition(stmt->cond, &condition, ctxs, &bf, &done);
     rp_facts_dispose(&condition);
-    rp_facts_dispose(&done);
+    if (!stmt->rl_proof && !effects.has_break && !effects.has_continue
+            && !writes_capture && !done.unreachable) {
+        rp_facts_dispose(&head);
+        head = done;
+    } else {
+        rp_facts_dispose(&done);
+    }
     if (stmt->proof_array_source && !writes_capture) {
         RpKey array = rp_key_of_node(stmt->proof_array_source);
         int count = bf.n;
@@ -3011,17 +3395,44 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         }
         if (user_body) {
             rp_scan_args(user_body, &body_effects);
+            rp_scan_args(body->drop_frees, &body_effects);
             // 合成の束縛文の中のループ変数への代入は走査対象外
             // （先頭文を除いたため）。利用者の代入は別途ここで見る
             ctx.var_stable = rp_atom_untouched(&ctx.var, &body_effects);
         }
         if (ctx.var_stable) {
+            if (ctx.incl && !body_effects.has_continue
+                    && aff_eq(&ctx.lo, &(AffForm){0}) && user_body
+                    && user_body->kind == ND_BLOCK && user_body->body
+                    && user_body->body->kind == ND_ASSIGN && !user_body->body->opassign_hoisted
+                    && rp_form_stable(&ctx.hi, &ctx)) {
+                ctx.first_read = rp_first_eager_read(user_body->body->right_child);
+            }
             ctx.next = ctxs;
             inner = &ctx;
         }
     }
-    rp_walk_stmt(stmt->then, &bf, inner);
+    Node* block = stmt->then;
+    Node* advance = block->kind == ND_BLOCK ? block->body : NULL;
+    Node* user = advance ? advance->next : NULL;
+    AffForm sum;
+    if (inner != ctxs && !block->drop_frees && user && !user->next
+            && user->kind == ND_BLOCK && rp_guarded_sum(user->body, inner, &bf, &sum)) {
+        // Advance binds the induction variable afresh. Install the fact
+        // after that binding so normal flow can invalidate it on writes.
+        if (rp_walk_stmt(advance, &bf, ctxs)) {
+            rp_assume_ge(&bf, &sum, &(AffForm){.c = 1}, false);
+            rp_walk_stmt(user, &bf, inner);
+        }
+    } else {
+        rp_walk_stmt(block, &bf, inner);
+    }
     rp_facts_dispose(&bf);
+    if (stmt->then->kind == ND_BLOCK && stmt->then->body) {
+        Node* user_body = stmt->proof_string_scan_body
+            ? stmt->proof_string_scan_body : stmt->then->body->next;
+        rp_counted_updates(stmt, facts, &head, user_body);
+    }
     // ループの後: 先頭の事実がそのまま成り立つ（0回実行も含む）
     rp_facts_dispose(facts);
     *facts = head;
@@ -3298,6 +3709,14 @@ static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
             rp_scan_expr(target, &eff);
         }
         rp_mark_assignment(stmt, facts, ctxs, &eff);
+        Node* rhs = stmt->right_child;
+        RpHyp hyp = {0};
+        RpBounds bounds = {facts, &eff, NULL, &hyp};
+        bool nonnegative = target && target->len > 0 && rhs && rhs->type
+            && rhs->type->kind == TY_INT
+            && (target->kind == ND_LVAR || target->kind == ND_GVAR)
+            && rp_nonnegative_assignment(rhs, &bounds);
+
         if (rp_aliasable_slot(target) || rp_indirect_place(target)) {
             facts->n = 0;
             return true;
@@ -3333,6 +3752,11 @@ static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
                 RpKey key = rp_key_of_node(target);
                 rp_facts_drop_key(facts, &key);
             }
+        }
+        if (nonnegative) {
+            RpKey key = rp_key_of_node(target);
+            AffForm var = {.n = 1, .atoms = {rp_var_atom(&key)}, .coeff = {1}};
+            rp_assume_ge(facts, &var, &(AffForm){0}, false);
         }
         return true;
     }

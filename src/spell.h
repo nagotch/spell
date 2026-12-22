@@ -689,6 +689,8 @@ struct Node {
     bool rl_incl;
     // カウンタ形（`v@個数`）は上昇方向が確定している
     bool rl_counter;
+    // User body of a specialized string scan, after the byte load and cursor increment.
+    Node* proof_string_scan_body;
     // 計算量表示用。特殊化した for の反復対象を保持する内部スロット。
     // int は回数、Range は範囲オブジェクト、配列は捕捉した配列。
     int complexity_iter_off;

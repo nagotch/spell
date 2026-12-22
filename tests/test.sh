@@ -2167,6 +2167,76 @@ one_runtime_error_test 'def work(a: [int], k: int) { debug(a[k]); print(a[k]); }
 one_runtime_error_test 'def work(a: [int]) { i = 0; while i < a.len { print(a[i]); i = -2; ^; i++; } } work([7]);' "範囲外"
 one_runtime_error_test 'def work(a: [int], k: int) { while a.len > 0 { if 0 <= k < a.len { !; } return; } print(a[k]); } work([],0);' "範囲外"
 
+# step 264: 逆順の範囲、途中終了するカウンタ、append の個数、正常復帰。
+step264_grid='def scan(h: int) {
+    if h < 0 { return; }
+    a = [7;h]; lo = 0; hi = h;
+    for i in h { if a[i] == 7 { !; } lo++; }
+    for i in (0..h).rev { if a[i] == 7 { !; } hi--; }
+    for i in lo..hi { print(a[i]); }
+}
+scan(0); scan(1);'
+one_rangeproof_test "$step264_grid" spell_f_scan 0
+one_io_test "$step264_grid" '' '7\n'
+one_runtime_error_test 'def scan(h: int) { a = [7;h]; for i in (0..h).rev { print(a[i]); } } scan(-1);' "範囲外"
+one_runtime_error_test 'def scan(h: int) { if h < 0 { return; } a = ["";h]; for i in (0..h).rev { print(a[i][0]); } } scan(1);' "範囲外"
+
+step264_sum='def jumps(n: int, k: int) {
+    if k < 1 { return; }
+    a = [7;n]; b = [8;n];
+    for i in n {
+        for j in 1..=k {
+            if i+j >= n { !; }
+            if j == 2 { ^; }
+            print(a[i+j], b[i+j]);
+        }
+    }
+}
+jumps(0,1); jumps(1,9223372036854775807); jumps(3,9223372036854775807);'
+one_rangeproof_test "$step264_sum" spell_f_jumps 0
+one_io_test "$step264_sum" '' '7 8\n7 8\n'
+one_runtime_error_test 'def jumps(n: int, k: int) { a = [7;n]; for i in n { for j in 1..=k { if i+j >= n { !; } print(a[i+j]); } } } jumps(2,-3);' "範囲外"
+
+step264_append='def scan(m: int) {
+    a: [(int,int)] = [];
+    for t in m { a <- (t,0); }
+    a.sort();
+    i = 0;
+    while i < m {
+        j = i;
+        while j < m && a[j][0] == a[i][0] { print(a[j][0]); j++; }
+        i = j;
+    }
+}
+scan(-1); scan(0); scan(1);'
+one_rangeproof_test "$step264_append" spell_f_scan 0
+one_io_test "$step264_append" '' '0\n'
+one_runtime_error_test 'def scan(m: int) { a: [int] = []; for i in m { if i == 0 { ^; } a <- i; } a.sort(); i = 0; while i < m { print(a[i]); i++; } } scan(1);' "範囲外"
+one_runtime_error_test 'def clear(rw a: [int]) { a = []; } def scan(m: int) { a: [int] = []; for i in m { a <- i; } a.sort(); clear(a); i = 0; while i < m { print(a[i]); i++; } } scan(1);' "範囲外"
+
+step264_same='def work(n: int, x: int, y: int) {
+    d = DSU(n); a = [7;n];
+    if d.same(x,y) { print(a[x],a[y]); }
+    else { print(a[y],a[x]); }
+}
+work(1,-1,-1); work(1,0,0); work(2,-2,1);'
+one_rangeproof_test "$step264_same" spell_f_work 0
+one_io_test "$step264_same" '' '7 7\n7 7\n7 7\n'
+one_runtime_error_test 'def work(n: int, x: int) { d = DSU(n); a = [7;n]; alias = d; alias._ps = [-1,-1]; if d.same(x,x) { print(a[x]); } } work(1,1);' "範囲外"
+one_runtime_error_test 'def work(n: int, x: int) { d = DSU(n); a = [7;n]; if d.same(x,x) { print(a[x]); } } work(0,0);' "範囲外"
+
+step264_counts='def work(n: int, s: str) {
+    cnt = 0;
+    for ch in s { if ch == "1" { cnt++; } }
+    a = [0]*(n+1);
+    for i in n { a[i+1] = a[i]; }
+    for i in 0..=(n-cnt) { x = a[i+cnt]+a[i]; print(x); }
+}'
+one_rangeproof_test "$step264_counts work(0,\"\");" spell_f_work 2
+one_io_test "$step264_counts work(0,\"\"); work(1,\"1\");" '' '0\n0\n'
+one_runtime_error_test "$step264_counts work(9223372036854775807,\"\");" "範囲外"
+one_runtime_error_test "$step264_counts work(0,\"111\");" "範囲外"
+
 # step 260: 同長配列と文内で通過した範囲、退避済みの更新添え字。
 step260_equal='def work(n: int, i: int) {
     a = [8;n]; b = [4;n];
