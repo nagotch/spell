@@ -69,55 +69,7 @@ static void record_diag(ErrorDiag* diags, int* count, long start, long end,
     d->src = src;
 }
 
-// 警告はエラーの回収枠や検査の継続に影響させない。
-void warning_at(long start, long end, char* fmt, ...) {
-    if (!capture_enabled || warning_diag_count >= ERROR_DIAG_MAX) {
-        return;
-    }
-    for (int i = 0; i < warning_diag_count; i++) {
-        ErrorDiag* d = &warning_diags[i];
-        if (d->src == src && d->start == start && d->end == end) {
-            return;
-        }
-    }
-    va_list ap;
-    va_start(ap, fmt);
-    record_diag(warning_diags, &warning_diag_count, start, end, true, fmt, ap);
-    va_end(ap);
-}
-
-// 注意: ここから longjmp することがあるため、呼び出し側（error_at 等）の
-// va_end は実行されない場合がある。対象環境（gcc/glibc）では va_end は
-// 無処理なので実害はないが、規格厳密には未定義寄りの使い方
-static void capture_error(long start, long end, bool has_pos, char* fmt, va_list ap) {
-    record_diag(error_diags, &error_diag_count, start, end, has_pos, fmt, ap);
-    if (error_diag_count >= ERROR_DIAG_MAX) {
-        // 上限に達したら暴走を防ぐためチェック全体を打ち切る
-        longjmp(capture_jmp, 1);
-    }
-    if (capture_recover) {
-        longjmp(*capture_recover, 1);
-    }
-    if (!capture_continue) {
-        longjmp(capture_jmp, 1);
-    }
-    // 継続モードでは記録だけして呼び出し側へ戻る
-}
-
-void error_at(long start, long end, char* fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    error_at_v(start, end, fmt, ap);
-    va_end(ap);
-}
-
-void error_at_v(long start, long end, char* fmt, va_list ap) {
-    if (capture_enabled) {
-        capture_error(start, end, true, fmt, ap);
-        // 継続モードでは capture_error から戻ってくる。その場合は
-        // 表示も exit もせず、そのまま呼び出し側へ戻る
-        return;
-    }
+static void print_diag_at(const char* label, long start, long end, char* fmt, va_list ap) {
     long line = 1;
     long line_start = 0;
     for (long i = 0; i < start; i++) {
@@ -133,7 +85,7 @@ void error_at_v(long start, long end, char* fmt, va_list ap) {
         col++;
     }
 
-    fprintf(stderr, "%s:%ld:%ld: エラー: ", src_name, line, col);
+    fprintf(stderr, "%s:%ld:%ld: %s: ", src_name, line, col, label);
 
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
@@ -206,7 +158,63 @@ void error_at_v(long start, long end, char* fmt, va_list ap) {
         fputc('^', stderr);
     }
     fprintf(stderr, "\n");
+}
 
+// 警告はエラーの回収枠や検査の継続に影響させない。
+void warning_at(long start, long end, char* fmt, ...) {
+    for (int i = 0; i < warning_diag_count; i++) {
+        ErrorDiag* d = &warning_diags[i];
+        if (d->src == src && d->start == start && d->end == end) {
+            return;
+        }
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    if (warning_diag_count < ERROR_DIAG_MAX) {
+        va_list copy;
+        va_copy(copy, ap);
+        record_diag(warning_diags, &warning_diag_count, start, end, true, fmt, copy);
+        va_end(copy);
+    }
+    if (!capture_enabled) {
+        print_diag_at("警告", start, end, fmt, ap);
+    }
+    va_end(ap);
+}
+
+// 注意: ここから longjmp することがあるため、呼び出し側（error_at 等）の
+// va_end は実行されない場合がある。対象環境（gcc/glibc）では va_end は
+// 無処理なので実害はないが、規格厳密には未定義寄りの使い方
+static void capture_error(long start, long end, bool has_pos, char* fmt, va_list ap) {
+    record_diag(error_diags, &error_diag_count, start, end, has_pos, fmt, ap);
+    if (error_diag_count >= ERROR_DIAG_MAX) {
+        // 上限に達したら暴走を防ぐためチェック全体を打ち切る
+        longjmp(capture_jmp, 1);
+    }
+    if (capture_recover) {
+        longjmp(*capture_recover, 1);
+    }
+    if (!capture_continue) {
+        longjmp(capture_jmp, 1);
+    }
+    // 継続モードでは記録だけして呼び出し側へ戻る
+}
+
+void error_at(long start, long end, char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    error_at_v(start, end, fmt, ap);
+    va_end(ap);
+}
+
+void error_at_v(long start, long end, char* fmt, va_list ap) {
+    if (capture_enabled) {
+        capture_error(start, end, true, fmt, ap);
+        // 継続モードでは capture_error から戻ってくる。その場合は
+        // 表示も exit もせず、そのまま呼び出し側へ戻る
+        return;
+    }
+    print_diag_at("エラー", start, end, fmt, ap);
     exit(1);
 }
 

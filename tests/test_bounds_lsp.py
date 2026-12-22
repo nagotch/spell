@@ -40,6 +40,14 @@ CASES = [
     ('def grow(rw a: [int]) { a.append(3); } def main() { a = [1, 2]; grow(a); print(a[2]); }', []),
     ('def main() { a = [1, 2, 3]; print(a?[3]); }', []),
     ('def main() { print([1, 2][1.0]); }', None),
+    ('a = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n<< a[10]\n', [10]),
+    ('a = [1, 2, 3]\na[-4] = 9\n', [-4]),
+    ('a = [1, 2, 3]\ni = 3\n<< a[i]\n', [3]),
+    ('s = "abc"\n<< s[3]\n', [3]),
+    ('a = [1, 2]\ns = 0\nfor i in a.len { s = s + a[i + 1] }\n', [2]),
+    ('a = [1, 2, 3]\n<< a[2]\n<< a[-3]\n<< a?[3]\n', []),
+    ('a = [1, 2]\ndef grow() { a.append(3) }\ngrow()\n<< a[2]\n', []),
+    ('a = [1, 2]\nif a.len > 2 { << a[2] }\n', []),
 ]
 
 
@@ -85,6 +93,7 @@ for number, (source, expected) in enumerate(CASES):
         assert diagnostic["severity"] == 2, diagnostic
         assert f"添え字{index}は" in diagnostic["message"], diagnostic
         start = diagnostic["range"]["start"]
-        assert start["line"] == 0 and start["character"] > 0, diagnostic
+        expected_line = source.count("\n") - 1 if source.endswith("\n") else 0
+        assert start["line"] == expected_line and start["character"] > 0, diagnostic
 
 print(f"bounds diagnostics: {len(CASES)} cases passed")
