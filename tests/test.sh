@@ -2034,8 +2034,8 @@ one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i]; p
 # 範囲形: i@0..a.len の読み書きとも消える
 one_rangeproof_test "def main() { a = [1, 2, 3]; i@0..a.len: a[i] = a[i] + 1; print(a.len); return 0; }" "main" 0
 # D の形: 長さ n+1 の配列へ j と j+1（j@n）が届く。末尾の
-# ループ外の添え字1つだけ確認が残る
-one_rangeproof_test "def main() { n = 5; dp = [9] * (n + 1); ndp = dp; j@n: ndp[j + 1] = dp[j]; print(ndp[n]); return 0; }" "main" 1
+# ループ外の添え字もコピーした固定長から証明できる
+one_rangeproof_test "def main() { n = 5; dp = [9] * (n + 1); ndp = dp; j@n: ndp[j + 1] = dp[j]; print(ndp[n]); return 0; }" "main" 0
 # 降順形: i@a.len..0 の a[i] も消える
 one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]; print(s); return 0; }" "main" 0
 # 本体で append すると長さが変わるため証明しない（確認が残る）
@@ -2166,6 +2166,58 @@ one_runtime_error_test 'def shrink(rw a: [int]) { a = []; } def work(a: [int], k
 one_runtime_error_test 'def work(a: [int], k: int) { debug(a[k]); print(a[k]); } work([],0);' "範囲外"
 one_runtime_error_test 'def work(a: [int]) { i = 0; while i < a.len { print(a[i]); i = -2; ^; i++; } } work([7]);' "範囲外"
 one_runtime_error_test 'def work(a: [int], k: int) { while a.len > 0 { if 0 <= k < a.len { !; } return; } print(a[k]); } work([],0);' "範囲外"
+
+# step 261: 長さを保つコピー、範囲の開始位置、内包表記、スライスの合流。
+step261_fixed='def work(n: int) {
+    m = 3; a = [4; m]; print(a[0]);
+    for pass in n {
+        b = [10, 20, 30];
+        for i in m { print(a[i-2], b[i]); }
+        a = b;
+    }
+}
+work(0); work(1); work(2);'
+one_rangeproof_test "$step261_fixed" spell_f_work 0
+one_io_test "$step261_fixed" '' '4\n4\n4 10\n4 20\n4 30\n4\n4 10\n4 20\n4 30\n20 10\n30 20\n10 30\n'
+
+step261_start='def work(n: int) {
+    a = [5; n]; b = [8; n]; print(a[1]);
+    i@2..n: print(a[i], b[i-2]);
+}
+work(2); work(3);'
+one_rangeproof_test "$step261_start" spell_f_work 1
+one_io_test "$step261_start" '' '5\n5\n5 8\n'
+one_runtime_error_test 'def work(n: int) { a = [0; n]; print(a[1]); i@2..n: print(a[i]); } work(0);' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [0; n]; print(a[1]); i@2..n: print(a[i]); } work(1);' "範囲外"
+
+step261_comp='def work(n: int) {
+    a = read_ints(n);
+    b = [a[i] i@n];
+    print([b[i] i@a.len if i % 2 == 0].sum());
+    print([a[i] i@n if a[i] > 0].len);
+}
+work(0); work(1); work(2);'
+one_rangeproof_test "$step261_comp" spell_f_work 0
+one_io_test "$step261_comp" '7 -3 8\n' '0\n0\n7\n1\n-3\n1\n'
+
+step261_slice='def work(n: int) {
+    a = [7; n];
+    if n > 2 { a = a[:2]; n = 2; }
+    for j in n { print(a[j]); }
+}
+work(-9223372036854775807 - 1); work(0); work(1); work(2); work(3);'
+one_rangeproof_test "$step261_slice" spell_f_work 0
+one_io_test "$step261_slice" '' '7\n7\n7\n7\n7\n'
+
+one_runtime_error_test $'n=1\na=[7;n]\n?n>8:a=a[:8];n=8\nj@n:print(a[j])\n' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [i i@n if i == 0]; for i in n { print(a[i]); } } work(2);' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); a = [3]; } } work(2);' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); a = a[:1]; } } work(2);' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); a.append(3); a = a[:1]; } } work(2);' "範囲外"
+one_runtime_error_test 'def shrink(rw a: [int]) { a = [3]; } def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); shrink(a); } } work(2);' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); for j in 1 { a = [3]; continue 2; } a = [1, 2]; } } work(2);' "範囲外"
+one_runtime_error_test 'a = [1, 2]; def shrink() -> int { a = [3]; return 0; } def main() { a = [1, 2]; print([a[i] i@2 if shrink() == 0].sum()); }' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [1, 2]; b = [i i@n if (a = [3]).len == 1]; for i in n { print(a[i]); } } work(2);' "範囲外"
 
 # step 258: 入力長、符号付き affine 添え字、床剰余、int の min/max。
 step258_input='def work(n: int) {

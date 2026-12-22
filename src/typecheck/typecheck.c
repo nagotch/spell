@@ -8769,6 +8769,12 @@ static Type* check_slice(Node* node, Type* expected) {
             && fn->from_prelude && fn->klass == klass && klass->origin) {
         call->builtin = BUILTIN_INT_ARRAY_SLICE;
     }
+    long prefix;
+    if (lt->kind == TY_ARRAY && fn->from_prelude && fn->klass == klass
+            && !node->right_child && node->args
+            && const_int_value(node->args, &prefix) && prefix > 0) {
+        call->slice_prefix = prefix;
+    }
     call->tok = node->tok;
     call->args = lo_arg;
     lo_arg->next = hi_arg;

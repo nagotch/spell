@@ -856,6 +856,12 @@ struct Node {
     // このブロックを配列リテラルと同じ「フレッシュな生成子」と
     // して扱い、束縛コピーで包まない（所有は受け手へ移る）
     bool comp_block;
+    // Range analysis metadata survives comprehension reduction fusion.
+    bool proof_comp_expr;
+    bool proof_comp_iter;
+    bool proof_comp_unfiltered;
+    // Positive constant upper endpoint of a standard array prefix slice.
+    long slice_prefix;
     // ND_FUNCALL のときだけ使う（step 142）: 組み込み `debug()` の
     // 呼び出しである印。型検査が付け、submit モードでは codegen が
     // 引数の評価ごと生成を省略する（debug モードでは `__eprintln`

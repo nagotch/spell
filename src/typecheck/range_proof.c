@@ -423,11 +423,14 @@ static bool rp_form_mentions_key(const AffForm* f, const RpKey* k) {
     return rp_form_mentions_atom(f, &va) || rp_form_mentions_atom(f, &la);
 }
 
-static bool rp_form_mentions_global(const AffForm* f) {
+static bool rp_call_may_write_global(const RpKey* key);
+
+static bool rp_form_mentions_call_writable_global(const AffForm* f) {
     for (int i = 0; i < f->n; i++) {
         const AffAtom* at = &f->atoms[i];
-        if (at->global || (at->kind == RP_WRAPPED_ATOM
-                && rp_form_mentions_global(&rp_wrapped_forms[at->off]))) {
+        RpKey key = {.global = at->global, .name = at->name, .nlen = at->nlen};
+        if ((at->global && rp_call_may_write_global(&key)) || (at->kind == RP_WRAPPED_ATOM
+                && rp_form_mentions_call_writable_global(&rp_wrapped_forms[at->off]))) {
             return true;
         }
     }
@@ -560,7 +563,8 @@ static void rp_facts_drop_len(RpFacts* fs, const RpKey* key) {
 // VAL / LEN と、グローバルの原子を言及する全ての事実）
 static void rp_facts_drop_globals(RpFacts* fs) {
     for (int i = fs->n - 1; i >= 0; i--) {
-        if (fs->v[i].key.global || rp_form_mentions_global(&fs->v[i].form)) {
+        if ((fs->v[i].key.global && rp_call_may_write_global(&fs->v[i].key))
+                || rp_form_mentions_call_writable_global(&fs->v[i].form)) {
             rp_facts_remove_at(fs, i);
         }
     }
@@ -712,6 +716,14 @@ static bool rp_keyset_has(const RpKeySet* s, const RpKey* key) {
 // 同じに扱う。step 101 の汚染解析は解放の可否のためのもので、
 // こちらは事実の無効化専用に別に持つ（実行順も後段解析の方が先）
 static RpKeySet rp_escaped;
+static RpKeySet rp_other_globals;
+static bool rp_main_addressable;
+static bool rp_in_main;
+
+static bool rp_call_may_write_global(const RpKey* key) {
+    return !rp_in_main || rp_main_addressable
+        || rp_keyset_has(&rp_other_globals, key) || rp_keyset_has(&rp_escaped, key);
+}
 static int rp_param_bytes;
 static const Function* rp_function;
 static bool rp_solving_loop;
@@ -750,34 +762,48 @@ static bool rp_takes_address(const Node* e) {
         || (e->kind == ND_RANGESUM && e->val == 4); // 区間和の rw 借用形
 }
 
-static void rp_scan_escaped(Node* e) {
+static bool rp_is_main(const Function* fn) {
+    return fn && !fn->klass && !fn->is_lambda && fn->len == 4 && !memcmp(fn->name, "main", 4);
+}
+
+static void rp_scan_references(Node* e, bool entry, bool escapes) {
     if (!e || e->kind == ND_LAMBDA) {
         return;
     }
-    if (rp_takes_address(e)) {
+    if (!escapes) {
+        if (!entry && e->kind == ND_GVAR) {
+            RpKey key = rp_key_of_node(e);
+            rp_keyset_add(&rp_other_globals, &key);
+        }
+        if ((e->kind == ND_FUNCALL || e->kind == ND_FUNCREF)
+                && (rp_is_main(e->func) || (e->name && e->len == 4 && !memcmp(e->name, "main", 4)))) {
+            rp_main_addressable = true;
+        }
+    } else if (rp_takes_address(e)) {
         Node* root = place_root(e->left_child);
         if (root && (root->kind == ND_LVAR || root->kind == ND_GVAR)) {
             RpKey k = rp_key_of_node(root);
             rp_keyset_add(&rp_escaped, &k);
         }
     }
-    rp_scan_escaped(e->left_child);
-    rp_scan_escaped(e->right_child);
-    rp_scan_escaped(e->cond);
-    rp_scan_escaped(e->then);
-    rp_scan_escaped(e->els);
-    rp_scan_escaped(e->init);
-    rp_scan_escaped(e->inc);
-    rp_scan_escaped(e->body);
-    rp_scan_escaped(e->args);
-    rp_scan_escaped(e->drop_frees);
-    rp_scan_escaped(e->next);
+    rp_scan_references(e->left_child, entry, escapes);
+    rp_scan_references(e->right_child, entry, escapes);
+    rp_scan_references(e->cond, entry, escapes);
+    rp_scan_references(e->then, entry, escapes);
+    rp_scan_references(e->els, entry, escapes);
+    rp_scan_references(e->init, entry, escapes);
+    rp_scan_references(e->inc, entry, escapes);
+    rp_scan_references(e->body, entry, escapes);
+    rp_scan_references(e->args, entry, escapes);
+    rp_scan_references(e->drop_frees, entry, escapes);
+    rp_scan_references(e->next, entry, escapes);
 }
 
 // ---- 式の副作用の要約（証明の無効化と、文内での証明の抑止に使う） ----
 #define RP_MAX_TOUCH 32
 typedef struct {
     bool has_continue;
+    int loop_depth;
     bool clear_all;       // デリファレンスへの書き込み等、対象を特定できない変更
     bool drops_globals;   // 利用者定義関数の呼び出し（グローバルが変わりうる）
     RpKey vars[RP_MAX_TOUCH];   // 値・長さとも変わりうる変数
@@ -969,7 +995,7 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
         rp_scan_expr(e->right_child, eff);
         return;
     case ND_CONTINUE:
-        eff->has_continue = true;
+        eff->has_continue |= exit_depth_of(e) > eff->loop_depth;
         return;
     case ND_CONDITIONAL:
         rp_scan_expr(e->cond, eff);
@@ -982,7 +1008,9 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
         rp_scan_expr(e->cond, eff);
         rp_scan_expr(e->init, eff);
         rp_scan_expr(e->inc, eff);
+        eff->loop_depth += e->kind != ND_IF;
         rp_scan_expr(e->then, eff);
+        eff->loop_depth -= e->kind != ND_IF;
         rp_scan_expr(e->els, eff);
         return;
     case ND_BLOCK:
@@ -1250,7 +1278,8 @@ static bool rp_atom_untouched(const AffAtom* at, const RpEffects* eff) {
     }
     RpKey key = rp_atom_key(at);
     return !eff->clear_all
-        && !(eff->drops_globals && (key.global || rp_rw_key(&key) || rp_keyset_has(&rp_escaped, &key)))
+        && !(eff->drops_globals && ((key.global && rp_call_may_write_global(&key))
+            || rp_rw_key(&key) || rp_keyset_has(&rp_escaped, &key)))
         && !rp_touched(eff->vars, eff->nvars, &key)
         && !(at->kind == AFF_LEN && rp_touched(eff->lens, eff->nlens, &key));
 }
@@ -1479,6 +1508,18 @@ static bool rp_ge(const AffForm* a, const AffForm* b, const RpBounds* bounds) {
                     assumptions[n++] = raw;
                 }
             }
+        } else if (fact->kind == AFF_LEN && fact->clamped) {
+            // A generated length is at least its signed runtime count.
+            AffAtom at = rp_len_atom(&fact->key);
+            AffForm len = {0}, count;
+            if (rp_atom_untouched(&at, bounds->guard)
+                    && aff_add_term(&len, &at, 1)
+                    && rp_expand(&count, &raw, bounds->facts, bounds->guard,
+                                 bounds->iter, &budget)
+                    && rp_fits_at(&count, bounds)
+                    && aff_combine(&raw, &len, &count, -1)) {
+                assumptions[n++] = raw;
+            }
         } else if (fact->kind == RP_GE) {
             AffForm expanded;
             if (!rp_expand(&expanded, &raw, bounds->facts, bounds->guard, bounds->iter, &budget)) {
@@ -1622,10 +1663,10 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
     for (int i = 0; i < facts->n; i++) {
         have_ranges |= facts->v[i].kind == RP_GE;
     }
-    if (!ctxs && !interval_index && !have_ranges) {
+    RpKey key = rp_key_of_node(base);
+    if (!ctxs && !interval_index && !have_ranges && rp_facts_find(facts, &key, AFF_LEN) < 0) {
         return;
     }
-    RpKey key = rp_key_of_node(base);
     AffAtom la = rp_len_atom(&key);
     if (!rp_atom_untouched(&la, guard)) {
         return;
@@ -1641,7 +1682,7 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
     RpHyp no_hyp = {0};
     RpBounds bounds = {facts, guard, NULL, &no_hyp};
     bool nonnegative;
-    bool inside = (interval_index || have_ranges)
+    bool inside = (interval_index || have_ranges || len.n == 0)
         && (rp_index_interval(index, &len, &bounds, &nonnegative)
             || (!aff_eq(&len, &raw_len)
                 && rp_index_interval(index, &raw_len, &bounds, &nonnegative)));
@@ -1676,6 +1717,15 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         }
         RpHyp hyps[2];
         int nh = rp_hypotheses(&expanded, hyps);
+        // The source endpoints were captured before the loop. Only use
+        // bounds on them when their atoms are stable across iterations.
+        bounds.iter = NULL;
+        bounds.hyp = &no_hyp;
+        AffForm direction;
+        if (nh == 2 && aff_combine(&direction, &expanded.hi, &expanded.lo, -1)
+                && rp_ge(&direction, &(AffForm){0}, &bounds)) {
+            nh = 1;
+        }
         bool all_inside = nh > 0;
         bool all_nonnegative = true;
         for (int h = 0; h < nh && all_inside; h++) {
@@ -1786,6 +1836,32 @@ static void rp_condition(Node* e, const RpFacts* in, RpCtx* ctxs,
 
 static void rp_flow_join(RpFacts* out, RpFacts* a, RpFacts* b) {
     rp_facts_meet(out, a, b);
+    // One branch can have a symbolic generation count while the other
+    // assigns both a fixed length and the corresponding count.
+    if (!a->unreachable && !b->unreachable) {
+        const RpFacts* paths[] = {a, b};
+        RpEffects clean = {0};
+        for (int edge = 0; edge < 2; edge++) {
+            const RpFacts* from = paths[edge];
+            const RpFacts* other = paths[1 - edge];
+            for (int i = 0; i < from->n; i++) {
+                const RpFact* fact = &from->v[i];
+                if (fact->kind != AFF_LEN || !fact->clamped || rp_facts_has(out, fact)) {
+                    continue;
+                }
+                int j = rp_facts_find(other, &fact->key, AFF_LEN);
+                if (j < 0 || other->v[j].clamped || other->v[j].form.n != 0) {
+                    continue;
+                }
+                AffForm count;
+                int budget = RP_EXPANSION_LIMIT;
+                if (rp_expand(&count, &fact->form, other, &clean, NULL, &budget)
+                        && count.n == 0 && (count.c < 0 ? 0 : count.c) == other->v[j].form.c) {
+                    rp_facts_add(out, fact);
+                }
+            }
+        }
+    }
     rp_facts_dispose(a);
     rp_facts_dispose(b);
 }
@@ -1867,6 +1943,14 @@ static void rp_mark_expr(Node* e, const RpFacts* facts, RpCtx* ctxs,
         // 文の境界は越えない（本体側は文の歩行が扱う）
         return;
     case ND_BLOCK:
+        if (e->proof_comp_expr) {
+            RpFacts local;
+            rp_facts_copy(&local, facts);
+            rp_apply_effects(&local, guard);
+            rp_walk_stmt(e, &local, ctxs);
+            rp_facts_dispose(&local);
+            return;
+        }
         for (Node* t = e->body; t; t = t->next) {
             rp_mark_stmt_parts(t, facts, ctxs, guard);
         }
@@ -1875,7 +1959,21 @@ static void rp_mark_expr(Node* e, const RpFacts* facts, RpCtx* ctxs,
         }
         return;
     case ND_INDEX:
-        rp_try_prove(e, facts, ctxs, guard);
+        if (e->right_child->kind == ND_ASSIGN
+                && e->right_child->left_child->kind == ND_LVAR
+                && !rp_aliasable_slot(e->right_child->left_child)) {
+            // Some reads save the evaluated index for a later write. Use
+            // its value for this read while leaving the save in the AST.
+            Node access = *e;
+            access.right_child = e->right_child->right_child;
+            rp_try_prove(&access, facts, ctxs, guard);
+            if (access.right_child == e->right_child->right_child) {
+                e->idx_trusted = access.idx_trusted;
+                e->idx_normalize_only = access.idx_normalize_only;
+            }
+        } else {
+            rp_try_prove(e, facts, ctxs, guard);
+        }
         rp_mark_expr(e->left_child, facts, ctxs, guard);
         rp_mark_expr(e->right_child, facts, ctxs, guard);
         return;
@@ -1924,14 +2022,26 @@ static bool rp_reader_count(Node* call, AffForm* out) {
 // 配列式の長さの形式。束縛コピーは透過し、リテラル・[fill; n]・
 // 変数（事実か長さの原子）・繰り返し（__mul__）・連結（__add__）
 // を扱う
-static bool rp_len_form_of_rhs(Node* rhs, AffForm* out, bool* clamped) {
-    while (rhs && rhs->kind == ND_COPY) {
-        rhs = rhs->left_child;
+static Node* rp_unwrap_copy(Node* e) {
+    while (e && e->kind == ND_COPY) {
+        e = e->left_child;
     }
+    return e;
+}
+
+static bool rp_len_form_of_rhs(Node* rhs, AffForm* out, bool* clamped) {
+    rhs = rp_unwrap_copy(rhs);
     if (!rhs) {
         return false;
     }
     switch (rhs->kind) {
+    case ND_BLOCK:
+        if (rhs->comp_block && rhs->proof_comp_unfiltered) {
+            *out = rhs->rl_hi;
+            *clamped = true;
+            return true;
+        }
+        return false;
     case ND_ARRAY:
         aff_const(out, rhs->array_len);
         return true;
@@ -2029,6 +2139,32 @@ static void rp_transfer_append(Node* append, RpFacts* facts) {
     }
 }
 
+// A nonnegative prefix endpoint is capped by the source length. Keep
+// the exact length only when the source is known to reach that endpoint.
+static bool rp_prefix_slice_length(Node* slice, const RpFacts* facts,
+                                   const RpEffects* guard, AffForm* out) {
+    if (slice->slice_prefix <= 0) {
+        return false;
+    }
+    Node* base = slice->left_child->right_child;
+    if (base->kind != ND_LVAR && base->kind != ND_GVAR) {
+        return false;
+    }
+    RpKey src = rp_key_of_node(base);
+    AffAtom length = rp_len_atom(&src);
+    AffForm raw = {0}, len, cap = {.c = slice->slice_prefix};
+    RpHyp hyp = {0};
+    RpBounds bounds = {facts, guard, NULL, &hyp};
+    int budget = RP_EXPANSION_LIMIT;
+    if (!aff_add_term(&raw, &length, 1)
+            || !rp_expand(&len, &raw, facts, guard, NULL, &budget)
+            || !(rp_ge(&len, &cap, &bounds) || rp_ge(&raw, &cap, &bounds))) {
+        return false;
+    }
+    *out = cap;
+    return true;
+}
+
 static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guard) {
     Node* target = stmt->left_child;
     Node* rhs = stmt->right_child;
@@ -2061,6 +2197,9 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guar
             } else if (rhs->type->kind == TY_ARRAY) {
                 kind = 1;
                 have = rp_len_form_of_rhs(rhs, &f, &clamped);
+                if (!have) {
+                    have = rp_prefix_slice_length(rp_unwrap_copy(rhs), facts, guard, &f);
+                }
             }
         }
         if (have) {
@@ -2129,6 +2268,14 @@ static void rp_record_accesses(Node* e, RpFacts* facts, const RpEffects* guard) 
         AffForm len, index, neg_len;
         if (rp_access_forms(e, guard, &len, &index)) {
             rp_assume_ge(facts, &len, &index, true);
+            // A nonnegative access that completed requires a positive
+            // generated length, so the count was not clamped to zero.
+            const AffForm* count = rp_clamped_count(&len, facts, guard);
+            AffForm value;
+            if (count && index.n == 0 && index.c >= 0
+                    && rp_value_form(&value, count)) {
+                rp_assume_ge(facts, &value, &index, true);
+            }
             neg_len = len;
             if (aff_scale(&neg_len, -1)) {
                 rp_assume_ge(facts, &index, &neg_len, false);
@@ -2380,7 +2527,7 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     rp_apply_effects(&head, &effects);
     RpFacts condition, bf, done;
     rp_facts_copy(&condition, &head);
-    if (!rp_solving_loop && !stmt->rl_proof && !effects.has_continue) {
+    if (!rp_solving_loop && !effects.has_continue) {
         rp_loop_head(stmt, facts, &condition, ctxs);
     }
     rp_while_counter(stmt, facts, &condition);
@@ -2390,7 +2537,7 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     RpCtx ctx;
     RpEffects body_effects = {0};
     RpCtx* inner = ctxs;
-    if (stmt->rl_proof) {
+    if (stmt->rl_proof || stmt->proof_comp_iter) {
         memset(&ctx, 0, sizeof(ctx));
         ctx.effects = &body_effects;
         ctx.var.global = stmt->rl_var_global;
@@ -2510,12 +2657,11 @@ static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         } else {
             rp_record_accesses(stmt, facts, &eff);
         }
-        Node* value = stmt->right_child;
-        while (value && value->kind == ND_COPY) {
-            value = value->left_child;
-        }
+        Node* value = rp_unwrap_copy(stmt->right_child);
         if ((!eff.clear_all && !eff.drops_globals && !eff.nvars && !eff.nlens)
-                || (value && rp_input_call(value) && !eff.clear_all)) {
+                || (value && !eff.clear_all && (rp_input_call(value)
+                    || (value->comp_block && value->proof_comp_unfiltered)
+                    || value->slice_prefix > 0))) {
             rp_transfer_assign(stmt, facts, &eff);
         } else {
             // 右辺の前後でどの値を読んだか保証できない。
@@ -2823,6 +2969,19 @@ static void bounds_warn_statements(Node* chain) {
 // 値域証明の入口: 検査済みの関数ごとに本体を歩く。本体検査が
 // 全て終わった後（drop_analysis の直前）にだけ呼ぶ
 void range_proof_analysis(Function* prog) {
+    // An entry-point global that no other checked function can name and
+    // whose address never escapes cannot be rebound by a callback. Disable
+    // this exception entirely if the entry point can be called from Spell.
+    rp_main_addressable = false;
+    bool main_seen = false;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            bool entry = rp_is_main(fn);
+            rp_main_addressable |= entry && main_seen;
+            main_seen |= entry;
+            rp_scan_references(fn->body, entry, false);
+        }
+    }
     for (Function* fn = prog; fn; fn = fn->next) {
         if (!fn_body_checked(fn)) {
             continue;
@@ -2831,8 +2990,9 @@ void range_proof_analysis(Function* prog) {
         rp_escaped.n = 0;
         rp_wrapped_count = 0;
         rp_function = fn;
+        rp_in_main = rp_is_main(fn);
         rp_param_bytes = layout_param_area_bytes(fn->nparams);
-        rp_scan_escaped(fn->body);
+        rp_scan_references(fn->body, rp_in_main, true);
         if (error_capture_enabled() && error_diag_count == 0 && !fn->from_prelude) {
             bounds_warn_statements(fn->body);
         }
@@ -2841,6 +3001,8 @@ void range_proof_analysis(Function* prog) {
         rp_walk_stmts(fn->body, &facts, NULL);
         rp_facts_dispose(&facts);
     }
+    free(rp_other_globals.v);
+    rp_other_globals = (RpKeySet){0};
     free(rp_wrapped_forms);
     rp_wrapped_forms = NULL;
     rp_wrapped_count = rp_wrapped_cap = 0;

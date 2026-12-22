@@ -2653,6 +2653,32 @@ Type* check_comprehension(Node* node, Type* expected) {
     }
 
     Node* loop = create_node(ND_WHILE);
+    // The standard integer iterator (and the counted-range sugar) yields
+    // [0, count). Only a comprehension without conditions emits every item.
+    Node* count = NULL;
+    if (iter_fn->from_prelude && has_next_fn->from_prelude && next_fn->from_prelude) {
+        if (iterable->kind == TY_INT) {
+            count = node->init;
+        } else if (node->init->kind == ND_FUNCALL && node->init->func
+                && node->init->func->from_prelude && !node->init->func->klass
+                && node->init->func->len == 13
+                && !memcmp(node->init->func->name, "__count_range", 13)) {
+            count = node->init->args;
+        }
+    }
+    if (count && aff_form_of_expr(count, &loop->rl_hi)) {
+        node->proof_comp_expr = true;
+        node->proof_comp_unfiltered = nconds == 0;
+        node->rl_hi = loop->rl_hi;
+        if (!is_enum && !prefix && (var->kind == ND_LVAR || var->kind == ND_GVAR)) {
+            loop->proof_comp_iter = true;
+            loop->rl_counter = true;
+            loop->rl_var_global = var->kind == ND_GVAR;
+            loop->rl_var_off = var->offset;
+            loop->rl_var_name = var->name;
+            loop->rl_var_nlen = var->len;
+        }
+    }
     loop->cond = make_mcall(iter_slot_node(node), iklass, has_next_fn, "__has_next__", 12);
     loop->then = loop_body;
     loop->tok = node->tok;
