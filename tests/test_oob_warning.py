@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check compile-time out-of-bounds warnings across CLI modes."""
+"""Check compile-time out-of-bounds errors across CLI modes."""
 import os
+import pty
 import subprocess
 import tempfile
 from pathlib import Path
@@ -8,18 +9,46 @@ from pathlib import Path
 SPELL = Path(__file__).resolve().parents[1] / "src" / "spell"
 
 
-def compile_stderr(work, name, source, extra_args):
+def compile_stderr(work, name, source, extra_args, env=None):
     path = work / name
     path.write_text(source)
     out = work / (name + ".out")
     result = subprocess.run(
         [str(SPELL), *extra_args, "-o", str(out), str(path)],
         cwd=work,
+        env=env,
         capture_output=True,
         text=True,
         timeout=30,
     )
     return result
+
+
+def compile_pty_stderr(work, name, source, extra_args, env):
+    path = work / name
+    path.write_text(source)
+    out = work / (name + ".out")
+    master, slave = pty.openpty()
+    proc = subprocess.Popen(
+        [str(SPELL), *extra_args, "-o", str(out), str(path)],
+        cwd=work,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=slave,
+    )
+    os.close(slave)
+    chunks = []
+    while True:
+        try:
+            data = os.read(master, 4096)
+            if not data:
+                break
+            chunks.append(data)
+        except OSError:
+            break
+    os.close(master)
+    proc.wait(timeout=30)
+    return proc.returncode, b"".join(chunks).decode("utf-8", "replace")
 
 
 def main():
@@ -35,12 +64,31 @@ def main():
             ("link", []),
         ):
             res = compile_stderr(work, f"repro_{tag}.sp", repro, extra)
-            assert res.returncode == 0, (tag, res.returncode, res.stderr)
+            assert res.returncode == 1, (tag, res.returncode, res.stderr)
             assert f"repro_{tag}.sp:2:" in res.stderr, (tag, res.stderr)
-            assert "警告: 添え字10は長さ10の範囲外です" in res.stderr, (tag, res.stderr)
-            assert res.stderr.count("警告:") == 1, (tag, res.stderr)
+            assert "エラー: 添え字10は長さ10の範囲外です" in res.stderr, (tag, res.stderr)
+            assert "警告:" not in res.stderr, (tag, res.stderr)
+            assert "\x1b[" not in res.stderr, (tag, res.stderr)
+            assert res.stderr.count("エラー:") == 1, (tag, res.stderr)
 
-        # Run-mode build: emits compile warning to stderr, then stops at runtime OOB
+        # Terminal color detection: red ANSI when stderr is a tty, plain otherwise
+        rc, pty_out = compile_pty_stderr(
+            work, "repro_pty.sp", repro, ["-S"],
+            dict(os.environ, TERM="xterm-256color"),
+        )
+        assert rc == 1, (rc, pty_out)
+        assert "\x1b[1;31mエラー:\x1b[0m 添え字10は長さ10の範囲外です" in pty_out, pty_out
+        assert "\x1b[1;31m^^\x1b[0m" in pty_out, pty_out
+
+        rc, pty_nocolor = compile_pty_stderr(
+            work, "repro_nocolor.sp", repro, ["-S"],
+            dict(os.environ, TERM="xterm-256color", NO_COLOR="1"),
+        )
+        assert rc == 1, (rc, pty_nocolor)
+        assert "\x1b[" not in pty_nocolor, pty_nocolor
+        assert "エラー: 添え字10は長さ10の範囲外です" in pty_nocolor, pty_nocolor
+
+        # Run-mode build: stops at compile-time error before running
         home = work / "home"
         home.mkdir()
         run_src = work / "repro_run.sp"
@@ -55,11 +103,11 @@ def main():
         )
         assert run_res.returncode == 1, run_res
         assert "repro_run.sp:2:" in run_res.stderr, run_res.stderr
-        assert "警告: 添え字10は長さ10の範囲外です" in run_res.stderr, run_res.stderr
-        assert run_res.stderr.count("警告:") == 1, run_res.stderr
-        assert "添え字が範囲外です" in run_res.stderr, run_res.stderr
+        assert "エラー: 添え字10は長さ10の範囲外です" in run_res.stderr, run_res.stderr
+        assert "警告:" not in run_res.stderr, run_res.stderr
+        assert run_res.stderr.count("エラー:") == 1, run_res.stderr
 
-        # Positive cases: provably OOB
+        # Positive cases: provably OOB -> compile error (exit 1)
         positive = [
             ("neg.sp", "a = [1, 2, 3]\n<< a[-4]\n", 2, "添え字-4は長さ3の範囲外です", 1),
             ("empty.sp", "a: [int] = []\n<< a[0]\n", 2, "添え字0は長さ0の範囲外です", 1),
@@ -72,19 +120,30 @@ def main():
              "添え字1は常に対象の範囲外です", 1),
             ("append_oob.sp", "a = [1, 2]\na.append(3)\n<< a[3]\n", 3,
              "添え字3は長さ3の範囲外です", 1),
+            ("input_mul_oob.sp", ">>n::1<=n<=1e5\na=[0]*n\n<<a[n]\n", 3,
+             "添え字は常に対象の範囲外です", 1),
+            ("input_newarr_oob.sp", ">>n::1<=n<=1e5\na=[0; n]\n<<a[n]\n", 3,
+             "添え字は常に対象の範囲外です", 1),
+            ("input_mul_store.sp", ">>n::1<=n<=1e5\na=[0]*n\na[n]=1\n", 3,
+             "添え字は常に対象の範囲外です", 1),
+            ("param_newarr_oob.sp", "def f(n: int) {\n  if n >= 1 {\n    a = [0; n]\n    print(a[n])\n  }\n}\n", 4,
+             "添え字は常に対象の範囲外です", 1),
             ("multi.sp", "a = [1, 2]\nb = [3, 4]\n<< a[2]\n<< b[-3]\n", 3,
-             "添え字2は長さ2の範囲外です", 2),
+             "添え字2は長さ2の範囲外です", 1),
         ]
         for name, src, line, snippet, count in positive:
             res = compile_stderr(work, name, src, ["-S"])
-            assert res.returncode == 0, (name, res.returncode, res.stderr)
+            assert res.returncode == 1, (name, res.returncode, res.stderr)
             assert f"{name}:{line}:" in res.stderr, (name, res.stderr)
+            assert "エラー:" in res.stderr, (name, res.stderr)
+            assert "警告:" not in res.stderr, (name, res.stderr)
             assert snippet in res.stderr, (name, res.stderr)
-            assert res.stderr.count("警告:") == count, (name, res.stderr)
+            assert res.stderr.count("エラー:") == count, (name, res.stderr)
 
-        # Negative cases: in-bounds or unprovable -> 0 warnings
+        # Negative cases: in-bounds or unprovable -> 0 errors/warnings
         negative = [
             ("inbounds.sp", "a = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n<< a[9]\n<< a[-10]\n"),
+            ("input_mul_ok.sp", ">>n::1<=n<=1e5\na=[0]*n\n<<a[n-1]\n"),
             ("safe_idx.sp", "a = [1, 2, 3]\n<< a?[3]\n"),
             ("param.sp", "def get(a: [int], x: int) -> int { return a[x]; }\n"),
             ("dp.sp", "def get(dp: [int], i: int) -> int { return dp[i - 1]; }\n"),
@@ -101,7 +160,7 @@ def main():
             assert res.returncode == 0, (name, res.returncode, res.stderr)
             assert res.stderr == "", (name, res.stderr)
 
-    print("oob cli warnings: all cases passed")
+    print("oob cli errors: all cases passed")
 
 
 if __name__ == "__main__":

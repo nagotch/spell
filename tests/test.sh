@@ -747,10 +747,10 @@ def main():
     "def main() { return \"abc\"[-4]; }|添え字\`-4\`は長さ3の範囲外です"
     "def main() { return [7; 4][4]; }|添え字\`4\`は長さ4の範囲外です"
     "def main() { return [7; 0][0]; }|長さ0の対象に添え字\`0\`は使えません"
-    # step 115: ループ変数の値域が常に対象の範囲外ならコンパイルエラー
-    "def main() { a = [1, 2, 3]; i@10..20: print(a[i]); return 0; }|常に対象の範囲外です"
-    "def main() { a = [1, 2, 3]; i@a.len: print(a[i + 3]); return 0; }|常に対象の範囲外です"
-    "def main() { a = [1, 2, 3]; i@3: print(a[i - 6]); return 0; }|常に対象の範囲外です"
+    # step 115 / step 272: ループ変数の値域が常に対象の範囲外ならコンパイルエラー
+    "def main() { a = [1, 2, 3]; i@10..20: print(a[i]); return 0; }|ループ変数が10のとき、添え字10は長さ3の範囲外です"
+    "def main() { a = [1, 2, 3]; i@a.len: print(a[i + 3]); return 0; }|ループ変数が0のとき、添え字3は長さ3の範囲外です"
+    "def main() { a = [1, 2, 3]; i@3: print(a[i - 6]); return 0; }|ループ変数が0のとき、添え字-6は長さ3の範囲外です"
     # step 137: 多段 break / continue の深さ検証
     "def main() { for i in 3 { for j in 3 { break 3; } } return 0; }|を超えています"
     "def main() { for i in 3 { ^3; } return 0; }|を超えています"
@@ -1346,15 +1346,15 @@ one_runtime_error_test "def main() { a: inf = INF; b: inf = a - a; return 0; }" 
 one_runtime_error_test "def main() { a: inf = INF; z = 0; print(a * z); return 0; }" "未定義演算"
 one_runtime_error_test "def main() { a: inf = INF; print(a / a); return 0; }" "未定義演算"
 one_runtime_error_test "def main() { a: inf = INF; print(a % a); return 0; }" "未定義演算"
-# step 114: 添え字の範囲外（実行時に決まる形）は実行時エラー
+# step 114 / step 272: 添え字の範囲外（実行時に決まる形）は実行時エラー
 one_runtime_error_test "def main() { print(([7] * 0)[0]); }" "範囲外"
-one_runtime_error_test "def main() { a = [1, 2, 3]; i = 3; print(a[i]); return 0; }" "範囲外"
-one_runtime_error_test "def main() { a = [1, 2, 3]; i = 0 - 4; print(a[i]); return 0; }" "範囲外"
-one_runtime_error_test "def main() { a = [1, 2, 3]; a[3] = 9; return 0; }" "範囲外"
-one_runtime_error_test "def main() { a = [1, 2, 3]; a[0 - 4] = 9; return 0; }" "範囲外"
-one_runtime_error_test "def main() { a: [int] = []; print(a[0]); return 0; }" "範囲外"
-one_runtime_error_test "def main() { s = \"abc\"; i = 3; print(s[i]); return 0; }" "範囲外"
-one_runtime_error_test "def main() { s = \"\"; print(s[0]); return 0; }" "範囲外"
+one_runtime_error_test "def get(a: [int], i: int) { print(a[i]); } def main() { get([1, 2, 3], 3); return 0; }" "範囲外"
+one_runtime_error_test "def get(a: [int], i: int) { print(a[i]); } def main() { get([1, 2, 3], 0 - 4); return 0; }" "範囲外"
+one_runtime_error_test "def put(rw a: [int], i: int) { a[i] = 9; } def main() { a = [1, 2, 3]; put(a, 3); return 0; }" "範囲外"
+one_runtime_error_test "def put(rw a: [int], i: int) { a[i] = 9; } def main() { a = [1, 2, 3]; put(a, 0 - 4); return 0; }" "範囲外"
+one_runtime_error_test "def get(a: [int], i: int) { print(a[i]); } def main() { a: [int] = []; get(a, 0); return 0; }" "範囲外"
+one_runtime_error_test "def get(s: str, i: int) { print(s[i]); } def main() { get(\"abc\", 3); return 0; }" "範囲外"
+one_runtime_error_test "def get(s: str, i: int) { print(s[i]); } def main() { get(\"\", 0); return 0; }" "範囲外"
 # step 145: str への添字代入の範囲外と、空文字列の代入は実行時エラー
 one_runtime_error_test "def main() { s = \"abc\"; i = 3; s[i] = \"x\"; return 0; }" "範囲外"
 one_runtime_error_test "def main() { s = \"abc\"; s[0] = \"\"; return 0; }" "範囲外"
@@ -4725,8 +4725,8 @@ def main() {
     if 8 > a[i] { a[0] = 4; }
     print(a);
 }' "" "1 2 9\n1 6 9\n4 6 9\n"
-one_runtime_error_test 'def main() { a = [1]; i = -2; v = 9; if v > a[i] { a[i] = v; } }' "添え字が範囲外"
-one_debug_location_test $'def main() {\n    a = [1]; i = -2; v = 9;\n    if v > a[i] {\n        a[i] = v;\n    }\n}' "（dtmp.sp: 3行目）"
+one_runtime_error_test 'def touch(rw a: [int], i: int, v: int) { if v > a[i] { a[i] = v; } } def main() { a = [1]; touch(a, -2, 9); }' "添え字が範囲外"
+one_debug_location_test $'def main() {\n    a = [1]; i = -2; if args().len > 999 { i = 0; }; v = 9;\n    if v > a[i] {\n        a[i] = v;\n    }\n}' "（dtmp.sp: 3行目）"
 
 if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > index204.sp

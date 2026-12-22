@@ -61,7 +61,7 @@ def test_run(work):
     result = run("main.sp")
     assert result.returncode == 0 and "42" in result.stdout + result.stderr, result
 
-    program.write_text('a = [0];\nprint(a[2]);\n')
+    program.write_text('a = [0]; i = 2; if args().len > 999 { i = 0; }\nprint(a[i]);\n')
     result = run("main.sp")
     assert result.returncode == 1 and "main.sp: 2行目" in result.stderr, result
 

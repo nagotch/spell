@@ -1,5 +1,6 @@
 #include "spell.h"
 #include <stdarg.h>
+#include <unistd.h>
 
 // 現在処理中のソースとその名前。main.c と lsp.c の両方から使うため、
 // 実体はここ（共通オブジェクト側）に置く
@@ -69,7 +70,23 @@ static void record_diag(ErrorDiag* diags, int* count, long start, long end,
     d->src = src;
 }
 
+static bool stderr_use_color(void) {
+    if (!isatty(STDERR_FILENO)) {
+        return false;
+    }
+    const char* no_color = getenv("NO_COLOR");
+    if (no_color && no_color[0] != '\0') {
+        return false;
+    }
+    const char* term = getenv("TERM");
+    if (term && strcmp(term, "dumb") == 0) {
+        return false;
+    }
+    return true;
+}
+
 static void print_diag_at(const char* label, long start, long end, char* fmt, va_list ap) {
+    bool use_red = strcmp(label, "エラー") == 0 && stderr_use_color();
     long line = 1;
     long line_start = 0;
     for (long i = 0; i < start; i++) {
@@ -85,7 +102,11 @@ static void print_diag_at(const char* label, long start, long end, char* fmt, va
         col++;
     }
 
-    fprintf(stderr, "%s:%ld:%ld: %s: ", src_name, line, col, label);
+    if (use_red) {
+        fprintf(stderr, "%s:%ld:%ld: \033[1;31m%s:\033[0m ", src_name, line, col, label);
+    } else {
+        fprintf(stderr, "%s:%ld:%ld: %s: ", src_name, line, col, label);
+    }
 
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
@@ -154,8 +175,14 @@ static void print_diag_at(const char* label, long start, long end, char* fmt, va
     if (w == 0) {
         w = 1;
     }
+    if (use_red) {
+        fputs("\033[1;31m", stderr);
+    }
     for (long k = 0; k < w; k++) {
         fputc('^', stderr);
+    }
+    if (use_red) {
+        fputs("\033[0m", stderr);
     }
     fprintf(stderr, "\n");
 }
@@ -230,7 +257,11 @@ void error_plain_v(char* fmt, va_list ap) {
         capture_error(0, 0, false, fmt, ap);
         return;
     }
-    fprintf(stderr, "エラー: ");
+    if (stderr_use_color()) {
+        fprintf(stderr, "\033[1;31mエラー:\033[0m ");
+    } else {
+        fprintf(stderr, "エラー: ");
+    }
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
     exit(1);
