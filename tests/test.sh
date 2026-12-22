@@ -271,6 +271,16 @@ error_tests=(
     'def main() { q = Deque(); return q.buf.len; }|フィールド`buf`はprivate'
     'def main() { q = Deque(); q.head = 1; }|フィールド`head`はprivate'
     'def main() { q = Deque(); q.n += 1; }|フィールド`n`はprivate'
+    # step 273: prelude の内部フィールド
+    'def main() { d: Dict<int, int> = Dict(zero_int); return d.count; }|フィールド`count`はprivate'
+    'def main() { h: Heap<int> = Heap(); h._n = 1; }|フィールド`_n`はprivate'
+    'def main() { d = DSU(2); return d._n; }|フィールド`_n`はprivate'
+    'def main() { return mint99(1)._v; }|フィールド`_v`はprivate'
+    'def main() { return mint17(1)._v; }|フィールド`_v`はprivate'
+    'def main() { return frac(1)._num; }|フィールド`_num`はprivate'
+    'def main() { it = "ab".__iter__(); return it.i; }|フィールド`i`はprivate'
+    'def main() { it = (0..3).__iter__(); return it.cur; }|フィールド`cur`はprivate'
+    'def add(a: int, b: int) -> int { return a + b; } def main() { s = SegTree(4, 0, add); act: Act<int, int> = Act(0, add, add); t = LazySegTree(4, 0, add, act); return t.lz.len; }|フィールド`lz`はprivate'
     'def main() { t = SegTree([1, 2], 0, _1 + _2); return t.op(1, 2); }|フィールド`op`はprivate'
     'def main() { t = SegTree([1, 2], 0, _1 + _2); t.op = (a: int, b: int) => a * b; }|フィールド`op`はprivate'
     'def main() { return 1 if 1 else 2; }|条件式の条件には bool が必要です'
@@ -4940,7 +4950,7 @@ SPELL
 one_io_test "$dsu_find_source" "" "6 6 -1\n1 2 3 4 5 6 -7 -1\n6\n2 2 4 4 6 6 -7 -1\n6\n4 2 4 4 6 6 -7 -1\n"
 one_nasm_test "$dsu_find_source"
 # prelude の前方にメソッドが追加されても、親と祖父の読み出し位置を照合する。
-dsu_parent_line=$(awk '$0 == "        while (true) { p = self._ps[v];" { print NR }' ../src/prelude.sp)
+dsu_parent_line=$(awk '$0 == "        while true { p = self._ps[v];" { print NR }' ../src/prelude.sp)
 dsu_grandparent_line=$(awk '$0 == "            g = self._ps[p];" { print NR }' ../src/prelude.sp)
 one_debug_location_test 'def main() { d = DSU(1); print(d.find(-2)); }' "prelude.sp: ${dsu_parent_line}行目"
 one_debug_location_test 'def main() { d = DSU(1); d._ps[0] = 1; print(d.find(0)); }' "prelude.sp: ${dsu_grandparent_line}行目"

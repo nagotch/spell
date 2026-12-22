@@ -4,16 +4,16 @@
 # 返す）ので、同じインスタンスを返しても観測できない。遅延
 # 初期化で、最初の利用時に256枠をまとめて構築する
 __char_strs: [str] = [];
-__char_strs_ready = 1 == 0;
+__char_strs_ready = false;
 
 def __ensure_char_strs() {
-    if (!__char_strs_ready) {
-        __char_strs_ready = 1 == 1;
+    if !__char_strs_ready {
+        __char_strs_ready = true;
         i = 0;
-        while (i < 256) {
+        while i < 256 {
             b: [char] = [i];
             __char_strs.append(str(b));
-            i = i + 1;
+            i += 1;
         }
     }
 }
@@ -67,16 +67,16 @@ class str {
         # 一括コピーに寄せる。結果の値は従来と変わらない
         r: [char] = self._chars;
         i = 0;
-        while (i < o._chars.len) {
+        while i < o._chars.len {
             r.append(o._chars[i]);
-            i = i + 1;
+            i += 1;
         }
         return str(r);
     }
 
     # 文字演算（step 191）。長さは値を使う時点で検査する。
     def __char_code(self) -> int {
-        if (self._chars.len != 1) {
+        if self._chars.len != 1 {
             eprint("エラー: 文字演算には長さ1の文字列が必要です");
             exit(1);
         }
@@ -98,7 +98,7 @@ class str {
     # 繰り返し（step 90）。配列の `__mul__` に委ねる。回数が 0 以下
     # なら空文字列（Python と同じ）
     def __mul__(self, n: int) -> str {
-        if (n <= 0) { return ""; }
+        if n <= 0 { return ""; }
         return str(self._chars * n);
     }
 
@@ -113,14 +113,8 @@ class str {
     # 辞書順（文字コードの列としての大小）。共通部分が等しければ
     # 短い方が小さい。アセンブリ版は文字配列を一括比較する（step 213）
     def __lt__(self, o: str) -> bool {
-        n = self._chars.len;
-        if (o._chars.len < n) { n = o._chars.len; }
-        i = 0;
-        while (i < n) {
-            a = self._chars[i];
-            b = o._chars[i];
-            if (a != b) { return a < b; }
-            i = i + 1;
+        for a, b in zip(self._chars, o._chars) {
+            if a != b { return a < b; }
         }
         return self._chars.len < o._chars.len;
     }
@@ -131,11 +125,7 @@ class str {
 
     def __hash__(self) -> int {
         h = 5381;
-        i = 0;
-        while (i < self._chars.len) {
-            h = h * 33 + self._chars[i];
-            i = i + 1;
-        }
+        for c in self._chars { h = h * 33 + c; }
         return h;
     }
 
@@ -163,25 +153,21 @@ class str {
 
     # t で始まるかどうか
     def starts_with(self, t: str) -> bool {
-        if (t.len > self.len) { return 1 == 0; }
-        i = 0;
-        while (i < t.len) {
-            if (self._chars[i] != t._chars[i]) { return 1 == 0; }
-            i = i + 1;
+        if t.len > self.len { return false; }
+        for a, b in zip(self._chars, t._chars) {
+            if a != b { return false; }
         }
-        return 1 == 1;
+        return true;
     }
 
     # t で終わるかどうか
     def ends_with(self, t: str) -> bool {
-        if (t.len > self.len) { return 1 == 0; }
+        if t.len > self.len { return false; }
         base = self.len - t.len;
-        i = 0;
-        while (i < t.len) {
-            if (self._chars[base + i] != t._chars[i]) { return 1 == 0; }
-            i = i + 1;
+        for i in t.len {
+            if self._chars[base + i] != t._chars[i] { return false; }
         }
-        return 1 == 1;
+        return true;
     }
 
     # t が最初に現れる位置。無ければ -1。空の t は 0（Python と同じ）
@@ -190,13 +176,13 @@ class str {
         n = self.len;
         m = t.len;
         i = 0;
-        while (i + m <= n) {
+        while i + m <= n {
             j = 0;
-            while (j < m && self._chars[i + j] == t._chars[j]) {
-                j = j + 1;
+            while j < m && self._chars[i + j] == t._chars[j] {
+                j += 1;
             }
-            if (j == m) { return i; }
-            i = i + 1;
+            if j == m { return i; }
+            i += 1;
         }
         return -1;
     }
@@ -218,25 +204,24 @@ class str {
     # sep が空文字列の場合は分割せず、自分だけからなる配列を返す
     def split(self, sep: str) -> [str] {
         m = sep.len;
-        if (m == 0) { return [self]; }
+        if m == 0 { return [self]; }
         n = self.len;
         cnt = 1;
         i = 0;
         # 1バイト区切りは、照合用のスライスを作らずに比較する。
         sep_byte = 0;
-        if (m == 1) {
+        if m == 1 {
             sep_byte = sep._chars[0];
-            while (i < n) {
-                if (self._chars[i] == sep_byte) { cnt = cnt + 1; }
-                i = i + 1;
+            for c in self._chars {
+                if c == sep_byte { cnt += 1; }
             }
         } else {
-            while (i + m <= n) {
-                if (self.__slice__(i, i + m) == sep) {
-                    cnt = cnt + 1;
-                    i = i + m;
+            while i + m <= n {
+                if self.__slice__(i, i + m) == sep {
+                    cnt += 1;
+                    i += m;
                 } else {
-                    i = i + 1;
+                    i += 1;
                 }
             }
         }
@@ -244,24 +229,25 @@ class str {
         k = 0;
         start = 0;
         i = 0;
-        if (m == 1) {
-            while (i < n) {
-                if (self._chars[i] == sep_byte) {
-                    r[k] = self.__slice__(start, i);
-                    k = k + 1;
-                    start = i + 1;
+        if m == 1 {
+            j = 0;
+            while j < n {
+                if self._chars[j] == sep_byte {
+                    r[k] = self.__slice__(start, j);
+                    k += 1;
+                    start = j + 1;
                 }
-                i = i + 1;
+                j += 1;
             }
         } else {
-            while (i + m <= n) {
-                if (self.__slice__(i, i + m) == sep) {
+            while i + m <= n {
+                if self.__slice__(i, i + m) == sep {
                     r[k] = self.__slice__(start, i);
-                    k = k + 1;
-                    i = i + m;
+                    k += 1;
+                    i += m;
                     start = i;
                 } else {
-                    i = i + 1;
+                    i += 1;
                 }
             }
         }
@@ -277,31 +263,31 @@ class str {
     def join(self, ro a: [str]) -> str {
         total = 0;
         i = 0;
-        while (i < a.len) {
-            total = total + a[i].len;
-            i = i + 1;
+        while i < a.len {
+            total += a[i].len;
+            i += 1;
         }
-        if (a.len > 1) { total = total + self.len * (a.len - 1); }
+        if a.len > 1 { total = total + self.len * (a.len - 1); }
         out: [char] = [0; total];
         k = 0;
         i = 0;
-        while (i < a.len) {
-            if (i > 0) {
+        while i < a.len {
+            if i > 0 {
                 j = 0;
-                while (j < self.len) {
+                while j < self.len {
                     out[k] = self._chars[j];
-                    k = k + 1;
-                    j = j + 1;
+                    k += 1;
+                    j += 1;
                 }
             }
             s = a[i];
             j = 0;
-            while (j < s.len) {
+            while j < s.len {
                 out[k] = s._chars[j];
-                k = k + 1;
-                j = j + 1;
+                k += 1;
+                j += 1;
             }
-            i = i + 1;
+            i += 1;
         }
         return str(out);
     }
@@ -311,20 +297,20 @@ class str {
     # 無ければ 0
     def to_int(self) -> int {
         i = 0;
-        while (i < self.len && (self._chars[i] == 32 || (self._chars[i] >= 9 && self._chars[i] <= 13))) {
-            i = i + 1;
+        while i < self.len && (self._chars[i] == 32 || 9 <= self._chars[i] <= 13) {
+            i += 1;
         }
         sign = 1;
-        if (i < self.len && self._chars[i] == 45) {
+        if i < self.len && self._chars[i] == 45 {
             sign = -1;
-            i = i + 1;
-        } elif (i < self.len && self._chars[i] == 43) {
-            i = i + 1;
+            i += 1;
+        } elif i < self.len && self._chars[i] == 43 {
+            i += 1;
         }
         n = 0;
-        while (i < self.len && self._chars[i] >= 48 && self._chars[i] <= 57) {
+        while i < self.len && 48 <= self._chars[i] <= 57 {
             n = n * 10 + (self._chars[i] - 48);
-            i = i + 1;
+            i += 1;
         }
         return sign * n;
     }
@@ -335,66 +321,59 @@ class str {
     def replace(self, old: str, new: str) -> str {
         n = self.len;
         m = old.len;
-        if (m == 0) {
+        if m == 0 {
             out: [char] = [0; n + (n + 1) * new.len];
             k = 0;
-            i = 0;
-            while (i < n) {
-                j = 0;
-                while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
+            for i in n {
+                for c in new._chars { out[k] = c; k += 1; }
                 out[k] = self._chars[i];
-                k = k + 1;
-                i = i + 1;
+                k += 1;
             }
-            j = 0;
-            while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
+            for c in new._chars { out[k] = c; k += 1; }
             return str(out);
         }
         # 1バイト同士なら長さは変わらず、出現回数の走査は不要。
         single_byte = m == 1 && new.len == 1;
         size = n;
-        if (!single_byte) {
+        if !single_byte {
             cnt = 0;
             i = 0;
-            while (i + m <= n) {
-                if (self.__slice__(i, i + m) == old) {
-                    cnt = cnt + 1;
-                    i = i + m;
+            while i + m <= n {
+                if self.__slice__(i, i + m) == old {
+                    cnt += 1;
+                    i += m;
                 } else {
-                    i = i + 1;
+                    i += 1;
                 }
             }
             size = n + cnt * (new.len - m);
         }
         out: [char] = [0; size];
-        if (single_byte) {
+        if single_byte {
             from_byte = old._chars[0];
             to_byte = new._chars[0];
-            i = 0;
-            while (i < n) {
+            for i in n {
                 b = self._chars[i];
-                if (b == from_byte) { b = to_byte; }
+                if b == from_byte { b = to_byte; }
                 out[i] = b;
-                i = i + 1;
             }
         } else {
             k = 0;
             i = 0;
-            while (i + m <= n) {
-                if (self.__slice__(i, i + m) == old) {
-                    j = 0;
-                    while (j < new.len) { out[k] = new._chars[j]; k = k + 1; j = j + 1; }
-                    i = i + m;
+            while i + m <= n {
+                if self.__slice__(i, i + m) == old {
+                    for c in new._chars { out[k] = c; k += 1; }
+                    i += m;
                 } else {
                     out[k] = self._chars[i];
-                    k = k + 1;
-                    i = i + 1;
+                    k += 1;
+                    i += 1;
                 }
             }
-            while (i < n) {
+            while i < n {
                 out[k] = self._chars[i];
-                k = k + 1;
-                i = i + 1;
+                k += 1;
+                i += 1;
             }
         }
         return str(out);
@@ -405,27 +384,26 @@ class str {
     def count(self, sub: str) -> int {
         n = self.len;
         m = sub.len;
-        if (m == 0) { return n + 1; }
+        if m == 0 { return n + 1; }
         c = 0;
         i = 0;
-        if (m == 1) {
+        if m == 1 {
             ch = sub._chars[0];
-            while (i < n) {
-                if (self._chars[i] == ch) { c = c + 1; }
-                i = i + 1;
+            for x in self._chars {
+                if x == ch { c += 1; }
             }
             return c;
         }
-        while (i + m <= n) {
+        while i + m <= n {
             j = 0;
-            while (j < m && self._chars[i + j] == sub._chars[j]) {
-                j = j + 1;
+            while j < m && self._chars[i + j] == sub._chars[j] {
+                j += 1;
             }
-            if (j == m) {
-                c = c + 1;
-                i = i + m;
+            if j == m {
+                c += 1;
+                i += m;
             } else {
-                i = i + 1;
+                i += 1;
             }
         }
         return c;
@@ -435,12 +413,12 @@ class str {
     # 9〜13）を取り除いた新しい文字列
     def strip(self) -> str {
         lo = 0;
-        while (lo < self.len && (self._chars[lo] == 32 || (self._chars[lo] >= 9 && self._chars[lo] <= 13))) {
-            lo = lo + 1;
+        while lo < self.len && (self._chars[lo] == 32 || 9 <= self._chars[lo] <= 13) {
+            lo += 1;
         }
         hi = self.len;
-        while (hi > lo && (self._chars[hi - 1] == 32 || (self._chars[hi - 1] >= 9 && self._chars[hi - 1] <= 13))) {
-            hi = hi - 1;
+        while hi > lo && (self._chars[hi - 1] == 32 || 9 <= self._chars[hi - 1] <= 13) {
+            hi -= 1;
         }
         return self.__slice__(lo, hi);
     }
@@ -450,11 +428,11 @@ class str {
     def upper(self) -> str {
         out: [char] = [0; self.len];
         i = 0;
-        while (i < self.len) {
+        while i < self.len {
             c = self._chars[i];
-            if (c >= 97 && c <= 122) { c = c - 32; }
+            if 97 <= c <= 122 { c -= 32; }
             out[i] = c;
-            i = i + 1;
+            i += 1;
         }
         return str(out);
     }
@@ -464,19 +442,19 @@ class str {
     def lower(self) -> str {
         out: [char] = [0; self.len];
         i = 0;
-        while (i < self.len) {
+        while i < self.len {
             c = self._chars[i];
-            if (c >= 65 && c <= 90) { c = c + 32; }
+            if c >= 65 && c <= 90 { c += 32; }
             out[i] = c;
-            i = i + 1;
+            i += 1;
         }
         return str(out);
     }
 }
 
 class StrIter {
-    s: str;
-    i: int;
+    private s: str;
+    private i: int;
 
     def __init__(self, s: str) {
         self.s = s;
@@ -497,7 +475,7 @@ class StrIter {
     # 書き戻し: 現在位置の文字を、渡された文字列の先頭の文字で置き換える。
     # 空文字列が渡された場合は何もしない
     def __set_current__(self, v: str) {
-        if (v.len > 0) {
+        if v.len > 0 {
             self.s._chars[self.i - 1] = v._chars[0];
         }
     }
@@ -553,20 +531,17 @@ class int {
         return RangeIter(0, self, 1, 0);
     }
     def __str__(self) -> str {
-        if (self == 0) {
+        if self == 0 {
             return "0";
         }
         n = self; # step 176: ここから下は str を利用者が定義した場合に使う。
-        neg = 0;
-        if (n < 0) {
-            neg = 1;
-        }
+        neg = 1 if n < 0 else 0;
         digits: [char] = [0; 20];
         i = 0;
-        while (n != 0) {
+        while n != 0 {
             d = n % 10;
             q = n / 10;
-            if (n < 0 && d != 0) {
+            if n < 0 && d != 0 {
                 # `/` と `%` は Python 式（床除算）なので、負の間は
                 # 切り捨て除算の桁と商に直してから使う
                 d = 10 - d;
@@ -578,11 +553,11 @@ class int {
         }
         r: [char] = [0; i + neg];
         j = 0;
-        if (neg == 1) {
+        if neg == 1 {
             r[0] = 45;
             j = 1;
         }
-        while (i > 0) {
+        while i > 0 {
             i -= 1;
             r[j] = digits[i];
             j += 1;
@@ -593,47 +568,43 @@ class int {
 
 class bool {
     def __hash__(self) -> int {
-        if (self) { return 1; }
-        return 0;
+        return 1 if self else 0;
     }
 
     def __str__(self) -> str {
-        if (self) { return "true"; }
-        return "false";
+        return "true" if self else "false";
     }
 }
 
 class array<T> {
     def __add__(ro self, ro o: [T]) -> [T] {
-        if (self.len == 0 && o.len == 0) { return []; }
+        if self.len == 0 && o.len == 0 { return []; }
         r: [T] = [];
-        if (self.len > 0) {
+        if self.len > 0 {
             r = [self[0]; self.len + o.len];
         } else {
             r = [o[0]; self.len + o.len];
         }
         i = 0;
-        while (i < self.len) {
+        while i < self.len {
             r[i] = self[i];
-            i = i + 1;
+            i += 1;
         }
         j = 0;
-        while (j < o.len) {
+        while j < o.len {
             r[self.len + j] = o[j];
-            j = j + 1;
+            j += 1;
         }
         return r;
     }
 
     # 型検査で prelude の [char] と [int] 版だけをバイト列比較へ特殊化する。
     def __eq__(ro self, ro o: [T]) -> bool {
-        if (self.len != o.len) { return 1==0; }
-        i = 0;
-        while (i < self.len) {
-            if (self[i] != o[i]) { return 1==0; }
-            i = i + 1;
+        if self.len != o.len { return false; }
+        for i in self.len {
+            if self[i] != o[i] { return false; }
         }
-        return 1==1;
+        return true;
     }
 
     def __ne__(ro self, ro o: [T]) -> bool {
@@ -644,25 +615,17 @@ class array<T> {
         # 要素のハッシュを合成する。配列は書き換え可能なので、辞書のキーに
         # 使ったあとで中身を変えると、そのエントリは引けなくなる
         h = 5381;
-        i = 0;
-        while (i < self.len) {
-            h = h * 33 + self[i].__hash__();
-            i = i + 1;
-        }
+        for i in self.len { h = h * 33 + self[i].__hash__(); }
         return h;
     }
 
     def __mul__(ro self, n: int) -> [T] {
-        if (self.len == 0) { return []; }
+        if self.len == 0 { return []; }
         r: [T] = [self[0]; self.len * n];
         i = 0;
-        while (i < n) {
-            j = 0;
-            while (j < self.len) {
-                r[i * self.len + j] = self[j];
-                j = j + 1;
-            }
-            i = i + 1;
+        while i < n {
+            for j in self.len { r[i * self.len + j] = self[j]; }
+            i += 1;
         }
         return r;
     }
@@ -676,12 +639,12 @@ class array<T> {
     }
 
     def rev(ro self) -> [T] {
-        if (self.len == 0) { return []; }
+        if self.len == 0 { return []; }
         r: [T] = [self[0]; self.len];
         i = 0;
-        while (i < self.len) {
+        while i < self.len {
             r[i] = self[self.len - 1 - i];
-            i = i + 1;
+            i += 1;
         }
         return r;
     }
@@ -696,34 +659,34 @@ class array<T> {
     def sort_range(self, lo: int, hi: int) {
         depth = 0;
         n = hi - lo;
-        while (n > 1) { n = n / 2; depth = depth + 2; }
+        while n > 1 { n /= 2; depth += 2; }
         self.sort_intro(lo, hi, depth);
     }
 
     def sort_intro(self, lo: int, hi: int, depth: int) {
-        while (hi - lo > 12) {
-            if (depth == 0) { self.sort_heap(lo, hi); return; }
-            depth = depth - 1;
+        while hi - lo > 12 {
+            if depth == 0 { self.sort_heap(lo, hi); return; }
+            depth -= 1;
             mid = lo + (hi - lo) / 2;
             # lo, mid, hi - 1 の中央値が self[mid] に来るよう並べ替える
-            if (self[mid] < self[lo]) { t = self[lo]; self[lo] = self[mid]; self[mid] = t; }
-            if (self[hi - 1] < self[lo]) { t = self[lo]; self[lo] = self[hi - 1]; self[hi - 1] = t; }
-            if (self[hi - 1] < self[mid]) { t = self[mid]; self[mid] = self[hi - 1]; self[hi - 1] = t; }
+            self[lo]<=>self[mid];
+            self[lo]<=>self[hi - 1];
+            self[mid]<=>self[hi - 1];
             pivot = self[mid];
             # Hoare 分割。ピボットの値は区間内に実在する要素なので、
             # 両側の走査は区間の外に出ない
             i = lo;
             j = hi - 1;
-            while (1 == 1) {
-                while (self[i] < pivot) { i = i + 1; }
-                while (pivot < self[j]) { j = j - 1; }
-                if (i >= j) { break; }
-                t = self[i]; self[i] = self[j]; self[j] = t;
-                i = i + 1;
-                j = j - 1;
+            while true {
+                while self[i] < pivot { i += 1; }
+                while pivot < self[j] { j -= 1; }
+                if i >= j { break; }
+                self[i]<->self[j];
+                i += 1;
+                j -= 1;
             }
             # 分割点は j。[lo, j + 1) の各要素は [j + 1, hi) の各要素以下
-            if (j + 1 - lo < hi - j - 1) {
+            if j + 1 - lo < hi - j - 1 {
                 self.sort_intro(lo, j + 1, depth);
                 lo = j + 1;
             } else {
@@ -733,15 +696,15 @@ class array<T> {
         }
         # 挿入ソート
         i = lo + 1;
-        while (i < hi) {
+        while i < hi {
             v = self[i];
             j = i - 1;
-            while (j >= lo && v < self[j]) {
+            while j >= lo && v < self[j] {
                 self[j + 1] = self[j];
-                j = j - 1;
+                j -= 1;
             }
             self[j + 1] = v;
-            i = i + 1;
+            i += 1;
         }
     }
 
@@ -749,25 +712,25 @@ class array<T> {
     def sort_heap(self, lo: int, hi: int) {
         n = hi - lo;
         start = n / 2;
-        while (start > 0) {
-            start = start - 1;
+        while start > 0 {
+            start -= 1;
             self.sort_sift(lo, start, n);
         }
-        while (n > 1) {
-            n = n - 1;
-            t = self[lo]; self[lo] = self[lo + n]; self[lo + n] = t;
+        while n > 1 {
+            n -= 1;
+            self[lo]<->self[lo + n];
             self.sort_sift(lo, 0, n);
         }
     }
 
     def sort_sift(self, lo: int, root: int, n: int) {
-        while (root < n / 2) {
+        while root < n / 2 {
             child = root * 2 + 1;
-            if (child + 1 < n && self[lo + child] < self[lo + child + 1]) {
-                child = child + 1;
+            if child + 1 < n && self[lo + child] < self[lo + child + 1] {
+                child += 1;
             }
-            if (!(self[lo + root] < self[lo + child])) { break; }
-            t = self[lo + root]; self[lo + root] = self[lo + child]; self[lo + child] = t;
+            if !(self[lo + root] < self[lo + child]) { break; }
+            self[lo + root]<->self[lo + child];
             root = child;
         }
     }
@@ -782,7 +745,6 @@ class array<T> {
 
         # コピーをローカルで所有し、既存 sort で並べ替える。
         # return はその所有権を呼び出し側に渡す。
-        # 後続の prelude 診断の行番号を保つため、従来と行数を揃える。
         r: [T] = self;
         r.sort();
         return r;
@@ -792,14 +754,12 @@ class array<T> {
     def unique(ro self) -> [T] {
         seen: Dict<T, bool> = Dict(zero_bool);
         result: [T] = [];
-        i = 0;
-        while (i < self.len) {
+        for i in self.len {
             v = self[i];
-            if (!seen.has(v)) {
-                seen[v] = 1 == 1;
+            if !seen.has(v) {
+                seen[v] = true;
                 result.append(v);
             }
-            i = i + 1;
         }
         return result;
     }
@@ -833,9 +793,9 @@ class array<T> {
         r = self[0];
         i = 1;
         n = self.len;
-        while (i < n) {
-            r = r + self[i];
-            i = i + 1;
+        while i < n {
+            r += self[i];
+            i += 1;
         }
         return r;
     }
@@ -845,9 +805,9 @@ class array<T> {
         r = self[0];
         i = 1;
         n = self.len;
-        while (i < n) {
-            if (self[i] < r) { r = self[i]; }
-            i = i + 1;
+        while i < n {
+            if self[i] < r { r = self[i]; }
+            i += 1;
         }
         return r;
     }
@@ -857,9 +817,9 @@ class array<T> {
         r = self[0];
         i = 1;
         n = self.len;
-        while (i < n) {
-            if (r < self[i]) { r = self[i]; }
-            i = i + 1;
+        while i < n {
+            if r < self[i] { r = self[i]; }
+            i += 1;
         }
         return r;
     }
@@ -868,11 +828,8 @@ class array<T> {
     # それ、無ければ同一性）で判定する
     def count(ro self, v: T) -> int {
         c = 0;
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            if (self[i] == v) { c = c + 1; }
-            i = i + 1;
+        for i in self.len {
+            if self[i] == v { c += 1; }
         }
         return c;
     }
@@ -881,13 +838,10 @@ class array<T> {
     # 等しさは count と同じく要素型の `==` で判定し、見つけたら
     # そこで打ち切る
     def __contains__(ro self, v: T) -> bool {
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            if (self[i] == v) { return 1 == 1; }
-            i = i + 1;
+        for i in self.len {
+            if self[i] == v { return true; }
         }
-        return 1 == 0;
+        return false;
     }
 
     # 部分配列（スライス `a[lo:hi]` の実体）。境界は型検査が
@@ -895,12 +849,12 @@ class array<T> {
     # コピーした新しい配列を返す（元の配列は変わらない）
     def __slice__(ro self, lo: int, hi: int) -> [T] {
         n = hi - lo;
-        if (n == 0) { return []; }
+        if n == 0 { return []; }
         r: [T] = [self[lo]; n];
         i = 0;
-        while (i < n) {
+        while i < n {
             r[i] = self[lo + i];
-            i = i + 1;
+            i += 1;
         }
         return r;
     }
@@ -911,82 +865,74 @@ class array<T> {
     # 最悪 O(n log n) かつ安定（同点時は元の位置が先の要素を優先）
     def sorted_with(ro self, cmp: fn(T, T) -> bool) -> [T] {
         n = self.len;
-        if (n == 0) { return []; }
+        if n == 0 { return []; }
         idx: [int] = [0; n];
-        i = 0;
-        while (i < n) {
-            idx[i] = i;
-            i = i + 1;
-        }
-        if (n > 1) {
+        for i in n { idx[i] = i; }
+        if n > 1 {
             run = 16;
             lo = 0;
-            while (lo < n) {
+            while lo < n {
                 hi = lo + run;
-                if (hi > n) { hi = n; }
+                if hi > n { hi = n; }
                 i = lo + 1;
-                while (i < hi) {
+                while i < hi {
                     id = idx[i];
                     j = i - 1;
-                    while (j >= lo && cmp(self[id], self[idx[j]])) {
+                    while j >= lo && cmp(self[id], self[idx[j]]) {
                         idx[j + 1] = idx[j];
-                        j = j - 1;
+                        j -= 1;
                     }
                     idx[j + 1] = id;
-                    i = i + 1;
+                    i += 1;
                 }
                 lo = hi;
             }
-            if (n > run) {
+            if n > run {
                 tmp: [int] = [0; n];
                 width = run;
-                while (width < n) {
+                while width < n {
                     lo = 0;
-                    while (lo < n) {
+                    while lo < n {
                         mid = lo + width;
-                        if (mid >= n) { break; }
+                        if mid >= n { break; }
                         hi = mid + width;
-                        if (hi > n) { hi = n; }
+                        if hi > n { hi = n; }
                         l = lo;
                         r = mid;
                         k = lo;
-                        while (l < mid && r < hi) {
-                            if (cmp(self[idx[r]], self[idx[l]])) {
+                        while l < mid && r < hi {
+                            if cmp(self[idx[r]], self[idx[l]]) {
                                 tmp[k] = idx[r];
-                                r = r + 1;
+                                r += 1;
                             } else {
                                 tmp[k] = idx[l];
-                                l = l + 1;
+                                l += 1;
                             }
-                            k = k + 1;
+                            k += 1;
                         }
-                        while (l < mid) {
+                        while l < mid {
                             tmp[k] = idx[l];
-                            l = l + 1;
-                            k = k + 1;
+                            l += 1;
+                            k += 1;
                         }
-                        while (r < hi) {
+                        while r < hi {
                             tmp[k] = idx[r];
-                            r = r + 1;
-                            k = k + 1;
+                            r += 1;
+                            k += 1;
                         }
                         k = lo;
-                        while (k < hi) {
+                        while k < hi {
                             idx[k] = tmp[k];
-                            k = k + 1;
+                            k += 1;
                         }
                         lo = hi;
                     }
-                    width = width * 2;
+                    width *= 2;
                 }
             }
         }
         out: [T] = [];
-        i = 0;
-        while (i < n) {
-            out.append(self[idx[i]]);
-            i = i + 1;
-        }
+        for t in idx { out.append(self[t]); }
         return out;
     }
 
@@ -994,45 +940,32 @@ class array<T> {
     # cmp(a, b) は a が b より厳密に前なら真（C++ 式）
     def sort_with(self, cmp: fn(T, T) -> bool) {
         n = self.len;
-        if (n <= 1) { return; }
+        if n <= 1 { return; }
         out = self.sorted_with(cmp);
-        i = 0;
-        while (i < n && i < out.len) {
-            self[i] = out[i];
-            i = i + 1;
-        }
+        for i in min(n, out.len) { self[i] = out[i]; }
     }
 
     # pred を満たす要素が1つ以上あるか（短絡評価、step 172）。空配列は false
     def any(ro self, pred: fn(T) -> bool) -> bool {
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            if (pred(self[i])) { return 1 == 1; }
-            i = i + 1;
+        for i in self.len {
+            if pred(self[i]) { return true; }
         }
-        return 1 == 0;
+        return false;
     }
 
     # 全要素が pred を満たすか（短絡評価、step 172）。空配列は true
     def all(ro self, pred: fn(T) -> bool) -> bool {
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            if (!pred(self[i])) { return 1 == 0; }
-            i = i + 1;
+        for i in self.len {
+            if !pred(self[i]) { return false; }
         }
-        return 1 == 1;
+        return true;
     }
 
     # pred を満たす要素の個数（step 172）
     def count_if(ro self, pred: fn(T) -> bool) -> int {
         c = 0;
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            if (pred(self[i])) { c = c + 1; }
-            i = i + 1;
+        for i in self.len {
+            if pred(self[i]) { c += 1; }
         }
         return c;
     }
@@ -1040,11 +973,8 @@ class array<T> {
     # pred を満たす最初の要素の添字（0始まり、短絡評価、step 172）。
     # 見つからなければ -1（str.find の規約に揃える）
     def find_if(ro self, pred: fn(T) -> bool) -> int {
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            if (pred(self[i])) { return i; }
-            i = i + 1;
+        for i in self.len {
+            if pred(self[i]) { return i; }
         }
         return -1;
     }
@@ -1052,13 +982,8 @@ class array<T> {
     # pred を満たす要素だけを元の順で集めた新しい配列を返す（step 172）
     def filter(ro self, pred: fn(T) -> bool) -> [T] {
         r: [T] = [];
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            if (pred(self[i])) {
-                r.append(self[i]);
-            }
-            i = i + 1;
+        for i in self.len {
+            if pred(self[i]) { r.append(self[i]); }
         }
         return r;
     }
@@ -1071,9 +996,9 @@ class array<T> {
     def __str__(ro self) -> str {
         parts: [str] = [];
         i = 0;
-        while (i < self.len) {
+        while i < self.len {
             parts.append(self[i].__str__());
-            i = i + 1;
+            i += 1;
         }
         return " ".join(parts);
     }
@@ -1087,84 +1012,80 @@ class __array_ext<T, U> {
     # key は各要素について先頭から1回だけ評価し、キー型 U の `<` で比較する
     def sorted_by(ro self, key: fn(T) -> U) -> [T] {
         n = self.len;
-        if (n == 0) { return []; }
+        if n == 0 { return []; }
         idx: [int] = [0; n];
         keys: [U] = [];
         i = 0;
-        while (i < n) {
+        while i < n {
             idx[i] = i;
             keys.append(key(self[i]));
-            i = i + 1;
+            i += 1;
         }
-        if (n > 1) {
+        if n > 1 {
             run = 16;
             lo = 0;
-            while (lo < n) {
+            while lo < n {
                 hi = lo + run;
-                if (hi > n) { hi = n; }
+                if hi > n { hi = n; }
                 i = lo + 1;
-                while (i < hi) {
+                while i < hi {
                     id = idx[i];
                     j = i - 1;
-                    while (j >= lo && keys[id] < keys[idx[j]]) {
+                    while j >= lo && keys[id] < keys[idx[j]] {
                         idx[j + 1] = idx[j];
-                        j = j - 1;
+                        j -= 1;
                     }
                     idx[j + 1] = id;
-                    i = i + 1;
+                    i += 1;
                 }
                 lo = hi;
             }
-            if (n > run) {
+            if n > run {
                 tmp: [int] = [0; n];
                 width = run;
-                while (width < n) {
+                while width < n {
                     lo = 0;
-                    while (lo < n) {
+                    while lo < n {
                         mid = lo + width;
-                        if (mid >= n) { break; }
+                        if mid >= n { break; }
                         hi = mid + width;
-                        if (hi > n) { hi = n; }
+                        if hi > n { hi = n; }
                         l = lo;
                         r = mid;
                         k = lo;
-                        while (l < mid && r < hi) {
-                            if (keys[idx[r]] < keys[idx[l]]) {
+                        while l < mid && r < hi {
+                            if keys[idx[r]] < keys[idx[l]] {
                                 tmp[k] = idx[r];
-                                r = r + 1;
+                                r += 1;
                             } else {
                                 tmp[k] = idx[l];
-                                l = l + 1;
+                                l += 1;
                             }
-                            k = k + 1;
+                            k += 1;
                         }
-                        while (l < mid) {
+                        while l < mid {
                             tmp[k] = idx[l];
-                            l = l + 1;
-                            k = k + 1;
+                            l += 1;
+                            k += 1;
                         }
-                        while (r < hi) {
+                        while r < hi {
                             tmp[k] = idx[r];
-                            r = r + 1;
-                            k = k + 1;
+                            r += 1;
+                            k += 1;
                         }
                         k = lo;
-                        while (k < hi) {
+                        while k < hi {
                             idx[k] = tmp[k];
-                            k = k + 1;
+                            k += 1;
                         }
                         lo = hi;
                     }
-                    width = width * 2;
+                    width *= 2;
                 }
             }
         }
         out: [T] = [];
-        i = 0;
-        while (i < n) {
-            out.append(self[idx[i]]);
-            i = i + 1;
-        }
+        for t in idx { out.append(self[t]); }
         return out;
     }
 
@@ -1172,14 +1093,10 @@ class __array_ext<T, U> {
     # key は各要素について先頭から1回だけ評価する
     def sort_by(self, key: fn(T) -> U) {
         n = self.len;
-        if (n == 0) { return; }
+        if n == 0 { return; }
         out = self.sorted_by(key);
-        if (n <= 1) { return; }
-        i = 0;
-        while (i < n && i < out.len) {
-            self[i] = out[i];
-            i = i + 1;
-        }
+        if n <= 1 { return; }
+        for i in min(n, out.len) { self[i] = out[i]; }
     }
 
     # キー関数 key の値が最小の要素を返す（step 172）。
@@ -1189,13 +1106,13 @@ class __array_ext<T, U> {
         best_k = key(self[0]);
         i = 1;
         n = self.len;
-        while (i < n) {
+        while i < n {
             k = key(self[i]);
-            if (k < best_k) {
+            if k < best_k {
                 best_i = i;
                 best_k = k;
             }
-            i = i + 1;
+            i += 1;
         }
         return self[best_i];
     }
@@ -1207,13 +1124,13 @@ class __array_ext<T, U> {
         best_k = key(self[0]);
         i = 1;
         n = self.len;
-        while (i < n) {
+        while i < n {
             k = key(self[i]);
-            if (best_k < k) {
+            if best_k < k {
                 best_i = i;
                 best_k = k;
             }
-            i = i + 1;
+            i += 1;
         }
         return self[best_i];
     }
@@ -1221,50 +1138,45 @@ class __array_ext<T, U> {
     # 各要素へ f を適用した結果を元の順で集めた新しい配列を返す（step 172）
     def map(ro self, f: fn(T) -> U) -> [U] {
         r: [U] = [];
-        i = 0;
-        n = self.len;
-        while (i < n) {
-            r.append(f(self[i]));
-            i = i + 1;
-        }
+        for i in self.len { r.append(f(self[i])); }
         return r;
     }
 }
 
 class RangeIter {
-    cur: int;
-    end: int;
-    step: int;
-    incl: int;
-    fin: int;
+    private cur: int;
+    private end: int;
+    private step: int;
+    private incl: int;
+    private fin: bool;
 
     def __init__(self, cur: int, end: int, step: int, incl: int) {
         self.cur = cur;
         self.end = end;
         self.step = step;
         self.incl = incl;
-        self.fin = 0;
+        self.fin = false;
     }
 
     def __has_next__(self) -> bool {
         # 終端を含む範囲では、端の値を返した後に cur が巻き戻っても
         # 継続と誤判定しないよう、返し終えたことを fin で覚える
-        if (self.fin == 1) { return 1 == 0; }
-        if (self.step > 0) { return self.cur < self.end || (self.incl == 1 && self.cur == self.end); }
+        if self.fin { return false; }
+        if self.step > 0 { return self.cur < self.end || (self.incl == 1 && self.cur == self.end); }
         return self.cur > self.end || (self.incl == 1 && self.cur == self.end);
     }
 
     def __next__(self) -> int {
-        if (self.step > 0) {
+        if self.step > 0 {
             v = self.cur;
             self.cur = self.cur + 1;
-            if (self.incl == 1 && v == self.end) { self.fin = 1; }
+            if self.incl == 1 && v == self.end { self.fin = true; }
             return v;
         }
-        if (self.incl == 1) {
+        if self.incl == 1 {
             v = self.cur;
             self.cur = self.cur - 1;
-            if (v == self.end) { self.fin = 1; }
+            if v == self.end { self.fin = true; }
             return v;
         }
         self.cur = self.cur - 1;
@@ -1284,7 +1196,7 @@ class Range {
     }
 
     def __iter__(self) -> RangeIter {
-        if (self.lo <= self.hi) {
+        if self.lo <= self.hi {
             return RangeIter(self.lo, self.hi, 1, self.incl);
         }
         return RangeIter(self.lo, self.hi, -1, self.incl);
@@ -1304,21 +1216,21 @@ def first_true(r: Range, pred: fn(int) -> bool) -> int {
     lo = r.lo;
     hi = r.hi;
     ans = hi;
-    if (r.incl == 0) {
-        if (lo >= hi) { return ans; }
-        hi = hi - 1;
+    if r.incl == 0 {
+        if lo >= hi { return ans; }
+        hi -= 1;
     } else {
         ans = hi + 1;
-        if (lo > hi) { return ans; }
+        if lo > hi { return ans; }
     }
-    while (lo <= hi) {
+    while lo <= hi {
         mid = (lo & hi) + ((lo ^ hi) >> 1);
-        if (pred(mid)) {
+        if pred(mid) {
             ans = mid;
-            if (mid == lo) { break; }
+            if mid == lo { break; }
             hi = mid - 1;
         } else {
-            if (mid == hi) { break; }
+            if mid == hi { break; }
             lo = mid + 1;
         }
     }
@@ -1334,20 +1246,20 @@ def last_true(r: Range, pred: fn(int) -> bool) -> int {
     lo = r.lo;
     hi = r.hi;
     ans = lo - 1;
-    if (r.incl == 0) {
-        if (lo >= hi) { return ans; }
-        hi = hi - 1;
-    } else {
-        if (lo > hi) { return ans; }
+    if r.incl == 0 {
+        if lo >= hi { return ans; }
+        hi -= 1;
+    } elif lo > hi {
+        return ans;
     }
-    while (lo <= hi) {
+    while lo <= hi {
         mid = (lo & hi) + ((lo ^ hi) >> 1);
-        if (pred(mid)) {
+        if pred(mid) {
             ans = mid;
-            if (mid == hi) { break; }
+            if mid == hi { break; }
             lo = mid + 1;
         } else {
-            if (mid == lo) { break; }
+            if mid == lo { break; }
             hi = mid - 1;
         }
     }
@@ -1355,8 +1267,10 @@ def last_true(r: Range, pred: fn(int) -> bool) -> int {
 }
 
 class ArrayIter<T> {
-    arr: [T];
-    i: int;
+    # arr は内部用だが、反復子の書き戻し先を確かめる回帰テストが
+    # 直接読むため public のままにする
+    public arr: [T];
+    private i: int;
 
     def __init__(self, ro arr: [T]) {
         self.arr = arr;
@@ -1380,9 +1294,9 @@ class ArrayIter<T> {
 }
 
 class DictIter<K> {
-    ks: [K];
-    n: int;
-    i: int;
+    private ks: [K];
+    private n: int;
+    private i: int;
 
     def __init__(self, ks: [K], n: int) {
         self.ks = ks;
@@ -1401,22 +1315,22 @@ class DictIter<K> {
     }
 }
 
-def __dict_is_prime(n: int) -> int {
-    if (n % 2 == 0) { return 0; }
+def __dict_is_prime(n: int) -> bool {
+    if n % 2 == 0 { return false; }
     d = 3;
-    while (d * d <= n) {
-        if (n % d == 0) { return 0; }
-        d = d + 2;
+    while d * d <= n {
+        if n % d == 0 { return false; }
+        d += 2;
     }
-    return 1;
+    return true;
 }
 
 def __dict_next_cap(cap: int) -> int {
     # 容量は素数にする（恒等ハッシュでも、剰余で全体に散らすため）。
     # おおよそ2倍ずつ大きくなる素数を返す
     n = cap * 2 + 1;
-    if (n < 17) { n = 17; }
-    while (__dict_is_prime(n) == 0) { n = n + 2; }
+    if n < 17 { n = 17; }
+    while !__dict_is_prime(n) { n += 2; }
     return n;
 }
 
@@ -1430,13 +1344,13 @@ def __dict_next_cap(cap: int) -> int {
 # 並行配列に持ち、テーブルはエントリ番号を引く。削除はないので
 # tombstone は持たない。イテレーションは開始時点のキー並びを見る。
 class Dict<K, V> {
-    factory: fn() -> V;
-    ks: [K];
-    vs: [V];
-    hs: [int];
-    slots: [int];
-    count: int;
-    cap: int;
+    private factory: fn() -> V;
+    private ks: [K];
+    private vs: [V];
+    private hs: [int];
+    private slots: [int];
+    private count: int;
+    private cap: int;
 
     def __init__(self, factory: fn() -> V) {
         self.factory = factory;
@@ -1457,7 +1371,7 @@ class Dict<K, V> {
     }
 
     def has(self, key: K) -> bool {
-        if (self.cap == 0) { return 1 == 0; }
+        if self.cap == 0 { return false; }
         # mixed_hash と find_slot の中身をここへ埋め込んである（呼び出し
         # の段数を減らすため）。ハッシュの値も探査の順序も、元の
         # mixed_hash / find_slot と完全に同じ
@@ -1466,13 +1380,13 @@ class Dict<K, V> {
         h = key.__hash__() * m + a;
         i = h % self.cap;
         s = 0;
-        while (1 == 1) {
+        while true {
             sv = self.slots[i];
-            if (sv == 0) { s = -i - 1; break; }
+            if sv == 0 { s = -i - 1; break; }
             e = sv - 1;
-            if (self.hs[e] == h && self.ks[e] == key) { s = i; break; }
-            i = i + 1;
-            if (i == self.cap) { i = 0; }
+            if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+            i += 1;
+            if i == self.cap { i = 0; }
         }
         return s >= 0;
     }
@@ -1484,12 +1398,12 @@ class Dict<K, V> {
     }
 
     def keys(self) -> [K] {
-        if (self.count == 0) { return []; }
+        if self.count == 0 { return []; }
         r = [self.ks[0]; self.count];
         i = 0;
-        while (i < self.count) {
+        while i < self.count {
             r[i] = self.ks[i];
-            i = i + 1;
+            i += 1;
         }
         return r;
     }
@@ -1500,33 +1414,33 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         h = key.__hash__() * m + a;
-        if (self.cap > 0) {
+        if self.cap > 0 {
             i = h % self.cap;
             s = 0;
-            while (1 == 1) {
+            while true {
                 sv = self.slots[i];
-                if (sv == 0) { s = -i - 1; break; }
+                if sv == 0 { s = -i - 1; break; }
                 e = sv - 1;
-                if (self.hs[e] == h && self.ks[e] == key) { s = i; break; }
-                i = i + 1;
-                if (i == self.cap) { i = 0; }
+                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                i += 1;
+                if i == self.cap { i = 0; }
             }
-            if (s >= 0) { return self.vs[self.slots[s] - 1]; }
+            if s >= 0 { return self.vs[self.slots[s] - 1]; }
         }
         v = self.factory();
         # ファクトリが同じ辞書にこのキーを入れていたら、そちらを返す
-        if (self.cap > 0) {
+        if self.cap > 0 {
             i = h % self.cap;
             s = 0;
-            while (1 == 1) {
+            while true {
                 sv = self.slots[i];
-                if (sv == 0) { s = -i - 1; break; }
+                if sv == 0 { s = -i - 1; break; }
                 e = sv - 1;
-                if (self.hs[e] == h && self.ks[e] == key) { s = i; break; }
-                i = i + 1;
-                if (i == self.cap) { i = 0; }
+                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                i += 1;
+                if i == self.cap { i = 0; }
             }
-            if (s >= 0) { return self.vs[self.slots[s] - 1]; }
+            if s >= 0 { return self.vs[self.slots[s] - 1]; }
         }
         self.insert_entry(key, h, v);
         return v;
@@ -1538,25 +1452,24 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         h = key.__hash__() * m + a;
-        done = 0;
-        if (self.cap > 0) {
+        if self.cap > 0 {
             i = h % self.cap;
             s = 0;
-            while (1 == 1) {
+            while true {
                 sv = self.slots[i];
-                if (sv == 0) { s = -i - 1; break; }
+                if sv == 0 { s = -i - 1; break; }
                 e = sv - 1;
-                if (self.hs[e] == h && self.ks[e] == key) { s = i; break; }
-                i = i + 1;
-                if (i == self.cap) { i = 0; }
+                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                i += 1;
+                if i == self.cap { i = 0; }
             }
-            if (s >= 0) {
+            if s >= 0 {
                 # 上書きではキーの並び（挿入位置）は変えない
                 self.vs[self.slots[s] - 1] = v;
-                done = 1;
+                return;
             }
         }
-        if (done == 0) { self.insert_entry(key, h, v); }
+        self.insert_entry(key, h, v);
     }
 
     # 複合代入（`d[k]++`、`d[k] op= v`）の高速経路（step 118）。型検査が
@@ -1571,32 +1484,32 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         h = key.__hash__() * m + a;
-        if (self.cap > 0) {
+        if self.cap > 0 {
             i = h % self.cap;
             s = 0;
-            while (1 == 1) {
+            while true {
                 sv = self.slots[i];
-                if (sv == 0) { s = -i - 1; break; }
+                if sv == 0 { s = -i - 1; break; }
                 e = sv - 1;
-                if (self.hs[e] == h && self.ks[e] == key) { s = i; break; }
-                i = i + 1;
-                if (i == self.cap) { i = 0; }
+                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                i += 1;
+                if i == self.cap { i = 0; }
             }
-            if (s >= 0) { return self.slots[s] - 1; }
+            if s >= 0 { return self.slots[s] - 1; }
         }
         v = self.factory();
-        if (self.cap > 0) {
+        if self.cap > 0 {
             i = h % self.cap;
             s = 0;
-            while (1 == 1) {
+            while true {
                 sv = self.slots[i];
-                if (sv == 0) { s = -i - 1; break; }
+                if sv == 0 { s = -i - 1; break; }
                 e = sv - 1;
-                if (self.hs[e] == h && self.ks[e] == key) { s = i; break; }
-                i = i + 1;
-                if (i == self.cap) { i = 0; }
+                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                i += 1;
+                if i == self.cap { i = 0; }
             }
-            if (s >= 0) { return self.slots[s] - 1; }
+            if s >= 0 { return self.slots[s] - 1; }
         }
         self.insert_entry(key, h, v);
         return self.count - 1;
@@ -1613,15 +1526,15 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         h = key.__hash__() * m + a;
-        if (self.cap > 0) {
+        if self.cap > 0 {
             i = h % self.cap;
-            while (1 == 1) {
+            while true {
                 sv = self.slots[i];
-                if (sv == 0) { return -1; }
+                if sv == 0 { return -1; }
                 e = sv - 1;
-                if (self.hs[e] == h && self.ks[e] == key) { return e; }
-                i = i + 1;
-                if (i == self.cap) { i = 0; }
+                if self.hs[e] == h && self.ks[e] == key { return e; }
+                i += 1;
+                if i == self.cap { i = 0; }
             }
         }
         return -1;
@@ -1659,23 +1572,22 @@ class Dict<K, V> {
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
         # （insert_entry は引き続きこちらを使う）
         i = h % self.cap;
-        while (1 == 1) {
+        while true {
             s = self.slots[i];
-            if (s == 0) { return -i - 1; }
+            if s == 0 { return -i - 1; }
             e = s - 1;
-            if (self.hs[e] == h && self.ks[e] == key) { return i; }
-            i = i + 1;
-            if (i == self.cap) { i = 0; }
+            if self.hs[e] == h && self.ks[e] == key { return i; }
+            i += 1;
+            if i == self.cap { i = 0; }
         }
-        return 0;
     }
 
     def insert_entry(self, key: K, h: int, v: V) {
         # 負荷率が 2/3 を超えるなら先にテーブルを広げる
-        if ((self.count + 1) * 3 > self.cap * 2) { self.grow_table(); }
+        if (self.count + 1) * 3 > self.cap * 2 { self.grow_table(); }
         # エントリ配列の容量が一杯なら、今の cap まで広げる。埋め草は
         # 挿入するキー・値・ハッシュ自身で、count の範囲外は読まれない
-        if (self.count == self.ks.len) {
+        if self.count == self.ks.len {
             # step 96: 新しい配列へ移し替えてフィールドへ代入すると、
             # 束縛のコピーで全体がもう一度複製されてしまう。代わり
             # にフィールドの配列を append で直接伸ばす（既存の要素は
@@ -1702,14 +1614,14 @@ class Dict<K, V> {
         # コピーがかかる。self.slots へ直接新しいテーブルを置く
         self.slots = [0; ncap];
         e = 0;
-        while (e < self.count) {
+        while e < self.count {
             i = self.hs[e] % ncap;
-            while (self.slots[i] != 0) {
-                i = i + 1;
-                if (i == ncap) { i = 0; }
+            while self.slots[i] != 0 {
+                i += 1;
+                if i == ncap { i = 0; }
             }
             self.slots[i] = e + 1;
-            e = e + 1;
+            e += 1;
         }
         self.cap = ncap;
     }
@@ -1718,7 +1630,7 @@ class Dict<K, V> {
 # Dict の既定値ファクトリ（型ごとのゼロ値）
 def zero_int() -> int { return 0; }
 def zero_inf() -> inf { return 0; }
-def zero_bool() -> bool { return 1 == 0; }
+def zero_bool() -> bool { return false; }
 def zero_str() -> str { return ""; }
 def zero_pos2() -> Pos2 { return Pos2(0, 0); }
 def zero_pos3() -> Pos3 { return Pos3(0, 0, 0); }
@@ -1732,14 +1644,14 @@ def zero_array() { return []; }
 # 絶対値（int 用）。最も小さい int（-9223372036854775808）の絶対値は
 # int の範囲に収まらないため未定義（そのままオーバーフローする）
 def abs(x: int) -> int {
-    if (x < 0) { return -x; }
+    if x < 0 { return -x; }
     return x;
 }
 
 # 絶対値（inf 用、step 112）。abs(-INF) は INF になる（符号反転は
 # 飽和演算なので、そのまま書ける）
 def abs(x: inf) -> inf {
-    if (x < 0) { return -x; }
+    if x < 0 { return -x; }
     return x;
 }
 
@@ -1747,8 +1659,8 @@ def abs(x: inf) -> inf {
 # （print / f-string / `__str__`）から呼ぶ。有限値は内部表現
 # の数値として int に直してから、int の __str__ に任せる
 def __inf_str(x: inf) -> str {
-    if (x == INF) { return "inf"; }
-    if (x == -INF) { return "-inf"; }
+    if x == INF { return "inf"; }
+    if x == -INF { return "-inf"; }
     return int(x).__str__();
 }
 
@@ -1784,12 +1696,12 @@ class Set<T> {
     }
     def intersection(self, other: Set<T>) -> Set<T> {
         result = Set<T>();
-        for x in self { if (x in other) { result.add(x); } }
+        for x in self { if x in other { result.add(x); } }
         return result;
     }
     def diff(self, other: Set<T>) -> Set<T> {
         result = Set<T>();
-        for x in self { if (x not in other) { result.add(x); } }
+        for x in self { if x not in other { result.add(x); } }
         return result;
     }
 }
@@ -1824,12 +1736,12 @@ class Deque<T> {
 
     def grow(self) {
         cap = self.buf.len * 2;
-        if (cap == 0) { cap = 8; }
+        if cap == 0 { cap = 8; }
         nb = [self.factory(); cap];
         i = 0;
-        while (i < self.n) {
+        while i < self.n {
             nb[i] = self.buf[(self.head + i) % self.buf.len];
-            i = i + 1;
+            i += 1;
         }
         self.buf = nb;
         self.head = 0;
@@ -1839,16 +1751,16 @@ class Deque<T> {
     # 演算子は通常メソッドを呼ばず dunder へ書き換えられる、という
     # 言語の統一規則に従う。push 系は self を返す
     def __push_back__(self, v: T) -> Deque<T> {
-        if (self.n == self.buf.len) { self.grow(); }
+        if self.n == self.buf.len { self.grow(); }
         self.buf[(self.head + self.n) % self.buf.len] = v;
         self.n = self.n + 1;
         return self;
     }
 
     def __push_front__(self, v: T) -> Deque<T> {
-        if (self.n == self.buf.len) { self.grow(); }
+        if self.n == self.buf.len { self.grow(); }
         self.head = self.head - 1;
-        if (self.head < 0) { self.head = self.buf.len - 1; }
+        if self.head < 0 { self.head = self.buf.len - 1; }
         self.buf[self.head] = v;
         self.n = self.n + 1;
         return self;
@@ -1862,7 +1774,7 @@ class Deque<T> {
     def __pop_front__(self) -> T {
         v = self.buf[self.head];
         self.head = self.head + 1;
-        if (self.head == self.buf.len) { self.head = 0; }
+        if self.head == self.buf.len { self.head = 0; }
         self.n = self.n - 1;
         return v;
     }
@@ -1901,12 +1813,12 @@ class Deque<T> {
     }
 
     def to_array(self) -> [T] {
-        if (self.n == 0) { return []; }
+        if self.n == 0 { return []; }
         r = [self.buf[self.head]; self.n];
         i = 0;
-        while (i < self.n) {
+        while i < self.n {
             r[i] = self.buf[(self.head + i) % self.buf.len];
-            i = i + 1;
+            i += 1;
         }
         return r;
     }
@@ -1921,8 +1833,8 @@ class Deque<T> {
 # 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
 # debug ではエラー、submit では未定義（検査しない）
 class Heap<T> {
-    _a: [T];
-    _n: int;
+    private _a: [T];
+    private _n: int;
 
     def __init__(self) {
         self._a = [];
@@ -1941,9 +1853,9 @@ class Heap<T> {
     # 実体は1回だけ読み、ずらした親を書き戻して最後に置く
     def _sift_up(self, i: int) {
         v = self._a[i];
-        while (i > 0) {
+        while i > 0 {
             p = (i - 1) / 2;
-            if (v < self._a[p]) {
+            if v < self._a[p] {
                 self._a[i] = self._a[p];
                 i = p;
             } else {
@@ -1956,13 +1868,13 @@ class Heap<T> {
     # 添字 i にある要素を、小さい方の子より大きい間だけ下に沈める
     def _sift_down(self, i: int) {
         v = self._a[i];
-        while (1 == 1) {
+        while true {
             l = i * 2 + 1;
-            if (l >= self._n) { break; }
+            if l >= self._n { break; }
             c = l;
             r = l + 1;
-            if (r < self._n && self._a[r] < self._a[l]) { c = r; }
-            if (self._a[c] < v) {
+            if r < self._n && self._a[r] < self._a[l] { c = r; }
+            if self._a[c] < v {
                 self._a[i] = self._a[c];
                 i = c;
             } else {
@@ -1976,7 +1888,7 @@ class Heap<T> {
     # 同じ配線）。`pq <- x` がこの __push_back__、`x <- pq` が
     # __pop_front__ へ書き換えられる。push 系は self を返す
     def __push_back__(self, v: T) -> Heap<T> {
-        if (self._n == self._a.len) {
+        if self._n == self._a.len {
             self._a.append(v);
         } else {
             self._a[self._n] = v;
@@ -1989,7 +1901,7 @@ class Heap<T> {
     def __pop_front__(self) -> T {
         r = self._a[0];
         self._n = self._n - 1;
-        if (self._n > 0) {
+        if self._n > 0 {
             self._a[0] = self._a[self._n];
             self._sift_down(0);
         }
@@ -2032,7 +1944,7 @@ class SegTree<T> {
     def __init__(self, n: int, e: T, op: fn(T, T) -> T) {
         self.n = n;
         self.size = 1;
-        while (self.size < n) { self.size = self.size * 2; }
+        while self.size < n { self.size = self.size * 2; }
         self.d = [e; self.size * 2];
         self.e = e;
         self.op = op;
@@ -2041,19 +1953,19 @@ class SegTree<T> {
     def __init__(self, a: [T], e: T, op: fn(T, T) -> T) {
         self.n = a.len;
         self.size = 1;
-        while (self.size < self.n) { self.size = self.size * 2; }
+        while self.size < self.n { self.size = self.size * 2; }
         self.d = [e; self.size * 2];
         self.e = e;
         self.op = op;
         i = 0;
-        while (i < self.n) {
+        while i < self.n {
             self.d[self.size + i] = a[i];
-            i = i + 1;
+            i += 1;
         }
         i = self.size - 1;
-        while (i >= 1) {
+        while i >= 1 {
             self.d[i] = self.op(self.d[i * 2], self.d[i * 2 + 1]);
-            i = i - 1;
+            i -= 1;
         }
     }
 
@@ -2064,10 +1976,10 @@ class SegTree<T> {
     def set(self, i: int, x: T) {
         p = i + self.size;
         self.d[p] = x;
-        p = p / 2;
-        while (p >= 1) {
+        p /= 2;
+        while p >= 1 {
             self.d[p] = self.op(self.d[p * 2], self.d[p * 2 + 1]);
-            p = p / 2;
+            p /= 2;
         }
     }
 
@@ -2078,19 +1990,19 @@ class SegTree<T> {
     def prod(self, l: int, r: int) -> T {
         sml = self.e;
         smr = self.e;
-        l = l + self.size;
-        r = r + self.size;
-        while (l < r) {
-            if (l % 2 == 1) {
+        l += self.size;
+        r += self.size;
+        while l < r {
+            if l % 2 == 1 {
                 sml = self.op(sml, self.d[l]);
-                l = l + 1;
+                l += 1;
             }
-            if (r % 2 == 1) {
-                r = r - 1;
+            if r % 2 == 1 {
+                r -= 1;
                 smr = self.op(self.d[r], smr);
             }
-            l = l / 2;
-            r = r / 2;
+            l /= 2;
+            r /= 2;
         }
         return self.op(sml, smr);
     }
@@ -2133,25 +2045,25 @@ class Act<T, F> {
 # 区間は半開区間 [l, r)。範囲外アクセスは未定義で、検査はしない。
 # 実装は SegTree と同じ 2 の冪の配置の上での再帰
 class LazySegTree<T, F> {
-    n: int;
-    size: int;
-    d: [T];
-    lz: [F];
-    e: T;
-    op: fn(T, T) -> T;
-    idf: F;
-    mapping: fn(F, T) -> T;
-    composition: fn(F, F) -> F;
+    public n: int;
+    public size: int;
+    public d: [T];
+    private lz: [F];
+    public e: T;
+    private op: fn(T, T) -> T;
+    private idf: F;
+    private mapping: fn(F, T) -> T;
+    private composition: fn(F, F) -> F;
     # apply の再帰が引数上限（self 込み6個）に当たるため、問い合わせ
     # 範囲と作用は一時フィールド経由で渡す（再入は想定しない）
-    tmp_l: int;
-    tmp_r: int;
-    tmp_f: F;
+    private tmp_l: int;
+    private tmp_r: int;
+    private tmp_f: F;
 
     def __init__(self, n: int, e: T, op: fn(T, T) -> T, act: Act<T, F>) {
         self.n = n;
         self.size = 1;
-        while (self.size < n) { self.size = self.size * 2; }
+        while self.size < n { self.size = self.size * 2; }
         self.d = [e; self.size * 2];
         self.lz = [act.idf; self.size * 2];
         self.e = e;
@@ -2167,7 +2079,7 @@ class LazySegTree<T, F> {
     def __init__(self, a: [T], e: T, op: fn(T, T) -> T, act: Act<T, F>) {
         self.n = a.len;
         self.size = 1;
-        while (self.size < self.n) { self.size = self.size * 2; }
+        while self.size < self.n { self.size = self.size * 2; }
         self.d = [e; self.size * 2];
         self.lz = [act.idf; self.size * 2];
         self.e = e;
@@ -2179,14 +2091,14 @@ class LazySegTree<T, F> {
         self.tmp_r = 0;
         self.tmp_f = act.idf;
         i = 0;
-        while (i < self.n) {
+        while i < self.n {
             self.d[self.size + i] = a[i];
-            i = i + 1;
+            i += 1;
         }
         i = self.size - 1;
-        while (i >= 1) {
+        while i >= 1 {
             self.d[i] = self.op(self.d[i * 2], self.d[i * 2 + 1]);
-            i = i - 1;
+            i -= 1;
         }
     }
 
@@ -2197,14 +2109,14 @@ class LazySegTree<T, F> {
     # ノード k へ作用 f を適用する（d へ反映し、内部ノードなら遅延にも積む）
     def apply_node(self, k: int, f: F) {
         self.d[k] = self.mapping(f, self.d[k]);
-        if (k < self.size) {
+        if k < self.size {
             self.lz[k] = self.composition(f, self.lz[k]);
         }
     }
 
     # ノード k に積まれた遅延を子へ押し下げて消す
     def push(self, k: int) {
-        if (k < self.size) {
+        if k < self.size {
             self.apply_node(k * 2, self.lz[k]);
             self.apply_node(k * 2 + 1, self.lz[k]);
             self.lz[k] = self.idf;
@@ -2216,12 +2128,12 @@ class LazySegTree<T, F> {
     }
 
     def set_rec(self, k: int, l: int, r: int, i: int, x: T) {
-        if (r - l == 1) {
+        if r - l == 1 {
             self.d[k] = x;
         } else {
             self.push(k);
             m = (l + r) / 2;
-            if (i < m) {
+            if i < m {
                 self.set_rec(k * 2, l, m, i, x);
             } else {
                 self.set_rec(k * 2 + 1, m, r, i, x);
@@ -2235,12 +2147,12 @@ class LazySegTree<T, F> {
     }
 
     def get_rec(self, k: int, l: int, r: int, i: int) -> T {
-        if (r - l == 1) {
+        if r - l == 1 {
             return self.d[k];
         }
         self.push(k);
         m = (l + r) / 2;
-        if (i < m) {
+        if i < m {
             return self.get_rec(k * 2, l, m, i);
         }
         return self.get_rec(k * 2 + 1, m, r, i);
@@ -2251,10 +2163,10 @@ class LazySegTree<T, F> {
     }
 
     def prod_rec(self, k: int, l: int, r: int, ql: int, qr: int) -> T {
-        if (qr <= l || r <= ql) {
+        if qr <= l || r <= ql {
             return self.e;
         }
-        if (ql <= l && r <= qr) {
+        if ql <= l && r <= qr {
             return self.d[k];
         }
         self.push(k);
@@ -2275,9 +2187,9 @@ class LazySegTree<T, F> {
     }
 
     def apply_rec(self, k: int, l: int, r: int) {
-        if (self.tmp_r <= l || r <= self.tmp_l) {
+        if self.tmp_r <= l || r <= self.tmp_l {
             # 問い合わせ範囲の外。何もしない
-        } else if (self.tmp_l <= l && r <= self.tmp_r) {
+        } else if self.tmp_l <= l && r <= self.tmp_r {
             self.apply_node(k, self.tmp_f);
         } else {
             self.push(k);
@@ -2329,7 +2241,7 @@ class Pos2 {
 
     # 辞書順（x、次に y）。座標のソートや min / max で使う
     def __lt__(self, o: Pos2) -> bool {
-        if (self.x != o.x) { return self.x < o.x; }
+        if self.x != o.x { return self.x < o.x; }
         return self.y < o.y;
     }
 
@@ -2345,12 +2257,12 @@ class Pos2 {
     }
 
     def __getitem__(self, i: int) -> int {
-        if (i == 0) { return self.x; }
+        if i == 0 { return self.x; }
         return self.y;
     }
 
     def __str__(self) -> str {
-        return self.x.__str__() + " " + self.y.__str__();
+        return f"{self.x} {self.y}";
     }
 }
 
@@ -2397,8 +2309,8 @@ class Pos3 {
 
     # 辞書順（x、次に y、次に z）。Pos2 と同じ線引き
     def __lt__(self, o: Pos3) -> bool {
-        if (self.x != o.x) { return self.x < o.x; }
-        if (self.y != o.y) { return self.y < o.y; }
+        if self.x != o.x { return self.x < o.x; }
+        if self.y != o.y { return self.y < o.y; }
         return self.z < o.z;
     }
 
@@ -2415,13 +2327,13 @@ class Pos3 {
     }
 
     def __getitem__(self, i: int) -> int {
-        if (i == 0) { return self.x; }
-        if (i == 1) { return self.y; }
+        if i == 0 { return self.x; }
+        if i == 1 { return self.y; }
         return self.z;
     }
 
     def __str__(self) -> str {
-        return self.x.__str__() + " " + self.y.__str__() + " " + self.z.__str__();
+        return f"{self.x} {self.y} {self.z}";
     }
 }
 
@@ -2434,8 +2346,10 @@ class Pos3 {
 # （何もしない）、併合したら false で、利用者が手書きしていた版の
 # 規約をそのまま引き継ぐ
 class DSU {
-    _n: int;
-    _ps: [int];
+    private _n: int;
+    # 下の _ps は内部用だが、経路の形を組んで find を検査する回帰
+    # テストが直接読み書きするため public のままにする
+    public _ps: [int];
 
     def __init__(self, $n: int) {
         self._n = n;
@@ -2447,10 +2361,10 @@ class DSU {
     # スタックはあふれない
     def find(self, $x: int) -> int {
         v = x;
-        while (true) { p = self._ps[v];
-            if (p < 0) { return v; }
+        while true { p = self._ps[v];
+            if p < 0 { return v; }
             g = self._ps[p];
-            if (g < 0) { return p; }
+            if g < 0 { return p; }
             # 保持している祖父の添え字から探索を続ける
             self._ps[v] = g;
             v = g;
@@ -2462,10 +2376,8 @@ class DSU {
     def union(self, $x: int, $y: int) -> bool {
         rx = self.find(x);
         ry = self.find(y);
-        if (rx == ry) { return true; }
-        if (self._ps[rx] > self._ps[ry]) {
-            t = rx; rx = ry; ry = t;
-        }
+        if rx == ry { return true; }
+        if self._ps[rx] > self._ps[ry] { rx<->ry; }
         self._ps[rx] = self._ps[rx] + self._ps[ry];
         self._ps[ry] = rx;
         return false;
@@ -2485,16 +2397,16 @@ class DSU {
     def groups(self) -> [[int]] {
         d: Dict<int, [int]> = Dict(zero_array);
         i = 0;
-        while (i < self._n) {
+        while i < self._n {
             d[self.find(i)].append(i);
-            i = i + 1;
+            i += 1;
         }
         ks = d.keys();
         res: [[int]] = [];
         j = 0;
-        while (j < ks.len) {
+        while j < ks.len {
             res.append(d[ks[j]]);
-            j = j + 1;
+            j += 1;
         }
         return res;
     }
@@ -2506,10 +2418,10 @@ class DSU {
 def __powmod(base: int, e: int, mod: int) -> int {
     r = 1 % mod;
     b = base;
-    while (e > 0) {
-        if (e % 2 == 1) { r = r * b % mod; }
+    while e > 0 {
+        if e % 2 == 1 { r = r * b % mod; }
         b = b * b % mod;
-        e = e / 2;
+        e /= 2;
     }
     return r;
 }
@@ -2529,7 +2441,7 @@ def __mint_no_inverse() {
 # 委ねる。法の違う mint17 との演算は型エラーになる。割り算は逆元
 # （フェルマーの小定理。法は素数）との積で、0 で割ると実行時エラー
 class mint99 {
-    _v: int;
+    private _v: int;
 
     def __init__(self, x: int) {
         # spell の % は床剰余（step 53）なので、負数でも 0..法-1 に
@@ -2558,7 +2470,7 @@ class mint99 {
     # 逆元（a^(法-2)。法は素数）。0 の逆元は存在しないので実行時
     # エラーにする
     def inv(self) -> mint99 {
-        if (self._v == 0) { __mint_no_inverse(); }
+        if self._v == 0 { __mint_no_inverse(); }
         return mint99(__powmod(self._v, 998244353 - 2, 998244353));
     }
 
@@ -2566,7 +2478,7 @@ class mint99 {
     # -n があふれる n = int 最小値でも正しくなるよう、指数は
     # -(n + 1) で回して最後に逆元を1回掛ける（Luna レビュー P2）
     def __pow__(self, n: int) -> mint99 {
-        if (n < 0) {
+        if n < 0 {
             b = self.inv()._v;
             return mint99(__powmod(b, -(n + 1), 998244353) * b % 998244353);
         }
@@ -2581,7 +2493,7 @@ class mint99 {
 # 法 1000000007 の剰余クラス（step 121）。mint99 と法の定数だけが
 # 違う同型のクラスで、仕様・注意は mint99 と同じ
 class mint17 {
-    _v: int;
+    private _v: int;
 
     def __init__(self, x: int) {
         self._v = x % 1000000007;
@@ -2605,12 +2517,12 @@ class mint17 {
     def __ne__(self, o: int) -> bool { return self._v != o % 1000000007; }
 
     def inv(self) -> mint17 {
-        if (self._v == 0) { __mint_no_inverse(); }
+        if self._v == 0 { __mint_no_inverse(); }
         return mint17(__powmod(self._v, 1000000007 - 2, 1000000007));
     }
 
     def __pow__(self, n: int) -> mint17 {
-        if (n < 0) {
+        if n < 0 {
             b = self.inv()._v;
             return mint17(__powmod(b, -(n + 1), 1000000007) * b % 1000000007);
         }
@@ -2653,31 +2565,31 @@ def __frac_bad_digits() {
 # 桁あふれ検査つきの加減乗（step 150）。あふれる計算は黙って
 # 回り込まず、実行時エラーにする
 def __frac_chk_add(a: int, b: int) -> int {
-    if (b > 0 && a > __frac_max - b) { __frac_overflow(); }
-    if (b < 0 && a < __frac_min - b) { __frac_overflow(); }
+    if b > 0 && a > __frac_max - b { __frac_overflow(); }
+    if b < 0 && a < __frac_min - b { __frac_overflow(); }
     return a + b;
 }
 
 def __frac_chk_sub(a: int, b: int) -> int {
-    if (b < 0 && a > __frac_max + b) { __frac_overflow(); }
-    if (b > 0 && a < __frac_min + b) { __frac_overflow(); }
+    if b < 0 && a > __frac_max + b { __frac_overflow(); }
+    if b > 0 && a < __frac_min + b { __frac_overflow(); }
     return a - b;
 }
 
 def __frac_chk_mul(a: int, b: int) -> int {
-    if (a == 0 || b == 0) { return 0; }
+    if a == 0 || b == 0 { return 0; }
     # 積が int 最小値の符号反転になる形は、割り戻し検査の前に止める
-    if (a == -1 && b == __frac_min) { __frac_overflow(); }
-    if (b == -1 && a == __frac_min) { __frac_overflow(); }
+    if a == -1 && b == __frac_min { __frac_overflow(); }
+    if b == -1 && a == __frac_min { __frac_overflow(); }
     r = a * b;
     # あふれた積は割り戻すと相手と一致しない（床除算でも、ずれる
     # 量は1以上になる）
-    if (r / a != b) { __frac_overflow(); }
+    if r / a != b { __frac_overflow(); }
     return r;
 }
 
 def __frac_chk_neg(a: int) -> int {
-    if (a == __frac_min) { __frac_overflow(); }
+    if a == __frac_min { __frac_overflow(); }
     return -a;
 }
 
@@ -2686,7 +2598,7 @@ def __frac_chk_neg(a: int) -> int {
 # 互除法が回る）。結果は正
 def __frac_gcd(a: int, b: int) -> int {
     a = a % b;
-    while (a != 0) {
+    while a != 0 {
         t = b % a;
         b = a;
         a = t;
@@ -2699,13 +2611,13 @@ def __frac_gcd(a: int, b: int) -> int {
 # 真の gcd が 2^63 のときは int 最小値を返す。frac の構築では
 # その値で分子と分母を割って約分できる。
 def __gcd_int(a: int, b: int) -> int {
-    while (b != 0) {
-        if (b == -1) { return 1; }
+    while b != 0 {
+        if b == -1 { return 1; }
         t = a % b;
         a = b;
         b = t;
     }
-    if (a < 0 && a != __frac_min) { return -a; }
+    if a < 0 && a != __frac_min { return -a; }
     return a;
 }
 
@@ -2714,21 +2626,10 @@ def gcd(a: int, b: int) -> int {
 }
 
 def lcm(a: int, b: int) -> int {
-    if (a == 0 || b == 0) { return 0; }
+    if a == 0 || b == 0 { return 0; }
     m = (a / __gcd_int(a, b)) * b;
-    if (m < 0) { return -m; }
+    if m < 0 { return -m; }
     return m;
-}
-
-# 通分しての比較（step 150）。両辺の分母を gcd で割って共通分母に
-# 直し、分子だけを比べる。結果は -1 / 0 / 1
-def __frac_cmp(a: frac, b: frac) -> int {
-    g = __frac_gcd(a._den, b._den);
-    l = __frac_chk_mul(a._num, b._den / g);
-    r = __frac_chk_mul(b._num, a._den / g);
-    if (l < r) { return -1; }
-    if (l > r) { return 1; }
-    return 0;
 }
 
 # 非負の指数の累乗（step 150、frac の `__pow__` 内部用）。二分累乗。
@@ -2736,10 +2637,10 @@ def __frac_cmp(a: frac, b: frac) -> int {
 # あふれて誤ってエラーになるのを防ぐ）
 def __frac_pow_pos(b: frac, e: int) -> frac {
     r = frac(1);
-    while (e > 0) {
-        if (e % 2 == 1) { r = r * b; }
+    while e > 0 {
+        if e % 2 == 1 { r = r * b; }
         e = e / 2;
-        if (e > 0) { b = b * b; }
+        if e > 0 { b = b * b; }
     }
     return r;
 }
@@ -2755,8 +2656,8 @@ def __frac_pow_pos(b: frac, e: int) -> frac {
 # 分数が欲しいときは `//` 演算子（`frac(x) / frac(y)` と等価）か
 # frac への変換を使う
 class frac {
-    _num: int;
-    _den: int;
+    private _num: int;
+    private _den: int;
 
     def __init__(self, n: int) {
         self._num = n;
@@ -2764,8 +2665,8 @@ class frac {
     }
 
     def __init__(self, n: int, d: int) {
-        if (d == 0) { __frac_zero_denominator(); }
-        if (n == 0) {
+        if d == 0 { __frac_zero_denominator(); }
+        if n == 0 {
             self._num = 0;
             self._den = 1;
             return;
@@ -2778,7 +2679,7 @@ class frac {
         g = __gcd_int(n, d);
         n = n / g;
         d = d / g;
-        if (d < 0) {
+        if d < 0 {
             n = __frac_chk_neg(n);
             d = __frac_chk_neg(d);
         }
@@ -2835,19 +2736,29 @@ class frac {
         return self._num == o._num && self._den == o._den;
     }
     def __ne__(self, o: frac) -> bool { return !(self == o); }
-    def __lt__(self, o: frac) -> bool { return __frac_cmp(self, o) < 0; }
-    def __le__(self, o: frac) -> bool { return __frac_cmp(self, o) <= 0; }
+    # 通分しての比較（step 150）。両辺の分母を gcd で割って共通分母に
+    # 直し、分子だけを比べる。結果は -1 / 0 / 1
+    def __cmp(self, o: frac) -> int {
+        g = __frac_gcd(self._den, o._den);
+        l = __frac_chk_mul(self._num, o._den / g);
+        r = __frac_chk_mul(o._num, self._den / g);
+        if l < r { return -1; }
+        if l > r { return 1; }
+        return 0;
+    }
+    def __lt__(self, o: frac) -> bool { return self.__cmp(o) < 0; }
+    def __le__(self, o: frac) -> bool { return self.__cmp(o) <= 0; }
     def __eq__(self, o: int) -> bool {
         return self._den == 1 && self._num == o;
     }
     def __ne__(self, o: int) -> bool { return !(self == o); }
-    def __lt__(self, o: int) -> bool { return __frac_cmp(self, frac(o)) < 0; }
-    def __le__(self, o: int) -> bool { return __frac_cmp(self, frac(o)) <= 0; }
+    def __lt__(self, o: int) -> bool { return self.__cmp(frac(o)) < 0; }
+    def __le__(self, o: int) -> bool { return self.__cmp(frac(o)) <= 0; }
 
     # 逆数。0 の逆元は存在しないので実行時エラーにする
     def inv(self) -> frac {
-        if (self._num == 0) { __frac_no_inverse(); }
-        if (self._num > 0) { return frac(self._den, self._num); }
+        if self._num == 0 { __frac_no_inverse(); }
+        if self._num > 0 { return frac(self._den, self._num); }
         return frac(__frac_chk_neg(self._den), __frac_chk_neg(self._num));
     }
 
@@ -2856,7 +2767,7 @@ class frac {
     # 正しくなるよう、指数は -(n + 1) で回して最後に逆数を1回
     # 掛ける（mint と同じ形）
     def __pow__(self, n: int) -> frac {
-        if (n < 0) {
+        if n < 0 {
             b = self.inv();
             return __frac_pow_pos(b, -(n + 1)) * b;
         }
@@ -2867,65 +2778,65 @@ class frac {
     # 返す。k = 0 なら整数に丸める。符号は分子側に寄せ（分母は
     # 常に正）、丸めは絶対値に対して行う
     def decimal(self, k: int) -> str {
-        if (k < 0) { __frac_bad_digits(); }
+        if k < 0 { __frac_bad_digits(); }
         neg = self._num < 0;
         # 床除算の商と余りから、絶対値の整数部 a と余り rem
         # （0 <= rem < 分母）に直す。符号は最後に付ける（整数部が
         # 0 の負数でも符号が消えないように）
         a = self._num / self._den;
         rem = self._num % self._den;
-        if (rem == 0) {
+        if rem == 0 {
             # 割り切れるので値は整数 a そのもの。絶対値への符号
             # 反転を経由しない（a が int 最小値だと -a が回り込み、
             # 符号が二重になった。step 150 修正）。小数部は全て
             # 0 で、丸めも起きない
             s0 = a.__str__();
-            if (k > 0) {
-                s0 = s0 + ".";
+            if k > 0 {
+                s0 += ".";
                 i0 = 0;
-                while (i0 < k) {
-                    s0 = s0 + "0";
-                    i0 = i0 + 1;
+                while i0 < k {
+                    s0 += "0";
+                    i0 += 1;
                 }
             }
             return s0;
         }
-        if (neg) {
+        if neg {
             a = -a - 1;
             rem = self._den - rem;
         }
         ds: [int] = [];
         i = 0;
-        while (i < k) {
+        while i < k {
             rem = __frac_chk_mul(rem, 10);
             ds.append(rem / self._den);
-            rem = rem % self._den;
-            i = i + 1;
+            rem %= self._den;
+            i += 1;
         }
         # 四捨五入: 残りの尾が半分以上（rem / 分母 >= 1/2）なら
         # 末尾の桁を繰り上げる
-        if (rem >= self._den - rem) {
-            carry = 1;
+        if rem >= self._den - rem {
+            carry = true;
             j = ds.len - 1;
-            while (j >= 0 && carry == 1) {
-                if (ds[j] == 9) {
+            while j >= 0 && carry {
+                if ds[j] == 9 {
                     ds[j] = 0;
-                    j = j - 1;
+                    j -= 1;
                 } else {
                     ds[j] = ds[j] + 1;
-                    carry = 0;
+                    carry = false;
                 }
             }
-            if (carry == 1) { a = a + 1; }
+            if carry { a += 1; }
         }
         s = a.__str__();
-        if (neg) { s = "-" + s; }
-        if (k > 0) {
-            s = s + ".";
+        if neg { s = "-" + s; }
+        if k > 0 {
+            s += ".";
             j = 0;
-            while (j < ds.len) {
-                s = s + chr(48 + ds[j]);
-                j = j + 1;
+            while j < ds.len {
+                s += chr(48 + ds[j]);
+                j += 1;
             }
         }
         return s;
@@ -2939,8 +2850,8 @@ class frac {
     }
     def __bool__(self) -> bool { return self._num != 0; }
     def __str__(self) -> str {
-        if (self._den == 1) { return self._num.__str__(); }
-        return self._num.__str__() + "/" + self._den.__str__();
+        if self._den == 1 { return self._num.__str__(); }
+        return f"{self._num}/{self._den}";
     }
 }
 
@@ -2956,11 +2867,11 @@ class frac {
 __stdin_buf: [char] = [];
 __stdin_pos = 0;
 __stdin_len = 0;
-__stdin_ready = 1 == 0;
+__stdin_ready = false;
 
 def __ensure_stdin() {
-    if (!__stdin_ready) {
-        __stdin_ready = 1 == 1;
+    if !__stdin_ready {
+        __stdin_ready = true;
         __stdin_buf = __spell_read_stdin_chars();
         __stdin_len = __stdin_buf.len;
         # 末尾に番兵として 0 を1つ足す。read_int の内側ループが
@@ -2980,8 +2891,8 @@ def __ensure_stdin() {
 # 文字の位置」で、最後に終端の1文字分を進めて __stdin_pos へ戻す
 def read_ints(n: int) -> [int] {
     a = [0; n];
-    if (n == 0) { return a; }
-    if (!__stdin_ready) { __ensure_stdin(); }
+    if n == 0 { return a; }
+    if !__stdin_ready { __ensure_stdin(); }
     # read_int を1個ずつ呼ぶ形だと、呼び出しと読み位置の出し入れが
     # 個数分だけ乗るため、解析の芯をここにも書いて一括で読む。
     # 読み位置の進み方（空白の読み飛ばし・符号・終端1文字の消費）は
@@ -2990,27 +2901,26 @@ def read_ints(n: int) -> [int] {
     pos = __stdin_pos;
     c = __stdin_buf[pos];
     i = 0;
-    while (i < n) {
-        while (c == 32 || c == 10 || c == 13 || c == 9) {
-            pos = pos + 1;
+    while i < n {
+        while c == 32 || c == 10 || c == 13 || c == 9 {
+            pos += 1;
             c = __stdin_buf[pos];
         }
-        is_negative = 0;
-        if (c == 45) {
-            is_negative = 1;
-            pos = pos + 1;
+        is_negative = c == 45;
+        if is_negative {
+            pos += 1;
             c = __stdin_buf[pos];
         }
         v = 0;
-        while (48 <= c && c <= 57) {
+        while 48 <= c && c <= 57 {
             v = v * 10 + c - 48;
-            pos = pos + 1;
+            pos += 1;
             c = __stdin_buf[pos];
         }
-        if (pos < slen) { pos = pos + 1; c = __stdin_buf[pos]; }
-        if (is_negative) { v = -v; }
+        if pos < slen { pos += 1; c = __stdin_buf[pos]; }
+        if is_negative { v = -v; }
         a[i] = v;
-        i = i + 1;
+        i += 1;
     }
     __stdin_pos = pos;
     return a;
@@ -3024,68 +2934,68 @@ def read_ints2(h: int, w: int) -> [[int]] {
 
 def read_ints_dec(n: int) -> [int] {
     a = read_ints(n);
-    for i in n { a[i] = a[i] - 1; }
+    for i in n { a[i] -= 1; }
     return a;
 }
 
 def read_token() -> str {
-    if (!__stdin_ready) { __ensure_stdin(); }
+    if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     pos = __stdin_pos;
     c = -1;
-    if (pos < n) { c = __stdin_buf[pos]; }
-    while (c == 32 || c == 10 || c == 13 || c == 9) {
-        pos = pos + 1;
-        if (pos < n) { c = __stdin_buf[pos]; } else { c = -1; }
+    if pos < n { c = __stdin_buf[pos]; }
+    while c == 32 || c == 10 || c == 13 || c == 9 {
+        pos += 1;
+        if pos < n { c = __stdin_buf[pos]; } else { c = -1; }
     }
     start = pos;
-    while (c != -1 && c != 32 && c != 10 && c != 13 && c != 9) {
-        pos = pos + 1;
-        if (pos < n) { c = __stdin_buf[pos]; } else { c = -1; }
+    while c != -1 && c != 32 && c != 10 && c != 13 && c != 9 {
+        pos += 1;
+        if pos < n { c = __stdin_buf[pos]; } else { c = -1; }
     }
     end = pos;
     # 終端の区切り文字も消費する（getchar 実装の読み位置と揃える）
-    if (pos < n) { pos = pos + 1; }
+    if pos < n { pos += 1; }
     __stdin_pos = pos;
     return str(__stdin_buf[start:end]);
 }
 
 def read_tokens(n: int) -> [str] {
-    if (n == 0) { return []; }
+    if n == 0 { return []; }
     a = [""; n];
     for i in n { a[i] = read_token(); }
     return a;
 }
 
 def read_line() -> str {
-    if (!__stdin_ready) { __ensure_stdin(); }
+    if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     start = __stdin_pos;
     pos = start;
     c = -1;
-    if (pos < n) { c = __stdin_buf[pos]; }
-    while (c != -1 && c != 10) {
-        pos = pos + 1;
-        if (pos < n) { c = __stdin_buf[pos]; } else { c = -1; }
+    if pos < n { c = __stdin_buf[pos]; }
+    while c != -1 && c != 10 {
+        pos += 1;
+        if pos < n { c = __stdin_buf[pos]; } else { c = -1; }
     }
     end = pos;
     # 行末の改行も消費する（getchar 実装の読み位置と揃える）
-    if (pos < n) { pos = pos + 1; }
+    if pos < n { pos += 1; }
     __stdin_pos = pos;
     return str(__stdin_buf[start:end]);
 }
 
 def print_yn(b: bool) {
-    if (b) { print("Yes"); } else { print("No"); }
+    if b { print("Yes"); } else { print("No"); }
 }
 
 def __count_range(n: int) -> Range {
-    if (n < 0) { return Range(0, 0, 0); }
+    if n < 0 { return Range(0, 0, 0); }
     return Range(0, n, 0);
 }
 
 def read_int() -> int {
-    if (!__stdin_ready) { __ensure_stdin(); }
+    if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     pos = __stdin_pos;
     # pos は常に n 以下（読み取り側が保つ不変条件）で、バッファの
@@ -3094,35 +3004,34 @@ def read_int() -> int {
     # 先行する空白は読み飛ばす（read_token と揃える。step 87。これが
     # 無いと、空白が2つ以上続いたり入力の先頭に空白があると 0 を
     # 返して以降の読みが全部ずれる）
-    while (c == 32 || c == 10 || c == 13 || c == 9) {
-        pos = pos + 1;
+    while c == 32 || c == 10 || c == 13 || c == 9 {
+        pos += 1;
         c = __stdin_buf[pos];
     }
-    is_negative = 0;
-    if (c == 45) {
-        is_negative = 1;
-        pos = pos + 1;
+    is_negative = c == 45;
+    if is_negative {
+        pos += 1;
         c = __stdin_buf[pos];
     }
     ret = 0;
-    while (48 <= c && c <= 57) {
+    while 48 <= c && c <= 57 {
         ret = ret * 10 + c - 48;
-        pos = pos + 1;
+        pos += 1;
         c = __stdin_buf[pos];
     }
     # 数字の直後の1文字（区切り）も消費する。getchar 実装では終端の
     # 1文字を読み過ぎて捨てていたため、read_line などと混ぜたときの
     # 読み位置を従来と揃える
-    if (pos < n) { pos = pos + 1; }
+    if pos < n { pos += 1; }
     __stdin_pos = pos;
-    if (is_negative) {
+    if is_negative {
         ret = -ret;
     }
     return ret;
 }
 
 def read_str() -> str {
-    if (!__stdin_ready) { __ensure_stdin(); }
+    if !__stdin_ready { __ensure_stdin(); }
     start = __stdin_pos;
     __stdin_pos = __stdin_len;
     return str(__stdin_buf[start:__stdin_len]);
@@ -3149,15 +3058,14 @@ def __println(s: str) {
 # と同じ形で、負の数でも符号反転せずに数える（最も小さい int でも
 # あふれない）
 def __int_str_len(n: int) -> int {
-    if (n == 0) { return 1; }
-    c = 0;
-    if (n < 0) { c = 1; }
-    while (n != 0) {
+    if n == 0 { return 1; }
+    c = 1 if n < 0 else 0;
+    while n != 0 {
         d = n % 10;
         q = n / 10;
-        if (n < 0 && d != 0) { q = q + 1; }
+        if n < 0 && d != 0 { q += 1; }
         n = q;
-        c = c + 1;
+        c += 1;
     }
     return c;
 }
@@ -3168,36 +3076,32 @@ def __int_str_len(n: int) -> int {
 # 埋める
 def __int_array_chars(ro a: [int]) -> [char] {
     total = 0;
-    i = 0;
-    while (i < a.len) {
-        if (i > 0) { total = total + 1; }
-        total = total + __int_str_len(a[i]);
-        i = i + 1;
+    for i in a.len {
+        if i > 0 { total += 1; }
+        total += __int_str_len(a[i]);
     }
     buf: [char] = [0; total];
     pos = 0;
-    i = 0;
-    while (i < a.len) {
-        if (i > 0) { buf[pos] = 32; pos = pos + 1; }
+    for i in a.len {
+        if i > 0 { buf[pos] = 32; pos += 1; }
         v = a[i];
         vl = __int_str_len(v);
         stop = pos + vl;
-        if (v == 0) {
+        if v == 0 {
             buf[pos] = 48;
         } else {
-            if (v < 0) { buf[pos] = 45; }
+            if v < 0 { buf[pos] = 45; }
             p = stop;
-            while (v != 0) {
+            while v != 0 {
                 d = v % 10;
                 q = v / 10;
-                if (v < 0 && d != 0) { d = 10 - d; q = q + 1; }
-                p = p - 1;
+                if v < 0 && d != 0 { d = 10 - d; q += 1; }
+                p -= 1;
                 buf[p] = 48 + d;
                 v = q;
             }
         }
         pos = stop;
-        i = i + 1;
     }
     return buf;
 }
@@ -3220,13 +3124,9 @@ def __print_int_array_no_newline(ro a: [int]) {
 # コマンドライン引数。[0] はプログラム名（C / sys.argv と同じ）
 def args() -> [str] {
     n = __spell_argc();
-    if (n == 0) { return []; }
+    if n == 0 { return []; }
     r = [""; n];
-    i = 0;
-    while (i < n) {
-        r[i] = str(__spell_argv_chars(i));
-        i = i + 1;
-    }
+    for i in n { r[i] = str(__spell_argv_chars(i)); }
     return r;
 }
 

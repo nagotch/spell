@@ -2105,6 +2105,7 @@ false 0</pre>
 <p>
   起動時に読み込まれる <code>prelude.sp</code> が定義する型と関数の全一覧です。各項目の詳しい仕様はリンク先の節にあります。名前からは、使い方と例を載せた<a href="lib/index.html">ライブラリ</a>の個別ページへも飛べます。
   <code>print</code> / <code>eprint</code> / <code>exit</code> は prelude の関数ではなく、コンパイラが直接書き換える組み込みです（<a href="#s13">§13</a>）。<code>min</code> / <code>max</code> も組み込みで、可変引数を受けます。
+  <code>Dict</code>・<code>Heap</code>・<code>LazySegTree</code>・各反復子・<code>mint99</code>・<code>mint17</code>・<code>frac</code> などの内部状態を持つフィールドは <code>private</code> で、クラス外から読み書きできません。
 </p>
 
 <h3 id="search-型-クラス">型・クラス</h3>

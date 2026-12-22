@@ -5176,13 +5176,13 @@ static struct {
     bool used;
 } cg_std_globals[] = {
     {"__char_strs", ND_ARRAY, 0, NULL, false},
-    {"__char_strs_ready", ND_BINOP, 0, NULL, false},
+    {"__char_strs_ready", ND_BOOL, 0, NULL, false},
     {"__frac_max", ND_NUM, LONG_MAX, NULL, false},
     {"__frac_min", ND_NUM, LONG_MIN, NULL, false},
     {"__stdin_buf", ND_ARRAY, 0, NULL, false},
     {"__stdin_pos", ND_NUM, 0, NULL, false},
     {"__stdin_len", ND_NUM, 0, NULL, false},
-    {"__stdin_ready", ND_BINOP, 0, NULL, false},
+    {"__stdin_ready", ND_BOOL, 0, NULL, false},
 };
 
 static int std_global_index(const char* name, int len) {
@@ -5210,10 +5210,8 @@ static bool matches_std_init(Node* stmt, int i) {
     switch (cg_std_globals[i].kind) {
         case ND_ARRAY:
             return rhs->kind == ND_ARRAY && !rhs->body;
-        case ND_BINOP:
-            return rhs->kind == ND_BINOP && rhs->op.binop == OP_EQ
-                && rhs->left_child->kind == ND_NUM && rhs->left_child->val == 1
-                && rhs->right_child->kind == ND_NUM && rhs->right_child->val == 0;
+        case ND_BOOL:
+            return rhs->kind == ND_BOOL && rhs->val == cg_std_globals[i].value;
         default: {
             long value;
             return const_int_value(rhs, &value) && value == cg_std_globals[i].value;
