@@ -1,4 +1,4 @@
-CFLAGS=-std=c11 -g -I.
+CFLAGS=-std=c11 -O2 -g -I.
 
 SRCS=$(sort $(filter-out funcs.c,$(wildcard *.c */*.c)))
 OBJS=$(SRCS:.c=.o)
