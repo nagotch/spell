@@ -5972,6 +5972,7 @@ static Type* check_change_extreme(Node* node, bool minimum) {
     node->kind = ND_BLOCK;
     node->args = NULL;
     node->body = old_save;
+    node->extreme_store = store->left_child;
     return bool_type();
 }
 

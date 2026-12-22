@@ -2167,6 +2167,57 @@ one_runtime_error_test 'def work(a: [int], k: int) { debug(a[k]); print(a[k]); }
 one_runtime_error_test 'def work(a: [int]) { i = 0; while i < a.len { print(a[i]); i = -2; ^; i++; } } work([7]);' "範囲外"
 one_runtime_error_test 'def work(a: [int], k: int) { while a.len > 0 { if 0 <= k < a.len { !; } return; } print(a[k]); } work([],0);' "範囲外"
 
+# step 260: 同長配列と文内で通過した範囲、退避済みの更新添え字。
+step260_equal='def work(n: int, i: int) {
+    a = [8;n]; b = [4;n];
+    print(min(a[i], b[i]));
+    b[i] = abs(a[i] - b[i]);
+    print(b[-1]);
+}
+work(1,0); work(1,-1); work(2,-2);'
+one_rangeproof_test "$step260_equal" spell_f_work 1
+one_io_test "$step260_equal" '' '4\n4\n4\n4\n4\n4\n'
+one_runtime_error_test 'def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(min(a[i], b[i])); } work(0,0);' "範囲外"
+one_runtime_error_test 'def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(min(a[i], b[i])); } work(1,1);' "範囲外"
+one_runtime_error_test 'def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(min(a[i], b[i])); } work(1,-2);' "範囲外"
+one_runtime_error_test 'def work(n: int, use: bool) { a = [1;n]; b = [2;n]; print(use && a[0] == 1); print(b[0]); } work(0,false);' "範囲外"
+one_runtime_error_test 'def work(n: int) { a = [1;n]; n--; b = [2;n]; print(min(a[0], b[0])); } work(1);' "範囲外"
+one_runtime_error_test 'def shrink(rw b: [int]) -> int { b = []; return 0; }
+def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(a[i] + shrink(b) + b[i]); } work(1,0);' "範囲外"
+
+step260_updates='def work(n: int, i: int, j: int) {
+    a = [[2;n];n];
+    a[i][j]++;
+    return a;
+}
+print(work(1,-1,0)[0]);'
+one_rangeproof_test "$step260_updates" spell_f_work 2
+one_io_test "$step260_updates" '' '3\n'
+one_runtime_error_test 'def shrink(rw row: [int]) -> int { row = []; return 1; }
+def work(n: int, i: int, j: int) { a = [[2;n];n]; a[i][j] += shrink(a[i]); } work(1,0,0);' "範囲外"
+one_runtime_error_test 'def work(n: int, i: int) { a = [2;n]; a[i] += (a = []).len; } work(1,0);' "範囲外"
+one_io_test 'def grow(rw a: [int]) -> int { a.append(10); return 5; }
+def work(n: int, i: int) { a = [2;n]; a[i] += grow(a); print(a); } work(1,-1);' '' '2 7\n'
+
+step260_extreme='def work(n: int, i: int) {
+    a = [4;n]; print(chmin(a[i], 2), chmax(a[i], 1), a);
+}
+work(1,-1);'
+one_rangeproof_test "$step260_extreme" spell_f_work 2
+one_io_test "$step260_extreme" '' 'true false 2\n'
+one_runtime_error_test 'def shrink(rw a: [int]) -> int { a = []; return 0; }
+def work(n: int, i: int) { a = [2;n]; print(chmin(a[i], shrink(a))); } work(1,0);' "範囲外"
+one_io_test 'def shrink(rw a: [int]) -> int { a = []; return 3; }
+def work(n: int, i: int) { a = [2;n]; print(chmin(a[i], shrink(a)), a.len); } work(1,0);' '' 'false 0\n'
+
+# Deque の公開ファクトリを利用者関数に差し替えた場合は事実を捨てる。
+one_runtime_error_test 'b = [2];
+def factory() -> int { b = []; return 0; }
+def size() -> int { return 1; }
+n = size(); a = [1;n]; b = [2;n]; print(a[0]);
+q = Deque(); q.factory = factory; q <- 0;
+print(b[0]);' "範囲外"
+
 # step 258: 入力長、符号付き affine 添え字、床剰余、int の min/max。
 step258_input='def work(n: int) {
     >>a[n];
@@ -2271,7 +2322,7 @@ one_rangeproof_test 'def work(n: int) { a = [1; n]; for i in a.len { a[i]++; } p
 one_io_test 'def work(i: int) {
     a = [1, 2, 3]; print(a.sum(0..a.len)); a[i]++; print(a.sum(0..a.len));
 } work(-1);' '' '6\n7\n'
-one_rangeproof_test "$step257_update" spell_f_update 2
+one_rangeproof_test "$step257_update" spell_f_update 1
 one_io_test "$step257_update" '1 -1\n' '6\n'
 one_io_test "$step257_update" '1 0\n' '6\n'
 one_io_test "$step257_update" '3 -3\n' '10\n'
@@ -2288,7 +2339,7 @@ one_runtime_error_test 'def shrink(rw b: [int]) { b = []; } def work(n: int) { a
 one_io_test 'def change(rw a: [int], rw i: int) -> int { a.append(10); i = 0; return 5; }
 def work(i: int) { a = [1, 2]; j = i; a[j] += change(a, j); print(a, j); }
 work(-1);' '' '1 2 7 0\n'
-one_rangeproof_test 'def delta() -> int { return 1; } def work(i: int) { a = [1, 2]; a[i] += delta(); } work(-1);' spell_f_work 3
+one_rangeproof_test 'def delta() -> int { return 1; } def work(i: int) { a = [1, 2]; a[i] += delta(); } work(-1);' spell_f_work 1
 one_io_test 'calls = 0; def idx() -> int { calls++; return -1; }
 a = [1, 2]; a[idx()]++; print(a, calls);' '' '1 3 1\n'
 
