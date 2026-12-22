@@ -2049,7 +2049,7 @@ one_rangeproof_test 'def add(a: int, b: int) -> int { return a + b; } def main()
 one_rangeproof_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }" "main" 0
 one_rangeproof_test 'def main() { a = [11, 22, 33]; for i in 0..a.len { print(a[i - a.len]); } }' main 0
 one_rangeproof_test 'def main() { a = [11, 22, 33]; for i in a.len { a.append(44); print(a[i - 1], a[i - a.len]); } }' main 2
-one_rangeproof_test 'def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 2]); } }' main 1
+one_rangeproof_test 'def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 2]); } }' main 0
 one_rangeproof_test 'def main() { print("abc"[-3] == "a", "c" == "abc"[2]); }' main 0
 one_rangeproof_test 'def main() { i = -1; print("abc"[i] == "c"); }' main 1
 one_io_test 'def main() { print("abc"[-3] == "a", "c" == "abc"[2], "abc"[-1] != "c"); }' '' 'true true false\n'
@@ -2107,6 +2107,89 @@ one_io_test "def main() { a = [1, 2]; x = a.append(3); s = 0; i@3: s = s + a[i];
 # 根の長さを +1 して証明に使うと範囲外読みが素通りする（修正前
 # は segfault した）
 one_runtime_error_test "def main() { b = [[0]]; b[0].append(9); s = 0; i@2: s = s + b[i][0]; print(s); return 0; }" "範囲外"
+
+# step 258: 入力長、符号付き affine 添え字、床剰余、int の min/max。
+step258_input='def work(n: int) {
+    >>a[n];
+    >>>s[n];
+    b = read_ints(n);
+    for i in n { print(a[i], s[i], b[i]); }
+}
+work(read_int());'
+one_rangeproof_test "$step258_input" spell_f_work 0
+one_io_test "$step258_input" '1 7 abc 8\n' '7 abc 8\n'
+one_io_test "$step258_input" '0\n' ''
+one_io_test "$step258_input" '-1\n' ''
+step258_readers='def work(n: int) {
+    a = read_ints_dec(n); b = read_tokens(n); c = read_ints2(n, 1);
+    for i in n { print(a[i], b[i], c[i].len); }
+}
+work(read_int());'
+one_rangeproof_test "$step258_readers" spell_f_work 0
+one_io_test "$step258_readers" '1 8 abc 9\n' '7 abc 1\n'
+one_io_test "$step258_readers" '0\n' ''
+one_runtime_error_test 'def work(read: fn(int) -> [int], n: int) {
+    a = read(n); for i in n { print(a[i]); }
+}
+work((n: int) => [0], 2);' "範囲外"
+one_runtime_error_test '__stdin_buf = [49, 50, 0]; __stdin_len = 2; __stdin_ready = true; __stdin_pos = 1;
+a = read_ints(__stdin_pos); for i in __stdin_pos { print(a[i]); }' "範囲外"
+
+step258_affine='def work() {
+    a = [10, 20, 30, 40]; n = a.len;
+    i@2..n: { print(a[i-1], a[i-2], a[a.len-1-i]); }
+    c = [7; 2*n]; i@n: print(c[2*i]);
+    i@n: print(a[0-i-1]);
+    b = [50]; i@2..b.len: print(b[i-2], b[b.len-1-i]);
+    i@2..2: print(a[i-1]);
+}
+work();'
+one_rangeproof_test "$step258_affine" spell_f_work 0
+one_io_test "$step258_affine" '' '20 10 20\n30 20 10\n7\n7\n7\n7\n40\n30\n20\n10\n50 50\n'
+step258_direction='def work(n: int) {
+    a = [7; n];
+    if a.len > 0 { i@2..a.len: print(a[i-1], a[i-2], a[a.len-1-i]); }
+}
+work(0); work(1); work(2); work(3);'
+one_rangeproof_test "$step258_direction" spell_f_work 0
+one_io_test "$step258_direction" '' '7 7 7\n7 7 7\n'
+one_runtime_error_test 'def work(n: int) { a = [0; n]; i@2..n: { print(a[i-2]); } } work(0);' "範囲外"
+one_runtime_error_test 'def work(n: int) { c = [0; 2*n]; i@n: { print(c[2*i]); break; } } work(4611686018427387904);' "範囲外"
+one_rangeproof_test 'def work(n: int) {
+    a = [0; n]; i@a.len: print(a[(i + 9223372036854775807) - 9223372036854775807]);
+} work(2);' spell_f_work 1
+
+step258_mod='def work(n: int, sm: int) {
+    a = [11; n]; i@a.len: print(a[(0-i-1) % a.len]);
+    ok = [42; 200]; sm %= 200; print(ok[sm]);
+}
+work(1, -1); work(0, -200);'
+one_rangeproof_test "$step258_mod" spell_f_work 0
+one_io_test "$step258_mod" '' '11\n42\n42\n'
+one_rangeproof_test 'def work(n: int) { a = [1; n]; print(a[-1 % a.len]); } work(1);' spell_f_work 1
+one_runtime_error_test 'def work(x: int) { d = 3; a = [42]; x %= d; d = 1; print(a[x]); } work(-1);' "範囲外"
+one_runtime_error_test 'def work(x: int) { a = [1, 2, 3]; x %= a.len; a = [1]; print(a[x]); } work(-1);' "範囲外"
+one_runtime_error_test 'def work(x: int, run: bool) {
+    a = [1]; q = run && (x %= 1) == 0; print(a[x]);
+} work(1, false);' "範囲外"
+one_runtime_error_test 'def shrink(rw a: [int]) { a = []; }
+def work(x: int) { a = [1]; x %= a.len; shrink(a); print(a[x]); } work(0);' "範囲外"
+
+step258_clamp='counter = 0;
+def next(i: int) -> int { counter = 10*counter + i; return i; }
+def work(n: int) {
+    a = [99; n];
+    if a.len > 0 { print(a[min(max(next(1),next(2),0),a.len-1,max(next(3),0))], counter); }
+}
+work(0); work(1);'
+one_rangeproof_test "$step258_clamp" spell_f_work 0
+one_io_test "$step258_clamp" '' '99 123\n'
+one_runtime_error_test 'def work(n: int, i: int) { a = [1; n]; print(a[min(max(i,0),a.len-1)]); } work(0, 0);' "範囲外"
+one_runtime_error_test 'def work(i: int) { a = [1]; print(a[min(i,a.len-1)]); } work(-2);' "範囲外"
+one_runtime_error_test 'def work(i: int) { a = [1]; print(a[max(i,0)]); } work(1);' "範囲外"
+one_runtime_error_test 'lo = 0;
+def change() -> int { lo = -2; return -2; }
+a = [1]; print(a[min(max(change(),lo),a.len-1)]);' "範囲外"
 
 # step 257: 地点の長さ等式、局所の別名、検査済み添え字の再利用。
 step257_equal='def work(n: int) -> int {
@@ -4817,21 +4900,30 @@ if [ "$BACKEND" = "asm" ]; then
     n=$((n+1))
 fi
 
-# step 253: ゼロ除数は整数 / と同じ終了状態になる。
+# step 253 / 258: /^ と添え字内の % のゼロ除数は / と同じ終了状態になる。
 ceil_zero_dir=$(mktemp -d)
 ceil_zero_ok=1
-for op in / '/^'; do
-    printf 'def main() { b = 0; print(1 %s b); }\n' "$op" > "$ceil_zero_dir/input.sp"
+for op in / '/^' %; do
+    if [ "$op" = "%" ]; then
+        printf 'def main() { a: [int] = []; print(a[1 %% a.len]); }\n' > "$ceil_zero_dir/input.sp"
+    else
+        printf 'def main() { b = 0; print(1 %s b); }\n' "$op" > "$ceil_zero_dir/input.sp"
+    fi
     if ! compile_spell "$ceil_zero_dir/program" "$ceil_zero_dir/input.sp"; then
         ceil_zero_ok=0
         break
     fi
     ("$ceil_zero_dir/program" > /dev/null 2>&1) 2>/dev/null
     status=$?
-    if [ "$op" = / ]; then floor_zero_status=$status; else ceil_zero_status=$status; fi
+    case "$op" in
+        /) floor_zero_status=$status ;;
+        "/^") ceil_zero_status=$status ;;
+        %) mod_zero_status=$status ;;
+    esac
 done
-if [ "$ceil_zero_ok" != 1 ] || [ "$floor_zero_status" = 0 ] || [ "$floor_zero_status" != "$ceil_zero_status" ]; then
-    echo "step 253: division by zero behavior differs"
+if [ "$ceil_zero_ok" != 1 ] || [ "$floor_zero_status" = 0 ] || [ "$floor_zero_status" != "$ceil_zero_status" ] \
+        || [ "$floor_zero_status" != "$mod_zero_status" ]; then
+    echo "step 253 / 258: division by zero behavior differs"
     fail_count=$((fail_count+1))
 fi
 rm -rf "$ceil_zero_dir"

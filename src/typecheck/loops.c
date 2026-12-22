@@ -1151,6 +1151,7 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     // affine 形式に直せない場合は記録しない（証明の対象外）
     AffForm md_lo, md_hi;
     bool md_incl = false;
+    bool md_counter = !is_range;
     bool md_ok = false;
     Node* md_var = node->left_child;
     if (md_var && (md_var->kind == ND_LVAR || md_var->kind == ND_GVAR)) {
@@ -1158,6 +1159,15 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
             aff_const(&md_lo, 0);
             md_incl = false;
             md_ok = aff_form_of_expr(node->init, &md_hi);
+        } else if (node->init->kind == ND_FUNCALL && node->init->func
+                && node->init->func->from_prelude && !node->init->func->klass
+                && node->init->func->len == 13
+                && !memcmp(node->init->func->name, "__count_range", 13)
+                && node->init->args && !node->init->args->next) {
+            // 負の個数は空。実行される反復は整数反復と同じ [0, n)。
+            aff_const(&md_lo, 0);
+            md_counter = true;
+            md_ok = aff_form_of_expr(node->init->args, &md_hi);
         } else if (node->init && node->init->kind == ND_FUNCALL
                 && node->init->klass && node->init->klass->len == 5
                 && !memcmp(node->init->klass->name, "Range", 5)) {
@@ -1350,7 +1360,7 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         loop->rl_lo = md_lo;
         loop->rl_hi = md_hi;
         loop->rl_incl = md_incl;
-        loop->rl_counter = !is_range;
+        loop->rl_counter = md_counter;
     }
 
     node->kind = ND_BLOCK;

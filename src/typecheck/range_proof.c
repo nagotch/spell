@@ -376,9 +376,11 @@ static bool rp_form_mentions_key(const AffForm* f, const RpKey* k) {
 }
 
 // ---- 長さ・値の事実の集合 ----
+enum { RP_REMAINDER = 2, RP_NONEMPTY };
+
 typedef struct {
     RpKey key;
-    int kind;   // 0 = VAL（int 変数の値）、1 = LEN（配列変数の長さ）
+    int kind;   // AFF_VAR / AFF_LEN の等式、剰余の除数、非空のいずれか
     AffForm form;
     bool clamped; // LEN = max(0, form), using the runtime int count
 } RpFact;
@@ -463,7 +465,8 @@ static void rp_facts_drop_key(RpFacts* fs, const RpKey* key) {
 static void rp_facts_drop_len(RpFacts* fs, const RpKey* key) {
     AffAtom la = rp_len_atom(key);
     for (int i = fs->n - 1; i >= 0; i--) {
-        if ((fs->v[i].kind == 1 && rp_key_eq(&fs->v[i].key, key))
+        if (((fs->v[i].kind == AFF_LEN || fs->v[i].kind == RP_NONEMPTY)
+                && rp_key_eq(&fs->v[i].key, key))
                 || aff_mentions(&fs->v[i].form, &la)) {
             rp_facts_remove_at(fs, i);
         }
@@ -825,6 +828,42 @@ static bool rp_call_is_user(Node* e) {
     return false;
 }
 
+static bool rp_input_call(const Node* e) {
+    const Function* fn = e->func;
+    if (e->kind != ND_FUNCALL || !fn || !fn->from_prelude || fn->klass) {
+        return false;
+    }
+    static const char* const readers[] = {
+        "read_int", "read_ints", "read_ints2", "read_ints_dec", "read_token",
+        "read_tokens", "read_line", "read_str", "__ensure_stdin",
+    };
+    for (size_t i = 0; i < sizeof(readers) / sizeof(*readers); i++) {
+        if (fn->len == strlen(readers[i]) && !memcmp(fn->name, readers[i], fn->len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void rp_scan_input_effects(RpEffects* eff) {
+    static char* const state[] = {"__stdin_buf", "__stdin_len", "__stdin_pos", "__stdin_ready"};
+    for (size_t i = 0; i < sizeof(state) / sizeof(*state); i++) {
+        RpKey k = {.global = true, .name = state[i], .nlen = strlen(state[i])};
+        rp_touch(eff, eff->vars, &eff->nvars, &k);
+    }
+    // prelude の入力経路から解決され得る利用者定義を考慮する。
+    static char* const helpers[] = {
+        "__ensure_stdin", "__spell_read_stdin_chars", "__spell_stdin_char",
+        "read_int", "read_ints", "read_token", "str", "getchar",
+    };
+    for (size_t i = 0; i < sizeof(helpers) / sizeof(*helpers); i++) {
+        Function* fn = find_callable(NULL, helpers[i], strlen(helpers[i]));
+        if (fn && !fn->from_prelude) {
+            eff->drops_globals = true;
+        }
+    }
+}
+
 static void rp_scan_expr(Node* e, RpEffects* eff);
 
 // 引数の並び（next の連鎖）を走査する
@@ -867,6 +906,9 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
     case ND_VCALL:
         if (rp_call_is_user(e)) {
             eff->drops_globals = true;
+        }
+        if (rp_input_call(e)) {
+            rp_scan_input_effects(eff);
         }
         rp_scan_expr(e->left_child, eff);
         rp_scan_args(e->args, eff);
@@ -1193,6 +1235,12 @@ static bool rp_clamped_upper(const AffForm* hi, const AffForm* len,
     if (!dst) {
         return false;
     }
+    AffForm expanded_dst;
+    int budget = RP_EXPANSION_LIMIT;
+    if (!rp_expand(&expanded_dst, dst, facts, guard, NULL, &budget)) {
+        return false;
+    }
+    dst = &expanded_dst;
     const AffForm* src = rp_clamped_count(hi, facts, guard);
     if (!src) {
         // max(0, hi) >= hi。hi 自体が正確なのは確認済み。
@@ -1212,12 +1260,176 @@ static bool rp_clamped_upper(const AffForm* hi, const AffForm* len,
     return dst->c >= 0 && dst->c <= layout_array_header_bytes() && rest->c <= dst->c;
 }
 
+// 反復変数を係数の符号に応じた端点で置換する。
+static bool rp_endpoints(const AffForm* f, const AffAtom* iter, const RpHyp* hyp,
+                         AffForm* lo, AffForm* hi) {
+    *lo = *hi = *f;
+    if (!iter) {
+        return true;
+    }
+    for (int i = 0; i < f->n; i++) {
+        if (aff_atom_eq(&f->atoms[i], iter)) {
+            long k = f->coeff[i];
+            return aff_add_term(lo, iter, -k) && aff_add_term(hi, iter, -k)
+                && aff_add_scaled(lo, lo, 1, k > 0 ? &hyp->lo : &hyp->hi, k)
+                && aff_add_scaled(hi, hi, 1, k > 0 ? &hyp->hi : &hyp->lo, k);
+        }
+    }
+    return true;
+}
+
+typedef struct {
+    const RpFacts* facts;
+    const RpEffects* guard;
+    const AffAtom* iter;
+    RpHyp* hyp;
+} RpBounds;
+
+static bool rp_expr_endpoints(Node* e, const RpBounds* bounds,
+                              AffForm* lo, AffForm* hi) {
+    AffForm raw, f;
+    int budget = RP_EXPANSION_LIMIT;
+    return aff_form_of_expr(e, &raw)
+        && rp_expand(&f, &raw, bounds->facts, bounds->guard, bounds->iter, &budget)
+        && rp_endpoints(&f, bounds->iter, bounds->hyp, lo, hi);
+}
+
+// 最終値だけでなく、評価される加減乗算の各部分式も int に収める。
+static bool rp_safe_affine(Node* e, const RpBounds* bounds) {
+    if (e->kind == ND_COPY) {
+        return rp_safe_affine(e->left_child, bounds);
+    }
+    if (e->kind != ND_BINOP) {
+        return true;
+    }
+    AffForm lo, hi;
+    return rp_expr_endpoints(e, bounds, &lo, &hi)
+        && rp_fits_int(&lo) && rp_fits_int(&hi)
+        && rp_safe_affine(e->left_child, bounds)
+        && rp_safe_affine(e->right_child, bounds);
+}
+
+static bool rp_ge(const AffForm* a, const AffForm* b, const RpBounds* bounds) {
+    AffForm diff;
+    if (!aff_combine(&diff, a, b, -1)) {
+        return false;
+    }
+    if (aff_prove_ge0(diff, &bounds->hyp->assump, 1)) {
+        return true;
+    }
+    for (int i = 0; i < bounds->facts->n; i++) {
+        const RpFact* fact = &bounds->facts->v[i];
+        if (fact->kind != RP_NONEMPTY) {
+            continue;
+        }
+        AffForm raw, assumptions[2];
+        AffAtom at = rp_len_atom(&fact->key);
+        aff_const(&raw, -1);
+        aff_add_term(&raw, &at, 1);
+        int budget = RP_EXPANSION_LIMIT;
+        assumptions[0] = bounds->hyp->assump;
+        if (rp_expand(&assumptions[1], &raw, bounds->facts, bounds->guard,
+                       bounds->iter, &budget)
+                && aff_prove_ge0(diff, assumptions, 2)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static Node* rp_mod_divisor(Node* e) {
+    return e && e->kind == ND_BINOP && e->op.binop == OP_MOD
+        && e->type && e->type->kind == TY_INT ? e->right_child : NULL;
+}
+
+static bool rp_positive_divisor(const AffForm* divisor, const RpBounds* bounds,
+                                AffForm* hi) {
+    AffForm f, lo;
+    int budget = RP_EXPANSION_LIMIT;
+    return rp_expand(&f, divisor, bounds->facts, bounds->guard, bounds->iter, &budget)
+        && rp_endpoints(&f, bounds->iter, bounds->hyp, &lo, hi)
+        && rp_fits_int(&lo) && rp_fits_int(hi)
+        && rp_ge(&lo, &(AffForm){.c = 1}, bounds);
+}
+
+// min の下限と max の上限は全引数が必要。逆側は1引数でよい。
+// 印だけを返し、引数の評価木には触れない。
+static int rp_remainder_fact(Node* e, const RpFacts* facts) {
+    if (e->kind == ND_LVAR || e->kind == ND_GVAR) {
+        RpKey key = rp_key_of_node(e);
+        return rp_facts_find(facts, &key, RP_REMAINDER);
+    }
+    return -1;
+}
+
+static bool rp_enclosed(Node* e, const AffForm* limit, bool lower,
+                        const RpBounds* bounds, int depth) {
+    if (depth == 0) {
+        return false;
+    }
+    if (e->kind == ND_MINMAX && e->type->kind == TY_INT && !e->func) {
+        bool all = (e->val != 0) == lower;
+        for (Node* arg = e->args; arg; arg = arg->next) {
+            if (rp_enclosed(arg, limit, lower, bounds, depth - 1) != all) {
+                return !all;
+            }
+        }
+        return all;
+    }
+    Node* divisor = rp_mod_divisor(e);
+    AffForm d, hi;
+    bool remainder = divisor && aff_form_of_expr(divisor, &d)
+        && rp_safe_affine(divisor, bounds);
+    int fi = rp_remainder_fact(e, bounds->facts);
+    if (fi >= 0) {
+        RpKey key = rp_key_of_node(e);
+        AffAtom at = rp_var_atom(&key);
+        if ((!bounds->iter || !aff_atom_eq(&at, bounds->iter))
+                && rp_atom_untouched(&at, bounds->guard)) {
+            remainder = true;
+            d = bounds->facts->v[fi].form;
+        }
+    }
+    if (remainder && rp_positive_divisor(&d, bounds, &hi)) {
+        if (lower) {
+            return rp_ge(&(AffForm){.c = 0}, limit, bounds);
+        }
+        return aff_combine(&hi, &hi, &(AffForm){.c = 1}, -1)
+            && rp_ge(limit, &hi, bounds);
+    }
+    AffForm lo;
+    return rp_safe_affine(e, bounds) && rp_expr_endpoints(e, bounds, &lo, &hi)
+        && (lower ? rp_ge(&lo, limit, bounds) : rp_ge(limit, &hi, bounds));
+}
+
+static bool rp_index_interval(Node* index, const AffForm* len, const RpBounds* bounds,
+                              bool* nonnegative) {
+    AffForm max, min = *len;
+    if (!aff_combine(&max, len, &(AffForm){.c = 1}, -1)
+            || !rp_enclosed(index, &max, false, bounds, 16)) {
+        return false;
+    }
+    if (rp_enclosed(index, &(AffForm){.c = 0}, true, bounds, 16)) {
+        *nonnegative = true;
+        return true;
+    }
+    *nonnegative = false;
+    return index->kind != ND_MINMAX && aff_scale(&min, -1)
+        && rp_enclosed(index, &min, true, bounds, 16);
+}
+
 static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
                          const RpEffects* guard) {
     Node* base = node->left_child;
-    if (node->idx_trusted || node->idx_normalize_only || !ctxs || guard->clear_all
+    if (node->idx_trusted || node->idx_normalize_only || guard->clear_all
             || !base || !base->type || base->type->kind != TY_ARRAY
             || (base->kind != ND_LVAR && base->kind != ND_GVAR)) {
+        return;
+    }
+    Node* index = node->right_child;
+    bool interval_index = index->kind == ND_MINMAX || rp_mod_divisor(index)
+        || rp_remainder_fact(index, facts) >= 0;
+    if (!ctxs && !interval_index) {
         return;
     }
     RpKey key = rp_key_of_node(base);
@@ -1229,8 +1441,16 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
     aff_const(&raw_len, 0);
     aff_add_term(&raw_len, &la, 1);
     int budget = RP_EXPANSION_LIMIT;
-    if (!rp_expand(&len, &raw_len, facts, guard, NULL, &budget)
-            || !aff_form_of_expr(node->right_child, &raw_idx)) {
+    if (!rp_expand(&len, &raw_len, facts, guard, NULL, &budget)) {
+        return;
+    }
+    bool affine = aff_form_of_expr(index, &raw_idx);
+    RpHyp no_hyp = {0};
+    RpBounds bounds = {facts, guard, NULL, &no_hyp};
+    bool nonnegative;
+    if (interval_index && rp_index_interval(index, &len, &bounds, &nonnegative)) {
+        node->idx_trusted = nonnegative;
+        node->idx_normalize_only = !nonnegative;
         return;
     }
     for (const RpCtx* ctx = ctxs; ctx; ctx = ctx->next) {
@@ -1248,8 +1468,25 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         budget = RP_EXPANSION_LIMIT;
         if (!rp_expand(&expanded.lo, &ctx->lo, facts, guard, &ctx->var, &budget)
                 || !rp_expand(&expanded.hi, &ctx->hi, facts, guard, &ctx->var, &budget)
-                || !rp_expand(&idx, &raw_idx, facts, guard, &ctx->var, &budget)
                 || !rp_fits_int(&expanded.lo) || !rp_fits_int(&expanded.hi)) {
+            continue;
+        }
+        RpHyp hyps[2];
+        int nh = rp_hypotheses(&expanded, hyps);
+        bool all_inside = nh > 0;
+        bool all_nonnegative = true;
+        for (int h = 0; h < nh && all_inside; h++) {
+            bounds.iter = &ctx->var;
+            bounds.hyp = &hyps[h];
+            all_inside = rp_index_interval(index, &len, &bounds, &nonnegative);
+            all_nonnegative &= all_inside && nonnegative;
+        }
+        if (all_inside) {
+            node->idx_trusted = all_nonnegative;
+            node->idx_normalize_only = !all_nonnegative;
+            return;
+        }
+        if (!affine || !rp_expand(&idx, &raw_idx, facts, guard, &ctx->var, &budget)) {
             continue;
         }
         long vc = 0;
@@ -1264,8 +1501,6 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
             continue;
         }
 
-        RpHyp hyps[2];
-        int nh = rp_hypotheses(&expanded, hyps);
         bool all_trusted = nh > 0;
         bool all_disjoint = nh > 0;
         for (int h = 0; h < nh; h++) {
@@ -1282,7 +1517,12 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
             if (!up && ctx->counter) {
                 up = rp_clamped_upper(&expanded.hi, &len, &rest, facts, guard);
             }
-            all_trusted &= up && aff_prove_ge0(ilo, &hyps[h].assump, 1);
+            bounds.iter = &ctx->var;
+            bounds.hyp = &hyps[h];
+            bool children_fit = index->kind != ND_BINOP
+                || (rp_safe_affine(index->left_child, &bounds)
+                    && rp_safe_affine(index->right_child, &bounds));
+            all_trusted &= up && children_fit && aff_prove_ge0(ilo, &hyps[h].assump, 1);
 
             // 範囲外診断にも、空でないことと wrap しないことが必要。
             bool dis = false;
@@ -1418,6 +1658,36 @@ static void rp_mark_expr(Node* e, const RpFacts* facts, const RpCtx* ctxs,
     }
 }
 
+// prelude の正常 return を確認した長さ契約。read_ints は通常版の
+// 早期 return と末尾、debug 版の末尾とも [0; n] を返す。
+// read_tokens の早期 return [] は n == 0 のときだけ。
+// read_ints2 の外側の長さは行ごとの入力実装に依存しない。
+static bool rp_reader_count(Node* call, AffForm* out) {
+    Function* fn = call->func;
+    if (!fn || !fn->from_prelude || fn->klass || !call->args) {
+        return false;
+    }
+    if ((fn->len == 9 && !memcmp(fn->name, "read_ints", 9))
+            || (fn->len == 10 && !memcmp(fn->name, "read_ints2", 10))
+            || (fn->len == 11 && !memcmp(fn->name, "read_tokens", 11))) {
+        return aff_form_of_expr(call->args, out);
+    }
+    // read_ints_dec は最初に解決された read_ints の結果を受け取り、
+    // 要素だけを書き換えて同じ配列を返す。
+    if (fn->len == 13 && !memcmp(fn->name, "read_ints_dec", 13)
+            && fn_body_checked(fn) && fn->body && fn->body->kind == ND_ASSIGN) {
+        Node* rhs = fn->body->right_child;
+        while (rhs && rhs->kind == ND_COPY) {
+            rhs = rhs->left_child;
+        }
+        if (rhs && rhs->kind == ND_FUNCALL && rhs->func && rhs->func->from_prelude
+                && rhs->func->len == 9 && !memcmp(rhs->func->name, "read_ints", 9)) {
+            return aff_form_of_expr(call->args, out);
+        }
+    }
+    return false;
+}
+
 // ---- 代入・append の事実の転送 ----
 // 配列式の長さの形式。束縛コピーは透過し、リテラル・[fill; n]・
 // 変数（事実か長さの原子）・繰り返し（__mul__）・連結（__add__）
@@ -1443,6 +1713,9 @@ static bool rp_len_form_of_rhs(Node* rhs, AffForm* out, bool* clamped) {
         aff_const(out, 0);
         return aff_add_term(out, &la, 1);
     }
+    case ND_FUNCALL:
+        *clamped = true;
+        return rp_reader_count(rhs, out);
     case ND_MCALL: {
         // prelude の要素1個の配列の反復は [value; n] と同じ長さ。
         AffForm recv;
@@ -1527,7 +1800,7 @@ static void rp_transfer_append(Node* append, RpFacts* facts) {
     }
 }
 
-static void rp_transfer_assign(Node* stmt, RpFacts* facts) {
+static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guard) {
     Node* target = stmt->left_child;
     Node* rhs = stmt->right_child;
     if (!target) {
@@ -1546,6 +1819,16 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts) {
             if (rhs->type->kind == TY_INT) {
                 kind = 0;
                 have = aff_form_of_expr(rhs, &f);
+                Node* divisor = rp_mod_divisor(rhs);
+                if (divisor) {
+                    RpHyp hyp = {0};
+                    RpBounds bounds = {facts, guard, NULL, &hyp};
+                    AffForm hi;
+                    kind = RP_REMAINDER;
+                    have = aff_form_of_expr(divisor, &f)
+                        && rp_safe_affine(divisor, &bounds)
+                        && rp_positive_divisor(&f, &bounds, &hi);
+                }
             } else if (rhs->type->kind == TY_ARRAY) {
                 kind = 1;
                 have = rp_len_form_of_rhs(rhs, &f, &clamped);
@@ -1554,10 +1837,9 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts) {
         if (have) {
             AffForm expanded;
             int budget = RP_EXPANSION_LIMIT;
-            const RpEffects no_effects = {0};
-            have = rp_expand(&expanded, &f, facts, &no_effects, NULL, &budget);
+            have = rp_expand(&expanded, &f, facts, guard, NULL, &budget);
             // 展開前の依存先も維持する。安全な定数化だけは保存する。
-            if (have && expanded.n == 0) {
+            if (have && kind != RP_REMAINDER && expanded.n == 0) {
                 f = expanded;
                 if (clamped) {
                     f.c = f.c < 0 ? 0 : f.c;
@@ -1572,7 +1854,7 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts) {
             if (have && !clamped && kind == 0 && !rp_fits_int(&expanded)) {
                 have = false;
             }
-            if (have && !rp_subst_key(&f, facts, &key)) {
+            if (have && kind != RP_REMAINDER && !rp_subst_key(&f, facts, &key)) {
                 have = false;
             }
         }
@@ -1649,6 +1931,40 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     *facts = head;
 }
 
+// 単純な長さ比較の分岐に限り、非空を記録する。連鎖比較や
+// 短絡条件は分解せず、他の文と同じ効果走査だけを行う。
+static void rp_branch_nonempty(Node* cond, RpFacts* yes, RpFacts* no) {
+    if (cond->kind != ND_BINOP) {
+        return;
+    }
+    Node* lhs = cond->left_child;
+    Node* rhs = cond->right_child;
+    BinOp op = cond->op.binop;
+    long c;
+    Node* length = rhs;
+    RpFacts* branch = yes;
+    if (op == OP_EQ || op == OP_NE) {
+        if (lhs->kind == ND_LEN) {
+            length = lhs;
+            lhs = rhs;
+        }
+        branch = op == OP_NE ? yes : no;
+    } else if (op != OP_LT && op != OP_LE) {
+        return;
+    }
+    if (!const_int_value(lhs, &c) || c != (op == OP_LE ? 1 : 0)
+            || length->kind != ND_LEN) {
+        return;
+    }
+    Node* base = length->left_child;
+    if (!base || !base->type || base->type->kind != TY_ARRAY
+            || (base->kind != ND_LVAR && base->kind != ND_GVAR)) {
+        return;
+    }
+    RpKey key = rp_key_of_node(base);
+    rp_facts_set(branch, &key, RP_NONEMPTY, &(AffForm){.c = 1}, false);
+}
+
 static void rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     if (!stmt) {
         return;
@@ -1665,8 +1981,9 @@ static void rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         rp_apply_effects(facts, &eff);
         RpFacts f1, f2, merged;
         rp_facts_copy(&f1, facts);
-        rp_walk_stmt(stmt->then, &f1, ctxs);
         rp_facts_copy(&f2, facts);
+        rp_branch_nonempty(stmt->cond, &f1, &f2);
+        rp_walk_stmt(stmt->then, &f1, ctxs);
         if (stmt->els) {
             rp_walk_stmt(stmt->els, &f2, ctxs);
         }
@@ -1721,8 +2038,13 @@ static void rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
             return;
         }
         rp_apply_effects(facts, &eff);
-        if (!eff.clear_all && !eff.drops_globals && !eff.nvars && !eff.nlens) {
-            rp_transfer_assign(stmt, facts);
+        Node* value = stmt->right_child;
+        while (value && value->kind == ND_COPY) {
+            value = value->left_child;
+        }
+        if ((!eff.clear_all && !eff.drops_globals && !eff.nvars && !eff.nlens)
+                || (value && rp_input_call(value) && !eff.clear_all)) {
+            rp_transfer_assign(stmt, facts, &eff);
         } else {
             // 右辺の前後でどの値を読んだか保証できない。
             if (target && (target->kind == ND_LVAR || target->kind == ND_GVAR)) {
