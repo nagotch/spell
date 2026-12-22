@@ -16,8 +16,12 @@
         version = "0.1.0";
         src = ./.;
 
+        enableParallelBuilding = true;
+
         buildPhase = ''
-          make -C src
+          runHook preBuild
+          make -C src -j"$NIX_BUILD_CORES"
+          runHook postBuild
         '';
 
         installPhase = ''
