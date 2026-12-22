@@ -5147,6 +5147,11 @@ if [ "$BACKEND" = "asm" ]; then
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
+    if ! python3 test_stored_bounds.py; then
+        echo "step 263: stored-value bounds test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
     if ! python3 test_run_mode.py; then
         echo "run mode CLI test failed"
         fail_count=$((fail_count+1))

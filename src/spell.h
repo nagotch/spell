@@ -892,6 +892,8 @@ struct Node {
     // ND_WHILE では本体、ND_BLOCK では捕捉も含む文列で解放を防ぐ。
     Node* loop_pins;
     Node* proof_array_source;
+    int proof_enum_counter; // hidden ordinal in a lowered array .enum loop
+    bool proof_safe_capture; // synthesized assignment in a safe-index guard
     // ブロックスコープ（step 102）: このノードが根である部分木の
     // スコープで作られた名前付き変数。パースが付け（scope_vars）、
     // 型検査が配列型のものだけ候補にし（scope_cands）、後段解析が

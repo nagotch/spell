@@ -8170,6 +8170,7 @@ static Node* safe_slot(Node* at, int offset, Type* type) {
 
 static Node* safe_assign(Node* at, Node* slot, Node* value, Type* type) {
     Node* a = create_node(ND_ASSIGN);
+    a->proof_safe_capture = true;
     a->tok = at->tok;
     a->left_child = slot;
     a->right_child = value;
