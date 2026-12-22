@@ -138,6 +138,21 @@ def test_run(work):
     remaining = [path for path in stale if path.exists()]
     assert remaining and remaining == stale[-len(remaining):]
 
+    # Signals from the generated program are explained with a source position.
+    for source, line, status, message in [
+        ('x = args().len - 1;\nprint(5 % x);\n', 2, 136, "0 で割ったか"),
+        ('x = args().len - 1;\n\nprint(1 / x);\n', 3, 136, "0 で割ったか"),
+        ('def f(x: int) -> int { return f(x + 1) + 1; }\nprint(f(0));\n', 1, 139, "スタックあふれ"),
+    ]:
+        program.write_text(source)
+        for extra in ((), ("--timeout", "0")):
+            result = run("main.sp", *extra)
+            assert result.returncode == status and message in result.stderr, result
+            assert f"main.sp:{line} の付近で発生しました" in result.stderr, result
+    program.write_text('exit(136);\n')
+    result = run("main.sp")
+    assert (result.returncode, result.stderr) == (136, ""), result
+
     program.write_text('def spin() {\n    n = 0;\n    while true {\n        n += 1;\n    }\n}\nspin();\n')
     result = run("main.sp", "--timeout", "0.15")
     assert result.returncode == 124 and "タイムアウト（0.15 秒）" in result.stderr, result
