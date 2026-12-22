@@ -5539,8 +5539,8 @@ static Type* check_print_multi(Node* node) {
         // がメソッドレシーバ読みを「文内の使い捨て一時値」と誤認し
         // てドロップを二重に登録するため、文字列化した結果を退避
         // する
-        int* val_offs = malloc(sizeof(int) * nargs);
-        bool* val_is_iarr = malloc(sizeof(bool) * nargs);
+        int* val_offs = malloc(sizeof(int) * (nargs > 0 ? nargs : 1));
+        bool* val_is_iarr = malloc(sizeof(bool) * (nargs > 0 ? nargs : 1));
         int sep_off = -1;
         int end_off = -1;
         for (int i = 0; i < nargs; i++) {

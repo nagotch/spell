@@ -234,6 +234,22 @@ static pid_t reap(pid_t child, int* status, int flags) {
     return result;
 }
 
+// 子プロセスが最後に実行していた位置を表示する
+static void report_location(const volatile RunLocation* location, const char* path,
+        const char* what) {
+    uint32_t site = location->site;
+    if (!site) {
+        fprintf(stderr, "ソースの実行位置を取得できませんでした\n");
+        return;
+    }
+    fprintf(stderr, "%s:%" PRIu32 " %s\n",
+        site & SPELL_RUN_PRELUDE_BIT ? spell_prelude_src_name : path,
+        site & ~SPELL_RUN_PRELUDE_BIT, what);
+    if ((site & SPELL_RUN_PRELUDE_BIT) && location->user_line) {
+        fprintf(stderr, "呼び出し元: %s:%" PRIu32 "\n", path, location->user_line);
+    }
+}
+
 int run_program(int binary, char** argv, struct timespec timeout) {
     int fd = memfd_create("spell-location", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, sizeof(RunLocation)) < 0) {
@@ -305,19 +321,9 @@ int run_program(int binary, char** argv, struct timespec timeout) {
             int killed = kill(child, SIGKILL);
             result = reap(child, &status, 0);
             if (result > 0 && killed == 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) {
-                uint32_t site = location->site;
                 fprintf(stderr, "タイムアウト（%.9g 秒）\n",
                     timeout.tv_sec + timeout.tv_nsec / 1e9);
-                if (site) {
-                    fprintf(stderr, "%s:%" PRIu32 " で止まっていました\n",
-                        site & SPELL_RUN_PRELUDE_BIT ? spell_prelude_src_name : argv[0],
-                        site & ~SPELL_RUN_PRELUDE_BIT);
-                    if ((site & SPELL_RUN_PRELUDE_BIT) && location->user_line) {
-                        fprintf(stderr, "呼び出し元: %s:%" PRIu32 "\n", argv[0], location->user_line);
-                    }
-                } else {
-                    fprintf(stderr, "ソースの実行位置を取得できませんでした\n");
-                }
+                report_location(location, argv[0], "で止まっていました");
                 munmap((void*)location, sizeof(RunLocation));
                 return 124;
             }
@@ -327,6 +333,14 @@ int run_program(int binary, char** argv, struct timespec timeout) {
         }
     } else if (reap(child, &status, 0) < 0) {
         os_error("実行用の子プロセスを回収できません");
+    }
+    // シグナルで死んだ子は自分では何も表示できないので、ここで説明する。
+    // 実行位置は文の単位なので、原因は断定しすぎない文面にする
+    if (WIFSIGNALED(status) && (WTERMSIG(status) == SIGFPE || WTERMSIG(status) == SIGSEGV)) {
+        fprintf(stderr, "実行時エラー: %s\n", WTERMSIG(status) == SIGFPE
+            ? "0 で割ったか、商が int の範囲を超えました"
+            : "不正なメモリアクセスです（深すぎる再帰によるスタックあふれの可能性があります）");
+        report_location(location, argv[0], "の付近で発生しました");
     }
     munmap((void*)location, sizeof(RunLocation));
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
