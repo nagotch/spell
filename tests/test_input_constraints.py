@@ -1,0 +1,141 @@
+"""Exercise input constraints through both execution and submission."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+SPELL = Path(__file__).resolve().parents[1] / "src" / "spell"
+
+
+def test_constraints(work):
+    program = work / "main.sp"
+    env = dict(os.environ, XDG_CACHE_HOME=str(work / "cache"))
+
+    def run(args, data=""):
+        return subprocess.run(args, cwd=work, env=env, input=data,
+                              capture_output=True, text=True, timeout=15)
+
+    def compile_source(source, *flags):
+        program.write_text(source)
+        return run([SPELL, "-S", "-o", "program", *flags, program])
+
+    def assembly(source, *flags):
+        result = compile_source(source, *flags)
+        assert result.returncode == 0, result
+        return (work / "program.s").read_text()
+
+    def check_columns(asm):
+        main = asm.split("\nmain:\n", 1)[1].split("\n__rt_", 1)[0]
+        return len(re.findall(r"^\s+j\w+ __rt_spell_index_error$", main, re.M))
+
+    def debug_failure(source, data, *words):
+        program.write_text(source)
+        result = run([SPELL, program], data)
+        assert result.returncode == 1 and result.stdout == "", result
+        assert all(word in result.stderr for word in words), result
+
+    scalar = ">>n where(n >= 1)\n>>c- :: 0 <= c < n\n<<c\n"
+    debug_failure(scalar, "0\n", "行 1", "n >= 1", "実値 0, 1")
+    shadow_exit = "def exit(code: int) {}\ndef __spell_exit(code: int) {}\n"
+    debug_failure(shadow_exit + scalar, "0\n", "行 3", "制約違反")
+    debug_failure(scalar, "3 0\n", "行 2", "0 <= c < n", "実値 0, -1")
+    debug_failure(scalar, "3 4\n", "行 2", "0 <= c < n", "実値 3, 3")
+    assembly(scalar, "--debug")
+    built = run(["cc", "-o", "program", "program.s"])
+    assert built.returncode == 0, built
+    result = run(["./program"], "3 0\n")
+    assert result.returncode == 1 and "実値 0, -1" in result.stderr, result
+
+    array = (
+        ">>n\n>>a-[n] where(all(0 <= v && v < n for v in a))\n"
+        "cnt = [0; n]\nx@a: cnt[x]++\n<<cnt\n"
+    )
+    debug_failure(array, "3 1 2 4\n", "行 2", "all(", "添字 2", "実値 3, 3")
+    result = run([SPELL, program], "0\n")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "\n", ""), result
+    result = run([SPELL, program], "3 1 2 3\n")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "1 1 1\n", ""), result
+    assert check_columns(assembly(array, "--submit")) + 1 == check_columns(
+        assembly(array.replace(" where(all(0 <= v && v < n for v in a))", "")))
+
+    nested = (
+        ">>n\n>>a[n] :: all(0 <= v < n for v in a)\n"
+        ">>i\nb = [0; n]\n<<b[a[i]]\n"
+    )
+    nested_checks = check_columns(assembly(nested))
+    assert nested_checks >= 1
+    assert nested_checks + 1 == check_columns(
+        assembly(nested.replace(" :: all(0 <= v < n for v in a)", "")))
+
+    # A proof about the original array must survive neither a shrink nor a
+    # write through an explicit writable borrow or an iteration variable.
+    shrink = ">>n i\n>>a[n] where(0 <= i < a.len)\na = a[:0]\n<<a[i]\n"
+    borrow = (
+        "def change(rw a: [int], n: int) { a[0] = n; }\n"
+        ">>n\n>>a[n] where(all(0 <= v < n for v in a))\n"
+        "change(a, n)\nb = [0; n]\n<<b[a[0]]\n"
+    )
+    writeback = borrow.replace("change(a, n)", "x@a: x = n")
+    update = borrow.replace("change(a, n)", "a[0] += n")
+    for source, data in [
+        (shrink, "2 1 5 6\n"), (borrow, "2 0 1\n"),
+        (writeback, "2 0 1\n"), (update, "2 0 1\n"),
+    ]:
+        assert check_columns(assembly(source)) >= 1
+        debug_failure(source, data, "範囲外")
+
+    # A new input inside a branch or loop cannot establish a postcondition
+    # on paths that skip it.
+    branch = (
+        ">>n i flag\na = [0; n]\n"
+        "?flag:\n    >>x where(0 <= i < n)\n<<a[i]\n"
+    )
+    assert check_columns(assembly(branch)) == 1
+    both = branch.replace("<<a[i]", "|:\n    >>y :: 0 <= i < n\n<<a[i]")
+    assert check_columns(assembly(both)) == 0
+
+    sorted_input = (
+        ">>n\n>>a- b- where(0 <= a < n && 0 <= b < n)\n"
+        "?a > b: a, b = b, a\nx = [0; n]\n<<x[a] x[b]\n"
+    )
+    assert check_columns(assembly(sorted_input)) == 0
+
+    invalid = [
+        (">>n a b where(n < a && a <= b && b <= n)\n", "矛盾"),
+        (">>n where(n >= 1)\n>>a[n] where(all(1 <= v <= 0 for v in a))\n", "矛盾"),
+        (">>n where(n >= 1 && n <= 0)\n", "矛盾"),
+        (">>n where(n != 1 && n == 1)\n", "矛盾"),
+        (">>n where(read_int() < n)\n", "制約"),
+        (">>n where(n++ < 2)\n", "制約"),
+        (">>n where(n.foo < 2)\n", "制約"),
+        (">>n where(n.len < 2)\n", "組込み配列"),
+        (">>n where(n < 2 || n > 3)\n", "エラー"),
+    ]
+    for source, message in invalid:
+        for flags in [("--submit",), ("--debug",)]:
+            result = compile_source(source, *flags)
+            assert result.returncode != 0 and message in result.stderr, result
+
+    where = (
+        "def assume(x: int) -> int { return x + 1; }\n"
+        ">>where\n>>x where\n>>y where(where >= 0)\n"
+        "<<assume(where) + x + y\n"
+    )
+    program.write_text(where)
+    result = run([SPELL, program], "1 2 3 4\n")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "10\n", ""), result
+
+    unchecked = assembly(scalar, "--submit")
+    plain = assembly(">>n\n>>c-\n<<c\n", "--submit")
+    assert unchecked == plain
+    assert "__spell_input_constraint_failed" in assembly(scalar, "--debug")
+    result = run(["cc", "-o", "program", "program.s"])
+    assert result.returncode == 0, result
+    assert run(["./program"], "3 1\n").stdout == "0\n"
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        test_constraints(Path(directory))

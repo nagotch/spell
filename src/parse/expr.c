@@ -131,7 +131,8 @@ Node* parse_input_target() {
             parens--;
         }
         if (!parens && (after->line > after->prev->line || after->kind != TK_SYMBOL
-                || (after->len == 1 && strchr(",;}", after->str[0])))) {
+                || (after->len == 1 && strchr(",;}", after->str[0]))
+                || (after->len == 2 && !memcmp(after->str, "::", 2)))) {
             token = after;
             return declare_input_var(name);
         }

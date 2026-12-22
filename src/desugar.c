@@ -168,6 +168,8 @@ static void expand_input_stmt(Node* node) {
             tail = &(*tail)->next;
         }
     }
+    *tail = node->then;
+    node->then = NULL;
     if (body->next) {
         node->kind = ND_BLOCK;
         node->body = body;

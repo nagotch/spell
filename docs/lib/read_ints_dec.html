@@ -40,6 +40,7 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -119,6 +120,7 @@
 <pre>def read_ints_dec(n: int) -&gt; [int]</pre>
 </figure>
 <p>糖衣 <code>対象- = in[n]</code> の実体です。1始まりの番号を 0 始まりの添え字へ直すための形で、<a href="read_ints.html">read_ints</a> で読んだ各要素から 1 を引きます。</p>
+<p>入力文 <code>&gt;&gt; a-[n] where(all(0 &lt;= v &lt; n for v in a))</code> では、各要素から 1 を引いた後の値に制約を適用します。</p>
 <figure class="code">
   <figcaption>例 — 基本</figcaption>
 <pre>a = read_ints_dec(3)
@@ -147,6 +149,7 @@
 </figure>
 <h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
+  <li><a href="../sugar.html#sugar-input-constraint">入力制約 where(...) と ::（糖衣集 §02）</a></li>
   <li><a href="../sugar.html#sugar-input-dec">対象- = in[n]（糖衣集 §02）</a></li>
 </ul>
 <h2 id="search-関連項目">関連項目</h2>

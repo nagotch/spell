@@ -5993,6 +5993,10 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args);
         return &ty_void;
     }
+    if (node->builtin == BUILTIN_EXIT) {
+        check_node(node->args);
+        return &ty_void;
+    }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
             || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT) {
         check_node(node->args);
@@ -10409,6 +10413,30 @@ Type* check_node(Node* node) {
             result = rt;
             break;
         }
+        case ND_INPUT_CONSTRAINT:
+            if (node->left_child) {
+                Type* array = check_node(node->left_child);
+                if (array->kind != TY_ARRAY || array->elem->kind != TY_INT) {
+                    error_node(node->left_child, "all の対象には整数配列が必要です");
+                }
+            }
+            for (Node* cmp = node->body; cmp; cmp = cmp->next) {
+                Node* operands[] = {cmp->left_child, cmp->right_child};
+                for (int i = 0; i < 2; i++) {
+                    Node* operand = operands[i];
+                    Type* type = check_node(operand);
+                    if (operand->kind == ND_LEN && operand->left_child->type->kind != TY_ARRAY) {
+                        error_node(operand, "制約の .len には組込み配列が必要です");
+                    }
+                    if (type->kind != TY_INT) {
+                        error_node(operand, "制約の比較には整数が必要です");
+                    }
+                }
+            }
+            break;
+        case ND_CONSTRAINT_VALUE:
+            result = &ty_int;
+            break;
         case ND_LEN:
             check_node(node->left_child);
             result = &ty_int;

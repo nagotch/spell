@@ -3326,3 +3326,11 @@ def __debug_read_str() -> str {
     }
     return str(a);
 }
+
+def __spell_input_constraint_failed(line: int, condition: str, index: int, lhs: int, rhs: int) {
+    if index >= 0 {
+        __eprintln(f"行 {line}: 制約違反 {condition} (添字 {index}, 実値 {lhs}, {rhs})");
+    } else {
+        __eprintln(f"行 {line}: 制約違反 {condition} (実値 {lhs}, {rhs})");
+    }
+}

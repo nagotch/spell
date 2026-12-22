@@ -441,6 +441,8 @@ typedef enum {
     ND_INPUT, // 呼び先は脱糖で確定し、期待型なしで型検査する。
     // 型検査前に desugar が正規形へ変換する。
     ND_INPUT_STMT,
+    ND_INPUT_CONSTRAINT,
+    ND_CONSTRAINT_VALUE,
     ND_MULTI_INPUT,
     ND_INPUT_COUNT,
     ND_INPUT_TARGET,
@@ -633,6 +635,8 @@ struct Node {
     // 代入式の位置引数へ戻して従来どおり解釈する
     Node* named_args;
     Token* literal_tok; // ND_STRLIT のデコード済みバイト列
+    bool constraint_debug;
+    bool constraint_chain_link;
     InputDim* input_dims; // ND_INPUT_COUNT の次元別スロット
     int array_len;
     // 文字列リテラルの共有レジストリの ID（step 104、1始まり。
@@ -885,6 +889,7 @@ struct Node {
     // 捕捉した反復対象の根（ローカル／グローバルの参照ノード）。
     // ND_WHILE では本体、ND_BLOCK では捕捉も含む文列で解放を防ぐ。
     Node* loop_pins;
+    Node* proof_array_source;
     // ブロックスコープ（step 102）: このノードが根である部分木の
     // スコープで作られた名前付き変数。パースが付け（scope_vars）、
     // 型検査が配列型のものだけ候補にし（scope_cands）、後段解析が

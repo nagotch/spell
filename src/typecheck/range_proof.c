@@ -437,7 +437,8 @@ static bool rp_form_mentions_call_writable_global(const AffForm* f) {
     return false;
 }
 
-enum { RP_REMAINDER = 2, RP_GE, RP_WRAP };
+enum { RP_REMAINDER = 2, RP_GE, RP_WRAP, RP_ELEMENT, RP_NE };
+static const AffAtom rp_element_value = {.kind = AFF_VAR, .off = -1};
 
 typedef struct {
     RpKey key;
@@ -551,7 +552,7 @@ static void rp_facts_drop_key(RpFacts* fs, const RpKey* key) {
 static void rp_facts_drop_len(RpFacts* fs, const RpKey* key) {
     AffAtom la = rp_len_atom(key);
     for (int i = fs->n - 1; i >= 0; i--) {
-        if ((fs->v[i].kind == AFF_LEN
+        if (((fs->v[i].kind == AFF_LEN || fs->v[i].kind == RP_ELEMENT)
                 && rp_key_eq(&fs->v[i].key, key))
                 || rp_form_mentions_atom(&fs->v[i].form, &la)) {
             rp_facts_remove_at(fs, i);
@@ -812,6 +813,9 @@ typedef struct {
     int nvars;
     RpKey lens[RP_MAX_TOUCH];   // 長さだけ変わりうる変数（append の根）
     int nlens;
+    bool writes_unknown_elements;
+    RpKey elements[RP_MAX_TOUCH];
+    int nelements;
 } RpEffects;
 
 static void rp_touch(RpEffects* eff, RpKey* arr, int* n, const RpKey* key) {
@@ -1050,12 +1054,24 @@ static void rp_scan_store(Node* target, RpEffects* eff) {
     if (target && target->kind != ND_LVAR && target->kind != ND_GVAR) {
         eff->writes_places = true;
         eff->writes_array_slots |= !target->type || target->type->kind == TY_ARRAY;
+        if (target->kind == ND_INDEX) {
+            Node* root = place_root(target);
+            while (root && root->kind == ND_ASSIGN && root->no_bind_copy) {
+                root = place_root(root->right_child);
+            }
+            if (root && (root->kind == ND_LVAR || root->kind == ND_GVAR)) {
+                RpKey key = rp_key_of_node(root);
+                rp_touch(eff, eff->elements, &eff->nelements, &key);
+            } else {
+                eff->writes_unknown_elements = true;
+            }
+        }
     }
 }
 
 // 入れ子の式・文を may-write として走査する。
 static void rp_scan_expr(Node* e, RpEffects* eff) {
-    if (!e || e->kind == ND_LAMBDA) {
+    if (!e || e->kind == ND_LAMBDA || e->constraint_debug || e->kind == ND_INPUT_CONSTRAINT) {
         return;
     }
     switch (e->kind) {
@@ -1086,6 +1102,15 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
         rp_scan_expr(e->then, eff);
         eff->loop_depth -= e->kind != ND_IF;
         rp_scan_expr(e->els, eff);
+        if (e->proof_array_source) {
+            RpKey slot = {.off = e->complexity_iter_off};
+            if (rp_touched(eff->elements, eff->nelements, &slot)
+                    || rp_touched(eff->vars, eff->nvars, &slot)
+                    || rp_touched(eff->lens, eff->nlens, &slot)) {
+                RpKey source = rp_key_of_node(e->proof_array_source);
+                rp_touch(eff, eff->elements, &eff->nelements, &source);
+            }
+        }
         return;
     case ND_BLOCK:
         for (Node* t = e->body; t; t = t->next) {
@@ -1172,7 +1197,7 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
     }
     case ND_ASSIGN: {
         Node* t = e->left_child;
-        rp_scan_store(t, eff);
+        rp_scan_store(e->reresolve ? e->reresolve : t, eff);
         if (rp_indirect_place(t) || rp_aliasable_slot(t)) {
             eff->clear_all = true;
             rp_scan_expr(t, eff);
@@ -1232,6 +1257,15 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     }
     for (int i = 0; i < eff->nlens; i++) {
         rp_facts_drop_len(facts, &eff->lens[i]);
+    }
+    for (int i = facts->n - 1; i >= 0; i--) {
+        RpFact* fact = &facts->v[i];
+        if (fact->kind == RP_ELEMENT
+                && (eff->writes_unknown_elements
+                    || (eff->writes_places && rp_rw_key(&fact->key))
+                    || rp_touched(eff->elements, eff->nelements, &fact->key))) {
+            rp_facts_remove_at(facts, i);
+        }
     }
 }
 
@@ -1731,6 +1765,59 @@ static int rp_remainder_fact(Node* e, const RpFacts* facts) {
     return -1;
 }
 
+static bool rp_element_form(const RpFact* fact, const RpKey* array,
+                            const AffAtom* value, const RpEffects* guard, AffForm* out) {
+    AffAtom length = rp_len_atom(array);
+    if (fact->kind != RP_ELEMENT || !rp_key_eq(&fact->key, array)
+            || !rp_atom_untouched(&length, guard)
+            || guard->writes_unknown_elements
+            || rp_touched(guard->elements, guard->nelements, array)
+            || (guard->writes_places && rp_rw_key(array))) {
+        return false;
+    }
+    aff_const(out, fact->form.c);
+    for (int i = 0; i < fact->form.n; i++) {
+        const AffAtom* atom = &fact->form.atoms[i];
+        if (aff_atom_eq(atom, &rp_element_value)) {
+            atom = value;
+        } else if (!rp_atom_untouched(atom, guard) || aff_atom_eq(atom, value)) {
+            return false;
+        }
+        if (!aff_add_term(out, atom, fact->form.coeff[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static Node* rp_element_base(Node* e) {
+    Node* base = e && e->kind == ND_INDEX ? e->left_child : NULL;
+    return base && base->type && base->type->kind == TY_ARRAY
+        && (base->kind == ND_LVAR || base->kind == ND_GVAR) ? base : NULL;
+}
+
+static bool rp_element_enclosed(Node* base, const AffForm* limit, bool lower,
+                                const RpBounds* bounds) {
+    RpKey array = rp_key_of_node(base);
+    RpFacts facts;
+    rp_facts_copy(&facts, bounds->facts);
+    for (int i = 0; i < bounds->facts->n; i++) {
+        RpFact translated = {.kind = RP_GE};
+        if (rp_element_form(&bounds->facts->v[i], &array, &rp_element_value,
+                            bounds->guard, &translated.form)) {
+            rp_facts_add(&facts, &translated);
+        }
+    }
+    AffForm value = {0};
+    aff_add_term(&value, &rp_element_value, 1);
+    RpBounds inner = *bounds;
+    inner.facts = &facts;
+    bool proved = facts.n > bounds->facts->n
+        && (lower ? rp_ge(&value, limit, &inner) : rp_ge(limit, &value, &inner));
+    rp_facts_dispose(&facts);
+    return proved;
+}
+
 static bool rp_enclosed(Node* e, const AffForm* limit, bool lower,
                         const RpBounds* bounds, int depth) {
     if (depth == 0) {
@@ -1744,6 +1831,10 @@ static bool rp_enclosed(Node* e, const AffForm* limit, bool lower,
             }
         }
         return all;
+    }
+    Node* base = rp_element_base(e);
+    if (base && rp_element_enclosed(base, limit, lower, bounds)) {
+        return true;
     }
     Node* divisor = rp_mod_divisor(e);
     AffForm d, hi;
@@ -1822,7 +1913,7 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         return;
     }
     Node* index = node->right_child;
-    bool interval_index = index->kind == ND_MINMAX || rp_mod_divisor(index)
+    bool interval_index = index->kind == ND_MINMAX || rp_element_base(index) || rp_mod_divisor(index)
         || rp_remainder_fact(index, facts) >= 0;
     bool have_ranges = false;
     for (int i = 0; i < facts->n; i++) {
@@ -2515,7 +2606,49 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guar
                 have = false;
             }
         }
+        RpFacts copied_bounds;
+        rp_facts_init(&copied_bounds);
+        if (rhs && rhs->type && rhs->type->kind == TY_INT
+                && (rhs->kind == ND_LVAR || rhs->kind == ND_GVAR)) {
+            RpKey source = rp_key_of_node(rhs);
+            AffAtom old = rp_var_atom(&source);
+            AffAtom value = rp_var_atom(&key);
+            if (rp_atom_untouched(&old, guard)) {
+                for (int i = 0; i < facts->n; i++) {
+                    RpFact fact = facts->v[i];
+                    if ((fact.kind != RP_GE && fact.kind != RP_NE)
+                            || !aff_mentions(&fact.form, &old)
+                            || (!rp_key_eq(&source, &key)
+                                && rp_form_mentions_key(&fact.form, &key))) {
+                        continue;
+                    }
+                    for (int j = 0; j < fact.form.n; j++) {
+                        if (aff_atom_eq(&fact.form.atoms[j], &old)) {
+                            fact.form.atoms[j] = value;
+                            break;
+                        }
+                    }
+                    aff_canon(&fact.form);
+                    rp_facts_add(&copied_bounds, &fact);
+                }
+            }
+        }
+        Node* base = rp_element_base(rhs);
+        if (base) {
+            RpKey array = rp_key_of_node(base);
+            AffAtom value = rp_var_atom(&key);
+            for (int i = 0; i < facts->n; i++) {
+                RpFact translated = {.kind = RP_GE};
+                if (rp_element_form(&facts->v[i], &array, &value, guard, &translated.form)) {
+                    rp_facts_add(&copied_bounds, &translated);
+                }
+            }
+        }
         rp_facts_drop_key(facts, &key);
+        for (int i = 0; i < copied_bounds.n; i++) {
+            rp_facts_add(facts, &copied_bounds.v[i]);
+        }
+        rp_facts_dispose(&copied_bounds);
         if (have) {
             rp_facts_set(facts, &key, kind, &f, clamped);
         }
@@ -2820,16 +2953,36 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     RpEffects effects = {0};
     rp_scan_expr(stmt->cond, &effects);
     rp_scan_expr(stmt->then, &effects);
+    RpKey array_slot = {.off = stmt->complexity_iter_off};
+    bool writes_capture = stmt->proof_array_source
+        && (rp_touched(effects.elements, effects.nelements, &array_slot)
+            || rp_touched(effects.vars, effects.nvars, &array_slot)
+            || rp_touched(effects.lens, effects.nlens, &array_slot));
+    if (writes_capture) {
+        RpKey source = rp_key_of_node(stmt->proof_array_source);
+        rp_touch(&effects, effects.elements, &effects.nelements, &source);
+    }
     rp_apply_effects(&head, &effects);
     RpFacts condition, bf, done;
     rp_facts_copy(&condition, &head);
-    if (!rp_solving_loop && !effects.has_continue) {
+    if (!rp_solving_loop && !effects.has_continue && !writes_capture) {
         rp_loop_head(stmt, facts, &condition, ctxs);
     }
     rp_while_counter(stmt, facts, &condition);
     rp_condition(stmt->cond, &condition, ctxs, &bf, &done);
     rp_facts_dispose(&condition);
     rp_facts_dispose(&done);
+    if (stmt->proof_array_source && !writes_capture) {
+        RpKey array = rp_key_of_node(stmt->proof_array_source);
+        int count = bf.n;
+        for (int i = 0; i < count; i++) {
+            RpFact fact = bf.v[i];
+            if (rp_element_form(&bf.v[i], &array, &rp_element_value, &effects, &fact.form)) {
+                fact.key = array_slot;
+                rp_facts_add(&bf, &fact);
+            }
+        }
+    }
     RpCtx ctx;
     RpEffects body_effects = {0};
     RpCtx* inner = ctxs;
@@ -2874,14 +3027,227 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     *facts = head;
 }
 
+static bool rp_constraint_operand(Node* operand, AffForm* form) {
+    if (operand->kind == ND_CONSTRAINT_VALUE) {
+        aff_const(form, 0);
+        return aff_add_term(form, &rp_element_value, 1);
+    }
+    return aff_form_of_expr(operand, form);
+}
+
+static bool rp_constraint_ge(const AffForm* a, const AffForm* b, const RpBounds* bounds) {
+    AffForm lhs, rhs;
+    int budget = RP_EXPANSION_LIMIT;
+    return rp_ge(a, b, bounds)
+        || (rp_expand(&lhs, a, bounds->facts, bounds->guard, NULL, &budget)
+            && rp_expand(&rhs, b, bounds->facts, bounds->guard, NULL, &budget)
+            && rp_fits_int(&lhs) && rp_fits_int(&rhs) && rp_ge(&lhs, &rhs, bounds));
+}
+
+// Difference constraints x-y+c >= 0 give an edge x -> y with weight c.
+// An implicit zero vertex handles scalar bounds. A negative cycle is
+// inconsistent even when the affine prover's bounded search misses it.
+typedef struct {
+    int from, to;
+    __int128 weight;
+} RpConstraintEdge;
+
+static int rp_constraint_vertex(AffAtom* atoms, int* count, const AffAtom* atom) {
+    for (int i = 1; i < *count; i++) {
+        if (aff_atom_eq(&atoms[i], atom)) {
+            return i;
+        }
+    }
+    atoms[*count] = *atom;
+    return (*count)++;
+}
+
+static bool rp_constraints_consistent(const RpFacts* facts, const RpKey* array) {
+    int capacity = facts->n * 2 + 1;
+    AffAtom* atoms = malloc(capacity * sizeof(*atoms));
+    RpConstraintEdge* edges = malloc((facts->n + capacity * 2) * sizeof(*edges));
+    int vertices = 1, count = 0;
+    for (int i = 0; i < facts->n; i++) {
+        const RpFact* fact = &facts->v[i];
+        if (fact->kind != RP_GE && !(array && fact->kind == RP_ELEMENT
+                && rp_key_eq(array, &fact->key))) {
+            continue;
+        }
+        const AffForm* f = &fact->form;
+        if (f->n == 0 || f->n > 2) {
+            continue;
+        }
+        int from = 0, to = 0;
+        for (int j = 0; j < f->n; j++) {
+            if (f->coeff[j] == 1 && !from) {
+                from = rp_constraint_vertex(atoms, &vertices, &f->atoms[j]);
+            } else if (f->coeff[j] == -1 && !to) {
+                to = rp_constraint_vertex(atoms, &vertices, &f->atoms[j]);
+            } else {
+                from = to = 0;
+                break;
+            }
+        }
+        if (from || to) {
+            edges[count++] = (RpConstraintEdge){from, to, f->c};
+        }
+    }
+    for (int i = 1; i < vertices; i++) {
+        edges[count++] = (RpConstraintEdge){0, i, LONG_MAX};
+        edges[count++] = (RpConstraintEdge){i, 0, atoms[i].kind == AFF_LEN ? 0 : -(__int128)LONG_MIN};
+    }
+    __int128* distances = calloc(vertices, sizeof(*distances));
+    bool changed = false;
+    for (int round = 0; round < vertices; round++) {
+        changed = false;
+        for (int i = 0; i < count; i++) {
+            RpConstraintEdge edge = edges[i];
+            __int128 next = distances[edge.from] + edge.weight;
+            if (next < distances[edge.to]) {
+                distances[edge.to] = next;
+                changed = true;
+            }
+        }
+        if (!changed) {
+            break;
+        }
+    }
+    free(distances);
+    free(edges);
+    free(atoms);
+    return !changed;
+}
+
+static bool rp_constraint_add(RpFacts* facts, const RpKey* array,
+                              const AffForm* hi, const AffForm* lo, bool strict) {
+    RpFact fact = {.kind = RP_GE};
+    RpHyp hyp = {0};
+    RpEffects clean = {0};
+    RpBounds bounds = {facts, &clean, NULL, &hyp};
+    if (!array && ((hi->n == 0 && lo->n == 0
+                    && (strict ? hi->c <= lo->c : hi->c < lo->c))
+                || (strict && rp_constraint_ge(lo, hi, &bounds)))) {
+        return false;
+    }
+    AffForm minimum;
+    if (!strict && !array && aff_combine(&minimum, hi, &(AffForm){.c = 1}, 1)
+            && rp_constraint_ge(lo, &minimum, &bounds)) {
+        return false;
+    }
+    __int128 constant = (__int128)hi->c - lo->c - strict;
+    if (!hi->n && !lo->n) {
+        return array || constant >= 0;
+    }
+    if (constant > LONG_MAX || constant < LONG_MIN) {
+        // At least one operand is a symbol, so crossing a signed endpoint
+        // here makes this comparison either tautological or impossible.
+        return array || constant > LONG_MAX;
+    }
+    fact.form = *hi;
+    fact.form.c = constant;
+    for (int i = 0; i < lo->n; i++) {
+        aff_add_term(&fact.form, &lo->atoms[i], -lo->coeff[i]);
+    }
+    if (array) {
+        // An empty array satisfies every element predicate. Keep these facts
+        // attached to reads of that array instead of asserting them globally.
+        if (!aff_mentions(&fact.form, &rp_element_value)) {
+            return true;
+        }
+        fact.kind = RP_ELEMENT;
+        fact.key = *array;
+    } else if (fact.form.n == 0) {
+        return fact.form.c >= 0;
+    }
+    if (!rp_facts_has(facts, &fact)) {
+        rp_facts_add(facts, &fact);
+    }
+    return true;
+}
+
+static void rp_input_constraint(Node* stmt, RpFacts* facts) {
+    RpKey key;
+    RpKey* array = NULL;
+    if (stmt->left_child) {
+        if (stmt->left_child->kind != ND_LVAR && stmt->left_child->kind != ND_GVAR) {
+            return;
+        }
+        key = rp_key_of_node(stmt->left_child);
+        array = &key;
+    }
+    int before = facts->n;
+    RpEffects clean = {0};
+    RpHyp hyp = {0};
+    RpBounds bounds = {facts, &clean, NULL, &hyp};
+    bool ok = true;
+    for (Node* cmp = stmt->body; cmp && ok; cmp = cmp->next) {
+        AffForm lhs, rhs;
+        if (!rp_constraint_operand(cmp->left_child, &lhs)
+                || !rp_constraint_operand(cmp->right_child, &rhs)) {
+            continue;
+        }
+        BinOp op = cmp->op.binop;
+        if (op == OP_NE) {
+            if (!array) {
+                ok = !(aff_eq(&lhs, &rhs)
+                    || (rp_constraint_ge(&lhs, &rhs, &bounds)
+                        && rp_constraint_ge(&rhs, &lhs, &bounds)));
+                RpFact fact = {.kind = RP_NE};
+                if (ok && aff_combine(&fact.form, &lhs, &rhs, -1)
+                        && !rp_facts_has(facts, &fact)) {
+                    rp_facts_add(facts, &fact);
+                }
+            }
+        } else {
+            ok = rp_constraint_add(facts, array, &rhs, &lhs, op == OP_LT)
+                && (op != OP_EQ || rp_constraint_add(facts, array, &lhs, &rhs, false));
+        }
+    }
+    if (ok && !array) {
+        ok = rp_constraints_consistent(facts, NULL);
+        for (int i = 0; i < facts->n && ok; i++) {
+            const RpFact* fact = &facts->v[i];
+            if (fact->kind == RP_NE && rp_ge(&fact->form, &(AffForm){0}, &bounds)
+                    && rp_ge(&(AffForm){0}, &fact->form, &bounds)) {
+                ok = false;
+                break;
+            }
+        }
+    }
+    if (ok && array && !rp_constraints_consistent(facts, array)) {
+        AffForm len = {0};
+        AffAtom atom = rp_len_atom(array);
+        aff_add_term(&len, &atom, 1);
+        ok = !rp_constraint_ge(&len, &(AffForm){.c = 1}, &bounds);
+        // An impossible predicate can still hold for an empty array.
+        // Discard its element facts before they reach reads or iteration.
+        if (ok) {
+            for (int i = facts->n - 1; i >= 0; i--) {
+                if (facts->v[i].kind == RP_ELEMENT && rp_key_eq(&facts->v[i].key, array)) {
+                    rp_facts_remove_at(facts, i);
+                }
+            }
+        }
+    }
+    if (!ok) {
+        facts->n = before;
+        if (!rp_solving_loop) {
+            error_node(stmt, "入力制約が矛盾しています");
+        }
+    }
+}
+
 static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     if (facts->unreachable) {
         return false;
     }
-    if (!stmt) {
+    if (!stmt || stmt->constraint_debug) {
         return true;
     }
     switch (stmt->kind) {
+    case ND_INPUT_CONSTRAINT:
+        rp_input_constraint(stmt, facts);
+        return true;
     case ND_BLOCK: {
         bool falls = rp_walk_stmts(stmt->body, facts, ctxs)
             && rp_walk_stmts(stmt->drop_frees, facts, ctxs);
@@ -2943,7 +3309,7 @@ static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
             rp_facts_drop_key(facts, &key);
             return true;
         }
-        rp_scan_store(target, &eff);
+        rp_scan_store(stmt->reresolve ? stmt->reresolve : target, &eff);
         rp_apply_effects(facts, &eff);
         if (target && (target->kind == ND_LVAR || target->kind == ND_GVAR)) {
             RpKey key = rp_key_of_node(target);

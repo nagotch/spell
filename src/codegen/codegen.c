@@ -4896,6 +4896,7 @@ static void gen_rax(Node* node) {
             }
             break;
         case ND_RETURN: gen_rax_return(node, NULL); break;
+        case ND_INPUT_CONSTRAINT: break;
         case ND_CONDITIONAL:
         case ND_IF: gen_rax_if(node, false); break;
         case ND_WHILE: gen_rax_while(node); break;

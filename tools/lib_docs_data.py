@@ -1429,6 +1429,7 @@ PAGES = [
         "式 <code>in</code> の実体です。先行する空白（スペース・タブ・改行・CR）を読み飛ばし、"
         "符号（<code>-</code>）と数字を読みます。数字でない文字に当たると、そこで止まります（その文字は消費されます）。"
         "数字が無ければ 0 を返します。入力が尽きた後の読み取りは不定です。",
+        "入力文の末尾に <code>where(...)</code> または <code>::</code> を付けて、読み取った整数に制約を記入できます。",
     ],
     "sections": [
         ("example", {
@@ -1445,6 +1446,7 @@ PAGES = [
         }),
     ],
     "sugar": [
+        ("入力制約 where(...) と ::（糖衣集 §02）", "../sugar.html#sugar-input-constraint"),
         (">> 対象, 対象, ...（糖衣集 §02）", "../sugar.html#sugar-input"),
     ],
     "related": ["read_ints", "read_ints2", "read_token", "int"],
@@ -1461,6 +1463,7 @@ PAGES = [
     "signature": "def read_ints(n: int) -> [int]",
     "intro": [
         "式 <code>in[n]</code> の実体です。<a href=\"read_int.html\">read_int</a> を n 回繰り返したものと同じです。",
+        "個数形 <code>&gt;&gt; a[n] where(all(0 &lt;= v &lt; n for v in a))</code> は、入力配列の全要素に範囲を指定します。",
     ],
     "sections": [
         ("example", {
@@ -1477,6 +1480,7 @@ PAGES = [
         }),
     ],
     "sugar": [
+        ("入力制約 where(...) と ::（糖衣集 §02）", "../sugar.html#sugar-input-constraint"),
         (">> 名前[個数]（個数形）（糖衣集 §02）", "../sugar.html#sugar-input-count"),
     ],
     "related": ["read_int", "read_ints2", "read_ints_dec"],
@@ -1521,6 +1525,7 @@ PAGES = [
     "intro": [
         "糖衣 <code>対象- = in[n]</code> の実体です。1始まりの番号を 0 始まりの添え字へ直すための形で、"
         "<a href=\"read_ints.html\">read_ints</a> で読んだ各要素から 1 を引きます。",
+        "入力文 <code>&gt;&gt; a-[n] where(all(0 &lt;= v &lt; n for v in a))</code> では、各要素から 1 を引いた後の値に制約を適用します。",
     ],
     "sections": [
         ("example", {
@@ -1537,6 +1542,7 @@ PAGES = [
         }),
     ],
     "sugar": [
+        ("入力制約 where(...) と ::（糖衣集 §02）", "../sugar.html#sugar-input-constraint"),
         ("対象- = in[n]（糖衣集 §02）", "../sugar.html#sugar-input-dec"),
     ],
     "related": ["read_ints"],

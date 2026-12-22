@@ -5072,6 +5072,11 @@ fi
 n=$((n+1))
 
 if [ "$BACKEND" = "asm" ]; then
+    if ! python3 test_input_constraints.py; then
+        echo "step 262: input constraint test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
     if ! python3 test_run_mode.py; then
         echo "run mode CLI test failed"
         fail_count=$((fail_count+1))

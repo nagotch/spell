@@ -742,6 +742,283 @@ static bool input_target_has_minus() {
     return next && next->kind == TK_SYMBOL && next->len == 1 && next->str[0] == '-';
 }
 
+static bool constraint_token(Token* tok, TokenKind kind, const char* spelling) {
+    return tok && tok->kind == kind && tok->len == (int)strlen(spelling)
+        && !memcmp(tok->str, spelling, tok->len);
+}
+
+static void constraint_error(Token* tok) {
+    error_at(token_start(tok), token_end(tok), "制約には整数の比較、論理積、all を指定してください");
+}
+
+// `where` remains an input target unless followed by its parenthesized suffix.
+static bool input_where_ahead(void) {
+    return constraint_token(token, TK_IDENT, "where") && token->prev
+        && token->prev->line == token->line
+        && token->prev->str + token->prev->len < token->str
+        && constraint_token(token->next, TK_SYMBOL, "(");
+}
+
+static Node* constraint_len(Node* array, Token* tok) {
+    Node* len = create_node(ND_LEN);
+    len->left_child = array;
+    len->tok = tok;
+    return len;
+}
+
+static Node* constraint_operand(Token* binder, bool grouped) {
+    Token* start = token;
+    bool negative = consume("-");
+    if (token->kind == TK_NUM && (grouped || token->line == start->line)) {
+        Node* number = create_number_node(negative ? (long)(0UL - (unsigned long)token->val) : token->val);
+        number->tok = start;
+        token = token->next;
+        return number;
+    }
+    Token* name = negative ? NULL : consume_ident();
+    if (!name) {
+        constraint_error(start);
+    }
+    bool element = binder && name->len == binder->len
+        && !memcmp(name->str, binder->str, name->len);
+    Node* value = element ? create_node(ND_CONSTRAINT_VALUE) : create_ident_node(name);
+    value->tok = name;
+    if (!element && (grouped || token->line == name->line) && consume(".")) {
+        if (!constraint_token(token, TK_IDENT, "len")) {
+            constraint_error(token);
+        }
+        token = token->next;
+        value = constraint_len(value, name);
+    }
+    return value;
+}
+
+static bool constraint_comparison(BinOp* op, bool* reverse, bool grouped) {
+    if (!grouped && token->line != token->prev->line) {
+        return false;
+    }
+    *reverse = false;
+    if (consume("<")) { *op = OP_LT; }
+    else if (consume("<=")) { *op = OP_LE; }
+    else if (consume(">")) { *op = OP_LT; *reverse = true; }
+    else if (consume(">=")) { *op = OP_LE; *reverse = true; }
+    else if (consume("==")) { *op = OP_EQ; }
+    else if (consume("!=")) { *op = OP_NE; }
+    else { return false; }
+    return true;
+}
+
+static Node* constraint_read_value(Node* value, int element_offset) {
+    if (value->kind == ND_CONSTRAINT_VALUE && element_offset) {
+        Node* ref = create_node(ND_LVAR);
+        ref->offset = element_offset;
+        return ref;
+    }
+    Node* copy = create_node(value->kind);
+    *copy = *value;
+    copy->next = NULL;
+    if (value->kind == ND_LEN) {
+        copy->left_child = constraint_read_value(value->left_child, element_offset);
+    }
+    return copy;
+}
+
+static Node* constraint_slot(int offset) {
+    Node* ref = create_node(ND_LVAR);
+    ref->offset = offset;
+    return ref;
+}
+
+static Node* constraint_assign(int offset, Node* value) {
+    Node* assign = create_node(ND_ASSIGN);
+    assign->left_child = constraint_slot(offset);
+    assign->right_child = value;
+    return assign;
+}
+
+static Node* constraint_debug(Node* clause, Token* first, Token* last) {
+    Node* block = create_node(ND_BLOCK);
+    block->constraint_debug = true;
+    Node** tail = &block->body;
+    int index = 0, element = 0;
+    if (clause->left_child) {
+        register_any();
+        index = locals->offset;
+        register_any();
+        element = locals->offset;
+        *tail = constraint_assign(index, create_number_node(0));
+        Node* loop = create_node(ND_WHILE);
+        (*tail)->next = loop;
+        loop->cond = create_binary_operation_node(OP_LT, constraint_slot(index),
+            constraint_len(constraint_read_value(clause->left_child, 0), first));
+        loop->then = create_node(ND_BLOCK);
+        Node* read = create_node(ND_INDEX);
+        read->left_child = constraint_read_value(clause->left_child, 0);
+        read->right_child = constraint_slot(index);
+        read->idx_trusted = true;
+        loop->then->body = constraint_assign(element, read);
+        tail = &loop->then->body->next;
+    }
+
+    register_any();
+    int lhs = locals->offset;
+    register_any();
+    int rhs = locals->offset;
+    Node* first_cmp = clause->body;
+    *tail = constraint_assign(lhs, constraint_read_value(
+        first_cmp->val ? first_cmp->right_child : first_cmp->left_child, element));
+    tail = &(*tail)->next;
+    for (Node* cmp = first_cmp; cmp; cmp = cmp->next) {
+        *tail = constraint_assign(rhs, constraint_read_value(
+            cmp->val ? cmp->left_child : cmp->right_child, element));
+        tail = &(*tail)->next;
+        Node* check = create_node(ND_IF);
+        check->cond = create_binary_operation_node(cmp->op.binop,
+            constraint_slot(cmp->val ? rhs : lhs),
+            constraint_slot(cmp->val ? lhs : rhs));
+        Node* fail = create_node(ND_FUNCALL);
+        fail->tok = first;
+        fail->name = "__spell_input_constraint_failed";
+        fail->len = strlen(fail->name);
+        Node* invert = create_node(ND_UNARY);
+        invert->op.unop = OP_NOT;
+        invert->left_child = check->cond;
+        check->cond = invert;
+        check->then = create_node(ND_BLOCK);
+        check->then->body = fail;
+        Node* stop = create_node(ND_FUNCALL);
+        stop->builtin = BUILTIN_EXIT;
+        stop->args = create_number_node(1);
+        fail->next = stop;
+        fail->args = create_number_node(clause->tok->line);
+        fail->args->next = reserve_fixed_string(first, first->str,
+            last->str + last->len - first->str, false);
+        Node* idx = index ? constraint_slot(index) : create_number_node(-1);
+        fail->args->next->next = idx;
+        idx->next = constraint_slot(lhs);
+        idx->next->next = constraint_slot(rhs);
+        *tail = check;
+        tail = &check->next;
+        // Separate comparisons inside all may start a new chain.
+        int previous = lhs;
+        lhs = rhs;
+        rhs = previous;
+        if (cmp->next && !cmp->next->constraint_chain_link) {
+            Node* next = cmp->next;
+            *tail = constraint_assign(lhs, constraint_read_value(
+                next->val ? next->right_child : next->left_child, element));
+            tail = &(*tail)->next;
+        }
+    }
+    if (index) {
+        *tail = constraint_assign(index, create_binary_operation_node(OP_ADD,
+            constraint_slot(index), create_number_node(1)));
+    }
+    return block;
+}
+
+static Token* constraint_binder(void) {
+    int depth = 0;
+    for (Token* t = token; t->kind != TK_EOF; t = t->next) {
+        if (constraint_token(t, TK_SYMBOL, "(")) {
+            depth++;
+        } else if (constraint_token(t, TK_SYMBOL, ")")) {
+            if (depth == 0) {
+                break;
+            }
+            depth--;
+        } else if (depth == 0 && t->kind == TK_KEYWORD && t->keyword == KW_FOR
+                && t->next->kind == TK_IDENT) {
+            return t->next;
+        }
+    }
+    constraint_error(token);
+    return NULL;
+}
+
+static void constraint_terms(Token* start, bool grouped, Token* binder,
+                             Node*** clauses, Node*** comparisons) {
+    do {
+        if (consume("(")) {
+            constraint_terms(start, true, binder, clauses, comparisons);
+            expect(")");
+        } else if (!binder && constraint_token(token, TK_IDENT, "all")
+                && constraint_token(token->next, TK_SYMBOL, "(")) {
+            Token* first = token;
+            token = token->next->next;
+            Token* element = constraint_binder();
+            Node* clause = create_node(ND_INPUT_CONSTRAINT);
+            clause->tok = start;
+            Node** pairs = &clause->body;
+            constraint_terms(start, true, element, NULL, &pairs);
+            if (!consume_keyword(KW_FOR) || consume_ident() != element || !consume_keyword(KW_IN)) {
+                constraint_error(token);
+            }
+            Token* array = consume_ident();
+            if (!array) {
+                constraint_error(token);
+            }
+            clause->left_child = create_ident_node(array);
+            expect(")");
+            **clauses = clause;
+            if (spell_debug_mode) {
+                clause->next = constraint_debug(clause, first, token->prev);
+                clause = clause->next;
+            }
+            *clauses = &clause->next;
+        } else {
+            Token* first = token;
+            Node* lhs = constraint_operand(binder, grouped);
+            BinOp op;
+            bool reverse;
+            if (!constraint_comparison(&op, &reverse, grouped)) {
+                constraint_error(token);
+            }
+            Node* clause = NULL;
+            Node** pairs = comparisons ? *comparisons : NULL;
+            if (!binder) {
+                clause = create_node(ND_INPUT_CONSTRAINT);
+                clause->tok = start;
+                pairs = &clause->body;
+            }
+            bool chain_link = false;
+            do {
+                Node* rhs = constraint_operand(binder, grouped);
+                Node* cmp = create_binary_operation_node(op, reverse ? rhs : lhs, reverse ? lhs : rhs);
+                cmp->tok = lhs->tok;
+                cmp->val = reverse;
+                cmp->constraint_chain_link = chain_link;
+                chain_link = true;
+                *pairs = cmp;
+                pairs = &cmp->next;
+                lhs = constraint_read_value(rhs, 0);
+            } while (constraint_comparison(&op, &reverse, grouped));
+            if (binder) {
+                *comparisons = pairs;
+            } else {
+                **clauses = clause;
+                if (spell_debug_mode) {
+                    clause->next = constraint_debug(clause, first, token->prev);
+                    clause = clause->next;
+                }
+                *clauses = &clause->next;
+            }
+        }
+    } while ((grouped || token->line == token->prev->line)
+             && (consume("&&") || consume_keyword(KW_AND)));
+}
+
+static Node* parse_constraint(Token* start, bool wrapped) {
+    Node* block = create_node(ND_BLOCK);
+    block->tok = start;
+    Node** tail = &block->body;
+    constraint_terms(start, wrapped, NULL, &tail, NULL);
+    if (wrapped) {
+        expect(")");
+    }
+    return block;
+}
+
 // 入力文の対象を左から順に解決し、展開は脱糖パスに渡す。
 static Node* stmt_input(Token* start, int mode) {
     Node* stmt = create_node(ND_INPUT_STMT);
@@ -784,7 +1061,14 @@ static Node* stmt_input(Token* start, int mode) {
         *tail = item;
         tail = &item->next;
     } while (consume(",")
-             || (token->kind == TK_IDENT && token->prev && token->line == token->prev->line));
+             || (token->kind == TK_IDENT && token->prev && token->line == token->prev->line
+                 && !input_where_ahead()));
+    if (input_where_ahead()) {
+        token = token->next->next;
+        stmt->then = parse_constraint(start, true);
+    } else if (token->line == token->prev->line && consume("::")) {
+        stmt->then = parse_constraint(start, false);
+    }
     expect_stmt_end("文");
     return stmt;
 }

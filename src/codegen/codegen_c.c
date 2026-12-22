@@ -1200,6 +1200,7 @@ static int emit_expr(Node* node) {
             out("%s", sb.data);
             break;
         }
+        case ND_INPUT_CONSTRAINT: break;
         case ND_CONDITIONAL:
         case ND_IF: {
             int cond = emit_expr(node->cond);

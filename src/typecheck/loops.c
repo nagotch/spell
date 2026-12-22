@@ -1775,6 +1775,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         // （反復は開始時点のブロックを読み続けるため、付け替え・要素
         // の上書き・append の成長でそのブロックを解放すると壊れる）
         pin_iteration_root(loop, node->init);
+        if (!capture_copy && (node->init->kind == ND_LVAR || node->init->kind == ND_GVAR)) {
+            loop->proof_array_source = node->init;
+        }
         if (node->els) {
             // break しなかったときだけ else 節が動く（プロトコル経路
             // と同じフラグ機構）
