@@ -1818,13 +1818,14 @@ class Deque<T> {
         return self.n > 0;
     }
 
+    # 容量は常に 8 × 2^k なので、円環の位置はビット積で求められる
     def grow(self) {
         cap = self.buf.len * 2;
         if (cap == 0) { cap = 8; }
         nb = [self.factory(); cap];
         i = 0;
         while (i < self.n) {
-            nb[i] = self.buf[(self.head + i) % self.buf.len];
+            nb[i] = self.buf[(self.head + i) & (self.buf.len - 1)];
             i = i + 1;
         }
         self.buf = nb;
@@ -1836,7 +1837,7 @@ class Deque<T> {
     # 言語の統一規則に従う。push 系は self を返す
     def __push_back__(self, v: T) -> Deque<T> {
         if (self.n == self.buf.len) { self.grow(); }
-        self.buf[(self.head + self.n) % self.buf.len] = v;
+        self.buf[(self.head + self.n) & (self.buf.len - 1)] = v;
         self.n = self.n + 1;
         return self;
     }
@@ -1852,7 +1853,7 @@ class Deque<T> {
 
     def __pop_back__(self) -> T {
         self.n = self.n - 1;
-        return self.buf[(self.head + self.n) % self.buf.len];
+        return self.buf[(self.head + self.n) & (self.buf.len - 1)];
     }
 
     def __pop_front__(self) -> T {
@@ -1885,11 +1886,11 @@ class Deque<T> {
     }
 
     def back(self) -> T {
-        return self.buf[(self.head + self.n - 1) % self.buf.len];
+        return self.buf[(self.head + self.n - 1) & (self.buf.len - 1)];
     }
 
     def __getitem__(self, i: int) -> T {
-        return self.buf[(self.head + i) % self.buf.len];
+        return self.buf[(self.head + i) & (self.buf.len - 1)];
     }
 
     def __iter__(self) -> ArrayIter<T> {
@@ -1901,7 +1902,7 @@ class Deque<T> {
         r = [self.buf[self.head]; self.n];
         i = 0;
         while (i < self.n) {
-            r[i] = self.buf[(self.head + i) % self.buf.len];
+            r[i] = self.buf[(self.head + i) & (self.buf.len - 1)];
             i = i + 1;
         }
         return r;
