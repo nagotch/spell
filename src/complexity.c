@@ -151,6 +151,28 @@ static const Bound* with_numeric(Analysis* a, const Bound* b, Quantity numeric) 
     return copy;
 }
 
+/* Numeric weights in simple-integer-addition units (~2.1e9 ops/s on WSL i5-14400F, submit mode).
+ * Safety factor 0.25 is applied to the 2 sec AtCoder ceiling (4.2e9 * 0.25 ≈ 1e9). */
+#define TIME_WARN_THRESHOLD  1000000000ULL  /* 1e9: > 1e9 warns */
+#define TIME_CHECK_THRESHOLD  200000000ULL  /* 2e8: 2e8..1e9 needs measurement */
+#define COST_ARRAY_RW    2ULL   /* array r/w / scan / fill (safe 5e8 / 2s) */
+#define COST_DIV_MOD     7ULL   /* integer div / mod (safe 1.5e8 / 2s) */
+#define COST_DSU_LOG     6ULL   /* DSU 11ms @ n=2e5 -> ~6 * log2_bits(n) */
+#define COST_SORT_NLOGN 10ULL   /* sort 16ms @ n=2e5 -> ~10 * n * log2_bits(n) */
+#define COST_HEAP_LOG   20ULL   /* Heap 35ms @ n=2e5 -> ~20 * log2_bits(n) */
+#define COST_TREE_LOG   22ULL   /* SegTree 38ms @ n=2e5 -> ~22 * log2_bits(n) */
+#define COST_DICT_GET   60ULL   /* Dict lookup 5.4ms @ n=2e5 -> ~60 */
+#define COST_DICT_SET  200ULL   /* Dict insert 19ms @ n=2e5 -> ~200 */
+
+static const Bound* scale_numeric(Analysis* a, const Bound* b, uint64_t factor) {
+    if (!b || factor == 1) return b;
+    return with_numeric(a, b, quantity(PRODUCT, b->numeric, (Quantity){factor}));
+}
+
+static const Bound* unit_cost(Analysis* a, uint64_t weight) {
+    return weight == 1 ? &one : with_numeric(a, &one, (Quantity){weight});
+}
+
 static const Bound* same_as_constant(Analysis* a, uint64_t value) {
     return with_numeric(a, value ? &one : &zero, (Quantity){value});
 }
@@ -773,7 +795,7 @@ static const Bound* copy_cost(Analysis* a, const Node* n, const Type* type, Size
     const Bound* total = volume(a, type, size);
     const Bound* b = require_size(a, n, total, "コピーする値のディープコピー量が不明");
     if (total) note(a, n, format(a, "%s O(%s)", detail, b == &zero ? "1" : b->text));
-    return b;
+    return total ? scale_numeric(a, b, COST_ARRAY_RW) : b;
 }
 
 static Size range_size(Analysis* a, Size lo, Size hi, Size inclusive) {
@@ -869,23 +891,27 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
                         quantity(PRODUCT, size->numeric, (Quantity){48}));
                 }
             }
+            if (op == LINEAR || op == ARRAY_RESULT || op == UNIQUE) {
+                work = scale_numeric(a, work, COST_ARRAY_RW);
+            }
             break;
         case CONCAT:
             result.bound = combine(a, SUM, size, args[0].bound);
-            work = require_size(a, n, result.bound, "連結する配列の長さが不明");
+            work = scale_numeric(a, require_size(a, n, result.bound, "連結する配列の長さが不明"), COST_ARRAY_RW);
             break;
         case REPEAT:
             result.bound = combine(a, PRODUCT, size, extent(a, args[0]));
             // The general prelude loop can still visit n iterations for a
             // nonempty receiver whose length is bounded by a constant.
-            work = require_size(a, n, result.bound, "配列の繰り返し後の長さが不明");
+            work = scale_numeric(a, require_size(a, n, result.bound, "配列の繰り返し後の長さが不明"), COST_ARRAY_RW);
             break;
         case SLICE:
             result.bound = size; // normalized slice length is at most the source length
-            work = require_size(a, n, size, "スライス元の配列の長さが不明");
+            work = scale_numeric(a, require_size(a, n, size, "スライス元の配列の長さが不明"), COST_ARRAY_RW);
             break;
         case SORT: case SORT_COPY:
             work = require_size(a, n, combine(a, PRODUCT, size, logarithm(a, size)), "ソートする配列の長さが不明");
+            work = scale_numeric(a, work, COST_SORT_NLOGN);
             if (op == SORT_COPY) {
                 result.bound = size;
                 work = combine(a, SUM, work, copy_cost(a, n, n->type, first, "sorted 内の配列コピー"));
@@ -948,11 +974,11 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
                     "空からの操作列、要素比較 O(1)");
             break;
         case HEAP_POP:
-            work = require_size(a, n, logarithm(a, size), "pop 前の Heap の要素数が不明");
+            work = scale_numeric(a, require_size(a, n, logarithm(a, size), "pop 前の Heap の要素数が不明"), COST_HEAP_LOG);
             break;
         case DICT_SEARCH: case DICT_INSERT: case DICT_LOOKUP:
             a->has_amortized = true;
-            work = &one;
+            work = unit_cost(a, op == DICT_INSERT ? COST_DICT_SET : COST_DICT_GET);
             if (op == DICT_SEARCH) {
                 conditional_cost(a, n, "Dict.has", "期待", &one, "キーのハッシュが十分に分散");
             } else if (op == DICT_INSERT) {
@@ -969,6 +995,8 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             break;
         case TREE_NEW: case TREE_LOG:
             work = require_size(a, n, op == TREE_NEW ? size : logarithm(a, size), "木の論理サイズが不明");
+            if (op == TREE_NEW) work = scale_numeric(a, work, COST_ARRAY_RW);
+            else work = scale_numeric(a, work, COST_TREE_LOG);
             if (op == TREE_NEW && ctor) result.bound = size;
             if (op == TREE_LOG || args[0].kind == ARRAY) {
                 conditional_cost(a, n, "区間木", "条件付き最悪", work, "結合・作用・合成 O(1)");
@@ -976,11 +1004,11 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             }
             break;
         case DSU_NEW:
-            work = require_size(a, n, size, "DSU の要素数が不明");
+            work = scale_numeric(a, require_size(a, n, size, "DSU の要素数が不明"), COST_ARRAY_RW);
             if (ctor) result.bound = size;
             break;
         case DSU_LOG:
-            work = require_size(a, n, logarithm(a, size), "DSU の要素数が不明");
+            work = scale_numeric(a, require_size(a, n, logarithm(a, size), "DSU の要素数が不明"), COST_DSU_LOG);
             conditional_cost(a, n, "DSU", "償却", size ? atom(a, format(a, "α(%s)", size->text)) : NULL,
                     "初期化からのサイズ併合と経路半減の操作列");
             break;
@@ -1274,14 +1302,17 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             if (n->op.binop == OP_AND || n->op.binop == OP_OR) {
                 join_states(a, before, before, a->state);
             }
-            return (Estimate){combine(a, SUM, &one, combine(a, SUM, lhs.cost, rhs.cost)),
+            const Bound* op_cost = (n->op.binop == OP_DIV || n->op.binop == OP_MOD)
+                ? unit_cost(a, COST_DIV_MOD) : &one;
+            return (Estimate){combine(a, SUM, op_cost, combine(a, SUM, lhs.cost, rhs.cost)),
                 binary_size(a, n->op.binop, lhs.size, rhs.size)};
         }
         case ND_POW: case ND_SATOP: case ND_INDEX: case ND_TINDEX: {
             Estimate lhs = estimate(a, n->left_child);
             unsigned epoch = a->mutation_epoch;
             Estimate rhs = estimate(a, n->right_child);
-            return (Estimate){combine(a, SUM, &one, combine(a, SUM, lhs.cost, rhs.cost)),
+            const Bound* op_cost = n->kind == ND_INDEX ? unit_cost(a, COST_ARRAY_RW) : &one;
+            return (Estimate){combine(a, SUM, op_cost, combine(a, SUM, lhs.cost, rhs.cost)),
                 n->kind == ND_INDEX && a->mutation_epoch == epoch && lhs.size.element
                     ? *lhs.size.element : (Size){0}};
         }
@@ -1385,7 +1416,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             }
             const Bound* len = extent(a, count.size);
             const Bound* b = require_size(a, n, len, "生成する配列の長さが不明");
-            const Bound* per = scalar_element(n->type->elem) ? &one
+            const Bound* per = scalar_element(n->type->elem) ? unit_cost(a, COST_ARRAY_RW)
                 : require_size(a, n, volume(a, n->type->elem, fill.size), "配列初期値のディープコピー量が不明");
             Size result = {.kind = ARRAY, .bound = len, .element = save_size(a, fill.size)};
             allocate_array(a, n->type, result);
@@ -1589,12 +1620,12 @@ static void print_quantity(FILE* out, Quantity amount, const char* unit) {
 static void print_limits(FILE* out, const Analysis* a, const Bound* cost) {
     Quantity work = cost->numeric;
     work.partial |= a->unknowns != 0;
-    fputs("時間 (2 sec、目安): ", out);
+    fputs("時間 (2 sec、安全係数 0.25 適用): ", out);
     print_quantity(out, work, "回相当");
-    if (work.value > 100000000) fputs(" / 【警告】目安の上限 1e8 回を超過", out);
+    if (work.value > TIME_WARN_THRESHOLD) fputs(" / 【警告】目安の上限 1e9 回を超過", out);
     else if (work.partial) fputs(" / 判定未推定", out);
-    else if (work.value > 10000000) fputs(" / 1e7〜1e8 回の範囲、要計測", out);
-    else fputs(" / 1e7 回以内、収まりそう", out);
+    else if (work.value > TIME_CHECK_THRESHOLD) fputs(" / 2e8〜1e9 回の範囲、要計測", out);
+    else fputs(" / 2e8 回以内、収まりそう", out);
     fputc('\n', out);
 
     Quantity memory = a->array_bytes;
@@ -1603,7 +1634,9 @@ static void print_limits(FILE* out, const Analysis* a, const Bound* cost) {
     if (memory.value > 1024ULL * 1024 * 1024) fputs(" / 【警告】1024 MiB を超過、ピーク使用量を要確認", out);
     else if (memory.partial) fputs(" / 判定未推定", out);
     else fputs(" / 収まりそう", out);
-    fputs("\n  時間は単純操作換算（stdin のバイト処理・I/O 待ち・入力制約のデバッグ検査を除く）。メモリは配列・辞書の実行中の確保量を合算（解放、スタック、I/O バッファは計算外）。\n", out);
+    fputs("\n  時間は WSL (i5-14400F、提出モード) 実測を基準とした単純加算換算（安全係数 0.25、AtCoder 環境はより遅い可能性あり）。\n", out);
+    fputs("  2 sec 安全目安: 単純加算 1e9 / 配列読み書き 5e8 / 添字計算・DP 遷移 2e8 / 剰余 1.5e8 / ランダムアクセス 3e7 / log 構造・Dict 挿入 1〜2e6 回。stdin のバイト処理・I/O 待ち・入力制約のデバッグ検査を除く。\n", out);
+    fputs("  メモリは配列・辞書の実行中の確保量を合算（[0]*n の 1024 MiB 上限は n≈1.34e8、安全上限 n<=1.0e8。解放、スタック、I/O バッファは計算外）。\n", out);
 }
 
 void report_complexity_to(FILE* out, Function* prog, Function* only) {

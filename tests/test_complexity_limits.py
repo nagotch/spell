@@ -50,7 +50,22 @@ with tempfile.TemporaryDirectory() as tmp:
 
     report = estimate(directory, ">>n :: 1 <= n <= 200000000\na = [0; n]\n")
     assert amount(report[2], "bytes") == 1_600_000_016, report
-    assert "【警告】" in report[1] and "【警告】" in report[2], report
+    assert "2e8〜1e9" in report[1] and "要計測" in report[1], report
+    assert "【警告】" in report[2], report
+
+    # Modulo safety guideline: 2e8 iterations exceed safe 1.5e8 mod budget.
+    report = estimate(directory, ">>n :: 1 <= n <= 200000000\ns = 0\ni@n:\n    s += i % 1000000007\n<<s\n")
+    assert "【警告】" in report[1] and "1e9" in report[1], report
+    assert amount(report[1], "回相当") > 1_000_000_000, report
+
+    # Measured n=2e5 workloads fit within the 2 sec safe guideline (safety factor 0.25).
+    report = estimate(directory, "d = Dict<int, int>(zero_int)\ni@200000:\n    d[i] = i\n")
+    assert "安全係数 0.25" in report[1] and "2e8 回以内、収まりそう" in report[1], report
+    assert 35_000_000 <= amount(report[1], "回相当") <= 50_000_000, report
+
+    report = estimate(directory, ">>n :: 1 <= n <= 200000\nd = DSU(n)\ni@n:\n    d.union(i, 0)\n")
+    assert "2e8 回以内、収まりそう" in report[1], report
+    assert 15_000_000 <= amount(report[1], "回相当") <= 30_000_000, report
 
     report = estimate(directory, ">>n where(1 <= n <= 2e5)\ns = 0\ni@n:\n    j@n:\n        s += 1\n<<s\n")
     assert report[0].startswith("O(B(stdin) + n^2)"), report
@@ -98,9 +113,9 @@ i@q:
     report = estimate(directory, abc489c)
     assert report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), report
     assert "未推定" not in "\n".join(report), report
-    assert 800_000 * 19 <= amount(report[1], "回相当") <= 100_000_000, report
-    assert "収まりそう" in report[2], report
-    assert len(report) == 4, report  # concise summary without per-line spam
+    assert 300_000_000 <= amount(report[1], "回相当") <= 500_000_000, report
+    assert "要計測" in report[1] and "収まりそう" in report[2], report
+    assert len(report) == 6, report  # concise summary without per-line spam
     result = invoke(directory / "main.sp", stdin="2 2\n1 5\n3 7\n1 4\n3 7\n")
     assert result.stdout == "1\n-2\n" and result.stderr == "", result
 
@@ -114,9 +129,9 @@ fixture = ROOT / "test_complexity_compression.sp"
 report = invoke(fixture, "--complexity").stdout.splitlines()
 assert report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), report
 assert "未推定" not in "\n".join(report), report
-assert 400_000 * 19 <= amount(report[1], "回相当") <= 100_000_000, report
-assert "収まりそう" in report[2], report
-assert len(report) == 4, report
+assert 80_000_000 <= amount(report[1], "回相当") <= 200_000_000, report
+assert "2e8 回以内、収まりそう" in report[1] and "収まりそう" in report[2], report
+assert len(report) == 6, report
 result = invoke(fixture, stdin="4 4\n5 1 5 3\n0 1 4 5\n")
 assert result.stdout == "0 1 2 4\n" and result.stderr == "", result
-print("step 268: whole-program complexity and resource warnings passed")
+print("step 270: calibrated complexity thresholds and resource warnings passed")
