@@ -25,6 +25,10 @@ compile_spell() {
 }
 
 tests=(
+    # step 273: ハッシュ表の位置は上位ビットから取る。上位や下位だけが違う
+    # キーと、何度かの拡張をまたいでも引けること
+    'def main() { d: Dict<int, int> = Dict(zero_int); h = 65536 * 65536 * 65536; i@3000: { d[i * h] = i; d[i * 65536 * 65536] += i; d[-i - 1] = i; } if d.len != 8999 { return 1; } i@3000: { if i > 0 and (d[i * h] != i or d[i * 65536 * 65536] != i) { return 2; } if d[-i - 1] != i or 7 + i * h in d { return 3; } } return 0; }|0'
+    'def main() { s = Set<str>(); i@2000: { s.add(f"{i}"); s.add(f"{i}"); } if s.len != 2000 { return 1; } i@2000: { if f"{i}" not in s or f"{i + 2000}" in s { return 2; } } return 0; }|0'
     # step 255: 集合の構築、所属確認、参照、反復と集合演算。
     'def main() { s = Set<int>(); if s or s.len != 0 or 8 in s or !(8 not in s) { return 1; } if s.len != 0 { return 2; } s.add(2); s.add(2); s.add(3); if !s or s.len != 2 or 2 not in s or 4 in s { return 3; } t = s; t.add(4); s.add(5); if 4 not in s or 5 not in t or t.len != 4 or s.len != 4 { return 4; } a = [3, 1, 3, 2]; u = Set(a); if u.len != 3 { return 5; } n = 0; x@u: { n = n * 10 + x; u.add(9); } if n != 312 or u.len != 4 { return 6; } return 0; }|0'
     'def main() { a = Set([1, 2, 3]); b = Set([3, 4]); u = a.union(b); i = a.intersection(b); d = a.diff(b); if a.len != 3 or b.len != 2 or u.len != 4 or i.len != 1 or 3 not in i or d.len != 2 or 1 not in d or 2 not in d { return 1; } u.add(8); if 8 in a or 8 in b { return 2; } return 0; }|0'

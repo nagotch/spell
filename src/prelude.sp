@@ -1401,23 +1401,10 @@ class DictIter<K> {
     }
 }
 
-def __dict_is_prime(n: int) -> int {
-    if (n % 2 == 0) { return 0; }
-    d = 3;
-    while (d * d <= n) {
-        if (n % d == 0) { return 0; }
-        d = d + 2;
-    }
-    return 1;
-}
-
 def __dict_next_cap(cap: int) -> int {
-    # 容量は素数にする（恒等ハッシュでも、剰余で全体に散らすため）。
-    # おおよそ2倍ずつ大きくなる素数を返す
-    n = cap * 2 + 1;
-    if (n < 17) { n = 17; }
-    while (__dict_is_prime(n) == 0) { n = n + 2; }
-    return n;
+    # 容量は2の冪にする（位置を剰余ではなくビット積で求めるため）
+    if (cap == 0) { return 16; }
+    return cap * 2;
 }
 
 # 辞書。キーは __hash__ と __eq__ を持つ型なら何でもよい（等しいキーは
@@ -1463,8 +1450,9 @@ class Dict<K, V> {
         # mixed_hash / find_slot と完全に同じ
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
-        h = key.__hash__() * m + a;
-        i = h % self.cap;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
+        i = (h >> 32) & (self.cap - 1);
         s = 0;
         while (1 == 1) {
             sv = self.slots[i];
@@ -1499,9 +1487,10 @@ class Dict<K, V> {
         # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
-        h = key.__hash__() * m + a;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
         if (self.cap > 0) {
-            i = h % self.cap;
+            i = (h >> 32) & (self.cap - 1);
             s = 0;
             while (1 == 1) {
                 sv = self.slots[i];
@@ -1516,7 +1505,7 @@ class Dict<K, V> {
         v = self.factory();
         # ファクトリが同じ辞書にこのキーを入れていたら、そちらを返す
         if (self.cap > 0) {
-            i = h % self.cap;
+            i = (h >> 32) & (self.cap - 1);
             s = 0;
             while (1 == 1) {
                 sv = self.slots[i];
@@ -1537,10 +1526,11 @@ class Dict<K, V> {
         # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
-        h = key.__hash__() * m + a;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
         done = 0;
         if (self.cap > 0) {
-            i = h % self.cap;
+            i = (h >> 32) & (self.cap - 1);
             s = 0;
             while (1 == 1) {
                 sv = self.slots[i];
@@ -1570,9 +1560,10 @@ class Dict<K, V> {
     def __probe_update__(self, key: K) -> int {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
-        h = key.__hash__() * m + a;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
         if (self.cap > 0) {
-            i = h % self.cap;
+            i = (h >> 32) & (self.cap - 1);
             s = 0;
             while (1 == 1) {
                 sv = self.slots[i];
@@ -1586,7 +1577,7 @@ class Dict<K, V> {
         }
         v = self.factory();
         if (self.cap > 0) {
-            i = h % self.cap;
+            i = (h >> 32) & (self.cap - 1);
             s = 0;
             while (1 == 1) {
                 sv = self.slots[i];
@@ -1612,9 +1603,10 @@ class Dict<K, V> {
     def __probe_view__(self, key: K) -> int {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
-        h = key.__hash__() * m + a;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
         if (self.cap > 0) {
-            i = h % self.cap;
+            i = (h >> 32) & (self.cap - 1);
             while (1 == 1) {
                 sv = self.slots[i];
                 if (sv == 0) { return -1; }
@@ -1648,9 +1640,13 @@ class Dict<K, V> {
         # 32ビット即値に収まらないため、上位と下位に分けて組み立てる
         # （6364136223846793005 = 1481765933 * 2^32 + 1284865837、
         #   1442695040888963407 = 335903614 * 2^32 + (2^32 - 144211633)）
+        # 表の位置には結果の上位ビット（h >> 32）を使う。乗算は下位の
+        # ビットを上へしか運ばないため、上位だけが違うキー（k << 48 など）
+        # が固まらないように、掛ける前に上半分を下半分へ畳み込む
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
-        return key.__hash__() * m + a;
+        hk = key.__hash__();
+        return (hk ^ (hk >> 32)) * m + a;
     }
 
     def find_slot(self, key: K, h: int) -> int {
@@ -1658,7 +1654,7 @@ class Dict<K, V> {
         # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
         # （insert_entry は引き続きこちらを使う）
-        i = h % self.cap;
+        i = (h >> 32) & (self.cap - 1);
         while (1 == 1) {
             s = self.slots[i];
             if (s == 0) { return -i - 1; }
@@ -1703,7 +1699,7 @@ class Dict<K, V> {
         self.slots = [0; ncap];
         e = 0;
         while (e < self.count) {
-            i = self.hs[e] % ncap;
+            i = (self.hs[e] >> 32) & (ncap - 1);
             while (self.slots[i] != 0) {
                 i = i + 1;
                 if (i == ncap) { i = 0; }
