@@ -2260,12 +2260,30 @@ static void rp_warn_outside(Node* access, const AffForm* len, const RpBounds* bo
         return;
     }
     long start, end, value;
-    if (index_span(access, index, &start, &end)) {
-        if (const_int_value(index, &value)) {
-            warning_at(start, end, "添え字%ldは常に対象の範囲外です", value);
-        } else {
-            warning_at(start, end, "添え字は常に対象の範囲外です");
+    if (!index_span(access, index, &start, &end)) {
+        return;
+    }
+    bool have_val = const_int_value(index, &value);
+    if (!have_val) {
+        AffForm raw, exp;
+        int budget = RP_EXPANSION_LIMIT;
+        if (aff_form_of_expr(index, &raw)
+                && rp_expand(&exp, &raw, bounds->facts, bounds->guard, NULL, &budget)
+                && exp.n == 0) {
+            value = exp.c;
+            have_val = true;
         }
+    }
+    if (len->n == 0) {
+        if (have_val) {
+            warning_at(start, end, "添え字%ldは長さ%ldの範囲外です", value, len->c);
+        } else {
+            warning_at(start, end, "添え字は長さ%ldの範囲外です", len->c);
+        }
+    } else if (have_val) {
+        warning_at(start, end, "添え字%ldは常に対象の範囲外です", value);
+    } else {
+        warning_at(start, end, "添え字は常に対象の範囲外です");
     }
 }
 
@@ -2343,7 +2361,7 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         node->idx_trusted = true;
         return;
     }
-    if (!inside && have_ranges && !ctxs && error_capture_enabled()
+    if (!inside && (have_ranges || len.n == 0) && !ctxs
             && error_diag_count == 0 && !rp_function->from_prelude) {
         rp_warn_outside(node, &len, &bounds);
         if (!aff_eq(&len, &raw_len)) {
@@ -4639,7 +4657,7 @@ static void bounds_warn_loop(Node* wrapper, Node* loop, const RpFacts* facts) {
     if (user_body->kind == ND_ASSIGN) {
         Node* dest = user_body->left_child;
         RpKey target = rp_key_of_node(dest);
-        if (dest->kind != ND_LVAR || dest->offset <= rp_param_bytes
+        if ((!target.global && dest->offset <= rp_param_bytes)
                 || rp_key_eq(&target, &base_key) || rp_keyset_has(&rp_escaped, &target)) {
             return;
         }
@@ -4708,14 +4726,16 @@ static bool bounds_quiet(Node* e, const RpFacts* facts) {
     return true;
 }
 
-static void bounds_warn_statements(Node* chain) {
-    RpFacts facts;
-    rp_facts_init(&facts);
+static void bounds_warn_chain(Node* chain, RpFacts* facts) {
     for (Node* stmt = chain; stmt; stmt = stmt->next) {
+        if (stmt->kind == ND_BLOCK && !stmt->init) {
+            bounds_warn_chain(stmt->body, facts);
+            continue;
+        }
         if (stmt->kind == ND_BLOCK && stmt->init) {
             for (Node* part = stmt->body; part; part = part->next) {
                 if (part->kind == ND_WHILE && part->rl_proof && part->tok == stmt->tok) {
-                    bounds_warn_loop(stmt, part, &facts);
+                    bounds_warn_loop(stmt, part, facts);
                     break;
                 }
             }
@@ -4725,40 +4745,46 @@ static void bounds_warn_statements(Node* chain) {
         Node* index;
         long len, value;
         if (bounds_index_parts(access, &base, &index)
-                && bounds_length(base, &facts, &len)
-                && const_int_value(index, &value) && index_outside(value, len)) {
+                && bounds_length(base, facts, &len)
+                && bounds_value(index, facts, &value) && index_outside(value, len)) {
             warn_index(access, index, value, len, NULL);
         }
 
         if (stmt->kind != ND_ASSIGN || !bounds_var(stmt->left_child)) {
-            facts.n = 0;
+            facts->n = 0;
             continue;
         }
         RpKey key = rp_key_of_node(stmt->left_child);
         if ((!key.global && key.off <= rp_param_bytes) || rp_keyset_has(&rp_escaped, &key)) {
-            facts.n = 0;
+            facts->n = 0;
             continue;
         }
         Node* rhs = stmt->right_child;
         while (rhs && rhs->kind == ND_COPY) {
             rhs = rhs->left_child;
         }
-        if (!rhs || !bounds_quiet(rhs, &facts)) {
-            facts.n = 0;
+        if (!rhs || !bounds_quiet(rhs, facts)) {
+            facts->n = 0;
         }
         int kind = 0;
-        bool known = bounds_value(rhs, &facts, &value);
+        bool known = bounds_value(rhs, facts, &value);
         if (!known) {
             kind = 1;
-            known = bounds_length(rhs, &facts, &value);
+            known = bounds_length(rhs, facts, &value);
         }
-        rp_facts_drop_key(&facts, &key);
+        rp_facts_drop_key(facts, &key);
         if (known) {
             AffForm form;
             aff_const(&form, value);
-            rp_facts_set(&facts, &key, kind, &form, false);
+            rp_facts_set(facts, &key, kind, &form, false);
         }
     }
+}
+
+static void bounds_warn_statements(Node* chain) {
+    RpFacts facts;
+    rp_facts_init(&facts);
+    bounds_warn_chain(chain, &facts);
     rp_facts_dispose(&facts);
 }
 
@@ -4955,7 +4981,7 @@ void range_proof_analysis(Function* prog) {
         if (!fn->from_prelude && !error_diag_count) {
             rp_certify_collections();
         }
-        if (error_capture_enabled() && error_diag_count == 0 && !fn->from_prelude) {
+        if (error_diag_count == 0 && !fn->from_prelude) {
             bounds_warn_statements(fn->body);
         }
         RpFacts facts;

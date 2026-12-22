@@ -5141,6 +5141,12 @@ if ! python3 test_bounds_lsp.py; then
 fi
 n=$((n+1))
 
+if ! python3 test_oob_warning.py; then
+    echo "step 269: unexpected CLI out-of-bounds warnings"
+    fail_count=$((fail_count+1))
+fi
+n=$((n+1))
+
 if [ "$BACKEND" = "asm" ]; then
     if ! python3 test_input_constraints.py; then
         echo "step 262: input constraint test failed"
