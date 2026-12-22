@@ -5129,6 +5129,12 @@ if [ -n "$complexity_tmp" ]; then
     rm -f "$complexity_tmp/actual"
     rmdir "$complexity_tmp"
 fi
+if ! python3 test_complexity_limits.py; then
+    echo "step 268: unexpected whole-program complexity report"
+    fail_count=$((fail_count+1))
+fi
+n=$((n+1))
+
 if ! python3 test_complexity_lsp.py; then
     echo "step 243: unexpected complexity hover"
     fail_count=$((fail_count+1))

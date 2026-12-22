@@ -1848,12 +1848,31 @@ print(a[1], read_int())</pre>
   <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> とアセンブリ <code>program.s</code> を出力する</td></tr>
   <tr><td><code>-S -o program</code></td><td>アセンブリ <code>program.s</code> を出力する</td></tr>
   <tr><td><code>-C -o program.c</code></td><td>C ソース <code>program.c</code> を出力する</td></tr>
-  <tr><td><code>--complexity</code></td><td>計算量を表示する。<code>-o</code> の指定も受け付ける</td></tr>
+  <tr><td><code>--complexity</code></td><td>プログラム全体の計算量と AtCoder 向けの目安を表示する。<code>-o</code> の指定も受け付ける</td></tr>
 </table>
 <p>
   <code>-S</code> と <code>-C</code> は排他的です。<code>--complexity</code> は <code>-S</code>、
   <code>-C</code> と併用できません。コンパイルエラーは従来の診断を表示して終了します。
   実行ファイルは <code>~/.cache/spell/</code> に保存され、最後に使った時刻が新しい64件まで残ります。
+</p>
+
+<h3 id="search-complexity">プログラム全体の計算量と AtCoder の目安</h3>
+<p>
+  <code>spell --complexity main.sp</code> は、トップレベルの初期化と <code>main</code> から実行される処理をまとめ、
+  全体の時間計算量を1行目に <code>O(...)</code> で表示します。
+  入力を直接受け取った変数名（衝突や添字代入では <code>in@1</code> など）がサイズ変数になり、<code>B(stdin)</code> は標準入力全体のバイト数です。
+  整数入力の <code>where</code> / <code>::</code> による上限や定数を使って、ループ、配列の生成・連結・複製、
+  <code>unique</code>、<code>sort</code> / <code>sorted</code>、固定サイズ要素の <code>cumsum</code>、<code>Dict</code> の挿入・参照（期待償却 O(1)）を見積もります。
+</p>
+<ul>
+  <li><strong>時間 2 sec</strong> は単純操作換算で判定します。1e7 回以内は「収まりそう」、1e7 回超から 1e8 回までは要計測、1e8 回超は警告を表示します。実行環境、入出力待ち、入力バイトの処理時間、入力制約のデバッグ検査は数値判定の対象外です。</li>
+  <li><strong>メモリ 1024 MiB</strong> は配列や <code>Dict</code> のヘッダ、要素、推定できるディープコピーを含む累積確保量で判定します。繰り返し確保する領域も合算するため、警告が出た場合はピーク使用量を確認してください。スタックや入出力バッファは集計対象外です。</li>
+</ul>
+<p>
+  時間とメモリはいずれも静的な目安です。既定では全体の要約のみを表示し、未推定がある場合のみその理由を続けて出します。
+  値が分からない場合は「未推定」と表示し、既知部分だけで目安を超える場合も警告します。
+  通常の実行は従来通りで、推定は <code>--complexity</code> で参照できます。
+  LSP のホバーでは関数単位の内訳を参照できます。
 </p>
 
 <h3 id="search-debug-モードと-submit-モード">debug モードと submit モード</h3>
