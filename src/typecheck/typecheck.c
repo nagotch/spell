@@ -8541,6 +8541,15 @@ static void check_index_const(Node* node, Type* lt, Function* method) {
 static Type* check_index(Node* node) {
     Type* lt = check_node(node->left_child);
     Type* it = check_node(node->right_child);
+    if (node->constraint_index) {
+        if (lt->kind != TY_ARRAY || lt->elem->kind != TY_INT) {
+            error_node(node, "制約の添字付き項には整数配列が必要です");
+        }
+        if (it->kind != TY_INT) {
+            error_node(node->right_child, "制約の添字には整数が必要です");
+        }
+        return &ty_int;
+    }
     if (lt->kind == TY_TUPLE) {
         // タプルの添え字（step 157）: 定数だけが使え、要素型で
         // 型付く。範囲外はコンパイルエラー、動的な添え字は分解か

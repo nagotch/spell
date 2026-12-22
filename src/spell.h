@@ -637,6 +637,7 @@ struct Node {
     Token* literal_tok; // ND_STRLIT のデコード済みバイト列
     bool constraint_debug;
     bool constraint_chain_link;
+    bool constraint_index;
     InputDim* input_dims; // ND_INPUT_COUNT の次元別スロット
     int array_len;
     // 文字列リテラルの共有レジストリの ID（step 104、1始まり。

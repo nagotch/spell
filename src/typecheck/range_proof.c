@@ -3977,7 +3977,9 @@ static bool rp_constraint_operand(Node* operand, AffForm* form) {
         aff_const(form, 0);
         return aff_add_term(form, &rp_element_value, 1);
     }
-    return aff_form_of_expr(operand, form);
+    // Reuse the ordinary read identity and its write invalidation. A
+    // constraint does not record a completed access or prove its index safe.
+    return aff_expr(operand, form, true);
 }
 
 static bool rp_constraint_ge(const AffForm* a, const AffForm* b, const RpBounds* bounds) {

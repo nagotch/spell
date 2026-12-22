@@ -1464,6 +1464,7 @@ PAGES = [
     "intro": [
         "式 <code>in[n]</code> の実体です。<a href=\"read_int.html\">read_int</a> を n 回繰り返したものと同じです。",
         "個数形 <code>&gt;&gt; a[n] where(all(0 &lt;= v &lt; n for v in a))</code> は、入力配列の全要素に範囲を指定します。",
+        "<code>where(0 &lt;= a[i] &lt; n)</code> のように、添字で指定した整数要素にも制約を付けられます。",
     ],
     "sections": [
         ("example", {

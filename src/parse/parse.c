@@ -766,7 +766,7 @@ static Node* constraint_len(Node* array, Token* tok) {
     return len;
 }
 
-static Node* constraint_operand(Token* binder, bool grouped) {
+static Node* constraint_atom(Token* binder, bool grouped) {
     Token* start = token;
     bool negative = consume("-");
     if (token->kind == TK_NUM && (grouped || token->line == start->line)) {
@@ -783,12 +783,31 @@ static Node* constraint_operand(Token* binder, bool grouped) {
         && !memcmp(name->str, binder->str, name->len);
     Node* value = element ? create_node(ND_CONSTRAINT_VALUE) : create_ident_node(name);
     value->tok = name;
-    if (!element && (grouped || token->line == name->line) && consume(".")) {
+    return value;
+}
+
+static Node* constraint_operand(Token* binder, bool grouped) {
+    Node* value = constraint_atom(binder, grouped);
+    if (value->kind == ND_NUM || value->kind == ND_CONSTRAINT_VALUE
+            || (!grouped && token->line != value->tok->line)) {
+        return value;
+    }
+    Token* bracket = token;
+    if (consume("[")) {
+        Node* read = create_node(ND_INDEX);
+        read->tok = bracket;
+        read->constraint_index = true;
+        read->left_child = value;
+        read->right_child = constraint_atom(binder, true);
+        expect("]");
+        return read;
+    }
+    if (consume(".")) {
         if (!constraint_token(token, TK_IDENT, "len")) {
             constraint_error(token);
         }
         token = token->next;
-        value = constraint_len(value, name);
+        return constraint_len(value, value->tok);
     }
     return value;
 }
@@ -817,8 +836,11 @@ static Node* constraint_read_value(Node* value, int element_offset) {
     Node* copy = create_node(value->kind);
     *copy = *value;
     copy->next = NULL;
-    if (value->kind == ND_LEN) {
+    if (value->kind == ND_LEN || value->kind == ND_INDEX) {
         copy->left_child = constraint_read_value(value->left_child, element_offset);
+    }
+    if (value->kind == ND_INDEX) {
+        copy->right_child = constraint_read_value(value->right_child, element_offset);
     }
     return copy;
 }
