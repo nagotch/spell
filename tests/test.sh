@@ -25,6 +25,10 @@ compile_spell() {
 }
 
 tests=(
+    # step 278: 範囲ループは cur != end の単純なループになる。向き・両端を
+    # 含むか・rev の組み合わせと、int の端で回り込まないこと
+    'def num(r: Range) -> int { n = 7; for i in r { n = n * 10 + i; } return n; } def main() { if num(0..3) != 7012 or num(3..0) != 7210 or num(0..=3) != 70123 or num(3..=0) != 73210 or num((0..3).rev) != 7210 or num((3..0).rev) != 7012 or num((0..=3).rev) != 73210 or num(2..2) != 7 or num(2..=2) != 72 or num((2..2).rev) != 7 { return 1; } return 0; }|0'
+    'def main() { hi = 9223372036854775807; lo = -hi - 1; n = 0; for i in hi - 2..=hi { n += 1; } for i in lo + 2..=lo { n += 1; } for i in lo..lo + 3 { n += 1; } for i in lo + 3..lo { n += 1; } if n != 12 { return 1; } c = 0; for i in lo..=hi { c += 1; if c == 3 { break; } } for i in hi..=lo { c += 1; if c == 6 { break; } } return c; }|6'
     # step 273: ハッシュ表の位置は上位ビットから取る。上位や下位だけが違う
     # キーと、何度かの拡張をまたいでも引けること
     'def main() { d: Dict<int, int> = Dict(zero_int); h = 65536 * 65536 * 65536; i@3000: { d[i * h] = i; d[i * 65536 * 65536] += i; d[-i - 1] = i; } if d.len != 8999 { return 1; } i@3000: { if i > 0 and (d[i * h] != i or d[i * 65536 * 65536] != i) { return 2; } if d[-i - 1] != i or 7 + i * h in d { return 3; } } return 0; }|0'
