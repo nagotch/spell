@@ -54,6 +54,9 @@ struct Token {
     char* str;
     int len;
     int line;
+    // TK_STR だけが使う、ソース上の長さ（引用符とエスケープを含む）。
+    // len はデコード後の長さなので、診断の終端には使えない
+    int src_len;
     Token* prev;
     Token *next;
 };

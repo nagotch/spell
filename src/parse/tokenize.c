@@ -427,6 +427,7 @@ static Token* tokenize_str_literal(char** endptr, Token* last_token_ptr) {
     // 解釈されるため、混ぜると誤った位置になる）
     if (!spell_loading_prelude) {
         last_token_ptr->val = (long)(first - src) + 1;
+        last_token_ptr->src_len = (int)(*endptr - first);
     }
     return last_token_ptr;
 }
@@ -614,11 +615,24 @@ char* decode_fstr_literal(char* start, char* end, int* out_len, char* first, cha
 }
 
 long token_start(Token* tok) {
-    return tok->str - src;
+    if (tok->kind != TK_STR) {
+        return tok->str - src;
+    }
+    // 文字列トークンの str はデコード済みの別バッファを指すので、src との
+    // 差は取れない。利用者ソースのものは val に開始位置がある
+    if (tok->val > 0) {
+        return tok->val - 1;
+    }
+    // prelude と合成したトークンは位置を持たない。直前のトークンがあれば
+    // その終端を使う（少なくともソースの外は指さない）
+    return tok->prev ? token_end(tok->prev) : 0;
 }
 
 long token_end(Token* tok) {
-    return token_start(tok) + tok->len;
+    if (tok->kind == TK_STR && tok->val > 0) {
+        return token_start(tok) + tok->src_len;
+    }
+    return token_start(tok) + (tok->kind == TK_STR ? 0 : tok->len);
 }
 
 char* token_text(Token* tok) {

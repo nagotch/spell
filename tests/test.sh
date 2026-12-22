@@ -5147,6 +5147,12 @@ if ! python3 test_bounds_lsp.py; then
 fi
 n=$((n+1))
 
+if ! python3 test_token_pos.py; then
+    echo "step 273: unexpected string token diagnostic position"
+    fail_count=$((fail_count+1))
+fi
+n=$((n+1))
+
 if ! python3 test_oob_warning.py; then
     echo "step 269: unexpected CLI out-of-bounds warnings"
     fail_count=$((fail_count+1))
