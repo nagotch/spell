@@ -5152,6 +5152,11 @@ if [ "$BACKEND" = "asm" ]; then
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
+    if ! python3 test_flow_bounds.py; then
+        echo "step 265: range proof flow test failed"
+        fail_count=$((fail_count+1))
+    fi
+    n=$((n+1))
     if ! python3 test_run_mode.py; then
         echo "run mode CLI test failed"
         fail_count=$((fail_count+1))

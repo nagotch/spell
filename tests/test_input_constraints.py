@@ -36,6 +36,11 @@ def test_constraints(work):
         assert result.returncode == 1 and result.stdout == "", result
         assert all(word in result.stderr for word in words), result
 
+    def debug_output(source, data, output):
+        program.write_text(source)
+        result = run([SPELL, program], data)
+        assert (result.returncode, result.stdout, result.stderr) == (0, output, ""), result
+
     scalar = ">>n where(n >= 1)\n>>c- :: 0 <= c < n\n<<c\n"
     debug_failure(scalar, "0\n", "行 1", "n >= 1", "実値 0, 1")
     shadow_exit = "def exit(code: int) {}\ndef __spell_exit(code: int) {}\n"
@@ -68,6 +73,46 @@ def test_constraints(work):
     assert nested_checks >= 1
     assert nested_checks + 1 == check_columns(
         assembly(nested.replace(" :: all(0 <= v < n for v in a)", "")))
+
+    chain = (
+        ">>n\nl = [0; n]\nr = [0; n]\n"
+        "i@n: >>l[i] r[i] :: 0<=l[i]<r[i]<=1e9\n<<l r\n"
+    )
+    debug_output(chain, "2 0 1 3 4\n", "0 3 1 4\n")
+    debug_failure(chain, "2 0 1 3 2\n", "行 4", "0<=l[i]<r[i]<=1e9", "実値 3, 2")
+    debug_failure(chain, "1 0 1000000001\n", "行 4", "実値 1000000001, 1000000000")
+    submitted_chain = assembly(chain, "--submit")
+    plain_chain = assembly(chain.replace(" :: 0<=l[i]<r[i]<=1e9", ""), "--submit")
+    assert "__spell_input_constraint_failed" not in submitted_chain
+    assert len(submitted_chain.splitlines()) == len(plain_chain.splitlines())
+
+    indexed = ">>n i\n>>a[n] where(0 <= a[i] < n)\nb = [42; n]\n<<b[a[i]]\n"
+    debug_output(indexed, "2 -1 0 1\n", "42\n")
+    debug_failure(indexed, "2 1 0 2\n", "行 2", "0 <= a[i] < n", "実値 2, 2")
+    # The proof saves only the outer check. The erased constraint read
+    # cannot establish that evaluating a[i] itself is safe.
+    indexed_asm = assembly(indexed, "--submit")
+    plain_indexed = indexed.replace(" where(0 <= a[i] < n)", "")
+    assert "__spell_input_constraint_failed" not in indexed_asm
+    assert check_columns(indexed_asm) + 1 == check_columns(assembly(plain_indexed))
+    for data in ("2 2 0 1\n", "2 -3 0 1\n", "0 0\n"):
+        debug_failure(indexed, data, "範囲外", "2行目")
+
+    literal = indexed.replace("a[i]", "a[-1]")
+    debug_output(literal, "2 0 0 1\n", "42\n")
+    plain_literal = plain_indexed.replace("a[i]", "a[-1]")
+    assert check_columns(assembly(literal)) < check_columns(assembly(plain_literal))
+
+    for change, data in [
+        ("a[i] = n", "2 0 0 1\n"),
+        ("a[i] += n", "2 0 0 1\n"),
+        ("i = 1", "2 0 0 2\n"),
+        ("a = [n; n]", "2 0 0 1\n"),
+    ]:
+        changed = indexed.replace("<<b[a[i]]", f"{change}\n<<b[a[i]]")
+        changed_plain = changed.replace(" where(0 <= a[i] < n)", "")
+        assert check_columns(assembly(changed)) == check_columns(assembly(changed_plain))
+        debug_failure(changed, data, "範囲外", "5行目")
 
     # A proof about the original array must survive neither a shrink nor a
     # write through an explicit writable borrow or an iteration variable.
@@ -111,6 +156,9 @@ def test_constraints(work):
         (">>n where(n++ < 2)\n", "制約"),
         (">>n where(n.foo < 2)\n", "制約"),
         (">>n where(n.len < 2)\n", "組込み配列"),
+        (">>n where(n[0] < 2)\n", "整数配列"),
+        ("i = (0, 0)\n>>a[1] where(a[i] < 2)\n", "添字には整数"),
+        (">>a[1] where(a[0 + 0] < 2)\n", "]"),
         (">>n where(n < 2 || n > 3)\n", "エラー"),
     ]
     for source, message in invalid:

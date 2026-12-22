@@ -164,9 +164,13 @@ print(a + b + c)</pre>
   <figcaption>整数と整数配列の入力制約</figcaption>
 <pre>&gt;&gt; n where(n &gt;= 1)
 &gt;&gt; c- d- :: 0 &lt;= c &lt; n &amp;&amp; 0 &lt;= d &lt; n
-&gt;&gt; a-[n] where(all(0 &lt;= v &lt; n for v in a))</pre>
+&gt;&gt; a-[n] where(all(0 &lt;= v &lt; n for v in a))
+l = [0; n]
+r = [0; n]
+i@n: &gt;&gt; l[i] r[i] :: 0 &lt;= l[i] &lt; r[i] &lt;= 1e9</pre>
 </figure>
-<p>整数の名前とリテラル、組込み配列の <code>.len</code> を <code>&lt;</code>、<code>&lt;=</code>、<code>&gt;</code>、<code>&gt;=</code>、<code>==</code>、<code>!=</code> で比較できます。連鎖比較は隣り合う項の比較をすべて満たすことを表し、条件は <code>&amp;&amp;</code> または <code>and</code> でつなげます。<code>all(条件 for v in a)</code> は整数配列 <code>a</code> の全要素に条件を課します。空配列では真です。呼び出し、更新式、任意のメソッドは条件に書けません。</p>
+<p>整数の名前とリテラル、組込み配列の <code>.len</code>、整数配列の要素 <code>a[i]</code> を <code>&lt;</code>、<code>&lt;=</code>、<code>&gt;</code>、<code>&gt;=</code>、<code>==</code>、<code>!=</code> で比較できます。連鎖比較は隣り合う項の比較をすべて満たすことを表し、条件は <code>&amp;&amp;</code> または <code>and</code> でつなげます。<code>all(条件 for v in a)</code> は整数配列 <code>a</code> の全要素に条件を課します。空配列では真です。呼び出し、更新式、任意のメソッドは条件に書けません。</p>
+<p>制約の添字には整数の名前かリテラルを使います。負の添字は通常の配列参照と同じく末尾から数えます。デバッグ時に制約の評価で添字が配列の範囲を外れると、通常の範囲外エラーで停止します。要素の値域は後続の証明に使われ、配列や添字の書き換えでその参照先や値が変わりうるときに失効します。</p>
 <p><code>spell main.sp</code> と <code>--debug</code> では、条件を破ると行番号・条件・比較した実値を標準エラーに出して停止します。<code>all</code> では、最初に違反した要素の 0 始まりの添字も出します。提出モードでは入力制約の実行時検査を生成せず、以降の添字範囲の証明に使います。提出時に制約を破った場合の動作は未定義です。書き換えや借用などで条件が維持されると示せなくなった場合は、必要な添字検査を残します。</p>
 <p><code>&gt;&gt; a where</code> は従来どおり <code>a</code> と <code>where</code> への入力です。制約の <code>where</code> は入力対象に続けて、括弧付きで書きます。</p>
 
