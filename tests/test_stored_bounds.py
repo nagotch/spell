@@ -142,6 +142,105 @@ print(a[d[key]], a[d[key] - 1])
     assert compile_program(factory) == 2
     bounds_error("0 8\n")
 
+    tuples = """>>n m
+edges = []
+@m:
+    >>u v c :: 0 <= u < n && 0 <= v < n
+    edges <- (c, u, v)
+edges.sort()
+dp = [7; n]
+updates = []
+x@edges:
+    c, u, v = x
+    updates <- (v, dp[u] + c)
+    updates <- (u, dp[v] + c)
+x@updates:
+    k, value = x
+    print(k, value, dp[k])
+"""
+    assert compile_program(tuples) == 0
+    output("0 0\n", "")
+    output("2 2\n0 1 9\n1 0 3\n", "0 10 7\n1 10 7\n1 16 7\n0 16 7\n")
+    unverified = tuples.replace("edges.sort()", "edges <- (0, n, n)\nedges.sort()")
+    assert compile_program(unverified) >= 2
+    bounds_error("2 0\n")
+    borrowed = "def replace(rw a: [(int,int,int)], n: int) { a[0] = (0,n,n); }\n" + (
+        tuples.replace("edges.sort()", "replace(edges, n)\nedges.sort()"))
+    assert compile_program(borrowed) >= 2
+    bounds_error("2 1\n0 1 9\n")
+    overwritten = tuples.replace("edges.sort()", "edges.sort()\nedges[0] = (0,n,n)")
+    assert compile_program(overwritten) >= 2
+    bounds_error("2 1\n0 1 9\n")
+    comparator = tuples.replace("edges.sort()", "edges.sort_with((a, b) => a[0] < b[0])")
+    assert compile_program(comparator) >= 2
+    output("2 1\n0 1 9\n", "1 16 7\n0 16 7\n")
+    shifted = tuples.replace("dp = [7; n]", "n = 1\ndp = [7; n]")
+    # Assignment to the bound invalidates the collection certificate.
+    assert compile_program(shifted) >= 1
+    bounds_error("2 1\n0 1 9\n")
+
+    decrement = """>>n :: n >= 1
+>>a[n] where(all(1 <= v <= n for v in a))
+x@a:x--
+cnt = [0; n]
+x@a:cnt[x]++
+print(cnt)
+"""
+    assert compile_program(decrement) == 0
+    output("1\n1\n", "1\n")
+    output("3\n1 3 3\n", "1 0 2\n")
+    partial = decrement.replace("x@a:x--", "x@a:{ x--; break; }")
+    assert compile_program(partial) >= 1
+    bounds_error("2\n1 2\n")
+    duplicate = decrement.replace("x@a:x--", "x@a:{ x--; x--; }")
+    assert compile_program(duplicate) >= 1
+    output("1\n1\n", "1\n")  # -1 remains a valid negative index.
+    resize = decrement.replace("x@a:x--", "x@a:{ x--; a <- n + 1; break; }")
+    assert compile_program(resize) >= 1
+    bounds_error("2\n1 2\n")
+    borrowed = "def replace(rw a: [int], n: int) { a[0] = n; }\n" + (
+        decrement.replace("cnt = ", "replace(a, n)\ncnt = "))
+    assert compile_program(borrowed) >= 1
+    bounds_error("1\n1\n")
+    copy = decrement.replace("cnt = ", "b = a\nb[0] = n\ncnt = ")
+    output_checks = compile_program(copy)
+    assert output_checks == 0, output_checks
+    output("1\n1\n", "1\n")
+    alias = decrement.replace("print(cnt)", """q = Deque()
+q <- 0
+other = q
+other <- n
+unused <- q
+i <- q
+print(cnt[a[i]])
+""")
+    assert compile_program(alias) >= 1
+    bounds_error("1\n1\n")
+
+    windows = """>>n :: 1 <= n <= 200000
+>>>s
+cnt = 0
+x@s:?x == "1":cnt++
+a = [7; n + 1]
+i@0..=(n-cnt): print(a[i+cnt])
+"""
+    assert compile_program(windows) == 1
+    output("1\n1\n", "7\n")
+    bounds_error("1\n11\n")
+    bounded = windows.replace("i@0", "?cnt<=n: i@0")
+    assert compile_program(bounded) == 0
+    output("1\n0\n", "7\n7\n")
+
+    sentinel = """>>W
+dp = [0, 1]
+ans = dp.len - 1
+@?dp[ans]>W:ans--
+print(ans)
+"""
+    assert compile_program(sentinel) == 1
+    output("0\n", "0\n")
+    bounds_error("-1\n")
+
 
 with tempfile.TemporaryDirectory() as directory:
     test_bounds(Path(directory))

@@ -497,7 +497,7 @@ static bool rp_form_mentions_call_writable_global(const AffForm* f) {
 
 enum {
     RP_REMAINDER = 2, RP_GE, RP_WRAP, RP_ELEMENT, RP_NE,
-    RP_COLLECTION, RP_NONEMPTY, RP_DSU_COUNT,
+    RP_COLLECTION, RP_NONEMPTY, RP_DSU_COUNT, RP_TUPLE_VALUE, RP_TUPLE_CAPTURE,
 };
 static const AffAtom rp_element_value = {.kind = AFF_VAR, .off = -1};
 
@@ -505,6 +505,7 @@ typedef struct {
     RpKey key;
     int kind;   // 等式、剰余の除数、不等式、または巻き戻りを含む等式
     AffForm form;
+    unsigned components; // bounded integer components of a tuple
     bool clamped; // LEN = max(0, form), using the runtime int count
 } RpFact;
 
@@ -562,6 +563,7 @@ static void rp_facts_add(RpFacts* fs, const RpFact* fact) {
 
 static bool rp_fact_matches(const RpFact* a, const RpFact* b) {
     return a->kind == b->kind && a->clamped == b->clamped
+        && a->components == b->components
         && (a->kind == RP_GE || rp_key_eq(&a->key, &b->key))
         && aff_eq(&a->form, &b->form);
 }
@@ -614,7 +616,7 @@ static void rp_facts_drop_len(RpFacts* fs, const RpKey* key) {
     AffAtom la = rp_len_atom(key);
     for (int i = fs->n - 1; i >= 0; i--) {
         if (((fs->v[i].kind == AFF_LEN || fs->v[i].kind == RP_ELEMENT
-                    || fs->v[i].kind == RP_NONEMPTY)
+                    || fs->v[i].kind == RP_TUPLE_CAPTURE || fs->v[i].kind == RP_NONEMPTY)
                 && rp_key_eq(&fs->v[i].key, key))
                 || rp_form_mentions_atom(&fs->v[i].form, &la)) {
             rp_facts_remove_at(fs, i);
@@ -1438,7 +1440,7 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     for (int i = facts->n - 1; i >= 0; i--) {
         RpFact* fact = &facts->v[i];
         if (!rp_read_dependencies_untouched(&fact->form, eff)
-                || (fact->kind == RP_ELEMENT
+                || ((fact->kind == RP_ELEMENT || fact->kind == RP_TUPLE_CAPTURE)
                 && (eff->writes_unknown_elements
                     || (eff->writes_places && rp_rw_key(&fact->key))
                     || rp_touched(eff->elements, eff->nelements, &fact->key)))) {
@@ -1936,13 +1938,14 @@ static bool rp_ge(const AffForm* a, const AffForm* b, const RpBounds* bounds) {
 
 // Only instances whose uses are accounted for here can supply content bounds.
 // A class value has reference semantics, so even a plain copy is an escape.
-typedef enum { RP_ROWS, RP_DICT, RP_QUEUE } RpCollectionKind;
+typedef enum { RP_ROWS, RP_DICT, RP_QUEUE, RP_TUPLES } RpCollectionKind;
 typedef struct {
     Node* init;
     RpKey key;
     RpCollectionKind kind;
     AffForm length;
     bool nonnegative;
+    unsigned components;
     bool valid;
     Node** writes;
     int nwrites;
@@ -2913,6 +2916,13 @@ static bool rp_collection_uses(RpCollection* c, Node* chain, Node* parent,
         if (rp_slot_key(e, &c->key) && (!parent || parent != c->init
                 || parent->left_child != e)) {
             if (!parent || parent->left_child != e) {
+                if (c->kind == RP_TUPLES && parent && parent->kind == ND_ASSIGN
+                        && parent->right_child == e && rp_row_iteration(parent)) {
+                    if (!statements) {
+                        break;
+                    }
+                    continue;
+                }
                 return false;
             }
             if (c->kind == RP_ROWS) {
@@ -2925,6 +2935,20 @@ static bool rp_collection_uses(RpCollection* c, Node* chain, Node* parent,
                 if (grandparent->kind == ND_APPEND && grandparent->left_child == parent) {
                     rp_collection_write(c, grandparent);
                 } else if (grandparent->right_child != parent || !rp_row_iteration(grandparent)) {
+                    return false;
+                }
+            } else if (c->kind == RP_TUPLES) {
+                if (parent->kind == ND_APPEND) {
+                    rp_collection_write(c, parent);
+                } else if (parent->kind == ND_INDEX) {
+                    if (!grandparent || (grandparent->kind != ND_TINDEX
+                            && (grandparent->kind != ND_ASSIGN
+                                || grandparent->right_child != parent
+                                || grandparent->left_child == parent))) {
+                        return false;
+                    }
+                } else if (parent->kind != ND_LEN
+                        && !rp_plain_array_sort(parent)) {
                     return false;
                 }
             } else if (c->kind == RP_DICT) {
@@ -3043,7 +3067,7 @@ static void rp_validate_write(Node* stmt, const RpFacts* facts, const RpCtx* ctx
     if (c->kind == RP_DICT && value) {
         value = value->next;
     }
-    if (!value || !value->type || value->type->kind != TY_INT) {
+    if (!value || !value->type || (c->kind != RP_TUPLES && value->type->kind != TY_INT)) {
         c->valid = false;
         return;
     }
@@ -3075,6 +3099,23 @@ static void rp_validate_write(Node* stmt, const RpFacts* facts, const RpCtx* ctx
         }
         c->valid &= aff_combine(&hi, &hi, &(AffForm){.c = 1}, -1);
     }
+    if (c->kind == RP_TUPLES) {
+        value = rp_unwrap_copy(value);
+        if (!c->valid || value->kind != ND_TUPLE || !rp_integer_tuple(value->type)) {
+            c->valid = false;
+            return;
+        }
+        unsigned bit = 1;
+        for (Node* part = value->args; part && bit; part = part->next, bit <<= 1) {
+            if ((c->components & bit) && (part->type->kind != TY_INT
+                    || !rp_stored_value_in_range(part, &lo, &hi, bounds, ctxs))) {
+                c->components &= ~bit;
+            }
+        }
+        c->components &= bit - 1;
+        c->valid = c->components != 0;
+        return;
+    }
     long one;
     if (c->kind == RP_DICT && value->kind == ND_BINOP && value->op.binop == OP_ADD
             && const_int_value(value->right_child, &one) && one == 1) {
@@ -3091,9 +3132,10 @@ static void rp_validate_write(Node* stmt, const RpFacts* facts, const RpCtx* ctx
 static void rp_activate_collection(Node* stmt, RpFacts* facts) {
     for (int i = 0; i < rp_collection_count; i++) {
         RpCollection* c = &rp_collections[i];
-        if (c->init == stmt && c->valid) {
+        if (c->init == stmt && c->valid && (c->kind != RP_TUPLES || c != rp_certifying)) {
             rp_facts_add(facts, &(RpFact){
-                .key = c->key, .kind = RP_COLLECTION, .form = c->length});
+                .key = c->key, .kind = RP_COLLECTION, .form = c->length,
+                .components = c->components});
         }
     }
 }
@@ -3132,6 +3174,69 @@ static void rp_store_collection_value(Node* stmt, const RpFacts* before,
         } else {
             rp_assume_ge(after, &value, &lo, false);
             rp_assume_ge(after, &hi, &value, false);
+        }
+    }
+}
+
+// Read an immutable tuple, carry its component mask through the temporary
+// used by destructuring, then turn each selected component into scalar bounds.
+static void rp_store_tuple_value(Node* stmt, const RpFacts* before,
+                                 RpFacts* after, const RpEffects* effects) {
+    Node* dest = stmt->left_child;
+    Node* rhs = rp_unwrap_copy(stmt->right_child);
+    if (!dest || dest->kind != ND_LVAR || !rhs || !rhs->type) {
+        return;
+    }
+    RpKey target = rp_key_of_node(dest);
+    if (!rp_safe_read_slot(dest) || rp_keyset_has(&rp_escaped, &target)) {
+        return;
+    }
+    while (rhs->kind == ND_TCOPY) {
+        rhs = rhs->left_child;
+    }
+    Node* base = rhs;
+    if (rhs->kind == ND_INDEX || rhs->kind == ND_TINDEX) {
+        base = rhs->left_child;
+    }
+    if (!rp_slot(base) || !rp_safe_read_slot(base)) {
+        return;
+    }
+    RpKey source = rp_key_of_node(base);
+    AffAtom slot = base->type && base->type->kind == TY_ARRAY
+        ? rp_len_atom(&source) : rp_var_atom(&source);
+    if (!rp_atom_untouched(&slot, effects) || rp_keyset_has(&rp_escaped, &source)) {
+        return;
+    }
+    for (int i = 0; i < before->n; i++) {
+        RpFact fact = before->v[i];
+        if (!rp_key_eq(&source, &fact.key)
+                || rp_form_mentions_key(&fact.form, &target)
+                || (fact.kind != RP_COLLECTION && fact.kind != RP_TUPLE_CAPTURE
+                    && fact.kind != RP_TUPLE_VALUE)) {
+            continue;
+        }
+        // Tuple certificates use a literal bound or a single count slot.
+        if (!fact.components || (fact.form.n && !rp_atom_untouched(&fact.form.atoms[0], effects))) {
+            continue;
+        }
+        if (rhs->kind == ND_TINDEX) {
+            if (fact.kind != RP_TUPLE_VALUE || rhs->val < 0
+                    || rhs->val >= (long)(sizeof(unsigned) * CHAR_BIT)
+                    || !(fact.components & (1u << rhs->val))) {
+                continue;
+            }
+            AffForm value = {.n = 1, .atoms = {rp_var_atom(&target)}, .coeff = {1}};
+            rp_assume_ge(after, &value, &(AffForm){0}, false);
+            rp_assume_ge(after, &fact.form, &value, true);
+        } else if ((rhs->kind == ND_INDEX && fact.kind != RP_TUPLE_VALUE)
+                || (rp_slot(rhs) && fact.kind == RP_TUPLE_VALUE)) {
+            fact.key = target;
+            fact.kind = RP_TUPLE_VALUE;
+            rp_facts_add(after, &fact);
+        } else if (rp_slot(rhs) && fact.kind == RP_COLLECTION && rp_row_iteration(stmt)) {
+            fact.key = target;
+            fact.kind = RP_TUPLE_CAPTURE;
+            rp_facts_add(after, &fact);
         }
     }
 }
@@ -3846,6 +3951,81 @@ static bool rp_guarded_sum(Node* first, const RpCtx* inner, const RpFacts* facts
     return false;
 }
 
+// The live array loop reads ordinal k, advances it, and writes back to
+// k before testing the length again. Accept only a single unit decrement
+// and that generated writeback. There is no other exit from the body.
+static void rp_array_decrement(Node* loop, const RpFacts* entry, RpFacts* exit) {
+    Node* source = loop->proof_array_source;
+    if (!source || !rp_safe_read_slot(source) || !source->type
+            || source->type->kind != TY_ARRAY || source->type->elem->kind != TY_INT) {
+        return;
+    }
+    RpKey array = rp_key_of_node(source);
+    if (rp_keyset_has(&rp_escaped, &array)) {
+        return;
+    }
+    Node* bind = loop->then->body;
+    Node* advance = bind->next;
+    Node* body = advance->next;
+    Node* writeback = body ? body->next : NULL;
+    if (!body || body->kind != ND_BLOCK || body->drop_frees
+            || loop->then->drop_frees || !writeback || writeback->next
+            || writeback->kind != ND_ASSIGN || writeback->reresolve
+            || writeback->left_child->kind != ND_INDEX
+            || !writeback->left_child->idx_trusted
+            || !rp_slot_key(writeback->left_child->left_child,
+                            &(RpKey){.off = loop->complexity_iter_off})) {
+        return;
+    }
+    Node* ordinal = writeback->left_child->right_child;
+    long amount;
+    if (ordinal->kind != ND_BINOP || ordinal->op.binop != OP_SUB
+            || !rp_same_slot(ordinal->left_child, advance->left_child)
+            || !const_int_value(ordinal->right_child, &amount) || amount != 1) {
+        return;
+    }
+    Node* decrement = body->body;
+    Node* variable = bind->left_child;
+    if (!decrement || decrement->next || decrement->kind != ND_ASSIGN
+            || !rp_same_slot(decrement->left_child, variable)
+            || !rp_same_slot(writeback->right_child, variable)
+            || !rp_safe_read_slot(variable)) {
+        return;
+    }
+    RpKey key = rp_key_of_node(variable);
+    Node* rhs = decrement->right_child;
+    if (rp_keyset_has(&rp_escaped, &key) || rhs->kind != ND_BINOP || rhs->op.binop != OP_SUB
+            || !rp_same_slot(rhs->left_child, variable)
+            || !const_int_value(rhs->right_child, &amount) || amount != 1) {
+        return;
+    }
+    RpEffects clean = {0}, effects = {0};
+    RpHyp hyp = {0};
+    RpBounds bounds = {entry, &clean, NULL, &hyp};
+    if (!rp_element_enclosed(source, &(AffForm){.c = 1}, true, &bounds)) {
+        return;
+    }
+    rp_scan_expr(loop->then, &effects);
+    rp_scan_expr(loop->cond, &effects);
+    for (int i = 0; i < entry->n; i++) {
+        RpFact fact = entry->v[i];
+        AffForm translated;
+        // If before >= L then after >= L-1, and likewise for the upper
+        // bound. Dependencies on slots written by the loop are excluded.
+        if (!rp_element_form(&fact, &array, &rp_element_value, &effects, &translated)) {
+            continue;
+        }
+        for (int j = 0; j < translated.n; j++) {
+            if (aff_atom_eq(&translated.atoms[j], &rp_element_value)
+                    && aff_add_scaled(&fact.form, &translated, 1,
+                                      &(AffForm){.c = 1}, translated.coeff[j])) {
+                rp_facts_add(exit, &fact);
+                break;
+            }
+        }
+    }
+}
+
 static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     // 条件・本体で変わらない事実は、初回、すべての戻り辺、
     // break を含む脱出辺で共通する。
@@ -3962,6 +4142,9 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         rp_walk_stmt(block, &bf, inner);
     }
     rp_facts_dispose(&bf);
+    if (writes_capture) {
+        rp_array_decrement(stmt, facts, &head);
+    }
     if (stmt->then->kind == ND_BLOCK && stmt->then->body) {
         Node* user_body = stmt->proof_string_scan_body
             ? stmt->proof_string_scan_body : stmt->then->body->next;
@@ -4299,6 +4482,7 @@ static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         }
         if (rp_collection_count) {
             rp_store_collection_value(stmt, &before, facts, &eff);
+            rp_store_tuple_value(stmt, &before, facts, &eff);
             rp_facts_dispose(&before);
             rp_activate_collection(stmt, facts);
         }
@@ -4637,6 +4821,14 @@ static bool rp_empty_rows(Node* rhs) {
     return fill && fill->kind == ND_ARRAY && fill->array_len == 0;
 }
 
+// An empty literal can still have an unresolved element type. The typed
+// append arguments are checked during certification.
+static bool rp_empty_tuple_array(Node* rhs, const Type* type) {
+    return rhs && rhs->kind == ND_ARRAY && rhs->array_len == 0 && !rhs->body
+        && type && type->kind == TY_ARRAY
+        && (type->elem->kind == TY_TUPLE || type->elem->kind == TY_UNKNOWN);
+}
+
 typedef struct {
     Node* inits[RP_COLLECTION_LIMIT];
     int ninits;
@@ -4644,6 +4836,8 @@ typedef struct {
     int nsources;
     RpKey arrays[RP_COLLECTION_LIMIT];
     int narrays;
+    AffForm counts[RP_COLLECTION_LIMIT];
+    int ncounts;
 } RpCollectionInputs;
 
 static void rp_find_collection_inputs(Node* chain, RpCollectionInputs* inputs) {
@@ -4662,8 +4856,23 @@ static void rp_find_collection_inputs(Node* chain, RpCollectionInputs* inputs) {
                 }
             }
             Node* rhs = rp_unwrap_copy(n->right_child);
+            AffForm count;
+            bool clamped;
+            if (target->type && target->type->kind == TY_ARRAY && target->type->elem->kind == TY_INT
+                    && inputs->ncounts < RP_COLLECTION_LIMIT
+                    && rp_len_form_of_rhs(rhs, &count, &clamped)
+                    && (count.n == 0 || (count.n == 1 && count.c == 0
+                        && count.atoms[0].kind == AFF_VAR && count.coeff[0] == 1))) {
+                int i = 0;
+                while (i < inputs->ncounts && !aff_eq(&inputs->counts[i], &count)) {
+                    i++;
+                }
+                if (i == inputs->ncounts) {
+                    inputs->counts[inputs->ncounts++] = count;
+                }
+            }
             if (inputs->ninits < RP_COLLECTION_LIMIT
-                    && (rp_empty_rows(rhs) || rp_zero_constructor(rhs, "Deque", 1)
+                    && (rp_empty_rows(rhs) || rp_empty_tuple_array(rhs, n->left_child->type) || rp_zero_constructor(rhs, "Deque", 1)
                         || rp_zero_constructor(rhs, "Dict", 2))) {
                 inputs->inits[inputs->ninits++] = n;
             }
@@ -4685,17 +4894,22 @@ static void rp_find_collection_inputs(Node* chain, RpCollectionInputs* inputs) {
 // verify later writes, but access flags and warnings are produced only in
 // the final walk, once every write has been accounted for.
 static bool rp_certify_collection(Node* init, RpCollectionKind kind, const RpKey* bound,
-                                  bool nonnegative) {
+                                  bool nonnegative, const AffForm* count) {
     if (rp_collection_count == RP_COLLECTION_LIMIT) {
         return false;
     }
     RpCollection c = {.init = init, .key = rp_key_of_node(init->left_child),
         .kind = kind, .nonnegative = nonnegative, .valid = true};
-    AffAtom len = rp_len_atom(bound);
-    aff_add_term(&c.length, &len, 1);
-    int param = bound->global ? -1 : layout_param_index(bound->off);
+    if (count) {
+        c.length = *count;
+        c.components = UINT_MAX;
+    } else {
+        AffAtom len = rp_len_atom(bound);
+        aff_add_term(&c.length, &len, 1);
+    }
+    int param = !bound || bound->global ? -1 : layout_param_index(bound->off);
     if ((param >= 0 && param < rp_function->nparams)
-            || rp_keyset_has(&rp_escaped, bound)
+            || (bound && rp_keyset_has(&rp_escaped, bound))
             || rp_aliasable_slot(init->left_child) || rp_keyset_has(&rp_escaped, &c.key)
             || (c.key.global && rp_call_may_write_global(&c.key))
             || !rp_collection_uses(&c, rp_function->body, NULL, NULL, true)
@@ -4727,8 +4941,8 @@ static void rp_certify_collections(void) {
         Node* init = inputs.inits[i];
         if (rp_empty_rows(rp_unwrap_copy(init->right_child))) {
             RpKey key = rp_key_of_node(init->left_child);
-            if (!rp_certify_collection(init, RP_ROWS, &key, true)) {
-                rp_certify_collection(init, RP_ROWS, &key, false);
+            if (!rp_certify_collection(init, RP_ROWS, &key, true, NULL)) {
+                rp_certify_collection(init, RP_ROWS, &key, false, NULL);
             }
         }
     }
@@ -4736,9 +4950,15 @@ static void rp_certify_collections(void) {
     for (int i = 0; i < inputs.ninits; i++) {
         Node* init = inputs.inits[i];
         Node* rhs = rp_unwrap_copy(init->right_child);
-        if (rp_zero_constructor(rhs, "Dict", 2)) {
+        if (rp_empty_tuple_array(rhs, init->left_child->type)) {
+            for (int j = 0; j < inputs.ncounts; j++) {
+                if (rp_certify_collection(init, RP_TUPLES, NULL, true, &inputs.counts[j])) {
+                    break;
+                }
+            }
+        } else if (rp_zero_constructor(rhs, "Dict", 2)) {
             for (int j = 0; j < inputs.nsources; j++) {
-                if (rp_certify_collection(init, RP_DICT, &inputs.enum_sources[j], true)) {
+                if (rp_certify_collection(init, RP_DICT, &inputs.enum_sources[j], true, NULL)) {
                     break;
                 }
             }
@@ -4746,11 +4966,11 @@ static void rp_certify_collections(void) {
             bool proved = false;
             for (int j = 0; j < graphs && !proved; j++) {
                 RpCollection* graph = &rp_collections[j];
-                proved = rp_certify_collection(init, RP_QUEUE, &graph->key, graph->nonnegative);
+                proved = rp_certify_collection(init, RP_QUEUE, &graph->key, graph->nonnegative, NULL);
             }
             for (int j = 0; j < inputs.narrays && !proved; j++) {
-                proved = rp_certify_collection(init, RP_QUEUE, &inputs.arrays[j], true)
-                    || rp_certify_collection(init, RP_QUEUE, &inputs.arrays[j], false);
+                proved = rp_certify_collection(init, RP_QUEUE, &inputs.arrays[j], true, NULL)
+                    || rp_certify_collection(init, RP_QUEUE, &inputs.arrays[j], false, NULL);
             }
         }
     }
