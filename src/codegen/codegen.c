@@ -3984,11 +3984,11 @@ static void gen_rax_copy(Node* node) {
     emit_copy_array_typed_call(node->type);
 }
 
-// スタック先頭にあるレコードへ左から格納する。子リテラルは
-// 親の領域で直接構築し、場所からのコピーもそこへ書き込む。
-static void gen_tuple_components(Node* node, int base) {
+// スタック先頭にあるレコードへ左から格納する。rcx_valid が true のときは
+// rcx が既にレコード先頭を指している。子リテラルは親の領域で直接構築し、
+// 場所からのコピーもそこへ書き込む。
+static void gen_tuple_components(Node* node, int base, bool rcx_valid) {
     Type* type = node->type;
-    bool rcx_valid = false;
     int i = 0;
     for (Node* e = node->args; e; e = e->next, i++) {
         int slot = base + layout_tuple_component_offset(i);
@@ -4026,7 +4026,7 @@ static void gen_tuple_components(Node* node, int base) {
 
         int payload = layout_tuple_payload_offset(type, i);
         if (e->kind == ND_TUPLE) {
-            gen_tuple_components(e, base + payload);
+            gen_tuple_components(e, base + payload, false);
             printf("mov rcx, [rsp]\n");
             printf("lea rax, [rcx + %d]\n", base + payload);
             printf("mov [rcx + %d], rax\n", slot);
@@ -4083,8 +4083,24 @@ static void gen_rax_tuple(Node* node) {
         emit_call(new_label(), NULL, 6, "calloc");
         emit_tuple_alloc_count(TUPLE_ALLOC_LITERAL);
     }
+    bool all_simple = node->args && cg_all_simple_elems(node->args, true);
+    if (all_simple) {
+        int i = 0;
+        for (Node* e = node->args; e; e = e->next, i++) {
+            if (node->type->elems[i]->kind == TY_TUPLE) {
+                all_simple = false;
+                break;
+            }
+        }
+    }
+    if (all_simple) {
+        printf("mov rcx, rax\n");
+        gen_tuple_components(node, 0, true);
+        printf("mov rax, rcx\n");
+        return;
+    }
     emit_push("rax");
-    gen_tuple_components(node, 0);
+    gen_tuple_components(node, 0, false);
     emit_pop("rax");
 }
 
