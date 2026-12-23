@@ -7296,6 +7296,9 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args->next);
         return &ty_int;
     }
+    if (node->builtin == BUILTIN_INT_ARRAY_REV) {
+        return check_node(node->args);
+    }
     if (node->builtin == BUILTIN_INT_TO_STR || node->builtin == BUILTIN_STR_UPPER
             || node->builtin == BUILTIN_STR_LOWER
             || node->builtin == BUILTIN_STR_STRIP
@@ -13231,6 +13234,33 @@ static void lower_prelude_str_add(Function* fn) {
     fn->body = ret;
 }
 
+static void lower_prelude_int_array_rev(Function* fn) {
+    if (!fn->from_prelude || !fn->klass || !fn->klass->origin
+            || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
+            || fn->nparams != 1 || fn->len != 3 || memcmp(fn->name, "rev", 3)
+            || !fn->body) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_int_array_rev";
+    call->len = (int)strlen(call->name);
+    call->tok = tok;
+    call->builtin = BUILTIN_INT_ARRAY_REV;
+    call->args = self;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
 static void check_function_body(Function* fn) {
     lower_prelude_str_unary(fn, "upper", "__rt_spell_str_upper", BUILTIN_STR_UPPER, true);
     lower_prelude_str_unary(fn, "lower", "__rt_spell_str_lower", BUILTIN_STR_LOWER, true);
@@ -13243,6 +13273,7 @@ static void check_function_body(Function* fn) {
     lower_prelude_array_eq(fn);
     lower_prelude_int_array_count(fn);
     lower_prelude_int_array_max(fn);
+    lower_prelude_int_array_rev(fn);
     lower_prelude_str_pair(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);

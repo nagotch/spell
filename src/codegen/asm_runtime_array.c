@@ -168,6 +168,41 @@ void asm_emit_rt_int_array_min(void) {
     emit_rt_int_array_extremum(true);
 }
 
+// rdi = self ([int])。要素を逆順にした新しい [int] を返す。
+void asm_emit_rt_int_array_rev(void) {
+    int header = layout_array_header_bytes();
+    int word = layout_word_bytes();
+    int loop = cg_new_label();
+    int done = cg_new_label();
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレスと24バイトの作業領域
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_REV));
+    printf("sub rsp, 24\n");
+    printf("mov [rsp], rdi\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("mov [rsp+8], rcx\n");
+    printf("lea rdi, [rcx*%d+%d]\n", word, header);
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+8]\n");
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("add rax, %d\n", header);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", done);
+    printf("mov rsi, [rsp]\n");
+    printf("lea rsi, [rsi+rcx*%d-%d]\n", word, word);
+    printf("mov rdi, rax\n");
+    printf(".L%d:\n", loop);
+    printf("mov rdx, [rsi]\n");
+    printf("mov [rdi], rdx\n");
+    printf("sub rsi, %d\n", word);
+    printf("add rdi, %d\n", word);
+    printf("dec rcx\n");
+    printf("jnz .L%d\n", loop);
+    printf(".L%d:\n", done);
+    printf("add rsp, 24\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 // ---- キャッシュ付き区間和の構造記述子・ランタイム本体 ----
 
 typedef struct RsDesc {
