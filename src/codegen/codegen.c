@@ -5403,7 +5403,10 @@ static void gen_discard(Node* node) {
             if (rhs->kind == ND_BINOP
                     && (!spell_debug_mode
                         || rhs->op.binop == OP_WADD || rhs->op.binop == OP_WSUB
-                        || rhs->op.binop == OP_WMUL)
+                        || rhs->op.binop == OP_WMUL
+                        || rhs->op.binop == OP_BITAND || rhs->op.binop == OP_BITOR
+                        || rhs->op.binop == OP_BITXOR || rhs->op.binop == OP_SHL
+                        || rhs->op.binop == OP_SHR)
                     && rhs->type && rhs->type->kind == TY_INT
                     && rhs->left_child->type && rhs->left_child->type->kind == TY_INT
                     && rhs->right_child->type && rhs->right_child->type->kind == TY_INT) {
@@ -5498,6 +5501,94 @@ static void gen_discard(Node* node) {
                         printf("imul %s, [rbp-%d]\n", r, other->offset);
                     }
                     return;
+                }
+                if ((rhs->op.binop == OP_SHL || rhs->op.binop == OP_SHR)
+                        && bl_self && br->kind == ND_NUM && br->val >= 0) {
+                    bool is_left = rhs->op.binop == OP_SHL;
+                    if (br->val == 0) {
+                        return;
+                    }
+                    if (br->val >= 64) {
+                        if (is_left) {
+                            if (r) {
+                                printf("xor %s, %s\n", r, r);
+                            } else {
+                                printf("mov qword ptr [rbp-%d], 0\n", left->offset);
+                            }
+                        } else {
+                            if (r) {
+                                printf("sar %s, 63\n", r);
+                            } else {
+                                printf("sar qword ptr [rbp-%d], 63\n", left->offset);
+                            }
+                        }
+                        return;
+                    }
+                    if (r) {
+                        printf("%s %s, %ld\n", is_left ? "sal" : "sar", r, br->val);
+                    } else {
+                        printf("%s qword ptr [rbp-%d], %ld\n",
+                            is_left ? "sal" : "sar", left->offset, br->val);
+                    }
+                    return;
+                }
+                bool is_bit = rhs->op.binop == OP_BITAND
+                    || rhs->op.binop == OP_BITOR || rhs->op.binop == OP_BITXOR;
+                if (is_bit) {
+                    const char* bop = rhs->op.binop == OP_BITAND ? "and"
+                        : (rhs->op.binop == OP_BITOR ? "or" : "xor");
+                    Node* imm = NULL;
+                    if (bl_self && br->kind == ND_NUM && fits_imm32(br->val)) {
+                        imm = br;
+                    } else if (br_self && bl->kind == ND_NUM && fits_imm32(bl->val)) {
+                        imm = bl;
+                    }
+                    if (imm) {
+                        if ((rhs->op.binop == OP_BITOR || rhs->op.binop == OP_BITXOR)
+                                && imm->val == 0) {
+                            return;
+                        }
+                        if (rhs->op.binop == OP_BITAND && imm->val == -1) {
+                            return;
+                        }
+                        if (rhs->op.binop == OP_BITAND && imm->val == 0) {
+                            if (r) {
+                                printf("xor %s, %s\n", r, r);
+                            } else {
+                                printf("mov qword ptr [rbp-%d], 0\n", left->offset);
+                            }
+                            return;
+                        }
+                        if (r) {
+                            printf("%s %s, %ld\n", bop, r, imm->val);
+                        } else {
+                            printf("%s qword ptr [rbp-%d], %ld\n", bop, left->offset, imm->val);
+                        }
+                        return;
+                    }
+                    Node* other = NULL;
+                    if (bl_self && br->kind == ND_LVAR && !lvar_is_rw_param(br)
+                            && !br->move_read && !br->gen_clear_off) {
+                        other = br;
+                    } else if (br_self && bl->kind == ND_LVAR && !lvar_is_rw_param(bl)
+                            && !bl->move_read && !bl->gen_clear_off) {
+                        other = bl;
+                    }
+                    if (other) {
+                        const char* sr = reg_name_for_offset(other->offset);
+                        if (r) {
+                            if (sr) {
+                                printf("%s %s, %s\n", bop, r, sr);
+                            } else {
+                                printf("%s %s, [rbp-%d]\n", bop, r, other->offset);
+                            }
+                            return;
+                        }
+                        if (sr) {
+                            printf("%s [rbp-%d], %s\n", bop, left->offset, sr);
+                            return;
+                        }
+                    }
                 }
             }
         }
