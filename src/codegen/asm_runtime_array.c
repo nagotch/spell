@@ -92,14 +92,12 @@ void asm_emit_rt_int_array_count(void) {
     int done = cg_new_label();
     int word = layout_word_bytes();
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_COUNT));
-    printf("xor eax, eax\n");
     printf("mov rcx, [rdi-%d]\n", word);
     printf("mov rdx, rcx\n");
     printf("shr rdx, 2\n");
     printf("movq xmm2, rsi\n");
     printf("pshufd xmm2, xmm2, 0x44\n");
     printf("pxor xmm3, xmm3\n");
-    printf("test rdx, rdx\n");
     printf("jz .L%d\n", tail2);
     printf("pxor xmm4, xmm4\n");
     printf(".L%d:\n", loop4);
@@ -274,7 +272,6 @@ void asm_emit_rt_int_array_contains(void) {
     printf("shr rdx, 2\n");
     printf("movq xmm2, rsi\n");
     printf("pshufd xmm2, xmm2, 0x44\n");
-    printf("test rdx, rdx\n");
     printf("jz .L%d\n", tail2);
     printf(".L%d:\n", loop4);
     printf("movdqu xmm0, [rdi]\n");
@@ -375,8 +372,6 @@ void asm_emit_rt_int_array_mul(void) {
     int l_alloc = cg_new_label();
     int l_multi = cg_new_label();
     int l_loop = cg_new_label();
-    int l_chunk_ok = cg_new_label();
-    (void)l_chunk_ok;
     int l_done = cg_new_label();
     int saved_depth = cg_set_stack_depth(1);
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_MUL));
@@ -446,8 +441,6 @@ void asm_emit_rt_int_array_mul(void) {
 // rdi = self ([int]), rsi = o ([int])。辞書順で self < o なら 1、そうでなければ 0。
 void asm_emit_rt_int_array_lt(void) {
     int word = layout_word_bytes();
-    int l_min_ok = cg_new_label();
-    (void)l_min_ok;
     int l_sse = cg_new_label();
     int l_diff = cg_new_label();
     int l_tail = cg_new_label();

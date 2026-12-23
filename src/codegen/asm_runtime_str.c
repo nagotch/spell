@@ -295,7 +295,6 @@ void asm_emit_rt_str_strip(void) {
     int header = layout_array_header_bytes();
     int chars_off = str_class->fields->offset;
     int l_lo = cg_new_label();
-    int l_lo_done = cg_new_label();
     int l_hi = cg_new_label();
     int l_hi_done = cg_new_label();
     int l_memcpy = cg_new_label();
@@ -308,15 +307,14 @@ void asm_emit_rt_str_strip(void) {
     printf("mov r9, 0x100003e00\n");
     printf(".L%d:\n", l_lo);
     printf("cmp rsi, rdx\n");
-    printf("jae .L%d\n", l_lo_done);
+    printf("jae .L%d\n", l_hi);
     printf("movzx eax, byte ptr [rdi+rsi]\n");
     printf("cmp al, 32\n");
-    printf("ja .L%d\n", l_lo_done);
+    printf("ja .L%d\n", l_hi);
     printf("bt r9, rax\n");
-    printf("jnc .L%d\n", l_lo_done);
+    printf("jnc .L%d\n", l_hi);
     printf("inc rsi\n");
     printf("jmp .L%d\n", l_lo);
-    printf(".L%d:\n", l_lo_done);
     printf(".L%d:\n", l_hi);
     printf("cmp rdx, rsi\n");
     printf("jbe .L%d\n", l_hi_done);
