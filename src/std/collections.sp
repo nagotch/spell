@@ -68,7 +68,8 @@ value class Dict<K, V> {
     }
 
     def has(ro self, key: K) -> bool {
-        if self.cap == 0 { return false; }
+        cap = self.cap;
+        if cap == 0 { return false; }
         # mixed_hash と find_slot の中身をここへ埋め込んである（呼び出し
         # の段数を減らすため）。ハッシュの値も探査の順序も、元の
         # mixed_hash / find_slot と完全に同じ
@@ -76,7 +77,7 @@ value class Dict<K, V> {
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
         h = (hk ^ (hk >> 32)) *% m +% a;
-        i = (h >> 32) & (self.cap - 1);
+        i = (h >> 32) & (cap - 1);
         while true {
             sv = self.slots[i];
             if sv == 0 { return false; }
@@ -85,7 +86,7 @@ value class Dict<K, V> {
                 if self.hs[e] == h && self.ks[e] == key { return true; }
             }
             i += 1;
-            if i == self.cap { i = 0; }
+            if i == cap { i = 0; }
         }
     }
 
@@ -171,8 +172,9 @@ value class Dict<K, V> {
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
         h = (hk ^ (hk >> 32)) *% m +% a;
-        if self.cap > 0 {
-            i = (h >> 32) & (self.cap - 1);
+        cap = self.cap;
+        if cap > 0 {
+            i = (h >> 32) & (cap - 1);
             while true {
                 sv = self.slots[i];
                 if sv == 0 { break; }
@@ -185,7 +187,7 @@ value class Dict<K, V> {
                     }
                 }
                 i += 1;
-                if i == self.cap { i = 0; }
+                if i == cap { i = 0; }
             }
         }
         self.insert_entry(key, h, v);
@@ -204,8 +206,9 @@ value class Dict<K, V> {
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
         h = (hk ^ (hk >> 32)) *% m +% a;
-        if self.cap > 0 {
-            i = (h >> 32) & (self.cap - 1);
+        cap = self.cap;
+        if cap > 0 {
+            i = (h >> 32) & (cap - 1);
             while true {
                 sv = self.slots[i];
                 if sv == 0 { break; }
@@ -214,12 +217,13 @@ value class Dict<K, V> {
                     if self.hs[e] == h && self.ks[e] == key { return e; }
                 }
                 i += 1;
-                if i == self.cap { i = 0; }
+                if i == cap { i = 0; }
             }
         }
         v = self.factory();
-        if self.cap > 0 {
-            i = (h >> 32) & (self.cap - 1);
+        cap = self.cap;
+        if cap > 0 {
+            i = (h >> 32) & (cap - 1);
             while true {
                 sv = self.slots[i];
                 if sv == 0 { break; }
@@ -228,7 +232,7 @@ value class Dict<K, V> {
                     if self.hs[e] == h && self.ks[e] == key { return e; }
                 }
                 i += 1;
-                if i == self.cap { i = 0; }
+                if i == cap { i = 0; }
             }
         }
         self.insert_entry(key, h, v);
@@ -263,8 +267,9 @@ value class Dict<K, V> {
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
         h = (hk ^ (hk >> 32)) *% m +% a;
-        if self.cap > 0 {
-            i = (h >> 32) & (self.cap - 1);
+        cap = self.cap;
+        if cap > 0 {
+            i = (h >> 32) & (cap - 1);
             while true {
                 sv = self.slots[i];
                 if sv == 0 { return -1; }
@@ -273,7 +278,7 @@ value class Dict<K, V> {
                     if self.hs[e] == h && self.ks[e] == key { return e; }
                 }
                 i += 1;
-                if i == self.cap { i = 0; }
+                if i == cap { i = 0; }
             }
         }
         return -1;
@@ -317,7 +322,8 @@ value class Dict<K, V> {
         # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
         # （insert_entry / remove は引き続きこちらを使う）
-        i = (h >> 32) & (self.cap - 1);
+        cap = self.cap;
+        i = (h >> 32) & (cap - 1);
         while true {
             s = self.slots[i];
             if s == 0 { return -i - 1; }
@@ -326,7 +332,7 @@ value class Dict<K, V> {
                 if self.hs[e] == h && self.ks[e] == key { return i; }
             }
             i += 1;
-            if i == self.cap { i = 0; }
+            if i == cap { i = 0; }
         }
     }
 
@@ -334,10 +340,11 @@ value class Dict<K, V> {
         # 負荷率（tombstone 込み）が 2/3 を超えるなら再構築する
         if (self.used + 1) * 3 > self.cap * 2 { self.grow_table(); }
         # 呼び出し元でキー不在が確認済みなので空き枠（0）だけを探す
-        i = (h >> 32) & (self.cap - 1);
+        cap = self.cap;
+        i = (h >> 32) & (cap - 1);
         while self.slots[i] != 0 {
             i += 1;
-            if i == self.cap { i = 0; }
+            if i == cap { i = 0; }
         }
         if self.used == self.ks.len {
             self.ks.append(key);
@@ -955,12 +962,16 @@ value class Deque<T> {
 
     # 容量は常に 8 × 2^k なので、円環の位置はビット積で求められる
     def grow(self) {
-        cap = self.buf.len * 2;
+        old_cap = self.buf.len;
+        cap = old_cap * 2;
         if cap == 0 { cap = 8; }
         nb = [self.factory(); cap];
+        head = self.head;
+        n = self.n;
+        mask = old_cap - 1;
         i = 0;
-        while i < self.n {
-            nb[i] = self.buf[(self.head + i) & (self.buf.len - 1)];
+        while i < n {
+            nb[i] = self.buf[(head + i) & mask];
             i += 1;
         }
         self.buf = nb;
@@ -1040,11 +1051,14 @@ value class Deque<T> {
 
     #[property]
     def to_array(ro self) -> [T] {
-        if self.n == 0 { return []; }
-        r = [self.buf[self.head]; self.n];
+        n = self.n;
+        if n == 0 { return []; }
+        head = self.head;
+        mask = self.buf.len - 1;
+        r = [self.buf[head]; n];
         i = 1;
-        while i < self.n {
-            r[i] = self.buf[(self.head + i) & (self.buf.len - 1)];
+        while i < n {
+            r[i] = self.buf[(head + i) & mask];
             i += 1;
         }
         return r;
