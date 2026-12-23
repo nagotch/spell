@@ -82,6 +82,7 @@ static void touch_vreg(LiveInterval* ivs, int nv, int v, int pos) {
 }
 
 static bool lir_fits_imm32(long v);
+static bool lir_is_fold_imm32(int vreg, int nv, const bool* is_const, const long* const_val);
 
 static void extend_intervals_for_backedge(LiveInterval* ivs, int nv,
                                           int loop_s, int loop_e) {
@@ -145,19 +146,18 @@ static void lir_compute_const_folds(LirFunc* fn, int nv,
             } else if (i->op == LIR_CALL) {
                 for (int k = 0; k < i->call_nargs; k++) {
                     int a = i->call_args[k];
-                    if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                    if (lir_is_fold_imm32(a, nv, is_const, const_val)) {
                         fold_use_cnt[a]++;
                     }
                 }
             } else if (i->op == LIR_RET && i->src_vreg >= 0 && i->src_vreg < nv &&
                        is_const[i->src_vreg]) {
                 fold_use_cnt[i->src_vreg]++;
-            } else if (i->op == LIR_STORE_GLOBAL && i->src_vreg >= 0 && i->src_vreg < nv &&
-                       is_const[i->src_vreg] && lir_fits_imm32(const_val[i->src_vreg])) {
+            } else if (i->op == LIR_STORE_GLOBAL &&
+                       lir_is_fold_imm32(i->src_vreg, nv, is_const, const_val)) {
                 fold_use_cnt[i->src_vreg]++;
             } else if ((i->op == LIR_STORE_INDIR || i->op == LIR_STORE_FIELD) &&
-                       i->src2_vreg >= 0 && i->src2_vreg < nv &&
-                       is_const[i->src2_vreg] && lir_fits_imm32(const_val[i->src2_vreg])) {
+                       lir_is_fold_imm32(i->src2_vreg, nv, is_const, const_val)) {
                 fold_use_cnt[i->src2_vreg]++;
             }
         }
@@ -1365,21 +1365,20 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             i = emit_lir_identity(out, ra, need_frame, i, lv, dr, sr1, ret_next);
                         } else if (rhs_imm && rval == -1) {
                             i = emit_lir_unary_op(out, ra, need_frame, i, lv, dr, sr1, ret_next, "neg");
-                        } else if (ret_next && rhs_imm && sr1 != REG_NONE && lir_is_lea_mul(rval)) {
-                            emit_lir_mul_lea(out, "rax", sr1, rval);
-                            emit_epilogue(out, ra, need_frame);
-                            i = i->next;
-                        } else if (ret_next && rhs_imm && rval > 2 && (rval & (rval - 1)) == 0) {
-                            emit_load_vreg(out, ra, lv, REG_RAX);
-                            fprintf(out, "shl rax, %d\n", lir_pow2_shift(rval));
-                            emit_epilogue(out, ra, need_frame);
-                            i = i->next;
-                        } else if (ret_next && rhs_imm && sr1 != REG_NONE) {
-                            fprintf(out, "imul rax, %s, %ld\n", reg_names64[sr1], rval);
-                            emit_epilogue(out, ra, need_frame);
-                            i = i->next;
-                        } else if (ret_next && rhs_imm && vreg_valid(ra, lv)) {
-                            fprintf(out, "imul rax, [rbp-%d], %ld\n", ra->vreg_spill[lv], rval);
+                        } else if (ret_next && rhs_imm) {
+                            if (sr1 != REG_NONE && lir_is_lea_mul(rval)) {
+                                emit_lir_mul_lea(out, "rax", sr1, rval);
+                            } else if (rval > 2 && (rval & (rval - 1)) == 0) {
+                                emit_load_vreg(out, ra, lv, REG_RAX);
+                                fprintf(out, "shl rax, %d\n", lir_pow2_shift(rval));
+                            } else if (sr1 != REG_NONE) {
+                                fprintf(out, "imul rax, %s, %ld\n", reg_names64[sr1], rval);
+                            } else if (vreg_valid(ra, lv)) {
+                                fprintf(out, "imul rax, [rbp-%d], %ld\n", ra->vreg_spill[lv], rval);
+                            } else {
+                                emit_load_vreg(out, ra, lv, REG_RAX);
+                                fprintf(out, "imul rax, rax, %ld\n", rval);
+                            }
                             emit_epilogue(out, ra, need_frame);
                             i = i->next;
                         } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE && lir_is_lea_mul(rval)) {
@@ -1630,7 +1629,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     int last_nc = -1;
                     for (int k = 0; k < i->call_nargs; k++) {
                         int a = i->call_args[k];
-                        if (!(a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a]))) {
+                        if (!lir_is_fold_imm32(a, nv, is_const, const_val)) {
                             nonconst_cnt++;
                             last_nc = k;
                         }
@@ -1640,7 +1639,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     } else if (nonconst_cnt > 1) {
                         for (int k = 0; k < i->call_nargs; k++) {
                             int a = i->call_args[k];
-                            if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                            if (lir_is_fold_imm32(a, nv, is_const, const_val)) {
                                 continue;
                             }
                             int sr = vreg_phys(ra, a);
@@ -1653,7 +1652,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         }
                         for (int k = i->call_nargs - 1; k >= 0; k--) {
                             int a = i->call_args[k];
-                            if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                            if (lir_is_fold_imm32(a, nv, is_const, const_val)) {
                                 continue;
                             }
                             fprintf(out, "pop %s\n", reg_names64[arg_regs[k]]);
@@ -1661,7 +1660,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     }
                     for (int k = 0; k < i->call_nargs; k++) {
                         int a = i->call_args[k];
-                        if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                        if (lir_is_fold_imm32(a, nv, is_const, const_val)) {
                             emit_lir_load_imm_reg(out, arg_regs[k], const_val[a]);
                         }
                     }
