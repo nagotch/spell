@@ -3,6 +3,7 @@
 
 使い方:
     tests/run.py                  全ケースを通常モードと ALIGN モードで実行
+                                  （error はコード生成の前に止まるので通常モードだけ）
     tests/run.py dict s118        名前（file:case）にいずれかを含むものだけ
     tests/run.py --failed         前回失敗した分だけ
     tests/run.py --mode align -j 4
@@ -79,7 +80,17 @@ SECTIONS = {
     "err-has", "message", "message-grep", "err-awk", "asm-has", "asm-lacks",
     "asm-count", "asm-awk", "nasm",
 }
-HEADER = re.compile(r"(?:---|===) ")
+# 種類ごとに書いても検査されないセクション。黙って通さず誤りにする
+UNUSED = {
+    "compile": {"stdin", "args", "exit", "ulimit-v", "out", "err", "out-has", "err-has",
+                "message", "message-grep", "err-awk"},
+    "error": {"stdin", "args", "exit", "ulimit-v", "asm-has", "asm-lacks", "asm-count",
+              "asm-awk", "nasm"},
+    "script": SECTIONS,
+}
+# 行を足して書けるセクション以外は1ケースに1回だけ
+REPEATABLE = {"message", "message-grep", "env", "flags", "asm-has", "asm-lacks",
+              "asm-count", "asm-awk"}
 
 
 class CaseError(Exception):
@@ -191,6 +202,17 @@ def parse_file(path):
 
 def validate(case):
     where = f"{case.path.name}:{case.line} {case.name}"
+    seen = set()
+    for section in case.sections[1:]:
+        if section.name in UNUSED.get(case.kind, ()):
+            raise CaseError(f"{where}: {case.kind} では {section.name} を検査できません")
+        if section.name in seen and section.name not in REPEATABLE:
+            raise CaseError(f"{where}: {section.name} が重複しています")
+        seen.add(section.name)
+        if section.name in ("exit", "ulimit-v") and len(section.args) != 1:
+            raise CaseError(f"{where}: {section.name} には数を1つ指定してください")
+        if section.name == "asm-count" and sum(a.isdigit() for a in section.args) != 1:
+            raise CaseError(f"{where}: asm-count には行数を1つ指定してください")
     for section in case.sections:
         for arg in section.args:
             ok = arg in ("noeol", "esc")
@@ -483,6 +505,8 @@ def main():
                 case.ident == f if f in known else f in case.ident for f in options.filters):
             continue
         for mode in modes:
+            if mode == "align" and case.kind == "error":
+                continue  # ALIGN の検査はコード生成にあり、その前に止まる
             if not options.failed or (mode, case.ident) in previous:
                 selected.append((case, mode))
     if options.list:
@@ -492,7 +516,8 @@ def main():
         if options.failed and not options.filters:
             print("前回失敗したケースはありません")
             return 0
-        print("一致するケースがありません", file=sys.stderr)
+        print("実行するケースがありません（error は通常モードでだけ実行します）"
+              if modes == ["align"] else "一致するケースがありません", file=sys.stderr)
         return 1
 
     started = time.monotonic()
