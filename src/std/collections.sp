@@ -333,7 +333,12 @@ value class Dict<K, V> {
     def insert_entry(self, key: K, h: int, v: V) {
         # 負荷率（tombstone 込み）が 2/3 を超えるなら再構築する
         if (self.used + 1) * 3 > self.cap * 2 { self.grow_table(); }
-        s = self.find_slot(key, h);
+        # 呼び出し元でキー不在が確認済みなので空き枠（0）だけを探す
+        i = (h >> 32) & (self.cap - 1);
+        while self.slots[i] != 0 {
+            i += 1;
+            if i == self.cap { i = 0; }
+        }
         if self.used == self.ks.len {
             self.ks.append(key);
             self.vs.append(v);
@@ -345,7 +350,7 @@ value class Dict<K, V> {
             self.hs[self.used] = h;
             self.alive[self.used] = true;
         }
-        self.slots[-s - 1] = self.used + 1;
+        self.slots[i] = self.used + 1;
         self.used = self.used + 1;
         self.count = self.count + 1;
     }
@@ -377,9 +382,11 @@ value class Dict<K, V> {
         # ローカル変数経由でフィールドへ代入すると束縛の
         # コピーがかかる。self.slots へ直接新しいテーブルを置く
         self.slots = [0; ncap];
+        mask = ncap - 1;
+        n = self.count;
         e = 0;
-        while e < self.count {
-            i = (self.hs[e] >> 32) & (ncap - 1);
+        while e < n {
+            i = (self.hs[e] >> 32) & mask;
             while self.slots[i] != 0 {
                 i += 1;
                 if i == ncap { i = 0; }
@@ -662,11 +669,15 @@ class OrderedSet<T> {
     def to_array(self) -> [T] {
         if self.count == 0 { return []; }
         r: [T] = [self.buckets[0][0]; self.count];
-        k = 0;
-        for i in self.buckets.len {
-            for j in self.buckets[i].len {
-                if k > 0 { r[k] = self.buckets[i][j]; }
+        k = 1;
+        nb = self.buckets.len;
+        for i in nb {
+            bl = self.buckets[i].len;
+            j = 1 if i == 0 else 0;
+            while j < bl {
+                r[k] = self.buckets[i][j];
                 k += 1;
+                j += 1;
             }
         }
         return r;
@@ -885,11 +896,15 @@ class OrderedMap<K, V> {
     def keys(self) -> [K] {
         if self.count == 0 { return []; }
         r: [K] = [self.kbuckets[0][0]; self.count];
-        k = 0;
-        for i in self.kbuckets.len {
-            for j in self.kbuckets[i].len {
-                if k > 0 { r[k] = self.kbuckets[i][j]; }
+        k = 1;
+        nb = self.kbuckets.len;
+        for i in nb {
+            bl = self.kbuckets[i].len;
+            j = 1 if i == 0 else 0;
+            while j < bl {
+                r[k] = self.kbuckets[i][j];
                 k += 1;
+                j += 1;
             }
         }
         return r;
@@ -1097,12 +1112,13 @@ value class Heap<T> {
     def _sift_down(self, i: int) {
         if self._keyed { self._sift_down_by(i); return; }
         v = self._a[i];
+        n = self._n;
         while true {
             l = i * 2 + 1;
-            if l >= self._n { break; }
+            if l >= n { break; }
             c = l;
             r = l + 1;
-            if r < self._n && __lt_if_ordered(self._a[r], self._a[l]) { c = r; }
+            if r < n && __lt_if_ordered(self._a[r], self._a[l]) { c = r; }
             if __lt_if_ordered(self._a[c], v) {
                 self._a[i] = self._a[c];
                 i = c;
@@ -1130,12 +1146,13 @@ value class Heap<T> {
 
     def _sift_down_by(self, i: int) {
         v = self._a[i];
+        n = self._n;
         while true {
             l = i * 2 + 1;
-            if l >= self._n { break; }
+            if l >= n { break; }
             c = l;
             r = l + 1;
-            if r < self._n && self._less(self._a[r], self._a[l]) { c = r; }
+            if r < n && self._less(self._a[r], self._a[l]) { c = r; }
             if self._less(self._a[c], v) {
                 self._a[i] = self._a[c];
                 i = c;
