@@ -315,8 +315,9 @@ value class frac {
         # 床除算の商と余りから、絶対値の整数部 a と余り rem
         # （0 <= rem < 分母）に直す。符号は最後に付ける（整数部が
         # 0 の負数でも符号が消えないように）
-        a = self._num / self._den;
-        rem = self._num % self._den;
+        d = self._den;
+        a = self._num / d;
+        rem = self._num % d;
         if rem == 0 {
             # 割り切れるので値は整数 a そのもの。絶対値への符号
             # 反転を経由しない（a が int 最小値だと -a が回り込み、
@@ -330,19 +331,18 @@ value class frac {
         }
         if neg {
             a = -a - 1;
-            rem = self._den - rem;
+            rem = d - rem;
         }
-        ds: [int] = [];
-        i = 0;
-        while i < k {
+        ds = [0; k];
+        for i in k {
             rem = __frac_chk_mul(rem, 10);
-            ds.append(rem / self._den);
-            rem %= self._den;
-            i += 1;
+            q = rem / d;
+            ds[i] = q;
+            rem -= q * d;
         }
         # 四捨五入: 残りの尾が半分以上（rem / 分母 >= 1/2）なら
         # 末尾の桁を繰り上げる
-        if rem >= self._den - rem {
+        if rem >= d - rem {
             carry = true;
             j = ds.len - 1;
             while j >= 0 && carry {
