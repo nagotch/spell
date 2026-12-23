@@ -934,12 +934,8 @@ void asm_emit_rt_array_shrink(void) {
         printf("cmp qword ptr [rdi-%d], 1\n", header);
         printf("jbe .L%d\n", nocache);
         printf("push rdi\n");
-        printf("push rax\n");
-        printf("sub rsp, 8\n");
         printf("mov rdi, [rdi-%d]\n", header);
         printf("call free\n");
-        printf("add rsp, 8\n");
-        printf("pop rax\n");
         printf("pop rdi\n");
         printf("mov qword ptr [rdi-%d], 0\n", header);
         printf(".L%d:\n", nocache);
