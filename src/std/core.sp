@@ -180,8 +180,8 @@ class str {
     # t が最初に現れる位置。無ければ -1。空の t は 0（Python と同じ）
     # アセンブリでは長さ付きのバイト列検索に置き換える。
     def find(ro self, t: str) -> int {
-        n = self.len;
-        m = t.len;
+        n = self._chars.len;
+        m = t._chars.len;
         i = 0;
         while i + m <= n {
             j = 0;
@@ -374,8 +374,8 @@ class str {
     # sub の重ならない出現回数。空の sub は Python と同じく
     # 長さ + 1 を返す
     def count(ro self, sub: str) -> int {
-        n = self.len;
-        m = sub.len;
+        n = self._chars.len;
+        m = sub._chars.len;
         if m == 0 { return n + 1; }
         c = 0;
         i = 0;
@@ -705,7 +705,7 @@ class array<T> {
         while hi - lo > 12 {
             if depth == 0 { self.sort_heap(lo, hi); return; }
             depth -= 1;
-            mid = lo + (hi - lo) / 2;
+            mid = (lo + hi) / 2;
             # lo, mid, hi - 1 の中央値が self[mid] に来るよう並べ替える
             self[lo]<=>self[mid];
             self[lo]<=>self[hi - 1];
