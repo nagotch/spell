@@ -814,13 +814,23 @@ static void emit_store_vreg(FILE* out, const RegAllocResult* ra, int vreg, PhysR
     }
 }
 
-static const char* lir_setcc(BinOp op) {
-    switch (op) {
-        case OP_EQ: return "sete";
-        case OP_NE: return "setne";
-        case OP_LT: return "setl";
-        case OP_LE: return "setle";
-        default: return "sete";
+static const char* lir_setcc(BinOp op, bool invert) {
+    if (!invert) {
+        switch (op) {
+            case OP_EQ: return "sete";
+            case OP_NE: return "setne";
+            case OP_LT: return "setl";
+            case OP_LE: return "setle";
+            default: return "sete";
+        }
+    } else {
+        switch (op) {
+            case OP_EQ: return "setne";
+            case OP_NE: return "sete";
+            case OP_LT: return "setge";
+            case OP_LE: return "setg";
+            default: return "setne";
+        }
     }
 }
 
@@ -1356,25 +1366,46 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                    i->next->unop == OP_NOT &&
                                    i->next->src_vreg == i->dst_vreg &&
                                    i->dst_vreg >= 0 && i->dst_vreg < nv &&
-                                   use_cnt[i->dst_vreg] == 1 &&
-                                   i->next->next && i->next->next->op == LIR_CONDBR &&
-                                   i->next->next->src_vreg == i->next->dst_vreg &&
-                                   i->next->dst_vreg >= 0 && i->next->dst_vreg < nv &&
-                                   use_cnt[i->next->dst_vreg] == 1) {
-                            LirInst* br = i->next->next;
-                            LirBlock* tb = find_lir_block(fn, br->target_bb);
-                            LirBlock* eb = find_lir_block(fn, br->else_bb);
-                            if (tb == next_bb && eb) {
-                                fprintf(out, "%s .L%d\n", lir_jcc(op, false), eb->label_id);
-                            } else if (eb == next_bb && tb) {
-                                fprintf(out, "%s .L%d\n", lir_jcc(op, true), tb->label_id);
+                                   use_cnt[i->dst_vreg] == 1) {
+                            LirInst* not_i = i->next;
+                            if (not_i->next && not_i->next->op == LIR_CONDBR &&
+                                not_i->next->src_vreg == not_i->dst_vreg &&
+                                not_i->dst_vreg >= 0 && not_i->dst_vreg < nv &&
+                                use_cnt[not_i->dst_vreg] == 1) {
+                                LirInst* br = not_i->next;
+                                LirBlock* tb = find_lir_block(fn, br->target_bb);
+                                LirBlock* eb = find_lir_block(fn, br->else_bb);
+                                if (tb == next_bb && eb) {
+                                    fprintf(out, "%s .L%d\n", lir_jcc(op, false), eb->label_id);
+                                } else if (eb == next_bb && tb) {
+                                    fprintf(out, "%s .L%d\n", lir_jcc(op, true), tb->label_id);
+                                } else {
+                                    if (tb) fprintf(out, "%s .L%d\n", lir_jcc(op, true), tb->label_id);
+                                    if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+                                }
+                                i = br;
                             } else {
-                                if (tb) fprintf(out, "%s .L%d\n", lir_jcc(op, true), tb->label_id);
-                                if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+                                int ndr = vreg_phys(ra, not_i->dst_vreg);
+                                bool not_ret_next = (not_i->next && not_i->next->op == LIR_RET &&
+                                                     not_i->next->src_vreg == not_i->dst_vreg &&
+                                                     not_i->dst_vreg >= 0 && not_i->dst_vreg < nv &&
+                                                     use_cnt[not_i->dst_vreg] == 1);
+                                fprintf(out, "%s al\n", lir_setcc(op, true));
+                                if (not_ret_next) {
+                                    fprintf(out, "movzx rax, al\n");
+                                    emit_epilogue(out, ra, need_frame);
+                                    i = not_i->next;
+                                } else if (ndr != REG_NONE) {
+                                    fprintf(out, "movzx %s, al\n", reg_names64[ndr]);
+                                    i = not_i;
+                                } else {
+                                    fprintf(out, "movzx rax, al\n");
+                                    emit_store_vreg(out, ra, not_i->dst_vreg, REG_RAX);
+                                    i = not_i;
+                                }
                             }
-                            i = br;
                         } else {
-                            fprintf(out, "%s al\n", lir_setcc(op));
+                            fprintf(out, "%s al\n", lir_setcc(op, false));
                             if (ret_next) {
                                 fprintf(out, "movzx rax, al\n");
                                 emit_epilogue(out, ra, need_frame);
@@ -1547,7 +1578,14 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         fprintf(out, "add rsp, 8\n");
                     }
                     if (!i->call_is_void && i->dst_vreg >= 0) {
-                        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        if (i->next && i->next->op == LIR_RET &&
+                            i->next->src_vreg == i->dst_vreg &&
+                            i->dst_vreg < nv && use_cnt[i->dst_vreg] == 1) {
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
+                        } else {
+                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        }
                     }
                     break;
                 }
