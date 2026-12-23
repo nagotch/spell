@@ -368,9 +368,29 @@ static void emit_rt_copy_array(void) {
 static void emit_rt_free_array(void) {
     printf("__rt_spell_free_array:\n");
     printf("test rdi, rdi\n");
-    printf("jne .Lrt_free_go\n");
+    printf("jz .Lrt_free_ret\n");
+    printf("test rsi, rsi\n");
+    printf("jnz .Lrt_free_nested\n");
+    if (layout_rangesum_cache_active()) {
+        // 1次元配列の高速経路（rsi == 0）: 最小限の退避だけでキャッシュと本体を解放する
+        printf("push rbx\n");
+        printf("mov rbx, rdi\n");
+        printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
+        printf("jbe .Lrt_free_flat_nocache\n");
+        printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
+        printf("call free\n");
+        printf(".Lrt_free_flat_nocache:\n");
+        printf("lea rdi, [rbx-%d]\n", layout_array_header_bytes());
+        printf("pop rbx\n");
+        printf("jmp free\n");
+    } else {
+        // 1次元配列の高速経路（rsi == 0）: free への末尾ジャンプ
+        printf("lea rdi, [rdi-%d]\n", layout_array_header_bytes());
+        printf("jmp free\n");
+    }
+    printf(".Lrt_free_ret:\n");
     printf("ret\n");
-    printf(".Lrt_free_go:\n");
+    printf(".Lrt_free_nested:\n");
     printf("push rbp\n");
     printf("mov rbp, rsp\n");
     printf("push rbx\n");
@@ -380,8 +400,6 @@ static void emit_rt_free_array(void) {
     printf("mov rbx, rdi\n");
     printf("mov r15, rsi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
-    printf("cmp r15, 0\n");
-    printf("je .Lrt_free_block\n");
     printf("xor r14, r14\n");
     printf(".Lrt_free_loop:\n");
     printf("cmp r14, r12\n");
@@ -438,6 +456,20 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
         printf("__rt_spell_free_");
         cg_print_klass_label(klass);
         printf(":\n");
+    }
+    bool has_free = false;
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (f->type && (f->type->kind == TY_ARRAY
+                || (f->type->kind == TY_TUPLE && !field_tuple_inline(f))
+                || type_is_value_class(f->type))) {
+            has_free = true;
+            break;
+        }
+    }
+    if (!has_free) {
+        printf("ret\n");
+        cg_set_stack_depth(saved_depth);
+        return;
     }
     emit_rt_null_guard(false);
     printf("push rbp\n");
