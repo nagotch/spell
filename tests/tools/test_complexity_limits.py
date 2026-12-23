@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 SPELL = ROOT.parent / "src" / "spell"
 
 
@@ -125,7 +125,7 @@ i@q:
     assert report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), report
     assert "未推定" not in "\n".join(report), report
 
-fixture = ROOT / "test_complexity_compression.sp"
+fixture = ROOT / "suites" / "test_complexity_compression.sp"
 report = invoke(fixture, "--complexity").stdout.splitlines()
 assert report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), report
 assert "未推定" not in "\n".join(report), report

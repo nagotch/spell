@@ -1,0 +1,40 @@
+=== complexity-limits
+--- script
+"$PYTHON" "$TESTS/tools/test_complexity_limits.py"
+
+=== complexity-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_complexity_lsp.py"
+
+=== bounds-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_bounds_lsp.py"
+
+=== token-pos
+--- script
+"$PYTHON" "$TESTS/tools/test_token_pos.py"
+
+=== oob-warning
+--- script
+"$PYTHON" "$TESTS/tools/test_oob_warning.py"
+
+=== input-constraints
+--- script
+"$PYTHON" "$TESTS/tools/test_input_constraints.py"
+
+=== stored-bounds
+--- script
+"$PYTHON" "$TESTS/tools/test_stored_bounds.py"
+
+=== flow-bounds
+--- script
+"$PYTHON" "$TESTS/tools/test_flow_bounds.py"
+
+=== run-mode
+--- script
+"$PYTHON" "$TESTS/tools/test_run_mode.py"
+
+=== const-generic-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_const_generic_lsp.py"
+

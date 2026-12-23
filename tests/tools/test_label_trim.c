@@ -1,4 +1,4 @@
-#include "../src/spell.h"
+#include "../../src/spell.h"
 
 int main(void) {
     char input[] =

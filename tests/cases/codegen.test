@@ -112,6 +112,22 @@ def main() { q = Deque(int); q <- misspelled; return 0; }
 --- message
 変数`misspelled`は定義されていません
 
+=== s183-2
+--- compile
+def unreachable() -> int { return DIR4.len + DIR8.len; }
+def main() { return 0; }
+--- asm-lacks ere
+\[rip \+ spell_g_DIR[48]\]
+
+=== s183-3
+--- run
+def len8() -> int { return DIR8.len; }
+def main() { f = len8; print(f()); }
+--- asm-lacks ere
+\[rip \+ spell_g_DIR4\]
+--- out
+8
+
 === s117-6
 --- compile noeol
 def main() { a = [1, 2, 3]; print(a); return 0; }
@@ -169,6 +185,21 @@ def main() {
 global/lambda/generic
 --- err
 DBG179
+
+=== s199-1
+# step 199: 比較用の共有リテラルは一時配列や str の構築を必要としない。
+--- run
+def matches199(s: str) -> bool { return s == "abc"; }
+def main() { print(matches199("abc"), matches199("abd")); }
+--- asm-awk
+            /^class[$]str\.__init__[^:]*:$/ { constructor = 1 }
+            /^[.]global / { fn = 0 }
+            /^spell_f_matches199:$/ { fn = 1; found = 1 }
+            fn && $1 == "call" && $2 ~ /^(malloc|__rt_spell_free_array)$/ { temporary = 1 }
+            END { exit !(found && !temporary && !constructor) }
+        
+--- out
+true false
 
 === s179-3
 # step 179: 融合 f-string だけが参照する断片とゼロ表記もリンクできる
@@ -890,6 +921,30 @@ def main() { a: [int] = []; print([x x@a].len); return 0; }
 --- out
 0
 
+=== s173-15
+# step 173: タプル確保カウンタ回帰ガード（Heap push/pop・通常関数・ラムダ。step 242 で全カテゴリの確保ゼロを確認）
+--- run
+def add_p(a: (int, int), b: (int, int)) -> (int, int) { return (a[0] + b[0], a[1] + b[1]); }
+def main() {
+    pq = Heap<(int, int)>();
+    f: fn((int, int), (int, int)) -> (int, int) = (x, y) => (x[0] + y[0], x[1] + y[1]);
+    s = 0;
+    for i in 0..200 {
+        pq.push((i, i + 1));
+        d, v = pq.pop();
+        r = f(add_p((d, v), (1, 2)), (3, 4));
+        s = s + r[0] + r[1];
+    }
+    print(s);
+    return 0;
+}
+--- env SPELL_COUNT_TUPLE_ALLOCS=1
+--- out
+42000
+--- err-awk
+/^spell tuple allocs: [a-z_]+=0$/ { n++ }
+END { exit !(n == 11) }
+
 === s242-1
 # step 242: 左辺の値を右辺の副作用より先に退避し、同距離では第2成分で比較する。
 --- run
@@ -914,6 +969,22 @@ def main() {
 (-1, -5) (-1, -5) (-1, 5) (0, -9) (9, 9)
 (-2, -3)
 
+=== s178-2
+# ラッパーの入口コピー1回と、呼び出し後の戻りレジスタ直返しを確認する
+--- compile
+def add(p: (int, int)) -> (int, int) { return (p[0] + 1, p[1] + 2); }
+def relay(p: (int, int)) -> (int, int) { return add(p); }
+def main() { print(relay((1, 2))); }
+--- asm-awk
+        /^spell_f_relay:$/ { relay = 1 }
+        relay && /mov .*\[rsi \+ [08]\]/ { copied++ }
+        relay && /lea rcx, \[rbp-/ { extra_copy = 1 }
+        relay && /call spell_f_add$/ { called = 1; next }
+        called && /mov.*\[rbp-/ { spilled = 1 }
+        relay && /^ +ret$/ { found = called; exit }
+        END { exit !(found && copied == 2 && !extra_copy && !spilled) }
+    
+
 === s180-1
 # step 180: 条件の比較と短絡は左から一度ずつ評価する。値としての比較も確認する
 --- run
@@ -933,6 +1004,84 @@ def main() {
 
 --- out
 1 12345 true false
+
+=== s180-2
+# step 180: 同じ比較でも条件では cmp/jcc、値では setcc を生成する
+--- compile
+def branch_step180(x: int) -> int {
+    if (x < 180) { return 7; }
+    return 9;
+}
+def value_step180(x: int) -> bool { return x < 180; }
+def main() { print(branch_step180(179), value_step180(179)); return 0; }
+--- asm-awk
+        /^spell_f_branch_step180:$/ { fn = "branch" }
+        /^spell_f_value_step180:$/ { fn = "value" }
+        /^[.]global / { fn = "" }
+        fn == "branch" && prev ~ /cmp rax, 180$/ && $1 == "jge" { branch = 1 }
+        fn == "value" && prev ~ /cmp rax, 180$/ && $1 == "setl" { value = 1 }
+        { prev = $0 }
+        END { exit !(branch && value) }
+    
+
+=== s182-2
+--- compile
+calls = 0;
+def mark(x: int) -> int { calls += 1; return x; }
+def pow2_edges(x: int) {
+    print(x / 2, x % 2, x / 256, x % 256);
+    print(x % 2147483648, x % 4294967296, x % 8589934592);
+    print(x / 4611686018427387904, x % 4611686018427387904);
+    print(mark(x) / 1, mark(x) % 1, calls);
+}
+class Custom {
+    def __div__(self, n: int) -> int { return n + 10; }
+    def __mod__(self, n: int) -> int { return n + 20; }
+}
+def main() {
+    pow2_edges(-257);
+    pow2_edges(257);
+    low = -9223372036854775807 - 1;
+    pow2_edges(low);
+    x = 257;
+    d = 3;
+    c = Custom();
+    print(x / -2, x % -2, x / d, x % d, c / 2, c % 2);
+}
+--- asm-awk
+        /^spell_f_pow2_edges:$/ { fn = 1; found = 1 }
+        /^[.]global / { fn = 0 }
+        fn && $1 == "idiv" { slow = 1 }
+        END { exit !(found && !slow) }
+    
+
+=== s174-3
+# step 174: トップレベルの SegTree 合成とタプル捕捉の確保カウンタ
+--- run
+def compose(f: (int, int), g: (int, int)) -> (int, int) {
+    return (g[0] * f[0], g[0] * f[1] + g[1]);
+}
+def make_pair(p: (int, int)) -> fn() -> (int, int) {
+    return () => p;
+}
+def local_field(p: (int, int)) -> (int, int) {
+    tree = SegTree(1, p, compose);
+    return tree.e;
+}
+seg = SegTree([(2, 1), (3, 4)], (1, 0), compose)
+f = (0, 0)
+for i in 10 {
+    seg.set(0, (i, i + 1));
+    f = seg.prod(0, 2);
+}
+get = make_pair(f)
+print(local_field(get()))
+--- env SPELL_COUNT_TUPLE_ALLOCS=1
+--- out
+(27, 34)
+--- err-has
+^spell tuple allocs: boxed_store=0$
+^spell tuple allocs: capture_copy=0$
 
 === s184-1
 # step 184: 負添え字、要素格納後の区間和、バイト読み出し、インラインタプル
@@ -970,6 +1119,42 @@ def main() { print(base()[index()], trace); return 0; }
 
 --- out
 20 12
+
+=== s184-3
+--- compile
+def read_step184(ro a: [int], i: int) -> int { return a[i]; }
+def main() { print(read_step184([10, 20], -1)); return 0; }
+--- asm-awk
+        /^spell_f_read_step184:$/ { fn = 1 }
+        /^[.]global / { fn = 0 }
+        fn && /mov rdi, (r(bx|1[2-5])|\[rbp-[0-9]+\])$/ { direct = 1 }
+        fn && /mov rdi, rax$|imul rdi, 8$/ { old = 1 }
+        fn && /mov rax, \[rax\+rdi\*8\]$/ { scaled = 1 }
+        END { exit !(direct && scaled && !old) }
+    
+
+=== s185-1
+# step 185: 1バイト比較の両演算・両順序、負添字、評価順と評価回数
+--- run
+trace = 0
+def text() -> str:
+    trace = trace * 10 + 1
+    return "ab\xff\0"
+def index(i: int) -> int:
+    trace = trace * 10 + 2
+    return i
+def main():
+    print(text()[index(0)] == "a", "\xff" == text()[index(-2)])
+    print(text()[index(-1)] != "b", "\0" != text()[index(-1)])
+    print(trace)
+--- asm-count 4
+cmp byte ptr \[rax+rdi\],
+--- asm-lacks ere
+class\$str\.__(getitem|eq|ne)__|spell_f___ensure_char_strs
+--- out
+true true
+true false
+12121212
 
 === s185-2
 --- runtime-error
@@ -1063,6 +1248,55 @@ def main():
 6 6 6
 6
 
+=== s186-2
+--- compile
+def sum_step186(v: int, n: int) -> int:
+    s = 0
+    i = 0
+    while i < n:
+        s = s + v % 7
+        j = 0
+        while j < 2:
+            s = s + i % 3
+            j += 1
+            continue
+        i += 1
+        continue
+    return s
+def bump_step186(rw v: int):
+    v += 1
+def main():
+    print(sum_step186(-9, 3), sum_step186(-9, 0))
+    x = 1
+    y = 1
+    z = 1
+    p = &z
+    i = 0
+    a = 0
+    b = 0
+    c = 0
+    while i < 3:
+        a = a + x % 7
+        b = b + y % 7
+        c = c + z % 7
+        x += 1
+        bump_step186(y)
+        *p = z + 1
+        i += 1
+    print(a, b, c)
+    d = 0
+    while i < 0:
+        c += x % d
+    print(c)
+--- asm-awk
+        /^spell_f_sum_step186:$/ { fn = 1 }
+        /^[.]global / { fn = 0 }
+        fn && /idiv rdi$/ { divs++ }
+        fn && /add rax, \[rbp-[0-9]+\]$/ && divs { uses++ }
+        fn && /[[:space:]]jge / && divs == tests + 1 { tests++ }
+        END { exit !(divs == 2 && uses == 2 && tests == 2) }
+    
+
 === s187-1
 --- run
 trace = 0;
@@ -1100,6 +1334,54 @@ def main() {
 8 (3, 4)
 3 4
 
+=== s187-2
+--- compile
+trace = 0;
+class Forwarder {
+    def value(self, a: int, b: int) -> int { return a * 10 + b; }
+    def forward(self, a: int, b: int) -> int { return self.value(a, b); }
+    def swapped(self, a: int, b: int) -> int { return self.value(b, a); }
+    def change(self, a: [int]) -> int { a[0] = 9; return a[0]; }
+    def copy_array(self, a: [int]) -> int { return self.change(a); }
+    def update(self, rw a: [int]) { a[0] = 8; }
+    def borrow_array(self, rw a: [int]) { self.update(a); }
+    def pair(self) -> (int, int) { return (3, 4); }
+    def tuple_result(self) -> (int, int) { return self.pair(); }
+}
+def receiver() -> Forwarder { trace = trace * 10 + 1; return Forwarder(); }
+def digit(v: int) -> int { trace = trace * 10 + v; return v; }
+def main() {
+    print(receiver().forward(digit(2), digit(3)), trace);
+    f = Forwarder();
+    a = [1];
+    print(f.swapped(2, 3), f.copy_array(a), a[0]);
+    f.borrow_array(a);
+    print(a[0], f.tuple_result());
+    q = Deque<int>();
+    q.push_back(4);
+    q.push_front(3);
+    h = Heap<int>();
+    h.push(q.pop_back());
+    h.push(q.pop_front());
+    print(h.pop(), h.pop());
+}
+--- asm-awk
+        /^class[$]Forwarder[.]forward:$/ ||
+        /^class[$]Deque[$]int[.](push_back|push_front|pop_back|pop_front):$/ ||
+        /^class[$]Heap[$]int[.](push|pop):$/ { wrapper = 1 }
+        /call class[$]Forwarder[.]value$/ { direct++ }
+        /call class[$]Deque[$]int[.]__push_back__$/ { deque = 1 }
+        /call class[$]Heap[$]int[.]__push_back__$/ { heap = 1 }
+        /call class[$]Forwarder[.]swapped$/ { swapped = 1 }
+        /call class[$]Forwarder[.]copy_array$/ { copy_array = 1 }
+        /call class[$]Forwarder[.]borrow_array$/ { borrow_array = 1 }
+        /call class[$]Forwarder[.]tuple_result$/ { tuple_result = 1 }
+        END {
+            exit !(!wrapper && direct == 2 && deque && heap && swapped &&
+                   copy_array && borrow_array && tuple_result)
+        }
+    
+
 === s188-1
 --- run
 calls = 0
@@ -1131,6 +1413,43 @@ def main():
 --- out
 2
 
+=== s188-2
+--- compile
+calls = 0
+def probe() -> int:
+    calls += 1
+    return calls
+def compare_step188(a: Pos2, b: Pos2) -> bool:
+    if a.x != b.x:
+        return a.x < b.x
+    return a.y < b.y
+def effect_step188() -> bool:
+    if probe() != 3:
+        return probe() < 3
+    return false
+def mutate_step188(a: int, b: int) -> bool:
+    if a != b:
+        a = b + 1
+        return a < b
+    return false
+def main():
+    if !compare_step188(Pos2(-5, 9), Pos2(2, 1)): return 1
+    if compare_step188(Pos2(2, 1), Pos2(-5, 9)): return 2
+    if !compare_step188(Pos2(2, 1), Pos2(2, 9)): return 3
+    if compare_step188(Pos2(2, 9), Pos2(2, 1)): return 4
+    if !effect_step188(): return 5
+    if mutate_step188(1, 2): return 6
+    print(calls)
+    return 0
+--- asm-awk
+        /^spell_f_compare_step188:$/ { fn = 1 }
+        /^[.]global / { fn = 0 }
+        fn && $1 == "cmp" { comparisons++ }
+        fn && prev == "je" && $1 == "setl" { reused = 1 }
+        fn { prev = $1 }
+        END { exit !(comparisons == 2 && reused) }
+    
+
 === s189-1
 # step 189: 直接呼び出しと関数値呼び出しで引数レジスタの順を保つ。
 --- run
@@ -1138,12 +1457,96 @@ def add189(a: int, b: int) -> int { return a + b; } def sub189(a: int, b: int, c
 --- out
 -9223372036854775808 -5
 
+=== s189-2
+--- run
+def add189(a: int, b: int) -> int { return a + b; }
+def rw189(rw a: int, b: int) -> int { return a + b; }
+def call189(a: int, b: int) -> int { return add189(a, b); }
+def main() { x = 17; print(call189(1, 2), rw189(x, 5)); }
+--- asm-awk
+/^[.]global / { fn = "" }
+/^spell_f_add189:$/ { fn = "add" }
+/^spell_f_rw189:$/ { fn = "rw" }
+/^spell_f_call189:$/ { fn = "call" }
+fn == "add" && /^[[:space:]]/ {
+    lines++
+    if ($0 ~ /lea rax, \[rdi \+ rsi\]$/) lea = 1
+    if ($0 ~ /ret$/) ret = 1
+}
+fn == "rw" && /push rbp$/ { rw_frame = 1 }
+fn == "call" && /push rbp$/ { call_frame = 1 }
+END { exit !(lines == 2 && lea && ret && rw_frame && call_frame) }
+--- out
+3 22
+
+=== s189-3
+# debug モードではフレームを省かない
+--- compile
+def add189(a: int, b: int) -> int { return a + b; }
+def rw189(rw a: int, b: int) -> int { return a + b; }
+def call189(a: int, b: int) -> int { return add189(a, b); }
+def main() { x = 17; print(call189(1, 2), rw189(x, 5)); }
+--- flags --debug
+--- asm-awk
+/^[.]global / { fn = "" }
+/^spell_f_add189:$/ { fn = "add" }
+/^spell_f_rw189:$/ { fn = "rw" }
+/^spell_f_call189:$/ { fn = "call" }
+fn == "add" && /^[[:space:]]/ && /push rbp$/ { debug_frame = 1 }
+END { exit !debug_frame }
+
+=== s197-5
+# 入れ子の箱と、その構造コピーに伴う箱の確保を数える。
+--- run
+def main() {
+    s = 0;
+    for i in 0..1000 {
+        t = ((i, i + 1), 3);
+        u = t;
+        s += u[0][0] + u[0][1] + u[1];
+    }
+    print(s);
+}
+--- env SPELL_COUNT_TUPLE_ALLOCS=1
+--- out
+1003000
+--- err-has
+^spell tuple allocs: literal=1000$
+^spell tuple allocs: independent_copy=1000$
+^spell tuple allocs: nested_copy=0$
+--- err-awk
+BEGIN { FS = "=" }
+{ total += $2 } END { exit !(total == 2000) }
+
+=== s200-3
+# 単純な整数反復の比較はカウンタと上端の比較1つ。
+--- compile
+def sum(n: int) -> int { s = 0; for i in n { s = s + i; } return s; } def main() { return sum(3); }
+--- asm-awk
+                /^spell_f_sum:/ { in_sum = 1; next }
+                in_sum && /^[^[:space:].]/ { in_sum = 0 }
+                in_sum && /^[[:space:]]+cmp[[:space:]]/ { comparisons++ }
+                END { exit comparisons != 1 }
+            
+
 === s205-1
 # step 205: if の副作用、戻り値と、ループ脱出時のスコープ解放を確認する。
---- run file=test_if_merge.sp
+--- run file=suites/test_if_merge.sp
 --- out
 2 1 2 92133
 9 0
+
+=== s205-2
+--- compile file=suites/test_if_merge.sp
+--- asm-awk
+        /^spell_f_trim205:$/ { fn = "trim" }
+        /^spell_f_loop205:$/ { fn = "loop" }
+        /^[.]global / { fn = "" }
+        fn == "trim" && $1 == "call" { calls++ }
+        fn == "trim" && ($1 == "jmp" || ($0 ~ /mov rax, 0$/)) { extra++ }
+        fn == "loop" && $1 == "jmp" { loop_jumps++ }
+        END { exit !(calls == 4 && !extra && loop_jumps == 3) }
+    
 
 === s204-1
 # step 204: 負添え字の比較・格納、偽側、構築済み区間和キャッシュ。
@@ -1259,6 +1662,102 @@ def touch(rw a: [int], i: int, v: int) { if v > a[i] { a[i] = v; } } def main() 
 --- message
 添え字が範囲外
 
+=== s204-8
+--- compile
+def update_max(rw a: [int], i: int, v: int) {
+    if v > a[i] { a[i] = v; }
+}
+def update_min(rw a: [int], i: int, v: int) {
+    if v < a[i] { a[i] = v; }
+}
+def clamp_trusted(rw a: [int], v: int) {
+    for i in 0..a.len {
+        if v > a[i] { a[i] = v; }
+    }
+}
+def main() {
+    a = [1, 2];
+    update_max(a, -1, 9);
+    update_min(a, -2, 0);
+    clamp_trusted(a, 5);
+    print(a);
+}
+--- asm-awk
+        /^spell_f_update_max:$/ { fn = "max"; next }
+        /^spell_f_update_min:$/ { fn = "min"; next }
+        /^spell_f_clamp_trusted:$/ { fn = "trust"; next }
+        /^[.]global / { fn = "" }
+        fn == "max" && /jae __rt_spell_index_error$/ { max_checks++ }
+        fn == "max" && /lea rax, \[rax\+rdi\*8\]$/ { max_addrs++ }
+        fn == "max" && /cmp qword ptr \[rax\], rdi$/ { max_reads++ }
+        fn == "max" && /mov \[rax\], rdi$/ { max_stores++ }
+        fn == "min" && /jae __rt_spell_index_error$/ { min_checks++ }
+        fn == "min" && /lea rax, \[rax\+rdi\*8\]$/ { min_addrs++ }
+        fn == "min" && /cmp rsi, qword ptr \[rax\]$/ { min_reads++ }
+        fn == "min" && /mov \[rax\], rdi$/ { min_stores++ }
+        fn == "trust" && /__rt_spell_index_error/ { trust_checks++ }
+        fn == "trust" && /lea rax, \[rax\+rdi\*8\]$/ { trust_addrs++ }
+        fn == "trust" && /cmp qword ptr \[rax\], rdi$/ { trust_reads++ }
+        fn == "trust" && /mov \[rax\], rdi$/ { trust_stores++ }
+        END {
+            exit !(max_checks == 1 && max_addrs == 1 && max_reads == 1 && max_stores == 1 &&
+                   min_checks == 1 && min_addrs == 1 && min_reads == 1 && min_stores == 1 &&
+                   trust_checks == 0 && trust_addrs == 1 && trust_reads == 1 && trust_stores == 1)
+        }
+    
+
+=== s206-12
+# step 206: 直接呼び出しと整数式への展開は、結果と生成形の両方を確認する。
+--- run
+def subtract(a: int, b: int) -> int { return a - b; }
+def divide(a: int, b: int) -> int { return a / b; }
+class Callback<T> {
+    op: fn(T, T) -> T;
+    def __init__(self, op: fn(T, T) -> T) { self.op = op; }
+}
+def main() {
+    def plus_one(a: int) -> int { return a + 1; }
+    f = divide;
+    g = subtract;
+    box = Callback<int>(subtract);
+    x = 9;
+    print(f(-7, 3), g(x, x = 2), box.op(10, 4), plus_one(2));
+}
+--- asm-has
+call spell_f_divide$
+--- asm-lacks ere
+call (r11|spell_f_subtract|spell_f___lambda_[0-9]+)$
+--- out
+-3 7 6 3
+
+=== s206-13
+--- run
+def bor(a: int, b: int) -> int { return a | b; }
+def main() {
+    def abs_val(x: int) -> int {
+        if x < 0 { return -x; }
+        return x;
+    }
+    fo = bor;
+    print(abs_val(-42), abs_val(7), fo(32, 10));
+}
+--- asm-has ere
+call spell_f___lambda_[0-9]+$
+--- asm-has
+xor r10d, r10d$
+--- asm-lacks ere
+call (r11|spell_f_bor)$
+--- out
+42 7 42
+
+=== s209-3
+--- run noeol
+def main() { a = [7] * 4; a[0] = 9; print(a[0], a[1], a.len); }
+--- asm-lacks fixed
+class$array$int.__mul__
+--- out
+9 7 4
+
 === s210-1
 --- run
 def bounded_step210():
@@ -1325,6 +1824,89 @@ def main():
 6
 0
 
+=== s210-2
+--- compile
+def bounded_step210():
+    a = 0;
+    b = 0;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 0;
+    b = 6;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 6;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 2147483646;
+    b = 2147483646;
+    for i in 1 { c = (a + b) % 2147483647; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 6;
+    while a == 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 1;
+    for i in 0 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+def change_step210(rw a: int) -> bool:
+    a = -3;
+    return true;
+def unbounded_step210():
+    a = 7;
+    b = 7;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 9223372036854775807;
+    b = 1;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 2;
+    while b == 2 && change_step210(a) {
+        c = (a + b) % 7;
+        a = b;
+        b = c;
+    }
+    print(b);
+    a = 1;
+    b = 2;
+    for i in 2 { c = (a + b) % 7; a = b; b = c; a = -10; }
+    print(b);
+def main():
+    bounded_step210();
+    unbounded_step210();
+--- asm-awk
+        /^spell_f_bounded_step210:$/ { fn = "bounded" }
+        /^spell_f_unbounded_step210:$/ { fn = "unbounded" }
+        /^[.]global / { fn = "" }
+        fn == "bounded" && /cmovns rax, rdx$/ { subtractions++ }
+        fn == "bounded" && /idiv rdi$/ { unexpected++ }
+        fn == "unbounded" && /idiv rdi$/ { divisions++ }
+        END { exit !(subtractions == 6 && !unexpected && divisions == 4) }
+    
+
+=== label-trim
+--- script
+objs=()
+for obj in $(make -s --no-print-directory -C "$ROOT/src" print-common-objs); do
+    objs+=("$ROOT/src/$obj")
+done
+cc -o check "$TESTS/tools/test_label_trim.c" "${objs[@]}"
+./check
+
+=== dead-mov
+# step 223・224: 隣接 mov の除去条件を後処理単体で確認する。
+--- script
+objs=()
+for obj in $(make -s --no-print-directory -C "$ROOT/src" print-common-objs); do
+    objs+=("$ROOT/src/$obj")
+done
+cc -o check "$TESTS/tools/test_dead_mov.c" "${objs[@]}"
+./check
+
 === s218-3
 --- compile noeol
 def main() { print("abc".upper()); }
@@ -1374,7 +1956,7 @@ class$array$int.min
 __rt_spell_int_array_max
 
 === s239-1
---- run file=test_implicit_ro.sp
+--- run file=suites/test_implicit_ro.sp
 --- out
 14 13 7 66
 42 5 2
@@ -1384,6 +1966,27 @@ __rt_spell_int_array_max
 50 5 5 51
 53 51
 51 51 51 52
+
+=== s239-4
+--- compile file=suites/test_implicit_ro.sp
+--- asm-awk
+           /^\.global / { fn = $2 }
+           /^spell_f_/ { seen[fn] = 1 }
+           /call __rt_spell_copy_array$/ { copies[fn]++ }
+           /call __rt_spell_free_array$/ { drops[fn]++ }
+           END {
+               split("read nested chars write", borrowed)
+               for (i in borrowed) {
+                   fn = "spell_f_" borrowed[i] "239"
+                   if (!seen[fn] || copies[fn] || drops[fn]) exit 1
+               }
+               split("mutate recurse even odd capture field through alias pointer identity escape", owned)
+               for (i in owned) {
+                   fn = "spell_f_" owned[i] "239"
+                   if (!seen[fn] || !copies[fn]) exit 1
+               }
+           }
+        
 
 === s281-75
 # step 281: リテラルのキーは、統一後もヒープに実体を作らずに探す

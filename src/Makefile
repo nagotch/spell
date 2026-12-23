@@ -27,7 +27,6 @@ print-common-objs:
 	@printf '%s\n' $(COMMON_OBJS)
 
 test: all
-	bash ../tests/test.sh
 	python3 ../tests/run.py
 
 clean:

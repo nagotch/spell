@@ -128,7 +128,7 @@ static BuiltinInfo* find_builtin(char* name, int len) {
 // 載せた根拠（prelude・suite・ドキュメントの例を全数調査した結果、
 // 定義なしで呼ばれている名前はこの8件だけだった）:
 //   getchar / putchar … prelude が使う libc 関数
-//   fflush … テスト群（tests/*.sp）が使う libc 関数（fflush(0) の形）
+//   fflush … テスト群（tests/suites/*.sp）が使う libc 関数（fflush(0) の形）
 //   ret3 / add / sub / add6 / sub6 … tests/funcs.c が提供する C 側の
 //     テストヘルパ。test_func.sp の C ABI 連携テスト（t001〜t009）が
 //     実際に呼んでいる

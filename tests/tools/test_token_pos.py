@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parents[1] / "src"
+SRC = Path(__file__).resolve().parents[2] / "src"
 
 # (ソース, 行, 開始列, 終了列)。行と列は LSP と同じ 0 始まり
 CASES = [

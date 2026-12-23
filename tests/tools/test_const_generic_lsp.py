@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-SERVER = Path(__file__).resolve().parents[1] / "src" / "spell-lsp"
+SERVER = Path(__file__).resolve().parents[2] / "src" / "spell-lsp"
 URI = "file:///tmp/const-generic.sp"
 CLASS, TYPE = 0, 1
 

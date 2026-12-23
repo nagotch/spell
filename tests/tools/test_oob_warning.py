@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-SPELL = Path(__file__).resolve().parents[1] / "src" / "spell"
+SPELL = Path(__file__).resolve().parents[2] / "src" / "spell"
 
 
 def compile_stderr(work, name, source, extra_args, env=None):

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 
-SPELL = Path(__file__).resolve().parents[1] / "src" / "spell"
+SPELL = Path(__file__).resolve().parents[2] / "src" / "spell"
 
 
 def test_constraints(work):

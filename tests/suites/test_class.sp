@@ -2508,7 +2508,7 @@ class B126 {
 
 def t159() {
     # Dict スロットの上書きで追い出される旧値が落ちる（126a）。
-    # 漏れ自体は test.sh の one_leak_test が上限付きで見る
+    # 漏れ自体は tests/cases/memory.test が ulimit-v の上限付きで見る
     d = Dict<str, [int]>(() -> [int] => []);
     i@100:
         d["k"] = [i; 3];

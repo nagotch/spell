@@ -1,0 +1,14 @@
+=== complexity-report
+--- script
+"$SPELL" --complexity -o program "$TESTS/suites/test_complexity.sp" > actual
+diff -u "$TESTS/suites/test_complexity.expected" actual
+test ! -e program.s
+test ! -e program
+
+=== complexity-top-report
+--- script
+"$SPELL" --complexity -o program "$TESTS/suites/test_complexity_top.sp" > actual
+diff -u "$TESTS/suites/test_complexity_top.expected" actual
+test ! -e program.s
+test ! -e program
+

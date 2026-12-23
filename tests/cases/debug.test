@@ -185,6 +185,13 @@ def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); q -> x; }
 --- message-grep
 （prelude.sp: [0-9]*行目）
 
+=== s142-21
+--- run noeol
+def main() { h = Heap<int>(); h.push(9); h.push(3); q = Deque<int>(); q.push_back(4); q.push_front(2); print(h.peek(), h.pop(), h.pop(), q.front(), q.back(), q.pop_front(), q.pop_back()); }
+--- flags --debug
+--- out
+3 3 9 2 4 2 4
+
 === s142-22
 --- run noeol
 def g() -> int { print(100); return 7; } def main() { debug(1); debug("x"); debug([1, 2]); debug(g()); print(9); return 0; }

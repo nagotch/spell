@@ -635,3 +635,19 @@ def main() { print('' + 1); }
 --- message
 文字演算には長さ1の文字列が必要です
 
+=== s253-2
+# step 253 / 258: /^ と添え字内の % のゼロ除数は / と同じ終了状態になる。
+--- run
+def main() { b = 0; print(1 / b); }
+--- exit 136
+
+=== s253-3
+--- run
+def main() { b = 0; print(1 /^ b); }
+--- exit 136
+
+=== s253-4
+--- run
+def main() { a: [int] = []; print(a[1 % a.len]); }
+--- exit 136
+

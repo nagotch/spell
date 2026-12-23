@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-SERVER = Path(__file__).resolve().parents[1] / "src" / "spell-lsp"
+SERVER = Path(__file__).resolve().parents[2] / "src" / "spell-lsp"
 CASES = [
     ('def main() { return [1, 2][2]; }', [2]),
     ('def main() { return [7; 0][0]; }', [0]),
