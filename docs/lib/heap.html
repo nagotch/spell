@@ -114,17 +114,20 @@
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
 <h1 class="page" id="search-heap-t">Heap&lt;T&gt;</h1>
-<p class="lede">優先度付きキュー（最小ヒープ）。要素のうち最も小さいものを取り出す</p>
+<p class="lede">優先度付きキュー。既定は最小ヒープで、キー関数で順序を指定できる</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class Heap&lt;T&gt;</pre>
+<pre>value class Heap&lt;T&gt;</pre>
 </figure>
 <p>優先度付きキューです。入れた要素のうち最も小さいものを取り出します。内部は配列ベースの二分ヒープで、<code>push</code> / <code>pop</code> はどちらも O(log n) です。順序は要素型の <code>&lt;</code>（<code>__lt__</code>）で決まるため、<code>int</code> でも、辞書順の <code>Pos2</code> でも、<code>__lt__</code> を持つ自作クラスでも使えます。</p>
 <p>構築は型引数つきの <code>h = Heap&lt;Pos2&gt;()</code>、または注釈つきの <code>h: Heap&lt;int&gt; = Heap()</code> と書きます。Dijkstra では「（距離, 頂点）」を <code>Pos2</code> に入れて使うのが典型で、辞書順により距離の小さい順、同距離なら頂点番号の小さい順に取り出せます。</p>
 <p>出し入れの実体はダンダー <code>__push_back__</code> / <code>__pop_front__</code> で、公開メソッドはその薄いラッパーです。矢印演算子でも出し入れできます。</p>
+<p>順序を変えるには <code>Heap&lt;T&gt;(key)</code> で構築します。<code>sort_by</code> と同じ書き方で、<code>key</code> の値が小さい要素から取り出します（<code>Heap&lt;int&gt;(-_)</code> は大きい順）。キーの型に <code>&lt;</code> があればよく、要素型の <code>__lt__</code> は要りません。要素型は <code>Heap&lt;T&gt;(key)</code> の型引数か、<code>h: Heap&lt;T&gt; = Heap(key)</code> の注釈で指定します。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
+  <tr id="m-init"><td><code>Heap&lt;T&gt;()</code></td><td><code>&lt;</code> で最も小さい要素から取り出す Heap を作る</td></tr>
+  <tr id="m-init_key"><td><code>Heap&lt;T&gt;(key: fn(T) -&gt; U)</code></td><td><code>key</code> の値が最も小さい要素から取り出す Heap を作る</td></tr>
   <tr id="m-push"><td><code>push(v: T)</code></td><td>要素を追加する（戻り値なし）</td></tr>
   <tr id="m-pop"><td><code>pop() -&gt; T</code></td><td>最も小さい要素を取り出して返す</td></tr>
   <tr id="m-peek"><td><code>peek() -&gt; T</code></td><td>最も小さい要素を覗く（取り出さない）</td></tr>
@@ -135,7 +138,8 @@
   <li><strong>空のときに <code>pop</code> / <code>peek</code> を呼ぶのは契約違反です</strong>（デバッグ実行では位置つきで停止、提出モードでは未定義）。呼ぶ前に <code>len</code> を確認してください</li>
   <li>等しい要素同士の取り出し順は規定されません（安定ではありません）</li>
   <li>条件に書くと「空でなければ真」で判定されるため、<code>while h:</code> で空になるまで回せます</li>
-  <li>最大ヒープ（大きい順）はありません。符号を反転した値を入れるか、要素型の <code>__lt__</code> を逆に定義した型を使ってください</li>
+  <li><code>key</code> は比較のたびに呼ばれます。重い計算は、値を要素に持たせてください</li>
+  <li><code>key</code> つきの Heap は、比較が関数呼び出しになる分だけ遅くなります。速度が必要なら <code>int</code> の符号を反転して入れる方法も使えます</li>
 </ul>
 <figure class="code">
   <figcaption>例 — 基本操作</figcaption>
@@ -189,6 +193,25 @@ x &lt;- h
   <figcaption>出力</figcaption>
 <pre>1
 2</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 順序をキーで指定する</figcaption>
+<pre>h = Heap&lt;int&gt;(-_)
+h.push(1)
+h.push(5)
+h.push(3)
+&lt;&lt; h.pop()
+&lt;&lt; h.pop()
+s = Heap&lt;str&gt;(_.len)
+s.push("ccc")
+s.push("a")
+&lt;&lt; s.pop()</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>5
+3
+a</pre>
 </figure>
 <h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>

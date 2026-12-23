@@ -117,7 +117,7 @@
 <p class="lede">両端キュー。Queue としても Stack としても使える</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class Deque&lt;T&gt;</pre>
+<pre>value class Deque&lt;T&gt;</pre>
 </figure>
 <p>円環バッファで実装された両端キューです。両端の出し入れは、容量の倍増を除いて定数時間です。構築は、引数なしの <code>q = Deque()</code>（要素型は <code>int</code>）、型引数つきの <code>q = Deque&lt;str&gt;()</code>、注釈つきの <code>q: Deque&lt;str&gt; = Deque()</code>、ファクトリを渡す <code>q: Deque&lt;int&gt; = Deque(zero_int)</code>、型を引数として渡す <code>q = Deque(Pos2)</code> や <code>q = Deque([int])</code> の各形で書けます。</p>
 <p>出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、公開メソッドはその薄いラッパーです。矢印演算子でも出し入れできます。</p>
@@ -131,7 +131,7 @@
   <tr id="m-front"><td><code>front() -&gt; T</code></td><td>先頭を覗く（取り出さない）</td></tr>
   <tr id="m-back"><td><code>back() -&gt; T</code></td><td>末尾を覗く（取り出さない）</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>q.len</code> と書く）</td></tr>
-  <tr id="m-getitem"><td><code>q[i]</code></td><td>論理位置の読み取り（0 が先頭）。<code>__setitem__</code> は無く、<code>q[i] = v</code> などの書き込みは <code>__at__</code> を通る</td></tr>
+  <tr id="m-getitem"><td><code>q[i]</code></td><td>論理位置の読み取り（0 が先頭）。<code>q[i] = v</code> などの書き込みは <code>__at__</code> を通る</td></tr>
   <tr id="m-to_array"><td><code>to_array() -&gt; [T]</code></td><td>先頭から末尾の順の通常配列のコピー</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>

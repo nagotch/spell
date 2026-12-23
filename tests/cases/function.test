@@ -684,7 +684,7 @@ def outer() -> int { f = () -> int => x; x = 42; return f(); } def main() { retu
 --- error noeol
 def main() { a = [3, 1, 2]; f = a.sort; f(); return 0; }
 --- message
-メソッド`sort`を関数値として取り出すことはできません
+メソッド`sort`の呼び出しには括弧が必要です
 
 === s170-10
 --- error noeol
@@ -913,7 +913,7 @@ def main() -> int:
     b = a.sorted
     << b
     << a
-    a.sort
+    a.sort()
     << a
     g: fn() -> [int] = () -> [int] => a.sorted()
     a.append(0)

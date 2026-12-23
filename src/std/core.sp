@@ -41,6 +41,7 @@ class str {
         self._chars = _chars;
     }
 
+    #[property]
     def len(ro self) -> int {
         return self._chars.len;
     }
@@ -143,6 +144,7 @@ class str {
         return StrIter(self);
     }
 
+    #[property]
     def rev(ro self) -> str {
         return str(self._chars.rev);
     }
@@ -291,6 +293,7 @@ class str {
     # atoi 式の変換: 先頭の空白（空白・タブ・改行など）と符号を
     # 読み、数字が続く間だけ読む。数字以外で止まり、数字が
     # 無ければ 0
+    #[property]
     def to_int(ro self) -> int {
         i = 0;
         while i < self.len && (self._chars[i] == 32 || 9 <= self._chars[i] <= 13) {
@@ -407,6 +410,7 @@ class str {
 
     # 前後の空白（スペース・タブ・改行・CR など、コード 32 と
     # 9〜13）を取り除いた新しい文字列
+    #[property]
     def strip(ro self) -> str {
         lo = 0;
         while lo < self.len && (self._chars[lo] == 32 || 9 <= self._chars[lo] <= 13) {
@@ -421,6 +425,7 @@ class str {
 
     # ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。
     # それ以外の文字コードはそのまま
+    #[property]
     def upper(ro self) -> str {
         out: [char] = [0; self.len];
         i = 0;
@@ -435,6 +440,7 @@ class str {
 
     # ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。
     # それ以外の文字コードはそのまま
+    #[property]
     def lower(ro self) -> str {
         out: [char] = [0; self.len];
         i = 0;
@@ -664,6 +670,7 @@ class array<T> {
         return ArrayIter(self);
     }
 
+    #[property]
     def rev(ro self) -> [T] {
         if self.len == 0 { return []; }
         r: [T] = [self[0]; self.len];
@@ -764,6 +771,7 @@ class array<T> {
     # ソート済みの新しい配列を返す（元の配列は変更しない）。要素型に
     # `__lt__` が必要。中身のコピーを作って sort するので、中核の処理は
     # sort と共有する
+    #[property]
     def sorted(ro self) -> [T] {
         # 借用した self を通常の値束縛でコピーする。
         # 配列の複製と要素のコピーには型ごとの既存規則が適用される。
@@ -777,6 +785,7 @@ class array<T> {
     }
 
     # 最初の出現順を保って重複を除いた新しい配列を返す。
+    #[property]
     def unique(ro self) -> [T] {
         seen: Dict<T, bool> = Dict();
         result: [T] = [];
@@ -791,6 +800,7 @@ class array<T> {
     }
 
     # 元の配列を変更せず、先頭からの累積和を返す。
+    #[property]
     def cumsum(ro self) -> [T] {
         r: [T] = self;
         # カウンタ反復では空配列・1要素ともに本体を実行しない。
@@ -815,6 +825,7 @@ class array<T> {
     # 積算は最初の要素から始めるため、この本体が空で呼ばれることは
     # int / inf 要素では無い（コンパイラ側で「空なら 0」
     # に包まれる）。str・クラス要素の空は従来どおり範囲外エラー
+    #[property]
     def sum(ro self) -> T {
         r = self[0];
         i = 1;
@@ -827,6 +838,7 @@ class array<T> {
     }
 
     # 最小の要素。要素型に `__lt__` が必要。空の配列では結果は不定
+    #[property]
     def min(ro self) -> T {
         r = self[0];
         i = 1;
@@ -839,6 +851,7 @@ class array<T> {
     }
 
     # 最大の要素。要素型に `__lt__` が必要。空の配列では範囲外エラー
+    #[property]
     def max(ro self) -> T {
         r = self[0];
         i = 1;
@@ -1034,6 +1047,11 @@ class array<T> {
 # typecheck が配列に対する sort_by / sorted_by / min_by / max_by / map
 # をここへ実体化する。self の型は [T] として扱われる
 class __array_ext<T, U> {
+    # `Heap<T>(key)` が使う比較関数を作る
+    def __heap_order(ro self, key: fn(T) -> U) -> fn(T, T) -> bool {
+        return (a: T, b: T) -> bool => key(a) < key(b);
+    }
+
     # キー関数 key の昇順で安定ソートした新しい配列を返す。
     # key は各要素について先頭から1回だけ評価し、キー型 U の `<` で比較する
     def sorted_by(ro self, key: fn(T) -> U) -> [T] {
@@ -1260,6 +1278,7 @@ class Range {
         return RangeIter(self.lo, self.hi, self._step, self.incl);
     }
 
+    #[property]
     def rev(self) -> Range {
         return Range(self.lo, self.hi, self.incl, -self._step);
     }

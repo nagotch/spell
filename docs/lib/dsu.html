@@ -120,38 +120,38 @@
 <pre>class DSU</pre>
 </figure>
 <p>素集合データ構造（Union-Find）です。要素 0..n-1 について「同じ集合に属するか」の判定と集合同士の併合を、どちらもほぼ定数時間で行います。連結成分の管理が典型的な用途です。</p>
-<p><code>find</code> は経路半減（辿りながら各要素を祖父へ付け替える）で木を浅く保ち、<code>union</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、操作の償却計算量はアッカーマン関数の逆関数のオーダーになります。内部は AtCoder Library と同じく配列1本で、根には要素数の負数を、それ以外には親の添え字を持ちます。</p>
+<p><code>find</code> は経路半減（辿りながら各要素を祖父へ付け替える）で木を浅く保ち、<code>merge</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、操作の償却計算量はアッカーマン関数の逆関数のオーダーになります。内部は AtCoder Library と同じく配列1本で、根には要素数の負数を、それ以外には親の添え字を持ちます。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>DSU(n: int)</code></td><td>要素 0..n-1、各要素が自分の集合で構築する</td></tr>
   <tr id="m-find"><td><code>find(x: int) -&gt; int</code></td><td><code>x</code> の属する集合の根を返す。内部状態を書き換える（経路圧縮）</td></tr>
-  <tr id="m-union"><td><code>union(x: int, y: int) -&gt; bool</code></td><td><code>x</code> と <code>y</code> の集合を併合する。既に同じ集合なら <code>true</code>（何もしない）、併合したら <code>false</code></td></tr>
+  <tr id="m-merge"><td><code>merge(x: int, y: int) -&gt; bool</code></td><td><code>x</code> と <code>y</code> の集合を併合する。併合して変化があれば <code>true</code>、既に同じ集合なら <code>false</code>（何もしない）</td></tr>
   <tr id="m-same"><td><code>same(x: int, y: int) -&gt; bool</code></td><td><code>x</code> と <code>y</code> が同じ集合に属するか</td></tr>
   <tr id="m-size"><td><code>size(x: int) -&gt; int</code></td><td><code>x</code> の属する集合の要素数</td></tr>
   <tr id="m-groups"><td><code>groups() -&gt; [[int]]</code></td><td>全グループを返す。要素を 0..n-1 の順に走査して最初に現れた根の順にグループが並び、各グループ内は要素の昇順</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
-  <li><strong><code>union</code> の返り値は「既に同じ集合だったら <code>true</code>」</strong>で、AtCoder Library の「併合したら <code>true</code>」とは逆です</li>
+  <li><code>merge</code> の返り値は「変化したら <code>true</code>」です（AtCoder Library の併合判定と同じ向き）</li>
   <li>範囲外の要素を渡すと、配列の添え字エラー（実行時エラー）になります。独自の範囲検査はしていません</li>
   <li><code>find</code> は根を返すだけの読み取りに見えますが、経路圧縮で内部状態を書き換えます</li>
 </ul>
 <figure class="code">
   <figcaption>例 — 基本操作</figcaption>
 <pre>d = DSU(5)
-&lt;&lt; d.union(0, 1)
-&lt;&lt; d.union(0, 1)
+&lt;&lt; d.merge(0, 1)
+&lt;&lt; d.merge(0, 1)
 &lt;&lt; d.same(0, 1)
 &lt;&lt; d.same(0, 2)
-d.union(1, 2)
+d.merge(1, 2)
 &lt;&lt; d.size(0)
 &lt;&lt; d.groups()</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
-<pre>false
-true
+<pre>true
+false
 true
 false
 3
@@ -162,9 +162,9 @@ false
 <figure class="code">
   <figcaption>例 — グループ分け</figcaption>
 <pre>d = DSU(6)
-d.union(0, 1)
-d.union(1, 2)
-d.union(3, 4)
+d.merge(0, 1)
+d.merge(1, 2)
+d.merge(3, 4)
 &lt;&lt; d.groups().len
 for g in d.groups():
     &lt;&lt; g</pre>

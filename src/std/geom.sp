@@ -21,6 +21,7 @@ value class Pos<N: 2..=3> {
 
     # 距離（float が無いので、ユークリッド距離は2乗のまま返す）と
     # マンハッタン距離。引数なしは原点から。あふれは int の演算のまま
+    #[property]
     def dist2(self) -> int {
         if N == 2 { return self.x * self.x + self.y * self.y; }
         else { return self.x * self.x + self.y * self.y + self.z * self.z; }
@@ -36,6 +37,7 @@ value class Pos<N: 2..=3> {
         }
     }
 
+    #[property]
     def manhattan(self) -> int {
         if N == 2 { return abs(self.x) + abs(self.y); }
         else { return abs(self.x) + abs(self.y) + abs(self.z); }
@@ -66,15 +68,6 @@ type Pos3 = Pos<3>;
 # 定数そのものは汚れない
 DIR4: [Pos2] = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
 DIR8: [Pos2] = [{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}];
-
-# 素集合データ構造（Union-Find）。経路圧縮つきの find と
-# サイズ基準の union（union by size）で、操作はほぼ定数時間になる
-# （アッカーマン関数の逆関数のオーダー）。内部は AtCoder Library と
-# 同じく _ps の1本だけで、根の要素には「その集合の要素数の負数」を、
-# それ以外の要素には親の添え字を入れる。根判定とサイズ取得が同じ
-# 1回の読みで済む。union の返り値は、既に同じ集合だったら true
-# （何もしない）、併合したら false で、利用者が手書きしていた版の
-# 規約をそのまま引き継ぐ
 
 def zero_pos2() -> Pos2 { return Pos2(0, 0); }
 def zero_pos3() -> Pos3 { return Pos3(0, 0, 0); }

@@ -120,21 +120,13 @@
 <pre>class LazySegTree&lt;T, F&gt;</pre>
 </figure>
 <p>遅延評価つきのセグメント木です。<code>SegTree</code> の演算 <code>op</code> / 単位元 <code>e</code> に加えて、区間への作用（型 <code>F</code>）を扱い、区間への作用の適用と区間の積をどちらも O(log n) で行います。</p>
-<p>作用まわりの3点セット（作用の単位元 <code>idf</code>、作用を要素へ適用する <code>mapping</code>、作用同士の合成 <code>composition</code>）は <code>Act&lt;T, F&gt;</code> にまとめて渡します。spell の引数は <code>self</code> を含めて6個までという制限があり、必要な6点をそのままでは渡せないため、この形になっています。<code>Act</code> は注釈つきの変数に入れてから渡すのが確実です（<code>act: Act&lt;int, int&gt; = Act(0, add_map, add)</code> のように）。</p>
+<p>作用まわりは、作用の単位元 <code>idf</code>、作用を要素へ適用する <code>mapping</code>、作用同士の合成 <code>composition</code> の3つをコンストラクタへ直接渡します。構築は <code>t = LazySegTree(n, e, op, idf, mapping, composition)</code>、または長さ <code>n</code> の代わりに配列を渡します。</p>
 <p><code>composition(f, g)</code> は「<code>g</code> を適用した後に <code>f</code> を適用する」合成を返します（AtCoder Library と同じ規約）。<code>op</code> / <code>mapping</code> / <code>composition</code> には、名前付き関数か <code>fn</code> 型の注釈つき変数へ入れたラムダを渡してください。</p>
-<h2 id="search-act-作用の3点セット">Act<T, F> — 作用の3点セット</h2>
-<table>
-  <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr id="m-act_init"><td><code>Act(idf: F, mapping: fn(F, T) -&gt; T, composition: fn(F, F) -&gt; F)</code></td><td>作用の単位元、要素への適用、作用同士の合成をまとめる</td></tr>
-  <tr id="m-act_idf"><td><code>idf</code></td><td>作用の単位元。<code>mapping(idf, x) == x</code> が必要</td></tr>
-  <tr id="m-act_mapping"><td><code>mapping</code></td><td><code>mapping(f, x)</code> は要素 <code>x</code> へ作用 <code>f</code> を適用した値</td></tr>
-  <tr id="m-act_composition"><td><code>composition</code></td><td><code>composition(f, g)</code> は「<code>g</code> の後に <code>f</code>」の合成</td></tr>
-</table>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr id="m-init"><td><code>LazySegTree(n: int, e: T, op: fn(T, T) -&gt; T, act: Act&lt;T, F&gt;)</code></td><td>長さ <code>n</code>、全要素 <code>e</code> で構築する</td></tr>
-  <tr id="m-init_array"><td><code>LazySegTree(a: [T], e: T, op: fn(T, T) -&gt; T, act: Act&lt;T, F&gt;)</code></td><td>配列 <code>a</code> の内容で構築する</td></tr>
+  <tr id="m-init"><td><code>LazySegTree(n: int, e: T, op: fn(T, T) -&gt; T, idf: F, mapping: fn(F, T) -&gt; T, composition: fn(F, F) -&gt; F)</code></td><td>長さ <code>n</code>、全要素 <code>e</code> で構築する</td></tr>
+  <tr id="m-init_array"><td><code>LazySegTree(a: [T], e: T, op: fn(T, T) -&gt; T, idf: F, mapping: fn(F, T) -&gt; T, composition: fn(F, F) -&gt; F)</code></td><td>配列 <code>a</code> の内容で構築する</td></tr>
   <tr id="m-set"><td><code>set(i: int, x: T)</code></td><td>位置 <code>i</code> の要素を <code>x</code> に置き換える（積まれた作用は押し下げてから置く）</td></tr>
   <tr id="m-get"><td><code>get(i: int) -&gt; T</code></td><td>位置 <code>i</code> の要素を返す</td></tr>
   <tr id="m-prod"><td><code>prod(l: int, r: int) -&gt; T</code></td><td>半開区間 <code>[l, r)</code> の積。空区間は <code>e</code></td></tr>
@@ -157,9 +149,8 @@ def psum(a: Pos2, b: Pos2) -&gt; Pos2:
     return Pos2(a.x + b.x, a.y + b.y)
 def psum_map(f: int, x: Pos2) -&gt; Pos2:
     return Pos2(x.x + f * x.y, x.y)
-act: Act&lt;Pos2, int&gt; = Act(0, psum_map, add)
 a: [Pos2] = [Pos2(1, 1), Pos2(2, 1), Pos2(3, 1), Pos2(4, 1), Pos2(5, 1)]
-t = LazySegTree(a, Pos2(0, 0), psum, act)
+t = LazySegTree(a, Pos2(0, 0), psum, 0, psum_map, add)
 &lt;&lt; t.prod(0, 5).x
 t.apply(1, 4, 10)
 &lt;&lt; t.prod(0, 5).x
@@ -186,8 +177,7 @@ def add_map(f: int, x: int) -&gt; int:
     return x + f
 def add(a: int, b: int) -&gt; int:
     return a + b
-act: Act&lt;int, int&gt; = Act(0, add_map, add)
-t = LazySegTree([3, 1, 4, 1, 5], -1000000000, imax, act)
+t = LazySegTree([3, 1, 4, 1, 5], -1000000000, imax, 0, add_map, add)
 &lt;&lt; t.all_prod()
 t.apply(0, 3, 10)
 &lt;&lt; t.all_prod()
@@ -213,9 +203,8 @@ def asg_comp(f: int, g: int) -&gt; int:
     if f &lt; 0:
         return g
     return f
-act: Act&lt;Pos2, int&gt; = Act(-1, asg_map, asg_comp)
 a: [Pos2] = [Pos2(1, 1), Pos2(2, 1), Pos2(3, 1), Pos2(4, 1)]
-t = LazySegTree(a, Pos2(0, 0), psum, act)
+t = LazySegTree(a, Pos2(0, 0), psum, -1, asg_map, asg_comp)
 t.apply(0, 4, 7)
 &lt;&lt; t.all_prod().x
 t.apply(1, 3, 2)

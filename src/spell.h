@@ -1198,6 +1198,12 @@ struct Function {
     Token* instance_tok;
     // `-> rw V` で宣言した `__at__`。`return 場所` はアドレスを返す
     bool returns_place;
+
+    // `#[property]`: 括弧を省略して呼べる、値を変えないメソッド
+    bool attr_property;
+    // #[property] の検査が使う要約（property.c）
+    unsigned prop_w0, prop_w1, prop_v;
+    unsigned __int128 prop_ret;
     // クラス本体の `if`の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;

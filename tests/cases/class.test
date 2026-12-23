@@ -836,3 +836,222 @@ def main() {
 --- message
 借用引数は値型の引数にだけ付けられますが、関数`bad`の引数1は参照クラス型です
 
+=== property-bare
+--- run
+class P:
+    n: int
+    def __init__(self, n: int):
+        self.n = n
+    #[property]
+    def double(self) -> int:
+        return self.n * 2
+    #[property]
+    def evens(self) -> [int]:
+        r = [self.n]
+        r.append(0)
+        return r.sorted
+def main():
+    p = P(4)
+    print(p.double, p.double(), p.evens, p.n)
+    f: fn() -> int = () => p.double
+    print(f())
+--- out
+8 8 0 4 4
+8
+
+=== property-required
+--- error
+def main():
+    a = [2, 1]
+    a.sort
+--- message
+メソッド`sort`の呼び出しには括弧が必要です
+
+=== property-required-mutating-pop
+--- error
+def main():
+    q = Deque<int>()
+    q.push_back(1)
+    x = q.pop_back
+--- message
+メソッド`pop_back`の呼び出しには括弧が必要です
+
+=== property-required-user
+--- error
+class P:
+    x: int
+    def __init__(self):
+        self.x = 0
+    def get(self) -> int:
+        return 1
+def main():
+    print(P().get)
+--- message
+メソッド`get`の呼び出しには括弧が必要です
+
+=== property-mutates-field
+--- error
+class P:
+    n: int
+    def __init__(self):
+        self.n = 0
+    #[property]
+    def next(self) -> int:
+        self.n += 1
+        return self.n
+def main():
+    print(P().next)
+--- message
+`#[property]`を付けたメソッド`next`が self の値を変えています
+
+=== property-mutates-through-call
+--- error
+class P:
+    a: [int]
+    def __init__(self):
+        self.a = [2, 1]
+    def order(self):
+        self.a.sort()
+    #[property]
+    def first(self) -> int:
+        self.order()
+        return self.a[0]
+def main():
+    print(P().first)
+--- message
+`#[property]`を付けたメソッド`first`が self の値を変えています
+
+=== property-mutates-loop-writeback
+--- error
+class P:
+    a: [int]
+    def __init__(self):
+        self.a = [2, 1]
+    #[property]
+    def bumped(self) -> int:
+        for v in self.a:
+            v += 1
+        return self.a[0]
+def main():
+    print(P().bumped)
+--- message
+`#[property]`を付けたメソッド`bumped`が self の値を変えています
+
+=== property-mutates-alias
+--- error
+class C:
+    n: int
+    def __init__(self):
+        self.n = 0
+class P:
+    c: C
+    def __init__(self):
+        self.c = C()
+    #[property]
+    def touch(self) -> int:
+        x = self.c
+        x.n = 1
+        return 0
+def main():
+    print(P().touch)
+--- message
+`#[property]`を付けたメソッド`touch`が self の値を変えています
+
+=== property-mutates-dict-read
+--- error
+class P:
+    d: Dict<int, int>
+    def __init__(self):
+        self.d = Dict(zero_int)
+    #[property]
+    def one(self) -> int:
+        return self.d[1]
+def main():
+    print(P().one)
+--- message
+`#[property]`を付けたメソッド`one`が self の値を変えています
+
+=== property-unused-is-checked
+--- error
+class P:
+    n: int
+    def __init__(self):
+        self.n = 0
+    #[property]
+    def reset(self):
+        self.n = 0
+def main():
+    p = P()
+--- message
+`#[property]`を付けたメソッド`reset`が self の値を変えています
+
+=== property-with-args
+--- error
+class P:
+    x: int
+    def __init__(self):
+        self.x = 0
+    #[property]
+    def add(self, x: int) -> int:
+        return x
+def main():
+    print(1)
+--- message
+`#[property]`は self 以外の引数が無いメソッドにだけ付けられます
+
+=== property-toplevel
+--- error
+#[property]
+def f() -> int:
+    return 1
+def main():
+    print(1)
+--- message
+`#[property]`はクラスのメソッドにだけ付けられます
+
+=== property-unknown-attr
+--- error
+class P:
+    #[inline_me]
+    def f(self) -> int:
+        return 1
+def main():
+    print(1)
+--- message
+不明な属性`inline_me`です
+
+=== ctor-many-args
+--- run
+class P:
+    a: int
+    b: int
+    c: int
+    d: int
+    e: int
+    f: int
+    g: int
+    h: int
+    def __init__(self, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int):
+        self.a = a
+        self.b = b
+        self.c = c
+        self.d = d
+        self.e = e
+        self.f = f
+        self.g = g
+        self.h = h
+    #[property]
+    def all(self) -> str:
+        return f"{self.a}{self.b}{self.c}{self.d}{self.e}{self.f}{self.g}{self.h}"
+def id_(x: int) -> int:
+    return x
+def main():
+    print(P(1, 2, 3, 4, 5, 6, 7, 8).all)
+    print(P(id_(1), id_(2), id_(3), id_(4), id_(5), id_(6), id_(7), id_(8)).all)
+    x = id_(9)
+    print(P(x, 2, x, 4, x, 6, x, 8).all)
+--- out
+12345678
+12345678
+92949698
+

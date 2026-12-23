@@ -135,6 +135,7 @@ bool global_is_tainted(char* name, int len);
 void run_implicit_borrow_pass(Function* prog);
 void run_lastuse_move_pass(Function* prog);
 void drop_analysis(Function* prog);
+void property_analysis(Function* prog);
 IntSet** taint_slots_of(Function* fn);
 bool iset_has(IntSet* s, int v);
 bool temp_is_producer(Node* e);
@@ -194,7 +195,6 @@ Type* place_finish(Node* node, Lowering* lw, Node* body);
 Type* checked_return_type(Function* fn);
 bool place_receiver_needs_lowering(Node* recv, const char* name, int len);
 Type* place_peek_type(Node* n);
-bool place_mutates_array(Node* recv, const char* name, int len);
 bool place_value_like(Type* t);
 
 // input.c: 型に従う入力

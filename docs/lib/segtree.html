@@ -131,10 +131,13 @@
   <tr id="m-get"><td><code>get(i: int) -&gt; T</code></td><td>位置 <code>i</code> の要素を返す</td></tr>
   <tr id="m-prod"><td><code>prod(l: int, r: int) -&gt; T</code></td><td>半開区間 <code>[l, r)</code> の積 <code>op(a[l], ..., a[r-1])</code>。空区間は <code>e</code></td></tr>
   <tr id="m-all_prod"><td><code>all_prod() -&gt; T</code></td><td>全区間の積</td></tr>
+  <tr id="m-max_right"><td><code>max_right(l: int, pred: fn(T) -&gt; bool) -&gt; int</code></td><td><code>pred(t.prod(l, r))</code> が真になる最大の <code>r</code>。木の上の二分探索で O(log n)</td></tr>
+  <tr id="m-min_left"><td><code>min_left(r: int, pred: fn(T) -&gt; bool) -&gt; int</code></td><td><code>pred(t.prod(l, r))</code> が真になる最小の <code>l</code>。O(log n)</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>t.len</code> と書く）</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
+  <li><code>max_right</code> / <code>min_left</code> は <code>pred(e)</code> が真で、区間を伸ばすと真から偽へ一度だけ変わることが前提です</li>
   <li><strong>添字・区間の範囲外アクセスは未定義です</strong>（他のコンテナと同様、検査はしません）。<code>0 &lt;= l &lt;= r &lt;= len</code> の範囲で使ってください</li>
   <li><code>op</code> は結合法則を満たし、<code>e</code> がその単位元であることが前提です（<code>op(e, x) == op(x, e) == x</code>）。交換法則は不要で、左から右への順序が保たれます</li>
   <li>要素型 <code>T</code> が配列の場合、要素は値セマンティクスで複製されます</li>
@@ -194,6 +197,17 @@ t.set(5, 3)
 <pre>1
 6
 7</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 木の上の二分探索</figcaption>
+<pre>t = SegTree([3, 1, 4, 1, 5], 0, _1 + _2)
+&lt;&lt; t.max_right(0, _ &lt;= 8)
+&lt;&lt; t.min_left(5, _ &lt;= 6)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3
+3</pre>
 </figure>
 <h2 id="search-関連項目">関連項目</h2>
 <ul>

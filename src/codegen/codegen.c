@@ -2825,9 +2825,6 @@ static void gen_construct(Node* node) {
     for (Node* arg = node->args; arg; arg = arg->next) {
         args_cnt++;
     }
-    if (args_cnt > 5) {
-        error_plain("`__init__`に渡せる引数は5個までですが、%d個が指定されています", args_cnt);
-    }
     bool inlined = init_is_trivial(node->func, args_cnt);
     // 全引数が葉（arg_is_leaf: 副作用のない単純な読み
     // 取りだけ。last-use ムーブや所有フラグ落としを伴う読みは
@@ -2878,8 +2875,11 @@ static void gen_construct(Node* node) {
     emit_inst_alloc(size);
     printf("mov rdi, rax\n");
     int extra = 0;
+    // extra > 0 のとき、実体のポインタを退避した位置（rsp からのバイト数）
+    int self_off = 0;
     if (staged) {
         extra = gen_call_args_stack(node->args, args_cnt, 1, NULL, false);
+        self_off = extra - 8;
     } else if (args_cnt + 1 > 6) {
         // staged == false のときは引数が既に積まれているので、先頭5個をレジスタへ移しつつ再配置する
         int reg_n = 5;
@@ -2887,8 +2887,10 @@ static void gen_construct(Node* node) {
         for (int i = 0; i < reg_n; i++) {
             printf("mov %s, [rsp+%d]\n", arg_regs[1 + i], (args_cnt - 1 - i) * 8);
         }
+        // 確保した実体は呼び出しをまたぐので、引数の下に退避する
+        emit_push("rdi");
+        int pushed_after = 1;
         int pad = ((stack_depth + stk_n) % 2 != 0) ? 1 : 0;
-        int pushed_after = 0;
         if (pad) {
             emit_push_imm(0);
             pushed_after++;
@@ -2899,6 +2901,7 @@ static void gen_construct(Node* node) {
             pushed_after++;
         }
         extra = (args_cnt + pushed_after) * 8;
+        self_off = (pad + stk_n) * 8;
     } else {
         pop_args(args_cnt, 1);
     }
@@ -2910,7 +2913,7 @@ static void gen_construct(Node* node) {
         if (node->func && !inlined) {
             emit_call_location(node);
             emit_call_func(new_label(), node->func);
-            printf("mov rdi, [rsp+%d]\n", extra - 8);
+            printf("mov rdi, [rsp+%d]\n", self_off);
             emit_add_rsp(extra);
         } else {
             emit_add_rsp(extra);

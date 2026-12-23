@@ -3825,6 +3825,7 @@ static void class_decl(Function** cur) {
 // クラス本体のメンバを1つ読む（メソッド定義またはフィールド宣言）
 typedef struct {
     bool is_inline;
+    bool property;
     char* intrinsic;
     char* lang;
     int cfg_debug; // 0 = unset, 1 = cfg(debug), -1 = cfg(not(debug))
@@ -3841,6 +3842,8 @@ static ParsedAttrs parse_attrs(void) {
         }
         if (name->len == 6 && !memcmp(name->str, "inline", 6)) {
             attrs.is_inline = true;
+        } else if (name->len == 8 && !memcmp(name->str, "property", 8)) {
+            attrs.property = true;
         } else if ((name->len == 9 && !memcmp(name->str, "intrinsic", 9))
                 || (name->len == 4 && !memcmp(name->str, "lang", 4))) {
             expect("(");
@@ -3899,6 +3902,7 @@ static bool attr_cfg_enabled(ParsedAttrs attrs) {
 
 static void apply_attrs(Function* fn, ParsedAttrs attrs) {
     fn->lang_attr = attrs.lang;
+    fn->attr_property = attrs.property;
     fn->attr_inline = attrs.is_inline;
     fn->attr_intrinsic = attrs.intrinsic;
     fn->attr_cfg_debug = attrs.cfg_debug;
@@ -3934,6 +3938,10 @@ static void class_member(Function** cur, Class* klass, int* offset) {
             *cur = (*cur)->next;
             (*cur)->guard = member_guard;
             apply_attrs(*cur, attrs);
+            if (attrs.property && (*cur)->nparams != 1) {
+                Token* t = (*cur)->name_tok;
+                error_at(token_start(t), token_end(t), "`#[property]`は self 以外の引数が無いメソッドにだけ付けられます");
+            }
             if (!attr_cfg_enabled(attrs)) {
                 prev->next = (*cur)->next;
                 *cur = prev;
@@ -4279,6 +4287,9 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     }
     if (token_is_symbol(token, "#[")) {
         ParsedAttrs attrs = parse_attrs();
+        if (attrs.property) {
+            error_at(token_start(token), token_end(token), "`#[property]`はクラスのメソッドにだけ付けられます");
+        }
         if (attrs.lang && (is_value_class_start(token)
                 || (token->kind == TK_KEYWORD && token->keyword == KW_CLASS))) {
             pending_lang_attr = attrs.lang;

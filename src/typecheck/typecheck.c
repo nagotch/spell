@@ -390,8 +390,8 @@ static Type* effective_return_type(Function* fn) {
 }
 
 // メソッドを関数値として取り出そうとした形への案内。
-// 括弧なしのメソッド参照は呼び出しなので、関数値の位置に置いても
-// メソッドそのものは得られない。読み取り専用（ro self、または
+// 括弧なしの参照は #[property] の呼び出しか、エラーになる形で、
+// 関数値の位置に置いてもメソッドそのものは得られない。読み取り専用（ro self、または
 // 不変な str / bool / int のメソッド）ならラムダで包む形が使えるが、
 // 対象は捕捉時点のコピーで固定される。変更しうるメソッドを包むと
 // コピーへの変更になって元の値へ反映されないため、直接呼び出しへ
@@ -406,10 +406,10 @@ static void error_method_value(Node* node, Function* method, Type* obj) {
             || (o->len == 3 && !memcmp(o->name, "int", 3));
     }
     if (readonly) {
-        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません（括弧なしでも呼び出しです）。ラムダで包んでください（対象は捕捉時点のコピーで固定されます）",
+        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません。ラムダで包んでください（対象は捕捉時点のコピーで固定されます）",
             node->len, node->name);
     } else {
-        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません（括弧なしでも呼び出しです）。self が ro でないメソッドは対象を変更する可能性があり、ラムダで包むと捕捉したコピーへの変更になって元の値には反映されません。直接呼んでください",
+        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません。self が ro でないメソッドは対象を変更する可能性があり、ラムダで包むと捕捉したコピーへの変更になって元の値には反映されません。直接呼んでください",
             node->len, node->name);
     }
 }
@@ -1174,6 +1174,9 @@ static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out);
 static Type* check_safe_cmp(Node* node);
 // 可変引数の min / max
 static Type* check_minmax(Node* node, bool is_min, Type* expected);
+static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected);
+static Type* check_keyed_heap(Node* node, Class* klass, Type* expected);
+static Type* check_lt_if_ordered(Node* node);
 static Type* check_print_multi(Node* node);
 // Dict 要素へのメソッド呼び出し（定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected);
@@ -7343,6 +7346,13 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (node->len == 5 && !memcmp(node->name, "debug", 5) && !callee && !klass) {
         return check_debug_call(node);
     }
+    if (class_has_lang(klass, "heap") && node->args && !node->args->next) {
+        return check_keyed_heap(node, klass, expected);
+    }
+    if (current_fn && current_fn->from_prelude && node->len == 15
+            && !memcmp(node->name, "__lt_if_ordered", 15)) {
+        return check_lt_if_ordered(node);
+    }
     // 引数の期待型を先に用意する（引数位置のラムダの型を決めるため）
     Type* expected_list[MAX_PARAMS] = {};
     if (callee && callee->tparam_count == 0) {
@@ -7854,6 +7864,14 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     }
     if (method) {
         node->func = method;
+        if (!method->attr_property) {
+            if (expected && expected->kind == TY_FUNC) {
+                error_method_value(node, method, obj);
+            } else {
+                error_node(node, "メソッド`%.*s`の呼び出しには括弧が必要です（`%.*s()`）。括弧を省略できるのは`#[property]`を付けた値を変えないメソッドだけです",
+                    node->len, node->name, node->len, node->name);
+            }
+        }
         // 関数型が期待される位置の括弧なしメソッドは、メソッド値を
         // 取り出そうとした形として案内する。フィールド
         // （関数型フィールド含む）は上で返しているため対象外で、
@@ -7889,14 +7907,6 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
 
 static Type* check_mcall(Node* node, Type* outer_expected);
 static Type* check_member(Node* node, Type* expected) {
-    // 括弧なしで配列を書き換える呼び出し（`x[k].sort`）は、括弧ありと
-    // 同じ経路で受け手を場所にする
-    if (node->left_child->kind == ND_INDEX
-            && place_mutates_array(node->left_child, node->name, node->len)) {
-        node->kind = ND_MCALL;
-        node->args = NULL;
-        return check_mcall(node, expected);
-    }
     return check_member_typed(node, check_node(node->left_child), expected);
 }
 
@@ -8467,7 +8477,8 @@ static bool is_array_ext_method(char* name, int len, bool* needs_order, bool* is
     if ((len == 7 && !memcmp(name, "sort_by", 7))
             || (len == 9 && !memcmp(name, "sorted_by", 9))
             || (len == 6 && !memcmp(name, "min_by", 6))
-            || (len == 6 && !memcmp(name, "max_by", 6))) {
+            || (len == 6 && !memcmp(name, "max_by", 6))
+            || (len == 12 && !memcmp(name, "__heap_order", 12))) {
         *needs_order = true;
         return true;
     }
@@ -8581,6 +8592,64 @@ static void check_function_body_nested(Function* fn) {
     defer_funcref = saved_defer;
     expected_type = saved_expected;
     tc_read_fusion_suppress = saved_rf_suppress;
+}
+
+// `Heap<T>(key)` は、key の戻り型を型引数に持つ比較関数
+// `key(a) < key(b)` を作って Heap へ渡す構築に書き換える。比較関数は
+// sort_by と同じ __array_ext<T, U> の __heap_order で作る（受け手の
+// 空配列は型を決めるためだけのもの）
+static Type* check_keyed_heap(Node* node, Class* klass, Type* expected) {
+    Type* elem = NULL;
+    if (node->ctor_targ_count == 1) {
+        elem = node->ctor_targs[0];
+    } else if (expected && expected->kind == TY_CLASS && expected->targ_count == 1
+            && (expected->klass->origin ? expected->klass->origin : expected->klass)
+                == (klass->origin ? klass->origin : klass)) {
+        elem = expected->targs[0];
+    }
+    if (!elem) {
+        error_node(node, "順序キーつきの Heap は要素型を指定してください（`Heap<int>(-_)` のように書きます）");
+        return &ty_unknown;
+    }
+    Node* recv = create_node(ND_ARRAY);
+    recv->tok = node->tok;
+    recv->type = array_type(elem);
+    Node* order = make_mcall(recv, NULL, NULL, "__heap_order", 12);
+    order->tok = node->tok;
+    order->args = node->args;
+    order->type = check_array_ext_mcall(order, recv->type, NULL);
+    Node* keyed = create_node(ND_BOOL);
+    keyed->tok = node->tok;
+    keyed->val = 1;
+    keyed->type = bool_type();
+    order->next = keyed;
+    node->args = order;
+    Type* arg_types[MAX_PARAMS] = { order->type, keyed->type };
+    return check_construct(node, klass, arg_types, 2, expected);
+}
+
+// `__lt_if_ordered(a, b)` は、型に順序があれば `a < b`、無ければ false。
+// 順序の無い型の Heap はキーつきでしか構築できず、その場合この比較は
+// 実行されない
+static Type* check_lt_if_ordered(Node* node) {
+    Node* a = node->args;
+    Node* b = a->next;
+    Type* ta = check_node(a);
+    Type* tb = check_node(b);
+    Node* next = node->next;
+    Node* result;
+    if (type_orderable_status(ta) == ORDER_OK) {
+        a->next = NULL;
+        result = bool_binop_typed(OP_LT, a, b, node->tok);
+        result->type = check_binop_rest(result, ta, tb);
+    } else {
+        result = create_node(ND_BOOL);
+        result->tok = node->tok;
+        result->type = bool_type();
+    }
+    *node = *result;
+    node->next = next;
+    return node->type;
 }
 
 // 追加の型変数を持つ配列メソッド（sort_by / sorted_by / min_by / max_by /
@@ -13707,6 +13776,9 @@ void typecheck(Function* prog) {
     // ループ変数の値域証明: 範囲ループのメタデータと
     // 本体全体の流れが要るため、本体検査が全て終わったこの時点で
     // 行う（Drop の後段解析より前。idx_trusted の印は codegen が読む）
+    // #[property] のメソッドが値を変えないことの検査。後段解析が
+    // 木を書き換える前に行う
+    property_analysis(prog);
     range_proof_analysis(prog);
     // 所有権・借用最適化パイプライン:
     //   1. 暗黙借用パス（run_implicit_borrow_pass）

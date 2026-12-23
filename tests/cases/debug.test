@@ -303,7 +303,7 @@ def check(s: str, i: int) -> bool { return s[i] == "a"; }
 def main() { print(check("a", 1)); }
 --- flags --debug
 --- message
-prelude.sp: 54行目
+prelude.sp: {prelude-line:^ *return __char_strs\[self\._chars\[i\]\];$}行目
 
 === s204-7
 --- runtime-error noeol

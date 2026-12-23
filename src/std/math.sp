@@ -31,6 +31,7 @@ value class ModInt<M: int> {
     }
 
     # 中の値（0..法-1）
+    #[property]
     def val(self) -> int { return self._v; }
 
     def __add__(self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v + o._v); }
@@ -46,6 +47,7 @@ value class ModInt<M: int> {
     def __eq__(self, o: int) -> bool { return self._v == o % M; }
     def __ne__(self, o: int) -> bool { return self._v != o % M; }
 
+    #[property]
     def inv(self) -> ModInt<M> {
         if self._v == 0 { __mint_no_inverse(); }
         return ModInt<M>(__powmod(self._v, M - 2, M));
@@ -226,7 +228,9 @@ value class frac {
     }
 
     # 分子と分母（正規化済み）
+    #[property]
     def num(self) -> int { return self._num; }
+    #[property]
     def den(self) -> int { return self._den; }
 
     def __add__(self, o: frac) -> frac {
@@ -283,6 +287,7 @@ value class frac {
     def __le__(self, o: int) -> bool { return self.__cmp(frac(o)) <= 0; }
 
     # 逆数。0 の逆元は存在しないので実行時エラーにする
+    #[property]
     def inv(self) -> frac {
         if self._num == 0 { __frac_no_inverse(); }
         if self._num > 0 { return frac(self._den, self._num); }

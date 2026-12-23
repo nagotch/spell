@@ -34,6 +34,7 @@ class SegTree<T> {
         }
     }
 
+    #[property]
     def len(self) -> int {
         return self.n;
     }
@@ -72,8 +73,64 @@ class SegTree<T> {
         return self.op(sml, smr);
     }
 
+    #[property]
     def all_prod(self) -> T {
         return self.d[1];
+    }
+
+    # pred(prod(l, r)) が真になる最大の r を返す（AtCoder Library と同じ）。
+    # pred(e) は真で、区間を右へ伸ばすと真から偽へ一度だけ変わる前提。
+    # O(log n)
+    def max_right(self, l: int, pred: fn(T) -> bool) -> int {
+        if l == self.n { return self.n; }
+        k = l + self.size;
+        sm = self.e;
+        while true {
+            while k % 2 == 0 { k /= 2; }
+            if !pred(self.op(sm, self.d[k])) {
+                # この節の中に境目があるので、葉まで降りる
+                while k < self.size {
+                    k *= 2;
+                    t = self.op(sm, self.d[k]);
+                    if pred(t) {
+                        sm = t;
+                        k += 1;
+                    }
+                }
+                return k - self.size;
+            }
+            sm = self.op(sm, self.d[k]);
+            k += 1;
+            if (k & -k) == k { break; }
+        }
+        return self.n;
+    }
+
+    # pred(prod(l, r)) が真になる最小の l を返す（AtCoder Library と同じ）。
+    # pred(e) は真で、区間を左へ伸ばすと真から偽へ一度だけ変わる前提。
+    # O(log n)
+    def min_left(self, r: int, pred: fn(T) -> bool) -> int {
+        if r == 0 { return 0; }
+        k = r + self.size;
+        sm = self.e;
+        while true {
+            k -= 1;
+            while k > 1 && k % 2 == 1 { k /= 2; }
+            if !pred(self.op(self.d[k], sm)) {
+                while k < self.size {
+                    k = k * 2 + 1;
+                    t = self.op(self.d[k], sm);
+                    if pred(t) {
+                        sm = t;
+                        k -= 1;
+                    }
+                }
+                return k + 1 - self.size;
+            }
+            sm = self.op(self.d[k], sm);
+            if (k & -k) == k { break; }
+        }
+        return 0;
     }
 }
 
@@ -92,20 +149,8 @@ class SegTree<T> {
 # ものでなければならない。例えば区間代入で区間和を取りたい場合は、
 # 要素を (合計, 長さ) の組（Pos2 等）で持ち、mapping が長さを使える
 # 形にする
-class Act<T, F> {
-    idf: F;
-    mapping: fn(F, T) -> T;
-    composition: fn(F, F) -> F;
-
-    def __init__(self, idf: F, mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
-        self.idf = idf;
-        self.mapping = mapping;
-        self.composition = composition;
-    }
-}
-
 # 遅延セグメント木。SegTree の演算 op / 単位元 e に加えて、
-# 区間への作用を Act<T, F> として受け取る。遅延の押し下げは
+# 作用の単位元・適用・合成を直接受け取る。遅延の押し下げは
 # mapping(idf, x) == x の前提のもとで無条件に行う。
 # 区間は半開区間 [l, r)。範囲外アクセスは未定義で、検査はしない。
 # 実装は SegTree と同じ 2 の冪の配置の上での再帰
@@ -120,42 +165,44 @@ class LazySegTree<T, F> {
     private idf: F;
     private mapping: fn(F, T) -> T;
     private composition: fn(F, F) -> F;
-    # apply の再帰が引数上限（self 込み6個）に当たるため、問い合わせ
-    # 範囲と作用は一時フィールド経由で渡す（再入は想定しない）
+    # 問い合わせ範囲と作用は、再帰のたびに引数で運ばないように
+    # 一時フィールド経由で渡す（再入は想定しない）
     private tmp_l: int;
     private tmp_r: int;
     private tmp_f: F;
 
-    def __init__(self, n: int, e: T, op: fn(T, T) -> T, act: Act<T, F>) {
+    def __init__(self, n: int, e: T, op: fn(T, T) -> T, idf: F,
+            mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
         self.n = n;
         self.size = 1;
         while self.size < n { self.size = self.size * 2; }
         self.d = [e; self.size * 2];
-        self.lz = [act.idf; self.size * 2];
+        self.lz = [idf; self.size * 2];
         self.e = e;
         self.op = op;
-        self.idf = act.idf;
-        self.mapping = act.mapping;
-        self.composition = act.composition;
+        self.idf = idf;
+        self.mapping = mapping;
+        self.composition = composition;
         self.tmp_l = 0;
         self.tmp_r = 0;
-        self.tmp_f = act.idf;
+        self.tmp_f = idf;
     }
 
-    def __init__(self, a: [T], e: T, op: fn(T, T) -> T, act: Act<T, F>) {
+    def __init__(self, a: [T], e: T, op: fn(T, T) -> T, idf: F,
+            mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
         self.n = a.len;
         self.size = 1;
         while self.size < self.n { self.size = self.size * 2; }
         self.d = [e; self.size * 2];
-        self.lz = [act.idf; self.size * 2];
+        self.lz = [idf; self.size * 2];
         self.e = e;
         self.op = op;
-        self.idf = act.idf;
-        self.mapping = act.mapping;
-        self.composition = act.composition;
+        self.idf = idf;
+        self.mapping = mapping;
+        self.composition = composition;
         self.tmp_l = 0;
         self.tmp_r = 0;
-        self.tmp_f = act.idf;
+        self.tmp_f = idf;
         i = 0;
         while i < self.n {
             self.d[self.size + i] = a[i];
@@ -168,6 +215,7 @@ class LazySegTree<T, F> {
         }
     }
 
+    #[property]
     def len(self) -> int {
         return self.n;
     }
@@ -266,6 +314,7 @@ class LazySegTree<T, F> {
         }
     }
 
+    #[property]
     def all_prod(self) -> T {
         return self.d[1];
     }
@@ -307,16 +356,16 @@ class DSU {
         }
     }
 
-    # x と y の集合を併合する。既に同じ集合なら true を返して何も
-    # しない。併合したら false。大きい方の集合の根を残す
-    def union(self, $x: int, $y: int) -> bool {
+    # x と y の集合を併合して true を返す。既に同じ集合なら何も
+    # せず false。大きい方の集合の根を残す
+    def merge(self, $x: int, $y: int) -> bool {
         rx = self.find(x);
         ry = self.find(y);
-        if rx == ry { return true; }
+        if rx == ry { return false; }
         if self._ps[rx] > self._ps[ry] { rx<->ry; }
         self._ps[rx] = self._ps[rx] + self._ps[ry];
         self._ps[ry] = rx;
-        return false;
+        return true;
     }
 
     def same(self, $x: int, $y: int) -> bool {

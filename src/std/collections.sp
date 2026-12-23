@@ -58,6 +58,7 @@ value class Dict<K, V> {
         self.cap = 0;
     }
 
+    #[property]
     def len(ro self) -> int {
         return self.count;
     }
@@ -113,6 +114,7 @@ value class Dict<K, V> {
         return self.remove(key);
     }
 
+    #[property]
     def keys(ro self) -> [K] {
         if self.count == 0 { return []; }
         if self.tomb == 0 {
@@ -406,6 +408,7 @@ value class Set<T> {
     def erase(self, x: T) -> bool { return self.data.erase(x); }
 
     def __contains__(ro self, x: T) -> bool { return self.data.has(x); }
+    #[property]
     def len(ro self) -> int { return self.data.len; }
     def __bool__(ro self) -> bool { return self.data.__bool__(); }
     def __iter__(ro self) -> DictIter<T> { return self.data.__iter__(); }
@@ -470,6 +473,7 @@ class OrderedSet<T> {
         for x in a { self.add(x); }
     }
 
+    #[property]
     def len(self) -> int {
         return self.count;
     }
@@ -685,6 +689,7 @@ class OrderedMap<K, V> {
         self.count = 0;
     }
 
+    #[property]
     def len(self) -> int {
         return self.count;
     }
@@ -914,6 +919,7 @@ value class Deque<T> {
         self.n = 0;
     }
 
+    #[property]
     def len(ro self) -> int {
         return self.n;
     }
@@ -985,10 +991,12 @@ value class Deque<T> {
         return self.__pop_front__();
     }
 
+    #[property]
     def front(ro self) -> T {
         return self.buf[self.head];
     }
 
+    #[property]
     def back(ro self) -> T {
         return self.buf[(self.head + self.n - 1) & (self.buf.len - 1)];
     }
@@ -1005,6 +1013,7 @@ value class Deque<T> {
         return ArrayIter(self.to_array());
     }
 
+    #[property]
     def to_array(ro self) -> [T] {
         if self.n == 0 { return []; }
         r = [self.buf[self.head]; self.n];
@@ -1029,12 +1038,26 @@ value class Deque<T> {
 value class Heap<T> {
     private _a: [T];
     private _n: int;
+    private _less: fn(T, T) -> bool;
+    private _keyed: bool;
 
     def __init__(self) {
         self._a = [];
         self._n = 0;
+        # ここの `<` が、順序の無い型をキーなしで使えないことを確かめる
+        self._less = (a: T, b: T) -> bool => a < b;
+        self._keyed = false;
     }
 
+    # `Heap<T>(key)` は型検査がこの形へ書き換える
+    def __init__(self, less: fn(T, T) -> bool, keyed: bool) {
+        self._a = [];
+        self._n = 0;
+        self._less = less;
+        self._keyed = keyed;
+    }
+
+    #[property]
     def len(ro self) -> int {
         return self._n;
     }
@@ -1046,10 +1069,11 @@ value class Heap<T> {
     # 添字 i にある要素を、親より小さい間だけ上に泳がせる。要素の
     # 実体は1回だけ読み、ずらした親を書き戻して最後に置く
     def _sift_up(self, i: int) {
+        if self._keyed { self._sift_up_by(i); return; }
         v = self._a[i];
         while i > 0 {
             p = (i - 1) / 2;
-            if v < self._a[p] {
+            if __lt_if_ordered(v, self._a[p]) {
                 self._a[i] = self._a[p];
                 i = p;
             } else {
@@ -1061,14 +1085,48 @@ value class Heap<T> {
 
     # 添字 i にある要素を、小さい方の子より大きい間だけ下に沈める
     def _sift_down(self, i: int) {
+        if self._keyed { self._sift_down_by(i); return; }
         v = self._a[i];
         while true {
             l = i * 2 + 1;
             if l >= self._n { break; }
             c = l;
             r = l + 1;
-            if r < self._n && self._a[r] < self._a[l] { c = r; }
-            if self._a[c] < v {
+            if r < self._n && __lt_if_ordered(self._a[r], self._a[l]) { c = r; }
+            if __lt_if_ordered(self._a[c], v) {
+                self._a[i] = self._a[c];
+                i = c;
+            } else {
+                break;
+            }
+        }
+        self._a[i] = v;
+    }
+
+    # 順序キーつきの版。_sift_up / _sift_down と同じ形で、比較だけが違う
+    def _sift_up_by(self, i: int) {
+        v = self._a[i];
+        while i > 0 {
+            p = (i - 1) / 2;
+            if self._less(v, self._a[p]) {
+                self._a[i] = self._a[p];
+                i = p;
+            } else {
+                break;
+            }
+        }
+        self._a[i] = v;
+    }
+
+    def _sift_down_by(self, i: int) {
+        v = self._a[i];
+        while true {
+            l = i * 2 + 1;
+            if l >= self._n { break; }
+            c = l;
+            r = l + 1;
+            if r < self._n && self._less(self._a[r], self._a[l]) { c = r; }
+            if self._less(self._a[c], v) {
                 self._a[i] = self._a[c];
                 i = c;
             } else {
@@ -1112,6 +1170,7 @@ value class Heap<T> {
     }
 
     # 最小の要素を取り出さずに見る。空なら debug でエラー
+    #[property]
     def peek(ro self) -> T {
         return self._a[0];
     }

@@ -6,6 +6,7 @@ class Point {
         self.y = y;
     }
 
+    #[property]
     def sum(self) -> int {
         return self.x + self.y;
     }
@@ -32,6 +33,7 @@ class Bag {
     def __init__(self, n: int) {
         self.n = n;
     }
+    #[property]
     def len(self) -> int {
         return self.n * 2;
     }
@@ -1035,8 +1037,7 @@ def t092() {
     return t.all_prod() + t.prod(0, 2) * 10 + u.all_prod() * 100;
 }
 def t093() {
-    act: Act<int, int> = Act(0, seg_add_map, seg_add);
-    t = LazySegTree([3, 1, 4, 1, 5], -100, seg_max, act);
+    t = LazySegTree([3, 1, 4, 1, 5], -100, seg_max, 0, seg_add_map, seg_add);
     r = t.all_prod();
     t.apply(1, 4, 10);
     r = r * 100 + t.all_prod();
@@ -1047,8 +1048,7 @@ def t093() {
 }
 def t094() {
     init: [Pos2] = [Pos2(1, 1), Pos2(2, 1), Pos2(3, 1), Pos2(4, 1)];
-    act: Act<Pos2, int> = Act(0, seg_psum_map, seg_add);
-    t = LazySegTree(init, Pos2(0, 0), seg_psum, act);
+    t = LazySegTree(init, Pos2(0, 0), seg_psum, 0, seg_psum_map, seg_add);
     r = t.all_prod().x;
     t.apply(0, 4, 5);
     r = r * 100 + t.all_prod().x;
@@ -1057,8 +1057,7 @@ def t094() {
     return r * 100 + t.get(2).x;
 }
 def t095() {
-    act: Act<int, int> = Act(-1, seg_asg_map, seg_asg_comp);
-    t = LazySegTree(5, -1000000, seg_max, act);
+    t = LazySegTree(5, -1000000, seg_max, -1, seg_asg_map, seg_asg_comp);
     t.apply(0, 5, 3);
     r = t.all_prod();
     t.apply(1, 3, 9);
@@ -1067,8 +1066,7 @@ def t095() {
     t.apply(4, 2);
     r = r * 100 + t.prod(0, 5);
     init: [Pos2] = [Pos2(1, 1), Pos2(2, 1), Pos2(3, 1)];
-    act2: Act<Pos2, int> = Act(-1, seg_asg_map2, seg_asg_comp);
-    u = LazySegTree(init, Pos2(0, 0), seg_psum, act2);
+    u = LazySegTree(init, Pos2(0, 0), seg_psum, -1, seg_asg_map2, seg_asg_comp);
     u.apply(0, 3, 7);
     return r * 100 + u.all_prod().x;
 }
@@ -1124,8 +1122,7 @@ def t096() {
 # LazySegTree 区間 add・区間 max の差分
 def seg_diff_lazy_max() -> int {
     n = 33;
-    act: Act<int, int> = Act(0, seg_add_map, seg_add);
-    t = LazySegTree(n, -1000000, seg_max, act);
+    t = LazySegTree(n, -1000000, seg_max, 0, seg_add_map, seg_add);
     a = [0; n];
     bad = 0;
     cmps = 0;
@@ -1171,8 +1168,7 @@ def seg_diff_lazy_sum() -> int {
     a = [0; n];
     i = 0;
     while (i < n) { v = seg_rnd(100); init[i] = Pos2(v, 1); a[i] = v; i = i + 1; }
-    act: Act<Pos2, int> = Act(0, seg_psum_map, seg_add);
-    t = LazySegTree(init, Pos2(0, 0), seg_psum, act);
+    t = LazySegTree(init, Pos2(0, 0), seg_psum, 0, seg_psum_map, seg_add);
     bad = 0;
     cmps = 0;
     k = 0;
@@ -1214,8 +1210,7 @@ def t097() {
 # LazySegTree 区間代入の差分（区間 max と、Pos2 での区間和）
 def seg_diff_lazy_asg() -> int {
     n = 33;
-    act: Act<int, int> = Act(-1, seg_asg_map, seg_asg_comp);
-    t = LazySegTree(n, -1000000, seg_max, act);
+    t = LazySegTree(n, -1000000, seg_max, -1, seg_asg_map, seg_asg_comp);
     a = [0; n];
     bad = 0;
     cmps = 0;
@@ -1259,8 +1254,7 @@ def seg_diff_lazy_asg_sum() -> int {
     a = [0; n];
     i = 0;
     while (i < n) { v = seg_rnd(100); init[i] = Pos2(v, 1); a[i] = v; i = i + 1; }
-    act: Act<Pos2, int> = Act(-1, seg_asg_map2, seg_asg_comp);
-    t = LazySegTree(init, Pos2(0, 0), seg_psum, act);
+    t = LazySegTree(init, Pos2(0, 0), seg_psum, -1, seg_asg_map2, seg_asg_comp);
     bad = 0;
     cmps = 0;
     k = 0;
@@ -1387,9 +1381,9 @@ def t106() {
 def t107() {
     d = DSU(5);
     r = 0;
-    if (d.union(0, 1) == false) { r = r + 1; }
-    if (d.union(1, 2) == false) { r = r + 2; }
-    if (d.union(0, 2) == true) { r = r + 4; }
+    if (d.merge(0, 1) == true) { r = r + 1; }
+    if (d.merge(1, 2) == true) { r = r + 2; }
+    if (d.merge(0, 2) == false) { r = r + 4; }
     if (d.same(0, 2)) { r = r + 8; }
     if (d.same(0, 3)) { r = r + 16; }
     r = r + d.size(0) * 100;
@@ -1400,7 +1394,7 @@ def t107() {
 }
 def t108() {
     d = DSU(6);
-    d.union(0, 1); d.union(2, 3); d.union(3, 4);
+    d.merge(0, 1); d.merge(2, 3); d.merge(3, 4);
     gs = d.groups();
     r = gs.len;
     i = 0;
@@ -1426,7 +1420,7 @@ def dsu_rnd(n: int) -> int {
     return dsu_seed % n;
 }
 
-# DSU を愚直なラベル付けモデルと突き合わせる。モデルの union は
+# DSU を愚直なラベル付けモデルと突き合わせる。モデルの併合は
 # 片方のラベルを全要素に塗り直す。根の同一性は実装依存なので、
 # same の全ペア・size・groups（グループの並びと中身まで）で比較
 # する。不一致の数を返す（0 が正常。比較回数が不足したら 999）
@@ -1443,8 +1437,8 @@ def dsu_diff(n: int, steps: int) -> int {
         x = dsu_rnd(n);
         y = dsu_rnd(n);
         if (o == 0) {
-            was_same = d.union(x, y);
-            if (was_same != (lab[x] == lab[y])) { bad = bad + 1; }
+            changed = d.merge(x, y);
+            if (changed != (lab[x] != lab[y])) { bad = bad + 1; }
             if (lab[x] != lab[y]) {
                 from = lab[y];
                 to = lab[x];

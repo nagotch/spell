@@ -74,7 +74,7 @@ class ArrGen { n: int; i: int; def __init__(self, n: int) { self.n = n; self.i =
 === s281-65
 # 一時配列・ro 配列・zip を回す for が反復の複製を解放すること
 --- run noeol
-class G { a: [int]; def __init__(self) { self.a = [1; 1000]; } def get(self) -> [int] { return self.a; } } def main() { g = G(); s = 0; k@100000: { for x in g.get { s += x; break; } } print(s); return 0; }
+class G { a: [int]; def __init__(self) { self.a = [1; 1000]; } #[property] def get(self) -> [int] { return self.a; } } def main() { g = G(); s = 0; k@100000: { for x in g.get { s += x; break; } } print(s); return 0; }
 --- ulimit-v 65536
 --- out
 100000

@@ -398,7 +398,3 @@ Type* place_peek_type(Node* n) {
 bool place_value_like(Type* t) {
     return value_like(t);
 }
-
-bool place_mutates_array(Node* recv, const char* name, int len) {
-    return mutates_array(peek_type(recv), name, len);
-}

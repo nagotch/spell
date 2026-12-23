@@ -1874,13 +1874,13 @@ v[0] = 2
 `__at__`は`self`の中の場所
 
 === place-mutating-method-without-parens
---- run
+--- error
 def main() {
     d = Dict<int,[int]>(() => [0])
     d[1] = [4, 3]
     d[1].sort
     print(d[1][0], d[1][1])
 }
---- out
-3 4
+--- message
+呼び出しには括弧が必要です
 

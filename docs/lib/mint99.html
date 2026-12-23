@@ -121,7 +121,7 @@
 </figure>
 <p>法 998244353（素数）で割った剰余を表す値です。コンストラクタは引数を 0 以上 法 未満に正規化します（負数や法以上の値も渡せます）。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、<code>int</code> との混合演算は <code>m + 1</code> でも <code>1 + m</code> でも書けます。</p>
 <p>割り算は逆元との積で、逆元はフェルマーの小定理（a の 法−2 乗）で求めます。指数が負の累乗も逆元経由で計算します。0 の逆元と 0 での割り算は実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）になります。</p>
-<p>法 1000000007 版は <a href="mint17.html">mint17</a> で、法の違う値同士の演算は型エラーになります。剰余 <code>%</code> はありません。<code>value class</code> の自動生成により、<code>mint99</code> 同士の <code>==</code> / <code>!=</code> / <code>&lt;</code> / <code>&lt;=</code> / <code>__hash__</code> / <code>__str__</code> も使えます。演算は被演算子を書き換えず、常に新しい値を返します。組み合わせ（nCk）などのヘルパは含みません。</p>
+<p>法 1000000007 版は <a href="mint17.html">mint17</a> で、法の違う値同士の演算は型エラーになります。剰余 <code>%</code> はありません。<code>value class</code> の自動生成により、<code>mint99</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます。演算は被演算子を書き換えず、常に新しい値を返します。組み合わせ（nCk）などのヘルパは含みません。</p>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>mint99(x: int)</code></td><td>コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します</td></tr>
