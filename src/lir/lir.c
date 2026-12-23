@@ -937,6 +937,30 @@ static const char* lir_jcc(BinOp op, bool invert) {
     }
 }
 
+static void emit_lir_condbr(FILE* out, LirFunc* fn, LirBlock* next_bb,
+                            const LirInst* br, const char* jcc_true,
+                            const char* jcc_false) {
+    LirBlock* tb = find_lir_block(fn, br->target_bb);
+    LirBlock* eb = find_lir_block(fn, br->else_bb);
+    if (tb == next_bb && eb) {
+        fprintf(out, "%s .L%d\n", jcc_false, eb->label_id);
+    } else if (eb == next_bb && tb) {
+        fprintf(out, "%s .L%d\n", jcc_true, tb->label_id);
+    } else {
+        if (tb) fprintf(out, "%s .L%d\n", jcc_true, tb->label_id);
+        if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+    }
+}
+
+static void emit_lir_test_vreg(FILE* out, const RegAllocResult* ra, int vreg, int sr) {
+    if (sr != REG_NONE) {
+        fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
+    } else {
+        emit_load_vreg(out, ra, vreg, REG_RAX);
+        fprintf(out, "test rax, rax\n");
+    }
+}
+
 static bool lir_fits_imm32(long v) {
     return v >= INT32_MIN && v <= INT32_MAX;
 }
@@ -1466,16 +1490,8 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             i->dst_vreg >= 0 && i->dst_vreg < nv &&
                             use_cnt[i->dst_vreg] == 1) {
                             LirInst* br = i->next;
-                            LirBlock* tb = find_lir_block(fn, br->target_bb);
-                            LirBlock* eb = find_lir_block(fn, br->else_bb);
-                            if (tb == next_bb && eb) {
-                                fprintf(out, "%s .L%d\n", lir_jcc(op, true), eb->label_id);
-                            } else if (eb == next_bb && tb) {
-                                fprintf(out, "%s .L%d\n", lir_jcc(op, false), tb->label_id);
-                            } else {
-                                if (tb) fprintf(out, "%s .L%d\n", lir_jcc(op, false), tb->label_id);
-                                if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
-                            }
+                            emit_lir_condbr(out, fn, next_bb, br,
+                                            lir_jcc(op, false), lir_jcc(op, true));
                             i = br;
                         } else if (i->next && i->next->op == LIR_UNARY &&
                                    i->next->unop == OP_NOT &&
@@ -1488,16 +1504,8 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 not_i->dst_vreg >= 0 && not_i->dst_vreg < nv &&
                                 use_cnt[not_i->dst_vreg] == 1) {
                                 LirInst* br = not_i->next;
-                                LirBlock* tb = find_lir_block(fn, br->target_bb);
-                                LirBlock* eb = find_lir_block(fn, br->else_bb);
-                                if (tb == next_bb && eb) {
-                                    fprintf(out, "%s .L%d\n", lir_jcc(op, false), eb->label_id);
-                                } else if (eb == next_bb && tb) {
-                                    fprintf(out, "%s .L%d\n", lir_jcc(op, true), tb->label_id);
-                                } else {
-                                    if (tb) fprintf(out, "%s .L%d\n", lir_jcc(op, true), tb->label_id);
-                                    if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
-                                }
+                                emit_lir_condbr(out, fn, next_bb, br,
+                                                lir_jcc(op, true), lir_jcc(op, false));
                                 i = br;
                             } else {
                                 int ndr = vreg_phys(ra, not_i->dst_vreg);
@@ -1543,51 +1551,20 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                      i->dst_vreg >= 0 && i->dst_vreg < nv &&
                                      use_cnt[i->dst_vreg] == 1);
                     if (i->unop == OP_NOT) {
+                        emit_lir_test_vreg(out, ra, i->src_vreg, sr);
                         if (i->next && i->next->op == LIR_CONDBR &&
                             i->next->src_vreg == i->dst_vreg &&
                             i->dst_vreg >= 0 && i->dst_vreg < nv &&
                             use_cnt[i->dst_vreg] == 1) {
                             LirInst* br = i->next;
-                            LirBlock* tb = find_lir_block(fn, br->target_bb);
-                            LirBlock* eb = find_lir_block(fn, br->else_bb);
-                            if (sr != REG_NONE) {
-                                fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
-                            } else {
-                                emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                                fprintf(out, "test rax, rax\n");
-                            }
-                            if (eb == next_bb && tb) {
-                                fprintf(out, "je .L%d\n", tb->label_id);
-                            } else if (tb == next_bb && eb) {
-                                fprintf(out, "jne .L%d\n", eb->label_id);
-                            } else {
-                                if (tb) fprintf(out, "je .L%d\n", tb->label_id);
-                                if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
-                            }
+                            emit_lir_condbr(out, fn, next_bb, br, "je", "jne");
                             i = br;
                         } else if (ret_next) {
-                            if (sr != REG_NONE) {
-                                fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
-                            } else {
-                                emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                                fprintf(out, "test rax, rax\n");
-                            }
                             fprintf(out, "sete al\n");
                             fprintf(out, "movzx rax, al\n");
                             emit_epilogue(out, ra, need_frame);
                             i = i->next;
-                        } else if (sr != REG_NONE) {
-                            fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
-                            fprintf(out, "sete al\n");
-                            if (dr != REG_NONE) {
-                                fprintf(out, "movzx %s, al\n", reg_names64[dr]);
-                            } else {
-                                fprintf(out, "movzx rax, al\n");
-                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                            }
                         } else {
-                            emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                            fprintf(out, "test rax, rax\n");
                             fprintf(out, "sete al\n");
                             if (dr != REG_NONE) {
                                 fprintf(out, "movzx %s, al\n", reg_names64[dr]);
@@ -1880,23 +1857,9 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_CONDBR: {
-                    LirBlock* tb = find_lir_block(fn, i->target_bb);
-                    LirBlock* eb = find_lir_block(fn, i->else_bb);
                     int sr = vreg_phys(ra, i->src_vreg);
-                    if (sr != REG_NONE) {
-                        fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
-                    } else {
-                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                        fprintf(out, "test rax, rax\n");
-                    }
-                    if (eb == next_bb && tb) {
-                        fprintf(out, "jne .L%d\n", tb->label_id);
-                    } else if (tb == next_bb && eb) {
-                        fprintf(out, "je .L%d\n", eb->label_id);
-                    } else {
-                        if (tb) fprintf(out, "jne .L%d\n", tb->label_id);
-                        if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
-                    }
+                    emit_lir_test_vreg(out, ra, i->src_vreg, sr);
+                    emit_lir_condbr(out, fn, next_bb, i, "jne", "je");
                     break;
                 }
                 case LIR_RET: {
