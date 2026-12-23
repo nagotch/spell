@@ -25,6 +25,9 @@ compile_spell() {
 }
 
 tests=(
+    # step 280: ジェネリックなクラス内の zip は実体化ごとに別の本体を持つ
+    'class Box<T> { a: [T]; def __init__(self, a: [T]) { self.a = a; } def same(self, ro o: [T]) -> bool { for x, y in zip(self.a, o) { if x != y { return false; } } return true; } } def main() { p = Box([mint99(1)]); if !p.same([mint99(1)]) { return 1; } q = Box([1, 2]); if !q.same([1, 2]) or q.same([1, 3]) { return 2; } s = Box(["zebra", "apple"]); if !s.same(["zebra", "apple"]) or s.same(["zebra", "b"]) { return 3; } m = Box([[11, 12], [21]]); if !m.same([[11, 12], [21]]) or m.same([[11], [21]]) { return 4; } return 0; }|0'
+    'class W<T> { a: [T]; def __init__(self, a: [T]) { self.a = a; } def last(self) -> [T] { r: [T] = []; r = [v for v in self.a]; for i, v in zip([0, 1], self.a) { r[i] = v; } return r; } } def main() { p = W([1, 2]); q = W(["a"]); if p.last() != [1, 2] or q.last() != ["a"] { return 1; } return 0; }|0'
     # step 278: 範囲ループは cur != end の単純なループになる。向き・両端を
     # 含むか・rev の組み合わせと、int の端で回り込まないこと
     'def num(r: Range) -> int { n = 7; for i in r { n = n * 10 + i; } return n; } def main() { if num(0..3) != 7012 or num(3..0) != 7210 or num(0..=3) != 70123 or num(3..=0) != 73210 or num((0..3).rev) != 7210 or num((3..0).rev) != 7012 or num((0..=3).rev) != 73210 or num(2..2) != 7 or num(2..=2) != 72 or num((2..2).rev) != 7 { return 1; } return 0; }|0'

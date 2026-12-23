@@ -151,6 +151,7 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
     c->body = clone_node(n->body, tmpl, targs);
     c->args = clone_node(n->args, tmpl, targs);
     c->named_args = clone_node(n->named_args, tmpl, targs);
+    c->unpack_stmt = clone_node(n->unpack_stmt, tmpl, targs);
     c->next = clone_node(n->next, tmpl, targs);
     return c;
 }
