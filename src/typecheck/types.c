@@ -5,6 +5,7 @@
 
 Type ty_int = { TY_INT, NULL };
 Type ty_inf = { TY_INF, NULL };
+Type ty_float = { TY_FLOAT, NULL };
 Type ty_char = { TY_CHAR, NULL };
 Type ty_array = { TY_ARRAY, NULL };
 Type ty_unknown = { TY_UNKNOWN, NULL };
@@ -33,7 +34,48 @@ static bool type_is_bool_scalar(const Type* type) {
 
 bool type_is_inline_scalar(const Type* type) {
     return type && (type->kind == TY_INT || type->kind == TY_INF
-        || type_is_bool_scalar(type));
+        || type->kind == TY_FLOAT || type_is_bool_scalar(type));
+}
+
+bool type_is_value_class(Type* type) {
+    if (!type || type->kind != TY_CLASS || !type->klass) {
+        return false;
+    }
+    Class* origin = type->klass->origin ? type->klass->origin : type->klass;
+    return origin->is_value;
+}
+
+bool type_is_enum_class(Type* type) {
+    if (!type || type->kind != TY_CLASS || !type->klass) {
+        return false;
+    }
+    Class* origin = type->klass->origin ? type->klass->origin : type->klass;
+    return origin->is_enum;
+}
+
+EnumVariant* find_enum_variant(Class* klass, const char* name, int len) {
+    if (!klass) return NULL;
+    Class* origin = klass->origin ? klass->origin : klass;
+    if (!origin->is_enum) return NULL;
+    for (EnumVariant* v = origin->variants; v; v = v->next) {
+        if (v->len == len && !memcmp(v->name, name, (size_t)len)) {
+            return v;
+        }
+    }
+    return NULL;
+}
+
+EnumVariant* find_any_enum_variant(const char* name, int len, Class** out_klass) {
+    for (Class* k = spell_all_classes(); k; k = k->next) {
+        if (!k->is_enum || k->origin) continue;
+        for (EnumVariant* v = k->variants; v; v = v->next) {
+            if (v->len == len && !memcmp(v->name, name, (size_t)len)) {
+                if (out_klass) *out_klass = k;
+                return v;
+            }
+        }
+    }
+    return NULL;
 }
 
 bool type_inline_eligible(Type* type) {
@@ -128,7 +170,7 @@ ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowe
     // インラインタプルも値セマンティクスでは独立コピーが必要。
     // 複製の実体がワード複写でも、束縛地点では ND_TCOPY の意味を保つ
     if (copy_kind == LAYOUT_COPY_ARRAY || copy_kind == LAYOUT_COPY_TUPLE_RECORD
-            || type_inline_eligible(type)) {
+            || type_inline_eligible(type) || type_is_value_class(type)) {
         // フレッシュ値は既に受け手だけのものなので、複製でなく所有移転。
         // そうでなければ値セマンティクスのため独立コピーが要る
         return fresh ? TRANSFER_OWNERSHIP : TRANSFER_INDEPENDENT_COPY;
@@ -363,6 +405,9 @@ static char* type_text_write(Type* type, char* p) {
         case TY_INF:
             p += sprintf(p, "inf");
             break;
+        case TY_FLOAT:
+            p += sprintf(p, "float");
+            break;
         case TY_CHAR:
             p += sprintf(p, "char");
             break;
@@ -519,7 +564,7 @@ Type* func_type(Type* params[], int nparams, Type* ret) {
     Type* t = calloc(1, sizeof(Type));
     t->kind = TY_FUNC;
     t->func_nparams = nparams;
-    for (int i = 0; i < nparams && i < 6; i++) {
+    for (int i = 0; i < nparams && i < MAX_PARAMS; i++) {
         t->func_params[i] = params[i];
     }
     t->func_ret = ret;
@@ -667,8 +712,8 @@ Type* type_default_unknown(Type* t) {
             return nt;
         }
         case TY_FUNC: {
-            Type* params[6];
-            for (int i = 0; i < t->func_nparams && i < 6; i++) {
+            Type* params[MAX_PARAMS];
+            for (int i = 0; i < t->func_nparams && i < MAX_PARAMS; i++) {
                 params[i] = type_default_unknown(t->func_params[i]);
             }
             Type* nt = func_type(params, t->func_nparams, type_default_unknown(t->func_ret));

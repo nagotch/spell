@@ -78,7 +78,7 @@ struct UndefCtx {
     int* name_lens;
     long nnames;
     long capnames;
-    int param_offs[6]; // 引数のオフセット（未使用判定の引数除外用）
+    int param_offs[MAX_PARAMS]; // 引数のオフセット（未使用判定の引数除外用）
     int nparam_offs;
 };
 
@@ -339,7 +339,7 @@ static UndefCtx* undef_ctx_new(Function* fn, UndefCtx* outer) {
     ctx->outer = outer;
     ctx->next_all = undef_ctxs;
     undef_ctxs = ctx;
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         undef_ctx_add_off(ctx, layout_param_offset(i));
         ctx->param_offs[ctx->nparam_offs++] = layout_param_offset(i);
     }

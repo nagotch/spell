@@ -69,7 +69,7 @@ Type* call_param_type(Node* call, int idx) {
         return NULL;
     }
     int pi = idx + ((call->kind == ND_MCALL || call->klass) ? 1 : 0);
-    if (pi < 0 || pi >= 6) {
+    if (pi < 0 || pi >= MAX_PARAMS) {
         return NULL;
     }
     return fn->param_types[pi];
@@ -91,7 +91,7 @@ bool call_addr_escapes(Node* call, int idx) {
         return true;
     }
     int pi = idx + ((call->kind == ND_MCALL || call->klass) ? 1 : 0);
-    if (pi < 0 || pi >= 6) {
+    if (pi < 0 || pi >= MAX_PARAMS) {
         return true;
     }
     return fn->param_escape[pi];
@@ -338,7 +338,7 @@ void compute_summaries(Function* prog) {
             if (!fn_body_checked(fn)) {
                 continue;
             }
-            for (int pi = 0; pi < fn->nparams && pi < 6; pi++) {
+            for (int pi = 0; pi < fn->nparams && pi < MAX_PARAMS; pi++) {
                 if (fn->param_escape[pi]) {
                     continue;
                 }
@@ -719,7 +719,7 @@ static bool implicit_ro_body(const Function* fn, const Node* node) {
     return true;
 }
 
-unsigned implicit_ro_params(const Function* fn) {
+uint64_t implicit_ro_params(const Function* fn) {
     if (fn->klass || fn->is_lambda || !fn->name_tok
             || (fn->len == 4 && !memcmp(fn->name, "main", 4))
             || !type_is_inline_scalar(fn->return_type)) {

@@ -13,6 +13,7 @@
 typedef struct Field Field;
 typedef struct Class Class;
 typedef struct Function Function;
+typedef struct EnumVariant EnumVariant;
 
 typedef enum {
     KW_RETURN,
@@ -46,12 +47,14 @@ typedef enum {
     // `f` の位置を指し、len はリテラル全体（`f` と引用符を含む）の
     // 長さ。内側の分割とデコードはパーサが行う
     TK_FSTR,
+    TK_FLOAT,
 } TokenKind;
 typedef struct Token Token;
 struct Token {
     TokenKind kind;
     Keyword keyword;
     long val;
+    double fval;
     char* str;
     int len;
     int line;
@@ -110,7 +113,9 @@ typedef union {
 } Op;
 
 // ジェネリックなクラスの型パラメータ・型引数の上限
-#define MAX_TPARAMS 4
+#define MAX_TPARAMS 16
+// 関数・メソッドの引数配列の容量（System V AMD64 ABI で 7 個目以降はスタック渡し）
+#define MAX_PARAMS 32
 
 typedef enum {
     TY_UNKNOWN,
@@ -150,6 +155,8 @@ typedef enum {
     // （Type.targs / Class.targs）の中にだけ現れる。値は Type.val に
     // 持ち、値の型ではないので変数や式の型になることはない
     TY_NUM,
+    // IEEE 754 倍精度浮動小数点数 (f64)。実行時表現は 64 ビットのビット列。
+    TY_FLOAT,
 } TypeKind;
 
 // タプルの要素数の実装上限
@@ -171,13 +178,13 @@ struct Type {
     char* name;
     int len;
     // TY_FUNC のときだけ使う: 引数の型と戻り値の型
-    Type* func_params[6];
+    Type* func_params[MAX_PARAMS];
     int func_nparams;
     Type* func_ret;
     // 数値文脈だけで int と既定した引数のビットマスク
     // （診断で「int と既定した」ことを案内するためだけに使い、
     // 型の同一性判定には含めない）
-    unsigned char func_param_defaulted;
+    uint64_t func_param_defaulted;
     // TY_TUPLE のときだけ使う: 要素型の並び（malloc した配列）と
     // 要素数。並びは不変として共有する
     Type** elems;
@@ -260,6 +267,10 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place);
 // この型を要素とする配列での要素ストライド。char だけ1バイト
 int layout_array_elem_stride_bytes(Type* elem_type);
 bool type_is_inline_scalar(const Type* type);
+bool type_is_value_class(Type* type);
+bool type_is_enum_class(Type* type);
+EnumVariant* find_enum_variant(Class* klass, const char* name, int len);
+EnumVariant* find_any_enum_variant(const char* name, int len, Class** out_klass);
 bool type_inline_eligible(Type* type);
 int layout_word_bytes(void);
 int layout_stack_words(int bytes);
@@ -375,6 +386,7 @@ typedef enum {
     BUILTIN_INT_ARRAY_SUM,
     BUILTIN_INT_ARRAY_MAX,
     BUILTIN_STDIN_CHAR,
+    BUILTIN_FLOAT_TO_STR,
 } SpellBuiltin;
 
 typedef enum {
@@ -565,6 +577,17 @@ typedef enum {
     //   val=4: val=3 の借用アドレス形。left_child=場所、
     //          値はその場所のアドレス（rw 借用引数用）
     ND_RANGESUM,
+    // float (f64) リテラル・二項演算・int->float 変換
+    ND_FLOAT,
+    ND_FLOP,
+    ND_TOFLOAT,
+    // value class の独立値コピー
+    ND_VCOPY,
+    // enum / match ノード
+    ND_ENUM_MAKE,
+    ND_ENUM_TAG,
+    ND_ENUM_FIELD,
+    ND_MATCH,
 } NodeKind;
 
 // ---- 値域証明のための affine 形式 ----
@@ -622,6 +645,7 @@ struct Node {
     Node* left_child;
     Node* right_child;
     long val;
+    double fval;
     int offset;
     // 交換文で、添え字の基底として退避した配列の一時値。
     bool exchange_array_base;
@@ -1029,9 +1053,9 @@ struct Function {
     // 借用引数: 引数ごとの借用の種別（BORROW_*）。
     // 型シグネチャには含めない（呼び出し側に印が無いため解決には
     // 使えない。ro / rw だけが違う定義は重複定義になる）
-    int param_borrow[6];
+    int param_borrow[MAX_PARAMS];
     // ASM のみ。証明済みの通常配列引数から入口コピーと所有を除く。
-    unsigned implicit_ro_params;
+    uint64_t implicit_ro_params;
     // 型検査が使う一時スロットの次のオフセット。
     // 本体検査の開始時に stack_size の次のスロットへ初期化され、借用引数の
     // 実体化などで使う。検査の後段（hoist）は stack_size の
@@ -1048,7 +1072,7 @@ struct Function {
     DropVar* drop_vars;
     // アドレス引数が関数の外へ逃げるか（エスケープ要約）。
     // 呼び出し側の汚染判定が使う。後段解析が固定点で求める
-    bool param_escape[6];
+    bool param_escape[MAX_PARAMS];
     // 戻り値の所有が呼び出し側へ移転するか（returns_owned
     // 要約）。全ての return 経路が、構築か returns_owned 呼び出し
     // 由来の値を、その値が関数内のどこでもエスケープ事象を受けずに
@@ -1062,8 +1086,8 @@ struct Function {
     // この関数のフレームにある所有フラグスロットの
     // オフセット一覧。プロローグで全て 0 に初期化する
     struct GenFlagSlot* gen_flags;
-    Token* param_tokens[6];
-    Type* param_types[6];
+    Token* param_tokens[MAX_PARAMS];
+    Type* param_types[MAX_PARAMS];
     Type* return_type;
     Class* klass;
     // ラムダのときだけ使う
@@ -1077,7 +1101,7 @@ struct Function {
     bool is_placeholder;
     // `=>` ラムダの印（LSP で `-> 戻り型` を旧矢印形本体と区別）
     // 数値文脈だけで int と既定した引数のビットマスク
-    unsigned char param_int_defaulted;
+    uint64_t param_int_defaulted;
     int env_offset;
     // ローカル def の自己参照用スロット（自己参照が無ければ 0）
     int local_def_self_offset;
@@ -1108,6 +1132,13 @@ struct Function {
     // クラス本体の `if`の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;
+    // ジェネリック関数・メソッドの型パラメータと実体化情報
+    char* tparams[MAX_TPARAMS];
+    int tparam_lens[MAX_TPARAMS];
+    int tparam_count;
+    Function* fn_origin;
+    Type* fn_targs[MAX_TPARAMS];
+    int fn_targ_count;
 };
 
 typedef struct LVar LVar;
@@ -1134,6 +1165,16 @@ struct Field {
     Node* guard;
 };
 
+typedef struct EnumVariant EnumVariant;
+struct EnumVariant {
+    char* name;
+    int len;
+    int tag;
+    Type* payload_types[MAX_PARAMS];
+    int npayload;
+    EnumVariant* next;
+};
+
 struct Class {
     Class* next;
     char* name;
@@ -1156,6 +1197,9 @@ struct Class {
     // class_decl がこの印で管理し、同名クラスの再定義を止める。
     // decl_tok は最初の宣言の名前トークン（行番号の併記用）
     bool declared;
+    bool is_value;
+    bool is_enum;
+    EnumVariant* variants;
     Token* decl_tok;
 };
 
@@ -1166,9 +1210,11 @@ extern char* src;
 extern char* src_name;
 
 extern Class* parsing_klass;
+extern Function* parsing_func;
 
 extern Type ty_int;
 extern Type ty_inf;
+extern Type ty_float;
 extern Type ty_char;
 extern Type ty_array;
 extern Type ty_unknown;
@@ -1195,6 +1241,7 @@ Type* find_type_alias(char* name, int len);
 // 数値の型引数が宣言の範囲に入っているかを検査する。tok は書かれた
 // 位置で、実体化で初めて値が決まった場合は NULL
 void check_num_targ(Class* klass, int index, long val, Token* tok);
+Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count);
 // 数値の型パラメータの条件に使える二項演算子か
 bool tparam_cond_op(BinOp op);
 bool type_strict_equals(Type* a, Type* b);

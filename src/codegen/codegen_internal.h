@@ -43,6 +43,7 @@ void asm_emit_rt_print_str(void);
 void asm_emit_rt_str_find(void);
 void asm_emit_rt_print_int(void);
 void asm_emit_rt_int_to_str(void);
+void asm_emit_rt_float_to_str(void);
 void asm_emit_rt_fstr(int zero_lit);
 
 // asm_runtime_array.c
