@@ -69,8 +69,9 @@ class str {
         # ループが支配的になるため、複製と成長はランタイム側の
         # 一括コピーに寄せる。結果の値は従来と変わらない
         r: [char] = self._chars;
+        ol = o._chars.len;
         i = 0;
-        while i < o._chars.len {
+        while i < ol {
             r.append(o._chars[i]);
             i += 1;
         }
@@ -207,7 +208,7 @@ class str {
 
     # at から t が続いているか。at + t.len <= self.len が前提
     def __matches(ro self, at: int, ro t: str) -> bool {
-        for j in t.len {
+        for j in t._chars.len {
             if self._chars[at + j] != t._chars[j] { return false; }
         }
         return true;
@@ -217,9 +218,9 @@ class str {
     # 空文字列が含まれる（Python の str.split(sep) と同じ）。
     # sep が空文字列の場合は分割せず、自分だけからなる配列を返す
     def split(ro self, sep: str) -> [str] {
-        m = sep.len;
+        m = sep._chars.len;
         if m == 0 { return [self]; }
-        n = self.len;
+        n = self._chars.len;
         r = [self; self.count(sep) + 1];
         k = 0;
         start = 0;
@@ -652,13 +653,14 @@ class array<T> {
     }
 
     def __mul__(ro self, n: int) -> [T] {
-        if self.len == 0 { return []; }
-        r: [T] = [self[0]; self.len * n];
-        if self.len == 1 { return r; }
-        i = 0;
-        while i < n {
-            for j in self.len { r[i * self.len + j] = self[j]; }
-            i += 1;
+        m = self.len;
+        if m == 0 { return []; }
+        r: [T] = [self[0]; m * n];
+        if m == 1 { return r; }
+        base = 0;
+        for i in n {
+            for j in m { r[base + j] = self[j]; }
+            base += m;
         }
         return r;
     }
