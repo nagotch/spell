@@ -498,7 +498,7 @@ class OrderedSet<T> {
         lo = 0;
         hi = self.maxes.len;
         while lo < hi {
-            mid = lo + (hi - lo) / 2;
+            mid = (lo + hi) / 2;
             if self.maxes[mid] < x {
                 lo = mid + 1;
             } else {
@@ -512,7 +512,7 @@ class OrderedSet<T> {
         lo = 0;
         hi = self.buckets[bi].len;
         while lo < hi {
-            mid = lo + (hi - lo) / 2;
+            mid = (lo + hi) / 2;
             if self.buckets[bi][mid] < x {
                 lo = mid + 1;
             } else {
@@ -573,12 +573,12 @@ class OrderedSet<T> {
         n = self.buckets[bi].len;
         half = n / 2;
         right = self.buckets[bi][half:n];
-        while self.buckets[bi].len > half {
+        for _ in n - half {
             self.buckets[bi].pop();
         }
         self.maxes[bi] = self.buckets[bi][half - 1];
         nb = self.buckets.len;
-        rmax = right[right.len - 1];
+        rmax = right[n - half - 1];
         self.buckets.append(right);
         self.maxes.append(rmax);
         if bi + 1 < nb {
@@ -653,7 +653,7 @@ class OrderedSet<T> {
         lo = 0;
         hi = self.buckets[bi].len;
         while lo < hi {
-            mid = lo + (hi - lo) / 2;
+            mid = (lo + hi) / 2;
             if x < self.buckets[bi][mid] {
                 hi = mid;
             } else {
@@ -724,7 +724,7 @@ class OrderedMap<K, V> {
         lo = 0;
         hi = self.maxes.len;
         while lo < hi {
-            mid = lo + (hi - lo) / 2;
+            mid = (lo + hi) / 2;
             if self.maxes[mid] < key {
                 lo = mid + 1;
             } else {
@@ -738,7 +738,7 @@ class OrderedMap<K, V> {
         lo = 0;
         hi = self.kbuckets[bi].len;
         while lo < hi {
-            mid = lo + (hi - lo) / 2;
+            mid = (lo + hi) / 2;
             if self.kbuckets[bi][mid] < key {
                 lo = mid + 1;
             } else {
@@ -783,13 +783,13 @@ class OrderedMap<K, V> {
         half = n / 2;
         kr = self.kbuckets[bi][half:n];
         vr = self.vbuckets[bi][half:n];
-        while self.kbuckets[bi].len > half {
+        for _ in n - half {
             self.kbuckets[bi].pop();
             self.vbuckets[bi].pop();
         }
         self.maxes[bi] = self.kbuckets[bi][half - 1];
         nb = self.kbuckets.len;
-        rmax = kr[kr.len - 1];
+        rmax = kr[n - half - 1];
         self.kbuckets.append(kr);
         self.vbuckets.append(vr);
         self.maxes.append(rmax);
