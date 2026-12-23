@@ -1392,6 +1392,12 @@ static Node* stmt() {
         node->right_child = call;
         node->tok = var;
         return node;
+    } else if (consume_keyword(KW_ASSERT)) {
+        Node* node = create_node(ND_ASSERT);
+        node->tok = start;
+        node->left_child = expr();
+        expect_stmt_end("assert文");
+        return node;
     } else if (consume_keyword(KW_BREAK)) {
         Node* node = create_node(ND_BREAK);
         node->tok = start;

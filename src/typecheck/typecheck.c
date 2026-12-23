@@ -641,6 +641,8 @@ static bool stmt_falls_through(Node* node) {
         return true;
     }
     switch (node->kind) {
+        case ND_ASSERT:
+            return true;
         case ND_RETURN:
         case ND_BREAK:
         case ND_CONTINUE:
@@ -1022,6 +1024,9 @@ static const char* op_text(BinOp op) {
         case OP_ADD: return "+";
         case OP_SUB: return "-";
         case OP_MUL: return "*";
+        case OP_WADD: return "+%";
+        case OP_WSUB: return "-%";
+        case OP_WMUL: return "*%";
         case OP_DIV: return "/";
         case OP_FDIV: return "//";
         case OP_CEILDIV: return "/^";
@@ -1879,6 +1884,16 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
     }
     if (node->op.binop == OP_IN || node->op.binop == OP_NOTIN) {
         return check_in(node, lt, rt);
+    }
+    if (node->op.binop == OP_WADD || node->op.binop == OP_WSUB
+            || node->op.binop == OP_WMUL) {
+        bool lok = lt->kind == TY_INT || lt->kind == TY_UNKNOWN || lt->kind == TY_VAR;
+        bool rok = rt->kind == TY_INT || rt->kind == TY_UNKNOWN || rt->kind == TY_VAR;
+        if (!lok || !rok) {
+            error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません（巻き戻り演算は`int`同士だけです）", type_text(lt), type_text(rt), op_text(node->op.binop));
+            return &ty_unknown;
+        }
+        return &ty_int;
     }
     if (node->op.binop == OP_BITAND || node->op.binop == OP_BITOR
             || node->op.binop == OP_BITXOR || node->op.binop == OP_SHL
@@ -10679,6 +10694,10 @@ Type* check_node(Node* node) {
             node->kind = ND_FUNCALL;
             result = check_funcall(node, NULL);
             break;
+        case ND_ASSERT:
+            check_node(node->left_child);
+            result = &ty_void;
+            break;
         case ND_RETURN:
             result = check_return(node);
             break;
@@ -10758,6 +10777,8 @@ static bool check_init_stmt(Node* n, Class* klass, bool* assigned, int nfields) 
             return false;
         case ND_BLOCK:
             return check_init_stmts(n->body, klass, assigned, nfields);
+        case ND_ASSERT:
+            return false;
         case ND_RETURN:
             // return の値そのものが代入式の形（`return self.x = v;` や
             // 末尾書き換えで return になった末尾代入）では、代入が

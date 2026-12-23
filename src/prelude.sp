@@ -126,7 +126,7 @@ class str {
 
     def __hash__(self) -> int {
         h = 5381;
-        for c in self._chars { h = h * 33 + c; }
+        for c in self._chars { h = h *% 33 +% c; }
         return h;
     }
 
@@ -613,7 +613,7 @@ class array<T> {
         # 要素のハッシュを合成する。配列は書き換え可能なので、辞書のキーに
         # 使ったあとで中身を変えると、そのエントリは引けなくなる
         h = 5381;
-        for i in self.len { h = h * 1000000007 + self[i].__hash__(); }
+        for i in self.len { h = h *% 1000000007 +% self[i].__hash__(); }
         return h;
     }
 
@@ -1365,7 +1365,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         i = (h >> 32) & (self.cap - 1);
         s = 0;
         while true {
@@ -1402,7 +1402,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
             s = 0;
@@ -1441,7 +1441,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         done = 0;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
@@ -1475,7 +1475,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
             s = 0;
@@ -1518,7 +1518,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
             while true {
@@ -1560,7 +1560,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        return (hk ^ (hk >> 32)) * m + a;
+        return (hk ^ (hk >> 32)) *% m +% a;
     }
 
     def find_slot(self, key: K, h: int) -> int {
@@ -2302,9 +2302,9 @@ class Pos<N: 2..=3> {
 
     def __hash__(self) -> int {
         h = 5381;
-        h = h * 33 + self.x;
-        h = h * 33 + self.y;
-        if N == 3 { h = h * 33 + self.z; }
+        h = h *% 33 +% self.x;
+        h = h *% 33 +% self.y;
+        if N == 3 { h = h *% 33 +% self.z; }
         return h;
     }
 
@@ -2842,8 +2842,8 @@ class frac {
 
     def __hash__(self) -> int {
         h = 5381;
-        h = h * 1000000007 + self._num;
-        h = h * 1000000007 + self._den;
+        h = h *% 1000000007 +% self._num;
+        h = h *% 1000000007 +% self._den;
         return h;
     }
     def __bool__(self) -> bool { return self._num != 0; }

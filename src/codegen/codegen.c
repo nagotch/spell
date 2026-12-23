@@ -2998,7 +2998,7 @@ static void gen_lambda(Node* node) {
     emit_push("rax");
 }
 
-static void emit_binop_operand(BinOp op, const char* operand, bool flags_only);
+static void emit_binop_operand(Node* node, BinOp op, const char* operand, bool flags_only);
 static bool fits_imm32(long val);
 
 static bool vcall_int_operand(Node* operand, int nargs) {
@@ -3036,6 +3036,7 @@ static bool emit_vcall_int_expr(Function* fn, int nargs) {
     }
     switch (expr->op.binop) {
         case OP_ADD: case OP_SUB: case OP_MUL:
+        case OP_WADD: case OP_WSUB: case OP_WMUL:
         case OP_BITAND: case OP_BITOR: case OP_BITXOR:
             break;
         default:
@@ -3059,7 +3060,7 @@ static bool emit_vcall_int_expr(Function* fn, int nargs) {
         printf("mov rcx, %ld\n", rhs->val);
         operand = "rcx";
     }
-    emit_binop_operand(expr->op.binop, operand, false);
+    emit_binop_operand(expr, expr->op.binop, operand, false);
     return true;
 }
 
@@ -4139,15 +4140,33 @@ static const char* comparison_cc(BinOp op, bool when_true) {
 // 除算・剰余以外の二項演算を `op rax, <operand>` の形で出す。
 // operand は即値・ローカルのメモリ参照・rcx のいずれかで、
 // 読み取りは左辺の評価が終わった後に行われる（従来の評価順と同じ）
-static void emit_binop_operand(BinOp op, const char* operand, bool flags_only) {
+static void emit_binop_operand(Node* node, BinOp op, const char* operand, bool flags_only) {
     switch (op) {
         case OP_ADD:
             printf("add rax, %s\n", operand);
+            if (spell_debug_mode && node) {
+                printf("jo __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_OVERFLOW));
+            }
             break;
         case OP_SUB:
             printf("sub rax, %s\n", operand);
+            if (spell_debug_mode && node) {
+                printf("jo __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_OVERFLOW));
+            }
             break;
         case OP_MUL:
+            printf("imul rax, %s\n", operand);
+            if (spell_debug_mode && node) {
+                printf("jo __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_OVERFLOW));
+            }
+            break;
+        case OP_WADD:
+            printf("add rax, %s\n", operand);
+            break;
+        case OP_WSUB:
+            printf("sub rax, %s\n", operand);
+            break;
+        case OP_WMUL:
             printf("imul rax, %s\n", operand);
             break;
         case OP_BITAND:
@@ -4372,14 +4391,14 @@ static void gen_binop(Node* node, bool flags_only) {
         // 右辺がリテラルなら即値オペランドにする（評価するものはない）
         char operand[32];
         snprintf(operand, sizeof(operand), "%ld", right->val);
-        emit_binop_operand(node->op.binop, operand, flags_only);
+        emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
     int right_invariant = right->kind == ND_BINOP ? loop_invariant_offset(right) : 0;
     if (!divmod && right_invariant) {
         char operand[32];
         snprintf(operand, sizeof(operand), "[rbp-%d]", right_invariant);
-        emit_binop_operand(node->op.binop, operand, flags_only);
+        emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
     if (!divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
@@ -4394,7 +4413,7 @@ static void gen_binop(Node* node, bool flags_only) {
         } else {
             snprintf(operand, sizeof(operand), "[rbp-%d]", right->offset);
         }
-        emit_binop_operand(node->op.binop, operand, flags_only);
+        emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
     if (!divmod && right->kind == ND_MEMBER && binop_member_operand_ok(right)) {
@@ -4410,7 +4429,7 @@ static void gen_binop(Node* node, bool flags_only) {
         }
         char operand[40];
         snprintf(operand, sizeof(operand), "[rcx + %d]", right->offset);
-        emit_binop_operand(node->op.binop, operand, flags_only);
+        emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
     if (divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
@@ -4424,7 +4443,7 @@ static void gen_binop(Node* node, bool flags_only) {
         printf("mov rcx, rax\n");
         emit_pop("rax");
         if (!divmod) {
-            emit_binop_operand(node->op.binop, "rcx", flags_only);
+            emit_binop_operand(node, node->op.binop, "rcx", flags_only);
             return;
         }
         printf("mov rdi, rcx\n");
@@ -4447,6 +4466,10 @@ static void gen_binop(Node* node, bool flags_only) {
         printf(".Lmodlen_div%d:\n", mod_label);
     }
     // ここへ来るのは除算・剰余だけ。除数は rdi にあり、rax が被除数
+    if (spell_debug_mode) {
+        printf("test rdi, rdi\n");
+        printf("je __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_DIV_ZERO));
+    }
     printf("cqo\n");
     printf("idiv rdi\n");
     emit_divmod_adjust(node->op.binop == OP_MOD);
@@ -4896,6 +4919,13 @@ static void gen_rax(Node* node) {
                 emit_pop("rax");
             }
             break;
+        case ND_ASSERT:
+            if (spell_debug_mode) {
+                gen_rax(node->left_child);
+                printf("test rax, rax\n");
+                printf("je __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_ASSERT));
+            }
+            break;
         case ND_RETURN: gen_rax_return(node, NULL); break;
         case ND_INPUT_CONSTRAINT: break;
         case ND_CONDITIONAL:
@@ -4983,6 +5013,7 @@ static void gen(Node* node) {
             gen_rax(node);
             emit_push("rax");
             break;
+        case ND_ASSERT:
         case ND_RETURN:
             // return は値を push しない（従来どおり独自のエピローグで戻る）
             gen_rax(node);
@@ -5636,7 +5667,7 @@ static bool emit_frameless_leaf(const Function* fn) {
             case OP_BITOR:
             case OP_BITXOR:
                 printf("mov rax, %s\n", left);
-                emit_binop_operand(value->op.binop, right, false);
+                emit_binop_operand((Node*)value, value->op.binop, right, false);
                 break;
             default:
                 return false;

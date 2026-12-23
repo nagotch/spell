@@ -224,12 +224,16 @@ static void emit_rt_user_error(const char* fn_label, const char* msg_label,
 
 static const char* dbg_site_target(DbgSiteKind kind) {
     switch (kind) {
-        case DBG_SITE_INF:    return "__rt_spell_inf_error";
-        case DBG_SITE_UNPACK: return "__rt_spell_unpack_error";
-        case DBG_SITE_SHIFT:  return "__rt_spell_shift_error";
-        case DBG_SITE_EMPTY_HEAP: return "__rt_spell_empty_heap_error";
+        case DBG_SITE_INF:         return "__rt_spell_inf_error";
+        case DBG_SITE_UNPACK:      return "__rt_spell_unpack_error";
+        case DBG_SITE_SHIFT:       return "__rt_spell_shift_error";
+        case DBG_SITE_EMPTY_HEAP:  return "__rt_spell_empty_heap_error";
         case DBG_SITE_EMPTY_DEQUE: return "__rt_spell_empty_deque_error";
-        default:              return "__rt_spell_index_error";
+        case DBG_SITE_OVERFLOW:    return "__rt_spell_overflow_error";
+        case DBG_SITE_DIV_ZERO:    return "__rt_spell_div_zero_error";
+        case DBG_SITE_ASSERT:      return "__rt_spell_assert_error";
+        case DBG_SITE_RANGE:       return "__rt_spell_range_error";
+        default:                   return "__rt_spell_index_error";
     }
 }
 
@@ -287,6 +291,14 @@ void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
             "エラー: 空の Heap は取り出し・参照できません");
         emit_rt_user_error("__rt_spell_empty_deque_error", "__spell_empty_deque_msg",
             "エラー: 空の Deque は取り出し・参照できません");
+        emit_rt_user_error("__rt_spell_overflow_error", "__spell_overflow_msg",
+            "エラー: 整数がオーバーフローしました");
+        emit_rt_user_error("__rt_spell_div_zero_error", "__spell_div_zero_msg",
+            "エラー: 0 で割れません");
+        emit_rt_user_error("__rt_spell_assert_error", "__spell_assert_msg",
+            "エラー: assert に失敗しました");
+        emit_rt_user_error("__rt_spell_range_error", "__spell_range_msg",
+            "エラー: 配列要素の範囲外です");
         emit_dbg_sites();
     }
     if (used_align) {

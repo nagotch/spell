@@ -212,6 +212,9 @@ bool const_int_value(Node* node, long* out) {
             case OP_ADD: *out = (long)((unsigned long)l + (unsigned long)r); return true;
             case OP_SUB: *out = (long)((unsigned long)l - (unsigned long)r); return true;
             case OP_MUL: *out = (long)((unsigned long)l * (unsigned long)r); return true;
+            case OP_WADD: *out = (long)((unsigned long)l + (unsigned long)r); return true;
+            case OP_WSUB: *out = (long)((unsigned long)l - (unsigned long)r); return true;
+            case OP_WMUL: *out = (long)((unsigned long)l * (unsigned long)r); return true;
             // ビット演算も実行時と同じ意味で畳む。
             // シフト量が負の形は定数形として扱わない（型検査が
             // コンパイルエラーにする）。64以上は実行時と同じく
@@ -1027,7 +1030,10 @@ static Node* mul() {
         if (at_expr_line_break()) {
             break;
         }
-        if (consume("*")) {
+        if (consume("*%")) {
+            node = create_binary_operation_node(OP_WMUL, node, unary());
+            node->tok = op_tok;
+        } else if (consume("*")) {
             node = create_binary_operation_node(OP_MUL, node, unary());
             node->tok = op_tok;
         } else if (consume("//")) {
@@ -1058,7 +1064,13 @@ static Node* add() {
         if (at_expr_line_break()) {
             break;
         }
-        if (consume("+")) {
+        if (consume("+%")) {
+            node = create_binary_operation_node(OP_WADD, node, mul());
+            node->tok = op_tok;
+        } else if (consume("-%")) {
+            node = create_binary_operation_node(OP_WSUB, node, mul());
+            node->tok = op_tok;
+        } else if (consume("+")) {
             node = create_binary_operation_node(OP_ADD, node, mul());
             node->tok = op_tok;
         } else if (consume("-")) {

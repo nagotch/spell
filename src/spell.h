@@ -33,6 +33,7 @@ typedef enum {
     KW_AND,
     KW_OR,
     KW_NOT,
+    KW_ASSERT,
 } Keyword;
 
 typedef enum {
@@ -96,6 +97,10 @@ typedef enum {
     OP_BITXOR,
     OP_SHL,
     OP_SHR,
+    // 巻き戻り整数演算（オーバーフロー検査なし）: `+%`, `-%`, `*%`
+    OP_WADD,
+    OP_WSUB,
+    OP_WMUL,
 } BinOp;
 typedef enum {
     OP_ADDR,
@@ -446,6 +451,7 @@ typedef enum {
     // 型検査前に desugar が正規形へ変換する。
     ND_INPUT_STMT,
     ND_INPUT_CONSTRAINT,
+    ND_ASSERT,
     ND_CONSTRAINT_VALUE,
     ND_MULTI_INPUT,
     ND_INPUT_COUNT,
