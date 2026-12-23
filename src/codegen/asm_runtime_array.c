@@ -55,7 +55,7 @@ void asm_emit_rt_int_array_slice(void) {
     printf("je .L%d\n", done);
     printf("mov rdi, rax\n");
     printf("mov rsi, [rsp]\n");
-    printf("imul rdx, %d\n", stride);
+    printf("lea rdx, [rdx*%d]\n", stride);
     cg_emit_rt_call("memcpy");
     printf(".L%d:\n", done);
     printf("add rsp, 24\n");

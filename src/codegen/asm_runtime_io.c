@@ -48,12 +48,9 @@ static void emit_rt_argc(void) {
 // argv[i] を [char] 配列として返す。範囲外は空配列
 static void emit_rt_argv_chars(void) {
     printf("__rt_spell_argv_chars:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
-    printf("push r14\n");
     printf("mov rax, [rip + __spell_argv]\n");
     printf("test rax, rax\n");
     printf("je .Lrt_argv_empty\n");
@@ -84,11 +81,9 @@ static void emit_rt_argv_chars(void) {
     emit_array_header_init_zero("rax");
     printf("add rax, %d\n", layout_array_header_bytes());
     printf(".Lrt_argv_epilogue:\n");
-    printf("pop r14\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 
@@ -383,16 +378,16 @@ void asm_emit_io_runtime_helpers(uint64_t used, bool tuple_alloc_count) {
     if (used & ((1ULL << BUILTIN_READ_FILE_CHARS) | (1ULL << BUILTIN_WRITE_FILE_CHARS) | (1ULL << BUILTIN_STDERR_CHARS))) {
         emit_rt_chars_to_bytes();
     }
-    if (used & (1 << BUILTIN_ARGC)) {
+    if (used & (1ULL << BUILTIN_ARGC)) {
         emit_rt_argc();
     }
-    if (used & (1 << BUILTIN_ARGV_CHARS)) {
+    if (used & (1ULL << BUILTIN_ARGV_CHARS)) {
         emit_rt_argv_chars();
     }
-    if (used & (1 << BUILTIN_READ_FILE_CHARS)) {
+    if (used & (1ULL << BUILTIN_READ_FILE_CHARS)) {
         emit_rt_read_file_chars();
     }
-    if (used & (1 << BUILTIN_STDIN_CHAR)) {
+    if (used & (1ULL << BUILTIN_STDIN_CHAR)) {
         printf("__rt_spell_stdin_char:\n");
         printf("sub rsp, 8\n");
         printf("call getchar\n");
@@ -400,16 +395,16 @@ void asm_emit_io_runtime_helpers(uint64_t used, bool tuple_alloc_count) {
         printf("movsxd rax, eax\n");
         printf("ret\n");
     }
-    if (used & (1 << BUILTIN_READ_STDIN_CHARS)) {
+    if (used & (1ULL << BUILTIN_READ_STDIN_CHARS)) {
         emit_rt_read_stdin_chars();
     }
-    if (used & (1 << BUILTIN_WRITE_FILE_CHARS)) {
+    if (used & (1ULL << BUILTIN_WRITE_FILE_CHARS)) {
         emit_rt_write_file_chars();
     }
-    if (used & (1 << BUILTIN_STDERR_CHARS)) {
+    if (used & (1ULL << BUILTIN_STDERR_CHARS)) {
         emit_rt_stderr_chars();
     }
-    if (used & (1 << BUILTIN_EXIT)) {
+    if (used & (1ULL << BUILTIN_EXIT)) {
         emit_rt_exit(tuple_alloc_count);
     }
 }
