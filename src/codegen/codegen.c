@@ -1388,7 +1388,7 @@ static void emit_call(int label, Class* klass, int len, char* name) {
 // 見る: 実体化されたクラスは型引数ごとに別物で、ラベルにも型引数が
 // 入るため、ポインタが違えばラベルは衝突しない
 static bool fn_overloaded(Function* fn) {
-    for (Function* o = cg_functions; o; o = o->next) {
+    for (Function* o = fn_index_bucket(fn->name, fn->len); o; o = o->name_next) {
         if (o != fn && o->klass == fn->klass && o->len == fn->len && !memcmp(o->name, fn->name, fn->len)) {
             return true;
         }

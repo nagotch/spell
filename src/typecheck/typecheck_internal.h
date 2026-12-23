@@ -109,6 +109,7 @@ void check_outer_writes(Function* fn);
 void report_frozen_writeback(Node* assign, Node* source);
 bool is_frozen_source(Function* fn, Node* source);
 bool is_borrow_local(Function* fn, int offset);
+void mark_borrow_locals(Function* fn, bool* bad, int max_slots);
 int array_depth(Type* t);
 Node* bind_copy(Node* expr, Type* t);
 void mark_borrow_global(char* name, int len);

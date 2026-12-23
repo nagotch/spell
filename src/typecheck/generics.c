@@ -423,6 +423,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         nf->guard = NULL;
         tail->next = nf;
         tail = nf;
+        fn_index_add(nf);
     }
     // 実体化で署名が重なるメソッド同士は、再定義として止める。
     //テンプレート上は別署名でも、型引数の代入で同じ
@@ -444,6 +445,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         lf->next = NULL;
         tail->next = lf;
         tail = lf;
+        fn_index_add(lf);
     }
     auto_value_class_methods(inst);
     return inst;
@@ -565,10 +567,12 @@ Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count) {
     // テンプレート自身の直後に繋ぐことで、typecheck の後続ループで確実に検査される
     nf->next = tmpl->next;
     tmpl->next = nf;
+    fn_index_add(nf);
     for (Function* lf = cloned_lambdas; lf; ) {
         Function* next = lf->next;
         lf->next = nf->next;
         nf->next = lf;
+        fn_index_add(lf);
         lf = next;
     }
     FuncInst* fi = calloc(1, sizeof(FuncInst));

@@ -1630,7 +1630,7 @@ static bool strip_enum_sugar(Node* node, Type** iterable_out) {
                 break;
             }
         }
-        for (Function* fn = functions; fn && !has_member; fn = fn->next) {
+        for (Function* fn = fn_index_bucket("enum", 4); fn && !has_member; fn = fn->name_next) {
             if (fn->klass == klass && fn->len == 4
                     && !memcmp(fn->name, "enum", 4)) {
                 has_member = true;

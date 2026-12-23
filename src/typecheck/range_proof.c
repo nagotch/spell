@@ -1096,7 +1096,7 @@ static bool rp_call_is_user(Node* e) {
             }
             bool found = false;
             bool user = false;
-            for (Function* fn = functions; fn; fn = fn->next) {
+            for (Function* fn = fn_index_bucket(e->name, e->len); fn; fn = fn->name_next) {
                 if (!fn->klass && fn->len == e->len
                         && !memcmp(fn->name, e->name, e->len)) {
                     found = true;

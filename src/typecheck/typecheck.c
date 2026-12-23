@@ -447,7 +447,7 @@ static Node* find_capvar_use(Node* node, int env_offset, char* name, int len) {
 
 // 関数・メソッドを探す。klass が NULL なら通常の関数
 Function* find_callable(Class* klass, char* name, int len) {
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             return fn;
         }
@@ -461,7 +461,7 @@ Function* find_callable(Class* klass, char* name, int len) {
 // 従来の最初の一致に落とす（検証エラーは呼び出し側が出す）
 Function* find_callable_arity(Class* klass, char* name, int len, int nparams) {
     Function* first = NULL;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             if (fn->nparams == nparams) {
                 return fn;
@@ -534,7 +534,7 @@ bool sig_equal(Function* a, Function* b) {
 // (klass, 名前) の定義の数を数える。klass が NULL なら素の関数
 static int count_callables(Class* klass, char* name, int len) {
     int n = 0;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             n++;
         }
@@ -836,7 +836,7 @@ static void candidates_text(char* buf, size_t cap, Class* klass, char* name, int
     buf[0] = '\0';
     size_t used = 0;
     bool first = true;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
             continue;
         }
@@ -905,7 +905,7 @@ static Function* resolve_callable(Class* klass, char* name, int len,
     int exact_n = 0;
     Function* loose_fn = NULL;
     int loose_n = 0;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
             continue;
         }
@@ -992,7 +992,7 @@ static void check_redefinitions(void) {
         if (fn->is_lambda) {
             continue;  // ラムダや合成関数の名前は一意に作られている
         }
-        for (Function* prev = functions; prev != fn; prev = prev->next) {
+        for (Function* prev = fn_index_bucket(fn->name, fn->len); prev != fn; prev = prev->name_next) {
             // クラス本体の `if` で分かれた定義は、実体化のあとに照合する
             if (prev->is_lambda || prev->klass != fn->klass || prev->guard || fn->guard) {
                 continue;
@@ -2655,7 +2655,7 @@ static Function* proj_find_eq(Class* klass) {
     Function* untyped = NULL;
     int n_untyped = 0;
     int n_other = 0;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket("__eq__", 6); fn; fn = fn->name_next) {
         if (fn->instance_of || fn->klass != klass || fn->len != 6 || memcmp(fn->name, "__eq__", 6)) {
             continue;
         }
@@ -2682,7 +2682,7 @@ static Function* proj_find_eq(Class* klass) {
 
 static Function* proj_find_hash(Class* klass) {
     Function* found = NULL;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket("__hash__", 8); fn; fn = fn->name_next) {
         if (fn->klass != klass || fn->len != 8 || memcmp(fn->name, "__hash__", 8)) {
             continue;
         }
@@ -3822,7 +3822,7 @@ static Type* index_store_expected(Type* bt) {
     Class* klass = class_of(bt);
     Type* value = NULL;
     int found = 0;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket("__setitem__", 11); fn; fn = fn->name_next) {
         if (fn->klass == klass && fn->len == 11 && !memcmp(fn->name, "__setitem__", 11)
                 && fn->nparams == 3) {
             value = fn->param_types[2];
@@ -4551,6 +4551,7 @@ Node* make_zero_value_factory(Node* node, Type* elem) {
         tail = tail->next;
     }
     tail->next = fn;
+    fn_index_add(fn);
     Node* lam = create_node(ND_LAMBDA);
     lam->func = fn;
     lam->name = name;
@@ -4589,7 +4590,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
         // __init__ がオーバーロードされている場合は、引数の個数が合う
         // ものを推論に使う。合うものが無ければ最初の定義
         Function* ginit = NULL;
-        for (Function* fn = functions; fn; fn = fn->next) {
+        for (Function* fn = fn_index_bucket("__init__", 8); fn; fn = fn->name_next) {
             if (fn->klass == klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {
                 if (!ginit) {
                     ginit = fn;
@@ -4865,7 +4866,7 @@ static Type* check_funcref(Node* node, Type* expected) {
     if (expected && expected->kind == TY_FUNC) {
         Function* found = NULL;
         int nfound = 0;
-        for (Function* fn = functions; fn; fn = fn->next) {
+        for (Function* fn = fn_index_bucket(node->name, node->len); fn; fn = fn->name_next) {
             if (fn->instance_of || fn->klass || fn->len != node->len || memcmp(fn->name, node->name, node->len)) {
                 continue;
             }
@@ -5520,7 +5521,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
     // 引数の個数が合う候補を数える
     int arity_n = 0;
     Function* arity_fn = NULL;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)
                 && fn->nparams - off == nargs) {
             arity_n++;
@@ -5536,7 +5537,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
         arities[0] = '\0';
         size_t used = 0;
         bool first = true;
-        for (Function* fn = functions; fn; fn = fn->next) {
+        for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
             if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
                 continue;
             }
@@ -5572,7 +5573,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
     for (int i = 0; i < nargs && i < MAX_PARAMS; i++) {
         Type* common = NULL;
         bool all_same = true;
-        for (Function* fn = functions; fn; fn = fn->next) {
+        for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
             if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)
                     || fn->nparams - off != nargs) {
                 continue;
@@ -7184,7 +7185,7 @@ static bool lower_call(Node* node, Type** result) {
         nargs++;
     }
     unsigned rw = 0;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(node->name, node->len); fn; fn = fn->name_next) {
         if (fn->is_lambda || fn->klass != klass || fn->len != node->len
                 || memcmp(fn->name, node->name, node->len) || fn->nparams - off != nargs) {
             continue;
@@ -7851,7 +7852,7 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     // ならないため最大で1件しかない
     Function* method = NULL;
     Function* any_method = NULL;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(node->name, node->len); fn; fn = fn->name_next) {
         if (fn->klass == klass && fn->len == node->len && !memcmp(fn->name, node->name, node->len)) {
             if (!any_method) {
                 any_method = fn;
@@ -10078,7 +10079,7 @@ static void check_index_input(Node* index, Type* base) {
     Class* klass = class_of(base);
     Type* key = NULL;
     int found = 0;
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket("__getitem__", 11); fn; fn = fn->name_next) {
         if (fn->klass == klass && fn->len == 11 && !memcmp(fn->name, "__getitem__", 11)
                 && fn->nparams == 2) {
             key = fn->param_types[1];
@@ -13519,6 +13520,9 @@ static void append_functions(Function* list) {
         tail = tail->next;
     }
     tail->next = list;
+    for (Function* fn = list; fn; fn = fn->next) {
+        fn_index_add(fn);
+    }
 }
 
 // args は self を除く実引数の型。テンプレートでなければ fn をそのまま返す
@@ -13588,6 +13592,7 @@ static void unlink_lambda(Node* node, void* ctx) {
     for (Function** link = &functions; *link; link = &(*link)->next) {
         if (*link == node->func) {
             *link = node->func->next;
+            fn_index_build(functions);
             break;
         }
     }
@@ -13636,6 +13641,7 @@ static void drop_templates(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->instance_of = NULL;
     }
+    fn_index_build(prog);
 }
 
 static void reject_template_ref(Node* node, void* ctx) {
@@ -13651,7 +13657,10 @@ void typecheck(Function* prog) {
     spell_rangesum_used = false;
     // memo defの分解。再定義検査より前に行い、ラッパーが
     // 元の名前・署名で検査対象になるようにする
+    fn_index_build(prog);
     memo_transform(prog);
+    // memo の実装関数が一覧へ挿入されるので作り直す
+    fn_index_build(prog);
     // 同名・同じ引数シグネチャの再定義を止める。実体化で
     // 複製が増える前に、連結済みの定義だけを対象に走査する
     check_redefinitions();
