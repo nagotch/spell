@@ -8,28 +8,32 @@ class SegTree<T> {
 
     def __init__(self, n: int, e: T, op: fn(T, T) -> T) {
         self.n = n;
-        self.size = 1;
-        while self.size < n { self.size = self.size * 2; }
-        self.d = [e; self.size * 2];
+        sz = 1;
+        while sz < n { sz = sz * 2; }
+        self.size = sz;
+        self.d = [e; sz * 2];
         self.e = e;
         self.op = op;
     }
 
     def __init__(self, a: [T], e: T, op: fn(T, T) -> T) {
-        self.n = a.len;
-        self.size = 1;
-        while self.size < self.n { self.size = self.size * 2; }
-        self.d = [e; self.size * 2];
+        n = a.len;
+        self.n = n;
+        sz = 1;
+        while sz < n { sz = sz * 2; }
+        self.size = sz;
+        self.d = [e; sz * 2];
         self.e = e;
         self.op = op;
         i = 0;
-        while i < self.n {
-            self.d[self.size + i] = a[i];
+        while i < n {
+            self.d[sz + i] = a[i];
             i += 1;
         }
-        i = self.size - 1;
+        i = sz - 1;
         while i >= 1 {
-            self.d[i] = self.op(self.d[i * 2], self.d[i * 2 + 1]);
+            c = i * 2;
+            self.d[i] = self.op(self.d[c], self.d[c + 1]);
             i -= 1;
         }
     }
@@ -174,10 +178,11 @@ class LazySegTree<T, F> {
     def __init__(self, n: int, e: T, op: fn(T, T) -> T, idf: F,
             mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
         self.n = n;
-        self.size = 1;
-        while self.size < n { self.size = self.size * 2; }
-        self.d = [e; self.size * 2];
-        self.lz = [idf; self.size * 2];
+        sz = 1;
+        while sz < n { sz = sz * 2; }
+        self.size = sz;
+        self.d = [e; sz * 2];
+        self.lz = [idf; sz * 2];
         self.e = e;
         self.op = op;
         self.idf = idf;
@@ -190,11 +195,13 @@ class LazySegTree<T, F> {
 
     def __init__(self, a: [T], e: T, op: fn(T, T) -> T, idf: F,
             mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
-        self.n = a.len;
-        self.size = 1;
-        while self.size < self.n { self.size = self.size * 2; }
-        self.d = [e; self.size * 2];
-        self.lz = [idf; self.size * 2];
+        n = a.len;
+        self.n = n;
+        sz = 1;
+        while sz < n { sz = sz * 2; }
+        self.size = sz;
+        self.d = [e; sz * 2];
+        self.lz = [idf; sz * 2];
         self.e = e;
         self.op = op;
         self.idf = idf;
@@ -204,13 +211,14 @@ class LazySegTree<T, F> {
         self.tmp_r = 0;
         self.tmp_f = idf;
         i = 0;
-        while i < self.n {
-            self.d[self.size + i] = a[i];
+        while i < n {
+            self.d[sz + i] = a[i];
             i += 1;
         }
-        i = self.size - 1;
+        i = sz - 1;
         while i >= 1 {
-            self.d[i] = self.op(self.d[i * 2], self.d[i * 2 + 1]);
+            c = i * 2;
+            self.d[i] = self.op(self.d[c], self.d[c + 1]);
             i -= 1;
         }
     }
@@ -231,8 +239,10 @@ class LazySegTree<T, F> {
     # ノード k に積まれた遅延を子へ押し下げて消す
     def push(self, k: int) {
         if k < self.size {
-            self.apply_node(k * 2, self.lz[k]);
-            self.apply_node(k * 2 + 1, self.lz[k]);
+            f = self.lz[k];
+            c = k * 2;
+            self.apply_node(c, f);
+            self.apply_node(c + 1, f);
             self.lz[k] = self.idf;
         }
     }
@@ -381,9 +391,10 @@ class DSU {
     # 根の順にグループを並べ、各グループの中は要素の昇順になる
     def groups(self) -> [[int]] {
         res: [[int]] = [];
-        gid = [-1] * self._n;
+        n = self._n;
+        gid = [-1] * n;
         i = 0;
-        while i < self._n {
+        while i < n {
             r = self.find(i);
             g = gid[r];
             if g < 0 {
