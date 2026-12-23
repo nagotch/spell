@@ -291,6 +291,8 @@ PAGES = [
              "<code>[int]</code> の空配列では <code>0</code>（常に定義）", "sum"),
             ("min() -> T / max() -> T", "最小・最大の要素。要素型に <code>__lt__</code> が必要。"
              "空の配列では位置つきの実行時エラー", "min"),
+            ("any() -> bool / any(pred: fn(T) -> bool) -> bool", "真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。空配列は <code>false</code>。0引数版は括弧を省略して <code>a.any</code> とも書ける", "any"),
+            ("all() -> bool / all(pred: fn(T) -> bool) -> bool", "全要素が真とみなせるか（または <code>pred</code> を満たすか）を短絡評価で返す。空配列は <code>true</code>。0引数版は括弧を省略して <code>a.all</code> とも書ける", "all"),
             ("count(v: T) -> int", "<code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する", "count"),
             ("__contains__(v: T) -> bool", "<code>v</code> と等しい要素があるかどうか"
              "（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する", "in"),
@@ -352,6 +354,22 @@ PAGES = [
             "title": "sort / sum / min / max / count",
             "code": "a = [5, 2, 9, 1, 7]\n<< a.sum()\n<< a.min()\n<< a.max()\n<< a.count(2)\na.sort()\n<< a\nb = [3, 1, 2]\n<< b.sorted()\n<< b",
             "stdout": "24\n1\n9\n1\n1 2 5 7 9\n1 2 3\n3 1 2\n",
+        }),
+        ("example", {
+            "title": "any / all（メソッドチェーン・空配列）",
+            "code": (
+                "a = [0, 2, 0]\n"
+                "print(a.any(), a.all())\n"
+                "print([true, false].any(), [true, true].all())\n"
+                "print([\"\", \"hi\"].any(), [\"a\", \"\"].all())\n"
+                "e: [int] = []\n"
+                "print(e.any(), e.all())\n"
+                "print([].any(), [].all())\n"
+                "print(a.any, a.all)\n"
+                "print(a.map(_ + 1).all())\n"
+                "print([1, 2, 5].any(_ > 3), [1, 2, 5].all(_ > 0))"
+            ),
+            "stdout": "true false\ntrue true\ntrue false\nfalse true\nfalse true\ntrue false\ntrue\ntrue true\n",
         }),
         ("example", {
             "title": "連結・繰り返し・逆順",

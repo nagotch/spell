@@ -984,12 +984,30 @@ class array<T> {
         for i in min(n, out.len) { self[i] = out[i]; }
     }
 
+    # 真とみなせる要素が1つ以上あるか（短絡評価）。空配列は false
+    #[property]
+    def any(ro self) -> bool {
+        for i in self.len {
+            if self[i] { return true; }
+        }
+        return false;
+    }
+
     # pred を満たす要素が1つ以上あるか（短絡評価）。空配列は false
     def any(ro self, pred: fn(T) -> bool) -> bool {
         for i in self.len {
             if pred(self[i]) { return true; }
         }
         return false;
+    }
+
+    # 全要素が真とみなせるか（短絡評価）。空配列は true
+    #[property]
+    def all(ro self) -> bool {
+        for i in self.len {
+            if !self[i] { return false; }
+        }
+        return true;
     }
 
     # 全要素が pred を満たすか（短絡評価）。空配列は true
