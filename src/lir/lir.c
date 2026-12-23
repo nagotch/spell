@@ -1109,6 +1109,27 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 emit_load_vreg(out, ra, other, REG_RCX);
                                 fprintf(out, "%s %s, rcx\n", mnem, reg_names64[dr]);
                             }
+                        } else if (ret_next && sr1 != REG_NONE &&
+                                   ((op == OP_ADD && rhs_imm) ||
+                                    (op == OP_SUB && rhs_imm && rval != -2147483648L) ||
+                                    (op == OP_ADD && !rhs_imm && sr2 != REG_NONE))) {
+                            if (op == OP_ADD && rhs_imm) {
+                                if (rval >= 0) {
+                                    fprintf(out, "lea rax, [%s + %ld]\n", reg_names64[sr1], rval);
+                                } else {
+                                    fprintf(out, "lea rax, [%s - %ld]\n", reg_names64[sr1], -rval);
+                                }
+                            } else if (op == OP_SUB && rhs_imm) {
+                                if (rval >= 0) {
+                                    fprintf(out, "lea rax, [%s - %ld]\n", reg_names64[sr1], rval);
+                                } else {
+                                    fprintf(out, "lea rax, [%s + %ld]\n", reg_names64[sr1], -rval);
+                                }
+                            } else {
+                                fprintf(out, "lea rax, [%s + %s]\n", reg_names64[sr1], reg_names64[sr2]);
+                            }
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
                         } else if (!ret_next && dr != REG_NONE && sr1 != REG_NONE && (rhs_imm || sr2 != dr)) {
                             if (op == OP_ADD && rhs_imm) {
                                 if (rval >= 0) {
@@ -1182,6 +1203,14 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
                                 emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
                             }
+                        } else if (ret_next && rhs_imm && sr1 != REG_NONE) {
+                            fprintf(out, "imul rax, %s, %ld\n", reg_names64[sr1], rval);
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
+                        } else if (ret_next && rhs_imm && vreg_valid(ra, i->src_vreg)) {
+                            fprintf(out, "imul rax, [rbp-%d], %ld\n", ra->vreg_spill[i->src_vreg], rval);
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
                         } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE) {
                             fprintf(out, "imul %s, %s, %ld\n", reg_names64[dr], reg_names64[sr1], rval);
                         } else if (!ret_next && dr != REG_NONE && rhs_imm && vreg_valid(ra, i->src_vreg)) {
@@ -1541,6 +1570,8 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_POW: {
+                    bool ret_next = (i->next && i->next->op == LIR_RET &&
+                                     i->next->src_vreg == i->dst_vreg);
                     int l_loop = new_label_fn();
                     int l_skip = new_label_fn();
                     int l_done = new_label_fn();
@@ -1561,7 +1592,12 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     fprintf(out, "shr rdx, 1\n");
                     fprintf(out, "jmp .L%d\n", l_loop);
                     fprintf(out, ".L%d:\n", l_done);
-                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    if (ret_next) {
+                        emit_epilogue(out, ra, need_frame);
+                        i = i->next;
+                    } else {
+                        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    }
                     (void)pow_lbl;
                     break;
                 }
