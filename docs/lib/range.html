@@ -118,7 +118,7 @@
   <figcaption>シグネチャ</figcaption>
 <pre>class Range { lo: int, hi: int, incl: int }</pre>
 </figure>
-<p><code>a..b</code> は終端を含まない範囲、<code>a..=b</code> は終端を含む範囲で、値はこの型になります。変数に保持できます。<code>a &gt; b</code> のときは降順になります（並びの集合は昇順の場合と同じで、順序だけが逆です。たとえば <code>5..0</code> は 4, 3, 2, 1, 0）。</p>
+<p><code>a..b</code> は終端を含まない範囲、<code>a..=b</code> は終端を含む範囲で、値はこの型になります。変数に保持できます。範囲は昇順のみで、<code>a..b</code> は <code>a &gt;= b</code> なら空、<code>a..=b</code> は <code>a &gt; b</code> なら空になります。定数の逆順（<code>5..0</code> など）はコンパイルエラーです。</p>
 <h2 id="search-フィールドとメソッド">フィールドとメソッド</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
@@ -126,6 +126,7 @@
   <tr id="m-hi"><td><code>hi</code></td><td>終端値（フィールド）</td></tr>
   <tr id="m-incl"><td><code>incl</code></td><td>終端を含むなら 1、含まないなら 0（フィールド）</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）</td></tr>
+  <tr id="m-step"><td><code>step(k)</code></td><td>正の整数 <code>k</code> おきにたどる範囲を返す</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
@@ -134,7 +135,7 @@
 </ul>
 <figure class="code">
   <figcaption>例 — 降順と rev</figcaption>
-<pre>for i in 5..0:
+<pre>for i in (0..5).rev:
     &lt;&lt; i
 r = 1..4
 for i in r.rev:
@@ -169,7 +170,7 @@ for i in r.rev:
 3</pre>
 </figure>
 <h2 id="search-rangeiter-範囲の反復子">RangeIter — 範囲の反復子</h2>
-<p><code>Range.__iter__()</code> と <code>int.__iter__()</code> が返す反復子です。直接作るものではありません。昇順・降順の両方を扱い、終端を含む範囲では端の値を返し終えたことを内部の印で覚えます。</p>
+<p><code>Range.__iter__()</code> と <code>int.__iter__()</code> が返す反復子です。直接作るものではありません。昇順範囲・<code>.rev</code>・<code>.step(k)</code> を扱い、境界での桁あふれを避けつつ終了を管理します。</p>
 <h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>
   <li><a href="../sugar.html#sugar-repeat">@ 系の繰り返し（糖衣集 §03）</a></li>

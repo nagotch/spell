@@ -1132,8 +1132,8 @@ PAGES = [
     "signature": "class Range { lo: int, hi: int, incl: int }",
     "intro": [
         "<code>a..b</code> は終端を含まない範囲、<code>a..=b</code> は終端を含む範囲で、値はこの型になります。"
-        "変数に保持できます。<code>a &gt; b</code> のときは降順になります（並びの集合は昇順の場合と同じで、順序だけが逆です。"
-        "たとえば <code>5..0</code> は 4, 3, 2, 1, 0）。",
+        "変数に保持できます。範囲は昇順のみで、<code>a..b</code> は <code>a &gt;= b</code> なら空、"
+        "<code>a..=b</code> は <code>a &gt; b</code> なら空になります。定数の逆順（<code>5..0</code> など）はコンパイルエラーです。",
     ],
     "sections": [
         ("h2", "フィールドとメソッド"),
@@ -1142,6 +1142,7 @@ PAGES = [
             ("hi", "終端値（フィールド）", "hi"),
             ("incl", "終端を含むなら 1、含まないなら 0（フィールド）", "incl"),
             ("rev", "向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）", "rev"),
+            ("step(k)", "正の整数 <code>k</code> おきにたどる範囲を返す", "step"),
         ]),
         ("h2", "注意"),
         ("ul", [
@@ -1151,7 +1152,7 @@ PAGES = [
         ]),
         ("example", {
             "title": "降順と rev",
-            "code": "for i in 5..0:\n    << i\nr = 1..4\nfor i in r.rev:\n    << i\n<< r.lo\n<< r.hi\n<< r.incl",
+            "code": "for i in (0..5).rev:\n    << i\nr = 1..4\nfor i in r.rev:\n    << i\n<< r.lo\n<< r.hi\n<< r.incl",
             "stdout": "4\n3\n2\n1\n0\n3\n2\n1\n1\n4\n0\n",
         }),
         ("example", {
@@ -1161,7 +1162,7 @@ PAGES = [
         }),
         ("h2", "RangeIter — 範囲の反復子"),
         ("p", "<code>Range.__iter__()</code> と <code>int.__iter__()</code> が返す反復子です。直接作るものではありません。"
-              "昇順・降順の両方を扱い、終端を含む範囲では端の値を返し終えたことを内部の印で覚えます。"),
+              "昇順範囲・<code>.rev</code>・<code>.step(k)</code> を扱い、境界での桁あふれを避けつつ終了を管理します。"),
     ],
     "sugar": [
         ("@ 系の繰り返し（糖衣集 §03）", "../sugar.html#sugar-repeat"),

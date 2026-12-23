@@ -1136,23 +1136,140 @@ static Node* rl_var_target(Node* var, Token* tok) {
 
 // 範囲ループの特殊化: 検査済みの ND_FOR（本体・else 節
 // は検査済み、break の書き換えも済み）を、カウンタだけの
-// ND_BLOCK へ書き換える。Range はループ前に一度だけ向きを調べて
-// 最初の値・停止値・増分を決め、毎周は `cur != end` と
-// 加算だけにする。整数は 0 から回数式の値の直前まで反復する。
+// ND_BLOCK へ書き換える。
+//   - a..b / a..=b は昇順のみ（a >= b / a > b なら空）
+//   - .rev で向き反転、.step(k) で間隔指定
+//   - 直接の Range 構築（と .rev / 定数正の .step）では
+//     Range 実体をヒープに作らず、端の式を直接スロットへ入れる
+static Node* rl_if_node(Node* cond, Node* then_stmt, Node* els_stmt, Token* tok) {
+    Node* n = create_node(ND_IF);
+    n->cond = cond;
+    n->then = then_stmt;
+    n->els = els_stmt;
+    n->tok = tok;
+    return n;
+}
+
+static Node* rl_step_advance(int cur_off, int end_off, int step_off, int fin_off,
+                             bool asc, long const_step, Token* tok) {
+    // cur と end の差が step 未満なら fin = 1、そうでなければ cur += step。
+    // INT64 の境界でもオーバーフローしないよう、減算が安全かどうか先に判定する。
+    Node* max_node = rl_num_node(LONG_MAX, tok);
+    Node* step_rhs = const_step > 0
+        ? rl_num_node(const_step, tok)
+        : (asc ? rl_slot_node(step_off, &ty_int, tok)
+               : rl_bin_node(OP_SUB, rl_num_node(0, tok),
+                             rl_slot_node(step_off, &ty_int, tok), &ty_int, tok));
+    int k_off = 0;
+    Node* prefix = NULL;
+    if (const_step <= 0 && !asc) {
+        k_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(k_off)] = &ty_int;
+        prefix = rl_assign_node(rl_slot_node(k_off, &ty_int, tok), step_rhs, tok);
+        step_rhs = rl_slot_node(k_off, &ty_int, tok);
+    }
+    Node* fin_set = rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(1, tok), tok);
+    Node* cur_adv = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
+        rl_bin_node(asc ? OP_ADD : OP_SUB,
+            rl_slot_node(cur_off, &ty_int, tok),
+            const_step > 0 ? rl_num_node(const_step, tok)
+                           : (asc ? rl_slot_node(step_off, &ty_int, tok)
+                                  : rl_slot_node(k_off, &ty_int, tok)),
+            &ty_int, tok), tok);
+    Node* cur_adv2 = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
+        rl_bin_node(asc ? OP_ADD : OP_SUB,
+            rl_slot_node(cur_off, &ty_int, tok),
+            const_step > 0 ? rl_num_node(const_step, tok)
+                           : (asc ? rl_slot_node(step_off, &ty_int, tok)
+                                  : rl_slot_node(k_off, &ty_int, tok)),
+            &ty_int, tok), tok);
+    Node* diff = asc
+        ? rl_bin_node(OP_SUB, rl_slot_node(end_off, &ty_int, tok),
+                      rl_slot_node(cur_off, &ty_int, tok), &ty_int, tok)
+        : rl_bin_node(OP_SUB, rl_slot_node(cur_off, &ty_int, tok),
+                      rl_slot_node(end_off, &ty_int, tok), &ty_int, tok);
+    Node* cmp_step = rl_bin_node(OP_LT, diff,
+        const_step > 0 ? rl_num_node(const_step, tok)
+                       : (asc ? rl_slot_node(step_off, &ty_int, tok)
+                              : rl_slot_node(k_off, &ty_int, tok)),
+        bool_type(), tok);
+    Node* safe_then = rl_if_node(cmp_step, fin_set, cur_adv, tok);
+    // 安全条件:
+    //   asc:  cur >= 0 || end < 0 || end <= LONG_MAX + cur
+    //   desc: end >= 0 || cur < 0 || cur <= LONG_MAX + end
+    int pos_off = asc ? cur_off : end_off;
+    int neg_off = asc ? end_off : cur_off;
+    Node* c1 = rl_bin_node(OP_LE, rl_num_node(0, tok), rl_slot_node(pos_off, &ty_int, tok), bool_type(), tok);
+    Node* c2 = rl_bin_node(OP_LT, rl_slot_node(neg_off, &ty_int, tok), rl_num_node(0, tok), bool_type(), tok);
+    Node* c3 = rl_bin_node(OP_LE, rl_slot_node(neg_off, &ty_int, tok),
+        rl_bin_node(OP_ADD, max_node, rl_slot_node(pos_off, &ty_int, tok), &ty_int, tok),
+        bool_type(), tok);
+    Node* safe_cond = rl_bin_node(OP_OR, c1, rl_bin_node(OP_OR, c2, c3, bool_type(), tok), bool_type(), tok);
+    Node* body = rl_if_node(safe_cond, safe_then, cur_adv2, tok);
+    if (prefix) {
+        prefix->next = body;
+        return prefix;
+    }
+    return body;
+}
+
 static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     Token* tok = node->tok;
     bool is_range = iterable->kind == TY_CLASS;
-    // 値域証明のメタデータを、反復対象の式がまだ
-    // node->init にあるうちに採取する。カウンタ形は lo = 0 /
-    // hi = 個数式。範囲形は `lo..hi` の構築呼び出し（Range の
-    // __init__ への ND_FUNCALL）から引数が直接取れる場合だけ。
-    // ループ変数がローカル / グローバルでない場合や、端の式が
-    // affine 形式に直せない場合は記録しない（証明の対象外）
     AffForm md_lo, md_hi;
     bool md_incl = false;
     bool md_counter = !is_range;
     bool md_ok = false;
     Node* md_var = node->left_child;
+
+    // 直接の Range(lo, hi, incl) 構築（および .rev / 定数正の .step）を分解する。
+    bool direct_range = false;
+    Node* dir_lo = NULL;
+    Node* dir_hi = NULL;
+    long dir_incl = 0;
+    long dir_step = 1; // 正なら昇順、負なら降順
+    if (is_range) {
+        Node* e = node->init;
+        bool rev = false;
+        long abs_step = 1;
+        bool step_ok = true;
+        while (e && (e->kind == ND_MCALL || e->kind == ND_MEMBER)
+                && e->func && e->func->from_prelude && e->func->klass == klass) {
+            if (e->func->len == 3 && !memcmp(e->func->name, "rev", 3) && !e->args) {
+                rev = !rev;
+                e = e->left_child;
+            } else if (e->kind == ND_MCALL && e->func->len == 4 && !memcmp(e->func->name, "step", 4)
+                    && e->args && !e->args->next) {
+                long sv;
+                if (const_int_value(e->args, &sv) && sv > 0) {
+                    abs_step = sv;
+                    e = e->left_child;
+                } else {
+                    step_ok = false;
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        if (step_ok && e && e->kind == ND_FUNCALL && e->func
+                && e->func->from_prelude && e->klass == klass
+                && e->func->klass == klass && e->func->len == 8
+                && !memcmp(e->func->name, "__init__", 8)) {
+            Node* a0 = e->args;
+            Node* a1 = a0 ? a0->next : NULL;
+            Node* a2 = a1 ? a1->next : NULL;
+            long incl_val;
+            if (a0 && a1 && a2 && !a2->next && const_int_value(a2, &incl_val)) {
+                direct_range = true;
+                dir_lo = a0;
+                dir_hi = a1;
+                dir_incl = incl_val == 1 ? 1 : 0;
+                dir_step = rev ? -abs_step : abs_step;
+            }
+        }
+    }
+
     if (md_var && (md_var->kind == ND_LVAR || md_var->kind == ND_GVAR)) {
         if (!is_range) {
             aff_const(&md_lo, 0);
@@ -1163,73 +1280,214 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
                 && node->init->func->len == 13
                 && !memcmp(node->init->func->name, "__count_range", 13)
                 && node->init->args && !node->init->args->next) {
-            // 負の個数は空。実行される反復は整数反復と同じ [0, n)。
             aff_const(&md_lo, 0);
             md_counter = true;
             md_ok = aff_form_of_expr(node->init->args, &md_hi);
-        } else {
-            Node* range = node->init;
-            bool reversed = (range->kind == ND_MCALL || range->kind == ND_MEMBER)
-                && range->func && range->func->from_prelude && range->func->klass == klass
-                && range->func->len == 3 && !memcmp(range->func->name, "rev", 3)
-                && !range->args;
-            if (reversed) {
-                range = range->left_child;
-            }
-            if (!range || range->kind != ND_FUNCALL || !range->func
-                    || !range->func->from_prelude || range->klass != klass
-                    || range->func->klass != klass || range->func->len != 8
-                    || memcmp(range->func->name, "__init__", 8)) {
-                range = NULL;
-            }
-            Node* a0 = range ? range->args : NULL;
-            Node* a1 = a0 ? a0->next : NULL;
-            Node* a2 = a1 ? a1->next : NULL;
-            long incl_val;
-            if (a0 && a1 && a2 && !a2->next
-                    && aff_form_of_expr(a0, &md_lo)
-                    && aff_form_of_expr(a1, &md_hi)
-                    && const_int_value(a2, &incl_val)) {
-                // 実行時に端を含むのは incl がちょうど 1 のときだけ
-                md_incl = incl_val == 1;
+        } else if (direct_range && (dir_step == 1 || dir_step == -1)) {
+            // Range は昇順のみなので、.rev でも値の集合 [lo, hi) / [lo, hi] は同じ。
+            if (aff_form_of_expr(dir_lo, &md_lo) && aff_form_of_expr(dir_hi, &md_hi)) {
+                md_incl = dir_incl == 1;
                 md_ok = true;
-                if (reversed) {
-                    AffForm swap = md_lo;
-                    md_lo = md_hi;
-                    md_hi = swap;
-                }
             }
         }
     }
-    int obj_off = 0;
-    if (is_range) {
-        obj_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(obj_off)] = iterable;
-    }
+
     int cur_off = tc_temp_slot();
     int end_off = tc_temp_slot();
     local_types[layout_frame_slot_index(cur_off)] = &ty_int;
     local_types[layout_frame_slot_index(end_off)] = &ty_int;
-    int step_off = 0;
-    int incl_off = 0;
-    if (is_range) {
-        step_off = tc_temp_slot();
-        incl_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(step_off)] = &ty_int;
-        local_types[layout_frame_slot_index(incl_off)] = &ty_int;
-    }
+    int obj_off = 0;
 
-    // ---- 開始前の準備（端はここで1回だけ評価・読み取りする） ----
     Node* setup_head = NULL;
     Node* setup_tail = NULL;
-    // ponytail: 文の連鎖を末尾へつなぐ小作業が何度も要るので、局所
-    // マクロで済ませる
 #define RL_CHAIN(stmt) do { \
         Node* rl_s = (stmt); \
         if (setup_tail) { setup_tail->next = rl_s; } else { setup_head = rl_s; } \
         setup_tail = rl_s; \
     } while (0)
-    if (is_range) {
+
+    Node* loop_stmt = NULL;
+    Node* loop = NULL;
+    bool use_fast_unit = false;
+
+    if (!is_range) {
+        // 整数反復: 0 <= i < n
+        RL_CHAIN(rl_assign_node(rl_slot_node(end_off, &ty_int, tok), node->init, tok));
+        RL_CHAIN(rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), rl_num_node(0, tok), tok));
+        use_fast_unit = true;
+        Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
+            rl_slot_node(cur_off, &ty_int, tok), tok);
+        up_var->bind_real = true;
+        up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
+            rl_bin_node(OP_ADD, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+        Node* advance = rl_block_node(up_var, tok);
+        advance->next = node->then;
+        loop = create_node(ND_WHILE);
+        loop->cond = rl_bin_node(OP_LT, rl_slot_node(cur_off, &ty_int, tok),
+            rl_slot_node(end_off, &ty_int, tok), bool_type(), tok);
+        loop->then = rl_block_node(advance, tok);
+        loop->tok = tok;
+        loop_stmt = loop;
+    } else if (direct_range && dir_step == 1 && dir_incl == 0) {
+        // 最頻形 a..b（昇順・半開）: Range 実体を作らず、手書き while と同形にする
+        RL_CHAIN(rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), dir_lo, tok));
+        RL_CHAIN(rl_assign_node(rl_slot_node(end_off, &ty_int, tok), dir_hi, tok));
+        use_fast_unit = true;
+        Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
+            rl_slot_node(cur_off, &ty_int, tok), tok);
+        up_var->bind_real = true;
+        up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
+            rl_bin_node(OP_ADD, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+        Node* advance = rl_block_node(up_var, tok);
+        advance->next = node->then;
+        loop = create_node(ND_WHILE);
+        loop->cond = rl_bin_node(OP_LT, rl_slot_node(cur_off, &ty_int, tok),
+            rl_slot_node(end_off, &ty_int, tok), bool_type(), tok);
+        loop->then = rl_block_node(advance, tok);
+        loop->tok = tok;
+        loop_stmt = loop;
+    } else if (direct_range && (dir_step == 1 || dir_step == -1)) {
+        // a..=b / (a..b).rev / (a..=b).rev: Range 実体を作らない
+        use_fast_unit = true;
+        bool asc = dir_step > 0;
+        int orig_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(orig_off)] = &ty_int;
+        if (asc) {
+            // a..=b
+            RL_CHAIN(rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), dir_lo, tok));
+            RL_CHAIN(rl_assign_node(rl_slot_node(orig_off, &ty_int, tok), dir_hi, tok));
+            Node* full_if = rl_if_node(
+                rl_bin_node(OP_EQ, rl_slot_node(end_off, &ty_int, tok),
+                    rl_slot_node(cur_off, &ty_int, tok), bool_type(), tok),
+                rl_block_node(rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+                    rl_slot_node(orig_off, &ty_int, tok), tok), tok),
+                NULL, tok);
+            Node* past_end = rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+                rl_bin_node(OP_ADD, rl_slot_node(orig_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+            past_end->next = full_if;
+            RL_CHAIN(rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+                rl_slot_node(cur_off, &ty_int, tok), tok));
+            RL_CHAIN(rl_if_node(
+                rl_bin_node(OP_LE, rl_slot_node(cur_off, &ty_int, tok),
+                    rl_slot_node(orig_off, &ty_int, tok), bool_type(), tok),
+                rl_block_node(past_end, tok), NULL, tok));
+
+            Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
+                rl_slot_node(cur_off, &ty_int, tok), tok);
+            up_var->bind_real = true;
+            up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
+                rl_bin_node(OP_ADD, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+            Node* advance = rl_block_node(up_var, tok);
+            advance->next = node->then;
+            loop = create_node(ND_WHILE);
+            loop->cond = rl_bin_node(OP_NE, rl_slot_node(cur_off, &ty_int, tok),
+                rl_slot_node(end_off, &ty_int, tok), bool_type(), tok);
+            loop->then = rl_block_node(advance, tok);
+            loop->tok = tok;
+            loop_stmt = loop;
+        } else {
+            // (a..b).rev / (a..=b).rev
+            RL_CHAIN(rl_assign_node(rl_slot_node(orig_off, &ty_int, tok), dir_lo, tok));
+            RL_CHAIN(rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), dir_hi, tok));
+            Node* guard_cond = rl_bin_node(dir_incl ? OP_LE : OP_LT,
+                rl_slot_node(orig_off, &ty_int, tok),
+                rl_slot_node(cur_off, &ty_int, tok), bool_type(), tok);
+            Node* inner_head = NULL;
+            if (dir_incl) {
+                Node* past_end = rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+                    rl_bin_node(OP_SUB, rl_slot_node(orig_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+                Node* full_if = rl_if_node(
+                    rl_bin_node(OP_EQ, rl_slot_node(end_off, &ty_int, tok),
+                        rl_slot_node(cur_off, &ty_int, tok), bool_type(), tok),
+                    rl_block_node(rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+                        rl_slot_node(orig_off, &ty_int, tok), tok), tok),
+                    NULL, tok);
+                past_end->next = full_if;
+                inner_head = past_end;
+            } else {
+                Node* c_back = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
+                    rl_bin_node(OP_SUB, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+                Node* e_back = rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+                    rl_bin_node(OP_SUB, rl_slot_node(orig_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+                c_back->next = e_back;
+                inner_head = c_back;
+            }
+            RL_CHAIN(rl_if_node(
+                guard_cond,
+                rl_block_node(inner_head, tok),
+                rl_block_node(rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+                    rl_slot_node(cur_off, &ty_int, tok), tok), tok),
+                tok));
+            Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
+                rl_slot_node(cur_off, &ty_int, tok), tok);
+            up_var->bind_real = true;
+            up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
+                rl_bin_node(OP_SUB, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+            Node* advance = rl_block_node(up_var, tok);
+            advance->next = node->then;
+            loop = create_node(ND_WHILE);
+            loop->cond = rl_bin_node(OP_NE, rl_slot_node(cur_off, &ty_int, tok),
+                rl_slot_node(end_off, &ty_int, tok), bool_type(), tok);
+            loop->then = rl_block_node(advance, tok);
+            loop->tok = tok;
+            loop_stmt = loop;
+        }
+    } else if (direct_range) {
+        // 直接の .step(k)（k >= 2 の定数）: Range 実体を作らない
+        bool asc = dir_step > 0;
+        long abs_step = asc ? dir_step : -dir_step;
+        int fin_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(fin_off)] = &ty_int;
+        int lo_off = tc_temp_slot();
+        int hi_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(lo_off)] = &ty_int;
+        local_types[layout_frame_slot_index(hi_off)] = &ty_int;
+        RL_CHAIN(rl_assign_node(rl_slot_node(lo_off, &ty_int, tok), dir_lo, tok));
+        RL_CHAIN(rl_assign_node(rl_slot_node(hi_off, &ty_int, tok), dir_hi, tok));
+        RL_CHAIN(rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(0, tok), tok));
+        Node* init_body;
+        if (asc) {
+            Node* c = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), rl_slot_node(lo_off, &ty_int, tok), tok);
+            Node* e = rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+                dir_incl ? rl_slot_node(hi_off, &ty_int, tok)
+                         : rl_bin_node(OP_SUB, rl_slot_node(hi_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+            c->next = e;
+            init_body = c;
+        } else {
+            Node* c = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
+                dir_incl ? rl_slot_node(hi_off, &ty_int, tok)
+                         : rl_bin_node(OP_SUB, rl_slot_node(hi_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+            Node* e = rl_assign_node(rl_slot_node(end_off, &ty_int, tok), rl_slot_node(lo_off, &ty_int, tok), tok);
+            c->next = e;
+            init_body = c;
+        }
+        Node* empty_cond = rl_bin_node(dir_incl ? OP_LT : OP_LE,
+            rl_slot_node(hi_off, &ty_int, tok),
+            rl_slot_node(lo_off, &ty_int, tok), bool_type(), tok);
+        RL_CHAIN(rl_if_node(empty_cond,
+            rl_block_node(rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(1, tok), tok), tok),
+            rl_block_node(init_body, tok), tok));
+        Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
+            rl_slot_node(cur_off, &ty_int, tok), tok);
+        up_var->bind_real = true;
+        up_var->next = rl_step_advance(cur_off, end_off, 0, fin_off, asc, abs_step, tok);
+        Node* advance = rl_block_node(up_var, tok);
+        advance->next = node->then;
+        loop = create_node(ND_WHILE);
+        loop->cond = rl_bin_node(OP_EQ, rl_slot_node(fin_off, &ty_int, tok), rl_num_node(0, tok), bool_type(), tok);
+        loop->then = rl_block_node(advance, tok);
+        loop->tok = tok;
+        loop_stmt = loop;
+    } else {
+        // 任意の Range 式（変数・関数戻り値・動的 step 等）
+        obj_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(obj_off)] = iterable;
+        int step_off = tc_temp_slot();
+        int incl_off = tc_temp_slot();
+        int fin_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(step_off)] = &ty_int;
+        local_types[layout_frame_slot_index(incl_off)] = &ty_int;
+        local_types[layout_frame_slot_index(fin_off)] = &ty_int;
         RL_CHAIN(rl_assign_node(rl_slot_node(obj_off, iterable, tok), node->init, tok));
         RL_CHAIN(rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
             rl_field_node(obj_off, iterable, klass, "lo", tok), tok));
@@ -1238,84 +1496,63 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         RL_CHAIN(rl_assign_node(rl_slot_node(incl_off, &ty_int, tok),
             rl_field_node(obj_off, iterable, klass, "incl", tok), tok));
         RL_CHAIN(rl_assign_node(rl_slot_node(step_off, &ty_int, tok),
-            rl_num_node(1, tok), tok));
-        // RangeIter と同じ値の列を「cur != end の間、cur を返して step を
-        // 足す」に直す。lo > hi なら下降（`>` は OP_LT の左右入れ替え）。
-        //   昇順: cur = lo、end = hi（..= は hi + 1）
-        //   降順: cur = lo - 1、end = hi - 1（..= は cur = lo、end = hi - 1）
-        // 加減算の回り込みは != の比較には影響しない
-        Node* down_step = rl_assign_node(
-            rl_slot_node(step_off, &ty_int, tok), rl_num_node(-1, tok), tok);
-        Node* down_excl = create_node(ND_IF);
-        down_excl->tok = tok;
-        // 端を含むのは incl がちょうど 1 のときだけ（`Range` を直接
-        // 作ると他の値も入る）
-        down_excl->cond = rl_bin_node(OP_NE, rl_slot_node(incl_off, &ty_int, tok),
-            rl_num_node(1, tok), bool_type(), tok);
-        Node* cur_back = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
-            rl_bin_node(OP_SUB, rl_slot_node(cur_off, &ty_int, tok),
-                rl_num_node(1, tok), &ty_int, tok), tok);
-        cur_back->next = rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
-            rl_bin_node(OP_SUB, rl_slot_node(end_off, &ty_int, tok),
-                rl_num_node(1, tok), &ty_int, tok), tok);
-        down_excl->then = rl_block_node(cur_back, tok);
-        down_step->next = down_excl;
-        Node* down_if = create_node(ND_IF);
-        down_if->tok = tok;
-        down_if->cond = rl_bin_node(OP_LT,
-            rl_slot_node(end_off, &ty_int, tok),
-            rl_slot_node(cur_off, &ty_int, tok),
-            bool_type(), tok);
-        down_if->then = rl_block_node(down_step, tok);
-        RL_CHAIN(down_if);
-        // ..= は終端の1つ先で止まる。end == cur になるのは int の全域を
-        // 反復する場合だけで、空にならないよう終端で止める（終端の値へ
-        // 到達するには 2^64 回近くかかるので観測できない）
-        Node* full_if = create_node(ND_IF);
-        full_if->tok = tok;
-        full_if->cond = rl_bin_node(OP_EQ, rl_slot_node(end_off, &ty_int, tok),
-            rl_slot_node(cur_off, &ty_int, tok), bool_type(), tok);
-        full_if->then = rl_block_node(rl_assign_node(
-            rl_slot_node(end_off, &ty_int, tok),
-            rl_field_node(obj_off, iterable, klass, "hi", tok), tok), tok);
-        Node* past_end = rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
-            rl_bin_node(OP_ADD, rl_slot_node(end_off, &ty_int, tok),
-                rl_slot_node(step_off, &ty_int, tok), &ty_int, tok), tok);
-        past_end->next = full_if;
-        Node* incl_if = create_node(ND_IF);
-        incl_if->tok = tok;
-        incl_if->cond = rl_bin_node(OP_EQ, rl_slot_node(incl_off, &ty_int, tok),
-            rl_num_node(1, tok), bool_type(), tok);
-        incl_if->then = rl_block_node(past_end, tok);
-        RL_CHAIN(incl_if);
-    } else {
-        RL_CHAIN(rl_assign_node(rl_slot_node(end_off, &ty_int, tok), node->init, tok));
-        RL_CHAIN(rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
-            rl_num_node(0, tok), tok));
+            rl_field_node(obj_off, iterable, klass, "_step", tok), tok));
+        RL_CHAIN(rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(0, tok), tok));
+        // step == 0 なら空
+        // incl == 1: lo > hi なら空
+        // incl != 1: lo >= hi なら空。非空なら hi_eff = hi - 1
+        int tmp_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(tmp_off)] = &ty_int;
+        Node* swap_desc = rl_assign_node(rl_slot_node(tmp_off, &ty_int, tok), rl_slot_node(cur_off, &ty_int, tok), tok);
+        swap_desc->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), rl_slot_node(end_off, &ty_int, tok), tok);
+        swap_desc->next->next = rl_assign_node(rl_slot_node(end_off, &ty_int, tok), rl_slot_node(tmp_off, &ty_int, tok), tok);
+        Node* dir_if = rl_if_node(
+            rl_bin_node(OP_LT, rl_slot_node(step_off, &ty_int, tok), rl_num_node(0, tok), bool_type(), tok),
+            rl_block_node(swap_desc, tok), NULL, tok);
+        Node* excl_dec = rl_assign_node(rl_slot_node(end_off, &ty_int, tok),
+            rl_bin_node(OP_SUB, rl_slot_node(end_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
+        excl_dec->next = dir_if;
+        Node* dir_if_incl = rl_if_node(
+            rl_bin_node(OP_LT, rl_slot_node(step_off, &ty_int, tok), rl_num_node(0, tok), bool_type(), tok),
+            rl_block_node(rl_assign_node(rl_slot_node(tmp_off, &ty_int, tok), rl_slot_node(cur_off, &ty_int, tok), tok), tok),
+            NULL, tok);
+        dir_if_incl->then->body->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), rl_slot_node(end_off, &ty_int, tok), tok);
+        dir_if_incl->then->body->next->next = rl_assign_node(rl_slot_node(end_off, &ty_int, tok), rl_slot_node(tmp_off, &ty_int, tok), tok);
+        Node* incl_branch = rl_if_node(
+            rl_bin_node(OP_LT, rl_slot_node(end_off, &ty_int, tok), rl_slot_node(cur_off, &ty_int, tok), bool_type(), tok),
+            rl_block_node(rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(1, tok), tok), tok),
+            rl_block_node(dir_if_incl, tok), tok);
+        Node* excl_branch = rl_if_node(
+            rl_bin_node(OP_LE, rl_slot_node(end_off, &ty_int, tok), rl_slot_node(cur_off, &ty_int, tok), bool_type(), tok),
+            rl_block_node(rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(1, tok), tok), tok),
+            rl_block_node(excl_dec, tok), tok);
+        RL_CHAIN(rl_if_node(
+            rl_bin_node(OP_EQ, rl_slot_node(step_off, &ty_int, tok), rl_num_node(0, tok), bool_type(), tok),
+            rl_block_node(rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(1, tok), tok), tok),
+            rl_if_node(
+                rl_bin_node(OP_EQ, rl_slot_node(incl_off, &ty_int, tok), rl_num_node(1, tok), bool_type(), tok),
+                incl_branch, excl_branch, tok),
+            tok));
+        Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
+            rl_slot_node(cur_off, &ty_int, tok), tok);
+        up_var->bind_real = true;
+        up_var->next = rl_if_node(
+            rl_bin_node(OP_LT, rl_num_node(0, tok), rl_slot_node(step_off, &ty_int, tok), bool_type(), tok),
+            rl_block_node(rl_step_advance(cur_off, end_off, step_off, fin_off, true, 0, tok), tok),
+            rl_block_node(rl_step_advance(cur_off, end_off, step_off, fin_off, false, 0, tok), tok),
+            tok);
+        Node* advance = rl_block_node(up_var, tok);
+        advance->next = node->then;
+        loop = create_node(ND_WHILE);
+        loop->cond = rl_bin_node(OP_EQ, rl_slot_node(fin_off, &ty_int, tok), rl_num_node(0, tok), bool_type(), tok);
+        loop->then = rl_block_node(advance, tok);
+        loop->tok = tok;
+        loop_stmt = loop;
     }
 #undef RL_CHAIN
 
-    Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
-        rl_slot_node(cur_off, &ty_int, tok), tok);
-    up_var->bind_real = true;
-    up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
-        rl_bin_node(OP_ADD, rl_slot_node(cur_off, &ty_int, tok),
-            is_range ? rl_slot_node(step_off, &ty_int, tok) : rl_num_node(1, tok),
-            &ty_int, tok), tok);
-    // 整数反復は 0 から end 未満まで昇順に進む。
-    Node* cond = rl_bin_node(is_range ? OP_NE : OP_LT,
-        rl_slot_node(cur_off, &ty_int, tok),
-        rl_slot_node(end_off, &ty_int, tok), bool_type(), tok);
-    Node* advance = rl_block_node(up_var, tok);
-
-    // 値域証明が合成文を飛ばせるように、束縛と更新を先頭の1文にまとめる。
-    Node* loop_body = rl_block_node(advance, tok);
-    advance->next = node->then;
-    Node* loop = create_node(ND_WHILE);
-    loop->cond = cond;
-    loop->then = loop_body;
-    loop->tok = tok;
-    loop->complexity_iter_off = is_range ? obj_off : end_off;
+    (void)use_fast_unit;
+    loop->complexity_iter_off = (is_range && obj_off) ? obj_off : end_off;
     loop->complexity_cursor_off = cur_off;
     if (md_ok) {
         // 値域証明のメタデータを while へ残す
@@ -1345,11 +1582,11 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         if_node->cond = flag_cond;
         if_node->then = node->els;
         flag_init->next = setup_head;
-        setup_tail->next = loop;
-        loop->next = if_node;
+        setup_tail->next = loop_stmt;
+        loop_stmt->next = if_node;
         node->body = flag_init;
     } else {
-        setup_tail->next = loop;
+        setup_tail->next = loop_stmt;
         node->body = setup_head;
     }
     // 本体と else 節は連鎖の中へ移したので元のフィールドから

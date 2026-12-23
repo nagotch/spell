@@ -155,7 +155,7 @@ print(2 + 3 * 4, (2 + 3) * 4);</pre>
   <code>if</code> / <code>elif</code> / <code>else</code> と <code>while</code> があります。
   <code>for</code> は反復対象を <code>in</code> の後に書く形で、整数なら「0 から その数−1」、
   範囲なら <code>1..=20</code> のような区間、配列や文字列ならその要素をたどります。
-  範囲は <code>a..b</code> が半開区間、<code>a..=b</code> が終端を含み、始点が終点より大きければ自動で降順になります。
+  範囲は <code>a..b</code> が半開区間、<code>a..=b</code> が終端を含みます（昇順のみ。空なら回りません）。降順は <code>(0..n).rev</code>、間隔指定は <code>(0..n).step(k)</code> と書きます。
   <code>break</code> しなかったときだけ実行される <code>for ... else</code> も Python と同じ意味です。
 </p>
 
@@ -230,12 +230,12 @@ print(s);</pre>
 </figure>
 
 <p>
-  降順の範囲もそのまま書けます。<code>3..0</code> は集合としては <code>0..3</code> と同じで、順序だけが逆になります。
+  降順の範囲は <code>.rev</code> で書きます。<code>(0..3).rev</code> は <code>0..3</code> の要素を逆順にたどります。定数の逆順 <code>3..0</code> はコンパイルエラーです。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>for i in 3..0 { print(i); }</pre>
+<pre>for i in (0..3).rev { print(i); }</pre>
 </figure>
 
 <figure class="out">

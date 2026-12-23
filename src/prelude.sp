@@ -1141,40 +1141,65 @@ class RangeIter {
     private cur: int;
     private end: int;
     private step: int;
-    private incl: int;
     private fin: bool;
 
-    def __init__(self, cur: int, end: int, step: int, incl: int) {
-        self.cur = cur;
-        self.end = end;
+    def __init__(self, lo: int, hi: int, step: int, incl: int) {
         self.step = step;
-        self.incl = incl;
         self.fin = false;
+        if step == 0 {
+            self.cur = 0;
+            self.end = 0;
+            self.fin = true;
+        } elif incl == 1 {
+            if lo > hi {
+                self.cur = 0;
+                self.end = 0;
+                self.fin = true;
+            } elif step > 0 {
+                self.cur = lo;
+                self.end = hi;
+            } else {
+                self.cur = hi;
+                self.end = lo;
+            }
+        } else {
+            if lo >= hi {
+                self.cur = 0;
+                self.end = 0;
+                self.fin = true;
+            } elif step > 0 {
+                self.cur = lo;
+                self.end = hi - 1;
+            } else {
+                self.cur = hi - 1;
+                self.end = lo;
+            }
+        }
     }
 
     def __has_next__(self) -> bool {
-        # 終端を含む範囲では、端の値を返した後に cur が巻き戻っても
-        # 継続と誤判定しないよう、返し終えたことを fin で覚える
-        if self.fin { return false; }
-        if self.step > 0 { return self.cur < self.end || (self.incl == 1 && self.cur == self.end); }
-        return self.cur > self.end || (self.incl == 1 && self.cur == self.end);
+        return !self.fin;
     }
 
     def __next__(self) -> int {
+        v = self.cur;
         if self.step > 0 {
-            v = self.cur;
-            self.cur = self.cur + 1;
-            if self.incl == 1 && v == self.end { self.fin = true; }
-            return v;
+            if v >= 0 || self.end < 0 || self.end <= 9223372036854775807 + v {
+                if self.end - v < self.step { self.fin = true; }
+                else { self.cur = v + self.step; }
+            } else {
+                self.cur = v + self.step;
+            }
+        } else {
+            k = -self.step;
+            if self.end >= 0 || v < 0 || v <= 9223372036854775807 + self.end {
+                if v - self.end < k { self.fin = true; }
+                else { self.cur = v - k; }
+            } else {
+                self.cur = v - k;
+            }
         }
-        if self.incl == 1 {
-            v = self.cur;
-            self.cur = self.cur - 1;
-            if v == self.end { self.fin = true; }
-            return v;
-        }
-        self.cur = self.cur - 1;
-        return self.cur;
+        return v;
     }
 }
 
@@ -1182,22 +1207,38 @@ class Range {
     lo: int;
     hi: int;
     incl: int;
+    private _step: int;
 
     def __init__(self, lo: int, hi: int, incl: int) {
         self.lo = lo;
         self.hi = hi;
         self.incl = incl;
+        self._step = 1;
+    }
+
+    def __init__(self, lo: int, hi: int, incl: int, step: int) {
+        self.lo = lo;
+        self.hi = hi;
+        self.incl = incl;
+        self._step = step;
     }
 
     def __iter__(self) -> RangeIter {
-        if self.lo <= self.hi {
-            return RangeIter(self.lo, self.hi, 1, self.incl);
-        }
-        return RangeIter(self.lo, self.hi, -1, self.incl);
+        return RangeIter(self.lo, self.hi, self._step, self.incl);
     }
 
     def rev(self) -> Range {
-        return Range(self.hi, self.lo, self.incl);
+        return Range(self.lo, self.hi, self.incl, -self._step);
+    }
+
+    def step(self, k: int) -> Range {
+        if k <= 0 {
+            eprint("Range.step の幅は正の整数でなければなりません");
+            exit(1);
+        }
+        s = k;
+        if self._step < 0 { s = -k; }
+        return Range(self.lo, self.hi, self.incl, s);
     }
 }
 

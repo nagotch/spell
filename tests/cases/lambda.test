@@ -877,11 +877,12 @@ def le5(x: int) -> bool:
     return x <= 5
 << first_true(0..10, _ * _ >= 50) first_true(0..=10, _ * _ >= 100)
 << first_true(0..10, _ * _ >= 100) first_true(0..=10, _ * _ >= 101)
-<< first_true(5..5, _ >= 0) first_true(6..5, _ >= 0) first_true(6..=5, _ >= 0)
+l6 = 6; r5 = 5
+<< first_true(5..5, _ >= 0) first_true(l6..r5, _ >= 0) first_true(l6..=r5, _ >= 0)
 << first_true(-10..0, _ >= -3) first_true(-10..0, _ >= 0) first_true(-10..=0, _ >= 0)
 << last_true(0..10, _ * _ <= 50) last_true(0..=10, _ * _ <= 100)
 << last_true(0..10, _ < 0) last_true(5..10, _ < 5) last_true(5..=10, _ < 5)
-<< last_true(5..5, _ >= 0) last_true(6..5, _ >= 0)
+<< last_true(5..5, _ >= 0) last_true(l6..r5, _ >= 0)
 << last_true(-10..0, _ <= -7) last_true(-10..0, _ < -10)
 << first_true(0..10**18, x => x >= 123456789012345)
 << last_true(-10**18..=10**18, x => x <= -987654321098765)

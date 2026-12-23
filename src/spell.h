@@ -681,6 +681,8 @@ struct Node {
     bool idx_normalize_only;
     // 単項 + を 0 + x に脱糖したノード。文字の加算は二項 + のみ。
     bool unary_plus;
+    // `a..b` / `a..=b` から脱糖された Range 構築呼び出し。
+    bool range_sugar;
     // ND_WHILE のときだけ使う: build_range_loop が
     // 書き換えた範囲ループに、値域証明のためのメタデータを記録
     // する。rl_lo / rl_hi はソースの範囲式（カウンタ形では

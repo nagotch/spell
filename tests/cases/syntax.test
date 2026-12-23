@@ -5,15 +5,50 @@ def main() { a: [int] = []; b = [5, 2, 9]; d: Dict<int, [int]> = Dict(() -> [int
 --- exit 0
 
 === s278-1
-# 範囲ループは cur != end の単純なループになる。向き・両端を
-# 含むか・rev の組み合わせと、int の端で回り込まないこと
+# 範囲は昇順のみ。rev と step と、空範囲・int の端で回り込まないこと
 --- run noeol
-def num(r: Range) -> int { n = 7; for i in r { n = n * 10 + i; } return n; } def main() { if num(0..3) != 7012 or num(3..0) != 7210 or num(0..=3) != 70123 or num(3..=0) != 73210 or num((0..3).rev) != 7210 or num((3..0).rev) != 7012 or num((0..=3).rev) != 73210 or num(2..2) != 7 or num(2..=2) != 72 or num((2..2).rev) != 7 { return 1; } return 0; }
+def num(r: Range) -> int { n = 7; for i in r { n = n * 10 + i; } return n; } def main() { l = 3; hi = 0; if num(0..3) != 7012 or num(l..hi) != 7 or num(0..=3) != 70123 or num(l..=hi) != 7 or num((0..3).rev) != 7210 or num((l..hi).rev) != 7 or num((0..=3).rev) != 73210 or num((0..3).rev.rev) != 7012 or num(2..2) != 7 or num(2..=2) != 72 or num((2..2).rev) != 7 or num((0..5).step(2)) != 7024 or num((0..5).rev.step(2)) != 7420 or num((0..6).rev.step(2)) != 7531 or num((0..=5).step(2)) != 7024 or num((0..=5).rev.step(2)) != 7531 or num((l..hi).step(2)) != 7 { return 1; } return 0; }
 --- exit 0
+
+=== range-asc-err-excl
+# 定数の逆順範囲 5..0 はコンパイルエラーにし (0..5).rev を案内する
+--- error
+def main() { for i in 5..0 { print(i); } return 0; }
+--- message
+(0..5).rev
+
+=== range-asc-err-incl
+# 定数の逆順範囲 5..=0 はコンパイルエラーにし (0..=5).rev を案内する
+--- error
+def main() { for i in 5..=0 { print(i); } return 0; }
+--- message
+(0..=5).rev
+
+=== range-asc-direct
+# 直接の .rev / .step(k) ループ（Range 実体を作らない経路）
+--- run
+def main() {
+    a = 0; for i in (0..5).rev { a = a * 10 + i; }
+    b = 0; for i in (0..=4).rev { b = b * 10 + i; }
+    c = 0; for i in (0..5).step(2) { c = c * 10 + i; }
+    d = 0; for i in (0..5).rev.step(2) { d = d * 10 + i; }
+    e = 0; for i in (0..=5).step(2) { e = e * 10 + i; }
+    f = 0; for i in (0..=5).rev.step(2) { f = f * 10 + i; }
+    g = 0; for i in (0..5).step(2).rev { g = g * 10 + i; }
+    l = 4; r = 1;
+    h = 0; for i in l..r { h = h * 10 + i; }
+    k = 0; for i in l..=r { k = k * 10 + i; }
+    m = 0; for i in (l..r).rev { m = m * 10 + i; }
+    n = 0; for i in (0..5).step(2) { if i == 2 { continue; } n = n * 10 + i; }
+    print(a, b, c, d, e, f, g, h, k, m, n);
+    return 0;
+}
+--- out
+43210 43210 24 420 24 531 420 0 0 0 4
 
 === s278-2
 --- run noeol
-def main() { hi = 9223372036854775807; lo = -hi - 1; n = 0; for i in hi - 2..=hi { n += 1; } for i in lo + 2..=lo { n += 1; } for i in lo..lo + 3 { n += 1; } for i in lo + 3..lo { n += 1; } if n != 12 { return 1; } c = 0; for i in lo..=hi { c += 1; if c == 3 { break; } } for i in hi..=lo { c += 1; if c == 6 { break; } } return c; }
+def main() { hi = 9223372036854775807; lo = -hi - 1; n = 0; for i in hi - 2..=hi { n += 1; } for i in (lo..=lo + 2).rev { n += 1; } for i in lo..lo + 3 { n += 1; } for i in (lo..lo + 3).rev { n += 1; } if n != 12 { return 1; } c = 0; for i in lo..=hi { c += 1; if c == 3 { break; } } for i in (lo..=hi).rev { c += 1; if c == 6 { break; } } return c; }
 --- exit 6
 
 === s225-1

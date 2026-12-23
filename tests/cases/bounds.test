@@ -138,9 +138,9 @@ def main() { n = 5; dp = [9] * (n + 1); ndp = dp; j@n: ndp[j + 1] = dp[j]; print
 j(ae|ge) __rt_spell_index_error
 
 === s115-7
-# 降順形: i@a.len..0 の a[i] も消える
+# 降順形: i@(0..a.len).rev の a[i] も消える
 --- compile noeol
-def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]; print(s); return 0; }
+def main() { a = [1, 2, 3]; s = 0; i@(0..a.len).rev: s = s + a[i]; print(s); return 0; }
 --- asm-count 0 ere in=main
 j(ae|ge) __rt_spell_index_error
 
@@ -316,7 +316,7 @@ def main() { n = 5; dp = [7] * (n + 1); ndp = dp; j@n: ndp[j + 1] = dp[j] + 1; p
 === s238-24
 # 値の確認: 降順ループ
 --- run
-def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]; print(s); return 0; }
+def main() { a = [1, 2, 3]; s = 0; i@(0..a.len).rev: s = s + a[i]; print(s); return 0; }
 --- out
 6
 
@@ -367,9 +367,9 @@ def f(&a: [int]) { a = [9]; } def main() { a = [1, 2, 3]; f(a); i@3: print(a[i])
 範囲外
 
 === s115-14
-# int 版: 値の事実が方向の絞り込みに効く形でも、呼び出しで落とす
+# int 版: 呼び出しで境界変数が書き換わるなら確認を落とさない
 --- runtime-error noeol
-def f(p) { *p = 0 - 5; } def main() { n = 0; q = &n; n = 2; f(q); a = [10, 20]; i@0..n: print(a[i]); return 0; }
+def f(p) { *p = 5; } def main() { n = 0; q = &n; n = 2; f(q); a = [10, 20]; i@0..n: print(a[i]); return 0; }
 --- message
 範囲外
 
@@ -675,10 +675,9 @@ scan(0); scan(1);
 7
 
 === s264-3
---- runtime-error noeol
+--- run
 def scan(h: int) { a = [7;h]; for i in (0..h).rev { print(a[i]); } } scan(-1);
---- message
-範囲外
+--- out
 
 === s264-4
 --- runtime-error noeol
@@ -722,10 +721,9 @@ jumps(0,1); jumps(1,9223372036854775807); jumps(3,9223372036854775807);
 7 8
 
 === s264-7
---- runtime-error noeol
+--- run
 def jumps(n: int, k: int) { a = [7;n]; for i in n { for j in 1..=k { if i+j >= n { !; } print(a[i+j]); } } } jumps(2,-3);
---- message
-範囲外
+--- out
 
 === s264-8
 --- compile noeol
@@ -847,7 +845,7 @@ def work(n: int, s: str) {
 範囲外
 
 === s264-19
---- runtime-error noeol
+--- run
 def work(n: int, s: str) {
     cnt = 0;
     for ch in s { if ch == "1" { cnt++; } }
@@ -855,8 +853,7 @@ def work(n: int, s: str) {
     for i in n { a[i+1] = a[i]; }
     for i in 0..=(n-cnt) { x = a[i+cnt]+a[i]; print(x); }
 } work(0,"111");
---- message
-範囲外
+--- out
 
 === s260-1
 --- compile noeol
@@ -1376,7 +1373,6 @@ work();
 30
 20
 10
-50 50
 
 === s258-12
 --- compile noeol
@@ -1397,13 +1393,11 @@ def work(n: int) {
 work(0); work(1); work(2); work(3);
 --- out
 7 7 7
-7 7 7
 
 === s258-14
---- runtime-error noeol
+--- run
 def work(n: int) { a = [0; n]; i@2..n: { print(a[i-2]); } } work(0);
---- message
-範囲外
+--- out
 
 === s258-15
 --- runtime-error noeol
@@ -1530,7 +1524,7 @@ def work(n: int) -> int {
     a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
     for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
     for i in z { s += a[i]; }
-    for i in z..0 { s += c[i]; }
+    for i in (0..z).rev { s += c[i]; }
     return s;
 }
 print(work(read_int()));
@@ -1543,7 +1537,7 @@ def work(n: int) -> int {
     a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
     for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
     for i in z { s += a[i]; }
-    for i in z..0 { s += c[i]; }
+    for i in (0..z).rev { s += c[i]; }
     return s;
 }
 print(work(read_int()));
@@ -1558,7 +1552,7 @@ def work(n: int) -> int {
     a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
     for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
     for i in z { s += a[i]; }
-    for i in z..0 { s += c[i]; }
+    for i in (0..z).rev { s += c[i]; }
     return s;
 }
 print(work(read_int()));
@@ -1573,7 +1567,7 @@ def work(n: int) -> int {
     a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
     for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
     for i in z { s += a[i]; }
-    for i in z..0 { s += c[i]; }
+    for i in (0..z).rev { s += c[i]; }
     return s;
 }
 print(work(read_int()));
