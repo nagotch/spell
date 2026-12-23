@@ -25,6 +25,8 @@ compile_spell() {
 }
 
 tests=(
+    # step 284: タプル・配列・frac のハッシュは狭い範囲の組が重ならない
+    'def main() { s = Set<int>(); a = Set<int>(); f = Set<int>(); for i in 200 { for j in 200 { s.add((i, j).__hash__()); a.add([i, j].__hash__()); f.add(frac(i, 201 + j).__hash__()); } } d: Dict<(int, int), int> = {}; e: Dict<[int], int> = {}; for i in 100 { for j in 100 { d[(i, -j)] = i * 100 + j; e[[i, -j]] = i * 100 + j; } } if d[(99, -98)] != 9998 or e[[99, -98]] != 9998 or (1, [2, 3]).__hash__() != (1, [2, 3]).__hash__() { return 1; } return 0 if s.len == 40000 and a.len == 40000 and f.len > 24000 else 2; }|0'
     # step 283: [char] を期待する内包表記は1要素1バイトの配列になる
     'def shift(a: [char]) -> [char] { return [a[i] + 1 for i in a.len]; } def odd(a: [char]) -> [char] { r: [char] = [c for c in a if c != 98]; return r; } def main() { a: [char] = [97, 98, 99]; b: [char] = [c for c in a]; b[0] = 122; d = shift(a); c = odd(a); n = [x for x in a]; n[0] = 1000; w1: [char] = [97, 98, 99]; w2: [char] = [122, 98, 99]; w3: [char] = [98, 99, 100]; w4: [char] = [97, 99]; w5: [char] = [99, 100]; if a != w1 or b != w2 or d != w3 or c != w4 or shift([x for x in a if x > 97]) != w5 or n[0] != 1000 { return 1; } return 0; }|0'
     # step 282: 括弧なしの sum / min / max は括弧ありと同じ呼び出しになる

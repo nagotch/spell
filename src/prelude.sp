@@ -609,7 +609,7 @@ class array<T> {
         # 要素のハッシュを合成する。配列は書き換え可能なので、辞書のキーに
         # 使ったあとで中身を変えると、そのエントリは引けなくなる
         h = 5381;
-        for i in self.len { h = h * 33 + self[i].__hash__(); }
+        for i in self.len { h = h * 1000000007 + self[i].__hash__(); }
         return h;
     }
 
@@ -2876,8 +2876,8 @@ class frac {
 
     def __hash__(self) -> int {
         h = 5381;
-        h = h * 33 + self._num;
-        h = h * 33 + self._den;
+        h = h * 1000000007 + self._num;
+        h = h * 1000000007 + self._den;
         return h;
     }
     def __bool__(self) -> bool { return self._num != 0; }
