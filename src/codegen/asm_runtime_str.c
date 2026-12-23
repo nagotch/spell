@@ -529,8 +529,9 @@ void asm_emit_rt_str_join(void) {
     int l_measure = cg_new_label();
     int l_measure_done = cg_new_label();
     int l_no_sep_total = cg_new_label();
-    int l_copy = cg_new_label();
+    int l_copy_sep = cg_new_label();
     int l_copy_elem = cg_new_label();
+    int l_copy_next = cg_new_label();
     int l_sep_memcpy = cg_new_label();
     int l_elem_memcpy = cg_new_label();
     int l_copy_done = cg_new_label();
@@ -541,8 +542,8 @@ void asm_emit_rt_str_join(void) {
     cg_emit_push("r13");
     cg_emit_push("r14");
     cg_emit_push("r15");
-    printf("sub rsp, 32\n");
-    cg_set_stack_depth(10); // 戻りアドレス + 5 pushes + 32B -> 16B 整列済み
+    printf("sub rsp, 16\n");
+    cg_set_stack_depth(8); // 戻りアドレス + 5 pushes + 16B -> 16B 整列済み
     printf("mov rbx, rdi\n");                  // sep._chars
     printf("mov r12, rsi\n");                  // a
     printf("mov r13, [rsi-%d]\n", word);       // n = a.len
@@ -569,13 +570,11 @@ void asm_emit_rt_str_join(void) {
     emit_array_header_init("rax", "r15", "r15");
     printf("lea r15, [rax+%d]\n", header);
     printf("mov [rsp], r15\n");                // out_data
-    printf("mov qword ptr [rsp+8], 0\n");      // i = 0
-    printf(".L%d:\n", l_copy);
-    printf("mov rcx, [rsp+8]\n");
-    printf("cmp rcx, r13\n");
+    printf("lea r13, [r12+r13*8]\n");          // end = a + n * 8
+    printf("cmp r12, r13\n");
     printf("jae .L%d\n", l_copy_done);
-    printf("test rcx, rcx\n");
-    printf("jz .L%d\n", l_copy_elem);
+    printf("jmp .L%d\n", l_copy_elem);
+    printf(".L%d:\n", l_copy_sep);
     printf("test r14, r14\n");
     printf("jz .L%d\n", l_copy_elem);
     printf("cmp r14, 1\n");
@@ -591,33 +590,33 @@ void asm_emit_rt_str_join(void) {
     cg_emit_rt_call("memcpy");
     printf("add r15, r14\n");
     printf(".L%d:\n", l_copy_elem);
-    printf("mov rcx, [rsp+8]\n");
-    printf("mov rax, [r12+rcx*8]\n");
+    printf("mov rax, [r12]\n");
+    printf("add r12, 8\n");
     printf("mov rsi, [rax+%d]\n", chars_off);
     printf("mov rdx, [rsi-%d]\n", word);
-    printf("inc rcx\n");
-    printf("mov [rsp+8], rcx\n");
     printf("test rdx, rdx\n");
-    printf("jz .L%d\n", l_copy);
+    printf("jz .L%d\n", l_copy_next);
     printf("cmp rdx, 32\n");
     printf("ja .L%d\n", l_elem_memcpy);
     printf("mov rdi, r15\n");
     printf("mov rcx, rdx\n");
     printf("rep movsb\n");
     printf("mov r15, rdi\n");
-    printf("jmp .L%d\n", l_copy);
+    printf("jmp .L%d\n", l_copy_next);
     printf(".L%d:\n", l_elem_memcpy);
-    printf("mov [rsp+16], rdx\n");
+    printf("mov [rsp+8], rdx\n");
     printf("mov rdi, r15\n");
     cg_emit_rt_call("memcpy");
-    printf("add r15, [rsp+16]\n");
-    printf("jmp .L%d\n", l_copy);
+    printf("add r15, [rsp+8]\n");
+    printf(".L%d:\n", l_copy_next);
+    printf("cmp r12, r13\n");
+    printf("jb .L%d\n", l_copy_sep);
     printf(".L%d:\n", l_copy_done);
     printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
     cg_emit_rt_call("malloc");
     printf("mov rcx, [rsp]\n");
     printf("mov [rax+%d], rcx\n", chars_off);
-    printf("add rsp, 32\n");
+    printf("add rsp, 16\n");
     cg_emit_pop("r15");
     cg_emit_pop("r14");
     cg_emit_pop("r13");
