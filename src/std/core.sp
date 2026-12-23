@@ -137,7 +137,7 @@ class str {
     }
 
     def __bool__(ro self) -> bool {
-        return self.len > 0;
+        return self._chars.len > 0;
     }
 
     def __iter__(ro self) -> StrIter {
@@ -462,7 +462,7 @@ class StrIter {
     }
 
     def __has_next__(self) -> bool {
-        return self.i < self.s.len;
+        return self.i < self.s._chars.len;
     }
 
     def __next__(self) -> str {
@@ -581,24 +581,26 @@ class bool {
 #[lang("array")]
 class array<T> {
     def __add__(ro self, ro o: [T]) -> [T] {
-        total = self.len + o.len;
+        n = self.len;
+        m = o.len;
+        total = n + m;
         if total == 0 { return []; }
         r: [T] = [];
         i = 0;
         j = 0;
-        if self.len > 0 {
+        if n > 0 {
             r = [self[0]; total];
             i = 1;
         } else {
             r = [o[0]; total];
             j = 1;
         }
-        while i < self.len {
+        while i < n {
             r[i] = self[i];
             i += 1;
         }
-        while j < o.len {
-            r[self.len + j] = o[j];
+        while j < m {
+            r[n + j] = o[j];
             j += 1;
         }
         return r;
