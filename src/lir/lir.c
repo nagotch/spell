@@ -954,6 +954,9 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             fold_use_cnt[a]++;
                         }
                     }
+                } else if (i->op == LIR_RET && i->src_vreg >= 0 && i->src_vreg < nv &&
+                           is_const[i->src_vreg]) {
+                    fold_use_cnt[i->src_vreg]++;
                 }
             }
         }
@@ -1389,6 +1392,10 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                 case LIR_UNARY: {
                     int dr = vreg_phys(ra, i->dst_vreg);
                     int sr = vreg_phys(ra, i->src_vreg);
+                    bool ret_next = (i->next && i->next->op == LIR_RET &&
+                                     i->next->src_vreg == i->dst_vreg &&
+                                     i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                                     use_cnt[i->dst_vreg] == 1);
                     if (i->unop == OP_NOT) {
                         if (i->next && i->next->op == LIR_CONDBR &&
                             i->next->src_vreg == i->dst_vreg &&
@@ -1412,6 +1419,17 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
                             }
                             i = br;
+                        } else if (ret_next) {
+                            if (sr != REG_NONE) {
+                                fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
+                            } else {
+                                emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                                fprintf(out, "test rax, rax\n");
+                            }
+                            fprintf(out, "sete al\n");
+                            fprintf(out, "movzx rax, al\n");
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
                         } else if (sr != REG_NONE) {
                             fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
                             fprintf(out, "sete al\n");
@@ -1432,6 +1450,11 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
                             }
                         }
+                    } else if (ret_next) {
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                        fprintf(out, "not rax\n");
+                        emit_epilogue(out, ra, need_frame);
+                        i = i->next;
                     } else if (dr != REG_NONE && sr != REG_NONE) {
                         if (dr != sr) {
                             fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr]);
@@ -1657,7 +1680,18 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_RET: {
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    if (i->src_vreg >= 0 && i->src_vreg < nv && is_const[i->src_vreg]) {
+                        long v = const_val[i->src_vreg];
+                        if (v == 0) {
+                            fprintf(out, "xor eax, eax\n");
+                        } else if (v >= 0 && v <= 0xFFFFFFFFL) {
+                            fprintf(out, "mov eax, %ld\n", v);
+                        } else {
+                            fprintf(out, "mov rax, %ld\n", v);
+                        }
+                    } else {
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    }
                     emit_epilogue(out, ra, need_frame);
                     break;
                 }
