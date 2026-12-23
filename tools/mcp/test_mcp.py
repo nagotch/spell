@@ -100,7 +100,7 @@ def main() -> int:
             "spell_search_reference prelude scope",
             not is_err
             and sr_prelude.get("returned", 0) > 0
-            and all(m["source"] == "src/prelude.sp" for m in sr_prelude["matches"]),
+            and all(m["source"].startswith("src/std/") for m in sr_prelude["matches"]),
             sr_prelude,
         )
 
@@ -112,6 +112,11 @@ def main() -> int:
             "spell_read_reference", {"target": "src/prelude.sp", "start_line": 1, "end_line": 5}
         )
         check("spell_read_reference reads prelude lines", not is_err and "1: " in pre.get("content", ""), pre)
+
+        is_err, std = call_tool(
+            "spell_read_reference", {"target": "src/std/core.sp", "start_line": 1, "end_line": 5}
+        )
+        check("spell_read_reference reads std lines", not is_err and std.get("source") == "src/std/core.sp", std)
 
         is_err, blocked = call_tool("spell_read_reference", {"target": "docs/language-design.md"})
         check("spell_read_reference blocks language-design.md", is_err, blocked)

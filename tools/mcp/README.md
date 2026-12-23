@@ -16,9 +16,9 @@ make -C src
 
 | ツール名 | 内容 |
 | --- | --- |
-| `spell_list_references` | `docs/lib/*.html` の一覧と概要、`src/prelude.sp` の行数を返します。 |
-| `spell_search_reference` | `src/prelude.sp` と `docs/lib/*.html` **のみ**を横断検索します（`docs/language-design.md` は除外）。 |
-| `spell_read_reference` | `docs/lib/<name>.html`（プレーンテキスト化）または `src/prelude.sp` の指定行範囲を読みます。 |
+| `spell_list_references` | `docs/lib/*.html` の一覧と概要、`src/prelude.sp` と `src/std/*.sp` の行数を返します。 |
+| `spell_search_reference` | `src/prelude.sp`、`src/std/*.sp`、`docs/lib/*.html` **のみ**を横断検索します（`docs/language-design.md` は除外）。 |
+| `spell_read_reference` | `docs/lib/<name>.html`（プレーンテキスト化）または `src/prelude.sp` / `src/std/*.sp` の指定行範囲を読みます。 |
 | `spell_check` | `spell-lsp` で診断（エラー・警告）を取得します。既定では `spell -S` でのコンパイル確認も同時に行います。 |
 | `spell_run` | ソースを一時ファイルに書いて実行し、`stdout` / `stderr` / `exit_code` / `timed_out` を返します。 |
 | `spell_hover` | `spell-lsp` の `textDocument/hover`（計算量レポート）と `semanticTokens/full`（指定位置のトークン種別）を返します。 |

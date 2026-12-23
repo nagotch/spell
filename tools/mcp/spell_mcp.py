@@ -5,10 +5,10 @@ Zero external dependencies (Python 3 standard library only).
 
 Tools provided:
   - spell_list_references: List docs/lib/*.html reference pages with summaries.
-  - spell_search_reference: Search ONLY src/prelude.sp and docs/lib/*.html
+  - spell_search_reference: Search ONLY src/prelude.sp, src/std/*.sp and docs/lib/*.html
     (explicitly excludes docs/language-design.md).
   - spell_read_reference: Read a docs/lib/<name>.html page (plain text) or a
-    line range of src/prelude.sp.
+    line range of src/prelude.sp or src/std/*.sp.
   - spell_check: Run spell-lsp diagnostics and optionally verify compilation
     with `spell -S`.
   - spell_run: Execute spell source code with optional stdin, args, timeout.
@@ -261,6 +261,15 @@ def list_doc_files() -> List[Path]:
 
 # ===== Reference tools =====
 
+def list_std_sources() -> List[Path]:
+    """prelude.sp と、その定義本体を持つ src/std/*.sp。"""
+    files = [PRELUDE_PATH] if PRELUDE_PATH.is_file() else []
+    return files + sorted((PRELUDE_PATH.parent / "std").glob("*.sp"))
+
+
+def source_name(path: Path) -> str:
+    return "src/" + path.relative_to(PRELUDE_PATH.parent).as_posix()
+
 def tool_list_references() -> Dict[str, Any]:
     pages = []
     for path in list_doc_files():
@@ -279,12 +288,16 @@ def tool_list_references() -> Dict[str, Any]:
     if PRELUDE_PATH.is_file():
         prelude_lines = len(PRELUDE_PATH.read_text(encoding="utf-8").splitlines())
     return {
-        "sources": ["src/prelude.sp", "docs/lib/*.html"],
+        "sources": ["src/prelude.sp", "src/std/*.sp", "docs/lib/*.html"],
         "excluded": ["docs/language-design.md"],
         "prelude": {
             "path": "src/prelude.sp",
             "lines": prelude_lines,
         },
+        "std": [
+            {"path": source_name(f), "lines": len(f.read_text(encoding="utf-8").splitlines())}
+            for f in list_std_sources() if f != PRELUDE_PATH
+        ],
         "docs_lib": pages,
     }
 
@@ -325,12 +338,17 @@ def score_match(haystack: str, query_lower: str, terms: List[str], is_heading: b
 
 
 def search_prelude(query_lower: str, terms: List[str]) -> List[Tuple[int, Dict[str, Any]]]:
-    if not PRELUDE_PATH.is_file():
-        return []
-    lines = PRELUDE_PATH.read_text(encoding="utf-8").splitlines()
+    results: List[Tuple[int, Dict[str, Any]]] = []
+    for path in list_std_sources():
+        results.extend(search_source(path, query_lower, terms))
+    return results
+
+
+def search_source(path: Path, query_lower: str, terms: List[str]) -> List[Tuple[int, Dict[str, Any]]]:
+    lines = path.read_text(encoding="utf-8").splitlines()
     results: List[Tuple[int, Dict[str, Any]]] = []
     current_class = ""
-    def_re = re.compile(r"^\s*(class|def)\s+([A-Za-z_][A-Za-z0-9_]*)")
+    def_re = re.compile(r"^\s*(?:value\s+)?(class|def|enum)\s+([A-Za-z_][A-Za-z0-9_]*)")
     for idx, line in enumerate(lines, start=1):
         m = def_re.match(line)
         is_decl = False
@@ -357,7 +375,7 @@ def search_prelude(query_lower: str, terms: List[str]) -> List[Tuple[int, Dict[s
             (
                 sc,
                 {
-                    "source": "src/prelude.sp",
+                    "source": source_name(path),
                     "line": idx,
                     "symbol": symbol or (current_class or ""),
                     "snippet": context,
@@ -412,7 +430,7 @@ def tool_search_reference(
         searched_sources.append("docs/lib/*.html")
         scored.extend(search_docs_lib(q_lower, terms))
     if scope in {"all", "prelude"}:
-        searched_sources.append("src/prelude.sp")
+        searched_sources.extend(["src/prelude.sp", "src/std/*.sp"])
         scored.extend(search_prelude(q_lower, terms))
 
     scored.sort(key=lambda item: (-item[0], item[1]["source"], item[1].get("line", 0)))
@@ -435,13 +453,15 @@ def tool_read_reference(
     if not raw:
         raise ValueError("target は空にできません")
     if "language-design" in raw or ".." in Path(raw).parts:
-        raise ValueError("参照できるのは src/prelude.sp と docs/lib/*.html のみです")
+        raise ValueError("参照できるのは src/prelude.sp、src/std/*.sp、docs/lib/*.html のみです")
 
     normalized = raw.replace("\\", "/").lstrip("./")
-    if normalized in {"prelude", "prelude.sp", "src/prelude.sp"}:
-        if not PRELUDE_PATH.is_file():
-            raise FileNotFoundError(f"見つかりません: {PRELUDE_PATH}")
-        lines = PRELUDE_PATH.read_text(encoding="utf-8").splitlines()
+    sources = {source_name(f): f for f in list_std_sources()}
+    key = "src/prelude.sp" if normalized in {"prelude", "prelude.sp"} else normalized
+    if key.startswith("std/"):
+        key = f"src/{key}"
+    if key in sources:
+        lines = sources[key].read_text(encoding="utf-8").splitlines()
         total = len(lines)
         s = max(1, int(start_line))
         e = min(total, max(s, int(end_line)))
@@ -450,7 +470,7 @@ def tool_read_reference(
             e = s + 499
         body = "\n".join(f"{n}: {lines[n - 1]}" for n in range(s, e + 1))
         return {
-            "source": "src/prelude.sp",
+            "source": key,
             "start_line": s,
             "end_line": e,
             "total_lines": total,
@@ -462,7 +482,7 @@ def tool_read_reference(
     else:
         filename = normalized
     if "/" in filename:
-        raise ValueError("参照できるのは src/prelude.sp と docs/lib/*.html のみです")
+        raise ValueError("参照できるのは src/prelude.sp、src/std/*.sp、docs/lib/*.html のみです")
     if not filename.endswith(".html"):
         filename = f"{filename}.html"
     path = (DOCS_LIB_DIR / filename).resolve()
@@ -815,7 +835,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "spell_list_references",
         "description": (
-            "docs/lib/*.html のリファレンスページ一覧と概要、および src/prelude.sp の行数を返す。"
+            "docs/lib/*.html のリファレンスページ一覧と概要、および src/prelude.sp と src/std/*.sp の行数を返す。"
             "spell にどんな標準ライブラリ・組み込みがあるか確認するときに使う。"
             "docs/language-design.md は対象外。"
         ),
@@ -828,7 +848,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "spell_search_reference",
         "description": (
-            "src/prelude.sp と docs/lib/*.html のみを横断検索して機能・書き方・定義を探す。"
+            "src/prelude.sp、src/std/*.sp、docs/lib/*.html のみを横断検索して機能・書き方・定義を探す。"
             "docs/language-design.md は検索対象に含めない。"
         ),
         "inputSchema": {
@@ -842,7 +862,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "string",
                     "enum": ["all", "prelude", "docs"],
                     "default": "all",
-                    "description": "検索対象: all (両方), prelude (src/prelude.sp), docs (docs/lib/*.html)",
+                    "description": "検索対象: all (両方), prelude (src/prelude.sp と src/std/*.sp), docs (docs/lib/*.html)",
                 },
                 "limit": {
                     "type": "integer",
@@ -859,7 +879,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "spell_read_reference",
         "description": (
-            "docs/lib/<name>.html の本文（プレーンテキスト化）または src/prelude.sp の指定行範囲を読む。"
+            "docs/lib/<name>.html の本文（プレーンテキスト化）または src/prelude.sp / src/std/*.sp の指定行範囲を読む。"
             "docs/language-design.md やリポジトリ外は読めない。"
         ),
         "inputSchema": {
@@ -867,19 +887,19 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "target": {
                     "type": "string",
-                    "description": "例: 'str', 'docs/lib/array.html', 'src/prelude.sp'",
+                    "description": "例: 'str', 'docs/lib/array.html', 'src/std/core.sp'",
                 },
                 "start_line": {
                     "type": "integer",
                     "default": 1,
                     "minimum": 1,
-                    "description": "src/prelude.sp を読むときの開始行（1始まり）",
+                    "description": "ソースを読むときの開始行（1始まり）",
                 },
                 "end_line": {
                     "type": "integer",
                     "default": 200,
                     "minimum": 1,
-                    "description": "src/prelude.sp を読むときの終了行（最大500行/回）",
+                    "description": "ソースを読むときの終了行（最大500行/回）",
                 },
             },
             "required": ["target"],
