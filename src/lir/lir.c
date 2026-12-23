@@ -81,6 +81,80 @@ static void touch_vreg(LiveInterval* ivs, int nv, int v, int pos) {
     }
 }
 
+static bool lir_fits_imm32(long v);
+
+static void lir_compute_const_folds(LirFunc* fn, int nv,
+                                    bool* is_const, long* const_val,
+                                    int* def_cnt, int* use_cnt,
+                                    int* fold_use_cnt) {
+    if (nv <= 0) return;
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->dst_vreg >= 0 && i->dst_vreg < nv) {
+                def_cnt[i->dst_vreg]++;
+            }
+            if (i->op == LIR_CONST_VREG && i->dst_vreg >= 0 && i->dst_vreg < nv) {
+                is_const[i->dst_vreg] = true;
+                const_val[i->dst_vreg] = i->imm;
+            }
+            if (i->src_vreg >= 0 && i->src_vreg < nv) use_cnt[i->src_vreg]++;
+            if (i->src2_vreg >= 0 && i->src2_vreg < nv) use_cnt[i->src2_vreg]++;
+            if (i->op == LIR_CALL) {
+                for (int k = 0; k < i->call_nargs; k++) {
+                    int a = i->call_args[k];
+                    if (a >= 0 && a < nv) use_cnt[a]++;
+                }
+            }
+        }
+    }
+    for (int v = 0; v < nv; v++) {
+        if (def_cnt[v] != 1) is_const[v] = false;
+    }
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->op == LIR_BINOP && i->src2_vreg >= 0 && i->src2_vreg < nv &&
+                i->src_vreg != i->src2_vreg && is_const[i->src2_vreg] &&
+                lir_fits_imm32(const_val[i->src2_vreg])) {
+                BinOp nb = i->binop;
+                long val = const_val[i->src2_vreg];
+                if (nb == OP_ADD || nb == OP_SUB || nb == OP_MUL ||
+                    nb == OP_BITAND || nb == OP_BITOR || nb == OP_BITXOR ||
+                    nb == OP_EQ || nb == OP_NE || nb == OP_LT || nb == OP_LE ||
+                    ((nb == OP_SHL || nb == OP_SHR) && val >= 0 && val < 64) ||
+                    ((nb == OP_DIV || nb == OP_MOD) && val != 0)) {
+                    fold_use_cnt[i->src2_vreg]++;
+                }
+            } else if (i->op == LIR_BINOP &&
+                       (i->binop == OP_ADD || i->binop == OP_MUL ||
+                        i->binop == OP_BITAND || i->binop == OP_BITOR ||
+                        i->binop == OP_BITXOR ||
+                        i->binop == OP_EQ || i->binop == OP_NE) &&
+                       i->src_vreg >= 0 && i->src_vreg < nv &&
+                       i->src_vreg != i->src2_vreg && is_const[i->src_vreg] &&
+                       lir_fits_imm32(const_val[i->src_vreg])) {
+                fold_use_cnt[i->src_vreg]++;
+            } else if (i->op == LIR_CALL) {
+                for (int k = 0; k < i->call_nargs; k++) {
+                    int a = i->call_args[k];
+                    if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                        fold_use_cnt[a]++;
+                    }
+                }
+            } else if (i->op == LIR_RET && i->src_vreg >= 0 && i->src_vreg < nv &&
+                       is_const[i->src_vreg]) {
+                fold_use_cnt[i->src_vreg]++;
+            } else if (i->op == LIR_STORE_GLOBAL && i->src_vreg >= 0 && i->src_vreg < nv &&
+                       is_const[i->src_vreg] && lir_fits_imm32(const_val[i->src_vreg])) {
+                fold_use_cnt[i->src_vreg]++;
+            } else if ((i->op == LIR_STORE_INDIR || i->op == LIR_STORE_FIELD) &&
+                       i->src2_vreg >= 0 && i->src2_vreg < nv &&
+                       is_const[i->src2_vreg] && lir_fits_imm32(const_val[i->src2_vreg])) {
+                fold_use_cnt[i->src2_vreg]++;
+            }
+        }
+    }
+}
+
 static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     RegAllocResult* ra = &fn->ra;
     memset(ra, 0, sizeof(*ra));
@@ -125,6 +199,23 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     int* bb_end = calloc((size_t)(max_bb + 1), sizeof(int));
     int* def_reuse = calloc((size_t)nv, sizeof(int));
     int* def_cnt = calloc((size_t)nv, sizeof(int));
+    bool* is_const = calloc((size_t)nv, sizeof(bool));
+    long* const_val = calloc((size_t)nv, sizeof(long));
+    int* c_def_cnt = calloc((size_t)nv, sizeof(int));
+    int* c_use_cnt = calloc((size_t)nv, sizeof(int));
+    int* c_fold_cnt = calloc((size_t)nv, sizeof(int));
+    bool* folded_const = calloc((size_t)nv, sizeof(bool));
+    lir_compute_const_folds(fn, nv, is_const, const_val, c_def_cnt, c_use_cnt, c_fold_cnt);
+    for (int v = 0; v < nv; v++) {
+        if (is_const[v] && c_use_cnt[v] > 0 && c_use_cnt[v] == c_fold_cnt[v]) {
+            folded_const[v] = true;
+        }
+    }
+    free(is_const);
+    free(const_val);
+    free(c_def_cnt);
+    free(c_use_cnt);
+    free(c_fold_cnt);
     for (int i = 0; i < nv; i++) def_reuse[i] = -1;
     int call_positions[512];
     int ncalls = 0;
@@ -136,6 +227,7 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
             if (i->dst_vreg >= 0 && i->dst_vreg < nv) {
                 def_cnt[i->dst_vreg]++;
                 if (def_cnt[i->dst_vreg] == 1 && i->src_vreg >= 0 && i->src_vreg < nv &&
+                    !folded_const[i->src_vreg] &&
                     (i->op == LIR_COPY_VREG || i->op == LIR_UNARY ||
                      (i->op == LIR_BINOP &&
                       (i->binop == OP_ADD || i->binop == OP_SUB ||
@@ -147,12 +239,17 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
                     def_reuse[i->dst_vreg] = -1;
                 }
             }
-            if (i->dst_vreg >= 0) touch_vreg(ivs, nv, i->dst_vreg, pos);
-            if (i->src_vreg >= 0) touch_vreg(ivs, nv, i->src_vreg, pos);
-            if (i->src2_vreg >= 0) touch_vreg(ivs, nv, i->src2_vreg, pos);
+            if (i->dst_vreg >= 0 && !(i->dst_vreg < nv && folded_const[i->dst_vreg]))
+                touch_vreg(ivs, nv, i->dst_vreg, pos);
+            if (i->src_vreg >= 0 && !(i->src_vreg < nv && folded_const[i->src_vreg]))
+                touch_vreg(ivs, nv, i->src_vreg, pos);
+            if (i->src2_vreg >= 0 && !(i->src2_vreg < nv && folded_const[i->src2_vreg]))
+                touch_vreg(ivs, nv, i->src2_vreg, pos);
             if (i->op == LIR_CALL) {
                 for (int k = 0; k < i->call_nargs; k++) {
-                    touch_vreg(ivs, nv, i->call_args[k], pos);
+                    int a = i->call_args[k];
+                    if (a >= 0 && !(a < nv && folded_const[a]))
+                        touch_vreg(ivs, nv, a, pos);
                 }
                 if (ncalls < 512) {
                     call_positions[ncalls++] = pos;
@@ -349,6 +446,7 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     free(order);
     free(def_reuse);
     free(def_cnt);
+    free(folded_const);
     free(bb_start);
     free(bb_end);
     free(ivs);
@@ -921,71 +1019,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
     int* use_cnt = nv > 0 ? calloc((size_t)nv, sizeof(int)) : NULL;
     int* fold_use_cnt = nv > 0 ? calloc((size_t)nv, sizeof(int)) : NULL;
     if (nv > 0) {
-        for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
-            for (LirInst* i = bb->first; i; i = i->next) {
-                if (i->dst_vreg >= 0 && i->dst_vreg < nv) {
-                    def_cnt[i->dst_vreg]++;
-                }
-                if (i->op == LIR_CONST_VREG && i->dst_vreg >= 0 && i->dst_vreg < nv) {
-                    is_const[i->dst_vreg] = true;
-                    const_val[i->dst_vreg] = i->imm;
-                }
-                if (i->src_vreg >= 0 && i->src_vreg < nv) use_cnt[i->src_vreg]++;
-                if (i->src2_vreg >= 0 && i->src2_vreg < nv) use_cnt[i->src2_vreg]++;
-                if (i->op == LIR_CALL) {
-                    for (int k = 0; k < i->call_nargs; k++) {
-                        int a = i->call_args[k];
-                        if (a >= 0 && a < nv) use_cnt[a]++;
-                    }
-                }
-            }
-        }
-        for (int v = 0; v < nv; v++) {
-            if (def_cnt[v] != 1) is_const[v] = false;
-        }
-        for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
-            for (LirInst* i = bb->first; i; i = i->next) {
-                if (i->op == LIR_BINOP && i->src2_vreg >= 0 && i->src2_vreg < nv &&
-                    i->src_vreg != i->src2_vreg && is_const[i->src2_vreg] &&
-                    lir_fits_imm32(const_val[i->src2_vreg])) {
-                    BinOp nb = i->binop;
-                    long val = const_val[i->src2_vreg];
-                    if (nb == OP_ADD || nb == OP_SUB || nb == OP_MUL ||
-                        nb == OP_BITAND || nb == OP_BITOR || nb == OP_BITXOR ||
-                        nb == OP_EQ || nb == OP_NE || nb == OP_LT || nb == OP_LE ||
-                        ((nb == OP_SHL || nb == OP_SHR) && val >= 0 && val < 64) ||
-                        ((nb == OP_DIV || nb == OP_MOD) && val != 0)) {
-                        fold_use_cnt[i->src2_vreg]++;
-                    }
-                } else if (i->op == LIR_BINOP &&
-                           (i->binop == OP_ADD || i->binop == OP_MUL ||
-                            i->binop == OP_BITAND || i->binop == OP_BITOR ||
-                            i->binop == OP_BITXOR ||
-                            i->binop == OP_EQ || i->binop == OP_NE) &&
-                           i->src_vreg >= 0 && i->src_vreg < nv &&
-                           i->src_vreg != i->src2_vreg && is_const[i->src_vreg] &&
-                           lir_fits_imm32(const_val[i->src_vreg])) {
-                    fold_use_cnt[i->src_vreg]++;
-                } else if (i->op == LIR_CALL) {
-                    for (int k = 0; k < i->call_nargs; k++) {
-                        int a = i->call_args[k];
-                        if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
-                            fold_use_cnt[a]++;
-                        }
-                    }
-                } else if (i->op == LIR_RET && i->src_vreg >= 0 && i->src_vreg < nv &&
-                           is_const[i->src_vreg]) {
-                    fold_use_cnt[i->src_vreg]++;
-                } else if (i->op == LIR_STORE_GLOBAL && i->src_vreg >= 0 && i->src_vreg < nv &&
-                           is_const[i->src_vreg] && lir_fits_imm32(const_val[i->src_vreg])) {
-                    fold_use_cnt[i->src_vreg]++;
-                } else if ((i->op == LIR_STORE_INDIR || i->op == LIR_STORE_FIELD) &&
-                           i->src2_vreg >= 0 && i->src2_vreg < nv &&
-                           is_const[i->src2_vreg] && lir_fits_imm32(const_val[i->src2_vreg])) {
-                    fold_use_cnt[i->src2_vreg]++;
-                }
-            }
-        }
+        lir_compute_const_folds(fn, nv, is_const, const_val, def_cnt, use_cnt, fold_use_cnt);
     }
 
     int pow_lbl = 0;
