@@ -636,12 +636,10 @@ print(z)</pre>
   <tr><th>文</th><th>形</th><th>備考</th></tr>
   <tr><td>条件分岐</td><td><code>if 式 ブロック</code>、<code>elif</code>、<code>else</code></td><td>条件の括弧は任意（<code>if (式)</code> とも書ける）。<code>elif</code> は <code>else</code> の中の <code>if</code> と同じ。文頭の <code>?</code> でも始められる（<code>? 式 ブロック</code>。<code>if</code> の糖衣）。<code>else</code> / <code>elif</code> は糖衣として <code>|</code> でも書ける（<code>| ブロック</code> が <code>else</code>、<code>| 式 ブロック</code> が <code>elif</code>。for...else の <code>else</code> も同様。いずれも<a href="sugar.html">糖衣集</a>参照）</td></tr>
   <tr><td>繰り返し</td><td><code>while 式 ブロック</code></td><td>条件の括弧は任意。<code>while</code> に <code>else</code> は無い。文頭の <code>@? 式 ブロック</code> でも書ける（<code>while</code> の糖衣。<code>@ 式</code> の回数の形と区別するため条件の印 <code>?</code> を足す。<a href="sugar.html">糖衣集</a>参照）</td></tr>
-  <tr><td>反復</td><td><code>for 変数 in 式 ブロック</code>、<code>for 式 ブロック</code>（回数）</td><td>反復プロトコルは <a href="#s10">§10</a>。<code>else</code> を付けると、<code>break</code> しなかったときだけ <code>else</code> 側が実行される（for...else）</td></tr>
-  <tr><td>脱出</td><td><code>break</code>、<code>continue</code></td><td>糖衣として <code>!;</code>（break）と <code>^;</code>（continue）もある（<a href="sugar.html">糖衣集</a>）</td></tr>
-  <tr><td>復帰</td><td><code>return 式</code>、<code>return;</code></td><td>値は省略でき、その場合は何も返さずに戻ります（戻り型が宣言されている関数で値を省略するとエラー）。文頭の <code>&lt;- 式</code> でも書けます（<code>return</code> の糖衣。<a href="sugar.html#sugar-arrow">糖衣集</a>参照）</td></tr>
   <tr><td>反復</td><td><code>for 変数 in 式 ブロック</code>、<code>for 式 ブロック</code>（回数）</td><td>反復プロトコルは <a href="#s10">§10</a>。<code>else</code> を付けると、このループから <code>break</code> などで抜けなかったときだけ <code>else</code> 側が実行される（for...else。多段の脱出で通過した場合も、抜けたものとして扱う）</td></tr>
   <tr><td>脱出</td><td><code>break</code>、<code>continue</code></td><td>深さ指定 <code>break N</code> / <code>continue N</code>（N 段外のループが対象。ループの段数だけを数え、一番内側が 1）も可能。糖衣として <code>!;</code>（break）と <code>^;</code>（continue）、<code>!N</code> / <code>^N</code> もある（<a href="sugar.html">糖衣集</a>）</td></tr>
-  <tr><td>復帰</td><td><code>return 式</code></td><td>式は必須（<code>return;</code> はエラー）</td></tr></table>
+  <tr data-rule="R-RETURN-VOID"><td>復帰</td><td><code>return 式</code>、<code>return;</code></td><td>値は省略でき、その場合は何も返さずに戻ります（戻り型が宣言されている関数で値を省略するとエラー）。文頭の <code>&lt;- 式</code> でも書けます（<code>return</code> の糖衣。<a href="sugar.html#sugar-arrow">糖衣集</a>参照）</td></tr>
+</table>
 
 <figure class="code">
   <figcaption>例 — for...else</figcaption>
@@ -1342,7 +1340,7 @@ A ab</pre>
   <tr><td><code>unique()</code></td><td>最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)</td></tr>
   <tr><td><code>sort_by(key)</code> / <code>sorted_by(key)</code></td><td>キー関数 <code>key</code> の昇順で安定ソートする（下記）。<code>sort_by</code> は破壊的、<code>sorted_by</code> は新しい配列を返す。<code>key</code> は要素ごとに先頭から1回だけ評価</td></tr>
   <tr><td><code>sort_with(cmp)</code> / <code>sorted_with(cmp)</code></td><td>比較関数 <code>cmp(a, b) -&gt; bool</code>（左が厳密に前なら真、C++ 式）で安定ソートする（下記）。<code>sort_with</code> は破壊的、<code>sorted_with</code> は新しい配列を返す</td></tr>
-  <tr><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。空の配列では結果は不定</td></tr>
+  <tr data-rule="R-ARRAY-SUM-EMPTY"><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。<code>[int]</code> の空配列では <code>0</code> を返します（常に定義）</td></tr>
   <tr><td><code>sum(l..r)</code></td><td><code>[int]</code> 専用の区間和（下記）。半開区間 [l, r) の和を、累積和キャッシュで返す</td></tr>
   <tr><td><code>min()</code> / <code>max()</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では添え字範囲外の実行時エラー</td></tr>
   <tr><td><code>min_by(key)</code> / <code>max_by(key)</code></td><td>キー関数 <code>key</code> の値が最小・最大の要素（下記）。同点時は先に現れた要素。空の配列では <code>min()</code> / <code>max()</code> と同じく添え字範囲外の実行時エラー</td></tr>
@@ -1740,7 +1738,7 @@ a</pre>
   出し入れの実体はダンダー <code>__push_back__</code> / <code>__push_front__</code> / <code>__pop_back__</code> / <code>__pop_front__</code> で、
   公開メソッドはその薄いラッパーです。矢印演算子（§02）でも出し入れできます。
   内部フィールド <code>buf</code> / <code>head</code> / <code>n</code> は <code>private</code> です。
-  空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは誤りで、結果は不定です（検査はしません）。
+  <span data-rule="R-EMPTY-DEQUE">空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは契約違反です（デバッグ実行では位置つきで停止、提出モードでは未定義）。</span>
 </p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
@@ -1802,7 +1800,7 @@ print(y, q.to_array())</pre>
   式の位置で <code>{1, 2}</code> と書くと <code>Pos2</code>、<code>{1, 2, 3}</code> と書くと <code>Pos3</code> のリテラルになります（糖衣集の「式の糖衣」参照）。<code>(1, 2)</code> はタプルであり、座標ではありません。
   要素ごとの <code>+</code> / <code>-</code>、<code>int</code> とのスカラー倍 <code>*</code>、等価性 <code>==</code> / <code>!=</code>、辞書順の <code>&lt;</code> / <code>&lt;=</code>（x、次に y、次に z の順で比較）、添字 <code>p[0]</code>（x が 0）を備え、
   <code>__hash__</code> があるため <code>Dict</code> のキーにできます。文字列化は空白区切り（<code>"1 2"</code> / <code>"1 2 3"</code>）です。
-  添字の範囲外は他の添字アクセスと同じく検査されません。
+  添字の範囲外は他の添字アクセスと同じく位置つきで実行時エラーになります。
   距離は <code>p.dist2(q)</code>（ユークリッド距離の2乗）と <code>p.manhattan(q)</code>（マンハッタン距離）で求め、引数を省くと原点からの値になります。
   入れ子配列への添字としても使えます（<code>a[p]</code> は <code>a[p[0]][p[1]]</code> と同じ。糖衣集の「式の糖衣」参照）。
   ゼロ値は <code>zero_pos2()</code> / <code>zero_pos3()</code> で、<code>Deque&lt;Pos2&gt;()</code> のような引数なし構築の埋め草にも自動で使われます。
@@ -1985,10 +1983,9 @@ print(a[1], read_int())</pre>
   <tr><td><code>&gt;&gt; a-[n][m]...</code></td><td>個数形への入力修飾子 <code>-</code>。全要素を読んでから、各要素から 1 を引く。新しく作る配列の名前にだけ付けられる（基底名が束縛済みの添字形には付けられない）。<code>&gt;&gt;&gt;</code> には付けられない</td></tr>
   <tr><td><code>yn 式</code></td><td>式が真なら <code>Yes</code>、偽なら <code>No</code> を1行出す糖衣</td></tr>
 </table>
-<p>
-  整数の読み取りは、先行する空白を読み飛ばしません。読み取りのたびに区切り文字が1つ消費されるため、
-  空白1つ（または改行）で区切られた通常の入力では続けて読めますが、先頭に空白がある入力や空白の重なりでは 0 になります。
-  <code>in_str</code> は先行する空白を読み飛ばし、<code>in_line</code> は行末までをそのまま取ります。
+<p data-rule="R-IN-WHITESPACE">
+  整数の読み取り（<code>in</code> / <code>read_int</code>）は、先行する空白や改行を読み飛ばします。
+  <code>in_str</code> も先行する空白を読み飛ばし、<code>in_line</code> は行末までをそのまま取ります。
 </p>
 
 <figure class="code">
@@ -2150,15 +2147,18 @@ false 0</pre>
 </p>
 <table>
   <tr><th>事柄</th><th>約束事</th></tr>
-  <tr><td>範囲外アクセス</td><td>配列・文字列の添字は検査されません。負数や長さ以上の添字の読み書きは不定（多くの場合クラッシュ）</td></tr>
-  <tr><td>空の <code>Deque</code></td><td><code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> は不定。呼ぶ前に <code>len</code> を確認すること</td></tr>
-  <tr><td>ゼロ除算</td><td>未定義（多くの場合クラッシュ）</td></tr>
-  <tr><td>未束縛の名前の読み取り</td><td>エラーにならず、未初期化の値（不定）が返る</td></tr>
+  <tr data-rule="R-FAIL-ALWAYS-DEFINED"><td>常に定義</td><td>空配列（<code>[int]</code>）の <code>sum()</code> は <code>0</code>。巻き戻り演算 <code>+%</code> / <code>-%</code> / <code>*%</code> は2の補数で巻き戻る。64以上のシフトは <code>0</code>（右シフトは符号拡張）。</td></tr>
+  <tr data-rule="R-FAIL-OOB"><td>常に停止（範囲外）</td><td>証明できない添字アクセス、空配列の <code>min()</code> / <code>max()</code> はデバッグ・提出とも位置つきで実行時エラー停止。</td></tr>
+  <tr data-rule="R-FAIL-OVERFLOW"><td>契約違反（整数オーバーフロー）</td><td><code>+</code> / <code>-</code> / <code>*</code> のオーバーフローはデバッグ実行で位置つき停止、提出モードでは未定義（2の補数で巻き戻る）。巻き戻りが必要な計算には <code>+%</code> / <code>-%</code> / <code>*%</code> を使う。</td></tr>
+  <tr data-rule="R-FAIL-DIVZERO"><td>契約違反（ゼロ除算）</td><td><code>/</code> / <code>%</code> の0除算はデバッグ実行で位置つき停止、提出モードでは未定義。</td></tr>
+  <tr data-rule="R-FAIL-ASSERT"><td>契約違反（<code>assert</code> / <code>where</code>）</td><td><code>assert 条件</code> はデバッグ実行で偽なら位置つき停止、提出モードでは検査を省く（未定義）。</td></tr>
+  <tr data-rule="R-FAIL-EMPTY-CONTAINER"><td>契約違反（空の <code>Deque</code> / <code>Heap</code>）</td><td>空の <code>Deque</code> の <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code>、空の <code>Heap</code> の <code>pop</code> / <code>peek</code> はデバッグ実行で位置つき停止、提出モードでは未定義。</td></tr>
+  <tr data-rule="R-FAIL-PACKED-RANGE"><td>契約違反（<code>[i32]</code> / <code>[u8]</code> 範囲外）</td><td><code>[i32]</code> / <code>[u8]</code> 要素への範囲外の書き込みはデバッグ実行で位置つき停止、提出モードでは未定義。</td></tr>
+  <tr data-rule="R-UNBOUND-NAME"><td>未束縛の名前の読み取り</td><td>コンパイルエラー（§03）。</td></tr>
   <tr><td>関数の戻り値</td><td>非 <code>void</code> の関数は全経路で <code>return</code> が必須で、値を返さず末尾へ落ちる経路はコンパイルエラー（<code>main</code> は末尾で 0、<code>__init__</code> は構築したインスタンス）</td></tr>
-  <tr><td>整数オーバーフロー</td><td>2の補数で巻き戻る（エラーにはならない）</td></tr>
   <tr><td>引数の上限</td><td>関数は引数6つまで。超えるとエラー</td></tr>
   <tr><td>型引数の上限</td><td>ジェネリクスの型パラメータは、型と数値を合わせて4つまで</td></tr>
-  <tr><td>入力の形式</td><td><code>in</code> は空白を読み飛ばさない（§13）。入力が尽きた後の読み取りは不定</td></tr>
+  <tr><td>入力の形式</td><td><code>in</code> は先行する空白を読み飛ばす（§13）。入力が尽きた後の読み取りは不定</td></tr>
   <tr><td>フレーム配列の寿命</td><td>配列リテラルはヒープに作られ、フィールドへの代入でも複製されるため、関数の終了後に宙に浮くことはない</td></tr>
 </table>
 <p>

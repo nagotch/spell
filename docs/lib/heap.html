@@ -131,7 +131,7 @@
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
-  <li><strong>空のときに <code>pop</code> / <code>peek</code> を呼ぶのは誤りで、結果は不定です</strong>（検査はしません）。呼ぶ前に <code>len</code> を確認してください</li>
+  <li><strong>空のときに <code>pop</code> / <code>peek</code> を呼ぶのは契約違反です</strong>（デバッグ実行では位置つきで停止、提出モードでは未定義）。呼ぶ前に <code>len</code> を確認してください</li>
   <li>等しい要素同士の取り出し順は規定されません（安定ではありません）</li>
   <li>条件に書くと「空でなければ真」で判定されるため、<code>while h:</code> で空になるまで回せます</li>
   <li>最大ヒープ（大きい順）はありません。符号を反転した値を入れるか、要素型の <code>__lt__</code> を逆に定義した型を使ってください</li>
