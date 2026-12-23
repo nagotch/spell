@@ -398,13 +398,16 @@ static void emit_mov_var_from_reg(int offset, const char* reg) {
 }
 
 // 変数を 0 にする命令を出す（割り当て済みならレジスタを 0 にする）
-static void emit_zero_var(int offset) {
-    const char* r = reg_name_for_offset(offset);
+static void cg_emit_zero_slot(const char* r, int offset) {
     if (r) {
-        printf("mov %s, 0\n", r);
+        printf("xor %s, %s\n", r, r);
     } else {
         printf("mov qword ptr [rbp-%d], 0\n", offset);
     }
+}
+
+static void emit_zero_var(int offset) {
+    cg_emit_zero_slot(reg_name_for_offset(offset), offset);
 }
 
 // グローバルの現在の値を reg へ読む命令を出す（昇格して
@@ -438,7 +441,7 @@ static void emit_mov_gvar_from_reg(int len, char* name, const char* reg) {
 static void emit_zero_gvar(int len, char* name) {
     const char* r = reg_name_for_global(len, name);
     if (r) {
-        printf("mov %s, 0\n", r);
+        printf("xor %s, %s\n", r, r);
     } else {
         printf("mov qword ptr ");
         print_global_ref(len, name);
@@ -5541,14 +5544,6 @@ static void gen_rax(Node* node) {
 }
 
 // 文として評価し、値を捨てる（スタック増減なし）。評価自体は省略しない
-static void cg_emit_zero_slot(const char* r, int offset) {
-    if (r) {
-        printf("xor %s, %s\n", r, r);
-    } else {
-        printf("mov qword ptr [rbp-%d], 0\n", offset);
-    }
-}
-
 static void cg_emit_unary_slot(const char* mnem, const char* r, int offset) {
     if (r) {
         printf("%s %s\n", mnem, r);
@@ -7021,7 +7016,7 @@ void codegen(Function* prog) {
             } else {
                 for (DropVar* dv = prog->drop_vars; dv; dv = dv->next) {
                     if (dv->offset == off) {
-                        printf("mov %s, 0\n", r);
+                        printf("xor %s, %s\n", r, r);
                         break;
                     }
                 }
