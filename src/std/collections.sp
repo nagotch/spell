@@ -246,15 +246,16 @@ value class Dict<K, V> {
         e = self.__probe_view__(key);
         if e >= 0 { return e; }
         v = self.factory();
-        if self.used == self.ks.len {
+        u = self.used;
+        if u == self.ks.len {
             self.ks.append(key);
             self.vs.append(v);
             self.hs.append(0);
             self.alive.append(false);
         } else {
-            self.vs[self.used] = v;
+            self.vs[u] = v;
         }
-        return self.used;
+        return u;
     }
 
     # 一時キーの射影探査。添え字のキーがその場で作られる
@@ -348,19 +349,20 @@ value class Dict<K, V> {
             i += 1;
             if i == cap { i = 0; }
         }
-        if self.used == self.ks.len {
+        u = self.used;
+        if u == self.ks.len {
             self.ks.append(key);
             self.vs.append(v);
             self.hs.append(h);
             self.alive.append(true);
         } else {
-            self.ks[self.used] = key;
-            self.vs[self.used] = v;
-            self.hs[self.used] = h;
-            self.alive[self.used] = true;
+            self.ks[u] = key;
+            self.vs[u] = v;
+            self.hs[u] = h;
+            self.alive[u] = true;
         }
-        self.slots[i] = self.used + 1;
-        self.used = self.used + 1;
+        self.slots[i] = u + 1;
+        self.used = u + 1;
         self.count = self.count + 1;
     }
 
