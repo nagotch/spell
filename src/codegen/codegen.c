@@ -545,6 +545,9 @@ static void ra_scan(Node* n, int depth) {
         ra_scan(n->body, inner);
         ra_scan(n->args, depth);
         ra_scan(n->drop_frees, depth);
+        if (n->reresolve && n->reresolve != n) {
+            ra_scan(n->reresolve, depth);
+        }
     }
 }
 
@@ -869,6 +872,9 @@ static void gp_walk(Node* n, Function* fn, GAcc* accs, int naccs) {
         gp_walk(n->body, fn, accs, naccs);
         gp_walk(n->args, fn, accs, naccs);
         gp_walk(n->drop_frees, fn, accs, naccs);
+        if (n->reresolve && n->reresolve != n) {
+            gp_walk(n->reresolve, fn, accs, naccs);
+        }
     }
 }
 

@@ -17,43 +17,40 @@ static long char_width(long cp);
 
 // エラーの回収（LSP サーバー用）。通常モードでは capture_enabled が
 // false で、以下の分岐はすべて素通りする
-static bool capture_enabled;
-static jmp_buf capture_jmp;
-// parse 中の文単位のリカバリ先。typecheck 等の間は NULL
-static jmp_buf* capture_recover;
-// 継続モード（typecheck 等）: 記録したら呼び出し側へ戻り、検査を続ける
-static bool capture_continue;
 ErrorDiag error_diags[ERROR_DIAG_MAX];
 int error_diag_count;
 ErrorDiag warning_diags[ERROR_DIAG_MAX];
 int warning_diag_count;
 
 jmp_buf* error_capture_begin(void) {
-    capture_enabled = true;
-    capture_recover = NULL;
-    capture_continue = false;
+    CompileContext* ctx = ctx_current();
+    ctx->capture_enabled = true;
+    ctx->capture_recover = NULL;
+    ctx->capture_continue = false;
     error_diag_count = 0;
     warning_diag_count = 0;
-    return &capture_jmp;
+    return &ctx->capture_jmp;
 }
 
 void error_capture_end(void) {
-    capture_enabled = false;
-    capture_recover = NULL;
-    capture_continue = false;
+    CompileContext* ctx = ctx_current();
+    ctx->capture_enabled = false;
+    ctx->capture_recover = NULL;
+    ctx->capture_continue = false;
 }
 
 bool error_capture_enabled(void) {
-    return capture_enabled;
+    return ctx_current()->capture_enabled;
 }
 
 void error_capture_set_continue(bool enabled) {
-    capture_continue = enabled;
+    ctx_current()->capture_continue = enabled;
 }
 
 jmp_buf* error_capture_set_recover(jmp_buf* jb) {
-    jmp_buf* prev = capture_recover;
-    capture_recover = jb;
+    CompileContext* ctx = ctx_current();
+    jmp_buf* prev = ctx->capture_recover;
+    ctx->capture_recover = jb;
     return prev;
 }
 
@@ -203,7 +200,7 @@ void warning_at(long start, long end, char* fmt, ...) {
         record_diag(warning_diags, &warning_diag_count, start, end, true, fmt, copy);
         va_end(copy);
     }
-    if (!capture_enabled) {
+    if (!ctx_current()->capture_enabled) {
         print_diag_at("警告", start, end, fmt, ap);
     }
     va_end(ap);
@@ -213,16 +210,17 @@ void warning_at(long start, long end, char* fmt, ...) {
 // va_end は実行されない場合がある。対象環境（gcc/glibc）では va_end は
 // 無処理なので実害はないが、規格厳密には未定義寄りの使い方
 static void capture_error(long start, long end, bool has_pos, char* fmt, va_list ap) {
+    CompileContext* ctx = ctx_current();
     record_diag(error_diags, &error_diag_count, start, end, has_pos, fmt, ap);
     if (error_diag_count >= ERROR_DIAG_MAX) {
         // 上限に達したら暴走を防ぐためチェック全体を打ち切る
-        longjmp(capture_jmp, 1);
+        longjmp(ctx->capture_jmp, 1);
     }
-    if (capture_recover) {
-        longjmp(*capture_recover, 1);
+    if (ctx->capture_recover) {
+        longjmp(*ctx->capture_recover, 1);
     }
-    if (!capture_continue) {
-        longjmp(capture_jmp, 1);
+    if (!ctx->capture_continue) {
+        longjmp(ctx->capture_jmp, 1);
     }
     // 継続モードでは記録だけして呼び出し側へ戻る
 }
@@ -235,7 +233,7 @@ void error_at(long start, long end, char* fmt, ...) {
 }
 
 void error_at_v(long start, long end, char* fmt, va_list ap) {
-    if (capture_enabled) {
+    if (ctx_current()->capture_enabled) {
         capture_error(start, end, true, fmt, ap);
         // 継続モードでは capture_error から戻ってくる。その場合は
         // 表示も exit もせず、そのまま呼び出し側へ戻る
@@ -253,7 +251,7 @@ void error_plain(char* fmt, ...) {
 }
 
 void error_plain_v(char* fmt, va_list ap) {
-    if (capture_enabled) {
+    if (ctx_current()->capture_enabled) {
         capture_error(0, 0, false, fmt, ap);
         return;
     }
@@ -268,13 +266,14 @@ void error_plain_v(char* fmt, va_list ap) {
 }
 
 void error_internal(char* fmt, ...) {
+    CompileContext* ctx = ctx_current();
     va_list ap;
     va_start(ap, fmt);
-    if (capture_enabled) {
+    if (ctx->capture_enabled) {
         // 内部エラーはどのモードでも致命的。診断として記録してから
         // チェック全体を打ち切る
         record_diag(error_diags, &error_diag_count, 0, 0, false, fmt, ap);
-        longjmp(capture_jmp, 1);
+        longjmp(ctx->capture_jmp, 1);
     }
     fprintf(stderr, "内部エラー: ");
     vfprintf(stderr, fmt, ap);

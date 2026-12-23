@@ -9,6 +9,7 @@
 #include <string.h>
 #include <setjmp.h>
 #include <limits.h>
+#include "common/context.h"
 
 typedef struct Field Field;
 typedef struct Class Class;
