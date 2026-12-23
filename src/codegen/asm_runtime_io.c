@@ -311,7 +311,6 @@ static void emit_rt_stderr_chars(void) {
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
-    printf("sub rsp, 16\n");
     printf("call __rt_spell_chars_to_bytes\n");
     printf("mov rbx, rax\n");
     printf("mov r12, rdx\n");
@@ -331,7 +330,6 @@ static void emit_rt_stderr_chars(void) {
     printf("jmp .Lrt_stderr_loop\n");
     printf(".Lrt_stderr_done:\n");
     printf("mov rax, r13\n");
-    printf("add rsp, 16\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
