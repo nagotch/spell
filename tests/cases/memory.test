@@ -485,3 +485,32 @@ print(t, ("ab" * 0).len, ("ab" * -3).len)
 --- out
 135000000 0 0
 
+=== generic-value-class-deep-copy
+# 総称 value class のフィールドも、型引数を当てはめた型で複製する
+--- run
+value class W<T>:
+    d: Dict<int, T>
+    def __init__(self):
+        self.d = Dict<int, T>()
+value class P<T>:
+    a: T
+a = W<[int]>()
+a.d[0] = [1, 2]
+b = a
+b.d[0][0] = 99
+print(a.d[0], b.d[0])
+p = P<[int]>([3, 4])
+q = p
+q.a[0] = 5
+print(p.a, q.a)
+s = Set<int>()
+s.add(2)
+s.add(3)
+t = s
+t.add(4)
+print(s.len, t.len)
+--- out
+1 2 99 2
+3 4 5 4
+2 3
+
