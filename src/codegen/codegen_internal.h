@@ -41,6 +41,12 @@ char* builtin_rt_name(int builtin);
 void asm_emit_io_runtime_helpers(uint64_t used, bool tuple_alloc_count);
 
 // asm_runtime_str.c
+void asm_rt_str_reset(void);
+void asm_emit_str_alloc(void);
+void asm_emit_rt_str_alloc(void);
+void asm_emit_rt_str_own(void);
+void asm_emit_rt_str_pin(void);
+void asm_emit_rt_str_writeback(void);
 void asm_emit_rt_str_upper(void);
 void asm_emit_rt_str_lower(void);
 void asm_emit_rt_str_strip(void);

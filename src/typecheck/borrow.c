@@ -25,7 +25,8 @@ bool expr_is_fresh(Node* expr) {
         case ND_MEMBER:
             // 配列を返す括弧なしメソッドも、通常の呼び出しと同じ所有規則。
             return expr->func && expr->func->return_type
-                && expr->func->return_type->kind == TY_ARRAY;
+                && (expr->func->return_type->kind == TY_ARRAY
+                    || is_str_type(expr->func->return_type));
         case ND_CONDITIONAL:
         case ND_ARRAY:
         case ND_NEWARRAY:
@@ -36,11 +37,16 @@ bool expr_is_fresh(Node* expr) {
         case ND_TUPLE:
         case ND_TCOPY:
         case ND_TBOX:
+        case ND_VCOPY:
             return true;
         case ND_BLOCK:
             // 内包表記の書き換えブロックは新しい配列を生む
             // （通常のブロックは値を持たない）
             return expr->comp_block;
+        case ND_INDEX:
+            // 1文字キャッシュの str は不滅なので、共有数を増やさずに持てる
+            return expr->left_child->kind == ND_GVAR && expr->left_child->len == 11
+                && !memcmp(expr->left_child->name, "__char_strs", 11);
         default:
             return false;
     }
@@ -65,7 +71,7 @@ Node* bind_copy(Node* expr, Type* t) {
         return expr;
     }
     if (t->kind == TY_TUPLE) return make_tcopy_node(expr, t);
-    if (type_is_value_class(t)) {
+    if (type_is_owned_class(t)) {
         Node* c = create_node(ND_VCOPY);
         c->left_child = expr;
         c->type = t;
@@ -93,7 +99,7 @@ void bind_copy_in_place(Node* e, Type* t) {
     Node* nxt = e->next;
     Token* tok = e->tok;
     memset(e, 0, sizeof(Node));
-    e->kind = t->kind == TY_TUPLE ? ND_TCOPY : (type_is_value_class(t) ? ND_VCOPY : ND_COPY);
+    e->kind = t->kind == TY_TUPLE ? ND_TCOPY : (type_is_owned_class(t) ? ND_VCOPY : ND_COPY);
     if (e->kind == ND_TCOPY && tuple_inline_eligible(t) && current_fn) e->temp_offset = alloc_tuple_temp(t);
     e->transfer_kind = TRANSFER_INDEPENDENT_COPY;
     e->left_child = inner;

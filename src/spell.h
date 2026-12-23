@@ -277,6 +277,11 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place);
 int layout_array_elem_stride_bytes(Type* elem_type);
 bool type_is_inline_scalar(const Type* type);
 bool type_is_value_class(Type* type);
+bool type_is_owned_class(Type* type);
+bool is_str_type(Type* t);
+// str 実体の共有数の位置（`_chars` の直後）と、解放しない str の共有数
+enum { STR_COUNT_OFFSET = 8 };
+#define STR_COUNT_IMMORTAL (1L << 62)
 bool type_is_enum_class(Type* type);
 EnumVariant* find_enum_variant(Class* klass, const char* name, int len);
 EnumVariant* find_any_enum_variant(const char* name, int len, Class** out_klass);
@@ -433,6 +438,9 @@ typedef enum {
     BUILTIN_STR_HASH,
     BUILTIN_STR_MUL,
     BUILTIN_STR_REPLACE,
+    BUILTIN_STR_OWN,
+    BUILTIN_STR_WRITEBACK,
+    BUILTIN_STR_PIN,
 } SpellBuiltin;
 
 typedef enum {

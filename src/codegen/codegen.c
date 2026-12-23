@@ -2651,6 +2651,10 @@ static void gen_newarray(Node* node) {
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "rcx", "rcx");
     emit_pop("rsi");
+    if (is_str_type(node->left_child->type)) {
+        // 全要素が同じ str を共有する
+        printf("add [rsi+%d], rcx\n", STR_COUNT_OFFSET);
+    }
     printf("add rax, %d\n", hdr);
     if (es == 1) {
         emit_push("rax");
@@ -2953,8 +2957,11 @@ static void gen_construct(Node* node) {
         emit_push("rdi");
         return;
     }
-    int size = layout_class_instance_bytes(node->klass);
-    emit_inst_alloc(size);
+    if (node->klass == cg_str_class) {
+        asm_emit_str_alloc();
+    } else {
+        emit_inst_alloc(layout_class_instance_bytes(node->klass));
+    }
     printf("mov rdi, rax\n");
     int extra = 0;
     // extra > 0 のとき、実体のポインタを退避した位置（rsp からのバイト数）
@@ -3057,6 +3064,9 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_ENDS_WITH: return "__rt_spell_str_ends_with";
         case BUILTIN_STR_COUNT: return "__rt_spell_str_count";
         case BUILTIN_STR_SLICE: return "__rt_spell_str_slice";
+        case BUILTIN_STR_OWN: return "__rt_spell_str_own";
+        case BUILTIN_STR_PIN: return "__rt_spell_str_pin";
+        case BUILTIN_STR_WRITEBACK: return "__rt_spell_str_writeback";
     }
     return NULL;
 }
@@ -3278,6 +3288,13 @@ static void gen_lambda(Node* node) {
             emit_push("rax");
             printf("mov rdi, rcx\n");
             emit_copy_array_typed_call(c->type);
+            printf("mov rcx, rax\n");
+            emit_pop("rax");
+        }
+        if (is_str_type(c->type)) {
+            emit_push("rax");
+            printf("mov rdi, rcx\n");
+            emit_copy_vclass_call(c->type);
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
@@ -5988,6 +6005,15 @@ void cg_emit_copy_tuple_words(const char* dst, const char* src, int count,
 }
 
 static void emit_runtime_helpers(uint64_t used) {
+    if (used & (1ULL << BUILTIN_STR_OWN)) {
+        asm_emit_rt_str_own();
+    }
+    if (used & (1ULL << BUILTIN_STR_PIN)) {
+        asm_emit_rt_str_pin();
+    }
+    if (used & (1ULL << BUILTIN_STR_WRITEBACK)) {
+        asm_emit_rt_str_writeback();
+    }
     if (used & (1ULL << BUILTIN_STR_UPPER)) {
         asm_emit_rt_str_upper();
     }
@@ -6440,6 +6466,7 @@ static Node* mark_reachable(Function* prog) {
     cg_fstr_zero_lit = 0;
     cg_used_builtins = 0;
     asm_rt_mem_reset();
+    asm_rt_str_reset();
     cg_used_rangesum = 0;
     cg_used_rangesum_disable = 0;
     asm_rt_rs_reset();
@@ -6566,6 +6593,7 @@ static void emit_str_literals(int nlits) {
         printf(".balign %d\n", layout_word_bytes());
         printf("__spell_lit_%d:\n", id);
         printf(".quad __spell_lit_chars_%d + %d\n", id, layout_array_header_bytes());
+        printf(".quad %ld\n", STR_COUNT_IMMORTAL);
     }
 }
 
@@ -6947,7 +6975,7 @@ void codegen(Function* prog) {
                 continue;
             }
             Type* pt = prog->param_types[i];
-            if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_value_class(pt))) {
+            if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_owned_class(pt))) {
                 continue;
             }
             if (pt->kind == TY_TUPLE && cg_tuple_eligible(pt)) {
@@ -6964,7 +6992,7 @@ void codegen(Function* prog) {
                 }
             }
             printf("mov rdi, [rbp-%d]\n", layout_param_offset(i));
-            if (type_is_value_class(pt)) {
+            if (type_is_owned_class(pt)) {
                 emit_copy_vclass_call(pt);
             } else if (pt->kind == TY_TUPLE) {
                 // タプル型の引数も値セマンティクス:
@@ -7087,6 +7115,7 @@ void codegen(Function* prog) {
     if (cg_fstr_zero_lit) {
         asm_emit_rt_fstr(cg_fstr_zero_lit);
     }
+    asm_emit_rt_str_alloc();
     asm_emit_copy_free_runtime_helpers();
     asm_emit_rangesum_runtime_helpers(cg_used_rangesum, cg_used_rangesum_disable);
     asm_emit_error_runtime_helpers(cg_used_inf_error, cg_used_index_error,

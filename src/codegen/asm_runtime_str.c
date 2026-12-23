@@ -1,5 +1,111 @@
 #include "codegen_internal.h"
 
+static bool rt_used_str_alloc;
+
+void asm_rt_str_reset(void) {
+    rt_used_str_alloc = false;
+}
+
+// 共有数 1 の str 実体を rax に返す呼び出し。`_chars` は呼び出し側が入れる
+void asm_emit_str_alloc(void) {
+    rt_used_str_alloc = true;
+    asm_rt_mark_arena_alloc();
+    cg_emit_rt_call("__rt_spell_str_alloc");
+}
+
+void asm_emit_rt_str_alloc(void) {
+    if (!rt_used_str_alloc) {
+        return;
+    }
+    printf("__rt_spell_str_alloc:\n");
+    printf("sub rsp, 8\n");
+    printf("mov edi, %d\n", layout_class_instance_bytes(find_class("str", 3)));
+    printf("call __rt_spell_arena_alloc\n");
+    printf("mov qword ptr [rax+%d], 1\n", STR_COUNT_OFFSET);
+    printf("add rsp, 8\n");
+    printf("ret\n");
+}
+
+void asm_emit_rt_str_pin(void) {
+    printf("%s:\n", builtin_rt_name(BUILTIN_STR_PIN));
+    printf("mov rax, %ld\n", STR_COUNT_IMMORTAL);
+    printf("mov [rdi+%d], rax\n", STR_COUNT_OFFSET);
+    printf("ret\n");
+}
+
+// rdi = 格納場所が持つ str。書き換えてよい（共有数 1 の）str を返す。
+// 共有中なら中身を写した新しい str を作り、元の共有を1つ手放す
+void asm_emit_rt_str_own(void) {
+    int shared = cg_new_label();
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + 24B -> 16B 整列済み
+    printf("%s:\n", builtin_rt_name(BUILTIN_STR_OWN));
+    printf("cmp qword ptr [rdi+%d], 1\n", STR_COUNT_OFFSET);
+    printf("jne .L%d\n", shared);
+    printf("mov rax, rdi\n");
+    printf("ret\n");
+    printf(".L%d:\n", shared);
+    printf("sub rsp, 24\n");
+    printf("mov [rsp], rdi\n");
+    printf("mov rdi, [rdi]\n");
+    printf("xor esi, esi\n");
+    printf("mov edx, 1\n");
+    cg_emit_rt_call("__rt_spell_copy_array");
+    asm_rt_mark_copy_array();
+    printf("mov [rsp+8], rax\n");
+    asm_emit_str_alloc();
+    printf("mov rcx, [rsp+8]\n");
+    printf("mov [rax], rcx\n");
+    printf("mov rcx, [rsp]\n");
+    printf("dec qword ptr [rcx+%d]\n", STR_COUNT_OFFSET);
+    printf("add rsp, 24\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+// 文字列ループの書き戻し。rdi = ループが持つ str、rsi = 反復対象の場所の
+// アドレス、rdx = 文字の位置、rcx = 書く文字。ループが次に持つ str を返す。
+// 場所が別の str に付け替わっていれば何もしない。場所とループのほかに
+// 持ち主がいれば、両者を新しい複製へ移してから書く
+void asm_emit_rt_str_writeback(void) {
+    int shared = cg_new_label();
+    int detached = cg_new_label();
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス + 40B -> 16B 整列済み
+    printf("%s:\n", builtin_rt_name(BUILTIN_STR_WRITEBACK));
+    printf("mov rax, rdi\n");
+    printf("cmp [rsi], rdi\n");
+    printf("jne .L%d\n", detached);
+    printf("cmp qword ptr [rdi+%d], 2\n", STR_COUNT_OFFSET);
+    printf("jne .L%d\n", shared);
+    printf("mov r8, [rdi]\n");
+    printf("mov [r8+rdx], cl\n");
+    printf(".L%d:\n", detached);
+    printf("ret\n");
+    printf(".L%d:\n", shared);
+    printf("sub rsp, 40\n");
+    printf("sub qword ptr [rdi+%d], 2\n", STR_COUNT_OFFSET);
+    printf("mov [rsp], rsi\n");
+    printf("mov [rsp+8], rdx\n");
+    printf("mov [rsp+16], rcx\n");
+    printf("mov rdi, [rdi]\n");
+    printf("xor esi, esi\n");
+    printf("mov edx, 1\n");
+    cg_emit_rt_call("__rt_spell_copy_array");
+    asm_rt_mark_copy_array();
+    printf("mov rdx, [rsp+8]\n");
+    printf("mov rcx, [rsp+16]\n");
+    printf("mov [rax+rdx], cl\n");
+    printf("mov [rsp+24], rax\n");
+    asm_emit_str_alloc();
+    printf("mov rcx, [rsp+24]\n");
+    printf("mov [rax], rcx\n");
+    printf("mov qword ptr [rax+%d], 2\n", STR_COUNT_OFFSET);
+    printf("mov rsi, [rsp]\n");
+    printf("mov [rsi], rax\n");
+    printf("add rsp, 40\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 // ---- 文字列・数値変換・出力・f-string ランタイムヘルパ ----
 
 // [rbp-32, rbp-12) に最大20文字を末尾から置く。
@@ -53,8 +159,7 @@ void asm_emit_rt_float_to_str(void) {
     printf("mov [rbp-16], rdi\n");
     printf("lea rsi, [rbp-80]\n");
     printf("rep movsb\n");
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov rcx, [rbp-16]\n");
     printf("mov [rax+%d], rcx\n", str_class->fields->offset);
     printf("leave\n");
@@ -110,8 +215,7 @@ void asm_emit_rt_int_to_str(void) {
     printf("mov [rbp-8], rdi\n");
     printf("rep movsb\n");
     // 配列はフィールドへの書き戻し時に単独で解放され得る。
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov rcx, [rbp-8]\n");
     printf("mov [rax+%d], rcx\n", str_class->fields->offset);
     printf("leave\n");
@@ -288,8 +392,7 @@ static void emit_rt_str_case(bool to_lower) {
 
     // 配列はフィールドへの書き戻し時に単独で解放され得る。
     printf(".L%d:\n", done);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     cg_emit_pop("rcx");
     printf("mov [rax+%d], rcx\n", str_class->fields->offset);
     printf("ret\n");
@@ -366,8 +469,7 @@ void asm_emit_rt_str_strip(void) {
     printf(".L%d:\n", l_memcpy);
     cg_emit_rt_call("memcpy");
     printf(".L%d:\n", l_wrap);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov rcx, [rsp+16]\n");
     printf("mov [rax+%d], rcx\n", chars_off);
     printf("add rsp, 24\n");
@@ -438,8 +540,7 @@ void asm_emit_rt_str_rev(void) {
     printf("dec rdx\n");
     printf("jnz .L%d\n", l_loop);
     printf(".L%d:\n", l_wrap);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov rcx, [rsp+16]\n");
     printf("mov [rax+%d], rcx\n", chars_off);
     printf("add rsp, 24\n");
@@ -657,8 +758,7 @@ void asm_emit_rt_str_join(void) {
     printf("cmp r12, r13\n");
     printf("jb .L%d\n", l_copy_sep);
     printf(".L%d:\n", l_copy_done);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov rcx, [rsp]\n");
     printf("mov [rax+%d], rcx\n", chars_off);
     printf("add rsp, 16\n");
@@ -726,8 +826,7 @@ void asm_emit_rt_str_add(void) {
     printf(".L%d:\n", l_mem2);
     cg_emit_rt_call("memcpy");
     printf(".L%d:\n", l_wrap);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov rcx, [rsp+32]\n");
     printf("mov [rax+%d], rcx\n", chars_off);
     printf("add rsp, 40\n");
@@ -966,8 +1065,7 @@ void asm_emit_rt_str_mul(void) {
     printf("add r12, r14\n");
     printf("jmp .L%d\n", l_loop);
     printf(".L%d:\n", l_wrap);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov [rax+%d], rbx\n", chars_off);
     cg_emit_pop("r15");
     cg_emit_pop("r14");
@@ -1363,8 +1461,7 @@ void asm_emit_rt_str_replace(void) {
     printf("mov rsi, [rsp+16]\n");
     cg_emit_rt_call("memcpy");
     printf(".L%d:\n", l_wrap);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov rcx, [rsp+40]\n");
     printf("mov [rax+%d], rcx\n", chars_off);
     printf("add rsp, 48\n");
@@ -1403,8 +1500,7 @@ void asm_emit_rt_str_slice(void) {
     printf("mov rsi, [rsp]\n");
     cg_emit_rt_call("memcpy");
     printf(".L%d:\n", no_copy);
-    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov rcx, [rsp+16]\n");
     printf("mov [rax+%d], rcx\n", chars_off);
     printf("add rsp, 24\n");
@@ -1482,8 +1578,7 @@ void asm_emit_rt_fstr(int zero_lit) {
     printf("add rbx, %d\n", FSTR_PART_BYTES);
     printf("cmp rbx, r13\n");
     printf("jb .Lrt_fstr_copy\n");
-    printf("mov edi, %d\n", layout_word_bytes());
-    cg_emit_rt_call("malloc");
+    asm_emit_str_alloc();
     printf("mov [rax], r12\n");
     cg_emit_pop("r14");
     cg_emit_pop("r13");

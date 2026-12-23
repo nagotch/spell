@@ -429,16 +429,12 @@ bool gen_is_generation_expr(Node* e) {
     if (!e || !e->type || e->type->kind != TY_CLASS) {
         return false;
     }
+    if (is_str_type(e->type)) {
+        // str の寿命は共有数が決める
+        return false;
+    }
     if (e->kind == ND_FUNCALL && e->klass) {
         return construction_is_generation(e);
-    }
-    if (e->builtin == BUILTIN_STR_UPPER || e->builtin == BUILTIN_STR_LOWER
-            || e->builtin == BUILTIN_STR_STRIP || e->builtin == BUILTIN_STR_REV
-            || e->builtin == BUILTIN_STR_JOIN
-            || e->builtin == BUILTIN_STR_ADD
-            || e->builtin == BUILTIN_STR_MUL
-            || e->builtin == BUILTIN_STR_REPLACE) {
-        return true;
     }
     if ((e->kind == ND_FUNCALL || e->kind == ND_MCALL) && e->func) {
         return e->func->ret_owned;

@@ -98,7 +98,7 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[10];
+    static BuiltinInfo table[11];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
@@ -119,6 +119,8 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         table[7] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
         table[8] = (BuiltinInfo){ "__spell_array_shrink", BUILTIN_ARRAY_SHRINK, 1, { NULL, NULL }, &ty_int };
         table[9] = (BuiltinInfo){ "__spell_str_to_float", BUILTIN_STR_TO_FLOAT, 1, { chars, NULL }, &ty_float };
+        // str をどれだけ手放しても解放も書き換えもされない値にする
+        table[10] = (BuiltinInfo){ "__spell_str_pin", BUILTIN_STR_PIN, 1, { NULL, NULL }, &ty_void };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
@@ -1262,7 +1264,7 @@ static void rewrite_str_setitem(Node* node, Class* klass, Node* base, Node* inde
         rebind->tok = base->tok;
         rebind->type = str_type;
         rebind->left_child = via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL);
-        rebind->right_child = make_copy_str_call(via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL), str_type, copy_fn);
+        rebind->right_child = make_str_own_call(via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL), str_type);
         tail->next = rebind;
         tail = rebind;
         receiver = via_slots ? place_via_slots_off(base_off, base) : dup_place(base, NULL, NULL);
@@ -4102,8 +4104,9 @@ static Type* check_assign(Node* node) {
     // コンテナのドロップでは実体は解放されないので不要）
     if (opassign_read && node->right_child->left_child == opassign_read
             && opassign_read->type
-            && (opassign_read->type->kind == TY_ARRAY || type_is_value_class(opassign_read->type))) {
-        Node* copy = create_node(type_is_value_class(opassign_read->type) ? ND_VCOPY : ND_COPY);
+            && (opassign_read->type->kind == TY_ARRAY || type_is_value_class(opassign_read->type)
+                || (is_str_type(opassign_read->type) && !expr_is_fresh(opassign_read)))) {
+        Node* copy = create_node(type_is_owned_class(opassign_read->type) ? ND_VCOPY : ND_COPY);
         copy->transfer_kind = TRANSFER_INDEPENDENT_COPY;
         copy->left_child = opassign_read;
         copy->type = opassign_read->type;
@@ -4282,6 +4285,10 @@ static Type* check_assign(Node* node) {
     // 分岐で node 自体が ND_MCALL に書き換わった場合）は対象外で、
     // 格納は被呼び出し側の引数コピーに任せる。内部の退避代入
     // （no_bind_copy）も対象外
+    if (node->no_bind_copy && node->multi_bind && is_str_type(rhs)) {
+        // ループ分解の葉も str は共有を1つ持つ
+        node->no_bind_copy = false;
+    }
     if (node->no_bind_copy && node->kind == ND_ASSIGN) {
         // 内部の場所退避・ループ葉など、所有を移さず格納場所を借りる代入
         node->transfer_kind = TRANSFER_BORROW;
@@ -7323,6 +7330,14 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args);
         check_node(node->args->next);
         return find_class("str", 3)->type;
+    }
+    if (node->builtin == BUILTIN_STR_OWN || node->builtin == BUILTIN_STR_WRITEBACK) {
+        // 場所を指す引数は検査済み。書き戻しの位置と文字だけ検査する
+        if (node->builtin == BUILTIN_STR_WRITEBACK) {
+            check_node(node->args->next->next);
+            check_node(node->args->next->next->next);
+        }
+        return node->type;
     }
     if (node->builtin == BUILTIN_STR_REPLACE) {
         check_node(node->args);
@@ -10579,7 +10594,7 @@ static void finalize_return_value(Node* node, Type* rt) {
                 node->left_child = make_tbox_node(node->left_child, vt, TUPLE_ALLOC_RETURN_BOX);
                 node->transfer_kind = TRANSFER_INDEPENDENT_COPY;
             }
-        } else if (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE)) {
+        } else if (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE || is_str_type(vt))) {
             if (node->left_child->kind == ND_LVAR && !self_return && !borrow_return && !borrowed_param_return) {
                 // 所有移転（コピー省略）: 終了時ドロップで
                 // 戻り値まで解放されないよう、codegen がドロップ前に
@@ -11836,7 +11851,8 @@ static Type* check_conditional(Node* node, Type* expected) {
         return &ty_unknown;
     }
     // 分岐内で所有をそろえ、選んだ値だけを複写または移転する。
-    if (then_type->kind == TY_ARRAY || then_type->kind == TY_TUPLE) {
+    if (then_type->kind == TY_ARRAY || then_type->kind == TY_TUPLE
+            || type_is_owned_class(then_type)) {
         node->then = bind_copy(node->then, then_type);
         node->els = bind_copy(node->els, else_type);
     }
@@ -11969,7 +11985,7 @@ static Type* check_match(Node* node) {
             Node* bass = create_node(ND_ASSIGN);
             bass->no_bind_copy = true;
             bass->left_child = bvar;
-            bass->right_child = fnode;
+            bass->right_child = is_str_type(btype) ? bind_copy(fnode, btype) : fnode;
             bass->type = btype;
             bass->tok = arm->tok;
             *bind_tail = bass;
@@ -14116,6 +14132,8 @@ void typecheck(Function* prog) {
     // 木を書き換える前に行う
     property_analysis(prog);
     range_proof_analysis(prog);
+    // 呼び出しが書き換えうる値を読みかけのまま持たないようにする
+    effect_analysis(prog);
     // 所有権・借用最適化パイプライン:
     //   1. 暗黙借用パス（run_implicit_borrow_pass）
     //   2. 境界/要約/汚染解析・Drop 注釈
