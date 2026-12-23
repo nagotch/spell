@@ -1065,27 +1065,52 @@ static LirInst* emit_lir_const_imm(FILE* out, const RegAllocResult* ra,
     return i;
 }
 
-static LirInst* emit_lir_not(FILE* out, const RegAllocResult* ra,
-                             bool need_frame, LirInst* i, int src_vreg,
-                             int dr, int sr, bool ret_next) {
+static LirInst* emit_lir_unary_op(FILE* out, const RegAllocResult* ra,
+                                  bool need_frame, LirInst* i, int src_vreg,
+                                  int dr, int sr, bool ret_next, const char* mnem) {
     if (ret_next) {
         emit_load_vreg(out, ra, src_vreg, REG_RAX);
-        fprintf(out, "not rax\n");
+        fprintf(out, "%s rax\n", mnem);
         emit_epilogue(out, ra, need_frame);
         return i->next;
     }
     if (dr != REG_NONE && sr != REG_NONE) {
         if (dr != sr) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr]);
-        fprintf(out, "not %s\n", reg_names64[dr]);
+        fprintf(out, "%s %s\n", mnem, reg_names64[dr]);
     } else if (dr != REG_NONE) {
         emit_load_vreg(out, ra, src_vreg, (PhysReg)dr);
-        fprintf(out, "not %s\n", reg_names64[dr]);
+        fprintf(out, "%s %s\n", mnem, reg_names64[dr]);
     } else {
         emit_load_vreg(out, ra, src_vreg, REG_RAX);
-        fprintf(out, "not rax\n");
+        fprintf(out, "%s rax\n", mnem);
         emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
     }
     return i;
+}
+
+static void emit_lir_binop_rhs(FILE* out, const RegAllocResult* ra,
+                               const char* mnem, const char* dst_name,
+                               int other, bool other_imm, long rval,
+                               int or_reg, bool skip_rax) {
+    if (other_imm) {
+        fprintf(out, "%s %s, %ld\n", mnem, dst_name, rval);
+    } else if (or_reg != REG_NONE && (!skip_rax || or_reg != REG_RAX)) {
+        fprintf(out, "%s %s, %s\n", mnem, dst_name, reg_names64[or_reg]);
+    } else if (vreg_valid(ra, other)) {
+        fprintf(out, "%s %s, [rbp-%d]\n", mnem, dst_name, ra->vreg_spill[other]);
+    } else {
+        emit_load_vreg(out, ra, other, REG_RCX);
+        fprintf(out, "%s %s, rcx\n", mnem, dst_name);
+    }
+}
+
+static void emit_lir_pow2_divmod(FILE* out, const char* dst_name,
+                                 int op, int sh, long rval) {
+    if (op == OP_DIV) {
+        fprintf(out, "sar %s, %d\n", dst_name, sh);
+    } else {
+        fprintf(out, "and %s, %ld\n", dst_name, rval - 1);
+    }
 }
 
 static LirInst* emit_lir_finish_dst(FILE* out, const RegAllocResult* ra,
@@ -1295,22 +1320,13 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         } else if (rhs_imm && rval == -1 && op == OP_BITOR) {
                             i = emit_lir_const_imm(out, ra, need_frame, i, dr, -1, ret_next);
                         } else if (rhs_imm && rval == -1 && op == OP_BITXOR) {
-                            i = emit_lir_not(out, ra, need_frame, i, lv, dr, sr1, ret_next);
+                            i = emit_lir_unary_op(out, ra, need_frame, i, lv, dr, sr1, ret_next, "not");
                         } else if (!ret_next && dr != REG_NONE &&
                             (sr1 == dr || (comm && sr2 == dr))) {
                             int other = (sr1 == dr) ? rv : lv;
                             bool other_imm = (sr1 == dr) && rhs_imm;
-                            int or_reg = vreg_phys(ra, other);
-                            if (other_imm) {
-                                fprintf(out, "%s %s, %ld\n", mnem, reg_names64[dr], rval);
-                            } else if (or_reg != REG_NONE) {
-                                fprintf(out, "%s %s, %s\n", mnem, reg_names64[dr], reg_names64[or_reg]);
-                            } else if (vreg_valid(ra, other)) {
-                                fprintf(out, "%s %s, [rbp-%d]\n", mnem, reg_names64[dr], ra->vreg_spill[other]);
-                            } else {
-                                emit_load_vreg(out, ra, other, REG_RCX);
-                                fprintf(out, "%s %s, rcx\n", mnem, reg_names64[dr]);
-                            }
+                            emit_lir_binop_rhs(out, ra, mnem, reg_names64[dr], other,
+                                               other_imm, rval, vreg_phys(ra, other), false);
                         } else if (ret_next && sr1 != REG_NONE &&
                                    ((op == OP_ADD && rhs_imm) ||
                                     (op == OP_SUB && rhs_imm && rval != -2147483648L) ||
@@ -1325,29 +1341,13 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 emit_lir_addsub_lea(out, reg_names64[dr], sr1, op, rhs_imm, rval, sr2);
                             } else {
                                 fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
-                                if (rhs_imm) {
-                                    fprintf(out, "%s %s, %ld\n", mnem, reg_names64[dr], rval);
-                                } else if (sr2 != REG_NONE) {
-                                    fprintf(out, "%s %s, %s\n", mnem, reg_names64[dr], reg_names64[sr2]);
-                                } else if (vreg_valid(ra, rv)) {
-                                    fprintf(out, "%s %s, [rbp-%d]\n", mnem, reg_names64[dr], ra->vreg_spill[rv]);
-                                } else {
-                                    emit_load_vreg(out, ra, rv, REG_RCX);
-                                    fprintf(out, "%s %s, rcx\n", mnem, reg_names64[dr]);
-                                }
+                                emit_lir_binop_rhs(out, ra, mnem, reg_names64[dr], rv,
+                                                   rhs_imm, rval, sr2, false);
                             }
                         } else {
                             emit_load_vreg(out, ra, lv, REG_RAX);
-                            if (rhs_imm) {
-                                fprintf(out, "%s rax, %ld\n", mnem, rval);
-                            } else if (sr2 != REG_NONE && sr2 != REG_RAX) {
-                                fprintf(out, "%s rax, %s\n", mnem, reg_names64[sr2]);
-                            } else if (vreg_valid(ra, rv)) {
-                                fprintf(out, "%s rax, [rbp-%d]\n", mnem, ra->vreg_spill[rv]);
-                            } else {
-                                emit_load_vreg(out, ra, rv, REG_RCX);
-                                fprintf(out, "%s rax, rcx\n", mnem);
-                            }
+                            emit_lir_binop_rhs(out, ra, mnem, "rax", rv,
+                                               rhs_imm, rval, sr2, true);
                             if (ret_next) {
                                 emit_epilogue(out, ra, need_frame);
                                 i = i->next;
@@ -1413,7 +1413,13 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             }
                         }
                     } else if (op == OP_DIV || op == OP_MOD) {
-                        if (rhs_imm && rval > 0 && (rval & (rval - 1)) == 0) {
+                        if (rhs_imm && rval == -1) {
+                            if (op == OP_MOD) {
+                                i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
+                            } else {
+                                i = emit_lir_unary_op(out, ra, need_frame, i, i->src_vreg, dr, sr1, ret_next, "neg");
+                            }
+                        } else if (rhs_imm && rval > 0 && (rval & (rval - 1)) == 0) {
                             int sh = 0;
                             for (long t = rval; t > 1; t >>= 1) sh++;
                             if (sh == 0) {
@@ -1425,25 +1431,13 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 }
                             } else if (!ret_next && dr != REG_NONE && sr1 != REG_NONE) {
                                 if (dr != sr1) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
-                                if (op == OP_DIV) {
-                                    fprintf(out, "sar %s, %d\n", reg_names64[dr], sh);
-                                } else {
-                                    fprintf(out, "and %s, %ld\n", reg_names64[dr], rval - 1);
-                                }
+                                emit_lir_pow2_divmod(out, reg_names64[dr], op, sh, rval);
                             } else if (!ret_next && dr != REG_NONE) {
                                 emit_load_vreg(out, ra, i->src_vreg, (PhysReg)dr);
-                                if (op == OP_DIV) {
-                                    fprintf(out, "sar %s, %d\n", reg_names64[dr], sh);
-                                } else {
-                                    fprintf(out, "and %s, %ld\n", reg_names64[dr], rval - 1);
-                                }
+                                emit_lir_pow2_divmod(out, reg_names64[dr], op, sh, rval);
                             } else {
                                 emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                                if (op == OP_DIV) {
-                                    fprintf(out, "sar rax, %d\n", sh);
-                                } else {
-                                    fprintf(out, "and rax, %ld\n", rval - 1);
-                                }
+                                emit_lir_pow2_divmod(out, "rax", op, sh, rval);
                                 if (ret_next) {
                                     emit_epilogue(out, ra, need_frame);
                                     i = i->next;
@@ -1588,7 +1582,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             i = emit_lir_setcc_dst(out, ra, need_frame, i, "sete", dr, ret_next);
                         }
                     } else {
-                        i = emit_lir_not(out, ra, need_frame, i, i->src_vreg, dr, sr, ret_next);
+                        i = emit_lir_unary_op(out, ra, need_frame, i, i->src_vreg, dr, sr, ret_next, "not");
                     }
                     break;
                 }
