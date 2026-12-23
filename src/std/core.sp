@@ -101,8 +101,7 @@ class str {
     # 繰り返し。配列の `__mul__` に委ねる。回数が 0 以下
     # なら空文字列（Python と同じ）
     def __mul__(ro self, n: int) -> str {
-        if n <= 0 { return ""; }
-        return str(self._chars * n);
+        return str(self._chars * max(n, 0));
     }
 
     def __eq__(ro self, o: str) -> bool {
@@ -203,6 +202,14 @@ class str {
         return self.find(t) >= 0;
     }
 
+    # at から t が続いているか。at + t.len <= self.len が前提
+    def __matches(ro self, at: int, ro t: str) -> bool {
+        for j in t.len {
+            if self._chars[at + j] != t._chars[j] { return false; }
+        }
+        return true;
+    }
+
     # sep で分割した部分文字列の配列。区切りが連続・端にある場合は
     # 空文字列が含まれる（Python の str.split(sep) と同じ）。
     # sep が空文字列の場合は分割せず、自分だけからなる配列を返す
@@ -210,30 +217,12 @@ class str {
         m = sep.len;
         if m == 0 { return [self]; }
         n = self.len;
-        cnt = 1;
-        i = 0;
-        # 1バイト区切りは、照合用のスライスを作らずに比較する。
-        sep_byte = 0;
-        if m == 1 {
-            sep_byte = sep._chars[0];
-            for c in self._chars {
-                if c == sep_byte { cnt += 1; }
-            }
-        } else {
-            while i + m <= n {
-                if self.__slice__(i, i + m) == sep {
-                    cnt += 1;
-                    i += m;
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        r = [self; cnt];
+        r = [self; self.count(sep) + 1];
         k = 0;
         start = 0;
         i = 0;
         if m == 1 {
+            sep_byte = sep._chars[0];
             for j in n {
                 if self._chars[j] == sep_byte {
                     r[k] = self.__slice__(start, j);
@@ -243,7 +232,7 @@ class str {
             }
         } else {
             while i + m <= n {
-                if self.__slice__(i, i + m) == sep {
+                if self.__matches(i, sep) {
                     r[k] = self.__slice__(start, i);
                     k += 1;
                     i += m;
@@ -334,19 +323,7 @@ class str {
         # 1バイト同士なら長さは変わらず、出現回数の走査は不要。
         single_byte = m == 1 && new.len == 1;
         size = n;
-        if !single_byte {
-            cnt = 0;
-            i = 0;
-            while i + m <= n {
-                if self.__slice__(i, i + m) == old {
-                    cnt += 1;
-                    i += m;
-                } else {
-                    i += 1;
-                }
-            }
-            size = n + cnt * (new.len - m);
-        }
+        if !single_byte { size = n + self.count(old) * (new.len - m); }
         out: [char] = [0; size];
         if single_byte {
             from_byte = old._chars[0];
@@ -360,7 +337,7 @@ class str {
             k = 0;
             i = 0;
             while i + m <= n {
-                if self.__slice__(i, i + m) == old {
+                if self.__matches(i, old) {
                     for c in new._chars { out[k] = c; k += 1; }
                     i += m;
                 } else {

@@ -432,6 +432,9 @@ bool gen_is_generation_expr(Node* e) {
     if (e->kind == ND_FUNCALL && e->klass) {
         return construction_is_generation(e);
     }
+    if (e->builtin == BUILTIN_STR_UPPER) {
+        return true;
+    }
     if ((e->kind == ND_FUNCALL || e->kind == ND_MCALL) && e->func) {
         return e->func->ret_owned;
     }
@@ -781,12 +784,14 @@ uint64_t implicit_ro_params(const Function* fn) {
 }
 
 // 関数値呼び出しは実行時に借用する関数を指し得る。候補がある位置の
-// 引数は呼び出し元に所有を残す。通常の直接呼び出しには要約を使う。
-bool call_may_implicitly_borrow(Function* prog, const Node* call, int index) {
+// 引数は呼び出し元に所有を残す。通常の直接呼び出しには宣言と要約を使う。
+bool call_may_borrow(Function* prog, const Node* call, int index) {
     unsigned bit = 1u << index;
     if (call->kind != ND_VCALL) {
-        return call->kind == ND_FUNCALL && !call->klass && call->func
-            && (call->func->implicit_ro_params & bit);
+        const Function* fn = call->func;
+        int pi = index + (call->kind == ND_MCALL || call->klass);
+        return fn && pi < fn->nparams
+            && (fn->param_borrow[pi] != BORROW_NONE || (fn->implicit_ro_params & (1ULL << pi)));
     }
     const Type* type = call->left_child->type;
     if (!type || type->kind != TY_FUNC) {

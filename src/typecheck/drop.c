@@ -2116,7 +2116,7 @@ static void lastuse_scan(Function* prog, Function* fn, Node* n, AnnotScan* as) {
             if ((a->kind == ND_LVAR || a->kind == ND_GVAR)
                     && a->type && a->type->kind == TY_ARRAY
                     && param_copies(call_param_type(n, i))
-                    && !call_may_implicitly_borrow(prog, n, i)) {
+                    && !call_may_borrow(prog, n, i)) {
                 LastUse lu = { 0 };
                 lu.site = a;
                 lu.site_is_assign = false;

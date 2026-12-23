@@ -473,3 +473,15 @@ print(t)
 --- out
 5000260193
 
+=== drop-str-temporaries
+# 文字列メソッドの一時値を文ごとに解放する。借用引数へはムーブしない
+--- run
+s = "ab c" * 25000
+t = 0
+for k in 300:
+    t += s.rev.len + s.upper.len + s.replace("b c", "x").len + (s * 2).len
+print(t, ("ab" * 0).len, ("ab" * -3).len)
+--- ulimit-v 40000
+--- out
+135000000 0 0
+
