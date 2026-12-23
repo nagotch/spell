@@ -1644,6 +1644,7 @@ a, _ = 1, 2
 --- run
 calls = 0
 def count(n: int) -> int {
+    rw calls
     calls = calls + 1;
     return n;
 }

@@ -46,7 +46,7 @@ CASES = [
     ('s = "abc"\n<< s[3]\n', [3]),
     ('a = [1, 2]\ns = 0\nfor i in a.len { s = s + a[i + 1] }\n', [2]),
     ('a = [1, 2, 3]\n<< a[2]\n<< a[-3]\n<< a?[3]\n', []),
-    ('a = [1, 2]\ndef grow() { a.append(3) }\ngrow()\n<< a[2]\n', []),
+    ('a = [1, 2]\ndef grow() { rw a; a.append(3) }\ngrow()\n<< a[2]\n', []),
     ('a = [1, 2]\nif a.len > 2 { << a[2] }\n', []),
     ('>>n::1<=n<=1e5\na=[0]*n\n<<a[n]\n', ['']),
     ('>>n::1<=n<=1e5\na=[0; n]\n<<a[n]\n', ['']),

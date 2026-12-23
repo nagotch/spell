@@ -355,3 +355,171 @@ void reset_borrow_vars(void) {
         free(b);
     }
 }
+
+// ---- 外の変数と引数の配列は、借りなければ書き換えられない ----
+
+void mark_slot(unsigned char** slots, int offset) {
+    int i = layout_frame_slot_index(offset);
+    if (i < 0 || i >= 1024) {
+        return;
+    }
+    if (!*slots) {
+        *slots = calloc(1024, 1);
+    }
+    (*slots)[i] = 1;
+}
+
+bool slot_marked(const unsigned char* slots, int offset) {
+    int i = layout_frame_slot_index(offset);
+    return slots && i >= 0 && i < 1024 && slots[i];
+}
+
+// 書き込み先の根を返す。クラスのインスタンスは参照なので、そこを通る
+// 書き込みは共有先への書き込みになり、NULL を返す
+static Node* write_root(Node* e) {
+    while (e) {
+        if (e->kind == ND_INDEX) {
+            Type* t = e->left_child->type;
+            if (t && t->kind == TY_CLASS) {
+                return NULL;
+            }
+        } else if (e->kind == ND_MEMBER && !e->func) {
+            Type* t = e->left_child->type;
+            if (t && t->kind == TY_CLASS) {
+                return NULL;
+            }
+        } else if (e->kind != ND_RANGESUM && e->kind != ND_TINDEX) {
+            return e;
+        }
+        e = e->left_child;
+    }
+    return NULL;
+}
+
+static bool is_value_aggregate(Type* t) {
+    return t && (t->kind == TY_ARRAY || t->kind == TY_TUPLE);
+}
+
+// place への書き込みが禁じられていれば、その根を返す。content は
+// 変数の付け替えでなく中身の書き換えか
+static Node* denied_write_root(Function* fn, Node* place, bool content) {
+    Node* root = write_root(place);
+    if (!root || !root->name) {
+        return NULL;
+    }
+    content = content || root != place;
+    if (root->kind == ND_GVAR) {
+        if (fn->is_script) {
+            return NULL;
+        }
+        for (RwName* n = fn->rw_globals; n; n = n->next) {
+            if (n->len == root->len && !memcmp(n->name, root->name, n->len)) {
+                return NULL;
+            }
+        }
+        return root;
+    }
+    if (root->kind == ND_CAPVAR) {
+        for (Capture* c = fn->captures; c; c = c->next) {
+            if (c->env_offset == root->offset && c->by_ref) {
+                return NULL;
+            }
+        }
+        return root;
+    }
+    if (root->kind != ND_LVAR || !content) {
+        return NULL;
+    }
+    if (slot_marked(fn->frozen_slots, root->offset)) {
+        return root;
+    }
+    // メソッドの self はコピーされないレシーバなので対象外
+    int i = layout_param_index(root->offset);
+    if (i < 0 || i >= fn->nparams || i >= 6 || (fn->klass && i == 0)
+            || fn->param_borrow[i] != BORROW_NONE) {
+        return NULL;
+    }
+    Type* t = fn->param_types[i];
+    if (is_value_aggregate(t) || ((!t || t->kind == TY_UNKNOWN) && place->kind == ND_INDEX)) {
+        return root;
+    }
+    return NULL;
+}
+
+bool is_frozen_source(Function* fn, Node* source) {
+    return fn && denied_write_root(fn, source, true);
+}
+
+void report_frozen_writeback(Node* assign, Node* source) {
+    Node* root = place_root(source);
+    error_node(assign, "`%.*s`は書き換えられないので、ループ変数への代入で要素を書き換えられません（値を変えるだけなら別の変数へ `:=` してください）",
+        root->len, root->name);
+}
+
+static void check_write(Function* fn, Node* place, bool content, Node* at) {
+    Node* root = denied_write_root(fn, place, content);
+    if (!root) {
+        return;
+    }
+    Node* pos = at->tok ? at : root;
+    if (root->kind == ND_LVAR) {
+        if (slot_marked(fn->frozen_slots, root->offset)) {
+            error_node(pos, "ループ変数`%.*s`は書き換えられない配列の要素を指すため、中身を書き換えられません（手元のコピーを回すには、ループの前で `:=` してください）",
+                root->len, root->name);
+        } else {
+            error_node(pos, "引数`%.*s`の要素は書き換えられません（呼び出し元へ反映するなら引数を`rw %.*s`にし、手元のコピーを変えるなら `%.*s := %.*s`）",
+                root->len, root->name, root->len, root->name, root->len, root->name, root->len, root->name);
+        }
+        return;
+    }
+    error_node(pos, "外の変数`%.*s`は書き換えられません（関数本体の先頭で `rw %.*s` と宣言してください。手元のコピーを変えるなら `%.*s := %.*s`）",
+        root->len, root->name, root->len, root->name, root->len, root->name, root->len, root->name);
+}
+
+static void check_write_list(Function* fn, Node* n) {
+    for (; n; n = n->next) {
+        switch (n->kind) {
+        case ND_LAMBDA:
+            continue;
+        case ND_ASSIGN:
+        case ND_APPEND:
+            if (n->left_child) {
+                Node* place = n->left_child;
+                // append は対象の中身を変える
+                check_write(fn, place, n->kind == ND_APPEND, n);
+            }
+            break;
+        case ND_UNARY:
+            if (n->op.unop == OP_ADDR && n->left_child) {
+                // アドレスを取る・rw 引数へ渡すのは中身の書き換えになりうる。
+                // タプルは要素を書き換えられないので、付け替えの扱いにする
+                Type* t = n->left_child->type;
+                check_write(fn, n->left_child, !t || t->kind != TY_TUPLE, n);
+            }
+            break;
+        case ND_RANGESUM:
+            if (n->val == 4 && n->left_child) {
+                check_write(fn, n->left_child, true, n);
+            }
+            break;
+        case ND_MCALL:
+            if (n->func && n->left_child && n->left_child->type
+                    && n->left_child->type->kind == TY_ARRAY
+                    && n->func->param_borrow[0] != BORROW_RO) {
+                check_write(fn, n->left_child, true, n);
+            }
+            break;
+        default:
+            break;
+        }
+        Node* children[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
+                             n->init, n->inc, n->body, n->args };
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            check_write_list(fn, children[i]);
+        }
+    }
+}
+
+void check_outer_writes(Function* fn) {
+    check_write_list(fn, fn->body);
+}

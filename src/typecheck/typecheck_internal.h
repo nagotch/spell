@@ -92,6 +92,11 @@ Node* make_copy_str_call(Node* arg, Type* str_type, Function* copy_fn);
 // borrow.c
 Node* place_root(Node* e);
 bool is_borrow_global(char* name, int len);
+void mark_slot(unsigned char** slots, int offset);
+bool slot_marked(const unsigned char* slots, int offset);
+void check_outer_writes(Function* fn);
+void report_frozen_writeback(Node* assign, Node* source);
+bool is_frozen_source(Function* fn, Node* source);
 bool is_borrow_local(Function* fn, int offset);
 int array_depth(Type* t);
 Node* bind_copy(Node* expr, Type* t);

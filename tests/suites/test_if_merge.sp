@@ -1,5 +1,6 @@
 trace = 0
 def mark205(v: int) -> int {
+    rw trace
     trace = trace * 10 + v
     return v
 }

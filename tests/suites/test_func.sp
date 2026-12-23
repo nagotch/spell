@@ -33,10 +33,10 @@ def t018(x: int, y: int) -> int { return x + y; }
 g_val = 40 + 2;
 g_counter = 0;
 def get_g() { return g_val; }
-def bump() { g_counter += 1; return g_counter; }
+def bump() { rw g_counter; g_counter += 1; return g_counter; }
 
 arrow_cnt = 0;
-def arrow_bump(v: int) -> int { arrow_cnt = arrow_cnt + 1; return v; }
+def arrow_bump(v: int) -> int { rw arrow_cnt; arrow_cnt = arrow_cnt + 1; return v; }
 
 def dbl(x: int) -> int { return x * 2; }
 def apply1(f: fn(int) -> int, x: int) -> int { return f(x); }
@@ -44,6 +44,7 @@ def apply6(f: fn(int, int, int, int, int, int) -> int, a: int) -> int {
     return f(a, a + 1, a + 2, a + 3, a + 4, a + 5);
 }
 def sort_with(a: [int], cmp: fn(int, int) -> int) -> [int] {
+    a := a;
     n = a.len;
     i = 0;
     while (i < n) {
@@ -162,6 +163,7 @@ def t038() {
 
 def t039() {
     # 比較形の右辺はちょうど1回だけ評価される
+    rw arrow_cnt
     arrow_cnt = 0;
     a = (3 <- arrow_bump(5));
     b = ((0 - 3) -> arrow_bump(2));
@@ -225,7 +227,7 @@ def t050() { return min(7) + max(9); }
 def t051() { return min(4, 2, 8, 1, 9, 3, 5) * 10 + max(4, 2, 8, 1, 9, 3, 5); }
 mm_cnt = 0;
 mm_log = 0;
-def mm_nxt(v: int) -> int { mm_cnt = mm_cnt + 1; mm_log = mm_log * 10 + v; return v; }
+def mm_nxt(v: int) -> int { rw mm_cnt, mm_log; mm_cnt = mm_cnt + 1; mm_log = mm_log * 10 + v; return v; }
 # 引数は左から右へちょうど1回ずつ評価される（cnt=3, log=312）
 def t052() { r = min(mm_nxt(3), mm_nxt(1), mm_nxt(2)); return r * 1000 + mm_cnt * 100 + mm_log; }
 def t053() {
@@ -246,7 +248,7 @@ def t057() { return min(max(1, 9), max(2, 3)) + pick92(5) + pick92(2); }
 def fmax92(v) -> int { return max(v, 10); }
 def t058() { return fmax92(5) + fmax92(20); }
 
-def stomp96(a: [[int]]) { a[0][0] = 99; }
+def stomp96(a: [[int]]) { a := a; a[0][0] = 99; }
 def maker96() -> [[int]] { r = [[5]]; return r; }
 def ident96(a: [[int]]) -> [[int]] { return a; }
 def t059() { g = [[1]]; stomp96(g); return g[0][0]; }
@@ -257,7 +259,7 @@ def t061() { g = [[3]]; h = ident96(g); h[0][0] = 8; return g[0][0] * 10 + h[0][
 # 引数は左から右へちょうど1回ずつ評価される（cnt=6, log=cabcab）
 mm2_cnt = 0;
 mm2_log = "";
-def mm2_nxt(v: str) -> str { mm2_cnt = mm2_cnt + 1; mm2_log = mm2_log + v; return v; }
+def mm2_nxt(v: str) -> str { rw mm2_cnt, mm2_log; mm2_cnt = mm2_cnt + 1; mm2_log = mm2_log + v; return v; }
 def t062() {
     a = min(mm2_nxt("c"), mm2_nxt("a"), mm2_nxt("b"));
     b = max(mm2_nxt("c"), mm2_nxt("a"), mm2_nxt("b"));
@@ -274,7 +276,7 @@ def t063() {
 }
 # 最初の引数の値は、後の引数が評価されるより前に確定する
 gx100 = 10;
-def ch100() -> int { gx100 = 1; return 50; }
+def ch100() -> int { rw gx100; gx100 = 1; return 50; }
 def t064() { return min(gx100, ch100()) * 10 + gx100; }
 # ユーザ定義クラス（`__lt__`）と Pos3 のクラス経路
 class W100 {
@@ -313,8 +315,9 @@ def t068() { return depth101(50); }
 def t069() {
     a = [1, 2, 3];
     f = () -> int =>:
-        a.append(4);
-        return a.len;
+        b := a;
+        b.append(4);
+        return b.len;
     r = f(); a = [9]; return r * 100 + a.len * 10 + a[0];
 }
 
@@ -420,7 +423,7 @@ def main() {
         (t011, 8), (t012, 42), (t013, 21), (t014, 55), (t015, 1),
         (t016, 1), (get_g, 42), (bump, 1), (bump, 2), (() -> int => t017(3), 1),
         (() -> int => t018(40, 2), 42), (t019, 20), (t020, 2), (t021, 101), (t022, 1001),
-        (t023, 6), (t024, 21), (t025, 11), (t026, 3), (t027, 1),
+        (t023, 6), (t024, 21), (t025, 11), (t026, 2), (t027, 1),
         (t028, 1), (t029, 7), (t030, 5), (t031, 6), (t032, 30),
         (t033, 50), (t034, 21), (t035, 11), (t036, 123), (t037, 11),
         (t038, 38), (t039, 2), (t040, 39), (t041, 1), (t042, 2),

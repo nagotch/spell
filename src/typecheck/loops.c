@@ -451,6 +451,10 @@ static void mark_loop_unpack_leaves(Node* node) {
         }
         if (leaves[i]->kind == ND_LVAR) {
             mark_borrow_local(current_fn, leaves[i]->offset);
+            if (node->init && node->init->type && node->init->type->kind == TY_ARRAY
+                    && is_frozen_source(current_fn, node->init)) {
+                mark_slot(&current_fn->frozen_slots, leaves[i]->offset);
+            }
             local_types[layout_frame_slot_index(leaves[i]->offset)] = NULL;
         }
     }
@@ -1622,6 +1626,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         // ことを記録する（ドロップと return の所有移転から外すため）
         if (var->kind == ND_LVAR) {
             mark_borrow_local(current_fn, var->offset);
+            if (!capture_copy && is_frozen_source(current_fn, node->init)) {
+                mark_slot(&current_fn->frozen_slots, var->offset);
+            }
         } else if (var->kind == ND_GVAR) {
             mark_borrow_global(var->name, var->len);
         }
@@ -1630,6 +1637,12 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         // 先に記録しておく
         local_types[layout_frame_slot_index(node->offset)] = iterable;
         local_types[layout_frame_slot_index(node->idx_offset)] = &ty_int;
+        // ループ変数への代入は要素へ書き戻すので、書き換えられない配列では止める
+        Node* writeback = node->unpack_stmt ? loop_unpack_leaf_assign(node)
+            : find_var_assign(node->then, var);
+        if (writeback && is_frozen_source(current_fn, node->init)) {
+            report_frozen_writeback(writeback, node->init);
+        }
         if (node->unpack_stmt) {
             // ループ分解の葉への代入は、再構成した要素の書き戻しで
             // 戻す
@@ -2192,11 +2205,15 @@ static Type* check_zip_for(Node* node) {
         }
 
         bool discard = is_discard_target(target);
-        bool writes = !discard && find_var_assign(user_body, target);
+        Node* writeback = discard ? NULL : find_var_assign(user_body, target);
+        bool writes = writeback != NULL;
         bool snapshot = !str && !(is_borrowable_place(lane.init)
                 && place_borrow_kind(lane.init) != BORROW_RO);
         if (!snapshot) {
             pin_iteration_root(node, lane.init);
+        }
+        if (writes && !str && is_frozen_source(current_fn, lane.init)) {
+            report_frozen_writeback(writeback, lane.init);
         }
         if (str && writes) {
             lane.place_offset = tc_temp_slot();
@@ -2264,6 +2281,9 @@ static Type* check_zip_for(Node* node) {
             var->type = elem;
             local_types[layout_frame_slot_index(var->offset)] = elem;
             mark_borrow_local(current_fn, var->offset);
+            if (!snapshot && is_frozen_source(current_fn, lane.init)) {
+                mark_slot(&current_fn->frozen_slots, var->offset);
+            }
             Node* read = iteration_index(rl_slot_node(array_off, array, tok),
                     rl_slot_node(idx_off, &ty_int, tok), array->elem, tok);
             if (str) {

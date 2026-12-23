@@ -7,6 +7,7 @@ __char_strs: [str] = [];
 __char_strs_ready = false;
 
 def __ensure_char_strs() {
+    rw __char_strs, __char_strs_ready
     if !__char_strs_ready {
         __char_strs_ready = true;
         i = 0;
@@ -2855,6 +2856,7 @@ __stdin_len = 0;
 __stdin_ready = false;
 
 def __ensure_stdin() {
+    rw __stdin_ready, __stdin_buf, __stdin_len
     if !__stdin_ready {
         __stdin_ready = true;
         __stdin_buf = __spell_read_stdin_chars();
@@ -2875,6 +2877,7 @@ def __ensure_stdin() {
 # 数回走って getchar 実装より遅くなるため）。pos は「c が覗いている
 # 文字の位置」で、最後に終端の1文字分を進めて __stdin_pos へ戻す
 def read_ints(n: int) -> [int] {
+    rw __stdin_pos
     a = [0; n];
     if n == 0 { return a; }
     if !__stdin_ready { __ensure_stdin(); }
@@ -2924,6 +2927,7 @@ def read_ints_dec(n: int) -> [int] {
 }
 
 def read_token() -> str {
+    rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     pos = __stdin_pos;
@@ -2953,6 +2957,7 @@ def read_tokens(n: int) -> [str] {
 }
 
 def read_line() -> str {
+    rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     start = __stdin_pos;
@@ -2980,6 +2985,7 @@ def __count_range(n: int) -> Range {
 }
 
 def read_int() -> int {
+    rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     pos = __stdin_pos;
@@ -3016,6 +3022,7 @@ def read_int() -> int {
 }
 
 def read_str() -> str {
+    rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
     start = __stdin_pos;
     __stdin_pos = __stdin_len;

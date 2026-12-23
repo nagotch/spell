@@ -193,7 +193,9 @@ void memo_transform(Function* prog) {
         impl->name_tok = NULL;
         impl->next = fn->next;
         fn->next = impl;
-        // 元のノードはラッパーになる。本体は合成時に作る
+        // 元のノードはラッパーになる。本体は合成時に作る。合成した本体は
+        // キャッシュのグローバルを書き換えるため、書き込み先の検査の対象外
+        fn->is_script = true;
         fn->body = NULL;
         fn->stack_size = 0;
         if (!fn->return_type) {

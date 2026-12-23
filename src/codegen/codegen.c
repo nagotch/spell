@@ -1700,7 +1700,11 @@ static void gen_addr_base(Node* node, bool push_base) {
         int boff = cap ? cap->env_byte_offset : node->offset;
         // 環境ポインタ（フレームに退避済み）＋環境内のスロットオフセット
         printf("mov rax, [rbp-%d]\n", current_env_offset);
-        printf("add rax, %d\n", boff);
+        if (cap && cap->by_ref) {
+            printf("mov rax, [rax + %d]\n", boff);
+        } else {
+            printf("add rax, %d\n", boff);
+        }
         emit_push("rax");
         return;
     }
@@ -2913,6 +2917,14 @@ static void gen_funcref(Node* node) {
     emit_push("rax");
 }
 
+// rw 引数のスロットは、呼び出し側の変数のアドレスを持つ
+static bool slot_holds_address(int offset) {
+    return cg_current_fn && offset >= layout_param_offset(0)
+        && layout_param_index(offset) < cg_current_fn->nparams
+        && layout_param_index(offset) < 6
+        && cg_current_fn->param_borrow[layout_param_index(offset)] == BORROW_RW;
+}
+
 // ラムダ式: 組と環境を1つのブロックに確保する（[0]=コード、[8]=環境、
 // 環境はブロックの16バイト目から）。捕捉は生成時点の値をコピーする
 static void gen_lambda(Node* node) {
@@ -2943,6 +2955,19 @@ static void gen_lambda(Node* node) {
     printf("lea rcx, [rax + %d]\n", layout_closure_capture_offset(0));
     printf("mov [rax + %d], rcx\n", layout_word_bytes());
     for (Capture* c = node->captures; c; c = c->next) {
+        if (c->by_ref) {
+            // `rw`: 値でなく変数のアドレスを置く
+            if (c->src_is_env) {
+                printf("mov rcx, [rbp-%d]\n", current_env_offset);
+                printf("mov rcx, [rcx + %d]\n", c->src_cap->env_byte_offset);
+            } else if (slot_holds_address(c->src_offset)) {
+                printf("mov rcx, [rbp-%d]\n", c->src_offset);
+            } else {
+                printf("lea rcx, [rbp-%d]\n", c->src_offset);
+            }
+            printf("mov [rax + %d], rcx\n", layout_closure_capture_offset(c->env_byte_offset));
+            continue;
+        }
         if (c->src_is_env) {
             int sboff = c->src_cap ? c->src_cap->env_byte_offset : c->src_offset;
             printf("mov rcx, [rbp-%d]\n", current_env_offset);
@@ -2951,16 +2976,16 @@ static void gen_lambda(Node* node) {
             } else {
                 printf("mov rcx, [rcx + %d]\n", sboff);
             }
+            if (c->src_cap && c->src_cap->by_ref) {
+                printf("mov rcx, [rcx]\n");
+            }
         } else {
             emit_mov_reg_from_var("rcx", c->src_offset);
             // rw 引数の捕捉: スロットには呼び出し側の
             // スロットのアドレスが入っているため、値まで辿る。
             // 捕捉は値コピー（配列はこの後の複製）なので、借用が
             // 環境へ逃げることはない
-            if (cg_current_fn && c->src_offset >= layout_param_offset(0)
-                    && layout_param_index(c->src_offset) < cg_current_fn->nparams
-                    && layout_param_index(c->src_offset) < 6
-                    && cg_current_fn->param_borrow[layout_param_index(c->src_offset)] == BORROW_RW) {
+            if (slot_holds_address(c->src_offset)) {
                 printf("mov rcx, [rcx]\n");
             }
         }
@@ -3407,6 +3432,9 @@ static void gen_rax_var(Node* node) {
         return;
     }
     printf("mov rax, [rax + %d]\n", boff);
+    if (cap && cap->by_ref) {
+        printf("mov rax, [rax]\n");
+    }
 }
 
 // rdi に入っているインスタンスを、所有フラグ（flag_off、0 は

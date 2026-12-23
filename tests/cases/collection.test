@@ -298,7 +298,7 @@ def main() { d: Dict<Pos2, int> = Dict(zero_int); d[{0, 33}] = 1; d[{1, 0}] = 2;
 
 === s119-10
 --- run
-calls = 0; def fac() -> int { calls++; return 7; } def main() { d: Dict<Pos2, int> = Dict(fac); print(d[{1, 1}]); print(d[{1, 1}]); print(calls); print(d[{2, 2}]); print(calls); return 0; }
+calls = 0; def fac() -> int { rw calls; calls++; return 7; } def main() { d: Dict<Pos2, int> = Dict(fac); print(d[{1, 1}]); print(d[{1, 1}]); print(calls); print(d[{2, 2}]); print(calls); return 0; }
 --- out
 7
 7
@@ -460,7 +460,7 @@ def main() {
 # 明示ファクトリの呼び出しと戻り値を維持する
 --- run
 calls = 0;
-def custom_zero() -> int { calls = calls + 1; return 41; }
+def custom_zero() -> int { rw calls; calls = calls + 1; return 41; }
 def main() {
     q = Deque<int>(custom_zero);
     print(calls);

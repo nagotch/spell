@@ -1,6 +1,7 @@
 zip_trace = 0;
 
 def zip_source(n: int) -> [int] {
+    rw zip_trace
     zip_trace = zip_trace * 10 + n;
     return [n];
 }

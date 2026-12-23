@@ -251,7 +251,7 @@ def test_stdin(work):
     program.write_text('s = read_token();\nprint(\n    s[0]\n);\n')
     for command in (compile_mode("--debug"), [SPELL, "main.sp"]):
         result = run(command, b"")
-        assert result.returncode == 1 and b"prelude.sp: 52" in result.stderr, result
+        assert result.returncode == 1 and b"prelude.sp: 53" in result.stderr, result
         assert "呼び出し元: main.sp: 3行目" in result.stderr.decode(), result
 
     program.write_text('print(\n    read_ints(2)\n);\n')

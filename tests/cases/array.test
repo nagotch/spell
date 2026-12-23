@@ -106,7 +106,7 @@ def main() { a = [5]; if (5 == a?[0] && 6 == a?[1]) { return 1; } return 42; }
 
 === s81-12
 --- run noeol
-cnt = 0; def idx() -> int { cnt = cnt + 1; return 5; } def main() { a = [1, 2]; r = 0; if (a?[idx()] == 1) { r = 1; } return cnt * 10 + r; }
+cnt = 0; def idx() -> int { rw cnt; cnt = cnt + 1; return 5; } def main() { a = [1, 2]; r = 0; if (a?[idx()] == 1) { r = 1; } return cnt * 10 + r; }
 --- exit 10
 
 === s81-13
@@ -122,7 +122,7 @@ def main() { a = [10, 20]; if (a?[5] > 1) { return 1; } if (a?[5] >= 0) { return
 === s85-1
 # スライス。対象と境界は1回だけ評価される
 --- run noeol
-cnt = 0; def lo() -> int { cnt = cnt + 1; return 1; } def hi() -> int { cnt = cnt + 10; return 4; } def tgt() -> str { cnt = cnt + 100; return "abcdef"; } def main() { s = tgt()[lo():hi()]; if (s == "bcd") { return cnt; } return 0; }
+cnt = 0; def lo() -> int { rw cnt; cnt = cnt + 1; return 1; } def hi() -> int { rw cnt; cnt = cnt + 10; return 4; } def tgt() -> str { rw cnt; cnt = cnt + 100; return "abcdef"; } def main() { s = tgt()[lo():hi()]; if (s == "bcd") { return cnt; } return 0; }
 --- exit 111
 
 === s85-2
@@ -145,7 +145,7 @@ def f(a) -> int { r: [int] = a[1:3]; return r.len; } def main() { return f([10, 
 === s85-5
 # スライスの評価順は対象→下限→上限（回帰）
 --- run noeol
-log = ""; def tgt() -> str { log = log + "T"; return "abcdef"; } def lo2() -> int { log = log + "L"; return 1; } def hi2() -> int { log = log + "H"; return 4; } def main() { s = tgt()[lo2():hi2()]; if (log == "TLH" && s == "bcd") { return 42; } return 0; }
+log = ""; def tgt() -> str { rw log; log = log + "T"; return "abcdef"; } def lo2() -> int { rw log; log = log + "L"; return 1; } def hi2() -> int { rw log; log = log + "H"; return 4; } def main() { s = tgt()[lo2():hi2()]; if (log == "TLH" && s == "bcd") { return 42; } return 0; }
 --- exit 42
 
 === s65-1
@@ -562,6 +562,7 @@ class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [N
 --- run
 calls = 0
 def get_edge():
+    rw calls
     calls = calls + 1
     <- (7, 8, 9)
 edge = [(1, 2, 3), (4, 5, 6)]
@@ -1247,9 +1248,9 @@ false
 === s220-1
 --- run
 order = 0;
-def source() -> [int] { order = order * 10 + 1; return [11, 22, 33]; }
-def lo() -> int { order = order * 10 + 2; return -2; }
-def hi() -> int { order = order * 10 + 3; return 100; }
+def source() -> [int] { rw order; order = order * 10 + 1; return [11, 22, 33]; }
+def lo() -> int { rw order; order = order * 10 + 2; return -2; }
+def hi() -> int { rw order; order = order * 10 + 3; return 100; }
 def main() {
     part = source()[lo():hi()];
     print(order, part[0], part[1]);
@@ -1353,7 +1354,7 @@ class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v; } def bump(s
 # 要素アドレスの逃避（ポインタ・rw 要素引数）と型不明の引数への
 # 逃避では、キャッシュを禁止して直接計算に倒すため古くならない
 --- run
-def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown_mut2(x) { x[0][0] = 99; } def main() { a = [1, 2, 3]; print(a.sum(0..3)); p = &a[0]; *p = 10; print(a.sum(0..3)); b = [1, 2, 3]; print(b.sum(0..3)); setelem(b[1]); print(b.sum(0..3)); c = [1, 2, 3]; print(c.sum(0..3)); unknown_mut(c); print(c); print(c.sum(0..3)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); unknown_mut2(g); print(g[0].sum(0..2)); return 0; }
+def setelem(rw x: int) { x = 50; } def unknown_mut(rw x: [int]) { x[0] = 99; } def unknown_mut2(rw x: [[int]]) { x[0][0] = 99; } def main() { a = [1, 2, 3]; print(a.sum(0..3)); p = &a[0]; *p = 10; print(a.sum(0..3)); b = [1, 2, 3]; print(b.sum(0..3)); setelem(b[1]); print(b.sum(0..3)); c = [1, 2, 3]; print(c.sum(0..3)); unknown_mut(c); print(c); print(c.sum(0..3)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); unknown_mut2(g); print(g[0].sum(0..2)); return 0; }
 --- out
 6
 15
@@ -1371,7 +1372,7 @@ def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown
 # 入れ子添字・型不明経由のいずれも要素ストアの無効化を通る。
 # 個数形は新しい配列を作るのでキャッシュは最初から無い
 --- run
-def unknown_in(x) { >> x[0]; } def main() { a = [1, 2]; print(a.sum(0..2)); >> a[0]; print(a.sum(0..2)); >> a[1], a[0]; print(a.sum(0..2)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); >> g[0][1]; print(g[0].sum(0..2)); >> n, b[n]; print(b.sum(0..3)); unknown_in(a); print(a.sum(0..2)); return 0; }
+def unknown_in(rw x: [int]) { >> x[0]; } def main() { a = [1, 2]; print(a.sum(0..2)); >> a[0]; print(a.sum(0..2)); >> a[1], a[0]; print(a.sum(0..2)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); >> g[0][1]; print(g[0].sum(0..2)); >> n, b[n]; print(b.sum(0..3)); unknown_in(a); print(a.sum(0..2)); return 0; }
 --- stdin
 9
 8 7
@@ -1434,12 +1435,14 @@ one dne
 --- run
 calls = 0
 def needle() -> int:
+    rw calls
     calls += 1
     return -7
 def count_sevens(ro a: [int]) -> int:
     return a.count(needle())
 class Key:
     def __eq__(self, other: Key) -> bool:
+        rw calls
         calls += 1
         return true
 def main():
@@ -1530,7 +1533,7 @@ def main() {
 === s197-3
 # 型不明の書き込み後は、現在の成分スロットが指す値を複製する。
 --- run
-def replace(p, child) {
+def replace(rw p, child) {
     p[0] = child;
     return 0;
 }
@@ -1549,6 +1552,7 @@ def main() {
 trace = 0
 g = (1, 2)
 def mark(n: int) -> int {
+    rw trace, g
     trace = trace * 10 + n;
     g = (n, n);
     return n;
@@ -1591,6 +1595,7 @@ class Parity {
     value: int;
     def __init__(self, value: int) { self.value = value; }
     def __ne__(self, other: Parity) -> bool {
+        rw calls
         calls += 1;
         return self.value % 2 != other.value % 2;
     }
@@ -1628,7 +1633,7 @@ false true true 42
 === s209-2
 # 要素の評価回数、空配列、整数の全幅、汎用経路の評価順。
 --- run
-g = 0; def value() -> int { g = g * 10 + 1; return -5000000000; } def count() -> int { g = g * 10 + 2; return 2; } def main() { a = [value()] * (1 + 2); b = 0 * [value()]; c = [value()] * -1; d = count() * [value()]; print(a.len, a[-1], b.len, c.len, d.sum(), g); }
+g = 0; def value() -> int { rw g; g = g * 10 + 1; return -5000000000; } def count() -> int { rw g; g = g * 10 + 2; return 2; } def main() { a = [value()] * (1 + 2); b = 0 * [value()]; c = [value()] * -1; d = count() * [value()]; print(a.len, a[-1], b.len, c.len, d.sum(), g); }
 --- out
 3 -5000000000 0 0 -10000000000 11112
 
@@ -1636,6 +1641,7 @@ g = 0; def value() -> int { g = g * 10 + 1; return -5000000000; } def count() ->
 --- run
 calls = 0;
 def values() -> [int] {
+    rw calls
     calls += 1;
     return [5000000000, -7000000000, 42];
 }
@@ -1680,6 +1686,7 @@ def main() { a = [1, 2, 3]; r = 1..3; print(a.sum(r), a.sum(r)); a[2] = 40; b: [
 --- run
 calls = 0;
 def values() -> [int] {
+    rw calls
     calls += 1;
     return [-7, 5000000000, -1, 5000000000];
 }

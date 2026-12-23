@@ -943,6 +943,9 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
                     GenHolder* h = gen_find_local(gs, cap->src_offset);
                     if (h) {
                         h->has_escape = true;
+                        if (cap->by_ref) {
+                            h->disqualified = true;
+                        }
                         GenLambdaSite* s = calloc(1,
                             sizeof(GenLambdaSite));
                         s->lambda = e;

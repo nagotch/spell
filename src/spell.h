@@ -344,6 +344,22 @@ struct Capture {
     bool keep_tuple_box;
     Type* type;
     Capture* next;
+    // `rw` の借用: 環境には値の複製でなく、外側の変数のアドレスを置く
+    bool by_ref;
+    // `rw` を持つ関数値の捕捉。これを持つ関数も値として持ち出せない
+    bool restricted;
+    // この捕捉を使う箇所の数。`x = v` の代入先として解決しただけの
+    // 捕捉は 0 に戻り、捨てる
+    int refs;
+};
+
+// 関数が `rw` で借りたグローバル
+typedef struct RwName RwName;
+struct RwName {
+    char* name;
+    int len;
+    Token* tok;
+    RwName* next;
 };
 
 // コンパイラ組み込みプリミティブ。セルフホスト向けに、
@@ -618,6 +634,8 @@ typedef struct InputDim {
 } InputDim;
 struct Node {
     NodeKind kind;
+    // ファイル直下でグローバルを束縛する位置の印
+    bool gvar_decl;
     Op op;
     Node* left_child;
     Node* right_child;
@@ -1068,6 +1086,14 @@ struct Function {
     Class* klass;
     // ラムダのときだけ使う
     bool is_lambda;
+    // トップレベル文をまとめた関数（`TESTCASE` 本体を含む）。
+    // グローバルを `rw` なしで書き換えられる
+    bool is_script;
+    RwName* rw_globals;
+    // 内側の関数が `rw` で借りるローカルのスロットと、書き換えられない
+    // 配列の要素を借りているループ変数のスロット（添字はスロット番号）
+    unsigned char* rw_borrowed;
+    unsigned char* frozen_slots;
     // 式本体ラムダ（`=> 式`・旧 `-> 式`・プレースホルダ）の印。
     // 本体式が void 呼び出しなら void ラムダになり、`-> void` の
     // ときは非 void 式をエラーにする
@@ -1120,6 +1146,11 @@ struct LVar {
     bool referenced;
     bool implicit_read; // 定義が見つかるまで読み取りに割り当てた仮のスロット
     bool keep_tuple_box;
+    bool is_param;
+    // `rw` を持つ関数値を束縛した変数。呼び出しにだけ使える
+    bool restricted;
+    // 本体を解析し終える前の自己参照で、呼び出しでなく値として使った位置
+    Token* value_tok;
 };
 
 struct Field {

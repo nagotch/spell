@@ -465,7 +465,7 @@ def main() {
 --- run
 si = 0
 xmm0 = 40
-def bump() { si = si + 1; }
+def bump() { rw si; si = si + 1; }
 def main() {
     bump();
     bump();

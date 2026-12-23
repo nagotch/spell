@@ -175,7 +175,7 @@ def main():
             ("dyn_len.sp", "def work(n: int) { a = [0; n]; print(a[0]); }\n"),
             ("append_ok.sp", "a = [1, 2]\na.append(3)\n<< a[2]\n"),
             ("grow_rw.sp", "def grow(rw a: [int]) { a.append(3); }\ndef main() { a = [1, 2]; grow(a); print(a[2]); }\n"),
-            ("grow_glob.sp", "a = [1, 2]\ndef grow() { a.append(3); }\ngrow()\n<< a[2]\n"),
+            ("grow_glob.sp", "a = [1, 2]\ndef grow() { rw a; a.append(3); }\ngrow()\n<< a[2]\n"),
             ("empty_loop.sp", "a = [1, 2]\nfor i in 0..0 { << a[i + 10] }\n"),
             ("guarded_loop.sp", "a = [1, 2]\nfor i in a.len { if i + 1 < a.len { << a[i + 1] } }\n"),
             # 端が配列内、または端の周が実行されると言えない形

@@ -57,7 +57,7 @@ def main() {
 # a[p] の添字は一度だけ評価される（副作用の回数で固定する）
 --- run
 calls = 0;
-def mk() -> Pos2 { calls = calls + 1; return {1, 0}; }
+def mk() -> Pos2 { rw calls; calls = calls + 1; return {1, 0}; }
 def main() {
     a = [[1, 2], [3, 4]];
     print(a[mk()]);

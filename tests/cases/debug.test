@@ -233,7 +233,7 @@ def check(s: str, i: int) -> bool { return s[i] == "a"; }
 def main() { print(check("a", 1)); }
 --- flags --debug
 --- message
-prelude.sp: 52行目
+prelude.sp: 53行目
 
 === s204-7
 --- runtime-error noeol

@@ -418,9 +418,10 @@ def main() { s = f"{1}\0\xff{2}"; print(s.len, s[1] == "\0", s[2] == "\xff", s[3
 shared = "A";
 calls = 0;
 class Text {
-    def __str__(self) -> str { calls = calls * 10 + 1; return shared; }
+    def __str__(self) -> str { rw calls; calls = calls * 10 + 1; return shared; }
 }
 def change() -> int {
+    rw calls
     calls = calls * 10 + 2;
     shared.__setitem__(0, "Z");
     return 9;

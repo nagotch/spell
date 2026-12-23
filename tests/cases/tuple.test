@@ -331,7 +331,7 @@ def main() { a: [(int, int)] = [(1, 2), (3, 4)]; for e in a { print(e); } for p,
 
 === s162-5
 --- run
-class Holder { t: (int, int); def __init__(self, t: (int, int)) { self.t = t; } } def ident(t: (int, int)) -> (int, int) { return t; } g: (int, int) = (1, 2); def main() { a: [(int, int)] = [(2, 1), (1, 5)]; h = Holder(a[0]); a[0] = (9, 9); print(h.t); g = a[1]; a[1] = (8, 8); print(g); print(ident(a[0])); d: Dict<(int, int), int> = Dict(zero_int); d[(1, 2)] = 42; print(d[(1, 2)]); e: Dict<int, (int, int)> = Dict(() -> (int, int) => (0, 0)); e[1] = a[0]; a[0] = (6, 6); print(e[1]); nested = ((1, 2), 3); print(nested[0]); x = (10, 20); cap: fn() -> (int, int) = () -> (int, int) => x; x = (30, 40); print(cap()); print(x); return 0; }
+class Holder { t: (int, int); def __init__(self, t: (int, int)) { self.t = t; } } def ident(t: (int, int)) -> (int, int) { return t; } g: (int, int) = (1, 2); def main() { rw g; a: [(int, int)] = [(2, 1), (1, 5)]; h = Holder(a[0]); a[0] = (9, 9); print(h.t); g = a[1]; a[1] = (8, 8); print(g); print(ident(a[0])); d: Dict<(int, int), int> = Dict(zero_int); d[(1, 2)] = 42; print(d[(1, 2)]); e: Dict<int, (int, int)> = Dict(() -> (int, int) => (0, 0)); e[1] = a[0]; a[0] = (6, 6); print(e[1]); nested = ((1, 2), 3); print(nested[0]); x = (10, 20); cap: fn() -> (int, int) = () -> (int, int) => x; x = (30, 40); print(cap()); print(x); return 0; }
 --- out
 (2, 1)
 (1, 5)
@@ -596,7 +596,8 @@ class B {
 }
 def capture() -> int:
     t = (4, 5)
-    f = () -> int =>:
+    def f() -> int:
+        rw t
         ptr = &t
         t = (6, 7)
         return (*ptr)[0] * 10 + t[0]

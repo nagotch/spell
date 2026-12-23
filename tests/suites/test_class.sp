@@ -1076,6 +1076,7 @@ def t095() {
 # 差分テスト用の決定的疑似乱数（LCG）
 seg_seed = 987654321;
 def seg_rnd(n: int) -> int {
+    rw seg_seed
     seg_seed = (seg_seed * 1103515245 + 12345) % 2147483648;
     return seg_seed % n;
 }
@@ -1346,7 +1347,7 @@ def t102() {
     return r;
 }
 kcell108 = [0];
-def nextk108() -> str { kcell108[0] = kcell108[0] + 1; return "k"; }
+def nextk108() -> str { rw kcell108; kcell108[0] = kcell108[0] + 1; return "k"; }
 def t103() {
     d: Dict<str, [int]> = Dict(zero_array);
     d[nextk108()].append(7);
@@ -1420,6 +1421,7 @@ def t108() {
 # DSU の差分テスト用の決定的疑似乱数（LCG。seg 系と種を変える）
 dsu_seed = 555444333;
 def dsu_rnd(n: int) -> int {
+    rw dsu_seed
     dsu_seed = (dsu_seed * 1103515245 + 12345) % 2147483648;
     return dsu_seed % n;
 }
@@ -1556,6 +1558,7 @@ def t111() {
 # 小定理とは独立の計算で突き合わせる）
 mint_seed = 987654321;
 def mint_rnd(n: int) -> int {
+    rw mint_seed
     mint_seed = (mint_seed * 1103515245 + 12345) % 2147483648;
     return mint_seed % n;
 }
@@ -1952,7 +1955,7 @@ g125reg: [Pub125] = [];
 
 class Pub125 {
     v: int;
-    def __init__(self, v: int) { self.v = v; g125reg.append(self); }
+    def __init__(self, v: int) { rw g125reg; self.v = v; g125reg.append(self); }
 }
 
 def t125() {
@@ -2099,6 +2102,7 @@ def t135() {
 g125fill: [F125] = [];
 
 def f125_fillret() -> F125 {
+    rw g125fill
     x = F125(5);
     a = [x; 3];
     g125fill = a;
@@ -2123,6 +2127,7 @@ class R125 {
     v: int;
     def __init__(self, v: int) { self.v = v; }
     def __lt__(self, o: R125) -> bool {
+        rw g125sink
         g125sink.append(o);
         return self.v < o.v;
     }
@@ -2190,7 +2195,9 @@ def t140() {
     # られる。数えられないと、トップレベル側でそのグローバルが
     # 所有扱いされ、ラムダが保持した旧い値が付け替えで解放
     # されてしまう
-    f = () -> int =>:
+    rw g125lam
+    def f() -> int:
+        rw g125lamreg
         g125lamreg.append(g125lam);
         return 0;
     g125lam = F125(42);
@@ -2204,6 +2211,7 @@ g125greg: [Gen125<int>] = [];
 class Gen125<T> {
     v: T;
     def __init__(self, v0: T) {
+        rw g125greg;
         self.v = v0;
         g125greg.append(self);
     }
@@ -2221,6 +2229,7 @@ def t141() {
 g125fill2: [F125] = [];
 
 def f125_putfill(p: F125) {
+    rw g125fill2
     a = [p; 2];
     g125fill2 = a;
 }
@@ -2452,6 +2461,7 @@ def t155() {
 g125store: F125 = F125(0);
 
 def f125_setg() {
+    rw g125store
     x = F125(1);
     g125store = (x = F125(5));
 }

@@ -16,12 +16,14 @@ def nested239(a: [[int]]) -> int { return a[-1][0] if a.len > 0 else 0; }
 def chars239(a: [char]) -> int { return a[-1]; }
 
 def mutate239(a: [int]) -> int {
+    a := a;
     a[0] = 40;
     a.append(2);
     return a[0] + a[-1];
 }
 
 def recurse239(a: [int], n: int) -> int {
+    rw g239;
     if n == 0 { g239[0] = 30; return a[0]; }
     return recurse239(a, n - 1);
 }
@@ -31,6 +33,7 @@ def even239(a: [int], n: int) -> int {
     return odd239(a, n - 1);
 }
 def odd239(a: [int], n: int) -> int {
+    rw g239;
     g239[0] = 31;
     return even239(a, n - 1);
 }
@@ -45,15 +48,15 @@ def field239(a: [int], box: Box239) -> int {
 }
 
 def write239(rw a: [int]) { a[0] = 50; }
-def through239(a: [int]) -> int { write239(a); return a[0]; }
+def through239(a: [int]) -> int { a := a; write239(a); return a[0]; }
 def alias239(a: [int], rw b: [int]) -> int {
     b[0] = 51;
     return a[0];
 }
 
-def pointer239(a: [int]) -> int { p = &a[0]; *p = 53; return a[0]; }
+def pointer239(a: [int]) -> int { a := a; p = &a[0]; *p = 53; return a[0]; }
 def identity239(a: [int]) -> [int] { return a; }
-def escape239(a: [int]) { g239 = a; }
+def escape239(a: [int]) { rw g239; g239 = a; }
 
 def main() {
     a = [5, 6];

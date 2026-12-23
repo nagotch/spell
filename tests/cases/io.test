@@ -377,7 +377,7 @@ def main() { >> n a-[n] m-; print(a); print(m); return 0; }
 === s131-15
 --- run
 cnt = 0;
-def f() -> int { cnt = cnt + 1; return 3; }
+def f() -> int { rw cnt; cnt = cnt + 1; return 3; }
 def main() { >> a-[f()]; print(cnt); print(a); return 0; }
 --- stdin
 1 2 3
@@ -496,7 +496,7 @@ SHV-2
 
 === s151-21
 --- run
-n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { n = n + 10; return "/"; } def main() { print(cnt(), cnt(), sep=cs(), end=cs()); print(""); print(n); return 0; }
+n = 0; def cnt() -> int { rw n; n = n + 1; return n; } def cs() -> str { rw n; n = n + 10; return "/"; } def main() { print(cnt(), cnt(), sep=cs(), end=cs()); print(""); print(n); return 0; }
 --- out
 1/2/
 22

@@ -47,8 +47,8 @@ def t046() { m = 1; for i in 62 { m = m * 2; } m = m * 2 - 1; c = 0; for i in m.
 cnt = 0;
 g98 = [1, 2, 3];
 def get98() -> [int] { return g98; }
-def bump98(a: [int]) -> int { for x in a { x = x + 1; } return a[0] * 100 + a[1] * 10 + a[2]; }
-def bump() { cnt = cnt + 1; return cnt; }
+def bump98(a: [int]) -> int { a := a; for x in a { x = x + 1; } return a[0] * 100 + a[1] * 10 + a[2]; }
+def bump() { rw cnt; cnt = cnt + 1; return cnt; }
 def sum2(a, b) { return a + b; }
 def t047() { a = 1; b = 2; a, b = b, a; x = 0; y = 0; x, y = 5, x + 10; return a * 1000 + b * 100 + x * 10 + y; }
 def t048() { arr = [7, 8]; arr[0], arr[1] = arr[1], arr[0]; return arr[0] * 10 + arr[1]; }
@@ -237,7 +237,7 @@ def t107() { a = [1, 2, 3]; r = 0; for x in a { x = x + 1; } else { r = 7; } ret
 # で、書き戻しはどこにも届かない（t109 より先に走る前提）
 def t108() { for x in get98() { x = 99; } return g98[0] * 100 + g98[1] * 10 + g98[2]; }
 # グローバル配列は借用でき、書き戻しが届く
-def t109() { for x in g98 { x = x + 1; } return g98[0] * 100 + g98[1] * 10 + g98[2]; }
+def t109() { rw g98; for x in g98 { x = x + 1; } return g98[0] * 100 + g98[1] * 10 + g98[2]; }
 # 添え字で辿れる配列も借用できる
 def t110() { g = [[1, 2], [3, 4]]; for x in g[0] { x = x + 1; } return g[0][0] * 100 + g[0][1] * 10 + g[1][0]; }
 # 書き戻しの格納は束縛の原則どおり複製する（書き戻した
@@ -277,7 +277,7 @@ class SBox104 {
     }
 }
 g127 = 0;
-def inc127() { g127 = g127 + 1; return 1; }
+def inc127() { rw g127; g127 = g127 + 1; return 1; }
 def t123() { t = "abc"; for c in t { c = "z"; } r = 0; if (t == "z" * 3) { r = r + 1; } if ("abc" == chr(97) + chr(98) + chr(99)) { r = r + 10; } return r; }
 def t124() { s = "hello"; u = s[0]; for c in u { c = "X"; } r = 0; if (u == "X") { r = r + 1; } if (s[0] == "h") { r = r + 10; } return r; }
 def t125() { b = SBox104("abc"); for c in b.s { c = "z"; } r = 0; if (b.s == "z" * 3) { r = r + 1; } if ("abc" == chr(97) + chr(98) + chr(99)) { r = r + 10; } return r; }
@@ -299,7 +299,7 @@ def t132() { s = 0; c = 0; for i in 5..0 { s = s + i; c = c + 1; } r = s * 10 + 
 def t133() { r = 0; q = (0..3).rev; for i in q { r = r * 10 + i; } s = 0; q2 = (1..=3).rev; for i in q2 { s = s * 10 + i; } return r * 1000 + s; }
 def t134() { r = 0..3; c = 0; for i in r { r.lo = 99; r = 0..100; c = c + 1; } n = 4; c2 = 0; for i in n { n = 100; c2 = c2 + 1; } return c * 10 + c2; }
 g135 = 0;
-def inc135() { g135 = g135 + 1; return g135; }
+def inc135() { rw g135; g135 = g135 + 1; return g135; }
 def t135() { s = 0; for i in inc135()..inc135() + 1 { s = s + i; } return s * 10 + g135; }
 def t136() { lo = 9223372036854775806; c = 0; for i in lo..=9223372036854775807 { c = c + 1; } hi = 0 - 9223372036854775807 - 1; lo2 = hi + 1; c2 = 0; for i in lo2..=hi { c2 = c2 + 1; } c3 = 0; for i in lo..9223372036854775807 { c3 = c3 + 1; } return c * 100 + c2 * 10 + c3; }
 def t137() { a = Range(0, 3, 5); s = 0; for i in a { s = s + i; } b = Range(3, 0, 2); t = 0; for i in b { t = t + i; } c = Range(0, 3, 1); u = 0; for i in c { u = u + i; } return s * 100 + t * 10 + u; }
@@ -316,7 +316,7 @@ def t140() { s = 0; for x in mk140() { x = x * 10; s = s + x; } return s; }
 def t141() { a = [[1], [2]]; for x in a + a { x[0] = 99; } return a[0][0] * 10 + a[1][0]; }
 def t142() { a = [1, 2, 3]; s = 0; for x in a + a { a[0] = 99; s = s + x; } return s; }
 g143 = [1, 2, 3];
-def sum143(ro a: [int]) -> int { s = 0; for x in a { g143[0] = 99; s = s + x; } return s; }
+def sum143(ro a: [int]) -> int { rw g143; s = 0; for x in a { g143[0] = 99; s = s + x; } return s; }
 def t143() { return sum143(g143) * 1000 + g143[0]; }
 def t144() {
     a = [[1], [2]];
@@ -328,7 +328,7 @@ def t144() {
 }
 def t145() { s = "abc"; n = 0; for c in s { c = "z"; if (s[0] == "a") { n = n + 1; } } if (s == "zzz") { return 10 + n; } return 0; }
 g146 = "abc";
-def f146() -> int { for c in g146 { c = "z"; return 1; } return 0; }
+def f146() -> int { rw g146; for c in g146 { c = "z"; return 1; } return 0; }
 def t146() { s = "abc"; for c in s { c = "z"; break; } r = f146(); v = 0; if (s == "zbc") { v = v + 100; } if (g146 == "abc") { v = v + 1; } return v + r * 10; }
 def t147() { s = "abc"; i = 0; for c in s { if (i == 0) { c = ""; } if (i == 1) { c = "zz"; } i = i + 1; } for c in "abc" { c = "z"; } if (s == "azc") { return 11; } return 0; }
 def mk148() -> [char] { c: [char] = [97, 98]; return c; }
@@ -682,17 +682,17 @@ def t104() {
 # 対象の配列を変更すると、アドレス先行の旧順序では古いブロック
 # へ書いて壊れていた
 g158 = [[1], [2], [3]]
-def grow158() -> [int] { i = 0; while (i < 50) { g158.append([i]); i += 1; } return [9, 9, 9]; }
-def t158() { g158[0] = grow158(); return g158.len * 1000 + g158[0][0] * 10 + g158[0].len; }
+def grow158() -> [int] { rw g158; i = 0; while (i < 50) { g158.append([i]); i += 1; } return [9, 9, 9]; }
+def t158() { rw g158; g158[0] = grow158(); return g158.len * 1000 + g158[0][0] * 10 + g158[0].len; }
 g159 = [1, 2, 3]
-def grow159() -> int { i = 0; while (i < 50) { g159.append(i); i += 1; } return 9; }
-def t159() { g159[0] = grow159(); return g159.len * 100 + g159[0]; }
+def grow159() -> int { rw g159; i = 0; while (i < 50) { g159.append(i); i += 1; } return 9; }
+def t159() { rw g159; g159[0] = grow159(); return g159.len * 100 + g159[0]; }
 g160 = [1, 2, 3]
-def reb160() -> int { g160 = [10, 20, 30, 40]; return 9; }
-def t160() { g160[1] = reb160(); return g160.len * 100 + g160[1]; }
+def reb160() -> int { rw g160; g160 = [10, 20, 30, 40]; return 9; }
+def t160() { rw g160; g160[1] = reb160(); return g160.len * 100 + g160[1]; }
 g161: [int] = []
-def fr161() -> int { g161.append(1); return 9; }
-def gr161() -> int { g161.append(2); return 0; }
+def fr161() -> int { rw g161; g161.append(1); return 9; }
+def gr161() -> int { rw g161; g161.append(2); return 0; }
 def t161() { a = [0, 0, 0]; a[gr161()] = fr161(); return g161[0] * 1000 + g161[1] * 100 + a[0]; }
 class Hold162 {
     arr: [int];
@@ -704,28 +704,28 @@ def t162() { g162.arr[0] = grow162(); return g162.arr.len * 100 + g162.arr[0]; }
 def idx163() -> int { return 1; }
 def t163() { a = [10, 20, 30]; a[idx163()] += 5; a[0] += a[1]; d = Dict<str, int>(zero_int); d["k"] += 7; d["k"] += 1; s = [1, 2, 3]; s[2] *= 10; return a[1] * 100000 + a[0] * 1000 + d["k"] * 100 + s[2]; }
 g164 = [[1], [2], [3]]
-def f164() -> [int] { g164[0] = [7]; return [9, 9]; }
-def t164() { i = 0; while (i < 20) { g164[0] = f164(); i += 1; } return g164[0][0] * 100 + g164[0].len * 10 + g164.len; }
+def f164() -> [int] { rw g164; g164[0] = [7]; return [9, 9]; }
+def t164() { rw g164; i = 0; while (i < 20) { g164[0] = f164(); i += 1; } return g164[0][0] * 100 + g164[0].len * 10 + g164.len; }
 
 # 複合代入の格納先の再解決: 値の読み取りは右辺より前（退避スロット）
 # だが、格納は右辺評価の後、その時点で対象コンテナが現在持って
 # いる配列へ行う。右辺が対象を伸長・付け替えすると、退避した基底
 # のままでは更新が旧ブロックへ行って黙って失われていた
 g165 = [10, 20]
-def grow165() -> int { i = 0; while (i < 200) { g165.append(0); i += 1; } return 5; }
+def grow165() -> int { rw g165; i = 0; while (i < 200) { g165.append(0); i += 1; } return 5; }
 def t165() { g165[0] += grow165(); return g165.len * 1000 + g165[0]; }
 g166 = [10, 20]
-def ow166() -> int { g166[0] = 100; return 5; }
+def ow166() -> int { rw g166; g166[0] = 100; return 5; }
 def t166() { g166[0] += ow166(); return g166[0]; }
 g167 = [[1, 2], [3, 4]]
-def rep167() -> int { g167[0] = [50, 60]; return 5; }
+def rep167() -> int { rw g167; g167[0] = [50, 60]; return 5; }
 def t167() { g167[0][1] += rep167(); return g167[0][0] * 100 + g167[0][1]; }
 class Obj168 {
     f: int;
     def __init__(self, v: int) { self.f = v; }
 }
 g168 = [Obj168(10)]
-def rep168() -> int { g168[0] = Obj168(100); return 5; }
+def rep168() -> int { rw g168; g168[0] = Obj168(100); return 5; }
 def t168() { g168[0].f += rep168(); return g168[0].f; }
 class Inner169 {
     f: int;
@@ -739,7 +739,7 @@ g169 = Hold169(Inner169(10))
 def rep169() -> int { g169.inner = Inner169(100); return 5; }
 def t169() { g169.inner.f += rep169(); return g169.inner.f; }
 g170 = [[0, 0], [0, 0]]
-def rep170() -> int { g170[0] = [9, 9]; return 5; }
+def rep170() -> int { rw g170; g170[0] = [9, 9]; return 5; }
 def t170() { pos = {0, 1}; g170[pos] += rep170(); return g170[0][0] * 10 + g170[0][1]; }
 d171 = Dict<str, int>(zero_int)
 e171 = Dict<str, int>(zero_int)
@@ -754,10 +754,10 @@ d172 = Dict<str, Obj172>(() -> Obj172 => Obj172(0))
 def rep172() -> int { d172["k"] = Obj172(100); return 5; }
 def t172() { d172["k"] = Obj172(10); d172["k"].f += rep172(); return d172["k"].f; }
 c173: [char] = [97, 98]
-def grow173() -> int { i = 0; while (i < 200) { c173.append(99); i += 1; } return 1; }
+def grow173() -> int { rw c173; i = 0; while (i < 200) { c173.append(99); i += 1; } return 1; }
 def t173() { c173[0] += grow173(); return c173[0] * 1000 + c173.len; }
 g174 = [[9, 9]]
-def reb174() -> int { g174 = [[100, 200]]; return 5; }
+def reb174() -> int { rw g174; g174 = [[100, 200]]; return 5; }
 def t174() { g174[0][0] += reb174(); return g174[0][0] * 100 + g174[0][1]; }
 def grow175(rw xs: [int]) -> int { i = 0; while (i < 200) { xs.append(0); i += 1; } return 5; }
 def t175() { a = [10, 20]; a[0] += grow175(a); return a.len * 100 + a[0]; }
@@ -769,7 +769,7 @@ def t175() { a = [10, 20]; a[0] += grow175(a); return a.len * 100 + a[0]; }
 # 解放済みになっていた（範囲エラーや黙った化け）。読みを
 # ND_COPY で包み、右辺より前に値の実体を確保する
 g176 = [[1], [2]]
-def reb176() -> [int] { g176 = [[9], [9]]; return [5]; }
+def reb176() -> [int] { rw g176; g176 = [[9], [9]]; return [5]; }
 def t176() { g176[0] += reb176(); return g176[0][0] * 1000 + g176[0][1] * 100 + g176[0].len * 10 + g176[1][0]; }
 class Hold177 {
     arr: [[int]];
@@ -786,13 +786,13 @@ g178 = Hold178([1, 2])
 def reb178() -> [int] { g178.arr = [9, 9]; return [5]; }
 def t178() { g178.arr += reb178(); return g178.arr[2] * 1000 + g178.arr.len; }
 g179 = [[[1], [2]], [[3], [4]]]
-def rep179() -> [int] { g179[0] = [[9], [9]]; return [5]; }
+def rep179() -> [int] { rw g179; g179[0] = [[9], [9]]; return [5]; }
 def t179() { g179[0][0] += rep179(); return g179[0][0][0] * 10000 + g179[0][0][1] * 1000 + g179[0][1][0] * 100 + g179[1][0][0]; }
 g180: [[char]] = [[104, 105], [106, 107]]
-def reb180() -> [char] { g180 = [[48, 48], [49, 49]]; return [33]; }
+def reb180() -> [char] { rw g180; g180 = [[48, 48], [49, 49]]; return [33]; }
 def t180() { g180[0] += reb180(); return g180[0].len * 10000 + g180[0][0] * 100 + g180[0][2] * 10 + g180[1][0]; }
 g181 = [[1, 2], [3]]
-def reb181() -> int { g181 = [[9], [9]]; return 2; }
+def reb181() -> int { rw g181; g181 = [[9], [9]]; return 2; }
 def t181() { g181[0] *= reb181(); return g181[0].len * 1000 + g181[0][0] * 100 + g181[0][3] * 10 + g181[1][0]; }
 class Val182 {
     v: int;
@@ -800,7 +800,7 @@ class Val182 {
     def __add__(self, o: Val182) -> Val182 { return Val182(self.v + o.v); }
 }
 g182 = [Val182(1), Val182(2)]
-def reb182() -> Val182 { g182 = [Val182(90), Val182(91)]; return Val182(5); }
+def reb182() -> Val182 { rw g182; g182 = [Val182(90), Val182(91)]; return Val182(5); }
 def t182() { g182[0] += reb182(); return g182[0].v * 100 + g182[1].v; }
 
 # else の付き先（コロン形式）: if の本体末尾にある内側の構文が、
@@ -1057,6 +1057,7 @@ def t210() {
 }
 
 def t211() {
+    rw cnt
     r = 0;
     cnt = 0;
     for i in 2 {
@@ -1097,7 +1098,7 @@ class It213 {
     def __init__(self, n: int) { self.n = n; self.i = 0; }
     def __has_next__(self) -> bool { return self.i < self.n; }
     def __next__(self) -> int { self.i = self.i + 1; return self.i; }
-    def __set_current__(self, v: int) { log201.append(v); }
+    def __set_current__(self, v: int) { rw log201; log201.append(v); }
 }
 class Coll201 {
     def __iter__(self) -> It213 { return It213(3); }
@@ -1114,6 +1115,7 @@ def t213() {
 # `-> void`（値なし return の早期離脱と末尾落ち）
 g214 = 0
 def h214(x: int) -> void {
+    rw g214
     ?x == 0: return;
     g214 = g214 + 1;
 }
@@ -1141,20 +1143,25 @@ def t215() {
 }
 
 # ラムダの `-> void`
-g216 = []
+class Box216:
+    xs: [int]
+    def __init__(self):
+        self.xs = []
+g216 = Box216()
 def t216() {
     h = (x: int) -> void =>:
         ?x == 0: return;
-        g216.append(x);
+        g216.xs.append(x);
     h(0);
     h(5);
     h(7);
-    return g216.sum();
+    return g216.xs.sum();
 }
 
 # 宣言 void 関数の関数値としての受け渡し（fn 型の戻り位置）
 g217 = 0
 def h217(x: int) -> void {
+    rw g217
     g217 = g217 + x;
 }
 def apply217(f: fn(int) -> void, v: int) {
@@ -1171,6 +1178,7 @@ def t217() {
 def tail218() { 42; }
 g218 = 0
 def h218() -> void {
+    rw g218
     g218 = 1;
     <-;
     g218 = 2;
@@ -1185,6 +1193,7 @@ def t218() {
 # 値の式は `return` と同じ行で始まる場合に限る（ブロック途中形）
 g219 = 0
 def h219():
+    rw g219
     g219 = 1
     return
     g219 = 2
@@ -1196,6 +1205,7 @@ def t219():
 # （以前は「値が返されています」エラーになった）
 g220 = 0
 def h220() -> void:
+    rw g220
     g220 = 1
     return
     g220 = 3
@@ -1207,6 +1217,7 @@ def t220():
 # （以前は「数値が必要ですが、`if`が見つかりました」エラーになった）
 g221 = 0
 def h221() -> void:
+    rw g221
     g221 = 1
     return
     if true:
@@ -1219,6 +1230,7 @@ def t221():
 # def が続く形（以前は def を式として飲もうとしてエラーになった）
 g222 = 0
 def h222() -> void:
+    rw g222
     g222 = 9
     return
 def t222():
@@ -1228,10 +1240,12 @@ def t222():
 # 糖衣 `<-` の同形（ブロック途中・ブロック末尾）
 g223 = 0
 def h223():
+    rw g223
     g223 = 1
     <-
     g223 = 2
 def k223():
+    rw g223
     g223 = g223 + 10
     <-
 def t223():
@@ -1247,6 +1261,7 @@ def t192() {
 
 g193 = 0
 def h193(x) {
+    rw g193
     ?x == 0: <-;
     g193 = g193 + 1
     <-
