@@ -244,18 +244,20 @@ def __int_str_len(n: int) -> int {
 #総長を先に数えて1回だけ確保し、添え字書き込みで
 # 埋める
 def __int_array_chars(ro a: [int]) -> [char] {
-    total = 0;
-    for i in a.len {
-        if i > 0 { total += 1; }
-        total += __int_str_len(a[i]);
+    n = a.len;
+    lens: [int] = [0; n];
+    total = n - 1 if n > 0 else 0;
+    for i in n {
+        vl = __int_str_len(a[i]);
+        lens[i] = vl;
+        total += vl;
     }
     buf: [char] = [0; total];
     pos = 0;
-    for i in a.len {
+    for i in n {
         if i > 0 { buf[pos] = 32; pos += 1; }
         v = a[i];
-        vl = __int_str_len(v);
-        stop = pos + vl;
+        stop = pos + lens[i];
         if v == 0 {
             buf[pos] = 48;
         } else {
