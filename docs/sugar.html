@@ -137,7 +137,7 @@ else:
 <h3 id="sugar-input"><code>&gt;&gt; 対象, 対象, ...</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
-  <tr><td><code>&gt;&gt; a, b</code></td><td><code>a = in; b = in</code>（左から順に読む）</td></tr>
+  <tr><td><code>&gt;&gt; a, b</code></td><td><code>a = in; b = in</code>（左から順に読む。対象の型が決まっていればその型で読み、なければ整数）</td></tr>
 </table>
 
 <figure class="code">
@@ -177,7 +177,7 @@ i@n: &gt;&gt; l[i] r[i] :: 0 &lt;= l[i] &lt; r[i] &lt;= 1e9</pre>
 <h3 id="sugar-input-str"><code>&gt;&gt;&gt; 対象, 対象, ...</code></h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
-  <tr><td><code>&gt;&gt;&gt; s, t</code></td><td><code>s = in_str; t = in_str</code>（空白区切りのトークンを左から順に読む）</td></tr>
+  <tr><td><code>&gt;&gt;&gt; s, t</code></td><td><code>s = in&lt;str&gt;; t = in&lt;str&gt;</code>（空白区切りのトークンを左から順に読む）</td></tr>
 </table>
 <p>
   対象は <code>&gt;&gt;</code> と同じく空白区切りでも並べられ、カンマと混在できます（空白区切りの継続は同じ行の中だけです）。

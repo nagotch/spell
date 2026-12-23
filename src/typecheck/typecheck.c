@@ -92,7 +92,7 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[9];
+    static BuiltinInfo table[10];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
@@ -110,6 +110,7 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         // 標準入力の全内容を [char] で返す（一括読み用）
         table[7] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
         table[8] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
+        table[9] = (BuiltinInfo){ "__spell_str_to_float", BUILTIN_STR_TO_FLOAT, 1, { chars, NULL }, &ty_float };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
@@ -314,7 +315,7 @@ void error_node(Node* node, char* fmt, ...) {
 void error_input_shadow(Token* tok) {
     Node site = { .tok = tok };
     error_node(&site,
-             "入力先`%.*s`は外側の変数と同名です（先に`:=`か型注釈で宣言するか、`= in` / `= in_str`で代入してください）",
+             "入力先`%.*s`は外側の変数と同名です（先に`:=`か型注釈で宣言するか、`= in` / `= in<str>`で代入してください）",
              tok->len, tok->str);
 }
 
@@ -1128,6 +1129,7 @@ Node* tc_slot_node(int off, Type* type, Token* tok);
 Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
 Type* elem_value_type(Type* elem);
 static Type* check_fstr(Node* node);
+static void check_index_input(Node* index, Type* base);
 static Type* check_funcref(Node* node, Type* expected);
 // タプル: ネイティブな書き換え式の組み立て。本体は
 // print 変換の後ろ（make_mcall / print_value_conv_expr の後）に置く
@@ -1974,6 +1976,8 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
         }
     }
     if (lt->kind == TY_FLOAT || rt->kind == TY_FLOAT) {
+        reject_default_int_input(node->left_child);
+        reject_default_int_input(node->right_child);
         Type* ot = lt->kind == TY_FLOAT ? rt : lt;
         bool other_ok = ot->kind == TY_FLOAT || ot->kind == TY_INT || ot->kind == TY_UNKNOWN;
         if (node->op.binop == OP_LT || node->op.binop == OP_LE) {
@@ -3639,6 +3643,10 @@ static Type* check_assign(Node* node) {
                 idx_assign->no_bind_copy = true;
                 idx_assign->left_child = idx_slot;
                 idx_assign->right_child = lhs0->right_child;
+                if (lhs0->right_child->kind == ND_INPUT) {
+                    check_index_input(lhs0->right_child,
+                        check_node(tc_slot_node(base_off, base_assign->right_child->type, lhs0->tok)));
+                }
                 check_node(idx_assign);
                 Node* idx_read = create_node(ND_LVAR);
                 idx_read->offset = idx_off;
@@ -3697,6 +3705,7 @@ static Type* check_assign(Node* node) {
         place_expected = field ? field->type : NULL;
     } else if (node->left_child->kind == ND_INDEX) {
         index_base = check_node(node->left_child->left_child);
+        check_index_input(node->left_child->right_child, index_base);
         place_expected = index_store_expected(index_base);
     }
     // 右辺への期待型: 注釈があれば注釈、なければ代入先の型
@@ -6159,6 +6168,14 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args);
         return &ty_void;
     }
+    if (node->input_klass) {
+        if (node->func && !strncmp(node->name, "__read__", 8)) {
+            return checked_return_type(node->func);
+        }
+        Type* arg_types[MAX_PARAMS];
+        int nargs = check_args_expected(node->args, arg_types, NULL);
+        return check_construct(node, node->input_klass, arg_types, nargs, NULL);
+    }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
             || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT) {
         check_node(node->args);
@@ -6249,6 +6266,13 @@ static Type* check_funcall(Node* node, Type* expected) {
         for (int i = 0; i < callee->nparams && i < MAX_PARAMS; i++) {
             expected_list[i] = callee->param_types[i];
         }
+    } else if (callee) {
+        // ジェネリック関数でも、型パラメータを含まない引数は期待型になる
+        for (int i = 0; i < callee->nparams && i < MAX_PARAMS; i++) {
+            if (!type_has_var(callee->param_types[i])) {
+                expected_list[i] = callee->param_types[i];
+            }
+        }
     } else if (builtin) {
         for (int i = 0; i < builtin->nparams; i++) {
             expected_list[i] = builtin->params[i];
@@ -6282,6 +6306,9 @@ static Type* check_funcall(Node* node, Type* expected) {
                 || (is_float_name && (at->kind == TY_INT || at->kind == TY_FLOAT)));
         if (conv) {
             Node* arg = node->args;
+            if (is_float_name) {
+                reject_default_int_input(arg);
+            }
             if (is_int_name) {
                 Node* nxt = node->next;
                 Token* tok = node->tok;
@@ -6572,7 +6599,7 @@ static Type* check_funcall(Node* node, Type* expected) {
 static Type* finalize_empty_array_receiver(Node* node, Type* obj);
 
 static bool check_field_access(Node* node, Class* klass, Field* field) {
-    if (!field->is_private) {
+    if (!field->is_private || node->input_field) {
         return true;
     }
     Class* owner = klass->origin ? klass->origin : klass;
@@ -7663,6 +7690,10 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     }
     node->func = method;
     node->klass = klass;
+    if (method->nparams == 0) {
+        error_node(node, "`__read__`は直接呼べません。`in<%.*s>`と書いて読んでください", klass->len, klass->name);
+        return &ty_unknown;
+    }
     Type* expected_list[MAX_PARAMS] = {};
     for (int i = 0; i + 1 < method->nparams && i < MAX_PARAMS; i++) {
         expected_list[i] = method->param_types[i + 1];
@@ -8811,8 +8842,29 @@ static void check_index_const(Node* node, Type* lt, Function* method) {
     }
 }
 
+// クラスの添え字に直接書いた `in` は、キーの型に従って読む
+static void check_index_input(Node* index, Type* base) {
+    if (index->kind != ND_INPUT || base->kind != TY_CLASS) {
+        return;
+    }
+    Class* klass = class_of(base);
+    Type* key = NULL;
+    int found = 0;
+    for (Function* fn = functions; fn; fn = fn->next) {
+        if (fn->klass == klass && fn->len == 11 && !memcmp(fn->name, "__getitem__", 11)
+                && fn->nparams == 2) {
+            key = fn->param_types[1];
+            found++;
+        }
+    }
+    expected_type = found == 1 ? key : NULL;
+    check_node(index);
+    expected_type = NULL;
+}
+
 static Type* check_index(Node* node) {
     Type* lt = check_node(node->left_child);
+    check_index_input(node->right_child, lt);
     Type* it = check_node(node->right_child);
     if (node->constraint_index) {
         if (lt->kind != TY_ARRAY || lt->elem->kind != TY_INT) {
@@ -10618,7 +10670,7 @@ Type* check_node(Node* node) {
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
-    if (node->kind == ND_CONDITIONAL || node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER || node->kind == ND_MCALL) {
+    if (node->kind == ND_CONDITIONAL || node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER || node->kind == ND_MCALL || node->kind == ND_INPUT) {
         my_expected = expected_type;
     }
     expected_type = NULL;
@@ -11063,9 +11115,7 @@ Type* check_node(Node* node) {
             result = check_chain(node);
             break;
         case ND_INPUT:
-            // 脱糖で選んだ読み取り関数を、従来どおり期待型なしで解決する。
-            node->kind = ND_FUNCALL;
-            result = check_funcall(node, NULL);
+            result = check_input(node, my_expected);
             break;
         case ND_RETURN:
             result = check_return(node);

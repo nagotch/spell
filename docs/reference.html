@@ -1962,20 +1962,21 @@ print(a[1], read_int())</pre>
 
 <h3 id="search-入力">入力</h3>
 <p>
-  <code>in</code> は代入の右辺だけでなく、式の途中でも使えます。
+  <code>in</code> は代入の右辺だけでなく、式の途中でも使えます。読む型は
+  <a href="#search-型に従う入力">期待型か <code>in&lt;型&gt;</code> の指定</a>で決まり、どちらも無ければ整数です。
   <code>&gt;&gt;</code> / <code>&gt;&gt;&gt;</code> の名前だけの対象は現在のスコープに束縛し、同じスコープで再入力するとその変数を更新します。
   外側にしか同名の変数がない場合はコンパイルエラーになります。内側で受け取るには <code>:=</code> または型注釈付き代入で先に宣言し、
-  外側の変数に入力するには <code>x = in</code> または <code>s = in_str</code> を使います。
+  外側の変数に入力するには <code>x = in</code> または <code>s = in&lt;str&gt;</code> を使います。
   添え字・フィールドを対象にした入力はその場所に書き込みます。
 </p>
 <table>
   <tr><th>形</th><th>内容</th></tr>
-  <tr><td><code>in</code></td><td>整数を1つ読む。負数も読める</td></tr>
-  <tr><td><code>in[n]</code></td><td>整数を n 個読んで <code>[int]</code> にする</td></tr>
-  <tr><td><code>in[h][w]</code></td><td>整数を h 行 × w 列読んで <code>[[int]]</code> にする（出力すると平らに並ぶ）</td></tr>
-  <tr><td><code>a- = in[n]</code></td><td><code>in[n]</code> の読み取りに <code>-</code> 修飾を付けた形。読んだ各値から 1 を引いて代入する</td></tr>
-  <tr><td><code>in_str</code></td><td>空白区切りのトークンを1つ読む</td></tr>
-  <tr><td><code>in_str[n]</code></td><td>トークンを n 個読んで <code>[str]</code> にする</td></tr>
+  <tr><td><code>in</code></td><td>値を1つ読む。型は期待型に従い、期待型が無ければ整数（負数も読める）</td></tr>
+  <tr><td><code>in[n]</code></td><td>n 個読んで配列にする。要素の型は期待型の要素型に従い、無ければ <code>[int]</code></td></tr>
+  <tr><td><code>in[h][w]</code></td><td>h 行 × w 列読んで二次元配列にする。無指定なら <code>[[int]]</code>（出力すると平らに並ぶ）</td></tr>
+  <tr><td><code>in&lt;型&gt;</code> / <code>in&lt;型&gt;[n]</code> / <code>in&lt;型&gt;[h][w]</code></td><td>型を式の中に書く形。<code>in&lt;(int, int, int)&gt;[m]</code> は辺を m 本読んでタプルの配列にする</td></tr>
+  <tr><td><code>a- = in[n]</code></td><td>整数を n 個読み、各値から 1 を引いて代入する（整数専用）</td></tr>
+  <tr><td><code>in_str</code> / <code>in_str[n]</code></td><td><code>in&lt;str&gt;</code> の別名。空白区切りのトークンを読む</td></tr>
   <tr><td><code>in_line</code></td><td>1行をそのまま読む（行末の改行は含まない）</td></tr>
   <tr><td><code>&gt;&gt; a, b, c</code></td><td>整数を左から順に読む。名前・添え字・フィールドを対象にできる。対象は空白区切りでも並べられ、カンマと混在できる（<code>&gt;&gt; a b, c</code>。空白区切りの継続は同じ行の中だけ）</td></tr>
   <tr><td><code>&gt;&gt;&gt; s, t</code></td><td>空白区切りのトークンを左から順に読む。対象の並べ方は <code>&gt;&gt;</code> と同じ</td></tr>
@@ -1985,10 +1986,80 @@ print(a[1], read_int())</pre>
   <tr><td><code>yn 式</code></td><td>式が真なら <code>Yes</code>、偽なら <code>No</code> を1行出す糖衣</td></tr>
 </table>
 <p>
-  整数の読み取りは、先行する空白を読み飛ばしません。読み取りのたびに区切り文字が1つ消費されるため、
-  空白1つ（または改行）で区切られた通常の入力では続けて読めますが、先頭に空白がある入力や空白の重なりでは 0 になります。
-  <code>in_str</code> は先行する空白を読み飛ばし、<code>in_line</code> は行末までをそのまま取ります。
+  整数・float・文字列の読み取りは、先行する空白（スペース・タブ・改行・CR）を読み飛ばし、直後の区切りを1文字消費します。
+  <code>in_line</code> は現在の位置から行末までをそのまま取ります。
 </p>
+
+<h4 id="search-型に従う入力">型に従う読み方</h4>
+<p>
+  期待型は、<code>in</code> がそのまま入る場所の型です。型注釈つきの変数、型の決まった変数・フィールド・要素への代入、
+  関数・メソッドの引数（型パラメータを含むものを除く）、戻り値、配列・タプルのリテラルの要素、内包表記の要素、条件式の枝が当たります。
+  二項演算の中までは伝わらないので、<code>in + 1</code> の <code>in</code> は整数です。
+  <code>in[n]</code> では期待型の要素型を使います（<code>ps: [Point] = in[n]</code>）。
+</p>
+<table>
+  <tr><th>型</th><th>読み方</th></tr>
+  <tr><td><code>int</code> / <code>inf</code></td><td>整数を1つ</td></tr>
+  <tr><td><code>float</code></td><td>トークンを1つ読み、小数として解釈する（指数表記も可。255 文字まで）</td></tr>
+  <tr><td><code>str</code></td><td>空白区切りのトークンを1つ</td></tr>
+  <tr><td>タプル</td><td>要素を左から順に</td></tr>
+  <tr><td><code>value class</code></td><td>フィールドを宣言順に。<code>__init__</code> がある場合は、フィールドを宣言順に受け取るものを通して作る（<code>mint99</code> の剰余や <code>frac</code> の約分が効く。<code>frac</code> は分子と分母の2つを読む）</td></tr>
+  <tr><td><code>__read__</code> を持つクラス</td><td><code>__read__</code> を呼ぶ（下記）</td></tr>
+</table>
+<p>
+  配列を含むタプルや値クラス、<code>__read__</code> の無い通常の <code>class</code>、<code>Dict</code> などのコンテナはコンパイルエラーです。
+  float と混ざる式（<code>x * in</code>、<code>x += in</code>、<code>float(in)</code>）の <code>in</code> は、整数として黙って読まないようにコンパイルエラーになります。
+  <code>in&lt;float&gt;</code> か <code>in&lt;int&gt;</code> と書いてください。
+</p>
+<p>
+  自作の型の読み方は、<code>self</code> を取らない <code>def __read__() -&gt; クラス名</code> で定義します。<code>value class</code> でも定義すればこちらが優先されます。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 型に従う入力</figcaption>
+<pre>value class Point:
+    x: int
+    y: int
+
+class Edge:
+    u: int
+    v: int
+    def __init__(self, u: int, v: int):
+        self.u = u
+        self.v = v
+    def __read__() -&gt; Edge:
+        return Edge(in - 1, in - 1)
+
+n = in
+s: str = in
+people: [(str, int)] = in[n]
+ps: [Point] = in[n]
+m = in
+for u, v, c in in&lt;(int, int, int)&gt;[m]:
+    print(u, v, c)
+e = in&lt;Edge&gt;
+w: float = in
+print(s, people[1], ps[1].x, e.u, e.v, w)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>2 hello
+ann 10
+bob 20
+1 2
+3 4
+1
+1 2 9
+5 6
+2.5</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 2 9
+hello (bob, 20) 3 4 5 2.5</pre>
+</figure>
 
 <figure class="code">
   <figcaption>外側と同名の変数を宣言して再入力</figcaption>
@@ -2019,8 +2090,8 @@ print(x)</pre>
 <pre>n = in
 a, b = in
 grid = in[2][3]
-s = in_str
-toks = in_str[2]
+s: str = in
+toks = in&lt;str&gt;[2]
 line = in_line
 print(n, a + b)
 print(grid)
@@ -2157,7 +2228,7 @@ false 0</pre>
   <tr><td>整数オーバーフロー</td><td>2の補数で巻き戻る（エラーにはならない）</td></tr>
   <tr><td>引数の上限</td><td>関数は引数6つまで。超えるとエラー</td></tr>
   <tr><td>型引数の上限</td><td>ジェネリクスの型パラメータは、型と数値を合わせて4つまで</td></tr>
-  <tr><td>入力の形式</td><td><code>in</code> は空白を読み飛ばさない（§13）。入力が尽きた後の読み取りは不定</td></tr>
+  <tr><td>入力の形式</td><td>型に合わない入力は検査されない。入力が尽きた後の読み取りは不定（§13）</td></tr>
   <tr><td>フレーム配列の寿命</td><td>配列リテラルはヒープに作られ、フィールドへの代入でも複製されるため、関数の終了後に宙に浮くことはない</td></tr>
 </table>
 <p>
@@ -2222,12 +2293,12 @@ false 0</pre>
   <tr><td><a href="lib/read_file.html"><code>read_file(path: str) -&gt; FileData</code></a></td><td>ファイル全体を読む</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/write_file.html"><code>write_file(path: str, text: str) -&gt; bool</code></a></td><td>ファイルへ書き出す</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/read_int.html"><code>read_int() -&gt; int</code></a></td><td>整数を1つ読む（<code>in</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_ints.html"><code>read_ints(n: int) -&gt; [int]</code></a></td><td>整数を n 個読む（<code>in[n]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_ints2.html"><code>read_ints2(h: int, w: int) -&gt; [[int]]</code></a></td><td>整数を h 行 × w 列で読む（<code>in[h][w]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
+  <tr><td><a href="lib/read_ints.html"><code>read_ints(n: int) -&gt; [int]</code></a></td><td>整数を n 個読む（整数の <code>in[n]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
+  <tr><td><a href="lib/read_ints2.html"><code>read_ints2(h: int, w: int) -&gt; [[int]]</code></a></td><td>整数を h 行 × w 列で読む（整数の <code>in[h][w]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/read_ints_dec.html"><code>read_ints_dec(n: int) -&gt; [int]</code></a></td><td>整数を n 個読み、各要素から 1 引く（<code>-</code> 修飾の実体）</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_token.html"><code>read_token() -&gt; str</code></a></td><td>トークンを1つ読む（<code>in_str</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
+  <tr><td><a href="lib/read_token.html"><code>read_token() -&gt; str</code></a></td><td>トークンを1つ読む（<code>in&lt;str&gt;</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/read_str.html"><code>read_str() -&gt; str</code></a></td><td>標準入力の残りを全部読む</td><td><a href="#s13">§13</a></td></tr>
-  <tr><td><a href="lib/read_tokens.html"><code>read_tokens(n: int) -&gt; [str]</code></a></td><td>トークンを n 個読む（<code>in_str[n]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
+  <tr><td><a href="lib/read_tokens.html"><code>read_tokens(n: int) -&gt; [str]</code></a></td><td>トークンを n 個読む（<code>in&lt;str&gt;[n]</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/read_line.html"><code>read_line() -&gt; str</code></a></td><td>1行読む（<code>in_line</code> の実体）</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/print_yn.html"><code>print_yn(b: bool)</code></a></td><td><code>yn</code> の実体（<code>Yes</code> / <code>No</code> を出す）</td><td><a href="#s13">§13</a></td></tr>
   <tr><td><a href="lib/print_int.html"><code>print_int(n: int)</code></a></td><td>整数を改行なしで出す（prelude 内部の出力補助）</td><td><a href="#s13">§13</a></td></tr>

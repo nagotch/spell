@@ -40,6 +40,7 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -113,16 +114,16 @@
 <main class="main">
 <p class="eyebrow">ライブラリ — 関数</p>
 <h1 class="page" id="search-read_token">read_token</h1>
-<p class="lede">空白区切りのトークンを1つ読む。in_str の実体</p>
+<p class="lede">空白区切りのトークンを1つ読む。in&lt;str&gt; の実体</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
 <pre>def read_token() -&gt; str</pre>
 </figure>
-<p>式 <code>in_str</code> の実体です。先行する空白（スペース・タブ・改行・CR）を読み飛ばし、空白に当たるまでの並びを1つのトークンとして読みます。</p>
+<p>式 <code>in&lt;str&gt;</code>（別名 <code>in_str</code>）の実体です。期待型が <code>str</code> の <code>in</code> も同じです。先行する空白（スペース・タブ・改行・CR）を読み飛ばし、空白に当たるまでの並びを1つのトークンとして読みます。</p>
 <figure class="code">
   <figcaption>例 — 基本</figcaption>
 <pre>s = read_token()
-t = in_str
+t = in&lt;str&gt;
 &lt;&lt; s
 &lt;&lt; t</pre>
 </figure>
@@ -141,7 +142,7 @@ bar</pre>
 </ul>
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
-  <li><a href="read_tokens.html">read_tokens</a> — トークンを n 個読んで [str] にする。in_str[n] の実体</li>
+  <li><a href="read_tokens.html">read_tokens</a> — トークンを n 個読んで [str] にする。in&lt;str&gt;[n] の実体</li>
   <li><a href="read_line.html">read_line</a> — 1行をそのまま読む。in_line の実体</li>
   <li><a href="read_int.html">read_int</a> — 標準入力から整数を1つ読む。in の実体</li>
   <li><a href="str.html">str</a> — 文字列。文字コードの列を包む組み込みクラス</li>

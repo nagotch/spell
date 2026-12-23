@@ -1,0 +1,326 @@
+# 型に従う入力: `in` は期待型に従って読み、`in<型>` は型を明示する
+
+=== in-follows-expected-type
+--- run
+value class Point:
+    x: int
+    y: int
+
+def main():
+    n = in
+    s: str = in
+    people: [(str, int)] = in[n]
+    print(n, s)
+    for name, age in people: print(name, age)
+    ps: [Point] = in[n]
+    for p in ps: print(p.x, p.y)
+--- stdin
+2 hello
+ann 10
+bob 20
+1 2
+3 4
+--- out
+2 hello
+ann 10
+bob 20
+1 2
+3 4
+
+=== in-explicit-type
+--- run
+m = in
+for u, v, c in in<(int, int, int)>[m]:
+    print(u, v, c)
+words = in<str>[2]
+g = in<(int, str)>[1][2]
+print(words, g[0][1])
+--- stdin
+2
+1 2 3
+4 5 6
+aa bb
+7 x 8 y
+--- out
+1 2 3
+4 5 6
+aa bb (8, y)
+
+=== in-str-alias
+--- run
+a = in_str
+b = in_str[2]
+c = in<str>
+>>> d
+print(a, b, c, d)
+--- stdin
+p q r s t
+--- out
+p q r s t
+
+=== in-float
+--- run
+def twice(x: float) -> float: return x * 2.0
+
+def main():
+    a: float = in
+    xs: [float] = in[3]
+    print(a, xs)
+    print(twice(in))
+    total: float = 0.0
+    total += in<float>
+    total = total + in<float>
+    print(total)
+    b = in<float>
+    >> b
+    print(b)
+--- stdin
+1.5 2 -0.25 1e3 2.25
+0.1 0.2 0 3.5
+--- out
+1.5 2 -0.25 1000
+4.5
+0.3
+3.5
+
+=== in-value-class-declared-order
+# __init__ があれば通して読む（正規化が効く）
+--- run
+value class Item:
+    name: str
+    pos: Pos2
+    weight: float
+    def __init__(self, name: str, pos: Pos2, weight: float):
+        self.name = name
+        self.pos = pos
+        self.weight = weight
+
+value class Pair:
+    private left: int
+    right: (int, str)
+    def get(self) -> int: return self.left
+
+def main():
+    a = in<Item>
+    print(a.name, a.pos, a.weight)
+    for i in 2:
+        p = in<Pair>[2]
+        q = in<Pair>
+        print(p[0].get(), p[1].right, q.get(), q.right)
+    m: mint99 = in
+    f: frac = in
+    print(m, f)
+--- stdin
+box 3 4 2.5
+1 2 a 3 4 b 5 6 c
+7 8 d 9 10 e 11 12 f
+998244354 2 4
+--- out
+box 3 4 2.5
+1 (4, b) 5 (6, c)
+7 (10, e) 11 (12, f)
+1 1/2
+
+=== in-read-method
+--- run
+class Edge:
+    u: int
+    v: int
+    def __init__(self, u: int, v: int):
+        self.u = u
+        self.v = v
+    def __read__() -> Edge:
+        return Edge(in - 1, in - 1)
+
+value class Name:
+    s: str
+    def __read__() -> Name:
+        s: str = in
+        n = Name()
+        n.s = s.upper
+        return n
+
+class Box<T>:
+    v: T
+    def __init__(self, v: T): self.v = v
+    def __read__() -> Box<T>:
+        x: T = in
+        return Box(x)
+
+def main():
+    es = in<Edge>[2]
+    for e in es: print(e.u, e.v)
+    ns: [Name] = in[2]
+    print(ns[0].s, ns[1].s)
+    b = in<Box<str>>
+    c: Box<int> = in
+    print(b.v, c.v + 1)
+--- stdin
+1 2 3 4
+ab cd
+word 9
+--- out
+0 1
+2 3
+AB CD
+word 10
+
+=== in-expected-positions
+--- run
+def f(s: str) -> str: return s
+def word() -> str: return in
+def read_all<T>(seed: T, n: int) -> [T]:
+    r: [T] = in[n]
+    return r
+
+def main():
+    print(f(in), word())
+    a: [str] = []
+    a.append(in)
+    a <- in
+    print(a)
+    print([in for _ in 0])
+    xs: [str] = [in for _ in 2]
+    c: str = in if true else "z"
+    ys: [str] = [in, in]
+    print(xs, c, ys)
+    print(read_all("", 2))
+    p: (str, int) = (in, in)
+    print(p)
+    d = Dict<str, int>(zero_int)
+    d[in] += 1
+    d[in] = in
+    print(d["k1"], d["k2"])
+    x = 0
+    s: str = ""
+    s, x = in
+    print(s, x)
+    u, v = in<(int, str)>
+    print(u, v)
+    i, j = in
+    print(i + j)
+    w: inf = in
+    ws: [inf] = in[2]
+    ws[0] = in
+    print(w, ws)
+--- stdin
+a b c d e f g h i j k m 1
+k1 k2 5
+ss 7 8 tt 1 2 3 4 5 6
+--- out
+a b
+c d
+
+e f g h i
+j k
+(m, 1)
+1 5
+ss 7
+8 tt
+3
+3 6 5
+
+=== in-array-without-count
+--- error
+x: [int] = in
+--- message
+配列を読むには要素数が必要です
+
+=== in-row-without-width
+--- error
+g: [[int]] = in[3]
+--- message
+行の長さが分からないので読めません
+
+=== in-unreadable-container
+--- error
+x: Dict<int, int> = in
+--- message
+`Dict<int, int>`型は`in`で読めません
+
+=== in-plain-class
+--- error
+class A:
+    x: int
+a = in<A>[3]
+--- message
+`value class`にするか、`__read__`を定義してください
+
+=== in-array-field
+--- error
+value class A:
+    x: [int]
+a = in<A>
+--- message
+配列は要素数が必要です
+
+=== in-self-containing
+--- error
+value class R:
+    s: R
+a = in<R>
+--- message
+自分自身を含む型です
+
+=== in-init-mismatch
+--- error
+value class A:
+    x: int
+    def __init__(self, x: int, y: int):
+        self.x = x
+a = in<A>
+--- message
+`__init__`の引数がフィールドの宣言順と合いません
+
+=== in-read-with-self
+--- error
+class A:
+    def __read__(self) -> A: return self
+a = in<A>
+--- message
+`__read__`は引数を取らない形で定義してください
+
+=== in-read-wrong-return
+--- error
+class A:
+    def __read__() -> int: return 1
+a = in<A>
+--- message
+`__read__`の戻り値の型には、そのクラスを書いてください
+
+=== in-float-mix-binop
+--- error
+x: float = 1.0
+y = x * in
+--- message
+`in<float>`か`in<int>`と書いてください
+
+=== in-float-mix-opassign
+--- error
+x: float = 0.0
+x += in
+--- message
+`in<float>`か`in<int>`と書いてください
+
+=== in-float-conversion
+--- error
+y = float(in)
+--- message
+`in<float>`か`in<int>`と書いてください
+
+=== in-unknown-type
+--- error
+a = in<Foo>
+--- message
+型`Foo`は定義されていません
+
+=== in-read-called-directly
+--- error
+class A:
+    def __read__() -> A: return A()
+def main():
+    a = in<A>
+    b = a.__read__()
+--- message
+`__read__`は直接呼べません
+

@@ -2924,6 +2924,31 @@ def read_line() -> str {
     return str(__stdin_buf[start:end]);
 }
 
+# `in<float>` の実体
+def __read_float() -> float {
+    s = read_token();
+    return __spell_str_to_float(s._chars);
+}
+
+# `in<T>[n]` / `in<T>[h][w]` の実体（int と str は専用の関数を使う）
+def __read_array<T>(n: int) -> [T] {
+    a: [T] = [];
+    for i in n {
+        x: T = in;
+        a.append(x);
+    }
+    return a;
+}
+
+def __read_array2<T>(h: int, w: int) -> [[T]] {
+    a: [[T]] = [];
+    for i in h {
+        row: [T] = in[w];
+        a.append(row);
+    }
+    return a;
+}
+
 def print_yn(b: bool) {
     if b { print("Yes"); } else { print("No"); }
 }

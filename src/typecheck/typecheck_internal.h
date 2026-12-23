@@ -147,3 +147,7 @@ bool comp_fusion_disabled(void);
 Type* comp_fusion_try_len(Node* node, Node* block);
 Type* comp_fusion_try_mcall(Node* node, Node* block, Type* obj);
 Type* sum_zero_wrap(Node* node, Type* obj);
+
+// input.c: 型に従う入力
+Type* check_input(Node* node, Type* expected);
+void reject_default_int_input(Node* node);

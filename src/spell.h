@@ -387,6 +387,7 @@ typedef enum {
     BUILTIN_INT_ARRAY_MAX,
     BUILTIN_STDIN_CHAR,
     BUILTIN_FLOAT_TO_STR,
+    BUILTIN_STR_TO_FLOAT,
 } SpellBuiltin;
 
 typedef enum {
@@ -454,7 +455,10 @@ typedef enum {
     // 書き換えるため、codegen には残らない
     ND_DICTLIT,
     ND_CHAIN,
-    ND_INPUT, // 呼び先は脱糖で確定し、期待型なしで型検査する。
+    // `in` / `in<型>` / `in_line`。型検査が期待型に従って、読み取り
+    // 関数の呼び出し・タプル・構築へ書き換える（typecheck/input.c）。
+    // val が 2 なら in_line。型の明示は ctor_targs[0]、args が個数式
+    ND_INPUT,
     // 型検査前に desugar が正規形へ変換する。
     ND_INPUT_STMT,
     ND_INPUT_CONSTRAINT,
@@ -671,6 +675,14 @@ struct Node {
     bool constraint_chain_link;
     bool constraint_index;
     InputDim* input_dims; // ND_INPUT_COUNT の次元別スロット
+    // `in` から作った構築・__read__ 呼び出しの対象クラス。名前で
+    // 引き直さず、このクラスで検査する
+    Class* input_klass;
+    // `in` から作ったフィールド代入。private でも書ける
+    bool input_field;
+    // 型の指定も期待型もなく int と決めた読み取り。float との混在を
+    // 黙って整数で読まないために使う
+    bool input_default_int;
     int array_len;
     // 文字列リテラルの共有レジストリの ID（1始まり。
     // 0 は対象外）。パース時に登録し、脱糖で ND_ARRAY と

@@ -328,7 +328,7 @@ def main() { a = in[2][3]; print(a[1][2]); return 0; }
 
 === s281-62
 --- run
-def main() { s = in_str; print(s); return 0; }
+def main() { s = in<str>; print(s); return 0; }
 --- stdin
 hello world
 --- out
@@ -336,7 +336,7 @@ hello
 
 === s281-63
 --- run
-def main() { s = in_str[2]; print(s[1]); return 0; }
+def main() { s = in<str>[2]; print(s[1]); return 0; }
 --- stdin
 aa bb
 --- out

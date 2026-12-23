@@ -2609,7 +2609,9 @@ static Function* function(Class* klass) {
     memcpy(func->param_types, param_types, sizeof(param_types));
     memcpy(func->param_borrow, param_borrow, sizeof(param_borrow));
     func->klass = klass;
-    if (klass && nparams == 0) {
+    // `__read__` は値を作る側なので、self を取らない
+    bool is_read = len == 8 && !memcmp(name, "__read__", 8);
+    if (klass && nparams == 0 && !is_read) {
         error_at(token_start(tok), token_end(tok), "メソッドには最初の引数`self`が必要です");
     }
     if (klass && nparams > 0) {

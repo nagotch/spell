@@ -669,10 +669,13 @@ false</pre>
 
 <h2 id="s11"><span class="no">11</span>入力</h2>
 <p>
-  標準入力は代入の右辺で <code>in</code> と書きます。<code>in[n]</code> は整数を n 個読んで配列にし、
-  <code>in[h][w]</code> は h 行 × w 個の二次元配列にします。文字列は <code>in_str</code>（空白区切りのトークン）、
-  <code>in_line</code>（行全体）です。入力が1始まりのときは <code>a- = in[n]</code> と書くと、
-  読みながら各要素から1を引いてくれます。糖衣として <code>&gt;&gt; x;</code> という入力の形もあり、
+  標準入力は代入の右辺で <code>in</code> と書きます。型を指定しなければ整数を1つ読みます。
+  <code>in[n]</code> は n 個読んで配列にし、<code>in[h][w]</code> は h 行 × w 個の二次元配列にします。
+  整数以外は、<code>s: str = in</code> や <code>ps: [(str, int)] = in[n]</code> のように入れ先の型を書くと、その型に従って読みます。
+  型は <code>in&lt;(int, int, int)&gt;[m]</code> のように式の中にも書けます（<code>in_str</code> は <code>in&lt;str&gt;</code> の別名です）。
+  行全体は <code>in_line</code> です。入力が1始まりのときは <code>a- = in[n]</code> と書くと、
+  読みながら各要素から1を引いてくれます。
+  糖衣として <code>&gt;&gt; x;</code> という入力の形もあり、
   <code>&gt;&gt; a, b, c;</code> のように対象を並べると、左から順に1つずつ読みます。
 </p>
 
@@ -694,6 +697,26 @@ print(s);</pre>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>15</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>例 — 型に従う入力</figcaption>
+<pre>n = in;
+people: [(str, int)] = in[n];
+for name, age in people { print(name, age); }</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>2
+ann 10
+bob 20</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>ann 10
+bob 20</pre>
 </figure>
 
 <figure class="code">

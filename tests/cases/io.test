@@ -594,7 +594,7 @@ inf 97
 
 === s117-8
 --- run
-def main() { s = in_str; for x in s { if (x != "A") { x = "."; } } print(s); return 0; }
+def main() { s = in<str>; for x in s { if (x != "A") { x = "."; } } print(s); return 0; }
 --- stdin
 ABCA
 --- out

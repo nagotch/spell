@@ -585,7 +585,7 @@ PAGES = [
         }),
         ("example", {
             "title": "区間 gcd",
-            "code": "def gcd(a: int, b: int) -> int:\n    while b != 0:\n        tmp = a % b\n        a = b\n        b = tmp\n    return a\nt = SegTree([12, 18, 30, 7], 0, gcd)\n<< t.all_prod()\n<< t.prod(0, 3)\n<< t.prod(3, 4)",
+            "code": "t = SegTree([12, 18, 30, 7], 0, gcd)\n<< t.all_prod()\n<< t.prod(0, 3)\n<< t.prod(3, 4)",
             "stdout": "1\n6\n7\n",
         }),
     ],
@@ -1485,11 +1485,11 @@ PAGES = [
     "name": "read_ints",
     "kind": "関数",
     "group": "入力",
-    "summary": "整数を n 個読んで [int] にする。in[n] の実体",
+    "summary": "整数を n 個読んで [int] にする。整数の in[n] の実体",
     "keywords": ["入力", "整数", "複数", "読む", "標準入力"],
     "signature": "def read_ints(n: int) -> [int]",
     "intro": [
-        "式 <code>in[n]</code> の実体です。<a href=\"read_int.html\">read_int</a> を n 回繰り返したものと同じです。",
+        "整数を読むときの <code>in[n]</code> の実体です。<a href=\"read_int.html\">read_int</a> を n 回繰り返したものと同じです。",
         "個数形 <code>&gt;&gt; a[n] where(all(0 &lt;= v &lt; n for v in a))</code> は、入力配列の全要素に範囲を指定します。",
         "<code>where(0 &lt;= a[i] &lt; n)</code> のように、添字で指定した整数要素にも制約を付けられます。",
     ],
@@ -1520,11 +1520,11 @@ PAGES = [
     "name": "read_ints2",
     "kind": "関数",
     "group": "入力",
-    "summary": "整数を h 行 × w 列で読んで [[int]] にする。in[h][w] の実体",
+    "summary": "整数を h 行 × w 列で読んで [[int]] にする。整数の in[h][w] の実体",
     "keywords": ["入力", "整数", "二次元", "グリッド", "読む"],
     "signature": "def read_ints2(h: int, w: int) -> [[int]]",
     "intro": [
-        "式 <code>in[h][w]</code> の実体です。各行は独立した配列で、行同士が共有されることはありません。"
+        "整数を読むときの <code>in[h][w]</code> の実体です。各行は独立した配列で、行同士が共有されることはありません。"
         "行の並びは入力の並びのまま（第0成分が行）です。",
     ],
     "sections": [
@@ -1582,17 +1582,17 @@ PAGES = [
     "name": "read_token",
     "kind": "関数",
     "group": "入力",
-    "summary": "空白区切りのトークンを1つ読む。in_str の実体",
+    "summary": "空白区切りのトークンを1つ読む。in<str> の実体",
     "keywords": ["入力", "トークン", "文字列", "読む", "標準入力"],
     "signature": "def read_token() -> str",
     "intro": [
-        "式 <code>in_str</code> の実体です。先行する空白（スペース・タブ・改行・CR）を読み飛ばし、"
+        "式 <code>in&lt;str&gt;</code>（別名 <code>in_str</code>）の実体です。期待型が <code>str</code> の <code>in</code> も同じです。先行する空白（スペース・タブ・改行・CR）を読み飛ばし、"
         "空白に当たるまでの並びを1つのトークンとして読みます。",
     ],
     "sections": [
         ("example", {
             "title": "基本",
-            "code": "s = read_token()\nt = in_str\n<< s\n<< t",
+            "code": "s = read_token()\nt = in<str>\n<< s\n<< t",
             "stdin": "foo bar\n",
             "stdout": "foo\nbar\n",
         }),
@@ -1609,11 +1609,11 @@ PAGES = [
     "name": "read_tokens",
     "kind": "関数",
     "group": "入力",
-    "summary": "トークンを n 個読んで [str] にする。in_str[n] の実体",
+    "summary": "トークンを n 個読んで [str] にする。in<str>[n] の実体",
     "keywords": ["入力", "トークン", "文字列", "複数", "読む"],
     "signature": "def read_tokens(n: int) -> [str]",
     "intro": [
-        "式 <code>in_str[n]</code> の実体です。<a href=\"read_token.html\">read_token</a> を n 回繰り返したものと同じです。"
+        "式 <code>in&lt;str&gt;[n]</code>（別名 <code>in_str[n]</code>）の実体です。<a href=\"read_token.html\">read_token</a> を n 回繰り返したものと同じです。"
         "<code>n</code> が 0 なら空の配列を返します。",
     ],
     "sections": [

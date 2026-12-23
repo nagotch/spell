@@ -2839,6 +2839,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
         case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
         case BUILTIN_FLOAT_TO_STR: return "__rt_spell_float_to_str";
+        case BUILTIN_STR_TO_FLOAT: return "__rt_spell_str_to_float";
         case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
         case BUILTIN_PRINT_STR: return "__rt_spell_print_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
@@ -5325,6 +5326,9 @@ static void emit_runtime_helpers(int used) {
     }
     if (used & (1 << BUILTIN_FLOAT_TO_STR)) {
         asm_emit_rt_float_to_str();
+    }
+    if (used & (1 << BUILTIN_STR_TO_FLOAT)) {
+        asm_emit_rt_str_to_float();
     }
     asm_emit_io_runtime_helpers(used, tuple_alloc_count_enabled());
 }
