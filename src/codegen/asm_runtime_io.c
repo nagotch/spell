@@ -381,8 +381,8 @@ static void emit_rt_exit(bool tuple_alloc_count) {
 // used は SpellBuiltin を添字とする使用ビット（到達可能性の走査で集める）。
 // chars_to_bytes は3つのヘルパから呼ばれる部品で、それ自体は
 // プリミティブではないため、呼び手の使用ビットから出すかどうかを決める
-void asm_emit_io_runtime_helpers(int used, bool tuple_alloc_count) {
-    if (used & ((1 << BUILTIN_READ_FILE_CHARS) | (1 << BUILTIN_WRITE_FILE_CHARS) | (1 << BUILTIN_STDERR_CHARS))) {
+void asm_emit_io_runtime_helpers(uint64_t used, bool tuple_alloc_count) {
+    if (used & ((1ULL << BUILTIN_READ_FILE_CHARS) | (1ULL << BUILTIN_WRITE_FILE_CHARS) | (1ULL << BUILTIN_STDERR_CHARS))) {
         emit_rt_chars_to_bytes();
     }
     if (used & (1 << BUILTIN_ARGC)) {

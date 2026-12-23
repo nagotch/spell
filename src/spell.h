@@ -419,6 +419,7 @@ typedef enum {
     BUILTIN_STR_ADD,
     BUILTIN_STR_STARTS_WITH,
     BUILTIN_STR_ENDS_WITH,
+    BUILTIN_STR_COUNT,
 } SpellBuiltin;
 
 typedef enum {

@@ -3026,6 +3026,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_ADD: return "__rt_spell_str_add";
         case BUILTIN_STR_STARTS_WITH: return "__rt_spell_str_starts_with";
         case BUILTIN_STR_ENDS_WITH: return "__rt_spell_str_ends_with";
+        case BUILTIN_STR_COUNT: return "__rt_spell_str_count";
         case BUILTIN_STR_SLICE: return "__rt_spell_str_slice";
     }
     return NULL;
@@ -5872,68 +5873,71 @@ void cg_emit_copy_tuple_words(const char* dst, const char* src, int count,
     emit_copy_tuple_words(dst, src, count, tmp);
 }
 
-static void emit_runtime_helpers(int used) {
-    if (used & (1 << BUILTIN_STR_UPPER)) {
+static void emit_runtime_helpers(uint64_t used) {
+    if (used & (1ULL << BUILTIN_STR_UPPER)) {
         asm_emit_rt_str_upper();
     }
-    if (used & (1 << BUILTIN_STR_LOWER)) {
+    if (used & (1ULL << BUILTIN_STR_LOWER)) {
         asm_emit_rt_str_lower();
     }
-    if (used & (1 << BUILTIN_STR_JOIN)) {
+    if (used & (1ULL << BUILTIN_STR_JOIN)) {
         asm_emit_rt_str_join();
     }
-    if (used & (1 << BUILTIN_STR_ADD)) {
+    if (used & (1ULL << BUILTIN_STR_ADD)) {
         asm_emit_rt_str_add();
     }
-    if (used & (1 << BUILTIN_STR_STARTS_WITH)) {
+    if (used & (1ULL << BUILTIN_STR_STARTS_WITH)) {
         asm_emit_rt_str_starts_with();
     }
-    if (used & (1 << BUILTIN_STR_ENDS_WITH)) {
+    if (used & (1ULL << BUILTIN_STR_ENDS_WITH)) {
         asm_emit_rt_str_ends_with();
     }
-    if (used & (1 << BUILTIN_INT_ARRAY_SLICE)) {
+    if (used & (1ULL << BUILTIN_STR_COUNT)) {
+        asm_emit_rt_str_count();
+    }
+    if (used & (1ULL << BUILTIN_INT_ARRAY_SLICE)) {
         asm_emit_rt_int_array_slice();
     }
-    if (used & (1 << BUILTIN_STR_SLICE)) {
+    if (used & (1ULL << BUILTIN_STR_SLICE)) {
         asm_emit_rt_str_slice();
     }
-    if (used & (1 << BUILTIN_STR_LT)) {
+    if (used & (1ULL << BUILTIN_STR_LT)) {
         asm_emit_rt_str_lt();
     }
-    if (used & (1 << BUILTIN_PRINT_STR)) {
+    if (used & (1ULL << BUILTIN_PRINT_STR)) {
         asm_emit_rt_print_str();
     }
-    if (used & (1 << BUILTIN_STR_FIND)) {
+    if (used & (1ULL << BUILTIN_STR_FIND)) {
         asm_emit_rt_str_find();
     }
-    if (used & (1 << BUILTIN_CHAR_ARRAY_EQ)) {
+    if (used & (1ULL << BUILTIN_CHAR_ARRAY_EQ)) {
         asm_emit_rt_array_eq(BUILTIN_CHAR_ARRAY_EQ);
     }
-    if (used & (1 << BUILTIN_INT_ARRAY_EQ)) {
+    if (used & (1ULL << BUILTIN_INT_ARRAY_EQ)) {
         asm_emit_rt_array_eq(BUILTIN_INT_ARRAY_EQ);
     }
-    if (used & (1 << BUILTIN_INT_ARRAY_COUNT)) {
+    if (used & (1ULL << BUILTIN_INT_ARRAY_COUNT)) {
         asm_emit_rt_int_array_count();
     }
-    if (used & (1 << BUILTIN_INT_ARRAY_MAX)) {
+    if (used & (1ULL << BUILTIN_INT_ARRAY_MAX)) {
         asm_emit_rt_int_array_max();
     }
-    if (used & (1 << BUILTIN_INT_ARRAY_SUM)) {
+    if (used & (1ULL << BUILTIN_INT_ARRAY_SUM)) {
         asm_emit_rt_int_array_sum();
     }
-    if (used & (1 << BUILTIN_ARRAY_SHRINK)) {
+    if (used & (1ULL << BUILTIN_ARRAY_SHRINK)) {
         asm_emit_rt_array_shrink();
     }
-    if (used & (1 << BUILTIN_PRINT_INT)) {
+    if (used & (1ULL << BUILTIN_PRINT_INT)) {
         asm_emit_rt_print_int();
     }
-    if (used & (1 << BUILTIN_INT_TO_STR)) {
+    if (used & (1ULL << BUILTIN_INT_TO_STR)) {
         asm_emit_rt_int_to_str();
     }
-    if (used & (1 << BUILTIN_FLOAT_TO_STR)) {
+    if (used & (1ULL << BUILTIN_FLOAT_TO_STR)) {
         asm_emit_rt_float_to_str();
     }
-    if (used & (1 << BUILTIN_STR_TO_FLOAT)) {
+    if (used & (1ULL << BUILTIN_STR_TO_FLOAT)) {
         asm_emit_rt_str_to_float();
     }
     asm_emit_io_runtime_helpers(used, tuple_alloc_count_enabled());
@@ -5957,7 +5961,7 @@ static void emit_runtime_helpers(int used) {
 // コード生成が評価する子ノードを辿る。
 // 関数には辿る前に印を付けるので、再帰・相互再帰でも止まる
 
-static int cg_used_builtins;
+static uint64_t cg_used_builtins;
 static int cg_used_rangesum;
 static int cg_used_rangesum_disable;
 
@@ -6204,7 +6208,7 @@ static void walk_reachable_node(Node* n) {
             // 消えるため、引数側の到達可能性も数えない
             skip_children = true;
         } else if (n->builtin) {
-            cg_used_builtins |= 1 << n->builtin;
+            cg_used_builtins |= 1ULL << n->builtin;
         } else if (n->func) {
             mark_function(n->func);
         } else if (!n->klass) {
@@ -6212,7 +6216,7 @@ static void walk_reachable_node(Node* n) {
         }
     } else if (n->kind == ND_MCALL && !n->array_repeat_fill) {
         if (n->builtin == BUILTIN_INT_ARRAY_SLICE || n->builtin == BUILTIN_STR_SLICE) {
-            cg_used_builtins |= 1 << n->builtin;
+            cg_used_builtins |= 1ULL << n->builtin;
         } else {
             mark_function(mcall_target(n));
         }

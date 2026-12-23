@@ -7283,10 +7283,12 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
             || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT
             || node->builtin == BUILTIN_STR_STARTS_WITH
-            || node->builtin == BUILTIN_STR_ENDS_WITH) {
+            || node->builtin == BUILTIN_STR_ENDS_WITH
+            || node->builtin == BUILTIN_STR_COUNT) {
         check_node(node->args);
         check_node(node->args->next);
-        return node->builtin == BUILTIN_STR_FIND ? &ty_int : bool_type();
+        return (node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_COUNT)
+            ? &ty_int : bool_type();
     }
     if (node->builtin == BUILTIN_INT_ARRAY_COUNT || node->builtin == BUILTIN_INT_ARRAY_MAX) {
         check_node(node->args);
@@ -13045,7 +13047,8 @@ static void lower_prelude_str_pair(Function* fn) {
     bool is_lt = fn->len == 6 && !memcmp(fn->name, "__lt__", 6);
     bool is_sw = fn->len == 11 && !memcmp(fn->name, "starts_with", 11);
     bool is_ew = fn->len == 9 && !memcmp(fn->name, "ends_with", 9);
-    if (!is_find && !is_lt && !is_sw && !is_ew) {
+    bool is_cnt = fn->len == 5 && !memcmp(fn->name, "count", 5);
+    if (!is_find && !is_lt && !is_sw && !is_ew && !is_cnt) {
         return;
     }
 
@@ -13060,17 +13063,28 @@ static void lower_prelude_str_pair(Function* fn) {
     } else if (is_sw) {
         call->name = "__rt_spell_str_starts_with";
         call->builtin = BUILTIN_STR_STARTS_WITH;
-    } else {
+    } else if (is_ew) {
         call->name = "__rt_spell_str_ends_with";
         call->builtin = BUILTIN_STR_ENDS_WITH;
+    } else {
+        call->name = "__rt_spell_str_count";
+        call->builtin = BUILTIN_STR_COUNT;
     }
     call->len = (int)strlen(call->name);
     call->tok = tok;
     Node** arg = &call->args;
     for (int i = 0; i < 2; i++) {
         Node* str = create_node(ND_LVAR);
-        str->name = i == 0 ? "self" : (is_lt ? "o" : "t");
-        str->len = i == 0 ? 4 : 1;
+        if (i == 0) {
+            str->name = "self";
+            str->len = 4;
+        } else if (is_cnt) {
+            str->name = "sub";
+            str->len = 3;
+        } else {
+            str->name = is_lt ? "o" : "t";
+            str->len = 1;
+        }
         str->offset = layout_param_offset(i);
         str->tok = tok;
         Node* chars = create_node(ND_MEMBER);

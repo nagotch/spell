@@ -502,6 +502,76 @@ void asm_emit_rt_str_ends_with(void) {
     emit_rt_str_affix(true);
 }
 
+// rdi = self._chars ([char]), rsi = sub._chars ([char])。
+// 重ならない出現回数を返す。空の sub は self.len + 1。
+void asm_emit_rt_str_count(void) {
+    int l_empty = cg_new_label();
+    int l_zero = cg_new_label();
+    int l_single = cg_new_label();
+    int l_single_loop = cg_new_label();
+    int l_multi_loop = cg_new_label();
+    int l_done = cg_new_label();
+    int word = layout_word_bytes();
+    printf("__rt_spell_str_count:\n");
+    printf("mov rax, [rdi-%d]\n", word);
+    printf("mov rcx, [rsi-%d]\n", word);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", l_empty);
+    printf("cmp rax, rcx\n");
+    printf("jb .L%d\n", l_zero);
+    printf("cmp rcx, 1\n");
+    printf("je .L%d\n", l_single);
+    int saved_depth = cg_set_stack_depth(1); // 戻りアドレス（5 pushes で 6 = 16B 整列）
+    cg_emit_push("rbx");
+    cg_emit_push("r12");
+    cg_emit_push("r13");
+    cg_emit_push("r14");
+    cg_emit_push("r15");
+    printf("mov rbx, rdi\n");
+    printf("lea r12, [rdi+rax]\n");
+    printf("mov r13, rsi\n");
+    printf("mov r14, rcx\n");
+    printf("xor r15d, r15d\n");
+    printf(".L%d:\n", l_multi_loop);
+    printf("mov rsi, r12\n");
+    printf("sub rsi, rbx\n");
+    printf("cmp rsi, r14\n");
+    printf("jb .L%d\n", l_done);
+    printf("mov rdi, rbx\n");
+    printf("mov rdx, r13\n");
+    printf("mov rcx, r14\n");
+    cg_emit_rt_call("memmem");
+    printf("test rax, rax\n");
+    printf("jz .L%d\n", l_done);
+    printf("inc r15\n");
+    printf("lea rbx, [rax+r14]\n");
+    printf("jmp .L%d\n", l_multi_loop);
+    printf(".L%d:\n", l_done);
+    printf("mov rax, r15\n");
+    cg_emit_pop("r15");
+    cg_emit_pop("r14");
+    cg_emit_pop("r13");
+    cg_emit_pop("r12");
+    cg_emit_pop("rbx");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+    printf(".L%d:\n", l_single);
+    printf("mov dl, byte ptr [rsi]\n");
+    printf("lea rcx, [rdi+rax]\n");
+    printf("xor eax, eax\n");
+    printf("xor r8d, r8d\n");
+    printf(".L%d:\n", l_single_loop);
+    printf("cmp byte ptr [rdi], dl\n");
+    printf("sete r8b\n");
+    printf("add rax, r8\n");
+    printf("inc rdi\n");
+    printf("cmp rdi, rcx\n");
+    printf("jne .L%d\n", l_single_loop);
+    printf("ret\n");
+    printf(".L%d:\ninc rax\nret\n", l_empty);
+    printf(".L%d:\nxor eax, eax\nret\n", l_zero);
+}
+
 // rdi = self (str), rsi = lo, rdx = hi。境界は 0 <= lo <= hi <= self.len。
 void asm_emit_rt_str_slice(void) {
     Class* str_class = find_class("str", 3);

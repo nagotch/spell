@@ -38,7 +38,7 @@ void emit_array_header_init_zero(const char* base);
 char* builtin_rt_name(int builtin);
 
 // asm_runtime_io.c
-void asm_emit_io_runtime_helpers(int used, bool tuple_alloc_count);
+void asm_emit_io_runtime_helpers(uint64_t used, bool tuple_alloc_count);
 
 // asm_runtime_str.c
 void asm_emit_rt_str_upper(void);
@@ -47,6 +47,7 @@ void asm_emit_rt_str_join(void);
 void asm_emit_rt_str_add(void);
 void asm_emit_rt_str_starts_with(void);
 void asm_emit_rt_str_ends_with(void);
+void asm_emit_rt_str_count(void);
 void asm_emit_rt_str_slice(void);
 void asm_emit_rt_str_lt(void);
 void asm_emit_rt_print_str(void);
