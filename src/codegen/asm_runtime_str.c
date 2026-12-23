@@ -473,6 +473,30 @@ void asm_emit_rt_str_to_int(void) {
     printf("ret\n");
 }
 
+// rdi = self._chars ([char])。
+// h = 5381; for c in self._chars: h = h *% 1000000007 +% c
+void asm_emit_rt_str_hash(void) {
+    int word = layout_word_bytes();
+    int l_loop = cg_new_label();
+    int l_done = cg_new_label();
+    printf("__rt_spell_str_hash:\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("mov eax, 5381\n");
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", l_done);
+    printf("add rcx, rdi\n");
+    printf("mov edx, 1000000007\n");
+    printf(".L%d:\n", l_loop);
+    printf("imul rax, rdx\n");
+    printf("movzx r8d, byte ptr [rdi]\n");
+    printf("add rax, r8\n");
+    printf("inc rdi\n");
+    printf("cmp rdi, rcx\n");
+    printf("jne .L%d\n", l_loop);
+    printf(".L%d:\n", l_done);
+    printf("ret\n");
+}
+
 // rdi = sep._chars ([char]), rsi = a ([str])。
 // 合計長を先に求め、結果の [char] を1回だけ確保してコピーする。
 void asm_emit_rt_str_join(void) {

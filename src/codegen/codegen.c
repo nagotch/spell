@@ -3017,6 +3017,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_INT_ARRAY_MAX: return "__rt_spell_int_array_max";
         case BUILTIN_INT_ARRAY_MIN: return "__rt_spell_int_array_min";
         case BUILTIN_INT_ARRAY_REV: return "__rt_spell_int_array_rev";
+        case BUILTIN_INT_ARRAY_CONTAINS: return "__rt_spell_int_array_contains";
         case BUILTIN_INT_ARRAY_SUM: return "__rt_spell_int_array_sum";
         case BUILTIN_ARRAY_SHRINK: return "__rt_spell_array_shrink";
         case BUILTIN_INT_ARRAY_SLICE: return "__rt_spell_int_array_slice";
@@ -3027,6 +3028,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_STRIP: return "__rt_spell_str_strip";
         case BUILTIN_STR_REV: return "__rt_spell_str_rev";
         case BUILTIN_STR_TO_INT: return "__rt_spell_str_to_int";
+        case BUILTIN_STR_HASH: return "__rt_spell_str_hash";
         case BUILTIN_STR_JOIN: return "__rt_spell_str_join";
         case BUILTIN_STR_ADD: return "__rt_spell_str_add";
         case BUILTIN_STR_STARTS_WITH: return "__rt_spell_str_starts_with";
@@ -5894,6 +5896,9 @@ static void emit_runtime_helpers(uint64_t used) {
     if (used & (1ULL << BUILTIN_STR_TO_INT)) {
         asm_emit_rt_str_to_int();
     }
+    if (used & (1ULL << BUILTIN_STR_HASH)) {
+        asm_emit_rt_str_hash();
+    }
     if (used & (1ULL << BUILTIN_STR_JOIN)) {
         asm_emit_rt_str_join();
     }
@@ -5941,6 +5946,9 @@ static void emit_runtime_helpers(uint64_t used) {
     }
     if (used & (1ULL << BUILTIN_INT_ARRAY_REV)) {
         asm_emit_rt_int_array_rev();
+    }
+    if (used & (1ULL << BUILTIN_INT_ARRAY_CONTAINS)) {
+        asm_emit_rt_int_array_contains();
     }
     if (used & (1ULL << BUILTIN_INT_ARRAY_SUM)) {
         asm_emit_rt_int_array_sum();

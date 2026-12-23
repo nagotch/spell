@@ -203,6 +203,31 @@ void asm_emit_rt_int_array_rev(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+// rdi = self ([int]), rsi = v (int)。含まれていれば 1、無ければ 0。
+void asm_emit_rt_int_array_contains(void) {
+    int loop = cg_new_label();
+    int found = cg_new_label();
+    int not_found = cg_new_label();
+    int word = layout_word_bytes();
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_CONTAINS));
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", not_found);
+    printf("lea rcx, [rdi+rcx*%d]\n", word);
+    printf(".L%d:\n", loop);
+    printf("cmp [rdi], rsi\n");
+    printf("je .L%d\n", found);
+    printf("add rdi, %d\n", word);
+    printf("cmp rdi, rcx\n");
+    printf("jne .L%d\n", loop);
+    printf(".L%d:\n", not_found);
+    printf("xor eax, eax\n");
+    printf("ret\n");
+    printf(".L%d:\n", found);
+    printf("mov eax, 1\n");
+    printf("ret\n");
+}
+
 // ---- キャッシュ付き区間和の構造記述子・ランタイム本体 ----
 
 typedef struct RsDesc {

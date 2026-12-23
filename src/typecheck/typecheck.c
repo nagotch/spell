@@ -7281,6 +7281,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         return check_construct(node, node->input_klass, arg_types, nargs, NULL);
     }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
+            || node->builtin == BUILTIN_INT_ARRAY_CONTAINS
             || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT
             || node->builtin == BUILTIN_STR_STARTS_WITH
             || node->builtin == BUILTIN_STR_ENDS_WITH
@@ -7306,7 +7307,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args);
         return find_class("str", 3)->type;
     }
-    if (node->builtin == BUILTIN_STR_TO_INT) {
+    if (node->builtin == BUILTIN_STR_TO_INT || node->builtin == BUILTIN_STR_HASH) {
         check_node(node->args);
         return &ty_int;
     }
@@ -12988,8 +12989,12 @@ static void lower_prelude_array_eq(Function* fn) {
 static void lower_prelude_int_array_count(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
-            || fn->nparams != 2 || fn->len != 5 || memcmp(fn->name, "count", 5)
-            || !fn->body) {
+            || fn->nparams != 2 || !fn->body) {
+        return;
+    }
+    bool is_count = fn->len == 5 && !memcmp(fn->name, "count", 5);
+    bool is_contains = fn->len == 12 && !memcmp(fn->name, "__contains__", 12);
+    if (!is_count && !is_contains) {
         return;
     }
 
@@ -13007,10 +13012,10 @@ static void lower_prelude_int_array_count(Function* fn) {
     self->next = value;
 
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_int_array_count";
+    call->name = is_count ? "__rt_spell_int_array_count" : "__rt_spell_int_array_contains";
     call->len = (int)strlen(call->name);
     call->tok = tok;
-    call->builtin = BUILTIN_INT_ARRAY_COUNT;
+    call->builtin = is_count ? BUILTIN_INT_ARRAY_COUNT : BUILTIN_INT_ARRAY_CONTAINS;
     call->args = self;
     Node* ret = create_node(ND_RETURN);
     ret->tok = tok;
@@ -13267,6 +13272,7 @@ static void check_function_body(Function* fn) {
     lower_prelude_str_unary(fn, "strip", "__rt_spell_str_strip", BUILTIN_STR_STRIP, true);
     lower_prelude_str_unary(fn, "rev", "__rt_spell_str_rev", BUILTIN_STR_REV, true);
     lower_prelude_str_unary(fn, "to_int", "__rt_spell_str_to_int", BUILTIN_STR_TO_INT, false);
+    lower_prelude_str_unary(fn, "__hash__", "__rt_spell_str_hash", BUILTIN_STR_HASH, false);
     lower_prelude_str_join(fn);
     lower_prelude_str_add(fn);
     lower_prelude_print_str(fn);
