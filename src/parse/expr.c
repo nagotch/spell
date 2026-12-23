@@ -760,6 +760,11 @@ static Node* primary() {
         node = brace_literal(token);
     } else if (consume("(")) {
         node = paren_expr(token->prev);
+    } else if (token->kind == TK_FLOAT) {
+        node = create_node(ND_FLOAT);
+        node->fval = token->fval;
+        node->tok = token;
+        token = token->next;
     } else {
         Token* num_tok = token;
         long num = expect_number();
@@ -1449,6 +1454,9 @@ static bool type_name_known(Token* t) {
         return true;
     }
     if (t->len == 3 && !memcmp(t->str, "inf", 3)) {
+        return true;
+    }
+    if (t->len == 5 && !memcmp(t->str, "float", 5)) {
         return true;
     }
     if (find_class(t->str, t->len)) {
@@ -2944,10 +2952,12 @@ static Type* parse_type_head(bool elem_head) {
     char* type_name[] = {
         "int",
         "inf",
+        "float",
     };
     Type* types[] = {
         &ty_int,
         &ty_inf,
+        &ty_float,
     };
     for (int i = 0; i < sizeof(type_name) / sizeof(type_name[0]); i++) {
         int len = strlen(type_name[i]);

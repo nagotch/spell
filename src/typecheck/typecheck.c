@@ -1536,6 +1536,26 @@ static Node* make_inf_str_call(Node* expr) {
     return call;
 }
 
+static Node* to_float_node(Node* expr) {
+    Node* n = create_node(ND_TOFLOAT);
+    n->left_child = expr;
+    n->type = &ty_float;
+    n->tok = expr->tok;
+    return n;
+}
+
+static Node* make_float_str_call(Node* expr) {
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_float_to_str";
+    call->len = (int)strlen(call->name);
+    call->tok = expr->tok;
+    call->builtin = BUILTIN_FLOAT_TO_STR;
+    call->args = expr;
+    Class* str_class = find_class("str", 3);
+    call->type = str_class ? str_class->type : &ty_unknown;
+    return call;
+}
+
 // 具体的な関数型の引数や変数へ、引数型・戻り型が不明な関数値（例: 未注釈の
 // 名前付き関数を一旦変数へ入れた値や再帰で戻り型が決まらない関数）が
 // 渡された場合に `type_equals` の TY_UNKNOWN 素通りを防ぐ
@@ -1942,6 +1962,57 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
                 return bool_type();
             }
         }
+    }
+    if (lt->kind == TY_FLOAT || rt->kind == TY_FLOAT) {
+        Type* ot = lt->kind == TY_FLOAT ? rt : lt;
+        bool other_ok = ot->kind == TY_FLOAT || ot->kind == TY_INT || ot->kind == TY_UNKNOWN;
+        if (node->op.binop == OP_LT || node->op.binop == OP_LE) {
+            if (!other_ok) {
+                error_node(node, "`%s`型と`%s`型の値は比較できません", type_text(lt), type_text(rt));
+                return bool_type();
+            }
+            if (lt->kind == TY_INT) {
+                node->left_child = to_float_node(node->left_child);
+            }
+            if (rt->kind == TY_INT) {
+                node->right_child = to_float_node(node->right_child);
+            }
+            node->kind = ND_FLOP;
+            node->type = bool_type();
+            return bool_type();
+        }
+        if (node->op.binop == OP_EQ || node->op.binop == OP_NE) {
+            if (!other_ok && eq_mismatch(lt, rt)) {
+                eq_type_error(node, lt, rt);
+            }
+            if (lt->kind == TY_INT) {
+                node->left_child = to_float_node(node->left_child);
+            }
+            if (rt->kind == TY_INT) {
+                node->right_child = to_float_node(node->right_child);
+            }
+            node->kind = ND_FLOP;
+            node->type = bool_type();
+            return bool_type();
+        }
+        if (node->op.binop == OP_ADD || node->op.binop == OP_SUB
+                || node->op.binop == OP_MUL || node->op.binop == OP_DIV) {
+            if (!other_ok) {
+                error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません", type_text(lt), type_text(rt), op_text(node->op.binop));
+                return &ty_unknown;
+            }
+            if (lt->kind == TY_INT) {
+                node->left_child = to_float_node(node->left_child);
+            }
+            if (rt->kind == TY_INT) {
+                node->right_child = to_float_node(node->right_child);
+            }
+            node->kind = ND_FLOP;
+            node->type = &ty_float;
+            return &ty_float;
+        }
+        error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません", type_text(lt), type_text(rt), op_text(node->op.binop));
+        return &ty_unknown;
     }
     if (lt->kind == TY_INF || rt->kind == TY_INF) {
         // inf 型の二項演算。相手は inf / int / 型不明 /
@@ -5246,6 +5317,9 @@ static Node* print_value_conv_expr(Node* arg, Type* at) {
     if (at->kind == TY_INF) {
         return make_inf_str_call(arg);
     }
+    if (at->kind == TY_FLOAT) {
+        return make_float_str_call(arg);
+    }
     Class* klass = NULL;
     Function* method = NULL;
     if (at->kind == TY_UNKNOWN) {
@@ -6187,12 +6261,14 @@ static Type* check_funcall(Node* node, Type* expected) {
         bool is_int_name = node->len == 3 && !memcmp(node->name, "int", 3);
         bool is_inf_name = node->len == 3 && !memcmp(node->name, "inf", 3);
         Class* int_class = find_class("int", 3);
+        bool is_float_name = node->len == 5 && !memcmp(node->name, "float", 5);
         Type* at = nargs == 1 ? arg_types[0] : &ty_unknown;
         // 変換として扱うのは、変換が意味を持つ引数の型の場合だけ。
         // それ以外（int(int) など）は従来どおり通常の解決へ流す
         bool conv = !callee && !builtin && nargs == 1
-            && ((is_int_name && klass == int_class && at->kind == TY_INF)
-                || (is_inf_name && (at->kind == TY_INT || at->kind == TY_INF)));
+            && ((is_int_name && klass == int_class && (at->kind == TY_INF || at->kind == TY_FLOAT))
+                || (is_inf_name && (at->kind == TY_INT || at->kind == TY_INF))
+                || (is_float_name && (at->kind == TY_INT || at->kind == TY_FLOAT)));
         if (conv) {
             Node* arg = node->args;
             if (is_int_name) {
@@ -6206,6 +6282,24 @@ static Type* check_funcall(Node* node, Type* expected) {
                 node->tok = tok;
                 node->next = nxt;
                 return &ty_int;
+            }
+            if (is_float_name) {
+                if (at->kind == TY_INT) {
+                    Node* nxt = node->next;
+                    Token* tok = node->tok;
+                    memset(node, 0, sizeof(Node));
+                    node->kind = ND_TOFLOAT;
+                    node->left_child = arg;
+                    arg->next = NULL;
+                    node->type = &ty_float;
+                    node->tok = tok;
+                    node->next = nxt;
+                    return &ty_float;
+                }
+                Node* nxt = node->next;
+                *node = *arg;
+                node->next = nxt;
+                return &ty_float;
             }
             if (at->kind == TY_INT) {
                 Node* nxt = node->next;
@@ -6250,7 +6344,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             // （`__str__` の有無と形）まで検証する。ただし文字列化
             // への書き換えはせず、印だけ付けて返す。codegen はこの
             // 呼び出しを引数の評価ごと省略する
-            if (at->kind != TY_INF && at->kind != TY_TUPLE) {
+            if (at->kind != TY_INF && at->kind != TY_FLOAT && at->kind != TY_TUPLE) {
                 Class* k2 = class_of(at);
                 Function* m2 = k2 ? find_callable_arity(k2, "__str__", 7, 1) : NULL;
                 if (!m2) {
@@ -6267,6 +6361,17 @@ static Type* check_funcall(Node* node, Type* expected) {
         if (at->kind == TY_INF) {
             // inf 型の表示は prelude の __inf_str へ寄せる
             node->args = make_inf_str_call(node->args);
+            if (is_eprint || is_debug) {
+                node->name = "__eprintln";
+                node->len = 10;
+            } else {
+                node->name = "__println";
+                node->len = 9;
+            }
+            return &ty_void;
+        }
+        if (at->kind == TY_FLOAT) {
+            node->args = make_float_str_call(node->args);
             if (is_eprint || is_debug) {
                 node->name = "__eprintln";
                 node->len = 10;
@@ -7168,6 +7273,7 @@ static OrderStatus type_orderable_status(Type* t) {
     switch (t->kind) {
         case TY_INT:
         case TY_INF:
+        case TY_FLOAT:
         case TY_CHAR:
         case TY_ADDR:
         case TY_UNKNOWN:
@@ -7415,6 +7521,25 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         if (ext_ret) {
             return ext_ret;
         }
+    }
+    if (obj->kind == TY_FLOAT) {
+        if (node->len == 7 && !memcmp(node->name, "__str__", 7)) {
+            Type* arg_types[MAX_PARAMS];
+            int nargs = check_args(node->args, arg_types);
+            if (nargs != 0) {
+                error_node(node, "`__str__`の引数は0個ですが、%d個が指定されています", nargs);
+            }
+            Node* recv = node->left_child;
+            Node* call = make_float_str_call(recv);
+            call->tok = node->tok;
+            Node* nxt = node->next;
+            *node = *call;
+            node->next = nxt;
+            Class* str_class = find_class("str", 3);
+            return str_class ? str_class->type : &ty_unknown;
+        }
+        error_node(node, "`float`型の値にメソッド`%.*s`は使えません", node->len, node->name);
+        return &ty_unknown;
     }
     if (obj->kind == TY_INF) {
         // inf 型の値で使えるメソッドは `__str__` だけ。
@@ -10153,6 +10278,9 @@ static Type* check_fstr(Node* node) {
             // inf 型の値は prelude の __inf_str で文字列化する
             conv = make_inf_str_call(part);
             conv->tok = part->tok;
+        } else if (pt->kind == TY_FLOAT) {
+            conv = make_float_str_call(part);
+            conv->tok = part->tok;
         } else if (!is_str_type(pt)) {
             if (pt->kind == TY_UNKNOWN) {
                 error_node(part, "型が分からない値は f-string に埋め込めません");
@@ -10484,6 +10612,16 @@ Type* check_node(Node* node) {
             break;
         case ND_INFLIT:
             result = &ty_inf;
+            break;
+        case ND_FLOAT:
+            result = &ty_float;
+            break;
+        case ND_FLOP:
+            result = node->type ? node->type : &ty_float;
+            break;
+        case ND_TOFLOAT:
+            check_node(node->left_child);
+            result = &ty_float;
             break;
         case ND_SATOP:
             // 専用ノードは check_binop_rest の書き換えで生まれ、

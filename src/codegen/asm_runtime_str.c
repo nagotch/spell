@@ -29,6 +29,41 @@ static void emit_int_decimal_digits(void) {
     printf(".L%d:\n", done);
 }
 
+void asm_emit_rt_float_to_str(void) {
+    Class* str_class = find_class("str", 3);
+    int header = layout_array_header_bytes();
+    int saved_depth = cg_set_stack_depth(14); // 戻りアドレス、rbp、96バイトの作業領域
+    printf("__rt_spell_float_to_str:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("sub rsp, 96\n");
+    printf("movq xmm0, rdi\n");
+    printf("lea rdi, [rbp-80]\n");
+    printf("mov esi, 64\n");
+    printf("lea rdx, [rip + .Lspell_float_fmt]\n");
+    printf("mov eax, 1\n");
+    printf("call snprintf\n");
+    printf("movsxd rcx, eax\n");
+    printf("mov [rbp-8], rcx\n");
+    printf("lea rdi, [rcx+%d]\n", header);
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rbp-8]\n");
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("lea rdi, [rax+%d]\n", header);
+    printf("mov [rbp-16], rdi\n");
+    printf("lea rsi, [rbp-80]\n");
+    printf("rep movsb\n");
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rbp-16]\n");
+    printf("mov [rax+%d], rcx\n", str_class->fields->offset);
+    printf("leave\n");
+    printf("ret\n");
+    printf(".Lspell_float_fmt:\n");
+    printf(".string \"%%.15g\"\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 void asm_emit_rt_int_to_str(void) {
     Class* str_class = find_class("str", 3);
     int header = layout_array_header_bytes();

@@ -2838,6 +2838,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STDIN_CHAR: return "__rt_spell_stdin_char";
         case BUILTIN_READ_STDIN_CHARS: return "__rt_spell_read_stdin_chars";
         case BUILTIN_INT_TO_STR: return "__rt_spell_int_to_str";
+        case BUILTIN_FLOAT_TO_STR: return "__rt_spell_float_to_str";
         case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
         case BUILTIN_PRINT_STR: return "__rt_spell_print_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
@@ -4960,6 +4961,67 @@ static void gen_exchange_slots(Node* node) {
 // 移行済みの種別だけをここで扱い、それ以外は gen + pop に落とす。
 // gen は移行済みの種別に対してだけ gen_rax を呼ぶので、互いに
 // 再帰し合うことはない（種別ごとに片方向）
+static void gen_rax_float(Node* node) {
+    uint64_t bits = 0;
+    memcpy(&bits, &node->fval, sizeof(bits));
+    printf("movabs rax, %lu\n", (unsigned long)bits);
+}
+
+static void gen_rax_flop(Node* node) {
+    gen_rax(node->left_child);
+    emit_push("rax");
+    gen_rax(node->right_child);
+    printf("mov rcx, rax\n");
+    emit_pop("rax");
+    printf("movq xmm0, rax\n");
+    printf("movq xmm1, rcx\n");
+    switch (node->op.binop) {
+        case OP_ADD:
+            printf("addsd xmm0, xmm1\n");
+            printf("movq rax, xmm0\n");
+            break;
+        case OP_SUB:
+            printf("subsd xmm0, xmm1\n");
+            printf("movq rax, xmm0\n");
+            break;
+        case OP_MUL:
+            printf("mulsd xmm0, xmm1\n");
+            printf("movq rax, xmm0\n");
+            break;
+        case OP_DIV:
+            printf("divsd xmm0, xmm1\n");
+            printf("movq rax, xmm0\n");
+            break;
+        case OP_EQ:
+            printf("ucomisd xmm0, xmm1\n");
+            printf("setnp dl\n");
+            printf("sete al\n");
+            printf("and al, dl\n");
+            printf("movzx rax, al\n");
+            break;
+        case OP_NE:
+            printf("ucomisd xmm0, xmm1\n");
+            printf("setp dl\n");
+            printf("setne al\n");
+            printf("or al, dl\n");
+            printf("movzx rax, al\n");
+            break;
+        case OP_LT:
+            printf("ucomisd xmm1, xmm0\n");
+            printf("seta al\n");
+            printf("movzx rax, al\n");
+            break;
+        case OP_LE:
+            printf("ucomisd xmm1, xmm0\n");
+            printf("setae al\n");
+            printf("movzx rax, al\n");
+            break;
+        default:
+            error_plain("内部エラー: 未対応の float 二項演算子です");
+            break;
+    }
+}
+
 static void gen_rax(Node* node) {
     switch (node->kind) {
         case ND_NUM: gen_rax_num(node); break;
@@ -4977,9 +5039,22 @@ static void gen_rax(Node* node) {
         case ND_MINMAX: gen_rax_minmax(node); break;
         case ND_POW: gen_rax_pow(node); break;
         case ND_INFLIT: gen_rax_num(node); break;
+        case ND_FLOAT: gen_rax_float(node); break;
+        case ND_FLOP: gen_rax_flop(node); break;
+        case ND_TOFLOAT:
+            gen_rax(node->left_child);
+            printf("cvtsi2sd xmm0, rax\n");
+            printf("movq rax, xmm0\n");
+            break;
         case ND_SATOP: gen_rax_satop(node); break;
         case ND_WIDEN: gen_rax_widen(node); break;
-        case ND_TOINT: gen_rax(node->left_child); break;
+        case ND_TOINT:
+            gen_rax(node->left_child);
+            if (node->left_child && node->left_child->type && node->left_child->type->kind == TY_FLOAT) {
+                printf("movq xmm0, rax\n");
+                printf("cvttsd2si rax, xmm0\n");
+            }
+            break;
         case ND_RANGESUM:
             if (node->val == 3 && !cg_rangesum_active()) {
                 gen_rax(node->left_child);
@@ -5064,6 +5139,9 @@ static void gen(Node* node) {
         case ND_MINMAX:
         case ND_POW:
         case ND_INFLIT:
+        case ND_FLOAT:
+        case ND_FLOP:
+        case ND_TOFLOAT:
         case ND_SATOP:
         case ND_WIDEN:
         case ND_TOINT:
@@ -5194,6 +5272,9 @@ static void emit_runtime_helpers(int used) {
     }
     if (used & (1 << BUILTIN_INT_TO_STR)) {
         asm_emit_rt_int_to_str();
+    }
+    if (used & (1 << BUILTIN_FLOAT_TO_STR)) {
+        asm_emit_rt_float_to_str();
     }
     asm_emit_io_runtime_helpers(used, tuple_alloc_count_enabled());
 }

@@ -5,6 +5,7 @@
 
 Type ty_int = { TY_INT, NULL };
 Type ty_inf = { TY_INF, NULL };
+Type ty_float = { TY_FLOAT, NULL };
 Type ty_char = { TY_CHAR, NULL };
 Type ty_array = { TY_ARRAY, NULL };
 Type ty_unknown = { TY_UNKNOWN, NULL };
@@ -33,7 +34,7 @@ static bool type_is_bool_scalar(const Type* type) {
 
 bool type_is_inline_scalar(const Type* type) {
     return type && (type->kind == TY_INT || type->kind == TY_INF
-        || type_is_bool_scalar(type));
+        || type->kind == TY_FLOAT || type_is_bool_scalar(type));
 }
 
 bool type_inline_eligible(Type* type) {
@@ -362,6 +363,9 @@ static char* type_text_write(Type* type, char* p) {
             break;
         case TY_INF:
             p += sprintf(p, "inf");
+            break;
+        case TY_FLOAT:
+            p += sprintf(p, "float");
             break;
         case TY_CHAR:
             p += sprintf(p, "char");

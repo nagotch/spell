@@ -46,12 +46,14 @@ typedef enum {
     // `f` の位置を指し、len はリテラル全体（`f` と引用符を含む）の
     // 長さ。内側の分割とデコードはパーサが行う
     TK_FSTR,
+    TK_FLOAT,
 } TokenKind;
 typedef struct Token Token;
 struct Token {
     TokenKind kind;
     Keyword keyword;
     long val;
+    double fval;
     char* str;
     int len;
     int line;
@@ -152,6 +154,8 @@ typedef enum {
     // （Type.targs / Class.targs）の中にだけ現れる。値は Type.val に
     // 持ち、値の型ではないので変数や式の型になることはない
     TY_NUM,
+    // IEEE 754 倍精度浮動小数点数 (f64)。実行時表現は 64 ビットのビット列。
+    TY_FLOAT,
 } TypeKind;
 
 // タプルの要素数の実装上限
@@ -377,6 +381,7 @@ typedef enum {
     BUILTIN_INT_ARRAY_SUM,
     BUILTIN_INT_ARRAY_MAX,
     BUILTIN_STDIN_CHAR,
+    BUILTIN_FLOAT_TO_STR,
 } SpellBuiltin;
 
 typedef enum {
@@ -567,6 +572,10 @@ typedef enum {
     //   val=4: val=3 の借用アドレス形。left_child=場所、
     //          値はその場所のアドレス（rw 借用引数用）
     ND_RANGESUM,
+    // float (f64) リテラル・二項演算・int->float 変換
+    ND_FLOAT,
+    ND_FLOP,
+    ND_TOFLOAT,
 } NodeKind;
 
 // ---- 値域証明のための affine 形式 ----
@@ -624,6 +633,7 @@ struct Node {
     Node* left_child;
     Node* right_child;
     long val;
+    double fval;
     int offset;
     // 交換文で、添え字の基底として退避した配列の一時値。
     bool exchange_array_base;
@@ -1171,6 +1181,7 @@ extern Class* parsing_klass;
 
 extern Type ty_int;
 extern Type ty_inf;
+extern Type ty_float;
 extern Type ty_char;
 extern Type ty_array;
 extern Type ty_unknown;

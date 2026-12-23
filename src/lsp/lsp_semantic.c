@@ -219,7 +219,7 @@ static void sem_scan_comments(const char* text, long n) {
 // 注釈位置の識別子の分類: 組み込み型名と型引数は type、クラス名は
 // class、それ以外（未定義の型名等）も type に寄せる
 static int sem_classify_type_ident(Token* tok, Class* klass_ctx) {
-    static const char* builtins[] = { "int", "bool", "str", "inf", "char", "array" };
+    static const char* builtins[] = { "int", "bool", "str", "inf", "float", "char", "array" };
     for (int i = 0; i < (int)(sizeof(builtins) / sizeof(builtins[0])); i++) {
         if (sem_name_is(tok->str, tok->len, builtins[i])) {
             return ST_TYPE;
