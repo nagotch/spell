@@ -83,6 +83,15 @@ static void touch_vreg(LiveInterval* ivs, int nv, int v, int pos) {
 
 static bool lir_fits_imm32(long v);
 
+static void extend_intervals_for_backedge(LiveInterval* ivs, int nv,
+                                          int loop_s, int loop_e) {
+    for (int v = 0; v < nv; v++) {
+        if (ivs[v].start >= 0 && ivs[v].start < loop_s && ivs[v].end >= loop_s) {
+            if (ivs[v].end < loop_e) ivs[v].end = loop_e;
+        }
+    }
+}
+
 static void lir_compute_const_folds(LirFunc* fn, int nv,
                                     bool* is_const, long* const_val,
                                     int* def_cnt, int* use_cnt,
@@ -255,49 +264,25 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
                     call_positions[ncalls++] = pos;
                 }
             }
-            if (i->op == LIR_POW) {
-                if (ncalls < 512) {
-                    // Pow helper loop uses rcx/rdx/rax; treat safely
-                }
-            }
             pos++;
         }
         bb_end[bb->id] = pos > bb_start[bb->id] ? pos - 1 : pos;
     }
 
     // Extend live intervals conservatively across back-edges (loops)
-    bool has_backedge = false;
     for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
         for (LirInst* i = bb->first; i; i = i->next) {
             if (i->op == LIR_JMP || i->op == LIR_CONDBR) {
+                int loop_e = bb_end[bb->id];
                 if (i->target_bb >= 0 && i->target_bb <= bb->id) {
-                    has_backedge = true;
-                    int loop_s = bb_start[i->target_bb];
-                    int loop_e = bb_end[bb->id];
-                    for (int v = 0; v < nv; v++) {
-                        if (ivs[v].start >= 0 && ivs[v].start <= loop_e && ivs[v].end >= loop_s) {
-                            if (ivs[v].start < loop_s) {
-                                ivs[v].end = ivs[v].end > loop_e ? ivs[v].end : loop_e;
-                            }
-                        }
-                    }
+                    extend_intervals_for_backedge(ivs, nv, bb_start[i->target_bb], loop_e);
                 }
                 if (i->op == LIR_CONDBR && i->else_bb >= 0 && i->else_bb <= bb->id) {
-                    has_backedge = true;
-                    int loop_s = bb_start[i->else_bb];
-                    int loop_e = bb_end[bb->id];
-                    for (int v = 0; v < nv; v++) {
-                        if (ivs[v].start >= 0 && ivs[v].start <= loop_e && ivs[v].end >= loop_s) {
-                            if (ivs[v].start < loop_s) {
-                                ivs[v].end = ivs[v].end > loop_e ? ivs[v].end : loop_e;
-                            }
-                        }
-                    }
+                    extend_intervals_for_backedge(ivs, nv, bb_start[i->else_bb], loop_e);
                 }
             }
         }
     }
-    (void)has_backedge;
 
     // Mark intervals crossing calls (or conservatively all intervals inside a call-containing func)
     for (int v = 0; v < nv; v++) {
