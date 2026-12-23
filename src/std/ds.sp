@@ -95,19 +95,20 @@ class SegTree<T> {
         sm = self.e;
         while true {
             while k % 2 == 0 { k /= 2; }
-            if !pred(self.op(sm, self.d[k])) {
+            t = self.op(sm, self.d[k]);
+            if !pred(t) {
                 # この節の中に境目があるので、葉まで降りる
                 while k < sz {
                     k *= 2;
-                    t = self.op(sm, self.d[k]);
-                    if pred(t) {
-                        sm = t;
+                    u = self.op(sm, self.d[k]);
+                    if pred(u) {
+                        sm = u;
                         k += 1;
                     }
                 }
                 return k - sz;
             }
-            sm = self.op(sm, self.d[k]);
+            sm = t;
             k += 1;
             if (k & -k) == k { break; }
         }
@@ -125,18 +126,19 @@ class SegTree<T> {
         while true {
             k -= 1;
             while k > 1 && k % 2 == 1 { k /= 2; }
-            if !pred(self.op(self.d[k], sm)) {
+            t = self.op(self.d[k], sm);
+            if !pred(t) {
                 while k < sz {
                     k = k * 2 + 1;
-                    t = self.op(self.d[k], sm);
-                    if pred(t) {
-                        sm = t;
+                    u = self.op(self.d[k], sm);
+                    if pred(u) {
+                        sm = u;
                         k -= 1;
                     }
                 }
                 return k + 1 - sz;
             }
-            sm = self.op(self.d[k], sm);
+            sm = t;
             if (k & -k) == k { break; }
         }
         return 0;
