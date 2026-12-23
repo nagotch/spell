@@ -1607,38 +1607,52 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_CALL: {
-                    // Load arguments into ABI registers (via stack push/pop if >1 to avoid clobber)
-                    if (i->call_nargs == 1) {
-                        int a = i->call_args[0];
-                        if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
-                            long val = const_val[a];
-                            if (val == 0) {
-                                fprintf(out, "xor %s, %s\n", reg_names32[arg_regs[0]], reg_names32[arg_regs[0]]);
-                            } else if (val > 0) {
-                                fprintf(out, "mov %s, %ld\n", reg_names32[arg_regs[0]], val);
-                            } else {
-                                fprintf(out, "mov %s, %ld\n", reg_names64[arg_regs[0]], val);
-                            }
-                        } else {
-                            emit_load_vreg(out, ra, a, arg_regs[0]);
+                    // Load arguments into ABI registers. Constants fitting imm32 are loaded
+                    // directly after non-constant arguments so they never touch the stack.
+                    int nonconst_cnt = 0;
+                    int last_nc = -1;
+                    for (int k = 0; k < i->call_nargs; k++) {
+                        int a = i->call_args[k];
+                        if (!(a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a]))) {
+                            nonconst_cnt++;
+                            last_nc = k;
                         }
-                    } else if (i->call_nargs > 1) {
+                    }
+                    if (nonconst_cnt == 1) {
+                        emit_load_vreg(out, ra, i->call_args[last_nc], arg_regs[last_nc]);
+                    } else if (nonconst_cnt > 1) {
                         for (int k = 0; k < i->call_nargs; k++) {
                             int a = i->call_args[k];
                             if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
-                                fprintf(out, "push %ld\n", const_val[a]);
+                                continue;
+                            }
+                            int sr = vreg_phys(ra, a);
+                            if (sr != REG_NONE) {
+                                fprintf(out, "push %s\n", reg_names64[sr]);
                             } else {
-                                int sr = vreg_phys(ra, a);
-                                if (sr != REG_NONE) {
-                                    fprintf(out, "push %s\n", reg_names64[sr]);
-                                } else {
-                                    emit_load_vreg(out, ra, a, REG_RAX);
-                                    fprintf(out, "push rax\n");
-                                }
+                                emit_load_vreg(out, ra, a, REG_RAX);
+                                fprintf(out, "push rax\n");
                             }
                         }
                         for (int k = i->call_nargs - 1; k >= 0; k--) {
+                            int a = i->call_args[k];
+                            if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                                continue;
+                            }
                             fprintf(out, "pop %s\n", reg_names64[arg_regs[k]]);
+                        }
+                    }
+                    for (int k = 0; k < i->call_nargs; k++) {
+                        int a = i->call_args[k];
+                        if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                            long val = const_val[a];
+                            if (val == 0) {
+                                fprintf(out, "xor %s, %s\n", reg_names32[arg_regs[k]], reg_names32[arg_regs[k]]);
+                            } else if (val > 0) {
+                                fprintf(out, "mov %s, %ld\n", reg_names32[arg_regs[k]], val);
+                            } else {
+                                fprintf(out, "mov %s, %ld\n", reg_names64[arg_regs[k]], val);
+                            }
                         }
                     }
                     // Ensure 16-byte stack alignment at call site:
