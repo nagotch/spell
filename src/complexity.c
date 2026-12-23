@@ -590,7 +590,7 @@ static bool modeled_node(NodeKind kind) {
         case ND_BINOP: case ND_UNARY: case ND_POW: case ND_SATOP: case ND_MINMAX:
         case ND_INDEX: case ND_TINDEX: case ND_LEN: case ND_RETURN: case ND_MEMBER:
         case ND_WIDEN: case ND_TOINT: case ND_ASSIGN: case ND_ARRAY: case ND_NEWARRAY:
-        case ND_COPY: case ND_APPEND: case ND_RANGESUM: case ND_BREAK: case ND_CONTINUE:
+        case ND_COPY: case ND_VCOPY: case ND_APPEND: case ND_RANGESUM: case ND_BREAK: case ND_CONTINUE:
         case ND_FUNCALL: case ND_MCALL: case ND_VCALL:
             return true;
         default: return false;
@@ -741,8 +741,25 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
 static Estimate estimate(Analysis* a, const Node* n);
 static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* args, int argc, Size receiver, bool method);
 
+static bool vclass_has_dynamic_fields(const Type* t, int depth) {
+    if (!t || !type_is_value_class((Type*)t) || depth >= 16) return false;
+    Class* c = layout_class((Type*)t);
+    for (Field* f = c->fields; f; f = f->next) {
+        if (!f->type) continue;
+        if (f->type->kind == TY_ARRAY || f->type->kind == TY_TUPLE) return true;
+        if (type_is_value_class(f->type) && vclass_has_dynamic_fields(f->type, depth + 1)) return true;
+    }
+    return false;
+}
+
 static const Bound* volume(Analysis* a, const Type* type, Size size) {
-    if (!type || type->kind != TY_ARRAY) return scalar_element(type) ? &one : NULL;
+    if (!type) return NULL;
+    if (type_is_value_class((Type*)type)) {
+        if (!vclass_has_dynamic_fields(type, 0)) return &one;
+        if (size.bound) return size.bound == &zero ? &one : size.bound;
+        return NULL;
+    }
+    if (type->kind != TY_ARRAY) return scalar_element(type) ? &one : NULL;
     if (!size.bound) return NULL;
     if (size.bound == &zero) return &one;
     const Bound* child = scalar_element(type->elem) ? &one
@@ -865,11 +882,12 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             if (f->param_types[i] && f->param_types[i]->kind == TY_TUPLE) {
                 unknown(a, n, "タプル引数の受け渡し");
             }
-            if (!f->param_types[i] || f->param_types[i]->kind != TY_ARRAY || f->param_borrow[i]) continue;
+            Type* pt = f->param_types[i];
+            if (!pt || (pt->kind != TY_ARRAY && !(type_is_value_class(pt) && vclass_has_dynamic_fields(pt, 0))) || f->param_borrow[i]) continue;
             if (f->implicit_ro_params & (1ULL << i)) {
                 note(a, n, format(a, "引数%dの入口コピー省略（証明済み暗黙 ro）", i + 1));
             } else {
-                const Bound* copy = copy_cost(a, n, f->param_types[i], args[i - (int)has_receiver],
+                const Bound* copy = copy_cost(a, n, pt, args[i - (int)has_receiver],
                         "呼び出し先の入口コピー");
                 cost = combine(a, SUM, cost, copy);
             }
@@ -1424,8 +1442,12 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             return (Estimate){combine(a, SUM, combine(a, PRODUCT, b, per), combine(a, SUM, fill.cost, count.cost)),
                 result};
         }
-        case ND_COPY: {
+        case ND_COPY:
+        case ND_VCOPY: {
             Estimate child = estimate(a, n->left_child);
+            if (n->kind == ND_VCOPY && !vclass_has_dynamic_fields(n->type, 0)) {
+                return child;
+            }
             const Bound* copy = copy_cost(a, n, n->type, child.size, "値コピー");
             child.cost = combine(a, SUM, child.cost, copy);
             return child;
@@ -1528,7 +1550,7 @@ static void bind_parameters(Analysis* a, const Bound** entry) {
         if (size.kind == ARRAY) size = entry_shape(a, t, name);
         store(a, &key, size);
         if (!t || (fn->klass && i == 0)) continue;
-        if (t->kind == TY_ARRAY) {
+        if (t->kind == TY_ARRAY || (type_is_value_class(t) && vclass_has_dynamic_fields(t, 0))) {
             if (fn->implicit_ro_params & (1ULL << i)) {
                 note(a, &key, format(a, "%s: 入口コピー省略（証明済み暗黙 ro）", name));
             } else if (fn->param_borrow[i] != BORROW_NONE) {

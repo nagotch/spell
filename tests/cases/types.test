@@ -522,11 +522,11 @@ def g(rw a: [int]) { a[0] = 1; } def f(ro a: [int]) { g(a); } def main() { x = [
 書き換え借用引数へ渡せません
 
 === s106-9
-# ro は配列型の引数だけ（クラス型はエラー）
+# ro / rw は値型の引数だけ（参照クラス型はエラー）
 --- error noeol
-def f(ro s: str) { } def main() { f("x"); return 0; }
+class Box { x: int; def __init__(self, x: int) { self.x = x; } } def f(ro b: Box) { } def main() { f(Box(1)); return 0; }
 --- message
-借用引数は配列型の引数にだけ付けられます
+借用引数は値型の引数にだけ付けられます
 
 === s106-10
 # ro な値には、self が ro でないメソッドは呼べない

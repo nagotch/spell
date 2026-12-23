@@ -2482,6 +2482,56 @@ static void gen_newarray_tuple(Node* node) {
     emit_push("rax");
 }
 
+static void gen_newarray_vclass(Node* node) {
+    int es = layout_array_elem_stride(node->type);
+    emit_push("rbx");
+    emit_push("r12");
+    emit_push("r13");
+    emit_push("r14");
+    gen(node->left_child);
+    gen(node->right_child);
+    emit_pop("rax");
+    int clamp_label = new_label();
+    printf("cmp rax, 0\n");
+    printf("jge .Lend%d\n", clamp_label);
+    printf("mov rax, 0\n");
+    printf(".Lend%d:\n", clamp_label);
+    emit_push("rax");
+    if (es == layout_word_bytes()) {
+        printf("add rax, %d\n", layout_array_header_bytes() / layout_word_bytes());
+        printf("imul rax, %d\n", es);
+    } else {
+        printf("imul rax, %d\n", es);
+        printf("add rax, %d\n", layout_array_header_bytes());
+    }
+    printf("mov rdi, rax\n");
+    int label = new_label();
+    emit_call(label, NULL, 6, "malloc");
+    emit_pop("r12");
+    emit_array_header_init("rax", "r12", "r12");
+    emit_pop("rbx");
+    printf("add rax, %d\n", layout_array_header_bytes());
+    printf("mov r13, rax\n");
+    printf("mov r14, rax\n");
+    label = new_label();
+    printf(".Lbegin%d:\n", label);
+    printf("cmp r12, 0\n");
+    printf("jle .Lend%d\n", label);
+    printf("mov rdi, rbx\n");
+    emit_copy_vclass_call(node->left_child->type);
+    printf("mov [r13], rax\n");
+    printf("add r13, %d\n", es);
+    printf("sub r12, 1\n");
+    printf("jmp .Lbegin%d\n", label);
+    printf(".Lend%d:\n", label);
+    printf("mov rax, r14\n");
+    emit_pop("r14");
+    emit_pop("r13");
+    emit_pop("r12");
+    emit_pop("rbx");
+    emit_push("rax");
+}
+
 static void gen_newarray(Node* node) {
     if (node->left_child->type && node->left_child->type->kind == TY_ARRAY) {
         gen_newarray_fresh(node);
@@ -2489,6 +2539,10 @@ static void gen_newarray(Node* node) {
     }
     if (node->left_child->type && node->left_child->type->kind == TY_TUPLE) {
         gen_newarray_tuple(node);
+        return;
+    }
+    if (node->left_child->type && type_is_value_class(node->left_child->type)) {
+        gen_newarray_vclass(node);
         return;
     }
     // [char] は要素が1バイトずつ
@@ -3716,14 +3770,9 @@ static void gen_rax_enum_field(Node* node) {
 }
 
 static void gen_rax_vcopy(Node* node) {
-    Class* klass = layout_class(node->type);
-    int size = layout_class_instance_bytes(klass);
-    int words = size / layout_word_bytes();
     gen_rax(node->left_child);
-    emit_push("rax");
-    emit_inst_alloc(size);
-    emit_pop("rcx");
-    emit_copy_tuple_words("rax", "rcx", words, "rdx");
+    printf("mov rdi, rax\n");
+    emit_copy_vclass_call(node->type);
 }
 
 static void gen_rax_copy(Node* node) {
@@ -6284,7 +6333,7 @@ void codegen(Function* prog) {
                 continue;
             }
             Type* pt = prog->param_types[i];
-            if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE)) {
+            if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_value_class(pt))) {
                 continue;
             }
             if (pt->kind == TY_TUPLE && cg_tuple_eligible(pt)) {
@@ -6301,7 +6350,9 @@ void codegen(Function* prog) {
                 }
             }
             printf("mov rdi, [rbp-%d]\n", layout_param_offset(i));
-            if (pt->kind == TY_TUPLE) {
+            if (type_is_value_class(pt)) {
+                emit_copy_vclass_call(pt);
+            } else if (pt->kind == TY_TUPLE) {
                 // タプル型の引数も値セマンティクス:
                 // タプル用ヘルパで複製してスロットへ戻す
                 emit_copy_tuple_call(pt, TUPLE_ALLOC_PARAM_COPY);

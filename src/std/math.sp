@@ -61,9 +61,9 @@ value class ModInt<M: int> {
         return ModInt<M>(__powmod(self._v, n, M));
     }
 
-    def __hash__(self) -> int { return self._v; }
-    def __bool__(self) -> bool { return self._v != 0; }
-    def __str__(self) -> str { return self._v.__str__(); }
+    def __hash__(ro self) -> int { return self._v; }
+    def __bool__(ro self) -> bool { return self._v != 0; }
+    def __str__(ro self) -> str { return self._v.__str__(); }
 }
 
 type mint99 = ModInt<998244353>;
@@ -383,8 +383,8 @@ value class frac {
         h = h *% 1000000007 +% self._den;
         return h;
     }
-    def __bool__(self) -> bool { return self._num != 0; }
-    def __str__(self) -> str {
+    def __bool__(ro self) -> bool { return self._num != 0; }
+    def __str__(ro self) -> str {
         if self._den == 1 { return self._num.__str__(); }
         return f"{self._num}/{self._den}";
     }

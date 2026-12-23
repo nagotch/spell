@@ -37,7 +37,7 @@ def __dict_next_cap(cap: int) -> int {
 # で記録し、再ハッシュ時に生存要素だけ詰めて挿入順を保つ。
 # イテレーションは開始時点のキー並びを見る。
 #[lang("dict")]
-class Dict<K, V> {
+value class Dict<K, V> {
     private factory: fn() -> V;
     private ks: [K];
     private vs: [V];
@@ -62,15 +62,15 @@ class Dict<K, V> {
         self.cap = 0;
     }
 
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self.count;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self.count > 0;
     }
 
-    def has(self, key: K) -> bool {
+    def has(ro self, key: K) -> bool {
         if self.cap == 0 { return false; }
         # mixed_hash と find_slot の中身をここへ埋め込んである（呼び出し
         # の段数を減らすため）。ハッシュの値も探査の順序も、元の
@@ -96,7 +96,7 @@ class Dict<K, V> {
 
     # キーがあるかどうか（演算子 `in` の実体）。値では
     # なくキーの有無を見る（Python の dict と同じ）
-    def __contains__(self, key: K) -> bool {
+    def __contains__(ro self, key: K) -> bool {
         return self.has(key);
     }
 
@@ -117,7 +117,7 @@ class Dict<K, V> {
         return self.remove(key);
     }
 
-    def keys(self) -> [K] {
+    def keys(ro self) -> [K] {
         if self.count == 0 { return []; }
         if self.tomb == 0 {
             r = [self.ks[0]; self.count];
@@ -177,7 +177,7 @@ class Dict<K, V> {
             if s >= 0 { return self.vs[self.slots[s] - 1]; }
         }
         self.insert_entry(key, h, v);
-        return v;
+        return self.vs[self.count - 1];
     }
 
     def __at__(self, key: K) -> rw V {
@@ -270,7 +270,7 @@ class Dict<K, V> {
     # 実体化したキーで通常の __getitem__ / __probe_update__ へ
     # フォールバックする）。キーに対しては __hash__ と __eq__ の
     # 読み取りしか行わない。埋め込み探査は has / __getitem__ と同じ形
-    def __probe_view__(self, key: K) -> int {
+    def __probe_view__(ro self, key: K) -> int {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
@@ -293,7 +293,7 @@ class Dict<K, V> {
 
     # __probe_update__ が返した要素番号の値の読み書き。
     # 1つの更新操作の最中に削除は走らないため、番号は有効なまま
-    def __entry__(self, e: int) -> V {
+    def __entry__(ro self, e: int) -> V {
         return self.vs[e];
     }
 
@@ -301,7 +301,7 @@ class Dict<K, V> {
         self.vs[e] = v;
     }
 
-    def __iter__(self) -> DictIter<K> {
+    def __iter__(ro self) -> DictIter<K> {
         if self.tomb == 0 {
             return DictIter(self.ks, self.count);
         }
@@ -309,7 +309,7 @@ class Dict<K, V> {
         return DictIter(live_ks, live_ks.len);
     }
 
-    def mixed_hash(self, key: K) -> int {
+    def mixed_hash(ro self, key: K) -> int {
         # キーのハッシュをテーブル用に64ビット全体へ混ぜる。ビット演算が
         # 無いので、Knuth の LCG 定数による乗算と加算で代用する。定数は
         # 32ビット即値に収まらないため、上位と下位に分けて組み立てる
@@ -324,7 +324,7 @@ class Dict<K, V> {
         return (hk ^ (hk >> 32)) *% m +% a;
     }
 
-    def find_slot(self, key: K, h: int) -> int {
+    def find_slot(ro self, key: K, h: int) -> int {
         # 戻り値: キーがあればそのスロット位置、なければ -(挿入位置) - 1。
         # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
@@ -405,32 +405,33 @@ class Dict<K, V> {
 # Dict の既定値ファクトリ（型ごとのゼロ値）
 
 #[lang("set")]
-class Set<T> {
+value class Set<T> {
     private data: Dict<T, bool>;
     def __init__(self) { self.data = Dict<T, bool>(zero_bool); }
-    def __init__(self, a: [T]) {
+    def __init__(self, ro a: [T]) {
         self.data = Dict<T, bool>(zero_bool);
         for x in a { self.add(x); }
     }
     def add(self, x: T) { self.data[x] = true; }
     def remove(self, x: T) -> bool { return self.data.remove(x); }
     def erase(self, x: T) -> bool { return self.data.erase(x); }
-    def __contains__(self, x: T) -> bool { return self.data.has(x); }
-    def len(self) -> int { return self.data.len; }
-    def __bool__(self) -> bool { return self.data.__bool__(); }
-    def __iter__(self) -> DictIter<T> { return self.data.__iter__(); }
-    def union(self, other: Set<T>) -> Set<T> {
+
+    def __contains__(ro self, x: T) -> bool { return self.data.has(x); }
+    def len(ro self) -> int { return self.data.len; }
+    def __bool__(ro self) -> bool { return self.data.__bool__(); }
+    def __iter__(ro self) -> DictIter<T> { return self.data.__iter__(); }
+    def union(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { result.add(x); }
         for x in other { result.add(x); }
         return result;
     }
-    def intersection(self, other: Set<T>) -> Set<T> {
+    def intersection(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { if x in other { result.add(x); } }
         return result;
     }
-    def diff(self, other: Set<T>) -> Set<T> {
+    def diff(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { if x not in other { result.add(x); } }
         return result;
@@ -911,7 +912,7 @@ class OrderedMap<K, V> {
 # 結果は不定（配列の範囲外アクセスと同じで、検査はしない）。
 # 反復と to_array は開始時点のスナップショットに対するもの
 #[lang("deque")]
-class Deque<T> {
+value class Deque<T> {
     public factory: fn() -> T;
     private buf: [T];
     private head: int;
@@ -924,11 +925,11 @@ class Deque<T> {
         self.n = 0;
     }
 
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self.n;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self.n > 0;
     }
 
@@ -995,15 +996,15 @@ class Deque<T> {
         return self.__pop_front__();
     }
 
-    def front(self) -> T {
+    def front(ro self) -> T {
         return self.buf[self.head];
     }
 
-    def back(self) -> T {
+    def back(ro self) -> T {
         return self.buf[(self.head + self.n - 1) & (self.buf.len - 1)];
     }
 
-    def __getitem__(self, i: int) -> T {
+    def __getitem__(ro self, i: int) -> T {
         return self.buf[(self.head + i) & (self.buf.len - 1)];
     }
 
@@ -1011,11 +1012,11 @@ class Deque<T> {
         return self.buf[(self.head + i) & (self.buf.len - 1)];
     }
 
-    def __iter__(self) -> ArrayIter<T> {
+    def __iter__(ro self) -> ArrayIter<T> {
         return ArrayIter(self.to_array());
     }
 
-    def to_array(self) -> [T] {
+    def to_array(ro self) -> [T] {
         if self.n == 0 { return []; }
         r = [self.buf[self.head]; self.n];
         i = 0;
@@ -1036,7 +1037,7 @@ class Deque<T> {
 # 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
 # debug ではエラー、submit では未定義（検査しない）
 #[lang("heap")]
-class Heap<T> {
+value class Heap<T> {
     private _a: [T];
     private _n: int;
 
@@ -1045,11 +1046,11 @@ class Heap<T> {
         self._n = 0;
     }
 
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self._n;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self._n > 0;
     }
 
@@ -1122,7 +1123,7 @@ class Heap<T> {
     }
 
     # 最小の要素を取り出さずに見る。空なら debug でエラー
-    def peek(self) -> T {
+    def peek(ro self) -> T {
         return self._a[0];
     }
 }

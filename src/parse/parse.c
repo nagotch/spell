@@ -2790,13 +2790,8 @@ static int parse_params(Type* param_types[MAX_PARAMS], int param_borrow[MAX_PARA
                 if (nparams < MAX_PARAMS) {
                     param_types[nparams] = pt;
                 }
-                // 借用は配列型の引数だけ。クラス型は
-                // 元々参照でコピーが無く、意味を持たないため
-                // ここで止める。型変数・無注釈は、実体化や推論で
-                // 決まるため通す
-                if (borrow != BORROW_NONE && pt && pt->kind == TY_CLASS) {
-                    error_at(token_start(ptok), token_end(ptok), "借用引数は配列型の引数にだけ付けられますが、`%.*s`はクラス型です", ptok->len, ptok->str);
-                }
+                // 借用は値型の引数だけ（参照クラスへの借用は typecheck で判定）。
+                // value class / str / bool / 配列 / タプル / 数値などはすべて値型。
             }
             nparams++;
         } while (consume(","));
@@ -4407,6 +4402,7 @@ static int promote_top_vars(Node* block, int frame_end) {
 
 void spell_prescan_classes(Token* head_t) {
     for (Token* t = head_t; t->kind != TK_EOF; t = t->next) {
+        bool is_val = false;
         if (is_value_class_start(t) || is_enum_decl_start(t)) {
             if (is_enum_decl_start(t)) {
                 Class* klass = register_class(t->next->str, t->next->len);
@@ -4416,10 +4412,12 @@ void spell_prescan_classes(Token* head_t) {
                 }
                 continue;
             }
+            is_val = true;
             t = t->next;
         }
         if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
             Class* klass = register_class(t->next->str, t->next->len);
+            if (is_val) klass->is_value = true;
             // 型パラメータも先に登録しておく。宣言より前の注釈（前方参照）でも
             // 型引数の個数を検証できるようにするため
             if (token_is_symbol(t->next->next, "<")) {

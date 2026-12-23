@@ -99,7 +99,7 @@ value class Pos<N: 2..=3> {
         }
     }
 
-    def __str__(self) -> str {
+    def __str__(ro self) -> str {
         if N == 2 { return f"{self.x} {self.y}"; }
         else { return f"{self.x} {self.y} {self.z}"; }
     }

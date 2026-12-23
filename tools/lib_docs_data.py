@@ -466,7 +466,7 @@ PAGES = [
         "<code>Set&lt;int&gt;()</code> は空集合を作り、<code>Set([1, 2, 1])</code> は配列から要素型を推論します。"
         "<code>Set()</code> は期待型があればそれを使い、型が決まらなければ <code>int</code> になります。型注釈の <code>Set</code> は <code>Set&lt;int&gt;</code> の省略形です。"
         "波括弧は <code>Pos2</code> / <code>Pos3</code> のリテラルで、集合リテラルはありません。",
-        "<code>Set</code> は <code>Dict</code> と同じ参照セマンティクスのクラスです。代入した変数は同じ集合を共有し、一方への変更は他方からも見えます。",
+        "<code>Set</code> は <code>value class</code>（値セマンティクス）です。代入や配列要素への格納・繰り返し（<code>[Set&lt;int&gt;()] * n</code>）ではディープコピーされ、一方への変更は他方へ伝わりません。関数へ渡して読み取るだけなら <code>ro</code>、書き換えるなら <code>rw</code> を付けて借用できます。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
