@@ -5339,37 +5339,87 @@ static void gen_discard(Node* node) {
         Node* left = node->left_child;
         Node* rhs = node->right_child;
         const char* r = reg_name_for_offset(left->offset);
-        if (r && !(rhs->type && cg_tuple_eligible(rhs->type))) {
+        if (!(rhs->type && cg_tuple_eligible(rhs->type))) {
             if (rhs->kind == ND_NUM || rhs->kind == ND_BOOL || rhs->kind == ND_INFLIT) {
-                printf("mov %s, %ld\n", r, rhs->val);
-                return;
+                if (r) {
+                    printf("mov %s, %ld\n", r, rhs->val);
+                    return;
+                }
+                if (fits_imm32(rhs->val)) {
+                    printf("mov qword ptr [rbp-%d], %ld\n", left->offset, rhs->val);
+                    return;
+                }
             }
             if (rhs->kind == ND_LVAR && !lvar_is_rw_param(rhs)
                     && !rhs->move_read && !rhs->gen_clear_off) {
                 const char* sr = reg_name_for_offset(rhs->offset);
-                if (sr) {
-                    if (strcmp(sr, r) != 0) {
-                        printf("mov %s, %s\n", r, sr);
+                if (r) {
+                    if (sr) {
+                        if (strcmp(sr, r) != 0) {
+                            printf("mov %s, %s\n", r, sr);
+                        }
+                    } else {
+                        printf("mov %s, [rbp-%d]\n", r, rhs->offset);
                     }
-                } else {
-                    printf("mov %s, [rbp-%d]\n", r, rhs->offset);
+                    return;
                 }
-                return;
+                if (sr) {
+                    printf("mov [rbp-%d], %s\n", left->offset, sr);
+                    return;
+                }
             }
             if (!spell_debug_mode && rhs->kind == ND_BINOP
-                    && (rhs->op.binop == OP_ADD || rhs->op.binop == OP_SUB)
                     && rhs->type && rhs->type->kind == TY_INT
-                    && rhs->left_child->kind == ND_LVAR
-                    && !lvar_is_rw_param(rhs->left_child)
-                    && rhs->left_child->offset == left->offset
-                    && !rhs->left_child->move_read
-                    && !rhs->left_child->gen_clear_off
-                    && rhs->right_child->kind == ND_NUM
-                    && fits_imm32(rhs->right_child->val)) {
-                printf("%s %s, %ld\n",
-                    rhs->op.binop == OP_ADD ? "add" : "sub",
-                    r, rhs->right_child->val);
-                return;
+                    && rhs->left_child->type && rhs->left_child->type->kind == TY_INT
+                    && rhs->right_child->type && rhs->right_child->type->kind == TY_INT) {
+                Node* bl = rhs->left_child;
+                Node* br = rhs->right_child;
+                bool bl_self = bl->kind == ND_LVAR && !lvar_is_rw_param(bl)
+                    && bl->offset == left->offset && !bl->move_read && !bl->gen_clear_off;
+                bool br_self = br->kind == ND_LVAR && !lvar_is_rw_param(br)
+                    && br->offset == left->offset && !br->move_read && !br->gen_clear_off;
+                if (bl_self && br->kind == ND_NUM && fits_imm32(br->val)) {
+                    if (rhs->op.binop == OP_ADD || rhs->op.binop == OP_SUB) {
+                        const char* op = rhs->op.binop == OP_ADD ? "add" : "sub";
+                        if (r) {
+                            printf("%s %s, %ld\n", op, r, br->val);
+                        } else {
+                            printf("%s qword ptr [rbp-%d], %ld\n", op, left->offset, br->val);
+                        }
+                        return;
+                    }
+                    if (rhs->op.binop == OP_MUL && r) {
+                        printf("imul %s, %s, %ld\n", r, r, br->val);
+                        return;
+                    }
+                }
+                if (rhs->op.binop == OP_ADD && br_self && bl->kind == ND_NUM
+                        && fits_imm32(bl->val)) {
+                    if (r) {
+                        printf("add %s, %ld\n", r, bl->val);
+                    } else {
+                        printf("add qword ptr [rbp-%d], %ld\n", left->offset, bl->val);
+                    }
+                    return;
+                }
+                if ((rhs->op.binop == OP_ADD || rhs->op.binop == OP_SUB)
+                        && bl_self && br->kind == ND_LVAR && !lvar_is_rw_param(br)
+                        && !br->move_read && !br->gen_clear_off) {
+                    const char* op = rhs->op.binop == OP_ADD ? "add" : "sub";
+                    const char* sr = reg_name_for_offset(br->offset);
+                    if (r) {
+                        if (sr) {
+                            printf("%s %s, %s\n", op, r, sr);
+                        } else {
+                            printf("%s %s, [rbp-%d]\n", op, r, br->offset);
+                        }
+                        return;
+                    }
+                    if (sr) {
+                        printf("%s [rbp-%d], %s\n", op, left->offset, sr);
+                        return;
+                    }
+                }
             }
         }
     }
