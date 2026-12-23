@@ -25,6 +25,8 @@ compile_spell() {
 }
 
 tests=(
+    # step 283: [char] を期待する内包表記は1要素1バイトの配列になる
+    'def shift(a: [char]) -> [char] { return [a[i] + 1 for i in a.len]; } def odd(a: [char]) -> [char] { r: [char] = [c for c in a if c != 98]; return r; } def main() { a: [char] = [97, 98, 99]; b: [char] = [c for c in a]; b[0] = 122; d = shift(a); c = odd(a); n = [x for x in a]; n[0] = 1000; w1: [char] = [97, 98, 99]; w2: [char] = [122, 98, 99]; w3: [char] = [98, 99, 100]; w4: [char] = [97, 99]; w5: [char] = [99, 100]; if a != w1 or b != w2 or d != w3 or c != w4 or shift([x for x in a if x > 97]) != w5 or n[0] != 1000 { return 1; } return 0; }|0'
     # step 282: 括弧なしの sum / min / max は括弧ありと同じ呼び出しになる
     'def main() { a: [int] = []; b = [5, 2, 9]; d: Dict<int, [int]> = Dict(() -> [int] => []); e = ["b", "a"]; if a.sum != 0 or a.filter(_ > 0).sum != 0 or [x for x in a].sum != 0 or d[0].sum != 0 { return 1; } d[0] <- 4; d[0] <- 3; if b.sum != 16 or b.min != 2 or b.max != 9 or d[0].sum != 7 or d[0].max != 4 or e.sum != "ba" or e.min != "a" or [x * 2 for x in b].max != 18 { return 2; } return 0; }|0'
     # step 281: 反復の複製は抜けるときに解放する。所有していない配列を返す

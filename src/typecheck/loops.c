@@ -2557,7 +2557,10 @@ Type* check_comprehension(Node* node, Type* expected) {
         // プロトコルが壊れている場合は書き換えをしない（for と同じ）
         return &ty_unknown;
     }
-    Type* result_t = array_type(elem_t);
+    // [char] を期待する位置では、int の要素式から [char] を作る
+    // （配列リテラルと同じ扱い）
+    Type* result_t = array_type(elem_expected && elem_expected->kind == TY_CHAR
+            && elem_t->kind == TY_INT ? elem_expected : elem_t);
     local_types[layout_frame_slot_index((int)node->val)] = result_t;
 
     Node* result_ref = create_node(ND_LVAR);
