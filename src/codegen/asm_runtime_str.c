@@ -395,6 +395,70 @@ void asm_emit_rt_str_join(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+// rdi = self._chars ([char]), rsi = o._chars ([char])。
+// 合計長で1回だけ確保し、両方を rep movsb / memcpy でコピーして新しい str に包む。
+void asm_emit_rt_str_add(void) {
+    Class* str_class = find_class("str", 3);
+    int word = layout_word_bytes();
+    int header = layout_array_header_bytes();
+    int chars_off = str_class->fields->offset;
+    int l_mem1 = cg_new_label();
+    int l_copy2 = cg_new_label();
+    int l_mem2 = cg_new_label();
+    int l_wrap = cg_new_label();
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス + 40B -> 16B 整列済み
+    printf("__rt_spell_str_add:\n");
+    printf("sub rsp, 40\n");
+    printf("mov [rsp], rdi\n");
+    printf("mov [rsp+8], rsi\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("mov rdx, [rsi-%d]\n", word);
+    printf("mov [rsp+16], rcx\n");
+    printf("mov [rsp+24], rdx\n");
+    printf("add rcx, rdx\n");
+    printf("lea rdi, [rcx+%d]\n", header);
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+16]\n");
+    printf("add rcx, [rsp+24]\n");
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("add rax, %d\n", header);
+    printf("mov [rsp+32], rax\n");
+    printf("mov rdx, [rsp+16]\n");
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", l_copy2);
+    printf("mov rdi, rax\n");
+    printf("mov rsi, [rsp]\n");
+    printf("cmp rdx, 32\n");
+    printf("ja .L%d\n", l_mem1);
+    printf("mov rcx, rdx\n");
+    printf("rep movsb\n");
+    printf("jmp .L%d\n", l_copy2);
+    printf(".L%d:\n", l_mem1);
+    cg_emit_rt_call("memcpy");
+    printf(".L%d:\n", l_copy2);
+    printf("mov rdx, [rsp+24]\n");
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", l_wrap);
+    printf("mov rdi, [rsp+32]\n");
+    printf("add rdi, [rsp+16]\n");
+    printf("mov rsi, [rsp+8]\n");
+    printf("cmp rdx, 32\n");
+    printf("ja .L%d\n", l_mem2);
+    printf("mov rcx, rdx\n");
+    printf("rep movsb\n");
+    printf("jmp .L%d\n", l_wrap);
+    printf(".L%d:\n", l_mem2);
+    cg_emit_rt_call("memcpy");
+    printf(".L%d:\n", l_wrap);
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+32]\n");
+    printf("mov [rax+%d], rcx\n", chars_off);
+    printf("add rsp, 40\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 // rdi = self (str), rsi = lo, rdx = hi。境界は 0 <= lo <= hi <= self.len。
 void asm_emit_rt_str_slice(void) {
     Class* str_class = find_class("str", 3);

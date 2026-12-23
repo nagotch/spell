@@ -416,6 +416,7 @@ typedef enum {
     BUILTIN_ARRAY_SHRINK,
     BUILTIN_STR_TO_FLOAT,
     BUILTIN_STR_JOIN,
+    BUILTIN_STR_ADD,
 } SpellBuiltin;
 
 typedef enum {

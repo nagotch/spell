@@ -7296,7 +7296,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args);
         return find_class("str", 3)->type;
     }
-    if (node->builtin == BUILTIN_STR_JOIN) {
+    if (node->builtin == BUILTIN_STR_JOIN || node->builtin == BUILTIN_STR_ADD) {
         check_node(node->args);
         check_node(node->args->next);
         return find_class("str", 3)->type;
@@ -13156,10 +13156,44 @@ static void lower_prelude_str_join(Function* fn) {
     fn->body = ret;
 }
 
+static void lower_prelude_str_add(Function* fn) {
+    if (!fn->from_prelude || !fn->klass
+            || fn->klass != find_class("str", 3) || fn->nparams != 2
+            || fn->len != 7 || memcmp(fn->name, "__add__", 7) || !fn->body
+            || find_callable(NULL, "str", 3)) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* other = create_node(ND_LVAR);
+    other->name = "o";
+    other->len = 1;
+    other->offset = layout_param_offset(1);
+    other->tok = tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_str_add";
+    call->len = (int)strlen(call->name);
+    call->builtin = BUILTIN_STR_ADD;
+    call->tok = tok;
+    Node* arg1 = str_chars_member(self, tok);
+    arg1->next = str_chars_member(other, tok);
+    call->args = arg1;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
 static void check_function_body(Function* fn) {
     lower_prelude_str_case(fn, "upper", "__rt_spell_str_upper", BUILTIN_STR_UPPER);
     lower_prelude_str_case(fn, "lower", "__rt_spell_str_lower", BUILTIN_STR_LOWER);
     lower_prelude_str_join(fn);
+    lower_prelude_str_add(fn);
     lower_prelude_print_str(fn);
     lower_prelude_array_eq(fn);
     lower_prelude_int_array_count(fn);
