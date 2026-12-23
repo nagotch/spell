@@ -943,7 +943,8 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     if (nb == OP_ADD || nb == OP_SUB || nb == OP_MUL ||
                         nb == OP_BITAND || nb == OP_BITOR || nb == OP_BITXOR ||
                         nb == OP_EQ || nb == OP_NE || nb == OP_LT || nb == OP_LE ||
-                        ((nb == OP_SHL || nb == OP_SHR) && val >= 0 && val < 64)) {
+                        ((nb == OP_SHL || nb == OP_SHR) && val >= 0 && val < 64) ||
+                        ((nb == OP_DIV || nb == OP_MOD) && val > 0 && (val & (val - 1)) == 0)) {
                         fold_use_cnt[i->src2_vreg]++;
                     }
                 }
@@ -1181,24 +1182,85 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             }
                         }
                     } else if (op == OP_DIV || op == OP_MOD) {
-                        int lbl = new_label_fn();
-                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                        emit_load_vreg(out, ra, i->src2_vreg, REG_RDI);
-                        fprintf(out, "cqo\n");
-                        fprintf(out, "idiv rdi\n");
-                        // Pythonic floor division / floor modulo adjustment
-                        fprintf(out, "test rdx, rdx\n");
-                        fprintf(out, "je .L%d\n", lbl);
-                        fprintf(out, "mov rcx, rdx\n");
-                        fprintf(out, "xor rcx, rdi\n");
-                        fprintf(out, "jns .L%d\n", lbl);
-                        if (op == OP_MOD) {
-                            fprintf(out, "add rdx, rdi\n");
+                        if (rhs_imm && rval > 0 && (rval & (rval - 1)) == 0) {
+                            int sh = 0;
+                            for (long t = rval; t > 1; t >>= 1) sh++;
+                            if (sh == 0) {
+                                // x / 1 == x, x % 1 == 0
+                                if (op == OP_MOD) {
+                                    if (ret_next) {
+                                        fprintf(out, "xor eax, eax\n");
+                                        emit_epilogue(out, ra, need_frame);
+                                        i = i->next;
+                                    } else if (dr != REG_NONE) {
+                                        fprintf(out, "xor %s, %s\n", reg_names32[dr], reg_names32[dr]);
+                                    } else if (vreg_valid(ra, i->dst_vreg)) {
+                                        fprintf(out, "mov qword ptr [rbp-%d], 0\n", ra->vreg_spill[i->dst_vreg]);
+                                    }
+                                } else {
+                                    if (ret_next) {
+                                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                                        emit_epilogue(out, ra, need_frame);
+                                        i = i->next;
+                                    } else if (dr != REG_NONE && sr1 != REG_NONE) {
+                                        if (dr != sr1) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+                                    } else if (dr != REG_NONE) {
+                                        emit_load_vreg(out, ra, i->src_vreg, (PhysReg)dr);
+                                    } else if (sr1 != REG_NONE) {
+                                        emit_store_vreg(out, ra, i->dst_vreg, (PhysReg)sr1);
+                                    } else {
+                                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                                        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                                    }
+                                }
+                            } else if (!ret_next && dr != REG_NONE && sr1 != REG_NONE) {
+                                if (dr != sr1) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+                                if (op == OP_DIV) {
+                                    fprintf(out, "sar %s, %d\n", reg_names64[dr], sh);
+                                } else {
+                                    fprintf(out, "and %s, %ld\n", reg_names64[dr], rval - 1);
+                                }
+                            } else if (!ret_next && dr != REG_NONE) {
+                                emit_load_vreg(out, ra, i->src_vreg, (PhysReg)dr);
+                                if (op == OP_DIV) {
+                                    fprintf(out, "sar %s, %d\n", reg_names64[dr], sh);
+                                } else {
+                                    fprintf(out, "and %s, %ld\n", reg_names64[dr], rval - 1);
+                                }
+                            } else {
+                                emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                                if (op == OP_DIV) {
+                                    fprintf(out, "sar rax, %d\n", sh);
+                                } else {
+                                    fprintf(out, "and rax, %ld\n", rval - 1);
+                                }
+                                if (ret_next) {
+                                    emit_epilogue(out, ra, need_frame);
+                                    i = i->next;
+                                } else {
+                                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                                }
+                            }
                         } else {
-                            fprintf(out, "sub rax, 1\n");
+                            int lbl = new_label_fn();
+                            emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                            emit_load_vreg(out, ra, i->src2_vreg, REG_RDI);
+                            fprintf(out, "cqo\n");
+                            fprintf(out, "idiv rdi\n");
+                            // Pythonic floor division / floor modulo adjustment
+                            fprintf(out, "test rdx, rdx\n");
+                            fprintf(out, "je .L%d\n", lbl);
+                            fprintf(out, "mov rcx, rdx\n");
+                            fprintf(out, "xor rcx, rdi\n");
+                            fprintf(out, "jns .L%d\n", lbl);
+                            if (op == OP_MOD) {
+                                fprintf(out, "add rdx, rdi\n");
+                            } else {
+                                fprintf(out, "sub rax, 1\n");
+                            }
+                            fprintf(out, ".L%d:\n", lbl);
+                            emit_store_vreg(out, ra, i->dst_vreg, op == OP_DIV ? REG_RAX : REG_RDX);
                         }
-                        fprintf(out, ".L%d:\n", lbl);
-                        emit_store_vreg(out, ra, i->dst_vreg, op == OP_DIV ? REG_RAX : REG_RDX);
                     } else if (op == OP_SHL || op == OP_SHR) {
                         const char* mnem = op == OP_SHL ? "shl" : "sar";
                         if (rhs_imm && rval == 0) {
