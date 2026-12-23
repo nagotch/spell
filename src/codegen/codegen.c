@@ -4182,12 +4182,12 @@ static void gen_rax_minmax(Node* node) {
             printf("mov rax, [rbp-%d]\n", cur);
             printf("mov rcx, [rbp-%d]\n", tmp);
             for (int i = 0; i < node->type->count; i++) {
-                int next = new_label();
                 printf("mov rdx, [rcx + %d]\n", i * layout_word_bytes());
                 printf("cmp rdx, [rax + %d]\n", i * layout_word_bytes());
                 printf(node->val ? "jl .L%d\n" : "jg .L%d\n", take);
-                printf(node->val ? "jg .L%d\n" : "jl .L%d\n", done);
-                printf(".L%d:\n", next);
+                if (i + 1 < node->type->count) {
+                    printf(node->val ? "jg .L%d\n" : "jl .L%d\n", done);
+                }
             }
             printf("jmp .L%d\n", done);
             printf(".L%d:\n", take);
@@ -5603,6 +5603,23 @@ static void cg_emit_binop_imm_slot(const char* mnem, const char* r, int offset, 
     }
 }
 
+static bool cg_emit_binop_var_slot(const char* mnem, const char* r, int offset, Node* other) {
+    const char* sr = reg_name_for_offset(other->offset);
+    if (r) {
+        if (sr) {
+            printf("%s %s, %s\n", mnem, r, sr);
+        } else {
+            printf("%s %s, [rbp-%d]\n", mnem, r, other->offset);
+        }
+        return true;
+    }
+    if (sr) {
+        printf("%s [rbp-%d], %s\n", mnem, offset, sr);
+        return true;
+    }
+    return false;
+}
+
 static void gen_discard(Node* node) {
     if (node->kind != ND_WHILE) {
         emit_run_statement(node);
@@ -5692,11 +5709,7 @@ static void gen_discard(Node* node) {
                         }
                         const char* op = (rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD)
                             ? "add" : "sub";
-                        if (r) {
-                            printf("%s %s, %ld\n", op, r, br->val);
-                        } else {
-                            printf("%s qword ptr [rbp-%d], %ld\n", op, left->offset, br->val);
-                        }
+                        cg_emit_binop_imm_slot(op, r, left->offset, br->val);
                         return;
                     }
                 }
@@ -5729,64 +5742,32 @@ static void gen_discard(Node* node) {
                     if (bl->val == 0) {
                         return;
                     }
-                    if (r) {
-                        printf("add %s, %ld\n", r, bl->val);
-                    } else {
-                        printf("add qword ptr [rbp-%d], %ld\n", left->offset, bl->val);
-                    }
+                    cg_emit_binop_imm_slot("add", r, left->offset, bl->val);
                     return;
                 }
                 if ((rhs->op.binop == OP_SUB || rhs->op.binop == OP_WSUB)
                         && bl_self && br_self) {
-                    if (r) {
-                        printf("xor %s, %s\n", r, r);
-                    } else {
-                        printf("mov qword ptr [rbp-%d], 0\n", left->offset);
-                    }
+                    cg_emit_zero_slot(r, left->offset);
                     return;
                 }
                 if ((rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD
                             || rhs->op.binop == OP_SUB || rhs->op.binop == OP_WSUB)
-                        && bl_self && br->kind == ND_LVAR && !lvar_is_rw_param(br)
-                        && !br->move_read && !br->gen_clear_off) {
+                        && bl_self && cg_is_plain_lvar_load(br)) {
                     const char* op = (rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD)
                         ? "add" : "sub";
-                    const char* sr = reg_name_for_offset(br->offset);
-                    if (r) {
-                        if (sr) {
-                            printf("%s %s, %s\n", op, r, sr);
-                        } else {
-                            printf("%s %s, [rbp-%d]\n", op, r, br->offset);
-                        }
-                        return;
-                    }
-                    if (sr) {
-                        printf("%s [rbp-%d], %s\n", op, left->offset, sr);
+                    if (cg_emit_binop_var_slot(op, r, left->offset, br)) {
                         return;
                     }
                 }
                 if ((rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD)
-                        && br_self && bl->kind == ND_LVAR && !lvar_is_rw_param(bl)
-                        && !bl->move_read && !bl->gen_clear_off) {
-                    const char* sr = reg_name_for_offset(bl->offset);
-                    if (r) {
-                        if (sr) {
-                            printf("add %s, %s\n", r, sr);
-                        } else {
-                            printf("add %s, [rbp-%d]\n", r, bl->offset);
-                        }
-                        return;
-                    }
-                    if (sr) {
-                        printf("add [rbp-%d], %s\n", left->offset, sr);
+                        && br_self && cg_is_plain_lvar_load(bl)) {
+                    if (cg_emit_binop_var_slot("add", r, left->offset, bl)) {
                         return;
                     }
                 }
                 if ((rhs->op.binop == OP_MUL || rhs->op.binop == OP_WMUL) && r
-                        && ((bl_self && br->kind == ND_LVAR && !lvar_is_rw_param(br)
-                                && !br->move_read && !br->gen_clear_off)
-                            || (br_self && bl->kind == ND_LVAR && !lvar_is_rw_param(bl)
-                                && !bl->move_read && !bl->gen_clear_off))) {
+                        && ((bl_self && cg_is_plain_lvar_load(br))
+                            || (br_self && cg_is_plain_lvar_load(bl)))) {
                     Node* other = bl_self ? br : bl;
                     const char* sr = reg_name_for_offset(other->offset);
                     if (sr) {
@@ -5883,27 +5864,13 @@ static void gen_discard(Node* node) {
                         return;
                     }
                     Node* other = NULL;
-                    if (bl_self && br->kind == ND_LVAR && !lvar_is_rw_param(br)
-                            && !br->move_read && !br->gen_clear_off) {
+                    if (bl_self && cg_is_plain_lvar_load(br)) {
                         other = br;
-                    } else if (br_self && bl->kind == ND_LVAR && !lvar_is_rw_param(bl)
-                            && !bl->move_read && !bl->gen_clear_off) {
+                    } else if (br_self && cg_is_plain_lvar_load(bl)) {
                         other = bl;
                     }
-                    if (other) {
-                        const char* sr = reg_name_for_offset(other->offset);
-                        if (r) {
-                            if (sr) {
-                                printf("%s %s, %s\n", bop, r, sr);
-                            } else {
-                                printf("%s %s, [rbp-%d]\n", bop, r, other->offset);
-                            }
-                            return;
-                        }
-                        if (sr) {
-                            printf("%s [rbp-%d], %s\n", bop, left->offset, sr);
-                            return;
-                        }
+                    if (other && cg_emit_binop_var_slot(bop, r, left->offset, other)) {
+                        return;
                     }
                 }
             }
