@@ -157,7 +157,7 @@ PAGES = [
     "sugar": [
         ("スライス x[i:j]（糖衣集 §04）", "../sugar.html#sugar-slice"),
         ("安全添え字 a?[i][j]（糖衣集 §04）", "../sugar.html#sugar-safe-index"),
-        ("0引数メソッドの括弧省略（糖衣集 §05）", "../sugar.html#sugar-noparen"),
+        ("プロパティの括弧省略（糖衣集 §05）", "../sugar.html#sugar-noparen"),
     ],
     "related": ["chr", "array", "read_token", "read_line"],
 },
@@ -388,7 +388,7 @@ PAGES = [
         ("安全添え字 a?[i][j]（糖衣集 §04）", "../sugar.html#sugar-safe-index"),
         ("スライス x[i:j]（糖衣集 §04）", "../sugar.html#sugar-slice"),
         (".rev（糖衣集 §04）", "../sugar.html#sugar-rev"),
-        ("0引数メソッドの括弧省略（糖衣集 §05）", "../sugar.html#sugar-noparen"),
+        ("プロパティの括弧省略（糖衣集 §05）", "../sugar.html#sugar-noparen"),
     ],
     "related": ["str", "deque", "dict"],
 },
@@ -574,10 +574,13 @@ PAGES = [
             ("get(i: int) -> T", "位置 <code>i</code> の要素を返す", "get"),
             ("prod(l: int, r: int) -> T", "半開区間 <code>[l, r)</code> の積 <code>op(a[l], ..., a[r-1])</code>。空区間は <code>e</code>", "prod"),
             ("all_prod() -> T", "全区間の積", "all_prod"),
+            ("max_right(l: int, pred: fn(T) -> bool) -> int", "<code>pred(t.prod(l, r))</code> が真になる最大の <code>r</code>。木の上の二分探索で O(log n)", "max_right"),
+            ("min_left(r: int, pred: fn(T) -> bool) -> int", "<code>pred(t.prod(l, r))</code> が真になる最小の <code>l</code>。O(log n)", "min_left"),
             ("len", "要素数（プロパティとして <code>t.len</code> と書く）", "len"),
         ]),
         ("h2", "注意"),
         ("ul", [
+            "<code>max_right</code> / <code>min_left</code> は <code>pred(e)</code> が真で、区間を伸ばすと真から偽へ一度だけ変わることが前提です",
             "<strong>添字・区間の範囲外アクセスは未定義です</strong>（他のコンテナと同様、検査はしません）。"
             "<code>0 &lt;= l &lt;= r &lt;= len</code> の範囲で使ってください",
             "<code>op</code> は結合法則を満たし、<code>e</code> がその単位元であることが前提です"
@@ -596,8 +599,13 @@ PAGES = [
         }),
         ("example", {
             "title": "区間 gcd",
-            "code": "def gcd(a: int, b: int) -> int:\n    while b != 0:\n        tmp = a % b\n        a = b\n        b = tmp\n    return a\nt = SegTree([12, 18, 30, 7], 0, gcd)\n<< t.all_prod()\n<< t.prod(0, 3)\n<< t.prod(3, 4)",
+            "code": "def mygcd(a: int, b: int) -> int:\n    while b != 0:\n        tmp = a % b\n        a = b\n        b = tmp\n    return a\nt = SegTree([12, 18, 30, 7], 0, mygcd)\n<< t.all_prod()\n<< t.prod(0, 3)\n<< t.prod(3, 4)",
             "stdout": "1\n6\n7\n",
+        }),
+        ("example", {
+            "title": "木の上の二分探索",
+            "code": "t = SegTree([3, 1, 4, 1, 5], 0, _1 + _2)\n<< t.max_right(0, _ <= 8)\n<< t.min_left(5, _ <= 6)",
+            "stdout": "3\n3\n",
         }),
     ],
     "related": ["lazysegtree", "array"],
@@ -610,33 +618,23 @@ PAGES = [
     "kind": "クラス",
     "group": "コレクション",
     "summary": "遅延セグメント木。区間への作用の適用と区間の積がどちらも O(log n)",
-    "keywords": ["遅延セグメント木", "遅延評価", "区間加算", "区間代入", "lazy segment tree", "Act"],
+    "keywords": ["遅延セグメント木", "遅延評価", "区間加算", "区間代入", "lazy segment tree"],
     "signature": "class LazySegTree<T, F>",
     "intro": [
         "遅延評価つきのセグメント木です。<code>SegTree</code> の演算 <code>op</code> / 単位元 <code>e</code> に加えて、"
         "区間への作用（型 <code>F</code>）を扱い、区間への作用の適用と区間の積をどちらも O(log n) で行います。",
-        "作用まわりの3点セット（作用の単位元 <code>idf</code>、作用を要素へ適用する <code>mapping</code>、"
-        "作用同士の合成 <code>composition</code>）は <code>Act&lt;T, F&gt;</code> にまとめて渡します。"
-        "spell の引数は <code>self</code> を含めて6個までという制限があり、必要な6点をそのままでは渡せないため、この形になっています。"
-        "<code>Act</code> は注釈つきの変数に入れてから渡すのが確実です"
-        "（<code>act: Act&lt;int, int&gt; = Act(0, add_map, add)</code> のように）。",
+        "作用まわりは、作用の単位元 <code>idf</code>、作用を要素へ適用する <code>mapping</code>、"
+        "作用同士の合成 <code>composition</code> の3つをコンストラクタへ直接渡します。"
+        "構築は <code>t = LazySegTree(n, e, op, idf, mapping, composition)</code>、または長さ <code>n</code> の代わりに配列を渡します。",
         "<code>composition(f, g)</code> は「<code>g</code> を適用した後に <code>f</code> を適用する」合成を返します"
         "（AtCoder Library と同じ規約）。<code>op</code> / <code>mapping</code> / <code>composition</code> には、"
         "名前付き関数か <code>fn</code> 型の注釈つき変数へ入れたラムダを渡してください。",
     ],
     "sections": [
-        ("h2", "Act<T, F> — 作用の3点セット"),
-        ("methods", [
-            ("Act(idf: F, mapping: fn(F, T) -> T, composition: fn(F, F) -> F)",
-             "作用の単位元、要素への適用、作用同士の合成をまとめる", "act_init"),
-            ("idf", "作用の単位元。<code>mapping(idf, x) == x</code> が必要", "act_idf"),
-            ("mapping", "<code>mapping(f, x)</code> は要素 <code>x</code> へ作用 <code>f</code> を適用した値", "act_mapping"),
-            ("composition", "<code>composition(f, g)</code> は「<code>g</code> の後に <code>f</code>」の合成", "act_composition"),
-        ]),
         ("h2", "メソッドと演算"),
         ("methods", [
-            ("LazySegTree(n: int, e: T, op: fn(T, T) -> T, act: Act<T, F>)", "長さ <code>n</code>、全要素 <code>e</code> で構築する", "init"),
-            ("LazySegTree(a: [T], e: T, op: fn(T, T) -> T, act: Act<T, F>)", "配列 <code>a</code> の内容で構築する", "init_array"),
+            ("LazySegTree(n: int, e: T, op: fn(T, T) -> T, idf: F, mapping: fn(F, T) -> T, composition: fn(F, F) -> F)", "長さ <code>n</code>、全要素 <code>e</code> で構築する", "init"),
+            ("LazySegTree(a: [T], e: T, op: fn(T, T) -> T, idf: F, mapping: fn(F, T) -> T, composition: fn(F, F) -> F)", "配列 <code>a</code> の内容で構築する", "init_array"),
             ("set(i: int, x: T)", "位置 <code>i</code> の要素を <code>x</code> に置き換える（積まれた作用は押し下げてから置く）", "set"),
             ("get(i: int) -> T", "位置 <code>i</code> の要素を返す", "get"),
             ("prod(l: int, r: int) -> T", "半開区間 <code>[l, r)</code> の積。空区間は <code>e</code>", "prod"),
@@ -658,17 +656,17 @@ PAGES = [
         ]),
         ("example", {
             "title": "区間 add＋区間和",
-            "code": "def add(a: int, b: int) -> int:\n    return a + b\ndef psum(a: Pos2, b: Pos2) -> Pos2:\n    return Pos2(a.x + b.x, a.y + b.y)\ndef psum_map(f: int, x: Pos2) -> Pos2:\n    return Pos2(x.x + f * x.y, x.y)\nact: Act<Pos2, int> = Act(0, psum_map, add)\na: [Pos2] = [Pos2(1, 1), Pos2(2, 1), Pos2(3, 1), Pos2(4, 1), Pos2(5, 1)]\nt = LazySegTree(a, Pos2(0, 0), psum, act)\n<< t.prod(0, 5).x\nt.apply(1, 4, 10)\n<< t.prod(0, 5).x\n<< t.prod(1, 4).x\n<< t.get(2).x\nt.apply(2, 100)\n<< t.all_prod().x",
+            "code": "def add(a: int, b: int) -> int:\n    return a + b\ndef psum(a: Pos2, b: Pos2) -> Pos2:\n    return Pos2(a.x + b.x, a.y + b.y)\ndef psum_map(f: int, x: Pos2) -> Pos2:\n    return Pos2(x.x + f * x.y, x.y)\na: [Pos2] = [Pos2(1, 1), Pos2(2, 1), Pos2(3, 1), Pos2(4, 1), Pos2(5, 1)]\nt = LazySegTree(a, Pos2(0, 0), psum, 0, psum_map, add)\n<< t.prod(0, 5).x\nt.apply(1, 4, 10)\n<< t.prod(0, 5).x\n<< t.prod(1, 4).x\n<< t.get(2).x\nt.apply(2, 100)\n<< t.all_prod().x",
             "stdout": "15\n45\n39\n13\n145\n",
         }),
         ("example", {
             "title": "区間 add＋区間 max",
-            "code": "def imax(a: int, b: int) -> int:\n    if a > b:\n        return a\n    return b\ndef add_map(f: int, x: int) -> int:\n    return x + f\ndef add(a: int, b: int) -> int:\n    return a + b\nact: Act<int, int> = Act(0, add_map, add)\nt = LazySegTree([3, 1, 4, 1, 5], -1000000000, imax, act)\n<< t.all_prod()\nt.apply(0, 3, 10)\n<< t.all_prod()\n<< t.prod(3, 5)\n<< t.get(1)",
+            "code": "def imax(a: int, b: int) -> int:\n    if a > b:\n        return a\n    return b\ndef add_map(f: int, x: int) -> int:\n    return x + f\ndef add(a: int, b: int) -> int:\n    return a + b\nt = LazySegTree([3, 1, 4, 1, 5], -1000000000, imax, 0, add_map, add)\n<< t.all_prod()\nt.apply(0, 3, 10)\n<< t.all_prod()\n<< t.prod(3, 5)\n<< t.get(1)",
             "stdout": "5\n14\n5\n11\n",
         }),
         ("example", {
             "title": "区間代入＋区間和",
-            "code": "def psum(a: Pos2, b: Pos2) -> Pos2:\n    return Pos2(a.x + b.x, a.y + b.y)\ndef asg_map(f: int, x: Pos2) -> Pos2:\n    if f < 0:\n        return x\n    return Pos2(f * x.y, x.y)\ndef asg_comp(f: int, g: int) -> int:\n    if f < 0:\n        return g\n    return f\nact: Act<Pos2, int> = Act(-1, asg_map, asg_comp)\na: [Pos2] = [Pos2(1, 1), Pos2(2, 1), Pos2(3, 1), Pos2(4, 1)]\nt = LazySegTree(a, Pos2(0, 0), psum, act)\nt.apply(0, 4, 7)\n<< t.all_prod().x\nt.apply(1, 3, 2)\n<< t.prod(0, 4).x\n<< t.get(0).x\n<< t.get(1).x",
+            "code": "def psum(a: Pos2, b: Pos2) -> Pos2:\n    return Pos2(a.x + b.x, a.y + b.y)\ndef asg_map(f: int, x: Pos2) -> Pos2:\n    if f < 0:\n        return x\n    return Pos2(f * x.y, x.y)\ndef asg_comp(f: int, g: int) -> int:\n    if f < 0:\n        return g\n    return f\na: [Pos2] = [Pos2(1, 1), Pos2(2, 1), Pos2(3, 1), Pos2(4, 1)]\nt = LazySegTree(a, Pos2(0, 0), psum, -1, asg_map, asg_comp)\nt.apply(0, 4, 7)\n<< t.all_prod().x\nt.apply(1, 3, 2)\n<< t.prod(0, 4).x\n<< t.get(0).x\n<< t.get(1).x",
             "stdout": "28\n18\n7\n2\n",
         }),
         ("p", "代入の例では、作用 <code>F</code> を「代入する値そのもの」とし、単位元を <code>-1</code> で表しています"
@@ -691,7 +689,7 @@ PAGES = [
         "素集合データ構造（Union-Find）です。要素 0..n-1 について「同じ集合に属するか」の判定と"
         "集合同士の併合を、どちらもほぼ定数時間で行います。連結成分の管理が典型的な用途です。",
         "<code>find</code> は経路半減（辿りながら各要素を祖父へ付け替える）で木を浅く保ち、"
-        "<code>union</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、"
+        "<code>merge</code> はサイズの大きい集合へ小さい集合を付ける（union by size）ため、"
         "操作の償却計算量はアッカーマン関数の逆関数のオーダーになります。"
         "内部は AtCoder Library と同じく配列1本で、根には要素数の負数を、それ以外には親の添え字を持ちます。",
     ],
@@ -700,26 +698,25 @@ PAGES = [
         ("methods", [
             ("DSU(n: int)", "要素 0..n-1、各要素が自分の集合で構築する", "init"),
             ("find(x: int) -> int", "<code>x</code> の属する集合の根を返す。内部状態を書き換える（経路圧縮）", "find"),
-            ("union(x: int, y: int) -> bool", "<code>x</code> と <code>y</code> の集合を併合する。既に同じ集合なら <code>true</code>（何もしない）、併合したら <code>false</code>", "union"),
+            ("merge(x: int, y: int) -> bool", "<code>x</code> と <code>y</code> の集合を併合する。併合して変化があれば <code>true</code>、既に同じ集合なら <code>false</code>（何もしない）", "merge"),
             ("same(x: int, y: int) -> bool", "<code>x</code> と <code>y</code> が同じ集合に属するか", "same"),
             ("size(x: int) -> int", "<code>x</code> の属する集合の要素数", "size"),
             ("groups() -> [[int]]", "全グループを返す。要素を 0..n-1 の順に走査して最初に現れた根の順にグループが並び、各グループ内は要素の昇順", "groups"),
         ]),
         ("h2", "注意"),
         ("ul", [
-            "<strong><code>union</code> の返り値は「既に同じ集合だったら <code>true</code>」</strong>で、"
-            "AtCoder Library の「併合したら <code>true</code>」とは逆です",
+            "<code>merge</code> の返り値は「変化したら <code>true</code>」です（AtCoder Library の併合判定と同じ向き）",
             "範囲外の要素を渡すと、配列の添え字エラー（実行時エラー）になります。独自の範囲検査はしていません",
             "<code>find</code> は根を返すだけの読み取りに見えますが、経路圧縮で内部状態を書き換えます",
         ]),
         ("example", {
             "title": "基本操作",
-            "code": "d = DSU(5)\n<< d.union(0, 1)\n<< d.union(0, 1)\n<< d.same(0, 1)\n<< d.same(0, 2)\nd.union(1, 2)\n<< d.size(0)\n<< d.groups()",
-            "stdout": "false\ntrue\ntrue\nfalse\n3\n0 1 2 3 4\n",
+            "code": "d = DSU(5)\n<< d.merge(0, 1)\n<< d.merge(0, 1)\n<< d.same(0, 1)\n<< d.same(0, 2)\nd.merge(1, 2)\n<< d.size(0)\n<< d.groups()",
+            "stdout": "true\nfalse\ntrue\nfalse\n3\n0 1 2 3 4\n",
         }),
         ("example", {
             "title": "グループ分け",
-            "code": "d = DSU(6)\nd.union(0, 1)\nd.union(1, 2)\nd.union(3, 4)\n<< d.groups().len\nfor g in d.groups():\n    << g",
+            "code": "d = DSU(6)\nd.merge(0, 1)\nd.merge(1, 2)\nd.merge(3, 4)\n<< d.groups().len\nfor g in d.groups():\n    << g",
             "stdout": "3\n0 1 2\n3 4\n5\n",
         }),
     ],
@@ -732,7 +729,7 @@ PAGES = [
     "name": "Heap<T>",
     "kind": "クラス",
     "group": "コレクション",
-    "summary": "優先度付きキュー（最小ヒープ）。要素のうち最も小さいものを取り出す",
+    "summary": "優先度付きキュー。既定は最小ヒープで、キー関数で順序を指定できる",
     "keywords": ["優先度付きキュー", "ヒープ", "priority queue", "heap", "Dijkstra", "ダイクストラ", "最小"],
     "signature": "class Heap<T>",
     "intro": [
@@ -746,10 +743,16 @@ PAGES = [
         "辞書順により距離の小さい順、同距離なら頂点番号の小さい順に取り出せます。",
         "出し入れの実体はダンダー <code>__push_back__</code> / <code>__pop_front__</code> で、"
         "公開メソッドはその薄いラッパーです。矢印演算子でも出し入れできます。",
+        "順序を変えるには <code>Heap&lt;T&gt;(key)</code> で構築します。<code>sort_by</code> と同じ書き方で、"
+        "<code>key</code> の値が小さい要素から取り出します（<code>Heap&lt;int&gt;(-_)</code> は大きい順）。"
+        "キーの型に <code>&lt;</code> があればよく、要素型の <code>__lt__</code> は要りません。"
+        "要素型は <code>Heap&lt;T&gt;(key)</code> の型引数か、<code>h: Heap&lt;T&gt; = Heap(key)</code> の注釈で指定します。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
         ("methods", [
+            ("Heap<T>()", "<code>&lt;</code> で最も小さい要素から取り出す Heap を作る", "init"),
+            ("Heap<T>(key: fn(T) -> U)", "<code>key</code> の値が最も小さい要素から取り出す Heap を作る", "init_key"),
             ("push(v: T)", "要素を追加する（戻り値なし）", "push"),
             ("pop() -> T", "最も小さい要素を取り出して返す", "pop"),
             ("peek() -> T", "最も小さい要素を覗く（取り出さない）", "peek"),
@@ -761,8 +764,8 @@ PAGES = [
             "（検査はしません）。呼ぶ前に <code>len</code> を確認してください",
             "等しい要素同士の取り出し順は規定されません（安定ではありません）",
             "条件に書くと「空でなければ真」で判定されるため、<code>while h:</code> で空になるまで回せます",
-            "最大ヒープ（大きい順）はありません。符号を反転した値を入れるか、要素型の "
-            "<code>__lt__</code> を逆に定義した型を使ってください",
+            "<code>key</code> は比較のたびに呼ばれます。重い計算は、値を要素に持たせてください",
+            "<code>key</code> つきの Heap は、比較が関数呼び出しになる分だけ遅くなります。速度が必要なら <code>int</code> の符号を反転して入れる方法も使えます",
         ]),
         ("example", {
             "title": "基本操作",
@@ -778,6 +781,11 @@ PAGES = [
             "title": "矢印演算子で出し入れ",
             "code": "h = Heap<int>()\nh <- 3\nh <- 1\nh <- 2\nx <- h\n<< x\n<< h.len",
             "stdout": "1\n2\n",
+        }),
+        ("example", {
+            "title": "順序をキーで指定する",
+            "code": "h = Heap<int>(-_)\nh.push(1)\nh.push(5)\nh.push(3)\n<< h.pop()\n<< h.pop()\ns = Heap<str>(_.len)\ns.push(\"ccc\")\ns.push(\"a\")\n<< s.pop()",
+            "stdout": "5\n3\na\n",
         }),
     ],
     "sugar": [

@@ -932,12 +932,14 @@ else:
 4</pre>
 </figure>
 
-<h3 id="sugar-noparen">0引数メソッドの括弧省略</h3>
+<h3 id="sugar-noparen">プロパティの括弧省略</h3>
 <table>
   <tr><th>記号形</th><th>正規形</th></tr>
-  <tr><td><code>a.len</code>、<code>q.pop_back</code></td><td><code>a.len()</code>、<code>q.pop_back()</code>（引数の無い呼び出し）</td></tr>
+  <tr><td><code>a.len</code>、<code>s.rev</code></td><td><code>a.len()</code>、<code>s.rev()</code>（引数の無い呼び出し）</td></tr>
 </table>
 <p>
+  省略できるのは <code>#[property]</code> を付けた、値を変えないメソッドだけです（<a href="reference.html#s07-property">リファレンス §07</a>）。
+  <code>a.sort()</code> や <code>q.pop_back()</code> は括弧が必要です。
   フィールドとメソッドが同名の場合は、括弧なしがフィールド、括弧ありがメソッドになります。
 </p>
 

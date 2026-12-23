@@ -302,7 +302,7 @@ i, row @ grid.enum:
   <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code> <code>&amp;=</code> <code>|=</code> <code>^=</code> <code>&lt;&lt;=</code> <code>&gt;&gt;=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可。分解代入 <code>c, u, v = edge[j]</code>（Pos2 / Pos3・配列を分解）も可</td></tr>
   <tr><td>増減</td><td><code>++</code> <code>--</code></td><td>後置のみ。<code>x++</code> は <code>x += 1</code> と同じで、式の値は代入後の値</td></tr>
   <tr><td>範囲</td><td><code>..</code> <code>..=</code></td><td><code>a..b</code> は半開、<code>a..=b</code> は終端を含む。降順も可（<a href="#s10">§10</a>）</td></tr>
-  <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。0引数メソッドは括弧を省略できる</td></tr>
+  <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。<code>#[property]</code> を付けたメソッドだけは括弧を省略できる（<a href="#s07-property">§07</a>）</td></tr>
   <tr><td>矢印</td><td><code>&lt;-</code> <code>-&gt;</code></td><td>型で解決される（下記）。連鎖はエラー</td></tr>
   <tr><td>アドレス</td><td><code>&amp;x</code> <code>*p</code></td><td><code>&amp;</code> は変数・要素・フィールドのアドレスを取り、<code>*</code> はアドレス経由で読み書きする。配列のコピーを避けて関数に書き換えさせたいときの逃げ道。型が確定していてアドレスでない値への <code>*</code> はコンパイルエラー</td></tr>
   <tr><td>関数値</td><td><code>x =&gt; 式</code>、<code>(x, y) =&gt;:</code>、<code>_ * 2</code></td><td>式ラムダ、スイート本体のラムダ、プレースホルダラムダ（<a href="#s06">§06</a>）</td></tr>
@@ -885,8 +885,8 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
 <p>
   関数は値として扱えます。関数名をそのまま書くと関数値になり、型は <code>fn(引数の型) -&gt; 戻り値の型</code> です。
   関数値の呼び出しは通常の呼び出しと同じ字面です。メソッドを値として取り出すことはできません。
-  括弧なしのメソッド参照（<code>a.sort</code> など）は関数値ではなく、その場での呼び出しです
-  （<code>a.len</code> のような値読みや、値を返すメソッドの括弧なし参照は、その結果の値になります）。
+  括弧なしで書けるのは <code>#[property]</code> を付けたメソッド（<code>a.len</code> など）だけで、これは関数値ではなくその場での呼び出しです
+  （結果の値になります）。それ以外のメソッドを括弧なしで書くと（<code>a.sort</code> など）コンパイルエラーになります。
   関数値が欲しい場合は、読み取り専用（<code>ro self</code> や <code>str</code> のメソッドなど）ならラムダで包みます
   （対象は捕捉時点のコピーで固定されます）。対象を変更するメソッドは、ラムダで包むと捕捉したコピーへの変更になって
   元の値に反映されないため、直接呼んでください。
@@ -1066,6 +1066,36 @@ print(c.advance())</pre>
 5</pre>
 </figure>
 
+<h3 id="s07-property">#[property] — 括弧を省略できるメソッド</h3>
+<p>
+  <code>def</code> の直前に <code>#[property]</code> を書いたメソッドは、<code>obj.m</code> と <code>obj.m()</code> のどちらでも呼べます。
+  付けられるのは、引数が <code>self</code> だけで、<code>self</code> の値を変えないメソッドです。
+  <code>self</code> のフィールドや要素への書き込み、書き換えるメソッドの呼び出し、別名を通した書き込みがあると
+  コンパイルエラーになります。<code>Dict</code> の <code>d[k]</code> はキーが無いと登録するため、書き換えに数えます。
+  判定は安全側で、関数値へ <code>self</code> の中身を渡すなど、変えないと確かめられない形もエラーになります。
+  グローバル変数を通して同じ実体を書き換える場合は検出しません。
+  <code>#</code> は行コメントですが、<code>#[</code> で始まる場合は属性として読みます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>class Counter {
+    n: int;
+    def __init__(self) { self.n = 0; }
+    def add(self) { self.n += 1; }
+    #[property]
+    def twice(self) -&gt; int { return self.n * 2; }
+}
+c = Counter();
+c.add();
+&lt;&lt; c.twice;</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>2</pre>
+</figure>
+
 <h2 id="s08"><span class="no">08</span>ジェネリクス</h2>
 <p>
   クラス定義に <code>class Pair&lt;A, B&gt;</code> のように型パラメータを付けられます（最大4つ）。
@@ -1168,7 +1198,7 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
 
 <h2 id="s09"><span class="no">09</span>組み込み型（基本）</h2>
 <p>
-  起動時に読み込まれる prelude が定義する型です。メソッドのうち引数を取らないものは、呼び出しの括弧を省略できます（例: <code>a.len</code>）。
+  起動時に読み込まれる prelude が定義する型です。値を読むだけの引数なしメソッドは <code>#[property]</code> で、呼び出しの括弧を省略できます（例: <code>a.len</code>、<code>a.sorted</code>）。<code>a.sort()</code> や <code>q.pop_back()</code> のように値を書き換えるメソッドは括弧が必要です。
 </p>
 
 <h3 id="search-int">int</h3>
@@ -2187,11 +2217,10 @@ false 0</pre>
   <tr><td><a href="lib/dict.html"><code>DictIter&lt;K&gt;</code></a></td><td><code>Dict</code> のキー反復子（挿入順）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/dict.html"><code>Dict&lt;K, V&gt;</code></a></td><td>辞書</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></td><td>両端キュー</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)。<code>max_right</code> / <code>min_left</code> で木の上の二分探索）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/lazysegtree.html"><code>Act&lt;T, F&gt;</code></a></td><td>遅延セグメント木の作用の3点セット（単位元・適用・合成）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>union</code> は既に同じ集合なら <code>true</code>）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></td><td>優先度付きキュー（最小ヒープ。要素型の <code>&lt;</code> で最も小さい要素を取り出す。push / pop とも O(log n)）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>merge</code> は併合して変化があれば <code>true</code>）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></td><td>優先度付きキュー（既定は最小ヒープ。<code>Heap&lt;T&gt;(key)</code> で順序を指定できる。push / pop とも O(log n)）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/filedata.html"><code>FileData</code></a></td><td><code>read_file</code> の結果（<code>ok</code> と <code>text</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/mint99.html"><code>mint99</code></a></td><td>法 998244353 の剰余クラス（int との混合演算は両方向とも可。割り算は逆元との積で、0 で割ると実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/mint17.html"><code>mint17</code></a></td><td>法 1000000007 の剰余クラス（mint99 と同型で、法だけが違う。法の違う値同士の演算は型エラー）</td><td><a href="#s11">§11</a></td></tr>
