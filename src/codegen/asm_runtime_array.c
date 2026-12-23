@@ -732,7 +732,6 @@ static void emit_rt_rangesum(void) {
     printf("push r13\n");
     printf("push r14\n");
     printf("push r15\n");
-    printf("sub rsp, 16\n");
     printf("mov rbx, rdi\n");
     printf("mov r12, rsi\n");
     printf("mov r13, rdx\n");
@@ -780,8 +779,7 @@ static void emit_rt_rangesum(void) {
     printf("test r15, r15\n");
     printf("jne .Lrs_have\n");
     // 累積和の構築（0 <= r12 < r13 <= r14 なので r14 >= 1）
-    printf("lea rdi, [r14+1]\n");
-    printf("imul rdi, %d\n", layout_word_bytes());
+    printf("lea rdi, [r14*%d+%d]\n", layout_word_bytes(), layout_word_bytes());
     printf("call malloc\n");
     printf("mov r15, rax\n");
     printf("mov qword ptr [r15], 0\n");
@@ -810,7 +808,6 @@ static void emit_rt_rangesum(void) {
     printf(".Lrs_empty:\n");
     printf("xor rax, rax\n");
     printf(".Lrs_ret:\n");
-    printf("add rsp, 16\n");
     printf("pop r15\n");
     printf("pop r14\n");
     printf("pop r13\n");
