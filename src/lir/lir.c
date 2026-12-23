@@ -1444,11 +1444,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             int lbl = new_label_fn();
                             emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
                             if (rhs_imm && rval != 0) {
-                                if (rval > 0) {
-                                    fprintf(out, "mov edi, %ld\n", rval);
-                                } else {
-                                    fprintf(out, "mov rdi, %ld\n", rval);
-                                }
+                                emit_lir_load_imm_reg(out, REG_RDI, rval);
                             } else {
                                 emit_load_vreg(out, ra, i->src2_vreg, REG_RDI);
                             }
@@ -1472,8 +1468,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 fprintf(out, "sub rax, 1\n");
                             }
                             fprintf(out, ".L%d:\n", lbl);
-                            if (ret_next && i->dst_vreg >= 0 && i->dst_vreg < nv &&
-                                use_cnt[i->dst_vreg] == 1) {
+                            if (lir_is_ret_next_single(i, nv, use_cnt)) {
                                 if (op == OP_MOD) {
                                     fprintf(out, "mov rax, rdx\n");
                                 }
