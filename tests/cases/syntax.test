@@ -1901,3 +1901,36 @@ for x, c in zip(a, "ab"):
 --- message
 型が分からない値は反復できません
 
+=== assign-target-num
+# 代入できない式への代入は、内部エラーではなく位置つきのエラーにする
+--- error
+1 = 2
+--- message
+この式には代入できません
+
+=== assign-target-binop
+# 代入できない式への代入は、内部エラーではなく位置つきのエラーにする
+--- error
+a = 1
+b = 2
+a + b = 3
+--- message
+この式には代入できません
+
+=== assign-target-compare
+# 代入できない式への代入は、内部エラーではなく位置つきのエラーにする
+--- error
+a = 1
+b = 2
+c = 3
+print(a >= b > 0 = c)
+--- message
+この式には代入できません
+
+=== assign-target-array
+# 代入できない式への代入は、内部エラーではなく位置つきのエラーにする
+--- error
+[1] = 2
+--- message
+この式には代入できません
+

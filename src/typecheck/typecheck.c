@@ -4252,21 +4252,20 @@ static Type* check_assign(Node* node) {
         }
         if (lhs->kind == ND_LEN) {
             error_node(lhs, "`len`には代入できません");
-        }
-        if (lhs->kind == ND_MEMBER && lhs->func) {
+        } else if (lhs->kind == ND_MEMBER && lhs->func) {
             error_node(lhs, "メソッド`%.*s`には代入できません", lhs->len, lhs->name);
-        }
-        if (lhs->kind == ND_FUNCREF) {
+        } else if (lhs->kind == ND_FUNCREF) {
             error_node(lhs, "関数`%.*s`には代入できません", lhs->len, lhs->name);
-        }
-        if (lhs->kind == ND_MCALL || lhs->kind == ND_FUNCALL || lhs->kind == ND_VCALL) {
+        } else if (lhs->kind == ND_MCALL || lhs->kind == ND_FUNCALL || lhs->kind == ND_VCALL) {
             error_node(lhs, "呼び出しの結果には代入できません");
-        }
-        if (lhs->kind == ND_LAMBDA) {
+        } else if (lhs->kind == ND_LAMBDA) {
             error_node(lhs, "ラムダには代入できません");
-        }
-        if (lhs->kind == ND_BOOL) {
+        } else if (lhs->kind == ND_BOOL) {
             error_node(lhs, "`%.*s`には代入できません", lhs->len, lhs->name);
+        } else if (node->kind == ND_ASSIGN && lhs->kind != ND_GVAR && lhs->kind != ND_LVAR
+                && lhs->kind != ND_CAPVAR && lhs->kind != ND_INDEX && lhs->kind != ND_MEMBER
+                && !(lhs->kind == ND_UNARY && lhs->op.unop == OP_DEREF)) {
+            error_node(lhs->tok ? lhs : node, "この式には代入できません。代入先は変数・フィールド・配列の要素でなければなりません");
         }
     }
     // 入力修飾子 `-`の読み取り代入は、対象の型が int の
