@@ -5684,6 +5684,14 @@ static void gen_discard(Node* node) {
                     return;
                 }
             }
+            if (rhs->kind == ND_UNARY && rhs->op.unop == OP_BITNOT
+                    && rhs->type && rhs->type->kind == TY_INT
+                    && rhs->left_child->type && rhs->left_child->type->kind == TY_INT
+                    && cg_is_plain_lvar_load(rhs->left_child)
+                    && rhs->left_child->offset == left->offset) {
+                cg_emit_unary_slot("not", r, left->offset);
+                return;
+            }
             if (rhs->kind == ND_BINOP
                     && (!spell_debug_mode
                         || rhs->op.binop == OP_WADD || rhs->op.binop == OP_WSUB
@@ -5713,7 +5721,7 @@ static void gen_discard(Node* node) {
                         return;
                     }
                 }
-                if ((rhs->op.binop == OP_MUL || rhs->op.binop == OP_WMUL) && r) {
+                if (rhs->op.binop == OP_MUL || rhs->op.binop == OP_WMUL) {
                     Node* imm_node = NULL;
                     if (bl_self && br->kind == ND_NUM && fits_imm32(br->val)) {
                         imm_node = br;
@@ -5723,19 +5731,32 @@ static void gen_discard(Node* node) {
                     if (imm_node) {
                         long v = imm_node->val;
                         if (v == 1) return;
-                        if (v == 0) printf("xor %s, %s\n", r, r);
-                        else if (v == -1) printf("neg %s\n", r);
-                        else if (v == 2) printf("add %s, %s\n", r, r);
-                        else if (v == 3 || v == 5 || v == 9) printf("lea %s, [%s + %s*%ld]\n", r, r, r, v - 1);
-                        else if (v > 2 && (v & (v - 1)) == 0) {
-                            int sh = 0;
-                            for (long t = v; t > 1; t >>= 1) sh++;
-                            printf("sal %s, %d\n", r, sh);
-                        } else {
-                            printf("imul %s, %s, %ld\n", r, r, v);
+                        if (v == 0) {
+                            cg_emit_zero_slot(r, left->offset);
+                            return;
                         }
-                        return;
+                        if (v == -1) {
+                            cg_emit_unary_slot("neg", r, left->offset);
+                            return;
+                        }
+                        if (r) {
+                            if (v == 2) printf("add %s, %s\n", r, r);
+                            else if (v == 3 || v == 5 || v == 9) printf("lea %s, [%s + %s*%ld]\n", r, r, r, v - 1);
+                            else if (v > 2 && (v & (v - 1)) == 0) {
+                                int sh = 0;
+                                for (long t = v; t > 1; t >>= 1) sh++;
+                                printf("sal %s, %d\n", r, sh);
+                            } else {
+                                printf("imul %s, %s, %ld\n", r, r, v);
+                            }
+                            return;
+                        }
                     }
+                }
+                if ((rhs->op.binop == OP_SUB || rhs->op.binop == OP_WSUB)
+                        && br_self && bl->kind == ND_NUM && bl->val == 0) {
+                    cg_emit_unary_slot("neg", r, left->offset);
+                    return;
                 }
                 if ((rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD)
                         && br_self && bl->kind == ND_NUM && fits_imm32(bl->val)) {
