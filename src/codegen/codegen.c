@@ -5331,6 +5331,47 @@ static void gen_discard(Node* node) {
         }
         return;
     }
+    if (node->kind == ND_ASSIGN && node->left_child->kind == ND_LVAR
+            && !lvar_is_rw_param(node->left_child)
+            && !node->drop_old && !node->gen_old && !node->gen_flag_off
+            && !node->multi_move) {
+        Node* left = node->left_child;
+        Node* rhs = node->right_child;
+        const char* r = reg_name_for_offset(left->offset);
+        if (r && !(rhs->type && cg_tuple_eligible(rhs->type))) {
+            if (rhs->kind == ND_NUM || rhs->kind == ND_BOOL || rhs->kind == ND_INFLIT) {
+                printf("mov %s, %ld\n", r, rhs->val);
+                return;
+            }
+            if (rhs->kind == ND_LVAR && !lvar_is_rw_param(rhs)
+                    && !rhs->move_read && !rhs->gen_clear_off) {
+                const char* sr = reg_name_for_offset(rhs->offset);
+                if (sr) {
+                    if (strcmp(sr, r) != 0) {
+                        printf("mov %s, %s\n", r, sr);
+                    }
+                } else {
+                    printf("mov %s, [rbp-%d]\n", r, rhs->offset);
+                }
+                return;
+            }
+            if (!spell_debug_mode && rhs->kind == ND_BINOP
+                    && (rhs->op.binop == OP_ADD || rhs->op.binop == OP_SUB)
+                    && rhs->type && rhs->type->kind == TY_INT
+                    && rhs->left_child->kind == ND_LVAR
+                    && !lvar_is_rw_param(rhs->left_child)
+                    && rhs->left_child->offset == left->offset
+                    && !rhs->left_child->move_read
+                    && !rhs->left_child->gen_clear_off
+                    && rhs->right_child->kind == ND_NUM
+                    && fits_imm32(rhs->right_child->val)) {
+                printf("%s %s, %ld\n",
+                    rhs->op.binop == OP_ADD ? "add" : "sub",
+                    r, rhs->right_child->val);
+                return;
+            }
+        }
+    }
     gen_rax(node);
 }
 
