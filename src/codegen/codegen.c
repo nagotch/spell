@@ -5579,6 +5579,30 @@ static void gen_rax(Node* node) {
 }
 
 // 文として評価し、値を捨てる（スタック増減なし）。評価自体は省略しない
+static void cg_emit_zero_slot(const char* r, int offset) {
+    if (r) {
+        printf("xor %s, %s\n", r, r);
+    } else {
+        printf("mov qword ptr [rbp-%d], 0\n", offset);
+    }
+}
+
+static void cg_emit_unary_slot(const char* mnem, const char* r, int offset) {
+    if (r) {
+        printf("%s %s\n", mnem, r);
+    } else {
+        printf("%s qword ptr [rbp-%d]\n", mnem, offset);
+    }
+}
+
+static void cg_emit_binop_imm_slot(const char* mnem, const char* r, int offset, long imm) {
+    if (r) {
+        printf("%s %s, %ld\n", mnem, r, imm);
+    } else {
+        printf("%s qword ptr [rbp-%d], %ld\n", mnem, offset, imm);
+    }
+}
+
 static void gen_discard(Node* node) {
     if (node->kind != ND_WHILE) {
         emit_run_statement(node);
@@ -5776,15 +5800,9 @@ static void gen_discard(Node* node) {
                         && bl_self && br->kind == ND_NUM
                         && br->val == -1 && !spell_debug_mode) {
                     if (rhs->op.binop == OP_MOD) {
-                        if (r) {
-                            printf("xor %s, %s\n", r, r);
-                        } else {
-                            printf("mov qword ptr [rbp-%d], 0\n", left->offset);
-                        }
-                    } else if (r) {
-                        printf("neg %s\n", r);
+                        cg_emit_zero_slot(r, left->offset);
                     } else {
-                        printf("neg qword ptr [rbp-%d]\n", left->offset);
+                        cg_emit_unary_slot("neg", r, left->offset);
                     }
                     return;
                 }
@@ -5794,29 +5812,16 @@ static void gen_discard(Node* node) {
                         && fits_imm32(br->val)) {
                     if (br->val == 1) {
                         if (rhs->op.binop == OP_MOD) {
-                            if (r) {
-                                printf("xor %s, %s\n", r, r);
-                            } else {
-                                printf("mov qword ptr [rbp-%d], 0\n", left->offset);
-                            }
+                            cg_emit_zero_slot(r, left->offset);
                         }
                         return;
                     }
                     if (rhs->op.binop == OP_DIV) {
                         int sh = 0;
                         for (long t = br->val; t > 1; t >>= 1) sh++;
-                        if (r) {
-                            printf("sar %s, %d\n", r, sh);
-                        } else {
-                            printf("sar qword ptr [rbp-%d], %d\n", left->offset, sh);
-                        }
+                        cg_emit_binop_imm_slot("sar", r, left->offset, sh);
                     } else {
-                        long mask = br->val - 1;
-                        if (r) {
-                            printf("and %s, %ld\n", r, mask);
-                        } else {
-                            printf("and qword ptr [rbp-%d], %ld\n", left->offset, mask);
-                        }
+                        cg_emit_binop_imm_slot("and", r, left->offset, br->val - 1);
                     }
                     return;
                 }
@@ -5828,26 +5833,13 @@ static void gen_discard(Node* node) {
                     }
                     if (br->val >= 64) {
                         if (is_left) {
-                            if (r) {
-                                printf("xor %s, %s\n", r, r);
-                            } else {
-                                printf("mov qword ptr [rbp-%d], 0\n", left->offset);
-                            }
+                            cg_emit_zero_slot(r, left->offset);
                         } else {
-                            if (r) {
-                                printf("sar %s, 63\n", r);
-                            } else {
-                                printf("sar qword ptr [rbp-%d], 63\n", left->offset);
-                            }
+                            cg_emit_binop_imm_slot("sar", r, left->offset, 63);
                         }
                         return;
                     }
-                    if (r) {
-                        printf("%s %s, %ld\n", is_left ? "sal" : "sar", r, br->val);
-                    } else {
-                        printf("%s qword ptr [rbp-%d], %ld\n",
-                            is_left ? "sal" : "sar", left->offset, br->val);
-                    }
+                    cg_emit_binop_imm_slot(is_left ? "sal" : "sar", r, left->offset, br->val);
                     return;
                 }
                 bool is_bit = rhs->op.binop == OP_BITAND
@@ -5870,43 +5862,23 @@ static void gen_discard(Node* node) {
                             return;
                         }
                         if (rhs->op.binop == OP_BITAND && imm->val == 0) {
-                            if (r) {
-                                printf("xor %s, %s\n", r, r);
-                            } else {
-                                printf("mov qword ptr [rbp-%d], 0\n", left->offset);
-                            }
+                            cg_emit_zero_slot(r, left->offset);
                             return;
                         }
                         if (rhs->op.binop == OP_BITOR && imm->val == -1) {
-                            if (r) {
-                                printf("mov %s, -1\n", r);
-                            } else {
-                                printf("mov qword ptr [rbp-%d], -1\n", left->offset);
-                            }
+                            cg_emit_binop_imm_slot("mov", r, left->offset, -1);
                             return;
                         }
                         if (rhs->op.binop == OP_BITXOR && imm->val == -1) {
-                            if (r) {
-                                printf("not %s\n", r);
-                            } else {
-                                printf("not qword ptr [rbp-%d]\n", left->offset);
-                            }
+                            cg_emit_unary_slot("not", r, left->offset);
                             return;
                         }
-                        if (r) {
-                            printf("%s %s, %ld\n", bop, r, imm->val);
-                        } else {
-                            printf("%s qword ptr [rbp-%d], %ld\n", bop, left->offset, imm->val);
-                        }
+                        cg_emit_binop_imm_slot(bop, r, left->offset, imm->val);
                         return;
                     }
                     if (bl_self && br_self) {
                         if (rhs->op.binop == OP_BITXOR) {
-                            if (r) {
-                                printf("xor %s, %s\n", r, r);
-                            } else {
-                                printf("mov qword ptr [rbp-%d], 0\n", left->offset);
-                            }
+                            cg_emit_zero_slot(r, left->offset);
                         }
                         return;
                     }
