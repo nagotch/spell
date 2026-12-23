@@ -11940,7 +11940,9 @@ static Type* check_match(Node* node) {
             *bind_tail = bass;
             bind_tail = &bass->next;
         }
-        check_node(arm->then);
+        for (Node* s = arm->then; s; s = s->next) {
+            check_node(s);
+        }
         Node* arm_block = create_node(ND_BLOCK);
         arm_block->tok = arm->tok;
         if (bind_head) {

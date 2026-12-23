@@ -1055,3 +1055,42 @@ def main():
 12345678
 92949698
 
+=== match-arm-multi-stmt
+--- run
+enum Boxed: Hold(Dict<str, int>) | Nothing;
+
+def main():
+    d = Dict<str, int>()
+    d["k"] = 42
+    b = Hold(d)
+    c = b
+    match c:
+        case Hold(m):
+            m2 := m
+            m2["k"] = 99
+            print(m2["k"])
+        case Nothing:
+            print("nothing")
+    match b:
+        case Hold(m):
+            print(m["k"])
+        case Nothing:
+            print("nothing")
+--- out
+99
+42
+
+=== match-arm-second-stmt-type-error
+--- error
+def main():
+    b = Some(1)
+    match b:
+        case Some(x):
+            y = x + 1
+            z = y + [1]
+        case None:
+            print(0)
+--- message
+型
+
+
