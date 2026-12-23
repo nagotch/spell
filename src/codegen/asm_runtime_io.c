@@ -101,8 +101,8 @@ static void emit_rt_argv_chars(void) {
     printf("ret\n");
 }
 
-// ファイル全体を [char] 配列として読む。成否は __spell_io_status へ
-// （1 = 読めた、0 = 開けない・読み取りエラー）。失敗時は空配列を返す
+// ファイル全体を (bool, [char]) のタプルとして読む。
+// 第1要素は成否（1 = 読めた、0 = 開けない・読み取りエラー）、第2要素はバイト列
 static void emit_rt_read_file_chars(void) {
     printf("__rt_spell_read_file_chars:\n");
     printf("push rbp\n");

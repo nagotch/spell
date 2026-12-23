@@ -414,21 +414,22 @@ true false</pre>
   オペランドの型で意味が決まります。解決順は次のとおりです。
 </p>
 <table>
-  <tr><th>形</th><th>1.</th><th>2.</th><th>3.</th></tr>
-  <tr><td><code>A &lt;- B</code></td><td><code>A.__push_back__(B)</code></td><td><code>A = B.__pop_front__()</code></td><td rowspan="2">両辺が <code>int</code> なら比較</td></tr>
+  <tr><th>形</th><th>1.</th><th>2.</th></tr>
+  <tr><td><code>A &lt;- B</code></td><td><code>A.__push_back__(B)</code></td><td><code>A = B.__pop_front__()</code></td></tr>
   <tr><td><code>A -&gt; B</code></td><td><code>B.__push_front__(A)</code></td><td><code>B = A.__pop_back__()</code></td></tr>
 </table>
 <p>
-  比較として解決される場合、<code>a &lt;- b</code> は <code>a &lt; -b</code>、<code>a -&gt; b</code> は <code>a &gt; -b</code> と同じです
-  （符号反転される側は1回だけ評価されます）。pop 側の代入先は、通常の代入先と同じ形（変数・添字・フィールド）が使え、新しい変数への束縛もできます。
+  <code>&lt;-</code> / <code>-&gt;</code> は push / pop 専用の演算子です（文頭の <code>&lt;-</code> は <code>return</code> の糖衣）。<code>int</code> 同士の <code>a &lt; -b</code> / <code>a &gt; -b</code> フォールバックは廃止されました。pop 側の代入先は、通常の代入先と同じ形（変数・添字・フィールド）が使え、新しい変数への束縛もできます。
   演算子は通常メソッドを直接呼ばず、ダンダーへだけ展開されます（<a href="#s12">§12</a>）。
 </p>
 
 <figure class="code">
-  <figcaption>例 — int 同士の矢印は比較</figcaption>
-<pre>a = 3
-b = 5
-print(a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b)</pre>
+  <figcaption>例 — 配列・Deque への push / pop</figcaption>
+<pre>q = Deque&lt;int&gt;(zero_int)
+q &lt;- 3
+q &lt;- 5
+x &lt;- q
+print(x)</pre>
 </figure>
 
 <figure class="out">
@@ -1859,7 +1860,7 @@ for d in DIR4 {
   <tr><td><code>__pow__</code></td><td><code>**</code>、<code>**=</code></td><td>int 同士の <code>**</code> は組み込みの繰り返し二乗法で計算され、クラス同士のときだけ呼ばれる（ModInt のような用途）</td></tr>
   <tr><td><code>__eq__</code> <code>__ne__</code></td><td><code>==</code> <code>!=</code>、<code>Dict</code> のキー照合</td><td><code>__eq__</code> が無いクラスの <code>==</code> は同一性</td></tr>
   <tr><td><code>__contains__(v) -&gt; bool</code></td><td><code>v in obj</code> / <code>v not in obj</code></td><td>所属判定。戻り値は <code>bool</code> でなければならない。配列・<code>str</code>・<code>Dict</code> が実装している</td></tr>
-  <tr><td><code>__lt__</code> <code>__le__</code></td><td><code>&lt;</code> <code>&lt;=</code> と連鎖比較</td><td><code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて <code>__lt__</code> / <code>__le__</code> に帰着。<code>&gt;=</code> の右辺が複合式だと左結合の意味に化ける既知の制限がある</td></tr>
+  <tr><td><code>__lt__</code> <code>__le__</code></td><td><code>&lt;</code> <code>&lt;=</code> と連鎖比較</td><td><code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて <code>__lt__</code> / <code>__le__</code> に帰着。<code>==</code> / <code>!=</code> / <code>in</code> / <code>not in</code> と同一段で連鎖比較できる</td></tr>
   <tr><td><code>__hash__() -&gt; int</code></td><td><code>Dict</code> のキー</td><td><code>__eq__</code> と対で実装する。<code>Dict</code> は <code>__hash__</code> の無い型をキーにできない</td></tr>
   <tr><td><code>__bool__() -&gt; bool</code></td><td>条件（<code>if</code> / <code>while</code> の条件、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code> の被演算子）</td><td>クラス・配列・文字列を条件に使うとその結果で判定する。無いクラスを条件に使うのはコンパイルエラー。<code>str</code>・配列・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」で実装されている</td></tr>
   <tr><td><code>__str__() -&gt; str</code></td><td><code>print</code>、文字列連結での自動変換</td><td>無ければ出力時にエラー（<code>Range</code> や <code>Dict</code> はこちら）</td></tr>
