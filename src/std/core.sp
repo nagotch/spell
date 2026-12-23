@@ -867,7 +867,7 @@ class array<T> {
         n = hi - lo;
         if n == 0 { return []; }
         r: [T] = [self[lo]; n];
-        i = 0;
+        i = 1;
         while i < n {
             r[i] = self[lo + i];
             i += 1;

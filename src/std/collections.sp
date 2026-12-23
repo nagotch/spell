@@ -119,7 +119,7 @@ value class Dict<K, V> {
         if self.count == 0 { return []; }
         if self.tomb == 0 {
             r = [self.ks[0]; self.count];
-            i = 0;
+            i = 1;
             while i < self.count {
                 r[i] = self.ks[i];
                 i += 1;
@@ -566,16 +566,19 @@ class OrderedSet<T> {
         }
         self.maxes[bi] = self.buckets[bi][half - 1];
         nb = self.buckets.len;
+        rmax = right[right.len - 1];
         self.buckets.append(right);
-        self.maxes.append(right[right.len - 1]);
-        i = nb;
-        while i > bi + 1 {
-            self.buckets[i] = self.buckets[i - 1];
-            self.maxes[i] = self.maxes[i - 1];
-            i -= 1;
+        self.maxes.append(rmax);
+        if bi + 1 < nb {
+            i = nb;
+            while i > bi + 1 {
+                self.buckets[i] = self.buckets[i - 1];
+                self.maxes[i] = self.maxes[i - 1];
+                i -= 1;
+            }
+            self.buckets[bi + 1] = right;
+            self.maxes[bi + 1] = rmax;
         }
-        self.buckets[bi + 1] = right;
-        self.maxes[bi + 1] = right[right.len - 1];
     }
 
     def remove(self, x: T) -> bool {
@@ -767,19 +770,22 @@ class OrderedMap<K, V> {
         }
         self.maxes[bi] = self.kbuckets[bi][half - 1];
         nb = self.kbuckets.len;
+        rmax = kr[kr.len - 1];
         self.kbuckets.append(kr);
         self.vbuckets.append(vr);
-        self.maxes.append(kr[kr.len - 1]);
-        i = nb;
-        while i > bi + 1 {
-            self.kbuckets[i] = self.kbuckets[i - 1];
-            self.vbuckets[i] = self.vbuckets[i - 1];
-            self.maxes[i] = self.maxes[i - 1];
-            i -= 1;
+        self.maxes.append(rmax);
+        if bi + 1 < nb {
+            i = nb;
+            while i > bi + 1 {
+                self.kbuckets[i] = self.kbuckets[i - 1];
+                self.vbuckets[i] = self.vbuckets[i - 1];
+                self.maxes[i] = self.maxes[i - 1];
+                i -= 1;
+            }
+            self.kbuckets[bi + 1] = kr;
+            self.vbuckets[bi + 1] = vr;
+            self.maxes[bi + 1] = rmax;
         }
-        self.kbuckets[bi + 1] = kr;
-        self.vbuckets[bi + 1] = vr;
-        self.maxes[bi + 1] = kr[kr.len - 1];
     }
 
     def __getitem__(self, key: K) -> V {
@@ -1017,7 +1023,7 @@ value class Deque<T> {
     def to_array(ro self) -> [T] {
         if self.n == 0 { return []; }
         r = [self.buf[self.head]; self.n];
-        i = 0;
+        i = 1;
         while i < self.n {
             r[i] = self.buf[(self.head + i) & (self.buf.len - 1)];
             i += 1;
