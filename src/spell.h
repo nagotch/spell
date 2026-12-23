@@ -432,6 +432,7 @@ typedef enum {
     BUILTIN_STR_TO_INT,
     BUILTIN_STR_HASH,
     BUILTIN_STR_MUL,
+    BUILTIN_STR_REPLACE,
 } SpellBuiltin;
 
 typedef enum {

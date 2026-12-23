@@ -7324,6 +7324,12 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args->next);
         return find_class("str", 3)->type;
     }
+    if (node->builtin == BUILTIN_STR_REPLACE) {
+        check_node(node->args);
+        check_node(node->args->next);
+        check_node(node->args->next->next);
+        return find_class("str", 3)->type;
+    }
     // print の名前つき引数: 利用者定義の print（関数・
     // クラス）がある場合は、名前つき引数を代入式の位置引数へ戻し
     // て従来どおり解釈する（組み込み print のオプションとして
@@ -13280,6 +13286,47 @@ static void lower_prelude_str_mul(Function* fn) {
     fn->body = ret;
 }
 
+static void lower_prelude_str_replace(Function* fn) {
+    if (!fn->from_prelude || !fn->klass
+            || fn->klass != find_class("str", 3) || fn->nparams != 3
+            || fn->len != 7 || memcmp(fn->name, "replace", 7) || !fn->body
+            || find_callable(NULL, "str", 3)) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* old_s = create_node(ND_LVAR);
+    old_s->name = "old";
+    old_s->len = 3;
+    old_s->offset = layout_param_offset(1);
+    old_s->tok = tok;
+    Node* new_s = create_node(ND_LVAR);
+    new_s->name = "new";
+    new_s->len = 3;
+    new_s->offset = layout_param_offset(2);
+    new_s->tok = tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_str_replace";
+    call->len = (int)strlen(call->name);
+    call->builtin = BUILTIN_STR_REPLACE;
+    call->tok = tok;
+    Node* arg1 = str_chars_member(self, tok);
+    Node* arg2 = str_chars_member(old_s, tok);
+    Node* arg3 = str_chars_member(new_s, tok);
+    arg1->next = arg2;
+    arg2->next = arg3;
+    call->args = arg1;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
 static void lower_prelude_int_array_add(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
@@ -13369,6 +13416,7 @@ static void check_function_body(Function* fn) {
     lower_prelude_str_join(fn);
     lower_prelude_str_add(fn);
     lower_prelude_str_mul(fn);
+    lower_prelude_str_replace(fn);
     lower_prelude_print_str(fn);
     lower_prelude_array_eq(fn);
     lower_prelude_int_array_count(fn);

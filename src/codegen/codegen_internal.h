@@ -48,6 +48,7 @@ void asm_emit_rt_str_rev(void);
 void asm_emit_rt_str_to_int(void);
 void asm_emit_rt_str_hash(void);
 void asm_emit_rt_str_mul(void);
+void asm_emit_rt_str_replace(void);
 void asm_emit_rt_str_join(void);
 void asm_emit_rt_str_add(void);
 void asm_emit_rt_str_starts_with(void);
