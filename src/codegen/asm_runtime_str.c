@@ -866,7 +866,6 @@ void asm_emit_rt_str_mul(void) {
     int l_alloc = cg_new_label();
     int l_multi = cg_new_label();
     int l_loop = cg_new_label();
-    int l_chunk_ok = cg_new_label();
     int l_wrap = cg_new_label();
     int saved_depth = cg_set_stack_depth(1);
     printf("%s:\n", builtin_rt_name(BUILTIN_STR_MUL));
@@ -912,9 +911,7 @@ void asm_emit_rt_str_mul(void) {
     printf("mov rdx, r15\n");
     printf("sub rdx, r12\n");
     printf("cmp rdx, r12\n");
-    printf("jbe .L%d\n", l_chunk_ok);
-    printf("mov rdx, r12\n");
-    printf(".L%d:\n", l_chunk_ok);
+    printf("cmova rdx, r12\n");
     printf("lea rdi, [rbx+r12]\n");
     printf("mov rsi, rbx\n");
     printf("mov r14, rdx\n");
