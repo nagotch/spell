@@ -945,11 +945,13 @@ class array<T> {
                         r = mid;
                         k = lo;
                         while l < mid && r < hi {
-                            if cmp(self[idx[r]], self[idx[l]]) {
-                                tmp[k] = idx[r];
+                            ir = idx[r];
+                            il = idx[l];
+                            if cmp(self[ir], self[il]) {
+                                tmp[k] = ir;
                                 r += 1;
                             } else {
-                                tmp[k] = idx[l];
+                                tmp[k] = il;
                                 l += 1;
                             }
                             k += 1;
@@ -1124,11 +1126,13 @@ class __array_ext<T, U> {
                         r = mid;
                         k = lo;
                         while l < mid && r < hi {
-                            if keys[idx[r]] < keys[idx[l]] {
-                                tmp[k] = idx[r];
+                            ir = idx[r];
+                            il = idx[l];
+                            if keys[ir] < keys[il] {
+                                tmp[k] = ir;
                                 r += 1;
                             } else {
-                                tmp[k] = idx[l];
+                                tmp[k] = il;
                                 l += 1;
                             }
                             k += 1;
