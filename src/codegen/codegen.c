@@ -4477,7 +4477,7 @@ static void gen_rax_if(Node* node, bool discard) {
     if (!index_store) {
         if (keep_rax) {
             gen_rax(node->cond);
-            printf("cmp rax, 0\n");
+            printf("test rax, rax\n");
             printf("je .L%s%d\n", false_target, label);
         } else {
             gen_cond_jump(node->cond, false, false_target, label);
@@ -4755,29 +4755,29 @@ static void gen_binop(Node* node, bool flags_only) {
     if (node->op.binop == OP_AND) {
         int label = new_label();
         gen_rax(node->left_child);
-        printf("cmp rax, 0\n");
+        printf("test rax, rax\n");
         printf("je .Lfalse%d\n", label);
         gen_rax(node->right_child);
-        printf("cmp rax, 0\n");
+        printf("test rax, rax\n");
         printf("je .Lfalse%d\n", label);
-        printf("mov rax, 1\n");
+        printf("mov eax, 1\n");
         printf("jmp .Lend%d\n", label);
         printf(".Lfalse%d:\n", label);
-        printf("mov rax, 0\n");
+        printf("xor eax, eax\n");
         printf(".Lend%d:\n", label);
         return;
     } else if (node->op.binop == OP_OR) {
         int label = new_label();
         gen_rax(node->left_child);
-        printf("cmp rax, 0\n");
+        printf("test rax, rax\n");
         printf("jne .Ltrue%d\n", label);
         gen_rax(node->right_child);
-        printf("cmp rax, 0\n");
+        printf("test rax, rax\n");
         printf("jne .Ltrue%d\n", label);
-        printf("mov rax, 0\n");
+        printf("xor eax, eax\n");
         printf("jmp .Lend%d\n", label);
         printf(".Ltrue%d:\n", label);
-        printf("mov rax, 1\n");
+        printf("mov eax, 1\n");
         printf(".Lend%d:\n", label);
         return;
     }
@@ -5108,7 +5108,7 @@ static void gen_cond_jump(Node* node, bool when_true, const char* target, int la
         }
     }
     gen_rax(node);
-    printf("cmp rax, 0\n");
+    printf("test rax, rax\n");
     printf("j%s .L%s%d\n", when_true ? "ne" : "e", target, label);
 }
 
