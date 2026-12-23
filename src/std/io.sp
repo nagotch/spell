@@ -48,14 +48,14 @@ def read_ints(n: int) -> [int] {
             pos += 1;
             c = __stdin_buf[pos];
         }
-        v = 0;
+        v = 0; # 負の側で積み、最小の int も途中であふれさせない
         while 48 <= c && c <= 57 {
-            v = v * 10 + c - 48;
+            v = v * 10 - (c - 48);
             pos += 1;
             c = __stdin_buf[pos];
         }
         if pos < slen { pos += 1; c = __stdin_buf[pos]; }
-        if is_negative { v = -v; }
+        if !is_negative { v = -v; }
         a[i] = v;
         i += 1;
     }
@@ -134,8 +134,14 @@ def __read_float() -> float {
 
 # `in<T>[n]` / `in<T>[h][w]` の実体（int と str は専用の関数を使う）
 def __read_array<T>(n: int) -> [T] {
-    a: [T] = [];
-    for i in n { a.append(in); }
+    if n <= 0 { return []; }
+    first: T = in;
+    a: [T] = [first; n];
+    i = 1;
+    while i < n {
+        a[i] = in;
+        i += 1;
+    }
     return a;
 }
 
@@ -176,7 +182,7 @@ def read_int() -> int {
     }
     ret = 0;
     while 48 <= c && c <= 57 {
-        ret = ret * 10 + c - 48;
+        ret = ret * 10 - (c - 48);
         pos += 1;
         c = __stdin_buf[pos];
     }
@@ -185,7 +191,7 @@ def read_int() -> int {
     # 読み位置を従来と揃える
     if pos < n { pos += 1; }
     __stdin_pos = pos;
-    if is_negative {
+    if !is_negative {
         ret = -ret;
     }
     return ret;
@@ -217,20 +223,33 @@ def __println(s: str) {
     putchar(10);
 }
 
-# int の10進表示の長さ（符号込み）。桁取りは int.__str__
-# と同じ形で、負の数でも符号反転せずに数える（最も小さい int でも
-# あふれない）
+# int の10進表示の長さ（符号込み）。10 のべき乗との比較で
+# 除算を使わずに数える（-10^18 以下を先に返すため符号反転で
+# INT64_MIN もあふれない）
 def __int_str_len(n: int) -> int {
-    if n == 0 { return 1; }
-    c = 1 if n < 0 else 0;
-    while n != 0 {
-        d = n % 10;
-        q = n / 10;
-        if n < 0 && d != 0 { q += 1; }
-        n = q;
-        c += 1;
+    c = 0;
+    if n < 0 {
+        if n <= -1000000000000000000 { return 20; }
+        c = 1;
+        n = -n;
     }
-    return c;
+    if n < 10000000000 {
+        if n < 100000 {
+            if n < 100 { return c + (1 if n < 10 else 2); }
+            if n < 1000 { return c + 3; }
+            return c + (4 if n < 10000 else 5);
+        }
+        if n < 10000000 { return c + (6 if n < 1000000 else 7); }
+        if n < 100000000 { return c + 8; }
+        return c + (9 if n < 1000000000 else 10);
+    }
+    if n < 100000000000000 {
+        if n < 1000000000000 { return c + (11 if n < 100000000000 else 12); }
+        return c + (13 if n < 10000000000000 else 14);
+    }
+    if n < 10000000000000000 { return c + (15 if n < 1000000000000000 else 16); }
+    if n < 100000000000000000 { return c + 17; }
+    return c + (18 if n < 1000000000000000000 else 19);
 }
 
 # [int] の表示（array.__str__ と同じ「要素間は半角スペース1つ」の
@@ -238,29 +257,35 @@ def __int_str_len(n: int) -> int {
 #総長を先に数えて1回だけ確保し、添え字書き込みで
 # 埋める
 def __int_array_chars(ro a: [int]) -> [char] {
-    total = 0;
-    for i in a.len {
-        if i > 0 { total += 1; }
+    n = a.len;
+    total = n - 1 if n > 0 else 0;
+    for i in n {
         total += __int_str_len(a[i]);
     }
     buf: [char] = [0; total];
     pos = 0;
-    for i in a.len {
+    for i in n {
         if i > 0 { buf[pos] = 32; pos += 1; }
         v = a[i];
-        vl = __int_str_len(v);
-        stop = pos + vl;
+        stop = pos + __int_str_len(v);
         if v == 0 {
             buf[pos] = 48;
         } else {
-            if v < 0 { buf[pos] = 45; }
             p = stop;
-            while v != 0 {
-                d = v % 10;
+            if v < 0 {
+                buf[pos] = 45;
+                if v == -9223372036854775807 - 1 {
+                    p -= 1;
+                    buf[p] = 56;
+                    v = 922337203685477580;
+                } else {
+                    v = -v;
+                }
+            }
+            while v > 0 {
                 q = v / 10;
-                if v < 0 && d != 0 { d = 10 - d; q += 1; }
                 p -= 1;
-                buf[p] = 48 + d;
+                buf[p] = 48 + (v - q * 10);
                 v = q;
             }
         }
@@ -354,11 +379,11 @@ def read_int() -> int {
     if negative { c = __spell_stdin_char(); }
     v = 0;
     while 48 <= c && c <= 57 {
-        v = v * 10 + c - 48;
+        v = v * 10 - (c - 48);
         c = __spell_stdin_char();
     }
-    if negative { return -v; }
-    return v;
+    if negative { return v; }
+    return -v;
 }
 
 #[cfg(debug)]

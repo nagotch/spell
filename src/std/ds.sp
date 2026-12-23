@@ -8,28 +8,32 @@ class SegTree<T> {
 
     def __init__(self, n: int, e: T, op: fn(T, T) -> T) {
         self.n = n;
-        self.size = 1;
-        while self.size < n { self.size = self.size * 2; }
-        self.d = [e; self.size * 2];
+        sz = 1;
+        while sz < n { sz = sz * 2; }
+        self.size = sz;
+        self.d = [e; sz * 2];
         self.e = e;
         self.op = op;
     }
 
     def __init__(self, a: [T], e: T, op: fn(T, T) -> T) {
-        self.n = a.len;
-        self.size = 1;
-        while self.size < self.n { self.size = self.size * 2; }
-        self.d = [e; self.size * 2];
+        n = a.len;
+        self.n = n;
+        sz = 1;
+        while sz < n { sz = sz * 2; }
+        self.size = sz;
+        self.d = [e; sz * 2];
         self.e = e;
         self.op = op;
         i = 0;
-        while i < self.n {
-            self.d[self.size + i] = a[i];
+        while i < n {
+            self.d[sz + i] = a[i];
             i += 1;
         }
-        i = self.size - 1;
+        i = sz - 1;
         while i >= 1 {
-            self.d[i] = self.op(self.d[i * 2], self.d[i * 2 + 1]);
+            c = i * 2;
+            self.d[i] = self.op(self.d[c], self.d[c + 1]);
             i -= 1;
         }
     }
@@ -44,7 +48,8 @@ class SegTree<T> {
         self.d[p] = x;
         p /= 2;
         while p >= 1 {
-            self.d[p] = self.op(self.d[p * 2], self.d[p * 2 + 1]);
+            c = p * 2;
+            self.d[p] = self.op(self.d[c], self.d[c + 1]);
             p /= 2;
         }
     }
@@ -56,8 +61,9 @@ class SegTree<T> {
     def prod(self, l: int, r: int) -> T {
         sml = self.e;
         smr = self.e;
-        l += self.size;
-        r += self.size;
+        sz = self.size;
+        l += sz;
+        r += sz;
         while l < r {
             if l % 2 == 1 {
                 sml = self.op(sml, self.d[l]);
@@ -82,28 +88,31 @@ class SegTree<T> {
     # pred(e) は真で、区間を右へ伸ばすと真から偽へ一度だけ変わる前提。
     # O(log n)
     def max_right(self, l: int, pred: fn(T) -> bool) -> int {
-        if l == self.n { return self.n; }
-        k = l + self.size;
+        n = self.n;
+        if l == n { return n; }
+        sz = self.size;
+        k = l + sz;
         sm = self.e;
         while true {
             while k % 2 == 0 { k /= 2; }
-            if !pred(self.op(sm, self.d[k])) {
+            t = self.op(sm, self.d[k]);
+            if !pred(t) {
                 # この節の中に境目があるので、葉まで降りる
-                while k < self.size {
+                while k < sz {
                     k *= 2;
-                    t = self.op(sm, self.d[k]);
-                    if pred(t) {
-                        sm = t;
+                    u = self.op(sm, self.d[k]);
+                    if pred(u) {
+                        sm = u;
                         k += 1;
                     }
                 }
-                return k - self.size;
+                return k - sz;
             }
-            sm = self.op(sm, self.d[k]);
+            sm = t;
             k += 1;
             if (k & -k) == k { break; }
         }
-        return self.n;
+        return n;
     }
 
     # pred(prod(l, r)) が真になる最小の l を返す（AtCoder Library と同じ）。
@@ -111,23 +120,25 @@ class SegTree<T> {
     # O(log n)
     def min_left(self, r: int, pred: fn(T) -> bool) -> int {
         if r == 0 { return 0; }
-        k = r + self.size;
+        sz = self.size;
+        k = r + sz;
         sm = self.e;
         while true {
             k -= 1;
             while k > 1 && k % 2 == 1 { k /= 2; }
-            if !pred(self.op(self.d[k], sm)) {
-                while k < self.size {
+            t = self.op(self.d[k], sm);
+            if !pred(t) {
+                while k < sz {
                     k = k * 2 + 1;
-                    t = self.op(self.d[k], sm);
-                    if pred(t) {
-                        sm = t;
+                    u = self.op(self.d[k], sm);
+                    if pred(u) {
+                        sm = u;
                         k -= 1;
                     }
                 }
-                return k + 1 - self.size;
+                return k + 1 - sz;
             }
-            sm = self.op(self.d[k], sm);
+            sm = t;
             if (k & -k) == k { break; }
         }
         return 0;
@@ -174,10 +185,11 @@ class LazySegTree<T, F> {
     def __init__(self, n: int, e: T, op: fn(T, T) -> T, idf: F,
             mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
         self.n = n;
-        self.size = 1;
-        while self.size < n { self.size = self.size * 2; }
-        self.d = [e; self.size * 2];
-        self.lz = [idf; self.size * 2];
+        sz = 1;
+        while sz < n { sz = sz * 2; }
+        self.size = sz;
+        self.d = [e; sz * 2];
+        self.lz = [idf; sz * 2];
         self.e = e;
         self.op = op;
         self.idf = idf;
@@ -190,11 +202,13 @@ class LazySegTree<T, F> {
 
     def __init__(self, a: [T], e: T, op: fn(T, T) -> T, idf: F,
             mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
-        self.n = a.len;
-        self.size = 1;
-        while self.size < self.n { self.size = self.size * 2; }
-        self.d = [e; self.size * 2];
-        self.lz = [idf; self.size * 2];
+        n = a.len;
+        self.n = n;
+        sz = 1;
+        while sz < n { sz = sz * 2; }
+        self.size = sz;
+        self.d = [e; sz * 2];
+        self.lz = [idf; sz * 2];
         self.e = e;
         self.op = op;
         self.idf = idf;
@@ -204,13 +218,14 @@ class LazySegTree<T, F> {
         self.tmp_r = 0;
         self.tmp_f = idf;
         i = 0;
-        while i < self.n {
-            self.d[self.size + i] = a[i];
+        while i < n {
+            self.d[sz + i] = a[i];
             i += 1;
         }
-        i = self.size - 1;
+        i = sz - 1;
         while i >= 1 {
-            self.d[i] = self.op(self.d[i * 2], self.d[i * 2 + 1]);
+            c = i * 2;
+            self.d[i] = self.op(self.d[c], self.d[c + 1]);
             i -= 1;
         }
     }
@@ -231,8 +246,10 @@ class LazySegTree<T, F> {
     # ノード k に積まれた遅延を子へ押し下げて消す
     def push(self, k: int) {
         if k < self.size {
-            self.apply_node(k * 2, self.lz[k]);
-            self.apply_node(k * 2 + 1, self.lz[k]);
+            f = self.lz[k];
+            c = k * 2;
+            self.apply_node(c, f);
+            self.apply_node(c + 1, f);
             self.lz[k] = self.idf;
         }
     }
@@ -247,12 +264,13 @@ class LazySegTree<T, F> {
         } else {
             self.push(k);
             m = (l + r) / 2;
+            c = k * 2;
             if i < m {
-                self.set_rec(k * 2, l, m, i, x);
+                self.set_rec(c, l, m, i, x);
             } else {
-                self.set_rec(k * 2 + 1, m, r, i, x);
+                self.set_rec(c + 1, m, r, i, x);
             }
-            self.d[k] = self.op(self.d[k * 2], self.d[k * 2 + 1]);
+            self.d[k] = self.op(self.d[c], self.d[c + 1]);
         }
     }
 
@@ -285,8 +303,9 @@ class LazySegTree<T, F> {
         }
         self.push(k);
         m = (l + r) / 2;
-        return self.op(self.prod_rec(k * 2, l, m, ql, qr),
-                       self.prod_rec(k * 2 + 1, m, r, ql, qr));
+        c = k * 2;
+        return self.op(self.prod_rec(c, l, m, ql, qr),
+                       self.prod_rec(c + 1, m, r, ql, qr));
     }
 
     def apply(self, i: int, f: F) {
@@ -301,16 +320,19 @@ class LazySegTree<T, F> {
     }
 
     def apply_rec(self, k: int, l: int, r: int) {
-        if self.tmp_r <= l || r <= self.tmp_l {
+        tl = self.tmp_l;
+        tr = self.tmp_r;
+        if tr <= l || r <= tl {
             # 問い合わせ範囲の外。何もしない
-        } else if self.tmp_l <= l && r <= self.tmp_r {
+        } else if tl <= l && r <= tr {
             self.apply_node(k, self.tmp_f);
         } else {
             self.push(k);
             m = (l + r) / 2;
-            self.apply_rec(k * 2, l, m);
-            self.apply_rec(k * 2 + 1, m, r);
-            self.d[k] = self.op(self.d[k * 2], self.d[k * 2 + 1]);
+            c = k * 2;
+            self.apply_rec(c, l, m);
+            self.apply_rec(c + 1, m, r);
+            self.d[k] = self.op(self.d[c], self.d[c + 1]);
         }
     }
 
@@ -362,8 +384,10 @@ class DSU {
         rx = self.find(x);
         ry = self.find(y);
         if rx == ry { return false; }
-        if self._ps[rx] > self._ps[ry] { rx<->ry; }
-        self._ps[rx] = self._ps[rx] + self._ps[ry];
+        sx = self._ps[rx];
+        sy = self._ps[ry];
+        if sx > sy { rx<->ry; }
+        self._ps[rx] = sx + sy;
         self._ps[ry] = rx;
         return true;
     }
@@ -380,18 +404,21 @@ class DSU {
     # 全グループを返す。要素を 0..n-1 の順に走査して、最初に現れた
     # 根の順にグループを並べ、各グループの中は要素の昇順になる
     def groups(self) -> [[int]] {
-        d: Dict<int, [int]> = Dict();
-        i = 0;
-        while i < self._n {
-            d[self.find(i)].append(i);
-            i += 1;
-        }
-        ks = d.keys();
         res: [[int]] = [];
-        j = 0;
-        while j < ks.len {
-            res.append(d[ks[j]]);
-            j += 1;
+        n = self._n;
+        gid = [-1] * n;
+        i = 0;
+        while i < n {
+            r = self.find(i);
+            g = gid[r];
+            if g < 0 {
+                g = res.len;
+                gid[r] = g;
+                res.append([i]);
+            } else {
+                res[g].append(i);
+            }
+            i += 1;
         }
         return res;
     }

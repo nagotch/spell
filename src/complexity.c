@@ -514,7 +514,14 @@ static Operation operation(const Analysis* a, const Node* n) {
         case BUILTIN_CHAR_ARRAY_EQ:
         case BUILTIN_INT_ARRAY_COUNT:
         case BUILTIN_INT_ARRAY_SUM:
-        case BUILTIN_INT_ARRAY_MAX: return LINEAR;
+        case BUILTIN_INT_ARRAY_MAX:
+        case BUILTIN_INT_ARRAY_MIN:
+        case BUILTIN_INT_ARRAY_REV:
+        case BUILTIN_INT_ARRAY_ADD:
+        case BUILTIN_INT_ARRAY_MUL:
+        case BUILTIN_INT_ARRAY_LT:
+        case BUILTIN_INT_ARRAY_HASH:
+        case BUILTIN_INT_ARRAY_CONTAINS: return LINEAR;
         case BUILTIN_INT_ARRAY_SLICE:
         case BUILTIN_STR_SLICE: return SLICE;
         case BUILTIN_PRINT_INT: return PRINT_INT;

@@ -293,99 +293,86 @@ void emit_copy_tuple_components(Type* type, int dst, bool deep) {
 // ときは要素が1バイトずつなので、確保サイズとコピーがバイト単位
 // になる（[char] の複製）
 static void emit_rt_copy_array(void) {
+    int header = layout_array_header_bytes();
+    int word = layout_word_bytes();
     printf("__rt_spell_copy_array:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
+    printf("test rsi, rsi\n");
+    printf("jnz .Lrt_copy_nested\n");
+    // 1次元配列の高速経路（rsi == 0）: 3レジスタ退避のみ・rbp不要
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("push r13\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, [rdi-%d]\n", word);
+    printf("mov r13, r12\n");
+    printf("cmp rdx, 1\n");
+    printf("je .Lrt_cf_alloc\n");
+    printf("lea r13, [r12*4]\n");
+    printf("cmp rdx, 4\n");
+    printf("je .Lrt_cf_alloc\n");
+    printf("lea r13, [r12*%d]\n", word);
+    printf(".Lrt_cf_alloc:\n");
+    printf("lea rdi, [r13+%d]\n", header);
+    printf("call malloc\n");
+    emit_array_header_init("rax", "r12", "r12");
+    printf("lea rdi, [rax+%d]\n", header);
+    printf("test r13, r13\n");
+    printf("jz .Lrt_cf_zero\n");
+    printf("mov rsi, rbx\n");
+    printf("mov rdx, r13\n");
+    printf("call memcpy\n");
+    printf("jmp .Lrt_cf_ret\n");
+    printf(".Lrt_cf_zero:\n");
+    printf("mov rax, rdi\n");
+    printf(".Lrt_cf_ret:\n");
+    printf("pop r13\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("ret\n");
+    printf(".Lrt_copy_nested:\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
     printf("push r14\n");
     printf("push r15\n");
-    printf("sub rsp, 8\n");
+    printf("sub rsp, 16\n");
     printf("mov rbx, rdi\n");
     printf("mov r15, rsi\n");
     // 葉フラグは詰め物スロットに退避する（再帰呼び出しでも渡す）
     printf("mov [rsp], rdx\n");
-    printf("mov r12, [rdi-%d]\n", layout_word_bytes());
-    printf("cmp r15, 0\n");
-    printf("jne .Lrt_copy_alloc8\n");
-    printf("cmp qword ptr [rsp], 1\n");
-    printf("je .Lrt_copy_alloc1\n");
-    printf("cmp qword ptr [rsp], 4\n");
-    printf("je .Lrt_copy_alloc4\n");
-    printf("jmp .Lrt_copy_alloc8\n");
-    printf(".Lrt_copy_alloc1:\n");
-    printf("lea rdi, [r12+%d]\n", layout_array_header_bytes());
-    printf("jmp .Lrt_copy_allocd\n");
-    printf(".Lrt_copy_alloc4:\n");
-    printf("lea rdi, [r12*4+%d]\n", layout_array_header_bytes());
-    printf("jmp .Lrt_copy_allocd\n");
-    printf(".Lrt_copy_alloc8:\n");
-    printf("lea rdi, [r12+%d]\n", layout_array_header_bytes() / layout_word_bytes());
-    printf("imul rdi, %d\n", layout_word_bytes());
-    printf(".Lrt_copy_allocd:\n");
+    printf("mov r12, [rdi-%d]\n", word);
+    printf("lea r14, [r12*%d]\n", word);
+    printf("lea rdi, [r14+%d]\n", header);
     printf("call malloc\n");
     printf("mov r13, rax\n");
     // コピーはキャッシュを引き継がない（ヘッダ初期化で 0）
     emit_array_header_init("r13", "r12", "r12");
-    printf("cmp r15, 0\n");
-    printf("jne .Lrt_copy_elems\n");
-    printf("cmp qword ptr [rsp], 1\n");
-    printf("je .Lrt_copy_bytes\n");
-    printf("cmp qword ptr [rsp], 4\n");
-    printf("je .Lrt_copy_dwords\n");
-    printf("jmp .Lrt_copy_elems\n");
-    printf(".Lrt_copy_bytes:\n");
-    printf("xor rcx, rcx\n");
-    printf(".Lrt_copy_bytes_loop:\n");
-    printf("cmp rcx, r12\n");
-    printf("jae .Lrt_copy_recurse\n");
-    printf("movzx rdx, byte ptr [rbx+rcx]\n");
-    printf("mov byte ptr [r13+rcx+%d], dl\n", layout_array_header_bytes());
-    printf("inc rcx\n");
-    printf("jmp .Lrt_copy_bytes_loop\n");
-    printf(".Lrt_copy_dwords:\n");
-    printf("xor rcx, rcx\n");
-    printf(".Lrt_copy_dwords_loop:\n");
-    printf("cmp rcx, r12\n");
-    printf("jae .Lrt_copy_recurse\n");
-    printf("mov edx, dword ptr [rbx+rcx*4]\n");
-    printf("mov dword ptr [r13+rcx*4+%d], edx\n", layout_array_header_bytes());
-    printf("inc rcx\n");
-    printf("jmp .Lrt_copy_dwords_loop\n");
-    printf(".Lrt_copy_elems:\n");
-    printf("xor rcx, rcx\n");
-    printf(".Lrt_copy_elems_loop:\n");
-    printf("cmp rcx, r12\n");
-    printf("jae .Lrt_copy_recurse\n");
-    printf("mov rdx, [rbx+rcx*%d]\n", layout_word_bytes());
-    printf("mov [r13+rcx*%d+%d], rdx\n", layout_word_bytes(), layout_array_header_bytes());
-    printf("inc rcx\n");
-    printf("jmp .Lrt_copy_elems_loop\n");
-    printf(".Lrt_copy_recurse:\n");
-    printf("cmp r15, 0\n");
-    printf("je .Lrt_copy_done\n");
+    printf("test r14, r14\n");
+    printf("jz .Lrt_copy_done\n");
+    printf("lea rdi, [r13+%d]\n", header);
+    printf("mov rsi, rbx\n");
+    printf("mov rdx, r14\n");
+    printf("call memcpy\n");
     printf("xor r14, r14\n");
     printf(".Lrt_copy_loop:\n");
     printf("cmp r14, r12\n");
     printf("jae .Lrt_copy_done\n");
-    printf("mov rdi, [r13+r14*%d+%d]\n", layout_word_bytes(), layout_array_header_bytes());
+    printf("mov rdi, [r13+r14*%d+%d]\n", word, header);
     printf("mov rsi, r15\n");
     printf("sub rsi, 1\n");
     printf("mov rdx, [rsp]\n");
     printf("call __rt_spell_copy_array\n");
-    printf("mov [r13+r14*%d+%d], rax\n", layout_word_bytes(), layout_array_header_bytes());
+    printf("mov [r13+r14*%d+%d], rax\n", word, header);
     printf("inc r14\n");
     printf("jmp .Lrt_copy_loop\n");
     printf(".Lrt_copy_done:\n");
-    printf("lea rax, [r13+%d]\n", layout_array_header_bytes());
-    printf("add rsp, 8\n");
+    printf("lea rax, [r13+%d]\n", header);
+    printf("add rsp, 16\n");
     printf("pop r15\n");
     printf("pop r14\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 
@@ -396,29 +383,43 @@ static void emit_rt_copy_array(void) {
 static void emit_rt_free_array(void) {
     printf("__rt_spell_free_array:\n");
     printf("test rdi, rdi\n");
-    printf("jne .Lrt_free_go\n");
+    printf("jz .Lrt_free_ret\n");
+    printf("test rsi, rsi\n");
+    printf("jnz .Lrt_free_nested\n");
+    if (layout_rangesum_cache_active()) {
+        // 1次元配列の高速経路（rsi == 0）: 最小限の退避だけでキャッシュと本体を解放する
+        printf("push rbx\n");
+        printf("mov rbx, rdi\n");
+        printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
+        printf("jbe .Lrt_free_flat_nocache\n");
+        printf("mov rdi, [rbx-%d]\n", layout_array_header_bytes());
+        printf("call free\n");
+        printf(".Lrt_free_flat_nocache:\n");
+        printf("lea rdi, [rbx-%d]\n", layout_array_header_bytes());
+        printf("pop rbx\n");
+        printf("jmp free\n");
+    } else {
+        // 1次元配列の高速経路（rsi == 0）: free への末尾ジャンプ
+        printf("lea rdi, [rdi-%d]\n", layout_array_header_bytes());
+        printf("jmp free\n");
+    }
+    printf(".Lrt_free_ret:\n");
     printf("ret\n");
-    printf(".Lrt_free_go:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
+    printf(".Lrt_free_nested:\n");
     printf("push rbx\n");
     printf("push r12\n");
-    printf("push r13\n");
     printf("push r14\n");
     printf("push r15\n");
     printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov r15, rsi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
-    printf("cmp r15, 0\n");
-    printf("je .Lrt_free_block\n");
     printf("xor r14, r14\n");
     printf(".Lrt_free_loop:\n");
     printf("cmp r14, r12\n");
     printf("jae .Lrt_free_block\n");
     printf("mov rdi, [rbx+r14*%d]\n", layout_word_bytes());
-    printf("mov rsi, r15\n");
-    printf("sub rsi, 1\n");
+    printf("lea rsi, [r15-1]\n");
     printf("call __rt_spell_free_array\n");
     printf("inc r14\n");
     printf("jmp .Lrt_free_loop\n");
@@ -439,10 +440,8 @@ static void emit_rt_free_array(void) {
     printf("add rsp, 8\n");
     printf("pop r15\n");
     printf("pop r14\n");
-    printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 
@@ -463,7 +462,7 @@ static void emit_rt_null_guard(bool return_rdi) {
 // free_array の深さ規約によりブロックだけが解放され、要素の
 // インスタンスには触れない）。クラス型フィールドは深く解放しない
 static void emit_rt_free_inst(Class* klass, int vclass_id) {
-    int saved_depth = cg_set_stack_depth(4);
+    int saved_depth = cg_set_stack_depth(2); // 戻りアドレス + rbx -> 16B 整列済み
     if (vclass_id >= 0) {
         printf("__rt_spell_free_vclass_%d:\n", vclass_id);
     } else {
@@ -471,11 +470,22 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
         cg_print_klass_label(klass);
         printf(":\n");
     }
+    bool has_free = false;
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (f->type && (f->type->kind == TY_ARRAY
+                || (f->type->kind == TY_TUPLE && !field_tuple_inline(f))
+                || type_is_value_class(f->type))) {
+            has_free = true;
+            break;
+        }
+    }
+    if (!has_free) {
+        printf("ret\n");
+        cg_set_stack_depth(saved_depth);
+        return;
+    }
     emit_rt_null_guard(false);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
-    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     for (Field* f = klass->fields; f; f = f->next) {
         if (f->type && f->type->kind == TY_ARRAY) {
@@ -495,9 +505,7 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
     }
     // クラス参照本体はバンプアリーナから確保するため個別 free しない。
     // 配列フィールドや非インラインタプルフィールドのみ決定的に解放する。
-    printf("add rsp, 8\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -505,14 +513,11 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
 // タプル型ごとのコピー・解放ヘルパ本体。登録された
 // 型についてだけ出す。コピーは要素スロットごとの複製（配列要素は
 // 構造複製、タプル要素は再帰複製、それ以外は値のまま）で、解放は
-// その鏡像。フレームと stack_depth の種は emit_rt_free_inst と
-// 同じ作法（コピー側は保存レジスタが1つ多いため種が1つ大きい）
+// その鏡像。フレームは 16B 整列を保つ最小退避のみにする
 static void emit_rt_copy_tuple(Type* t, int id) {
-    int saved_depth = cg_set_stack_depth(5);
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + rbx + r12 + 8B -> 16B 整列済み
     printf("__rt_spell_copy_tuple_%d:\n", id);
     emit_rt_null_guard(true);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("sub rsp, 8\n");
@@ -531,7 +536,6 @@ static void emit_rt_copy_tuple(Type* t, int id) {
     printf("add rsp, 8\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -556,20 +560,15 @@ static void emit_free_tuple_components(Type* type, int base) {
 }
 
 static void emit_rt_free_tuple(Type* t, int id) {
-    int saved_depth = cg_set_stack_depth(4);
+    int saved_depth = cg_set_stack_depth(2); // 戻りアドレス + rbx -> 16B 整列済み
     printf("__rt_spell_free_tuple_%d:\n", id);
     emit_rt_null_guard(false);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
-    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     emit_free_tuple_components(t, 0);
     printf("mov rdi, rbx\n");
     cg_emit_rt_call("free");
-    printf("add rsp, 8\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -577,11 +576,9 @@ static void emit_rt_free_tuple(Type* t, int id) {
 // 要素連鎖にタプルを含む配列型のコピー・解放ヘルパ本体。
 static void emit_rt_copy_atuple(Type* t, int id) {
     int es = layout_array_elem_stride(t);
-    int saved_depth = cg_set_stack_depth(7);
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス + 4 pushes + 8B -> 16B 整列済み
     printf("__rt_spell_copy_atuple_%d:\n", id);
     emit_rt_null_guard(true);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
@@ -590,8 +587,7 @@ static void emit_rt_copy_atuple(Type* t, int id) {
     printf("mov rbx, rdi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
     if (es == layout_word_bytes()) {
-        printf("lea rdi, [r12+%d]\n", layout_array_header_bytes() / layout_word_bytes());
-        printf("imul rdi, %d\n", es);
+        printf("lea rdi, [r12*%d+%d]\n", es, layout_array_header_bytes());
     } else {
         printf("mov rdi, r12\n");
         printf("imul rdi, %d\n", es);
@@ -626,8 +622,7 @@ static void emit_rt_copy_atuple(Type* t, int id) {
         emit_copy_vclass_call(et);
         printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
     } else {
-        printf("mov rdi, [rbx+r14*%d]\n", es);
-        printf("mov rax, rdi\n");
+        printf("mov rax, [rbx+r14*%d]\n", es);
         printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
     }
     printf("inc r14\n");
@@ -639,22 +634,18 @@ static void emit_rt_copy_atuple(Type* t, int id) {
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
 
 static void emit_rt_free_atuple(Type* t, int id) {
     int es = layout_array_elem_stride(t);
-    int saved_depth = cg_set_stack_depth(6);
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + 3 pushes -> 16B 整列済み
     printf("__rt_spell_free_atuple_%d:\n", id);
     emit_rt_null_guard(false);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
-    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
     printf("xor r13, r13\n");
@@ -684,11 +675,9 @@ static void emit_rt_free_atuple(Type* t, int id) {
     }
     printf("lea rdi, [rbx-%d]\n", layout_array_header_bytes());
     cg_emit_rt_call("free");
-    printf("add rsp, 8\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -696,11 +685,9 @@ static void emit_rt_free_atuple(Type* t, int id) {
 static void emit_rt_copy_vclass(Class* klass, int id) {
     int size = layout_class_instance_bytes(klass);
     int words = size / layout_word_bytes();
-    int saved_depth = cg_set_stack_depth(5);
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + rbx + r12 + 8B -> 16B 整列済み
     printf("__rt_spell_copy_vclass_%d:\n", id);
     emit_rt_null_guard(true);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("sub rsp, 8\n");
@@ -733,7 +720,6 @@ static void emit_rt_copy_vclass(Class* klass, int id) {
     printf("add rsp, 8\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -800,7 +786,6 @@ void asm_rt_prepare_free_inst_tuples(void) {
 static void emit_rt_arena_alloc(void) {
     int nz = cg_new_label();
     int slow = cg_new_label();
-    int got_size = cg_new_label();
     printf("__rt_spell_arena_alloc:\n");
     printf("add rdi, 15\n");
     printf("and rdi, -16\n");
@@ -821,9 +806,7 @@ static void emit_rt_arena_alloc(void) {
     printf("mov rbx, rdi\n");
     printf("mov r12, 65536\n");
     printf("cmp rbx, r12\n");
-    printf("jbe .L%d\n", got_size);
-    printf("mov r12, rbx\n");
-    printf(".L%d:\n", got_size);
+    printf("cmova r12, rbx\n");
     printf("mov rdi, 1\n");
     printf("mov rsi, r12\n");
     printf("call calloc\n");
@@ -884,8 +867,7 @@ void asm_emit_tuple_alloc_report(void) {
         "boundary_box",
     };
     printf("__spell_tuple_alloc_report:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
+    printf("sub rsp, 8\n");
     for (int i = 0; i < TUPLE_ALLOC_CATEGORY_COUNT; i++) {
         printf("mov rdi, 2\n");
         printf("lea rsi, [rip + __spell_tuple_alloc_fmt_%d]\n", i);
@@ -894,7 +876,7 @@ void asm_emit_tuple_alloc_report(void) {
         printf("xor eax, eax\n");
         printf("call dprintf\n");
     }
-    printf("pop rbp\n");
+    printf("add rsp, 8\n");
     printf("ret\n");
     for (int i = 0; i < TUPLE_ALLOC_CATEGORY_COUNT; i++) {
         char fmt[128];

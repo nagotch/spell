@@ -64,13 +64,14 @@ static bool raw_asm;
 
 static void compile(RunSource input, RunSource prelude, const char* output_name,
         bool complexity, bool only_assembly) {
-    char* hint = input.text ? NULL : run_read_source(input.path).text;
-    spell_set_user_source_hint(input.text ? input.text : hint);
+    if (!input.text) {
+        input.text = run_read_source(input.path).text;
+    }
+    spell_set_user_source_hint(input.text);
     Function* prog = prelude.text ? load_program_prelude_text(prelude.text, prelude.path)
                                   : load_program_prelude(prelude.path);
-    Function* user_prog = input.text ? load_program_text(input.text, input.path) : load_program(input.path);
+    Function* user_prog = load_program_text(input.text, input.path);
     spell_set_user_source_hint(NULL);
-    free(hint);
     if (prog) {
         Function* tail = prog;
         while (tail->next) {

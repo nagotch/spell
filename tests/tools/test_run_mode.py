@@ -122,6 +122,23 @@ def test_run(work):
     assert run_copy(no_cc).returncode != 0
     assert run_copy(env).stdout == "42\n"
 
+    # Editing an imported module, directly or through another one, or std does too.
+    (work / "inner.sp").write_text("def g():\n    return 1\n")
+    (work / "outer.sp").write_text("from inner import g\n\ndef f():\n    return g()\n")
+    (work / "imports.sp").write_text("from outer import f\nprint(f())\n")
+
+    def run_imports(environment):
+        return subprocess.run([copy, "imports.sp"], cwd=work, env=environment,
+                              capture_output=True, text=True, timeout=15)
+
+    assert run_imports(env).stdout == "1\n"
+    assert run_imports(no_cc).stdout == "1\n"
+    (work / "inner.sp").write_text("def g():\n    return 2\n")
+    assert run_imports(env).stdout == "2\n"
+    with (work / "std" / "core.sp").open("a") as file:
+        file.write("\n")
+    assert run_imports(no_cc).returncode != 0
+
     # Place older files in the cache and verify that a hit refreshes the binary
     # even when its previous timestamp would make it the first eviction.
     os.utime(first, (1, 1))

@@ -60,6 +60,17 @@ static void hash_field(uint64_t* hash, const void* bytes, size_t size) {
     hash_bytes(hash, bytes, size);
 }
 
+// import 先（標準ライブラリを含む）の本文も出力を決める。
+// パイプなど読み直せない入力は、本文だけをキーにする。
+static void hash_imports(uint64_t* hash, RunSource source) {
+    struct stat info;
+    if (strstr(source.text, "import") && !stat(source.path, &info) && S_ISREG(info.st_mode)) {
+        char* bundled = spell_bundle_program(source.path);
+        hash_field(hash, bundled, strlen(bundled));
+        free(bundled);
+    }
+}
+
 static uint64_t cache_key(RunSource input, RunSource prelude, const char* asm_post) {
     struct stat compiler;
     if (stat("/proc/self/exe", &compiler) < 0) {
@@ -85,6 +96,8 @@ static uint64_t cache_key(RunSource input, RunSource prelude, const char* asm_po
     hash_field(&hash, input.path, strlen(input.path));
     hash_field(&hash, input.text, input.size);
     hash_field(&hash, prelude.text, prelude.size);
+    hash_imports(&hash, input);
+    hash_imports(&hash, prelude);
     const char* switches[] = {
         "SPELL_ASSERT_CALL_ALIGN", "SPELL_COUNT_TUPLE_ALLOCS",
         "SPELL_DISABLE_DICT_READ_FUSION", "SPELL_DISABLE_COMP_FUSION",

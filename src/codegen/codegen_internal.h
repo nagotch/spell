@@ -38,10 +38,22 @@ void emit_array_header_init_zero(const char* base);
 char* builtin_rt_name(int builtin);
 
 // asm_runtime_io.c
-void asm_emit_io_runtime_helpers(int used, bool tuple_alloc_count);
+void asm_emit_io_runtime_helpers(uint64_t used, bool tuple_alloc_count);
 
 // asm_runtime_str.c
 void asm_emit_rt_str_upper(void);
+void asm_emit_rt_str_lower(void);
+void asm_emit_rt_str_strip(void);
+void asm_emit_rt_str_rev(void);
+void asm_emit_rt_str_to_int(void);
+void asm_emit_rt_str_hash(void);
+void asm_emit_rt_str_mul(void);
+void asm_emit_rt_str_replace(void);
+void asm_emit_rt_str_join(void);
+void asm_emit_rt_str_add(void);
+void asm_emit_rt_str_starts_with(void);
+void asm_emit_rt_str_ends_with(void);
+void asm_emit_rt_str_count(void);
 void asm_emit_rt_str_slice(void);
 void asm_emit_rt_str_lt(void);
 void asm_emit_rt_print_str(void);
@@ -58,6 +70,13 @@ void asm_emit_int_array_cumsum(void);
 void asm_emit_rt_array_eq(SpellBuiltin builtin);
 void asm_emit_rt_int_array_count(void);
 void asm_emit_rt_int_array_max(void);
+void asm_emit_rt_int_array_min(void);
+void asm_emit_rt_int_array_rev(void);
+void asm_emit_rt_int_array_add(void);
+void asm_emit_rt_int_array_mul(void);
+void asm_emit_rt_int_array_lt(void);
+void asm_emit_rt_int_array_hash(void);
+void asm_emit_rt_int_array_contains(void);
 void asm_emit_rt_int_array_sum(void);
 void asm_emit_rt_array_shrink(void);
 void asm_rt_rs_reset(void);

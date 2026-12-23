@@ -81,8 +81,8 @@ true 1
 inf
 ```
 
-反復は挿入順。`__str__` は無いので `print` できない（`debug` は可）。キーは `int` `str` `bool` 配列 `Pos2` と
-`__hash__` / `__eq__` を持つ型。タプルキーは SKILL.md の「タプルのハッシュ」の不具合に注意。
+反復は挿入順。`__str__` は無いので `print` できない（`debug` は可）。キーは `int` `str` `bool` 配列 タプル `Pos2` と
+`__hash__` / `__eq__` を持つ型。
 
 ## Set
 

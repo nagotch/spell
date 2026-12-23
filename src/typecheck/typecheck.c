@@ -4252,21 +4252,20 @@ static Type* check_assign(Node* node) {
         }
         if (lhs->kind == ND_LEN) {
             error_node(lhs, "`len`には代入できません");
-        }
-        if (lhs->kind == ND_MEMBER && lhs->func) {
+        } else if (lhs->kind == ND_MEMBER && lhs->func) {
             error_node(lhs, "メソッド`%.*s`には代入できません", lhs->len, lhs->name);
-        }
-        if (lhs->kind == ND_FUNCREF) {
+        } else if (lhs->kind == ND_FUNCREF) {
             error_node(lhs, "関数`%.*s`には代入できません", lhs->len, lhs->name);
-        }
-        if (lhs->kind == ND_MCALL || lhs->kind == ND_FUNCALL || lhs->kind == ND_VCALL) {
+        } else if (lhs->kind == ND_MCALL || lhs->kind == ND_FUNCALL || lhs->kind == ND_VCALL) {
             error_node(lhs, "呼び出しの結果には代入できません");
-        }
-        if (lhs->kind == ND_LAMBDA) {
+        } else if (lhs->kind == ND_LAMBDA) {
             error_node(lhs, "ラムダには代入できません");
-        }
-        if (lhs->kind == ND_BOOL) {
+        } else if (lhs->kind == ND_BOOL) {
             error_node(lhs, "`%.*s`には代入できません", lhs->len, lhs->name);
+        } else if (node->kind == ND_ASSIGN && lhs->kind != ND_GVAR && lhs->kind != ND_LVAR
+                && lhs->kind != ND_CAPVAR && lhs->kind != ND_INDEX && lhs->kind != ND_MEMBER
+                && !(lhs->kind == ND_UNARY && lhs->op.unop == OP_DEREF)) {
+            error_node(lhs->tok ? lhs : node, "この式には代入できません。代入先は変数・フィールド・配列の要素でなければなりません");
         }
     }
     // 入力修飾子 `-`の読み取り代入は、対象の型が int の
@@ -5752,6 +5751,27 @@ static Node* print_int_array_stmt(Node* arg) {
     return out;
 }
 
+// 標準の容器（Set など）の自動 __str__ は内部の関数値に行き着いて表示できない。
+// 入口で判定して、利用者の行を指すエラーにする
+static bool str_reaches_func(Type* t, int depth) {
+    if (!t || depth > 8) return false;
+    if (t->kind == TY_FUNC) return true;
+    if (t->kind == TY_ARRAY) return str_reaches_func(t->elem, depth + 1);
+    if (t->kind == TY_TUPLE) {
+        for (int i = 0; i < t->count; i++) {
+            if (str_reaches_func(t->elems[i], depth + 1)) return true;
+        }
+    }
+    if (!type_is_value_class(t)) return false;
+    Class* klass = class_of(t);
+    Function* str = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
+    if (!str || !str->is_auto_method || !str->from_prelude) return false;
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (str_reaches_func(f->type, depth + 1)) return true;
+    }
+    return false;
+}
+
 // print の値1個を文字列化する式を作る。
 // [int] は呼び出し側が専用経路で扱う
 static Node* print_value_conv_expr(Node* arg, Type* at) {
@@ -5769,7 +5789,7 @@ static Node* print_value_conv_expr(Node* arg, Type* at) {
     Function* method = NULL;
     if (at->kind == TY_UNKNOWN) {
         error_node(arg, "型が分からない値は print できません");
-    } else if (!(klass = class_of(at)) || !(method = find_callable_arity(klass, "__str__", 7, 1))) {
+    } else if (!(klass = class_of(at)) || !(method = find_callable_arity(klass, "__str__", 7, 1)) || str_reaches_func(at, 0)) {
         error_node(arg, "`%s`型の値は print できません", type_text(at));
     } else if (method->nparams != 1 || (method->return_type && method->return_type->kind != TY_UNKNOWN && !(method->return_type->kind == TY_CLASS && method->return_type->klass == find_class("str", 3)))) {
         error_node(arg, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", klass->len, klass->name);
@@ -6002,7 +6022,8 @@ static Node* elem_hash_expr(Node* e, Type* et, Token* tok) {
 
 // タプルのハッシュ: prelude の Array.__hash__ と同じ合成式
 // （h = 5381 から始め、要素ごとに h = h * 1000000007 + 要素ハッシュ）。
-// 乗数が小さいと座標のような狭い範囲の組が同じ値に重なる
+// 乗数が小さいと座標のような狭い範囲の組が同じ値に重なる。
+// あふれは巻き戻す（debug でも停止しない）
 static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok) {
     int off = tc_temp_slot();
     Node* acc = num_node(5381, tok);
@@ -6011,8 +6032,8 @@ static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok) {
                             : tc_slot_node(off, tt, tok);
         Node* er = tuple_elem_read(base, tt, i, tok);
         Node* eh = elem_hash_expr(er, tt->elems[i], tok);
-        acc = int_binop_typed(OP_ADD,
-            int_binop_typed(OP_MUL, acc, num_node(1000000007, tok), tok), eh, tok);
+        acc = int_binop_typed(OP_WADD,
+            int_binop_typed(OP_WMUL, acc, num_node(1000000007, tok), tok), eh, tok);
     }
     return acc;
 }
@@ -7260,18 +7281,53 @@ static Type* check_funcall(Node* node, Type* expected) {
         return check_construct(node, node->input_klass, arg_types, nargs, NULL);
     }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
-            || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT) {
+            || node->builtin == BUILTIN_INT_ARRAY_CONTAINS
+            || node->builtin == BUILTIN_INT_ARRAY_LT
+            || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT
+            || node->builtin == BUILTIN_STR_STARTS_WITH
+            || node->builtin == BUILTIN_STR_ENDS_WITH
+            || node->builtin == BUILTIN_STR_COUNT) {
         check_node(node->args);
         check_node(node->args->next);
-        return node->builtin == BUILTIN_STR_FIND ? &ty_int : bool_type();
+        return (node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_COUNT)
+            ? &ty_int : bool_type();
     }
-    if (node->builtin == BUILTIN_INT_ARRAY_COUNT || node->builtin == BUILTIN_INT_ARRAY_MAX) {
+    if (node->builtin == BUILTIN_INT_ARRAY_COUNT || node->builtin == BUILTIN_INT_ARRAY_MAX
+            || node->builtin == BUILTIN_INT_ARRAY_MIN) {
         check_node(node->args);
         check_node(node->args->next);
         return &ty_int;
     }
-    if (node->builtin == BUILTIN_INT_TO_STR || node->builtin == BUILTIN_STR_UPPER) {
+    if (node->builtin == BUILTIN_INT_ARRAY_REV) {
+        return check_node(node->args);
+    }
+    if (node->builtin == BUILTIN_INT_ARRAY_ADD || node->builtin == BUILTIN_INT_ARRAY_MUL) {
+        Type* ty = check_node(node->args);
+        check_node(node->args->next);
+        return ty;
+    }
+    if (node->builtin == BUILTIN_INT_TO_STR || node->builtin == BUILTIN_STR_UPPER
+            || node->builtin == BUILTIN_STR_LOWER
+            || node->builtin == BUILTIN_STR_STRIP
+            || node->builtin == BUILTIN_STR_REV) {
         check_node(node->args);
+        return find_class("str", 3)->type;
+    }
+    if (node->builtin == BUILTIN_STR_TO_INT || node->builtin == BUILTIN_STR_HASH
+            || node->builtin == BUILTIN_INT_ARRAY_HASH) {
+        check_node(node->args);
+        return &ty_int;
+    }
+    if (node->builtin == BUILTIN_STR_JOIN || node->builtin == BUILTIN_STR_ADD
+            || node->builtin == BUILTIN_STR_MUL) {
+        check_node(node->args);
+        check_node(node->args->next);
+        return find_class("str", 3)->type;
+    }
+    if (node->builtin == BUILTIN_STR_REPLACE) {
+        check_node(node->args);
+        check_node(node->args->next);
+        check_node(node->args->next->next);
         return find_class("str", 3)->type;
     }
     // print の名前つき引数: 利用者定義の print（関数・
@@ -7592,7 +7648,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         Class* klass = class_of(at);
         Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
-        if (!method) {
+        if (!method || str_reaches_func(at, 0)) {
             error_node(node, "`%s`型の値は %.*s できません", type_text(at), node->len, node->name);
             return &ty_void;
         }
@@ -11686,7 +11742,7 @@ static Type* check_fstr(Node* node) {
             }
             Class* klass = class_of(pt);
             Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
-            if (!method) {
+            if (!method || str_reaches_func(pt, 0)) {
                 error_node(part, "`%s`型の値は f-string に埋め込めません", type_text(pt));
                 return &ty_unknown;
             }
@@ -11919,7 +11975,9 @@ static Type* check_match(Node* node) {
             *bind_tail = bass;
             bind_tail = &bass->next;
         }
-        check_node(arm->then);
+        for (Node* s = arm->then; s; s = s->next) {
+            check_node(s);
+        }
         Node* arm_block = create_node(ND_BLOCK);
         arm_block->tok = arm->tok;
         if (bind_head) {
@@ -12945,8 +13003,12 @@ static void lower_prelude_array_eq(Function* fn) {
 static void lower_prelude_int_array_count(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
-            || fn->nparams != 2 || fn->len != 5 || memcmp(fn->name, "count", 5)
-            || !fn->body) {
+            || fn->nparams != 2 || !fn->body) {
+        return;
+    }
+    bool is_count = fn->len == 5 && !memcmp(fn->name, "count", 5);
+    bool is_contains = fn->len == 12 && !memcmp(fn->name, "__contains__", 12);
+    if (!is_count && !is_contains) {
         return;
     }
 
@@ -12964,10 +13026,10 @@ static void lower_prelude_int_array_count(Function* fn) {
     self->next = value;
 
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_int_array_count";
+    call->name = is_count ? "__rt_spell_int_array_count" : "__rt_spell_int_array_contains";
     call->len = (int)strlen(call->name);
     call->tok = tok;
-    call->builtin = BUILTIN_INT_ARRAY_COUNT;
+    call->builtin = is_count ? BUILTIN_INT_ARRAY_COUNT : BUILTIN_INT_ARRAY_CONTAINS;
     call->args = self;
     Node* ret = create_node(ND_RETURN);
     ret->tok = tok;
@@ -12979,9 +13041,14 @@ static void lower_prelude_int_array_count(Function* fn) {
 static void lower_prelude_int_array_max(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
-            || fn->nparams != 1 || fn->len != 3 || memcmp(fn->name, "max", 3)
+            || fn->nparams != 1 || fn->len != 3
             || !fn->body || fn->body->kind != ND_ASSIGN
             || fn->body->right_child->kind != ND_INDEX) {
+        return;
+    }
+    bool is_max = !memcmp(fn->name, "max", 3);
+    bool is_min = !memcmp(fn->name, "min", 3);
+    if (!is_max && !is_min) {
         return;
     }
 
@@ -12992,10 +13059,10 @@ static void lower_prelude_int_array_max(Function* fn) {
     self->next = first;
 
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_int_array_max";
+    call->name = is_min ? "__rt_spell_int_array_min" : "__rt_spell_int_array_max";
     call->len = (int)strlen(call->name);
     call->tok = tok;
-    call->builtin = BUILTIN_INT_ARRAY_MAX;
+    call->builtin = is_min ? BUILTIN_INT_ARRAY_MIN : BUILTIN_INT_ARRAY_MAX;
     call->args = self;
     Node* ret = create_node(ND_RETURN);
     ret->tok = tok;
@@ -13012,21 +13079,46 @@ static void lower_prelude_str_pair(Function* fn) {
 
     bool is_find = fn->len == 4 && !memcmp(fn->name, "find", 4);
     bool is_lt = fn->len == 6 && !memcmp(fn->name, "__lt__", 6);
-    if (!is_find && !is_lt) {
+    bool is_sw = fn->len == 11 && !memcmp(fn->name, "starts_with", 11);
+    bool is_ew = fn->len == 9 && !memcmp(fn->name, "ends_with", 9);
+    bool is_cnt = fn->len == 5 && !memcmp(fn->name, "count", 5);
+    if (!is_find && !is_lt && !is_sw && !is_ew && !is_cnt) {
         return;
     }
 
     Token* tok = fn->body->tok;
     Node* call = create_node(ND_FUNCALL);
-    call->name = is_find ? "__rt_spell_str_find" : "__rt_spell_str_lt";
+    if (is_find) {
+        call->name = "__rt_spell_str_find";
+        call->builtin = BUILTIN_STR_FIND;
+    } else if (is_lt) {
+        call->name = "__rt_spell_str_lt";
+        call->builtin = BUILTIN_STR_LT;
+    } else if (is_sw) {
+        call->name = "__rt_spell_str_starts_with";
+        call->builtin = BUILTIN_STR_STARTS_WITH;
+    } else if (is_ew) {
+        call->name = "__rt_spell_str_ends_with";
+        call->builtin = BUILTIN_STR_ENDS_WITH;
+    } else {
+        call->name = "__rt_spell_str_count";
+        call->builtin = BUILTIN_STR_COUNT;
+    }
     call->len = (int)strlen(call->name);
     call->tok = tok;
-    call->builtin = is_find ? BUILTIN_STR_FIND : BUILTIN_STR_LT;
     Node** arg = &call->args;
     for (int i = 0; i < 2; i++) {
         Node* str = create_node(ND_LVAR);
-        str->name = i == 0 ? "self" : (is_find ? "t" : "o");
-        str->len = i == 0 ? 4 : 1;
+        if (i == 0) {
+            str->name = "self";
+            str->len = 4;
+        } else if (is_cnt) {
+            str->name = "sub";
+            str->len = 3;
+        } else {
+            str->name = is_lt ? "o" : "t";
+            str->len = 1;
+        }
         str->offset = layout_param_offset(i);
         str->tok = tok;
         Node* chars = create_node(ND_MEMBER);
@@ -13067,11 +13159,13 @@ static void lower_prelude_print_str(Function* fn) {
 }
 
 // 標準の str(out) が呼ばれる場合だけ結果を直接構築する。
-static void lower_prelude_str_upper(Function* fn) {
+static void lower_prelude_str_unary(Function* fn, const char* method,
+        const char* rt_name, SpellBuiltin builtin, bool need_str_ctor) {
+    size_t mlen = strlen(method);
     if (!fn->from_prelude || !fn->klass
             || fn->klass != find_class("str", 3) || fn->nparams != 1
-            || fn->len != 5 || memcmp(fn->name, "upper", 5) || !fn->body
-            || find_callable(NULL, "str", 3)) {
+            || fn->len != (int)mlen || memcmp(fn->name, method, mlen) || !fn->body
+            || (need_str_ctor && find_callable(NULL, "str", 3))) {
         return;
     }
 
@@ -13082,9 +13176,9 @@ static void lower_prelude_str_upper(Function* fn) {
     self->offset = layout_param_offset(0);
     self->tok = tok;
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_str_upper";
+    call->name = (char*)rt_name;
     call->len = (int)strlen(call->name);
-    call->builtin = BUILTIN_STR_UPPER;
+    call->builtin = builtin;
     call->tok = tok;
     call->args = str_chars_member(self, tok);
     Node* ret = create_node(ND_RETURN);
@@ -13093,12 +13187,242 @@ static void lower_prelude_str_upper(Function* fn) {
     fn->body = ret;
 }
 
+static void lower_prelude_str_join(Function* fn) {
+    if (!fn->from_prelude || !fn->klass
+            || fn->klass != find_class("str", 3) || fn->nparams != 2
+            || fn->len != 4 || memcmp(fn->name, "join", 4) || !fn->body
+            || find_callable(NULL, "str", 3)) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* arr = create_node(ND_LVAR);
+    arr->name = "a";
+    arr->len = 1;
+    arr->offset = layout_param_offset(1);
+    arr->tok = tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_str_join";
+    call->len = (int)strlen(call->name);
+    call->builtin = BUILTIN_STR_JOIN;
+    call->tok = tok;
+    Node* arg1 = str_chars_member(self, tok);
+    arg1->next = arr;
+    call->args = arg1;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
+static void lower_prelude_str_add(Function* fn) {
+    if (!fn->from_prelude || !fn->klass
+            || fn->klass != find_class("str", 3) || fn->nparams != 2
+            || fn->len != 7 || memcmp(fn->name, "__add__", 7) || !fn->body
+            || find_callable(NULL, "str", 3)) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* other = create_node(ND_LVAR);
+    other->name = "o";
+    other->len = 1;
+    other->offset = layout_param_offset(1);
+    other->tok = tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_str_add";
+    call->len = (int)strlen(call->name);
+    call->builtin = BUILTIN_STR_ADD;
+    call->tok = tok;
+    Node* arg1 = str_chars_member(self, tok);
+    arg1->next = str_chars_member(other, tok);
+    call->args = arg1;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
+static void lower_prelude_str_mul(Function* fn) {
+    if (!fn->from_prelude || !fn->klass
+            || fn->klass != find_class("str", 3) || fn->nparams != 2
+            || fn->len != 7 || memcmp(fn->name, "__mul__", 7) || !fn->body
+            || find_callable(NULL, "str", 3)) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* count = create_node(ND_LVAR);
+    count->name = "n";
+    count->len = 1;
+    count->offset = layout_param_offset(1);
+    count->tok = tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_str_mul";
+    call->len = (int)strlen(call->name);
+    call->builtin = BUILTIN_STR_MUL;
+    call->tok = tok;
+    Node* arg1 = str_chars_member(self, tok);
+    arg1->next = count;
+    call->args = arg1;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
+static void lower_prelude_str_replace(Function* fn) {
+    if (!fn->from_prelude || !fn->klass
+            || fn->klass != find_class("str", 3) || fn->nparams != 3
+            || fn->len != 7 || memcmp(fn->name, "replace", 7) || !fn->body
+            || find_callable(NULL, "str", 3)) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* old_s = create_node(ND_LVAR);
+    old_s->name = "old";
+    old_s->len = 3;
+    old_s->offset = layout_param_offset(1);
+    old_s->tok = tok;
+    Node* new_s = create_node(ND_LVAR);
+    new_s->name = "new";
+    new_s->len = 3;
+    new_s->offset = layout_param_offset(2);
+    new_s->tok = tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_str_replace";
+    call->len = (int)strlen(call->name);
+    call->builtin = BUILTIN_STR_REPLACE;
+    call->tok = tok;
+    Node* arg1 = str_chars_member(self, tok);
+    Node* arg2 = str_chars_member(old_s, tok);
+    Node* arg3 = str_chars_member(new_s, tok);
+    arg1->next = arg2;
+    arg2->next = arg3;
+    call->args = arg1;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
+static void lower_prelude_int_array_add(Function* fn) {
+    if (!fn->from_prelude || !fn->klass || !fn->klass->origin
+            || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
+            || fn->nparams != 2 || !fn->body) {
+        return;
+    }
+    SpellBuiltin builtin = BUILTIN_NONE;
+    const char* rt_name = NULL;
+    const char* p2_name = "o";
+    if (fn->len == 7 && !memcmp(fn->name, "__add__", 7)) {
+        builtin = BUILTIN_INT_ARRAY_ADD;
+        rt_name = "__rt_spell_int_array_add";
+    } else if (fn->len == 7 && !memcmp(fn->name, "__mul__", 7)) {
+        builtin = BUILTIN_INT_ARRAY_MUL;
+        rt_name = "__rt_spell_int_array_mul";
+        p2_name = "n";
+    } else if (fn->len == 6 && !memcmp(fn->name, "__lt__", 6)) {
+        builtin = BUILTIN_INT_ARRAY_LT;
+        rt_name = "__rt_spell_int_array_lt";
+    } else {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* other = create_node(ND_LVAR);
+    other->name = (char*)p2_name;
+    other->len = 1;
+    other->offset = layout_param_offset(1);
+    other->tok = tok;
+    self->next = other;
+
+    Node* call = create_node(ND_FUNCALL);
+    call->name = (char*)rt_name;
+    call->len = (int)strlen(rt_name);
+    call->tok = tok;
+    call->builtin = builtin;
+    call->args = self;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
+static void lower_prelude_int_array_rev(Function* fn) {
+    if (!fn->from_prelude || !fn->klass || !fn->klass->origin
+            || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
+            || fn->nparams != 1 || !fn->body) {
+        return;
+    }
+    bool is_rev = fn->len == 3 && !memcmp(fn->name, "rev", 3);
+    bool is_hash = fn->len == 8 && !memcmp(fn->name, "__hash__", 8);
+    if (!is_rev && !is_hash) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+
+    Node* call = create_node(ND_FUNCALL);
+    call->name = is_rev ? "__rt_spell_int_array_rev" : "__rt_spell_int_array_hash";
+    call->len = (int)strlen(call->name);
+    call->tok = tok;
+    call->builtin = is_rev ? BUILTIN_INT_ARRAY_REV : BUILTIN_INT_ARRAY_HASH;
+    call->args = self;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
 static void check_function_body(Function* fn) {
-    lower_prelude_str_upper(fn);
+    lower_prelude_str_unary(fn, "upper", "__rt_spell_str_upper", BUILTIN_STR_UPPER, true);
+    lower_prelude_str_unary(fn, "lower", "__rt_spell_str_lower", BUILTIN_STR_LOWER, true);
+    lower_prelude_str_unary(fn, "strip", "__rt_spell_str_strip", BUILTIN_STR_STRIP, true);
+    lower_prelude_str_unary(fn, "rev", "__rt_spell_str_rev", BUILTIN_STR_REV, true);
+    lower_prelude_str_unary(fn, "to_int", "__rt_spell_str_to_int", BUILTIN_STR_TO_INT, false);
+    lower_prelude_str_unary(fn, "__hash__", "__rt_spell_str_hash", BUILTIN_STR_HASH, false);
+    lower_prelude_str_join(fn);
+    lower_prelude_str_add(fn);
+    lower_prelude_str_mul(fn);
+    lower_prelude_str_replace(fn);
     lower_prelude_print_str(fn);
     lower_prelude_array_eq(fn);
     lower_prelude_int_array_count(fn);
     lower_prelude_int_array_max(fn);
+    lower_prelude_int_array_rev(fn);
+    lower_prelude_int_array_add(fn);
     lower_prelude_str_pair(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);

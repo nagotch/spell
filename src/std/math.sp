@@ -315,8 +315,9 @@ value class frac {
         # 床除算の商と余りから、絶対値の整数部 a と余り rem
         # （0 <= rem < 分母）に直す。符号は最後に付ける（整数部が
         # 0 の負数でも符号が消えないように）
-        a = self._num / self._den;
-        rem = self._num % self._den;
+        d = self._den;
+        a = self._num / d;
+        rem = self._num -% a *% d;
         if rem == 0 {
             # 割り切れるので値は整数 a そのもの。絶対値への符号
             # 反転を経由しない（a が int 最小値だと -a が回り込み、
@@ -324,38 +325,32 @@ value class frac {
             # 0 で、丸めも起きない
             s0 = a.__str__();
             if k > 0 {
-                s0 += ".";
-                i0 = 0;
-                while i0 < k {
-                    s0 += "0";
-                    i0 += 1;
-                }
+                s0 += "." + "0" * k;
             }
             return s0;
         }
         if neg {
             a = -a - 1;
-            rem = self._den - rem;
+            rem = d - rem;
         }
-        ds: [int] = [];
-        i = 0;
-        while i < k {
+        cs: [char] = [46; k + 1];
+        for i in k {
             rem = __frac_chk_mul(rem, 10);
-            ds.append(rem / self._den);
-            rem %= self._den;
-            i += 1;
+            q = rem / d;
+            cs[i + 1] = 48 + q;
+            rem -= q * d;
         }
         # 四捨五入: 残りの尾が半分以上（rem / 分母 >= 1/2）なら
         # 末尾の桁を繰り上げる
-        if rem >= self._den - rem {
+        if rem >= d - rem {
             carry = true;
-            j = ds.len - 1;
-            while j >= 0 && carry {
-                if ds[j] == 9 {
-                    ds[j] = 0;
+            j = k;
+            while j >= 1 && carry {
+                if cs[j] == 57 {
+                    cs[j] = 48;
                     j -= 1;
                 } else {
-                    ds[j] = ds[j] + 1;
+                    cs[j] = cs[j] + 1;
                     carry = false;
                 }
             }
@@ -363,14 +358,7 @@ value class frac {
         }
         s = a.__str__();
         if neg { s = "-" + s; }
-        if k > 0 {
-            s += ".";
-            j = 0;
-            while j < ds.len {
-                s += chr(48 + ds[j]);
-                j += 1;
-            }
-        }
+        if k > 0 { s += str(cs); }
         return s;
     }
 
@@ -405,7 +393,7 @@ def zero_frac() -> frac { return frac(0); }
 
 def ceil_div(a: int, b: int) -> int {
     q = a / b;
-    if a % b != 0 { return q + 1; }
+    if q *% b != a { return q + 1; }
     return q;
 }
 

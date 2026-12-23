@@ -158,7 +158,7 @@ bool param_copies(Type* pt);
 Type* call_param_type(Node* call, int idx);
 void compute_summaries(Function* prog);
 uint64_t implicit_ro_params(const Function* fn);
-bool call_may_implicitly_borrow(Function* prog, const Node* call, int index);
+bool call_may_borrow(Function* prog, const Node* call, int index);
 
 // generation.c
 void gen_analysis(Function* prog);

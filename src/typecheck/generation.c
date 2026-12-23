@@ -900,12 +900,13 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
             gen_scan_store_value(e->args, gs);
             return;
         }
-        case ND_ARRAY: {
-            for (Node* a = e->body; a; a = a->next) {
+        case ND_ARRAY:
+        case ND_TUPLE:
+        case ND_ENUM_MAKE:
+            for (Node* a = e->kind == ND_ARRAY ? e->body : e->args; a; a = a->next) {
                 gen_scan_store_value(a, gs);
             }
             return;
-        }
         case ND_NEWARRAY: {
             // fill は全スロットで共有される格納
             // （意味論）なので、届いた値はエスケープとして扱う。

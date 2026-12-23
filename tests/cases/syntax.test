@@ -1893,3 +1893,59 @@ print(calls)
 0 4 5
 3
 
+=== zip-unknown-source
+# 本体で代入する未定義の変数を zip に渡しても、内部エラーにせず位置を示す
+--- error
+for x, c in zip(a, "ab"):
+    a = [1, 2]
+--- message
+型が分からない値は反復できません
+
+=== assign-target-num
+# 代入できない式への代入は、内部エラーではなく位置つきのエラーにする
+--- error
+1 = 2
+--- message
+この式には代入できません
+
+=== assign-target-binop
+# 代入できない式への代入は、内部エラーではなく位置つきのエラーにする
+--- error
+a = 1
+b = 2
+a + b = 3
+--- message
+この式には代入できません
+
+=== assign-target-compare
+# 代入できない式への代入は、内部エラーではなく位置つきのエラーにする
+--- error
+a = 1
+b = 2
+c = 3
+print(a >= b > 0 = c)
+--- message
+この式には代入できません
+
+=== assign-target-array
+# 代入できない式への代入は、内部エラーではなく位置つきのエラーにする
+--- error
+[1] = 2
+--- message
+この式には代入できません
+
+=== print-container-without-str
+# 表示できない標準の容器は、利用者の行を指すエラーにする
+--- error
+s = Set<int>()
+print(s)
+--- message
+2:1: エラー: `Set<int>`型の値は print できません
+
+=== fstr-container-without-str
+--- error
+h = [Heap<int>()]
+x = f"{h}"
+--- message
+2:8: エラー: `[Heap<int>]`型の値は f-string に埋め込めません
+

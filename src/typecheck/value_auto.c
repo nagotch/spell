@@ -353,7 +353,7 @@ static void gen_auto_hash(Class* klass, Field** fields, int nfields) {
         if (!fields[i]->type || fields[i]->type->kind != TY_INT) {
             fval = va_mcall0(fval, "__hash__", 8, tok);
         }
-        Node* step = va_binop(OP_WADD, va_binop(OP_WMUL, va_lvar(1, tok), va_num(33, tok), tok),
+        Node* step = va_binop(OP_WADD, va_binop(OP_WMUL, va_lvar(1, tok), va_num(1000000007, tok), tok),
                               fval, tok);
         Node* assign = va_assign(va_lvar(1, tok), step, tok);
         cur->next = assign;

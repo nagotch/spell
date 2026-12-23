@@ -2438,9 +2438,9 @@ static Type* check_zip_for(Node* node) {
         }
         bool str = is_str_type(iterable);
         if (!str && iterable->kind != TY_ARRAY) {
-            if (iterable->kind != TY_UNKNOWN) {
-                error_node(source, "zipの反復対象には配列または文字列が必要です");
-            }
+            error_node(source, iterable->kind == TY_UNKNOWN
+                    ? "型が分からない値は反復できません"
+                    : "zipの反復対象には配列または文字列が必要です");
             free(writebacks);
             return &ty_unknown;
         }
@@ -2853,7 +2853,6 @@ Type* check_comprehension(Node* node, Type* expected) {
                 assign_var = leaf;
             }
         }
-        free(leaf_copies);
     } else {
         // 単独変数形の `.enum` では var が隠し変数へ差し替わって
         // いるため、元の変数は prefix の束縛対象から取る
@@ -2867,6 +2866,7 @@ Type* check_comprehension(Node* node, Type* expected) {
     if (assign) {
         error_node(assign, "内包表記の中ではループ変数`%.*s`へ代入できません", assign_var->len, assign_var->name);
     }
+    free(leaf_copies);
 
     // 要素式の検査。期待型が配列なら要素型を伝播する（配列
     // リテラルの要素と同じ）

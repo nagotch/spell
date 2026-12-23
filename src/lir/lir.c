@@ -81,6 +81,96 @@ static void touch_vreg(LiveInterval* ivs, int nv, int v, int pos) {
     }
 }
 
+static bool lir_fits_imm32(long v);
+static bool lir_is_fold_imm32(int vreg, int nv, const bool* is_const, const long* const_val);
+
+static void extend_intervals_for_backedge(LiveInterval* ivs, int nv,
+                                          int loop_s, int loop_e) {
+    for (int v = 0; v < nv; v++) {
+        if (ivs[v].start >= 0 && ivs[v].start < loop_s && ivs[v].end >= loop_s) {
+            if (ivs[v].end < loop_e) ivs[v].end = loop_e;
+        }
+    }
+}
+
+static void lir_compute_const_folds(LirFunc* fn, int nv,
+                                    bool* is_const, long* const_val,
+                                    int* def_cnt, int* use_cnt,
+                                    int* fold_use_cnt) {
+    if (nv <= 0) return;
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->dst_vreg >= 0 && i->dst_vreg < nv) {
+                def_cnt[i->dst_vreg]++;
+            }
+            if (i->op == LIR_CONST_VREG && i->dst_vreg >= 0 && i->dst_vreg < nv) {
+                is_const[i->dst_vreg] = true;
+                const_val[i->dst_vreg] = i->imm;
+            }
+            if (i->src_vreg >= 0 && i->src_vreg < nv) use_cnt[i->src_vreg]++;
+            if (i->src2_vreg >= 0 && i->src2_vreg < nv) use_cnt[i->src2_vreg]++;
+            if (i->op == LIR_CALL) {
+                for (int k = 0; k < i->call_nargs; k++) {
+                    int a = i->call_args[k];
+                    if (a >= 0 && a < nv) use_cnt[a]++;
+                }
+            }
+        }
+    }
+    for (int v = 0; v < nv; v++) {
+        if (def_cnt[v] != 1) is_const[v] = false;
+    }
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->op == LIR_BINOP && i->src_vreg != i->src2_vreg &&
+                lir_is_fold_imm32(i->src2_vreg, nv, is_const, const_val)) {
+                BinOp nb = i->binop;
+                long val = const_val[i->src2_vreg];
+                if (nb == OP_ADD || nb == OP_SUB || nb == OP_MUL ||
+                    nb == OP_BITAND || nb == OP_BITOR || nb == OP_BITXOR ||
+                    nb == OP_EQ || nb == OP_NE || nb == OP_LT || nb == OP_LE ||
+                    ((nb == OP_SHL || nb == OP_SHR) && val >= 0 && val < 64) ||
+                    ((nb == OP_DIV || nb == OP_MOD) && val != 0)) {
+                    fold_use_cnt[i->src2_vreg]++;
+                }
+                if (nb == OP_SUB && i->src_vreg >= 0 && i->src_vreg < nv &&
+                    is_const[i->src_vreg] && const_val[i->src_vreg] == 0) {
+                    fold_use_cnt[i->src_vreg]++;
+                }
+            } else if (i->op == LIR_BINOP &&
+                       (i->binop == OP_ADD || i->binop == OP_MUL ||
+                        i->binop == OP_BITAND || i->binop == OP_BITOR ||
+                        i->binop == OP_BITXOR ||
+                        i->binop == OP_EQ || i->binop == OP_NE) &&
+                       i->src_vreg != i->src2_vreg &&
+                       lir_is_fold_imm32(i->src_vreg, nv, is_const, const_val)) {
+                fold_use_cnt[i->src_vreg]++;
+            } else if (i->op == LIR_BINOP && i->binop == OP_SUB &&
+                       i->src_vreg >= 0 && i->src_vreg < nv &&
+                       i->src_vreg != i->src2_vreg && is_const[i->src_vreg] &&
+                       const_val[i->src_vreg] == 0) {
+                fold_use_cnt[i->src_vreg]++;
+            } else if (i->op == LIR_CALL) {
+                for (int k = 0; k < i->call_nargs; k++) {
+                    int a = i->call_args[k];
+                    if (lir_is_fold_imm32(a, nv, is_const, const_val)) {
+                        fold_use_cnt[a]++;
+                    }
+                }
+            } else if (i->op == LIR_RET && i->src_vreg >= 0 && i->src_vreg < nv &&
+                       is_const[i->src_vreg]) {
+                fold_use_cnt[i->src_vreg]++;
+            } else if (i->op == LIR_STORE_GLOBAL &&
+                       lir_is_fold_imm32(i->src_vreg, nv, is_const, const_val)) {
+                fold_use_cnt[i->src_vreg]++;
+            } else if ((i->op == LIR_STORE_INDIR || i->op == LIR_STORE_FIELD) &&
+                       lir_is_fold_imm32(i->src2_vreg, nv, is_const, const_val)) {
+                fold_use_cnt[i->src2_vreg]++;
+            }
+        }
+    }
+}
+
 static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     RegAllocResult* ra = &fn->ra;
     memset(ra, 0, sizeof(*ra));
@@ -123,6 +213,24 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     }
     int* bb_start = calloc((size_t)(max_bb + 1), sizeof(int));
     int* bb_end = calloc((size_t)(max_bb + 1), sizeof(int));
+    int* def_reuse = calloc((size_t)nv, sizeof(int));
+    bool* is_const = calloc((size_t)nv, sizeof(bool));
+    long* const_val = calloc((size_t)nv, sizeof(long));
+    int* def_cnt = calloc((size_t)nv, sizeof(int));
+    int* c_use_cnt = calloc((size_t)nv, sizeof(int));
+    int* c_fold_cnt = calloc((size_t)nv, sizeof(int));
+    bool* folded_const = calloc((size_t)nv, sizeof(bool));
+    lir_compute_const_folds(fn, nv, is_const, const_val, def_cnt, c_use_cnt, c_fold_cnt);
+    for (int v = 0; v < nv; v++) {
+        if (is_const[v] && c_use_cnt[v] > 0 && c_use_cnt[v] == c_fold_cnt[v]) {
+            folded_const[v] = true;
+        }
+    }
+    free(is_const);
+    free(const_val);
+    free(c_use_cnt);
+    free(c_fold_cnt);
+    for (int i = 0; i < nv; i++) def_reuse[i] = -1;
     int call_positions[512];
     int ncalls = 0;
 
@@ -130,20 +238,34 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
         bb_start[bb->id] = pos;
         for (LirInst* i = bb->first; i; i = i->next) {
-            if (i->dst_vreg >= 0) touch_vreg(ivs, nv, i->dst_vreg, pos);
-            if (i->src_vreg >= 0) touch_vreg(ivs, nv, i->src_vreg, pos);
-            if (i->src2_vreg >= 0) touch_vreg(ivs, nv, i->src2_vreg, pos);
+            if (i->dst_vreg >= 0 && i->dst_vreg < nv) {
+                if (def_cnt[i->dst_vreg] == 1 && i->src_vreg >= 0 && i->src_vreg < nv &&
+                    !folded_const[i->src_vreg] &&
+                    (i->op == LIR_COPY_VREG || i->op == LIR_UNARY ||
+                     (i->op == LIR_BINOP &&
+                      (i->binop == OP_ADD || i->binop == OP_SUB ||
+                       i->binop == OP_BITAND || i->binop == OP_BITOR ||
+                       i->binop == OP_BITXOR || i->binop == OP_MUL ||
+                       i->binop == OP_SHL || i->binop == OP_SHR)))) {
+                    def_reuse[i->dst_vreg] = i->src_vreg;
+                } else {
+                    def_reuse[i->dst_vreg] = -1;
+                }
+            }
+            if (i->dst_vreg >= 0 && !(i->dst_vreg < nv && folded_const[i->dst_vreg]))
+                touch_vreg(ivs, nv, i->dst_vreg, pos);
+            if (i->src_vreg >= 0 && !(i->src_vreg < nv && folded_const[i->src_vreg]))
+                touch_vreg(ivs, nv, i->src_vreg, pos);
+            if (i->src2_vreg >= 0 && !(i->src2_vreg < nv && folded_const[i->src2_vreg]))
+                touch_vreg(ivs, nv, i->src2_vreg, pos);
             if (i->op == LIR_CALL) {
                 for (int k = 0; k < i->call_nargs; k++) {
-                    touch_vreg(ivs, nv, i->call_args[k], pos);
+                    int a = i->call_args[k];
+                    if (a >= 0 && !(a < nv && folded_const[a]))
+                        touch_vreg(ivs, nv, a, pos);
                 }
                 if (ncalls < 512) {
                     call_positions[ncalls++] = pos;
-                }
-            }
-            if (i->op == LIR_POW) {
-                if (ncalls < 512) {
-                    // Pow helper loop uses rcx/rdx/rax; treat safely
                 }
             }
             pos++;
@@ -152,38 +274,19 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     }
 
     // Extend live intervals conservatively across back-edges (loops)
-    bool has_backedge = false;
     for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
         for (LirInst* i = bb->first; i; i = i->next) {
             if (i->op == LIR_JMP || i->op == LIR_CONDBR) {
+                int loop_e = bb_end[bb->id];
                 if (i->target_bb >= 0 && i->target_bb <= bb->id) {
-                    has_backedge = true;
-                    int loop_s = bb_start[i->target_bb];
-                    int loop_e = bb_end[bb->id];
-                    for (int v = 0; v < nv; v++) {
-                        if (ivs[v].start >= 0 && ivs[v].start <= loop_e && ivs[v].end >= loop_s) {
-                            if (ivs[v].start < loop_s) {
-                                ivs[v].end = ivs[v].end > loop_e ? ivs[v].end : loop_e;
-                            }
-                        }
-                    }
+                    extend_intervals_for_backedge(ivs, nv, bb_start[i->target_bb], loop_e);
                 }
                 if (i->op == LIR_CONDBR && i->else_bb >= 0 && i->else_bb <= bb->id) {
-                    has_backedge = true;
-                    int loop_s = bb_start[i->else_bb];
-                    int loop_e = bb_end[bb->id];
-                    for (int v = 0; v < nv; v++) {
-                        if (ivs[v].start >= 0 && ivs[v].start <= loop_e && ivs[v].end >= loop_s) {
-                            if (ivs[v].start < loop_s) {
-                                ivs[v].end = ivs[v].end > loop_e ? ivs[v].end : loop_e;
-                            }
-                        }
-                    }
+                    extend_intervals_for_backedge(ivs, nv, bb_start[i->else_bb], loop_e);
                 }
             }
         }
     }
-    (void)has_backedge;
 
     // Mark intervals crossing calls (or conservatively all intervals inside a call-containing func)
     for (int v = 0; v < nv; v++) {
@@ -235,9 +338,21 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
         }
         nactive = w;
 
-        // Pick a free register
+        // Pick a free register (prefer reusing src_vreg's reg when it dies here)
         PhysReg picked = REG_NONE;
-        if (!cur->crosses_call) {
+        int ru = def_reuse[cur->vreg];
+        if (ru >= 0 && ivs[ru].reg != REG_NONE && ivs[ru].end == cur->start &&
+            (!cur->crosses_call || is_callee_saved(ivs[ru].reg))) {
+            for (int a = 0; a < nactive; a++) {
+                if (active[a] == &ivs[ru]) {
+                    picked = ivs[ru].reg;
+                    active[a] = active[--nactive];
+                    reg_busy[picked] = false;
+                    break;
+                }
+            }
+        }
+        if (picked == REG_NONE && !cur->crosses_call) {
             int ncaller = (fn->nparams <= 4) ? 4 : 2;
             for (int k = 0; k < ncaller; k++) {
                 if (!reg_busy[caller_pool[k]]) {
@@ -318,9 +433,129 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     ra->frame_bytes = needed;
 
     free(order);
+    free(def_reuse);
+    free(def_cnt);
+    free(folded_const);
     free(bb_start);
     free(bb_end);
     free(ivs);
+}
+
+static bool lir_inst_uses(const LirInst* i, int v) {
+    if (i->src_vreg == v || i->src2_vreg == v) return true;
+    if (i->op == LIR_CALL) {
+        for (int k = 0; k < i->call_nargs; k++) {
+            if (i->call_args[k] == v) return true;
+        }
+    }
+    return false;
+}
+
+static bool lir_can_retarget(LirOp op) {
+    switch (op) {
+        case LIR_CONST_VREG:
+        case LIR_COPY_VREG:
+        case LIR_PARAM_VREG:
+        case LIR_BINOP:
+        case LIR_UNARY:
+        case LIR_POW:
+        case LIR_LOAD_GLOBAL:
+        case LIR_LOAD_INDIR:
+        case LIR_LOAD_FIELD:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Retarget single-def, single-use temporaries directly into the destination of
+// a same-block LIR_COPY_VREG when the destination is untouched in between.
+static void lir_fold_copies(LirFunc* fn, int nv) {
+    if (nv <= 0) return;
+    int* def_cnt = calloc((size_t)nv, sizeof(int));
+    int* use_cnt = calloc((size_t)nv, sizeof(int));
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->op == LIR_NOP) continue;
+            if (i->dst_vreg >= 0 && i->dst_vreg < nv) def_cnt[i->dst_vreg]++;
+            if (i->src_vreg >= 0 && i->src_vreg < nv) use_cnt[i->src_vreg]++;
+            if (i->src2_vreg >= 0 && i->src2_vreg < nv) use_cnt[i->src2_vreg]++;
+            if (i->op == LIR_CALL) {
+                for (int k = 0; k < i->call_nargs; k++) {
+                    int a = i->call_args[k];
+                    if (a >= 0 && a < nv) use_cnt[a]++;
+                }
+            }
+        }
+    }
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+            for (LirInst* copy = bb->first; copy; copy = copy->next) {
+                if (copy->op != LIR_COPY_VREG) continue;
+                int x = copy->dst_vreg;
+                int t = copy->src_vreg;
+                if (x < 0 || x >= nv || t < 0 || t >= nv || x == t) continue;
+                if (def_cnt[t] != 1 || use_cnt[t] != 1) continue;
+
+                // Walk from bb->first to copy to find t's def and check x is untouched after it
+                LirInst* def = NULL;
+                bool x_touched = false;
+                for (LirInst* cur = bb->first; cur && cur != copy; cur = cur->next) {
+                    if (cur->op == LIR_NOP) continue;
+                    if (cur->dst_vreg == t) {
+                        def = cur;
+                        x_touched = false;
+                        continue;
+                    }
+                    if (def && (cur->dst_vreg == x || lir_inst_uses(cur, x))) {
+                        x_touched = true;
+                        break;
+                    }
+                }
+                if (!def || x_touched || !lir_can_retarget(def->op)) continue;
+
+                def->dst_vreg = x;
+                def_cnt[t]--;
+                use_cnt[t]--;
+                def_cnt[x]++;
+                if (def->op == LIR_COPY_VREG && def->dst_vreg == def->src_vreg) {
+                    int s = def->src_vreg;
+                    if (s >= 0 && s < nv) use_cnt[s]--;
+                    def_cnt[x]--;
+                    def->op = LIR_NOP;
+                    def->dst_vreg = -1;
+                    def->src_vreg = -1;
+                }
+                copy->op = LIR_NOP;
+                copy->dst_vreg = -1;
+                copy->src_vreg = -1;
+                changed = true;
+            }
+        }
+    }
+    free(def_cnt);
+    free(use_cnt);
+
+    // Unlink LIR_NOPs so peephole checks on i->next see adjacent real ops.
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        LirInst* prev = NULL;
+        LirInst* cur = bb->first;
+        while (cur) {
+            if (cur->op == LIR_NOP) {
+                LirInst* nxt = cur->next;
+                if (prev) prev->next = nxt;
+                else bb->first = nxt;
+                if (bb->last == cur) bb->last = prev;
+                cur = nxt;
+            } else {
+                prev = cur;
+                cur = cur->next;
+            }
+        }
+    }
 }
 
 static LirInst* new_lir_inst(CompileContext* ctx, LirOp op) {
@@ -348,6 +583,20 @@ static LirBlock* find_lir_block(LirFunc* fn, int id) {
         if (bb->id == id) return bb;
     }
     return NULL;
+}
+
+static void lir_insert_before_term(LirBlock* plb, LirInst* inst) {
+    if (!plb->first) {
+        append_lir(plb, inst);
+    } else if (plb->first == plb->last) {
+        inst->next = plb->first;
+        plb->first = inst;
+    } else {
+        LirInst* prev = plb->first;
+        while (prev->next && prev->next != plb->last) prev = prev->next;
+        inst->next = prev->next;
+        prev->next = inst;
+    }
 }
 
 LirProgram* lir_lower_program(CompileContext* ctx, MirProgram* mir) {
@@ -556,23 +805,12 @@ LirProgram* lir_lower_program(CompileContext* ctx, MirProgram* mir) {
                     }
                 }
 
-                // Helper to insert right before plb->last (the terminator)
                 if (!conflict) {
                     for (int i = 0; i < ncp; i++) {
                         LirInst* copy = new_lir_inst(ctx, LIR_COPY_VREG);
                         copy->dst_vreg = dsts[i];
                         copy->src_vreg = srcs[i];
-                        if (!plb->first) {
-                            append_lir(plb, copy);
-                        } else if (plb->first == plb->last) {
-                            copy->next = plb->first;
-                            plb->first = copy;
-                        } else {
-                            LirInst* prev = plb->first;
-                            while (prev->next && prev->next != plb->last) prev = prev->next;
-                            copy->next = prev->next;
-                            prev->next = copy;
-                        }
+                        lir_insert_before_term(plb, copy);
                     }
                 } else {
                     // Safe cycle breaking via fresh temporary vregs
@@ -582,39 +820,20 @@ LirProgram* lir_lower_program(CompileContext* ctx, MirProgram* mir) {
                         LirInst* c1 = new_lir_inst(ctx, LIR_COPY_VREG);
                         c1->dst_vreg = tmps[i];
                         c1->src_vreg = srcs[i];
-                        if (!plb->first) {
-                            append_lir(plb, c1);
-                        } else if (plb->first == plb->last) {
-                            c1->next = plb->first;
-                            plb->first = c1;
-                        } else {
-                            LirInst* prev = plb->first;
-                            while (prev->next && prev->next != plb->last) prev = prev->next;
-                            c1->next = prev->next;
-                            prev->next = c1;
-                        }
+                        lir_insert_before_term(plb, c1);
                     }
                     for (int i = 0; i < ncp; i++) {
                         LirInst* c2 = new_lir_inst(ctx, LIR_COPY_VREG);
                         c2->dst_vreg = dsts[i];
                         c2->src_vreg = tmps[i];
-                        if (!plb->first) {
-                            append_lir(plb, c2);
-                        } else if (plb->first == plb->last) {
-                            c2->next = plb->first;
-                            plb->first = c2;
-                        } else {
-                            LirInst* prev = plb->first;
-                            while (prev->next && prev->next != plb->last) prev = prev->next;
-                            c2->next = prev->next;
-                            prev->next = c2;
-                        }
+                        lir_insert_before_term(plb, c2);
                     }
                     free(tmps);
                 }
             }
         }
 
+        lir_fold_copies(lf, mf->next_vreg);
         run_linear_scan_ra(ctx, lf, mf->next_vreg);
 
         tail->next = lf;
@@ -623,6 +842,17 @@ LirProgram* lir_lower_program(CompileContext* ctx, MirProgram* mir) {
     }
     lp->funcs = head.next;
     return lp;
+}
+
+static int vreg_phys(const RegAllocResult* ra, int vreg) {
+    if (vreg < 0 || vreg >= ra->nvregs) {
+        return REG_NONE;
+    }
+    return ra->vreg_reg[vreg];
+}
+
+static bool vreg_valid(const RegAllocResult* ra, int vreg) {
+    return vreg >= 0 && vreg < ra->nvregs;
 }
 
 static void emit_load_vreg(FILE* out, const RegAllocResult* ra, int vreg, PhysReg dst) {
@@ -654,13 +884,23 @@ static void emit_store_vreg(FILE* out, const RegAllocResult* ra, int vreg, PhysR
     }
 }
 
-static const char* lir_setcc(BinOp op) {
-    switch (op) {
-        case OP_EQ: return "sete";
-        case OP_NE: return "setne";
-        case OP_LT: return "setl";
-        case OP_LE: return "setle";
-        default: return "sete";
+static const char* lir_setcc(BinOp op, bool invert) {
+    if (!invert) {
+        switch (op) {
+            case OP_EQ: return "sete";
+            case OP_NE: return "setne";
+            case OP_LT: return "setl";
+            case OP_LE: return "setle";
+            default: return "sete";
+        }
+    } else {
+        switch (op) {
+            case OP_EQ: return "setne";
+            case OP_NE: return "sete";
+            case OP_LT: return "setge";
+            case OP_LE: return "setg";
+            default: return "setne";
+        }
     }
 }
 
@@ -684,8 +924,72 @@ static const char* lir_jcc(BinOp op, bool invert) {
     }
 }
 
+static void emit_lir_condbr(FILE* out, LirFunc* fn, LirBlock* next_bb,
+                            const LirInst* br, const char* jcc_true,
+                            const char* jcc_false) {
+    LirBlock* tb = find_lir_block(fn, br->target_bb);
+    LirBlock* eb = find_lir_block(fn, br->else_bb);
+    if (tb == next_bb && eb) {
+        fprintf(out, "%s .L%d\n", jcc_false, eb->label_id);
+    } else if (eb == next_bb && tb) {
+        fprintf(out, "%s .L%d\n", jcc_true, tb->label_id);
+    } else {
+        if (tb) fprintf(out, "%s .L%d\n", jcc_true, tb->label_id);
+        if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+    }
+}
+
+static void emit_lir_test_vreg(FILE* out, const RegAllocResult* ra, int vreg, int sr) {
+    if (sr != REG_NONE) {
+        fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
+    } else {
+        emit_load_vreg(out, ra, vreg, REG_RAX);
+        fprintf(out, "test rax, rax\n");
+    }
+}
+
+static bool lir_is_next_single_use(const LirInst* i, LirOp op, int nv, const int* use_cnt) {
+    return i->next && i->next->op == op &&
+           i->next->src_vreg == i->dst_vreg &&
+           i->dst_vreg >= 0 && i->dst_vreg < nv &&
+           use_cnt[i->dst_vreg] == 1;
+}
+
+static bool lir_is_ret_next_single(const LirInst* i, int nv, const int* use_cnt) {
+    return lir_is_next_single_use(i, LIR_RET, nv, use_cnt);
+}
+
+static const char* emit_lir_base_reg(FILE* out, const RegAllocResult* ra, int vreg) {
+    int sr = vreg_phys(ra, vreg);
+    if (sr != REG_NONE) {
+        return reg_names64[sr];
+    }
+    emit_load_vreg(out, ra, vreg, REG_RCX);
+    return "rcx";
+}
+
 static bool lir_fits_imm32(long v) {
     return v >= INT32_MIN && v <= INT32_MAX;
+}
+
+static bool lir_is_fold_imm32(int vreg, int nv, const bool* is_const, const long* const_val) {
+    return vreg >= 0 && vreg < nv && is_const[vreg] && lir_fits_imm32(const_val[vreg]);
+}
+
+static int lir_pow2_shift(long v) {
+    int sh = 0;
+    for (long t = v; t > 1; t >>= 1) sh++;
+    return sh;
+}
+
+static void lir_format_field_addr(char buf[64], const char* base, long off) {
+    if (off == 0) {
+        snprintf(buf, 64, "[%s]", base);
+    } else if (off > 0) {
+        snprintf(buf, 64, "[%s + %ld]", base, off);
+    } else {
+        snprintf(buf, 64, "[%s - %ld]", base, -off);
+    }
 }
 
 static void emit_epilogue(FILE* out, const RegAllocResult* ra, bool need_frame) {
@@ -701,6 +1005,180 @@ static void emit_epilogue(FILE* out, const RegAllocResult* ra, bool need_frame) 
         fprintf(out, "pop rbp\n");
     }
     fprintf(out, "ret\n");
+}
+
+static LirInst* emit_lir_setcc_dst(FILE* out, const RegAllocResult* ra,
+                                   bool need_frame, LirInst* i,
+                                   const char* setcc, int dr, bool ret_next) {
+    fprintf(out, "%s al\n", setcc);
+    if (ret_next) {
+        fprintf(out, "movzx rax, al\n");
+        emit_epilogue(out, ra, need_frame);
+        return i->next;
+    }
+    if (dr != REG_NONE) {
+        fprintf(out, "movzx %s, al\n", reg_names64[dr]);
+    } else {
+        fprintf(out, "movzx rax, al\n");
+        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+    }
+    return i;
+}
+
+static LirInst* emit_lir_identity(FILE* out, const RegAllocResult* ra,
+                                  bool need_frame, LirInst* i, int lv,
+                                  int dr, int sr1, bool ret_next) {
+    if (ret_next) {
+        emit_load_vreg(out, ra, lv, REG_RAX);
+        emit_epilogue(out, ra, need_frame);
+        return i->next;
+    }
+    if (dr != REG_NONE && sr1 != REG_NONE) {
+        if (dr != sr1) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+    } else if (dr != REG_NONE) {
+        emit_load_vreg(out, ra, lv, (PhysReg)dr);
+    } else if (sr1 != REG_NONE) {
+        emit_store_vreg(out, ra, i->dst_vreg, (PhysReg)sr1);
+    } else {
+        emit_load_vreg(out, ra, lv, REG_RAX);
+        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+    }
+    return i;
+}
+
+static void emit_lir_load_imm_reg(FILE* out, int reg, long val) {
+    if (val == 0) {
+        fprintf(out, "xor %s, %s\n", reg_names32[reg], reg_names32[reg]);
+    } else if (val >= 0 && val <= 0xFFFFFFFFL) {
+        fprintf(out, "mov %s, %ld\n", reg_names32[reg], val);
+    } else {
+        fprintf(out, "mov %s, %ld\n", reg_names64[reg], val);
+    }
+}
+
+static LirInst* emit_lir_const_imm(FILE* out, const RegAllocResult* ra,
+                                   bool need_frame, LirInst* i, int dr,
+                                   long val, bool ret_next) {
+    if (ret_next) {
+        emit_lir_load_imm_reg(out, REG_RAX, val);
+        emit_epilogue(out, ra, need_frame);
+        return i->next;
+    }
+    if (dr != REG_NONE) {
+        emit_lir_load_imm_reg(out, dr, val);
+    } else if (vreg_valid(ra, i->dst_vreg)) {
+        if (lir_fits_imm32(val)) {
+            fprintf(out, "mov qword ptr [rbp-%d], %ld\n", ra->vreg_spill[i->dst_vreg], val);
+        } else {
+            fprintf(out, "mov rax, %ld\n", val);
+            fprintf(out, "mov [rbp-%d], rax\n", ra->vreg_spill[i->dst_vreg]);
+        }
+    }
+    return i;
+}
+
+static LirInst* emit_lir_unary_op(FILE* out, const RegAllocResult* ra,
+                                  bool need_frame, LirInst* i, int src_vreg,
+                                  int dr, int sr, bool ret_next, const char* mnem) {
+    if (ret_next) {
+        emit_load_vreg(out, ra, src_vreg, REG_RAX);
+        fprintf(out, "%s rax\n", mnem);
+        emit_epilogue(out, ra, need_frame);
+        return i->next;
+    }
+    if (dr != REG_NONE && sr != REG_NONE) {
+        if (dr != sr) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr]);
+        fprintf(out, "%s %s\n", mnem, reg_names64[dr]);
+    } else if (dr != REG_NONE) {
+        emit_load_vreg(out, ra, src_vreg, (PhysReg)dr);
+        fprintf(out, "%s %s\n", mnem, reg_names64[dr]);
+    } else {
+        emit_load_vreg(out, ra, src_vreg, REG_RAX);
+        fprintf(out, "%s rax\n", mnem);
+        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+    }
+    return i;
+}
+
+static void emit_lir_binop_rhs(FILE* out, const RegAllocResult* ra,
+                               const char* mnem, const char* dst_name,
+                               int other, bool other_imm, long rval,
+                               int or_reg, bool skip_rax) {
+    if (other_imm) {
+        fprintf(out, "%s %s, %ld\n", mnem, dst_name, rval);
+    } else if (or_reg != REG_NONE && (!skip_rax || or_reg != REG_RAX)) {
+        fprintf(out, "%s %s, %s\n", mnem, dst_name, reg_names64[or_reg]);
+    } else if (vreg_valid(ra, other)) {
+        fprintf(out, "%s %s, [rbp-%d]\n", mnem, dst_name, ra->vreg_spill[other]);
+    } else {
+        emit_load_vreg(out, ra, other, REG_RCX);
+        fprintf(out, "%s %s, rcx\n", mnem, dst_name);
+    }
+}
+
+static void emit_lir_pow2_divmod(FILE* out, const char* dst_name,
+                                 int op, int sh, long rval) {
+    if (op == OP_DIV) {
+        fprintf(out, "sar %s, %d\n", dst_name, sh);
+    } else {
+        fprintf(out, "and %s, %ld\n", dst_name, rval - 1);
+    }
+}
+
+static LirInst* emit_lir_finish_dst(FILE* out, const RegAllocResult* ra,
+                                    bool need_frame, LirInst* i, int dr,
+                                    bool ret_next) {
+    if (ret_next) {
+        emit_epilogue(out, ra, need_frame);
+        return i->next;
+    }
+    if (dr == REG_NONE) {
+        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+    }
+    return i;
+}
+
+static const char* emit_lir_store_val_reg(FILE* out, const RegAllocResult* ra,
+                                          int vreg) {
+    int sr = vreg_phys(ra, vreg);
+    if (sr != REG_NONE) {
+        return reg_names64[sr];
+    }
+    emit_load_vreg(out, ra, vreg, REG_RAX);
+    return "rax";
+}
+
+static void emit_lir_addsub_lea(FILE* out, const char* dst_name, int sr1,
+                                int op, bool rhs_imm, long rval, int sr2) {
+    if (op == OP_ADD && rhs_imm) {
+        if (rval >= 0) {
+            fprintf(out, "lea %s, [%s + %ld]\n", dst_name, reg_names64[sr1], rval);
+        } else {
+            fprintf(out, "lea %s, [%s - %ld]\n", dst_name, reg_names64[sr1], -rval);
+        }
+    } else if (op == OP_SUB && rhs_imm) {
+        if (rval >= 0) {
+            fprintf(out, "lea %s, [%s - %ld]\n", dst_name, reg_names64[sr1], rval);
+        } else {
+            fprintf(out, "lea %s, [%s + %ld]\n", dst_name, reg_names64[sr1], -rval);
+        }
+    } else {
+        fprintf(out, "lea %s, [%s + %s]\n", dst_name, reg_names64[sr1], reg_names64[sr2]);
+    }
+}
+
+static bool lir_is_lea_mul(long rval) {
+    return rval == 2 || rval == 3 || rval == 4 || rval == 5 || rval == 8 || rval == 9;
+}
+
+static void emit_lir_mul_lea(FILE* out, const char* dst_name, int sr1, long rval) {
+    if (rval == 2) {
+        fprintf(out, "lea %s, [%s + %s]\n", dst_name, reg_names64[sr1], reg_names64[sr1]);
+    } else if (rval == 4 || rval == 8) {
+        fprintf(out, "lea %s, [%s*%ld]\n", dst_name, reg_names64[sr1], rval);
+    } else {
+        fprintf(out, "lea %s, [%s + %s*%ld]\n", dst_name, reg_names64[sr1], reg_names64[sr1], rval - 1);
+    }
 }
 
 LirFunc* lir_find_func(LirProgram* prog, Function* origin) {
@@ -747,27 +1225,12 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
     int nv = ra->nvregs;
     bool* is_const = nv > 0 ? calloc((size_t)nv, sizeof(bool)) : NULL;
     long* const_val = nv > 0 ? calloc((size_t)nv, sizeof(long)) : NULL;
+    int* def_cnt = nv > 0 ? calloc((size_t)nv, sizeof(int)) : NULL;
     int* use_cnt = nv > 0 ? calloc((size_t)nv, sizeof(int)) : NULL;
+    int* fold_use_cnt = nv > 0 ? calloc((size_t)nv, sizeof(int)) : NULL;
     if (nv > 0) {
-        for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
-            for (LirInst* i = bb->first; i; i = i->next) {
-                if (i->op == LIR_CONST_VREG && i->dst_vreg >= 0 && i->dst_vreg < nv) {
-                    is_const[i->dst_vreg] = true;
-                    const_val[i->dst_vreg] = i->imm;
-                }
-                if (i->src_vreg >= 0 && i->src_vreg < nv) use_cnt[i->src_vreg]++;
-                if (i->src2_vreg >= 0 && i->src2_vreg < nv) use_cnt[i->src2_vreg]++;
-                if (i->op == LIR_CALL) {
-                    for (int k = 0; k < i->call_nargs; k++) {
-                        int a = i->call_args[k];
-                        if (a >= 0 && a < nv) use_cnt[a]++;
-                    }
-                }
-            }
-        }
+        lir_compute_const_folds(fn, nv, is_const, const_val, def_cnt, use_cnt, fold_use_cnt);
     }
-
-    int pow_lbl = 0;
 
     for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
         // Skip entry label emission when unused (fallthrough)
@@ -781,50 +1244,29 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                 case LIR_NOP:
                     break;
                 case LIR_CONST_VREG: {
-                    // Skip materializing small constants that are only folded as immediates
-                    // into a single binop/cmp rhs (keeps asm tight and avoids dead movs!)
+                    // Skip materializing small constants that are only ever folded as
+                    // immediates into binop/cmp rhs (keeps asm tight and avoids dead movs!)
                     if (i->dst_vreg >= 0 && i->dst_vreg < nv &&
-                        use_cnt[i->dst_vreg] == 1 && lir_fits_imm32(i->imm) &&
-                        i->next && i->next->op == LIR_BINOP &&
-                        i->next->src2_vreg == i->dst_vreg &&
-                        i->next->src_vreg != i->dst_vreg) {
-                        BinOp nb = i->next->binop;
-                        if (nb == OP_ADD || nb == OP_SUB || nb == OP_MUL ||
-                            nb == OP_BITAND || nb == OP_BITOR || nb == OP_BITXOR ||
-                            nb == OP_EQ || nb == OP_NE || nb == OP_LT || nb == OP_LE ||
-                            nb == OP_SHL || nb == OP_SHR) {
-                            break;
-                        }
+                        is_const[i->dst_vreg] &&
+                        use_cnt[i->dst_vreg] > 0 &&
+                        use_cnt[i->dst_vreg] == fold_use_cnt[i->dst_vreg]) {
+                        break;
                     }
                     int dr = (i->dst_vreg >= 0) ? ra->vreg_reg[i->dst_vreg] : REG_NONE;
-                    if (dr != REG_NONE) {
-                        if (i->imm == 0) {
-                            fprintf(out, "xor %s, %s\n", reg_names32[dr], reg_names32[dr]);
-                        } else if (i->imm >= 0 && i->imm <= 0xFFFFFFFFL) {
-                            fprintf(out, "mov %s, %ld\n", reg_names32[dr], i->imm);
-                        } else {
-                            fprintf(out, "mov %s, %ld\n", reg_names64[dr], i->imm);
-                        }
-                    } else if (i->dst_vreg >= 0) {
-                        if (lir_fits_imm32(i->imm)) {
-                            fprintf(out, "mov qword ptr [rbp-%d], %ld\n",
-                                    ra->vreg_spill[i->dst_vreg], i->imm);
-                        } else {
-                            fprintf(out, "mov rax, %ld\n", i->imm);
-                            fprintf(out, "mov [rbp-%d], rax\n", ra->vreg_spill[i->dst_vreg]);
-                        }
-                    }
+                    emit_lir_const_imm(out, ra, need_frame, i, dr, i->imm, false);
                     break;
                 }
                 case LIR_COPY_VREG: {
-                    int dr = (i->dst_vreg >= 0) ? ra->vreg_reg[i->dst_vreg] : REG_NONE;
-                    int sr = (i->src_vreg >= 0) ? ra->vreg_reg[i->src_vreg] : REG_NONE;
+                    int dr = vreg_phys(ra, i->dst_vreg);
+                    int sr = vreg_phys(ra, i->src_vreg);
                     if (dr != REG_NONE && sr != REG_NONE) {
                         if (dr != sr) {
                             fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr]);
                         }
                     } else if (dr != REG_NONE) {
                         emit_load_vreg(out, ra, i->src_vreg, (PhysReg)dr);
+                    } else if (sr != REG_NONE) {
+                        emit_store_vreg(out, ra, i->dst_vreg, (PhysReg)sr);
                     } else {
                         emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
                         emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
@@ -840,11 +1282,25 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                 }
                 case LIR_BINOP: {
                     BinOp op = i->binop;
-                    bool rhs_imm = (i->src2_vreg >= 0 && i->src2_vreg < nv &&
-                                    is_const[i->src2_vreg] && lir_fits_imm32(const_val[i->src2_vreg]));
-                    long rval = rhs_imm ? const_val[i->src2_vreg] : 0;
+                    int lv = i->src_vreg;
+                    int rv = i->src2_vreg;
+                    bool rhs_imm = lir_is_fold_imm32(rv, nv, is_const, const_val);
+                    bool comm_op = (op == OP_ADD || op == OP_MUL ||
+                                    op == OP_BITAND || op == OP_BITOR || op == OP_BITXOR ||
+                                    op == OP_EQ || op == OP_NE);
+                    if (comm_op && !rhs_imm && lv != rv &&
+                        lir_is_fold_imm32(lv, nv, is_const, const_val)) {
+                        int tmp = lv;
+                        lv = rv;
+                        rv = tmp;
+                        rhs_imm = true;
+                    }
+                    long rval = rhs_imm ? const_val[rv] : 0;
                     bool ret_next = (i->next && i->next->op == LIR_RET &&
                                      i->next->src_vreg == i->dst_vreg);
+                    int dr = vreg_phys(ra, i->dst_vreg);
+                    int sr1 = vreg_phys(ra, lv);
+                    int sr2 = rhs_imm ? REG_NONE : vreg_phys(ra, rv);
 
                     if (op == OP_ADD || op == OP_SUB || op == OP_BITAND ||
                         op == OP_BITOR || op == OP_BITXOR) {
@@ -852,117 +1308,274 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                            (op == OP_SUB) ? "sub" :
                                            (op == OP_BITAND) ? "and" :
                                            (op == OP_BITOR) ? "or" : "xor";
-                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                        if (rhs_imm) {
-                            fprintf(out, "%s rax, %ld\n", mnem, rval);
-                        } else {
-                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
-                            fprintf(out, "%s rax, rcx\n", mnem);
-                        }
-                        if (ret_next) {
+                        bool comm = (op != OP_SUB);
+                        if (lv == rv && (op == OP_SUB || op == OP_BITXOR)) {
+                            i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
+                        } else if (lv == rv && (op == OP_BITAND || op == OP_BITOR)) {
+                            i = emit_lir_identity(out, ra, need_frame, i, lv, dr, sr1, ret_next);
+                        } else if (rhs_imm && ((rval == 0 && op != OP_BITAND)
+                                               || (rval == -1 && op == OP_BITAND))) {
+                            i = emit_lir_identity(out, ra, need_frame, i, lv, dr, sr1, ret_next);
+                        } else if (rhs_imm && rval == 0 && op == OP_BITAND) {
+                            i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
+                        } else if (rhs_imm && rval == -1 && op == OP_BITOR) {
+                            i = emit_lir_const_imm(out, ra, need_frame, i, dr, -1, ret_next);
+                        } else if (rhs_imm && rval == -1 && op == OP_BITXOR) {
+                            i = emit_lir_unary_op(out, ra, need_frame, i, lv, dr, sr1, ret_next, "not");
+                        } else if (op == OP_SUB && lv != rv &&
+                                   lv >= 0 && lv < nv && is_const[lv] && const_val[lv] == 0) {
+                            if (rhs_imm) {
+                                i = emit_lir_const_imm(out, ra, need_frame, i, dr, -rval, ret_next);
+                            } else {
+                                i = emit_lir_unary_op(out, ra, need_frame, i, rv, dr, sr2, ret_next, "neg");
+                            }
+                        } else if (!ret_next && dr != REG_NONE &&
+                            (sr1 == dr || (comm && sr2 == dr))) {
+                            int other = (sr1 == dr) ? rv : lv;
+                            bool other_imm = (sr1 == dr) && rhs_imm;
+                            emit_lir_binop_rhs(out, ra, mnem, reg_names64[dr], other,
+                                               other_imm, rval, vreg_phys(ra, other), false);
+                        } else if (ret_next && sr1 != REG_NONE &&
+                                   ((op == OP_ADD && rhs_imm) ||
+                                    (op == OP_SUB && rhs_imm && rval != -2147483648L) ||
+                                    (op == OP_ADD && !rhs_imm && sr2 != REG_NONE))) {
+                            emit_lir_addsub_lea(out, "rax", sr1, op, rhs_imm, rval, sr2);
                             emit_epilogue(out, ra, need_frame);
                             i = i->next;
+                        } else if (!ret_next && dr != REG_NONE && sr1 != REG_NONE && (rhs_imm || sr2 != dr)) {
+                            if ((op == OP_ADD && rhs_imm) ||
+                                (op == OP_SUB && rhs_imm && rval != -2147483648L) ||
+                                (op == OP_ADD && !rhs_imm && sr2 != REG_NONE)) {
+                                emit_lir_addsub_lea(out, reg_names64[dr], sr1, op, rhs_imm, rval, sr2);
+                            } else {
+                                fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+                                emit_lir_binop_rhs(out, ra, mnem, reg_names64[dr], rv,
+                                                   rhs_imm, rval, sr2, false);
+                            }
                         } else {
-                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                            emit_load_vreg(out, ra, lv, REG_RAX);
+                            emit_lir_binop_rhs(out, ra, mnem, "rax", rv,
+                                               rhs_imm, rval, sr2, true);
+                            i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                         }
                     } else if (op == OP_MUL) {
-                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                        if (rhs_imm) {
-                            fprintf(out, "imul rax, rax, %ld\n", rval);
-                        } else {
-                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
-                            fprintf(out, "imul rax, rcx\n");
-                        }
-                        if (ret_next) {
+                        if (rhs_imm && rval == 0) {
+                            i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
+                        } else if (rhs_imm && rval == 1) {
+                            i = emit_lir_identity(out, ra, need_frame, i, lv, dr, sr1, ret_next);
+                        } else if (rhs_imm && rval == -1) {
+                            i = emit_lir_unary_op(out, ra, need_frame, i, lv, dr, sr1, ret_next, "neg");
+                        } else if (ret_next && rhs_imm) {
+                            if (sr1 != REG_NONE && lir_is_lea_mul(rval)) {
+                                emit_lir_mul_lea(out, "rax", sr1, rval);
+                            } else if (rval > 2 && (rval & (rval - 1)) == 0) {
+                                emit_load_vreg(out, ra, lv, REG_RAX);
+                                fprintf(out, "shl rax, %d\n", lir_pow2_shift(rval));
+                            } else if (sr1 != REG_NONE) {
+                                fprintf(out, "imul rax, %s, %ld\n", reg_names64[sr1], rval);
+                            } else if (vreg_valid(ra, lv)) {
+                                fprintf(out, "imul rax, [rbp-%d], %ld\n", ra->vreg_spill[lv], rval);
+                            } else {
+                                emit_load_vreg(out, ra, lv, REG_RAX);
+                                fprintf(out, "imul rax, rax, %ld\n", rval);
+                            }
                             emit_epilogue(out, ra, need_frame);
                             i = i->next;
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE && lir_is_lea_mul(rval)) {
+                            emit_lir_mul_lea(out, reg_names64[dr], sr1, rval);
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE &&
+                                   rval > 2 && (rval & (rval - 1)) == 0) {
+                            if (dr != sr1) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+                            fprintf(out, "shl %s, %d\n", reg_names64[dr], lir_pow2_shift(rval));
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE) {
+                            fprintf(out, "imul %s, %s, %ld\n", reg_names64[dr], reg_names64[sr1], rval);
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && vreg_valid(ra, lv)) {
+                            fprintf(out, "imul %s, [rbp-%d], %ld\n", reg_names64[dr], ra->vreg_spill[lv], rval);
+                        } else if (!ret_next && dr != REG_NONE && sr1 == dr && sr2 != REG_NONE) {
+                            fprintf(out, "imul %s, %s\n", reg_names64[dr], reg_names64[sr2]);
+                        } else if (!ret_next && dr != REG_NONE && sr2 == dr && sr1 != REG_NONE) {
+                            fprintf(out, "imul %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+                        } else if (!ret_next && dr != REG_NONE && sr1 == dr && vreg_valid(ra, rv)) {
+                            fprintf(out, "imul %s, [rbp-%d]\n", reg_names64[dr], ra->vreg_spill[rv]);
+                        } else if (!ret_next && dr != REG_NONE && sr2 == dr && vreg_valid(ra, lv)) {
+                            fprintf(out, "imul %s, [rbp-%d]\n", reg_names64[dr], ra->vreg_spill[lv]);
                         } else {
-                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                            emit_load_vreg(out, ra, lv, REG_RAX);
+                            if (rhs_imm) {
+                                fprintf(out, "imul rax, rax, %ld\n", rval);
+                            } else if (sr2 != REG_NONE && sr2 != REG_RAX) {
+                                fprintf(out, "imul rax, %s\n", reg_names64[sr2]);
+                            } else if (vreg_valid(ra, rv)) {
+                                fprintf(out, "imul rax, [rbp-%d]\n", ra->vreg_spill[rv]);
+                            } else {
+                                emit_load_vreg(out, ra, rv, REG_RCX);
+                                fprintf(out, "imul rax, rcx\n");
+                            }
+                            i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                         }
                     } else if (op == OP_DIV || op == OP_MOD) {
-                        int lbl = new_label_fn();
-                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                        emit_load_vreg(out, ra, i->src2_vreg, REG_RDI);
-                        fprintf(out, "cqo\n");
-                        fprintf(out, "idiv rdi\n");
-                        // Pythonic floor division / floor modulo adjustment
-                        fprintf(out, "test rdx, rdx\n");
-                        fprintf(out, "je .L%d\n", lbl);
-                        fprintf(out, "mov rcx, rdx\n");
-                        fprintf(out, "xor rcx, rdi\n");
-                        fprintf(out, "jns .L%d\n", lbl);
-                        if (op == OP_MOD) {
-                            fprintf(out, "add rdx, rdi\n");
-                        } else {
-                            fprintf(out, "sub rax, 1\n");
-                        }
-                        fprintf(out, ".L%d:\n", lbl);
-                        emit_store_vreg(out, ra, i->dst_vreg, op == OP_DIV ? REG_RAX : REG_RDX);
-                    } else if (op == OP_SHL || op == OP_SHR) {
-                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                        if (rhs_imm && rval >= 0 && rval < 64) {
-                            fprintf(out, "%s rax, %ld\n", op == OP_SHL ? "shl" : "sar", rval);
-                        } else {
-                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
-                            fprintf(out, "%s rax, cl\n", op == OP_SHL ? "shl" : "sar");
-                        }
-                        if (ret_next) {
-                            emit_epilogue(out, ra, need_frame);
-                            i = i->next;
-                        } else {
-                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                        }
-                    } else if (op == OP_EQ || op == OP_NE || op == OP_LT || op == OP_LE) {
-                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                        if (rhs_imm) {
-                            fprintf(out, "cmp rax, %ld\n", rval);
-                        } else {
-                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
-                            fprintf(out, "cmp rax, rcx\n");
-                        }
-                        // Fuse compare + conditional branch directly into cmp / jcc!
-                        if (i->next && i->next->op == LIR_CONDBR &&
-                            i->next->src_vreg == i->dst_vreg &&
-                            i->dst_vreg >= 0 && i->dst_vreg < nv &&
-                            use_cnt[i->dst_vreg] == 1) {
-                            LirInst* br = i->next;
-                            LirBlock* tb = find_lir_block(fn, br->target_bb);
-                            LirBlock* eb = find_lir_block(fn, br->else_bb);
-                            if (tb == next_bb && eb) {
-                                fprintf(out, "%s .L%d\n", lir_jcc(op, true), eb->label_id);
-                            } else if (eb == next_bb && tb) {
-                                fprintf(out, "%s .L%d\n", lir_jcc(op, false), tb->label_id);
+                        if (rhs_imm && rval == -1) {
+                            if (op == OP_MOD) {
+                                i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
                             } else {
-                                if (tb) fprintf(out, "%s .L%d\n", lir_jcc(op, false), tb->label_id);
-                                if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+                                i = emit_lir_unary_op(out, ra, need_frame, i, i->src_vreg, dr, sr1, ret_next, "neg");
                             }
-                            i = br;
+                        } else if (rhs_imm && rval > 0 && (rval & (rval - 1)) == 0) {
+                            int sh = lir_pow2_shift(rval);
+                            if (sh == 0) {
+                                // x / 1 == x, x % 1 == 0
+                                if (op == OP_MOD) {
+                                    i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
+                                } else {
+                                    i = emit_lir_identity(out, ra, need_frame, i, i->src_vreg, dr, sr1, ret_next);
+                                }
+                            } else if (!ret_next && dr != REG_NONE && sr1 != REG_NONE) {
+                                if (dr != sr1) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+                                emit_lir_pow2_divmod(out, reg_names64[dr], op, sh, rval);
+                            } else if (!ret_next && dr != REG_NONE) {
+                                emit_load_vreg(out, ra, i->src_vreg, (PhysReg)dr);
+                                emit_lir_pow2_divmod(out, reg_names64[dr], op, sh, rval);
+                            } else {
+                                emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                                emit_lir_pow2_divmod(out, "rax", op, sh, rval);
+                                i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
+                            }
                         } else {
-                            fprintf(out, "%s al\n", lir_setcc(op));
-                            fprintf(out, "movzx rax, al\n");
-                            if (ret_next) {
+                            int lbl = new_label_fn();
+                            emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                            if (rhs_imm && rval != 0) {
+                                emit_lir_load_imm_reg(out, REG_RDI, rval);
+                            } else {
+                                emit_load_vreg(out, ra, i->src2_vreg, REG_RDI);
+                            }
+                            fprintf(out, "cqo\n");
+                            fprintf(out, "idiv rdi\n");
+                            // Pythonic floor division / floor modulo adjustment
+                            fprintf(out, "test rdx, rdx\n");
+                            if (rhs_imm && rval > 0) {
+                                fprintf(out, "jns .L%d\n", lbl);
+                            } else if (rhs_imm && rval < 0) {
+                                fprintf(out, "jle .L%d\n", lbl);
+                            } else {
+                                fprintf(out, "je .L%d\n", lbl);
+                                fprintf(out, "mov rcx, rdx\n");
+                                fprintf(out, "xor rcx, rdi\n");
+                                fprintf(out, "jns .L%d\n", lbl);
+                            }
+                            if (op == OP_MOD) {
+                                fprintf(out, "add rdx, rdi\n");
+                            } else {
+                                fprintf(out, "sub rax, 1\n");
+                            }
+                            fprintf(out, ".L%d:\n", lbl);
+                            if (lir_is_ret_next_single(i, nv, use_cnt)) {
+                                if (op == OP_MOD) {
+                                    fprintf(out, "mov rax, rdx\n");
+                                }
                                 emit_epilogue(out, ra, need_frame);
                                 i = i->next;
                             } else {
-                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                                emit_store_vreg(out, ra, i->dst_vreg, op == OP_DIV ? REG_RAX : REG_RDX);
                             }
+                        }
+                    } else if (op == OP_SHL || op == OP_SHR) {
+                        const char* mnem = op == OP_SHL ? "shl" : "sar";
+                        if (rhs_imm && rval == 0) {
+                            i = emit_lir_identity(out, ra, need_frame, i, i->src_vreg, dr, sr1, ret_next);
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && rval >= 0 && rval < 64 && sr1 != REG_NONE) {
+                            if (sr1 != dr) {
+                                fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+                            }
+                            fprintf(out, "%s %s, %ld\n", mnem, reg_names64[dr], rval);
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && rval >= 0 && rval < 64 && vreg_valid(ra, i->src_vreg)) {
+                            emit_load_vreg(out, ra, i->src_vreg, (PhysReg)dr);
+                            fprintf(out, "%s %s, %ld\n", mnem, reg_names64[dr], rval);
+                        } else if (!ret_next && dr != REG_NONE && sr1 == dr && dr != REG_RCX) {
+                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
+                            fprintf(out, "%s %s, cl\n", mnem, reg_names64[dr]);
+                        } else {
+                            emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                            if (rhs_imm && rval >= 0 && rval < 64) {
+                                fprintf(out, "%s rax, %ld\n", mnem, rval);
+                            } else {
+                                emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
+                                fprintf(out, "%s rax, cl\n", mnem);
+                            }
+                            i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
+                        }
+                    } else if (op == OP_EQ || op == OP_NE || op == OP_LT || op == OP_LE) {
+                        bool test_zero_lt = (op == OP_LT && rhs_imm && rval == 0 && sr1 != REG_NONE);
+                        if (rhs_imm && rval == 0 && sr1 != REG_NONE) {
+                            fprintf(out, "test %s, %s\n", reg_names64[sr1], reg_names64[sr1]);
+                        } else if (sr1 == REG_NONE && rhs_imm && vreg_valid(ra, lv)) {
+                            fprintf(out, "cmp qword ptr [rbp-%d], %ld\n", ra->vreg_spill[lv], rval);
+                        } else {
+                            const char* lhs_name = "rax";
+                            if (sr1 != REG_NONE) {
+                                lhs_name = reg_names64[sr1];
+                            } else {
+                                emit_load_vreg(out, ra, lv, REG_RAX);
+                            }
+                            if (rhs_imm) {
+                                fprintf(out, "cmp %s, %ld\n", lhs_name, rval);
+                            } else if (sr2 != REG_NONE) {
+                                fprintf(out, "cmp %s, %s\n", lhs_name, reg_names64[sr2]);
+                            } else if (vreg_valid(ra, rv)) {
+                                fprintf(out, "cmp %s, [rbp-%d]\n", lhs_name, ra->vreg_spill[rv]);
+                            } else {
+                                emit_load_vreg(out, ra, rv, REG_RCX);
+                                fprintf(out, "cmp %s, rcx\n", lhs_name);
+                            }
+                        }
+                        // Fuse compare + (optional not) + conditional branch directly into cmp / jcc!
+                        const char* jcc_t = test_zero_lt ? "js" : lir_jcc(op, false);
+                        const char* jcc_f = test_zero_lt ? "jns" : lir_jcc(op, true);
+                        const char* scc_t = test_zero_lt ? "sets" : lir_setcc(op, false);
+                        const char* scc_f = test_zero_lt ? "setns" : lir_setcc(op, true);
+                        if (lir_is_next_single_use(i, LIR_CONDBR, nv, use_cnt)) {
+                            LirInst* br = i->next;
+                            emit_lir_condbr(out, fn, next_bb, br, jcc_t, jcc_f);
+                            i = br;
+                        } else if (lir_is_next_single_use(i, LIR_UNARY, nv, use_cnt) &&
+                                   i->next->unop == OP_NOT) {
+                            LirInst* not_i = i->next;
+                            if (lir_is_next_single_use(not_i, LIR_CONDBR, nv, use_cnt)) {
+                                LirInst* br = not_i->next;
+                                emit_lir_condbr(out, fn, next_bb, br, jcc_f, jcc_t);
+                                i = br;
+                            } else {
+                                int ndr = vreg_phys(ra, not_i->dst_vreg);
+                                bool not_ret_next = lir_is_ret_next_single(not_i, nv, use_cnt);
+                                i = emit_lir_setcc_dst(out, ra, need_frame, not_i,
+                                                       scc_f, ndr, not_ret_next);
+                            }
+                        } else {
+                            i = emit_lir_setcc_dst(out, ra, need_frame, i,
+                                                   scc_t, dr, ret_next);
                         }
                     }
                     break;
                 }
                 case LIR_UNARY: {
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    int dr = vreg_phys(ra, i->dst_vreg);
+                    int sr = vreg_phys(ra, i->src_vreg);
+                    bool ret_next = lir_is_ret_next_single(i, nv, use_cnt);
                     if (i->unop == OP_NOT) {
-                        fprintf(out, "test rax, rax\n");
-                        fprintf(out, "sete al\n");
-                        fprintf(out, "movzx rax, al\n");
+                        emit_lir_test_vreg(out, ra, i->src_vreg, sr);
+                        if (lir_is_next_single_use(i, LIR_CONDBR, nv, use_cnt)) {
+                            LirInst* br = i->next;
+                            emit_lir_condbr(out, fn, next_bb, br, "je", "jne");
+                            i = br;
+                        } else {
+                            i = emit_lir_setcc_dst(out, ra, need_frame, i, "sete", dr, ret_next);
+                        }
                     } else {
-                        fprintf(out, "not rax\n");
+                        i = emit_lir_unary_op(out, ra, need_frame, i, i->src_vreg, dr, sr, ret_next, "not");
                     }
-                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
                     break;
                 }
                 case LIR_POW: {
+                    bool ret_next = lir_is_ret_next_single(i, nv, use_cnt);
                     int l_loop = new_label_fn();
                     int l_skip = new_label_fn();
                     int l_done = new_label_fn();
@@ -972,32 +1585,59 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     fprintf(out, "test rdx, rdx\n");
                     fprintf(out, "js .L%d\n", l_done);
                     fprintf(out, "mov eax, 1\n");
+                    fprintf(out, "jz .L%d\n", l_done);
                     fprintf(out, ".L%d:\n", l_loop);
-                    fprintf(out, "test rdx, rdx\n");
-                    fprintf(out, "je .L%d\n", l_done);
                     fprintf(out, "test dl, 1\n");
                     fprintf(out, "jz .L%d\n", l_skip);
                     fprintf(out, "imul rax, rcx\n");
                     fprintf(out, ".L%d:\n", l_skip);
                     fprintf(out, "imul rcx, rcx\n");
                     fprintf(out, "shr rdx, 1\n");
-                    fprintf(out, "jmp .L%d\n", l_loop);
+                    fprintf(out, "jnz .L%d\n", l_loop);
                     fprintf(out, ".L%d:\n", l_done);
-                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                    (void)pow_lbl;
+                    i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                     break;
                 }
                 case LIR_CALL: {
-                    // Load arguments into ABI registers (via stack push/pop if >1 to avoid clobber)
-                    if (i->call_nargs == 1) {
-                        emit_load_vreg(out, ra, i->call_args[0], arg_regs[0]);
-                    } else if (i->call_nargs > 1) {
+                    // Load arguments into ABI registers. Constants fitting imm32 are loaded
+                    // directly after non-constant arguments so they never touch the stack.
+                    int nonconst_cnt = 0;
+                    int last_nc = -1;
+                    for (int k = 0; k < i->call_nargs; k++) {
+                        int a = i->call_args[k];
+                        if (!lir_is_fold_imm32(a, nv, is_const, const_val)) {
+                            nonconst_cnt++;
+                            last_nc = k;
+                        }
+                    }
+                    if (nonconst_cnt == 1) {
+                        emit_load_vreg(out, ra, i->call_args[last_nc], arg_regs[last_nc]);
+                    } else if (nonconst_cnt > 1) {
                         for (int k = 0; k < i->call_nargs; k++) {
-                            emit_load_vreg(out, ra, i->call_args[k], REG_RAX);
-                            fprintf(out, "push rax\n");
+                            int a = i->call_args[k];
+                            if (lir_is_fold_imm32(a, nv, is_const, const_val)) {
+                                continue;
+                            }
+                            int sr = vreg_phys(ra, a);
+                            if (sr != REG_NONE) {
+                                fprintf(out, "push %s\n", reg_names64[sr]);
+                            } else {
+                                emit_load_vreg(out, ra, a, REG_RAX);
+                                fprintf(out, "push rax\n");
+                            }
                         }
                         for (int k = i->call_nargs - 1; k >= 0; k--) {
+                            int a = i->call_args[k];
+                            if (lir_is_fold_imm32(a, nv, is_const, const_val)) {
+                                continue;
+                            }
                             fprintf(out, "pop %s\n", reg_names64[arg_regs[k]]);
+                        }
+                    }
+                    for (int k = 0; k < i->call_nargs; k++) {
+                        int a = i->call_args[k];
+                        if (lir_is_fold_imm32(a, nv, is_const, const_val)) {
+                            emit_lir_load_imm_reg(out, arg_regs[k], const_val[a]);
                         }
                     }
                     // Ensure 16-byte stack alignment at call site:
@@ -1020,52 +1660,75 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         fprintf(out, "add rsp, 8\n");
                     }
                     if (!i->call_is_void && i->dst_vreg >= 0) {
-                        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        if (lir_is_ret_next_single(i, nv, use_cnt)) {
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
+                        } else {
+                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        }
                     }
                     break;
                 }
                 case LIR_LOAD_GLOBAL: {
-                    fprintf(out, "mov rax, [rip + spell_g_%.*s]\n",
-                            i->call_name_len, i->call_name);
-                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    bool ret_next = lir_is_ret_next_single(i, nv, use_cnt);
+                    int dr = vreg_phys(ra, i->dst_vreg);
+                    const char* dst = (ret_next || dr == REG_NONE) ? "rax" : reg_names64[dr];
+                    fprintf(out, "mov %s, [rip + spell_g_%.*s]\n",
+                            dst, i->call_name_len, i->call_name);
+                    i = emit_lir_finish_dst(out, ra, need_frame, i, dr, ret_next);
                     break;
                 }
                 case LIR_STORE_GLOBAL: {
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                    fprintf(out, "mov [rip + spell_g_%.*s], rax\n",
-                            i->call_name_len, i->call_name);
+                    if (lir_is_fold_imm32(i->src_vreg, nv, is_const, const_val)) {
+                        fprintf(out, "mov qword ptr [rip + spell_g_%.*s], %ld\n",
+                                i->call_name_len, i->call_name, const_val[i->src_vreg]);
+                        break;
+                    }
+                    const char* val = emit_lir_store_val_reg(out, ra, i->src_vreg);
+                    fprintf(out, "mov [rip + spell_g_%.*s], %s\n",
+                            i->call_name_len, i->call_name, val);
                     break;
                 }
                 case LIR_LOAD_INDIR: {
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
-                    fprintf(out, "mov rax, [rcx]\n");
-                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    bool ret_next = lir_is_ret_next_single(i, nv, use_cnt);
+                    int dr = vreg_phys(ra, i->dst_vreg);
+                    const char* base = emit_lir_base_reg(out, ra, i->src_vreg);
+                    const char* dst = (ret_next || dr == REG_NONE) ? "rax" : reg_names64[dr];
+                    fprintf(out, "mov %s, [%s]\n", dst, base);
+                    i = emit_lir_finish_dst(out, ra, need_frame, i, dr, ret_next);
                     break;
                 }
                 case LIR_STORE_INDIR: {
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
-                    emit_load_vreg(out, ra, i->src2_vreg, REG_RAX);
-                    fprintf(out, "mov [rcx], rax\n");
+                    const char* base = emit_lir_base_reg(out, ra, i->src_vreg);
+                    if (lir_is_fold_imm32(i->src2_vreg, nv, is_const, const_val)) {
+                        fprintf(out, "mov qword ptr [%s], %ld\n", base, const_val[i->src2_vreg]);
+                        break;
+                    }
+                    const char* val = emit_lir_store_val_reg(out, ra, i->src2_vreg);
+                    fprintf(out, "mov [%s], %s\n", base, val);
                     break;
                 }
                 case LIR_LOAD_FIELD: {
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
-                    if (i->imm >= 0) {
-                        fprintf(out, "mov rax, [rcx + %ld]\n", i->imm);
-                    } else {
-                        fprintf(out, "mov rax, [rcx - %ld]\n", -i->imm);
-                    }
-                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    bool ret_next = lir_is_ret_next_single(i, nv, use_cnt);
+                    int dr = vreg_phys(ra, i->dst_vreg);
+                    const char* base = emit_lir_base_reg(out, ra, i->src_vreg);
+                    const char* dst = (ret_next || dr == REG_NONE) ? "rax" : reg_names64[dr];
+                    char addr[64];
+                    lir_format_field_addr(addr, base, i->imm);
+                    fprintf(out, "mov %s, %s\n", dst, addr);
+                    i = emit_lir_finish_dst(out, ra, need_frame, i, dr, ret_next);
                     break;
                 }
                 case LIR_STORE_FIELD: {
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
-                    emit_load_vreg(out, ra, i->src2_vreg, REG_RAX);
-                    if (i->imm >= 0) {
-                        fprintf(out, "mov [rcx + %ld], rax\n", i->imm);
-                    } else {
-                        fprintf(out, "mov [rcx - %ld], rax\n", -i->imm);
+                    const char* base = emit_lir_base_reg(out, ra, i->src_vreg);
+                    char addr[64];
+                    lir_format_field_addr(addr, base, i->imm);
+                    if (lir_is_fold_imm32(i->src2_vreg, nv, is_const, const_val)) {
+                        fprintf(out, "mov qword ptr %s, %ld\n", addr, const_val[i->src2_vreg]);
+                        break;
                     }
+                    const char* val = emit_lir_store_val_reg(out, ra, i->src2_vreg);
+                    fprintf(out, "mov %s, %s\n", addr, val);
                     break;
                 }
                 case LIR_JMP: {
@@ -1076,22 +1739,17 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_CONDBR: {
-                    LirBlock* tb = find_lir_block(fn, i->target_bb);
-                    LirBlock* eb = find_lir_block(fn, i->else_bb);
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                    fprintf(out, "test rax, rax\n");
-                    if (eb == next_bb && tb) {
-                        fprintf(out, "jne .L%d\n", tb->label_id);
-                    } else if (tb == next_bb && eb) {
-                        fprintf(out, "je .L%d\n", eb->label_id);
-                    } else {
-                        if (tb) fprintf(out, "jne .L%d\n", tb->label_id);
-                        if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
-                    }
+                    int sr = vreg_phys(ra, i->src_vreg);
+                    emit_lir_test_vreg(out, ra, i->src_vreg, sr);
+                    emit_lir_condbr(out, fn, next_bb, i, "jne", "je");
                     break;
                 }
                 case LIR_RET: {
-                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    if (i->src_vreg >= 0 && i->src_vreg < nv && is_const[i->src_vreg]) {
+                        emit_lir_load_imm_reg(out, REG_RAX, const_val[i->src_vreg]);
+                    } else {
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    }
                     emit_epilogue(out, ra, need_frame);
                     break;
                 }
@@ -1100,7 +1758,9 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
     }
     free(is_const);
     free(const_val);
+    free(def_cnt);
     free(use_cnt);
+    free(fold_use_cnt);
 }
 
 void lir_dump(LirProgram* prog, FILE* out) {

@@ -1784,3 +1784,43 @@ def main() { a = [1, 2, 3]; for i in a.len { a = [4]; print(a[i]); } return 0; }
 --- asm-count 1 ere in=main
 j(ae|ge) __rt_spell_index_error
 
+=== array-pop-drops-len
+--- runtime-error noeol
+def main() {
+    a = [10, 20, 30];
+    if a.len == 3 {
+        a.pop();
+        print(a[2]);
+    }
+    return 0;
+}
+--- message
+範囲外
+
+=== array-pop-in-loop
+--- runtime-error noeol
+def main() {
+    a = [10, 20, 30];
+    for i in a.len {
+        a.pop();
+        print(a[i]);
+    }
+    return 0;
+}
+--- message
+範囲外
+
+=== array-pop-nested-drops-facts
+--- runtime-error noeol
+def main() {
+    g = [[10, 20, 30]];
+    if g[0].len == 3 {
+        g[0].pop();
+        print(g[0][2]);
+    }
+    return 0;
+}
+--- message
+範囲外
+
+

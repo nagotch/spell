@@ -173,8 +173,8 @@ PAGES = [
     "signature": "class int",
     "intro": [
         "整数は64ビット符号つきで、コンパイラが直接扱う生の値です（箱詰めされません）。"
-        "大きなリテラルもそのまま書けます。オーバーフローは2の補数で巻き戻り、エラーにはなりません。"
-        "ゼロ除算は未定義です（多くの場合クラッシュします）。",
+        "大きなリテラルもそのまま書けます。オーバーフローとゼロ除算は、手元での実行（debug）では位置つきのエラーで停止し、submit モードでは未定義です。"
+        "2の補数で巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code> を使います。",
     ],
     "sections": [
         ("h2", "演算"),
@@ -498,13 +498,15 @@ PAGES = [
         ("h2", "メソッドと演算"),
         ("methods", [
             ("add(x: T)", "要素を追加する。既存の要素なら変化しない", "add"),
+            ("remove(x: T) -> bool", "要素を削除する。要素があったときに真を返す", "remove"),
+            ("erase(x: T) -> bool", "remove の別名", "erase"),
             ("x in s / x not in s", "所属を調べる", "in"),
             ("len", "要素数（s.len）", "len"),
             ("union(other: Set<T>) -> Set<T>", "和集合を新しく作る", "union"),
             ("intersection(other: Set<T>) -> Set<T>", "積集合を新しく作る", "intersection"),
             ("diff(other: Set<T>) -> Set<T>", "差集合を新しく作る", "diff"),
         ]),
-        ("p", "要素には <a href=\"dict.html\">Dict</a> のキーと同じく <code>__hash__</code> と <code>__eq__</code> が必要です。等しい要素は等しいハッシュを返す必要があります。削除メソッドはありません。"),
+        ("p", "要素には <a href=\"dict.html\">Dict</a> のキーと同じく <code>__hash__</code> と <code>__eq__</code> が必要です。等しい要素は等しいハッシュを返す必要があります。"),
         ("p", "条件では空でなければ真です。<code>x@s:</code> による反復は挿入順で、開始時点のスナップショットを使います。反復中に追加した要素はその反復には現れません。"),
         ("example", {"title": "構築と集合演算", "code": "a = Set([1, 2, 1])\nb = Set([2, 3])\na.add(4)\n<< a.len\n<< 2 in a\n<< a.intersection(b).len\nx@a:\n    << x", "stdout": "3\ntrue\n1\n1\n2\n4\n"}),
     ],

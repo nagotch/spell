@@ -37,12 +37,8 @@ Class* class_of(Type* t) {
 }
 
 Class* layout_class(Type* t) {
-    for (int i = 0; i < t->klass->tparam_count && i < MAX_TPARAMS; i++) {
-        if (t->klass->tparam_is_num[i]) {
-            return class_of(t);
-        }
-    }
-    return t->klass;
+    // 総称型の参照はテンプレートを指すので、実体を引いてフィールド型を確定する
+    return t->klass->tparam_count > 0 && t->targ_count > 0 ? class_of(t) : t->klass;
 }
 
 #define CLONE_MEMO_MAX 32768
