@@ -2588,8 +2588,13 @@ static void gen_newarray(Node* node) {
     }
     // [char] は要素が1バイトずつ
     int es = layout_array_elem_stride(node->type);
+    int hdr = layout_array_header_bytes();
+    bool zero_fill = (node->left_child->kind == ND_NUM && node->left_child->val == 0)
+                  && (hdr % es == 0);
     int label = new_label();
-    gen(node->left_child);
+    if (!zero_fill) {
+        gen(node->left_child);
+    }
     gen(node->right_child);
     emit_pop("rax");
     // 負の長さは空配列として扱う（gen_newarray_fresh と同じ）
@@ -2599,33 +2604,53 @@ static void gen_newarray(Node* node) {
     printf(".Lend%d:\n", label);
     label = new_label();
     emit_push("rax");
+    if (zero_fill) {
+        printf("add rax, %d\n", hdr / es);
+        printf("mov rdi, rax\n");
+        if (es == 1) {
+            printf("mov esi, 1\n");
+        } else {
+            printf("mov esi, %d\n", es);
+        }
+        emit_call(label, NULL, 6, "calloc");
+        emit_pop("rcx");
+        // ブロックは [cap][len][要素...]。生成時は cap = len
+        emit_array_header_init("rax", "rcx", "rcx");
+        printf("add rax, %d\n", hdr);
+        emit_push("rax");
+        return;
+    }
     if (es == 1) {
-        printf("add rax, %d\n", layout_array_header_bytes());
+        printf("add rax, %d\n", hdr);
     } else if (es == layout_word_bytes()) {
-        printf("add rax, %d\n", layout_array_header_bytes() / layout_word_bytes());
+        printf("add rax, %d\n", hdr / layout_word_bytes());
         printf("imul rax, %d\n", es);
     } else {
         printf("imul rax, %d\n", es);
-        printf("add rax, %d\n", layout_array_header_bytes());
+        printf("add rax, %d\n", hdr);
     }
-    printf("mov rdi, rax\n");
     printf("mov rdi, rax\n");
     emit_call(label, NULL, 6, "malloc");
     emit_pop("rcx");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "rcx", "rcx");
     emit_pop("rsi");
-    printf("add rax, %d\n", layout_array_header_bytes());
+    printf("add rax, %d\n", hdr);
+    if (es == 1) {
+        emit_push("rax");
+        printf("mov rdi, rax\n");
+        printf("mov rdx, rcx\n");
+        label = new_label();
+        emit_call(label, NULL, 6, "memset");
+        return;
+    }
     emit_push("rax");
     label = new_label();
     printf("mov rdx, rax\n");
     printf(".Lbegin%d:\n", label);
     printf("cmp rcx, 0\n");
     printf("je .Lend%d\n", label);
-    if (es == 1) {
-        printf("mov byte ptr [rdx], sil\n");
-        printf("add rdx, 1\n");
-    } else if (es == 4) {
+    if (es == 4) {
         printf("mov dword ptr [rdx], esi\n");
         printf("add rdx, 4\n");
     } else {
