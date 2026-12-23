@@ -40,6 +40,7 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -133,12 +134,15 @@
   <tr id="m-mul"><td><code>p * n</code></td><td><code>int</code> とのスカラー倍（<code>__mul__</code>）</td></tr>
   <tr id="m-eq"><td><code>p == q / p != q</code></td><td>要素ごとの等価性</td></tr>
   <tr id="m-lt"><td><code>p &lt; q / p &lt;= q</code></td><td>辞書順（x、次に y、次に z の順で比較）</td></tr>
+  <tr id="m-dist2"><td><code>dist2(o: Pos3) -&gt; int / dist2() -&gt; int</code></td><td><code>o</code> との（引数なしは原点との）ユークリッド距離の2乗</td></tr>
+  <tr id="m-manhattan"><td><code>manhattan(o: Pos3) -&gt; int / manhattan() -&gt; int</code></td><td><code>o</code> との（引数なしは原点との）マンハッタン距離（成分の差の絶対値の和）</td></tr>
   <tr id="m-getitem"><td><code>p[i]</code></td><td>成分の読み取り。<code>p[0]</code> が x、<code>p[2]</code> が z。範囲外は検査されない</td></tr>
   <tr id="m-hash"><td><code>__hash__()</code></td><td>成分からのハッシュ。<code>Dict</code> のキーに使える</td></tr>
   <tr id="m-str"><td><code>__str__()</code></td><td>空白区切り（<code>"1 2 3"</code> の形）</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
+  <li><code>dist2</code> と <code>manhattan</code> の計算は <code>int</code> の演算そのもので、範囲を超えても飽和も検査もしません</li>
   <li>入れ子配列への添え字 <code>a[p]</code> は <code>a[p[0]][p[1]][p[2]]</code> と同じです（第0成分が外側）</li>
   <li><code>__bool__</code> は無いため、座標を条件に書くのはコンパイルエラーです</li>
   <li>ゼロ値は <a href="zero_pos3.html">zero_pos3()</a> です</li>
@@ -161,6 +165,22 @@
 1
 2
 3</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 距離</figcaption>
+<pre>p = {1, -2, 3}
+q = {-1, 0, 1}
+&lt;&lt; p.dist2(q)
+&lt;&lt; p.manhattan(q)
+&lt;&lt; p.dist2()
+&lt;&lt; p.manhattan()</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>12
+6
+14
+6</pre>
 </figure>
 <h2 id="search-関係する糖衣構文">関係する糖衣構文</h2>
 <ul>

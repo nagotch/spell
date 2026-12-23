@@ -983,7 +983,7 @@ PAGES = [
     "kind": "クラス",
     "group": "座標と範囲",
     "summary": "二次元座標。リテラル {1, 2} が作る",
-    "keywords": ["座標", "二次元", "グリッド", "position", "ベクトル"],
+    "keywords": ["座標", "二次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
     "signature": "class Pos2 { x: int, y: int }",
     "intro": [
         "グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります"
@@ -1001,6 +1001,8 @@ PAGES = [
             ("p * n", "<code>int</code> とのスカラー倍（<code>__mul__</code>）", "mul"),
             ("p == q / p != q", "要素ごとの等価性", "eq"),
             ("p < q / p <= q", "辞書順（x、次に y の順で比較）", "lt"),
+            ("dist2(o: Pos2) -> int / dist2() -> int", "<code>o</code> との（引数なしは原点との）ユークリッド距離の2乗", "dist2"),
+            ("manhattan(o: Pos2) -> int / manhattan() -> int", "<code>o</code> との（引数なしは原点との）マンハッタン距離（成分の差の絶対値の和）", "manhattan"),
             ("p[i]", "成分の読み取り。<code>p[0]</code> が x、<code>p[1]</code> が y。範囲外は検査されない", "getitem"),
             ("__hash__()", "成分からのハッシュ。<code>Dict</code> のキーに使える", "hash"),
             ("__str__()", "空白区切り（<code>\"1 2\"</code> の形）", "str"),
@@ -1012,6 +1014,8 @@ PAGES = [
               "安全添え字 <code>a?[p]</code> の形もあり、その場合は座標の段も含めて範囲が検査されます。"),
         ("h2", "注意"),
         ("ul", [
+            "<code>dist2</code> と <code>manhattan</code> の計算は <code>int</code> の演算そのもので、"
+            "範囲を超えても飽和も検査もしません",
             "<code>__bool__</code> は無いため、座標を条件に書くのはコンパイルエラーです",
             "ゼロ値は <a href=\"zero_pos2.html\">zero_pos2()</a> で、"
             "<code>Deque&lt;Pos2&gt;()</code> のような引数なし構築の埋め草にも自動で使われます",
@@ -1025,6 +1029,11 @@ PAGES = [
             "title": "座標添え字",
             "code": "g = [[1, 2], [3, 4]]\np = {1, 0}\n<< g[p]\n<< g[{0, 1}]",
             "stdout": "3\n2\n",
+        }),
+        ("example", {
+            "title": "距離",
+            "code": "p = {3, -4}\nq = {0, 1}\n<< p.dist2(q)\n<< p.manhattan(q)\n<< p.dist2()\n<< p.manhattan()",
+            "stdout": "34\n8\n25\n7\n",
         }),
     ],
     "sugar": [
@@ -1042,7 +1051,7 @@ PAGES = [
     "kind": "クラス",
     "group": "座標と範囲",
     "summary": "三次元座標。リテラル {1, 2, 3} が作る",
-    "keywords": ["座標", "三次元", "グリッド", "position", "ベクトル"],
+    "keywords": ["座標", "三次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
     "signature": "class Pos3 { x: int, y: int, z: int }",
     "intro": [
         "<a href=\"pos2.html\">Pos2</a> の三次元版です。式の位置で <code>{1, 2, 3}</code> と書くとこの型のリテラルになります。"
@@ -1060,12 +1069,16 @@ PAGES = [
             ("p * n", "<code>int</code> とのスカラー倍（<code>__mul__</code>）", "mul"),
             ("p == q / p != q", "要素ごとの等価性", "eq"),
             ("p < q / p <= q", "辞書順（x、次に y、次に z の順で比較）", "lt"),
+            ("dist2(o: Pos3) -> int / dist2() -> int", "<code>o</code> との（引数なしは原点との）ユークリッド距離の2乗", "dist2"),
+            ("manhattan(o: Pos3) -> int / manhattan() -> int", "<code>o</code> との（引数なしは原点との）マンハッタン距離（成分の差の絶対値の和）", "manhattan"),
             ("p[i]", "成分の読み取り。<code>p[0]</code> が x、<code>p[2]</code> が z。範囲外は検査されない", "getitem"),
             ("__hash__()", "成分からのハッシュ。<code>Dict</code> のキーに使える", "hash"),
             ("__str__()", "空白区切り（<code>\"1 2 3\"</code> の形）", "str"),
         ]),
         ("h2", "注意"),
         ("ul", [
+            "<code>dist2</code> と <code>manhattan</code> の計算は <code>int</code> の演算そのもので、"
+            "範囲を超えても飽和も検査もしません",
             "入れ子配列への添え字 <code>a[p]</code> は <code>a[p[0]][p[1]][p[2]]</code> と同じです（第0成分が外側）",
             "<code>__bool__</code> は無いため、座標を条件に書くのはコンパイルエラーです",
             "ゼロ値は <a href=\"zero_pos3.html\">zero_pos3()</a> です",
@@ -1074,6 +1087,11 @@ PAGES = [
             "title": "基本",
             "code": "p = {1, 2, 3}\n<< p + {10, 20, 30}\n<< p * 2\n<< p[2]\n<< p.x\n<< p.y\n<< p.z",
             "stdout": "11 22 33\n2 4 6\n3\n1\n2\n3\n",
+        }),
+        ("example", {
+            "title": "距離",
+            "code": "p = {1, -2, 3}\nq = {-1, 0, 1}\n<< p.dist2(q)\n<< p.manhattan(q)\n<< p.dist2()\n<< p.manhattan()",
+            "stdout": "12\n6\n14\n6\n",
         }),
     ],
     "sugar": [

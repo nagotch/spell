@@ -2241,6 +2241,26 @@ class Pos2 {
         return !(o < self);
     }
 
+    # 距離（float が無いので、ユークリッド距離は2乗のまま返す）と
+    # マンハッタン距離。引数なしは原点から。あふれは int の演算のまま
+    def dist2(self) -> int {
+        return self.x * self.x + self.y * self.y;
+    }
+
+    def dist2(self, o: Pos2) -> int {
+        dx = self.x - o.x;
+        dy = self.y - o.y;
+        return dx * dx + dy * dy;
+    }
+
+    def manhattan(self) -> int {
+        return abs(self.x) + abs(self.y);
+    }
+
+    def manhattan(self, o: Pos2) -> int {
+        return abs(self.x - o.x) + abs(self.y - o.y);
+    }
+
     def __hash__(self) -> int {
         h = 5381;
         h = h * 33 + self.x;
@@ -2308,6 +2328,26 @@ class Pos3 {
 
     def __le__(self, o: Pos3) -> bool {
         return !(o < self);
+    }
+
+    # Pos2 と同じ距離の組
+    def dist2(self) -> int {
+        return self.x * self.x + self.y * self.y + self.z * self.z;
+    }
+
+    def dist2(self, o: Pos3) -> int {
+        dx = self.x - o.x;
+        dy = self.y - o.y;
+        dz = self.z - o.z;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    def manhattan(self) -> int {
+        return abs(self.x) + abs(self.y) + abs(self.z);
+    }
+
+    def manhattan(self, o: Pos3) -> int {
+        return abs(self.x - o.x) + abs(self.y - o.y) + abs(self.z - o.z);
     }
 
     def __hash__(self) -> int {

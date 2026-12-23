@@ -5231,6 +5231,15 @@ fi
 rm -rf "$ceil_zero_dir"
 n=$((n+1))
 
+# step 279: Pos2 / Pos3 の距離。dist2 はユークリッド距離の2乗、
+# manhattan は成分の差の絶対値の和で、引数なしは原点から。
+# 2点の順序に依らず、受け手と引数は書き換わらない。32 bit を超える
+# 値もそのまま int で求まる
+one_io_test "def main() { p = {3, -4}; q = {0, 1}; print(p.dist2(q), q.dist2(p), p.manhattan(q), q.manhattan(p)); print(p.dist2(), p.manhattan(), p.dist2(p), p.manhattan(p)); print(p); print(q); return 0; }" "" "34 34 8 8\n25 7 0 0\n3 -4\n0 1\n"
+one_io_test "def main() { p = {1, -2, 3}; q = {-1, 0, 1}; print(p.dist2(q), q.dist2(p), p.manhattan(q), q.manhattan(p)); print(p.dist2(), p.manhattan(), p.dist2(p), p.manhattan(p)); print(p); print(q); return 0; }" "" "12 12 6 6\n14 6 0 0\n1 -2 3\n-1 0 1\n"
+one_io_test "def main() { p = {1000000000, -1000000000}; q = {-1000000000, 1000000000}; print(p.dist2(), p.manhattan(q), p.dist2({0, 0})); r = {1000000000, 1000000000, -1000000000}; print(r.dist2(), r.manhattan()); return 0; }" "" "2000000000000000000 4000000000 2000000000000000000\n3000000000000000000 3000000000\n"
+one_io_test "def main() { s = 0; for d in DIR8 { s = s * 10 + d.dist2() + d.manhattan(); } print(s, {2, 3}.manhattan({1, 1} + {1, 0})); return 0; }" "" "24242424 2\n"
+
 echo $(($n-$fail_count)) / $n tests passed.
 if [ $fail_count -eq 0 ]; then
     exit 0
