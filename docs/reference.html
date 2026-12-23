@@ -1224,7 +1224,8 @@ print(dp[1], dp[2], dp[1] + INF)</pre>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）</td></tr>
-  <tr><td><code>s[i]</code>（<code>__getitem__</code>）</td><td>i 番目の文字だけからなる長さ1の <code>str</code> を返す。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー。添字への代入はできない（<code>__setitem__</code> は無い）</td></tr>
+  <tr><td><code>s[i]</code>（<code>__getitem__</code>）</td><td>i 番目の文字だけからなる長さ1の <code>str</code> を返す。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー</td></tr>
+  <tr><td><code>s[i] = v</code>（<code>__setitem__</code>）</td><td>i 番目の文字を <code>v</code> の先頭の文字で置き換える。負の添え字は末尾から数える。<code>i</code> の範囲外と <code>v</code> が空文字列の場合は実行時エラー（<code>for</code> の書き戻しは空文字列なら何もしない）。<code>v</code> が <code>str</code> 以外ならコンパイルエラー。通常構文の書き込み前に受け手を複製して付け替えるため、リテラルや別名などの共有先は変わらない（評価順は右辺 → 対象 → 添え字 → 格納。ただし <code>__setitem__</code> の直接呼び出しは複製を通らない）。スライスへの代入 <code>s[i:j] = v</code> はコンパイルエラー</td></tr>
   <tr><td><code>s?[i]</code></td><td>安全添え字（配列の節を参照）。要素は通常の <code>s[i]</code> と同じ</td></tr>
   <tr><td><code>s[i:j]</code>（スライス）</td><td>i 以上 j 未満の部分文字列（新しい <code>str</code>）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める（配列の節のスライスを参照）</td></tr>
   <tr><td><code>s * n</code>（<code>__mul__</code>）</td><td><code>s</code> を <code>n</code> 回繰り返した新しい文字列。<code>n</code> が 0 以下なら空文字列。逆向きの <code>n * s</code> は書けない</td></tr>
