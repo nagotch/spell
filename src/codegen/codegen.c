@@ -5924,7 +5924,7 @@ void codegen(Function* prog) {
     }
     printf(".text\n");
     while (prog) {
-        if (prog->klass && prog->klass->tparam_count > 0) {
+        if (prog->tparam_count > 0 || (prog->klass && prog->klass->tparam_count > 0)) {
             prog = prog->next;
             continue;
         }

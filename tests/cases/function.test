@@ -960,3 +960,31 @@ touch(41)
 1 0 3 -1
 42
 
+=== generic-functions-basic
+--- run
+def identity<T>(x: T) -> T:
+    return x
+
+def pair_first<A, B>(a: A, b: B) -> A:
+    return a
+
+def swap_pair<A, B>(p: (A, B)) -> (B, A):
+    return (p[1], p[0])
+
+def main():
+    print(identity(42))
+    print(identity("hello"))
+    print(identity(3.5))
+    print(pair_first(10, "ignored"))
+    s = swap_pair((1, "two"))
+    print(s[0], s[1])
+    print(zero_float())
+    return 0
+--- out
+42
+hello
+3.5
+10
+two 1
+0
+

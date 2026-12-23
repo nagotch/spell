@@ -1123,6 +1123,13 @@ struct Function {
     // クラス本体の `if`の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;
+    // ジェネリック関数・メソッドの型パラメータと実体化情報
+    char* tparams[MAX_TPARAMS];
+    int tparam_lens[MAX_TPARAMS];
+    int tparam_count;
+    Function* fn_origin;
+    Type* fn_targs[MAX_TPARAMS];
+    int fn_targ_count;
 };
 
 typedef struct LVar LVar;
@@ -1182,6 +1189,7 @@ extern char* src;
 extern char* src_name;
 
 extern Class* parsing_klass;
+extern Function* parsing_func;
 
 extern Type ty_int;
 extern Type ty_inf;
@@ -1212,6 +1220,7 @@ Type* find_type_alias(char* name, int len);
 // 数値の型引数が宣言の範囲に入っているかを検査する。tok は書かれた
 // 位置で、実体化で初めて値が決まった場合は NULL
 void check_num_targ(Class* klass, int index, long val, Token* tok);
+Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count);
 // 数値の型パラメータの条件に使える二項演算子か
 bool tparam_cond_op(BinOp op);
 bool type_strict_equals(Type* a, Type* b);

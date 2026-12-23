@@ -2926,7 +2926,7 @@ static Type* parse_type_head(bool elem_head) {
     }
     int tparam = tparam_index(ident);
     if (tparam >= 0) {
-        if (parsing_klass->tparam_is_num[tparam]) {
+        if (!parsing_func && parsing_klass && parsing_klass->tparam_is_num[tparam]) {
             error_at(token_start(ident), token_end(ident), "数値の型パラメータ`%.*s`は型としては使えません", ident->len, ident->str);
         }
         return tparam_type(ident);

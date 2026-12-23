@@ -6234,7 +6234,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     }
     // 引数の期待型を先に用意する（引数位置のラムダの型を決めるため）
     Type* expected_list[MAX_PARAMS] = {};
-    if (callee) {
+    if (callee && callee->tparam_count == 0) {
         for (int i = 0; i < callee->nparams && i < MAX_PARAMS; i++) {
             expected_list[i] = callee->param_types[i];
         }
@@ -6493,6 +6493,32 @@ static Type* check_funcall(Node* node, Type* expected) {
     }
     if (nargs != callee->nparams) {
         error_node(node, "関数`%.*s`の引数は%d個ですが、%d個が指定されています", node->len, node->name, callee->nparams, nargs);
+    }
+    if (callee->tparam_count > 0 && !callee->fn_origin) {
+        Class dummy = {};
+        dummy.tparam_count = callee->tparam_count;
+        for (int i = 0; i < callee->tparam_count; i++) {
+            dummy.tparams[i] = callee->tparams[i];
+            dummy.tparam_lens[i] = callee->tparam_lens[i];
+        }
+        Type* gtargs[MAX_TPARAMS] = {};
+        if (node->ctor_targ_count > 0) {
+            for (int i = 0; i < node->ctor_targ_count && i < callee->tparam_count; i++) {
+                gtargs[i] = node->ctor_targs[i];
+            }
+        } else {
+            for (int i = 0; i < nargs && i < callee->nparams && i < MAX_PARAMS; i++) {
+                if (callee->param_types[i]) {
+                    unify_type(callee->param_types[i], arg_types[i], &dummy, gtargs);
+                }
+            }
+        }
+        for (int i = 0; i < callee->tparam_count; i++) {
+            if (!gtargs[i]) {
+                gtargs[i] = &ty_int;
+            }
+        }
+        callee = instantiate_func(callee, gtargs, callee->tparam_count);
     }
     Node* arg_cur = node->args;
     for (int i = 0; i < nargs && i < callee->nparams && i < MAX_PARAMS; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
@@ -7312,6 +7338,7 @@ static int tc_nested_depth = 0;
 // `__lt__` 判定の時点でオンデマンド検査して戻り型を確定する
 static void check_function_body_nested(Function* fn) {
     if (!fn || fn->tc_done || fn->tc_in_progress || fn->is_lambda || fn->memo
+            || fn->tparam_count > 0
             || (fn->klass && fn->klass->tparam_count > 0)) {
         return;
     }
@@ -11902,14 +11929,14 @@ void typecheck(Function* prog) {
         }
     }
     for (Function* fn = prog; fn; fn = fn->next) {
-        if (fn->klass && fn->klass->tparam_count > 0) {
+        if (fn->tparam_count > 0 || (fn->klass && fn->klass->tparam_count > 0)) {
             continue;
         }
         if (fn->is_lambda) {
             // ラムダ本体は、使われている場所で期待型と一緒に検査する
             continue;
         }
-        if (fn->klass && fn->klass->origin) {
+        if (fn->fn_origin || (fn->klass && fn->klass->origin)) {
             // ジェネリクスの実体化メソッドは後段で、呼び出されたもの
             // だけを検査する。実体化したクラスの全メソッドを
             // 一律に検査すると、使わないメソッドが要求する dunder
@@ -11940,7 +11967,7 @@ void typecheck(Function* prog) {
     while (progress) {
         progress = false;
         for (Function* fn = prog; fn; fn = fn->next) {
-            if (!fn->klass || !fn->klass->origin || fn->is_lambda) {
+            if ((!fn->fn_origin && (!fn->klass || !fn->klass->origin)) || fn->is_lambda) {
                 continue;
             }
             if (!fn->tc_wanted || fn->tc_done) {
@@ -11953,7 +11980,7 @@ void typecheck(Function* prog) {
     }
 
     for (Function* fn = prog; fn; fn = fn->next) {
-        if (fn->klass && fn->klass->tparam_count > 0) {
+        if (fn->tparam_count > 0 || (fn->klass && fn->klass->tparam_count > 0)) {
             continue;
         }
         // 実体化クローンのうち一度も呼ばれず本体が検査されなかった

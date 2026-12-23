@@ -425,8 +425,16 @@ Node* declare_input_var(Token* tok) {
     return target;
 }
 
-// 解析中のクラスの型パラメータなら、その番号を返す（なければ -1）
+extern Function* parsing_func;
+Function* parsing_func = NULL;
+
+// 解析中の関数またはクラスの型パラメータなら、その番号を返す（なければ -1）
 int tparam_index(Token* tok) {
+    for (int i = 0; parsing_func && i < parsing_func->tparam_count && i < MAX_TPARAMS; i++) {
+        if (parsing_func->tparam_lens[i] == tok->len && !memcmp(tok->str, parsing_func->tparams[i], tok->len)) {
+            return i;
+        }
+    }
     for (int i = 0; parsing_klass && i < parsing_klass->tparam_count && i < MAX_TPARAMS; i++) {
         if (parsing_klass->tparam_lens[i] == tok->len && !memcmp(tok->str, parsing_klass->tparams[i], tok->len)) {
             return i;
@@ -2401,6 +2409,24 @@ static Function* function(Class* klass) {
     }
     char* name = tok->str;
     int len = tok->len;
+    Function temp_func = {};
+    Function* saved_parsing_func = parsing_func;
+    if (consume("<")) {
+        do {
+            Token* tp = consume_ident();
+            if (!tp) {
+                error_at(token_start(token), token_end(token), "型パラメータ名が必要です");
+            }
+            if (temp_func.tparam_count >= MAX_TPARAMS) {
+                error_at(token_start(tp), token_end(tp), "型パラメータは%d個までです", MAX_TPARAMS);
+            }
+            temp_func.tparams[temp_func.tparam_count] = tp->str;
+            temp_func.tparam_lens[temp_func.tparam_count] = tp->len;
+            temp_func.tparam_count++;
+        } while (consume(","));
+        expect(">");
+        parsing_func = &temp_func;
+    }
     if (!consume("(")) {
         expect("(");
     }
@@ -2424,7 +2450,13 @@ static Function* function(Class* klass) {
         expect("{");
         body = NULL;
     }
+    parsing_func = saved_parsing_func;
     Function* func = calloc(1, sizeof(Function));
+    func->tparam_count = temp_func.tparam_count;
+    for (int i = 0; i < temp_func.tparam_count; i++) {
+        func->tparams[i] = temp_func.tparams[i];
+        func->tparam_lens[i] = temp_func.tparam_lens[i];
+    }
     func->name = name;
     func->len = len;
     func->name_tok = tok;
