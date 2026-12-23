@@ -2591,8 +2591,21 @@ static Function* function(Class* klass) {
         error_at(token_start(tok), token_end(tok), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
     }
     Type* return_type = NULL;
+    bool returns_place = false;
     if (consume("->")) {
+        if (token->kind == TK_IDENT && token->len == 2 && !memcmp(token->str, "rw", 2)) {
+            if (!klass || len != 6 || memcmp(name, "__at__", 6)) {
+                error_at(token_start(token), token_end(token), "`-> rw 型` はクラスの`__at__`にだけ書けます");
+            }
+            token = token->next;
+            returns_place = true;
+        }
         return_type = parse_return_type();
+        if (returns_place) {
+            return_type = addr_type(return_type);
+        }
+    } else if (klass && len == 6 && !memcmp(name, "__at__", 6)) {
+        error_at(token_start(tok), token_end(tok), "`__at__`には戻り値の型を`-> rw 型`で書いてください");
     }
     Node* body;
     if (consume("{")) {
@@ -2617,6 +2630,7 @@ static Function* function(Class* klass) {
     func->body = body;
     func->nparams = nparams;
     func->return_type = return_type;
+    func->returns_place = returns_place;
     memcpy(func->param_tokens, param_tokens, sizeof(param_tokens));
     memcpy(func->param_types, param_types, sizeof(param_types));
     memcpy(func->param_borrow, param_borrow, sizeof(param_borrow));

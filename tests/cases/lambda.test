@@ -370,10 +370,9 @@ def main() { a = ["hi"]; f = x => x * 2; b = a.map(f); return 0; }
 int と既定しました
 
 === s172-16
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def id(x) { return x; } def main() { a = [1, 2]; b = a.map(id); return 0; }
---- message
-型注釈が必要です
 
 === s172-17
 --- error noeol
@@ -473,46 +472,44 @@ def main() { a = [1, 2, 3].filter(p); return 0; } def p(x: int) { return x * 2; 
 期待される型`fn(int) -> bool`に合うオーバーロードがありません
 
 === s172-33
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def neg_u(x) { return -x; } def main() { a = [3, 1, 2].sorted_by(neg_u); return 0; }
---- message
-型注釈が必要です
 
 === s172-34
 --- error noeol
 def f(x) { return x + 1; } def main() { g = f; h: fn(str) -> int = g; a = ["a"].map(h); return 0; }
 --- message
-型注釈が必要です
+`fn(int) -> int`が代入されています
 
 === s172-35
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def f(x) { return x.len; } def main() { a = ["a", "bb"].map(f); return 0; }
---- message
-型注釈が必要です
 
 === s172-36
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- runtime-error noeol
 def f(x) { return x + 1; } def main() { a = ["a", "bb"].sorted_by(f); return 0; }
 --- message
-型注釈が必要です
+文字演算には長さ1の文字列が必要です
 
 === s172-37
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def p(x) { return x.len > 1; } def main() { a = ["a", "bb"].filter(p); return 0; }
---- message
-型注釈が必要です
 
 === s172-38
 --- error noeol
 def f(x) { return x.len; } def main() { g = f; a = ["a", "bb"].map(g); return 0; }
 --- message
-型注釈が必要です
+の型が決まりません
 
 === s172-39
 --- error noeol
 def p(x) { return x.len > 1; } def main() { g = p; a = ["a", "bb"].filter(g); return 0; }
 --- message
-型注釈が必要です
+の型が決まりません
 
 === s172-40
 --- error noeol

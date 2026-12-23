@@ -76,31 +76,31 @@ def main() { if (!!false) { return 1; } return 42; }
 # 値なし return と値あり return の混合は順序に
 # よらずエラー（値なしが先だと型だけ確定して無言で通っていた）
 --- error noeol
-def f(x) { ?x>3: return; return 5; } def main() { return 0; }
+def f(x) { ?x>3: return; return 5; } def main() { f(1); return 0; }
 --- message
 前に値なしで return しているため戻り値はありませんが、`int`が返されています
 
 === s136-2
 --- error noeol
-def f(x) { ?x>3: return 5; return; } def main() { return 0; }
+def f(x) { ?x>3: return 5; return; } def main() { f(1); return 0; }
 --- message
 の戻り値は`int`ですが、値なしで return しています
 
 === s136-3
 --- error noeol
-def f(x) { if (x > 3) { return; } else { return 5; } } def main() { return 0; }
+def f(x) { if (x > 3) { return; } else { return 5; } } def main() { f(1); return 0; }
 --- message
 前に値なしで return しているため戻り値はありませんが、`int`が返されています
 
 === s136-4
 --- error noeol
-def f(x) { ?x>3: <-; return 5; } def main() { return 0; }
+def f(x) { ?x>3: <-; return 5; } def main() { f(1); return 0; }
 --- message
 前に値なしで return しているため戻り値はありませんが、`int`が返されています
 
 === s136-5
 --- error noeol
-def f(x) { ?x>3: return; <- 5; } def main() { return 0; }
+def f(x) { ?x>3: return; <- 5; } def main() { f(1); return 0; }
 --- message
 前に値なしで return しているため戻り値はありませんが、`int`が返されています
 

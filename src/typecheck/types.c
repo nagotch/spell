@@ -636,6 +636,9 @@ static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
 // 同じく int の値として扱う。配列の中の置換は再帰本体が担い、
 // [char] の形は崩さない
 Type* subst_type(Type* t, Class* tmpl, Type* targs[]) {
+    if (!tmpl) {
+        return t;
+    }
     Type* r = subst_type_rec(t, tmpl, targs);
     if (r && r->kind == TY_CHAR) {
         return &ty_int;

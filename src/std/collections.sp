@@ -179,6 +179,11 @@ class Dict<K, V> {
         return v;
     }
 
+    def __at__(self, key: K) -> rw V {
+        e = self.__probe_update__(key);
+        return self.vs[e];
+    }
+
     def __setitem__(self, key: K, v: V) {
         # mixed_hash と find_slot の中身をここへ埋め込んである（has と
         # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
@@ -996,6 +1001,10 @@ class Deque<T> {
     }
 
     def __getitem__(self, i: int) -> T {
+        return self.buf[(self.head + i) & (self.buf.len - 1)];
+    }
+
+    def __at__(self, i: int) -> rw T {
         return self.buf[(self.head + i) & (self.buf.len - 1)];
     }
 

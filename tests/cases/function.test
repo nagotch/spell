@@ -481,11 +481,10 @@ def zero_int() -> int { return 5; } def main() { return zero_int(); }
 関数`zero_int()`は既に定義されています
 
 === s91-13
-# 曖昧な呼び出しと、合う候補がない呼び出しはエラー
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def g(v) -> int { return f(v); } def main() { return g(1); }
---- message
-呼び出しが曖昧です
+--- exit 1
 
 === s91-14
 --- error noeol
@@ -996,4 +995,22 @@ def main():
     print(f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32))
 --- out
 33
+
+=== comprehension-discard-in-function
+# 関数内の内包表記で `_` を捨て変数にしても、フレームを壊さない
+--- run
+def solve():
+    adj: [[int]] = [[] for _ in 3]
+    adj[0] <- 1
+    def dfs(v: int) -> int:
+        r = 1
+        for u in adj[v]: r += dfs(u)
+        return r
+    print(dfs(0))
+    pairs = [1 for _ in 3 if true]
+    print(pairs)
+solve()
+--- out
+2
+1 1 1
 

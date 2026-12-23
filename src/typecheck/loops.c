@@ -174,6 +174,8 @@ static bool is_borrowable_place(Node* node) {
         case ND_LVAR:
         case ND_GVAR:
             return true;
+        case ND_UNARY:
+            return node->place_done && node->op.unop == OP_DEREF;
         case ND_MEMBER:
             return !node->func && is_borrowable_place(node->left_child);
         case ND_INDEX:
@@ -980,6 +982,8 @@ bool is_assignable_place(Node* node) {
         case ND_GVAR:
         case ND_CAPVAR:
             return true;
+        case ND_UNARY:
+            return node->place_done && node->op.unop == OP_DEREF;
         case ND_MEMBER:
             return !node->func && is_assignable_place(node->left_child);
         case ND_INDEX:
@@ -2331,7 +2335,80 @@ static Type* check_zip_for(Node* node) {
 // 範囲・プロトコルのどの経路でも、ループより前に1回だけ動く。
 // 増分は本体の先頭で分解・束縛の直後に置くため、continue /
 // break で添字がずれることはない）
+// 本体がループ変数（分解の葉）へ代入するか
+static bool loop_writes_back(Node* node) {
+    if (node->unpack_stmt) {
+        for (Node* t = node->unpack_stmt->body; t; t = t->next) {
+            Node* leaf = t->kind == ND_ASSIGN ? t->left_child : t;
+            if (leaf->name && find_var_assign(node->then, leaf)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return node->left_child && find_var_assign(node->then, node->left_child);
+}
+
+static bool has_return(Node* node) {
+    if (!node || node->kind == ND_LAMBDA) {
+        return false;
+    }
+    return node->kind == ND_RETURN || has_return(node->left_child) || has_return(node->right_child)
+        || has_return(node->cond) || has_return(node->then) || has_return(node->els)
+        || has_return(node->init) || has_return(node->inc) || has_return(node->body)
+        || has_return(node->next);
+}
+
+// 書き戻すループの反復対象がクラスの添え字をまたぐときは、場所へ下ろす
+static bool lower_loop(Node* node, Type** result) {
+    Node** slots[8];
+    int n = 0;
+    if (is_zip_header(node->init)) {
+        Node** link = &node->init->args;
+        for (; *link && n < 8; link = &(*link)->next) {
+            slots[n++] = link;
+        }
+    } else if (node->init && node->init->kind == ND_MEMBER && node->init->len == 4
+            && !memcmp(node->init->name, "enum", 4)) {
+        slots[n++] = &node->init->left_child;
+    } else {
+        slots[n++] = &node->init;
+    }
+    bool lower = false;
+    for (int i = 0; i < n; i++) {
+        Node* iter = *slots[i];
+        lower = lower || (iter && place_needs_lowering(iter, PLACE_VIEW)
+            && place_value_like(place_peek_type(iter)) && place_borrow_kind(iter) != BORROW_RO);
+    }
+    if (!lower || !loop_writes_back(node)) {
+        return false;
+    }
+    Lowering lw;
+    place_init(&lw);
+    for (int i = 0; i < n; i++) {
+        Node* iter = *slots[i];
+        if (place_needs_lowering(iter, PLACE_VIEW) && place_value_like(place_peek_type(iter))) {
+            Node* next = iter->next;
+            iter->next = NULL;
+            *slots[i] = place_lower(iter, PLACE_VIEW, &lw);
+            (*slots[i])->next = next;
+        }
+    }
+    if (lw.post && has_return(node->then)) {
+        error_node(node, "`__at__`の無いクラスの要素を書き換えるループの中では`return`できません");
+    }
+    Node* loop = create_node(ND_FOR);
+    *loop = *node;
+    loop->next = NULL;
+    *result = place_finish(node, &lw, loop);
+    return true;
+}
+
 Type* check_for(Node* node) {
+    Type* lowered = NULL;
+    if (lower_loop(node, &lowered)) {
+        return lowered;
+    }
     if (is_zip_header(node->init)) {
         return check_zip_for(node);
     }

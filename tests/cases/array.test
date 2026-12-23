@@ -301,11 +301,11 @@ def main() { x = 5; y = x[0:1]; return 0; }
 スライスは配列と文字列にだけ使えます
 
 === s85-12
-# 対象の型が分からない場合はエラー（注釈で明示する）
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def f(s) { return s[0:2]; } def main() { print(f("abc")); return 0; }
---- message
-スライスの対象の型が分かりません
+--- out
+ab
 
 === s85-13
 # 境界は int でなければならない
@@ -362,18 +362,15 @@ def main() { >>> s[-1]; return 0; }
 個数に負の数は指定できません
 
 === s90-1
-# 型が分からない対象への安全添え字は、範囲チェックなしで
-# 通さず位置つきエラーにする（単独形と比較形の両方）
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def g(x) { b = x?[0]; return 0; } def main() { return g([1, 2]); }
---- message
-型が分からない値に安全添え字は使えません
 
 === s90-2
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def g(x) { if (x?[0] == 1) { return 1; } return 0; } def main() { return g([1, 2]); }
---- message
-型が分からない値に安全添え字は使えません
+--- exit 1
 
 === s90-3
 # 未知のエスケープと、不正な `\x` は位置つきエラー
@@ -547,13 +544,11 @@ def main() { a = [1, 2]; print(a.sum(0, 1)); return 0; }
 の引数は0個か範囲1個ですが、2個が指定されています
 
 === s164-6
-# 再帰クラスを型不明で受けても、
-# フィールド経由では子孫の [int] へ届けない（型不明値への
-# フィールドアクセス自体がエラー）
---- error noeol
+# 再帰クラスを注釈なし引数で受けても値の規則は変わらない
+--- run noeol
 class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [Node]) { self.values = v; self.children = c; } } def unknown_mut(x) { x.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [])]); print(root.children[0].values.sum(0..2)); unknown_mut(root); return 0; }
---- message
-型が分からない値にフィールド`children`は使えません
+--- out
+7
 
 === s156-9
 # 分解代入。Pos2 / Pos3 は静的に、配列は実行時に長さを
@@ -1353,7 +1348,7 @@ class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v; } def bump(s
 # 要素アドレスの逃避（ポインタ・rw 要素引数）と型不明の引数への
 # 逃避では、キャッシュを禁止して直接計算に倒すため古くならない
 --- run
-def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown_mut2(x) { x[0][0] = 99; } def main() { a = [1, 2, 3]; print(a.sum(0..3)); p = &a[0]; *p = 10; print(a.sum(0..3)); b = [1, 2, 3]; print(b.sum(0..3)); setelem(b[1]); print(b.sum(0..3)); c = [1, 2, 3]; print(c.sum(0..3)); unknown_mut(c); print(c); print(c.sum(0..3)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); unknown_mut2(g); print(g[0].sum(0..2)); return 0; }
+def setelem(rw x: int) { x = 50; } def unknown_mut(rw x) { x[0] = 99; } def unknown_mut2(rw x) { x[0][0] = 99; } def main() { a = [1, 2, 3]; print(a.sum(0..3)); p = &a[0]; *p = 10; print(a.sum(0..3)); b = [1, 2, 3]; print(b.sum(0..3)); setelem(b[1]); print(b.sum(0..3)); c = [1, 2, 3]; print(c.sum(0..3)); unknown_mut(c); print(c); print(c.sum(0..3)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); unknown_mut2(g); print(g[0].sum(0..2)); return 0; }
 --- out
 6
 15
@@ -1371,7 +1366,7 @@ def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown
 # 入れ子添字・型不明経由のいずれも要素ストアの無効化を通る。
 # 個数形は新しい配列を作るのでキャッシュは最初から無い
 --- run
-def unknown_in(x) { >> x[0]; } def main() { a = [1, 2]; print(a.sum(0..2)); >> a[0]; print(a.sum(0..2)); >> a[1], a[0]; print(a.sum(0..2)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); >> g[0][1]; print(g[0].sum(0..2)); >> n, b[n]; print(b.sum(0..3)); unknown_in(a); print(a.sum(0..2)); return 0; }
+def unknown_in(rw x) { >> x[0]; } def main() { a = [1, 2]; print(a.sum(0..2)); >> a[0]; print(a.sum(0..2)); >> a[1], a[0]; print(a.sum(0..2)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); >> g[0][1]; print(g[0].sum(0..2)); >> n, b[n]; print(b.sum(0..3)); unknown_in(a); print(a.sum(0..2)); return 0; }
 --- stdin
 9
 8 7
@@ -1528,8 +1523,8 @@ def main() {
 42
 
 === s197-3
-# 型不明の書き込み後は、現在の成分スロットが指す値を複製する。
---- run
+# 注釈なし引数でもタプルの要素は書き換えられない
+--- error noeol
 def replace(p, child) {
     p[0] = child;
     return 0;
@@ -1540,8 +1535,8 @@ def main() {
     u = t;
     print(t, u);
 }
---- out
-((6, 7), 3) ((6, 7), 3)
+--- message
+タプルの要素は書き換えられません
 
 === s197-4
 # 左からの評価と、後続成分の副作用より前の格納。
@@ -1740,4 +1735,136 @@ def main() { a: [int] = []; print(a.pop()); }
 --- message
 添え字が範囲外
 
+
+=== place-dict
+# 辞書の中の配列への複合代入・chmin・交換・rw 引数・for の書き戻し
+--- run
+def bump(rw a: [int]):
+    a[0] += 100
+    a <- 4
+d = Dict<str, [int]>(() => [0, 0, 0])
+d["a"][1] += 5
+d["a"][1]++
+print(chmax(d["a"][2], 9), chmin(d["a"][2], 7), d["a"])
+d["a"][0] <-> d["a"][1]
+print(d["a"])
+bump(d["a"])
+print(d["a"])
+for v in d["a"]: v += 1
+print(d["a"])
+for i, v in d["b"].enum: v = i * 10
+print(d["b"])
+e = Dict<int, int>(zero_int)
+e[1] = 5
+print(chmin(e[1], 3), chmin(e[1], 4), chmax(e[2], 4), e[1], e[2])
+n = Dict<int, [[int]]>(() => [[2, 1]])
+n[0][0].sort()
+n[0][0] <- 9
+bump(n[0][0])
+print(n[0])
+dd = Dict<int, Dict<int, [int]>>(() => Dict<int, [int]>(() => [0]))
+dd[1][2][0] += 3
+print(dd[1][2])
+--- out
+true true 0 6 7
+6 0 7
+106 0 7 4
+107 1 8 5
+0 10 20
+true false true 3 4
+101 2 9 4
+3
+
+=== place-evaluation-order
+# 右辺とキーを先に評価し、場所は最後に取る（右辺が同じ辞書を伸ばす）
+--- run
+g = Dict<int, [int]>(() => [1, 1])
+g[0][0] = 5
+for i in 1..200: g[0][1] += g[i][0]
+g[0][0] = g[1000][0] + 1
+print(g[0])
+--- out
+2 200
+
+=== place-user-class
+# `__at__` のあるクラスと `__setitem__` だけのクラスは同じ結果になる
+--- run
+class Box:
+    data: [[int]]
+    def __init__(self): self.data = [[3, 1, 2], [6, 5, 4]]
+    def __getitem__(self, i: int) -> [int]: return self.data[i]
+    def __at__(self, i: int) -> rw [int]: return self.data[i]
+class Cell:
+    data: [[int]]
+    def __init__(self): self.data = [[3, 1, 2], [6, 5, 4]]
+    def __getitem__(self, i: int) -> [int]: return self.data[i]
+    def __setitem__(self, i: int, v: [int]): self.data[i] = v
+def bump(rw a: [int]): a[0] += 100
+x = Box(); y = Cell()
+x[0][1] += 2; y[0][1] += 2
+x[0][0] <-> x[0][1]; y[0][0] <-> y[0][1]
+x[0][0], x[0][2] = 8, 9; y[0][0], y[0][2] = 8, 9
+x[1] <- 0; y[1] <- 0
+x[1].append(11); y[1].append(11)
+x[1].sort(); y[1].sort()
+bump(x[0]); bump(y[0])
+for v in x[1]: v += 1
+for v in y[1]: v += 1
+print(x[0], x[1])
+print(y[0], y[1])
+--- out
+108 3 9 1 5 6 7 12
+108 3 9 1 5 6 7 12
+
+=== place-deque
+--- run
+q = Deque(int)
+q <- 1
+q <- 2
+q[0] = 5
+q[1] += 10
+print(q[0], q[1])
+--- out
+5 12
+
+=== place-getitem-only
+--- error
+class G:
+    def __init__(self): pass
+    def __getitem__(self, i: int) -> [int]: return [1, 2]
+g = G()
+g[0][1] = 5
+--- message
+`G`型の要素は書き換えられません
+
+=== place-temporary
+--- error
+def f() -> [int]: return [1, 2]
+f()[0] = 5
+--- message
+一時値には書き込めません
+
+=== place-at-local
+--- error
+class V:
+    a: [int]
+    def __init__(self): self.a = [1]
+    def __at__(self, i: int) -> rw int:
+        x = [1]
+        return x[i]
+v = V()
+v[0] = 2
+--- message
+`__at__`は`self`の中の場所
+
+=== place-mutating-method-without-parens
+--- run
+def main() {
+    d = Dict<int,[int]>(() => [0])
+    d[1] = [4, 3]
+    d[1].sort
+    print(d[1][0], d[1][1])
+}
+--- out
+3 4
 

@@ -10,6 +10,12 @@
 
 Type* local_types[1024];
 Function* current_fn;
+// 検査中の（ラムダでない）関数と、検査中の実体（診断の併記用）
+static Function* tc_body_owner;
+static Function* tc_instance;
+// 戻り型が未確定の呼び出し結果を使った回数
+static int tc_unknown_uses;
+static Function* specialize(Node* node, Function* fn, Type** args, int nargs);
 static Type* current_return;
 // 戻り型が未確定のまま値なし return を見た印。値なし
 // return は void への確定として記録し、後続の値あり return を
@@ -252,6 +258,20 @@ static const char* defaulted_lambda_args_suffix(Type* arg_types[], int nargs) {
 // そのジェネリクスクローンは prelude のバッファを指すため、範囲チェック
 // なしに error_at へ渡すと範囲外を読みに行ってしまう
 void error_node(Node* node, char* fmt, ...) {
+    // 実体の検査中のエラーには、起点の呼び出しを併記する
+    static char with_instance[1024];
+    if (tc_instance && tc_instance->instance_tok && strlen(fmt) < 700) {
+        int off = tc_instance->klass ? 1 : 0;
+        char types[256] = "";
+        size_t used = 0;
+        for (int k = off; k < tc_instance->nparams && k < MAX_PARAMS && used < sizeof(types) - 1; k++) {
+            int w = snprintf(types + used, sizeof(types) - used, "%s%s", k == off ? "" : ", ", type_text(tc_instance->param_types[k]));
+            used += w < 0 ? 0 : (size_t)w;
+        }
+        snprintf(with_instance, sizeof(with_instance), "%s（%d行目の呼び出し`%.*s(%s)`の型で検査中）",
+            fmt, tc_instance->instance_tok->line, tc_instance->len, tc_instance->name, types);
+        fmt = with_instance;
+    }
     va_list ap;
     va_start(ap, fmt);
     bool annotate_defaulted = current_fn && current_fn->is_lambda
@@ -427,7 +447,7 @@ static Node* find_capvar_use(Node* node, int env_offset, char* name, int len) {
 // 関数・メソッドを探す。klass が NULL なら通常の関数
 Function* find_callable(Class* klass, char* name, int len) {
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             return fn;
         }
     }
@@ -441,7 +461,7 @@ Function* find_callable(Class* klass, char* name, int len) {
 Function* find_callable_arity(Class* klass, char* name, int len, int nparams) {
     Function* first = NULL;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             if (fn->nparams == nparams) {
                 return fn;
             }
@@ -514,7 +534,7 @@ bool sig_equal(Function* a, Function* b) {
 static int count_callables(Class* klass, char* name, int len) {
     int n = 0;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             n++;
         }
     }
@@ -814,7 +834,7 @@ static void candidates_text(char* buf, size_t cap, Class* klass, char* name, int
     size_t used = 0;
     bool first = true;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
+        if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
             continue;
         }
         int off = fn->klass ? 1 : 0;
@@ -883,7 +903,7 @@ static Function* resolve_callable(Class* klass, char* name, int len,
     Function* loose_fn = NULL;
     int loose_n = 0;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
+        if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
             continue;
         }
         any = true;
@@ -937,12 +957,12 @@ static Function* resolve_method_soft(Node* node, Class* klass, char* name, int l
                                      Type* arg_types[], int nargs, bool* errored) {
     *errored = false;
     if (count_callables(klass, name, len) <= 1) {
-        return find_callable(klass, name, len);
+        return specialize(node, find_callable(klass, name, len), arg_types, nargs);
     }
     ResKind rk;
     Function* fn = resolve_callable(klass, name, len, arg_types, nargs, &rk);
     if (fn) {
-        return fn;
+        return specialize(node, fn, arg_types, nargs);
     }
     if (rk == RES_NO_ARITY) {
         // 個数が合うものが無い場合は、個数エラーの診断を呼び出し側の
@@ -1065,7 +1085,7 @@ static const char* cmp_dunder(BinOp op) {
 }
 
 static Node* prepare_boundary_arg(Node* arg, Type* param);
-static Type* checked_return_type(Function* fn);
+Type* checked_return_type(Function* fn);
 static Type* rewrite_to_mcall(Node* node, Type* lt, Type* rt, const char* name, int len, Function* method) {
     Class* klass = class_of(lt);
     if (method->nparams != 2) {
@@ -2130,6 +2150,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
             Type* margs[1] = { rt };
             ResKind rk;
             Function* method = resolve_callable(class_of(lt), (char*)dunder, 7, margs, 1, &rk);
+            method = specialize(node, method, margs, 1);
             if (method) {
                 return rewrite_to_mcall(node, lt, rt, dunder, 7, method);
             }
@@ -2194,6 +2215,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
             Type* margs[1] = { rt };
             ResKind rk;
             Function* method = resolve_callable(class_of(lt), (char*)cdunder, 6, margs, 1, &rk);
+            method = specialize(node, method, margs, 1);
             if (method) {
                 return rewrite_to_mcall(node, lt, rt, cdunder, 6, method);
             }
@@ -2609,7 +2631,7 @@ static Function* proj_find_eq(Class* klass) {
     int n_untyped = 0;
     int n_other = 0;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass != klass || fn->len != 6 || memcmp(fn->name, "__eq__", 6)) {
+        if (fn->instance_of || fn->klass != klass || fn->len != 6 || memcmp(fn->name, "__eq__", 6)) {
             continue;
         }
         if (fn->nparams != 2) {
@@ -2627,14 +2649,10 @@ static Function* proj_find_eq(Class* klass) {
             n_other++;
         }
     }
-    if (typed) {
-        return typed;
-    }
-    // 型注釈の無い候補が1つだけで、他の候補が無ければそれが解決先
-    if (untyped && n_untyped == 1 && n_other == 0) {
-        return untyped;
-    }
-    return NULL;
+    (void)untyped;
+    (void)n_untyped;
+    (void)n_other;
+    return typed;
 }
 
 static Function* proj_find_hash(Class* klass) {
@@ -3548,98 +3566,54 @@ static Type* check_field_store(Node* target, const Field* field, Type* rhs) {
     return adopt_type(type, rhs);
 }
 
-// `d[k][j] = v` や `d[k][i][j] = v` を、Dict 内部の配列 `d.vs[e]`
-// への直接代入へ書き換える。d[k] の読み取りはコピーを返すため、
-// 書き換えないと変更が辞書へ届かない。d.__probe_update__(k) で
-// 要素番号 e を1回だけ取得し、d.vs[e] へそのまま書き込む。
-static bool try_rewrite_dict_nested_assign(Node* node, Node* lhs, Type* rhs) {
-    Node* inner = lhs;
-    while (inner->left_child && inner->left_child->kind == ND_INDEX) {
-        inner = inner->left_child;
-    }
-    Node* getitem = inner->left_child;
-    if (!getitem) {
-        return false;
-    }
-    if (getitem->kind == ND_BLOCK && getitem->proj_key) {
-        Node* undo = dict_proj_undo(getitem);
-        if (!undo) {
-            return false;
-        }
-        Node* saved_next = getitem->next;
-        *getitem = *undo;
-        getitem->next = saved_next;
-    }
-    if (!dict_read_getitem_base(inner)) {
-        return false;
-    }
-    Node* dict_expr = getitem->left_child;
-    Node* key_expr = getitem->args;
-    Class* dklass = getitem->klass;
-    Type* dict_type = dict_expr ? dict_expr->type : NULL;
-    Type* key_type = key_expr ? key_expr->type : NULL;
-    if (!dict_type || dict_type->kind != TY_CLASS || !key_type || !dklass) {
-        return false;
-    }
-    Field* vs_field = NULL;
-    for (Field* f = dklass->fields; f; f = f->next) {
-        if (f->len == 2 && !memcmp(f->name, "vs", 2)) {
-            vs_field = f;
-            break;
-        }
-    }
-    if (!vs_field) {
-        return false;
-    }
-    Token* tok = node->tok;
-    int d_off = tc_temp_slot();
-    int k_off = tc_temp_slot();
-    int e_off = tc_temp_slot();
-    Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
-    Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
-    Node* probe = dict_opassign_mcall(tc_slot_node(d_off, dict_type, tok),
-            "__probe_update__", 16, tc_slot_node(k_off, key_type, tok), tok);
-    check_node(probe);
-    Node* assign_e = tc_slot_assign(e_off, probe, &ty_int, tok);
-    Node* member = create_node(ND_MEMBER);
-    member->tok = tok;
-    member->left_child = tc_slot_node(d_off, dict_type, tok);
-    member->name = vs_field->name;
-    member->len = vs_field->len;
-    member->klass = dklass;
-    member->offset = vs_field->offset;
-    member->type = vs_field->type;
-    Node* place = create_node(ND_INDEX);
-    place->tok = tok;
-    place->left_child = member;
-    place->right_child = tc_slot_node(e_off, &ty_int, tok);
-    place->type = getitem->type;
-    inner->left_child = place;
+static Type* check_assign(Node* node);
 
+// 呼び出し結果やリテラルの配列へ書いても消えるため、エラーにする
+static void reject_temporary_store(Node* target) {
+    Node* n = target;
+    while (n->kind == ND_INDEX && !(current_fn && current_fn->from_prelude)) {
+        n = n->left_child;
+        bool temporary = n->kind == ND_FUNCALL || n->kind == ND_VCALL || n->kind == ND_ARRAY
+            || n->kind == ND_NEWARRAY || (n->kind == ND_MCALL && !n->place_done);
+        if (temporary && n->type && (n->type->kind == TY_ARRAY || is_str_type(n->type))) {
+            error_node(target, "一時値には書き込めません（変数に入れてから書き換えてください）");
+            return;
+        }
+    }
+}
+
+static Type* check_lowered_assign(Node* node) {
+    Node* lhs = node->left_child;
+    Node* rhs = node->right_child;
+    bool opassign = rhs->kind == ND_BINOP && rhs->left_child == lhs;
+    Lowering lw;
+    place_init(&lw);
+    Node* target = place_lower(lhs, PLACE_STORE, &lw);
+    Node* probe = place_dup(target);
+    Type* expected = NULL;
+    if (probe->kind == ND_INDEX) {
+        Type* bt = check_node(probe->left_child);
+        expected = index_store_expected(bt);
+    } else {
+        expected = check_node(probe);
+    }
     Node* store = create_node(ND_ASSIGN);
-    store->tok = tok;
-    store->left_child = lhs;
-    store->right_child = node->no_bind_copy ? node->right_child : bind_copy(node->right_child, rhs);
-    store->type = rhs;
-    store->no_bind_copy = node->no_bind_copy;
-
-    Node* block = create_node(ND_BLOCK);
-    block->tok = tok;
-    block->type = rhs;
-    assign_d->next = assign_k;
-    assign_k->next = assign_e;
-    assign_e->next = store;
-    block->body = assign_d;
-    if (key_type->kind == TY_ARRAY) {
-        DropVar* dv = calloc(1, sizeof(DropVar));
-        dv->offset = k_off;
-        dv->type = key_type;
-        block->scope_drops = dv;
+    store->tok = node->tok;
+    store->anno = node->anno;
+    store->input_minus = node->input_minus;
+    store->left_child = target;
+    if (opassign) {
+        Node* operand = place_hoist(&lw, rhs->right_child, NULL, true);
+        Node* value = create_node(ND_BINOP);
+        *value = *rhs;
+        value->next = NULL;
+        value->left_child = place_dup(target);
+        value->right_child = operand;
+        store->right_child = value;
+    } else {
+        store->right_child = place_hoist(&lw, rhs, expected, true);
     }
-    Node* saved_next = node->next;
-    *node = *block;
-    node->next = saved_next;
-    return true;
+    return place_finish(node, &lw, store);
 }
 
 static Type* check_assign(Node* node) {
@@ -3671,6 +3645,12 @@ static Type* check_assign(Node* node) {
     // 作り替わっているため、そちらの形もここで先に弾く
     if (node->left_child->kind == ND_TINDEX) {
         error_node(node->left_child, "タプルの要素は書き換えられません");
+    }
+    // クラスの添え字をまたぐ代入先は、右辺とキーを先に評価してから
+    // 場所を取る形へ下ろす
+    if ((node->left_child->kind == ND_INDEX || node->left_child->kind == ND_MEMBER)
+            && place_needs_lowering(node->left_child, PLACE_STORE)) {
+        return check_lowered_assign(node);
     }
     // 複合代入と ++/-- は脱糖で対象ノードが代入先と二項演算の被演算子に
     // 共有される（右辺の左の子と代入先が同一ノード）。対象が添え字・
@@ -3948,6 +3928,7 @@ static Type* check_assign(Node* node) {
             tc_read_fusion_suppress++;
             Type* elem = check_node(lhs);
             tc_read_fusion_suppress--;
+            reject_temporary_store(lhs);
             // inf 型の要素への int の代入は広げる
             if (is_inf_type(elem) && rhs->kind == TY_INT) {
                 node->right_child = widen_to_inf(node->right_child);
@@ -3955,11 +3936,6 @@ static Type* check_assign(Node* node) {
             }
             if (elem->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(elem, rhs)) {
                 error_node(node, "配列の要素は`%s`ですが、`%s`が代入されています%s", type_text(elem), type_text(rhs), defaulted_lambda_suffix_pair(elem, rhs));
-            }
-            if (bt->kind == TY_ARRAY && node->kind == ND_ASSIGN
-                    && !node->opassign_hoisted
-                    && try_rewrite_dict_nested_assign(node, lhs, rhs)) {
-                return rhs;
             }
         }
     } else if (lhs->kind == ND_CAPVAR) {
@@ -4464,43 +4440,79 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
     }
     // 借用引数: __init__ の引数への rw の適用
     if (init) {
+        init = specialize(node, init, arg_types, nargs);
+        node->func = init;
         prepare_boundary_args(node, init, 1);
         apply_borrow_args(node, init, 1);
     }
     return klass->type;
 }
 
-// 期待される関数型が具体的な引数型を要求しているのに、参照先の
-// 名前付き関数の引数に型注釈が無い場合は誤解釈を防ぐため案内エラーにする
-// 
-static bool check_funcref_unannotated_params(Node* node, Function* fn, Type* expected) {
-    if (!expected || expected->kind != TY_FUNC || fn->nparams != expected->func_nparams) {
-        return false;
-    }
-    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
-        Type* et = expected->func_params[i];
-        Type* fp = fn_param(fn, i);
-        if (et && et->kind != TY_UNKNOWN && !type_has_var(et) && fp->kind == TY_UNKNOWN) {
-            error_node(node, "関数`%.*s`の引数%dには型注釈が必要です（`%s`の型注釈を付けるか、ラムダを使ってください）",
-                fn->len, fn->name, i + 1, type_text(et));
-            return true;
-        }
-    }
-    return false;
-}
-
 // 前方参照でも関数値と比較演算子で同じ戻り型を使う。
-static Type* checked_return_type(Function* fn) {
+Type* checked_return_type(Function* fn) {
     Type* ret = effective_return_type(fn);
     if (ret->kind == TY_UNKNOWN && !fn->tc_done) {
         check_function_body_nested(fn);
         ret = effective_return_type(fn);
     }
+    if (ret->kind == TY_UNKNOWN && fn && !fn->is_lambda && !fn->return_type && tc_body_owner) {
+        tc_body_owner->tc_retry = true;
+        tc_unknown_uses++;
+    }
     return ret;
 }
 
 // 関数参照の解決先を記録し、その関数型を返す
-static Type* funcref_type(Node* node, Function* fn) {
+// 数値文脈だけの int 既定のための使用位置解析。
+// 期待型も型注釈もないラムダ引数について、本体の使用が算術・
+// ビット演算・数値比較・論理演算の範囲に収まる場合だけ int と
+// 既定する。添字アクセス・フィールドアクセス・メソッド呼び出し・
+// 呼び出し・分解・ポインタ演算・`in` 右辺などがある場合は既定化しない
+typedef struct {
+    bool saw_numeric;
+    bool saw_disallowed;
+    bool saw_index_member_method;
+} ParamUseInfo;
+
+typedef struct {
+    bool is_cap;
+    int offset;
+    Capture* cap;
+} ParamRefTarget;
+
+static void walk_param_use(Node* node, ParamRefTarget target, ParamUseInfo* info);
+
+// テンプレートを値にするときは、期待される関数型の引数型で実体化する。
+// 期待型が無ければ、ラムダと同じく数値文脈だけの引数を int とする
+static Function* specialize_funcref(Node* node, Function* fn, Type* expected) {
+    Type* args[MAX_PARAMS] = {};
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        if (fn->param_types[i]) {
+            args[i] = fn->param_types[i];
+            continue;
+        }
+        Type* et = expected && expected->kind == TY_FUNC && expected->func_nparams == fn->nparams
+            ? expected->func_params[i] : NULL;
+        if (et && !type_has_unknown(et) && !type_has_var(et)) {
+            args[i] = et;
+            continue;
+        }
+        ParamUseInfo uinfo = {};
+        ParamRefTarget tgt = { false, layout_param_offset(i), NULL };
+        walk_param_use(fn->body, tgt, &uinfo);
+        if (!uinfo.saw_numeric || uinfo.saw_disallowed) {
+            error_node(node, "関数`%.*s`の引数%dの型が決まりません（型注釈を付けるか、関数型が期待される場所で使ってください）", fn->len, fn->name, i + 1);
+            return fn;
+        }
+        args[i] = &ty_int;
+    }
+    return specialize(node, fn, args, fn->nparams);
+}
+
+static Type* funcref_type(Node* node, Function* fn, Type* expected) {
+    if (fn_is_template(fn)) {
+        fn = specialize_funcref(node, fn, expected);
+    }
     node->func = fn;
     node->funcref_deferred = false;
     // 書き換え借用引数は呼び出し規約が違う（スロットのアドレスを
@@ -4532,16 +4544,13 @@ static Type* check_funcref(Node* node, Type* expected) {
         if (!fn) {
             return &ty_unknown;
         }
-        if (check_funcref_unannotated_params(node, fn, expected)) {
-            return &ty_unknown;
-        }
-        return funcref_type(node, fn);
+        return funcref_type(node, fn, expected);
     }
     if (expected && expected->kind == TY_FUNC) {
         Function* found = NULL;
         int nfound = 0;
         for (Function* fn = functions; fn; fn = fn->next) {
-            if (fn->klass || fn->len != node->len || memcmp(fn->name, node->name, node->len)) {
+            if (fn->instance_of || fn->klass || fn->len != node->len || memcmp(fn->name, node->name, node->len)) {
                 continue;
             }
             if (fn->nparams != expected->func_nparams) {
@@ -4572,7 +4581,7 @@ static Type* check_funcref(Node* node, Type* expected) {
             }
         }
         if (nfound == 1) {
-            return funcref_type(node, found);
+            return funcref_type(node, found, expected);
         }
         if (nfound == 0) {
             error_node(node, "関数`%.*s`に、期待される型`%s`に合うオーバーロードがありません", node->len, node->name, type_text(expected));
@@ -4595,23 +4604,6 @@ static Type* check_funcref(Node* node, Type* expected) {
 }
 
 static void finalize_return_value(Node* node, Type* rt);
-
-// 数値文脈だけの int 既定のための使用位置解析。
-// 期待型も型注釈もないラムダ引数について、本体の使用が算術・
-// ビット演算・数値比較・論理演算の範囲に収まる場合だけ int と
-// 既定する。添字アクセス・フィールドアクセス・メソッド呼び出し・
-// 呼び出し・分解・ポインタ演算・`in` 右辺などがある場合は既定化しない
-typedef struct {
-    bool saw_numeric;
-    bool saw_disallowed;
-    bool saw_index_member_method;
-} ParamUseInfo;
-
-typedef struct {
-    bool is_cap;
-    int offset;
-    Capture* cap;
-} ParamRefTarget;
 
 static bool is_param_ref(Node* n, ParamRefTarget target) {
     if (!n) {
@@ -5193,7 +5185,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
     int arity_n = 0;
     Function* arity_fn = NULL;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)
                 && fn->nparams - off == nargs) {
             arity_n++;
             arity_fn = fn;
@@ -5209,7 +5201,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
         size_t used = 0;
         bool first = true;
         for (Function* fn = functions; fn; fn = fn->next) {
-            if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
+            if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
                 continue;
             }
             if (used >= sizeof(arities)) {
@@ -5245,7 +5237,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
         Type* common = NULL;
         bool all_same = true;
         for (Function* fn = functions; fn; fn = fn->next) {
-            if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)
+            if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)
                     || fn->nparams - off != nargs) {
                 continue;
             }
@@ -6037,6 +6029,25 @@ static Node* exchange_store(Node* place, Node* value, Token* tok, bool raw) {
 }
 
 static Type* check_exchange(Node* node) {
+    // クラスの添え字をまたぐ側は先に場所へ下ろす。末端がクラスの添え字
+    // そのものの場合は、下の読み書き（__getitem__ / __setitem__）が受ける
+    PlaceUse uses[2];
+    bool lower = false;
+    for (int i = 0; i < 2; i++) {
+        Node* side = i ? node->right_child : node->left_child;
+        uses[i] = PLACE_STORE;
+        lower = lower || (place_needs_lowering(side, PLACE_STORE) && place_borrow_kind(side) != BORROW_RO);
+    }
+    if (lower) {
+        Lowering lw;
+        place_init(&lw);
+        Node* swap = create_node(ND_EXCHANGE);
+        *swap = *node;
+        swap->next = NULL;
+        swap->left_child = place_lower(node->left_child, uses[0], &lw);
+        swap->right_child = place_lower(node->right_child, uses[1], &lw);
+        return place_finish(node, &lw, swap);
+    }
     Node* places[] = {node->left_child, node->right_child};
     Node* read[2];
     Node* prefix = NULL;
@@ -6178,6 +6189,18 @@ static Type* check_change_extreme(Node* node, bool minimum) {
         return bool_type();
     }
     target->next = NULL;
+    if (place_needs_lowering(target, PLACE_VIEW) && place_borrow_kind(target) != BORROW_RO) {
+        Lowering lw;
+        place_init(&lw);
+        Node* value = place_hoist(&lw, candidate, NULL, false);
+        Node* view = place_lower(target, PLACE_VIEW, &lw);
+        Node* call = create_node(ND_FUNCALL);
+        *call = *node;
+        call->next = NULL;
+        call->args = view;
+        view->next = value;
+        return place_finish(node, &lw, call);
+    }
     tc_read_fusion_suppress++;
     Type* type = check_node(target);
     tc_read_fusion_suppress--;
@@ -6256,7 +6279,84 @@ bool can_print_int_directly(Function* conversion) {
 }
 
 static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v, int nargs, Type* arg_types[], Type* expected);
+
+// rw 引数に渡すクラスの添え字と、配列を書き換えるメソッドの受け手を、
+// 引数の検査より前に場所へ下ろす。下ろしたら真
+static bool lower_call(Node* node, Type** result) {
+    Class* klass = NULL;
+    bool receiver = false;
+    if (node->kind == ND_MCALL) {
+        receiver = place_receiver_needs_lowering(node->left_child, node->name, node->len);
+        Type* obj = place_peek_type(node->left_child);
+        if (!obj || (obj->kind != TY_CLASS && obj->kind != TY_ARRAY)) {
+            return false;
+        }
+        klass = class_of(obj);
+    }
+    int off = klass ? 1 : 0;
+    int nargs = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        nargs++;
+    }
+    unsigned rw = 0;
+    for (Function* fn = functions; fn; fn = fn->next) {
+        if (fn->is_lambda || fn->klass != klass || fn->len != node->len
+                || memcmp(fn->name, node->name, node->len) || fn->nparams - off != nargs) {
+            continue;
+        }
+        for (int i = 0; i < nargs && i + off < MAX_PARAMS; i++) {
+            if (fn->param_borrow[i + off] == BORROW_RW) {
+                rw |= 1u << i;
+            }
+        }
+    }
+    bool lower = receiver;
+    int i = 0;
+    for (Node* a = node->args; a; a = a->next, i++) {
+        if (i < MAX_PARAMS && (rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)
+                && place_borrow_kind(a) != BORROW_RO) {
+            lower = true;
+        }
+    }
+    if (!lower) {
+        return false;
+    }
+    Lowering lw;
+    place_init(&lw);
+    Node* call = create_node(node->kind);
+    *call = *node;
+    call->next = NULL;
+    Type* recv_type = receiver ? place_peek_type(node->left_child) : NULL;
+    Node** link = &call->args;
+    i = 0;
+    for (Node* a = node->args; a; i++) {
+        Node* next = a->next;
+        a->next = NULL;
+        if (i < MAX_PARAMS && (rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)) {
+            a = place_lower(a, PLACE_BORROW, &lw);
+        } else if (receiver && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF) {
+            // 引数を先に評価し、受け手の場所は最後に取る
+            Type* expected = node->len == 6 && !memcmp(node->name, "append", 6)
+                ? elem_value_type(recv_type->elem) : NULL;
+            a = place_hoist(&lw, a, expected, false);
+        }
+        *link = a;
+        link = &a->next;
+        a = next;
+    }
+    *link = NULL;
+    if (receiver) {
+        call->left_child = place_lower(node->left_child, PLACE_VIEW, &lw);
+    }
+    *result = place_finish(node, &lw, call);
+    return true;
+}
+
 static Type* check_funcall(Node* node, Type* expected) {
+    Type* lowered = NULL;
+    if (lower_call(node, &lowered)) {
+        return lowered;
+    }
     if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_STR) {
         check_node(node->args);
         return &ty_void;
@@ -6302,6 +6402,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         if (!callee) {
             return &ty_unknown;
         }
+        callee = specialize(node, callee, arg_types, nargs);
         node->func = callee;
         // inf 型の引数への int の受け渡しは広げる
         widen_args(node->args, callee->param_types, arg_types, nargs);
@@ -6648,6 +6749,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         callee = instantiate_func(callee, gtargs, callee->tparam_count);
     }
+    callee = specialize(node, callee, arg_types, nargs);
     Node* arg_cur = node->args;
     for (int i = 0; i < nargs && i < callee->nparams && i < MAX_PARAMS; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
         Type* pt = callee->param_types[i];
@@ -6827,7 +6929,16 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     return &ty_unknown;
 }
 
+static Type* check_mcall(Node* node, Type* outer_expected);
 static Type* check_member(Node* node, Type* expected) {
+    // 括弧なしで配列を書き換える呼び出し（`x[k].sort`）は、括弧ありと
+    // 同じ経路で受け手を場所にする
+    if (node->left_child->kind == ND_INDEX
+            && place_mutates_array(node->left_child, node->name, node->len)) {
+        node->kind = ND_MCALL;
+        node->args = NULL;
+        return check_mcall(node, expected);
+    }
     return check_member_typed(node, check_node(node->left_child), expected);
 }
 
@@ -6926,7 +7037,8 @@ static Type* check_append(Node* node, Type* obj) {
     Node* recv = node->left_child;
     bool lvalue = recv->kind == ND_LVAR || recv->kind == ND_GVAR
         || recv->kind == ND_CAPVAR || recv->kind == ND_INDEX
-        || (recv->kind == ND_MEMBER && !recv->func);
+        || (recv->kind == ND_MEMBER && !recv->func)
+        || (recv->kind == ND_UNARY && recv->op.unop == OP_DEREF);
     if (!lvalue) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
@@ -7104,7 +7216,8 @@ static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
     }
     bool lvalue = a->kind == ND_LVAR || a->kind == ND_GVAR
         || a->kind == ND_CAPVAR || a->kind == ND_INDEX
-        || (a->kind == ND_MEMBER && !a->func);
+        || (a->kind == ND_MEMBER && !a->func)
+        || (a->kind == ND_UNARY && a->op.unop == OP_DEREF);
     if (!lvalue) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
@@ -7164,6 +7277,17 @@ static Type* check_arrow(Node* node) {
         check_node(a);
         check_node(b);
         return &ty_unknown;
+    }
+    if (left_arrow && place_receiver_needs_lowering(a, "append", 6)) {
+        Lowering lw;
+        place_init(&lw);
+        Type* elem = elem_value_type(place_peek_type(a)->elem);
+        Node* arrow = create_node(node->kind);
+        *arrow = *node;
+        arrow->next = NULL;
+        arrow->right_child = place_hoist(&lw, b, elem, false);
+        arrow->left_child = place_lower(a, PLACE_VIEW, &lw);
+        return place_finish(node, &lw, arrow);
     }
     Type* lt = check_node(a);
     // 配列への `<-` は append の糖衣。push 側の dunder
@@ -7711,6 +7835,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         if (!method) {
             return &ty_unknown;
         }
+        method = specialize(node, method, arg_types, nargs);
         node->func = method;
         node->klass = klass;
         // inf 型の引数への int の受け渡しは広げる
@@ -7764,6 +7889,8 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     // inf 型の引数への int の受け渡しは広げる
     widen_args(node->args, expected_list, arg_types, nargs);
+    method = specialize(node, method, arg_types, nargs);
+    node->func = method;
     if (nargs != method->nparams - 1) {
         error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数は%d個ですが、%d個が指定されています", klass->len, klass->name, node->len, node->name, method->nparams - 1, nargs);
     }
@@ -8200,6 +8327,10 @@ static Type* check_tuple_mcall(Node* node, Type* tt) {
 }
 
 static Type* check_mcall(Node* node, Type* outer_expected) {
+    Type* lowered = NULL;
+    if (lower_call(node, &lowered)) {
+        return lowered;
+    }
     Type* obj = check_node(node->left_child);
     Node* recv = node->left_child;
     // タプルへのメソッド呼び出し
@@ -9169,6 +9300,66 @@ static Type* check_slice(Node* node, Type* expected) {
     return rt;
 }
 
+// `__at__` の return。self の中の場所だけを返せる
+static Type* check_place_return(Node* node) {
+    Node* place = node->left_child;
+    Node* root = place;
+    while (root && (root->kind == ND_INDEX || (root->kind == ND_MEMBER && !root->func))) {
+        root = root->left_child;
+    }
+    if (place == root || !root || root->kind != ND_LVAR || root->offset != layout_param_offset(0)) {
+        error_node(node, "`__at__`は`self`の中の場所（`self.field[i]`など）を返す必要があります");
+        return &ty_unknown;
+    }
+    if (place_needs_lowering(place, PLACE_VIEW)) {
+        Lowering lw;
+        place_init(&lw);
+        place = place_lower(place, PLACE_VIEW, &lw);
+        for (Node* s = lw.pre; s; s = s->next) {
+            check_node(s);
+        }
+        if (lw.post) {
+            error_node(node, "`__at__`が返す場所の途中には`__at__`が必要です");
+        }
+        if (lw.pre) {
+            Node* block = create_node(ND_BLOCK);
+            block->tok = node->tok;
+            block->body = lw.pre;
+            *lw.pre_tail = place;
+            node->left_child = block;
+        }
+    }
+    tc_read_fusion_suppress++;
+    Type* t = check_node(place);
+    tc_read_fusion_suppress--;
+    Type* want = current_return && current_return->kind == TY_ADDR ? current_return->elem : NULL;
+    if (want && !type_equals(want, t)) {
+        error_node(node, "`__at__`の戻り値は`%s`の場所ですが、`%s`が返されています", type_text(want), type_text(t));
+    }
+    if (tuple_inline_eligible(t) && place->kind == ND_MEMBER) {
+        error_node(node, "`__at__`はタプル型のフィールドを返せません");
+    }
+    Node* addr = create_node(ND_UNARY);
+    addr->op.unop = OP_ADDR;
+    addr->left_child = place;
+    addr->borrow_addr = true;
+    addr->transfer_kind = TRANSFER_BORROW;
+    addr->tok = node->tok;
+    addr->type = addr_type(t);
+    if (node->left_child->kind == ND_BLOCK && node->left_child != place) {
+        Node* block = node->left_child;
+        Node** tail = &block->body;
+        while (*tail != place) {
+            tail = &(*tail)->next;
+        }
+        *tail = addr;
+        block->type = addr->type;
+    } else {
+        node->left_child = addr;
+    }
+    return addr->type;
+}
+
 static Type* check_return(Node* node) {
     if (!node->left_child) {
         // 値なし return。戻り型が既に確定している関数で
@@ -9185,14 +9376,23 @@ static Type* check_return(Node* node) {
         return &ty_unknown;
     }
     current_valued_return = true;
+    if (current_fn && current_fn->returns_place) {
+        return check_place_return(node);
+    }
     // `-> void` の関数で値を返すのは宣言との矛盾
     if (current_return && current_return->kind == TY_VOID) {
         error_node(node, "関数`%.*s`の戻り値は`void`ですが、値が返されています", current_fn->len, current_fn->name);
         return &ty_void;
     }
     expected_type = current_return;
+    int uses_before = tc_unknown_uses;
     Type* rt = check_node(node->left_child);
     expected_type = NULL;
+    // 未確定の呼び出し結果を含む式からは戻り型を決めない（検査し直しで
+    // 照合する）
+    if (!current_return && tc_unknown_uses != uses_before) {
+        return &ty_unknown;
+    }
     // 値を返さない呼び出しの結果を return することはできない。
     //注釈なし関数では戻り型が void に推論されて
     // しまうため、ここで止める
@@ -10708,6 +10908,10 @@ Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
     }
+    if (node->place_done) {
+        expected_type = NULL;
+        return node->type;
+    }
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
@@ -11816,6 +12020,16 @@ static void check_function_body(Function* fn) {
     lower_prelude_str_pair(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);
+    Function* saved_owner = tc_body_owner;
+    Function* saved_instance = tc_instance;
+    if (!fn->is_lambda) {
+        tc_body_owner = fn;
+        tc_instance = fn->instance_of ? fn : NULL;
+        if (!fn->return_type && !fn->pristine_body && !fn->from_prelude) {
+            Function* lambdas;
+            fn->pristine_body = clone_function_body(fn->body, &lambdas);
+        }
+    }
     // 戻り経路は検査前の元の AST で判定する
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);
@@ -11917,6 +12131,8 @@ static void check_function_body(Function* fn) {
     snapshot_drop_candidates(fn);
     fn->tc_in_progress = false;
     fn->tc_done = true;
+    tc_body_owner = saved_owner;
+    tc_instance = saved_instance;
 }
 
 // 検査済みの本体を辿り、実体化メソッドへの呼び出しに印（tc_wanted）を
@@ -12196,6 +12412,158 @@ static void analyze_vcall_bindings(Function* fn) {
     free(bindings);
 }
 
+// ---- 注釈なし引数の関数の実体化 ----
+//
+// 注釈のない引数は暗黙の型パラメータで、呼び出しの引数の型ごとに
+// 本体を複製して検査する。元の定義（テンプレート）は検査もコード
+// 生成もせず、型不明の値を後段へ渡さない
+
+#define SPELL_INSTANCE_MAX 64
+
+bool fn_is_template(const Function* fn) {
+    if (!fn || fn->is_lambda || fn->memo || fn->instance_of) {
+        return false;
+    }
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        if (!fn->param_types[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void append_functions(Function* list) {
+    Function* tail = functions;
+    while (tail->next) {
+        tail = tail->next;
+    }
+    tail->next = list;
+}
+
+// args は self を除く実引数の型。テンプレートでなければ fn をそのまま返す
+static Function* specialize(Node* node, Function* fn, Type** args, int nargs) {
+    if (!fn_is_template(fn)) {
+        return fn;
+    }
+    int off = fn->klass ? 1 : 0;
+    if (nargs != fn->nparams - off) {
+        return fn;
+    }
+    Type* params[MAX_PARAMS] = {};
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        params[i] = fn->param_types[i];
+        if (params[i]) {
+            continue;
+        }
+        Type* at = i >= off ? args[i - off] : NULL;
+        if (!at || type_has_unknown(at) || at->kind == TY_VOID) {
+            error_node(node, "関数`%.*s`の引数%dの型が決まりません（呼び出し側の値の型が分からないため、引数に型注釈を付けてください）", fn->len, fn->name, i + 1 - off);
+            return fn;
+        }
+        params[i] = at;
+    }
+    int count = 0;
+    for (Function* f = functions; f; f = f->next) {
+        if (f->instance_of != fn) {
+            continue;
+        }
+        count++;
+        bool same = true;
+        for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+            if (!type_strict_equals(f->param_types[i], params[i])) {
+                same = false;
+                break;
+            }
+        }
+        if (same) {
+            return f;
+        }
+    }
+    if (count >= SPELL_INSTANCE_MAX) {
+        error_node(node, "関数`%.*s`の引数の型の組が多すぎます（再帰のたびに型が変わる場合は、引数に型注釈を付けてください）", fn->len, fn->name);
+        return fn;
+    }
+    Function* nf = calloc(1, sizeof(Function));
+    *nf = *fn;
+    nf->next = NULL;
+    nf->instance_of = fn;
+    nf->instance_tok = node->tok;
+    memcpy(nf->param_types, params, sizeof(params));
+    Function* lambdas;
+    nf->body = clone_function_body(fn->body, &lambdas);
+    append_functions(nf);
+    append_functions(lambdas);
+    check_function_body_nested(nf);
+    return nf;
+}
+
+// 検査し直しの前に、古い本体のラムダを一覧から外す
+static void unlink_lambda(Node* node, void* ctx) {
+    (void)ctx;
+    if (node->kind != ND_LAMBDA || !node->func) {
+        return;
+    }
+    walk_scope_nodes(node->func->body, unlink_lambda, NULL);
+    for (Function** link = &functions; *link; link = &(*link)->next) {
+        if (*link == node->func) {
+            *link = node->func->next;
+            break;
+        }
+    }
+}
+
+// 戻り型が決まる前の呼び出し結果を使った関数を、決まった戻り型で
+// 控えの本体から検査し直す
+static void recheck_tainted_functions(Function* prog) {
+    for (int round = 0; round < 8; round++) {
+        bool again = false;
+        for (Function* fn = prog; fn; fn = fn->next) {
+            if (!fn->tc_retry || !fn->tc_done || !fn->pristine_body) {
+                continue;
+            }
+            fn->tc_retry = false;
+            walk_scope_nodes(fn->body, unlink_lambda, NULL);
+            Function* lambdas;
+            fn->body = clone_function_body(fn->pristine_body, &lambdas);
+            append_functions(lambdas);
+            fn->tc_done = false;
+            fn->inline_locals = NULL;
+            check_function_body(fn);
+            collect_wanted(fn->body);
+            again = true;
+        }
+        if (!again) {
+            break;
+        }
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn->tc_retry && fn->tc_done && !fn->return_type) {
+            error_at_token(fn->name_tok, "関数`%.*s`の戻り値の型が決まりません（`-> 型` の戻り値注釈を付けてください）", fn->len, fn->name);
+        }
+    }
+}
+
+// 実体化元（テンプレート）を一覧から外し、実体は通常の定義にする
+static void drop_templates(Function* prog) {
+    for (Function** link = &prog->next; *link; ) {
+        if (fn_is_template(*link)) {
+            *link = (*link)->next;
+        } else {
+            link = &(*link)->next;
+        }
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        fn->instance_of = NULL;
+    }
+}
+
+static void reject_template_ref(Node* node, void* ctx) {
+    (void)ctx;
+    if (node->func && fn_is_template(node->func)) {
+        error_node(node, "`%.*s`はここでは引数の型を決められません（引数に型注釈を付けてください）", node->func->len, node->func->name);
+    }
+}
+
 void typecheck(Function* prog) {
     functions = prog;
     // 区間和の使用有無はコンパイル単位ごとに数え直す
@@ -12239,6 +12607,13 @@ void typecheck(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->tparam_count > 0 || (fn->klass && fn->klass->tparam_count > 0)) {
             continue;
+        }
+        if (fn_is_template(fn) || fn->instance_of) {
+            // テンプレートは検査しない。実体は呼び出し地点で検査する
+            // （入れ子の深さで見送った分はここで拾う）
+            if (!fn->instance_of || fn->tc_done) {
+                continue;
+            }
         }
         if (fn->is_lambda) {
             // ラムダ本体は、使われている場所で期待型と一緒に検査する
@@ -12287,6 +12662,13 @@ void typecheck(Function* prog) {
         }
     }
 
+    recheck_tainted_functions(prog);
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            walk_scope_nodes(fn->body, reject_template_ref, NULL);
+        }
+    }
+    drop_templates(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->tparam_count > 0 || (fn->klass && fn->klass->tparam_count > 0)) {
             continue;

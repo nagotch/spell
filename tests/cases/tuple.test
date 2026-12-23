@@ -85,72 +85,78 @@ def main() { t = (1, 2); return t.foo(); }
 型の値にメソッド`foo`はありません
 
 === s173-1
-# インライン対象タプルを含む関数型を型不明の引数へ渡す形はエラー
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(f, x: int) { return f(x); } def main() { apply(mk, 5); return 0; }
---- message
-インライン化対象タプルを含む型
 
 === s173-2
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def use_p(p: (int, int)) -> int { return p[0] + p[1]; } def apply(f, x: (int, int)) -> int { return f(x); } def main() { print(apply(use_p, (1, 2))); return 0; }
---- message
-インライン化対象タプルを含む型
+--- out
+3
 
 === s173-3
-# 回帰テスト（タプル内 TY_FUNC/配列・in/not in・未注釈再帰関数参照・相互再帰・未確定変数参照・型不明格納先）
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(pair) { f = pair[0]; r: (int, int) = f(5); print(r); } def main() { apply((mk, mk, mk)); return 0; }
---- message
-インライン化対象タプルを含む型
+--- out
+(5, 6)
 
 === s173-4
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def show(p) { x: int = p[1]; print(x); } def main() { show(([(1, 2)], 1)); return 0; }
---- message
-インライン化対象タプルを含む型
+--- out
+1
 
 === s173-5
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def mk(x: int) -> (int, int) { return (x, x + 1); } class Box { def __contains__(self, f) -> bool { r: (int, int) = f(5); return r[0] == 5; } } def main() { b = Box(); print(mk in b); return 0; }
---- message
-インライン化対象タプルを含む型
+--- out
+true
 
 === s173-6
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def mk(x: int) -> (int, int) { return (x, x + 1); } class Box { def __contains__(self, f) -> bool { r: (int, int) = f(5); return r[0] == 5; } } def main() { b = Box(); print(mk not in b); return 0; }
---- message
-インライン化対象タプルを含む型
+--- out
+false
 
 === s173-7
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def rec(n: int) { if (n > 0) { f = rec; return f(n - 1); } return (1, 2); } def main() { print(rec(3)); return 0; }
---- message
-戻り型未確定のまま関数値として参照できません
+--- out
+(1, 2)
 
 === s173-8
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def rec(n: int) { if (n > 0) { g = () => rec; f = g(); return f(n - 1); } return (1, 2); } def main() { print(rec(3)); return 0; }
---- message
-戻り型未確定のまま関数値として参照できません
+--- out
+(1, 2)
 
 === s173-9
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def mk(x: int) -> (int, int) { return (x, x + 1); } def a(n: int) { if (n > 0) { f = b(n - 1); r: (int, int) = f(5); print(r); } return mk; } def b(n: int) { return a(n); } def main() { f = a(1); print(f(3)); return 0; }
---- message
-呼び出し時点で未確定です
+--- out
+(5, 6)
+(3, 4)
 
 === s173-10
 --- error noeol
 def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(x) { f = x; for i in 0..2 { if (i == 1) { r: (int, int) = f(5); print(r); } f = mk; } } def main() { apply(0); return 0; }
 --- message
-型確定前に参照されています
+`int`型の値は呼び出せません
 
 === s173-11
 --- error noeol
 def mk(x: int) -> (int, int) { return (x, x + 1); } def hijack(arr) { arr[0] = mk; f = arr[0]; r: (int, int) = f(5); print(r); } def main() { a = [0]; hijack(a); return 0; }
 --- message
-型不明の格納先へ代入できません
+配列の要素は`int`ですが
 
 === s157-15
 # タプル型。`(式, ...)` は構造的なタプル、Pos リテラルは
