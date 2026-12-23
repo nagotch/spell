@@ -42,6 +42,7 @@ struct CompileContext {
     bool dump_hir;
     bool dump_mir;
     bool dump_mir_opt;
+    bool dump_mir_analysis;
     bool dump_lir;
 
     // Optimization controls

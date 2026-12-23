@@ -152,6 +152,8 @@ int main(int argc, char **argv) {
             ctx_current()->dump_mir = true;
         } else if (!strcmp(arg, "--dump-mir-opt")) {
             ctx_current()->dump_mir_opt = true;
+        } else if (!strcmp(arg, "--dump-mir-analysis")) {
+            ctx_current()->dump_mir_analysis = true;
         } else if (!strcmp(arg, "--dump-lir")) {
             ctx_current()->dump_lir = true;
         } else if (!strcmp(arg, "--no-ir-backend")) {

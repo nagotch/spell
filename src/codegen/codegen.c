@@ -5767,6 +5767,10 @@ void codegen(Function* prog) {
     if (ctx->dump_mir_opt) {
         mir_dump(mir_prog, stderr);
     }
+    mir_analyze_program(mir_prog);
+    if (ctx->dump_mir_analysis) {
+        mir_dump_analysis(mir_prog, stderr);
+    }
     LirProgram* lir_prog = lir_lower_program(ctx, mir_prog);
     if (ctx->dump_lir) {
         lir_dump(lir_prog, stderr);
