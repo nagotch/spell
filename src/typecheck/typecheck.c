@@ -5751,6 +5751,27 @@ static Node* print_int_array_stmt(Node* arg) {
     return out;
 }
 
+// 標準の容器（Set など）の自動 __str__ は内部の関数値に行き着いて表示できない。
+// 入口で判定して、利用者の行を指すエラーにする
+static bool str_reaches_func(Type* t, int depth) {
+    if (!t || depth > 8) return false;
+    if (t->kind == TY_FUNC) return true;
+    if (t->kind == TY_ARRAY) return str_reaches_func(t->elem, depth + 1);
+    if (t->kind == TY_TUPLE) {
+        for (int i = 0; i < t->count; i++) {
+            if (str_reaches_func(t->elems[i], depth + 1)) return true;
+        }
+    }
+    if (!type_is_value_class(t)) return false;
+    Class* klass = class_of(t);
+    Function* str = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
+    if (!str || !str->is_auto_method || !str->from_prelude) return false;
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (str_reaches_func(f->type, depth + 1)) return true;
+    }
+    return false;
+}
+
 // print の値1個を文字列化する式を作る。
 // [int] は呼び出し側が専用経路で扱う
 static Node* print_value_conv_expr(Node* arg, Type* at) {
@@ -5768,7 +5789,7 @@ static Node* print_value_conv_expr(Node* arg, Type* at) {
     Function* method = NULL;
     if (at->kind == TY_UNKNOWN) {
         error_node(arg, "型が分からない値は print できません");
-    } else if (!(klass = class_of(at)) || !(method = find_callable_arity(klass, "__str__", 7, 1))) {
+    } else if (!(klass = class_of(at)) || !(method = find_callable_arity(klass, "__str__", 7, 1)) || str_reaches_func(at, 0)) {
         error_node(arg, "`%s`型の値は print できません", type_text(at));
     } else if (method->nparams != 1 || (method->return_type && method->return_type->kind != TY_UNKNOWN && !(method->return_type->kind == TY_CLASS && method->return_type->klass == find_class("str", 3)))) {
         error_node(arg, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", klass->len, klass->name);
@@ -7592,7 +7613,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         Class* klass = class_of(at);
         Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
-        if (!method) {
+        if (!method || str_reaches_func(at, 0)) {
             error_node(node, "`%s`型の値は %.*s できません", type_text(at), node->len, node->name);
             return &ty_void;
         }
@@ -11686,7 +11707,7 @@ static Type* check_fstr(Node* node) {
             }
             Class* klass = class_of(pt);
             Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
-            if (!method) {
+            if (!method || str_reaches_func(pt, 0)) {
                 error_node(part, "`%s`型の値は f-string に埋め込めません", type_text(pt));
                 return &ty_unknown;
             }

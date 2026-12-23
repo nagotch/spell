@@ -1934,3 +1934,18 @@ print(a >= b > 0 = c)
 --- message
 この式には代入できません
 
+=== print-container-without-str
+# 表示できない標準の容器は、利用者の行を指すエラーにする
+--- error
+s = Set<int>()
+print(s)
+--- message
+2:1: エラー: `Set<int>`型の値は print できません
+
+=== fstr-container-without-str
+--- error
+h = [Heap<int>()]
+x = f"{h}"
+--- message
+2:8: エラー: `[Heap<int>]`型の値は f-string に埋め込めません
+
