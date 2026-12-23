@@ -304,7 +304,7 @@ static bool emit_call_pre(bool need_al) {
         cg_used_align_error = 1;
     }
     if (need_al) {
-        printf("mov rax, 0\n");
+        printf("xor eax, eax\n");
     }
     return adjusted;
 }
@@ -3119,7 +3119,7 @@ static void gen_funcall(Node* node) {
         // submit モードの debug() が式の位置に現れた場合。
         // 引数は評価せず、ダミーの 0 を値として残す。文の位置では
         // gen_discard が先に捌くため、ここへ来るのは式の位置だけ
-        printf("mov rax, 0\n");
+        printf("xor eax, eax\n");
         emit_push("rax");
         return;
     }
@@ -3646,7 +3646,7 @@ static void gen_mcall(Node* node) {
     }
     if (target != node->func && node->func->return_type->kind == TY_VOID) {
         // 末尾まで落ちた void ラッパーと同じ戻りレジスタの値。
-        printf("mov rax, 0\n");
+        printf("xor eax, eax\n");
     }
     emit_receive_inline_tuple_return(node, node->func ? node->func->return_type : NULL);
     emit_push("rax");
@@ -4501,7 +4501,7 @@ static void gen_rax_if(Node* node, bool discard) {
         if (node->els) {
             gen_rax_branch(node->els);
         } else {
-            printf("mov rax, 0\n");
+            printf("xor eax, eax\n");
         }
     }
     if (needs_merge || !has_false_arm) {
@@ -4553,7 +4553,7 @@ static void gen_rax_while(Node* node) {
     cg_loops = loop.next;
     printf("jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
-    printf("mov rax, 0\n");
+    printf("xor eax, eax\n");
 }
 
 static void gen_rax_block(Node* node) {
@@ -5189,7 +5189,7 @@ static void gen_rax_satop(Node* node) {
         emit_inf_error_jump(node);
         printf(".Lsatbaf%d:\n", label);
         if (op == OP_DIV) {
-            printf("mov rax, 0\n");
+            printf("xor eax, eax\n");
         }
         printf("jmp .Lsatend%d\n", label);
         printf(".Lsatb%d:\n", label);
@@ -5249,7 +5249,7 @@ static void gen_rax_satop(Node* node) {
         printf("jne .Lsatzero%d\n", label);
         emit_inf_error_jump(node);
         printf(".Lsatzero%d:\n", label);
-        printf("mov rax, 0\n");
+        printf("xor eax, eax\n");
         printf("jmp .Lsatend%d\n", label);
         printf(".Lsatdo%d:\n", label);
         // 符号判定（オーバーフロー時）に a と b が要るため退避する
@@ -7079,7 +7079,7 @@ void codegen(Function* prog) {
             // 保証されるため、ここへ落ちるのは void / main / 入口
             // 関数だけだが、生成形は一律に揃える。return 文は独自の
             // エピローグを持つので影響しない
-            printf("mov rax, 0\n");
+            printf("xor eax, eax\n");
             emit_restore_regs();
             emit_mov_rsp_rbp();
             emit_pop("rbp");
