@@ -29,9 +29,13 @@ static void link_binary(const char* output, const char* assembly, FILE* input) {
 
 static void compile(RunSource input, RunSource prelude, const char* output_name,
         bool complexity, bool only_assembly) {
+    char* hint = input.text ? NULL : run_read_source(input.path).text;
+    spell_set_user_source_hint(input.text ? input.text : hint);
     Function* prog = prelude.text ? load_program_prelude_text(prelude.text, prelude.path)
                                   : load_program_prelude(prelude.path);
     Function* user_prog = input.text ? load_program_text(input.text, input.path) : load_program(input.path);
+    spell_set_user_source_hint(NULL);
+    free(hint);
     if (prog) {
         Function* tail = prog;
         while (tail->next) {
@@ -126,6 +130,7 @@ int main(int argc, char **argv) {
     bool complexity = false;
     bool seen_debug = false;
     bool seen_submit = false;
+    bool seen_bundle = false;
     bool seen_timeout = false;
     struct timespec timeout = {.tv_sec = 5};
     char* output_name = NULL;
@@ -146,6 +151,8 @@ int main(int argc, char **argv) {
             seen_debug = true;
         } else if (!strcmp(arg, "--submit")) {
             seen_submit = true;
+        } else if (!strcmp(arg, "--bundle")) {
+            seen_bundle = true;
         } else if (!strcmp(arg, "--timeout")) {
             if (++i == argc) {
                 error_plain("--timeout には秒数を指定してください");
@@ -171,6 +178,19 @@ int main(int argc, char **argv) {
     }
     if (complexity && only_assembly) {
         error_plain("--complexity は -S と同時に指定できません");
+    }
+    if (seen_bundle) {
+        char* bundled = spell_bundle_program(input_name);
+        if (output_name) {
+            FILE* fp = fopen(output_name, "w");
+            if (!fp || fputs(bundled, fp) == EOF || fclose(fp) == EOF) {
+                error_plain("バンドル出力`%s`に書き込めませんでした", output_name);
+            }
+        } else {
+            fputs(bundled, stdout);
+        }
+        free(bundled);
+        return 0;
     }
     spell_run_mode = !output_name && !only_assembly && !complexity;
     if (spell_run_mode && seen_submit) {

@@ -156,3 +156,58 @@ class C { def main(self) -> int { return 5; } } print(42);
 42
 --- err
 
+
+=== mod-import-and-bundle
+# Pythonic import / from ... import ... / diamond dedup / --bundle
+--- script
+set -eu
+DIR=$(mktemp -d)
+trap 'rm -rf "$DIR"' EXIT
+cat > "$DIR/base.sp" << 'EOF'
+def double(x: int) -> int:
+    return x * 2
+EOF
+cat > "$DIR/left.sp" << 'EOF'
+from base import double
+def left_val(x: int) -> int:
+    return double(x) + 1
+EOF
+cat > "$DIR/right.sp" << 'EOF'
+from base import double
+def right_val(x: int) -> int:
+    return double(x) + 2
+EOF
+cat > "$DIR/main.sp" << 'EOF'
+import left
+from right import right_val
+def main():
+    print(left_val(10), right_val(10))
+    return 0
+EOF
+"$SPELL" -o "$DIR/app" "$DIR/main.sp"
+OUT=$("$DIR/app")
+test "$OUT" = "21 22"
+"$SPELL" --bundle -o "$DIR/bundled.sp" "$DIR/main.sp"
+! grep -q "^import \|^from " "$DIR/bundled.sp"
+"$SPELL" -o "$DIR/bundled_app" "$DIR/bundled.sp"
+OUT2=$("$DIR/bundled_app")
+test "$OUT2" = "21 22"
+
+=== mod-missing-error
+# 存在しないモジュールは明確なコンパイルエラー
+--- error
+import no_such_module_xyz
+def main():
+    return 0
+--- message
+モジュール`no_such_module_xyz`が見つかりません
+
+=== mod-missing-symbol-error
+# from ... import ... で存在しないシンボルを指定するとエラー
+--- error
+from std.ds import NoSuchTypeXYZ
+def main():
+    return 0
+--- message
+に`NoSuchTypeXYZ`が見つかりません
+

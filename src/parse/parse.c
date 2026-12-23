@@ -3606,7 +3606,128 @@ static bool memo_def_ahead(void) {
 }
 
 // トップレベルの項目を1つ読む（クラス定義・関数定義・文）
+static bool ident_tok_eq(Token* t, const char* s) {
+    int n = (int)strlen(s);
+    return t && t->kind == TK_IDENT && t->len == n && !memcmp(t->str, s, n);
+}
+
+static char* dup_slice(const char* s, int len) {
+    char* out = malloc(len + 1);
+    memcpy(out, s, len);
+    out[len] = '\0';
+    return out;
+}
+
+static char* parse_module_path(Token* start) {
+    Token* first = consume_ident();
+    if (!first) {
+        error_at(token_start(start), token_end(start), "モジュール名が必要です");
+    }
+    size_t cap = (size_t)first->len + 1;
+    char* path = malloc(cap);
+    memcpy(path, first->str, first->len);
+    size_t len = (size_t)first->len;
+    path[len] = '\0';
+    while (token->line == first->line && consume(".")) {
+        Token* part = consume_ident();
+        if (!part) {
+            error_at(token_start(token), token_end(token), "`.` の後にモジュール名が必要です");
+        }
+        size_t need = len + 1 + (size_t)part->len + 1;
+        path = realloc(path, need);
+        path[len++] = '.';
+        memcpy(path + len, part->str, part->len);
+        len += (size_t)part->len;
+        path[len] = '\0';
+    }
+    return path;
+}
+
+static bool try_parse_import(void) {
+    if (ident_tok_eq(token, "import") && token->next && token->next->line == token->line
+            && token->next->kind == TK_IDENT) {
+        Token* kw = token;
+        token = token->next;
+        char* mod = parse_module_path(kw);
+        if (token->line == kw->line && ident_tok_eq(token, "as")) {
+            token = token->next;
+            Token* alias = consume_ident();
+            if (!alias) {
+                error_at(token_start(token), token_end(token), "`as` の後に別名が必要です");
+            }
+        }
+        if (token_is_char(token, ';')) {
+            token = token->next;
+        }
+        spell_record_import(mod, true, NULL, kw);
+        return true;
+    }
+    if (ident_tok_eq(token, "from") && token->next && token->next->line == token->line
+            && token->next->kind == TK_IDENT) {
+        // `from = ...` など変数代入と区別するため、モジュール名の後に `import` が続くか先読みする
+        Token* scan = token->next;
+        int line = token->line;
+        while (scan->line == line && scan->kind == TK_IDENT) {
+            scan = scan->next;
+            if (scan->line == line && token_is_char(scan, '.')) {
+                scan = scan->next;
+                continue;
+            }
+            break;
+        }
+        if (scan->line != line || !ident_tok_eq(scan, "import")) {
+            return false;
+        }
+        Token* kw = token;
+        token = token->next;
+        char* mod = parse_module_path(kw);
+        token = token->next; // consume `import`
+        if (token->line == kw->line && consume("*")) {
+            if (token_is_char(token, ';')) {
+                token = token->next;
+            }
+            spell_record_import(mod, true, NULL, kw);
+            return true;
+        }
+        ImportName* head = NULL;
+        ImportName** tail = &head;
+        while (true) {
+            Token* name = consume_ident();
+            if (!name) {
+                error_at(token_start(token), token_end(token), "インポートする名前が必要です");
+            }
+            char* alias = NULL;
+            if (token->line == kw->line && ident_tok_eq(token, "as")) {
+                token = token->next;
+                Token* atok = consume_ident();
+                if (!atok) {
+                    error_at(token_start(token), token_end(token), "`as` の後に別名が必要です");
+                }
+                alias = dup_slice(atok->str, atok->len);
+            }
+            ImportName* item = calloc(1, sizeof(ImportName));
+            item->name = dup_slice(name->str, name->len);
+            item->alias = alias;
+            *tail = item;
+            tail = &item->next;
+            if (token->line == kw->line && consume(",")) {
+                continue;
+            }
+            break;
+        }
+        if (token_is_char(token, ';')) {
+            token = token->next;
+        }
+        spell_record_import(mod, false, head, kw);
+        return true;
+    }
+    return false;
+}
+
 static void parse_top_item(Function** cur, Node** stmt_cur) {
+    if (try_parse_import()) {
+        return;
+    }
     Token* mtok = testcase_marker_ahead();
     if (mtok) {
         if (tc_active) {
@@ -3670,6 +3791,19 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     }
 }
 
+void spell_prescan_classes(Token* head_t) {
+    for (Token* t = head_t; t->kind != TK_EOF; t = t->next) {
+        if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
+            Class* klass = register_class(t->next->str, t->next->len);
+            if (token_is_symbol(t->next->next, "<")) {
+                prescan_tparams(klass, t->next->next->next);
+            }
+        } else if (alias_decl_at(t)) {
+            register_alias(t);
+        }
+    }
+}
+
 Function* program() {
     locals = NULL;
     scope_reset();
@@ -3681,18 +3815,7 @@ Function* program() {
     tc_body_hw = 0;
     tc_marker_tok = NULL;
     Token* head_t = token;
-    for (Token* t = head_t; t->kind != TK_EOF; t = t->next) {
-        if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
-            Class* klass = register_class(t->next->str, t->next->len);
-            // 型パラメータも先に登録しておく。宣言より前の注釈（前方参照）でも
-            // 型引数の個数を検証できるようにするため
-            if (token_is_symbol(t->next->next, "<")) {
-                prescan_tparams(klass, t->next->next->next);
-            }
-        } else if (alias_decl_at(t)) {
-            register_alias(t);
-        }
-    }
+    spell_prescan_classes(head_t);
     // トップレベル関数の名前も先に登録しておく。関数参照（関数名を値として
     // 使う）が、定義より前の位置からでも解決できるようにするため。
     // 波括弧の深さ0にある def 名と `:` 形の関数名だけを対象にする。

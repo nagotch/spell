@@ -1,0 +1,1285 @@
+# 1文字 str の共有キャッシュ: 文字コードごとの長さ1の str を一度だけ
+# 作って使い回し、`s[i]` と chr のたびに新しい str を確保しない。
+# `s[i] = v` と書き戻し反復は書き込み前に `__copy_str` で複製へ
+# 付け替えるため共有先は書き換わらない（`__setitem__` 直接呼び出し等は別）。
+# 遅延初期化で、最初の利用時に256枠をまとめて構築する
+__char_strs: [str] = [];
+__char_strs_ready = false;
+
+def __ensure_char_strs() {
+    if !__char_strs_ready {
+        __char_strs_ready = true;
+        i = 0;
+        while i < 256 {
+            b: [char] = [i];
+            __char_strs.append(str(b));
+            i += 1;
+        }
+    }
+}
+
+# 共有インスタンス（文字列リテラル・`s[i]` の共有1文字 str）を
+# 書き戻しから守るための複製。中身は新しい [char]
+# へコピーされるので、返り値への書き換えは共有先へ届かない。
+# 型検査が、書き戻しのある反復の対象が共有インスタンスそのもの
+# のときにだけ差し込む
+def __copy_str(s: str) -> str {
+    return str(s._chars);
+}
+
+class str {
+    # 中身の文字コード列。`_` 始まりは内部実装の印で、
+    # 利用者が直接触るための公開フィールドではない
+    _chars: [char];
+
+    def __init__(self, ro _chars: [char]) {
+        # フィールドへの代入で複製されるため、str が
+        # 所有する配列は引数と独立になる。引数は読み取り専用
+        # 借用で受け、入口の複製は省く
+        self._chars = _chars;
+    }
+
+    def len(self) -> int {
+        return self._chars.len;
+    }
+
+    def __getitem__(self, i: int) -> str {
+        # 共有キャッシュから返す。self._chars[i]
+        # は文字コード（0〜255）なので、キャッシュへの添え字は
+        # つねに範囲内。i 自体の範囲確認は _chars への添え字が
+        # 担う（範囲外は実行時エラー）
+        __ensure_char_strs();
+        return __char_strs[self._chars[i]];
+    }
+
+    # 添字代入: i 番目の文字を v の先頭文字で置き換える。v が空なら
+    # 実行時エラー（StrIter.__set_current__ は空なら何もしない）。
+    # i の範囲外はエラー、負の添字は配列と同じ回り込み。通常構文では
+    # 書き込み前に `__copy_str` で複製へ付け替えるため共有先へ届かない
+    def __setitem__(self, i: int, v: str) {
+        self._chars[i] = v._chars[0];
+    }
+
+    def __add__(self, o: str) -> str {
+        # 自分の文字配列の複製へ、相手の文字を append で足す。
+        #配列の __add__ 経由だと要素ごとのコピー
+        # ループが支配的になるため、複製と成長はランタイム側の
+        # 一括コピーに寄せる。結果の値は従来と変わらない
+        r: [char] = self._chars;
+        i = 0;
+        while i < o._chars.len {
+            r.append(o._chars[i]);
+            i += 1;
+        }
+        return str(r);
+    }
+
+    # 文字演算。長さは値を使う時点で検査する。
+    def __char_code(self) -> int {
+        if self._chars.len != 1 {
+            eprint("エラー: 文字演算には長さ1の文字列が必要です");
+            exit(1);
+        }
+        return self._chars[0];
+    }
+
+    def __char_add(self, n: int) -> str {
+        return chr((self.__char_code() + (n & 255)) & 255);
+    }
+
+    def __char_sub(self, n: int) -> str {
+        return chr((self.__char_code() - (n & 255)) & 255);
+    }
+
+    def __char_diff(self, o: str) -> int {
+        return self.__char_code() - o.__char_code();
+    }
+
+    # 繰り返し。配列の `__mul__` に委ねる。回数が 0 以下
+    # なら空文字列（Python と同じ）
+    def __mul__(self, n: int) -> str {
+        if n <= 0 { return ""; }
+        return str(self._chars * n);
+    }
+
+    def __eq__(self, o: str) -> bool {
+        return self._chars == o._chars;
+    }
+
+    def __ne__(self, o: str) -> bool {
+        return !(self == o);
+    }
+
+    # 辞書順（文字コードの列としての大小）。共通部分が等しければ
+    # 短い方が小さい。アセンブリ版は文字配列を一括比較する
+    def __lt__(self, o: str) -> bool {
+        for a, b in zip(self._chars, o._chars) {
+            if a != b { return a < b; }
+        }
+        return self._chars.len < o._chars.len;
+    }
+
+    def __le__(self, o: str) -> bool {
+        return !(o < self);
+    }
+
+    def __hash__(self) -> int {
+        h = 5381;
+        for c in self._chars { h = h * 33 + c; }
+        return h;
+    }
+
+    def __str__(self) -> str {
+        return self;
+    }
+
+    def __bool__(self) -> bool {
+        return self.len > 0;
+    }
+
+    def __iter__(self) -> StrIter {
+        return StrIter(self);
+    }
+
+    def rev(self) -> str {
+        return str(self._chars.rev);
+    }
+
+    # 部分文字列（スライス `s[lo:hi]` の実体）。境界は型検査が
+    # 正規化済み（0 <= lo <= hi <= 長さ）で渡してくる
+    def __slice__(self, lo: int, hi: int) -> str {
+        return str(self._chars.__slice__(lo, hi));
+    }
+
+    # t で始まるかどうか
+    def starts_with(self, t: str) -> bool {
+        if t.len > self.len { return false; }
+        for a, b in zip(self._chars, t._chars) {
+            if a != b { return false; }
+        }
+        return true;
+    }
+
+    # t で終わるかどうか
+    def ends_with(self, t: str) -> bool {
+        if t.len > self.len { return false; }
+        base = self.len - t.len;
+        for i in t.len {
+            if self._chars[base + i] != t._chars[i] { return false; }
+        }
+        return true;
+    }
+
+    # t が最初に現れる位置。無ければ -1。空の t は 0（Python と同じ）
+    # アセンブリでは長さ付きのバイト列検索に置き換える。
+    def find(self, t: str) -> int {
+        n = self.len;
+        m = t.len;
+        i = 0;
+        while i + m <= n {
+            j = 0;
+            while j < m && self._chars[i + j] == t._chars[j] {
+                j += 1;
+            }
+            if j == m { return i; }
+            i += 1;
+        }
+        return -1;
+    }
+
+    # t を含むかどうか
+    def contains(self, t: str) -> bool {
+        return self.find(t) >= 0;
+    }
+
+    # t を部分文字列として含むかどうか（演算子 `in` の実体）。
+    # 空の t は find が 0 を返すため、Python と同じく
+    # 常に含む扱いになる
+    def __contains__(self, t: str) -> bool {
+        return self.find(t) >= 0;
+    }
+
+    # sep で分割した部分文字列の配列。区切りが連続・端にある場合は
+    # 空文字列が含まれる（Python の str.split(sep) と同じ）。
+    # sep が空文字列の場合は分割せず、自分だけからなる配列を返す
+    def split(self, sep: str) -> [str] {
+        m = sep.len;
+        if m == 0 { return [self]; }
+        n = self.len;
+        cnt = 1;
+        i = 0;
+        # 1バイト区切りは、照合用のスライスを作らずに比較する。
+        sep_byte = 0;
+        if m == 1 {
+            sep_byte = sep._chars[0];
+            for c in self._chars {
+                if c == sep_byte { cnt += 1; }
+            }
+        } else {
+            while i + m <= n {
+                if self.__slice__(i, i + m) == sep {
+                    cnt += 1;
+                    i += m;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        r = [self; cnt];
+        k = 0;
+        start = 0;
+        i = 0;
+        if m == 1 {
+            for j in n {
+                if self._chars[j] == sep_byte {
+                    r[k] = self.__slice__(start, j);
+                    k += 1;
+                    start = j + 1;
+                }
+            }
+        } else {
+            while i + m <= n {
+                if self.__slice__(i, i + m) == sep {
+                    r[k] = self.__slice__(start, i);
+                    k += 1;
+                    i += m;
+                    start = i;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        r[k] = self.__slice__(start, n);
+        return r;
+    }
+
+    # a の要素を、自分の文字列を区切りにしてつないだ文字列。
+    # 合計長を先に数え、結果の [char] を最終サイズで1回だけ確保
+    # して添え字書き込みで埋める（__add__ の繰り返し
+    # だと、コピーが積み重なって二乗オーダーになる）。引数は
+    # 読み取り専用借用（ro）で受け、コピーしない
+    def join(self, ro a: [str]) -> str {
+        total = 0;
+        i = 0;
+        while i < a.len {
+            total += a[i].len;
+            i += 1;
+        }
+        if a.len > 1 { total = total + self.len * (a.len - 1); }
+        out: [char] = [0; total];
+        k = 0;
+        for i in a.len {
+            if i > 0 {
+                j = 0;
+                while j < self.len {
+                    out[k] = self._chars[j];
+                    k += 1;
+                    j += 1;
+                }
+            }
+            s = a[i];
+            for j in s.len {
+                out[k] = s._chars[j];
+                k += 1;
+            }
+        }
+        return str(out);
+    }
+
+    # atoi 式の変換: 先頭の空白（空白・タブ・改行など）と符号を
+    # 読み、数字が続く間だけ読む。数字以外で止まり、数字が
+    # 無ければ 0
+    def to_int(self) -> int {
+        i = 0;
+        while i < self.len && (self._chars[i] == 32 || 9 <= self._chars[i] <= 13) {
+            i += 1;
+        }
+        sign = 1;
+        if i < self.len && self._chars[i] == 45 {
+            sign = -1;
+            i += 1;
+        } elif i < self.len && self._chars[i] == 43 {
+            i += 1;
+        }
+        n = 0;
+        while i < self.len && 48 <= self._chars[i] <= 57 {
+            n = n * 10 + (self._chars[i] - 48);
+            i += 1;
+        }
+        return sign * n;
+    }
+
+    # old の重ならない出現を、左から全部 new に置き換えた新しい
+    # 文字列。old が空文字列の場合は Python と同じく、各文字の間と
+    # 両端に new を挟む
+    def replace(self, old: str, new: str) -> str {
+        n = self.len;
+        m = old.len;
+        if m == 0 {
+            out: [char] = [0; n + (n + 1) * new.len];
+            k = 0;
+            for i in n {
+                for c in new._chars { out[k] = c; k += 1; }
+                out[k] = self._chars[i];
+                k += 1;
+            }
+            for c in new._chars { out[k] = c; k += 1; }
+            return str(out);
+        }
+        # 1バイト同士なら長さは変わらず、出現回数の走査は不要。
+        single_byte = m == 1 && new.len == 1;
+        size = n;
+        if !single_byte {
+            cnt = 0;
+            i = 0;
+            while i + m <= n {
+                if self.__slice__(i, i + m) == old {
+                    cnt += 1;
+                    i += m;
+                } else {
+                    i += 1;
+                }
+            }
+            size = n + cnt * (new.len - m);
+        }
+        out: [char] = [0; size];
+        if single_byte {
+            from_byte = old._chars[0];
+            to_byte = new._chars[0];
+            for i in n {
+                b = self._chars[i];
+                if b == from_byte { b = to_byte; }
+                out[i] = b;
+            }
+        } else {
+            k = 0;
+            i = 0;
+            while i + m <= n {
+                if self.__slice__(i, i + m) == old {
+                    for c in new._chars { out[k] = c; k += 1; }
+                    i += m;
+                } else {
+                    out[k] = self._chars[i];
+                    k += 1;
+                    i += 1;
+                }
+            }
+            while i < n {
+                out[k] = self._chars[i];
+                k += 1;
+                i += 1;
+            }
+        }
+        return str(out);
+    }
+
+    # sub の重ならない出現回数。空の sub は Python と同じく
+    # 長さ + 1 を返す
+    def count(self, sub: str) -> int {
+        n = self.len;
+        m = sub.len;
+        if m == 0 { return n + 1; }
+        c = 0;
+        i = 0;
+        if m == 1 {
+            ch = sub._chars[0];
+            for x in self._chars {
+                if x == ch { c += 1; }
+            }
+            return c;
+        }
+        while i + m <= n {
+            j = 0;
+            while j < m && self._chars[i + j] == sub._chars[j] {
+                j += 1;
+            }
+            if j == m {
+                c += 1;
+                i += m;
+            } else {
+                i += 1;
+            }
+        }
+        return c;
+    }
+
+    # 前後の空白（スペース・タブ・改行・CR など、コード 32 と
+    # 9〜13）を取り除いた新しい文字列
+    def strip(self) -> str {
+        lo = 0;
+        while lo < self.len && (self._chars[lo] == 32 || 9 <= self._chars[lo] <= 13) {
+            lo += 1;
+        }
+        hi = self.len;
+        while hi > lo && (self._chars[hi - 1] == 32 || 9 <= self._chars[hi - 1] <= 13) {
+            hi -= 1;
+        }
+        return self.__slice__(lo, hi);
+    }
+
+    # ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。
+    # それ以外の文字コードはそのまま
+    def upper(self) -> str {
+        out: [char] = [0; self.len];
+        i = 0;
+        while i < self.len {
+            c = self._chars[i];
+            if 97 <= c <= 122 { c -= 32; }
+            out[i] = c;
+            i += 1;
+        }
+        return str(out);
+    }
+
+    # ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。
+    # それ以外の文字コードはそのまま
+    def lower(self) -> str {
+        out: [char] = [0; self.len];
+        i = 0;
+        while i < self.len {
+            c = self._chars[i];
+            if c >= 65 && c <= 90 { c += 32; }
+            out[i] = c;
+            i += 1;
+        }
+        return str(out);
+    }
+}
+
+class StrIter {
+    private s: str;
+    private i: int;
+
+    def __init__(self, s: str) {
+        self.s = s;
+        self.i = 0;
+    }
+
+    def __has_next__(self) -> bool {
+        return self.i < self.s.len;
+    }
+
+    def __next__(self) -> str {
+        # `s[i]` と同じく共有キャッシュ経由で返す
+        v = self.s[self.i];
+        self.i = self.i + 1;
+        return v;
+    }
+
+    # 書き戻し: 現在位置の文字を、渡された文字列の先頭の文字で置き換える。
+    # 空文字列が渡された場合は何もしない
+    def __set_current__(self, v: str) {
+        if v.len > 0 {
+            self.s._chars[self.i - 1] = v._chars[0];
+        }
+    }
+}
+
+class int {
+    def __add__(self, o: int) -> int { return self + o; }
+    def __sub__(self, o: int) -> int { return self - o; }
+    def __mul__(self, o: int) -> int { return self * o; }
+    def __div__(self, o: int) -> int { return self / o; }
+    def __mod__(self, o: int) -> int { return self % o; }
+    def __eq__(self, o: int) -> bool { return self == o; }
+    def __ne__(self, o: int) -> bool { return self != o; }
+    def __lt__(self, o: int) -> bool { return self < o; }
+    def __le__(self, o: int) -> bool { return self <= o; }
+
+    def __char_add(self, o: str) -> str {
+        return o.__char_add(self);
+    }
+
+    # mint99 / mint17 との混合演算。型検査が、int 左辺・
+    # クラス右辺の二項演算で相手の型に合うオーバーロードがある場合に
+    # こちらへ委ねる（check_binop_rest）。int 同士の演算は従来どおり
+    # スカラ経路で、ここは通らない。単項マイナス `-m` は `0 - m` に
+    # 脱糖されるため、__sub__ のオーバーロードでそのまま効く
+    def __add__(self, o: mint99) -> mint99 { return mint99(self) + o; }
+    def __sub__(self, o: mint99) -> mint99 { return mint99(self) - o; }
+    def __mul__(self, o: mint99) -> mint99 { return mint99(self) * o; }
+    def __div__(self, o: mint99) -> mint99 { return mint99(self) / o; }
+    def __eq__(self, o: mint99) -> bool { return mint99(self) == o; }
+    def __ne__(self, o: mint99) -> bool { return mint99(self) != o; }
+    def __add__(self, o: mint17) -> mint17 { return mint17(self) + o; }
+    def __sub__(self, o: mint17) -> mint17 { return mint17(self) - o; }
+    def __mul__(self, o: mint17) -> mint17 { return mint17(self) * o; }
+    def __div__(self, o: mint17) -> mint17 { return mint17(self) / o; }
+    def __eq__(self, o: mint17) -> bool { return mint17(self) == o; }
+    def __ne__(self, o: mint17) -> bool { return mint17(self) != o; }
+
+    # frac との混合演算。mint と同じく、int 左辺は frac
+    # 側のオーバーロードへ委ねる。比較も両方向で使える
+    def __add__(self, o: frac) -> frac { return frac(self) + o; }
+    def __sub__(self, o: frac) -> frac { return frac(self) - o; }
+    def __mul__(self, o: frac) -> frac { return frac(self) * o; }
+    def __div__(self, o: frac) -> frac { return frac(self) / o; }
+    def __eq__(self, o: frac) -> bool { return frac(self) == o; }
+    def __ne__(self, o: frac) -> bool { return frac(self) != o; }
+    def __lt__(self, o: frac) -> bool { return frac(self) < o; }
+    def __le__(self, o: frac) -> bool { return frac(self) <= o; }
+
+    def __hash__(self) -> int { return self; }
+
+    def __iter__(self) -> RangeIter {
+        return RangeIter(0, self, 1, 0);
+    }
+    def __str__(self) -> str {
+        if self == 0 {
+            return "0";
+        }
+        n = self; # ここから下は str を利用者が定義した場合に使う。
+        neg = 1 if n < 0 else 0;
+        digits: [char] = [0; 20];
+        i = 0;
+        while n != 0 {
+            d = n % 10;
+            q = n / 10;
+            if n < 0 && d != 0 {
+                # `/` と `%` は Python 式（床除算）なので、負の間は
+                # 切り捨て除算の桁と商に直してから使う
+                d = 10 - d;
+                q += 1;
+            }
+            digits[i] = 48 + d;
+            n = q;
+            i += 1;
+        }
+        r: [char] = [0; i + neg];
+        j = 0;
+        if neg == 1 {
+            r[0] = 45;
+            j = 1;
+        }
+        while i > 0 {
+            i -= 1;
+            r[j] = digits[i];
+            j += 1;
+        }
+        return str(r);
+    }
+}
+
+class bool {
+    def __hash__(self) -> int {
+        return 1 if self else 0;
+    }
+
+    def __str__(self) -> str {
+        return "true" if self else "false";
+    }
+}
+
+class array<T> {
+    def __add__(ro self, ro o: [T]) -> [T] {
+        if self.len == 0 && o.len == 0 { return []; }
+        r: [T] = [];
+        if self.len > 0 {
+            r = [self[0]; self.len + o.len];
+        } else {
+            r = [o[0]; self.len + o.len];
+        }
+        i = 0;
+        while i < self.len {
+            r[i] = self[i];
+            i += 1;
+        }
+        j = 0;
+        while j < o.len {
+            r[self.len + j] = o[j];
+            j += 1;
+        }
+        return r;
+    }
+
+    # 型検査で prelude の [char] と [int] 版だけをバイト列比較へ特殊化する。
+    def __eq__(ro self, ro o: [T]) -> bool {
+        if self.len != o.len { return false; }
+        for i in self.len {
+            if self[i] != o[i] { return false; }
+        }
+        return true;
+    }
+
+    def __ne__(ro self, ro o: [T]) -> bool {
+        return !(self == o);
+    }
+
+    def __hash__(ro self) -> int {
+        # 要素のハッシュを合成する。配列は書き換え可能なので、辞書のキーに
+        # 使ったあとで中身を変えると、そのエントリは引けなくなる
+        h = 5381;
+        for i in self.len { h = h * 1000000007 + self[i].__hash__(); }
+        return h;
+    }
+
+    def __mul__(ro self, n: int) -> [T] {
+        if self.len == 0 { return []; }
+        r: [T] = [self[0]; self.len * n];
+        i = 0;
+        while i < n {
+            for j in self.len { r[i * self.len + j] = self[j]; }
+            i += 1;
+        }
+        return r;
+    }
+
+    def __bool__(ro self) -> bool {
+        return self.len > 0;
+    }
+
+    def __iter__(ro self) -> ArrayIter<T> {
+        return ArrayIter(self);
+    }
+
+    def rev(ro self) -> [T] {
+        if self.len == 0 { return []; }
+        r: [T] = [self[0]; self.len];
+        i = 0;
+        while i < self.len {
+            r[i] = self[self.len - 1 - i];
+            i += 1;
+        }
+        return r;
+    }
+
+    # 昇順に並べ替える（インプレース）。要素型に `__lt__` が必要。
+    # 安定ソートではない（等しい要素の前後関係は保たれない）
+    def sort(self) {
+        self.sort_range(0, self.len);
+    }
+
+    # 分割深さを制限し、超えた区間はヒープソートに切り替える。
+    def sort_range(self, lo: int, hi: int) {
+        depth = 0;
+        n = hi - lo;
+        while n > 1 { n /= 2; depth += 2; }
+        self.sort_intro(lo, hi, depth);
+    }
+
+    def sort_intro(self, lo: int, hi: int, depth: int) {
+        while hi - lo > 12 {
+            if depth == 0 { self.sort_heap(lo, hi); return; }
+            depth -= 1;
+            mid = lo + (hi - lo) / 2;
+            # lo, mid, hi - 1 の中央値が self[mid] に来るよう並べ替える
+            self[lo]<=>self[mid];
+            self[lo]<=>self[hi - 1];
+            self[mid]<=>self[hi - 1];
+            pivot = self[mid];
+            # Hoare 分割。ピボットの値は区間内に実在する要素なので、
+            # 両側の走査は区間の外に出ない
+            i = lo;
+            j = hi - 1;
+            while true {
+                while self[i] < pivot { i += 1; }
+                while pivot < self[j] { j -= 1; }
+                if i >= j { break; }
+                self[i]<->self[j];
+                i += 1;
+                j -= 1;
+            }
+            # 分割点は j。[lo, j + 1) の各要素は [j + 1, hi) の各要素以下
+            if j + 1 - lo < hi - j - 1 {
+                self.sort_intro(lo, j + 1, depth);
+                lo = j + 1;
+            } else {
+                self.sort_intro(j + 1, hi, depth);
+                hi = j + 1;
+            }
+        }
+        # 挿入ソート
+        i = lo + 1;
+        while i < hi {
+            v = self[i];
+            j = i - 1;
+            while j >= lo && v < self[j] {
+                self[j + 1] = self[j];
+                j -= 1;
+            }
+            self[j + 1] = v;
+            i += 1;
+        }
+    }
+
+    # [lo, hi) を最大ヒープにして末尾から取り出す。
+    def sort_heap(self, lo: int, hi: int) {
+        n = hi - lo;
+        start = n / 2;
+        while start > 0 {
+            start -= 1;
+            self.sort_sift(lo, start, n);
+        }
+        while n > 1 {
+            n -= 1;
+            self[lo]<->self[lo + n];
+            self.sort_sift(lo, 0, n);
+        }
+    }
+
+    def sort_sift(self, lo: int, root: int, n: int) {
+        while root < n / 2 {
+            child = root * 2 + 1;
+            if child + 1 < n && self[lo + child] < self[lo + child + 1] {
+                child += 1;
+            }
+            if !(self[lo + root] < self[lo + child]) { break; }
+            self[lo + root]<->self[lo + child];
+            root = child;
+        }
+    }
+
+    # ソート済みの新しい配列を返す（元の配列は変更しない）。要素型に
+    # `__lt__` が必要。中身のコピーを作って sort するので、中核の処理は
+    # sort と共有する
+    def sorted(ro self) -> [T] {
+        # 借用した self を通常の値束縛でコピーする。
+        # 配列の複製と要素のコピーには型ごとの既存規則が適用される。
+        # 空配列も同じ経路で独立した配列になる。
+
+        # コピーをローカルで所有し、既存 sort で並べ替える。
+        # return はその所有権を呼び出し側に渡す。
+        r: [T] = self;
+        r.sort();
+        return r;
+    }
+
+    # 最初の出現順を保って重複を除いた新しい配列を返す。
+    def unique(ro self) -> [T] {
+        seen: Dict<T, bool> = Dict(zero_bool);
+        result: [T] = [];
+        for i in self.len {
+            v = self[i];
+            if !seen.has(v) {
+                seen[v] = true;
+                result.append(v);
+            }
+        }
+        return result;
+    }
+
+    # 元の配列を変更せず、先頭からの累積和を返す。
+    def cumsum(ro self) -> [T] {
+        r: [T] = self;
+        # カウンタ反復では空配列・1要素ともに本体を実行しない。
+        # r.len を上限の式に残し、i と i + 1 の範囲を証明できるようにする。
+        for i in r.len - 1 {
+            r[i + 1] = r[i] + r[i + 1];
+        }
+        return r;
+    }
+
+    # 最初の要素を種に、左から f を適用した途中結果を返す。
+    def scan(ro self, f: fn(T, T) -> T) -> [T] {
+        r: [T] = self;
+        for i in r.len - 1 {
+            r[i + 1] = f(r[i], r[i + 1]);
+        }
+        return r;
+    }
+
+    # 全要素を先頭から `+` で畳み込んだ値。要素型に `__add__` が必要で、
+    # 戻り値は要素型そのもの（[str] なら連結、座標型なら成分ごとの和）。
+    # 積算は最初の要素から始めるため、この本体が空で呼ばれることは
+    # int / inf 要素では無い（コンパイラ側で「空なら 0」
+    # に包まれる）。str・クラス要素の空は従来どおり範囲外エラー
+    def sum(ro self) -> T {
+        r = self[0];
+        i = 1;
+        n = self.len;
+        while i < n {
+            r += self[i];
+            i += 1;
+        }
+        return r;
+    }
+
+    # 最小の要素。要素型に `__lt__` が必要。空の配列では結果は不定
+    def min(ro self) -> T {
+        r = self[0];
+        i = 1;
+        n = self.len;
+        while i < n {
+            if self[i] < r { r = self[i]; }
+            i += 1;
+        }
+        return r;
+    }
+
+    # 最大の要素。要素型に `__lt__` が必要。空の配列では範囲外エラー
+    def max(ro self) -> T {
+        r = self[0];
+        i = 1;
+        n = self.len;
+        while i < n {
+            if r < self[i] { r = self[i]; }
+            i += 1;
+        }
+        return r;
+    }
+
+    # v と等しい要素の個数。等しさは要素型の `==`（`__eq__` があれば
+    # それ、無ければ同一性）で判定する
+    def count(ro self, v: T) -> int {
+        c = 0;
+        for i in self.len {
+            if self[i] == v { c += 1; }
+        }
+        return c;
+    }
+
+    # v と等しい要素があるかどうか（演算子 `in` の実体）。
+    # 等しさは count と同じく要素型の `==` で判定し、見つけたら
+    # そこで打ち切る
+    def __contains__(ro self, v: T) -> bool {
+        for i in self.len {
+            if self[i] == v { return true; }
+        }
+        return false;
+    }
+
+    # 部分配列（スライス `a[lo:hi]` の実体）。境界は型検査が
+    # 正規化済み（0 <= lo <= hi <= 長さ）で渡してくる。要素を
+    # コピーした新しい配列を返す（元の配列は変わらない）
+    def __slice__(ro self, lo: int, hi: int) -> [T] {
+        n = hi - lo;
+        if n == 0 { return []; }
+        r: [T] = [self[lo]; n];
+        i = 0;
+        while i < n {
+            r[i] = self[lo + i];
+            i += 1;
+        }
+        return r;
+    }
+
+    # 比較関数 cmp で安定ソートした新しい配列を返す（元の配列は変更しない）。
+    # cmp(a, b) は a が b より厳密に前なら真（C++ の厳密弱順序）。
+    # 小区間（幅16以下）は挿入ソート、以降はボトムアップのマージソートで
+    # 最悪 O(n log n) かつ安定（同点時は元の位置が先の要素を優先）
+    def sorted_with(ro self, cmp: fn(T, T) -> bool) -> [T] {
+        n = self.len;
+        if n == 0 { return []; }
+        idx: [int] = [0; n];
+        for i in n { idx[i] = i; }
+        if n > 1 {
+            run = 16;
+            lo = 0;
+            while lo < n {
+                hi = lo + run;
+                if hi > n { hi = n; }
+                i = lo + 1;
+                while i < hi {
+                    id = idx[i];
+                    j = i - 1;
+                    while j >= lo && cmp(self[id], self[idx[j]]) {
+                        idx[j + 1] = idx[j];
+                        j -= 1;
+                    }
+                    idx[j + 1] = id;
+                    i += 1;
+                }
+                lo = hi;
+            }
+            if n > run {
+                tmp: [int] = [0; n];
+                width = run;
+                while width < n {
+                    lo = 0;
+                    while lo < n {
+                        mid = lo + width;
+                        if mid >= n { break; }
+                        hi = mid + width;
+                        if hi > n { hi = n; }
+                        l = lo;
+                        r = mid;
+                        k = lo;
+                        while l < mid && r < hi {
+                            if cmp(self[idx[r]], self[idx[l]]) {
+                                tmp[k] = idx[r];
+                                r += 1;
+                            } else {
+                                tmp[k] = idx[l];
+                                l += 1;
+                            }
+                            k += 1;
+                        }
+                        while l < mid {
+                            tmp[k] = idx[l];
+                            l += 1;
+                            k += 1;
+                        }
+                        while r < hi {
+                            tmp[k] = idx[r];
+                            r += 1;
+                            k += 1;
+                        }
+                        k = lo;
+                        while k < hi {
+                            idx[k] = tmp[k];
+                            k += 1;
+                        }
+                        lo = hi;
+                    }
+                    width *= 2;
+                }
+            }
+        }
+        out: [T] = [];
+        for t in idx { out.append(self[t]); }
+        return out;
+    }
+
+    # 比較関数 cmp でインプレース安定ソートする。
+    # cmp(a, b) は a が b より厳密に前なら真（C++ 式）
+    def sort_with(self, cmp: fn(T, T) -> bool) {
+        n = self.len;
+        if n <= 1 { return; }
+        out = self.sorted_with(cmp);
+        for i in min(n, out.len) { self[i] = out[i]; }
+    }
+
+    # pred を満たす要素が1つ以上あるか（短絡評価）。空配列は false
+    def any(ro self, pred: fn(T) -> bool) -> bool {
+        for i in self.len {
+            if pred(self[i]) { return true; }
+        }
+        return false;
+    }
+
+    # 全要素が pred を満たすか（短絡評価）。空配列は true
+    def all(ro self, pred: fn(T) -> bool) -> bool {
+        for i in self.len {
+            if !pred(self[i]) { return false; }
+        }
+        return true;
+    }
+
+    # pred を満たす要素の個数
+    def count_if(ro self, pred: fn(T) -> bool) -> int {
+        c = 0;
+        for i in self.len {
+            if pred(self[i]) { c += 1; }
+        }
+        return c;
+    }
+
+    # pred を満たす最初の要素の添字（0始まり、短絡評価）。
+    # 見つからなければ -1（str.find の規約に揃える）
+    def find_if(ro self, pred: fn(T) -> bool) -> int {
+        for i in self.len {
+            if pred(self[i]) { return i; }
+        }
+        return -1;
+    }
+
+    # pred を満たす要素だけを元の順で集めた新しい配列を返す
+    def filter(ro self, pred: fn(T) -> bool) -> [T] {
+        r: [T] = [];
+        for i in self.len {
+            if pred(self[i]) { r.append(self[i]); }
+        }
+        return r;
+    }
+
+    # 要素の文字列を [str] に集めてから " " で join する。
+    # `r = r + ...` の連結の繰り返しだと、連結のたびに新しい str が
+    # 確保され、中間文字列が解放されないまま残るため、要素数に
+    # 対して時間・メモリとも二乗オーダーに膨れる。join は合計長を
+    # 先に数えて1回だけ確保するので線形で済む
+    def __str__(ro self) -> str {
+        parts: [str] = [];
+        i = 0;
+        while i < self.len {
+            parts.append(self[i].__str__());
+            i += 1;
+        }
+        return " ".join(parts);
+    }
+}
+
+# 追加の型変数を持つ配列メソッドの内部テンプレート。
+# typecheck が配列に対する sort_by / sorted_by / min_by / max_by / map
+# をここへ実体化する。self の型は [T] として扱われる
+class __array_ext<T, U> {
+    # キー関数 key の昇順で安定ソートした新しい配列を返す。
+    # key は各要素について先頭から1回だけ評価し、キー型 U の `<` で比較する
+    def sorted_by(ro self, key: fn(T) -> U) -> [T] {
+        n = self.len;
+        if n == 0 { return []; }
+        idx: [int] = [0; n];
+        keys: [U] = [];
+        i = 0;
+        while i < n {
+            idx[i] = i;
+            keys.append(key(self[i]));
+            i += 1;
+        }
+        if n > 1 {
+            run = 16;
+            lo = 0;
+            while lo < n {
+                hi = lo + run;
+                if hi > n { hi = n; }
+                i = lo + 1;
+                while i < hi {
+                    id = idx[i];
+                    j = i - 1;
+                    while j >= lo && keys[id] < keys[idx[j]] {
+                        idx[j + 1] = idx[j];
+                        j -= 1;
+                    }
+                    idx[j + 1] = id;
+                    i += 1;
+                }
+                lo = hi;
+            }
+            if n > run {
+                tmp: [int] = [0; n];
+                width = run;
+                while width < n {
+                    lo = 0;
+                    while lo < n {
+                        mid = lo + width;
+                        if mid >= n { break; }
+                        hi = mid + width;
+                        if hi > n { hi = n; }
+                        l = lo;
+                        r = mid;
+                        k = lo;
+                        while l < mid && r < hi {
+                            if keys[idx[r]] < keys[idx[l]] {
+                                tmp[k] = idx[r];
+                                r += 1;
+                            } else {
+                                tmp[k] = idx[l];
+                                l += 1;
+                            }
+                            k += 1;
+                        }
+                        while l < mid {
+                            tmp[k] = idx[l];
+                            l += 1;
+                            k += 1;
+                        }
+                        while r < hi {
+                            tmp[k] = idx[r];
+                            r += 1;
+                            k += 1;
+                        }
+                        k = lo;
+                        while k < hi {
+                            idx[k] = tmp[k];
+                            k += 1;
+                        }
+                        lo = hi;
+                    }
+                    width *= 2;
+                }
+            }
+        }
+        out: [T] = [];
+        for t in idx { out.append(self[t]); }
+        return out;
+    }
+
+    # キー関数 key の昇順でインプレース安定ソートする。
+    # key は各要素について先頭から1回だけ評価する
+    def sort_by(self, key: fn(T) -> U) {
+        n = self.len;
+        if n == 0 { return; }
+        out = self.sorted_by(key);
+        if n <= 1 { return; }
+        for i in min(n, out.len) { self[i] = out[i]; }
+    }
+
+    # キー関数 key の値が最小の要素を返す。
+    # 同点時は先に現れた要素。空配列では min() と同じく添字範囲外の実行時エラー
+    def min_by(ro self, key: fn(T) -> U) -> T {
+        best_i = 0;
+        best_k = key(self[0]);
+        i = 1;
+        n = self.len;
+        while i < n {
+            k = key(self[i]);
+            if k < best_k {
+                best_i = i;
+                best_k = k;
+            }
+            i += 1;
+        }
+        return self[best_i];
+    }
+
+    # キー関数 key の値が最大の要素を返す。
+    # 同点時は先に現れた要素。空配列では max() と同じく添字範囲外の実行時エラー
+    def max_by(ro self, key: fn(T) -> U) -> T {
+        best_i = 0;
+        best_k = key(self[0]);
+        i = 1;
+        n = self.len;
+        while i < n {
+            k = key(self[i]);
+            if best_k < k {
+                best_i = i;
+                best_k = k;
+            }
+            i += 1;
+        }
+        return self[best_i];
+    }
+
+    # 各要素へ f を適用した結果を元の順で集めた新しい配列を返す
+    def map(ro self, f: fn(T) -> U) -> [U] {
+        r: [U] = [];
+        for i in self.len { r.append(f(self[i])); }
+        return r;
+    }
+}
+
+class RangeIter {
+    private cur: int;
+    private end: int;
+    private step: int;
+    private incl: int;
+    private fin: bool;
+
+    def __init__(self, cur: int, end: int, step: int, incl: int) {
+        self.cur = cur;
+        self.end = end;
+        self.step = step;
+        self.incl = incl;
+        self.fin = false;
+    }
+
+    def __has_next__(self) -> bool {
+        # 終端を含む範囲では、端の値を返した後に cur が巻き戻っても
+        # 継続と誤判定しないよう、返し終えたことを fin で覚える
+        if self.fin { return false; }
+        if self.step > 0 { return self.cur < self.end || (self.incl == 1 && self.cur == self.end); }
+        return self.cur > self.end || (self.incl == 1 && self.cur == self.end);
+    }
+
+    def __next__(self) -> int {
+        if self.step > 0 {
+            v = self.cur;
+            self.cur = self.cur + 1;
+            if self.incl == 1 && v == self.end { self.fin = true; }
+            return v;
+        }
+        if self.incl == 1 {
+            v = self.cur;
+            self.cur = self.cur - 1;
+            if v == self.end { self.fin = true; }
+            return v;
+        }
+        self.cur = self.cur - 1;
+        return self.cur;
+    }
+}
+
+class Range {
+    lo: int;
+    hi: int;
+    incl: int;
+
+    def __init__(self, lo: int, hi: int, incl: int) {
+        self.lo = lo;
+        self.hi = hi;
+        self.incl = incl;
+    }
+
+    def __iter__(self) -> RangeIter {
+        if self.lo <= self.hi {
+            return RangeIter(self.lo, self.hi, 1, self.incl);
+        }
+        return RangeIter(self.lo, self.hi, -1, self.incl);
+    }
+
+    def rev(self) -> Range {
+        return Range(self.hi, self.lo, self.incl);
+    }
+}
+
+# 範囲 r（l..r または l..=r）の中で pred が真になる最小の整数を返す二分探索。
+#pred は範囲内で単調（false...false true...true）である前提。
+# 昇順の範囲として扱い、l..r は [l, r)（l >= r なら空）、l..=r は [l, r]
+# （l > r なら空）。範囲内に真が無い場合（空範囲を含む）は範囲外の番兵値
+# （l..r なら r、l..=r なら r + 1）を返す。中点計算はビット演算で溢れを避ける
+
+class ArrayIter<T> {
+    # arr は内部用だが、反復子の書き戻し先を確かめる回帰テストが
+    # 直接読むため public のままにする
+    public arr: [T];
+    private i: int;
+
+    def __init__(self, ro arr: [T]) {
+        self.arr = arr;
+        self.i = 0;
+    }
+
+    def __has_next__(self) -> bool {
+        return self.i < self.arr.len;
+    }
+
+    def __next__(self) -> T {
+        v = self.arr[self.i];
+        self.i = self.i + 1;
+        return v;
+    }
+
+    # 書き戻し: 直前に __next__ で返した要素を置き換える
+    def __set_current__(self, v: T) {
+        self.arr[self.i - 1] = v;
+    }
+}
+
+
+def zero_int() -> int { return 0; }
+def zero_inf() -> inf { return 0; }
+def zero_bool() -> bool { return false; }
+def zero_str() -> str { return ""; }
+
+def zero_array() { return []; }
+
+# 絶対値（int 用）。最も小さい int（-9223372036854775808）の絶対値は
+# int の範囲に収まらないため未定義（そのままオーバーフローする）
+def abs(x: int) -> int {
+    if x < 0 { return -x; }
+    return x;
+}
+
+# 絶対値（inf 用）。abs(-INF) は INF になる（符号反転は
+# 飽和演算なので、そのまま書ける）
+def abs(x: inf) -> inf {
+    if x < 0 { return -x; }
+    return x;
+}
+
+# inf 型の値の文字列化。コンパイラが表示の変換地点
+# （print / f-string / `__str__`）から呼ぶ。有限値は内部表現
+# の数値として int に直してから、int の __str__ に任せる
+def __inf_str(x: inf) -> str {
+    if x == INF { return "inf"; }
+    if x == -INF { return "-inf"; }
+    return int(x).__str__();
+}
+
+# 文字コード n から、長さ1の文字列を作る（`s[i]` で取り出す
+# 文字の逆向き）。定数が 0〜255 の範囲外ならコンパイルエラー。
+#実行時の値は下位1バイトになる（chr(300) は
+# 文字コード 44 と同じ文字）。添え字の回り込みは
+# 無いため、キャッシュへの添え字は剰余で明示的に丸める
+def chr(n: int) -> str {
+    __ensure_char_strs();
+    return __char_strs[n % 256];
+}
+
+# 集合。所属確認は Dict.has を使い、欠損キーを作らない。
+# 反復は Dict と同じく開始時点の挿入順のスナップショット。
+
+def __count_range(n: int) -> Range {
+    if n < 0 { return Range(0, 0, 0); }
+    return Range(0, n, 0);
+}
+
