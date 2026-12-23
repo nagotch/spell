@@ -1190,7 +1190,8 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
                     && aff_form_of_expr(a0, &md_lo)
                     && aff_form_of_expr(a1, &md_hi)
                     && const_int_value(a2, &incl_val)) {
-                md_incl = incl_val != 0;
+                // 実行時に端を含むのは incl がちょうど 1 のときだけ
+                md_incl = incl_val == 1;
                 md_ok = true;
                 if (reversed) {
                     AffForm swap = md_lo;

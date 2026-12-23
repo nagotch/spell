@@ -2100,8 +2100,9 @@ one_nasm_test 'def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 1], a
 # 境界の変数を本体で書き換えると証明しない（確認が残る）
 one_rangeproof_test "def main() { a = [1, 2, 3]; m = 3; s = 0; i@m: { s = s + a[i]; m = 2; } print(s); return 0; }" "main" 1
 # 常に範囲外の形はコンパイルエラー（error_tests 配列の step 115 分）
-# 一部だけ外れる形は実行時確認が残り、範囲外で実行時エラー
-one_runtime_error_test "def main() { a = [1, 2, 3]; i@0..a.len + 1: print(a[i]); return 0; }" "範囲外"
+# 一部だけ外れる形は実行時確認が残り、範囲外で実行時エラー。本体が
+# 単文なら端の周の範囲外はコンパイルエラーになる（test_oob_warning.py）
+one_runtime_error_test "def main() { a = [1, 2, 3]; i@0..a.len + 1: { x = a[i]; print(x); } return 0; }" "範囲外"
 # 値の確認: 負の添え字は正規化されて読める（a[-1] は末尾）
 one_io_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }" "" "6\n"
 # 値の確認: D の形（j+1 への書き込み）
