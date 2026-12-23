@@ -124,29 +124,39 @@ void asm_emit_rt_int_array_count(void) {
 }
 
 void asm_emit_rt_int_array_sum(void) {
-    int loop = cg_new_label();
-    int tail = cg_new_label();
+    int loop4 = cg_new_label();
+    int tail2 = cg_new_label();
+    int tail1 = cg_new_label();
     int done = cg_new_label();
     int word = layout_word_bytes();
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_SUM));
-    printf("xor eax, eax\n");
     printf("mov rcx, [rdi-%d]\n", word);
-    printf("mov rdx, rcx\n");
-    printf("shr rdx, 1\n");
-    printf("jz .L%d\n", tail);
-    // SSE2 の各レーンも通常の int 加算と同じく下位 64 ビットを残す。
     printf("pxor xmm0, xmm0\n");
-    printf(".L%d:\n", loop);
-    printf("movdqu xmm1, [rdi]\n");
-    printf("paddq xmm0, xmm1\n");
-    printf("add rdi, %d\n", 2 * word);
+    printf("pxor xmm1, xmm1\n");
+    printf("mov rdx, rcx\n");
+    printf("shr rdx, 2\n");
+    printf("jz .L%d\n", tail2);
+    // SSE2 の各レーンも通常の int 加算と同じく下位 64 ビットを残す。
+    printf(".L%d:\n", loop4);
+    printf("movdqu xmm2, [rdi]\n");
+    printf("movdqu xmm3, [rdi+%d]\n", 2 * word);
+    printf("paddq xmm0, xmm2\n");
+    printf("paddq xmm1, xmm3\n");
+    printf("add rdi, %d\n", 4 * word);
     printf("dec rdx\n");
-    printf("jnz .L%d\n", loop);
+    printf("jnz .L%d\n", loop4);
+    printf("paddq xmm0, xmm1\n");
+    printf(".L%d:\n", tail2);
+    printf("test cl, 2\n");
+    printf("jz .L%d\n", tail1);
+    printf("movdqu xmm2, [rdi]\n");
+    printf("paddq xmm0, xmm2\n");
+    printf("add rdi, %d\n", 2 * word);
+    printf(".L%d:\n", tail1);
     printf("movdqa xmm1, xmm0\n");
     printf("psrldq xmm1, %d\n", word);
     printf("paddq xmm0, xmm1\n");
     printf("movq rax, xmm0\n");
-    printf(".L%d:\n", tail);
     printf("test cl, 1\n");
     printf("jz .L%d\n", done);
     printf("add rax, [rdi]\n");
