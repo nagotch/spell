@@ -967,6 +967,13 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                 } else if (i->op == LIR_RET && i->src_vreg >= 0 && i->src_vreg < nv &&
                            is_const[i->src_vreg]) {
                     fold_use_cnt[i->src_vreg]++;
+                } else if (i->op == LIR_STORE_GLOBAL && i->src_vreg >= 0 && i->src_vreg < nv &&
+                           is_const[i->src_vreg] && lir_fits_imm32(const_val[i->src_vreg])) {
+                    fold_use_cnt[i->src_vreg]++;
+                } else if ((i->op == LIR_STORE_INDIR || i->op == LIR_STORE_FIELD) &&
+                           i->src2_vreg >= 0 && i->src2_vreg < nv &&
+                           is_const[i->src2_vreg] && lir_fits_imm32(const_val[i->src2_vreg])) {
+                    fold_use_cnt[i->src2_vreg]++;
                 }
             }
         }
@@ -1611,6 +1618,12 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_STORE_GLOBAL: {
+                    if (i->src_vreg >= 0 && i->src_vreg < nv && is_const[i->src_vreg] &&
+                        lir_fits_imm32(const_val[i->src_vreg])) {
+                        fprintf(out, "mov qword ptr [rip + spell_g_%.*s], %ld\n",
+                                i->call_name_len, i->call_name, const_val[i->src_vreg]);
+                        break;
+                    }
                     int sr = vreg_phys(ra, i->src_vreg);
                     if (sr != REG_NONE) {
                         fprintf(out, "mov [rip + spell_g_%.*s], %s\n",
@@ -1649,14 +1662,19 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                 }
                 case LIR_STORE_INDIR: {
                     int sr = vreg_phys(ra, i->src_vreg);
-                    int sr2 = vreg_phys(ra, i->src2_vreg);
                     const char* base = "rcx";
-                    const char* val = "rax";
                     if (sr != REG_NONE) {
                         base = reg_names64[sr];
                     } else {
                         emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
                     }
+                    if (i->src2_vreg >= 0 && i->src2_vreg < nv && is_const[i->src2_vreg] &&
+                        lir_fits_imm32(const_val[i->src2_vreg])) {
+                        fprintf(out, "mov qword ptr [%s], %ld\n", base, const_val[i->src2_vreg]);
+                        break;
+                    }
+                    int sr2 = vreg_phys(ra, i->src2_vreg);
+                    const char* val = "rax";
                     if (sr2 != REG_NONE) {
                         val = reg_names64[sr2];
                     } else {
@@ -1694,14 +1712,25 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                 }
                 case LIR_STORE_FIELD: {
                     int sr = vreg_phys(ra, i->src_vreg);
-                    int sr2 = vreg_phys(ra, i->src2_vreg);
                     const char* base = "rcx";
-                    const char* val = "rax";
                     if (sr != REG_NONE) {
                         base = reg_names64[sr];
                     } else {
                         emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
                     }
+                    if (i->src2_vreg >= 0 && i->src2_vreg < nv && is_const[i->src2_vreg] &&
+                        lir_fits_imm32(const_val[i->src2_vreg])) {
+                        if (i->imm >= 0) {
+                            fprintf(out, "mov qword ptr [%s + %ld], %ld\n",
+                                    base, i->imm, const_val[i->src2_vreg]);
+                        } else {
+                            fprintf(out, "mov qword ptr [%s - %ld], %ld\n",
+                                    base, -i->imm, const_val[i->src2_vreg]);
+                        }
+                        break;
+                    }
+                    int sr2 = vreg_phys(ra, i->src2_vreg);
+                    const char* val = "rax";
                     if (sr2 != REG_NONE) {
                         val = reg_names64[sr2];
                     } else {
