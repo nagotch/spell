@@ -142,7 +142,7 @@ struct HirFunc {
     bool is_method;
     bool is_entry;          // main / __spell_init / __spell_prelude_init
     int nparams;
-    HirParam params[6];
+    HirParam params[MAX_PARAMS];
     Type* return_type;
     HirStmt* body;
 

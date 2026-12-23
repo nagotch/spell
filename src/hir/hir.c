@@ -518,7 +518,7 @@ HirProgram* hir_lower_program(CompileContext* ctx, Function* prog) {
                        (fn->len == 20 && memcmp(fn->name, "__spell_prelude_init", 20) == 0);
         hf->nparams = fn->nparams;
         hf->return_type = fn->return_type;
-        for (int i = 0; i < fn->nparams && i < 6; i++) {
+        for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
             hf->params[i].offset = layout_param_offset(i);
             hf->params[i].type = fn->param_types[i];
             hf->params[i].borrow = fn->param_borrow[i];
