@@ -543,8 +543,9 @@ class OrderedSet<T> {
             return true;
         }
         bi = self.find_bucket(x);
-        if bi == self.buckets.len {
-            bi = self.buckets.len - 1;
+        nb = self.buckets.len;
+        if bi == nb {
+            bi = nb - 1;
             self.buckets[bi].append(x);
             self.maxes[bi] = x;
             self.count += 1;
@@ -552,10 +553,10 @@ class OrderedSet<T> {
             return true;
         }
         pos = self.find_in_bucket(bi, x);
-        if pos < self.buckets[bi].len && self.buckets[bi][pos] == x {
+        n = self.buckets[bi].len;
+        if pos < n && self.buckets[bi][pos] == x {
             return false;
         }
-        n = self.buckets[bi].len;
         self.buckets[bi].append(x);
         i = n;
         while i > pos {
@@ -563,9 +564,9 @@ class OrderedSet<T> {
             i -= 1;
         }
         self.buckets[bi][pos] = x;
-        self.maxes[bi] = self.buckets[bi][n];
+        if pos == n { self.maxes[bi] = x; }
         self.count += 1;
-        if self.buckets[bi].len > 512 { self.split_bucket(bi); }
+        if n >= 512 { self.split_bucket(bi); }
         return true;
     }
 
@@ -775,7 +776,7 @@ class OrderedMap<K, V> {
         self.vbuckets[bi][pos] = v;
         if pos == n { self.maxes[bi] = key; }
         self.count += 1;
-        if self.kbuckets[bi].len > 512 { self.split_bucket(bi); }
+        if n >= 512 { self.split_bucket(bi); }
     }
 
     def split_bucket(self, bi: int) {
@@ -817,9 +818,10 @@ class OrderedMap<K, V> {
             return v;
         }
         bi = self.find_bucket(key);
-        if bi == self.kbuckets.len {
+        nb = self.kbuckets.len;
+        if bi == nb {
             v = self.factory();
-            last = self.kbuckets.len - 1;
+            last = nb - 1;
             self.kbuckets[last].append(key);
             self.vbuckets[last].append(v);
             self.maxes[last] = key;
@@ -845,8 +847,9 @@ class OrderedMap<K, V> {
             return;
         }
         bi = self.find_bucket(key);
-        if bi == self.kbuckets.len {
-            last = self.kbuckets.len - 1;
+        nb = self.kbuckets.len;
+        if bi == nb {
+            last = nb - 1;
             self.kbuckets[last].append(key);
             self.vbuckets[last].append(v);
             self.maxes[last] = key;
