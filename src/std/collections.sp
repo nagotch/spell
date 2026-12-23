@@ -990,31 +990,45 @@ value class Deque<T> {
     # 演算子は通常メソッドを呼ばず dunder へ書き換えられる、という
     # 言語の統一規則に従う。push 系は self を返す
     def __push_back__(self, v: T) -> Deque<T> {
-        if self.n == self.buf.len { self.grow(); }
-        self.buf[(self.head + self.n) & (self.buf.len - 1)] = v;
-        self.n = self.n + 1;
+        n = self.n;
+        cap = self.buf.len;
+        if n == cap {
+            self.grow();
+            cap = self.buf.len;
+        }
+        self.buf[(self.head + n) & (cap - 1)] = v;
+        self.n = n + 1;
         return self;
     }
 
     def __push_front__(self, v: T) -> Deque<T> {
-        if self.n == self.buf.len { self.grow(); }
-        self.head = self.head - 1;
-        if self.head < 0 { self.head = self.buf.len - 1; }
-        self.buf[self.head] = v;
-        self.n = self.n + 1;
+        n = self.n;
+        cap = self.buf.len;
+        if n == cap {
+            self.grow();
+            cap = self.buf.len;
+        }
+        h = self.head - 1;
+        if h < 0 { h = cap - 1; }
+        self.head = h;
+        self.buf[h] = v;
+        self.n = n + 1;
         return self;
     }
 
     def __pop_back__(self) -> T {
-        self.n = self.n - 1;
-        return self.buf[(self.head + self.n) & (self.buf.len - 1)];
+        n = self.n - 1;
+        self.n = n;
+        return self.buf[(self.head + n) & (self.buf.len - 1)];
     }
 
     def __pop_front__(self) -> T {
-        v = self.buf[self.head];
-        self.head = self.head + 1;
-        if self.head == self.buf.len { self.head = 0; }
-        self.n = self.n - 1;
+        h = self.head;
+        v = self.buf[h];
+        h += 1;
+        if h == self.buf.len { h = 0; }
+        self.head = h;
+        self.n -= 1;
         return v;
     }
 
@@ -1189,21 +1203,23 @@ value class Heap<T> {
     # 同じ配線）。`pq <- x` がこの __push_back__、`x <- pq` が
     # __pop_front__ へ書き換えられる。push 系は self を返す
     def __push_back__(self, v: T) -> Heap<T> {
-        if self._n == self._a.len {
+        n = self._n;
+        if n == self._a.len {
             self._a.append(v);
         } else {
-            self._a[self._n] = v;
+            self._a[n] = v;
         }
-        self._n = self._n + 1;
-        self._sift_up(self._n - 1);
+        self._n = n + 1;
+        self._sift_up(n);
         return self;
     }
 
     def __pop_front__(self) -> T {
         r = self._a[0];
-        self._n = self._n - 1;
-        if self._n > 0 {
-            self._a[0] = self._a[self._n];
+        n = self._n - 1;
+        self._n = n;
+        if n > 0 {
+            self._a[0] = self._a[n];
             self._sift_down(0);
         }
         return r;
