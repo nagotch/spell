@@ -115,11 +115,12 @@ value class Dict<K, V> {
 
     #[property]
     def keys(ro self) -> [K] {
-        if self.count == 0 { return []; }
+        cnt = self.count;
+        if cnt == 0 { return []; }
         if self.tomb == 0 {
-            r = [self.ks[0]; self.count];
+            r = [self.ks[0]; cnt];
             i = 1;
-            while i < self.count {
+            while i < cnt {
                 r[i] = self.ks[i];
                 i += 1;
             }
@@ -127,10 +128,11 @@ value class Dict<K, V> {
         }
         i = 0;
         while !self.alive[i] { i += 1; }
-        r = [self.ks[i]; self.count];
+        r = [self.ks[i]; cnt];
         k = 1;
         i += 1;
-        while i < self.used {
+        used = self.used;
+        while i < used {
             if self.alive[i] {
                 r[k] = self.ks[i];
                 k += 1;
@@ -366,7 +368,8 @@ value class Dict<K, V> {
         if self.tomb > 0 {
             w = 0;
             r = 0;
-            while r < self.used {
+            used = self.used;
+            while r < used {
                 if self.alive[r] {
                     if w != r {
                         self.ks[w] = self.ks[r];
@@ -383,8 +386,8 @@ value class Dict<K, V> {
             self.tomb = 0;
         }
         ncap = self.cap;
-        if self.cap == 0 || (self.count + 1) * 3 > self.cap * 2 {
-            ncap = __dict_next_cap(self.cap);
+        if ncap == 0 || (self.count + 1) * 3 > ncap * 2 {
+            ncap = __dict_next_cap(ncap);
         }
         # ローカル変数経由でフィールドへ代入すると束縛の
         # コピーがかかる。self.slots へ直接新しいテーブルを置く
