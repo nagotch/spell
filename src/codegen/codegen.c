@@ -4647,36 +4647,40 @@ static void gen_binop(Node* node, bool flags_only) {
     }
     Node* right = node->right_child;
     bool divmod = node->op.binop == OP_DIV || node->op.binop == OP_MOD;
-    if (flags_only && comparison_cc(node->op.binop, true)
+    if (comparison_cc(node->op.binop, true)
             && node->left_child->kind == ND_LVAR
             && !lvar_is_rw_param(node->left_child)
             && !node->left_child->move_read
             && !node->left_child->gen_clear_off) {
         Node* left = node->left_child;
         const char* lr = reg_name_for_offset(left->offset);
+        bool matched = false;
         if (right->kind == ND_NUM && fits_imm32(right->val)) {
             if (lr) {
                 printf("cmp %s, %ld\n", lr, right->val);
             } else {
                 printf("cmp qword ptr [rbp-%d], %ld\n", left->offset, right->val);
             }
-            return;
-        }
-        if (right->kind == ND_LVAR && !lvar_is_rw_param(right)
+            matched = true;
+        } else if (right->kind == ND_LVAR && !lvar_is_rw_param(right)
                 && !right->move_read && !right->gen_clear_off) {
             const char* rr = reg_name_for_offset(right->offset);
             if (lr && rr) {
                 printf("cmp %s, %s\n", lr, rr);
-                return;
-            }
-            if (lr) {
+                matched = true;
+            } else if (lr) {
                 printf("cmp %s, [rbp-%d]\n", lr, right->offset);
-                return;
-            }
-            if (rr) {
+                matched = true;
+            } else if (rr) {
                 printf("cmp [rbp-%d], %s\n", left->offset, rr);
-                return;
+                matched = true;
             }
+        }
+        if (matched) {
+            if (!flags_only) {
+                emit_comparison_value(comparison_cc(node->op.binop, true));
+            }
+            return;
         }
     }
     gen_rax(node->left_child);
@@ -4694,6 +4698,14 @@ static void gen_binop(Node* node, bool flags_only) {
         }
     }
     if (!divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
+        // 恒等演算は何も出さない（rax の値は変わらない）
+        BinOp bop = node->op.binop;
+        if (((bop == OP_ADD || bop == OP_WADD || bop == OP_SUB || bop == OP_WSUB
+                || bop == OP_BITOR || bop == OP_BITXOR) && right->val == 0)
+                || ((bop == OP_MUL || bop == OP_WMUL) && right->val == 1)
+                || (bop == OP_BITAND && right->val == -1)) {
+            return;
+        }
         // 右辺がリテラルなら即値オペランドにする（評価するものはない）
         char operand[32];
         snprintf(operand, sizeof(operand), "%ld", right->val);
