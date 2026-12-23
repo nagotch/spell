@@ -127,7 +127,7 @@ class str {
 
     def __hash__(ro self) -> int {
         h = 5381;
-        for c in self._chars { h = h *% 33 +% c; }
+        for c in self._chars { h = h *% 1000000007 +% c; }
         return h;
     }
 

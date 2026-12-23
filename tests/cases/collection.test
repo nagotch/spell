@@ -1,3 +1,22 @@
+=== value-class-hash-spread
+# value class と str の自動ハッシュも狭い範囲の組が重ならない（座標キーの辞書が遅くならない）
+--- run
+value class P:
+    x: int
+    y: int
+s: Set<int> = Set()
+t: Set<int> = Set()
+cs = "ABCXYZabcxyz0189"
+for x in 0..200:
+    for y in 0..200:
+        s.add(P(x, y).__hash__())
+for a in cs:
+    for b in cs:
+        t.add((a + b).__hash__())
+print(s.len, t.len)
+--- out
+40000 256
+
 === s284-1
 # タプル・配列・frac のハッシュは狭い範囲の組が重ならない
 --- run noeol
