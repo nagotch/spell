@@ -1289,6 +1289,17 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
             eff->writes_places = true;
             eff->writes_array_slots = true;
         }
+        // 配列の pop は長さを縮める。slot 以外の受け手は追えないので全部捨てる
+        Node* popped = e->left_child && rp_takes_address(e->left_child)
+            ? e->left_child->left_child : e->left_child;
+        if (rp_named_method(e, "pop") && popped && popped->type && popped->type->kind == TY_ARRAY) {
+            if (rp_slot(popped) && !rp_aliasable_slot(popped)) {
+                RpKey key = rp_key_of_node(popped);
+                rp_touch(eff, eff->lens, &eff->nlens, &key);
+            } else {
+                eff->clear_all = true;
+            }
+        }
         if (rp_slot(e->left_child) && (rp_named_method(e, "__pop_front__")
                 || rp_named_method(e, "pop_front"))) {
             RpKey key = rp_key_of_node(e->left_child);
