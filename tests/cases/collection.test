@@ -8,7 +8,7 @@ def main() { s = Set<int>(); a = Set<int>(); f = Set<int>(); for i in 200 { for 
 # ハッシュ表の位置は上位ビットから取る。上位や下位だけが違う
 # キーと、何度かの拡張をまたいでも引けること
 --- run noeol
-def main() { d: Dict<int, int> = Dict(zero_int); h = 65536 * 65536 * 65536; i@3000: { d[i * h] = i; d[i * 65536 * 65536] += i; d[-i - 1] = i; } if d.len != 8999 { return 1; } i@3000: { if i > 0 and (d[i * h] != i or d[i * 65536 * 65536] != i) { return 2; } if d[-i - 1] != i or 7 + i * h in d { return 3; } } return 0; }
+def main() { d: Dict<int, int> = Dict(); h = 65536 * 65536 * 65536; i@3000: { d[i * h] = i; d[i * 65536 * 65536] += i; d[-i - 1] = i; } if d.len != 8999 { return 1; } i@3000: { if i > 0 and (d[i * h] != i or d[i * 65536 * 65536] != i) { return 2; } if d[-i - 1] != i or 7 + i * h in d { return 3; } } return 0; }
 --- exit 0
 
 === s273-2
@@ -51,7 +51,7 @@ def count(s: Set) -> int { return s.len; } def main() { s: Set = Set(); s.add(7)
 === s273-4
 # prelude の内部フィールド
 --- error noeol
-def main() { d: Dict<int, int> = Dict(zero_int); return d.count; }
+def main() { d: Dict<int, int> = Dict(); return d.count; }
 --- message
 フィールド`count`はprivate
 
@@ -160,7 +160,7 @@ class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = 
 
 === s66-2
 --- error noeol
-def main() { d: Dict<str, int> = Dict(zero_int); d <- 1; return 0; }
+def main() { d: Dict<str, int> = Dict(); d <- 1; return 0; }
 --- message
 値に演算子`<-`は使えません
 
@@ -271,7 +271,7 @@ def first() -> Pos2 { return DIR4[0]; } p = first(); p.x = 42; def main() { prin
 # 式の位置での Dict 複合代入の値は新しい値（言語の他の
 # 複合代入と同じ）
 --- run
-d: Dict<int, int> = Dict(zero_int); x = (d[1] += 5); print(x); print(d[1]);
+d: Dict<int, int> = Dict(); x = (d[1] += 5); print(x); print(d[1]);
 --- out
 5
 5
@@ -280,7 +280,7 @@ d: Dict<int, int> = Dict(zero_int); x = (d[1] += 5); print(x); print(d[1]);
 # 射影経路でも意味論は従来と同一（集計・衝突・工場の
 # 呼び出し回数（値用＋埋め草用）・keys() の順序と格納キー実体）
 --- run
-def main() { d: Dict<Pos2, int> = Dict(zero_int); i@30 { d[{i % 3, i % 2}]++; } print(d.len); print(d[{0, 0}]); print(d[{2, 1}]); s = 0; for k in d.keys() { s = s * 10 + k.x * 3 + k.y; } print(s); return 0; }
+def main() { d: Dict<Pos2, int> = Dict(); i@30 { d[{i % 3, i % 2}]++; } print(d.len); print(d[{0, 0}]); print(d[{2, 1}]); s = 0; for k in d.keys() { s = s * 10 + k.x * 3 + k.y; } print(s); return 0; }
 --- out
 6
 5
@@ -289,7 +289,7 @@ def main() { d: Dict<Pos2, int> = Dict(zero_int); i@30 { d[{i % 3, i % 2}]++; } 
 
 === s119-9
 --- run
-def main() { d: Dict<Pos2, int> = Dict(zero_int); d[{0, 33}] = 1; d[{1, 0}] = 2; d[{2, 0 - 33}] = 3; print(d.len); print(d[{0, 33}]); print(d[{1, 0}]); print(d[{2, 0 - 33}]); return 0; }
+def main() { d: Dict<Pos2, int> = Dict(); d[{0, 33}] = 1; d[{1, 0}] = 2; d[{2, 0 - 33}] = 3; print(d.len); print(d[{0, 33}]); print(d[{1, 0}]); print(d[{2, 0 - 33}]); return 0; }
 --- out
 3
 1
@@ -304,25 +304,25 @@ calls = 0; def fac() -> int { calls++; return 7; } def main() { d: Dict<Pos2, in
 7
 2
 7
-4
+3
 
 === s119-11
 --- run
-def main() { d: Dict<Pos3, str> = Dict(zero_str); d[{1, 2, 3}] = "ab"; d[{1, 2, 3}] = d[{1, 2, 3}] + "c"; print(d[{1, 2, 3}]); print(d.len); return 0; }
+def main() { d: Dict<Pos3, str> = Dict(); d[{1, 2, 3}] = "ab"; d[{1, 2, 3}] = d[{1, 2, 3}] + "c"; print(d[{1, 2, 3}]); print(d.len); return 0; }
 --- out
 abc
 1
 
 === s119-12
 --- run
-def main() { d: Dict<Pos2, [int]> = Dict(zero_array); d[{1, 2}].append(10); d[{1, 2}].append(20); print(d[{1, 2}]); print(d.len); return 0; }
+def main() { d: Dict<Pos2, [int]> = Dict(); d[{1, 2}].append(10); d[{1, 2}].append(20); print(d[{1, 2}]); print(d.len); return 0; }
 --- out
 10 20
 1
 
 === s119-13
 --- run
-class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.b = b; } def __hash__(self) -> int { h = 7; h = h * 31 - self.a; return h * 31 + self.b; } def __eq__(self, o: K) -> bool { return self.a == o.a && self.b == o.b; } } def main() { d: Dict<K, int> = Dict(zero_int); d[K(1, 2)]++; d[K(1, 2)]++; d[K(3, 4)] += 5; print(d[K(1, 2)]); print(d[K(3, 4)]); print(d.len); return 0; }
+class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.b = b; } def __hash__(self) -> int { h = 7; h = h * 31 - self.a; return h * 31 + self.b; } def __eq__(self, o: K) -> bool { return self.a == o.a && self.b == o.b; } } def main() { d: Dict<K, int> = Dict(); d[K(1, 2)]++; d[K(1, 2)]++; d[K(3, 4)] += 5; print(d[K(1, 2)]); print(d[K(3, 4)]); print(d.len); return 0; }
 --- out
 2
 5
@@ -544,7 +544,7 @@ def main() { d = Dict<str, [int]>(() -> [int] => [1]); print(d["k"][5]); return 
 
 === s135-30
 --- run
-def main() { d = Dict<str, [int]>(() -> [int] => []); print(d["k"].sum()); return 0; }
+def main() { d = Dict<str, [int]>(); print(d["k"].sum()); return 0; }
 --- out
 0
 
@@ -567,6 +567,147 @@ def main() {
 2 2 4 4 6 6 -7 -1
 6
 4 2 4 4 6 6 -7 -1
+
+=== dict-read-no-insert
+# 読み取り・読むだけのメソッド・get・in ではキーが増えない
+--- run
+value class P:
+    x: int
+    def __init__(self, x: int):
+        self.x = x
+    def bump(self):
+        self.x += 1
+    def twice(self) -> int:
+        return self.x * 2
+
+def main():
+    cnt = Dict<str, int>()
+    print(cnt["a"], cnt["a"] == 0, "a" in cnt, cnt.len)
+    d: Dict<int, [int]> = Dict()
+    print(d[9].len, d[9].sum(), d[9].count(0), d.len)
+    p: Dict<int, P> = Dict()
+    print(p[7].x, p[7].twice(), p.len)
+    m = Dict<(int, int), int>()
+    print(m[(9, 9)], m.len)
+    s = Dict<int, str>()
+    print(s[1].len, s.len)
+    inf_d: Dict<str, inf> = Dict(() => INF)
+    print(inf_d["x"], inf_d.len)
+--- out
+0 true false 0
+0 0 0 0
+0 0 0
+0 0
+0 0
+inf 0
+
+=== dict-write-inserts
+# 書き込み先として使うと登録し、書き込みは格納実体へ届く
+--- run
+value class P:
+    x: int
+    def __init__(self, x: int):
+        self.x = x
+    def bump(self):
+        self.x += 1
+
+def main():
+    cnt = Dict<str, int>()
+    cnt["a"] += 1
+    cnt["b"]++
+    print(cnt["a"], cnt["b"], cnt.len)
+    d: Dict<int, [int]> = Dict()
+    d[1] <- 3
+    d[1].append(4)
+    d[1][0] = 5
+    d[1][1] += 7
+    print(d[1], d.len)
+    d[1].sort()
+    print(d[1])
+    g: Dict<int, [int]> = Dict(() => [0, 0, 0])
+    g[1][2] = 8
+    g[2][0] += 1
+    print(g[1], g[2], g[3], g.len)
+    dd = Dict<int, [[int]]>()
+    dd[1] <- [0]
+    dd[1][0].append(4)
+    dd[1][0] <- 5
+    print(dd[1], dd.len)
+    p: Dict<int, P> = Dict()
+    p[1].x = 9
+    p[2].x += 1
+    p[3].bump()
+    print(p[1].x, p[2].x, p[3].x, p.len)
+    q = Dict<Pos2, [int]>()
+    q[{1, 2}] <- 1
+    q[{1, 2}][0] += 1
+    print(q[{1, 2}], q.len)
+--- out
+1 1 2
+5 11 1
+5 11
+0 0 8 1 0 0 0 0 0 2
+0 4 5 1
+9 1 1 3
+2 1
+
+=== dict-reference-class-value
+# 値が参照クラスの場合は、読み取りでも登録する
+--- run
+class R:
+    n: int
+    def __init__(self):
+        self.n = 0
+
+def main():
+    r = Dict<int, R>()
+    a = r[5]
+    a.n = 3
+    print(r[5].n, r.len)
+    r[6].n += 2
+    print(r[6].n, r.len)
+    nest = Dict<int, Dict<int, int>>()
+    nest[1][2] += 1
+    nest[3][4] = 5
+    print(nest[1][2], nest[3][4], nest.len)
+    dq = Dict<int, Deque<int>>()
+    dq[1].push_back(3)
+    dq[2] <- 4
+    print(dq[1].len, dq[2].len, dq.len)
+--- out
+3 1
+2 2
+1 5 2
+1 1 2
+
+=== dict-get-option
+# get は Option を返し、登録しない。受け取った配列は辞書と独立
+--- run
+def show(v: Option<int>) -> int:
+    match v:
+        case Some(x):
+            return x
+        case None:
+            return -1
+
+def main():
+    d = Dict<str, int>()
+    d["a"] = 1
+    print(show(d.get("a")), show(d.get("b")), d.len)
+    e: Dict<int, [int]> = Dict()
+    e[1] <- 7
+    i = 0
+    while i < 100:
+        match e.get(1):
+            case Some(v):
+                v[0] = 100 + i
+            case None:
+                print("none")
+        i += 1
+    print(e[1])
+--- out
+1 -1 1
+7
 
 === enum-payload-copy
 # 列挙のペイロードは束縛コピー: 元の配列と独立し、ローカルを
@@ -608,4 +749,11 @@ def main():
 1 2
 0
 None
+
+=== dict-zero-value-needs-factory
+--- error
+def main():
+    d = Dict<int, fn() -> int>()
+--- message
+ゼロ値は自動で作れないため
 

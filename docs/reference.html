@@ -352,7 +352,7 @@ print(x, x &gt;&gt; 64, -5 &gt;&gt; 64)</pre>
 print(3 in a, 9 in a, 9 not in a)
 s = "abcd"
 print("bc" in s, "bd" in s, "" in s)
-d = Dict&lt;str, int&gt;(zero_int)
+d = Dict&lt;str, int&gt;()
 d["x"] = 1
 print("x" in d, "y" in d)</pre>
 </figure>
@@ -487,7 +487,7 @@ print(a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b)</pre>
   そのため <code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わらず、使いまわし（エイリアス）を気にする必要はありません。
   対象は配列だけで、クラスインスタンス（<code>str</code> や <code>Dict</code> なども含む）は従来どおり参照として渡ります。メソッドのレシーバ <code>self</code> はコピーされません（<code>sort</code> や <code>append</code> が変数そのものを書き換えるため）。
   型の分からない値は深さが決められないためコピーされません。
-  なお、辞書の値への連鎖代入 <code>d[k][j] = v</code> は読み出した複製への書き込みになり、辞書へは届きません（<code>tmp = d[k]</code> と取り出して書き戻してください）。
+  辞書の値への連鎖代入 <code>d[k][j] = v</code> は、複製を作らず辞書の中の値へ書き込みます（キーが無ければ既定値を登録してから書き込みます）。
 </p>
 <p class="note">
   どこにも代入されていない名前を読むと、コンパイルエラーになります（グローバルの定義の判定は文の前後関係ではなく、プログラム全体での代入の有無で行います。
@@ -1077,7 +1077,7 @@ print(c.advance())</pre>
   一般のクラスでは、どちらからも決まらない場合は「型引数を推論できません」というエラーになります。
   型引数は注釈の中に <code>Pair&lt;int, str&gt;</code> と書けるほか、構築式そのものにも <code>Pair&lt;int, str&gt;(42, "x")</code> のように書けます（入れ子も可）。
   明示した型引数が期待型と矛盾する場合はエラーになります。
-  とくに <code>Dict</code> は、ファクトリの引数だけでは型引数が決まらないため、注釈などの期待型か、構築時の型引数の明示が必須です。
+  とくに <code>Dict</code> は、注釈などの期待型か、構築時の型引数の明示が必須です（ファクトリの引数だけではキーの型が決まりません）。
   <code>Deque</code> はどちらも無ければ要素型が <code>int</code> になるため、注釈なしでも構築できます（§11）。
 </p>
 
@@ -1687,21 +1687,24 @@ for v in Count(3) { print(v) }</pre>
 
 <h3 id="search-dict-k-v-辞書">Dict&lt;K, V&gt; — 辞書</h3>
 <p>
-  構築には既定値ファクトリが必須で、<code>d: Dict&lt;str, int&gt; = Dict(zero_int)</code> のように書きます
-  （ファクトリは「無かったキー」を生やすための既定値を作る関数で、キーごとに呼ばれます）。
-  型引数を構築に明示すれば、注釈なしでも <code>d = Dict&lt;str, int&gt;(zero_int)</code> と書けます。
-  ファクトリの値は読み取りで観測できるため、<code>Deque</code> のような引数なし構築はありません。
-  読み取り <code>d[k]</code> は、キーが無ければファクトリで作った既定値を登録してから返します（defaultdict 式）。
+  <code>d: Dict&lt;str, int&gt; = Dict()</code> や <code>d = Dict&lt;str, int&gt;()</code> で作ります。
+  無いキーの既定値は値の型のゼロ値（<code>0</code>、偽、空文字列、空配列など。クラスは引数をゼロ値にして構築したもの）です。
+  変えたいときだけ <code>Dict(() =&gt; INF)</code> のようにファクトリを渡します。ゼロ値を作れない型（関数型など）はファクトリが必須です。
+  読み取り <code>d[k]</code> は、キーが無ければ既定値を返すだけで、<strong>登録しません</strong>。
+  登録するのは書き込み先として使ったときだけです（<code>d[k] = v</code>、<code>d[k] += 1</code>、<code>d[k] &lt;- v</code>、
+  <code>d[k][j] = v</code>、<code>d[k].x = v</code>、値を書き換えるメソッド呼び出し）。
+  例外は、値が参照クラス（<code>Deque</code>、<code>Set</code>、<code>Dict</code>、利用者定義の <code>class</code> など）か、
+  それを含むタプル・値クラスの場合で、返した実体への変更が失われないように読み取りでも登録します。
+  有無の区別は <code>k in d</code> か <code>d.get(k)</code> で行います。
   キーに使えるのは <code>__hash__</code> と <code>__eq__</code> を持つ型で、等しいキーは等しいハッシュを返す必要があります。
-  既定のファクトリとして <code>zero_int</code>（0）、<code>zero_bool</code>（偽）、<code>zero_str</code>（空文字列）があり、
-  それ以外の既定値はラムダで渡します。
   <code>Dict</code> 自身に <code>__str__</code> と <code>__hash__</code> は無いので、出力したりキーにしたりはできません。
 </p>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
-  <tr><td><code>d[k]</code>（<code>__getitem__</code>）</td><td>読み取り。無ければ既定値を生やして返す</td></tr>
+  <tr><td><code>d[k]</code></td><td>読み取り。無ければ既定値を返し、登録しない（値が参照クラスなら登録する）</td></tr>
+  <tr><td><code>get(k)</code></td><td><code>Option&lt;V&gt;</code>。あれば <code>Some(値)</code>、無ければ <code>None</code>。登録しない</td></tr>
   <tr><td><code>d[k] = v</code>（<code>__setitem__</code>）</td><td>書き込み。上書きしてもキーの挿入位置は変わらない</td></tr>
-  <tr><td><code>has(k)</code></td><td>キーの有無。<code>d[k]</code> の読み取りで生えたキーも「有り」になる</td></tr>
+  <tr><td><code>has(k)</code></td><td>キーの有無</td></tr>
   <tr><td><code>__contains__(k)</code></td><td>キーの有無（演算子 <code>k in d</code> の実体。<code>has</code> と同じ）</td></tr>
   <tr><td><code>len</code></td><td>エントリ数</td></tr>
   <tr><td><code>keys()</code></td><td>挿入順のキー配列のコピー</td></tr>
@@ -1711,11 +1714,11 @@ for v in Count(3) { print(v) }</pre>
 
 <figure class="code">
   <figcaption>例 — 数え上げ</figcaption>
-<pre>cnt: Dict&lt;int, int&gt; = Dict(zero_int)
+<pre>cnt: Dict&lt;int, int&gt; = Dict()
 a = [1, 2, 2, 3, 3, 3]
-for v in a { cnt[v] = cnt[v] + 1 }
+for v in a { cnt[v] += 1 }
 print(cnt[1], cnt[2], cnt[3], cnt[9], cnt.len)
-d: Dict&lt;str, int&gt; = Dict(zero_int)
+d: Dict&lt;str, int&gt; = Dict()
 d["a"] = 5
 print(d.has("a"), d.has("zzz"))
 print(d.keys())</pre>
@@ -1723,7 +1726,7 @@ print(d.keys())</pre>
 
 <figure class="out">
   <figcaption>出力</figcaption>
-<pre>1 2 3 0 4
+<pre>1 2 3 0 3
 true false
 a</pre>
 </figure>
@@ -1813,7 +1816,7 @@ print(y, q.to_array())</pre>
 q = p + {0, 1}
 print(q)
 print(q * 2)
-d: Dict&lt;Pos2, int&gt; = Dict(zero_int)
+d: Dict&lt;Pos2, int&gt; = Dict()
 d[p] = 7
 print(d[{1, 2}], d[{3, 3}])</pre>
 </figure>

@@ -708,7 +708,7 @@ def main():
 === s70-5
 # 配列の要素・Dict の値としての真理値リテラル
 --- run
-def main() { a = [true, F, T]; print(a[0]); print(a[1]); print(a.len); d: Dict<str, bool> = Dict(zero_bool); d["x"] = true; print(d["x"]); print(d["y"]); return 0; }
+def main() { a = [true, F, T]; print(a[0]); print(a[1]); print(a.len); d: Dict<str, bool> = Dict(); d["x"] = true; print(d["x"]); print(d["y"]); return 0; }
 --- out
 true
 false

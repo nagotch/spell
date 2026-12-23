@@ -617,7 +617,7 @@ false
 
 === s152-10
 --- run
-def main() { d = Dict<str, int>(zero_int); d["x"] = 5; print("x" in d); print("y" in d); print("y" not in d); e = Dict<int, str>(zero_str); e[7] = "a"; print(7 in e); print(8 in e); print(8 not in e); return 0; }
+def main() { d = Dict<str, int>(); d["x"] = 5; print("x" in d); print("y" in d); print("y" not in d); e = Dict<int, str>(); e[7] = "a"; print(7 in e); print(8 in e); print(8 not in e); return 0; }
 --- out
 true
 false

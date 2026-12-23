@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert amount(report[1], "回相当") > 1_000_000_000, report
 
     # Measured n=2e5 workloads fit within the 2 sec safe guideline (safety factor 0.25).
-    report = estimate(directory, "d = Dict<int, int>(zero_int)\ni@200000:\n    d[i] = i\n")
+    report = estimate(directory, "d = Dict<int, int>()\ni@200000:\n    d[i] = i\n")
     assert "安全係数 0.25" in report[1] and "2e8 回以内、収まりそう" in report[1], report
     assert 35_000_000 <= amount(report[1], "回相当") <= 50_000_000, report
 
@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "未推定あり" in report[2] and "【警告】" in report[2], report
 
     # Dict memory overflow via general limit mechanism.
-    report = estimate(directory, "d = Dict<int, int>(zero_int)\ni@20000000:\n    d[i] = i\n")
+    report = estimate(directory, "d = Dict<int, int>()\ni@20000000:\n    d[i] = i\n")
     assert "【警告】" in report[1] and "【警告】" in report[2], report
 
     # ABC489C-style: [0]*n, i@n, concat, unique.sorted, Dict, cumsum, queries.
@@ -99,7 +99,7 @@ e = [0] * q
 i@q:
     >>s[i] e[i]
 xs = (l + r + s + e).unique.sorted
-id = Dict<int, int>(zero_int)
+id = Dict<int, int>()
 i@xs.len:
     id[xs[i]] = i
 d = [0] * (xs.len + 1)
@@ -120,7 +120,7 @@ i@q:
     assert result.stdout == "1\n-2\n" and result.stderr == "", result
 
     # Dict with pure O(1) lambda factory also avoids unknown diagnostics.
-    abc489c_lambda = abc489c.replace("Dict<int, int>(zero_int)", "Dict<int, int>(() -> int => 0)")
+    abc489c_lambda = abc489c.replace("Dict<int, int>()", "Dict<int, int>(() -> int => 0)")
     report = estimate(directory, abc489c_lambda)
     assert report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), report
     assert "未推定" not in "\n".join(report), report

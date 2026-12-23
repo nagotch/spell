@@ -328,7 +328,7 @@ def main() { m = 0 - 9223372036854775807 - 1; print(frac(m, -2)); print(frac(2, 
 
 === s150-16
 --- run
-def main() { d: Dict<frac, int> = Dict(zero_int); d[frac(1, 2)] = 5; print(d[frac(2, 4)]); print(7 / 2); return 0; }
+def main() { d: Dict<frac, int> = Dict(); d[frac(1, 2)] = 5; print(d[frac(2, 4)]); print(7 / 2); return 0; }
 --- out
 5
 3

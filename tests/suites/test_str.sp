@@ -32,7 +32,7 @@ def t015() { s = mk145(); s[0] = "x"; if (s == "xbc") { return 1; } return 0; }
 # Dict 要素への添字代入は、他のクラス要素と同じく一時コピーへの
 # 書き込みになり、辞書へは書き戻されない（書き戻しの対象外。
 # 現行のクラス一般の挙動を記録する）。要素とリテラルは無事
-def t016() { d = Dict<str, str>(zero_str); d["k"] = "ab"; d["k"][0] = "x"; r = 0; if (d["k"] == "ab") { r = r + 1; } if ("a" + "b" == "ab") { r = r + 2; } return r; }
+def t016() { d = Dict<str, str>(); d["k"] = "ab"; d["k"][0] = "x"; r = 0; if (d["k"] == "ab") { r = r + 1; } if ("a" + "b" == "ab") { r = r + 2; } return r; }
 
 gg145 = "abc";
 def setg145() { gg145[0] = "x"; return 0; }

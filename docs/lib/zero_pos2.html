@@ -40,6 +40,7 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -119,9 +120,10 @@
 <pre>def zero_pos2() -&gt; Pos2</pre>
 </figure>
 <p>呼ぶたびに原点 <code>(0, 0)</code> を返す関数です。<a href="dict.html">Dict</a> などの構築に、既定値ファクトリとして渡します。<code>Deque&lt;Pos2&gt;()</code> のような引数なし構築の埋め草にも自動で使われます。</p>
+<p><code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。</p>
 <figure class="code">
-  <figcaption>例 — Dict の既定値にする</figcaption>
-<pre>d: Dict&lt;str, Pos2&gt; = Dict(zero_pos2)
+  <figcaption>例 — Dict には渡さなくても同じ</figcaption>
+<pre>d: Dict&lt;str, Pos2&gt; = Dict()
 &lt;&lt; d["x"]</pre>
 </figure>
 <figure class="out">
@@ -131,7 +133,7 @@
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="pos2.html">Pos2</a> — 二次元座標。リテラル {1, 2} が作る</li>
-  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
   <li><a href="zero_pos3.html">zero_pos3</a> — 原点 (0, 0, 0) を返す初期値ファクトリ</li>
 </ul>
 </main>

@@ -231,7 +231,7 @@ def t141() { a = [1, 2, 3, 4]; b = [x * 2 for x in a]; r = 0; if (b.len == 4) { 
 def t142() { a = [1, 2, 3, 4]; b = [x x@a]; c = [x * x x@a]; r = 0; if (b.len == 4) { r = r + 1; } if (b[2] == 3) { r = r + 2; } if (c[3] == 16) { r = r + 4; } return r; }
 def t143() { a = [1, 2, 3, 4]; r = 0; o = [x for x in a if x % 2 == 1]; if (o.len == 2 && o[0] == 1) { r = r + 1; } if (o[1] == 3) { r = r + 2; } g = [x x@a if x > 2]; if (g.len == 2 && g[1] == 4) { r = r + 4; } m = [x for x in a if x > 1 if x < 4]; if (m.len == 2 && m[0] == 2 && m[1] == 3) { r = r + 8; } return r; }
 def t144() { r = 0; a = [i + 1 for i in 3]; if (a.len == 3 && a[2] == 3) { r = r + 1; } s = [c for c in "ab"]; if (s.len == 2) { r = r + 2; } if (s[0] == "a" && s[1] == "b") { r = r + 4; } g = [i * 2 for i in 1..4]; if (g.len == 3 && g[0] == 2 && g[2] == 6) { r = r + 8; } return r; }
-def t145() { d = Dict<str, int>(zero_int); d["b"] = 2; d["a"] = 1; ks = [k for k in d]; vs = [d[k] k@d]; r = 0; if (ks.len == 2) { r = r + 1; } if (ks[0] == "b" && ks[1] == "a") { r = r + 2; } if (vs.sum() == 3) { r = r + 4; } return r; }
+def t145() { d = Dict<str, int>(); d["b"] = 2; d["a"] = 1; ks = [k for k in d]; vs = [d[k] k@d]; r = 0; if (ks.len == 2) { r = r + 1; } if (ks[0] == "b" && ks[1] == "a") { r = r + 2; } if (vs.sum() == 3) { r = r + 4; } return r; }
 def t146() { r = [v for v in comp_counted()]; return comp_calls * 100 + r[0] * 10 + r[1]; }
 def t147() { x = 99; a = [1, 2]; m = [x for x in a]; r = 0; if (x == 99) { r = r + 1; } if (m[1] == 2) { r = r + 2; } y = [10, 20]; s = [y for y in y]; if (s[0] == 10 && s[1] == 20) { r = r + 4; } if (y[0] == 10 && y.len == 2) { r = r + 8; } return r; }
 def t148() { r = 0; e = [x for x in []]; if (e.len == 0) { r = r + 1; } e2 = [x x@[] if x > 0]; if (e2.len == 0) { r = r + 2; } e3 = [i for i in 0]; if (e3.len == 0) { r = r + 4; } return r; }
@@ -391,7 +391,7 @@ def t184() {
 # Dict 要素への矢印 append（書き戻し
 # の融合と同じ経路。未登録キーにも効く）
 def t185() {
-    d = Dict<str, [int]>(() -> [int] => []);
+    d = Dict<str, [int]>();
     d["k"] = [1, 2];
     d["k"] <- 7;
     n = d["k"] <- 8;
@@ -434,10 +434,10 @@ def t188() {
 }
 
 # Dict 要素の要素への矢印 append は、append と同じく一時
-# コピーへの追加で結果は残らない（等価性の固定）。Deque の矢印は
+# コピーを介さず格納実体へ届く。Deque の矢印は
 # 従来どおり両方向に効く
 def t189() {
-    d = Dict<str, [[int]]>(() -> [[int]] => []);
+    d = Dict<str, [[int]]>();
     d["k"] = [[1], [2]];
     d["k"][0] <- 9;
     q: Deque<int> = Deque(zero_int);
@@ -539,7 +539,7 @@ def main() {
         (t171, 1697), (t172, 446755), (t173, 104209), (t174, 2084), (t175, 725230),
         (t176, 7216), (t177, 31), (t178, 31), (t179, 15), (t180, 16383),
         (t181, 255), (t182, 31), (t183, 4344), (t184, 9866), (t185, 47522),
-        (t186, 24459), (t187, 2122), (t188, 323), (t189, 150), (t190, 3030),
+        (t186, 24459), (t187, 2122), (t188, 323), (t189, 250), (t190, 3030),
         (t191, 330)
     ];
     fails = run_tests(tests);

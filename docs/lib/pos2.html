@@ -157,7 +157,7 @@ q = p + {0, 1}
 &lt;&lt; p[0]
 &lt;&lt; p[1]
 &lt;&lt; p == {1, 2}
-d: Dict&lt;Pos2, int&gt; = Dict(zero_int)
+d: Dict&lt;Pos2, int&gt; = Dict()
 d[p] = 7
 &lt;&lt; d[{1, 2}]
 &lt;&lt; d[{3, 3}]</pre>
@@ -221,7 +221,7 @@ q = {0, 1}
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="pos3.html">Pos3</a> — 三次元座標。リテラル {1, 2, 3} が作る</li>
-  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
   <li><a href="deque.html">Deque&lt;T&gt;</a> — 両端キュー。Queue としても Stack としても使える</li>
   <li><a href="zero_pos2.html">zero_pos2</a> — 原点 (0, 0) を返す初期値ファクトリ</li>
 </ul>

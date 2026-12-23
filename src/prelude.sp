@@ -746,7 +746,7 @@ class array<T> {
 
     # 最初の出現順を保って重複を除いた新しい配列を返す。
     def unique(ro self) -> [T] {
-        seen: Dict<T, bool> = Dict(zero_bool);
+        seen: Dict<T, bool> = Dict();
         result: [T] = [];
         for i in self.len {
             v = self[i];
@@ -1316,11 +1316,14 @@ def __dict_next_cap(cap: int) -> int {
 }
 
 # 辞書。キーは __hash__ と __eq__ を持つ型なら何でもよい（等しいキーは
-# 等しいハッシュを返すこと）。読み取り d[k] は、キーが無ければ構築時に
-# 渡したファクトリで作った既定値を登録してから返す（defaultdict 式）。
-# ファクトリはキーごとに呼ばれるので、既定値が共有されることはない。
+# 等しいハッシュを返すこと）。読み取り d[k] は、キーが無ければ既定値を
+# 返すだけで登録しない。書き込み先として使ったときだけ登録する。
+# ただし値が参照クラスの場合は、返した既定値への変更が失われないよう、
+# 読み取りでも登録する（型検査が d[k] を __at__ へ展開する）。
+# 既定値は値の型のゼロ値で、`Dict(() => x)` で変えられる。
+# ファクトリは既定値が要るたびに呼ばれるので、共有されることはない。
 # ファクトリの中で同じ辞書を触ってはいけない（キーを入れた場合だけ、
-# 入れた側の値が返るよう __getitem__ が引き直す）。
+# 入れた側の値を使うよう登録の直前に引き直す）。
 # 内部はオープンアドレス法のハッシュテーブルで、キーと値は挿入順の
 # 並行配列に持ち、テーブルはエントリ番号を引く。削除はないので
 # tombstone は持たない。イテレーションは開始時点のキー並びを見る。
@@ -1390,43 +1393,25 @@ class Dict<K, V> {
         return r;
     }
 
+    # 読み取り。キーが無ければ既定値を返すだけで登録しない
     def __getitem__(self, key: K) -> V {
-        # mixed_hash と find_slot の中身をここへ埋め込んである（has と
-        # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
-        m = (1481765933 * 65536) * 65536 + 1284865837;
-        a = (335903614 * 65536) * 65536 - 144211633;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
-        if self.cap > 0 {
-            i = (h >> 32) & (self.cap - 1);
-            s = 0;
-            while true {
-                sv = self.slots[i];
-                if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
-                i += 1;
-                if i == self.cap { i = 0; }
-            }
-            if s >= 0 { return self.vs[self.slots[s] - 1]; }
-        }
-        v = self.factory();
-        # ファクトリが同じ辞書にこのキーを入れていたら、そちらを返す
-        if self.cap > 0 {
-            i = (h >> 32) & (self.cap - 1);
-            s = 0;
-            while true {
-                sv = self.slots[i];
-                if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
-                i += 1;
-                if i == self.cap { i = 0; }
-            }
-            if s >= 0 { return self.vs[self.slots[s] - 1]; }
-        }
-        self.insert_entry(key, h, v);
-        return v;
+        e = self.__probe_view__(key);
+        if e >= 0 { return self.vs[e]; }
+        return self.factory();
+    }
+
+    # 値が参照クラスのときの d[k]。返した実体への変更が失われないよう、
+    # キーが無ければ既定値を登録してから返す
+    def __at__(self, key: K) -> V {
+        e = self.__probe_update__(key);
+        return self.vs[e];
+    }
+
+    # キーがあれば値を、無ければ None を返す。登録しない
+    def get(self, key: K) -> Option<V> {
+        e = self.__probe_view__(key);
+        if e < 0 { return None; }
+        return Some(self.vs[e]);
     }
 
     def __setitem__(self, key: K, v: V) {
@@ -1457,14 +1442,14 @@ class Dict<K, V> {
         self.insert_entry(key, h, v);
     }
 
-    # 複合代入（`d[k]++`、`d[k] op= v`）の高速経路。型検査が
-    # 組み立てるブロックから呼ばれる。__getitem__ と全く同じ探査と
-    # 工場の意味論のまま、値ではなく要素番号を返す。呼び出し側は
+    # 書き込み先の d[k]（`d[k]++`、`d[k] op= v`、`d[k][i] = v` など）。
+    # 型検査が組み立てるブロックから呼ばれる。キーが無ければ既定値を
+    # 登録し、値ではなく要素番号を返す。呼び出し側は
     # __entry__ で今の値を読み、演算して __set_entry__ で書き戻す
     # ため、探査は1回で済む（従来は __getitem__ と __setitem__ で
-    # 2回だった）。ミスのときに工場の前後で2回探査する理由も
-    # __getitem__ と同じ（工場が同じキーを入れていたら、その要素を
-    # 使う）。探査の埋め込みも has / __getitem__ と同じ形
+    # 2回だった）。ミスのときに工場の前後で2回探査するのは、工場が
+    # 同じキーを入れていたらその要素を使うため。探査の埋め込みは
+    # has と同じ形
     def __probe_update__(self, key: K) -> int {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
@@ -1501,13 +1486,29 @@ class Dict<K, V> {
         return self.count - 1;
     }
 
+    # 要素を直接読む融合（`d[k].len`、`d[k][i]`）の探査。キーが無ければ
+    # 既定値を未使用の枠 vs[count] に置いてその番号を返す。count も
+    # テーブルも変えないので、キーは登録されない。次の挿入で上書きされる
+    def __probe_read__(self, key: K) -> int {
+        e = self.__probe_view__(key);
+        if e >= 0 { return e; }
+        if self.count == self.ks.len {
+            self.ks.append(key);
+            self.vs.append(self.factory());
+            self.hs.append(0);
+        } else {
+            self.vs[self.count] = self.factory();
+        }
+        return self.count;
+    }
+
     # 一時キーの射影探査。添え字のキーがその場で作られる
     # 新鮮な構築のとき、型検査はキー実体をフレーム上に作って（ビュー）
     # こちらへ渡し、ヒットすれば実体化を丸ごと省く。こちらは探査だけ
     # を行い、工場も挿入もしない（ミスなら -1 を返し、呼び出し側が
-    # 実体化したキーで通常の __getitem__ / __probe_update__ へ
+    # 実体化したキーで通常の __getitem__ / __at__ / __probe_update__ へ
     # フォールバックする）。キーに対しては __hash__ と __eq__ の
-    # 読み取りしか行わない。埋め込み探査は has / __getitem__ と同じ形
+    # 読み取りしか行わない。埋め込み探査は has と同じ形
     def __probe_view__(self, key: K) -> int {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
@@ -1559,7 +1560,7 @@ class Dict<K, V> {
 
     def find_slot(self, key: K, h: int) -> int {
         # 戻り値: キーがあればそのスロット位置、なければ -(挿入位置) - 1。
-        # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
+        # cap > 0 のときだけ呼ぶこと。has / __setitem__ / __probe_view__ は
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
         # （insert_entry は引き続きこちらを使う）
         i = (h >> 32) & (self.cap - 1);
@@ -1671,9 +1672,9 @@ def chr(n: int) -> str {
 # 反復は Dict と同じく開始時点の挿入順のスナップショット。
 class Set<T> {
     private data: Dict<T, bool>;
-    def __init__(self) { self.data = Dict<T, bool>(zero_bool); }
+    def __init__(self) { self.data = Dict<T, bool>(); }
     def __init__(self, a: [T]) {
-        self.data = Dict<T, bool>(zero_bool);
+        self.data = Dict<T, bool>();
         for x in a { self.add(x); }
     }
     def add(self, x: T) { self.data[x] = true; }
@@ -2382,7 +2383,7 @@ class DSU {
     # 全グループを返す。要素を 0..n-1 の順に走査して、最初に現れた
     # 根の順にグループを並べ、各グループの中は要素の昇順になる
     def groups(self) -> [[int]] {
-        d: Dict<int, [int]> = Dict(zero_array);
+        d: Dict<int, [int]> = Dict();
         i = 0;
         while i < self._n {
             d[self.find(i)].append(i);

@@ -33,7 +33,7 @@ done
 # Dict 要素への書き戻し append（126a の漏れ修正＋126b の融合。
 # 修正前はピーク約 783 MB で上限に当たる）
 --- run noeol
-def main() { d = Dict<str, [int]>(() -> [int] => []); i@10000: d["k"].append(i); print(d["k"].len); return 0; }
+def main() { d = Dict<str, [int]>(); i@10000: d["k"].append(i); print(d["k"].len); return 0; }
 --- ulimit-v 262144
 --- out
 10000
@@ -49,7 +49,7 @@ class B { f: [int]; def __init__(self) { self.f = []; } } def main() { b = B(); 
 === s126-5
 # 一時配列からの要素束縛（126a の hoist 切り分け）
 --- run noeol
-def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); i@100000: d["k"].append({i, i}); s = 0; j@500: { p = d["k"][50000]; s = s + p.x; } print(s); return 0; }
+def main() { d = Dict<str, [Pos2]>(); i@100000: d["k"].append({i, i}); s = 0; j@500: { p = d["k"][50000]; s = s + p.x; } print(s); return 0; }
 --- ulimit-v 262144
 --- out
 25000000
@@ -57,7 +57,7 @@ def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); i@100000: d["k"].append(
 === s126-6
 # 素の setitem の右辺一時値と追い出される旧値
 --- run noeol
-def main() { d = Dict<str, [int]>(() -> [int] => []); d["k"] = [0; 50000]; i@500: d["k"] = d["k"]; print(d["k"].len); return 0; }
+def main() { d = Dict<str, [int]>(); d["k"] = [0; 50000]; i@500: d["k"] = d["k"]; print(d["k"].len); return 0; }
 --- ulimit-v 262144
 --- out
 50000

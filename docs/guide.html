@@ -522,16 +522,16 @@ print(add(5));</pre>
 <h2 id="s10"><span class="no">10</span>辞書</h2>
 <p>
   <code>Dict&lt;K, V&gt;</code> は prelude のクラスです。キーは <code>__hash__</code> と <code>__eq__</code> を持つ型なら何でも使えます。
-  読み取り <code>d[k]</code> は、キーが無ければ「構築時に渡したファクトリが作る既定値」を登録してから返す、
-  いわゆる defaultdict 式です。数え上げがそのまま書けます。
-  既定値ファクトリはキーごとに呼ばれるので、値が共有されることはありません。
+  読み取り <code>d[k]</code> は、キーが無ければ値の型のゼロ値を返すだけで、辞書は増えません。
+  <code>cnt[w] += 1</code> や <code>d[k] &lt;- v</code> のように書き込み先にしたときだけ登録するので、数え上げがそのまま書けます。
+  値が参照クラスの場合だけは、返した実体への変更が失われないように読み取りでも登録します。
   反復はキーを挿入順にたどります。
 </p>
 
 <figure class="code">
   <figcaption>例 — 単語の数え上げ</figcaption>
 <pre>ws = ["a", "b", "a", "c", "b", "a"];
-cnt: Dict&lt;str, int&gt; = Dict(zero_int);
+cnt: Dict&lt;str, int&gt; = Dict();
 for w in ws { cnt[w] += 1; }
 for k in cnt { print(k, cnt[k]); }
 print(cnt.len);
@@ -548,8 +548,8 @@ false</pre>
 </figure>
 
 <p class="note">
-  <code>zero_int</code>、<code>zero_bool</code>、<code>zero_str</code>、<code>zero_pos2</code>、<code>zero_pos3</code> は prelude が用意する既定値ファクトリです。
-  配列のような値は <code>Dict(() -&gt; [int] =&gt; [])</code> のようにラムダで渡します。
+  既定値を変えたいときだけ <code>Dict(() =&gt; INF)</code> のようにラムダを渡します。
+  キーがあるかどうかは <code>k in d</code> か <code>d.get(k)</code>（<code>Option</code> を返す）で調べます。
   生成には型の手がかり（注釈など）が要ります。辞書自体に文字列化は無いので、そのまま <code>print</code> には渡せません。
 </p>
 
@@ -654,7 +654,7 @@ for d in dirs { print(p + d); }</pre>
   <figcaption>例 — グリッドへの添字と辞書のキー</figcaption>
 <pre>g = [[1, 2], [3, 4]];
 print(g[{0, 1}]);
-dist: Dict&lt;Pos2, int&gt; = Dict(zero_int);
+dist: Dict&lt;Pos2, int&gt; = Dict();
 dist[{0, 0}] = 5;
 print(dist[{0, 0}]);
 print(dist.has({1, 1}));</pre>

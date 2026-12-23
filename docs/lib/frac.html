@@ -40,6 +40,7 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -172,7 +173,7 @@ true</pre>
 <pre>&lt;&lt; frac(1, 3).decimal(10)
 &lt;&lt; frac(2, 3).decimal(5)
 &lt;&lt; frac(-7, 2).decimal(3)
-cnt: Dict&lt;frac, int&gt; = Dict(zero_int)
+cnt: Dict&lt;frac, int&gt; = Dict()
 cnt[frac(1, 2)]++
 cnt[frac(2, 4)]++
 &lt;&lt; cnt.len
@@ -190,7 +191,7 @@ cnt[frac(2, 4)]++
 <ul>
   <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
   <li><a href="zero_frac.html">zero_frac</a> — frac の 0 を返す初期値ファクトリ</li>
-  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
   <li><a href="mint99.html">mint99</a> — 法 998244353 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</li>
 </ul>
 </main>

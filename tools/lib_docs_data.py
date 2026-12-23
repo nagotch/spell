@@ -399,25 +399,28 @@ PAGES = [
     "name": "Dict<K, V>",
     "kind": "クラス",
     "group": "コレクション",
-    "summary": "辞書。キーが無ければ既定値を生やす defaultdict 式",
-    "keywords": ["辞書", "連想配列", "マップ", "dictionary", "map", "ハッシュ"],
+    "summary": "辞書。無いキーは読むと既定値、書くと登録",
+    "keywords": ["辞書", "連想配列", "マップ", "dictionary", "map", "ハッシュ", "defaultdict", "get"],
     "signature": "class Dict<K, V>",
     "intro": [
-        "構築には既定値ファクトリが必須で、<code>d: Dict&lt;str, int&gt; = Dict(zero_int)</code> のように書きます。"
-        "ファクトリは「無かったキー」を生やすための既定値を作る関数で、キーごとに呼ばれます。"
-        "型引数を構築に明示すれば、注釈なしでも <code>d = Dict&lt;str, int&gt;(zero_int)</code> と書けます。",
-        "読み取り <code>d[k]</code> は、キーが無ければファクトリで作った既定値を登録してから返します"
-        "（grow-on-read、Python の defaultdict 式）。そのため、存在確認だけのつもりの読み取りでも辞書は育ちます。"
-        "存在だけを見たいときは <code>has</code> を使ってください。"
-        "ファクトリの値が読み取りで観測できるため、<code>Deque</code> のような引数なし構築や、"
-        "型を引数に渡す構築はありません。",
+        "<code>Dict&lt;str, int&gt;()</code> や <code>d: Dict&lt;str, int&gt; = Dict()</code> で作ります。"
+        "無いキーの既定値は値の型のゼロ値（<code>0</code>、偽、空文字列、空配列など）です。"
+        "変えたいときだけ <code>Dict(() =&gt; INF)</code> のようにファクトリを渡します。",
+        "読み取り <code>d[k]</code> は、キーが無ければ既定値を返すだけで、登録しません。"
+        "登録するのは書き込み先として使ったときだけです（<code>d[k] = v</code>、<code>d[k] += 1</code>、"
+        "<code>d[k] &lt;- v</code>、<code>d[k][j] = v</code>、<code>d[k].x = v</code>、"
+        "<code>d[k].sort()</code> のような値を書き換えるメソッド）。",
+        "例外は、値が参照クラス（<code>Deque</code>、<code>Set</code>、<code>Dict</code>、利用者定義の "
+        "<code>class</code> など）か、それを含むタプル・値クラスの場合です。返した実体への変更が失われないように、"
+        "<strong>読み取りでも登録します</strong>。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
         ("methods", [
-            ("d[k]", "読み取り。キーが無ければ既定値を生やして返す（<code>__getitem__</code>）", "getitem"),
+            ("d[k]", "読み取り。キーが無ければ既定値を返し、登録しない（値が参照クラスなら登録する）", "getitem"),
             ("d[k] = v", "書き込み。上書きしてもキーの挿入位置は変わらない（<code>__setitem__</code>）", "setitem"),
-            ("has(key: K) -> bool", "キーの有無。読み取りで生えたキーも「有り」になる", "has"),
+            ("get(key: K) -> Option<V>", "キーがあれば <code>Some(値)</code>、無ければ <code>None</code>。登録しない", "get"),
+            ("has(key: K) -> bool", "キーの有無", "has"),
             ("__contains__(key: K) -> bool", "キーの有無（演算子 <code>k in d</code> の実体。<code>has</code> と同じ）", "in"),
             ("keys() -> [K]", "挿入順のキー配列のコピー", "keys"),
             ("len", "エントリ数（プロパティとして <code>d.len</code> と書く）", "len"),
@@ -433,24 +436,29 @@ PAGES = [
               "ループ変数への代入はコンパイルエラーになります。条件に辞書を書くと「空でなければ真」で判定されます。"),
         ("example", {
             "title": "数え上げ",
-            "code": "cnt: Dict<int, int> = Dict(zero_int)\na = [1, 2, 2, 3, 3, 3]\nfor v in a:\n    cnt[v] = cnt[v] + 1\n<< cnt[1]\n<< cnt[2]\n<< cnt[3]\n<< cnt[9]\n<< cnt.len",
-            "stdout": "1\n2\n3\n0\n4\n",
+            "code": "cnt = Dict<int, int>()\na = [1, 2, 2, 3, 3, 3]\nfor v in a:\n    cnt[v] += 1\n<< cnt[1]\n<< cnt[2]\n<< cnt[3]\n<< cnt[9]\n<< 9 in cnt\n<< cnt.len",
+            "stdout": "1\n2\n3\n0\nfalse\n3\n",
         }),
         ("example", {
             "title": "has / keys / 反復",
-            "code": "d: Dict<str, int> = Dict(zero_int)\nd[\"a\"] = 5\n<< d.has(\"a\")\n<< d.has(\"zzz\")\n<< d.keys()\nfor k in d:\n    << k",
+            "code": "d: Dict<str, int> = Dict()\nd[\"a\"] = 5\n<< d.has(\"a\")\n<< d.has(\"zzz\")\n<< d.keys()\nfor k in d:\n    << k",
             "stdout": "true\nfalse\na\na\n",
         }),
         ("example", {
-            "title": "ラムダをファクトリにする",
-            "code": "d: Dict<str, int> = Dict(() -> int => 100)\n<< d[\"missing\"]",
-            "stdout": "100\n",
+            "title": "get で有無と値を同時に調べる",
+            "code": "def show(d: Dict<str, int>, k: str):\n    match d.get(k):\n        case Some(v):\n            print(k, v)\n        case None:\n            print(k, \"なし\")\nd = Dict<str, int>()\nd[\"a\"] = 1\nshow(d, \"a\")\nshow(d, \"b\")\n<< d.len",
+            "stdout": "a 1\nb なし\n1\n",
+        }),
+        ("example", {
+            "title": "既定値を変える",
+            "code": "dist: Dict<str, inf> = Dict(() => INF)\n<< dist[\"x\"]\n<< dist.len",
+            "stdout": "inf\n0\n",
         }),
         ("note", "内部では <code>mixed_hash</code> / <code>find_slot</code> / <code>insert_entry</code> / "
                  "<code>grow_table</code> というメソッドも持っていますが、実装の都合で公開されているだけで、"
                  "利用側から呼ぶものではありません。"),
     ],
-    "related": ["zero_int", "zero_bool", "zero_str", "pos2", "array", "set"],
+    "related": ["pos2", "array", "set", "deque"],
 },
 
 # ---------------------------------------------------------------- Set
@@ -827,7 +835,7 @@ PAGES = [
         }),
         ("example", {
             "title": "Dict のキーと値、配列の合計",
-            "code": "cnt: Dict<mint99, int> = Dict(zero_int)\ncnt[mint99(5)]++\ncnt[mint99(998244358)]++\n<< cnt.len\n<< cnt[mint99(5)]\nvals: Dict<int, mint99> = Dict(zero_mint99)\nvals[7] = vals[7] + 5\n<< vals[7]\n<< [mint99(1), mint99(2), mint99(3)].sum()",
+            "code": "cnt: Dict<mint99, int> = Dict()\ncnt[mint99(5)]++\ncnt[mint99(998244358)]++\n<< cnt.len\n<< cnt[mint99(5)]\nvals: Dict<int, mint99> = Dict()\nvals[7] = vals[7] + 5\n<< vals[7]\n<< [mint99(1), mint99(2), mint99(3)].sum()",
             "stdout": "1\n2\n5\n6\n",
         }),
     ],
@@ -882,11 +890,12 @@ PAGES = [
     "intro": [
         "呼ぶたびに <code>mint99(0)</code> を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、"
         "既定値ファクトリとして渡します。",
+        "<code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。",
     ],
     "sections": [
         ("example", {
-            "title": "Dict の既定値にする",
-            "code": "d: Dict<int, mint99> = Dict(zero_mint99)\nd[7] = d[7] + 5\n<< d[7]\n<< d[8]",
+            "title": "Dict には渡さなくても同じ",
+            "code": "d: Dict<int, mint99> = Dict()\nd[7] = d[7] + 5\n<< d[7]\n<< d[8]",
             "stdout": "5\n0\n",
         }),
     ],
@@ -903,11 +912,12 @@ PAGES = [
     "intro": [
         "呼ぶたびに <code>mint17(0)</code> を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、"
         "既定値ファクトリとして渡します。",
+        "<code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。",
     ],
     "sections": [
         ("example", {
-            "title": "Dict の既定値にする",
-            "code": "d: Dict<int, mint17> = Dict(zero_mint17)\nd[7] = d[7] + 5\n<< d[7]\n<< d[8]",
+            "title": "Dict には渡さなくても同じ",
+            "code": "d: Dict<int, mint17> = Dict()\nd[7] = d[7] + 5\n<< d[7]\n<< d[8]",
             "stdout": "5\n0\n",
         }),
     ],
@@ -959,7 +969,7 @@ PAGES = [
         }),
         ("example", {
             "title": "decimal と Dict のキー",
-            "code": "<< frac(1, 3).decimal(10)\n<< frac(2, 3).decimal(5)\n<< frac(-7, 2).decimal(3)\ncnt: Dict<frac, int> = Dict(zero_int)\ncnt[frac(1, 2)]++\ncnt[frac(2, 4)]++\n<< cnt.len\n<< cnt[frac(1, 2)]",
+            "code": "<< frac(1, 3).decimal(10)\n<< frac(2, 3).decimal(5)\n<< frac(-7, 2).decimal(3)\ncnt: Dict<frac, int> = Dict()\ncnt[frac(1, 2)]++\ncnt[frac(2, 4)]++\n<< cnt.len\n<< cnt[frac(1, 2)]",
             "stdout": "0.3333333333\n0.66667\n-3.500\n1\n2\n",
         }),
     ],
@@ -976,11 +986,12 @@ PAGES = [
     "intro": [
         "呼ぶたびに <code>frac(0)</code> を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、"
         "既定値ファクトリとして渡します。",
+        "<code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。",
     ],
     "sections": [
         ("example", {
-            "title": "Dict の既定値にする",
-            "code": "d: Dict<int, frac> = Dict(zero_frac)\nd[7] = d[7] + 1//2\n<< d[7]\n<< d[8]",
+            "title": "Dict には渡さなくても同じ",
+            "code": "d: Dict<int, frac> = Dict()\nd[7] = d[7] + 1//2\n<< d[7]\n<< d[8]",
             "stdout": "1/2\n0\n",
         }),
     ],
@@ -1035,7 +1046,7 @@ PAGES = [
         ]),
         ("example", {
             "title": "演算と辞書のキー",
-            "code": "p = {1, 2}\nq = p + {0, 1}\n<< q\n<< q * 2\n<< p[0]\n<< p[1]\n<< p == {1, 2}\nd: Dict<Pos2, int> = Dict(zero_int)\nd[p] = 7\n<< d[{1, 2}]\n<< d[{3, 3}]",
+            "code": "p = {1, 2}\nq = p + {0, 1}\n<< q\n<< q * 2\n<< p[0]\n<< p[1]\n<< p == {1, 2}\nd: Dict<Pos2, int> = Dict()\nd[p] = 7\n<< d[{1, 2}]\n<< d[{3, 3}]",
             "stdout": "1 3\n2 6\n1\n2\ntrue\n7\n0\n",
         }),
         ("example", {
@@ -1788,11 +1799,12 @@ PAGES = [
     "intro": [
         "呼ぶたびに 0 を返す関数です。<a href=\"dict.html\">Dict</a> / "
         "<a href=\"deque.html\">Deque</a> の構築に、既定値ファクトリとして渡します。",
+        "<code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。",
     ],
     "sections": [
         ("example", {
-            "title": "Dict の既定値にする",
-            "code": "d: Dict<str, int> = Dict(zero_int)\n<< d[\"missing\"]",
+            "title": "Dict には渡さなくても同じ",
+            "code": "d: Dict<str, int> = Dict()\n<< d[\"missing\"]",
             "stdout": "0\n",
         }),
     ],
@@ -1810,11 +1822,12 @@ PAGES = [
     "signature": "def zero_bool() -> bool",
     "intro": [
         "呼ぶたびに偽を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、既定値ファクトリとして渡します。",
+        "<code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。",
     ],
     "sections": [
         ("example", {
-            "title": "Dict の既定値にする",
-            "code": "d: Dict<str, bool> = Dict(zero_bool)\n<< d[\"x\"]",
+            "title": "Dict には渡さなくても同じ",
+            "code": "d: Dict<str, bool> = Dict()\n<< d[\"x\"]",
             "stdout": "false\n",
         }),
     ],
@@ -1832,11 +1845,12 @@ PAGES = [
     "signature": "def zero_str() -> str",
     "intro": [
         "呼ぶたびに空文字列を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、既定値ファクトリとして渡します。",
+        "<code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。",
     ],
     "sections": [
         ("example", {
-            "title": "Dict の既定値にする",
-            "code": "d: Dict<str, str> = Dict(zero_str)\n<< d[\"x\"].len",
+            "title": "Dict には渡さなくても同じ",
+            "code": "d: Dict<str, str> = Dict()\n<< d[\"x\"].len",
             "stdout": "0\n",
         }),
     ],
@@ -1855,11 +1869,12 @@ PAGES = [
     "intro": [
         "呼ぶたびに原点 <code>(0, 0)</code> を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、"
         "既定値ファクトリとして渡します。<code>Deque&lt;Pos2&gt;()</code> のような引数なし構築の埋め草にも自動で使われます。",
+        "<code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。",
     ],
     "sections": [
         ("example", {
-            "title": "Dict の既定値にする",
-            "code": "d: Dict<str, Pos2> = Dict(zero_pos2)\n<< d[\"x\"]",
+            "title": "Dict には渡さなくても同じ",
+            "code": "d: Dict<str, Pos2> = Dict()\n<< d[\"x\"]",
             "stdout": "0 0\n",
         }),
     ],
@@ -1878,11 +1893,12 @@ PAGES = [
     "intro": [
         "呼ぶたびに原点 <code>(0, 0, 0)</code> を返す関数です。<a href=\"dict.html\">Dict</a> などの構築に、"
         "既定値ファクトリとして渡します。",
+        "<code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。",
     ],
     "sections": [
         ("example", {
-            "title": "Dict の既定値にする",
-            "code": "d: Dict<str, Pos3> = Dict(zero_pos3)\n<< d[\"x\"]",
+            "title": "Dict には渡さなくても同じ",
+            "code": "d: Dict<str, Pos3> = Dict()\n<< d[\"x\"]",
             "stdout": "0 0 0\n",
         }),
     ],
