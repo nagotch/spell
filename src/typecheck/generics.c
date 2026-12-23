@@ -45,7 +45,7 @@ Class* layout_class(Type* t) {
     return t->klass;
 }
 
-#define CLONE_MEMO_MAX 8192
+#define CLONE_MEMO_MAX 32768
 static Node* memo_orig[CLONE_MEMO_MAX];
 static Node* memo_copy[CLONE_MEMO_MAX];
 static int memo_n = 0;
@@ -311,6 +311,16 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
     c->unpack_stmt = clone_node(n->unpack_stmt, tmpl, targs);
     c->next = clone_node(n->next, tmpl, targs);
     return c;
+}
+
+Node* clone_function_body(Node* body, Function** lambdas) {
+    memo_n = 0;
+    cloned_lambdas = NULL;
+    Node* copy = clone_stmts(body, NULL, NULL);
+    *lambdas = cloned_lambdas;
+    cloned_lambdas = NULL;
+    memo_n = 0;
+    return copy;
 }
 
 static Class* instances = NULL;

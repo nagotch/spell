@@ -23,6 +23,13 @@ Class* class_of(Type* t);
 Class* instantiate(Class* tmpl, Type* targs[], int targ_count);
 void unify_type(Type* pat, Type* arg, Class* tmpl, Type* gtargs[]);
 
+// 本体を複製する。中のラムダも複製し、lambdas の末尾へ足すための
+// 連鎖として返す
+Node* clone_function_body(Node* body, Function** lambdas);
+
+// 注釈なし引数を持つ、呼び出しごとに実体化する関数か
+bool fn_is_template(const Function* fn);
+
 // memo.c（実装本体の検査は呼び出し側で行ってから合成する）
 void memo_transform(Function* prog);
 Function* memo_pending_impl(Function* wrapper);

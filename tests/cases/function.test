@@ -473,11 +473,10 @@ def zero_int() -> int { return 5; } def main() { return zero_int(); }
 関数`zero_int()`は既に定義されています
 
 === s91-13
-# 曖昧な呼び出しと、合う候補がない呼び出しはエラー
---- error noeol
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
 def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def g(v) -> int { return f(v); } def main() { return g(1); }
---- message
-呼び出しが曖昧です
+--- exit 1
 
 === s91-14
 --- error noeol

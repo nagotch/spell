@@ -108,11 +108,11 @@ def main() { x = 1; y = 2; s = f"{x y}"; return 0; }
 式の後に
 
 === s93-17
-# 埋め込めるのは print と同じく `__str__` を持つ型だけ
---- error noeol
-def g(x) { return f"{x}"; } def main() { return 0; }
---- message
-型が分からない値は f-string に埋め込めません
+# 注釈なし引数は呼び出しの型で実体化するため、型が決まって通る
+--- run noeol
+def g(x) { return f"{x}"; } def main() { print(g(3)); return 0; }
+--- out
+3
 
 === s93-18
 --- error noeol

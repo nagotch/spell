@@ -10,6 +10,12 @@
 
 Type* local_types[1024];
 Function* current_fn;
+// 検査中の（ラムダでない）関数と、検査中の実体（診断の併記用）
+static Function* tc_body_owner;
+static Function* tc_instance;
+// 戻り型が未確定の呼び出し結果を使った回数
+static int tc_unknown_uses;
+static Function* specialize(Node* node, Function* fn, Type** args, int nargs);
 static Type* current_return;
 // 戻り型が未確定のまま値なし return を見た印。値なし
 // return は void への確定として記録し、後続の値あり return を
@@ -250,6 +256,20 @@ static const char* defaulted_lambda_args_suffix(Type* arg_types[], int nargs) {
 // そのジェネリクスクローンは prelude のバッファを指すため、範囲チェック
 // なしに error_at へ渡すと範囲外を読みに行ってしまう
 void error_node(Node* node, char* fmt, ...) {
+    // 実体の検査中のエラーには、起点の呼び出しを併記する
+    static char with_instance[1024];
+    if (tc_instance && tc_instance->instance_tok && strlen(fmt) < 700) {
+        int off = tc_instance->klass ? 1 : 0;
+        char types[256] = "";
+        size_t used = 0;
+        for (int k = off; k < tc_instance->nparams && k < 6 && used < sizeof(types) - 1; k++) {
+            int w = snprintf(types + used, sizeof(types) - used, "%s%s", k == off ? "" : ", ", type_text(tc_instance->param_types[k]));
+            used += w < 0 ? 0 : (size_t)w;
+        }
+        snprintf(with_instance, sizeof(with_instance), "%s（%d行目の呼び出し`%.*s(%s)`の型で検査中）",
+            fmt, tc_instance->instance_tok->line, tc_instance->len, tc_instance->name, types);
+        fmt = with_instance;
+    }
     va_list ap;
     va_start(ap, fmt);
     bool annotate_defaulted = current_fn && current_fn->is_lambda
@@ -425,7 +445,7 @@ static Node* find_capvar_use(Node* node, int env_offset, char* name, int len) {
 // 関数・メソッドを探す。klass が NULL なら通常の関数
 Function* find_callable(Class* klass, char* name, int len) {
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             return fn;
         }
     }
@@ -439,7 +459,7 @@ Function* find_callable(Class* klass, char* name, int len) {
 Function* find_callable_arity(Class* klass, char* name, int len, int nparams) {
     Function* first = NULL;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             if (fn->nparams == nparams) {
                 return fn;
             }
@@ -512,7 +532,7 @@ bool sig_equal(Function* a, Function* b) {
 static int count_callables(Class* klass, char* name, int len) {
     int n = 0;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             n++;
         }
     }
@@ -802,7 +822,7 @@ static void candidates_text(char* buf, size_t cap, Class* klass, char* name, int
     size_t used = 0;
     bool first = true;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
+        if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
             continue;
         }
         int off = fn->klass ? 1 : 0;
@@ -871,7 +891,7 @@ static Function* resolve_callable(Class* klass, char* name, int len,
     Function* loose_fn = NULL;
     int loose_n = 0;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
+        if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
             continue;
         }
         any = true;
@@ -925,12 +945,12 @@ static Function* resolve_method_soft(Node* node, Class* klass, char* name, int l
                                      Type* arg_types[], int nargs, bool* errored) {
     *errored = false;
     if (count_callables(klass, name, len) <= 1) {
-        return find_callable(klass, name, len);
+        return specialize(node, find_callable(klass, name, len), arg_types, nargs);
     }
     ResKind rk;
     Function* fn = resolve_callable(klass, name, len, arg_types, nargs, &rk);
     if (fn) {
-        return fn;
+        return specialize(node, fn, arg_types, nargs);
     }
     if (rk == RES_NO_ARITY) {
         // 個数が合うものが無い場合は、個数エラーの診断を呼び出し側の
@@ -2042,6 +2062,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
             Type* margs[1] = { rt };
             ResKind rk;
             Function* method = resolve_callable(class_of(lt), (char*)dunder, 7, margs, 1, &rk);
+            method = specialize(node, method, margs, 1);
             if (method) {
                 return rewrite_to_mcall(node, lt, rt, dunder, 7, method);
             }
@@ -2106,6 +2127,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
             Type* margs[1] = { rt };
             ResKind rk;
             Function* method = resolve_callable(class_of(lt), (char*)cdunder, 6, margs, 1, &rk);
+            method = specialize(node, method, margs, 1);
             if (method) {
                 return rewrite_to_mcall(node, lt, rt, cdunder, 6, method);
             }
@@ -2521,7 +2543,7 @@ static Function* proj_find_eq(Class* klass) {
     int n_untyped = 0;
     int n_other = 0;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass != klass || fn->len != 6 || memcmp(fn->name, "__eq__", 6)) {
+        if (fn->instance_of || fn->klass != klass || fn->len != 6 || memcmp(fn->name, "__eq__", 6)) {
             continue;
         }
         if (fn->nparams != 2) {
@@ -2539,14 +2561,10 @@ static Function* proj_find_eq(Class* klass) {
             n_other++;
         }
     }
-    if (typed) {
-        return typed;
-    }
-    // 型注釈の無い候補が1つだけで、他の候補が無ければそれが解決先
-    if (untyped && n_untyped == 1 && n_other == 0) {
-        return untyped;
-    }
-    return NULL;
+    (void)untyped;
+    (void)n_untyped;
+    (void)n_other;
+    return typed;
 }
 
 static Function* proj_find_hash(Class* klass) {
@@ -4277,29 +4295,12 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
     }
     // 借用引数: __init__ の引数への rw の適用
     if (init) {
+        init = specialize(node, init, arg_types, nargs);
+        node->func = init;
         prepare_boundary_args(node, init, 1);
         apply_borrow_args(node, init, 1);
     }
     return klass->type;
-}
-
-// 期待される関数型が具体的な引数型を要求しているのに、参照先の
-// 名前付き関数の引数に型注釈が無い場合は誤解釈を防ぐため案内エラーにする
-// 
-static bool check_funcref_unannotated_params(Node* node, Function* fn, Type* expected) {
-    if (!expected || expected->kind != TY_FUNC || fn->nparams != expected->func_nparams) {
-        return false;
-    }
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
-        Type* et = expected->func_params[i];
-        Type* fp = fn_param(fn, i);
-        if (et && et->kind != TY_UNKNOWN && !type_has_var(et) && fp->kind == TY_UNKNOWN) {
-            error_node(node, "関数`%.*s`の引数%dには型注釈が必要です（`%s`の型注釈を付けるか、ラムダを使ってください）",
-                fn->len, fn->name, i + 1, type_text(et));
-            return true;
-        }
-    }
-    return false;
 }
 
 // 前方参照でも関数値と比較演算子で同じ戻り型を使う。
@@ -4309,11 +4310,64 @@ static Type* checked_return_type(Function* fn) {
         check_function_body_nested(fn);
         ret = effective_return_type(fn);
     }
+    if (ret->kind == TY_UNKNOWN && fn && !fn->is_lambda && !fn->return_type && tc_body_owner) {
+        tc_body_owner->tc_retry = true;
+        tc_unknown_uses++;
+    }
     return ret;
 }
 
 // 関数参照の解決先を記録し、その関数型を返す
-static Type* funcref_type(Node* node, Function* fn) {
+// 数値文脈だけの int 既定のための使用位置解析。
+// 期待型も型注釈もないラムダ引数について、本体の使用が算術・
+// ビット演算・数値比較・論理演算の範囲に収まる場合だけ int と
+// 既定する。添字アクセス・フィールドアクセス・メソッド呼び出し・
+// 呼び出し・分解・ポインタ演算・`in` 右辺などがある場合は既定化しない
+typedef struct {
+    bool saw_numeric;
+    bool saw_disallowed;
+    bool saw_index_member_method;
+} ParamUseInfo;
+
+typedef struct {
+    bool is_cap;
+    int offset;
+    Capture* cap;
+} ParamRefTarget;
+
+static void walk_param_use(Node* node, ParamRefTarget target, ParamUseInfo* info);
+
+// テンプレートを値にするときは、期待される関数型の引数型で実体化する。
+// 期待型が無ければ、ラムダと同じく数値文脈だけの引数を int とする
+static Function* specialize_funcref(Node* node, Function* fn, Type* expected) {
+    Type* args[6] = {};
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        if (fn->param_types[i]) {
+            args[i] = fn->param_types[i];
+            continue;
+        }
+        Type* et = expected && expected->kind == TY_FUNC && expected->func_nparams == fn->nparams
+            ? expected->func_params[i] : NULL;
+        if (et && !type_has_unknown(et) && !type_has_var(et)) {
+            args[i] = et;
+            continue;
+        }
+        ParamUseInfo uinfo = {};
+        ParamRefTarget tgt = { false, layout_param_offset(i), NULL };
+        walk_param_use(fn->body, tgt, &uinfo);
+        if (!uinfo.saw_numeric || uinfo.saw_disallowed) {
+            error_node(node, "関数`%.*s`の引数%dの型が決まりません（型注釈を付けるか、関数型が期待される場所で使ってください）", fn->len, fn->name, i + 1);
+            return fn;
+        }
+        args[i] = &ty_int;
+    }
+    return specialize(node, fn, args, fn->nparams);
+}
+
+static Type* funcref_type(Node* node, Function* fn, Type* expected) {
+    if (fn_is_template(fn)) {
+        fn = specialize_funcref(node, fn, expected);
+    }
     node->func = fn;
     node->funcref_deferred = false;
     // 書き換え借用引数は呼び出し規約が違う（スロットのアドレスを
@@ -4345,16 +4399,13 @@ static Type* check_funcref(Node* node, Type* expected) {
         if (!fn) {
             return &ty_unknown;
         }
-        if (check_funcref_unannotated_params(node, fn, expected)) {
-            return &ty_unknown;
-        }
-        return funcref_type(node, fn);
+        return funcref_type(node, fn, expected);
     }
     if (expected && expected->kind == TY_FUNC) {
         Function* found = NULL;
         int nfound = 0;
         for (Function* fn = functions; fn; fn = fn->next) {
-            if (fn->klass || fn->len != node->len || memcmp(fn->name, node->name, node->len)) {
+            if (fn->instance_of || fn->klass || fn->len != node->len || memcmp(fn->name, node->name, node->len)) {
                 continue;
             }
             if (fn->nparams != expected->func_nparams) {
@@ -4385,7 +4436,7 @@ static Type* check_funcref(Node* node, Type* expected) {
             }
         }
         if (nfound == 1) {
-            return funcref_type(node, found);
+            return funcref_type(node, found, expected);
         }
         if (nfound == 0) {
             error_node(node, "関数`%.*s`に、期待される型`%s`に合うオーバーロードがありません", node->len, node->name, type_text(expected));
@@ -4408,23 +4459,6 @@ static Type* check_funcref(Node* node, Type* expected) {
 }
 
 static void finalize_return_value(Node* node, Type* rt);
-
-// 数値文脈だけの int 既定のための使用位置解析。
-// 期待型も型注釈もないラムダ引数について、本体の使用が算術・
-// ビット演算・数値比較・論理演算の範囲に収まる場合だけ int と
-// 既定する。添字アクセス・フィールドアクセス・メソッド呼び出し・
-// 呼び出し・分解・ポインタ演算・`in` 右辺などがある場合は既定化しない
-typedef struct {
-    bool saw_numeric;
-    bool saw_disallowed;
-    bool saw_index_member_method;
-} ParamUseInfo;
-
-typedef struct {
-    bool is_cap;
-    int offset;
-    Capture* cap;
-} ParamRefTarget;
 
 static bool is_param_ref(Node* n, ParamRefTarget target) {
     if (!n) {
@@ -5006,7 +5040,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
     int arity_n = 0;
     Function* arity_fn = NULL;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)
+        if (!fn->instance_of && fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)
                 && fn->nparams - off == nargs) {
             arity_n++;
             arity_fn = fn;
@@ -5022,7 +5056,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
         size_t used = 0;
         bool first = true;
         for (Function* fn = functions; fn; fn = fn->next) {
-            if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
+            if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)) {
                 continue;
             }
             if (used >= sizeof(arities)) {
@@ -5058,7 +5092,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
         Type* common = NULL;
         bool all_same = true;
         for (Function* fn = functions; fn; fn = fn->next) {
-            if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)
+            if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)
                     || fn->nparams - off != nargs) {
                 continue;
             }
@@ -6111,6 +6145,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         if (!callee) {
             return &ty_unknown;
         }
+        callee = specialize(node, callee, arg_types, nargs);
         node->func = callee;
         // inf 型の引数への int の受け渡しは広げる
         widen_args(node->args, callee->param_types, arg_types, nargs);
@@ -6389,6 +6424,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (nargs != callee->nparams) {
         error_node(node, "関数`%.*s`の引数は%d個ですが、%d個が指定されています", node->len, node->name, callee->nparams, nargs);
     }
+    callee = specialize(node, callee, arg_types, nargs);
     Node* arg_cur = node->args;
     for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
         Type* pt = callee->param_types[i];
@@ -7450,6 +7486,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         if (!method) {
             return &ty_unknown;
         }
+        method = specialize(node, method, arg_types, nargs);
         node->func = method;
         node->klass = klass;
         // inf 型の引数への int の受け渡しは広げる
@@ -7503,6 +7540,8 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     // inf 型の引数への int の受け渡しは広げる
     widen_args(node->args, expected_list, arg_types, nargs);
+    method = specialize(node, method, arg_types, nargs);
+    node->func = method;
     if (nargs != method->nparams - 1) {
         error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数は%d個ですが、%d個が指定されています", klass->len, klass->name, node->len, node->name, method->nparams - 1, nargs);
     }
@@ -8930,8 +8969,14 @@ static Type* check_return(Node* node) {
         return &ty_void;
     }
     expected_type = current_return;
+    int uses_before = tc_unknown_uses;
     Type* rt = check_node(node->left_child);
     expected_type = NULL;
+    // 未確定の呼び出し結果を含む式からは戻り型を決めない（検査し直しで
+    // 照合する）
+    if (!current_return && tc_unknown_uses != uses_before) {
+        return &ty_unknown;
+    }
     // 値を返さない呼び出しの結果を return することはできない。
     //注釈なし関数では戻り型が void に推論されて
     // しまうため、ここで止める
@@ -11342,6 +11387,16 @@ static void check_function_body(Function* fn) {
     lower_prelude_str_pair(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);
+    Function* saved_owner = tc_body_owner;
+    Function* saved_instance = tc_instance;
+    if (!fn->is_lambda) {
+        tc_body_owner = fn;
+        tc_instance = fn->instance_of ? fn : NULL;
+        if (!fn->return_type && !fn->pristine_body && !fn->from_prelude) {
+            Function* lambdas;
+            fn->pristine_body = clone_function_body(fn->body, &lambdas);
+        }
+    }
     // 戻り経路は検査前の元の AST で判定する
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);
@@ -11443,6 +11498,8 @@ static void check_function_body(Function* fn) {
     snapshot_drop_candidates(fn);
     fn->tc_in_progress = false;
     fn->tc_done = true;
+    tc_body_owner = saved_owner;
+    tc_instance = saved_instance;
 }
 
 // 検査済みの本体を辿り、実体化メソッドへの呼び出しに印（tc_wanted）を
@@ -11722,6 +11779,158 @@ static void analyze_vcall_bindings(Function* fn) {
     free(bindings);
 }
 
+// ---- 注釈なし引数の関数の実体化 ----
+//
+// 注釈のない引数は暗黙の型パラメータで、呼び出しの引数の型ごとに
+// 本体を複製して検査する。元の定義（テンプレート）は検査もコード
+// 生成もせず、型不明の値を後段へ渡さない
+
+#define SPELL_INSTANCE_MAX 64
+
+bool fn_is_template(const Function* fn) {
+    if (!fn || fn->is_lambda || fn->memo || fn->instance_of) {
+        return false;
+    }
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        if (!fn->param_types[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void append_functions(Function* list) {
+    Function* tail = functions;
+    while (tail->next) {
+        tail = tail->next;
+    }
+    tail->next = list;
+}
+
+// args は self を除く実引数の型。テンプレートでなければ fn をそのまま返す
+static Function* specialize(Node* node, Function* fn, Type** args, int nargs) {
+    if (!fn_is_template(fn)) {
+        return fn;
+    }
+    int off = fn->klass ? 1 : 0;
+    if (nargs != fn->nparams - off) {
+        return fn;
+    }
+    Type* params[6] = {};
+    for (int i = 0; i < fn->nparams && i < 6; i++) {
+        params[i] = fn->param_types[i];
+        if (params[i]) {
+            continue;
+        }
+        Type* at = i >= off ? args[i - off] : NULL;
+        if (!at || type_has_unknown(at) || at->kind == TY_VOID) {
+            error_node(node, "関数`%.*s`の引数%dの型が決まりません（呼び出し側の値の型が分からないため、引数に型注釈を付けてください）", fn->len, fn->name, i + 1 - off);
+            return fn;
+        }
+        params[i] = at;
+    }
+    int count = 0;
+    for (Function* f = functions; f; f = f->next) {
+        if (f->instance_of != fn) {
+            continue;
+        }
+        count++;
+        bool same = true;
+        for (int i = 0; i < fn->nparams && i < 6; i++) {
+            if (!type_strict_equals(f->param_types[i], params[i])) {
+                same = false;
+                break;
+            }
+        }
+        if (same) {
+            return f;
+        }
+    }
+    if (count >= SPELL_INSTANCE_MAX) {
+        error_node(node, "関数`%.*s`の引数の型の組が多すぎます（再帰のたびに型が変わる場合は、引数に型注釈を付けてください）", fn->len, fn->name);
+        return fn;
+    }
+    Function* nf = calloc(1, sizeof(Function));
+    *nf = *fn;
+    nf->next = NULL;
+    nf->instance_of = fn;
+    nf->instance_tok = node->tok;
+    memcpy(nf->param_types, params, sizeof(params));
+    Function* lambdas;
+    nf->body = clone_function_body(fn->body, &lambdas);
+    append_functions(nf);
+    append_functions(lambdas);
+    check_function_body_nested(nf);
+    return nf;
+}
+
+// 検査し直しの前に、古い本体のラムダを一覧から外す
+static void unlink_lambda(Node* node, void* ctx) {
+    (void)ctx;
+    if (node->kind != ND_LAMBDA || !node->func) {
+        return;
+    }
+    walk_scope_nodes(node->func->body, unlink_lambda, NULL);
+    for (Function** link = &functions; *link; link = &(*link)->next) {
+        if (*link == node->func) {
+            *link = node->func->next;
+            break;
+        }
+    }
+}
+
+// 戻り型が決まる前の呼び出し結果を使った関数を、決まった戻り型で
+// 控えの本体から検査し直す
+static void recheck_tainted_functions(Function* prog) {
+    for (int round = 0; round < 8; round++) {
+        bool again = false;
+        for (Function* fn = prog; fn; fn = fn->next) {
+            if (!fn->tc_retry || !fn->tc_done || !fn->pristine_body) {
+                continue;
+            }
+            fn->tc_retry = false;
+            walk_scope_nodes(fn->body, unlink_lambda, NULL);
+            Function* lambdas;
+            fn->body = clone_function_body(fn->pristine_body, &lambdas);
+            append_functions(lambdas);
+            fn->tc_done = false;
+            fn->inline_locals = NULL;
+            check_function_body(fn);
+            collect_wanted(fn->body);
+            again = true;
+        }
+        if (!again) {
+            break;
+        }
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn->tc_retry && fn->tc_done && !fn->return_type) {
+            error_at_token(fn->name_tok, "関数`%.*s`の戻り値の型が決まりません（`-> 型` の戻り値注釈を付けてください）", fn->len, fn->name);
+        }
+    }
+}
+
+// 実体化元（テンプレート）を一覧から外し、実体は通常の定義にする
+static void drop_templates(Function* prog) {
+    for (Function** link = &prog->next; *link; ) {
+        if (fn_is_template(*link)) {
+            *link = (*link)->next;
+        } else {
+            link = &(*link)->next;
+        }
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        fn->instance_of = NULL;
+    }
+}
+
+static void reject_template_ref(Node* node, void* ctx) {
+    (void)ctx;
+    if (node->func && fn_is_template(node->func)) {
+        error_node(node, "`%.*s`はここでは引数の型を決められません（引数に型注釈を付けてください）", node->func->len, node->func->name);
+    }
+}
+
 void typecheck(Function* prog) {
     functions = prog;
     // 区間和の使用有無はコンパイル単位ごとに数え直す
@@ -11765,6 +11974,13 @@ void typecheck(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass && fn->klass->tparam_count > 0) {
             continue;
+        }
+        if (fn_is_template(fn) || fn->instance_of) {
+            // テンプレートは検査しない。実体は呼び出し地点で検査する
+            // （入れ子の深さで見送った分はここで拾う）
+            if (!fn->instance_of || fn->tc_done) {
+                continue;
+            }
         }
         if (fn->is_lambda) {
             // ラムダ本体は、使われている場所で期待型と一緒に検査する
@@ -11813,6 +12029,13 @@ void typecheck(Function* prog) {
         }
     }
 
+    recheck_tainted_functions(prog);
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            walk_scope_nodes(fn->body, reject_template_ref, NULL);
+        }
+    }
+    drop_templates(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->klass && fn->klass->tparam_count > 0) {
             continue;
