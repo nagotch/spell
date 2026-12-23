@@ -19,8 +19,7 @@ void spell_prelude_path(char* buf, long size) {
     strcpy(slash + 1, "prelude.sp");
 }
 
-// prelude として読み込み中かどうか
-bool spell_loading_prelude = false;
+// spell_loading_prelude is stored in CompileContext.loading_prelude
 
 Function* load_program(char* path) {
     return load_program_with(read_file(path), path);
@@ -80,8 +79,11 @@ Function* load_program_text(char* text, char* name) {
 }
 
 static Function* load_program_with(char* text, char* name) {
+    CompileContext* ctx = ctx_current();
     src_name = name;
     src = text;
+    ctx->src_name = name;
+    ctx->src = text;
     token = tokenize(src);
     return program();
 }

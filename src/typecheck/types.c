@@ -10,7 +10,7 @@ Type ty_array = { TY_ARRAY, NULL };
 Type ty_unknown = { TY_UNKNOWN, NULL };
 Type ty_void = { TY_VOID, NULL };
 
-bool spell_rangesum_used = false;
+// spell_rangesum_used is stored in CompileContext.rangesum_used
 
 // ---- 格納レイアウト問い合わせ層 ----
 //
