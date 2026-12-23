@@ -690,3 +690,38 @@ def main():
 --- message
 不明な属性`inline_me`です
 
+=== ctor-many-args
+--- run
+class P:
+    a: int
+    b: int
+    c: int
+    d: int
+    e: int
+    f: int
+    g: int
+    h: int
+    def __init__(self, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int):
+        self.a = a
+        self.b = b
+        self.c = c
+        self.d = d
+        self.e = e
+        self.f = f
+        self.g = g
+        self.h = h
+    #[property]
+    def all(self) -> str:
+        return f"{self.a}{self.b}{self.c}{self.d}{self.e}{self.f}{self.g}{self.h}"
+def id_(x: int) -> int:
+    return x
+def main():
+    print(P(1, 2, 3, 4, 5, 6, 7, 8).all)
+    print(P(id_(1), id_(2), id_(3), id_(4), id_(5), id_(6), id_(7), id_(8)).all)
+    x = id_(9)
+    print(P(x, 2, x, 4, x, 6, x, 8).all)
+--- out
+12345678
+12345678
+92949698
+
