@@ -42,3 +42,4 @@
 === docs-sync
 --- script
 "$PYTHON" "$TESTS/../tools/check_docs_sync.py"
+
