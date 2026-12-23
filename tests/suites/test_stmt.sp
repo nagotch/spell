@@ -671,7 +671,7 @@ def t103() {
 def t104() {
     a = 2
     ? not a == 1 or false:
-        a = 5
+        a = 7
     @? a < 10 and a > 0:
         a += 5
     return a

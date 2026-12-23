@@ -413,7 +413,7 @@ def main() { b = 1 == "a"; return 0; }
 --- error noeol
 def main() { b = 1 < 2 == "a"; return 0; }
 --- message
-`bool`型と`str`型の値に演算子`==`は使えません
+`int`型と`str`型の値に演算子`==`は使えません
 
 === s97-10
 # 型が確定していてアドレスでない値への `*` は位置つき

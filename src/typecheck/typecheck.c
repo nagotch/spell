@@ -6887,11 +6887,11 @@ static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
 }
 
 // 矢印演算子: `A <- B` と `A -> B` を、オペランドの型で
-// dunder プロトコル呼び出し・代入・int の比較へ書き換える。演算子は
+// dunder プロトコル呼び出し・代入へ書き換える。演算子は
 // 通常メソッドを直接呼ばず、dunder 書き換えの規則で
 // プロトコルメソッドへだけ展開する（通常メソッドは dunder のラッパー）。
-//   A <- B: 1) A.__push_back__(B)   2) A = B.__pop_front__()   3) A < (-B)
-//   A -> B: 1) B.__push_front__(A)  2) B = A.__pop_back__()    3) A > (-B)
+//   A <- B: 1) A.__push_back__(B)   2) A = B.__pop_front__()
+//   A -> B: 1) B.__push_front__(A)  2) B = A.__pop_back__()
 // どれにも当たらなければエラー。矢印同士の連鎖は、どちらの向きに
 // 結合しても意味が曖昧なのでエラーにする
 static Type* check_arrow(Node* node) {
@@ -6978,27 +6978,6 @@ static Type* check_arrow(Node* node) {
             call->type = elem;
             return finish_arrow_assign(node, target, call, elem, opname);
         }
-    }
-
-    // 3) 両辺が int なら比較（相手を符号反転したもの）。右辺のノードは
-    // 1回だけ現れるので、評価はちょうど1回になる
-    if (lt->kind == TY_INT && rt->kind == TY_INT) {
-        Node* neg = create_node(ND_BINOP);
-        neg->op.binop = OP_SUB;
-        neg->tok = node->tok;
-        neg->left_child = create_number_node(0);
-        neg->right_child = b;
-        neg->type = &ty_int;
-        node->kind = ND_BINOP;
-        node->op.binop = OP_LT;
-        if (left_arrow) {
-            node->left_child = a;
-            node->right_child = neg;
-        } else {
-            node->left_child = neg;
-            node->right_child = a;
-        }
-        return bool_type();
     }
 
     error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません", type_text(lt), type_text(rt), opname);
