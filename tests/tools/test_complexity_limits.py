@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "安全係数 0.25" in report[1] and "2e8 回以内、収まりそう" in report[1], report
     assert 35_000_000 <= amount(report[1], "回相当") <= 50_000_000, report
 
-    report = estimate(directory, ">>n :: 1 <= n <= 200000\nd = DSU(n)\ni@n:\n    d.union(i, 0)\n")
+    report = estimate(directory, ">>n :: 1 <= n <= 200000\nd = DSU(n)\ni@n:\n    d.merge(i, 0)\n")
     assert "2e8 回以内、収まりそう" in report[1], report
     assert 15_000_000 <= amount(report[1], "回相当") <= 30_000_000, report
 

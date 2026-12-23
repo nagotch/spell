@@ -2029,36 +2029,18 @@ class SegTree<T> {
     }
 }
 
-# 遅延セグメント木の「作用」の3点セット。作用の単位元 idf、
-# 作用を要素へ適用する mapping、作用同士の合成 composition をまとめた
-# もので、LazySegTree のコンストラクタへ1つにまとめて渡す。spell の
-# 引数は self を含めて6個までという制限があり、LazySegTree に必要な
-# 6点（長さ・単位元・演算・単位元・適用・合成）がそのままでは渡せない
-# ため、この形にしている。composition(f, g) は「g を適用した後に f を
-# 適用する」合成を返す（AtCoder Library と同じ規約）。mapping(idf, x)
-# == x と composition(idf, f) == f の成立が前提。加えて
+# 遅延セグメント木。SegTree の演算 op / 単位元 e に加えて、区間への
+# 作用を、作用の単位元 idf、作用を要素へ適用する mapping、作用同士の
+# 合成 composition の3つの引数で受け取る。composition(f, g) は「g を
+# 適用した後に f を適用する」合成を返す（AtCoder Library と同じ規約）。
+# mapping(idf, x) == x と composition(idf, f) == f の成立が前提。加えて
 # composition(f, idf) == f、composition の結合則、そして作用と演算の
 # 整合性 mapping(f, op(x, y)) == op(mapping(f, x), mapping(f, y)) が
-# 必要。もう1つの前提として、
-# mapping(f, x) は作用後のノード値が作用前のノード値 x だけから決まる
-# ものでなければならない。例えば区間代入で区間和を取りたい場合は、
-# 要素を (合計, 長さ) の組（Pos2 等）で持ち、mapping が長さを使える
-# 形にする
-class Act<T, F> {
-    idf: F;
-    mapping: fn(F, T) -> T;
-    composition: fn(F, F) -> F;
-
-    def __init__(self, idf: F, mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
-        self.idf = idf;
-        self.mapping = mapping;
-        self.composition = composition;
-    }
-}
-
-# 遅延セグメント木。SegTree の演算 op / 単位元 e に加えて、
-# 区間への作用を Act<T, F> として受け取る。遅延の押し下げは
-# mapping(idf, x) == x の前提のもとで無条件に行う。
+# 必要。もう1つの前提として、mapping(f, x) は作用後のノード値が作用前の
+# ノード値 x だけから決まるものでなければならない。例えば区間代入で
+# 区間和を取りたい場合は、要素を (合計, 長さ) の組（Pos2 等）で持ち、
+# mapping が長さを使える形にする。
+# 遅延の押し下げは mapping(idf, x) == x の前提のもとで無条件に行う。
 # 区間は半開区間 [l, r)。範囲外アクセスは未定義で、検査はしない。
 # 実装は SegTree と同じ 2 の冪の配置の上での再帰
 class LazySegTree<T, F> {
@@ -2071,42 +2053,44 @@ class LazySegTree<T, F> {
     private idf: F;
     private mapping: fn(F, T) -> T;
     private composition: fn(F, F) -> F;
-    # apply の再帰が引数上限（self 込み6個）に当たるため、問い合わせ
-    # 範囲と作用は一時フィールド経由で渡す（再入は想定しない）
+    # 問い合わせ範囲と作用は、再帰のたびに引数で運ばないように
+    # 一時フィールド経由で渡す（再入は想定しない）
     private tmp_l: int;
     private tmp_r: int;
     private tmp_f: F;
 
-    def __init__(self, n: int, e: T, op: fn(T, T) -> T, act: Act<T, F>) {
+    def __init__(self, n: int, e: T, op: fn(T, T) -> T, idf: F,
+            mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
         self.n = n;
         self.size = 1;
         while self.size < n { self.size = self.size * 2; }
         self.d = [e; self.size * 2];
-        self.lz = [act.idf; self.size * 2];
+        self.lz = [idf; self.size * 2];
         self.e = e;
         self.op = op;
-        self.idf = act.idf;
-        self.mapping = act.mapping;
-        self.composition = act.composition;
+        self.idf = idf;
+        self.mapping = mapping;
+        self.composition = composition;
         self.tmp_l = 0;
         self.tmp_r = 0;
-        self.tmp_f = act.idf;
+        self.tmp_f = idf;
     }
 
-    def __init__(self, a: [T], e: T, op: fn(T, T) -> T, act: Act<T, F>) {
+    def __init__(self, a: [T], e: T, op: fn(T, T) -> T, idf: F,
+            mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
         self.n = a.len;
         self.size = 1;
         while self.size < self.n { self.size = self.size * 2; }
         self.d = [e; self.size * 2];
-        self.lz = [act.idf; self.size * 2];
+        self.lz = [idf; self.size * 2];
         self.e = e;
         self.op = op;
-        self.idf = act.idf;
-        self.mapping = act.mapping;
-        self.composition = act.composition;
+        self.idf = idf;
+        self.mapping = mapping;
+        self.composition = composition;
         self.tmp_l = 0;
         self.tmp_r = 0;
-        self.tmp_f = act.idf;
+        self.tmp_f = idf;
         i = 0;
         while i < self.n {
             self.d[self.size + i] = a[i];
@@ -2352,13 +2336,13 @@ DIR4: [Pos2] = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
 DIR8: [Pos2] = [{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}];
 
 # 素集合データ構造（Union-Find）。経路圧縮つきの find と
-# サイズ基準の union（union by size）で、操作はほぼ定数時間になる
+# サイズ基準の併合（union by size）で、操作はほぼ定数時間になる
 # （アッカーマン関数の逆関数のオーダー）。内部は AtCoder Library と
 # 同じく _ps の1本だけで、根の要素には「その集合の要素数の負数」を、
 # それ以外の要素には親の添え字を入れる。根判定とサイズ取得が同じ
-# 1回の読みで済む。union の返り値は、既に同じ集合だったら true
-# （何もしない）、併合したら false で、利用者が手書きしていた版の
-# 規約をそのまま引き継ぐ
+# 1回の読みで済む。merge の返り値は、併合して変化があれば true、
+# 既に同じ集合で何もしなければ false（chmin / remove などと同じ
+# 「変化したら true」の約束）
 class DSU {
     private _n: int;
     # 下の _ps は内部用だが、経路の形を組んで find を検査する回帰
@@ -2385,16 +2369,16 @@ class DSU {
         }
     }
 
-    # x と y の集合を併合する。既に同じ集合なら true を返して何も
-    # しない。併合したら false。大きい方の集合の根を残す
-    def union(self, $x: int, $y: int) -> bool {
+    # x と y の集合を併合して true を返す。既に同じ集合なら何も
+    # せず false。大きい方の集合の根を残す
+    def merge(self, $x: int, $y: int) -> bool {
         rx = self.find(x);
         ry = self.find(y);
-        if rx == ry { return true; }
+        if rx == ry { return false; }
         if self._ps[rx] > self._ps[ry] { rx<->ry; }
         self._ps[rx] = self._ps[rx] + self._ps[ry];
         self._ps[ry] = rx;
-        return false;
+        return true;
     }
 
     def same(self, $x: int, $y: int) -> bool {

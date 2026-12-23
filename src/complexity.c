@@ -522,7 +522,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"set", TREE_LOG}, {"prod", TREE_LOG}, {"apply", TREE_LOG},
     };
     static const Rule dsu[] = {
-        {"__init__", DSU_NEW}, {"find", DSU_LOG}, {"union", DSU_LOG},
+        {"__init__", DSU_NEW}, {"find", DSU_LOG}, {"merge", DSU_LOG},
         {"same", DSU_LOG}, {"size", DSU_LOG},
     };
     if (!f->klass) return RULES(f, plain);
