@@ -92,7 +92,7 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[9];
+    static BuiltinInfo table[10];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
@@ -110,6 +110,7 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         // 標準入力の全内容を [char] で返す（一括読み用）
         table[7] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
         table[8] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
+        table[9] = (BuiltinInfo){ "__spell_array_shrink", BUILTIN_ARRAY_SHRINK, 1, { NULL, NULL }, &ty_int };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
@@ -1672,25 +1673,30 @@ static void eq_type_error(Node* node, Type* lt, Type* rt) {
 }
 
 static Type* check_array_cmp(Node* node, Type* lt, Type* rt) {
-    if (node->op.binop == OP_LT || node->op.binop == OP_LE) {
-        Type* at = lt->kind == TY_ARRAY ? lt : rt;
-        error_node(node, "`%s`型の値に演算子`%s`は使えません", type_text(at), op_text(node->op.binop));
-    }
     if (lt->kind == TY_ARRAY && rt->kind == TY_ARRAY) {
-        // 配列同士は __eq__ / __ne__ へ書き換える。要素型の不一致は
-        // rewrite_to_mcall の引数照合が止める
+        // 配列同士は __eq__ / __ne__ / __lt__ / __le__ へ書き換える。
+        // 要素型の不一致は rewrite_to_mcall の引数照合が止める
         Type* margs[1] = { rt };
         bool merr = false;
+        const char* name = "__ne__";
         if (node->op.binop == OP_EQ) {
-            Function* method = resolve_method_soft(node, class_of(lt), "__eq__", 6, margs, 1, &merr);
-            if (!merr) {
-                rewrite_to_mcall(node, lt, rt, "__eq__", 6, method);
-            }
-        } else {
-            Function* method = resolve_method_soft(node, class_of(lt), "__ne__", 6, margs, 1, &merr);
-            if (!merr) {
-                rewrite_to_mcall(node, lt, rt, "__ne__", 6, method);
-            }
+            name = "__eq__";
+        } else if (node->op.binop == OP_LT) {
+            name = "__lt__";
+        } else if (node->op.binop == OP_LE) {
+            name = "__le__";
+        }
+        int nlen = (int)strlen(name);
+        Function* method = resolve_method_soft(node, class_of(lt), (char*)name, nlen, margs, 1, &merr);
+        if (!merr) {
+            rewrite_to_mcall(node, lt, rt, (char*)name, nlen, method);
+        }
+        return bool_type();
+    }
+    if (node->op.binop == OP_LT || node->op.binop == OP_LE) {
+        if (lt->kind != TY_UNKNOWN && rt->kind != TY_UNKNOWN) {
+            Type* at = lt->kind == TY_ARRAY ? lt : rt;
+            error_node(node, "`%s`型の値に演算子`%s`は使えません", type_text(at), op_text(node->op.binop));
         }
         return bool_type();
     }
@@ -6361,6 +6367,12 @@ static Type* check_funcall(Node* node, Type* expected) {
                 error_node(node, "関数`%.*s`の引数は%d個ですが、%d個が指定されています", node->len, node->name, builtin->nparams, nargs);
             }
             for (int i = 0; i < nargs && i < builtin->nparams; i++) {
+                if (builtin->id == BUILTIN_ARRAY_SHRINK) {
+                    if (arg_types[i]->kind != TY_UNKNOWN && arg_types[i]->kind != TY_ARRAY) {
+                        error_node(node, "関数`%.*s`の引数には配列が必要ですが、`%s`が指定されています", node->len, node->name, type_text(arg_types[i]));
+                    }
+                    continue;
+                }
                 Type* pt = builtin->params[i];
                 if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
                     error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
@@ -7181,6 +7193,8 @@ static OrderStatus type_orderable_status(Type* t) {
                 }
             }
             return ORDER_OK;
+        case TY_ARRAY:
+            return type_orderable_status(t->elem);
         case TY_CLASS: {
             Class* k = class_of(t);
             if (!k) {

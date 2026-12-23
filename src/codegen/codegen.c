@@ -2778,6 +2778,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_INT_ARRAY_COUNT: return "__rt_spell_int_array_count";
         case BUILTIN_INT_ARRAY_MAX: return "__rt_spell_int_array_max";
         case BUILTIN_INT_ARRAY_SUM: return "__rt_spell_int_array_sum";
+        case BUILTIN_ARRAY_SHRINK: return "__rt_spell_array_shrink";
         case BUILTIN_INT_ARRAY_SLICE: return "__rt_spell_int_array_slice";
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
         case BUILTIN_STR_LT: return "__rt_spell_str_lt";
@@ -5096,6 +5097,9 @@ static void emit_runtime_helpers(int used) {
     }
     if (used & (1 << BUILTIN_INT_ARRAY_SUM)) {
         asm_emit_rt_int_array_sum();
+    }
+    if (used & (1 << BUILTIN_ARRAY_SHRINK)) {
+        asm_emit_rt_array_shrink();
     }
     if (used & (1 << BUILTIN_PRINT_INT)) {
         asm_emit_rt_print_int();

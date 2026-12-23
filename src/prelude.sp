@@ -605,6 +605,33 @@ class array<T> {
         return !(self == o);
     }
 
+    def __lt__(ro self, ro o: [T]) -> bool {
+        n = min(self.len, o.len);
+        for i in n {
+            if self[i] < o[i] { return true; }
+            if o[i] < self[i] { return false; }
+        }
+        return self.len < o.len;
+    }
+
+    def __le__(ro self, ro o: [T]) -> bool {
+        return !(o < self);
+    }
+
+    def __gt__(ro self, ro o: [T]) -> bool {
+        return o < self;
+    }
+
+    def __ge__(ro self, ro o: [T]) -> bool {
+        return !(self < o);
+    }
+
+    def pop(self) -> T {
+        v = self[self.len - 1];
+        __spell_array_shrink(self);
+        return v;
+    }
+
     def __hash__(ro self) -> int {
         # 要素のハッシュを合成する。配列は書き換え可能なので、辞書のキーに
         # 使ったあとで中身を変えると、そのエントリは引けなくなる
