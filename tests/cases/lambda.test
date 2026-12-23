@@ -1,0 +1,576 @@
+=== s194-1
+# step 194: 旧ラムダからの書き換え案内
+--- error noeol
+f = x -> x + 1
+--- message
+`->`を`=>`に書き換えてください
+
+=== s194-2
+--- error noeol
+f = (x, y) -> x + y
+--- message
+`->`を`=>`に書き換えてください
+
+=== s194-3
+--- error noeol
+f = () -> print(77)
+--- message
+`->`を`=>`に書き換えてください
+
+=== s194-4
+--- error noeol
+f = x => y -> x + y
+--- message
+`->`を`=>`に書き換えてください
+
+=== s194-5
+--- error noeol
+f = (x) -> y => x + y
+--- message
+`->`を`=>`に書き換えてください
+
+=== s194-6
+--- error noeol
+f = fn(x: int) -> int { return x; }
+--- message
+式本体は`(引数) => 式`、複数文は`(引数) =>:`
+
+=== s194-7
+--- error noeol
+a = [1, 2].map(fn(x) { return x + 1; })
+--- message
+式本体は`(引数) => 式`、複数文は`(引数) =>:`
+
+=== s194-8
+--- error noeol
+def main() { f = fn(: int) -> int { return 1; }; return f(0); }
+--- message
+旧形式の`fn`ラムダは廃止されました
+
+=== s171-1
+# step 171: `=>` 式ラムダ・`=>:` スイート本体・数値文脈だけの int 既定の誤り
+--- error noeol
+def main() { f = (x: int) => y = x; return f(1); }
+--- message
+括弧で囲んでください
+
+=== s171-2
+--- error noeol
+def main() { y = 0; f = (x: int) => y += x; return f(1); }
+--- message
+括弧で囲んでください
+
+=== s171-3
+--- error noeol
+def main() { f = (&a: [int]) => a.sum(); return f([1]); }
+--- message
+書き換え借用は付けられません
+
+=== s171-4
+--- error noeol
+def main() { f = ($a: [int]) => (a[0] = 1); return f([1]); }
+--- message
+読み取り専用
+
+=== s171-5
+--- error noeol
+def main() { f = () -> void => 42; f(); return 0; }
+--- message
+戻り値は`void`ですが、`int`が返されています
+
+=== s171-6
+--- error noeol
+def main() { f = () -> int => print(42); return f(); }
+--- message
+戻り値は`int`ですが、戻り値のない式が本体になっています
+
+=== s171-7
+--- error
+def main() -> int:
+    f = (x: int) -> int =>:
+        x + 1
+    return f(41)
+--- message
+末尾の式は戻り値になりません
+
+=== s171-8
+--- error
+def apply(g: fn(int) -> int, x: int) -> int:
+    return g(x)
+def main() -> int:
+    return apply((x) =>:
+        return x * 2
+    , 21)
+--- message
+変数へ代入してから渡してください
+
+=== s171-9
+--- error
+def main() -> int:
+    a = [(x: int) =>:
+        return x
+    ]
+    return a[0](1)
+--- message
+スイート本体は書けません
+
+=== s171-10
+--- error noeol
+def main() { key = p => p[1]; return key((1, 2)); }
+--- message
+int と既定されません
+
+=== s171-11
+--- error noeol
+def main() { f = p => p.len; return f([1, 2]); }
+--- message
+int と既定されません
+
+=== s171-12
+--- error noeol
+def main() { f = a => a.sum(); return f([1, 2]); }
+--- message
+int と既定されません
+
+=== s171-13
+--- error noeol
+def main() { f = x => x; return f(1); }
+--- message
+ラムダの引数の型が分かりません
+
+=== s171-14
+--- error noeol
+def main() { f = x => x * 2; f("hi"); return 0; }
+--- message
+int と既定しました
+
+=== s171-15
+--- error noeol
+def main() { f = _ * 2; f("hi"); return 0; }
+--- message
+int と既定しました
+
+=== s171-16
+--- error noeol
+def main() { f = x => x / "a"; return 0; }
+--- message
+int と既定しました
+
+=== s171-17
+--- error noeol
+def main() { f = x => x * 2; g: fn(str) -> str = f; return 0; }
+--- message
+int と既定しました
+
+=== s171-18
+--- error
+def outer() -> int:
+    f = (n: int) -> int =>:
+        if n <= 1:
+            return 1
+        return n * f(n - 1)
+    return f(5)
+def main() -> int:
+    return outer()
+--- message
+初期化される前にラムダへ捕捉されています
+
+=== s171-19
+# step 171 レビュー指摘の回帰テスト（P2-4・P3-5・P3-6・P3-7）
+--- error noeol
+def main() { a = [1]; f = (x: int) => a <- x; return 0; }
+--- message
+括弧で囲んでください
+
+=== s171-20
+--- error noeol
+def main() { q = Deque(); f = (x: int) => x -> q; return 0; }
+--- message
+括弧で囲んでください
+
+=== s171-21
+--- error
+def main() -> int:
+    f = (x: int) => _ + (z =>:
+        return x + z
+    )
+    return 0
+--- message
+スイート本体は書けません
+
+=== s171-22
+--- error
+def main() -> int:
+    f = p =>:
+        (a, b), c = p, 1
+        if p == p:
+            return a + b + c
+        return 0
+    return 0
+--- message
+ラムダの引数の型が分かりません
+
+=== s171-23
+--- error
+def main() -> int:
+    f = a =>:
+        s = 0
+        for x, y in a:
+            s += x + y
+        if a == a:
+            return s
+        return 0
+    return 0
+--- message
+ラムダの引数の型が分かりません
+
+=== s171-24
+--- error noeol
+def main() { f = x => +x; f("hi"); return 0; }
+--- message
+int と既定しました
+
+=== s171-25
+--- error noeol
+def main() { a: [fn(str) -> str] = [(s: str) => s]; f = x => x * 2; a[0] = f; return 0; }
+--- message
+int と既定しました
+
+=== s171-26
+--- error noeol
+def main() { f = x => x * 2; a: [fn(str) -> str] = [f]; return 0; }
+--- message
+int と既定しました
+
+=== s171-27
+--- error noeol
+def main() { f = x => x * 2; g = (s: str) => s; a = [g, f]; return 0; }
+--- message
+int と既定しました
+
+=== s171-28
+--- error noeol
+def main() { f = x => x * 2; t: (fn(str) -> str, int) = (f, 1); return 0; }
+--- message
+int と既定しました
+
+=== s171-29
+--- error noeol
+def foo(f: fn(str) -> str) -> int { return 1; } def foo(n: int) -> int { return n; } def main() { return foo(x => x * 2); }
+--- message
+int と既定しました
+
+=== s171-30
+--- error
+def main() -> int:
+    f = (x) -> Bogus =>:
+        return x
+    return 0
+--- message
+型`Bogus`は定義されていません
+
+=== s171-31
+--- error
+def main() -> int:
+    f = () -> Bogus =>:
+        return 1
+    return 0
+--- message
+型`Bogus`は定義されていません
+
+=== s172-1
+# step 172: ラムダを受ける prelude API の型エラー
+--- error noeol
+def main() { a = [1, 2]; a.sort_by(_ > 0); return 0; }
+--- message
+順序比較（`<`）に対応していません
+
+=== s172-2
+--- error noeol
+def main() { a = [1, 2]; a.sorted_by(x => [x]); return 0; }
+--- message
+順序比較（`<`）に対応していません
+
+=== s172-3
+--- error noeol
+def main() { a: [bool] = []; a.sorted(); return 0; }
+--- message
+クラス`bool`に演算子`<`は定義されていません
+
+=== s172-4
+--- error noeol
+class NoLt { x: int; def __init__(self, x: int) { self.x = x; } } def main() { a = [1, 2]; a.min_by(x => NoLt(x)); return 0; }
+--- message
+順序比較（`<`）に対応していません
+
+=== s172-5
+--- error noeol
+def main() { a = [1, 2]; a.max_by(x => (x, x > 0)); return 0; }
+--- message
+順序比較（`<`）に対応していません
+
+=== s172-6
+--- error noeol
+def main() { a = [1, 2]; a.map(x => print(x)); return 0; }
+--- message
+値を返す必要があります
+
+=== s172-7
+--- error noeol
+def main() { a = [1, 2]; a.sort_by(x => print(x)); return 0; }
+--- message
+値を返す必要があります
+
+=== s172-8
+--- error noeol
+def main() { a = [1, 2]; a.sort_with(_1 - _2); return 0; }
+--- message
+戻り値は`bool`ですが、`int`が返されています
+
+=== s172-9
+--- error noeol
+def main() { a = [1, 2]; a.any(_ * 2); return 0; }
+--- message
+戻り値は`bool`ですが、`int`が返されています
+
+=== s172-10
+--- error noeol
+def main() { a = [1, 2]; a.filter(_ + 1); return 0; }
+--- message
+戻り値は`bool`ですが、`int`が返されています
+
+=== s172-11
+--- error noeol
+def main() { return first_true(0..10, _ * 2); }
+--- message
+戻り値は`bool`ですが、`int`が返されています
+
+=== s172-12
+--- error noeol
+def main() { a = [1, 2]; a.map(123); return 0; }
+--- message
+引数には関数が必要ですが、`int`が指定されています
+
+=== s172-13
+--- error noeol
+def main() { a = [1, 2]; a.map((x, y) => x + y); return 0; }
+--- message
+ラムダの引数は2個ですが、1個が期待されています
+
+=== s172-14
+--- error noeol
+def main() { a = [1, 2]; a.map(); return 0; }
+--- message
+引数は1個ですが、0個が指定されています
+
+=== s172-15
+--- error noeol
+def main() { a = ["hi"]; f = x => x * 2; b = a.map(f); return 0; }
+--- message
+int と既定しました
+
+=== s172-16
+--- error noeol
+def id(x) { return x; } def main() { a = [1, 2]; b = a.map(id); return 0; }
+--- message
+型注釈が必要です
+
+=== s172-17
+--- error noeol
+def rec_u(x: int) { return rec_u(x); } def main() { a = [1, 2]; b = a.map(rec_u); return 0; }
+--- message
+戻り型が分かりません
+
+=== s172-18
+--- error noeol
+def f(ro a: [int]) { a.sort_by(-_); } def main() { f([1, 2]); return 0; }
+--- message
+読み取り専用でないメソッド`sort_by`は呼べません
+
+=== s172-19
+--- error noeol
+def f(ro a: [int]) { a.sort_with(_1 < _2); } def main() { f([1, 2]); return 0; }
+--- message
+読み取り専用でないメソッド`sort_with`は呼べません
+
+=== s172-20
+--- error noeol
+def main() { a = [1, 2]; f = a.sort_by; return 0; }
+--- message
+引数が必要ですが、括弧なしで使われています
+
+=== s172-21
+--- error noeol
+def main() { a = [1, 2]; f: fn(fn(int) -> int) -> [int] = a.map; return 0; }
+--- message
+関数値として取り出すことはできません
+
+=== s172-22
+--- error noeol
+def main() { return first_true(10, _ > 5); }
+--- message
+引数には`Range`が必要ですが、`int`が指定されています
+
+=== s172-23
+# step 172 レビュー指摘の回帰エラーテスト（P2-2・P2-3・P2-4・P3-5）
+--- error noeol
+def main() { a = [3, 1, 2].sorted_with(bad_cmp); return 0; } def bad_cmp(a: int, b: int) { return a - b; }
+--- message
+引数には`fn(int, int) -> bool`が必要ですが、`fn(int, int) -> int`が指定されています
+
+=== s172-24
+--- error noeol
+def main() { a = [3, 1, 2]; a.sort_with(bad_cmp); return 0; } def bad_cmp(a: int, b: int) { return a - b; }
+--- message
+引数には`fn(int, int) -> bool`が必要ですが、`fn(int, int) -> int`が指定されています
+
+=== s172-25
+--- error noeol
+def main() { b = [1, 2, 3].any(ret_str); return 0; } def ret_str(x: int) { return "hi"; }
+--- message
+引数には`fn(int) -> bool`が必要ですが、`fn(int) -> str`が指定されています
+
+=== s172-26
+--- error noeol
+def main() { b = [1, 2, 3].all(not_bool); return 0; } def not_bool(x: int) { return x * 2; }
+--- message
+引数には`fn(int) -> bool`が必要ですが、`fn(int) -> int`が指定されています
+
+=== s172-27
+--- error noeol
+def main() { c = [1, 2, 3].count_if(not_bool); return 0; } def not_bool(x: int) { return x * 2; }
+--- message
+引数には`fn(int) -> bool`が必要ですが、`fn(int) -> int`が指定されています
+
+=== s172-28
+--- error noeol
+def main() { i = [1, 2, 3].find_if(not_bool); return 0; } def not_bool(x: int) { return x * 2; }
+--- message
+引数には`fn(int) -> bool`が必要ですが、`fn(int) -> int`が指定されています
+
+=== s172-29
+--- error noeol
+def main() { a = [1, 2, 3].filter(not_bool); return 0; } def not_bool(x: int) { return x * 2; }
+--- message
+引数には`fn(int) -> bool`が必要ですが、`fn(int) -> int`が指定されています
+
+=== s172-30
+--- error noeol
+def main() { return first_true(0..10, not_bool); } def not_bool(x: int) { return x * 2; }
+--- message
+引数には`fn(int) -> bool`が必要ですが、`fn(int) -> int`が指定されています
+
+=== s172-31
+--- error noeol
+def main() { return last_true(0..10, not_bool); } def not_bool(x: int) { return x * 2; }
+--- message
+引数には`fn(int) -> bool`が必要ですが、`fn(int) -> int`が指定されています
+
+=== s172-32
+--- error noeol
+def main() { a = [1, 2, 3].filter(p); return 0; } def p(x: int) { return x * 2; } def p(x: str) { return x.len > 0; }
+--- message
+期待される型`fn(int) -> bool`に合うオーバーロードがありません
+
+=== s172-33
+--- error noeol
+def neg_u(x) { return -x; } def main() { a = [3, 1, 2].sorted_by(neg_u); return 0; }
+--- message
+型注釈が必要です
+
+=== s172-34
+--- error noeol
+def f(x) { return x + 1; } def main() { g = f; h: fn(str) -> int = g; a = ["a"].map(h); return 0; }
+--- message
+型注釈が必要です
+
+=== s172-35
+--- error noeol
+def f(x) { return x.len; } def main() { a = ["a", "bb"].map(f); return 0; }
+--- message
+型注釈が必要です
+
+=== s172-36
+--- error noeol
+def f(x) { return x + 1; } def main() { a = ["a", "bb"].sorted_by(f); return 0; }
+--- message
+型注釈が必要です
+
+=== s172-37
+--- error noeol
+def p(x) { return x.len > 1; } def main() { a = ["a", "bb"].filter(p); return 0; }
+--- message
+型注釈が必要です
+
+=== s172-38
+--- error noeol
+def f(x) { return x.len; } def main() { g = f; a = ["a", "bb"].map(g); return 0; }
+--- message
+型注釈が必要です
+
+=== s172-39
+--- error noeol
+def p(x) { return x.len > 1; } def main() { g = p; a = ["a", "bb"].filter(g); return 0; }
+--- message
+型注釈が必要です
+
+=== s172-40
+--- error noeol
+def main() { a = []; for i in 0..2 { b = a.map(x => x + 1); a.append("hello"); } return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`str`が指定されています
+
+=== s172-41
+--- error noeol
+def main() { a = []; for i in 0..2 { b = a.filter(_ > 0); a.append("hello"); } return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`str`が指定されています
+
+=== s172-42
+--- error noeol
+def main() { a = []; a.sort_by(-_); a.append("hello"); return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`str`が指定されています
+
+=== s172-43
+--- error noeol
+def main() { a = []; a.sort(); a.append("hello"); return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`str`が指定されています
+
+=== s172-44
+--- error noeol
+def main() { a = []; a.sort; a.append("hello"); return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`str`が指定されています
+
+=== s172-45
+--- error noeol
+g = []; def main() { b = g.map(x => x + 1); g.append("hello"); return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`str`が指定されています
+
+=== s172-46
+--- error noeol
+def main() { a = [[]]; b = a[0].map(x => x + 1); a[0].append("hello"); return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`str`が指定されています
+
+=== s172-47
+--- error noeol
+class BadVoid { x: int; def __init__(self, x: int) { self.x = x; } def __lt__(self, o: BadVoid) { print(self.x); } } def main() { a = [1, 2].sorted_by(x => BadVoid(x)); return 0; }
+--- message
+`__lt__`は`bool`を返す必要があります
+
+=== s172-48
+--- error noeol
+class BadInt { x: int; def __init__(self, x: int) { self.x = x; } def __lt__(self, o: BadInt) -> int { return self.x - o.x; } } def main() { a = [3, 1, 2].sorted_by(x => BadInt(x)); return 0; }
+--- message
+`__lt__`は`bool`を返す必要があります
+
+=== s172-49
+--- error noeol
+class BadStr { x: int; def __init__(self, x: int) { self.x = x; } def __lt__(self, o: BadStr) -> str { return "a"; } } def main() { a = [1, 2].min_by(x => (x, BadStr(x))); return 0; }
+--- message
+`__lt__`は`bool`を返す必要があります
+

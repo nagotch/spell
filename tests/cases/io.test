@@ -1,0 +1,115 @@
+=== s62-1
+# step 62: >> の末尾カンマは対象が必要というエラーになる
+--- error noeol
+def main() { >> a,; return 0; }
+--- message
+数値が必要ですが、`;`が見つかりました
+
+=== s71-1
+# step 71: 文頭 `<` の出力糖衣は削除された（`<<` は残る）
+--- error noeol
+def main() { < "hi"; return 0; }
+--- message
+数値が必要ですが、`<`が見つかりました
+
+=== s70-1
+# step 70: 真理値リテラルには代入できない
+--- error noeol
+def main() { true = 1; return 0; }
+--- message
+`true`には代入できません
+
+=== s70-2
+--- error noeol
+def main() { T = 0; return 0; }
+--- message
+`T`には代入できません
+
+=== s131-1
+# step 131: 入力修飾子 `-` のエラー形。文字列入力には付けられず、
+# 個数形は新しく作る配列の名前だけ、対象の型は int だけ
+--- error noeol
+def main() { >>> s-; return 0; }
+--- message
+入力修飾子`-`は文字列入力には付けられません
+
+=== s131-2
+--- error noeol
+def main() { >>> s-[2]; return 0; }
+--- message
+入力修飾子`-`は文字列入力には付けられません
+
+=== s131-3
+--- error noeol
+def main() { a = [1]; >> a-[2]; return 0; }
+--- message
+入力修飾子`-`の個数形は、新しく作る配列の名前にだけ付けられます
+
+=== s131-4
+--- error noeol
+def main() { x: inf = 0; >> x-; return 0; }
+--- message
+入力修飾子`-`は`int`の対象にだけ付けられます
+
+=== s131-5
+--- error noeol
+def main() { s = "abc"; >> s-; return 0; }
+--- message
+変数`s`の型は`str`ですが、`int`が代入されています
+
+=== s131-6
+--- error noeol
+def main() { a = [0, 0]; >> a[0]-; return 0; }
+--- message
+数値が必要ですが
+
+=== s214-2
+# step 214: prelude と同じ署名の再定義は従来どおりエラー。
+--- error noeol
+def print_str(s: str) {} def main() { print_str("a"); }
+--- message
+関数`print_str(str)`は既に定義されています
+
+=== s151-1
+# step 151: sep / end オプションの誤りはコンパイルエラー
+--- error noeol
+def main() { << 1 sep=1; return 0; }
+--- message
+には`str`が必要ですが
+
+=== s151-2
+--- error noeol
+def main() { << 1 sep="" sep="-"; return 0; }
+--- message
+が2回指定されています
+
+=== s151-3
+--- error noeol
+def main() { << 1 foo=""; return 0; }
+--- message
+使える名前つき引数は`sep`と`end`だけですが
+
+=== s151-4
+--- error noeol
+def main() { print(1, foo=""); return 0; }
+--- message
+使える名前つき引数は`sep`と`end`だけですが
+
+=== s151-5
+--- error noeol
+def main() { print(1, sep=5); return 0; }
+--- message
+には`str`が必要ですが
+
+=== s151-6
+--- error noeol
+def main() { << 1 sep="" 2; return 0; }
+--- message
+オプションの後に値は書けません
+
+=== s151-7
+--- error noeol
+def main() { print(1, sep="", 2); return 0; }
+--- message
+名前つき引数の後に位置引数は書けません
+

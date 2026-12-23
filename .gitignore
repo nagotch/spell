@@ -10,3 +10,5 @@ main
 main.asm
 .cache/
 compile_commands.json
+tests/.last-failed
+__pycache__/

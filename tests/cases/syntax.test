@@ -1,0 +1,798 @@
+=== s136-1
+# step 136 修正: 値なし return と値あり return の混合は順序に
+# よらずエラー（値なしが先だと型だけ確定して無言で通っていた）
+--- error noeol
+def f(x) { ?x>3: return; return 5; } def main() { return 0; }
+--- message
+前に値なしで return しているため戻り値はありませんが、`int`が返されています
+
+=== s136-2
+--- error noeol
+def f(x) { ?x>3: return 5; return; } def main() { return 0; }
+--- message
+の戻り値は`int`ですが、値なしで return しています
+
+=== s136-3
+--- error noeol
+def f(x) { if (x > 3) { return; } else { return 5; } } def main() { return 0; }
+--- message
+前に値なしで return しているため戻り値はありませんが、`int`が返されています
+
+=== s136-4
+--- error noeol
+def f(x) { ?x>3: <-; return 5; } def main() { return 0; }
+--- message
+前に値なしで return しているため戻り値はありませんが、`int`が返されています
+
+=== s136-5
+--- error noeol
+def f(x) { ?x>3: return; <- 5; } def main() { return 0; }
+--- message
+前に値なしで return しているため戻り値はありませんが、`int`が返されています
+
+=== s140-1
+# step 140: `-> void` 注釈と暗黙リターン廃止
+--- error noeol
+def f() -> void { return 5; } def main() { return 0; }
+--- message
+の戻り値は`void`ですが、値が返されています
+
+=== s140-2
+--- error noeol
+def f() -> void { <- 5; } def main() { return 0; }
+--- message
+の戻り値は`void`ですが、値が返されています
+
+=== s140-3
+--- error
+def main():
+    g = (x: int) -> void =>:
+        return x
+    g(1)
+    return 0
+--- message
+の戻り値は`void`ですが、値が返されています
+
+=== s140-4
+--- error noeol
+def f(x: void) { return 0; } def main() { return 0; }
+--- message
+型`void`は関数の戻り値の位置にのみ書けます
+
+=== s140-5
+--- error noeol
+class C { x: void; def __init__(self) { } } def main() { return 0; }
+--- message
+型`void`は関数の戻り値の位置にのみ書けます
+
+=== s140-6
+--- error noeol
+def main() { x: [void] = []; return 0; }
+--- message
+型`void`は関数の戻り値の位置にのみ書けます
+
+=== s140-7
+--- error noeol
+def f() -> void { return; } def main() { x = f(); return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-8
+--- error noeol
+def f() { 42; } def main() { x = f(); return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-9
+--- error noeol
+def f() -> void { return; } def main() { return f(); }
+--- message
+戻り値のない呼び出しは return できません
+
+=== s140-10
+# step 140 修正ラウンド2: 消費側の型が未確定な位置でも void の
+# 値をエラーにする（型なし引数・配列リテラルの要素・内包表記の
+# 要素・fill 形）。文として捨てられる位置は引き続き合法
+--- error noeol
+def f() -> void { return; } def g(x) { return 0; } def main() { g(f()); return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-11
+--- error noeol
+def f() { return; } def g(x) { return 0; } def main() { g(f()); return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-12
+--- error noeol
+class C { def m(self, x) { return 0; } } def f() -> void { return; } def main() { c = C(); c.m(f()); return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-13
+--- error noeol
+class C { x: int; def __init__(self, x) { self.x = x; } } def f() -> void { return; } def main() { c = C(f()); return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-14
+--- error noeol
+def f() -> void { return; } def main() { a = [f()]; return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-15
+--- error noeol
+def f() -> void { return; } def main() { a = [f() for i in 0..3]; return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-16
+--- error noeol
+def f() -> void { return; } def main() { a = [f(); 3]; return 0; }
+--- message
+戻り値のない呼び出しは値として使えません
+
+=== s140-17
+--- error noeol
+class I { def __has_next__(self) -> bool { return 1 == 1; } def __next__(self, x: int) -> int { return x; } } class B { def __iter__(self) -> I { return I(); } } def main() { for i in B() { } return 0; }
+--- message
+`__next__`は引数を取れません
+
+=== s140-18
+--- error noeol
+class Q { a: int; def __init__(self, a: int) { self.a = a; } } def main() { for i in Q(1) { } return 0; }
+--- message
+型の値は反復できません
+
+=== s140-19
+--- error noeol
+def main() { a = [1,2,3]; return a.5; }
+--- message
+数値`5`が指定されています
+
+=== s140-20
+--- error noeol
+def main() { return 1; } /*
+--- message
+コメントを閉じる
+
+=== s140-21
+--- error noeol
+def main() { return $; }
+--- message
+数値が必要ですが、`$`が見つかりました
+
+=== s140-22
+--- error noeol
+def main() { return #; }
+--- message
+数値が必要ですが、ファイルの末尾に達しました
+
+=== s140-23
+--- error noeol
+def main() { return (1 + 2; }
+--- message
+`)`が必要ですが、`;`が見つかりました
+
+=== s140-24
+--- error noeol
+def main() { return }; }
+--- message
+数値が必要ですが、`}`が見つかりました
+
+=== s140-25
+--- error noeol
+def main() { s = "abc; return 1; }
+--- message
+文字列を閉じる
+
+=== s140-26
+--- error noeol
+def main() { s = 'abc; return 1; }
+--- message
+文字列を閉じる
+
+=== s140-27
+--- error noeol
+def main() { x: int = 1 < 2; return 0; }
+--- message
+が代入されています
+
+=== s140-28
+--- error noeol
+def main() { x = 1; x = 1 < 2; return 0; }
+--- message
+が代入されています
+
+=== s140-29
+--- error noeol
+def main() { x: foo = 1; return 0; }
+--- message
+は定義されていません
+
+=== s140-30
+--- error noeol
+def main() { (1 + 2): int = 3; return 0; }
+--- message
+型注釈は変数にだけ付けられます
+
+=== s140-31
+--- error noeol
+def main() { a, b = 1; return 0; }
+--- message
+個数が一致しません
+
+=== s140-32
+--- error noeol
+def main() { s = in_line[3]; return 0; }
+--- message
+に添え字は付けられません
+
+=== s140-33
+--- error noeol
+def main() { a = [1, 1 < 2]; return 0; }
+--- message
+が含まれています
+
+=== s140-34
+--- error noeol
+def main() { x = 5; return x[0]; }
+--- message
+添え字は使えません
+
+=== s140-35
+--- error noeol
+def main() { a = [1, 2]; return a[1 < 2]; }
+--- message
+添え字には`int`が必要ですが
+
+=== s140-36
+--- error noeol
+def main() { a = [1, 2]; a[0] = 1 < 2; return 0; }
+--- message
+配列の要素は`int`ですが
+
+=== s140-37
+--- error noeol
+def main() { a = [0; 1 < 2]; return 0; }
+--- message
+長さには`int`が必要ですが
+
+=== s140-38
+--- error noeol
+def add(x: int, y: int) -> int { return x + y; } def main() { return add(1, 1 < 2); }
+--- message
+引数には`int`が必要ですが
+
+=== s140-39
+--- error noeol
+def add(x: int, y: int) -> int { return x + y; } def main() { return add(1); }
+--- message
+引数は2個ですが
+
+=== s140-40
+--- error noeol
+def f() -> int { return 1 < 2; } def main() { return 0; }
+--- message
+戻り値は`int`ですが
+
+=== s140-41
+--- error noeol
+def f() { if (1) { return 1; } return 1 < 2; } def main() { return 0; }
+--- message
+戻り値は`int`ですが
+
+=== s140-42
+--- error noeol
+class P { x: int; x: int; } def main() { return 0; }
+--- message
+フィールド`x`は既に定義されています
+
+=== s140-43
+--- error noeol
+class P { x: int; } def f(p: P) -> int { return 1; } def main() { return f(0); }
+--- message
+引数には`P`が必要ですが
+
+=== s140-44
+--- error noeol
+class P { x: int; } def main() { v: P = 1; return 0; }
+--- message
+変数`v`の型は`P`ですが
+
+=== s140-45
+--- error noeol
+def main() { x = 1 y = 2; return 0; }
+--- message
+文の終わりには`;`か改行が必要です
+
+=== s140-46
+--- error noeol
+class P { x: int y: int; } def main() { return 0; }
+--- message
+フィールドの終わりには`;`か改行が必要です
+
+=== s140-47
+--- error noeol
+class P { def f() { return 1; } } def main() { return 0; }
+--- message
+最初の引数`self`が必要です
+
+=== s140-48
+--- error noeol
+class P { x: int; } def f(p: P) { return p.y; } def main() { return 0; }
+--- message
+フィールド`y`は定義されていません
+
+=== s140-49
+--- error noeol
+def main() { x = 5; return x.foo; }
+--- message
+クラス`int`にフィールド`foo`は定義されていません
+
+=== s140-50
+--- error noeol
+class P { x: int; def __init__(self, x: int) { } } def main() { p = P(1, 2); return 0; }
+--- message
+の`__init__`の引数は1個ですが、2個が指定されています
+
+=== s140-51
+--- error noeol
+class P { x: int; def __init__(self, x: int) { } } def main() { p = P(1 < 2); return 0; }
+--- message
+の`__init__`の引数には`int`が必要ですが、`bool`が指定されています
+
+=== s140-52
+--- error noeol
+def f() { c: bool = getchar(); return 1; } def main() { return 0; }
+--- message
+の型は`bool`ですが、`int`が代入されています
+
+=== s140-53
+--- error noeol
+def main() { x = 5; return x.foo(); }
+--- message
+クラス`int`にメソッド`foo`は定義されていません
+
+=== s140-54
+--- error noeol
+class P { x: int; } def f(p: P) { return p.m(); } def main() { return 0; }
+--- message
+メソッド`m`は定義されていません
+
+=== s140-55
+--- error noeol
+class P { x: int; def add(self, a: int) -> int { return self.x + a; } } def f(p: P) { return p.add(1, 2); } def main() { return 0; }
+--- message
+メソッド`add`の引数は1個ですが、2個が指定されています
+
+=== s140-56
+--- error noeol
+class P { x: int; def add(self, a: int) -> int { return self.x + a; } } def f(p: P) { return p.add(1 < 2); } def main() { return 0; }
+--- message
+メソッド`add`の引数には`int`が必要ですが、`bool`が指定されています
+
+=== s140-57
+--- error noeol
+def m(a: int, b: int, c: int, d: int, e: int, f: int, g: int) -> int { return a; } def main() { return 0; }
+--- message
+引数は6個までですが、7個が指定されています
+
+=== s140-58
+--- error noeol
+def main() { a = [1,2,3]; return a.len(1); }
+--- message
+`len`の引数は0個ですが、1個が指定されています
+
+=== s140-59
+--- error noeol
+class P { x: int; def add(self, a: int) -> int { return self.x + a; } } def f(p: P) { return p.add; } def main() { return 0; }
+--- message
+メソッド`add`には引数が必要ですが、括弧なしで使われています
+
+=== s140-60
+--- error noeol
+def main() { a = [1,2,3]; a.len = 5; return 0; }
+--- message
+`len`には代入できません
+
+=== s140-61
+--- error noeol
+class P { x: int; def get(self) -> int { return self.x; } } def f(p: P) { p.get = 5; return 1; } def main() { return 0; }
+--- message
+メソッド`get`には代入できません
+
+=== s140-62
+--- error noeol
+class P { x: int; y: int; def __init__(self) { self.x = 1; } } def main() { p = P(); return p.x; }
+--- message
+フィールド`y`が初期化されていません
+
+=== s140-63
+--- error noeol
+class P { x: int; y: int; def __init__(self, c: int) { self.x = 1; if (c) { self.y = 2; } } } def main() { p = P(1); return p.x; }
+--- message
+フィールド`y`が初期化されていません
+
+=== s140-64
+--- error noeol
+class P { x: int; y: int; def __init__(self, c: int) { self.x = 1; while (c) { self.y = 2; c = 0; } } } def main() { p = P(1); return p.x; }
+--- message
+フィールド`y`が初期化されていません
+
+=== s67-1
+# step 67: dedent がどの段にも合わない場合はエラー
+--- error
+def main():
+    if (1 < 2):
+        x = 1
+      y = 2
+    return 0
+--- message
+インデントが揃っていません
+
+=== s67-2
+# step 67: dedent が外側の段にも合わないままトップレベルへ
+# 吸収される形もエラー（Luna レビュー指摘）
+--- error
+def f():
+    x = 1
+  y = 2
+def main():
+    return 0
+--- message
+インデントが揃っていません
+
+=== s67-3
+# step 67: 空の suite はエラー
+--- error noeol
+def main():
+--- message
+の後に文がありません
+
+=== s67-4
+# step 67: suite は頭の行より深くインデントしなければならない
+--- error
+def main():
+return 0
+--- message
+インデントされたブロックが必要です
+
+=== s67-5
+# step 67: 空のクラス suite はエラー
+--- error
+class P:
+def main():
+    return 0
+--- message
+インデントされたブロックが必要です
+
+=== s67-6
+--- error noeol
+def f() -> [int] { return [1]; } def main() { f().append(1); return 0; }
+--- message
+の対象は変数・フィールド・配列の要素でなければなりません
+
+=== s67-7
+--- error noeol
+def main() { a = [1]; a.append(1, 2); return 0; }
+--- message
+`append`の引数は1個ですが、2個が指定されています
+
+=== s67-8
+--- error noeol
+def main() { a = [1]; a.append(1 < 2); return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`bool`が指定されています
+
+=== s73-1
+# step 73: `?` は文頭の if 糖衣専用で、式の中では使えない
+--- error noeol
+def main() { x = true ? 1 : 2; return 0; }
+--- message
+文の終わりには`;`か改行が必要ですが
+
+=== s80-3
+# step 80: `@?` の条件直後の `?` も同じくエラー
+--- error noeol
+def main() { a = [10, 20]; @? a? == 10: print(1); return 0; }
+--- message
+条件の直後に`?`は書けません
+
+=== s80-4
+--- error noeol
+def main() { a = [10, 20]; if a[0] == 1: print(1); elif a? == 10: print(2); return 0; }
+--- message
+条件の直後に`?`は書けません
+
+=== s102-1
+# step 102: ブロックの中で作った変数はブロックの外では見えない
+--- error noeol
+def main() { if (1) { y = 3; } return y; }
+--- message
+変数`y`は定義されていません
+
+=== s102-2
+# step 102: ループ変数もループの外では見えない（旧仕様の
+# 「最後の値を保持」は撤回）
+--- error noeol
+def main() { s = 0; for i in 3 { s = s + i; } return i; }
+--- message
+変数`i`は定義されていません
+
+=== s102-3
+# step 102: for...else の else 側でもループ変数は見えない
+--- error noeol
+def main() { for i in 3 { } else { print(i); } return 0; }
+--- message
+変数`i`は定義されていません
+
+=== s137-1
+# step 137: 多段 break / continue の深さ検証
+--- error noeol
+def main() { for i in 3 { for j in 3 { break 3; } } return 0; }
+--- message
+を超えています
+
+=== s137-2
+--- error noeol
+def main() { for i in 3 { ^3; } return 0; }
+--- message
+を超えています
+
+=== s137-3
+--- error noeol
+def main() { for i in 3 { break 0; } return 0; }
+--- message
+深さは1以上の整数で指定してください
+
+=== s137-4
+--- error noeol
+def main() { for i in 3 { !0; } return 0; }
+--- message
+深さは1以上の整数で指定してください
+
+=== s137-5
+--- error noeol
+def main() { break 2; return 0; }
+--- message
+ループの外では`break`を使えません
+
+=== s137-6
+--- error
+def apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+def main():
+    for i in 3:
+        f: fn(int) -> int = v =>:
+            break 1
+        y = apply(f, i)
+    return 0
+--- message
+ループの外では`break`を使えません
+
+=== s146-1
+# step 146: << の値なし・文キーワードの継続は従来どおりエラー。
+# 識別子と文字列リテラルの並置は、識別子が黙って捨てられていた
+# 既存の primary の挙動を直し、エラーになる
+--- error noeol
+def main() { <<; return 0; }
+--- message
+数値が必要ですが
+
+=== s146-2
+--- error noeol
+def main() { a = 1; << a return 0; }
+--- message
+改行が必要ですが
+
+=== s146-3
+--- error noeol
+def main() { b = 4; print(b "end"); return 0; }
+--- message
+文字列が見つかりました
+
+=== s159-1
+# step 159: ループ分解と `.enum` の誤りはコンパイルエラー。
+# `.enum` はループ頭・内包表記でのみ使え、値としては取り出せない
+--- error noeol
+def main() { a = [1, 2]; for i, x, y in a.enum { print(i); } return 0; }
+--- message
+代入先は2個必要です
+
+=== s159-2
+--- error noeol
+def main() { a = [1, 2]; for x, y in a { print(x); } return 0; }
+--- message
+型`int`の要素は分解できません
+
+=== s159-3
+--- error noeol
+def main() { ps = [(1, 2)]; for a, b, c in ps { print(a); } return 0; }
+--- message
+は2個の要素を持ちますが、3個の代入先へは分解できません
+
+=== s159-4
+--- error noeol
+def main() { a = [1, 2]; e = a.enum; return 0; }
+--- message
+ループ頭と内包表記でのみ使えます
+
+=== s168-1
+# step 168: 分解の破棄 `_` は変数を作らないため、本体の `_` は
+# プレースホルダとして読まれる（型が決まらないので案内エラー）
+--- error noeol
+def main() { ps = [(1, 2)]; for _, b in ps { print(_); } return 0; }
+--- message
+ラムダの引数の型が分かりません
+
+=== s168-2
+--- error noeol
+def main() { a = [1, 2]; xs = [(i = 9) for i, x in a.enum]; return 0; }
+--- message
+内包表記の中ではループ変数`i`へ代入できません
+
+=== s168-3
+# step 168: プレースホルダラムダの誤り。型が決まらない位置
+# （step 171 で数値文脈の `f = _ * 2` は int 既定が効くように
+# なったため、非数値の添字アクセスで固定）、引数の個数違い、
+# 束縛済み変数との混在、範囲外の番号
+--- error noeol
+def main() { f = _[0]; return f([21]); }
+--- message
+ラムダの引数の型が分かりません
+
+=== s168-4
+--- error noeol
+def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { return apply(_1 + _2, 1); }
+--- message
+ラムダの引数は2個ですが、1個が期待されています
+
+=== s168-5
+--- error noeol
+def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 10; return apply(_1 + _, 1); }
+--- message
+変数`_1`とプレースホルダが混ざっています
+
+=== s168-6
+# step 168 Luna レビュー P2: ネストした式（添字・呼び出し引数・
+# f-string 補間）の中の束縛済み名も混在として検出する。外側が
+# ラムダ化されると内側の同名は引数に覆われてしまうため
+--- error noeol
+def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 10; xs = [100, 200]; return apply(xs[_1] + _, 1); }
+--- message
+変数`_1`とプレースホルダが混ざっています
+
+=== s168-7
+--- error noeol
+def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def ident(x: int) -> int { return x; } def main() { _1 = 10; return apply(_ + ident(_1), 1); }
+--- message
+変数`_1`とプレースホルダが混ざっています
+
+=== s168-8
+--- error noeol
+def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 100; return apply(f"{_1}".len + _, 1); }
+--- message
+変数`_1`とプレースホルダが混ざっています
+
+=== s168-9
+--- error noeol
+def main() { print(_7 * 2); return 0; }
+--- message
+プレースホルダは`_`と`_1`から`_6`までです
+
+=== s193-2
+# step 193: トップレベルのブロック境界と入力の移行診断
+--- error noeol
+if true { x = 1; } print(x);
+--- message
+そのブロックの外からは見えません
+
+=== s193-3
+--- error noeol
+while false { x = 1; } print(x);
+--- message
+そのブロックの外からは見えません
+
+=== s193-4
+--- error noeol
+for i in 2 { x = i; } print(x);
+--- message
+そのブロックの外からは見えません
+
+=== s193-5
+--- error noeol
+{ x := 1; } print(x);
+--- message
+そのブロックの外からは見えません
+
+=== s193-6
+--- error noeol
+{ >> x; } print(x);
+--- message
+そのブロックの外からは見えません
+
+=== s193-7
+--- error noeol
+{ >>> words[2]; } print(words);
+--- message
+そのブロックの外からは見えません
+
+=== s193-8
+--- error noeol
+{ x = 1; } def main() { return x; }
+--- message
+は定義されていません
+
+=== s193-9
+--- error noeol
+x = 0; if true { >> x; }
+--- message
+外側の変数と同名です
+
+=== s193-10
+--- error noeol
+s = "outer"; { >>> s; }
+--- message
+外側の変数と同名です
+
+=== s193-11
+--- error noeol
+def input(x: int) { { >> x-; } }
+--- message
+外側の変数と同名です
+
+=== s193-12
+--- error
+def input():
+    x = 0
+    f = () =>:
+        >> x
+--- message
+外側の変数と同名です
+
+=== s193-13
+--- error noeol
+def input() { >> x; } x = 0;
+--- message
+外側の変数と同名です
+
+=== s193-14
+--- error noeol
+a = [1]; a[0] := 2;
+--- message
+左辺には変数名が必要です
+
+=== s225-5
+# step 225: 旧出力文の書き換え案内
+--- error noeol
+put x, y
+--- message
+`print(...)`に書き換えてください
+
+=== s225-6
+--- error noeol
+def main() { put "x"; }
+--- message
+`print(...)`に書き換えてください
+
+=== s225-7
+--- error noeol
+def main() { put [1, 2], 3; }
+--- message
+`print(...)`に書き換えてください
+
+=== s225-8
+--- error noeol
+def main() { put -1; }
+--- message
+`print(...)`に書き換えてください
+
+=== s225-9
+--- error noeol
+def main() { put = 0; put not true; }
+--- message
+`print(...)`に書き換えてください
+

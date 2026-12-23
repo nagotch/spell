@@ -1,0 +1,407 @@
+=== s65-1
+# step 65: append の対象はスロットを持つ場所だけ。一時値は書き戻せない
+--- error noeol
+def main() { a = [1, 2]; (a + a).append(1); return 0; }
+--- message
+の対象は変数・フィールド・配列の要素でなければなりません
+
+=== s130-1
+# step 130: 配列への `<-` は append の糖衣。エラーも append と同じ
+--- error noeol
+def main() { a = [1]; a <- "x"; return 0; }
+--- message
+`append`の引数には`int`が必要ですが、`str`が指定されています
+
+=== s130-2
+--- error noeol
+def f() -> [int] { return [1]; } def main() { f() <- 1; return 0; }
+--- message
+の対象は変数・フィールド・配列の要素でなければなりません
+
+=== s130-3
+--- error noeol
+def main() { a = [1, 2]; x = 0; x <- a; return 0; }
+--- message
+値に演算子`<-`は使えません
+
+=== s130-4
+--- error noeol
+def f(ro a: [int]) { a <- 1; } def main() { x = [1]; f(x); return 0; }
+--- message
+読み取り専用の引数`a`は書き換えられません
+
+=== s81-15
+# step 81: 安全添え字は読み取り専用。代入・複合代入はエラー
+--- error noeol
+def main() { a = [10, 20]; a?[0] = 5; return 0; }
+--- message
+安全添え字には代入できません
+
+=== s81-16
+--- error noeol
+def main() { a = [10, 20]; a?[0] += 5; return 0; }
+--- message
+安全添え字には代入できません
+
+=== s81-17
+# step 81: Dict は安全添え字の対象外（長さの契約が無いため）
+--- error noeol
+def main() { d: Dict<str, int> = Dict(zero_int); if (d?["a"] == 1) { return 1; } return 0; }
+--- message
+安全添え字は配列と文字列にだけ使えます
+
+=== s81-18
+# step 81: 配列でも文字列でもない値には安全添え字は使えない
+--- error noeol
+def main() { x = 5; if (x?[0] == 5) { return 1; } return 0; }
+--- message
+型の値に安全添え字は使えません
+
+=== s81-19
+# step 81: 連鎖比較の中では安全添え字は使えない
+--- error noeol
+def main() { a = [1, 2]; if (0 < a?[0] < 3) { return 1; } return 0; }
+--- message
+連鎖比較の中では安全添え字は使えません
+
+=== s81-20
+--- error noeol
+def main() { a = [1, 2]; if (0 < 1 < a?[0]) { return 1; } return 0; }
+--- message
+連鎖比較の中では安全添え字は使えません
+
+=== s81-21
+# step 81: Pos の次元と深さの不一致（安全形・通常形とも）
+--- error noeol
+def main() { a = [1, 2]; if (a?[{0, 1}] == 1) { return 1; } return 0; }
+--- message
+は2次元ですが、配列の入れ子は1段です
+
+=== s81-22
+--- error noeol
+def main() { g = ["ab"]; print(g[{0, 1, 2}]); return 0; }
+--- message
+は3次元ですが、配列の入れ子は2段です
+
+=== s81-23
+# step 81: for のヘッダの直後の `?` は入れ子の if として
+# 飲み込まずエラーにする（step 78 の残件）
+--- error noeol
+def main() { a = [1, 2]; x@a ? x == 1: print(1); return 0; }
+--- message
+for のヘッダの直後に`?`は書けません
+
+=== s81-24
+--- error noeol
+def main() { a = [1, 2]; for x in a ? x == 1 { print(1); } return 0; }
+--- message
+for のヘッダの直後に`?`は書けません
+
+=== s81-25
+--- error noeol
+def main() { a = [1, 2]; @a ? print(1); return 0; }
+--- message
+for のヘッダの直後に`?`は書けません
+
+=== s81-26
+# step 81: 安全添え字の反復は bool を回すことになり型エラー
+--- error noeol
+def main() { a = [1, 2]; x@a?[0] { print(x); } return 0; }
+--- message
+型の値は反復できません
+
+=== s85-6
+# step 85: スライスは読み取り専用（代入・複合代入・複数代入）
+--- error noeol
+def main() { s = "abc"; s[0:2] = "x"; return 0; }
+--- message
+スライスには代入できません
+
+=== s85-7
+--- error noeol
+def main() { a = [1, 2, 3]; a[0:2] += [9]; return 0; }
+--- message
+スライスには代入できません
+
+=== s85-8
+--- error noeol
+def main() { a = [1, 2, 3]; a[0:2], x = [9], 5; return 0; }
+--- message
+スライスには代入できません
+
+=== s85-9
+# step 85: 安全添え字の中ではスライスは使えない
+--- error noeol
+def main() { a = [1, 2, 3]; if (a?[0:2]) { return 1; } return 0; }
+--- message
+安全添え字の中ではスライスは使えません
+
+=== s85-10
+# step 85: スライスにステップは無い
+--- error noeol
+def main() { a = [1, 2, 3]; b = a[0:2:1]; return 0; }
+--- message
+スライスにステップは指定できません
+
+=== s85-11
+# step 85: スライスの対象は配列と文字列だけ
+--- error noeol
+def main() { x = 5; y = x[0:1]; return 0; }
+--- message
+スライスは配列と文字列にだけ使えます
+
+=== s85-12
+# step 85: 対象の型が分からない場合はエラー（注釈で明示する）
+--- error noeol
+def f(s) { return s[0:2]; } def main() { print(f("abc")); return 0; }
+--- message
+スライスの対象の型が分かりません
+
+=== s85-13
+# step 85: 境界は int でなければならない
+--- error noeol
+def main() { s = "abc"; t = s["a":2]; return 0; }
+--- message
+スライスの境界には`int`が必要です
+
+=== s85-14
+# step 85: スライスの戻り型は要素型で具体化される（Luna レビューの回帰）
+--- error noeol
+def main() { a = [1, 2, 3]; b: [str] = a[0:2]; return 0; }
+--- message-grep
+変数`b`の型は`\[str\]`ですが、`\[int\]`が代入されています
+
+=== s85-15
+# step 85（追加決定）: 長さがリテラルの負数ならコンパイルエラー。
+# 定数式（0 - 2 の形）も含む。変数経由の負数は実行時に 0 に
+# 丸められる（t107 が固定）
+--- error noeol
+def main() { a = [5; -2]; return 0; }
+--- message
+長さに負の数は指定できません
+
+=== s85-16
+--- error noeol
+def main() { a = [5; 0 - 2]; return 0; }
+--- message
+長さに負の数は指定できません
+
+=== s85-17
+--- error noeol
+def main() { a = [5; 9223372036854775807 + 1]; return 0; }
+--- message
+長さに負の数は指定できません
+
+=== s85-18
+# step 85（追加決定）: 個数形の個数がリテラルの負数でもエラー
+--- error noeol
+def main() { >> a[-2]; return 0; }
+--- message
+個数に負の数は指定できません
+
+=== s85-19
+--- error noeol
+def main() { >> a[2][-1]; return 0; }
+--- message
+個数に負の数は指定できません
+
+=== s85-20
+--- error noeol
+def main() { >>> s[-1]; return 0; }
+--- message
+個数に負の数は指定できません
+
+=== s90-1
+# step 90: 型が分からない対象への安全添え字は、範囲チェックなしで
+# 通さず位置つきエラーにする（単独形と比較形の両方）
+--- error noeol
+def g(x) { b = x?[0]; return 0; } def main() { return g([1, 2]); }
+--- message
+型が分からない値に安全添え字は使えません
+
+=== s90-2
+--- error noeol
+def g(x) { if (x?[0] == 1) { return 1; } return 0; } def main() { return g([1, 2]); }
+--- message
+型が分からない値に安全添え字は使えません
+
+=== s90-3
+# step 90: 未知のエスケープと、不正な `\x` は位置つきエラー
+--- error noeol
+def main() { s = "a\qb"; return 0; }
+--- message
+文字列ではエスケープ
+
+=== s90-4
+--- error noeol
+def main() { s = "\xzz"; return 0; }
+--- message
+16進数2桁が必要です
+
+=== s90-5
+--- error noeol
+def main() { s = "\x4"; return 0; }
+--- message
+16進数2桁が必要です
+
+=== s90-6
+--- error noeol
+def main() { s = "\x"; return 0; }
+--- message
+16進数2桁が必要です
+
+=== s90-7
+# step 90: 文字列の繰り返しは str * int の向きだけ。逆向きは
+# 反射演算子の仕組みが無いため異型エラーになる
+--- error noeol
+def main() { s = 3 * "ab"; return 0; }
+--- message-grep
+`int`型と`str`型の値に演算子`\*`は使えません
+
+=== s95-1
+# step 95: 内包表記（for 節は1つだけ、ループ変数への代入は禁止、
+# 反復できない対象は for 文と同じ診断、結果は一時値なので
+# append の対象にはならない）
+--- error noeol
+def main() { a = [1, 2]; b = [x for x in a for y in a]; return 0; }
+--- message
+内包表記の`for`節は1つだけです
+
+=== s95-2
+--- error noeol
+def main() { a = [1, 2]; b = [(x = 5) for x in a]; return 0; }
+--- message
+内包表記の中ではループ変数`x`へ代入できません
+
+=== s95-3
+--- error noeol
+def main() { a = [1, 2]; b = [x for x in a if (x = 2) == 2]; return 0; }
+--- message
+内包表記の中ではループ変数`x`へ代入できません
+
+=== s95-4
+--- error noeol
+def main() { a = [1, 2]; b = [x for x a]; return 0; }
+--- message
+内包表記の`in`が必要ですが
+
+=== s95-5
+--- error noeol
+def main() { p = Pos2(1, 2); b = [v for v in p]; return 0; }
+--- message
+`Pos2`型の値は反復できません
+
+=== s95-6
+--- error noeol
+def main() { a = [1, 2]; b = [x x@a].append(9); return 0; }
+--- message
+`append`の対象は変数・フィールド・配列の要素でなければなりません
+
+=== s156-1
+# step 156: 分解代入の静的な個数違い・分解できない型は
+# コンパイルエラー。値1個・対象複数の形で分解できない型の場合は
+# 従来の個数エラーになる
+--- error noeol
+def main() { a, b = (1, 2, 3); return 0; }
+--- message
+は3個の要素を持ちますが、2個の代入先へは分解できません
+
+=== s156-2
+--- error noeol
+def main() { a, b, c = (1, 2); return 0; }
+--- message
+は2個の要素を持ちますが、3個の代入先へは分解できません
+
+=== s156-3
+--- error noeol
+def main() { (a, b) = 5; return 0; }
+--- message
+型`int`は分解できません
+
+=== s156-4
+--- error noeol
+def main() { (a, b) = "xy"; return 0; }
+--- message
+型`str`は分解できません
+
+=== s156-5
+--- error noeol
+def main() { a, b = 5; return 0; }
+--- message
+代入先と値の個数が一致しません（代入先2個、値1個）
+
+=== s156-6
+# step 156 (Luna レビュー裁定): 対象位置の `_` は経路によらず
+# 常に捨て葉で、定義として数えない。後から読むと未定義エラー
+--- error noeol
+def main() { _, x = 1, 2; return _; }
+--- message
+変数`_`は定義されていません
+
+=== s156-7
+--- error noeol
+def main() { p = (1, 2); (a, _) = p; return _; }
+--- message
+変数`_`は定義されていません
+
+=== s156-8
+--- error noeol
+def main() { xs = [1, 2]; _, x = xs; return _; }
+--- message
+変数`_`は定義されていません
+
+=== s160-1
+# step 160: 書き戻し先の無い反復での葉への代入は、単独ループ
+# 変数と同じくコンパイルエラー（`.enum` の添字の葉は除く）
+--- error noeol
+def main() { for i, x in (0..3).enum { x = 99; } return 0; }
+--- message
+書き戻されないため、代入できません
+
+=== s160-2
+--- error noeol
+def main() { d = {1: 100}; for i, k in d.enum { k = 99; } return 0; }
+--- message
+書き戻されないため、代入できません
+
+=== s164-1
+# step 164: 区間和 sum(l..r) は [int] 専用。対応しない要素型・
+# 範囲でない引数・引数の個数違いは明示エラー
+--- error noeol
+def main() { a: [inf] = [1, INF]; print(a.sum(0..2)); return 0; }
+--- message-grep
+範囲付きの`sum(l..r)`は`\[int\]`にだけ使えます
+
+=== s164-2
+--- error noeol
+def main() { a = ["x", "y"]; print(a.sum(0..1)); return 0; }
+--- message-grep
+範囲付きの`sum(l..r)`は`\[int\]`にだけ使えます
+
+=== s164-3
+--- error noeol
+def main() { a = [[1], [2]]; print(a.sum(0..1)); return 0; }
+--- message-grep
+範囲付きの`sum(l..r)`は`\[int\]`にだけ使えます
+
+=== s164-4
+--- error noeol
+def main() { a = [1, 2]; print(a.sum(1)); return 0; }
+--- message
+の範囲引数には`l..r`の形の範囲が必要ですが
+
+=== s164-5
+--- error noeol
+def main() { a = [1, 2]; print(a.sum(0, 1)); return 0; }
+--- message
+の引数は0個か範囲1個ですが、2個が指定されています
+
+=== s164-6
+# step 164 Luna レビュー P2: 再帰クラスを型不明で受けても、
+# フィールド経由では子孫の [int] へ届けない（型不明値への
+# フィールドアクセス自体がエラー）
+--- error noeol
+class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [Node]) { self.values = v; self.children = c; } } def unknown_mut(x) { x.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [])]); print(root.children[0].values.sum(0..2)); unknown_mut(root); return 0; }
+--- message
+型が分からない値にフィールド`children`は使えません
+

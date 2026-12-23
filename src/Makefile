@@ -26,8 +26,9 @@ lsp/lsp.o lsp/lsp_semantic.o lsp/lsp_hover.o: lsp/lsp_internal.h
 print-common-objs:
 	@printf '%s\n' $(COMMON_OBJS)
 
-test: spell
-	./test.sh
+test: all
+	bash ../tests/test.sh
+	python3 ../tests/run.py
 
 clean:
 	rm -f spell spell-lsp *.o */*.o *~ tmp*

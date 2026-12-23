@@ -1,0 +1,27 @@
+=== s77-1
+# step 77: Pos リテラルの要素は2個か3個だけ
+--- error noeol
+def main() { x = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17); return 0; }
+--- message
+タプルの要素は16個までですが、17個が指定されています
+
+=== s77-2
+# step 77: a[p] の次元は配列の入れ子の深さと一致しなければならない
+--- error noeol
+def main() { a = [[1, 2], [3, 4]]; print(a[{1, 0, 1}]); return 0; }
+--- message
+は3次元ですが、配列の入れ子は2段です
+
+=== s77-3
+--- error noeol
+def main() { a = [1, 2]; print(a[{0, 1}]); return 0; }
+--- message
+は2次元ですが、配列の入れ子は1段です
+
+=== s77-4
+# step 77: ゼロ化できない要素型への型渡しは、ファクトリを促すエラー
+--- error noeol
+class Wrap { f: fn() -> int; def __init__(self, f: fn() -> int) { self.f = f; } } def main() { q = Deque(Wrap); return 0; }
+--- message
+ゼロ値は自動で作れないため、ファクトリを渡してください
+

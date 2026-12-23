@@ -1,0 +1,474 @@
+=== s285-4
+# step 285: フィールドへ代入する値の型を検査する
+--- error noeol
+class C { n: int; } def main() { c = C(); c.n = "abc"; }
+--- message
+フィールド`n`の型は`int`ですが、`str`が代入されています
+
+=== s285-5
+--- error noeol
+class C { n: int; def __init__(self) { self.n = "a"; } } def main() { C(); }
+--- message
+フィールド`n`の型は`int`ですが、`str`が代入されています
+
+=== s285-6
+--- error noeol
+class C { s: [char]; } def main() { c = C(); a = [99, 100]; c.s = a; }
+--- message-grep
+フィールド`s`の型は`\[char\]`ですが、`\[int\]`が代入されています
+
+=== s285-7
+--- error noeol
+class C { n: int; } def main() { c = C(); c.n += "a"; }
+--- message
+フィールド`n`の型は`int`ですが、`str`が代入されています
+
+=== s285-8
+--- error noeol
+class C { n: int; m: int; } def main() { c = C(); c.m, c.n = 1, true; }
+--- message
+フィールド`n`の型は`int`ですが、`bool`が代入されています
+
+=== s285-9
+--- error noeol
+class C { b: bool; } def main() { c = C(); q = Deque(zero_int); q <- 1; q -> c.b; }
+--- message
+フィールド`b`の型は`bool`ですが、`int`が代入されています
+
+=== s285-10
+--- error noeol
+class C<T> { v: T; def __init__(self, v: T) { self.v = v; } def bad(self) { self.v = 1; } } def main() { c = C("a"); c.bad(); }
+--- message
+フィールド`v`の型は`str`ですが、`int`が代入されています
+
+=== s285-11
+--- error noeol
+def main() { for x, y in zip([1], [2], [3]) {} }
+--- message
+同じ個数のループ変数
+
+=== s285-12
+--- error noeol
+def main() { x,y@[1].enum,[2] {} }
+--- message
+糖衣を使えません
+
+=== s285-13
+--- error noeol
+def main() { for x, y in zip([1], 2) {} }
+--- message
+配列または文字列が必要です
+
+=== s285-14
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { s = Set<P>(); s.add(P(1)); return 0; }
+--- message
+メソッド`__hash__`は定義されていません
+
+=== s285-15
+--- error noeol
+def main() { a = 1; b = 2; return a<=>b; }
+--- message
+式には使えません
+
+=== s285-16
+--- error noeol
+def main() { a = 1; b = 2; x = (a<->b); }
+--- message
+式には使えません
+
+=== s285-17
+--- error noeol
+def main() { a = 1; b = "x"; a<=>b; }
+--- message
+両辺は同じ型
+
+=== s285-18
+--- error noeol
+def main() { a = [1]; b = ["x"]; a<->b; }
+--- message
+両辺は同じ型
+
+=== s285-19
+--- error noeol
+def main() { a = 1; a<->2; }
+--- message
+書き換え可能な場所
+
+=== s285-20
+--- error noeol
+def f(ro a: [int]) { a[0]<=>a[1]; } def main() { f([2, 1]); }
+--- message
+書き換え可能な場所
+
+=== s285-21
+--- error noeol
+def main() { return INF /^ 2; }
+--- message
+演算子`/^`はint同士にのみ使えます
+
+=== s285-22
+--- error noeol
+def main() { return "a" /^ 2; }
+--- message
+演算子`/^`はint同士にのみ使えます
+
+=== s285-23
+--- error noeol
+class NoHash { x: int; } def main() { a: [NoHash] = []; a.unique(); }
+--- message
+クラス`NoHash`にメソッド`__hash__`は定義されていません
+
+=== s190-1
+# step 190: 条件付き更新には書き換え可能なスカラーの場所が必要
+--- error noeol
+def main() { chmin(3, 2); }
+--- message
+第1引数には代入可能な場所が必要
+
+=== s190-2
+--- error noeol
+def f(ro a: [int]) { chmax(a[0], 2); } def main() { f([1]); }
+--- message
+読み取り専用の場所
+
+=== s190-3
+--- error noeol
+def main() { a = (1, 2); chmin(a, (0, 1)); }
+--- message
+第1引数には
+
+=== s190-4
+--- error noeol
+def main() { a = 1; chmax(a, INF); }
+--- message
+第2引数には
+
+=== s190-5
+--- error noeol
+def main() { a = 1; chmin(a); }
+--- message
+引数が2個必要
+
+=== s190-6
+--- error noeol
+def main() { exit(1, 2); return 0; }
+--- message
+関数`exit`の引数は0個か1個ですが、2個が指定されています
+
+=== s190-7
+--- error noeol
+def f() -> str { return 42; } def main() { return 0; }
+--- message
+の戻り値は`str`ですが、`int`が返されています
+
+=== s190-8
+--- error noeol
+def f() { { if (1) { return [1]; } return 42; } } def main() { return 0; }
+--- message-grep
+の戻り値は`\[int\]`ですが、`int`が返されています
+
+=== s147-3
+# step 147: 未定義変数への複合代入・++/-- もエラー（対象は読まれる
+# ため、複合代入だけでは定義にならない）
+--- error noeol
+def main() { x += 1; return 0; }
+--- message
+変数`x`は定義されていません
+
+=== s147-4
+--- error noeol
+def main() { x -= 1; return 0; }
+--- message
+変数`x`は定義されていません
+
+=== s147-5
+--- error noeol
+def main() { x *= 2; return 0; }
+--- message
+変数`x`は定義されていません
+
+=== s147-6
+--- error noeol
+def main() { x++; return 0; }
+--- message
+変数`x`は定義されていません
+
+=== s147-7
+--- error noeol
+def main() { x--; return 0; }
+--- message
+変数`x`は定義されていません
+
+=== s147-8
+--- error noeol
+def main() { y = x++; return 0; }
+--- message
+変数`x`は定義されていません
+
+=== s147-9
+--- error noeol
+x += 1
+--- message
+変数`x`は定義されていません
+
+=== s147-10
+--- error noeol
+def f() { g += 1; } def main() { return 0; }
+--- message
+変数`g`は定義されていません
+
+=== s147-11
+# step 147: 添え字・メンバ対象でも、受け手が未定義ならエラー
+--- error noeol
+def main() { a[0] += 1; return 0; }
+--- message
+変数`a`は定義されていません
+
+=== s147-12
+--- error noeol
+def main() { o.f += 1; return 0; }
+--- message
+変数`o`は定義されていません
+
+=== s88-5
+# step 88: 未定義の関数呼び出しはリンクエラーに漏らさず、位置つき
+# のコンパイルエラーにする。typo の候補も出す（step 92 で min は
+# 組み込みになったため、例は minimum に差し替え）
+--- error noeol
+def main() { x: int = minimum(3, 5); return x; }
+--- message
+関数`minimum`は定義されていません
+
+=== s88-6
+--- error noeol
+def main() { x = getchr(); return x; }
+--- message
+関数`getchr`は定義されていません ヒント: もしかして `getchar` ですか
+
+=== s88-7
+--- error noeol
+def main() { nosuchfunc(); return 0; }
+--- message
+関数`nosuchfunc`は定義されていません
+
+=== s88-8
+# step 88: 外部関数（署名表）も引数の個数と型を照合する
+--- error noeol
+def main() { putchar(1, 2); return 0; }
+--- message
+関数`putchar`の引数は1個ですが
+
+=== s88-9
+--- error noeol
+def main() { fflush("x"); return 0; }
+--- message
+関数`fflush`の引数には`int`が必要ですが
+
+=== s88-10
+# step 88: 型が分からないレシーバへのメソッド・フィールドは、
+# コンパイラが落ちず位置つきエラーになる
+--- error noeol
+def main() { y: int = nosuchfunc().m(); return y; }
+--- message
+関数`nosuchfunc`は定義されていません
+
+=== s88-11
+--- error noeol
+def f(x) { return x.m(); } def main() { y: int = f(1); return y; }
+--- message
+型が分からない値にメソッド`m`は使えません
+
+=== s88-12
+--- error noeol
+def f(x) { return x.field; } def main() { y: int = f(1); return y; }
+--- message
+型が分からない値にフィールド`field`は使えません
+
+=== s88-13
+# step 88: 型が分からない値と配列リテラルの `==` でコンパイラが
+# 落ちない（未定義関数のエラーが先に出る）
+--- error noeol
+def main() { print(nosuchfunc() == [1, 2]); return 0; }
+--- message
+関数`nosuchfunc`は定義されていません
+
+=== s88-14
+# step 88: 異型同士の `==` / `!=` は無言で false にならずエラー
+--- error noeol
+def main() { b = 1 == "a"; return 0; }
+--- message
+`int`型と`str`型の値に演算子`==`は使えません
+
+=== s88-15
+# step 88: 連鎖比較の中でも異型の `==` はエラーになる
+--- error noeol
+def main() { b = 1 < 2 == "a"; return 0; }
+--- message
+`bool`型と`str`型の値に演算子`==`は使えません
+
+=== s97-10
+# step 97: 型が確定していてアドレスでない値への `*` は位置つき
+# エラー（fill の個数に `* h` と書く元の事故の形を含む）
+--- error noeol
+def main() { h = 3; w = 2; d = [[-1; w]; * h]; return 0; }
+--- message
+`*`にはアドレスが必要ですが、`int`が指定されています
+
+=== s97-11
+--- error noeol
+def main() { a = [1, 2]; x = *a; return 0; }
+--- message-grep
+`*`にはアドレスが必要ですが、`\[int\]`が指定されています
+
+=== s97-12
+--- error noeol
+def main() { s = "a"; x = *s; return 0; }
+--- message
+`*`にはアドレスが必要ですが、`str`が指定されています
+
+=== s97-13
+--- error noeol
+def main() { b = true; x = *b; return 0; }
+--- message
+`*`にはアドレスが必要ですが、`bool`が指定されています
+
+=== s97-14
+# step 97: 注釈で int と決まった変数はアドレスを入れても int と
+# して扱い、その後の `*` はエラーで一貫させる
+--- error noeol
+def main() { y = 3; x: int = &y; return *x; }
+--- message
+`*`にはアドレスが必要ですが、`int`が指定されています
+
+=== s97-15
+# step 97: `&` の対象が左辺値でない式は位置つきエラー
+# （以前は codegen の内部エラーになっていた）
+--- error noeol
+def main() { x = &(1 + 2); return 0; }
+--- message
+`&`の対象は変数・要素・フィールドでなければなりません
+
+=== s97-16
+# step 97: アドレス同士の加算はエラー（型不明として通すと `*` の
+# 検査を迂回できてしまう）。int − アドレスはアドレスにならない
+--- error noeol
+def main() { x = 1; y = 2; z = &x + &y; return 0; }
+--- message
+`&int`型と`&int`型の値に演算子`+`は使えません
+
+=== s97-17
+--- error noeol
+def main() { x = 1; p = &x; return *(3 - p); }
+--- message
+`*`にはアドレスが必要ですが、`int`が指定されています
+
+=== s106-1
+# step 106: 読み取り専用借用（ro）を通じた書き換えはコンパイルエラー
+--- error noeol
+def f(ro a: [int]) { a[0] = 1; } def main() { x = [1]; f(x); return 0; }
+--- message
+読み取り専用の引数`a`は書き換えられません
+
+=== s106-2
+--- error noeol
+def f(ro a: [[int]]) { a[0][1] = 1; } def main() { x = [[1]]; f(x); return 0; }
+--- message
+読み取り専用の引数`a`は書き換えられません
+
+=== s106-3
+--- error noeol
+def f(ro ps) { *ps[0] = 99; } def main() { x = 1; ps = [&x]; f(ps); return 0; }
+--- message
+読み取り専用の引数`ps`は書き換えられません
+
+=== s106-4
+--- error noeol
+def f(ro a: [int]) { a.append(1); } def main() { x = [1]; f(x); return 0; }
+--- message
+読み取り専用の引数`a`は書き換えられません
+
+=== s106-5
+--- error noeol
+def f(ro a: [int]) { a = [9]; } def main() { x = [1]; f(x); return 0; }
+--- message
+読み取り専用の引数`a`は書き換えられません
+
+=== s106-6
+--- error noeol
+def f(ro a: [int]) { p = &a; } def main() { x = [1]; f(x); return 0; }
+--- message
+借用引数`a`のアドレスは取れません
+
+=== s106-7
+--- error noeol
+def f(ro a: [int]) { p = &a[0]; } def main() { x = [1]; f(x); return 0; }
+--- message
+借用引数`a`のアドレスは取れません
+
+=== s106-8
+# step 106: ro な値は rw 引数へ渡せない
+--- error noeol
+def g(rw a: [int]) { a[0] = 1; } def f(ro a: [int]) { g(a); } def main() { x = [1]; f(x); return 0; }
+--- message
+書き換え借用引数へ渡せません
+
+=== s106-9
+# step 106: ro は配列型の引数だけ（クラス型はエラー）
+--- error noeol
+def f(ro s: str) { } def main() { f("x"); return 0; }
+--- message
+借用引数は配列型の引数にだけ付けられます
+
+=== s106-10
+# step 106: ro な値には、self が ro でないメソッドは呼べない
+--- error noeol
+def f(ro a: [int]) { a.sort(); } def main() { x = [2, 1]; f(x); return 0; }
+--- message
+読み取り専用でないメソッド`sort`は呼べません
+
+=== s106-11
+# step 106: rw 引数を持つ関数は関数値にできない
+--- error noeol
+def g(rw a: [int]) { a[0] = 1; } def main() { h = g; return 0; }
+--- message
+関数値として使えません
+
+=== s152-1
+# step 152: `in` の右辺に `__contains__` が解決できない型は
+# コンパイルエラー。要素型の不一致と型不明の容器も同様
+--- error noeol
+def main() { print(1 in 2); return 0; }
+--- message
+に`__contains__`は定義されていません
+
+=== s152-2
+--- error noeol
+def main() { print("a" in [1, 2]); return 0; }
+--- message
+メソッド`__contains__`の引数には`int`が必要ですが
+
+=== s152-3
+--- error noeol
+def f(a) -> bool { return 1 in a; } def main() { return 0; }
+--- message
+型が分からない値に演算子`in`は使えません
+
+=== s152-4
+--- error noeol
+def main() { print(1 in INF); return 0; }
+--- message
+型の値に演算子`in`は使えません
+
+=== s152-5
+--- error noeol
+class NC { x: int; def __init__(self) { self.x = 1; } } def main() { print(1 in NC()); return 0; }
+--- message
+に`__contains__`は定義されていません
+
+=== s152-6
+--- error noeol
+class WA { def __contains__(self) -> bool { return true; } } def main() { print(1 in WA()); return 0; }
+--- message
+メソッド`__contains__`の引数は1個ですが
+

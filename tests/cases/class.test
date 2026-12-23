@@ -1,0 +1,207 @@
+=== s240-10
+# step 240: クラス外の読み取り・代入・関数値呼び出しはフィールド名つきで拒否する
+--- error noeol
+class Box { private value: int; } def main() { b = Box(); return b.value; }
+--- message
+フィールド`value`はprivate
+
+=== s240-11
+--- error noeol
+class Box<T> { private value: T; def __init__(self, v: T) { self.value = v; } } def main() { b = Box(0); b.value = 1; }
+--- message
+フィールド`value`はprivate
+
+=== s240-12
+--- error noeol
+class Box { private value: int; } class Other { def read(self, b: Box) -> int { return b.value; } } def main() { return Other().read(Box()); }
+--- message
+フィールド`value`はprivate
+
+=== s240-13
+--- error noeol
+def main() { q = Deque(); return q.buf.len; }
+--- message
+フィールド`buf`はprivate
+
+=== s240-14
+--- error noeol
+def main() { q = Deque(); q.head = 1; }
+--- message
+フィールド`head`はprivate
+
+=== s240-15
+--- error noeol
+def main() { q = Deque(); q.n += 1; }
+--- message
+フィールド`n`はprivate
+
+=== s76-2
+# step 76: 構築時の型引数の個数が合わない
+--- error noeol
+def main() { q = Deque<int, int>(); return 0; }
+--- message
+型引数は1個ですが、2個が指定されています
+
+=== s76-3
+--- error noeol
+class Pair<A, B> { a: A; b: B; def __init__(self, a: A, b: B) { self.a = a; self.b = b; } } def main() { p = Pair<int>(1); return 0; }
+--- message
+型引数は2個ですが、1個が指定されています
+
+=== s76-4
+# step 76: 明示的な型引数が期待型（注釈）と矛盾する
+--- error noeol
+def main() { q: Deque<int> = Deque<str>(); return 0; }
+--- message
+と矛盾します
+
+=== s78-5
+# step 78: 条件の直後の `?` は、静かに飲み込まないよう位置つき
+# エラーにする（if / while / elif）。step 81 で安全添え字
+# `a?[0] == 10` が有効な形になったため、ここでは `[` を伴わない
+# `?`（a? == 10）で拒否そのものを固定する
+--- error noeol
+def main() { a = [10, 20]; if a? == 10: print(1); return 0; }
+--- message
+条件の直後に`?`は書けません
+
+=== s78-6
+--- error noeol
+def main() { a = [10, 20]; while a? == 10: print(1); return 0; }
+--- message
+条件の直後に`?`は書けません
+
+=== s83-2
+# step 83: 要素型に __lt__ が無い配列の sort は実体化時の型エラー
+--- error noeol
+class NoLt { v: int; def __init__(self, v: int) { self.v = v; } def __add__(self, o: NoLt) -> NoLt { return NoLt(self.v + o.v); } def __eq__(self, o: NoLt) -> bool { return self.v == o.v; } def __ne__(self, o: NoLt) -> bool { return !(self == o); } def __hash__(self) -> int { return self.v; } def __str__(self) -> str { return self.v.__str__(); } } def main() { a = [NoLt(2), NoLt(1)]; a.sort(); return 0; }
+--- message
+クラス`NoLt`に演算子`<`は定義されていません
+
+=== s83-3
+# step 83: 構築された実体化クラスの __init__ 本体は検査される
+# （遅延検査でも構築経由の呼び出しは拾う）
+--- error noeol
+class Box<T> { v: T; def __init__(self, v: T) { self.v = v / "x"; } } def main() { b = Box<int>(3); return 0; }
+--- message
+演算子`/`は使えません
+
+=== s83-4
+# step 83: 要素型に __add__ が無い配列の sum は実体化時の型エラー
+--- error noeol
+class NoAdd { v: int; def __init__(self, v: int) { self.v = v; } def __lt__(self, o: NoAdd) -> bool { return self.v < o.v; } def __le__(self, o: NoAdd) -> bool { return self.v <= o.v; } def __eq__(self, o: NoAdd) -> bool { return self.v == o.v; } def __ne__(self, o: NoAdd) -> bool { return !(self == o); } def __hash__(self) -> int { return self.v; } def __str__(self) -> str { return self.v.__str__(); } } def main() { a = [NoAdd(2), NoAdd(1)]; print(a.sum()); return 0; }
+--- message
+クラス`NoAdd`に演算子`+`は定義されていません
+
+=== s104-2
+# step 104: str の中身は内部実装（_chars）になり、旧 chars
+# フィールドへのアクセス自体がエラーになる
+--- error noeol
+def main() { s = "abc"; b = s.chars[0] == "a"; return 0; }
+--- message
+フィールド`chars`は定義されていません
+
+=== s104-3
+--- error noeol
+def main() { b = [1, 2] == 3; return 0; }
+--- message
+型と`int`型の値に演算子`==`は使えません
+
+=== s104-4
+--- error noeol
+def main() { b = 3 != [1, 2]; return 0; }
+--- message-grep
+`int`型と`\[int\]`型の値に演算子`!=`は使えません
+
+=== s104-5
+--- error noeol
+def main() { s = "abc"; b = s == 1; return 0; }
+--- message
+メソッド`__eq__`の引数には`str`が必要ですが、`int`が指定されています
+
+=== s104-6
+--- error noeol
+class A88 { v: int; def __init__(self, v: int) { self.v = v; } } class B88 { v: int; def __init__(self, v: int) { self.v = v; } } def main() { b = A88(1) == B88(1); return 0; }
+--- message
+`A88`型と`B88`型の値に演算子`==`は使えません
+
+=== s104-7
+--- error noeol
+class A88 { v: int; def __init__(self, v: int) { self.v = v; } } def main() { b = A88(1) == 1; return 0; }
+--- message
+`A88`型と`int`型の値に演算子`==`は使えません
+
+=== s104-8
+--- error noeol
+class A88 { v: int; def __init__(self, v: int) { self.v = v; } } def main() { b = A88(1) != "x"; return 0; }
+--- message
+`A88`型と`str`型の値に演算子`!=`は使えません
+
+=== s104-9
+# step 104: char は単独の型としては使えない（配列の要素としてのみ）
+--- error noeol
+def main() { x: char = 65; return 0; }
+--- message
+型`char`は単独では使えません
+
+=== s104-10
+# step 104: chr の定数が範囲外ならコンパイルエラー
+--- error noeol
+def main() { print(chr(256)); return 0; }
+--- message
+`chr`の引数は0〜255の範囲でなければなりません
+
+=== s104-11
+--- error noeol
+def main() { print(chr(-1)); return 0; }
+--- message
+`chr`の引数は0〜255の範囲でなければなりません
+
+=== s104-12
+# step 104 修正: 定数の判定は +, -, * の畳み込みでも効く
+--- error noeol
+def main() { print(chr(255 + 1)); return 0; }
+--- message
+`chr`の引数は0〜255の範囲でなければなりません
+
+=== s104-13
+--- error noeol
+def main() { print(chr(1 - 2)); return 0; }
+--- message
+`chr`の引数は0〜255の範囲でなければなりません
+
+=== s104-14
+# step 104: [char] と [int] は別の型（暗黙の相互変換はしない）
+--- error noeol
+def main() { a: [char] = [65]; b: [int] = a; return 0; }
+--- message-grep
+変数`b`の型は`\[int\]`ですが、`\[char\]`が代入されています
+
+=== s104-15
+# 繰り返し形の期待型伝播: 本物の int 要素は宣言型で埋まらない
+# （空リテラル由来の不明だけが埋まる。fill形と同じ境界）
+--- error noeol
+def main() { g: [[Pos3]] = [[0]] * 3; return 0; }
+--- message-grep
+変数`g`の型は`\[\[Pos3\]\]`ですが、`\[\[int\]\]`が代入されています
+
+=== s104-16
+# step 104 修正: char は配列の要素位置の先頭でだけ許される。
+# 深さで判定すると漏れる形（関数型の戻り値・引数注釈・型引数）
+--- error noeol
+def main() { x: [fn() -> char] = []; return 0; }
+--- message
+型`char`は単独では使えません
+
+=== s104-17
+--- error noeol
+def f(x: char) -> int { return 0; } def main() { return 0; }
+--- message
+型`char`は単独では使えません
+
+=== s104-18
+--- error noeol
+class Box<T> { v: T; def __init__(self, v: T) { self.v = v; } } def main() { x: Box<char> = Box(1); return 0; }
+--- message
+型`char`は単独では使えません
+

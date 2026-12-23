@@ -1,0 +1,83 @@
+=== s93-8
+# step 93: f-string の構造エラーは全て位置つきエラー
+--- error noeol
+def main() { s = f"{}"; return 0; }
+--- message
+f-string の`{}`には式が必要です
+
+=== s93-9
+--- error noeol
+def main() { s = f"a}b"; return 0; }
+--- message
+対応する`{`がありません
+
+=== s93-10
+--- error noeol
+def main() { x = 1; s = f'{x'; return 0; }
+--- message
+f-string の`{`を閉じる`}`がありません
+
+=== s93-11
+--- error noeol
+def main() { x = 1; s = f"{x"; return 0; }
+--- message
+f-string の`{`を閉じる`}`がありません
+
+=== s93-12
+--- error noeol
+def main() { s = f"{ {1: 2}[1] }"; return 0; }
+--- message
+式の中では`{`は使えません
+
+=== s93-13
+--- error noeol
+def main() { x = 1; s = f"{x # y}"; return 0; }
+--- message
+コメントは書けません
+
+=== s226-1
+# step 226: 旧形式は波括弧ごとに新記法を案内する
+--- error noeol
+def main() { s = f"{{"; return 0; }
+--- message-grep
+`{{`は廃止されました。`\\{`に書き換えてください
+
+=== s226-2
+--- error noeol
+def main() { s = f'{1}}}'; return 0; }
+--- message-grep
+`}}`は廃止されました。`\\}`に書き換えてください
+
+=== s93-14
+# step 93: 書式指定は未対応。式の後に残る `:` で検出する
+--- error noeol
+def main() { x = 1; s = f"{x:03d}"; return 0; }
+--- message
+書式指定（`:`以降）は未対応です
+
+=== s93-15
+--- error noeol
+def main() { x = 1; s = f"{x: int}"; return 0; }
+--- message
+書式指定（`:`以降）は未対応です
+
+=== s93-16
+# step 93: 式の後に余分なものがあればエラー
+--- error noeol
+def main() { x = 1; y = 2; s = f"{x y}"; return 0; }
+--- message
+式の後に
+
+=== s93-17
+# step 93: 埋め込めるのは print と同じく `__str__` を持つ型だけ
+--- error noeol
+def g(x) { return f"{x}"; } def main() { return 0; }
+--- message
+型が分からない値は f-string に埋め込めません
+
+=== s93-18
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); s = f"{p}"; return 0; }
+--- message
+型の値は f-string に埋め込めません
+

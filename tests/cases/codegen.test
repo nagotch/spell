@@ -1,0 +1,36 @@
+=== s87-14
+# step 87: 名前の無いパラメータ／パラメータリスト途中の EOF は
+# コンパイラが落ちず位置つきエラーになる
+--- error noeol
+def f(x: int, : str) -> bool { return true; } def main() { return 0; }
+--- message
+引数名が必要ですが
+
+=== s87-15
+--- error noeol
+def main (
+--- message
+引数名が必要ですが
+
+=== s87-16
+# step 87: append で要素型が確定するため、宣言済みの戻り値型と
+# 違う要素を append して返すと検査で止まる。確定後の型違いの
+# append もエラーになる
+--- error noeol
+def ints() -> [int] { a = []; a.append("wrong"); return a; } def main() { return 0; }
+--- message
+戻り値は
+
+=== s87-17
+--- error noeol
+def main() { a = []; a.append(1); a.append("s"); return 0; }
+--- message
+append`の引数には`int`が必要です
+
+=== s87-18
+# step 87: 矢印 push の値側でも未定義変数の検査が効く
+--- error noeol
+def main() { q = Deque(int); q <- misspelled; return 0; }
+--- message
+変数`misspelled`は定義されていません
+

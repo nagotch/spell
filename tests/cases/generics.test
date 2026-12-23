@@ -1,0 +1,213 @@
+=== s281-2
+# step 281: Pos の次元違いは、書き方（別名・Pos<N>・リテラル）によらず止まる
+--- error noeol
+def main() { p = {1, 2} + {1, 2, 3}; return 0; }
+--- message
+`__add__`の引数には`Pos2`が必要ですが、`Pos3`が指定されています
+
+=== s281-3
+--- error noeol
+def main() { p = Pos<3>(1, 2, 3) - Pos2(1, 2); return 0; }
+--- message
+`__sub__`の引数には`Pos3`が必要ですが、`Pos2`が指定されています
+
+=== s281-4
+--- error noeol
+def main() { return {1, 2} == {1, 2, 3}; }
+--- message
+`__eq__`の引数には`Pos2`が必要ですが、`Pos3`が指定されています
+
+=== s281-5
+--- error noeol
+def main() { return {1, 2} < {1, 2, 3}; }
+--- message
+`__lt__`の引数には`Pos2`が必要ですが、`Pos3`が指定されています
+
+=== s281-6
+--- error noeol
+def main() { return {1, 2}.dist2({1, 2, 3}); }
+--- message
+`dist2`の引数には`Pos2`が必要ですが、`Pos3`が指定されています
+
+=== s281-7
+--- error noeol
+def main() { p: Pos<3> = Pos<2>(1, 2); return 0; }
+--- message
+変数`p`の型は`Pos3`ですが、`Pos2`が代入されています
+
+=== s281-8
+--- error noeol
+def main() { p = {1, 2}; p = {1, 2, 3}; return 0; }
+--- message
+変数`p`の型は`Pos2`ですが、`Pos3`が代入されています
+
+=== s281-9
+--- error noeol
+def f(p: Pos<3>) { } def main() { f({1, 2}); return 0; }
+--- message
+引数には`Pos3`が必要ですが、`Pos2`が指定されています
+
+=== s281-10
+--- error noeol
+def f() -> Pos3 { return {1, 2}; } def main() { f(); return 0; }
+--- message
+戻り値は`Pos3`ですが、`Pos2`が返されています
+
+=== s281-11
+--- error noeol
+def main() { d: Dict<Pos<2>, int> = Dict(zero_int); d[{1, 2, 3}] = 1; return 0; }
+--- message
+引数には`Pos2`が必要ですが、`Pos3`が指定されています
+
+=== s281-12
+--- error noeol
+def main() { a: [Pos<2>] = [{1, 2, 3}]; return 0; }
+--- message-grep
+変数`a`の型は`\[Pos2\]`ですが、`\[Pos3\]`が代入されています
+
+=== s281-13
+--- error noeol
+def main() { p = {1, 2}; return p.z; }
+--- message
+クラス`Pos2`にフィールド`z`は定義されていません
+
+=== s281-14
+--- error noeol
+def main() { p = Pos<2>(1, 2, 3); return 0; }
+--- message
+`__init__`の引数は2個ですが、3個が指定されています
+
+=== s281-15
+--- error noeol
+def main() { p = Pos3(1, 2); return 0; }
+--- message
+`__init__`の引数は3個ですが、2個が指定されています
+
+=== s281-16
+# step 281: 数値の型引数の検査
+--- error noeol
+def main() { p: Pos<4> = {1, 2}; return 0; }
+--- message
+型引数`N`は2から3までですが、4が指定されています
+
+=== s281-17
+--- error noeol
+def main() { p = Pos<1>(1); return 0; }
+--- message
+型引数`N`は2から3までですが、1が指定されています
+
+=== s281-18
+--- error noeol
+class W<M: int> { p: Pos<M>; } def main() { w = W<5>(); return 0; }
+--- message
+型引数`N`は2から3までですが、5が指定されています
+
+=== s281-19
+--- error noeol
+def main() { p: Pos<int> = {1, 2}; return 0; }
+--- message
+型引数`N`には整数リテラルが必要ですが、名前`int`が見つかりました
+
+=== s281-20
+--- error noeol
+def main() { q = Deque<3>(); return 0; }
+--- message
+型引数`T`には型が必要ですが、数値`3`が指定されています
+
+=== s281-21
+--- error noeol
+def main() { p = Pos(1, 2); return 0; }
+--- message
+クラス`Pos`の型引数を推論できません
+
+=== s281-22
+--- error noeol
+class V<N: 3..3> { } def main() { return 0; }
+--- message
+型パラメータ`N`の範囲に当てはまる値がありません
+
+=== s281-23
+--- error noeol
+class V<N: str> { } def main() { return 0; }
+--- message
+`int`か整数の範囲（`2..=3`など）が必要です
+
+=== s281-24
+--- error noeol
+class V<N: int> { x: N; } def main() { return 0; }
+--- message
+数値の型パラメータ`N`は型としては使えません
+
+=== s281-25
+--- error noeol
+class V<N: int> { def f(self) { N = 3; } } def main() { return 0; }
+--- message
+数値の型パラメータ`N`には代入できません
+
+=== s281-26
+--- error noeol
+class V<N: int> { def f(self) { N += 3; } } def main() { return 0; }
+--- message
+数値の型パラメータ`N`には代入できません
+
+=== s281-27
+--- error noeol
+class V<N: int> { if k == 2 { x: int; } } def main() { return 0; }
+--- message
+使えるのは、数値の型パラメータと整数だけです
+
+=== s281-28
+--- error noeol
+class V<T> { if 1 == 2 { x: int; } } def main() { return 0; }
+--- message
+数値の型パラメータを持つクラスにだけ書けます
+
+=== s281-29
+--- error noeol
+class V<N: int> { if N == 2 { def f(self) { } } } def main() { V<3>().f(); return 0; }
+--- message
+クラス`V`にメソッド`f`は定義されていません
+
+=== s281-30
+--- error noeol
+class V<N: int> { x: int; if N == 2 { x: str; } } def main() { V<2>(); return 0; }
+--- message
+フィールド`x`が重複しています
+
+=== s281-31
+--- error noeol
+class A<N: int> { } def f(a: A<2>) { } def main() { f(A<3>()); return 0; }
+--- message
+`A<2>`が必要ですが、`A<3>`が指定されています
+
+=== s281-32
+# step 281: 型の別名
+--- error noeol
+type Pos2 = Pos<3>; def main() { return 0; }
+--- message
+型`Pos2`は既に定義されています
+
+=== s281-33
+--- error noeol
+class Pos2 { x: int; } def main() { return 0; }
+--- message
+クラス`Pos2`は既に定義されています
+
+=== s281-34
+--- error noeol
+type A = B; type B = [A]; def main() { return 0; }
+--- message
+型の別名`A`が自分自身を指しています
+
+=== s281-35
+--- error noeol
+type G = [[int]]; def main() { g = G(3); return 0; }
+--- message-grep
+型の別名`G`は`\[\[int\]\]`を指すため、構築には使えません
+
+=== s281-36
+--- error noeol
+def main() { p: Pos2<2> = {1, 2}; return 0; }
+--- message
+型の別名`Pos2`に型引数は付けられません
+

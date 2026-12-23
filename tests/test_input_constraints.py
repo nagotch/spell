@@ -11,7 +11,8 @@ SPELL = Path(__file__).resolve().parents[1] / "src" / "spell"
 
 def test_constraints(work):
     program = work / "main.sp"
-    env = dict(os.environ, XDG_CACHE_HOME=str(work / "cache"))
+    # spell の実行モードは $HOME/.cache/spell に書く（XDG_CACHE_HOME は見ない）
+    env = dict(os.environ, HOME=str(work))
 
     def run(args, data=""):
         return subprocess.run(args, cwd=work, env=env, input=data,

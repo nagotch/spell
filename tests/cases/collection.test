@@ -1,0 +1,156 @@
+=== s273-4
+# step 273: prelude の内部フィールド
+--- error noeol
+def main() { d: Dict<int, int> = Dict(zero_int); return d.count; }
+--- message
+フィールド`count`はprivate
+
+=== s273-5
+--- error noeol
+def main() { h: Heap<int> = Heap(); h._n = 1; }
+--- message
+フィールド`_n`はprivate
+
+=== s273-6
+--- error noeol
+def main() { d = DSU(2); return d._n; }
+--- message
+フィールド`_n`はprivate
+
+=== s273-7
+--- error noeol
+def main() { return mint99(1)._v; }
+--- message
+フィールド`_v`はprivate
+
+=== s273-8
+--- error noeol
+def main() { return mint17(1)._v; }
+--- message
+フィールド`_v`はprivate
+
+=== s273-9
+--- error noeol
+def main() { return frac(1)._num; }
+--- message
+フィールド`_num`はprivate
+
+=== s273-10
+--- error noeol
+def main() { it = "ab".__iter__(); return it.i; }
+--- message
+フィールド`i`はprivate
+
+=== s273-11
+--- error noeol
+def main() { it = (0..3).__iter__(); return it.cur; }
+--- message
+フィールド`cur`はprivate
+
+=== s273-12
+--- error noeol
+def add(a: int, b: int) -> int { return a + b; } def main() { s = SegTree(4, 0, add); act: Act<int, int> = Act(0, add, add); t = LazySegTree(4, 0, add, act); return t.lz.len; }
+--- message
+フィールド`lz`はprivate
+
+=== s273-13
+--- error noeol
+def main() { t = SegTree([1, 2], 0, _1 + _2); return t.op(1, 2); }
+--- message
+フィールド`op`はprivate
+
+=== s273-14
+--- error noeol
+def main() { t = SegTree([1, 2], 0, _1 + _2); t.op = (a: int, b: int) => a * b; }
+--- message
+フィールド`op`はprivate
+
+=== s273-15
+--- error noeol
+def main() { return 1 if 1 else 2; }
+--- message
+条件式の条件には bool が必要です
+
+=== s273-16
+--- error noeol
+def main() { return 1?1|2; }
+--- message
+条件式の条件には bool が必要です
+
+=== s273-17
+--- error noeol
+def main() { return 1 if true else false; }
+--- message
+条件式の分岐の型が一致しません
+
+=== s273-18
+--- error noeol
+def main() { return [1]?true|[false]; }
+--- message
+条件式の分岐の型が一致しません
+
+=== s273-19
+--- error noeol
+def main() { return ([1], 2) if false else ([1], false); }
+--- message
+条件式の分岐の型が一致しません
+
+=== s273-20
+--- error noeol
+def main() { return 1 if true; }
+--- message
+条件式には else が必要です
+
+=== s66-1
+# step 66: 矢印は dunder プロトコルへの書き換え。持たない型には使えない
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); p <- 1; return 0; }
+--- message
+値に演算子`<-`は使えません
+
+=== s66-2
+--- error noeol
+def main() { d: Dict<str, int> = Dict(zero_int); d <- 1; return 0; }
+--- message
+値に演算子`<-`は使えません
+
+=== s66-3
+# Vec は削除済み（2026-11-29）。未定義の型としてエラーになる
+--- error noeol
+def main() { v: Vec<int> = Vec(zero_int); return 0; }
+--- message
+型`Vec`は定義されていません
+
+=== s66-4
+--- error noeol
+def main() { q: Deque<int> = Deque(zero_int); a = 1; a <- q <- 2; return 0; }
+--- message
+矢印演算子は連鎖できません
+
+=== s66-5
+--- error noeol
+def main() { q: Deque<int> = Deque(zero_int); q <- 1; (1 + 2) <- q; return 0; }
+--- message
+代入先は変数・フィールド・配列の要素でなければなりません
+
+=== s192-1
+# step 192: 既定値が作れない要素型には引き続きファクトリが必要
+--- error noeol
+class Wrap { f: fn() -> int; def __init__(self, f: fn() -> int) { self.f = f; } } def main() { q = Deque<Wrap>(); return 0; }
+--- message
+要素型がクラスの場合はファクトリを渡してください
+
+=== s192-2
+--- error noeol
+def main() { q = Deque<fn() -> int>(); return 0; }
+--- message
+既定値は自動で作れないため、ファクトリを渡してください
+
+=== s153-1
+# step 153: DIR4 は prelude で [Pos2] と宣言済みのため、違う型での
+# 再定義は型エラーになる（同じ型での上書きは利用者側が勝つ）
+--- error noeol
+DIR4 = 5; def main() { return DIR4; }
+--- message-grep
+変数`DIR4`の型は`\[Pos2\]`ですが
+

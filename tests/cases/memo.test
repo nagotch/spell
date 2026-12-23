@@ -1,0 +1,28 @@
+=== s163-1
+# step 163: memo def の誤りはコンパイルエラー。ハッシュできない
+# 引数型、メソッドへの付与、注釈なし戻り値が int 以外に推論される形
+--- error noeol
+memo def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1: 2}); }
+--- message
+ハッシュできないため、キャッシュのキーに使えません
+
+=== s163-2
+# inf は __hash__ が無く Dict のキーに使えないため、memo でも不可
+# （Luna レビュー P2: 以前は memo 側だけ通って内部 Dict で落ちた）
+--- error noeol
+memo def f(x: inf) -> int { return 1; } def main() { return f(INF); }
+--- message
+ハッシュできないため、キャッシュのキーに使えません
+
+=== s163-3
+--- error noeol
+class C { memo def f(self, n: int) -> int { return n; } } def main() { return 0; }
+--- message
+メソッドには付けられません
+
+=== s163-4
+--- error noeol
+memo def f(s: str) { return s + "!"; } def main() { print(f("hi")); return 0; }
+--- message
+戻り値の型を注釈してください
+

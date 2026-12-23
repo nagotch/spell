@@ -1,0 +1,205 @@
+=== s150-1
+# step 150: `//` は int と frac にだけ使える
+--- error noeol
+def main() { return "a" // 2; }
+--- message
+演算子`//`は使えません
+
+=== s150-2
+--- error noeol
+def main() { return [1] // 2; }
+--- message
+演算子`//`は使えません
+
+=== s150-3
+--- error noeol
+def main() { return INF // 2; }
+--- message
+演算子`//`は使えません
+
+=== s105-1
+# step 105: 負の指数の定数はコンパイルエラー（実行時の負数は 0）
+--- error noeol
+def main() { return 2 ** -1; }
+--- message
+冪乗の指数に負の定数は指定できません
+
+=== s105-2
+# step 105: `__pow__` を持たないクラスに `**` は使えない
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(2); q = P(3); r = p ** q; return 0; }
+--- message-grep
+演算子`\*\*`は定義されていません
+
+=== s191-1
+# step 191: 単項 + には文字演算を適用しない
+--- error noeol
+def main() { print(+'a'); }
+--- message
+演算子
+
+=== s112-1
+# step 112: inf の未定義演算（定数形）はコンパイルエラー
+--- error noeol
+def main() { x = INF + -INF; return 0; }
+--- message
+`inf`の未定義演算です
+
+=== s112-2
+--- error noeol
+def main() { x = INF - INF; return 0; }
+--- message
+`inf`の未定義演算です
+
+=== s112-3
+--- error noeol
+def main() { x = INF * 0; return 0; }
+--- message
+`inf`の未定義演算です
+
+=== s112-4
+--- error noeol
+def main() { x = INF / INF; return 0; }
+--- message
+`inf`の未定義演算です
+
+=== s112-5
+--- error noeol
+def main() { x = INF % INF; return 0; }
+--- message
+`inf`の未定義演算です
+
+=== s112-6
+# step 112: inf が絡む累乗は v1 ではエラー
+--- error noeol
+def main() { x = 2 ** INF; return 0; }
+--- message-grep
+`inf`型の値に演算子`\*\*`は使えません
+
+=== s112-7
+--- error noeol
+def main() { x = INF ** 2; return 0; }
+--- message-grep
+`inf`型の値に演算子`\*\*`は使えません
+
+=== s112-8
+# step 112: inf → int の暗黙変換はしない
+--- error noeol
+def main() { x: int = INF; return 0; }
+--- message
+変数`x`の型は`int`ですが、`inf`が代入されています
+
+=== s112-9
+# step 112: INF はリテラルなので代入できない
+--- error noeol
+def main() { INF = 5; return 0; }
+--- message
+`INF`には代入できません
+
+=== s167-1
+# step 167: 整数リテラルの桁区切り・指数の誤りと溢れ
+--- error noeol
+def main() { print(1__000); return 0; }
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== s167-2
+--- error noeol
+def main() { print(1_); return 0; }
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== s167-3
+--- error noeol
+def main() { print(1_e6); return 0; }
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== s167-4
+--- error noeol
+def main() { print(1e_6); return 0; }
+--- message
+整数リテラルの指数は数字で始めてください
+
+=== s167-5
+--- error noeol
+def main() { print(1e6_); return 0; }
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== s167-6
+--- error noeol
+def main() { print(1e-3); return 0; }
+--- message
+整数リテラルの指数に符号は書けません
+
+=== s167-7
+--- error noeol
+def main() { print(1e19); return 0; }
+--- message
+int の範囲（最大 9223372036854775807）を超えています
+
+=== s167-8
+--- error noeol
+def main() { print(9223372036854775808); return 0; }
+--- message
+int の範囲（最大 9223372036854775807）を超えています
+
+=== s169-1
+# step 169: ビット演算は int 同士だけ。bool・inf・配列と、
+# 負のシフト量の定数はコンパイルエラー
+--- error noeol
+def main() { print(true & false); return 0; }
+--- message
+ビット演算は`int`同士だけです
+
+=== s169-2
+--- error noeol
+def main() { print(INF & 1); return 0; }
+--- message
+ビット演算は`int`同士だけです
+
+=== s169-3
+--- error noeol
+def main() { print([1] ^ 2); return 0; }
+--- message
+ビット演算は`int`同士だけです
+
+=== s169-4
+--- error noeol
+def main() { print(~true); return 0; }
+--- message
+`~`は`int`にだけ使えます
+
+=== s169-5
+--- error noeol
+def main() { print(1 << -1); return 0; }
+--- message
+シフト量に負の定数は指定できません
+
+=== s169-6
+# step 169 Luna レビュー P2: 定数畳み込みの変形（減算・~・
+# 複合代入）でも負の定数シフト量はコンパイルエラー
+--- error noeol
+def main() { print(1 << (2 - 3)); return 0; }
+--- message
+シフト量に負の定数は指定できません
+
+=== s169-7
+--- error noeol
+def main() { print(1 << ~0); return 0; }
+--- message
+シフト量に負の定数は指定できません
+
+=== s169-8
+--- error noeol
+def main() { x = 8; x <<= -1; print(x); return 0; }
+--- message
+シフト量に負の定数は指定できません
+
+=== s169-9
+--- error noeol
+def main() { x = 8; x >>= ~2; print(x); return 0; }
+--- message
+シフト量に負の定数は指定できません
+

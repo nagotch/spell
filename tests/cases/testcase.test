@@ -1,0 +1,31 @@
+=== s155-1
+# step 155: TESTCASE / @@ マーカーの誤用はコンパイルエラー
+--- error noeol
+def f() { TESTCASE }
+--- message
+マーカーはトップレベルにだけ書けます
+
+=== s155-2
+--- error noeol
+def f() { @@ }
+--- message
+`@@`マーカーはトップレベルにだけ書けます
+
+=== s155-3
+--- error noeol
+TESTCASE; @@; << 1
+--- message
+マーカーは1回だけ書けます
+
+=== s155-4
+--- error noeol
+TESTCASE; <- 42
+--- message
+戻り値は`void`ですが、値が返されています
+
+=== s155-5
+--- error noeol
+TESTCASE; !
+--- message
+ループの外では`break`を使えません
+

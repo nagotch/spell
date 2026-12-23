@@ -1,0 +1,487 @@
+=== s99-2
+# step 99: ジェネリッククラスでも、実際に使われる __init__ の未初期化は従来どおり診断される
+--- error noeol
+class P<T> { x: int; y: int; def __init__(self, v: T) { self.x = 1; } def get(self) -> int { return self.x; } } def main() { p = P(3); return p.get(); }
+--- message
+フィールド`y`が初期化されていません
+
+=== s99-3
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); q = P(2); r = p + q; return 0; }
+--- message
+演算子`+`は定義されていません
+
+=== s99-4
+--- error noeol
+def main() { return 1 + (1 < 2); }
+--- message
+演算子`+`は使えません
+
+=== s99-5
+--- error noeol
+def main() { a = [1]; b = a + 1; return 0; }
+--- message
+型の値に演算子`+`は使えません
+
+=== s99-6
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); q = P(2); if (p < q) { return 1; } return 0; }
+--- message
+演算子`<`は定義されていません
+
+=== s99-7
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); return p[0]; }
+--- message
+型の値に添え字は使えません
+
+=== s99-8
+--- error noeol
+class Arr { a: [int]; def __init__(self) { self.a = [0; 3]; } def __getitem__(self, i: int) -> int { return self.a[i]; } } def main() { arr = Arr(); arr[0] = 1; return 0; }
+--- message
+`__setitem__`は定義されていません
+
+=== s99-9
+--- error noeol
+def main() { if ([1] < [2]) { return 1; } return 0; }
+--- message
+型の値に演算子`<`は使えません
+
+=== s99-10
+--- error noeol
+def main() { a = [1]; b = a - a; return 0; }
+--- message
+型の値に演算子`-`は使えません
+
+=== s99-11
+--- error noeol
+def main() { s = "abc"; s[0] = 65; return 0; }
+--- message
+クラス`str`のメソッド`__setitem__`の引数には`str`が必要ですが、`int`が指定されています
+
+=== s99-12
+--- error noeol
+class Q { x: int; } def main() { print(Q()); return 0; }
+--- message
+型の値は print できません
+
+=== s99-13
+--- error noeol
+def main() { x = int(42); return 0; }
+--- message
+はクラスではありません
+
+=== s99-14
+--- error noeol
+def main() { eprint(1, 2); return 0; }
+--- message
+引数は1個ですが、2個が指定されています
+
+=== s99-15
+--- error noeol
+class P<T> { a: T; } def main() { p = P(); return 0; }
+--- message
+型引数を推論できません
+
+=== s99-16
+--- error noeol
+class P<A, B, C, D, E> { x: int; } def main() { return 0; }
+--- message
+型パラメータは4個までですが、5個が指定されています
+
+=== s99-17
+--- error noeol
+class P<A, B> { x: A; y: B; def __init__(self, x: A, y: B) { self.x = x; self.y = y; } } def main() { p: P<int> = P(1, 2); return 0; }
+--- message
+型引数は2個ですが、1個が指定されています
+
+=== s99-18
+--- error noeol
+def f(p: P<int, int, int, int, int>) -> int { return 1; } class P<A, B, C, D, E> { x: int; } def main() { return 0; }
+--- message
+型パラメータは4個までですが、5個が指定されています
+
+=== s99-19
+--- error noeol
+class B1<T> { v: T; def __init__(self, v: T) { self.v = v; } } class B2<T> { v: T; def __init__(self, v: T) { self.v = v; } } class W<T> { v: B1<T>; def __init__(self, v: B1<T>) { self.v = v; } } def main() { w = W(B2(5)); return 0; }
+--- message
+型引数を推論できません
+
+=== s99-20
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { d: Dict<P, int> = Dict(zero_int); d[P(1)] = 1; return 0; }
+--- message
+メソッド`__hash__`は定義されていません
+
+=== s99-21
+--- error noeol
+def main() { d = Dict(zero_int); return 0; }
+--- message
+型引数を推論できません
+
+=== s99-22
+--- error noeol
+def main() { g = x => x; return 0; }
+--- message
+ラムダの引数の型が分かりません
+
+=== s99-23
+--- error noeol
+def id_str(s: str) -> str { return s; } def main() { f: fn(int) -> int = id_str; return 0; }
+--- message
+fn(int) -> int
+
+=== s99-24
+--- error noeol
+def main() { x = 5; return x(1); }
+--- message
+型の値は呼び出せません
+
+=== s99-25
+--- error noeol
+def twice(x: int) -> int { return x * 2; } def main() { twice += 1; return 0; }
+--- message
+fn(int) -> int`型と
+
+=== s99-26
+--- error noeol
+def main() { for i in 0..3 { i = 1; } return 0; }
+--- message
+書き戻されないため、代入できません
+
+=== s99-27
+--- error noeol
+def main() { x = __spell_argc(1); return 0; }
+--- message
+引数は0個ですが、1個が指定されています
+
+=== s99-28
+--- error noeol
+def main() { x = __spell_read_file_chars("s"); return 0; }
+--- message
+ですが、`str`が指定されています
+
+=== s79-6
+# step 79: 未定義変数の読み取りはエラー
+--- error noeol
+def main() { return j; }
+--- message
+変数`j`は定義されていません
+
+=== s79-7
+--- error noeol
+def main() { x = y + 1; return x; }
+--- message
+変数`y`は定義されていません
+
+=== s79-8
+# step 79: タイポ候補が1つだけ突出していればヒントを出す
+--- error noeol
+def main() { count = 1; return cuont; }
+--- message
+もしかして `count` ですか
+
+=== s79-9
+# step 79: __bool__ の無いクラスは条件に使えない
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); if (p) { return 1; } return 0; }
+--- message
+条件に使えません
+
+=== s79-10
+--- error noeol
+def main() { p = (1, 2); if (p) { return 1; } return 0; }
+--- message
+条件に使えません
+
+=== s79-11
+--- error noeol
+class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); if (!p) { return 1; } return 0; }
+--- message
+条件に使えません
+
+=== s91-8
+# step 91: 同じ名前・同じ引数シグネチャの再定義はエラー（関数・
+# メソッド・クラス。戻り値型だけの違いも再定義）
+--- error noeol
+def f(x: int) -> int { return 1; } def f(x: int) -> int { return 2; } def main() { return f(1); }
+--- message
+関数`f(int)`は既に定義されています
+
+=== s91-9
+--- error noeol
+def f(x: int) -> int { return 1; } def f(x: int) -> str { return "a"; } def main() { return f(1); }
+--- message
+関数`f(int)`は既に定義されています
+
+=== s91-10
+--- error noeol
+class C { def m(self, x: int) -> int { return 1; } def m(self, x: int) -> int { return 2; } } def main() { return 0; }
+--- message
+メソッド`m(int)`は既に定義されています
+
+=== s91-11
+--- error noeol
+class C { x: int; } class C { y: int; } def main() { return 0; }
+--- message
+クラス`C`は既に定義されています
+
+=== s91-12
+--- error noeol
+def zero_int() -> int { return 5; } def main() { return zero_int(); }
+--- message
+関数`zero_int()`は既に定義されています
+
+=== s91-13
+# step 91: 曖昧な呼び出しと、合う候補がない呼び出しはエラー
+--- error noeol
+def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def g(v) -> int { return f(v); } def main() { return g(1); }
+--- message
+呼び出しが曖昧です
+
+=== s91-14
+--- error noeol
+def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main() { return f(true); }
+--- message
+合うオーバーロードがありません
+
+=== s91-15
+--- error noeol
+def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main() { g = f; return 0; }
+--- message
+型注釈でシグネチャを指定してください
+
+=== s91-16
+# step 91: ジェネリックの型引数を当てはめると同じ署名になる
+# メソッドの組は、実体化の時点でエラー（アセンブラエラーにしない）
+--- error noeol
+class Box<T> { def store(self, v: T) -> int { return 1; } def store(self, v: int) -> int { return 2; } } def main() { b: Box<int> = Box(); return b.store(3); }
+--- message
+型引数を当てはめると同じ引数を持つ定義と重なります
+
+=== s91-17
+# step 91: 定義側の上限（6個）を超える引数の呼び出しは、個数の
+# 合う候補なしとしてエラーになる（配列外アクセスをしない）
+--- error noeol
+def f(a: int, b: int, c: int, d: int, e: int, g: int) -> int { return 1; } def f(a: int, b: int, c: int, d: int, e: int, g: str) -> int { return 2; } def main() { return f(1, 2, 3, 4, 5, 6, 7); }
+--- message
+合うオーバーロードがありません
+
+=== s92-4
+# step 92: min / max は1個以上。0個は位置つきエラー
+--- error noeol
+def main() { x = min(); return 0; }
+--- message
+関数`min`の引数は1個以上ですが
+
+=== s92-5
+--- error noeol
+def main() { x = max(); return 0; }
+--- message
+関数`max`の引数は1個以上ですが
+
+=== s92-6
+# step 92: 引数の型が揃わなければエラー（配列リテラルの要素型の
+# 統一検査がそのまま効く）。`__lt__` の無い型同士もエラー
+--- error noeol
+def main() { x = min(1, "a"); return 0; }
+--- message
+配列の要素は`int`ですが、`str`が含まれています
+
+=== s92-7
+--- error noeol
+def main() { b = min(true, false); return 0; }
+--- message
+クラス`bool`に演算子`<`は定義されていません
+
+=== s92-8
+# step 92: abs は int 用（prelude 関数なので通常の引数照合が効く）
+--- error noeol
+def main() { x = abs("a"); return 0; }
+--- message
+関数`abs`に合うオーバーロードがありません
+
+=== s196-3
+# step 196: 定義順、ブロックスコープ、再帰の注釈、ラムダからの移行案内
+--- error noeol
+def main() { f = (n: int) => f(n); return 0; }
+--- message
+自己再帰する関数はローカル def で書いてください
+
+=== s196-4
+--- error noeol
+def main() { f = (n: int) => g(n); g = (n: int) => f(n); return 0; }
+--- message
+相互再帰はトップレベルの def / memo def で書いてください
+
+=== s196-5
+--- error noeol
+def main() { def f(n: int) { return f(n); } return 0; }
+--- message
+値を返す再帰ローカル def には戻り値の型注釈が必要です
+
+=== s196-6
+--- error noeol
+def main() { def f() -> int { return g(); } def g() -> int { return 1; } return f(); }
+--- message
+この位置ではまだ定義されていません
+
+=== s196-7
+--- error noeol
+def main() { if true { def f() -> int { return 42; } } return f(); }
+--- message
+そのブロックの外からは見えません
+
+=== s196-8
+--- error noeol
+def main() { def f() {} def f() {} }
+--- message
+このブロックで既に束縛されています
+
+=== s196-9
+--- error noeol
+def main() { memo def f() { return 1; } }
+--- message
+トップレベルの関数にだけ付けられます
+
+=== s170-1
+# step 170: 関数内再帰クロージャ・初期化前捕捉・メソッド値・
+# 戻り経路。いずれも従来は segfault か未定義の戻り値だった
+--- error noeol
+def outer() -> int {
+    f = (n: int) -> int =>:
+        if (n <= 1) { return 1; }
+        return n * f(n - 1)
+    return f(5);
+}
+def main() { return outer(); }
+--- message
+初期化される前にラムダへ捕捉されています
+
+=== s170-2
+--- error noeol
+def outer() -> int { f: fn(int) -> int = (n) => f(n); return f(1); } def main() { return outer(); }
+--- message
+初期化される前にラムダへ捕捉されています
+
+=== s170-3
+--- error noeol
+def outer() -> int {
+    is_even = (n: int) -> int =>:
+        if (n == 0) { return 1; }
+        return is_odd(n - 1)
+    is_odd = (n: int) -> int =>:
+        if (n == 0) { return 0; }
+        return is_even(n - 1)
+    return is_even(4);
+}
+def main() { return outer(); }
+--- message
+相互再帰はトップレベルの def / memo def で書いてください
+
+=== s170-4
+--- error noeol
+def outer() -> int {
+    f = () -> int =>:
+        return x
+    x = 42;
+    return f();
+}
+def main() { return outer(); }
+--- message
+まだ初期化されていません
+
+=== s170-5
+--- error
+def outer() -> int:
+    f = (n: int) -> int =>:
+        if n <= 1:
+            return 1
+        return n * f(n - 1)
+    return f(5)
+def main():
+    return outer()
+--- message
+初期化される前にラムダへ捕捉されています
+
+=== s170-6
+--- error noeol
+def outer() -> int { f: fn(int) -> int = n => f(n); return f(1); } def main() { return outer(); }
+--- message
+初期化される前にラムダへ捕捉されています
+
+=== s170-7
+--- error
+def outer() -> int:
+    is_even = (n: int) -> int =>:
+        if n == 0:
+            return 1
+        return is_odd(n - 1)
+    is_odd = (n: int) -> int =>:
+        if n == 0:
+            return 0
+        return is_even(n - 1)
+    return is_even(4)
+def main():
+    return outer()
+--- message
+相互再帰はトップレベルの def / memo def で書いてください
+
+=== s170-8
+--- error noeol
+def outer() -> int { f = () -> int => x; x = 42; return f(); } def main() { return outer(); }
+--- message
+まだ初期化されていません
+
+=== s170-9
+--- error noeol
+def main() { a = [3, 1, 2]; f = a.sort; f(); return 0; }
+--- message
+メソッド`sort`を関数値として取り出すことはできません
+
+=== s170-10
+--- error noeol
+def main() { a = [3, 1, 2]; f: fn() -> [int] = a.sorted; print(f()); return 0; }
+--- message
+ラムダで包んでください
+
+=== s170-11
+--- error noeol
+def main() { s = "abc"; f: fn() -> str = s.upper; print(f()); return 0; }
+--- message
+ラムダで包んでください
+
+=== s170-12
+--- error noeol
+def main() { s = "abc"; f: fn(str, str) -> str = s.replace; print(f("a", "b")); return 0; }
+--- message
+メソッド`replace`を関数値として取り出すことはできません
+
+=== s170-13
+--- error noeol
+def g(x: int) -> int { x + 1; } def main() { return g(41); }
+--- message
+末尾の式は戻り値になりません
+
+=== s170-14
+--- error
+def main():
+    f = (x: int) -> int =>:
+        x + 1
+    print(f(41))
+    return 0
+--- message
+末尾の式は戻り値になりません
+
+=== s170-15
+--- error noeol
+def g(x: int) -> int { if (x > 0) { return x; } } def main() { return g(-1); }
+--- message
+戻り値`int`を返さずに本体の末尾へ落ちる経路があります
+
+=== s170-16
+--- error noeol
+def g(x: int) { if (x > 0) { return x; } } def main() { return 0; }
+--- message
+戻り値`int`を返さずに本体の末尾へ落ちる経路があります
+
