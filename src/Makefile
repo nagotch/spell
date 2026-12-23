@@ -21,7 +21,7 @@ mir/mir.o mir/mir_opt.o mir/mir_analysis.o: mir/mir.h hir/hir.h
 lir/lir.o: lir/lir.h mir/mir.h hir/hir.h
 codegen/codegen.o: hir/hir.h mir/mir.h lir/lir.h
 main.o run.o codegen/codegen.o codegen/asm_runtime_error.o: run.h
-parse/parse.o parse/expr.o typecheck/typecheck.o typecheck/range_proof.o typecheck/drop.o typecheck/generation.o typecheck/loops.o typecheck/borrow.o typecheck/aggregate.o: parse/parse_internal.h
+parse/parse.o parse/expr.o typecheck/typecheck.o typecheck/range_proof.o typecheck/drop.o typecheck/generation.o typecheck/loops.o typecheck/borrow.o typecheck/aggregate.o typecheck/value_auto.o: parse/parse_internal.h
 $(TYPECHECK_OBJS): typecheck/typecheck_internal.h
 codegen/codegen.o codegen/asm_runtime_io.o codegen/asm_runtime_str.o codegen/asm_runtime_array.o codegen/asm_runtime_mem.o codegen/asm_runtime_error.o: codegen/codegen_internal.h
 $(LSP_OBJS): lsp/lsp_diagnostics.h

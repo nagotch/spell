@@ -12255,7 +12255,7 @@ static void collect_wanted(Node* n) {
     if (!n) {
         return;
     }
-    if (n->func && n->func->klass && n->func->klass->origin) {
+    if (n->func && (n->func->is_auto_method || (n->func->klass && n->func->klass->origin))) {
         n->func->tc_wanted = true;
     }
     if (n->kind == ND_LAMBDA && n->func) {
@@ -12685,6 +12685,9 @@ void typecheck(Function* prog) {
     // 同名・同じ引数シグネチャの再定義を止める。実体化で
     // 複製が増える前に、連結済みの定義だけを対象に走査する
     check_redefinitions();
+    // 非ジェネリックな value class の定型メソッドを補う。
+    // 再定義検査の後に置くことで、利用者側の誤りを隠さない
+    auto_value_class_methods_all();
     // 定義収集の状態はコンパイル単位ごとに作り直す（同一プロセスで
     // 複数回コンパイルされても、前のソースの定義が残らないように）
     while (fn_defs_list) {
@@ -12730,7 +12733,7 @@ void typecheck(Function* prog) {
             // ラムダ本体は、使われている場所で期待型と一緒に検査する
             continue;
         }
-        if (fn->fn_origin || (fn->klass && fn->klass->origin)) {
+        if (fn->fn_origin || fn->is_auto_method || (fn->klass && fn->klass->origin)) {
             // ジェネリクスの実体化メソッドは後段で、呼び出されたもの
             // だけを検査する。実体化したクラスの全メソッドを
             // 一律に検査すると、使わないメソッドが要求する dunder
@@ -12761,7 +12764,7 @@ void typecheck(Function* prog) {
     while (progress) {
         progress = false;
         for (Function* fn = prog; fn; fn = fn->next) {
-            if ((!fn->fn_origin && (!fn->klass || !fn->klass->origin)) || fn->is_lambda) {
+            if ((!fn->fn_origin && !fn->is_auto_method && (!fn->klass || !fn->klass->origin)) || fn->is_lambda) {
                 continue;
             }
             if (!fn->tc_wanted || fn->tc_done) {
@@ -12788,7 +12791,7 @@ void typecheck(Function* prog) {
         // `__init__` は対象外（遅延検査の割り切り。
         // 未検査の本体では ND_MEMBER の offset が確定しておらず、
         // 流れ解析が代入を見落として誤った未初期化エラーになる）。
-        if (fn->klass && fn->klass->origin && !fn->tc_done) {
+        if ((fn->is_auto_method || (fn->klass && fn->klass->origin)) && !fn->tc_done) {
             continue;
         }
         if (fn->klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {

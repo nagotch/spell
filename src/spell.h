@@ -1169,6 +1169,8 @@ struct Function {
     bool tc_wanted;
     bool tc_done;
     bool tc_in_progress;
+    // value class の自動生成メソッド（呼ばれたものだけ遅延検査する）
+    bool is_auto_method;
     // prelude の読み込み中に定義された関数か。
     // parse.c が spell_loading_prelude を見て立てる。chr の定数
     // 範囲チェックを、名前でなく解決先で判定するために使う

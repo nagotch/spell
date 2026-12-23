@@ -4,19 +4,6 @@ value class Pos<N: 2..=3> {
     y: int;
     if N == 3 { z: int; }
 
-    if N == 2 {
-        def __init__(self, x: int, y: int) {
-            self.x = x;
-            self.y = y;
-        }
-    } else {
-        def __init__(self, x: int, y: int, z: int) {
-            self.x = x;
-            self.y = y;
-            self.z = z;
-        }
-    }
-
     def __add__(self, o: Pos<N>) -> Pos<N> {
         if N == 2 { return Pos<N>(self.x + o.x, self.y + o.y); }
         else { return Pos<N>(self.x + o.x, self.y + o.y, self.z + o.z); }
@@ -30,29 +17,6 @@ value class Pos<N: 2..=3> {
     def __mul__(self, n: int) -> Pos<N> {
         if N == 2 { return Pos<N>(self.x * n, self.y * n); }
         else { return Pos<N>(self.x * n, self.y * n, self.z * n); }
-    }
-
-    def __eq__(self, o: Pos<N>) -> bool {
-        if N == 2 { return self.x == o.x && self.y == o.y; }
-        else { return self.x == o.x && self.y == o.y && self.z == o.z; }
-    }
-
-    def __ne__(self, o: Pos<N>) -> bool {
-        return !(self == o);
-    }
-
-    # 辞書順（x、次に y、次に z）。座標のソートや min / max で使う
-    def __lt__(self, o: Pos<N>) -> bool {
-        if self.x != o.x { return self.x < o.x; }
-        if N == 2 { return self.y < o.y; }
-        else {
-            if self.y != o.y { return self.y < o.y; }
-            return self.z < o.z;
-        }
-    }
-
-    def __le__(self, o: Pos<N>) -> bool {
-        return !(o < self);
     }
 
     # 距離（float が無いので、ユークリッド距離は2乗のまま返す）と
@@ -82,14 +46,6 @@ value class Pos<N: 2..=3> {
         else { return abs(self.x - o.x) + abs(self.y - o.y) + abs(self.z - o.z); }
     }
 
-    def __hash__(self) -> int {
-        h = 5381;
-        h = h *% 33 +% self.x;
-        h = h *% 33 +% self.y;
-        if N == 3 { h = h *% 33 +% self.z; }
-        return h;
-    }
-
     def __getitem__(self, i: int) -> int {
         if i == 0 { return self.x; }
         if N == 2 { return self.y; }
@@ -97,11 +53,6 @@ value class Pos<N: 2..=3> {
             if i == 1 { return self.y; }
             return self.z;
         }
-    }
-
-    def __str__(ro self) -> str {
-        if N == 2 { return f"{self.x} {self.y}"; }
-        else { return f"{self.x} {self.y} {self.z}"; }
     }
 }
 

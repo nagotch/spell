@@ -134,7 +134,7 @@ static bool check_readable(Node* at, Type* t, int depth) {
     }
     Class* klass = class_of(t);
     Function* read = find_callable(klass, "__read__", 8);
-    if (read) {
+    if (read && !read->is_auto_method) {
         if (read->nparams != 0) {
             unreadable(at, t, "`__read__`は引数を取らない形で定義してください");
             return false;
@@ -158,6 +158,9 @@ static bool check_readable(Node* at, Type* t, int depth) {
         return false;
     }
     for (int i = 0; i < nfields; i++) {
+        if (read && read->is_auto_method && type_equals(fields[i]->type, bool_type())) {
+            continue;
+        }
         if (!check_readable(at, fields[i]->type, depth + 1)) {
             return false;
         }

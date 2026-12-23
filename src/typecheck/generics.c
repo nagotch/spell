@@ -445,6 +445,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         tail->next = lf;
         tail = lf;
     }
+    auto_value_class_methods(inst);
     return inst;
 }
 

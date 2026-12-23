@@ -43,8 +43,6 @@ value class ModInt<M: int> {
     def __mul__(self, o: int) -> ModInt<M> { return self * ModInt<M>(o); }
     def __div__(self, o: int) -> ModInt<M> { return self / ModInt<M>(o); }
 
-    def __eq__(self, o: ModInt<M>) -> bool { return self._v == o._v; }
-    def __ne__(self, o: ModInt<M>) -> bool { return self._v != o._v; }
     def __eq__(self, o: int) -> bool { return self._v == o % M; }
     def __ne__(self, o: int) -> bool { return self._v != o % M; }
 
@@ -61,9 +59,7 @@ value class ModInt<M: int> {
         return ModInt<M>(__powmod(self._v, n, M));
     }
 
-    def __hash__(ro self) -> int { return self._v; }
     def __bool__(ro self) -> bool { return self._v != 0; }
-    def __str__(ro self) -> str { return self._v.__str__(); }
 }
 
 type mint99 = ModInt<998244353>;
@@ -267,10 +263,6 @@ value class frac {
     def __mul__(self, o: int) -> frac { return self * frac(o); }
     def __div__(self, o: int) -> frac { return self / frac(o); }
 
-    def __eq__(self, o: frac) -> bool {
-        return self._num == o._num && self._den == o._den;
-    }
-    def __ne__(self, o: frac) -> bool { return !(self == o); }
     # 通分しての比較。両辺の分母を gcd で割って共通分母に
     # 直し、分子だけを比べる。結果は -1 / 0 / 1
     def __cmp(self, o: frac) -> int {

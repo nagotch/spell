@@ -1058,6 +1058,7 @@ print(c(), c(), c())</pre>
   <li>メソッドはクラスの中でも <code>def</code> で書き、最初の引数 <code>self</code> が必須です（<code>self</code> の型は所属クラスから決まります）。フィールドへは <code>self.名前</code> でアクセスします</li>
   <li>構築は <code>クラス名(引数, ...)</code> で、<code>__init__</code> が呼ばれます。<code>__init__</code> があるクラスでは、正常に終わる全経路で全フィールドが初期化されることが検査され、漏れるとエラーになります</li>
   <li><code>__init__</code> が無いクラスは引数なしで構築でき、フィールドはゼロ値（数値なら 0、参照型なら null 相当）で初期化されます</li>
+  <li><code>value class</code> では、書かれていない <code>__init__</code>、<code>__eq__</code>、<code>__lt__</code>、<code>__hash__</code>、<code>__str__</code>、<code>__read__</code>（および <code>__ne__</code>、<code>__le__</code>）をフィールドの宣言順で自動生成します。自分で書いたメソッドがある場合はそちらを使います。通常の <code>class</code> には適用しません</li>
   <li>フィールドとメソッドが同名の場合、<code>obj.x</code> はフィールドを読み、<code>obj.x()</code> はメソッドを呼びます。メソッド名への代入はエラーです</li>
   <li>関数型のフィールドは <code>obj.m()</code> で、その関数値を呼び出す形になります</li>
   <li>演算子や添字はダンダーメソッドで定義します（<a href="#s12">§12</a>）。<code>__eq__</code> が無いクラスの <code>==</code> は同一性（同じオブジェクトか）で判定されます</li>

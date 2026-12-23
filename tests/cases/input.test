@@ -136,9 +136,7 @@ value class Name:
     s: str
     def __read__() -> Name:
         s: str = in
-        n = Name()
-        n.s = s.upper
-        return n
+        return Name(s.upper)
 
 class Box<T>:
     v: T
