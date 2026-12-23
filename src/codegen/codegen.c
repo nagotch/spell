@@ -5534,12 +5534,36 @@ static void gen_discard(Node* node) {
                         return;
                     }
                     if ((rhs->op.binop == OP_MUL || rhs->op.binop == OP_WMUL) && r) {
-                        if (br->val == 1) {
-                            return;
+                        long v = br->val;
+                        if (v == 1) return;
+                        if (v == 0) printf("xor %s, %s\n", r, r);
+                        else if (v == 2) printf("add %s, %s\n", r, r);
+                        else if (v == 3 || v == 5 || v == 9) printf("lea %s, [%s + %s*%ld]\n", r, r, r, v - 1);
+                        else if (v > 2 && (v & (v - 1)) == 0) {
+                            int sh = 0;
+                            for (long t = v; t > 1; t >>= 1) sh++;
+                            printf("sal %s, %d\n", r, sh);
+                        } else {
+                            printf("imul %s, %s, %ld\n", r, r, v);
                         }
-                        printf("imul %s, %s, %ld\n", r, r, br->val);
                         return;
                     }
+                }
+                if ((rhs->op.binop == OP_MUL || rhs->op.binop == OP_WMUL)
+                        && br_self && bl->kind == ND_NUM && fits_imm32(bl->val) && r) {
+                    long v = bl->val;
+                    if (v == 1) return;
+                    if (v == 0) printf("xor %s, %s\n", r, r);
+                    else if (v == 2) printf("add %s, %s\n", r, r);
+                    else if (v == 3 || v == 5 || v == 9) printf("lea %s, [%s + %s*%ld]\n", r, r, r, v - 1);
+                    else if (v > 2 && (v & (v - 1)) == 0) {
+                        int sh = 0;
+                        for (long t = v; t > 1; t >>= 1) sh++;
+                        printf("sal %s, %d\n", r, sh);
+                    } else {
+                        printf("imul %s, %s, %ld\n", r, r, v);
+                    }
+                    return;
                 }
                 if ((rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD)
                         && br_self && bl->kind == ND_NUM && fits_imm32(bl->val)) {
