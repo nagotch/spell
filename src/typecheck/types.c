@@ -27,8 +27,7 @@ static bool type_is_bool_scalar(const Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
         return false;
     }
-    Class* origin = type->klass->origin ? type->klass->origin : type->klass;
-    return origin->len == 4 && !memcmp(origin->name, "bool", 4);
+    return class_has_lang(type->klass, "bool");
 }
 
 bool type_is_inline_scalar(const Type* type) {

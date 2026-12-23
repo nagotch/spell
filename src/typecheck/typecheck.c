@@ -3891,13 +3891,11 @@ static Type* check_assign(Node* node) {
 // 要素型の既定 int と引数なし構築は、埋め草のファクトリが意味論を
 // 持たないこのクラスだけの特例
 static bool is_deque(Class* klass) {
-    Class* o = klass->origin ? klass->origin : klass;
-    return (o->len == 5 && !memcmp(o->name, "Deque", 5));
+    return class_has_lang(klass, "deque");
 }
 
 static bool is_set(Class* klass) {
-    Class* o = klass->origin ? klass->origin : klass;
-    return (o->len == 3 && !memcmp(o->name, "Set", 3));
+    return class_has_lang(klass, "set");
 }
 
 // 要素型の既定値を返す prelude 関数の参照ノードを作る。自動で作れるのは
@@ -7008,11 +7006,7 @@ static Type* check_arrow(Node* node) {
 // prelude の Dict かどうか（実体化済みなら origin で判定する）。
 // is_deque と同じ流儀
 static bool is_dict_class(Class* klass) {
-    if (!klass) {
-        return false;
-    }
-    Class* o = klass->origin ? klass->origin : klass;
-    return (o->len == 4 && !memcmp(o->name, "Dict", 4));
+    return class_has_lang(klass, "dict");
 }
 
 // 型検査用の一時スロット（tc_temp_slot）の読み書きノードを作る。
@@ -7094,7 +7088,7 @@ static Type* check_rangesum(Node* node, Type* obj) {
     // `l..r` の字面形（Range の構築呼び出し）は、Range 実体を
     // 作らずに端の式へ分解する。明示の `Range(l, r, incl)` も同じ
     if (arg->kind == ND_FUNCALL && arg->klass
-            && arg->klass->len == 5 && !memcmp(arg->klass->name, "Range", 5)
+            && class_has_lang(arg->klass, "range")
             && arg->args && arg->args->next && arg->args->next->next
             && !arg->args->next->next->next
             && arg->args->next->next->kind == ND_NUM) {
@@ -7116,7 +7110,7 @@ static Type* check_rangesum(Node* node, Type* obj) {
     // Range 値そのもの（変数・戻り値・rev 等）。フィールド配置が
     // prelude の Range（lo / hi / incl）であることを確かめる
     Class* rk = at && at->kind == TY_CLASS ? class_of(at) : NULL;
-    bool range_shape = rk && rk->len == 5 && !memcmp(rk->name, "Range", 5);
+    bool range_shape = class_has_lang(rk, "range");
     if (range_shape) {
         int seen = 0;
         for (Field* f = rk->fields; f; f = f->next) {
@@ -8126,8 +8120,7 @@ static Type* check_dictlit(Node* node, Type* expected) {
     Type* vt = NULL;
     if (expected && expected->kind == TY_CLASS && expected->klass
             && expected->targ_count == 2) {
-        Class* o = expected->klass->origin ? expected->klass->origin : expected->klass;
-        if (o->len == 4 && !memcmp(o->name, "Dict", 4)) {
+        if (class_has_lang(expected->klass, "dict")) {
             kt = expected->targs[0];
             vt = expected->targs[1];
         }

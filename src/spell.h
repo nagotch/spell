@@ -1108,6 +1108,8 @@ struct Function {
     // クラス本体の `if`の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;
+    // 属性 `#[lang("...")]` の値（prelude などの特別扱い識別用）
+    char* lang_attr;
 };
 
 typedef struct LVar LVar;
@@ -1157,6 +1159,7 @@ struct Class {
     // decl_tok は最初の宣言の名前トークン（行番号の併記用）
     bool declared;
     Token* decl_tok;
+    char* lang_attr;
 };
 
 extern Token* token;
@@ -1184,6 +1187,9 @@ void report_complexity_to(FILE* out, Function* prog, Function* only);
 Node* create_node(NodeKind kind);
 Node* create_number_node(long num);
 Class* find_class(char* name, int len);
+Class* find_class_by_lang(const char* lang);
+bool class_has_lang(const Class* klass, const char* lang);
+bool func_has_lang(const Function* fn, const char* lang);
 // 型 t の値が実際に持つフィールドの並びを引くクラス。数値の型引数で
 // フィールドの有無が変わるクラスだけ、テンプレートでなく
 // 実体を返す。型だけを取るクラスはどの実体も並びが同じなので、

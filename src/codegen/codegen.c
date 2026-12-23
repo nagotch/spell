@@ -5786,8 +5786,8 @@ void codegen(Function* prog) {
         // 実操作を入口で検査し、公開ラッパーと矢印の両方を捕捉する。
         if (spell_debug_mode && prog->from_prelude && prog->klass) {
             Class* k = prog->klass;
-            bool heap = name_is(k->name, k->len, "Heap");
-            bool deque = name_is(k->name, k->len, "Deque");
+            bool heap = class_has_lang(k, "heap");
+            bool deque = class_has_lang(k, "deque");
             bool pop_front = name_is(prog->name, prog->len, "__pop_front__");
             bool checked = (heap && (pop_front || name_is(prog->name, prog->len, "peek")))
                 || (deque && (pop_front || name_is(prog->name, prog->len, "__pop_back__")

@@ -2057,8 +2057,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
     // 上の書き戻し検査で済んでいる（RangeIter には __set_current__
     // が無いため、対象の形では書き戻しの差し込みは起きない）
     if (iterable->kind == TY_INT
-            || (iterable->kind == TY_CLASS && klass && klass->len == 5
-                && !memcmp(klass->name, "Range", 5))) {
+            || (iterable->kind == TY_CLASS && class_has_lang(klass, "range"))) {
         build_range_loop(node, iterable, klass);
         return &ty_unknown;
     }

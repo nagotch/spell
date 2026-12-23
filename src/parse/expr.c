@@ -1418,11 +1418,8 @@ static bool ctor_typeargs_ahead(Token* ident) {
 // 壊さないため。型と変数の優先順位は create_ident_node と同じく
 // 変数が勝つ）
 static bool typearg_ctor_ahead(Token* ident) {
-    if (!find_class(ident->str, ident->len)) {
-        return false;
-    }
-    bool is_deque = ident->len == 5 && !memcmp(ident->str, "Deque", 5);
-    if (!is_deque) {
+    Class* ctor_klass = find_class(ident->str, ident->len);
+    if (!ctor_klass || !class_has_lang(ctor_klass, "deque")) {
         return false;
     }
     if (ident_is_value_call(ident)) {
@@ -2976,7 +2973,7 @@ static Type* parse_type_head(bool elem_head) {
                 return applied;
             }
             // 型注釈の Set は Set<int> の省略形。
-            if (klass->len == 3 && !memcmp(klass->name, "Set", 3) && klass->tparam_count == 1) {
+            if (class_has_lang(klass, "set") && klass->tparam_count == 1) {
                 Type* applied = calloc(1, sizeof(Type));
                 applied->kind = TY_CLASS;
                 applied->klass = klass;

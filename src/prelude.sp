@@ -27,6 +27,7 @@ def __copy_str(s: str) -> str {
     return str(s._chars);
 }
 
+#[lang("str")]
 class str {
     # 中身の文字コード列。`_` 始まりは内部実装の印で、
     # 利用者が直接触るための公開フィールドではない
@@ -475,6 +476,7 @@ class StrIter {
     }
 }
 
+#[lang("int")]
 class int {
     def __add__(self, o: int) -> int { return self + o; }
     def __sub__(self, o: int) -> int { return self - o; }
@@ -560,6 +562,7 @@ class int {
     }
 }
 
+#[lang("bool")]
 class bool {
     def __hash__(self) -> int {
         return 1 if self else 0;
@@ -570,6 +573,7 @@ class bool {
     }
 }
 
+#[lang("array")]
 class array<T> {
     def __add__(ro self, ro o: [T]) -> [T] {
         if self.len == 0 && o.len == 0 { return []; }
@@ -1178,6 +1182,7 @@ class RangeIter {
     }
 }
 
+#[lang("range")]
 class Range {
     lo: int;
     hi: int;
@@ -1324,6 +1329,7 @@ def __dict_next_cap(cap: int) -> int {
 # 内部はオープンアドレス法のハッシュテーブルで、キーと値は挿入順の
 # 並行配列に持ち、テーブルはエントリ番号を引く。削除はないので
 # tombstone は持たない。イテレーションは開始時点のキー並びを見る。
+#[lang("dict")]
 class Dict<K, V> {
     private factory: fn() -> V;
     private ks: [K];
@@ -1667,6 +1673,7 @@ def chr(n: int) -> str {
 
 # 集合。所属確認は Dict.has を使い、欠損キーを作らない。
 # 反復は Dict と同じく開始時点の挿入順のスナップショット。
+#[lang("set")]
 class Set<T> {
     private data: Dict<T, bool>;
     def __init__(self) { self.data = Dict<T, bool>(zero_bool); }
@@ -1704,6 +1711,7 @@ class Set<T> {
 # 空のときに pop_front / pop_back / front / back を呼ぶのは誤りで、
 # 結果は不定（配列の範囲外アクセスと同じで、検査はしない）。
 # 反復と to_array は開始時点のスナップショットに対するもの
+#[lang("deque")]
 class Deque<T> {
     public factory: fn() -> T;
     private buf: [T];
@@ -1824,6 +1832,7 @@ class Deque<T> {
 # 背後の配列は伸ばすだけで縮めず、論理サイズは _n で持つ（配列に
 # 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
 # debug ではエラー、submit では未定義（検査しない）
+#[lang("heap")]
 class Heap<T> {
     private _a: [T];
     private _n: int;
@@ -1926,6 +1935,7 @@ class Heap<T> {
 # 区間は半開区間 [l, r)。添字・区間の範囲外アクセスは他のコンテナと
 # 同様に未定義で、検査はしない。実装はボトムアップ（長さを 2 の冪に
 # 切り上げ、葉を後半に並べる）
+#[lang("segtree")]
 class SegTree<T> {
     public n: int;
     public size: int;
@@ -2036,6 +2046,7 @@ class Act<T, F> {
 # mapping(idf, x) == x の前提のもとで無条件に行う。
 # 区間は半開区間 [l, r)。範囲外アクセスは未定義で、検査はしない。
 # 実装は SegTree と同じ 2 の冪の配置の上での再帰
+#[lang("lazy_segtree")]
 class LazySegTree<T, F> {
     public n: int;
     public size: int;
@@ -2205,6 +2216,7 @@ class LazySegTree<T, F> {
 # `p[2]` は x / y / z に対応する。グリッド配列への `a[p]` は、型検査が
 # `a[p[0]][p[1]]` へ書き換える。
 # `if N == ...` は実体化の時点で決まり、成り立つ側だけが残る
+#[lang("pos")]
 class Pos<N: 2..=3> {
     x: int;
     y: int;
@@ -2330,6 +2342,7 @@ DIR8: [Pos2] = [{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1,
 # 1回の読みで済む。union の返り値は、既に同じ集合だったら true
 # （何もしない）、併合したら false で、利用者が手書きしていた版の
 # 規約をそのまま引き継ぐ
+#[lang("dsu")]
 class DSU {
     private _n: int;
     # 下の _ps は内部用だが、経路の形を組んで find を検査する回帰

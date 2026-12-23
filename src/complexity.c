@@ -270,7 +270,7 @@ static bool class_named(const Class* c, const char* name) {
 
 static bool scalar_element(const Type* t) {
     return t && (t->kind == TY_INT || t->kind == TY_CHAR || t->kind == TY_INF
-        || (t->kind == TY_CLASS && class_named(t->klass, "bool")));
+        || (t->kind == TY_CLASS && class_has_lang(t->klass, "bool")));
 }
 
 static bool flat_array(const Type* t) {
@@ -281,12 +281,12 @@ static SizeKind size_kind(const Type* t) {
     if (!t) return SCALAR;
     if (t->kind == TY_ARRAY) return ARRAY;
     if (t->kind != TY_CLASS) return SCALAR;
-    if (class_named(t->klass, "Range")) return RANGE;
-    if (class_named(t->klass, "Heap")) return HEAP;
-    if (class_named(t->klass, "Dict")) return DICT;
-    if (class_named(t->klass, "SegTree") || class_named(t->klass, "LazySegTree")) return TREE;
-    if (class_named(t->klass, "DSU")) return DSU;
-    if (class_named(t->klass, "str")) return STRING;
+    if (class_has_lang(t->klass, "range")) return RANGE;
+    if (class_has_lang(t->klass, "heap")) return HEAP;
+    if (class_has_lang(t->klass, "dict")) return DICT;
+    if (class_has_lang(t->klass, "segtree") || class_has_lang(t->klass, "lazy_segtree")) return TREE;
+    if (class_has_lang(t->klass, "dsu")) return DSU;
+    if (class_has_lang(t->klass, "str")) return STRING;
     return SCALAR;
 }
 
@@ -526,32 +526,32 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"same", DSU_LOG}, {"size", DSU_LOG},
     };
     if (!f->klass) return RULES(f, plain);
-    if (class_named(f->klass, "Range")) {
+    if (class_has_lang(f->klass, "range")) {
         if (named(f->name, f->len, "__init__")) return RANGE_NEW;
         if (named(f->name, f->len, "rev")) return SIZE_PRESERVING;
         return UNMODELED;
     }
-    if (class_named(f->klass, "str")) {
+    if (class_has_lang(f->klass, "str")) {
         if (named(f->name, f->len, "__init__")) return STRING_NEW;
         if (named(f->name, f->len, "__str__")) return SIZE_PRESERVING;
         if (named(f->name, f->len, "len")) return LENGTH;
     }
-    if (class_named(f->klass, "int") || class_named(f->klass, "bool")) {
+    if (class_has_lang(f->klass, "int") || class_has_lang(f->klass, "bool")) {
         if (named(f->name, f->len, "__str__")) return TO_STRING;
         if (named(f->name, f->len, "__bool__") || named(f->name, f->len, "__hash__")) return UNIT;
     }
-    if (!fixed_size_elements(f) && !class_named(f->klass, "DSU")) return UNMODELED;
-    if (class_named(f->klass, "array")) return RULES(f, array);
+    if (!fixed_size_elements(f) && !class_has_lang(f->klass, "dsu")) return UNMODELED;
+    if (class_has_lang(f->klass, "array")) return RULES(f, array);
     if (class_named(f->klass, "__array_ext")) {
         if (named(f->name, f->len, "sort_by") || named(f->name, f->len, "sorted_by")) return SORT_KEY;
     }
-    if (class_named(f->klass, "Heap")) return RULES(f, heap);
-    if (class_named(f->klass, "Dict")) return RULES(f, dict);
-    if (class_named(f->klass, "SegTree") || class_named(f->klass, "LazySegTree")) {
-        if (named(f->name, f->len, "get")) return class_named(f->klass, "SegTree") ? UNIT : TREE_LOG;
+    if (class_has_lang(f->klass, "heap")) return RULES(f, heap);
+    if (class_has_lang(f->klass, "dict")) return RULES(f, dict);
+    if (class_has_lang(f->klass, "segtree") || class_has_lang(f->klass, "lazy_segtree")) {
+        if (named(f->name, f->len, "get")) return class_has_lang(f->klass, "segtree") ? UNIT : TREE_LOG;
         return RULES(f, tree);
     }
-    if (class_named(f->klass, "DSU")) return RULES(f, dsu);
+    if (class_has_lang(f->klass, "dsu")) return RULES(f, dsu);
     return UNMODELED;
 }
 

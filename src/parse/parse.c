@@ -3220,6 +3220,33 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
     }
 }
 
+static char* pending_lang_attr = NULL;
+
+static char* parse_lang_attr(void) {
+    char* lang = NULL;
+    while (consume("#[")) {
+        Token* name = consume_ident();
+        if (!name) {
+            error_at(token_start(token), token_end(token), "属性名が必要です");
+        }
+        if (name->len == 4 && !memcmp(name->str, "lang", 4)) {
+            expect("(");
+            if (token->kind != TK_STR) {
+                error_at(token_start(token), token_end(token), "lang 属性の引数は文字列リテラルにしてください");
+            }
+            lang = malloc(token->len + 1);
+            memcpy(lang, token->str, token->len);
+            lang[token->len] = '\0';
+            token = token->next;
+            expect(")");
+        } else {
+            error_at(token_start(name), token_end(name), "未知の属性`%.*s`です", name->len, name->str);
+        }
+        expect("]");
+    }
+    return lang;
+}
+
 static void class_decl(Function** cur) {
     consume_keyword(KW_CLASS);
     Token* tok = consume_ident();
@@ -3227,6 +3254,10 @@ static void class_decl(Function** cur) {
         error_at(token_start(token), token_end(token), "クラス名が必要ですが、%sが見つかりました", token_text(token));
     }
     Class* klass = register_class(tok->str, tok->len);
+    if (pending_lang_attr) {
+        klass->lang_attr = pending_lang_attr;
+        pending_lang_attr = NULL;
+    }
     // 同名クラスの再定義はエラー。先行スキャンの仮登録では
     // declared は立たないので、ここで初めて宣言されたものだけが通る。
     // prelude のクラスも宣言済みのため、利用者が同名を再定義しても
@@ -3534,6 +3565,30 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     }
     if (alias_decl_at(token)) {
         alias_decl();
+    } else if (token_is_symbol(token, "#[")) {
+        char* lang = parse_lang_attr();
+        if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
+            pending_lang_attr = lang;
+            parse_toplevel_def(cur, true);
+            pending_lang_attr = NULL;
+        } else if (memo_def_ahead()
+                || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)
+                || consume(":")) {
+            bool is_memo = memo_def_ahead();
+            if (is_memo) {
+                token = token->next;
+                consume(":");
+            }
+            parse_toplevel_def(cur, false);
+            if (is_memo) {
+                (*cur)->memo = true;
+            }
+            if (lang) {
+                (*cur)->lang_attr = lang;
+            }
+        } else {
+            error_at(token_start(token), token_end(token), "属性`#[...]`の後には`class`または`def`が必要です");
+        }
     } else if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
         parse_toplevel_def(cur, true);
     } else if (memo_def_ahead()
@@ -3832,6 +3887,33 @@ static LVar* find_gvar(Token* tok) {
 Class* find_class(char* name, int len) {
     for (Class* c = classes; c; c = c->next) {
         if (c->len == len && !memcmp(c->name, name, len)) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+bool class_has_lang(const Class* klass, const char* lang) {
+    if (!klass || !lang) {
+        return false;
+    }
+    const Class* origin = klass->origin ? klass->origin : klass;
+    return origin->lang_attr && !strcmp(origin->lang_attr, lang);
+}
+
+bool func_has_lang(const Function* fn, const char* lang) {
+    if (!fn || !lang) {
+        return false;
+    }
+    return fn->lang_attr && !strcmp(fn->lang_attr, lang);
+}
+
+Class* find_class_by_lang(const char* lang) {
+    if (!lang) {
+        return NULL;
+    }
+    for (Class* c = classes; c; c = c->next) {
+        if (!c->origin && c->lang_attr && !strcmp(c->lang_attr, lang)) {
             return c;
         }
     }
