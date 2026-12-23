@@ -682,8 +682,9 @@ class OrderedSet<T> {
     }
 
     def to_array(self) -> [T] {
-        if self.count == 0 { return []; }
-        r: [T] = [self.buckets[0][0]; self.count];
+        c = self.count;
+        if c == 0 { return []; }
+        r: [T] = [self.buckets[0][0]; c];
         k = 1;
         nb = self.buckets.len;
         for i in nb {
@@ -1010,8 +1011,7 @@ value class Deque<T> {
             self.grow();
             cap = self.buf.len;
         }
-        h = self.head - 1;
-        if h < 0 { h = cap - 1; }
+        h = (self.head - 1) & (cap - 1);
         self.head = h;
         self.buf[h] = v;
         self.n = n + 1;
@@ -1027,9 +1027,7 @@ value class Deque<T> {
     def __pop_front__(self) -> T {
         h = self.head;
         v = self.buf[h];
-        h += 1;
-        if h == self.buf.len { h = 0; }
-        self.head = h;
+        self.head = (h + 1) & (self.buf.len - 1);
         self.n -= 1;
         return v;
     }
