@@ -333,24 +333,24 @@ value class frac {
             a = -a - 1;
             rem = d - rem;
         }
-        ds = [0; k];
+        cs: [char] = [46; k + 1];
         for i in k {
             rem = __frac_chk_mul(rem, 10);
             q = rem / d;
-            ds[i] = q;
+            cs[i + 1] = 48 + q;
             rem -= q * d;
         }
         # 四捨五入: 残りの尾が半分以上（rem / 分母 >= 1/2）なら
         # 末尾の桁を繰り上げる
         if rem >= d - rem {
             carry = true;
-            j = k - 1;
-            while j >= 0 && carry {
-                if ds[j] == 9 {
-                    ds[j] = 0;
+            j = k;
+            while j >= 1 && carry {
+                if cs[j] == 57 {
+                    cs[j] = 48;
                     j -= 1;
                 } else {
-                    ds[j] = ds[j] + 1;
+                    cs[j] = cs[j] + 1;
                     carry = false;
                 }
             }
@@ -358,11 +358,7 @@ value class frac {
         }
         s = a.__str__();
         if neg { s = "-" + s; }
-        if k > 0 {
-            cs: [char] = [46; k + 1];
-            for j in k { cs[j + 1] = 48 + ds[j]; }
-            s += str(cs);
-        }
+        if k > 0 { s += str(cs); }
         return s;
     }
 
