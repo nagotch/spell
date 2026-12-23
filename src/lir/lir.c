@@ -123,6 +123,9 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     }
     int* bb_start = calloc((size_t)(max_bb + 1), sizeof(int));
     int* bb_end = calloc((size_t)(max_bb + 1), sizeof(int));
+    int* def_reuse = calloc((size_t)nv, sizeof(int));
+    int* def_cnt = calloc((size_t)nv, sizeof(int));
+    for (int i = 0; i < nv; i++) def_reuse[i] = -1;
     int call_positions[512];
     int ncalls = 0;
 
@@ -130,6 +133,20 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
         bb_start[bb->id] = pos;
         for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->dst_vreg >= 0 && i->dst_vreg < nv) {
+                def_cnt[i->dst_vreg]++;
+                if (def_cnt[i->dst_vreg] == 1 && i->src_vreg >= 0 && i->src_vreg < nv &&
+                    (i->op == LIR_COPY_VREG || i->op == LIR_UNARY ||
+                     (i->op == LIR_BINOP &&
+                      (i->binop == OP_ADD || i->binop == OP_SUB ||
+                       i->binop == OP_BITAND || i->binop == OP_BITOR ||
+                       i->binop == OP_BITXOR || i->binop == OP_MUL ||
+                       i->binop == OP_SHL || i->binop == OP_SHR)))) {
+                    def_reuse[i->dst_vreg] = i->src_vreg;
+                } else {
+                    def_reuse[i->dst_vreg] = -1;
+                }
+            }
             if (i->dst_vreg >= 0) touch_vreg(ivs, nv, i->dst_vreg, pos);
             if (i->src_vreg >= 0) touch_vreg(ivs, nv, i->src_vreg, pos);
             if (i->src2_vreg >= 0) touch_vreg(ivs, nv, i->src2_vreg, pos);
@@ -235,9 +252,21 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
         }
         nactive = w;
 
-        // Pick a free register
+        // Pick a free register (prefer reusing src_vreg's reg when it dies here)
         PhysReg picked = REG_NONE;
-        if (!cur->crosses_call) {
+        int ru = def_reuse[cur->vreg];
+        if (ru >= 0 && ivs[ru].reg != REG_NONE && ivs[ru].end == cur->start &&
+            (!cur->crosses_call || is_callee_saved(ivs[ru].reg))) {
+            for (int a = 0; a < nactive; a++) {
+                if (active[a] == &ivs[ru]) {
+                    picked = ivs[ru].reg;
+                    active[a] = active[--nactive];
+                    reg_busy[picked] = false;
+                    break;
+                }
+            }
+        }
+        if (picked == REG_NONE && !cur->crosses_call) {
             int ncaller = (fn->nparams <= 4) ? 4 : 2;
             for (int k = 0; k < ncaller; k++) {
                 if (!reg_busy[caller_pool[k]]) {
@@ -318,9 +347,128 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     ra->frame_bytes = needed;
 
     free(order);
+    free(def_reuse);
+    free(def_cnt);
     free(bb_start);
     free(bb_end);
     free(ivs);
+}
+
+static bool lir_inst_uses(const LirInst* i, int v) {
+    if (i->src_vreg == v || i->src2_vreg == v) return true;
+    if (i->op == LIR_CALL) {
+        for (int k = 0; k < i->call_nargs; k++) {
+            if (i->call_args[k] == v) return true;
+        }
+    }
+    return false;
+}
+
+static bool lir_can_retarget(LirOp op) {
+    switch (op) {
+        case LIR_CONST_VREG:
+        case LIR_COPY_VREG:
+        case LIR_PARAM_VREG:
+        case LIR_BINOP:
+        case LIR_UNARY:
+        case LIR_POW:
+        case LIR_LOAD_GLOBAL:
+        case LIR_LOAD_INDIR:
+        case LIR_LOAD_FIELD:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Retarget single-def, single-use temporaries directly into the destination of
+// a same-block LIR_COPY_VREG when the destination is untouched in between.
+static void lir_fold_copies(LirFunc* fn, int nv) {
+    if (nv <= 0) return;
+    int* def_cnt = calloc((size_t)nv, sizeof(int));
+    int* use_cnt = calloc((size_t)nv, sizeof(int));
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->op == LIR_NOP) continue;
+            if (i->dst_vreg >= 0 && i->dst_vreg < nv) def_cnt[i->dst_vreg]++;
+            if (i->src_vreg >= 0 && i->src_vreg < nv) use_cnt[i->src_vreg]++;
+            if (i->src2_vreg >= 0 && i->src2_vreg < nv) use_cnt[i->src2_vreg]++;
+            if (i->op == LIR_CALL) {
+                for (int k = 0; k < i->call_nargs; k++) {
+                    int a = i->call_args[k];
+                    if (a >= 0 && a < nv) use_cnt[a]++;
+                }
+            }
+        }
+    }
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+            for (LirInst* copy = bb->first; copy; copy = copy->next) {
+                if (copy->op != LIR_COPY_VREG) continue;
+                int x = copy->dst_vreg;
+                int t = copy->src_vreg;
+                if (x < 0 || x >= nv || t < 0 || t >= nv || x == t) continue;
+                if (def_cnt[t] != 1 || use_cnt[t] != 1) continue;
+
+                // Walk from bb->first to copy to find t's def and check x is untouched after it
+                LirInst* def = NULL;
+                bool x_touched = false;
+                for (LirInst* cur = bb->first; cur && cur != copy; cur = cur->next) {
+                    if (cur->op == LIR_NOP) continue;
+                    if (cur->dst_vreg == t) {
+                        def = cur;
+                        x_touched = false;
+                        continue;
+                    }
+                    if (def && (cur->dst_vreg == x || lir_inst_uses(cur, x))) {
+                        x_touched = true;
+                        break;
+                    }
+                }
+                if (!def || x_touched || !lir_can_retarget(def->op)) continue;
+
+                def->dst_vreg = x;
+                def_cnt[t]--;
+                use_cnt[t]--;
+                def_cnt[x]++;
+                if (def->op == LIR_COPY_VREG && def->dst_vreg == def->src_vreg) {
+                    int s = def->src_vreg;
+                    if (s >= 0 && s < nv) use_cnt[s]--;
+                    def_cnt[x]--;
+                    def->op = LIR_NOP;
+                    def->dst_vreg = -1;
+                    def->src_vreg = -1;
+                }
+                copy->op = LIR_NOP;
+                copy->dst_vreg = -1;
+                copy->src_vreg = -1;
+                changed = true;
+            }
+        }
+    }
+    free(def_cnt);
+    free(use_cnt);
+
+    // Unlink LIR_NOPs so peephole checks on i->next see adjacent real ops.
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        LirInst* prev = NULL;
+        LirInst* cur = bb->first;
+        while (cur) {
+            if (cur->op == LIR_NOP) {
+                LirInst* nxt = cur->next;
+                if (prev) prev->next = nxt;
+                else bb->first = nxt;
+                if (bb->last == cur) bb->last = prev;
+                cur = nxt;
+            } else {
+                prev = cur;
+                cur = cur->next;
+            }
+        }
+    }
 }
 
 static LirInst* new_lir_inst(CompileContext* ctx, LirOp op) {
@@ -615,6 +763,7 @@ LirProgram* lir_lower_program(CompileContext* ctx, MirProgram* mir) {
             }
         }
 
+        lir_fold_copies(lf, mf->next_vreg);
         run_linear_scan_ra(ctx, lf, mf->next_vreg);
 
         tail->next = lf;
@@ -758,10 +907,14 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
     int nv = ra->nvregs;
     bool* is_const = nv > 0 ? calloc((size_t)nv, sizeof(bool)) : NULL;
     long* const_val = nv > 0 ? calloc((size_t)nv, sizeof(long)) : NULL;
+    int* def_cnt = nv > 0 ? calloc((size_t)nv, sizeof(int)) : NULL;
     int* use_cnt = nv > 0 ? calloc((size_t)nv, sizeof(int)) : NULL;
     if (nv > 0) {
         for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
             for (LirInst* i = bb->first; i; i = i->next) {
+                if (i->dst_vreg >= 0 && i->dst_vreg < nv) {
+                    def_cnt[i->dst_vreg]++;
+                }
                 if (i->op == LIR_CONST_VREG && i->dst_vreg >= 0 && i->dst_vreg < nv) {
                     is_const[i->dst_vreg] = true;
                     const_val[i->dst_vreg] = i->imm;
@@ -775,6 +928,9 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     }
                 }
             }
+        }
+        for (int v = 0; v < nv; v++) {
+            if (def_cnt[v] != 1) is_const[v] = false;
         }
     }
 
@@ -795,6 +951,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     // Skip materializing small constants that are only folded as immediates
                     // into a single binop/cmp rhs (keeps asm tight and avoids dead movs!)
                     if (i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                        is_const[i->dst_vreg] &&
                         use_cnt[i->dst_vreg] == 1 && lir_fits_imm32(i->imm) &&
                         i->next && i->next->op == LIR_BINOP &&
                         i->next->src2_vreg == i->dst_vreg &&
@@ -1255,6 +1412,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
     }
     free(is_const);
     free(const_val);
+    free(def_cnt);
     free(use_cnt);
 }
 
