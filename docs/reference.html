@@ -301,7 +301,7 @@ i, row @ grid.enum:
   <tr><td>論理</td><td><code>&amp;&amp;</code> <code>||</code> <code>!</code></td><td><code>&amp;&amp;</code> と <code>||</code> は短絡評価。<code>!</code> は否定。英字形 <code>and</code> / <code>or</code> / <code>not</code> もあり、意味も優先順位も記号形と完全に同じ（混在可）</td></tr>
   <tr><td>代入</td><td><code>=</code> <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>**=</code> <code>//=</code> <code>&amp;=</code> <code>|=</code> <code>^=</code> <code>&lt;&lt;=</code> <code>&gt;&gt;=</code></td><td>代入は式で、値は代入した値。<code>a = b = 3</code> とつなげられる。複数代入 <code>a, b = b, a</code> も可。分解代入 <code>c, u, v = edge[j]</code>（Pos2 / Pos3・配列を分解）も可</td></tr>
   <tr><td>増減</td><td><code>++</code> <code>--</code></td><td>後置のみ。<code>x++</code> は <code>x += 1</code> と同じで、式の値は代入後の値</td></tr>
-  <tr><td>範囲</td><td><code>..</code> <code>..=</code></td><td><code>a..b</code> は半開、<code>a..=b</code> は終端を含む。降順も可（<a href="#s10">§10</a>）</td></tr>
+  <tr><td>範囲</td><td><code>..</code> <code>..=</code></td><td><code>a..b</code> は半開、<code>a..=b</code> は終端を含む。昇順のみ（降順は <code>.rev</code>、間隔は <code>.step(k)</code>。<a href="#s10">§10</a>）</td></tr>
   <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。0引数メソッドは括弧を省略できる</td></tr>
   <tr><td>矢印</td><td><code>&lt;-</code> <code>-&gt;</code></td><td>型で解決される（下記）。連鎖はエラー</td></tr>
   <tr><td>アドレス</td><td><code>&amp;x</code> <code>*p</code></td><td><code>&amp;</code> は変数・要素・フィールドのアドレスを取り、<code>*</code> はアドレス経由で読み書きする。配列のコピーを避けて関数に書き換えさせたいときの逃げ道。型が確定していてアドレスでない値への <code>*</code> はコンパイルエラー</td></tr>
@@ -1583,14 +1583,15 @@ print(["a", "bb", "ccc"].map(_.len))</pre>
 <h3 id="search-range">Range</h3>
 <p>
   <code>a..b</code> は終端を含まない範囲、<code>a..=b</code> は終端を含む範囲です。値は <code>Range</code> 型で、変数に保持できます。
-  <code>a &gt; b</code> のときは降順になります（並びの集合は昇順の場合と同じで、順序だけが逆です。たとえば <code>5..0</code> は 4, 3, 2, 1, 0）。
-  <code>rev</code> は向きを反転した範囲を返します。フィールド <code>lo</code> / <code>hi</code> / <code>incl</code>（終端を含むなら 1）も読めます。
+  範囲は昇順のみで、<code>a..b</code> は <code>a &gt;= b</code> なら空、<code>a..=b</code> は <code>a &gt; b</code> なら空になります。
+  定数の逆順（<code>5..0</code> など）はコンパイルエラーになり、<code>(0..5).rev</code> を案内します。
+  <code>rev</code> は向きを反転した範囲、<code>step(k)</code> は正の整数 <code>k</code> おきにたどる範囲を返します。フィールド <code>lo</code> / <code>hi</code> / <code>incl</code>（終端を含むなら 1）も読めます。
   <code>Range</code> に <code>__str__</code> は無いので、そのまま出力はできません。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>for i in 5..0 { print(i) }
+<pre>for i in (0..5).rev { print(i) }
 print(99)
 r = 1..4
 for i in r.rev { print(i) }</pre>

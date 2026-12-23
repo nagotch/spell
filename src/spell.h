@@ -714,6 +714,8 @@ struct Node {
     bool idx_normalize_only;
     // 単項 + を 0 + x に脱糖したノード。文字の加算は二項 + のみ。
     bool unary_plus;
+    // `a..b` / `a..=b` から脱糖された Range 構築呼び出し。
+    bool range_sugar;
     // ND_WHILE のときだけ使う: build_range_loop が
     // 書き換えた範囲ループに、値域証明のためのメタデータを記録
     // する。rl_lo / rl_hi はソースの範囲式（カウンタ形では
@@ -729,6 +731,7 @@ struct Node {
     AffForm rl_lo;
     AffForm rl_hi;
     bool rl_incl;
+    bool rl_reverse;
     // カウンタ形（`v@個数`）は上昇方向が確定している
     bool rl_counter;
     // User body of a specialized string scan, after the byte load and cursor increment.

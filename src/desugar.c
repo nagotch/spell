@@ -235,6 +235,7 @@ static void expand_syntax(Node* node) {
         break;
     case ND_RANGE_SUGAR:
         name_call(node, "Range");
+        node->range_sugar = true;
         node->args = node->left_child;
         node->args->next = node->right_child;
         node->right_child->next = create_number_node(node->val);

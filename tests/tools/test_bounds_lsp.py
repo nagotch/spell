@@ -14,7 +14,7 @@ CASES = [
     ('def main() { a = [1, 2]; return a[2]; }', [2]),
     ('def main() { s = "abc"; print(s[3]); }', [3]),
     ('def main() { a = [1, 2]; s = 0; for i in a.len { s = s + a[i + 1]; } return s; }', [2]),
-    ('def main() { a = [1, 2, 3]; for i in 2..=0 { print(a[i + 1]); } }', [3]),
+    ('def main() { a = [1, 2, 3]; for i in (0..=2).rev { print(a[i + 1]); } }', [3]),
     ('def main() { a = [1, 2, 3]; for i in 0..a.len { print(a[i + 1]); } }', [3]),
     ('def main() { a = [1, 2, 3]; n = 3; for i in 0..n { print(a[i + 1]); } }', [3]),
     ('def main() { a = [1, 2, 3]; for i in 10..20 { print(a[i]); } }', [10]),

@@ -4459,6 +4459,21 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
         prepare_boundary_args(node, init, 1);
         apply_borrow_args(node, init, 1);
     }
+    if (node->range_sugar && nargs == 3 && class_has_lang(klass, "range")) {
+        Node* a0 = node->args;
+        Node* a1 = a0 ? a0->next : NULL;
+        Node* a2 = a1 ? a1->next : NULL;
+        long lo_v, hi_v, incl_v;
+        if (a0 && a1 && a2
+                && const_int_value(a0, &lo_v)
+                && const_int_value(a1, &hi_v)
+                && const_int_value(a2, &incl_v)
+                && lo_v > hi_v) {
+            const char* op = incl_v == 1 ? "..=" : "..";
+            error_node(node, "降順の範囲 `%ld%s%ld` は使えません（`(%ld%s%ld).rev` と書いてください）",
+                lo_v, op, hi_v, hi_v, op, lo_v);
+        }
+    }
     return klass->type;
 }
 

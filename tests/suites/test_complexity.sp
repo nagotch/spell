@@ -13,7 +13,7 @@ def triangle(n: int) -> int:
 
 def descending(n: int) -> int:
     total = 0
-    r = (n..=0).rev()
+    r = (0..=n).rev()
     for i in r:
         total += 1
     return total
@@ -85,7 +85,7 @@ def branches(n: int, m: int):
 
 def descending_half_open(n: int) -> int:
     total = 0
-    for i in n..0:
+    for i in (0..n).rev:
         total += 1
     return total
 

@@ -131,7 +131,7 @@ def main():
             # ループに入れば必ず実行される端の周だけが範囲外
             ("end_incl.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@0..=n:\n    <<a[i]\n", 4,
              "ループ変数が範囲の端の値のとき、添え字は対象の範囲外です", 1),
-            ("end_desc.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@n..=0:\n    <<a[i]\n", 4,
+            ("end_desc.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@(0..=n).rev:\n    <<a[i]\n", 4,
              "ループ変数が範囲の端の値のとき、添え字は対象の範囲外です", 1),
             ("end_rev.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@(0..=n).rev:\n    <<a[i]\n", 4,
              "ループ変数が範囲の端の値のとき、添え字は対象の範囲外です", 1),
@@ -181,7 +181,7 @@ def main():
             # 端が配列内、または端の周が実行されると言えない形
             ("end_excl.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@0..n:\n    <<a[i]\n"),
             ("end_count.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@n:\n    <<a[i]\n"),
-            ("end_excl_desc.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@n..0:\n    <<a[i]\n"),
+            ("end_excl_desc.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@(0..n).rev:\n    <<a[i]\n"),
             ("end_guard.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@0..=n:\n    if i < n:\n        <<a[i]\n"),
             ("end_break.sp", ">>n::1<=n<=1e5\na=[0]*n\ni@0..=n:\n    if i == n:\n        break\n    <<a[i]\n"),
             ("end_grown.sp", ">>n::1<=n<=1e5\na=[0]*n\na.append(0)\ni@0..=n:\n    <<a[i]\n"),

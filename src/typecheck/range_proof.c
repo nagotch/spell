@@ -1490,58 +1490,19 @@ static int rp_hypotheses(const RpCtx* ctx, RpHyp* hyps) {
     if (!aff_combine(&d, &ctx->hi, &ctx->lo, -1)) {
         return 0;
     }
-    if (ctx->counter) {
-        // カウンタ形は上昇で確定。前提は「本体が実行されるなら
-        // hi - lo >= 1」
-        hyps[0].lo = ctx->lo;
+    hyps[0].lo = ctx->lo;
+    if (ctx->counter || !ctx->incl) {
         if (!aff_combine(&hyps[0].hi, &ctx->hi, &one, -1)) {
             return 0;
         }
         if (!aff_combine(&hyps[0].assump, &d, &one, -1)) {
             return 0;
         }
-        return 1;
+    } else {
+        hyps[0].hi = ctx->hi;
+        hyps[0].assump = d;
     }
-    AffForm negd, negd1;
-    negd = d;
-    if (!aff_scale(&negd, -1) || !aff_combine(&negd1, &negd, &one, -1)) {
-        return 0;
-    }
-    bool asc_only = aff_prove_ge0(d, NULL, 0);
-    bool desc_only = aff_prove_ge0(negd1, NULL, 0);
-    int n = 0;
-    if (!desc_only) {
-        hyps[n].lo = ctx->lo;
-        if (ctx->incl) {
-            hyps[n].hi = ctx->hi;
-            hyps[n].assump = d;
-        } else {
-            if (!aff_combine(&hyps[n].hi, &ctx->hi, &one, -1)) {
-                return 0;
-            }
-            if (!aff_combine(&hyps[n].assump, &d, &one, -1)) {
-                return 0;
-            }
-        }
-        n++;
-    }
-    if (!asc_only) {
-        if (ctx->incl) {
-            hyps[n].lo = ctx->hi;
-            hyps[n].hi = ctx->lo;
-            hyps[n].assump = negd;
-        } else {
-            // 降順の排他範囲は [hi, lo - 1]（特殊化の実測による。
-            // 値の集合は昇順の [hi, lo) を逆転したもの）
-            hyps[n].lo = ctx->hi;
-            if (!aff_combine(&hyps[n].hi, &ctx->lo, &one, -1)) {
-                return 0;
-            }
-            hyps[n].assump = negd1;
-        }
-        n++;
-    }
-    return n;
+    return 1;
 }
 
 // 0 <= i < a.len のとき、i - a.len の正規化結果は i、
@@ -2411,6 +2372,13 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
             bounds.iter = &ctx->var;
             bounds.hyp = &hyps[h];
             all_inside = rp_index_interval(index, &len, &bounds, &nonnegative);
+            if (!all_inside) {
+                // A completed access can establish the signed count as a lower bound on length.
+                const AffForm* count = rp_clamped_count(&len, facts, guard);
+                all_inside = count && rp_ge(&len, count, &bounds)
+                    && rp_index_interval(index, count, &bounds, &nonnegative)
+                    && nonnegative;
+            }
             all_nonnegative &= all_inside && nonnegative;
         }
         if (all_inside) {
@@ -3798,7 +3766,7 @@ static void rp_record_accesses(Node* e, RpFacts* facts, const RpEffects* guard) 
 }
 
 // Once the dominating access completes, it has completed on iteration
-// zero too. The inclusive range starts at lo in either direction.
+// zero too. This proof applies to inclusive ranges starting at lo.
 static void rp_record_first_read(Node* evaluated, RpFacts* facts, const RpCtx* ctxs,
                                  const RpEffects* guard) {
     const RpCtx* ctx = ctxs;
@@ -4048,9 +4016,7 @@ static void rp_counted_updates(Node* stmt, const RpFacts* entry, RpFacts* exit,
         return;
     }
     AffForm count = stmt->rl_hi;
-    if (!stmt->rl_counter && aff_eq(&count, &(AffForm){0})) {
-        count = stmt->rl_lo;
-    } else if (!aff_eq(&stmt->rl_lo, &(AffForm){0})) {
+    if (!aff_eq(&stmt->rl_lo, &(AffForm){0})) {
         return;
     }
     RpEffects other = {0};
@@ -4447,7 +4413,7 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
             ctx.var_stable = rp_atom_untouched(&ctx.var, &body_effects);
         }
         if (ctx.var_stable) {
-            if (ctx.incl && !body_effects.has_continue
+            if (ctx.incl && !stmt->rl_reverse && !body_effects.has_continue
                     && aff_eq(&ctx.lo, &(AffForm){0}) && user_body
                     && user_body->kind == ND_BLOCK && user_body->body
                     && user_body->body->kind == ND_ASSIGN && !user_body->body->opassign_hoisted
@@ -4984,6 +4950,15 @@ static void bounds_warn_loop(Node* wrapper, Node* loop, const RpFacts* facts) {
         }
         last--;
     } else {
+        while (init && (init->kind == ND_MCALL || init->kind == ND_MEMBER)
+                && init->func && init->func->from_prelude
+                && init->func->len == 3 && !memcmp(init->func->name, "rev", 3)
+                && !init->args) {
+            init = init->left_child;
+        }
+        if (!init || !init->args || !init->args->next) {
+            return;
+        }
         Node* lo = init->args;
         Node* hi = lo->next;
         if (!init->func || !init->func->from_prelude
@@ -4991,14 +4966,12 @@ static void bounds_warn_loop(Node* wrapper, Node* loop, const RpFacts* facts) {
             return;
         }
         if (!loop->rl_incl) {
-            if (first == last) {
+            if (first >= last) {
                 return;
             }
-            if (first < last) {
-                last--;
-            } else {
-                first--;
-            }
+            last--;
+        } else if (first > last) {
+            return;
         }
     }
     // i +/- 定数が両端でオーバーフローしなければ区間内でもしない。

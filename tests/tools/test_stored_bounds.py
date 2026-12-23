@@ -224,9 +224,9 @@ x@s:?x == "1":cnt++
 a = [7; n + 1]
 i@0..=(n-cnt): print(a[i+cnt])
 """
-    assert compile_program(windows) == 1
+    assert compile_program(windows) == 0
     output("1\n1\n", "7\n")
-    bounds_error("1\n11\n")
+    output("1\n11\n", "")
     bounded = windows.replace("i@0", "?cnt<=n: i@0")
     assert compile_program(bounded) == 0
     output("1\n0\n", "7\n7\n")
