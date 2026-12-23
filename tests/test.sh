@@ -25,6 +25,9 @@ compile_spell() {
 }
 
 tests=(
+    # step 281: 反復の複製は抜けるときに解放する。所有していない配列を返す
+    # 形（フィールド・グローバル・条件式）と、要素の持ち出し
+    'g = [[1, 2], [3, 4]]; class C { f: [[int]]; def __init__(self) { self.f = [[5, 6], [7]]; } def get(self) -> [[int]] { return self.f; } } def make(n: int) -> [[int]] { return [[n, n + 1], [n + 2]]; } def first(n: int) -> [int] { for row in make(n) { return row; } return []; } def main() { c = C(); keep: [[int]] = []; last: [int] = []; t = 0; k@300: { for row in g { t += row[0]; } for row in c.get() { keep = [row]; } for row in (c.f if k % 2 == 0 else g) { last = row; } other = [9]; for row in make(k) { row <-> other; t += row[0]; } for x, y in zip(make(k), c.get()) { last = x; keep <- y; } t += first(k)[1] + other[0] + last[0]; for a, b in [([1, k], [2])] { last = a; keep <- b; } } if c.f != [[5, 6], [7]] or g != [[1, 2], [3, 4]] { return 1; } if last != [1, 299] or keep.len != 4 or keep[-1] != [2] { return 2; } return 0 if t == 184800 else 3; }|0'
     # step 280: ジェネリックなクラス内の zip は実体化ごとに別の本体を持つ
     'class Box<T> { a: [T]; def __init__(self, a: [T]) { self.a = a; } def same(self, ro o: [T]) -> bool { for x, y in zip(self.a, o) { if x != y { return false; } } return true; } } def main() { p = Box([mint99(1)]); if !p.same([mint99(1)]) { return 1; } q = Box([1, 2]); if !q.same([1, 2]) or q.same([1, 3]) { return 2; } s = Box(["zebra", "apple"]); if !s.same(["zebra", "apple"]) or s.same(["zebra", "b"]) { return 3; } m = Box([[11, 12], [21]]); if !m.same([[11, 12], [21]]) or m.same([[11], [21]]) { return 4; } return 0; }|0'
     'class W<T> { a: [T]; def __init__(self, a: [T]) { self.a = a; } def last(self) -> [T] { r: [T] = []; r = [v for v in self.a]; for i, v in zip([0, 1], self.a) { r[i] = v; } return r; } } def main() { p = W([1, 2]); q = W(["a"]); if p.last() != [1, 2] or q.last() != ["a"] { return 1; } return 0; }|0'
@@ -3543,6 +3546,10 @@ one_leak_test "def main() { d = Dict<str, [int]>(() -> [int] => []); d[\"k\"] = 
 # トップレベルのループ変数が所有する要素（プロトコル反復で毎回新しい
 # 配列が返る形）もループ終了で解放されること（step 143）
 one_leak_test "class ArrGen { n: int; i: int; def __init__(self, n: int) { self.n = n; self.i = 0; } def __has_next__(self) -> bool { return self.i < self.n; } def __next__(self) -> [int] { self.i = self.i + 1; return [0; 2000]; } } class ArrColl { def __iter__(self) -> ArrGen { return ArrGen(3); } } c = ArrColl(); s = 0; k@20000: row@c: s = s + row[0]; print(s);" "0" 262144
+
+# step 281: 一時配列・ro 配列・zip を回す for が反復の複製を解放すること
+one_leak_test "class G { a: [int]; def __init__(self) { self.a = [1; 1000]; } def get(self) -> [int] { return self.a; } } def main() { g = G(); s = 0; k@100000: { for x in g.get { s += x; break; } } print(s); return 0; }" "100000" 65536
+one_leak_test "def f(ro a: [str], ro b: [int]) -> int { s = 0; for x in a { s += x.len; } for y in b { s += y; } for x, y in zip(a, b) { s += y; } return s; } def main() { a = [\"ab\"; 2000]; b = [1; 2000]; s = 0; k@3000: { s += f(a, b); } k@2000000: { for di, dj in [(0, 1), (1, 0)] { s += di + dj; } } print(s); return 0; }" "28000000" 65536
 
 # step 157 修正 (Luna レビュー P2): 配列内タプルのコピー・解放と、
 # 比較書き換えの退避一時値の解放。どちらも反復で漏れると上限に当たる

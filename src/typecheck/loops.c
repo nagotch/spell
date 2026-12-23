@@ -1023,6 +1023,16 @@ static Node* guard_str_iteration(Node* node, Type* iterable) {
     return pre_stmts;
 }
 
+// 反復の開始時に取った複製（または一時値そのもの）は隠しスロット
+// だけが所有するため、ループのブロックを抜けるときに解放する
+static void drop_snapshot_slot(Node* owner, int off, Type* type) {
+    DropVar* dv = calloc(1, sizeof(DropVar));
+    dv->offset = off;
+    dv->type = type;
+    dv->next = owner->scope_drops;
+    owner->scope_drops = dv;
+}
+
 static void pin_iteration_root(Node* owner, Node* root) {
     while (root->kind == ND_INDEX || (root->kind == ND_MEMBER && !root->func)) {
         root = root->left_child;
@@ -1651,6 +1661,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             check_node(node->els);
         }
         node->kind = ND_BLOCK;
+        if (capture_copy) {
+            drop_snapshot_slot(node, node->offset, iterable);
+        }
         Node* arr_assign = create_node(ND_ASSIGN);
         arr_assign->left_child = borrow_slot_node(node, node->offset);
         // 複製を捕捉する形では、束縛の原則どおり bind_copy で包む
@@ -2196,6 +2209,9 @@ static Type* check_zip_for(Node* node) {
         Node* captured = snapshot ? bind_copy(lane.init, iterable) : lane.init;
         setup_tail->next = make_capture_assign(source_off, captured);
         setup_tail = setup_tail->next;
+        if (snapshot) {
+            drop_snapshot_slot(node, source_off, iterable);
+        }
         int array_off = source_off;
         Type* array = iterable;
         Type* elem = iterable->elem;
