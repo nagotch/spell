@@ -86,23 +86,40 @@ void asm_emit_rt_array_eq(SpellBuiltin builtin) {
 }
 
 void asm_emit_rt_int_array_count(void) {
-    int loop = cg_new_label();
+    int sse_loop = cg_new_label();
+    int tail = cg_new_label();
     int done = cg_new_label();
     int word = layout_word_bytes();
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_COUNT));
     printf("xor eax, eax\n");
     printf("mov rcx, [rdi-%d]\n", word);
-    printf("test rcx, rcx\n");
+    printf("mov rdx, rcx\n");
+    printf("shr rdx, 1\n");
+    printf("jz .L%d\n", tail);
+    printf("movq xmm2, rsi\n");
+    printf("pshufd xmm2, xmm2, 0x44\n");
+    printf("pxor xmm3, xmm3\n");
+    printf(".L%d:\n", sse_loop);
+    printf("movdqu xmm0, [rdi]\n");
+    printf("pcmpeqd xmm0, xmm2\n");
+    printf("movdqa xmm1, xmm0\n");
+    printf("pshufd xmm1, xmm1, 0xb1\n");
+    printf("pand xmm0, xmm1\n");
+    printf("psubq xmm3, xmm0\n");
+    printf("add rdi, %d\n", 2 * word);
+    printf("dec rdx\n");
+    printf("jnz .L%d\n", sse_loop);
+    printf("movdqa xmm0, xmm3\n");
+    printf("psrldq xmm0, %d\n", word);
+    printf("paddq xmm3, xmm0\n");
+    printf("movq rax, xmm3\n");
+    printf(".L%d:\n", tail);
+    printf("test cl, 1\n");
     printf("jz .L%d\n", done);
-    printf("lea rcx, [rdi+rcx*%d]\n", word);
     printf("xor edx, edx\n");
-    printf(".L%d:\n", loop);
     printf("cmp [rdi], rsi\n");
     printf("sete dl\n");
     printf("add rax, rdx\n");
-    printf("add rdi, %d\n", word);
-    printf("cmp rdi, rcx\n");
-    printf("jne .L%d\n", loop);
     printf(".L%d:\nret\n", done);
 }
 
@@ -205,21 +222,35 @@ void asm_emit_rt_int_array_rev(void) {
 
 // rdi = self ([int]), rsi = v (int)。含まれていれば 1、無ければ 0。
 void asm_emit_rt_int_array_contains(void) {
-    int loop = cg_new_label();
+    int sse_loop = cg_new_label();
+    int tail = cg_new_label();
     int found = cg_new_label();
     int not_found = cg_new_label();
     int word = layout_word_bytes();
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_CONTAINS));
     printf("mov rcx, [rdi-%d]\n", word);
-    printf("test rcx, rcx\n");
+    printf("mov rdx, rcx\n");
+    printf("shr rdx, 1\n");
+    printf("jz .L%d\n", tail);
+    printf("movq xmm2, rsi\n");
+    printf("pshufd xmm2, xmm2, 0x44\n");
+    printf(".L%d:\n", sse_loop);
+    printf("movdqu xmm0, [rdi]\n");
+    printf("pcmpeqd xmm0, xmm2\n");
+    printf("movdqa xmm1, xmm0\n");
+    printf("pshufd xmm1, xmm1, 0xb1\n");
+    printf("pand xmm0, xmm1\n");
+    printf("movmskpd eax, xmm0\n");
+    printf("test eax, eax\n");
+    printf("jnz .L%d\n", found);
+    printf("add rdi, %d\n", 2 * word);
+    printf("dec rdx\n");
+    printf("jnz .L%d\n", sse_loop);
+    printf(".L%d:\n", tail);
+    printf("test cl, 1\n");
     printf("jz .L%d\n", not_found);
-    printf("lea rcx, [rdi+rcx*%d]\n", word);
-    printf(".L%d:\n", loop);
     printf("cmp [rdi], rsi\n");
     printf("je .L%d\n", found);
-    printf("add rdi, %d\n", word);
-    printf("cmp rdi, rcx\n");
-    printf("jne .L%d\n", loop);
     printf(".L%d:\n", not_found);
     printf("xor eax, eax\n");
     printf("ret\n");
