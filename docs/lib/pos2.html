@@ -117,9 +117,10 @@
 <p class="lede">二次元座標。リテラル {1, 2} が作る</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class Pos2 { x: int, y: int }</pre>
+<pre>type Pos2 = Pos&lt;2&gt;</pre>
 </figure>
 <p>グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます。</p>
+<p>次元を型引数に取るクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos&lt;2&gt;</code> と同じ型です。<a href="pos3.html">Pos3</a>（<code>Pos&lt;3&gt;</code>）と混ぜた演算・比較・代入はコンパイルエラーになります。</p>
 <h2 id="search-フィールド">フィールド</h2>
 <table>
   <tr><th>名前</th><th>型</th><th>内容</th></tr>
@@ -182,6 +183,18 @@ p = {1, 0}
   <figcaption>出力</figcaption>
 <pre>3
 2</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — Pos&lt;2&gt; と Pos2 は同じ型</figcaption>
+<pre>p: Pos2 = Pos&lt;2&gt;(1, 2)
+q: Pos&lt;2&gt; = Pos2(3, 4)
+&lt;&lt; p + q
+&lt;&lt; p == {1, 2}</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>4 6
+true</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — 距離</figcaption>

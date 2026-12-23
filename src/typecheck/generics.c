@@ -36,6 +36,15 @@ Class* class_of(Type* t) {
     }
 }
 
+Class* layout_class(Type* t) {
+    for (int i = 0; i < t->klass->tparam_count && i < MAX_TPARAMS; i++) {
+        if (t->klass->tparam_is_num[i]) {
+            return class_of(t);
+        }
+    }
+    return t->klass;
+}
+
 #define CLONE_MEMO_MAX 8192
 static Node* memo_orig[CLONE_MEMO_MAX];
 static Node* memo_copy[CLONE_MEMO_MAX];
@@ -43,6 +52,85 @@ static int memo_n = 0;
 
 static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]);
 static Node* clone_node(Node* n, Class* tmpl, Type* targs[]);
+static Node* clone_stmts(Node* list, Class* tmpl, Type* targs[]);
+
+// ---- 数値の型パラメータの条件（step 280） ----
+//
+// `if N == 2 { ... } else { ... }` のように、条件が整数と数値の型
+// パラメータだけでできた `if` は、実体化の時点で成り立つ側だけを残す。
+// 残らない側は型検査もコード生成もされないため、実体によって存在
+// しないフィールド（Pos<2> の z）に触れてよく、実行時の分岐も生まれない
+
+bool tparam_cond_op(BinOp op) {
+    return op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_EQ || op == OP_NE
+        || op == OP_LT || op == OP_LE || op == OP_AND || op == OP_OR;
+}
+
+// 条件を tmpl の型引数 targs で計算する。型パラメータを含むかどうかを
+// uses に立てる。計算できない式（変数や呼び出しを含む）なら false
+static bool eval_tparam_cond(Node* n, Class* tmpl, Type* targs[], long* out, bool* uses) {
+    if (n->kind == ND_NUM || n->kind == ND_BOOL) {
+        *out = n->val;
+        return true;
+    }
+    if (n->kind == ND_TPARAM) {
+        Type var = {.kind = TY_VAR, .name = n->name, .len = n->len};
+        Type* t = subst_type(&var, tmpl, targs);
+        *uses = true;
+        *out = t->val;
+        return t->kind == TY_NUM;
+    }
+    long l;
+    long r;
+    if (n->kind == ND_UNARY && n->op.unop == OP_NOT) {
+        bool ok = eval_tparam_cond(n->left_child, tmpl, targs, &l, uses);
+        *out = !l;
+        return ok;
+    }
+    if (n->kind == ND_SIGN_SUGAR) {
+        bool ok = eval_tparam_cond(n->right_child, tmpl, targs, &r, uses);
+        *out = n->unary_plus ? r : (long)(0UL - (unsigned long)r);
+        return ok;
+    }
+    if (n->kind != ND_BINOP || !tparam_cond_op(n->op.binop)
+            || !eval_tparam_cond(n->left_child, tmpl, targs, &l, uses)
+            || !eval_tparam_cond(n->right_child, tmpl, targs, &r, uses)) {
+        return false;
+    }
+    switch (n->op.binop) {
+        case OP_ADD: *out = (long)((unsigned long)l + (unsigned long)r); break;
+        case OP_SUB: *out = (long)((unsigned long)l - (unsigned long)r); break;
+        case OP_MUL: *out = (long)((unsigned long)l * (unsigned long)r); break;
+        case OP_EQ: *out = l == r; break;
+        case OP_NE: *out = l != r; break;
+        case OP_LT: *out = l < r; break;
+        case OP_LE: *out = l <= r; break;
+        case OP_AND: *out = l && r; break;
+        default: *out = l || r; break;
+    }
+    return true;
+}
+
+// クラス本体の `if` で分かれたメンバが、この実体にあるか
+static bool guard_holds(Node* guard, Class* tmpl, Type* targs[]) {
+    long val = 0;
+    bool uses = false;
+    return !guard || (eval_tparam_cond(guard, tmpl, targs, &val, &uses) && val);
+}
+
+// 実体化の時点で決まる `if` か条件式なら、残る側を taken に入れる
+static bool resolve_tparam_if(Node* n, Class* tmpl, Type* targs[], Node** taken) {
+    if (n->kind != ND_IF && n->kind != ND_CONDITIONAL) {
+        return false;
+    }
+    long val;
+    bool uses = false;
+    if (!eval_tparam_cond(n->cond, tmpl, targs, &val, &uses) || !uses) {
+        return false;
+    }
+    *taken = val ? n->then : n->els;
+    return true;
+}
 
 // 実体化で複製したラムダ。instantiate が関数チェーンへ足す
 static Function* cloned_lambdas;
@@ -101,11 +189,59 @@ static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]) {
         ncap_tail = &nc->next;
     }
     nf->captures = ncap_head;
-    nf->body = clone_node(fn->body, tmpl, targs);
+    nf->body = clone_stmts(fn->body, tmpl, targs);
     cap_map_n = saved_map_n;
     nf->next = cloned_lambdas;
     cloned_lambdas = nf;
     return nf;
+}
+
+// 残った側 taken の文を、外側の並び list の st の位置へ直接つないでも
+// 意味が変わらないか。ブロックの中で始まる変数があると、外側の後続の
+// 変数と置き場所を共有しうるため、ブロックのまま残す
+static bool splice_safe(Node* taken, Node* list, Node* st) {
+    if (!st->next) {
+        return true;
+    }
+    for (Node* t = taken && taken->kind == ND_BLOCK ? taken->body : taken; t; t = t->next) {
+        if (t->kind == ND_RETURN || t->kind == ND_IF) {
+            continue;
+        }
+        if (t->kind != ND_ASSIGN) {
+            return false;
+        }
+        bool known = t->left_child->kind == ND_MEMBER;
+        for (Node* s = list; s != st && t->left_child->kind == ND_LVAR; s = s->next) {
+            known = known || (s->kind == ND_ASSIGN && s->left_child->kind == ND_LVAR
+                && s->left_child->offset == t->left_child->offset);
+        }
+        if (!known) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 文の並びを複製する。実体化で決まった `if` は、残る側の文を並びへ
+// 直接つなぎ、手で書き分けた定義と同じ木にする（本体の形を見る
+// 最適化が、ジェネリックなクラスにも同じように効く）
+static Node* clone_stmts(Node* list, Class* tmpl, Type* targs[]) {
+    Node* head = clone_node(list, tmpl, targs);
+    Node** link = &head;
+    for (Node* st = list; st; st = st->next) {
+        Node* c = *link;
+        Node* taken;
+        if (!resolve_tparam_if(st, tmpl, targs, &taken) || !splice_safe(taken, list, st)) {
+            link = &c->next;
+            continue;
+        }
+        *link = c->body;
+        while (*link) {
+            link = &(*link)->next;
+        }
+        *link = c->next;
+    }
+    return head;
 }
 
 static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
@@ -125,6 +261,27 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
     memo_orig[memo_n] = n;
     memo_copy[memo_n] = c;
     memo_n++;
+    Node* taken;
+    if (n->kind == ND_TPARAM) {
+        Type var = {.kind = TY_VAR, .name = n->name, .len = n->len};
+        c->kind = ND_NUM;
+        c->val = subst_type(&var, tmpl, targs)->val;
+        c->name = NULL;
+        c->len = 0;
+    } else if (resolve_tparam_if(n, tmpl, targs, &taken)) {
+        if (n->kind == ND_CONDITIONAL) {
+            Node* value = clone_node(taken, tmpl, targs);
+            *c = *value;
+        } else {
+            memset(c, 0, sizeof(Node));
+            c->kind = ND_BLOCK;
+            c->tok = n->tok;
+            c->body = taken && taken->kind == ND_BLOCK
+                ? clone_stmts(taken->body, tmpl, targs) : clone_node(taken, tmpl, targs);
+        }
+        c->next = clone_node(n->next, tmpl, targs);
+        return c;
+    }
     c->type = NULL;
     c->func = NULL;
     c->klass = NULL;
@@ -148,7 +305,7 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
     c->els = clone_node(n->els, tmpl, targs);
     c->init = clone_node(n->init, tmpl, targs);
     c->inc = clone_node(n->inc, tmpl, targs);
-    c->body = clone_node(n->body, tmpl, targs);
+    c->body = n->kind == ND_BLOCK ? clone_stmts(n->body, tmpl, targs) : clone_node(n->body, tmpl, targs);
     c->args = clone_node(n->args, tmpl, targs);
     c->named_args = clone_node(n->named_args, tmpl, targs);
     c->next = clone_node(n->next, tmpl, targs);
@@ -157,16 +314,14 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
 
 static Class* instances = NULL;
 
-static void expand_field_offsets(Field* field, Field* original, int* extra) {
+// リストは宣言の逆順なので、末尾（最初の宣言）から順に詰めて並べる。
+// 型引数で幅が変わるフィールドや、実体に無いフィールドの分もここで決まる
+static int place_fields(Field* field) {
     if (!field) {
-        return;
+        return 0;
     }
-    // リストは宣言の逆順。実体化で展開されたフィールドの増分を後続に足す。
-    expand_field_offsets(field->next, original->next, extra);
-    field->offset = original->offset + *extra;
-    if (type_layout_at(field->type, LAYOUT_PLACE_FIELD).inline_active) {
-        *extra += layout_field_bytes(field->type) - layout_field_bytes(original->type);
-    }
+    field->offset = place_fields(field->next);
+    return field->offset + layout_field_bytes(field->type);
 }
 
 Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
@@ -183,6 +338,11 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         }
         if (same) {
             return c;
+        }
+    }
+    for (int i = 0; i < targ_count; i++) {
+        if (tmpl->tparam_is_num[i] && targs[i]->kind == TY_NUM) {
+            check_num_targ(tmpl, i, targs[i]->val, NULL);
         }
     }
     Class* inst = calloc(1, sizeof(Class));
@@ -204,8 +364,18 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
             inst->type->targs[i] = targs[i];
         }
     }
+    // 別名のある実体（Pos2 など）は、エラー表示でも別名で呼ぶ
+    prelude_alias_name(inst->type, &inst->name, &inst->len);
     Field* ftail = NULL;
     for (Field* f = tmpl->fields; f; f = f->next) {
+        if (!guard_holds(f->guard, tmpl, targs)) {
+            continue;
+        }
+        for (Field* g = inst->fields; g; g = g->next) {
+            if (g->len == f->len && !memcmp(g->name, f->name, f->len)) {
+                error_plain("`%s`のフィールド`%.*s`が重複しています", type_text(inst->type), f->len, f->name);
+            }
+        }
         Field* nf = calloc(1, sizeof(Field));
         nf->name = f->name;
         nf->len = f->len;
@@ -218,8 +388,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         }
         ftail = nf;
     }
-    int extra = 0;
-    expand_field_offsets(inst->fields, tmpl->fields, &extra);
+    place_fields(inst->fields);
     inst->next = instances;
     instances = inst;
     Function* tail = functions;
@@ -228,7 +397,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
     }
     Function* clone_start = tail;
     for (Function* fn = functions; fn; fn = fn->next) {
-        if (fn->klass != tmpl) {
+        if (fn->klass != tmpl || !guard_holds(fn->guard, tmpl, targs)) {
             continue;
         }
         Function* nf = calloc(1, sizeof(Function));
@@ -241,7 +410,8 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         nf->param_types[0] = inst->type;
         nf->return_type = subst_type(fn->return_type, tmpl, targs);
         memo_n = 0;
-        nf->body = clone_node(fn->body, tmpl, targs);
+        nf->body = clone_stmts(fn->body, tmpl, targs);
+        nf->guard = NULL;
         tail->next = nf;
         tail = nf;
     }

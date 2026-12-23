@@ -335,6 +335,9 @@ static bool type_cmp(Type* a, Type* b, bool strict) {
         }
         return true;
     }
+    if (a->kind == TY_NUM) {
+        return a->val == b->val;
+    }
     if (a->kind == TY_VAR) {
         return a->len == b->len && !memcmp(a->name, b->name, a->len);
     }
@@ -399,7 +402,16 @@ static char* type_text_write(Type* type, char* p) {
         case TY_VOID:
             p += sprintf(p, "void");
             break;
-        case TY_CLASS:
+        case TY_NUM:
+            p += sprintf(p, "%ld", type->val);
+            break;
+        case TY_CLASS: {
+            char* alias;
+            int alias_len;
+            if (prelude_alias_name(type, &alias, &alias_len)) {
+                p += sprintf(p, "%.*s", alias_len, alias);
+                break;
+            }
             p += sprintf(p, "%.*s", type->klass->len, type->klass->name);
             if (type->targ_count > 0) {
                 p += sprintf(p, "<");
@@ -412,6 +424,7 @@ static char* type_text_write(Type* type, char* p) {
                 p += sprintf(p, ">");
             }
             break;
+        }
         case TY_VAR:
             p += sprintf(p, "%.*s", type->len, type->name);
             break;
@@ -485,6 +498,14 @@ Type* array_type(Type* elem) {
     return t;
 }
 
+// 数値の型引数（step 280）
+Type* num_type(long val) {
+    Type* t = calloc(1, sizeof(Type));
+    t->kind = TY_NUM;
+    t->val = val;
+    return t;
+}
+
 // タプル型（step 157）。要素型の並びは複製して持つ（呼び出し側の
 // 配列は使い捨てでよい）。同一性は構造比較（type_cmp）で決まる
 Type* tuple_type(Type* elems[], int count) {
@@ -549,6 +570,10 @@ static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
                 nt->targ_count = t->targ_count;
                 for (int i = 0; i < t->targ_count; i++) {
                     nt->targs[i] = subst_type_rec(t->targs[i], tmpl, targs);
+                    // `Pos<M>` の M が決まったら、Pos の範囲と照合する
+                    if (t->klass->tparam_is_num[i] && nt->targs[i]->kind == TY_NUM) {
+                        check_num_targ(t->klass, i, nt->targs[i]->val, NULL);
+                    }
                 }
                 return nt;
             }

@@ -18,6 +18,8 @@ syntax keyword spellKeyword return if else elif while for break continue def cla
 syntax keyword spellKeyword in_str in_line yn
 syntax keyword spellOperatorWord in
 syntax keyword spellConstant true false
+" 型の別名 `type 名前 = 型`。type は予約語ではないので、この形だけを拾う
+syntax match spellKeyword "\<type\ze\s\+\h\w*\s*=[^=]"
 
 " 関数定義・呼び出し
 syntax match spellFuncDef "def\s\+\zs\h\w*"

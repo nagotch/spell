@@ -983,12 +983,14 @@ PAGES = [
     "kind": "クラス",
     "group": "座標と範囲",
     "summary": "二次元座標。リテラル {1, 2} が作る",
-    "keywords": ["座標", "二次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
-    "signature": "class Pos2 { x: int, y: int }",
+    "keywords": ["Pos<2>", "Pos<N>", "座標", "二次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
+    "signature": "type Pos2 = Pos<2>",
     "intro": [
         "グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります"
         "（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、"
         "<code>__hash__</code> があるため <a href=\"dict.html\">Dict</a> のキーにできます。",
+        "次元を型引数に取るクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos&lt;2&gt;</code> と同じ型です。"
+        "<a href=\"pos3.html\">Pos3</a>（<code>Pos&lt;3&gt;</code>）と混ぜた演算・比較・代入はコンパイルエラーになります。",
     ],
     "sections": [
         ("h2", "フィールド"),
@@ -1031,6 +1033,11 @@ PAGES = [
             "stdout": "3\n2\n",
         }),
         ("example", {
+            "title": "Pos<2> と Pos2 は同じ型",
+            "code": "p: Pos2 = Pos<2>(1, 2)\nq: Pos<2> = Pos2(3, 4)\n<< p + q\n<< p == {1, 2}",
+            "stdout": "4 6\ntrue\n",
+        }),
+        ("example", {
             "title": "距離",
             "code": "p = {3, -4}\nq = {0, 1}\n<< p.dist2(q)\n<< p.manhattan(q)\n<< p.dist2()\n<< p.manhattan()",
             "stdout": "34\n8\n25\n7\n",
@@ -1051,11 +1058,13 @@ PAGES = [
     "kind": "クラス",
     "group": "座標と範囲",
     "summary": "三次元座標。リテラル {1, 2, 3} が作る",
-    "keywords": ["座標", "三次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
-    "signature": "class Pos3 { x: int, y: int, z: int }",
+    "keywords": ["Pos<3>", "Pos<N>", "座標", "三次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
+    "signature": "type Pos3 = Pos<3>",
     "intro": [
         "<a href=\"pos2.html\">Pos2</a> の三次元版です。式の位置で <code>{1, 2, 3}</code> と書くとこの型のリテラルになります。"
         "要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href=\"dict.html\">Dict</a> のキーにできます。",
+        "定義は <a href=\"pos2.html\">Pos2</a> と共通のクラス <code>Pos&lt;N&gt;</code> で、<code>Pos3</code> は <code>Pos&lt;3&gt;</code> の別名です。"
+        "次元の違う座標と混ぜた演算・比較・代入はコンパイルエラーになります。",
     ],
     "sections": [
         ("h2", "フィールド"),

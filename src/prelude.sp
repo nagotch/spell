@@ -2197,86 +2197,122 @@ class LazySegTree<T, F> {
     }
 }
 
-# 2次元の座標（step 77）。リテラル `{x, y}` はこのクラスの構築への糖衣
-# （step 157 で `(x, y)` から移行した。`(...)` はタプル専用になった）。
-# 演算は要素ごとで、`__eq__` / `__hash__` があるため Dict のキーにも
-# 使える。添字 `p[0]` / `p[1]` は x / y に対応する。グリッド配列への
-# `a[p]` は、型検査が `a[p[0]][p[1]]` へ書き換える
-class Pos2 {
+# 2次元・3次元の座標（step 77、step 280 で1つの定義に統一）。N は
+# 次元で、成分は x / y（3次元なら z も）。リテラル `{x, y}` / `{x, y, z}`
+# は Pos<2> / Pos<3> の構築への糖衣（step 157 で `(x, y)` から移行した。
+# `(...)` はタプル専用になった）。演算は要素ごとで、`__eq__` /
+# `__hash__` があるため Dict のキーにも使える。添字 `p[0]` / `p[1]` /
+# `p[2]` は x / y / z に対応する。グリッド配列への `a[p]` は、型検査が
+# `a[p[0]][p[1]]` へ書き換える。
+# `if N == ...` は実体化の時点で決まり、成り立つ側だけが残る
+class Pos<N: 2..=3> {
     x: int;
     y: int;
+    if N == 3 { z: int; }
 
-    def __init__(self, x: int, y: int) {
-        self.x = x;
-        self.y = y;
+    if N == 2 {
+        def __init__(self, x: int, y: int) {
+            self.x = x;
+            self.y = y;
+        }
+    } else {
+        def __init__(self, x: int, y: int, z: int) {
+            self.x = x;
+            self.y = y;
+            self.z = z;
+        }
     }
 
-    def __add__(self, o: Pos2) -> Pos2 {
-        return Pos2(self.x + o.x, self.y + o.y);
+    def __add__(self, o: Pos<N>) -> Pos<N> {
+        if N == 2 { return Pos<N>(self.x + o.x, self.y + o.y); }
+        else { return Pos<N>(self.x + o.x, self.y + o.y, self.z + o.z); }
     }
 
-    def __sub__(self, o: Pos2) -> Pos2 {
-        return Pos2(self.x - o.x, self.y - o.y);
+    def __sub__(self, o: Pos<N>) -> Pos<N> {
+        if N == 2 { return Pos<N>(self.x - o.x, self.y - o.y); }
+        else { return Pos<N>(self.x - o.x, self.y - o.y, self.z - o.z); }
     }
 
-    def __mul__(self, n: int) -> Pos2 {
-        return Pos2(self.x * n, self.y * n);
+    def __mul__(self, n: int) -> Pos<N> {
+        if N == 2 { return Pos<N>(self.x * n, self.y * n); }
+        else { return Pos<N>(self.x * n, self.y * n, self.z * n); }
     }
 
-    def __eq__(self, o: Pos2) -> bool {
-        return self.x == o.x && self.y == o.y;
+    def __eq__(self, o: Pos<N>) -> bool {
+        if N == 2 { return self.x == o.x && self.y == o.y; }
+        else { return self.x == o.x && self.y == o.y && self.z == o.z; }
     }
 
-    def __ne__(self, o: Pos2) -> bool {
+    def __ne__(self, o: Pos<N>) -> bool {
         return !(self == o);
     }
 
-    # 辞書順（x、次に y）。座標のソートや min / max で使う
-    def __lt__(self, o: Pos2) -> bool {
+    # 辞書順（x、次に y、次に z）。座標のソートや min / max で使う
+    def __lt__(self, o: Pos<N>) -> bool {
         if self.x != o.x { return self.x < o.x; }
-        return self.y < o.y;
+        if N == 2 { return self.y < o.y; }
+        else {
+            if self.y != o.y { return self.y < o.y; }
+            return self.z < o.z;
+        }
     }
 
-    def __le__(self, o: Pos2) -> bool {
+    def __le__(self, o: Pos<N>) -> bool {
         return !(o < self);
     }
 
     # 距離（float が無いので、ユークリッド距離は2乗のまま返す）と
     # マンハッタン距離。引数なしは原点から。あふれは int の演算のまま
     def dist2(self) -> int {
-        return self.x * self.x + self.y * self.y;
+        if N == 2 { return self.x * self.x + self.y * self.y; }
+        else { return self.x * self.x + self.y * self.y + self.z * self.z; }
     }
 
-    def dist2(self, o: Pos2) -> int {
+    def dist2(self, o: Pos<N>) -> int {
         dx = self.x - o.x;
         dy = self.y - o.y;
-        return dx * dx + dy * dy;
+        if N == 2 { return dx * dx + dy * dy; }
+        else {
+            dz = self.z - o.z;
+            return dx * dx + dy * dy + dz * dz;
+        }
     }
 
     def manhattan(self) -> int {
-        return abs(self.x) + abs(self.y);
+        if N == 2 { return abs(self.x) + abs(self.y); }
+        else { return abs(self.x) + abs(self.y) + abs(self.z); }
     }
 
-    def manhattan(self, o: Pos2) -> int {
-        return abs(self.x - o.x) + abs(self.y - o.y);
+    def manhattan(self, o: Pos<N>) -> int {
+        if N == 2 { return abs(self.x - o.x) + abs(self.y - o.y); }
+        else { return abs(self.x - o.x) + abs(self.y - o.y) + abs(self.z - o.z); }
     }
 
     def __hash__(self) -> int {
         h = 5381;
         h = h * 33 + self.x;
         h = h * 33 + self.y;
+        if N == 3 { h = h * 33 + self.z; }
         return h;
     }
 
     def __getitem__(self, i: int) -> int {
         if i == 0 { return self.x; }
-        return self.y;
+        if N == 2 { return self.y; }
+        else {
+            if i == 1 { return self.y; }
+            return self.z;
+        }
     }
 
     def __str__(self) -> str {
-        return f"{self.x} {self.y}";
+        if N == 2 { return f"{self.x} {self.y}"; }
+        else { return f"{self.x} {self.y} {self.z}"; }
     }
 }
+
+type Pos2 = Pos<2>;
+type Pos3 = Pos<3>;
 
 # グリッド移動の方向定数（step 153）。第0成分が行方向（下が +）、
 # 第1成分が列方向（右が +）。DIR4 は上下左右の4方向、DIR8 は斜めを
@@ -2285,89 +2321,6 @@ class Pos2 {
 # 定数そのものは汚れない
 DIR4: [Pos2] = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
 DIR8: [Pos2] = [{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}];
-
-# 3次元の座標（step 77）。Pos2 の3要素版で、リテラルは `{x, y, z}`
-# （step 157 で `(x, y, z)` から移行）
-class Pos3 {
-    x: int;
-    y: int;
-    z: int;
-
-    def __init__(self, x: int, y: int, z: int) {
-        self.x = x;
-        self.y = y;
-        self.z = z;
-    }
-
-    def __add__(self, o: Pos3) -> Pos3 {
-        return Pos3(self.x + o.x, self.y + o.y, self.z + o.z);
-    }
-
-    def __sub__(self, o: Pos3) -> Pos3 {
-        return Pos3(self.x - o.x, self.y - o.y, self.z - o.z);
-    }
-
-    def __mul__(self, n: int) -> Pos3 {
-        return Pos3(self.x * n, self.y * n, self.z * n);
-    }
-
-    def __eq__(self, o: Pos3) -> bool {
-        return self.x == o.x && self.y == o.y && self.z == o.z;
-    }
-
-    def __ne__(self, o: Pos3) -> bool {
-        return !(self == o);
-    }
-
-    # 辞書順（x、次に y、次に z）。Pos2 と同じ線引き
-    def __lt__(self, o: Pos3) -> bool {
-        if self.x != o.x { return self.x < o.x; }
-        if self.y != o.y { return self.y < o.y; }
-        return self.z < o.z;
-    }
-
-    def __le__(self, o: Pos3) -> bool {
-        return !(o < self);
-    }
-
-    # Pos2 と同じ距離の組
-    def dist2(self) -> int {
-        return self.x * self.x + self.y * self.y + self.z * self.z;
-    }
-
-    def dist2(self, o: Pos3) -> int {
-        dx = self.x - o.x;
-        dy = self.y - o.y;
-        dz = self.z - o.z;
-        return dx * dx + dy * dy + dz * dz;
-    }
-
-    def manhattan(self) -> int {
-        return abs(self.x) + abs(self.y) + abs(self.z);
-    }
-
-    def manhattan(self, o: Pos3) -> int {
-        return abs(self.x - o.x) + abs(self.y - o.y) + abs(self.z - o.z);
-    }
-
-    def __hash__(self) -> int {
-        h = 5381;
-        h = h * 33 + self.x;
-        h = h * 33 + self.y;
-        h = h * 33 + self.z;
-        return h;
-    }
-
-    def __getitem__(self, i: int) -> int {
-        if i == 0 { return self.x; }
-        if i == 1 { return self.y; }
-        return self.z;
-    }
-
-    def __str__(self) -> str {
-        return f"{self.x} {self.y} {self.z}";
-    }
-}
 
 # 素集合データ構造（Union-Find、step 120）。経路圧縮つきの find と
 # サイズ基準の union（union by size）で、操作はほぼ定数時間になる

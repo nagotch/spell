@@ -117,9 +117,10 @@
 <p class="lede">三次元座標。リテラル {1, 2, 3} が作る</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class Pos3 { x: int, y: int, z: int }</pre>
+<pre>type Pos3 = Pos&lt;3&gt;</pre>
 </figure>
 <p><a href="pos2.html">Pos2</a> の三次元版です。式の位置で <code>{1, 2, 3}</code> と書くとこの型のリテラルになります。要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href="dict.html">Dict</a> のキーにできます。</p>
+<p>定義は <a href="pos2.html">Pos2</a> と共通のクラス <code>Pos&lt;N&gt;</code> で、<code>Pos3</code> は <code>Pos&lt;3&gt;</code> の別名です。次元の違う座標と混ぜた演算・比較・代入はコンパイルエラーになります。</p>
 <h2 id="search-フィールド">フィールド</h2>
 <table>
   <tr><th>名前</th><th>型</th><th>内容</th></tr>

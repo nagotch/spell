@@ -11,7 +11,6 @@ Node* create_number_node(long num);
 
 // types.c
 bool type_equals(Type* a, Type* b);
-bool type_strict_equals(Type* a, Type* b);
 char* type_text(Type* type);
 void record_global_type(Node* node, Type* type);
 Type* subst_type(Type* t, Class* tmpl, Type* targs[]);
@@ -58,7 +57,6 @@ int exit_depth_of(Node* node);
 bool is_discard_target(Node* t);
 Node* iter_slot_node(Node* for_node);
 Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
-int pos_dim(Class* klass);
 void reject_void_value(Node* node, Type* t);
 Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
 Node* tc_slot_node(int off, Type* type, Token* tok);

@@ -1106,6 +1106,66 @@ a 7
 7 y</pre>
 </figure>
 
+<h3 id="search-数値の型パラメータ">数値の型パラメータ</h3>
+<p>
+  型パラメータは、型の代わりに整数も受け取れます（step 280）。<code>&lt;N: int&gt;</code> は 0 以上の整数を、<code>&lt;N: 2..=3&gt;</code> のように範囲を書くとその範囲の整数だけを受け取ります。
+  型引数には整数リテラルか、外側のクラスの数値の型パラメータを書きます（<code>N + 1</code> のような計算は書けません）。
+  値の違う実体は別の型なので、混ぜるとコンパイルエラーになります。型を取るパラメータとは <code>&lt;T, N: int&gt;</code> のように併用できます。
+</p>
+<p>
+  クラスの中では <code>N</code> を <code>int</code> の定数として式に書けます（代入はできません）。
+  条件が整数と数値の型パラメータだけでできた <code>if</code> は実体ごとにコンパイル時に決まり、成り立つ側だけが残ります。
+  残らない側は型検査もされないため、その実体に無いフィールドに触れていてもかまわず、実行時の分岐も生まれません。
+  同じ <code>if</code> はクラス本体にも書け、フィールドとメソッドを実体ごとに出し分けられます。
+  条件に使えるのは <code>+</code> <code>-</code> <code>*</code>、比較、<code>and</code> / <code>or</code> / <code>not</code> です。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 長さが型に入った配列と、実体ごとのフィールド</figcaption>
+<pre>class Vec&lt;N: 1..=3&gt; {
+    d: [int]
+    if N == 3 { name: str }
+    def __init__(self) {
+        self.d = [N; N]
+        if N == 3 { self.name = "xyz" }
+    }
+    def dot(self, o: Vec&lt;N&gt;) -&gt; int {
+        s = 0
+        for i in N { s += self.d[i] * o.d[i] }
+        return s
+    }
+}
+v = Vec&lt;3&gt;()
+print(v.dot(v), v.name)
+print(Vec&lt;2&gt;().dot(Vec&lt;2&gt;()))</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>27 xyz
+8</pre>
+</figure>
+
+<h3 id="search-型の別名">型の別名</h3>
+<p>
+  トップレベルの <code>type 名前 = 型</code> は、型に別の名前を付けます（step 280）。新しい型は作られず、別名と元の型はどこでも入れ替えられます。
+  別名は宣言より前でも使え、クラスを指す別名は <code>Cell(1, 2)</code> のように構築にも使えます。別名に型引数は付けられません。
+  prelude の <code>Pos2</code> と <code>Pos3</code> は <code>type Pos2 = Pos&lt;2&gt;</code>、<code>type Pos3 = Pos&lt;3&gt;</code> と定義されています。
+  <code>type</code> は予約語ではなく、変数名などにもそのまま使えます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>type Cell = Pos&lt;2&gt;
+type Grid = [[int]]
+def at(g: Grid, c: Cell) -&gt; int { return g[c] }
+p: Pos2 = Cell(1, 0)
+print(p, at([[1, 2], [3, 4]], p))</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 0 3</pre>
+</figure>
+
 <h2 id="s09"><span class="no">09</span>組み込み型（基本）</h2>
 <p>
   起動時に読み込まれる prelude が定義する型です。メソッドのうち引数を取らないものは、呼び出しの括弧を省略できます（例: <code>a.len</code>）。
@@ -1736,6 +1796,8 @@ print(y, q.to_array())</pre>
 <h3 id="search-pos2-pos3-座標">Pos2 / Pos3 — 座標</h3>
 <p>
   グリッド上の座標を表すクラスです。<code>Pos2</code> はフィールド <code>x: int</code>、<code>y: int</code>、<code>Pos3</code> はそれに <code>z: int</code> を加えたものを持ちます。
+  どちらも次元を数値の型引数に取る1つのクラス <code>Pos&lt;N&gt;</code> の別名で、<code>Pos2</code> と <code>Pos&lt;2&gt;</code>、<code>Pos3</code> と <code>Pos&lt;3&gt;</code> は同じ型です（§08）。
+  次元の違う座標どうしの演算・比較・代入はコンパイルエラーになります。<code>N</code> は 2 か 3 だけです。
   式の位置で <code>{1, 2}</code> と書くと <code>Pos2</code>、<code>{1, 2, 3}</code> と書くと <code>Pos3</code> のリテラルになります（糖衣集の「式の糖衣」参照）。<code>(1, 2)</code> はタプルであり、座標ではありません。
   要素ごとの <code>+</code> / <code>-</code>、<code>int</code> とのスカラー倍 <code>*</code>、等価性 <code>==</code> / <code>!=</code>、辞書順の <code>&lt;</code> / <code>&lt;=</code>（x、次に y、次に z の順で比較）、添字 <code>p[0]</code>（x が 0）を備え、
   <code>__hash__</code> があるため <code>Dict</code> のキーにできます。文字列化は空白区切り（<code>"1 2"</code> / <code>"1 2 3"</code>）です。
@@ -2062,6 +2124,7 @@ false 0</pre>
   <code>def</code> <code>class</code> <code>if</code> <code>elif</code> <code>else</code> <code>while</code> <code>for</code> <code>break</code> <code>continue</code> <code>return</code> <code>in</code> <code>in_str</code> <code>in_line</code> <code>yn</code> <code>fn</code>
   の16語です。これらは識別子として使えません（変数名・関数名・フィールド名・メソッド名のどれにも使えません）。
   <code>in</code> は <code>for x in ...</code> のキーワードと、入力を読む式の両方に使われます。
+  <code>type</code> もキーワードではなく、トップレベルの <code>type 名前 = 型</code> の形でのみ型の別名の宣言として読まれます（§08）。
   <code>memo</code> はキーワードではなく文脈キーワードで、<code>memo def</code> の形でのみ自動メモ化の印として読まれ、
   それ以外では通常の識別子として使えます（§05）。
 </p>
@@ -2077,7 +2140,7 @@ false 0</pre>
   <tr><td><code>for</code> の反復対象</td><td><code>for x in 式: [int] = ...</code></td><td>まれなケース用の任意注釈</td></tr>
 </table>
 <p>
-  型名の綴り: <code>int</code>、<code>bool</code>、<code>str</code>、<code>[T]</code>、<code>fn(A) -&gt; B</code>、クラス名（型引数つきは <code>Dict&lt;str, int&gt;</code>）。
+  型名の綴り: <code>int</code>、<code>bool</code>、<code>str</code>、<code>[T]</code>、<code>fn(A) -&gt; B</code>、クラス名（型引数つきは <code>Dict&lt;str, int&gt;</code>、<code>Pos&lt;2&gt;</code>）、型の別名。
   注釈は代入のときだけ書けます（再代入に注釈は付けられません）。
 </p>
 
@@ -2095,7 +2158,7 @@ false 0</pre>
   <tr><td>関数の戻り値</td><td>非 <code>void</code> の関数は全経路で <code>return</code> が必須で、値を返さず末尾へ落ちる経路はコンパイルエラー（<code>main</code> は末尾で 0、<code>__init__</code> は構築したインスタンス）</td></tr>
   <tr><td>整数オーバーフロー</td><td>2の補数で巻き戻る（エラーにはならない）</td></tr>
   <tr><td>引数の上限</td><td>関数は引数6つまで。超えるとエラー</td></tr>
-  <tr><td>型引数の上限</td><td>ジェネリクスの型パラメータは4つまで</td></tr>
+  <tr><td>型引数の上限</td><td>ジェネリクスの型パラメータは、型と数値を合わせて4つまで</td></tr>
   <tr><td>入力の形式</td><td><code>in</code> は空白を読み飛ばさない（§13）。入力が尽きた後の読み取りは不定</td></tr>
   <tr><td>フレーム配列の寿命</td><td>配列リテラルはヒープに作られ、フィールドへの代入でも複製されるため、関数の終了後に宙に浮くことはない</td></tr>
 </table>
