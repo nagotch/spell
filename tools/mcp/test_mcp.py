@@ -173,9 +173,50 @@ def main() -> int:
             hov,
         )
 
-        # 8. Unknown method returns JSON-RPC error
+        # 8. Unknown method / tool return JSON-RPC errors
         unknown = request("does/not/exist")
         check("unknown method returns -32601", unknown.get("error", {}).get("code") == -32601, unknown)
+        no_tool = request("tools/call", {"name": "nope", "arguments": {}})
+        check("unknown tool returns -32602", no_tool.get("error", {}).get("code") == -32602, no_tool)
+
+        # 9. 2026-07-28: stateless requests with _meta
+        def meta(version="2026-07-28"):
+            return {
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }
+
+        disc = request("server/discover", {"_meta": meta()}).get("result", {})
+        check(
+            "server/discover",
+            disc.get("resultType") == "complete"
+            and disc.get("supportedVersions") == ["2026-07-28"]
+            and "tools" in disc.get("capabilities", {})
+            and disc.get("ttlMs", -1) >= 0
+            and disc.get("cacheScope") == "public",
+            disc,
+        )
+        listed = request("tools/list", {"_meta": meta()}).get("result", {})
+        check(
+            "modern tools/list has resultType and cache fields",
+            listed.get("resultType") == "complete" and "ttlMs" in listed and "cacheScope" in listed,
+            listed,
+        )
+        called = request(
+            "tools/call",
+            {"_meta": meta(), "name": "spell_run", "arguments": {"source": "print(1)"}},
+        ).get("result", {})
+        check("modern tools/call", called.get("resultType") == "complete" and not called.get("isError"), called)
+        bad_ver = request("tools/list", {"_meta": meta("1900-01-01")}).get("error", {})
+        check(
+            "unsupported version returns -32022",
+            bad_ver.get("code") == -32022 and bad_ver.get("data", {}).get("supported") == ["2026-07-28"],
+            bad_ver,
+        )
+        no_caps = request(
+            "tools/list", {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+        ).get("error", {})
+        check("missing _meta field returns -32602", no_caps.get("code") == -32602, no_caps)
     finally:
         proc.stdin.close()
         proc.wait(timeout=5)

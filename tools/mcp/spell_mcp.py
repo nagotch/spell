@@ -35,13 +35,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 SERVER_NAME = "spell-mcp"
-SERVER_VERSION = "0.1.0"
-DEFAULT_PROTOCOL_VERSION = "2024-11-05"
-SUPPORTED_PROTOCOL_VERSIONS = {
-    "2024-11-05",
-    "2025-03-26",
-    "2025-06-18",
-}
+SERVER_VERSION = "0.2.0"
+# 2026-07-28 以降は initialize が無く、各リクエストの _meta が版を名乗る。
+# それより前のクライアント向けに initialize も残す（仕様の dual-era サーバー）。
+MODERN_PROTOCOL_VERSIONS = ["2026-07-28"]
+LEGACY_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+META_PREFIX = "io.modelcontextprotocol/"
+SERVER_INFO = {"name": SERVER_NAME, "version": SERVER_VERSION}
 
 REPO_ROOT = Path(
     os.environ.get("SPELL_REPO_ROOT", Path(__file__).resolve().parents[2])
@@ -1053,7 +1053,7 @@ def call_tool(name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
             is_prelude=arguments.get("is_prelude", False),
             include_semantic_token=arguments.get("include_semantic_token", True),
         )
-    raise KeyError(f"未知のツールです: {name}")
+    raise AssertionError(f"TOOLS にあるのに未実装です: {name}")
 
 
 # ===== MCP stdio server loop =====
@@ -1067,14 +1067,11 @@ def respond_ok(req_id: Any, result: Any) -> None:
     write_json({"jsonrpc": "2.0", "id": req_id, "result": result})
 
 
-def respond_err(req_id: Any, code: int, message: str) -> None:
-    write_json(
-        {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "error": {"code": code, "message": message},
-        }
-    )
+def respond_err(req_id: Any, code: int, message: str, data: Any = None) -> None:
+    error = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
+    write_json({"jsonrpc": "2.0", "id": req_id, "error": error})
 
 
 def handle_message(msg: Dict[str, Any]) -> None:
@@ -1082,75 +1079,90 @@ def handle_message(msg: Dict[str, Any]) -> None:
     req_id = msg.get("id")
     params = msg.get("params") or {}
 
-    if not isinstance(method, str):
+    if not isinstance(method, str) or not isinstance(params, dict):
         if req_id is not None:
             respond_err(req_id, -32600, "Invalid Request")
         return
 
-    # Notifications have no id
+    # Notifications have no id.
+    # ponytail: 逐次処理なので notifications/cancelled は無視する。
+    # 実行は最長 30 秒で打ち切られる。並行実行が要るならスレッドにする。
     if req_id is None:
         return
 
-    if method == "initialize":
-        requested = params.get("protocolVersion")
-        version = (
-            requested
-            if requested in SUPPORTED_PROTOCOL_VERSIONS
-            else DEFAULT_PROTOCOL_VERSION
-        )
-        respond_ok(
-            req_id,
+    meta = params.get("_meta")
+    meta = meta if isinstance(meta, dict) else {}
+    version = meta.get(META_PREFIX + "protocolVersion")
+    modern = version is not None or method == "server/discover"
+
+    def reply(result: Dict[str, Any]) -> None:
+        if modern:
+            result = {
+                "resultType": "complete",
+                **result,
+                "_meta": {META_PREFIX + "serverInfo": SERVER_INFO},
+            }
+        respond_ok(req_id, result)
+
+    if modern:
+        if not isinstance(version, str) or not isinstance(
+            meta.get(META_PREFIX + "clientCapabilities"), dict
+        ):
+            respond_err(req_id, -32602, "Invalid params: missing required _meta fields")
+            return
+        if version not in MODERN_PROTOCOL_VERSIONS:
+            respond_err(
+                req_id,
+                -32022,
+                "Unsupported protocol version",
+                {"supported": MODERN_PROTOCOL_VERSIONS, "requested": version},
+            )
+            return
+
+    # tools はプロセス内で変わらない
+    cache = {"ttlMs": 3600000, "cacheScope": "public"} if modern else {}
+
+    if method == "server/discover":
+        reply(
             {
-                "protocolVersion": version,
+                "supportedVersions": MODERN_PROTOCOL_VERSIONS,
                 "capabilities": {"tools": {}},
-                "serverInfo": {
-                    "name": SERVER_NAME,
-                    "version": SERVER_VERSION,
-                },
-            },
+                **cache,
+            }
         )
-    elif method == "ping":
-        respond_ok(req_id, {})
+    elif method == "initialize" and not modern:
+        requested = params.get("protocolVersion")
+        reply(
+            {
+                "protocolVersion": requested
+                if requested in LEGACY_PROTOCOL_VERSIONS
+                else LEGACY_PROTOCOL_VERSIONS[0],
+                "capabilities": {"tools": {}},
+                "serverInfo": SERVER_INFO,
+            }
+        )
+    elif method == "ping" and not modern:
+        reply({})
     elif method == "tools/list":
-        respond_ok(req_id, {"tools": TOOLS})
+        reply({"tools": TOOLS, **cache})
     elif method == "tools/call":
         name = params.get("name")
-        arguments = params.get("arguments") or {}
+        arguments = params.get("arguments", {})
         if not isinstance(name, str) or not isinstance(arguments, dict):
             respond_err(req_id, -32602, "Invalid tools/call params")
             return
+        if name not in {t["name"] for t in TOOLS}:
+            respond_err(req_id, -32602, f"Unknown tool: {name}")
+            return
         try:
-            payload = call_tool(name, arguments)
-            respond_ok(
-                req_id,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(payload, ensure_ascii=False, indent=2),
-                        }
-                    ],
-                    "isError": False,
-                },
-            )
-        except KeyError as exc:
-            respond_err(req_id, -32601, str(exc))
+            text = json.dumps(call_tool(name, arguments), ensure_ascii=False, indent=2)
+            is_error = False
         except Exception as exc:
-            respond_ok(
-                req_id,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(
-                                {"error": f"{type(exc).__name__}: {exc}"},
-                                ensure_ascii=False,
-                            ),
-                        }
-                    ],
-                    "isError": True,
-                },
+            text = json.dumps(
+                {"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False
             )
+            is_error = True
+        reply({"content": [{"type": "text", "text": text}], "isError": is_error})
     else:
         respond_err(req_id, -32601, f"Method not found: {method}")
 
