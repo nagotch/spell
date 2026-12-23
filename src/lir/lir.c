@@ -1254,9 +1254,11 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
                             }
                         } else if (ret_next && rhs_imm && sr1 != REG_NONE &&
-                                   (rval == 2 || rval == 3 || rval == 5 || rval == 9)) {
+                                   (rval == 2 || rval == 3 || rval == 4 || rval == 5 || rval == 8 || rval == 9)) {
                             if (rval == 2) {
                                 fprintf(out, "lea rax, [%s + %s]\n", reg_names64[sr1], reg_names64[sr1]);
+                            } else if (rval == 4 || rval == 8) {
+                                fprintf(out, "lea rax, [%s*%ld]\n", reg_names64[sr1], rval);
                             } else {
                                 fprintf(out, "lea rax, [%s + %s*%ld]\n", reg_names64[sr1], reg_names64[sr1], rval - 1);
                             }
@@ -1270,10 +1272,14 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             fprintf(out, "imul rax, [rbp-%d], %ld\n", ra->vreg_spill[lv], rval);
                             emit_epilogue(out, ra, need_frame);
                             i = i->next;
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 == dr && rval == -1) {
+                            fprintf(out, "neg %s\n", reg_names64[dr]);
                         } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE &&
-                                   (rval == 2 || rval == 3 || rval == 5 || rval == 9)) {
+                                   (rval == 2 || rval == 3 || rval == 4 || rval == 5 || rval == 8 || rval == 9)) {
                             if (rval == 2) {
                                 fprintf(out, "lea %s, [%s + %s]\n", reg_names64[dr], reg_names64[sr1], reg_names64[sr1]);
+                            } else if (rval == 4 || rval == 8) {
+                                fprintf(out, "lea %s, [%s*%ld]\n", reg_names64[dr], reg_names64[sr1], rval);
                             } else {
                                 fprintf(out, "lea %s, [%s + %s*%ld]\n", reg_names64[dr], reg_names64[sr1], reg_names64[sr1], rval - 1);
                             }
