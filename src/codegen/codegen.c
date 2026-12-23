@@ -3810,10 +3810,22 @@ static void gen_rax_enum_make(Node* node) {
     printf("mov qword ptr [rax], %ld\n", node->val);
     if (np > 0) {
         emit_push("rax");
+        bool rcx_valid = false;
         int i = 0;
         for (Node* a = node->args; a; a = a->next, i++) {
+            long imm = 0;
+            bool is_float = (a->type && a->type->kind == TY_FLOAT);
+            if (!is_float && cg_array_imm_elem(a, &imm)) {
+                if (!rcx_valid) {
+                    printf("mov rcx, [rsp]\n");
+                    rcx_valid = true;
+                }
+                printf("mov qword ptr [rcx+%d], %ld\n", (1 + i) * layout_word_bytes(), imm);
+                continue;
+            }
             gen_rax(a);
             printf("mov rcx, [rsp]\n");
+            rcx_valid = true;
             printf("mov [rcx+%d], rax\n", (1 + i) * layout_word_bytes());
         }
         emit_pop("rax");
@@ -3846,16 +3858,28 @@ static void gen_rax_copy(Node* node) {
 // 親の領域で直接構築し、場所からのコピーもそこへ書き込む。
 static void gen_tuple_components(Node* node, int base) {
     Type* type = node->type;
+    bool rcx_valid = false;
     int i = 0;
     for (Node* e = node->args; e; e = e->next, i++) {
         int slot = base + layout_tuple_component_offset(i);
         Type* elem = type->elems[i];
         if (elem->kind != TY_TUPLE) {
+            long imm = 0;
+            if (elem->kind != TY_FLOAT && cg_array_imm_elem(e, &imm)) {
+                if (!rcx_valid) {
+                    printf("mov rcx, [rsp]\n");
+                    rcx_valid = true;
+                }
+                printf("mov qword ptr [rcx + %d], %ld\n", slot, imm);
+                continue;
+            }
             gen_rax(e);
             printf("mov rcx, [rsp]\n");
+            rcx_valid = true;
             printf("mov [rcx + %d], rax\n", slot);
             continue;
         }
+        rcx_valid = false;
 
         int payload = layout_tuple_payload_offset(type, i);
         if (e->kind == ND_TUPLE) {
