@@ -506,15 +506,55 @@ static char* read_file(char* src_name) {
     if (!fp) {
         error_plain("ファイル`%s`を開けませんでした", src_name);
     }
-    fseek(fp, 0, SEEK_END);
-    long size = ftell(fp);
-    rewind(fp);
-    char* src = malloc(size + 1);
-    int read_size = fread(src, 1, size, fp);
-    if (read_size != size) {
-        error_plain("ファイル`%s`から%ldバイト読み取る予定でしたが、%ldバイトを読み取りました", src_name, size, read_size);
+    if (fseek(fp, 0, SEEK_END) == 0) {
+        long size = ftell(fp);
+        if (size >= 0) {
+            rewind(fp);
+            char* src = malloc((size_t)size + 1);
+            if (!src) {
+                fclose(fp);
+                error_plain("ファイル`%s`用のメモリを確保できませんでした", src_name);
+            }
+            size_t read_size = fread(src, 1, (size_t)size, fp);
+            if (read_size != (size_t)size) {
+                fclose(fp);
+                error_plain("ファイル`%s`から%ldバイト読み取る予定でしたが、%zuバイトを読み取りました", src_name, size, read_size);
+            }
+            src[size] = '\0';
+            fclose(fp);
+            return src;
+        }
     }
-    src[size] = '\0';
+    size_t cap = 4096;
+    size_t len = 0;
+    char* src = malloc(cap);
+    if (!src) {
+        fclose(fp);
+        error_plain("ファイル`%s`用のメモリを確保できませんでした", src_name);
+    }
+    for (;;) {
+        if (len + 1 >= cap) {
+            cap *= 2;
+            char* next = realloc(src, cap);
+            if (!next) {
+                free(src);
+                fclose(fp);
+                error_plain("ファイル`%s`用のメモリを確保できませんでした", src_name);
+            }
+            src = next;
+        }
+        size_t n = fread(src + len, 1, cap - len - 1, fp);
+        len += n;
+        if (n == 0) {
+            if (ferror(fp)) {
+                free(src);
+                fclose(fp);
+                error_plain("ファイル`%s`の読み取り中にエラーが発生しました", src_name);
+            }
+            break;
+        }
+    }
+    src[len] = '\0';
     fclose(fp);
     return src;
 }
