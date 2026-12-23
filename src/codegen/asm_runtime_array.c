@@ -823,12 +823,11 @@ static void emit_rt_rangesum(void) {
 // 捨てる）。rdi = 0 は記述子の読み飛ばしだけを行う
 static void emit_rt_rangesum_disable(void) {
     printf("__rt_spell_rs_disable:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
     printf("push r14\n");
+    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov r12, rsi\n");
     printf("movzx eax, byte ptr [r12]\n");
@@ -912,11 +911,11 @@ static void emit_rt_rangesum_disable(void) {
     printf("lea rsi, [r12+1]\n");
     printf("call __rt_spell_rs_disable\n");
     printf(".Lrsd_ret:\n");
+    printf("add rsp, 8\n");
     printf("pop r14\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 

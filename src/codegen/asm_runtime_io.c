@@ -16,10 +16,9 @@
 // 入力 rdi = [char] 配列、出力 rax = バイト列、rdx = 長さ
 static void emit_rt_chars_to_bytes(void) {
     printf("__rt_spell_chars_to_bytes:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
+    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
     printf("lea rdi, [r12+1]\n");
@@ -33,9 +32,9 @@ static void emit_rt_chars_to_bytes(void) {
     printf(".Lrt_c2b_done:\n");
     printf("mov byte ptr [rax+r12], 0\n");
     printf("mov rdx, r12\n");
+    printf("add rsp, 8\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 

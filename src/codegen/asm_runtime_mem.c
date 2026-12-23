@@ -406,12 +406,11 @@ static void emit_rt_free_array(void) {
     printf(".Lrt_free_ret:\n");
     printf("ret\n");
     printf(".Lrt_free_nested:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r14\n");
     printf("push r15\n");
+    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov r15, rsi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
@@ -420,8 +419,7 @@ static void emit_rt_free_array(void) {
     printf("cmp r14, r12\n");
     printf("jae .Lrt_free_block\n");
     printf("mov rdi, [rbx+r14*%d]\n", layout_word_bytes());
-    printf("mov rsi, r15\n");
-    printf("sub rsi, 1\n");
+    printf("lea rsi, [r15-1]\n");
     printf("call __rt_spell_free_array\n");
     printf("inc r14\n");
     printf("jmp .Lrt_free_loop\n");
@@ -439,11 +437,11 @@ static void emit_rt_free_array(void) {
     // 手書きヘルパ内の呼び出しは自前で整列済み（emit_call 系は
     // 利用者関数の stack_depth を見るため使わない）
     printf("call free\n");
+    printf("add rsp, 8\n");
     printf("pop r15\n");
     printf("pop r14\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 
@@ -873,8 +871,7 @@ void asm_emit_tuple_alloc_report(void) {
         "boundary_box",
     };
     printf("__spell_tuple_alloc_report:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
+    printf("sub rsp, 8\n");
     for (int i = 0; i < TUPLE_ALLOC_CATEGORY_COUNT; i++) {
         printf("mov rdi, 2\n");
         printf("lea rsi, [rip + __spell_tuple_alloc_fmt_%d]\n", i);
@@ -883,7 +880,7 @@ void asm_emit_tuple_alloc_report(void) {
         printf("xor eax, eax\n");
         printf("call dprintf\n");
     }
-    printf("pop rbp\n");
+    printf("add rsp, 8\n");
     printf("ret\n");
     for (int i = 0; i < TUPLE_ALLOC_CATEGORY_COUNT; i++) {
         char fmt[128];
