@@ -1161,7 +1161,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
                             fprintf(out, "cmp %s, rcx\n", lhs_name);
                         }
-                        // Fuse compare + conditional branch directly into cmp / jcc!
+                        // Fuse compare + (optional not) + conditional branch directly into cmp / jcc!
                         if (i->next && i->next->op == LIR_CONDBR &&
                             i->next->src_vreg == i->dst_vreg &&
                             i->dst_vreg >= 0 && i->dst_vreg < nv &&
@@ -1175,6 +1175,27 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 fprintf(out, "%s .L%d\n", lir_jcc(op, false), tb->label_id);
                             } else {
                                 if (tb) fprintf(out, "%s .L%d\n", lir_jcc(op, false), tb->label_id);
+                                if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+                            }
+                            i = br;
+                        } else if (i->next && i->next->op == LIR_UNARY &&
+                                   i->next->unop == OP_NOT &&
+                                   i->next->src_vreg == i->dst_vreg &&
+                                   i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                                   use_cnt[i->dst_vreg] == 1 &&
+                                   i->next->next && i->next->next->op == LIR_CONDBR &&
+                                   i->next->next->src_vreg == i->next->dst_vreg &&
+                                   i->next->dst_vreg >= 0 && i->next->dst_vreg < nv &&
+                                   use_cnt[i->next->dst_vreg] == 1) {
+                            LirInst* br = i->next->next;
+                            LirBlock* tb = find_lir_block(fn, br->target_bb);
+                            LirBlock* eb = find_lir_block(fn, br->else_bb);
+                            if (tb == next_bb && eb) {
+                                fprintf(out, "%s .L%d\n", lir_jcc(op, false), eb->label_id);
+                            } else if (eb == next_bb && tb) {
+                                fprintf(out, "%s .L%d\n", lir_jcc(op, true), tb->label_id);
+                            } else {
+                                if (tb) fprintf(out, "%s .L%d\n", lir_jcc(op, true), tb->label_id);
                                 if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
                             }
                             i = br;
@@ -1195,11 +1216,40 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     int dr = vreg_phys(ra, i->dst_vreg);
                     int sr = vreg_phys(ra, i->src_vreg);
                     if (i->unop == OP_NOT) {
-                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
-                        fprintf(out, "test rax, rax\n");
-                        fprintf(out, "sete al\n");
-                        fprintf(out, "movzx rax, al\n");
-                        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        if (i->next && i->next->op == LIR_CONDBR &&
+                            i->next->src_vreg == i->dst_vreg &&
+                            i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                            use_cnt[i->dst_vreg] == 1) {
+                            LirInst* br = i->next;
+                            LirBlock* tb = find_lir_block(fn, br->target_bb);
+                            LirBlock* eb = find_lir_block(fn, br->else_bb);
+                            if (sr != REG_NONE) {
+                                fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
+                            } else {
+                                emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                                fprintf(out, "test rax, rax\n");
+                            }
+                            if (eb == next_bb && tb) {
+                                fprintf(out, "je .L%d\n", tb->label_id);
+                            } else if (tb == next_bb && eb) {
+                                fprintf(out, "jne .L%d\n", eb->label_id);
+                            } else {
+                                if (tb) fprintf(out, "je .L%d\n", tb->label_id);
+                                if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+                            }
+                            i = br;
+                        } else if (sr != REG_NONE) {
+                            fprintf(out, "test %s, %s\n", reg_names64[sr], reg_names64[sr]);
+                            fprintf(out, "sete al\n");
+                            fprintf(out, "movzx rax, al\n");
+                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        } else {
+                            emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                            fprintf(out, "test rax, rax\n");
+                            fprintf(out, "sete al\n");
+                            fprintf(out, "movzx rax, al\n");
+                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        }
                     } else if (dr != REG_NONE && sr != REG_NONE) {
                         if (dr != sr) {
                             fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr]);
@@ -1243,8 +1293,13 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         emit_load_vreg(out, ra, i->call_args[0], arg_regs[0]);
                     } else if (i->call_nargs > 1) {
                         for (int k = 0; k < i->call_nargs; k++) {
-                            emit_load_vreg(out, ra, i->call_args[k], REG_RAX);
-                            fprintf(out, "push rax\n");
+                            int sr = vreg_phys(ra, i->call_args[k]);
+                            if (sr != REG_NONE) {
+                                fprintf(out, "push %s\n", reg_names64[sr]);
+                            } else {
+                                emit_load_vreg(out, ra, i->call_args[k], REG_RAX);
+                                fprintf(out, "push rax\n");
+                            }
                         }
                         for (int k = i->call_nargs - 1; k >= 0; k--) {
                             fprintf(out, "pop %s\n", reg_names64[arg_regs[k]]);
