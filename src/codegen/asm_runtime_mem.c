@@ -467,7 +467,7 @@ static void emit_rt_null_guard(bool return_rdi) {
 // free_array の深さ規約によりブロックだけが解放され、要素の
 // インスタンスには触れない）。クラス型フィールドは深く解放しない
 static void emit_rt_free_inst(Class* klass, int vclass_id) {
-    int saved_depth = cg_set_stack_depth(4);
+    int saved_depth = cg_set_stack_depth(2); // 戻りアドレス + rbx -> 16B 整列済み
     if (vclass_id >= 0) {
         printf("__rt_spell_free_vclass_%d:\n", vclass_id);
     } else {
@@ -490,10 +490,7 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
         return;
     }
     emit_rt_null_guard(false);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
-    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     for (Field* f = klass->fields; f; f = f->next) {
         if (f->type && f->type->kind == TY_ARRAY) {
@@ -513,9 +510,7 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
     }
     // クラス参照本体はバンプアリーナから確保するため個別 free しない。
     // 配列フィールドや非インラインタプルフィールドのみ決定的に解放する。
-    printf("add rsp, 8\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -523,14 +518,11 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
 // タプル型ごとのコピー・解放ヘルパ本体。登録された
 // 型についてだけ出す。コピーは要素スロットごとの複製（配列要素は
 // 構造複製、タプル要素は再帰複製、それ以外は値のまま）で、解放は
-// その鏡像。フレームと stack_depth の種は emit_rt_free_inst と
-// 同じ作法（コピー側は保存レジスタが1つ多いため種が1つ大きい）
+// その鏡像。フレームは 16B 整列を保つ最小退避のみにする
 static void emit_rt_copy_tuple(Type* t, int id) {
-    int saved_depth = cg_set_stack_depth(5);
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + rbx + r12 + 8B -> 16B 整列済み
     printf("__rt_spell_copy_tuple_%d:\n", id);
     emit_rt_null_guard(true);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("sub rsp, 8\n");
@@ -549,7 +541,6 @@ static void emit_rt_copy_tuple(Type* t, int id) {
     printf("add rsp, 8\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -574,20 +565,15 @@ static void emit_free_tuple_components(Type* type, int base) {
 }
 
 static void emit_rt_free_tuple(Type* t, int id) {
-    int saved_depth = cg_set_stack_depth(4);
+    int saved_depth = cg_set_stack_depth(2); // 戻りアドレス + rbx -> 16B 整列済み
     printf("__rt_spell_free_tuple_%d:\n", id);
     emit_rt_null_guard(false);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
-    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     emit_free_tuple_components(t, 0);
     printf("mov rdi, rbx\n");
     cg_emit_rt_call("free");
-    printf("add rsp, 8\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -595,11 +581,9 @@ static void emit_rt_free_tuple(Type* t, int id) {
 // 要素連鎖にタプルを含む配列型のコピー・解放ヘルパ本体。
 static void emit_rt_copy_atuple(Type* t, int id) {
     int es = layout_array_elem_stride(t);
-    int saved_depth = cg_set_stack_depth(7);
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス + 4 pushes + 8B -> 16B 整列済み
     printf("__rt_spell_copy_atuple_%d:\n", id);
     emit_rt_null_guard(true);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
@@ -644,8 +628,7 @@ static void emit_rt_copy_atuple(Type* t, int id) {
         emit_copy_vclass_call(et);
         printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
     } else {
-        printf("mov rdi, [rbx+r14*%d]\n", es);
-        printf("mov rax, rdi\n");
+        printf("mov rax, [rbx+r14*%d]\n", es);
         printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
     }
     printf("inc r14\n");
@@ -657,22 +640,18 @@ static void emit_rt_copy_atuple(Type* t, int id) {
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
 
 static void emit_rt_free_atuple(Type* t, int id) {
     int es = layout_array_elem_stride(t);
-    int saved_depth = cg_set_stack_depth(6);
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + 3 pushes -> 16B 整列済み
     printf("__rt_spell_free_atuple_%d:\n", id);
     emit_rt_null_guard(false);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
-    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
     printf("xor r13, r13\n");
@@ -702,11 +681,9 @@ static void emit_rt_free_atuple(Type* t, int id) {
     }
     printf("lea rdi, [rbx-%d]\n", layout_array_header_bytes());
     cg_emit_rt_call("free");
-    printf("add rsp, 8\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
@@ -714,11 +691,9 @@ static void emit_rt_free_atuple(Type* t, int id) {
 static void emit_rt_copy_vclass(Class* klass, int id) {
     int size = layout_class_instance_bytes(klass);
     int words = size / layout_word_bytes();
-    int saved_depth = cg_set_stack_depth(5);
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + rbx + r12 + 8B -> 16B 整列済み
     printf("__rt_spell_copy_vclass_%d:\n", id);
     emit_rt_null_guard(true);
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("sub rsp, 8\n");
@@ -751,7 +726,6 @@ static void emit_rt_copy_vclass(Class* klass, int id) {
     printf("add rsp, 8\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
 }
