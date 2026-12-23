@@ -140,6 +140,8 @@
   <tr id="m-scan"><td><code>scan(f: fn(T, T) -&gt; T) -&gt; [T]</code></td><td>先頭要素を種に f を左から適用した途中結果の新しい配列。空配列は空</td></tr>
   <tr id="m-sum"><td><code>sum() -&gt; T</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。<code>[int]</code> の空配列では <code>0</code>（常に定義）</td></tr>
   <tr id="m-min"><td><code>min() -&gt; T / max() -&gt; T</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では位置つきの実行時エラー</td></tr>
+  <tr id="m-any"><td><code>any() -&gt; bool / any(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td>真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。空配列は <code>false</code></td></tr>
+  <tr id="m-all"><td><code>all() -&gt; bool / all(pred: fn(T) -&gt; bool) -&gt; bool</code></td><td>全要素が真とみなせるか（または <code>pred</code> を満たすか）を短絡評価で返す。空配列は <code>true</code></td></tr>
   <tr id="m-count"><td><code>count(v: T) -&gt; int</code></td><td><code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する</td></tr>
   <tr id="m-in"><td><code>__contains__(v: T) -&gt; bool</code></td><td><code>v</code> と等しい要素があるかどうか（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）</td></tr>
@@ -255,6 +257,28 @@ b = [3, 1, 2]
 1 2 5 7 9
 1 2 3
 3 1 2</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — any / all（メソッドチェーン・空配列）</figcaption>
+<pre>a = [0, 2, 0]
+print(a.any(), a.all())
+print([true, false].any(), [true, true].all())
+print(["", "hi"].any(), ["a", ""].all())
+e: [int] = []
+print(e.any(), e.all())
+print([].any(), [].all())
+print(a.map(_ + 1).all())
+print([1, 2, 5].any(_ &gt; 3), [1, 2, 5].all(_ &gt; 0))</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>true false
+true true
+true false
+false true
+false true
+true
+true true</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — 連結・繰り返し・逆順</figcaption>

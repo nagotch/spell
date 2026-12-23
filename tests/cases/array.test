@@ -1884,3 +1884,102 @@ def main() {
 --- message
 呼び出しには括弧が必要です
 
+=== array-any-all
+# 0引数版 any() / all()（bool / int / str / 入れ子配列 / 空配列 / ro 引数 / メソッドチェーン / 短絡評価）
+--- run
+calls = 0
+class Flag {
+    v: bool;
+    def __init__(self, v: bool) { self.v = v; }
+    def __bool__(self) -> bool {
+        rw calls;
+        calls += 1;
+        return self.v;
+    }
+}
+def check_ro(ro xs: [int]) -> (bool, bool) {
+    return (xs.any(), xs.all());
+}
+def main() {
+    rw calls;
+    print([].any(), [].all());
+    ei: [int] = [];
+    eb: [bool] = [];
+    es: [str] = [];
+    print(ei.any(), ei.all(), eb.any(), eb.all(), es.any(), es.all());
+
+    print([false, false].any(), [false, true].any(), [true, true].all(), [true, false].all());
+    print([0, 0, 0].any(), [0, 2, 0].any(), [1, 2, 3].all(), [1, 0, 3].all());
+    print(["", ""].any(), ["", "a"].any(), ["a", "b"].all(), ["a", ""].all());
+    print([[], []].any(), [[], [1]].any(), [[1], [2]].all(), [[1], []].all());
+
+    a = [0, 2, 0];
+    print(a.any(), a.all());
+    print(check_ro(a), check_ro([1, 2, 3]), check_ro([0, 0]));
+
+    # メソッドチェーン（0引数・1引数の混在）
+    nums = [1, 2, 3, 4];
+    print(nums.map(_ > 3).any(), nums.map(_ > 3).all(), nums.map(_ > 0).all());
+    print(nums.filter(_ % 2 == 0).map(_ > 3).any(), nums.filter(_ > 10).any(), nums.filter(_ > 10).all());
+    print(nums.sorted().rev.any(_ == 2), nums.sorted().rev.all(_ > 0));
+
+    # __bool__ の短絡評価
+    flags = [Flag(false), Flag(true), Flag(false)];
+    calls = 0;
+    r_any = flags.any();
+    c_any = calls;
+    calls = 0;
+    r_all = flags.all();
+    c_all = calls;
+    print(r_any, c_any, r_all, c_all);
+
+    flags2 = [Flag(true), Flag(false), Flag(true)];
+    calls = 0;
+    r_all2 = flags2.all();
+    c_all2 = calls;
+    print(r_all2, c_all2);
+}
+--- out
+false true
+false true false true false true
+false true true false
+false true true false
+false true true false
+false true true false
+true false
+(true, false) (true, true) (false, false)
+true false true
+true false true
+true true
+true 2 false 1
+false 2
+
+=== array-any-no-bool
+# __bool__ を持たないクラスの配列では any() はエラー
+--- error
+class NoBool {
+    x: int;
+    def __init__(self, x: int) { self.x = x; }
+}
+def main() {
+    a = [NoBool(1)];
+    print(a.any());
+}
+--- message
+条件に使えません
+
+=== array-all-no-bool
+# __bool__ を持たないクラスの配列では all() はエラー
+--- error
+class NoBool {
+    x: int;
+    def __init__(self, x: int) { self.x = x; }
+}
+def main() {
+    a = [NoBool(1)];
+    print(a.all());
+}
+--- message
+条件に使えません
+
+
