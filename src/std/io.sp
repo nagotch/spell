@@ -223,20 +223,33 @@ def __println(s: str) {
     putchar(10);
 }
 
-# int の10進表示の長さ（符号込み）。桁取りは int.__str__
-# と同じ形で、負の数でも符号反転せずに数える（最も小さい int でも
-# あふれない）
+# int の10進表示の長さ（符号込み）。10 のべき乗との比較で
+# 除算を使わずに数える（-10^18 以下を先に返すため符号反転で
+# INT64_MIN もあふれない）
 def __int_str_len(n: int) -> int {
-    if n == 0 { return 1; }
-    c = 1 if n < 0 else 0;
-    while n != 0 {
-        d = n % 10;
-        q = n / 10;
-        if n < 0 && d != 0 { q += 1; }
-        n = q;
-        c += 1;
+    c = 0;
+    if n < 0 {
+        if n <= -1000000000000000000 { return 20; }
+        c = 1;
+        n = -n;
     }
-    return c;
+    if n < 10000000000 {
+        if n < 100000 {
+            if n < 100 { return c + (1 if n < 10 else 2); }
+            if n < 1000 { return c + 3; }
+            return c + (4 if n < 10000 else 5);
+        }
+        if n < 10000000 { return c + (6 if n < 1000000 else 7); }
+        if n < 100000000 { return c + 8; }
+        return c + (9 if n < 1000000000 else 10);
+    }
+    if n < 100000000000000 {
+        if n < 1000000000000 { return c + (11 if n < 100000000000 else 12); }
+        return c + (13 if n < 10000000000000 else 14);
+    }
+    if n < 10000000000000000 { return c + (15 if n < 1000000000000000 else 16); }
+    if n < 100000000000000000 { return c + 17; }
+    return c + (18 if n < 1000000000000000000 else 19);
 }
 
 # [int] の表示（array.__str__ と同じ「要素間は半角スペース1つ」の
@@ -245,19 +258,16 @@ def __int_str_len(n: int) -> int {
 # 埋める
 def __int_array_chars(ro a: [int]) -> [char] {
     n = a.len;
-    lens: [int] = [0; n];
     total = n - 1 if n > 0 else 0;
     for i in n {
-        vl = __int_str_len(a[i]);
-        lens[i] = vl;
-        total += vl;
+        total += __int_str_len(a[i]);
     }
     buf: [char] = [0; total];
     pos = 0;
     for i in n {
         if i > 0 { buf[pos] = 32; pos += 1; }
         v = a[i];
-        stop = pos + lens[i];
+        stop = pos + __int_str_len(v);
         if v == 0 {
             buf[pos] = 48;
         } else {
