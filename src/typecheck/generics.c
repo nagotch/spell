@@ -151,7 +151,7 @@ static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]) {
     nf->lambda_checked = false;
     nf->param_int_defaulted = 0;
     nf->func_type = NULL;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < MAX_PARAMS; i++) {
         nf->param_types[i] = subst_type(fn->param_types[i], tmpl, targs);
     }
     nf->return_type = subst_type(fn->return_type, tmpl, targs);
@@ -405,7 +405,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         *nf = *fn;
         nf->klass = inst;
         nf->next = NULL;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < MAX_PARAMS; i++) {
             nf->param_types[i] = subst_type(fn->param_types[i], tmpl, targs);
         }
         nf->param_types[0] = inst->type;

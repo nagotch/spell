@@ -519,7 +519,7 @@ Type* func_type(Type* params[], int nparams, Type* ret) {
     Type* t = calloc(1, sizeof(Type));
     t->kind = TY_FUNC;
     t->func_nparams = nparams;
-    for (int i = 0; i < nparams && i < 6; i++) {
+    for (int i = 0; i < nparams && i < MAX_PARAMS; i++) {
         t->func_params[i] = params[i];
     }
     t->func_ret = ret;
@@ -667,8 +667,8 @@ Type* type_default_unknown(Type* t) {
             return nt;
         }
         case TY_FUNC: {
-            Type* params[6];
-            for (int i = 0; i < t->func_nparams && i < 6; i++) {
+            Type* params[MAX_PARAMS];
+            for (int i = 0; i < t->func_nparams && i < MAX_PARAMS; i++) {
                 params[i] = type_default_unknown(t->func_params[i]);
             }
             Type* nt = func_type(params, t->func_nparams, type_default_unknown(t->func_ret));

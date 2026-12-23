@@ -112,7 +112,7 @@ int var_borrow_kind(Node* var) {
         return BORROW_NONE;
     }
     int idx = layout_param_index(var->offset);
-    if (idx < 0 || idx >= current_fn->nparams || idx >= 6) {
+    if (idx < 0 || idx >= current_fn->nparams || idx >= MAX_PARAMS) {
         return BORROW_NONE;
     }
     return current_fn->param_borrow[idx];
@@ -184,7 +184,7 @@ void keep_place_tuple_box(Node* place) {
 // の間だけ有効で、呼び出し後は残らない（解放もしない）
 void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) {
     (void)call;
-    if (!callee || pi < 0 || pi >= 6) {
+    if (!callee || pi < 0 || pi >= MAX_PARAMS) {
         return;
     }
     Node* arg = *argp;

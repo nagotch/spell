@@ -449,10 +449,27 @@ class P { x: int; def add(self, a: int) -> int { return self.x + a; } } def f(p:
 メソッド`add`の引数には`int`が必要ですが、`bool`が指定されています
 
 === s140-57
---- error noeol
-def m(a: int, b: int, c: int, d: int, e: int, f: int, g: int) -> int { return a; } def main() { return 0; }
---- message
-引数は6個までですが、7個が指定されています
+--- run
+def m(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int, j: int) -> int {
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 + j * 10;
+}
+class Adder {
+    base: int;
+    def __init__(self, base: int) { self.base = base; }
+    def add8(self, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int {
+        return self.base + a + b + c + d + e + f + g + h;
+    }
+}
+def main() {
+    r1 = m(1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+    ad = Adder(10);
+    r2 = ad.add8(1, 2, 3, 4, 5, 6, 7, 8);
+    k = 5;
+    lam = (a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) => k + a + b + c + d + e + f + g + h;
+    r3 = lam(1, 2, 3, 4, 5, 6, 7, 8);
+    return r1 + r2 + r3;
+}
+--- exit 142
 
 === s140-58
 --- error noeol

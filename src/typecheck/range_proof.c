@@ -797,7 +797,7 @@ static int rp_solving_loop;
 
 static bool rp_rw_key(const RpKey* key) {
     int i = key->global ? -1 : layout_param_index(key->off);
-    return i >= 0 && i < rp_function->nparams && i < 6
+    return i >= 0 && i < rp_function->nparams && i < MAX_PARAMS
         && rp_function->param_borrow[i] == BORROW_RW;
 }
 
@@ -807,7 +807,7 @@ static bool rp_aliasable_slot(Node* node) {
         return rp_rw_key(&key);
     }
     if (node && node->kind == ND_GVAR) {
-        for (int i = 0; i < rp_function->nparams && i < 6; i++) {
+        for (int i = 0; i < rp_function->nparams && i < MAX_PARAMS; i++) {
             if (rp_function->param_borrow[i] == BORROW_RW) {
                 return true;
             }
@@ -1404,7 +1404,7 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     }
     if (eff->drops_globals) {
         rp_facts_drop_globals(facts);
-        for (int i = 0; i < rp_function->nparams && i < 6; i++) {
+        for (int i = 0; i < rp_function->nparams && i < MAX_PARAMS; i++) {
             if (rp_function->param_borrow[i] == BORROW_RW) {
                 RpKey key = {.off = layout_param_offset(i)};
                 rp_facts_drop_key(facts, &key);
@@ -1424,7 +1424,7 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
         }
     }
     if (eff->writes_places) {
-        for (int i = 0; i < rp_function->nparams && i < 6; i++) {
+        for (int i = 0; i < rp_function->nparams && i < MAX_PARAMS; i++) {
             Type* type = rp_function->param_types[i];
             if (rp_function->param_borrow[i] == BORROW_RW
                     && (!type || type->kind != TY_ARRAY || eff->writes_array_slots)) {

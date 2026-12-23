@@ -324,10 +324,18 @@ class P<T> { a: T; } def main() { p = P(); return 0; }
 型引数を推論できません
 
 === s99-16
---- error noeol
-class P<A, B, C, D, E> { x: int; } def main() { return 0; }
---- message
-型パラメータは4個までですが、5個が指定されています
+--- run
+class P<A, B, C, D, E> {
+    x: A; y: B; z: C; w: D; v: E;
+    def __init__(self, x: A, y: B, z: C, w: D, v: E) {
+        self.x = x; self.y = y; self.z = z; self.w = w; self.v = v;
+    }
+}
+def main() {
+    p = P(1, 2, 3, 4, 5);
+    return p.x + p.y + p.z + p.w + p.v;
+}
+--- exit 15
 
 === s99-17
 --- error noeol
@@ -336,10 +344,11 @@ class P<A, B> { x: A; y: B; def __init__(self, x: A, y: B) { self.x = x; self.y 
 型引数は2個ですが、1個が指定されています
 
 === s99-18
---- error noeol
-def f(p: P<int, int, int, int, int>) -> int { return 1; } class P<A, B, C, D, E> { x: int; } def main() { return 0; }
---- message
-型パラメータは4個までですが、5個が指定されています
+--- run
+def f(p: P<int, int, int, int, int>) -> int { return p.x; }
+class P<A, B, C, D, E> { x: A; }
+def main() { return f(P<int, int, int, int, int>()); }
+--- exit 0
 
 === s99-19
 --- error noeol

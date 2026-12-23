@@ -132,7 +132,7 @@ void memo_transform(Function* prog) {
         }
         fn->memo = false;
         bool bad = false;
-        for (int i = 0; i < fn->nparams && i < 6; i++) {
+        for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
             if (!fn->param_types[i]) {
                 fn->param_types[i] = &ty_int;
             }
