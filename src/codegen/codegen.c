@@ -5603,6 +5603,12 @@ static void cg_emit_binop_imm_slot(const char* mnem, const char* r, int offset, 
     }
 }
 
+static int cg_pow2_shift(long v) {
+    int sh = 0;
+    for (long t = v; t > 1; t >>= 1) sh++;
+    return sh;
+}
+
 static bool cg_emit_binop_var_slot(const char* mnem, const char* r, int offset, Node* other) {
     const char* sr = reg_name_for_offset(other->offset);
     if (r) {
@@ -5657,6 +5663,10 @@ static void gen_discard(Node* node) {
         const char* r = reg_name_for_offset(left->offset);
         if (!(rhs->type && cg_tuple_eligible(rhs->type))) {
             if (rhs->kind == ND_NUM || rhs->kind == ND_BOOL || rhs->kind == ND_INFLIT) {
+                if (rhs->val == 0 && (r || fits_imm32(rhs->val))) {
+                    cg_emit_zero_slot(r, left->offset);
+                    return;
+                }
                 if (r) {
                     printf("mov %s, %ld\n", r, rhs->val);
                     return;
@@ -5666,8 +5676,7 @@ static void gen_discard(Node* node) {
                     return;
                 }
             }
-            if (rhs->kind == ND_LVAR && !lvar_is_rw_param(rhs)
-                    && !rhs->move_read && !rhs->gen_clear_off) {
+            if (cg_is_plain_lvar_load(rhs)) {
                 const char* sr = reg_name_for_offset(rhs->offset);
                 if (r) {
                     if (sr) {
@@ -5705,10 +5714,8 @@ static void gen_discard(Node* node) {
                     && rhs->right_child->type && rhs->right_child->type->kind == TY_INT) {
                 Node* bl = rhs->left_child;
                 Node* br = rhs->right_child;
-                bool bl_self = bl->kind == ND_LVAR && !lvar_is_rw_param(bl)
-                    && bl->offset == left->offset && !bl->move_read && !bl->gen_clear_off;
-                bool br_self = br->kind == ND_LVAR && !lvar_is_rw_param(br)
-                    && br->offset == left->offset && !br->move_read && !br->gen_clear_off;
+                bool bl_self = cg_is_plain_lvar_load(bl) && bl->offset == left->offset;
+                bool br_self = cg_is_plain_lvar_load(br) && br->offset == left->offset;
                 if (bl_self && br->kind == ND_NUM && fits_imm32(br->val)) {
                     if (rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD
                             || rhs->op.binop == OP_SUB || rhs->op.binop == OP_WSUB) {
@@ -5743,9 +5750,7 @@ static void gen_discard(Node* node) {
                             if (v == 2) printf("add %s, %s\n", r, r);
                             else if (v == 3 || v == 5 || v == 9) printf("lea %s, [%s + %s*%ld]\n", r, r, r, v - 1);
                             else if (v > 2 && (v & (v - 1)) == 0) {
-                                int sh = 0;
-                                for (long t = v; t > 1; t >>= 1) sh++;
-                                printf("sal %s, %d\n", r, sh);
+                                printf("sal %s, %d\n", r, cg_pow2_shift(v));
                             } else {
                                 printf("imul %s, %s, %ld\n", r, r, v);
                             }
@@ -5789,13 +5794,7 @@ static void gen_discard(Node* node) {
                 if ((rhs->op.binop == OP_MUL || rhs->op.binop == OP_WMUL) && r
                         && ((bl_self && cg_is_plain_lvar_load(br))
                             || (br_self && cg_is_plain_lvar_load(bl)))) {
-                    Node* other = bl_self ? br : bl;
-                    const char* sr = reg_name_for_offset(other->offset);
-                    if (sr) {
-                        printf("imul %s, %s\n", r, sr);
-                    } else {
-                        printf("imul %s, [rbp-%d]\n", r, other->offset);
-                    }
+                    cg_emit_binop_var_slot("imul", r, left->offset, bl_self ? br : bl);
                     return;
                 }
                 if ((rhs->op.binop == OP_DIV || rhs->op.binop == OP_MOD)
@@ -5819,9 +5818,7 @@ static void gen_discard(Node* node) {
                         return;
                     }
                     if (rhs->op.binop == OP_DIV) {
-                        int sh = 0;
-                        for (long t = br->val; t > 1; t >>= 1) sh++;
-                        cg_emit_binop_imm_slot("sar", r, left->offset, sh);
+                        cg_emit_binop_imm_slot("sar", r, left->offset, cg_pow2_shift(br->val));
                     } else {
                         cg_emit_binop_imm_slot("and", r, left->offset, br->val - 1);
                     }
@@ -5903,9 +5900,7 @@ static void gen_discard(Node* node) {
 // 値を 1 つ push して戻る（従来の契約）。
 // 移行済みの種別は gen_rax + push として定義し、それ以外は gen_push に落とす
 static void gen(Node* node) {
-    if (node->kind == ND_LVAR && !lvar_is_rw_param(node)
-            && !node->move_read && !node->gen_clear_off
-            && !(node->type && cg_tuple_eligible(node->type))) {
+    if (cg_is_plain_lvar_load(node)) {
         const char* r = reg_name_for_offset(node->offset);
         if (r) {
             emit_push(r);
