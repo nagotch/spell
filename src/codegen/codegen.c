@@ -2093,6 +2093,26 @@ static void gen_assign(Node* node) {
     emit_push("rdi");
 }
 
+static bool cg_array_imm_elem(Node* tail, long* out) {
+    if (!tail) return false;
+    if (tail->kind == ND_NUM && fits_imm32(tail->val)) {
+        *out = tail->val;
+        return true;
+    }
+    if (tail->kind == ND_BOOL) {
+        *out = tail->val ? 1 : 0;
+        return true;
+    }
+    if (tail->kind == ND_BINOP && tail->op.binop == OP_SUB &&
+        tail->left_child && tail->left_child->kind == ND_NUM && tail->left_child->val == 0 &&
+        tail->right_child && tail->right_child->kind == ND_NUM && tail->right_child->val > -2147483648L &&
+        fits_imm32(-tail->right_child->val)) {
+        *out = -tail->right_child->val;
+        return true;
+    }
+    return false;
+}
+
 static void gen_array(Node* node) {
     // リテラルは評価のたびに新しいヒープブロックを作る。フレーム上の
     // 固定スロットに置くと、同じリテラルを再評価したときに前に作って
@@ -2111,13 +2131,34 @@ static void gen_array(Node* node) {
     printf("add rax, %d\n", layout_array_header_bytes());
     // 要素の評価の間、先頭ポインタをスタックに退避しておく
     emit_push("rax");
+    bool rcx_valid = false;
+    bool elem_is_tuple = (node->type && node->type->elem && cg_tuple_eligible(node->type->elem));
+    bool elem_is_float = (node->type && node->type->elem && node->type->elem->kind == TY_FLOAT);
     Node* tail = node->body;
     for (int i = 0; tail; i++) {
+        long imm = 0;
+        if (!elem_is_tuple && !elem_is_float && cg_array_imm_elem(tail, &imm)) {
+            if (!rcx_valid) {
+                printf("mov rcx, [rsp]\n");
+                rcx_valid = true;
+            }
+            if (es == 1) {
+                printf("mov byte ptr [rcx+%d], %ld\n", layout_array_elem_offset(i, es), imm);
+            } else if (es == 4) {
+                printf("mov dword ptr [rcx+%d], %ld\n", layout_array_elem_offset(i, es), imm);
+            } else {
+                printf("mov qword ptr [rcx+%d], %ld\n", layout_array_elem_offset(i, es), imm);
+            }
+            tail = tail->next;
+            continue;
+        }
         gen(tail);
         emit_pop("rax");
         printf("mov rcx, [rsp]\n");
-        if (node->type && node->type->elem && cg_tuple_eligible(node->type->elem)) {
+        rcx_valid = true;
+        if (elem_is_tuple) {
             printf("add rcx, %d\n", layout_array_elem_offset(i, es));
+            rcx_valid = false;
             emit_copy_tuple_words("rcx", "rax", node->type->elem->count, "rdx");
             if (cg_owned_box(tail)) {
                 printf("mov rdi, rax\n");
