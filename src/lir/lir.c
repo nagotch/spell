@@ -1219,6 +1219,15 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 emit_load_vreg(out, ra, lv, REG_RAX);
                                 emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
                             }
+                        } else if (ret_next && rhs_imm && sr1 != REG_NONE &&
+                                   (rval == 2 || rval == 3 || rval == 5 || rval == 9)) {
+                            if (rval == 2) {
+                                fprintf(out, "lea rax, [%s + %s]\n", reg_names64[sr1], reg_names64[sr1]);
+                            } else {
+                                fprintf(out, "lea rax, [%s + %s*%ld]\n", reg_names64[sr1], reg_names64[sr1], rval - 1);
+                            }
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
                         } else if (ret_next && rhs_imm && sr1 != REG_NONE) {
                             fprintf(out, "imul rax, %s, %ld\n", reg_names64[sr1], rval);
                             emit_epilogue(out, ra, need_frame);
@@ -1227,6 +1236,18 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             fprintf(out, "imul rax, [rbp-%d], %ld\n", ra->vreg_spill[lv], rval);
                             emit_epilogue(out, ra, need_frame);
                             i = i->next;
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE &&
+                                   (rval == 2 || rval == 3 || rval == 5 || rval == 9)) {
+                            if (rval == 2) {
+                                fprintf(out, "lea %s, [%s + %s]\n", reg_names64[dr], reg_names64[sr1], reg_names64[sr1]);
+                            } else {
+                                fprintf(out, "lea %s, [%s + %s*%ld]\n", reg_names64[dr], reg_names64[sr1], reg_names64[sr1], rval - 1);
+                            }
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 == dr &&
+                                   rval > 2 && (rval & (rval - 1)) == 0) {
+                            int sh = 0;
+                            for (long t = rval; t > 1; t >>= 1) sh++;
+                            fprintf(out, "shl %s, %d\n", reg_names64[dr], sh);
                         } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE) {
                             fprintf(out, "imul %s, %s, %ld\n", reg_names64[dr], reg_names64[sr1], rval);
                         } else if (!ret_next && dr != REG_NONE && rhs_imm && vreg_valid(ra, lv)) {
