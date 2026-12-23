@@ -985,6 +985,7 @@ class array<T> {
     }
 
     # 真とみなせる要素が1つ以上あるか（短絡評価）。空配列は false
+    #[property]
     def any(ro self) -> bool {
         for i in self.len {
             if self[i] { return true; }
@@ -1001,6 +1002,7 @@ class array<T> {
     }
 
     # 全要素が真とみなせるか（短絡評価）。空配列は true
+    #[property]
     def all(ro self) -> bool {
         for i in self.len {
             if !self[i] { return false; }

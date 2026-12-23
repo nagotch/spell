@@ -1914,13 +1914,14 @@ def main() {
     print([[], []].any(), [[], [1]].any(), [[1], [2]].all(), [[1], []].all());
 
     a = [0, 2, 0];
-    print(a.any(), a.all());
+    print(a.any(), a.all(), a.any, a.all);
+    print([].any, [].all, [1, 2, 3].all, [0, 0].any);
     print(check_ro(a), check_ro([1, 2, 3]), check_ro([0, 0]));
 
-    # メソッドチェーン（0引数・1引数の混在）
+    # メソッドチェーン（0引数・1引数の混在・括弧省略）
     nums = [1, 2, 3, 4];
-    print(nums.map(_ > 3).any(), nums.map(_ > 3).all(), nums.map(_ > 0).all());
-    print(nums.filter(_ % 2 == 0).map(_ > 3).any(), nums.filter(_ > 10).any(), nums.filter(_ > 10).all());
+    print(nums.map(_ > 3).any(), nums.map(_ > 3).all(), nums.map(_ > 0).all);
+    print(nums.filter(_ % 2 == 0).map(_ > 3).any, nums.filter(_ > 10).any(), nums.filter(_ > 10).all());
     print(nums.sorted().rev.any(_ == 2), nums.sorted().rev.all(_ > 0));
 
     # __bool__ の短絡評価
@@ -1946,7 +1947,8 @@ false true true false
 false true true false
 false true true false
 false true true false
-true false
+true false true false
+false true true false
 (true, false) (true, true) (false, false)
 true false true
 true false true
