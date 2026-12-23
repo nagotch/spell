@@ -336,6 +336,7 @@ void asm_emit_rt_int_array_mul(void) {
     int l_multi = cg_new_label();
     int l_loop = cg_new_label();
     int l_chunk_ok = cg_new_label();
+    (void)l_chunk_ok;
     int l_done = cg_new_label();
     int saved_depth = cg_set_stack_depth(1);
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_MUL));
@@ -384,9 +385,7 @@ void asm_emit_rt_int_array_mul(void) {
     printf("mov rdx, r15\n");
     printf("sub rdx, r12\n");
     printf("cmp rdx, r12\n");
-    printf("jbe .L%d\n", l_chunk_ok);
-    printf("mov rdx, r12\n");
-    printf(".L%d:\n", l_chunk_ok);
+    printf("cmova rdx, r12\n");
     printf("lea rdi, [rbx+r12]\n");
     printf("mov rsi, rbx\n");
     printf("mov r14, rdx\n");
@@ -408,6 +407,7 @@ void asm_emit_rt_int_array_mul(void) {
 void asm_emit_rt_int_array_lt(void) {
     int word = layout_word_bytes();
     int l_min_ok = cg_new_label();
+    (void)l_min_ok;
     int l_sse = cg_new_label();
     int l_diff = cg_new_label();
     int l_tail = cg_new_label();
@@ -419,9 +419,7 @@ void asm_emit_rt_int_array_lt(void) {
     printf("mov r9, [rsi-%d]\n", word);
     printf("mov rcx, r8\n");
     printf("cmp rcx, r9\n");
-    printf("jbe .L%d\n", l_min_ok);
-    printf("mov rcx, r9\n");
-    printf(".L%d:\n", l_min_ok);
+    printf("cmova rcx, r9\n");
     printf("mov rdx, rcx\n");
     printf("shr rdx, 1\n");
     printf("jz .L%d\n", l_tail);
@@ -465,28 +463,42 @@ void asm_emit_rt_int_array_lt(void) {
 }
 
 // rdi = self ([int])。5381 から h = h *% 1000000007 +% self[i] を計算して返す。
-// 2要素ずつ展開し、h * K^2 と a0 * K + a1 を並列に実行して imul 依存鎖を半減する。
+// 4要素ずつ展開し、h * K^4 と ((a0*K+a1)*K^2 + (a2*K+a3)) を並列実行して imul 依存鎖を縮める。
 void asm_emit_rt_int_array_hash(void) {
     int word = layout_word_bytes();
-    int loop = cg_new_label();
-    int tail = cg_new_label();
+    int loop4 = cg_new_label();
+    int tail2 = cg_new_label();
+    int tail1 = cg_new_label();
     int done = cg_new_label();
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_HASH));
     printf("mov eax, 5381\n");
     printf("mov rcx, [rdi-%d]\n", word);
     printf("mov rdx, rcx\n");
-    printf("shr rdx, 1\n");
-    printf("jz .L%d\n", tail);
-    printf("mov r8, 1000000014000000049\n");
-    printf(".L%d:\n", loop);
+    printf("mov rsi, 1000000014000000049\n");
+    printf("shr rdx, 2\n");
+    printf("jz .L%d\n", tail2);
+    printf("mov r8, 2173964608407773537\n");
+    printf(".L%d:\n", loop4);
     printf("imul r9, [rdi], 1000000007\n");
+    printf("imul r10, [rdi+%d], 1000000007\n", 2 * word);
+    printf("add r9, [rdi+%d]\n", word);
+    printf("add r10, [rdi+%d]\n", 3 * word);
+    printf("imul r9, rsi\n");
     printf("imul rax, r8\n");
+    printf("add r9, r10\n");
+    printf("add rax, r9\n");
+    printf("add rdi, %d\n", 4 * word);
+    printf("dec rdx\n");
+    printf("jnz .L%d\n", loop4);
+    printf(".L%d:\n", tail2);
+    printf("test cl, 2\n");
+    printf("jz .L%d\n", tail1);
+    printf("imul r9, [rdi], 1000000007\n");
+    printf("imul rax, rsi\n");
     printf("add r9, [rdi+%d]\n", word);
     printf("add rax, r9\n");
     printf("add rdi, %d\n", 2 * word);
-    printf("dec rdx\n");
-    printf("jnz .L%d\n", loop);
-    printf(".L%d:\n", tail);
+    printf(".L%d:\n", tail1);
     printf("test cl, 1\n");
     printf("jz .L%d\n", done);
     printf("imul rax, rax, 1000000007\n");

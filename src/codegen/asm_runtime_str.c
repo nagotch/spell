@@ -486,30 +486,48 @@ void asm_emit_rt_str_to_int(void) {
 
 // rdi = self._chars ([char])。
 // h = 5381; for c in self._chars: h = h *% 1000000007 +% c
-// 2バイトずつ展開し、h * K^2 と c0 * K + c1 を並列に実行して imul 依存鎖を半減する。
+// 4バイトずつ展開し、h * K^4 と ((c0*K+c1)*K^2 + (c2*K+c3)) を並列実行して imul 依存鎖を縮める。
 void asm_emit_rt_str_hash(void) {
     int word = layout_word_bytes();
-    int l_loop = cg_new_label();
-    int l_tail = cg_new_label();
+    int l_loop4 = cg_new_label();
+    int l_tail2 = cg_new_label();
+    int l_tail1 = cg_new_label();
     int l_done = cg_new_label();
     printf("__rt_spell_str_hash:\n");
     printf("mov eax, 5381\n");
     printf("mov rcx, [rdi-%d]\n", word);
     printf("mov rdx, rcx\n");
-    printf("shr rdx, 1\n");
-    printf("jz .L%d\n", l_tail);
-    printf("mov r8, 1000000014000000049\n");
-    printf(".L%d:\n", l_loop);
+    printf("mov rsi, 1000000014000000049\n");
+    printf("shr rdx, 2\n");
+    printf("jz .L%d\n", l_tail2);
+    printf("mov r8, 2173964608407773537\n");
+    printf(".L%d:\n", l_loop4);
     printf("movzx r9d, byte ptr [rdi]\n");
     printf("movzx r10d, byte ptr [rdi+1]\n");
+    printf("movzx r11d, byte ptr [rdi+2]\n");
     printf("imul rax, r8\n");
+    printf("imul r9, r9, 1000000007\n");
+    printf("add r9, r10\n");
+    printf("movzx r10d, byte ptr [rdi+3]\n");
+    printf("imul r9, rsi\n");
+    printf("imul r11, r11, 1000000007\n");
+    printf("add r11, r10\n");
+    printf("add r9, r11\n");
+    printf("add rax, r9\n");
+    printf("add rdi, 4\n");
+    printf("dec rdx\n");
+    printf("jnz .L%d\n", l_loop4);
+    printf(".L%d:\n", l_tail2);
+    printf("test cl, 2\n");
+    printf("jz .L%d\n", l_tail1);
+    printf("movzx r9d, byte ptr [rdi]\n");
+    printf("movzx r10d, byte ptr [rdi+1]\n");
+    printf("imul rax, rsi\n");
     printf("imul r9, r9, 1000000007\n");
     printf("add r9, r10\n");
     printf("add rax, r9\n");
     printf("add rdi, 2\n");
-    printf("dec rdx\n");
-    printf("jnz .L%d\n", l_loop);
-    printf(".L%d:\n", l_tail);
+    printf(".L%d:\n", l_tail1);
     printf("test cl, 1\n");
     printf("jz .L%d\n", l_done);
     printf("movzx r9d, byte ptr [rdi]\n");
