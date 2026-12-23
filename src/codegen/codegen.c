@@ -5351,11 +5351,13 @@ static void gen_rax_pow(Node* node) {
     gen_rax(node->right_child);
     printf("mov rcx, rax\n");
     emit_pop("rax");
-    printf("mov rdx, 1\n");
+    printf("mov edx, 1\n");
     printf("test rcx, rcx\n");
-    printf("jns .Lpowtest%d\n", label);
-    printf("mov rdx, 0\n");
+    printf("jns .Lpowpos%d\n", label);
+    printf("xor edx, edx\n");
     printf("jmp .Lpowdone%d\n", label);
+    printf(".Lpowpos%d:\n", label);
+    printf("jz .Lpowdone%d\n", label);
     printf(".Lpowloop%d:\n", label);
     printf("test rcx, 1\n");
     printf("je .Lpowsq%d\n", label);
@@ -5363,9 +5365,7 @@ static void gen_rax_pow(Node* node) {
     printf(".Lpowsq%d:\n", label);
     printf("imul rax, rax\n");
     printf("shr rcx, 1\n");
-    printf(".Lpowtest%d:\n", label);
-    printf("test rcx, rcx\n");
-    printf("jne .Lpowloop%d\n", label);
+    printf("jnz .Lpowloop%d\n", label);
     printf(".Lpowdone%d:\n", label);
     printf("mov rax, rdx\n");
 }
