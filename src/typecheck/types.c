@@ -4,6 +4,8 @@
 // 型そのものの道具: 型の比較・表示・変換と、グローバル変数の型表。
 
 Type ty_int = { TY_INT, NULL };
+Type ty_i32 = { TY_I32, NULL };
+Type ty_u8 = { TY_U8, NULL };
 Type ty_inf = { TY_INF, NULL };
 Type ty_char = { TY_CHAR, NULL };
 Type ty_array = { TY_ARRAY, NULL };
@@ -66,6 +68,20 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
             layout.array_elem_stride_bytes = 0;
             layout.alignment_bytes = 1;
             break;
+        case TY_I32:
+            layout.array_elem_stride_bytes = 4;
+            if (place == LAYOUT_PLACE_ARRAY_ELEM) {
+                layout.storage_bytes = 4;
+                layout.alignment_bytes = 4;
+            }
+            break;
+        case TY_U8:
+            layout.array_elem_stride_bytes = 1;
+            if (place == LAYOUT_PLACE_ARRAY_ELEM) {
+                layout.storage_bytes = 1;
+                layout.alignment_bytes = 1;
+            }
+            break;
         case TY_CHAR:
             // 1バイト化は [char] の要素ストライドだけ。
             // 単独値・フィールド等の格納は従来どおり1ワードであり、
@@ -107,6 +123,13 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
             break;
         case TY_CLASS:
             layout.copy_kind = LAYOUT_COPY_REFERENCE;
+            if (type_is_bool_scalar(type)) {
+                layout.array_elem_stride_bytes = 1;
+                if (place == LAYOUT_PLACE_ARRAY_ELEM) {
+                    layout.storage_bytes = 1;
+                    layout.alignment_bytes = 1;
+                }
+            }
             break;
         default:
             break;
@@ -362,6 +385,12 @@ static char* type_text_write(Type* type, char* p) {
         case TY_INF:
             p += sprintf(p, "inf");
             break;
+        case TY_I32:
+            p += sprintf(p, "i32");
+            break;
+        case TY_U8:
+            p += sprintf(p, "u8");
+            break;
         case TY_CHAR:
             p += sprintf(p, "char");
             break;
@@ -571,10 +600,10 @@ static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
             nt->func_nparams = t->func_nparams;
             for (int i = 0; i < t->func_nparams; i++) {
                 Type* p = subst_type_rec(t->func_params[i], tmpl, targs);
-                nt->func_params[i] = (p && p->kind == TY_CHAR) ? &ty_int : p;
+                nt->func_params[i] = (p && (p->kind == TY_CHAR || p->kind == TY_I32 || p->kind == TY_U8)) ? &ty_int : p;
             }
             Type* r = subst_type_rec(t->func_ret, tmpl, targs);
-            nt->func_ret = (r && r->kind == TY_CHAR) ? &ty_int : r;
+            nt->func_ret = (r && (r->kind == TY_CHAR || r->kind == TY_I32 || r->kind == TY_U8)) ? &ty_int : r;
             nt->func_param_defaulted = t->func_param_defaulted;
             return nt;
         }
@@ -591,7 +620,7 @@ static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
 // [char] の形は崩さない
 Type* subst_type(Type* t, Class* tmpl, Type* targs[]) {
     Type* r = subst_type_rec(t, tmpl, targs);
-    if (r && r->kind == TY_CHAR) {
+    if (r && (r->kind == TY_CHAR || r->kind == TY_I32 || r->kind == TY_U8)) {
         return &ty_int;
     }
     return r;

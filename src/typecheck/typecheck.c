@@ -7176,6 +7176,8 @@ static OrderStatus type_orderable_status(Type* t) {
     }
     switch (t->kind) {
         case TY_INT:
+        case TY_I32:
+        case TY_U8:
         case TY_INF:
         case TY_CHAR:
         case TY_ADDR:
@@ -7284,7 +7286,7 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
         return NULL;
     }
     Type* elem = type_default_unknown(obj->elem);
-    Type* elem_val = (elem && elem->kind == TY_CHAR) ? &ty_int : elem;
+    Type* elem_val = (elem && (elem->kind == TY_CHAR || elem->kind == TY_I32 || elem->kind == TY_U8)) ? &ty_int : elem;
     Type* fparams[1] = { elem_val };
     // map は外側の期待配列型 [U] の要素型をラムダ本体の期待戻り型へ
     // 伝播する（空 Dict・入れ子ラムダ・inf 拡張のため）
@@ -8023,14 +8025,14 @@ static Type* check_arraylit(Node* node, Type* expected) {
     // 期待型が [char] のリテラル: 要素は int の文字
     // コードで、格納は1バイトずつになる。文字列リテラルの糖衣展開
     // （desugar_string）がこの形で [char] を組み立てる
-    if (elem_expected && elem_expected->kind == TY_CHAR) {
+    if (elem_expected && (elem_expected->kind == TY_CHAR || elem_expected->kind == TY_I32 || elem_expected->kind == TY_U8)) {
         for (Node* e = node->body; e; e = e->next) {
             Type* et = check_node(e);
             if (et->kind != TY_UNKNOWN && et->kind != TY_INT) {
-                error_node(e, "型`[char]`の要素は`int`の文字コードですが、`%s`が含まれています", type_text(et));
+                error_node(e, "型`[%s]`の要素は`int`ですが、`%s`が含まれています", type_text(elem_expected), type_text(et));
             }
         }
-        return array_type(&ty_char);
+        return array_type(elem_expected);
     }
     Type* elem = &ty_unknown;
     for (Node* e = node->body; e; e = e->next) {
@@ -8257,7 +8259,7 @@ bool is_str_type(Type* t) {
 // 要素の格納形式から、要素を値として読んだときの型。
 // [char] の要素は char のままでは値にならず、int の文字コードになる
 Type* elem_value_type(Type* elem) {
-    return elem && elem->kind == TY_CHAR ? &ty_int : elem;
+    return elem && (elem->kind == TY_CHAR || elem->kind == TY_I32 || elem->kind == TY_U8) ? &ty_int : elem;
 }
 
 // 1段アクセスした後の要素の型。配列は要素型、str は `__getitem__`
@@ -10454,7 +10456,10 @@ Type* check_node(Node* node) {
             // 期待型が [char] で fill が int なら、要素は1バイト格納
             // になる: `x: [char] = [0; n]`
             if (my_expected && my_expected->kind == TY_ARRAY
-                    && my_expected->elem && my_expected->elem->kind == TY_CHAR
+                    && my_expected->elem
+                    && (my_expected->elem->kind == TY_CHAR
+                        || my_expected->elem->kind == TY_I32
+                        || my_expected->elem->kind == TY_U8)
                     && fill->kind == TY_INT) {
                 result = my_expected;
             }

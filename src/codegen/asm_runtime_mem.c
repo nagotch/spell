@@ -59,13 +59,14 @@ static void emit_tuple_copy_category(int category) {
     printf("mov qword ptr [rip + __spell_tuple_alloc_category], %d\n", category);
 }
 
-// 型の最も内側の要素が char かどうか（複製ヘルパの葉フラグ用）。
-// [[char]] のような入れ子でも葉は1バイト格納
+// 型の最も内側の要素のバイト幅（1: char/bool/u8, 4: i32, 0: 8バイト標準）。
 static int type_leaf_is_char(Type* t) {
     while (t && t->kind == TY_ARRAY) {
         t = t->elem;
     }
-    return t && t->kind == TY_CHAR ? 1 : 0;
+    if (!t) return 0;
+    int s = layout_array_elem_stride_bytes(t);
+    return (s == 1 || s == 4) ? s : 0;
 }
 
 // 配列型の要素連鎖にタプルが現れるか（[T]、[[T]] など。T はタプル）
@@ -259,9 +260,16 @@ static void emit_rt_copy_array(void) {
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
     printf("cmp r15, 0\n");
     printf("jne .Lrt_copy_alloc8\n");
-    printf("cmp qword ptr [rsp], 0\n");
-    printf("je .Lrt_copy_alloc8\n");
+    printf("cmp qword ptr [rsp], 1\n");
+    printf("je .Lrt_copy_alloc1\n");
+    printf("cmp qword ptr [rsp], 4\n");
+    printf("je .Lrt_copy_alloc4\n");
+    printf("jmp .Lrt_copy_alloc8\n");
+    printf(".Lrt_copy_alloc1:\n");
     printf("lea rdi, [r12+%d]\n", layout_array_header_bytes());
+    printf("jmp .Lrt_copy_allocd\n");
+    printf(".Lrt_copy_alloc4:\n");
+    printf("lea rdi, [r12*4+%d]\n", layout_array_header_bytes());
     printf("jmp .Lrt_copy_allocd\n");
     printf(".Lrt_copy_alloc8:\n");
     printf("lea rdi, [r12+%d]\n", layout_array_header_bytes() / layout_word_bytes());
@@ -273,16 +281,29 @@ static void emit_rt_copy_array(void) {
     emit_array_header_init("r13", "r12", "r12");
     printf("cmp r15, 0\n");
     printf("jne .Lrt_copy_elems\n");
-    printf("cmp qword ptr [rsp], 0\n");
-    printf("je .Lrt_copy_elems\n");
-    printf("xor rcx, rcx\n");
+    printf("cmp qword ptr [rsp], 1\n");
+    printf("je .Lrt_copy_bytes\n");
+    printf("cmp qword ptr [rsp], 4\n");
+    printf("je .Lrt_copy_dwords\n");
+    printf("jmp .Lrt_copy_elems\n");
     printf(".Lrt_copy_bytes:\n");
+    printf("xor rcx, rcx\n");
+    printf(".Lrt_copy_bytes_loop:\n");
     printf("cmp rcx, r12\n");
     printf("jae .Lrt_copy_recurse\n");
     printf("movzx rdx, byte ptr [rbx+rcx]\n");
     printf("mov byte ptr [r13+rcx+%d], dl\n", layout_array_header_bytes());
     printf("inc rcx\n");
-    printf("jmp .Lrt_copy_bytes\n");
+    printf("jmp .Lrt_copy_bytes_loop\n");
+    printf(".Lrt_copy_dwords:\n");
+    printf("xor rcx, rcx\n");
+    printf(".Lrt_copy_dwords_loop:\n");
+    printf("cmp rcx, r12\n");
+    printf("jae .Lrt_copy_recurse\n");
+    printf("mov edx, dword ptr [rbx+rcx*4]\n");
+    printf("mov dword ptr [r13+rcx*4+%d], edx\n", layout_array_header_bytes());
+    printf("inc rcx\n");
+    printf("jmp .Lrt_copy_dwords_loop\n");
     printf(".Lrt_copy_elems:\n");
     printf("xor rcx, rcx\n");
     printf(".Lrt_copy_elems_loop:\n");

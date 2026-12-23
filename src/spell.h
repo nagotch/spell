@@ -120,6 +120,8 @@ typedef union {
 typedef enum {
     TY_UNKNOWN,
     TY_INT,
+    TY_I32,
+    TY_U8,
     TY_ARRAY,
     TY_CLASS,
     TY_VAR,
@@ -1177,6 +1179,8 @@ extern char* src_name;
 extern Class* parsing_klass;
 
 extern Type ty_int;
+extern Type ty_i32;
+extern Type ty_u8;
 extern Type ty_inf;
 extern Type ty_char;
 extern Type ty_array;

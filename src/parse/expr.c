@@ -2940,6 +2940,18 @@ static Type* parse_type_head(bool elem_head) {
         }
         return &ty_char;
     }
+    if (ident->len == 3 && !memcmp(ident->str, "i32", 3)) {
+        if (!elem_head) {
+            error_at(token_start(ident), token_end(ident), "型`i32`は単独では使えません。`[i32]`のように配列の要素としてのみ使えます");
+        }
+        return &ty_i32;
+    }
+    if (ident->len == 2 && !memcmp(ident->str, "u8", 2)) {
+        if (!elem_head) {
+            error_at(token_start(ident), token_end(ident), "型`u8`は単独では使えません。`[u8]`のように配列の要素としてのみ使えます");
+        }
+        return &ty_u8;
+    }
     // `void` は値を返さない関数の戻り型。戻り値の位置
     // 以外（引数・変数・フィールド・要素型など）に書いたら、戻り値
     // 専用であることが分かる文言で位置つきエラーにする

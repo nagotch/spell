@@ -1655,6 +1655,8 @@ static void gen_index_access(Node* node, bool push_base, bool load) {
         printf("lea rax, [rax+rdi*%d]\n", scale);
     } else if (stride == 1) {
         printf("movzx rax, byte ptr [rax+rdi]\n");
+    } else if (stride == 4) {
+        printf("movsxd rax, dword ptr [rax+rdi*4]\n");
     } else {
         printf("mov rax, [rax+rdi*%d]\n", scale);
     }
@@ -1813,13 +1815,28 @@ static void emit_zero_move_src(Node* src) {
 }
 
 static void emit_scalar_store(Node* left) {
-    if (left->kind == ND_INDEX
-            && layout_array_elem_stride(left->left_child->type) == 1) {
-        // [char] の要素への書き込みは下位1バイトだけ
-        printf("mov byte ptr [rax], dil\n");
-    } else {
-        printf("mov [rax], rdi\n");
+    if (left->kind == ND_INDEX && left->left_child && left->left_child->type) {
+        int es = layout_array_elem_stride(left->left_child->type);
+        Type* elem = left->left_child->type->elem;
+        if (es == 1) {
+            if (spell_debug_mode && elem && elem->kind == TY_U8) {
+                printf("cmp rdi, 255\n");
+                printf("ja __spell_dbgerr%d\n", new_dbg_site(left, DBG_SITE_RANGE));
+            }
+            printf("mov byte ptr [rax], dil\n");
+            return;
+        }
+        if (es == 4) {
+            if (spell_debug_mode && elem && elem->kind == TY_I32) {
+                printf("movsxd rcx, edi\n");
+                printf("cmp rcx, rdi\n");
+                printf("jne __spell_dbgerr%d\n", new_dbg_site(left, DBG_SITE_RANGE));
+            }
+            printf("mov dword ptr [rax], edi\n");
+            return;
+        }
     }
+    printf("mov [rax], rdi\n");
 }
 
 static bool stable_update_leaf(Node* node) {
@@ -2095,6 +2112,8 @@ static void gen_array(Node* node) {
             }
         } else if (es == 1) {
             printf("mov byte ptr [rcx+%d], al\n", layout_array_elem_offset(i, es));
+        } else if (es == 4) {
+            printf("mov dword ptr [rcx+%d], eax\n", layout_array_elem_offset(i, es));
         } else {
             printf("mov [rcx+%d], rax\n", layout_array_elem_offset(i, es));
         }
@@ -2184,6 +2203,9 @@ static void gen_append(Node* node) {
     if (es == 1) {
         printf("movzx rdx, byte ptr [r13+rcx]\n");
         printf("mov byte ptr [rax+rcx+%d], dl\n", layout_array_header_bytes());
+    } else if (es == 4) {
+        printf("mov edx, dword ptr [r13+rcx*4]\n");
+        printf("mov dword ptr [rax+rcx*4+%d], edx\n", layout_array_header_bytes());
     } else {
         printf("mov rdx, [r13+rcx*%d]\n", es);
         printf("mov [rax+rcx*%d+%d], rdx\n", es, layout_array_header_bytes());
@@ -2193,6 +2215,8 @@ static void gen_append(Node* node) {
     printf(".Lappend_copied%d:\n", label);
     if (es == 1) {
         printf("mov byte ptr [rax+r14+%d], r12b\n", layout_array_header_bytes());
+    } else if (es == 4) {
+        printf("mov dword ptr [rax+r14*4+%d], r12d\n", layout_array_header_bytes());
     } else {
         printf("mov [rax+r14*%d+%d], r12\n", es, layout_array_header_bytes());
     }
@@ -2217,6 +2241,8 @@ static void gen_append(Node* node) {
         emit_copy_tuple_words("rdx", "r12", es / layout_word_bytes(), "rcx");
     } else if (es == 1) {
         printf("mov byte ptr [r13+r14], r12b\n");
+    } else if (es == 4) {
+        printf("mov dword ptr [r13+r14*4], r12d\n");
     } else {
         printf("mov [r13+r14*%d], r12\n", es);
     }
@@ -2491,6 +2517,9 @@ static void gen_newarray(Node* node) {
     if (es == 1) {
         printf("mov byte ptr [rdx], sil\n");
         printf("add rdx, 1\n");
+    } else if (es == 4) {
+        printf("mov dword ptr [rdx], esi\n");
+        printf("add rdx, 4\n");
     } else {
         printf("mov [rdx], rsi\n");
         printf("add rdx, %d\n", es);
@@ -3988,6 +4017,9 @@ static bool gen_if_index_store(Node* cond, Node* then, const char* false_target,
     const char* elem = "qword ptr [rax]";
     if (stride == 1) {
         printf("movzx rdx, byte ptr [rax]\n");
+        elem = "rdx";
+    } else if (stride == 4) {
+        printf("movsxd rdx, dword ptr [rax]\n");
         elem = "rdx";
     }
     const char* value = index_first ? "rdi" : "rsi";
