@@ -1,0 +1,325 @@
+=== s126-1
+--- run noeol
+def exchange_arrays(rw a: [int], rw b: [int]) { a<->b; }
+    def main() {
+        a = [1; 50000]; b = [2; 50000]; rows = [[3; 50000], [4; 50000]];
+        i@300: { a<->b; exchange_arrays(a, b); rows[0]<->rows[1]; rows[0]<->rows[-2]; }
+        print(a[0], b[0], rows[0][0], rows[1][0]);
+    }
+--- ulimit-v 65536
+--- out
+1 2 3 4
+
+=== s126-2
+--- run noeol
+class Box {
+        items: [int];
+        def __init__(self, v: int) { self.items = [v; 50000]; }
+        def __lt__(self, o: Box) -> bool { return self.items[0] < o.items[0]; }
+    }
+    def main() {
+        i@250: {
+            a = Box(1); b = Box(2); a<->b; a<=>b; a.items<->b.items;
+            Box(i).items[0]<->b.items[0];
+            [i; 50000][0]<->b.items[0];
+        }
+        print("done");
+    }
+--- ulimit-v 65536
+--- out
+done
+
+=== s126-3
+# Dict 要素への書き戻し append（126a の漏れ修正＋126b の融合。
+# 修正前はピーク約 783 MB で上限に当たる）
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => []); i@10000: d["k"].append(i); print(d["k"].len); return 0; }
+--- ulimit-v 262144
+--- out
+10000
+
+=== s126-4
+# フィールドの上書きで追い出される旧値（126a）
+--- run noeol
+class B { f: [int]; def __init__(self) { self.f = []; } } def main() { b = B(); i@500: b.f = [0; 100000]; print(b.f.len); return 0; }
+--- ulimit-v 262144
+--- out
+100000
+
+=== s126-5
+# 一時配列からの要素束縛（126a の hoist 切り分け）
+--- run noeol
+def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); i@100000: d["k"].append({i, i}); s = 0; j@500: { p = d["k"][50000]; s = s + p.x; } print(s); return 0; }
+--- ulimit-v 262144
+--- out
+25000000
+
+=== s126-6
+# 素の setitem の右辺一時値と追い出される旧値（126a）
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => []); d["k"] = [0; 50000]; i@500: d["k"] = d["k"]; print(d["k"].len); return 0; }
+--- ulimit-v 262144
+--- out
+50000
+
+=== s126-7
+# トップレベルのループ変数が所有する要素（プロトコル反復で毎回新しい
+# 配列が返る形）もループ終了で解放されること（step 143）
+--- run noeol
+class ArrGen { n: int; i: int; def __init__(self, n: int) { self.n = n; self.i = 0; } def __has_next__(self) -> bool { return self.i < self.n; } def __next__(self) -> [int] { self.i = self.i + 1; return [0; 2000]; } } class ArrColl { def __iter__(self) -> ArrGen { return ArrGen(3); } } c = ArrColl(); s = 0; k@20000: row@c: s = s + row[0]; print(s);
+--- ulimit-v 262144
+--- out
+0
+
+=== s281-65
+# step 281: 一時配列・ro 配列・zip を回す for が反復の複製を解放すること
+--- run noeol
+class G { a: [int]; def __init__(self) { self.a = [1; 1000]; } def get(self) -> [int] { return self.a; } } def main() { g = G(); s = 0; k@100000: { for x in g.get { s += x; break; } } print(s); return 0; }
+--- ulimit-v 65536
+--- out
+100000
+
+=== s281-66
+--- run noeol
+def f(ro a: [str], ro b: [int]) -> int { s = 0; for x in a { s += x.len; } for y in b { s += y; } for x, y in zip(a, b) { s += y; } return s; } def main() { a = ["ab"; 2000]; b = [1; 2000]; s = 0; k@3000: { s += f(a, b); } k@2000000: { for di, dj in [(0, 1), (1, 0)] { s += di + dj; } } print(s); return 0; }
+--- ulimit-v 65536
+--- out
+28000000
+
+=== s157-28
+# step 157 修正 (Luna レビュー P2): 配列内タプルのコピー・解放と、
+# 比較書き換えの退避一時値の解放。どちらも反復で漏れると上限に当たる
+--- run noeol
+def main() { s = 0; i@2000: { a = [(i, i + 1); 5000]; s = s + a[4999][1] - a[4999][0]; } print(s); return 0; }
+--- ulimit-v 262144
+--- out
+2000
+
+=== s157-29
+--- run noeol
+def f(i: int) -> ([int], int) { return ([i; 1000], i); } def main() { s = 0; i@30000: { if (f(i) == f(i)) { s = s + 1; } } print(s); return 0; }
+--- ulimit-v 262144
+--- out
+30000
+
+=== s158-6
+# step 158: フィールド配列の要素へ呼び出し結果を格納する形
+# （LazySegTree の apply_node）で、追い出される旧値が解放される
+# こと。修正前は右辺に呼び出しがあると上書きドロップが付かず、
+# 反復ごとに旧タプル（中の配列ごと）が漏れて上限に当たった
+--- run noeol
+def make(i: int) -> ([int], int) { return ([i; 1000], i); } class Seg { d: [([int], int)]; def __init__(self) { self.d = [([0], 0); 4]; } def step(self, i: int) { self.d[0] = make(i); } } def main() { seg = Seg(); i@50000: seg.step(i); print(seg.d[0][1]); return 0; }
+--- ulimit-v 262144
+--- out
+49999
+
+=== s162-6
+# step 162 Luna レビュー P2 の回帰固定: グローバル初期化・再代入と
+# min/max 引数の箱が漏れないこと（実測ではどちらも漏れていなかった。
+# 分解代入の右辺に置いた min/max 形だけは実際に漏れていたため
+# 修正済みで、その形も含める）。漏れると上限に当たる反復数にする
+--- run noeol
+g: (int, int) = (1, 2); i@10000000: g = (i, i + 1); print(g[0]);
+--- ulimit-v 262144
+--- out
+9999999
+
+=== s162-7
+--- run noeol
+def f(i: int) -> (int, int) { return (i, i + 1); } def main() { s = 0; i@5000000: { x = min(f(i), f(i + 1)); s = s + x[0]; } print(s); return 0; }
+--- ulimit-v 262144
+--- out
+12499997500000
+
+=== s162-8
+--- run noeol
+def f(i: int) -> (int, int) { return (i, i + 1); } s = 0; i@5000000: { x, y = min(f(i), f(i + 1)); s = s + x + y; } print(s);
+--- ulimit-v 262144
+--- out
+25000000000000
+
+=== s164-13
+# キャッシュ構築・無効化・配列解放の反復で漏れないこと
+--- run noeol
+def main() { s = 0; i@2000: { a = [i; 5000]; s = s + a.sum(0..5000); a[0] = 1; s = s + a.sum(0..5000); } print(s); return 0; }
+--- ulimit-v 262144
+--- out
+19988003000
+
+=== s172-58
+# step 172: リークガード（反復してもメモリが平坦であること: [int]・(int, int)・[[int]]・[(int, [int])]）
+--- run
+def main() -> int:
+    s = 0
+    for i in 0..2000:
+        a = [j % 17 for j in 0..200]
+        b = a.sorted_by(x => (x, -x))
+        c = a.sorted_with(_1 > _2)
+        d = a.filter(_ < 10).map(x => (x, x + 1))
+        a.sort_by(-_)
+        s += b[0] + c[0] + d[0][0] + a[0]
+    << s
+    return 0
+--- ulimit-v 262144
+--- out
+64000
+
+=== s172-59
+--- run
+def main() -> int:
+    s = 0
+    for i in 0..4000:
+        a = [[k for k in 0..100] for j in 0..100]
+        a.sort_by(-_.len)
+        a.sort_with(_1.len < _2.len)
+        s += a[0][1]
+    << s
+    return 0
+--- ulimit-v 262144
+--- out
+4000
+
+=== s172-60
+--- run
+def main() -> int:
+    s = 0
+    for i in 0..4000:
+        a = [(j, [k for k in 0..100]) for j in 0..100]
+        a.sort_by(-_[0])
+        a.sort_with(_1[0] < _2[0])
+        s += a[0][0] + a[99][1][2]
+    << s
+    return 0
+--- ulimit-v 262144
+--- out
+8000
+
+=== s173-14
+# step 173: リークガード（Heap push/pop・3成分ドロップ戻り・グローバル再代入・min 分解・クロージャ）
+--- run
+def mk(x: int) -> (int, int) { return (x, x + 1); }
+def ret3_drops(x: int) -> (int, int, int) { a = [1, 2, 3]; return (x, x + 1, a.len); }
+g: (int, int) = (0, 0);
+def main() {
+    pq = Heap<(int, int)>();
+    f: fn((int, int), (int, int)) -> (int, int) = (x, y) => (x[0] + y[0], x[1] + y[1]);
+    s = 0;
+    for i in 0..50000 {
+        pq.push((i, i + 1));
+        d, v = pq.pop();
+        r = ret3_drops(d);
+        a, b = min(mk(i), mk(i + 1));
+        g = mk(i);
+        q = f((d, v), (1, 2));
+        s = s + v + r[2] + a + b + g[0] + q[0] + q[1];
+    }
+    print(s);
+    return 0;
+}
+--- ulimit-v 65536
+--- out
+7500300000
+
+=== s173-18
+# step 173 レビュー指摘 P2 回帰リークガード（未注釈再帰ローカル・上書き・一時式・相互再帰中継・未注釈前方参照中継 f->g->h）
+--- run
+def rec_local(n: int) {
+    if (n > 0) {
+        x = rec_local(n - 1);
+        return x;
+    }
+    return (7, 8);
+}
+def rec_temp(n: int) {
+    if (n > 0) {
+        return (rec_temp(n - 1)[0] + 1, 8);
+    }
+    return (7, 8);
+}
+def mut_a(n: int) {
+    if (n > 0) {
+        x = mut_b(n - 1);
+        return x;
+    }
+    return (7, 8);
+}
+def mut_b(n: int) {
+    y = mut_a(n);
+    return y;
+}
+def main() {
+    s = 0;
+    for i in 0..100000 {
+        r1 = rec_local(8);
+        r2 = rec_temp(4);
+        r3 = mut_a(6);
+        s = s + r1[0] + r1[1] + r2[0] + r3[0];
+    }
+    print(s);
+    return 0;
+}
+--- ulimit-v 65536
+--- out
+3300000
+
+=== s173-19
+--- run
+def f(x: int) -> (int, int) { return g(x); }
+def g(x: int) { return h(x); }
+def h(x: int) { return (x, x + 1); }
+def main() {
+    s = 0;
+    for i in 0..1000000 {
+        r = f(i);
+        s = s + r[0];
+    }
+    print(s);
+    return 0;
+}
+--- ulimit-v 65536
+--- out
+499999500000
+
+=== s175-3
+--- run noeol
+def main() { a = [7; 100000]; s = 0; for i in 2000 { it = a.__iter__(); s += it.__next__(); it.__set_current__(9); } print(s); return 0; }
+--- ulimit-v 65536
+--- out
+14000
+
+=== s197-6
+# 一時の関数戻りと、複製・上書きされた所有配列を解放する。
+--- run noeol
+def child(n: int) -> ([int], int) { return ([n; 128], n); }
+def main() {
+    s = 0;
+    t = (child(0), 0);
+    for i in 0..100000 {
+        t = (child(i), i);
+        u = t;
+        s += u[0][0][0] + u[1];
+    }
+    print(s);
+}
+--- ulimit-v 65536
+--- out
+9999900000
+
+=== s227-3
+--- run noeol
+def main() { i = 0; while ([i; 10000] if i < 1000 else [0])[0] < 999: { i += 1; } print(i); }
+--- ulimit-v 65536
+--- out
+999
+
+=== s239-3
+# 最終使用の引数でも呼び出し元が解放する。関数値の呼び先は実行時に決まる。
+--- run noeol
+def first(a: [int]) -> int { return a[0]; }
+def direct(i: int) -> int { a = [i; 100000]; return first(a); }
+def indirect(f: fn([int]) -> int, i: int) -> int { a = [i; 100000]; return f(a); }
+def main() { s = 0; i@150: { s += direct(i) + indirect(first, i); } print(s); }
+--- ulimit-v 65536
+--- out
+22350
+

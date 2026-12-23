@@ -112,12 +112,118 @@ def main() { q = Deque(int); q <- misspelled; return 0; }
 --- message
 変数`misspelled`は定義されていません
 
+=== s117-6
+--- compile noeol
+def main() { a = [1, 2, 3]; print(a); return 0; }
+--- asm-has ere
+call spell_f___print_int_array([[:space:]]|$)
+
+=== s117-7
+--- compile noeol
+def main() { a = [1, 2, 3]; print(a, "x"); return 0; }
+--- asm-lacks ere
+call spell_f___print_int_array([[:space:]]|$)
+
+=== s179-1
+--- run
+g = "global"
+def unused() -> str { return "DEAD179"; }
+class Box<T> {
+    v: T;
+    def __init__(self, v: T) { self.v = v; }
+    def text(self) -> str { return "generic"; }
+}
+def main() {
+    f = () -> str => "lambda";
+    b = Box(1);
+    print(f"{g}/{f()}/{b.text()}");
+    debug("DBG179");
+}
+--- asm-lacks fixed
+.byte 68, 69, 65, 68, 49, 55, 57
+.byte 68, 66, 71, 49, 55, 57
+--- out
+global/lambda/generic
+--- err
+
+=== s179-2
+# debug モード
+--- run
+g = "global"
+def unused() -> str { return "DEAD179"; }
+class Box<T> {
+    v: T;
+    def __init__(self, v: T) { self.v = v; }
+    def text(self) -> str { return "generic"; }
+}
+def main() {
+    f = () -> str => "lambda";
+    b = Box(1);
+    print(f"{g}/{f()}/{b.text()}");
+    debug("DBG179");
+}
+--- flags --debug
+--- asm-lacks fixed
+.byte 68, 69, 65, 68, 49, 55, 57
+--- out
+global/lambda/generic
+--- err
+DBG179
+
 === s179-3
 # step 179: 融合 f-string だけが参照する断片とゼロ表記もリンクできる
 --- run
 def main() { n = 0; print(f"left179:{n}:right179"); }
 --- out
 left179:0:right179
+
+=== s111-1
+--- compile noeol
+def main() { s = 0; i = 0; while (i < 100) { s = s + i; i = i + 1; } return s % 7; }
+--- asm-has ere in=main block
+mov \[rbp-[0-9]+\], (rbx|r12|r13|r14|r15)
+
+=== s113-1
+# トップレベル形（入口は main）: 熱い配列グローバルが昇格する
+--- compile noeol
+g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; print(s);
+--- asm-has ere in=main block
+mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_g\]
+
+=== s113-2
+# def main がある形では __spell_init が昇格先になる
+--- compile noeol
+g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; def main() { print(s); return 0; }
+--- asm-has ere in=__spell_init block
+mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_g\]
+
+=== s113-3
+# 2関数で共有するグローバルは昇格しない
+--- compile noeol
+g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; def peek() -> int { return g[0]; } print(s + peek());
+--- asm-lacks ere in=main block
+mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_g\]
+
+=== s113-4
+# append の対象は昇格しない
+--- compile noeol
+adj = []; i@50: adj.append(i); s = 0; x@adj: s = s + x; print(s);
+--- asm-lacks ere in=main block
+mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_adj\]
+
+=== s113-5
+# アドレスを取るグローバルは昇格しない
+--- compile noeol
+g = 0; p = &g; i@50: j@50: *p = *p + g; print(g);
+--- asm-lacks ere in=main block
+mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_g\]
+
+=== s113-6
+# 入口関数が本体から呼ばれるプログラムでは昇格しない
+--- compile noeol
+g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; def caller() { main(); } def main() { print(s); return 0; }
+--- asm-lacks ere in=__spell_init block
+mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_g\]
 
 === s113-7
 # 昇格したグローバルの付け替え（ドロップ対象外のまま、付け替え時の古い値の
@@ -132,6 +238,96 @@ i@3:
 print(dp[0] * 10000 + dp[1] * 100 + dp[2]);
 --- out
 1030300
+
+=== s118-1
+--- compile noeol
+d: Dict<int, int> = Dict(zero_int); d[1]++; d[2] += 3;
+--- asm-has
+__probe_update__
+
+=== s118-2
+--- compile noeol
+d: Dict<int, int> = Dict(zero_int); x = 3; d[1] += x * 2;
+--- asm-has
+__probe_update__
+
+=== s118-3
+--- compile noeol
+def f(v: int) -> int { return v; } d: Dict<int, int> = Dict(zero_int); d[1] += f(2);
+--- asm-lacks
+__probe_update__
+
+=== s118-4
+--- compile noeol
+d: Dict<int, int> = Dict(zero_int); d[1] += d[2];
+--- asm-lacks
+__probe_update__
+
+=== s118-5
+--- compile noeol
+def zd() -> Dict<int, int> { return Dict(zero_int); } d: Dict<int, Dict<int, int>> = Dict(zd); d[1][2]++;
+--- asm-lacks
+__probe_update__
+
+=== s119-1
+--- compile noeol
+d: Dict<Pos2, int> = Dict(zero_int); print(d[{1, 2}]);
+--- asm-has
+__probe_view__
+
+=== s119-2
+--- compile noeol
+d: Dict<Pos2, int> = Dict(zero_int); d[{1, 2}]++;
+--- asm-has
+__probe_view__
+
+=== s119-3
+--- compile noeol
+d: Dict<Pos3, int> = Dict(zero_int); print(d[{1, 2, 3}]);
+--- asm-has
+__probe_view__
+
+=== s119-4
+--- compile noeol
+d: Dict<Pos2, int> = Dict(zero_int); k = {1, 2}; print(d[k]);
+--- asm-lacks
+__probe_view__
+
+=== s119-5
+--- compile noeol
+d: Dict<str, int> = Dict(zero_int); print(d["a"]);
+--- asm-lacks
+__probe_view__
+
+=== s119-6
+--- compile noeol
+class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return self.a * 3; } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(zero_int); print(d[K(5)]);
+--- asm-has
+__probe_view__
+
+=== s119-7
+--- compile noeol
+def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return h(self.a); } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(zero_int); print(d[K(5)]);
+--- asm-lacks
+__probe_view__
+
+=== s217-3
+# step 217: 未到達の関数が参照しても、標準の初期化・領域や
+# その初期化専用の解放ヘルパは出さない。利用者の初期化は残す。
+--- compile noeol
+g = 42; def unused() -> int { return __char_strs.len + __stdin_buf.len + __frac_max; } def main() { print(g); }
+--- asm-has
+^spell_g_g:
+--- asm-lacks
+spell_g___\(char_strs\|stdin_\|frac_\)\|__rt_spell_free_array
+
+=== s217-4
+--- compile noeol
+def main() { print(f"max={__frac_max}"); }
+--- asm-has
+^spell_g___frac_max:
+--- asm-lacks
+spell_g___\(char_strs\|stdin_\|frac_min\)\|__rt_spell_free_array
 
 === s217-5
 --- run
@@ -163,6 +359,49 @@ def main() { for c in "ab" { print(c); } }
 a
 b
 
+=== s217-9
+# (a) hello 相当では Dict のメソッドも read_file のヘルパも出ない
+--- compile noeol
+def main() { print(42); return 0; }
+--- asm-has
+__rt_spell_print_int
+--- asm-lacks
+__rt_spell_int_to_str\|println
+
+=== s217-10
+--- compile noeol
+def main() { print(42, end="!"); return 0; }
+--- asm-has
+__rt_spell_int_to_str
+--- asm-lacks
+__rt_spell_print_int
+
+=== s217-11
+--- compile noeol
+def main() { print("42"); return 0; }
+--- asm-has
+__println
+--- asm-lacks
+__rt_spell_read_file_chars
+
+=== s217-12
+# (b) read_file を使うと対応するヘルパが出る。Deque は使わないので出ない
+--- compile noeol
+def main() { d = read_file("x"); print(d.ok); return 0; }
+--- asm-has
+__rt_spell_read_file_chars
+--- asm-lacks
+Deque
+
+=== s217-13
+# (c) 呼ばれない自作関数は出ず、呼ばれるものは出る
+--- compile noeol
+def alpha() -> int { return 1; } def omega() -> int { return 2; } def main() { return alpha(); }
+--- asm-has
+alpha
+--- asm-lacks
+omega
+
 === s217-14
 # (d) 関数値を保持して後から呼ぶ・クロージャ・Dict のファクトリ関数名渡し
 --- run
@@ -175,6 +414,16 @@ def main() { base = 40; f = (v: int) -> int => v + base; print(f(2)); return 0; 
 def main() { d: Dict<str, int> = Dict(zero_int); d["a"] = 40; d["b"] = 2; s = 0; for k in d.keys() { s = s + d[k]; } print(s); return 0; }
 --- out
 42
+
+=== s91-18
+# step 91: オーバーロードされた関数は署名つきラベルになり、呼ばれた
+# 側だけが出力される
+--- compile noeol
+def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main() { return f(1); }
+--- asm-has
+spell_f_f$1$int:
+--- asm-lacks
+spell_f_f$1$str:
 
 === s87-19
 # step 87: 32ビットに収まらない整数リテラルの値そのもの
@@ -203,6 +452,443 @@ def main() { print(in); print(in); return 0; }
 --- out
 12
 34
+
+=== s126-8
+# 融合が効く形: ミス＋工場つきの基本形
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => [7]); d["a"].append(1); d["b"].append(2); d["a"].append(3); print(d["a"].len); print(d["a"][2]); print(d["b"].len); return 0; }
+--- asm-has
+__probe_update__
+--- out
+3
+3
+2
+
+=== s126-9
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => [7]); d["a"].append(1); d["b"].append(2); d["a"].append(3); print(d["a"].len); print(d["a"][2]); print(d["b"].len); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+3
+3
+2
+
+=== s126-10
+# ゲートで従来形に落ちる形: 引数の中の呼び出しが同じキーへ書く。
+# 従来形は [0, 2]（スナップショット→公開）で、融合すると
+# [1, 2] になってしまう。読みは変数経由にして、probe の有無が
+# append 融合だけを反映するようにしてある（step 127 の read
+# 融合も __probe_update__ を使うため）
+--- run noeol
+g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [1]; return 2; } def main() { g["k"] = [0]; g["k"].append(f()); x = g["k"]; print(x.len); print(x[0]); print(x[1]); return 0; }
+--- asm-lacks
+__probe_update__
+--- out
+2
+0
+2
+
+=== s126-11
+# 融合を止めても同じ出力になる
+--- run noeol
+g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [1]; return 2; } def main() { g["k"] = [0]; g["k"].append(f()); x = g["k"]; print(x.len); print(x[0]); print(x[1]); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+2
+0
+2
+
+=== s127-1
+# 融合が効く基本形: .len 読みと要素読み（ミス＋工場を含む）
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => [7]); print(d["a"].len); print(d["a"][0]); d["a"] = [10, 20, 30]; print(d["a"].len); print(d["a"][0]); print(d["a"][2]); print(d["a"].len()); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- asm-has
+__probe_update__
+--- out
+1
+7
+3
+10
+30
+3
+
+=== s127-2
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => [7]); print(d["a"].len); print(d["a"][0]); d["a"] = [10, 20, 30]; print(d["a"].len); print(d["a"][0]); print(d["a"][2]); print(d["a"].len()); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+1
+7
+3
+10
+30
+3
+
+=== s127-3
+# ミス時の工場と挿入は融合でも従来と同じだけ観測できる（工場の
+# 回数は insert_entry の埋め草呼び出し込みで従来と一致する。
+# この並びでは値の生成＋埋め草で2回）
+--- run noeol
+cnt = [0]; def mk() -> [int] { cnt[0] = cnt[0] + 1; return [42]; } def main() { d = Dict<str, [int]>(mk); print(d["x"].len); print(d["x"][0]); print(d["x"].len); print(cnt[0]); print(d.len); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- asm-has
+__probe_update__
+--- out
+1
+42
+1
+2
+1
+
+=== s127-4
+# 融合を止めても同じ出力になる
+--- run noeol
+cnt = [0]; def mk() -> [int] { cnt[0] = cnt[0] + 1; return [42]; } def main() { d = Dict<str, [int]>(mk); print(d["x"].len); print(d["x"][0]); print(d["x"].len); print(cnt[0]); print(d.len); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+1
+42
+1
+2
+1
+
+=== s127-5
+# クラス要素の読み（格納実体とコピーで同じ参照が返る）
+--- run noeol
+def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); d["k"] = [{1, 2}, {3, 4}]; p = d["k"][1]; print(p.x); print(p.y); print(d["k"][0].x); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- asm-has
+__probe_update__
+--- out
+3
+4
+1
+
+=== s127-6
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); d["k"] = [{1, 2}, {3, 4}]; p = d["k"][1]; print(p.x); print(p.y); print(d["k"][0].x); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+3
+4
+1
+
+=== s127-7
+# ループ内での繰り返し読み（BFS の tp[t][i] の形）
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => []); d["k"] = [5, 6, 7, 8]; s = 0; i@d["k"].len: s += d["k"][i]; print(s); print(d["k"].len); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- asm-has
+__probe_update__
+--- out
+26
+4
+
+=== s127-8
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => []); d["k"] = [5, 6, 7, 8]; s = 0; i@d["k"].len: s += d["k"][i]; print(s); print(d["k"].len); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+26
+4
+
+=== s127-9
+# 干渉する添え字は従来形へ落ちる: 添え字の中の呼び出しが同じ
+# キーを付け替える。従来形はスナップショット [1, 2, 3] から
+# 読むため 1、ゲートなしで融合すると付け替え後の [9, 9, 9]
+# から読んで 9 になる
+--- run noeol
+g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [9, 9, 9]; return 0; } def main() { g["k"] = [1, 2, 3]; print(g["k"][f()]); print(g["k"][0]); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- out
+1
+9
+
+=== s127-10
+# 融合を止めても同じ出力になる
+--- run noeol
+g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [9, 9, 9]; return 0; } def main() { g["k"] = [1, 2, 3]; print(g["k"][f()]); print(g["k"][0]); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+1
+9
+
+=== s127-11
+# 要素型が配列なら従来形へ落ちる（格納実体への別名になるため）
+--- run noeol
+def main() { d = Dict<str, [[int]]>(() -> [[int]] => []); d["k"] = [[1, 2], [3]]; x = d["k"][0]; print(x.len); print(x[1]); print(d["k"].len); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- out
+2
+2
+2
+
+=== s127-12
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { d = Dict<str, [[int]]>(() -> [[int]] => []); d["k"] = [[1, 2], [3]]; x = d["k"][0]; print(x.len); print(x[1]); print(d["k"].len); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+2
+2
+2
+
+=== s127-13
+# 格納対象は融合しない: 入れ子の要素格納は従来どおり一時コピー
+# への格納（結果は失われる）で、読みだけが融合する
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => [5, 6]); d["k"][0] = 99; print(d["k"][0]); print(d["k"][1]); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- out
+5
+6
+
+=== s127-14
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { d = Dict<str, [int]>(() -> [int] => [5, 6]); d["k"][0] = 99; print(d["k"][0]); print(d["k"][1]); return 0; }
+--- env SPELL_DISABLE_DICT_APPEND_FUSION=1
+--- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_update__
+--- out
+5
+6
+
+=== s135-2
+# 融合が効く基本形: int 要素の sum / min / max と len（両綴り）
+--- run noeol
+def main() { a = [5, 3, 8, 1]; print([x * 2 x@a].sum()); return 0; }
+--- asm-lacks
+call class\$array\$int.sum
+--- out
+34
+
+=== s135-3
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { a = [5, 3, 8, 1]; print([x * 2 x@a].sum()); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- asm-has
+call class\$array\$int.sum
+--- out
+34
+
+=== s135-4
+--- run noeol
+def main() { a = [5, 3, 8, 1]; print([x x@a].min()); print([x x@a].max()); return 0; }
+--- asm-lacks
+call class\$array\$int.min
+--- out
+1
+8
+
+=== s135-5
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { a = [5, 3, 8, 1]; print([x x@a].min()); print([x x@a].max()); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- asm-has
+call class\$array\$int.min
+--- out
+1
+8
+
+=== s135-6
+--- run noeol
+def main() { a = [5, 3, 8, 1]; print([x x@a].max()); return 0; }
+--- asm-lacks
+call class\$array\$int.max
+--- out
+8
+
+=== s135-7
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { a = [5, 3, 8, 1]; print([x x@a].max()); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- asm-has
+call class\$array\$int.max
+--- out
+8
+
+=== s135-8
+--- run noeol
+def main() { a = [5, 3, 8, 1]; print([x x@a].len); print([x x@a].len()); print([x x@a if x > 4].len); return 0; }
+--- out
+4
+4
+2
+
+=== s135-9
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { a = [5, 3, 8, 1]; print([x x@a].len); print([x x@a].len()); print([x x@a if x > 4].len); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- out
+4
+4
+2
+
+=== s135-10
+# 範囲・str・Dict ソース
+--- run noeol
+def main() { print([x * x x@1..5].sum()); return 0; }
+--- asm-lacks
+call class\$array\$int.sum
+--- out
+30
+
+=== s135-11
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { print([x * x x@1..5].sum()); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- asm-has
+call class\$array\$int.sum
+--- out
+30
+
+=== s135-12
+--- run noeol
+def main() { s = "hello"; print([c c@s].len); return 0; }
+--- out
+5
+
+=== s135-13
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { s = "hello"; print([c c@s].len); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- out
+5
+
+=== s135-14
+--- run noeol
+def main() { d = Dict<str, int>(zero_int); d["a"] = 1; d["b"] = 2; print([d[k] k@d].sum()); print([k k@d].len); return 0; }
+--- asm-lacks
+call class\$array\$int.sum
+--- out
+3
+2
+
+=== s135-15
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { d = Dict<str, int>(zero_int); d["a"] = 1; d["b"] = 2; print([d[k] k@d].sum()); print([k k@d].len); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- asm-has
+call class\$array\$int.sum
+--- out
+3
+2
+
+=== s135-16
+# 要素式の副作用は全形で要素ごとに1回ずつ（min/max の退避確認）
+--- run noeol
+cnt = [0]; def bump(x: int) -> int { cnt[0] = cnt[0] + 1; return x; } def main() { a = [3, 1, 4]; print([bump(x) x@a].min()); print(cnt[0]); cnt[0] = 0; print([bump(x) x@a].sum()); print(cnt[0]); return 0; }
+--- asm-lacks
+call class\$array\$int.min
+--- out
+1
+3
+8
+3
+
+=== s135-17
+# 融合を止めても同じ出力になる
+--- run noeol
+cnt = [0]; def bump(x: int) -> int { cnt[0] = cnt[0] + 1; return x; } def main() { a = [3, 1, 4]; print([bump(x) x@a].min()); print(cnt[0]); cnt[0] = 0; print([bump(x) x@a].sum()); print(cnt[0]); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- asm-has
+call class\$array\$int.min
+--- out
+1
+3
+8
+3
+
+=== s135-18
+# 入れ子内包（内側も外側も融合する）
+--- run noeol
+def main() { a = [[1, 2], [3, 4]]; print([[y y@x].sum() x@a].sum()); print([[y y@x].len x@a].sum()); return 0; }
+--- asm-lacks
+call class\$array\$int.sum
+--- out
+10
+4
+
+=== s135-19
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { a = [[1, 2], [3, 4]]; print([[y y@x].sum() x@a].sum()); print([[y y@x].len x@a].sum()); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- asm-has
+call class\$array\$int.sum
+--- out
+10
+4
+
+=== s135-20
+# クラス要素は融合しない（__add__ の従来経路）。出力だけが一致する
+--- run noeol
+class V { v: int; def __init__(self, v: int) { self.v = v; } def __add__(self, o: V) -> V { return V(self.v + o.v); } } def main() { a = [V(1), V(2)]; print([x x@a].sum().v); print([x x@a].len); return 0; }
+--- out
+3
+2
+
+=== s135-21
+# 融合を止めても同じ出力になる
+--- run noeol
+class V { v: int; def __init__(self, v: int) { self.v = v; } def __add__(self, o: V) -> V { return V(self.v + o.v); } } def main() { a = [V(1), V(2)]; print([x x@a].sum().v); print([x x@a].len); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- out
+3
+2
+
+=== s135-22
+# 空の内包: len は 0、min / max は実体化版と同じ範囲外エラー
+--- run noeol
+def main() { a: [int] = []; print([x x@a].len); return 0; }
+--- out
+0
+
+=== s135-23
+# 融合を止めても同じ出力になる
+--- run noeol
+def main() { a: [int] = []; print([x x@a].len); return 0; }
+--- env SPELL_DISABLE_COMP_FUSION=1
+--- out
+0
 
 === s242-1
 # step 242: 左辺の値を右辺の副作用より先に退避し、同距離では第2成分で比較する。
@@ -639,6 +1325,54 @@ def main():
 6
 0
 
+=== s218-3
+--- compile noeol
+def main() { print("abc".upper()); }
+--- asm-has
+__rt_spell_str_upper
+--- asm-lacks
+class$str.len
+
+=== s218-4
+--- compile noeol
+def main() { print("ABC".lower()); }
+--- asm-has
+class$str.lower
+--- asm-lacks
+__rt_spell_str_upper
+
+=== s221-6
+--- compile noeol
+def main() { print([1, 2, 3].sum()); }
+--- asm-has
+__rt_spell_int_array_sum
+--- asm-lacks
+class$array$int.sum
+
+=== s221-7
+--- compile noeol
+def main() { a = [1, 2, 3]; print(a.sum(0..2), [i * 2 i@4].sum()); }
+--- asm-has
+__rt_spell_rangesum
+--- asm-lacks
+__rt_spell_int_array_sum
+
+=== s222-6
+--- compile noeol
+def main() { print([1, 2, 3].max()); }
+--- asm-has
+__rt_spell_int_array_max
+--- asm-lacks
+class$array$int.min
+
+=== s222-7
+--- compile noeol
+def main() { print([1, 2, 3].min(), ["a", "b"].max()); }
+--- asm-has
+class$array$int.min
+--- asm-lacks
+__rt_spell_int_array_max
+
 === s239-1
 --- run file=test_implicit_ro.sp
 --- out
@@ -650,4 +1384,11 @@ def main():
 50 5 5 51
 53 51
 51 51 51 52
+
+=== s281-75
+# step 281: リテラルのキーは、統一後もヒープに実体を作らずに探す
+--- compile noeol
+d: Dict<Pos<3>, int> = Dict(zero_int); d[{1, 2, 3}]++;
+--- asm-has
+__probe_view__
 

@@ -1,0 +1,158 @@
+=== s217-16
+--- run noeol
+def main() { a = args(); print(a[1]); print(a[2]); return 0; }
+--- args
+hello
+world
+--- out
+hello
+world
+--- err
+
+=== s217-17
+--- run noeol
+def main() { ok = write_file("drv_data.txt", "roundtrip 59\n"); d = read_file("drv_data.txt"); print(ok); print(d.ok); print(d.text); return 0; }
+--- out
+true
+true
+roundtrip 59
+
+--- err
+
+=== s217-18
+--- run noeol
+def main() { d = read_file("drv_missing.txt"); print(d.ok); print(d.text.len); return 0; }
+--- out
+false
+0
+--- err
+
+=== s217-19
+--- run noeol
+def main() { print("out"); eprint("err"); eprint(42); return 0; }
+--- out
+out
+--- err
+err
+42
+
+=== s217-20
+--- run noeol
+def main() { print("before"); exit(3); print("after"); return 0; }
+--- exit 3
+--- out
+before
+--- err
+
+=== s138-4
+# step 138: exit の引数省略は exit(0)。糖衣 `!!` は exit() と等価で、
+# 文の終わり（`;`・改行・`}`）が直後に続く場合だけが対象。出力は
+# リダイレクト（パイプ相当）でもフラッシュされて届くこと
+--- run noeol
+def main() { print("before"); exit(); print("after"); return 0; }
+--- out
+before
+--- err
+
+=== s138-5
+--- run noeol
+def main() { print("before"); !!; print("after"); return 0; }
+--- out
+before
+--- err
+
+=== s138-6
+--- run noeol
+def main() { print("before"); if (true) { !! } print("after"); return 0; }
+--- out
+before
+--- err
+
+=== s138-7
+--- run noeol
+print(1); exit(); print(2);
+--- out
+1
+--- err
+
+=== s138-8
+--- run noeol
+print(1); !!; print(2);
+--- out
+1
+--- err
+
+=== s138-9
+--- run noeol
+def deep() { exit(5); } def main() { print(7); i = 0; while (i < 10) { if (i == 3) { deep(); } i = i + 1; } print(9); return 0; }
+--- exit 5
+--- out
+7
+--- err
+
+=== s138-10
+--- run noeol
+def main() {
+    print(1);
+    ? true: !!
+    print(2);
+    return 0;
+}
+--- out
+1
+--- err
+
+=== s138-11
+--- run noeol
+def main() {
+    print(1);
+    !!
+    print(2);
+    return 0;
+}
+--- out
+1
+--- err
+
+=== s65-3
+# step 65: ランタイムヘルパが作る配列（read_file の文字コード列）にも
+# cap が書かれていて、append で伸ばせること。100回伸ばして中身を確かめる
+--- run noeol
+def main() { ok = write_file("drv_data.txt", "ab"); d = read_file("drv_data.txt"); t = d.text; i = 0; while (i < 100) { t = t + "c"; i = i + 1; } print(t.len); print(t[0]); print(t[101]); return 0; }
+--- out
+102
+a
+c
+--- err
+
+=== s65-4
+# step 65: 読み取り失敗時に返る空配列（ヘルパの失敗経路）への append
+--- run noeol
+def main() { d = read_file("drv_missing.txt"); t = d.text + chr(65); print(t); print(t.len); return 0; }
+--- out
+A
+1
+--- err
+
+=== s88-16
+# step 88: 入口（main）が無いプログラムでもリンクできること。空の
+# main が合成され、終了コード 0 で終わる
+--- run
+--- out
+--- err
+
+=== s88-17
+--- run noeol
+def foo() { return 1; }
+--- out
+--- err
+
+=== s88-18
+# step 88: メソッド名 main は入口と混同されないこと（トップレベル文の
+# 合成関数は main になる）
+--- run noeol
+class C { def main(self) -> int { return 5; } } print(42);
+--- out
+42
+--- err
+

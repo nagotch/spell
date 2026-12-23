@@ -953,6 +953,25 @@ def main() { print(1, 2); return 0; }
 --- out
 1 2
 
+=== s143-7
+--- error
+a = [1, 2]
+i@a:
+    print(i)
+print(i)
+--- message
+は定義されていません
+
+=== s143-8
+--- error
+a = [1, 2]
+i@a:
+    print(i)
+else:
+    print(i)
+--- message
+は定義されていません
+
 === s193-15
 # step 193: 大域の更新、型推論と型注釈による遮蔽、入力と再入力。
 --- run

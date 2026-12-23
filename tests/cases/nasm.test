@@ -1,0 +1,497 @@
+=== s104-19
+--- compile noeol
+g = "global"; def main() { s = "hello"; e = ""; t = f"v={1}"; print(s + t + e + g); return 0; }
+--- nasm
+
+=== s114-17
+# step 114: 添え字の範囲確認（スタブへの条件ジャンプを含む形）も
+# NASM 変換で壊れないこと
+--- compile noeol
+def main() { a = [1, 2, 3]; i = 1; print(a[i] + a[-1] + a[2]); return 0; }
+--- nasm
+
+=== s135-1
+# step 135: 内包表記の集約融合形（蓄積ループ＋空チェックの添え字
+# スタブ）も NASM 変換で壊れないこと
+--- compile noeol
+def main() { a = [1, 2, 3]; print([x * 2 x@a].sum()); print([x x@a].min()); return 0; }
+--- nasm
+
+=== s208-1
+# step 208: 1バイト置換と汎用経路が同居する生成形。
+--- compile noeol
+def main() { print("aba".replace("a", "x"), "aba".replace("ab", "")); }
+--- nasm
+
+=== s207-1
+# step 207: 整数配列の等値比較から libc を呼び出す。
+--- compile noeol
+def main() { print([1, -2] == [1, -2]); }
+--- nasm extern=memcmp
+
+=== s213-1
+# step 213: 文字列の順序比較から libc を呼び出す。
+--- compile noeol
+def main() { print("ab" < "abc"); }
+--- nasm extern=memcmp
+
+=== s214-5
+# step 214: fwrite の PLT 呼び出しと stdout の GOT 参照。
+--- compile noeol
+def main() { a: [char] = [65, 0, 255, 10, 66]; putchar(62); print_str(""); print_str(str(a)); print(42); print("end", end="!"); }
+--- nasm extern=fwrite got=stdout
+
+=== s209-1
+# step 209: 単一 int 要素の乗算から生成した充填ループ。
+--- compile noeol
+def main() { a = [7] * 4; print(a.sum()); }
+--- nasm
+
+=== s217-1
+# step 217: 数値出力だけの入口と、標準グローバルを使う生成形。
+--- compile noeol
+def main() { print(42); }
+--- nasm
+
+=== s217-2
+--- compile noeol
+def main() { for c in "ab" { print(c); } print(f"max={__frac_max}"); }
+--- nasm
+
+=== s238-19
+--- compile noeol
+def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 1], a[i - a.len]); } print("abc"[-1] == "c"); }
+--- nasm
+
+=== s220-2
+--- compile noeol
+order = 0;
+def source() -> [int] { order = order * 10 + 1; return [11, 22, 33]; }
+def lo() -> int { order = order * 10 + 2; return -2; }
+def hi() -> int { order = order * 10 + 3; return 100; }
+def main() {
+    part = source()[lo():hi()];
+    print(order, part[0], part[1]);
+    a = [11, 22, 33];
+    b = a[:];
+    b[0] = 7;
+    a[1] = 8;
+    b.append(44);
+    print(a.len, a[0], b.len, b[1], b[3]);
+    e: [int] = [];
+    x = e[:];
+    y = a[3:1];
+    print(x.len, y.len, a[100:].len);
+    x.append(9);
+    y.append(10);
+    print(e.len, x[0], y[0]);
+    direct = a.__slice__(-1, 1);
+    print(direct[0], direct[1]);
+    nested = [[4], [5]];
+    ns = nested[:1];
+    ns[0][0] = 6;
+    print(nested[0][0], ns[0][0]);
+}
+--- nasm extern=memcpy
+
+=== s215-2
+--- compile noeol
+def check(s: str, sep: str, want: [str]) -> bool {
+    got = s.split(sep);
+    if (got.len != want.len) { return false; }
+    for i in got.len { if (got[i] != want[i]) { return false; } }
+    return true;
+}
+def main() {
+    print(check(",a,,b,", ",", ["", "a", "", "b", ""]));
+    print(check(",", ",", ["", ""]));
+    print(check("", ",", [""]));
+    print(check("abc", ",", ["abc"]));
+    print(check("abc", "", ["abc"]));
+    print(check("", "", [""]));
+    print(check("aaaaa", "aa", ["", "", "a"]));
+    print(check("a::b::", "::", ["a", "b", ""]));
+    print(check("a", "::", ["a"]));
+    print(check("甲界乙界", "界", ["甲", "乙", ""]));
+    nul = str([0]);
+    high = str([255]);
+    print(check(nul + "a" + nul, nul, ["", "a", ""]));
+    print(check(high + "a" + high, high, ["", "a", ""]));
+}
+--- nasm
+
+=== s164-14
+# 区間和・番兵化・文字列リテラルを含む生成形の NASM 変換ガード
+--- compile noeol
+def unknown_mut(x) { x[0] = 99; } def main() { a = [1, 2, 3]; s = "hi"; print(a.sum(0..3)); unknown_mut(a); print(a.sum(0..3)); print(s); return 0; }
+--- nasm
+
+=== s169-10
+# step 169: シフト（量チェック・負シフトのエラースタブを含む形）と
+# ビット演算・プレースホルダラムダも NASM 変換で壊れないこと
+--- compile noeol
+def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { n = 3; print(apply(_ << n, 5) + (12 & 10) + ~0); return 0; }
+--- nasm
+
+=== s171-37
+# step 171: `=>`・`=>:`・`$a`・void 式ラムダ・int 既定の NASM 変換ガード
+--- compile
+f = (x: int, y: int) -> int =>:
+    s = x + y
+    return s * 2
+g = ($a: [int]) => a.sum()
+h = () -> void => print(7)
+m = _ * 2
+<< f(3, 4) g([1, 2, 3]) m(21)
+h()
+--- nasm
+
+=== s216-2
+--- compile noeol
+def main() { a = ["cd", "ab"]; b = a.sorted(); b[0][0] = "X"; print(a, b); }
+--- nasm
+
+=== s219-2
+--- compile
+calls = 0
+def needle() -> int:
+    calls += 1
+    return -7
+def count_sevens(ro a: [int]) -> int:
+    return a.count(needle())
+class Key:
+    def __eq__(self, other: Key) -> bool:
+        calls += 1
+        return true
+def main():
+    a: [int] = []
+    << count_sevens(a) calls
+    a.append(-7)
+    << count_sevens(a) calls
+    a.append(4294967289)
+    a.append(-7)
+    << count_sevens(a) a.count(0) calls
+    << [Key(), Key(), Key()].count(Key()) calls
+--- nasm
+
+=== s172-62
+# step 172: NASM 変換ガード
+--- compile
+a = [3, 1, 4, 1, 5]
+b = a.sorted_by(-_)
+c = a.sorted_with(_1 > _2)
+a.sort_by(-_)
+<< b[0] c[0] a[0] a.min_by(-_) a.max_by(-_)
+<< a.any(_ > 4) a.all(_ > 0) a.count_if(_ == 1) a.find_if(_ == 4)
+<< a.filter(_ > 2).map(_ * 2)
+<< first_true(0..10, _ * _ >= 50) last_true(0..=10, _ * _ <= 50)
+--- nasm
+
+=== s173-16
+# step 173: NASM 変換ガード（インラインタプル関数境界・Heap・SegTree・ドロップ付き3成分戻り）
+--- compile
+def f3(a: (int, int), b: (int, int, int)) -> (int, int, int) {
+    t = [1, 2];
+    return (a[0] + b[0], a[1] + b[1], b[2] + t.len);
+}
+def main() {
+    pq = Heap<(int, int)>();
+    pq.push((2, 1));
+    d, v = pq.pop();
+    seg = SegTree([(d, v), (3, 4)], (0, 0), (x, y) => (x[0] + y[0], x[1] + y[1]));
+    r = f3(seg.all_prod, (1, 2, 3));
+    print(r);
+    return 0;
+}
+--- nasm
+
+=== s177-4
+--- compile
+def main() {
+    i = 42;
+    print(f"{i} {-i}");
+    return 0;
+}
+--- nasm
+
+=== s210-3
+--- compile noeol
+def bounded_step210():
+    a = 0;
+    b = 0;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 0;
+    b = 6;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 6;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 2147483646;
+    b = 2147483646;
+    for i in 1 { c = (a + b) % 2147483647; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 6;
+    while a == 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 1;
+    for i in 0 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+def change_step210(rw a: int) -> bool:
+    a = -3;
+    return true;
+def unbounded_step210():
+    a = 7;
+    b = 7;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 9223372036854775807;
+    b = 1;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 2;
+    while b == 2 && change_step210(a) {
+        c = (a + b) % 7;
+        a = b;
+        b = c;
+    }
+    print(b);
+    a = 1;
+    b = 2;
+    for i in 2 { c = (a + b) % 7; a = b; b = c; a = -10; }
+    print(b);
+def main():
+    bounded_step210();
+    unbounded_step210();
+--- nasm
+
+=== s211-2
+--- compile noeol
+def main() {
+    d = DSU(8);
+    d._ps = [1, 2, 3, 4, 5, 6, -7, -1];
+    print(d.find(6), d.find(5), d.find(-1));
+    print(d._ps);
+    print(d.find(0));
+    print(d._ps);
+    print(d.find(0));
+    print(d._ps);
+}
+--- nasm
+
+=== s223-2
+--- compile noeol
+def main() { s = "a,b,c"; print(s.replace(",", "!")); }
+--- nasm
+
+=== s218-2
+--- compile noeol
+def check_upper(n: int, start: int) -> bool {
+    bytes: [char] = [0; n];
+    for i in n { bytes[i] = (start + i) % 256; }
+    s = str(bytes);
+    u = s.upper();
+    if (u.len != n) { return false; }
+    for i in n {
+        c = (start + i) % 256;
+        expected = c;
+        if (c >= 97 && c <= 122) { expected = c - 32; }
+        if (u._chars[i] != expected || s._chars[i] != c) { return false; }
+    }
+    return true;
+}
+
+def main() {
+    for n in 34 {
+        if (!check_upper(n, 95)) { print(false); return; }
+    }
+    print(check_upper(257, 0));
+    s = "aBcdefghijklmnopqz";
+    u = s.upper();
+    u.__setitem__(0, "X");
+    s.__setitem__(1, "y");
+    print(s, u);
+}
+--- nasm
+
+=== s221-2
+--- compile noeol
+calls = 0;
+def values() -> [int] {
+    calls += 1;
+    return [5000000000, -7000000000, 42];
+}
+def main() {
+    empty: [int] = [];
+    a = [5000000000];
+    a.append(-7000000000);
+    a.append(42);
+    print(empty.sum(), [-5000000000].sum(), [5000000000, 42].sum());
+    print(a.sum(), a[0], values().sum(), calls);
+    print([i * 2 i@4].sum());
+    print(["ab", "cd"].sum());
+}
+--- nasm
+
+=== s222-2
+--- compile noeol
+calls = 0;
+def values() -> [int] {
+    calls += 1;
+    return [-7, 5000000000, -1, 5000000000];
+}
+def main() {
+    a: [int] = [];
+    a.append(-5000000000);
+    print(a.max());
+    a.append(-6000000000);
+    a.append(-3);
+    print(a.max(), a.min(), a[0], a.len);
+    print(values().max(), calls);
+    print(["ab", "cd", "aa"].max());
+}
+--- nasm
+
+=== s227-2
+--- compile noeol
+trace = 0
+
+def mark(n: int) -> int:
+    trace = trace * 10 + n
+    return n
+
+def pick() -> [[int]]:
+    a = [[7]]
+    return a?true|[[8]]
+
+def pair(c: bool) -> (int, int):
+    p = (1, 2)
+    return p if c else (3, 4)
+
+def combine(a: int, b: int) -> int:
+    return a * 10 + b
+
+def main():
+    x = mark(2) if mark(1) == 1 else mark(9)
+    y = mark(9)?mark(3) == 0|mark(4)
+    print(x, y, trace)
+    print(1 if true else 2 if false else 3)
+    print(1?true|2?false|3)
+    print(1 if false else 2?true|3, (1?false|2) if true else 3)
+    print(2 + 3 * 4 if 1 + 1 < 3 and true else 0)
+    print(10?(1 | 2) == 3|4 | 8, 10?false|4 | 8)
+    selected = [x * 10 if x == 2 else x for x in [0, 1, 2] if x > 0 if x < 3]
+    print(selected)
+    print([x for x in ([1, 2] if true else [3]) if (true if x > 1 else false)])
+    a = [[1]]
+    b = [[2]]
+    c = a if true else b
+    c[0][0] = 9
+    d = a?false|b
+    d[0][0] = 8
+    print(a[0][0], b[0][0], c[0][0], d[0][0])
+    t = (a, 10)
+    u = (b, 20)
+    v = t?true|u
+    v[0][0][0] = 6
+    print(t[0][0][0], u[0][0][0], v[0][0][0], v[1])
+    print(pick()[0][0], pair(false)[1])
+    ? a?[0]:
+        print(40 if a?[0] else 0, 2?(a?[0])|0)
+    print(f"{1?true|0} {2 if true else 0}")
+    trace = 1
+    print(combine(trace, ([mark(2)] if true else [mark(9)])[0]), trace)
+    print(combine(trace, ([mark(9)]?false|[mark(3)])[0]), trace)
+    e: [int] = [] if true else []
+    print(e.len, ([]?false|[4])[0], ([5] if true else [])[0])
+    total = 0
+    for x in [1, 2] if true else [3]:
+        total += x
+    print(total)
+--- nasm
+
+=== s239-2
+--- compile noeol
+g239 = [3];
+
+class Box239 {
+    values: [int];
+    def __init__(self) { self.values = [4]; }
+}
+
+def read239(a: [int], ro b: [[int]], i: int) -> int {
+    if a.len > 0 {
+        return a[i] + b[0][-1];
+    }
+    return 0;
+}
+
+def nested239(a: [[int]]) -> int { return a[-1][0] if a.len > 0 else 0; }
+def chars239(a: [char]) -> int { return a[-1]; }
+
+def mutate239(a: [int]) -> int {
+    a[0] = 40;
+    a.append(2);
+    return a[0] + a[-1];
+}
+
+def recurse239(a: [int], n: int) -> int {
+    if n == 0 { g239[0] = 30; return a[0]; }
+    return recurse239(a, n - 1);
+}
+
+def even239(a: [int], n: int) -> int {
+    if n == 0 { return a[0]; }
+    return odd239(a, n - 1);
+}
+def odd239(a: [int], n: int) -> int {
+    g239[0] = 31;
+    return even239(a, n - 1);
+}
+
+def capture239(a: [int]) -> fn(int) -> int {
+    return (i: int) -> int => a[i];
+}
+
+def field239(a: [int], box: Box239) -> int {
+    box.values[0] = 41;
+    return a[0];
+}
+
+def write239(rw a: [int]) { a[0] = 50; }
+def through239(a: [int]) -> int { write239(a); return a[0]; }
+def alias239(a: [int], rw b: [int]) -> int {
+    b[0] = 51;
+    return a[0];
+}
+
+def pointer239(a: [int]) -> int { p = &a[0]; *p = 53; return a[0]; }
+def identity239(a: [int]) -> [int] { return a; }
+def escape239(a: [int]) { g239 = a; }
+
+def main() {
+    a = [5, 6];
+    b = [[7, 8]];
+    c: [char] = [65, 66];
+    read = read239;
+    print(read239(a, b, -1), read(a, b, 0), nested239(b), chars239(c));
+    print(mutate239(a), a[0], a.len);
+    print(recurse239(g239, 1), g239[0]);
+    print(even239(g239, 2), g239[0]);
+    box = Box239();
+    print(field239(box.values, box), box.values[0]);
+    print(through239(a), a[0], alias239(a, a), a[0]);
+    print(pointer239(a), a[0]);
+    get = capture239(a);
+    out = identity239(a);
+    escape239(a);
+    a[0] = 52;
+    print(get(0), out[0], g239[0], a[0]);
+}
+--- nasm
+

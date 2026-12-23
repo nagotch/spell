@@ -115,6 +115,99 @@ def get(s: str, i: int) { print(s[i]); } def main() { get("", 0); return 0; }
 --- message
 範囲外
 
+=== s115-4
+# カウンタ形: i@a.len の a[i] は確認が消える
+--- compile noeol
+def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i]; print(s); return 0; }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s115-5
+# 範囲形: i@0..a.len の読み書きとも消える
+--- compile noeol
+def main() { a = [1, 2, 3]; i@0..a.len: a[i] = a[i] + 1; print(a.len); return 0; }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s115-6
+# D の形: 長さ n+1 の配列へ j と j+1（j@n）が届く。末尾の
+# ループ外の添え字もコピーした固定長から証明できる
+--- compile noeol
+def main() { n = 5; dp = [9] * (n + 1); ndp = dp; j@n: ndp[j + 1] = dp[j]; print(ndp[n]); return 0; }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s115-7
+# 降順形: i@a.len..0 の a[i] も消える
+--- compile noeol
+def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]; print(s); return 0; }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s115-8
+# 本体で append すると長さが変わるため証明しない（確認が残る）
+--- compile noeol
+def main() { a = [1, 2, 3]; s = 0; i@a.len: { a.append(i); s = s + a[i]; } print(s); return 0; }
+--- asm-count 1 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s115-9
+# 本体で短い配列に付け替えると証明しない（確認が残る）
+--- compile noeol
+def main() { a = [1, 2, 3]; s = 0; i@3: { a = [4, 5]; s = s + a[i]; } print(s); return 0; }
+--- asm-count 1 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s252-1
+# step 252: 累積配列のループ内には境界検査を生成しない。
+--- compile noeol
+def main() { print([1, 2, 3].cumsum); }
+--- asm-count 0 ere in=class[$]array[$]int[.]cumsum
+j(ae|ge) __rt_spell_index_error
+
+=== s252-2
+--- compile noeol
+def add(a: int, b: int) -> int { return a + b; } def main() { print([1, 2, 3].scan(add)); }
+--- asm-count 0 ere in=class[$]array[$]int[.]scan
+j(ae|ge) __rt_spell_index_error
+
+=== s238-1
+# step 238: i - 1 は正規化のみ。i - a.len は i に正規化できる。
+--- compile noeol
+def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s238-2
+--- compile noeol
+def main() { a = [11, 22, 33]; for i in 0..a.len { print(a[i - a.len]); } }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s238-3
+--- compile noeol
+def main() { a = [11, 22, 33]; for i in a.len { a.append(44); print(a[i - 1], a[i - a.len]); } }
+--- asm-count 2 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s238-4
+--- compile noeol
+def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 2]); } }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s238-5
+--- compile noeol
+def main() { print("abc"[-3] == "a", "c" == "abc"[2]); }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s238-6
+--- compile noeol
+def main() { i = -1; print("abc"[i] == "c"); }
+--- asm-count 1 ere in=main
+j(ae|ge) __rt_spell_index_error
+
 === s238-7
 --- run
 def main() { print("abc"[-3] == "a", "c" == "abc"[2], "abc"[-1] != "c"); }
@@ -189,6 +282,13 @@ def shrink(rw a: [int]) { a = [44]; } def main() { a = [11, 22, 33]; for i in a.
 def shift() -> int { return -4; } def main() { a = [11, 22, 33]; for i in a.len { print(a[i + shift()]); } }
 --- message
 範囲外
+
+=== s238-20
+# 境界の変数を本体で書き換えると証明しない（確認が残る）
+--- compile noeol
+def main() { a = [1, 2, 3]; m = 3; s = 0; i@m: { s = s + a[i]; m = 2; } print(s); return 0; }
+--- asm-count 1 ere in=main
+j(ae|ge) __rt_spell_index_error
 
 === s238-21
 # 常に範囲外の形はコンパイルエラー（error_tests 配列の step 115 分）
@@ -281,6 +381,26 @@ def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q
 --- message
 範囲外
 
+=== s115-16
+--- compile noeol
+def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q); s = s + a[i]; } print(s); return 0; }
+--- asm-count 1 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s115-17
+# step 115 修正: append の長さ事実の転送は、文位置でも式位置でも
+# 効く（式位置は効果の適用で事実が落ちて転送が働かなかった）
+--- compile noeol
+def main() { a = [0, 0]; a.append(0); s = 0; i@3: s = s + a[i]; print(s); return 0; }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
+=== s115-18
+--- compile noeol
+def main() { a = [0, 0]; x = a.append(0); s = 0; i@3: s = s + a[i]; print(s); return 0; }
+--- asm-count 0 ere in=main
+j(ae|ge) __rt_spell_index_error
+
 === s115-19
 --- run
 def main() { a = [1, 2]; x = a.append(3); s = 0; i@3: s = s + a[i]; print(s); return 0; }
@@ -295,6 +415,18 @@ def main() { a = [1, 2]; x = a.append(3); s = 0; i@3: s = s + a[i]; print(s); re
 def main() { b = [[0]]; b[0].append(9); s = 0; i@2: s = s + b[i][0]; print(s); return 0; }
 --- message
 範囲外
+
+=== s259-1
+--- compile noeol
+def work(a: [int], k: int) {
+    ?0<=k<a.len: <<a[k];
+    print(a[k] if 0 <= k < a.len else 0);
+    if 0 <= k && k < a.len && a[k] == 7 { print(1); }
+    if k < 0 || k >= a.len || a[k] == 7 { print(2); }
+}
+work([],0); work([7],-1); work([7],0); work([7],1);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s259-2
 --- run
@@ -317,6 +449,16 @@ work([],0); work([7],-1); work([7],0); work([7],1);
 0
 2
 
+=== s259-3
+--- compile noeol
+def work(a: [int], k: int) {
+    if 0 <= k < a.len && (true || (k = 1) == 1) { print(a[k]); }
+    if 0 <= k < a.len && !(false && (k = 1) == 1) { print(a[k]); }
+}
+work([7],0);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s259-4
 --- run
 def work(a: [int], k: int) {
@@ -327,6 +469,22 @@ work([7],0);
 --- out
 7
 7
+
+=== s259-5
+--- compile noeol
+def work(a: [int], k: int) { print(a[k]); print(a[k]); }
+def constant(a: [int]) { print(a[1]); print(a[0], a[-2]); }
+work([7],-1); constant([3,4]);
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
+=== s259-6
+--- compile noeol
+def work(a: [int], k: int) { print(a[k]); print(a[k]); }
+def constant(a: [int]) { print(a[1]); print(a[0], a[-2]); }
+work([7],-1); constant([3,4]);
+--- asm-count 1 ere in=spell_f_constant
+j(ae|ge) __rt_spell_index_error
 
 === s259-7
 --- run
@@ -351,6 +509,42 @@ def work(a: [int], k: int) { print(a[k]); print(a[k]); } work([7],-2);
 --- message
 範囲外
 
+=== s259-10
+--- compile noeol
+def stop(a: [int], i: int, j: int) {
+    while true { if i+j >= a.len { !; } if i+j < 0 { return; } print(a[i+j]); !; }
+}
+def skip(a: [int], k: int) { for i in 2 { if k < 0 || k >= a.len { ^; } print(a[k]); } }
+def early(a: [int], k: int) { if k < 0 || k >= a.len { return; } print(a[k]); }
+stop([],0,0); stop([7],0,0); stop([7],9223372036854775807,1);
+skip([],0); skip([8],0); early([],0); early([9],0);
+--- asm-count 0 ere in=spell_f_stop
+j(ae|ge) __rt_spell_index_error
+
+=== s259-11
+--- compile noeol
+def stop(a: [int], i: int, j: int) {
+    while true { if i+j >= a.len { !; } if i+j < 0 { return; } print(a[i+j]); !; }
+}
+def skip(a: [int], k: int) { for i in 2 { if k < 0 || k >= a.len { ^; } print(a[k]); } }
+def early(a: [int], k: int) { if k < 0 || k >= a.len { return; } print(a[k]); }
+stop([],0,0); stop([7],0,0); stop([7],9223372036854775807,1);
+skip([],0); skip([8],0); early([],0); early([9],0);
+--- asm-count 0 ere in=spell_f_skip
+j(ae|ge) __rt_spell_index_error
+
+=== s259-12
+--- compile noeol
+def stop(a: [int], i: int, j: int) {
+    while true { if i+j >= a.len { !; } if i+j < 0 { return; } print(a[i+j]); !; }
+}
+def skip(a: [int], k: int) { for i in 2 { if k < 0 || k >= a.len { ^; } print(a[k]); } }
+def early(a: [int], k: int) { if k < 0 || k >= a.len { return; } print(a[k]); }
+stop([],0,0); stop([7],0,0); stop([7],9223372036854775807,1);
+skip([],0); skip([8],0); early([],0); early([9],0);
+--- asm-count 0 ere in=spell_f_early
+j(ae|ge) __rt_spell_index_error
+
 === s259-13
 --- run
 def stop(a: [int], i: int, j: int) {
@@ -365,6 +559,28 @@ skip([],0); skip([8],0); early([],0); early([9],0);
 8
 8
 9
+
+=== s259-14
+--- compile noeol
+def work(n: int) {
+    a = [7;11]; m = n+1;
+    if 0 <= n && n < 10 { print(a[m]); }
+}
+def count(a: [int]) { i = 0; while i < a.len { print(a[i]); i++; } }
+work(9); work(10); work(9223372036854775807); count([]); count([8]);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
+=== s259-15
+--- compile noeol
+def work(n: int) {
+    a = [7;11]; m = n+1;
+    if 0 <= n && n < 10 { print(a[m]); }
+}
+def count(a: [int]) { i = 0; while i < a.len { print(a[i]); i++; } }
+work(9); work(10); work(9223372036854775807); count([]); count([8]);
+--- asm-count 0 ere in=spell_f_count
+j(ae|ge) __rt_spell_index_error
 
 === s259-16
 --- run
@@ -432,6 +648,19 @@ def work(a: [int], k: int) { while a.len > 0 { if 0 <= k < a.len { !; } return; 
 --- message
 範囲外
 
+=== s264-1
+--- compile noeol
+def scan(h: int) {
+    if h < 0 { return; }
+    a = [7;h]; lo = 0; hi = h;
+    for i in h { if a[i] == 7 { !; } lo++; }
+    for i in (0..h).rev { if a[i] == 7 { !; } hi--; }
+    for i in lo..hi { print(a[i]); }
+}
+scan(0); scan(1);
+--- asm-count 0 ere in=spell_f_scan
+j(ae|ge) __rt_spell_index_error
+
 === s264-2
 --- run
 def scan(h: int) {
@@ -457,6 +686,23 @@ def scan(h: int) { if h < 0 { return; } a = ["";h]; for i in (0..h).rev { print(
 --- message
 範囲外
 
+=== s264-5
+--- compile noeol
+def jumps(n: int, k: int) {
+    if k < 1 { return; }
+    a = [7;n]; b = [8;n];
+    for i in n {
+        for j in 1..=k {
+            if i+j >= n { !; }
+            if j == 2 { ^; }
+            print(a[i+j], b[i+j]);
+        }
+    }
+}
+jumps(0,1); jumps(1,9223372036854775807); jumps(3,9223372036854775807);
+--- asm-count 0 ere in=spell_f_jumps
+j(ae|ge) __rt_spell_index_error
+
 === s264-6
 --- run
 def jumps(n: int, k: int) {
@@ -480,6 +726,23 @@ jumps(0,1); jumps(1,9223372036854775807); jumps(3,9223372036854775807);
 def jumps(n: int, k: int) { a = [7;n]; for i in n { for j in 1..=k { if i+j >= n { !; } print(a[i+j]); } } } jumps(2,-3);
 --- message
 範囲外
+
+=== s264-8
+--- compile noeol
+def scan(m: int) {
+    a: [(int,int)] = [];
+    for t in m { a <- (t,0); }
+    a.sort();
+    i = 0;
+    while i < m {
+        j = i;
+        while j < m && a[j][0] == a[i][0] { print(a[j][0]); j++; }
+        i = j;
+    }
+}
+scan(-1); scan(0); scan(1);
+--- asm-count 0 ere in=spell_f_scan
+j(ae|ge) __rt_spell_index_error
 
 === s264-9
 --- run
@@ -510,6 +773,17 @@ def clear(rw a: [int]) { a = []; } def scan(m: int) { a: [int] = []; for i in m 
 --- message
 範囲外
 
+=== s264-12
+--- compile noeol
+def work(n: int, x: int, y: int) {
+    d = DSU(n); a = [7;n];
+    if d.same(x,y) { print(a[x],a[y]); }
+    else { print(a[y],a[x]); }
+}
+work(1,-1,-1); work(1,0,0); work(2,-2,1);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s264-13
 --- run
 def work(n: int, x: int, y: int) {
@@ -534,6 +808,18 @@ def work(n: int, x: int) { d = DSU(n); a = [7;n]; alias = d; alias._ps = [-1,-1]
 def work(n: int, x: int) { d = DSU(n); a = [7;n]; if d.same(x,x) { print(a[x]); } } work(0,0);
 --- message
 範囲外
+
+=== s264-16
+--- compile noeol
+def work(n: int, s: str) {
+    cnt = 0;
+    for ch in s { if ch == "1" { cnt++; } }
+    a = [0]*(n+1);
+    for i in n { a[i+1] = a[i]; }
+    for i in 0..=(n-cnt) { x = a[i+cnt]+a[i]; print(x); }
+} work(0,"");
+--- asm-count 2 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s264-17
 --- run
@@ -571,6 +857,18 @@ def work(n: int, s: str) {
 } work(0,"111");
 --- message
 範囲外
+
+=== s260-1
+--- compile noeol
+def work(n: int, i: int) {
+    a = [8;n]; b = [4;n];
+    print(min(a[i], b[i]));
+    b[i] = abs(a[i] - b[i]);
+    print(b[-1]);
+}
+work(1,0); work(1,-1); work(2,-2);
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s260-2
 --- run
@@ -626,6 +924,17 @@ def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(a[i] + shrink(b) + b[i]);
 --- message
 範囲外
 
+=== s260-9
+--- compile noeol
+def work(n: int, i: int, j: int) {
+    a = [[2;n];n];
+    a[i][j]++;
+    return a;
+}
+print(work(1,-1,0)[0]);
+--- asm-count 2 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s260-10
 --- run
 def work(n: int, i: int, j: int) {
@@ -657,6 +966,15 @@ def work(n: int, i: int) { a = [2;n]; a[i] += grow(a); print(a); } work(1,-1);
 --- out
 2 7
 
+=== s260-14
+--- compile noeol
+def work(n: int, i: int) {
+    a = [4;n]; print(chmin(a[i], 2), chmax(a[i], 1), a);
+}
+work(1,-1);
+--- asm-count 2 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s260-15
 --- run
 def work(n: int, i: int) {
@@ -680,6 +998,17 @@ def work(n: int, i: int) { a = [2;n]; print(chmin(a[i], shrink(a)), a.len); } wo
 --- out
 false 0
 
+=== s260-18
+--- compile noeol
+def work() {
+    a = [4, 4];
+    for i in 2 { chmin(a[i], 2); }
+    print(a);
+}
+work();
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s260-19
 --- run
 def work() {
@@ -690,6 +1019,16 @@ def work() {
 work();
 --- out
 2 2
+
+=== s260-20
+--- compile noeol
+def work() {
+    a = [4, 4];
+    i = 0;
+    chmin(a[i], (a = []).len);
+} work();
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s260-21
 --- runtime-error noeol
@@ -712,6 +1051,20 @@ q = Deque(); q.factory = factory; q <- 0;
 print(b[0]);
 --- message
 範囲外
+
+=== s261-1
+--- compile noeol
+def work(n: int) {
+    m = 3; a = [4; m]; print(a[0]);
+    for pass in n {
+        b = [10, 20, 30];
+        for i in m { print(a[i-2], b[i]); }
+        a = b;
+    }
+}
+work(0); work(1); work(2);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s261-2
 --- run
@@ -738,6 +1091,16 @@ work(0); work(1); work(2);
 30 20
 10 30
 
+=== s261-3
+--- compile noeol
+def work(n: int) {
+    a = [5; n]; b = [8; n]; print(a[1]);
+    i@2..n: print(a[i], b[i-2]);
+}
+work(2); work(3);
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s261-4
 --- run
 def work(n: int) {
@@ -762,6 +1125,18 @@ def work(n: int) { a = [0; n]; print(a[1]); i@2..n: print(a[i]); } work(1);
 --- message
 範囲外
 
+=== s261-7
+--- compile noeol
+def work(n: int) {
+    a = read_ints(n);
+    b = [a[i] i@n];
+    print([b[i] i@a.len if i % 2 == 0].sum());
+    print([a[i] i@n if a[i] > 0].len);
+}
+work(0); work(1); work(2);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s261-8
 --- run
 def work(n: int) {
@@ -780,6 +1155,17 @@ work(0); work(1); work(2);
 1
 -3
 1
+
+=== s261-9
+--- compile noeol
+def work(n: int) {
+    a = [7; n];
+    if n > 2 { a = a[:2]; n = 2; }
+    for j in n { print(a[j]); }
+}
+work(-9223372036854775807 - 1); work(0); work(1); work(2); work(3);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s261-10
 --- run
@@ -853,6 +1239,18 @@ def work(n: int) { a = [1, 2]; b = [i i@n if (a = [3]).len == 1]; for i in n { p
 --- message
 範囲外
 
+=== s258-1
+--- compile noeol
+def work(n: int) {
+    >>a[n];
+    >>>s[n];
+    b = read_ints(n);
+    for i in n { print(a[i], s[i], b[i]); }
+}
+work(read_int());
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s258-2
 --- run
 def work(n: int) {
@@ -893,6 +1291,16 @@ work(read_int());
 -1
 --- out
 
+=== s258-5
+--- compile noeol
+def work(n: int) {
+    a = read_ints_dec(n); b = read_tokens(n); c = read_ints2(n, 1);
+    for i in n { print(a[i], b[i], c[i].len); }
+}
+work(read_int());
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s258-6
 --- run
 def work(n: int) {
@@ -932,6 +1340,20 @@ a = read_ints(__stdin_pos); for i in __stdin_pos { print(a[i]); }
 --- message
 範囲外
 
+=== s258-10
+--- compile noeol
+def work() {
+    a = [10, 20, 30, 40]; n = a.len;
+    i@2..n: { print(a[i-1], a[i-2], a[a.len-1-i]); }
+    c = [7; 2*n]; i@n: print(c[2*i]);
+    i@n: print(a[0-i-1]);
+    b = [50]; i@2..b.len: print(b[i-2], b[b.len-1-i]);
+    i@2..2: print(a[i-1]);
+}
+work();
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s258-11
 --- run
 def work() {
@@ -956,6 +1378,16 @@ work();
 10
 50 50
 
+=== s258-12
+--- compile noeol
+def work(n: int) {
+    a = [7; n];
+    if a.len > 0 { i@2..a.len: print(a[i-1], a[i-2], a[a.len-1-i]); }
+}
+work(0); work(1); work(2); work(3);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s258-13
 --- run
 def work(n: int) {
@@ -979,6 +1411,24 @@ def work(n: int) { c = [0; 2*n]; i@n: { print(c[2*i]); break; } } work(461168601
 --- message
 範囲外
 
+=== s258-16
+--- compile noeol
+def work(n: int) {
+    a = [0; n]; i@a.len: print(a[(i + 9223372036854775807) - 9223372036854775807]);
+} work(2);
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
+=== s258-17
+--- compile noeol
+def work(n: int, sm: int) {
+    a = [11; n]; i@a.len: print(a[(0-i-1) % a.len]);
+    ok = [42; 200]; sm %= 200; print(ok[sm]);
+}
+work(1, -1); work(0, -200);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s258-18
 --- run
 def work(n: int, sm: int) {
@@ -990,6 +1440,12 @@ work(1, -1); work(0, -200);
 11
 42
 42
+
+=== s258-19
+--- compile noeol
+def work(n: int) { a = [1; n]; print(a[-1 % a.len]); } work(1);
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s258-20
 --- runtime-error noeol
@@ -1017,6 +1473,18 @@ def shrink(rw a: [int]) { a = []; }
 def work(x: int) { a = [1]; x %= a.len; shrink(a); print(a[x]); } work(0);
 --- message
 範囲外
+
+=== s258-24
+--- compile noeol
+counter = 0;
+def next(i: int) -> int { counter = 10*counter + i; return i; }
+def work(n: int) {
+    a = [99; n];
+    if a.len > 0 { print(a[min(max(next(1),next(2),0),a.len-1,max(next(3),0))], counter); }
+}
+work(0); work(1);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s258-25
 --- run
@@ -1055,6 +1523,19 @@ def change() -> int { lo = -2; return -2; }
 a = [1]; print(a[min(max(change(),lo),a.len-1)]);
 --- message
 範囲外
+
+=== s257-1
+--- compile noeol
+def work(n: int) -> int {
+    a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
+    for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
+    for i in z { s += a[i]; }
+    for i in z..0 { s += c[i]; }
+    return s;
+}
+print(work(read_int()));
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
 
 === s257-2
 --- run
@@ -1101,6 +1582,12 @@ print(work(read_int()));
 --- out
 0
 
+=== s257-5
+--- compile noeol
+def work(n: int) { a = [1; n]; for i in a.len { a[i]++; } print(a); } work(1);
+--- asm-count 0 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s257-6
 --- run
 def work(i: int) {
@@ -1109,6 +1596,15 @@ def work(i: int) {
 --- out
 6
 7
+
+=== s257-7
+--- compile noeol
+def update(n: int, i: int, x: int) -> int {
+    a = [2; n]; a[i]++; a[i] += x; return a.sum(0..a.len);
+}
+print(update(read_int(), read_int(), 3));
+--- asm-count 1 ere in=spell_f_update
+j(ae|ge) __rt_spell_index_error
 
 === s257-8
 --- run
@@ -1215,6 +1711,12 @@ work(-1);
 --- out
 1 2 7 0
 
+=== s257-21
+--- compile noeol
+def delta() -> int { return 1; } def work(i: int) { a = [1, 2]; a[i] += delta(); } work(-1);
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s257-22
 --- run
 calls = 0; def idx() -> int { calls++; return -1; }
@@ -1252,6 +1754,12 @@ def work(n: int) { p = [0; n + 1]; for i in n { print(p[i + 1]); break; } } work
 --- message
 範囲外
 
+=== s257-28
+--- compile noeol
+def work(n: int) { a = [0; n]; for i in 0..n + 1 { print(a[i]); } } work(1);
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
 === s257-29
 --- runtime-error noeol
 def work() { a = [1, 2]; x0 = 0; x1 = 0; x2 = 0; x3 = 0; x4 = 0; x5 = 0; x6 = 0; x7 = 0; x8 = 0; x9 = 0; x10 = 0; x11 = 0; x12 = 0; x13 = 0; x14 = 0; x15 = 0; x16 = 0; x17 = 0; x18 = 0; x19 = 0; x20 = 0; x21 = 0; x22 = 0; x23 = 0; x24 = 0; x25 = 0; x26 = 0; x27 = 0; x28 = 0; x29 = 0; x30 = 0; x31 = 0; v = 0 + ((x0 = 1) + (x1 = 1) + (x2 = 1) + (x3 = 1) + (x4 = 1) + (x5 = 1) + (x6 = 1) + (x7 = 1) + (x8 = 1) + (x9 = 1) + (x10 = 1) + (x11 = 1) + (x12 = 1) + (x13 = 1) + (x14 = 1) + (x15 = 1) + (x16 = 1) + (x17 = 1) + (x18 = 1) + (x19 = 1) + (x20 = 1) + (x21 = 1) + (x22 = 1) + (x23 = 1) + (x24 = 1) + (x25 = 1) + (x26 = 1) + (x27 = 1) + (x28 = 1) + (x29 = 1) + (x30 = 1) + (x31 = 1) + (a = [3]).len); for i in 2 { print(a[i]); } } work();
@@ -1268,4 +1776,17 @@ x = Shrinker(); y = Shrinker(); a = [1, 2];
 for i in 2 { v = min(x, y); print(a[i]); }
 --- message
 範囲外
+
+=== s257-31
+--- compile noeol
+def work(n: int) { a = [1; n]; for i in a.len { j0 = i; j1 = j0; j2 = j1; j3 = j2; j4 = j3; j5 = j4; j6 = j5; j7 = j6; j8 = j7; j9 = j8; j10 = j9; j11 = j10; j12 = j11; j13 = j12; j14 = j13; j15 = j14; j16 = j15; j17 = j16; print(a[j17]); } } work(1);
+--- asm-count 1 ere in=spell_f_work
+j(ae|ge) __rt_spell_index_error
+
+=== s200-2
+# 上端を取り出した配列が本体で短くなる場合は添え字の検査を残す。
+--- compile noeol
+def main() { a = [1, 2, 3]; for i in a.len { a = [4]; print(a[i]); } return 0; }
+--- asm-count 1 ere in=main
+j(ae|ge) __rt_spell_index_error
 

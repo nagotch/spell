@@ -1,0 +1,44 @@
+=== s281-37
+--- run file=test_expr.sp
+--- out-has
+done
+
+=== s281-38
+--- run file=test_stmt.sp
+--- out-has
+done
+
+=== s281-39
+--- run file=test_func.sp
+--- out-has
+done
+
+=== s281-40
+--- run file=test_array.sp
+--- out-has
+done
+
+=== s281-41
+--- run file=test_zip.sp
+--- out-has
+done
+
+=== s281-42
+--- run file=test_class.sp
+--- out-has
+done
+
+=== s281-43
+--- run file=test_str.sp
+--- out-has
+done
+
+=== s281-44
+--- run file=test_exchange.sp
+--- out-has
+done
+
+=== s281-45
+--- run file=test_selfcheck.sp
+--- exit 1
+
