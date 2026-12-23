@@ -502,6 +502,9 @@ print(a.size(), a.mul(Mat&lt;3, 2&gt;()).size());</pre>
   関数は第一級の値です。型は <code>fn(int) -&gt; int</code> のように書きます。
   無名関数は <code>x =&gt; x * x</code> のように書きます。単純な式は <code>_ * 2</code> のようにプレースホルダでも書けます。
   外側の変数は値で捕捉され、クロージャになります。
+  関数の中で <code>x = 値</code> と書くと、いつもその関数のローカル変数になります。
+  外の変数を書き換えるには、<code>def</code> の本体の先頭で <code>rw seen, cnt</code> のように借ります
+  （詳しくは<a href="reference.html#search-外の変数の書き換え-rw">リファレンス</a>）。
 </p>
 
 <figure class="code">
