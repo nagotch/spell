@@ -400,7 +400,7 @@ def zero_frac() -> frac { return frac(0); }
 
 def ceil_div(a: int, b: int) -> int {
     q = a / b;
-    if q * b != a { return q + 1; }
+    if q *% b != a { return q + 1; }
     return q;
 }
 
