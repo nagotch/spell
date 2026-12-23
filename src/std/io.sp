@@ -271,14 +271,21 @@ def __int_array_chars(ro a: [int]) -> [char] {
         if v == 0 {
             buf[pos] = 48;
         } else {
-            if v < 0 { buf[pos] = 45; }
             p = stop;
-            while v != 0 {
-                d = v % 10;
+            if v < 0 {
+                buf[pos] = 45;
+                if v == -9223372036854775807 - 1 {
+                    p -= 1;
+                    buf[p] = 56;
+                    v = 922337203685477580;
+                } else {
+                    v = -v;
+                }
+            }
+            while v > 0 {
                 q = v / 10;
-                if v < 0 && d != 0 { d = 10 - d; q += 1; }
                 p -= 1;
-                buf[p] = 48 + d;
+                buf[p] = 48 + (v - q * 10);
                 v = q;
             }
         }
