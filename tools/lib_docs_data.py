@@ -723,7 +723,7 @@ PAGES = [
         ("example", {
             "title": "基本操作",
             "code": "d = DSU(5)\n<< d.union(0, 1)\n<< d.union(0, 1)\n<< d.same(0, 1)\n<< d.same(0, 2)\nd.union(1, 2)\n<< d.size(0)\n<< d.groups()",
-            "stdout": "false\ntrue\ntrue\nfalse\n3\n0 1 2 3 4\n",
+            "stdout": "false\ntrue\ntrue\nfalse\n3\n0 1 2\n3\n4\n",
         }),
         ("example", {
             "title": "グループ分け",
@@ -1218,11 +1218,12 @@ PAGES = [
     "keywords": ["出力", "表示", "print", "標準出力"],
     "signature": "print(x, ..., sep=s, end=e)",
     "intro": [
-        "値を文字列化して標準出力へ出す組み込みです。複数の値を渡すと、<code>sep</code>（既定は空白1文字）でつなぎます。"
+        "提出用に値を文字列化して標準出力へ出す組み込みです。複数の値を渡すと、<code>sep</code>（既定は空白1文字）でつなぎます。"
         "最後に <code>end</code>（既定は改行）を出します。",
         "文字列化の規則: 文字列はそのまま、数値は10進、<code>bool</code> は <code>true</code> / <code>false</code>、"
-        "配列は要素を空白区切り（入れ子も平らに）、クラスは <code>__str__</code> の結果です。"
-        "<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラーになります。",
+        "1次元配列は要素を空白区切り、2次元配列は1行ずつ改行区切り、クラスは <code>__str__</code> の結果です。"
+        "<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラーになります。"
+        "構造を見ながら確認したいときは <code>debug(...)</code> を使います。",
     ],
     "sections": [
         ("example", {
@@ -1555,7 +1556,7 @@ PAGES = [
             "title": "基本",
             "code": "g = read_ints2(2, 3)\n<< g[0]\n<< g[1]\n<< g",
             "stdin": "1 2 3\n4 5 6\n",
-            "stdout": "1 2 3\n4 5 6\n1 2 3 4 5 6\n",
+            "stdout": "1 2 3\n4 5 6\n1 2 3\n4 5 6\n",
         }),
     ],
     "sugar": [

@@ -201,9 +201,9 @@ def g() -> int { print(100); return 7; } def main() { debug(1); debug("x"); debu
 9
 --- err
 1
-x
-1 2
-7
+"x"
+[1, 2]
+g() = 7
 
 === s142-23
 # submit モードでは debug() が引数の評価ごと消える
@@ -214,11 +214,81 @@ def g() -> int { print(100); return 7; } def main() { debug(1); debug("x"); debu
 --- err
 
 === s142-24
-# submit でも debug() の型エラーを検出する
+# submit でも debug() の引数エラーを検出する
 --- error noeol
-def main() { debug(1, 2); return 0; }
+def main() { debug(); return 0; }
 --- message
-引数は1個
+出力する値が1個以上必要
+
+=== p13-debug-types
+# 提案13: debug() は Dict / Set / Deque / Heap / Range / Pos / タプル / 自作クラス（__str__ なし）を構造表示する
+--- run noeol
+class Node {
+    val: int;
+    name: str;
+    def __init__(self, val: int, name: str) {
+        self.val = val;
+        self.name = name;
+    }
+}
+def main() {
+    d: Dict<str, [int]> = Dict(zero_array);
+    d["a"] = [1, 2];
+    q = Deque<int>(zero_int);
+    q.push_back(1);
+    q.push_back(2);
+    s = Set([3, 4]);
+    h = Heap<int>();
+    h.push(5);
+    h.push(2);
+    r = 1..5;
+    p = {1, 2};
+    t = (1, "hi");
+    n = Node(7, "ok");
+    debug(d, q);
+    debug(s);
+    debug(h);
+    debug(r, p, t);
+    debug(n);
+    return 0;
+}
+--- flags --debug
+--- out
+--- err
+d = {"a": [1, 2]}  q = Deque[1, 2]
+s = Set{3, 4}
+h = Heap[2, 5]
+r = 1..5  p = {1, 2}  t = (1, "hi")
+n = Node{val: 7, name: "ok"}
+
+=== p13-debug-str-escape
+--- run noeol
+def main() {
+    s = "a\nb\t\"\\";
+    debug(s);
+    return 0;
+}
+--- flags --debug
+--- out
+--- err
+s = "a\nb\t\"\\"
+
+=== p13-debug-nested
+--- run noeol
+class Box {
+    v: int;
+    def __init__(self, v: int) { self.v = v; }
+}
+def main() {
+    m: Dict<str, [Box]> = Dict(() -> [Box] => []);
+    m["k"] = [Box(1), Box(2)];
+    debug(m);
+    return 0;
+}
+--- flags --debug
+--- out
+--- err
+m = {"k": [Box{v: 1}, Box{v: 2}]}
 
 === s142-25
 --- error noeol

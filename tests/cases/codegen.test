@@ -184,7 +184,7 @@ def main() {
 --- out
 global/lambda/generic
 --- err
-DBG179
+"DBG179"
 
 === s199-1
 # 比較用の共有リテラルは一時配列や str の構築を必要としない。

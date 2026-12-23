@@ -952,6 +952,9 @@ struct Node {
     // 引数の評価ごと生成を省略する（debug モードでは `__eprintln`
     // への書き換えが済んでいるため、この印は submit でのみ残る）
     bool debug_call;
+    // debug() の各引数のソーステキスト（ラベル表示用）
+    char* debug_label;
+    int debug_label_len;
     // ND_ASSIGN のときだけ使う: 複数代入で束縛対象の古い値を隠し
     // スロットへ退避する合成代入の印（ポインタの退避のみで、
     // コピーはしない）

@@ -356,7 +356,8 @@ def main() { >> a-[2][3]; print(a); print(a[1][2]); return 0; }
 --- stdin
 1 2 3 4 5 6
 --- out
-0 1 2 3 4 5
+0 1 2
+3 4 5
 5
 
 === s131-13
@@ -755,4 +756,35 @@ def main() { a: [int] = []; print(a.sum()); print([].sum()); return 0; }
 def main() { a: [inf] = []; print(a.sum()); return 0; }
 --- out
 0
+
+=== p13-print-2d
+# 提案13: print は2次元配列を1行ずつ改行して出す
+--- run
+def main() {
+    g = [[1, 2], [3, 4]];
+    print(g);
+    s = [["a", "b"], ["c", "d"]];
+    print(s);
+    eprint(g);
+    return 0;
+}
+--- out
+1 2
+3 4
+a b
+c d
+--- err
+1 2
+3 4
+
+=== p13-print-2d-opt
+--- run
+def main() {
+    g = [[1, 2], [3, 4]];
+    print(g, end="!\n");
+    return 0;
+}
+--- out
+1 2
+3 4!
 

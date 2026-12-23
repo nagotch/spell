@@ -322,6 +322,26 @@ def __eprintln(s: str) {
     __spell_stderr_chars(s._chars + nl);
 }
 
+# debug() の実体。改行なしで stderr へ出す
+def __eprint_str(s: str) {
+    __spell_stderr_chars(s._chars);
+}
+
+# debug() 用の文字列エスケープ。二重引用符で囲み、特殊文字を戻す
+def __debug_str(s: str) -> str {
+    r: [char] = [34];
+    for c in s._chars {
+        if c == 34 { r.append(92); r.append(34); }
+        else if c == 92 { r.append(92); r.append(92); }
+        else if c == 10 { r.append(92); r.append(110); }
+        else if c == 13 { r.append(92); r.append(114); }
+        else if c == 9 { r.append(92); r.append(116); }
+        else { r.append(c); }
+    }
+    r.append(34);
+    return str(r);
+}
+
 # 整数の数学的な切り上げ除算。床商と剰余を使い、加算前のオーバーフローを避ける。
 
 #[cfg(debug)]
