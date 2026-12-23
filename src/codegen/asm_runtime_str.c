@@ -224,7 +224,8 @@ static void emit_rt_str_case(bool to_lower) {
     Class* str_class = find_class("str", 3);
     int word = layout_word_bytes();
     int header = layout_array_header_bytes();
-    int vector_loop = cg_new_label();
+    int vector_loop32 = cg_new_label();
+    int tail16 = cg_new_label();
     int tail = cg_new_label();
     int scalar_loop = cg_new_label();
     int done = cg_new_label();
@@ -247,7 +248,24 @@ static void emit_rt_str_case(bool to_lower) {
         to_lower ? "0x3f3f3f3f" : "0x1f1f1f1f");
     printf("mov eax, 0x9a9a9a9a\nmovd xmm3, eax\npshufd xmm3, xmm3, 0\n");
     printf("mov eax, 0x20202020\nmovd xmm4, eax\npshufd xmm4, xmm4, 0\n");
-    printf(".L%d:\n", vector_loop);
+    printf("cmp rdx, 32\njb .L%d\n", tail16);
+    printf(".L%d:\n", vector_loop32);
+    printf("movdqu xmm0, [rsi]\n");
+    printf("movdqu xmm6, [rsi+16]\n");
+    printf("movdqa xmm1, xmm3\n");
+    printf("movdqa xmm7, xmm3\n");
+    printf("movdqa xmm5, xmm0\npaddb xmm5, xmm2\n");
+    printf("pcmpgtb xmm1, xmm5\npand xmm1, xmm4\n%s xmm0, xmm1\n",
+        to_lower ? "paddb" : "psubb");
+    printf("movdqa xmm5, xmm6\npaddb xmm5, xmm2\n");
+    printf("pcmpgtb xmm7, xmm5\npand xmm7, xmm4\n%s xmm6, xmm7\n",
+        to_lower ? "paddb" : "psubb");
+    printf("movdqu [rdi], xmm0\n");
+    printf("movdqu [rdi+16], xmm6\n");
+    printf("add rsi, 32\nadd rdi, 32\nsub rdx, 32\n");
+    printf("cmp rdx, 32\njae .L%d\n", vector_loop32);
+    printf(".L%d:\n", tail16);
+    printf("cmp rdx, 16\njb .L%d\n", tail);
     printf("movdqu xmm0, [rsi]\n");
     printf("movdqa xmm1, xmm3\n");
     printf("movdqa xmm5, xmm0\npaddb xmm5, xmm2\n");
@@ -255,7 +273,6 @@ static void emit_rt_str_case(bool to_lower) {
         to_lower ? "paddb" : "psubb");
     printf("movdqu [rdi], xmm0\n");
     printf("add rsi, 16\nadd rdi, 16\nsub rdx, 16\n");
-    printf("cmp rdx, 16\njae .L%d\n", vector_loop);
 
     printf(".L%d:\ntest rdx, rdx\njz .L%d\n", tail, done);
     printf(".L%d:\n", scalar_loop);
