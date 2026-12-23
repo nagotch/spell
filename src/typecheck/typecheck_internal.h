@@ -192,3 +192,7 @@ bool place_receiver_needs_lowering(Node* recv, const char* name, int len);
 Type* place_peek_type(Node* n);
 bool place_mutates_array(Node* recv, const char* name, int len);
 bool place_value_like(Type* t);
+
+// input.c: 型に従う入力
+Type* check_input(Node* node, Type* expected);
+void reject_default_int_input(Node* node);

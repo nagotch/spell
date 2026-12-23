@@ -125,14 +125,13 @@
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-add"><td><code>add(x: T)</code></td><td>要素を追加する。既存の要素なら変化しない</td></tr>
-  <tr id="m-remove"><td><code>remove(x: T) -&gt; bool / erase(x: T) -&gt; bool</code></td><td>要素を削除する。存在して削除できたら <code>true</code>、無ければ <code>false</code></td></tr>
   <tr id="m-in"><td><code>x in s / x not in s</code></td><td>所属を調べる</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（s.len）</td></tr>
   <tr id="m-union"><td><code>union(other: Set&lt;T&gt;) -&gt; Set&lt;T&gt;</code></td><td>和集合を新しく作る</td></tr>
   <tr id="m-intersection"><td><code>intersection(other: Set&lt;T&gt;) -&gt; Set&lt;T&gt;</code></td><td>積集合を新しく作る</td></tr>
   <tr id="m-diff"><td><code>diff(other: Set&lt;T&gt;) -&gt; Set&lt;T&gt;</code></td><td>差集合を新しく作る</td></tr>
 </table>
-<p>要素には <a href="dict.html">Dict</a> のキーと同じく <code>__hash__</code> と <code>__eq__</code> が必要です。等しい要素は等しいハッシュを返す必要があります。</p>
+<p>要素には <a href="dict.html">Dict</a> のキーと同じく <code>__hash__</code> と <code>__eq__</code> が必要です。等しい要素は等しいハッシュを返す必要があります。削除メソッドはありません。</p>
 <p>条件では空でなければ真です。<code>x@s:</code> による反復は挿入順で、開始時点のスナップショットを使います。反復中に追加した要素はその反復には現れません。</p>
 <figure class="code">
   <figcaption>例 — 構築と集合演算</figcaption>

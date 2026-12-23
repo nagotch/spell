@@ -138,23 +138,31 @@ print(y)
 
 | 正規の形 | 意味 |
 |---|---|
-| `n = in` | 整数 1 個 |
+| `n = in` | 整数 1 個（期待型が無い `in` は整数） |
 | `a = in[n]` | 整数 n 個の `[int]` |
 | `g = in[h][w]` | h×w の `[[int]]` |
 | `a- = in[n]` | 読んで各要素から 1 を引く |
 | `n, m = in` | 整数を順に読む |
-| `s = in_str` / `v = in_str[n]` | 空白区切りのトークン（1 個 / n 個） |
+| `s = in<str>` / `v = in<str>[n]` | 空白区切りのトークン（1 個 / n 個）。`in_str` は別名 |
+| `s: str = in` / `a: [(str, int)] = in[n]` | 入れ先の型に従って読む（`float`、タプル、`value class` は宣言順） |
+| `for u, v, c in in<(int, int, int)>[m]:` | 型を式の中に書く |
 | `line = in_line` | 1 行（改行は含まない） |
 | `print(a, b)` | 空白区切りで 1 行 |
 | `print(a, b, sep="", end="")` | 区切りと末尾を指定 |
 | `yn cond` | `Yes` / `No` を出力 |
 | `eprint(x)` / `debug(x)` | 標準エラーへ（`debug` は提出モードで消える） |
 
+型の指定が要る所:
+
+- 期待型は `in` が直接入る場所だけに効く。`in + 1` は整数。`x * in`、`x += in`、`float(in)` のように float と混ざる `in` はコンパイルエラー（`in<float>` と書く）
+- 読めない型: 配列を含むタプルや値クラス、`__read__` の無い通常の `class`、`Dict` などのコンテナ
+- 自作の型は `self` を取らない `def __read__() -> クラス名` で読み方を定義する
+
 ```spell
 n, q = in
 a = in[n]
-grid = in_str[2]
-edges = in[q][2]
+grid = in<str>[2]
+edges = in<(int, int)>[q]
 print(a.sum(), a.max())
 print(a)
 for row in grid:

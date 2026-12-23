@@ -67,10 +67,14 @@ static Node* block_node(Node* body, Token* tok) {
     return node;
 }
 
+// 入力文の mode は 0 が `>>`（期待型に従う）、1 が `>>>`（str）
 static Node* input_node(int mode, Token* tok) {
     Node* node = create_node(ND_INPUT);
-    node->val = mode;
     node->tok = tok;
+    if (mode == 1) {
+        node->ctor_targs[0] = find_class("str", 3)->type;
+        node->ctor_targ_count = 1;
+    }
     return node;
 }
 
@@ -161,6 +165,11 @@ static void expand_input_stmt(Node* node) {
         Token* name = item->left_child->tok;
         Node* read = assignment(item->left_child, input_node(item->val, node->tok), name);
         read->input_minus = item->input_minus;
+        if (item->input_minus) {
+            // `a-` は整数の対象だけ
+            read->right_child->ctor_targs[0] = &ty_int;
+            read->right_child->ctor_targ_count = 1;
+        }
         *tail = read;
         tail = &read->next;
         if (item->input_minus) {
@@ -276,30 +285,23 @@ static void expand_syntax(Node* node) {
     case ND_INPUT_STMT:
         expand_input_stmt(node);
         break;
-    case ND_INPUT: {
-        int nargs = 0;
-        for (Node* arg = node->args; arg; arg = arg->next) {
-            nargs++;
-        }
-        // 型検査では期待型なしの呼び出しとして解決する。
-        char* name = "read_line";
-        if (node->val == 0) {
-            name = nargs == 0 ? "read_int" : nargs == 1 ? "read_ints" : "read_ints2";
-        } else if (node->val == 1) {
-            name = nargs == 0 ? "read_token" : "read_tokens";
-        }
-        node->name = name;
-        node->len = (int)strlen(name);
-        break;
-    }
     case ND_MULTI_INPUT: {
-        int mode = node->args->val;
-        Node** tail = &node->args;
-        for (int i = 0; i < node->array_len; i++) {
-            *tail = input_node(mode, NULL);
+        // 対象ごとの代入にする。読み取りは対象の型に従う
+        Node* input = node->args;
+        Node* targets = node->body;
+        Node** tail = &node->body;
+        for (Node* target = targets; target;) {
+            Node* next = target->next;
+            target->next = NULL;
+            Node* value = create_node(ND_INPUT);
+            *value = *input;
+            value->next = NULL;
+            *tail = assignment(target, value, target->tok ? target->tok : node->tok);
             tail = &(*tail)->next;
+            target = next;
         }
-        node->kind = ND_MULTIASSIGN;
+        node->args = NULL;
+        node->kind = ND_BLOCK;
         break;
     }
     case ND_READ_DEC:

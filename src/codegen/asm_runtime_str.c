@@ -64,6 +64,31 @@ void asm_emit_rt_float_to_str(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+// rdi の [char] を NUL 終端して strtod で解析し、ビット列を rax に返す。
+// 255 文字より後は読まない
+void asm_emit_rt_str_to_float(void) {
+    int saved_depth = cg_set_stack_depth(36); // 戻りアドレス、rbp、272バイトの作業領域
+    printf("__rt_spell_str_to_float:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("sub rsp, 272\n");
+    printf("mov rsi, rdi\n");
+    printf("mov rcx, [rsi-%d]\n", layout_word_bytes());
+    printf("mov eax, 255\n");
+    printf("cmp rcx, rax\n");
+    printf("cmova rcx, rax\n");
+    printf("lea rdi, [rbp-272]\n");
+    printf("rep movsb\n");
+    printf("mov byte ptr [rdi], 0\n");
+    printf("lea rdi, [rbp-272]\n");
+    printf("xor esi, esi\n");
+    printf("call strtod\n");
+    printf("movq rax, xmm0\n");
+    printf("leave\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 void asm_emit_rt_int_to_str(void) {
     Class* str_class = find_class("str", 3);
     int header = layout_array_header_bytes();

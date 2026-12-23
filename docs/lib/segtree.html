@@ -40,6 +40,7 @@
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html" class="here">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -183,13 +184,7 @@ t.set(5, 3)
 </figure>
 <figure class="code">
   <figcaption>例 — 区間 gcd</figcaption>
-<pre>def gcd(a: int, b: int) -&gt; int:
-    while b != 0:
-        tmp = a % b
-        a = b
-        b = tmp
-    return a
-t = SegTree([12, 18, 30, 7], 0, gcd)
+<pre>t = SegTree([12, 18, 30, 7], 0, gcd)
 &lt;&lt; t.all_prod()
 &lt;&lt; t.prod(0, 3)
 &lt;&lt; t.prod(3, 4)</pre>

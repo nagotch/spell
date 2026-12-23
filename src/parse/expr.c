@@ -6,6 +6,7 @@ static bool ctor_typeargs_ahead(Token* ident);
 static bool typearg_ctor_ahead(Token* ident);
 static Token* scan_type(Token* t);
 static void expect_type_end();
+static bool input_type_ahead(void);
 static Type* parse_type_arg(Class* klass, int index);
 static bool token_ends_value(Token* t);
 
@@ -635,6 +636,12 @@ static void reserve_minmax_slots(Node* node) {
     }
 }
 
+// `a, b = in<型>` が型の値を分解する形か（タプルと Pos2 / Pos3）
+static bool input_type_unpacks(Type* t) {
+    return t->kind == TY_TUPLE
+        || (t->kind == TY_CLASS && t->klass->len == 3 && !memcmp(t->klass->name, "Pos", 3));
+}
+
 static Node* primary() {
     Node* node;
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
@@ -642,13 +649,23 @@ static Node* primary() {
             "旧形式の`fn`ラムダは廃止されました。式本体は`(引数) => 式`、複数文は`(引数) =>:`とインデントした本体で書いてください");
     }
     if (token->kind == TK_KEYWORD && (token->keyword == KW_IN || token->keyword == KW_IN_STR || token->keyword == KW_IN_LINE)) {
-        // 入力構文: in / in[n] / in[h][w]、in_str / in_str[n]、in_line
+        // 入力構文: in / in<型>、その後ろに [n] / [h][w]。in_str は
+        // in<str> の別名。in_line は1行を読む
         Token* kw = token;
         int mode = token->keyword == KW_IN ? 0 : token->keyword == KW_IN_STR ? 1 : 2;
         token = token->next;
         node = create_node(ND_INPUT);
         node->tok = kw;
-        node->val = mode;
+        node->val = mode == 2 ? 2 : 0;
+        if (mode == 1) {
+            node->ctor_targs[0] = find_class("str", 3)->type;
+            node->ctor_targ_count = 1;
+        } else if (mode == 0 && input_type_ahead()) {
+            consume("<");
+            node->ctor_targs[0] = parse_type();
+            node->ctor_targ_count = 1;
+            expect_type_end();
+        }
         Node* args = NULL;
         Node** tail = &args;
         int nb = 0;
@@ -667,8 +684,8 @@ static Node* primary() {
         if (mode == 2 && nb > 0) {
             error_at(token_start(kw), token_end(kw), "`in_line`に添え字は付けられません");
         }
-        if ((mode == 0 && nb > 2) || (mode == 1 && nb > 1)) {
-            error_at(token_start(kw), token_end(kw), "`%.*s`の添え字は%d個までです", kw->len, kw->str, mode == 0 ? 2 : 1);
+        if (nb > 2) {
+            error_at(token_start(kw), token_end(kw), "`%.*s`の添え字は2個までです", kw->len, kw->str);
         }
         node->args = args;
         return node;
@@ -1450,6 +1467,49 @@ static bool type_name_known(Token* t) {
     return tparam_index(t) >= 0 || find_type_alias(t->str, t->len) != NULL;
 }
 
+// `in<型>(` の型指定が続くかの先読み。比較の `in < x` と区別する
+// ため、`<` の直後が型の名前で始まり、同じ行の対応する `>` まで型に
+// 現れる字句だけが並ぶ場合に限る
+static bool input_type_ahead(void) {
+    if (!sym_is(token, "<")) {
+        return false;
+    }
+    Token* head = token->next;
+    while (head && (sym_is(head, "[") || sym_is(head, "("))) {
+        head = head->next;
+    }
+    if (!head || head->kind != TK_IDENT) {
+        return false;
+    }
+    if (!type_name_known(head)) {
+        // `in<未定義の名前>` で式が終わる形は比較にならないので、型と
+        // して読み、未定義の型のエラーにする
+        Token* close = head == token->next ? head->next : NULL;
+        Token* after = close && sym_is(close, ">") ? close->next : NULL;
+        return after && (after->kind == TK_EOF || after->line != close->line);
+    }
+    int depth = 1;
+    for (Token* t = token->next; t && t->kind != TK_EOF && t->line == token->line; t = t->next) {
+        if (sym_is(t, "<")) {
+            depth++;
+        } else if (sym_is(t, ">")) {
+            depth--;
+        } else if (sym_is(t, ">>")) {
+            depth -= 2;
+        } else if (sym_is(t, ">>>")) {
+            depth -= 3;
+        } else if (t->kind == TK_IDENT ? !type_name_known(t)
+                : t->kind != TK_NUM && !sym_is(t, "[") && !sym_is(t, "]")
+                    && !sym_is(t, "(") && !sym_is(t, ")") && !sym_is(t, ",")) {
+            return false;
+        }
+        if (depth <= 0) {
+            return depth == 0;
+        }
+    }
+    return false;
+}
+
 // トークン列だけを見て型を1つ読み飛ばし、直後のトークンを返す。
 // 型の形でなければ NULL。parse_type は破壊的（`>>` の書き換えや
 // エラーでの終了）なので、試し読みには使えない。型引数の中身は
@@ -2165,7 +2225,8 @@ static Node* assign_impl(bool statement) {
         // 値を読んでから代入先を束縛する（`a, b = b, a` の右辺は外の変数を読む）
         bind_multi_targets(targets);
         bool repeat_input = !has_group && nvalues == 1 && values->kind == ND_INPUT
-            && !values->args && values->val != 2 && ntargets > 1;
+            && !values->args && values->val != 2 && ntargets > 1
+            && !(values->ctor_targ_count && input_type_unpacks(values->ctor_targs[0]));
         if (repeat_input) {
             nvalues = ntargets;
         }
