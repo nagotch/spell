@@ -10465,6 +10465,16 @@ static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v,
         }
         res_type = nt;
     }
+    // 束縛コピー: ペイロードは列挙の値が所有する。配列などを
+    // そのまま持たせると別名になり、ローカルの解放後参照にもなる
+    Node** argp = &node->args;
+    for (int i = 0; i < nargs && *argp; i++) {
+        Node* next = (*argp)->next;
+        Node* copied = bind_copy(*argp, arg_types[i]);
+        copied->next = next;
+        *argp = copied;
+        argp = &copied->next;
+    }
     node->kind = ND_ENUM_MAKE;
     node->klass = klass;
     node->val = v->tag;
@@ -10618,7 +10628,7 @@ Type* check_node(Node* node) {
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
-    if (node->kind == ND_CONDITIONAL || node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER || node->kind == ND_MCALL) {
+    if (node->kind == ND_CONDITIONAL || node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER || node->kind == ND_MCALL || node->kind == ND_LVAR || node->kind == ND_GVAR) {
         my_expected = expected_type;
     }
     expected_type = NULL;

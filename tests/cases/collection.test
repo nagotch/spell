@@ -568,3 +568,44 @@ def main() {
 6
 4 2 4 4 6 6 -7 -1
 
+=== enum-payload-copy
+# 列挙のペイロードは束縛コピー: 元の配列と独立し、ローカルを
+# 包んで返しても解放後参照にならない
+--- run
+def wrap(n: int) -> Option<[int]>:
+    t = [n, n + 1]
+    return Some(t)
+
+def main():
+    a = [1, 2]
+    o = Some(a)
+    a[0] = 9
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print("none")
+    bad = 0
+    i = 0
+    while i < 1000:
+        w = wrap(i)
+        junk = [-1, -1]
+        match w:
+            case Some(v):
+                if v[0] != i:
+                    bad += 1
+            case None:
+                bad += 1
+        i += 1
+    print(bad)
+    n: Option<str> = None
+    match n:
+        case Some(s):
+            print(s)
+        case None:
+            print("None")
+--- out
+1 2
+0
+None
+
