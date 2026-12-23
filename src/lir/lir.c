@@ -122,9 +122,8 @@ static void lir_compute_const_folds(LirFunc* fn, int nv,
     }
     for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
         for (LirInst* i = bb->first; i; i = i->next) {
-            if (i->op == LIR_BINOP && i->src2_vreg >= 0 && i->src2_vreg < nv &&
-                i->src_vreg != i->src2_vreg && is_const[i->src2_vreg] &&
-                lir_fits_imm32(const_val[i->src2_vreg])) {
+            if (i->op == LIR_BINOP && i->src_vreg != i->src2_vreg &&
+                lir_is_fold_imm32(i->src2_vreg, nv, is_const, const_val)) {
                 BinOp nb = i->binop;
                 long val = const_val[i->src2_vreg];
                 if (nb == OP_ADD || nb == OP_SUB || nb == OP_MUL ||
@@ -134,21 +133,22 @@ static void lir_compute_const_folds(LirFunc* fn, int nv,
                     ((nb == OP_DIV || nb == OP_MOD) && val != 0)) {
                     fold_use_cnt[i->src2_vreg]++;
                 }
+                if (nb == OP_SUB && i->src_vreg >= 0 && i->src_vreg < nv &&
+                    is_const[i->src_vreg] && const_val[i->src_vreg] == 0) {
+                    fold_use_cnt[i->src_vreg]++;
+                }
             } else if (i->op == LIR_BINOP &&
                        (i->binop == OP_ADD || i->binop == OP_MUL ||
                         i->binop == OP_BITAND || i->binop == OP_BITOR ||
                         i->binop == OP_BITXOR ||
                         i->binop == OP_EQ || i->binop == OP_NE) &&
-                       i->src_vreg >= 0 && i->src_vreg < nv &&
-                       i->src_vreg != i->src2_vreg && is_const[i->src_vreg] &&
-                       lir_fits_imm32(const_val[i->src_vreg])) {
+                       i->src_vreg != i->src2_vreg &&
+                       lir_is_fold_imm32(i->src_vreg, nv, is_const, const_val)) {
                 fold_use_cnt[i->src_vreg]++;
             } else if (i->op == LIR_BINOP && i->binop == OP_SUB &&
                        i->src_vreg >= 0 && i->src_vreg < nv &&
                        i->src_vreg != i->src2_vreg && is_const[i->src_vreg] &&
-                       const_val[i->src_vreg] == 0 &&
-                       !(i->src2_vreg >= 0 && i->src2_vreg < nv &&
-                         is_const[i->src2_vreg] && lir_fits_imm32(const_val[i->src2_vreg]))) {
+                       const_val[i->src_vreg] == 0) {
                 fold_use_cnt[i->src_vreg]++;
             } else if (i->op == LIR_CALL) {
                 for (int k = 0; k < i->call_nargs; k++) {
@@ -1292,13 +1292,12 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     BinOp op = i->binop;
                     int lv = i->src_vreg;
                     int rv = i->src2_vreg;
-                    bool rhs_imm = (rv >= 0 && rv < nv &&
-                                    is_const[rv] && lir_fits_imm32(const_val[rv]));
+                    bool rhs_imm = lir_is_fold_imm32(rv, nv, is_const, const_val);
                     bool comm_op = (op == OP_ADD || op == OP_MUL ||
                                     op == OP_BITAND || op == OP_BITOR || op == OP_BITXOR ||
                                     op == OP_EQ || op == OP_NE);
-                    if (comm_op && !rhs_imm && lv >= 0 && lv < nv && lv != rv &&
-                        is_const[lv] && lir_fits_imm32(const_val[lv])) {
+                    if (comm_op && !rhs_imm && lv != rv &&
+                        lir_is_fold_imm32(lv, nv, is_const, const_val)) {
                         int tmp = lv;
                         lv = rv;
                         rv = tmp;
@@ -1331,9 +1330,13 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             i = emit_lir_const_imm(out, ra, need_frame, i, dr, -1, ret_next);
                         } else if (rhs_imm && rval == -1 && op == OP_BITXOR) {
                             i = emit_lir_unary_op(out, ra, need_frame, i, lv, dr, sr1, ret_next, "not");
-                        } else if (op == OP_SUB && !rhs_imm && lv != rv &&
+                        } else if (op == OP_SUB && lv != rv &&
                                    lv >= 0 && lv < nv && is_const[lv] && const_val[lv] == 0) {
-                            i = emit_lir_unary_op(out, ra, need_frame, i, rv, dr, sr2, ret_next, "neg");
+                            if (rhs_imm) {
+                                i = emit_lir_const_imm(out, ra, need_frame, i, dr, -rval, ret_next);
+                            } else {
+                                i = emit_lir_unary_op(out, ra, need_frame, i, rv, dr, sr2, ret_next, "neg");
+                            }
                         } else if (!ret_next && dr != REG_NONE &&
                             (sr1 == dr || (comm && sr2 == dr))) {
                             int other = (sr1 == dr) ? rv : lv;
@@ -1514,7 +1517,9 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                         }
                     } else if (op == OP_EQ || op == OP_NE || op == OP_LT || op == OP_LE) {
-                        if ((op == OP_EQ || op == OP_NE) && rhs_imm && rval == 0 && sr1 != REG_NONE) {
+                        bool test_zero_lt = (op == OP_LT && rhs_imm && rval == 0 && sr1 != REG_NONE);
+                        if (((op == OP_EQ || op == OP_NE) && rhs_imm && rval == 0 && sr1 != REG_NONE) ||
+                            test_zero_lt) {
                             fprintf(out, "test %s, %s\n", reg_names64[sr1], reg_names64[sr1]);
                         } else if (sr1 == REG_NONE && rhs_imm && vreg_valid(ra, lv)) {
                             fprintf(out, "cmp qword ptr [rbp-%d], %ld\n", ra->vreg_spill[lv], rval);
@@ -1537,28 +1542,30 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             }
                         }
                         // Fuse compare + (optional not) + conditional branch directly into cmp / jcc!
+                        const char* jcc_t = test_zero_lt ? "js" : lir_jcc(op, false);
+                        const char* jcc_f = test_zero_lt ? "jns" : lir_jcc(op, true);
+                        const char* scc_t = test_zero_lt ? "sets" : lir_setcc(op, false);
+                        const char* scc_f = test_zero_lt ? "setns" : lir_setcc(op, true);
                         if (lir_is_next_single_use(i, LIR_CONDBR, nv, use_cnt)) {
                             LirInst* br = i->next;
-                            emit_lir_condbr(out, fn, next_bb, br,
-                                            lir_jcc(op, false), lir_jcc(op, true));
+                            emit_lir_condbr(out, fn, next_bb, br, jcc_t, jcc_f);
                             i = br;
                         } else if (lir_is_next_single_use(i, LIR_UNARY, nv, use_cnt) &&
                                    i->next->unop == OP_NOT) {
                             LirInst* not_i = i->next;
                             if (lir_is_next_single_use(not_i, LIR_CONDBR, nv, use_cnt)) {
                                 LirInst* br = not_i->next;
-                                emit_lir_condbr(out, fn, next_bb, br,
-                                                lir_jcc(op, true), lir_jcc(op, false));
+                                emit_lir_condbr(out, fn, next_bb, br, jcc_f, jcc_t);
                                 i = br;
                             } else {
                                 int ndr = vreg_phys(ra, not_i->dst_vreg);
                                 bool not_ret_next = lir_is_ret_next_single(not_i, nv, use_cnt);
                                 i = emit_lir_setcc_dst(out, ra, need_frame, not_i,
-                                                       lir_setcc(op, true), ndr, not_ret_next);
+                                                       scc_f, ndr, not_ret_next);
                             }
                         } else {
                             i = emit_lir_setcc_dst(out, ra, need_frame, i,
-                                                   lir_setcc(op, false), dr, ret_next);
+                                                   scc_t, dr, ret_next);
                         }
                     }
                     break;
