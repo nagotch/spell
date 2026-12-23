@@ -115,124 +115,67 @@ def mark(n) {
     return 0;
 }
 
-def check(got, expected) {
-    if (got != expected) return 1;
-    return 0;
+# 番号を出してから呼ぶので、異常終了しても直前の番号でテストが分かる
+def run_tests(tests: [(int, fn() -> int, int)]) -> int {
+    fails = 0;
+    for num, test, want in tests {
+        mark(num);
+        got = test();
+        if (got != want) {
+            eprint(f"FAIL {num}: got {got}, want {want}");
+            fails += 1;
+        }
+    }
+    return fails;
+}
+
+# 比較・論理演算のテストは bool を返すので表を分ける。番号が飛び飛びになるので
+# .enum ではなく表に番号を持たせる
+def run_bool_tests(tests: [(int, fn() -> bool, bool)]) -> int {
+    fails = 0;
+    for num, test, want in tests {
+        mark(num);
+        got = test();
+        if (got != want) {
+            eprint(f"FAIL {num}: got {got}, want {want}");
+            fails += 1;
+        }
+    }
+    return fails;
 }
 
 def main() {
-    fails = 0;
-
-    mark(1); fails=fails+check(t001(), -42);
-    mark(2); fails=fails+check(t002(), 300);
-    mark(3); fails=fails+check(t003(), 0);
-    mark(4); fails=fails+check(t004(), 1);
-    mark(5); fails=fails+check(t005(), 42);
-    mark(6); fails=fails+check(t006(), 254);
-    mark(7); fails=fails+check(t007(), 255);
-    mark(8); fails=fails+check(t008(), 21);
-    mark(9); fails=fails+check(t009(), 5);
-    mark(10); fails=fails+check(t010(), 10);
-    mark(11); fails=fails+check(t011(), 14);
-    mark(12); fails=fails+check(t012(), 20);
-    mark(13); fails=fails+check(t013(), 5);
-    mark(14); fails=fails+check(t014(), 3);
-    mark(15); fails=fails+check(t015(), 30);
-    mark(16); fails=fails+check(t016(), 10);
-    mark(17); fails=fails+check(t017(), 2);
-    mark(18); fails=fails+check(t018(), 5);
-    mark(19); fails=fails+check(t019(), 42);
-    mark(20); fails=fails+check(t020(), 5);
-    mark(21); fails=fails+check(t021(), 4);
-    mark(22); fails=fails+check(t022(), 0);
-    mark(23); fails=fails+check(t023(), 1);
-    mark(24); fails=fails+check(t024(), 0);
-    mark(25); fails=fails+check(t025(), 42);
-    mark(26); fails=fails+check(t026(), 1);
-    mark(27); fails=fails+check(t027(), 0);
-    mark(28); fails=fails+check(t028(), 0);
-    mark(29); fails=fails+check(t029(), 1);
-    mark(30); fails=fails+check(t030(), 1);
-    mark(31); fails=fails+check(t031(), 0);
-    mark(32); fails=fails+check(t032(), 1);
-    mark(33); fails=fails+check(t033(), 0);
-    mark(34); fails=fails+check(t034(), 0);
-    mark(35); fails=fails+check(t035(), 1);
-    mark(36); fails=fails+check(t036(), 1);
-    mark(37); fails=fails+check(t037(), 0);
-    mark(38); fails=fails+check(t038(), 1);
-    mark(39); fails=fails+check(t039(), 1);
-    mark(40); fails=fails+check(t040(), 1);
-    mark(41); fails=fails+check(t041(), 4);
-    mark(42); fails=fails+check(t042(), 2);
-    mark(43); fails=fails+check(t043(), 1);
-    mark(44); fails=fails+check(t044(), 1);
-    mark(45); fails=fails+check(t045(), 0);
-    mark(46); fails=fails+check(t046(), 3);
-    mark(47); fails=fails+check(t047(), 16);
-    mark(48); fails=fails+check(t048(), 7);
-    mark(49); fails=fails+check(t049(), 12);
-    mark(50); fails=fails+check(t050(), 6);
-    mark(51); fails=fails+check(t051(), 2);
-    mark(52); fails=fails+check(t052(), 3);
-    mark(53); fails=fails+check(t053(), -4);
-    mark(54); fails=fails+check(t054(), -4);
-    mark(55); fails=fails+check(t055(), 3);
-    mark(56); fails=fails+check(t056(), 1);
-    mark(57); fails=fails+check(t057(), 1);
-    mark(58); fails=fails+check(t058(), -1);
-    mark(59); fails=fails+check(t059(), -1);
-    mark(60); fails=fails+check(t060(), -3);
-    mark(61); fails=fails+check(t061(), 0);
-    mark(62); fails=fails+check(t062(), -3);
-    mark(63); fails=fails+check(t063(), 0);
-    mark(64); fails=fails+check(t064(), -7);
-    mark(65); fails=fails+check(t065(), 7);
-    mark(66); fails=fails+check(t066(), -4);
-    mark(67); fails=fails+check(t067(), 1);
-    mark(68); fails=fails+check(t068(), 3);
-    mark(69); fails=fails+check(t069(), 0);
-    mark(70); fails=fails+check(t070(), 1);
-    mark(71); fails=fails+check(t071(), 0);
-    mark(72); fails=fails+check(t072(), 1);
-    mark(73); fails=fails+check(t073(), 0);
-    mark(74); fails=fails+check(t074(), 0);
-    mark(75); fails=fails+check(t075(), 1);
-    mark(76); fails=fails+check(t076(), 0);
-    mark(77); fails=fails+check(t077(), 1);
-    mark(78); fails=fails+check(t078(), 1);
-    mark(79); fails=fails+check(t079(), 1);
-    mark(80); fails=fails+check(t080(), 1);
-    mark(81); fails=fails+check(t081(), 0);
-    mark(82); fails=fails+check(t082(), 1);
-    mark(83); fails=fails+check(t083(), 0);
-    mark(84); fails=fails+check(t084(), 1);
-    mark(85); fails=fails+check(t085(), 0);
-    mark(86); fails=fails+check(t086(), 0);
-    mark(87); fails=fails+check(t087(), 1);
-    mark(88); fails=fails+check(t088(), 1);
-    mark(89); fails=fails+check(t089(), 1);
-    mark(90); fails=fails+check(t090(), 0);
-    mark(91); fails=fails+check(t091(), 0);
-    mark(92); fails=fails+check(t092(), 1);
-    mark(93); fails=fails+check(t093(), 1024);
-    mark(94); fails=fails+check(t094(), 512);
-    mark(95); fails=fails+check(t095(), -4);
-    mark(96); fails=fails+check(t096(), -8);
-    mark(97); fails=fails+check(t097(), 1);
-    mark(98); fails=fails+check(t098(), 1);
-    mark(99); fails=fails+check(t099(), 0);
-    mark(100); fails=fails+check(t100(), 0);
-    mark(101); fails=fails+check(t101(), 18);
-    mark(102); fails=fails+check(t102(), 0);
-    mark(103); fails=fails+check(t103(), 81);
-    mark(104); fails=fails+check(t104(), 243);
-    mark(105); fails=fails+check(t105(), 127);
-    mark(106); fails=fails+check(t106(), 4095);
-    mark(107); fails=fails+check(t107(), 255);
-    mark(108); fails=fails+check(t108(), 1023);
-    mark(109); fails=fails+check(t109(), 63);
-    mark(110); fails=fails+check(t110(), 5);
+    tests: [(int, fn() -> int, int)] = [
+        (1, t001, -42), (2, t002, 300), (3, t003, 0), (4, t004, 1), (5, t005, 42),
+        (6, t006, 254), (7, t007, 255), (8, t008, 21), (9, t009, 5), (10, t010, 10),
+        (11, t011, 14), (12, t012, 20), (13, t013, 5), (14, t014, 3), (15, t015, 30),
+        (16, t016, 10), (17, t017, 2), (18, t018, 5), (19, t019, 42), (20, t020, 5),
+        (21, t021, 4), (24, t024, 0), (25, t025, 42), (40, t040, 1), (41, t041, 4),
+        (42, t042, 2), (46, t046, 3), (47, t047, 16), (48, t048, 7), (49, t049, 12),
+        (50, t050, 6), (51, t051, 2), (52, t052, 3), (53, t053, -4), (54, t054, -4),
+        (55, t055, 3), (56, t056, 1), (57, t057, 1), (58, t058, -1), (59, t059, -1),
+        (60, t060, -3), (61, t061, 0), (62, t062, -3), (63, t063, 0), (64, t064, -7),
+        (65, t065, 7), (66, t066, -4), (67, t067, 1), (68, t068, 3), (69, t069, 0),
+        (93, t093, 1024), (94, t094, 512), (95, t095, -4), (96, t096, -8),
+        (97, t097, 1), (98, t098, 1), (99, t099, 0), (100, t100, 0), (101, t101, 18),
+        (102, t102, 0), (103, t103, 81), (104, t104, 243), (105, t105, 127),
+        (106, t106, 4095), (107, t107, 255), (108, t108, 1023), (109, t109, 63),
+        (110, t110, 5)
+    ];
+    bool_tests: [(int, fn() -> bool, bool)] = [
+        (22, t022, false), (23, t023, true), (26, t026, true), (27, t027, false),
+        (28, t028, false), (29, t029, true), (30, t030, true), (31, t031, false),
+        (32, t032, true), (33, t033, false), (34, t034, false), (35, t035, true),
+        (36, t036, true), (37, t037, false), (38, t038, true), (39, t039, true),
+        (43, t043, true), (44, t044, true), (45, t045, false), (70, t070, true),
+        (71, t071, false), (72, t072, true), (73, t073, false), (74, t074, false),
+        (75, t075, true), (76, t076, false), (77, t077, true), (78, t078, true),
+        (79, t079, true), (80, t080, true), (81, t081, false), (82, t082, true),
+        (83, t083, false), (84, t084, true), (85, t085, false), (86, t086, false),
+        (87, t087, true), (88, t088, true), (89, t089, true), (90, t090, false),
+        (91, t091, false), (92, t092, true)
+    ];
+    fails = run_tests(tests) + run_bool_tests(bool_tests);
 
     print_str("done"); putchar(10);
     return fails > 0;

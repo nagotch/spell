@@ -111,41 +111,33 @@ def mark(n) {
     return 0;
 }
 
-def check(got, expected) {
-    if (got != expected) return 1;
-    return 0;
+# 番号を出してから呼ぶので、異常終了しても直前の番号でテストが分かる
+def run_tests(tests: [(fn() -> int, int)]) -> int {
+    fails = 0;
+    for i, (test, want) in tests.enum {
+        num = i + 1;
+        mark(num);
+        got = test();
+        if (got != want) {
+            eprint(f"FAIL {num}: got {got}, want {want}");
+            fails += 1;
+        }
+    }
+    return fails;
 }
 
 def main() {
-    fails = 0;
+    # 1行に5件。番号は先頭の表から順に数える
+    tests: [(fn() -> int, int)] = [
+        (t001, 3), (t002, 3), (t003, 7), (t004, 7), (t005, 1),
+        (t006, 1), (t007, 1), (t008, 1), (t009, 3), (t010, 3),
+        (t011, 3), (t012, 3), (t013, 3), (t014, 3), (t015, 1),
+        (t016, 3), (t017, 1), (t018, 3), (t019, 3), (t020, 3),
+        (t021, 1), (t022, 1), (t023, 1), (t024, 3), (t025, 1),
+        (t026, 1), (t027, 1)
+    ];
+    fails = run_tests(tests);
 
-    mark(1); fails=fails+check(t001(), 3);
-    mark(2); fails=fails+check(t002(), 3);
-    mark(3); fails=fails+check(t003(), 7);
-    mark(4); fails=fails+check(t004(), 7);
-    mark(5); fails=fails+check(t005(), 1);
-    mark(6); fails=fails+check(t006(), 1);
-    mark(7); fails=fails+check(t007(), 1);
-    mark(8); fails=fails+check(t008(), 1);
-    mark(9); fails=fails+check(t009(), 3);
-    mark(10); fails=fails+check(t010(), 3);
-    mark(11); fails=fails+check(t011(), 3);
-    mark(12); fails=fails+check(t012(), 3);
-    mark(13); fails=fails+check(t013(), 3);
-    mark(14); fails=fails+check(t014(), 3);
-    mark(15); fails=fails+check(t015(), 1);
-    mark(16); fails=fails+check(t016(), 3);
-    mark(17); fails=fails+check(t017(), 1);
-    mark(18); fails=fails+check(t018(), 3);
-    mark(19); fails=fails+check(t019(), 3);
-    mark(20); fails=fails+check(t020(), 3);
-    mark(21); fails=fails+check(t021(), 1);
-    mark(22); fails=fails+check(t022(), 1);
-    mark(23); fails=fails+check(t023(), 1);
-    mark(24); fails=fails+check(t024(), 3);
-    mark(25); fails=fails+check(t025(), 1);
-    mark(26); fails=fails+check(t026(), 1);
-    mark(27); fails=fails+check(t027(), 1);
     print_str("done"); putchar(10);
     return fails > 0;
 }

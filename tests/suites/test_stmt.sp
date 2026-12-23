@@ -498,9 +498,19 @@ def mark(n) {
     return 0;
 }
 
-def check(got, expected) {
-    if (got != expected) return 1;
-    return 0;
+# 番号を出してから呼ぶので、異常終了しても直前の番号でテストが分かる
+def run_tests(first: int, tests: [(fn() -> int, int)]) -> int {
+    fails = 0;
+    for i, (test, want) in tests.enum {
+        num = first + i;
+        mark(num);
+        got = test();
+        if (got != want) {
+            eprint(f"FAIL {num}: got {got}, want {want}");
+            fails += 1;
+        }
+    }
+    return fails;
 }
 
 def t092() {
@@ -1264,224 +1274,57 @@ def t195() {
 }
 
 def main() {
-    fails = 0;
+    # 1行に5件。番号は先頭の表から順に数える
+    tests: [(fn() -> int, int)] = [
+        (t001, 3), (t002, 14), (t003, 6), (t004, 3), (t005, 8),
+        (t006, 3), (t007, 5), (t008, 42), (t009, 5), (t010, 14),
+        (t011, 3), (t012, 7), (t013, 2), (t014, 1), (t015, 2),
+        (t016, 1), (t017, 1), (t018, 0), (t019, 10), (t020, 45),
+        (t021, 3), (t022, 3), (t023, 2), (t024, 2), (t025, 2),
+        (t026, 4), (t027, 6), (t028, 2), (t029, 5), (t030, 5),
+        (t031, 50), (t032, 8), (t033, 6), (t034, 42), (t035, 10),
+        (t036, 12), (t037, 7), (t038, 3), (t039, 2), (t040, 12),
+        (t041, 611), (t042, 1066), (t043, 9), (t044, 2105432), (t045, 0),
+        (t046, 13), (t047, 2160), (t048, 87), (t049, 301), (t050, 5),
+        (t051, 2100), (t052, 100), (t053, 42), (t054, 34), (t055, 10),
+        (t056, 1), (t057, 6), (t058, 3), (t059, 33), (t060, 705),
+        (t061, 32), (t062, 6), (t063, 15), (t064, 1020), (t065, 3),
+        (t066, 3), (t067, 9), (t068, 44), (t069, 15), (t070, 16),
+        (t071, 33), (t072, 246), (t073, 12034), (t074, 200340), (t075, 1342),
+        (t076, 1), (t077, 3), (t078, 12), (t079, 22), (t080, 31053),
+        (t081, 3), (t082, 11), (t083, 14), (t084, 20020), (t085, 53),
+        (t086, 3), (t087, 7), (t088, 3), (t089, 220), (t090, 106),
+        (t091, 7), (t092, 3101), (t093, 232), (t094, 3), (t095, 313),
+        (t096, 22), (t097, 12), (t098, 372), (t099, 123), (t100, 163),
+        (t101, 62), (t102, 1), (t103, 43), (t104, 12), (t105, 1089),
+        (t106, 1203), (t107, 7234), (t108, 123), (t109, 234), (t110, 233),
+        (t111, 99), (t112, 234001), (t113, 3), (t114, 329), (t115, 422),
+        (t116, 97), (t117, 781), (t118, 19), (t119, 231), (t120, 331),
+        (t121, 872), (t122, 51), (t123, 11), (t124, 11), (t125, 11),
+        (t126, 111), (t127, 111), (t128, 1), (t129, 66), (t130, 66),
+        (t131, 18), (t132, 105156), (t133, 210321), (t134, 34), (t135, 32),
+        (t136, 221), (t137, 336), (t138, 2000), (t139, 321), (t140, 60),
+        (t141, 12), (t142, 12), (t143, 6099), (t144, 212), (t145, 11),
+        (t146, 111), (t147, 11), (t148, 325), (t149, 504), (t150, 9999),
+        (t151, 11), (t152, 1), (t153, 84), (t154, 2060), (t155, 126),
+        (t156, 1030300), (t157, 2520), (t158, 53093), (t159, 5309), (t160, 409),
+        (t161, 1209), (t162, 5309), (t163, 2535830), (t164, 923), (t165, 202015),
+        (t166, 15), (t167, 5007), (t168, 15), (t169, 15), (t170, 95),
+        (t171, 15157), (t172, 15), (t173, 98202), (t174, 1600), (t175, 20215),
+        (t176, 1529), (t177, 1509), (t178, 5003), (t179, 15903), (t180, 40779),
+        (t181, 4129), (t182, 691), (t183, 27), (t184, 5), (t185, 1213),
+        (t186, 97), (t187, 5002), (t188, 12), (t189, 37), (t190, 7),
+        (t191, 52), (t192, 40), (t193, 1), (t194, 105), (t195, 8)
+    ];
+    # 番号 196〜203 は欠番
+    tests_from_204: [(fn() -> int, int)] = [
+        (t204, 2), (t205, 302), (t206, 309), (t207, 333999), (t208, 300),
+        (t209, 1300), (t210, 7100), (t211, 20002), (t212, 1), (t213, 110),
+        (t214, 1), (t215, 7), (t216, 12), (t217, 7), (t218, 1),
+        (t219, 1), (t220, 1), (t221, 1), (t222, 9), (t223, 11)
+    ];
+    fails = run_tests(1, tests) + run_tests(204, tests_from_204);
 
-    mark(1); fails=fails+check(t001(), 3);
-    mark(2); fails=fails+check(t002(), 14);
-    mark(3); fails=fails+check(t003(), 6);
-    mark(4); fails=fails+check(t004(), 3);
-    mark(5); fails=fails+check(t005(), 8);
-    mark(6); fails=fails+check(t006(), 3);
-    mark(7); fails=fails+check(t007(), 5);
-    mark(8); fails=fails+check(t008(), 42);
-    mark(9); fails=fails+check(t009(), 5);
-    mark(10); fails=fails+check(t010(), 14);
-    mark(11); fails=fails+check(t011(), 3);
-    mark(12); fails=fails+check(t012(), 7);
-    mark(13); fails=fails+check(t013(), 2);
-    mark(14); fails=fails+check(t014(), 1);
-    mark(15); fails=fails+check(t015(), 2);
-    mark(16); fails=fails+check(t016(), 1);
-    mark(17); fails=fails+check(t017(), 1);
-    mark(18); fails=fails+check(t018(), 0);
-    mark(19); fails=fails+check(t019(), 10);
-    mark(20); fails=fails+check(t020(), 45);
-    mark(21); fails=fails+check(t021(), 3);
-    mark(22); fails=fails+check(t022(), 3);
-    mark(23); fails=fails+check(t023(), 2);
-    mark(24); fails=fails+check(t024(), 2);
-    mark(25); fails=fails+check(t025(), 2);
-    mark(26); fails=fails+check(t026(), 4);
-    mark(27); fails=fails+check(t027(), 6);
-    mark(28); fails=fails+check(t028(), 2);
-    mark(29); fails=fails+check(t029(), 5);
-    mark(30); fails=fails+check(t030(), 5);
-    mark(31); fails=fails+check(t031(), 50);
-    mark(32); fails=fails+check(t032(), 8);
-    mark(33); fails=fails+check(t033(), 6);
-    mark(34); fails=fails+check(t034(), 42);
-    mark(35); fails=fails+check(t035(), 10);
-    mark(36); fails=fails+check(t036(), 12);
-    mark(37); fails=fails+check(t037(), 7);
-    mark(38); fails=fails+check(t038(), 3);
-    mark(39); fails=fails+check(t039(), 2);
-    mark(40); fails=fails+check(t040(), 12);
-    mark(41); fails=fails+check(t041(), 611);
-    mark(42); fails=fails+check(t042(), 1066);
-    mark(43); fails=fails+check(t043(), 9);
-    mark(44); fails=fails+check(t044(), 2105432);
-    mark(45); fails=fails+check(t045(), 0);
-    mark(46); fails=fails+check(t046(), 13);
-    mark(47); fails=fails+check(t047(), 2160);
-    mark(48); fails=fails+check(t048(), 87);
-    mark(49); fails=fails+check(t049(), 301);
-    mark(50); fails=fails+check(t050(), 5);
-    mark(51); fails=fails+check(t051(), 2100);
-    mark(52); fails=fails+check(t052(), 100);
-    mark(53); fails=fails+check(t053(), 42);
-    mark(54); fails=fails+check(t054(), 34);
-    mark(55); fails=fails+check(t055(), 10);
-    mark(56); fails=fails+check(t056(), 1);
-    mark(57); fails=fails+check(t057(), 6);
-    mark(58); fails=fails+check(t058(), 3);
-    mark(59); fails=fails+check(t059(), 33);
-    mark(60); fails=fails+check(t060(), 705);
-    mark(61); fails=fails+check(t061(), 32);
-    mark(62); fails=fails+check(t062(), 6);
-    mark(63); fails=fails+check(t063(), 15);
-    mark(64); fails=fails+check(t064(), 1020);
-    mark(65); fails=fails+check(t065(), 3);
-    mark(66); fails=fails+check(t066(), 3);
-    mark(67); fails=fails+check(t067(), 9);
-    mark(68); fails=fails+check(t068(), 44);
-    mark(69); fails=fails+check(t069(), 15);
-    mark(70); fails=fails+check(t070(), 16);
-    mark(71); fails=fails+check(t071(), 33);
-    mark(72); fails=fails+check(t072(), 246);
-    mark(73); fails=fails+check(t073(), 12034);
-    mark(74); fails=fails+check(t074(), 200340);
-    mark(75); fails=fails+check(t075(), 1342);
-    mark(76); fails=fails+check(t076(), 1);
-    mark(77); fails=fails+check(t077(), 3);
-    mark(78); fails=fails+check(t078(), 12);
-    mark(79); fails=fails+check(t079(), 22);
-    mark(80); fails=fails+check(t080(), 31053);
-    mark(81); fails=fails+check(t081(), 3);
-    mark(82); fails=fails+check(t082(), 11);
-    mark(83); fails=fails+check(t083(), 14);
-    mark(84); fails=fails+check(t084(), 20020);
-    mark(85); fails=fails+check(t085(), 53);
-    mark(86); fails=fails+check(t086(), 3);
-    mark(87); fails=fails+check(t087(), 7);
-    mark(88); fails=fails+check(t088(), 3);
-    mark(89); fails=fails+check(t089(), 220);
-    mark(90); fails=fails+check(t090(), 106);
-    mark(91); fails=fails+check(t091(), 7);
-    mark(92); fails=fails+check(t092(), 3101);
-    mark(93); fails=fails+check(t093(), 232);
-    mark(94); fails=fails+check(t094(), 3);
-    mark(95); fails=fails+check(t095(), 313);
-    mark(96); fails=fails+check(t096(), 22);
-    mark(97); fails=fails+check(t097(), 12);
-    mark(98); fails=fails+check(t098(), 372);
-    mark(99); fails=fails+check(t099(), 123);
-    mark(100); fails=fails+check(t100(), 163);
-    mark(101); fails=fails+check(t101(), 62);
-    mark(102); fails=fails+check(t102(), 1);
-    mark(103); fails=fails+check(t103(), 43);
-    mark(104); fails=fails+check(t104(), 12);
-    mark(105); fails=fails+check(t105(), 1089);
-    mark(106); fails=fails+check(t106(), 1203);
-    mark(107); fails=fails+check(t107(), 7234);
-    mark(108); fails=fails+check(t108(), 123);
-    mark(109); fails=fails+check(t109(), 234);
-    mark(110); fails=fails+check(t110(), 233);
-    mark(111); fails=fails+check(t111(), 99);
-    mark(112); fails=fails+check(t112(), 234001);
-    mark(113); fails=fails+check(t113(), 3);
-    mark(114); fails=fails+check(t114(), 329);
-    mark(115); fails=fails+check(t115(), 422);
-    mark(116); fails=fails+check(t116(), 97);
-    mark(117); fails=fails+check(t117(), 781);
-    mark(118); fails=fails+check(t118(), 19);
-    mark(119); fails=fails+check(t119(), 231);
-    mark(120); fails=fails+check(t120(), 331);
-    mark(121); fails=fails+check(t121(), 872);
-    mark(122); fails=fails+check(t122(), 51);
-    mark(123); fails=fails+check(t123(), 11);
-    mark(124); fails=fails+check(t124(), 11);
-    mark(125); fails=fails+check(t125(), 11);
-    mark(126); fails=fails+check(t126(), 111);
-    mark(127); fails=fails+check(t127(), 111);
-    mark(128); fails=fails+check(t128(), 1);
-    mark(129); fails=fails+check(t129(), 66);
-    mark(130); fails=fails+check(t130(), 66);
-    mark(131); fails=fails+check(t131(), 18);
-    mark(132); fails=fails+check(t132(), 105156);
-    mark(133); fails=fails+check(t133(), 210321);
-    mark(134); fails=fails+check(t134(), 34);
-    mark(135); fails=fails+check(t135(), 32);
-    mark(136); fails=fails+check(t136(), 221);
-    mark(137); fails=fails+check(t137(), 336);
-    mark(138); fails=fails+check(t138(), 2000);
-    mark(139); fails=fails+check(t139(), 321);
-    mark(140); fails=fails+check(t140(), 60);
-    mark(141); fails=fails+check(t141(), 12);
-    mark(142); fails=fails+check(t142(), 12);
-    mark(143); fails=fails+check(t143(), 6099);
-    mark(144); fails=fails+check(t144(), 212);
-    mark(145); fails=fails+check(t145(), 11);
-    mark(146); fails=fails+check(t146(), 111);
-    mark(147); fails=fails+check(t147(), 11);
-    mark(148); fails=fails+check(t148(), 325);
-    mark(149); fails=fails+check(t149(), 504);
-    mark(150); fails=fails+check(t150(), 9999);
-    mark(151); fails=fails+check(t151(), 11);
-    mark(152); fails=fails+check(t152(), 1);
-    mark(153); fails=fails+check(t153(), 84);
-    mark(154); fails=fails+check(t154(), 2060);
-    mark(155); fails=fails+check(t155(), 126);
-    mark(156); fails=fails+check(t156(), 1030300);
-    mark(157); fails=fails+check(t157(), 2520);
-    mark(158); fails=fails+check(t158(), 53093);
-    mark(159); fails=fails+check(t159(), 5309);
-    mark(160); fails=fails+check(t160(), 409);
-    mark(161); fails=fails+check(t161(), 1209);
-    mark(162); fails=fails+check(t162(), 5309);
-    mark(163); fails=fails+check(t163(), 2535830);
-    mark(164); fails=fails+check(t164(), 923);
-    mark(165); fails=fails+check(t165(), 202015);
-    mark(166); fails=fails+check(t166(), 15);
-    mark(167); fails=fails+check(t167(), 5007);
-    mark(168); fails=fails+check(t168(), 15);
-    mark(169); fails=fails+check(t169(), 15);
-    mark(170); fails=fails+check(t170(), 95);
-    mark(171); fails=fails+check(t171(), 15157);
-    mark(172); fails=fails+check(t172(), 15);
-    mark(173); fails=fails+check(t173(), 98202);
-    mark(174); fails=fails+check(t174(), 1600);
-    mark(175); fails=fails+check(t175(), 20215);
-    mark(176); fails=fails+check(t176(), 1529);
-    mark(177); fails=fails+check(t177(), 1509);
-    mark(178); fails=fails+check(t178(), 5003);
-    mark(179); fails=fails+check(t179(), 15903);
-    mark(180); fails=fails+check(t180(), 40779);
-    mark(181); fails=fails+check(t181(), 4129);
-    mark(182); fails=fails+check(t182(), 691);
-    mark(183); fails=fails+check(t183(), 27);
-    mark(184); fails=fails+check(t184(), 5);
-    mark(185); fails=fails+check(t185(), 1213);
-    mark(186); fails=fails+check(t186(), 97);
-    mark(187); fails=fails+check(t187(), 5002);
-    mark(188); fails=fails+check(t188(), 12);
-    mark(189); fails=fails+check(t189(), 37);
-    mark(190); fails=fails+check(t190(), 7);
-    mark(191); fails=fails+check(t191(), 52);
-    mark(192); fails=fails+check(t192(), 40);
-    mark(193); fails=fails+check(t193(), 1);
-    mark(194); fails=fails+check(t194(), 105);
-    mark(195); fails=fails+check(t195(), 8);
-
-    mark(204); fails=fails+check(t204(), 2);
-    mark(205); fails=fails+check(t205(), 302);
-    mark(206); fails=fails+check(t206(), 309);
-    mark(207); fails=fails+check(t207(), 333999);
-    mark(208); fails=fails+check(t208(), 300);
-    mark(209); fails=fails+check(t209(), 1300);
-    mark(210); fails=fails+check(t210(), 7100);
-    mark(211); fails=fails+check(t211(), 20002);
-    mark(212); fails=fails+check(t212(), 1);
-    mark(213); fails=fails+check(t213(), 110);
-    mark(214); fails=fails+check(t214(), 1);
-    mark(215); fails=fails+check(t215(), 7);
-    mark(216); fails=fails+check(t216(), 12);
-    mark(217); fails=fails+check(t217(), 7);
-    mark(218); fails=fails+check(t218(), 1);
-    mark(219); fails=fails+check(t219(), 1);
-    mark(220); fails=fails+check(t220(), 1);
-    mark(221); fails=fails+check(t221(), 1);
-    mark(222); fails=fails+check(t222(), 9);
-    mark(223); fails=fails+check(t223(), 11);
     print_str("done"); putchar(10);
     return fails > 0;
 }
