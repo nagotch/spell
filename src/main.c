@@ -79,6 +79,16 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
         error_plain("アセンブリのバッファに書き込めませんでした");
     }
 
+#ifdef SPELL_TEST_RAW_ASM
+    const char* raw_path = getenv("SPELL_TEST_RAW_ASM");
+    if (raw_path) {
+        FILE* raw = fopen(raw_path, "wbx");
+        if (!raw || fwrite(asm_buf, 1, asm_len, raw) != asm_len || fclose(raw) == EOF) {
+            error_plain("生アセンブリを書き込めませんでした: %s", raw_path);
+        }
+    }
+#endif
+
     // ピープホールの後段でラベル短縮を通す。
     // 最後にインデントを付ける。
     // カンマ直後の空白除去はバイト数だけの

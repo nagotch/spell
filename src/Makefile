@@ -15,6 +15,15 @@ spell: $(COMMON_OBJS) main.o run.o
 spell-lsp: $(COMMON_OBJS) $(LSP_OBJS)
 	$(CC) -o spell-lsp $(COMMON_OBJS) $(LSP_OBJS) $(LDFLAGS)
 
+asm-post: spell asm_post.sp prelude.sp $(wildcard std/*.sp)
+	./spell -o $@ asm_post.sp
+
+spell-raw: $(COMMON_OBJS) main-raw.o run.o
+	$(CC) -o $@ $(COMMON_OBJS) main-raw.o run.o $(LDFLAGS)
+
+main-raw.o: main.c spell.h common/context.h run.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DSPELL_TEST_RAW_ASM -c -o $@ main.c
+
 $(OBJS): spell.h common/context.h
 hir/hir.o: hir/hir.h
 mir/mir.o mir/mir_opt.o mir/mir_analysis.o: mir/mir.h hir/hir.h
@@ -34,6 +43,6 @@ test: all
 	python3 ../tests/run.py
 
 clean:
-	rm -f spell spell-lsp *.o */*.o *~ tmp*
+	rm -f spell spell-lsp spell-raw asm-post asm-post.s *.o */*.o *~ tmp*
 
 .PHONY: all test clean print-common-objs
