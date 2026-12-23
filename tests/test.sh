@@ -5,23 +5,9 @@ cd "$(dirname "$0")"
 make -C ../src
 SPELL=../src/spell
 
-# バックエンド切替（step 103）: SPELL_BACKEND=c で C バックエンドを
-# テストする。既定はアセンブリ。エラーテストは前端で落ちるため
-# 両モードで同じ結果になる
-BACKEND=${SPELL_BACKEND:-asm}
-if [ "$BACKEND" = "c" ]; then
-    SRCEXT=c
-else
-    SRCEXT=s
-fi
-
 # spell でコンパイルして実行ファイルを作る（$1 = 出力名、$2 = ソース）
 compile_spell() {
-    if [ "$BACKEND" = "c" ]; then
-        "$SPELL" -C -o "$1.c" "$2" && cc -O2 -o "$1" "$1.c" funcs.o
-    else
-        "$SPELL" -S -o "$1" "$2" && cc -o "$1" "$1.s" funcs.o
-    fi
+    "$SPELL" -S -o "$1" "$2" && cc -o "$1" "$1.s" funcs.o
 }
 
 tests=(
@@ -1140,7 +1126,7 @@ one_test() {
     else
         echo $i test passed. > result$i
     fi
-    rm tmp$i tmp$i.$SRCEXT tmp$i.sp
+    rm tmp$i tmp$i.s tmp$i.sp
 }
 
 one_error_test() {
@@ -1148,11 +1134,7 @@ one_error_test() {
     local input="${test_case%|*}"
     local expected="${test_case##*|}"
     printf '%s' "$input" > etmp.sp
-    if [ "$BACKEND" = "c" ]; then
-        "$SPELL" -C -o etmp.c etmp.sp 2> etmp.err
-    else
-        "$SPELL" -S -o etmp etmp.sp 2> etmp.err
-    fi
+    "$SPELL" -S -o etmp etmp.sp 2> etmp.err
     exit_code=$?
     if [ "$exit_code" = "1" ] && grep -q "$expected" etmp.err; then
         echo "error test passed, input $input" > /dev/null
@@ -1161,7 +1143,7 @@ one_error_test() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -rf -f etmp.sp etmp.err etmp.$SRCEXT
+    rm -rf -f etmp.sp etmp.err etmp.s
 }
 
 run_suite() {
@@ -1175,7 +1157,7 @@ run_suite() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f suite_all.sp suite suite.$SRCEXT suite.out
+    rm -f suite_all.sp suite suite.s suite.out
 }
 
 run_selfcheck() {
@@ -1189,16 +1171,12 @@ run_selfcheck() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f suite_all.sp suite suite.$SRCEXT suite.out
+    rm -f suite_all.sp suite suite.s suite.out
 }
 
 # 実行時エラーのテスト（step 112）: コンパイルは通り、実行すると
 # 終了コード 1 で stderr に断片を含むメッセージを出して終わること
 one_runtime_error_test() {
-    if [ "$BACKEND" = "c" ]; then
-        n=$((n+1))
-        return
-    fi
     printf '%s' "$1" > rtmp.sp
     compile_spell rtmp_prog rtmp.sp
     ./rtmp_prog > rtmp.out 2> rtmp.err
@@ -1210,7 +1188,7 @@ one_runtime_error_test() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -rf rtmp.sp rtmp_prog rtmp_prog.$SRCEXT rtmp.out rtmp.err
+    rm -rf rtmp.sp rtmp_prog rtmp_prog.s rtmp.out rtmp.err
 }
 
 one_io_test() {
@@ -1224,7 +1202,7 @@ one_io_test() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -rf io_all.sp io_prog io_prog.$SRCEXT io_out.txt io_expected.txt
+    rm -rf io_all.sp io_prog io_prog.s io_out.txt io_expected.txt
 }
 
 n=${#tests[@]}
@@ -1371,7 +1349,6 @@ one_io_test "DIR4 = [{9, 9}]; def main() { << DIR4.len DIR4[0][0]; return 0; }" 
 # step 183: ユーザー側の初期化が間接的に DIR4 を読み、参照型の要素を保持する。
 one_io_test "def first() -> Pos2 { return DIR4[0]; } p = first(); p.x = 42; def main() { print(DIR4[0].x, DIR8[0].x); }" "" "42 1\n"
 
-if [ "$BACKEND" = "asm" ]; then
     cat > dir183.sp <<'SPEOF'
 def unreachable() -> int { return DIR4.len + DIR8.len; }
 def main() { return 0; }
@@ -1395,7 +1372,6 @@ SPEOF
     fi
     n=$((n+1))
     rm -f dir183.sp dir183.s dir183
-fi
 # step 154: 文頭の単独の Y / N は Yes / No 出力の糖衣（<< "Yes" /
 # << "No" と等価）。直後が文の終わりの場合だけが対象で、それ以外
 # の位置では従来どおり変数として扱われる
@@ -1495,9 +1471,6 @@ one_io_test "def g() -> int { print_int(9); return 7; } def main() { x: inf = IN
 # step 117: [int] の print が専用経路へ振り替わっていること（生成
 # asm が __print_int_array を呼ぶ）。他の型の print では呼ばれない
 one_intprint_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > ipchk.sp
     "$SPELL" -S -o ipchk ipchk.sp
     # 呼び出しはスタック調整の分岐で2行に分かれるため、件数では
@@ -1553,7 +1526,7 @@ one_driver_test() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f drv.sp drv drv.$SRCEXT drv.out drv.err drv.expout drv.experr drv_data.txt
+    rm -f drv.sp drv drv.s drv.out drv.err drv.expout drv.experr drv_data.txt
 }
 
 # 到達可能性（step 63）: 生成された asm に、入口から辿れる関数と使う
@@ -1561,24 +1534,15 @@ one_driver_test() {
 # $3=含まれてはいけないラベル断片
 one_reach_test() {
     printf '%s' "$1" > reach.sp
-    # $4 / $5 は C バックエンド用のパターン（省略時は $2 / $3 と同じ）。
-    # 生成名の形が違うものだけ呼び出し側で渡す
     local want=$2 reject=$3
-    if [ "$BACKEND" = "c" ]; then
-        want=${4:-$2}
-        reject=${5:-$3}
-        "$SPELL" -C -o reach.c reach.sp
-        reach_src=reach.c
-    else
-        "$SPELL" -S -o reach reach.sp
-        reach_src=reach.s
-    fi
+    "$SPELL" -S -o reach reach.sp
+    reach_src=reach.s
     if ! grep -q "$want" $reach_src || grep -q "$reject" $reach_src; then
         echo "reach test failed: $1 (want: $want, reject: $reject)"
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f reach.sp reach.s reach.c
+    rm -f reach.sp reach.s
 }
 
 # NASM 変換（AtCoder 提出経路）の回帰ガード: 生成 asm を nasm2gas.py で
@@ -1586,9 +1550,6 @@ one_reach_test() {
 # step 104 の .data 追加で .quad / .byte / .balign が未変換のまま残り
 # AtCoder で CE になった事故の再発防止（nasm 本体は要らない検査）
 one_nasm_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > nasmchk.sp
     if ! "$SPELL" -S -o nasmchk nasmchk.sp ||
        ! python3 ../tools/nasm2gas.py nasmchk.sp < nasmchk.s > nasmchk.asm; then
@@ -1644,10 +1605,6 @@ one_nasm_test 'def main() { for c in "ab" { print(c); } print(f"max={__frac_max}
 # 既存の one_runtime_error_test 群が従来どおり通るのが submit 側の
 # 担保（生成アセンブリのバイト同一性は別途ベンチで確認している）
 one_debug_location_test() {
-    if [ "$BACKEND" = "c" ]; then
-        n=$((n+1))
-        return
-    fi
     printf '%s' "$1" > dtmp.sp
     "$SPELL" --debug -S -o dtmp dtmp.sp && cc -o dtmp_prog dtmp.s funcs.o
     ./dtmp_prog > dtmp.out 2> dtmp.err
@@ -1668,7 +1625,6 @@ one_debug_location_test $'def main() {\n    a: inf = INF;\n    b: inf = a - a;\n
 
 # 空の実操作は、確保前と使い切った後の両方で専用エラーになる。
 one_debug_empty_test() {
-    if [ "$BACKEND" = "c" ]; then n=$((n+1)); return; fi
     printf '%s' "$1" > dtmp.sp
     if "$SPELL" --debug -S -o dtmp dtmp.sp && cc -o dtmp_prog dtmp.s funcs.o; then
         ./dtmp_prog > dtmp.out 2> dtmp.err
@@ -1692,7 +1648,6 @@ for operation in 'q.pop_back()' 'q.pop_front()' 'q.front()' 'q.back()' 'x <- q' 
     one_debug_empty_test "def main() { q = Deque<int>(); $operation; }" Deque
     one_debug_empty_test "def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); $operation; }" Deque
 done
-if [ "$BACKEND" != "c" ]; then
     printf '%s' 'def main() { h = Heap<int>(); h.push(9); h.push(3); q = Deque<int>(); q.push_back(4); q.push_front(2); print(h.peek(), h.pop(), h.pop(), q.front(), q.back(), q.pop_front(), q.pop_back()); }' > dtmp.sp
     if ! "$SPELL" --debug -S -o dtmp dtmp.sp || ! cc -o dtmp_prog dtmp.s funcs.o || ! ./dtmp_prog > dtmp.out 2> dtmp.err || [ "$(cat dtmp.out)" != '3 3 9 2 4 2 4' ]; then
         echo 'debug nonempty containers test failed'
@@ -1700,17 +1655,12 @@ if [ "$BACKEND" != "c" ]; then
         fail_count=$((fail_count+1))
     fi
     rm -f dtmp.sp dtmp.s dtmp_prog dtmp.out dtmp.err
-fi
 n=$((n+1))
 
 # step 142: debug() の振る舞い。debug モードでは stderr へ print と
 # 同じ形で出し（引数の副作用も評価される）、submit モードでは文が
 # 引数の評価ごと消えること
 one_debug_call_test() {
-    if [ "$BACKEND" = "c" ]; then
-        n=$((n+1))
-        return
-    fi
     printf '%s' "$1" > dtmp.sp
     "$SPELL" --debug -S -o dtmp dtmp.sp && cc -o dtmp_prog dtmp.s funcs.o
     ./dtmp_prog > dtmp.out 2> dtmp.err
@@ -1736,9 +1686,6 @@ one_debug_call_test "def g() -> int { print(100); return 7; } def main() { debug
 # step 179: 未到達の関数と submit の debug 引数に固有のバイト列を
 # 出さず、初期化・ラムダ・特殊化メソッド・f-string の参照は残す。
 one_str_literal_reach_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     cat > litreach.sp <<'EOF'
 g = "global"
 def unused() -> str { return "DEAD179"; }
@@ -1782,7 +1729,6 @@ EOF
 one_str_literal_reach_test
 
 # step 199: 比較用の共有リテラルは一時配列や str の構築を必要としない。
-if [ "$BACKEND" = "asm" ]; then
     cat > littemp199.sp <<'EOF'
 def matches199(s: str) -> bool { return s == "abc"; }
 def main() { print(matches199("abc"), matches199("abd")); }
@@ -1801,7 +1747,6 @@ EOF
     fi
     n=$((n+1))
     rm -f littemp199 littemp199.{sp,s}
-fi
 
 # step 179: 融合 f-string だけが参照する断片とゼロ表記もリンクできる
 one_io_test 'def main() { n = 0; print(f"left179:{n}:right179"); }' "" "left179:0:right179\n"
@@ -1809,10 +1754,6 @@ one_io_test 'def main() { n = 0; print(f"left179:{n}:right179"); }' "" "left179:
 # step 142: debug() の型エラーは submit でも検出されることと、
 # --debug と --submit の同時指定がエラーになること
 one_debug_flag_test() {
-    if [ "$BACKEND" = "c" ]; then
-        n=$((n+1))
-        return
-    fi
     printf '%s' "def main() { debug(1, 2); return 0; }" > dtmp.sp
     "$SPELL" -S -o dtmp dtmp.sp 2> dtmp.err
     if [ "$?" = "0" ] || ! grep -q "引数は1個" dtmp.err; then
@@ -2029,9 +1970,6 @@ f()" "" "$comp65_out\n"
 # 熱いループ変数がある関数では、callee-saved の退避（mov [rbp-N], rbx
 # など）が main の中に現れるはず
 one_regalloc_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > regchk.sp
     "$SPELL" -S -o regchk regchk.sp
     awk '/^main:/{f=1; print; next} f && /^[A-Za-z_.$][A-Za-z0-9_.$]*:/{exit} f' regchk.s > regchk_main.s
@@ -2048,9 +1986,6 @@ one_regalloc_test "def main() { s = 0; i = 0; while (i < 100) { s = s + i; i = i
 # step 113: グローバルのレジスタ昇格の生成アセンブリ確認。
 # $1=プログラム $2=入口関数のラベル $3=グローバル名 $4=want(1=昇格するはず)
 one_gpromote_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > gpchk.sp
     "$SPELL" -S -o gpchk gpchk.sp
     awk -v lbl="^$2:" '$0 ~ lbl {f=1; print; next} f && /^[A-Za-z_.$][A-Za-z0-9_.$]*:/{exit} f' gpchk.s > gpchk_fn.s
@@ -2094,9 +2029,6 @@ print(dp[0] * 10000 + dp[1] * 100 + dp[2]);" "" "1030300\n"
 # 形はコンパイルエラー、一部だけ外れうる形は実行時確認が残る。
 # $1=プログラム $2=関数ラベル $3=その関数内の確認ジャンプ数
 one_rangeproof_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > rpchk.sp
     n=$((n+1))
     if ! "$SPELL" -S -o rpchk rpchk.sp; then
@@ -2607,9 +2539,6 @@ one_rangeproof_test "$step257_alias" spell_f_work 1
 # ある形・入れ子の Dict では従来の __setitem__ 経路に落ちることを、
 # 生成 asm の呼び出し先で確認する
 one_dict_opassign_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > dochk.sp
     "$SPELL" -S -o dochk dochk.sp
     if grep -q '__probe_update__' dochk.s; then
@@ -2642,9 +2571,6 @@ one_io_test "d: Dict<int, int> = Dict(zero_int); x = (d[1] += 5); print(x); prin
 # フィールド同士の等号の連言、__init__ は自明）を満たさない形では
 # 従来経路のままになることを、生成 asm の呼び出し先で確認する
 one_dict_keyproj_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > dochk.sp
     "$SPELL" -S -o dochk dochk.sp
     if grep -q '__probe_view__' dochk.s; then
@@ -2678,12 +2604,10 @@ one_io_test "class K { a: int; b: int; def __init__(self, a: int, b: int) { self
 
 # step 217: 未到達の関数が参照しても、標準の初期化・領域や
 # その初期化専用の解放ヘルパは出さない。利用者の初期化は残す。
-if [ "$BACKEND" = "asm" ]; then
     one_reach_test 'g = 42; def unused() -> int { return __char_strs.len + __stdin_buf.len + __frac_max; } def main() { print(g); }' \
         '^spell_g_g:' 'spell_g___\(char_strs\|stdin_\|frac_\)\|__rt_spell_free_array'
     one_reach_test 'def main() { print(f"max={__frac_max}"); }' \
         '^spell_g___frac_max:' 'spell_g___\(char_strs\|stdin_\|frac_min\)\|__rt_spell_free_array'
-fi
 one_io_test 'def main() { print(f"{__frac_min}:{__frac_max - 1}"); }' "" "-9223372036854775808:9223372036854775806\n"
 one_io_test 'n = __char_strs.len; def main() { print(n); for c in "ab" { print(c); } }' "" "0\na\nb\n"
 one_io_test 'n = __stdin_buf.len; def main() { print(n); print(read_int()); }' "-42\n" "0\n-42\n"
@@ -3569,10 +3493,9 @@ one_leak_test() {
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-    rm -f leakchk.sp leakchk leakchk.$SRCEXT
+    rm -f leakchk.sp leakchk leakchk.s
 }
 
-if [ "$BACKEND" = "asm" ]; then
     one_leak_test 'def exchange_arrays(rw a: [int], rw b: [int]) { a<->b; }
     def main() {
         a = [1; 50000]; b = [2; 50000]; rows = [[3; 50000], [4; 50000]];
@@ -3592,7 +3515,6 @@ if [ "$BACKEND" = "asm" ]; then
         }
         print("done");
     }' "done" 65536
-fi
 
 # Dict 要素への書き戻し append（126a の漏れ修正＋126b の融合。
 # 修正前はピーク約 783 MB で上限に当たる）
@@ -3626,9 +3548,6 @@ one_leak_test "def make(i: int) -> ([int], int) { return ([i; 1000], i); } class
 # 落ちる形は $3=0）、OFF（環境変数）では現れないこと、ON/OFF で
 # 出力が一致し期待どおりであることを見る
 one_fusion_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > fusechk.sp
     "$SPELL" -S -o fusechk fusechk.sp
     cc -o fusechk fusechk.s funcs.o
@@ -3672,9 +3591,6 @@ one_fusion_test "g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g[\"k
 # （SPELL_DISABLE_DICT_READ_FUSION）では現れないこと、ON/OFF で
 # 出力が一致し期待どおりであることを見る
 one_read_fusion_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > rfusechk.sp
     SPELL_DISABLE_DICT_APPEND_FUSION=1 "$SPELL" -S -o rfusechk rfusechk.sp
     cc -o rfusechk rfusechk.s funcs.o
@@ -3744,9 +3660,6 @@ one_runtime_error_test "def main() { d = Dict<str, [int]>(() -> [int] => [1]); p
 # 期待値で一致することを確認する。第3引数がメソッド名のときは
 # class$array$int.<name> の呼び出し有無も見る（"x" で省略）
 one_comp_fusion_test() {
-    if [ "$BACKEND" = "c" ]; then
-        return
-    fi
     printf '%s' "$1" > cfusechk.sp
     "$SPELL" -S -o cfusechk cfusechk.sp
     cc -o cfusechk cfusechk.s funcs.o
@@ -3970,7 +3883,6 @@ one_io_test $'def make_closure(p: (int, int)) -> fn() -> (int, int) {\n    f: fn
 # step 173: リークガード（Heap push/pop・3成分ドロップ戻り・グローバル再代入・min 分解・クロージャ）
 one_leak_test $'def mk(x: int) -> (int, int) { return (x, x + 1); }\ndef ret3_drops(x: int) -> (int, int, int) { a = [1, 2, 3]; return (x, x + 1, a.len); }\ng: (int, int) = (0, 0);\ndef main() {\n    pq = Heap<(int, int)>();\n    f: fn((int, int), (int, int)) -> (int, int) = (x, y) => (x[0] + y[0], x[1] + y[1]);\n    s = 0;\n    for i in 0..50000 {\n        pq.push((i, i + 1));\n        d, v = pq.pop();\n        r = ret3_drops(d);\n        a, b = min(mk(i), mk(i + 1));\n        g = mk(i);\n        q = f((d, v), (1, 2));\n        s = s + v + r[2] + a + b + g[0] + q[0] + q[1];\n    }\n    print(s);\n    return 0;\n}\n' "7500300000" 65536
 # step 173: タプル確保カウンタ回帰ガード（Heap push/pop・通常関数・ラムダ。step 242 で全カテゴリの確保ゼロを確認）
-if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > tcnt173.sp
 def add_p(a: (int, int), b: (int, int)) -> (int, int) { return (a[0] + b[0], a[1] + b[1]); }
 def main() {
@@ -3996,7 +3908,6 @@ SPEOF
     fi
     n=$((n+1))
     rm -f tcnt173.sp tcnt173.s tcnt173 tcnt173.err
-fi
 # step 242: 左辺の値を右辺の副作用より先に退避し、同距離では第2成分で比較する。
 one_io_test 'g = (0, 0);
 def right() -> (int, int) { g = (9, 9); return (0, 1); }
@@ -4025,9 +3936,7 @@ one_leak_test $'def f(x: int) -> (int, int) { return g(x); }\ndef g(x: int) { re
 # step 175: ArrayIter のスナップショット、書き戻し、解放
 one_io_test "def main() { a = [[7], [8]]; it = a.__iter__(); a[0][0] = 9; print(it.__next__()[0]); it.__set_current__([11]); print(it.arr[0][0], a[0][0], it.__next__()[0]); }" "" "7\n11 9 8\n"
 one_io_test "def make_iter() -> ArrayIter<int> { return ArrayIter([7, 8]); } def main() { it = make_iter(); print(it.__next__(), it.__next__(), it.__has_next__()); }" "" "7 8 false\n"
-if [ "$BACKEND" = "asm" ]; then
     one_leak_test "def main() { a = [7; 100000]; s = 0; for i in 2000 { it = a.__iter__(); s += it.__next__(); it.__set_current__(9); } print(s); return 0; }" "14000" 65536
-fi
 # step 177: 桁境界、最小・最大 int、並び順、バイト列、結果の独立性
 one_io_test $'def main() {\n    lo = -9223372036854775807 - 1;\n    hi = 9223372036854775807;\n    a = f"\\{{lo}\\} % {hi}";\n    print(a);\n    b = f"{0}{9}{10}{-99}:{100}:{-1000}";\n    print(b);\n    a[0] = "X";\n    print(a, f"\\{{lo}\\} % {hi}");\n    return 0;\n}\n' "" "{-9223372036854775808} % 9223372036854775807\n0910-99:100:-1000\nX-9223372036854775808} % 9223372036854775807 {-9223372036854775808} % 9223372036854775807\n"
 one_io_test $'def main() { s = f"{1}\\0\\xff{2}"; print(s.len, s[1] == "\\0", s[2] == "\\xff", s[3]); return 0; }\n' "" "4 true true 2\n"
@@ -4038,7 +3947,6 @@ one_nasm_test $'def main() {\n    i = 42;\n    print(f"{i} {-i}");\n    return 0
 one_io_test $'def take(p: (int, int), x: int) -> (int, int) { return (p[0], x); }\ndef adjust(x: int, p: (int, int, int, int)) -> (int, int, int, int) {\n    p = (p[0] + x, p[1], p[2], p[3]);\n    return p;\n}\ndef relay(p: (int, int, int, int)) -> (int, int, int, int) { return adjust(10, p); }\ndef relay_drop(p: (int, int, int, int)) -> (int, int, int, int) {\n    a = [2, 3];\n    return adjust(a.sum(), p);\n}\ndef main() {\n    p = (1, 2);\n    r = take(p, (p = (7, 8))[0]);\n    q = (1, 2, 3, 4);\n    print(r, p);\n    print(relay(q), relay_drop(q), q);\n    return 0;\n}\n' "" "(1, 7) (7, 8)\n(11, 2, 3, 4) (6, 2, 3, 4) (1, 2, 3, 4)\n"
 
 # ラッパーの入口コピー1回と、呼び出し後の戻りレジスタ直返しを確認する
-if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > forward178.sp
 def add(p: (int, int)) -> (int, int) { return (p[0] + 1, p[1] + 2); }
 def relay(p: (int, int)) -> (int, int) { return add(p); }
@@ -4058,12 +3966,10 @@ SPEOF
     fi
     n=$((n+1))
     rm -f forward178.sp forward178.s
-fi
 # step 180: 条件の比較と短絡は左から一度ずつ評価する。値としての比較も確認する
 one_io_test $'trace = 0;\ndef mark(x: int) -> int { trace = trace * 10 + x; return x; }\ndef main() {\n    i = -2;\n    while (i < 1 && (i != -1 || mark(1) == 1)) { i = i + 1; }\n    if ((mark(2) < mark(3) && mark(4) <= 4) || mark(9) == 0) {\n        if (mark(5) != 5 && mark(9) == 0) { return 1; }\n    } else { return 2; }\n    a = [10];\n    if (a?[2] != 10 || frac(1, 3) >= frac(1, 2)) { return 3; }\n    print(i, trace, i == 1, i < -2);\n    return 0;\n}\n' "" "1 12345 true false\n"
 
 # step 180: 同じ比較でも条件では cmp/jcc、値では setcc を生成する
-if [ "$BACKEND" = "asm" ]; then
     cat > branchchk.sp <<'SPEOF'
 def branch_step180(x: int) -> int {
     if (x < 180) { return 7; }
@@ -4086,7 +3992,6 @@ SPEOF
     fi
     n=$((n+1))
     rm -f branchchk.sp branchchk.s
-fi
 
 # step 182: 切り下げ、広いマスク、除数 1 でも左辺を一度ずつ評価することを確認
 pow2_divmod_src=$(cat <<'SPEOF'
@@ -4116,7 +4021,6 @@ SPEOF
 )
 one_io_test "$pow2_divmod_src" "" "-129 1 -2 255\n2147483391 4294967039 8589934335\n-1 4611686018427387647\n-257 0 2\n128 1 1 1\n257 257 257\n0 257\n257 0 4\n-4611686018427387904 0 -36028797018963968 0\n0 0 0\n-2 0\n-9223372036854775808 0 6\n-129 -1 85 2 12 22\n"
 
-if [ "$BACKEND" = "asm" ]; then
     printf '%s\n' "$pow2_divmod_src" > pow2_divmod.sp
     if ! "$SPELL" -S -o pow2_divmod pow2_divmod.sp || ! awk '
         /^spell_f_pow2_edges:$/ { fn = 1; found = 1 }
@@ -4129,14 +4033,12 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f pow2_divmod.sp pow2_divmod.s
-fi
 
 # step 174: グローバルの同時代入・引数評価順、箱が必要なアドレス取得、推移的捕捉
 one_io_test $'class Box<T> {\n    head: int;\n    value: T;\n    tail: int;\n    def __init__(self, v: T) { self.head = 10; self.value = v; self.tail = 20; }\n    def set(self, v: T) { self.value = v; }\n    def get(self) -> T { return self.value; }\n}\ndef make(p: (int, int), i: int) -> fn() -> fn() -> int {\n    return () => () => p[0] + i;\n}\ndef take(p: (int, int), n: int) -> (int, int) { return (p[0], n); }\ng = (1, 2)\nh = (3, 4)\ng, h = h, g\nprint(g, h)\nprint(take(g, (g = (5, 6))[0]))\nb = Box((1, 2, 3, 4))\nold = b.get()\nb.set((5, 6, 7, 8))\nprint(b.head, old, b.get(), b.tail)\nf = make((40, 99), 2)\nprint(f()())\n' "" "(3, 4) (1, 2)\n(3, 5)\n10 (1, 2, 3, 4) (5, 6, 7, 8) 20\n42\n"
 one_io_test $'def forward() -> int { return later[0]; }\nclass B {\n    head: int;\n    value: (int, int);\n    tail: int;\n    def __init__(self) { self.head = 10; self.value = (1, 2); self.tail = 20; }\n}\ndef capture() -> int:\n    t = (4, 5)\n    f = () -> int =>:\n        ptr = &t\n        t = (6, 7)\n        return (*ptr)[0] * 10 + t[0]\n    return f()\nlater = (41, 42)\ng = (1, 2)\np = &g\ng = (3, 4)\nb = B()\nq = &b.value\nb.value = (3, 4)\nprint(forward(), (*p)[0], g[0], (*q)[0], b.value[0], capture())\n' "" "41 1 3 1 3 46\n"
 
 # step 174: トップレベルの SegTree 合成とタプル捕捉の確保カウンタ
-if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > tcnt174.sp
 def compose(f: (int, int), g: (int, int)) -> (int, int) {
     return (g[0] * f[0], g[0] * f[1] + g[1]);
@@ -4168,7 +4070,6 @@ SPEOF
     fi
     n=$((n+1))
     rm -f tcnt174.sp tcnt174.s tcnt174 tcnt174.err
-fi
 
 # step 184: 負添え字、要素格納後の区間和、バイト読み出し、インラインタプル
 one_io_test $'def main() {\n    i = -2;\n    a = [10, 20, 30];\n    print(a[i], a.sum(0..3));\n    a[i] += 5;\n    a[i + 1] = 40;\n    print(a[i], a.sum(0..3));\n    bytes: [char] = [128, 255];\n    bytes[i] = 250;\n    print(bytes[i], bytes[i + 1]);\n    pairs = [(1, 2), (3, 4)];\n    p = pairs[i];\n    pairs[i] = (5, 6);\n    print(p, pairs[i]);\n    return 0;\n}\n' "" "20 60\n25 75\n250 255\n(1, 2) (5, 6)\n"
@@ -4176,7 +4077,6 @@ one_io_test $'def main() {\n    i = -2;\n    a = [10, 20, 30];\n    print(a[i], 
 # 一般式の添え字では配列式から先に一度ずつ評価する
 one_io_test $'trace = 0;\ndef base() -> [int] { trace = trace * 10 + 1; return [10, 20]; }\ndef index() -> int { trace = trace * 10 + 2; return -1; }\ndef main() { print(base()[index()], trace); return 0; }\n' "" "20 12\n"
 
-if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > index184.sp
 def read_step184(ro a: [int], i: int) -> int { return a[i]; }
 def main() { print(read_step184([10, 20], -1)); return 0; }
@@ -4194,10 +4094,8 @@ SPEOF
     fi
     n=$((n+1))
     rm -f index184.sp index184.s
-fi
 
 # step 185: 1バイト比較の両演算・両順序、負添字、評価順と評価回数
-if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > char185.sp
 trace = 0
 def text() -> str:
@@ -4221,13 +4119,11 @@ SPEOF
     fi
     n=$((n+1))
     rm -f char185.sp char185_prog.s char185_prog
-fi
 
 one_runtime_error_test $'def check(s: str, i: int) -> bool { return s[i] == "a"; }\ndef main() { print(check("a", -2)); }\n' "添え字が範囲外"
 one_runtime_error_test $'def check(s: str) -> bool { return "a" != s[0]; }\ndef main() { print(check("")); }\n' "添え字が範囲外"
 one_debug_location_test $'def check(s: str, i: int) -> bool { return s[i] == "a"; }\ndef main() { print(check("a", 1)); }\n' "prelude.sp: 52行目"
 
-if [ "$BACKEND" = "asm" ]; then
     # 利用者からキャッシュの初期化やエントリーの差し替えを観測できる。
     one_io_test $'def main() { s = "abc"; print(s[0] == "a", __char_strs_ready, __char_strs.len); __char_strs[97] = "x"; print(s[0] == "a", s[0] == "x"); }\n' "" "true true 256\nfalse true\n"
     # 明示メソッド呼び出しはキャッシュやリテラルへの別名を変更できる。
@@ -4235,7 +4131,6 @@ if [ "$BACKEND" = "asm" ]; then
     one_io_test $'def main() { s = "abc"; a = "x"; a._chars[0] = 97; print(s[0] == "x"); }\n' "" "true\n"
     # 利用者定義の添字と比較、および長さ1以外のリテラルは従来の呼び出し。
     one_io_test $'class Fake { def __getitem__(self, i: int) -> str { return "z"; } def __eq__(self, s: str) -> bool { return true; } }\ndef main() { f = Fake(); s = "abc"; print(f[99] == "z", f == "x", s[0] != "", "ab" == s[0]); }\n' "" "true true true false\n"
-fi
 
 # step 186: 負の被除数、0回、内側ループと continue をまたぐ外出し
 step186_source=$(cat <<'SPEOF'
@@ -4281,7 +4176,6 @@ SPEOF
 )
 one_io_test "$step186_source" "" "21 0\n6 6 6\n6\n"
 
-if [ "$BACKEND" = "asm" ]; then
     printf '%s\n' "$step186_source" > loop186.sp
     # sum_step186 の二つの剰余はそれぞれ入口で評価し、加算は退避先を読む。
     if ! "$SPELL" -S -o loop186 loop186.sp || ! awk '
@@ -4297,7 +4191,6 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f loop186.sp loop186.s
-fi
 
 # step 187: 受け手と引数を順に一度ずつ評価し、配列のコピー・借用と
 # タプルの戻り値を持つ呼び出しは従来どおり扱う。
@@ -4335,7 +4228,6 @@ SPEOF
 )
 one_io_test "$wrapper187" "" "23 123\n32 9 1\n8 (3, 4)\n3 4\n"
 
-if [ "$BACKEND" = "asm" ]; then
     printf '%s\n' "$wrapper187" > wrapper187.sp
     if ! "$SPELL" -S -o wrapper187 wrapper187.sp || ! awk '
         /^class[$]Forwarder[.]forward:$/ ||
@@ -4358,7 +4250,6 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f wrapper187.sp wrapper187.s
-fi
 
 # step 188: 辞書順の各経路と、副作用や途中の代入を伴う比較の従来経路
 compare188=$(cat <<'SPEOF'
@@ -4392,7 +4283,6 @@ SPEOF
 )
 one_io_test "$compare188" "" "2\n"
 
-if [ "$BACKEND" = "asm" ]; then
     printf '%s\n' "$compare188" > compare188.sp
     if ! "$SPELL" -S -o compare188 compare188.sp || ! awk '
         /^spell_f_compare_step188:$/ { fn = 1 }
@@ -4407,12 +4297,10 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f compare188.sp compare188.s
-fi
 
 # step 189: 直接呼び出しと関数値呼び出しで引数レジスタの順を保つ。
 one_io_test "def add189(a: int, b: int) -> int { return a + b; } def sub189(a: int, b: int, c: int, d: int, e: int, f: int) -> int { return f - a; } def main() { f = sub189; print(add189(9223372036854775807, 1), f(12, 2, 3, 4, 5, 7)); return 0; }" "" "-9223372036854775808 -5\n"
 
-if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > leaf189.sp
 def add189(a: int, b: int) -> int { return a + b; }
 def rw189(rw a: int, b: int) -> int { return a + b; }
@@ -4444,7 +4332,6 @@ SPEOF
     fi
     n=$((n+1))
     rm -f leaf189.sp leaf189.s leaf189_debug.s leaf189
-fi
 
 # step 191: 文字演算、コードの境界、従来の文字列連結。
 one_io_test $'s = \'cab\'\nprint(\'a\' + 1, 1 + \'a\', \'c\' - 1, s[0] - \'a\', \'a\' - s[0])\nprint(\'a\' + \'b\', "ab" + "cd", "" + "ab", f"n={42}")\n' "" "b b b 2 -2\nab abcd ab n=42\n"
@@ -4557,7 +4444,6 @@ def main() {
     print(t, g, trace);
 }' "" "((1, 2), ((3, 4), 5)) (5, 5) 345\n"
 
-if [ "$BACKEND" = "asm" ]; then
     # 入れ子の箱と、その構造コピーに伴う箱の確保を数える。
     cat <<'SPEOF' > tcnt197.sp
 def main() {
@@ -4596,7 +4482,6 @@ def main() {
     }
     print(s);
 }' "9999900000" 65536
-fi
 # step 198: 長さ・容量・NUL と、要素の独自比較を確認する。
 one_io_test 'def main() {
     empty: [char] = [];
@@ -4706,7 +4591,6 @@ print(calls)' "" "99\n99\n0\n2\n3\n99\n0\n4\n"
 one_rangeproof_test "def main() { a = [1, 2, 3]; for i in a.len { a = [4]; print(a[i]); } return 0; }" "main" 1
 
 # 単純な整数反復の比較はカウンタと上端の比較1つ。
-if [ "$BACKEND" = "asm" ]; then
     printf '%s\n' 'def sum(n: int) -> int { s = 0; for i in n { s = s + i; } return s; } def main() { return sum(3); }' > intforchk.sp
     if ! "$SPELL" -S -o intforchk intforchk.sp ||
             ! awk '
@@ -4720,12 +4604,10 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f intforchk.sp intforchk.s
-fi
 
 # step 205: if の副作用、戻り値と、ループ脱出時のスコープ解放を確認する。
 one_io_test "$(cat test_if_merge.sp)" "" "2 1 2 92133\n9 0\n"
 
-if [ "$BACKEND" = "asm" ]; then
     if ! "$SPELL" -S -o ifmergechk test_if_merge.sp || ! awk '
         /^spell_f_trim205:$/ { fn = "trim" }
         /^spell_f_loop205:$/ { fn = "loop" }
@@ -4740,7 +4622,6 @@ if [ "$BACKEND" = "asm" ]; then
     fi
     n=$((n+1))
     rm -f ifmergechk.s
-fi
 
 # step 204: 負添え字の比較・格納、偽側、構築済み区間和キャッシュ。
 one_io_test 'def update(rw a: [int], i: int, v: int) {
@@ -4818,7 +4699,6 @@ def main() {
 one_runtime_error_test 'def touch(rw a: [int], i: int, v: int) { if v > a[i] { a[i] = v; } } def main() { a = [1]; touch(a, -2, 9); }' "添え字が範囲外"
 one_debug_location_test $'def main() {\n    a = [1]; i = -2; if args().len > 999 { i = 0; }; v = 9;\n    if v > a[i] {\n        a[i] = v;\n    }\n}' "（dtmp.sp: 3行目）"
 
-if [ "$BACKEND" = "asm" ]; then
     cat <<'SPEOF' > index204.sp
 def update_max(rw a: [int], i: int, v: int) {
     if v > a[i] { a[i] = v; }
@@ -4867,10 +4747,8 @@ SPEOF
     fi
     n=$((n+1))
     rm -f index204.sp index204.s
-fi
 
 # step 206: 直接呼び出しと整数式への展開は、結果と生成形の両方を確認する。
-if [ "$BACKEND" = "asm" ]; then
     cat > vcall206.sp <<'SPELL'
 def subtract(a: int, b: int) -> int { return a - b; }
 def divide(a: int, b: int) -> int { return a / b; }
@@ -4918,12 +4796,10 @@ SPELL
     fi
     n=$((n+1))
     rm -f vcall206_local vcall206_local.sp vcall206_local.s
-fi
 
 # step 209: 要素の評価回数、空配列、整数の全幅、汎用経路の評価順。
 one_io_test "g = 0; def value() -> int { g = g * 10 + 1; return -5000000000; } def count() -> int { g = g * 10 + 2; return 2; } def main() { a = [value()] * (1 + 2); b = 0 * [value()]; c = [value()] * -1; d = count() * [value()]; print(a.len, a[-1], b.len, c.len, d.sum(), g); }" "" "3 -5000000000 0 0 -10000000000 11112\n"
 
-if [ "$BACKEND" = "asm" ]; then
     printf '%s' 'def main() { a = [7] * 4; a[0] = 9; print(a[0], a[1], a.len); }' > array209.sp
     if ! compile_spell array209 array209.sp ||
             [ "$(./array209)" != "9 7 4" ] ||
@@ -4934,7 +4810,6 @@ if [ "$BACKEND" = "asm" ]; then
     n=$((n+1))
     rm -f array209 array209.sp array209.s
 
-fi
 
 # step 210: 境界値と、証明できないときの通常の剰余を確かめる。
 step210_source=$(cat <<'SPEOF'
@@ -4994,7 +4869,6 @@ SPEOF
 )
 one_io_test "$step210_source" "" "0\n6\n0\n2147483645\n0\n1\n0\n6\n6\n0\n"
 
-if [ "$BACKEND" = "asm" ]; then
     printf '%s\n' "$step210_source" > mod210.sp
     if ! "$SPELL" -S -o mod210 mod210.sp || ! awk '
         /^spell_f_bounded_step210:$/ { fn = "bounded" }
@@ -5011,7 +4885,6 @@ if [ "$BACKEND" = "asm" ]; then
     n=$((n+1))
     rm -f mod210.sp mod210.s
     one_nasm_test "$step210_source"
-fi
 
 # step 211: 根と根の子をそのまま返し、長い経路は各探索で半減する。
 dsu_find_source="$(cat <<'SPELL'
@@ -5037,7 +4910,6 @@ one_debug_location_test 'def main() { d = DSU(1); d._ps[0] = 1; print(d.find(0))
 one_debug_location_test 'def main() { d = DSU(2); d._ps = [1, 2]; print(d.find(0)); }' "prelude.sp: ${dsu_parent_line}行目"
 
 
-if [ "$BACKEND" = "asm" ]; then
     # step 212: 参照の種類と、削除できる定義の範囲を後処理単体で確認する。
     codegen_test_objects=()
     while IFS= read -r obj; do
@@ -5057,7 +4929,6 @@ if [ "$BACKEND" = "asm" ]; then
     n=$((n+1))
     rm -f deadmov223
     one_nasm_test 'def main() { s = "a,b,c"; print(s.replace(",", "!")); }'
-fi
 
 # step 218: 全バイト値と、16バイト境界の前後で ASCII 大文字化を確認する。
 step218_source="$(cat <<'SPELL'
@@ -5091,10 +4962,8 @@ SPELL
 )"
 one_io_test "$step218_source" "" "true\naycdefghijklmnopqz XBCDEFGHIJKLMNOPQZ\n"
 one_nasm_test "$step218_source"
-if [ "$BACKEND" = "asm" ]; then
     one_reach_test 'def main() { print("abc".upper()); }' '__rt_spell_str_upper' 'class$str.len'
     one_reach_test 'def main() { print("ABC".lower()); }' 'class$str.lower' '__rt_spell_str_upper'
-fi
 one_io_test 'def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { print("a".upper()); }' "" "A\n"
 
 # step 221: 空、単要素、偶数長、奇数長と 64 ビット加算を確認する。
@@ -5118,13 +4987,11 @@ SPELL
 )"
 one_io_test "$step221_source" "" "0 -5000000000 5000000042\n-1999999958 5000000000 -1999999958 1\n12\nabcd\n"
 one_nasm_test "$step221_source"
-if [ "$BACKEND" = "asm" ]; then
     one_io_test 'def main() { print([9223372036854775807, 1].sum(), [9223372036854775807, 1, -1].sum()); }' "" "-9223372036854775808 9223372036854775807\n"
     one_io_test 'def main() { a = [9223372036854775807, 1, -1]; b = a.cumsum; print(b); r = 0..2; print(b.sum(r)); b[0] = 2; print(b.sum(r), a[0]); }' "" "9223372036854775807 -9223372036854775808 9223372036854775807\n-1\n-9223372036854775806 9223372036854775807\n"
     one_io_test 'def main() { a = [1, 2, 3]; r = 1..3; print(a.sum(r), a.sum(r)); a[2] = 40; b: [inf] = [5000000000, 42]; print(a.sum(r), a.sum(), b.sum()); }' "" "5 5\n42 43 5000000042\n"
     one_reach_test 'def main() { print([1, 2, 3].sum()); }' '__rt_spell_int_array_sum' 'class$array$int.sum'
     one_reach_test 'def main() { a = [1, 2, 3]; print(a.sum(0..2), [i * 2 i@4].sum()); }' '__rt_spell_rangesum' '__rt_spell_int_array_sum'
-fi
 
 # step 222: 符号付き 64 ビット比較、論理長、レシーバの評価回数。
 step222_source="$(cat <<'SPELL'
@@ -5151,24 +5018,17 @@ step222_empty='def main() { a: [int] = []; print(a.max()); }'
 one_runtime_error_test "$step222_empty" "添え字が範囲外"
 step222_first_line=$(awk '/def max\(ro self\) -> T/ {print NR + 1}' ../src/prelude.sp)
 one_debug_location_test "$step222_empty" "prelude.sp: ${step222_first_line}行目"
-if [ "$BACKEND" = "asm" ]; then
     one_io_test 'def main() { b: [inf] = [-INF, 7, INF]; print(b.max()); }' "" "inf\n"
     one_reach_test 'def main() { print([1, 2, 3].max()); }' '__rt_spell_int_array_max' 'class$array$int.min'
     one_reach_test 'def main() { print([1, 2, 3].min(), ["a", "b"].max()); }' 'class$array$int.min' '__rt_spell_int_array_max'
-fi
 
 # step 227: 条件を先に一度だけ評価し、選んだ枝だけを評価する。
 step227_source="$(cat test_conditional.sp)"
-if [ "$BACKEND" = "asm" ]; then
     one_io_test "$step227_source" "" '2 4 1234\n1\n1\n2 2\n14\n10 12\n1 20\n2\n1 2 9 8\n1 2 6 10\n7 4\n40 2\n1 2\n12 12\n123 123\n0 4 5\n3\n'
     one_nasm_test "$step227_source"
     one_leak_test 'def main() { i = 0; while ([i; 10000] if i < 1000 else [0])[0] < 999: { i += 1; } print(i); }' "999" 65536
-else
-    one_io_test 'def main() { n = 7; print(n + 1 if n > 0 else 0); print(n + 1?n > 0|0); }' "" '8\n8\n'
-fi
 
 # step 239: 値セマンティクスと、入口コピー・終了時解放の生成形。
-if [ "$BACKEND" = "asm" ]; then
     step239_source="$(cat test_implicit_ro.sp)"
     one_io_test "$step239_source" "" '14 13 7 66\n42 5 2\n3 30\n30 31\n4 41\n50 5 5 51\n53 51\n51 51 51 52\n'
     one_nasm_test "$step239_source"
@@ -5201,7 +5061,6 @@ def main() { s = 0; i@150: { s += direct(i) + indirect(first, i); } print(s); }'
     fi
     n=$((n+1))
     rm -f implicit_ro.s
-fi
 
 # step 243: 推定は ASM を生成せず、既知部分と未推定理由を表示する。
 complexity_tmp=$(mktemp -d)
@@ -5249,7 +5108,6 @@ if ! python3 test_oob_warning.py; then
 fi
 n=$((n+1))
 
-if [ "$BACKEND" = "asm" ]; then
     if ! python3 test_input_constraints.py; then
         echo "step 262: input constraint test failed"
         fail_count=$((fail_count+1))
@@ -5270,7 +5128,6 @@ if [ "$BACKEND" = "asm" ]; then
         fail_count=$((fail_count+1))
     fi
     n=$((n+1))
-fi
 
 # step 253 / 258: /^ と添え字内の % のゼロ除数は / と同じ終了状態になる。
 ceil_zero_dir=$(mktemp -d)

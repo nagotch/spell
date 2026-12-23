@@ -260,8 +260,6 @@ typedef struct {
 // 格納場所ごとの実レイアウト。候補判定（type_inline_eligible）とは
 // 別の問い合わせであり、場所を省略する入口は用意しない
 TypeLayout type_layout_at(Type* type, LayoutPlace place);
-// 単独値としての格納サイズ（ローカル等の既定の場所）。char も1ワード
-int layout_standalone_bytes(Type* type);
 // この型を要素とする配列での要素ストライド。char だけ1バイト
 int layout_array_elem_stride_bytes(Type* elem_type);
 bool type_is_inline_scalar(const Type* type);
@@ -277,7 +275,6 @@ int layout_param_offset(int index);
 int layout_param_index(int offset);
 int layout_param_area_bytes(int nparams);
 int layout_capture_offset(int index);
-int layout_closure_size(int ncaptures);
 int layout_closure_capture_offset(int env_offset);
 int layout_capture_bytes(Type* type);
 int layout_array_header_bytes(void);
@@ -1265,13 +1262,10 @@ extern bool spell_loading_prelude;
 // モード（偽）で、その場合の生成アセンブリは従来と同一に保つ
 extern bool spell_debug_mode;
 // step 164: プログラム内に `sum(範囲)` の使用があるか（型検査が
-// 立てる）と、C バックエンドで生成するか（main が型検査前に立てる）。
-// アセンブリ版で前者が真のときだけ配列ヘッダへキャッシュ用
-// スロットが付き、無効化チェックも生成される。使用が無い
-// プログラムの生成アセンブリは従来とバイト同一に保つ。凍結中の
-// C バックエンドはヘッダを従来形のまま区間和を直接計算する
+// 立てる）。真のときだけ配列ヘッダへキャッシュ用スロットが付き、
+// 無効化チェックも生成される。使用が無いプログラムの生成
+// アセンブリは従来とバイト同一に保つ
 extern bool spell_rangesum_used;
-extern bool spell_emit_c;
 // prelude のソース名（表示用。debug モードの実行時エラー位置で
 // prelude 内の地点を示すときに使う）
 extern char* spell_prelude_src_name;
@@ -1311,4 +1305,3 @@ void codegen(Function* prog);
 char* peephole_asm(char* src);
 char* asm_shorten_labels(char* src);
 char* asm_add_indent(char* src);
-void codegen_c(Function* prog);

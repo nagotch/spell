@@ -28,7 +28,7 @@ static void link_binary(const char* output, const char* assembly, FILE* input) {
 }
 
 static void compile(RunSource input, RunSource prelude, const char* output_name,
-        bool complexity, bool emit_c, bool only_assembly) {
+        bool complexity, bool only_assembly) {
     Function* prog = prelude.text ? load_program_prelude_text(prelude.text, prelude.path)
                                   : load_program_prelude(prelude.path);
     Function* user_prog = input.text ? load_program_text(input.text, input.path) : load_program(input.path);
@@ -46,18 +46,6 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
     typecheck(prog);
     if (complexity) {
         report_complexity(prog);
-        return;
-    }
-
-    if (emit_c) {
-        // C バックエンド（step 103）: -o で指定されたファイルへ C
-        // ソースを出す。アセンブリの -S と同じく、リンクはしない
-        // （cc でコンパイルするのは利用者・テスト側の役目）
-        if (!freopen(output_name, "w", stdout)) {
-            error_plain("ファイル`%s`を開けませんでした", output_name);
-        }
-        codegen_c(prog);
-        fflush(stdout);
         return;
     }
 
@@ -114,7 +102,7 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
 }
 
 static void compile_for_run(RunSource input, RunSource prelude, const char* output) {
-    compile(input, prelude, output, false, false, false);
+    compile(input, prelude, output, false, false);
 }
 
 static struct timespec parse_timeout(const char* value) {
@@ -135,7 +123,6 @@ static struct timespec parse_timeout(const char* value) {
 
 int main(int argc, char **argv) {
     bool only_assembly = false;
-    bool emit_c = false;
     bool complexity = false;
     bool seen_debug = false;
     bool seen_submit = false;
@@ -148,8 +135,6 @@ int main(int argc, char **argv) {
         const char* arg = argv[i];
         if (!strcmp(arg, "-S")) {
             only_assembly = true;
-        } else if (!strcmp(arg, "-C")) {
-            emit_c = true;
         } else if (!strcmp(arg, "-o")) {
             if (++i == argc || !*argv[i] || !strcmp(argv[i], "--")) {
                 error_plain("-o には出力先を指定してください");
@@ -184,24 +169,17 @@ int main(int argc, char **argv) {
     if (seen_debug && seen_submit) {
         error_plain("--debug と --submit は同時に指定できません");
     }
-    if (emit_c && only_assembly) {
-        error_plain("-C と -S は同時に指定できません");
+    if (complexity && only_assembly) {
+        error_plain("--complexity は -S と同時に指定できません");
     }
-    if (complexity && (emit_c || only_assembly)) {
-        error_plain("--complexity は -C や -S と同時に指定できません");
-    }
-    spell_run_mode = !output_name && !emit_c && !only_assembly && !complexity;
+    spell_run_mode = !output_name && !only_assembly && !complexity;
     if (spell_run_mode && seen_submit) {
-        error_plain("--submit は実行モードでは使えません。出力には -o、-S、-C を指定してください");
+        error_plain("--submit は実行モードでは使えません。出力には -o、-S を指定してください");
     }
     if (!spell_run_mode && (seen_timeout || separator < argc)) {
         error_plain("--timeout と -- は実行モード専用です");
     }
-    if (emit_c && seen_debug) {
-        error_plain("--debug は C バックエンド（-C）では使えません");
-    }
     spell_debug_mode = spell_run_mode || seen_debug;
-    spell_emit_c = emit_c;
 
     char prelude_path[4096];
     spell_prelude_path(prelude_path, sizeof(prelude_path));
@@ -225,7 +203,7 @@ int main(int argc, char **argv) {
     if (!output_name) {
         output_name = "a.out";
     }
-    if (!emit_c && output_name[0] == '-') {
+    if (output_name[0] == '-') {
         char* relative;
         if (asprintf(&relative, "./%s", output_name) < 0) {
             error_plain("出力先のパスを作成できませんでした");
@@ -233,6 +211,6 @@ int main(int argc, char **argv) {
         output_name = relative;
     }
     compile((RunSource){.path = input_name}, (RunSource){.path = prelude_path},
-        output_name, complexity, emit_c, only_assembly);
+        output_name, complexity, only_assembly);
     return 0;
 }

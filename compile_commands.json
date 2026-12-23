@@ -120,21 +120,6 @@
     "output": "codegen/codegen.o"
   },
   {
-    "file": "codegen/codegen_c.c",
-    "arguments": [
-      "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",
-      "-std=c11",
-      "-g",
-      "-I.",
-      "-c",
-      "-o",
-      "codegen/codegen_c.o",
-      "codegen/codegen_c.c"
-    ],
-    "directory": "/home/nagotch/spell/src",
-    "output": "codegen/codegen_c.o"
-  },
-  {
     "file": "desugar.c",
     "arguments": [
       "/nix/store/ii6p6kc1brz3vycqg88q4zb4xd2dmqwp-gcc-wrapper-16.2.0/bin/gcc",

@@ -1617,7 +1617,7 @@ static Type* check_array_arith(Node* node, Type* lt, Type* rt) {
         // 乗算の AST を残し、定数添え字や期待型の検査に充填配列の規則が
         // 適用されるのを防ぐ。キャッシュ付きの3ワードのヘッダを含め、
         // 確保サイズが符号付き64ビットに収まる形に限る。
-        if (!spell_emit_c && !merr && method->from_prelude && result->kind == TY_ARRAY
+        if (!merr && method->from_prelude && result->kind == TY_ARRAY
                 && result->elem->kind == TY_INT && lt->elem->kind == TY_INT
                 && recv->kind == ND_ARRAY && recv->array_len == 1
                 && rt->kind == TY_INT && const_int_value(node->args, &count)
@@ -8893,7 +8893,7 @@ static Type* check_slice(Node* node, Type* expected) {
                          &ty_int);
     Node* call = make_mcall(recv, klass, fn, "__slice__", 9);
     // 正規化済みの標準 [int] スライスだけを一括コピーへ送る。
-    if (!spell_emit_c && lt->kind == TY_ARRAY && lt->elem->kind == TY_INT
+    if (lt->kind == TY_ARRAY && lt->elem->kind == TY_INT
             && fn->from_prelude && fn->klass == klass && klass->origin) {
         call->builtin = BUILTIN_INT_ARRAY_SLICE;
     }
@@ -11192,7 +11192,7 @@ static void lower_prelude_array_eq(Function* fn) {
 
 // step 219: 標準 [int] の == はスカラーの整数比較に解決される。
 static void lower_prelude_int_array_count(Function* fn) {
-    if (spell_emit_c || !fn->from_prelude || !fn->klass || !fn->klass->origin
+    if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
             || fn->nparams != 2 || fn->len != 5 || memcmp(fn->name, "count", 5)
             || !fn->body) {
@@ -11226,7 +11226,7 @@ static void lower_prelude_int_array_count(Function* fn) {
 
 // step 222: 先頭要素の添え字検査と診断位置を保ち、残りを直接走査する。
 static void lower_prelude_int_array_max(Function* fn) {
-    if (spell_emit_c || !fn->from_prelude || !fn->klass || !fn->klass->origin
+    if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
             || fn->nparams != 1 || fn->len != 3 || memcmp(fn->name, "max", 3)
             || !fn->body || fn->body->kind != ND_ASSIGN
@@ -11254,7 +11254,7 @@ static void lower_prelude_int_array_max(Function* fn) {
 
 // step 202 / 213: prelude の str.find / str.__lt__ に文字配列を渡す。
 static void lower_prelude_str_pair(Function* fn) {
-    if (spell_emit_c || !fn->from_prelude || !fn->klass
+    if (!fn->from_prelude || !fn->klass
             || fn->klass != find_class("str", 3) || fn->nparams != 2 || !fn->body) {
         return;
     }
@@ -11294,7 +11294,7 @@ static void lower_prelude_str_pair(Function* fn) {
 
 // step 214: 呼び出し解決はそのままに、標準の出力ループだけを置き換える。
 static void lower_prelude_print_str(Function* fn) {
-    if (spell_emit_c || !fn->from_prelude || fn->klass || fn->nparams != 1
+    if (!fn->from_prelude || fn->klass || fn->nparams != 1
             || fn->len != 9 || memcmp(fn->name, "print_str", 9) || !fn->body
             || find_callable(NULL, "putchar", 7) || find_class("putchar", 7)) {
         return;
@@ -11317,7 +11317,7 @@ static void lower_prelude_print_str(Function* fn) {
 
 // step 218: 標準の str(out) が呼ばれる場合だけ結果を直接構築する。
 static void lower_prelude_str_upper(Function* fn) {
-    if (spell_emit_c || !fn->from_prelude || !fn->klass
+    if (!fn->from_prelude || !fn->klass
             || fn->klass != find_class("str", 3) || fn->nparams != 1
             || fn->len != 5 || memcmp(fn->name, "upper", 5) || !fn->body
             || find_callable(NULL, "str", 3)) {

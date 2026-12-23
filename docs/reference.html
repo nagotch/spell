@@ -1912,12 +1912,10 @@ print(a[1], read_int())</pre>
   <tr><th>指定</th><th>動作</th></tr>
   <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> とアセンブリ <code>program.s</code> を出力する</td></tr>
   <tr><td><code>-S -o program</code></td><td>アセンブリ <code>program.s</code> を出力する</td></tr>
-  <tr><td><code>-C -o program.c</code></td><td>C ソース <code>program.c</code> を出力する</td></tr>
   <tr><td><code>--complexity</code></td><td>プログラム全体の計算量と AtCoder 向けの目安を表示する。<code>-o</code> の指定も受け付ける</td></tr>
 </table>
 <p>
-  <code>-S</code> と <code>-C</code> は排他的です。<code>--complexity</code> は <code>-S</code>、
-  <code>-C</code> と併用できません。コンパイルエラーは従来の診断を表示して終了します。
+  <code>--complexity</code> は <code>-S</code> と併用できません。コンパイルエラーは従来の診断を表示して終了します。
   実行ファイルは <code>~/.cache/spell/</code> に保存され、最後に使った時刻が新しい64件まで残ります。
 </p>
 
@@ -1947,7 +1945,7 @@ print(a[1], read_int())</pre>
 <table>
   <tr><th>フラグ</th><th>内容</th></tr>
   <tr><td><code>--submit</code></td><td>提出用。<code>debug()</code> の文は引数の評価ごと消えます</td></tr>
-  <tr><td><code>--debug</code></td><td>手元での確認用。実行時エラーにソースの位置が付き、<code>debug()</code> が生成されます。C バックエンド（<code>-C</code>）とは併用できません</td></tr>
+  <tr><td><code>--debug</code></td><td>手元での確認用。実行時エラーにソースの位置が付き、<code>debug()</code> が生成されます</td></tr>
 </table>
 <p>
   debug モードでは、添え字の範囲外と inf の未定義演算の実行時エラーに、発生した場所が

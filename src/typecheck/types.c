@@ -11,7 +11,6 @@ Type ty_unknown = { TY_UNKNOWN, NULL };
 Type ty_void = { TY_VOID, NULL };
 
 bool spell_rangesum_used = false;
-bool spell_emit_c = false;
 
 // ---- 格納レイアウト問い合わせ層（step 161） ----
 //
@@ -91,9 +90,9 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
                     && (place == LAYOUT_PLACE_LOCAL
                         || place == LAYOUT_PLACE_ARRAY_ELEM
                         || place == LAYOUT_PLACE_BOUNDARY
-                        || (!spell_emit_c && (place == LAYOUT_PLACE_GLOBAL
-                            || place == LAYOUT_PLACE_FIELD
-                            || place == LAYOUT_PLACE_CAPTURE)))) {
+                        || place == LAYOUT_PLACE_GLOBAL
+                        || place == LAYOUT_PLACE_FIELD
+                        || place == LAYOUT_PLACE_CAPTURE)) {
                 layout.inline_active = true;
                 layout.storage_bytes = type->count * layout_word_bytes();
                 layout.array_elem_stride_bytes = layout.storage_bytes;
@@ -114,12 +113,6 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
             break;
     }
     return layout;
-}
-
-int layout_standalone_bytes(Type* type) {
-    // 単独値の既定の場所はローカル。インラインタプルでは拡張領域の
-    // 大きさ（成分ワード数ぶん）を返す
-    return type_layout_at(type, LAYOUT_PLACE_LOCAL).storage_bytes;
 }
 
 int layout_array_elem_stride_bytes(Type* elem_type) {
@@ -188,11 +181,6 @@ int layout_capture_offset(int index) {
     return index * layout_word_bytes();
 }
 
-int layout_closure_size(int ncaptures) {
-    // 先頭2ワードがコードポインタと環境ポインタ、その後ろに捕捉スロット
-    return 2 * layout_word_bytes() + ncaptures * layout_word_bytes();
-}
-
 int layout_capture_bytes(Type* type) {
     TypeLayout layout = type_layout_at(type, LAYOUT_PLACE_CAPTURE);
     return layout.inline_active ? layout.storage_bytes : layout_word_bytes();
@@ -203,7 +191,7 @@ int layout_closure_capture_offset(int env_offset) {
 }
 
 bool layout_rangesum_cache_active(void) {
-    return spell_rangesum_used && !spell_emit_c;
+    return spell_rangesum_used;
 }
 
 int layout_array_header_bytes(void) {

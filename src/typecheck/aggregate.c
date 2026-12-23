@@ -320,7 +320,7 @@ Type* sum_zero_wrap(Node* node, Type* obj) {
 
     Node* assign_tmp = tc_slot_assign(tmp_off, recv, obj, tok);
     Node* read_res = tc_slot_node(res_off, ret_t, tok);
-    if (!spell_emit_c && elem->kind == TY_INT && node->func->nparams == 1
+    if (elem->kind == TY_INT && node->func->nparams == 1
             && node->func->klass && node->func->klass->origin
             && node->func->klass->type->kind == TY_ARRAY
             && node->func->klass->type->elem->kind == TY_INT) {

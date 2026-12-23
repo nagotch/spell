@@ -1175,8 +1175,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
     }
     // アセンブリでは共有リテラルを静的参照として出力する。
     // 構築用の文字配列を走査すると、使わない確保と解放が残る。
-    // C バックエンドでは構築引数を実際に評価する。
-    if (!spell_emit_c && e->kind == ND_FUNCALL && e->lit_id > 0) {
+    if (e->kind == ND_FUNCALL && e->lit_id > 0) {
         return e;
     }
     bool effect_before = th->seen_effect;
@@ -2461,7 +2460,7 @@ void drop_analysis(Function* prog) {
     }
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->drop_vars = NULL;
-        fn->implicit_ro_params = !spell_emit_c && fn_body_checked(fn) ? implicit_ro_params(fn) : 0;
+        fn->implicit_ro_params = fn_body_checked(fn) ? implicit_ro_params(fn) : 0;
         fn->ret_owned = false;
         fn->ret_boundary_box = NULL;
         while (fn->gen_flags) {

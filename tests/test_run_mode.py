@@ -79,8 +79,7 @@ def test_run(work):
 
     program.write_text('print(42);\n')
     for args in [
-        ("--submit",), ("--debug", "--submit"), ("-S", "-C"),
-        ("-C", "--debug"), ("--complexity", "-S"), ("-S", "--timeout", "0"),
+        ("--submit",), ("--debug", "--submit"), ("-C",), ("--complexity", "-S"), ("-S", "--timeout", "0"),
         ("-S", "--"), ("--timeout", "-1"), ("--timeout", "no"), ("--bad",),
     ]:
         result = run("main.sp", *args)
@@ -95,8 +94,6 @@ def test_run(work):
     result = run("-o", "my program", "main.sp")
     assert result.returncode == 0 and (work / "my program.s").is_file(), result
     assert subprocess.check_output([work / "my program"], text=True) == "42\n"
-    result = run("-C", "-o", "program.c", "main.sp")
-    assert result.returncode == 0 and (work / "program.c").is_file(), result
 
     # The cache also invalidates when the compiler or its prelude is replaced.
     copy = work / "spell"
