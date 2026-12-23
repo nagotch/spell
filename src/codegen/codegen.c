@@ -6,6 +6,9 @@
 // 移行済みのノード種別では gen は gen_rax + push として定義され、
 // gen_rax のフォールバックは未移行の種別に対してだけ gen + pop を使う（片方向）。
 #include "codegen_internal.h"
+#include "hir/hir.h"
+#include "mir/mir.h"
+#include "lir/lir.h"
 #include "run.h"
 #include <limits.h>
 
@@ -545,6 +548,9 @@ static void ra_scan(Node* n, int depth) {
         ra_scan(n->body, inner);
         ra_scan(n->args, depth);
         ra_scan(n->drop_frees, depth);
+        if (n->reresolve && n->reresolve != n) {
+            ra_scan(n->reresolve, depth);
+        }
     }
 }
 
@@ -869,6 +875,9 @@ static void gp_walk(Node* n, Function* fn, GAcc* accs, int naccs) {
         gp_walk(n->body, fn, accs, naccs);
         gp_walk(n->args, fn, accs, naccs);
         gp_walk(n->drop_frees, fn, accs, naccs);
+        if (n->reresolve && n->reresolve != n) {
+            gp_walk(n->reresolve, fn, accs, naccs);
+        }
     }
 }
 
@@ -5735,6 +5744,37 @@ void codegen(Function* prog) {
         }
     }
     printf(".text\n");
+    CompileContext* ctx = ctx_current();
+    ctx->debug_mode = spell_debug_mode;
+    HirProgram* hir_prog = hir_lower_program(ctx, prog);
+    if (!hir_verify(hir_prog, stderr)) {
+        error_internal("HIR の検証に失敗しました");
+    }
+    if (ctx->dump_hir) {
+        hir_dump(hir_prog, stderr);
+    }
+    MirProgram* mir_prog = mir_lower_program(ctx, hir_prog);
+    if (!mir_verify(mir_prog, stderr)) {
+        error_internal("MIR の検証に失敗しました");
+    }
+    if (ctx->dump_mir) {
+        mir_dump(mir_prog, stderr);
+    }
+    mir_optimize_program(mir_prog);
+    if (!mir_verify(mir_prog, stderr)) {
+        error_internal("最適化後 MIR の検証に失敗しました");
+    }
+    if (ctx->dump_mir_opt) {
+        mir_dump(mir_prog, stderr);
+    }
+    mir_analyze_program(mir_prog);
+    if (ctx->dump_mir_analysis) {
+        mir_dump_analysis(mir_prog, stderr);
+    }
+    LirProgram* lir_prog = lir_lower_program(ctx, mir_prog);
+    if (ctx->dump_lir) {
+        lir_dump(lir_prog, stderr);
+    }
     while (prog) {
         if (prog->klass && prog->klass->tparam_count > 0) {
             prog = prog->next;
@@ -5749,6 +5789,21 @@ void codegen(Function* prog) {
         printf("\n");
         print_func_label_fn(prog);
         printf(":\n");
+        // Emit optimal 2-instruction frameless leaf functions directly
+        if (emit_frameless_leaf(prog)) {
+            prog = prog->next;
+            continue;
+        }
+        // Route eligible non-debug functions through HIR -> SSA MIR -> Opt -> LIR + Linear Scan RA
+        if (ctx->enable_ir_backend && !spell_debug_mode && lir_prog) {
+            LirFunc* lf = lir_find_func(lir_prog, prog);
+            if (lf) {
+                fflush(ctx_asm_out(ctx));
+                lir_emit_func(ctx, lf, ctx_asm_out(ctx), new_label, print_func_label_fn, false);
+                prog = prog->next;
+                continue;
+            }
+        }
         // int の加算と新しい配列の構築を同じ走査で行う。
         // Debug とその他の要素型では prelude の本体を生成する。
         Class* klass = prog->klass;

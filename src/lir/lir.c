@@ -1,0 +1,1123 @@
+#include "lir.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char* reg_names64[REG_COUNT] = {
+    [REG_RAX] = "rax",
+    [REG_RCX] = "rcx",
+    [REG_RDX] = "rdx",
+    [REG_RSI] = "rsi",
+    [REG_RDI] = "rdi",
+    [REG_R8]  = "r8",
+    [REG_R9]  = "r9",
+    [REG_R10] = "r10",
+    [REG_R11] = "r11",
+    [REG_RBX] = "rbx",
+    [REG_R12] = "r12",
+    [REG_R13] = "r13",
+    [REG_R14] = "r14",
+    [REG_R15] = "r15",
+};
+
+static const char* reg_names32[REG_COUNT] = {
+    [REG_RAX] = "eax",
+    [REG_RCX] = "ecx",
+    [REG_RDX] = "edx",
+    [REG_RSI] = "esi",
+    [REG_RDI] = "edi",
+    [REG_R8]  = "r8d",
+    [REG_R9]  = "r9d",
+    [REG_R10] = "r10d",
+    [REG_R11] = "r11d",
+    [REG_RBX] = "ebx",
+    [REG_R12] = "r12d",
+    [REG_R13] = "r13d",
+    [REG_R14] = "r14d",
+    [REG_R15] = "r15d",
+};
+
+static const PhysReg arg_regs[6] = {
+    REG_RDI, REG_RSI, REG_RDX, REG_RCX, REG_R8, REG_R9
+};
+
+static const PhysReg callee_pool[5] = {
+    REG_RBX, REG_R12, REG_R13, REG_R14, REG_R15
+};
+
+static const PhysReg caller_pool[4] = {
+    REG_R10, REG_R11, REG_R8, REG_R9
+};
+
+static bool is_callee_saved(PhysReg r) {
+    return r == REG_RBX || r == REG_R12 || r == REG_R13 ||
+           r == REG_R14 || r == REG_R15;
+}
+
+typedef struct LiveInterval {
+    int vreg;
+    int start;
+    int end;
+    bool crosses_call;
+    PhysReg reg;
+    int spill_off;
+} LiveInterval;
+
+static int cmp_interval_start(const void* a, const void* b) {
+    const LiveInterval* ia = (const LiveInterval*)a;
+    const LiveInterval* ib = (const LiveInterval*)b;
+    if (ia->start != ib->start) return ia->start - ib->start;
+    return ia->vreg - ib->vreg;
+}
+
+static void touch_vreg(LiveInterval* ivs, int nv, int v, int pos) {
+    if (v < 0 || v >= nv) return;
+    if (ivs[v].start < 0) {
+        ivs[v].start = pos;
+        ivs[v].end = pos;
+    } else {
+        if (pos < ivs[v].start) ivs[v].start = pos;
+        if (pos > ivs[v].end) ivs[v].end = pos;
+    }
+}
+
+static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
+    RegAllocResult* ra = &fn->ra;
+    memset(ra, 0, sizeof(*ra));
+    ra->nvregs = nv;
+    if (nv <= 0) {
+        return;
+    }
+
+    ra->vreg_reg = arena_alloc(&ctx->arena, (size_t)nv * sizeof(int), 4);
+    ra->vreg_spill = arena_calloc(&ctx->arena, (size_t)nv, sizeof(int));
+    for (int i = 0; i < nv; i++) {
+        ra->vreg_reg[i] = REG_NONE;
+    }
+
+    // If RA disabled, spill everything cleanly
+    if (!ctx->enable_ra) {
+        int off = 0;
+        for (int i = 0; i < nv; i++) {
+            off += 8;
+            ra->vreg_spill[i] = off;
+            ra->spilled_count++;
+        }
+        ra->spill_bytes = off;
+        ra->frame_bytes = (off + 15) & ~15;
+        return;
+    }
+
+    LiveInterval* ivs = calloc((size_t)nv, sizeof(LiveInterval));
+    for (int i = 0; i < nv; i++) {
+        ivs[i].vreg = i;
+        ivs[i].start = -1;
+        ivs[i].end = -1;
+        ivs[i].reg = REG_NONE;
+    }
+
+    // Track instruction index per block start/end for loop extension
+    int max_bb = 0;
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        if (bb->id >= max_bb) max_bb = bb->id + 1;
+    }
+    int* bb_start = calloc((size_t)(max_bb + 1), sizeof(int));
+    int* bb_end = calloc((size_t)(max_bb + 1), sizeof(int));
+    int call_positions[512];
+    int ncalls = 0;
+
+    int pos = 0;
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        bb_start[bb->id] = pos;
+        for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->dst_vreg >= 0) touch_vreg(ivs, nv, i->dst_vreg, pos);
+            if (i->src_vreg >= 0) touch_vreg(ivs, nv, i->src_vreg, pos);
+            if (i->src2_vreg >= 0) touch_vreg(ivs, nv, i->src2_vreg, pos);
+            if (i->op == LIR_CALL) {
+                for (int k = 0; k < i->call_nargs; k++) {
+                    touch_vreg(ivs, nv, i->call_args[k], pos);
+                }
+                if (ncalls < 512) {
+                    call_positions[ncalls++] = pos;
+                }
+            }
+            if (i->op == LIR_POW) {
+                if (ncalls < 512) {
+                    // Pow helper loop uses rcx/rdx/rax; treat safely
+                }
+            }
+            pos++;
+        }
+        bb_end[bb->id] = pos > bb_start[bb->id] ? pos - 1 : pos;
+    }
+
+    // Extend live intervals conservatively across back-edges (loops)
+    bool has_backedge = false;
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        for (LirInst* i = bb->first; i; i = i->next) {
+            if (i->op == LIR_JMP || i->op == LIR_CONDBR) {
+                if (i->target_bb >= 0 && i->target_bb <= bb->id) {
+                    has_backedge = true;
+                    int loop_s = bb_start[i->target_bb];
+                    int loop_e = bb_end[bb->id];
+                    for (int v = 0; v < nv; v++) {
+                        if (ivs[v].start >= 0 && ivs[v].start <= loop_e && ivs[v].end >= loop_s) {
+                            if (ivs[v].start < loop_s) {
+                                ivs[v].end = ivs[v].end > loop_e ? ivs[v].end : loop_e;
+                            }
+                        }
+                    }
+                }
+                if (i->op == LIR_CONDBR && i->else_bb >= 0 && i->else_bb <= bb->id) {
+                    has_backedge = true;
+                    int loop_s = bb_start[i->else_bb];
+                    int loop_e = bb_end[bb->id];
+                    for (int v = 0; v < nv; v++) {
+                        if (ivs[v].start >= 0 && ivs[v].start <= loop_e && ivs[v].end >= loop_s) {
+                            if (ivs[v].start < loop_s) {
+                                ivs[v].end = ivs[v].end > loop_e ? ivs[v].end : loop_e;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (void)has_backedge;
+
+    // Mark intervals crossing calls (or conservatively all intervals inside a call-containing func)
+    for (int v = 0; v < nv; v++) {
+        if (ivs[v].start < 0) continue;
+        for (int c = 0; c < ncalls; c++) {
+            if (ivs[v].start < call_positions[c] && ivs[v].end > call_positions[c]) {
+                ivs[v].crosses_call = true;
+                break;
+            }
+        }
+    }
+
+    // Build sorted list of active intervals
+    LiveInterval** order = calloc((size_t)nv, sizeof(LiveInterval*));
+    int norder = 0;
+    for (int v = 0; v < nv; v++) {
+        if (ivs[v].start >= 0) {
+            order[norder++] = &ivs[v];
+        }
+    }
+    // Simple insertion sort (fast & stable for typical function sizes)
+    for (int i = 1; i < norder; i++) {
+        LiveInterval* key = order[i];
+        int j = i - 1;
+        while (j >= 0 && cmp_interval_start(order[j], key) > 0) {
+            order[j + 1] = order[j];
+            j--;
+        }
+        order[j + 1] = key;
+    }
+
+    // Linear scan
+    LiveInterval* active[REG_COUNT];
+    int nactive = 0;
+    bool reg_busy[REG_COUNT] = {0};
+    int next_spill = 0;
+
+    for (int idx = 0; idx < norder; idx++) {
+        LiveInterval* cur = order[idx];
+
+        // Expire finished intervals
+        int w = 0;
+        for (int a = 0; a < nactive; a++) {
+            if (active[a]->end < cur->start) {
+                reg_busy[active[a]->reg] = false;
+            } else {
+                active[w++] = active[a];
+            }
+        }
+        nactive = w;
+
+        // Pick a free register
+        PhysReg picked = REG_NONE;
+        if (!cur->crosses_call) {
+            int ncaller = (fn->nparams <= 4) ? 4 : 2;
+            for (int k = 0; k < ncaller; k++) {
+                if (!reg_busy[caller_pool[k]]) {
+                    picked = caller_pool[k];
+                    break;
+                }
+            }
+        }
+        if (picked == REG_NONE) {
+            for (int k = 0; k < 5; k++) {
+                if (!reg_busy[callee_pool[k]]) {
+                    picked = callee_pool[k];
+                    break;
+                }
+            }
+        }
+
+        if (picked != REG_NONE) {
+            cur->reg = picked;
+            reg_busy[picked] = true;
+            active[nactive++] = cur;
+            if (is_callee_saved(picked)) {
+                ra->used_callee[picked] = true;
+            }
+        } else {
+            // Spill furthest-ending active interval if it ends later than cur
+            int victim = -1;
+            for (int a = 0; a < nactive; a++) {
+                if (cur->crosses_call && !is_callee_saved(active[a]->reg)) {
+                    continue;
+                }
+                if (victim < 0 || active[a]->end > active[victim]->end) {
+                    victim = a;
+                }
+            }
+            if (victim >= 0 && active[victim]->end > cur->end) {
+                LiveInterval* sp = active[victim];
+                cur->reg = sp->reg;
+                next_spill += 8;
+                sp->spill_off = next_spill;
+                sp->reg = REG_NONE;
+                active[victim] = cur;
+                if (is_callee_saved(cur->reg)) {
+                    ra->used_callee[cur->reg] = true;
+                }
+            } else {
+                next_spill += 8;
+                cur->spill_off = next_spill;
+            }
+        }
+    }
+
+    int saved_bytes = 0;
+    for (int r = 0; r < REG_COUNT; r++) {
+        if (ra->used_callee[r]) {
+            saved_bytes += 8;
+        }
+    }
+    // Saved callee-saved registers occupy [rbp-8 .. rbp-saved_bytes] when pushed
+    // after `mov rbp, rsp`, so offset every spill slot past saved_bytes!
+    for (int v = 0; v < nv; v++) {
+        if (ivs[v].start < 0) continue;
+        ra->vreg_reg[v] = ivs[v].reg;
+        ra->vreg_spill[v] = ivs[v].spill_off > 0 ? saved_bytes + ivs[v].spill_off : 0;
+        if (ivs[v].reg == REG_NONE && ivs[v].spill_off > 0) {
+            ra->spilled_count++;
+        }
+    }
+    ra->spill_bytes = next_spill;
+    ra->callee_save_bytes = saved_bytes;
+    // Note: callee-saved regs are pushed before sub rsp, so frame_bytes only needs
+    // to keep total (saved_bytes + frame_bytes) a multiple of 16 for ABI alignment!
+    int needed = next_spill;
+    int total = saved_bytes + needed;
+    if (total % 16 != 0) {
+        needed += 16 - (total % 16);
+    }
+    ra->frame_bytes = needed;
+
+    free(order);
+    free(bb_start);
+    free(bb_end);
+    free(ivs);
+}
+
+static LirInst* new_lir_inst(CompileContext* ctx, LirOp op) {
+    LirInst* i = arena_calloc(&ctx->arena, 1, sizeof(LirInst));
+    i->op = op;
+    i->dst_vreg = -1;
+    i->src_vreg = -1;
+    i->src2_vreg = -1;
+    i->target_bb = -1;
+    i->else_bb = -1;
+    return i;
+}
+
+static void append_lir(LirBlock* bb, LirInst* i) {
+    if (bb->last) {
+        bb->last->next = i;
+    } else {
+        bb->first = i;
+    }
+    bb->last = i;
+}
+
+static LirBlock* find_lir_block(LirFunc* fn, int id) {
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        if (bb->id == id) return bb;
+    }
+    return NULL;
+}
+
+LirProgram* lir_lower_program(CompileContext* ctx, MirProgram* mir) {
+    if (!mir) {
+        return NULL;
+    }
+    LirProgram* lp = arena_calloc(&ctx->arena, 1, sizeof(LirProgram));
+    lp->ctx = ctx;
+
+    LirFunc head = {0};
+    LirFunc* tail = &head;
+
+    for (MirFunc* mf = mir->funcs; mf; mf = mf->next) {
+        if (!mf->eligible) {
+            continue;
+        }
+        LirFunc* lf = arena_calloc(&ctx->arena, 1, sizeof(LirFunc));
+        lf->mir = mf;
+        lf->name = mf->name;
+        lf->name_len = mf->name_len;
+        lf->nparams = mf->nparams;
+
+        LirBlock bhead = {0};
+        LirBlock* btail = &bhead;
+        for (MirBlock* mb = mf->blocks; mb; mb = mb->next) {
+            LirBlock* lb = arena_calloc(&ctx->arena, 1, sizeof(LirBlock));
+            lb->id = mb->id;
+            btail->next = lb;
+            btail = lb;
+            lf->nblocks++;
+        }
+        lf->blocks = bhead.next;
+
+        // First pass: lower non-phi instructions
+        for (MirBlock* mb = mf->blocks; mb; mb = mb->next) {
+            LirBlock* lb = find_lir_block(lf, mb->id);
+            for (MirInst* mi = mb->first; mi; mi = mi->next) {
+                switch (mi->op) {
+                    case MIR_PHI:
+                        // Handled in phi deconstruction below
+                        break;
+                    case MIR_CONST: {
+                        LirInst* li = new_lir_inst(ctx, LIR_CONST_VREG);
+                        li->dst_vreg = mi->dst;
+                        li->imm = mi->as.imm;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_COPY: {
+                        LirInst* li = new_lir_inst(ctx, LIR_COPY_VREG);
+                        li->dst_vreg = mi->dst;
+                        li->src_vreg = mi->as.src;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_PARAM: {
+                        LirInst* li = new_lir_inst(ctx, LIR_PARAM_VREG);
+                        li->dst_vreg = mi->dst;
+                        li->imm = mi->as.param_idx;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_BINOP: {
+                        LirInst* li = new_lir_inst(ctx, LIR_BINOP);
+                        li->dst_vreg = mi->dst;
+                        li->binop = mi->as.binop.op;
+                        li->src_vreg = mi->as.binop.lhs;
+                        li->src2_vreg = mi->as.binop.rhs;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_UNARY: {
+                        LirInst* li = new_lir_inst(ctx, LIR_UNARY);
+                        li->dst_vreg = mi->dst;
+                        li->unop = mi->as.unary.op;
+                        li->src_vreg = mi->as.unary.operand;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_POW: {
+                        LirInst* li = new_lir_inst(ctx, LIR_POW);
+                        li->dst_vreg = mi->dst;
+                        li->src_vreg = mi->as.pow.base;
+                        li->src2_vreg = mi->as.pow.exp;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_CALL: {
+                        LirInst* li = new_lir_inst(ctx, LIR_CALL);
+                        li->dst_vreg = mi->dst;
+                        li->call_origin = mi->as.call.origin_callee;
+                        li->call_name = mi->as.call.name;
+                        li->call_name_len = mi->as.call.name_len;
+                        li->call_nargs = mi->as.call.nargs;
+                        li->call_is_void = mi->as.call.is_void;
+                        for (int k = 0; k < mi->as.call.nargs; k++) {
+                            li->call_args[k] = mi->as.call.args[k];
+                        }
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_LOAD_GLOBAL: {
+                        LirInst* li = new_lir_inst(ctx, LIR_LOAD_GLOBAL);
+                        li->dst_vreg = mi->dst;
+                        li->call_name = mi->as.global.name;
+                        li->call_name_len = mi->as.global.name_len;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_STORE_GLOBAL: {
+                        LirInst* li = new_lir_inst(ctx, LIR_STORE_GLOBAL);
+                        li->src_vreg = mi->as.global.val;
+                        li->call_name = mi->as.global.name;
+                        li->call_name_len = mi->as.global.name_len;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_LOAD_INDIR: {
+                        LirInst* li = new_lir_inst(ctx, LIR_LOAD_INDIR);
+                        li->dst_vreg = mi->dst;
+                        li->src_vreg = mi->as.indir.ptr;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_STORE_INDIR: {
+                        LirInst* li = new_lir_inst(ctx, LIR_STORE_INDIR);
+                        li->src_vreg = mi->as.indir.ptr;
+                        li->src2_vreg = mi->as.indir.val;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_LOAD_FIELD: {
+                        LirInst* li = new_lir_inst(ctx, LIR_LOAD_FIELD);
+                        li->dst_vreg = mi->dst;
+                        li->src_vreg = mi->as.indir.ptr;
+                        li->imm = mi->as.indir.offset;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_STORE_FIELD: {
+                        LirInst* li = new_lir_inst(ctx, LIR_STORE_FIELD);
+                        li->src_vreg = mi->as.indir.ptr;
+                        li->src2_vreg = mi->as.indir.val;
+                        li->imm = mi->as.indir.offset;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_BR: {
+                        LirInst* li = new_lir_inst(ctx, LIR_JMP);
+                        li->target_bb = mi->as.br.target->id;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_CONDBR: {
+                        LirInst* li = new_lir_inst(ctx, LIR_CONDBR);
+                        li->src_vreg = mi->as.condbr.cond;
+                        li->target_bb = mi->as.condbr.then_bb->id;
+                        li->else_bb = mi->as.condbr.else_bb->id;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_RET: {
+                        LirInst* li = new_lir_inst(ctx, LIR_RET);
+                        li->src_vreg = mi->as.src;
+                        append_lir(lb, li);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Second pass: phi deconstruction (insert copies before predecessor terminator)
+        // Use conflict-safe parallel copy lowering when multiple phis target the same predecessor.
+        for (MirBlock* mb = mf->blocks; mb; mb = mb->next) {
+            if (!mb->first || mb->first->op != MIR_PHI) {
+                continue;
+            }
+            for (int p = 0; p < mb->npreds; p++) {
+                MirBlock* pred = mb->preds[p];
+                LirBlock* plb = find_lir_block(lf, pred->id);
+                if (!plb) continue;
+
+                int dsts[64], srcs[64], ncp = 0;
+                for (MirInst* mi = mb->first; mi && mi->op == MIR_PHI; mi = mi->next) {
+                    for (int k = 0; k < mi->as.phi.nargs; k++) {
+                        if (mi->as.phi.args[k].pred == pred && mi->dst != mi->as.phi.args[k].vreg) {
+                            if (ncp < 64) {
+                                dsts[ncp] = mi->dst;
+                                srcs[ncp] = mi->as.phi.args[k].vreg;
+                                ncp++;
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (ncp == 0) continue;
+
+                // Check for any write-after-read conflict (parallel copy cycle / chain)
+                bool conflict = false;
+                for (int i = 0; i < ncp && !conflict; i++) {
+                    for (int j = i + 1; j < ncp; j++) {
+                        if (dsts[i] == srcs[j]) {
+                            conflict = true;
+                            break;
+                        }
+                    }
+                }
+
+                // Helper to insert right before plb->last (the terminator)
+                if (!conflict) {
+                    for (int i = 0; i < ncp; i++) {
+                        LirInst* copy = new_lir_inst(ctx, LIR_COPY_VREG);
+                        copy->dst_vreg = dsts[i];
+                        copy->src_vreg = srcs[i];
+                        if (!plb->first) {
+                            append_lir(plb, copy);
+                        } else if (plb->first == plb->last) {
+                            copy->next = plb->first;
+                            plb->first = copy;
+                        } else {
+                            LirInst* prev = plb->first;
+                            while (prev->next && prev->next != plb->last) prev = prev->next;
+                            copy->next = prev->next;
+                            prev->next = copy;
+                        }
+                    }
+                } else {
+                    // Safe cycle breaking via fresh temporary vregs
+                    int* tmps = calloc((size_t)ncp, sizeof(int));
+                    for (int i = 0; i < ncp; i++) {
+                        tmps[i] = mf->next_vreg++;
+                        LirInst* c1 = new_lir_inst(ctx, LIR_COPY_VREG);
+                        c1->dst_vreg = tmps[i];
+                        c1->src_vreg = srcs[i];
+                        if (!plb->first) {
+                            append_lir(plb, c1);
+                        } else if (plb->first == plb->last) {
+                            c1->next = plb->first;
+                            plb->first = c1;
+                        } else {
+                            LirInst* prev = plb->first;
+                            while (prev->next && prev->next != plb->last) prev = prev->next;
+                            c1->next = prev->next;
+                            prev->next = c1;
+                        }
+                    }
+                    for (int i = 0; i < ncp; i++) {
+                        LirInst* c2 = new_lir_inst(ctx, LIR_COPY_VREG);
+                        c2->dst_vreg = dsts[i];
+                        c2->src_vreg = tmps[i];
+                        if (!plb->first) {
+                            append_lir(plb, c2);
+                        } else if (plb->first == plb->last) {
+                            c2->next = plb->first;
+                            plb->first = c2;
+                        } else {
+                            LirInst* prev = plb->first;
+                            while (prev->next && prev->next != plb->last) prev = prev->next;
+                            c2->next = prev->next;
+                            prev->next = c2;
+                        }
+                    }
+                    free(tmps);
+                }
+            }
+        }
+
+        run_linear_scan_ra(ctx, lf, mf->next_vreg);
+
+        tail->next = lf;
+        tail = lf;
+        lp->func_count++;
+    }
+    lp->funcs = head.next;
+    return lp;
+}
+
+static void emit_load_vreg(FILE* out, const RegAllocResult* ra, int vreg, PhysReg dst) {
+    if (vreg < 0 || vreg >= ra->nvregs) {
+        fprintf(out, "xor %s, %s\n", reg_names32[dst], reg_names32[dst]);
+        return;
+    }
+    int r = ra->vreg_reg[vreg];
+    if (r != REG_NONE) {
+        if (r != dst) {
+            fprintf(out, "mov %s, %s\n", reg_names64[dst], reg_names64[r]);
+        }
+    } else {
+        fprintf(out, "mov %s, [rbp-%d]\n", reg_names64[dst], ra->vreg_spill[vreg]);
+    }
+}
+
+static void emit_store_vreg(FILE* out, const RegAllocResult* ra, int vreg, PhysReg src) {
+    if (vreg < 0 || vreg >= ra->nvregs) {
+        return;
+    }
+    int r = ra->vreg_reg[vreg];
+    if (r != REG_NONE) {
+        if (r != src) {
+            fprintf(out, "mov %s, %s\n", reg_names64[r], reg_names64[src]);
+        }
+    } else {
+        fprintf(out, "mov [rbp-%d], %s\n", ra->vreg_spill[vreg], reg_names64[src]);
+    }
+}
+
+static const char* lir_setcc(BinOp op) {
+    switch (op) {
+        case OP_EQ: return "sete";
+        case OP_NE: return "setne";
+        case OP_LT: return "setl";
+        case OP_LE: return "setle";
+        default: return "sete";
+    }
+}
+
+static const char* lir_jcc(BinOp op, bool invert) {
+    if (!invert) {
+        switch (op) {
+            case OP_EQ: return "je";
+            case OP_NE: return "jne";
+            case OP_LT: return "jl";
+            case OP_LE: return "jle";
+            default: return "je";
+        }
+    } else {
+        switch (op) {
+            case OP_EQ: return "jne";
+            case OP_NE: return "je";
+            case OP_LT: return "jge";
+            case OP_LE: return "jg";
+            default: return "jne";
+        }
+    }
+}
+
+static bool lir_fits_imm32(long v) {
+    return v >= INT32_MIN && v <= INT32_MAX;
+}
+
+static void emit_epilogue(FILE* out, const RegAllocResult* ra, bool need_frame) {
+    if (ra->frame_bytes > 0) {
+        fprintf(out, "add rsp, %d\n", ra->frame_bytes);
+    }
+    for (int r = REG_COUNT - 1; r >= 0; r--) {
+        if (ra->used_callee[r]) {
+            fprintf(out, "pop %s\n", reg_names64[r]);
+        }
+    }
+    if (need_frame) {
+        fprintf(out, "pop rbp\n");
+    }
+    fprintf(out, "ret\n");
+}
+
+LirFunc* lir_find_func(LirProgram* prog, Function* origin) {
+    if (!prog) return NULL;
+    for (LirFunc* lf = prog->funcs; lf; lf = lf->next) {
+        if (lf->mir && lf->mir->origin == origin) {
+            return lf;
+        }
+    }
+    return NULL;
+}
+
+void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
+                   int (*new_label_fn)(void),
+                   void (*emit_label_fn)(Function* fn),
+                   bool emit_header) {
+    (void)ctx;
+    const RegAllocResult* ra = &fn->ra;
+
+    // Assign fresh asm labels to blocks
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        bb->label_id = new_label_fn();
+    }
+
+    bool need_frame = (ra->spill_bytes > 0);
+    // Function header
+    if (emit_header) {
+        fprintf(out, "%.*s:\n", fn->name_len, fn->name);
+    }
+    if (need_frame) {
+        fprintf(out, "push rbp\n");
+        fprintf(out, "mov rbp, rsp\n");
+    }
+    for (int r = 0; r < REG_COUNT; r++) {
+        if (ra->used_callee[r]) {
+            fprintf(out, "push %s\n", reg_names64[r]);
+        }
+    }
+    if (ra->frame_bytes > 0) {
+        fprintf(out, "sub rsp, %d\n", ra->frame_bytes);
+    }
+
+    // Track single-definition constant vregs for immediate folding in binop/cmp
+    int nv = ra->nvregs;
+    bool* is_const = nv > 0 ? calloc((size_t)nv, sizeof(bool)) : NULL;
+    long* const_val = nv > 0 ? calloc((size_t)nv, sizeof(long)) : NULL;
+    int* use_cnt = nv > 0 ? calloc((size_t)nv, sizeof(int)) : NULL;
+    if (nv > 0) {
+        for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+            for (LirInst* i = bb->first; i; i = i->next) {
+                if (i->op == LIR_CONST_VREG && i->dst_vreg >= 0 && i->dst_vreg < nv) {
+                    is_const[i->dst_vreg] = true;
+                    const_val[i->dst_vreg] = i->imm;
+                }
+                if (i->src_vreg >= 0 && i->src_vreg < nv) use_cnt[i->src_vreg]++;
+                if (i->src2_vreg >= 0 && i->src2_vreg < nv) use_cnt[i->src2_vreg]++;
+                if (i->op == LIR_CALL) {
+                    for (int k = 0; k < i->call_nargs; k++) {
+                        int a = i->call_args[k];
+                        if (a >= 0 && a < nv) use_cnt[a]++;
+                    }
+                }
+            }
+        }
+    }
+
+    int pow_lbl = 0;
+
+    for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        // Skip entry label emission when unused (fallthrough)
+        if (bb != fn->blocks) {
+            fprintf(out, ".L%d:\n", bb->label_id);
+        }
+        LirBlock* next_bb = bb->next;
+
+        for (LirInst* i = bb->first; i; i = i->next) {
+            switch (i->op) {
+                case LIR_NOP:
+                    break;
+                case LIR_CONST_VREG: {
+                    // Skip materializing small constants that are only folded as immediates
+                    // into a single binop/cmp rhs (keeps asm tight and avoids dead movs!)
+                    if (i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                        use_cnt[i->dst_vreg] == 1 && lir_fits_imm32(i->imm) &&
+                        i->next && i->next->op == LIR_BINOP &&
+                        i->next->src2_vreg == i->dst_vreg &&
+                        i->next->src_vreg != i->dst_vreg) {
+                        BinOp nb = i->next->binop;
+                        if (nb == OP_ADD || nb == OP_SUB || nb == OP_MUL ||
+                            nb == OP_BITAND || nb == OP_BITOR || nb == OP_BITXOR ||
+                            nb == OP_EQ || nb == OP_NE || nb == OP_LT || nb == OP_LE ||
+                            nb == OP_SHL || nb == OP_SHR) {
+                            break;
+                        }
+                    }
+                    int dr = (i->dst_vreg >= 0) ? ra->vreg_reg[i->dst_vreg] : REG_NONE;
+                    if (dr != REG_NONE) {
+                        if (i->imm == 0) {
+                            fprintf(out, "xor %s, %s\n", reg_names32[dr], reg_names32[dr]);
+                        } else if (i->imm >= 0 && i->imm <= 0xFFFFFFFFL) {
+                            fprintf(out, "mov %s, %ld\n", reg_names32[dr], i->imm);
+                        } else {
+                            fprintf(out, "mov %s, %ld\n", reg_names64[dr], i->imm);
+                        }
+                    } else if (i->dst_vreg >= 0) {
+                        if (lir_fits_imm32(i->imm)) {
+                            fprintf(out, "mov qword ptr [rbp-%d], %ld\n",
+                                    ra->vreg_spill[i->dst_vreg], i->imm);
+                        } else {
+                            fprintf(out, "mov rax, %ld\n", i->imm);
+                            fprintf(out, "mov [rbp-%d], rax\n", ra->vreg_spill[i->dst_vreg]);
+                        }
+                    }
+                    break;
+                }
+                case LIR_COPY_VREG: {
+                    int dr = (i->dst_vreg >= 0) ? ra->vreg_reg[i->dst_vreg] : REG_NONE;
+                    int sr = (i->src_vreg >= 0) ? ra->vreg_reg[i->src_vreg] : REG_NONE;
+                    if (dr != REG_NONE && sr != REG_NONE) {
+                        if (dr != sr) {
+                            fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr]);
+                        }
+                    } else if (dr != REG_NONE) {
+                        emit_load_vreg(out, ra, i->src_vreg, (PhysReg)dr);
+                    } else {
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    }
+                    break;
+                }
+                case LIR_PARAM_VREG: {
+                    int pidx = (int)i->imm;
+                    if (pidx >= 0 && pidx < 6) {
+                        emit_store_vreg(out, ra, i->dst_vreg, arg_regs[pidx]);
+                    }
+                    break;
+                }
+                case LIR_BINOP: {
+                    BinOp op = i->binop;
+                    bool rhs_imm = (i->src2_vreg >= 0 && i->src2_vreg < nv &&
+                                    is_const[i->src2_vreg] && lir_fits_imm32(const_val[i->src2_vreg]));
+                    long rval = rhs_imm ? const_val[i->src2_vreg] : 0;
+                    bool ret_next = (i->next && i->next->op == LIR_RET &&
+                                     i->next->src_vreg == i->dst_vreg);
+
+                    if (op == OP_ADD || op == OP_SUB || op == OP_BITAND ||
+                        op == OP_BITOR || op == OP_BITXOR) {
+                        const char* mnem = (op == OP_ADD) ? "add" :
+                                           (op == OP_SUB) ? "sub" :
+                                           (op == OP_BITAND) ? "and" :
+                                           (op == OP_BITOR) ? "or" : "xor";
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                        if (rhs_imm) {
+                            fprintf(out, "%s rax, %ld\n", mnem, rval);
+                        } else {
+                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
+                            fprintf(out, "%s rax, rcx\n", mnem);
+                        }
+                        if (ret_next) {
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
+                        } else {
+                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        }
+                    } else if (op == OP_MUL) {
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                        if (rhs_imm) {
+                            fprintf(out, "imul rax, rax, %ld\n", rval);
+                        } else {
+                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
+                            fprintf(out, "imul rax, rcx\n");
+                        }
+                        if (ret_next) {
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
+                        } else {
+                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        }
+                    } else if (op == OP_DIV || op == OP_MOD) {
+                        int lbl = new_label_fn();
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                        emit_load_vreg(out, ra, i->src2_vreg, REG_RDI);
+                        fprintf(out, "cqo\n");
+                        fprintf(out, "idiv rdi\n");
+                        // Pythonic floor division / floor modulo adjustment
+                        fprintf(out, "test rdx, rdx\n");
+                        fprintf(out, "je .L%d\n", lbl);
+                        fprintf(out, "mov rcx, rdx\n");
+                        fprintf(out, "xor rcx, rdi\n");
+                        fprintf(out, "jns .L%d\n", lbl);
+                        if (op == OP_MOD) {
+                            fprintf(out, "add rdx, rdi\n");
+                        } else {
+                            fprintf(out, "sub rax, 1\n");
+                        }
+                        fprintf(out, ".L%d:\n", lbl);
+                        emit_store_vreg(out, ra, i->dst_vreg, op == OP_DIV ? REG_RAX : REG_RDX);
+                    } else if (op == OP_SHL || op == OP_SHR) {
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                        if (rhs_imm && rval >= 0 && rval < 64) {
+                            fprintf(out, "%s rax, %ld\n", op == OP_SHL ? "shl" : "sar", rval);
+                        } else {
+                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
+                            fprintf(out, "%s rax, cl\n", op == OP_SHL ? "shl" : "sar");
+                        }
+                        if (ret_next) {
+                            emit_epilogue(out, ra, need_frame);
+                            i = i->next;
+                        } else {
+                            emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                        }
+                    } else if (op == OP_EQ || op == OP_NE || op == OP_LT || op == OP_LE) {
+                        emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                        if (rhs_imm) {
+                            fprintf(out, "cmp rax, %ld\n", rval);
+                        } else {
+                            emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
+                            fprintf(out, "cmp rax, rcx\n");
+                        }
+                        // Fuse compare + conditional branch directly into cmp / jcc!
+                        if (i->next && i->next->op == LIR_CONDBR &&
+                            i->next->src_vreg == i->dst_vreg &&
+                            i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                            use_cnt[i->dst_vreg] == 1) {
+                            LirInst* br = i->next;
+                            LirBlock* tb = find_lir_block(fn, br->target_bb);
+                            LirBlock* eb = find_lir_block(fn, br->else_bb);
+                            if (tb == next_bb && eb) {
+                                fprintf(out, "%s .L%d\n", lir_jcc(op, true), eb->label_id);
+                            } else if (eb == next_bb && tb) {
+                                fprintf(out, "%s .L%d\n", lir_jcc(op, false), tb->label_id);
+                            } else {
+                                if (tb) fprintf(out, "%s .L%d\n", lir_jcc(op, false), tb->label_id);
+                                if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+                            }
+                            i = br;
+                        } else {
+                            fprintf(out, "%s al\n", lir_setcc(op));
+                            fprintf(out, "movzx rax, al\n");
+                            if (ret_next) {
+                                emit_epilogue(out, ra, need_frame);
+                                i = i->next;
+                            } else {
+                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                            }
+                        }
+                    }
+                    break;
+                }
+                case LIR_UNARY: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    if (i->unop == OP_NOT) {
+                        fprintf(out, "test rax, rax\n");
+                        fprintf(out, "sete al\n");
+                        fprintf(out, "movzx rax, al\n");
+                    } else {
+                        fprintf(out, "not rax\n");
+                    }
+                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    break;
+                }
+                case LIR_POW: {
+                    int l_loop = new_label_fn();
+                    int l_skip = new_label_fn();
+                    int l_done = new_label_fn();
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX); // base
+                    emit_load_vreg(out, ra, i->src2_vreg, REG_RDX); // exp
+                    fprintf(out, "xor eax, eax\n");
+                    fprintf(out, "test rdx, rdx\n");
+                    fprintf(out, "js .L%d\n", l_done);
+                    fprintf(out, "mov eax, 1\n");
+                    fprintf(out, ".L%d:\n", l_loop);
+                    fprintf(out, "test rdx, rdx\n");
+                    fprintf(out, "je .L%d\n", l_done);
+                    fprintf(out, "test dl, 1\n");
+                    fprintf(out, "jz .L%d\n", l_skip);
+                    fprintf(out, "imul rax, rcx\n");
+                    fprintf(out, ".L%d:\n", l_skip);
+                    fprintf(out, "imul rcx, rcx\n");
+                    fprintf(out, "shr rdx, 1\n");
+                    fprintf(out, "jmp .L%d\n", l_loop);
+                    fprintf(out, ".L%d:\n", l_done);
+                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    (void)pow_lbl;
+                    break;
+                }
+                case LIR_CALL: {
+                    // Load arguments into ABI registers (via stack push/pop if >1 to avoid clobber)
+                    if (i->call_nargs == 1) {
+                        emit_load_vreg(out, ra, i->call_args[0], arg_regs[0]);
+                    } else if (i->call_nargs > 1) {
+                        for (int k = 0; k < i->call_nargs; k++) {
+                            emit_load_vreg(out, ra, i->call_args[k], REG_RAX);
+                            fprintf(out, "push rax\n");
+                        }
+                        for (int k = i->call_nargs - 1; k >= 0; k--) {
+                            fprintf(out, "pop %s\n", reg_names64[arg_regs[k]]);
+                        }
+                    }
+                    // Ensure 16-byte stack alignment at call site:
+                    // At entry: rsp % 16 == 8. Each push (need_frame + saved callee) flips parity.
+                    int pushes = (need_frame ? 1 : 0) + (ra->callee_save_bytes / 8) + (ra->frame_bytes / 8);
+                    bool need_align = ((pushes % 2) == 0);
+                    if (need_align) {
+                        fprintf(out, "sub rsp, 8\n");
+                    }
+                    fprintf(out, "call ");
+                    if (emit_label_fn && i->call_origin) {
+                        fflush(out);
+                        emit_label_fn(i->call_origin);
+                        fflush(stdout);
+                    } else {
+                        fprintf(out, "spell_f_%.*s", i->call_name_len, i->call_name);
+                    }
+                    fprintf(out, "\n");
+                    if (need_align) {
+                        fprintf(out, "add rsp, 8\n");
+                    }
+                    if (!i->call_is_void && i->dst_vreg >= 0) {
+                        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    }
+                    break;
+                }
+                case LIR_LOAD_GLOBAL: {
+                    fprintf(out, "mov rax, [rip + spell_g_%.*s]\n",
+                            i->call_name_len, i->call_name);
+                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    break;
+                }
+                case LIR_STORE_GLOBAL: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    fprintf(out, "mov [rip + spell_g_%.*s], rax\n",
+                            i->call_name_len, i->call_name);
+                    break;
+                }
+                case LIR_LOAD_INDIR: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
+                    fprintf(out, "mov rax, [rcx]\n");
+                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    break;
+                }
+                case LIR_STORE_INDIR: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
+                    emit_load_vreg(out, ra, i->src2_vreg, REG_RAX);
+                    fprintf(out, "mov [rcx], rax\n");
+                    break;
+                }
+                case LIR_LOAD_FIELD: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
+                    if (i->imm >= 0) {
+                        fprintf(out, "mov rax, [rcx + %ld]\n", i->imm);
+                    } else {
+                        fprintf(out, "mov rax, [rcx - %ld]\n", -i->imm);
+                    }
+                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    break;
+                }
+                case LIR_STORE_FIELD: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
+                    emit_load_vreg(out, ra, i->src2_vreg, REG_RAX);
+                    if (i->imm >= 0) {
+                        fprintf(out, "mov [rcx + %ld], rax\n", i->imm);
+                    } else {
+                        fprintf(out, "mov [rcx - %ld], rax\n", -i->imm);
+                    }
+                    break;
+                }
+                case LIR_JMP: {
+                    LirBlock* tb = find_lir_block(fn, i->target_bb);
+                    if (tb && tb != next_bb) {
+                        fprintf(out, "jmp .L%d\n", tb->label_id);
+                    }
+                    break;
+                }
+                case LIR_CONDBR: {
+                    LirBlock* tb = find_lir_block(fn, i->target_bb);
+                    LirBlock* eb = find_lir_block(fn, i->else_bb);
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    fprintf(out, "test rax, rax\n");
+                    if (eb == next_bb && tb) {
+                        fprintf(out, "jne .L%d\n", tb->label_id);
+                    } else if (tb == next_bb && eb) {
+                        fprintf(out, "je .L%d\n", eb->label_id);
+                    } else {
+                        if (tb) fprintf(out, "jne .L%d\n", tb->label_id);
+                        if (eb) fprintf(out, "jmp .L%d\n", eb->label_id);
+                    }
+                    break;
+                }
+                case LIR_RET: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    emit_epilogue(out, ra, need_frame);
+                    break;
+                }
+            }
+        }
+    }
+    free(is_const);
+    free(const_val);
+    free(use_cnt);
+}
+
+void lir_dump(LirProgram* prog, FILE* out) {
+    if (!prog || !out) {
+        return;
+    }
+    for (LirFunc* fn = prog->funcs; fn; fn = fn->next) {
+        const RegAllocResult* ra = &fn->ra;
+        fprintf(out, "lir fn %.*s(blocks=%d, vregs=%d, spilled=%d, frame=%dB, callee_saved=%dB):\n",
+                fn->name_len, fn->name, fn->nblocks, ra->nvregs,
+                ra->spilled_count, ra->frame_bytes, ra->callee_save_bytes);
+        for (int v = 0; v < ra->nvregs; v++) {
+            if (ra->vreg_reg[v] != REG_NONE) {
+                fprintf(out, "  %%%d -> %s\n", v, reg_names64[ra->vreg_reg[v]]);
+            } else if (ra->vreg_spill[v] > 0) {
+                fprintf(out, "  %%%d -> [rbp-%d]\n", v, ra->vreg_spill[v]);
+            }
+        }
+    }
+}

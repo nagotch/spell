@@ -9,6 +9,7 @@
 #include <string.h>
 #include <setjmp.h>
 #include <limits.h>
+#include "common/context.h"
 
 typedef struct Field Field;
 typedef struct Class Class;
@@ -1251,21 +1252,14 @@ jmp_buf* error_capture_set_recover(jmp_buf* jb);
 Function* load_program(char* path);
 Function* load_program_prelude(char* path);
 Function* load_program_prelude_text(char* text, char* path);
-// prelude として読み込み中かどうか。program() が
-// トップレベル文の包み先を __spell_prelude_init にするために使う
-extern bool spell_loading_prelude;
-// debug モードかどうか。`--debug` で真になり、実行時
-// エラーへの位置付与と `debug()` の生成を有効にする。既定は submit
-// モード（偽）で、その場合の生成アセンブリは従来と同一に保つ
-extern bool spell_debug_mode;
-// プログラム内に `sum(範囲)` の使用があるか（型検査が
-// 立てる）。真のときだけ配列ヘッダへキャッシュ用スロットが付き、
-// 無効化チェックも生成される。使用が無いプログラムの生成
-// アセンブリは従来とバイト同一に保つ
-extern bool spell_rangesum_used;
-// prelude のソース名（表示用。debug モードの実行時エラー位置で
-// prelude 内の地点を示すときに使う）
-extern char* spell_prelude_src_name;
+// prelude として読み込み中かどうか。CompileContext.loading_prelude へ集約済み
+#define spell_loading_prelude (ctx_current()->loading_prelude)
+// debug モードかどうか。CompileContext.debug_mode へ集約済み
+#define spell_debug_mode (ctx_current()->debug_mode)
+// プログラム内に sum(範囲) の使用があるか。CompileContext.rangesum_used へ集約済み
+#define spell_rangesum_used (ctx_current()->rangesum_used)
+// prelude のソース名（表示用）。CompileContext.prelude_src_name へ集約済み
+#define spell_prelude_src_name (ctx_current()->prelude_src_name)
 Function* load_program_text(char* text, char* name);
 void spell_prelude_path(char* buf, long size);
 
