@@ -634,6 +634,7 @@ class array<T> {
     def __mul__(ro self, n: int) -> [T] {
         if self.len == 0 { return []; }
         r: [T] = [self[0]; self.len * n];
+        if self.len == 1 { return r; }
         i = 0;
         while i < n {
             for j in self.len { r[i * self.len + j] = self[j]; }
@@ -1035,11 +1036,10 @@ class array<T> {
     # 対して時間・メモリとも二乗オーダーに膨れる。join は合計長を
     # 先に数えて1回だけ確保するので線形で済む
     def __str__(ro self) -> str {
-        parts: [str] = [];
-        i = 0;
-        while i < self.len {
-            parts.append(self[i].__str__());
-            i += 1;
+        if self.len == 0 { return ""; }
+        parts: [str] = [""; self.len];
+        for i in self.len {
+            parts[i] = self[i].__str__();
         }
         return " ".join(parts);
     }
@@ -1060,11 +1060,11 @@ class __array_ext<T, U> {
         n = self.len;
         if n == 0 { return []; }
         idx: [int] = [0; n];
-        keys: [U] = [];
-        i = 0;
+        keys: [U] = [key(self[0]); n];
+        i = 1;
         while i < n {
             idx[i] = i;
-            keys.append(key(self[i]));
+            keys[i] = key(self[i]);
             i += 1;
         }
         if n > 1 {
@@ -1187,8 +1187,14 @@ class __array_ext<T, U> {
 
     # 各要素へ f を適用した結果を元の順で集めた新しい配列を返す
     def map(ro self, f: fn(T) -> U) -> [U] {
-        r: [U] = [];
-        for i in self.len { r.append(f(self[i])); }
+        n = self.len;
+        if n == 0 { return []; }
+        r: [U] = [f(self[0]); n];
+        i = 1;
+        while i < n {
+            r[i] = f(self[i]);
+            i += 1;
+        }
         return r;
     }
 }
