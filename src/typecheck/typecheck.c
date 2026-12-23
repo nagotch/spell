@@ -11948,12 +11948,13 @@ void typecheck(Function* prog) {
     // 本体全体の流れが要るため、本体検査が全て終わったこの時点で
     // 行う（Drop の後段解析より前。idx_trusted の印は codegen が読む）
     range_proof_analysis(prog);
-    // Dropの後段解析: エスケープ要約・汚染判定・解放の
-    // 注釈付け。本体検査が全て終わったこの時点でだけ可能
+    // 所有権・借用最適化パイプライン:
+    //   1. 暗黙借用パス（run_implicit_borrow_pass）
+    //   2. 境界/要約/汚染解析・Drop 注釈
+    //   3. 最終使用ムーブパス（run_lastuse_move_pass）
     drop_analysis(prog);
-    // クラスインスタンスの生成管理: 要約（returns_owned
-    // 含む）と汚染集合が確定した後に、保持変数の所有フラグと
-    // 解放の注釈を付ける
+    // クラス参照の保持変数とフィールド解放の注釈付け
+    // （クラス本体はチャンク式バンプアリーナで確保し個別 free しない）
     gen_analysis(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn_body_checked(fn)) {
