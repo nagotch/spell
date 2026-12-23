@@ -375,10 +375,8 @@ static void emit_rt_free_array(void) {
     printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
-    printf("push r13\n");
     printf("push r14\n");
     printf("push r15\n");
-    printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov r15, rsi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
@@ -408,10 +406,8 @@ static void emit_rt_free_array(void) {
     // 手書きヘルパ内の呼び出しは自前で整列済み（emit_call 系は
     // 利用者関数の stack_depth を見るため使わない）
     printf("call free\n");
-    printf("add rsp, 8\n");
     printf("pop r15\n");
     printf("pop r14\n");
-    printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
     printf("pop rbp\n");
