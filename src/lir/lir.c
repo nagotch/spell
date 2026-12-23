@@ -1351,12 +1351,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             emit_load_vreg(out, ra, lv, REG_RAX);
                             emit_lir_binop_rhs(out, ra, mnem, "rax", rv,
                                                rhs_imm, rval, sr2, true);
-                            if (ret_next) {
-                                emit_epilogue(out, ra, need_frame);
-                                i = i->next;
-                            } else {
-                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                            }
+                            i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                         }
                     } else if (op == OP_MUL) {
                         if (rhs_imm && rval == 0) {
@@ -1411,12 +1406,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 emit_load_vreg(out, ra, rv, REG_RCX);
                                 fprintf(out, "imul rax, rcx\n");
                             }
-                            if (ret_next) {
-                                emit_epilogue(out, ra, need_frame);
-                                i = i->next;
-                            } else {
-                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                            }
+                            i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                         }
                     } else if (op == OP_DIV || op == OP_MOD) {
                         if (rhs_imm && rval == -1) {
@@ -1443,12 +1433,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             } else {
                                 emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
                                 emit_lir_pow2_divmod(out, "rax", op, sh, rval);
-                                if (ret_next) {
-                                    emit_epilogue(out, ra, need_frame);
-                                    i = i->next;
-                                } else {
-                                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                                }
+                                i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                             }
                         } else {
                             int lbl = new_label_fn();
@@ -1516,12 +1501,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                 emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
                                 fprintf(out, "%s rax, cl\n", mnem);
                             }
-                            if (ret_next) {
-                                emit_epilogue(out, ra, need_frame);
-                                i = i->next;
-                            } else {
-                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                            }
+                            i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                         }
                     } else if (op == OP_EQ || op == OP_NE || op == OP_LT || op == OP_LE) {
                         if ((op == OP_EQ || op == OP_NE) && rhs_imm && rval == 0 && sr1 != REG_NONE) {
@@ -1614,12 +1594,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     fprintf(out, "shr rdx, 1\n");
                     fprintf(out, "jmp .L%d\n", l_loop);
                     fprintf(out, ".L%d:\n", l_done);
-                    if (ret_next) {
-                        emit_epilogue(out, ra, need_frame);
-                        i = i->next;
-                    } else {
-                        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                    }
+                    i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                     break;
                 }
                 case LIR_CALL: {
