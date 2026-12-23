@@ -5542,6 +5542,7 @@ static void gen_discard(Node* node) {
                     && (!spell_debug_mode
                         || rhs->op.binop == OP_WADD || rhs->op.binop == OP_WSUB
                         || rhs->op.binop == OP_WMUL
+                        || rhs->op.binop == OP_DIV || rhs->op.binop == OP_MOD
                         || rhs->op.binop == OP_BITAND || rhs->op.binop == OP_BITOR
                         || rhs->op.binop == OP_BITXOR || rhs->op.binop == OP_SHL
                         || rhs->op.binop == OP_SHR)
@@ -5663,6 +5664,38 @@ static void gen_discard(Node* node) {
                         printf("imul %s, %s\n", r, sr);
                     } else {
                         printf("imul %s, [rbp-%d]\n", r, other->offset);
+                    }
+                    return;
+                }
+                if ((rhs->op.binop == OP_DIV || rhs->op.binop == OP_MOD)
+                        && bl_self && br->kind == ND_NUM
+                        && br->val > 0 && (br->val & (br->val - 1)) == 0
+                        && fits_imm32(br->val)) {
+                    if (br->val == 1) {
+                        if (rhs->op.binop == OP_MOD) {
+                            if (r) {
+                                printf("xor %s, %s\n", r, r);
+                            } else {
+                                printf("mov qword ptr [rbp-%d], 0\n", left->offset);
+                            }
+                        }
+                        return;
+                    }
+                    if (rhs->op.binop == OP_DIV) {
+                        int sh = 0;
+                        for (long t = br->val; t > 1; t >>= 1) sh++;
+                        if (r) {
+                            printf("sar %s, %d\n", r, sh);
+                        } else {
+                            printf("sar qword ptr [rbp-%d], %d\n", left->offset, sh);
+                        }
+                    } else {
+                        long mask = br->val - 1;
+                        if (r) {
+                            printf("and %s, %ld\n", r, mask);
+                        } else {
+                            printf("and qword ptr [rbp-%d], %ld\n", left->offset, mask);
+                        }
                     }
                     return;
                 }
