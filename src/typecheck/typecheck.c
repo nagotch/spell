@@ -5265,11 +5265,97 @@ static Node* print_value_conv_expr(Node* arg, Type* at) {
     return conv;
 }
 
-// print の値1個分の出力文を作る（[int] は専用経路、それ以外は
-// 文字列化して print_str で出す）
+// print の値1個分の出力文を作る（[int] は専用経路、2次元配列は
+// 1行ずつ改行、それ以外は文字列化して print_str で出す）
+static bool is_2d_array(Type* t) {
+    return t && t->kind == TY_ARRAY && t->elem
+        && t->elem->kind == TY_ARRAY
+        && !(t->elem->elem && t->elem->elem->kind == TY_ARRAY);
+}
+
+static Node* make_array_len_node(Node* arr, Token* tok) {
+    Node* n = create_node(ND_LEN);
+    n->left_child = arr;
+    n->type = &ty_int;
+    n->tok = tok;
+    return n;
+}
+
+static Node* num_node(int64_t v, Token* tok);
+static Node* int_binop_typed(BinOp op, Node* l, Node* r, Token* tok);
+static Node* bool_binop_typed(BinOp op, Node* l, Node* r, Token* tok);
+static Node* print_multi_value_stmt(Node* arg, Type* at);
+
+// 2次元配列を1行ずつ改行して出す文（末尾の改行は呼び出し側が出す）
+static Node* print_2d_array_stmt(Node* arg, Type* at) {
+    Token* tok = arg->tok;
+    int arr_off = tc_temp_slot();
+    int i_off = tc_temp_slot();
+    Node* head = NULL;
+    Node** tail = &head;
+
+    Node* asg_arr = tc_slot_assign(arr_off, arg, at, tok);
+    *tail = asg_arr;
+    tail = &asg_arr->next;
+
+    Node* asg_i = tc_slot_assign(i_off, num_node(0, tok), &ty_int, tok);
+    *tail = asg_i;
+    tail = &asg_i->next;
+
+    Node* cond = bool_binop_typed(OP_LT,
+        tc_slot_node(i_off, &ty_int, tok),
+        make_array_len_node(tc_slot_node(arr_off, at, tok), tok), tok);
+
+    Node* lhead = NULL;
+    Node** ltail = &lhead;
+
+    Node* if_nl = create_node(ND_IF);
+    if_nl->cond = bool_binop_typed(OP_LT, num_node(0, tok), tc_slot_node(i_off, &ty_int, tok), tok);
+    if_nl->then = make_putchar_call(10, tok);
+    if_nl->tok = tok;
+    if_nl->type = &ty_void;
+    *ltail = if_nl;
+    ltail = &if_nl->next;
+
+    Node* row_idx = create_node(ND_INDEX);
+    row_idx->left_child = tc_slot_node(arr_off, at, tok);
+    row_idx->right_child = tc_slot_node(i_off, &ty_int, tok);
+    row_idx->type = at->elem;
+    row_idx->tok = tok;
+    Node* row_stmt = print_multi_value_stmt(row_idx, at->elem);
+    *ltail = row_stmt;
+    ltail = &row_stmt->next;
+
+    Node* inc = tc_slot_assign(i_off,
+        int_binop_typed(OP_ADD, tc_slot_node(i_off, &ty_int, tok), num_node(1, tok), tok),
+        &ty_int, tok);
+    *ltail = inc;
+
+    Node* lblk = create_node(ND_BLOCK);
+    lblk->body = lhead;
+    lblk->type = &ty_void;
+    lblk->tok = tok;
+
+    Node* loop = create_node(ND_WHILE);
+    loop->cond = cond;
+    loop->then = lblk;
+    loop->tok = tok;
+    loop->type = &ty_void;
+    *tail = loop;
+
+    Node* blk = create_node(ND_BLOCK);
+    blk->body = head;
+    blk->type = &ty_void;
+    blk->tok = tok;
+    return blk;
+}
+
 static Node* print_multi_value_stmt(Node* arg, Type* at) {
     if (at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
         return print_int_array_stmt(arg);
+    }
+    if (is_2d_array(at)) {
+        return print_2d_array_stmt(arg, at);
     }
     return make_print_str_call(print_value_conv_expr(arg, at), arg->tok);
 }
@@ -5524,6 +5610,459 @@ static Type* check_tuple_binop(Node* node, Type* lt, Type* rt) {
     return bool_type();
 }
 
+// ---- debug() の構造表示 ----
+
+static bool is_class_named(Class* klass, const char* name) {
+    if (!klass) return false;
+    Class* base = klass->origin ? klass->origin : klass;
+    size_t n = strlen(name);
+    return base->len == (int)n && !memcmp(base->name, name, n);
+}
+
+static Field* find_field_by_name(Class* klass, const char* name) {
+    if (!klass) return NULL;
+    size_t n = strlen(name);
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (f->len == (int)n && !memcmp(f->name, name, n)) return f;
+    }
+    return NULL;
+}
+
+static Node* make_field_read(Node* obj, Class* klass, Field* f, Token* tok) {
+    Node* m = create_node(ND_MEMBER);
+    m->left_child = obj;
+    m->name = f->name;
+    m->len = f->len;
+    m->klass = klass;
+    m->offset = f->offset;
+    m->type = f->type;
+    m->tok = tok;
+    return m;
+}
+
+static Node* make_eprint_str_call(Node* arg, Token* tok) {
+    Node* out = create_node(ND_FUNCALL);
+    out->name = "__eprint_str";
+    out->len = 12;
+    out->args = arg;
+    out->func = find_callable(NULL, "__eprint_str", 12);
+    out->type = &ty_void;
+    out->tok = tok;
+    return out;
+}
+
+static Node* make_eprint_lit(const char* text, int len, Token* tok) {
+    return make_eprint_str_call(str_lit_checked(tok, text, len), tok);
+}
+
+static void emit_stmt(Node*** tail, Node* s) {
+    **tail = s;
+    *tail = &s->next;
+}
+
+static bool is_debug_literal(Node* n) {
+    if (!n) return false;
+    switch (n->kind) {
+        case ND_NUM:
+        case ND_BOOL:
+        case ND_ARRAY:
+        case ND_TUPLE:
+        case ND_FSTR:
+            return true;
+        default:
+            break;
+    }
+    if (n->lit_id > 0) return true;
+    if (n->tok && n->tok->kind == TK_IDENT && n->tok->len == 3 && !memcmp(n->tok->str, "INF", 3)) {
+        return true;
+    }
+    return false;
+}
+
+static Node* make_debug_str_call(Node* arg, Token* tok) {
+    Node* out = create_node(ND_FUNCALL);
+    out->name = "__debug_str";
+    out->len = 11;
+    out->args = arg;
+    out->func = find_callable(NULL, "__debug_str", 11);
+    Class* str_class = find_class("str", 3);
+    out->type = str_class ? str_class->type : &ty_unknown;
+    out->tok = tok;
+    return out;
+}
+
+static void debug_emit_value(Node* val, Type* at, Token* tok, Node*** tail,
+                             Class** active, int depth);
+
+// 配列（[T]）を `[e0, e1, ...]` で stderr へ出す（先頭 len 個のみ）
+static void debug_emit_array_prefix(Node* arr_expr, Type* arr_ty, Node* len_expr,
+                                    Token* tok, Node*** tail,
+                                    const char* open, const char* close,
+                                    Class** active, int depth) {
+    int arr_off = tc_temp_slot();
+    int len_off = tc_temp_slot();
+    int i_off = tc_temp_slot();
+    emit_stmt(tail, tc_slot_assign(arr_off, arr_expr, arr_ty, tok));
+    emit_stmt(tail, tc_slot_assign(len_off, len_expr, &ty_int, tok));
+    emit_stmt(tail, tc_slot_assign(i_off, num_node(0, tok), &ty_int, tok));
+    emit_stmt(tail, make_eprint_lit(open, (int)strlen(open), tok));
+
+    Node* lhead = NULL;
+    Node** ltail = &lhead;
+
+    Node* if_sep = create_node(ND_IF);
+    if_sep->cond = bool_binop_typed(OP_LT, num_node(0, tok), tc_slot_node(i_off, &ty_int, tok), tok);
+    if_sep->then = make_eprint_lit(", ", 2, tok);
+    if_sep->tok = tok;
+    if_sep->type = &ty_void;
+    emit_stmt(&ltail, if_sep);
+
+    Node* idx = create_node(ND_INDEX);
+    idx->left_child = tc_slot_node(arr_off, arr_ty, tok);
+    idx->right_child = tc_slot_node(i_off, &ty_int, tok);
+    idx->type = arr_ty->elem;
+    idx->tok = tok;
+    debug_emit_value(idx, arr_ty->elem, tok, &ltail, active, depth);
+
+    emit_stmt(&ltail, tc_slot_assign(i_off,
+        int_binop_typed(OP_ADD, tc_slot_node(i_off, &ty_int, tok), num_node(1, tok), tok),
+        &ty_int, tok));
+
+    Node* lblk = create_node(ND_BLOCK);
+    lblk->body = lhead;
+    lblk->type = &ty_void;
+    lblk->tok = tok;
+
+    Node* loop = create_node(ND_WHILE);
+    loop->cond = bool_binop_typed(OP_LT, tc_slot_node(i_off, &ty_int, tok),
+                                  tc_slot_node(len_off, &ty_int, tok), tok);
+    loop->then = lblk;
+    loop->tok = tok;
+    loop->type = &ty_void;
+    emit_stmt(tail, loop);
+    emit_stmt(tail, make_eprint_lit(close, (int)strlen(close), tok));
+}
+
+static void debug_emit_value(Node* val, Type* at, Token* tok, Node*** tail,
+                             Class** active, int depth) {
+    if (!at || at->kind == TY_UNKNOWN) {
+        error_node(val, "型が分からない値は debug できません");
+        return;
+    }
+    if (at->kind == TY_INF) {
+        emit_stmt(tail, make_eprint_str_call(make_inf_str_call(val), tok));
+        return;
+    }
+    if (at->kind == TY_FUNC) {
+        // 式に副作用がある場合に備えて評価だけ通す
+        if (val->kind != ND_LVAR && val->kind != ND_GVAR && val->kind != ND_CAPVAR) {
+            int f_off = tc_temp_slot();
+            emit_stmt(tail, tc_slot_assign(f_off, val, at, tok));
+        }
+        emit_stmt(tail, make_eprint_lit("<fn>", 4, tok));
+        return;
+    }
+    if (at->kind == TY_TUPLE) {
+        int off = tc_temp_slot();
+        emit_stmt(tail, tc_slot_assign(off, val, at, tok));
+        emit_stmt(tail, make_eprint_lit("(", 1, tok));
+        for (int i = 0; i < at->count; i++) {
+            if (i > 0) emit_stmt(tail, make_eprint_lit(", ", 2, tok));
+            Node* er = tuple_elem_read(tc_slot_node(off, at, tok), at, i, tok);
+            debug_emit_value(er, at->elems[i], tok, tail, active, depth);
+        }
+        if (at->count == 1) emit_stmt(tail, make_eprint_lit(",", 1, tok));
+        emit_stmt(tail, make_eprint_lit(")", 1, tok));
+        return;
+    }
+    if (at->kind == TY_ARRAY) {
+        int arr_off = tc_temp_slot();
+        emit_stmt(tail, tc_slot_assign(arr_off, val, at, tok));
+        debug_emit_array_prefix(tc_slot_node(arr_off, at, tok), at,
+            make_array_len_node(tc_slot_node(arr_off, at, tok), tok),
+            tok, tail, "[", "]", active, depth);
+        return;
+    }
+    if (is_str_type(at)) {
+        emit_stmt(tail, make_eprint_str_call(make_debug_str_call(val, tok), tok));
+        return;
+    }
+    Class* klass = class_of(at);
+    if (!klass) {
+        error_node(val, "`%s`型の値は debug できません", type_text(at));
+        return;
+    }
+    // int / char / bool / mint99 / mint17 / frac / Pos は既存の __str__ が分かりやすい
+    if (at->kind == TY_INT || at->kind == TY_CHAR
+            || is_class_named(klass, "bool")
+            || is_class_named(klass, "mint99")
+            || is_class_named(klass, "mint17")
+            || is_class_named(klass, "frac")) {
+        Function* m = find_callable_arity(klass, "__str__", 7, 1);
+        if (m) {
+            emit_stmt(tail, make_eprint_str_call(make_mcall(val, klass, m, "__str__", 7), tok));
+            return;
+        }
+    }
+    if (is_class_named(klass, "Pos")) {
+        Field* fx = find_field_by_name(klass, "x");
+        Field* fy = find_field_by_name(klass, "y");
+        Field* fz = find_field_by_name(klass, "z");
+        if (fx && fy) {
+            int p_off = tc_temp_slot();
+            emit_stmt(tail, tc_slot_assign(p_off, val, at, tok));
+            emit_stmt(tail, make_eprint_lit("{", 1, tok));
+            debug_emit_value(make_field_read(tc_slot_node(p_off, at, tok), klass, fx, tok),
+                             fx->type, tok, tail, active, depth);
+            emit_stmt(tail, make_eprint_lit(", ", 2, tok));
+            debug_emit_value(make_field_read(tc_slot_node(p_off, at, tok), klass, fy, tok),
+                             fy->type, tok, tail, active, depth);
+            if (fz && fz->type && !fz->guard) {
+                emit_stmt(tail, make_eprint_lit(", ", 2, tok));
+                debug_emit_value(make_field_read(tc_slot_node(p_off, at, tok), klass, fz, tok),
+                                 fz->type, tok, tail, active, depth);
+            } else if (fz && klass->targ_count >= 1 && klass->targs[0]
+                       && klass->targs[0]->kind == TY_NUM && klass->targs[0]->val == 3) {
+                emit_stmt(tail, make_eprint_lit(", ", 2, tok));
+                debug_emit_value(make_field_read(tc_slot_node(p_off, at, tok), klass, fz, tok),
+                                 fz->type, tok, tail, active, depth);
+            }
+            emit_stmt(tail, make_eprint_lit("}", 1, tok));
+            return;
+        }
+    }
+    if (is_class_named(klass, "Range")) {
+        Field* flo = find_field_by_name(klass, "lo");
+        Field* fhi = find_field_by_name(klass, "hi");
+        Field* fincl = find_field_by_name(klass, "incl");
+        if (flo && fhi && fincl) {
+            int r_off = tc_temp_slot();
+            emit_stmt(tail, tc_slot_assign(r_off, val, at, tok));
+            debug_emit_value(make_field_read(tc_slot_node(r_off, at, tok), klass, flo, tok),
+                             &ty_int, tok, tail, active, depth);
+            Node* if_incl = create_node(ND_IF);
+            if_incl->cond = bool_binop_typed(OP_NE,
+                make_field_read(tc_slot_node(r_off, at, tok), klass, fincl, tok),
+                num_node(0, tok), tok);
+            if_incl->then = make_eprint_lit("..=", 3, tok);
+            if_incl->els = make_eprint_lit("..", 2, tok);
+            if_incl->tok = tok;
+            if_incl->type = &ty_void;
+            emit_stmt(tail, if_incl);
+            debug_emit_value(make_field_read(tc_slot_node(r_off, at, tok), klass, fhi, tok),
+                             &ty_int, tok, tail, active, depth);
+            return;
+        }
+    }
+    if (is_class_named(klass, "Dict")) {
+        Function* keys_fn = find_callable_arity(klass, "keys", 4, 1);
+        Function* get_fn = find_callable_arity(klass, "__getitem__", 11, 2);
+        if (keys_fn && get_fn && keys_fn->return_type && keys_fn->return_type->kind == TY_ARRAY) {
+            Type* k_ty = keys_fn->return_type->elem;
+            Type* v_ty = get_fn->return_type;
+            Type* ks_ty = keys_fn->return_type;
+            int d_off = tc_temp_slot();
+            int ks_off = tc_temp_slot();
+            int i_off = tc_temp_slot();
+            emit_stmt(tail, tc_slot_assign(d_off, val, at, tok));
+            emit_stmt(tail, tc_slot_assign(ks_off,
+                make_mcall(tc_slot_node(d_off, at, tok), klass, keys_fn, "keys", 4),
+                ks_ty, tok));
+            emit_stmt(tail, tc_slot_assign(i_off, num_node(0, tok), &ty_int, tok));
+            emit_stmt(tail, make_eprint_lit("{", 1, tok));
+
+            Node* lhead = NULL;
+            Node** ltail = &lhead;
+            Node* if_sep = create_node(ND_IF);
+            if_sep->cond = bool_binop_typed(OP_LT, num_node(0, tok), tc_slot_node(i_off, &ty_int, tok), tok);
+            if_sep->then = make_eprint_lit(", ", 2, tok);
+            if_sep->tok = tok;
+            if_sep->type = &ty_void;
+            emit_stmt(&ltail, if_sep);
+
+            int k_off = tc_temp_slot();
+            Node* k_idx = create_node(ND_INDEX);
+            k_idx->left_child = tc_slot_node(ks_off, ks_ty, tok);
+            k_idx->right_child = tc_slot_node(i_off, &ty_int, tok);
+            k_idx->type = k_ty;
+            k_idx->tok = tok;
+            emit_stmt(&ltail, tc_slot_assign(k_off, k_idx, k_ty, tok));
+
+            debug_emit_value(tc_slot_node(k_off, k_ty, tok), k_ty, tok, &ltail, active, depth);
+            emit_stmt(&ltail, make_eprint_lit(": ", 2, tok));
+
+            Node* get_call = make_mcall(tc_slot_node(d_off, at, tok), klass, get_fn, "__getitem__", 11);
+            get_call->args = tc_slot_node(k_off, k_ty, tok);
+            get_call->type = v_ty;
+            get_call->tok = tok;
+            debug_emit_value(get_call, v_ty, tok, &ltail, active, depth);
+
+            emit_stmt(&ltail, tc_slot_assign(i_off,
+                int_binop_typed(OP_ADD, tc_slot_node(i_off, &ty_int, tok), num_node(1, tok), tok),
+                &ty_int, tok));
+
+            Node* lblk = create_node(ND_BLOCK);
+            lblk->body = lhead;
+            lblk->type = &ty_void;
+            lblk->tok = tok;
+
+            Node* loop = create_node(ND_WHILE);
+            loop->cond = bool_binop_typed(OP_LT, tc_slot_node(i_off, &ty_int, tok),
+                make_array_len_node(tc_slot_node(ks_off, ks_ty, tok), tok), tok);
+            loop->then = lblk;
+            loop->tok = tok;
+            loop->type = &ty_void;
+            emit_stmt(tail, loop);
+            emit_stmt(tail, make_eprint_lit("}", 1, tok));
+            return;
+        }
+    }
+    if (is_class_named(klass, "Set")) {
+        Field* fdata = find_field_by_name(klass, "data");
+        Class* dklass = (fdata && fdata->type) ? class_of(fdata->type) : NULL;
+        Function* keys_fn = dklass ? find_callable_arity(dklass, "keys", 4, 1) : NULL;
+        if (fdata && dklass && keys_fn && keys_fn->return_type && keys_fn->return_type->kind == TY_ARRAY) {
+            Type* ks_ty = keys_fn->return_type;
+            int ks_off = tc_temp_slot();
+            Node* data_read = make_field_read(val, klass, fdata, tok);
+            Node* keys_call = make_mcall(data_read, dklass, keys_fn, "keys", 4);
+            keys_call->type = ks_ty;
+            keys_call->tok = tok;
+            emit_stmt(tail, tc_slot_assign(ks_off, keys_call, ks_ty, tok));
+            debug_emit_array_prefix(tc_slot_node(ks_off, ks_ty, tok), ks_ty,
+                make_array_len_node(tc_slot_node(ks_off, ks_ty, tok), tok),
+                tok, tail, "Set{", "}", active, depth);
+            return;
+        }
+    }
+    if (is_class_named(klass, "Deque")) {
+        Function* to_arr_fn = find_callable_arity(klass, "to_array", 8, 1);
+        if (to_arr_fn && to_arr_fn->return_type && to_arr_fn->return_type->kind == TY_ARRAY) {
+            Type* arr_ty = to_arr_fn->return_type;
+            int arr_off = tc_temp_slot();
+            Node* call = make_mcall(val, klass, to_arr_fn, "to_array", 8);
+            call->type = arr_ty;
+            call->tok = tok;
+            emit_stmt(tail, tc_slot_assign(arr_off, call, arr_ty, tok));
+            debug_emit_array_prefix(tc_slot_node(arr_off, arr_ty, tok), arr_ty,
+                make_array_len_node(tc_slot_node(arr_off, arr_ty, tok), tok),
+                tok, tail, "Deque[", "]", active, depth);
+            return;
+        }
+    }
+    if (is_class_named(klass, "Heap")) {
+        Field* fa = find_field_by_name(klass, "_a");
+        Field* fn = find_field_by_name(klass, "_n");
+        if (fa && fn && fa->type && fa->type->kind == TY_ARRAY) {
+            int h_off = tc_temp_slot();
+            emit_stmt(tail, tc_slot_assign(h_off, val, at, tok));
+            debug_emit_array_prefix(
+                make_field_read(tc_slot_node(h_off, at, tok), klass, fa, tok),
+                fa->type,
+                make_field_read(tc_slot_node(h_off, at, tok), klass, fn, tok),
+                tok, tail, "Heap[", "]", active, depth);
+            return;
+        }
+    }
+    // サイクル防止（自己参照クラスなど）
+    for (int i = 0; i < depth; i++) {
+        if (active[i] == klass) {
+            emit_stmt(tail, make_eprint_lit("<...>", 5, tok));
+            return;
+        }
+    }
+    // 自作クラスなど一般のクラス: ClassName{field1: val1, field2: val2}
+    // klass->fields は宣言と逆順なので配列に集めて正順で出す
+    int nfields = 0;
+    for (Field* f = klass->fields; f; f = f->next) nfields++;
+    Field** flist = nfields > 0 ? malloc(sizeof(Field*) * nfields) : NULL;
+    int fi = nfields;
+    for (Field* f = klass->fields; f; f = f->next) {
+        flist[--fi] = f;
+    }
+    int c_off = tc_temp_slot();
+    emit_stmt(tail, tc_slot_assign(c_off, val, at, tok));
+    emit_stmt(tail, make_eprint_lit(klass->name, klass->len, tok));
+    emit_stmt(tail, make_eprint_lit("{", 1, tok));
+    if (depth < 16) active[depth] = klass;
+    bool first = true;
+    for (int i = 0; i < nfields; i++) {
+        Field* f = flist[i];
+        if (f->guard) continue;
+        if (!first) emit_stmt(tail, make_eprint_lit(", ", 2, tok));
+        first = false;
+        emit_stmt(tail, make_eprint_lit(f->name, f->len, tok));
+        emit_stmt(tail, make_eprint_lit(": ", 2, tok));
+        debug_emit_value(make_field_read(tc_slot_node(c_off, at, tok), klass, f, tok),
+                         f->type, tok, tail, active, depth < 16 ? depth + 1 : depth);
+    }
+    emit_stmt(tail, make_eprint_lit("}", 1, tok));
+    free(flist);
+}
+
+static Type* check_debug_call(Node* node) {
+    if (!node->args) {
+        error_node(node, "`debug`には出力する値が1個以上必要です");
+        return &ty_unknown;
+    }
+    // 引数を切り離して検査する
+    int nargs = 0;
+    for (Node* a = node->args; a; a = a->next) nargs++;
+    Node** args = malloc(sizeof(Node*) * nargs);
+    Type** arg_types = malloc(sizeof(Type*) * nargs);
+    bool* is_lit = malloc(sizeof(bool) * nargs);
+    int idx = 0;
+    for (Node* a = node->args; a;) {
+        Node* nx = a->next;
+        a->next = NULL;
+        args[idx] = a;
+        is_lit[idx] = is_debug_literal(a);
+        idx++;
+        a = nx;
+    }
+    for (int i = 0; i < nargs; i++) {
+        arg_types[i] = check_node(args[i]);
+        reject_void_value(args[i], arg_types[i]);
+        if (arg_types[i]->kind == TY_UNKNOWN) {
+            error_node(args[i], "型が分からない値は debug できません");
+        }
+    }
+    if (!spell_debug_mode) {
+        // submit モード: 型検査だけ行い、呼び出しと引数の評価は省略する
+        Node* prev = NULL;
+        for (int i = 0; i < nargs; i++) {
+            if (prev) prev->next = args[i];
+            else node->args = args[i];
+            prev = args[i];
+        }
+        node->debug_call = true;
+        free(args);
+        free(arg_types);
+        free(is_lit);
+        return &ty_void;
+    }
+    node->args = NULL;
+    Node* head = NULL;
+    Node** tail = &head;
+    Class* active[16];
+    for (int i = 0; i < nargs; i++) {
+        if (i > 0) emit_stmt(&tail, make_eprint_lit("  ", 2, node->tok));
+        if (!is_lit[i] && args[i]->debug_label && args[i]->debug_label_len > 0) {
+            emit_stmt(&tail, make_eprint_lit(args[i]->debug_label, args[i]->debug_label_len, node->tok));
+            emit_stmt(&tail, make_eprint_lit(" = ", 3, node->tok));
+        }
+        debug_emit_value(args[i], arg_types[i], node->tok, &tail, active, 0);
+    }
+    emit_stmt(&tail, make_eprint_lit("\n", 1, node->tok));
+    free(args);
+    free(arg_types);
+    free(is_lit);
+    node->kind = ND_BLOCK;
+    node->body = head;
+    node->type = &ty_void;
+    return &ty_void;
+}
+
 // 位置引数が2個以上、または名前つき引数（sep / end）がある
 // 組み込み print の呼び出し。各値を文字列化して print_str で
 // 出し、値の間には sep（既定は空白1文字）、最後には end
@@ -5622,8 +6161,9 @@ static Type* check_print_multi(Node* node) {
         int end_off = -1;
         for (int i = 0; i < nargs; i++) {
             val_offs[i] = tc_temp_slot();
-            val_is_iarr[i] = arg_types[i]->kind == TY_ARRAY
-                && arg_types[i]->elem && arg_types[i]->elem->kind == TY_INT;
+            val_is_iarr[i] = (arg_types[i]->kind == TY_ARRAY
+                && arg_types[i]->elem && arg_types[i]->elem->kind == TY_INT)
+                || is_2d_array(arg_types[i]);
             Node* asg;
             if (val_is_iarr[i]) {
                 asg = tc_slot_assign(val_offs[i], bind_copy(args[i], arg_types[i]),
@@ -5655,9 +6195,14 @@ static Type* check_print_multi(Node* node) {
                 *tail = sep_stmt;
                 tail = &sep_stmt->next;
             }
-            Node* stmt = val_is_iarr[i]
-                ? print_int_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok))
-                : make_print_str_call(tc_slot_node(val_offs[i], str_ty, args[i]->tok), args[i]->tok);
+            Node* stmt;
+            if (val_is_iarr[i] && is_2d_array(arg_types[i])) {
+                stmt = print_2d_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok), arg_types[i]);
+            } else if (val_is_iarr[i]) {
+                stmt = print_int_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok));
+            } else {
+                stmt = make_print_str_call(tc_slot_node(val_offs[i], str_ty, args[i]->tok), args[i]->tok);
+            }
             *tail = stmt;
             tail = &stmt->next;
         }
@@ -6158,6 +6703,9 @@ static Type* check_funcall(Node* node, Type* expected) {
             return check_print_multi(node);
         }
     }
+    if (node->len == 5 && !memcmp(node->name, "debug", 5) && !callee && !klass) {
+        return check_debug_call(node);
+    }
     // 引数の期待型を先に用意する（引数位置のラムダの型を決めるため）
     Type* expected_list[6] = {};
     if (callee) {
@@ -6274,6 +6822,61 @@ static Type* check_funcall(Node* node, Type* expected) {
                 node->name = "__println";
                 node->len = 9;
             }
+            return &ty_void;
+        }
+        if (is_print && is_2d_array(at)) {
+            Node* head = NULL;
+            Node** tail = &head;
+            emit_stmt(&tail, print_2d_array_stmt(node->args, at));
+            emit_stmt(&tail, make_putchar_call(10, node->tok));
+            node->args = NULL;
+            node->kind = ND_BLOCK;
+            node->body = head;
+            node->type = &ty_void;
+            return &ty_void;
+        }
+        if (is_eprint && is_2d_array(at)) {
+            Token* tok = node->tok;
+            int arr_off = tc_temp_slot();
+            int i_off = tc_temp_slot();
+            Node* head = NULL;
+            Node** tail = &head;
+            emit_stmt(&tail, tc_slot_assign(arr_off, node->args, at, tok));
+            emit_stmt(&tail, tc_slot_assign(i_off, num_node(0, tok), &ty_int, tok));
+            Node* lhead = NULL;
+            Node** ltail = &lhead;
+            Node* if_nl = create_node(ND_IF);
+            if_nl->cond = bool_binop_typed(OP_LT, num_node(0, tok), tc_slot_node(i_off, &ty_int, tok), tok);
+            if_nl->then = make_eprint_lit("\n", 1, tok);
+            if_nl->tok = tok;
+            if_nl->type = &ty_void;
+            emit_stmt(&ltail, if_nl);
+            Node* row_idx = create_node(ND_INDEX);
+            row_idx->left_child = tc_slot_node(arr_off, at, tok);
+            row_idx->right_child = tc_slot_node(i_off, &ty_int, tok);
+            row_idx->type = at->elem;
+            row_idx->tok = tok;
+            emit_stmt(&ltail, make_eprint_str_call(print_value_conv_expr(row_idx, at->elem), tok));
+            emit_stmt(&ltail, tc_slot_assign(i_off,
+                int_binop_typed(OP_ADD, tc_slot_node(i_off, &ty_int, tok), num_node(1, tok), tok),
+                &ty_int, tok));
+            Node* lblk = create_node(ND_BLOCK);
+            lblk->body = lhead;
+            lblk->type = &ty_void;
+            lblk->tok = tok;
+
+            Node* loop = create_node(ND_WHILE);
+            loop->cond = bool_binop_typed(OP_LT, tc_slot_node(i_off, &ty_int, tok),
+                make_array_len_node(tc_slot_node(arr_off, at, tok), tok), tok);
+            loop->then = lblk;
+            loop->tok = tok;
+            loop->type = &ty_void;
+            emit_stmt(&tail, loop);
+            emit_stmt(&tail, make_eprint_lit("\n", 1, tok));
+            node->args = NULL;
+            node->kind = ND_BLOCK;
+            node->body = head;
+            node->type = &ty_void;
             return &ty_void;
         }
         if (is_print && at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {

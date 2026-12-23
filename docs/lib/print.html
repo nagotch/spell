@@ -118,8 +118,8 @@
   <figcaption>シグネチャ</figcaption>
 <pre>print(x, ..., sep=s, end=e)</pre>
 </figure>
-<p>値を文字列化して標準出力へ出す組み込みです。複数の値を渡すと、<code>sep</code>（既定は空白1文字）でつなぎます。最後に <code>end</code>（既定は改行）を出します。</p>
-<p>文字列化の規則: 文字列はそのまま、数値は10進、<code>bool</code> は <code>true</code> / <code>false</code>、配列は要素を空白区切り（入れ子も平らに）、クラスは <code>__str__</code> の結果です。<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラーになります。</p>
+<p>提出用に値を文字列化して標準出力へ出す組み込みです。複数の値を渡すと、<code>sep</code>（既定は空白1文字）でつなぎます。最後に <code>end</code>（既定は改行）を出します。</p>
+<p>文字列化の規則: 文字列はそのまま、数値は10進、<code>bool</code> は <code>true</code> / <code>false</code>、1次元配列は要素を空白区切り、2次元配列は1行ずつ改行区切り、クラスは <code>__str__</code> の結果です。<code>__str__</code> の無い型（<code>Range</code>、<code>Dict</code> など）はエラーになります。構造を見ながら確認したいときは <code>debug(...)</code> を使います。</p>
 <figure class="code">
   <figcaption>例 — いろいろな値の出力</figcaption>
 <pre>print(42)

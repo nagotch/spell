@@ -114,6 +114,45 @@ static Node* parse_print_args(Node* node) {
     return result;
 }
 
+// debug() 呼び出し専用の引数リスト。各引数のソース上の範囲を
+// debug_label / debug_label_len に控えて、`変数 = 値` 形式で出す
+static Node* parse_debug_args(void) {
+    expr_depth++;
+    int saved_suite = suite_lambda_ctx;
+    suite_lambda_ctx = SUITE_CTX_CALL_ARG;
+    Node* result;
+    if (consume(")")) {
+        result = NULL;
+    } else {
+        Node head;
+        head.next = NULL;
+        Node* cur = &head;
+        bool saved = suppress_multi;
+        suppress_multi = true;
+        do {
+            Token* start_tok = token;
+            Node* arg = expr();
+            Token* end_tok = token->prev;
+            if (start_tok && end_tok && start_tok->str) {
+                long start_pos = token_start(start_tok);
+                long end_pos = token_end(end_tok);
+                if (end_pos > start_pos) {
+                    arg->debug_label = start_tok->str;
+                    arg->debug_label_len = (int)(end_pos - start_pos);
+                }
+            }
+            cur->next = arg;
+            cur = cur->next;
+        } while (consume(","));
+        suppress_multi = saved;
+        expect(")");
+        result = head.next;
+    }
+    suite_lambda_ctx = saved_suite;
+    expr_depth--;
+    return result;
+}
+
 // `>>` 文の代入対象を1つ読む。対象の解析中はカンマ区切りの複数代入
 // （a, b = ...）と誤認しないよう suppress_multi を立てる。対象の形は
 // 単独形の `>>` と同じ（識別子・添字・メンバー）で、束縛まで行う
@@ -749,6 +788,8 @@ static Node* primary() {
         // print だけは名前つき引数（sep / end）を読み分ける
         if (ident_token->len == 5 && !memcmp(ident_token->str, "print", 5)) {
             node->args = parse_print_args(node);
+        } else if (ident_token->len == 5 && !memcmp(ident_token->str, "debug", 5)) {
+            node->args = parse_debug_args();
         } else {
             node->args = parse_args();
         }
