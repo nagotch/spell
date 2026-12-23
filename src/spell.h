@@ -122,6 +122,7 @@ typedef union {
 #define MAX_TPARAMS 16
 // 関数・メソッドの引数配列の容量（System V AMD64 ABI で 7 個目以降はスタック渡し）
 #define MAX_PARAMS 32
+enum { ESCAPE_NO, ESCAPE_RETURN, ESCAPE_YES };
 
 typedef enum {
     TY_UNKNOWN,
@@ -942,6 +943,7 @@ struct Node {
     // このブロックを配列リテラルと同じ「フレッシュな生成子」と
     // して扱い、束縛コピーで包まない（所有は受け手へ移る）
     bool comp_block;
+    bool result_unused; // 文として置かれ、値が捨てられる呼び出し
     // Range analysis metadata survives comprehension reduction fusion.
     bool proof_comp_expr;
     bool proof_comp_iter;
@@ -1121,7 +1123,8 @@ struct Function {
     DropVar* drop_vars;
     // アドレス引数が関数の外へ逃げるか（エスケープ要約）。
     // 呼び出し側の汚染判定が使う。後段解析が固定点で求める
-    bool param_escape[MAX_PARAMS];
+    // ESCAPE_NO / ESCAPE_RETURN（戻り値としてだけ外へ出る） / ESCAPE_YES
+    unsigned char param_escape[MAX_PARAMS];
     // 戻り値の所有が呼び出し側へ移転するか（returns_owned
     // 要約）。全ての return 経路が、構築か returns_owned 呼び出し
     // 由来の値を、その値が関数内のどこでもエスケープ事象を受けずに

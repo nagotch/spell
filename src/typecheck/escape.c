@@ -94,7 +94,8 @@ bool call_addr_escapes(Node* call, int idx) {
     if (pi < 0 || pi >= MAX_PARAMS) {
         return true;
     }
-    return fn->param_escape[pi];
+    int esc = fn->param_escape[pi];
+    return esc == ESCAPE_YES || (esc == ESCAPE_RETURN && !call->result_unused);
 }
 
 // ---- エスケープ要約 ----
@@ -106,8 +107,8 @@ bool call_addr_escapes(Node* call, int idx) {
 // 型不明の引数に渡れば、そこでデリファレンス可能な住所として
 // 扱われうるため、連鎖は全部たどる）
 
-// 式が、追跡中のスロットの値そのもの（± int の演算と ND_COPY 越し
-// を含む）か
+// 式が、追跡中のスロットの値そのもの（± int の演算越しを含む）か。
+// ND_COPY は必ず独立した複製を作るので、元の値はそこで止まる
 static bool is_tracked_value(Node* e, IntSet* slots) {
     if (!e) {
         return false;
@@ -115,8 +116,7 @@ static bool is_tracked_value(Node* e, IntSet* slots) {
     if (e->kind == ND_LVAR) {
         return iset_has(slots, e->offset);
     }
-    if (e->kind == ND_COPY
-            || (e->kind == ND_RANGESUM && e->val == 3)) {
+    if (e->kind == ND_RANGESUM && e->val == 3) {
         return is_tracked_value(e->left_child, slots);
     }
     if (e->kind == ND_BINOP && (e->op.binop == OP_ADD || e->op.binop == OP_SUB)) {
@@ -130,6 +130,7 @@ typedef struct {
     IntSet* aliases;    // アドレスを保持するスロット（対象から伝播）
     bool escaped;       // 逃げが見つかった
     bool grew;          // 別名が増えた
+    bool skip_return;   // return による逃げを数えない
 } SummaryScan;
 
 static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos);
@@ -214,7 +215,7 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
             return;
         }
         case ND_RETURN:
-            summary_scan_expr(e->left_child, sc, true);
+            summary_scan_expr(e->left_child, sc, !sc->skip_return);
             return;
         case ND_NEWARRAY:
             // [fill; n] の fill は全スロットで共有される格納
@@ -247,8 +248,10 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
             summary_scan_place(e->left_child, sc);
             return;
         case ND_ARRAY:
-            // リテラルの要素はヒープの配列へ格納される
-            for (Node* el = e->body; el; el = el->next) {
+        case ND_TUPLE:
+        case ND_ENUM_MAKE:
+            // 要素・成分・ペイロードは値の中へ格納され、値ごと外へ出うる
+            for (Node* el = e->kind == ND_ARRAY ? e->body : e->args; el; el = el->next) {
                 summary_scan_expr(el, sc, true);
             }
             return;
@@ -308,9 +311,9 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
     }
 }
 
-// fn の第 pi 引数についてエスケープ要約を求める
-static void compute_param_escape(Function* fn, int pi) {
+static bool param_escapes(Function* fn, int pi, bool skip_return) {
     SummaryScan sc;
+    sc.skip_return = skip_return;
     sc.aliases = NULL;
     sc.escaped = false;
     sc.grew = false;
@@ -320,17 +323,54 @@ static void compute_param_escape(Function* fn, int pi) {
         sc.escaped = false;
         summary_scan_list(fn->body, &sc);
     } while (sc.grew && !sc.escaped);
-    fn->param_escape[pi] = sc.escaped;
     while (sc.aliases) {
         IntSet* s = sc.aliases;
         sc.aliases = s->next;
         free(s);
+    }
+    return sc.escaped;
+}
+
+// fn の第 pi 引数についてエスケープ要約を求める
+static int compute_param_escape(Function* fn, int pi) {
+    if (!param_escapes(fn, pi, false)) {
+        return ESCAPE_NO;
+    }
+    return param_escapes(fn, pi, true) ? ESCAPE_YES : ESCAPE_RETURN;
+}
+
+// 文の位置にある呼び出しに印を付ける。知らない形には入らない
+static void mark_unused_results(Node* n) {
+    for (; n; n = n->next) {
+        switch (n->kind) {
+            case ND_FUNCALL:
+            case ND_MCALL:
+                n->result_unused = true;
+                break;
+            case ND_BLOCK:
+                if (!n->comp_block) {
+                    mark_unused_results(n->body);
+                }
+                break;
+            case ND_IF:
+            case ND_WHILE:
+                mark_unused_results(n->then);
+                mark_unused_results(n->els);
+                break;
+            default:
+                break;
+        }
     }
 }
 
 static void compute_ret_owned(Function* prog);
 
 void compute_summaries(Function* prog) {
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            mark_unused_results(fn->body);
+        }
+    }
     bool changed = true;
     while (changed) {
         changed = false;
@@ -339,11 +379,12 @@ void compute_summaries(Function* prog) {
                 continue;
             }
             for (int pi = 0; pi < fn->nparams && pi < MAX_PARAMS; pi++) {
-                if (fn->param_escape[pi]) {
+                if (fn->param_escape[pi] == ESCAPE_YES) {
                     continue;
                 }
-                compute_param_escape(fn, pi);
-                if (fn->param_escape[pi]) {
+                int esc = compute_param_escape(fn, pi);
+                if (esc > fn->param_escape[pi]) {
+                    fn->param_escape[pi] = esc;
                     changed = true;
                 }
             }
@@ -367,7 +408,7 @@ static bool construction_is_generation(Node* e) {
         return false;
     }
     if (e->func) {
-        return !e->func->param_escape[0];
+        return e->func->param_escape[0] == ESCAPE_NO;
     }
     // func が記録されていない構築は、check_construct が func に
     // __init__ を記録する作り上、__init__ を持たないクラスの構築
@@ -542,12 +583,13 @@ static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos) {
             owned_scan_expr(e->left_child, sc, true);
             owned_scan_expr(e->right_child, sc, false);
             return;
-        case ND_ARRAY: {
-            for (Node* a = e->body; a; a = a->next) {
+        case ND_ARRAY:
+        case ND_TUPLE:
+        case ND_ENUM_MAKE:
+            for (Node* a = e->kind == ND_ARRAY ? e->body : e->args; a; a = a->next) {
                 owned_scan_expr(a, sc, true);
             }
             return;
-        }
         case ND_LAMBDA: {
             for (Capture* cap = e->captures; cap; cap = cap->next) {
                 if (!cap->src_is_env

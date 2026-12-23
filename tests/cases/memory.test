@@ -346,3 +346,130 @@ __rt_spell_arena_alloc
 --- out
 99990000
 
+=== drop-property-self
+# self を返すプロパティ越しの返却で、先に解放しない
+--- run
+class C:
+    v: [int]
+    def __init__(self, n: int):
+        self.v = [n] * 4
+    #[property]
+    def me(self) -> C:
+        return self
+    def me2(self) -> C:
+        return self
+
+def f(n: int) -> C:
+    c = C(n)
+    return c.me
+def g(n: int) -> C:
+    c = C(n)
+    return c.me2()
+
+p = f(7)
+q = f(8)
+r = g(9)
+z = [5, 5, 5, 5]
+print(p.v, q.v, r.v, z)
+--- out
+7 7 7 7 8 8 8 8 9 9 9 9 5 5 5 5
+
+=== drop-str-in-tuple-and-enum
+# タプル・enum に入れて返した str を、呼び出し側の文末で解放しない
+--- run
+enum E: A(str) | B;
+def mk(s: str) -> E:
+    return A(s)
+def show(e: E) -> str:
+    match e:
+        case A(s):
+            return s
+        case B:
+            return "none"
+s = "abcdefgh"
+e = mk(s[1:])
+o = mk(s[2:])
+print(show(e), show(o))
+def g(s: str) -> [(int, str)]:
+    return [(1, s)]
+w = g(s[3:])
+z = g(s[4:])
+print(w[0][1], z[0][1])
+--- out
+bcdefgh cdefgh
+defgh efgh
+
+=== drop-object-in-tuple
+# タプルに入れて保存したインスタンスを、関数の終わりに解放しない
+--- run
+glob: [(K, int)] = []
+enum E: A(str) | B;
+class K:
+    s: [int]
+    def __init__(self, n: int):
+        self.s = [n] * 5
+def f(n: int) -> (str, int):
+    s = "ab" * n
+    return (s, n)
+def g(n: int) -> E:
+    s = "cd" * n
+    return A(s)
+def h(n: int) -> K:
+    rw glob
+    k = K(n)
+    t = (k, 1)
+    glob.append(t)
+    return k
+def h2(n: int):
+    rw glob
+    k = K(n)
+    u = (k, 1)
+    glob.append(u)
+def run():
+    x = f(3)
+    y = f(4)
+    e = g(3)
+    e2 = g(4)
+    print(x[0], y[0])
+    match e:
+        case A(s):
+            print(s)
+        case B:
+            print("b")
+    h(3)
+    k = h(4)
+    h2(5)
+    h2(6)
+    z = [9] * 5
+    for p, q in glob:
+        print(p.s)
+run()
+--- out
+ababab abababab
+cdcdcd
+3 3 3 3 3
+4 4 4 4 4
+5 5 5 5 5
+6 6 6 6 6
+
+=== drop-chain-temporaries
+# 連鎖の途中の一時配列・内包表記の反復元・容器のバッファを文ごとに解放する。
+# どれか1つでも漏れると 160MB を超える
+--- run
+a = [i for i in 100000]
+q = Deque<int>()
+t = 0
+for k in 200:
+    t = a.map(_ + 1).filter(_ > 3).sum
+    t += k + a.rev.cumsum.len + [x + 1 for x in a.rev].len
+    q = Deque<int>()
+    h = Heap<int>()
+    for i in 10000:
+        q <- i
+        h <- i
+    t += h.len
+print(t)
+--- ulimit-v 100000
+--- out
+5000260193
+

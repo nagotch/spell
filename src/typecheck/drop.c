@@ -1155,6 +1155,7 @@ static bool proj_result_keeps_base(Type* t) {
 }
 
 static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always);
+static void hoist_reset_stmt(TempHoist* th);
 
 // ノードの鎖（引数・要素など）を辿り、各要素を置き換える
 static void hoist_chain(Node** headp, TempHoist* th, bool escape, bool always) {
@@ -1168,6 +1169,39 @@ static void hoist_chain(Node** headp, TempHoist* th, bool escape, bool always) {
             *cur = r;
         }
     }
+}
+
+static Node* hoist_stmt(Node* s, TempHoist* th);
+
+// 値を持つブロック（内包表記とその集約融合）の中の一時値を退避する。
+// 反復元は後続のループが読み続けるので、ブロックの終わりに解放する。
+// 最後の文はブロックの値なので触らない
+static void hoist_value_block(Node* block, TempHoist* th) {
+    TempHoist saved = *th;
+    DropVar* drops = NULL;
+    for (Node** cur = &block->body; *cur && (*cur)->next; cur = &(*cur)->next) {
+        Node* s = *cur;
+        Node* next = s->next;
+        hoist_reset_stmt(th);
+        if (s->kind == ND_ASSIGN) {
+            th->stash_in_place = true;
+            th->drops = drops;
+            s->right_child = hoist_expr(s->right_child, th, true, true);
+            drops = th->drops;
+        } else {
+            s = hoist_stmt(s, th);
+        }
+        s->next = next;
+        *cur = s;
+    }
+    DropVar** tail = &block->scope_drops;
+    while (*tail) {
+        tail = &(*tail)->next;
+    }
+    *tail = drops;
+    saved.next_offset = th->next_offset;
+    saved.changed = th->changed;
+    *th = saved;
 }
 
 // 式の中の一時値を退避する。escape はこの式の値が所有の移る
@@ -1373,9 +1407,8 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             // 内包表記そのものは一時値として扱える
             break;
         case ND_BLOCK:
-            // 内包表記の書き換えブロックは中に入らないが、それ
-            // 自体は一時値として扱える。通常のブロック
-            // は従来どおり文の形として hoist_stmt に任せる
+            // 内包表記の書き換えブロックは、それ自体も一時値になる
+            hoist_value_block(e, th);
             if (e->comp_block) {
                 break;
             }
@@ -1467,8 +1500,6 @@ static Node* hoist_wrap(TempHoist* th, Node* s) {
     hoist_reset_stmt(th);
     return w;
 }
-
-static Node* hoist_stmt(Node* s, TempHoist* th);
 
 static Node* hoist_stmt_list(Node* head, TempHoist* th) {
     Node* new_head = head;
@@ -2496,6 +2527,14 @@ void run_lastuse_move_pass(Function* prog) {
 //   2. 境界ボックス解析・エスケープ要約・汚染解析
 //   3. 一時値退避・Drop 注釈・ブロック終了ドロップ確定
 //   4. 最終使用ムーブパス（run_lastuse_move_pass）
+// 括弧なしのプロパティ呼び出しを通常のメソッド呼び出しへ揃える
+static void property_to_mcall(Node* n, void* ctx) {
+    (void)ctx;
+    if (n->kind == ND_MEMBER && n->func) {
+        n->kind = ND_MCALL;
+    }
+}
+
 void drop_analysis(Function* prog) {
     // 状態を作り直す（同一プロセスで複数回コンパイルされても、
     // 前のソースの判定が残らないように）
@@ -2524,7 +2563,10 @@ void drop_analysis(Function* prog) {
             free(g);
         }
         for (int i = 0; i < MAX_PARAMS; i++) {
-            fn->param_escape[i] = false;
+            fn->param_escape[i] = ESCAPE_NO;
+        }
+        if (fn_body_checked(fn)) {
+            walk_scope_nodes(fn->body, property_to_mcall, NULL);
         }
     }
     run_implicit_borrow_pass(prog);
