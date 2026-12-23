@@ -504,17 +504,22 @@ static Val walk(Scan* s, Node* n) {
 }
 
 // fn の要約を更新し、要約が変わったら真を返す
-static bool summarize(Function* fn) {
+static bool summarize(Function* fn, Val* vals, unsigned char* addr0,
+                      unsigned char* addr1, Node** borrowed) {
     unsigned before0 = fn->prop_w0, before1 = fn->prop_w1, before_v = fn->prop_v;
     Val before_ret = fn->prop_ret;
     bool changed = true;
+    memset(vals, 0, (size_t)NSLOTS * sizeof(Val));
+    memset(addr0, 0, NSLOTS);
+    memset(addr1, 0, NSLOTS);
+    memset(borrowed, 0, (size_t)NSLOTS * sizeof(Node*));
     Scan s = {0};
     s.fn = fn;
     s.out = fn;
-    s.vals = calloc(NSLOTS, sizeof(Val));
-    s.addr0 = calloc(NSLOTS, 1);
-    s.addr1 = calloc(NSLOTS, 1);
-    s.borrowed = calloc(NSLOTS, sizeof(Node*));
+    s.vals = vals;
+    s.addr0 = addr0;
+    s.addr1 = addr1;
+    s.borrowed = borrowed;
     s.changed = &changed;
     for (int i = 0; i < fn->nparams && i < NPARAMS; i++) {
         s.vals[slot_of(layout_param_offset(i))] = SAME(i);
@@ -523,10 +528,6 @@ static bool summarize(Function* fn) {
         changed = false;
         walk_chain(&s, fn->body);
     }
-    free(s.vals);
-    free(s.addr0);
-    free(s.addr1);
-    free(s.borrowed);
     return before0 != fn->prop_w0 || before1 != fn->prop_w1
         || before_v != fn->prop_v || before_ret != fn->prop_ret;
 }
@@ -543,15 +544,23 @@ void property_analysis(Function* prog) {
     if (!needed) {
         return;
     }
+    Val* vals = calloc(NSLOTS, sizeof(Val));
+    unsigned char* addr0 = calloc(NSLOTS, 1);
+    unsigned char* addr1 = calloc(NSLOTS, 1);
+    Node** borrowed = calloc(NSLOTS, sizeof(Node*));
     bool changed = true;
     while (changed) {
         changed = false;
         for (Function* fn = prog; fn; fn = fn->next) {
-            if (fn_body_checked(fn) && summarize(fn)) {
+            if (fn_body_checked(fn) && summarize(fn, vals, addr0, addr1, borrowed)) {
                 changed = true;
             }
         }
     }
+    free(vals);
+    free(addr0);
+    free(addr1);
+    free(borrowed);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->attr_property && !fn->from_prelude && ((fn->prop_w0 | fn->prop_w1) & 1)) {
             error_at(token_start(fn->name_tok), token_end(fn->name_tok),

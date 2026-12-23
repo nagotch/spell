@@ -1093,6 +1093,7 @@ struct InlineLocal {
 
 struct Function {
     Function* next;
+    Function* name_next; // 名前索引の同じバケツの次の定義
     char* name;
     int len;
     Node* body;
@@ -1452,6 +1453,12 @@ bool field_tuple_inline(const Field* field);
 bool capture_tuple_inline(const Capture* capture);
 int copy_depth(Type* t);
 Function* find_plain_function(Function* prog, const char* name, int len);
+// 関数一覧の名前索引。型検査以降の名前引きが一覧全体を走査しないためのもの。
+// 一覧へ足したら fn_index_add、一覧から外したら fn_index_build で作り直す。
+// 同名の定義は一覧と同じ順に並ぶ（末尾以外への挿入は固有名の関数だけ）
+void fn_index_build(Function* prog);
+void fn_index_add(Function* fn);
+Function* fn_index_bucket(const char* name, int len);
 void codegen(Function* prog);
 char* peephole_asm(char* src);
 char* asm_shorten_labels(char* src);

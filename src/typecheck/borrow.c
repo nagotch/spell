@@ -346,6 +346,17 @@ bool is_borrow_local(Function* fn, int offset) {
     return false;
 }
 
+void mark_borrow_locals(Function* fn, bool* bad, int max_slots) {
+    for (BorrowVar* b = borrow_vars; b; b = b->next) {
+        if (!b->is_global && b->fn == fn) {
+            int slot = layout_frame_slot_index(b->offset);
+            if (slot >= 1 && slot < max_slots && layout_frame_slot_offset(slot) == b->offset) {
+                bad[slot] = true;
+            }
+        }
+    }
+}
+
 bool is_borrow_global(char* name, int len) {
     for (BorrowVar* b = borrow_vars; b; b = b->next) {
         if (b->is_global && b->len == len && !memcmp(b->name, name, len)) {

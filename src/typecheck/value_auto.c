@@ -93,6 +93,7 @@ static Node* va_mcall0(Node* recv, const char* name, int len, Token* tok) {
 static void append_function(Function* fn) {
     if (!functions) {
         functions = fn;
+        fn_index_build(fn);
         return;
     }
     Function* tail = functions;
@@ -100,6 +101,7 @@ static void append_function(Function* fn) {
         tail = tail->next;
     }
     tail->next = fn;
+    fn_index_add(fn);
 }
 
 static bool class_is_from_prelude(Class* klass) {
@@ -151,7 +153,7 @@ static int collect_fields_decl_order(Class* klass, Field** out, int max_fields) 
 }
 
 static bool has_any_method(Class* klass, const char* name, int len) {
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)) {
             return true;
         }
@@ -160,7 +162,7 @@ static bool has_any_method(Class* klass, const char* name, int len) {
 }
 
 static bool has_unary_method(Class* klass, const char* name, int len) {
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (fn->klass == klass && fn->len == len && !memcmp(fn->name, name, len)
                 && fn->nparams == 1) {
             return true;
@@ -170,7 +172,7 @@ static bool has_unary_method(Class* klass, const char* name, int len) {
 }
 
 static bool has_self_binary_method(Class* klass, const char* name, int len) {
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
         if (fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)
                 || fn->nparams != 2) {
             continue;
@@ -184,7 +186,7 @@ static bool has_self_binary_method(Class* klass, const char* name, int len) {
 }
 
 static Function* find_matching_init(Class* klass, Field** fields, int nfields) {
-    for (Function* fn = functions; fn; fn = fn->next) {
+    for (Function* fn = fn_index_bucket("__init__", 8); fn; fn = fn->name_next) {
         if (fn->klass != klass || fn->len != 8 || memcmp(fn->name, "__init__", 8)) {
             continue;
         }

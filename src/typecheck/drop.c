@@ -2284,11 +2284,7 @@ static void bbox_scan_function(Function* fn, BboxSlotScan* sc) {
     for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
         bbox_mark_bad(sc, dv->offset);
     }
-    for (int slot = 1; slot < 1024; slot++) {
-        if (is_borrow_local(fn, layout_frame_slot_offset(slot))) {
-            sc->bad[slot] = true;
-        }
-    }
+    mark_borrow_locals(fn, sc->bad, 1024);
     bbox_scan_list(fn->body, sc);
 }
 

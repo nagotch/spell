@@ -840,9 +840,47 @@ int copy_depth(Type* t) {
     return depth > 0 ? depth - 1 : 0;
 }
 
+#define FN_BUCKETS 4096
+static Function* fn_heads[FN_BUCKETS];
+static Function* fn_tails[FN_BUCKETS];
+static Function* fn_indexed;
+
+static unsigned fn_hash(const char* name, int len) {
+    unsigned h = 2166136261u;
+    for (int i = 0; i < len; i++) {
+        h = (h ^ (unsigned char)name[i]) * 16777619u;
+    }
+    return h % FN_BUCKETS;
+}
+
+void fn_index_add(Function* fn) {
+    unsigned h = fn_hash(fn->name, fn->len);
+    fn->name_next = NULL;
+    if (fn_heads[h]) {
+        fn_tails[h]->name_next = fn;
+    } else {
+        fn_heads[h] = fn;
+    }
+    fn_tails[h] = fn;
+}
+
+void fn_index_build(Function* prog) {
+    memset(fn_heads, 0, sizeof(fn_heads));
+    fn_indexed = prog;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        fn_index_add(fn);
+    }
+}
+
+Function* fn_index_bucket(const char* name, int len) {
+    return fn_heads[fn_hash(name, len)];
+}
+
 // プログラム関数リストからクラスに属さない素の関数を名前で引く
 Function* find_plain_function(Function* prog, const char* name, int len) {
-    for (Function* fn = prog; fn; fn = fn->next) {
+    bool indexed = prog == fn_indexed;
+    for (Function* fn = indexed ? fn_index_bucket(name, len) : prog; fn;
+            fn = indexed ? fn->name_next : fn->next) {
         if (!fn->klass && fn->len == len && !memcmp(fn->name, name, len)) {
             return fn;
         }
