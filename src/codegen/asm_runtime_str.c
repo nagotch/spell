@@ -248,6 +248,41 @@ void asm_emit_rt_str_upper(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+// rdi = self (str), rsi = lo, rdx = hi。境界は 0 <= lo <= hi <= self.len。
+void asm_emit_rt_str_slice(void) {
+    Class* str_class = find_class("str", 3);
+    int header = layout_array_header_bytes();
+    int chars_off = str_class->fields->offset;
+    int no_copy = cg_new_label();
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレスと24バイトの作業領域
+    printf("%s:\n", builtin_rt_name(BUILTIN_STR_SLICE));
+    printf("sub rsp, 24\n");
+    printf("mov rdi, [rdi+%d]\n", chars_off);
+    printf("sub rdx, rsi\n");
+    printf("add rsi, rdi\n");
+    printf("mov [rsp], rsi\n");
+    printf("mov [rsp+8], rdx\n");
+    printf("lea rdi, [rdx+%d]\n", header);
+    cg_emit_rt_call("malloc");
+    printf("mov rdx, [rsp+8]\n");
+    emit_array_header_init("rax", "rdx", "rdx");
+    printf("add rax, %d\n", header);
+    printf("mov [rsp+16], rax\n");
+    printf("test rdx, rdx\n");
+    printf("je .L%d\n", no_copy);
+    printf("mov rdi, rax\n");
+    printf("mov rsi, [rsp]\n");
+    cg_emit_rt_call("memcpy");
+    printf(".L%d:\n", no_copy);
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+16]\n");
+    printf("mov [rax+%d], rcx\n", chars_off);
+    printf("add rsp, 24\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 // 純粋な補間式の評価後に、各 int をスタック上で一度だけ桁取りする。
 // リテラルと int.__str__ が 0 に返す共有 str は実行時の内容を読む。
 // 合計長が決まったら、最終 str が所有する配列へ各部品をまとめて写す。

@@ -2864,6 +2864,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
         case BUILTIN_STR_LT: return "__rt_spell_str_lt";
         case BUILTIN_STR_UPPER: return "__rt_spell_str_upper";
+        case BUILTIN_STR_SLICE: return "__rt_spell_str_slice";
     }
     return NULL;
 }
@@ -3250,20 +3251,25 @@ static bool str_method(Function* fn, const char* name) {
 
 // 到達性解析と生成の両方で同じ条件を使う。リテラルの評価は共有
 // インスタンスのアドレスを読むだけなので、左右どちらでも省ける。
-static Node* char_compare_getitem(Node* node, unsigned char* byte, bool* unequal) {
+static Node* char_compare_getitem(Node* node, unsigned char* byte, const char** setcc) {
     if (!cg_char_compare_field || node->kind != ND_MCALL || node->fstr_parts
             || !node->args || node->args->next) {
         return NULL;
     }
-    *unequal = str_method(node->func, "__ne__");
-    if (!*unequal && !str_method(node->func, "__eq__")) {
+    bool is_eq = str_method(node->func, "__eq__");
+    bool is_ne = !is_eq && str_method(node->func, "__ne__");
+    bool is_lt = !is_eq && !is_ne && str_method(node->func, "__lt__");
+    bool is_le = !is_eq && !is_ne && !is_lt && str_method(node->func, "__le__");
+    if (!is_eq && !is_ne && !is_lt && !is_le) {
         return NULL;
     }
     Node* literal = node->args;
     Node* get = node->left_child;
+    bool swapped = false;
     if (get->kind == ND_FUNCALL && get->lit_id > 0) {
         literal = get;
         get = node->args;
+        swapped = true;
     }
     if (literal->kind != ND_FUNCALL || literal->lit_id <= 0
             || get->kind != ND_MCALL || !str_method(get->func, "__getitem__")
@@ -3277,6 +3283,15 @@ static Node* char_compare_getitem(Node* node, unsigned char* byte, bool* unequal
         return NULL;
     }
     *byte = (unsigned char)bytes[0];
+    if (is_eq) {
+        *setcc = "sete";
+    } else if (is_ne) {
+        *setcc = "setne";
+    } else if (is_lt) {
+        *setcc = swapped ? "seta" : "setb";
+    } else {
+        *setcc = swapped ? "setae" : "setbe";
+    }
     return get;
 }
 
@@ -3363,8 +3378,8 @@ static void gen_mcall(Node* node) {
         return;
     }
     unsigned char byte;
-    bool unequal;
-    Node* get = char_compare_getitem(node, &byte, &unequal);
+    const char* setcc;
+    Node* get = char_compare_getitem(node, &byte, &setcc);
     if (get) {
         Node* base = get->left_child;
         long index;
@@ -3386,7 +3401,7 @@ static void gen_mcall(Node* node) {
             emit_index_bounds(get, get->args);
             printf("cmp byte ptr [rax+rdi], %u\n", (unsigned)byte);
         }
-        printf("%s al\n", unequal ? "setne" : "sete");
+        printf("%s al\n", setcc);
         printf("movzx rax, al\n");
         emit_push("rax");
         return;
@@ -3403,7 +3418,7 @@ static void gen_mcall(Node* node) {
     if (extra == 0) {
         emit_pop("rdi");
     }
-    if (node->builtin == BUILTIN_INT_ARRAY_SLICE) {
+    if (node->builtin == BUILTIN_INT_ARRAY_SLICE || node->builtin == BUILTIN_STR_SLICE) {
         char* rt = builtin_rt_name(node->builtin);
         emit_call(new_label(), NULL, (int)strlen(rt), rt);
         if (extra > 0) {
@@ -5303,6 +5318,9 @@ static void emit_runtime_helpers(int used) {
     if (used & (1 << BUILTIN_INT_ARRAY_SLICE)) {
         asm_emit_rt_int_array_slice();
     }
+    if (used & (1 << BUILTIN_STR_SLICE)) {
+        asm_emit_rt_str_slice();
+    }
     if (used & (1 << BUILTIN_STR_LT)) {
         asm_emit_rt_str_lt();
     }
@@ -5593,8 +5611,8 @@ static void walk_reachable_node(Node* n) {
         asm_rt_mark_free_array();
     }
     unsigned char byte;
-    bool unequal;
-    Node* get = char_compare_getitem(n, &byte, &unequal);
+    const char* setcc;
+    Node* get = char_compare_getitem(n, &byte, &setcc);
     if (get) {
         walk_reachable(get->left_child);
         walk_reachable(get->args);
@@ -5614,7 +5632,7 @@ static void walk_reachable_node(Node* n) {
             mark_function(find_plain_function(cg_functions, n->name, n->len));
         }
     } else if (n->kind == ND_MCALL && !n->array_repeat_fill) {
-        if (n->builtin == BUILTIN_INT_ARRAY_SLICE) {
+        if (n->builtin == BUILTIN_INT_ARRAY_SLICE || n->builtin == BUILTIN_STR_SLICE) {
             cg_used_builtins |= 1 << n->builtin;
         } else {
             mark_function(mcall_target(n));
