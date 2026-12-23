@@ -2467,6 +2467,7 @@ static bool proj_hash_expr(Node* n) {
         case ND_BINOP:
             switch (n->op.binop) {
                 case OP_ADD: case OP_SUB: case OP_MUL:
+                case OP_WADD: case OP_WSUB: case OP_WMUL:
                 case OP_DIV: case OP_MOD: case OP_POW: case OP_CEILDIV:
                     return proj_hash_expr(n->left_child)
                         && proj_hash_expr(n->right_child);
