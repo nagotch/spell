@@ -3024,6 +3024,8 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_LOWER: return "__rt_spell_str_lower";
         case BUILTIN_STR_JOIN: return "__rt_spell_str_join";
         case BUILTIN_STR_ADD: return "__rt_spell_str_add";
+        case BUILTIN_STR_STARTS_WITH: return "__rt_spell_str_starts_with";
+        case BUILTIN_STR_ENDS_WITH: return "__rt_spell_str_ends_with";
         case BUILTIN_STR_SLICE: return "__rt_spell_str_slice";
     }
     return NULL;
@@ -5882,6 +5884,12 @@ static void emit_runtime_helpers(int used) {
     }
     if (used & (1 << BUILTIN_STR_ADD)) {
         asm_emit_rt_str_add();
+    }
+    if (used & (1 << BUILTIN_STR_STARTS_WITH)) {
+        asm_emit_rt_str_starts_with();
+    }
+    if (used & (1 << BUILTIN_STR_ENDS_WITH)) {
+        asm_emit_rt_str_ends_with();
     }
     if (used & (1 << BUILTIN_INT_ARRAY_SLICE)) {
         asm_emit_rt_int_array_slice();

@@ -459,6 +459,49 @@ void asm_emit_rt_str_add(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+static void emit_rt_str_affix(bool from_end) {
+    int l_true = cg_new_label();
+    int l_false = cg_new_label();
+    int l_single = cg_new_label();
+    int word = layout_word_bytes();
+    printf("%s:\n", from_end ? "__rt_spell_str_ends_with" : "__rt_spell_str_starts_with");
+    printf("mov rdx, [rsi-%d]\n", word);
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", l_true);
+    printf("mov rax, [rdi-%d]\n", word);
+    printf("cmp rax, rdx\n");
+    printf("jb .L%d\n", l_false);
+    if (from_end) {
+        printf("sub rax, rdx\n");
+        printf("add rdi, rax\n");
+    }
+    printf("cmp rdx, 1\n");
+    printf("je .L%d\n", l_single);
+    int saved_depth = cg_set_stack_depth(1); // 戻りアドレス
+    cg_emit_rt_call("memcmp");
+    cg_set_stack_depth(saved_depth);
+    printf("test eax, eax\n");
+    printf("sete al\n");
+    printf("movzx eax, al\n");
+    printf("ret\n");
+    printf(".L%d:\n", l_single);
+    printf("mov al, [rdi]\n");
+    printf("cmp al, [rsi]\n");
+    printf("sete al\n");
+    printf("movzx eax, al\n");
+    printf("ret\n");
+    printf(".L%d:\nmov eax, 1\nret\n", l_true);
+    printf(".L%d:\nxor eax, eax\nret\n", l_false);
+}
+
+void asm_emit_rt_str_starts_with(void) {
+    emit_rt_str_affix(false);
+}
+
+void asm_emit_rt_str_ends_with(void) {
+    emit_rt_str_affix(true);
+}
+
 // rdi = self (str), rsi = lo, rdx = hi。境界は 0 <= lo <= hi <= self.len。
 void asm_emit_rt_str_slice(void) {
     Class* str_class = find_class("str", 3);

@@ -7281,7 +7281,9 @@ static Type* check_funcall(Node* node, Type* expected) {
         return check_construct(node, node->input_klass, arg_types, nargs, NULL);
     }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
-            || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT) {
+            || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT
+            || node->builtin == BUILTIN_STR_STARTS_WITH
+            || node->builtin == BUILTIN_STR_ENDS_WITH) {
         check_node(node->args);
         check_node(node->args->next);
         return node->builtin == BUILTIN_STR_FIND ? &ty_int : bool_type();
@@ -13041,20 +13043,33 @@ static void lower_prelude_str_pair(Function* fn) {
 
     bool is_find = fn->len == 4 && !memcmp(fn->name, "find", 4);
     bool is_lt = fn->len == 6 && !memcmp(fn->name, "__lt__", 6);
-    if (!is_find && !is_lt) {
+    bool is_sw = fn->len == 11 && !memcmp(fn->name, "starts_with", 11);
+    bool is_ew = fn->len == 9 && !memcmp(fn->name, "ends_with", 9);
+    if (!is_find && !is_lt && !is_sw && !is_ew) {
         return;
     }
 
     Token* tok = fn->body->tok;
     Node* call = create_node(ND_FUNCALL);
-    call->name = is_find ? "__rt_spell_str_find" : "__rt_spell_str_lt";
+    if (is_find) {
+        call->name = "__rt_spell_str_find";
+        call->builtin = BUILTIN_STR_FIND;
+    } else if (is_lt) {
+        call->name = "__rt_spell_str_lt";
+        call->builtin = BUILTIN_STR_LT;
+    } else if (is_sw) {
+        call->name = "__rt_spell_str_starts_with";
+        call->builtin = BUILTIN_STR_STARTS_WITH;
+    } else {
+        call->name = "__rt_spell_str_ends_with";
+        call->builtin = BUILTIN_STR_ENDS_WITH;
+    }
     call->len = (int)strlen(call->name);
     call->tok = tok;
-    call->builtin = is_find ? BUILTIN_STR_FIND : BUILTIN_STR_LT;
     Node** arg = &call->args;
     for (int i = 0; i < 2; i++) {
         Node* str = create_node(ND_LVAR);
-        str->name = i == 0 ? "self" : (is_find ? "t" : "o");
+        str->name = i == 0 ? "self" : (is_lt ? "o" : "t");
         str->len = i == 0 ? 4 : 1;
         str->offset = layout_param_offset(i);
         str->tok = tok;

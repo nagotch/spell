@@ -45,6 +45,8 @@ void asm_emit_rt_str_upper(void);
 void asm_emit_rt_str_lower(void);
 void asm_emit_rt_str_join(void);
 void asm_emit_rt_str_add(void);
+void asm_emit_rt_str_starts_with(void);
+void asm_emit_rt_str_ends_with(void);
 void asm_emit_rt_str_slice(void);
 void asm_emit_rt_str_lt(void);
 void asm_emit_rt_print_str(void);
