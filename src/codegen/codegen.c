@@ -2736,10 +2736,9 @@ static void gen_construct(Node* node) {
         return;
     }
     int size = layout_class_instance_bytes(node->klass);
-    int label = new_label();
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", size);
-    emit_call(label, NULL, 6, "calloc");
+    printf("mov rdi, %d\n", size);
+    cg_emit_rt_call("__rt_spell_arena_alloc");
+    asm_rt_mark_arena_alloc();
     printf("mov rdi, rax\n");
     if (staged) {
         gen_call_args(node->args, args_cnt, 1, NULL);

@@ -62,6 +62,8 @@ void asm_emit_rangesum_runtime_helpers(bool used_rangesum,
 void asm_rt_mem_reset(void);
 void asm_rt_mark_copy_array(void);
 void asm_rt_mark_free_array(void);
+void asm_rt_mark_arena_alloc(void);
+bool asm_rt_used_arena_alloc(void);
 void emit_free_array_call(int depth);
 void emit_free_inst_call(Class* klass);
 void emit_copy_tuple_call(Type* t, int category);
