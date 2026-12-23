@@ -2452,6 +2452,29 @@ static void gen_unpack_len(Node* node) {
     emit_push("rax");
 }
 
+static void emit_newarray_clamp_len(void) {
+    // 負の長さは空配列として扱う（そのまま確保サイズの計算へ入れると
+    // ヘッダの書き込みが確保領域を超えるため）
+    printf("xor ecx, ecx\n");
+    printf("test rax, rax\n");
+    printf("cmovs rax, rcx\n");
+    emit_push("rax");
+}
+
+static void emit_newarray_clamp_and_alloc(int es) {
+    int hdr = layout_array_header_bytes();
+    emit_newarray_clamp_len();
+    if (es == 1) {
+        printf("lea rdi, [rax+%d]\n", hdr);
+    } else if (es == 2 || es == 4 || es == 8) {
+        printf("lea rdi, [rax*%d+%d]\n", es, hdr);
+    } else {
+        printf("imul rax, %d\n", es);
+        printf("lea rdi, [rax+%d]\n", hdr);
+    }
+    emit_call(new_label(), NULL, 6, "malloc");
+}
+
 // [fill; n] の fill の型が配列の場合の生成。fill を
 // 1回だけ評価し、各スロットへは __rt_spell_copy_array で構造の複製
 // を入れる。`[[-1; w]; h]` のようなグリッド構築で行同士が同じ配列を
@@ -2470,24 +2493,7 @@ static void gen_newarray_fresh(Node* node) {
     gen(node->left_child);
     gen(node->right_child);
     emit_pop("rax");
-    // 負の長さは空配列として扱う（そのまま確保サイズの計算へ入れると
-    // ヘッダの書き込みが確保領域を超えるため）
-    int clamp_label = new_label();
-    printf("cmp rax, 0\n");
-    printf("jge .Lend%d\n", clamp_label);
-    printf("mov rax, 0\n");
-    printf(".Lend%d:\n", clamp_label);
-    emit_push("rax");
-    if (es == layout_word_bytes()) {
-        printf("add rax, %d\n", layout_array_header_bytes() / layout_word_bytes());
-        printf("imul rax, %d\n", es);
-    } else {
-        printf("imul rax, %d\n", es);
-        printf("add rax, %d\n", layout_array_header_bytes());
-    }
-    printf("mov rdi, rax\n");
-    int label = new_label();
-    emit_call(label, NULL, 6, "malloc");
+    emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "r12", "r12");
@@ -2495,9 +2501,9 @@ static void gen_newarray_fresh(Node* node) {
     printf("add rax, %d\n", layout_array_header_bytes());
     printf("mov r13, rax\n");
     printf("mov r14, rax\n");
-    label = new_label();
+    int label = new_label();
     printf(".Lbegin%d:\n", label);
-    printf("cmp r12, 0\n");
+    printf("test r12, r12\n");
     printf("jle .Lend%d\n", label);
     printf("mov rdi, rbx\n");
     emit_copy_array_typed_call(node->left_child->type);
@@ -2527,31 +2533,16 @@ static void gen_newarray_tuple(Node* node) {
     gen(node->left_child);
     gen(node->right_child);
     emit_pop("rax");
-    int clamp_label = new_label();
-    printf("cmp rax, 0\n");
-    printf("jge .Lend%d\n", clamp_label);
-    printf("mov rax, 0\n");
-    printf(".Lend%d:\n", clamp_label);
-    emit_push("rax");
-    if (es == layout_word_bytes()) {
-        printf("add rax, %d\n", layout_array_header_bytes() / layout_word_bytes());
-        printf("imul rax, %d\n", es);
-    } else {
-        printf("imul rax, %d\n", es);
-        printf("add rax, %d\n", layout_array_header_bytes());
-    }
-    printf("mov rdi, rax\n");
-    int label = new_label();
-    emit_call(label, NULL, 6, "malloc");
+    emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
     printf("mov r13, rax\n");
     printf("mov r14, rax\n");
-    label = new_label();
+    int label = new_label();
     printf(".Lbegin%d:\n", label);
-    printf("cmp r12, 0\n");
+    printf("test r12, r12\n");
     printf("jle .Lend%d\n", label);
     if (cg_tuple_eligible(node->left_child->type)) {
         emit_copy_tuple_words("r13", "rbx", node->left_child->type->count, "rax");
@@ -2585,31 +2576,16 @@ static void gen_newarray_vclass(Node* node) {
     gen(node->left_child);
     gen(node->right_child);
     emit_pop("rax");
-    int clamp_label = new_label();
-    printf("cmp rax, 0\n");
-    printf("jge .Lend%d\n", clamp_label);
-    printf("mov rax, 0\n");
-    printf(".Lend%d:\n", clamp_label);
-    emit_push("rax");
-    if (es == layout_word_bytes()) {
-        printf("add rax, %d\n", layout_array_header_bytes() / layout_word_bytes());
-        printf("imul rax, %d\n", es);
-    } else {
-        printf("imul rax, %d\n", es);
-        printf("add rax, %d\n", layout_array_header_bytes());
-    }
-    printf("mov rdi, rax\n");
-    int label = new_label();
-    emit_call(label, NULL, 6, "malloc");
+    emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
     printf("mov r13, rax\n");
     printf("mov r14, rax\n");
-    label = new_label();
+    int label = new_label();
     printf(".Lbegin%d:\n", label);
-    printf("cmp r12, 0\n");
+    printf("test r12, r12\n");
     printf("jle .Lend%d\n", label);
     printf("mov rdi, rbx\n");
     emit_copy_vclass_call(node->left_child->type);
@@ -2650,14 +2626,8 @@ static void gen_newarray(Node* node) {
     }
     gen(node->right_child);
     emit_pop("rax");
-    // 負の長さは空配列として扱う（gen_newarray_fresh と同じ）
-    printf("cmp rax, 0\n");
-    printf("jge .Lend%d\n", label);
-    printf("mov rax, 0\n");
-    printf(".Lend%d:\n", label);
-    label = new_label();
-    emit_push("rax");
     if (zero_fill) {
+        emit_newarray_clamp_len();
         printf("add rax, %d\n", hdr / es);
         printf("mov rdi, rax\n");
         if (es == 1) {
@@ -2673,17 +2643,7 @@ static void gen_newarray(Node* node) {
         emit_push("rax");
         return;
     }
-    if (es == 1) {
-        printf("add rax, %d\n", hdr);
-    } else if (es == layout_word_bytes()) {
-        printf("add rax, %d\n", hdr / layout_word_bytes());
-        printf("imul rax, %d\n", es);
-    } else {
-        printf("imul rax, %d\n", es);
-        printf("add rax, %d\n", hdr);
-    }
-    printf("mov rdi, rax\n");
-    emit_call(label, NULL, 6, "malloc");
+    emit_newarray_clamp_and_alloc(es);
     emit_pop("rcx");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "rcx", "rcx");
@@ -2701,7 +2661,7 @@ static void gen_newarray(Node* node) {
     label = new_label();
     printf("mov rdx, rax\n");
     printf(".Lbegin%d:\n", label);
-    printf("cmp rcx, 0\n");
+    printf("test rcx, rcx\n");
     printf("je .Lend%d\n", label);
     if (es == 4) {
         printf("mov dword ptr [rdx], esi\n");
