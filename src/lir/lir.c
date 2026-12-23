@@ -947,6 +947,13 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         ((nb == OP_DIV || nb == OP_MOD) && val > 0 && (val & (val - 1)) == 0)) {
                         fold_use_cnt[i->src2_vreg]++;
                     }
+                } else if (i->op == LIR_CALL) {
+                    for (int k = 0; k < i->call_nargs; k++) {
+                        int a = i->call_args[k];
+                        if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                            fold_use_cnt[a]++;
+                        }
+                    }
                 }
             }
         }
@@ -1465,15 +1472,32 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                 case LIR_CALL: {
                     // Load arguments into ABI registers (via stack push/pop if >1 to avoid clobber)
                     if (i->call_nargs == 1) {
-                        emit_load_vreg(out, ra, i->call_args[0], arg_regs[0]);
+                        int a = i->call_args[0];
+                        if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                            long val = const_val[a];
+                            if (val == 0) {
+                                fprintf(out, "xor %s, %s\n", reg_names32[arg_regs[0]], reg_names32[arg_regs[0]]);
+                            } else if (val > 0) {
+                                fprintf(out, "mov %s, %ld\n", reg_names32[arg_regs[0]], val);
+                            } else {
+                                fprintf(out, "mov %s, %ld\n", reg_names64[arg_regs[0]], val);
+                            }
+                        } else {
+                            emit_load_vreg(out, ra, a, arg_regs[0]);
+                        }
                     } else if (i->call_nargs > 1) {
                         for (int k = 0; k < i->call_nargs; k++) {
-                            int sr = vreg_phys(ra, i->call_args[k]);
-                            if (sr != REG_NONE) {
-                                fprintf(out, "push %s\n", reg_names64[sr]);
+                            int a = i->call_args[k];
+                            if (a >= 0 && a < nv && is_const[a] && lir_fits_imm32(const_val[a])) {
+                                fprintf(out, "push %ld\n", const_val[a]);
                             } else {
-                                emit_load_vreg(out, ra, i->call_args[k], REG_RAX);
-                                fprintf(out, "push rax\n");
+                                int sr = vreg_phys(ra, a);
+                                if (sr != REG_NONE) {
+                                    fprintf(out, "push %s\n", reg_names64[sr]);
+                                } else {
+                                    emit_load_vreg(out, ra, a, REG_RAX);
+                                    fprintf(out, "push rax\n");
+                                }
                             }
                         }
                         for (int k = i->call_nargs - 1; k >= 0; k--) {
