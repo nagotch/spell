@@ -16,7 +16,7 @@ static bool is_loop_var(Node* target, Node* var) {
 }
 
 // 多重代入の対象（グループなら葉まで再帰）がループ変数そのものなら
-// その葉を返す（step 156）
+// その葉を返す
 static Node* multi_target_loop_var(Node* t, Node* var) {
     if (!t) {
         return NULL;
@@ -79,8 +79,8 @@ static Node* make_set_current_call(Node* for_node, Class* iklass, Function* set_
 }
 
 // 書き戻し文（連鎖でもよい）を作るメーカー。単独ループ変数の
-// 書き戻し（step 58 / 98 / 110）と、ループ分解の葉の書き戻し
-// （step 160。再構成した要素の格納）で共用する
+// 書き戻しと、ループ分解の葉の書き戻し
+// （再構成した要素の格納）で共用する
 typedef Node* (*LoopWritebackMaker)(void* ctx);
 
 static Node* stmt_chain_tail(Node* n) {
@@ -91,7 +91,7 @@ static Node* stmt_chain_tail(Node* n) {
 }
 
 // このループ宛の break / continue を「書き戻してから break / continue」に
-// 書き換える。深さ指定（step 137）に対応するため、入れ子のループ本体へも
+// 書き換える。深さ指定に対応するため、入れ子のループ本体へも
 // 入る: dist は「このループから数えた入れ子の段数」で、深さが dist + 1
 // 以上の break / continue（このループが対象か通過点であるもの）だけを
 // 書き戻しの対象にする。入れ子の for の else 節はこのループの外側なので
@@ -146,7 +146,7 @@ static void wrap_loop_exits_maker(Node* node, LoopWritebackMaker maker, void* ct
     }
 }
 
-// プロトコル経路（step 58）の単独ループ変数の書き戻しメーカー
+// プロトコル経路の単独ループ変数の書き戻しメーカー
 typedef struct {
     Node* for_node;
     Class* iklass;
@@ -163,7 +163,7 @@ static void wrap_loop_exits(Node* node, Node* for_node, Class* iklass, Function*
     wrap_loop_exits_maker(node, make_set_current_wb, &w, dist, host);
 }
 
-// 借用モード（step 98）: 反復対象が「実在の格納場所から辿れる配列」
+// 借用モード: 反復対象が「実在の格納場所から辿れる配列」
 // かどうかを、検査後の init ノードで判定する。根はローカル/グロー
 // バル変数で、実フィールド（func の付いたプロパティ参照は除く）と
 // 配列の添え字だけを辿る。根が呼び出し結果などの一時値なら、末端が
@@ -186,7 +186,7 @@ static bool is_borrowable_place(Node* node) {
 // 借用スロット（配列スロット = for の offset、添え字スロット =
 // idx_offset）の読み取りノードを作る。合成ノードは再検査されない
 // 経路もあるため、記録済みの型もノードへ持たせる（codegen が
-// 要素サイズを判断するのに要る。step 104 の [char] で必要になった）
+// 要素サイズを判断するのに要る。[char] で必要）
 static Node* borrow_slot_node(Node* for_node, int offset) {
     Node* slot = create_node(ND_LVAR);
     slot->offset = offset;
@@ -198,7 +198,7 @@ static Node* borrow_slot_node(Node* for_node, int offset) {
 // 借用モードの書き戻し文 `arr[idx - 1] = var` を作る（添え字は本体
 // の前に進めてあるので、現在の要素は idx - 1）。右辺は束縛の原則
 // どおり bind_copy で包む（要素が配列なら複製して格納する）。
-// 本体の末尾に足す分は再検査されない（step 58 の末尾 set_current と
+// 本体の末尾に足す分は再検査されない（末尾の set_current と
 // 同じ位置）ため完成した形で作る。break / continue の直前へ差し込む
 // 分は check_node（本体）で通常の check_assign を通るが、ND_COPY は
 // expr_is_fresh なので二重コピーにはならない
@@ -222,7 +222,7 @@ static Node* make_borrow_writeback(Node* for_node, Type* elem) {
     lhs->left_child = borrow_slot_node(for_node, for_node->offset);
     lhs->right_child = sub;
     // 借用ループの書き戻し: 添え字は直前に読んだ要素の位置で、
-    // 構造上つねに範囲内のため範囲確認は混ぜない（step 114）
+    // 構造上つねに範囲内のため範囲確認は混ぜない
     lhs->idx_trusted = true;
     lhs->tok = for_node->tok;
 
@@ -233,7 +233,7 @@ static Node* make_borrow_writeback(Node* for_node, Type* elem) {
     return assign;
 }
 
-// 借用モード（step 98）の単独ループ変数の書き戻しメーカー
+// 借用モードの単独ループ変数の書き戻しメーカー
 typedef struct {
     Node* for_node;
     Type* elem;
@@ -249,7 +249,7 @@ static void wrap_loop_exits_borrow(Node* node, Node* for_node, Type* elem, int d
     wrap_loop_exits_maker(node, make_borrow_wb, &w, dist, host);
 }
 
-// ---- 文字列ループの特殊化（step 110）の書き戻し部品 ----
+// ---- 文字列ループの特殊化の書き戻し部品 ----
 //
 // プロトコル経路の StrIter.__set_current__ と同じ意味論を、内部の
 // 文字配列への直接書き込みで実現する:
@@ -280,7 +280,7 @@ Node* str_chars_member(Node* var, Token* tok) {
 }
 
 // var は書き戻す値を保持する変数（単独形はループ変数、`.enum`
-// 分解形は要素の葉。step 160）
+// 分解形は要素の葉）
 static Node* make_str_writeback(Node* for_node, int chars_off, Node* var) {
     Token* tok = for_node->tok;
     Node* len_node = create_node(ND_LEN);
@@ -306,13 +306,13 @@ static Node* make_str_writeback(Node* for_node, int chars_off, Node* var) {
     lhs->left_child = borrow_slot_node(for_node, chars_off);
     lhs->right_child = sub;
     // str 借用ループの書き戻し: 添え字は直前に読んだ文字の位置で、
-    // 構造上つねに範囲内のため範囲確認は混ぜない（step 114）
+    // 構造上つねに範囲内のため範囲確認は混ぜない
     lhs->idx_trusted = true;
     lhs->tok = tok;
     Node* rhs = create_node(ND_INDEX);
     rhs->left_child = str_chars_member(var, tok);
     // 書き戻す値の先頭文字の読み: 空でないことの条件の下でのみ
-    // 評価される内部アクセスのため範囲確認は混ぜない（step 114）
+    // 評価される内部アクセスのため範囲確認は混ぜない
     rhs->idx_trusted = true;
     Node* zero2 = create_node(ND_NUM);
     zero2->val = 0;
@@ -333,7 +333,7 @@ static Node* make_str_writeback(Node* for_node, int chars_off, Node* var) {
     return ifn;
 }
 
-// 文字列ループ（step 110）の書き戻しメーカー
+// 文字列ループの書き戻しメーカー
 typedef struct {
     Node* for_node;
     int chars_off;
@@ -350,9 +350,9 @@ static void wrap_loop_exits_str(Node* node, Node* for_node, int chars_off, int d
     wrap_loop_exits_maker(node, make_str_wb, &w, dist, host);
 }
 
-// ---- ループ分解の葉の借用と書き戻し（step 160） ----
+// ---- ループ分解の葉の借用と書き戻し ----
 //
-// step 159 の葉は値コピーで、書き換えが容器の要素へ戻らなかった。
+// 葉を値コピーにすると書き換えが容器の要素へ戻らないため、
 // 先輩決定で単独ループ変数の借用と同じ扱いにする:
 //   - 葉の束縛は成分をコピーせず借りる（check_multiassign 側で
 //     no_bind_copy）。要素経由の書き換え（row[0] = 99、row.sort()
@@ -756,7 +756,7 @@ static Node* make_loop_unpack_wb_protocol(void* ctx) {
 // for 文を「イテレータ取得 → while (__has_next__) { 変数 = __next__(); 本体 }」に書き換える。
 // プロトコルは Java 式（__iter__ / __has_next__ / __next__）。
 // for...else 用: この for から抜ける break / continue を「フラグを
-// 倒してから break / continue」に書き換える。深さ指定（step 137）に
+// 倒してから break / continue」に書き換える。深さ指定に
 // 対応するため入れ子のループ本体へも入る: dist はこのループから
 // 数えた入れ子の段数で、break は深さが dist + 1 以上（このループが
 // 対象か通過点）のもの、continue は深さが dist + 1 より大きい
@@ -895,7 +895,7 @@ static bool check_iter_protocol(Node* node, Type* iterable,
     return protocol_ok;
 }
 
-// ---- 共有 str の書き戻しガード（step 104）の部品 ----
+// ---- 共有 str の書き戻しガードの部品 ----
 
 // 一時スロットの読み取りノード（型つき。借用スロットの
 // borrow_slot_node と同じ流儀）
@@ -1044,7 +1044,7 @@ static void pin_iteration_root(Node* owner, Node* root) {
     }
 }
 
-// ---- 範囲ループの特殊化（step 109）の部品 ----
+// ---- 範囲ループの特殊化の部品 ----
 //
 // 反復対象が静的に int / Range と分かる文の for は、RangeIter の
 // 生成と毎周の __has_next__ / __next__ 呼び出しをやめ、カウンタの
@@ -1134,15 +1134,15 @@ static Node* rl_var_target(Node* var, Token* tok) {
     return target;
 }
 
-// 範囲ループの特殊化（step 109）: 検査済みの ND_FOR（本体・else 節
+// 範囲ループの特殊化: 検査済みの ND_FOR（本体・else 節
 // は検査済み、break の書き換えも済み）を、カウンタだけの
 // ND_BLOCK へ書き換える。Range はループ前に一度だけ向きを調べて
-// 最初の値・停止値・増分を決め（step 278）、毎周は `cur != end` と
+// 最初の値・停止値・増分を決め、毎周は `cur != end` と
 // 加算だけにする。整数は 0 から回数式の値の直前まで反復する。
 static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     Token* tok = node->tok;
     bool is_range = iterable->kind == TY_CLASS;
-    // 値域証明（step 115）のメタデータを、反復対象の式がまだ
+    // 値域証明のメタデータを、反復対象の式がまだ
     // node->init にあるうちに採取する。カウンタ形は lo = 0 /
     // hi = 個数式。範囲形は `lo..hi` の構築呼び出し（Range の
     // __init__ への ND_FUNCALL）から引数が直接取れる場合だけ。
@@ -1318,7 +1318,7 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     loop->complexity_iter_off = is_range ? obj_off : end_off;
     loop->complexity_cursor_off = cur_off;
     if (md_ok) {
-        // 値域証明（step 115）のメタデータを while へ残す
+        // 値域証明のメタデータを while へ残す
         loop->rl_proof = true;
         loop->rl_var_global = md_var->kind == ND_GVAR;
         loop->rl_var_off = md_var->offset;
@@ -1358,7 +1358,7 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     node->els = NULL;
 }
 
-// ---- `.enum` 糖衣（step 159） ----
+// ---- `.enum` 糖衣 ----
 // ループ頭・内包表記の反復対象が `対象.enum` の形で、レシーバ型に
 // 実在の `enum` メンバ（フィールド・メソッド）が無い場合だけ、
 // 添字つき反復の糖衣として剥がす。要素は `(添字, 要素)` の
@@ -1514,7 +1514,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         validate_loop_unpack(node, elem);
     }
 
-    // 共有インスタンスの書き戻しガード（step 104。2026-11-29 先輩
+    // 共有インスタンスの書き戻しガード（2026-11-29 先輩
     // 決定「書き戻しのときだけコピーを差し込む」）: 文字列リテラルと
     // `s[i]` の1文字 str は共有インスタンスなので、本体にループ
     // 変数への代入（__set_current__ による書き戻し）があると、共有先
@@ -1554,7 +1554,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
     set_var->type = elem;
     set_var->next = node->then;
     // スナップショット経路の要素束縛は、イテレータから渡された複製を
-    // ループ変数が所有する本物の束縛（step 101。借用モードでは
+    // ループ変数が所有する本物の束縛（借用モードでは
     // このノード自体が使われない）
     set_var->bind_real = true;
 
@@ -1581,44 +1581,44 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         }
         var->type = find_global_type(var);
     }
-    // 配列ループの特殊化（step 98 の借用モードを step 110 で全ての
+    // 配列ループの特殊化（借用モードを全ての
     // 根へ拡張）: 対象が静的に配列なら、プロトコル経由ではなく、
     // 捕捉した配列を添え字で反復する
     //   arr = 対象; idx = 0;
     //   while (idx < arr.len) { var = arr[idx]; idx = idx + 1; 本体 }
-    // ループ変数への代入は step 58 と同じ出口（本体の末尾と、この
+    // ループ変数への代入はプロトコル経路の書き戻しと同じ出口（本体の末尾と、この
     // ループ宛の break / continue の直前）で arr[idx - 1] へ書き戻す。
     // 要素の束縛はコピーしないので、要素が配列なら要素経由の書き換え
     // （row[0] = 9 など）も捕捉した配列へ届く。
-    // 長さの扱いは捕捉の形で従来の意味論に合わせる: 元の配列を
-    // 捕捉する形（借用形）は step 98 以来 arr.len を毎周読む（本体が
+        // 長さの扱いは捕捉の形で変える: 元の配列を
+        // 捕捉する形（借用形）は arr.len を毎周読む（本体が
     // 対象へ append して容量に余りがあれば反復が伸びる。test_array
     // の t054 がこの意味論を固定している）。複製を捕捉する形は、
     // プロトコル経路のスナップショットと同じく長さが変わりようが
     // ないため、開始時点の長さを隠しスロットへ固定する
     // 対象の捕捉の仕方で2形ある:
     //   - 実在の場所（借用可能な根）で読み取り専用借用でもない場合:
-    //     元の配列そのものを捕捉する（step 98 の借用モード）
+    //     元の配列そのものを捕捉する（借用モード）
     //   - それ以外（一時値・捕捉変数・デリファレンス・プロパティ・
     //     読み取り専用借用の根）: プロトコル経路のスナップショット
     //     と同じく、開始時点の複製を隠しスロットへ捕捉し、その要素
     //     を借用する。書き換えは複製へ届いてループ内では観測できる
     //     が、複製そのものは外から見えないため元の対象へは伝播しな
-    //     い（step 106 で読み取り専用借用の根を借用モードから外し
-    //     た理由＝呼び出し側の配列へ書き換えが届くことも、複製を
+    //     い（読み取り専用借用の根を借用モードから外している
+    //     理由＝呼び出し側の配列へ書き換えが届くことも、複製を
     //     介するので起きない）
     bool borrow = protocol_ok && iterable->kind == TY_ARRAY;
     if (borrow) {
         bool capture_copy = !(is_borrowable_place(node->init)
                 && place_borrow_kind(node->init) != BORROW_RO);
-        // 複製形で長さを固定するための隠しスロット（step 109 の
-        // tc_temp_slot と同じ）。借用形では使わない（割り当てると
+        // 複製形で長さを固定するための隠しスロット（
+        // tc_temp_slot を使う）。借用形では使わない（割り当てると
         // フレームの形が従来と変わってしまう）
         int len_off = capture_copy ? tc_temp_slot() : 0;
         if (capture_copy) {
             local_types[layout_frame_slot_index(len_off)] = &ty_int;
         }
-        // Drop（step 101）: ループ変数は要素の借用であり所有でない
+        // Drop: ループ変数は要素の借用であり所有でない
         // ことを記録する（ドロップと return の所有移転から外すため）
         if (var->kind == ND_LVAR) {
             mark_borrow_local(current_fn, var->offset);
@@ -1632,7 +1632,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         local_types[layout_frame_slot_index(node->idx_offset)] = &ty_int;
         if (node->unpack_stmt) {
             // ループ分解の葉への代入は、再構成した要素の書き戻しで
-            // 戻す（step 160）
+            // 戻す
             LoopUnpackWb wb;
             if (loop_unpack_wb_prepare(&wb, node, elem)) {
                 wrap_loop_exits_maker(node->then,
@@ -1696,7 +1696,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         elem_read->left_child = borrow_slot_node(node, node->offset);
         elem_read->right_child = borrow_slot_node(node, node->idx_offset);
         // 特殊化ループの要素読み: 添え字は 0 から長さ未満までを
-        // 数える内部変数のため範囲確認は混ぜない（step 114）
+        // 数える内部変数のため範囲確認は混ぜない
         elem_read->idx_trusted = true;
         elem_read->tok = node->tok;
         elem_read->type = elem;
@@ -1725,7 +1725,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             // 複製形: 開始時点の長さ（隠しスロット）で固定
             cond->right_child = borrow_slot_node(node, len_off);
         } else {
-            // 借用形: step 98 以来の意味論どおり、捕捉したブロックの
+            // 借用形: 捕捉したブロックの
             // 長さを毎周読む
             Node* len_node = create_node(ND_LEN);
             len_node->left_child = borrow_slot_node(node, node->offset);
@@ -1740,7 +1740,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         loop->complexity_iter_off = node->offset;
         loop->complexity_array_loop = true;
         loop->complexity_live_length = !capture_copy;
-        // Drop（step 101）: 反復対象の根をループへ記録する。後段解析は
+        // Drop: 反復対象の根をループへ記録する。後段解析は
         // このループの本体の中では根に対するドロップを付けない
         // （反復は開始時点のブロックを読み続けるため、付け替え・要素
         // の上書き・append の成長でそのブロックを解放すると壊れる）
@@ -1787,7 +1787,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         node->els = NULL;
         return &ty_unknown;
     }
-    // 文字列ループの特殊化（step 110）: 対象が静的に str なら、
+    // 文字列ループの特殊化: 対象が静的に str なら、
     // StrIter の生成と毎周の __has_next__ / __next__ 呼び出しでは
     // なく、捕捉した文字列の _chars を添え字で反復する
     //   __ensure_char_strs();
@@ -1797,12 +1797,12 @@ static Type* check_for_rest(Node* node, Type* iterable) {
     // 経由の1文字 str。コピーなし）。長さは開始時点で固定する
     // （StrIter.__has_next__ は対象の len を毎周読むが、文字列の
     // 長さを本体から変える手段は _chars の直接操作しかなく、それ
-    // は step 104 以来「触った場合の意味は保証しない」対象）。
-    // ループ変数への代入の書き戻しは step 58 と同じ出口（本体の
+    // は「触った場合の意味は保証しない」対象）。
+    // ループ変数への代入の書き戻しはプロトコル経路と同じ出口（本体の
     // 末尾と break / continue の直前。return では戻さない）で、
     // __set_current__ の意味論を chars への直接書き込みで実現する
     // （make_str_writeback）。書き戻しがある場合の共有ガード
-    // （step 104）は前段で適用済みで、pre_stmts と付け替え済みの
+    //は前段で適用済みで、pre_stmts と付け替え済みの
     // init をそのまま使う。部品（prelude の __ensure_char_strs /
     // __char_strs / _chars フィールド）が揃わない場合は特殊化
     // せず、従来のプロトコル経路へ落とす
@@ -1833,7 +1833,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             local_types[layout_frame_slot_index(len_off)] = &ty_int;
             if (node->unpack_stmt) {
                 // `.enum` 分解形の要素の葉への代入は、単独形と同じ
-                // 文字の書き戻しで戻す（step 160）。要素の葉が
+                // 文字の書き戻しで戻す。要素の葉が
                 // グループや `_` の形は分解自体がエラーになるため
                 // ここでは扱わない
                 Node* leaf = loop_unpack_elem_target(node);
@@ -1908,7 +1908,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
                 &ty_int, node->tok);
             // str 特殊化ループの文字読み: 添え字は 0 から長さ未満
             // までを数える内部変数のため範囲確認は混ぜない
-            // （step 114）
+            //
             byte_read->idx_trusted = true;
             byte_read->type = &ty_int;
             byte_read->tok = node->tok;
@@ -1922,7 +1922,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             elem_read->right_child = byte_read;
             // 1文字キャッシュの読み: 添え字は文字コード（0〜255）
             // でキャッシュの長さ 256 の範囲内のため範囲確認は
-            // 混ぜない（step 114）
+            // 混ぜない
             elem_read->idx_trusted = true;
             elem_read->type = iterable;
             elem_read->tok = node->tok;
@@ -1998,12 +1998,12 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             return &ty_unknown;
         }
     }
-    // ループ変数への代入があれば、その結果を現在の要素へ書き戻す（step 58）。
+    // ループ変数への代入があれば、その結果を現在の要素へ書き戻す。
     // 書き戻しはイテレータの任意メソッド __set_current__ で行い、本体の末尾と、
     // このループ宛の break / continue の直前に呼び出しを差し込む。
     // ponytail: return で抜ける場合は書き戻さない（要素はもう使われない）
     if (protocol_ok && node->unpack_stmt) {
-        // ループ分解の葉への代入（step 160）: 単独形と同じく、
+        // ループ分解の葉への代入: 単独形と同じく、
         // __set_current__ が無ければエラー、あれば再構成した要素を
         // 隠し要素変数へ入れてから書き戻す
         Node* assign = loop_unpack_leaf_assign(node);
@@ -2051,7 +2051,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         // （診断があるので codegen は走らない）
         return &ty_unknown;
     }
-    // 範囲ループの特殊化（step 109）: 反復対象が静的に int / Range
+    // 範囲ループの特殊化: 反復対象が静的に int / Range
     // なら、RangeIter の生成と毎周のメソッド呼び出しではなく、
     // カウンタだけのループへ落とす。ループ変数への代入の検査は
     // 上の書き戻し検査で済んでいる（RangeIter には __set_current__
@@ -2325,7 +2325,7 @@ static Type* check_zip_for(Node* node) {
     return &ty_unknown;
 }
 
-// for 文の入口。`.enum` 糖衣（step 159）の判定と書き換えをここで
+// for 文の入口。`.enum` 糖衣の判定と書き換えをここで
 // 行い、本体・特殊化は check_for_rest に任せる。添字カウンタの
 // 初期化は、書き換え後の文の連鎖の先頭へ差し込む（借用・文字列・
 // 範囲・プロトコルのどの経路でも、ループより前に1回だけ動く。
@@ -2350,7 +2350,7 @@ Type* check_for(Node* node) {
             enum_rewrite_single(node, counter_off);
         }
     }
-    // ループ分解の葉は借用（step 160）
+    // ループ分解の葉は借用
     mark_loop_unpack_leaves(node);
     Type* result = check_for_rest(node, iterable);
     if (is_enum && node->kind == ND_BLOCK && node->body) {
@@ -2371,7 +2371,7 @@ Type* check_for(Node* node) {
     return result;
 }
 
-// 内包表記（step 95）: for 文と同じ部品で ND_BLOCK へ書き換える。
+// 内包表記: for 文と同じ部品で ND_BLOCK へ書き換える。
 //   結果スロット = []
 //   イテレータスロット = 対象.__iter__()
 //   while (イテレータ.__has_next__()) {
@@ -2382,8 +2382,8 @@ Type* check_for(Node* node) {
 // 構築した部分は再検査しない（check_for と同じ規律）。append は
 // ND_APPEND を直接構築する。結果配列の要素型は要素式の型で作る
 // ため、check_append の引数照合は自明に満たされる
-// イテレータを内包表記側で解放してよいか（step 134、修正ラウンド
-// で出自ベースへ変更）。判定はイテレータの型ではなく、解決された
+// イテレータを内包表記側で解放してよいかの判定は、
+// イテレータの型ではなく、解決された
 // __iter__ の定義元（Function.from_prelude）で決める。prelude の
 // __iter__ は全て新しいイテレータを構築して返すため、その結果は
 // 呼び出し側（内包表記の書き換え）が単独で所有する。ユーザー定義
@@ -2394,7 +2394,7 @@ Type* check_for(Node* node) {
 // ユーザー定義 __iter__ 経由は戻り値の型によらず解放しない
 
 Type* check_comprehension(Node* node, Type* expected) {
-    // `.enum` 糖衣（step 159）は for 文と同じ判定で剥がす
+    // `.enum` 糖衣は for 文と同じ判定で剥がす
     Type* iterable;
     bool is_enum = strip_enum_sugar(node, &iterable);
     Class* klass = NULL;
@@ -2411,7 +2411,7 @@ Type* check_comprehension(Node* node, Type* expected) {
         // の分解可否は問わない
         validate_loop_unpack(node, elem);
     }
-    // ループ分解の葉は借用（step 160。内包表記では要素の
+    // ループ分解の葉は借用（内包表記では要素の
     // スナップショットの成分を借りるため、要素経由の書き換えは
     // 単独変数形と同じく元の容器へは届かない）
     mark_loop_unpack_leaves(node);
@@ -2593,16 +2593,16 @@ Type* check_comprehension(Node* node, Type* expected) {
     append_target->type = result_t;
     append_target->tok = node->tok;
     append->left_child = append_target;
-    // 束縛コピー（step 96）: 通常の append と同じく、追加する値が
+    // 束縛コピー: 通常の append と同じく、追加する値が
     // 配列なら受け側と独立な複製を追加する（check_append と同じ
-    // 扱い）。step 134 で結果の消費側コピーをムーブへ変えたため、
+    // 扱い）。結果の消費側はコピーせずムーブするため、
     // この複製が要素の単独所有を担う。フレッシュな生成子は
     // bind_copy がそのまま通す
     append->args = bind_copy(node->right_child, elem_t);
     append->tok = node->tok;
     // 蓄積スロットは作られたばかりの配列を単独で所有し、アドレスが
     // 外へ出ることもないため、成長時の古いブロックは解放してよい
-    // （step 101）
+    //
     append->append_free_old = true;
 
     // 条件を内側から包む（並びの後ろの条件ほど内側になるため、
@@ -2675,7 +2675,7 @@ Type* check_comprehension(Node* node, Type* expected) {
     read_result->offset = (int)node->val;
     read_result->type = result_t;
     read_result->tok = node->tok;
-    // step 134: 蓄積スロットの配列はこの読み取りが唯一の所有者に
+    // 蓄積スロットの配列はこの読み取りが唯一の所有者に
     // なる。ムーブ読み取りにして、読み取り直後にスロットを 0 に
     // する（残ったポインタが二重解放・再読み取りされるのを防ぐ）。
     // 受け手側の所有扱いは comp_block の印が担う
@@ -2684,7 +2684,7 @@ Type* check_comprehension(Node* node, Type* expected) {
 
     node->kind = ND_BLOCK;
     node->comp_block = true;
-    // step 134: __iter__ が prelude 定義なら、返されたイテレータ
+    // __iter__ が prelude 定義なら、返されたイテレータ
     // はこのブロックだけが所有するため、ブロックの終了ドロップで
     // 解放する（ArrayIter の場合はフィールドのスナップショット
     // 配列ごと解放される）。結果の配列はイテレータとは別の物な
@@ -2699,8 +2699,8 @@ Type* check_comprehension(Node* node, Type* expected) {
         node->scope_drops = dv;
     }
     if (prefix) {
-        // 分解形・`.enum` 形（step 159）: 隠し要素変数の最終周の
-        // 値をブロック終了時に解放する。葉は借用（step 160）で
+        // 分解形・`.enum` 形: 隠し要素変数の最終周の
+        // 値をブロック終了時に解放する。葉は借用で
         // 隠し要素の成分を指すため、葉自体は解放しない（隠し要素の
         // 解放が成分まで担う）。単独 `.enum` 形のタプル束縛は
         // 所有する値なので従来どおり解放する。配列・タプル型だけが

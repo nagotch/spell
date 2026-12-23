@@ -1,8 +1,8 @@
 #include "lsp_diagnostics.h"
 
-// ===== 未定義変数の検出（step 144） =====
+// ===== 未定義変数の検出 =====
 //
-// 型検査の step 79 は大半の未定義読みを拾うが、複合代入の対象
+// 型検査は大半の未定義読みを拾うが、複合代入の対象
 // （`x += 1` や `x++` の x）は「読み＋書き」であるにもかかわらず、
 // 型検査が対象へ型を記録する都合で未定義検査をすり抜け、未初期化の
 // 読みが静かに通ってしまう。そこで診断の子プロセスでは、パース
@@ -35,7 +35,7 @@ static long undef_src_len;
 static SemParams* (*find_params)(Function*);
 static void (*walk_lambda_def)(Node*);
 
-// 文書が prelude.sp 自身の場合、公開グローバルの未使用警告を省く（step 153）。
+// 文書が prelude.sp 自身の場合、公開グローバルの未使用警告を省く。
 static bool unused_doc_is_prelude;
 
 static bool undef_ptr_in_user(const char* p) {
@@ -47,7 +47,7 @@ static bool undef_ptr_in_user(const char* p) {
 static UndefUse* undef_uses;
 static long undef_use_count;
 static long undef_use_cap;
-// print の名前つき引数（step 151）の対象を束縛として扱うか。
+// print の名前つき引数の対象を束縛として扱うか。
 // 利用者定義の print がある場合、名前つき引数は代入式の位置引数
 // へ戻されるため対象も束縛になる。組み込み print の場合は
 // オプション名にすぎず、対象は束縛でも読みでもない
@@ -78,7 +78,7 @@ struct UndefCtx {
     int* name_lens;
     long nnames;
     long capnames;
-    int param_offs[6]; // 引数のオフセット（step 148: 未使用判定の引数除外用）
+    int param_offs[6]; // 引数のオフセット（未使用判定の引数除外用）
     int nparam_offs;
 };
 
@@ -93,7 +93,7 @@ static long undef_gname_cap;
 static int undef_depth;
 #define UNDEF_MAX_DEPTH 1000
 
-// ループ分解（step 159）の合成された分解代入。for 文の本体先頭に
+// ループ分解の合成された分解代入。for 文の本体先頭に
 // 置かれるため判定走査でも辿られるが、その書き込みは束縛そのもの
 // であって本体での使用ではない（未使用警告のループ変数救済に
 // 数えると葉が常に使用済みになってしまう）
@@ -172,9 +172,9 @@ static void undef_gname_add(char* name, int len) {
     undef_gname_count++;
 }
 
-// ===== 未使用変数の警告（step 148） =====
+// ===== 未使用変数の警告 =====
 //
-// step 144 の2段走査に相乗りし、「束縛されたのに読みが一度も無い
+// 未定義変数検出の2段走査に相乗りし、「束縛されたのに読みが一度も無い
 // 変数」を severity Warning で出す（先輩指示: LSP でのみ出す。
 // コンパイラ本体の挙動は変えない）。第1段（束縛の収集）で束縛
 // ごとに最初の束縛位置を記録し、第2段（読みの判定）で読み・書き
@@ -190,7 +190,7 @@ static void undef_gname_add(char* name, int len) {
 // して辿る出現がそのまま読みになる）。代入の対象としてだけ現れる
 // ものは読みではない。ただしループ変数だけは、本体での代入
 // （書き戻しループの書き込み先として使う形）を読みの代わりに
-// 使用とみなす。判定は step 144 と同じくフロー非感応。
+// 使用とみなす。判定は未定義変数の検出と同じくフロー非感応。
 
 typedef struct UnusedBind UnusedBind;
 struct UnusedBind {
@@ -222,7 +222,7 @@ static void unused_record_bind(UndefCtx* ctx, Node* v, bool is_loop) {
         return;
     }
     if (global && unused_doc_is_prelude) {
-        return; // prelude の公開グローバルは利用者向け API（step 153）
+        return; // prelude の公開グローバルは利用者向け API
     }
     if (!global) {
         for (int i = 0; i < ctx->nparam_offs; i++) {
@@ -255,7 +255,7 @@ static void unused_record_bind(UndefCtx* ctx, Node* v, bool is_loop) {
     unused_binds = b;
 }
 
-// 文脈がその名前を束縛しているか（step 144 の束縛情報で判定する。
+// 文脈がその名前を束縛しているか（未定義変数検出の束縛情報で判定する。
 // 引数や `_` 始まりの名前など、警告対象として記録されない束縛も含む）
 static bool undef_ctx_has_name(UndefCtx* ctx, const char* name, int len) {
     for (long i = 0; i < ctx->nnames; i++) {
@@ -267,7 +267,7 @@ static bool undef_ctx_has_name(UndefCtx* ctx, const char* name, int len) {
 }
 
 // 変数ノードの出現を、記録済みの束縛へ対応づける。捕捉変数は
-// step 144 の照合と同じく、内側の文脈から順に名前で探し、
+// 未定義変数の照合と同じく、内側の文脈から順に名前で探し、
 // 無ければグローバルを探す。ただし、外側の文脈に同名の束縛が
 // あれば（引数や `_` 始まりなど警告対象でない束縛でも）捕捉は
 // その束縛を指すので、そこで探索を止め、無関係な同名グローバル
@@ -364,12 +364,12 @@ static void undef_bind_var(UndefCtx* ctx, Node* v, bool is_loop) {
     } else if (v->kind == ND_GVAR) {
         undef_gname_add(v->name, v->len);
     }
-    // 未使用変数の警告（step 148）: 束縛の位置も併せて記録する
+    // 未使用変数の警告: 束縛の位置も併せて記録する
     unused_record_bind(ctx, v, is_loop);
 }
 
 // 多重代入の対象を束縛として記録する。分解代入の対象グループ
-// （step 156）は葉まで再帰する。is_loop はループ分解（step 159）
+//は葉まで再帰する。is_loop はループ分解
 // の葉をループ変数として記録するための印
 static void undef_bind_target(UndefCtx* ctx, Node* t, bool is_loop) {
     if (!t) {
@@ -382,7 +382,7 @@ static void undef_bind_target(UndefCtx* ctx, Node* t, bool is_loop) {
         return;
     }
     // 対象位置の `_` は捨て葉で束縛にならない（コンパイラの
-    // collect_def_target と同じ扱い。step 156 の Luna レビュー裁定）
+    // collect_def_target と同じ扱い）
     if ((t->kind == ND_LVAR || t->kind == ND_GVAR)
             && t->name && t->len == 1 && t->name[0] == '_') {
         return;
@@ -420,7 +420,7 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
     case ND_FOR:
     case ND_COMPREHENSION:
         undef_bind_var(ctx, n->left_child, true);
-        // ループ分解（step 159）の葉もループ変数として記録する
+        // ループ分解の葉もループ変数として記録する
         // （for 文では本体先頭の分解代入からも拾われるが、未使用
         // 警告の記録は最初のものが残るため、ここで先に記録する）
         if (n->unpack_stmt) {
@@ -450,7 +450,7 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
     undef_collect_chain(n->inc, ctx);
     undef_collect_chain(n->body, ctx);
     undef_collect_chain(n->args, ctx);
-    // print の名前つき引数（step 151）: 組み込み print では値だけを
+    // print の名前つき引数: 組み込み print では値だけを
     // たどる（対象は束縛ではない）。利用者定義の print がある場合は
     // 代入式そのものとしてたどる。名前つき引数の形でない要素
     // （後に置かれた位置引数）は式そのものとしてたどる
@@ -532,7 +532,7 @@ static void undef_judge_target_inner(Node* t, UndefCtx* ctx) {
 }
 
 // 多重代入の対象を書き込みとして判定する。分解代入の対象グループ
-// （step 156）は葉まで再帰する
+//は葉まで再帰する
 static void undef_judge_target(UndefCtx* ctx, Node* t) {
     if (!t) {
         return;
@@ -618,14 +618,14 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
         undef_judge_chain(n->cond, ctx);
         return;
     case ND_ARROW_L:
-        // 矢印 append の格納側は、容器を読む出現でもある（step 148）
+        // 矢印 append の格納側は、容器を読む出現でもある
         unused_mark_read(ctx, n->left_child);
         undef_judge_target_inner(n->left_child, ctx);
         undef_judge_chain(n->right_child, ctx);
         return;
     case ND_ARROW_R:
         undef_judge_chain(n->left_child, ctx);
-        // 取り出し側の格納先は書き込み（step 148）
+        // 取り出し側の格納先は書き込み
         unused_mark_write(ctx, n->right_child);
         undef_judge_target_inner(n->right_child, ctx);
         return;
@@ -642,7 +642,7 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
     undef_judge_chain(n->inc, ctx);
     undef_judge_chain(n->body, ctx);
     undef_judge_chain(n->args, ctx);
-    // print の名前つき引数（step 151）: collect 側と同じ方針で、
+    // print の名前つき引数: collect 側と同じ方針で、
     // 組み込み print では値の読みだけを数える。名前つき引数の形
     // でない要素（後に置かれた位置引数）は式そのものとして判定する
     if (n->named_args) {
@@ -710,7 +710,7 @@ void lsp_collect_variable_diagnostics(Function* user_prog, const char* text, boo
 }
 
 // 集めた未定義の読みを、型検査由来の診断（error_diags）と突き合わ
-// せて、漏れている分だけを結果へ足す。step 79 が同じ位置に
+// せて、漏れている分だけを結果へ足す。型検査が同じ位置に
 // 「は定義されていません」を出していれば、そちらを正とする
 static void undef_merge(CheckResult* res, const char* text) {
     for (long i = 0; i < undef_use_count; i++) {
@@ -750,7 +750,7 @@ static void undef_merge(CheckResult* res, const char* text) {
     }
 }
 
-// 未使用変数の警告（step 148）: 解析が記録した束縛のうち、
+// 未使用変数の警告: 解析が記録した束縛のうち、
 // 読みが一度も無いもの（ループ変数は本体での代入でも使用とみなす）
 // を、最初の束縛位置へ severity Warning の診断として追加する
 static void unused_merge(CheckResult* res, const char* text) {

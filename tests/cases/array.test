@@ -1,11 +1,11 @@
 === s283-1
-# step 283: [char] を期待する内包表記は1要素1バイトの配列になる
+# [char] を期待する内包表記は1要素1バイトの配列になる
 --- run noeol
 def shift(a: [char]) -> [char] { return [a[i] + 1 for i in a.len]; } def odd(a: [char]) -> [char] { r: [char] = [c for c in a if c != 98]; return r; } def main() { a: [char] = [97, 98, 99]; b: [char] = [c for c in a]; b[0] = 122; d = shift(a); c = odd(a); n = [x for x in a]; n[0] = 1000; w1: [char] = [97, 98, 99]; w2: [char] = [122, 98, 99]; w3: [char] = [98, 99, 100]; w4: [char] = [97, 99]; w5: [char] = [99, 100]; if a != w1 or b != w2 or d != w3 or c != w4 or shift([x for x in a if x > 97]) != w5 or n[0] != 1000 { return 1; } return 0; }
 --- exit 0
 
 === s280-1
-# step 280: ジェネリックなクラス内の zip は実体化ごとに別の本体を持つ
+# ジェネリックなクラス内の zip は実体化ごとに別の本体を持つ
 --- run noeol
 class Box<T> { a: [T]; def __init__(self, a: [T]) { self.a = a; } def same(self, ro o: [T]) -> bool { for x, y in zip(self.a, o) { if x != y { return false; } } return true; } } def main() { p = Box([mint99(1)]); if !p.same([mint99(1)]) { return 1; } q = Box([1, 2]); if !q.same([1, 2]) or q.same([1, 3]) { return 2; } s = Box(["zebra", "apple"]); if !s.same(["zebra", "apple"]) or s.same(["zebra", "b"]) { return 3; } m = Box([[11, 12], [21]]); if !m.same([[11, 12], [21]]) or m.same([[11], [21]]) { return 4; } return 0; }
 --- exit 0
@@ -16,7 +16,7 @@ class W<T> { a: [T]; def __init__(self, a: [T]) { self.a = a; } def last(self) -
 --- exit 0
 
 === s250-1
-# step 250: 累積結果と値セマンティクス
+# 累積結果と値セマンティクス
 --- run noeol
 def mx(a: int, b: int) -> int { if a > b { return a; } return b; } def main() { a = [3, -2, 4, -6]; if a.cumsum != [3, 1, 5, -1] { return 1; } if a.cumsum() != [3, 1, 5, -1] { return 2; } if a != [3, -2, 4, -6] { return 3; } if a.scan(mx) != [3, 3, 4, 4] { return 4; } if a.scan(_1 ^ _2) != [3, -3, -7, 3] { return 5; } e: [int] = []; if !(e.cumsum.len == 0 && e.scan(mx).len == 0) { return 6; } if !([7].cumsum == [7] && [7].scan(mx) == [7]) { return 7; } a = a.cumsum; if a != [3, 1, 5, -1] { return 8; } return 0; }
 --- exit 0
@@ -37,7 +37,7 @@ def main() { a = ["bb", "aa", "bb"]; b = a.unique(); b[0][0] = "X"; if !(a[0] ==
 --- exit 0
 
 === s244-1
-# step 244: 強制フォールバック、部分区間、重複、境界長。
+# 強制フォールバック、部分区間、重複、境界長。
 --- run noeol
 def main() { a = [99, 8, 3, 8, 1, 7, 2, 6, 4, 5, 0, 9, 3, 8, 1, 77]; a.sort_intro(1, 15, 0); if a != [99, 0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 8, 8, 8, 9, 77] { return 1; } return 0; }
 --- exit 0
@@ -48,8 +48,8 @@ def main() { a = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]; a.sort(); if a != [
 --- exit 0
 
 === s81-1
-# step 81: 安全添え字 a?[i][j]。単独は bool、比較では範囲外が
-# 比較全体を偽にする。step 78 でエラーだった if の形が通る回帰
+# 安全添え字 a?[i][j]。単独は bool、比較では範囲外が
+# 比較全体を偽にする。if の形が通る回帰
 --- run noeol
 def main() { a = [10, 20]; r = 0; if a?[0] == 10: r = 42; return r; }
 --- exit 42
@@ -120,19 +120,19 @@ def main() { a = [10, 20]; if (a?[5] > 1) { return 1; } if (a?[5] >= 0) { return
 --- exit 42
 
 === s85-1
-# step 85: スライス。対象と境界は1回だけ評価される
+# スライス。対象と境界は1回だけ評価される
 --- run noeol
 cnt = 0; def lo() -> int { cnt = cnt + 1; return 1; } def hi() -> int { cnt = cnt + 10; return 4; } def tgt() -> str { cnt = cnt + 100; return "abcdef"; } def main() { s = tgt()[lo():hi()]; if (s == "bcd") { return cnt; } return 0; }
 --- exit 111
 
 === s85-2
-# step 85: 入れ子ループの中のスライス（step 82 の教訓の回帰）
+# 入れ子ループの中のスライスの回帰
 --- run noeol
 def main() { n = 0; i = 0; while (i < 3) { j = 0; while (j < 3) { n = n + "abcdef"[i:j + 3].len; j = j + 1; } i = i + 1; } return n; }
 --- exit 27
 
 === s85-3
-# step 85: 注釈つき引数へのスライスと、期待型で対象の型を採る形
+# 注釈つき引数へのスライスと、期待型で対象の型を採る形
 --- run noeol
 def f(s: str) -> str { return s[1:3]; } def main() { if (f("hello") == "el") { return 42; } return 0; }
 --- exit 42
@@ -143,20 +143,20 @@ def f(a) -> int { r: [int] = a[1:3]; return r.len; } def main() { return f([10, 
 --- exit 42
 
 === s85-5
-# step 85: スライスの評価順は対象→下限→上限（Luna レビューの回帰）
+# スライスの評価順は対象→下限→上限（回帰）
 --- run noeol
 log = ""; def tgt() -> str { log = log + "T"; return "abcdef"; } def lo2() -> int { log = log + "L"; return 1; } def hi2() -> int { log = log + "H"; return 4; } def main() { s = tgt()[lo2():hi2()]; if (log == "TLH" && s == "bcd") { return 42; } return 0; }
 --- exit 42
 
 === s65-1
-# step 65: append の対象はスロットを持つ場所だけ。一時値は書き戻せない
+# append の対象はスロットを持つ場所だけ。一時値は書き戻せない
 --- error noeol
 def main() { a = [1, 2]; (a + a).append(1); return 0; }
 --- message
 の対象は変数・フィールド・配列の要素でなければなりません
 
 === s130-1
-# step 130: 配列への `<-` は append の糖衣。エラーも append と同じ
+# 配列への `<-` は append の糖衣。エラーも append と同じ
 --- error noeol
 def main() { a = [1]; a <- "x"; return 0; }
 --- message
@@ -181,7 +181,7 @@ def f(ro a: [int]) { a <- 1; } def main() { x = [1]; f(x); return 0; }
 読み取り専用の引数`a`は書き換えられません
 
 === s81-15
-# step 81: 安全添え字は読み取り専用。代入・複合代入はエラー
+# 安全添え字は読み取り専用。代入・複合代入はエラー
 --- error noeol
 def main() { a = [10, 20]; a?[0] = 5; return 0; }
 --- message
@@ -194,21 +194,21 @@ def main() { a = [10, 20]; a?[0] += 5; return 0; }
 安全添え字には代入できません
 
 === s81-17
-# step 81: Dict は安全添え字の対象外（長さの契約が無いため）
+# Dict は安全添え字の対象外（長さの契約が無いため）
 --- error noeol
 def main() { d: Dict<str, int> = Dict(zero_int); if (d?["a"] == 1) { return 1; } return 0; }
 --- message
 安全添え字は配列と文字列にだけ使えます
 
 === s81-18
-# step 81: 配列でも文字列でもない値には安全添え字は使えない
+# 配列でも文字列でもない値には安全添え字は使えない
 --- error noeol
 def main() { x = 5; if (x?[0] == 5) { return 1; } return 0; }
 --- message
 型の値に安全添え字は使えません
 
 === s81-19
-# step 81: 連鎖比較の中では安全添え字は使えない
+# 連鎖比較の中では安全添え字は使えない
 --- error noeol
 def main() { a = [1, 2]; if (0 < a?[0] < 3) { return 1; } return 0; }
 --- message
@@ -221,7 +221,7 @@ def main() { a = [1, 2]; if (0 < 1 < a?[0]) { return 1; } return 0; }
 連鎖比較の中では安全添え字は使えません
 
 === s81-21
-# step 81: Pos の次元と深さの不一致（安全形・通常形とも）
+# Pos の次元と深さの不一致（安全形・通常形とも）
 --- error noeol
 def main() { a = [1, 2]; if (a?[{0, 1}] == 1) { return 1; } return 0; }
 --- message
@@ -234,8 +234,8 @@ def main() { g = ["ab"]; print(g[{0, 1, 2}]); return 0; }
 は3次元ですが、配列の入れ子は2段です
 
 === s81-23
-# step 81: for のヘッダの直後の `?` は入れ子の if として
-# 飲み込まずエラーにする（step 78 の残件）
+# for のヘッダの直後の `?` は入れ子の if として
+# 飲み込まずエラーにする
 --- error noeol
 def main() { a = [1, 2]; x@a ? x == 1: print(1); return 0; }
 --- message
@@ -254,14 +254,14 @@ def main() { a = [1, 2]; @a ? print(1); return 0; }
 for のヘッダの直後に`?`は書けません
 
 === s81-26
-# step 81: 安全添え字の反復は bool を回すことになり型エラー
+# 安全添え字の反復は bool を回すことになり型エラー
 --- error noeol
 def main() { a = [1, 2]; x@a?[0] { print(x); } return 0; }
 --- message
 型の値は反復できません
 
 === s85-6
-# step 85: スライスは読み取り専用（代入・複合代入・複数代入）
+# スライスは読み取り専用（代入・複合代入・複数代入）
 --- error noeol
 def main() { s = "abc"; s[0:2] = "x"; return 0; }
 --- message
@@ -280,49 +280,49 @@ def main() { a = [1, 2, 3]; a[0:2], x = [9], 5; return 0; }
 スライスには代入できません
 
 === s85-9
-# step 85: 安全添え字の中ではスライスは使えない
+# 安全添え字の中ではスライスは使えない
 --- error noeol
 def main() { a = [1, 2, 3]; if (a?[0:2]) { return 1; } return 0; }
 --- message
 安全添え字の中ではスライスは使えません
 
 === s85-10
-# step 85: スライスにステップは無い
+# スライスにステップは無い
 --- error noeol
 def main() { a = [1, 2, 3]; b = a[0:2:1]; return 0; }
 --- message
 スライスにステップは指定できません
 
 === s85-11
-# step 85: スライスの対象は配列と文字列だけ
+# スライスの対象は配列と文字列だけ
 --- error noeol
 def main() { x = 5; y = x[0:1]; return 0; }
 --- message
 スライスは配列と文字列にだけ使えます
 
 === s85-12
-# step 85: 対象の型が分からない場合はエラー（注釈で明示する）
+# 対象の型が分からない場合はエラー（注釈で明示する）
 --- error noeol
 def f(s) { return s[0:2]; } def main() { print(f("abc")); return 0; }
 --- message
 スライスの対象の型が分かりません
 
 === s85-13
-# step 85: 境界は int でなければならない
+# 境界は int でなければならない
 --- error noeol
 def main() { s = "abc"; t = s["a":2]; return 0; }
 --- message
 スライスの境界には`int`が必要です
 
 === s85-14
-# step 85: スライスの戻り型は要素型で具体化される（Luna レビューの回帰）
+# スライスの戻り型は要素型で具体化される（回帰）
 --- error noeol
 def main() { a = [1, 2, 3]; b: [str] = a[0:2]; return 0; }
 --- message-grep
 変数`b`の型は`\[str\]`ですが、`\[int\]`が代入されています
 
 === s85-15
-# step 85（追加決定）: 長さがリテラルの負数ならコンパイルエラー。
+# 長さがリテラルの負数ならコンパイルエラー。
 # 定数式（0 - 2 の形）も含む。変数経由の負数は実行時に 0 に
 # 丸められる（t107 が固定）
 --- error noeol
@@ -343,7 +343,7 @@ def main() { a = [5; 9223372036854775807 + 1]; return 0; }
 長さに負の数は指定できません
 
 === s85-18
-# step 85（追加決定）: 個数形の個数がリテラルの負数でもエラー
+# 個数形の個数がリテラルの負数でもエラー
 --- error noeol
 def main() { >> a[-2]; return 0; }
 --- message
@@ -362,7 +362,7 @@ def main() { >>> s[-1]; return 0; }
 個数に負の数は指定できません
 
 === s90-1
-# step 90: 型が分からない対象への安全添え字は、範囲チェックなしで
+# 型が分からない対象への安全添え字は、範囲チェックなしで
 # 通さず位置つきエラーにする（単独形と比較形の両方）
 --- error noeol
 def g(x) { b = x?[0]; return 0; } def main() { return g([1, 2]); }
@@ -376,7 +376,7 @@ def g(x) { if (x?[0] == 1) { return 1; } return 0; } def main() { return g([1, 2
 型が分からない値に安全添え字は使えません
 
 === s90-3
-# step 90: 未知のエスケープと、不正な `\x` は位置つきエラー
+# 未知のエスケープと、不正な `\x` は位置つきエラー
 --- error noeol
 def main() { s = "a\qb"; return 0; }
 --- message
@@ -401,7 +401,7 @@ def main() { s = "\x"; return 0; }
 16進数2桁が必要です
 
 === s90-7
-# step 90: 文字列の繰り返しは str * int の向きだけ。逆向きは
+# 文字列の繰り返しは str * int の向きだけ。逆向きは
 # 反射演算子の仕組みが無いため異型エラーになる
 --- error noeol
 def main() { s = 3 * "ab"; return 0; }
@@ -409,7 +409,7 @@ def main() { s = 3 * "ab"; return 0; }
 `int`型と`str`型の値に演算子`\*`は使えません
 
 === s95-1
-# step 95: 内包表記（for 節は1つだけ、ループ変数への代入は禁止、
+# 内包表記（for 節は1つだけ、ループ変数への代入は禁止、
 # 反復できない対象は for 文と同じ診断、結果は一時値なので
 # append の対象にはならない）
 --- error noeol
@@ -448,7 +448,7 @@ def main() { a = [1, 2]; b = [x x@a].append(9); return 0; }
 `append`の対象は変数・フィールド・配列の要素でなければなりません
 
 === s156-1
-# step 156: 分解代入の静的な個数違い・分解できない型は
+# 分解代入の静的な個数違い・分解できない型は
 # コンパイルエラー。値1個・対象複数の形で分解できない型の場合は
 # 従来の個数エラーになる
 --- error noeol
@@ -481,7 +481,7 @@ def main() { a, b = 5; return 0; }
 代入先と値の個数が一致しません（代入先2個、値1個）
 
 === s156-6
-# step 156 (Luna レビュー裁定): 対象位置の `_` は経路によらず
+# 対象位置の `_` は経路によらず
 # 常に捨て葉で、定義として数えない。後から読むと未定義エラー
 --- error noeol
 def main() { _, x = 1, 2; return _; }
@@ -501,7 +501,7 @@ def main() { xs = [1, 2]; _, x = xs; return _; }
 変数`_`は定義されていません
 
 === s160-1
-# step 160: 書き戻し先の無い反復での葉への代入は、単独ループ
+# 書き戻し先の無い反復での葉への代入は、単独ループ
 # 変数と同じくコンパイルエラー（`.enum` の添字の葉は除く）
 --- error noeol
 def main() { for i, x in (0..3).enum { x = 99; } return 0; }
@@ -515,7 +515,7 @@ def main() { d = {1: 100}; for i, k in d.enum { k = 99; } return 0; }
 書き戻されないため、代入できません
 
 === s164-1
-# step 164: 区間和 sum(l..r) は [int] 専用。対応しない要素型・
+# 区間和 sum(l..r) は [int] 専用。対応しない要素型・
 # 範囲でない引数・引数の個数違いは明示エラー
 --- error noeol
 def main() { a: [inf] = [1, INF]; print(a.sum(0..2)); return 0; }
@@ -547,7 +547,7 @@ def main() { a = [1, 2]; print(a.sum(0, 1)); return 0; }
 の引数は0個か範囲1個ですが、2個が指定されています
 
 === s164-6
-# step 164 Luna レビュー P2: 再帰クラスを型不明で受けても、
+# 再帰クラスを型不明で受けても、
 # フィールド経由では子孫の [int] へ届けない（型不明値への
 # フィールドアクセス自体がエラー）
 --- error noeol
@@ -556,7 +556,7 @@ class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [N
 型が分からない値にフィールド`children`は使えません
 
 === s156-9
-# step 156: 分解代入。Pos2 / Pos3 は静的に、配列は実行時に長さを
+# 分解代入。Pos2 / Pos3 は静的に、配列は実行時に長さを
 # 検査して要素を対象へ配る。対象は括弧グループで任意の深さに
 # 入れ子にでき、`_` は捨て専用。分解対象の式は1回だけ評価される
 --- run
@@ -695,7 +695,7 @@ def main() { x, (y, z) = [9, 9], [5]; return 0; }
 分解代入の個数が一致しません
 
 === s156-24
-# step 156 (Luna レビュー裁定): `_` の繰り返しは正常系。単独代入で
+# `_` の繰り返しは正常系。単独代入で
 # 定義した `_` は通常の変数で、複数代入の捨て葉に上書きされない
 --- run
 def main() { _, _ = 1, 2; p = (7, 8); (a, _) = p; print(a); return 0; }
@@ -710,7 +710,7 @@ def main() { _ = 5; _, x = 1, 2; print(_); print(x); return 0; }
 2
 
 === s158-1
-# step 158: 異なるタプル型の配列を2つソートしても実体化シンボルが
+# 異なるタプル型の配列を2つソートしても実体化シンボルが
 # 衝突しないこと（修正前はどちらも array$unknown.sort になって
 # アセンブルが重複定義で失敗した。Library Checker 検証で発見）。
 # 入れ子タプルの鏡像形と、要素数の違うタプルキー Dict の同居も見る
@@ -729,7 +729,7 @@ def main() { c: [((int, int), int)] = [((2, 1), 0), ((1, 5), 0)]; d: [(int, (int
 30
 
 === s158-3
-# step 158 追加修正（Luna レビュー）: クラス型ラベルに型種接頭辞
+# クラス型ラベルに型種接頭辞
 # class$ を付け、型種をまたいでも単射にした。class tuple_0 の
 # 解放ヘルパ __rt_spell_free_class$tuple_0 とタプル型の解放ヘルパ
 # __rt_spell_free_tuple_0 が衝突しないこと（修正前は重複定義で
@@ -765,7 +765,7 @@ class tuple<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) ->
 202
 
 === s160-3
-# step 160: ループ分解の葉は単独ループ変数と同じ借用。要素経由の
+# ループ分解の葉は単独ループ変数と同じ借用。要素経由の
 # 書き換えは即座に届き、葉への代入（再束縛・複合代入）は本体の
 # 末尾と break / continue の直前に再構成して書き戻す。append /
 # 矢印で伸ばすだけの形は単独形と同じく書き戻されない
@@ -904,7 +904,7 @@ ys = [row[0] = 99 for i, row in grid.enum]
 99 99
 
 === s160-8
-# step 160 Luna レビュー P2: 借用葉を return しても、返却境界で値が
+# 借用葉を return しても、返却境界で値が
 # コピーされるため、元の容器が解放された後に確保を挟んでも
 # ダングリングしない（enum 経由・通常分解の両方）
 --- run
@@ -964,7 +964,7 @@ true
 11 15
 
 === s65-2
-# step 65: append の基本（連結と同じ見た目で、長さが伸びる）
+# append の基本（連結と同じ見た目で、長さが伸びる）
 --- run
 def main() { a = [1, 2, 3]; a.append(4); a.append(5); print(a); print(a.len); return 0; }
 --- out
@@ -972,7 +972,7 @@ def main() { a = [1, 2, 3]; a.append(4); a.append(5); print(a); print(a.len); re
 5
 
 === s75-1
-# step 75: 個数形の n 次元化（未束縛の基底名なら角括弧の並びは全て個数）
+# 個数形の n 次元化（未束縛の基底名なら角括弧の並びは全て個数）
 --- run
 def main():
     >> h, w, a[h][w]
@@ -1036,7 +1036,7 @@ def main():
 24
 
 === s75-4
-# step 75: 小配列は枠ごとに作られる（行同士で共有しない）
+# 小配列は枠ごとに作られる（行同士で共有しない）
 --- run
 def main():
     >> a[2][2]
@@ -1052,7 +1052,7 @@ def main():
 3 4
 
 === s75-5
-# step 75: >>> の二次元（文字列）
+# >>> の二次元（文字列）
 --- run
 def main():
     >> h, w
@@ -1069,7 +1069,7 @@ aa bb
 dd
 
 === s75-6
-# step 75: 束縛済みの二次元配列への >> a[1][2] は従来どおり1要素読み
+# 束縛済みの二次元配列への >> a[1][2] は従来どおり1要素読み
 --- run
 def main() { a = [[0, 0, 0], [0, 0, 0]]; >> a[1][2]; print(a[1][2]); print(a[0]); print(a[1]); return 0; }
 --- stdin
@@ -1080,7 +1080,7 @@ def main() { a = [[0, 0, 0], [0, 0, 0]]; >> a[1][2]; print(a[1][2]); print(a[0])
 0 0 7
 
 === s75-7
-# step 75: 次元 0（何も読まず、空の方向ができるだけ）
+# 次元 0（何も読まず、空の方向ができるだけ）
 --- run
 def main():
     >> a[0][3]
@@ -1098,7 +1098,7 @@ def main():
 0
 
 === s75-8
-# step 75: 個数式はそれぞれ1回だけ評価される（副作用つき関数で数える）
+# 個数式はそれぞれ1回だけ評価される（副作用つき関数で数える）
 --- run
 def nxt() -> int { print(777); return 2; }
 def main() {
@@ -1117,7 +1117,7 @@ def main() {
 4
 
 === s75-9
-# step 75: 個数式は左から順に評価される（返す個数が違う関数で順序を区別する）
+# 個数式は左から順に評価される（返す個数が違う関数で順序を区別する）
 --- run
 def f() -> int { print(111); return 2; }
 def g() -> int { print(222); return 3; }
@@ -1139,7 +1139,7 @@ def main() {
 6
 
 === s75-10
-# step 75: 角括弧の継続は同じ行だけ（次の行の `[` を個数として飲み込まない）
+# 角括弧の継続は同じ行だけ（次の行の `[` を個数として飲み込まない）
 --- run
 def main() {
     >> a[2]
@@ -1156,11 +1156,9 @@ def main() {
 10 20
 
 === s81-27
-# step 81: 利用者のグリッド BFS の形。隣接マスの判定を安全添え字
+# 利用者のグリッド BFS の形。隣接マスの判定を安全添え字
 # （dist?[np] == -1 の値比較と、s?[np] の単独 bool 形）だけで行い、
-# 盤外の隣接は範囲チェックが弾く。最短路は 8。壁つきグリッドでの
-# s?[np] == "." の値比較つきの形は、s[i] が1文字 str を返すように
-# なる後続 step で追加する
+# 盤外の隣接は範囲チェックが弾く。最短路は 8。
 --- run
 
 def main() {
@@ -1200,7 +1198,7 @@ def main() {
 8
 
 === s81-28
-# step 81: 単独形（bool）と多段の比較、!= で範囲外が偽になること
+# 単独形（bool）と多段の比較、!= で範囲外が偽になること
 --- run
 def main() { a = [[1, 2], [3, 4]]; print(a?[0][1]); print(a?[2][0]); print(a?[1][1] == 4); print(a?[1][2] == 4); print(a?[0][0] != 9); print(a?[9][0] != 9); return 0; }
 --- out
@@ -1212,9 +1210,9 @@ true
 false
 
 === s81-29
-# step 81: [str] への Pos 安全添え字と、str 対象の安全添え字。
-# str の要素の値そのもの（int か str か）は固定せず、範囲チェックの
-# bool 形と、範囲外で比較が false になる形だけで確認する
+# [str] への Pos 安全添え字と、str 対象の安全添え字。
+# 範囲チェックの bool 形と、範囲外で比較が false になる形で
+# 確認する
 --- run
 def main() { g = ["ab", "cd"]; print(g?[{0, 0}]); print(g?[{1, 1}]); print(g?[{1, 2}]); print(g?[{2, 0}]); s = "xyz"; print(s?[2]); print(s?[-1]); print(s?[1] == s[1]); print(s?[3] == s[0]); return 0; }
 --- out
@@ -1228,7 +1226,7 @@ true
 false
 
 === s85-21
-# step 85: スライスと文字列メソッド第1弾の出力
+# スライスと文字列メソッド第1弾の出力
 --- run
 def main() { s = "hello world"; print(s[0:5]); print(s[6:]); print(s[-5:]); print(s[3:2].len); a = [10, 20, 30, 40]; print(a[1:3]); print(a[-2:]); print(s.find("o")); print(s.find("zz")); print("a,b,,c".split(",")); print("-".join(["a", "b", "c"])); print("  -42abc".to_int()); print("x".starts_with("")); print("x".ends_with("y")); return 0; }
 --- out
@@ -1290,7 +1288,7 @@ def main() { a = [1, 2]; print(a.__slice__(1, 3)); }
 添え字が範囲外
 
 === s164-7
-# step 164: キャッシュ付き区間和 a.sum(l..r)。半開区間で、範囲の
+# キャッシュ付き区間和 a.sum(l..r)。半開区間で、範囲の
 # 正規化はスライスと同じ規約（負数は末尾から、[0, 長さ] へ丸め、
 # 逆転・空は 0）。終端を含む ..= と Range 値の形も使える。
 # 引数なし sum() は従来どおり
@@ -1368,8 +1366,8 @@ def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown
 101
 
 === s164-11
-# 入力で要素を書き換えても再構築されること（Luna レビュー P2 の
-# 実測固定）。入力対象は要素代入へ展開されるため、単独・複数対象・
+# 入力で要素を書き換えても再構築されること。
+# 入力対象は要素代入へ展開されるため、単独・複数対象・
 # 入れ子添字・型不明経由のいずれも要素ストアの無効化を通る。
 # 個数形は新しい配列を作るのでキャッシュは最初から無い
 --- run
@@ -1391,8 +1389,8 @@ def unknown_in(x) { >> x[0]; } def main() { a = [1, 2]; print(a.sum(0..2)); >> a
 
 === s164-12
 # 再帰クラス（子・親ポインタで循環する形）を型不明へ渡しても、
-# 子孫の [int] のキャッシュが古くならないこと（Luna レビュー P2 の
-# 実測固定）。番兵化記述子は再帰クラスで打ち切られるが、型不明の
+# 子孫の [int] のキャッシュが古くならないこと。
+# 番兵化記述子は再帰クラスで打ち切られるが、型不明の
 # ままではフィールド・メソッド・反復・append 等が使えず、子孫の
 # 配列へ届く変更は型付きへ戻した先の要素ストアだけであり、そちらは
 # 無効化を通る
@@ -1406,7 +1404,7 @@ class Node { values: [int]; children: [Node]; parent: Node; def __init__(self, v
 103
 
 === s216-1
-# step 216: ro 配列の sorted と文字列要素の独立性（空・単要素・重複）。
+# ro 配列の sorted と文字列要素の独立性（空・単要素・重複）。
 --- run
 def sorted_copy(ro items: [str]) -> [str]:
     return items.sorted()
@@ -1461,7 +1459,7 @@ def main():
 3 6
 
 === s175-1
-# step 175: ArrayIter のスナップショット、書き戻し、解放
+# ArrayIter のスナップショット、書き戻し、解放
 --- run
 def main() { a = [[7], [8]]; it = a.__iter__(); a[0][0] = 9; print(it.__next__()[0]); it.__set_current__([11]); print(it.arr[0][0], a[0][0], it.__next__()[0]); }
 --- out
@@ -1475,7 +1473,7 @@ def make_iter() -> ArrayIter<int> { return ArrayIter([7, 8]); } def main() { it 
 7 8 false
 
 === s197-1
-# step 197: 入れ子の配列は独立コピー、クラスは参照。分解と負の添え字も確認。
+# 入れ子の配列は独立コピー、クラスは参照。分解と負の添え字も確認。
 --- run
 class Box {
     n: int;
@@ -1563,7 +1561,7 @@ def main() {
 ((1, 2), ((3, 4), 5)) (5, 5) 345
 
 === s198-1
-# step 198: 長さ・容量・NUL と、要素の独自比較を確認する。
+# 長さ・容量・NUL と、要素の独自比較を確認する。
 --- run
 def main() {
     empty: [char] = [];
@@ -1608,7 +1606,7 @@ false
 3
 
 === s207-2
-# step 207: 容量を無視し、負数と上位バイトを含む全要素を比較する。
+# 容量を無視し、負数と上位バイトを含む全要素を比較する。
 --- run
 def memcmp() -> int { return 42; }
 def main() {
@@ -1628,7 +1626,7 @@ true false false true
 false true true 42
 
 === s209-2
-# step 209: 要素の評価回数、空配列、整数の全幅、汎用経路の評価順。
+# 要素の評価回数、空配列、整数の全幅、汎用経路の評価順。
 --- run
 g = 0; def value() -> int { g = g * 10 + 1; return -5000000000; } def count() -> int { g = g * 10 + 2; return 2; } def main() { a = [value()] * (1 + 2); b = 0 * [value()]; c = [value()] * -1; d = count() * [value()]; print(a.len, a[-1], b.len, c.len, d.sum(), g); }
 --- out

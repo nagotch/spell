@@ -1,11 +1,11 @@
 === s214-1
-# step 214: 利用者定義の putchar は文字列出力からも呼ばれる。
+# 利用者定義の putchar は文字列出力からも呼ばれる。
 --- run noeol
 def putchar(c: int) { if (c == 66) { exit(42); } } def main() { print_str("ABC"); return 1; }
 --- exit 42
 
 === s203-1
-# step 203: 利用者定義の putchar は整数の print からも呼ばれる。
+# 利用者定義の putchar は整数の print からも呼ばれる。
 --- run noeol
 def putchar(c: int) { if (c == 52) { exit(42); } } def main() { print(42); return 1; }
 --- exit 42
@@ -16,21 +16,21 @@ def main() -> int { return 3; }
 --- exit 3
 
 === s62-1
-# step 62: >> の末尾カンマは対象が必要というエラーになる
+# >> の末尾カンマは対象が必要というエラーになる
 --- error noeol
 def main() { >> a,; return 0; }
 --- message
 数値が必要ですが、`;`が見つかりました
 
 === s71-1
-# step 71: 文頭 `<` の出力糖衣は削除された（`<<` は残る）
+# 文頭 `<` の出力糖衣は削除された（`<<` は残る）
 --- error noeol
 def main() { < "hi"; return 0; }
 --- message
 数値が必要ですが、`<`が見つかりました
 
 === s70-1
-# step 70: 真理値リテラルには代入できない
+# 真理値リテラルには代入できない
 --- error noeol
 def main() { true = 1; return 0; }
 --- message
@@ -43,7 +43,7 @@ def main() { T = 0; return 0; }
 `T`には代入できません
 
 === s131-1
-# step 131: 入力修飾子 `-` のエラー形。文字列入力には付けられず、
+# 入力修飾子 `-` のエラー形。文字列入力には付けられず、
 # 個数形は新しく作る配列の名前だけ、対象の型は int だけ
 --- error noeol
 def main() { >>> s-; return 0; }
@@ -81,14 +81,14 @@ def main() { a = [0, 0]; >> a[0]-; return 0; }
 数値が必要ですが
 
 === s214-2
-# step 214: prelude と同じ署名の再定義は従来どおりエラー。
+# prelude と同じ署名の再定義は従来どおりエラー。
 --- error noeol
 def print_str(s: str) {} def main() { print_str("a"); }
 --- message
 関数`print_str(str)`は既に定義されています
 
 === s151-1
-# step 151: sep / end オプションの誤りはコンパイルエラー
+# sep / end オプションの誤りはコンパイルエラー
 --- error noeol
 def main() { << 1 sep=1; return 0; }
 --- message
@@ -131,7 +131,7 @@ def main() { print(1, sep="", 2); return 0; }
 名前つき引数の後に位置引数は書けません
 
 === s107-1
-# step 107: 一括読み（バッファ＋カーソル）。振る舞いが getchar 実装と
+# 一括読み（バッファ＋カーソル）。振る舞いが getchar 実装と
 # 一致すること（空白の読み飛ばし・終端1文字の消費・EOF 境界）
 --- run
 def main() { a = read_int(); b = read_int(); c = read_int(); d = read_int(); print(a); print(b); print(c); print(d); return 0; }
@@ -267,7 +267,7 @@ def main() {
 Yes
 
 === s62-2
-# step 62: >> の複数対象（左から順に in を代入する。空白区切り・改行区切り）
+# >> の複数対象（左から順に in を代入する。空白区切り・改行区切り）
 --- run
 def main() { >> a, b, c, x; print(a + b + c + x); return 0; }
 --- stdin
@@ -303,7 +303,7 @@ class P { v: int; def __init__(self) { self.v = 0; } } def main() { p = P(); >> 
 30
 
 === s131-7
-# step 131: 入力修飾子 `-`（読んだ値から1を引く。v0 由来で正規形は
+# 入力修飾子 `-`（読んだ値から1を引く。v0 由来で正規形は
 # `-= 1` への展開）。スカラーは修飾なしと混在でき、座標読み
 # （1始まり→0始まり）が1行で書ける。個数形は全要素を読んでから引く
 --- run
@@ -401,7 +401,7 @@ def main() { << "hi"; return 0; }
 hi
 
 === s151-8
-# step 151: print / << の sep・end オプション。sep で値をつなぎ、
+# print / << の sep・end オプション。sep で値をつなぎ、
 # end で末尾（既定は改行）を差し替える。print も複数値を取れる
 --- run
 def main() { << 1 2 3 sep=""; return 0; }
@@ -459,7 +459,7 @@ def main() { print([1, 2, 3], end=""); << "|"; print(INF, frac(1, 2), sep="/"); 
 inf/1/2
 
 === s151-17
-# step 151 修正: 引数式の評価はソース順（値→sep・end の書かれた順）
+# 引数式の評価はソース順（値→sep・end の書かれた順）
 # で全て終わってから出力が始まる。各式の評価は1回ずつ
 --- run
 def f() -> int { print("f"); return 1; } def h() -> str { print("h"); return "-"; } def main() { print(f(), 2, sep=h()); return 0; }
@@ -486,7 +486,7 @@ h1
 1-2!
 
 === s151-20
-# step 151 修正の既知の差: 値の文字列化（__str__）は引数式の評価の
+# 既知の差: 値の文字列化（__str__）は引数式の評価の
 # 段階で起きるため、その副作用は sep・end の式より先に起きる
 # （CPython では変換は出力時。この順序を仕様として固定する）
 --- run
@@ -502,7 +502,7 @@ n = 0; def cnt() -> int { n = n + 1; return n; } def cs() -> str { n = n + 10; r
 22
 
 === s151-22
-# step 151 修正: 利用者定義 print では、名前つき引数の形は従来どおり
+# 利用者定義 print では、名前つき引数の形は従来どおり
 # 代入式の位置引数として渡る（後に位置引数が続く形も含む）
 --- run
 def print(s: str) -> void { __println(s); } def print(a: int, b: int) -> void { print_int(a); putchar(32); print_int(b); putchar(10); } def main() { x = 0; print(x = 5, 1); print_int(x); putchar(10); return 0; }
@@ -511,7 +511,7 @@ def print(s: str) -> void { __println(s); } def print(a: int, b: int) -> void { 
 5
 
 === s203-3
-# step 203: 符号と端点、引数の一度だけの評価、同じ stdout 内での順序。
+# 符号と端点、引数の一度だけの評価、同じ stdout 内での順序。
 --- run
 def value() -> int { print_str("v="); return -100; } def main() { putchar(62); print(value()); print(0); print(9223372036854775807); print(0 - 9223372036854775807 - 1); print("done"); return 0; }
 --- out
@@ -554,7 +554,7 @@ def print_str(n: int) { putchar(n); } def main() { print_str(65); print_str("B")
 AB
 
 === s117-1
-# step 117: [int] の print は専用経路（要素ごとの __str__ を
+# [int] の print は専用経路（要素ごとの __str__ を
 # 経ない）へ振り替える。出力が従来とバイト単位で同一であること
 --- run
 def main() { a: [int] = []; print(a); print([42]); print([1, 2, 3]); return 0; }
@@ -601,10 +601,10 @@ ABCA
 A..A
 
 === s143-1
-# step 143: トップレベルのループ変数もループのスコープにする
-# （関数内と同じ step 102 の意味論）。同名を違う要素型で再利用
+# トップレベルのループ変数もループのスコープにする
+# （関数内と同じ意味論）。同名を違う要素型で再利用
 # でき、入れ子では覆い隠しされ、同名グローバルはループ後に
-# 元の値で見える。step 193 以降、本体と外側で共有する変数は
+# 元の値で見える。本体と外側で共有する変数は
 # ループの前で束縛する。
 --- run
 n = 3
@@ -679,7 +679,7 @@ print(g[1][1])
 4
 
 === s70-3
-# step 70: 真理値リテラル。4綴りの print、yn、括弧なし条件
+# 真理値リテラル。4綴りの print、yn、括弧なし条件
 --- run
 def main() { print(true); print(false); print(T); print(F); yn F; yn T; return 0; }
 --- out
@@ -706,7 +706,7 @@ def main():
 5
 
 === s70-5
-# step 70: 配列の要素・Dict の値としての真理値リテラル
+# 配列の要素・Dict の値としての真理値リテラル
 --- run
 def main() { a = [true, F, T]; print(a[0]); print(a[1]); print(a.len); d: Dict<str, bool> = Dict(zero_bool); d["x"] = true; print(d["x"]); print(d["y"]); return 0; }
 --- out
@@ -729,9 +729,9 @@ def main() { a: [int] = []; print([x x@a].max()); return 0; }
 範囲外
 
 === s135-26
-# 空の sum は 0（step 139。融合形・実体化形の両方）。キルスイッチで
+# 空の sum は 0（融合形・実体化形の両方）。キルスイッチで
 # 止めた場合は従来挙動（範囲外エラー）に完全に戻るため、ON/OFF の
-# 一致を前提とする one_comp_fusion_test ではなく io テストで固定する
+# 出力は一致しないため、io テストで固定する
 --- run
 def main() { a: [int] = []; print([x x@a].sum()); return 0; }
 --- out

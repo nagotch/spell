@@ -1,4 +1,4 @@
-# 1文字 str の共有キャッシュ（step 104、案b）: 文字コードごとの
+# 1文字 str の共有キャッシュ: 文字コードごとの
 # 長さ1の str を一度だけ作って使い回し、`s[i]` と chr のたびに
 # 新しい str を確保しない。str は不変（書き換えは新しい str を
 # 返す）ので、同じインスタンスを返しても観測できない。遅延
@@ -19,7 +19,7 @@ def __ensure_char_strs() {
 }
 
 # 共有インスタンス（文字列リテラル・`s[i]` の共有1文字 str）を
-# 書き戻しから守るための複製（step 104）。中身は新しい [char]
+# 書き戻しから守るための複製。中身は新しい [char]
 # へコピーされるので、返り値への書き換えは共有先へ届かない。
 # 型検査が、書き戻しのある反復の対象が共有インスタンスそのもの
 # のときにだけ差し込む
@@ -28,14 +28,14 @@ def __copy_str(s: str) -> str {
 }
 
 class str {
-    # 中身の文字コード列（step 104）。`_` 始まりは内部実装の印で、
+    # 中身の文字コード列。`_` 始まりは内部実装の印で、
     # 利用者が直接触るための公開フィールドではない
     _chars: [char];
 
     def __init__(self, ro _chars: [char]) {
-        # step 96: フィールドへの代入で複製されるため、str が
+        # フィールドへの代入で複製されるため、str が
         # 所有する配列は引数と独立になる。引数は読み取り専用
-        # 借用（step 106）で受け、入口の複製は省く
+        # 借用で受け、入口の複製は省く
         self._chars = _chars;
     }
 
@@ -44,15 +44,15 @@ class str {
     }
 
     def __getitem__(self, i: int) -> str {
-        # 共有キャッシュから返す（step 104、案b）。self._chars[i]
+        # 共有キャッシュから返す。self._chars[i]
         # は文字コード（0〜255）なので、キャッシュへの添え字は
         # つねに範囲内。i 自体の範囲確認は _chars への添え字が
-        # 担う（step 114: 範囲外は実行時エラー）
+        # 担う（範囲外は実行時エラー）
         __ensure_char_strs();
         return __char_strs[self._chars[i]];
     }
 
-    # 添字代入（step 145）: i 番目の文字を、v の先頭の文字で置き換える
+    # 添字代入: i 番目の文字を、v の先頭の文字で置き換える
     # （StrIter.__set_current__ と同じ意味論）。v が空なら v._chars[0]
     # の範囲外で実行時エラー、i の範囲外は _chars への格納の範囲
     # エラー、負の添字は配列と同じ回り込みになる
@@ -61,8 +61,8 @@ class str {
     }
 
     def __add__(self, o: str) -> str {
-        # 自分の文字配列の複製へ、相手の文字を append で足す
-        # （step 106）。配列の __add__ 経由だと要素ごとのコピー
+        # 自分の文字配列の複製へ、相手の文字を append で足す。
+        #配列の __add__ 経由だと要素ごとのコピー
         # ループが支配的になるため、複製と成長はランタイム側の
         # 一括コピーに寄せる。結果の値は従来と変わらない
         r: [char] = self._chars;
@@ -74,7 +74,7 @@ class str {
         return str(r);
     }
 
-    # 文字演算（step 191）。長さは値を使う時点で検査する。
+    # 文字演算。長さは値を使う時点で検査する。
     def __char_code(self) -> int {
         if self._chars.len != 1 {
             eprint("エラー: 文字演算には長さ1の文字列が必要です");
@@ -95,7 +95,7 @@ class str {
         return self.__char_code() - o.__char_code();
     }
 
-    # 繰り返し（step 90）。配列の `__mul__` に委ねる。回数が 0 以下
+    # 繰り返し。配列の `__mul__` に委ねる。回数が 0 以下
     # なら空文字列（Python と同じ）
     def __mul__(self, n: int) -> str {
         if n <= 0 { return ""; }
@@ -111,7 +111,7 @@ class str {
     }
 
     # 辞書順（文字コードの列としての大小）。共通部分が等しければ
-    # 短い方が小さい。アセンブリ版は文字配列を一括比較する（step 213）
+    # 短い方が小さい。アセンブリ版は文字配列を一括比較する
     def __lt__(self, o: str) -> bool {
         for a, b in zip(self._chars, o._chars) {
             if a != b { return a < b; }
@@ -171,7 +171,7 @@ class str {
     }
 
     # t が最初に現れる位置。無ければ -1。空の t は 0（Python と同じ）
-    # step 202: アセンブリでは長さ付きのバイト列検索に置き換える。
+    # アセンブリでは長さ付きのバイト列検索に置き換える。
     def find(self, t: str) -> int {
         n = self.len;
         m = t.len;
@@ -192,8 +192,8 @@ class str {
         return self.find(t) >= 0;
     }
 
-    # t を部分文字列として含むかどうか（演算子 `in` の実体、
-    # step 152）。空の t は find が 0 を返すため、Python と同じく
+    # t を部分文字列として含むかどうか（演算子 `in` の実体）。
+    # 空の t は find が 0 を返すため、Python と同じく
     # 常に含む扱いになる
     def __contains__(self, t: str) -> bool {
         return self.find(t) >= 0;
@@ -255,7 +255,7 @@ class str {
 
     # a の要素を、自分の文字列を区切りにしてつないだ文字列。
     # 合計長を先に数え、結果の [char] を最終サイズで1回だけ確保
-    # して添え字書き込みで埋める（step 106。__add__ の繰り返し
+    # して添え字書き込みで埋める（__add__ の繰り返し
     # だと、コピーが積み重なって二乗オーダーになる）。引数は
     # 読み取り専用借用（ro）で受け、コピーしない
     def join(self, ro a: [str]) -> str {
@@ -460,7 +460,7 @@ class StrIter {
     }
 
     def __next__(self) -> str {
-        # `s[i]` と同じく共有キャッシュ経由で返す（step 104）
+        # `s[i]` と同じく共有キャッシュ経由で返す
         v = self.s[self.i];
         self.i = self.i + 1;
         return v;
@@ -490,7 +490,7 @@ class int {
         return o.__char_add(self);
     }
 
-    # mint99 / mint17 との混合演算（step 121）。型検査が、int 左辺・
+    # mint99 / mint17 との混合演算。型検査が、int 左辺・
     # クラス右辺の二項演算で相手の型に合うオーバーロードがある場合に
     # こちらへ委ねる（check_binop_rest）。int 同士の演算は従来どおり
     # スカラ経路で、ここは通らない。単項マイナス `-m` は `0 - m` に
@@ -508,7 +508,7 @@ class int {
     def __eq__(self, o: mint17) -> bool { return mint17(self) == o; }
     def __ne__(self, o: mint17) -> bool { return mint17(self) != o; }
 
-    # frac との混合演算（step 150）。mint と同じく、int 左辺は frac
+    # frac との混合演算。mint と同じく、int 左辺は frac
     # 側のオーバーロードへ委ねる。比較も両方向で使える
     def __add__(self, o: frac) -> frac { return frac(self) + o; }
     def __sub__(self, o: frac) -> frac { return frac(self) - o; }
@@ -528,7 +528,7 @@ class int {
         if self == 0 {
             return "0";
         }
-        n = self; # step 176: ここから下は str を利用者が定義した場合に使う。
+        n = self; # ここから下は str を利用者が定義した場合に使う。
         neg = 1 if n < 0 else 0;
         digits: [char] = [0; 20];
         i = 0;
@@ -781,7 +781,7 @@ class array<T> {
     # 全要素を先頭から `+` で畳み込んだ値。要素型に `__add__` が必要で、
     # 戻り値は要素型そのもの（[str] なら連結、座標型なら成分ごとの和）。
     # 積算は最初の要素から始めるため、この本体が空で呼ばれることは
-    # int / inf 要素では無い（step 139: コンパイラ側で「空なら 0」
+    # int / inf 要素では無い（コンパイラ側で「空なら 0」
     # に包まれる）。str・クラス要素の空は従来どおり範囲外エラー
     def sum(ro self) -> T {
         r = self[0];
@@ -828,7 +828,7 @@ class array<T> {
         return c;
     }
 
-    # v と等しい要素があるかどうか（演算子 `in` の実体、step 152）。
+    # v と等しい要素があるかどうか（演算子 `in` の実体）。
     # 等しさは count と同じく要素型の `==` で判定し、見つけたら
     # そこで打ち切る
     def __contains__(ro self, v: T) -> bool {
@@ -853,8 +853,8 @@ class array<T> {
         return r;
     }
 
-    # 比較関数 cmp で安定ソートした新しい配列を返す（元の配列は変更しない、
-    # step 172）。cmp(a, b) は a が b より厳密に前なら真（C++ の厳密弱順序）。
+    # 比較関数 cmp で安定ソートした新しい配列を返す（元の配列は変更しない）。
+    # cmp(a, b) は a が b より厳密に前なら真（C++ の厳密弱順序）。
     # 小区間（幅16以下）は挿入ソート、以降はボトムアップのマージソートで
     # 最悪 O(n log n) かつ安定（同点時は元の位置が先の要素を優先）
     def sorted_with(ro self, cmp: fn(T, T) -> bool) -> [T] {
@@ -930,7 +930,7 @@ class array<T> {
         return out;
     }
 
-    # 比較関数 cmp でインプレース安定ソートする（step 172）。
+    # 比較関数 cmp でインプレース安定ソートする。
     # cmp(a, b) は a が b より厳密に前なら真（C++ 式）
     def sort_with(self, cmp: fn(T, T) -> bool) {
         n = self.len;
@@ -939,7 +939,7 @@ class array<T> {
         for i in min(n, out.len) { self[i] = out[i]; }
     }
 
-    # pred を満たす要素が1つ以上あるか（短絡評価、step 172）。空配列は false
+    # pred を満たす要素が1つ以上あるか（短絡評価）。空配列は false
     def any(ro self, pred: fn(T) -> bool) -> bool {
         for i in self.len {
             if pred(self[i]) { return true; }
@@ -947,7 +947,7 @@ class array<T> {
         return false;
     }
 
-    # 全要素が pred を満たすか（短絡評価、step 172）。空配列は true
+    # 全要素が pred を満たすか（短絡評価）。空配列は true
     def all(ro self, pred: fn(T) -> bool) -> bool {
         for i in self.len {
             if !pred(self[i]) { return false; }
@@ -955,7 +955,7 @@ class array<T> {
         return true;
     }
 
-    # pred を満たす要素の個数（step 172）
+    # pred を満たす要素の個数
     def count_if(ro self, pred: fn(T) -> bool) -> int {
         c = 0;
         for i in self.len {
@@ -964,7 +964,7 @@ class array<T> {
         return c;
     }
 
-    # pred を満たす最初の要素の添字（0始まり、短絡評価、step 172）。
+    # pred を満たす最初の要素の添字（0始まり、短絡評価）。
     # 見つからなければ -1（str.find の規約に揃える）
     def find_if(ro self, pred: fn(T) -> bool) -> int {
         for i in self.len {
@@ -973,7 +973,7 @@ class array<T> {
         return -1;
     }
 
-    # pred を満たす要素だけを元の順で集めた新しい配列を返す（step 172）
+    # pred を満たす要素だけを元の順で集めた新しい配列を返す
     def filter(ro self, pred: fn(T) -> bool) -> [T] {
         r: [T] = [];
         for i in self.len {
@@ -982,11 +982,11 @@ class array<T> {
         return r;
     }
 
-    # 要素の文字列を [str] に集めてから " " で join する（step 116）。
+    # 要素の文字列を [str] に集めてから " " で join する。
     # `r = r + ...` の連結の繰り返しだと、連結のたびに新しい str が
     # 確保され、中間文字列が解放されないまま残るため、要素数に
     # 対して時間・メモリとも二乗オーダーに膨れる。join は合計長を
-    # 先に数えて1回だけ確保する（step 106）ので線形で済む
+    # 先に数えて1回だけ確保するので線形で済む
     def __str__(ro self) -> str {
         parts: [str] = [];
         i = 0;
@@ -998,11 +998,11 @@ class array<T> {
     }
 }
 
-# 追加の型変数を持つ配列メソッドの内部テンプレート（step 172）。
+# 追加の型変数を持つ配列メソッドの内部テンプレート。
 # typecheck が配列に対する sort_by / sorted_by / min_by / max_by / map
 # をここへ実体化する。self の型は [T] として扱われる
 class __array_ext<T, U> {
-    # キー関数 key の昇順で安定ソートした新しい配列を返す（step 172）。
+    # キー関数 key の昇順で安定ソートした新しい配列を返す。
     # key は各要素について先頭から1回だけ評価し、キー型 U の `<` で比較する
     def sorted_by(ro self, key: fn(T) -> U) -> [T] {
         n = self.len;
@@ -1083,7 +1083,7 @@ class __array_ext<T, U> {
         return out;
     }
 
-    # キー関数 key の昇順でインプレース安定ソートする（step 172）。
+    # キー関数 key の昇順でインプレース安定ソートする。
     # key は各要素について先頭から1回だけ評価する
     def sort_by(self, key: fn(T) -> U) {
         n = self.len;
@@ -1093,7 +1093,7 @@ class __array_ext<T, U> {
         for i in min(n, out.len) { self[i] = out[i]; }
     }
 
-    # キー関数 key の値が最小の要素を返す（step 172）。
+    # キー関数 key の値が最小の要素を返す。
     # 同点時は先に現れた要素。空配列では min() と同じく添字範囲外の実行時エラー
     def min_by(ro self, key: fn(T) -> U) -> T {
         best_i = 0;
@@ -1111,7 +1111,7 @@ class __array_ext<T, U> {
         return self[best_i];
     }
 
-    # キー関数 key の値が最大の要素を返す（step 172）。
+    # キー関数 key の値が最大の要素を返す。
     # 同点時は先に現れた要素。空配列では max() と同じく添字範囲外の実行時エラー
     def max_by(ro self, key: fn(T) -> U) -> T {
         best_i = 0;
@@ -1129,7 +1129,7 @@ class __array_ext<T, U> {
         return self[best_i];
     }
 
-    # 各要素へ f を適用した結果を元の順で集めた新しい配列を返す（step 172）
+    # 各要素へ f を適用した結果を元の順で集めた新しい配列を返す
     def map(ro self, f: fn(T) -> U) -> [U] {
         r: [U] = [];
         for i in self.len { r.append(f(self[i])); }
@@ -1201,8 +1201,8 @@ class Range {
     }
 }
 
-# 範囲 r（l..r または l..=r）の中で pred が真になる最小の整数を返す二分探索
-# （step 172）。pred は範囲内で単調（false...false true...true）である前提。
+# 範囲 r（l..r または l..=r）の中で pred が真になる最小の整数を返す二分探索。
+#pred は範囲内で単調（false...false true...true）である前提。
 # 昇順の範囲として扱い、l..r は [l, r)（l >= r なら空）、l..=r は [l, r]
 # （l > r なら空）。範囲内に真が無い場合（空範囲を含む）は範囲外の番兵値
 # （l..r なら r、l..=r なら r + 1）を返す。中点計算はビット演算で溢れを避ける
@@ -1231,8 +1231,8 @@ def first_true(r: Range, pred: fn(int) -> bool) -> int {
     return ans;
 }
 
-# 範囲 r（l..r または l..=r）の中で pred が真になる最大の整数を返す二分探索
-# （step 172）。pred は範囲内で単調（true...true false...false）である前提。
+# 範囲 r（l..r または l..=r）の中で pred が真になる最大の整数を返す二分探索。
+#pred は範囲内で単調（true...true false...false）である前提。
 # 昇順の範囲として扱い、l..r は [l, r)（l >= r なら空）、l..=r は [l, r]
 # （l > r なら空）。範囲内に真が無い場合（空範囲を含む）は範囲外の番兵値
 # l - 1 を返す。中点計算はビット演算で溢れを避ける
@@ -1373,7 +1373,7 @@ class Dict<K, V> {
         return s >= 0;
     }
 
-    # キーがあるかどうか（演算子 `in` の実体、step 152）。値では
+    # キーがあるかどうか（演算子 `in` の実体）。値では
     # なくキーの有無を見る（Python の dict と同じ）
     def __contains__(self, key: K) -> bool {
         return self.has(key);
@@ -1457,7 +1457,7 @@ class Dict<K, V> {
         self.insert_entry(key, h, v);
     }
 
-    # 複合代入（`d[k]++`、`d[k] op= v`）の高速経路（step 118）。型検査が
+    # 複合代入（`d[k]++`、`d[k] op= v`）の高速経路。型検査が
     # 組み立てるブロックから呼ばれる。__getitem__ と全く同じ探査と
     # 工場の意味論のまま、値ではなく要素番号を返す。呼び出し側は
     # __entry__ で今の値を読み、演算して __set_entry__ で書き戻す
@@ -1501,7 +1501,7 @@ class Dict<K, V> {
         return self.count - 1;
     }
 
-    # 一時キーの射影探査（step 119）。添え字のキーがその場で作られる
+    # 一時キーの射影探査。添え字のキーがその場で作られる
     # 新鮮な構築のとき、型検査はキー実体をフレーム上に作って（ビュー）
     # こちらへ渡し、ヒットすれば実体化を丸ごと省く。こちらは探査だけ
     # を行い、工場も挿入もしない（ミスなら -1 を返し、呼び出し側が
@@ -1527,7 +1527,7 @@ class Dict<K, V> {
         return -1;
     }
 
-    # __probe_update__ が返した要素番号の値の読み書き（step 118）。
+    # __probe_update__ が返した要素番号の値の読み書き。
     # 要素は挿入位置が動かない（追加のみ）ため、番号は Dict が
     # 成長しても同じ要素を指し続ける
     def __entry__(self, e: int) -> V {
@@ -1579,7 +1579,7 @@ class Dict<K, V> {
         # エントリ配列の容量が一杯なら、今の cap まで広げる。埋め草は
         # 挿入するキー・値・ハッシュ自身で、count の範囲外は読まれない
         if self.count == self.ks.len {
-            # step 96: 新しい配列へ移し替えてフィールドへ代入すると、
+            # 新しい配列へ移し替えてフィールドへ代入すると、
             # 束縛のコピーで全体がもう一度複製されてしまう。代わり
             # にフィールドの配列を append で直接伸ばす（既存の要素は
             # そのまま残る）。この呼び出しで増えるエントリは1つなの
@@ -1601,7 +1601,7 @@ class Dict<K, V> {
 
     def grow_table(self) {
         ncap = __dict_next_cap(self.cap);
-        # step 96: ローカル変数経由でフィールドへ代入すると束縛の
+        # ローカル変数経由でフィールドへ代入すると束縛の
         # コピーがかかる。self.slots へ直接新しいテーブルを置く
         self.slots = [0; ncap];
         e = 0;
@@ -1639,14 +1639,14 @@ def abs(x: int) -> int {
     return x;
 }
 
-# 絶対値（inf 用、step 112）。abs(-INF) は INF になる（符号反転は
+# 絶対値（inf 用）。abs(-INF) は INF になる（符号反転は
 # 飽和演算なので、そのまま書ける）
 def abs(x: inf) -> inf {
     if x < 0 { return -x; }
     return x;
 }
 
-# inf 型の値の文字列化（step 112）。コンパイラが表示の変換地点
+# inf 型の値の文字列化。コンパイラが表示の変換地点
 # （print / f-string / `__str__`）から呼ぶ。有限値は内部表現
 # の数値として int に直してから、int の __str__ に任せる
 def __inf_str(x: inf) -> str {
@@ -1656,10 +1656,10 @@ def __inf_str(x: inf) -> str {
 }
 
 # 文字コード n から、長さ1の文字列を作る（`s[i]` で取り出す
-# 文字の逆向き）。定数が 0〜255 の範囲外ならコンパイルエラー
-# （step 104）。実行時の値は下位1バイトになる（chr(300) は
-# 文字コード 44 と同じ文字）。step 114 で添え字の回り込みが
-# 廃止されたため、キャッシュへの添え字は剰余で明示的に丸める
+# 文字の逆向き）。定数が 0〜255 の範囲外ならコンパイルエラー。
+#実行時の値は下位1バイトになる（chr(300) は
+# 文字コード 44 と同じ文字）。添え字の回り込みは
+# 無いため、キャッシュへの添え字は剰余で明示的に丸める
 def chr(n: int) -> str {
     __ensure_char_strs();
     return __char_strs[n % 256];
@@ -1739,7 +1739,7 @@ class Deque<T> {
         self.head = 0;
     }
 
-    # 矢印演算子 `<-` / `->` の実体は、この dunder 群（step 66）。
+    # 矢印演算子 `<-` / `->` の実体は、この dunder 群。
     # 演算子は通常メソッドを呼ばず dunder へ書き換えられる、という
     # 言語の統一規則に従う。push 系は self を返す
     def __push_back__(self, v: T) -> Deque<T> {
@@ -1816,7 +1816,7 @@ class Deque<T> {
     }
 }
 
-# 優先度付きキュー（step 124）。最小ヒープ: 要素のうち `<` で最小の
+# 優先度付きキュー。最小ヒープ: 要素のうち `<` で最小の
 # ものを取り出す。内部は配列ベースの二分ヒープで、push / pop とも
 # O(log n)。順序は要素型の `<`（`__lt__`）で決まるため、int でも
 # Pos2（辞書順。同距離なら第2成分の小さい順）でも自作クラスでも
@@ -1876,7 +1876,7 @@ class Heap<T> {
         self._a[i] = v;
     }
 
-    # 矢印演算子 `<-` の実体（step 66 の dunder プロトコル、Deque と
+    # 矢印演算子 `<-` の実体（dunder プロトコル、Deque と
     # 同じ配線）。`pq <- x` がこの __push_back__、`x <- pq` が
     # __pop_front__ へ書き換えられる。push 系は self を返す
     def __push_back__(self, v: T) -> Heap<T> {
@@ -1915,12 +1915,12 @@ class Heap<T> {
     }
 }
 
-# セグメント木（step 99）。区間への二項演算 op と単位元 e で、点更新と
+# セグメント木。区間への二項演算 op と単位元 e で、点更新と
 # 区間積をどちらも O(log n) で行う。演算は要素型の dunder では決められ
 # ない（同じ int でも和・最小・最大・gcd と変わる）ため、コンストラクタ
 # で関数値として受け取る（AtCoder Library と同じ方式）。op には名前付き
 # 関数、fn 型の注釈つき変数へ入れたラムダ、または `_1 + _2` のような
-# プレースホルダラムダを直接渡せる（step 168）。本体の型が int と
+# プレースホルダラムダを直接渡せる。本体の型が int と
 # 推論できない形（str の連結など）は型変数を決められないため、
 # 名前付き関数か注釈つき変数を使うこと。
 # 区間は半開区間 [l, r)。添字・区間の範囲外アクセスは他のコンテナと
@@ -2004,7 +2004,7 @@ class SegTree<T> {
     }
 }
 
-# 遅延セグメント木の「作用」の3点セット（step 99）。作用の単位元 idf、
+# 遅延セグメント木の「作用」の3点セット。作用の単位元 idf、
 # 作用を要素へ適用する mapping、作用同士の合成 composition をまとめた
 # もので、LazySegTree のコンストラクタへ1つにまとめて渡す。spell の
 # 引数は self を含めて6個までという制限があり、LazySegTree に必要な
@@ -2031,7 +2031,7 @@ class Act<T, F> {
     }
 }
 
-# 遅延セグメント木（step 99）。SegTree の演算 op / 単位元 e に加えて、
+# 遅延セグメント木。SegTree の演算 op / 単位元 e に加えて、
 # 区間への作用を Act<T, F> として受け取る。遅延の押し下げは
 # mapping(idf, x) == x の前提のもとで無条件に行う。
 # 区間は半開区間 [l, r)。範囲外アクセスは未定義で、検査はしない。
@@ -2197,10 +2197,10 @@ class LazySegTree<T, F> {
     }
 }
 
-# 2次元・3次元の座標（step 77、step 281 で1つの定義に統一）。N は
+# 2次元・3次元の座標。N は
 # 次元で、成分は x / y（3次元なら z も）。リテラル `{x, y}` / `{x, y, z}`
-# は Pos<2> / Pos<3> の構築への糖衣（step 157 で `(x, y)` から移行した。
-# `(...)` はタプル専用になった）。演算は要素ごとで、`__eq__` /
+# は Pos<2> / Pos<3> の構築への糖衣。
+# `(...)` はタプル専用。演算は要素ごとで、`__eq__` /
 # `__hash__` があるため Dict のキーにも使える。添字 `p[0]` / `p[1]` /
 # `p[2]` は x / y / z に対応する。グリッド配列への `a[p]` は、型検査が
 # `a[p[0]][p[1]]` へ書き換える。
@@ -2314,7 +2314,7 @@ class Pos<N: 2..=3> {
 type Pos2 = Pos<2>;
 type Pos3 = Pos<3>;
 
-# グリッド移動の方向定数（step 153）。第0成分が行方向（下が +）、
+# グリッド移動の方向定数。第0成分が行方向（下が +）、
 # 第1成分が列方向（右が +）。DIR4 は上下左右の4方向、DIR8 は斜めを
 # 含む8方向で、どちらも (1, 0) から反時計回り（画面上の見た目）。配列は値意味論（束縛
 # のたびにディープコピー）なので、`d = DIR4` のコピーを書き換えても
@@ -2322,7 +2322,7 @@ type Pos3 = Pos<3>;
 DIR4: [Pos2] = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
 DIR8: [Pos2] = [{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}];
 
-# 素集合データ構造（Union-Find、step 120）。経路圧縮つきの find と
+# 素集合データ構造（Union-Find）。経路圧縮つきの find と
 # サイズ基準の union（union by size）で、操作はほぼ定数時間になる
 # （アッカーマン関数の逆関数のオーダー）。内部は AtCoder Library と
 # 同じく _ps の1本だけで、根の要素には「その集合の要素数の負数」を、
@@ -2397,7 +2397,7 @@ class DSU {
     }
 }
 
-# 剰余つき累乗（step 121、mint99 / mint17 の内部用）。base は
+# 剰余つき累乗（mint99 / mint17 の内部用）。base は
 # 0..mod-1 に正規化済みの前提で、二分累乗する。法はどちらも 2^31
 # 未満なので、途中の積は 2^62 未満に収まり int からあふれない
 def __powmod(base: int, e: int, mod: int) -> int {
@@ -2411,14 +2411,14 @@ def __powmod(base: int, e: int, mod: int) -> int {
     return r;
 }
 
-# 0 の逆元を取ろうとした・0 で割った場合の実行時エラー（step 121）。
+# 0 の逆元を取ろうとした・0 で割った場合の実行時エラー。
 # 他の実行時エラー（添え字・inf）と同じく、stderr に出して終了する
 def __mint_no_inverse() {
     eprint("エラー: 0 の逆元は存在しません");
     exit(1);
 }
 
-# 法 998244353 の剰余クラス（step 121）。値は常に 0..法-1 に正規化
+# 法 998244353 の剰余クラス。値は常に 0..法-1 に正規化
 # して持つ。演算は被演算子を書き換えず常に新しい実体を返す（クラス
 # は参照型だが、書き換えるメソッドを持たないことで値らしく振る舞
 # う）。int との混合演算は両方向とも使える: mint 側は int 引数の
@@ -2429,7 +2429,7 @@ class mint99 {
     private _v: int;
 
     def __init__(self, x: int) {
-        # spell の % は床剰余（step 53）なので、負数でも 0..法-1 に
+        # spell の % は床剰余なので、負数でも 0..法-1 に
         # 収まる。法以上の値や大きな値もここで正規化される
         self._v = x % 998244353;
     }
@@ -2459,9 +2459,9 @@ class mint99 {
         return mint99(__powmod(self._v, 998244353 - 2, 998244353));
     }
 
-    # 累乗。負の指数は逆元の累乗（step 105 の `__pow__` ディスパッチ）。
+    # 累乗。負の指数は逆元の累乗（`__pow__` ディスパッチ）。
     # -n があふれる n = int 最小値でも正しくなるよう、指数は
-    # -(n + 1) で回して最後に逆元を1回掛ける（Luna レビュー P2）
+    # -(n + 1) で回して最後に逆元を1回掛ける
     def __pow__(self, n: int) -> mint99 {
         if n < 0 {
             b = self.inv()._v;
@@ -2475,7 +2475,7 @@ class mint99 {
     def __str__(self) -> str { return self._v.__str__(); }
 }
 
-# 法 1000000007 の剰余クラス（step 121）。mint99 と法の定数だけが
+# 法 1000000007 の剰余クラス。mint99 と法の定数だけが
 # 違う同型のクラスで、仕様・注意は mint99 と同じ
 class mint17 {
     private _v: int;
@@ -2519,13 +2519,13 @@ class mint17 {
     def __str__(self) -> str { return self._v.__str__(); }
 }
 
-# 有理数（step 150、frac の内部用）。int の最大値と最小値。最小値は
+# 有理数（frac の内部用）。int の最大値と最小値。最小値は
 # リテラルでは書けない（9223372036854775808 が int に収まらない）
 # ため、式で組み立てる
 __frac_max = 9223372036854775807;
 __frac_min = -9223372036854775807 - 1;
 
-# frac の実行時エラー（step 150）。他の実行時エラーと同じく、
+# frac の実行時エラー。他の実行時エラーと同じく、
 # stderr に出して終了する
 def __frac_zero_denominator() {
     eprint("エラー: 分母が0の分数は作れません");
@@ -2547,7 +2547,7 @@ def __frac_bad_digits() {
     exit(1);
 }
 
-# 桁あふれ検査つきの加減乗（step 150）。あふれる計算は黙って
+# 桁あふれ検査つきの加減乗。あふれる計算は黙って
 # 回り込まず、実行時エラーにする
 def __frac_chk_add(a: int, b: int) -> int {
     if b > 0 && a > __frac_max - b { __frac_overflow(); }
@@ -2578,7 +2578,7 @@ def __frac_chk_neg(a: int) -> int {
     return -a;
 }
 
-# 最大公約数（step 150、frac 内部用）。b > 0 の前提で、a は負でも
+# 最大公約数（frac 内部用）。b > 0 の前提で、a は負でも
 # よい（床剰余で 0 <= a % b < b に落ちるため、そのままユークリッド
 # 互除法が回る）。結果は正
 def __frac_gcd(a: int, b: int) -> int {
@@ -2617,7 +2617,7 @@ def lcm(a: int, b: int) -> int {
     return m;
 }
 
-# 非負の指数の累乗（step 150、frac の `__pow__` 内部用）。二分累乗。
+# 非負の指数の累乗（frac の `__pow__` 内部用）。二分累乗。
 # 最後の1回で不要な二乗をしない（結果が収まるのに二乗側だけが
 # あふれて誤ってエラーになるのを防ぐ）
 def __frac_pow_pos(b: frac, e: int) -> frac {
@@ -2630,7 +2630,7 @@ def __frac_pow_pos(b: frac, e: int) -> frac {
     return r;
 }
 
-# 有理数（step 150）。分子と分母で持ち、常に既約・分母は正・0 は
+# 有理数。分子と分母で持ち、常に既約・分母は正・0 は
 # 0/1 に正規化する。演算は被演算子を書き換えず常に新しい実体を
 # 返す（mint と同じ方針）。int との混合演算は両方向とも使える:
 # frac 側は int 引数のオーバーロード、int 左辺は class int 側の
@@ -2656,7 +2656,7 @@ class frac {
             self._den = 1;
             return;
         }
-        # 先に約分してから符号を正規化する（step 150 修正）。符号
+        # 先に約分してから符号を正規化する。符号
         # 反転が先だと、frac(INT_MIN, -2) のように正規形が表現
         # できる形まで INT_MIN の反転で桁あふれエラーになった。
         # 約分後の値への反転は、正規形が表現できない場合にだけ
@@ -2721,7 +2721,7 @@ class frac {
         return self._num == o._num && self._den == o._den;
     }
     def __ne__(self, o: frac) -> bool { return !(self == o); }
-    # 通分しての比較（step 150）。両辺の分母を gcd で割って共通分母に
+    # 通分しての比較。両辺の分母を gcd で割って共通分母に
     # 直し、分子だけを比べる。結果は -1 / 0 / 1
     def __cmp(self, o: frac) -> int {
         g = __frac_gcd(self._den, o._den);
@@ -2747,7 +2747,7 @@ class frac {
         return frac(__frac_chk_neg(self._den), __frac_chk_neg(self._num));
     }
 
-    # 累乗。指数は int のみ。負の指数は逆数の累乗（step 105 の
+    # 累乗。指数は int のみ。負の指数は逆数の累乗（
     # `__pow__` ディスパッチ）。-n があふれる n = int 最小値でも
     # 正しくなるよう、指数は -(n + 1) で回して最後に逆数を1回
     # 掛ける（mint と同じ形）
@@ -2759,7 +2759,7 @@ class frac {
         return __frac_pow_pos(self, n);
     }
 
-    # 小数表記（step 150）。小数第 k 位までを四捨五入して文字列で
+    # 小数表記。小数第 k 位までを四捨五入して文字列で
     # 返す。k = 0 なら整数に丸める。符号は分子側に寄せ（分母は
     # 常に正）、丸めは絶対値に対して行う
     def decimal(self, k: int) -> str {
@@ -2773,7 +2773,7 @@ class frac {
         if rem == 0 {
             # 割り切れるので値は整数 a そのもの。絶対値への符号
             # 反転を経由しない（a が int 最小値だと -a が回り込み、
-            # 符号が二重になった。step 150 修正）。小数部は全て
+            # 符号が二重になる）。小数部は全て
             # 0 で、丸めも起きない
             s0 = a.__str__();
             if k > 0 {
@@ -2840,7 +2840,7 @@ class frac {
     }
 }
 
-# 入力の一括読み（step 107）: 最初の入力操作のときに標準入力の
+# 入力の一括読み: 最初の入力操作のときに標準入力の
 # 全内容を一度だけ読み、グローバルなバッファとカーソルで保持する。
 # 以後の read_int / read_token / read_line / read_str はバッファ上を
 # 進むだけになり、1文字ごとの getchar 呼び出しが消える。読み込みは
@@ -2986,7 +2986,7 @@ def read_int() -> int {
     # pos は常に n 以下（読み取り側が保つ不変条件）で、バッファの
     # 末尾には番兵の 0 があるため、範囲判定なしに覗いてよい
     c = __stdin_buf[pos];
-    # 先行する空白は読み飛ばす（read_token と揃える。step 87。これが
+    # 先行する空白は読み飛ばす（read_token と揃える。これが
     # 無いと、空白が2つ以上続いたり入力の先頭に空白があると 0 を
     # 返して以降の読みが全部ずれる）
     while c == 32 || c == 10 || c == 13 || c == 9 {
@@ -3027,7 +3027,7 @@ def print_int(n: int) {
     print_str(s);
 }
 
-# step 214: アセンブリでは標準 putchar の場合に限り一括出力に置き換える。
+# アセンブリでは標準 putchar の場合に限り一括出力に置き換える。
 def print_str(s: str) {
     for c in s._chars {
         putchar(c);
@@ -3039,7 +3039,7 @@ def __println(s: str) {
     putchar(10);
 }
 
-# int の10進表示の長さ（符号込み、step 117）。桁取りは int.__str__
+# int の10進表示の長さ（符号込み）。桁取りは int.__str__
 # と同じ形で、負の数でも符号反転せずに数える（最も小さい int でも
 # あふれない）
 def __int_str_len(n: int) -> int {
@@ -3056,8 +3056,8 @@ def __int_str_len(n: int) -> int {
 }
 
 # [int] の表示（array.__str__ と同じ「要素間は半角スペース1つ」の
-# 形）を、要素ごとの str 実体を作らずに文字配列として組み立てる
-# （step 117）。総長を先に数えて1回だけ確保し、添え字書き込みで
+# 形）を、要素ごとの str 実体を作らずに文字配列として組み立てる。
+#総長を先に数えて1回だけ確保し、添え字書き込みで
 # 埋める
 def __int_array_chars(ro a: [int]) -> [char] {
     total = 0;
@@ -3091,7 +3091,7 @@ def __int_array_chars(ro a: [int]) -> [char] {
     return buf;
 }
 
-# [int] の print 専用経路（step 117）。型検査が、出力文に由来する
+# [int] の print 専用経路。型検査が、出力文に由来する
 # print（`<<` を含む）をこちらへ振り替える。出力は array.__str__
 # 経由とバイト単位で同一
 def __print_int_array(ro a: [int]) {
@@ -3103,7 +3103,7 @@ def __print_int_array_no_newline(ro a: [int]) {
     print_str(str(__int_array_chars(a)));
 }
 
-# ドライバ層（step 59）。コンパイラ組み込みプリミティブ（__spell_*）の
+# ドライバ層。コンパイラ組み込みプリミティブ（__spell_*）の
 # 薄いラッパで、argv・ファイル・stderr・終了コードを扱う
 
 # コマンドライン引数。[0] はプログラム名（C / sys.argv と同じ）
@@ -3154,7 +3154,7 @@ def ceil_div(a: int, b: int) -> int {
     return q;
 }
 
-# step 256: debug では区切り文字まで読み、次の入力を先取りしない。
+# debug では区切り文字まで読み、次の入力を先取りしない。
 # 先行空白、終端1文字の消費、EOF での戻り値は一括読みと揃える。
 def __debug_read_int() -> int {
     c = __spell_stdin_char();

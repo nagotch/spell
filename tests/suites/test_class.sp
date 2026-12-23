@@ -645,7 +645,7 @@ def t057() {
     return dist[3 * 4 + 2];
 }
 
-# step 65: フィールドへの append、評価順序、ユーザークラスの append
+# フィールドへの append、評価順序、ユーザークラスの append
 class AppBox {
     a: [int];
     def __init__(self) { self.a = [1; 1]; }
@@ -701,7 +701,7 @@ def t061() {
     return b.n() * 100 + b.get(0) * 10 + b.get(1);
 }
 
-# step 66: 矢印演算子は dunder プロトコルへの書き換え。
+# 矢印演算子は dunder プロトコルへの書き換え。
 # `q <- x` = __push_back__、`x <- q` = __pop_front__、
 # `x -> q` = __push_front__、`q -> x` = __pop_back__
 def t062() {
@@ -866,7 +866,7 @@ class Cell<T> {
 }
 
 def t070() {
-    # step 70: 型パラメータ名 T とメンバ名 T は真理値リテラルと無関係に
+    # 型パラメータ名 T とメンバ名 T は真理値リテラルと無関係に
     # 従来どおり使え、式の位置の T / true はリテラルとして読める
     c: Cell<bool> = Cell(F);
     o = NamedT(40);
@@ -876,13 +876,13 @@ def t070() {
 }
 
 def t071() {
-    # step 77: Pos2 リテラルとフィールド・添字読み
+    # Pos2 リテラルとフィールド・添字読み
     p = {3, 4};
     return p.x * 1000 + p.y * 100 + p[0] * 10 + p[1];
 }
 
 def t072() {
-    # step 77: Pos2 の要素ごとの演算（+ / - / スカラー倍）
+    # Pos2 の要素ごとの演算（+ / - / スカラー倍）
     a = {1, 2} + {10, 20};
     b = a - {1, 2};
     c = {1, 2} * 3;
@@ -890,7 +890,7 @@ def t072() {
 }
 
 def t073() {
-    # step 77: Pos2 の等価性と Dict のキーとしての読み書き
+    # Pos2 の等価性と Dict のキーとしての読み書き
     d: Dict<Pos2, int> = Dict(zero_int);
     d[{1, 2}] = 5;
     d[{1, 2}] = d[{1, 2}] + 3;
@@ -901,19 +901,19 @@ def t073() {
 }
 
 def t074() {
-    # step 77: Pos2 の __str__ は空白区切り
+    # Pos2 の __str__ は空白区切り
     if ({3, 5}.__str__() == "3 5") { return 1; }
     return 0;
 }
 
 def t075() {
-    # step 77: Pos3 のリテラル・演算・添字
+    # Pos3 のリテラル・演算・添字
     q = {1, 2, 3} + {10, 20, 30};
     return q.x * 1000 + q.y * 100 + q.z * 10 + q[2];
 }
 
 def t076() {
-    # step 77: Pos3 の等価性と __str__
+    # Pos3 の等価性と __str__
     r = 0;
     if ({1, 2, 3} == {1, 2, 3} && {1, 2, 3} != {1, 2, 4}) { r = r + 1; }
     if ({1, 2, 3}.__str__() == "1 2 3") { r = r + 10; }
@@ -921,13 +921,13 @@ def t076() {
 }
 
 def t077() {
-    # step 77: a[p] の読み（二次元配列への Pos 添字）
+    # a[p] の読み（二次元配列への Pos 添字）
     a = [[1, 2], [3, 4]];
     return a[{0, 1}] + a[{1, 0}] * 10;
 }
 
 def t078() {
-    # step 77: a[p] の代入（リテラルと変数の両方）
+    # a[p] の代入（リテラルと変数の両方）
     a = [[1, 2], [3, 4]];
     a[{1, 1}] = 99;
     p = {0, 1};
@@ -936,7 +936,7 @@ def t078() {
 }
 
 def t079() {
-    # step 77: a[p] の三次元版（読みと代入）
+    # a[p] の三次元版（読みと代入）
     b = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]];
     r = b[{1, 0, 1}];
     b[{0, 1, 0}] = 30;
@@ -944,7 +944,7 @@ def t079() {
 }
 
 def t080() {
-    # step 77: Pos リテラルを要素とする配列と、加算での隣接セル列挙
+    # Pos リテラルを要素とする配列と、加算での隣接セル列挙
     # （BFS の dirs イディオムの形）
     dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
     p = {5, 5};
@@ -953,7 +953,7 @@ def t080() {
     return n1.x * 1000 + n1.y * 100 + n2.x * 10 + n2.y;
 }
 
-# step 91: メソッドのオーバーロード（型違い・個数違い）
+# メソッドのオーバーロード（型違い・個数違い）
 class OvC {
     def m(self, x: int) -> int { return 10; }
     def m(self, x: str) -> int { return 20; }
@@ -961,7 +961,7 @@ class OvC {
 }
 def t081() { c = OvC(); return c.m(1) + c.m("a") + c.m(1, 2); }
 
-# step 91: __init__ のオーバーロードは引数で選ばれる
+# __init__ のオーバーロードは引数で選ばれる
 class OvP {
     x: int;
     def __init__(self, a: int) { self.x = a; }
@@ -969,14 +969,14 @@ class OvP {
 }
 def t082() { p = OvP(42); q = OvP("a"); return p.x + q.x; }
 
-# step 91: dunder（__add__）もオーバーロードできる
+# dunder（__add__）もオーバーロードできる
 class OvV {
     def __add__(self, o: int) -> int { return 100 + o; }
     def __add__(self, o: str) -> int { return 200; }
 }
 def t083() { v = OvV(); return (v + 1) + (v + "a"); }
 
-# step 91: ジェネリッククラスのメソッドのオーバーロードは、実体化
+# ジェネリッククラスのメソッドのオーバーロードは、実体化
 # された型で解決される
 class OvBox<T> {
     def store(self, v: T) -> int { return 1; }
@@ -984,7 +984,7 @@ class OvBox<T> {
 }
 def t084() { b: OvBox<str> = OvBox(); return b.store("a") * 10 + b.store(3); }
 
-# step 91: テンプレート内では型変数同士でも別署名として共存し、
+# テンプレート内では型変数同士でも別署名として共存し、
 # 実体化後の具体型で呼び分けられる
 class OvPair<T, U> {
     def val(self, x: T) -> int { return 1; }
@@ -995,7 +995,7 @@ def t085() { p: OvPair<int, str> = OvPair(); return p.go(1, "a"); }
 def t086() { g = Grid96(); src = [[1, 2], [3, 4]]; g.rows = src; src[0][0] = 99; g.rows[1][1] = 44; return g.rows[0][0] * 1000 + src[1][1] * 10 + g.rows[1][1]; }
 def t087() { d: Dict<str, [int]> = Dict(zero_array); v = [10, 20]; d["k"] = v; v[0] = 99; got = d["k"]; got[1] = 88; return d["k"][0] * 100 + d["k"][1] * 10 + got[0]; }
 
-# step 98: フィールドで辿れる配列も借用できる
+# フィールドで辿れる配列も借用できる
 class Bag98 {
     rows: [[int]];
     vals: [int];
@@ -1003,7 +1003,7 @@ class Bag98 {
 }
 def t088() { b = Bag98([[1, 2], [3, 4]], [5, 6, 7]); for row in b.rows { row[0] = 99; } return b.rows[0][0] * 10 + b.rows[1][0]; }
 def t089() { b = Bag98([[1]], [5, 6, 7]); for x in b.vals { x = x * 2; } return b.vals[0] * 100 + b.vals[1] * 10 + b.vals[2]; }
-# ---- step 99: SegTree / LazySegTree ----
+# ---- SegTree / LazySegTree ----
 def seg_add(a: int, b: int) -> int { return a + b; }
 def seg_min(a: int, b: int) -> int { if (a < b) { return a; } return b; }
 def seg_max(a: int, b: int) -> int { if (a > b) { return a; } return b; }
@@ -1312,7 +1312,7 @@ def t099() {
     return r;
 }
 
-# step 105: `**` は `__pow__` へディスパッチする
+# `**` は `__pow__` へディスパッチする
 class PowBox {
     v: int;
     def __init__(self, v: int) {
@@ -1329,7 +1329,7 @@ def t100() {
     return c.v;
 }
 
-# step 108: Dict の要素へのメソッド呼び出し（d[k].append(v) が届く）
+# Dict の要素へのメソッド呼び出し（d[k].append(v) が届く）
 def t101() {
     d: Dict<str, [int]> = Dict(zero_array);
     d["a"] = [1];
@@ -1382,7 +1382,7 @@ def t106() {
     return r;
 }
 
-# ---- step 120: DSU（prelude） ----
+# ---- DSU（prelude） ----
 def t107() {
     d = DSU(5);
     r = 0;
@@ -1497,7 +1497,7 @@ def t109() {
     return dsu_diff(40, 3000) + dsu_diff(7, 1500) + dsu_diff(1, 2000);
 }
 
-# ---- step 121: mint99 / mint17（prelude） ----
+# ---- mint99 / mint17（prelude） ----
 def t110() {
     r = 0;
     if (mint99(-1).val() == 998244352) { r = r + 1; }
@@ -1671,7 +1671,7 @@ def t112() {
     return mint99_diff(3000) + mint17_diff(3000);
 }
 
-# step 121 の境界（Luna レビュー P2 / P3）: int 最小値での正規化と、
+# 境界値: int 最小値での正規化と、
 # 最小値の負の指数。期待値は Python の剰余・pow(a, -2**63, p) で確認
 def t113() {
     lo = -9223372036854775807 - 1;
@@ -1683,7 +1683,7 @@ def t113() {
     return r;
 }
 
-# step 124: Heap<T>（最小ヒープ）
+# Heap<T>（最小ヒープ）
 def t114() {
     # int の push / pop 順序（重複あり）。小さい順に全部出る
     h = Heap<int>();
@@ -1738,7 +1738,7 @@ def t116() {
 }
 
 def t117() {
-    # `<-`: pq <- x が push、x <- pq が pop（step 66 の dunder 配線）
+    # `<-`: pq <- x が push、x <- pq が pop（dunder 配線）
     h = Heap<int>();
     h <- 4;
     h <- 1;
@@ -1912,7 +1912,7 @@ def t122() {
     return h.pop().v * 100 + h.pop().v * 10 + h.pop().v;
 }
 
-# ---- step 125: インスタンスの生成管理の回帰（解放が値の意味を
+# ---- インスタンスの生成管理の回帰（解放が値の意味を
 # 変えないこと。解放そのものの確認は leakcheck / ASan 側） ----
 
 class G125 {
@@ -2037,7 +2037,7 @@ def t131() {
     return acc + x.v;
 }
 
-# ---- step 125 修正ラウンド: fill の格納扱い・連鎖比較の退避束縛・
+# ---- fill の格納扱い・連鎖比較の退避束縛・
 # 別名と return 移転の固定 ----
 
 class F125 {
@@ -2075,7 +2075,7 @@ def f125_alias() -> F125 {
 }
 
 def t134() {
-    # 別名束縛のある名前付きローカルの return（p1 の形）。要約側は
+    # 別名束縛のある名前付きローカルの return の形。要約側は
     # owned と言い、生成側は移転を取らずフラグを落とす。解放は
     # 呼び出し側の所有でちょうど1回だけ起きる
     c = f125_alias();
@@ -2089,7 +2089,7 @@ def f125_make() -> F125 {
 }
 
 def t135() {
-    # 名前付きローカルの return 移転（p2 の形）。callee はスロットを
+    # 名前付きローカルの return 移転の形。callee はスロットを
     # 空にして返し、呼び出し側が所有して解放する（二重解放なし）
     c = f125_make();
     d = f125_make();
@@ -2248,7 +2248,7 @@ def f125_build_assign_fill() -> [F125] {
 }
 
 def t143() {
-    # fill が代入式で新規生成を束縛する形（ラウンド2 の p4a）。
+    # fill が代入式で新規生成を束縛する形。
     # 束縛された生成は fill への格納でエスケープしなければなら
     # ない。格納が見えないと、build 終了時の x の死亡処理で
     # 解放され、配列が解放済みを参照する
@@ -2497,7 +2497,7 @@ def t158() {
     return a[0].v + a[1].v;
 }
 
-# ---- step 126: 場所の置換ドロップ（126a）と Dict append 融合（126b） ----
+# ---- 場所の置換ドロップと Dict append 融合 ----
 
 class B126 {
     f: [int];
@@ -2507,7 +2507,7 @@ class B126 {
 }
 
 def t159() {
-    # Dict スロットの上書きで追い出される旧値が落ちる（126a）。
+    # Dict スロットの上書きで追い出される旧値が落ちる。
     # 漏れ自体は tests/cases/memory.test が ulimit-v の上限付きで見る
     d = Dict<str, [int]>(() -> [int] => []);
     i@100:
@@ -2516,7 +2516,7 @@ def t159() {
 }
 
 def t160() {
-    # フィールドの上書きで追い出される旧値が落ちる（126a）
+    # フィールドの上書きで追い出される旧値が落ちる
     b = B126();
     i@100:
         b.f = [i; 2];
@@ -2524,7 +2524,7 @@ def t160() {
 }
 
 def t161() {
-    # 自己代入で壊れない（126a）: フィールドと Dict スロット
+    # 自己代入で壊れない: フィールドと Dict スロット
     b = B126();
     b.f = [1, 2, 3];
     i@50:
@@ -2594,7 +2594,7 @@ def f126_outer() -> O126 {
 }
 
 def t164() {
-    # 一時オブジェクトからのフィールド読み（126a）: クラス
+    # 一時オブジェクトからのフィールド読み: クラス
     # 参照・スカラー・配列（複製）とも、結果を確保すれば
     # 基底を生かし続けなくてよい
     p = f126_outer().inst;
@@ -2726,7 +2726,7 @@ def t172() {
 g126box = B126();
 
 def t173() {
-    # グローバルオブジェクトのフィールド上書き（126a）
+    # グローバルオブジェクトのフィールド上書き
     i@50:
         g126box.f = [i; 2];
     return g126box.f.len * 100 + g126box.f[0];
@@ -2741,7 +2741,7 @@ def t174() {
     return d["k"].len * 1000 + d["k"][49].x + d["k"][49].y;
 }
 
-# ---- step 150: frac（prelude）と `//` 演算子 ----
+# ---- frac（prelude）と `//` 演算子 ----
 def t175() {
     r = 0;
     if (frac(1, 2) + frac(1, 3) == frac(5, 6)) { r = r + 1; }
@@ -2804,7 +2804,7 @@ def t175() {
     if ([frac(1, 2), frac(1, 3), frac(3, 4)].sum() == frac(19, 12)
             && [frac(1, 2), frac(1, 3), frac(3, 4)].min() == frac(1, 3)
             && [frac(1, 2), frac(1, 3), frac(3, 4)].max() == frac(3, 4)) { r = r + 134217728; }
-    # step 150 修正: int 最小値が絡む構築（約分が符号反転より先）
+    # int 最小値が絡む構築（約分が符号反転より先）
     mn = 0 - 9223372036854775807 - 1;
     if (frac(mn, -2) == 4611686018427387904
             && frac(2, mn) == frac(-1, 4611686018427387904)
@@ -2812,7 +2812,7 @@ def t175() {
             && frac(mn, mn) == 1
             && frac(0, mn) == 0
             && frac(mn, 2) == -4611686018427387904) { r = r + 268435456; }
-    # step 150 修正: decimal の int 最小値（絶対値が int に収まらない）
+    # decimal の int 最小値（絶対値が int に収まらない）
     if (frac(mn, 1).decimal(0) == "-9223372036854775808"
             && frac(mn, 1).decimal(3) == "-9223372036854775808.000"
             && frac(mn, 3).decimal(5) == "-3074457345618258602.66667") { r = r + 536870912; }

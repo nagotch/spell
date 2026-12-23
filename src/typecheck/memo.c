@@ -1,6 +1,6 @@
 #include "typecheck_internal.h"
 
-// ---- memo def（step 163） ----
+// ---- memo def ----
 //
 // `memo def f(...)` は、引数タプル→戻り値をキャッシュするラッパーと
 // 本体の実装関数への分解として実現する。parse は Function.memo の印

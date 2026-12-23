@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""step 281: 数値の型パラメータと型の別名を、LSP の診断と意味ハイライトで確かめる。"""
+"""数値の型パラメータと型の別名を、LSP の診断と意味ハイライトで確かめる。"""
 import json
 import subprocess
 from pathlib import Path

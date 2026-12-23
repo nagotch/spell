@@ -1,11 +1,11 @@
 === s284-1
-# step 284: タプル・配列・frac のハッシュは狭い範囲の組が重ならない
+# タプル・配列・frac のハッシュは狭い範囲の組が重ならない
 --- run noeol
 def main() { s = Set<int>(); a = Set<int>(); f = Set<int>(); for i in 200 { for j in 200 { s.add((i, j).__hash__()); a.add([i, j].__hash__()); f.add(frac(i, 201 + j).__hash__()); } } d: Dict<(int, int), int> = {}; e: Dict<[int], int> = {}; for i in 100 { for j in 100 { d[(i, -j)] = i * 100 + j; e[[i, -j]] = i * 100 + j; } } if d[(99, -98)] != 9998 or e[[99, -98]] != 9998 or (1, [2, 3]).__hash__() != (1, [2, 3]).__hash__() { return 1; } return 0 if s.len == 40000 and a.len == 40000 and f.len > 24000 else 2; }
 --- exit 0
 
 === s273-1
-# step 273: ハッシュ表の位置は上位ビットから取る。上位や下位だけが違う
+# ハッシュ表の位置は上位ビットから取る。上位や下位だけが違う
 # キーと、何度かの拡張をまたいでも引けること
 --- run noeol
 def main() { d: Dict<int, int> = Dict(zero_int); h = 65536 * 65536 * 65536; i@3000: { d[i * h] = i; d[i * 65536 * 65536] += i; d[-i - 1] = i; } if d.len != 8999 { return 1; } i@3000: { if i > 0 and (d[i * h] != i or d[i * 65536 * 65536] != i) { return 2; } if d[-i - 1] != i or 7 + i * h in d { return 3; } } return 0; }
@@ -17,13 +17,13 @@ def main() { s = Set<str>(); i@2000: { s.add(f"{i}"); s.add(f"{i}"); } if s.len 
 --- exit 0
 
 === s273-3
-# step 273: Deque の位置はビット積で求める。拡張をまたぐ両端の出し入れ
+# Deque の位置はビット積で求める。拡張をまたぐ両端の出し入れ
 --- run noeol
 def main() { q = Deque(zero_int); i@100: { q <- i; q.push_front(-i - 1); } if q.len != 200 or q.front() != -100 or q.back() != 99 { return 1; } i@200: { if q[i] != i - 100 { return 2; } } i@150: { x = q.pop_front(); q <- x; } if q[0] != 50 or q.back() != 49 { return 3; } i@200: { q.pop_back(); } return q.len; }
 --- exit 0
 
 === s255-1
-# step 255: 集合の構築、所属確認、参照、反復と集合演算。
+# 集合の構築、所属確認、参照、反復と集合演算。
 --- run noeol
 def main() { s = Set<int>(); if s or s.len != 0 or 8 in s or !(8 not in s) { return 1; } if s.len != 0 { return 2; } s.add(2); s.add(2); s.add(3); if !s or s.len != 2 or 2 not in s or 4 in s { return 3; } t = s; t.add(4); s.add(5); if 4 not in s or 5 not in t or t.len != 4 or s.len != 4 { return 4; } a = [3, 1, 3, 2]; u = Set(a); if u.len != 3 { return 5; } n = 0; x@u: { n = n * 10 + x; u.add(9); } if n != 312 or u.len != 4 { return 6; } return 0; }
 --- exit 0
@@ -49,7 +49,7 @@ def count(s: Set) -> int { return s.len; } def main() { s: Set = Set(); s.add(7)
 --- exit 0
 
 === s273-4
-# step 273: prelude の内部フィールド
+# prelude の内部フィールド
 --- error noeol
 def main() { d: Dict<int, int> = Dict(zero_int); return d.count; }
 --- message
@@ -152,7 +152,7 @@ def main() { return 1 if true; }
 条件式には else が必要です
 
 === s66-1
-# step 66: 矢印は dunder プロトコルへの書き換え。持たない型には使えない
+# 矢印は dunder プロトコルへの書き換え。持たない型には使えない
 --- error noeol
 class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); p <- 1; return 0; }
 --- message
@@ -184,7 +184,7 @@ def main() { q: Deque<int> = Deque(zero_int); q <- 1; (1 + 2) <- q; return 0; }
 代入先は変数・フィールド・配列の要素でなければなりません
 
 === s192-1
-# step 192: 既定値が作れない要素型には引き続きファクトリが必要
+# 既定値が作れない要素型には引き続きファクトリが必要
 --- error noeol
 class Wrap { f: fn() -> int; def __init__(self, f: fn() -> int) { self.f = f; } } def main() { q = Deque<Wrap>(); return 0; }
 --- message
@@ -197,7 +197,7 @@ def main() { q = Deque<fn() -> int>(); return 0; }
 既定値は自動で作れないため、ファクトリを渡してください
 
 === s153-1
-# step 153: DIR4 は prelude で [Pos2] と宣言済みのため、違う型での
+# DIR4 は prelude で [Pos2] と宣言済みのため、違う型での
 # 再定義は型エラーになる（同じ型での上書きは利用者側が勝つ）
 --- error noeol
 DIR4 = 5; def main() { return DIR4; }
@@ -205,7 +205,7 @@ DIR4 = 5; def main() { return DIR4; }
 変数`DIR4`の型は`\[Pos2\]`ですが
 
 === s153-2
-# step 153: グリッド移動の方向定数 DIR4 / DIR8（prelude のグローバル
+# グリッド移動の方向定数 DIR4 / DIR8（prelude のグローバル
 # 定数）。第0成分が行方向・第1成分が列方向、(1, 0) から反時計回り（画面上の見た目）
 --- run
 def main() { << DIR4.len DIR8.len; for d in DIR4 { << d[0] d[1]; } return 0; }
@@ -261,15 +261,15 @@ DIR4 = [{9, 9}]; def main() { << DIR4.len DIR4[0][0]; return 0; }
 1 9
 
 === s183-1
-# step 183: ユーザー側の初期化が間接的に DIR4 を読み、参照型の要素を保持する。
+# ユーザー側の初期化が間接的に DIR4 を読み、参照型の要素を保持する。
 --- run
 def first() -> Pos2 { return DIR4[0]; } p = first(); p.x = 42; def main() { print(DIR4[0].x, DIR8[0].x); }
 --- out
 42 1
 
 === s118-6
-# 式の位置での Dict 複合代入の値は新しい値（step 118 で言語の他の
-# 複合代入に揃えた。従来は __setitem__ の残り値で不定だった）
+# 式の位置での Dict 複合代入の値は新しい値（言語の他の
+# 複合代入と同じ）
 --- run
 d: Dict<int, int> = Dict(zero_int); x = (d[1] += 5); print(x); print(d[1]);
 --- out
@@ -277,7 +277,7 @@ d: Dict<int, int> = Dict(zero_int); x = (d[1] += 5); print(x); print(d[1]);
 5
 
 === s119-8
-# step 119: 射影経路でも意味論は従来と同一（集計・衝突・工場の
+# 射影経路でも意味論は従来と同一（集計・衝突・工場の
 # 呼び出し回数（値用＋埋め草用）・keys() の順序と格納キー実体）
 --- run
 def main() { d: Dict<Pos2, int> = Dict(zero_int); i@30 { d[{i % 3, i % 2}]++; } print(d.len); print(d[{0, 0}]); print(d[{2, 1}]); s = 0; for k in d.keys() { s = s * 10 + k.x * 3 + k.y; } print(s); return 0; }
@@ -329,7 +329,7 @@ class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.
 2
 
 === s66-6
-# step 66: 矢印で書く BFS と、メソッド形との等価性
+# 矢印で書く BFS と、メソッド形との等価性
 --- run
 def main() {
     rows = ["S..#", "##..", "...#", "..G."];
@@ -384,7 +384,7 @@ def main() {
 0
 
 === s201-1
-# step 201 / 240: 公開操作で円環をまたぎ、添字・スナップショット・倍増を確認する。
+# 公開操作で円環をまたぎ、添字・スナップショット・倍増を確認する。
 --- run
 def main() {
     q = Deque();
@@ -413,7 +413,7 @@ def main() {
 2 0
 
 === s201-3
-# step 201: 配列長を除数にしても、左右はこの順に一度だけ評価する。
+# 配列長を除数にしても、左右はこの順に一度だけ評価する。
 --- run
 def dividend() -> int { print(1); return -5; }
 def divisor() -> [int] { print(2); return [0; 4]; }
@@ -427,7 +427,7 @@ def main() {
 3
 
 === s192-3
-# step 192: 型引数や注釈から配列・タプル・クラスのファクトリを合成する
+# 型引数や注釈から配列・タプル・クラスのファクトリを合成する
 --- run
 class Cell {
     v: int;
@@ -457,7 +457,7 @@ def main() {
 (0, )
 
 === s192-4
-# step 192: 明示ファクトリの呼び出しと戻り値を維持する
+# 明示ファクトリの呼び出しと戻り値を維持する
 --- run
 calls = 0;
 def custom_zero() -> int { calls = calls + 1; return 41; }
@@ -479,7 +479,7 @@ def main() {
 2
 
 === s82-1
-# step 82: 利用者の書き方そのままの BFS（step 81/84 の持ち越し）。
+# 利用者の書き方そのままの BFS。
 # dist は [[-1; w]; h] で作り、隣接マスの判定は s?[np] == '.' の
 # 値比較つき安全添え字で行う。ゴールは添え字糖衣の成分順
 # （a[p] = a[p[0]][p[1]]、第0成分が行）で (h - 1, w - 1)
@@ -514,7 +514,7 @@ def main() {
 5
 
 === s82-2
-# step 82: while + for の入れ子の中での比較形の安全添え字の数え上げ。
+# while + for の入れ子の中での比較形の安全添え字の数え上げ。
 # 開始セルはいずれも盤内（(0, 3) は0行3列）で、有効な隣接は各2つ
 --- run
 

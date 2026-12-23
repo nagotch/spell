@@ -2,7 +2,7 @@
 #include "parse/parse_internal.h"
 #include <limits.h>
 
-// ---- Drop の後段解析（step 101） ----
+// ---- Drop の後段解析 ----
 //
 // 全ての本体検査が終わった後に1回だけ走る。検査の書き換えで本体の
 // 形が確定し、呼び出し先も解決済みになっていることが前提。やる事は:
@@ -130,7 +130,7 @@ static bool is_place_read(Node* e) {
     }
 }
 
-// step 173 fix P2: temp_offset == 0 フォールバック由来の boundary_box を
+// temp_offset == 0 フォールバック由来の boundary_box を
 // 生み出す式であれば元のタプル型を返す
 static Type* expr_boundary_box_type(Node* e) {
     if (!e) {
@@ -195,7 +195,7 @@ static bool rhs_is_owned_fresh(Node* e) {
         case ND_NEWARRAY:
             return true;
         case ND_BLOCK:
-            // 内包表記の書き換えブロック（step 134）
+            // 内包表記の書き換えブロック
             return e->comp_block;
         case ND_MEMBER:
             return expr_is_fresh(e);
@@ -298,7 +298,7 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
     switch (e->kind) {
         case ND_UNARY: {
             if (e->op.unop == OP_ADDR) {
-                // 借用引数への合成アドレス（step 106）: 被呼び出し側の
+                // 借用引数への合成アドレス: 被呼び出し側の
                 // 借用規律で逃がさないことが保証されるため、借用と
                 // して扱い、所有者を汚染しない
                 if (e->borrow_addr) {
@@ -408,7 +408,7 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
             // 本体は別の関数。捕捉は値コピーなので汚染事由にならない
             return;
         case ND_RANGESUM:
-            // 番兵化の包み（step 164）は値をそのまま届ける
+            // 番兵化の包みは値をそのまま届ける
             taint_scan_expr(e->left_child, ts,
                 e->val == 3 ? addr_safe : false);
             return;
@@ -436,7 +436,7 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
 typedef struct {
     Function* fn;
     IntSet* drop_slots;     // この関数の終了時ドロップ対象スロット
-    IntSet* taints;         // この関数の汚染スロット（step 126a）
+    IntSet* taints;         // この関数の汚染スロット
     Node* pins[32];
     int npins;
     // ピンが満杯で記録できなかった借用ループの本体を走査中である数。
@@ -486,7 +486,7 @@ static bool root_drop_blocked(AnnotScan* as, bool global, int off, char* name, i
 
 // 場所（代入・append の対象）を根まで辿る。ND_INDEX とフィールド
 // アクセス（メソッド参照でない ND_MEMBER）だけを降りる。経路に
-// メンバを含むかどうかを has_member に返す（step 126a）
+// メンバを含むかどうかを has_member に返す
 static Node* place_chain_root(Node* t, bool* has_member) {
     *has_member = false;
     Node* root = t;
@@ -500,7 +500,7 @@ static Node* place_chain_root(Node* t, bool* has_member) {
     return root;
 }
 
-// メンバを含む場所の根として認めるローカルか（step 126a）。
+// メンバを含む場所の根として認めるローカルか。
 // クラス型の変数やメソッドの self は終了時ドロップ候補
 // （drop_cands は配列型だけ）に入らないため、候補集合ではなく、
 // drop_slots のフィルタから候補集合の条件だけを外した
@@ -516,10 +516,10 @@ static bool place_root_local_ok(AnnotScan* as, int off) {
 }
 
 // 配列クラス（array<T> / __array_ext<T, U> の実体）の書き換え可能な
-// メソッドの self を根とする要素の場所か（step 172 fix P2-1）。self は
+// メソッドの self を根とする要素の場所か。self は
 // 呼び出し側の配列を借りるため終了時ドロップ候補には入らないが、
 // 配列の各要素はその配列が一意に所有する（要素の読み取りは常に
-// 複製を返す）。step 126a のメンバ経路（`self.vs[i] = v`）と同じ根拠で、
+// 複製を返す）。メンバ経路（`self.vs[i] = v`）と同じ根拠で、
 // 汚染されておらず借用変数でもなければ `self[i] = v` の旧要素を
 // 解放する。これが無いと sort_by / sort_with の書き戻しや sort の
 // 入れ替えが [[T]] や非インラインタプル要素で旧要素を毎回漏らす
@@ -536,7 +536,7 @@ static bool array_method_self_root_ok(AnnotScan* as, Node* root) {
     return place_root_local_ok(as, root->offset);
 }
 
-// メンバを含む場所の根として認めるグローバルか（step 126a）。
+// メンバを含む場所の根として認めるグローバルか。
 // global_droppable の型条件（グローバル自身が配列）は場所の所有
 // とは無関係なので、汚染と借用だけを見る
 static bool place_root_global_ok(char* name, int len) {
@@ -613,7 +613,7 @@ static bool multi_refs_offset(Node* n, int off) {
 //    解放可能な場合（無汚染で、借用ループのピンでない）だけにする
 // それ以外は従来どおり束縛コピーのままにする
 static void annot_multiassign(Node* block, AnnotScan* as) {
-    // ループ分解（step 160）の葉は借用で、束縛コピーが無いため
+    // ループ分解の葉は借用で、束縛コピーが無いため
     // ムーブ化の対象は無く、同名葉の重複束縛で先行する借用成分を
     // 解放してはいけない。退避スロットは隠し要素変数・添字
     // カウンタの読みを持つだけで生成値の所有も無い
@@ -697,7 +697,7 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         }
         // 対応する退避は、束縛の並び順ではなく右辺スロットの
         // オフセットで引く（捨て葉 `_` の束縛が無いと、並び順では
-        // 対応がずれるため。step 156 の Luna レビュー裁定の修正）
+        // 対応がずれるため）
         int ti = layout_frame_slot_index(core->offset - block->offset);
         if (ti < 0 || ti >= ntemp || !temps[ti]
                 || !temps[ti]->left_child
@@ -804,7 +804,7 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
                 || !temp_is_producer(tv)
                 || tuple_inline_eligible(tv->type)) {
             // インライン対象タプルの退避スロットは成分の複写を持ち、
-            // 生成した箱は複写時点で解放済み（step 162）
+            // 生成した箱は複写時点で解放済み
             continue;
         }
         int off = temps[j]->left_child->offset;
@@ -934,20 +934,18 @@ static void annot_scan(Node* n, AnnotScan* as) {
             // 一意に所有する（根がドロップ対象で、借用ループの
             // 本体でないこと）。経路にメンバを含む場所（フィールド
             // への格納、`self.vs[i] = v` のようなフィールド配列の
-            // 要素への格納）は step 126a で対象に加えた: 根の値
+            // 要素への格納）は対象にする: 根の値
             // そのものの所有ではなく、根の無汚染をもって場所の
             // 所有を根拠にする。生成コードの評価順は右辺が先で、
             // 対象のアドレスは右辺の評価後に計算し、解放は格納の
             // 直前に現在のスロット値に対して行う（gen_assign。
-            // step 126 で Python 順に揃えた）。そのため右辺が呼び
+            // Python と同じ順）。そのため右辺が呼び
             // 出し等で基底やスロット自体を書き換えていても、解放
             // 対象は常に「その場所が今所有する値」であり、右辺の
-            // 値は束縛コピー済みで独立している。step 158 までは
-            // 「アドレスを右辺より先に計算する」という古い前提で
-            // 副作用のある右辺では付けていなかったが、その前提は
-            // step 126 以降成り立っておらず、フィールド配列の
-            // 要素へ呼び出し結果を格納する形（LazySegTree の
-            // apply_node 等）が反復ごとに旧値を漏らしていた
+                        // 値は束縛コピー済みで独立している。副作用のある
+                        // 右辺でも付けないと、フィールド配列の
+                        // 要素へ呼び出し結果を格納する形（LazySegTree の
+                        // apply_node 等）が反復ごとに旧値を漏らす
             Type* elem = t->type;
             if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE)
                     && !(t->kind == ND_INDEX && tuple_inline_eligible(elem))
@@ -983,7 +981,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
         // 成長時の古いブロック解放: 根の変数が所有し、借用ループの
         // 本体でない場合だけ（浅い解放: 要素は新しいブロックへ移る）。
         // 経路にメンバを含む対象（`self._a.append` のようなフィールド
-        // の配列への append）は step 126a で対象に加えた: バッキング
+        // の配列への append）は対象にする: バッキング
         // はフィールドが一意に所有し、生成コードは引数の評価後に
         // スロットから現在のポインタを読み直す規約のため、右辺の
         // 干渉は問わない。根の判定は代入と同じく無汚染をもって行う
@@ -1016,7 +1014,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
     annot_scan(n->next, as);
 }
 
-// ---- 文の一時値のドロップ（step 102 第3部） ----
+// ---- 文の一時値のドロップ ----
 // 変数に束縛されない配列の一時値（式の途中で作られて捨てられる
 // 値）は、従来は誰も解放しなかった。文の中で作られた一時値を、
 // 文頭の一時スロットへの束縛に退避し（相対的な評価順は維持する）、
@@ -1037,13 +1035,13 @@ struct TempHoist {
     bool stash_in_place; // 条件式の一時値は評価位置で退避する
 };
 
-// 一時値として所有できる値を作る式か（step 96 の所有の前提と
+// 一時値として所有できる値を作る式か（所有の前提と
 // 同じ集合: リテラル・複製・内包表記・配列を返す呼び出し）
 bool temp_is_producer(Node* e) {
     if (!e || !e->type) {
         return false;
     }
-    // step 125: クラスインスタンスの生成も文の一時値として持ち上げ、
+    // クラスインスタンスの生成も文の一時値として持ち上げ、
     // 文スコープのドロップで解放する（無条件。エスケープ位置では
     // hoist 側の escape 追跡が持ち上げ自体を止める）
     if (e->type->kind == TY_CLASS) {
@@ -1070,7 +1068,7 @@ bool temp_is_producer(Node* e) {
         case ND_COMPREHENSION:
             return true;
         case ND_BLOCK:
-            // 内包表記の書き換えブロック（step 134）
+            // 内包表記の書き換えブロック
             return e->comp_block;
         case ND_FUNCALL:
         case ND_MCALL:
@@ -1086,12 +1084,12 @@ bool temp_is_producer(Node* e) {
 static bool temp_is_effect(Node* e) {
     // 内包表記の書き換えブロックは中へ入って走査できないが、反復
     // プロトコルの呼び出しと要素式の評価を必ず伴うため、副作用の
-    // ある側に倒す（step 134。後ろの生成子がこのブロックを越えて
+    // ある側に倒す（後ろの生成子がこのブロックを越えて
     // 退避されるのを防ぐ）
     if (e->kind == ND_BLOCK && e->comp_block) {
         return true;
     }
-    // 共有文字列リテラル（step 104）は静的な共有インスタンスへの
+    // 共有文字列リテラルは静的な共有インスタンスへの
     // 参照を返すだけで、実行時の評価を持たない（生成コードは
     // アドレスの lea のみ）。呼び出しの形をしていても副作用は無い
     if (e->kind == ND_FUNCALL && e->lit_id > 0) {
@@ -1128,9 +1126,9 @@ static bool temp_call_escapes(Node* call, int idx) {
 }
 
 // 射影（添え字・フィールド読み）の結果が、基底のバッキングを
-// 生かし続ける必要があるか（step 126a）。スカラーは値そのものが
+// 生かし続ける必要があるか。スカラーは値そのものが
 // 複製され、クラス参照と関数値はブロックの外の実体への参照
-// （解放は step 125 の生成管理や実体側の所有が担う）なので、
+// （解放は生成管理や実体側の所有が担う）なので、
 // 結果を確保した後は基底を解放してよい。配列の読みは深い
 // ドロップで内側のブロックまで解放されるため、結果が基底の
 // 内側を指す別名になりうる。型が確定しないものも継承側に倒す
@@ -1214,7 +1212,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             e->left_child = hoist_expr(e->left_child, th, false, always);
             break;
         case ND_TINDEX:
-            // タプルの要素読み（step 157）: 射影として ND_INDEX と
+            // タプルの要素読み: 射影として ND_INDEX と
             // 同じ扱い（添え字は定数で子を持たない）
             e->left_child = hoist_expr(e->left_child, th,
                 proj_result_keeps_base(e->type) ? escape : false, always);
@@ -1222,7 +1220,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         case ND_NEWARRAY:
             // fill は各スロットへ格納される。配列の fill はスロット
             // ごとに複製されるため元の値は文末で死ぬが、クラス型の
-            // fill は全スロットで共有される（step 125 時点の意味論）
+            // fill は全スロットで共有される
             // ため、格納として扱い退避しない
             e->left_child = hoist_expr(e->left_child, th,
                 e->left_child->type
@@ -1236,7 +1234,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             break;
         case ND_INDEX:
         case ND_SAFEIDX:
-            // 射影の結果が何を生むかで切り分ける（step 126a）:
+            // 射影の結果が何を生むかで切り分ける:
             // スカラー読みは値が複製され、クラス参照・関数値の
             // 読みはブロックの外の実体への参照なので、結果を
             // 確保すれば基底のバッキングを生かす必要はない。
@@ -1366,7 +1364,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             break;
         case ND_BLOCK:
             // 内包表記の書き換えブロックは中に入らないが、それ
-            // 自体は一時値として扱える（step 134）。通常のブロック
+            // 自体は一時値として扱える。通常のブロック
             // は従来どおり文の形として hoist_stmt に任せる
             if (e->comp_block) {
                 break;
@@ -1632,7 +1630,7 @@ static void hoist_temporaries(Function* fn) {
     }
 }
 
-// ブロック終了ドロップの確定（step 102）: scope_cands のうち、
+// ブロック終了ドロップの確定: scope_cands のうち、
 // この関数のドロップ対象スロット（drop_slots）に残ったものだけを
 // scope_drops へ移す
 static void fill_scope_drop_node(Node* node, void* ctx) {
@@ -1652,7 +1650,7 @@ static void fill_scope_drop_node(Node* node, void* ctx) {
     }
 }
 
-// ---- last-use ムーブ（step 102 第4部） ----
+// ---- last-use ムーブ ----
 // 通常の束縛と引数渡しについて、源の変数がその地点の後に
 // （ループの戻り辺を含む全ての実行経路で）二度と使われない
 // ことが証明できる場合、束縛コピーをムーブに変える（源の
@@ -2024,9 +2022,9 @@ static bool lu_eligible(Function* prog, Function* fn, LastUse* lu, AnnotScan* as
     // 動かさない。サイト自身の転送読みは戻り辺で再実行されるが、
     // ループ内での源の束縛し直しは、代入先も出現として数える
     // lu_scan_except が既に禁止しているため起こりえず、ムーブで
-    // ゼロ化した源を2周目に読み直してしまう（step 102 の
-    // back-edge 考慮の漏れ。束縛・引数・append の全サイト種別で
-    // segfault した）
+    // ゼロ化した源を2周目に読み直してしまう（
+    // back-edge を考慮しないと、束縛・引数・append の全サイト種別で
+    // segfault する）
     if (lu_site_in_loop_region(fn->body, lu)) {
         return false;
     }
@@ -2126,7 +2124,7 @@ static void lastuse_scan(Function* prog, Function* fn, Node* n, AnnotScan* as) {
     lastuse_scan(prog, fn, n->next, as);
 }
 
-// ---- step 173 fix P2: temp_offset==0 フォールバック（boundary_box）の所有追跡 ----
+// ---- temp_offset==0 フォールバック（boundary_box）の所有追跡 ----
 // 未注釈再帰や未注釈相互再帰で temp_offset == 0 のままインライン対象タプル
 // 返し関数を呼ぶと、codegen の emit_receive_inline_tuple_return がヒープ箱
 // （boundary_box）を確保する。その箱を型不明ローカル経由や未注釈中継関数
@@ -2493,7 +2491,7 @@ void drop_analysis(Function* prog) {
                 break;
             }
         }
-        // 文の一時値のドロップ（step 102 第3部）: 一時値を文頭の
+        // 文の一時値のドロップ: 一時値を文頭の
         // スロット束縛へ退避する。汚染走査は元の木で済んでいる
         // ため、退避先のスロットは無条件にドロップ対象になる
         hoist_temporaries(fn);
@@ -2520,14 +2518,14 @@ void drop_analysis(Function* prog) {
             fn->drop_vars = nd;
         }
         annot_scan(fn->body, &as);
-        // ブロック終了ドロップ（step 102）: 候補のうち、この関数の
+        // ブロック終了ドロップ: 候補のうち、この関数の
         // ドロップ対象スロットに残ったものだけを、そのブロックの
         // scope_drops として確定する。汚染・借用変数の veto は
-        // 終了時ドロップと同じ drop_slots の集合で効く。第3部が
+        // 終了時ドロップと同じ drop_slots の集合で効く。一時値の退避が
         // 直接 scope_drops を付けたノード（一時値の束縛ブロック）は
         // scope_cands を持たないため、ここでは触らない
         walk_scope_nodes(fn->body, fill_scope_drop_node, &as);
-        // last-use ムーブ（step 102 第4部）: 源が二度と使われない
+        // last-use ムーブ: 源が二度と使われない
         // ことが証明できる束縛・引数を、コピーからムーブに変える
         lastuse_scan(prog, fn, fn->body, &as);
         while (as.drop_slots) {

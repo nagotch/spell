@@ -1,5 +1,5 @@
 === s93-1
-# step 93: f-string。埋め込み・連結・後置（添え字・len）が通常の
+# f-string。埋め込み・連結・後置（添え字・len）が通常の
 # str と同じに効くこと（出力の照合は io テスト側）
 --- run noeol
 def main() { x = 40; s = f"{x + 2}"; if (s == "42") { return 42; } return 0; }
@@ -21,7 +21,7 @@ def main() { s = f"{f"{7}"};"; if (s == "7;") { return 42; } return 0; }
 --- exit 42
 
 === s93-5
-# step 93: 入れ子の f-string の式部にある波括弧入りの文字列で、
+# 入れ子の f-string の式部にある波括弧入りの文字列で、
 # 外側の補間の終端を誤認しないこと
 --- run noeol
 def main() { s = f"{f'{'}'}'}"; if (s == "}") { return 42; } return 0; }
@@ -38,7 +38,7 @@ def main() { s = f"" + f"x"; t = 'q'; u = f'{t}'; if (s == "x" && u == "q") { re
 --- exit 42
 
 === s93-8
-# step 93: f-string の構造エラーは全て位置つきエラー
+# f-string の構造エラーは全て位置つきエラー
 --- error noeol
 def main() { s = f"{}"; return 0; }
 --- message
@@ -75,7 +75,7 @@ def main() { x = 1; s = f"{x # y}"; return 0; }
 コメントは書けません
 
 === s226-1
-# step 226: 旧形式は波括弧ごとに新記法を案内する
+# 旧形式は波括弧ごとに新記法を案内する
 --- error noeol
 def main() { s = f"{{"; return 0; }
 --- message-grep
@@ -88,7 +88,7 @@ def main() { s = f'{1}}}'; return 0; }
 `}}`は廃止されました。`\\}`に書き換えてください
 
 === s93-14
-# step 93: 書式指定は未対応。式の後に残る `:` で検出する
+# 書式指定は未対応。式の後に残る `:` で検出する
 --- error noeol
 def main() { x = 1; s = f"{x:03d}"; return 0; }
 --- message
@@ -101,14 +101,14 @@ def main() { x = 1; s = f"{x: int}"; return 0; }
 書式指定（`:`以降）は未対応です
 
 === s93-16
-# step 93: 式の後に余分なものがあればエラー
+# 式の後に余分なものがあればエラー
 --- error noeol
 def main() { x = 1; y = 2; s = f"{x y}"; return 0; }
 --- message
 式の後に
 
 === s93-17
-# step 93: 埋め込めるのは print と同じく `__str__` を持つ型だけ
+# 埋め込めるのは print と同じく `__str__` を持つ型だけ
 --- error noeol
 def g(x) { return f"{x}"; } def main() { return 0; }
 --- message
@@ -121,7 +121,7 @@ class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = 
 型の値は f-string に埋め込めません
 
 === s145-1
-# step 145: str への添字代入の範囲外と、空文字列の代入は実行時エラー
+# str への添字代入の範囲外と、空文字列の代入は実行時エラー
 --- runtime-error noeol
 def main() { s = "abc"; i = 3; s[i] = "x"; return 0; }
 --- message
@@ -152,7 +152,7 @@ def main() { print(mint99(1) / 998244353); return 0; }
 逆元は存在しません
 
 === s176-1
-# step 176: 端点、ゼロ、末尾が 0 の負数と、独立した変換結果
+# 端点、ゼロ、末尾が 0 の負数と、独立した変換結果
 --- run
 def main() { lo = 0 - 9223372036854775807 - 1; hi = 9223372036854775807; z = 0; n = -100; print(f"{lo} {hi} {z} {n}"); a = n.__str__(); b = n.__str__(); a[0] = "1"; print(a, b); return 0; }
 --- out
@@ -174,7 +174,7 @@ def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { 
 2
 
 === s72-1
-# step 72: >>> は文字列トークンの入力（対象 = in_str と同じ）
+# >>> は文字列トークンの入力（対象 = in_str と同じ）
 --- run
 def main() { >>> s; print(s); print(s.len); print(s[1]); return 0; }
 --- stdin
@@ -213,7 +213,7 @@ def main() { >> n; >>> s; print(n); print(s); return 0; }
 abc
 
 === s72-5
-# step 72: 3重にネストしたジェネリクス注釈（>>> が閉じ括弧3つとして読める）
+# 3重にネストしたジェネリクス注釈（>>> が閉じ括弧3つとして読める）
 --- run
 class Box<T> { v: T; def __init__(self, v: T) { self.v = v; } } def unwrap(b: Box<Box<Box<int>>>) -> int { return b.v.v.v; } def main() { b: Box<Box<Box<int>>> = Box(Box(Box(42))); print(unwrap(b)); return 0; }
 --- out
@@ -233,7 +233,7 @@ def main():
 999
 
 === s72-7
-# step 72: 個数形 >> a[n]（未束縛の基底名は個数形、束縛済みは添字形）
+# 個数形 >> a[n]（未束縛の基底名は個数形、束縛済みは添字形）
 --- run
 def main() { >> n, a[n]; print(a.len); print(a); return 0; }
 --- stdin
@@ -276,7 +276,7 @@ def main() { >> n, m, a[n], b[m]; print(a); print(b); return 0; }
 4
 
 === s72-12
-# step 72: 対象は空白区切りでも並べられる（カンマとの混在も可）
+# 対象は空白区切りでも並べられる（カンマとの混在も可）
 --- run
 def main() { >> x y; print(x + y); return 0; }
 --- stdin
@@ -310,7 +310,7 @@ def main() { >> n a[n]; print(a); return 0; }
 7 8 9
 
 === s72-16
-# step 72: 空白区切りの継続は同じ行だけ（次の行の文を飲み込まない）
+# 空白区切りの継続は同じ行だけ（次の行の文を飲み込まない）
 --- run
 def main() {
     >> x
@@ -362,7 +362,7 @@ true
 true
 
 === s93-19
-# step 93: f-string の出力（埋め込み・複数箇所・波括弧エスケープ・
+# f-string の出力（埋め込み・複数箇所・波括弧エスケープ・
 # 入れ子の文字列と f-string・スライス・配列と bool の文字列化）
 --- run
 def main() { x = 42; s = "ab"; print(f"v={x}!"); print(f"{x + 1} and {s} and {1 < 2}"); print(f"{[1, 2, 3]}"); print(f"\{x\} {x}"); print(f"{ "in" }"); print(f"{f"n{x}"}"); print(f'{s[0:1]}'); print(f""); print(f"end"); return 0; }
@@ -378,7 +378,7 @@ a
 end
 
 === s226-3
-# step 226: 入れ子、単一引用符、既存エスケープとの組み合わせ
+# 入れ子、単一引用符、既存エスケープとの組み合わせ
 --- run
 def main() { x = 42; print(f"<{f'\{\n\\{x}\}'}>"); return 0; }
 --- out
@@ -386,7 +386,7 @@ def main() { x = 42; print(f"<{f'\{\n\\{x}\}'}>"); return 0; }
 \42}>
 
 === s177-1
-# step 177: 桁境界、最小・最大 int、並び順、バイト列、結果の独立性
+# 桁境界、最小・最大 int、並び順、バイト列、結果の独立性
 --- run
 def main() {
     lo = -9223372036854775807 - 1;
@@ -413,7 +413,7 @@ def main() { s = f"{1}\0\xff{2}"; print(s.len, s[1] == "\0", s[2] == "\xff", s[3
 4 true true 2
 
 === s177-3
-# step 177: 共有リテラルとゼロ表記の実行時の内容、および副作用付き補間の連結時点
+# 共有リテラルとゼロ表記の実行時の内容、および副作用付き補間の連結時点
 --- run
 shared = "A";
 calls = 0;
@@ -439,7 +439,7 @@ A19Z 12
 ZQ-12
 
 === s202-1
-# step 202: 空・長さ超過・最初の一致・バイト添字・埋め込み NUL。
+# 空・長さ超過・最初の一致・バイト添字・埋め込み NUL。
 --- run
 def main() {
     print("".find(""), "".find("x"), "a".find("ab"), "abc".find(""));
@@ -477,7 +477,7 @@ def main() {
 42 3 5
 
 === s208-2
-# step 208: バイト値と置換結果の独立性、長さによる実行時の経路選択。
+# バイト値と置換結果の独立性、長さによる実行時の経路選択。
 --- run
 def main() {
     s = "\xff\0\0a\xff";

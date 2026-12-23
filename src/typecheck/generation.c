@@ -1,7 +1,7 @@
 #include "typecheck_internal.h"
 #include "parse/parse_internal.h"
 
-// ---- step 125: クラスインスタンスの生成管理（後段解析） ----
+// ---- クラスインスタンスの生成管理（後段解析） ----
 //
 // 保持変数（holder）: クラス型の名前付きローカル変数と、単一の
 // エントリ関数だけが触ると証明できたグローバル。保持変数への
@@ -87,7 +87,7 @@ struct GenScan {
     GenExchange* exchanges;
 };
 
-// 単一エントリだけが触るグローバルの門（step 113 の昇格解析と同じ
+// 単一エントリだけが触るグローバルの門（昇格解析と同じ
 // 証明を、型検査側で持ち直す）。gate_fn(name) が、そのグローバルを
 // 保持対象にできる関数（無ければ NULL）を返すための事前計算
 typedef struct GAccess GAccess;
@@ -143,7 +143,7 @@ static void gen_collect_walk(Node* e, Function* fn) {
     }
 }
 
-// fn が他から呼ばれているか（step 113 の gp_walk と同じ走査）
+// fn が他から呼ばれているか（gp_walk と同じ走査）
 static bool gen_called_walk(Node* e, Function* target) {
     if (!e) {
         return false;
@@ -907,8 +907,8 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
             return;
         }
         case ND_NEWARRAY: {
-            // fill は全スロットで共有される格納（step 125 時点の
-            // 意味論）なので、届いた値はエスケープとして扱う。
+            // fill は全スロットで共有される格納
+            // （意味論）なので、届いた値はエスケープとして扱う。
             // 個数側は通常の式走査（生成の読みは呼び出し側の
             // 規則で処理される）
             gen_scan_store_value(e->left_child, gs);
@@ -1032,14 +1032,14 @@ static void gen_scope_drop_node(Node* node, void* ctx) {
     }
 }
 
-// ---- 退避一時スロットの文末解放（step 125 の対象分＋step 157 修正） ----
+// ---- 退避一時スロットの文末解放 ----
 //
 // 合成した退避束縛のうち、対象スロットの読みが所有の所在を追える
 // 位置に限られるものを、文末で解放する。文を ND_BLOCK で包み
 // scope_drops に載せる。対象は2種類で、走査は分けてある:
 //   - クラス実体の生成（check_pos_index の退避）: stash_scan。
 //     読みは保持しないメソッドのレシーバ位置だけを許す
-//   - タプル値の生成（step 157 の比較・文字列化・ハッシュ書き換え
+//   - タプル値の生成（比較・文字列化・ハッシュ書き換え
 //     の退避）: tuple_stash_scan。右辺がその式のために新規生成
 //     された所有値（temp_is_producer）のときだけ。読みは要素
 //     取り出し（ND_TINDEX の対象）か、入れ子のタプル退避への
@@ -1112,7 +1112,7 @@ static void stash_scan(Node* e, Node* parent, StashInfo** list,
     }
 }
 
-// タプル退避専用の走査（step 157 修正）。stash_scan と違い、文の
+// タプル退避専用の走査。stash_scan と違い、文の
 // 並び（next）を辿って兄弟文へ漏れてはいけない: hoist が作る
 // 束縛文と本体文は兄弟として並び、退避の実体が束縛文側の部分木に
 // あっても読みは本体文側にあるため、漏れて先に解放すると使用前
@@ -1221,7 +1221,7 @@ static void tuple_stash_scan(Node* e, StashInfo** list) {
     }
 }
 
-// 文の並び全体を1単位とする走査（step 157 修正）: hoist が作る
+// 文の並び全体を1単位とする走査: hoist が作る
 // 束縛文と本体文が兄弟として並ぶ形（print の変換など）では、
 // 退避の実体と読みが別の文に分かれるため、文単位の走査では
 // どちらも認定できない。ブロックの文全部を集めてから読みを
@@ -1292,7 +1292,7 @@ static void gen_stash_stmt(Node** sp, GenScan* gs) {
     }
     switch (s->kind) {
         case ND_BLOCK: {
-            // ブロック単位のタプル退避の回収（step 157 修正）:
+            // ブロック単位のタプル退避の回収:
             // 退避の実体と読みがブロック内の別々の文に分かれる
             // 形に備え、先にブロック全体で集めて検証し、解放を
             // このブロックの scope_drops へ足す。文単位の回収と
@@ -1318,7 +1318,7 @@ static void gen_stash_stmt(Node** sp, GenScan* gs) {
         case ND_IF:
             gen_stash_stmt(&s->then, gs);
             gen_stash_stmt(&s->els, gs);
-            // 条件式の中の退避（step 157 修正）: 条件は文の形を
+            // 条件式の中の退避: 条件は文の形を
             // していないため、本体側の再帰では拾えない。条件の
             // 評価後に解放したいので、if 文全体を包んで後始末する。
             // 短絡で退避が評価されなかった場合はスロットが 0 の
@@ -1334,7 +1334,7 @@ static void gen_stash_stmt(Node** sp, GenScan* gs) {
             return;
         case ND_WHILE:
             gen_stash_stmt(&s->then, gs);
-            // 条件式の中の退避（step 157 修正）: 条件は反復のたびに
+            // 条件式の中の退避: 条件は反復のたびに
             // 評価されるため、後始末は本体の末尾に付ける。本体が
             // ブロックならその scope_drops へ足し、そうでなければ
             // 本体を包む。解放はスロットを 0 化するため、次の

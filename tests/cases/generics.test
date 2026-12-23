@@ -1,12 +1,12 @@
 === s281-1
-# step 281: 反復の複製は抜けるときに解放する。所有していない配列を返す
+# 反復の複製は抜けるときに解放する。所有していない配列を返す
 # 形（フィールド・グローバル・条件式）と、要素の持ち出し
 --- run noeol
 g = [[1, 2], [3, 4]]; class C { f: [[int]]; def __init__(self) { self.f = [[5, 6], [7]]; } def get(self) -> [[int]] { return self.f; } } def make(n: int) -> [[int]] { return [[n, n + 1], [n + 2]]; } def first(n: int) -> [int] { for row in make(n) { return row; } return []; } def main() { c = C(); keep: [[int]] = []; last: [int] = []; t = 0; k@300: { for row in g { t += row[0]; } for row in c.get() { keep = [row]; } for row in (c.f if k % 2 == 0 else g) { last = row; } other = [9]; for row in make(k) { row <-> other; t += row[0]; } for x, y in zip(make(k), c.get()) { last = x; keep <- y; } t += first(k)[1] + other[0] + last[0]; for a, b in [([1, k], [2])] { last = a; keep <- b; } } if c.f != [[5, 6], [7]] or g != [[1, 2], [3, 4]] { return 1; } if last != [1, 299] or keep.len != 4 or keep[-1] != [2] { return 2; } return 0 if t == 184800 else 3; }
 --- exit 0
 
 === s281-2
-# step 281: Pos の次元違いは、書き方（別名・Pos<N>・リテラル）によらず止まる
+# Pos の次元違いは、書き方（別名・Pos<N>・リテラル）によらず止まる
 --- error noeol
 def main() { p = {1, 2} + {1, 2, 3}; return 0; }
 --- message
@@ -91,7 +91,7 @@ def main() { p = Pos3(1, 2); return 0; }
 `__init__`の引数は3個ですが、2個が指定されています
 
 === s281-16
-# step 281: 数値の型引数の検査
+# 数値の型引数の検査
 --- error noeol
 def main() { p: Pos<4> = {1, 2}; return 0; }
 --- message
@@ -188,7 +188,7 @@ class A<N: int> { } def f(a: A<2>) { } def main() { f(A<3>()); return 0; }
 `A<2>`が必要ですが、`A<3>`が指定されています
 
 === s281-32
-# step 281: 型の別名
+# 型の別名
 --- error noeol
 type Pos2 = Pos<3>; def main() { return 0; }
 --- message
@@ -351,7 +351,7 @@ hello world
 hello world
 
 === s281-67
-# step 281: Pos2 / Pos3 は Pos<2> / Pos<3> の別名で、同じ型として混ぜて使える
+# Pos2 / Pos3 は Pos<2> / Pos<3> の別名で、同じ型として混ぜて使える
 --- run
 def f(p: Pos<2>) -> Pos2 { return p + Pos2(1, 1); } def g(p: Pos3) -> Pos<3> { return p * 2; } def main() { a: Pos2 = Pos<2>(1, 2); b: Pos<2> = {3, 4}; a = b; print(f(a), f(Pos2(0, 0)), g({1, 2, 3}), g(Pos<3>(1, 0, 0)).z); ps: [Pos<2>] = DIR4; print(ps[1] == Pos2(0, 1)); fs: [fn(Pos2) -> Pos<2>] = [f]; print(fs[0]({5, 6})); d: Dict<Pos<3>, int> = Dict(zero_int); d[Pos3(1, 2, 3)] = 7; print(d[{1, 2, 3}], d[Pos<3>(1, 2, 3)], d.len); q = Deque<Pos<3>>(); q <- {4, 5, 6}; r: Deque<Pos3> = q; print(r.front()); return 0; }
 --- out
@@ -362,7 +362,7 @@ true
 4 5 6
 
 === s281-68
-# step 281: 統一後の Pos の全操作（2次元と3次元）
+# 統一後の Pos の全操作（2次元と3次元）
 --- run
 def main() { p = {1, 2}; q = {1, 3}; print(p + q, p - q, p * 3, p[0], p[1], p.x, p.y); print(p < q, q <= p, p != q, p == {1, 2}, max(p, q), min(p, q)); print([{2, 1}, {1, 9}, {1, 3}].sorted()); print(p.dist2(q), p.dist2(), p.manhattan({4, 6}), p.manhattan()); a, b = p; print(a, b, [[1, 2, 3], [4, 5, 6]][p]); p.x = 8; print(p, zero_pos2()); return 0; }
 --- out
@@ -385,7 +385,7 @@ true false true true 1 2 4 1 2 3
 1 2 8 0 0 0
 
 === s281-70
-# step 281: 利用者のクラスでの数値の型パラメータ。値としての N、型との併用、
+# 利用者のクラスでの数値の型パラメータ。値としての N、型との併用、
 # 引数からの推論、入れ子、次元の入れ替え、ラムダと f-string の中の N
 --- run
 class Mat<T, R: int, C: int> {
@@ -405,7 +405,7 @@ print(Pair({1, 2}, {3, 4}).sum(), Pair({1, 2, 3}, {1, 1, 1}).sum())
 4 6 2 3 4
 
 === s281-71
-# step 281: クラス本体の if（コロン形・elif・else）とメソッドの中の if。
+# クラス本体の if（コロン形・elif・else）とメソッドの中の if。
 # 残らない側は検査されず、フィールドの位置は実体ごとに詰まる
 --- run
 class V<T, N: 1..=4>:
@@ -467,14 +467,14 @@ print(x.name(), y.name(), z.name())
 many6 many7 many!106
 
 === s281-73
-# step 281: 実体に無い配列フィールドを解放しない
+# 実体に無い配列フィールドを解放しない
 --- run
 class C<N: int> { x: int; if N == 3 { a: [int]; } b: [int]; def __init__(self) { self.x = 1; if N == 3 { self.a = [N; 3]; } self.b = [4, 5]; } def s(self) -> int { if N == 3 { return self.a.sum(0..3) + self.b.sum(0..2); } else { return self.b.sum(0..2); } } } def main() { t = 0; i@20000 { c = C<2>(); d = C<3>(); t += c.s() + d.s(); c.b[0] = 6; t += c.s(); } print(t); return 0; }
 --- out
 760000
 
 === s281-74
-# step 281: 型の別名は宣言より前でも使え、type は普通の名前のまま使える
+# 型の別名は宣言より前でも使え、type は普通の名前のまま使える
 --- run
 def f(g: Grid, c: Cell) -> int { return g[c]; }
 q = Q()

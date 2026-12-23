@@ -47,7 +47,7 @@ void warn_index(Node* access, Node* index, long value, long len,
     }
 }
 
-// ---- affine 形式（step 115）の基盤 ----
+// ---- affine 形式の基盤 ----
 //
 // 値域証明で使う記号式「定数 + Σ 係数×原子」。原子は int 変数の
 // 値（AFF_VAR）と配列変数の長さ（AFF_LEN）。係数の絶対値と定数
@@ -332,9 +332,9 @@ bool aff_form_of_expr(Node* e, AffForm* out) {
     return aff_expr(e, out, false);
 }
 
-// ---- ループ変数の値域証明（step 115） ----
+// ---- ループ変数の値域証明 ----
 //
-// 範囲ループ（step 109/110 で特殊化された形）の本体にある添え字
+// 範囲ループ（添え字反復へ特殊化された形）の本体にある添え字
 // について、ループ変数の値域と配列の長さの事実から、
 //   - 添え字が常に許可範囲（-len..len-1）に収まる → idx_trusted
 //     を付けて実行時確認を省く
@@ -780,7 +780,7 @@ static bool rp_keyset_has(const RpKeySet* s, const RpKey* key) {
 // （流れ非依存・単調）、利用者呼び出しのたびに、この集合に入っ
 // た変数の事実（値・長さとも）を落とす。rw 借用の引数包み
 // （borrow_addr の OP_ADDR）もアドレスが利用者コードへ渡る点で
-// 同じに扱う。step 101 の汚染解析は解放の可否のためのもので、
+// 同じに扱う。drop の汚染解析は解放の可否のためのもので、
 // こちらは事実の無効化専用に別に持つ（実行順も後段解析の方が先）
 static RpKeySet rp_escaped;
 static RpKeySet rp_other_globals;
@@ -5103,8 +5103,6 @@ static void bounds_warn_statements(Node* chain) {
     rp_facts_dispose(&facts);
 }
 
-// 値域証明の入口: 検査済みの関数ごとに本体を歩く。本体検査が
-// 全て終わった後（drop_analysis の直前）にだけ呼ぶ
 static bool rp_zero_constructor(Node* rhs, const char* name, int arity) {
     if (!rhs || rhs->kind != ND_FUNCALL || !rp_named_method(rhs, "__init__")
             || !rhs->func->klass || !rhs->args || rhs->args->next
@@ -5296,6 +5294,8 @@ static void rp_certify_collections(void) {
     }
 }
 
+// 値域証明の入口: 検査済みの関数ごとに本体を歩く。本体検査が
+// 全て終わった後（drop_analysis の直前）にだけ呼ぶ
 void range_proof_analysis(Function* prog) {
     rp_only_zero_int_factory = true;
     for (Function* fn = prog; fn; fn = fn->next) {

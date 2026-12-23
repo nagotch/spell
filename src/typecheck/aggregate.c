@@ -1,7 +1,7 @@
 #include "typecheck_internal.h"
 #include "parse/parse_internal.h"
 
-// ---- 内包表記の集約融合（step 135） ----
+// ---- 内包表記の集約融合 ----
 // `[要素式 変数@ソース].sum()` のように内包表記が直ちに集約
 // メソッド（sum / len / min / max）のレシーバになる形では、結果
 // 配列を実体化せず、反復しながら蓄積する形へ書き換える。内包
@@ -9,7 +9,7 @@
 // へ書き換え済みなので、その内部（蓄積スロットへの append）を
 // 蓄積文へ差し替え、末尾の結果読み取りを蓄積スロットの読み取り
 // へ差し替える。出来上がったブロックは通常の ND_BLOCK 式として
-// 消費者へ差し込む（step 118/126b/127 と同じ流儀）。
+// 消費者へ差し込む（Dict の融合と同じ流儀）。
 // ゲート:
 //   - sum / min / max は要素型が int のときだけ。組み込みの加算と
 //     比較は失敗も観測もされないため、実体化してから畳む順序と
@@ -17,8 +17,8 @@
 //     コードで観測可能なため対象外（従来形に落とす）
 //   - len は要素型を問わない。要素式は全て評価してから捨てる形
 //     を保つ（副作用・エラーが消えない）
-//   - 空のとき: len は 0。sum も 0（step 139 で実体化版と一緒に
-//     変更。蓄積スロットの初期値 0 がそのまま答えになる）。min /
+//   - 空のとき: len は 0。sum も 0（蓄積スロットの初期値 0 が
+//     そのまま答えになる）。min /
 //     max は実体化版（prelude の Array.min / max が先頭要素
 //     self[0] を読む）が範囲外エラーで終わるため、融合形も同じ
 //     実行時エラーで終わるよう、蓄積が一度も起きなかった場合は
@@ -121,7 +121,7 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
     int tmp_off = -1;
     if (op == COMP_OP_MIN || op == COMP_OP_MAX) {
         // seen（蓄積回数）は min / max だけが使う（初回判定と空判定）。
-        // sum は step 139 で空でも 0 を返すため回数が要らない
+        // sum は空でも 0 を返すため回数が要らない
         seen_off = tc_temp_slot();
         if (layout_frame_slot_index(seen_off) >= 0 && layout_frame_slot_index(seen_off) < 1024) {
             local_types[layout_frame_slot_index(seen_off)] = &ty_int;
@@ -200,7 +200,7 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
     block->body = acc_init;
 
     // 末尾: len は個数の読み取り、sum は蓄積値の読み取り（空でも
-    // 初期値の 0 が答えになる。step 139）。min / max は空チェック
+    // 初期値の 0 が答えになる）。min / max は空チェック
     // （実体化版の self[0] と同じ範囲外エラーを踏む）の後に蓄積値
     // の読み取り
     Node* acc_read = tc_slot_node(acc_off, &ty_int, tok);
@@ -230,7 +230,7 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
     block->comp_block = false;
     block->type = &ty_int;
 
-    // 消費者へ差し込む（step 127 と同じ流儀）
+    // 消費者へ差し込む（read-through の融合と同じ流儀）
     Node* saved_next = consumer->next;
     *consumer = *block;
     consumer->next = saved_next;
@@ -269,7 +269,7 @@ Type* comp_fusion_try_mcall(Node* node, Node* block, Type* obj) {
     return NULL;
 }
 
-// 空の sum は 0（step 139）: [int] / [inf] 配列への `.sum()` 呼び
+// 空の sum は 0: [int] / [inf] 配列への `.sum()` 呼び
 // 出しを「レシーバを一時スロットへ退避し、空なら 0、非空なら従来
 // の prelude 呼び出し」というブロックへ包む。要素型が不明な配列
 // （空リテラル等。実行時は int レイアウト）も対象に含める。
@@ -280,14 +280,14 @@ Type* comp_fusion_try_mcall(Node* node, Node* block, Type* obj) {
 // クラス・str 要素の非空 sum までコンパイルエラーになってしまう。
 // そのため int / inf 要素に限ってコンパイラ側で包み、他の要素型は
 // 従来どおり prelude 本体に任せる（空では従来の範囲外エラーの
-// まま。これが step 139 の決定範囲）。
+// まま）。
 // 包んだ内側の呼び出しは検査済みの元ノードそのもので、レシーバ
-// だけ一時スロットの読み取りへ差し替える（step 108 の一時変数
+// だけ一時スロットの読み取りへ差し替える（一時変数
 // 経由と同じ形）。レシーバの評価は1回だけ。レシーバがフレッシュ
 // な生成子のときは、その所有が一時スロットへ移るため、ブロック
-// の scope_drops へ解放を登録する（step 134 のイテレータと同じ
+// の scope_drops へ解放を登録する（内包表記のイテレータと同じ
 // 方式。借り物のレシーバは登録しない）。
-// SPELL_DISABLE_COMP_FUSION で step 135 の融合と一緒に止まる
+// SPELL_DISABLE_COMP_FUSION で内包表記の融合と一緒に止まる
 // （止めた場合は prelude の従来挙動に完全に戻る）
 Type* sum_zero_wrap(Node* node, Type* obj) {
     if (!obj || obj->kind != TY_ARRAY || !obj->elem) {
@@ -324,7 +324,7 @@ Type* sum_zero_wrap(Node* node, Type* obj) {
             && node->func->klass && node->func->klass->origin
             && node->func->klass->type->kind == TY_ARRAY
             && node->func->klass->type->elem->kind == TY_INT) {
-        // step 221: 専用走査は空配列にも対応する。
+        // 専用走査は空配列にも対応する。
         Node* call = create_node(ND_FUNCALL);
         call->name = "__rt_spell_int_array_sum";
         call->len = (int)strlen(call->name);

@@ -1,23 +1,23 @@
 #include "typecheck_internal.h"
 #include "parse/parse_internal.h"
 
-// ---- 配列の束縛コピー（step 96） ----
+// ---- 配列の束縛コピー ----
 //
 // 配列は値セマンティクス: 束縛（代入・戻り値・リテラルの要素・
 // append の引数）ではディープコピーされ、使いまわし（エイリアス）の
 // 概念を持たない。コピーの深さは静的な型から決める（配列の入れ子
 // 段数。__rt_spell_copy_array の深さ引数は段数 - 1）。型が分からない
 // 値（型不明を含む型）は深さが決められないのでコピーできない
-// （現状維持。language-design.md の step 96 の節に明記）。
+// （現状維持。language-design.md に明記）。
 // クラスインスタンスは対象外で、従来どおり参照のまま
 
 // 検査済みの式が「他と共有されない新しい配列」を生む種別かどうか。
-// リテラルは評価ごとに malloc され（step 87）、[fill; n] の各スロット
-// は独立（step 96 の fill 規則）。呼び出し結果は、被呼び出し側の
+// リテラルは評価ごとに malloc され、[fill; n] の各スロット
+// は独立（fill 規則）。呼び出し結果は、被呼び出し側の
 // 戻り値コピーと引数コピーで独立性が保証される（組み込み・外部関数
 // で配列を返すものは、実行時ヘルパが毎回新しい配列を作るものだけ）
 bool expr_is_fresh(Node* expr) {
-    // 番兵化の包み（step 164）は値をそのまま届ける
+    // 番兵化の包みは値をそのまま届ける
     if (expr->kind == ND_RANGESUM && expr->val == 3) {
         return expr_is_fresh(expr->left_child);
     }
@@ -39,7 +39,7 @@ bool expr_is_fresh(Node* expr) {
             return true;
         case ND_BLOCK:
             // 内包表記の書き換えブロックは新しい配列を生む
-            // （step 134。通常のブロックは値を持たない）
+            // （通常のブロックは値を持たない）
             return expr->comp_block;
         default:
             return false;
@@ -48,10 +48,10 @@ bool expr_is_fresh(Node* expr) {
 
 // 束縛地点で式を包む。型 t が配列型で、式がフレッシュでなければ
 // ND_COPY で包んだノードを返し、それ以外は式をそのまま返す。
-// タプル型（step 157）も値セマンティクスなので、同じ流儀で
+// タプル型も値セマンティクスなので、同じ流儀で
 // ND_TCOPY で包む
 Node* bind_copy(Node* expr, Type* t) {
-    // step 164: 型不明の束縛先へ [int] を含む値を格納すると、以後の
+    // 型不明の束縛先へ [int] を含む値を格納すると、以後の
     // 型不明の書き換えで区間和キャッシュを無効化できないため番兵化
     if (t && (t->kind == TY_UNKNOWN || t->kind == TY_VAR)
             && expr && expr->type && rangesum_contains(expr->type)) {
@@ -94,7 +94,7 @@ void bind_copy_in_place(Node* e, Type* t) {
     e->next = nxt;
 }
 
-// ---- 借用引数（step 106） ----
+// ---- 借用引数 ----
 //
 // `ro`（読み取り専用）/ `rw`（書き換え可能）の借用引数。被呼び出し側
 // はプロローグのコピーをせず、呼び出し側の配列を借りる。借りた
@@ -176,8 +176,8 @@ void keep_place_tuple_box(Node* place) {
     }
 }
 
-// 1つの実引数（またはレシーバ）を、対応する引数の借用種別に合わせる
-// （step 106）。ro 引数へはそのまま渡す（被呼び出し側がコピーを
+// 1つの実引数（またはレシーバ）を、対応する引数の借用種別に合わせる。
+//ro 引数へはそのまま渡す（被呼び出し側がコピーを
 // 省く）。rw 引数へは、場所なら borrow_addr 印付きのアドレス取りに
 // 包み、場所でない式は一時スロットへ実体化して（代入＋スロットの
 // アドレスのブロック式に化けさせる）借りる。実体化した値は呼び出し
@@ -191,7 +191,7 @@ void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) {
     if (!arg) {
         return;
     }
-    // step 164: 型不明の値を借用引数へ渡すと、被呼び出し側で構築
+    // 型不明の値を借用引数へ渡すと、被呼び出し側で構築
     // された区間和キャッシュを呼び出し側の型不明の書き換えで
     // 無効化できないため、先に番兵化する
     if (callee->param_borrow[pi] != BORROW_NONE
@@ -287,7 +287,7 @@ int array_depth(Type* t) {
     return d > 0 ? d - 1 : 0;
 }
 
-// 借用モード（step 98）のループ変数の記録。ループ変数のスロットは
+// 借用モードのループ変数の記録。ループ変数のスロットは
 // 反復対象の要素を借りているだけで所有しないため、終了時ドロップ・
 // 付け替えドロップ・return の所有移転（コピー省略）の全てから外す。
 // グローバルがループ変数の場合も同じ（付け替えドロップを付けない）
@@ -348,7 +348,7 @@ bool is_borrow_global(char* name, int len) {
 }
 
 void reset_borrow_vars(void) {
-    // Drop（step 101）の借用記録もコンパイル単位ごとに作り直す
+    // Dropの借用記録もコンパイル単位ごとに作り直す
     while (borrow_vars) {
         BorrowVar* b = borrow_vars;
         borrow_vars = b->next;

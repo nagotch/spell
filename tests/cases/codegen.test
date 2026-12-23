@@ -1,5 +1,5 @@
 === s87-1
-# step 87: 32ビットに収まらない整数リテラルがアセンブラエラーに
+# 32ビットに収まらない整数リテラルがアセンブラエラーに
 # ならず使えること（代入・比較・配列要素）
 --- run noeol
 def main() { x = 2147483648; if (x == 2147483648) { return 42; } return 0; }
@@ -16,7 +16,7 @@ def main() { a = [3000000000, 5]; return (a[0] + a[1] - 3000000000) + 37; }
 --- exit 42
 
 === s87-4
-# step 87: 配列リテラルは評価ごとに新しい配列になる（ループ内での
+# 配列リテラルは評価ごとに新しい配列になる（ループ内での
 # 再評価で前に保持した配列が化けない／関数から返しても化けない）
 --- run noeol
 def main() { first = [0]; i = 0; while (i < 2) { a = [i]; if (i == 0) { first = a; } i = i + 1; } return first[0] + 42; }
@@ -28,9 +28,9 @@ def one(x: int) -> [int] { return [x]; } def main() { a = one(11); b = one(22); 
 --- exit 42
 
 === s87-6
-# step 87: リテラルの要素に関数呼び出しがあっても正しい（要素の
+# リテラルの要素に関数呼び出しがあっても正しい（要素の
 # 評価の間、先頭ポインタをスタックに退避する形の回帰。呼び出しの
-# アラインメントは emit_call が実行時に rsp&15 で調整する）
+# アラインメントは stack_depth から静的に調整する）
 --- run noeol
 def f(x: int) -> int { return x * 2; } def main() { a = [f(1), f(2), f(3)]; return a[0] + a[1] + a[2] + 30; }
 --- exit 42
@@ -41,7 +41,7 @@ def f(x: int) -> int { return x + 1; } def main() { b = [[f(1)], [f(2)]]; return
 --- exit 42
 
 === s87-8
-# step 87: append で要素型が確定し、育てたグリッドでも安全添え字の
+# append で要素型が確定し、育てたグリッドでも安全添え字の
 # 範囲チェックと Pos 添え字の深さ判定が効く
 --- run noeol
 def main() { rows = []; rows.append([7]); if (rows[0]?[5]) { return 1; } if (rows[0]?[0]) { return 42; } return 0; }
@@ -53,7 +53,7 @@ def main() { d = []; d.append([0, 0]); d.append([0, 0]); d[{1, 1}] = 42; return 
 --- exit 42
 
 === s87-10
-# step 87: 複合代入・++ は代入先の添え字・オブジェクト式を1回だけ
+# 複合代入・++ は代入先の添え字・オブジェクト式を1回だけ
 # 評価する（副作用つき添え字と、呼び出し結果へのフィールド代入）
 --- run noeol
 cnt = 0; def idx() -> int { cnt = cnt + 1; return cnt - 1; } def main() { a = [10, 20]; a[idx()] += 5; if (a[0] == 15 && a[1] == 20 && cnt == 1) { return 42; } return 0; }
@@ -65,7 +65,7 @@ class B { v: int; def __init__(self, v: int) { self.v = v; } } boxes: [B] = []; 
 --- exit 42
 
 === s87-12
-# step 87: 矢印の pop 先（代入先になる側）は従来どおり新しい変数の
+# 矢印の pop 先（代入先になる側）は従来どおり新しい変数の
 # 定義として扱える（値側の検査を締めても壊れないこと）
 --- run noeol
 def main() { q = Deque(int); q <- 42; x <- q; return x; }
@@ -77,7 +77,7 @@ def main() { q = Deque(int); q <- 7; w = 0; q -> w; return w + 35; }
 --- exit 42
 
 === s87-14
-# step 87: 名前の無いパラメータ／パラメータリスト途中の EOF は
+# 名前の無いパラメータ／パラメータリスト途中の EOF は
 # コンパイラが落ちず位置つきエラーになる
 --- error noeol
 def f(x: int, : str) -> bool { return true; } def main() { return 0; }
@@ -91,7 +91,7 @@ def main (
 引数名が必要ですが
 
 === s87-16
-# step 87: append で要素型が確定するため、宣言済みの戻り値型と
+# append で要素型が確定するため、宣言済みの戻り値型と
 # 違う要素を append して返すと検査で止まる。確定後の型違いの
 # append もエラーになる
 --- error noeol
@@ -106,7 +106,7 @@ def main() { a = []; a.append(1); a.append("s"); return 0; }
 append`の引数には`int`が必要です
 
 === s87-18
-# step 87: 矢印 push の値側でも未定義変数の検査が効く
+# 矢印 push の値側でも未定義変数の検査が効く
 --- error noeol
 def main() { q = Deque(int); q <- misspelled; return 0; }
 --- message
@@ -187,7 +187,7 @@ global/lambda/generic
 DBG179
 
 === s199-1
-# step 199: 比較用の共有リテラルは一時配列や str の構築を必要としない。
+# 比較用の共有リテラルは一時配列や str の構築を必要としない。
 --- run
 def matches199(s: str) -> bool { return s == "abc"; }
 def main() { print(matches199("abc"), matches199("abd")); }
@@ -202,7 +202,7 @@ def main() { print(matches199("abc"), matches199("abd")); }
 true false
 
 === s179-3
-# step 179: 融合 f-string だけが参照する断片とゼロ表記もリンクできる
+# 融合 f-string だけが参照する断片とゼロ表記もリンクできる
 --- run
 def main() { n = 0; print(f"left179:{n}:right179"); }
 --- out
@@ -343,7 +343,7 @@ def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) 
 __probe_view__
 
 === s217-3
-# step 217: 未到達の関数が参照しても、標準の初期化・領域や
+# 未到達の関数が参照しても、標準の初期化・領域や
 # その初期化専用の解放ヘルパは出さない。利用者の初期化は残す。
 --- compile noeol
 g = 42; def unused() -> int { return __char_strs.len + __stdin_buf.len + __frac_max; } def main() { print(g); }
@@ -447,7 +447,7 @@ def main() { d: Dict<str, int> = Dict(zero_int); d["a"] = 40; d["b"] = 2; s = 0;
 42
 
 === s91-18
-# step 91: オーバーロードされた関数は署名つきラベルになり、呼ばれた
+# オーバーロードされた関数は署名つきラベルになり、呼ばれた
 # 側だけが出力される
 --- compile noeol
 def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main() { return f(1); }
@@ -457,7 +457,7 @@ spell_f_f$1$int:
 spell_f_f$1$str:
 
 === s87-19
-# step 87: 32ビットに収まらない整数リテラルの値そのもの
+# 32ビットに収まらない整数リテラルの値そのもの
 --- run
 def main() { print(2147483648); print(9223372036854775807); print(-2147483649); return 0; }
 --- out
@@ -466,7 +466,7 @@ def main() { print(2147483648); print(9223372036854775807); print(-2147483649); 
 -2147483649
 
 === s87-20
-# step 87: read_int が先行空白（連続・先頭）を読み飛ばす
+# read_int が先行空白（連続・先頭）を読み飛ばす
 --- run
 def main() { a = read_ints(2); print(a[0]); print(a[1]); return 0; }
 --- stdin
@@ -512,7 +512,7 @@ __probe_update__
 # ゲートで従来形に落ちる形: 引数の中の呼び出しが同じキーへ書く。
 # 従来形は [0, 2]（スナップショット→公開）で、融合すると
 # [1, 2] になってしまう。読みは変数経由にして、probe の有無が
-# append 融合だけを反映するようにしてある（step 127 の read
+# append 融合だけを反映するようにしてある（read-through の
 # 融合も __probe_update__ を使うため）
 --- run noeol
 g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [1]; return 2; } def main() { g["k"] = [0]; g["k"].append(f()); x = g["k"]; print(x.len); print(x[0]); print(x[1]); return 0; }
@@ -922,7 +922,7 @@ def main() { a: [int] = []; print([x x@a].len); return 0; }
 0
 
 === s173-15
-# step 173: タプル確保カウンタ回帰ガード（Heap push/pop・通常関数・ラムダ。step 242 で全カテゴリの確保ゼロを確認）
+# タプル確保カウンタ回帰ガード（Heap push/pop・通常関数・ラムダ。全カテゴリで確保ゼロ）
 --- run
 def add_p(a: (int, int), b: (int, int)) -> (int, int) { return (a[0] + b[0], a[1] + b[1]); }
 def main() {
@@ -946,7 +946,7 @@ def main() {
 END { exit !(n == 11) }
 
 === s242-1
-# step 242: 左辺の値を右辺の副作用より先に退避し、同距離では第2成分で比較する。
+# 左辺の値を右辺の副作用より先に退避し、同距離では第2成分で比較する。
 --- run
 g = (0, 0);
 def right() -> (int, int) { g = (9, 9); return (0, 1); }
@@ -986,7 +986,7 @@ def main() { print(relay((1, 2))); }
     
 
 === s180-1
-# step 180: 条件の比較と短絡は左から一度ずつ評価する。値としての比較も確認する
+# 条件の比較と短絡は左から一度ずつ評価する。値としての比較も確認する
 --- run
 trace = 0;
 def mark(x: int) -> int { trace = trace * 10 + x; return x; }
@@ -1006,7 +1006,7 @@ def main() {
 1 12345 true false
 
 === s180-2
-# step 180: 同じ比較でも条件では cmp/jcc、値では setcc を生成する
+# 同じ比較でも条件では cmp/jcc、値では setcc を生成する
 --- compile
 def branch_step180(x: int) -> int {
     if (x < 180) { return 7; }
@@ -1056,7 +1056,7 @@ def main() {
     
 
 === s174-3
-# step 174: トップレベルの SegTree 合成とタプル捕捉の確保カウンタ
+# トップレベルの SegTree 合成とタプル捕捉の確保カウンタ
 --- run
 def compose(f: (int, int), g: (int, int)) -> (int, int) {
     return (g[0] * f[0], g[0] * f[1] + g[1]);
@@ -1084,7 +1084,7 @@ print(local_field(get()))
 ^spell tuple allocs: capture_copy=0$
 
 === s184-1
-# step 184: 負添え字、要素格納後の区間和、バイト読み出し、インラインタプル
+# 負添え字、要素格納後の区間和、バイト読み出し、インラインタプル
 --- run
 def main() {
     i = -2;
@@ -1134,7 +1134,7 @@ def main() { print(read_step184([10, 20], -1)); return 0; }
     
 
 === s185-1
-# step 185: 1バイト比較の両演算・両順序、負添字、評価順と評価回数
+# 1バイト比較の両演算・両順序、負添字、評価順と評価回数
 --- run
 trace = 0
 def text() -> str:
@@ -1451,7 +1451,7 @@ def main():
     
 
 === s189-1
-# step 189: 直接呼び出しと関数値呼び出しで引数レジスタの順を保つ。
+# 直接呼び出しと関数値呼び出しで引数レジスタの順を保つ。
 --- run
 def add189(a: int, b: int) -> int { return a + b; } def sub189(a: int, b: int, c: int, d: int, e: int, f: int) -> int { return f - a; } def main() { f = sub189; print(add189(9223372036854775807, 1), f(12, 2, 3, 4, 5, 7)); return 0; }
 --- out
@@ -1530,7 +1530,7 @@ def sum(n: int) -> int { s = 0; for i in n { s = s + i; } return s; } def main()
             
 
 === s205-1
-# step 205: if の副作用、戻り値と、ループ脱出時のスコープ解放を確認する。
+# if の副作用、戻り値と、ループ脱出時のスコープ解放を確認する。
 --- run file=suites/test_if_merge.sp
 --- out
 2 1 2 92133
@@ -1549,7 +1549,7 @@ def sum(n: int) -> int { s = 0; for i in n { s = s + i; } return s; } def main()
     
 
 === s204-1
-# step 204: 負添え字の比較・格納、偽側、構築済み区間和キャッシュ。
+# 負添え字の比較・格納、偽側、構築済み区間和キャッシュ。
 --- run
 def update(rw a: [int], i: int, v: int) {
     if v > a[i] { a[i] = v; } else { print(99); }
@@ -1707,7 +1707,7 @@ def main() {
     
 
 === s206-12
-# step 206: 直接呼び出しと整数式への展開は、結果と生成形の両方を確認する。
+# 直接呼び出しと整数式への展開は、結果と生成形の両方を確認する。
 --- run
 def subtract(a: int, b: int) -> int { return a - b; }
 def divide(a: int, b: int) -> int { return a / b; }
@@ -1898,7 +1898,7 @@ cc -o check "$TESTS/tools/test_label_trim.c" "${objs[@]}"
 ./check
 
 === dead-mov
-# step 223・224: 隣接 mov の除去条件を後処理単体で確認する。
+# 隣接 mov の除去条件を後処理単体で確認する。
 --- script
 objs=()
 for obj in $(make -s --no-print-directory -C "$ROOT/src" print-common-objs); do
@@ -1989,7 +1989,7 @@ __rt_spell_int_array_max
         
 
 === s281-75
-# step 281: リテラルのキーは、統一後もヒープに実体を作らずに探す
+# リテラルのキーは、統一後もヒープに実体を作らずに探す
 --- compile noeol
 d: Dict<Pos<3>, int> = Dict(zero_int); d[{1, 2, 3}]++;
 --- asm-has

@@ -11,20 +11,20 @@
 Type* local_types[1024];
 Function* current_fn;
 static Type* current_return;
-// 戻り型が未確定のまま値なし return を見た印（step 136）。値なし
+// 戻り型が未確定のまま値なし return を見た印。値なし
 // return は void への確定として記録し、後続の値あり return を
 // エラーにする（逆順は current_return の確定で既にエラーになる
 // ため、両順序で対称になる）
 static bool current_bare_return;
-// 値あり return を1つでも見た印（step 140）。戻り型が型不明の
+// 値あり return を1つでも見た印。戻り型が型不明の
 // まま確定しない値あり return（引数をそのまま返す等）がある関数を、
 // 「return が無いので void」と誤って確定させないために使う
 static bool current_valued_return;
-// break / continue の深さ検証（step 137）: 検査中のループの
+// break / continue の深さ検証: 検査中のループの
 // 入れ子段数。ループ本体の検査の間だけ増やし、関数・ラムダの
 // 境界では 0 に戻す（check_lambda が退避・復元する）
 int tc_loop_depth = 0;
-// step 170: ラムダ捕捉の初期化前検査。検査中の関数で「ここまでに
+// ラムダ捕捉の初期化前検査。検査中の関数で「ここまでに
 // 必ず代入されている」ローカルスロットの集合。捕捉はラムダ作成
 // 時点の値のコピーなので、まだ代入されていない変数を捕捉すると
 // 未初期化の値（自分自身を代入する変数なら空のクロージャ）を
@@ -33,7 +33,7 @@ int tc_loop_depth = 0;
 // スロットは関数内で再利用されない（parse の locals_hw が単調）
 // ため、スコープを出た変数の印が別の変数へ漏れることはない
 static bool tc_assigned[1024];
-// step 170: 検査中のラムダを囲む関数の積み重ね（内側が先頭）。
+// 検査中のラムダを囲む関数の積み重ね（内側が先頭）。
 // ラムダ本体で未定義になった名前が、外側の関数で後から束縛される
 // ローカル（相互参照・初期化前参照）かどうかを判定するために使う
 static Function* tc_enclosing[64];
@@ -72,7 +72,7 @@ static void tc_mark_assigned_target(Node* target) {
     }
 }
 
-// ND_BREAK / ND_CONTINUE の深さ（step 137）。0（未設定）は1として読む
+// ND_BREAK / ND_CONTINUE の深さ。0（未設定）は1として読む
 int exit_depth_of(Node* node) {
     return node->exit_depth > 0 ? node->exit_depth : 1;
 }Function* functions;
@@ -95,7 +95,7 @@ static BuiltinInfo* find_builtin(char* name, int len) {
     static BuiltinInfo table[9];
     static bool initialized = false;
     if (!initialized) {
-        // 文字列の受け渡しは [char]（1バイト/要素、step 104）
+        // 文字列の受け渡しは [char]（1バイト/要素）
         Type* chars = array_type(&ty_char);
         Type* bool_ty = bool_type();
         table[0] = (BuiltinInfo){ "__spell_argc", BUILTIN_ARGC, 0, { NULL, NULL }, &ty_int };
@@ -107,7 +107,7 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         // __spell_exit は戻らない。戻り値の型は unknown にして、文としての
         // 使用を妨げない（式の位置で使うと型は分からないものとして扱う）
         table[6] = (BuiltinInfo){ "__spell_exit", BUILTIN_EXIT, 1, { &ty_int, NULL }, &ty_unknown };
-        // 標準入力の全内容を [char] で返す（step 107 の一括読み用）
+        // 標準入力の全内容を [char] で返す（一括読み用）
         table[7] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
         table[8] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
         initialized = true;
@@ -121,7 +121,7 @@ static BuiltinInfo* find_builtin(char* name, int len) {
     return NULL;
 }
 
-// 定義なしで呼べる外部関数の署名表（step 88）。未定義の関数呼び出しは
+// 定義なしで呼べる外部関数の署名表。未定義の関数呼び出しは
 // 原則としてコンパイルエラーにするが、プログラムの外（libc や、リンク
 // 相手の C コード）に実体がある名前は、ここに署名つきで載せたものだけ
 // 通す。codegen はこれらの名前を外部シンボルとしてそのまま出す。
@@ -318,8 +318,8 @@ void error_input_shadow(Token* tok) {
              tok->len, tok->str);
 }
 
-// 本体（検査前・検査後のどちらでもよい）に値あり return があるか
-// （step 170）。入れ子のラムダの中の return は数えない。戻り型が
+// 本体（検査前・検査後のどちらでもよい）に値あり return があるか。
+//入れ子のラムダの中の return は数えない。戻り型が
 // まだ確定していない関数の void 判定と、戻り経路検査の前提に使う
 static bool body_has_valued_return(Node* node) {
     for (Node* cur = node; cur; cur = cur->next) {
@@ -346,7 +346,7 @@ static bool body_has_valued_return(Node* node) {
     return false;
 }
 
-// 呼び出し側から見た戻り型（step 170）。注釈・推論で確定していれば
+// 呼び出し側から見た戻り型。注釈・推論で確定していれば
 // それを返し、未確定でも値あり return が1つも無い本体は void と
 // して扱う。従来は本体検査の順序次第で未確定＝型不明のまま呼び出し
 // 側へ渡り、`f = a.sort`（括弧なしでも呼び出しで、戻り値は無い）
@@ -366,7 +366,7 @@ static Type* effective_return_type(Function* fn) {
     return &ty_unknown;
 }
 
-// メソッドを関数値として取り出そうとした形への案内（step 170）。
+// メソッドを関数値として取り出そうとした形への案内。
 // 括弧なしのメソッド参照は呼び出しなので、関数値の位置に置いても
 // メソッドそのものは得られない。読み取り専用（ro self、または
 // 不変な str / bool / int のメソッド）ならラムダで包む形が使えるが、
@@ -392,7 +392,7 @@ static void error_method_value(Node* node, Function* method, Type* obj) {
 }
 
 // ラムダ本体の中で捕捉変数が使われている最初の位置を探す
-// （step 170。初期化前捕捉のエラー位置に使う）
+// （初期化前捕捉のエラー位置に使う）
 static Node* find_capvar_use(Node* node, int env_offset, char* name, int len) {
     for (Node* cur = node; cur; cur = cur->next) {
         if (cur->kind == ND_CAPVAR && (cur->offset == env_offset
@@ -451,7 +451,7 @@ Function* find_callable_arity(Class* klass, char* name, int len, int nparams) {
     return first;
 }
 
-// ---- step 91: 同名再定義の禁止とオーバーロード解決 ----
+// ---- 同名再定義の禁止とオーバーロード解決 ----
 
 // 関数参照の解決保留。オーバーロードされた呼び出しの引数を検査して
 // いる間だけ立て、候補が複数ある名前の関数参照はその場では決めず、
@@ -519,9 +519,9 @@ static int count_callables(Class* klass, char* name, int len) {
     return n;
 }
 
-// ---- step 170: 戻り経路検査 ----
-// ブロック本体は明示 return のみで値を返す（step 140 の暗黙
-// リターン廃止の実態化）。従来は末尾の式文の値が rax に残って
+// ---- 戻り経路検査 ----
+// ブロック本体は明示 return のみで値を返す（暗黙リターンは
+// 無い）。従来は末尾の式文の値が rax に残って
 // そのまま戻り値として返る形があり、宣言・推論された戻り型と
 // 食い違っていた。非 void の関数（注釈がある、または値あり
 // return から推論される）は、全ての経路で値を返すか、戻らない
@@ -749,7 +749,7 @@ static void check_return_path(Function* fn, bool falls, Node* tail,
         return;
     }
     if (!ret && !valued) {
-        // 値あり return が無い関数は void として確定する（step 140）
+        // 値あり return が無い関数は void として確定する
         return;
     }
     bool tail_hint = tail && tail->type && tail->type->kind != TY_VOID;
@@ -845,7 +845,7 @@ static int score_candidate(Function* fn, Type* arg_types[], int nargs) {
             exact = false;
         }
         // int の実引数を inf の引数へ広げる変換は、緩い一致として
-        // 数える（step 112）。厳密な int 一致があればそちらが勝つ
+        // 数える。厳密な int 一致があればそちらが勝つ
         if (!type_equals(at, pt) && !(at->kind == TY_INT && pt && pt->kind == TY_INF)) {
             loose = false;
         }
@@ -1092,7 +1092,7 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
     if (method->param_types[1] && it->kind != TY_UNKNOWN && !type_equals(method->param_types[1], it)) {
         error_node(node, "クラス`%.*s`のメソッド`__setitem__`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, type_text(method->param_types[1]), type_text(it), defaulted_lambda_suffix(it));
     }
-    // inf 型の値への int の格納は広げる（step 112）
+    // inf 型の値への int の格納は広げる
     if (method->param_types[2] && is_inf_type(method->param_types[2]) && rhs->kind == TY_INT) {
         widen_in_place(value);
         rhs = &ty_inf;
@@ -1114,15 +1114,12 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
 
 Type* check_node(Node* node);
 static bool is_dict_class(Class* klass);
-// クラス実体の生成値か（定義はファイル後方。step 125 の所有判定）
-// 一時値として所有できる値を作る式か（定義はファイル後方。
-// step 102 第3部の文の一時値ドロップと同じ判定）
 Node* tc_slot_node(int off, Type* type, Token* tok);
 Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
 Type* elem_value_type(Type* elem);
 static Type* check_fstr(Node* node);
 static Type* check_funcref(Node* node, Type* expected);
-// タプル（step 157）: ネイティブな書き換え式の組み立て。本体は
+// タプル: ネイティブな書き換え式の組み立て。本体は
 // print 変換の後ろ（make_mcall / print_value_conv_expr の後）に置く
 static Type* check_tuple_binop(Node* node, Type* lt, Type* rt);
 static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok);
@@ -1131,28 +1128,28 @@ static Type* check_bare_reduction(Node* node, Type* obj, Type* expected);
 Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
 Node* boolify(Node* expr, Type* t);
 static void ensure_defs(Function* fn);
-// 安全添え字（step 81）: 部品の組み立てと比較への横取り
+// 安全添え字: 部品の組み立てと比較への横取り
 static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out);
 static Type* check_safe_cmp(Node* node);
-// 可変引数の min / max（step 92）
+// 可変引数の min / max
 static Type* check_minmax(Node* node, bool is_min, Type* expected);
 static Type* check_print_multi(Node* node);
-// Dict 要素へのメソッド呼び出し（step 108。定義はファイル後方）
+// Dict 要素へのメソッド呼び出し（定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected);
 static void check_function_body(Function* fn);
 static void check_function_body_nested(Function* fn);
 static bool type_has_var(Type* t);
 static void collect_wanted(Node* n);
-// str への添字代入の値セマンティクスガード（step 145）で使う部品
+// str への添字代入の値セマンティクスガードで使う部品
 // （定義はファイル後方）
 int tc_temp_slot();
 bool is_str_type(Type* t);
 
-// str への添字代入（step 145）: prelude の `__setitem__` は
+// str への添字代入: prelude の `__setitem__` は
 // self._chars をその場で書き換えるため、受け手が共有インスタンス
 // （文字列リテラル・別名経由の参照・`s[i]` の共有1文字 str など）
 // だと、書き換えが共有先まで届いてしまう。書き戻し反復のガード
-// （step 104）と同じ方針で、書き込む前に受け手を私物の複製へ
+//と同じ方針で、書き込む前に受け手を私物の複製へ
 // 付け替える:
 //   - 受け手が実在の格納場所なら、その場所自体を `__copy_str` で
 //     付け替えてから、付け替え先へ `__setitem__` する
@@ -1164,7 +1161,7 @@ bool is_str_type(Type* t);
 // スロットへ退避してから、付け替えと `__setitem__` を行う。
 // 付け替えを退避より先に行うと、添字式や右辺式の副作用（受け手
 // 自身への書き込み）が付け替え前の複製へ届き、本来の書き込みが
-// 失われる（step 145 修正ラウンド）
+// 失われる
 static void rewrite_str_setitem(Node* node, Class* klass, Node* base, Node* index, Type* it, Type* rhs, Node* value, Type* str_type) {
     Function* copy_fn = find_callable(NULL, "__copy_str", 10);
     if (!copy_fn) {
@@ -1250,15 +1247,15 @@ static void rewrite_str_setitem(Node* node, Class* klass, Node* base, Node* inde
     node->next = saved_next;
 }
 
-// 値として消費される位置に void の値が来たらエラーにする
-// （step 140 修正ラウンド2）。消費側の型が未確定な位置（型なし引数・
+// 値として消費される位置に void の値が来たらエラーにする。
+//消費側の型が未確定な位置（型なし引数・
 // 配列リテラルの要素など）では、型の不一致としては現れず void が
 // そのまま流れ込んでしまうため、消費の境界で一律に止める。文として
 // 捨てられる位置（式文としての呼び出し）だけが void を持ちうる
 void reject_void_value(Node* node, Type* t) {
     if (t && t->kind == TY_VOID) {
         // 括弧なしメソッドはメソッド値の取り出しと誤解されやすい
-        // ため専用の案内にする（step 170）
+        // ため専用の案内にする
         if (node->kind == ND_MEMBER && node->func) {
             error_method_value(node, node->func,
                 node->left_child ? node->left_child->type : NULL);
@@ -1289,9 +1286,8 @@ static int check_args(Node* args, Type* arg_types[6]) {
     return check_args_expected(args, arg_types, NULL);
 }
 
-// ---- inf 型（step 112） ----
+// ---- inf 型 ----
 
-// inf 型かどうか
 static bool is_inf_type(Type* t) {
     return t && t->kind == TY_INF;
 }
@@ -1405,7 +1401,7 @@ static bool inf_apply_op(BinOp op, long a, long b, long* out, bool* err) {
                     return true;
                 }
                 // inf % 有限 は v1 では内部表現の数値としての剰余
-                // （設計メモの step 112 の節に明記）
+                // 
                 long q = a / b;
                 long r = a % b;
                 if (r != 0 && ((r < 0) != (b < 0))) {
@@ -1434,7 +1430,7 @@ static bool inf_apply_op(BinOp op, long a, long b, long* out, bool* err) {
 }
 
 // 式が inf の定数形かどうかを判定し、定数形なら飽和演算で畳んだ
-// 値を返す（step 112）。畳み込みの対象は ND_INFLIT と、int の
+// 値を返す。畳み込みの対象は ND_INFLIT と、int の
 // 定数（const_int_value が畳める形。値は inf へ広げて飽和させる）、
 // その二項演算（単項マイナスは 0 - x の二項なので含まれる）。
 // エラー形の定数に当たれば *err を立てて false を返す
@@ -1511,7 +1507,7 @@ static bool const_inf_value(Node* node, long* out, bool* err) {
 }
 
 // 引数リストのうち、対応する引数の型が inf で実引数が int のものを
-// その場で ND_WIDEN に包む（step 112）。params は引数の型の並び
+// その場で ND_WIDEN に包む。params は引数の型の並び
 // （args と位置が対応するもの。メソッドは self を除いた並び）、
 // arg_types は検査済みの型の並びで、包んだ引数は inf に更新する
 static void widen_args(Node* args, Type* params[], Type* arg_types[6], int nargs) {
@@ -1525,7 +1521,7 @@ static void widen_args(Node* args, Type* params[], Type* arg_types[6], int nargs
     }
 }
 
-// inf 型の値の文字列化（step 112）: prelude の `__inf_str` への
+// inf 型の値の文字列化: prelude の `__inf_str` への
 // 関数呼び出し（検査済みの形）を作る。print / f-string /
 // `__str__` メソッド呼び出しの変換地点で共用する
 static Node* make_inf_str_call(Node* expr) {
@@ -1542,7 +1538,7 @@ static Node* make_inf_str_call(Node* expr) {
 
 // 具体的な関数型の引数や変数へ、引数型・戻り型が不明な関数値（例: 未注釈の
 // 名前付き関数を一旦変数へ入れた値や再帰で戻り型が決まらない関数）が
-// 渡された場合に `type_equals` の TY_UNKNOWN 素通りを防ぐ（step 172 fix P2-2/P2-3）
+// 渡された場合に `type_equals` の TY_UNKNOWN 素通りを防ぐ
 static void check_callback_type(Node* loc, Type* pt, Type* at) {
     if (!pt || pt->kind != TY_FUNC || !at || at->kind != TY_FUNC
             || pt->func_nparams != at->func_nparams) {
@@ -1649,7 +1645,7 @@ static bool is_bool_type(Type* t) {
 }
 
 // `==` / `!=` の両辺が、両方とも型が判明したうえで相容れない組み
-// 合わせかどうか（step 88）。unknown や型変数が絡む場合と、内側に
+// 合わせかどうか。unknown や型変数が絡む場合と、内側に
 // unknown を含む型（[unknown] など）は、従来どおり緩く通すため対象
 // 外。bool と int は実体が同じ（0/1 の int 値）なので相容れる
 static bool eq_mismatch(Type* lt, Type* rt) {
@@ -1706,7 +1702,7 @@ static Type* check_array_cmp(Node* node, Type* lt, Type* rt) {
     if (lt->kind != TY_ARRAY) {
         // 左辺が配列でない（相手の型が分からないため緩く通す形）は、
         // 書き換えずに素の比較として通す。以前はここで左辺の型から
-        // メソッドを探してコンパイラが落ちていた（step 88）
+        // メソッドを探してコンパイラが落ちていた
         return bool_type();
     }
     // 左辺が配列で、右辺は型が分からない: 従来どおり書き換える
@@ -1729,7 +1725,7 @@ static Type* check_array_cmp(Node* node, Type* lt, Type* rt) {
 // 両辺の型が確定した後の二項演算の検査。子は検査しない
 static Type* check_binop_rest(Node* node, Type* lt, Type* rt);
 
-// int の被演算子を frac の構築で包む（step 150、make_copy_str_call
+// int の被演算子を frac の構築で包む（make_copy_str_call
 // と同じ流儀で、検査済みの形として合成する）。構築先の `__init__`
 // は引数の型で選び、func / klass / type を記録する
 static Node* wrap_frac_ctor(Node* node, Node* child, Class* frac_class) {
@@ -1752,7 +1748,7 @@ static Node* wrap_frac_ctor(Node* node, Node* child, Class* frac_class) {
     return call;
 }
 
-// 分数演算子 `//`（step 150）: 意味は `frac(x) / frac(y)`。被演算子
+// 分数演算子 `//`: 意味は `frac(x) / frac(y)`。被演算子
 // が int なら frac の構築で包み、frac ならそのままにして、演算子を
 // 通常の `/` に差し替えて frac の `__div__` へ委ねる。それ以外の型
 // （int・frac 以外のクラス、配列、inf、型不明など）は使えない
@@ -1779,7 +1775,7 @@ static Type* check_fdiv(Node* node, Type* lt, Type* rt) {
     return check_binop_rest(node, lt, rt);
 }
 
-// 所属判定 `in` / `not in`（step 152）: `x in a` は `a.__contains__(x)`
+// 所属判定 `in` / `not in`: `x in a` は `a.__contains__(x)`
 // への展開（ダンダーメソッド規約）。他の二項演算と違い、レシーバは
 // 右辺（容器）で、左辺（値）が引数になる。書き換え後の形は通常の
 // メソッド呼び出しと全く同じなので、評価は「容器→値」の順・各1回
@@ -1814,7 +1810,7 @@ static Type* check_in(Node* node, Type* lt, Type* rt) {
         // メソッドの仮引数情報へ進まない
         return bool_type();
     }
-    // inf 型の引数への int の値は広げる（step 112。__setitem__ の
+    // inf 型の引数への int の値は広げる（__setitem__ の
     // 書き換えと同じ作法）
     if (method->param_types[1] && is_inf_type(method->param_types[1]) && lt->kind == TY_INT) {
         widen_in_place(node->left_child);
@@ -1887,7 +1883,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
     if (node->op.binop == OP_BITAND || node->op.binop == OP_BITOR
             || node->op.binop == OP_BITXOR || node->op.binop == OP_SHL
             || node->op.binop == OP_SHR) {
-        // ビット演算（step 169）は int 同士だけ。bool・inf・配列・
+        // ビット演算は int 同士だけ。bool・inf・配列・
         // クラス（dunder 委譲もしない）・アドレスは明示エラー。
         // 型不明・型変数は他の int 演算と同じく緩く通す
         bool lok = lt->kind == TY_INT || lt->kind == TY_UNKNOWN || lt->kind == TY_VAR;
@@ -1898,7 +1894,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
         }
         if (node->op.binop == OP_SHL || node->op.binop == OP_SHR) {
             // 負のシフト量は、定数ならコンパイルエラー、実行時に
-            // 決まる場合は生成コードが実行時エラーにする（step 169）。
+            // 決まる場合は生成コードが実行時エラーにする。
             // 64以上はエラーにせず、左シフトは 0、右シフトは符号
             // 拡張の結果（0 か -1）に丸める
             long cv;
@@ -1910,13 +1906,13 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
         return &ty_int;
     }
     if (node->op.binop == OP_AND || node->op.binop == OP_OR) {
-        // 論理演算の被演算子は真理値として解釈する（step 79）
+        // 論理演算の被演算子は真理値として解釈する
         node->left_child = boolify(node->left_child, lt);
         node->right_child = boolify(node->right_child, rt);
         return bool_type();
     }
     if (lt->kind == TY_ADDR || rt->kind == TY_ADDR) {
-        // アドレスの算術と比較（step 97）。アドレス ± int はアドレス、
+        // アドレスの算術と比較。アドレス ± int はアドレス、
         // アドレス − アドレスは int、int やアドレスとの比較は bool。
         // 相手がそれ以外の確定した型なら、通常の経路（異型エラー等）
         // に落とす
@@ -1948,7 +1944,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
         }
     }
     if (lt->kind == TY_INF || rt->kind == TY_INF) {
-        // inf 型の二項演算（step 112）。相手は inf / int / 型不明 /
+        // inf 型の二項演算。相手は inf / int / 型不明 /
         // 型変数だけを許し、それ以外の確定した型は通常の異型
         // エラーに落とす
         Type* ot = lt->kind == TY_INF ? rt : lt;
@@ -1997,7 +1993,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
         }
         // && / || は先頭で処理済み。それ以外は通常の経路へ
     }
-    // タプル（step 157）: 比較は要素ごとの比較の木へ書き換える。
+    // タプル: 比較は要素ごとの比較の木へ書き換える。
     // 算術演算子はタプルには無い
     if (lt->kind == TY_TUPLE || rt->kind == TY_TUPLE) {
         return check_tuple_binop(node, lt, rt);
@@ -2038,7 +2034,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
             return rewrite_to_mcall(node, lt, rt, dunder, 7, method);
         }
         if (lt->kind == TY_INT && rt->kind == TY_CLASS) {
-            // int とクラスの混合演算（step 121）: int 側に相手の型を
+            // int とクラスの混合演算: int 側に相手の型を
             // 取るオーバーロードがあれば、そちらへ委ねる（mint99 /
             // mint17 との混合演算用）。解決は無言で試し、合うものが
             // 無ければ従来どおり下の異型エラーに落とすため、既存の
@@ -2054,7 +2050,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
             return check_array_arith(node, lt, rt);
         }
         if (node->op.binop == OP_POW) {
-            // int 同士の冪乗（step 105）。クラスは上の `__pow__` 経路、
+            // int 同士の冪乗。クラスは上の `__pow__` 経路、
             // 配列は check_array_arith で処理済みなので、ここに残る
             // のは int 経路と、int と両立しない確定した型だけ
             bool lok = lt->kind == TY_INT || lt->kind == TY_UNKNOWN || lt->kind == TY_VAR;
@@ -2070,7 +2066,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
                 error_node(node, "冪乗の指数に負の定数は指定できません");
                 return &ty_unknown;
             }
-            // 検証が済んだので専用ノードへ作り替える（step 100 の
+            // 検証が済んだので専用ノードへ作り替える（
             // ND_MINMAX と同じ流儀。codegen は OP_POW を見ない）
             node->kind = ND_POW;
             return &ty_int;
@@ -2097,14 +2093,14 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
             }
             // `__eq__` の無いクラスの == / != は同一性比較に落ちる。
             // 相手が相容れない型なら、無言で false になるだけなので
-            // ここで止める（step 88）
+            // ここで止める
             if (eq_mismatch(lt, rt)) {
                 eq_type_error(node, lt, rt);
             }
             return bool_type();
         }
         if (lt->kind == TY_INT && rt->kind == TY_CLASS) {
-            // int とクラスの混合比較（step 121）: 演算と同じく、int
+            // int とクラスの混合比較: 演算と同じく、int
             // 側に相手の型を取るオーバーロードがあれば委ねる。無け
             // れば従来どおり下の相性エラーに落とす
             Type* margs[1] = { rt };
@@ -2131,7 +2127,7 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
 
 static Type* check_binop(Node* node) {
     // 比較の直接の被演算子が安全添え字なら、範囲チェックで
-    // ゲートした比較へ作り替える（step 81）
+    // ゲートした比較へ作り替える
     if ((node->op.binop == OP_EQ || node->op.binop == OP_NE
                 || node->op.binop == OP_LT || node->op.binop == OP_LE)
             && (node->left_child->kind == ND_SAFEIDX
@@ -2140,7 +2136,7 @@ static Type* check_binop(Node* node) {
     }
     Type* lt = check_node(node->left_child);
     // 短絡演算の右辺の代入は実行されないかもしれないため、後では
-    // 初期化済みにしない（step 170）
+    // 初期化済みにしない
     bool* pre = (node->op.binop == OP_AND || node->op.binop == OP_OR)
         ? tc_assigned_snapshot() : NULL;
     Type* rt = check_node(node->right_child);
@@ -2150,7 +2146,7 @@ static Type* check_binop(Node* node) {
     return check_binop_rest(node, lt, rt);
 }
 
-// 安全添え字を被演算子に持つ比較の検査（step 81）。安全添え字の側は
+// 安全添え字を被演算子に持つ比較の検査。安全添え字の側は
 // 部品（guard と value）に分解し、通常の比較として検査したうえで、
 // 全体を `guard && 比較` に作り替える。guard が偽（どこかの段が
 // 範囲外）なら、value は評価されず比較全体が偽になる
@@ -2207,12 +2203,12 @@ static Type* check_safe_cmp(Node* node) {
     return bool_type();
 }
 
-// ---- step 162: 小型スカラタプルのインライン化 ----
+// ---- 小型スカラタプルのインライン化 ----
 // 表現不変条件: インライン対象タプルの式は、成分ワードが連続する
 // 領域（配列要素・ローカル拡張領域・一時領域・箱詰めレコード）の
 // アドレスを返す。所有する箱か否かは式の形で区別する。
 bool tuple_inline_eligible(Type* t){ return type_inline_eligible(t); }
-// step 162 / step 173 fix P1: 型不明の値として渡すと表現・ABI 不整合を
+// 型不明の値として渡すと表現・ABI 不整合を
 // 起こす型か。単体のインライン対象タプルは境界で箱詰めされ、非インライン
 // タプルも領域アドレスで渡せる。
 // 一方、配列要素のストライド・ポインタ参照先・関数値の呼び出し規約に
@@ -2263,10 +2259,7 @@ static Node* make_tbox_node(Node* expr, Type* t, int category){
  Node* c=create_node(ND_TBOX); c->left_child=expr; c->type=t; c->tok=expr->tok; c->val=category;
  c->transfer_kind=TRANSFER_INDEPENDENT_COPY; return c;
 }
-// 関数境界: 引数は箱詰め表現のまま（step 2 で扱う）。呼び出し側では
-// 後続引数の副作用で源が動かないよう一時領域へ写し、被呼び出し側の
-// プロローグが param_copy として1回だけ箱詰めする。
-// step 164: 型 t の値の中に区間和キャッシュを持ちうる [int] が
+// 型 t の値の中に区間和キャッシュを持ちうる [int] が
 // 含まれるか（配列の入れ子・タプル成分・クラスフィールド・
 // アドレスの先を辿る。再帰クラスは訪問済みで打ち切る）
 static bool rangesum_contains_rec(Type* t, Class** seen, int nseen){
@@ -2301,7 +2294,7 @@ bool rangesum_contains(Type* t){
  return rangesum_contains_rec(t,seen,0);
 }
 // 型不明の受け側へ [int] を含む値が逃げるとき、区間和キャッシュを
-// 番兵化するノードで包む（step 164）。型不明のままでは要素書き換え
+// 番兵化するノードで包む。型不明のままでは要素書き換え
 // 時に無効化できないため、以後の区間和は直接計算に倒す。区間和を
 // 使わないプログラムでは codegen が素通しするので生成コードは
 // 変わらない
@@ -2357,9 +2350,9 @@ static bool param_is_inline_tuple(Function* fn, int idx){
  return tuple_inline_eligible(fn->param_types[idx]);
 }
 
-// ---- 配列の決定的解放 Drop（step 101） ----
+// ---- 配列の決定的解放 Drop ----
 //
-// step 96 の値セマンティクスでは、配列の持ち主は常に1つに定まる。
+// 値セマンティクスでは、配列の持ち主は常に1つに定まる。
 // そこで GC や参照カウントを持たず、Rust の Drop と同じ決定的な
 // タイミングで解放する: 変数の付け替えの直前（古い値）と、関数の
 // 終了時（全ての return 経路と末尾の落ち）。解放は
@@ -2378,7 +2371,7 @@ static bool param_is_inline_tuple(Function* fn, int idx){
 // 汚染判定と注釈付けは、全ての本体検査が終わった後の後段解析
 // （drop_analysis）が行う。ここでは検査中の記録だけを用意する
 
-// 借用引数の検査で使う一時スロットを取る（step 106）。呼び出し元の
+// 借用引数の検査で使う一時スロットを取る。呼び出し元の
 // 本体検査の開始時に current_fn->tc_temp_next が初期化されており、
 // 終了時に使った分だけ stack_size が伸ばされる
 int tc_temp_slot() {
@@ -2402,7 +2395,7 @@ Capture* find_current_capture(int offset) {
 static void snapshot_drop_candidates(Function* fn);
 static void collect_inline_locals(Function* fn);
 
-// ---- Dict の一時キー射影（step 119） ----
+// ---- Dict の一時キー射影 ----
 // `d[(a, b)]` のように、添え字のキーがその場で作られる新鮮な構築の
 // とき、キー実体をヒープに作らずに探査する。実体はフレーム上の一時
 // スロット領域に作り（ビュー構築。codegen の gen_construct が
@@ -2426,10 +2419,10 @@ static void collect_inline_locals(Function* fn);
 //   - __eq__ は、self.<フィールド> == o.<フィールド> の連言を
 //     return するだけ
 // 1つでも外れたら従来経路に落とす（迷ったら従来形）。
-// 対象は読み取り（__getitem__）と複合代入（step 118 の経路）。
+// 対象は読み取り（__getitem__）と複合代入（try_check_dict_opassign の経路）。
 // キーが変数・フィールド・呼び出し結果などの「新鮮でない」式の
 // 場合は対象外。射影した読み取りブロックは proj_key に元の構築を
-// 控えてあり、step 108 の書き戻し・矢印代入など `__getitem__`
+// 控えてあり、書き戻し・矢印代入など `__getitem__`
 // 呼び出しの形を必要とする箇所では dict_proj_undo で組み直す
 
 static Node* dict_opassign_mcall(Node* recv, const char* name, int len, Node* args, Token* tok);
@@ -2662,7 +2655,7 @@ static Class* proj_fresh_key(Node* key) {
 }
 
 // 射影ブロック部品の一時スロットへの退避代入（束縛コピーはしない。
-// step 87 の実体化と同じく、値の束縛ではなく場所の借用として運ぶ）
+// 複合代入の退避と同じく、値の束縛ではなく場所の借用として運ぶ）
 static Node* proj_slot_assign(int off, Node* value, Type* type, Token* tok) {
     Node* a = tc_slot_assign(off, value, type, tok);
     a->no_bind_copy = true;
@@ -2826,7 +2819,7 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
 }
 
 // 射影した読み取りブロックを、通常の __getitem__ 呼び出しへ
-// 組み直す（step 108 の書き戻し・矢印代入・値として先に検査された
+// 組み直す（書き戻し・矢印代入・値として先に検査された
 // 複合代入が、呼び出しの形を必要とする場合）。部品は全て検査済み
 // なので再検査せず、手で型を確定させる（check_pos_index と同じ
 // 方針）。組み直せなければ NULL
@@ -2871,10 +2864,10 @@ static Node* dict_proj_undo(Node* block) {
     return call;
 }
 
-// ---- Dict への複合代入の高速経路（step 118） ----
+// ---- Dict への複合代入の高速経路 ----
 // `d[k]++` や `d[k] op= v` は、脱糖すると __getitem__ と __setitem__
 // の2回の探査になる。対象が prelude の Dict で、右辺が対象の Dict に
-// 触れられない単純な式のときだけ、step 108 と同じ ND_BLOCK 式へ
+// 触れられない単純な式のときだけ、書き戻し形と同じ ND_BLOCK 式へ
 // 書き換える:
 //   { base退避; key退避; e = d.__probe_update__(key);
 //     r = d.__entry__(e) op v; d.__set_entry__(e, r); r }
@@ -2978,19 +2971,19 @@ static Node* dict_opassign_mcall(Node* recv, const char* name, int len, Node* ar
     return c;
 }
 
-// ---- Dict getitem の read-through（step 127） ----
+// ---- Dict getitem の read-through ----
 // `d[k]` の読み取りは値セマンティクスで配列の深いコピーを返すため、
 // `d[k][i]` や `d[k].len` のような純粋な読みでも要素ごとに配列全体の
 // コピーが走る。Dict の格納値は Dict 経由でしか届かず、読み取りは
 // 常に深いコピーを返すため、格納実体は Dict が一意に所有し、誰も
-// 別名を持たない（step 126 の不変条件）。そこで、getitem の結果を
+// 別名を持たない。そこで、getitem の結果を
 // 直接消費する読みが次の2形だけのとき、コピーを作らず格納実体
 // `d.vs[e]` から直接読む形へ融合する:
 //   - `.len` 読み（値は逃げないため要素型は問わない）
 //   - 単一要素読み `d[k][i]`（添え字式が干渉フリーのときだけ。
 //     要素型が配列なら格納実体への別名になり値セマンティクスが
 //     壊れるため従来形へ落とす）
-// 融合形は step 118/126b と同じ ND_BLOCK 式:
+// 融合形は複合代入の融合と同じ ND_BLOCK 式:
 //   { d退避; k退避; e = d.__probe_update__(k); 読み }
 // __probe_update__ は __getitem__ と全く同じ探査・工場の意味論で
 // 要素番号を返すため、ミス時の工場実行・挿入の時点と回数は従来と
@@ -3098,7 +3091,7 @@ static bool dict_read_getitem_base(Node* node) {
 }
 
 // 高速経路の本体。適用できなければ NULL を返す（呼び出し側は従来の
-// 検査を続ける）。node は脱糖済みの ND_ASSIGN で、step 87 の実体化が
+// 検査を続ける）。node は脱糖済みの ND_ASSIGN で、複合代入の退避が
 // lhs0（ND_INDEX）の子へ退避代入を差し込み済み、という前提
 static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     Node* base_assign = lhs0->left_child;
@@ -3109,8 +3102,8 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
         return NULL;
     }
     // 入れ子の Dict（`d[k][j] op= v`）は対象外。コンテナが Dict の
-    // __getitem__ の結果なら従来形に任せる（step 108 の領分）。
-    // step 119 の射影ブロックも同じ理由で対象外
+    // __getitem__ の結果なら従来形に任せる（書き戻し経路の領分）。
+    // 一時キー射影のブロックも同じ理由で対象外
     if (dict_expr->kind == ND_MCALL && dict_expr->len == 11
             && !memcmp(dict_expr->name, "__getitem__", 11)) {
         return NULL;
@@ -3127,7 +3120,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     Token* tok = node->tok;
     int base_off = node->offset;
     int idx_off = layout_next_frame_offset(base_off);
-    // 一時キーの射影（step 119）: キーがその場で作られる新鮮な構築
+    // 一時キーの射影: キーがその場で作られる新鮮な構築
     // なら、まずビューで探査する。ヒットすればそのまま要素番号を
     // 使う。ミスしたら実体化して __probe_update__ で取り直す
     // （工場・再探査・挿入はそちらが担う）ため、後段の演算と
@@ -3200,7 +3193,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     int e_off = tc_temp_slot();
     int r_off = tc_temp_slot();
     // e = d.__probe_update__(key): 探査1回（工場の意味論は __getitem__
-    // と同じ）。dict と key は step 87 の退避スロット読みで渡す
+    // と同じ）。dict と key は退避スロット読みで渡す
     Node* probe = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
             "__probe_update__", 16, tc_slot_node(idx_off, key_type, tok), tok);
     check_node(probe);
@@ -3218,7 +3211,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     Node* store = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
             "__set_entry__", 13, e_read, tok);
     check_node(store);
-    // ブロックを組み立て、node 自身を置き換える（step 108 と同じ作法。
+    // ブロックを組み立て、node 自身を置き換える（書き戻し形と同じ作法。
     // 結果スロットはブロックの値なのでドロップ対象にしない）
     Node* result = tc_slot_node(r_off, val_type, tok);
     base_assign->next = idx_assign;
@@ -3237,7 +3230,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
 }
 
 // ---- 複合代入の格納先の再解決 ----
-// step 87 の退避形は対象の基底ポインタを右辺評価の前に退避するが、
+// 複合代入の退避形は対象の基底ポインタを右辺評価の前に退避するが、
 // 右辺の中で対象の配列が伸長（再配置）・付け替えされると、退避した
 // 基底は旧ブロックを指したままになり、更新が旧ブロックへ行って
 // 黙って失われる。そこで格納は、右辺評価の後にその場所（変数
@@ -3263,7 +3256,7 @@ static void opassign_stash_spine(Node* e) {
         slot->tok = e->tok;
         Node* assign = create_node(ND_ASSIGN);
         assign->tok = e->tok;
-        // 対象コンテナの退避は場所の借用で、値の束縛ではない（step 87）
+        // 対象コンテナの退避は場所の借用で、値の束縛ではない
         assign->no_bind_copy = true;
         assign->left_child = slot;
         assign->right_child = e->right_child;
@@ -3468,30 +3461,30 @@ static Type* check_field_store(Node* target, const Field* field, Type* rhs) {
 }
 
 static Type* check_assign(Node* node) {
-    // 借用引数（step 106）: 読み取り専用の引数を根に持つ場所への
+    // 借用引数: 読み取り専用の引数を根に持つ場所への
     // 代入は、要素への代入・付け替えとも禁止する。右辺の検査より
     // 先に判定する（安全添え字と同じ理由）
     if (place_borrow_kind(node->left_child) == BORROW_RO) {
         Node* root = place_root(node->left_child);
         error_node(node, "読み取り専用の引数`%.*s`は書き換えられません", root->len, root->name);
     }
-    // 安全添え字は読み取り専用（step 81）。複合代入・入力対象・
+    // 安全添え字は読み取り専用。複合代入・入力対象・
     // 複数代入の対象も、脱糖や check_multiassign 経由でここへ来る。
     // 右辺の検査より先に判定する（複合代入では対象ノードが右辺と
     // 共有されており、先に検査すると書き換えられてしまうため）
     if (node->left_child->kind == ND_SAFEIDX) {
         error_node(node->left_child, "安全添え字には代入できません");
     }
-    // スライスは読み取り専用（step 85）。安全添え字と同じく、
+    // スライスは読み取り専用。安全添え字と同じく、
     // 右辺の検査より先に判定する
     if (node->left_child->kind == ND_SLICE) {
         error_node(node->left_child, "スライスには代入できません");
     }
-    // INF はリテラル（step 112）。true / false と同じく代入できない
+    // INF はリテラル。true / false と同じく代入できない
     if (node->left_child->kind == ND_INFLIT) {
         error_node(node->left_child, "`INF`には代入できません");
     }
-    // タプルの要素は不変（step 157）。複合代入では対象ノードが
+    // タプルの要素は不変。複合代入では対象ノードが
     // 右辺の読みと共有され、先に読みが検査されると ND_TINDEX へ
     // 作り替わっているため、そちらの形もここで先に弾く
     if (node->left_child->kind == ND_TINDEX) {
@@ -3500,7 +3493,7 @@ static Type* check_assign(Node* node) {
     // 複合代入と ++/-- は脱糖で対象ノードが代入先と二項演算の被演算子に
     // 共有される（右辺の左の子と代入先が同一ノード）。対象が添え字・
     // フィールドだと、オブジェクト式と添え字が読み書きで2回評価され、
-    // 副作用があると読み書きの対象がずれる（step 87）。そこで対象の
+    // 副作用があると読み書きの対象がずれる。そこで対象の
     // 動的な部分を一時スロットへ1回だけ評価する代入に置き換え、読み
     // 取り側はスロット読みで組み直す。スロットは parse 時に
     // ND_OPASSIGN が node->offset から2つ確保してある
@@ -3508,7 +3501,7 @@ static Type* check_assign(Node* node) {
     Node* opassign_read = NULL;
     {
         Node* lhs0 = node->left_child;
-        // タプルの要素への複合代入（step 157）: 要素は不変なので、
+        // タプルの要素への複合代入: 要素は不変なので、
         // 巻き上げ（添え字を退避スロット読みへ作り替える処理）へ
         // 進む前に弾く。作り替えた後の読みは定数添え字でなくなる
         // ため、ここで判定しないと別のエラーメッセージになる
@@ -3537,7 +3530,7 @@ static Type* check_assign(Node* node) {
             Node* base_assign = create_node(ND_ASSIGN);
             base_assign->tok = lhs0->tok;
             // 対象コンテナの退避は場所の借用で、値の束縛ではない。
-            // コピーすると書き込みが複製側へ行ってしまう（step 96）
+            // コピーすると書き込みが複製側へ行ってしまう
             base_assign->no_bind_copy = true;
             base_assign->left_child = base_slot;
             base_assign->right_child = lhs0->left_child;
@@ -3601,7 +3594,7 @@ static Type* check_assign(Node* node) {
             node->opassign_hoisted = true;
         }
     }
-    // Dict への複合代入の高速経路（step 118）。実体化済みの添え字
+    // Dict への複合代入の高速経路。実体化済みの添え字
     // 対象にだけ効く。適用できなければ従来の検査を続ける
     if (opassign_lhs0 && opassign_lhs0->kind == ND_INDEX) {
         Type* fast = try_check_dict_opassign(node, opassign_lhs0);
@@ -3638,8 +3631,8 @@ static Type* check_assign(Node* node) {
     }
     Type* rhs = check_node(node->right_child);
     expected_type = NULL;
-    // 値を返さない呼び出しの結果は代入できない（step 140）。
-    // 括弧なしメソッド（step 170）はメソッド値の取り出しと
+    // 値を返さない呼び出しの結果は代入できない。
+    // 括弧なしメソッドはメソッド値の取り出しと
     // 誤解されやすいため、専用の案内にする
     if (rhs && rhs->kind == TY_VOID) {
         if (node->right_child->kind == ND_MEMBER && node->right_child->func) {
@@ -3672,7 +3665,7 @@ static Type* check_assign(Node* node) {
         node->right_child->left_child = copy;
     }
     Node* lhs = node->left_child;
-    // inf 型への代入（step 112）: 対象の型が inf で右辺が int なら、
+    // inf 型への代入: 対象の型が inf で右辺が int なら、
     // 広げる変換で包む。対象の型は注釈・記録済みの型から引く
     // （添え字と捕捉変数は各分岐の中で扱う）
     {
@@ -3688,7 +3681,7 @@ static Type* check_assign(Node* node) {
             rhs = &ty_inf;
         }
     }
-    // 一時キー射影（step 119）で作った読み取りブロックが代入先
+    // 一時キー射影で作った読み取りブロックが代入先
     // （右辺と共有される対象）のときは、通常の __getitem__ 呼び
     // 出しへ組み直す。対象ノードは右辺の被演算子と共有されている
     // ため、その場で中身を差し替えて両方へ反映させる
@@ -3732,7 +3725,7 @@ static Type* check_assign(Node* node) {
     } else if (lhs->kind == ND_INDEX) {
         Type* bt = index_base ? index_base : check_node(lhs->left_child);
         if (bt->kind == TY_TUPLE) {
-            // タプルの要素は不変（step 157）
+            // タプルの要素は不変
             error_node(node, "タプルの要素は書き換えられません");
         }
         if (bt->kind == TY_CLASS) {
@@ -3758,8 +3751,8 @@ static Type* check_assign(Node* node) {
                 node->left_child = node->right_child = node->reresolve = NULL;
                 node->opassign_hoisted = false;
             } else if (node->kind == ND_ASSIGN && is_str_type(bt)) {
-                // str への通常代入は値セマンティクスガード経由
-                // （step 145）。複合代入は巻き上げ済みの形でここへ
+                // str への通常代入は値セマンティクスガード経由。
+                //複合代入は巻き上げ済みの形でここへ
                 // 来る（node は ND_OPASSIGN）が、str の複合代入は
                 // 連結・繰り返しの先頭文字を変えられないため、
                 // 従来の書き換えのままで観測可能な差は無い
@@ -3769,11 +3762,11 @@ static Type* check_assign(Node* node) {
             }
         } else {
             // 格納対象としての検査では read-through を融合しない
-            // （step 127。格納先は一時コピーのまま保つ）
+            // （格納先は一時コピーのまま保つ）
             tc_read_fusion_suppress++;
             Type* elem = check_node(lhs);
             tc_read_fusion_suppress--;
-            // inf 型の要素への int の代入は広げる（step 112）
+            // inf 型の要素への int の代入は広げる
             if (is_inf_type(elem) && rhs->kind == TY_INT) {
                 node->right_child = widen_to_inf(node->right_child);
                 rhs = &ty_inf;
@@ -3784,7 +3777,7 @@ static Type* check_assign(Node* node) {
         }
     } else if (lhs->kind == ND_CAPVAR) {
         Type* cap_type = check_node(lhs);
-        // inf 型の捕捉変数への int の代入は広げる（step 112）
+        // inf 型の捕捉変数への int の代入は広げる
         if (is_inf_type(cap_type) && rhs->kind == TY_INT) {
             node->right_child = widen_to_inf(node->right_child);
             rhs = &ty_inf;
@@ -3795,7 +3788,7 @@ static Type* check_assign(Node* node) {
         lhs->type = cap_type;
     } else if (member_field(lhs)) {
         Field* field = member_field(lhs);
-        // inf 型のフィールドへの int の代入は広げる（step 112）
+        // inf 型のフィールドへの int の代入は広げる
         if (is_inf_type(field->type) && rhs->kind == TY_INT) {
             node->right_child = widen_to_inf(node->right_child);
             rhs = &ty_inf;
@@ -3803,7 +3796,7 @@ static Type* check_assign(Node* node) {
         rhs = check_field_store(lhs, field, rhs);
     } else {
         // 格納対象としての検査では read-through を融合しない
-        // （step 127。`d[k].len` への代入エラーも従来どおり
+        // （`d[k].len` への代入エラーも従来どおり
         // ND_LEN の判定で出す）
         if (lhs != member_target) {
             tc_read_fusion_suppress++;
@@ -3829,7 +3822,7 @@ static Type* check_assign(Node* node) {
             error_node(lhs, "`%.*s`には代入できません", lhs->len, lhs->name);
         }
     }
-    // 入力修飾子 `-`（step 131）の読み取り代入は、対象の型が int の
+    // 入力修飾子 `-`の読み取り代入は、対象の型が int の
     // ときだけ許す。型が分かっていて int でない場合はここで弾く
     // （対象が inf だと、上の広げ込みで読み取り代入が素通りし、
     // 展開先の `-= 1` も inf の演算として通ってしまうため）
@@ -3838,7 +3831,7 @@ static Type* check_assign(Node* node) {
         error_node(lhs, "入力修飾子`-`は`int`の対象にだけ付けられますが、`%.*s`の型は`%s`です",
                 lhs->len, lhs->name, type_text(lhs->type));
     }
-    // 束縛コピー（step 96）: 配列型の右辺は、束縛先と独立な複製を
+    // 束縛コピー: 配列型の右辺は、束縛先と独立な複製を
     // 格納する。__setitem__ への書き換え（上の早期 return と、添え字
     // 分岐で node 自体が ND_MCALL に書き換わった場合）は対象外で、
     // 格納は被呼び出し側の引数コピーに任せる。内部の退避代入
@@ -3880,14 +3873,14 @@ static Type* check_assign(Node* node) {
             node->right_child = make_tbox_node(node->right_child, rhs, TUPLE_ALLOC_BOXED_STORE);
         }
     } else if (!node->no_bind_copy && node->kind == ND_ASSIGN) {
-        // Drop（step 101）: 本物の束縛である印。後段解析はこの印の
+        // Drop: 本物の束縛である印。後段解析はこの印の
         // ある代入だけに付け替えドロップを付ける
         node->bind_real = true;
         node->transfer_kind = layout_bind_transfer_kind(rhs,
             expr_is_fresh(node->right_child), false);
         node->right_child = bind_copy(node->right_child, rhs);
     }
-    // 初期化前捕捉の検査（step 170）: 右辺の検査が終わって初めて
+    // 初期化前捕捉の検査: 右辺の検査が終わって初めて
     // 代入先は初期化済みになる。右辺のラムダが代入先自身を捕捉
     // する形は、ここへ来る前に check_lambda で止まる
     tc_mark_assigned_target(lhs);
@@ -3896,7 +3889,7 @@ static Type* check_assign(Node* node) {
 
 // prelude の Deque かどうか（実体化済みなら origin で判定する）。
 // 要素型の既定 int と引数なし構築は、埋め草のファクトリが意味論を
-// 持たないこのクラスだけの特例（step 76）
+// 持たないこのクラスだけの特例
 static bool is_deque(Class* klass) {
     Class* o = klass->origin ? klass->origin : klass;
     return (o->len == 5 && !memcmp(o->name, "Deque", 5));
@@ -3937,13 +3930,13 @@ static Node* make_zero_factory(Node* node, Type* elem) {
     return fref;
 }
 
-// 型のゼロ値を作る式を合成する（step 77 の型を引数に渡す構築用）。
+// 型のゼロ値を作る式を合成する（型を引数に渡す構築用）。
 // 配列・文字列のリテラルノードは合成しない: 文字列は prelude の
 // zero_str 呼び出し、配列は zero_array 呼び出し（どちらも prelude 側で
 // 通常に解析されたリテラルを返す）で代用し、クラスは __init__ の
 // 引数を再帰的にゼロで埋めた構築にする。型検査の段階で配列リテラルを
-// 合成すると、置き場所（offset）が割り当てられず壊れるため
-// （step 76 の知見）。数値・真理値の葉ノードは置き場所を必要とせず、
+// 合成すると、置き場所（offset）が割り当てられず壊れるため。
+// 数値・真理値の葉ノードは置き場所を必要とせず、
 // 既存の書き換え（check_for など）と同じく合成してよい。
 // ゼロ化できない型（関数型・型変数・型不明、注釈のない引数を持つ
 // __init__ など）では NULL を返す。自己参照クラスは有限の構築では
@@ -3962,7 +3955,7 @@ static Node* build_zero_expr(Node* node, Type* type, Type* path[], int path_len,
             return num;
         }
         case TY_INF: {
-            // inf 型のゼロ値は有限の 0（step 112）
+            // inf 型のゼロ値は有限の 0
             Node* num = create_node(ND_INFLIT);
             num->val = 0;
             num->tok = node->tok;
@@ -3977,7 +3970,7 @@ static Node* build_zero_expr(Node* node, Type* type, Type* path[], int path_len,
             return call;
         }
         case TY_TUPLE: {
-            // タプル（step 157）は要素を再帰的にゼロ化したリテラル
+            // タプルは要素を再帰的にゼロ化したリテラル
             Node* tup = create_node(ND_TUPLE);
             tup->tok = node->tok;
             tup->array_len = type->count;
@@ -4106,7 +4099,7 @@ Node* make_zero_value_factory(Node* node, Type* elem) {
     return lam;
 }
 
-// 構築する対象のクラスを名前から引く。型の別名（step 281）なら、指す
+// 構築する対象のクラスを名前から引く。型の別名なら、指す
 // 型のクラスを返し、型引数を `Pos<2>(...)` と書いたのと同じ形で補う
 static Class* constructed_class(Node* node) {
     Class* klass = find_class(node->name, node->len);
@@ -4134,7 +4127,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
     }
     if (klass->tparam_count > 0) {
         // __init__ がオーバーロードされている場合は、引数の個数が合う
-        // ものを推論に使う（step 91）。合うものが無ければ最初の定義
+        // ものを推論に使う。合うものが無ければ最初の定義
         Function* ginit = NULL;
         for (Function* fn = functions; fn; fn = fn->next) {
             if (fn->klass == klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {
@@ -4153,7 +4146,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
                 unify_type(ginit->param_types[i + 1], arg_types[i], klass, gtargs);
             }
         }
-        // 構築時の明示的な型引数（step 76）は、引数からの推論より優先
+        // 構築時の明示的な型引数は、引数からの推論より優先
         // する。個数が合わなければエラー。期待型があるのに矛盾する
         // 場合もエラーにする（黙ってどちらかを採らない）
         if (node->ctor_targ_count > 0) {
@@ -4197,8 +4190,8 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
                 }
             }
         }
-        // Deque と Set は、それでも決まらない要素型の既定を int とする
-        // （step 76）。Dict のファクトリは無いキーの初期値として観測
+        // Deque と Set は、それでも決まらない要素型の既定を int とする。
+        //Dict のファクトリは無いキーの初期値として観測
         // できる意味論を持つため、一般のジェネリッククラスには広げない
         if (is_deque(klass) || is_set(klass)) {
             for (int i = 0; i < klass->tparam_count; i++) {
@@ -4251,7 +4244,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
         nargs = 1;
     }
     // __init__ がオーバーロードされている場合は、最終的な引数（合成
-    // されたファクトリを含む）で選び直す（step 91）。個数が合うものが
+    // されたファクトリを含む）で選び直す。個数が合うものが
     // 無い場合は、従来の個数エラーを出すため最初の定義のままにする
     if (init && count_callables(klass, "__init__", 8) >= 2) {
         ResKind rk;
@@ -4282,7 +4275,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
             error_node(node, "クラス`%.*s`の`__init__`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
         }
     }
-    // 借用引数（step 106）: __init__ の引数への rw の適用
+    // 借用引数: __init__ の引数への rw の適用
     if (init) {
         prepare_boundary_args(node, init, 1);
         apply_borrow_args(node, init, 1);
@@ -4292,7 +4285,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
 
 // 期待される関数型が具体的な引数型を要求しているのに、参照先の
 // 名前付き関数の引数に型注釈が無い場合は誤解釈を防ぐため案内エラーにする
-// （step 172 fix P2-3）
+// 
 static bool check_funcref_unannotated_params(Node* node, Function* fn, Type* expected) {
     if (!expected || expected->kind != TY_FUNC || fn->nparams != expected->func_nparams) {
         return false;
@@ -4324,7 +4317,7 @@ static Type* funcref_type(Node* node, Function* fn) {
     node->func = fn;
     node->funcref_deferred = false;
     // 書き換え借用引数は呼び出し規約が違う（スロットのアドレスを
-    // 渡す）ため、借用を表せない関数型の値にはできない（step 106）。
+    // 渡す）ため、借用を表せない関数型の値にはできない。
     // 読み取り専用だけなら規約は通常と同じなので許す
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         if (fn->param_borrow[i] == BORROW_RW) {
@@ -4341,7 +4334,7 @@ static Type* funcref_type(Node* node, Function* fn) {
 }
 
 // 関数参照: 関数のシグネチャから関数型を組み立てる。同名の定義が
-// 複数ある場合（step 91）は、期待される関数型（注釈など）の引数型列と
+// 複数ある場合は、期待される関数型（注釈など）の引数型列と
 // 戻り値型が合うものを選ぶ。期待型が無ければ曖昧エラーにする。ただし
 // オーバーロードされた呼び出しの引数として検査されている間は解決を
 // 保留し（defer_funcref）、呼び出し側が勝者を決めてから期待型で
@@ -4416,7 +4409,7 @@ static Type* check_funcref(Node* node, Type* expected) {
 
 static void finalize_return_value(Node* node, Type* rt);
 
-// step 171: 数値文脈だけの int 既定のための使用位置解析。
+// 数値文脈だけの int 既定のための使用位置解析。
 // 期待型も型注釈もないラムダ引数について、本体の使用が算術・
 // ビット演算・数値比較・論理演算の範囲に収まる場合だけ int と
 // 既定する。添字アクセス・フィールドアクセス・メソッド呼び出し・
@@ -4698,7 +4691,7 @@ static Type* check_lambda(Node* node, Type* expected) {
         return &ty_unknown;
     }
     // ラムダは常に関数値として呼ばれ、呼び出し側は借用規約を知らない
-    // ため、書き換え借用引数は付けられない（step 106）
+    // ため、書き換え借用引数は付けられない
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         if (fn->param_borrow[i] == BORROW_RW) {
             error_node(node, "ラムダの引数に書き換え借用は付けられません");
@@ -4724,7 +4717,7 @@ static Type* check_lambda(Node* node, Type* expected) {
                 error_node(node, "ラムダの引数の型は`%s`ですが、`%s`が期待されています", type_text(fn->param_types[i]), type_text(et));
             }
             if (!fn->param_types[i]) {
-                // 型変数の期待型は unknown として受ける（step 168）。
+                // 型変数の期待型は unknown として受ける。
                 // 本体は型不明の値への演算として検査され、結果の型
                 // （_1 + _2 なら int）が呼び出し側の型変数解決への
                 // 手がかりになる。T のまま固定すると、解決済みの
@@ -4737,7 +4730,7 @@ static Type* check_lambda(Node* node, Type* expected) {
         // など）の場合は戻り型を先に固定しない。本体の推論結果
         // （_1 + _2 なら int）をラムダの型とし、呼び出し側の型変数
         // 解決で T = int と決まる。固定すると本体の int が
-        // 「戻り値は T ですが int」と誤って弾かれる（step 168:
+        // 「戻り値は T ですが int」と誤って弾かれる（例:
         // SegTree へプレースホルダラムダを直接渡す形）
         if (!fn->return_type && expected->func_ret && expected->func_ret->kind != TY_UNKNOWN
                 && !type_has_var(expected->func_ret)) {
@@ -4746,7 +4739,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     }
     for (int i = 0; i < fn->nparams; i++) {
         if (!fn->param_types[i]) {
-            // step 171: 数値文脈だけの int 既定。期待型も注釈もなく、
+            // 数値文脈だけの int 既定。期待型も注釈もなく、
             // 借用印のない引数について、使用が算術・ビット演算・
             // 数値比較・論理演算の範囲に収まる場合だけ int とみなす
             ParamUseInfo uinfo = {};
@@ -4772,7 +4765,7 @@ static Type* check_lambda(Node* node, Type* expected) {
         } else {
             Type* t = local_types[layout_frame_slot_index(c->src_offset)];
             c->type = t ? t : &ty_unknown;
-            // 初期化前捕捉（step 170）: 捕捉は作成時点の値のコピー
+            // 初期化前捕捉: 捕捉は作成時点の値のコピー
             // なので、自分自身を代入する変数や、まだ代入されて
             // いない変数を捕捉しても後からの代入は見えず、未初期化
             // の値を掴む。自己再帰はローカル def へ誘導する。
@@ -4794,7 +4787,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     }
     int cap_off = 0;
     recompute_capture_offsets(fn->captures, &cap_off);
-    // 戻り経路は検査前の元の AST で判定する（step 170）
+    // 戻り経路は検査前の元の AST で判定する
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);
     Type* saved_types[1024];
@@ -4806,13 +4799,13 @@ static Type* check_lambda(Node* node, Type* expected) {
     bool saved_bare_return = current_bare_return;
     bool saved_valued_return = current_valued_return;
     Capture* saved_captures = current_captures;
-    // ループの入れ子は関数の境界でリセットされる（step 137）:
+    // ループの入れ子は関数の境界でリセットされる:
     // ラムダの中の break / continue は外側のループに結びつかない
     int saved_loop_depth = tc_loop_depth;
     tc_loop_depth = 0;
     // ラムダ本体は独立した解決の範囲。本体の中の関数参照は、外側の
     // オーバーロード呼び出しの保留（勝者の期待型での再検査）の対象に
-    // ならないため、保留はここで落とす（step 91）
+    // ならないため、保留はここで落とす
     bool saved_defer = defer_funcref;
     defer_funcref = false;
     memset(local_types, 0, sizeof(local_types));
@@ -4826,7 +4819,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     current_bare_return = false;
     current_valued_return = false;
     current_captures = fn->captures;
-    // 借用引数の実体化用の一時スロット（step 106）
+    // 借用引数の実体化用の一時スロット
     fn->tc_temp_next = layout_next_frame_offset(fn->stack_size);
     for (int i = 0; i < fn->nparams && i < 6; i++) {
         tc_assigned[i + 1] = true;
@@ -4849,7 +4842,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     }
     if (fn->lambda_expr_body && fn->body && fn->body->kind == ND_RETURN
             && fn->body->left_child && !fn->body->next) {
-        // step 171: `=> 式` とプレースホルダラムダの式本体。
+        // `=> 式` とプレースホルダラムダの式本体。
         // void 呼び出しが本体なら void ラムダとし、非 void 式は値を返す
         Node* ret_node = fn->body;
         expected_type = current_return && current_return->kind != TY_VOID
@@ -4887,7 +4880,7 @@ static Type* check_lambda(Node* node, Type* expected) {
         }
     } else {
         for (Node** link = &fn->body; *link; link = &(*link)->next) {
-            // 暗黙リターンは廃止（step 140）: 末尾の式文はただの文として
+            // 暗黙リターンは廃止: 末尾の式文はただの文として
             // 評価され、戻り値にはならない
             check_node(*link);
         }
@@ -4897,10 +4890,10 @@ static Type* check_lambda(Node* node, Type* expected) {
         int max_off = fn->tc_temp_next - layout_word_bytes();
         fn->stack_size = layout_align_frame_bytes(max_off);
     }
-    // 戻り経路検査（step 170）: 非 void のラムダは全経路で返すこと
+    // 戻り経路検査: 非 void のラムダは全経路で返すこと
     check_return_path(fn, body_falls, tail_expr, current_valued_return,
         node->tok);
-    // 明示 return で戻り型が決まらなかったラムダは void（step 140）。
+    // 明示 return で戻り型が決まらなかったラムダは void。
     // 型不明の値あり return がある場合は従来どおり未確定のまま
     if (!fn->return_type && !current_valued_return) {
         fn->return_type = &ty_void;
@@ -4940,7 +4933,7 @@ static Type* check_vcall(Node* node) {
     }
     Type* arg_types[6];
     // 関数値の呼び出しはシグネチャが1つに定まっているため、その引数に
-    // 現れる関数参照は保留せず、その場の期待型で解決する（step 91）
+    // 現れる関数参照は保留せず、その場の期待型で解決する
     bool saved_defer = defer_funcref;
     defer_funcref = false;
     int nargs = check_args_expected(node->args, arg_types, expected_list);
@@ -4971,7 +4964,7 @@ static Type* check_vcall(Node* node) {
     return lt->func_ret ? lt->func_ret : &ty_unknown;
 }
 
-// 保留したまま残っている関数参照を探す（step 91）。直接の引数として
+// 保留したまま残っている関数参照を探す。直接の引数として
 // 現れたものは勝者の期待型で検査し直されるため、ここに残るのは
 // 入れ子の式の中に現れたものだけ。それらは曖昧エラーにする
 static void fail_deferred_funcrefs(Node* node) {
@@ -4994,7 +4987,7 @@ static void fail_deferred_funcrefs(Node* node) {
 }
 
 // オーバーロードされた呼び出し（同名の定義が複数ある場合）の引数検査
-// と解決（step 91）。勝者を返し、arg_types と *nargs_out を埋める。
+// と解決。勝者を返し、arg_types と *nargs_out を埋める。
 // 勝者が決まらなければ node の位置でエラーを出して NULL を返す
 static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, int len,
                                          Type* arg_types[6], int* nargs_out) {
@@ -5122,16 +5115,16 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
     return winner;
 }
 
-// 可変引数の min / max（step 92）。spell には可変引数の構文が無い
+// 可変引数の min / max。spell には可変引数の構文が無い
 // ため、print / exit と同じく型検査で扱う組み込みにする。意味論は
 // 配列メソッドと正確に一致する（`__lt__` で順序が決まる型に使える、
 // 要素型が揃わなければ位置つきエラー、型不明が絡めば緩く通す）。
 // 引数の個数に上限は設けない。通常の関数呼び出しの6個上限は ABI の
 // レジスタ渡しに由来し、この形には当てはまらない。
-// step 100: 書き換え先は専用ノード ND_MINMAX（codegen が一時
+// 書き換え先は専用ノード ND_MINMAX（codegen が一時
 // スロット上で畳み込み、cmov で選ぶ。割り当てなし）。ただし検証は
 // 従来どおり配列リテラルへの `.min()` / `.max()` の形で行い、受理
-// 範囲と診断を step 92 と正確に一致させる。評価は「各引数は1回だけ
+// 範囲と診断を配列版と正確に一致させる。評価は「各引数は1回だけ
 // 左から右へ」で、ND_MINMAX の生成もその順序を守る
 static Type* check_minmax(Node* node, bool is_min, Type* expected) {
     int nargs = 0;
@@ -5155,7 +5148,7 @@ static Type* check_minmax(Node* node, bool is_min, Type* expected) {
         node->next = nxt;
         return t;
     }
-    // 2個以上は専用ノード ND_MINMAX へ書き換える（step 100）。検証は
+    // 2個以上は専用ノード ND_MINMAX へ書き換える。検証は
     // [引数...].min() / .max() の形で行う: 引数の検査は配列リテラル
     // の検査（要素型の統一）が担い、要素型の `__lt__` の要否は配列
     // メソッド本体の検査が担う。呼び出し側の期待型（= 要素の型）は
@@ -5209,7 +5202,7 @@ static Type* check_minmax(Node* node, bool is_min, Type* expected) {
     return t;
 }
 
-// ---- print の複数値・オプション形（step 151） ----
+// ---- print の複数値・オプション形 ----
 
 static Node* make_print_str_call(Node* arg, Token* tok) {
     Node* out = create_node(ND_FUNCALL);
@@ -5232,7 +5225,7 @@ static Node* make_putchar_call(int ch, Token* tok) {
     return out;
 }
 
-// [int] の値を専用経路で出す文（step 117）
+// [int] の値を専用経路で出す文
 static Node* print_int_array_stmt(Node* arg) {
     Node* out = create_node(ND_FUNCALL);
     out->name = "__print_int_array_no_newline";
@@ -5247,7 +5240,7 @@ static Node* print_int_array_stmt(Node* arg) {
 // [int] は呼び出し側が専用経路で扱う
 static Node* print_value_conv_expr(Node* arg, Type* at) {
     if (at->kind == TY_TUPLE) {
-        // タプル（step 157）はネイティブに文字列化する
+        // タプルはネイティブに文字列化する
         return tuple_str_expr(arg, at, arg->tok);
     }
     if (at->kind == TY_INF) {
@@ -5294,7 +5287,7 @@ static bool print_named_shape(Node* na) {
         || na->left_child->kind == ND_CAPVAR;
 }
 
-// ---- タプル（step 157）: ネイティブ式の組み立て ----
+// ---- タプル: ネイティブ式の組み立て ----
 //
 // タプルはコンパイラが直接扱う型なので、比較・ハッシュ・文字列化は
 // 型検査が検査済みの式木へ書き換えて実現する（要素型が混在する
@@ -6060,7 +6053,7 @@ static Type* check_change_extreme(Node* node, bool minimum) {
     return bool_type();
 }
 
-// step 203: 標準の変換と出力を通る場合だけ整数を直接出力する。
+// 標準の変換と出力を通る場合だけ整数を直接出力する。
 bool can_print_int_directly(Function* conversion) {
     Function* println = find_callable(NULL, "__println", 9);
     Function* print_str = find_callable(NULL, "print_str", 9);
@@ -6096,7 +6089,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args);
         return find_class("str", 3)->type;
     }
-    // print の名前つき引数（step 151）: 利用者定義の print（関数・
+    // print の名前つき引数: 利用者定義の print（関数・
     // クラス）がある場合は、名前つき引数を代入式の位置引数へ戻し
     // て従来どおり解釈する（組み込み print のオプションとして
     // 扱うのは、名前が解決できない場合だけ）
@@ -6110,7 +6103,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         *tail = node->named_args;
         node->named_args = NULL;
     }
-    // 同名の定義が複数ある場合はオーバーロード解決へ（step 91）
+    // 同名の定義が複数ある場合はオーバーロード解決へ
     if (count_callables(NULL, node->name, node->len) >= 2) {
         Type* arg_types[6];
         int nargs = 0;
@@ -6119,7 +6112,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             return &ty_unknown;
         }
         node->func = callee;
-        // inf 型の引数への int の受け渡しは広げる（step 112）
+        // inf 型の引数への int の受け渡しは広げる
         widen_args(node->args, callee->param_types, arg_types, nargs);
         Node* arg_cur = node->args;
         for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
@@ -6133,14 +6126,14 @@ static Type* check_funcall(Node* node, Type* expected) {
             }
         }
         prepare_boundary_args(node, callee, 0);
-        // 借用引数（step 106）: rw 引数への渡し方を仕上げる
+        // 借用引数: rw 引数への渡し方を仕上げる
         apply_borrow_args(node, callee, 0);
         return checked_return_type(callee);
     }
     Function* callee = find_callable(NULL, node->name, node->len);
     Class* klass = callee ? NULL : constructed_class(node);
     BuiltinInfo* builtin = (callee || klass) ? NULL : find_builtin(node->name, node->len);
-    // min / max は可変引数の組み込み（step 92）。ユーザ定義の関数・
+    // min / max は可変引数の組み込み。ユーザ定義の関数・
     // クラスがあればそちらが優先される（print / exit と同じ方針）
     bool is_min = node->len == 3 && !memcmp(node->name, "min", 3);
     bool is_max = node->len == 3 && !memcmp(node->name, "max", 3);
@@ -6152,7 +6145,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     if ((is_chmin || is_chmax) && !callee && !klass) {
         return check_change_extreme(node, is_chmin);
     }
-    // print の複数値・オプション形（step 151）: 位置引数が2個以上
+    // print の複数値・オプション形: 位置引数が2個以上
     // か、名前つき引数がある組み込み print は専用経路で処理する
     // （引数の検査もそちらで行う）。位置引数1個・オプションなしの
     // 従来形は下の既存経路のままにする（生成コードを変えないため）
@@ -6185,7 +6178,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     }
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
-    // int(x) / inf(x) の明示変換（step 112）。既存機構にプリミティブ
+    // int(x) / inf(x) の明示変換。既存機構にプリミティブ
     // 型の変換が無いため、型検査で専用ノードへ書き換える最小の形で
     // 実装する。ユーザ定義の関数があればそちらが優先される
     // （min / max と同じ方針）。`int` は prelude の int クラスとして
@@ -6233,11 +6226,11 @@ static Type* check_funcall(Node* node, Type* expected) {
             return &ty_inf;
         }
     }
-    // inf 型の引数への int の受け渡しは広げる（step 112）
+    // inf 型の引数への int の受け渡しは広げる
     widen_args(node->args, expected_list, arg_types, nargs);
     bool is_print = node->len == 5 && !memcmp(node->name, "print", 5);
     bool is_eprint = node->len == 6 && !memcmp(node->name, "eprint", 6);
-    // debug()（step 142）: debug モードでのみ stderr へ出す組み込み。
+    // debug(): debug モードでのみ stderr へ出す組み込み。
     // 値の受け付け方は eprint と同じ。submit モードでは型検査だけ
     // 行い、呼び出し自体は生成しない（下の debug_call の印）
     bool is_debug = node->len == 5 && !memcmp(node->name, "debug", 5);
@@ -6272,7 +6265,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             return &ty_void;
         }
         if (at->kind == TY_INF) {
-            // inf 型の表示は prelude の __inf_str へ寄せる（step 112）
+            // inf 型の表示は prelude の __inf_str へ寄せる
             node->args = make_inf_str_call(node->args);
             if (is_eprint || is_debug) {
                 node->name = "__eprintln";
@@ -6285,7 +6278,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         if (is_print && at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
             // [int] の print は、要素ごとの __str__ を経ずに prelude
-            // の専用関数へ振り替える（step 117）。対象は出力文に
+            // の専用関数へ振り替える。対象は出力文に
             // 由来する print だけで、利用者が直接書いた __str__
             // 呼び出しは従来どおり。出力は従来とバイト単位で同一
             node->name = "__print_int_array";
@@ -6294,7 +6287,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             return &ty_void;
         }
         if (at->kind == TY_TUPLE) {
-            // タプル（step 157）はネイティブに文字列化する
+            // タプルはネイティブに文字列化する
             node->args = tuple_str_expr(node->args, at, node->tok);
             if (is_eprint || is_debug) {
                 node->name = "__eprintln";
@@ -6346,7 +6339,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             error_node(node, "関数`exit`の引数には`int`が必要ですが、`%s`が指定されています", type_text(arg_types[0]));
         }
         if (nargs == 0) {
-            // 引数の省略は exit(0) と同じ（step 138）。0 の引数を補い、
+            // 引数の省略は exit(0) と同じ。0 の引数を補い、
             // 以後は従来の1引数の形として扱う
             Node* zero = create_node(ND_NUM);
             zero->val = 0;
@@ -6389,7 +6382,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             return ext->ret;
         }
         // 定義も外部関数の表にも無い名前の呼び出しは、リンクエラーへ
-        // 漏らさずここで止める（step 88）
+        // 漏らさずここで止める
         error_undef_func(node);
         return &ty_unknown;
     }
@@ -6407,7 +6400,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             }
         }
     }
-    // chr の定数範囲チェック（step 104）: 解決先が prelude の chr の
+    // chr の定数範囲チェック: 解決先が prelude の chr の
     // ときだけ、定数が 0〜255 の範囲外なら位置つきエラー。実行時の
     // 値は [char] の格納規則どおり下位1バイトになる（prelude の
     // chr が共有キャッシュの回り込み添え字で実現する）。定数の
@@ -6421,9 +6414,9 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
     }
     prepare_boundary_args(node, callee, 0);
-    // 借用引数（step 106）: rw 引数への渡し方を仕上げる
+    // 借用引数: rw 引数への渡し方を仕上げる
     apply_borrow_args(node, callee, 0);
-    // 解決先を記録する。codegen はこれを見てラベルを出す（step 91）
+    // 解決先を記録する。codegen はこれを見てラベルを出す
     node->func = callee;
     return checked_return_type(callee);
 }
@@ -6449,7 +6442,7 @@ static bool check_field_access(Node* node, Class* klass, Field* field) {
     return false;
 }
 
-// レシーバの型が検査済みのメンバアクセス（step 159 で `.enum`
+// レシーバの型が検査済みのメンバアクセス（`.enum`
 // 糖衣の判定と共有するため分けた。レシーバを二重に検査しない）
 Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     if (obj->kind == TY_UNKNOWN) {
@@ -6458,13 +6451,13 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
             return &ty_int;
         }
         // 型が分からないまま通すと、フィールドの解決できないノードが
-        // codegen に渡って壊れた生成物になる（step 88）。メソッドと
+        // codegen に渡って壊れた生成物になる。メソッドと
         // 同じく、型を明示してもらう
         error_node(node, "型が分からない値にフィールド`%.*s`は使えません（型注釈で型を明示してください）", node->len, node->name);
         return &ty_unknown;
     }
     if (obj->kind == TY_ARRAY && node->len == 3 && !memcmp(node->name, "len", 3)) {
-        // 内包表記の集約融合（step 135）: `[..].len`（括弧なし）は
+        // 内包表記の集約融合: `[..].len`（括弧なし）は
         // 数えるだけのループへ差し替える
         if (!comp_fusion_disabled() && node->left_child->kind == ND_BLOCK
                 && node->left_child->comp_block) {
@@ -6473,7 +6466,7 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
                 return fused;
             }
         }
-        // Dict getitem の read-through（step 127）: 格納実体から
+        // Dict getitem の read-through: 格納実体から
         // 長さを直接読む。読みの前後で評価される式が無いため、
         // 添え字の干渉ゲートは要らない
         if (!tc_read_fusion_suppress && !dict_read_fusion_disabled()
@@ -6526,7 +6519,7 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     }
     // 括弧なしの参照は、引数なしのメソッドだけを指せる。同名の
     // オーバーロードが複数あっても、引数なしのものは署名の重複に
-    // ならないため最大で1件しかない（step 91）
+    // ならないため最大で1件しかない
     Function* method = NULL;
     Function* any_method = NULL;
     for (Function* fn = functions; fn; fn = fn->next) {
@@ -6543,7 +6536,7 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     if (method) {
         node->func = method;
         // 関数型が期待される位置の括弧なしメソッドは、メソッド値を
-        // 取り出そうとした形として案内する（step 170）。フィールド
+        // 取り出そうとした形として案内する。フィールド
         // （関数型フィールド含む）は上で返しているため対象外で、
         // a.len のような値読みもここには来ない
         if (expected && expected->kind == TY_FUNC) {
@@ -6567,7 +6560,7 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     }
     if (node->len == 4 && !memcmp(node->name, "enum", 4)) {
         // 実在の enum メンバが無い型への `.enum` は、ループ頭・
-        // 内包表記でのみ糖衣として働く（step 159）
+        // 内包表記でのみ糖衣として働く
         error_node(node, "`.enum`はループ頭と内包表記でのみ使えます（値として取り出すことはできません）");
         return &ty_unknown;
     }
@@ -6579,7 +6572,7 @@ static Type* check_member(Node* node, Type* expected) {
     return check_member_typed(node, check_node(node->left_child), expected);
 }
 
-// 配列への append（step 65）。prelude のメソッドではなく、型検査で
+// 配列への append。prelude のメソッドではなく、型検査で
 // 組み込みノード ND_APPEND へ書き換える（メソッドでは呼び出し元の
 // 変数を付け替えられないため、exit の書き換えと同じ方式）。対象は
 // スロットを持つ場所（変数・捕捉変数・フィールド・配列の要素）だけに
@@ -6643,13 +6636,13 @@ static bool refine_array_place(Node* recv, Type* refined_recv) {
 
 // `x = []` のように要素型が unknown のまま育てる配列へ append したとき、
 // 引数の型で要素型を確定させ、受け側のルート変数の記録型へ反映する
-// （step 87）
+//
 static void refine_append_target(Node* recv, Type* arg) {
     refine_array_place(recv, array_type(arg));
 }
 
 // 要素型に unknown を含む空配列へ `len` / `append` 以外のメソッドを
-// 呼ぶ際、既定化した要素型をレシーバ変数にも確定させる（step 172 fix P2-4）。
+// 呼ぶ際、既定化した要素型をレシーバ変数にも確定させる。
 // 確定させないと、その後に別型を append しても型検査を素通りし、
 // ループ次周で実体化済みメソッドが別型要素を誤読する。書き戻せない
 // 場所（デリファレンス等）は案内エラーにし、一時リテラル `[]` は
@@ -6678,17 +6671,17 @@ static Type* check_append(Node* node, Type* obj) {
     if (!lvalue) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
-    // 借用引数（step 106）: 読み取り専用の引数への append は禁止
+    // 借用引数: 読み取り専用の引数への append は禁止
     if (place_borrow_kind(recv) == BORROW_RO) {
         Node* root = place_root(recv);
         error_node(node, "読み取り専用の引数`%.*s`は書き換えられません", root->len, root->name);
     }
     Type* expected_list[6] = {};
-    // [char] へ追加する値は int の文字コード（step 104）
+    // [char] へ追加する値は int の文字コード
     expected_list[0] = elem_value_type(obj->elem);
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
-    // inf 型の要素への int の追加は広げる（step 112）
+    // inf 型の要素への int の追加は広げる
     if (nargs == 1 && obj->elem && is_inf_type(obj->elem) && arg_types[0]->kind == TY_INT) {
         widen_in_place(node->args);
         arg_types[0] = &ty_inf;
@@ -6708,13 +6701,13 @@ static Type* check_append(Node* node, Type* obj) {
         // スロット、引数は1個）を満たさないノードを残さないこと
         return &ty_unknown;
     }
-    // 束縛コピー（step 96）: 追加する値が配列なら、受け側と独立な
+    // 束縛コピー: 追加する値が配列なら、受け側と独立な
     // 複製を追加する
     if (nargs == 1) {
         node->args = bind_copy(node->args, arg_types[0]);
     }
     node->kind = ND_APPEND;
-    // Drop（step 101）: 本物の append である印。成長時の古いブロック
+    // Drop: 本物の append である印。成長時の古いブロック
     // 解放は、後段解析が対象の根の無汚染を証明できた場合に付ける
     node->append_checked = true;
     return &ty_int;
@@ -6727,7 +6720,7 @@ static Type* check_append(Node* node, Type* obj) {
 // 組み替え、右辺は検査済みの前提で check_assign の対象側の型記録だけを
 // なぞる（対象を値として再検査すると添字の書き換えが二重になるため）
 static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* elem, const char* opname) {
-    // 一時キー射影（step 119）で作った読み取りブロックが対象なら、
+    // 一時キー射影で作った読み取りブロックが対象なら、
     // 通常の __getitem__ 呼び出しへ組み直してから従来の判定へ進む
     if (target->kind == ND_BLOCK && target->proj_key) {
         Node* undo = dict_proj_undo(target);
@@ -6741,8 +6734,8 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
         memcpy(idx, target->args, sizeof(Node));
         idx->next = NULL;
         if (target->left_child->type && is_str_type(target->left_child->type)) {
-            // str への矢印代入も値セマンティクスガード経由
-            // （step 145）。読み取り専用借用を根に持つ場所は、
+            // str への矢印代入も値セマンティクスガード経由。
+            //読み取り専用借用を根に持つ場所は、
             // 通常代入と同じくここで止める（`__setitem__` への
             // 組み替えが先に走るこの分岐では、後段の借用チェック
             // まで到達しないため）
@@ -6763,7 +6756,7 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
         error_node(node, "演算子`%s`の代入先は変数・フィールド・配列の要素でなければなりません", opname);
         return &ty_unknown;
     }
-    // 借用引数（step 106）: この代入は check_assign を通らないため、
+    // 借用引数: この代入は check_assign を通らないため、
     // 読み取り専用の引数への矢印代入もここで止める
     if (place_borrow_kind(target) == BORROW_RO) {
         Node* root = place_root(target);
@@ -6813,17 +6806,17 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
     return elem;
 }
 
-// 配列への `<-`（step 130）: `a <- x` は `a.append(x)` の糖衣として、
+// 配列への `<-`: `a <- x` は `a.append(x)` の糖衣として、
 // check_append と同じ検証を経て ND_APPEND へ書き換える。対象が Dict
-// の要素（`__getitem__` 呼び出しへ書き換え済み）なら、step 108/126b
-// の書き戻し・融合の組み立て（check_mcall_dict_elem）に、合成した
+// の要素（`__getitem__` 呼び出しへ書き換え済み）なら、
+// 書き戻し・融合の組み立て（check_mcall_dict_elem）に、合成した
 // append 呼び出しの形で渡す。そちらは引数を未検査で受ける前提の
 // ため、この関数では Dict 経路に限り値側 b をまだ検査しない。対象が
 // 通常の場所なら、b を要素型の期待つきで検査し、check_append の後段
 // （inf の広げ・型照合・要素型の確定・束縛コピー）をそのままなぞる。
 // 戻り値は append と同じ新しい長さ（int）
 static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
-    // 一時キー射影（step 119）の読み取りブロックが対象なら、通常の
+    // 一時キー射影の読み取りブロックが対象なら、通常の
     // __getitem__ 呼び出しへ組み直す（check_mcall と同じ）
     if (a->kind == ND_BLOCK && a->proj_key) {
         Node* undo = dict_proj_undo(a);
@@ -6856,7 +6849,7 @@ static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
     if (!lvalue) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
-    // 借用引数（step 106）: 読み取り専用の引数への append は禁止
+    // 借用引数: 読み取り専用の引数への append は禁止
     // （check_append と同じ）
     if (place_borrow_kind(a) == BORROW_RO) {
         Node* root = place_root(a);
@@ -6867,7 +6860,7 @@ static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
     expected_type = elem_value_type(lt->elem);
     Type* rt = check_node(b);
     expected_type = NULL;
-    // inf 型の要素への int の追加は広げる（step 112）
+    // inf 型の要素への int の追加は広げる
     if (lt->elem && is_inf_type(lt->elem) && rt->kind == TY_INT) {
         widen_in_place(b);
         rt = &ty_inf;
@@ -6885,17 +6878,17 @@ static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
     }
     node->kind = ND_APPEND;
     node->left_child = a;
-    // 束縛コピー（step 96）: 追加する値が配列なら、受け側と独立な
+    // 束縛コピー: 追加する値が配列なら、受け側と独立な
     // 複製を追加する
     node->args = bind_copy(b, rt);
-    // Drop（step 101）: 本物の append である印（check_append と同じ）
+    // Drop: 本物の append である印（check_append と同じ）
     node->append_checked = true;
     return &ty_int;
 }
 
-// 矢印演算子（step 66）: `A <- B` と `A -> B` を、オペランドの型で
+// 矢印演算子: `A <- B` と `A -> B` を、オペランドの型で
 // dunder プロトコル呼び出し・代入・int の比較へ書き換える。演算子は
-// 通常メソッドを直接呼ばず、step 42 の dunder 書き換えと同じ規則で
+// 通常メソッドを直接呼ばず、dunder 書き換えの規則で
 // プロトコルメソッドへだけ展開する（通常メソッドは dunder のラッパー）。
 //   A <- B: 1) A.__push_back__(B)   2) A = B.__pop_front__()   3) A < (-B)
 //   A -> B: 1) B.__push_front__(A)  2) B = A.__pop_back__()    3) A > (-B)
@@ -6914,7 +6907,7 @@ static Type* check_arrow(Node* node) {
         return &ty_unknown;
     }
     Type* lt = check_node(a);
-    // 配列への `<-` は append の糖衣（step 130）。push 側の dunder
+    // 配列への `<-` は append の糖衣。push 側の dunder
     // 判定・pop 側より先に拾う（左が配列なら意味は append で確定
     // させる。Deque/Heap はクラス型なのでここには来ない）。値側の
     // 検査は check_arrow_append の側で行う
@@ -7013,7 +7006,7 @@ static Type* check_arrow(Node* node) {
 }
 
 // prelude の Dict かどうか（実体化済みなら origin で判定する）。
-// is_deque と同じ流儀（step 108）
+// is_deque と同じ流儀
 static bool is_dict_class(Class* klass) {
     if (!klass) {
         return false;
@@ -7022,8 +7015,8 @@ static bool is_dict_class(Class* klass) {
     return (o->len == 4 && !memcmp(o->name, "Dict", 4));
 }
 
-// 型検査用の一時スロット（tc_temp_slot）の読み書きノードを作る
-// （step 108）。記録型も合わせて入れておく（append の要素型確定
+// 型検査用の一時スロット（tc_temp_slot）の読み書きノードを作る。
+//記録型も合わせて入れておく（append の要素型確定
 // などが local_types を引くため。apply_borrow_arg と同じ作法）
 Node* tc_slot_node(int off, Type* type, Token* tok) {
     if (layout_frame_slot_index(off) >= 0 && layout_frame_slot_index(off) < 1024 && type) {
@@ -7047,7 +7040,7 @@ Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok) {
     return a;
 }
 
-// メソッド呼び出しの借用を仕上げる（step 106）。レシーバが読み取り
+// メソッド呼び出しの借用を仕上げる。レシーバが読み取り
 // 専用の引数を根に持つ配列なら、self が ro で宣言されたメソッド
 // だけ呼べる（通常の値からはどちらも呼べる）。レシーバの型が
 // 配列でない場合は対象外: スカラ要素の読み取りは値そのもので
@@ -7068,7 +7061,7 @@ static void finish_mcall_borrow(Node* node, Function* method) {
 }
 
 
-// キャッシュ付き区間和（step 164）: [int] 配列への `sum(l..r)` /
+// キャッシュ付き区間和: [int] 配列への `sum(l..r)` /
 // `sum(l..=r)` / `sum(Range値)` を ND_RANGESUM へ書き換える。
 // 引数なしの `sum()` は従来どおり prelude のメソッドに任せるため、
 // ここでは引数がある形だけを受ける。対象は [int] だけ: 累積和の
@@ -7147,7 +7140,7 @@ static Type* check_rangesum(Node* node, Type* obj) {
     return &ty_int;
 }
 
-// step 172: 追加の型変数を持つ配列メソッド（sort_by / sorted_by / min_by /
+// 追加の型変数を持つ配列メソッド（sort_by / sorted_by / min_by /
 // max_by / map）の判定と、順序比較可能性・ネスト本体検査の補助
 static bool is_array_ext_method(char* name, int len, bool* needs_order, bool* is_map) {
     *needs_order = false;
@@ -7210,7 +7203,7 @@ static OrderStatus type_orderable_status(Type* t) {
 static int tc_nested_depth = 0;
 
 // 戻り型注釈の無いトップレベル関数・非テンプレートメソッドを、関数参照や
-// `__lt__` 判定の時点でオンデマンド検査して戻り型を確定する（step 172 / fix P2-2, P3-5）
+// `__lt__` 判定の時点でオンデマンド検査して戻り型を確定する
 static void check_function_body_nested(Function* fn) {
     if (!fn || fn->tc_done || fn->tc_in_progress || fn->is_lambda || fn->memo
             || (fn->klass && fn->klass->tparam_count > 0)) {
@@ -7266,7 +7259,7 @@ static void check_function_body_nested(Function* fn) {
 }
 
 // 追加の型変数を持つ配列メソッド（sort_by / sorted_by / min_by / max_by /
-// map）の検査と __array_ext<T, U> への実体化（step 172）。
+// map）の検査と __array_ext<T, U> への実体化。
 // 対象外なら NULL を返して通常の array<T> 解決へ落とす
 static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) {
     if (obj->kind != TY_ARRAY) {
@@ -7285,7 +7278,7 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
     Type* elem_val = (elem && elem->kind == TY_CHAR) ? &ty_int : elem;
     Type* fparams[1] = { elem_val };
     // map は外側の期待配列型 [U] の要素型をラムダ本体の期待戻り型へ
-    // 伝播する（step 172 fix P3-6: 空 Dict・入れ子ラムダ・inf 拡張）
+    // 伝播する（空 Dict・入れ子ラムダ・inf 拡張のため）
     Type* exp_ret = &ty_unknown;
     if (is_map && outer_expected && outer_expected->kind == TY_ARRAY
             && outer_expected->elem && outer_expected->elem->kind != TY_UNKNOWN
@@ -7397,7 +7390,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         Type* arg_types[6];
         check_args(node->args, arg_types);
         // 型が分からないまま通すと、メソッドが解決できないノードが
-        // codegen に渡ってコンパイラが落ちる（step 88）。スライスの
+        // codegen に渡ってコンパイラが落ちる。スライスの
         // 対象と同じく、型を明示してもらう
         error_node(node, "型が分からない値にメソッド`%.*s`は使えません（型注釈で型を明示してください）", node->len, node->name);
         return &ty_unknown;
@@ -7424,7 +7417,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         }
     }
     if (obj->kind == TY_INF) {
-        // inf 型の値で使えるメソッドは `__str__` だけ（step 112）。
+        // inf 型の値で使えるメソッドは `__str__` だけ。
         // prelude の __inf_str への関数呼び出しへ書き換える
         if (node->len == 7 && !memcmp(node->name, "__str__", 7)) {
             Type* arg_types[6];
@@ -7449,7 +7442,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         error_node(node, "`%s`型の値にメソッドは使えません", type_text(obj));
         return &ty_unknown;
     }
-    // 同名のメソッドが複数ある場合はオーバーロード解決へ（step 91）
+    // 同名のメソッドが複数ある場合はオーバーロード解決へ
     if (count_callables(klass, node->name, node->len) >= 2) {
         Type* arg_types[6];
         int nargs = 0;
@@ -7459,7 +7452,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         }
         node->func = method;
         node->klass = klass;
-        // inf 型の引数への int の受け渡しは広げる（step 112）
+        // inf 型の引数への int の受け渡しは広げる
         widen_args(node->args, method->param_types + 1, arg_types, nargs);
         Node* arg_cur = node->args;
         for (int i = 0; i < nargs && i + 1 < method->nparams; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
@@ -7508,7 +7501,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     }
     Type* arg_types[6];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
-    // inf 型の引数への int の受け渡しは広げる（step 112）
+    // inf 型の引数への int の受け渡しは広げる
     widen_args(node->args, expected_list, arg_types, nargs);
     if (nargs != method->nparams - 1) {
         error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数は%d個ですが、%d個が指定されています", klass->len, klass->name, node->len, node->name, method->nparams - 1, nargs);
@@ -7528,7 +7521,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     return checked_return_type(method);
 }
 
-// Dict の要素へのメソッド呼び出し（step 108）。配列は値セマンティクス
+// Dict の要素へのメソッド呼び出し。配列は値セマンティクス
 // のため、`d[k]` の読み取りは一時コピーを返し、`d[k].append(v)` の
 // ような書き換え系の呼び出しが辞書へ届かなかった。利用者が手で書く
 // 回避策（tmp = d[k]; tmp.append(v); d[k] = tmp）へ、型検査で
@@ -7542,8 +7535,8 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
 //   __setitem__ の引数コピーに任せるため、tmp 側の値は呼び出し後も
 //   tmp が所有し続け、解放してよい。読み取りだけのメソッドでも
 //   書き戻しが付くが、意味は変わらない
-// ---- Dict 要素への append の融合（step 126b） ----
-// `d[k].append(v)` の step 108 書き戻しは、要素の配列全体の
+// ---- Dict 要素への append の融合 ----
+// `d[k].append(v)` の書き戻しは、要素の配列全体の
 // コピーを往復させる（読み取りコピー・成長・書き戻し格納で
 // Θ(長さ) が3回）。Dict の格納値は Dict 経由でしか届かず、
 // 読み取りは常に深いコピーを返すため、格納実体は Dict が一意に
@@ -7559,7 +7552,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
 // ないこと。ユーザーコードの呼び出しを含む引数は従来形へ
 // 落とす（引数の中の呼び出しが同じキーへ書き込むと、従来形の
 // 「スナップショット→公開」の意味論と結果が変わるため）。
-// ただし __init__ が自明（フィールドへの代入のみ。step 119 の
+// ただし __init__ が自明（フィールドへの代入のみ。一時キー
 // 射影と同じ判定）なクラスの構築と、__init__ を持たない構築は、
 // 評価で利用者コードが実質走らないため許可する。
 // 環境変数 SPELL_DISABLE_DICT_APPEND_FUSION で融合を止められる
@@ -7639,8 +7632,8 @@ static bool dict_append_arg_quiet(Node* n, Node* root) {
         && dict_append_arg_quiet(n->next, root);
 }
 
-// Dict 要素への append 専用の組み立て（step 126b）。融合できない
-// 場合は step 108 の書き戻し形を組み立てる（引数の検査は
+// Dict 要素への append 専用の組み立て。融合できない
+// 場合は書き戻し形を組み立てる（引数の検査は
 // 対象の形に依らないため、どちらの形でも検査は1回で済む）
 static Type* check_dict_elem_append(Node* node, Type* obj) {
     Node* getitem = node->left_child;
@@ -7714,7 +7707,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
         call->left_child = place;
         call->args = tc_slot_node(a_off, arg_type, tok);
         // 格納実体は Dict が一意に所有するため、成長時の旧
-        // バッキングは解放してよい（step 108 の一時コピーと
+        // バッキングは解放してよい（書き戻しの一時コピーと
         // 同じ根拠。annot は名前のない一時スロット根を対象に
         // しないため、ここで直接立てる）
         call->append_free_old = true;
@@ -7741,7 +7734,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
         return ret;
     }
 
-    // 従来形（step 108 の書き戻し）
+    // 従来形（書き戻し）
     getitem->left_child = tc_slot_node(d_off, dict_type, tok);
     getitem->args = tc_slot_node(k_off, key_type, tok);
     Node* assign_v = tc_slot_assign(v_off, getitem, obj, tok);
@@ -7790,12 +7783,12 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
 }
 
 static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) {
-    // 要素への append は専用の組み立てへ（step 126b）
+    // 要素への append は専用の組み立てへ
     if (node->len == 6 && !memcmp(node->name, "append", 6)
             && obj->kind == TY_ARRAY) {
         return check_dict_elem_append(node, obj);
     }
-    // 要素の len() は read-through へ（step 127）。引数なしの形
+    // 要素の len() は read-through へ。引数なしの形
     // だけここで扱い、引数がある形は従来形（check_mcall_checked
     // が引数個数のエラーを出す）に任せる
     if (node->len == 3 && !memcmp(node->name, "len", 3)
@@ -7837,7 +7830,7 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     call->left_child = tc_slot_node(v_off, obj, tok);
     Type* ret = check_mcall_checked(call, obj, outer_expected);
     call->type = ret;
-    // 空の sum は 0（step 139）: 要素への sum 呼び出しも同じ形へ
+    // 空の sum は 0: 要素への sum 呼び出しも同じ形へ
     // 包む。レシーバは一時スロットの読み取り（フレッシュでない）
     // ため、包む側での解放登録は要らない（v_off の解放はこの
     // ブロックの scope_drops が担う）
@@ -7898,7 +7891,7 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     return ret;
 }
 
-// タプルへのメソッド呼び出し（step 157）。タプルはクラスでは
+// タプルへのメソッド呼び出し。タプルはクラスでは
 // ないため、意味のあるダンダーだけをネイティブな式木へ書き換え、
 // それ以外は「メソッドが無い」エラーにする。Dict のキー照合や
 // Array の sort / __hash__ など、prelude の中からも `__hash__` /
@@ -7948,12 +7941,12 @@ static Type* check_tuple_mcall(Node* node, Type* tt) {
 static Type* check_mcall(Node* node, Type* outer_expected) {
     Type* obj = check_node(node->left_child);
     Node* recv = node->left_child;
-    // タプルへのメソッド呼び出し（step 157）
+    // タプルへのメソッド呼び出し
     if (obj->kind == TY_TUPLE) {
         return check_tuple_mcall(node, obj);
     }
-    // 一時キー射影（step 119）で作った読み取りブロックがレシーバ
-    // のときは、step 108 の書き戻しが要るため、通常の __getitem__
+    // 一時キー射影で作った読み取りブロックがレシーバ
+    // のときは、書き戻しが要るため、通常の __getitem__
     // 呼び出しへ組み直してから従来の判定へ進む
     if (recv->kind == ND_BLOCK && recv->proj_key) {
         Node* undo = dict_proj_undo(recv);
@@ -7962,7 +7955,7 @@ static Type* check_mcall(Node* node, Type* outer_expected) {
             recv = undo;
         }
     }
-    // 内包表記の集約融合（step 135）: レシーバが内包表記の
+    // 内包表記の集約融合: レシーバが内包表記の
     // 書き換えブロックなら、sum / len / min / max を実体化なしの
     // 蓄積形へ差し替える
     if (!comp_fusion_disabled() && recv->kind == ND_BLOCK && recv->comp_block) {
@@ -7973,7 +7966,7 @@ static Type* check_mcall(Node* node, Type* outer_expected) {
     }
     // レシーバが Dict への添え字（__getitem__ 呼び出しへ書き換え
     // 済み）なら、要素へのメソッド呼び出しを一時変数経由にする
-    // （step 108）
+    //
     Type* result;
     if (obj->kind != TY_UNKNOWN && recv->kind == ND_MCALL && recv->func
             && recv->len == 11 && !memcmp(recv->name, "__getitem__", 11)
@@ -7982,7 +7975,7 @@ static Type* check_mcall(Node* node, Type* outer_expected) {
     } else {
         result = check_mcall_checked(node, obj, outer_expected);
     }
-    // 空の sum は 0（step 139）: [int] / [inf] の sum 呼び出しを
+    // 空の sum は 0: [int] / [inf] の sum 呼び出しを
     // 空チェック付きの形へ包む
     if (!comp_fusion_disabled()) {
         Type* wrapped = sum_zero_wrap(node, obj);
@@ -7995,7 +7988,7 @@ static Type* check_mcall(Node* node, Type* outer_expected) {
 
 // 括弧なしの配列の sum / min / max は `a.sum()` と同じ呼び出しへ
 // 直し、内包表記の融合と空の sum の扱いを共有する。要素を書き換え
-// ないため、Dict の要素でも書き戻し（step 108）は要らない
+// ないため、Dict の要素でも書き戻しは要らない
 static Type* check_bare_reduction(Node* node, Type* obj, Type* expected) {
     node->kind = ND_MCALL;
     node->args = NULL;
@@ -8018,7 +8011,7 @@ static Type* check_bare_reduction(Node* node, Type* obj, Type* expected) {
 
 static Type* check_arraylit(Node* node, Type* expected) {
     Type* elem_expected = expected && expected->kind == TY_ARRAY ? expected->elem : NULL;
-    // 期待型が [char] のリテラル（step 104）: 要素は int の文字
+    // 期待型が [char] のリテラル: 要素は int の文字
     // コードで、格納は1バイトずつになる。文字列リテラルの糖衣展開
     // （desugar_string）がこの形で [char] を組み立てる
     if (elem_expected && elem_expected->kind == TY_CHAR) {
@@ -8036,7 +8029,7 @@ static Type* check_arraylit(Node* node, Type* expected) {
         Type* et = check_node(e);
         expected_type = NULL;
         reject_void_value(e, et);
-        // 束縛コピー（step 96）: 要素が配列なら、リテラルと独立な
+        // 束縛コピー: 要素が配列なら、リテラルと独立な
         // 複製を要素として入れる
         bind_copy_in_place(e, et);
         if (et->kind == TY_UNKNOWN) {
@@ -8046,7 +8039,7 @@ static Type* check_arraylit(Node* node, Type* expected) {
             elem = et;
             continue;
         }
-        // int と inf の混在は inf へ広げて統一する（step 112）
+        // int と inf の混在は inf へ広げて統一する
         if (is_inf_type(elem_expected) || is_inf_type(elem) || is_inf_type(et)) {
             if (elem->kind == TY_INT && et->kind == TY_INF) {
                 elem = et;
@@ -8078,7 +8071,7 @@ static Type* check_arraylit(Node* node, Type* expected) {
     return array_type(elem);
 }
 
-// タプルリテラル（step 157）。要素を左から検査し、要素型の並びで
+// タプルリテラル。要素を左から検査し、要素型の並びで
 // タプル型を決める。期待型が同じ要素数のタプル型なら、要素ごとに
 // 期待型を渡す（ラムダ要素や inf への拡大のため）
 static Type* check_tuplelit(Node* node, Type* expected) {
@@ -8102,7 +8095,7 @@ static Type* check_tuplelit(Node* node, Type* expected) {
             widen_in_place(e);
             et = &ty_inf;
         }
-        // 束縛コピー（step 96 / 157）: 要素が配列・タプルなら、
+        // 束縛コピー: 要素が配列・タプルなら、
         // リテラルと独立な複製を要素として入れる
         bind_copy_in_place(e, et);
         if (i < SPELL_TUPLE_MAX) {
@@ -8122,7 +8115,7 @@ static Type* check_tuplelit(Node* node, Type* expected) {
     return tt;
 }
 
-// Dict リテラル（step 157）。キー型と値型は、期待型が Dict 型なら
+// Dict リテラル。キー型と値型は、期待型が Dict 型なら
 // そこから、無ければ最初の組から決める（混在はコンパイルエラー、
 // 重複キーは後勝ち）。Dict の構築には値のゼロ値ファクトリが要る
 // ため、合成できない値型では明示構築へ誘導する。検査が済んだら、
@@ -8243,9 +8236,8 @@ int pos_dim(Type* type) {
     return o->len == 3 && !memcmp(o->name, "Pos", 3) ? (int)type->targs[0]->val : 0;
 }
 
-// ---- 安全添え字（step 81）と、Pos 添字の末尾 str の段で使う道具 ----
+// ---- 安全添え字と、Pos 添字の末尾 str の段で使う道具 ----
 
-// str クラスかどうか
 bool is_str_type(Type* t) {
     if (!t || t->kind != TY_CLASS || !t->klass) {
         return false;
@@ -8254,7 +8246,7 @@ bool is_str_type(Type* t) {
     return o->len == 3 && !memcmp(o->name, "str", 3);
 }
 
-// 要素の格納形式から、要素を値として読んだときの型（step 104）。
+// 要素の格納形式から、要素を値として読んだときの型。
 // [char] の要素は char のままでは値にならず、int の文字コードになる
 Type* elem_value_type(Type* elem) {
     return elem && elem->kind == TY_CHAR ? &ty_int : elem;
@@ -8343,7 +8335,7 @@ static Node* safe_elem(Node* at, Node* cont, Type* cont_type, Node* idx) {
     n->left_child = cont;
     n->right_child = idx;
     // 安全添え字の値アクセス: guard が 0 <= idx < len を保証して
-    // いるときだけ評価されるため、範囲確認は混ぜない（step 114）
+    // いるときだけ評価されるため、範囲確認は混ぜない
     n->idx_trusted = true;
     n->type = cont_type->kind == TY_ARRAY ? cont_type->elem : &ty_unknown;
     return n;
@@ -8367,8 +8359,8 @@ static Node* safe_pos_comp(Node* at, Node* recv, Type* pos_type, int d) {
 // - value: guard が真のときにだけ評価してよい要素アクセス。
 //   スロット読みだけで組み立てる
 // 対象の型が分からない場合は、範囲チェックを組み立てられないため
-// 位置つきエラーにする（step 90。step 87 までは通常の添え字の連鎖
-// として緩く通し、範囲外読みが静かに起きていた）。戻り値は要素の型
+// 位置つきエラーにする（通常の添え字の連鎖
+// として緩く通すと範囲外読みが静かに起きる）。戻り値は要素の型
 static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out) {
     *guard_out = NULL;
     *value_out = NULL;
@@ -8386,8 +8378,8 @@ static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out) {
     }
     if (lt->kind == TY_UNKNOWN) {
         // 型が分からなければ長さが分からず、範囲チェックを組み立て
-        // られない。step 88 の型不明メソッドと同じく、型注釈で型を
-        // 明示するよう案内する位置つきエラーにする（step 90）
+        // られない。型不明のメソッドと同じく、型注釈で型を
+        // 明示するよう案内する位置つきエラーにする
         error_node(node, "型が分からない値に安全添え字は使えません（型注釈で型を明示してください）");
         *value_out = safe_num(node, 0);
         free(idx_nodes);
@@ -8498,7 +8490,7 @@ static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out) {
     return elem_type;
 }
 
-// Pos 添字の糖衣（step 77）: 配列への `a[p]`（p は Pos2 / Pos3）を
+// Pos 添字の糖衣: 配列への `a[p]`（p は Pos2 / Pos3）を
 // `a[p[0]][p[1]]`（Pos3 は3段）へ書き換える。深さは Pos の次元で
 // 決め、配列の入れ子の深さと一致しなければエラーにする。p は一度
 // だけ評価するため、パース時に確保された一時置き場（node->offset）
@@ -8514,7 +8506,7 @@ static Type* check_pos_index(Node* node, Type* lt, Type* it) {
         depth++;
         elem = elem->elem;
     }
-    // 末尾の str はもう1段と数える（step 81）: [str] への Pos2 は
+    // 末尾の str はもう1段と数える: [str] への Pos2 は
     // 「行を取り、行の中の文字を取る」2段として扱う
     if (is_str_type(elem)) {
         depth++;
@@ -8571,7 +8563,7 @@ static Type* check_pos_index(Node* node, Type* lt, Type* it) {
         step->left_child = cur;
         step->right_child = idx;
         if (is_str_type(cur_elem)) {
-            // 文字列への段（step 81）: 通常の `s[i]` と同じ
+            // 文字列への段: 通常の `s[i]` と同じ
             // __getitem__ 呼び出しにする。cur_elem は要素ではなく
             // str そのものなので、その戻り型が次の要素型になる
             Class* sklass = class_of(cur_elem);
@@ -8589,7 +8581,7 @@ static Type* check_pos_index(Node* node, Type* lt, Type* it) {
             cur->type = cur_elem;
         }
     }
-    // 最後の段が [char] の要素なら、値は int の文字コード（step 104）
+    // 最後の段が [char] の要素なら、値は int の文字コード
     cur_elem = elem_value_type(cur_elem);
     Node* nxt = node->next;
     *node = *cur;
@@ -8598,10 +8590,10 @@ static Type* check_pos_index(Node* node, Type* lt, Type* it) {
     return cur_elem;
 }
 
-// 添え字の対象の長さがコンパイル時に分かる形かどうか（step 114）。
+// 添え字の対象の長さがコンパイル時に分かる形かどうか。
 // 配列リテラル（ND_ARRAY の array_len）と、個数が定数の
 // [fill; n]（ND_NEWARRAY）が対象
-// 添え字の定数チェック（step 114）: 添え字が定数で、対象の長さも
+// 添え字の定数チェック: 添え字が定数で、対象の長さも
 // コンパイル時に分かる場合、許可範囲（-len..len-1）の外なら
 // 位置つきエラーにする。範囲内なら、配列については添え字を
 // 正規化済みの非負定数へ書き換え、実行時の確認を省く印を付ける
@@ -8664,7 +8656,7 @@ static Type* check_index(Node* node) {
         return &ty_int;
     }
     if (lt->kind == TY_TUPLE) {
-        // タプルの添え字（step 157）: 定数だけが使え、要素型で
+        // タプルの添え字: 定数だけが使え、要素型で
         // 型付く。範囲外はコンパイルエラー、動的な添え字は分解か
         // 定数添え字へ誘導する。読みは ND_TINDEX へ作り替える
         if (it->kind != TY_INT && it->kind != TY_UNKNOWN) {
@@ -8700,7 +8692,7 @@ static Type* check_index(Node* node) {
         check_index_const(node, lt, NULL);
     }
     if (lt->kind == TY_CLASS) {
-        // Dict への一時キー射影（step 119）: キーがその場で作られる
+        // Dict への一時キー射影: キーがその場で作られる
         // 新鮮な構築なら、実体化を探査だけに置き換える。適用でき
         // なければ通常の __getitem__ 書き換えを続ける
         if (is_dict_class(class_of(lt))) {
@@ -8730,9 +8722,9 @@ static Type* check_index(Node* node) {
     if (it->kind != TY_UNKNOWN && it->kind != TY_INT) {
         error_node(node->right_child, "添え字には`int`が必要ですが、`%s`が指定されています", type_text(it));
     }
-    // Dict getitem の read-through（step 127）: 基底が Dict の
+    // Dict getitem の read-through: 基底が Dict の
     // __getitem__ で、要素型が配列でなく、添え字式が干渉フリー
-    // （step 126b の quiet ゲートと同じ判定。スナップショットが
+    // （複合代入の融合の quiet ゲートと同じ判定。スナップショットが
     // 取られる従来形と観測が一致する範囲）のときだけ、格納実体
     // から要素を直接読む形へ融合する。添え字式に呼び出し等の
     // 干渉があると、探査の後に添え字が評価される融合形では
@@ -8760,7 +8752,7 @@ static Type* check_index(Node* node) {
     return lt->kind == TY_ARRAY ? elem_value_type(lt->elem) : &ty_unknown;
 }
 
-// ---- スライス（step 85） ----
+// ---- スライス ----
 
 // 型つきの二項演算ノード（safe_binop は bool 固定なので、算術用に
 // こちらを使う）。合成ノードは再検査されないため、型は手で付ける
@@ -8918,13 +8910,13 @@ static Type* check_slice(Node* node, Type* expected) {
 
 static Type* check_return(Node* node) {
     if (!node->left_child) {
-        // 値なし return（step 136）。戻り型が既に確定している関数で
+        // 値なし return。戻り型が既に確定している関数で
         // 値を返さないのは書き忘れなのでエラーにする。確定前なら
         // void への確定として記録して通す（末尾到達で落ちる経路の
         // 検査は従来どおり行わない）。記録しておかないと、後から
         // 値あり return が来たときに型だけが確定し、値なしで抜ける
         // 経路が無言で残ってしまう。`-> void` と宣言された関数では
-        // 値なし return が正規の形なので常に通す（step 140）
+        // 値なし return が正規の形なので常に通す
         if (current_return && current_return->kind != TY_VOID) {
             error_node(node, "関数`%.*s`の戻り値は`%s`ですが、値なしで return しています", current_fn->len, current_fn->name, type_text(current_return));
         }
@@ -8932,7 +8924,7 @@ static Type* check_return(Node* node) {
         return &ty_unknown;
     }
     current_valued_return = true;
-    // `-> void` の関数で値を返すのは宣言との矛盾（step 140）
+    // `-> void` の関数で値を返すのは宣言との矛盾
     if (current_return && current_return->kind == TY_VOID) {
         error_node(node, "関数`%.*s`の戻り値は`void`ですが、値が返されています", current_fn->len, current_fn->name);
         return &ty_void;
@@ -8940,14 +8932,14 @@ static Type* check_return(Node* node) {
     expected_type = current_return;
     Type* rt = check_node(node->left_child);
     expected_type = NULL;
-    // 値を返さない呼び出しの結果を return することはできない
-    // （step 140）。注釈なし関数では戻り型が void に推論されて
+    // 値を返さない呼び出しの結果を return することはできない。
+    //注釈なし関数では戻り型が void に推論されて
     // しまうため、ここで止める
     if (rt->kind == TY_VOID) {
         error_node(node, "戻り値のない呼び出しは return できません");
         return &ty_void;
     }
-    // inf 型の戻り値位置への int は広げる（step 112）
+    // inf 型の戻り値位置への int は広げる
     if (current_return && is_inf_type(current_return) && rt->kind == TY_INT && node->left_child) {
         node->left_child = widen_to_inf(node->left_child);
         rt = &ty_inf;
@@ -8968,11 +8960,11 @@ static Type* check_return(Node* node) {
 }
 
 static void finalize_return_value(Node* node, Type* rt) {
-    // 束縛コピー（step 96）: 配列を返すときは、呼び出し側と独立な
+    // 束縛コピー: 配列を返すときは、呼び出し側と独立な
     // 複製を返す。深さは返す値自身の型から決める（値の型が配列で
     // なければ、宣言・推論された戻り型の深さで包む）。
     // ただし、素のローカル変数（パラメータ含む）をそのまま返す
-    // ときはコピーしない。step 96 のコピー規律のもとでは、ローカル
+    // ときはコピーしない。値セマンティクスのコピー規律のもとでは、ローカル
     // 変数の配列は常に関数の呼び出しが独占している（束縛のたびに
     // 複製され、外部へは複製でしか出ない）ので、return でフレーム
     // が消える以上、そのまま呼び出し側へ所有を移して安全。prelude
@@ -8982,7 +8974,7 @@ static void finalize_return_value(Node* node, Type* rt) {
     // 例外はメソッドの self（第0パラメータ、スロット offset 8）:
     // self は借用で、レシーバの配列そのものは呼び出し側が持って
     // いる。`return self` を省略するとレシーバと戻り値が同じ配列
-    // になってしまうので、self だけはコピーする（Luna 指摘）
+    // になってしまうので、self だけはコピーする
     if (node->left_child) {
         Type* eff = current_return ? current_return : rt;
         Type* vt = rt->kind == TY_ARRAY || rt->kind == TY_TUPLE ? rt : eff;
@@ -8990,19 +8982,19 @@ static void finalize_return_value(Node* node, Type* rt) {
             node->left_child->kind == ND_LVAR &&
             node->left_child->offset == layout_param_offset(0);
         // 借用モードのループ変数は反復対象の要素を借りているだけで
-        // 所有しないため、所有移転はできない（step 101）。従来どおり
+        // 所有しないため、所有移転はできない。従来どおり
         // 複製して返す
         bool borrow_return = current_fn &&
             node->left_child->kind == ND_LVAR &&
             is_borrow_local(current_fn, node->left_child->offset);
-        // 借用引数（step 106）も同じく、呼び出し側の所有物なので
+        // 借用引数も同じく、呼び出し側の所有物なので
         // 所有移転はできず、複製して返す
         bool borrowed_param_return = var_borrow_kind(node->left_child) != BORROW_NONE;
-        // タプル（step 157）も配列と同じ値セマンティクスなので、
+        // タプルも配列と同じ値セマンティクスなので、
         // 同じ所有移転と複製の規則を適用する
         if (vt && tuple_inline_eligible(vt)) {
             if (current_fn && tuple_inline_eligible(current_fn->return_type)) {
-                // step 173: 戻り値はレジスタ（rax, rdx, rcx, r8）で直接返すため箱詰めしない
+                // 戻り値はレジスタ（rax, rdx, rcx, r8）で直接返すため箱詰めしない
                 node->transfer_kind = TRANSFER_BITWISE;
             } else {
                 node->left_child = make_tbox_node(node->left_child, vt, TUPLE_ALLOC_RETURN_BOX);
@@ -9010,7 +9002,7 @@ static void finalize_return_value(Node* node, Type* rt) {
             }
         } else if (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE)) {
             if (node->left_child->kind == ND_LVAR && !self_return && !borrow_return && !borrowed_param_return) {
-                // 所有移転（コピー省略）: 終了時ドロップ（step 101）で
+                // 所有移転（コピー省略）: 終了時ドロップで
                 // 戻り値まで解放されないよう、codegen がドロップ前に
                 // このスロットを 0 にする
                 node->ret_move_offset = node->left_child->offset;
@@ -9038,7 +9030,7 @@ Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, i
     return call;
 }
 
-// 条件位置の真理値解釈（step 79）: 検査済みの式 expr（型 t）を、条件
+// 条件位置の真理値解釈: 検査済みの式 expr（型 t）を、条件
 // として使える形へ書き換えて返す。bool と int はそのまま使う。
 // クラス・配列は `__bool__() -> bool` が定義されていれば、その呼び
 // 出しへ書き換える。定義が無ければ位置つきエラーにする（以前は
@@ -9081,7 +9073,7 @@ Node* boolify(Node* expr, Type* t) {
     return expr;
 }
 
-// ---- 未定義変数の検出（step 79） ----
+// ---- 未定義変数の検出 ----
 // パースは「代入で変数が生まれる」言語仕様のため、読み取りでも暗黙に
 // 変数を登録してしまう。そこで型検査の前に、代入される名前を関数
 // ごとに集めておき、どこでも代入されていない名前の読み取りをエラー
@@ -9145,7 +9137,7 @@ static DefName* def_find_offset(DefName* list, int offset) {
 
 // 複数代入・分解代入の対象位置に現れた `_` か（捨て葉の判定）。
 // 対象位置の `_` は経路によらず常に捨て葉で、定義として数えず
-// 書き込みもしない（step 156 の Luna レビュー裁定）。したがって
+// 書き込みもしない。したがって
 // その後で `_` を読むと未定義変数エラーになる。単独代入の `_`
 // （`_ = 5`）は対象外で、従来どおり通常の変数として扱う
 bool is_discard_target(Node* t) {
@@ -9160,7 +9152,7 @@ static void collect_def_target(Node* target, DefName** locals, bool in_multi) {
     if (!target) {
         return;
     }
-    // 分解代入の対象グループ（step 156）は葉まで再帰して拾う
+    // 分解代入の対象グループは葉まで再帰して拾う
     if (target->kind == ND_TGROUP) {
         for (Node* c = target->body; c; c = c->next) {
             collect_def_target(c, locals, in_multi);
@@ -9190,7 +9182,7 @@ static void collect_defs_node(Node* node, DefName** locals) {
         return;
     }
     if (node->kind == ND_ASSIGN) {
-        // 複合代入（desugar 済み。step 147）: 対象は読まれる側でも
+        // 複合代入（desugar 済み）: 対象は読まれる側でも
         // あるため、この代入だけでは定義として数えない。数えると
         // 未定義変数への `x += 1` や `x++` が、対象への型記録と
         // 定義収集の両方で検査をすり抜けてしまう
@@ -9205,14 +9197,14 @@ static void collect_defs_node(Node* node, DefName** locals) {
         collect_def_target(node->left_child, locals, false);
     } else if (node->kind == ND_COMPREHENSION) {
         // 内包表記のループ変数は、そのスロットへの読み取りを定義
-        // 済みとして扱うために拾う（step 95。照合はオフセット）
+        // 済みとして扱うために拾う（照合はオフセット）
         collect_def_target(node->left_child, locals, false);
     } else if (node->kind == ND_ARROW_L || node->kind == ND_ARROW_R) {
         // 矢印は向きと型で代入先が決まる。収集の段階では判別できないが、
         // 代入先になりうる側は向きで決まっている（`A <- B` なら A、
         // `A -> B` なら B）。値として読まれる側は定義として拾わない
-        // （step 87: `q <- misspelled` のような値側の未定義変数が
-        // 定義済み扱いになって検査をすり抜けていた）
+                    // （`q <- misspelled` のような値側の未定義変数が
+                    // 定義済み扱いになると検査をすり抜ける）
         if (node->kind == ND_ARROW_L) {
             collect_def_target(node->left_child, locals, false);
         } else {
@@ -9228,13 +9220,13 @@ static void collect_defs_node(Node* node, DefName** locals) {
     collect_defs_node(node->inc, locals);
     collect_defs_node(node->body, locals);
     collect_defs_node(node->args, locals);
-    // 内包表記の分解代入（step 159）は本体の連鎖に入っていない
+    // 内包表記の分解代入は本体の連鎖に入っていない
     // ため、葉の定義をここで拾う（for 文の分解は本体の先頭に
     // あるので通常の走査で拾える）
     if (node->kind == ND_COMPREHENSION && node->unpack_stmt) {
         collect_defs_node(node->unpack_stmt, locals);
     }
-    // print の名前つき引数（step 151）は代入式の形で保持されている
+    // print の名前つき引数は代入式の形で保持されている
     // ため、利用者定義 print へ戻す場合に備えて対象も定義として拾う
     collect_defs_node(node->named_args, locals);
     collect_defs_node(node->next, locals);
@@ -9274,7 +9266,7 @@ static DefName* current_local_defs() {
 
 // ラムダ本体で未定義になった名前が、外側の関数で束縛される
 // ローカルか、後から束縛されるグローバルかを判定し、相互参照・
-// 初期化前参照として案内する（step 170）。捕捉は作成時点のコピー
+// 初期化前参照として案内する。捕捉は作成時点のコピー
 // なので、後から代入されるクロージャ同士の相互再帰は書けない。
 // 案内したら真を返す
 // 名前への代入の右辺がラムダ（関数値）かどうか。相互参照の案内を
@@ -9438,7 +9430,7 @@ static void error_undef(Node* node) {
         error_node(node, "変数`%.*s`は定義されていません ヒント: もしかして `%.*s` ですか（定義は %ld 行目）", node->len, node->name, best_len, best_name, best_line);
         return;
     }
-    // step 102: 同名の定義が関数の中にある場合は、その定義がブロックの
+    // 同名の定義が関数の中にある場合は、その定義がブロックの
     // 中（または後の行）にあって、ここからは見えないというヒントを出す
     for (DefName* d = current_local_defs(); d; d = d->next) {
         if (d->len != node->len || memcmp(d->name, node->name, node->len) != 0) {
@@ -9541,7 +9533,7 @@ static Node* multi_target_read(Node* target) {
 }
 
 // 束縛対象（配列型の変数）の古い値を退避・解放する代入の列を作る
-// （step 101 残件の合成を、平坦な複数代入と step 156 の分解代入で
+// （平坦な複数代入と分解代入で
 // 共有するために切り出したもの）。save_base は隠しスロット群の
 // 先頭オフセット。退避の意味は check_multiassign_flat 側のコメント
 // を参照
@@ -9613,8 +9605,8 @@ static void build_multi_saves(Node* node, Node** binds, int nbinds, int save_bas
         fa->mf_len = t->len;
         fa->drop_depth = array_depth(t->type);
         // 解放側（codegen）が値の型で解放ヘルパーを選べるよう、
-        // 退避スロットと解放ノードに対象の型を持たせる（step 157:
-        // タプル型。step 157 修正: 要素にタプルを含む配列型も、
+        // 退避スロットと解放ノードに対象の型を持たせる（
+        // タプル型。要素にタプルを含む配列型も、
         // 型が無いと深さ 0 の汎用解放になり要素が漏れるため同様に）
         fslot->type = t->type;
         fa->type = t->type;
@@ -9657,7 +9649,7 @@ static Type* check_multiassign_flat(Node* node) {
     Node** binds = calloc(n > 0 ? n : 1, sizeof(Node*));
     i = 0;
     for (Node* target = node->body; target; target = target->next, i++) {
-        // 対象位置の `_` は捨て葉（step 156 の Luna レビュー裁定）:
+        // 対象位置の `_` は捨て葉:
         // 束縛を作らない。捨てた値の解放は annot_multiassign が
         // 退避スロットをブロックの scope_drops へ登録して担う
         // （所有の判定は要約解析の後でないと確定しないため、検査
@@ -9671,11 +9663,11 @@ static Type* check_multiassign_flat(Node* node) {
         Node* a = create_node(ND_ASSIGN);
         a->left_child = target;
         a->right_child = slot;
-        // Drop（step 101）: 一時スロットが対象の現在の値を別名で
+        // Drop: 一時スロットが対象の現在の値を別名で
         // 持つため、この束縛では付け替えドロップをしない。古い値の
         // 解放は下の退避＋事後解放が担う
         a->multi_bind = true;
-        // ループ分解の葉（step 160）は単独ループ変数と同じ借用で、
+        // ループ分解の葉は単独ループ変数と同じ借用で、
         // 要素の成分をコピーせずそのまま借りる
         if (node->loop_unpack) {
             a->no_bind_copy = true;
@@ -9683,7 +9675,7 @@ static Type* check_multiassign_flat(Node* node) {
         check_node(a);
         binds[i] = a;
     }
-    // Drop（step 101 残件）: 配列型の変数対象については、束縛の前に
+    // Drop: 配列型の変数対象については、束縛の前に
     // 現在の値（ポインタ）を隠しスロットへ退避し、束縛が全部終わって
     // から退避した値を解放する。束縛はコピーで行われるため、古い値
     // そのものが新しい束縛に取り込まれることはなく（読み取られる
@@ -9698,7 +9690,7 @@ static Type* check_multiassign_flat(Node* node) {
     Node* frees = NULL;
     // ループ分解の葉は借用で、古い葉の値は容器の成分そのもの
     // （または前周の再束縛値）なので、退避・解放はしない
-    // （step 160。単独ループ変数の付け替えと同じ扱い）
+    // （単独ループ変数の付け替えと同じ扱い）
     if (node->save_offset != 0 && !node->loop_unpack) {
         build_multi_saves(node, binds, n, node->save_offset, &saves, &frees);
     }
@@ -9723,13 +9715,13 @@ static Type* check_multiassign_flat(Node* node) {
     return &ty_unknown;
 }
 
-// ---- 分解代入（step 156） ----
+// ---- 分解代入 ----
 // 対象は木（葉＝従来の代入先、ND_TGROUP＝括弧グループ）で、値との
 // 対応付けは再帰的に行う:
 //   - 値の個数 ＝ その階層の対象の個数なら一対一に対応させ、
 //     グループには対応する値を再帰的に分解する
 //   - 値が1個で対象が2個以上なら、その1個をその階層へ分解する
-// 分解できるのは Pos2 / Pos3 とタプル（step 157。要素数は静的に
+// 分解できるのは Pos2 / Pos3 とタプル（要素数は静的に
 // 決まるため個数違いはコンパイルエラー）と配列（長さは実行時に
 // 検査し、合わなければその階層の書き込みを始める前に実行時
 // エラー）だけ。それ以外はコンパイルエラー。値は平坦な形と同じく先に全部評価して一時
@@ -9770,10 +9762,10 @@ static void unpack_add_bind(UnpackCtx* u, Node* target, Node* rhs) {
     a->left_child = target;
     a->right_child = rhs;
     a->tok = target->tok ? target->tok : u->stmt->tok;
-    // Drop（step 101）: 平坦な形の束縛と同じく、一時置き場が対象の
+    // Drop: 平坦な形の束縛と同じく、一時置き場が対象の
     // 現在の値を別名で持つため付け替えドロップはしない
     a->multi_bind = true;
-    // ループ分解の葉（step 160）は成分をコピーせず借りる
+    // ループ分解の葉は成分をコピーせず借りる
     if (u->stmt->loop_unpack) {
         a->no_bind_copy = true;
     }
@@ -9862,7 +9854,7 @@ static void unpack_into(UnpackCtx* u, UnpackVal v, Node* targets, bool count_sty
         return;
     }
     if (vt && vt->kind == TY_TUPLE) {
-        // タプル（step 157）: 要素数は静的に決まるため、個数違いは
+        // タプル: 要素数は静的に決まるため、個数違いは
         // コンパイルエラー。要素読みは定数添え字（ND_TINDEX へ
         // 書き換わる）で取り出す
         if (vt->count != nt) {
@@ -10014,7 +10006,7 @@ static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
     Node* saves = NULL;
     Node* frees = NULL;
     // ループ分解の葉は借用なので古い葉の値の退避・解放はしない
-    // （step 160。平坦な形と同じ）
+    // （平坦な形と同じ）
     if (u.nbinds > 0 && !node->loop_unpack) {
         int nleaves = count_target_leaves(node->body);
         int save_base = tc_temp_slot();
@@ -10065,7 +10057,7 @@ static Type* check_multiassign(Node* node) {
     } else {
         result = check_unpack_multiassign(node, ntargets, nvalues);
     }
-    // 値の検査が終わって初めて対象は初期化済みになる（step 170）。
+    // 値の検査が終わって初めて対象は初期化済みになる。
     // 右辺のラムダが対象自身を捕捉する形は check_lambda で止まる。
     // 書き換えで対象の連鎖が移っている場合に備え、元の対象も辿る
     for (Node* t = node->body; t; t = t->next) {
@@ -10076,7 +10068,7 @@ static Type* check_multiassign(Node* node) {
 
 // 脱糖済みの比較を順に検査し、検査済みの式を短絡論理積でつなぐ。
 static Type* check_chain(Node* node) {
-    // 安全添え字は連鎖比較の被演算子として使えない（step 81）。
+    // 安全添え字は連鎖比較の被演算子として使えない。
     Node* first = node->body->val ? node->body->right_child : node->body->left_child;
     if (first->kind == ND_SAFEIDX) {
         error_node(first, "連鎖比較の中では安全添え字は使えません");
@@ -10136,7 +10128,7 @@ static bool fstr_pure_int(Node* part) {
     }
 }
 
-// f-string（step 93）: 各部品を検査し、str でない部品は print と
+// f-string: 各部品を検査し、str でない部品は print と
 // 同じ検証で `__str__` 変換に包む。全体を str の `__add__` の連鎖へ
 // 書き換えて str 型を返す
 static Type* check_fstr(Node* node) {
@@ -10154,7 +10146,7 @@ static Type* check_fstr(Node* node) {
         Node* conv = part;
         if (pt->kind == TY_TUPLE) {
             can_fuse = false;
-            // タプル（step 157）はネイティブに文字列化する
+            // タプルはネイティブに文字列化する
             conv = tuple_str_expr(part, pt, part->tok);
         } else if (pt->kind == TY_INF) {
             can_fuse = false;
@@ -10291,8 +10283,8 @@ Type* check_node(Node* node) {
         case ND_LVAR:
             result = local_types[layout_frame_slot_index(node->offset)];
             if (!result) {
-                // 型が付いていない読み取りは、定義済みかを確認する
-                // （step 79）。内部スロット（名前なし）と引数
+                // 型が付いていない読み取りは、定義済みかを確認する。
+                //内部スロット（名前なし）と引数
                 // （offset が引数の範囲）は対象外
                 int slot = layout_frame_slot_index(node->offset);
                 bool is_param = current_fn && slot >= 1 && slot <= current_fn->nparams;
@@ -10347,7 +10339,7 @@ Type* check_node(Node* node) {
             result = check_assign(node);
             break;
         case ND_GVAR:
-            // どこでも代入されていない名前の読み取りはエラー（step 79）。
+            // どこでも代入されていない名前の読み取りはエラー。
             // 合成ノード（名前なし）は対象外
             if (node->name && !def_find(global_defs, node->name, node->len)) {
                 error_undef(node);
@@ -10356,7 +10348,7 @@ Type* check_node(Node* node) {
             break;
         case ND_UNARY: {
             // `&` の対象は左辺値として検査するため、read-through
-            // を融合しない（step 127。対象は従来どおり一時コピー
+            // を融合しない（対象は従来どおり一時コピー
             // の要素として扱う）
             if (node->op.unop == OP_ADDR) {
                 tc_read_fusion_suppress++;
@@ -10366,7 +10358,7 @@ Type* check_node(Node* node) {
                 tc_read_fusion_suppress--;
             }
             if (node->op.unop == OP_BITNOT) {
-                // ビット反転（step 169）は int だけ
+                // ビット反転は int だけ
                 if (operand->kind != TY_INT && operand->kind != TY_UNKNOWN
                         && operand->kind != TY_VAR) {
                     error_node(node, "`~`は`int`にだけ使えますが、`%s`が指定されています", type_text(operand));
@@ -10375,13 +10367,13 @@ Type* check_node(Node* node) {
                     result = &ty_int;
                 }
             } else if (node->op.unop == OP_NOT) {
-                // `!` の被演算子は真理値として解釈する（step 79）
+                // `!` の被演算子は真理値として解釈する
                 node->left_child = boolify(node->left_child, operand);
                 result = bool_type();
             } else if (node->op.unop == OP_ADDR) {
                 // `&` の対象は左辺値（変数・要素・フィールド）だけ。
                 // それ以外は codegen が内部エラーで落ちていたため、
-                // ここで位置つきエラーにする（step 97）。子は検査済み
+                // ここで位置つきエラーにする。子は検査済み
                 // なので、添え字が __getitem__ 呼び出しへ書き換わる
                 // クラス（Dict 等）の要素も対象外として弾ける
                 Node* target = node->left_child;
@@ -10392,7 +10384,7 @@ Type* check_node(Node* node) {
                 if (!lvalue) {
                     error_node(node, "`&`の対象は変数・要素・フィールドでなければなりません");
                 }
-                // 借用引数（step 106）: 借りた引数とその要素のアドレスは
+                // 借用引数: 借りた引数とその要素のアドレスは
                 // 取れない。ro は仕様。rw も、呼び出し側のスロットや
                 // 配列を指すアドレスが逃げる経路を後段解析が追えない
                 // ため、同じく禁止する（合成した borrow_addr は型検査の
@@ -10404,7 +10396,7 @@ Type* check_node(Node* node) {
                 keep_place_tuple_box(target);
                 result = addr_type(operand);
             } else if (node->op.unop == OP_DEREF) {
-                // `*` の対象はアドレスだけ（step 97）。型不明と型変数は
+                // `*` の対象はアドレスだけ。型不明と型変数は
                 // 従来どおり緩く通す（無注釈パラメータ経由の逃げ道の
                 // 利用がここに懸かっている）。型が確定していて
                 // アドレスでない値への `*` は位置つきエラー
@@ -10432,13 +10424,13 @@ Type* check_node(Node* node) {
             result = check_dictlit(node, my_expected);
             break;
         case ND_TINDEX:
-            // タプルの定数添え字（step 157）。型検査の書き換えが
+            // タプルの定数添え字。型検査の書き換えが
             // 作る検査済みの形なので、確定済みの型をそのまま返す
             result = node->type ? node->type : &ty_unknown;
             break;
         case ND_TCOPY:
         case ND_TBOX: {
-            // タプルの束縛コピー（step 157）および箱詰め（step 162）
+            // タプルの束縛コピーおよび箱詰め
             Type* ct = check_node(node->left_child);
             result = node->type ? node->type : ct;
             break;
@@ -10452,14 +10444,14 @@ Type* check_node(Node* node) {
             }
             result = array_type(fill);
             // 期待型が [char] で fill が int なら、要素は1バイト格納
-            // になる（step 104）: `x: [char] = [0; n]`
+            // になる: `x: [char] = [0; n]`
             if (my_expected && my_expected->kind == TY_ARRAY
                     && my_expected->elem && my_expected->elem->kind == TY_CHAR
                     && fill->kind == TY_INT) {
                 result = my_expected;
             }
             // 期待型が [inf] で fill が int なら、fill を広げて要素型を
-            // inf にする（step 112）: `x: [inf] = [0; n]`
+            // inf にする: `x: [inf] = [0; n]`
             if (my_expected && my_expected->kind == TY_ARRAY
                     && is_inf_type(my_expected->elem)
                     && fill->kind == TY_INT) {
@@ -10499,12 +10491,12 @@ Type* check_node(Node* node) {
             result = node->type ? node->type : &ty_inf;
             break;
         case ND_WIDEN:
-            // int → inf の変換（step 112）。子は int の前提で検査する
+            // int → inf の変換。子は int の前提で検査する
             check_node(node->left_child);
             result = &ty_inf;
             break;
         case ND_TOINT:
-            // inf → int の明示変換（step 112）。値はそのまま
+            // inf → int の明示変換。値はそのまま
             check_node(node->left_child);
             result = &ty_int;
             break;
@@ -10513,17 +10505,17 @@ Type* check_node(Node* node) {
             break;
         case ND_SLICE:
             // スライスは境界を正規化した `__slice__` 呼び出しへ
-            // 書き換わる（step 85）
+            // 書き換わる
             result = check_slice(node, my_expected);
             break;
         case ND_FSTR:
             // f-string は `__str__` 変換と str の `+` の連鎖へ
-            // 書き換わる（step 93）
+            // 書き換わる
             result = check_fstr(node);
             break;
         case ND_SAFEIDX: {
-            // 安全添え字の単独形は「全段とも範囲内か」の bool
-            // （step 81）。比較の被演算子の形は check_binop が
+            // 安全添え字の単独形は「全段とも範囲内か」の bool。
+            //比較の被演算子の形は check_binop が
             // 先回りして check_safe_cmp で処理する
             Node* guard;
             Node* value;
@@ -10565,7 +10557,7 @@ Type* check_node(Node* node) {
             result = &ty_int;
             break;
         case ND_UNPACK_LEN:
-            // 分解代入の配列長チェック（step 156）: 配列を検査する
+            // 分解代入の配列長チェック: 配列を検査する
             // だけの文。値は使われない
             check_node(node->left_child);
             result = &ty_int;
@@ -10574,7 +10566,7 @@ Type* check_node(Node* node) {
             for (Node* cur = node->body; cur; cur = cur->next) {
                 check_node(cur);
             }
-            // 値を持つ合成ブロック（step 108 / 118 / 119 の書き換え
+            // 値を持つ合成ブロック（書き戻し・融合・射影の書き換え
             // 等）は型を記録してある。再検査の文脈（添え字の基底
             // として代入側から辿られる等）でもその型を返す。
             // パース由来の文ブロックは型が付いていないため従来どおり
@@ -10587,9 +10579,9 @@ Type* check_node(Node* node) {
             break;
         case ND_IF: {
             check_node(node->cond);
-            // 条件は真理値として解釈する（step 79）
+            // 条件は真理値として解釈する
             node->cond = boolify(node->cond, node->cond->type);
-            // 初期化前捕捉の検査（step 170）: 分岐の中でだけ代入
+            // 初期化前捕捉の検査: 分岐の中でだけ代入
             // される変数は、合流点では初期化済みにしない。戻らない
             // 腕がある場合は、残りの腕の状態が合流点の状態になる
             bool* pre = tc_assigned_snapshot();
@@ -10619,7 +10611,7 @@ Type* check_node(Node* node) {
             check_node(node->cond);
             node->cond = boolify(node->cond, node->cond->type);
             // 本体は1回も動かないかもしれないため、本体の中の代入は
-            // ループの後では初期化済みにしない（step 170）。条件の
+            // ループの後では初期化済みにしない。条件の
             // 中の代入は少なくとも1回評価されるため残す
             bool* pre = tc_assigned_snapshot();
             tc_loop_depth++;
@@ -10630,8 +10622,8 @@ Type* check_node(Node* node) {
         }
         case ND_FOR: {
             // ループ変数（と分解の葉）は本体の中で初期化済み。
-            // 本体の中の代入は、反復が空かもしれないため後へ残さない
-            // （step 170）。反復対象の式の代入は1回評価されるため、
+            // 本体の中の代入は、反復が空かもしれないため後へ残さない。
+            //反復対象の式の代入は1回評価されるため、
             // 単純な代入形だけ後へ残す
             bool* pre = tc_assigned_snapshot();
             tc_mark_assigned_target(node->left_child);
@@ -10651,7 +10643,7 @@ Type* check_node(Node* node) {
         }
         case ND_BREAK:
         case ND_CONTINUE: {
-            // 深さの検証（step 137）: ループの外では使えず、深さは
+            // 深さの検証: ループの外では使えず、深さは
             // その時点の入れ子段数までに限る。関数の境界では
             // tc_loop_depth が 0 に戻っているため、外側のループへは
             // 結びつかない
@@ -10821,12 +10813,7 @@ static bool check_init_stmts(Node* stmt, Class* klass, bool* assigned, int nfiel
     return false;
 }
 
-// 関数本体を検査する（typecheck の各段で共通の手順）
-// 本体の検査終了時点で Drop の候補（配列型の引数と名前付きローカル）
-// を fn へ控える。local_types と定義一覧がこの関数のものを指して
-// いる間に呼ぶこと。汚染判定と終了時ドロップ一覧の確定は後段解析
-// （drop_analysis）が行う
-// ---- ブロックスコープのドロップ候補（step 102） ----
+// ---- ブロックスコープのドロップ候補 ----
 // 本体の全ノードを1回ずつ辿り、コールバックを呼ぶ汎用の歩行。
 // next の鎖は反復で辿り、再帰は子フィールドだけに使う
 typedef struct VisSet VisSet;
@@ -10877,7 +10864,7 @@ void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx) {
     free(vs.items);
 }
 
-// step 173: インライン対象タプルを返す呼び出し（通常関数・メソッド・
+// インライン対象タプルを返す呼び出し（通常関数・メソッド・
 // 0引数メソッド・関数値/ラムダ）に、呼び出し側の受け皿となるフレーム上の
 // 一時領域（temp_offset）を割り当てる。前方参照や未注釈再帰などで
 // 呼び出し元の式が型不明のまま検査された場合は割り当てず、codegen 側の
@@ -10933,7 +10920,7 @@ static void alloc_inline_call_temps(Node* n) {
     alloc_inline_call_temps(n->next);
 }
 
-// step 173 fix P1: 検査完了時点の local_types を参照し、型確定前に
+// 検査完了時点の local_types を参照し、型確定前に
 // TY_UNKNOWN（または未知要素を含む型）で参照されたローカル変数が
 // インライン対象タプルを含む型（fn(...) -> (int, int) や [(int, int)] 等）に
 // 確定している経路を捕捉する
@@ -11006,7 +10993,7 @@ static void validate_unknown_local_reads(Node* n) {
     validate_unknown_local_reads(n->next);
 }
 
-// step 162 / step 173: ローカル・一時スロット・インライン対象タプル引数の
+// ローカル・一時スロット・インライン対象タプル引数の
 // うちインライン対象タプル型のものへ、成分ワード分の拡張領域を確保する。
 // 元の1ワードスロットには拡張領域のアドレスが入る（codegen のプロローグが
 // ローカルは 0 初期化、引数は呼び出し側の領域からワード複写する）。
@@ -11046,7 +11033,7 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
         if (slot < 0 || slot >= 1024) {
             continue;
         }
-        // 借用引数（step 106）: 引数スロットは所有でないため候補に
+        // 借用引数: 引数スロットは所有でないため候補に
         // しない（通常は引数はスコープ変数にならないが、念のため）
         if (fn && slot >= 1 && slot - 1 < fn->nparams && slot - 1 < 6
                 && fn->param_borrow[slot - 1] != BORROW_NONE) {
@@ -11064,6 +11051,10 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
     }
 }
 
+// 本体の検査終了時点で Drop の候補（配列型の引数と名前付きローカル）
+// を fn へ控える。local_types と定義一覧がこの関数のものを指して
+// いる間に呼ぶこと。汚染判定と終了時ドロップ一覧の確定は後段解析
+// （drop_analysis）が行う
 static void snapshot_drop_candidates(Function* fn) {
     fn->drop_cands = NULL;
     // 引数: プロローグの束縛コピーで呼び出しが所有権を持つ。
@@ -11072,7 +11063,7 @@ static void snapshot_drop_candidates(Function* fn) {
         if (fn->klass && i == 0) {
             continue;
         }
-        // 借用引数（step 106）: 呼び出し側の所有物なので解放しない。
+        // 借用引数: 呼び出し側の所有物なので解放しない。
         // ドロップ候補から外すことで、終了時ドロップ・付け替え
         // ドロップ・ムーブ元の全てから外れる
         if (fn->param_borrow[i] != BORROW_NONE) {
@@ -11096,7 +11087,7 @@ static void snapshot_drop_candidates(Function* fn) {
         if (slot < 0 || slot >= 1024) {
             continue;
         }
-        // 借用引数（step 106）: 引数スロットは所有でない
+        // 借用引数: 引数スロットは所有でない
         if (slot >= 1 && slot - 1 < fn->nparams && slot - 1 < 6
                 && fn->param_borrow[slot - 1] != BORROW_NONE) {
             continue;
@@ -11121,11 +11112,11 @@ static void snapshot_drop_candidates(Function* fn) {
         dv->next = fn->drop_cands;
         fn->drop_cands = dv;
     }
-    // ブロックで作られた変数のドロップ候補も集める（step 102）
+    // ブロックで作られた変数のドロップ候補も集める
     walk_scope_nodes(fn->body, collect_scope_cand_node, fn);
 }
 
-// step 176: prelude の int.__str__ の先頭は共有ゼロ文字列の早期 return。
+// prelude の int.__str__ の先頭は共有ゼロ文字列の早期 return。
 // 利用者定義の str が str(r) の解決先になる場合は従来の本体を使う。
 static void lower_prelude_int_str(Function* fn) {
     if (!fn->from_prelude || !fn->klass || fn->klass != find_class("int", 3)
@@ -11151,7 +11142,7 @@ static void lower_prelude_int_str(Function* fn) {
     fn->body->next = ret;
 }
 
-// step 198 / 207: 要素比較がバイト列の等値と一致する prelude の [char] / [int] 版。
+// 要素比較がバイト列の等値と一致する prelude の [char] / [int] 版。
 static void lower_prelude_array_eq(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY
@@ -11190,7 +11181,7 @@ static void lower_prelude_array_eq(Function* fn) {
     fn->body = ret;
 }
 
-// step 219: 標準 [int] の == はスカラーの整数比較に解決される。
+// 標準 [int] の == はスカラーの整数比較に解決される。
 static void lower_prelude_int_array_count(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
@@ -11224,7 +11215,7 @@ static void lower_prelude_int_array_count(Function* fn) {
     fn->body = ret;
 }
 
-// step 222: 先頭要素の添え字検査と診断位置を保ち、残りを直接走査する。
+// 先頭要素の添え字検査と診断位置を保ち、残りを直接走査する。
 static void lower_prelude_int_array_max(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
@@ -11252,7 +11243,7 @@ static void lower_prelude_int_array_max(Function* fn) {
     fn->body = ret;
 }
 
-// step 202 / 213: prelude の str.find / str.__lt__ に文字配列を渡す。
+// prelude の str.find / str.__lt__ に文字配列を渡す。
 static void lower_prelude_str_pair(Function* fn) {
     if (!fn->from_prelude || !fn->klass
             || fn->klass != find_class("str", 3) || fn->nparams != 2 || !fn->body) {
@@ -11292,7 +11283,7 @@ static void lower_prelude_str_pair(Function* fn) {
     fn->body = ret;
 }
 
-// step 214: 呼び出し解決はそのままに、標準の出力ループだけを置き換える。
+// 呼び出し解決はそのままに、標準の出力ループだけを置き換える。
 static void lower_prelude_print_str(Function* fn) {
     if (!fn->from_prelude || fn->klass || fn->nparams != 1
             || fn->len != 9 || memcmp(fn->name, "print_str", 9) || !fn->body
@@ -11315,7 +11306,7 @@ static void lower_prelude_print_str(Function* fn) {
     fn->body = call;
 }
 
-// step 218: 標準の str(out) が呼ばれる場合だけ結果を直接構築する。
+// 標準の str(out) が呼ばれる場合だけ結果を直接構築する。
 static void lower_prelude_str_upper(Function* fn) {
     if (!fn->from_prelude || !fn->klass
             || fn->klass != find_class("str", 3) || fn->nparams != 1
@@ -11351,7 +11342,7 @@ static void check_function_body(Function* fn) {
     lower_prelude_str_pair(fn);
     fn->tc_in_progress = true;
     lower_prelude_int_str(fn);
-    // 戻り経路は検査前の元の AST で判定する（step 170）
+    // 戻り経路は検査前の元の AST で判定する
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);
     memset(local_types, 0, sizeof(local_types));
@@ -11362,9 +11353,9 @@ static void check_function_body(Function* fn) {
     current_return = fn->return_type;
     current_bare_return = false;
     current_valued_return = false;
-    // 借用引数の実体化用の一時スロット（step 106）
+    // 借用引数の実体化用の一時スロット
     fn->tc_temp_next = layout_next_frame_offset(fn->stack_size);
-    // 借用は配列型の引数だけ（step 106）。構文上の注釈は parse で
+    // 借用は配列型の引数だけ。構文上の注釈は parse で
     // 止めているが、ジェネリクス実体化で型引数がクラスに化ける
     // 場合があるため、ここでも実体化後の型で止める
     for (int i = 0; i < fn->nparams && i < 6; i++) {
@@ -11389,7 +11380,7 @@ static void check_function_body(Function* fn) {
         !memcmp(fn->name, "__init__", 8);
     if (fn->lambda_expr_body && fn->body && fn->body->kind == ND_RETURN
             && fn->body->left_child && !fn->body->next) {
-        // step 171: `=> 式` とプレースホルダラムダの式本体。
+        // `=> 式` とプレースホルダラムダの式本体。
         // void 呼び出しが本体なら void ラムダとし、非 void 式は値を返す
         Node* ret_node = fn->body;
         expected_type = current_return && current_return->kind != TY_VOID
@@ -11427,7 +11418,7 @@ static void check_function_body(Function* fn) {
         }
     } else {
         for (Node** link = &fn->body; *link; link = &(*link)->next) {
-            // 暗黙リターンは廃止（step 140）: 末尾の式文はただの文として
+            // 暗黙リターンは廃止: 末尾の式文はただの文として
             // 評価され、戻り値にはならない
             check_node(*link);
         }
@@ -11437,12 +11428,12 @@ static void check_function_body(Function* fn) {
         int max_off = fn->tc_temp_next - layout_word_bytes();
         fn->stack_size = layout_align_frame_bytes(max_off);
     }
-    // 戻り経路検査（step 170）: 非 void の関数は全経路で返すこと。
+    // 戻り経路検査: 非 void の関数は全経路で返すこと。
     // main / __init__ / 入口関数は check_return_path 側で除外する
     check_return_path(fn, body_falls, tail_expr, current_valued_return,
         fn->body ? fn->body->tok : NULL);
     // 明示 return で戻り型が決まらなかった関数は void として確定
-    // させる（step 140）。main（末尾落ちは 0 を返す決まり）と
+    // させる。main（末尾落ちは 0 を返す決まり）と
     // __init__（戻り値は構築されるインスタンス）は対象外。
     // 型不明の値あり return がある関数（引数をそのまま返す等）は
     // 従来どおり未確定のままにする
@@ -11502,7 +11493,7 @@ void tc_collect_synthesized_defs(Function* wrapper) {
     }
 }
 
-// step 173 fix P1: 全関数の本体検査完了後に、戻り型未確定のまま
+// 全関数の本体検査完了後に、戻り型未確定のまま
 // インライン対象タプル返し関数へ到達しうる経路（自己再帰の関数参照、
 // 相互再帰・memo def 等で未確定のまま残った関数値返し呼び出し、
 // 型確定前のグローバル参照）をコンパイルエラーで捕捉する
@@ -11592,7 +11583,7 @@ static void validate_inline_unknown_paths(Function* prog) {
     }
 }
 
-// step 206: 本体直下の初期化が先行し、初期化と呼び出し以外に
+// 本体直下の初期化が先行し、初期化と呼び出し以外に
 // スロットの用途がない場合に限る。フィールドではレシーバ全体に
 // この条件を課し、構築以降の書き換え・別名化を排除する。
 typedef struct {
@@ -11733,12 +11724,12 @@ static void analyze_vcall_bindings(Function* fn) {
 
 void typecheck(Function* prog) {
     functions = prog;
-    // step 164: 区間和の使用有無はコンパイル単位ごとに数え直す
+    // 区間和の使用有無はコンパイル単位ごとに数え直す
     spell_rangesum_used = false;
-    // memo def（step 163）の分解。再定義検査より前に行い、ラッパーが
+    // memo defの分解。再定義検査より前に行い、ラッパーが
     // 元の名前・署名で検査対象になるようにする
     memo_transform(prog);
-    // 同名・同じ引数シグネチャの再定義を止める（step 91）。実体化で
+    // 同名・同じ引数シグネチャの再定義を止める。実体化で
     // 複製が増える前に、連結済みの定義だけを対象に走査する
     check_redefinitions();
     // 定義収集の状態はコンパイル単位ごとに作り直す（同一プロセスで
@@ -11759,7 +11750,7 @@ void typecheck(Function* prog) {
         free(d);
     }
     reset_borrow_vars();
-    // 未定義変数の検出（step 79）に備え、先に全関数の代入を集める。
+    // 未定義変数の検出に備え、先に全関数の代入を集める。
     // グローバルはプログラム全体が対象（前方参照を許すため）
     for (Function* fn = prog; fn; fn = fn->next) {
         ensure_defs(fn);
@@ -11781,13 +11772,13 @@ void typecheck(Function* prog) {
         }
         if (fn->klass && fn->klass->origin) {
             // ジェネリクスの実体化メソッドは後段で、呼び出されたもの
-            // だけを検査する（step 83）。実体化したクラスの全メソッドを
+            // だけを検査する。実体化したクラスの全メソッドを
             // 一律に検査すると、使わないメソッドが要求する dunder
             // （例: 配列の sort が要求する要素型の `__lt__`）の不足が、
             // 無関係なメソッドの呼び出しまで失敗させてしまうため
             continue;
         }
-        // memo def（step 163）: ラッパーの本体は、実装の本体を検査して
+        // memo def: ラッパーの本体は、実装の本体を検査して
         // 戻り型が確定してから合成する。実装は直後に並んでいるため、
         // この順序で検査すると次周では検査済みとして飛ばせる
         Function* memo_impl = memo_pending_impl(fn);
@@ -11827,10 +11818,9 @@ void typecheck(Function* prog) {
             continue;
         }
         // 実体化クローンのうち一度も呼ばれず本体が検査されなかった
-        // `__init__` は対象外（step 83 の遅延検査の割り切りと同じ。
+        // `__init__` は対象外（遅延検査の割り切り。
         // 未検査の本体では ND_MEMBER の offset が確定しておらず、
-        // 流れ解析が代入を見落として誤った未初期化エラーになる。
-        // step 98 と step 99 で独立に表面化した）
+        // 流れ解析が代入を見落として誤った未初期化エラーになる）。
         if (fn->klass && fn->klass->origin && !fn->tc_done) {
             continue;
         }
@@ -11838,17 +11828,17 @@ void typecheck(Function* prog) {
             check_init(fn);
         }
     }
-    // step 173 fix P1: 全関数の戻り型・グローバル型確定後に、型不明のまま
+    // 全関数の戻り型・グローバル型確定後に、型不明のまま
     // インライン対象タプル返し関数へ到達する経路を捕捉する
     validate_inline_unknown_paths(prog);
-    // ループ変数の値域証明（step 115）: 範囲ループのメタデータと
+    // ループ変数の値域証明: 範囲ループのメタデータと
     // 本体全体の流れが要るため、本体検査が全て終わったこの時点で
     // 行う（Drop の後段解析より前。idx_trusted の印は codegen が読む）
     range_proof_analysis(prog);
-    // Drop（step 101）の後段解析: エスケープ要約・汚染判定・解放の
+    // Dropの後段解析: エスケープ要約・汚染判定・解放の
     // 注釈付け。本体検査が全て終わったこの時点でだけ可能
     drop_analysis(prog);
-    // クラスインスタンスの生成管理（step 125）: 要約（returns_owned
+    // クラスインスタンスの生成管理: 要約（returns_owned
     // 含む）と汚染集合が確定した後に、保持変数の所有フラグと
     // 解放の注釈を付ける
     gen_analysis(prog);

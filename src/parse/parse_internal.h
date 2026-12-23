@@ -7,7 +7,7 @@ void expect(char* symbol);
 Token* consume_ident();
 Node* reserve_string(Token* source, Token* chars);
 Node* reserve_fixed_string(Token* tok, const char* text, int len, bool synthetic_array_tok);
-// 固定文字列のリテラルノード（step 157 で typecheck からも使う）
+// 固定文字列のリテラルノード（typecheck からも使う）
 Node* make_fixed_str_literal(Token* tok, const char* text, int len);
 Node* create_ident_node(Token* tok);
 Node* bind_target_node(Node* node);
@@ -18,7 +18,7 @@ long expect_number();
 Node* create_binary_operation_node(BinOp kind, Node* left_child, Node* right_child);
 void register_array(int array_len);
 void register_any();
-// ループ分解の対象（step 159、parse.c）。内包表記（expr.c）と共有する
+// ループ分解の対象（parse.c）。内包表記（expr.c）と共有する
 Token* scan_loop_target_list(Token* t);
 Node* parse_loop_targets();
 void collect_loop_target_leaves(Node* t, Node*** arr, int* n, int* cap);
@@ -26,7 +26,7 @@ Node* reserve_loop_unpack(Node* targets, int hidden_offset, Token* tok);
 LVar* register_lvar(Token* tok);
 void note_top_all_locals();
 // トップレベル文の解析中かどうか（parse.c）。内包表記の解析では
-// ループ変数をグローバルにしないため一時的に落とす（step 95）
+// ループ変数をグローバルにしないため一時的に落とす
 extern bool is_top_level;
 
 // expr.c
@@ -45,14 +45,14 @@ Node* parse_input_count_brackets();
 Type* parse_type();
 Type* parse_return_type();
 // 式の括弧・角括弧の入れ子深さ。0 の場所では改行をまたいで式を
-// 継続しない（step 55）。parse.c の if/while 条件括弧からも増減する
+// 継続しない。parse.c の if/while 条件括弧からも増減する
 extern int expr_depth;
 extern int comp_filter_depth;
 // for の頭の式を読んでいる間は真。その間、型注釈の `:` は
 // suite の `:` と競合するため、「型 = 」と続く場合だけ注釈にする
 extern bool suppress_anno;
 
-// step 171: `=>:` スイート本体ラムダを許可する文脈。初版では
+// `=>:` スイート本体ラムダを許可する文脈。初版では
 // 代入右辺・return・文末尾（SUITE_CTX_STMT）に絞り、呼び出し引数
 // （SUITE_CTX_CALL_ARG）では変数への代入へ切り出す案内エラーを出す
 typedef enum {

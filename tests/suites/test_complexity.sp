@@ -115,7 +115,7 @@ def capture(ro a: [int]) -> fn() -> int:
 def print_scalars():
     print(1, 2)
 
-# step 243 phase 1: call-site substitution and returned sizes.
+# call-site substitution and returned sizes.
 def sum_ro(ro a: [int]) -> int:
     return a.sum()
 

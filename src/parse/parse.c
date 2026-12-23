@@ -145,7 +145,7 @@ static LVar* find_gvar(Token* tok);
 
 // 名前が現在のスコープで束縛済みか（ローカル・捕捉可能な外側の変数・
 // グローバル・関数名のいずれかに解決されるか）。`x -> 式` の振り分けに
-// 使う（step 66）: 束縛済みなら矢印演算子、未束縛ならラムダの引数名。
+// 使う: 束縛済みなら矢印演算子、未束縛ならラムダの引数名。
 // 束縛の構造はパーサの名前表がそのまま型検査の使うものなので、
 // 振り分けはここで決めてよい（型による push/pop/比較の解決は typecheck）
 bool ident_is_bound(Token* tok) {
@@ -259,7 +259,7 @@ static void note_top_used(int offset, int array_len) {
     }
 }
 
-// ---- ブロックスコープ（step 102） ----
+// ---- ブロックスコープ ----
 // 変数のスコープをブロック単位にする。ブロックの解析に入るときに
 // locals の先頭を控え（scope_begin）、出るときに復元する
 // （scope_end_collect）。復元された変数は名前解決から消えるが、
@@ -343,7 +343,7 @@ LVar* register_lvar(Token* tok) {
 }
 
 // トップレベル文の解析で is_top_level を落とした区間（内包表記の
-// 解析中、step 95）に登録されたスロットは note_top_used を通らない。
+// 解析中）に登録されたスロットは note_top_used を通らない。
 // その区間が終わった後に locals 全体をフレーム使用量へ反映し直す
 void note_top_all_locals() {
     if (!is_top_level) {
@@ -365,7 +365,7 @@ static void register_gvar(Token* tok) {
 void register_array(int array_len) {
     register_any();
     // フレーム上のリテラルは、要素と長さに加えて容量（cap）の置き場所も
-    // 1スロット余分に取る（step 65: ブロックは [cap][len][要素...]）
+    // 1スロット余分に取る（ブロックは [cap][len][要素...]）
     locals->array_len = array_len + 1;
     if (locals_hw < layout_frame_offset_after(locals->offset, array_len + 2)) {
         locals_hw = layout_frame_offset_after(locals->offset, array_len + 2);
@@ -484,7 +484,7 @@ Node* bind_target_node(Node* node) {
     return node;
 }
 
-// 文字列リテラルの共有レジストリ（step 104）: 同じバイト列の
+// 文字列リテラルの共有レジストリ: 同じバイト列の
 // リテラルは、評価のたびに作り直さず、プログラム開始時に用意
 // した共有 str インスタンスを使い回す。ID は1始まりで、codegen
 // が ID 順に静的な実体を出す
@@ -555,7 +555,7 @@ static Node* stmt_while(Token* kw);
 static Node* stmt_for(Token* kw);
 static Node* make_for_iter(Token* var, Node* init, Token* kw);
 static Node* make_for_count(Node* count, Token* kw);
-// ループ分解（step 159）。対象リストの先読み・読み取り・分解代入文の
+// ループ分解。対象リストの先読み・読み取り・分解代入文の
 // 合成は内包表記（expr.c）と共有するため parse_internal.h にも宣言する
 static bool loop_unpack_ahead(bool at_form);
 static Node* make_for_unpack(Node* targets, Node* init, Token* kw);
@@ -565,12 +565,12 @@ static Node* header_expr();
 static Node* parallel_header_expr();
 static Node* cond_expr();
 
-// step 171: 1行形 `=>:` スイート本体が末尾の `;` を消費済みである印
+// 1行形 `=>:` スイート本体が末尾の `;` を消費済みである印
 static bool suite_lambda_ended = false;
 
 // 文（やフィールド）の終わり。`;` があれば消費する。なければ、次の
 // トークンが改行の後か、`}` か、ファイル末尾でなければならない
-// （step 55: `;` は省略できるが、その場合は改行が区切りになる）
+// （`;` は省略できるが、その場合は改行が区切りになる）
 static void expect_stmt_end(const char* subject) {
     if (suite_lambda_ended) {
         suite_lambda_ended = false;
@@ -612,7 +612,7 @@ Node* make_fixed_str_literal(Token* tok, const char* text, int len) {
     return desugar_string(reserve_fixed_string(tok, text, len, false));
 }
 
-// そのトークンから式が始められるか（step 146）。`<<` の複数値形で、
+// そのトークンから式が始められるか。`<<` の複数値形で、
 // 1つの値を読み終えた後に「同じ行の次の値が続くか」の判定に使う。
 // 文のキーワード（return / if / else 等）は式を始められないため、
 // そちらに当たった場合は従来どおり文終端のエラーになる
@@ -678,7 +678,7 @@ static void reject_old_put(Token* start) {
     }
 }
 
-// そのトークンが print のオプション（`名前=式`、step 151）の開始か。
+// そのトークンが print のオプション（`名前=式`）の開始か。
 // 識別子の直後に単独の `=` が続く並びだけが対象（`==` は含まない）。
 // `<<` の継続パースと print の引数リスト（expr.c）で判定を揃える
 static bool print_option_ahead(Token* t) {
@@ -1118,7 +1118,7 @@ static Node* stmt_input(Token* start, int mode) {
     return stmt;
 }
 
-// break / continue の深さ（step 137）: 数字トークンを深さとして
+// break / continue の深さ: 数字トークンを深さとして
 // 読む。1未満はその場でエラーにする（0 は Node の「未設定」と
 // 区別できないため、ここで止める）。大きすぎる値は丸める
 // （入れ子の上限は型検査が判定する）
@@ -1172,7 +1172,7 @@ static Node* stmt() {
     } else if (consume_keyword(KW_RETURN)) {
         return stmt_return(start);
     } else if (consume("<-")) {
-        // 文頭の `<-` は return の糖衣（step 136）。`<` と `-` で
+        // 文頭の `<-` は return の糖衣。`<` と `-` で
         // 「値を呼び出し側へ送り返す」矢印。矢印形そのもの
         // （`a <- x` の append／pop）は必ず左辺を持つ式なので、
         // 文の先頭に `<-` が来る形は従来は構文エラーであり、
@@ -1182,7 +1182,7 @@ static Node* stmt() {
     } else if (consume_keyword(KW_IF)) {
         return stmt_if(start);
     } else if (consume("?")) {
-        // 文頭の `?` は if の糖衣（step 73）。条件・ブロック・elif /
+        // 文頭の `?` は if の糖衣。条件・ブロック・elif /
         // else の連鎖まで通常の if 文と同一（stmt_if をそのまま使う）。
         // `?` が使えるのは文の頭だけで、式の中では定義しない
         return stmt_if(start);
@@ -1197,7 +1197,7 @@ static Node* stmt() {
                        && (token->next->next->str[0] == ';' || token->next->next->str[0] == '}'))
                    || token->next->next->line > token->next->line)) {
         // `!!` の直後が文の終わり（`;`・改行・`}`・ファイル末尾）なら
-        // exit() の糖衣（step 138）。exit() 呼び出しと全く同じノードを
+        // exit() の糖衣。exit() 呼び出しと全く同じノードを
         // 作るため、同名の利用者定義があればそちらが優先される扱いまで
         // 含めて exit() と等価になる。`!!式` は not の二重適用の式文
         // として従来どおり扱う（直後が文の終わりでないため、ここには
@@ -1210,7 +1210,7 @@ static Node* stmt() {
         return node;
     } else if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '!'
                && token->next->kind == TK_NUM && token->next->str == token->str + 1) {
-        // `!N` は break N の糖衣（step 137）。数字が記号に隣接して
+        // `!N` は break N の糖衣。数字が記号に隣接して
         // いる場合だけ深さとして読む。`! 2`（空白あり）は従来どおり
         // 単項 `!` の式文として扱い、この分岐には入らない
         consume("!");
@@ -1236,7 +1236,7 @@ static Node* stmt() {
         // `^` は continue の省略形（式の先頭には現れないため曖昧さはない）
         Node* node = create_node(ND_CONTINUE);
         node->tok = start;
-        // `^N` は continue N の糖衣（step 137）。数字が記号に隣接
+        // `^N` は continue N の糖衣。数字が記号に隣接
         // している場合だけ深さとして読む（`^ 2` は従来どおり
         // 文末チェックでエラーになる）
         if (token->kind == TK_NUM && token->prev && token->str == token->prev->str + 1) {
@@ -1250,9 +1250,8 @@ static Node* stmt() {
                 && token->str[0] == '@'
                 && token->prev && token->str == token->prev->str + 1
                 && marker_end_follows(token->prev, token->next)) {
-            // 単独の @@ はトップレベルのマーカー専用（step 155）。
+            // 単独の @@ はトップレベルのマーカー専用。
             // それ以外の場所ではマーカーにならないことを明示する
-            // （Luna レビューでの指摘）
             error_at(token_start(start), token_end(start),
                      "`@@`マーカーはトップレベルにだけ書けます");
             token = token->next;
@@ -1261,7 +1260,7 @@ static Node* stmt() {
             return node;
         }
         if (consume("?")) {
-            // `@? 条件` は while の糖衣（step 80）。`@ x` が「x 回／x の
+            // `@? 条件` は while の糖衣。`@ x` が「x 回／x の
             // 反復」の意味を持つため、条件ループには条件の印 `?` を足して
             // 判別できるようにした。読み方・本体・エラーは通常の while と
             // 完全に同じ（stmt_while をそのまま使う）
@@ -1276,7 +1275,7 @@ static Node* stmt() {
         }
         return make_for_count(header_expr(), start);
     } else if (loop_unpack_ahead(true)) {
-        // ループ分解の糖衣形（step 159）: `idx, val @ upd:`。
+        // ループ分解の糖衣形: `idx, val @ upd:`。
         // 対象リストの直後が `@` の場合だけが対象で、`a, b = ...`
         // の多重代入とは直後の記号で区別できる
         Node* targets = parse_loop_targets();
@@ -1287,9 +1286,9 @@ static Node* stmt() {
         consume("@");
         return make_for_iter(var, header_expr(), start);
     } else if (consume("<<")) {
-        // 出力の省略形: << 式（print と同じ）。step 146: 同じ行に式を
+        // 出力の省略形: << 式（print と同じ）。同じ行に式を
         // 続けると、空白区切りで複数の値を出力する
-        // （print(f"{a} {b}") と同じ出力）。step 151: 値の後に
+        // （print(f"{a} {b}") と同じ出力）。値の後に
         // `sep=式` / `end=式` のオプション（print の名前つき引数と
         // 同じ形）を書ける。オプションがある場合は値を個別の引数
         // として残し、解釈は型検査に任せる
@@ -1358,7 +1357,7 @@ static Node* stmt() {
                    || (token->next->kind == TK_SYMBOL && token->next->len == 1
                        && (token->next->str[0] == ';' || token->next->str[0] == '}'))
                    || token->next->line > token->line)) {
-        // 文頭の単独の `Y` / `N` は Yes / No 出力の糖衣（step 154）。
+        // 文頭の単独の `Y` / `N` は Yes / No 出力の糖衣。
         // 直後が文の終わり（`;`・改行・`}`・ファイル末尾）の場合だけ
         // が対象で、`<< "Yes"` / `<< "No"` と全く同じノード（print
         // への文字列リテラル渡し）を作る。それ以外（`Y = 5`、`<< Y`、
@@ -1396,7 +1395,7 @@ static Node* stmt() {
     } else if (consume_keyword(KW_BREAK)) {
         Node* node = create_node(ND_BREAK);
         node->tok = start;
-        // `break N`（step 137）: 同じ行の整数リテラルを深さとして読む
+        // `break N`: 同じ行の整数リテラルを深さとして読む
         node->exit_depth = parse_exit_depth_opt(token->prev);
         expect_stmt_end("文");
         return node;
@@ -1412,7 +1411,7 @@ static Node* stmt() {
         // 単独の TESTCASE が文として現れるのは、トップレベルの
         // マーカー（parse_top_item が先に拾う）だけ。それ以外の場所
         // （関数の中・ブロックの中・本体の中）ではマーカーになら
-        // ないことを明示する（step 155）
+        // ないことを明示する
         error_at(token_start(start), token_end(start),
                  "`TESTCASE`マーカーはトップレベルにだけ書けます");
         token = token->next;
@@ -1439,7 +1438,7 @@ static Node* stmt() {
 // hdr は頭（if/while/for/@ など）のトークンで、suite のインデントが
 // 頭の行より深いことの判定に使う
 static Node* stmt_branch(Token* hdr) {
-    // 分岐の本体はそれ自体が1つのスコープ（step 102）。本体で作られた
+    // 分岐の本体はそれ自体が1つのスコープ。本体で作られた
     // 変数は本体の外では見えない。集めた変数は本体の根ノードへ付ける
     scope_begin();
     Node* node;
@@ -1655,7 +1654,7 @@ static void skip_suite_rest(int suite_indent) {
 // 深いことの判定に使う。
 // INDENT / DEDENT トークンは字句側で出さず、パーサ側でトークンの
 // 行番号と行頭の空白から段を判定する。理由: spell では深さ0でも
-// 演算子の後などで式が改行をまたいで続く（step 55）ため、論理行の
+// 演算子の後などで式が改行をまたいで続くため、論理行の
 // 終わりは字句側だけでは決められず、文の完了を知っている stmt() に
 // 合わせて段を見るほうが既存の書き方を壊さない。振る舞いは
 // Python と同じで、段は suite ごとの再帰で持ち、dedent がどの
@@ -1849,12 +1848,11 @@ static Node* stmt_return(Token* kw) {
     Node* node;
     node = create_node(ND_RETURN);
     node->tok = kw;
-    // 値なし形（step 136 で許可）: 次のトークンが文の終わり
+    // 値なし形: 次のトークンが文の終わり
     // （`;`・`}`・ファイル末尾）か、キーワードと違う行にあれば
     // 値を読まず、left_child を NULL のままにする。値の式は
-    // `return` / `<-` と同じ行で始まる場合に限る（step 140 修正:
-    // 以前は正規形だけがこの行チェックを持たず、改行の先にある
-    // 次の文の式を値として静かに飲み込んでいた。糖衣 `<-` の
+    // `return` / `<-` と同じ行で始まる場合に限る（この行チェックが
+    // 無いと、改行の先にある次の文の式を値として静かに飲み込む。糖衣 `<-` の
     // 判定に揃えた）
     bool bare = token->kind == TK_EOF
         || (token->kind == TK_SYMBOL && token->len == 1
@@ -1871,7 +1869,7 @@ static Node* stmt_return(Token* kw) {
     return node;
 }
 
-// 条件の直後に `:` も `{` も介さず `?` が来たらエラーにする（step 78）。
+// 条件の直後に `:` も `{` も介さず `?` が来たらエラーにする。
 // `if a?[0] == 10:` のような v0 の安全添字のつもりの書き方が、条件を
 // `a` だけにして、残りを入れ子の if 糖衣文として静かに飲み込んで
 // しまうため。コロン形・波括弧形の正当な入れ子（`if c: ? d: ...` や
@@ -1885,7 +1883,7 @@ static void reject_cond_question() {
 }
 
 // for のヘッダ（反復対象・回数）の直後に `[` を伴わない `?` が来たら
-// エラーにする（step 81、reject_cond_question の for 版）。そのまま
+// エラーにする（reject_cond_question の for 版）。そのまま
 // 進むと stmt_branch 経由の stmt() が `?` を文頭の if 糖衣として
 // 飲み込み、ヘッダの意味を静かに変えてしまうため。安全添え字
 // `x@a?[0]` は式として読まれるため、ここには当たらない
@@ -1913,7 +1911,7 @@ static Node* stmt_if(Token* kw) {
         token = token->next;
         node->els = stmt_if(elif_tok);
     } else if (token_is_char(token, '|') && else_attaches_here(token)) {
-        // step 74: `|` は else / elif の糖衣（spell_v0 から移植）。
+        // `|` は else / elif の糖衣（spell_v0 から移植）。
         // 直後がブロック開始（`:` か `{`）なら else、式が続けば elif
         // として読み、キーワード形と完全に同じ意味にする
         Token* pipe_tok = token;
@@ -1937,8 +1935,8 @@ static Node* stmt_while(Token* kw) {
     return node;
 }
 
-// ---- ループ分解の対象（step 159） ----
-// 対象は変数名の葉と括弧グループの木（step 156 の対象ツリーと同じ
+// ---- ループ分解の対象 ----
+// 対象は変数名の葉と括弧グループの木（分解代入の対象ツリーと同じ
 // 形。ただし葉は添え字・フィールドの場所ではなく、ループスコープの
 // 新規ローカルになる名前だけ）。`idx, val @ upd:` /
 // `for idx, val in upd:` / `i, (c, u, v) @ edge.enum:` の形を読む
@@ -2125,7 +2123,7 @@ Node* reserve_loop_unpack(Node* targets, int hidden_offset, Token* tok) {
 
 // ループ分解のループを作る。要素は隠し変数（left_child）で受け、
 // 本体の先頭で対象ツリーへ分解する。葉はループスコープの新規
-// ローカルで、単独ループ変数と同じ借用になる（step 160。成分を
+// ローカルで、単独ループ変数と同じ借用になる（成分を
 // コピーせず借り、葉への代入は要素へ書き戻される。書き戻しの
 // 合成は型検査側。`_` は捨て葉で登録しない）
 static Node* make_for_unpack(Node* targets, Node* init, Token* kw) {
@@ -2192,10 +2190,10 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     LVar* saved_head = locals;
     register_any();
     node->offset = locals->offset;
-    // step 98: 借用モードの添え字スロットも並べて確保しておく
+    // 借用モードの添え字スロットも並べて確保しておく
     register_any();
     node->idx_offset = locals->offset;
-    // step 104: 書き戻しガードが反復対象の場所の動的部分を退避する
+    // 書き戻しガードが反復対象の場所の動的部分を退避する
     // 一時スロット2枠も並べて確保しておく（使うかどうかは typecheck
     // が決める。ND_OPASSIGN の一時置き場と同じ方式）
     register_any();
@@ -2216,7 +2214,7 @@ static Node* make_for_iter(Token* var, Node* init, Token* kw) {
     // suite の中では、行頭の else がこの for の段より浅ければ外側の
     // 文のものなので付けない（else_attaches_here）
     if (else_attaches_here(token) && (consume_keyword(KW_ELSE) || consume("|"))) {
-        // step 74: for...else でも `|` を else として受ける（v0 と同じ）
+        // for...else でも `|` を else として受ける（v0 と同じ）
         register_any();
         node->val = locals->offset;
         node->els = stmt_branch(else_tok);
@@ -2230,7 +2228,7 @@ static Node* make_for_count(Node* count, Token* kw) {
     Node* node = create_node(ND_COUNT_FOR);
     node->tok = kw;
     node->init = count;
-    // 反復スロットと数え上げ変数もループのスコープに属する（step 102）
+    // 反復スロットと数え上げ変数もループのスコープに属する
     LVar* saved_head = locals;
     register_any();
     node->offset = locals->offset;
@@ -2244,7 +2242,7 @@ static Node* make_for_count(Node* count, Token* kw) {
     // suite の中では、行頭の else がこの for の段より浅ければ外側の
     // 文のものなので付けない（else_attaches_here）
     if (else_attaches_here(token) && (consume_keyword(KW_ELSE) || consume("|"))) {
-        // step 74: for...else でも `|` を else として受ける（v0 と同じ）
+        // for...else でも `|` を else として受ける（v0 と同じ）
         register_any();
         node->val = locals->offset;
         node->els = stmt_branch(else_tok);
@@ -2252,7 +2250,7 @@ static Node* make_for_count(Node* count, Token* kw) {
     return node;
 }
 
-// if / elif / while の条件を読む（step 69: 条件の括弧は任意）。
+// if / elif / while の条件を読む（条件の括弧は任意）。
 // 条件は通常の完全な式として読み、終わりはブロックの開始（`{` か
 // `:`）で判断する。括弧形は primary の括弧式としてそのまま読める
 // ため、従来の書き方もそのまま動く。for の頭と同じく、直後の `:`
@@ -2308,7 +2306,7 @@ static Node* parallel_header_expr() {
 
 static Node* stmt_for(Token* kw) {
     if (loop_unpack_ahead(false)) {
-        // ループ分解（step 159）: `for idx, val in upd:`
+        // ループ分解: `for idx, val in upd:`
         Node* targets = parse_loop_targets();
         consume_keyword(KW_IN);
         return make_for_unpack(targets, header_expr(), kw);
@@ -2321,11 +2319,10 @@ static Node* stmt_for(Token* kw) {
     return make_for_count(header_expr(), kw);
 }
 
-// 引数名の前置の借用印（step 106）を読む。印があれば BORROW_* を、
+// 引数名の前置の借用印を読む。印があれば BORROW_* を、
 // 無ければ BORROW_NONE を返す。正規形 `ro` / `rw` は、その後に
 // 引数名（識別子）が続く場合だけ印として扱う（引数名そのものが
-// ro / rw の場合は印にならない）。記号形は `$`（ro、step 149 で
-// `#` から変更）/ `&`（rw）
+// ro / rw の場合は印にならない）。記号形は `$`（ro）/ `&`（rw）
 static int parse_borrow_marker() {
     if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '$') {
         token = token->next;
@@ -2357,7 +2354,7 @@ static int parse_params(Type* param_types[6], int param_borrow[6], Token** param
             Token* ptok = consume_ident();
             if (!ptok) {
                 // 名前の無いパラメータや、リストの途中での EOF。ここで
-                // 止めないと register_lvar が NULL を読んで落ちる（step 87）
+                // 止めないと register_lvar が NULL を読んで落ちる
                 char* actual = token_text(token);
                 if (actual) {
                     error_at(token_start(token), token_end(token), "引数名が必要ですが、%sが見つかりました", actual);
@@ -2375,7 +2372,7 @@ static int parse_params(Type* param_types[6], int param_borrow[6], Token** param
                 if (nparams < 6) {
                     param_types[nparams] = pt;
                 }
-                // 借用は配列型の引数だけ（step 106）。クラス型は
+                // 借用は配列型の引数だけ。クラス型は
                 // 元々参照でコピーが無く、意味を持たないため
                 // ここで止める。型変数・無注釈は、実体化や推論で
                 // 決まるため通す
@@ -2447,7 +2444,7 @@ static Function* function(Class* klass) {
     }
     // フレーム使用量は、スコープで外れた変数も含めた最大値
     // （locals_hw）から求める。リストを辿る従来の方法では、
-    // ブロックを抜けて外れた変数の分が数えられない（step 102）
+    // ブロックを抜けて外れた変数の分が数えられない
     int max_offset = locals_hw > 0 ? locals_hw - layout_word_bytes() : 0;
     func->stack_size = layout_align_frame_bytes(max_offset);
     return func;
@@ -2456,7 +2453,7 @@ static Function* function(Class* klass) {
 static int lambda_counter = 0;
 
 // ラムダ解析の枠（外側スコープの退避と復元）。通常のラムダと
-// プレースホルダラムダ（step 168）で共有する
+// プレースホルダラムダで共有する
 typedef struct LambdaFrame LambdaFrame;
 struct LambdaFrame {
     LambdaParse* lp;
@@ -2476,7 +2473,7 @@ static void lambda_frame_begin(LambdaFrame* frame) {
     frame->saved_top = is_top_level;
     is_top_level = false;
     locals = NULL;
-    // スコープの状態もラムダ専用に切り替える（step 102）
+    // スコープの状態もラムダ専用に切り替える
     frame->saved_hw = locals_hw;
     frame->saved_marks = scope_marks;
     scope_marks = NULL;
@@ -2568,7 +2565,7 @@ static Node* local_def(Token* kw) {
     return node;
 }
 
-// step 171: `=>` ラムダの先読み判定。
+// `=>` ラムダの先読み判定。
 //   1) `識別子 =>`（外側の同名変数が束縛済みでも常にラムダ）
 //   2) `([引数, ...]) [-> 戻り型] =>`（引数注釈・借用印・戻り型注釈可）
 // 戻り型注釈の判定は既知の型構文で照合するため、旧矢印ラムダの
@@ -2736,7 +2733,7 @@ bool lambda_fat_arrow_ahead() {
     return false;
 }
 
-// step 171: `=>` ラムダ（式本体と `=>:` スイート本体）を解析する
+// `=>` ラムダ（式本体と `=>:` スイート本体）を解析する
 Node* parse_fat_lambda(Token* kw) {
     LambdaFrame frame;
     lambda_frame_begin(&frame);
@@ -2802,7 +2799,7 @@ Node* parse_fat_lambda(Token* kw) {
     return node;
 }
 
-// プレースホルダラムダ（step 168）: `_ * 2` や `_1 + _2` のような、
+// プレースホルダラムダ: `_ * 2` や `_1 + _2` のような、
 // プレースホルダを含む式全体をラムダにする。引数は `_1` .. `_arity`
 // で、`_` は `_1` の別名（同じスロットを指す）。引数の型は通常の
 // 名前つきラムダと同じく期待型から決まる。式の読み取りは通常の expr()
@@ -2854,7 +2851,7 @@ static Class* register_class(char* name, int len) {
     } else if (len == 5 && !memcmp(name, "array", 5)) {
         klass->type = array_type(&ty_unknown);
     } else if (len == 11 && !memcmp(name, "__array_ext", 11)) {
-        // step 172: 追加の型変数を持つ配列メソッド（sort_by / sorted_by /
+        // 追加の型変数を持つ配列メソッド（sort_by / sorted_by /
         // min_by / max_by / map）用の内部テンプレート。self は array<T> と
         // 同じく [T] として実体化される
         klass->type = array_type(&ty_unknown);
@@ -2873,7 +2870,7 @@ Class* parsing_klass = NULL;
 static void class_member(Function** cur, Class* klass, int* offset);
 static void class_colon_body(Function** cur, Class* klass, int* offset, Token* hdr);
 
-// ---- 型の別名（step 281） ----
+// ---- 型の別名 ----
 //
 // `type 名前 = 型` で、型に別の名前を付ける。別名は新しい型を作らず、
 // 指す型そのものとして扱う。宣言より前からも使えるよう、program() の
@@ -2995,7 +2992,7 @@ static void alias_decl(void) {
     expect_stmt_end("型の別名");
 }
 
-// ---- 数値の型パラメータ（step 281） ----
+// ---- 数値の型パラメータ ----
 
 bool consume_int_literal(long* val) {
     if (token->kind != TK_NUM) {
@@ -3053,7 +3050,7 @@ static void parse_tparams(Class* klass) {
     expect(">");
 }
 
-// クラス本体の `if`（step 281）。`if N == 3 { z: int; }` のように、
+// クラス本体の `if`。`if N == 3 { z: int; }` のように、
 // 数値の型パラメータの条件でメンバを実体ごとに出し分ける。条件は
 // 各メンバの guard に記録し、実体化（instantiate）が評価する
 static Node* member_guard;
@@ -3230,7 +3227,7 @@ static void class_decl(Function** cur) {
         error_at(token_start(token), token_end(token), "クラス名が必要ですが、%sが見つかりました", token_text(token));
     }
     Class* klass = register_class(tok->str, tok->len);
-    // 同名クラスの再定義はエラー（step 91）。先行スキャンの仮登録では
+    // 同名クラスの再定義はエラー。先行スキャンの仮登録では
     // declared は立たないので、ここで初めて宣言されたものだけが通る。
     // prelude のクラスも宣言済みのため、利用者が同名を再定義しても
     // ここで止まる。最初の宣言が同じソース内にあれば行も併記する
@@ -3327,7 +3324,7 @@ static void class_member(Function** cur, Class* klass, int* offset) {
         (*cur)->guard = member_guard;
         return;
     }
-    // memo def（step 163）はトップレベルの関数だけ。メソッドに付けた
+    // memo defはトップレベルの関数だけ。メソッドに付けた
     // 場合は、フィールド宣言として読み違える前に案内を出す
     // （キャプチャ継続時は通常のメソッドとして読み進める）
     if (token->kind == TK_IDENT && token->len == 4 && !memcmp(token->str, "memo", 4)
@@ -3402,7 +3399,7 @@ static bool token_is_symbol(Token* t, char* symbol) {
     return t->kind == TK_SYMBOL && t->len == len && !memcmp(symbol, t->str, t->len);
 }
 
-// ---- step 155: 複数テストケースのセクション（TESTCASE / @@） ----
+// ---- 複数テストケースのセクション（TESTCASE / @@） ----
 // トップレベルに1回だけ置けるマーカー。以後のトップレベル文は
 // 「ケース本体」として合成関数 __spell_testcase の本体になり、
 // マーカー位置には「入力から T を読み、本体を T 回呼ぶ」駆動文が
@@ -3490,7 +3487,7 @@ static void parse_toplevel_def(Function** cur, bool is_class) {
     scope_marks = saved_marks;
 }
 
-// memo def（step 163）: 現在のトークンが文脈キーワード `memo` で、
+// memo def: 現在のトークンが文脈キーワード `memo` で、
 // 同じ行に `def` か、コロン形の関数定義（`:名前(`）が続く場合だけ
 // 真。`memo` は通常の識別子のままなので、変数・関数名としての
 // `memo` は壊れない。単独の `memo` 文の次の行に def が来る形も、
@@ -3542,7 +3539,7 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     } else if (memo_def_ahead()
             || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)
             || consume(":")) {
-        // memo def（step 163）: `memo` を消費してから通常の関数定義
+        // memo def: `memo` を消費してから通常の関数定義
         // として読み、印だけを付ける。分解は typecheck が行う
         bool is_memo = memo_def_ahead();
         if (is_memo) {
@@ -3571,7 +3568,7 @@ Function* program() {
     locals = NULL;
     scope_reset();
     top_max_offset = 0;
-    // step 155: TESTCASE セクションの状態はプログラムごとに初期化
+    // TESTCASE セクションの状態はプログラムごとに初期化
     tc_active = false;
     tc_body_head.next = NULL;
     tc_body_cur = &tc_body_head;
@@ -3677,7 +3674,7 @@ Function* program() {
         bool saved_anno = suppress_anno;
         int saved_suite = suite_lambda_ctx;
         int saved_ctx_depth = block_ctx_depth;
-        // step 155: TESTCASE 本体の解析中に def / class の項目が失敗
+        // TESTCASE 本体の解析中に def / class の項目が失敗
         // すると、function() の初期化で本体側の hw とスコープ印まで
         // 巻き戻し損なうため、項目の開始時点へ戻せるよう控える
         int saved_hw = locals_hw;
@@ -3727,7 +3724,7 @@ Function* program() {
             tail = f;
         }
     }
-    // step 155: TESTCASE 本体を合成関数として関数チェーンの末尾へ
+    // TESTCASE 本体を合成関数として関数チェーンの末尾へ
     // 足す。戻り型は void として扱う（本体の中の値つき return は
     // `-> void` の関数と同じエラーになる）。フレーム使用量は本体の
     // 解析中に追った最大値（tc_body_hw）から function() と同じ式で
@@ -3774,7 +3771,7 @@ Function* program() {
     init->body = block;
     init->stack_size = layout_align_frame_bytes(top_max_offset);
     if (spell_loading_prelude) {
-        // prelude のトップレベル文は初期化として扱う（step 104）。
+        // prelude のトップレベル文は初期化として扱う。
         // prelude には main が無いため、通常の規則では main に
         // 包まれて利用者の main と衝突してしまう
         init->name = "__spell_prelude_init";
@@ -3791,7 +3788,7 @@ Function* program() {
 }
 
 // 結合済みのプログラム全体に入口（main）が無い場合に、空の main を
-// 足して返す（step 88）。トップレベル文も `def main` も無いプログラ
+// 足して返す。トップレベル文も `def main` も無いプログラ
 // ム（定義だけのファイルや空ファイル）は、入口が無いとリンクできな
 // いため。program() は prelude とユーザーコードで別々に呼ばれるの
 // で、合成は結合後の全体に対して呼び出し側（main.c）が1回だけ行う
@@ -3841,7 +3838,7 @@ Class* find_class(char* name, int len) {
     return NULL;
 }
 
-// 登録済みクラスの一覧の先頭（step 141）。LSP の意味ハイライトが、
+// 登録済みクラスの一覧の先頭。LSP の意味ハイライトが、
 // クラス定義位置とフィールド定義位置を辿るために使う
 Class* spell_all_classes(void) {
     return classes;

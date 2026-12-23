@@ -1,5 +1,5 @@
 === s240-1
-# step 240: 可視性の混在、別インスタンス、ジェネリック、ラムダ、関数型フィールド
+# 可視性の混在、別インスタンス、ジェネリック、ラムダ、関数型フィールド
 --- run noeol
 class Box<T> { private value: T; public _hint: int; extra: int; private op: fn(int) -> int; def __init__(self, v: T) { self.value = v; self._hint = 0; self.extra = 0; self.op = (x: int) => x + 1; } def transfer(self, other: Box<T>) -> int { self.value = other.value; f = () => self.op(self._hint); return f() + other.extra; } } def main() { a = Box(3); b = Box(4); a._hint = 20; b.extra = 21; return a.transfer(b); }
 --- exit 42
@@ -45,13 +45,13 @@ def main() { print(42); }
 --- exit 0
 
 === s76-1
-# step 76: クラス名と同名の変数は値として扱い、比較式を構築と誤認しない
+# クラス名と同名の変数は値として扱い、比較式を構築と誤認しない
 --- run noeol
 class Pair { x: int; def __init__(self, x: int) { self.x = x; } } def main() { Pair = 5; if (Pair < 10 > 3) { return 42; } return 0; }
 --- exit 42
 
 === s78-1
-# step 78: レジスタ名と同名のグローバル変数・関数が壊れない
+# レジスタ名と同名のグローバル変数・関数が壊れない
 --- run noeol
 si = 40; def main() { return si + 2; }
 --- exit 42
@@ -72,14 +72,14 @@ def r8() -> int { return 40; } def main() { f = r8; return f() + 2; }
 --- exit 42
 
 === s83-1
-# step 83: 呼ばれない実体化メソッドの本体エラーは報告されない
+# 呼ばれない実体化メソッドの本体エラーは報告されない
 # （実体化メソッドの遅延検査）
 --- run noeol
 class Wrap<T> { v: T; def __init__(self, v: T) { self.v = v; } def broken(self) -> int { return self.v + "x"; } def get(self) -> T { return self.v; } } def main() { w = Wrap<int>(3); return w.get(); }
 --- exit 3
 
 === s104-1
-# step 104 修正: 利用者が別シグネチャで chr を定義した場合、
+# 利用者が別シグネチャで chr を定義した場合、
 # その呼び出しは利用者側へ解決され、prelude chr の定数範囲
 # チェックは掛からない
 --- run noeol
@@ -87,7 +87,7 @@ def chr(s: str) -> int { return 42; } def main() { return chr("a"); }
 --- exit 42
 
 === s240-10
-# step 240: クラス外の読み取り・代入・関数値呼び出しはフィールド名つきで拒否する
+# クラス外の読み取り・代入・関数値呼び出しはフィールド名つきで拒否する
 --- error noeol
 class Box { private value: int; } def main() { b = Box(); return b.value; }
 --- message
@@ -124,7 +124,7 @@ def main() { q = Deque(); q.n += 1; }
 フィールド`n`はprivate
 
 === s76-2
-# step 76: 構築時の型引数の個数が合わない
+# 構築時の型引数の個数が合わない
 --- error noeol
 def main() { q = Deque<int, int>(); return 0; }
 --- message
@@ -137,16 +137,16 @@ class Pair<A, B> { a: A; b: B; def __init__(self, a: A, b: B) { self.a = a; self
 型引数は2個ですが、1個が指定されています
 
 === s76-4
-# step 76: 明示的な型引数が期待型（注釈）と矛盾する
+# 明示的な型引数が期待型（注釈）と矛盾する
 --- error noeol
 def main() { q: Deque<int> = Deque<str>(); return 0; }
 --- message
 と矛盾します
 
 === s78-5
-# step 78: 条件の直後の `?` は、静かに飲み込まないよう位置つき
-# エラーにする（if / while / elif）。step 81 で安全添え字
-# `a?[0] == 10` が有効な形になったため、ここでは `[` を伴わない
+# 条件の直後の `?` は、静かに飲み込まないよう位置つき
+# エラーにする（if / while / elif）。安全添え字
+# `a?[0] == 10` は有効な形なので、ここでは `[` を伴わない
 # `?`（a? == 10）で拒否そのものを固定する
 --- error noeol
 def main() { a = [10, 20]; if a? == 10: print(1); return 0; }
@@ -160,14 +160,14 @@ def main() { a = [10, 20]; while a? == 10: print(1); return 0; }
 条件の直後に`?`は書けません
 
 === s83-2
-# step 83: 要素型に __lt__ が無い配列の sort は実体化時の型エラー
+# 要素型に __lt__ が無い配列の sort は実体化時の型エラー
 --- error noeol
 class NoLt { v: int; def __init__(self, v: int) { self.v = v; } def __add__(self, o: NoLt) -> NoLt { return NoLt(self.v + o.v); } def __eq__(self, o: NoLt) -> bool { return self.v == o.v; } def __ne__(self, o: NoLt) -> bool { return !(self == o); } def __hash__(self) -> int { return self.v; } def __str__(self) -> str { return self.v.__str__(); } } def main() { a = [NoLt(2), NoLt(1)]; a.sort(); return 0; }
 --- message
 クラス`NoLt`に演算子`<`は定義されていません
 
 === s83-3
-# step 83: 構築された実体化クラスの __init__ 本体は検査される
+# 構築された実体化クラスの __init__ 本体は検査される
 # （遅延検査でも構築経由の呼び出しは拾う）
 --- error noeol
 class Box<T> { v: T; def __init__(self, v: T) { self.v = v / "x"; } } def main() { b = Box<int>(3); return 0; }
@@ -175,14 +175,14 @@ class Box<T> { v: T; def __init__(self, v: T) { self.v = v / "x"; } } def main()
 演算子`/`は使えません
 
 === s83-4
-# step 83: 要素型に __add__ が無い配列の sum は実体化時の型エラー
+# 要素型に __add__ が無い配列の sum は実体化時の型エラー
 --- error noeol
 class NoAdd { v: int; def __init__(self, v: int) { self.v = v; } def __lt__(self, o: NoAdd) -> bool { return self.v < o.v; } def __le__(self, o: NoAdd) -> bool { return self.v <= o.v; } def __eq__(self, o: NoAdd) -> bool { return self.v == o.v; } def __ne__(self, o: NoAdd) -> bool { return !(self == o); } def __hash__(self) -> int { return self.v; } def __str__(self) -> str { return self.v.__str__(); } } def main() { a = [NoAdd(2), NoAdd(1)]; print(a.sum()); return 0; }
 --- message
 クラス`NoAdd`に演算子`+`は定義されていません
 
 === s104-2
-# step 104: str の中身は内部実装（_chars）になり、旧 chars
+# str の中身は内部実装（_chars）になり、旧 chars
 # フィールドへのアクセス自体がエラーになる
 --- error noeol
 def main() { s = "abc"; b = s.chars[0] == "a"; return 0; }
@@ -226,14 +226,14 @@ class A88 { v: int; def __init__(self, v: int) { self.v = v; } } def main() { b 
 `A88`型と`str`型の値に演算子`!=`は使えません
 
 === s104-9
-# step 104: char は単独の型としては使えない（配列の要素としてのみ）
+# char は単独の型としては使えない（配列の要素としてのみ）
 --- error noeol
 def main() { x: char = 65; return 0; }
 --- message
 型`char`は単独では使えません
 
 === s104-10
-# step 104: chr の定数が範囲外ならコンパイルエラー
+# chr の定数が範囲外ならコンパイルエラー
 --- error noeol
 def main() { print(chr(256)); return 0; }
 --- message
@@ -246,7 +246,7 @@ def main() { print(chr(-1)); return 0; }
 `chr`の引数は0〜255の範囲でなければなりません
 
 === s104-12
-# step 104 修正: 定数の判定は +, -, * の畳み込みでも効く
+# 定数の判定は +, -, * の畳み込みでも効く
 --- error noeol
 def main() { print(chr(255 + 1)); return 0; }
 --- message
@@ -259,7 +259,7 @@ def main() { print(chr(1 - 2)); return 0; }
 `chr`の引数は0〜255の範囲でなければなりません
 
 === s104-14
-# step 104: [char] と [int] は別の型（暗黙の相互変換はしない）
+# [char] と [int] は別の型（暗黙の相互変換はしない）
 --- error noeol
 def main() { a: [char] = [65]; b: [int] = a; return 0; }
 --- message-grep
@@ -274,7 +274,7 @@ def main() { g: [[Pos3]] = [[0]] * 3; return 0; }
 変数`g`の型は`\[\[Pos3\]\]`ですが、`\[\[int\]\]`が代入されています
 
 === s104-16
-# step 104 修正: char は配列の要素位置の先頭でだけ許される。
+# char は配列の要素位置の先頭でだけ許される。
 # 深さで判定すると漏れる形（関数型の戻り値・引数注釈・型引数）
 --- error noeol
 def main() { x: [fn() -> char] = []; return 0; }
@@ -294,7 +294,7 @@ class Box<T> { v: T; def __init__(self, v: T) { self.v = v; } } def main() { x: 
 型`char`は単独では使えません
 
 === s104-20
-# step 104 修正: __spell_prelude_init は冪等。利用者コードから
+# __spell_prelude_init は冪等。利用者コードから
 # 明示的に呼び直しても、構築済みの1文字キャッシュ（256枠）が
 # リセットされず、chr / s[i] がそのまま動き続ける
 --- run
@@ -305,7 +305,7 @@ A
 e
 
 === s76-5
-# step 76: 引数なし構築。要素型の既定は int で、push / pop / len /
+# 引数なし構築。要素型の既定は int で、push / pop / len /
 # 反復まで通常の Deque<int> として動く
 --- run
 def main() {
@@ -328,7 +328,7 @@ def main() {
 10
 
 === s76-6
-# step 76: Deque() の引数なし構築。容量の倍増（補ったファクトリが呼ばれる
+# Deque() の引数なし構築。容量の倍増（補ったファクトリが呼ばれる
 # 経路）でも中身が保たれる
 --- run
 def main() {
@@ -350,7 +350,7 @@ def main() {
 2
 
 === s76-7
-# step 76: 構築時の型引数（Deque<str> / Deque<bool>）
+# 構築時の型引数（Deque<str> / Deque<bool>）
 --- run
 def main() {
     q = Deque<str>();
@@ -374,7 +374,7 @@ true
 false
 
 === s76-8
-# step 76: 期待型が効く引数なし構築（関数の引数位置と注釈）
+# 期待型が効く引数なし構築（関数の引数位置と注釈）
 --- run
 def take(q: Deque<str>) -> int {
     q.push_back("in");
@@ -397,7 +397,7 @@ zz
 s2
 
 === s76-9
-# step 76: ユーザー定義ジェネリッククラスでの型引数明示（注釈なし構築）。
+# ユーザー定義ジェネリッククラスでの型引数明示（注釈なし構築）。
 # 入れ子の Deque<Deque<int>> も、ファクトリを渡せば従来どおり構築できる
 --- run
 class Pair<A, B> {
@@ -431,7 +431,7 @@ false
 7
 
 === s76-10
-# step 76: Dict<str, int>(zero_int) を注釈なしで構築できる（型引数の
+# Dict<str, int>(zero_int) を注釈なしで構築できる（型引数の
 # 明示は一般機能）。無いキーの読み取りでは初期値が入る（意味論は不変）
 --- run
 def main() {
@@ -448,7 +448,7 @@ def main() {
 2
 
 === s76-11
-# step 76: ファクトリ形でも、注釈が無ければ要素型の既定 int が効く
+# ファクトリ形でも、注釈が無ければ要素型の既定 int が効く
 --- run
 def main() {
     q = Deque(zero_int);
@@ -461,7 +461,7 @@ def main() {
 7
 
 === s78-7
-# step 78: レジスタ名のグローバル変数を関数内から読み書きする
+# レジスタ名のグローバル変数を関数内から読み書きする
 --- run
 si = 0
 xmm0 = 40
@@ -478,7 +478,7 @@ def main() {
 42
 
 === s78-8
-# step 78: トップレベルの @ ループ変数がレジスタ名（si）でも壊れない
+# トップレベルの @ ループ変数がレジスタ名（si）でも壊れない
 # （利用者が ABC088 D で踏んだ実例の形）
 --- run
 s = ["ab", "cd"]
@@ -489,7 +489,7 @@ ab
 cd
 
 === s78-9
-# step 78: 条件の直後の `?` はエラーになるが、コロン形・波括弧形の
+# 条件の直後の `?` はエラーになるが、コロン形・波括弧形の
 # 正当な入れ子の `?` は動き続ける
 --- run
 def main() {

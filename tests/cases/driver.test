@@ -45,7 +45,7 @@ before
 --- err
 
 === s138-4
-# step 138: exit の引数省略は exit(0)。糖衣 `!!` は exit() と等価で、
+# exit の引数省略は exit(0)。糖衣 `!!` は exit() と等価で、
 # 文の終わり（`;`・改行・`}`）が直後に続く場合だけが対象。出力は
 # リダイレクト（パイプ相当）でもフラッシュされて届くこと
 --- run noeol
@@ -115,7 +115,7 @@ def main() {
 --- err
 
 === s65-3
-# step 65: ランタイムヘルパが作る配列（read_file の文字コード列）にも
+# ランタイムヘルパが作る配列（read_file の文字コード列）にも
 # cap が書かれていて、append で伸ばせること。100回伸ばして中身を確かめる
 --- run noeol
 def main() { ok = write_file("drv_data.txt", "ab"); d = read_file("drv_data.txt"); t = d.text; i = 0; while (i < 100) { t = t + "c"; i = i + 1; } print(t.len); print(t[0]); print(t[101]); return 0; }
@@ -126,7 +126,7 @@ c
 --- err
 
 === s65-4
-# step 65: 読み取り失敗時に返る空配列（ヘルパの失敗経路）への append
+# 読み取り失敗時に返る空配列（ヘルパの失敗経路）への append
 --- run noeol
 def main() { d = read_file("drv_missing.txt"); t = d.text + chr(65); print(t); print(t.len); return 0; }
 --- out
@@ -135,7 +135,7 @@ A
 --- err
 
 === s88-16
-# step 88: 入口（main）が無いプログラムでもリンクできること。空の
+# 入口（main）が無いプログラムでもリンクできること。空の
 # main が合成され、終了コード 0 で終わる
 --- run
 --- out
@@ -148,7 +148,7 @@ def foo() { return 1; }
 --- err
 
 === s88-18
-# step 88: メソッド名 main は入口と混同されないこと（トップレベル文の
+# メソッド名 main は入口と混同されないこと（トップレベル文の
 # 合成関数は main になる）
 --- run noeol
 class C { def main(self) -> int { return 5; } } print(42);

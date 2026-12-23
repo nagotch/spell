@@ -39,7 +39,7 @@ def main() { d = Dict<str, [int]>(() -> [int] => []); i@10000: d["k"].append(i);
 10000
 
 === s126-4
-# フィールドの上書きで追い出される旧値（126a）
+# フィールドの上書きで追い出される旧値
 --- run noeol
 class B { f: [int]; def __init__(self) { self.f = []; } } def main() { b = B(); i@500: b.f = [0; 100000]; print(b.f.len); return 0; }
 --- ulimit-v 262144
@@ -55,7 +55,7 @@ def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); i@100000: d["k"].append(
 25000000
 
 === s126-6
-# 素の setitem の右辺一時値と追い出される旧値（126a）
+# 素の setitem の右辺一時値と追い出される旧値
 --- run noeol
 def main() { d = Dict<str, [int]>(() -> [int] => []); d["k"] = [0; 50000]; i@500: d["k"] = d["k"]; print(d["k"].len); return 0; }
 --- ulimit-v 262144
@@ -64,7 +64,7 @@ def main() { d = Dict<str, [int]>(() -> [int] => []); d["k"] = [0; 50000]; i@500
 
 === s126-7
 # トップレベルのループ変数が所有する要素（プロトコル反復で毎回新しい
-# 配列が返る形）もループ終了で解放されること（step 143）
+# 配列が返る形）もループ終了で解放されること
 --- run noeol
 class ArrGen { n: int; i: int; def __init__(self, n: int) { self.n = n; self.i = 0; } def __has_next__(self) -> bool { return self.i < self.n; } def __next__(self) -> [int] { self.i = self.i + 1; return [0; 2000]; } } class ArrColl { def __iter__(self) -> ArrGen { return ArrGen(3); } } c = ArrColl(); s = 0; k@20000: row@c: s = s + row[0]; print(s);
 --- ulimit-v 262144
@@ -72,7 +72,7 @@ class ArrGen { n: int; i: int; def __init__(self, n: int) { self.n = n; self.i =
 0
 
 === s281-65
-# step 281: 一時配列・ro 配列・zip を回す for が反復の複製を解放すること
+# 一時配列・ro 配列・zip を回す for が反復の複製を解放すること
 --- run noeol
 class G { a: [int]; def __init__(self) { self.a = [1; 1000]; } def get(self) -> [int] { return self.a; } } def main() { g = G(); s = 0; k@100000: { for x in g.get { s += x; break; } } print(s); return 0; }
 --- ulimit-v 65536
@@ -87,7 +87,7 @@ def f(ro a: [str], ro b: [int]) -> int { s = 0; for x in a { s += x.len; } for y
 28000000
 
 === s157-28
-# step 157 修正 (Luna レビュー P2): 配列内タプルのコピー・解放と、
+# 配列内タプルのコピー・解放と、
 # 比較書き換えの退避一時値の解放。どちらも反復で漏れると上限に当たる
 --- run noeol
 def main() { s = 0; i@2000: { a = [(i, i + 1); 5000]; s = s + a[4999][1] - a[4999][0]; } print(s); return 0; }
@@ -103,7 +103,7 @@ def f(i: int) -> ([int], int) { return ([i; 1000], i); } def main() { s = 0; i@3
 30000
 
 === s158-6
-# step 158: フィールド配列の要素へ呼び出し結果を格納する形
+# フィールド配列の要素へ呼び出し結果を格納する形
 # （LazySegTree の apply_node）で、追い出される旧値が解放される
 # こと。修正前は右辺に呼び出しがあると上書きドロップが付かず、
 # 反復ごとに旧タプル（中の配列ごと）が漏れて上限に当たった
@@ -114,7 +114,7 @@ def make(i: int) -> ([int], int) { return ([i; 1000], i); } class Seg { d: [([in
 49999
 
 === s162-6
-# step 162 Luna レビュー P2 の回帰固定: グローバル初期化・再代入と
+# 回帰固定: グローバル初期化・再代入と
 # min/max 引数の箱が漏れないこと（実測ではどちらも漏れていなかった。
 # 分解代入の右辺に置いた min/max 形だけは実際に漏れていたため
 # 修正済みで、その形も含める）。漏れると上限に当たる反復数にする
@@ -147,7 +147,7 @@ def main() { s = 0; i@2000: { a = [i; 5000]; s = s + a.sum(0..5000); a[0] = 1; s
 19988003000
 
 === s172-58
-# step 172: リークガード（反復してもメモリが平坦であること: [int]・(int, int)・[[int]]・[(int, [int])]）
+# リークガード（反復してもメモリが平坦であること: [int]・(int, int)・[[int]]・[(int, [int])]）
 --- run
 def main() -> int:
     s = 0
@@ -195,7 +195,7 @@ def main() -> int:
 8000
 
 === s173-14
-# step 173: リークガード（Heap push/pop・3成分ドロップ戻り・グローバル再代入・min 分解・クロージャ）
+# リークガード（Heap push/pop・3成分ドロップ戻り・グローバル再代入・min 分解・クロージャ）
 --- run
 def mk(x: int) -> (int, int) { return (x, x + 1); }
 def ret3_drops(x: int) -> (int, int, int) { a = [1, 2, 3]; return (x, x + 1, a.len); }
@@ -221,7 +221,7 @@ def main() {
 7500300000
 
 === s173-18
-# step 173 レビュー指摘 P2 回帰リークガード（未注釈再帰ローカル・上書き・一時式・相互再帰中継・未注釈前方参照中継 f->g->h）
+# 回帰リークガード（未注釈再帰ローカル・上書き・一時式・相互再帰中継・未注釈前方参照中継 f->g->h）
 --- run
 def rec_local(n: int) {
     if (n > 0) {

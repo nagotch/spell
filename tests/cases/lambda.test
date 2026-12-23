@@ -1,5 +1,5 @@
 === s194-1
-# step 194: 旧ラムダからの書き換え案内
+# 旧ラムダからの書き換え案内
 --- error noeol
 f = x -> x + 1
 --- message
@@ -48,7 +48,7 @@ def main() { f = fn(: int) -> int { return 1; }; return f(0); }
 旧形式の`fn`ラムダは廃止されました
 
 === s171-1
-# step 171: `=>` 式ラムダ・`=>:` スイート本体・数値文脈だけの int 既定の誤り
+# `=>` 式ラムダ・`=>:` スイート本体・数値文脈だけの int 既定の誤り
 --- error noeol
 def main() { f = (x: int) => y = x; return f(1); }
 --- message
@@ -176,7 +176,7 @@ def main() -> int:
 初期化される前にラムダへ捕捉されています
 
 === s171-19
-# step 171 レビュー指摘の回帰テスト（P2-4・P3-5・P3-6・P3-7）
+# ラムダの回帰テスト
 --- error noeol
 def main() { a = [1]; f = (x: int) => a <- x; return 0; }
 --- message
@@ -279,7 +279,7 @@ def main() -> int:
 型`Bogus`は定義されていません
 
 === s172-1
-# step 172: ラムダを受ける prelude API の型エラー
+# ラムダを受ける prelude API の型エラー
 --- error noeol
 def main() { a = [1, 2]; a.sort_by(_ > 0); return 0; }
 --- message
@@ -412,7 +412,7 @@ def main() { return first_true(10, _ > 5); }
 引数には`Range`が必要ですが、`int`が指定されています
 
 === s172-23
-# step 172 レビュー指摘の回帰エラーテスト（P2-2・P2-3・P2-4・P3-5）
+# 関数値と sorted_with まわりの回帰エラーテスト
 --- error noeol
 def main() { a = [3, 1, 2].sorted_with(bad_cmp); return 0; } def bad_cmp(a: int, b: int) { return a - b; }
 --- message
@@ -575,7 +575,7 @@ class BadStr { x: int; def __init__(self, x: int) { self.x = x; } def __lt__(sel
 `__lt__`は`bool`を返す必要があります
 
 === s171-32
-# step 171: `=>` 式ラムダ（0/1/複数引数、型注釈、ro 借用、戻り型注釈、
+# `=>` 式ラムダ（0/1/複数引数、型注釈、ro 借用、戻り型注釈、
 # void 呼び出し本体、同名変数の覆い隠し、右結合の入れ子、括弧つき代入式）
 --- run
 f1 = (x: int) => x * 2
@@ -602,7 +602,7 @@ sety = (v: int) => (y = v)
 42 42
 
 === s171-33
-# step 171: void 本体の `=>` 式ラムダ（print・ユーザ void 関数・`-> void`）
+# void 本体の `=>` 式ラムダ（print・ユーザ void 関数・`-> void`）
 --- run
 def say(n: int) -> void:
     << n
@@ -623,7 +623,7 @@ run(() => print(44))
 44
 
 === s171-34
-# step 171: 期待型のある文脈（引数・注釈束縛・return・配列/タプル要素）
+# 期待型のある文脈（引数・注釈束縛・return・配列/タプル要素）
 # とジェネリック引数（SegTree / LazySegTree / Dict・明示注釈つき inf/mint99）
 --- run
 def apply(f: fn(int) -> int, v: int) -> int:
@@ -659,7 +659,7 @@ d["a"].append(7)
 7
 
 === s171-35
-# step 171: スイート本体 `=>:`（代入右辺・注釈束縛・return・<-・入れ子末尾・
+# スイート本体 `=>:`（代入右辺・注釈束縛・return・<-・入れ子末尾・
 # void スイート・1行形・if/else 入れ子・トップレベルのローカル変数）
 --- run
 f = (x: int, y: int) -> int =>:
@@ -699,7 +699,7 @@ s1 = (x: int) =>: return x + 1; << s1(41)
 42
 
 === s171-36
-# step 171: 数値文脈だけの int 既定（プレースホルダ・`=>` 式・`=>:` スイート・
+# 数値文脈だけの int 既定（プレースホルダ・`=>` 式・`=>:` スイート・
 # ビット演算・連鎖比較・論理演算・部分注釈・入れ子）
 --- run
 f1 = _ * 2
@@ -723,7 +723,7 @@ f10 = (a: [int], i) => a[i + 1]
 true false true true 7 30
 
 === s171-38
-# step 171 レビュー指摘の回帰テスト（P1・P2-2・P2-3・P2-4・P3-5(b)・P3-6 単項+・入れ子ラムダ）
+# ラムダの回帰テスト（単項+・入れ子ラムダを含む）
 --- run
 fs: [fn() -> int] = []
 for i in [10]:
@@ -762,7 +762,7 @@ curried: fn(int) -> fn(int) -> int = x => y => x + y
 42
 
 === s172-50
-# step 172: sort_by / sorted_by（安定性・要素ごと1回評価・各キー型・プレースホルダ/=>/名前付き/オーバーロード）
+# sort_by / sorted_by（安定性・要素ごと1回評価・各キー型・プレースホルダ/=>/名前付き/オーバーロード）
 --- run
 def neg(x: int) -> int:
     return -x
@@ -824,7 +824,7 @@ fig date kiwi apple banana
 3 2 1
 
 === s172-51
-# step 172: sort_with / sorted_with（安定性・C++式比較・Dict書き戻し・区間和キャッシュ無効化）
+# sort_with / sorted_with（安定性・C++式比較・Dict書き戻し・区間和キャッシュ無効化）
 --- run
 def gt_cmp(a: int, b: int) -> bool:
     return a > b
@@ -869,7 +869,7 @@ true 0
 4 5 3
 
 === s172-52
-# step 172: first_true / last_true（半開・閉区間・番兵・空範囲・負数・巨大範囲・INT64境界・Range変数・名前付き関数）
+# first_true / last_true（半開・閉区間・番兵・空範囲・負数・巨大範囲・INT64境界・Range変数・名前付き関数）
 --- run
 def ge5(x: int) -> bool:
     return x >= 5
@@ -905,7 +905,7 @@ r = 0..10
 5 5
 
 === s172-53
-# step 172: min_by / max_by（同点時は先頭優先・単一要素・各キー型・名前付き関数）と空配列の実行時エラー
+# min_by / max_by（同点時は先頭優先・単一要素・各キー型・名前付き関数）と空配列の実行時エラー
 --- run
 def len_key(s: str) -> int:
     return s.len
@@ -936,7 +936,7 @@ a: [int] = []
 範囲外
 
 === s172-56
-# step 172: any / all / count_if / find_if（短絡評価・-1番兵・空配列・プレースホルダ/=>/名前付き）
+# any / all / count_if / find_if（短絡評価・-1番兵・空配列・プレースホルダ/=>/名前付き）
 --- run
 sc = 0
 def check_gt3(x: int) -> bool:
@@ -967,7 +967,7 @@ false true -1 2 3
 false true 0 -1
 
 === s172-57
-# step 172: map / filter（戻り要素型推論・連鎖・期待型[[str]]・[char]・ジェネリッククラス・SegTree合成・スイート変数・状態付きクロージャ・ro引数）
+# map / filter（戻り要素型推論・連鎖・期待型[[str]]・[char]・ジェネリッククラス・SegTree合成・スイート変数・状態付きクロージャ・ro引数）
 --- run
 def dbl_str(x: int) -> str:
     return f"v={x * 2}"
@@ -1036,7 +1036,7 @@ hi 0
 28
 
 === s172-61
-# step 172 レビュー指摘の回帰 I/O テスト（P2-1 値独立性・P2-2 前方参照・P2-4 空配列・P3-5 前方参照 __lt__・P3-6 map 期待型伝播）
+# 回帰 I/O テスト（値独立性・前方参照・空配列・前方参照 __lt__・map の期待型伝播）
 --- run
 def mk_dicts() -> [Dict<str, int>]:
     return [1, 2].map(x => {})

@@ -1,5 +1,5 @@
 === s196-1
-# step 196: 捕捉なしの自己再帰と、戻り型を推論できる非再帰の定義
+# 捕捉なしの自己再帰と、戻り型を推論できる非再帰の定義
 --- run noeol
 def main() { def fact(n) -> int { if n <= 1 { return 1; } return n * fact(n - 1); } return fact(5); }
 --- exit 120
@@ -10,7 +10,7 @@ def main() { def inc(n) { return n + 1; } return inc(41); }
 --- exit 42
 
 === s60-1
-# step 60: rax 経路の評価順・位置合わせの回帰テスト
+# rax 経路の評価順・位置合わせの回帰テスト
 --- run noeol
 g = 0; def f() -> int { g = 100; return 1; } def main() { g = 10; r = g + f(); return r; }
 --- exit 11
@@ -46,7 +46,7 @@ def add2(a: int, b: int) -> int { return a + b; } def main() { base = 100; f = (
 --- exit 103
 
 === s206-1
-# step 206: 再代入・借用・捕捉で変わりうる呼び出し先は実行時に読む。
+# 再代入・借用・捕捉で変わりうる呼び出し先は実行時に読む。
 --- run noeol
 def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } def main() { f = inc; x = f(10); if x == 11 { f = twice; } return f(21); }
 --- exit 42
@@ -102,13 +102,13 @@ def ov(x: int) -> int { return x + 1; } def ov(x: int, y: int) -> int { return x
 --- exit 42
 
 === s61-1
-# step 61: 引数の評価順（リーフな前の引数は、後の引数の代入より先に読まれる）
+# 引数の評価順（リーフな前の引数は、後の引数の代入より先に読まれる）
 --- run noeol
 def two(a: int, b: int) -> int { return a * 100 + b; } def main() { x = 1; r = two(x, x = 7); return r; }
 --- exit 107
 
 === s61-2
-# step 61: 単純な __init__ の埋め込み（引数の入れ替え・同じフィールドへの再代入）
+# 単純な __init__ の埋め込み（引数の入れ替え・同じフィールドへの再代入）
 --- run noeol
 class P { x: int; y: int; def __init__(self, a: int, b: int) { self.y = b; self.x = a; } } def main() { p = P(3, 4); return p.x * 10 + p.y; }
 --- exit 34
@@ -124,7 +124,7 @@ class B<T> { v: T; def __init__(self, v: T) { self.v = v; } def get(self) -> int
 --- exit 42
 
 === s61-5
-# step 61: 埋め込み対象外の __init__ は従来どおり呼ばれる（式の右辺・副作用・条件分岐）
+# 埋め込み対象外の __init__ は従来どおり呼ばれる（式の右辺・副作用・条件分岐）
 --- run noeol
 class P { x: int; def __init__(self, a: int) { self.x = a + 1; } } def main() { p = P(41); return p.x; }
 --- exit 42
@@ -140,20 +140,20 @@ class P { x: int; y: int; def __init__(self, c: int) { self.x = 1; if (c > 0) { 
 --- exit 23
 
 === s61-8
-# step 61: __init__ を普通のメソッドとして明示的に呼ぶこともできる
+# __init__ を普通のメソッドとして明示的に呼ぶこともできる
 --- run noeol
 class P { x: int; def __init__(self, a: int) { self.x = a; } } def main() { p = P(1); p.__init__(5); return p.x; }
 --- exit 5
 
 === s99-1
-# step 99: 使われない __init__ オーバーロードの未初期化は誤検出しない
-# （初期化チェックは検査済みの本体だけに効く。step 83 と同じ割り切り）
+# 使われない __init__ オーバーロードの未初期化は誤検出しない
+# （初期化チェックは検査済みの本体だけに効く）
 --- run noeol
 class P<T> { x: int; y: int; def __init__(self, v: T) { self.x = 1; self.y = 2; } def __init__(self, a: [T], v: T) { self.x = 1; } def get(self) -> int { return self.x + self.y; } } def main() { p = P(3); return p.get(); }
 --- exit 3
 
 === s79-1
-# step 79: 後方で定義されるグローバルを関数から読む（前方参照）
+# 後方で定義されるグローバルを関数から読む（前方参照）
 --- run noeol
 def f() -> int { return g; } g = 42; def main() { return f(); }
 --- exit 42
@@ -164,25 +164,25 @@ def f() -> int { return g + 1; } def main() { return f(); } g = 41;
 --- exit 42
 
 === s79-3
-# step 79: 関数名を値として使う形は従来どおり
+# 関数名を値として使う形は従来どおり
 --- run noeol
 def inc(v: int) -> int { return v + 1; } def apply(f: fn(int) -> int, v: int) -> int { return f(v); } def main() { return apply(inc, 41); }
 --- exit 42
 
 === s79-4
-# step 79: ユーザー定義クラスの __bool__ で条件分岐する
+# ユーザー定義クラスの __bool__ で条件分岐する
 --- run noeol
 class Box { n: int; def __init__(self, n: int) { self.n = n; } def __bool__(self) -> bool { return self.n > 0; } } def main() { a = Box(0); b = Box(3); if (a) { return 1; } if (b) { return 42; } return 0; }
 --- exit 42
 
 === s79-5
-# step 79: while の条件に Deque を直接書く（空になるまで）
+# while の条件に Deque を直接書く（空になるまで）
 --- run noeol
 def main() { q = Deque(); q.push_back(1); q.push_back(2); q.push_back(3); n = 0; while q { q.pop_front(); n = n + 1; } return n; }
 --- exit 3
 
 === s91-1
-# step 91: オーバーロードは引数の型と個数で解決される。bool と
+# オーバーロードは引数の型と個数で解決される。bool と
 # int は別型。prelude 関数にも別署名で追加できる
 --- run noeol
 def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main() { return f(1) * 10 + f("a"); }
@@ -209,20 +209,20 @@ def zero_int(x: str) -> int { return 7; } def main() { return zero_int() + zero_
 --- exit 7
 
 === s91-6
-# step 91: 引数なしの main が入口になり、同名の別署名は共存できる
+# 引数なしの main が入口になり、同名の別署名は共存できる
 --- run noeol
 def main(x: int) -> int { return 1; } def main() { return 42; }
 --- exit 42
 
 === s91-7
-# step 91: 関数型を引数に取るオーバーロード同士でラベルが衝突
+# 関数型を引数に取るオーバーロード同士でラベルが衝突
 # しないこと（fn 型の表記には引数の個数も入る）
 --- run noeol
 def f(g: fn() -> fn(int) -> str) -> int { return 1; } def f(g: fn(fn() -> int) -> str) -> int { return 2; } def main() { a: fn() -> fn(int) -> str = () -> fn(int) -> str => (x: int) -> str => "a"; b: fn(fn() -> int) -> str = (g: fn() -> int) -> str => "b"; return f(a) * 10 + f(b); }
 --- exit 12
 
 === s92-1
-# step 92: 可変引数の min / max と abs。ユーザ定義の同名関数が
+# 可変引数の min / max と abs。ユーザ定義の同名関数が
 # あればそちらが優先される（print と同じ方針）
 --- run noeol
 def main() { return min(3, 5) * 10 + max(3, 5) + 7; }
@@ -239,7 +239,7 @@ def main() { return abs(0 - 42); }
 --- exit 42
 
 === s99-2
-# step 99: ジェネリッククラスでも、実際に使われる __init__ の未初期化は従来どおり診断される
+# ジェネリッククラスでも、実際に使われる __init__ の未初期化は従来どおり診断される
 --- error noeol
 class P<T> { x: int; y: int; def __init__(self, v: T) { self.x = 1; } def get(self) -> int { return self.x; } } def main() { p = P(3); return p.get(); }
 --- message
@@ -402,7 +402,7 @@ def main() { x = __spell_read_file_chars("s"); return 0; }
 ですが、`str`が指定されています
 
 === s79-6
-# step 79: 未定義変数の読み取りはエラー
+# 未定義変数の読み取りはエラー
 --- error noeol
 def main() { return j; }
 --- message
@@ -415,14 +415,14 @@ def main() { x = y + 1; return x; }
 変数`y`は定義されていません
 
 === s79-8
-# step 79: タイポ候補が1つだけ突出していればヒントを出す
+# タイポ候補が1つだけ突出していればヒントを出す
 --- error noeol
 def main() { count = 1; return cuont; }
 --- message
 もしかして `count` ですか
 
 === s79-9
-# step 79: __bool__ の無いクラスは条件に使えない
+# __bool__ の無いクラスは条件に使えない
 --- error noeol
 class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); if (p) { return 1; } return 0; }
 --- message
@@ -441,7 +441,7 @@ class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = 
 条件に使えません
 
 === s91-8
-# step 91: 同じ名前・同じ引数シグネチャの再定義はエラー（関数・
+# 同じ名前・同じ引数シグネチャの再定義はエラー（関数・
 # メソッド・クラス。戻り値型だけの違いも再定義）
 --- error noeol
 def f(x: int) -> int { return 1; } def f(x: int) -> int { return 2; } def main() { return f(1); }
@@ -473,7 +473,7 @@ def zero_int() -> int { return 5; } def main() { return zero_int(); }
 関数`zero_int()`は既に定義されています
 
 === s91-13
-# step 91: 曖昧な呼び出しと、合う候補がない呼び出しはエラー
+# 曖昧な呼び出しと、合う候補がない呼び出しはエラー
 --- error noeol
 def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def g(v) -> int { return f(v); } def main() { return g(1); }
 --- message
@@ -492,7 +492,7 @@ def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main()
 型注釈でシグネチャを指定してください
 
 === s91-16
-# step 91: ジェネリックの型引数を当てはめると同じ署名になる
+# ジェネリックの型引数を当てはめると同じ署名になる
 # メソッドの組は、実体化の時点でエラー（アセンブラエラーにしない）
 --- error noeol
 class Box<T> { def store(self, v: T) -> int { return 1; } def store(self, v: int) -> int { return 2; } } def main() { b: Box<int> = Box(); return b.store(3); }
@@ -500,7 +500,7 @@ class Box<T> { def store(self, v: T) -> int { return 1; } def store(self, v: int
 型引数を当てはめると同じ引数を持つ定義と重なります
 
 === s91-17
-# step 91: 定義側の上限（6個）を超える引数の呼び出しは、個数の
+# 定義側の上限（6個）を超える引数の呼び出しは、個数の
 # 合う候補なしとしてエラーになる（配列外アクセスをしない）
 --- error noeol
 def f(a: int, b: int, c: int, d: int, e: int, g: int) -> int { return 1; } def f(a: int, b: int, c: int, d: int, e: int, g: str) -> int { return 2; } def main() { return f(1, 2, 3, 4, 5, 6, 7); }
@@ -508,7 +508,7 @@ def f(a: int, b: int, c: int, d: int, e: int, g: int) -> int { return 1; } def f
 合うオーバーロードがありません
 
 === s92-4
-# step 92: min / max は1個以上。0個は位置つきエラー
+# min / max は1個以上。0個は位置つきエラー
 --- error noeol
 def main() { x = min(); return 0; }
 --- message
@@ -521,7 +521,7 @@ def main() { x = max(); return 0; }
 関数`max`の引数は1個以上ですが
 
 === s92-6
-# step 92: 引数の型が揃わなければエラー（配列リテラルの要素型の
+# 引数の型が揃わなければエラー（配列リテラルの要素型の
 # 統一検査がそのまま効く）。`__lt__` の無い型同士もエラー
 --- error noeol
 def main() { x = min(1, "a"); return 0; }
@@ -535,14 +535,14 @@ def main() { b = min(true, false); return 0; }
 クラス`bool`に演算子`<`は定義されていません
 
 === s92-8
-# step 92: abs は int 用（prelude 関数なので通常の引数照合が効く）
+# abs は int 用（prelude 関数なので通常の引数照合が効く）
 --- error noeol
 def main() { x = abs("a"); return 0; }
 --- message
 関数`abs`に合うオーバーロードがありません
 
 === s196-3
-# step 196: 定義順、ブロックスコープ、再帰の注釈、ラムダからの移行案内
+# 定義順、ブロックスコープ、再帰の注釈、ラムダからの移行案内
 --- error noeol
 def main() { f = (n: int) => f(n); return 0; }
 --- message
@@ -585,7 +585,7 @@ def main() { memo def f() { return 1; } }
 トップレベルの関数にだけ付けられます
 
 === s170-1
-# step 170: 関数内再帰クロージャ・初期化前捕捉・メソッド値・
+# 関数内再帰クロージャ・初期化前捕捉・メソッド値・
 # 戻り経路。いずれも従来は segfault か未定義の戻り値だった
 --- error noeol
 def outer() -> int {
@@ -726,7 +726,7 @@ def g(x: int) { if (x > 0) { return x; } } def main() { return 0; }
 戻り値`int`を返さずに本体の末尾へ落ちる経路があります
 
 === s60-8
-# step 60: 短絡評価と連鎖比較の副作用回数（中間項はちょうど1回だけ評価される）
+# 短絡評価と連鎖比較の副作用回数（中間項はちょうど1回だけ評価される）
 --- run
 cnt = 0;
 def inc(v: int) -> int { cnt = cnt + 1; return v; }
@@ -756,7 +756,7 @@ true
 true
 
 === s91-19
-# step 91: ユーザーが定義した getchar は外部シンボルではないので、
+# ユーザーが定義した getchar は外部シンボルではないので、
 # 32 ビットへの切り詰め（movsxd）を受けない
 --- run
 def getchar() -> int { return 5000000000; } def main() { print(getchar()); return 0; }
@@ -764,14 +764,14 @@ def getchar() -> int { return 5000000000; } def main() { print(getchar()); retur
 5000000000
 
 === s79-12
-# step 79: while の条件に Deque を直接書く BFS 風ループ（空で止まる）
+# while の条件に Deque を直接書く BFS 風ループ（空で止まる）
 --- run
 def main() { q = Deque(); q.push_back(0); seen = [0; 8]; seen[0] = 1; order = ""; while q { v = q.pop_front(); order = order + v.__str__(); if (v + 1 < 6 && seen[v + 1] == 0) { seen[v + 1] = 1; q.push_back(v + 1); } if (v + 2 < 6 && seen[v + 2] == 0) { seen[v + 2] = 1; q.push_back(v + 2); } } print(order); return 0; }
 --- out
 012345
 
 === s79-13
-# step 79: Deque / str / Dict / 配列の __bool__（空かどうか）
+# Deque / str / Dict / 配列の __bool__（空かどうか）
 --- run
 def main() { v = Deque(); if (v) { print(1); } else { print(0); } v.push_back(1); if (v) { print(1); } else { print(0); } s = ""; if (s) { print(1); } else { print(0); } s = "x"; if (s) { print(1); } else { print(0); } d: Dict<str, int> = Dict(zero_int); if (d) { print(1); } else { print(0); } d["a"] = 1; if (d) { print(1); } else { print(0); } a = [0; 0]; if (a) { print(1); } else { print(0); } a = [7]; if (a) { print(1); } else { print(0); } return 0; }
 --- out
@@ -785,7 +785,7 @@ def main() { v = Deque(); if (v) { print(1); } else { print(0); } v.push_back(1)
 1
 
 === s79-14
-# step 79: && の短絡と ! でも __bool__ が効く（空の間は pop_front を呼ばない）
+# && の短絡と ! でも __bool__ が効く（空の間は pop_front を呼ばない）
 --- run
 def main() { q = Deque(); x = 0; if (q && q.pop_front()) { x = 1; } print(x); q.push_back(5); if (q && q.pop_front() == 5) { x = 2; } print(x); if (!q) { print(9); } return 0; }
 --- out
@@ -794,7 +794,7 @@ def main() { q = Deque(); x = 0; if (q && q.pop_front()) { x = 1; } print(x); q.
 9
 
 === s196-10
-# step 196: DFS、値コピーと環境の独立性、自己参照の推移的捕捉、void 再帰
+# DFS、値コピーと環境の独立性、自己参照の推移的捕捉、void 再帰
 --- run
 def tree_size(adj: [[int]], root: int) -> int:
     def dfs(v: int, parent: int) -> int:
@@ -867,7 +867,7 @@ def main():
 1
 
 === s170-17
-# step 170: トップレベル再帰クロージャ（グローバル経由）は維持。
+# トップレベル再帰クロージャ（グローバル経由）は維持。
 # グローバルは呼び出し時点で読まれ、ローカル捕捉は作成時点の
 # コピー。前のクロージャへの再代入（ローカル）も有効
 --- run
@@ -892,7 +892,7 @@ def outer() -> int:
 2
 
 === s170-18
-# step 170: 括弧なしメソッドは呼び出し。a.len の値読み、値返し
+# 括弧なしメソッドは呼び出し。a.len の値読み、値返し
 # メソッドの括弧なし、変更系の文としての呼び出し、読み取り専用
 # メソッドのラムダ包み（対象は捕捉時点のコピーで固定）
 --- run
@@ -924,7 +924,7 @@ ABC
 1 2 3 0
 
 === s170-19
-# step 170: 全経路 return（for-else・while true・if/else）と
+# 全経路 return（for-else・while true・if/else）と
 # void 関数の末尾式文（捨てる）
 --- run
 def find(a: [int], v: int) -> int:

@@ -1,8 +1,8 @@
 #include "codegen_internal.h"
 
-// ---- 文字列・数値変換・出力・f-string ランタイムヘルパ（step 236 分離） ----
+// ---- 文字列・数値変換・出力・f-string ランタイムヘルパ ----
 
-// step 176: [rbp-32, rbp-12) に最大20文字を末尾から置く。
+// [rbp-32, rbp-12) に最大20文字を末尾から置く。
 // 大きさは符号なしで扱い、INT64_MIN も一桁につき div 一回で変換する。
 // 入力は rdi、結果の先頭は rsi。
 static void emit_int_decimal_digits(void) {
@@ -159,7 +159,7 @@ void asm_emit_rt_str_find(void) {
     printf(".L%d:\nmov rax, -1\nret\n", missing);
 }
 
-// step 218: 新しい str が所有する配列に ASCII 大文字化の結果を直接書く。
+// 新しい str が所有する配列に ASCII 大文字化の結果を直接書く。
 void asm_emit_rt_str_upper(void) {
     Class* str_class = find_class("str", 3);
     int word = layout_word_bytes();

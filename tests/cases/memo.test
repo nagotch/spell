@@ -1,5 +1,5 @@
 === s163-1
-# step 163: memo def の誤りはコンパイルエラー。ハッシュできない
+# memo def の誤りはコンパイルエラー。ハッシュできない
 # 引数型、メソッドへの付与、注釈なし戻り値が int 以外に推論される形
 --- error noeol
 memo def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1: 2}); }
@@ -8,7 +8,7 @@ memo def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1:
 
 === s163-2
 # inf は __hash__ が無く Dict のキーに使えないため、memo でも不可
-# （Luna レビュー P2: 以前は memo 側だけ通って内部 Dict で落ちた）
+# （以前は memo 側だけ通って内部 Dict で落ちた）
 --- error noeol
 memo def f(x: inf) -> int { return 1; } def main() { return f(INF); }
 --- message
@@ -27,7 +27,7 @@ memo def f(s: str) { return s + "!"; } def main() { print(f("hi")); return 0; }
 戻り値の型を注釈してください
 
 === s163-5
-# step 163: memo def（自動メモ化）。注釈なしの fib（引数・戻り値は
+# memo def（自動メモ化）。注釈なしの fib（引数・戻り値は
 # int 既定）、複数引数、str 引数、タプル引数、引数なし、void、
 # 副作用が2回目以降は実行されないこと、配列・str 戻り値が
 # 呼び出し側の書き換えで汚れないこと、`memo` を変数名・関数名に
@@ -144,7 +144,7 @@ def memo(x: int) -> int:
 42
 
 === s163-15
-# step 163 Luna レビュー P2: bool 引数（__hash__ はあるが __eq__ が
+# bool 引数（__hash__ はあるが __eq__ が
 # 無く、等価はスカラ比較）と mint99・frac の値クラス引数もキーに
 # 使えること。合成名（__memo_impl_ 等）と同名の利用者定義があっても
 # 衝突しないこと。キャッシュヒット時の探査が1回だけであること

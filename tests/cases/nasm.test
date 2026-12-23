@@ -4,51 +4,51 @@ g = "global"; def main() { s = "hello"; e = ""; t = f"v={1}"; print(s + t + e + 
 --- nasm
 
 === s114-17
-# step 114: 添え字の範囲確認（スタブへの条件ジャンプを含む形）も
+# 添え字の範囲確認（スタブへの条件ジャンプを含む形）も
 # NASM 変換で壊れないこと
 --- compile noeol
 def main() { a = [1, 2, 3]; i = 1; print(a[i] + a[-1] + a[2]); return 0; }
 --- nasm
 
 === s135-1
-# step 135: 内包表記の集約融合形（蓄積ループ＋空チェックの添え字
+# 内包表記の集約融合形（蓄積ループ＋空チェックの添え字
 # スタブ）も NASM 変換で壊れないこと
 --- compile noeol
 def main() { a = [1, 2, 3]; print([x * 2 x@a].sum()); print([x x@a].min()); return 0; }
 --- nasm
 
 === s208-1
-# step 208: 1バイト置換と汎用経路が同居する生成形。
+# 1バイト置換と汎用経路が同居する生成形。
 --- compile noeol
 def main() { print("aba".replace("a", "x"), "aba".replace("ab", "")); }
 --- nasm
 
 === s207-1
-# step 207: 整数配列の等値比較から libc を呼び出す。
+# 整数配列の等値比較から libc を呼び出す。
 --- compile noeol
 def main() { print([1, -2] == [1, -2]); }
 --- nasm extern=memcmp
 
 === s213-1
-# step 213: 文字列の順序比較から libc を呼び出す。
+# 文字列の順序比較から libc を呼び出す。
 --- compile noeol
 def main() { print("ab" < "abc"); }
 --- nasm extern=memcmp
 
 === s214-5
-# step 214: fwrite の PLT 呼び出しと stdout の GOT 参照。
+# fwrite の PLT 呼び出しと stdout の GOT 参照。
 --- compile noeol
 def main() { a: [char] = [65, 0, 255, 10, 66]; putchar(62); print_str(""); print_str(str(a)); print(42); print("end", end="!"); }
 --- nasm extern=fwrite got=stdout
 
 === s209-1
-# step 209: 単一 int 要素の乗算から生成した充填ループ。
+# 単一 int 要素の乗算から生成した充填ループ。
 --- compile noeol
 def main() { a = [7] * 4; print(a.sum()); }
 --- nasm
 
 === s217-1
-# step 217: 数値出力だけの入口と、標準グローバルを使う生成形。
+# 数値出力だけの入口と、標準グローバルを使う生成形。
 --- compile noeol
 def main() { print(42); }
 --- nasm
@@ -127,14 +127,14 @@ def unknown_mut(x) { x[0] = 99; } def main() { a = [1, 2, 3]; s = "hi"; print(a.
 --- nasm
 
 === s169-10
-# step 169: シフト（量チェック・負シフトのエラースタブを含む形）と
+# シフト（量チェック・負シフトのエラースタブを含む形）と
 # ビット演算・プレースホルダラムダも NASM 変換で壊れないこと
 --- compile noeol
 def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { n = 3; print(apply(_ << n, 5) + (12 & 10) + ~0); return 0; }
 --- nasm
 
 === s171-37
-# step 171: `=>`・`=>:`・`$a`・void 式ラムダ・int 既定の NASM 変換ガード
+# `=>`・`=>:`・`$a`・void 式ラムダ・int 既定の NASM 変換ガード
 --- compile
 f = (x: int, y: int) -> int =>:
     s = x + y
@@ -175,7 +175,7 @@ def main():
 --- nasm
 
 === s172-62
-# step 172: NASM 変換ガード
+# NASM 変換ガード
 --- compile
 a = [3, 1, 4, 1, 5]
 b = a.sorted_by(-_)
@@ -188,7 +188,7 @@ a.sort_by(-_)
 --- nasm
 
 === s173-16
-# step 173: NASM 変換ガード（インラインタプル関数境界・Heap・SegTree・ドロップ付き3成分戻り）
+# NASM 変換ガード（インラインタプル関数境界・Heap・SegTree・ドロップ付き3成分戻り）
 --- compile
 def f3(a: (int, int), b: (int, int, int)) -> (int, int, int) {
     t = [1, 2];

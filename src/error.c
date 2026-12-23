@@ -7,7 +7,7 @@
 char* src;
 char* src_name;
 
-// debug モードのフラグと prelude の表示名（step 142）。実体は
+// debug モードのフラグと prelude の表示名。実体は
 // spell_loading_prelude と同じく共通オブジェクト側に置く
 bool spell_debug_mode = false;
 char* spell_prelude_src_name = "prelude.sp";

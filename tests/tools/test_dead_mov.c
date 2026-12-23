@@ -29,7 +29,7 @@ int main(void) {
          "mov r9, 9\n.L1:\nmov r9, 10\n"},
         {"mov r10, 11\nxor r10, r10\n",
          "mov r10, 11\nxor r10, r10\n"},
-        // step 224: 往復の復路だけを削除する。
+        // 往復の復路だけを削除する。
         {"cmp r11, r12\nmov r11, r12\nmov r12, r11\ncmove rax, r11\n",
          "cmp r11, r12\nmov r11, r12\ncmove rax, r11\n"},
         {"push rax\npop r8\nmov rax, r8\n",

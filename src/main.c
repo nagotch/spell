@@ -49,7 +49,7 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
         return;
     }
 
-    // step 122: 生成テキストをメモリに集め、ピープホール最適化を
+    // 生成テキストをメモリに集め、ピープホール最適化を
     // 通してからファイルへ書く
     char* asm_buf = NULL;
     size_t asm_len = 0;
@@ -71,9 +71,9 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
         error_plain("アセンブリのバッファに書き込めませんでした");
     }
 
-    // step 123: ピープホールの後段でラベル短縮を通す。
-    // step 165: 最後にインデントを付ける。
-    // step 166: カンマ直後の空白除去（step 123）はバイト数だけの
+    // ピープホールの後段でラベル短縮を通す。
+    // 最後にインデントを付ける。
+    // カンマ直後の空白除去はバイト数だけの
     // 短縮なので外し、`mov rax, rbx` の空白を残す
     char* asm_opt = asm_add_indent(asm_shorten_labels(peephole_asm(asm_buf)));
     char* assembly_name = NULL;

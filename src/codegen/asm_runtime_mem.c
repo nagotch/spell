@@ -1,6 +1,6 @@
 #include "codegen_internal.h"
 
-// ---- 値セマンティクス（複製・解放・タプル確保統計）ランタイムヘルパ（step 236 分離） ----
+// ---- 値セマンティクス（複製・解放・タプル確保統計）ランタイムヘルパ ----
 
 static int rt_used_copy_array;
 static int rt_used_free_array;
@@ -59,8 +59,8 @@ static void emit_tuple_copy_category(int category) {
     printf("mov qword ptr [rip + __spell_tuple_alloc_category], %d\n", category);
 }
 
-// 型の最も内側の要素が char かどうか（複製ヘルパの葉フラグ用、
-// step 104）。[[char]] のような入れ子でも葉は1バイト格納
+// 型の最も内側の要素が char かどうか（複製ヘルパの葉フラグ用）。
+// [[char]] のような入れ子でも葉は1バイト格納
 static int type_leaf_is_char(Type* t) {
     while (t && t->kind == TY_ARRAY) {
         t = t->elem;
@@ -85,7 +85,7 @@ void emit_free_array_call(int depth) {
     rt_used_free_array = 1;
 }
 
-// ---- step 125: クラスインスタンスの解放 ----
+// ---- クラスインスタンスの解放 ----
 // クラスごとの解放ヘルパ __rt_spell_free_<Class> への呼び出し。
 // 使われたクラスを集めておき、エピローグでヘルパ本体を出す
 void emit_free_inst_call(Class* klass) {
@@ -110,7 +110,7 @@ void emit_free_inst_call(Class* klass) {
     cg_emit_call_post(adjusted);
 }
 
-// ---- step 157: タプルのコピー・解放ヘルパ ----
+// ---- タプルのコピー・解放ヘルパ ----
 static int tuple_helper_id(Type* t) {
     for (TupleHelper* h = rt_tuple_helpers; h; h = h->next) {
         if (type_strict_equals(h->type, t)) {
@@ -146,7 +146,7 @@ void emit_free_tuple_call(Type* t) {
     emit_rt_indexed_call("__rt_spell_free_tuple", tuple_helper_id(t));
 }
 
-// ---- step 157 修正: 要素の連鎖にタプルを含む配列のコピー・解放 ----
+// ---- 要素の連鎖にタプルを含む配列のコピー・解放 ----
 static int array_helper_id(Type* t) {
     for (ArrayHelper* h = rt_array_helpers; h; h = h->next) {
         if (type_strict_equals(h->type, t)) {
@@ -234,9 +234,9 @@ void emit_copy_tuple_components(Type* type, int dst, bool deep) {
 
 // ---- 複製・解放ランタイムヘルパ本体 ----
 
-// 配列ブロックの構造複製（step 82）: rdi = 要素0の位置、
+// 配列ブロックの構造複製: rdi = 要素0の位置、
 // rsi = 内側の配列をあと何段複製するか、rdx = 最も内側の要素が
-// char かどうかの葉フラグ（step 104）。新しいブロック
+// char かどうかの葉フラグ。新しいブロック
 // （cap = len）を malloc して要素を写し、深さが残っていれば
 // 要素の配列も再帰的に複製する。[fill; n] でリテラルな fill を
 // 各スロットへ独立に入れるために使う。深さ 0 で葉が char の
@@ -269,7 +269,7 @@ static void emit_rt_copy_array(void) {
     printf(".Lrt_copy_allocd:\n");
     printf("call malloc\n");
     printf("mov r13, rax\n");
-    // step 164: コピーはキャッシュを引き継がない（ヘッダ初期化で 0）
+    // コピーはキャッシュを引き継がない（ヘッダ初期化で 0）
     emit_array_header_init("r13", "r12", "r12");
     printf("cmp r15, 0\n");
     printf("jne .Lrt_copy_elems\n");
@@ -319,7 +319,7 @@ static void emit_rt_copy_array(void) {
     printf("ret\n");
 }
 
-// 配列ブロックの決定的解放（step 101）: rdi = 要素0の位置
+// 配列ブロックの決定的解放: rdi = 要素0の位置
 // （0 なら何もしない）、rsi = 内側の配列をあと何段解放するか。
 // __rt_spell_copy_array の鏡像で、要素の配列を再帰的に解放してから
 // ブロック自身（要素0の16バイト手前）を free する
@@ -354,7 +354,7 @@ static void emit_rt_free_array(void) {
     printf("jmp .Lrt_free_loop\n");
     printf(".Lrt_free_block:\n");
     if (layout_rangesum_cache_active()) {
-        // step 164: 配列と一緒に区間和キャッシュも解放する
+        // 配列と一緒に区間和キャッシュも解放する
         // （0 = 未構築、1 = 番兵は解放しない）
         printf("cmp qword ptr [rbx-%d], 1\n", layout_array_header_bytes());
         printf("jbe .Lrt_free_nocache\n");
@@ -388,7 +388,7 @@ static void emit_rt_null_guard(bool return_rdi) {
     printf(".L%d:\n", go);
 }
 
-// クラスごとのインスタンス解放ヘルパ（step 125）: 配列フィールドは
+// クラスごとのインスタンス解放ヘルパ: 配列フィールドは
 // __rt_spell_free_array で深く解放する（要素がクラス型の配列は、
 // free_array の深さ規約によりブロックだけが解放され、要素の
 // インスタンスには触れない）。クラス型フィールドは深く解放しない
@@ -410,7 +410,7 @@ static void emit_rt_free_inst(Class* klass) {
         }
         if (f->type && f->type->kind == TY_TUPLE
                 && !field_tuple_inline(f)) {
-            // タプル型フィールド（step 157）はタプル用ヘルパで解放
+            // タプル型フィールドはタプル用ヘルパで解放
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_free_tuple_call(f->type);
         }
@@ -424,7 +424,7 @@ static void emit_rt_free_inst(Class* klass) {
     cg_set_stack_depth(saved_depth);
 }
 
-// タプル型ごとのコピー・解放ヘルパ本体（step 157）。登録された
+// タプル型ごとのコピー・解放ヘルパ本体。登録された
 // 型についてだけ出す。コピーは要素スロットごとの複製（配列要素は
 // 構造複製、タプル要素は再帰複製、それ以外は値のまま）で、解放は
 // その鏡像。フレームと stack_depth の種は emit_rt_free_inst と
@@ -492,7 +492,7 @@ static void emit_rt_free_tuple(Type* t, int id) {
     cg_set_stack_depth(saved_depth);
 }
 
-// 要素連鎖にタプルを含む配列型のコピー・解放ヘルパ本体（step 157 修正）。
+// 要素連鎖にタプルを含む配列型のコピー・解放ヘルパ本体。
 static void emit_rt_copy_atuple(Type* t, int id) {
     int es = layout_array_elem_stride(t);
     int saved_depth = cg_set_stack_depth(7);
@@ -635,7 +635,7 @@ static void emit_rt_tuple_helpers(bool is_copy) {
     }
 }
 
-// step 157: インスタンス解放ヘルパが参照するタプル型の
+// インスタンス解放ヘルパが参照するタプル型の
 // フィールドは、コピーヘルパの出力（copy_array の使用判定）
 // より前に登録しておく
 void asm_rt_prepare_free_inst_tuples(void) {
@@ -650,19 +650,19 @@ void asm_rt_prepare_free_inst_tuples(void) {
 }
 
 void asm_emit_copy_free_runtime_helpers(void) {
-    // タプルのコピーヘルパ（step 157）: copy_array を使うことが
+    // タプルのコピーヘルパ: copy_array を使うことが
     // あるため、その使用判定より前に出す
     emit_rt_tuple_helpers(true);
     if (rt_used_copy_array) {
         emit_rt_copy_array();
     }
-    // step 125: インスタンス解放ヘルパは free_array を呼ぶことが
+    // インスタンス解放ヘルパは free_array を呼ぶことが
     // あるため、free_array 本体より先に出す（rt_used_free_array が
     // ここで立つことがある）
     for (FreeInstClass* f = rt_free_inst_classes; f; f = f->next) {
         emit_rt_free_inst(f->klass);
     }
-    // タプルの解放ヘルパ（step 157）: free_array を使うことが
+    // タプルの解放ヘルパ: free_array を使うことが
     // あるため、その使用判定より前に出す
     emit_rt_tuple_helpers(false);
     if (rt_used_free_array) {
@@ -670,7 +670,7 @@ void asm_emit_copy_free_runtime_helpers(void) {
     }
 }
 
-// タプル確保カウンタの終了時レポート（step 161）。カウンタ有効時
+// タプル確保カウンタの終了時レポート。カウンタ有効時
 // だけ出す。stderr へ fd 2 の dprintf で分類ごとに1行出す
 void asm_emit_tuple_alloc_report(void) {
     static const char* names[TUPLE_ALLOC_CATEGORY_COUNT] = {

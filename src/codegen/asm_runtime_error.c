@@ -5,7 +5,7 @@
 
 bool spell_run_mode;
 
-// ---- 実行時エラースタブ・debug 位置情報（step 142 / step 236 分離） ----
+// ---- 実行時エラースタブ・debug 位置情報 ----
 
 typedef struct DbgSite DbgSite;
 struct DbgSite {
@@ -141,7 +141,7 @@ static void emit_run_location_runtime(void) {
         msg, (int)(sizeof(msg) - 1));
 }
 
-// debug モードのエラースタブ本体（step 142）。地点スタブが運んだ
+// debug モードのエラースタブ本体。地点スタブが運んだ
 // 位置（ebx = 行番号、r12 = ファイル名、r13 = その長さ）を、基本
 // メッセージの後ろへ「（ファイル名: 行行目）」の形で続けて出す。
 static void emit_rt_error_debug_body(const char* fn_label, const char* msg_label,
@@ -233,7 +233,7 @@ static const char* dbg_site_target(DbgSiteKind kind) {
     }
 }
 
-// 地点スタブと、位置表示の断片・ファイル名の実体を出す（step 142、
+// 地点スタブと、位置表示の断片・ファイル名の実体を出す（
 // debug モード専用）。地点スタブは位置レジスタを積んで共通スタブ
 // へ飛ぶだけのもの
 static void emit_dbg_sites(void) {

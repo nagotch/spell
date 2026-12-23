@@ -1,17 +1,17 @@
 #include "codegen_internal.h"
 
-// ---- I/O・CLI ランタイムヘルパ（step 59 / step 235 分離） ----
+// ---- I/O・CLI ランタイムヘルパ ----
 //
 // 組み込みプリミティブの実体。到達可能なコードが使うプリミティブに
-// 対応するものだけを出す（step 63）。配列のレイアウトは
+// 対応するものだけを出す。配列のレイアウトは
 // コンパイラが作るものと同一（要素の16バイト手前に容量、8バイト手前に
-// 長さ。生成時は cap = len）で、[int] の
+// 長さ。生成時は cap = len）で、
 // [char] 配列と int だけを相手にする。libc のデータシンボルには
 // 触らない（stderr へは fd 2 への write で出す）。一時バッファは
 // 解放しない（生成コードは全体にそういう方針）
 // ponytail: 一時バッファはリークする。ドライバ用途では問題にならない
 
-// [char]（1バイト/要素の文字コード列、step 104）を NUL 終端の
+// [char]（1バイト/要素の文字コード列）を NUL 終端の
 // バイト列へ変換する。要素は既にバイトなので、そのまま写す。
 // 入力 rdi = [char] 配列、出力 rax = バイト列、rdx = 長さ
 static void emit_rt_chars_to_bytes(void) {
@@ -193,8 +193,8 @@ static void emit_rt_read_file_chars(void) {
     printf("ret\n");
 }
 
-// 標準入力（fd 0）の全内容を [char] 配列として読む（step 107 の
-// 一括読み用）。read が 0（EOF）か負（エラー）を返したら、そこまで
+// 標準入力（fd 0）の全内容を [char] 配列として読む（一括読み用）。
+// read が 0（EOF）か負（エラー）を返したら、そこまで
 // 読めた内容を返す。stderr への書き出し（fd 2 への write）と同じく、
 // stdio の FILE* には触らない
 static void emit_rt_read_stdin_chars(void) {

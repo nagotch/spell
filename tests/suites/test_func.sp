@@ -130,7 +130,7 @@ def t035() {
 }
 def t036() {
     a = [3, 1, 2];
-    # step 96: 引数の配列はコピーされるため、並べ替えた結果は
+    # 引数の配列はコピーされるため、並べ替えた結果は
     # 戻り値で受け取る（引数経由の書き換えは呼び出し側へ届かない）
     a = sort_with(a, _1 - _2);
     return a[0] * 100 + a[1] * 10 + a[2];
@@ -147,7 +147,7 @@ def t037() {
 }
 
 def t038() {
-    # step 66: 両辺が int の矢印は比較（相手を符号反転）。
+    # 両辺が int の矢印は比較（相手を符号反転）。
     # `a <- b` は a < (-b)、`a -> b` は a > (-b) と一致する
     a = 3; b = 5;
     r = 0;
@@ -161,7 +161,7 @@ def t038() {
 }
 
 def t039() {
-    # step 66: 比較形の右辺はちょうど1回だけ評価される
+    # 比較形の右辺はちょうど1回だけ評価される
     arrow_cnt = 0;
     a = (3 <- arrow_bump(5));
     b = ((0 - 3) -> arrow_bump(2));
@@ -170,7 +170,7 @@ def t039() {
 }
 
 def t040() {
-    # step 66: ラムダの3形は従来どおり（裸の識別子は未束縛名のとき、
+    # ラムダの3形は従来どおり（裸の識別子は未束縛名のとき、
     # (x, y) 形と fn 形は形で区別される）
     f: fn(int) -> int = v => v * 3;
     g: fn(int, int) -> int = (p, q) => p - q;
@@ -179,7 +179,7 @@ def t040() {
 }
 
 def t041() {
-    # step 66: 束縛済みの int 変数と同名では裸ラムダにならず比較になる
+    # 束縛済みの int 変数と同名では裸ラムダにならず比較になる
     x = 6;
     if (x -> 2) { return 1; }
     return 0;
@@ -194,7 +194,7 @@ def yes() -> bool { return T; }
 def no() -> bool { return false; }
 def t043() { if (yes() && !no()) { return 1; } return 0; }
 
-# step 91: オーバーロード（型違い・個数違い・bool と int の区別）
+# オーバーロード（型違い・個数違い・bool と int の区別）
 def ov1(x: int) -> int { return 1; }
 def ov1(x: str) -> int { return 2; }
 def ov1(x: int, y: int) -> int { return 3; }
@@ -204,22 +204,22 @@ def ov2(x: int) -> int { return 10; }
 def ov2(x: bool) -> int { return 20; }
 def t045() { b = 1 < 2; return ov2(0) + ov2(b); }
 
-# step 91: 関数値は注釈の fn 型でオーバーロードを選ぶ
+# 関数値は注釈の fn 型でオーバーロードを選ぶ
 def t046() { g: fn(int) -> int = ov1; h: fn(str) -> int = ov1; return g(0) + h("a"); }
 
-# step 91: 高階関数の引数位置にある関数参照は、呼び出しの解決後に
+# 高階関数の引数位置にある関数参照は、呼び出しの解決後に
 # 候補側の型で選び直される
 def apply91(g: fn(int) -> int, v: int) -> int { return g(v); }
 def apply91(g: fn(str) -> int, v: str) -> int { return g(v); }
 def t047() { return apply91(ov1, 0) * 10 + apply91(ov1, "a"); }
 
-# step 91: 注釈なし引数は緩く合う。個数で1件に絞れれば解決できる
+# 注釈なし引数は緩く合う。個数で1件に絞れれば解決できる
 def ov3(x: int) -> int { return 5; }
 def ov3(x: int, y: int) -> int { return 6; }
 def passthrough91(v) -> int { return ov3(v); }
 def t048() { return passthrough91(0); }
 
-# step 92: 可変引数の min / max と abs（組み込み）
+# 可変引数の min / max と abs（組み込み）
 def t049() { return min(3, 5) * 10 + max(3, 5); }
 def t050() { return min(7) + max(9); }
 def t051() { return min(4, 2, 8, 1, 9, 3, 5) * 10 + max(4, 2, 8, 1, 9, 3, 5); }
@@ -253,7 +253,7 @@ def t059() { g = [[1]]; stomp96(g); return g[0][0]; }
 def t060() { a = maker96(); a[0][0] = 9; b = maker96(); return a[0][0] * 10 + b[0][0]; }
 def t061() { g = [[3]]; h = ident96(g); h[0][0] = 8; return g[0][0] * 10 + h[0][0]; }
 
-# step 100: min / max の専用ノード＋cmov 化。クラス経路（str）でも
+# min / max の専用ノード＋cmov 化。クラス経路（str）でも
 # 引数は左から右へちょうど1回ずつ評価される（cnt=6, log=cabcab）
 mm2_cnt = 0;
 mm2_log = "";
@@ -264,7 +264,7 @@ def t062() {
     if (a == "a" && b == "c" && mm2_cnt == 6 && mm2_log == "cabcab") { return 1; }
     return 0;
 }
-# step 100: 同じ呼び出し地点を通る再帰と、ループでのスロット再利用
+# 同じ呼び出し地点を通る再帰と、ループでのスロット再利用
 def rec100(n: int) -> int { if (n <= 1) { return 1; } return min(rec100(n - 1) + 1, 100); }
 def t063() {
     s = 0;
@@ -272,11 +272,11 @@ def t063() {
     while (i < 5) { s = s + min(i, 3); i = i + 1; }
     return rec100(5) * 100 + s;
 }
-# step 100: 最初の引数の値は、後の引数が評価されるより前に確定する
+# 最初の引数の値は、後の引数が評価されるより前に確定する
 gx100 = 10;
 def ch100() -> int { gx100 = 1; return 50; }
 def t064() { return min(gx100, ch100()) * 10 + gx100; }
-# step 100: ユーザ定義クラス（`__lt__`）と Pos3 のクラス経路
+# ユーザ定義クラス（`__lt__`）と Pos3 のクラス経路
 class W100 {
     v: int;
     def __init__(self, v: int) { self.v = v; }
@@ -289,7 +289,7 @@ def t065() {
     q = max({1, 2, 3}, {1, 2, 2});
     return a.v * 1000 + b.v * 100 + p.z * 10 + q.z;
 }
-# step 100: 入れ子の min / max（外側の評価中に内側が走る。スロットは
+# 入れ子の min / max（外側の評価中に内側が走る。スロットは
 # 呼び出し地点ごとに別枠）
 def t066() {
     a = min(min(9, 4), min(2, 8));
@@ -301,14 +301,14 @@ def t066() {
     return 0;
 }
 
-# step 101: 条件付きで束縛される配列ローカルと早期 return。
+# 条件付きで束縛される配列ローカルと早期 return。
 # 束縛されなかった経路でも、された経路でも値は変わらない
 def pick101(n: int) { if (n > 0) { a = [1, 2, 3]; if (n > 1) { return a[0] + a[2]; } return a[1]; } return 7; }
 def t067() { return pick101(0) * 100 + pick101(1) * 10 + pick101(2); }
-# step 101: 再帰の各フレームで配列ローカルが解放される
+# 再帰の各フレームで配列ローカルが解放される
 def depth101(n: int) { a = [n, n + 1]; if (n <= 0) { return a[0] + a[1]; } return a[0] + depth101(n - 1); }
 def t068() { return depth101(50); }
-# step 101: ラムダに捕捉された変数はドロップされない（捕捉先が
+# ラムダに捕捉された変数はドロップされない（捕捉先が
 # 生きている間、付け替えも安全でなければならない）
 def t069() {
     a = [1, 2, 3];
@@ -318,7 +318,7 @@ def t069() {
     r = f(); a = [9]; return r * 100 + a.len * 10 + a[0];
 }
 
-# step 106: 借用引数（ro / rw）
+# 借用引数（ro / rw）
 def b_upd(rw a: [int]) { a[0] = 99; a.append(7); }
 def t070() { x = [1, 2, 3]; b_upd(x); return x[0] + x.len * 10 + x[3]; }
 def b_rebind(rw a: [int]) { a = [42, 43]; }
@@ -341,8 +341,8 @@ def t078() { x = [3, 1, 2]; return b_stats(x) * 10 + x[0]; }
 
 # return の経路の保護（終了時ドロップに値を壊されない・解放済みの
 # 配列が返らない）の回帰テスト群。元は暗黙リターン（本体末尾の値が
-# 戻り値になる形）のテストだったが、step 140 で暗黙リターンが廃止
-# されたため、全て明示 return の形に書き換えた。保護の対象が末尾の
+# 戻り値になる形）のテストだったが、暗黙リターンは廃止
+# されたため、全て明示 return の形にしてある。保護の対象が末尾の
 # 式から明示 return へ移っただけで、検証する内容は同じ
 def t079() { a = [1, 2, 3]; s = a.sum(); r = 0; if (s == 6) { r = r + 1; } if (s == 6) { r = r + 2; } return r; }
 def t080() { a = [1, 2, 3]; return a.sum(); }

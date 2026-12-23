@@ -1,11 +1,11 @@
 === s282-1
-# step 282: 括弧なしの sum / min / max は括弧ありと同じ呼び出しになる
+# 括弧なしの sum / min / max は括弧ありと同じ呼び出しになる
 --- run noeol
 def main() { a: [int] = []; b = [5, 2, 9]; d: Dict<int, [int]> = Dict(() -> [int] => []); e = ["b", "a"]; if a.sum != 0 or a.filter(_ > 0).sum != 0 or [x for x in a].sum != 0 or d[0].sum != 0 { return 1; } d[0] <- 4; d[0] <- 3; if b.sum != 16 or b.min != 2 or b.max != 9 or d[0].sum != 7 or d[0].max != 4 or e.sum != "ba" or e.min != "a" or [x * 2 for x in b].max != 18 { return 2; } return 0; }
 --- exit 0
 
 === s278-1
-# step 278: 範囲ループは cur != end の単純なループになる。向き・両端を
+# 範囲ループは cur != end の単純なループになる。向き・両端を
 # 含むか・rev の組み合わせと、int の端で回り込まないこと
 --- run noeol
 def num(r: Range) -> int { n = 7; for i in r { n = n * 10 + i; } return n; } def main() { if num(0..3) != 7012 or num(3..0) != 7210 or num(0..=3) != 70123 or num(3..=0) != 73210 or num((0..3).rev) != 7210 or num((3..0).rev) != 7012 or num((0..=3).rev) != 73210 or num(2..2) != 7 or num(2..=2) != 72 or num((2..2).rev) != 7 { return 1; } return 0; }
@@ -17,7 +17,7 @@ def main() { hi = 9223372036854775807; lo = -hi - 1; n = 0; for i in hi - 2..=hi
 --- exit 6
 
 === s225-1
-# step 225: put を関数名・変数名として使える
+# put を関数名・変数名として使える
 --- run noeol
 def put(x: int) -> int { return x + 1; } def main() { put(0); put (1); return put(41); }
 --- exit 42
@@ -38,25 +38,25 @@ def main() { putchar(65); }
 --- exit 0
 
 === s193-1
-# step 193: 宣言の右辺は通常の代入と同じくプレースホルダラムダを読める。
+# 宣言の右辺は通常の代入と同じくプレースホルダラムダを読める。
 --- run noeol
 def main() { f := _ * 2; return f(21); }
 --- exit 42
 
 === s80-1
-# step 80: `@?` は while の糖衣（波括弧形・コロン形とも test_stmt で検証）
+# `@?` は while の糖衣（波括弧形・コロン形とも test_stmt で検証）
 --- run noeol
 def main() { n = 5; s = 0; @? n > 0 { s = s + n; n = n - 1; } return s; }
 --- exit 15
 
 === s80-2
-# step 80: `@?` の条件でもユーザー定義 __bool__ が効く
+# `@?` の条件でもユーザー定義 __bool__ が効く
 --- run noeol
 class Box { n: int; def __init__(self, n: int) { self.n = n; } def __bool__(self) -> bool { return self.n > 0; } def dec(self) -> int { self.n = self.n - 1; return self.n; } } def main() { b = Box(3); c = 0; @? b { b.dec(); c = c + 1; } return c; }
 --- exit 3
 
 === s138-1
-# step 138: `!!式` は従来どおり not の二重適用（exit の糖衣は
+# `!!式` は従来どおり not の二重適用（exit の糖衣は
 # 直後が文の終わりの場合だけ）
 --- run noeol
 def main() { b = !!true; if (b) { return 42; } return 0; }
@@ -73,7 +73,7 @@ def main() { if (!!false) { return 1; } return 42; }
 --- exit 42
 
 === s136-1
-# step 136 修正: 値なし return と値あり return の混合は順序に
+# 値なし return と値あり return の混合は順序に
 # よらずエラー（値なしが先だと型だけ確定して無言で通っていた）
 --- error noeol
 def f(x) { ?x>3: return; return 5; } def main() { return 0; }
@@ -105,7 +105,7 @@ def f(x) { ?x>3: return; <- 5; } def main() { return 0; }
 前に値なしで return しているため戻り値はありませんが、`int`が返されています
 
 === s140-1
-# step 140: `-> void` 注釈と暗黙リターン廃止
+# `-> void` 注釈と暗黙リターン廃止
 --- error noeol
 def f() -> void { return 5; } def main() { return 0; }
 --- message
@@ -164,7 +164,7 @@ def f() -> void { return; } def main() { return f(); }
 戻り値のない呼び出しは return できません
 
 === s140-10
-# step 140 修正ラウンド2: 消費側の型が未確定な位置でも void の
+# 消費側の型が未確定な位置でも void の
 # 値をエラーにする（型なし引数・配列リテラルの要素・内包表記の
 # 要素・fill 形）。文として捨てられる位置は引き続き合法
 --- error noeol
@@ -497,7 +497,7 @@ class P { x: int; y: int; def __init__(self, c: int) { self.x = 1; while (c) { s
 フィールド`y`が初期化されていません
 
 === s67-1
-# step 67: dedent がどの段にも合わない場合はエラー
+# dedent がどの段にも合わない場合はエラー
 --- error
 def main():
     if (1 < 2):
@@ -508,8 +508,8 @@ def main():
 インデントが揃っていません
 
 === s67-2
-# step 67: dedent が外側の段にも合わないままトップレベルへ
-# 吸収される形もエラー（Luna レビュー指摘）
+# dedent が外側の段にも合わないままトップレベルへ
+# 吸収される形もエラー
 --- error
 def f():
     x = 1
@@ -520,14 +520,14 @@ def main():
 インデントが揃っていません
 
 === s67-3
-# step 67: 空の suite はエラー
+# 空の suite はエラー
 --- error noeol
 def main():
 --- message
 の後に文がありません
 
 === s67-4
-# step 67: suite は頭の行より深くインデントしなければならない
+# suite は頭の行より深くインデントしなければならない
 --- error
 def main():
 return 0
@@ -535,7 +535,7 @@ return 0
 インデントされたブロックが必要です
 
 === s67-5
-# step 67: 空のクラス suite はエラー
+# 空のクラス suite はエラー
 --- error
 class P:
 def main():
@@ -562,14 +562,14 @@ def main() { a = [1]; a.append(1 < 2); return 0; }
 `append`の引数には`int`が必要ですが、`bool`が指定されています
 
 === s73-1
-# step 73: `?` は文頭の if 糖衣専用で、式の中では使えない
+# `?` は文頭の if 糖衣専用で、式の中では使えない
 --- error noeol
 def main() { x = true ? 1 : 2; return 0; }
 --- message
 文の終わりには`;`か改行が必要ですが
 
 === s80-3
-# step 80: `@?` の条件直後の `?` も同じくエラー
+# `@?` の条件直後の `?` も同じくエラー
 --- error noeol
 def main() { a = [10, 20]; @? a? == 10: print(1); return 0; }
 --- message
@@ -582,14 +582,14 @@ def main() { a = [10, 20]; if a[0] == 1: print(1); elif a? == 10: print(2); retu
 条件の直後に`?`は書けません
 
 === s102-1
-# step 102: ブロックの中で作った変数はブロックの外では見えない
+# ブロックの中で作った変数はブロックの外では見えない
 --- error noeol
 def main() { if (1) { y = 3; } return y; }
 --- message
 変数`y`は定義されていません
 
 === s102-2
-# step 102: ループ変数もループの外では見えない（旧仕様の
+# ループ変数もループの外では見えない（旧仕様の
 # 「最後の値を保持」は撤回）
 --- error noeol
 def main() { s = 0; for i in 3 { s = s + i; } return i; }
@@ -597,14 +597,14 @@ def main() { s = 0; for i in 3 { s = s + i; } return i; }
 変数`i`は定義されていません
 
 === s102-3
-# step 102: for...else の else 側でもループ変数は見えない
+# for...else の else 側でもループ変数は見えない
 --- error noeol
 def main() { for i in 3 { } else { print(i); } return 0; }
 --- message
 変数`i`は定義されていません
 
 === s137-1
-# step 137: 多段 break / continue の深さ検証
+# 多段 break / continue の深さ検証
 --- error noeol
 def main() { for i in 3 { for j in 3 { break 3; } } return 0; }
 --- message
@@ -648,7 +648,7 @@ def main():
 ループの外では`break`を使えません
 
 === s146-1
-# step 146: << の値なし・文キーワードの継続は従来どおりエラー。
+# << の値なし・文キーワードの継続は従来どおりエラー。
 # 識別子と文字列リテラルの並置は、識別子が黙って捨てられていた
 # 既存の primary の挙動を直し、エラーになる
 --- error noeol
@@ -669,7 +669,7 @@ def main() { b = 4; print(b "end"); return 0; }
 文字列が見つかりました
 
 === s159-1
-# step 159: ループ分解と `.enum` の誤りはコンパイルエラー。
+# ループ分解と `.enum` の誤りはコンパイルエラー。
 # `.enum` はループ頭・内包表記でのみ使え、値としては取り出せない
 --- error noeol
 def main() { a = [1, 2]; for i, x, y in a.enum { print(i); } return 0; }
@@ -695,7 +695,7 @@ def main() { a = [1, 2]; e = a.enum; return 0; }
 ループ頭と内包表記でのみ使えます
 
 === s168-1
-# step 168: 分解の破棄 `_` は変数を作らないため、本体の `_` は
+# 分解の破棄 `_` は変数を作らないため、本体の `_` は
 # プレースホルダとして読まれる（型が決まらないので案内エラー）
 --- error noeol
 def main() { ps = [(1, 2)]; for _, b in ps { print(_); } return 0; }
@@ -709,10 +709,9 @@ def main() { a = [1, 2]; xs = [(i = 9) for i, x in a.enum]; return 0; }
 内包表記の中ではループ変数`i`へ代入できません
 
 === s168-3
-# step 168: プレースホルダラムダの誤り。型が決まらない位置
-# （step 171 で数値文脈の `f = _ * 2` は int 既定が効くように
-# なったため、非数値の添字アクセスで固定）、引数の個数違い、
-# 束縛済み変数との混在、範囲外の番号
+# プレースホルダラムダの誤り。型が決まらない位置
+# （数値文脈の `f = _ * 2` は int 既定が効くため、
+# 非数値の添字アクセスで固定）、引数の個数違い、
 --- error noeol
 def main() { f = _[0]; return f([21]); }
 --- message
@@ -731,7 +730,7 @@ def apply(g: fn(int) -> int, x: int) -> int { return g(x); } def main() { _1 = 1
 変数`_1`とプレースホルダが混ざっています
 
 === s168-6
-# step 168 Luna レビュー P2: ネストした式（添字・呼び出し引数・
+# ネストした式（添字・呼び出し引数・
 # f-string 補間）の中の束縛済み名も混在として検出する。外側が
 # ラムダ化されると内側の同名は引数に覆われてしまうため
 --- error noeol
@@ -758,7 +757,7 @@ def main() { print(_7 * 2); return 0; }
 プレースホルダは`_`と`_1`から`_6`までです
 
 === s193-2
-# step 193: トップレベルのブロック境界と入力の移行診断
+# トップレベルのブロック境界と入力の移行診断
 --- error noeol
 if true { x = 1; } print(x);
 --- message
@@ -840,7 +839,7 @@ a = [1]; a[0] := 2;
 左辺には変数名が必要です
 
 === s225-5
-# step 225: 旧出力文の書き換え案内
+# 旧出力文の書き換え案内
 --- error noeol
 put x, y
 --- message
@@ -871,7 +870,7 @@ def main() { put = 0; put not true; }
 `print(...)`に書き換えてください
 
 === s146-4
-# step 146: << の複数値形。同じ行に式を続けると空白区切りで出力する
+# << の複数値形。同じ行に式を続けると空白区切りで出力する
 # （print(f"{a} {b}") と同じ）。区切りは貪欲な式パースで決まるため、
 # `<< a + b` は1つの式のまま。文字列化は f 文字列の埋め込みと同じ
 --- run
@@ -912,7 +911,7 @@ def main() { a = 3; b = true; << a !b; return 0; }
 3 false
 
 === s154-1
-# step 154: 文頭の単独の Y / N は Yes / No 出力の糖衣（<< "Yes" /
+# 文頭の単独の Y / N は Yes / No 出力の糖衣（<< "Yes" /
 # << "No" と等価）。直後が文の終わりの場合だけが対象で、それ以外
 # の位置では従来どおり変数として扱われる
 --- run
@@ -973,7 +972,7 @@ else:
 は定義されていません
 
 === s193-15
-# step 193: 大域の更新、型推論と型注釈による遮蔽、入力と再入力。
+# 大域の更新、型推論と型注釈による遮蔽、入力と再入力。
 --- run
 x := 40
 if true:
@@ -1106,7 +1105,7 @@ for i in 0..6 {
 42
 
 === s159-5
-# step 159: ループ分解と `.enum`。要素（タプル・Pos2 / Pos3・配列）を
+# ループ分解と `.enum`。要素（タプル・Pos2 / Pos3・配列）を
 # 本体の先頭で分解代入し、葉はループスコープの新規ローカルになる。
 # `.enum` は添字（0始まり）と要素の組を渡す。内包表記でも同じ形が使える
 --- run
@@ -1267,7 +1266,7 @@ f()
 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74
 
 === s67-9
-# step 67: `:` ＋インデント形式（suite）。def / if-elif-else / while /
+# `:` ＋インデント形式（suite）。def / if-elif-else / while /
 # for / for...else を colon 形式で書いたプログラム
 --- run
 def fib(n: int) -> int:
@@ -1305,7 +1304,7 @@ def main():
 1
 
 === s67-10
-# step 67: class の colon 形式（フィールド＋メソッド、ジェネリクス）
+# class の colon 形式（フィールド＋メソッド、ジェネリクス）
 --- run
 class Pt:
     x: int
@@ -1335,7 +1334,7 @@ def main():
 42
 
 === s67-11
-# step 67: 1行形 suite（def と if、class も）
+# 1行形 suite（def と if、class も）
 --- run
 def one(): return 7
 
@@ -1357,7 +1356,7 @@ def main():
 0
 
 === s67-12
-# step 67: 混在（colon の中に {}、{} の中に colon、3段）
+# 混在（colon の中に {}、{} の中に colon、3段）
 --- run
 def main() {
     a = 0
@@ -1379,7 +1378,7 @@ def main() {
 112
 
 === s67-13
-# step 67: @ 系の colon 形式（i@n:、@:、@n:）
+# @ 系の colon 形式（i@n:、@:、@n:）
 --- run
 def main():
     s = 0
@@ -1403,7 +1402,7 @@ def main():
 6
 
 === s67-14
-# step 67: コメント行・空行を挟んだ suite と、式の継続行
+# コメント行・空行を挟んだ suite と、式の継続行
 --- run
 def main():
     x = 0
@@ -1423,7 +1422,7 @@ def main():
 3
 
 === s67-15
-# step 67: 同一プログラムの {} 形と : 形で出力が一致すること（2本）
+# 同一プログラムの {} 形と : 形で出力が一致すること（2本）
 --- run
 def main() { s = 0; for i in 5 { if (i == 2) { s = s + 10; } else { s = s + i; } } print(s); return 0; }
 --- out
@@ -1470,7 +1469,7 @@ def main():
 42
 
 === s67-19
-# step 67: トップレベルの colon 文と、注釈つき反復対象（colon 形でも
+# トップレベルの colon 文と、注釈つき反復対象（colon 形でも
 # 注釈として読める。suite の最初の文が代入でも誤認しない）
 --- run
 n = in
@@ -1493,7 +1492,7 @@ for i in [1]:
 50
 
 === s67-20
-# step 67: for...else の colon 形式（break したら else は動かない）
+# for...else の colon 形式（break したら else は動かない）
 --- run
 def main():
     s = 0
@@ -1510,7 +1509,7 @@ def main():
 1
 
 === s73-2
-# step 73: 文頭 `?` の if 糖衣（elif / else の連鎖、入力との組み合わせ）
+# 文頭 `?` の if 糖衣（elif / else の連鎖、入力との組み合わせ）
 --- run
 def main():
     x = in
@@ -1530,7 +1529,7 @@ def main():
 4
 
 === s80-5
-# step 80: `@? q:` でも同じ BFS 風ループが書ける（コロン形・矢印ポップ）
+# `@? q:` でも同じ BFS 風ループが書ける（コロン形・矢印ポップ）
 --- run
 
 q = Deque()
@@ -1549,7 +1548,7 @@ print(order)
 012345
 
 === s168-10
-# step 168: プレースホルダラムダ。引数位置・注釈つき束縛・return・
+# プレースホルダラムダ。引数位置・注釈つき束縛・return・
 # リテラル要素で期待型から引数型が決まること、捕捉、SegTree /
 # LazySegTree への直接渡し、既存の `_`（単独代入の変数・分解の
 # 破棄・入力の破棄先・ループ変数）を壊さないこと
@@ -1640,7 +1639,7 @@ a, _ = 1, 2
 1
 
 === s200-1
-# step 200: 回数式は反復前に1回評価し、continue 後も次の値を束縛する。
+# 回数式は反復前に1回評価し、continue 後も次の値を束縛する。
 # 負・ゼロ回と通常終了では else を実行し、break では飛ばす。
 --- run
 calls = 0

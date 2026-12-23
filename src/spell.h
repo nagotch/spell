@@ -42,7 +42,7 @@ typedef enum {
     TK_IDENT,
     TK_KEYWORD,
     TK_STR,
-    // f-string リテラル（step 93）。TK_STR と違い、str はソース内の
+    // f-string リテラル。TK_STR と違い、str はソース内の
     // `f` の位置を指し、len はリテラル全体（`f` と引用符を含む）の
     // 長さ。内側の分割とデコードはパーサが行う
     TK_FSTR,
@@ -74,22 +74,22 @@ typedef enum {
     OP_MOD,
     OP_AND,
     OP_OR,
-    // 冪乗（step 105）。パーサと複合代入の受け渡しにだけ現れ、
+    // 冪乗。パーサと複合代入の受け渡しにだけ現れ、
     // 型検査で int 同士なら ND_POW へ、クラスなら `__pow__` 呼び出しへ
     // 作り替えられるため、コード生成には現れない
     OP_POW,
-    // 分数演算子 `//`（step 150）。パーサと複合代入の受け渡しにだけ
+    // 分数演算子 `//`。パーサと複合代入の受け渡しにだけ
     // 現れ、型検査で被演算子を frac 化して frac の `__div__` 呼び出し
     // へ作り替えられるため、コード生成には現れない
     OP_FDIV,
     OP_CEILDIV,
-    // 所属判定 `in` / `not in`（step 152）。パーサから型検査までの
+    // 所属判定 `in` / `not in`。パーサから型検査までの
     // 受け渡しにだけ現れ、型検査で右辺（容器）の `__contains__`
     // 呼び出しへ作り替えられる（`not in` はその否定を単項 `!` で
     // 包む）ため、コード生成には現れない
     OP_IN,
     OP_NOTIN,
-    // ビット演算（step 169）。int 同士だけに使え、クラスへの
+    // ビット演算。int 同士だけに使え、クラスへの
     // dunder 委譲はしない
     OP_BITAND,
     OP_BITOR,
@@ -101,7 +101,7 @@ typedef enum {
     OP_ADDR,
     OP_DEREF,
     OP_NOT,
-    // ビット反転 `~x`（step 169）
+    // ビット反転 `~x`
     OP_BITNOT,
 } UnaryOp;
 typedef union {
@@ -119,15 +119,15 @@ typedef enum {
     TY_CLASS,
     TY_VAR,
     TY_FUNC,
-    // `&` が生む「アドレス」の味付け（step 97）。型注釈や構文には
+    // `&` が生む「アドレス」の味付け。型注釈や構文には
     // 現れず、typecheck の内部だけで使う。elem が指す先の型
     // （不明なら NULL）。実行時の実体は int と同じ
     TY_ADDR,
-    // 配列の要素の格納形式としての char（step 104）。値の型では
+    // 配列の要素の格納形式としての char。値の型では
     // なく、`[char]` の要素としてだけ現れる。要素は1バイトで格納
     // され、読むと int の文字コード（0〜255）になる
     TY_CHAR,
-    // 飽和する無限大を持つ int の拡張型（step 112）。値の集合は
+    // 飽和する無限大を持つ int の拡張型。値の集合は
     // 有限の整数＋±INF で、表現は int と同じ1つの64ビット語。
     // INF の内部表現は SPELL_INF_VALUE（2^62）で、有限値の範囲は
     // [-INF, INF] に保たれる（生成される全ての inf 値がこの範囲に
@@ -135,27 +135,27 @@ typedef enum {
     // 順序は通常の整数の順序そのものなので、比較と min/max は
     // 通常の int 演算のまま正しい
     TY_INF,
-    // 値を返さない関数の戻り型（step 140）。`-> void` の注釈でのみ
+    // 値を返さない関数の戻り型。`-> void` の注釈でのみ
     // 現れ、推論でも「明示 return が無い関数」はこの型に確定する。
     // 値の型ではないため、式の値として現れたら型検査で止める
     TY_VOID,
-    // タプル型（step 157）。要素の型と個数で同一性が決まる構造的な
+    // タプル型。要素の型と個数で同一性が決まる構造的な
     // 型。値は要素スロットを並べたヒープレコード（先頭が要素0）で、
     // 束縛ではスロットごとのコピー（要素は各要素型の規則に従う）、
     // スコープ終了ではレコードと配列要素を解放する、配列に準じた
     // 値セマンティクスを持つ。要素は不変で、添え字は定数だけ。
     // 要素型の並びは Type.elems / Type.count に持つ（上限16個）
     TY_TUPLE,
-    // 数値の型引数（step 281）。`Pos<2>` の 2 のように、型引数の並び
+    // 数値の型引数。`Pos<2>` の 2 のように、型引数の並び
     // （Type.targs / Class.targs）の中にだけ現れる。値は Type.val に
     // 持ち、値の型ではないので変数や式の型になることはない
     TY_NUM,
 } TypeKind;
 
-// タプルの要素数の実装上限（step 157）
+// タプルの要素数の実装上限
 #define SPELL_TUPLE_MAX 16
 
-// inf 型の INF の内部表現（step 112）。2^62 を選ぶ理由: 有限値の
+// inf 型の INF の内部表現。2^62 を選ぶ理由: 有限値の
 // 範囲として ±4×10^18 級を確保しつつ、飽和加算のオーバーフロー
 // 判定（符号反転で検出できる通常の int64 演算）に乗るため。
 // int の最大値（2^63-1）より小さいので、int → inf の変換で
@@ -174,28 +174,26 @@ struct Type {
     Type* func_params[6];
     int func_nparams;
     Type* func_ret;
-    // step 171: 数値文脈だけで int と既定した引数のビットマスク
+    // 数値文脈だけで int と既定した引数のビットマスク
     // （診断で「int と既定した」ことを案内するためだけに使い、
     // 型の同一性判定には含めない）
     unsigned char func_param_defaulted;
     // TY_TUPLE のときだけ使う: 要素型の並び（malloc した配列）と
-    // 要素数。並びは不変として共有する（step 157）
+    // 要素数。並びは不変として共有する
     Type** elems;
     int count;
     // TY_NUM のときだけ使う: 数値の型引数の値
     long val;
 };
 
-// ---- 格納レイアウト問い合わせ層（step 161、step 162 で有効化） ----
+// ---- 格納レイアウト問い合わせ層 ----
 //
 // 型の意味（TypeKind）と、値が格納場所で占める形を分ける。
 // inline_eligible はインライン化してよい候補かどうか（型だけで決まる
 // 判定）、inline_active は指定した格納場所で実際にインライン格納か
-// どうかを表す。step 162 では、2〜4ワードのスカラタプルを配列要素・
-// ローカル・一時領域でインライン化した。step 173 では関数境界
-// （引数・戻り値の受け渡し）もヒープ箱詰めなしのインライン受け渡しに
-// 拡張する。フィールド・捕捉・グローバルでは従来どおりヒープレコード
-// へのポインタ1ワードであり、そこへ逃げる境界では明示的に箱詰めする。
+// どうかを表す。2〜4ワードのスカラタプルは、ローカル・一時領域・
+// 配列要素・関数境界（引数・戻り値）・グローバル・クラスフィールド・
+// ラムダ捕捉環境でインライン化する。
 // 同じ型でも格納場所によって
 // 実レイアウトが異なる（char は配列要素では1バイト、単独値・
 // フィールドでは1ワード）ので、実レイアウトの問い合わせは必ず
@@ -224,20 +222,21 @@ typedef enum {
     // 配列の構造複製が必要な値
     LAYOUT_COPY_ARRAY,
     // タプルレコードのスロットごとの複製が必要な値。ND_TCOPY は
-    // 「独立コピーが必要」という意味だけを持ち、複製の実体（現行は
-    // ヒープレコード、後段では格納場所へのワード複写）はレイアウトが決める
+    // 「独立コピーが必要」という意味だけを持ち、複製の実体は
+    // レイアウトが決める（インライン格納はワード複写なので BITWISE）
     LAYOUT_COPY_TUPLE_RECORD,
     // クラス実体への参照。束縛では参照だけが写り、実体は共有される
     LAYOUT_COPY_REFERENCE,
 } LayoutCopyKind;
 
 typedef struct {
-    // 値そのものの論理ワード数。現行タプルは成分ごとに1ワード。
+    // 値そのものの論理ワード数。タプルは成分ごとに1ワード。
     // void は0、それ以外（[char] の要素を含む）は1
     int logical_words;
-    // 指定した格納場所で占めるバイト数（単独格納サイズ）。現行は
-    // void が0、それ以外は1ワード。char も単独値・フィールドでは
-    // 1ワードであり、1バイトになるのは配列要素のストライドだけ
+    // 指定した格納場所で占めるバイト数（単独格納サイズ）。void は0、
+    // インラインタプルは成分ワード数ぶん（グローバルとフィールドは
+    // 参照ワードを1つ加える）、それ以外は1ワード。char も単独値・
+    // フィールドでは1ワードで、1バイトになるのは配列要素のストライドだけ
     int storage_bytes;
     // この型を要素とする配列での要素ストライド。単独格納サイズとは
     // 別の問い合わせであり、現行で食い違うのは char（1バイト）だけ
@@ -247,13 +246,11 @@ typedef struct {
     // インライン化候補か（2〜4ワードの int / inf / bool 成分だけから
     // なるタプル）。型だけで決まる判定で、格納場所によらない
     bool inline_eligible;
-    // 指定した格納場所でインライン格納が有効か。step 162 でローカルと
-    // 配列要素が true になり、step 173 で関数境界も true になった。
-    // フィールド・捕捉・グローバルでは false
+    // 指定した格納場所でインライン格納が有効か
     bool inline_active;
     LayoutCopyKind copy_kind;
     // 配列・タプルのように、値そのものが所有する格納を伴うか。
-    // クラス参照の生成所有（step 125）とは別概念
+    // クラス参照の生成所有とは別概念
     bool owns_value_storage;
 } TypeLayout;
 
@@ -278,7 +275,7 @@ int layout_capture_offset(int index);
 int layout_closure_capture_offset(int env_offset);
 int layout_capture_bytes(Type* type);
 int layout_array_header_bytes(void);
-// step 164: 区間和キャッシュ有効時の配列ヘッダは
+// 区間和キャッシュ有効時の配列ヘッダは
 // [cache][cap][len] の3ワード、無効時は従来の [cap][len]。
 // cap / len の要素0からの距離（-16 / -8）は両形で同じで、
 // ブロック先頭からのオフセットだけがずれる
@@ -294,7 +291,7 @@ int layout_tuple_payload_offset(Type* tuple_type, int index);
 int layout_field_bytes(Type* field_type);
 int layout_class_instance_bytes(Class* klass);
 
-// 束縛・格納・所有移転・借用の区別（step 161）。同じ「代入」でも、
+// 束縛・格納・所有移転・借用の区別。同じ「代入」でも、
 // 独立コピーを作るのか、所有だけを移すのか、格納場所を借りるだけ
 // なのかをコード上で明示する。特に ND_COPY / ND_TCOPY は常に
 // TRANSFER_INDEPENDENT_COPY で、格納形式が変わっても意味は変わらない
@@ -313,7 +310,7 @@ typedef enum {
 
 ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowed);
 
-// タプルレコード確保の分類（step 161、step 162 で境界箱詰めを追加）。
+// タプルレコード確保の分類。
 // SPELL_COUNT_TUPLE_ALLOCS 有効時にだけ生成コードへカウンタが入る。
 // ND_TBOX の val にもこの分類を入れる
 enum {
@@ -341,7 +338,7 @@ struct Capture {
     bool src_is_env;
     Capture* src_cap;
     int env_offset;
-    // step 174: インライン対象タプルの捕捉を複数ワード展開するときの
+    // インライン対象タプルの捕捉を複数ワード展開するときの
     // 環境ブロック内実バイトオフセット（env_offset はパース時の識別IDを保つ）
     int env_byte_offset;
     bool keep_tuple_box;
@@ -349,9 +346,9 @@ struct Capture {
     Capture* next;
 };
 
-// コンパイラ組み込みプリミティブ（step 59）。セルフホスト向けに、
-// ドライバ層の機能（argv・ファイル入出力・stderr・終了）を [int] の
-// 文字コード配列と int だけで扱える形で用意する。呼び出しは typecheck が
+// コンパイラ組み込みプリミティブ。セルフホスト向けに、
+// ドライバ層の機能（argv・ファイル入出力・stderr・終了）を [char]
+// 配列と int だけで扱える形で用意する。呼び出しは typecheck が
 // この列挙で印を付け、codegen がランタイムヘルパ（__rt_spell_*）への
 // 呼び出しとして出す。名前は予約済みの `__spell_` 名前空間に置く
 typedef enum {
@@ -406,40 +403,40 @@ typedef enum {
     ND_MULTIASSIGN,
     ND_EXCHANGE,
     ND_EXCHANGE_SLOTS,  // スロット交換。body は配列向けのコピー経路
-    // 分解代入の対象グループ（step 156）。`a, (b, c) = ...` の括弧
+    // 分解代入の対象グループ。`a, (b, c) = ...` の括弧
     // グループを parse がこの種別で運ぶ。body が子対象の並び（葉か
     // 入れ子の ND_TGROUP）。型検査の check_multiassign が展開して
     // 消費するため、codegen には残らない
     ND_TGROUP,
-    // 分解代入の配列長チェック（step 156）。left_child が配列、
+    // 分解代入の配列長チェック。left_child が配列、
     // val が期待する要素数。文として評価され、長さが合わなければ
     // 実行時エラー（__rt_spell_unpack_error）になる
     ND_UNPACK_LEN,
-    // タプルリテラル（step 157）。args が要素の並び、array_len が
+    // タプルリテラル。args が要素の並び、array_len が
     // 要素数、type がタプル型。インライン対象なら codegen は
     // フレーム上の一時領域へ成分を書き、そのアドレスを返す。
     // 対象外なら従来どおりヒープレコードを確保する
     ND_TUPLE,
-    // タプルの定数添え字（step 157）。left_child がタプル値、val が
+    // タプルの定数添え字。left_child がタプル値、val が
     // 正規化済みの要素番号。型検査が ND_INDEX から作り替える
     // （動的添え字と範囲外はコンパイルエラー）。codegen は範囲
     // チェックなしでスロットを読む
     ND_TINDEX,
-    // タプルの束縛コピー（step 157）。ND_COPY のタプル版で、
+    // タプルの束縛コピー。ND_COPY のタプル版で、
     // 「独立コピーが必要」という意味を持つ。インライン対象では
     // フレーム上の一時領域へ成分ワードを写してそのアドレスを返し、
     // 対象外では子のレコードをスロットごとに複製する（配列要素は
     // 構造複製、タプル要素は再帰複製、クラス要素は参照のまま）。
     // type がタプル型
     ND_TCOPY,
-    // インラインタプルの明示的な箱詰め（step 162）。子はタプル成分が
+    // インラインタプルの明示的な箱詰め。子はタプル成分が
     // 連続して並ぶ領域（インライン格納・一時領域・既存レコード）の
     // アドレスを返し、このノードは成分を新しいヒープレコードへ写して
     // そのポインタを返す。フィールド・グローバル・捕捉・戻り値・
     // 外側タプル成分など、1ワードのポインタ格納へ逃げる境界でだけ
     // 型検査が差し込む。val は確保分類（TUPLE_ALLOC_*）
     ND_TBOX,
-    // Dict リテラル（step 157）。args がキーと値を交互に並べた列
+    // Dict リテラル。args がキーと値を交互に並べた列
     // （k1, v1, k2, v2, ...）、array_len が組の数。型検査が
     // Dict の構築＋ setitem の並び＋一時スロット読みの ND_BLOCK へ
     // 書き換えるため、codegen には残らない
@@ -469,31 +466,31 @@ typedef enum {
     ND_LAMBDA,
     ND_VCALL,
     ND_CAPVAR,
-    // 配列への append（step 65）。typecheck が配列型レシーバへの
+    // 配列への append。typecheck が配列型レシーバへの
     // `append` メソッド呼び出しをこの組み込みノードへ書き換える。
     // left_child = 代入可能な対象（スロット）、args = 追加する値（1個）
     ND_APPEND,
-    // 矢印演算子（step 66）。`A <- B` が ND_ARROW_L、`A -> B` が
+    // 矢印演算子。`A <- B` が ND_ARROW_L、`A -> B` が
     // ND_ARROW_R。パース時点では型が分からないためこの形で運び、
     // typecheck がオペランドの型で dunder 呼び出し・代入・int の
     // 比較へ書き換える（書き換え後は残らない）
     ND_ARROW_L,
     ND_ARROW_R,
-    // 数値の型パラメータの参照（step 281）。`class Pos<N: ...>` の
+    // 数値の型パラメータの参照。`class Pos<N: ...>` の
     // 本体の式に書いた `N`。実体化の複製（clone_node）で ND_NUM に
     // 置き換わるため、テンプレートの外（型検査以降）には現れない
     ND_TPARAM,
-    // 真理値リテラル（step 70）。式の位置の `true` / `false` / `T` / `F`
+    // 真理値リテラル。式の位置の `true` / `false` / `T` / `F`
     // をパーサがこの種別に変換する。val が 1（真）か 0（偽）で、型は
     // prelude の bool クラス。型の位置やメンバ名は対象外
     ND_BOOL,
-    // 安全添え字（step 81）。`対象?[添え字][添え字]...` をパーサが
+    // 安全添え字。`対象?[添え字][添え字]...` をパーサが
     // この種別で運ぶ。left_child が対象、args が添え字の並び、
     // array_len が角括弧の個数、offset が型検査の書き換えで使う
     // 一時スロット列の先頭。typecheck が範囲チェック（bool）と
     // 通常の添え字・論理演算へ書き換えるため、codegen には残らない
     ND_SAFEIDX,
-    // スライス（step 85）。`対象[lo:hi]`（端は省略可）をパーサが
+    // スライス。`対象[lo:hi]`（端は省略可）をパーサが
     // この種別で運ぶ。left_child が対象、right_child が下限の式
     // （省略時は NULL）、args が上限の式（省略時は NULL）、offset が
     // 型検査の書き換えで使う一時スロット列の先頭（対象・下限・
@@ -501,12 +498,12 @@ typedef enum {
     // `__slice__(lo, hi)` 呼び出しへ書き換えるため、codegen には
     // 残らない
     ND_SLICE,
-    // f-string（step 93）。`f"....{式}...."` をパーサがこの種別で
+    // f-string。`f"....{式}...."` をパーサがこの種別で
     // 運ぶ。args が部品（文字列リテラルのノードと式ノード）の並び。
     // typecheck が各式部品を print と同じ `__str__` 変換で包み、
     // str の `+` の連鎖へ書き換えるため、codegen には残らない
     ND_FSTR,
-    // 内包表記（step 95）。`[要素式 for 変数 in 対象 if 条件]` と
+    // 内包表記。`[要素式 for 変数 in 対象 if 条件]` と
     // 糖衣形 `[要素式 変数@対象 if 条件]` をパーサがこの種別で運ぶ。
     // init が反復対象、left_child がループ変数（内包表記専用
     // スロットの ND_LVAR）、right_child が要素式、cond が条件の
@@ -514,14 +511,14 @@ typedef enum {
     // イテレータスロット、val が結果スロット。typecheck が for 文と
     // 同じ部品で ND_BLOCK へ書き換えるため、codegen には残らない
     ND_COMPREHENSION,
-    // 配列の束縛コピー（step 96）。配列は値セマンティクスで、束縛
+    // 配列の束縛コピー。配列は値セマンティクスで、束縛
     // （代入・引数・戻り値・リテラルの要素・append の引数など）では
     // ディープコピーされる。typecheck が束縛地点で配列型の式をこの
     // ノードで包み、codegen が __rt_spell_copy_array で構造を複製
     // する。left_child が元の式、type がその式の型（深さの決定に使う）
     ND_COPY,
-    // スカラーの min / max（step 100）。step 92 では `[引数...].min()`
-    // への書き換えだったため呼び出しごとに配列を確保していたが、
+    // スカラーの min / max。`[引数...].min()`
+    // への書き換えだと呼び出しごとに配列を確保するため、
     // 専用ノードにして codegen が一時スロット上で畳み込み、選択を
     // cmov で行う（割り当てなし）。typecheck の check_minmax が
     // ND_FUNCALL から書き換える。args が引数の並び（2個以上）、
@@ -530,32 +527,32 @@ typedef enum {
     // val が 1 なら min・0 なら max、type が要素型、func が要素型
     // （クラス型のとき）の解決済み `__lt__`（ネイティブ経路は NULL）
     ND_MINMAX,
-    // int 同士の冪乗（step 105）。typecheck の check_binop_rest が
+    // int 同士の冪乗。typecheck の check_binop_rest が
     // ND_BINOP（OP_POW）の検証を終えた後に作り替える。left_child が
     // 底、right_child が指数。codegen が繰り返し二乗法のループを
     // その場に展開する（呼び出し・確保なし）
     ND_POW,
-    // inf リテラル（step 112）。式の位置の `INF` をパーサがこの
-    // 種別に変換する（step 70 の ND_BOOL と同じ流儀）。val が値
+    // inf リテラル。式の位置の `INF` をパーサがこの
+    // 種別に変換する（ND_BOOL と同じ流儀）。val が値
     // （+INF = SPELL_INF_VALUE。定数の畳み込みで -INF や有限値に
     // なることもある）。型は TY_INF
     ND_INFLIT,
-    // inf 型の飽和二項演算（step 112）。typecheck の
+    // inf 型の飽和二項演算。typecheck の
     // check_binop_rest が、片方でも TY_INF の算術（+ - * / %）を
     // 検証した後に ND_BINOP から作り替える。op.binop が演算子、
     // left_child / right_child が被演算子（int 側は ND_WIDEN で
     // 包んである）。codegen が飽和列とエラー形の検査を出す
     ND_SATOP,
-    // int → inf の変換（step 112）。typecheck が広げる方向の暗黙
+    // int → inf の変換。typecheck が広げる方向の暗黙
     // 変換・明示変換の地点で int 型の式をこのノードで包む。
     // left_child が元の式、型は TY_INF。codegen は ±INF への
     // クランプを出す
     ND_WIDEN,
-    // inf → int の明示変換（step 112）。`int(x)` の形だけが作る。
+    // inf → int の明示変換。`int(x)` の形だけが作る。
     // 値は内部表現の数値そのまま（INF は SPELL_INF_VALUE として
     // int に入る）なので、codegen は子の評価だけを行う
     ND_TOINT,
-    // キャッシュ付き区間和（step 164）。`a.sum(l..r)` / `a.sum(l..=r)`
+    // キャッシュ付き区間和。`a.sum(l..r)` / `a.sum(l..=r)`
     // を型検査がこのノードへ書き換える。left_child がレシーバ
     // （[int] 配列）、args が下限式、right_child が上限式で、val が
     // 終端を含むかどうか（0 / 1）。引数が Range 値そのもの
@@ -570,7 +567,7 @@ typedef enum {
     ND_RANGESUM,
 } NodeKind;
 
-// ---- 値域証明のための affine 形式（step 115） ----
+// ---- 値域証明のための affine 形式 ----
 // 「定数 + Σ 係数×原子」の形の記号式。原子は int 変数の値
 // （AFF_VAR）か配列変数の長さ（AFF_LEN）。ループ変数の値域・
 // 配列の長さの事実・添え字式をこの形に直して比較することで、
@@ -594,7 +591,7 @@ typedef struct {
     long coeff[AFF_MAX_ATOMS];
 } AffForm;
 
-// step 125: ラムダ生成地点で落とす所有フラグの一覧。捕捉された
+// ラムダ生成地点で落とす所有フラグの一覧。捕捉された
 // 保持変数（generation holder）のフラグスロットのオフセットを並べる
 typedef struct GenClear GenClear;
 struct GenClear {
@@ -602,7 +599,7 @@ struct GenClear {
     GenClear* next;
 };
 
-// step 125: 関数のフレームに確保した所有フラグスロットの一覧
+// 関数のフレームに確保した所有フラグスロットの一覧
 typedef struct GenFlagSlot GenFlagSlot;
 struct GenFlagSlot {
     int offset;
@@ -638,7 +635,7 @@ struct Node {
     char* name;
     int len;
     Node* args;
-    // ND_FUNCALL（print 呼び出し）のときだけ使う（step 151）: 名前つき
+    // ND_FUNCALL（print 呼び出し）のときだけ使う: 名前つき
     // 引数（`sep=式` / `end=式`）の列。各要素は parse が通常の代入式
     // として読んだ ND_ASSIGN で、左辺がオプション名、右辺が値。
     // 型検査が、組み込み print なら sep / end オプションとして
@@ -651,7 +648,7 @@ struct Node {
     bool constraint_index;
     InputDim* input_dims; // ND_INPUT_COUNT の次元別スロット
     int array_len;
-    // 文字列リテラルの共有レジストリの ID（step 104、1始まり。
+    // 文字列リテラルの共有レジストリの ID（1始まり。
     // 0 は対象外）。パース時に登録し、脱糖で ND_ARRAY と
     // str(...) 呼び出し（ND_FUNCALL）へ写す。
     // codegen は ID から静的な共有インスタンスを参照する
@@ -661,17 +658,17 @@ struct Node {
     int fstr_parts;
     // ND_MCALL: 単一 int 要素の配列乗算を ASM の充填配列生成で処理する。
     bool array_repeat_fill;
-    // ND_FOR のときだけ使う（step 98）: 借用モードの添え字スロットの
+    // ND_FOR のときだけ使う: 借用モードの添え字スロットの
     // オフセット。parse の make_for_iter が反復子スロット（offset）と
     // 並べて確保する。借用モードにならない for では使われない
     int idx_offset;
-    // ND_FOR のときだけ使う（step 104 書き戻しガード）: 反復対象が
+    // ND_FOR のときだけ使う（書き戻しガード）: 反復対象が
     // フィールド/添え字の場所のとき、その動的部分（コンテナと
     // 添え字）を1回だけ評価して退避する一時スロット2枠の先頭
     // オフセット。parse の make_for_iter が idx_offset と並べて
     // 確保する（ND_OPASSIGN の一時置き場と同じ投機的確保）
     int place_offset;
-    // ND_INDEX のときだけ使う（step 114）: 構造上つねに許可範囲
+    // ND_INDEX のときだけ使う: 構造上つねに許可範囲
     // （-len..len-1）内にあることが保証される添え字アクセスの印。
     // コンパイラ内部が合成したアクセス（安全添え字の値アクセス、
     // 借用・特殊化ループの要素アクセスと書き戻し等）と、型検査が
@@ -684,7 +681,7 @@ struct Node {
     bool idx_normalize_only;
     // 単項 + を 0 + x に脱糖したノード。文字の加算は二項 + のみ。
     bool unary_plus;
-    // ND_WHILE のときだけ使う（step 115）: build_range_loop が
+    // ND_WHILE のときだけ使う: build_range_loop が
     // 書き換えた範囲ループに、値域証明のためのメタデータを記録
     // する。rl_lo / rl_hi はソースの範囲式（カウンタ形では
     // lo = 0、hi = 個数式）を affine 形式に直したもので、証明の
@@ -720,20 +717,20 @@ struct Node {
     Node* drop_frees;
     Type* type;
     Type* anno;
-    // ND_RANGESUM の無効化形（val=3/4、step 164）だけが使う:
+    // ND_RANGESUM の無効化形（val=3/4）だけが使う:
     // 番兵を打つ対象の構造を表す型（式自身の型が型不明のときは
     // 受け側の型が入る）
     Type* aux_type;
     Class* klass;
     Function* func;
     Token* tok;
-    // ND_VCALL (step 206): 確定した環境不要の呼び出し先。
+    // ND_VCALL: 確定した環境不要の呼び出し先。
     Function* vcall_target;
     // ND_LAMBDA のときだけ使う: このラムダの捕捉一覧
     Capture* captures;
     // ND_FUNCALL のときだけ使う: 組み込みプリミティブならその種類
     int builtin;
-    // ND_FUNCALL（構築）のときだけ使う（step 119）: Dict の一時キー
+    // ND_FUNCALL（構築）のときだけ使う: Dict の一時キー
     // 射影で作る「ビュー構築」の印。0 でない場合、この構築はヒープ
     // でなくフレーム上の一時スロット領域に実体を作り、view_off は
     // フィールド0の置き場のオフセット（実体のアドレスは
@@ -741,75 +738,75 @@ struct Node {
     // であることを検証した構築にだけ付ける。codegen は calloc の
     // 代わりにこの領域へフィールドを書き込む
     int view_off;
-    // ND_TUPLE / ND_TCOPY（step 162）およびインライン対象タプルを返す
-    // 呼び出し（ND_FUNCALL / ND_MCALL / ND_VCALL / 0引数 ND_MEMBER、
-    // step 173）で使う: インライン対象タプルの一時領域の先頭オフセット。
+    // ND_TUPLE / ND_TCOPY およびインライン対象タプルを返す
+    // 呼び出し（ND_FUNCALL / ND_MCALL / ND_VCALL / 0引数 ND_MEMBER）
+    // で使う: インライン対象タプルの一時領域の先頭オフセット。
     // 型検査が現在の関数のフレームに成分ワード数だけ確保し、codegen は
     // そこへ成分を書いてアドレス（rbp - temp_offset）を返す。0 は未確保
     // で、その場合は従来のヒープレコード経路へ落とす
     int temp_offset;
-    // ND_BLOCK のときだけ使う（step 119）: 一時キー射影で作った
+    // ND_BLOCK のときだけ使う: 一時キー射影で作った
     // 読み取りブロックの印。射影前のキー構築ノード（引数は
-    // フィールド退避代入へ移し済み）を指す。step 108 の書き戻し・
+    // フィールド退避代入へ移し済み）を指す。`__getitem__` の書き戻し・
     // 矢印代入・値として先に検査された複合代入が `__getitem__`
     // 呼び出しの形を必要としたとき、この控えから通常の呼び出しへ
     // 組み直す（dict_proj_undo）。射影でないブロックでは NULL
     Node* proj_key;
-    // 構築時の明示的な型引数（step 76）。`名前<型, ...>(引数...)` の
+    // 構築時の明示的な型引数。`名前<型, ...>(引数...)` の
     // 形で書かれた場合だけ parse が詰める。ctor_targ_count == 0 は
     // 指定なし（推論・期待型・既定に委ねる）。呼び出しなしで式の位置に
     // `名前<型, ...>` と書く形は無い
     Type* ctor_targs[MAX_TPARAMS];
     int ctor_targ_count;
-    // ND_FUNCREF のときだけ使う（step 91）: オーバーロードされた名前の
+    // ND_FUNCREF のときだけ使う: オーバーロードされた名前の
     // 関数参照で、期待型が無く解決を保留した印。保留したまま検査が
     // 終わらないよう、保留した呼び出し側が勝者を決めた後に再検査し、
     // 残っていれば曖昧エラーにする
     bool funcref_deferred;
-    // 型を引数に渡す構築（step 77）。`Deque(int)` のように構築の引数が
+    // 型を引数に渡す構築。`Deque(int)` のように構築の引数が
     // 型1つだけの場合に parse が立てる。要素型は ctor_targs[0] に入り、
     // 引数そのものは作らない（nargs は 0）。typecheck が要素型の
     // ゼロ値ファクトリを合成して引数へ差し込む
     bool ctor_type_arg;
-    // ND_ASSIGN のときだけ使う（step 96）: コンパイラ内部が対象の
+    // ND_ASSIGN のときだけ使う: コンパイラ内部が対象の
     // コンテナを一時スロットへ退避するために作る代入の印。この代入は
     // 値の束縛ではなく場所の借用なので、束縛コピー（ND_COPY 化）の
     // 対象から外す。利用者の書いた代入では立たない（parse は立てず、
     // create_node の calloc で 0 になる）
     bool no_bind_copy;
-    // このノードが表す値の受け渡し種別（step 161）。ND_COPY /
+    // このノードが表す値の受け渡し種別。ND_COPY /
     // ND_TCOPY / ND_TBOX では TRANSFER_INDEPENDENT_COPY、本物の束縛代入では
     // 束縛時の判定（複製・所有移転・ビット複写）、借用アドレスや
     // 場所退避では TRANSFER_BORROW。未分類の合成ノードでは
     // TRANSFER_UNSPECIFIED のまま
     int transfer_kind;
-    // ND_ASSIGN のときだけ使う（step 101）: check_assign を通った
+    // ND_ASSIGN のときだけ使う: check_assign を通った
     // 「本物の束縛」である印。コンパイラが合成した代入（一時スロット
     // への退避、借用モードの要素束縛など）は立たない。Drop の後段解析
     // はこの印のある代入だけを付け替えドロップの候補にする
     bool bind_real;
-    // ND_ASSIGN のときだけ使う（step 101）: 格納の直前に、対象が
+    // ND_ASSIGN のときだけ使う: 格納の直前に、対象が
     // 現在持っている値（変数ならスロットの値、添え字なら上書きされる
     // 要素）を深さ drop_depth で解放する印。後段解析が「対象の変数が
     // 汚染されておらず、値がそのスロットの所有である」と証明できた
     // 代入にだけ付ける
     bool drop_old;
     int drop_depth;
-    // ND_ASSIGN のときだけ使う（step 173 fix P2）: 付け替えドロップ対象が
+    // ND_ASSIGN のときだけ使う: 付け替えドロップ対象が
     // temp_offset==0 フォールバック由来の boundary_box（型不明スロット）である印。
     // codegen は配列解放ではなく直接 free を呼ぶ
     bool drop_box;
-    // ND_ASSIGN のときだけ使う（step 87 の複合代入の退避）: 対象の
+    // ND_ASSIGN のときだけ使う（複合代入の退避）: 対象の
     // 基底・添え字が一時スロットへの代入として対象ノードの子に
     // 埋め込まれ、右辺の読み取りがそのスロット読みで組み直されて
     // いる印。この形では退避代入は対象のアドレス計算の中で走る
     // ため、コード生成は右辺より先にアドレスを計算する旧順序を
     // 保つ（右辺を先に評価するとスロットが未初期化のまま読まれる）
     bool opassign_hoisted;
-    // ND_ASSIGN のときだけ使う（step 147）: desugar が複合代入・
+    // ND_ASSIGN のときだけ使う: desugar が複合代入・
     // ++/--（ND_OPASSIGN）から作った代入である印。複合代入の対象は
     // 読まれる側でもあるため、この代入だけでは対象が定義された
-    // ことにならない（step 79 の定義収集で対象を拾わない。拾うと
+    // ことにならない（定義収集で対象を拾わない。拾うと
     // 未定義変数への複合代入が検査をすり抜けてしまう）
     bool from_opassign;
     // ND_ASSIGN のときだけ使う（opassign_hoisted の形）: 格納先を
@@ -823,7 +820,7 @@ struct Node {
     Node* reresolve;
     // chmin/chmax のブロックが条件成立時に書き込む場所。
     Node* extreme_store;
-    // ND_ASSIGN のときだけ使う（step 131）: 入力修飾子 `-`（`>> a-`）
+    // ND_ASSIGN のときだけ使う: 入力修飾子 `-`（`>> a-`）
     // の読み取り代入である印。対象の型が int でなければ型検査で
     // エラーにする（inf への広げ込みで素通りする形を弾くため、
     // 展開先の `-= 1` の検査だけには頼らない）。利用者の書いた
@@ -831,7 +828,7 @@ struct Node {
     bool input_minus;
     // 入力で新しく作ったローカル。後方のグローバルとの衝突検査に使う。
     bool input_decl;
-    // ND_APPEND のときだけ使う（step 101）: check_append を通った
+    // ND_APPEND のときだけ使う: check_append を通った
     // 本物の append である印（append_checked）と、成長時に古い
     // バッキングブロックだけを解放してよいか（append_free_old。
     // 後段解析が対象の根の変数の無汚染を証明できた場合に立てる。
@@ -840,11 +837,11 @@ struct Node {
     bool append_checked;
     bool append_free_old;
     // 借用ループの本体の中など、解放を禁じる文脈からこのノードが
-    // 辿られた（step 101）。借用モードの書き換えでは本体が複数の
+    // 辿られた。借用モードの書き換えでは本体が複数の
     // 経路から辿られるため、注釈は訪問順に依存しないよう、禁止が
     // 一度でも付いたら解放フラグを付けない・消す
     bool drop_veto;
-    // 複数代入の対象への束縛である印（step 101）。複数代入の一時
+    // 複数代入の対象への束縛である印。複数代入の一時
     // スロットは対象の現在の値をコピーせず別名で持ち（コピーは
     // 束縛時に作られる）、付け替えドロップをすると、まだ消費されて
     // いない一時スロットが解放済みブロックを指してしまう。そのため
@@ -864,12 +861,12 @@ struct Node {
     bool mf_global;
     char* mf_name;
     int mf_len;
-    // ND_BLOCK のときだけ使う（step 101 残件）: check_multiassign が
+    // ND_BLOCK のときだけ使う: check_multiassign が
     // 書き換えた複数代入ブロックである印。後段解析はこのブロックの
     // 束縛について、コピーでなく所有の移転（ムーブ）にできるものを
     // 判定する（annot_multiassign）
     bool multi_assign;
-    // ND_BLOCK のときだけ使う（step 134）: check_comprehension が
+    // ND_BLOCK のときだけ使う: check_comprehension が
     // 書き換えた内包表記のブロックである印。ブロックの値は蓄積
     // スロットに作られた新しい配列で、末尾の読み取りはムーブ
     // （move_read。読み取り直後にスロットを 0 にする）。後段解析は
@@ -882,7 +879,7 @@ struct Node {
     bool proof_comp_unfiltered;
     // Positive constant upper endpoint of a standard array prefix slice.
     long slice_prefix;
-    // ND_FUNCALL のときだけ使う（step 142）: 組み込み `debug()` の
+    // ND_FUNCALL のときだけ使う: 組み込み `debug()` の
     // 呼び出しである印。型検査が付け、submit モードでは codegen が
     // 引数の評価ごと生成を省略する（debug モードでは `__eprintln`
     // への書き換えが済んでいるため、この印は submit でのみ残る）
@@ -895,8 +892,8 @@ struct Node {
     // である印。後段解析が付け、codegen は束縛コピーをせず、格納後に
     // 移転元のスロット（右辺の読み取りスロット）を 0 にする
     bool multi_move;
-    // ND_RETURN のときだけ使う（step 101）: 戻り値が素のローカル
-    // 変数の所有移転（step 96 のコピー省略）のとき、その変数の
+    // ND_RETURN のときだけ使う: 戻り値が素のローカル
+    // 変数の所有移転（コピー省略）のとき、その変数の
     // スロットのオフセット。終了時ドロップが戻り値を解放しないよう、
     // codegen はドロップの前にこのスロットを 0 にする。0 は無し
     int ret_move_offset;
@@ -906,7 +903,7 @@ struct Node {
     Node* proof_array_source;
     int proof_enum_counter; // hidden ordinal in a lowered array .enum loop
     bool proof_safe_capture; // synthesized assignment in a safe-index guard
-    // ブロックスコープ（step 102）: このノードが根である部分木の
+    // ブロックスコープ: このノードが根である部分木の
     // スコープで作られた名前付き変数。パースが付け（scope_vars）、
     // 型検査が配列型のものだけ候補にし（scope_cands）、後段解析が
     // 解放できるものだけを確定する（scope_drops）。codegen は
@@ -914,22 +911,22 @@ struct Node {
     struct ScopeVar* scope_vars;
     struct DropVar* scope_cands;
     struct DropVar* scope_drops;
-    // ND_LVAR / ND_GVAR の読み取りのときだけ使う（step 102）:
+    // ND_LVAR / ND_GVAR の読み取りのときだけ使う:
     // last-use ムーブの引数読み取り。codegen は値を読んだ直後に
     // そのスロット（またはグローバル）を 0 にする
     bool move_read;
-    // step 125（クラスインスタンスの生成管理）: この読み取りが保持
+    // クラスインスタンスの生成管理: この読み取りが保持
     // 変数の生成をエスケープさせる位置にある印。codegen は値を
     // 読んだ直後に、保持変数の所有フラグ（フレームスロット
     // gen_clear_off）を 0 にする。ND_UNARY（OP_ADDR）のときも同じ
     // 意味で使う（派生参照を含むアドレス取得はエスケープ事象）。
     // 0 は対象外
     int gen_clear_off;
-    // ND_LAMBDA のときだけ使う（step 125）: 捕捉でエスケープする
+    // ND_LAMBDA のときだけ使う: 捕捉でエスケープする
     // 保持変数の所有フラグの一覧。codegen は環境を組み立てた直後に
     // 全て 0 にする
     GenClear* gen_clears;
-    // ND_ASSIGN のときだけ使う（step 125）: 対象が保持変数への束縛で、
+    // ND_ASSIGN のときだけ使う: 対象が保持変数への束縛で、
     // 格納の直前に現在の生成を解放する印（付け替えドロップの
     // インスタンス版）。gen_flag_off は対象の所有フラグのフレーム
     // オフセット（0 はフラグ無し＝無条件解放）。gen_arm は格納後に
@@ -938,23 +935,23 @@ struct Node {
     bool gen_old;
     int gen_arm;
     int gen_flag_off;
-    // ND_UNARY（OP_ADDR）のときだけ使う（step 106）: 書き換え借用
+    // ND_UNARY（OP_ADDR）のときだけ使う: 書き換え借用
     // 引数へ渡すために型検査が合成したアドレス取りである印。
     // 利用者の `&` と違い、被呼び出し側の借用規律で逃げないことが
     // 保証されるため、後段解析の汚染判定では借用として扱う
     bool borrow_addr;
-    // ND_BREAK / ND_CONTINUE のときだけ使う（step 137）: 何段外の
+    // ND_BREAK / ND_CONTINUE のときだけ使う: 何段外の
     // ループが対象か（1 = 最も内側のループ）。0 は未設定で、読む側は
     // 1 として扱う（コンパイラ内部が合成した break / continue は
     // 常に深さ1）
     int exit_depth;
-    // ND_BLOCK のときだけ使う（step 137）: ループの書き戻しラップ
+    // ND_BLOCK のときだけ使う: ループの書き戻しラップ
     // （wrap_loop_exits 系）が break / continue を包んで作った
     // ブロックである印。内側のループのラップが、自分の書き戻しを
     // このブロックの先頭へ差し込むために使う（書き戻しは内側から
     // 順に実行されなければならないため）
     bool exit_wrap;
-    // ND_FOR / ND_COMPREHENSION のときだけ使う（step 159）: ループ
+    // ND_FOR / ND_COMPREHENSION のときだけ使う: ループ
     // 分解（`idx, val @ upd:` 等）で parse が合成した分解代入文
     // （ND_MULTIASSIGN。対象はループスコープの新規ローカルの木、
     // 値は隠し要素変数 left_child の読み）。ND_FOR では本体の先頭
@@ -965,16 +962,16 @@ struct Node {
     // 先頭へ差し込む。分解でないループでは NULL
     Node* unpack_stmt;
     // ND_MULTIASSIGN（と検査後に書き換わった ND_BLOCK）のときだけ
-    // 使う（step 160）: ループ分解のために parse が合成した分解
+    // 使う: ループ分解のために parse が合成した分解
     // 代入である印。葉の束縛は単独ループ変数の借用と同じく
     // コピーせず要素の成分をそのまま借り、古い葉の値の退避・
     // 解放もしない（通常の分解代入の値コピー意味論とは別）
     bool loop_unpack;
 };
 
-// Drop の対象スロット（step 101）。offset はフレームスロットの
+// Drop の対象スロット。offset はフレームスロットの
 // オフセット、type はそのスロットの静的な型（解放の深さの決定に使う）。
-// flag_off は step 125（クラスインスタンスの生成管理）で使う:
+// flag_off はクラスインスタンスの生成管理で使う:
 // 0 でない場合、そのオフセットのフレームスロットが所有フラグで、
 // 解放はフラグが立っている場合だけ行う（解放時にフラグも 0 にする）。
 // 配列のエントリでは常に 0（静的に所有が確定している）
@@ -987,7 +984,7 @@ struct DropVar {
 };
 
 
-// ブロックで作られた名前付き変数の記録（step 102）。パースが
+// ブロックで作られた名前付き変数の記録。パースが
 // ブロック（分岐の本体・素のブロック）の解析を終えた時点で、その
 // ブロックで登録された変数を部分木の根ノードの scope_vars へ
 // 付ける。型検査はこれを候補（scope_cands）に変え、後段解析が
@@ -1000,16 +997,16 @@ struct ScopeVar {
     ScopeVar* next;
 };
 
-// 借用引数（step 106）: Function.param_borrow の値。正規形は
+// 借用引数: Function.param_borrow の値。正規形は
 // 引数名の前置 `ro`（読み取り専用）/ `rw`（書き換え可能）で、
-// 記号形は `#` / `&`。対象は配列型の引数だけ
+// 記号形は `$` / `&`。対象は配列型の引数だけ
 enum {
     BORROW_NONE = 0,
     BORROW_RO = 1,
     BORROW_RW = 2,
 };
 
-// インラインタプル用ローカル格納（step 162、step 173 で引数へ拡張）。
+// インラインタプル用ローカル格納（引数にも使う）。
 // 元の1ワードスロットは成分が連続して並ぶ拡張領域へのアドレスを持ち、
 // 拡張領域そのものはフレーム内の別オフセットに置く。インライン対象の
 // タプル引数も同じ構造で、プロローグで呼び出し側の領域から成分ワードを
@@ -1029,40 +1026,40 @@ struct Function {
     Node* body;
     int nparams;
     int stack_size;
-    // 借用引数（step 106）: 引数ごとの借用の種別（BORROW_*）。
+    // 借用引数: 引数ごとの借用の種別（BORROW_*）。
     // 型シグネチャには含めない（呼び出し側に印が無いため解決には
     // 使えない。ro / rw だけが違う定義は重複定義になる）
     int param_borrow[6];
     // ASM のみ。証明済みの通常配列引数から入口コピーと所有を除く。
     unsigned implicit_ro_params;
-    // 型検査が使う一時スロットの次のオフセット（step 106）。
+    // 型検査が使う一時スロットの次のオフセット。
     // 本体検査の開始時に stack_size の次のスロットへ初期化され、借用引数の
     // 実体化などで使う。検査の後段（hoist）は stack_size の
     // 後ろから取るため、ここで使った分は stack_size を伸ばして
     // おく
     int tc_temp_next;
-    // インラインタプル用ローカル格納の一覧（step 162）。本体検査の
+    // インラインタプル用ローカル格納の一覧。本体検査の
     // 終わりで local_types から集め、拡張領域をフレームへ確保する
     InlineLocal* inline_locals;
-    // Drop（step 101）: drop_cands は本体の検査終了時点で集めた
+    // Drop: drop_cands は本体の検査終了時点で集めた
     // 「配列型の名前付きローカルと引数」の候補一覧。drop_vars は
     // 後段解析が汚染判定を経て確定した、関数終了時に解放する一覧
     DropVar* drop_cands;
     DropVar* drop_vars;
-    // アドレス引数が関数の外へ逃げるか（step 101 のエスケープ要約）。
+    // アドレス引数が関数の外へ逃げるか（エスケープ要約）。
     // 呼び出し側の汚染判定が使う。後段解析が固定点で求める
     bool param_escape[6];
-    // step 125: 戻り値の所有が呼び出し側へ移転するか（returns_owned
+    // 戻り値の所有が呼び出し側へ移転するか（returns_owned
     // 要約）。全ての return 経路が、構築か returns_owned 呼び出し
     // 由来の値を、その値が関数内のどこでもエスケープ事象を受けずに
     // 返す場合だけ真。呼び出し側は戻り値を「生成」として扱える。
     // 後段解析が param_escape の確定後に固定点で求める
     bool ret_owned;
-    // step 173 fix P2: 戻り型未確定（TY_UNKNOWN）の関数が、全経路で
+    // 戻り型未確定（TY_UNKNOWN）の関数が、全経路で
     // temp_offset==0 フォールバック由来の新鮮な boundary_box を返すときの
     // 元タプル型。呼び出し側は戻り値を所有箱として解放できる
     Type* ret_boundary_box;
-    // step 125: この関数のフレームにある所有フラグスロットの
+    // この関数のフレームにある所有フラグスロットの
     // オフセット一覧。プロローグで全て 0 に初期化する
     struct GenFlagSlot* gen_flags;
     Token* param_tokens[6];
@@ -1071,15 +1068,15 @@ struct Function {
     Class* klass;
     // ラムダのときだけ使う
     bool is_lambda;
-    // step 171: 式本体ラムダ（`=> 式`・旧 `-> 式`・プレースホルダ）の印。
+    // 式本体ラムダ（`=> 式`・旧 `-> 式`・プレースホルダ）の印。
     // 本体式が void 呼び出しなら void ラムダになり、`-> void` の
     // ときは非 void 式をエラーにする
     bool lambda_expr_body;
-    // step 171: プレースホルダラムダの印（LSP の定義走査で括弧式を
+    // プレースホルダラムダの印（LSP の定義走査で括弧式を
     // 引数リストと誤認しないために使う）
     bool is_placeholder;
-    // step 171: `=>` ラムダの印（LSP で `-> 戻り型` を旧矢印形本体と区別）
-    // step 171: 数値文脈だけで int と既定した引数のビットマスク
+    // `=>` ラムダの印（LSP で `-> 戻り型` を旧矢印形本体と区別）
+    // 数値文脈だけで int と既定した引数のビットマスク
     unsigned char param_int_defaulted;
     int env_offset;
     // ローカル def の自己参照用スロット（自己参照が無ければ 0）
@@ -1087,28 +1084,28 @@ struct Function {
     Capture* captures;
     bool lambda_checked;
     Type* func_type;
-    // 到達可能性（step 63）: codegen が入口から辿って印を付ける。
+    // 到達可能性: codegen が入口から辿って印を付ける。
     // 印の無い関数はアセンブリへ出さない
     bool reachable;
-    // ジェネリクス実体化メソッドの遅延検査（step 83）: 実体化された
+    // ジェネリクス実体化メソッドの遅延検査: 実体化された
     // メソッドは、検査済みの本体から呼び出されているもの（tc_wanted）
     // だけを typecheck が検査する。tc_done は検査済みの印
     bool tc_wanted;
     bool tc_done;
     bool tc_in_progress;
-    // prelude の読み込み中に定義された関数か（step 104 修正）。
+    // prelude の読み込み中に定義された関数か。
     // parse.c が spell_loading_prelude を見て立てる。chr の定数
     // 範囲チェックを、名前でなく解決先で判定するために使う
     bool from_prelude;
-    // 定義した名前のトークン（step 91）。再定義エラーの位置と行番号に
+    // 定義した名前のトークン。再定義エラーの位置と行番号に
     // 使う。合成された関数（ラムダ・入口・ゼロ値ファクトリ等）は
     // NULL のまま
     Token* name_tok;
-    // memo def（step 163）: parse が立てる印。typecheck が冒頭で
+    // memo def: parse が立てる印。typecheck が冒頭で
     // 本体関数（実装）とキャッシュを引くラッパーへ分解し、印は
     // そこで下ろす。ラッパーは通常の関数として検査される
     bool memo;
-    // クラス本体の `if`（step 281）の条件。数値の型パラメータを
+    // クラス本体の `if`の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;
 };
@@ -1146,7 +1143,7 @@ struct Class {
     char* tparams[MAX_TPARAMS];
     int tparam_lens[MAX_TPARAMS];
     int tparam_count;
-    // 数値の型パラメータ（step 281）の印と、受け付ける値の範囲（両端を
+    // 数値の型パラメータの印と、受け付ける値の範囲（両端を
     // 含む）。`<N: int>` は 0 以上のすべて、`<N: 2..=3>` は 2 と 3 だけ
     bool tparam_is_num[MAX_TPARAMS];
     long tparam_min[MAX_TPARAMS];
@@ -1154,7 +1151,7 @@ struct Class {
     Class* origin;
     Type* targs[MAX_TPARAMS];
     int targ_count;
-    // クラス宣言を既に読んだか（step 91）。program() の先行スキャンは
+    // クラス宣言を既に読んだか。program() の先行スキャンは
     // register_class で仮登録だけをするため、宣言済みかどうかは
     // class_decl がこの印で管理し、同名クラスの再定義を止める。
     // decl_tok は最初の宣言の名前トークン（行番号の併記用）
@@ -1188,17 +1185,17 @@ Node* create_node(NodeKind kind);
 Node* create_number_node(long num);
 Class* find_class(char* name, int len);
 // 型 t の値が実際に持つフィールドの並びを引くクラス。数値の型引数で
-// フィールドの有無が変わるクラス（step 281）だけ、テンプレートでなく
+// フィールドの有無が変わるクラスだけ、テンプレートでなく
 // 実体を返す。型だけを取るクラスはどの実体も並びが同じなので、
 // テンプレートのままにして解放ヘルパなどを実体間で共有する
 Class* layout_class(Type* t);
-// 型の別名（step 281）。`type Pos2 = Pos<2>` が指す型を返す。別名で
+// 型の別名。`type Pos2 = Pos<2>` が指す型を返す。別名で
 // なければ NULL
 Type* find_type_alias(char* name, int len);
 // 数値の型引数が宣言の範囲に入っているかを検査する。tok は書かれた
 // 位置で、実体化で初めて値が決まった場合は NULL
 void check_num_targ(Class* klass, int index, long val, Token* tok);
-// 数値の型パラメータの条件（step 281）に使える二項演算子か
+// 数値の型パラメータの条件に使える二項演算子か
 bool tparam_cond_op(BinOp op);
 bool type_strict_equals(Type* a, Type* b);
 // 登録済みの別名の名前トークンを順に返す（なければ NULL。LSP 用）
@@ -1254,14 +1251,14 @@ jmp_buf* error_capture_set_recover(jmp_buf* jb);
 Function* load_program(char* path);
 Function* load_program_prelude(char* path);
 Function* load_program_prelude_text(char* text, char* path);
-// prelude として読み込み中かどうか（step 104）。program() が
+// prelude として読み込み中かどうか。program() が
 // トップレベル文の包み先を __spell_prelude_init にするために使う
 extern bool spell_loading_prelude;
-// debug モードかどうか（step 142）。`--debug` で真になり、実行時
+// debug モードかどうか。`--debug` で真になり、実行時
 // エラーへの位置付与と `debug()` の生成を有効にする。既定は submit
 // モード（偽）で、その場合の生成アセンブリは従来と同一に保つ
 extern bool spell_debug_mode;
-// step 164: プログラム内に `sum(範囲)` の使用があるか（型検査が
+// プログラム内に `sum(範囲)` の使用があるか（型検査が
 // 立てる）。真のときだけ配列ヘッダへキャッシュ用スロットが付き、
 // 無効化チェックも生成される。使用が無いプログラムの生成
 // アセンブリは従来とバイト同一に保つ
@@ -1279,16 +1276,16 @@ Token* tokenize(char* s);
 // first は f-string の `f` の位置、quote は引用符（エラー表示用）
 char* decode_fstr_literal(char* start, char* end, int* out_len, char* first, char quote);
 // リテラル1つ分（通常の文字列、または `f` の位置から始まる
-// f-string）を読み飛ばし、閉じ引用符の直後を返す（step 93）。
+// f-string）を読み飛ばし、閉じ引用符の直後を返す。
 // 構造検査済みの前提で、字句解析と同じ境界で読み飛ばす
 char* fstr_skip_literal(char* p);
 Function* program();
-// 文字列リテラルの共有レジストリ（step 104、parse.c が持つ）
+// 文字列リテラルの共有レジストリ（parse.c が持つ）
 int register_str_lit(char* bytes, int len);
 int str_lit_total();
 void str_lit_get(int id, char** bytes, int* len);
 Function* ensure_entry_point(Function* prog);
-// 代入の左辺が数値の型パラメータ（step 281）ならエラーにする
+// 代入の左辺が数値の型パラメータならエラーにする
 void reject_tparam_target(Node* node);
 void desugar(Function* prog);
 Node* desugar_string(Node* node);

@@ -54,7 +54,7 @@ static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]);
 static Node* clone_node(Node* n, Class* tmpl, Type* targs[]);
 static Node* clone_stmts(Node* list, Class* tmpl, Type* targs[]);
 
-// ---- 数値の型パラメータの条件（step 281） ----
+// ---- 数値の型パラメータの条件 ----
 //
 // `if N == 2 { ... } else { ... }` のように、条件が整数と数値の型
 // パラメータだけでできた `if` は、実体化の時点で成り立つ側だけを残す。
@@ -286,7 +286,7 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
     c->func = NULL;
     c->klass = NULL;
     c->anno = subst_type(n->anno, tmpl, targs);
-    // 構築時の明示的な型引数（step 76）も、外側の型変数を含むことが
+    // 構築時の明示的な型引数も、外側の型変数を含むことが
     // あるため anno と同じく置換する（個数は *c = *n で複写済み）
     for (int i = 0; i < n->ctor_targ_count && i < MAX_TPARAMS; i++) {
         c->ctor_targs[i] = subst_type(n->ctor_targs[i], tmpl, targs);
@@ -416,8 +416,8 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         tail->next = nf;
         tail = nf;
     }
-    // 実体化で署名が重なるメソッド同士は、再定義として止める
-    // （step 91）。テンプレート上は別署名でも、型引数の代入で同じ
+    // 実体化で署名が重なるメソッド同士は、再定義として止める。
+    //テンプレート上は別署名でも、型引数の代入で同じ
     // 署名になりうる（例: put(T) と put(int) を持つ Box<int>）。
     // ラベルが衝突してアセンブラエラーになる前に、ここで止める
     {

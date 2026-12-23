@@ -8,7 +8,7 @@ typedef struct {
     long start_char;
     long end_line;
     long end_char;
-    int severity; // 1 = Error、2 = Warning（step 148）。0 は未設定で Error 扱い
+    int severity; // 1 = Error、2 = Warning。0 は未設定で Error 扱い
     char message[4096];
 } OneDiag;
 

@@ -12,12 +12,12 @@ Type ty_void = { TY_VOID, NULL };
 
 bool spell_rangesum_used = false;
 
-// ---- 格納レイアウト問い合わせ層（step 161） ----
+// ---- 格納レイアウト問い合わせ層 ----
 //
-// ここが「型と格納場所から格納形を引く」唯一の入口。step 162 で
-// 小型スカラタプルをローカルと配列要素でインライン化し、step 173 で
-// 関数境界（引数・戻り値）を、step 174 でグローバル・クラスフィールド・
-// ラムダ捕捉環境もインライン化した。単独格納サイズと配列要素ストライドは
+// ここが「型と格納場所から格納形を引く」唯一の入口。
+// 小型スカラタプルはローカル・配列要素・関数境界（引数・戻り値）・
+// グローバル・クラスフィールド・ラムダ捕捉環境でインライン化する。
+// 単独格納サイズと配列要素ストライドは
 // 別の問い合わせであり、char は単独値・フィールドでは1ワード、配列要素では
 // 1バイト。インラインタプルはローカル拡張領域・配列要素・関数境界・
 // 捕捉環境で成分ワード数ぶんを占める。グローバルとフィールドには
@@ -68,7 +68,7 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place) {
             layout.alignment_bytes = 1;
             break;
         case TY_CHAR:
-            // 1バイト化は [char] の要素ストライドだけ（step 104）。
+            // 1バイト化は [char] の要素ストライドだけ。
             // 単独値・フィールド等の格納は従来どおり1ワードであり、
             // フィールド配置に要素ストライドを流用してはいけない
             layout.array_elem_stride_bytes = 1;
@@ -125,7 +125,7 @@ ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowe
     }
     // 束縛先はローカル等の単独格納。コピー種別は現行では場所によらない
     LayoutCopyKind copy_kind = type_layout_at(type, LAYOUT_PLACE_LOCAL).copy_kind;
-    // インラインタプルも値セマンティクスでは独立コピーが必要（step 162）。
+    // インラインタプルも値セマンティクスでは独立コピーが必要。
     // 複製の実体がワード複写でも、束縛地点では ND_TCOPY の意味を保つ
     if (copy_kind == LAYOUT_COPY_ARRAY || copy_kind == LAYOUT_COPY_TUPLE_RECORD
             || type_inline_eligible(type)) {
@@ -196,7 +196,7 @@ bool layout_rangesum_cache_active(void) {
 
 int layout_array_header_bytes(void) {
     // 通常は [cap][len] の2ワード。要素0の位置が配列値のポインタに
-    // なる。step 164 の区間和キャッシュが有効なプログラムでは
+    // なる。区間和キャッシュが有効なプログラムでは
     // 先頭にキャッシュポインタの1ワードが付いて [cache][cap][len]
     // になり、cap / len の要素0からの距離は変わらない
     return (layout_rangesum_cache_active() ? 3 : 2) * layout_word_bytes();
@@ -277,8 +277,8 @@ static bool type_cmp(Type* a, Type* b, bool strict) {
         if (a->kind == TY_UNKNOWN || b->kind == TY_UNKNOWN) {
             return true;
         }
-        // アドレスの実体は int なので、緩い比較では int と互換とする
-        // （step 97）。`int` の変数へアドレスを代入する・その逆を許し、
+        // アドレスの実体は int なので、緩い比較では int と互換とする。
+        //`int` の変数へアドレスを代入する・その逆を許し、
         // 判定は変数に記録された型の側で行う
         if ((a->kind == TY_ADDR && b->kind == TY_INT)
                 || (a->kind == TY_INT && b->kind == TY_ADDR)) {
@@ -486,7 +486,7 @@ Type* array_type(Type* elem) {
     return t;
 }
 
-// 数値の型引数（step 281）
+// 数値の型引数
 Type* num_type(long val) {
     Type* t = calloc(1, sizeof(Type));
     t->kind = TY_NUM;
@@ -494,7 +494,7 @@ Type* num_type(long val) {
     return t;
 }
 
-// タプル型（step 157）。要素型の並びは複製して持つ（呼び出し側の
+// タプル型。要素型の並びは複製して持つ（呼び出し側の
 // 配列は使い捨てでよい）。同一性は構造比較（type_cmp）で決まる
 Type* tuple_type(Type* elems[], int count) {
     Type* t = calloc(1, sizeof(Type));
@@ -507,7 +507,7 @@ Type* tuple_type(Type* elems[], int count) {
     return t;
 }
 
-// `&` の結果の型（step 97）。elem は指す先の型、不明なら NULL
+// `&` の結果の型。elem は指す先の型、不明なら NULL
 Type* addr_type(Type* elem) {
     Type* t = calloc(1, sizeof(Type));
     t->kind = TY_ADDR;
@@ -585,7 +585,7 @@ static Type* subst_type_rec(Type* t, Class* tmpl, Type* targs[]) {
 }
 
 // 型パラメータの置換。最上位の結果が素の char になった場合は int に
-// 正規化する（step 104）: 型パラメータ T が [char] の要素として
+// 正規化する: 型パラメータ T が [char] の要素として
 // 使われる位置では要素の格納形式のまま残るが、T 自体が値の位置
 // （引数・戻り値・フィールド）に現れる場合は、要素を読むときと
 // 同じく int の値として扱う。配列の中の置換は再帰本体が担い、
@@ -693,7 +693,7 @@ Type* adopt_type(Type* anno, Type* rhs) {
     }
     if (anno->kind == TY_TUPLE && rhs->kind == TY_TUPLE
             && anno->count == rhs->count) {
-        // タプルは要素ごとに注釈側を取り込む（step 157。配列と同じ
+        // タプルは要素ごとに注釈側を取り込む（配列と同じ
         // 流儀で、要素型が全て右辺と同じなら右辺の型をそのまま返す）
         Type* elems[SPELL_TUPLE_MAX];
         bool same = true;

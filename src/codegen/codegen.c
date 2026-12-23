@@ -1,6 +1,6 @@
 // コード生成: 型検査済みの AST から x86-64 アセンブリ（GAS 形式）を標準出力へ出す。
 // 値の受け渡しは3通りある:
-//   gen(node)       … 式の値を 1 つ push した状態で戻る（従来のスタックマシン方式）
+//   gen(node)       … 式の値を 1 つ push した状態で戻る（スタックマシン方式）
 //   gen_rax(node)   … 式の値を rax に入れて戻る（スタック増減なし）
 //   gen_discard(node) … 文として評価し、値は捨てる（スタック増減なし。評価自体は省略しない）
 // 移行済みのノード種別では gen は gen_rax + push として定義され、
@@ -31,11 +31,10 @@ static Class* cg_str_class;
 
 static int max_label = 0;
 
-// 新しいラベル番号を1つ取る
 static int new_label() {
     return max_label++;
 }
-// 生成中のループの積み重ね（step 137 でスタック化）。break /
+// 生成中のループの積み重ね（スタック）。break /
 // continue は深さに応じて N 番目の要素を対象にする。各要素は
 // ループへ入った時点のラベルとスコープ深さを持つ
 typedef struct CgLoop CgLoop;
@@ -48,7 +47,7 @@ struct CgLoop {
 };
 static CgLoop* cg_loops = NULL;
 
-// ND_BREAK / ND_CONTINUE の深さ（step 137）。0（未設定）は1として読む
+// ND_BREAK / ND_CONTINUE の深さ。0（未設定）は1として読む
 static int node_exit_depth(Node* node) {
     return node->exit_depth > 0 ? node->exit_depth : 1;
 }
@@ -66,11 +65,11 @@ static CgLoop* cg_loop_at(int depth) {
 // ラムダでなければ 0（捕捉変数や環境経由の捕捉は現れない）
 static int current_env_offset = 0;
 
-// 生成中の関数（step 101）。return の終了時ドロップが、その関数の
+// 生成中の関数。return の終了時ドロップが、その関数の
 // ドロップ対象スロットを引くために使う
 static Function* cg_current_fn = NULL;
 
-// 借用引数（step 106）: ノードが「生成中の関数の rw 引数の読み取り」
+// 借用引数: ノードが「生成中の関数の rw 引数の読み取り」
 // なら true。rw 引数のスロットには呼び出し側のスロットのアドレスが
 // 入っているため、変数そのものへの読み書きは二重間接になる
 static bool lvar_is_rw_param(Node* n) {
@@ -82,7 +81,7 @@ static bool lvar_is_rw_param(Node* n) {
         && cg_current_fn->param_borrow[idx] == BORROW_RW;
 }
 
-// ---- スタック深度カウンタと rsp を触る命令の出力（step 128） ----
+// ---- スタック深度カウンタと rsp を触る命令の出力 ----
 //
 // gen 系で rsp を変更する命令（push / pop / sub rsp / add rsp と、
 // エピローグの mov rsp, rbp）は全てこのヘルパ群経由で出す。
@@ -90,9 +89,9 @@ static bool lvar_is_rw_param(Node* n) {
 // 積んだ時点で 1）からのスタック深度を 8 バイト単位で数える。
 // 関数入口の rsp は 16 バイト境界から 8 ずれている（mod 16 で 8）
 // ため、stack_depth が偶数の地点では rsp が 16 バイト境界にそろう。
-// step 129 の静的パリティ化（呼び出し時の整列をコンパイル時に
-// 決める）がこの値を参照する。このステップではカウンタは出力に
-// 一切影響しない（出すテキストは従来の printf と同一）。
+// 静的パリティ化（呼び出し時の整列をコンパイル時に
+// 決める）がこの値を参照する。これらのヘルパが出す
+// テキスト自体はカウンタに依存しない。
 // 手書きランタイム（emit_rt_*）は自前で整列を管理するため対象外で、
 // このヘルパ群を使わない。カウンタの種は codegen() が関数の
 // プロローグを出す直前に 1 へ戻す。return のエピローグは戻り経路
@@ -140,13 +139,12 @@ static void emit_mov_rsp_rbp(void) {
     stack_depth = 2;
 }
 
-// ---- 呼び出し整列の静的パリティ化（step 129） ----
+// ---- 呼び出し整列の静的パリティ化 ----
 //
 // 呼び出し地点の rsp のパリティは、gen_rax / gen_discard がどの
 // 実行経路でもスタック増減ゼロという不変条件のおかげで、コンパ
-// イル時に stack_depth から決まる（step 128 の簿記）。そのため
-// 従来の実行時検査ダンス（mov rax, rsp / and rax, 15 / jnz で
-// 分岐し、ずれていれば sub/add で寄せる12行）は不要になり:
+// イル時に stack_depth から決まる。そのため
+// 実行時の検査と分岐は要らない:
 //   - stack_depth が偶数の地点: rsp は16バイト境界にそろって
 //     いるため、call だけを出す
 //   - 奇数の地点: sub rsp, 8 / call / add rsp, 8 の3行だけを出す
@@ -176,11 +174,11 @@ static bool call_align_assert(void) {
     return cached != 0;
 }
 
-// ---- タプルレコード確保の箇所別カウンタ（step 161） ----
+// ---- タプルレコード確保の箇所別カウンタ ----
 //
 // コンパイル時に環境変数 SPELL_COUNT_TUPLE_ALLOCS がある場合だけ、
 // 生成コードへ確保回数の計数と終了時レポート（stderr）を入れる。
-// step 1（小型スカラタプルのインライン化）の効果測定用で、無効時は
+// 小型スカラタプルのインライン化の効果測定用で、無効時は
 // カウンタ用の命令・データ・登録コードを一切出さないため、生成
 // アセンブリは従来とバイト同一になる。分類は「どの意味の確保か」で、
 // ND_TCOPY の独立コピー、引数束縛、fill、捕捉、入れ子成分、配列要素
@@ -203,7 +201,7 @@ static void emit_tuple_alloc_count(int category) {
         category * layout_word_bytes());
 }
 
-// step 162 / step 173: インライン対象タプルの式は成分ワード領域のアドレスを返す
+// インライン対象タプルの式は成分ワード領域のアドレスを返す
 static bool cg_tuple_eligible(Type* t) { return type_inline_eligible(t); }
 static Type* cg_call_ret_type(Node* e) {
     if (!e) return NULL;
@@ -295,8 +293,8 @@ static bool emit_call_pre(bool need_al) {
         emit_sub_rsp(8);
     }
     if (call_align_assert()) {
-        // rax は呼び出し地点では死んでいる（従来のダンスも rax を
-        // 壊していた）ため、検査に使ってよい
+        // rax は呼び出し地点では死んでいるため、
+        // 検査に使ってよい
         printf("mov rax, rsp\n");
         printf("and rax, 15\n");
         printf("jnz __rt_spell_align_error\n");
@@ -314,7 +312,7 @@ static void emit_call_post(bool adjusted) {
     }
 }
 
-// ---- 軽量レジスタ割り当て（step 111） ----
+// ---- 軽量レジスタ割り当て ----
 //
 // 関数単位で、ループの中で熱い局所変数を最大5個まで callee-saved
 // レジスタ（rbx, r12, r13, r14, r15）に固定する。割り当てた変数の
@@ -325,7 +323,7 @@ static void emit_call_post(bool adjusted) {
 // 呼び出しを含むループでも変数を置きっぱなしにできる。生成コード
 // 側で callee-saved を使う箇所（gen_append、gen_newarray_fresh）と
 // ランタイムヘルパ（__rt_spell_*）は全て退避・復元済みであること
-// を監査済み（step 111）。
+// を監査済み。
 //
 // 健全性は変数単位の白リスト方式で担保する: 変数の全出現を走査し、
 // 次のいずれかに当たればその変数は丸ごと対象外（スタックのまま）:
@@ -346,7 +344,7 @@ struct CgRegVar {
     int offset;      // 変数のフレームスロットオフセット（ローカルのみ）
     int reg;         // cg_alloc_reg_names の添字
     int save_offset; // レジスタ退避先のフレームスロットオフセット
-    // グローバルの昇格（step 113）: 昇格したグローバルなら名前。
+    // グローバルの昇格: 昇格したグローバルなら名前。
     // NULL は通常のローカル。offset は使わない（-1 を入れる）
     char* gname;
     int glen;
@@ -364,8 +362,8 @@ static const char* reg_name_for_offset(int offset) {
     return NULL;
 }
 
-// 名前がレジスタへ昇格したグローバルならレジスタ名、なければ NULL
-// （step 113）。昇格は関数単位なので、現在の関数の割り当てだけを見る
+// 名前がレジスタへ昇格したグローバルならレジスタ名、なければ NULL。
+//昇格は関数単位なので、現在の関数の割り当てだけを見る
 static const char* reg_name_for_global(int len, char* name) {
     for (int i = 0; i < cg_nregvars; i++) {
         if (cg_regvars[i].gname && cg_regvars[i].glen == len
@@ -406,7 +404,7 @@ static void emit_zero_var(int offset) {
     }
 }
 
-// グローバルの現在の値を reg へ読む命令を出す（step 113: 昇格して
+// グローバルの現在の値を reg へ読む命令を出す（昇格して
 // いればレジスタから、そうでなければ .bss から）
 static void emit_mov_reg_from_gvar(const char* reg, int len, char* name) {
     const char* r = reg_name_for_global(len, name);
@@ -419,7 +417,7 @@ static void emit_mov_reg_from_gvar(const char* reg, int len, char* name) {
     }
 }
 
-// reg の値をグローバルへ書く命令を出す（step 113: 昇格していれば
+// reg の値をグローバルへ書く命令を出す（昇格していれば
 // レジスタへ、そうでなければ .bss へ）
 static void emit_mov_gvar_from_reg(int len, char* name, const char* reg) {
     const char* r = reg_name_for_global(len, name);
@@ -432,7 +430,7 @@ static void emit_mov_gvar_from_reg(int len, char* name, const char* reg) {
     }
 }
 
-// グローバルを 0 にする命令を出す（step 113: 昇格していれば
+// グローバルを 0 にする命令を出す（昇格していれば
 // レジスタを 0 にする。ムーブ元の後始末用）
 static void emit_zero_gvar(int len, char* name) {
     const char* r = reg_name_for_global(len, name);
@@ -550,7 +548,7 @@ static void ra_scan(Node* n, int depth) {
     }
 }
 
-// step 186: 除算命令を伴う整数剰余をループ入口で一度だけ計算する。
+// 除算命令を伴う整数剰余をループ入口で一度だけ計算する。
 typedef struct LoopInvariant LoopInvariant;
 struct LoopInvariant {
     Node* loop;
@@ -611,7 +609,7 @@ static bool writes_invariant_local(Node* n, void* ctx) {
     return false;
 }
 
-// step 210: 初期化とループの帰納法で剰余の被除数を制限する。
+// 初期化とループの帰納法で剰余の被除数を制限する。
 typedef struct BoundedMod BoundedMod;
 struct BoundedMod {
     Node* expr;
@@ -782,9 +780,9 @@ static bool plan_loop_invariant(Node* n, void* ctx) {
     return false;
 }
 
-// ---- グローバルのレジスタ昇格（step 113） ----
+// ---- グローバルのレジスタ昇格 ----
 //
-// step 111 の割り当ては局所変数だけが対象で、トップレベル変数
+// 局所変数のレジスタ割り当ては局所変数だけが対象で、トップレベル変数
 // （グローバル）は .bss に残る。そのため「ファイル全体がトップ
 // レベル文」という競プロの標準形では、最も熱い変数が割り当ての
 // 恩恵を受けられなかった。意味論を変えずに同じ効果を出すため、
@@ -808,7 +806,7 @@ static bool plan_loop_invariant(Node* n, void* ctx) {
 //   - アクセス元の中でアドレスを取られる（`&g`、rw 引数へ渡す
 //     borrow_addr 包み。ポインタ経由のアクセスは追えないため）
 //   - アクセス元の中で append の直接の対象になる（スロットの
-//     アドレス経由で書き戻すため。step 111 の白リストと同じ）
+//     アドレス経由で書き戻すため。局所変数の白リストと同じ）
 //   - 型が int / 配列に統一できない
 // 昇格したグローバルはドロップ対象にはしない（グローバルは元々
 // プログラム終了まで生き、付け替え時の古い値の扱いも現行の
@@ -947,7 +945,7 @@ static void analyze_global_promotion(Function* prog) {
     free(accs);
 }
 
-// アクセス元の中での昇格候補の集計（step 111 の RaVar のグローバル版）
+// アクセス元の中での昇格候補の集計（RaVar のグローバル版）
 typedef struct RaGVar RaGVar;
 struct RaGVar {
     int kind;
@@ -1036,7 +1034,7 @@ static int analyze_regalloc(Function* fn) {
         ra_vars[i].kind = -1;
     }
     ra_scan(fn->body, 0);
-    // 昇格候補のグローバル（step 113）: この関数が唯一のアクセス元
+    // 昇格候補のグローバル: この関数が唯一のアクセス元
     // になっているものだけを、ローカルと同じ物差しで集計する
     RaGVar* ra_gvars = NULL;
     int ngs = 0;
@@ -1161,16 +1159,16 @@ static int analyze_regalloc(Function* fn) {
     return frame_end;
 }
 
-// inf の実行時エラーのスタブを出すかどうか（step 112）
+// inf の実行時エラーのスタブを出すかどうか
 static int cg_used_inf_error;
 
-// 添え字の範囲外エラーのスタブを出すかどうか（step 114）
+// 添え字の範囲外エラーのスタブを出すかどうか
 static int cg_used_index_error;
 
-// 分解代入の個数不一致エラーのスタブを出すかどうか（step 156）
+// 分解代入の個数不一致エラーのスタブを出すかどうか
 static int cg_used_unpack_error;
 
-// 負のシフト量エラーのスタブを出すかどうか（step 169）
+// 負のシフト量エラーのスタブを出すかどうか
 static int cg_used_shift_error;
 
 // debug モードのエラー地点登録（実体は asm_runtime_error.c）
@@ -1192,8 +1190,8 @@ static char* arg_regs[] = {
 
 // ジェネリックな実体化は class$Box$int のようなラベルになる。型の
 // 同一性がラベルに正しく織り込まれないと、別々の実体化が同じ
-// シンボル名になって重複定義になる（step 158: タプル要素の配列2種
-// の sort がどちらも array$unknown.sort になった）。そのため全ての
+// シンボル名になって重複定義になる（例えばタプル要素の配列2種
+// の sort がどちらも array$unknown.sort になる）。そのため全ての
 // 型種を区別できる形で出す。個数が自由に変わるタプルと関数型は
 // 個数を先に置いて連結の曖昧さをなくす。クラス型には型種接頭辞
 // class$ を付ける: 接頭辞がないと、宣言可能な小文字クラス名
@@ -1290,7 +1288,7 @@ static void print_klass_label(Class* klass) {
     }
 }
 
-// ---- ユーザー由来シンボルの接頭辞（step 78） ----
+// ---- ユーザー由来シンボルの接頭辞 ----
 //
 // グローバル変数と素の関数の名前は、そのままだと asm のラベルや
 // [rip + 名前] の参照になる。名前が x86 のレジスタ名（si, sp, ax,
@@ -1343,7 +1341,7 @@ static bool is_plain_func_name(int len, char* name) {
 }
 
 // call 命令の宛先だけを出す（整列は emit_call_pre / emit_call_post
-// が担当する、step 129）。klass があればメソッド呼び出し。
+// が担当する）。klass があればメソッド呼び出し。
 // mangle が真なら、素の関数のラベルとして接頭辞つきで出す
 static void print_call_target(Class* klass, int len, char* name, bool mangle) {
     printf("call ");
@@ -1360,7 +1358,7 @@ static void print_call_target(Class* klass, int len, char* name, bool mangle) {
 }
 
 static void emit_call_mangled(int label, Class* klass, int len, char* name, bool mangle) {
-    // label は実行時ダンスの廃止で不要になった（呼び出し側の採番は
+    // label は使わない（呼び出し側の採番は
     // そのままにしてある）
     (void)label;
     // メソッド（klass つき）と接頭辞つきで解決される素の関数は
@@ -1375,7 +1373,7 @@ static void emit_call(int label, Class* klass, int len, char* name) {
     emit_call_mangled(label, klass, len, name, false);
 }
 
-// ---- step 91: オーバーロード対応のラベル ----
+// ---- オーバーロード対応のラベル ----
 
 // 同じ所属・同じ名前の定義が他にもあるか。所属はクラスのポインタで
 // 見る: 実体化されたクラスは型引数ごとに別物で、ラベルにも型引数が
@@ -1389,8 +1387,8 @@ static bool fn_overloaded(Function* fn) {
     return false;
 }
 
-// 署名つきラベル用の型表記。step 158 で print_type_label 自体が
-// 全型種を区別できる形になったため、そのまま委譲する
+// 署名つきラベル用の型表記。print_type_label 自体が
+// 全型種を区別できる形なので、そのまま委譲する
 static void print_sig_type_label(Type* t) {
     print_type_label(t);
 }
@@ -1455,7 +1453,7 @@ static void emit_call_reg(int label) {
 }
 
 
-// ---- キャッシュ付き区間和（step 164） ----
+// ---- キャッシュ付き区間和 ----
 //
 // `sum(範囲)` を使うプログラムでだけ、配列ヘッダが
 // [cache][cap][len] の3ワードになる（layout 層が決める）。
@@ -1564,7 +1562,7 @@ static void pop_args(int n, int offset) {
     }
 }
 
-// 配列要素のストライドはレイアウト層が返す（step 161）。現行は
+// 配列要素のストライドはレイアウト層が返す。現行は
 // [char] の要素だけ1バイトで、それ以外は1ワード
 
 // 左から一度ずつ評価し、対象を rax、添え字を rdi に置く。
@@ -1582,12 +1580,12 @@ static void gen_index_pair(Node* base, Node* index) {
 }
 
 static void emit_index_bounds(Node* node, Node* index) {
-    // 添え字の許可範囲（step 114、step 86 の回り込みを置き換え）:
+    // 添え字の許可範囲:
     // 長さ len に対して -len..len-1 のみ許可する。正規化は、
     // 負なら len を足すだけ（割り算・剰余は使わない）。範囲外は
     // __rt_spell_index_error へ飛んで異常終了する。長さは要素0
     // の8バイト手前にある。長さ 0 のときは許可範囲が空なので、
-    // 全ての添え字が範囲外になる（step 86 までは未定義だった）。
+    // 全ての添え字が範囲外になる。
     // 正規化後も負のまま（= -len 未満だった）添え字は、符号なし
     // 比較では大きな値として弾かれる。idx_trusted のアクセス
     // （内部生成と、型検査で範囲内を証明済みのもの）は確認も
@@ -1599,7 +1597,7 @@ static void emit_index_bounds(Node* node, Node* index) {
         printf("mov rcx, [rax-%d]\n", layout_word_bytes());
         printf("cmp rdi, rcx\n");
         if (spell_debug_mode) {
-            // debug モード（step 142）: 地点スタブ経由で位置を運ぶ
+            // debug モード: 地点スタブ経由で位置を運ぶ
             printf("jge __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_INDEX));
         } else {
             printf("jge __rt_spell_index_error\n");
@@ -1663,10 +1661,10 @@ static void gen_index_access(Node* node, bool push_base, bool load) {
 }
 
 // 左辺値のアドレスを push する。push_base のときは、添え字対象に
-// 限り要素アドレスの下に配列先頭も push する（step 164）
+// 限り要素アドレスの下に配列先頭も push する
 static void gen_addr_base(Node* node, bool push_base) {
     if (node->kind == ND_GVAR) {
-        // レジスタへ昇格したグローバル（step 113）はアドレスを
+        // レジスタへ昇格したグローバルはアドレスを
         // 持たない。白リストでアドレスを取る使われ方を全て対象外
         // にしてあるため、ここへの到達は解析の漏れを意味する
         if (reg_name_for_global(node->len, node->name)) {
@@ -1679,13 +1677,13 @@ static void gen_addr_base(Node* node, bool push_base) {
         return;
     }
     if (node->kind == ND_LVAR) {
-        // レジスタ割り当て済みの変数（step 111）はアドレスを持たない。
+        // レジスタ割り当て済みの変数はアドレスを持たない。
         // 白リストでアドレスを取る使われ方を全て対象外にしてあるため、
         // ここへの到達は解析の漏れを意味する
         if (reg_name_for_offset(node->offset)) {
             error_internal("レジスタ割り当て済み変数のアドレスは生成できません");
         }
-        // rw 引数（step 106）: スロットには呼び出し側のスロットの
+        // rw 引数: スロットには呼び出し側のスロットの
         // アドレスが入っているので、それが変数そのもののアドレス
         if (lvar_is_rw_param(node)) {
             printf("mov rax, [rbp-%d]\n", node->offset);
@@ -1756,7 +1754,7 @@ static void gen_unary(Node* node) {
                 }
             } else if (cg_rangesum_active() && t->kind == ND_INDEX
                     && cg_array_may_cache(t->left_child->type)) {
-                // step 164: [int] の要素アドレスが逃げる地点。対象
+                // [int] の要素アドレスが逃げる地点。対象
                 // 配列をキャッシュ禁止にして、ポインタ・rw 要素引数
                 // 経由の書き込みが累積和を古くしないようにする
                 gen_addr_base(t, true);
@@ -1771,7 +1769,7 @@ static void gen_unary(Node* node) {
             } else {
                 gen_addr(t);
             }
-            // step 125: アドレス取得はエスケープ事象。アドレス値は
+            // アドレス取得はエスケープ事象。アドレス値は
             // スタックに残したまま、所有フラグだけを落とす
             emit_gen_clear(node);
             break;
@@ -1803,8 +1801,8 @@ static void gen_unary(Node* node) {
     }
 }
 
-// ムーブ元の変数を 0 にする（step 101 残件の複数代入ムーブと
-// step 102 の last-use ムーブで共用）。値はすでに移し終わって
+// ムーブ元の変数を 0 にする（複数代入ムーブと
+// last-use ムーブで共用）。値はすでに移し終わって
 // いる前提で呼ぶ
 static void emit_zero_move_src(Node* src) {
     if (src->kind == ND_LVAR) {
@@ -1817,7 +1815,7 @@ static void emit_zero_move_src(Node* src) {
 static void emit_scalar_store(Node* left) {
     if (left->kind == ND_INDEX
             && layout_array_elem_stride(left->left_child->type) == 1) {
-        // [char] の要素への書き込みは下位1バイトだけ（step 104）
+        // [char] の要素への書き込みは下位1バイトだけ
         printf("mov byte ptr [rax], dil\n");
     } else {
         printf("mov [rax], rdi\n");
@@ -1959,7 +1957,7 @@ static void gen_assign(Node* node) {
     }
     if (node->left_child->kind == ND_LVAR
             && reg_name_for_offset(node->left_child->offset)) {
-        // レジスタ割り当て済みの変数への代入（step 111）: アドレス
+        // レジスタ割り当て済みの変数への代入: アドレス
         // 経由では書けないため、rax 経路で書いてから push する
         gen_rax_assign(node);
         emit_push("rax");
@@ -1969,9 +1967,8 @@ static void gen_assign(Node* node) {
     // アドレス（基底と添え字）を計算する。アドレスを先に計算する
     // 旧順序では、右辺が対象の配列そのものを変更する（append の
     // 伸長で再配置される、変数ごと付け替わる）と、古いアドレスへ
-    // 書いて壊れていた（添え字格納の右辺干渉。step 126 の作業中に
-    // 発見された既存バグの修正）。
-    // 例外は step 87 の複合代入の退避形（opassign_hoisted）: 対象の
+    // 書いて壊れていた（添え字格納の右辺干渉）。
+    // 例外は複合代入の退避形（opassign_hoisted）: 対象の
     // 基底・添え字の退避代入が対象ノードの子に埋め込まれ、右辺の
     // 読み取りは退避スロット読みで組み直されている。退避はアド
     // レス計算の中で走るため、この形だけはアドレス先行の順序を
@@ -1979,7 +1976,7 @@ static void gen_assign(Node* node) {
     // そのアドレスを使わず、右辺の評価後に対象の場所を辿り直して
     // 再解決する（reresolve）。読み取りは右辺より前の値、格納は
     // 右辺後の現在のコンテナへ、という複合代入の意味論のため
-    // step 164: [int] 要素への格納は、格納直前にその配列の
+    // [int] 要素への格納は、格納直前にその配列の
     // 区間和キャッシュを無効化する。配列先頭はアドレス計算の
     // ついでにスタックへ退避しておく（右辺評価後の現在の配列に
     // 対して無効化するため、再解決形では再解決先の先頭を使う）
@@ -2040,11 +2037,11 @@ static void gen_assign(Node* node) {
         }
     }
     if (node->drop_old) {
-        // 要素の上書きドロップ（step 101）: 格納の直前に、上書き
+        // 要素の上書きドロップ: 格納の直前に、上書き
         // される要素の現在の値を解放する。アドレスは右辺の評価後に
         // 計算してあるため、右辺が対象を変更していても現在の値が
         // 読める。右辺は束縛コピー済みで独立しているため、右辺の
-        // 評価後に解放しても壊れない。タプル型の場所（step 157）
+        // 評価後に解放しても壊れない。タプル型の場所
         // ではタプル用ヘルパで解放する
         emit_push("rdi");
         emit_push("rax");
@@ -2070,12 +2067,11 @@ static void gen_array(Node* node) {
     // リテラルは評価のたびに新しいヒープブロックを作る。フレーム上の
     // 固定スロットに置くと、同じリテラルを再評価したときに前に作って
     // 保持したはずの配列まで新しい値で化け、関数から返した配列も
-    // 呼び出し側の後続の評価で壊れる（step 52 で空リテラルだけ先に
-    // ヒープ化されていたのを、step 87 で全リテラルに揃えた。step 82 の
-    // fill 複製と同じ「評価ごとに新しい配列」の原則）。
-    // ブロックは [cap][len][要素...]（step 65）。cap は要素0の
+    // 呼び出し側の後続の評価で壊れる（fill 複製と同じ「評価ごとに
+    // 新しい配列」の原則）。
+    // ブロックは [cap][len][要素...]。cap は要素0の
     // 16バイト手前、len は 8バイト手前で、生成時は cap = len。
-    // [char] は要素が1バイトずつ（step 104）
+    // [char] は要素が1バイトずつ
     int es = layout_array_elem_stride(node->type);
     int label = new_label();
     printf("mov rdi, %d\n", layout_array_block_bytes(node->array_len, es));
@@ -2112,7 +2108,7 @@ static void gen_index(Node* node) {
     emit_push("rax");
 }
 
-// 配列への append（step 65）。新しい長さを push して戻る。
+// 配列への append。新しい長さを push して戻る。
 // 評価順序は仕様で固定: 対象スロットのアドレスを1回だけ計算 → 値を
 // 評価 → スロットから現在の配列ポインタを読み直す。値を評価する間に
 // 同じスロットへ別の append が走っても、読み直しで新しいポインタと
@@ -2124,7 +2120,7 @@ static void gen_index(Node* node) {
 // r13 = 配列ポインタ、r14 = 長さ、r15 = 新しい容量（成長時）。
 // malloc の呼び出しをまたぐので、全部 callee-saved に置く
 static void gen_append(Node* node) {
-    // [char] は要素が1バイトずつ（step 104）
+    // [char] は要素が1バイトずつ
     int es = layout_array_elem_stride(node->left_child->type);
     gen_addr(node->left_child);
     gen(node->args);
@@ -2139,7 +2135,7 @@ static void gen_append(Node* node) {
     printf("mov r12, rdi\n");
     printf("mov r13, [rbx]\n");
     printf("mov r14, [r13-%d]\n", layout_word_bytes());
-    // step 164: 長さが変わるため、容量内・成長のどちらの経路でも
+    // 長さが変わるため、容量内・成長のどちらの経路でも
     // 先に区間和キャッシュを無効化する（成長時の古いブロックは
     // 別名から見えるため、そのキャッシュもここで落とす）
     if (cg_array_may_cache(node->left_child->type)) {
@@ -2206,7 +2202,7 @@ static void gen_append(Node* node) {
     printf("add rax, %d\n", layout_array_header_bytes());
     printf("mov [rbx], rax\n");
     if (node->append_free_old) {
-        // 成長で要らなくなった古いブロックだけを解放する（step 101。
+        // 成長で要らなくなった古いブロックだけを解放する（
         // 浅い解放: 要素は新しいブロックへ移し済みで、所有も移って
         // いる）。r13 は古いブロックの要素0の位置
         printf("lea rdi, [r13-%d]\n", layout_array_header_bytes());
@@ -2247,14 +2243,14 @@ static void gen_len(Node* node) {
     emit_push("rax");
 }
 
-// step 164: 番兵化の対象構造を表す記述子。型からバイト列を作り、
+// 番兵化の対象構造を表す記述子。型からバイト列を作り、
 // ランタイムヘルパ __rt_spell_rs_disable が辿る。
 //   'I'          … [int] そのもの（ヘッダへ番兵を打つ）
 //   'A' 子       … 配列の各要素へ子を適用
 //   'T' n (off 子)* … タプル/クラスの固定オフセット成分へ子を適用
 //   'D' 子       … アドレスの先へ子を適用
 //   '.'          … 対象なし
-// キャッシュ付き区間和（step 164）。評価順はメソッド呼び出しと
+// キャッシュ付き区間和。評価順はメソッド呼び出しと
 // 同じくレシーバ → 範囲の端の順。実体はランタイムヘルパ
 // __rt_spell_rangesum（正規化・キャッシュ構築・差分）に任せる
 static void gen_rangesum(Node* node) {
@@ -2306,7 +2302,7 @@ static void gen_rangesum(Node* node) {
     emit_push("rax");
 }
 
-// 分解代入の配列長チェック（step 156）: 長さが期待する個数と
+// 分解代入の配列長チェック: 長さが期待する個数と
 // 合わなければ実行時エラーにする。値は配列そのもの（文として
 // 使われるため捨てられる）
 static void gen_unpack_len(Node* node) {
@@ -2315,7 +2311,7 @@ static void gen_unpack_len(Node* node) {
     cg_used_unpack_error = 1;
     printf("cmp qword ptr [rax-%d], %ld\n", layout_word_bytes(), node->val);
     if (spell_debug_mode) {
-        // debug モード（step 142）: 地点スタブ経由で位置を運ぶ
+        // debug モード: 地点スタブ経由で位置を運ぶ
         printf("jne __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_UNPACK));
     } else {
         printf("jne __rt_spell_unpack_error\n");
@@ -2323,11 +2319,10 @@ static void gen_unpack_len(Node* node) {
     emit_push("rax");
 }
 
-// [fill; n] の fill の型が配列の場合の生成（step 82 でリテラル形に
-// 限り導入し、step 96 で fill の型が配列なら常に、へ拡大）。fill を
+// [fill; n] の fill の型が配列の場合の生成。fill を
 // 1回だけ評価し、各スロットへは __rt_spell_copy_array で構造の複製
 // を入れる。`[[-1; w]; h]` のようなグリッド構築で行同士が同じ配列を
-// 共有すると、書き込みが全行へ伝播して静かに壊れる。step 96 の値
+// 共有すると、書き込みが全行へ伝播して静かに壊れる。値
 // セマンティクス（束縛ではディープコピー）により、変数や呼び出し
 // 結果の fill でも各スロットは独立になる
 static void gen_newarray_fresh(Node* node) {
@@ -2343,7 +2338,7 @@ static void gen_newarray_fresh(Node* node) {
     gen(node->right_child);
     emit_pop("rax");
     // 負の長さは空配列として扱う（そのまま確保サイズの計算へ入れると
-    // ヘッダの書き込みが確保領域を超えるため。step 82 で追加）
+    // ヘッダの書き込みが確保領域を超えるため）
     int clamp_label = new_label();
     printf("cmp rax, 0\n");
     printf("jge .Lend%d\n", clamp_label);
@@ -2361,7 +2356,7 @@ static void gen_newarray_fresh(Node* node) {
     int label = new_label();
     emit_call(label, NULL, 6, "malloc");
     emit_pop("r12");
-    // ブロックは [cap][len][要素...]（step 65）。生成時は cap = len
+    // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
@@ -2386,7 +2381,7 @@ static void gen_newarray_fresh(Node* node) {
     emit_push("rax");
 }
 
-// [fill; n] の fill の型がタプルの場合の生成（step 157）。
+// [fill; n] の fill の型がタプルの場合の生成。
 // gen_newarray_fresh と同じ作法で、fill を1回だけ評価し、各
 // スロットへはタプル用ヘルパで複製を入れる（同じレコードを全
 // スロットで共有すると値セマンティクスに反するため）
@@ -2457,13 +2452,13 @@ static void gen_newarray(Node* node) {
         gen_newarray_tuple(node);
         return;
     }
-    // [char] は要素が1バイトずつ（step 104）
+    // [char] は要素が1バイトずつ
     int es = layout_array_elem_stride(node->type);
     int label = new_label();
     gen(node->left_child);
     gen(node->right_child);
     emit_pop("rax");
-    // 負の長さは空配列として扱う（gen_newarray_fresh と同じ。step 82）
+    // 負の長さは空配列として扱う（gen_newarray_fresh と同じ）
     printf("cmp rax, 0\n");
     printf("jge .Lend%d\n", label);
     printf("mov rax, 0\n");
@@ -2483,7 +2478,7 @@ static void gen_newarray(Node* node) {
     printf("mov rdi, rax\n");
     emit_call(label, NULL, 6, "malloc");
     emit_pop("rcx");
-    // ブロックは [cap][len][要素...]（step 65）。生成時は cap = len
+    // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "rcx", "rcx");
     emit_pop("rsi");
     printf("add rax, %d\n", layout_array_header_bytes());
@@ -2505,7 +2500,7 @@ static void gen_newarray(Node* node) {
     printf(".Lend%d:\n", label);
 }
 
-// ---- 呼び出しの引数（step 61） ----
+// ---- 呼び出しの引数 ----
 //
 // 引数を評価して arg_regs[offset..] へ入れる。評価順は従来どおり左から右。
 // レジスタへ書くのは全引数の評価が終わってから（従来の pop_args と同じ
@@ -2515,7 +2510,7 @@ static void gen_newarray(Node* node) {
 //  - 引数が 1 個だけなら rax 経由で渡す（push / pop の往復を省く）
 //  - それ以外は最後の引数だけ rax に残し、残りを従来どおり push する
 static bool arg_is_leaf(Node* arg) {
-    // 番兵化の包み（step 164）は、区間和を使わないプログラムでは
+    // 番兵化の包みは、区間和を使わないプログラムでは
     // 素通しなので葉の判定も中身で見る
     if (arg->kind == ND_RANGESUM && arg->val == 3
             && !cg_rangesum_active()) {
@@ -2524,12 +2519,12 @@ static bool arg_is_leaf(Node* arg) {
     if (arg->kind == ND_NUM) {
         return fits_imm32(arg->val);
     }
-    // last-use ムーブの引数（step 102）は、読み取りの直後に
+    // last-use ムーブの引数は、読み取りの直後に
     // スロットを 0 にする必要があるため、葉の近道は使わない
     if (arg->move_read) {
         return false;
     }
-    // step 125: エスケープ位置の引数読みは、読み取りの直後に
+    // エスケープ位置の引数読みは、読み取りの直後に
     // 所有フラグを落とす必要があるため、葉の近道は使わない
     if (arg->gen_clear_off) {
         return false;
@@ -2545,7 +2540,7 @@ static void emit_leaf_to_reg(Node* arg, char* reg) {
     } else if (arg->kind == ND_LVAR) {
         emit_mov_reg_from_var(reg, arg->offset);
         if (lvar_is_rw_param(arg)) {
-            // rw 引数（step 106）: 値そのものを渡す場面では
+            // rw 引数: 値そのものを渡す場面では
             // 呼び出し側のスロットを辿って読む
             printf("mov %s, [%s]\n", reg, reg);
         }
@@ -2621,7 +2616,7 @@ static bool init_is_trivial(Function* init, int nargs) {
     if (!init) {
         return false;
     }
-    // 借用引数を持つ __init__（step 106）はインライン化しない。
+    // 借用引数を持つ __init__はインライン化しない。
     // 引数レジスタの値の意味が通常と違い（rw はアドレス、ro は
     // コピー無しでフィールドへ渡る）、本体の検査済み経路に任せる
     for (int i = 0; i < init->nparams && i < 6; i++) {
@@ -2695,7 +2690,7 @@ static void gen_construct(Node* node) {
         error_plain("`__init__`に渡せる引数は5個までですが、%d個が指定されています", args_cnt);
     }
     bool inlined = init_is_trivial(node->func, args_cnt);
-    // step 131: 全引数が葉（arg_is_leaf: 副作用のない単純な読み
+    // 全引数が葉（arg_is_leaf: 副作用のない単純な読み
     // 取りだけ。last-use ムーブや所有フラグ落としを伴う読みは
     // 除外される）なら、引数の評価を確保の後へ回し、通常呼び出し
     // （gen_call_args）と同じ要領で arg_regs[1..] へ直接置く。
@@ -2715,7 +2710,7 @@ static void gen_construct(Node* node) {
         }
     }
     if (node->view_off) {
-        // ビュー構築（step 119）: Dict の一時キー射影が作る、フレーム
+        // ビュー構築: Dict の一時キー射影が作る、フレーム
         // 上の一時スロット領域への構築。実体はどこにも保存されず、
         // 探査（__probe_view__）の中だけで読まれる。型検査が
         // __init__ の自明さと __hash__ / __eq__ の純粋さを検証済みの
@@ -2762,7 +2757,7 @@ static void gen_construct(Node* node) {
     }
 }
 
-// 組み込みプリミティブ（step 59）の呼び出し先ラベル。利用者や libc の
+// 組み込みプリミティブの呼び出し先ラベル。利用者や libc の
 // シンボルと衝突しないよう `__rt_spell_` を付ける
 char* builtin_rt_name(int builtin) {
     switch (builtin) {
@@ -2791,7 +2786,7 @@ char* builtin_rt_name(int builtin) {
     return NULL;
 }
 
-// step 173: インライン対象タプルを返す呼び出しの直後に、戻りレジスタ群
+// インライン対象タプルを返す呼び出しの直後に、戻りレジスタ群
 // （rax, rdx, rcx, r8）を呼び出し側の一時領域（node->temp_offset）へ
 // 書き戻し、その先頭アドレスを rax へ入れる。前方参照や未注釈再帰で
 // temp_offset==0 のときはヒープ箱へ詰めて従来の 1 ワード表現へ戻す
@@ -2846,7 +2841,7 @@ static void emit_str_literal_ref(int id) {
 
 static void gen_funcall(Node* node) {
     if (node->debug_call && !spell_debug_mode) {
-        // submit モードの debug() が式の位置に現れた場合（step 142）。
+        // submit モードの debug() が式の位置に現れた場合。
         // 引数は評価せず、ダミーの 0 を値として残す。文の位置では
         // gen_discard が先に捌くため、ここへ来るのは式の位置だけ
         printf("mov rax, 0\n");
@@ -2854,7 +2849,7 @@ static void gen_funcall(Node* node) {
         return;
     }
     if (node->lit_id > 0) {
-        // 共有リテラル（step 104）: 構築せず、静的な共有
+        // 共有リテラル: 構築せず、静的な共有
         // インスタンスへの参照をそのまま返す
         emit_str_literal_ref(node->lit_id);
         emit_push("rax");
@@ -2882,13 +2877,13 @@ static void gen_funcall(Node* node) {
     int label = new_label();
     int args_cnt = checked_funcall_arg_count(node);
     if (node->func) {
-        // 型検査で解決済みの関数（step 91）。オーバーロードされていて
+        // 型検査で解決済みの関数。オーバーロードされていて
         // も、解決先のラベルを出す
         emit_direct_funcall(node, label, args_cnt);
         emit_receive_inline_tuple_return(node, node->func->return_type);
     } else {
         // プログラム内の素の関数なら接頭辞つきラベルへ、そうでなければ
-        // libc の外部シンボル（getchar 等）としてそのまま呼ぶ（step 78）
+        // libc の外部シンボル（getchar 等）としてそのまま呼ぶ
         gen_call_args(node->args, args_cnt, 0, NULL);
         emit_call_location(node);
         emit_call_mangled(label, NULL, node->len, node->name,
@@ -2958,7 +2953,7 @@ static void gen_lambda(Node* node) {
             }
         } else {
             emit_mov_reg_from_var("rcx", c->src_offset);
-            // rw 引数の捕捉（step 106）: スロットには呼び出し側の
+            // rw 引数の捕捉: スロットには呼び出し側の
             // スロットのアドレスが入っているため、値まで辿る。
             // 捕捉は値コピー（配列はこの後の複製）なので、借用が
             // 環境へ逃げることはない
@@ -2975,7 +2970,7 @@ static void gen_lambda(Node* node) {
             continue;
         }
         if (c->type && c->type->kind == TY_ARRAY) {
-            // キャプチャの束縛コピー（step 96）: 配列は値コピーの
+            // キャプチャの束縛コピー: 配列は値コピーの
             // 中身も独立させる。組のポインタ（rax）は呼び出しの間
             // スタックへ退避する
             emit_push("rax");
@@ -2985,7 +2980,7 @@ static void gen_lambda(Node* node) {
             emit_pop("rax");
         }
         if (c->type && c->type->kind == TY_TUPLE) {
-            // タプルの捕捉（step 157）も値コピー: タプル用ヘルパで
+            // タプルの捕捉も値コピー: タプル用ヘルパで
             // 複製してから環境へ入れる
             emit_push("rax");
             printf("mov rdi, rcx\n");
@@ -2995,7 +2990,7 @@ static void gen_lambda(Node* node) {
         }
         printf("mov [rax + %d], rcx\n", layout_closure_capture_offset(c->env_byte_offset));
     }
-    // step 125: 捕捉はエスケープ事象。環境を組み立て終えた時点で、
+    // 捕捉はエスケープ事象。環境を組み立て終えた時点で、
     // 捕捉された保持変数の所有フラグを落とす
     for (GenClear* gc = node->gen_clears; gc; gc = gc->next) {
         printf("mov qword ptr [rbp-%d], 0\n", gc->flag_off);
@@ -3186,7 +3181,7 @@ static Node* char_compare_getitem(Node* node, unsigned char* byte, bool* unequal
     return get;
 }
 
-// step 187: フレームを挟まずに渡せるのは、借用でも所有値でもない
+// フレームを挟まずに渡せるのは、借用でも所有値でもない
 // スカラと、同じクラスの self だけ。型検査後のコピーや解放を含む
 // 本体は従来どおり呼ぶ。
 static bool wrapper_scalar(Type* t) {
@@ -3342,7 +3337,7 @@ static void emit_divmod_adjust(bool is_mod) {
     printf(".Ldivmod%d:\n", label);
 }
 
-// ---- rax 経路（step 60） ----
+// ---- rax 経路 ----
 //
 // 移行済みのノード種別は、値をスタックではなく rax で受け渡す。
 // 不変条件: gen_rax / gen_discard はどの実行経路でもスタック増減ゼロで戻る。
@@ -3360,7 +3355,7 @@ static void gen_rax_num(Node* node) {
     printf("mov rax, %ld\n", node->val);
 }
 
-// step 125: エスケープ位置の読み取り直後に所有フラグを落とす
+// エスケープ位置の読み取り直後に所有フラグを落とす
 static void emit_gen_clear(Node* node) {
     if (node->gen_clear_off) {
         printf("mov qword ptr [rbp-%d], 0\n", node->gen_clear_off);
@@ -3371,7 +3366,7 @@ static void gen_rax_var(Node* node) {
     if (node->kind == ND_LVAR) {
         const char* r = reg_name_for_offset(node->offset);
         if (r && !lvar_is_rw_param(node)) {
-            // レジスタ割り当て済みの変数（step 111）: 値はレジスタにある
+            // レジスタ割り当て済みの変数: 値はレジスタにある
             printf("mov rax, %s\n", r);
             if (node->move_read) {
                 emit_zero_move_src(node);
@@ -3381,12 +3376,12 @@ static void gen_rax_var(Node* node) {
         }
         printf("mov rax, [rbp-%d]\n", node->offset);
         if (lvar_is_rw_param(node)) {
-            // rw 引数（step 106）: スロットの値は呼び出し側の
+            // rw 引数: スロットの値は呼び出し側の
             // スロットのアドレスなので、もう一段辿る
             printf("mov rax, [rax]\n");
         }
         if (node->move_read) {
-            // last-use ムーブ（step 102）: 値を読んだ直後に
+            // last-use ムーブ: 値を読んだ直後に
             // スロットを 0 にする（所有は受け手へ移った）
             emit_zero_move_src(node);
         }
@@ -3465,7 +3460,7 @@ static void emit_exit_drops(Function* fn) {
     }
 }
 
-// ---- ブロックスコープの解放（step 102） ----
+// ---- ブロックスコープの解放 ----
 // codegen 中に有効なスコープ（scope_drops を持つ部分木）の積み重ね。
 // 部分木の生成に入るときに積み、出るときに取り除いて解放を出す。
 // break / continue / return は、その時点で有効なスコープのうち
@@ -3526,7 +3521,7 @@ static void cg_scope_pop_emit() {
     }
 }
 
-// 束縛コピー（step 96）: 子の値を rax で評価し、配列の構造複製に
+// 束縛コピー: 子の値を rax で評価し、配列の構造複製に
 // 置き換える。深さは型検査が付けた静的な型から決める
 static void gen_rax_copy(Node* node) {
     gen_rax(node->left_child);
@@ -3619,7 +3614,7 @@ static void gen_rax_tindex(Node* node) {
     printf("mov rax, [rax + %d]\n", layout_tuple_component_offset((int)node->val));
 }
 
-// タプルの束縛コピー（step 157）: 子の値を rax で評価し、タプル用
+// タプルの束縛コピー: 子の値を rax で評価し、タプル用
 // ヘルパでスロットごとの複製に置き換える
 static void gen_rax_tcopy(Node* node) {
     gen_rax(node->left_child);
@@ -3654,7 +3649,7 @@ static void gen_rax_tbox(Node* node) {
     emit_copy_tuple_words("rax", "rcx", node->type->count, "rdx");
 }
 
-// スカラーの min / max（step 100）: 引数を左から1回ずつ評価して
+// スカラーの min / max: 引数を左から1回ずつ評価して
 // 一時スロット（offset = 現在値、次のスロット = 候補）に受け、畳み
 // 込む。値の選択は分岐でなく cmov で行い、配列は作らない。
 // ネイティブ経路（int・アドレス・関数値・型不明）は cmp + cmovl /
@@ -3721,17 +3716,17 @@ static void gen_rax_assign(Node* node) {
         emit_pop("rax");
         return;
     }
-    // rw 引数への代入（step 106）は、呼び出し側のスロットへの
+    // rw 引数への代入は、呼び出し側のスロットへの
     // 間接ストアになるため、近道を使わず汎用路（gen_addr 経由）へ
     if (left->kind == ND_LVAR && !lvar_is_rw_param(left)) {
         // 単純なローカル代入: アドレスは rbp からの定数オフセットで副作用が
         // ないため、右辺を rax で評価してそのままストアできる
         gen_rax(node->right_child);
         if (node->drop_old) {
-            // 付け替えドロップ（step 101）: 格納の直前に、スロットの
+            // 付け替えドロップ: 格納の直前に、スロットの
             // 現在の値を解放する。右辺は評価済みで rax にあり、
             // 束縛コピーで独立しているため解放と競合しない。
-            // タプル型（step 157）ではタプル用ヘルパで解放する
+            // タプル型ではタプル用ヘルパで解放する
             emit_push("rax");
             emit_mov_reg_from_var("rdi", left->offset);
             if (node->drop_box) {
@@ -3742,7 +3737,7 @@ static void gen_rax_assign(Node* node) {
             emit_pop("rax");
         }
         if (node->gen_old) {
-            // インスタンスの付け替えドロップ（step 125）: 右辺を
+            // インスタンスの付け替えドロップ: 右辺を
             // 評価し終えてから旧い生成を解放する（x = x + d の
             // 自己参照でも旧値が評価中は生きている）
             emit_push("rax");
@@ -3767,18 +3762,18 @@ static void gen_rax_assign(Node* node) {
         // グローバルのアドレスも同様に副作用がない
         gen_rax(node->right_child);
         if (node->drop_old) {
-            // 付け替えドロップ（step 101）。グローバルの初期値は
+            // 付け替えドロップ。グローバルの初期値は
             // .bss の 0 で、解放ヘルパは何もしない。昇格した
-            // グローバル（step 113）では現在の値をレジスタから
+            // グローバルでは現在の値をレジスタから
             // 読む（.bss 側は古い値のままなので読んではいけない）。
-            // タプル型（step 157）ではタプル用ヘルパで解放する
+            // タプル型ではタプル用ヘルパで解放する
             emit_push("rax");
             emit_mov_reg_from_gvar("rdi", left->len, left->name);
             emit_free_value_call(left->type, node->drop_depth);
             emit_pop("rax");
         }
         if (node->gen_old) {
-            // インスタンスの付け替えドロップ（step 125）。
+            // インスタンスの付け替えドロップ。
             // 所有フラグはアクセス関数のフレームにある
             emit_push("rax");
             emit_mov_reg_from_gvar("rdi", left->len, left->name);
@@ -3797,9 +3792,9 @@ static void gen_rax_assign(Node* node) {
         }
         return;
     }
-    // 複雑な左辺（メンバ・添字・捕捉変数など）は従来の push 経路のまま。
+    // 複雑な左辺（メンバ・添字・捕捉変数など）は push 経路のまま。
     // 評価順は gen_assign 側で Python に揃えてある（右辺が先）
-    // ponytail: 複雑な左辺の rax 化は次ステップ送り
+    // ponytail: 複雑な左辺は rax 化していない
     gen_assign(node);
     emit_pop("rax");
 }
@@ -3834,7 +3829,7 @@ static void gen_rax_return(Node* node, const char* comparison_flags) {
         emit_direct_funcall(value, label, checked_funcall_arg_count(value));
         goto epilogue;
     }
-    // 値なし return（step 136）は値を評価しない（rax はそのまま。
+    // 値なし returnは値を評価しない（rax はそのまま。
     // void 関数の呼び出し側は rax を読まない）
     if (comparison_flags) {
         emit_comparison_value(comparison_flags);
@@ -3843,11 +3838,11 @@ static void gen_rax_return(Node* node, const char* comparison_flags) {
     }
     if (node->ret_move_offset) {
         // 所有移転で返すローカルは、終了時ドロップで解放されない
-        // ようスロットを空にしておく（step 101）
+        // ようスロットを空にしておく
         emit_zero_var(node->ret_move_offset);
     }
     if (node->left_child && cg_tuple_eligible(fn_ret)) {
-        // step 173: インライン対象タプルは rax, rdx, rcx, r8 の複数
+        // インライン対象タプルは rax, rdx, rcx, r8 の複数
         // レジスタで直接返す。終了時ドロップや一時箱解放がある場合は
         // 解放でレジスタと元の領域が壊れる前に成分ワードをスタックへ
         // 退避してから解放を走らせる
@@ -3878,8 +3873,8 @@ static void gen_rax_return(Node* node, const char* comparison_flags) {
             }
         }
     } else if (need_drops) {
-        // 終了時ドロップ（step 101）とブロック終了ドロップ
-        // （step 102）: 戻り値を退避してから、有効なスコープの
+        // 終了時ドロップとブロック終了ドロップ
+        //: 戻り値を退避してから、有効なスコープの
         // 変数を内側から順に解放し、関数のドロップ対象スロットを
         // 全て解放する
         emit_push("rax");
@@ -3898,7 +3893,7 @@ epilogue:
 }
 
 // 分岐の本体がブロックでない単文で、スコープの解放を持つ場合の
-// 生成（step 102）。ブロックの場合は gen_rax_block / gen_discard が
+// 生成。ブロックの場合は gen_rax_block / gen_discard が
 // 自分で面倒を見る。値は rax に残すため、解放は退避して行う
 static void gen_rax_branch(Node* child) {
     if (!child->scope_drops || child->kind == ND_BLOCK) {
@@ -4063,7 +4058,7 @@ static void emit_run_statement(Node* node) {
 
 static void gen_rax_while(Node* node) {
     int label = new_label();
-    // ループへ入る: break / continue の対象として積む（step 137）。
+    // ループへ入る: break / continue の対象として積む。
     // scope_depth は、このループより内側のスコープを解放する際の
     // 境界（emit_scopes_above の引数）になる
     CgLoop loop = {0};
@@ -4088,7 +4083,7 @@ static void gen_rax_while(Node* node) {
         loop.invariant_offset = plan->offset;
     }
     if (node->then && node->then->scope_drops && node->then->kind != ND_BLOCK) {
-        // 本体がブロックでない単文のスコープ解放（step 102）。
+        // 本体がブロックでない単文のスコープ解放。
         // ブロックの場合は gen_discard が自分で面倒を見る
         cg_scope_push(node->then->scope_drops);
         gen_discard(node->then);
@@ -4116,8 +4111,8 @@ static void gen_rax_block(Node* node) {
     emit_run_statement(tail);
     gen_rax(tail);
     if (node->drop_frees || node->scope_drops) {
-        // 複数代入の事後解放（step 101 残件）とブロック終了ドロップ
-        // （step 102）: ブロックの値は rax にある最後の束縛の値
+        // 複数代入の事後解放とブロック終了ドロップ
+        //: ブロックの値は rax にある最後の束縛の値
         // なので、退避してから解放を生成する
         emit_push("rax");
         for (Node* f = node->drop_frees; f; f = f->next) {
@@ -4179,7 +4174,7 @@ static void emit_binop_operand(BinOp op, const char* operand, bool flags_only) {
     }
 }
 
-// 二項演算の右辺が「単純なメンバー読み」か（step 131）。ベースが
+// 二項演算の右辺が「単純なメンバー読み」か。ベースが
 // 副作用のない単純な変数読みで、フィールド読み自体も素の読みの
 // ときだけ、ベースを rcx に取って [rcx + off] を被演算子にできる。
 // 少しでも違う形（メソッド値の読み・rw 借用越しのベース・
@@ -4310,7 +4305,7 @@ static void gen_binop(Node* node, bool flags_only) {
         return;
     }
     if (node->op.binop == OP_SHL || node->op.binop == OP_SHR) {
-        // シフト（step 169）: 量は rcx の下位バイト cl で渡すため、
+        // シフト: 量は rcx の下位バイト cl で渡すため、
         // 即値・ローカル・メンバーの被演算子短絡は使わない。
         // 意味論は Python の固定幅版: 量が負なら実行時エラー
         // （定数は型検査がコンパイルエラーにする）、64以上なら
@@ -4391,7 +4386,7 @@ static void gen_binop(Node* node, bool flags_only) {
         // 右辺が単純なローカル読みならメモリオペランドにする。
         // 読み取りは左辺の評価の後なので、左辺が同じ変数を書き換えても
         // 従来どおり新しい値が見える。レジスタ割り当て済みなら
-        // レジスタそのものがオペランドになる（step 111）
+        // レジスタそのものがオペランドになる
         char operand[32];
         const char* r = reg_name_for_offset(right->offset);
         if (r) {
@@ -4404,7 +4399,7 @@ static void gen_binop(Node* node, bool flags_only) {
     }
     if (!divmod && right->kind == ND_MEMBER && binop_member_operand_ok(right)) {
         // 右辺が単純なメンバー読みなら、ベースを rcx に取って
-        // フィールドをメモリ被演算子で直接演算する（step 131）。
+        // フィールドをメモリ被演算子で直接演算する。
         // ベースの読み取りは左辺の評価の後なので、左辺がベースを
         // 書き換えても従来どおり新しい値が見える
         Node* base = right->left_child;
@@ -4581,7 +4576,7 @@ static void gen_cond_jump(Node* node, bool when_true, const char* target, int la
     printf("j%s .L%s%d\n", when_true ? "ne" : "e", target, label);
 }
 
-// int → inf の変換（step 112）: ±INF へのクランプ。rcx を壊す
+// int → inf の変換: ±INF へのクランプ。rcx を壊す
 static void gen_rax_widen(Node* node) {
     gen_rax(node->left_child);
     printf("mov rcx, %ld\n", SPELL_INF_VALUE);
@@ -4622,7 +4617,7 @@ static void emit_4x(const char* reg) {
     printf("add rdx, rdx\n");
 }
 
-// inf のエラー形への跳躍。debug モード（step 142）では地点スタブ
+// inf のエラー形への跳躍。debug モードでは地点スタブ
 // 経由にして位置を運ぶ
 static void emit_inf_error_jump(Node* node) {
     if (spell_debug_mode) {
@@ -4632,7 +4627,7 @@ static void emit_inf_error_jump(Node* node) {
     }
 }
 
-// inf 型の飽和二項演算（step 112）。被演算子の評価順と副作用の
+// inf 型の飽和二項演算。被演算子の評価順と副作用の
 // 順序は通常の二項演算と同じ（左→右）。エラー形は
 // __rt_spell_inf_error へ飛んで異常終了する
 static void gen_rax_satop(Node* node) {
@@ -4810,7 +4805,7 @@ static void gen_rax_satop(Node* node) {
     printf(".Lsatend%d:\n", label);
 }
 
-// int 同士の冪乗（step 105）: 繰り返し二乗法のループをその場に
+// int 同士の冪乗: 繰り返し二乗法のループをその場に
 // 展開する。呼び出しも配列確保もない。指数が負なら 0（型検査で
 // 負の定数は弾いてあるので、ここに来るのは実行時に決まる負数
 // だけ）、指数 0 なら 1（0 ** 0 も 1）。溢れは imul の回り込み
@@ -4914,7 +4909,7 @@ static void gen_rax(Node* node) {
             // 解放と jmp だけを出し、push しない。default の
             // 「gen + pop」に落とすと、jmp の後ろに到達不能な pop が
             // 出るだけでなく、その pop の分だけ stack_depth が
-            // ずれて、後続の呼び出しの静的パリティ（step 129）が
+            // ずれて、後続の呼び出しの静的パリティが
             // 壊れる。到達不能な pop は従来も実行されなかったため、
             // この変更で実行時の意味は変わらない
             gen(node);
@@ -4932,7 +4927,7 @@ static void gen_discard(Node* node) {
         emit_run_statement(node);
     }
     if (node->kind == ND_FUNCALL && node->debug_call && !spell_debug_mode) {
-        // submit モードの debug()（step 142）: 引数の評価ごと何も
+        // submit モードの debug(): 引数の評価ごと何も
         // 出さない。debug_call の印は submit の型検査だけが付ける
         return;
     }
@@ -4945,11 +4940,11 @@ static void gen_discard(Node* node) {
         for (Node* tail = node->body; tail; tail = tail->next) {
             gen_discard(tail);
         }
-        // 複数代入の事後解放（step 101 残件）: 本体の後に生成する
+        // 複数代入の事後解放: 本体の後に生成する
         for (Node* f = node->drop_frees; f; f = f->next) {
             gen_discard(f);
         }
-        // ブロック終了ドロップ（step 102）: 素抜けの経路
+        // ブロック終了ドロップ: 素抜けの経路
         if (node->scope_drops) {
             cg_scope_pop_emit();
         }
@@ -5017,7 +5012,7 @@ static void gen_push(Node* node) {
         case ND_MEMBER: gen_member(node); break;
         case ND_MCALL: gen_mcall(node); break;
         case ND_BREAK: {
-            // 深さ（step 137）: 対象ループより内側のスコープを全て
+            // 深さ: 対象ループより内側のスコープを全て
             // 解放してから飛ぶ（emit_scopes_above が内側から順に
             // 解放する。深さ1なら従来と同じ）
             CgLoop* lp = cg_loop_at(node_exit_depth(node));
@@ -5111,7 +5106,7 @@ static void emit_runtime_helpers(int used) {
     asm_emit_io_runtime_helpers(used, tuple_alloc_count_enabled());
 }
 
-// ---- 到達可能性（step 63） ----
+// ---- 到達可能性 ----
 //
 // 出力する関数を、入口（main と __spell_init）から実際に辿れるものだけに
 // 絞る。prelude の全関数を常に出していると、簡単なプログラムでも
@@ -5133,7 +5128,7 @@ static int cg_used_builtins;
 static int cg_used_rangesum;
 static int cg_used_rangesum_disable;
 
-// step 183: prelude の方向配列だけ、参照から初期化文へ辺を張る。
+// prelude の方向配列だけ、参照から初期化文へ辺を張る。
 static Node* cg_direction_init[2];
 static bool cg_direction_used[2];
 
@@ -5172,7 +5167,7 @@ static int removable_direction_init(Node* stmt) {
     return dir;
 }
 
-// step 217: コンパイラが合成した prelude 入口で、既知の初期値を
+// コンパイラが合成した prelude 入口で、既知の初期値を
 // 代入する文だけを、グローバルからの到達辺に変える。
 static struct {
     const char* name;
@@ -5342,23 +5337,23 @@ static void walk_reachable_node(Node* n) {
         }
     }
     if (n->kind == ND_COPY) {
-        // 束縛コピー（step 96）も同じヘルパが要る
+        // 束縛コピーも同じヘルパが要る
         asm_rt_mark_copy_array();
     }
     if (n->kind == ND_ASSIGN && n->drop_old) {
-        // 付け替え・要素の上書きドロップ（step 101）
+        // 付け替え・要素の上書きドロップ
         asm_rt_mark_free_array();
     }
     if (n->kind == ND_SATOP) {
-        // inf の飽和演算はエラー形の飛び先が要る（step 112）
+        // inf の飽和演算はエラー形の飛び先が要る
         cg_used_inf_error = 1;
     }
     if (n->scope_drops) {
-        // ブロック終了ドロップ・文の一時値ドロップ（step 102）
+        // ブロック終了ドロップ・文の一時値ドロップ
         asm_rt_mark_free_array();
     }
     if (n->kind == ND_APPEND && n->append_free_old) {
-        // append の成長時の古いブロック解放（step 101）
+        // append の成長時の古いブロック解放
         asm_rt_mark_free_array();
     }
     unsigned char byte;
@@ -5372,7 +5367,7 @@ static void walk_reachable_node(Node* n) {
     bool skip_children = false;
     if (n->kind == ND_FUNCALL) {
         if (n->debug_call && !spell_debug_mode) {
-            // submit モードの debug()（step 142）: 引数の評価ごと
+            // submit モードの debug(): 引数の評価ごと
             // 消えるため、引数側の到達可能性も数えない
             skip_children = true;
         } else if (n->builtin) {
@@ -5444,7 +5439,7 @@ static void mark_function(Function* fn) {
     }
     fn->reachable = true;
     if (fn->drop_vars) {
-        // 終了時ドロップ（step 101）が解放ヘルパを使う
+        // 終了時ドロップが解放ヘルパを使う
         asm_rt_mark_free_array();
     }
     walk_reachable(fn->body);
@@ -5530,8 +5525,8 @@ static bool stmt_ends_path(Node* node, bool include_loop_exits) {
         case ND_CONTINUE:
             return include_loop_exits;
         case ND_FUNCALL:
-            // 組み込みとして解決された exit 呼び出しは戻らない
-            // （step 138）。利用者定義の exit は builtin が立たない
+            // 組み込みとして解決された exit 呼び出しは戻らない。
+            //利用者定義の exit は builtin が立たない
             // 通常の呼び出しなので、ここには入らない
             return node->builtin == BUILTIN_EXIT;
         case ND_BLOCK:
@@ -5550,7 +5545,7 @@ static bool stmt_ends_path(Node* node, bool include_loop_exits) {
 }
 
 static void emit_str_literals(int nlits) {
-    // 文字列リテラルの共有インスタンス（step 104）: リテラルごとに
+    // 文字列リテラルの共有インスタンス: リテラルごとに
     // [char] のバッキング（容量・長さのヘッダ＋バイト列）と、それを
     // 指す str インスタンス（フィールドは _chars 1つだけなので、
     // 実体はポインタ1つ）を静的に置く。どのコードより先に使える
@@ -5570,7 +5565,7 @@ static void emit_str_literals(int nlits) {
         printf(".balign %d\n", layout_word_bytes());
         printf("__spell_lit_chars_%d:\n", id);
         if (cg_rangesum_active()) {
-            // step 164: キャッシュスロット（[char] では常に 0）
+            // キャッシュスロット（[char] では常に 0）
             printf(".quad 0\n");
         }
         printf(".quad %d\n", len);
@@ -5596,7 +5591,7 @@ static const char* leaf_param_reg(const Function* fn, const Node* node) {
     return arg_regs[index];
 }
 
-// step 189: 単一 return の整数葉関数は、引数レジスタから rax に
+// 単一 return の整数葉関数は、引数レジスタから rax に
 // 直接結果を作る。適用可否を全て確認してから命令を出力する。
 static bool emit_frameless_leaf(const Function* fn) {
     const Node* ret = fn->body;
@@ -5656,21 +5651,21 @@ static bool emit_frameless_leaf(const Function* fn) {
 void codegen(Function* prog) {
     // 到達性の走査で融合 f-string 用の "0" が登録されることがある。
     Node* prelude_body = mark_reachable(prog);
-    // step 179: 到達可能な関数の生成時に、実際に出力した参照を記録する。
+    // 到達可能な関数の生成時に、実際に出力した参照を記録する。
     // AST の別走査では、コード生成が辿る補助ノードも拾う必要がある。
     int nlits = str_lit_total();
     cg_used_str_lits = calloc((size_t)nlits + 1, sizeof(*cg_used_str_lits));
     if (!cg_used_str_lits) {
         error_plain("文字列リテラルの使用状況を記録できませんでした");
     }
-    // debug モードのエラー地点はコンパイルごとに作り直す（step 142）
+    // debug モードのエラー地点はコンパイルごとに作り直す
     asm_rt_dbg_reset();
     if (!cg_used_rangesum) {
-        // step 164: 区間和の使用が到達不能な場所だけなら、ヘッダ
+        // 区間和の使用が到達不能な場所だけなら、ヘッダ
         // 拡張も無効化チェックも出さず従来の生成に戻す
         spell_rangesum_used = false;
     }
-    // グローバルの昇格（step 113）: プログラム全体のアクセス元を
+    // グローバルの昇格: プログラム全体のアクセス元を
     // 先に確定させる（analyze_regalloc が関数ごとに引く）
     analyze_global_promotion(prog);
     if (prelude_body) {
@@ -5718,7 +5713,7 @@ void codegen(Function* prog) {
         printf(".zero %d\n", layout_word_bytes());
     }
     if (has_prelude_init) {
-        // __spell_prelude_init の冪等化ガード用フラグ（step 104 修正）
+        // __spell_prelude_init の冪等化ガード用フラグ
         printf("__spell_prelude_init_done:\n");
         printf(".zero %d\n", layout_word_bytes());
     }
@@ -5770,7 +5765,7 @@ void codegen(Function* prog) {
             continue;
         }
         if (prog->len == 20 && !memcmp(prog->name, "__spell_prelude_init", 20)) {
-            // 冪等化ガード（step 104 修正）: 2回目以降の呼び出しでは
+            // 冪等化ガード: 2回目以降の呼び出しでは
             // prelude のグローバル（__char_strs 等）を初期化し直さず
             // 即座に戻る。フラグは本体より先に立てる（初期化の途中
             // で再入しても止まる）。プロローグより前に置くため、
@@ -5817,11 +5812,11 @@ void codegen(Function* prog) {
             asm_emit_run_location(prog->name_tok, prog->from_prelude);
         }
         // ブロックスコープの解放の積み重ねは関数ごとに作り直す
-        // （step 102）
+        //
         cg_scopes = NULL;
         cg_scope_depth = 0;
         cg_loops = NULL;
-        // レジスタ割り当て（step 111）: 本体の生成前に決める。退避
+        // レジスタ割り当て: 本体の生成前に決める。退避
         // スロットはフレームの末尾（stack_size の後ろ）に取る。
         // 退避領域は16バイト単位に切り上げる: フレームを8バイトだけ
         // 伸ばすと呼び出し位置のスタック整列のパリティが反転し、
@@ -5832,11 +5827,11 @@ void codegen(Function* prog) {
             frame_end += layout_word_bytes();
             cg_saved_location = frame_end;
         }
-        // step 128: 深度カウンタの種（関数入口では戻りアドレス分で 1）
+        // 深度カウンタの種（関数入口では戻りアドレス分で 1）
         stack_depth = 1;
         emit_push("rbp");
         printf("mov rbp, rsp\n");
-        // step 129: フレームは16バイト単位に切り上げる。スロットの
+        // フレームは16バイト単位に切り上げる。スロットの
         // rbp 相対オフセットは変わらない（余りはフレームの底に
         // できる）ため安全で、文位置（一時 push が無い地点）での
         // 呼び出しは全て整列側（stack_depth 偶数）に寄る
@@ -5882,7 +5877,7 @@ void codegen(Function* prog) {
             }
         }
         if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
-            // prelude の初期化（step 104）は利用者の初期化より先に
+            // prelude の初期化は利用者の初期化より先に
             // 走らせる。prelude のグローバルが、利用者のトップ
             // レベル文から使えるようにするため
             if (has_prelude_init) {
@@ -5895,7 +5890,7 @@ void codegen(Function* prog) {
         for (int i = 0; i < prog->nparams; i++) {
             printf("mov [rbp-%d], %s\n", layout_param_offset(i), arg_regs[i]);
         }
-        // 引数の束縛コピー（step 96）: 配列型の引数は、呼び出し側と
+        // 引数の束縛コピー: 配列型の引数は、呼び出し側と
         // 独立な複製をスロットへ戻してから本体に入る。メソッドの
         // self（第0引数）は借用としてコピーしない（sort や append が
         // 受け側そのものを書き換えるため）。型の分からない引数は
@@ -5905,7 +5900,7 @@ void codegen(Function* prog) {
             if (prog->klass && i == 0) {
                 continue;
             }
-            // 借用引数（step 106）: ro / rw はコピーせず借りる。
+            // 借用引数: ro / rw はコピーせず借りる。
             // rw のスロットには呼び出し側のスロットのアドレスが
             // そのまま入っている
             if (prog->param_borrow[i] != BORROW_NONE || (prog->implicit_ro_params & (1u << i))) {
@@ -5918,7 +5913,7 @@ void codegen(Function* prog) {
             if (pt->kind == TY_TUPLE && cg_tuple_eligible(pt)) {
                 InlineLocal* il = cg_inline_local(layout_param_offset(i));
                 if (il) {
-                    // step 173: インライン対象タプル引数は呼び出し側の領域から
+                    // インライン対象タプル引数は呼び出し側の領域から
                     // 自フレームの拡張領域へ成分ワードを写し、スロットへその
                     // アドレスを入れる（ヒープ箱詰めしない）
                     printf("mov rsi, [rbp-%d]\n", layout_param_offset(i));
@@ -5930,7 +5925,7 @@ void codegen(Function* prog) {
             }
             printf("mov rdi, [rbp-%d]\n", layout_param_offset(i));
             if (pt->kind == TY_TUPLE) {
-                // タプル型の引数（step 157）も値セマンティクス:
+                // タプル型の引数も値セマンティクス:
                 // タプル用ヘルパで複製してスロットへ戻す
                 emit_copy_tuple_call(pt, TUPLE_ALLOC_PARAM_COPY);
             } else {
@@ -5938,7 +5933,7 @@ void codegen(Function* prog) {
             }
             printf("mov [rbp-%d], rax\n", layout_param_offset(i));
         }
-        // Drop（step 101）: ドロップ対象のローカルスロットを 0 で
+        // Drop: ドロップ対象のローカルスロットを 0 で
         // 初期化する。0 は「何も所有していない」で、解放ヘルパは
         // 何もしない。条件付きで束縛される変数でも、束縛前の値が
         // 解放されることはない（ドロップフラグの代わり）。引数の
@@ -5948,11 +5943,11 @@ void codegen(Function* prog) {
                 printf("mov qword ptr [rbp-%d], 0\n", dv->offset);
             }
         }
-        // step 125: 所有フラグスロットは 0（所有していない）で始める
+        // 所有フラグスロットは 0（所有していない）で始める
         for (GenFlagSlot* gf = prog->gen_flags; gf; gf = gf->next) {
             printf("mov qword ptr [rbp-%d], 0\n", gf->offset);
         }
-        // step 162: インラインタプルのローカルは拡張領域を 0 で
+        // インラインタプルのローカルは拡張領域を 0 で
         // 初期化し（未初期化読みは (0, 0)）、スロットへその
         // アドレスを入れる。インラインタプル引数は上で複写済み
         for (InlineLocal* il = prog->inline_locals; il; il = il->next) {
@@ -5965,7 +5960,7 @@ void codegen(Function* prog) {
             printf("lea rax, [rbp-%d]\n", il->storage_offset);
             printf("mov [rbp-%d], rax\n", il->slot_offset);
         }
-        // レジスタ割り当て（step 111）: 引数はスロットからレジスタへ
+        // レジスタ割り当て: 引数はスロットからレジスタへ
         // 移し、ドロップ対象のローカルは 0 で始める。それ以外の
         // ローカルは従来のスロットと同じく未初期化のまま
         for (int i = 0; i < cg_nregvars; i++) {
@@ -5985,7 +5980,7 @@ void codegen(Function* prog) {
                 }
             }
         }
-        // グローバルの昇格（step 113）: 昇格したグローバルは入口で
+        // グローバルの昇格: 昇格したグローバルは入口で
         // .bss からレジスタへ読み込む。以後の読み書きはレジスタに
         // 対して行い、出口での書き戻しはしない（唯一のアクセス元
         // がこの関数であり、戻った後にその値を読む者はいない）
@@ -5997,7 +5992,7 @@ void codegen(Function* prog) {
             print_global_ref(cg_regvars[i].glen, cg_regvars[i].gname);
             printf("\n");
         }
-        // step 133: 本体のどこかで必ず関数から戻る文があれば、そこ
+        // 本体のどこかで必ず関数から戻る文があれば、そこ
         // から先の文も素抜け経路も到達不能なので、素抜け前提の後始
         // 末（終了時ドロップ・main の 0 返し・レジスタ復元・エピ
         // ローグ）は丸ごと出さない。戻り経路側の終了時ドロップは
@@ -6025,13 +6020,13 @@ void codegen(Function* prog) {
             free(plan);
         }
         if (!tail_dead && prog->drop_vars) {
-            // 末尾まで落ちた場合の終了時ドロップ（step 101）。
-            // 戻り値は直後で 0 にするため（step 170）、rax の退避は
+            // 末尾まで落ちた場合の終了時ドロップ。
+            // 戻り値は直後で 0 にするため、rax の退避は
             // 要らない
             emit_exit_drops(prog);
         }
         if (!tail_dead) {
-            // 末尾まで落ちた場合の戻り値は 0（step 170）。末尾の
+            // 末尾まで落ちた場合の戻り値は 0。末尾の
             // 式文の値が rax に残って暗黙の戻り値になる形を断つ。
             // 非 void の関数は戻り経路検査で全経路の return が
             // 保証されるため、ここへ落ちるのは void / main / 入口

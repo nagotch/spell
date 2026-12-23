@@ -7,7 +7,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-// ===== 意味ハイライト（step 141: semantic tokens） =====
+// ===== 意味ハイライト（semantic tokens） =====
 //
 // 対応表（先輩決定）: クラス名（定義・使用）→ class、組み込み型と
 // 注釈位置の型名 → type、関数 → function、メソッド → method、
@@ -262,7 +262,7 @@ static Token* sem_walk_type_span(Token* t, Class* klass_ctx) {
             continue;
         }
         if (t->kind == TK_NUM && angle > 0 && need_atom) {
-            // 数値の型引数（step 281）
+            // 数値の型引数
             need_atom = false;
             t = t->next;
             continue;
@@ -757,7 +757,7 @@ static void sem_walk_node(Node* n, SemCtx* ctx) {
         if (n->kind == ND_RANGESUM && n->val >= 3) {
             break;
         }
-        // 配列への append（step 65）と区間和 sum（step 164）は
+        // 配列への appendと区間和 sumは
         // 組み込みノードへ書き換えられる。メンバ名の位置は
         // メソッドとして出す
         if (sem_tok_matches(n->tok, n->name, n->len)) {
@@ -811,7 +811,7 @@ static void sem_collect_uses(Function* user_prog) {
 
 // 型検査前の形でしか残らない融合対象の呼び出しを先に拾う。
 // 内包表記の直後の .sum() / .len() / .min() / .max() は、型検査の
-// 融合（step 135）で呼び出しノードごと蓄積ブロックへ置き換わり、
+// 融合で呼び出しノードごと蓄積ブロックへ置き換わり、
 // メンバ名のトークンは合成ノードへ位置として借用されるだけになる
 // ため、型検査後の木からは拾えない。融合しない形（クラス要素の
 // sum 等）では型検査後の走査も同じトークンを出すので、重複は

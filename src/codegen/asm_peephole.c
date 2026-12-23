@@ -1,6 +1,6 @@
 #include "spell.h"
 
-// ---- 生成アセンブリのピープホール最適化（step 122） ----
+// ---- 生成アセンブリのピープホール最適化 ----
 //
 // 生成テキストへの後処理。emit 層はラベルを断片 printf で組み立てる
 // 箇所が多く、1行保持の組み合わせが難しいため、最終テキストを
@@ -62,8 +62,8 @@ static bool parse_push_pop(const char* line, int len, bool* is_push, char* reg) 
         return false;
     }
     reg[j] = '\0';
-    // 対象は64ビット汎用レジスタだけに限定する（Luna レビュー P2:
-    // トークンの形だけでは esp や sp のような別幅・スタックポイン
+    // 対象は64ビット汎用レジスタだけに限定する
+    // （トークンの形だけでは esp や sp のような別幅・スタックポイン
     // タの別名を排除できないため、許可リストで照合する。rsp はス
     // タックポインタそのものなので含めない）
     return is_gp64_without_rsp(reg, j);
@@ -74,7 +74,7 @@ static bool line_is(const char* line, int len, const char* text) {
     return len == tl && !memcmp(line, text, tl);
 }
 
-// ---- step 133: `mov rax, <imm>` + `push rax` → `push <imm>` ----
+// ---- `mov rax, <imm>` + `push rax` → `push <imm>` ----
 //
 // リテラルの push は、生成モデルでは「左辺の値を rax に入れて退避」
 // の形で現れる。push の後ろでは rax は次の部分式の作業レジスタに
@@ -183,7 +183,7 @@ static bool is_peephole_mov_reg(const char* reg, int len) {
         && !(len == 3 && !memcmp(reg, "rbp", 3));
 }
 
-// step 223: 生成書式の mov で使う整数リテラルと64ビット汎用レジスタ。
+// 生成書式の mov で使う整数リテラルと64ビット汎用レジスタ。
 static bool is_dead_mov_source(const char* operand, int len) {
     if (len == 0) {
         return false;
@@ -227,7 +227,7 @@ static bool mov_overwritten_on_next_line(const char* line, int len,
         && (source_len != dest_len || memcmp(source, dest, dest_len));
 }
 
-// step 224: mov A, B の後も B は元の値を保持する。
+// mov A, B の後も B は元の値を保持する。
 static bool mov_reverses_previous_line(const char* line, int len,
                                        const char* previous, int previous_len) {
     if (len < 10 || len != previous_len || memcmp(line, "mov ", 4)
@@ -323,7 +323,7 @@ char* peephole_asm(char* src) {
             in_text = false;
         }
         if (in_text) {
-            // step 133: `mov rax, <imm>` の直後が `push rax` で、その
+            // `mov rax, <imm>` の直後が `push rax` で、その
             // 後ろで rax が読まれる前に上書きされることが確認でき
             // れば、`push <imm>` の1行に畳む
             char imm[32];

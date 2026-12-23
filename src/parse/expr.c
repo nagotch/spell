@@ -13,7 +13,7 @@ static bool token_ends_value(Token* t);
 static bool suppress_multi = false;
 
 // 入力対象（`>> _`）の解析中は真。対象の `_` は破棄先の変数で
-// あってプレースホルダではないため、ラムダ化を止める（step 168）
+// あってプレースホルダではないため、ラムダ化を止める
 static bool suppress_placeholder = false;
 
 // for の頭の式（反復対象・回数）と if / while の条件を読んでいる
@@ -26,11 +26,11 @@ int expr_depth = 0;
 int comp_filter_depth = -1;
 static Token* conditional_bar;
 
-// step 171: `=>:` スイート本体ラムダを許可する文脈
+// `=>:` スイート本体ラムダを許可する文脈
 int suite_lambda_ctx = SUITE_CTX_NONE;
 
 // 深さ0で、次のトークンが前のトークンより後の行にあれば、式はそこで
-// 終わり（文の終わりは改行でもよい: step 55）。演算子の後など、式が
+// 終わり（文の終わりは改行でもよい）。演算子の後など、式が
 // 未完の位置ではこの判定を使わないため、被演算子は次の行に置ける
 static bool at_expr_line_break() {
     return expr_depth == 0 && token->prev && token->line > token->prev->line;
@@ -62,7 +62,7 @@ static Node* parse_args() {
     return result;
 }
 
-// print 呼び出し専用の引数リスト（step 151）。位置引数の後に
+// print 呼び出し専用の引数リスト。位置引数の後に
 // `名前=式` の名前つき引数（sep / end）を書ける。名前つき引数の
 // 形（識別子の直後に単独の `=` が続く並び）は通常の代入式として
 // 読み、ND_ASSIGN のまま node->named_args へ繋ぐ。解釈は型検査が
@@ -158,7 +158,7 @@ Node* parse_input_target() {
 
 // 入力文の対象が「個数形」（未束縛の識別子＋`[式]`）かどうかを、現在の
 // トークン位置から判定する（消費はしない）。基底名が束縛済みなら従来の
-// 添字形（既存配列の1要素への読み取り）になる（step 72 の振り分け規則）
+// 添字形（既存配列の1要素への読み取り）になる
 bool input_target_is_count_form() {
     if (token->kind != TK_IDENT) {
         return false;
@@ -171,7 +171,7 @@ bool input_target_is_count_form() {
 }
 
 // 長さ・個数として書かれた式が、リテラルだけからなる定数形か
-// どうかを判定し、定数形なら値を返す（step 85 の追加決定:
+// どうかを判定し、定数形なら値を返す（
 // 負の長さのリテラルはコンパイルエラーにするための判定）。
 // 整数リテラルと、リテラル同士の + - *（単項マイナスは 0 - x の
 // 形なので二項に含まれる）を畳み込む。畳み込みは実行時の整数
@@ -212,7 +212,7 @@ bool const_int_value(Node* node, long* out) {
             case OP_ADD: *out = (long)((unsigned long)l + (unsigned long)r); return true;
             case OP_SUB: *out = (long)((unsigned long)l - (unsigned long)r); return true;
             case OP_MUL: *out = (long)((unsigned long)l * (unsigned long)r); return true;
-            // ビット演算（step 169）も実行時と同じ意味で畳む。
+            // ビット演算も実行時と同じ意味で畳む。
             // シフト量が負の形は定数形として扱わない（型検査が
             // コンパイルエラーにする）。64以上は実行時と同じく
             // 左シフトは 0、右シフトは符号拡張の結果になる
@@ -234,7 +234,7 @@ bool const_int_value(Node* node, long* out) {
 }
 
 // 個数形の対象 `名前[個数式][個数式]...` を読み、基底名トークンと、
-// 個数式の並び（next で連結）を返す（step 75: n 次元への一般化。
+// 個数式の並び（next で連結）を返す（n 次元に対応。
 // 角括弧の並びは全て個数として読む）。角括弧の継続は、空白区切りの
 // 対象継続と同じく同じ行の中だけとする（次の行の先頭の `[` を飲み
 // 込まない）。呼び出し前に input_target_is_count_form() で判定する
@@ -263,8 +263,8 @@ Node* parse_input_count_brackets() {
         expr_depth--;
         suite_lambda_ctx = saved_suite;
         suppress_multi = saved;
-        // 個数がリテラルの負数ならコンパイルエラー（step 85 の
-        // 追加決定）。実行時に決まる負数は展開先で 0 に丸められる
+        // 個数がリテラルの負数ならコンパイルエラー。
+        // 実行時に決まる負数は展開先で 0 に丸められる
         long cv;
         if (const_int_value(cur->next, &cv) && cv < 0) {
             error_at(token_start(count_tok), token_end(count_tok), "個数に負の数は指定できません");
@@ -276,7 +276,7 @@ Node* parse_input_count_brackets() {
     return head.next;
 }
 
-// 真理値リテラル（step 70）: 式の位置で `true` / `T` を真、`false` / `F`
+// 真理値リテラル: 式の位置で `true` / `T` を真、`false` / `F`
 // を偽として扱う。該当すれば 1 / 0、しなければ -1 を返す。型の位置
 // （型パラメータ `T` など）やメンバ名は primary を通らないので、
 // この変換の影響を受けない
@@ -322,10 +322,10 @@ static bool paren_has_top_assign() {
 }
 
 // 括弧で囲まれた式を読む。開き括弧は消費済み。
-// 中身がカンマ区切りの並びならタプルリテラル（step 157）として
+// 中身がカンマ区切りの並びならタプルリテラルとして
 // 読む。要素が1つだけでカンマが無ければ従来どおりの括弧式、
-// `(x,)` は1要素タプル。Pos リテラルは step 157 で `{x, y}` へ
-// 移行したため、`(...)` はタプル専用になった。`(x, y) -> 式` の
+// `(x,)` は1要素タプル。Pos リテラルは `{x, y}` で、
+// `(...)` はタプル専用。`(x, y) -> 式` の
 // ラムダは assign 側で先に振り分けられるため、ここへは来ない
 static Node* paren_expr(Token* open) {
     int saved_suite = suite_lambda_ctx;
@@ -379,7 +379,7 @@ static Node* paren_expr(Token* open) {
     return node;
 }
 
-// 波括弧リテラル（step 157）。式の位置の `{` から読む:
+// 波括弧リテラル。式の位置の `{` から読む:
 //   `{x, y}` / `{x, y, z}` は Pos2 / Pos3 のリテラル（従来の
 //   `(x, y)` と全く同じ構築ノードにするため、生成コードは変わらない）
 //   `{k1: v1, ...}` は Dict リテラル（最初の要素の直後に `:`）
@@ -552,7 +552,7 @@ static Node* parse_fstr_expr(char* es, char* q, Token* ftok) {
     return e;
 }
 
-// f-string リテラル（step 93）。現在のトークンが TK_FSTR の状態で
+// f-string リテラル。現在のトークンが TK_FSTR の状態で
 // 呼ぶ。生の内側テキストをリテラル部と式部に分割し、リテラル部は
 // 通常の文字列リテラルと同じノードに、全体は ND_FSTR（args が
 // 部品の並び）にする。補間が1つも無ければ、通常の文字列リテラル
@@ -620,7 +620,7 @@ static Node* parse_fstring(Token* ftok) {
     return node;
 }
 
-// スカラー min / max の組み込み（step 100）の一時スロット。名前が
+// スカラー min / max の組み込みの一時スロット。名前が
 // min / max の呼び出しに2枠を投機的に確保しておく（組み込みとして
 // 書き換えるかどうかは typecheck が決める。ユーザ定義の同名関数が
 // あれば使われないまま残る。ND_OPASSIGN の一時置き場と同じ方式）
@@ -673,7 +673,7 @@ static Node* primary() {
     Token* ident_token = consume_ident();
     // 文字列リテラルの分岐は識別子が先行していない場合だけ。
     // `b "end"` のような並置では識別子側を返し、文字列は呼び出し側
-    // の文脈に残す（step 146 以前は識別子が黙って捨てられていた）
+    // の文脈に残す（識別子を捨てない）
     if (!ident_token && token->kind == TK_FSTR) {
         node = parse_fstring(token);
     } else if (!ident_token && token->kind == TK_STR) {
@@ -685,7 +685,7 @@ static Node* primary() {
         node = array_literal();
         node->tok = bracket;
     } else if (ident_token && bool_literal_value(ident_token) >= 0) {
-        // 真理値リテラル（step 70）。変数の解決より優先する: この4つの
+        // 真理値リテラル。変数の解決より優先する: この4つの
         // 綴りは式の位置では変数名として使えない
         node = create_node(ND_BOOL);
         node->val = bool_literal_value(ident_token);
@@ -693,9 +693,9 @@ static Node* primary() {
         node->len = ident_token->len;
         node->tok = ident_token;
     } else if (ident_token && ident_token->len == 3 && !memcmp(ident_token->str, "INF", 3)) {
-        // inf リテラル（step 112）。真理値リテラルと同じ流儀で、
+        // inf リテラル。真理値リテラルと同じ流儀で、
         // 変数の解決より優先する: 式の位置の `INF` は変数名として
-        // 使えない（互換性注記は設計メモの step 112 の節を参照）
+        // 使えない
         node = create_node(ND_INFLIT);
         node->val = SPELL_INF_VALUE;
         node->name = ident_token->str;
@@ -706,7 +706,7 @@ static Node* primary() {
         // `(` は後置ループ側で ND_VCALL として消費する
         node = create_ident_node(ident_token);
     } else if (ident_token && ctor_typeargs_ahead(ident_token)) {
-        // 構築時の明示的な型引数（step 76）: `名前<型, ...>(引数...)`。
+        // 構築時の明示的な型引数: `名前<型, ...>(引数...)`。
         // 型引数は構築呼び出し専用で、呼び出しなしの形は作らない。
         // 型引数の読み取りは型注釈と同じ parse_type を使うため、入れ子
         // （Deque<Deque<int>>）の `>>` 分割もそちらに任せられる
@@ -727,7 +727,7 @@ static Node* primary() {
         node->args = parse_args();
         reserve_minmax_slots(node);
     } else if (ident_token && typearg_ctor_ahead(ident_token)) {
-        // 型を引数に渡す構築（step 77）: `Deque(int)` のように、引数が
+        // 型を引数に渡す構築: `Deque(int)` のように、引数が
         // 型1つだけなら「要素型の指定＋ゼロ値ファクトリの自動生成」
         // として扱う。要素型は構築時の型引数として記録し、ファクトリ
         // 引数そのものは typecheck が合成する（ctor_type_arg）
@@ -746,7 +746,7 @@ static Node* primary() {
         node->name = ident_token->str;
         node->len = ident_token->len;
         node->tok = ident_token;
-        // print だけは名前つき引数（sep / end、step 151）を読み分ける
+        // print だけは名前つき引数（sep / end）を読み分ける
         if (ident_token->len == 5 && !memcmp(ident_token->str, "print", 5)) {
             node->args = parse_print_args(node);
         } else {
@@ -756,7 +756,7 @@ static Node* primary() {
     } else if (ident_token) {
         node = create_ident_node(ident_token);
     } else if (!ident_token && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '{') {
-        // 波括弧リテラル（step 157）: Pos リテラルと Dict リテラル
+        // 波括弧リテラル: Pos リテラルと Dict リテラル
         node = brace_literal(token);
     } else if (consume("(")) {
         node = paren_expr(token->prev);
@@ -784,7 +784,7 @@ static Node* primary() {
         if (inc || consume("--")) {
             Node* assign_node = create_node(ND_OPASSIGN);
             // 対象の動的な部分（オブジェクト・添え字）を1回だけ評価
-            // するための一時スロットを2つ確保しておく（step 87。使うか
+            // するための一時スロットを2つ確保しておく（使うか
             // どうかは typecheck の check_assign が対象の形で決める）
             register_any();
             assign_node->offset = locals->offset;
@@ -798,7 +798,7 @@ static Node* primary() {
         if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '?'
                 && token->next && token->next->kind == TK_SYMBOL && token->next->len == 1 && token->next->str[0] == '['
                 && (expr_depth > 0 || token->next->line == token->line)) {
-            // 安全添え字（step 81）: 対象の直後の `?` と、それに続く
+            // 安全添え字: 対象の直後の `?` と、それに続く
             // 添え字の連鎖 `[i][j]...`。`?` の直後に `[` が続く場合
             // 場合は安全添字として読む。それ以外の `?` は
             // conditional_tail または文のパーサーに委ねる。改行が文終端になる
@@ -821,7 +821,7 @@ static Node* primary() {
                 int saved_suite = suite_lambda_ctx;
                 suite_lambda_ctx = SUITE_CTX_NONE;
                 // 角括弧の中では `:` はスライスの印なので、型注釈の
-                // 判定は先読み方式にする（条件式と同じ。step 85）
+                // 判定は先読み方式にする（条件式と同じ）
                 bool saved_anno = suppress_anno;
                 suppress_anno = true;
                 cur->next = expr();
@@ -830,7 +830,7 @@ static Node* primary() {
                 expr_depth--;
                 cur = cur->next;
                 if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ':') {
-                    // 安全添え字の中のスライスは対象外（step 85）
+                    // 安全添え字の中のスライスは対象外
                     error_at(token_start(token), token_end(token), "安全添え字の中ではスライスは使えません");
                 }
                 expect("]");
@@ -855,7 +855,7 @@ static Node* primary() {
             expr_depth++;
             int saved_suite = suite_lambda_ctx;
             suite_lambda_ctx = SUITE_CTX_NONE;
-            // スライス（step 85）: `[下限:上限]` の形。端は省略でき、
+            // スライス: `[下限:上限]` の形。端は省略でき、
             // 省略した側は NULL で運ぶ。ステップ（2つ目の `:`）は無い。
             // 角括弧の中では `:` はスライスの印なので、境界の式を
             // 読む間は型注釈の判定を先読み方式にする（条件式と同じ）
@@ -908,7 +908,7 @@ static Node* primary() {
             new_node->tok = postfix_tok;
             new_node->left_child = node;
             new_node->right_child = lo;
-            // Pos 添字の糖衣（step 77）で使う一時置き場。添字の型は
+            // Pos 添字の糖衣で使う一時置き場。添字の型は
             // パース時点では分からないため、全ての添字式に1枠ずつ
             // 確保しておき、使うかどうかは型検査が決める（複数代入の
             // 一時置き場と同じ方式）
@@ -947,7 +947,7 @@ static Node* power();
 
 static Node* unary() {
     // 冪乗の `**` が被演算子の位置に現れたら、二重の参照外しとして
-    // `*` 2つに割る（step 105）。`**p`（ポインタのポインタの参照
+    // `*` 2つに割る。`**p`（ポインタのポインタの参照
     // 外し）は従来から書ける形で、冪乗の `**` は primary の後ろで
     // だけ消費されるため、現れた位置で判別できる
     if (token->kind == TK_SYMBOL && token->len == 2 && !memcmp(token->str, "**", 2)) {
@@ -987,14 +987,14 @@ static Node* unary() {
         node->left_child = unary();
         return node;
     } else if (consume("~")) {
-        // ビット反転（step 169）。`!` と同じく単項の前置で強く結ぶ
+        // ビット反転。`!` と同じく単項の前置で強く結ぶ
         Node* node = create_node(ND_UNARY);
         node->op.unop = OP_BITNOT;
         node->tok = op_tok;
         node->left_child = unary();
         return node;
     } else if (consume("!") || consume_keyword(KW_NOT)) {
-        // `not` は `!` の英字形（step 94）。意味も優先順位も `!` と
+        // `not` は `!` の英字形。意味も優先順位も `!` と
         // 完全に同じ（単項の前置で強く結ぶ。Python の `not` とは違う）
         Node* node = create_node(ND_UNARY);
         node->op.unop = OP_NOT;
@@ -1005,7 +1005,7 @@ static Node* unary() {
     return power();
 }
 
-// 冪乗（step 105）: `*` より強く結び、右結合（`2 ** 3 ** 2` = 512）。
+// 冪乗: `*` より強く結び、右結合（`2 ** 3 ** 2` = 512）。
 // 底は primary（末尾の呼び出し・添え字・メンバまで）、指数は unary で
 // 読むため、指数側の単項マイナス（`2 ** -1`）と右結合の入れ子が
 // どちらも自然に通る（Python の文法と同じ形）。継続は同じ行の中だけ
@@ -1031,7 +1031,7 @@ static Node* mul() {
             node = create_binary_operation_node(OP_MUL, node, unary());
             node->tok = op_tok;
         } else if (consume("//")) {
-            // 分数演算子（step 150）: `*` `/` と同じ強さで左結合。
+            // 分数演算子: `*` `/` と同じ強さで左結合。
             // frac 化は型検査で行う（OP_FDIV のまま渡す）
             node = create_binary_operation_node(OP_FDIV, node, unary());
             node->tok = op_tok;
@@ -1117,7 +1117,7 @@ static Node* make_cmp_chain(Node* first, Node* pairs, int npairs) {
 }
 
 
-// ビット演算（step 169）の優先順位は Python 準拠:
+// ビット演算の優先順位は Python 準拠:
 // `<<` / `>>` > `&` > `^` > `|` で、比較より強く `+` / `-` より弱い。
 // 文頭の糖衣（`<<` 出力・`>>` 入力・`|` else・`^` continue・
 // 前置 `&` アドレス）とは位置が違うため衝突しない
@@ -1208,7 +1208,7 @@ static bool read_eq_op(BinOp* op) {
     } else if (consume("!=")) {
         *op = OP_NE;
     } else if (token->kind == TK_KEYWORD && token->keyword == KW_IN) {
-        // 所属判定 `in`（step 152）: `==` と同じ段で読み、連鎖比較の
+        // 所属判定 `in`: `==` と同じ段で読み、連鎖比較の
         // 仕組みにもそのまま乗る。オペランド位置の `in`（入力）は
         // primary が扱うため、ここへ来るのは被演算子の後ろだけ
         token = token->next;
@@ -1217,7 +1217,7 @@ static bool read_eq_op(BinOp* op) {
             && token->next && token->next->kind == TK_KEYWORD
             && token->next->keyword == KW_IN
             && token->next->line == token->line) {
-        // 否定形 `not in`（step 152）。`not` の後ろに同じ行で `in` が
+        // 否定形 `not in`。`not` の後ろに同じ行で `in` が
         // 続く場合だけ2語で1つの演算子として読む
         token = token->next->next;
         *op = OP_NOTIN;
@@ -1257,7 +1257,7 @@ static Node* equality() {
 static Node* and() {
     Node* node = equality();
     Token* op_tok = token;
-    // `and` は `&&` の英字形（step 94）。意味も優先順位も完全に同じ
+    // `and` は `&&` の英字形。意味も優先順位も完全に同じ
     if (!at_expr_line_break() && (consume("&&") || consume_keyword(KW_AND))) {
         node = create_binary_operation_node(OP_AND, node, and());
         node->tok = op_tok;
@@ -1268,7 +1268,7 @@ static Node* and() {
 static Node* or() {
     Node* node = and();
     Token* op_tok = token;
-    // `or` は `||` の英字形（step 94）。意味も優先順位も完全に同じ
+    // `or` は `||` の英字形。意味も優先順位も完全に同じ
     if (!at_expr_line_break() && (consume("||") || consume_keyword(KW_OR))) {
         node = create_binary_operation_node(OP_OR, node, or());
         node->tok = op_tok;
@@ -1369,7 +1369,7 @@ static Node* conditional_tail(Node* value) {
     return node;
 }
 
-// 構築時の明示的な型引数 `名前<型, ...>(` が続くかの先読み（step 76）。
+// 構築時の明示的な型引数 `名前<型, ...>(` が続くかの先読み。
 // トークン列だけを見て判定し、消費はしない。対象はクラス名だけで、
 // 変数に隠れている名前は値として扱う（比較式 `a < b > (c)` の形を
 // 壊さないため）。角括弧の対応だけを数え、`>>` / `>>>` は複数の
@@ -1409,8 +1409,8 @@ static bool ctor_typeargs_ahead(Token* ident) {
     return false;
 }
 
-// 型を引数に渡す構築 `Deque(型)` が続くかの先読み
-// （step 77）。トークン列だけを見て判定し、消費はしない。対象は
+// 型を引数に渡す構築 `Deque(型)` が続くかの先読み。
+//トークン列だけを見て判定し、消費はしない。対象は
 // prelude の Deque だけで、変数に隠れている名前は値として
 // 扱う。引数がちょうど1つの型として読み飛ばせて、直後が `)` の
 // 場合だけ確定する。ただし、その型が単独の識別子で、変数として
@@ -1597,7 +1597,7 @@ static bool annotation_ahead() {
     return after && sym_is(after, "=");
 }
 
-// 分解代入の対象グループの先読み（step 156）。現在のトークンが
+// 分解代入の対象グループの先読み。現在のトークンが
 // `(` のとき、対応する `)` の直後が `=` か `,` なら、Pos リテラル
 // ではなく対象グループとして読む。括弧の対応だけを数える（文字列や
 // f-string は1トークンなので、中の括弧が混ざることはない）
@@ -1620,7 +1620,7 @@ static bool target_group_ahead() {
     return false;
 }
 
-// 代入先を1つ読む（step 156）。`(` で始まる場合は対象グループ
+// 代入先を1つ読む。`(` で始まる場合は対象グループ
 // （ND_TGROUP）として再帰的に読み、要素が1つだけならグループに
 // せずその要素自身を返す。committed は「対象の文脈が確定している」
 // 印（グループの中と、多重代入の2つ目以降の対象）で、この場合は
@@ -1677,7 +1677,7 @@ static void bind_multi_targets(Node* t) {
 }
 
 
-// プレースホルダラムダ（step 168）の先読み。現在のスロット（引数・
+// プレースホルダラムダの先読み。現在のスロット（引数・
 // 代入の右辺・return の値・リテラルの要素など、assign() が読む式
 // ひとつ分）の最上位に、未束縛の `_` / `_1` .. `_6` が現れるかを
 // トークン列だけで判定する。現れれば式全体がラムダになり、引数の
@@ -1696,7 +1696,7 @@ static void bind_multi_targets(Node* t) {
 //     エラーで案内する。束縛済みの検出は括弧・添字・呼び出し引数・
 //     f-string 補間の中（ネストした式）も対象にする。外側がラムダ化
 //     されると内側の同名は引数に覆われ、束縛済み変数への参照に
-//     ならないため（Luna レビュー P2、step 168 追随）
+//     ならないため
 //   - メンバー名（`a._1`）はプレースホルダではない
 //   - 名前つきラムダで始まるスロットはそのラムダとして読む
 static int placeholder_index(Token* t) {
@@ -1976,7 +1976,7 @@ static bool placeholder_ahead(int* arity_out) {
     return true;
 }
 
-// step 171: ラムダ式本体で `,` の後ろに `=` が続く複数代入の形か
+// ラムダ式本体で `,` の後ろに `=` が続く複数代入の形か
 static bool comma_assign_ahead() {
     int depth = 0;
     Token* prev = NULL;
@@ -2005,7 +2005,7 @@ static bool comma_assign_ahead() {
     return false;
 }
 
-// step 171: `=>` 式ラムダの本体を読む。入れ子は右結合（`x => y => x + y`）で、
+// `=>` 式ラムダの本体を読む。入れ子は右結合（`x => y => x + y`）で、
 // スイート本体の文脈（suite_lambda_ctx）は入れ子の末尾へ引き継ぐ。
 // 代入式を直接本体に置く形（`x => y = x` 等）は括弧を要求して案内する
 // （`x => (y = x)` は括弧式の中で assign() を通るため許可される）
@@ -2114,13 +2114,13 @@ static Node* assign_impl(bool statement) {
         suite_lambda_ctx = saved_suite;
         return exchange;
     }
-    // 対象グループ（step 156）の後には `,` か `=` しか続かない。
+    // 対象グループの後には `,` か `=` しか続かない。
     // 矢印や型注釈などの単独代入の形とは組み合わせない
     if (node->kind == ND_TGROUP && !sym_is(token, ",") && !sym_is(token, "=")) {
         suite_lambda_ctx = saved_suite;
         error_at(token_start(first_token), token_end(token), "対象グループの後には`,`か`=`が必要です");
     }
-    // 矢印演算子（step 66）: 代入に準ずる低い優先順位で、右側は完全な式を
+    // 矢印演算子: 代入に準ずる低い優先順位で、右側は完全な式を
     // 取る。型による解決（dunder 呼び出し・代入・int の比較）は typecheck
     // で行う。代入先になり得る側は、通常の代入文と同じく bind_target_node
     // を通す（関数名と同名なら新しい変数への束縛として扱う）
@@ -2144,7 +2144,7 @@ static Node* assign_impl(bool statement) {
     if (!suppress_multi && ((token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ',')
             || (node->kind == ND_TGROUP && sym_is(token, "=")))) {
         // 複数代入: a, b = 値, 値。値は全部評価してから一時置き場経由で代入する
-        // 対象にはグループ（step 156 の分解代入）も混ぜられる
+        // 対象にはグループ（分解代入）も混ぜられる
         Node* targets = node;
         Node* targets_tail = node;
         int ntargets = 1;
@@ -2174,7 +2174,7 @@ static Node* assign_impl(bool statement) {
         if (repeat_input) {
             nvalues = ntargets;
         }
-        // 値が1個で対象が2個以上の場合は、分解代入（step 156）に
+        // 値が1個で対象が2個以上の場合は、分解代入に
         // なるかどうかが値の型で決まるため、個数の確定は型検査へ
         // 遅らせる。それ以外の不一致は従来どおりここでエラーにする
         if (ntargets != nvalues && !(nvalues == 1 && ntargets >= 2)) {
@@ -2193,7 +2193,7 @@ static Node* assign_impl(bool statement) {
                 multi->offset = locals->offset;
             }
         }
-        // Drop（step 101 残件）: 束縛対象の古い値を束縛前に退避する
+        // Drop: 束縛対象の古い値を束縛前に退避する
         // 隠しスロット。一時スロットの直後に値の個数だけ確保する
         for (int i = 0; i < nvalues; i++) {
             register_any();
@@ -2223,7 +2223,7 @@ static Node* assign_impl(bool statement) {
     } else if (consume("+=")) {
         Node* assign_node = create_node(ND_OPASSIGN);
         // 対象の動的な部分（オブジェクト・添え字）を1回だけ評価する
-        // ための一時スロットを2つ確保しておく（step 87。使うかどうかは
+        // ための一時スロットを2つ確保しておく（使うかどうかは
         // typecheck の check_assign が対象の形で決める）
         register_any();
         assign_node->offset = locals->offset;
@@ -2236,7 +2236,7 @@ static Node* assign_impl(bool statement) {
     } else if (consume("-=")) {
         Node* assign_node = create_node(ND_OPASSIGN);
         // 対象の動的な部分（オブジェクト・添え字）を1回だけ評価する
-        // ための一時スロットを2つ確保しておく（step 87。使うかどうかは
+        // ための一時スロットを2つ確保しておく（使うかどうかは
         // typecheck の check_assign が対象の形で決める）
         register_any();
         assign_node->offset = locals->offset;
@@ -2249,7 +2249,7 @@ static Node* assign_impl(bool statement) {
     } else if (consume("*=")) {
         Node* assign_node = create_node(ND_OPASSIGN);
         // 対象の動的な部分（オブジェクト・添え字）を1回だけ評価する
-        // ための一時スロットを2つ確保しておく（step 87。使うかどうかは
+        // ための一時スロットを2つ確保しておく（使うかどうかは
         // typecheck の check_assign が対象の形で決める）
         register_any();
         assign_node->offset = locals->offset;
@@ -2260,7 +2260,7 @@ static Node* assign_impl(bool statement) {
         assign_node->right_child = assign();
         node = assign_node;
     } else if (consume("**=")) {
-        // 冪乗の複合代入（step 105）。他の複合代入と同じ仕組みに乗る
+        // 冪乗の複合代入。他の複合代入と同じ仕組みに乗る
         Node* assign_node = create_node(ND_OPASSIGN);
         register_any();
         assign_node->offset = locals->offset;
@@ -2273,7 +2273,7 @@ static Node* assign_impl(bool statement) {
     } else if (consume("/=")) {
         Node* assign_node = create_node(ND_OPASSIGN);
         // 対象の動的な部分（オブジェクト・添え字）を1回だけ評価する
-        // ための一時スロットを2つ確保しておく（step 87。使うかどうかは
+        // ための一時スロットを2つ確保しておく（使うかどうかは
         // typecheck の check_assign が対象の形で決める）
         register_any();
         assign_node->offset = locals->offset;
@@ -2294,7 +2294,7 @@ static Node* assign_impl(bool statement) {
         assign_node->right_child = assign();
         node = assign_node;
     } else if (consume("//=")) {
-        // 分数演算子の複合代入（step 150）。他の複合代入と同じ仕組み
+        // 分数演算子の複合代入。他の複合代入と同じ仕組み
         // に乗り、脱糖後の二項演算（OP_FDIV）を型検査が frac の
         // `__div__` へ作り替える
         Node* assign_node = create_node(ND_OPASSIGN);
@@ -2309,7 +2309,7 @@ static Node* assign_impl(bool statement) {
     } else if (consume("%=")) {
         Node* assign_node = create_node(ND_OPASSIGN);
         // 対象の動的な部分（オブジェクト・添え字）を1回だけ評価する
-        // ための一時スロットを2つ確保しておく（step 87。使うかどうかは
+        // ための一時スロットを2つ確保しておく（使うかどうかは
         // typecheck の check_assign が対象の形で決める）
         register_any();
         assign_node->offset = locals->offset;
@@ -2320,7 +2320,7 @@ static Node* assign_impl(bool statement) {
         assign_node->right_child = assign();
         node = assign_node;
     } else if (consume("&=")) {
-        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
+        // ビット演算の複合代入。他の複合代入と同じ仕組み
         Node* assign_node = create_node(ND_OPASSIGN);
         register_any();
         assign_node->offset = locals->offset;
@@ -2331,7 +2331,6 @@ static Node* assign_impl(bool statement) {
         assign_node->right_child = assign();
         node = assign_node;
     } else if (consume("|=")) {
-        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
         Node* assign_node = create_node(ND_OPASSIGN);
         register_any();
         assign_node->offset = locals->offset;
@@ -2342,7 +2341,6 @@ static Node* assign_impl(bool statement) {
         assign_node->right_child = assign();
         node = assign_node;
     } else if (consume("^=")) {
-        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
         Node* assign_node = create_node(ND_OPASSIGN);
         register_any();
         assign_node->offset = locals->offset;
@@ -2353,7 +2351,6 @@ static Node* assign_impl(bool statement) {
         assign_node->right_child = assign();
         node = assign_node;
     } else if (consume("<<=")) {
-        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
         Node* assign_node = create_node(ND_OPASSIGN);
         register_any();
         assign_node->offset = locals->offset;
@@ -2364,7 +2361,6 @@ static Node* assign_impl(bool statement) {
         assign_node->right_child = assign();
         node = assign_node;
     } else if (consume(">>=")) {
-        // ビット演算の複合代入（step 169）。他の複合代入と同じ仕組み
         Node* assign_node = create_node(ND_OPASSIGN);
         register_any();
         assign_node->offset = locals->offset;
@@ -2399,7 +2395,7 @@ Node* stmt_expr(void) {
     return assign_impl(true);
 }
 
-// 内包表記の先読み（step 95）: `[` の内側の先頭からトークンをたどり、
+// 内包表記の先読み: `[` の内側の先頭からトークンをたどり、
 // 内包表記ならループ変数のトークンを返し、通常のリテラルなら NULL を
 // 返す。判定は括弧の深さ0の並びだけを見る。要素式の中に `for` や
 // `@` は現れない（どちらも文の位置でしか使わない）ため、深さ0で
@@ -2407,7 +2403,7 @@ Node* stmt_expr(void) {
 // あれば内包表記の節の開始と決められ、`,` `;` `]` が先に来れば
 // 通常のリテラルと決められる。あくまで候補と変数名の特定までで、
 // 束縛と診断は実際のパース（parse_comprehension）が行う
-// 内包表記の節の先読み結果（step 159 でループ分解に対応）。
+// 内包表記の節の先読み結果。
 // leaves は対象リストの葉のトークンを出現順に並べたもの。
 // unpack は対象が単独の識別子でない（分解形）場合に真
 typedef struct {
@@ -2492,7 +2488,7 @@ static bool comprehension_clause_ahead(CompClause* cc) {
     return false;
 }
 
-// 内包表記（step 95）: `[要素式 for 変数 in 対象 if 条件...]` と糖衣形
+// 内包表記: `[要素式 for 変数 in 対象 if 条件...]` と糖衣形
 // `[要素式 変数@対象 if 条件...]` を読む。var_tok は先読みで特定した
 // ループ変数、sugar は糖衣形かどうか。開き括弧は消費済みで、閉じ
 // 括弧まで消費して ND_COMPREHENSION を返す。
@@ -2515,7 +2511,7 @@ static Node* parse_comprehension(CompClause* cc) {
     suppress_multi = true;
 
     // 葉を先に登録する（要素式中の参照を束縛するため）。`_` は
-    // 捨て葉なので登録しない（step 156 の裁定と同じ）
+    // 捨て葉なので登録しない
     LVar** leaf_entries = calloc(cc->nleaves, sizeof(LVar*));
     int* leaf_offsets = calloc(cc->nleaves, sizeof(int));
     for (int i = 0; i < cc->nleaves; i++) {
@@ -2611,11 +2607,10 @@ static Node* parse_comprehension(CompClause* cc) {
     // なくループ変数へ解決されるようにするため。対象側のノードは
     // オフセットで束縛済みなので影響しない）。閉じ括弧の後で名前
     // を戻し、対象で生まれた外側の変数として後から見えるように
-    // する（Luna レビューの指摘で修正。同名の暗黙登録は最初の
+    // する（同名の暗黙登録は最初の
     // 参照で作られ、以降はそれが見つかるため、実際には高々1件）
     // 退避先は件数に応じて伸ばす（固定長だと上限を超えた分が
-    // 名前を失ったまま復元されず、以後の名前解決が壊れる。
-    // step 159 Luna レビュー P3）
+    // 名前を失ったまま復元されず、以後の名前解決が壊れる）
     LVar** hidden = NULL;
     Token** hidden_toks = NULL;
     int nhidden = 0;
@@ -2682,7 +2677,7 @@ static Node* parse_comprehension(CompClause* cc) {
     node->cond = conds;
     node->tok = cc->leaves[0];
     if (targets) {
-        // 分解形（step 159）: 要素は隠し変数で受け、型検査が
+        // 分解形: 要素は隠し変数で受け、型検査が
         // ループ本体の先頭へ分解代入を差し込む
         register_any();
         int hidden_off = locals->offset;
@@ -2737,8 +2732,8 @@ static Node* array_literal() {
     if (consume(";")) {
         Token* len_tok = token;
         Node* len_expr = expr();
-        // 長さがリテラルの負数ならコンパイルエラー（step 85 の
-        // 追加決定）。実行時に決まる負数は 0 に丸められる（step 82）
+        // 長さがリテラルの負数ならコンパイルエラー。
+        // 実行時に決まる負数は 0 に丸められる
         long lv;
         if (const_int_value(len_expr, &lv) && lv < 0) {
             error_at(token_start(len_tok), token_end(len_tok), "長さに負の数は指定できません");
@@ -2783,15 +2778,15 @@ static void expect_type_end() {
     expect(">");
 }
 
-// 型を読む本体。elem_head は「いま読む型の先頭が配列の要素位置か」
-// （step 104）。`char` は要素位置の先頭でだけ許されるため、この印を
+// 型を読む本体。elem_head は「いま読む型の先頭が配列の要素位置か」。
+//`char` は要素位置の先頭でだけ許されるため、この印を
 // 正確に伝える: `[ T ]` の T の先頭にだけ立ち、T がさらに配列なら
 // その要素にも伝わる。`fn(...)` の引数・戻り値や `Name<...>` の
 // 型引数の内側には伝わらない（深さで判定すると `[fn() -> char]`
 // のような形が漏れる）
 //
-// parsing_return_type は「いま読む型の先頭が関数の戻り値位置か」
-// （step 140）。`void` は戻り値位置の先頭でだけ許されるため、
+// parsing_return_type は「いま読む型の先頭が関数の戻り値位置か」。
+//`void` は戻り値位置の先頭でだけ許されるため、
 // char の elem_head と同じ流儀で、先頭でだけ読み取り、内側の
 // 再帰（配列要素・型引数・関数型の引数）には伝えない。関数型の
 // 戻り値位置は戻り値位置そのものなので、そこでは立て直す
@@ -2821,7 +2816,7 @@ void check_num_targ(Class* klass, int index, long val, Token* tok) {
     error_plain("%s", msg);
 }
 
-// クラス klass の index 番目の型引数を読む。型と数値（step 281）の
+// クラス klass の index 番目の型引数を読む。型と数値の
 // どちらを書く位置かは、クラスの宣言が決める
 static Type* parse_type_arg(Class* klass, int index) {
     bool known = index < klass->tparam_count && index < MAX_TPARAMS;
@@ -2873,7 +2868,7 @@ static Type* parse_type_head(bool elem_head) {
             error_at(token_start(token), token_end(token), "関数型の引数は6個までですが、%d個が指定されています", nparams);
         }
         expect("->");
-        // 関数型の戻り値位置は戻り値位置そのもの（step 140）
+        // 関数型の戻り値位置は戻り値位置そのもの
         parsing_return_type = true;
         Type* ret = parse_type_head(false);
         parsing_return_type = false;
@@ -2885,7 +2880,7 @@ static Type* parse_type_head(bool elem_head) {
         return array_type(elem);
     }
     if (consume("(")) {
-        // タプル型（step 157）: `(int, str)` の形。要素は値の型の
+        // タプル型: `(int, str)` の形。要素は値の型の
         // 位置として読む（char は要素になれない）。`(型)` の単独
         // 括弧は従来どおり括弧つきの型として扱い、`(型,)` は
         // 1要素タプルにする
@@ -2928,7 +2923,7 @@ static Type* parse_type_head(bool elem_head) {
         }
         return tparam_type(ident);
     }
-    // `char` は値の型ではなく配列の要素の格納形式（step 104）。
+    // `char` は値の型ではなく配列の要素の格納形式。
     // 配列の要素の位置以外で単独に書いたら位置つきエラーにする
     if (ident->len == 4 && !memcmp(ident->str, "char", 4)) {
         if (!elem_head) {
@@ -2936,7 +2931,7 @@ static Type* parse_type_head(bool elem_head) {
         }
         return &ty_char;
     }
-    // `void` は値を返さない関数の戻り型（step 140）。戻り値の位置
+    // `void` は値を返さない関数の戻り型。戻り値の位置
     // 以外（引数・変数・フィールド・要素型など）に書いたら、戻り値
     // 専用であることが分かる文言で位置つきエラーにする
     if (ident->len == 4 && !memcmp(ident->str, "void", 4)) {
@@ -3008,7 +3003,7 @@ Type* parse_type() {
     return parse_type_head(false);
 }
 
-// 関数の戻り値注釈の入口（step 140）。先頭だけ戻り値位置として
+// 関数の戻り値注釈の入口。先頭だけ戻り値位置として
 // `void` を許す
 Type* parse_return_type() {
     parsing_return_type = true;

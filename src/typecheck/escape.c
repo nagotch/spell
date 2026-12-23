@@ -232,9 +232,9 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
             }
             int i = 0;
             for (Node* a = e->args; a; a = a->next, i++) {
-                // 束縛コピーされる引数（step 96）は、呼び先が見るのが
+                // 束縛コピーされる引数は、呼び先が見るのが
                 // 複製だけなので、保存・返却されても元の値は逃げない
-                // （step 102 で精密化。レシーバは借用なので対象外）
+                // （レシーバは借用なので対象外）
                 bool esc = call_addr_escapes(e, i)
                     && !param_copies(call_param_type(e, i));
                 summary_scan_expr(a, sc, esc);
@@ -288,7 +288,7 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
             summary_scan_expr(e->els, sc, escape_pos);
             return;
         case ND_RANGESUM:
-            // 番兵化の包み（step 164）は値をそのまま届ける
+            // 番兵化の包みは値をそのまま届ける
             summary_scan_expr(e->left_child, sc,
                 e->val == 3 ? escape_pos : false);
             return;
@@ -349,11 +349,11 @@ void compute_summaries(Function* prog) {
             }
         }
     }
-    // step 125: param_escape の確定後に returns_owned を求める
+    // param_escape の確定後に returns_owned を求める
     compute_ret_owned(prog);
 }
 
-// ---- step 125: クラスインスタンスの「生成」判定と returns_owned 要約 ----
+// ---- クラスインスタンスの「生成」判定と returns_owned 要約 ----
 
 // 構築（コンストラクタ呼び出し）が生成として扱えるか。__init__ が
 // self を保持（格納・返却・捕捉・保持する呼び出しへの受け渡し）する
@@ -536,8 +536,8 @@ static void owned_scan_expr(Node* e, OwnedScan* sc, bool escape_pos) {
             owned_scan_expr(e->args, sc, true);
             return;
         case ND_NEWARRAY:
-            // fill は全スロットで共有される格納（step 125 時点の
-            // 意味論）。候補が fill に現れたらエスケープとして扱う。
+            // fill は全スロットで共有される格納
+            // （意味論）。候補が fill に現れたらエスケープとして扱う。
             // 個数側は通常の読み
             owned_scan_expr(e->left_child, sc, true);
             owned_scan_expr(e->right_child, sc, false);
@@ -618,7 +618,7 @@ static bool owned_always_returns(Node* s) {
     }
 }
 
-// step 239: 入場時コピーを省くには、引数自身の変更・流出と、
+// 入場時コピーを省くには、引数自身の変更・流出と、
 // 別名からの変更の両方を排除する。検査後の木の許可リストで証明する。
 static bool implicit_ro_array(const Type* type) {
     if (!type || type->kind != TY_ARRAY) {

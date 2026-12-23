@@ -32,7 +32,7 @@ void asm_emit_int_array_cumsum(void) {
     printf(".L%d:\nret\n", done);
 }
 
-// ---- 配列組み込み・キャッシュ付き区間和ランタイムヘルパ（step 236 分離） ----
+// ---- 配列組み込み・キャッシュ付き区間和ランタイムヘルパ ----
 
 // rdi = self、rsi = lo、rdx = hi。境界は 0 <= lo <= hi <= self.len。
 void asm_emit_rt_int_array_slice(void) {
@@ -157,7 +157,7 @@ void asm_emit_rt_int_array_max(void) {
     printf(".L%d:\nret\n", done);
 }
 
-// ---- キャッシュ付き区間和の構造記述子・ランタイム本体（step 164） ----
+// ---- キャッシュ付き区間和の構造記述子・ランタイム本体 ----
 
 typedef struct RsDesc {
     int label;
@@ -294,7 +294,7 @@ static void emit_rs_descs(void) {
     }
 }
 
-// キャッシュ付き区間和の実体（step 164）: rdi = 配列（要素0の
+// キャッシュ付き区間和の実体: rdi = 配列（要素0の
 // 位置）、rsi = 下限、rdx = 上限、rcx = 終端を含むか。
 // 範囲の正規化はスライスと同じ規約: 負数は末尾から数え、
 // [0, 長さ] へ丸め、上限が下限以下なら空で 0（キャッシュは
@@ -411,7 +411,7 @@ static void emit_rt_rangesum(void) {
     printf("ret\n");
 }
 
-// 区間和キャッシュの番兵化（step 164）: rdi = 対象の値、
+// 区間和キャッシュの番兵化: rdi = 対象の値、
 // rsi = 構造記述子（rs_build_rec が作るバイト列）。記述子を
 // 辿って、含まれる [int] 全てのヘッダへ番兵 1 を打つ（既存の
 // キャッシュは解放）。戻り値は記述子の終端の次（呼び出し側は

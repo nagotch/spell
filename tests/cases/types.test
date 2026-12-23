@@ -1,24 +1,24 @@
 === s285-1
-# step 285: フィールドの型が右辺の期待型になる。内包表記・配列
+# フィールドの型が右辺の期待型になる。内包表記・配列
 # リテラル・空配列は [char] のフィールドへ1要素1バイトで入る
 --- run noeol
 class C { s: [char]; t: [[char]]; def __init__(self, a: [char]) { self.s = [c for c in a]; self.t = []; } def set(self, a: [char]) { self.s = [c for c in a if c != 98]; } } def main() { a: [char] = [97, 98, 99]; c = C(a); if c.s != a { return 1; } c.set(a); w: [char] = [97, 99]; if c.s != w { return 2; } c.s = [99, 100]; v: [char] = [99, 100]; if c.s != v { return 3; } c.s = [x for x in a]; c.s <- 100; if c.s.len != 4 or c.s[3] != 100 or c.s[1] != 98 { return 4; } c.t = [[97]]; c.t <- [x for x in a]; if c.t[0][0] != 97 or c.t[1] != a { return 5; } return 0; }
 --- exit 0
 
 === s285-2
-# step 285: 添え字代入と Dict の値も要素型・値の型を期待する
+# 添え字代入と Dict の値も要素型・値の型を期待する
 --- run noeol
 def main() { a: [char] = [98, 99]; g: [[char]] = [[97], [97]]; g[0] = [c for c in a]; g[1] = [100]; if g[0] != a or g[1][0] != 100 { return 1; } d: Dict<int, [char]> = {}; d[0] = [c for c in a]; d[1] = [98, 99]; if d[0] != a or d[1] != a { return 2; } e: Dict<int, Set<int>> = {}; e[0] = Set(); e[0].add(1); if e[0].len != 1 { return 3; } return 0; }
 --- exit 0
 
 === s285-3
-# step 285: inf のフィールドへの int の代入は矢印でも飽和する
+# inf のフィールドへの int の代入は矢印でも飽和する
 --- run noeol
 class C { x: inf; y: inf; def __init__(self) { self.x = 0; self.y = 0; } } def main() { c = C(); c.x = 9223372036854775807; q = Deque(zero_int); q <- 9223372036854775807; q -> c.y; return 0 if c.x == INF and c.y == INF else 1; }
 --- exit 0
 
 === s88-1
-# step 88: 異型 `==` をエラーにしても、正当な形は壊れないこと。
+# 異型 `==` をエラーにしても、正当な形は壊れないこと。
 # bool と int の比較（実体が同じ 0/1 の int 値）と、型が分からない
 # 値との比較（緩く通す）
 --- run noeol
@@ -31,21 +31,21 @@ def g(x) { return x; } def main() { if (g(1) == 1 && g(1) != 2) { return 42; } r
 --- exit 42
 
 === s88-3
-# step 88: ジェネリック本体の [T] と [int] の比較は緩く通り、
+# ジェネリック本体の [T] と [int] の比較は緩く通り、
 # 実体化された時点で具体型として判定される
 --- run noeol
 class Box88<T> { v: [T]; def __init__(self, v: [T]) { self.v = v; } def same(self, y: [int]) -> bool { return self.v == y; } } def main() { b = Box88<int>([1, 2]); if (b.same([1, 2])) { return 42; } return 0; }
 --- exit 42
 
 === s88-4
-# step 88: 定義なしで呼べる外部関数（署名表にあるもの）は従来
+# 定義なしで呼べる外部関数（署名表にあるもの）は従来
 # どおり呼べる
 --- run noeol
 def main() { putchar(65); return ret3() + add(2, 3) + 34; }
 --- exit 42
 
 === s97-1
-# step 97: `&` / `*` の正当な利用（ディープコピーしたくないときの
+# `&` / `*` の正当な利用（ディープコピーしたくないときの
 # 逃げ道）。アドレスは変数に保持でき、算術・比較・戻り値推論でも
 # アドレスとして受け渡せる
 --- run noeol
@@ -88,14 +88,14 @@ class Pt { x: int; def __init__(self, x: int) { self.x = x; } } def main() { pt 
 --- exit 42
 
 === s97-9
-# step 97: `>` / `>=` はパース時に `<` / `<=` へ正規化されるため、
+# `>` / `>=` はパース時に `<` / `<=` へ正規化されるため、
 # アドレスの比較もそのまま効く
 --- run noeol
 def main() { a = [1, 2, 3]; if (&a[1] > &a[0] && &a[2] >= &a[1]) { return 42; } return 0; }
 --- exit 42
 
 === s147-1
-# step 147: 未定義検査はフロー非感応。複合代入の後に通常の束縛が
+# 未定義検査はフロー非感応。複合代入の後に通常の束縛が
 # あれば通る（複合代入自体は定義にならないが、定義は別にある）
 --- run noeol
 def main() { x += 1; x = 10; return 0; }
@@ -107,7 +107,7 @@ def main() { x = 1; x += 1; if (x == 2) { return 42; } return 0; }
 --- exit 42
 
 === s285-4
-# step 285: フィールドへ代入する値の型を検査する
+# フィールドへ代入する値の型を検査する
 --- error noeol
 class C { n: int; } def main() { c = C(); c.n = "abc"; }
 --- message
@@ -228,7 +228,7 @@ class NoHash { x: int; } def main() { a: [NoHash] = []; a.unique(); }
 クラス`NoHash`にメソッド`__hash__`は定義されていません
 
 === s190-1
-# step 190: 条件付き更新には書き換え可能なスカラーの場所が必要
+# 条件付き更新には書き換え可能なスカラーの場所が必要
 --- error noeol
 def main() { chmin(3, 2); }
 --- message
@@ -277,7 +277,7 @@ def f() { { if (1) { return [1]; } return 42; } } def main() { return 0; }
 の戻り値は`\[int\]`ですが、`int`が返されています
 
 === s147-3
-# step 147: 未定義変数への複合代入・++/-- もエラー（対象は読まれる
+# 未定義変数への複合代入・++/-- もエラー（対象は読まれる
 # ため、複合代入だけでは定義にならない）
 --- error noeol
 def main() { x += 1; return 0; }
@@ -327,7 +327,7 @@ def f() { g += 1; } def main() { return 0; }
 変数`g`は定義されていません
 
 === s147-11
-# step 147: 添え字・メンバ対象でも、受け手が未定義ならエラー
+# 添え字・メンバ対象でも、受け手が未定義ならエラー
 --- error noeol
 def main() { a[0] += 1; return 0; }
 --- message
@@ -340,9 +340,9 @@ def main() { o.f += 1; return 0; }
 変数`o`は定義されていません
 
 === s88-5
-# step 88: 未定義の関数呼び出しはリンクエラーに漏らさず、位置つき
-# のコンパイルエラーにする。typo の候補も出す（step 92 で min は
-# 組み込みになったため、例は minimum に差し替え）
+# 未定義の関数呼び出しはリンクエラーに漏らさず、位置つき
+# のコンパイルエラーにする。typo の候補も出す（min は
+# 組み込みなので、例は minimum にする）
 --- error noeol
 def main() { x: int = minimum(3, 5); return x; }
 --- message
@@ -361,7 +361,7 @@ def main() { nosuchfunc(); return 0; }
 関数`nosuchfunc`は定義されていません
 
 === s88-8
-# step 88: 外部関数（署名表）も引数の個数と型を照合する
+# 外部関数（署名表）も引数の個数と型を照合する
 --- error noeol
 def main() { putchar(1, 2); return 0; }
 --- message
@@ -374,7 +374,7 @@ def main() { fflush("x"); return 0; }
 関数`fflush`の引数には`int`が必要ですが
 
 === s88-10
-# step 88: 型が分からないレシーバへのメソッド・フィールドは、
+# 型が分からないレシーバへのメソッド・フィールドは、
 # コンパイラが落ちず位置つきエラーになる
 --- error noeol
 def main() { y: int = nosuchfunc().m(); return y; }
@@ -394,7 +394,7 @@ def f(x) { return x.field; } def main() { y: int = f(1); return y; }
 型が分からない値にフィールド`field`は使えません
 
 === s88-13
-# step 88: 型が分からない値と配列リテラルの `==` でコンパイラが
+# 型が分からない値と配列リテラルの `==` でコンパイラが
 # 落ちない（未定義関数のエラーが先に出る）
 --- error noeol
 def main() { print(nosuchfunc() == [1, 2]); return 0; }
@@ -402,21 +402,21 @@ def main() { print(nosuchfunc() == [1, 2]); return 0; }
 関数`nosuchfunc`は定義されていません
 
 === s88-14
-# step 88: 異型同士の `==` / `!=` は無言で false にならずエラー
+# 異型同士の `==` / `!=` は無言で false にならずエラー
 --- error noeol
 def main() { b = 1 == "a"; return 0; }
 --- message
 `int`型と`str`型の値に演算子`==`は使えません
 
 === s88-15
-# step 88: 連鎖比較の中でも異型の `==` はエラーになる
+# 連鎖比較の中でも異型の `==` はエラーになる
 --- error noeol
 def main() { b = 1 < 2 == "a"; return 0; }
 --- message
 `bool`型と`str`型の値に演算子`==`は使えません
 
 === s97-10
-# step 97: 型が確定していてアドレスでない値への `*` は位置つき
+# 型が確定していてアドレスでない値への `*` は位置つき
 # エラー（fill の個数に `* h` と書く元の事故の形を含む）
 --- error noeol
 def main() { h = 3; w = 2; d = [[-1; w]; * h]; return 0; }
@@ -442,7 +442,7 @@ def main() { b = true; x = *b; return 0; }
 `*`にはアドレスが必要ですが、`bool`が指定されています
 
 === s97-14
-# step 97: 注釈で int と決まった変数はアドレスを入れても int と
+# 注釈で int と決まった変数はアドレスを入れても int と
 # して扱い、その後の `*` はエラーで一貫させる
 --- error noeol
 def main() { y = 3; x: int = &y; return *x; }
@@ -450,7 +450,7 @@ def main() { y = 3; x: int = &y; return *x; }
 `*`にはアドレスが必要ですが、`int`が指定されています
 
 === s97-15
-# step 97: `&` の対象が左辺値でない式は位置つきエラー
+# `&` の対象が左辺値でない式は位置つきエラー
 # （以前は codegen の内部エラーになっていた）
 --- error noeol
 def main() { x = &(1 + 2); return 0; }
@@ -458,7 +458,7 @@ def main() { x = &(1 + 2); return 0; }
 `&`の対象は変数・要素・フィールドでなければなりません
 
 === s97-16
-# step 97: アドレス同士の加算はエラー（型不明として通すと `*` の
+# アドレス同士の加算はエラー（型不明として通すと `*` の
 # 検査を迂回できてしまう）。int − アドレスはアドレスにならない
 --- error noeol
 def main() { x = 1; y = 2; z = &x + &y; return 0; }
@@ -472,7 +472,7 @@ def main() { x = 1; p = &x; return *(3 - p); }
 `*`にはアドレスが必要ですが、`int`が指定されています
 
 === s106-1
-# step 106: 読み取り専用借用（ro）を通じた書き換えはコンパイルエラー
+# 読み取り専用借用（ro）を通じた書き換えはコンパイルエラー
 --- error noeol
 def f(ro a: [int]) { a[0] = 1; } def main() { x = [1]; f(x); return 0; }
 --- message
@@ -515,35 +515,35 @@ def f(ro a: [int]) { p = &a[0]; } def main() { x = [1]; f(x); return 0; }
 借用引数`a`のアドレスは取れません
 
 === s106-8
-# step 106: ro な値は rw 引数へ渡せない
+# ro な値は rw 引数へ渡せない
 --- error noeol
 def g(rw a: [int]) { a[0] = 1; } def f(ro a: [int]) { g(a); } def main() { x = [1]; f(x); return 0; }
 --- message
 書き換え借用引数へ渡せません
 
 === s106-9
-# step 106: ro は配列型の引数だけ（クラス型はエラー）
+# ro は配列型の引数だけ（クラス型はエラー）
 --- error noeol
 def f(ro s: str) { } def main() { f("x"); return 0; }
 --- message
 借用引数は配列型の引数にだけ付けられます
 
 === s106-10
-# step 106: ro な値には、self が ro でないメソッドは呼べない
+# ro な値には、self が ro でないメソッドは呼べない
 --- error noeol
 def f(ro a: [int]) { a.sort(); } def main() { x = [2, 1]; f(x); return 0; }
 --- message
 読み取り専用でないメソッド`sort`は呼べません
 
 === s106-11
-# step 106: rw 引数を持つ関数は関数値にできない
+# rw 引数を持つ関数は関数値にできない
 --- error noeol
 def g(rw a: [int]) { a[0] = 1; } def main() { h = g; return 0; }
 --- message
 関数値として使えません
 
 === s152-1
-# step 152: `in` の右辺に `__contains__` が解決できない型は
+# `in` の右辺に `__contains__` が解決できない型は
 # コンパイルエラー。要素型の不一致と型不明の容器も同様
 --- error noeol
 def main() { print(1 in 2); return 0; }
@@ -581,7 +581,7 @@ class WA { def __contains__(self) -> bool { return true; } } def main() { print(
 メソッド`__contains__`の引数は1個ですが
 
 === s152-7
-# step 152: `in` が所属判定の演算子になったため、値の後に「入力の
+# `in` が所属判定の演算子になったため、値の後に「入力の
 # in」を続ける形（旧 `<< a in`）は右辺のない形としてエラーになる。
 # 入力の in を << の値として使う意図は、先頭に置く形で固定する
 --- run
@@ -592,7 +592,7 @@ def main() { a = 1; << in a; return 0; }
 5 1
 
 === s152-8
-# step 152: 所属判定 `in` / `not in`。`x in a` は `a.__contains__(x)`
+# 所属判定 `in` / `not in`。`x in a` は `a.__contains__(x)`
 # への展開で、配列（== の線形走査）・文字列（部分文字列）・Dict
 # （キーの有無）に効く。利用者クラスの `__contains__` にも効く
 --- run
@@ -642,7 +642,7 @@ true
 false
 
 === s152-13
-# step 152: 評価はメソッド呼び出しの作法どおり「容器→値」の順で
+# 評価はメソッド呼び出しの作法どおり「容器→値」の順で
 # 各1回（__contains__ への展開のため。この順序を仕様として固定）
 --- run
 n = 0; def cv() -> int { print("v"); n = n + 1; return 2; } def cc() -> [int] { print("c"); n = n + 10; return [1, 2]; } def main() { r = cv() in cc(); print(r); print(n); return 0; }
@@ -653,7 +653,7 @@ true
 11
 
 === s152-14
-# step 152: 連鎖は `==` と同じ段の中で効く（Python と同じく各辺が
+# 連鎖は `==` と同じ段の中で効く（Python と同じく各辺が
 # 隣同士の比較になる）。`<` の段とは混ざらない（既存の `==` と
 # `<` の関係と同じ）
 --- run
@@ -736,7 +736,7 @@ def main() { a: inf = INF; print(a % a); return 0; }
 未定義演算
 
 === s190-9
-# step 190: リファレンスの例と、両方の分岐での評価順・書き込み先
+# リファレンスの例と、両方の分岐での評価順・書き込み先
 --- run
 best: inf = INF
 print(chmin(best, 7), best)

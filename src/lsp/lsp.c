@@ -1,5 +1,5 @@
 // spell の言語サーバー（LSP）。診断（publishDiagnostics）と
-// 意味ハイライト（semantic tokens、step 141）に対応する。
+// 意味ハイライト（semantic tokens）に対応する。
 // stdio で JSON-RPC を話し、didOpen / didChange のたびに全文を
 // チェックして診断を push する。
 //
@@ -559,7 +559,7 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
         } else {
             prog = user_prog;
         }
-        // 型検査で書き換わる前に未定義の読みを集める（step 144）。
+        // 型検査で書き換わる前に未定義の読みを集める。
         // 型検査が打ち切られても、集めた分は後段で診断に混ぜる
         desugar(prog);
         lsp_check_variable_diagnostics(user_prog, copy, is_prelude != 0);
