@@ -3624,19 +3624,30 @@ static void gen_mcall(Node* node) {
 // `/` と `%` は Python 式（床除算、剰余は除数と同じ符号）。
 // idiv は切り捨て除算なので、剰余が 0 でなく除数と符号が異なるときだけ直す。
 // 呼び出し時点のレジスタ: rax = 商、rdx = 剰余、rdi = 除数。
-static void emit_divmod_adjust(bool is_mod) {
+// div_sign が >0 / <0 のとき（除数が既知の定数）は rdx の符号判定だけで済ませる。
+static void emit_divmod_adjust_sign(bool is_mod, int div_sign) {
     int label = new_label();
     printf("test rdx, rdx\n");
-    printf("je .Ldivmod%d\n", label);
-    printf("mov rcx, rdx\n");
-    printf("xor rcx, rdi\n");
-    printf("jns .Ldivmod%d\n", label);
+    if (div_sign > 0) {
+        printf("jns .Ldivmod%d\n", label);
+    } else if (div_sign < 0) {
+        printf("jle .Ldivmod%d\n", label);
+    } else {
+        printf("je .Ldivmod%d\n", label);
+        printf("mov rcx, rdx\n");
+        printf("xor rcx, rdi\n");
+        printf("jns .Ldivmod%d\n", label);
+    }
     if (is_mod) {
         printf("add rdx, rdi\n");
     } else {
         printf("sub rax, 1\n");
     }
     printf(".Ldivmod%d:\n", label);
+}
+
+static void emit_divmod_adjust(bool is_mod) {
+    emit_divmod_adjust_sign(is_mod, 0);
 }
 
 // ---- rax 経路 ----
@@ -4840,8 +4851,15 @@ static void gen_binop(Node* node, bool flags_only) {
         emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
+    int div_sign = 0;
     if (divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
-        printf("mov rdi, %ld\n", right->val);
+        if (right->val > 0) {
+            printf("mov edi, %ld\n", right->val);
+            div_sign = 1;
+        } else {
+            printf("mov rdi, %ld\n", right->val);
+            if (right->val < 0) div_sign = -1;
+        }
     } else if (divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
         emit_mov_reg_from_var("rdi", right->offset);
     } else {
@@ -4880,7 +4898,7 @@ static void gen_binop(Node* node, bool flags_only) {
     }
     printf("cqo\n");
     printf("idiv rdi\n");
-    emit_divmod_adjust(node->op.binop == OP_MOD);
+    emit_divmod_adjust_sign(node->op.binop == OP_MOD, div_sign);
     if (node->op.binop == OP_MOD) {
         printf("mov rax, rdx\n");
     }

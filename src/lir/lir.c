@@ -1389,10 +1389,16 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             fprintf(out, "idiv rdi\n");
                             // Pythonic floor division / floor modulo adjustment
                             fprintf(out, "test rdx, rdx\n");
-                            fprintf(out, "je .L%d\n", lbl);
-                            fprintf(out, "mov rcx, rdx\n");
-                            fprintf(out, "xor rcx, rdi\n");
-                            fprintf(out, "jns .L%d\n", lbl);
+                            if (rhs_imm && rval > 0) {
+                                fprintf(out, "jns .L%d\n", lbl);
+                            } else if (rhs_imm && rval < 0) {
+                                fprintf(out, "jle .L%d\n", lbl);
+                            } else {
+                                fprintf(out, "je .L%d\n", lbl);
+                                fprintf(out, "mov rcx, rdx\n");
+                                fprintf(out, "xor rcx, rdi\n");
+                                fprintf(out, "jns .L%d\n", lbl);
+                            }
                             if (op == OP_MOD) {
                                 fprintf(out, "add rdx, rdi\n");
                             } else {
