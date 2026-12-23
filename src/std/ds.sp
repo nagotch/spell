@@ -380,18 +380,20 @@ class DSU {
     # 全グループを返す。要素を 0..n-1 の順に走査して、最初に現れた
     # 根の順にグループを並べ、各グループの中は要素の昇順になる
     def groups(self) -> [[int]] {
-        d: Dict<int, [int]> = Dict();
+        res: [[int]] = [];
+        gid = [-1] * self._n;
         i = 0;
         while i < self._n {
-            d[self.find(i)].append(i);
+            r = self.find(i);
+            g = gid[r];
+            if g < 0 {
+                g = res.len;
+                gid[r] = g;
+                res.append([i]);
+            } else {
+                res[g].append(i);
+            }
             i += 1;
-        }
-        ks = d.keys();
-        res: [[int]] = [];
-        j = 0;
-        while j < ks.len {
-            res.append(d[ks[j]]);
-            j += 1;
         }
         return res;
     }

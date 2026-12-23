@@ -77,18 +77,16 @@ value class Dict<K, V> {
         hk = key.__hash__();
         h = (hk ^ (hk >> 32)) *% m +% a;
         i = (h >> 32) & (self.cap - 1);
-        s = 0;
         while true {
             sv = self.slots[i];
-            if sv == 0 { s = -i - 1; break; }
+            if sv == 0 { return false; }
             if sv > 0 {
                 e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if self.hs[e] == h && self.ks[e] == key { return true; }
             }
             i += 1;
             if i == self.cap { i = 0; }
         }
-        return s >= 0;
     }
 
     # キーがあるかどうか（演算子 `in` の実体）。値では
@@ -169,21 +167,19 @@ value class Dict<K, V> {
         h = (hk ^ (hk >> 32)) *% m +% a;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
-            s = 0;
             while true {
                 sv = self.slots[i];
-                if sv == 0 { s = -i - 1; break; }
+                if sv == 0 { break; }
                 if sv > 0 {
                     e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                    if self.hs[e] == h && self.ks[e] == key {
+                        # 上書きではキーの並び（挿入位置）は変えない
+                        self.vs[e] = v;
+                        return;
+                    }
                 }
                 i += 1;
                 if i == self.cap { i = 0; }
-            }
-            if s >= 0 {
-                # 上書きではキーの並び（挿入位置）は変えない
-                self.vs[self.slots[s] - 1] = v;
-                return;
             }
         }
         self.insert_entry(key, h, v);
@@ -204,34 +200,30 @@ value class Dict<K, V> {
         h = (hk ^ (hk >> 32)) *% m +% a;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
-            s = 0;
             while true {
                 sv = self.slots[i];
-                if sv == 0 { s = -i - 1; break; }
+                if sv == 0 { break; }
                 if sv > 0 {
                     e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                    if self.hs[e] == h && self.ks[e] == key { return e; }
                 }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
-            if s >= 0 { return self.slots[s] - 1; }
         }
         v = self.factory();
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
-            s = 0;
             while true {
                 sv = self.slots[i];
-                if sv == 0 { s = -i - 1; break; }
+                if sv == 0 { break; }
                 if sv > 0 {
                     e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                    if self.hs[e] == h && self.ks[e] == key { return e; }
                 }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
-            if s >= 0 { return self.slots[s] - 1; }
         }
         self.insert_entry(key, h, v);
         return self.used - 1;
