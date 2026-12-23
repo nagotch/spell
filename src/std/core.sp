@@ -677,12 +677,11 @@ class array<T> {
 
     #[property]
     def rev(ro self) -> [T] {
-        if self.len == 0 { return []; }
-        r: [T] = [self[0]; self.len];
-        i = 0;
-        while i < self.len {
-            r[i] = self[self.len - 1 - i];
-            i += 1;
+        n = self.len;
+        if n == 0 { return []; }
+        r: [T] = [self[0]; n];
+        for i in n {
+            r[i] = self[n - 1 - i];
         }
         return r;
     }
