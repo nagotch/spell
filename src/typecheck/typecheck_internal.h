@@ -28,6 +28,10 @@ void memo_transform(Function* prog);
 Function* memo_pending_impl(Function* wrapper);
 void memo_synthesize(Function* wrapper);
 
+// value_auto.c（value class の定型メソッド自動生成）
+void auto_value_class_methods(Class* klass);
+void auto_value_class_methods_all(void);
+
 // typecheck.c
 extern Type* local_types[1024];
 extern Function* current_fn;

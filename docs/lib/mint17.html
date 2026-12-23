@@ -127,7 +127,7 @@
   <tr id="m-inv"><td><code>inv() -&gt; mint17</code></td><td>逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります</td></tr>
   <tr id="m-ops"><td><code>__add__ / __sub__ / __mul__ / __div__</code></td><td>四則演算。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー</td></tr>
   <tr id="m-pow"><td><code>__pow__(n: int)</code></td><td>累乗（二分累乗）。負の指数は逆元の累乗になります</td></tr>
-  <tr id="m-eq"><td><code>__eq__ / __ne__</code></td><td>等号比較。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）</td></tr>
+  <tr id="m-eq"><td><code>__eq__ / __ne__</code></td><td>等号比較。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）。<code>value class</code> の自動生成により <code>mint17</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます</td></tr>
 </table>
 <figure class="code">
   <figcaption>例 — 四則と逆元</figcaption>

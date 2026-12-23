@@ -2212,19 +2212,6 @@ value class Pos<N: 2..=3> {
     y: int;
     if N == 3 { z: int; }
 
-    if N == 2 {
-        def __init__(self, x: int, y: int) {
-            self.x = x;
-            self.y = y;
-        }
-    } else {
-        def __init__(self, x: int, y: int, z: int) {
-            self.x = x;
-            self.y = y;
-            self.z = z;
-        }
-    }
-
     def __add__(self, o: Pos<N>) -> Pos<N> {
         if N == 2 { return Pos<N>(self.x + o.x, self.y + o.y); }
         else { return Pos<N>(self.x + o.x, self.y + o.y, self.z + o.z); }
@@ -2238,29 +2225,6 @@ value class Pos<N: 2..=3> {
     def __mul__(self, n: int) -> Pos<N> {
         if N == 2 { return Pos<N>(self.x * n, self.y * n); }
         else { return Pos<N>(self.x * n, self.y * n, self.z * n); }
-    }
-
-    def __eq__(self, o: Pos<N>) -> bool {
-        if N == 2 { return self.x == o.x && self.y == o.y; }
-        else { return self.x == o.x && self.y == o.y && self.z == o.z; }
-    }
-
-    def __ne__(self, o: Pos<N>) -> bool {
-        return !(self == o);
-    }
-
-    # 辞書順（x、次に y、次に z）。座標のソートや min / max で使う
-    def __lt__(self, o: Pos<N>) -> bool {
-        if self.x != o.x { return self.x < o.x; }
-        if N == 2 { return self.y < o.y; }
-        else {
-            if self.y != o.y { return self.y < o.y; }
-            return self.z < o.z;
-        }
-    }
-
-    def __le__(self, o: Pos<N>) -> bool {
-        return !(o < self);
     }
 
     # 距離（float が無いので、ユークリッド距離は2乗のまま返す）と
@@ -2290,14 +2254,6 @@ value class Pos<N: 2..=3> {
         else { return abs(self.x - o.x) + abs(self.y - o.y) + abs(self.z - o.z); }
     }
 
-    def __hash__(self) -> int {
-        h = 5381;
-        h = h * 33 + self.x;
-        h = h * 33 + self.y;
-        if N == 3 { h = h * 33 + self.z; }
-        return h;
-    }
-
     def __getitem__(self, i: int) -> int {
         if i == 0 { return self.x; }
         if N == 2 { return self.y; }
@@ -2305,11 +2261,6 @@ value class Pos<N: 2..=3> {
             if i == 1 { return self.y; }
             return self.z;
         }
-    }
-
-    def __str__(self) -> str {
-        if N == 2 { return f"{self.x} {self.y}"; }
-        else { return f"{self.x} {self.y} {self.z}"; }
     }
 }
 
@@ -2447,8 +2398,6 @@ value class ModInt<M: int> {
     def __mul__(self, o: int) -> ModInt<M> { return self * ModInt<M>(o); }
     def __div__(self, o: int) -> ModInt<M> { return self / ModInt<M>(o); }
 
-    def __eq__(self, o: ModInt<M>) -> bool { return self._v == o._v; }
-    def __ne__(self, o: ModInt<M>) -> bool { return self._v != o._v; }
     def __eq__(self, o: int) -> bool { return self._v == o % M; }
     def __ne__(self, o: int) -> bool { return self._v != o % M; }
 
@@ -2465,9 +2414,7 @@ value class ModInt<M: int> {
         return ModInt<M>(__powmod(self._v, n, M));
     }
 
-    def __hash__(self) -> int { return self._v; }
     def __bool__(self) -> bool { return self._v != 0; }
-    def __str__(self) -> str { return self._v.__str__(); }
 }
 
 type mint99 = ModInt<998244353>;
@@ -2671,10 +2618,6 @@ value class frac {
     def __mul__(self, o: int) -> frac { return self * frac(o); }
     def __div__(self, o: int) -> frac { return self / frac(o); }
 
-    def __eq__(self, o: frac) -> bool {
-        return self._num == o._num && self._den == o._den;
-    }
-    def __ne__(self, o: frac) -> bool { return !(self == o); }
     # 通分しての比較。両辺の分母を gcd で割って共通分母に
     # 直し、分子だけを比べる。結果は -1 / 0 / 1
     def __cmp(self, o: frac) -> int {
