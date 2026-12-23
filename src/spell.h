@@ -356,7 +356,6 @@ typedef enum {
     BUILTIN_ARGC,
     BUILTIN_ARGV_CHARS,
     BUILTIN_READ_FILE_CHARS,
-    BUILTIN_IO_OK,
     BUILTIN_WRITE_FILE_CHARS,
     BUILTIN_STDERR_CHARS,
     BUILTIN_EXIT,
@@ -1108,6 +1107,10 @@ struct Function {
     // クラス本体の `if`の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;
+    // 属性記法 `#[...]`（`@` 繰り返し糖衣とは分離）
+    bool attr_inline;
+    char* attr_intrinsic;
+    int attr_cfg_debug;
 };
 
 typedef struct LVar LVar;

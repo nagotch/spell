@@ -3307,6 +3307,82 @@ static void class_decl(Function** cur) {
 }
 
 // クラス本体のメンバを1つ読む（メソッド定義またはフィールド宣言）
+typedef struct {
+    bool is_inline;
+    char* intrinsic;
+    int cfg_debug; // 0 = unset, 1 = cfg(debug), -1 = cfg(not(debug))
+} ParsedAttrs;
+
+// 属性記法 `#[...]` を読む。`@` 系繰り返し糖衣とは完全に分離する。
+// 対応: #[inline], #[intrinsic("name")], #[cfg(debug)], #[cfg(not(debug))]
+static ParsedAttrs parse_attrs(void) {
+    ParsedAttrs attrs = {0};
+    while (consume("#[")) {
+        Token* name = consume_ident();
+        if (!name) {
+            error_at(token_start(token), token_end(token), "属性名が必要です");
+        }
+        if (name->len == 6 && !memcmp(name->str, "inline", 6)) {
+            attrs.is_inline = true;
+        } else if (name->len == 9 && !memcmp(name->str, "intrinsic", 9)) {
+            expect("(");
+            if (token->kind != TK_STR) {
+                error_at(token_start(token), token_end(token), "intrinsic 属性の引数は文字列リテラルにしてください");
+            }
+            char* s = malloc(token->len + 1);
+            memcpy(s, token->str, token->len);
+            s[token->len] = '\0';
+            attrs.intrinsic = s;
+            token = token->next;
+            expect(")");
+        } else if (name->len == 3 && !memcmp(name->str, "cfg", 3)) {
+            expect("(");
+            if (consume_keyword(KW_NOT)) {
+                expect("(");
+                Token* inner = consume_ident();
+                if (!inner || inner->len != 5 || memcmp(inner->str, "debug", 5)) {
+                    error_at(token_start(token), token_end(token), "未対応の cfg(not(...)) 条件です");
+                }
+                expect(")");
+                attrs.cfg_debug = -1;
+            } else {
+                Token* cond = consume_ident();
+                if (!cond) {
+                    error_at(token_start(token), token_end(token), "cfg 属性の条件が必要です");
+                }
+                if (cond->len == 5 && !memcmp(cond->str, "debug", 5)) {
+                    attrs.cfg_debug = 1;
+                } else {
+                    error_at(token_start(cond), token_end(cond), "未対応の cfg 条件`%.*s`です", cond->len, cond->str);
+                }
+            }
+            expect(")");
+        } else {
+            error_at(token_start(name), token_end(name), "不明な属性`%.*s`です", name->len, name->str);
+        }
+        expect("]");
+    }
+    return attrs;
+}
+
+static bool attr_cfg_enabled(ParsedAttrs attrs) {
+    if (attrs.cfg_debug == 1) {
+        return spell_debug_mode;
+    }
+    if (attrs.cfg_debug == -1) {
+        return !spell_debug_mode;
+    }
+    return true;
+}
+
+static void apply_attrs(Function* fn, ParsedAttrs attrs) {
+    fn->attr_inline = attrs.is_inline;
+    fn->attr_intrinsic = attrs.intrinsic;
+    fn->attr_cfg_debug = attrs.cfg_debug;
+}
+
+static bool token_is_symbol(Token* t, char* symbol);
+
 static void class_member(Function** cur, Class* klass, int* offset) {
     // 空の区切り（余分な `;`）は読み飛ばす。`}` は class_decl 側が消費する
     while (consume(";")) {
@@ -3317,6 +3393,22 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     if (token->kind == TK_KEYWORD && token->keyword == KW_IF) {
         class_if(cur, klass, offset);
         return;
+    }
+    if (token_is_symbol(token, "#[")) {
+        ParsedAttrs attrs = parse_attrs();
+        if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
+            Function* prev = *cur;
+            (*cur)->next = function(klass);
+            *cur = (*cur)->next;
+            (*cur)->guard = member_guard;
+            apply_attrs(*cur, attrs);
+            if (!attr_cfg_enabled(attrs)) {
+                prev->next = (*cur)->next;
+                *cur = prev;
+            }
+            return;
+        }
+        error_at(token_start(token), token_end(token), "属性 `#[...]` の後には `def` が必要です");
     }
     if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
         (*cur)->next = function(klass);
@@ -3531,6 +3623,20 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
         locals = NULL;
         scope_reset();
         return;
+    }
+    if (token_is_symbol(token, "#[")) {
+        ParsedAttrs attrs = parse_attrs();
+        if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
+            Function* prev = *cur;
+            parse_toplevel_def(cur, false);
+            apply_attrs(*cur, attrs);
+            if (!attr_cfg_enabled(attrs)) {
+                prev->next = (*cur)->next;
+                *cur = prev;
+            }
+            return;
+        }
+        error_at(token_start(token), token_end(token), "属性 `#[...]` の後には `def` が必要です");
     }
     if (alias_decl_at(token)) {
         alias_decl();

@@ -92,24 +92,25 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[9];
+    static BuiltinInfo table[8];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
         Type* chars = array_type(&ty_char);
         Type* bool_ty = bool_type();
+        Type* read_file_elems[2] = { bool_ty, chars };
+        Type* read_file_ret = tuple_type(read_file_elems, 2);
         table[0] = (BuiltinInfo){ "__spell_argc", BUILTIN_ARGC, 0, { NULL, NULL }, &ty_int };
         table[1] = (BuiltinInfo){ "__spell_argv_chars", BUILTIN_ARGV_CHARS, 1, { &ty_int, NULL }, chars };
-        table[2] = (BuiltinInfo){ "__spell_read_file_chars", BUILTIN_READ_FILE_CHARS, 1, { chars, NULL }, chars };
-        table[3] = (BuiltinInfo){ "__spell_io_ok", BUILTIN_IO_OK, 0, { NULL, NULL }, bool_ty };
-        table[4] = (BuiltinInfo){ "__spell_write_file_chars", BUILTIN_WRITE_FILE_CHARS, 2, { chars, chars }, &ty_int };
-        table[5] = (BuiltinInfo){ "__spell_stderr_chars", BUILTIN_STDERR_CHARS, 1, { chars, NULL }, &ty_int };
+        table[2] = (BuiltinInfo){ "__spell_read_file_chars", BUILTIN_READ_FILE_CHARS, 1, { chars, NULL }, read_file_ret };
+        table[3] = (BuiltinInfo){ "__spell_write_file_chars", BUILTIN_WRITE_FILE_CHARS, 2, { chars, chars }, &ty_int };
+        table[4] = (BuiltinInfo){ "__spell_stderr_chars", BUILTIN_STDERR_CHARS, 1, { chars, NULL }, &ty_int };
         // __spell_exit は戻らない。戻り値の型は unknown にして、文としての
         // 使用を妨げない（式の位置で使うと型は分からないものとして扱う）
-        table[6] = (BuiltinInfo){ "__spell_exit", BUILTIN_EXIT, 1, { &ty_int, NULL }, &ty_unknown };
+        table[5] = (BuiltinInfo){ "__spell_exit", BUILTIN_EXIT, 1, { &ty_int, NULL }, &ty_unknown };
         // 標準入力の全内容を [char] で返す（一括読み用）
-        table[7] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
-        table[8] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
+        table[6] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
+        table[7] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {

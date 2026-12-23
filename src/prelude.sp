@@ -2874,6 +2874,7 @@ def __ensure_stdin() {
 # 繰り返し添え字を引くと、回り込み判定つきの生成コードが文字ごとに
 # 数回走って getchar 実装より遅くなるため）。pos は「c が覗いている
 # 文字の位置」で、最後に終端の1文字分を進めて __stdin_pos へ戻す
+#[cfg(not(debug))]
 def read_ints(n: int) -> [int] {
     a = [0; n];
     if n == 0 { return a; }
@@ -2923,6 +2924,7 @@ def read_ints_dec(n: int) -> [int] {
     return a;
 }
 
+#[cfg(not(debug))]
 def read_token() -> str {
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
@@ -2952,6 +2954,7 @@ def read_tokens(n: int) -> [str] {
     return a;
 }
 
+#[cfg(not(debug))]
 def read_line() -> str {
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
@@ -2979,6 +2982,7 @@ def __count_range(n: int) -> Range {
     return Range(0, n, 0);
 }
 
+#[cfg(not(debug))]
 def read_int() -> int {
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
@@ -3015,6 +3019,7 @@ def read_int() -> int {
     return ret;
 }
 
+#[cfg(not(debug))]
 def read_str() -> str {
     if !__stdin_ready { __ensure_stdin(); }
     start = __stdin_pos;
@@ -3128,10 +3133,7 @@ class FileData {
 }
 
 def read_file(path: str) -> FileData {
-    chars = __spell_read_file_chars(path._chars);
-    # __spell_io_ok は直前の読み書きの結果を返すので、他のプリミティブを
-    # 挟まずにここで読む
-    ok = __spell_io_ok();
+    ok, chars = __spell_read_file_chars(path._chars);
     return FileData(ok, str(chars));
 }
 
@@ -3156,7 +3158,8 @@ def ceil_div(a: int, b: int) -> int {
 
 # debug では区切り文字まで読み、次の入力を先取りしない。
 # 先行空白、終端1文字の消費、EOF での戻り値は一括読みと揃える。
-def __debug_read_int() -> int {
+#[cfg(debug)]
+def read_int() -> int {
     c = __spell_stdin_char();
     while c == 32 || c == 10 || c == 13 || c == 9 {
         c = __spell_stdin_char();
@@ -3172,13 +3175,15 @@ def __debug_read_int() -> int {
     return v;
 }
 
-def __debug_read_ints(n: int) -> [int] {
+#[cfg(debug)]
+def read_ints(n: int) -> [int] {
     a = [0; n];
     for i in n { a[i] = read_int(); }
     return a;
 }
 
-def __debug_read_token() -> str {
+#[cfg(debug)]
+def read_token() -> str {
     c = __spell_stdin_char();
     while c == 32 || c == 10 || c == 13 || c == 9 {
         c = __spell_stdin_char();
@@ -3191,7 +3196,8 @@ def __debug_read_token() -> str {
     return str(a);
 }
 
-def __debug_read_line() -> str {
+#[cfg(debug)]
+def read_line() -> str {
     a: [char] = [];
     c = __spell_stdin_char();
     while c != -1 && c != 10 {
@@ -3202,7 +3208,8 @@ def __debug_read_line() -> str {
 }
 
 # 残り全体を返す read_str の終端は EOF。
-def __debug_read_str() -> str {
+#[cfg(debug)]
+def read_str() -> str {
     a: [char] = [];
     c = __spell_stdin_char();
     while c != -1 {

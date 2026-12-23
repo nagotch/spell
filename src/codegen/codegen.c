@@ -2764,7 +2764,6 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_ARGC: return "__rt_spell_argc";
         case BUILTIN_ARGV_CHARS: return "__rt_spell_argv_chars";
         case BUILTIN_READ_FILE_CHARS: return "__rt_spell_read_file_chars";
-        case BUILTIN_IO_OK: return "__rt_spell_io_ok";
         case BUILTIN_WRITE_FILE_CHARS: return "__rt_spell_write_file_chars";
         case BUILTIN_STDERR_CHARS: return "__rt_spell_stderr_chars";
         case BUILTIN_EXIT: return "__rt_spell_exit";
@@ -5701,8 +5700,6 @@ void codegen(Function* prog) {
     printf("__spell_argc:\n");
     printf(".zero %d\n", layout_word_bytes());
     printf("__spell_argv:\n");
-    printf(".zero %d\n", layout_word_bytes());
-    printf("__spell_io_status:\n");
     printf(".zero %d\n", layout_word_bytes());
     if (tuple_alloc_count_enabled()) {
         printf("__spell_tuple_alloc_counts:\n");

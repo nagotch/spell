@@ -869,6 +869,54 @@ def main() { put = 0; put not true; }
 --- message
 `print(...)`に書き換えてください
 
+=== attr-inline-and-cfg
+# 属性記法 #[inline] / #[cfg(debug)] / #[cfg(not(debug))]
+--- run
+#[inline]
+def helper(x: int) -> int:
+    return x * 2
+
+#[cfg(debug)]
+def mode_name() -> str:
+    return "debug"
+
+#[cfg(not(debug))]
+def mode_name() -> str:
+    return "release"
+
+def main():
+    print(helper(21), mode_name())
+    return 0
+--- out
+42 release
+
+=== attr-cfg-debug
+# --debug では #[cfg(debug)] 側が選ばれる
+--- run
+#[cfg(debug)]
+def mode_name() -> str:
+    return "debug"
+
+#[cfg(not(debug))]
+def mode_name() -> str:
+    return "release"
+
+def main():
+    print(mode_name())
+    return 0
+--- flags --debug
+--- out
+debug
+
+=== attr-unknown-error
+# 未定義の属性はコンパイルエラー
+--- error
+#[bogus]
+def f() -> int:
+    return 0
+--- message
+不明な属性`bogus`です
+
 === trap-not-precedence
 # `not` は Python 準拠で比較より弱く、`and` / `or` より強い
 --- run

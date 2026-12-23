@@ -159,7 +159,6 @@ static void emit_rt_read_file_chars(void) {
     printf("mov rax, [rsp+16]\n");
     printf("test rax, rax\n");
     printf("jne .Lrt_read_fail\n");
-    printf("mov qword ptr [rip + __spell_io_status], 1\n");
     printf("mov rdi, r12\n");
     printf("add rdi, %d\n", layout_array_header_bytes());
     printf("call malloc\n");
@@ -174,16 +173,25 @@ static void emit_rt_read_file_chars(void) {
     printf("jmp .Lrt_read_fill\n");
     printf(".Lrt_read_ret:\n");
     printf("add rax, %d\n", layout_array_header_bytes());
+    printf("mov r12, rax\n");
+    printf("mov rdi, %d\n", 2 * layout_word_bytes());
+    printf("call malloc\n");
+    printf("mov qword ptr [rax], 1\n");
+    printf("mov [rax+%d], r12\n", layout_word_bytes());
     printf("jmp .Lrt_read_epilogue\n");
     printf(".Lrt_read_oom:\n");
     printf("mov rdi, [rsp]\n");
     printf("call fclose\n");
     printf(".Lrt_read_fail:\n");
-    printf("mov qword ptr [rip + __spell_io_status], 0\n");
     printf("mov rdi, %d\n", layout_array_header_bytes());
     printf("call malloc\n");
     emit_array_header_init_zero("rax");
     printf("add rax, %d\n", layout_array_header_bytes());
+    printf("mov r12, rax\n");
+    printf("mov rdi, %d\n", 2 * layout_word_bytes());
+    printf("call malloc\n");
+    printf("mov qword ptr [rax], 0\n");
+    printf("mov [rax+%d], r12\n", layout_word_bytes());
     printf(".Lrt_read_epilogue:\n");
     printf("add rsp, 24\n");
     printf("pop r13\n");
@@ -257,13 +265,7 @@ static void emit_rt_read_stdin_chars(void) {
     printf("ret\n");
 }
 
-static void emit_rt_io_ok(void) {
-    printf("__rt_spell_io_ok:\n");
-    printf("mov rax, [rip + __spell_io_status]\n");
-    printf("ret\n");
-}
-
-// 文字コード列をファイルへ書く。戻り値と __spell_io_status に成否
+// 文字コード列をファイルへ書く。戻り値に成否
 // （1 = 全部書けて閉じられた、0 = 失敗）
 static void emit_rt_write_file_chars(void) {
     printf("__rt_spell_write_file_chars:\n");
@@ -301,14 +303,12 @@ static void emit_rt_write_file_chars(void) {
     printf("call fclose\n");
     printf("cmp eax, 0\n");
     printf("jne .Lrt_write_fail\n");
-    printf("mov qword ptr [rip + __spell_io_status], 1\n");
     printf("mov rax, 1\n");
     printf("jmp .Lrt_write_epilogue\n");
     printf(".Lrt_write_bad:\n");
     printf("mov rdi, rbx\n");
     printf("call fclose\n");
     printf(".Lrt_write_fail:\n");
-    printf("mov qword ptr [rip + __spell_io_status], 0\n");
     printf("xor rax, rax\n");
     printf(".Lrt_write_epilogue:\n");
     printf("add rsp, 8\n");
@@ -404,9 +404,6 @@ void asm_emit_io_runtime_helpers(int used, bool tuple_alloc_count) {
     }
     if (used & (1 << BUILTIN_READ_STDIN_CHARS)) {
         emit_rt_read_stdin_chars();
-    }
-    if (used & (1 << BUILTIN_IO_OK)) {
-        emit_rt_io_ok();
     }
     if (used & (1 << BUILTIN_WRITE_FILE_CHARS)) {
         emit_rt_write_file_chars();
