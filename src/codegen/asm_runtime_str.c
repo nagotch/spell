@@ -219,8 +219,8 @@ void asm_emit_rt_str_find(void) {
     printf(".L%d:\nmov rax, -1\nret\n", missing);
 }
 
-// 新しい str が所有する配列に ASCII 大文字化の結果を直接書く。
-void asm_emit_rt_str_upper(void) {
+// 新しい str が所有する配列に ASCII 大文字化 / 小文字化の結果を直接書く。
+static void emit_rt_str_case(bool to_lower) {
     Class* str_class = find_class("str", 3);
     int word = layout_word_bytes();
     int header = layout_array_header_bytes();
@@ -229,7 +229,7 @@ void asm_emit_rt_str_upper(void) {
     int scalar_loop = cg_new_label();
     int done = cg_new_label();
     int saved_depth = cg_set_stack_depth(1); // 戻りアドレス
-    printf("__rt_spell_str_upper:\n");
+    printf("%s:\n", to_lower ? "__rt_spell_str_lower" : "__rt_spell_str_upper");
     cg_emit_push("rdi");
     printf("mov rdi, [rdi-%d]\n", word);
     printf("add rdi, %d\n", header);
@@ -240,17 +240,19 @@ void asm_emit_rt_str_upper(void) {
     printf("lea rdi, [rax+%d]\n", header);
     cg_emit_push("rdi");
 
-    // SSE2: 31 を足すと a-z は符号付きの -128 から -103 に写る。
-    // -102 との比較でその範囲だけを選ぶ。
+    // SSE2: 大文字化は 31、小文字化は 63 を足すと対象文字（a-z / A-Z）が
+    // 符号付きの -128 から -103 に写る。-102 との比較でその範囲だけを選ぶ。
     printf("cmp rdx, 16\njb .L%d\n", tail);
-    printf("mov eax, 0x1f1f1f1f\nmovd xmm2, eax\npshufd xmm2, xmm2, 0\n");
+    printf("mov eax, %s\nmovd xmm2, eax\npshufd xmm2, xmm2, 0\n",
+        to_lower ? "0x3f3f3f3f" : "0x1f1f1f1f");
     printf("mov eax, 0x9a9a9a9a\nmovd xmm3, eax\npshufd xmm3, xmm3, 0\n");
     printf("mov eax, 0x20202020\nmovd xmm4, eax\npshufd xmm4, xmm4, 0\n");
     printf(".L%d:\n", vector_loop);
     printf("movdqu xmm0, [rsi]\n");
     printf("movdqa xmm1, xmm3\n");
     printf("movdqa xmm5, xmm0\npaddb xmm5, xmm2\n");
-    printf("pcmpgtb xmm1, xmm5\npand xmm1, xmm4\npsubb xmm0, xmm1\n");
+    printf("pcmpgtb xmm1, xmm5\npand xmm1, xmm4\n%s xmm0, xmm1\n",
+        to_lower ? "paddb" : "psubb");
     printf("movdqu [rdi], xmm0\n");
     printf("add rsi, 16\nadd rdi, 16\nsub rdx, 16\n");
     printf("cmp rdx, 16\njae .L%d\n", vector_loop);
@@ -258,7 +260,11 @@ void asm_emit_rt_str_upper(void) {
     printf(".L%d:\ntest rdx, rdx\njz .L%d\n", tail, done);
     printf(".L%d:\n", scalar_loop);
     printf("movzx eax, byte ptr [rsi]\n");
-    printf("lea ecx, [rax-97]\nlea r8d, [rax-32]\n");
+    if (to_lower) {
+        printf("lea ecx, [rax-65]\nlea r8d, [rax+32]\n");
+    } else {
+        printf("lea ecx, [rax-97]\nlea r8d, [rax-32]\n");
+    }
     printf("cmp ecx, 25\ncmovbe eax, r8d\n");
     printf("mov [rdi], al\ninc rsi\ninc rdi\ndec rdx\n");
     printf("jnz .L%d\n", scalar_loop);
@@ -271,6 +277,14 @@ void asm_emit_rt_str_upper(void) {
     printf("mov [rax+%d], rcx\n", str_class->fields->offset);
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
+}
+
+void asm_emit_rt_str_upper(void) {
+    emit_rt_str_case(false);
+}
+
+void asm_emit_rt_str_lower(void) {
+    emit_rt_str_case(true);
 }
 
 // rdi = self (str), rsi = lo, rdx = hi。境界は 0 <= lo <= hi <= self.len。

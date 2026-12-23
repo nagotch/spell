@@ -7291,7 +7291,8 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args->next);
         return &ty_int;
     }
-    if (node->builtin == BUILTIN_INT_TO_STR || node->builtin == BUILTIN_STR_UPPER) {
+    if (node->builtin == BUILTIN_INT_TO_STR || node->builtin == BUILTIN_STR_UPPER
+            || node->builtin == BUILTIN_STR_LOWER) {
         check_node(node->args);
         return find_class("str", 3)->type;
     }
@@ -13090,10 +13091,11 @@ static void lower_prelude_print_str(Function* fn) {
 }
 
 // 標準の str(out) が呼ばれる場合だけ結果を直接構築する。
-static void lower_prelude_str_upper(Function* fn) {
+static void lower_prelude_str_case(Function* fn, const char* method,
+        const char* rt_name, SpellBuiltin builtin) {
     if (!fn->from_prelude || !fn->klass
             || fn->klass != find_class("str", 3) || fn->nparams != 1
-            || fn->len != 5 || memcmp(fn->name, "upper", 5) || !fn->body
+            || fn->len != 5 || memcmp(fn->name, method, 5) || !fn->body
             || find_callable(NULL, "str", 3)) {
         return;
     }
@@ -13105,9 +13107,9 @@ static void lower_prelude_str_upper(Function* fn) {
     self->offset = layout_param_offset(0);
     self->tok = tok;
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_str_upper";
+    call->name = (char*)rt_name;
     call->len = (int)strlen(call->name);
-    call->builtin = BUILTIN_STR_UPPER;
+    call->builtin = builtin;
     call->tok = tok;
     call->args = str_chars_member(self, tok);
     Node* ret = create_node(ND_RETURN);
@@ -13117,7 +13119,8 @@ static void lower_prelude_str_upper(Function* fn) {
 }
 
 static void check_function_body(Function* fn) {
-    lower_prelude_str_upper(fn);
+    lower_prelude_str_case(fn, "upper", "__rt_spell_str_upper", BUILTIN_STR_UPPER);
+    lower_prelude_str_case(fn, "lower", "__rt_spell_str_lower", BUILTIN_STR_LOWER);
     lower_prelude_print_str(fn);
     lower_prelude_array_eq(fn);
     lower_prelude_int_array_count(fn);

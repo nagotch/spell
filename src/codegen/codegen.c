@@ -2955,6 +2955,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
         case BUILTIN_STR_LT: return "__rt_spell_str_lt";
         case BUILTIN_STR_UPPER: return "__rt_spell_str_upper";
+        case BUILTIN_STR_LOWER: return "__rt_spell_str_lower";
         case BUILTIN_STR_SLICE: return "__rt_spell_str_slice";
     }
     return NULL;
@@ -5499,6 +5500,9 @@ void cg_emit_copy_tuple_words(const char* dst, const char* src, int count,
 static void emit_runtime_helpers(int used) {
     if (used & (1 << BUILTIN_STR_UPPER)) {
         asm_emit_rt_str_upper();
+    }
+    if (used & (1 << BUILTIN_STR_LOWER)) {
+        asm_emit_rt_str_lower();
     }
     if (used & (1 << BUILTIN_INT_ARRAY_SLICE)) {
         asm_emit_rt_int_array_slice();
