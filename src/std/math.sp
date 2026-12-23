@@ -324,12 +324,7 @@ value class frac {
             # 0 で、丸めも起きない
             s0 = a.__str__();
             if k > 0 {
-                s0 += ".";
-                i0 = 0;
-                while i0 < k {
-                    s0 += "0";
-                    i0 += 1;
-                }
+                s0 += "." + "0" * k;
             }
             return s0;
         }
@@ -405,7 +400,7 @@ def zero_frac() -> frac { return frac(0); }
 
 def ceil_div(a: int, b: int) -> int {
     q = a / b;
-    if a % b != 0 { return q + 1; }
+    if q * b != a { return q + 1; }
     return q;
 }
 
