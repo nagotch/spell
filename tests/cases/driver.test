@@ -156,7 +156,6 @@ class C { def main(self) -> int { return 5; } } print(42);
 42
 --- err
 
-
 === mod-import-and-bundle
 # Pythonic import / from ... import ... / diamond dedup / --bundle
 --- script
