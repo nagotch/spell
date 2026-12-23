@@ -5416,6 +5416,9 @@ static void gen_discard(Node* node) {
                 if (bl_self && br->kind == ND_NUM && fits_imm32(br->val)) {
                     if (rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD
                             || rhs->op.binop == OP_SUB || rhs->op.binop == OP_WSUB) {
+                        if (br->val == 0) {
+                            return;
+                        }
                         const char* op = (rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD)
                             ? "add" : "sub";
                         if (r) {
@@ -5426,12 +5429,18 @@ static void gen_discard(Node* node) {
                         return;
                     }
                     if ((rhs->op.binop == OP_MUL || rhs->op.binop == OP_WMUL) && r) {
+                        if (br->val == 1) {
+                            return;
+                        }
                         printf("imul %s, %s, %ld\n", r, r, br->val);
                         return;
                     }
                 }
                 if ((rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD)
                         && br_self && bl->kind == ND_NUM && fits_imm32(bl->val)) {
+                    if (bl->val == 0) {
+                        return;
+                    }
                     if (r) {
                         printf("add %s, %ld\n", r, bl->val);
                     } else {
@@ -5459,6 +5468,37 @@ static void gen_discard(Node* node) {
                         return;
                     }
                 }
+                if ((rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD)
+                        && br_self && bl->kind == ND_LVAR && !lvar_is_rw_param(bl)
+                        && !bl->move_read && !bl->gen_clear_off) {
+                    const char* sr = reg_name_for_offset(bl->offset);
+                    if (r) {
+                        if (sr) {
+                            printf("add %s, %s\n", r, sr);
+                        } else {
+                            printf("add %s, [rbp-%d]\n", r, bl->offset);
+                        }
+                        return;
+                    }
+                    if (sr) {
+                        printf("add [rbp-%d], %s\n", left->offset, sr);
+                        return;
+                    }
+                }
+                if ((rhs->op.binop == OP_MUL || rhs->op.binop == OP_WMUL) && r
+                        && ((bl_self && br->kind == ND_LVAR && !lvar_is_rw_param(br)
+                                && !br->move_read && !br->gen_clear_off)
+                            || (br_self && bl->kind == ND_LVAR && !lvar_is_rw_param(bl)
+                                && !bl->move_read && !bl->gen_clear_off))) {
+                    Node* other = bl_self ? br : bl;
+                    const char* sr = reg_name_for_offset(other->offset);
+                    if (sr) {
+                        printf("imul %s, %s\n", r, sr);
+                    } else {
+                        printf("imul %s, [rbp-%d]\n", r, other->offset);
+                    }
+                    return;
+                }
             }
         }
     }
@@ -5468,6 +5508,20 @@ static void gen_discard(Node* node) {
 // 値を 1 つ push して戻る（従来の契約）。
 // 移行済みの種別は gen_rax + push として定義し、それ以外は gen_push に落とす
 static void gen(Node* node) {
+    if (node->kind == ND_LVAR && !lvar_is_rw_param(node)
+            && !node->move_read && !node->gen_clear_off
+            && !(node->type && cg_tuple_eligible(node->type))) {
+        const char* r = reg_name_for_offset(node->offset);
+        if (r) {
+            emit_push(r);
+            return;
+        }
+    }
+    if ((node->kind == ND_NUM || node->kind == ND_BOOL || node->kind == ND_INFLIT)
+            && fits_imm32(node->val)) {
+        emit_push_imm(node->val);
+        return;
+    }
     switch (node->kind) {
         case ND_NUM:
         case ND_BOOL:
