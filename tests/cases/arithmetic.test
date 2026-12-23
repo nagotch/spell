@@ -1,3 +1,40 @@
+=== s253-1
+# step 253: 符号、優先順位、複合代入、continue と正規形。
+--- run noeol
+def main() { if 5/^2 != 3 or 6/^2 != 3 or -3/^2 != -1 or 3/^-2 != -1 or -3/^-2 != 2 or 0/^-2 != 0 { return 1; } if 1 + 5/^2 * 2 != 7 or 12/^5/^2 != 2 { return 2; } a = [7]; a[0] /^= -2; if a[0] != -3 { return 3; } s = 0; for i in 5 { if i == 2 { ^; } s += i; } if s != 8 { return 4; } for x in [-7, -6, -1, 0, 1, 6, 7] { for y in [-3, -2, 1, 2, 3] { if x /^ y != ceil_div(x, y) { return 5; } q = x /^ y; if (q - 1) * y >= x && y > 0 { return 6; } if q * y < x && y > 0 { return 7; } } } return 0; }
+--- exit 0
+
+=== s195-1
+# step 195: 符号・ゼロ・int 最小値と、積より先に割る lcm
+--- run noeol
+def main() { if (gcd(18, 24) == 6 && gcd(-18, 24) == 6 && gcd(18, -24) == 6 && gcd(-18, -24) == 6) { return 42; } return 0; }
+--- exit 42
+
+=== s195-2
+--- run noeol
+def main() { if (gcd(0, 0) == 0 && gcd(-18, 0) == 18 && gcd(0, -24) == 24) { return 42; } return 0; }
+--- exit 42
+
+=== s195-3
+--- run noeol
+def main() { if (lcm(18, 24) == 72 && lcm(-18, 24) == 72 && lcm(18, -24) == 72 && lcm(-18, -24) == 72) { return 42; } return 0; }
+--- exit 42
+
+=== s195-4
+--- run noeol
+def main() { if (lcm(0, 0) == 0 && lcm(-18, 0) == 0 && lcm(0, -24) == 0) { return 42; } return 0; }
+--- exit 42
+
+=== s195-5
+--- run noeol
+def main() { lo = -9223372036854775807 - 1; if (gcd(lo, -1) == 1 && gcd(lo, 6) == 2 && gcd(6, lo) == 2 && lcm(lo, 0) == 0) { return 42; } return 0; }
+--- exit 42
+
+=== s195-6
+--- run noeol
+def main() { if (lcm(4000000000, -6000000000) == 12000000000) { return 42; } return 0; }
+--- exit 42
+
 === s150-1
 # step 150: `//` は int と frac にだけ使える
 --- error noeol
@@ -202,4 +239,399 @@ def main() { x = 8; x <<= -1; print(x); return 0; }
 def main() { x = 8; x >>= ~2; print(x); return 0; }
 --- message
 シフト量に負の定数は指定できません
+
+=== s150-4
+# step 150: frac の実行時エラー（分母0・0での除算・桁あふれ）
+--- runtime-error noeol
+def main() { print(frac(1, 0)); return 0; }
+--- message
+分母が0の分数は作れません
+
+=== s150-5
+--- runtime-error noeol
+def main() { print(1//0); return 0; }
+--- message
+逆元は存在しません
+
+=== s150-6
+--- runtime-error noeol
+def main() { print(frac(1, 2) / frac(0, 1)); return 0; }
+--- message
+逆元は存在しません
+
+=== s150-7
+--- runtime-error noeol
+def main() { print(frac(0).inv()); return 0; }
+--- message
+逆元は存在しません
+
+=== s150-8
+--- runtime-error noeol
+def main() { print(frac(9223372036854775807) * frac(2)); return 0; }
+--- message
+桁あふれ
+
+=== s150-9
+--- runtime-error noeol
+def main() { print(frac(9223372036854775807) + frac(1)); return 0; }
+--- message
+桁あふれ
+
+=== s150-10
+--- runtime-error noeol
+def main() { print(frac(1, 2).decimal(-1)); return 0; }
+--- message
+桁数は0以上
+
+=== s150-11
+# step 150 修正: 正規形が表現できない int 最小値の形は桁あふれエラー
+--- runtime-error noeol
+def main() { print(frac(0 - 9223372036854775807 - 1, -1)); return 0; }
+--- message
+桁あふれ
+
+=== s150-12
+--- runtime-error noeol
+def main() { print(frac(1, 0 - 9223372036854775807 - 1)); return 0; }
+--- message
+桁あふれ
+
+=== s150-13
+# step 150: frac と `//` の出力
+--- run
+def main() { print(frac(1, 2) + frac(1, 3)); print(frac(2, 4)); print(frac(-1, 2)); print(1//2//3); print(2 + 1//2); return 0; }
+--- out
+5/6
+1/2
+-1/2
+1/6
+5/2
+
+=== s150-14
+--- run
+def main() { print(frac(1, 3).decimal(10)); print(frac(2, 3).decimal(5)); print(frac(-7, 2).decimal(3)); return 0; }
+--- out
+0.3333333333
+0.66667
+-3.500
+
+=== s150-15
+# step 150 修正: int 最小値が絡む frac の構築と decimal
+--- run
+def main() { m = 0 - 9223372036854775807 - 1; print(frac(m, -2)); print(frac(2, m)); print(frac(m, m)); print(frac(m, 1).decimal(0)); print(frac(m, 3).decimal(5)); return 0; }
+--- out
+4611686018427387904
+-1/4611686018427387904
+1
+-9223372036854775808
+-3074457345618258602.66667
+
+=== s150-16
+--- run
+def main() { d: Dict<frac, int> = Dict(zero_int); d[frac(1, 2)] = 5; print(d[frac(2, 4)]); print(7 / 2); return 0; }
+--- out
+5
+3
+
+=== s150-17
+--- run
+def main() { yn 1 < 2; yn 1 > 2; return 0; }
+--- out
+Yes
+No
+
+=== s150-18
+--- run
+def main() { a- = in[3]; print(a); return 0; }
+--- stdin
+1 2 3
+--- out
+0 1 2
+
+=== s150-19
+--- run
+def main() { print_int(0 - 10); putchar(10); print_int(0 - 100); putchar(10); print_int(0 - 1); putchar(10); return 0; }
+--- out
+-10
+-100
+-1
+
+=== s150-20
+--- run
+def main() { x = in; print_int(x); putchar(10); return 0; }
+--- stdin
+-9223372036854775808
+--- out
+-9223372036854775808
+
+=== s167-9
+# step 167: 整数リテラルの指数・桁区切り。範囲記法や e6 という
+# 変数名と衝突しないこと、0 の指数は大きくても 0 のままであること
+--- run
+def main() { print(1e6); print(1_000_000); print(12_3e1_0); print(1E3); print(0e999); print(9_223_372_036_854_775_807); e6 = 42; print(e6); s = 0; for i in 1..10 { s += i; } print(s); return 0; }
+--- out
+1000000
+1000000
+1230000000000
+1000
+0
+9223372036854775807
+42
+45
+
+=== s169-11
+# step 169: ビット演算子。優先順位は Python 準拠、複合代入、
+# シフト量64以上の丸め、文頭糖衣（<< 出力・>> 入力・|: else・
+# ^ continue・& アドレス）との干渉がないこと
+--- run
+<< 12 & 10
+<< 12 | 10
+<< 12 ^ 10
+<< 1 << 10
+<< 1024 >> 3
+<< -8 >> 2
+<< ~0
+<< ~5
+<< 1 + 2 << 3
+<< 1 << 2 + 1
+<< 1 | 2 & 3 ^ 4
+a = 5
+<< a & 3 == 1
+x = 12
+x &= 10
+<< x
+x |= 3
+<< x
+x ^= 5
+<< x
+x <<= 2
+<< x
+x >>= 3
+<< x
+n = 64
+<< 1 << n
+<< 5 >> n
+<< -5 >> n
+<< 1 << 64
+<< -5 >> 64
+s = 0
+i @ 0..1<<4:
+    s += i
+<< s
+<< 3 << 2
+
+--- out
+8
+14
+6
+1024
+128
+-2
+-1
+-6
+24
+8
+7
+true
+8
+11
+14
+56
+7
+0
+0
+-1
+0
+-1
+120
+12
+
+=== s169-12
+--- run
+a = [10, 20, 30]
+p = &a[1]
+<< *p
+if 1 | 0:
+    << 1
+else:
+    << 2
+? 0:
+    << 3
+|:
+    << 4
+i = 0
+while i < 5:
+    i += 1
+    ? i == 3:
+        ^
+    << i
+x = 0
+>> x
+<< x >> 1
+
+--- stdin
+42
+--- out
+20
+1
+4
+1
+2
+4
+5
+21
+
+=== s169-13
+--- run
+d = {1: 12}
+d[1] &= 10
+<< d[1]
+d[1] <<= 2
+<< d[1]
+arr = [12, 7]
+arr[0] |= 3
+arr[1] >>= 1
+<< arr
+seg = SegTree([1, 2, 4], 0, _1 | _2)
+<< seg.prod(0, 3)
+
+--- out
+8
+32
+15 3
+7
+
+=== s169-14
+--- runtime-error
+x = 0 - 1
+<< 1 << x
+--- message
+シフト量が負です
+
+=== s169-15
+--- runtime-error
+x = 0 - 1
+y = 8
+y >>= x
+<< y
+--- message
+シフト量が負です
+
+=== s182-1
+--- run
+calls = 0;
+def mark(x: int) -> int { calls += 1; return x; }
+def pow2_edges(x: int) {
+    print(x / 2, x % 2, x / 256, x % 256);
+    print(x % 2147483648, x % 4294967296, x % 8589934592);
+    print(x / 4611686018427387904, x % 4611686018427387904);
+    print(mark(x) / 1, mark(x) % 1, calls);
+}
+class Custom {
+    def __div__(self, n: int) -> int { return n + 10; }
+    def __mod__(self, n: int) -> int { return n + 20; }
+}
+def main() {
+    pow2_edges(-257);
+    pow2_edges(257);
+    low = -9223372036854775807 - 1;
+    pow2_edges(low);
+    x = 257;
+    d = 3;
+    c = Custom();
+    print(x / -2, x % -2, x / d, x % d, c / 2, c % 2);
+}
+--- out
+-129 1 -2 255
+2147483391 4294967039 8589934335
+-1 4611686018427387647
+-257 0 2
+128 1 1 1
+257 257 257
+0 257
+257 0 4
+-4611686018427387904 0 -36028797018963968 0
+0 0 0
+-2 0
+-9223372036854775808 0 6
+-129 -1 85 2 12 22
+
+=== s191-2
+# step 191: 文字演算、コードの境界、従来の文字列連結。
+--- run
+s = 'cab'
+print('a' + 1, 1 + 'a', 'c' - 1, s[0] - 'a', 'a' - s[0])
+print('a' + 'b', "ab" + "cd", "" + "ab", f"n={42}")
+
+--- out
+b b b 2 -2
+ab abcd ab n=42
+
+=== s191-3
+--- run
+def main() { n = 9223372036854775807; print(chr(255) + 1 == chr(0), chr(0) - 1 == chr(255), chr(255) - chr(0), chr(0) - chr(255), chr(255) + n == chr(254), chr(0) - (-n - 1) == chr(0), 'a' + 256 == 'a'); }
+--- out
+true true 255 -255 true true true
+
+=== s191-4
+--- run
+def offset() -> int { print(1); return 1; }
+def letter() -> str { print(2); return 'c'; }
+print(offset() + letter())
+print(letter() - offset())
+
+--- out
+1
+2
+d
+2
+1
+b
+
+=== s191-5
+--- run
+s = "ab"
+t = s
+s[0] += 1
+s[1] -= 1
+print(s, t, chr(97))
+
+--- out
+ba ab a
+
+=== s191-6
+--- runtime-error noeol
+def main() { print('ab' + 1); }
+--- message
+文字演算には長さ1の文字列が必要です
+
+=== s191-7
+--- runtime-error noeol
+def main() { s = 'ab'; print(1 + s); }
+--- message
+文字演算には長さ1の文字列が必要です
+
+=== s191-8
+--- runtime-error noeol
+def main() { s = 'ab'; print(s - 1); }
+--- message
+文字演算には長さ1の文字列が必要です
+
+=== s191-9
+--- runtime-error noeol
+def main() { print('ab' - 'a'); }
+--- message
+文字演算には長さ1の文字列が必要です
+
+=== s191-10
+--- runtime-error noeol
+def main() { print('a' - 'ab'); }
+--- message
+文字演算には長さ1の文字列が必要です
+
+=== s191-11
+--- runtime-error noeol
+def main() { print('' + 1); }
+--- message
+文字演算には長さ1の文字列が必要です
 

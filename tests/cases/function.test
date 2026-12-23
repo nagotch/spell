@@ -1,3 +1,243 @@
+=== s196-1
+# step 196: 捕捉なしの自己再帰と、戻り型を推論できる非再帰の定義
+--- run noeol
+def main() { def fact(n) -> int { if n <= 1 { return 1; } return n * fact(n - 1); } return fact(5); }
+--- exit 120
+
+=== s196-2
+--- run noeol
+def main() { def inc(n) { return n + 1; } return inc(41); }
+--- exit 42
+
+=== s60-1
+# step 60: rax 経路の評価順・位置合わせの回帰テスト
+--- run noeol
+g = 0; def f() -> int { g = 100; return 1; } def main() { g = 10; r = g + f(); return r; }
+--- exit 11
+
+=== s60-2
+--- run noeol
+def main() { x = 5; y = (x = 9) - x; return y; }
+--- exit 0
+
+=== s60-3
+--- run noeol
+def main() { x = 5; y = (x = 9) + x; return y; }
+--- exit 18
+
+=== s60-4
+--- run noeol
+def one(v: int) -> int { return v; } def two(a: int, b: int) -> int { return a * 10 + b; } def main() { return two(one(1) + one(2), one(3) + one(4) * one(5)); }
+--- exit 53
+
+=== s60-5
+--- run noeol
+def one(v: int) -> int { return v; } def main() { s = 0; i = 0; while (i + one(0) < 5) { s = s + one(i); i = i + 1; } return s; }
+--- exit 10
+
+=== s60-6
+--- run noeol
+def plus(a: int, b: int) -> int { return a + b; } def inc(v: int) -> int { return v + 1; } def main() { f = plus; g = inc; return f(g(10), 5); }
+--- exit 16
+
+=== s60-7
+--- run noeol
+def add2(a: int, b: int) -> int { return a + b; } def main() { base = 100; f = (v: int) -> int => v + base; return f(add2(1, 2)); }
+--- exit 103
+
+=== s206-1
+# step 206: 再代入・借用・捕捉で変わりうる呼び出し先は実行時に読む。
+--- run noeol
+def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } def main() { f = inc; x = f(10); if x == 11 { f = twice; } return f(21); }
+--- exit 42
+
+=== s206-2
+--- run noeol
+def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Callback { op: fn(int) -> int; def __init__(self, op: fn(int) -> int) { self.op = op; } } def change(c: Callback) { c.op = twice; } def main() { c = Callback(inc); change(c); return c.op(21); }
+--- exit 42
+
+=== s206-3
+--- run noeol
+def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Callback { op: fn(int) -> int; def __init__(self, op: fn(int) -> int) { self.op = op; } } def main() { c = Callback(inc); c.op = twice; return c.op(21); }
+--- exit 42
+
+=== s206-4
+--- run noeol
+def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Callback { op: fn(int) -> int; def __init__(self, op: fn(int) -> int) { self.op = op; } } def main() { c = Callback(inc); d = c; d.op = twice; return c.op(21); }
+--- exit 42
+
+=== s206-5
+--- run noeol
+def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Swap { op: fn(int) -> int; def __init__(self, a: fn(int) -> int, b: fn(int) -> int) { self.op = a; self.op = b; } } def main() { c = Swap(inc, twice); return c.op(21); }
+--- exit 42
+
+=== s206-6
+--- run noeol
+def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } def change(rw f: fn(int) -> int) { f = twice; } def main() { f = inc; change(f); return f(21); }
+--- exit 42
+
+=== s206-7
+--- run noeol
+def main() { base = 39; def add(x: int) -> int { return x + base; } return add(3); }
+--- exit 42
+
+=== s206-8
+--- run noeol
+def pair(a: int, b: int) -> (int, int) { return (a, b); } def main() { f = pair; (x, y) = f(40, 2); return x + y; }
+--- exit 42
+
+=== s206-9
+--- run noeol
+def rsub(a: int, b: int) -> int { return b - a; } def big_add(x: int) -> int { return x + 5000000000; } def big_sub(x: int) -> int { return 5000000000 - x; } def main() { f = rsub; g = big_add; h = big_sub; return f(3, 10) + (g(35) - 5000000000) + (h(5000000000) ); }
+--- exit 42
+
+=== s206-10
+--- run noeol
+def band(a: int, b: int) -> int { return a & b; } def bxor(a: int, b: int) -> int { return a ^ b; } def main() { fa = band; fx = bxor; return fa(63, 42) + fx(7, 7); }
+--- exit 42
+
+=== s206-11
+--- run noeol
+def ov(x: int) -> int { return x + 1; } def ov(x: int, y: int) -> int { return x + y; } def sum3(a: int, b: int, c: int) -> int { return a + b + c; } def main() { f: fn(int, int) -> int = ov; g = sum3; return f(10, 2) + g(10, 10, 10); }
+--- exit 42
+
+=== s61-1
+# step 61: 引数の評価順（リーフな前の引数は、後の引数の代入より先に読まれる）
+--- run noeol
+def two(a: int, b: int) -> int { return a * 100 + b; } def main() { x = 1; r = two(x, x = 7); return r; }
+--- exit 107
+
+=== s61-2
+# step 61: 単純な __init__ の埋め込み（引数の入れ替え・同じフィールドへの再代入）
+--- run noeol
+class P { x: int; y: int; def __init__(self, a: int, b: int) { self.y = b; self.x = a; } } def main() { p = P(3, 4); return p.x * 10 + p.y; }
+--- exit 34
+
+=== s61-3
+--- run noeol
+class P { x: int; def __init__(self, a: int) { self.x = 1; self.x = a; } } def main() { p = P(42); return p.x; }
+--- exit 42
+
+=== s61-4
+--- run noeol
+class B<T> { v: T; def __init__(self, v: T) { self.v = v; } def get(self) -> int { return self.v; } } def main() { b: B<int> = B(42); return b.get(); }
+--- exit 42
+
+=== s61-5
+# step 61: 埋め込み対象外の __init__ は従来どおり呼ばれる（式の右辺・副作用・条件分岐）
+--- run noeol
+class P { x: int; def __init__(self, a: int) { self.x = a + 1; } } def main() { p = P(41); return p.x; }
+--- exit 42
+
+=== s61-6
+--- run noeol
+cnt = 0; def bump() -> int { cnt = cnt + 1; return 7; } class P { x: int; def __init__(self) { self.x = bump(); } } def main() { p = P(); q = P(); return cnt * 10 + p.x + q.x; }
+--- exit 34
+
+=== s61-7
+--- run noeol
+class P { x: int; y: int; def __init__(self, c: int) { self.x = 1; if (c > 0) { self.y = 2; } else { self.y = 3; } } } def main() { p = P(1); q = P(0); return p.y * 10 + q.y; }
+--- exit 23
+
+=== s61-8
+# step 61: __init__ を普通のメソッドとして明示的に呼ぶこともできる
+--- run noeol
+class P { x: int; def __init__(self, a: int) { self.x = a; } } def main() { p = P(1); p.__init__(5); return p.x; }
+--- exit 5
+
+=== s99-1
+# step 99: 使われない __init__ オーバーロードの未初期化は誤検出しない
+# （初期化チェックは検査済みの本体だけに効く。step 83 と同じ割り切り）
+--- run noeol
+class P<T> { x: int; y: int; def __init__(self, v: T) { self.x = 1; self.y = 2; } def __init__(self, a: [T], v: T) { self.x = 1; } def get(self) -> int { return self.x + self.y; } } def main() { p = P(3); return p.get(); }
+--- exit 3
+
+=== s79-1
+# step 79: 後方で定義されるグローバルを関数から読む（前方参照）
+--- run noeol
+def f() -> int { return g; } g = 42; def main() { return f(); }
+--- exit 42
+
+=== s79-2
+--- run noeol
+def f() -> int { return g + 1; } def main() { return f(); } g = 41;
+--- exit 42
+
+=== s79-3
+# step 79: 関数名を値として使う形は従来どおり
+--- run noeol
+def inc(v: int) -> int { return v + 1; } def apply(f: fn(int) -> int, v: int) -> int { return f(v); } def main() { return apply(inc, 41); }
+--- exit 42
+
+=== s79-4
+# step 79: ユーザー定義クラスの __bool__ で条件分岐する
+--- run noeol
+class Box { n: int; def __init__(self, n: int) { self.n = n; } def __bool__(self) -> bool { return self.n > 0; } } def main() { a = Box(0); b = Box(3); if (a) { return 1; } if (b) { return 42; } return 0; }
+--- exit 42
+
+=== s79-5
+# step 79: while の条件に Deque を直接書く（空になるまで）
+--- run noeol
+def main() { q = Deque(); q.push_back(1); q.push_back(2); q.push_back(3); n = 0; while q { q.pop_front(); n = n + 1; } return n; }
+--- exit 3
+
+=== s91-1
+# step 91: オーバーロードは引数の型と個数で解決される。bool と
+# int は別型。prelude 関数にも別署名で追加できる
+--- run noeol
+def f(x: int) -> int { return 1; } def f(x: str) -> int { return 2; } def main() { return f(1) * 10 + f("a"); }
+--- exit 12
+
+=== s91-2
+--- run noeol
+def f(x: int) -> int { return 1; } def f(x: int, y: int) -> int { return 2; } def main() { return f(1) * 10 + f(1, 2); }
+--- exit 12
+
+=== s91-3
+--- run noeol
+def f(x: int) -> int { return 1; } def f(x: bool) -> int { return 2; } def main() { b = 1 < 2; return f(0) * 10 + f(b); }
+--- exit 12
+
+=== s91-4
+--- run noeol
+class C { def m(self, x: int) -> int { return 1; } def m(self, x: str) -> int { return 2; } } def main() { c = C(); return c.m(1) * 10 + c.m("a"); }
+--- exit 12
+
+=== s91-5
+--- run noeol
+def zero_int(x: str) -> int { return 7; } def main() { return zero_int() + zero_int("a"); }
+--- exit 7
+
+=== s91-6
+# step 91: 引数なしの main が入口になり、同名の別署名は共存できる
+--- run noeol
+def main(x: int) -> int { return 1; } def main() { return 42; }
+--- exit 42
+
+=== s91-7
+# step 91: 関数型を引数に取るオーバーロード同士でラベルが衝突
+# しないこと（fn 型の表記には引数の個数も入る）
+--- run noeol
+def f(g: fn() -> fn(int) -> str) -> int { return 1; } def f(g: fn(fn() -> int) -> str) -> int { return 2; } def main() { a: fn() -> fn(int) -> str = () -> fn(int) -> str => (x: int) -> str => "a"; b: fn(fn() -> int) -> str = (g: fn() -> int) -> str => "b"; return f(a) * 10 + f(b); }
+--- exit 12
+
+=== s92-1
+# step 92: 可変引数の min / max と abs。ユーザ定義の同名関数が
+# あればそちらが優先される（print と同じ方針）
+--- run noeol
+def main() { return min(3, 5) * 10 + max(3, 5) + 7; }
+--- exit 42
+
+=== s92-2
+--- run noeol
+def min(a: int, b: int) -> int { return a - b; } def main() { return min(45, 3); }
+--- exit 42
+
+=== s92-3
+--- run noeol
+def main() { return abs(0 - 42); }
+--- exit 42
+
 === s99-2
 # step 99: ジェネリッククラスでも、実際に使われる __init__ の未初期化は従来どおり診断される
 --- error noeol
@@ -484,4 +724,230 @@ def g(x: int) -> int { if (x > 0) { return x; } } def main() { return g(-1); }
 def g(x: int) { if (x > 0) { return x; } } def main() { return 0; }
 --- message
 戻り値`int`を返さずに本体の末尾へ落ちる経路があります
+
+=== s60-8
+# step 60: 短絡評価と連鎖比較の副作用回数（中間項はちょうど1回だけ評価される）
+--- run
+cnt = 0;
+def inc(v: int) -> int { cnt = cnt + 1; return v; }
+def main() {
+    a = (inc(0) == 1) && (inc(5) == 5);
+    print(cnt);
+    b = (inc(2) == 2) || (inc(5) == 5);
+    print(cnt);
+    d = (inc(3) == 3) && (inc(4) == 4);
+    print(cnt);
+    e = inc(1) < inc(2) < inc(3);
+    print(cnt);
+    print(a);
+    print(b);
+    print(d);
+    print(e);
+    return 0;
+}
+--- out
+1
+2
+4
+7
+false
+true
+true
+true
+
+=== s91-19
+# step 91: ユーザーが定義した getchar は外部シンボルではないので、
+# 32 ビットへの切り詰め（movsxd）を受けない
+--- run
+def getchar() -> int { return 5000000000; } def main() { print(getchar()); return 0; }
+--- out
+5000000000
+
+=== s79-12
+# step 79: while の条件に Deque を直接書く BFS 風ループ（空で止まる）
+--- run
+def main() { q = Deque(); q.push_back(0); seen = [0; 8]; seen[0] = 1; order = ""; while q { v = q.pop_front(); order = order + v.__str__(); if (v + 1 < 6 && seen[v + 1] == 0) { seen[v + 1] = 1; q.push_back(v + 1); } if (v + 2 < 6 && seen[v + 2] == 0) { seen[v + 2] = 1; q.push_back(v + 2); } } print(order); return 0; }
+--- out
+012345
+
+=== s79-13
+# step 79: Deque / str / Dict / 配列の __bool__（空かどうか）
+--- run
+def main() { v = Deque(); if (v) { print(1); } else { print(0); } v.push_back(1); if (v) { print(1); } else { print(0); } s = ""; if (s) { print(1); } else { print(0); } s = "x"; if (s) { print(1); } else { print(0); } d: Dict<str, int> = Dict(zero_int); if (d) { print(1); } else { print(0); } d["a"] = 1; if (d) { print(1); } else { print(0); } a = [0; 0]; if (a) { print(1); } else { print(0); } a = [7]; if (a) { print(1); } else { print(0); } return 0; }
+--- out
+0
+1
+0
+1
+0
+1
+0
+1
+
+=== s79-14
+# step 79: && の短絡と ! でも __bool__ が効く（空の間は pop_front を呼ばない）
+--- run
+def main() { q = Deque(); x = 0; if (q && q.pop_front()) { x = 1; } print(x); q.push_back(5); if (q && q.pop_front() == 5) { x = 2; } print(x); if (!q) { print(9); } return 0; }
+--- out
+0
+2
+9
+
+=== s196-10
+# step 196: DFS、値コピーと環境の独立性、自己参照の推移的捕捉、void 再帰
+--- run
+def tree_size(adj: [[int]], root: int) -> int:
+    def dfs(v: int, parent: int) -> int:
+        size = 1
+        for u in adj[v]:
+            if u != parent:
+                size += dfs(u, v)
+        return size
+    return dfs(root, -1)
+
+print(tree_size([[1, 2], [0, 3], [0], [1]], 0))
+
+--- out
+4
+
+=== s196-11
+--- run
+def make(base: int) -> fn(int) -> int:
+    a = [base]
+    def walk(n: int) -> int:
+        if n == 0:
+            a[0] += 1
+            return a[0]
+        return walk(n - 1)
+    a[0] = 100
+    return walk
+
+first = make(10)
+second = make(20)
+print(first(2))
+print(second(2))
+print(first(2))
+
+--- out
+11
+21
+12
+
+=== s196-12
+--- run
+def main():
+    base = 40
+    def f(n: int) -> int:
+        if n == 0:
+            return base
+        def step() -> int:
+            return f(n - 1) + 1
+        return step()
+    g = f
+    f = (n: int) => n + 100
+    print(g(2))
+    print(f(2))
+
+--- out
+42
+102
+
+=== s196-13
+--- run
+def main():
+    def visit(n: int):
+        if n == 0:
+            return
+        print(n)
+        visit(n - 1)
+    visit(2)
+
+--- out
+2
+1
+
+=== s170-17
+# step 170: トップレベル再帰クロージャ（グローバル経由）は維持。
+# グローバルは呼び出し時点で読まれ、ローカル捕捉は作成時点の
+# コピー。前のクロージャへの再代入（ローカル）も有効
+--- run
+fact = (n: int) -> int =>:
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+<< fact(5)
+x = 1
+g = () -> int => x
+x = 2
+<< g() x
+def outer() -> int:
+    h = () -> int => 1
+    h = () -> int => h() + 1
+    return h()
+<< outer()
+
+--- out
+120
+2 2
+2
+
+=== s170-18
+# step 170: 括弧なしメソッドは呼び出し。a.len の値読み、値返し
+# メソッドの括弧なし、変更系の文としての呼び出し、読み取り専用
+# メソッドのラムダ包み（対象は捕捉時点のコピーで固定）
+--- run
+def main() -> int:
+    a = [3, 1, 2]
+    f = a.len
+    << f
+    s = "abc"
+    u = s.upper
+    << u
+    b = a.sorted
+    << b
+    << a
+    a.sort
+    << a
+    g: fn() -> [int] = () -> [int] => a.sorted()
+    a.append(0)
+    << g()
+    << a
+    return 0
+
+--- out
+3
+ABC
+1 2 3
+3 1 2
+1 2 3
+1 2 3
+1 2 3 0
+
+=== s170-19
+# step 170: 全経路 return（for-else・while true・if/else）と
+# void 関数の末尾式文（捨てる）
+--- run
+def find(a: [int], v: int) -> int:
+    for x in a:
+        if x == v:
+            return 1
+    else:
+        return 0
+def pick(x: int) -> int:
+    while true:
+        return x
+def sign(x: int) -> int:
+    if x > 0:
+        return 1
+    else:
+        return 0 - 1
+def touch(x: int):
+    x + 1
+<< find([1, 2], 2) find([1, 2], 9) pick(3) sign(0 - 5)
+touch(41)
+<< 42
+
+--- out
+1 0 3 -1
+42
 

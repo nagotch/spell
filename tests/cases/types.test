@@ -1,3 +1,111 @@
+=== s285-1
+# step 285: フィールドの型が右辺の期待型になる。内包表記・配列
+# リテラル・空配列は [char] のフィールドへ1要素1バイトで入る
+--- run noeol
+class C { s: [char]; t: [[char]]; def __init__(self, a: [char]) { self.s = [c for c in a]; self.t = []; } def set(self, a: [char]) { self.s = [c for c in a if c != 98]; } } def main() { a: [char] = [97, 98, 99]; c = C(a); if c.s != a { return 1; } c.set(a); w: [char] = [97, 99]; if c.s != w { return 2; } c.s = [99, 100]; v: [char] = [99, 100]; if c.s != v { return 3; } c.s = [x for x in a]; c.s <- 100; if c.s.len != 4 or c.s[3] != 100 or c.s[1] != 98 { return 4; } c.t = [[97]]; c.t <- [x for x in a]; if c.t[0][0] != 97 or c.t[1] != a { return 5; } return 0; }
+--- exit 0
+
+=== s285-2
+# step 285: 添え字代入と Dict の値も要素型・値の型を期待する
+--- run noeol
+def main() { a: [char] = [98, 99]; g: [[char]] = [[97], [97]]; g[0] = [c for c in a]; g[1] = [100]; if g[0] != a or g[1][0] != 100 { return 1; } d: Dict<int, [char]> = {}; d[0] = [c for c in a]; d[1] = [98, 99]; if d[0] != a or d[1] != a { return 2; } e: Dict<int, Set<int>> = {}; e[0] = Set(); e[0].add(1); if e[0].len != 1 { return 3; } return 0; }
+--- exit 0
+
+=== s285-3
+# step 285: inf のフィールドへの int の代入は矢印でも飽和する
+--- run noeol
+class C { x: inf; y: inf; def __init__(self) { self.x = 0; self.y = 0; } } def main() { c = C(); c.x = 9223372036854775807; q = Deque(zero_int); q <- 9223372036854775807; q -> c.y; return 0 if c.x == INF and c.y == INF else 1; }
+--- exit 0
+
+=== s88-1
+# step 88: 異型 `==` をエラーにしても、正当な形は壊れないこと。
+# bool と int の比較（実体が同じ 0/1 の int 値）と、型が分からない
+# 値との比較（緩く通す）
+--- run noeol
+def main() { b = 1 == 1; if (b == 1 && 1 == b && b == true) { return 42; } return 0; }
+--- exit 42
+
+=== s88-2
+--- run noeol
+def g(x) { return x; } def main() { if (g(1) == 1 && g(1) != 2) { return 42; } return 0; }
+--- exit 42
+
+=== s88-3
+# step 88: ジェネリック本体の [T] と [int] の比較は緩く通り、
+# 実体化された時点で具体型として判定される
+--- run noeol
+class Box88<T> { v: [T]; def __init__(self, v: [T]) { self.v = v; } def same(self, y: [int]) -> bool { return self.v == y; } } def main() { b = Box88<int>([1, 2]); if (b.same([1, 2])) { return 42; } return 0; }
+--- exit 42
+
+=== s88-4
+# step 88: 定義なしで呼べる外部関数（署名表にあるもの）は従来
+# どおり呼べる
+--- run noeol
+def main() { putchar(65); return ret3() + add(2, 3) + 34; }
+--- exit 42
+
+=== s97-1
+# step 97: `&` / `*` の正当な利用（ディープコピーしたくないときの
+# 逃げ道）。アドレスは変数に保持でき、算術・比較・戻り値推論でも
+# アドレスとして受け渡せる
+--- run noeol
+def inc(p) { *p = *p + 1; } def main() { x = 41; inc(&x); return x; }
+--- exit 42
+
+=== s97-2
+--- run noeol
+def main() { x = 1; p = &x; *p = 42; return x; }
+--- exit 42
+
+=== s97-3
+--- run noeol
+def f(p) { (*p)[0] = 42; } def main() { a = [1, 2, 3]; f(&a); return a[0]; }
+--- exit 42
+
+=== s97-4
+--- run noeol
+def set_first(p, v) { *p = v; } def main() { a = [1, 2, 3]; set_first(&a[0], 42); return a[0]; }
+--- exit 42
+
+=== s97-5
+--- run noeol
+def main() { a = [1, 2, 3]; p = &a[0]; p = p + 8; *p = 42; return a[1]; }
+--- exit 42
+
+=== s97-6
+--- run noeol
+g = 7; def get() { return &g; } def main() { p = get(); *p = 42; return g; }
+--- exit 42
+
+=== s97-7
+--- run noeol
+def main() { a = [1, 2, 3]; if (&a[0] < &a[1] && &a[0] == &a[0]) { return 42; } return 0; }
+--- exit 42
+
+=== s97-8
+--- run noeol
+class Pt { x: int; def __init__(self, x: int) { self.x = x; } } def main() { pt = Pt(1); p = &pt.x; *p = 42; return pt.x; }
+--- exit 42
+
+=== s97-9
+# step 97: `>` / `>=` はパース時に `<` / `<=` へ正規化されるため、
+# アドレスの比較もそのまま効く
+--- run noeol
+def main() { a = [1, 2, 3]; if (&a[1] > &a[0] && &a[2] >= &a[1]) { return 42; } return 0; }
+--- exit 42
+
+=== s147-1
+# step 147: 未定義検査はフロー非感応。複合代入の後に通常の束縛が
+# あれば通る（複合代入自体は定義にならないが、定義は別にある）
+--- run noeol
+def main() { x += 1; x = 10; return 0; }
+--- exit 0
+
+=== s147-2
+--- run noeol
+def main() { x = 1; x += 1; if (x == 2) { return 42; } return 0; }
+--- exit 42
+
 === s285-4
 # step 285: フィールドへ代入する値の型を検査する
 --- error noeol
@@ -471,4 +579,214 @@ class NC { x: int; def __init__(self) { self.x = 1; } } def main() { print(1 in 
 class WA { def __contains__(self) -> bool { return true; } } def main() { print(1 in WA()); return 0; }
 --- message
 メソッド`__contains__`の引数は1個ですが
+
+=== s152-7
+# step 152: `in` が所属判定の演算子になったため、値の後に「入力の
+# in」を続ける形（旧 `<< a in`）は右辺のない形としてエラーになる。
+# 入力の in を << の値として使う意図は、先頭に置く形で固定する
+--- run
+def main() { a = 1; << in a; return 0; }
+--- stdin noeol
+5
+--- out
+5 1
+
+=== s152-8
+# step 152: 所属判定 `in` / `not in`。`x in a` は `a.__contains__(x)`
+# への展開で、配列（== の線形走査）・文字列（部分文字列）・Dict
+# （キーの有無）に効く。利用者クラスの `__contains__` にも効く
+--- run
+def main() { print(3 in [1, 2, 3]); print(9 in [1, 2, 3]); print("b" in ["a", "b"]); print(frac(1, 2) in [frac(1, 3), frac(2, 4)]); print(3 not in [1, 2, 3]); print(9 not in [1, 2, 3]); return 0; }
+--- out
+true
+false
+true
+true
+false
+true
+
+=== s152-9
+--- run
+def main() { print("bc" in "abcd"); print("bd" in "abcd"); print("" in "abc"); print("bd" not in "abcd"); print("bc" not in "abcd"); return 0; }
+--- out
+true
+false
+true
+true
+false
+
+=== s152-10
+--- run
+def main() { d = Dict<str, int>(zero_int); d["x"] = 5; print("x" in d); print("y" in d); print("y" not in d); e = Dict<int, str>(zero_str); e[7] = "a"; print(7 in e); print(8 in e); print(8 not in e); return 0; }
+--- out
+true
+false
+true
+true
+false
+true
+
+=== s152-11
+--- run
+class Bag { items: [int]; def __init__(self, items: [int]) { self.items = items; } def __contains__(self, v: int) -> bool { return v * 2 in self.items; } } def main() { b = Bag([2, 4, 6]); print(2 in b); print(5 in b); print(5 not in b); return 0; }
+--- out
+true
+false
+true
+
+=== s152-12
+--- run
+def fro(ro a: [int], v: int) -> bool { return v in a; } def main() { a = [1, 2, 3]; print(fro(a, 2)); print(fro(a, 9)); return 0; }
+--- out
+true
+false
+
+=== s152-13
+# step 152: 評価はメソッド呼び出しの作法どおり「容器→値」の順で
+# 各1回（__contains__ への展開のため。この順序を仕様として固定）
+--- run
+n = 0; def cv() -> int { print("v"); n = n + 1; return 2; } def cc() -> [int] { print("c"); n = n + 10; return [1, 2]; } def main() { r = cv() in cc(); print(r); print(n); return 0; }
+--- out
+c
+v
+true
+11
+
+=== s152-14
+# step 152: 連鎖は `==` と同じ段の中で効く（Python と同じく各辺が
+# 隣同士の比較になる）。`<` の段とは混ざらない（既存の `==` と
+# `<` の関係と同じ）
+--- run
+def main() { print(1 in [1, 2] in [[1, 2], [3]]); print(1 + 1 == 2 in [2]); print(5 not in [1, 2] in [[1, 2]]); return 0; }
+--- out
+true
+true
+true
+
+=== s152-15
+--- run
+def main() { print(INF in [INF, 1]); ia: [inf] = [1, INF]; print(1 in ia); print(5 in ia); print([1, 2] in [[1, 2], [3]]); print(true in [true, false]); return 0; }
+--- out
+true
+true
+false
+true
+true
+
+=== s152-16
+--- run
+def main() { print(INF); print(-INF); print(5); return 0; }
+--- out
+inf
+-inf
+5
+
+=== s152-17
+--- run
+def main() { x: inf = 42; print(f"v={x} w={INF}"); return 0; }
+--- out
+v=42 w=inf
+
+=== s152-18
+--- run
+def main() { print(INF, 3); return 0; }
+--- out
+inf 3
+
+=== s152-19
+--- run
+def main() { print([INF, 1]); return 0; }
+--- out
+inf 1
+
+=== s152-20
+--- run
+def main() { s = "n=" + INF.__str__(); print(s); return 0; }
+--- out
+n=inf
+
+=== s152-21
+--- run
+def main() { x: inf = -INF + (9223372036854775807 + 1); print(x); return 0; }
+--- out
+-inf
+
+=== s152-22
+--- runtime-error noeol
+def main() { a: inf = INF; b: inf = a - a; return 0; }
+--- message
+未定義演算
+
+=== s152-23
+--- runtime-error noeol
+def main() { a: inf = INF; z = 0; print(a * z); return 0; }
+--- message
+未定義演算
+
+=== s152-24
+--- runtime-error noeol
+def main() { a: inf = INF; print(a / a); return 0; }
+--- message
+未定義演算
+
+=== s152-25
+--- runtime-error noeol
+def main() { a: inf = INF; print(a % a); return 0; }
+--- message
+未定義演算
+
+=== s190-9
+# step 190: リファレンスの例と、両方の分岐での評価順・書き込み先
+--- run
+best: inf = INF
+print(chmin(best, 7), best)
+a = [4, 8]
+print(chmax(a[0], 6), chmax(a[1], 6), a)
+--- out
+true 7
+true false 6 8
+
+=== s190-10
+--- run
+trace = 0
+def index() -> int { trace = trace * 10 + 1; return 0; }
+def candidate() -> int { trace = trace * 10 + 2; return 3; }
+class Box {
+    value: int;
+    def __init__(self) { self.value = 4; }
+    def receiver(self) -> Box { trace = trace * 10 + 3; return self; }
+}
+def main() {
+    a = [[8, 9]];
+    print(chmin(a[index()][index()], candidate()), trace, a[0]);
+    print(chmin(a[index()][index()], candidate()), trace, a[0]);
+    b = Box();
+    print(chmax(b.receiver().value, 7), trace, b.value);
+    print(chmax(b.receiver().value, 6), trace, b.value);
+    x = -INF;
+    print(chmax(x, INF), chmin(x, 5), chmin(x, 5), x);
+    v = [4, 6];
+    print(v.sum(0..2), chmin(v[0], 1), v.sum(0..2));
+    print(chmax(v[0], (v = [2, 3])[1]), v);
+    y = 10;
+    print(chmin(y, y = 5), y);
+    ptr = &y;
+    print(chmax(*ptr, 7), y);
+}
+--- out
+true 112 3 9
+false 112112 3 9
+true 1121123 7
+false 11211233 7
+true true false 5
+10 true 7
+true 3 3
+true 5
+true 7
+
+=== s190-11
+--- run
+def chmin(a: int, b: int) -> int { return a + b; } print(chmin(40, 2));
+--- out
+42
 

@@ -1,3 +1,153 @@
+=== s283-1
+# step 283: [char] を期待する内包表記は1要素1バイトの配列になる
+--- run noeol
+def shift(a: [char]) -> [char] { return [a[i] + 1 for i in a.len]; } def odd(a: [char]) -> [char] { r: [char] = [c for c in a if c != 98]; return r; } def main() { a: [char] = [97, 98, 99]; b: [char] = [c for c in a]; b[0] = 122; d = shift(a); c = odd(a); n = [x for x in a]; n[0] = 1000; w1: [char] = [97, 98, 99]; w2: [char] = [122, 98, 99]; w3: [char] = [98, 99, 100]; w4: [char] = [97, 99]; w5: [char] = [99, 100]; if a != w1 or b != w2 or d != w3 or c != w4 or shift([x for x in a if x > 97]) != w5 or n[0] != 1000 { return 1; } return 0; }
+--- exit 0
+
+=== s280-1
+# step 280: ジェネリックなクラス内の zip は実体化ごとに別の本体を持つ
+--- run noeol
+class Box<T> { a: [T]; def __init__(self, a: [T]) { self.a = a; } def same(self, ro o: [T]) -> bool { for x, y in zip(self.a, o) { if x != y { return false; } } return true; } } def main() { p = Box([mint99(1)]); if !p.same([mint99(1)]) { return 1; } q = Box([1, 2]); if !q.same([1, 2]) or q.same([1, 3]) { return 2; } s = Box(["zebra", "apple"]); if !s.same(["zebra", "apple"]) or s.same(["zebra", "b"]) { return 3; } m = Box([[11, 12], [21]]); if !m.same([[11, 12], [21]]) or m.same([[11], [21]]) { return 4; } return 0; }
+--- exit 0
+
+=== s280-2
+--- run noeol
+class W<T> { a: [T]; def __init__(self, a: [T]) { self.a = a; } def last(self) -> [T] { r: [T] = []; r = [v for v in self.a]; for i, v in zip([0, 1], self.a) { r[i] = v; } return r; } } def main() { p = W([1, 2]); q = W(["a"]); if p.last() != [1, 2] or q.last() != ["a"] { return 1; } return 0; }
+--- exit 0
+
+=== s250-1
+# step 250: 累積結果と値セマンティクス
+--- run noeol
+def mx(a: int, b: int) -> int { if a > b { return a; } return b; } def main() { a = [3, -2, 4, -6]; if a.cumsum != [3, 1, 5, -1] { return 1; } if a.cumsum() != [3, 1, 5, -1] { return 2; } if a != [3, -2, 4, -6] { return 3; } if a.scan(mx) != [3, 3, 4, 4] { return 4; } if a.scan(_1 ^ _2) != [3, -3, -7, 3] { return 5; } e: [int] = []; if !(e.cumsum.len == 0 && e.scan(mx).len == 0) { return 6; } if !([7].cumsum == [7] && [7].scan(mx) == [7]) { return 7; } a = a.cumsum; if a != [3, 1, 5, -1] { return 8; } return 0; }
+--- exit 0
+
+=== s250-2
+--- run noeol
+def main() { a = ["ab", "c", "d"]; b = a.cumsum; if b != ["ab", "abc", "abcd"] { return 1; } b[0][0] = "X"; if !(a[0] == "ab" && b[1] == "abc") { return 2; } m = [mint99(1), mint99(2), mint99(3)]; n = m.cumsum; if !(n[0] == mint99(1) && n[1] == mint99(3) && n[2] == mint99(6) && m[1] == mint99(2)) { return 3; } return 0; }
+--- exit 0
+
+=== s250-3
+--- run noeol
+def main() { a: [int] = []; if a.unique().len != 0 { return 1; } if [7, 7, 7].unique() != [7] { return 2; } if [3, 1, 2].unique() != [3, 1, 2] { return 3; } a = [3, 1, 3, 2, 1]; if a.unique() != [3, 1, 2] { return 4; } if a.unique().sorted() != [1, 2, 3] { return 5; } if a != [3, 1, 3, 2, 1] { return 6; } return 0; }
+--- exit 0
+
+=== s250-4
+--- run noeol
+def main() { a = ["bb", "aa", "bb"]; b = a.unique(); b[0][0] = "X"; if !(a[0] == "bb" && b[0] == "Xb" && b[1] == "aa") { return 1; } p = [(1, 2), (2, 1), (1, 2)]; q = p.unique(); if !(q.len == 2 && q[0] == (1, 2) && q[1] == (2, 1)) { return 2; } return 0; }
+--- exit 0
+
+=== s244-1
+# step 244: 強制フォールバック、部分区間、重複、境界長。
+--- run noeol
+def main() { a = [99, 8, 3, 8, 1, 7, 2, 6, 4, 5, 0, 9, 3, 8, 1, 77]; a.sort_intro(1, 15, 0); if a != [99, 0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 8, 8, 8, 9, 77] { return 1; } return 0; }
+--- exit 0
+
+=== s244-2
+--- run noeol
+def main() { a = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]; a.sort(); if a != [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] { return 1; } b: [int] = []; b.sort(); return b.len; }
+--- exit 0
+
+=== s81-1
+# step 81: 安全添え字 a?[i][j]。単独は bool、比較では範囲外が
+# 比較全体を偽にする。step 78 でエラーだった if の形が通る回帰
+--- run noeol
+def main() { a = [10, 20]; r = 0; if a?[0] == 10: r = 42; return r; }
+--- exit 42
+
+=== s81-2
+--- run noeol
+def main() { a = [1, 2]; if (a?[2]) { return 1; } if (a?[1]) { return 42; } return 0; }
+--- exit 42
+
+=== s81-3
+--- run noeol
+def main() { a = [1]; if (a?[5] != 1) { return 1; } if (a?[0] != 2) { return 42; } return 0; }
+--- exit 42
+
+=== s81-4
+--- run noeol
+def main() { a = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]; if (a?[1][0][1] == 6) { return 42; } return 0; }
+--- exit 42
+
+=== s81-5
+--- run noeol
+def main() { a = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]; if (a?[1][2][0] == 7) { return 1; } if (a?[0][1][5] == 4) { return 1; } return 42; }
+--- exit 42
+
+=== s81-6
+--- run noeol
+def main() { a = [1]; if (a?[-1] == 1) { return 1; } return 42; }
+--- exit 42
+
+=== s81-7
+--- run noeol
+def main() { s = "abc"; if (s?[1]) { return 42; } return 0; }
+--- exit 42
+
+=== s81-8
+--- run noeol
+def main() { s = "abc"; if (s?[3] == "x") { return 1; } if (s?[-1] == "x") { return 1; } return 42; }
+--- exit 42
+
+=== s81-9
+--- run noeol
+def main() { g = ["ab", "cd"]; c = g[{0, 1}]; if (g?[{1, 0}] && g?[{0, 1}]) { return 42; } return 0; }
+--- exit 42
+
+=== s81-10
+--- run noeol
+def main() { g = ["ab", "cd"]; if (g?[{0, 2}] == "x") { return 1; } if (g?[{2, 0}] == "x") { return 1; } return 42; }
+--- exit 42
+
+=== s81-11
+--- run noeol
+def main() { a = [5]; if (5 == a?[0] && 6 == a?[1]) { return 1; } return 42; }
+--- exit 42
+
+=== s81-12
+--- run noeol
+cnt = 0; def idx() -> int { cnt = cnt + 1; return 5; } def main() { a = [1, 2]; r = 0; if (a?[idx()] == 1) { r = 1; } return cnt * 10 + r; }
+--- exit 10
+
+=== s81-13
+--- run noeol
+def main() { a = [10, 20]; if (a?[1] > 15 && a?[1] >= 20) { return 42; } return 0; }
+--- exit 42
+
+=== s81-14
+--- run noeol
+def main() { a = [10, 20]; if (a?[5] > 1) { return 1; } if (a?[5] >= 0) { return 1; } return 42; }
+--- exit 42
+
+=== s85-1
+# step 85: スライス。対象と境界は1回だけ評価される
+--- run noeol
+cnt = 0; def lo() -> int { cnt = cnt + 1; return 1; } def hi() -> int { cnt = cnt + 10; return 4; } def tgt() -> str { cnt = cnt + 100; return "abcdef"; } def main() { s = tgt()[lo():hi()]; if (s == "bcd") { return cnt; } return 0; }
+--- exit 111
+
+=== s85-2
+# step 85: 入れ子ループの中のスライス（step 82 の教訓の回帰）
+--- run noeol
+def main() { n = 0; i = 0; while (i < 3) { j = 0; while (j < 3) { n = n + "abcdef"[i:j + 3].len; j = j + 1; } i = i + 1; } return n; }
+--- exit 27
+
+=== s85-3
+# step 85: 注釈つき引数へのスライスと、期待型で対象の型を採る形
+--- run noeol
+def f(s: str) -> str { return s[1:3]; } def main() { if (f("hello") == "el") { return 42; } return 0; }
+--- exit 42
+
+=== s85-4
+--- run noeol
+def f(a) -> int { r: [int] = a[1:3]; return r.len; } def main() { return f([10, 20, 30, 40]) + 40; }
+--- exit 42
+
+=== s85-5
+# step 85: スライスの評価順は対象→下限→上限（Luna レビューの回帰）
+--- run noeol
+log = ""; def tgt() -> str { log = log + "T"; return "abcdef"; } def lo2() -> int { log = log + "L"; return 1; } def hi2() -> int { log = log + "H"; return 4; } def main() { s = tgt()[lo2():hi2()]; if (log == "TLH" && s == "bcd") { return 42; } return 0; }
+--- exit 42
+
 === s65-1
 # step 65: append の対象はスロットを持つ場所だけ。一時値は書き戻せない
 --- error noeol
@@ -404,4 +554,1162 @@ def main() { a = [1, 2]; print(a.sum(0, 1)); return 0; }
 class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [Node]) { self.values = v; self.children = c; } } def unknown_mut(x) { x.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [])]); print(root.children[0].values.sum(0..2)); unknown_mut(root); return 0; }
 --- message
 型が分からない値にフィールド`children`は使えません
+
+=== s156-9
+# step 156: 分解代入。Pos2 / Pos3 は静的に、配列は実行時に長さを
+# 検査して要素を対象へ配る。対象は括弧グループで任意の深さに
+# 入れ子にでき、`_` は捨て専用。分解対象の式は1回だけ評価される
+--- run
+calls = 0
+def get_edge():
+    calls = calls + 1
+    <- (7, 8, 9)
+edge = [(1, 2, 3), (4, 5, 6)]
+c, u, v = edge[1]
+<< c
+<< u
+<< v
+def main():
+    c2, u2, v2 = get_edge()
+    << c2
+    << u2
+    << v2
+    << calls
+
+--- out
+4
+5
+6
+7
+8
+9
+1
+
+=== s156-10
+--- run
+def main() { a, b = (3, 4); print(a); print(b); p = (5, 6); x, y = p; print(x); print(y); q = (7, 8, 9); i, j, k = q; print(i); print(j); print(k); return 0; }
+--- out
+3
+4
+5
+6
+7
+8
+9
+
+=== s156-11
+--- run
+def main() { a, b = [10, 20]; print(a); print(b); arr = [30, 40]; x, y = arr; print(x); print(y); return 0; }
+--- out
+10
+20
+30
+40
+
+=== s156-12
+--- run
+def main() { ps = [{1, 2}, {3, 4}]; x, y = ps[1]; print(x); print(y); return 0; }
+--- out
+3
+4
+
+=== s156-13
+--- run
+def main() { a, (b, c) = 1, (2, 3); print(a); print(b); print(c); return 0; }
+--- out
+1
+2
+3
+
+=== s156-14
+--- run
+def main() { m = [[1, 2], [3, 4]]; (d, e), (f, g) = m; print(d); print(e); print(f); print(g); return 0; }
+--- out
+1
+2
+3
+4
+
+=== s156-15
+--- run
+def main() { deep = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]; ((h, i), (j, k)), _ = deep; print(h); print(i); print(j); print(k); return 0; }
+--- out
+1
+2
+3
+4
+
+=== s156-16
+--- run
+def main() { p = (11, 12); (s, t) = p; print(s); print(t); return 0; }
+--- out
+11
+12
+
+=== s156-17
+--- run
+def main() { u, _ = (21, 22); print(u); _, _, w = (31, 32, 33); print(w); return 0; }
+--- out
+21
+33
+
+=== s156-18
+--- run
+def main() { xs = [7, 8]; xs[0], xs[1] = (9, 10); print(xs[0]); print(xs[1]); return 0; }
+--- out
+9
+10
+
+=== s156-19
+--- run
+ga, gb = (1, 2)
+<< ga
+<< gb
+
+--- out
+1
+2
+
+=== s156-20
+--- run
+def main() { m = [[1, 2], [3, 4]]; total = 0; old = [9, 9]; for i in 0..100 { (a, b), (c, d) = m; total = total + a + b + c + d; old, (e, f) = [7, 7], m[i % 2]; total = total + old[0] + e + f; } print(total); return 0; }
+--- out
+2200
+
+=== s156-21
+--- runtime-error noeol
+def main() { a = 100; b = 200; a, b = [1, 2, 3]; print(a); return 0; }
+--- message
+分解代入の個数が一致しません
+
+=== s156-22
+--- runtime-error noeol
+def main() { a, b, c = [1, 2]; return 0; }
+--- message
+分解代入の個数が一致しません
+
+=== s156-23
+--- runtime-error noeol
+def main() { x, (y, z) = [9, 9], [5]; return 0; }
+--- message
+分解代入の個数が一致しません
+
+=== s156-24
+# step 156 (Luna レビュー裁定): `_` の繰り返しは正常系。単独代入で
+# 定義した `_` は通常の変数で、複数代入の捨て葉に上書きされない
+--- run
+def main() { _, _ = 1, 2; p = (7, 8); (a, _) = p; print(a); return 0; }
+--- out
+7
+
+=== s156-25
+--- run
+def main() { _ = 5; _, x = 1, 2; print(_); print(x); return 0; }
+--- out
+5
+2
+
+=== s158-1
+# step 158: 異なるタプル型の配列を2つソートしても実体化シンボルが
+# 衝突しないこと（修正前はどちらも array$unknown.sort になって
+# アセンブルが重複定義で失敗した。Library Checker 検証で発見）。
+# 入れ子タプルの鏡像形と、要素数の違うタプルキー Dict の同居も見る
+--- run
+def main() { a: [(int, int, int)] = [(2, 1, 0), (1, 5, 0)]; b: [(int, int, int, int, int)] = [(2, 1, 0, 0, 0), (1, 5, 0, 0, 0)]; a.sort(); b.sort(); print(a[0][0]); print(b[0][0]); return 0; }
+--- out
+1
+1
+
+=== s158-2
+--- run
+def main() { c: [((int, int), int)] = [((2, 1), 0), ((1, 5), 0)]; d: [(int, (int, int))] = [(2, (1, 0)), (1, (5, 0))]; c.sort(); d.sort(); print(c[0][0][0]); print(d[0][0]); e: Dict<(int, int), int> = {(1, 2): 10}; f: Dict<(int, int, int), int> = {(1, 2, 3): 20}; print(e[(1, 2)] + f[(1, 2, 3)]); return 0; }
+--- out
+1
+1
+30
+
+=== s158-3
+# step 158 追加修正（Luna レビュー）: クラス型ラベルに型種接頭辞
+# class$ を付け、型種をまたいでも単射にした。class tuple_0 の
+# 解放ヘルパ __rt_spell_free_class$tuple_0 とタプル型の解放ヘルパ
+# __rt_spell_free_tuple_0 が衝突しないこと（修正前は重複定義で
+# アセンブル失敗）。atuple_0 と配列内タプルのコピー・解放も同様
+--- run
+class tuple_0 { x: int; def __init__(self, x: int) { self.x = x; } } def make() -> (int, int) { return (1, 2); } def main() { i = 0; while (i < 3) { a = tuple_0(i); t = make(); print(a.x + t[0]); i = i + 1; } return 0; }
+--- out
+1
+2
+3
+
+=== s158-4
+--- run
+class atuple_0 { x: int; def __init__(self, x: int) { self.x = x; } } def main() { i = 0; while (i < 3) { a = atuple_0(i); ts = [(i, i + 1), (i + 2, i + 3)]; us = ts; print(a.x + us[1][0]); i = i + 1; } return 0; }
+--- out
+2
+4
+6
+
+=== s158-5
+# 宣言可能な小文字クラス名（tuple / var / addr / void / char /
+# unknown のジェネリッククラス）が、タプル sort・配列 sort・
+# 関数型の実体化と同居しても衝突しないこと。fn / class は
+# キーワード、array / int / str / bool は prelude 定義済みで
+# 宣言自体が弾かれる
+--- run
+class tuple<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class var<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class addr<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class void<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class char<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class unknown<U> { v: U; def __init__(self, v: U) { self.v = v; } def get(self) -> U { return self.v; } } class Box<U> { x: U; def __init__(self, x: U) { self.x = x; } def get(self) -> U { return self.x; } } def main() { print(tuple(1).get() + var(2).get() + addr(3).get() + void(4).get() + char(5).get() + unknown(6).get()); print(Box(tuple(10)).get().get() + Box(var(20)).get().get() + Box(addr(30)).get().get()); a = [(2, "b"), (1, "a"), (2, "a")]; a.sort(); print(a[0][0] + a[1][0] + a[2][0]); b = [3, 1, 2]; b.sort(); print(b[0] + b[1] + b[2]); g: Box<fn(int) -> int> = Box((x: int) -> int => x + 200); print(g.get()(2)); return 0; }
+--- out
+21
+60
+5
+6
+202
+
+=== s160-3
+# step 160: ループ分解の葉は単独ループ変数と同じ借用。要素経由の
+# 書き換えは即座に届き、葉への代入（再束縛・複合代入）は本体の
+# 末尾と break / continue の直前に再構成して書き戻す。append /
+# 矢印で伸ばすだけの形は単独形と同じく書き戻されない
+--- run
+grid = [[1, 2], [3, 4]]
+i, row @ grid.enum:
+    row[0] = 99
+    << grid[0][0]
+<< grid
+grid2 = [[1, 2], [3, 4]]
+i, row @ grid2.enum:
+    row = [7, 7]
+    << grid2[0][0]
+    !
+<< grid2
+grid3 = [[1], [2]]
+i, row @ grid3.enum:
+    row += [5]
+<< grid3
+grid4 = [[1], [2]]
+i, row @ grid4.enum:
+    row.append(9)
+<< grid4
+grid5 = [[1], [2]]
+i, row @ grid5.enum:
+    row <- 9
+<< grid5
+
+--- out
+99
+99
+99 2 99 4
+1
+7 7 3 4
+1 5 2 5
+1 2
+1 2
+
+=== s160-4
+--- run
+edge = [(5, 1), (7, 3)]
+c, u @ edge:
+    c += 100
+    u *= 2
+<< edge
+pts = [{1, 2}, {3, 4}]
+x, y @ pts:
+    x = 99
+<< pts
+rows = [[1, 2], [3, 4]]
+a, b @ rows:
+    a = 99
+<< rows
+pairs = [(1, 2), (3, 4)]
+(a, b) @ pairs:
+    a, b = b, a
+<< pairs
+
+--- out
+(105, 2) (107, 6)
+99 2 99 4
+99 2 99 4
+(2, 1) (4, 3)
+
+=== s160-5
+--- run
+data = [(1, ([10, 20], 5)), (2, ([30, 40], 6))]
+a, (row, n) @ data:
+    row[0] = 99
+    n = 0
+<< data
+grid = [[1, 2], [3, 4]]
+i, row @ grid.enum:
+    j, x @ row.enum:
+        x = 99
+<< grid
+pairs = [([1], [2]), ([3], [4])]
+row, row @ pairs:
+    row = [9]
+<< pairs
+pairs2 = [(1, 10), (2, 20)]
+_, n @ pairs2:
+    n = 99
+<< pairs2
+
+--- out
+(1, (99 20, 0)) (2, (99 40, 0))
+99 99 99 99
+(1, 9) (3, 9)
+(1, 99) (2, 99)
+
+=== s160-6
+--- run
+a = [1, 2, 3, 4]
+i, x @ a.enum:
+    x = x * 10
+    if i == 1:
+        ^
+    if i == 2:
+        !
+    x = 0
+<< a
+b = [1, 2]
+i, x @ b.enum:
+    x += 100
+else:
+    << "done"
+<< b
+ss = ["abc", "def"]
+i, s @ ss.enum:
+    s = "zz"
+<< ss
+s2 = "abc"
+i, c @ s2.enum:
+    c = "z"
+<< s2
+
+--- out
+0 20 30 4
+done
+101 102
+zz zz
+zzz
+
+=== s160-7
+# 内包表記の葉は要素のスナップショットの成分を借りるため、要素
+# 経由の書き換えは単独変数形と同じく元の容器へは届かない
+--- run
+grid = [[1, 2], [3, 4]]
+ys = [row[0] = 99 for i, row in grid.enum]
+<< grid
+<< ys
+
+--- out
+1 2 3 4
+99 99
+
+=== s160-8
+# step 160 Luna レビュー P2: 借用葉を return しても、返却境界で値が
+# コピーされるため、元の容器が解放された後に確保を挟んでも
+# ダングリングしない（enum 経由・通常分解の両方）
+--- run
+def pick_enum() -> [int]:
+    grid = [[11, 22], [33, 44]]
+    i, row @ grid.enum:
+        if i == 1:
+            return row
+    return [0]
+def pick_plain() -> [int]:
+    pairs = [(1, [55, 66]), (2, [77, 88])]
+    n, row @ pairs:
+        if n == 2:
+            return row
+    return [0]
+a = pick_enum()
+b = pick_plain()
+s = 0
+k @ 0..100000:
+    tmp = [k, k + 1, k + 2]
+    s += tmp[0]
+<< a
+<< b
+<< s > 0
+
+--- out
+33 44
+77 88
+true
+
+=== s160-9
+# 借用葉のコンテナ保存とラムダ捕捉もスナップショットで、保存後に
+# 元の容器を書き換えて確保を挟んでも値は保たれる
+--- run
+grid = [[1, 2], [3, 4]]
+saved = []
+i, row @ grid.enum:
+    saved <- row
+grid[0][0] = 99
+grid[1] = [7, 7]
+s = 0
+k @ 0..100000:
+    tmp = [k, k + 1, k + 2]
+    s += tmp[0]
+<< saved
+<< s > 0
+grid2 = [[5, 6], [7, 8]]
+fs = []
+i, row @ grid2.enum:
+    fs.append(() -> int => row[0] + row[1])
+grid2[0][0] = 100
+<< fs[0]() fs[1]()
+
+--- out
+1 2 3 4
+true
+11 15
+
+=== s65-2
+# step 65: append の基本（連結と同じ見た目で、長さが伸びる）
+--- run
+def main() { a = [1, 2, 3]; a.append(4); a.append(5); print(a); print(a.len); return 0; }
+--- out
+1 2 3 4 5
+5
+
+=== s75-1
+# step 75: 個数形の n 次元化（未束縛の基底名なら角括弧の並びは全て個数）
+--- run
+def main():
+    >> h, w, a[h][w]
+    print(a.len)
+    print(a[0])
+    print(a[1])
+    print(a[1][2])
+    return 0
+
+--- stdin
+2 3
+1 2 3 4 5 6
+--- out
+2
+1 2 3
+4 5 6
+6
+
+=== s75-2
+--- run
+def main():
+    >> n, a[n][n]
+    print(a[0][0])
+    print(a[2][2])
+    print(a[0])
+    print(a[2])
+    return 0
+
+--- stdin
+3
+1 2 3 4 5 6 7 8 9
+--- out
+1
+9
+1 2 3
+7 8 9
+
+=== s75-3
+--- run
+def main():
+    >> a[2][3][4]
+    print(a.len)
+    print(a[0].len)
+    print(a[0][0].len)
+    s = 0
+    for x in a:
+        for y in x:
+            for z in y:
+                s = s + z
+    print(s)
+    print(a[1][2][3])
+    return 0
+
+--- stdin
+1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24
+--- out
+2
+3
+4
+300
+24
+
+=== s75-4
+# step 75: 小配列は枠ごとに作られる（行同士で共有しない）
+--- run
+def main():
+    >> a[2][2]
+    a[0][0] = 99
+    print(a[0])
+    print(a[1])
+    return 0
+
+--- stdin
+1 2 3 4
+--- out
+99 2
+3 4
+
+=== s75-5
+# step 75: >>> の二次元（文字列）
+--- run
+def main():
+    >> h, w
+    >>> s[h][w]
+    print(s[0])
+    print(s[1][1])
+    return 0
+
+--- stdin
+2 2
+aa bb cc dd
+--- out
+aa bb
+dd
+
+=== s75-6
+# step 75: 束縛済みの二次元配列への >> a[1][2] は従来どおり1要素読み
+--- run
+def main() { a = [[0, 0, 0], [0, 0, 0]]; >> a[1][2]; print(a[1][2]); print(a[0]); print(a[1]); return 0; }
+--- stdin
+7
+--- out
+7
+0 0 0
+0 0 7
+
+=== s75-7
+# step 75: 次元 0（何も読まず、空の方向ができるだけ）
+--- run
+def main():
+    >> a[0][3]
+    print(a.len)
+    >> b[3][0]
+    print(b.len)
+    print(b[0].len)
+    print(b[2].len)
+    return 0
+
+--- out
+0
+3
+0
+0
+
+=== s75-8
+# step 75: 個数式はそれぞれ1回だけ評価される（副作用つき関数で数える）
+--- run
+def nxt() -> int { print(777); return 2; }
+def main() {
+    >> a[nxt()][nxt()];
+    print(a.len);
+    print(a[1][1]);
+    return 0;
+}
+
+--- stdin
+1 2 3 4
+--- out
+777
+777
+2
+4
+
+=== s75-9
+# step 75: 個数式は左から順に評価される（返す個数が違う関数で順序を区別する）
+--- run
+def f() -> int { print(111); return 2; }
+def g() -> int { print(222); return 3; }
+def main() {
+    >> a[f()][g()];
+    print(a.len);
+    print(a[0].len);
+    print(a[1][2]);
+    return 0;
+}
+
+--- stdin
+1 2 3 4 5 6
+--- out
+111
+222
+2
+3
+6
+
+=== s75-10
+# step 75: 角括弧の継続は同じ行だけ（次の行の `[` を個数として飲み込まない）
+--- run
+def main() {
+    >> a[2]
+    [5]
+    print(a.len);
+    print(a);
+    return 0;
+}
+
+--- stdin
+10 20
+--- out
+2
+10 20
+
+=== s81-27
+# step 81: 利用者のグリッド BFS の形。隣接マスの判定を安全添え字
+# （dist?[np] == -1 の値比較と、s?[np] の単独 bool 形）だけで行い、
+# 盤外の隣接は範囲チェックが弾く。最短路は 8。壁つきグリッドでの
+# s?[np] == "." の値比較つきの形は、s[i] が1文字 str を返すように
+# なる後続 step で追加する
+--- run
+
+def main() {
+    >> h, w
+    >>> s[h]
+    row0 = [-1] * w
+    dist = [row0]
+    i = 1
+    while i < h:
+        dist.append([-1] * w)
+        i += 1
+    q = Deque(Pos2)
+    start = {0, 0}
+    goal = {w - 1, h - 1}
+    dist[start] = 0
+    q <- start
+    dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}]
+    while q:
+        p <- q
+        for d in dirs:
+            np = p + d
+            if dist?[np] == -1 && s?[np]:
+                dist[np] = dist[p] + 1
+                q <- np
+    print(dist[goal])
+    return 0
+}
+
+--- stdin
+5 5
+.....
+.....
+.....
+.....
+.....
+--- out
+8
+
+=== s81-28
+# step 81: 単独形（bool）と多段の比較、!= で範囲外が偽になること
+--- run
+def main() { a = [[1, 2], [3, 4]]; print(a?[0][1]); print(a?[2][0]); print(a?[1][1] == 4); print(a?[1][2] == 4); print(a?[0][0] != 9); print(a?[9][0] != 9); return 0; }
+--- out
+true
+false
+true
+false
+true
+false
+
+=== s81-29
+# step 81: [str] への Pos 安全添え字と、str 対象の安全添え字。
+# str の要素の値そのもの（int か str か）は固定せず、範囲チェックの
+# bool 形と、範囲外で比較が false になる形だけで確認する
+--- run
+def main() { g = ["ab", "cd"]; print(g?[{0, 0}]); print(g?[{1, 1}]); print(g?[{1, 2}]); print(g?[{2, 0}]); s = "xyz"; print(s?[2]); print(s?[-1]); print(s?[1] == s[1]); print(s?[3] == s[0]); return 0; }
+--- out
+true
+true
+false
+false
+true
+false
+true
+false
+
+=== s85-21
+# step 85: スライスと文字列メソッド第1弾の出力
+--- run
+def main() { s = "hello world"; print(s[0:5]); print(s[6:]); print(s[-5:]); print(s[3:2].len); a = [10, 20, 30, 40]; print(a[1:3]); print(a[-2:]); print(s.find("o")); print(s.find("zz")); print("a,b,,c".split(",")); print("-".join(["a", "b", "c"])); print("  -42abc".to_int()); print("x".starts_with("")); print("x".ends_with("y")); return 0; }
+--- out
+hello
+world
+world
+0
+20 30
+30 40
+4
+-1
+a b  c
+a-b-c
+-42
+true
+false
+
+=== s220-1
+--- run
+order = 0;
+def source() -> [int] { order = order * 10 + 1; return [11, 22, 33]; }
+def lo() -> int { order = order * 10 + 2; return -2; }
+def hi() -> int { order = order * 10 + 3; return 100; }
+def main() {
+    part = source()[lo():hi()];
+    print(order, part[0], part[1]);
+    a = [11, 22, 33];
+    b = a[:];
+    b[0] = 7;
+    a[1] = 8;
+    b.append(44);
+    print(a.len, a[0], b.len, b[1], b[3]);
+    e: [int] = [];
+    x = e[:];
+    y = a[3:1];
+    print(x.len, y.len, a[100:].len);
+    x.append(9);
+    y.append(10);
+    print(e.len, x[0], y[0]);
+    direct = a.__slice__(-1, 1);
+    print(direct[0], direct[1]);
+    nested = [[4], [5]];
+    ns = nested[:1];
+    ns[0][0] = 6;
+    print(nested[0][0], ns[0][0]);
+}
+--- out
+123 22 33
+3 11 4 22 44
+0 0 0
+0 9 10
+33 11
+4 6
+
+=== s220-3
+--- runtime-error noeol
+def main() { a = [1, 2]; print(a.__slice__(1, 3)); }
+--- message
+添え字が範囲外
+
+=== s164-7
+# step 164: キャッシュ付き区間和 a.sum(l..r)。半開区間で、範囲の
+# 正規化はスライスと同じ規約（負数は末尾から、[0, 長さ] へ丸め、
+# 逆転・空は 0）。終端を含む ..= と Range 値の形も使える。
+# 引数なし sum() は従来どおり
+--- run
+def main() { a = [1, 2, 3, 4]; print(a.sum(1..3)); print(a.sum()); print(a.sum(0..4)); print(a.sum(-2..4)); print(a.sum(0..99)); print(a.sum(3..1)); print(a.sum(2..2)); print(a.sum(1..=2)); print(a.sum(-2..=-1)); r = 1..3; print(a.sum(r)); print(a.sum(r.rev())); e: [int] = []; print(e.sum(0..0)); print(e.sum(-5..5)); e.append(7); print(e.sum(0..1)); return 0; }
+--- out
+5
+10
+10
+7
+10
+0
+0
+5
+7
+5
+0
+0
+0
+7
+
+=== s164-8
+# 変更経路ごとの再構築: 要素代入・複合代入・++・append・sort・
+# ループ変数の書き戻し・コピーの独立性・分解代入・連結
+--- run
+def main() { a = [1, 2, 3, 4]; print(a.sum(0..4)); a[0] = 10; print(a.sum(0..4)); a[1] += 10; print(a.sum(0..4)); a[2]++; print(a.sum(0..4)); a.append(5); print(a.sum(0..5)); a.sort(); print(a); print(a.sum(0..2)); for x in a { x += 1; } print(a.sum(0..5)); b = a; b[0] = 100; print(a.sum(0..5)); print(b.sum(0..5)); a[0], a[4] = a[4], a[0]; print(a); print(a.sum(0..5)); c = a + [100]; print(c.sum(0..6)); print(a.sum(0..5)); return 0; }
+--- out
+10
+19
+29
+30
+35
+4 4 5 10 12
+8
+40
+40
+135
+13 5 6 11 5
+40
+140
+40
+
+=== s164-9
+# 借用（rw の書き換え・成長、ro での区間和）・入れ子・フィールド・
+# Dict 要素
+--- run
+class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v; } def bump(self) { self.v[0] += 10; } } def rwmut(rw y: [int]) { y[1] = 20; y.append(9); } def rosum(ro y: [int]) -> int { return y.sum(0..y.len); } def main() { a = [1, 2, 3]; print(a.sum(0..3)); rwmut(a); print(a); print(a.sum(0..4)); print(rosum(a)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); g[0][1] = 20; print(g[0].sum(0..2)); g[1].append(5); print(g[1].sum(0..3)); h = Holder([5, 6]); print(h.v.sum(0..2)); h.bump(); print(h.v.sum(0..2)); d: Dict<str, [int]> = Dict(() -> [int] => []); d["k"] = [7, 8]; print(d["k"].sum(0..2)); d["k"].append(9); print(d["k"].sum(0..3)); return 0; }
+--- out
+6
+1 20 3 9
+33
+33
+3
+21
+12
+11
+21
+15
+24
+
+=== s164-10
+# 要素アドレスの逃避（ポインタ・rw 要素引数）と型不明の引数への
+# 逃避では、キャッシュを禁止して直接計算に倒すため古くならない
+--- run
+def setelem(rw x: int) { x = 50; } def unknown_mut(x) { x[0] = 99; } def unknown_mut2(x) { x[0][0] = 99; } def main() { a = [1, 2, 3]; print(a.sum(0..3)); p = &a[0]; *p = 10; print(a.sum(0..3)); b = [1, 2, 3]; print(b.sum(0..3)); setelem(b[1]); print(b.sum(0..3)); c = [1, 2, 3]; print(c.sum(0..3)); unknown_mut(c); print(c); print(c.sum(0..3)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); unknown_mut2(g); print(g[0].sum(0..2)); return 0; }
+--- out
+6
+15
+6
+54
+6
+99 2 3
+104
+3
+101
+
+=== s164-11
+# 入力で要素を書き換えても再構築されること（Luna レビュー P2 の
+# 実測固定）。入力対象は要素代入へ展開されるため、単独・複数対象・
+# 入れ子添字・型不明経由のいずれも要素ストアの無効化を通る。
+# 個数形は新しい配列を作るのでキャッシュは最初から無い
+--- run
+def unknown_in(x) { >> x[0]; } def main() { a = [1, 2]; print(a.sum(0..2)); >> a[0]; print(a.sum(0..2)); >> a[1], a[0]; print(a.sum(0..2)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); >> g[0][1]; print(g[0].sum(0..2)); >> n, b[n]; print(b.sum(0..3)); unknown_in(a); print(a.sum(0..2)); return 0; }
+--- stdin
+9
+8 7
+20
+3 10 20 30
+100
+--- out
+3
+11
+15
+3
+21
+60
+108
+
+=== s164-12
+# 再帰クラス（子・親ポインタで循環する形）を型不明へ渡しても、
+# 子孫の [int] のキャッシュが古くならないこと（Luna レビュー P2 の
+# 実測固定）。番兵化記述子は再帰クラスで打ち切られるが、型不明の
+# ままではフィールド・メソッド・反復・append 等が使えず、子孫の
+# 配列へ届く変更は型付きへ戻した先の要素ストアだけであり、そちらは
+# 無効化を通る
+--- run
+class Node { values: [int]; children: [Node]; parent: Node; def __init__(self, values: [int], children: [Node]) { self.values = values; self.children = children; self.parent = self; } } def unknown_pass(x) { return x; } def unknown_stash(x) { t = (x, 1); return t[0]; } def typed_mut(n: Node) { n.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [Node([5, 6], [])])]); root.children[0].parent = root; print(root.children[0].values.sum(0..2)); print(root.children[0].children[0].values.sum(0..2)); y = unknown_pass(root); typed_mut(y); print(root.children[0].values.sum(0..2)); typed_mut(unknown_stash(root)); root.children[0].children[0].values[0] = 99; print(root.children[0].children[0].values.sum(0..2)); print(root.parent.children[0].values.sum(0..2)); return 0; }
+--- out
+7
+11
+103
+105
+103
+
+=== s216-1
+# step 216: ro 配列の sorted と文字列要素の独立性（空・単要素・重複）。
+--- run
+def sorted_copy(ro items: [str]) -> [str]:
+    return items.sorted()
+def main():
+    empty: [str] = []
+    << sorted_copy(empty).len
+    original = ["ef", "ab", "cd", "ab"]
+    out = sorted_copy(original)
+    << out
+    out[0][0] = "X"
+    original[0][0] = "Y"
+    << original
+    << out
+    single = ["one"]
+    singleton = sorted_copy(single)
+    singleton[0][0] = "d"
+    << single[0] singleton[0]
+
+--- out
+0
+ab ab cd ef
+Yf ab cd ab
+Xb ab cd ef
+one dne
+
+=== s219-1
+--- run
+calls = 0
+def needle() -> int:
+    calls += 1
+    return -7
+def count_sevens(ro a: [int]) -> int:
+    return a.count(needle())
+class Key:
+    def __eq__(self, other: Key) -> bool:
+        calls += 1
+        return true
+def main():
+    a: [int] = []
+    << count_sevens(a) calls
+    a.append(-7)
+    << count_sevens(a) calls
+    a.append(4294967289)
+    a.append(-7)
+    << count_sevens(a) a.count(0) calls
+    << [Key(), Key(), Key()].count(Key()) calls
+
+--- out
+0 1
+1 2
+2 0 3
+3 6
+
+=== s175-1
+# step 175: ArrayIter のスナップショット、書き戻し、解放
+--- run
+def main() { a = [[7], [8]]; it = a.__iter__(); a[0][0] = 9; print(it.__next__()[0]); it.__set_current__([11]); print(it.arr[0][0], a[0][0], it.__next__()[0]); }
+--- out
+7
+11 9 8
+
+=== s175-2
+--- run
+def make_iter() -> ArrayIter<int> { return ArrayIter([7, 8]); } def main() { it = make_iter(); print(it.__next__(), it.__next__(), it.__has_next__()); }
+--- out
+7 8 false
+
+=== s197-1
+# step 197: 入れ子の配列は独立コピー、クラスは参照。分解と負の添え字も確認。
+--- run
+class Box {
+    n: int;
+    def __init__(self, n: int) { self.n = n; }
+}
+def make(x: int) -> ([int], (bool, inf)) {
+    return ([x, x + 1], (true, INF));
+}
+def take(t: (int, (([int], (bool, inf)), Box), (int, int))) {
+    return t;
+}
+def main() {
+    b = Box(7);
+    child = make(10);
+    t = (1, (child, b), (2, 3));
+    child[0][0] = 99;
+    u = take(t);
+    u[1][0][0][1] = 88;
+    b.n = 9;
+    a = [t; 2];
+    a[0][1][0][0][0] = 77;
+    _, mid, last = a[0];
+    print(child[0], t[1][0][0], u[1][0][0], mid[0][0], a[1][1][0][0]);
+    print(t[1][1].n, u[1][1].n, mid[0][1], last);
+    v = (make(40), 2);
+    print(v[0][0], v[-1]);
+}
+--- out
+99 11 10 11 10 88 77 11 10 11
+9 9 (true, inf) (2, 3)
+40 41 2
+
+=== s197-2
+# 型不明の添え字、関数値、Heap の比較、Dict のハッシュと等値比較。
+--- run
+def wrap(p: (int, int)) -> ((int, int), int) { return (p, 31); }
+def get(x) { return x[0][1] + x[1]; }
+def main() {
+    q = Heap<((int, int), int)>();
+    q.push(wrap((2, 11)));
+    q.push(((1, 5), 12));
+    q.push(((1, 5), 10));
+    print(q.pop(), q.pop(), q.pop());
+    f = () => wrap((6, 11));
+    print(get(f()));
+    d = {((1, 2), 3): 42};
+    print(d[((1, 2), 3)]);
+}
+--- out
+((1, 5), 10) ((1, 5), 12) ((2, 11), 31)
+42
+42
+
+=== s197-3
+# 型不明の書き込み後は、現在の成分スロットが指す値を複製する。
+--- run
+def replace(p, child) {
+    p[0] = child;
+    return 0;
+}
+def main() {
+    t = ((1, 2), 3);
+    replace(t, (6, 7));
+    u = t;
+    print(t, u);
+}
+--- out
+((6, 7), 3) ((6, 7), 3)
+
+=== s197-4
+# 左からの評価と、後続成分の副作用より前の格納。
+--- run
+trace = 0
+g = (1, 2)
+def mark(n: int) -> int {
+    trace = trace * 10 + n;
+    g = (n, n);
+    return n;
+}
+def main() {
+    t = (g, ((mark(3), mark(4)), mark(5)));
+    print(t, g, trace);
+}
+--- out
+((1, 2), ((3, 4), 5)) (5, 5) 345
+
+=== s198-1
+# step 198: 長さ・容量・NUL と、要素の独自比較を確認する。
+--- run
+def main() {
+    empty: [char] = [];
+    other_empty: [char] = [];
+    a: [char] = [255, 0, 65];
+    b: [char] = [];
+    b.append(255);
+    b.append(0);
+    b.append(65);
+    short: [char] = [255, 0];
+    print(empty == other_empty, empty == a, a == short, a == b);
+    b[2] = 66;
+    print(a.__eq__(b), a != b, a == a);
+    s = "\xff\0A";
+    t = "\xff\0B";
+    print(s == "\xff\0A", s == t, s != t);
+}
+--- out
+true false false true
+false true true
+true false true
+
+=== s198-2
+--- run
+calls = 0;
+class Parity {
+    value: int;
+    def __init__(self, value: int) { self.value = value; }
+    def __ne__(self, other: Parity) -> bool {
+        calls += 1;
+        return self.value % 2 != other.value % 2;
+    }
+}
+def main() {
+    print([Parity(1), Parity(2)] == [Parity(3), Parity(4)]);
+    print([Parity(1), Parity(2)] == [Parity(2), Parity(4)]);
+    print(calls);
+}
+--- out
+true
+false
+3
+
+=== s207-2
+# step 207: 容量を無視し、負数と上位バイトを含む全要素を比較する。
+--- run
+def memcmp() -> int { return 42; }
+def main() {
+    empty: [int] = [];
+    other_empty: [int] = [];
+    a = [-9223372036854775807 - 1, -1, 7];
+    b: [int] = [];
+    b.append(a[0]);
+    b.append(a[1]);
+    b.append(a[2]);
+    print(empty == other_empty, empty == a, a == [-1], a == b);
+    b[2] = 7 + (1 << 40);
+    print(a.__eq__(b), a != b, a == a, memcmp());
+}
+--- out
+true false false true
+false true true 42
+
+=== s209-2
+# step 209: 要素の評価回数、空配列、整数の全幅、汎用経路の評価順。
+--- run
+g = 0; def value() -> int { g = g * 10 + 1; return -5000000000; } def count() -> int { g = g * 10 + 2; return 2; } def main() { a = [value()] * (1 + 2); b = 0 * [value()]; c = [value()] * -1; d = count() * [value()]; print(a.len, a[-1], b.len, c.len, d.sum(), g); }
+--- out
+3 -5000000000 0 0 -10000000000 11112
+
+=== s221-1
+--- run
+calls = 0;
+def values() -> [int] {
+    calls += 1;
+    return [5000000000, -7000000000, 42];
+}
+def main() {
+    empty: [int] = [];
+    a = [5000000000];
+    a.append(-7000000000);
+    a.append(42);
+    print(empty.sum(), [-5000000000].sum(), [5000000000, 42].sum());
+    print(a.sum(), a[0], values().sum(), calls);
+    print([i * 2 i@4].sum());
+    print(["ab", "cd"].sum());
+}
+--- out
+0 -5000000000 5000000042
+-1999999958 5000000000 -1999999958 1
+12
+abcd
+
+=== s221-3
+--- run
+def main() { print([9223372036854775807, 1].sum(), [9223372036854775807, 1, -1].sum()); }
+--- out
+-9223372036854775808 9223372036854775807
+
+=== s221-4
+--- run
+def main() { a = [9223372036854775807, 1, -1]; b = a.cumsum; print(b); r = 0..2; print(b.sum(r)); b[0] = 2; print(b.sum(r), a[0]); }
+--- out
+9223372036854775807 -9223372036854775808 9223372036854775807
+-1
+-9223372036854775806 9223372036854775807
+
+=== s221-5
+--- run
+def main() { a = [1, 2, 3]; r = 1..3; print(a.sum(r), a.sum(r)); a[2] = 40; b: [inf] = [5000000000, 42]; print(a.sum(r), a.sum(), b.sum()); }
+--- out
+5 5
+42 43 5000000042
+
+=== s222-1
+--- run
+calls = 0;
+def values() -> [int] {
+    calls += 1;
+    return [-7, 5000000000, -1, 5000000000];
+}
+def main() {
+    a: [int] = [];
+    a.append(-5000000000);
+    print(a.max());
+    a.append(-6000000000);
+    a.append(-3);
+    print(a.max(), a.min(), a[0], a.len);
+    print(values().max(), calls);
+    print(["ab", "cd", "aa"].max());
+}
+--- out
+-5000000000
+-3 -6000000000 -5000000000 3
+5000000000 1
+cd
+
+=== s222-3
+--- runtime-error noeol
+def main() { a: [int] = []; print(a.max()); }
+--- message
+添え字が範囲外
+
+=== s222-5
+--- run
+def main() { b: [inf] = [-INF, 7, INF]; print(b.max()); }
+--- out
+inf
 

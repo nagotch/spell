@@ -152,3 +152,464 @@ def mk(x: int) -> (int, int) { return (x, x + 1); } def hijack(arr) { arr[0] = m
 --- message
 型不明の格納先へ代入できません
 
+=== s157-15
+# step 157: タプル型。`(式, ...)` は構造的なタプル、Pos リテラルは
+# `{x, y}` へ移行し、`{k: v}` は Dict リテラル。タプルは定数添え字・
+# 要素ごとの等価・辞書順・ハッシュ合成を持ち、値セマンティクスで
+# 束縛コピーされる
+--- run
+def main() { t = (10, "hi", 30); print(t[0]); print(t[1]); print(t[-1]); print(t); u: (int, str) = (1, "x"); print(u); print((42,)); return 0; }
+--- out
+10
+hi
+30
+(10, hi, 30)
+(1, x)
+(42,)
+
+=== s157-16
+--- run
+def main() { print((1, 2) == (1, 2)); print((1, 2) == (1, 3)); print((1, 2) != (1, 3)); print((1, 2) < (1, 3)); print((2, 1) > (1, 9)); print((1, 2) <= (1, 2)); print((1, 2) >= (1, 3)); return 0; }
+--- out
+true
+false
+true
+true
+true
+true
+false
+
+=== s157-17
+--- run
+def main() { edges = [(3, 1), (1, 2), (1, 1), (2, 0)]; edges.sort(); print(edges); return 0; }
+--- out
+(1, 1) (1, 2) (2, 0) (3, 1)
+
+=== s157-18
+--- run
+def main() { d: Dict<(int, int), str> = Dict(zero_str); d[(1, 2)] = "a"; d[(1, 2)] = "b"; d[(2, 1)] = "c"; print(d[(1, 2)]); print(d[(2, 1)]); print(d.len); return 0; }
+--- out
+b
+c
+2
+
+=== s157-19
+--- run
+def main() { m = {"x": 1, "y": 2}; print(m["x"] + m["y"]); m2: Dict<str, int> = {}; print(m2.len); m3 = {"a": 1, "a": 5}; print(m3["a"]); return 0; }
+--- out
+3
+0
+5
+
+=== s157-20
+--- run
+def main() { arr = [1, 2]; t1 = (arr, 5); t2 = t1; t2[0][0] = 99; print(t1[0][0]); print(arr[0]); x = t1[0]; x[0] = 7; print(t1[0][0]); print(x[0]); return 0; }
+--- out
+1
+1
+1
+7
+
+=== s157-21
+--- run
+def get() -> (int, str):
+    return (7, "seven")
+
+def main():
+    n, s = get()
+    print(n)
+    print(s)
+    (a, (b, c)) = (1, (2, 3))
+    print(a)
+    print(b)
+    print(c)
+    return 0
+
+--- out
+7
+seven
+1
+2
+3
+
+=== s157-22
+--- run
+def main() { t: [(int, int)] = [(1, 2)]; f: fn() -> (int, int) = () -> (int, int) => (3, 4); d: Dict<str, (int, int)> = Dict(() -> (int, int) => (0, 0)); d["k"] = (5, 6); print(t[0]); print(f()); print(d["k"]); return 0; }
+--- out
+(1, 2)
+(3, 4)
+(5, 6)
+
+=== s157-23
+--- run
+def main() { p = {3, 4}; print(p.x); q = p + {1, 1}; print(q); r: Pos2 = {5, 6}; print(r[0] + r[1]); s = {1, 2, 3}; print(s.z); return 0; }
+--- out
+3
+4 5
+11
+3
+
+=== s157-24
+--- run
+def main() { ts = [(1, "a"), (2, "b")]; s = 0; for t in ts { s = s + t[0]; } print(s); print(f"t={ts[1]}"); return 0; }
+--- out
+3
+t=(2, b)
+
+=== s157-25
+--- run
+def main() { a = [(9, 9); 3]; a[0] = (1, 1); print(a[1]); print(a[0]); big = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16); print(big[15]); return 0; }
+--- out
+(9, 9)
+(1, 1)
+16
+
+=== s157-26
+# step 157 修正 (Luna レビュー P2): 配列の中のタプルも値セマンティクス
+# どおり再帰的にコピー・解放されること。コピーの独立性と、unpack・
+# 多重代入の付け替えをまたいだ正しさを見る
+--- run
+def main() { a = [(1, [10, 20]), (2, [30])]; b = a; x, ys = b[0]; ys.append(99); p, zs = a[0]; print(zs.len); print(a == b); arr, m = ([(7, 8)], 3); print(arr[0][1] + m); return 0; }
+--- out
+2
+true
+11
+
+=== s157-27
+--- run
+def main() { a = [[(1, 2)], [(3, 4), (5, 6)]]; b = a; a = []; x, y = b[1][1]; print(x + y); t = ([(10, 20)], 1); u, v = t; print(u[0][0] + v); return 0; }
+--- out
+11
+11
+
+=== s162-1
+# step 162: 小型スカラタプルのインライン化。配列要素・ローカル・
+# 一時領域はワード列で持ち、関数境界・フィールド・グローバル・
+# 捕捉・入れ子では箱詰めへ落とす。既存の未初期化スロットは (0, 0)。
+--- run
+def uninit() -> (int, int) { t = t; t: (int, int) = t; return t; } def main() { print(uninit()); return 0; }
+--- out
+(0, 0)
+
+=== s162-2
+--- run
+def main() { a: [(int, int)] = [(2, 1), (1, 5), (3, 0)]; a.sort(); print(a[0]); print(a[1]); print(a[2]); v = a[1]; a[1] = (9, 9); print(v); print(a[1]); b = a; b[0] = (7, 7); print(a[0]); print(b[0]); return 0; }
+--- out
+(1, 5)
+(2, 1)
+(3, 0)
+(2, 1)
+(9, 9)
+(1, 5)
+(7, 7)
+
+=== s162-3
+--- run
+def main() { a: [(int, int)] = [(0, 0); 3]; a[2] = (4, 6); print(a[0]); print(a[2]); h = Heap<(int, int)>(); h.push((5, 1)); h.push((3, 2)); h.push((4, 3)); x, y = h.pop(); print(x); print(y); print(h.pop()); return 0; }
+--- out
+(0, 0)
+(4, 6)
+3
+2
+(4, 3)
+
+=== s162-4
+--- run
+def main() { a: [(int, int)] = [(1, 2), (3, 4)]; for e in a { print(e); } for p, q in a { print(p + q); } for i, e in a.enum { print(i); print(e); e = (7, 7); } print(a[0]); print(min((2, 1), (1, 9))); print(max((2, 1), (1, 9))); return 0; }
+--- out
+(1, 2)
+(3, 4)
+3
+7
+0
+(1, 2)
+1
+(3, 4)
+(7, 7)
+(1, 9)
+(2, 1)
+
+=== s162-5
+--- run
+class Holder { t: (int, int); def __init__(self, t: (int, int)) { self.t = t; } } def ident(t: (int, int)) -> (int, int) { return t; } g: (int, int) = (1, 2); def main() { a: [(int, int)] = [(2, 1), (1, 5)]; h = Holder(a[0]); a[0] = (9, 9); print(h.t); g = a[1]; a[1] = (8, 8); print(g); print(ident(a[0])); d: Dict<(int, int), int> = Dict(zero_int); d[(1, 2)] = 42; print(d[(1, 2)]); e: Dict<int, (int, int)> = Dict(() -> (int, int) => (0, 0)); e[1] = a[0]; a[0] = (6, 6); print(e[1]); nested = ((1, 2), 3); print(nested[0]); x = (10, 20); cap: fn() -> (int, int) = () -> (int, int) => x; x = (30, 40); print(cap()); print(x); return 0; }
+--- out
+(2, 1)
+(1, 5)
+(9, 9)
+42
+(9, 9)
+(1, 2)
+(10, 20)
+(30, 40)
+
+=== s162-9
+--- run
+def f(i: int) -> (int, int) { return (i, i + 1); } x, y = min(f(3), f(1)); print(x); print(y);
+--- out
+1
+2
+
+=== s162-10
+# 複数代入の対象が未初期化のグローバルタプルでも落ちないこと
+# （旧値退避が NULL 箱から成分コピーして segfault していた）
+--- run
+x, y = (1, 2), (3, 4); print(x); print(y); x, y = y, x; print(x); print(y); _, y = (5, 6), (7, 8); print(y); x, x = (9, 9), (10, 10); print(x);
+--- out
+(1, 2)
+(3, 4)
+(3, 4)
+(1, 2)
+(7, 8)
+(10, 10)
+
+=== s162-11
+--- run
+x, y = ((1, 2), 3); print(x); print(y); (a, b), c = ((4, 5), 6), 7; print(a); print(b); print(c);
+--- out
+(1, 2)
+3
+(4, 5)
+6
+7
+
+=== s173-12
+# step 173: タプル非ヒープ化 step 2（関数境界のインライン受け渡し）
+# 6引数インラインタプル＋4成分戻り・引数再代入の独立性・5引数メソッド（2/3/4成分、int/inf/bool）・
+# 0引数メソッド括弧なし・終了時ドロップ付き3成分戻り（奇数ワード整列）・所有インスタンス解放前のフィールド戻り
+--- run
+class Box {
+    t: (int, int);
+    def __init__(self, t: (int, int)) { self.t = t; }
+    def get_t(self) -> (int, int) { return self.t; }
+    def take5(self, a: (int, int), b: (int, int, int), c: (int, int, int, int), d: (int, bool), e: (inf, int)) -> (int, int, int, int) {
+        flag = 0;
+        if (d[1]) { flag = 1; }
+        return (a[0] + b[0] + c[0], a[1] + b[1] + c[1], b[2] + c[2] + flag, c[3] + int(e[0]) + e[1]);
+    }
+}
+def take6(a: (int, int), b: (int, int), c: (int, int), d: (int, int), e: (int, int), f: (int, int)) -> (int, int, int, int) {
+    a = (999, 999);
+    return (a[0] - 999 + b[0] + c[0], d[0] + e[0] + f[0], b[1] + c[1] + d[1], e[1] + f[1]);
+}
+def ret3_drops(x: int) -> (int, int, int) {
+    tmp = [1, 2, 3, 4, 5];
+    b = Box((x, x + 10));
+    if (x == 1) { return (b.t[0], b.t[1], tmp.sum()); }
+    return (b.get_t()[0], b.get_t()[1], tmp.len);
+}
+def ret2_field(x: int) -> (int, int) {
+    b = Box((x, x * 2));
+    return b.t;
+}
+def main() {
+    x = (1, 2);
+    r4 = take6(x, (3, 4), (5, 6), (7, 8), (9, 10), (11, 12));
+    print(x, r4);
+    bx = Box((10, 20));
+    print(bx.get_t);
+    m4 = bx.take5((1, 2), (3, 4, 5), (6, 7, 8, 9), (0, true), (INF, 1));
+    print(m4[0], m4[1], m4[2], m4[3] == 10 + int(INF));
+    print(ret3_drops(1), ret3_drops(2));
+    print(ret2_field(21));
+    return 0;
+}
+
+--- out
+(1, 2) (8, 27, 18, 22)
+(10, 20)
+10 13 14 true
+(1, 11, 15) (2, 12, 5)
+(21, 42)
+
+=== s173-13
+# step 173: クロージャ捕捉・SegTree・Heap/Deque 矢印演算子・0引数 pop/peek・memo def・&param・未注釈再帰・非インラインタプル
+--- run
+def make_closure(p: (int, int)) -> fn() -> (int, int) {
+    f: fn() -> (int, int) = () => p;
+    p = (99, 99);
+    return f;
+}
+def rec_unannot(n: int) {
+    if (n > 0) { return rec_unannot(n - 1); }
+    return (7, 8);
+}
+memo def fib_pair(p: (int, int)) -> (int, int) {
+    a, b = p;
+    if (a <= 0) { return (0, b); }
+    r = fib_pair((a - 1, b));
+    return (r[0] + 1, r[1] + a);
+}
+def addr_param(p: (int, int)) -> int {
+    q = &p;
+    return (*q)[0] + (*q)[1];
+}
+def non_inline(a: (int, str), b: (int, int, int, int, int)) -> (int, str) {
+    return (a[0] + b[4], a[1]);
+}
+def main() {
+    cf = make_closure((42, 43));
+    print(cf());
+    print(rec_unannot(5));
+    pq = Heap<(int, int)>();
+    pq <- (5, 1);
+    pq <- (2, 3);
+    pq <- (4, 2);
+    print(pq.peek);
+    p1: (int, int) = (0, 0);
+    p1 <- pq;
+    print(p1, pq.pop, pq.pop());
+    dq = Deque<(int, int)>(() => (0, 0));
+    dq <- (1, 10);
+    (2, 20) -> dq;
+    p2: (int, int) = (0, 0);
+    dq -> p2;
+    p3: (int, int) = (0, 0);
+    p3 <- dq;
+    print(p2, p3);
+    print(fib_pair((5, 100)), fib_pair((5, 100)));
+    print(addr_param((13, 29)));
+    seg = SegTree([(1, 2), (3, 4), (5, 6)], (0, 0), (a, b) => (a[0] + b[0], a[1] + b[1]));
+    print(seg.all_prod, seg.prod(0, 2));
+    print(non_inline((10, "ok"), (1, 2, 3, 4, 5)));
+    return 0;
+}
+
+--- out
+(42, 43)
+(7, 8)
+(2, 3)
+(2, 3) (4, 2) (5, 1)
+(1, 10) (2, 20)
+(5, 115) (5, 115)
+42
+(9, 12) (4, 6)
+(15, ok)
+
+=== s173-17
+# step 173 レビュー指摘回帰 I/O（P1d 前方参照関数値返し・ラムダ経由・0引数メソッド・注釈付き再帰関数参照・箱入りタプル非誤検知）
+--- run
+def show_nested(p) {
+    q: (int, int) = p[0];
+    s: str = p[1];
+    print(q, s);
+}
+def rec_ok(n: int) -> (int, int) {
+    if (n > 0) {
+        f = rec_ok;
+        return f(n - 1);
+    }
+    return (1, 2);
+}
+def main() {
+    f = get_f();
+    r: (int, int) = f(5);
+    g = () => get_f();
+    f2 = g();
+    c = Box();
+    f3 = c.get_f;
+    print(r, f2(10), f3(20), rec_ok(3));
+    show_nested(((3, 4), "ok"));
+    a = [];
+    n = a.len;
+    a.append((7, 8));
+    print(n, a[0]);
+    return 0;
+}
+def mk(x: int) -> (int, int) { return (x, x + 1); }
+def get_f() { return mk; }
+class Box {
+    def get_f(self) { return mk; }
+}
+
+--- out
+(5, 6) (10, 11) (20, 21) (1, 2)
+(3, 4) ok
+0 (7, 8)
+
+=== s178-1
+# step 178: 先行引数の値の保存、引数再代入の独立性、終了時ドロップ付き戻り
+--- run
+def take(p: (int, int), x: int) -> (int, int) { return (p[0], x); }
+def adjust(x: int, p: (int, int, int, int)) -> (int, int, int, int) {
+    p = (p[0] + x, p[1], p[2], p[3]);
+    return p;
+}
+def relay(p: (int, int, int, int)) -> (int, int, int, int) { return adjust(10, p); }
+def relay_drop(p: (int, int, int, int)) -> (int, int, int, int) {
+    a = [2, 3];
+    return adjust(a.sum(), p);
+}
+def main() {
+    p = (1, 2);
+    r = take(p, (p = (7, 8))[0]);
+    q = (1, 2, 3, 4);
+    print(r, p);
+    print(relay(q), relay_drop(q), q);
+    return 0;
+}
+
+--- out
+(1, 7) (7, 8)
+(11, 2, 3, 4) (6, 2, 3, 4) (1, 2, 3, 4)
+
+=== s174-1
+# step 174: グローバルの同時代入・引数評価順、箱が必要なアドレス取得、推移的捕捉
+--- run
+class Box<T> {
+    head: int;
+    value: T;
+    tail: int;
+    def __init__(self, v: T) { self.head = 10; self.value = v; self.tail = 20; }
+    def set(self, v: T) { self.value = v; }
+    def get(self) -> T { return self.value; }
+}
+def make(p: (int, int), i: int) -> fn() -> fn() -> int {
+    return () => () => p[0] + i;
+}
+def take(p: (int, int), n: int) -> (int, int) { return (p[0], n); }
+g = (1, 2)
+h = (3, 4)
+g, h = h, g
+print(g, h)
+print(take(g, (g = (5, 6))[0]))
+b = Box((1, 2, 3, 4))
+old = b.get()
+b.set((5, 6, 7, 8))
+print(b.head, old, b.get(), b.tail)
+f = make((40, 99), 2)
+print(f()())
+
+--- out
+(3, 4) (1, 2)
+(3, 5)
+10 (1, 2, 3, 4) (5, 6, 7, 8) 20
+42
+
+=== s174-2
+--- run
+def forward() -> int { return later[0]; }
+class B {
+    head: int;
+    value: (int, int);
+    tail: int;
+    def __init__(self) { self.head = 10; self.value = (1, 2); self.tail = 20; }
+}
+def capture() -> int:
+    t = (4, 5)
+    f = () -> int =>:
+        ptr = &t
+        t = (6, 7)
+        return (*ptr)[0] * 10 + t[0]
+    return f()
+later = (41, 42)
+g = (1, 2)
+p = &g
+g = (3, 4)
+b = B()
+q = &b.value
+b.value = (3, 4)
+print(forward(), (*p)[0], g[0], (*q)[0], b.value[0], capture())
+
+--- out
+41 1 3 1 3 46
+

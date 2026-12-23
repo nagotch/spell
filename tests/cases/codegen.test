@@ -1,3 +1,81 @@
+=== s87-1
+# step 87: 32ビットに収まらない整数リテラルがアセンブラエラーに
+# ならず使えること（代入・比較・配列要素）
+--- run noeol
+def main() { x = 2147483648; if (x == 2147483648) { return 42; } return 0; }
+--- exit 42
+
+=== s87-2
+--- run noeol
+def main() { if (9223372036854775807 - 9223372036854775806 == 1) { return 42; } return 0; }
+--- exit 42
+
+=== s87-3
+--- run noeol
+def main() { a = [3000000000, 5]; return (a[0] + a[1] - 3000000000) + 37; }
+--- exit 42
+
+=== s87-4
+# step 87: 配列リテラルは評価ごとに新しい配列になる（ループ内での
+# 再評価で前に保持した配列が化けない／関数から返しても化けない）
+--- run noeol
+def main() { first = [0]; i = 0; while (i < 2) { a = [i]; if (i == 0) { first = a; } i = i + 1; } return first[0] + 42; }
+--- exit 42
+
+=== s87-5
+--- run noeol
+def one(x: int) -> [int] { return [x]; } def main() { a = one(11); b = one(22); return a[0] + 31; }
+--- exit 42
+
+=== s87-6
+# step 87: リテラルの要素に関数呼び出しがあっても正しい（要素の
+# 評価の間、先頭ポインタをスタックに退避する形の回帰。呼び出しの
+# アラインメントは emit_call が実行時に rsp&15 で調整する）
+--- run noeol
+def f(x: int) -> int { return x * 2; } def main() { a = [f(1), f(2), f(3)]; return a[0] + a[1] + a[2] + 30; }
+--- exit 42
+
+=== s87-7
+--- run noeol
+def f(x: int) -> int { return x + 1; } def main() { b = [[f(1)], [f(2)]]; return b[0][0] + b[1][0] + 37; }
+--- exit 42
+
+=== s87-8
+# step 87: append で要素型が確定し、育てたグリッドでも安全添え字の
+# 範囲チェックと Pos 添え字の深さ判定が効く
+--- run noeol
+def main() { rows = []; rows.append([7]); if (rows[0]?[5]) { return 1; } if (rows[0]?[0]) { return 42; } return 0; }
+--- exit 42
+
+=== s87-9
+--- run noeol
+def main() { d = []; d.append([0, 0]); d.append([0, 0]); d[{1, 1}] = 42; return d[{1, 1}]; }
+--- exit 42
+
+=== s87-10
+# step 87: 複合代入・++ は代入先の添え字・オブジェクト式を1回だけ
+# 評価する（副作用つき添え字と、呼び出し結果へのフィールド代入）
+--- run noeol
+cnt = 0; def idx() -> int { cnt = cnt + 1; return cnt - 1; } def main() { a = [10, 20]; a[idx()] += 5; if (a[0] == 15 && a[1] == 20 && cnt == 1) { return 42; } return 0; }
+--- exit 42
+
+=== s87-11
+--- run noeol
+class B { v: int; def __init__(self, v: int) { self.v = v; } } boxes: [B] = []; def mk() -> B { b = B(10); boxes.append(b); return b; } def main() { mk().v += 32; return boxes[0].v; }
+--- exit 42
+
+=== s87-12
+# step 87: 矢印の pop 先（代入先になる側）は従来どおり新しい変数の
+# 定義として扱える（値側の検査を締めても壊れないこと）
+--- run noeol
+def main() { q = Deque(int); q <- 42; x <- q; return x; }
+--- exit 42
+
+=== s87-13
+--- run noeol
+def main() { q = Deque(int); q <- 7; w = 0; q -> w; return w + 35; }
+--- exit 42
+
 === s87-14
 # step 87: 名前の無いパラメータ／パラメータリスト途中の EOF は
 # コンパイラが落ちず位置つきエラーになる
@@ -33,4 +111,543 @@ append`の引数には`int`が必要です
 def main() { q = Deque(int); q <- misspelled; return 0; }
 --- message
 変数`misspelled`は定義されていません
+
+=== s179-3
+# step 179: 融合 f-string だけが参照する断片とゼロ表記もリンクできる
+--- run
+def main() { n = 0; print(f"left179:{n}:right179"); }
+--- out
+left179:0:right179
+
+=== s113-7
+# 昇格したグローバルの付け替え（ドロップ対象外のまま、付け替え時の古い値の
+# 解放だけがレジスタ経由になる）の意味論: t156 と同じ計算をグローバルで
+--- run
+dp = [100, 0, 0]
+i@3:
+    ndp = dp
+    ndp[1] = dp[1] + dp[0]
+    ndp[2] = dp[2] + dp[1]
+    dp = ndp
+print(dp[0] * 10000 + dp[1] * 100 + dp[2]);
+--- out
+1030300
+
+=== s217-5
+--- run
+def main() { print(f"{__frac_min}:{__frac_max - 1}"); }
+--- out
+-9223372036854775808:9223372036854775806
+
+=== s217-6
+--- run
+n = __char_strs.len; def main() { print(n); for c in "ab" { print(c); } }
+--- out
+0
+a
+b
+
+=== s217-7
+--- run
+n = __stdin_buf.len; def main() { print(n); print(read_int()); }
+--- stdin
+-42
+--- out
+0
+-42
+
+=== s217-8
+--- run
+def main() { for c in "ab" { print(c); } }
+--- out
+a
+b
+
+=== s217-14
+# (d) 関数値を保持して後から呼ぶ・クロージャ・Dict のファクトリ関数名渡し
+--- run
+def main() { base = 40; f = (v: int) -> int => v + base; print(f(2)); return 0; }
+--- out
+42
+
+=== s217-15
+--- run
+def main() { d: Dict<str, int> = Dict(zero_int); d["a"] = 40; d["b"] = 2; s = 0; for k in d.keys() { s = s + d[k]; } print(s); return 0; }
+--- out
+42
+
+=== s87-19
+# step 87: 32ビットに収まらない整数リテラルの値そのもの
+--- run
+def main() { print(2147483648); print(9223372036854775807); print(-2147483649); return 0; }
+--- out
+2147483648
+9223372036854775807
+-2147483649
+
+=== s87-20
+# step 87: read_int が先行空白（連続・先頭）を読み飛ばす
+--- run
+def main() { a = read_ints(2); print(a[0]); print(a[1]); return 0; }
+--- stdin
+12  34
+--- out
+12
+34
+
+=== s87-21
+--- run
+def main() { print(in); print(in); return 0; }
+--- stdin
+ 12 34
+--- out
+12
+34
+
+=== s242-1
+# step 242: 左辺の値を右辺の副作用より先に退避し、同距離では第2成分で比較する。
+--- run
+g = (0, 0);
+def right() -> (int, int) { g = (9, 9); return (0, 1); }
+def main() {
+    if g < right() { print(g); }
+    if (0, 1) <= (0, 1) || (0, 0) < (0, 0) { print(42); }
+    q = Heap<(int, int)>();
+    p = (-1, 5);
+    q.push(p);
+    p = (9, 9);
+    q.push((-1, -5));
+    q.push((0, -9));
+    print(q.peek(), q.pop(), q.pop(), q.pop(), p);
+    q.push((-2, -3));
+    print(q.pop());
+}
+--- out
+(9, 9)
+42
+(-1, -5) (-1, -5) (-1, 5) (0, -9) (9, 9)
+(-2, -3)
+
+=== s180-1
+# step 180: 条件の比較と短絡は左から一度ずつ評価する。値としての比較も確認する
+--- run
+trace = 0;
+def mark(x: int) -> int { trace = trace * 10 + x; return x; }
+def main() {
+    i = -2;
+    while (i < 1 && (i != -1 || mark(1) == 1)) { i = i + 1; }
+    if ((mark(2) < mark(3) && mark(4) <= 4) || mark(9) == 0) {
+        if (mark(5) != 5 && mark(9) == 0) { return 1; }
+    } else { return 2; }
+    a = [10];
+    if (a?[2] != 10 || frac(1, 3) >= frac(1, 2)) { return 3; }
+    print(i, trace, i == 1, i < -2);
+    return 0;
+}
+
+--- out
+1 12345 true false
+
+=== s184-1
+# step 184: 負添え字、要素格納後の区間和、バイト読み出し、インラインタプル
+--- run
+def main() {
+    i = -2;
+    a = [10, 20, 30];
+    print(a[i], a.sum(0..3));
+    a[i] += 5;
+    a[i + 1] = 40;
+    print(a[i], a.sum(0..3));
+    bytes: [char] = [128, 255];
+    bytes[i] = 250;
+    print(bytes[i], bytes[i + 1]);
+    pairs = [(1, 2), (3, 4)];
+    p = pairs[i];
+    pairs[i] = (5, 6);
+    print(p, pairs[i]);
+    return 0;
+}
+
+--- out
+20 60
+25 75
+250 255
+(1, 2) (5, 6)
+
+=== s184-2
+# 一般式の添え字では配列式から先に一度ずつ評価する
+--- run
+trace = 0;
+def base() -> [int] { trace = trace * 10 + 1; return [10, 20]; }
+def index() -> int { trace = trace * 10 + 2; return -1; }
+def main() { print(base()[index()], trace); return 0; }
+
+--- out
+20 12
+
+=== s185-2
+--- runtime-error
+def check(s: str, i: int) -> bool { return s[i] == "a"; }
+def main() { print(check("a", -2)); }
+--- message
+添え字が範囲外
+
+=== s185-3
+--- runtime-error
+def check(s: str) -> bool { return "a" != s[0]; }
+def main() { print(check("")); }
+--- message
+添え字が範囲外
+
+=== s185-5
+# 利用者からキャッシュの初期化やエントリーの差し替えを観測できる。
+--- run
+def main() { s = "abc"; print(s[0] == "a", __char_strs_ready, __char_strs.len); __char_strs[97] = "x"; print(s[0] == "a", s[0] == "x"); }
+
+--- out
+true true 256
+false true
+
+=== s185-6
+# 明示メソッド呼び出しはキャッシュやリテラルへの別名を変更できる。
+--- run
+def main() { s = "abc"; a = s[0]; a.__setitem__(0, "x"); print(s[0] == "x"); }
+
+--- out
+true
+
+=== s185-7
+--- run
+def main() { s = "abc"; a = "x"; a._chars[0] = 97; print(s[0] == "x"); }
+
+--- out
+true
+
+=== s185-8
+# 利用者定義の添字と比較、および長さ1以外のリテラルは従来の呼び出し。
+--- run
+class Fake { def __getitem__(self, i: int) -> str { return "z"; } def __eq__(self, s: str) -> bool { return true; } }
+def main() { f = Fake(); s = "abc"; print(f[99] == "z", f == "x", s[0] != "", "ab" == s[0]); }
+
+--- out
+true true true false
+
+=== s186-1
+--- run
+def sum_step186(v: int, n: int) -> int:
+    s = 0
+    i = 0
+    while i < n:
+        s = s + v % 7
+        j = 0
+        while j < 2:
+            s = s + i % 3
+            j += 1
+            continue
+        i += 1
+        continue
+    return s
+def bump_step186(rw v: int):
+    v += 1
+def main():
+    print(sum_step186(-9, 3), sum_step186(-9, 0))
+    x = 1
+    y = 1
+    z = 1
+    p = &z
+    i = 0
+    a = 0
+    b = 0
+    c = 0
+    while i < 3:
+        a = a + x % 7
+        b = b + y % 7
+        c = c + z % 7
+        x += 1
+        bump_step186(y)
+        *p = z + 1
+        i += 1
+    print(a, b, c)
+    d = 0
+    while i < 0:
+        c += x % d
+    print(c)
+--- out
+21 0
+6 6 6
+6
+
+=== s187-1
+--- run
+trace = 0;
+class Forwarder {
+    def value(self, a: int, b: int) -> int { return a * 10 + b; }
+    def forward(self, a: int, b: int) -> int { return self.value(a, b); }
+    def swapped(self, a: int, b: int) -> int { return self.value(b, a); }
+    def change(self, a: [int]) -> int { a[0] = 9; return a[0]; }
+    def copy_array(self, a: [int]) -> int { return self.change(a); }
+    def update(self, rw a: [int]) { a[0] = 8; }
+    def borrow_array(self, rw a: [int]) { self.update(a); }
+    def pair(self) -> (int, int) { return (3, 4); }
+    def tuple_result(self) -> (int, int) { return self.pair(); }
+}
+def receiver() -> Forwarder { trace = trace * 10 + 1; return Forwarder(); }
+def digit(v: int) -> int { trace = trace * 10 + v; return v; }
+def main() {
+    print(receiver().forward(digit(2), digit(3)), trace);
+    f = Forwarder();
+    a = [1];
+    print(f.swapped(2, 3), f.copy_array(a), a[0]);
+    f.borrow_array(a);
+    print(a[0], f.tuple_result());
+    q = Deque<int>();
+    q.push_back(4);
+    q.push_front(3);
+    h = Heap<int>();
+    h.push(q.pop_back());
+    h.push(q.pop_front());
+    print(h.pop(), h.pop());
+}
+--- out
+23 123
+32 9 1
+8 (3, 4)
+3 4
+
+=== s188-1
+--- run
+calls = 0
+def probe() -> int:
+    calls += 1
+    return calls
+def compare_step188(a: Pos2, b: Pos2) -> bool:
+    if a.x != b.x:
+        return a.x < b.x
+    return a.y < b.y
+def effect_step188() -> bool:
+    if probe() != 3:
+        return probe() < 3
+    return false
+def mutate_step188(a: int, b: int) -> bool:
+    if a != b:
+        a = b + 1
+        return a < b
+    return false
+def main():
+    if !compare_step188(Pos2(-5, 9), Pos2(2, 1)): return 1
+    if compare_step188(Pos2(2, 1), Pos2(-5, 9)): return 2
+    if !compare_step188(Pos2(2, 1), Pos2(2, 9)): return 3
+    if compare_step188(Pos2(2, 9), Pos2(2, 1)): return 4
+    if !effect_step188(): return 5
+    if mutate_step188(1, 2): return 6
+    print(calls)
+    return 0
+--- out
+2
+
+=== s189-1
+# step 189: 直接呼び出しと関数値呼び出しで引数レジスタの順を保つ。
+--- run
+def add189(a: int, b: int) -> int { return a + b; } def sub189(a: int, b: int, c: int, d: int, e: int, f: int) -> int { return f - a; } def main() { f = sub189; print(add189(9223372036854775807, 1), f(12, 2, 3, 4, 5, 7)); return 0; }
+--- out
+-9223372036854775808 -5
+
+=== s205-1
+# step 205: if の副作用、戻り値と、ループ脱出時のスコープ解放を確認する。
+--- run file=test_if_merge.sp
+--- out
+2 1 2 92133
+9 0
+
+=== s204-1
+# step 204: 負添え字の比較・格納、偽側、構築済み区間和キャッシュ。
+--- run
+def update(rw a: [int], i: int, v: int) {
+    if v > a[i] { a[i] = v; } else { print(99); }
+}
+def main() {
+    a = [1, 2, 3];
+    print(a.sum(0..3));
+    update(a, -1, 10);
+    print(a.sum(0..3));
+    update(a, -1, 7);
+    print(a.sum(0..3));
+}
+--- out
+6
+13
+99
+13
+
+=== s204-2
+# 比較の右側に添え字が来る形、比較相手と右辺が異なる形、[char] の隣接バイト保護。
+--- run
+def update_min(rw a: [int], i: int, v: int) {
+    if v < a[i] { a[i] = v; } else { print(88); }
+}
+def main() {
+    a = [10, 20, 30];
+    print(a.sum(0..3));
+    update_min(a, -1, 5);
+    print(a.sum(0..3));
+    update_min(a, -1, 7);
+    print(a.sum(0..3));
+    i = -2;
+    w = 42;
+    if a[i] == 20 { a[i] = w; }
+    if 10 == a[0] { a[0] = 99; }
+    print(a);
+}
+--- out
+60
+35
+88
+35
+99 42 5
+
+=== s204-3
+--- run
+def main() {
+    a: [char] = [128, 255, 130];
+    i = -3;
+    v = 250;
+    if a[i] < v { a[i] = v; }
+    if v > a[i + 1] { a[i + 1] = v; }
+    u = 129;
+    if u < a[-2] { a[-2] = u; }
+    if 130 == a[-1] { a[-1] = 200; }
+    print(a[0], a[1], a[2]);
+}
+--- out
+250 129 200
+
+=== s204-4
+# 大域配列・大域添え字・rw 添え字・負添え字そのものの格納・idx_trusted 経路。
+--- run
+ga = [5, 6, 7];
+gi = -1;
+gv = 2;
+def rw_upd(rw a: [int], rw i: int, rw v: int) {
+    if v < a[i] { a[i] = v; }
+}
+def main() {
+    if gv < ga[gi] { ga[gi] = gv; }
+    if 5 == ga[0] { ga[0] = 1; }
+    rw_upd(ga, gi, gv);
+    i = -1;
+    if i < ga[i] { ga[i] = i; }
+    print(ga);
+    b = [3, 1, 4, 2];
+    for k in 0..b.len {
+        if 3 > b[k] { b[k] = 3; }
+    }
+    print(b);
+}
+--- out
+1 6 -1
+3 3 4 3
+
+=== s204-5
+# 右辺の呼び出しで配列が伸びると、負添え字の格納先も変わる。
+--- run
+def grow(rw a: [int]) -> int { a.append(7); return 9; }
+def main() {
+    a = [1, 2];
+    i = -1;
+    if 8 > a[i] { a[i] = grow(a); }
+    print(a);
+    i = 0;
+    if 8 > a[i] { i = 1; a[i] = 6; }
+    print(a);
+    if 8 > a[i] { a[0] = 4; }
+    print(a);
+}
+--- out
+1 2 9
+1 6 9
+4 6 9
+
+=== s204-6
+--- runtime-error noeol
+def touch(rw a: [int], i: int, v: int) { if v > a[i] { a[i] = v; } } def main() { a = [1]; touch(a, -2, 9); }
+--- message
+添え字が範囲外
+
+=== s210-1
+--- run
+def bounded_step210():
+    a = 0;
+    b = 0;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 0;
+    b = 6;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 6;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 2147483646;
+    b = 2147483646;
+    for i in 1 { c = (a + b) % 2147483647; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 6;
+    while a == 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 1;
+    for i in 0 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+def change_step210(rw a: int) -> bool:
+    a = -3;
+    return true;
+def unbounded_step210():
+    a = 7;
+    b = 7;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 9223372036854775807;
+    b = 1;
+    for i in 1 { c = (a + b) % 7; a = b; b = c; }
+    print(b);
+    a = 1;
+    b = 2;
+    while b == 2 && change_step210(a) {
+        c = (a + b) % 7;
+        a = b;
+        b = c;
+    }
+    print(b);
+    a = 1;
+    b = 2;
+    for i in 2 { c = (a + b) % 7; a = b; b = c; a = -10; }
+    print(b);
+def main():
+    bounded_step210();
+    unbounded_step210();
+--- out
+0
+6
+0
+2147483645
+0
+1
+0
+6
+6
+0
+
+=== s239-1
+--- run file=test_implicit_ro.sp
+--- out
+14 13 7 66
+42 5 2
+3 30
+30 31
+4 41
+50 5 5 51
+53 51
+51 51 51 52
 

@@ -574,3 +574,533 @@ class BadStr { x: int; def __init__(self, x: int) { self.x = x; } def __lt__(sel
 --- message
 `__lt__`は`bool`を返す必要があります
 
+=== s171-32
+# step 171: `=>` 式ラムダ（0/1/複数引数、型注釈、ro 借用、戻り型注釈、
+# void 呼び出し本体、同名変数の覆い隠し、右結合の入れ子、括弧つき代入式）
+--- run
+f1 = (x: int) => x * 2
+f2 = (x: int, y: str) => y.len + x
+f3 = () => 42
+f4 = ($a: [int]) => a.sum()
+f5 = (ro a: [int]) => a.sum()
+f6 = (x: int) -> int => x * 3
+f7 = () -> [int] => []
+<< f1(21) f2(2, "abcd") f3() f4([1, 2, 3, 4]) f5([5, 6]) f6(7) f7().len
+x = 100
+sh = x => x + 1
+<< x sh(41)
+cur = x => y => x + y
+<< cur(10)(32) x
+y = 0
+sety = (v: int) => (y = v)
+<< sety(42) y
+
+--- out
+42 6 42 10 11 21 0
+100 42
+42 100
+42 42
+
+=== s171-33
+# step 171: void 本体の `=>` 式ラムダ（print・ユーザ void 関数・`-> void`）
+--- run
+def say(n: int) -> void:
+    << n
+f1 = () => print(11)
+f2 = () -> void => print(22)
+f3 = (x: int) => say(x)
+def run(cb: fn() -> void):
+    cb()
+f1()
+f2()
+f3(33)
+run(() => print(44))
+
+--- out
+11
+22
+33
+44
+
+=== s171-34
+# step 171: 期待型のある文脈（引数・注釈束縛・return・配列/タプル要素）
+# とジェネリック引数（SegTree / LazySegTree / Dict・明示注釈つき inf/mint99）
+--- run
+def apply(f: fn(int) -> int, v: int) -> int:
+    return f(v)
+def make(k: int) -> fn(int) -> int:
+    return x => x + k
+<< apply(x => x * 2, 21)
+<< make(40)(2)
+fs: [fn(int) -> int] = [x => x + 1, x => x * 2]
+<< fs[0](10) fs[1](10)
+pair: (fn(int) -> int, fn(int, int) -> int) = (x => x + 1, (x, y) => x * y)
+<< pair[0](41) pair[1](6, 7)
+seg = SegTree([3, 1, 4, 1, 5], 0, (a, b) => a + b)
+<< seg.prod(0, 5)
+seg_inf = SegTree([INF, 3, 1, 5], INF, (a: inf, b: inf) => min(a, b))
+<< seg_inf.prod(0, 4)
+act: Act<int, int> = Act(0, (a, b) => a + b, (a, b) => a + b)
+lseg = LazySegTree([3, 1, 4, 1, 5], 0, (a, b) => a + b, act)
+lseg.apply(1, 4, 10)
+<< lseg.all_prod()
+d: Dict<str, [int]> = Dict(() => [])
+d["a"].append(7)
+<< d["a"][0]
+
+--- out
+42
+42
+11 20
+42 42
+14
+1
+34
+7
+
+=== s171-35
+# step 171: スイート本体 `=>:`（代入右辺・注釈束縛・return・<-・入れ子末尾・
+# void スイート・1行形・if/else 入れ子・トップレベルのローカル変数）
+--- run
+f = (x: int, y: int) -> int =>:
+    s = 0
+    for i in x..=y:
+        s += i
+    return s
+<< f(1, 10)
+g: fn(int) -> int = x =>:
+    if x > 0:
+        return x
+    return -x
+<< g(-5) g(5)
+def make(k: int) -> fn(int) -> int:
+    return x =>:
+        t = x * k
+        return t + 1
+def make2(k: int) -> fn(int) -> int:
+    <- x =>:
+        return x + k
+<< make(4)(10) make2(40)(2)
+h = (x: int) => (y: int) =>:
+    t = x + y
+    return t
+<< h(10)(32)
+v = () -> void =>:
+    << 99
+v()
+s1 = (x: int) =>: return x + 1; << s1(41)
+
+--- out
+55
+5 5
+41 42
+42
+99
+42
+
+=== s171-36
+# step 171: 数値文脈だけの int 既定（プレースホルダ・`=>` 式・`=>:` スイート・
+# ビット演算・連鎖比較・論理演算・部分注釈・入れ子）
+--- run
+f1 = _ * 2
+f2 = _1 + _2
+f3 = x => x * 2
+f4 = (x, y) => (x & y) | (x ^ y)
+f5 = x => ~x
+f6 = x => 0 <= x < 10
+f7 = (a, b) => a > 0 && b > 0
+f8 = x => !x
+f9 = (x, y) =>:
+    if x > y:
+        return x
+    return y
+f10 = (a: [int], i) => a[i + 1]
+<< f1(21) f2(10, 32) f3(21) f4(12, 10) f5(0)
+<< f6(5) f6(10) f7(1, 2) f8(0) f9(3, 7) f10([10, 20, 30], 1)
+
+--- out
+42 42 42 14 -1
+true false true true 7 30
+
+=== s171-38
+# step 171 レビュー指摘の回帰テスト（P1・P2-2・P2-3・P2-4・P3-5(b)・P3-6 単項+・入れ子ラムダ）
+--- run
+fs: [fn() -> int] = []
+for i in [10]:
+    for i in [42]:
+        fs.append(() => i)
+<< fs[0]()
+def pick_arg(q: Deque<int>, f: fn(int) -> int) -> int:
+    return f(41)
+q = Deque()
+<< pick_arg((x: int = 1) -> q, z => z + 1) q.pop_front()
+say77 = () => print(77)
+say77()
+a = [1]
+push_a = (v: int) => (a <- v)
+push_a(42)
+<< a[1]
+def run_cb(cb: fn() -> int) -> int:
+    return cb()
+cb = () -> int =>:
+    g = (x: int) -> int =>:
+        return x + 1
+    return g(41)
+<< run_cb(cb)
+pos_fn = x => +x
+<< pos_fn(42)
+curried: fn(int) -> fn(int) -> int = x => y => x + y
+<< curried(10)(32)
+
+--- out
+42
+42 1
+77
+42
+42
+42
+42
+
+=== s172-50
+# step 172: sort_by / sorted_by（安定性・要素ごと1回評価・各キー型・プレースホルダ/=>/名前付き/オーバーロード）
+--- run
+def neg(x: int) -> int:
+    return -x
+def neg_u(x: int):
+    return -x
+a = [3, -1, 4, -1, 5, -2]
+b = a.sorted_by(abs)
+<< a
+<< b
+a.sort_by(abs)
+<< a
+ps: [(int, int)] = []
+for i in 0..40:
+    ps.append((i % 5, i))
+ps.sort_by(_[0])
+ok = true
+for i in 1..40:
+    if ps[i - 1][0] > ps[i][0]:
+        ok = false
+    if ps[i - 1][0] == ps[i][0] && ps[i - 1][1] >= ps[i][1]:
+        ok = false
+<< ok
+g_cnt = 0
+def cnt_key(x: int) -> int:
+    g_cnt += 1
+    return -x
+e0: [int] = []
+e0.sort_by(cnt_key)
+c0 = g_cnt
+e1 = [42]
+e1.sort_by(cnt_key)
+c1 = g_cnt
+e25 = [i for i in 0..25]
+e25.sort_by(cnt_key)
+c25 = g_cnt
+<< c0 c1 c25 e25[0] e25[24]
+ws = ["banana", "fig", "apple", "kiwi", "date"]
+<< ws.sorted_by(s => (s.len, s))
+pts = [Pos2(2, 1), Pos2(1, 5), Pos2(1, 3)]
+<< pts.sorted_by(p => p)
+fs = [frac(1, 2), frac(1, 3), frac(3, 4)]
+<< fs.sorted_by(x => x)
+infs: [inf] = [INF, 3, -INF, 1]
+<< infs.sorted_by(abs)
+<< [3, 1, 2].sorted_by(neg)
+<< [3, 1, 2].sorted_by(neg_u)
+
+--- out
+3 -1 4 -1 5 -2
+-1 -1 -2 3 4 5
+-1 -1 -2 3 4 5
+true
+0 1 26 24 0
+fig date kiwi apple banana
+1 3 1 5 2 1
+1/3 1/2 3/4
+1 3 inf -inf
+3 2 1
+3 2 1
+
+=== s172-51
+# step 172: sort_with / sorted_with（安定性・C++式比較・Dict書き戻し・区間和キャッシュ無効化）
+--- run
+def gt_cmp(a: int, b: int) -> bool:
+    return a > b
+qs: [(int, int)] = []
+for i in 0..40:
+    qs.append((i % 5, i))
+qs2 = qs.sorted_with((x, y) => x[0] > y[0])
+ok = true
+for i in 1..40:
+    if qs2[i - 1][0] < qs2[i][0]:
+        ok = false
+    if qs2[i - 1][0] == qs2[i][0] && qs2[i - 1][1] >= qs2[i][1]:
+        ok = false
+<< ok qs[0][0]
+nums = [3, 1, 4, 1, 5]
+<< nums.sorted_with(_1 > _2)
+nums.sort_with(gt_cmp)
+<< nums
+e0: [int] = []
+e0.sort_with(_1 < _2)
+print(e0.len, [7].sorted_with(_1 > _2)[0])
+d = {"k": [3, 1, 2]}
+d["k"].sort_by(-_)
+<< d["k"]
+d["k"].sort_with(_1 < _2)
+<< d["k"]
+a = [3, 1, 2]
+s1 = a.sum(0..2)
+a.sort_by(-_)
+s2 = a.sum(0..2)
+a.sort_with(_1 < _2)
+s3 = a.sum(0..2)
+<< s1 s2 s3
+
+--- out
+true 0
+5 4 3 1 1
+5 4 3 1 1
+0 7
+3 2 1
+1 2 3
+4 5 3
+
+=== s172-52
+# step 172: first_true / last_true（半開・閉区間・番兵・空範囲・負数・巨大範囲・INT64境界・Range変数・名前付き関数）
+--- run
+def ge5(x: int) -> bool:
+    return x >= 5
+def le5(x: int) -> bool:
+    return x <= 5
+<< first_true(0..10, _ * _ >= 50) first_true(0..=10, _ * _ >= 100)
+<< first_true(0..10, _ * _ >= 100) first_true(0..=10, _ * _ >= 101)
+<< first_true(5..5, _ >= 0) first_true(6..5, _ >= 0) first_true(6..=5, _ >= 0)
+<< first_true(-10..0, _ >= -3) first_true(-10..0, _ >= 0) first_true(-10..=0, _ >= 0)
+<< last_true(0..10, _ * _ <= 50) last_true(0..=10, _ * _ <= 100)
+<< last_true(0..10, _ < 0) last_true(5..10, _ < 5) last_true(5..=10, _ < 5)
+<< last_true(5..5, _ >= 0) last_true(6..5, _ >= 0)
+<< last_true(-10..0, _ <= -7) last_true(-10..0, _ < -10)
+<< first_true(0..10**18, x => x >= 123456789012345)
+<< last_true(-10**18..=10**18, x => x <= -987654321098765)
+M = 9223372036854775807
+<< first_true(0..=M, x => x >= M) last_true(-M..=0, x => x <= -M)
+r = 0..10
+<< first_true(r, ge5) last_true(r, le5)
+
+--- out
+8 10
+10 11
+5 5 6
+-3 0 0
+7 10
+-1 4 4
+4 5
+-7 -11
+123456789012345
+-987654321098765
+9223372036854775807 -9223372036854775807
+5 5
+
+=== s172-53
+# step 172: min_by / max_by（同点時は先頭優先・単一要素・各キー型・名前付き関数）と空配列の実行時エラー
+--- run
+def len_key(s: str) -> int:
+    return s.len
+ts = [(2, 10), (1, 20), (1, 30), (2, 40)]
+mn = ts.min_by(_[0])
+mx = ts.max_by(_[0])
+<< mn[0] mn[1] mx[0] mx[1]
+print(["aa", "b", "ccc", "d"].min_by(len_key), ["aa", "b", "ccc", "ddd"].max_by(s => s.len))
+print([42].min_by(-_), [42].max_by(-_))
+
+--- out
+1 20 2 10
+b ccc
+42 42
+
+=== s172-54
+--- runtime-error
+a: [int] = []
+<< a.min_by(_ * 2)
+--- message
+範囲外
+
+=== s172-55
+--- runtime-error
+a: [int] = []
+<< a.max_by(_ * 2)
+--- message
+範囲外
+
+=== s172-56
+# step 172: any / all / count_if / find_if（短絡評価・-1番兵・空配列・プレースホルダ/=>/名前付き）
+--- run
+sc = 0
+def check_gt3(x: int) -> bool:
+    sc += 1
+    return x > 3
+def check_lt5(x: int) -> bool:
+    sc += 1
+    return x < 5
+def is_even(x: int) -> bool:
+    return x % 2 == 0
+arr = [1, 2, 5, 6, 7]
+r1 = arr.any(check_gt3)
+c1 = sc
+sc = 0
+r2 = arr.all(check_lt5)
+c2 = sc
+sc = 0
+r3 = arr.find_if(check_gt3)
+c3 = sc
+<< r1 c1 r2 c2 r3 c3
+<< arr.any(x => x > 10) arr.all(_ > 0) arr.find_if(_ > 100) arr.count_if(is_even) arr.count_if(_ % 2 == 1)
+e: [int] = []
+<< e.any(_ > 0) e.all(_ > 0) e.count_if(_ > 0) e.find_if(_ > 0)
+
+--- out
+true 3 false 3 2 3
+false true -1 2 3
+false true 0 -1
+
+=== s172-57
+# step 172: map / filter（戻り要素型推論・連鎖・期待型[[str]]・[char]・ジェネリッククラス・SegTree合成・スイート変数・状態付きクロージャ・ro引数）
+--- run
+def dbl_str(x: int) -> str:
+    return f"v={x * 2}"
+class Box<T> {
+    xs: [T];
+    def __init__(self, xs: [T]) { self.xs = xs; }
+    def mapped(self, f: fn(T) -> int) -> [int] { return self.xs.map(f); }
+    def sorted_desc(self) -> [T] { return self.xs.sorted_with(_1 > _2); }
+    def sorted_by_k(self, k: fn(T) -> int) -> [T] { return self.xs.sorted_by(k); }
+    def filtered(self, p: fn(T) -> bool) -> [T] { return self.xs.filter(p); }
+}
+<< [1, 2, 3, 4, 5].filter(_ % 2 == 0).map(_ * 10)
+<< [1, 2, 3].map(dbl_str)
+<< [1, 2, 3].map(x => (x, x * x)).map(_[1])
+nested: [[str]] = [1, 2].map(x => [])
+nested[0].append("hi")
+<< nested[0][0] nested[1].len
+ch: [char] = [67, 65, 66]
+ch.sort_with(_1 < _2)
+<< ch.map(_ - 65)
+box = Box([3, 1, 4, 1, 5])
+<< box.sorted_desc()
+<< box.mapped(_ * 3)
+<< box.sorted_by_k(-_)
+<< box.filtered(_ >= 3)
+seg = SegTree([1, 2, 3, 4].filter(_ % 2 == 1).map(_ * 10), 0, _1 + _2)
+<< seg.prod(0, 2)
+sf = (x: int) -> int =>:
+    if x < 0:
+        return -x
+    return x
+<< [3, -1, 2].map(sf)
+def test_stateful() -> int:
+    c = 0
+    f = (x: int) =>:
+        c += 1
+        return x + c
+    r = [10, 20, 30].map(f)
+    return c * 10000000 + f(0) * 1000000 + r[0] * 10000 + r[1] * 100 + r[2]
+<< test_stateful()
+def ro_ok(ro xs: [int]) -> int:
+    b = xs.sorted_by(-_)
+    c = xs.sorted_with(_1 > _2)
+    mn = xs.min_by(-_)
+    mx = xs.max_by(-_)
+    m = xs.map(_ + 1)
+    fl = xs.filter(_ > 1)
+    if xs.any(_ == 3) && xs.all(_ > 0):
+        return b[0] + c[0] + mn + mx + m.sum() + fl.sum() + xs.count_if(_ >= 2) + xs.find_if(_ == 2)
+    return -1
+<< ro_ok([3, 1, 2])
+
+--- out
+20 40
+v=2 v=4 v=6
+1 4 9
+hi 0
+0 1 2
+5 4 3 1 1
+9 3 12 3 15
+5 4 3 1 1
+3 4 5
+40
+3 1 2
+4112233
+28
+
+=== s172-61
+# step 172 レビュー指摘の回帰 I/O テスト（P2-1 値独立性・P2-2 前方参照・P2-4 空配列・P3-5 前方参照 __lt__・P3-6 map 期待型伝播）
+--- run
+def mk_dicts() -> [Dict<str, int>]:
+    return [1, 2].map(x => {})
+def main() -> int:
+    g = [[1, 2, 3], [4], [5, 6]]
+    g.sort_by(_.len)
+    g[0][0] = 99
+    << g[0][0] g[1].len g[2].len
+    tp = [(3, [10, 20]), (1, [30]), (2, [40, 50, 60])]
+    tp.sort_with(_1[0] < _2[0])
+    tp[0][1][0] = 77
+    << tp[0][0] tp[0][1][0] tp[2][0] tp[2][1].len
+    << [3, 1, 2].sorted_with(fwd_gt)
+    << [1, 2, 3, 4].filter(fwd_even)
+    << [1, 2, 3].filter(fwd_ov)
+    << first_true(0..10, fwd_ge5) last_true(0..10, fwd_le5)
+    << [3, 1, 2].sorted_by(fwd_neg)
+    a = []
+    n = a.len
+    a.append("ok")
+    << n a[0]
+    b = []
+    c = b.map(x => x + 1)
+    b.append(10)
+    << c.len b[0]
+    << [3, 1, 2].sorted_by(x => GoodLt(x))
+    ds: [Dict<str, int>] = [1, 2].map(x => {})
+    ds[0]["k"] = 42
+    ds2 = mk_dicts()
+    ds2[1]["m"] = 7
+    fs: [fn(str) -> int] = [1, 2].map(k => (s => s.len + k))
+    infs: [inf] = [1, 2].map(x => x)
+    << ds[0]["k"] ds2[1]["m"] fs[0]("hi") fs[1]("abc") infs[0] infs[1]
+    return 0
+def fwd_gt(a: int, b: int):
+    return a > b
+def fwd_even(x: int):
+    return x % 2 == 0
+def fwd_ov(x: int):
+    return x > 1
+def fwd_ov(x: str):
+    return x.len > 1
+def fwd_ge5(x: int):
+    return x >= 5
+def fwd_le5(x: int):
+    return x <= 5
+def fwd_neg(x: int):
+    return -x
+class GoodLt {
+    x: int;
+    def __init__(self, x: int) { self.x = x; }
+    def __lt__(self, o: GoodLt) { return self.x < o.x; }
+}
+
+--- out
+99 2 3
+1 77 3 2
+3 2 1
+2 4
+2 3
+5 5
+3 2 1
+0 ok
+0 10
+1 2 3
+42 7 3 5 1 2
+

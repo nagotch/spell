@@ -66,3 +66,1206 @@ def main() { a = [1, 2, 3]; i@3: print(a[i - 6]); return 0; }
 --- message
 ループ変数が0のとき、添え字-6は長さ3の範囲外です
 
+=== s114-9
+# step 114 / step 272: 添え字の範囲外（実行時に決まる形）は実行時エラー
+--- runtime-error noeol
+def main() { print(([7] * 0)[0]); }
+--- message
+範囲外
+
+=== s114-10
+--- runtime-error noeol
+def get(a: [int], i: int) { print(a[i]); } def main() { get([1, 2, 3], 3); return 0; }
+--- message
+範囲外
+
+=== s114-11
+--- runtime-error noeol
+def get(a: [int], i: int) { print(a[i]); } def main() { get([1, 2, 3], 0 - 4); return 0; }
+--- message
+範囲外
+
+=== s114-12
+--- runtime-error noeol
+def put(rw a: [int], i: int) { a[i] = 9; } def main() { a = [1, 2, 3]; put(a, 3); return 0; }
+--- message
+範囲外
+
+=== s114-13
+--- runtime-error noeol
+def put(rw a: [int], i: int) { a[i] = 9; } def main() { a = [1, 2, 3]; put(a, 0 - 4); return 0; }
+--- message
+範囲外
+
+=== s114-14
+--- runtime-error noeol
+def get(a: [int], i: int) { print(a[i]); } def main() { a: [int] = []; get(a, 0); return 0; }
+--- message
+範囲外
+
+=== s114-15
+--- runtime-error noeol
+def get(s: str, i: int) { print(s[i]); } def main() { get("abc", 3); return 0; }
+--- message
+範囲外
+
+=== s114-16
+--- runtime-error noeol
+def get(s: str, i: int) { print(s[i]); } def main() { get("", 0); return 0; }
+--- message
+範囲外
+
+=== s238-7
+--- run
+def main() { print("abc"[-3] == "a", "c" == "abc"[2], "abc"[-1] != "c"); }
+--- out
+true true false
+
+=== s238-8
+--- runtime-error noeol
+def main() { i = 0; print(""[i] == "c"); }
+--- message
+範囲外
+
+=== s238-9
+--- runtime-error noeol
+def main() { i = -4; print("abc"[i] == "c"); }
+--- message
+範囲外
+
+=== s238-10
+--- runtime-error noeol
+def main() { i = 3; print("abc"[i] == "c"); }
+--- message
+範囲外
+
+=== s238-11
+--- run
+def main() { a: [int] = []; for i in a.len { print(a[i - 1], a[i - a.len]); } print(42); }
+--- out
+42
+
+=== s238-12
+--- run
+def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 1], a[i - a.len]); } }
+--- out
+33 11
+11 22
+22 33
+
+=== s238-13
+--- run
+def main() { a = [11, 22, 33]; for i in a.len { a[i - a.len] = a[i - 1] + 1; } print(a); }
+--- out
+34 35 36
+
+=== s238-14
+--- run
+def main() { a = [11, 22]; for i in a.len { a.append(44); print(a[i - 1], a[i - a.len]); } }
+--- out
+44 11
+11 22
+
+=== s238-15
+--- runtime-error noeol
+def main() { a = [11, 22, 33]; for i in a.len { a = [44]; print(a[i - a.len]); } }
+--- message
+範囲外
+
+=== s238-16
+--- runtime-error noeol
+def main() { a = [11, 22, 33]; for i in a.len { a = []; print(a[i - 1]); } }
+--- message
+範囲外
+
+=== s238-17
+--- runtime-error noeol
+def shrink(rw a: [int]) { a = [44]; } def main() { a = [11, 22, 33]; for i in a.len { shrink(a); print(a[i - a.len]); } }
+--- message
+範囲外
+
+=== s238-18
+--- runtime-error noeol
+def shift() -> int { return -4; } def main() { a = [11, 22, 33]; for i in a.len { print(a[i + shift()]); } }
+--- message
+範囲外
+
+=== s238-21
+# 常に範囲外の形はコンパイルエラー（error_tests 配列の step 115 分）
+# 一部だけ外れる形は実行時確認が残り、範囲外で実行時エラー。本体が
+# 単文なら端の周の範囲外はコンパイルエラーになる（test_oob_warning.py）
+--- runtime-error noeol
+def main() { a = [1, 2, 3]; i@0..a.len + 1: { x = a[i]; print(x); } return 0; }
+--- message
+範囲外
+
+=== s238-22
+# 値の確認: 負の添え字は正規化されて読める（a[-1] は末尾）
+--- run
+def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }
+--- out
+6
+
+=== s238-23
+# 値の確認: D の形（j+1 への書き込み）
+--- run
+def main() { n = 5; dp = [7] * (n + 1); ndp = dp; j@n: ndp[j + 1] = dp[j] + 1; print(ndp[5] * 10 + ndp[0]); return 0; }
+--- out
+87
+
+=== s238-24
+# 値の確認: 降順ループ
+--- run
+def main() { a = [1, 2, 3]; s = 0; i@a.len..0: s = s + a[i]; print(s); return 0; }
+--- out
+6
+
+=== s238-25
+# 値の確認: 多段添え字（外側は証明、内側は従来どおり）
+--- run
+def main() { g = [[1, 2], [3, 4]]; s = 0; i@g.len: j@g[i].len: s = s + g[i][j]; print(s); return 0; }
+--- out
+10
+
+=== s238-26
+# 空の範囲のループは本体が動かないため、範囲外の添え字があっても
+# コンパイルエラーにしない（実行もされない）
+--- run
+def main() { a = [1, 2, 3]; i@5..5: print(a[i + 100]); print(7); return 0; }
+--- out
+7
+
+=== s115-10
+# step 115 修正: アドレスが逃げた変数は、利用者呼び出しでポインタ
+# 経由に書き換えられうるため、呼び出しのたびに事実を落とす。
+# `&a` の後で作った長さの事実が、f(q) を越えて残ると範囲外読みを
+# 素通りさせてしまう（修正前は 9 の後にゴミを出して exit 0）
+--- runtime-error noeol
+def f(p) { *p = [9]; } def main() { a = [0]; q = &a; a = [1, 2, 3]; f(q); i@3: print(a[i]); return 0; }
+--- message
+範囲外
+
+=== s115-11
+# 順序違い: 事実の後でアドレスを取る形（従来から正しく落ちる）
+--- runtime-error noeol
+def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; f(q); i@3: print(a[i]); return 0; }
+--- message
+範囲外
+
+=== s115-12
+# 呼び出しが2段の場合も同じ
+--- runtime-error noeol
+def f(p) { *p = [9]; } def g(p) { f(p); } def main() { a = [0]; q = &a; a = [1, 2, 3]; g(q); i@3: print(a[i]); return 0; }
+--- message
+範囲外
+
+=== s115-13
+# rw 借用で直接渡す形（従来から正しく落ちる）
+--- runtime-error noeol
+def f(&a: [int]) { a = [9]; } def main() { a = [1, 2, 3]; f(a); i@3: print(a[i]); return 0; }
+--- message
+範囲外
+
+=== s115-14
+# int 版: 値の事実が方向の絞り込みに効く形でも、呼び出しで落とす
+--- runtime-error noeol
+def f(p) { *p = 0 - 5; } def main() { n = 0; q = &n; n = 2; f(q); a = [10, 20]; i@0..n: print(a[i]); return 0; }
+--- message
+範囲外
+
+=== s115-15
+# ループ本体の中の利用者呼び出し: 境界（a.len の原子）がエスケープ
+# した変数のものなら安定とみなさず、確認を残す（修正前はゴミ）
+--- runtime-error noeol
+def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q); s = s + a[i]; } print(s); return 0; }
+--- message
+範囲外
+
+=== s115-19
+--- run
+def main() { a = [1, 2]; x = a.append(3); s = 0; i@3: s = s + a[i]; print(s); return 0; }
+--- out
+6
+
+=== s115-20
+# step 115 修正: 要素への append は根の変数の長さを変えない。
+# 根の長さを +1 して証明に使うと範囲外読みが素通りする（修正前
+# は segfault した）
+--- runtime-error noeol
+def main() { b = [[0]]; b[0].append(9); s = 0; i@2: s = s + b[i][0]; print(s); return 0; }
+--- message
+範囲外
+
+=== s259-2
+--- run
+def work(a: [int], k: int) {
+    ?0<=k<a.len: <<a[k];
+    print(a[k] if 0 <= k < a.len else 0);
+    if 0 <= k && k < a.len && a[k] == 7 { print(1); }
+    if k < 0 || k >= a.len || a[k] == 7 { print(2); }
+}
+work([],0); work([7],-1); work([7],0); work([7],1);
+--- out
+0
+2
+0
+2
+7
+7
+1
+2
+0
+2
+
+=== s259-4
+--- run
+def work(a: [int], k: int) {
+    if 0 <= k < a.len && (true || (k = 1) == 1) { print(a[k]); }
+    if 0 <= k < a.len && !(false && (k = 1) == 1) { print(a[k]); }
+}
+work([7],0);
+--- out
+7
+7
+
+=== s259-7
+--- run
+def work(a: [int], k: int) { print(a[k]); print(a[k]); }
+def constant(a: [int]) { print(a[1]); print(a[0], a[-2]); }
+work([7],-1); constant([3,4]);
+--- out
+7
+7
+4
+3 3
+
+=== s259-8
+--- runtime-error noeol
+def work(a: [int], k: int) { print(a[k]); print(a[k]); } work([],0);
+--- message
+範囲外
+
+=== s259-9
+--- runtime-error noeol
+def work(a: [int], k: int) { print(a[k]); print(a[k]); } work([7],-2);
+--- message
+範囲外
+
+=== s259-13
+--- run
+def stop(a: [int], i: int, j: int) {
+    while true { if i+j >= a.len { !; } if i+j < 0 { return; } print(a[i+j]); !; }
+}
+def skip(a: [int], k: int) { for i in 2 { if k < 0 || k >= a.len { ^; } print(a[k]); } }
+def early(a: [int], k: int) { if k < 0 || k >= a.len { return; } print(a[k]); }
+stop([],0,0); stop([7],0,0); stop([7],9223372036854775807,1);
+skip([],0); skip([8],0); early([],0); early([9],0);
+--- out
+7
+8
+8
+9
+
+=== s259-16
+--- run
+def work(n: int) {
+    a = [7;11]; m = n+1;
+    if 0 <= n && n < 10 { print(a[m]); }
+}
+def count(a: [int]) { i = 0; while i < a.len { print(a[i]); i++; } }
+work(9); work(10); work(9223372036854775807); count([]); count([8]);
+--- out
+7
+8
+
+=== s259-17
+--- runtime-error noeol
+def work(a: [int], k: int, flag: bool) { if flag { print(a[k]); } print(a[k]); } work([],0,false);
+--- message
+範囲外
+
+=== s259-18
+--- runtime-error noeol
+def work(a: [int], k: int, flag: bool) { if flag && a[k] == 7 { print(0); } print(a[k]); } work([],0,false);
+--- message
+範囲外
+
+=== s259-19
+--- runtime-error noeol
+def work(a: [int], k: int) { if k < a.len || (k = 0) == 0 { print(a[k]); } } work([7],-2);
+--- message
+範囲外
+
+=== s259-20
+--- runtime-error noeol
+def work(a: [int], k: int) { if 0 <= k && k < a.len && (k = 1) == 1 { print(a[k]); } } work([7],0);
+--- message
+範囲外
+
+=== s259-21
+--- runtime-error noeol
+def work(a: [int], k: int) { if 0 <= k < (k = 1) { print(a[k]); } } work([7],0);
+--- message
+範囲外
+
+=== s259-22
+--- runtime-error noeol
+def shrink(rw a: [int]) { a = []; } def work(a: [int], k: int) { print(a[k]); shrink(a); print(a[k]); } work([7],0);
+--- message
+範囲外
+
+=== s259-23
+--- runtime-error noeol
+def work(a: [int], k: int) { debug(a[k]); print(a[k]); } work([],0);
+--- message
+範囲外
+
+=== s259-24
+--- runtime-error noeol
+def work(a: [int]) { i = 0; while i < a.len { print(a[i]); i = -2; ^; i++; } } work([7]);
+--- message
+範囲外
+
+=== s259-25
+--- runtime-error noeol
+def work(a: [int], k: int) { while a.len > 0 { if 0 <= k < a.len { !; } return; } print(a[k]); } work([],0);
+--- message
+範囲外
+
+=== s264-2
+--- run
+def scan(h: int) {
+    if h < 0 { return; }
+    a = [7;h]; lo = 0; hi = h;
+    for i in h { if a[i] == 7 { !; } lo++; }
+    for i in (0..h).rev { if a[i] == 7 { !; } hi--; }
+    for i in lo..hi { print(a[i]); }
+}
+scan(0); scan(1);
+--- out
+7
+
+=== s264-3
+--- runtime-error noeol
+def scan(h: int) { a = [7;h]; for i in (0..h).rev { print(a[i]); } } scan(-1);
+--- message
+範囲外
+
+=== s264-4
+--- runtime-error noeol
+def scan(h: int) { if h < 0 { return; } a = ["";h]; for i in (0..h).rev { print(a[i][0]); } } scan(1);
+--- message
+範囲外
+
+=== s264-6
+--- run
+def jumps(n: int, k: int) {
+    if k < 1 { return; }
+    a = [7;n]; b = [8;n];
+    for i in n {
+        for j in 1..=k {
+            if i+j >= n { !; }
+            if j == 2 { ^; }
+            print(a[i+j], b[i+j]);
+        }
+    }
+}
+jumps(0,1); jumps(1,9223372036854775807); jumps(3,9223372036854775807);
+--- out
+7 8
+7 8
+
+=== s264-7
+--- runtime-error noeol
+def jumps(n: int, k: int) { a = [7;n]; for i in n { for j in 1..=k { if i+j >= n { !; } print(a[i+j]); } } } jumps(2,-3);
+--- message
+範囲外
+
+=== s264-9
+--- run
+def scan(m: int) {
+    a: [(int,int)] = [];
+    for t in m { a <- (t,0); }
+    a.sort();
+    i = 0;
+    while i < m {
+        j = i;
+        while j < m && a[j][0] == a[i][0] { print(a[j][0]); j++; }
+        i = j;
+    }
+}
+scan(-1); scan(0); scan(1);
+--- out
+0
+
+=== s264-10
+--- runtime-error noeol
+def scan(m: int) { a: [int] = []; for i in m { if i == 0 { ^; } a <- i; } a.sort(); i = 0; while i < m { print(a[i]); i++; } } scan(1);
+--- message
+範囲外
+
+=== s264-11
+--- runtime-error noeol
+def clear(rw a: [int]) { a = []; } def scan(m: int) { a: [int] = []; for i in m { a <- i; } a.sort(); clear(a); i = 0; while i < m { print(a[i]); i++; } } scan(1);
+--- message
+範囲外
+
+=== s264-13
+--- run
+def work(n: int, x: int, y: int) {
+    d = DSU(n); a = [7;n];
+    if d.same(x,y) { print(a[x],a[y]); }
+    else { print(a[y],a[x]); }
+}
+work(1,-1,-1); work(1,0,0); work(2,-2,1);
+--- out
+7 7
+7 7
+7 7
+
+=== s264-14
+--- runtime-error noeol
+def work(n: int, x: int) { d = DSU(n); a = [7;n]; alias = d; alias._ps = [-1,-1]; if d.same(x,x) { print(a[x]); } } work(1,1);
+--- message
+範囲外
+
+=== s264-15
+--- runtime-error noeol
+def work(n: int, x: int) { d = DSU(n); a = [7;n]; if d.same(x,x) { print(a[x]); } } work(0,0);
+--- message
+範囲外
+
+=== s264-17
+--- run
+def work(n: int, s: str) {
+    cnt = 0;
+    for ch in s { if ch == "1" { cnt++; } }
+    a = [0]*(n+1);
+    for i in n { a[i+1] = a[i]; }
+    for i in 0..=(n-cnt) { x = a[i+cnt]+a[i]; print(x); }
+} work(0,""); work(1,"1");
+--- out
+0
+0
+
+=== s264-18
+--- runtime-error noeol
+def work(n: int, s: str) {
+    cnt = 0;
+    for ch in s { if ch == "1" { cnt++; } }
+    a = [0]*(n+1);
+    for i in n { a[i+1] = a[i]; }
+    for i in 0..=(n-cnt) { x = a[i+cnt]+a[i]; print(x); }
+} work(9223372036854775807,"");
+--- message
+範囲外
+
+=== s264-19
+--- runtime-error noeol
+def work(n: int, s: str) {
+    cnt = 0;
+    for ch in s { if ch == "1" { cnt++; } }
+    a = [0]*(n+1);
+    for i in n { a[i+1] = a[i]; }
+    for i in 0..=(n-cnt) { x = a[i+cnt]+a[i]; print(x); }
+} work(0,"111");
+--- message
+範囲外
+
+=== s260-2
+--- run
+def work(n: int, i: int) {
+    a = [8;n]; b = [4;n];
+    print(min(a[i], b[i]));
+    b[i] = abs(a[i] - b[i]);
+    print(b[-1]);
+}
+work(1,0); work(1,-1); work(2,-2);
+--- out
+4
+4
+4
+4
+4
+4
+
+=== s260-3
+--- runtime-error noeol
+def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(min(a[i], b[i])); } work(0,0);
+--- message
+範囲外
+
+=== s260-4
+--- runtime-error noeol
+def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(min(a[i], b[i])); } work(1,1);
+--- message
+範囲外
+
+=== s260-5
+--- runtime-error noeol
+def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(min(a[i], b[i])); } work(1,-2);
+--- message
+範囲外
+
+=== s260-6
+--- runtime-error noeol
+def work(n: int, use: bool) { a = [1;n]; b = [2;n]; print(use && a[0] == 1); print(b[0]); } work(0,false);
+--- message
+範囲外
+
+=== s260-7
+--- runtime-error noeol
+def work(n: int) { a = [1;n]; n--; b = [2;n]; print(min(a[0], b[0])); } work(1);
+--- message
+範囲外
+
+=== s260-8
+--- runtime-error noeol
+def shrink(rw b: [int]) -> int { b = []; return 0; }
+def work(n: int, i: int) { a = [1;n]; b = [2;n]; print(a[i] + shrink(b) + b[i]); } work(1,0);
+--- message
+範囲外
+
+=== s260-10
+--- run
+def work(n: int, i: int, j: int) {
+    a = [[2;n];n];
+    a[i][j]++;
+    return a;
+}
+print(work(1,-1,0)[0]);
+--- out
+3
+
+=== s260-11
+--- runtime-error noeol
+def shrink(rw row: [int]) -> int { row = []; return 1; }
+def work(n: int, i: int, j: int) { a = [[2;n];n]; a[i][j] += shrink(a[i]); } work(1,0,0);
+--- message
+範囲外
+
+=== s260-12
+--- runtime-error noeol
+def work(n: int, i: int) { a = [2;n]; a[i] += (a = []).len; } work(1,0);
+--- message
+範囲外
+
+=== s260-13
+--- run
+def grow(rw a: [int]) -> int { a.append(10); return 5; }
+def work(n: int, i: int) { a = [2;n]; a[i] += grow(a); print(a); } work(1,-1);
+--- out
+2 7
+
+=== s260-15
+--- run
+def work(n: int, i: int) {
+    a = [4;n]; print(chmin(a[i], 2), chmax(a[i], 1), a);
+}
+work(1,-1);
+--- out
+true false 2
+
+=== s260-16
+--- runtime-error noeol
+def shrink(rw a: [int]) -> int { a = []; return 0; }
+def work(n: int, i: int) { a = [2;n]; print(chmin(a[i], shrink(a))); } work(1,0);
+--- message
+範囲外
+
+=== s260-17
+--- run
+def shrink(rw a: [int]) -> int { a = []; return 3; }
+def work(n: int, i: int) { a = [2;n]; print(chmin(a[i], shrink(a)), a.len); } work(1,0);
+--- out
+false 0
+
+=== s260-19
+--- run
+def work() {
+    a = [4, 4];
+    for i in 2 { chmin(a[i], 2); }
+    print(a);
+}
+work();
+--- out
+2 2
+
+=== s260-21
+--- runtime-error noeol
+def work() {
+    a = [4, 4];
+    i = 0;
+    chmin(a[i], (a = []).len);
+} work();
+--- message
+範囲外
+
+=== s260-22
+# Deque の公開ファクトリを利用者関数に差し替えた場合は事実を捨てる。
+--- runtime-error noeol
+b = [2];
+def factory() -> int { b = []; return 0; }
+def size() -> int { return 1; }
+n = size(); a = [1;n]; b = [2;n]; print(a[0]);
+q = Deque(); q.factory = factory; q <- 0;
+print(b[0]);
+--- message
+範囲外
+
+=== s261-2
+--- run
+def work(n: int) {
+    m = 3; a = [4; m]; print(a[0]);
+    for pass in n {
+        b = [10, 20, 30];
+        for i in m { print(a[i-2], b[i]); }
+        a = b;
+    }
+}
+work(0); work(1); work(2);
+--- out
+4
+4
+4 10
+4 20
+4 30
+4
+4 10
+4 20
+4 30
+20 10
+30 20
+10 30
+
+=== s261-4
+--- run
+def work(n: int) {
+    a = [5; n]; b = [8; n]; print(a[1]);
+    i@2..n: print(a[i], b[i-2]);
+}
+work(2); work(3);
+--- out
+5
+5
+5 8
+
+=== s261-5
+--- runtime-error noeol
+def work(n: int) { a = [0; n]; print(a[1]); i@2..n: print(a[i]); } work(0);
+--- message
+範囲外
+
+=== s261-6
+--- runtime-error noeol
+def work(n: int) { a = [0; n]; print(a[1]); i@2..n: print(a[i]); } work(1);
+--- message
+範囲外
+
+=== s261-8
+--- run
+def work(n: int) {
+    a = read_ints(n);
+    b = [a[i] i@n];
+    print([b[i] i@a.len if i % 2 == 0].sum());
+    print([a[i] i@n if a[i] > 0].len);
+}
+work(0); work(1); work(2);
+--- stdin
+7 -3 8
+--- out
+0
+0
+7
+1
+-3
+1
+
+=== s261-10
+--- run
+def work(n: int) {
+    a = [7; n];
+    if n > 2 { a = a[:2]; n = 2; }
+    for j in n { print(a[j]); }
+}
+work(-9223372036854775807 - 1); work(0); work(1); work(2); work(3);
+--- out
+7
+7
+7
+7
+7
+
+=== s261-11
+--- runtime-error
+n=1
+a=[7;n]
+?n>8:a=a[:8];n=8
+j@n:print(a[j])
+--- message
+範囲外
+
+=== s261-12
+--- runtime-error noeol
+def work(n: int) { a = [i i@n if i == 0]; for i in n { print(a[i]); } } work(2);
+--- message
+範囲外
+
+=== s261-13
+--- runtime-error noeol
+def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); a = [3]; } } work(2);
+--- message
+範囲外
+
+=== s261-14
+--- runtime-error noeol
+def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); a = a[:1]; } } work(2);
+--- message
+範囲外
+
+=== s261-15
+--- runtime-error noeol
+def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); a.append(3); a = a[:1]; } } work(2);
+--- message
+範囲外
+
+=== s261-16
+--- runtime-error noeol
+def shrink(rw a: [int]) { a = [3]; } def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); shrink(a); } } work(2);
+--- message
+範囲外
+
+=== s261-17
+--- runtime-error noeol
+def work(n: int) { a = [1, 2]; for pass in n { print(a[1]); for j in 1 { a = [3]; continue 2; } a = [1, 2]; } } work(2);
+--- message
+範囲外
+
+=== s261-18
+--- runtime-error noeol
+a = [1, 2]; def shrink() -> int { a = [3]; return 0; } def main() { a = [1, 2]; print([a[i] i@2 if shrink() == 0].sum()); }
+--- message
+範囲外
+
+=== s261-19
+--- runtime-error noeol
+def work(n: int) { a = [1, 2]; b = [i i@n if (a = [3]).len == 1]; for i in n { print(a[i]); } } work(2);
+--- message
+範囲外
+
+=== s258-2
+--- run
+def work(n: int) {
+    >>a[n];
+    >>>s[n];
+    b = read_ints(n);
+    for i in n { print(a[i], s[i], b[i]); }
+}
+work(read_int());
+--- stdin
+1 7 abc 8
+--- out
+7 abc 8
+
+=== s258-3
+--- run
+def work(n: int) {
+    >>a[n];
+    >>>s[n];
+    b = read_ints(n);
+    for i in n { print(a[i], s[i], b[i]); }
+}
+work(read_int());
+--- stdin
+0
+--- out
+
+=== s258-4
+--- run
+def work(n: int) {
+    >>a[n];
+    >>>s[n];
+    b = read_ints(n);
+    for i in n { print(a[i], s[i], b[i]); }
+}
+work(read_int());
+--- stdin
+-1
+--- out
+
+=== s258-6
+--- run
+def work(n: int) {
+    a = read_ints_dec(n); b = read_tokens(n); c = read_ints2(n, 1);
+    for i in n { print(a[i], b[i], c[i].len); }
+}
+work(read_int());
+--- stdin
+1 8 abc 9
+--- out
+7 abc 1
+
+=== s258-7
+--- run
+def work(n: int) {
+    a = read_ints_dec(n); b = read_tokens(n); c = read_ints2(n, 1);
+    for i in n { print(a[i], b[i], c[i].len); }
+}
+work(read_int());
+--- stdin
+0
+--- out
+
+=== s258-8
+--- runtime-error noeol
+def work(read: fn(int) -> [int], n: int) {
+    a = read(n); for i in n { print(a[i]); }
+}
+work((n: int) => [0], 2);
+--- message
+範囲外
+
+=== s258-9
+--- runtime-error noeol
+__stdin_buf = [49, 50, 0]; __stdin_len = 2; __stdin_ready = true; __stdin_pos = 1;
+a = read_ints(__stdin_pos); for i in __stdin_pos { print(a[i]); }
+--- message
+範囲外
+
+=== s258-11
+--- run
+def work() {
+    a = [10, 20, 30, 40]; n = a.len;
+    i@2..n: { print(a[i-1], a[i-2], a[a.len-1-i]); }
+    c = [7; 2*n]; i@n: print(c[2*i]);
+    i@n: print(a[0-i-1]);
+    b = [50]; i@2..b.len: print(b[i-2], b[b.len-1-i]);
+    i@2..2: print(a[i-1]);
+}
+work();
+--- out
+20 10 20
+30 20 10
+7
+7
+7
+7
+40
+30
+20
+10
+50 50
+
+=== s258-13
+--- run
+def work(n: int) {
+    a = [7; n];
+    if a.len > 0 { i@2..a.len: print(a[i-1], a[i-2], a[a.len-1-i]); }
+}
+work(0); work(1); work(2); work(3);
+--- out
+7 7 7
+7 7 7
+
+=== s258-14
+--- runtime-error noeol
+def work(n: int) { a = [0; n]; i@2..n: { print(a[i-2]); } } work(0);
+--- message
+範囲外
+
+=== s258-15
+--- runtime-error noeol
+def work(n: int) { c = [0; 2*n]; i@n: { print(c[2*i]); break; } } work(4611686018427387904);
+--- message
+範囲外
+
+=== s258-18
+--- run
+def work(n: int, sm: int) {
+    a = [11; n]; i@a.len: print(a[(0-i-1) % a.len]);
+    ok = [42; 200]; sm %= 200; print(ok[sm]);
+}
+work(1, -1); work(0, -200);
+--- out
+11
+42
+42
+
+=== s258-20
+--- runtime-error noeol
+def work(x: int) { d = 3; a = [42]; x %= d; d = 1; print(a[x]); } work(-1);
+--- message
+範囲外
+
+=== s258-21
+--- runtime-error noeol
+def work(x: int) { a = [1, 2, 3]; x %= a.len; a = [1]; print(a[x]); } work(-1);
+--- message
+範囲外
+
+=== s258-22
+--- runtime-error noeol
+def work(x: int, run: bool) {
+    a = [1]; q = run && (x %= 1) == 0; print(a[x]);
+} work(1, false);
+--- message
+範囲外
+
+=== s258-23
+--- runtime-error noeol
+def shrink(rw a: [int]) { a = []; }
+def work(x: int) { a = [1]; x %= a.len; shrink(a); print(a[x]); } work(0);
+--- message
+範囲外
+
+=== s258-25
+--- run
+counter = 0;
+def next(i: int) -> int { counter = 10*counter + i; return i; }
+def work(n: int) {
+    a = [99; n];
+    if a.len > 0 { print(a[min(max(next(1),next(2),0),a.len-1,max(next(3),0))], counter); }
+}
+work(0); work(1);
+--- out
+99 123
+
+=== s258-26
+--- runtime-error noeol
+def work(n: int, i: int) { a = [1; n]; print(a[min(max(i,0),a.len-1)]); } work(0, 0);
+--- message
+範囲外
+
+=== s258-27
+--- runtime-error noeol
+def work(i: int) { a = [1]; print(a[min(i,a.len-1)]); } work(-2);
+--- message
+範囲外
+
+=== s258-28
+--- runtime-error noeol
+def work(i: int) { a = [1]; print(a[max(i,0)]); } work(1);
+--- message
+範囲外
+
+=== s258-29
+--- runtime-error noeol
+lo = 0;
+def change() -> int { lo = -2; return -2; }
+a = [1]; print(a[min(max(change(),lo),a.len-1)]);
+--- message
+範囲外
+
+=== s257-2
+--- run
+def work(n: int) -> int {
+    a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
+    for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
+    for i in z { s += a[i]; }
+    for i in z..0 { s += c[i]; }
+    return s;
+}
+print(work(read_int()));
+--- stdin
+0
+--- out
+0
+
+=== s257-3
+--- run
+def work(n: int) -> int {
+    a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
+    for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
+    for i in z { s += a[i]; }
+    for i in z..0 { s += c[i]; }
+    return s;
+}
+print(work(read_int()));
+--- stdin
+1
+--- out
+9
+
+=== s257-4
+--- run
+def work(n: int) -> int {
+    a = [1; n]; b = [2; n]; c = a; p = [3; n + 1]; z = a.len; s = 0;
+    for i in a.len { j = i; s += b[i] + c[i] + a[j] + p[i + 1]; }
+    for i in z { s += a[i]; }
+    for i in z..0 { s += c[i]; }
+    return s;
+}
+print(work(read_int()));
+--- stdin
+-1
+--- out
+0
+
+=== s257-6
+--- run
+def work(i: int) {
+    a = [1, 2, 3]; print(a.sum(0..a.len)); a[i]++; print(a.sum(0..a.len));
+} work(-1);
+--- out
+6
+7
+
+=== s257-8
+--- run
+def update(n: int, i: int, x: int) -> int {
+    a = [2; n]; a[i]++; a[i] += x; return a.sum(0..a.len);
+}
+print(update(read_int(), read_int(), 3));
+--- stdin
+1 -1
+--- out
+6
+
+=== s257-9
+--- run
+def update(n: int, i: int, x: int) -> int {
+    a = [2; n]; a[i]++; a[i] += x; return a.sum(0..a.len);
+}
+print(update(read_int(), read_int(), 3));
+--- stdin
+1 0
+--- out
+6
+
+=== s257-10
+--- run
+def update(n: int, i: int, x: int) -> int {
+    a = [2; n]; a[i]++; a[i] += x; return a.sum(0..a.len);
+}
+print(update(read_int(), read_int(), 3));
+--- stdin
+3 -3
+--- out
+10
+
+=== s257-11
+--- run
+def update(n: int, i: int, x: int) -> int {
+    a = [2; n]; a[i]++; a[i] += x; return a.sum(0..a.len);
+}
+print(update(read_int(), read_int(), 3));
+--- stdin
+3 -1
+--- out
+10
+
+=== s257-12
+--- run
+def update(n: int, i: int, x: int) -> int {
+    a = [2; n]; a[i]++; a[i] += x; return a.sum(0..a.len);
+}
+print(update(read_int(), read_int(), 3));
+--- stdin
+3 2
+--- out
+10
+
+=== s257-13
+--- runtime-error noeol
+def update(n: int, i: int) { a = [2; n]; a[i]++; } update(0, 0);
+--- message
+範囲外
+
+=== s257-14
+--- runtime-error noeol
+def update(n: int, i: int) { a = [2; n]; a[i]++; } update(3, -4);
+--- message
+範囲外
+
+=== s257-15
+--- runtime-error noeol
+def update(n: int, i: int) { a = [2; n]; a[i] += 1; } update(3, 3);
+--- message
+範囲外
+
+=== s257-16
+--- runtime-error noeol
+def work(n: int) { a = [1; n]; b = a; a.append(2); for i in a.len { print(b[i]); } } work(1);
+--- message
+範囲外
+
+=== s257-17
+--- runtime-error noeol
+def work(n: int) { a = [1; n]; b = a; b = b[:0]; for i in a.len { print(b[i]); } } work(1);
+--- message
+範囲外
+
+=== s257-18
+--- runtime-error noeol
+def work(n: int) { a = [1; n]; n = 0; b = [2; n]; for i in a.len { print(b[i]); } } work(1);
+--- message
+範囲外
+
+=== s257-19
+--- runtime-error noeol
+def shrink(rw b: [int]) { b = []; } def work(n: int) { a = [1; n]; b = a; shrink(b); for i in a.len { print(b[i]); } } work(1);
+--- message
+範囲外
+
+=== s257-20
+--- run
+def change(rw a: [int], rw i: int) -> int { a.append(10); i = 0; return 5; }
+def work(i: int) { a = [1, 2]; j = i; a[j] += change(a, j); print(a, j); }
+work(-1);
+--- out
+1 2 7 0
+
+=== s257-22
+--- run
+calls = 0; def idx() -> int { calls++; return -1; }
+a = [1, 2]; a[idx()]++; print(a, calls);
+--- out
+1 3 1
+
+=== s257-23
+--- runtime-error noeol
+def work(use: bool) { a = [1]; v = use && a.append(2) > 0; for i in 2 { print(a[i]); } } work(false);
+--- message
+範囲外
+
+=== s257-24
+--- runtime-error noeol
+def work(use: bool) { a = [1]; v = a.append(2) if use else 0; for i in 2 { print(a[i]); } } work(false);
+--- message
+範囲外
+
+=== s257-25
+--- runtime-error noeol
+def work() { a = [1, 2]; for i in 1 { a = [3]; break; a = [1, 2]; } for j in 2 { print(a[j]); } } work();
+--- message
+範囲外
+
+=== s257-26
+--- runtime-error noeol
+def work() { a = [1, 2]; for i in 2 { if i == 1 { for j in 2 { print(a[j]); } } a = [3]; ^; a = [1, 2]; } } work();
+--- message
+範囲外
+
+=== s257-27
+--- runtime-error noeol
+def work(n: int) { p = [0; n + 1]; for i in n { print(p[i + 1]); break; } } work(9223372036854775807);
+--- message
+範囲外
+
+=== s257-29
+--- runtime-error noeol
+def work() { a = [1, 2]; x0 = 0; x1 = 0; x2 = 0; x3 = 0; x4 = 0; x5 = 0; x6 = 0; x7 = 0; x8 = 0; x9 = 0; x10 = 0; x11 = 0; x12 = 0; x13 = 0; x14 = 0; x15 = 0; x16 = 0; x17 = 0; x18 = 0; x19 = 0; x20 = 0; x21 = 0; x22 = 0; x23 = 0; x24 = 0; x25 = 0; x26 = 0; x27 = 0; x28 = 0; x29 = 0; x30 = 0; x31 = 0; v = 0 + ((x0 = 1) + (x1 = 1) + (x2 = 1) + (x3 = 1) + (x4 = 1) + (x5 = 1) + (x6 = 1) + (x7 = 1) + (x8 = 1) + (x9 = 1) + (x10 = 1) + (x11 = 1) + (x12 = 1) + (x13 = 1) + (x14 = 1) + (x15 = 1) + (x16 = 1) + (x17 = 1) + (x18 = 1) + (x19 = 1) + (x20 = 1) + (x21 = 1) + (x22 = 1) + (x23 = 1) + (x24 = 1) + (x25 = 1) + (x26 = 1) + (x27 = 1) + (x28 = 1) + (x29 = 1) + (x30 = 1) + (x31 = 1) + (a = [3]).len); for i in 2 { print(a[i]); } } work();
+--- message
+範囲外
+
+=== s257-30
+--- runtime-error noeol
+a = [1, 2];
+class Shrinker {
+    def __lt__(self, other: Shrinker) -> bool { a = [3]; return true; }
+}
+x = Shrinker(); y = Shrinker(); a = [1, 2];
+for i in 2 { v = min(x, y); print(a[i]); }
+--- message
+範囲外
+

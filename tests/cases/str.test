@@ -1,3 +1,42 @@
+=== s93-1
+# step 93: f-string。埋め込み・連結・後置（添え字・len）が通常の
+# str と同じに効くこと（出力の照合は io テスト側）
+--- run noeol
+def main() { x = 40; s = f"{x + 2}"; if (s == "42") { return 42; } return 0; }
+--- exit 42
+
+=== s93-2
+--- run noeol
+def main() { s = f"a{1}b{2}c"; if (s.len == 5 && s[4] == "c") { return 42; } return 0; }
+--- exit 42
+
+=== s93-3
+--- run noeol
+def main() { s = f"\{\}"; if (s == "{}") { return 42; } return 0; }
+--- exit 42
+
+=== s93-4
+--- run noeol
+def main() { s = f"{f"{7}"};"; if (s == "7;") { return 42; } return 0; }
+--- exit 42
+
+=== s93-5
+# step 93: 入れ子の f-string の式部にある波括弧入りの文字列で、
+# 外側の補間の終端を誤認しないこと
+--- run noeol
+def main() { s = f"{f'{'}'}'}"; if (s == "}") { return 42; } return 0; }
+--- exit 42
+
+=== s93-6
+--- run noeol
+def main() { s = f"{f"{ '}' }"}"; if (s == "}") { return 42; } return 0; }
+--- exit 42
+
+=== s93-7
+--- run noeol
+def main() { s = f"" + f"x"; t = 'q'; u = f'{t}'; if (s == "x" && u == "q") { return 42; } return 0; }
+--- exit 42
+
 === s93-8
 # step 93: f-string の構造エラーは全て位置つきエラー
 --- error noeol
@@ -80,4 +119,429 @@ def g(x) { return f"{x}"; } def main() { return 0; }
 class P { x: int; def __init__(self, x: int) { self.x = x; } } def main() { p = P(1); s = f"{p}"; return 0; }
 --- message
 型の値は f-string に埋め込めません
+
+=== s145-1
+# step 145: str への添字代入の範囲外と、空文字列の代入は実行時エラー
+--- runtime-error noeol
+def main() { s = "abc"; i = 3; s[i] = "x"; return 0; }
+--- message
+範囲外
+
+=== s145-2
+--- runtime-error noeol
+def main() { s = "abc"; s[0] = ""; return 0; }
+--- message
+範囲外
+
+=== s145-3
+--- runtime-error noeol
+def main() { print(mint99(1) / mint99(0)); return 0; }
+--- message
+逆元は存在しません
+
+=== s145-4
+--- runtime-error noeol
+def main() { print(mint17(0).inv()); return 0; }
+--- message
+逆元は存在しません
+
+=== s145-5
+--- runtime-error noeol
+def main() { print(mint99(1) / 998244353); return 0; }
+--- message
+逆元は存在しません
+
+=== s176-1
+# step 176: 端点、ゼロ、末尾が 0 の負数と、独立した変換結果
+--- run
+def main() { lo = 0 - 9223372036854775807 - 1; hi = 9223372036854775807; z = 0; n = -100; print(f"{lo} {hi} {z} {n}"); a = n.__str__(); b = n.__str__(); a[0] = "1"; print(a, b); return 0; }
+--- out
+-9223372036854775808 9223372036854775807 0 -100
+1100 -100
+
+=== s176-2
+# キャッシュ付き配列ヘッダでも文字列の長さと内容が正しい
+--- run
+def main() { a = [5, 7]; n = a.sum(0..2); s = n.__str__(); if (s.len != 2) { return 1; } print_str(s); putchar(10); return 0; }
+--- out
+12
+
+=== s176-3
+# str([char]) が利用者定義の関数へ解決される場合
+--- run
+def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { n = 20; print(n.__str__()); return 0; }
+--- out
+2
+
+=== s72-1
+# step 72: >>> は文字列トークンの入力（対象 = in_str と同じ）
+--- run
+def main() { >>> s; print(s); print(s.len); print(s[1]); return 0; }
+--- stdin
+hello
+--- out
+hello
+5
+e
+
+=== s72-2
+--- run
+def main() { >>> s, t; print(s); print(t); return 0; }
+--- stdin
+foo bar
+--- out
+foo
+bar
+
+=== s72-3
+--- run
+class P { s: str; def __init__(self) { self.s = ""; } } def main() { s2 = "x"; >>> s2; print(s2); p = P(); >>> p.s; print(p.s); arr = ["", ""]; >>> arr[1]; print(arr[1]); return 0; }
+--- stdin
+baz qux zzz
+--- out
+baz
+qux
+zzz
+
+=== s72-4
+--- run
+def main() { >> n; >>> s; print(n); print(s); return 0; }
+--- stdin
+42 abc
+--- out
+42
+abc
+
+=== s72-5
+# step 72: 3重にネストしたジェネリクス注釈（>>> が閉じ括弧3つとして読める）
+--- run
+class Box<T> { v: T; def __init__(self, v: T) { self.v = v; } } def unwrap(b: Box<Box<Box<int>>>) -> int { return b.v.v.v; } def main() { b: Box<Box<Box<int>>> = Box(Box(Box(42))); print(unwrap(b)); return 0; }
+--- out
+42
+
+=== s72-6
+--- run
+def empty_inner() -> Deque<int> { v: Deque<int> = Deque(zero_int); return v; }
+def empty_mid() -> Deque<Deque<int>> { m: Deque<Deque<int>> = Deque(empty_inner); return m; }
+def main():
+    for k in d: Dict<str, Deque<Deque<int>>> = Dict(empty_mid):
+        print(k)
+    print(999)
+    return 0
+
+--- out
+999
+
+=== s72-7
+# step 72: 個数形 >> a[n]（未束縛の基底名は個数形、束縛済みは添字形）
+--- run
+def main() { >> n, a[n]; print(a.len); print(a); return 0; }
+--- stdin
+3 10 20 30
+--- out
+3
+10 20 30
+
+=== s72-8
+--- run
+def main() { >> n; >>> s[n]; print(s); return 0; }
+--- stdin
+3 apple banana cherry
+--- out
+apple banana cherry
+
+=== s72-9
+--- run
+def main() { a = [0] * 5; >> a[2]; print(a); return 0; }
+--- stdin
+7
+--- out
+0 0 7 0 0
+
+=== s72-10
+--- run
+def main() { >> n, a[n]; print(a.len); return 0; }
+--- stdin
+0
+--- out
+0
+
+=== s72-11
+--- run
+def main() { >> n, m, a[n], b[m]; print(a); print(b); return 0; }
+--- stdin
+2 1 2 3 4 5 6
+--- out
+2 3
+4
+
+=== s72-12
+# step 72: 対象は空白区切りでも並べられる（カンマとの混在も可）
+--- run
+def main() { >> x y; print(x + y); return 0; }
+--- stdin
+1 2
+--- out
+3
+
+=== s72-13
+--- run
+def main() { >>> s t; print(s); print(t); return 0; }
+--- stdin
+foo bar
+--- out
+foo
+bar
+
+=== s72-14
+--- run
+def main() { >> x, y z; print(x + y + z); return 0; }
+--- stdin
+1 2 3
+--- out
+6
+
+=== s72-15
+--- run
+def main() { >> n a[n]; print(a); return 0; }
+--- stdin
+3 7 8 9
+--- out
+7 8 9
+
+=== s72-16
+# step 72: 空白区切りの継続は同じ行だけ（次の行の文を飲み込まない）
+--- run
+def main() {
+    >> x
+    y = 3;
+    print(x + y);
+    return 0;
+}
+--- stdin
+10
+--- out
+13
+
+=== s215-1
+--- run
+def check(s: str, sep: str, want: [str]) -> bool {
+    got = s.split(sep);
+    if (got.len != want.len) { return false; }
+    for i in got.len { if (got[i] != want[i]) { return false; } }
+    return true;
+}
+def main() {
+    print(check(",a,,b,", ",", ["", "a", "", "b", ""]));
+    print(check(",", ",", ["", ""]));
+    print(check("", ",", [""]));
+    print(check("abc", ",", ["abc"]));
+    print(check("abc", "", ["abc"]));
+    print(check("", "", [""]));
+    print(check("aaaaa", "aa", ["", "", "a"]));
+    print(check("a::b::", "::", ["a", "b", ""]));
+    print(check("a", "::", ["a"]));
+    print(check("甲界乙界", "界", ["甲", "乙", ""]));
+    nul = str([0]);
+    high = str([255]);
+    print(check(nul + "a" + nul, nul, ["", "a", ""]));
+    print(check(high + "a" + high, high, ["", "a", ""]));
+}
+--- out
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+
+=== s93-19
+# step 93: f-string の出力（埋め込み・複数箇所・波括弧エスケープ・
+# 入れ子の文字列と f-string・スライス・配列と bool の文字列化）
+--- run
+def main() { x = 42; s = "ab"; print(f"v={x}!"); print(f"{x + 1} and {s} and {1 < 2}"); print(f"{[1, 2, 3]}"); print(f"\{x\} {x}"); print(f"{ "in" }"); print(f"{f"n{x}"}"); print(f'{s[0:1]}'); print(f""); print(f"end"); return 0; }
+--- out
+v=42!
+43 and ab and true
+1 2 3
+{x} 42
+in
+n42
+a
+
+end
+
+=== s226-3
+# step 226: 入れ子、単一引用符、既存エスケープとの組み合わせ
+--- run
+def main() { x = 42; print(f"<{f'\{\n\\{x}\}'}>"); return 0; }
+--- out
+<{
+\42}>
+
+=== s177-1
+# step 177: 桁境界、最小・最大 int、並び順、バイト列、結果の独立性
+--- run
+def main() {
+    lo = -9223372036854775807 - 1;
+    hi = 9223372036854775807;
+    a = f"\{{lo}\} % {hi}";
+    print(a);
+    b = f"{0}{9}{10}{-99}:{100}:{-1000}";
+    print(b);
+    a[0] = "X";
+    print(a, f"\{{lo}\} % {hi}");
+    return 0;
+}
+
+--- out
+{-9223372036854775808} % 9223372036854775807
+0910-99:100:-1000
+X-9223372036854775808} % 9223372036854775807 {-9223372036854775808} % 9223372036854775807
+
+=== s177-2
+--- run
+def main() { s = f"{1}\0\xff{2}"; print(s.len, s[1] == "\0", s[2] == "\xff", s[3]); return 0; }
+
+--- out
+4 true true 2
+
+=== s177-3
+# step 177: 共有リテラルとゼロ表記の実行時の内容、および副作用付き補間の連結時点
+--- run
+shared = "A";
+calls = 0;
+class Text {
+    def __str__(self) -> str { calls = calls * 10 + 1; return shared; }
+}
+def change() -> int {
+    calls = calls * 10 + 2;
+    shared.__setitem__(0, "Z");
+    return 9;
+}
+def main() {
+    t = Text();
+    print(f"{t}{1}{change()}{shared}", calls);
+    zero = (0).__str__();
+    zero.__setitem__(0, "Q");
+    print(f"A{0}{-12}");
+    return 0;
+}
+
+--- out
+A19Z 12
+ZQ-12
+
+=== s202-1
+# step 202: 空・長さ超過・最初の一致・バイト添字・埋め込み NUL。
+--- run
+def main() {
+    print("".find(""), "".find("x"), "a".find("ab"), "abc".find(""));
+    print("banana".find("a"), "banana".find("q"), "banana".find("ana"));
+    print("ababab".find("abab"), "aaaab".find("aaab"), "abc".find("bc"));
+    print("abc".find("abc"), "abc".find("bd"));
+    s = "a\0\xff\0z";
+    print(s.find("\0"), s.find("\xff"), s.find("\0z"), s.find("\xff\0"), s.find("\0x"));
+    print("日本語".find("本"), s.contains("\0z"), "\xff\0" in s, "" in "", "ax" in s);
+}
+--- out
+0 -1 -1 0
+1 -1 1
+0 1 1
+0 -1
+1 2 3 2 -1
+3 true true true false
+
+=== s202-2
+--- run
+class Finder {
+    def find(self, t: str) -> int { return t.len + 40; }
+}
+def memchr() -> int { return 3; }
+def memmem() -> int { return 5; }
+def main() {
+    s = "abba";
+    t = s;
+    s[0] = "c";
+    print(s.find("a"), t.find("a"), s.find("cb"), t.find("cb"), s.find(s));
+    print(Finder().find("ab"), memchr(), memmem());
+}
+--- out
+3 0 0 -1 0
+42 3 5
+
+=== s208-2
+# step 208: バイト値と置換結果の独立性、長さによる実行時の経路選択。
+--- run
+def main() {
+    s = "\xff\0\0a\xff";
+    r = s.replace("\0", "\xff");
+    t = s.replace("\xff", "\0");
+    print(r == "\xff\xff\xffa\xff", t == "\0\0\0a\0", s == "\xff\0\0a\xff");
+    r[0] = "x";
+    print(s == "\xff\0\0a\xff", r == "x\xff\xffa\xff");
+    print("aaa".replace("a", "a"), "".replace("a", "b").len);
+    for old in ["a", "aa", ""] {
+        for new in ["b", "xy", ""] {
+            print("aaa".replace(old, new));
+        }
+    }
+}
+--- out
+true true true
+true true
+aaa 0
+bbb
+xyxyxy
+
+ba
+xya
+a
+bababab
+xyaxyaxyaxy
+aaa
+
+=== s218-1
+--- run
+def check_upper(n: int, start: int) -> bool {
+    bytes: [char] = [0; n];
+    for i in n { bytes[i] = (start + i) % 256; }
+    s = str(bytes);
+    u = s.upper();
+    if (u.len != n) { return false; }
+    for i in n {
+        c = (start + i) % 256;
+        expected = c;
+        if (c >= 97 && c <= 122) { expected = c - 32; }
+        if (u._chars[i] != expected || s._chars[i] != c) { return false; }
+    }
+    return true;
+}
+
+def main() {
+    for n in 34 {
+        if (!check_upper(n, 95)) { print(false); return; }
+    }
+    print(check_upper(257, 0));
+    s = "aBcdefghijklmnopqz";
+    u = s.upper();
+    u.__setitem__(0, "X");
+    s.__setitem__(1, "y");
+    print(s, u);
+}
+--- out
+true
+aycdefghijklmnopqz XBCDEFGHIJKLMNOPQZ
+
+=== s218-5
+--- run
+def str(a: [char]) -> str { putchar(a[0]); putchar(10); exit(0); } def main() { print("a".upper()); }
+--- out
+A
 

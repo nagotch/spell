@@ -29,3 +29,129 @@ TESTCASE; !
 --- message
 ループの外では`break`を使えません
 
+=== s155-6
+# step 155: TESTCASE / @@ セクション。マーカー以降のトップレベル文が
+# ケース本体（合成関数 __spell_testcase）になり、マーカー位置で
+# T を読んで T 回呼ばれる。ローカル変数はケースごとにまっさらに
+# なり、マーカー前のグローバルへの書き込みはケースをまたいで残る
+--- run
+TESTCASE
+>> a b
+<< a + b
+
+--- stdin
+3
+1 2
+10 20
+5 5
+--- out
+3
+30
+10
+
+=== s155-7
+--- run
+@@
+>> a b
+<< a + b
+
+--- stdin
+3
+1 2
+10 20
+5 5
+--- out
+3
+30
+10
+
+=== s155-8
+--- run
+TESTCASE
+x = 0
+x += 1
+<< x
+
+--- stdin
+3
+--- out
+1
+1
+1
+
+=== s155-9
+--- run
+g = 0
+TESTCASE
+g = g + 1
+<< g
+
+--- stdin
+3
+--- out
+1
+2
+3
+
+=== s155-10
+--- run
+def add(a: int, b: int) -> int:
+    return a + b
+
+TESTCASE
+>> a b
+<< add(a, b)
+
+--- stdin
+2
+3 4
+10 1
+--- out
+7
+11
+
+=== s155-11
+--- run
+TESTCASE
+>> a
+if a < 0:
+    << "neg"
+    <-
+<< a * 2
+
+--- stdin
+3
+5
+-1
+7
+--- out
+10
+neg
+14
+
+=== s155-12
+--- run
+TESTCASE
+<< 1
+
+--- stdin
+0
+--- out
+
+=== s155-13
+--- run
+TESTCASE
+>> a
+<< dbl(a)
+
+def dbl(x: int) -> int:
+    return x * 2
+
+--- stdin
+2
+21
+3
+--- out
+42
+6
+
