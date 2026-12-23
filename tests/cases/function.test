@@ -950,3 +950,22 @@ touch(41)
 1 0 3 -1
 42
 
+
+=== comprehension-discard-in-function
+# 関数内の内包表記で `_` を捨て変数にしても、フレームを壊さない
+--- run
+def solve():
+    adj: [[int]] = [[] for _ in 3]
+    adj[0] <- 1
+    def dfs(v: int) -> int:
+        r = 1
+        for u in adj[v]: r += dfs(u)
+        return r
+    print(dfs(0))
+    pairs = [1 for _ in 3 if true]
+    print(pairs)
+solve()
+--- out
+2
+1 1 1
+

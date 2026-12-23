@@ -2511,12 +2511,16 @@ static Node* parse_comprehension(CompClause* cc) {
     suppress_multi = true;
 
     // 葉を先に登録する（要素式中の参照を束縛するため）。`_` は
-    // 捨て葉なので登録しない
+    // 捨て葉なので名前を付けない
     LVar** leaf_entries = calloc(cc->nleaves, sizeof(LVar*));
     int* leaf_offsets = calloc(cc->nleaves, sizeof(int));
     for (int i = 0; i < cc->nleaves; i++) {
         Token* lt = cc->leaves[i];
         if (lt->len == 1 && lt->str[0] == '_') {
+            // 名前は束縛しないが、要素を受けるスロットは要る
+            // （0 は保存した rbp の位置）
+            register_any();
+            leaf_offsets[i] = locals->offset;
             continue;
         }
         leaf_entries[i] = register_lvar(lt);
