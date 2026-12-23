@@ -2119,6 +2119,19 @@ static bool cg_array_imm_elem(Node* tail, long* out) {
     return false;
 }
 
+static bool cg_all_simple_elems(Node* head, bool check_float) {
+    for (Node* e = head; e; e = e->next) {
+        if (check_float && e->type && e->type->kind == TY_FLOAT) {
+            return false;
+        }
+        long imm = 0;
+        if (!cg_array_imm_elem(e, &imm) && !cg_is_plain_lvar_load(e)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void gen_array(Node* node) {
     // リテラルは評価のたびに新しいヒープブロックを作る。フレーム上の
     // 固定スロットに置くと、同じリテラルを再評価したときに前に作って
@@ -3894,8 +3907,14 @@ static void gen_rax_enum_make(Node* node) {
     emit_inst_alloc(size);
     printf("mov qword ptr [rax], %ld\n", node->val);
     if (np > 0) {
-        emit_push("rax");
+        bool all_simple = cg_all_simple_elems(node->args, true);
         bool rcx_valid = false;
+        if (all_simple) {
+            printf("mov rcx, rax\n");
+            rcx_valid = true;
+        } else {
+            emit_push("rax");
+        }
         int i = 0;
         for (Node* a = node->args; a; a = a->next, i++) {
             long imm = 0;
@@ -3926,7 +3945,11 @@ static void gen_rax_enum_make(Node* node) {
             rcx_valid = true;
             printf("mov [rcx+%d], rax\n", (1 + i) * layout_word_bytes());
         }
-        emit_pop("rax");
+        if (all_simple) {
+            printf("mov rax, rcx\n");
+        } else {
+            emit_pop("rax");
+        }
     }
 }
 
