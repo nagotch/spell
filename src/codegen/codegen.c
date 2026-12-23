@@ -1806,7 +1806,7 @@ static void gen_unary(Node* node) {
         case OP_NOT:
             gen(node->left_child);
             emit_pop("rax");
-            printf("cmp rax, 0\n");
+            printf("test rax, rax\n");
             printf("sete al\n");
             printf("movzb rax, al\n");
             emit_push("rax");
@@ -4808,7 +4808,7 @@ static void gen_binop(Node* node, bool flags_only) {
         printf("mov rcx, rax\n");
         emit_pop("rax");
         cg_used_shift_error = 1;
-        printf("cmp rcx, 0\n");
+        printf("test rcx, rcx\n");
         if (spell_debug_mode) {
             printf("jl __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_SHIFT));
         } else {
@@ -4841,7 +4841,11 @@ static void gen_binop(Node* node, bool flags_only) {
         bool matched = false;
         if (right->kind == ND_NUM && fits_imm32(right->val)) {
             if (lr) {
-                printf("cmp %s, %ld\n", lr, right->val);
+                if (right->val == 0) {
+                    printf("test %s, %s\n", lr, lr);
+                } else {
+                    printf("cmp %s, %ld\n", lr, right->val);
+                }
             } else {
                 printf("cmp qword ptr [rbp-%d], %ld\n", left->offset, right->val);
             }
@@ -5144,9 +5148,7 @@ static void emit_sat_clamp(int label) {
 // 二分岐を出す用途に、呼び出し側で test を組み立てるための部品:
 // rdx に 4x を作る
 static void emit_4x(const char* reg) {
-    printf("mov rdx, %s\n", reg);
-    printf("add rdx, rdx\n");
-    printf("add rdx, rdx\n");
+    printf("lea rdx, [%s*4]\n", reg);
 }
 
 // inf のエラー形への跳躍。debug モードでは地点スタブ
