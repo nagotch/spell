@@ -138,10 +138,11 @@ static HirExpr* lower_expr(HirLowerer* l, Node* n) {
                 return make_opaque_expr(l, n);
             }
             int pidx = layout_param_index(n->offset);
+            bool is_rw = false;
             if (pidx >= 0 && pidx < l->cur_fn->nparams) {
                 if (l->cur_fn->params[pidx].borrow == BORROW_RW) {
                     l->cur_fn->has_rw_param = true;
-                    return make_opaque_expr(l, n);
+                    is_rw = true;
                 }
             } else {
                 pidx = -1;
@@ -150,12 +151,19 @@ static HirExpr* lower_expr(HirLowerer* l, Node* n) {
             HirExpr* e = new_expr(l, HIR_EXPR_LVAR, n);
             e->as.lvar.offset = n->offset;
             e->as.lvar.param_idx = pidx;
-            e->as.lvar.is_rw_param = false;
+            e->as.lvar.is_rw_param = is_rw;
             return e;
         }
         case ND_GVAR: {
+            if (!is_scalar_int_type(n->type) || !n->name || n->len <= 0) {
+                l->cur_fn->has_gvar = true;
+                return make_opaque_expr(l, n);
+            }
             l->cur_fn->has_gvar = true;
-            return make_opaque_expr(l, n);
+            HirExpr* e = new_expr(l, HIR_EXPR_GVAR, n);
+            e->as.gvar.name = n->name;
+            e->as.gvar.len = n->len;
+            return e;
         }
         case ND_BINOP: {
             if (!is_simple_binop(n->op.binop)) {
@@ -200,17 +208,35 @@ static HirExpr* lower_expr(HirLowerer* l, Node* n) {
             return e;
         }
         case ND_ASSIGN: {
-            if (!is_safe_assign_lhs(n->left_child) || !n->right_child ||
+            if (!n->left_child || !n->right_child ||
                 !is_scalar_int_type(n->left_child->type) ||
                 !is_scalar_int_type(n->right_child->type)) {
                 return make_opaque_expr(l, n);
             }
+            if (n->left_child->kind == ND_GVAR) {
+                if (n->left_child->reresolve || n->left_child->drop_old ||
+                    n->left_child->gen_flag_off || !n->left_child->name ||
+                    n->left_child->len <= 0) {
+                    return make_opaque_expr(l, n);
+                }
+                l->cur_fn->has_gvar = true;
+                HirExpr* e = new_expr(l, HIR_EXPR_ASSIGN, n);
+                e->as.assign.is_global = true;
+                e->as.assign.gname = n->left_child->name;
+                e->as.assign.glen = n->left_child->len;
+                e->as.assign.rhs = lower_expr(l, n->right_child);
+                return e;
+            }
+            if (!is_safe_assign_lhs(n->left_child)) {
+                return make_opaque_expr(l, n);
+            }
             int off = n->left_child->offset;
             int pidx = layout_param_index(off);
+            bool is_rw = false;
             if (pidx >= 0 && pidx < l->cur_fn->nparams) {
                 if (l->cur_fn->params[pidx].borrow == BORROW_RW) {
                     l->cur_fn->has_rw_param = true;
-                    return make_opaque_expr(l, n);
+                    is_rw = true;
                 }
             } else {
                 record_local(l->cur_fn, off);
@@ -218,6 +244,8 @@ static HirExpr* lower_expr(HirLowerer* l, Node* n) {
             HirExpr* e = new_expr(l, HIR_EXPR_ASSIGN, n);
             e->as.assign.is_global = false;
             e->as.assign.offset = off;
+            e->as.assign.gname = is_rw ? (const char*)(intptr_t)pidx : NULL;
+            e->as.assign.glen = is_rw ? -1 : 0; // glen == -1 marks rw param indirect store
             e->as.assign.rhs = lower_expr(l, n->right_child);
             return e;
         }
@@ -427,16 +455,16 @@ HirProgram* hir_lower_program(CompileContext* ctx, Function* prog) {
         hf->body = lower_stmt_list(&l, fn->body);
 
         // Determine eligibility for full SSA MIR + LIR lowering
+        // Now supports scalar globals and rw scalar params in addition to pure scalar locals!
         bool sig_ok = (hf->nparams <= 6) && is_scalar_or_void_type(hf->return_type);
         for (int i = 0; i < hf->nparams && sig_ok; i++) {
             if (!is_scalar_int_type(hf->params[i].type) ||
-                hf->params[i].borrow != BORROW_NONE) {
+                (hf->params[i].borrow != BORROW_NONE && hf->params[i].borrow != BORROW_RW)) {
                 sig_ok = false;
             }
         }
         hf->mir_eligible = sig_ok && !hf->is_entry && !hf->has_opaque &&
-                           !hf->has_drop && !hf->has_rw_param && !hf->has_gvar &&
-                           !fn->local_def_self_offset;
+                           !hf->has_drop && !fn->local_def_self_offset;
 
         tail->next = hf;
         tail = hf;

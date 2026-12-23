@@ -9,14 +9,16 @@
 
 static bool inst_has_side_effect(MirInst* inst) {
     return inst->op == MIR_CALL || inst->op == MIR_BR ||
-           inst->op == MIR_CONDBR || inst->op == MIR_RET;
+           inst->op == MIR_CONDBR || inst->op == MIR_RET ||
+           inst->op == MIR_STORE_GLOBAL || inst->op == MIR_STORE_INDIR;
 }
 
 static bool inst_is_pure_value(MirInst* inst) {
     return inst->op == MIR_CONST || inst->op == MIR_COPY ||
            inst->op == MIR_PARAM || inst->op == MIR_BINOP ||
            inst->op == MIR_UNARY || inst->op == MIR_POW ||
-           inst->op == MIR_PHI;
+           inst->op == MIR_PHI || inst->op == MIR_LOAD_GLOBAL ||
+           inst->op == MIR_LOAD_INDIR;
 }
 
 static int count_func_insts(MirFunc* fn) {
@@ -58,6 +60,16 @@ static void replace_vreg_in_inst(MirInst* inst, int old_v, int new_v) {
             break;
         case MIR_CONDBR:
             if (inst->as.condbr.cond == old_v) inst->as.condbr.cond = new_v;
+            break;
+        case MIR_STORE_GLOBAL:
+            if (inst->as.global.val == old_v) inst->as.global.val = new_v;
+            break;
+        case MIR_LOAD_INDIR:
+            if (inst->as.indir.ptr == old_v) inst->as.indir.ptr = new_v;
+            break;
+        case MIR_STORE_INDIR:
+            if (inst->as.indir.ptr == old_v) inst->as.indir.ptr = new_v;
+            if (inst->as.indir.val == old_v) inst->as.indir.val = new_v;
             break;
         default:
             break;
@@ -327,6 +339,23 @@ static bool fold_and_simplify(CompileContext* ctx, MirFunc* fn) {
                     }
                     break;
                 }
+                case MIR_STORE_GLOBAL: {
+                    int v = copy_of[inst->as.global.val];
+                    if (v != inst->as.global.val) { inst->as.global.val = v; changed = true; }
+                    break;
+                }
+                case MIR_LOAD_INDIR: {
+                    int p = copy_of[inst->as.indir.ptr];
+                    if (p != inst->as.indir.ptr) { inst->as.indir.ptr = p; changed = true; }
+                    break;
+                }
+                case MIR_STORE_INDIR: {
+                    int p = copy_of[inst->as.indir.ptr];
+                    int v = copy_of[inst->as.indir.val];
+                    if (p != inst->as.indir.ptr) { inst->as.indir.ptr = p; changed = true; }
+                    if (v != inst->as.indir.val) { inst->as.indir.val = v; changed = true; }
+                    break;
+                }
                 default:
                     break;
             }
@@ -408,6 +437,16 @@ static void mark_used(MirInst* inst, int* uses, int nv) {
             break;
         case MIR_CONDBR:
             if (inst->as.condbr.cond >= 0 && inst->as.condbr.cond < nv) uses[inst->as.condbr.cond]++;
+            break;
+        case MIR_STORE_GLOBAL:
+            if (inst->as.global.val >= 0 && inst->as.global.val < nv) uses[inst->as.global.val]++;
+            break;
+        case MIR_LOAD_INDIR:
+            if (inst->as.indir.ptr >= 0 && inst->as.indir.ptr < nv) uses[inst->as.indir.ptr]++;
+            break;
+        case MIR_STORE_INDIR:
+            if (inst->as.indir.ptr >= 0 && inst->as.indir.ptr < nv) uses[inst->as.indir.ptr]++;
+            if (inst->as.indir.val >= 0 && inst->as.indir.val < nv) uses[inst->as.indir.val]++;
             break;
         default:
             break;
@@ -665,6 +704,16 @@ static bool inline_call(CompileContext* ctx, MirFunc* caller, MirInst* call_inst
                         ni->as.condbr.cond = vmap[ci->as.condbr.cond];
                         ni->as.condbr.then_bb = bmap[ci->as.condbr.then_bb->id];
                         ni->as.condbr.else_bb = bmap[ci->as.condbr.else_bb->id];
+                        break;
+                    case MIR_STORE_GLOBAL:
+                        ni->as.global.val = vmap[ci->as.global.val];
+                        break;
+                    case MIR_LOAD_INDIR:
+                        ni->as.indir.ptr = vmap[ci->as.indir.ptr];
+                        break;
+                    case MIR_STORE_INDIR:
+                        ni->as.indir.ptr = vmap[ci->as.indir.ptr];
+                        ni->as.indir.val = vmap[ci->as.indir.val];
                         break;
                     default:
                         break;

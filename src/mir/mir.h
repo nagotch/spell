@@ -11,6 +11,10 @@ typedef enum {
     MIR_UNARY,
     MIR_CALL,
     MIR_POW,
+    MIR_LOAD_GLOBAL,
+    MIR_STORE_GLOBAL,
+    MIR_LOAD_INDIR,     // *ptr_vreg (used for rw scalar params)
+    MIR_STORE_INDIR,    // *ptr_vreg = src_vreg
     MIR_PHI,
     // Terminators
     MIR_BR,
@@ -61,6 +65,15 @@ struct MirInst {
             int base;
             int exp;
         } pow;
+        struct {
+            const char* name;
+            int name_len;
+            int val; // used by MIR_STORE_GLOBAL
+        } global;
+        struct {
+            int ptr;
+            int val; // used by MIR_STORE_INDIR
+        } indir;
         struct {
             MirPhiArg* args;
             int nargs;

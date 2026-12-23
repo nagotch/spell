@@ -374,11 +374,43 @@ static int lower_expr(MirBuilder* b, HirExpr* e) {
             return emit_const(b, b->cur_bb, e->as.num);
         case HIR_EXPR_LVAR: {
             int vid = get_var_id(b, e->as.lvar.offset);
-            return read_var(b, vid, b->cur_bb);
+            int v = read_var(b, vid, b->cur_bb);
+            if (e->as.lvar.is_rw_param) {
+                int dst = new_vreg(b);
+                MirInst* li = mir_new_inst(b->ctx, MIR_LOAD_INDIR, dst);
+                li->as.indir.ptr = v;
+                mir_append_inst(b->cur_bb, li);
+                return dst;
+            }
+            return v;
+        }
+        case HIR_EXPR_GVAR: {
+            int dst = new_vreg(b);
+            MirInst* gi = mir_new_inst(b->ctx, MIR_LOAD_GLOBAL, dst);
+            gi->as.global.name = e->as.gvar.name;
+            gi->as.global.name_len = e->as.gvar.len;
+            mir_append_inst(b->cur_bb, gi);
+            return dst;
         }
         case HIR_EXPR_ASSIGN: {
             int rv = lower_expr(b, e->as.assign.rhs);
+            if (e->as.assign.is_global) {
+                MirInst* gi = mir_new_inst(b->ctx, MIR_STORE_GLOBAL, -1);
+                gi->as.global.name = e->as.assign.gname;
+                gi->as.global.name_len = e->as.assign.glen;
+                gi->as.global.val = rv;
+                mir_append_inst(b->cur_bb, gi);
+                return rv;
+            }
             int vid = get_var_id(b, e->as.assign.offset);
+            if (e->as.assign.glen == -1) {
+                int ptr = read_var(b, vid, b->cur_bb);
+                MirInst* si = mir_new_inst(b->ctx, MIR_STORE_INDIR, -1);
+                si->as.indir.ptr = ptr;
+                si->as.indir.val = rv;
+                mir_append_inst(b->cur_bb, si);
+                return rv;
+            }
             write_var(b, vid, b->cur_bb, rv);
             return rv;
         }
@@ -781,6 +813,23 @@ void mir_dump_func(MirFunc* fn, FILE* out) {
                 case MIR_POW:
                     fprintf(out, "%%%d = pow %%%d, %%%d\n", inst->dst,
                             inst->as.pow.base, inst->as.pow.exp);
+                    break;
+                case MIR_LOAD_GLOBAL:
+                    fprintf(out, "%%%d = load_global @%.*s\n", inst->dst,
+                            inst->as.global.name_len, inst->as.global.name);
+                    break;
+                case MIR_STORE_GLOBAL:
+                    fprintf(out, "store_global @%.*s, %%%d\n",
+                            inst->as.global.name_len, inst->as.global.name,
+                            inst->as.global.val);
+                    break;
+                case MIR_LOAD_INDIR:
+                    fprintf(out, "%%%d = load_indir %%%d\n", inst->dst,
+                            inst->as.indir.ptr);
+                    break;
+                case MIR_STORE_INDIR:
+                    fprintf(out, "store_indir %%%d, %%%d\n",
+                            inst->as.indir.ptr, inst->as.indir.val);
                     break;
                 case MIR_CALL:
                     fprintf(out, "%%%d = call %.*s(", inst->dst,

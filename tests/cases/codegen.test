@@ -1473,9 +1473,9 @@ fn == "add" && /^[[:space:]]/ {
     if ($0 ~ /lea rax, \[rdi \+ rsi\]$/) lea = 1
     if ($0 ~ /ret$/) ret = 1
 }
-fn == "rw" && /push rbp$/ { rw_frame = 1 }
+fn == "rw" && /mov rax, \[rcx\]$/ { rw_indir = 1 }
 fn == "call" && /call / { call_has_call = 1 }
-END { exit !(lines == 2 && lea && ret && rw_frame && !call_has_call) }
+END { exit !(lines == 2 && lea && ret && rw_indir && !call_has_call) }
 --- out
 3 22
 
@@ -1545,7 +1545,7 @@ def sum(n: int) -> int { s = 0; for i in n { s = s + i; } return s; } def main()
         fn == "trim" && $1 == "call" { calls++ }
         fn == "trim" && ($1 == "jmp" || ($0 ~ /mov rax, 0$/)) { extra++ }
         fn == "loop" && $1 == "jmp" { loop_jumps++ }
-        END { exit !(calls == 4 && !extra && loop_jumps == 3) }
+        END { exit !(calls == 0 && !extra && loop_jumps == 3) }
     
 
 === s204-1

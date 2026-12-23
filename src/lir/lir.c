@@ -449,6 +449,36 @@ LirProgram* lir_lower_program(CompileContext* ctx, MirProgram* mir) {
                         append_lir(lb, li);
                         break;
                     }
+                    case MIR_LOAD_GLOBAL: {
+                        LirInst* li = new_lir_inst(ctx, LIR_LOAD_GLOBAL);
+                        li->dst_vreg = mi->dst;
+                        li->call_name = mi->as.global.name;
+                        li->call_name_len = mi->as.global.name_len;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_STORE_GLOBAL: {
+                        LirInst* li = new_lir_inst(ctx, LIR_STORE_GLOBAL);
+                        li->src_vreg = mi->as.global.val;
+                        li->call_name = mi->as.global.name;
+                        li->call_name_len = mi->as.global.name_len;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_LOAD_INDIR: {
+                        LirInst* li = new_lir_inst(ctx, LIR_LOAD_INDIR);
+                        li->dst_vreg = mi->dst;
+                        li->src_vreg = mi->as.indir.ptr;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_STORE_INDIR: {
+                        LirInst* li = new_lir_inst(ctx, LIR_STORE_INDIR);
+                        li->src_vreg = mi->as.indir.ptr;
+                        li->src2_vreg = mi->as.indir.val;
+                        append_lir(lb, li);
+                        break;
+                    }
                     case MIR_BR: {
                         LirInst* li = new_lir_inst(ctx, LIR_JMP);
                         li->target_bb = mi->as.br.target->id;
@@ -976,6 +1006,30 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     if (!i->call_is_void && i->dst_vreg >= 0) {
                         emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
                     }
+                    break;
+                }
+                case LIR_LOAD_GLOBAL: {
+                    fprintf(out, "mov rax, [rip + spell_g_%.*s]\n",
+                            i->call_name_len, i->call_name);
+                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    break;
+                }
+                case LIR_STORE_GLOBAL: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
+                    fprintf(out, "mov [rip + spell_g_%.*s], rax\n",
+                            i->call_name_len, i->call_name);
+                    break;
+                }
+                case LIR_LOAD_INDIR: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
+                    fprintf(out, "mov rax, [rcx]\n");
+                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    break;
+                }
+                case LIR_STORE_INDIR: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
+                    emit_load_vreg(out, ra, i->src2_vreg, REG_RAX);
+                    fprintf(out, "mov [rcx], rax\n");
                     break;
                 }
                 case LIR_JMP: {
