@@ -520,6 +520,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         case BUILTIN_INT_ARRAY_ADD:
         case BUILTIN_INT_ARRAY_MUL:
         case BUILTIN_INT_ARRAY_LT:
+        case BUILTIN_INT_ARRAY_HASH:
         case BUILTIN_INT_ARRAY_CONTAINS: return LINEAR;
         case BUILTIN_INT_ARRAY_SLICE:
         case BUILTIN_STR_SLICE: return SLICE;

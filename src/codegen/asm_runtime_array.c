@@ -394,6 +394,27 @@ void asm_emit_rt_int_array_lt(void) {
     printf("ret\n");
 }
 
+// rdi = self ([int])。5381 から h = h *% 1000000007 +% self[i] を計算して返す。
+void asm_emit_rt_int_array_hash(void) {
+    int word = layout_word_bytes();
+    int loop = cg_new_label();
+    int done = cg_new_label();
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_HASH));
+    printf("mov eax, 5381\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", done);
+    printf("lea rcx, [rdi+rcx*%d]\n", word);
+    printf(".L%d:\n", loop);
+    printf("imul rax, rax, 1000000007\n");
+    printf("add rax, [rdi]\n");
+    printf("add rdi, %d\n", word);
+    printf("cmp rdi, rcx\n");
+    printf("jne .L%d\n", loop);
+    printf(".L%d:\n", done);
+    printf("ret\n");
+}
+
 // ---- キャッシュ付き区間和の構造記述子・ランタイム本体 ----
 
 typedef struct RsDesc {
