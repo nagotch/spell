@@ -228,6 +228,53 @@ void asm_emit_rt_int_array_contains(void) {
     printf("ret\n");
 }
 
+// rdi = self ([int]), rsi = o ([int])。連結した新しい [int] を返す。
+void asm_emit_rt_int_array_add(void) {
+    int header = layout_array_header_bytes();
+    int word = layout_word_bytes();
+    int l_copy_o = cg_new_label();
+    int l_done = cg_new_label();
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレスと40バイトの作業領域
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_ADD));
+    printf("sub rsp, 40\n");
+    printf("mov [rsp], rdi\n");
+    printf("mov [rsp+8], rsi\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("mov rdx, [rsi-%d]\n", word);
+    printf("mov [rsp+16], rcx\n");
+    printf("mov [rsp+24], rdx\n");
+    printf("add rcx, rdx\n");
+    printf("mov [rsp+32], rcx\n");
+    printf("lea rdi, [rcx*%d+%d]\n", word, header);
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+32]\n");
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("add rax, %d\n", header);
+    printf("mov [rsp+32], rax\n");
+    printf("mov rdx, [rsp+16]\n");
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", l_copy_o);
+    printf("mov rdi, rax\n");
+    printf("mov rsi, [rsp]\n");
+    printf("lea rdx, [rdx*%d]\n", word);
+    cg_emit_rt_call("memcpy");
+    printf(".L%d:\n", l_copy_o);
+    printf("mov rdx, [rsp+24]\n");
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", l_done);
+    printf("mov rax, [rsp+32]\n");
+    printf("mov rcx, [rsp+16]\n");
+    printf("lea rdi, [rax+rcx*%d]\n", word);
+    printf("mov rsi, [rsp+8]\n");
+    printf("lea rdx, [rdx*%d]\n", word);
+    cg_emit_rt_call("memcpy");
+    printf(".L%d:\n", l_done);
+    printf("mov rax, [rsp+32]\n");
+    printf("add rsp, 40\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 // ---- キャッシュ付き区間和の構造記述子・ランタイム本体 ----
 
 typedef struct RsDesc {

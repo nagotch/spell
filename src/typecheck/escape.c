@@ -435,7 +435,8 @@ bool gen_is_generation_expr(Node* e) {
     if (e->builtin == BUILTIN_STR_UPPER || e->builtin == BUILTIN_STR_LOWER
             || e->builtin == BUILTIN_STR_STRIP || e->builtin == BUILTIN_STR_REV
             || e->builtin == BUILTIN_STR_JOIN
-            || e->builtin == BUILTIN_STR_ADD) {
+            || e->builtin == BUILTIN_STR_ADD
+            || e->builtin == BUILTIN_STR_MUL) {
         return true;
     }
     if ((e->kind == ND_FUNCALL || e->kind == ND_MCALL) && e->func) {
