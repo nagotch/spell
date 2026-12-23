@@ -602,7 +602,8 @@ class OrderedSet<T> {
     def remove(self, x: T) -> bool {
         if self.count == 0 { return false; }
         bi = self.find_bucket(x);
-        if bi == self.buckets.len { return false; }
+        nb = self.buckets.len;
+        if bi == nb { return false; }
         pos = self.find_in_bucket(bi, x);
         n = self.buckets[bi].len;
         if pos == n || !(self.buckets[bi][pos] == x) { return false; }
@@ -614,7 +615,6 @@ class OrderedSet<T> {
         self.buckets[bi].pop();
         self.count -= 1;
         if n == 1 {
-            nb = self.buckets.len;
             j = bi;
             while j + 1 < nb {
                 self.buckets[j] = self.buckets[j + 1];
@@ -642,18 +642,20 @@ class OrderedSet<T> {
     }
 
     def lower_bound(self, x: T) -> int {
-        if self.count == 0 { return 0; }
+        c = self.count;
+        if c == 0 { return 0; }
         bi = self.find_bucket(x);
-        if bi == self.buckets.len { return self.count; }
+        if bi == self.buckets.len { return c; }
         idx = 0;
         for i in bi { idx += self.buckets[i].len; }
         return idx + self.find_in_bucket(bi, x);
     }
 
     def upper_bound(self, x: T) -> int {
-        if self.count == 0 { return 0; }
+        c = self.count;
+        if c == 0 { return 0; }
         bi = self.find_bucket(x);
-        if bi == self.buckets.len { return self.count; }
+        if bi == self.buckets.len { return c; }
         idx = 0;
         for i in bi { idx += self.buckets[i].len; }
         lo = 0;
@@ -873,7 +875,8 @@ class OrderedMap<K, V> {
     def remove(self, key: K) -> bool {
         if self.count == 0 { return false; }
         bi = self.find_bucket(key);
-        if bi == self.kbuckets.len { return false; }
+        nb = self.kbuckets.len;
+        if bi == nb { return false; }
         pos = self.find_in_bucket(bi, key);
         n = self.kbuckets[bi].len;
         if pos == n || !(self.kbuckets[bi][pos] == key) { return false; }
@@ -887,7 +890,6 @@ class OrderedMap<K, V> {
         self.vbuckets[bi].pop();
         self.count -= 1;
         if n == 1 {
-            nb = self.kbuckets.len;
             j = bi;
             while j + 1 < nb {
                 self.kbuckets[j] = self.kbuckets[j + 1];
