@@ -961,11 +961,15 @@ static void emit_lir_test_vreg(FILE* out, const RegAllocResult* ra, int vreg, in
     }
 }
 
-static bool lir_is_ret_next_single(const LirInst* i, int nv, const int* use_cnt) {
-    return i->next && i->next->op == LIR_RET &&
+static bool lir_is_next_single_use(const LirInst* i, LirOp op, int nv, const int* use_cnt) {
+    return i->next && i->next->op == op &&
            i->next->src_vreg == i->dst_vreg &&
            i->dst_vreg >= 0 && i->dst_vreg < nv &&
            use_cnt[i->dst_vreg] == 1;
+}
+
+static bool lir_is_ret_next_single(const LirInst* i, int nv, const int* use_cnt) {
+    return lir_is_next_single_use(i, LIR_RET, nv, use_cnt);
 }
 
 static const char* emit_lir_base_reg(FILE* out, const RegAllocResult* ra, int vreg) {
@@ -994,6 +998,24 @@ static void emit_epilogue(FILE* out, const RegAllocResult* ra, bool need_frame) 
         fprintf(out, "pop rbp\n");
     }
     fprintf(out, "ret\n");
+}
+
+static LirInst* emit_lir_setcc_dst(FILE* out, const RegAllocResult* ra,
+                                   bool need_frame, LirInst* i,
+                                   const char* setcc, int dr, bool ret_next) {
+    fprintf(out, "%s al\n", setcc);
+    if (ret_next) {
+        fprintf(out, "movzx rax, al\n");
+        emit_epilogue(out, ra, need_frame);
+        return i->next;
+    }
+    if (dr != REG_NONE) {
+        fprintf(out, "movzx %s, al\n", reg_names64[dr]);
+    } else {
+        fprintf(out, "movzx rax, al\n");
+        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+    }
+    return i;
 }
 
 static LirInst* emit_lir_identity(FILE* out, const RegAllocResult* ra,
@@ -1501,24 +1523,15 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             }
                         }
                         // Fuse compare + (optional not) + conditional branch directly into cmp / jcc!
-                        if (i->next && i->next->op == LIR_CONDBR &&
-                            i->next->src_vreg == i->dst_vreg &&
-                            i->dst_vreg >= 0 && i->dst_vreg < nv &&
-                            use_cnt[i->dst_vreg] == 1) {
+                        if (lir_is_next_single_use(i, LIR_CONDBR, nv, use_cnt)) {
                             LirInst* br = i->next;
                             emit_lir_condbr(out, fn, next_bb, br,
                                             lir_jcc(op, false), lir_jcc(op, true));
                             i = br;
-                        } else if (i->next && i->next->op == LIR_UNARY &&
-                                   i->next->unop == OP_NOT &&
-                                   i->next->src_vreg == i->dst_vreg &&
-                                   i->dst_vreg >= 0 && i->dst_vreg < nv &&
-                                   use_cnt[i->dst_vreg] == 1) {
+                        } else if (lir_is_next_single_use(i, LIR_UNARY, nv, use_cnt) &&
+                                   i->next->unop == OP_NOT) {
                             LirInst* not_i = i->next;
-                            if (not_i->next && not_i->next->op == LIR_CONDBR &&
-                                not_i->next->src_vreg == not_i->dst_vreg &&
-                                not_i->dst_vreg >= 0 && not_i->dst_vreg < nv &&
-                                use_cnt[not_i->dst_vreg] == 1) {
+                            if (lir_is_next_single_use(not_i, LIR_CONDBR, nv, use_cnt)) {
                                 LirInst* br = not_i->next;
                                 emit_lir_condbr(out, fn, next_bb, br,
                                                 lir_jcc(op, true), lir_jcc(op, false));
@@ -1526,32 +1539,12 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             } else {
                                 int ndr = vreg_phys(ra, not_i->dst_vreg);
                                 bool not_ret_next = lir_is_ret_next_single(not_i, nv, use_cnt);
-                                fprintf(out, "%s al\n", lir_setcc(op, true));
-                                if (not_ret_next) {
-                                    fprintf(out, "movzx rax, al\n");
-                                    emit_epilogue(out, ra, need_frame);
-                                    i = not_i->next;
-                                } else if (ndr != REG_NONE) {
-                                    fprintf(out, "movzx %s, al\n", reg_names64[ndr]);
-                                    i = not_i;
-                                } else {
-                                    fprintf(out, "movzx rax, al\n");
-                                    emit_store_vreg(out, ra, not_i->dst_vreg, REG_RAX);
-                                    i = not_i;
-                                }
+                                i = emit_lir_setcc_dst(out, ra, need_frame, not_i,
+                                                       lir_setcc(op, true), ndr, not_ret_next);
                             }
                         } else {
-                            fprintf(out, "%s al\n", lir_setcc(op, false));
-                            if (ret_next) {
-                                fprintf(out, "movzx rax, al\n");
-                                emit_epilogue(out, ra, need_frame);
-                                i = i->next;
-                            } else if (dr != REG_NONE) {
-                                fprintf(out, "movzx %s, al\n", reg_names64[dr]);
-                            } else {
-                                fprintf(out, "movzx rax, al\n");
-                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                            }
+                            i = emit_lir_setcc_dst(out, ra, need_frame, i,
+                                                   lir_setcc(op, false), dr, ret_next);
                         }
                     }
                     break;
@@ -1562,26 +1555,12 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     bool ret_next = lir_is_ret_next_single(i, nv, use_cnt);
                     if (i->unop == OP_NOT) {
                         emit_lir_test_vreg(out, ra, i->src_vreg, sr);
-                        if (i->next && i->next->op == LIR_CONDBR &&
-                            i->next->src_vreg == i->dst_vreg &&
-                            i->dst_vreg >= 0 && i->dst_vreg < nv &&
-                            use_cnt[i->dst_vreg] == 1) {
+                        if (lir_is_next_single_use(i, LIR_CONDBR, nv, use_cnt)) {
                             LirInst* br = i->next;
                             emit_lir_condbr(out, fn, next_bb, br, "je", "jne");
                             i = br;
-                        } else if (ret_next) {
-                            fprintf(out, "sete al\n");
-                            fprintf(out, "movzx rax, al\n");
-                            emit_epilogue(out, ra, need_frame);
-                            i = i->next;
                         } else {
-                            fprintf(out, "sete al\n");
-                            if (dr != REG_NONE) {
-                                fprintf(out, "movzx %s, al\n", reg_names64[dr]);
-                            } else {
-                                fprintf(out, "movzx rax, al\n");
-                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
-                            }
+                            i = emit_lir_setcc_dst(out, ra, need_frame, i, "sete", dr, ret_next);
                         }
                     } else if (ret_next) {
                         emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
