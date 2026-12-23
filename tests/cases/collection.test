@@ -568,3 +568,119 @@ def main() {
 6
 4 2 4 4 6 6 -7 -1
 
+=== heap-key
+--- run
+class S:
+    d: int
+    v: str
+    def __init__(self, d: int, v: str):
+        self.d = d
+        self.v = v
+class Box:
+    h: Heap<int>
+    def __init__(self):
+        self.h = Heap(-_)
+def neg(x: int) -> int:
+    return -x
+def drain(h: Heap<int>):
+    while h:
+        print(h.pop(), end=" ")
+    print("")
+def main():
+    a = Heap<int>(-_)
+    b: Heap<int> = Heap(neg)
+    c = Box().h
+    off = 10
+    d = Heap<int>(x => (x - off) * (x - off))
+    for x in [3, 14, 1, 9, 5]:
+        a <- x
+        b.push(x)
+        c.push(x)
+        d.push(x)
+    drain(a)
+    drain(b)
+    drain(c)
+    drain(d)
+    s = Heap<S>(_.d)
+    s.push(S(2, "b"))
+    s.push(S(1, "a"))
+    s.push(S(3, "c"))
+    print(s.len, s.peek.v)
+    x <- s
+    print(x.v, s.pop().v, s.pop().v)
+    t = Heap<(int, int)>(p => (-p[1], p[0]))
+    t.push((1, 5))
+    t.push((2, 7))
+    t.push((0, 5))
+    print(t.pop(), t.pop(), t.pop())
+    w = Heap<str>(_.len)
+    w.push("ccc")
+    w.push("a")
+    w.push("bb")
+    print(w.pop(), w.pop(), w.pop())
+--- out
+14 9 5 3 1 
+14 9 5 3 1 
+14 9 5 3 1 
+9 14 5 3 1 
+3 a
+a b c
+(2, 7) (0, 5) (1, 5)
+a bb ccc
+
+=== heap-unordered-without-key
+--- error
+class S:
+    d: int
+    def __init__(self):
+        self.d = 0
+def main():
+    h = Heap<S>()
+    h.push(S())
+--- message
+クラス`S`に演算子`<`は定義されていません
+
+=== heap-key-unordered-key
+--- error
+def main():
+    h = Heap<int>(_ == 0)
+    h.push(1)
+--- message
+順序比較（`<`）に対応していません
+
+=== heap-key-without-type
+--- error
+def main():
+    h = Heap(-_)
+--- message
+順序キーつきの Heap は要素型を指定してください
+
+=== segtree-bisect
+--- run
+def add(a: int, b: int) -> int:
+    return a + b
+def main():
+    for n in 0..=17:
+        a = [(i * 7 + 3) % 5 for i in n]
+        t = SegTree(a, 0, add)
+        for l in 0..=n:
+            for lim in 0..=30:
+                r = l
+                s = 0
+                while r < n and s + a[r] <= lim:
+                    s += a[r]
+                    r += 1
+                if t.max_right(l, _ <= lim) != r:
+                    print("max_right", n, l, lim)
+                k = l
+                s = 0
+                while k > 0 and s + a[k - 1] <= lim:
+                    s += a[k - 1]
+                    k -= 1
+                if t.min_left(l, _ <= lim) != k:
+                    print("min_left", n, l, lim)
+    u = SegTree(["a", "b", "c"], "", (x: str, y: str) => x + y)
+    print(u.max_right(0, _.len <= 2), u.min_left(3, _ != "abc"))
+--- out
+2 1
+

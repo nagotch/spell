@@ -1133,6 +1133,9 @@ static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out);
 static Type* check_safe_cmp(Node* node);
 // 可変引数の min / max
 static Type* check_minmax(Node* node, bool is_min, Type* expected);
+static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected);
+static Type* check_keyed_heap(Node* node, Class* klass, Type* expected);
+static Type* check_lt_if_ordered(Node* node);
 static Type* check_print_multi(Node* node);
 // Dict 要素へのメソッド呼び出し（定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected);
@@ -6158,6 +6161,19 @@ static Type* check_funcall(Node* node, Type* expected) {
             return check_print_multi(node);
         }
     }
+    // `Heap<T>(key)`: 順序キーつきの構築
+    if (klass && klass->len == 4 && !memcmp(klass->name, "Heap", 4)
+            && node->args && !node->args->next) {
+        Function* init = find_callable(klass, "__init__", 8);
+        if (init && init->from_prelude) {
+            return check_keyed_heap(node, klass, expected);
+        }
+    }
+    // prelude の Heap が使う、順序のある型だけの `<`
+    if (current_fn && current_fn->from_prelude && node->len == 15
+            && !memcmp(node->name, "__lt_if_ordered", 15)) {
+        return check_lt_if_ordered(node);
+    }
     // 引数の期待型を先に用意する（引数位置のラムダの型を決めるため）
     Type* expected_list[MAX_PARAMS] = {};
     if (callee) {
@@ -7156,7 +7172,8 @@ static bool is_array_ext_method(char* name, int len, bool* needs_order, bool* is
     if ((len == 7 && !memcmp(name, "sort_by", 7))
             || (len == 9 && !memcmp(name, "sorted_by", 9))
             || (len == 6 && !memcmp(name, "min_by", 6))
-            || (len == 6 && !memcmp(name, "max_by", 6))) {
+            || (len == 6 && !memcmp(name, "max_by", 6))
+            || (len == 12 && !memcmp(name, "__heap_order", 12))) {
         *needs_order = true;
         return true;
     }
@@ -7264,6 +7281,64 @@ static void check_function_body_nested(Function* fn) {
     defer_funcref = saved_defer;
     expected_type = saved_expected;
     tc_read_fusion_suppress = saved_rf_suppress;
+}
+
+// `Heap<T>(key)` は、key の戻り型を型引数に持つ比較関数
+// `key(a) < key(b)` を作って Heap へ渡す構築に書き換える。比較関数は
+// sort_by と同じ __array_ext<T, U> の __heap_order で作る（受け手の
+// 空配列は型を決めるためだけのもの）
+static Type* check_keyed_heap(Node* node, Class* klass, Type* expected) {
+    Type* elem = NULL;
+    if (node->ctor_targ_count == 1) {
+        elem = node->ctor_targs[0];
+    } else if (expected && expected->kind == TY_CLASS && expected->targ_count == 1
+            && (expected->klass->origin ? expected->klass->origin : expected->klass)
+                == (klass->origin ? klass->origin : klass)) {
+        elem = expected->targs[0];
+    }
+    if (!elem) {
+        error_node(node, "順序キーつきの Heap は要素型を指定してください（`Heap<int>(-_)` のように書きます）");
+        return &ty_unknown;
+    }
+    Node* recv = create_node(ND_ARRAY);
+    recv->tok = node->tok;
+    recv->type = array_type(elem);
+    Node* order = make_mcall(recv, NULL, NULL, "__heap_order", 12);
+    order->tok = node->tok;
+    order->args = node->args;
+    order->type = check_array_ext_mcall(order, recv->type, NULL);
+    Node* keyed = create_node(ND_BOOL);
+    keyed->tok = node->tok;
+    keyed->val = 1;
+    keyed->type = bool_type();
+    order->next = keyed;
+    node->args = order;
+    Type* arg_types[MAX_PARAMS] = { order->type, keyed->type };
+    return check_construct(node, klass, arg_types, 2, expected);
+}
+
+// `__lt_if_ordered(a, b)` は、型に順序があれば `a < b`、無ければ false。
+// 順序の無い型の Heap はキーつきでしか構築できず、その場合この比較は
+// 実行されない
+static Type* check_lt_if_ordered(Node* node) {
+    Node* a = node->args;
+    Node* b = a->next;
+    Type* ta = check_node(a);
+    Type* tb = check_node(b);
+    Node* next = node->next;
+    Node* result;
+    if (type_orderable_status(ta) == ORDER_OK) {
+        a->next = NULL;
+        result = bool_binop_typed(OP_LT, a, b, node->tok);
+        result->type = check_binop_rest(result, ta, tb);
+    } else {
+        result = create_node(ND_BOOL);
+        result->tok = node->tok;
+        result->type = bool_type();
+    }
+    *node = *result;
+    node->next = next;
+    return node->type;
 }
 
 // 追加の型変数を持つ配列メソッド（sort_by / sorted_by / min_by / max_by /

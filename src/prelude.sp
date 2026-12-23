@@ -1015,6 +1015,11 @@ class array<T> {
 # typecheck が配列に対する sort_by / sorted_by / min_by / max_by / map
 # をここへ実体化する。self の型は [T] として扱われる
 class __array_ext<T, U> {
+    # `Heap<T>(key)` が使う比較関数を作る
+    def __heap_order(ro self, key: fn(T) -> U) -> fn(T, T) -> bool {
+        return (a: T, b: T) -> bool => key(a) < key(b);
+    }
+
     # キー関数 key の昇順で安定ソートした新しい配列を返す。
     # key は各要素について先頭から1回だけ評価し、キー型 U の `<` で比較する
     def sorted_by(ro self, key: fn(T) -> U) -> [T] {
@@ -1838,7 +1843,9 @@ class Deque<T> {
 }
 
 # 優先度付きキュー。最小ヒープ: 要素のうち `<` で最小の
-# ものを取り出す。内部は配列ベースの二分ヒープで、push / pop とも
+# ものを取り出す。`Heap<T>(key)` で構築すると、sort_by と同じく
+# キー関数の値の `<` で順序を決める（`Heap<int>(-_)` は最大ヒープ）。
+# キーは比較のたびに呼ぶ。キーつきなら要素型に `__lt__` は要らない。内部は配列ベースの二分ヒープで、push / pop とも
 # O(log n)。順序は要素型の `<`（`__lt__`）で決まるため、int でも
 # Pos2（辞書順。同距離なら第2成分の小さい順）でも自作クラスでも
 # そのまま使える。Dijkstra の「（距離, 頂点）」が主用途。
@@ -1848,10 +1855,23 @@ class Deque<T> {
 class Heap<T> {
     private _a: [T];
     private _n: int;
+    private _less: fn(T, T) -> bool;
+    private _keyed: bool;
 
     def __init__(self) {
         self._a = [];
         self._n = 0;
+        # ここの `<` が、順序の無い型をキーなしで使えないことを確かめる
+        self._less = (a: T, b: T) -> bool => a < b;
+        self._keyed = false;
+    }
+
+    # `Heap<T>(key)` は型検査がこの形へ書き換える
+    def __init__(self, less: fn(T, T) -> bool, keyed: bool) {
+        self._a = [];
+        self._n = 0;
+        self._less = less;
+        self._keyed = keyed;
     }
 
     #[property]
@@ -1866,10 +1886,11 @@ class Heap<T> {
     # 添字 i にある要素を、親より小さい間だけ上に泳がせる。要素の
     # 実体は1回だけ読み、ずらした親を書き戻して最後に置く
     def _sift_up(self, i: int) {
+        if self._keyed { self._sift_up_by(i); return; }
         v = self._a[i];
         while i > 0 {
             p = (i - 1) / 2;
-            if v < self._a[p] {
+            if __lt_if_ordered(v, self._a[p]) {
                 self._a[i] = self._a[p];
                 i = p;
             } else {
@@ -1881,14 +1902,48 @@ class Heap<T> {
 
     # 添字 i にある要素を、小さい方の子より大きい間だけ下に沈める
     def _sift_down(self, i: int) {
+        if self._keyed { self._sift_down_by(i); return; }
         v = self._a[i];
         while true {
             l = i * 2 + 1;
             if l >= self._n { break; }
             c = l;
             r = l + 1;
-            if r < self._n && self._a[r] < self._a[l] { c = r; }
-            if self._a[c] < v {
+            if r < self._n && __lt_if_ordered(self._a[r], self._a[l]) { c = r; }
+            if __lt_if_ordered(self._a[c], v) {
+                self._a[i] = self._a[c];
+                i = c;
+            } else {
+                break;
+            }
+        }
+        self._a[i] = v;
+    }
+
+    # 順序キーつきの版。_sift_up / _sift_down と同じ形で、比較だけが違う
+    def _sift_up_by(self, i: int) {
+        v = self._a[i];
+        while i > 0 {
+            p = (i - 1) / 2;
+            if self._less(v, self._a[p]) {
+                self._a[i] = self._a[p];
+                i = p;
+            } else {
+                break;
+            }
+        }
+        self._a[i] = v;
+    }
+
+    def _sift_down_by(self, i: int) {
+        v = self._a[i];
+        while true {
+            l = i * 2 + 1;
+            if l >= self._n { break; }
+            c = l;
+            r = l + 1;
+            if r < self._n && self._less(self._a[r], self._a[l]) { c = r; }
+            if self._less(self._a[c], v) {
                 self._a[i] = self._a[c];
                 i = c;
             } else {
@@ -2026,6 +2081,61 @@ class SegTree<T> {
     #[property]
     def all_prod(self) -> T {
         return self.d[1];
+    }
+
+    # pred(prod(l, r)) が真になる最大の r を返す（AtCoder Library と同じ）。
+    # pred(e) は真で、区間を右へ伸ばすと真から偽へ一度だけ変わる前提。
+    # O(log n)
+    def max_right(self, l: int, pred: fn(T) -> bool) -> int {
+        if l == self.n { return self.n; }
+        k = l + self.size;
+        sm = self.e;
+        while true {
+            while k % 2 == 0 { k /= 2; }
+            if !pred(self.op(sm, self.d[k])) {
+                # この節の中に境目があるので、葉まで降りる
+                while k < self.size {
+                    k *= 2;
+                    t = self.op(sm, self.d[k]);
+                    if pred(t) {
+                        sm = t;
+                        k += 1;
+                    }
+                }
+                return k - self.size;
+            }
+            sm = self.op(sm, self.d[k]);
+            k += 1;
+            if (k & -k) == k { break; }
+        }
+        return self.n;
+    }
+
+    # pred(prod(l, r)) が真になる最小の l を返す（AtCoder Library と同じ）。
+    # pred(e) は真で、区間を左へ伸ばすと真から偽へ一度だけ変わる前提。
+    # O(log n)
+    def min_left(self, r: int, pred: fn(T) -> bool) -> int {
+        if r == 0 { return 0; }
+        k = r + self.size;
+        sm = self.e;
+        while true {
+            k -= 1;
+            while k > 1 && k % 2 == 1 { k /= 2; }
+            if !pred(self.op(self.d[k], sm)) {
+                while k < self.size {
+                    k = k * 2 + 1;
+                    t = self.op(self.d[k], sm);
+                    if pred(t) {
+                        sm = t;
+                        k -= 1;
+                    }
+                }
+                return k + 1 - self.size;
+            }
+            sm = self.op(self.d[k], sm);
+            if (k & -k) == k { break; }
+        }
+        return 0;
     }
 }
 
