@@ -57,6 +57,74 @@ static LambdaParse* lambda_stack;
 // 解析済みラムダの Function。program() の最後に関数チェーンへ足す
 static Function* pending_lambdas;
 
+// ---- `rw` 宣言と関数の文脈 ----
+// 解析中の def / ラムダごとの文脈。NULL はトップレベル文
+typedef struct FnCtx FnCtx;
+struct FnCtx {
+    RwName* rw_globals;
+    bool is_lambda;    // `=>` / プレースホルダ（`rw` は書けない）
+    LVar* self;        // ローカル def の自己参照用の束縛
+    FnCtx* outer;
+};
+static FnCtx* fn_ctx;
+// 次の文が関数本体の先頭か（`rw` を書ける位置）
+static bool rw_head;
+// 利用者コードの関数から参照したグローバル名と、ファイル直下で代入した名前。
+// どの関数も使わないトップレベル変数を main のローカルにするのと、
+// `rw` の名前の検査に使う
+static RwName* names_used_by_funcs;
+static RwName* names_declared_top;
+static RwName* rw_pending;
+// prelude のグローバル。prelude の関数が使うので、利用者が代入しても格下げしない
+static RwName* prelude_globals;
+
+static RwName* name_find(RwName* list, const char* name, int len) {
+    for (RwName* n = list; n; n = n->next) {
+        if (n->len == len && !memcmp(n->name, name, len)) {
+            return n;
+        }
+    }
+    return NULL;
+}
+
+static void name_add(RwName** list, Token* tok) {
+    if (name_find(*list, tok->str, tok->len)) {
+        return;
+    }
+    RwName* n = calloc(1, sizeof(RwName));
+    n->name = tok->str;
+    n->len = tok->len;
+    n->tok = tok;
+    n->next = *list;
+    *list = n;
+}
+
+static void fn_ctx_push(bool is_lambda) {
+    FnCtx* c = calloc(1, sizeof(FnCtx));
+    c->is_lambda = is_lambda;
+    c->outer = fn_ctx;
+    fn_ctx = c;
+}
+
+static bool rw_global_declared(Token* tok) {
+    return fn_ctx && name_find(fn_ctx->rw_globals, tok->str, tok->len);
+}
+
+static void note_top_decl(Node* node) {
+    if (spell_loading_prelude && node->tok) {
+        name_add(&prelude_globals, node->tok);
+    } else if (node->tok) {
+        node->gvar_decl = true;
+        name_add(&names_declared_top, node->tok);
+    }
+}
+
+static void note_global_use(Token* tok) {
+    if (fn_ctx && !spell_loading_prelude) {
+        name_add(&names_used_by_funcs, tok);
+    }
+}
+
 // 外側スコープを内側から順に探し、名前の在り処を返す。
 // level は「そのラムダが直接取り込む」階層、lvar はローカルとして、
 // cap は外側ラムダの捕捉として見つけた場合に設定される
@@ -106,10 +174,24 @@ static Capture* add_capture(LambdaParse* lp, char* name, int len, int src_offset
     c->src_cap = src_cap;
     c->env_offset = layout_capture_offset(lp->ncaptures);
     c->env_byte_offset = c->env_offset;
+    c->restricted = src_cap && src_cap->restricted;
     lp->ncaptures++;
     c->next = lp->captures;
     lp->captures = c;
     return c;
+}
+
+// 使う箇所を1つ増やす。内側の捕捉は捕まえ元の捕捉も使う
+static void capture_retain(Capture* c) {
+    if (c->refs++ == 0 && c->src_cap) {
+        capture_retain(c->src_cap);
+    }
+}
+
+static void capture_release(Capture* c) {
+    if (--c->refs == 0 && c->src_cap) {
+        capture_release(c->src_cap);
+    }
 }
 
 // 名前が外側スコープで見つかれば、見つけた階層から現在のラムダまで
@@ -123,6 +205,7 @@ static Capture* resolve_capture(Token* tok) {
     if (hit.lvar) {
         hit.lvar->referenced = true;
         cap = add_capture(hit.level, tok->str, tok->len, hit.lvar->offset, false, NULL);
+        cap->restricted = hit.lvar->restricted;
     } else {
         cap = add_capture(hit.level, tok->str, tok->len, hit.cap->env_offset, true, hit.cap);
     }
@@ -137,6 +220,7 @@ static Capture* resolve_capture(Token* tok) {
     for (int i = n - 1; i >= 0; i--) {
         cap = add_capture(chain[i], tok->str, tok->len, cap->env_offset, true, cap);
     }
+    capture_retain(cap);
     return cap;
 }
 
@@ -401,17 +485,26 @@ LVar* find_block_var(Token* tok) {
 }
 
 Node* declare_var(Token* tok, LVar* current) {
+    // 引数名への `:=` は引数の付け替えでなく、手元の新しい変数を作る
+    if (current && current->is_param) {
+        current = NULL;
+    }
     if (at_file_scope()) {
         if (!find_gvar(tok)) {
             register_gvar(tok);
         }
-        return var_node(ND_GVAR, tok, 0);
+        Node* node = var_node(ND_GVAR, tok, 0);
+        note_top_decl(node);
+        return node;
     }
     return current ? var_node(ND_LVAR, tok, current->offset) : fresh_var_node(tok);
 }
 
 Node* declare_input_var(Token* tok) {
     LVar* current = find_block_var(tok);
+    if (!current && rw_global_declared(tok)) {
+        return var_node(ND_GVAR, tok, 0);
+    }
     if (!at_file_scope() && !current) {
         LVar* outer = find_lvar(tok);
         CaptureHit hit;
@@ -422,6 +515,10 @@ Node* declare_input_var(Token* tok) {
     Node* target = declare_var(tok, current);
     // 後方にあるグローバルも含め、型検査の定義収集後に照合する。
     target->input_decl = target->kind == ND_LVAR && !current;
+    // 外の同名変数を隠す入力は型検査で止めるため、その名前はグローバルのままにする
+    if (target->input_decl && !spell_loading_prelude) {
+        name_add(&names_used_by_funcs, tok);
+    }
     return target;
 }
 
@@ -443,14 +540,40 @@ int tparam_index(Token* tok) {
     return -1;
 }
 
+// `rw` を持つ関数値の名前は、直後で呼び出すときだけ使える
+static bool call_follows(Token* tok) {
+    return token == tok->next && token->kind == TK_SYMBOL && token->len == 1
+        && token->str[0] == '(' && token->line == tok->line;
+}
+
+static void error_restricted_value(Token* tok) {
+    error_at(token_start(tok), token_end(tok),
+        "`%.*s`は外の変数を`rw`で借りる関数なので、呼び出し以外には使えません（返す・保存する・引数に渡す・ラムダから呼ぶことはできません）",
+        tok->len, tok->str);
+}
+
 Node* create_ident_node(Token* tok) {
     LVar* lvar = find_lvar(tok);
     if (lvar) {
         lvar->referenced = true;
+        if (!call_follows(tok)) {
+            if (lvar->restricted) {
+                error_restricted_value(tok);
+            }
+            if (fn_ctx && fn_ctx->self == lvar) {
+                lvar->value_tok = tok;
+            }
+        }
         return var_node(ND_LVAR, tok, lvar->offset);
+    }
+    if (rw_global_declared(tok)) {
+        return var_node(ND_GVAR, tok, 0);
     }
     Capture* cap = resolve_capture(tok);
     if (cap) {
+        if (cap->restricted && !call_follows(tok)) {
+            error_restricted_value(tok);
+        }
         return var_node(ND_CAPVAR, tok, cap->env_offset);
     }
     int tparam = tparam_index(tok);
@@ -462,12 +585,15 @@ Node* create_ident_node(Token* tok) {
             return var_node(ND_FUNCREF, tok, 0);
         }
         if (!at_file_scope()) {
+            // 後方で代入するグローバルの読み取りかもしれない
+            note_global_use(tok);
             Node* node = fresh_var_node(tok);
             locals->implicit_read = true;
             return node;
         }
         register_gvar(tok);
     }
+    note_global_use(tok);
     return var_node(ND_GVAR, tok, 0);
 }
 
@@ -489,6 +615,118 @@ Node* bind_target_node(Node* node) {
             var->implicit_read = false;
         }
     }
+    return node;
+}
+
+static void expect_stmt_end(const char* subject);
+
+// アドレスを取る変数は、main のローカルに格下げしない
+// （グローバルのタプルは `&` の指す先がローカルと異なる）
+void keep_global_of_address(Node* place) {
+    while (place && (place->kind == ND_INDEX || place->kind == ND_MEMBER)) {
+        place = place->left_child;
+    }
+    if (place && place->kind == ND_GVAR && place->tok && !spell_loading_prelude) {
+        name_add(&names_used_by_funcs, place->tok);
+    }
+}
+
+// `=` の代入先が、`rw` で借りていない外の変数に解決されたか。
+// その場合は右辺を読んでから、手元の新しい変数を作る
+bool target_is_outer(Node* node) {
+    if (!fn_ctx || !node->tok) {
+        return false;
+    }
+    if (node->kind == ND_GVAR) {
+        Token name = *node->tok;
+        return !rw_global_declared(&name);
+    }
+    if (node->kind == ND_CAPVAR) {
+        for (Capture* c = lambda_stack ? lambda_stack->captures : NULL; c; c = c->next) {
+            if (c->env_offset == node->offset) {
+                return !c->by_ref;
+            }
+        }
+    }
+    return false;
+}
+
+Node* bind_assign_target(Node* node) {
+    if (!target_is_outer(node)) {
+        Node* target = bind_target_node(node);
+        if (target->kind == ND_GVAR && at_file_scope()) {
+            note_top_decl(target);
+        }
+        return target;
+    }
+    if (node->kind == ND_CAPVAR) {
+        for (Capture* c = lambda_stack->captures; c; c = c->next) {
+            if (c->env_offset == node->offset) {
+                capture_release(c);
+                break;
+            }
+        }
+    }
+    // 同じ名前をこの文の右辺などで先に束縛していれば、そこへ書く
+    LVar* current = find_block_var(node->tok);
+    return current ? var_node(ND_LVAR, node->tok, current->offset) : fresh_var_node(node->tok);
+}
+
+// 関数本体の先頭の `rw 名前, ...`
+static Node* parse_rw_decl(void) {
+    Token* kw = token;
+    token = token->next;
+    if (!fn_ctx || fn_ctx->is_lambda) {
+        error_at(token_start(kw), token_end(kw), "`rw`はラムダには書けません（`def`の本体の先頭に書いてください）");
+    }
+    if (kw->prev && kw->prev->line == kw->line && token_is_char(kw->prev, ':')) {
+        error_at(token_start(kw), token_end(kw), "`rw`を使う関数の本体は、`:`の次の行から書いてください");
+    }
+    do {
+        Token* name = consume_ident();
+        if (!name) {
+            error_at(token_start(token), token_end(token), "`rw`の後には変数名が必要です");
+        }
+        if (find_lvar(name)) {
+            error_at(token_start(name), token_end(name), "`%.*s`はこの関数の引数か変数なので、`rw`で借りられません", name->len, name->str);
+        }
+        if (rw_global_declared(name)) {
+            error_at(token_start(name), token_end(name), "`%.*s`は`rw`で2回指定されています", name->len, name->str);
+        }
+        CaptureHit hit;
+        if (find_outer(name, &hit)) {
+            if (hit.level != lambda_stack || (hit.cap && !hit.cap->by_ref)) {
+                error_at(token_start(name), token_end(name), "`%.*s`を内側の関数で`rw`にするには、間の関数でも先頭で`rw %.*s`と宣言してください", name->len, name->str, name->len, name->str);
+            }
+            if (hit.lvar ? hit.lvar->restricted : hit.cap->restricted) {
+                error_restricted_value(name);
+            }
+            Capture* cap = resolve_capture(name);
+            if (cap->by_ref) {
+                error_at(token_start(name), token_end(name), "`%.*s`は`rw`で2回指定されています", name->len, name->str);
+            }
+            cap->by_ref = true;
+            if (fn_ctx->self) {
+                fn_ctx->self->restricted = true;
+            }
+        } else {
+            if (!find_gvar(name)) {
+                if (is_func_name(name->str, name->len)) {
+                    error_at(token_start(name), token_end(name), "`%.*s`は関数名なので、`rw`で借りられません", name->len, name->str);
+                }
+                register_gvar(name);
+            }
+            note_global_use(name);
+            if (!spell_loading_prelude) {
+                name_add(&rw_pending, name);
+            }
+            name_add(&fn_ctx->rw_globals, name);
+        }
+    } while (consume(","));
+    expect_stmt_end("`rw`の宣言");
+    rw_head = true;
+    Node* node = create_node(ND_BLOCK);
+    node->tok = kw;
     return node;
 }
 
@@ -1304,6 +1542,15 @@ static Node* stmt() {
         node->tok = start;
         return node;
     }
+    bool head = rw_head;
+    rw_head = false;
+    if (token->kind == TK_IDENT && token->len == 2 && !memcmp(token->str, "rw", 2)
+            && token->next->kind == TK_IDENT && token->next->line == token->line) {
+        if (!head) {
+            error_at(token_start(token), token_end(token), "`rw`は関数本体の先頭にだけ書けます");
+        }
+        return parse_rw_decl();
+    }
     if (token->kind == TK_IDENT && token->len == 4 && !memcmp(token->str, "pass", 4)
             && (!token->next || token->next->kind == TK_EOF || token->next->line > token->line
                 || token_is_char(token->next, ';') || token_is_char(token->next, '}'))) {
@@ -1549,7 +1796,7 @@ static Node* stmt() {
         Node* call = create_node(ND_READ_DEC);
         call->args = n;
         Node* node = create_node(ND_ASSIGN);
-        node->left_child = bind_target_node(create_ident_node(var));
+        node->left_child = bind_assign_target(create_ident_node(var));
         node->right_child = call;
         node->tok = var;
         return node;
@@ -1906,6 +2153,7 @@ static Node* suite_body(Token* hdr) {
         bool saved_top = is_top_level;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
+        FnCtx* saved_ctx = fn_ctx;
         int saved_depth = expr_depth;
         int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
@@ -1924,6 +2172,7 @@ static Node* suite_body(Token* hdr) {
             is_top_level = saved_top;
             globals = saved_globals;
             lambda_stack = saved_lambda;
+            fn_ctx = saved_ctx;
             expr_depth = saved_depth;
             comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
@@ -1968,6 +2217,7 @@ static Node* parse_stmt_list() {
         bool saved_top = is_top_level;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
+        FnCtx* saved_ctx = fn_ctx;
         int saved_depth = expr_depth;
         int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
@@ -1986,6 +2236,7 @@ static Node* parse_stmt_list() {
             is_top_level = saved_top;
             globals = saved_globals;
             lambda_stack = saved_lambda;
+            fn_ctx = saved_ctx;
             expr_depth = saved_depth;
             comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
@@ -2529,7 +2780,7 @@ static int parse_params(Type* param_types[MAX_PARAMS], int param_borrow[MAX_PARA
                     error_at(token_start(token), token_end(token), "引数名が必要ですが、ファイルの末尾に達しました");
                 }
             }
-            register_lvar(ptok);
+            register_lvar(ptok)->is_param = true;
             if (nparams < MAX_PARAMS) {
                 param_borrow[nparams] = borrow;
                 if (param_tokens) param_tokens[nparams] = ptok;
@@ -2614,6 +2865,9 @@ static Function* function(Class* klass) {
         error_at(token_start(tok), token_end(tok), "`__at__`には戻り値の型を`-> rw 型`で書いてください");
     }
     Node* body;
+    fn_ctx = NULL;
+    fn_ctx_push(false);
+    rw_head = true;
     if (consume("{")) {
         body = parse_stmt_list();
     } else if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ':') {
@@ -2622,6 +2876,7 @@ static Function* function(Class* klass) {
         expect("{");
         body = NULL;
     }
+    rw_head = false;
     parsing_func = saved_parsing_func;
     Function* func = calloc(1, sizeof(Function));
     func->tparam_count = temp_func.tparam_count;
@@ -2629,6 +2884,8 @@ static Function* function(Class* klass) {
         func->tparams[i] = temp_func.tparams[i];
         func->tparam_lens[i] = temp_func.tparam_lens[i];
     }
+    func->rw_globals = fn_ctx->rw_globals;
+    fn_ctx = NULL;
     func->name = name;
     func->len = len;
     func->name_tok = tok;
@@ -2683,6 +2940,7 @@ static void lambda_frame_begin(LambdaFrame* frame) {
     frame->saved_marks = scope_marks;
     scope_marks = NULL;
     locals_hw = 0;
+    fn_ctx_push(true);
 }
 
 static Node* lambda_frame_finish(LambdaFrame* frame, Node* body, int nparams,
@@ -2704,7 +2962,29 @@ static Node* lambda_frame_finish(LambdaFrame* frame, Node* body, int nparams,
         memcpy(func->param_borrow, param_borrow, sizeof(func->param_borrow));
     }
     func->is_lambda = true;
+    // 使わなくなった捕捉を外す
+    for (Capture** link = &lp->captures; *link;) {
+        if ((*link)->refs == 0) {
+            *link = (*link)->next;
+        } else {
+            link = &(*link)->next;
+        }
+    }
     func->captures = lp->captures;
+    func->rw_globals = fn_ctx->rw_globals;
+    if (fn_ctx->is_lambda) {
+        for (Capture* c = lp->captures; c; c = c->next) {
+            if (c->restricted) {
+                Token name = *kw;
+                name.str = c->name;
+                name.len = c->len;
+                error_at(token_start(kw), token_end(kw),
+                    "ラムダから`%.*s`は呼べません（外の変数を`rw`で借りる関数は、ラムダに入れられません）", name.len, name.str);
+            }
+        }
+    }
+    fn_ctx = fn_ctx->outer;
+    rw_head = false;
     lp->func = func;
     // 環境ポインタの退避スロットは、ローカルの後ろに1つ取る。
     // フレーム使用量はスコープで外れた変数も含めた最大値から求める
@@ -2746,6 +3026,7 @@ static Node* local_def(Token* kw) {
     }
     LambdaFrame frame;
     lambda_frame_begin(&frame);
+    fn_ctx->is_lambda = false;
     expect("(");
     Type* param_types[MAX_PARAMS] = {};
     int param_borrow[MAX_PARAMS] = {};
@@ -2755,7 +3036,18 @@ static Node* local_def(Token* kw) {
     }
     Type* return_type = consume("->") ? parse_return_type() : NULL;
     LVar* self = find_lvar(name) ? NULL : register_lvar(name);
+    fn_ctx->self = self;
+    rw_head = true;
     Node* body = consume("{") ? parse_stmt_list() : suite_body(kw);
+    bool restricted = false;
+    for (Capture* c = frame.lp->captures; c; c = c->next) {
+        if (c->refs > 0 && (c->by_ref || c->restricted)) {
+            restricted = true;
+        }
+    }
+    if (restricted && self && self->value_tok) {
+        error_restricted_value(self->value_tok);
+    }
     Node* closure = lambda_frame_finish(&frame, body, nparams, param_types,
         param_borrow, return_type, kw);
     closure->func->name_tok = name;
@@ -2766,6 +3058,7 @@ static Node* local_def(Token* kw) {
     Node* node = create_node(ND_ASSIGN);
     node->tok = kw;
     node->left_child = fresh_var_node(name);
+    locals->restricted = restricted;
     node->right_child = closure;
     return node;
 }
@@ -3394,6 +3687,7 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
         Node* saved_guard = member_guard;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
+        FnCtx* saved_ctx = fn_ctx;
         int saved_depth = expr_depth;
         int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
@@ -3408,6 +3702,7 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
             member_guard = saved_guard;
             globals = saved_globals;
             lambda_stack = saved_lambda;
+            fn_ctx = saved_ctx;
             expr_depth = saved_depth;
             comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
@@ -3499,6 +3794,7 @@ static void class_decl(Function** cur) {
         Node* saved_guard = member_guard;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
+        FnCtx* saved_ctx = fn_ctx;
         int saved_depth = expr_depth;
         int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
@@ -3513,6 +3809,7 @@ static void class_decl(Function** cur) {
             member_guard = saved_guard;
             globals = saved_globals;
             lambda_stack = saved_lambda;
+            fn_ctx = saved_ctx;
             expr_depth = saved_depth;
             comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
@@ -4039,6 +4336,75 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     }
 }
 
+// ---- どの関数も使わないトップレベル変数は main のローカルにする ----
+typedef struct Promoted Promoted;
+struct Promoted {
+    char* name;
+    int len;
+    int offset;
+    Promoted* next;
+};
+
+static void promote_walk(Node* n, Promoted** list, int* end, RwName** seen) {
+    for (; n; n = n->next) {
+        if (n->kind == ND_LAMBDA) {
+            continue;
+        }
+        if (n->kind == ND_GVAR && n->name && !name_find(*seen, n->name, n->len)) {
+            // 最初の出現が束縛でない名前は、0 初期化のグローバルのままにする
+            Token first = {.str = n->name, .len = n->len};
+            name_add(seen, &first);
+            if (!n->gvar_decl) {
+                Token* keep = calloc(1, sizeof(Token));
+                *keep = first;
+                name_add(&names_used_by_funcs, keep);
+            }
+        }
+        if (n->kind == ND_GVAR && n->name
+                && !name_find(names_used_by_funcs, n->name, n->len)
+                && !name_find(prelude_globals, n->name, n->len)
+                && name_find(names_declared_top, n->name, n->len)) {
+            Promoted* p = *list;
+            while (p && !(p->len == n->len && !memcmp(p->name, n->name, n->len))) {
+                p = p->next;
+            }
+            if (!p && layout_frame_slot_index(*end) < 900) {
+                p = calloc(1, sizeof(Promoted));
+                p->name = n->name;
+                p->len = n->len;
+                p->offset = *end > 0 ? layout_next_frame_offset(*end) : layout_frame_slot_offset(1);
+                *end = p->offset;
+                p->next = *list;
+                *list = p;
+            }
+            if (p) {
+                n->kind = ND_LVAR;
+                n->offset = p->offset;
+            }
+        }
+        // 入力文の制約（then）は、対象（body）を束縛した後に読む
+        Node* then = n->kind == ND_INPUT_STMT ? NULL : n->then;
+        Node* after = n->kind == ND_INPUT_STMT ? n->then : NULL;
+        Node* children[] = { n->left_child, n->right_child, n->cond, then, n->els,
+                             n->init, n->inc, n->body, after, n->args, n->named_args, n->unpack_stmt,
+                             n->proof_string_scan_body };
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            promote_walk(children[i], list, end, seen);
+        }
+        for (int i = 0; n->input_dims && i < n->array_len; i++) {
+            promote_walk(n->input_dims[i].placeholder, list, end, seen);
+        }
+    }
+}
+
+static int promote_top_vars(Node* block, int frame_end) {
+    Promoted* list = NULL;
+    int end = frame_end > 0 ? frame_end : 0;
+    RwName* seen = NULL;
+    promote_walk(block, &list, &end, &seen);
+    return list ? layout_next_frame_offset(end) : frame_end;
+}
+
 void spell_prescan_classes(Token* head_t) {
     for (Token* t = head_t; t->kind != TK_EOF; t = t->next) {
         if (is_value_class_start(t) || is_enum_decl_start(t)) {
@@ -4069,6 +4435,11 @@ Function* program() {
     locals = NULL;
     scope_reset();
     top_max_offset = 0;
+    names_used_by_funcs = NULL;
+    names_declared_top = NULL;
+    rw_pending = NULL;
+    fn_ctx = NULL;
+    rw_head = false;
     // TESTCASE セクションの状態はプログラムごとに初期化
     tc_active = false;
     tc_body_head.next = NULL;
@@ -4162,6 +4533,7 @@ Function* program() {
         LVar* saved_locals = locals;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
+        FnCtx* saved_ctx = fn_ctx;
         int saved_depth = expr_depth;
         int saved_filter_depth = comp_filter_depth;
         bool saved_anno = suppress_anno;
@@ -4181,6 +4553,7 @@ Function* program() {
             locals = saved_locals;
             globals = saved_globals;
             lambda_stack = saved_lambda;
+            fn_ctx = saved_ctx;
             expr_depth = saved_depth;
             comp_filter_depth = saved_filter_depth;
             suppress_anno = saved_anno;
@@ -4228,6 +4601,7 @@ Function* program() {
         tc_block->body = tc_body_head.next;
         Function* tc_fn = calloc(1, sizeof(Function));
         tc_fn->name = "__spell_testcase";
+        tc_fn->is_script = true;
         tc_fn->len = 16;
         tc_fn->name_tok = tc_marker_tok;
         tc_fn->from_prelude = spell_loading_prelude;
@@ -4252,6 +4626,12 @@ Function* program() {
             has_main = true;
         }
     }
+    for (RwName* n = rw_pending; n; n = n->next) {
+        if (!name_find(names_declared_top, n->name, n->len)
+                && !name_find(prelude_globals, n->name, n->len)) {
+            error_at(token_start(n->tok), token_end(n->tok), "`rw %.*s`の対象となる外の変数がありません", n->len, n->name);
+        }
+    }
     if (!stmt_head.next) {
         return head.next;
     }
@@ -4262,6 +4642,10 @@ Function* program() {
     block->body = stmt_head.next;
     Function* init = calloc(1, sizeof(Function));
     init->body = block;
+    init->is_script = true;
+    if (!spell_loading_prelude) {
+        top_max_offset = promote_top_vars(block, top_max_offset);
+    }
     init->stack_size = layout_align_frame_bytes(top_max_offset);
     if (spell_loading_prelude) {
         // prelude のトップレベル文は初期化として扱う。
@@ -4297,6 +4681,7 @@ Function* ensure_entry_point(Function* prog) {
     block->body = ret;
     Function* init = calloc(1, sizeof(Function));
     init->body = block;
+    init->is_script = true;
     init->stack_size = 0;
     init->name = "main";
     init->len = 4;

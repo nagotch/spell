@@ -405,7 +405,13 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
             taint_scan_place(e->left_child, ts);
             return;
         case ND_LAMBDA:
-            // 本体は別の関数。捕捉は値コピーなので汚染事由にならない
+            // 本体は別の関数。値コピーの捕捉は汚染事由にならないが、
+            // `rw` で貸した変数は内側の関数が後から読み書きする
+            for (Capture* c = e->captures; c; c = c->next) {
+                if (c->by_ref && !c->src_is_env) {
+                    taint_var(ts, c->src_offset, NULL, 0);
+                }
+            }
             return;
         case ND_RANGESUM:
             // 番兵化の包みは値をそのまま届ける

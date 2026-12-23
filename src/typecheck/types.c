@@ -827,7 +827,7 @@ bool field_tuple_inline(const Field* field) {
 }
 
 bool capture_tuple_inline(const Capture* capture) {
-    return capture && !capture->keep_tuple_box
+    return capture && !capture->keep_tuple_box && !capture->by_ref
         && type_layout_at(capture->type, LAYOUT_PLACE_CAPTURE).inline_active;
 }
 

@@ -41,12 +41,12 @@ def t038() { r = [1, 2, 3].rev; return r[0] * 100 + r[1] * 10 + r[2]; }
 def t039() { s = 0; for i in (1..4).rev { s = s * 10 + i; } if ("abc".rev == "cba") { s = s + 1; } return s; }
 
 # 配列への append
-def addit(a: [int], v: int) { a.append(v); }
-def addlen(a: [int], v: int) -> int { a.append(v); return a.len; }
-def g100(a: [int]) -> int { a.append(100); return 7; }
-def growrows(rows: [[int]]) -> int { rows.append([9]); return 5; }
+def addit(a: [int], v: int) { a := a; a.append(v); }
+def addlen(a: [int], v: int) -> int { a := a; a.append(v); return a.len; }
+def g100(a: [int]) -> int { a := a; a.append(100); return 7; }
+def growrows(rows: [[int]]) -> int { rows := rows; rows.append([9]); return 5; }
 icnt = 0;
-def nexti() -> int { icnt = icnt + 1; return 0; }
+def nexti() -> int { rw icnt; icnt = icnt + 1; return 0; }
 garr = [0; 3];
 def t040() { a = [1, 2, 3]; a.append(4); return a.len * 1000 + a[3] * 100 + a[0] * 10 + a[2]; }
 def t041() { a: [int] = []; a.append(7); a.append(8); return a.len * 100 + a[0] * 10 + a[1]; }
@@ -74,15 +74,16 @@ def t054() { b = [1, 2, 3]; b.append(4); s = 0; n = 0; for x in b { s = s + x; n
 def t055() {
     a = [1, 2, 3];
     f = () -> int =>:
-        a.append(4);
-        return a.len;
+        b := a;
+        b.append(4);
+        return b.len;
     r = f(); return r * 10 + a.len;
 }
 def t056() { a: [int] = []; return a.append(10) * 100 + a.append(20) * 10 + a.len; }
 def t057() { a = [0; 1]; i = 0; while (i < 100) { a.append(i * i); i = i + 1; } return a[51] + a.len; }
 def t058() { r = [[1, 2]]; r[0].append(growrows(r)); return r.len * 1000 + r[0].len * 100 + r[0][2]; }
 def t059() { c: [char] = [97, 98]; c.append(99); return c.len * 100 + c[2]; }
-def t060() { garr.append(40); garr.append(50); return garr.len * 100 + garr[3] + garr[4]; }
+def t060() { rw garr; garr.append(40); garr.append(50); return garr.len * 100 + garr[3] + garr[4]; }
 def t061() { r = [1, 2, 3].rev; r.append(4); return r.len * 1000 + r[0] * 100 + r[3]; }
 def t062() { s = "abc".rev; s = s + chr(100); if (s[3] == "d") { return s.len * 1000 + 100; } return 0; }
 
@@ -224,9 +225,9 @@ def t138() { r = 0; if (chr(65) == "A") { r = r + 1; } if (chr(97) + chr(98) == 
 def t139() { r = 0; if ("\r" == chr(13)) { r = r + 1; } if ("\r".len == 1) { r = r + 2; } if ('\r' == chr(13)) { r = r + 4; } if ("\x41" == "A") { r = r + 8; } if ("\x61\x62" == "ab") { r = r + 16; } if ('\x41' == "A") { r = r + 32; } if ("\x4a" == "J") { r = r + 64; } if ("\n" == chr(10)) { r = r + 128; } if ("\t" == chr(9)) { r = r + 256; } if ("\\" == chr(92)) { r = r + 512; } if ("\"" == chr(34)) { r = r + 1024; } if ('\'' == chr(39)) { r = r + 2048; } if ("\0" == chr(0)) { r = r + 4096; } if ("\0".len == 1) { r = r + 8192; } return r; }
 def t140() { r = 0; if ("ab" * 3 == "ababab") { r = r + 1; } if ("ab" * 1 == "ab") { r = r + 2; } if ("ab" * 0 == "") { r = r + 4; } if ("ab" * -2 == "") { r = r + 8; } if ("" * 5 == "") { r = r + 16; } if ("a" * 5 == "aaaaa") { r = r + 32; } s = "xy"; if (s * 2 == "xyxy") { r = r + 64; } if (("ab" * 2).len == 4) { r = r + 128; } if ("ab" * 3 + "c" == "abababc") { r = r + 256; } return r; }
 comp_calls = 0
-def comp_counted() { comp_calls = comp_calls + 1; return [7, 8]; }
+def comp_counted() { rw comp_calls; comp_calls = comp_calls + 1; return [7, 8]; }
 comp_calls2 = 0
-def comp_bump(v) { comp_calls2 = comp_calls2 + 1; return v * 10; }
+def comp_bump(v) { rw comp_calls2; comp_calls2 = comp_calls2 + 1; return v * 10; }
 def t141() { a = [1, 2, 3, 4]; b = [x * 2 for x in a]; r = 0; if (b.len == 4) { r = r + 1; } if (b[0] == 2) { r = r + 2; } if (b[3] == 8) { r = r + 4; } if (b.sum() == 20) { r = r + 8; } return r; }
 def t142() { a = [1, 2, 3, 4]; b = [x x@a]; c = [x * x x@a]; r = 0; if (b.len == 4) { r = r + 1; } if (b[2] == 3) { r = r + 2; } if (c[3] == 16) { r = r + 4; } return r; }
 def t143() { a = [1, 2, 3, 4]; r = 0; o = [x for x in a if x % 2 == 1]; if (o.len == 2 && o[0] == 1) { r = r + 1; } if (o[1] == 3) { r = r + 2; } g = [x x@a if x > 2]; if (g.len == 2 && g[1] == 4) { r = r + 4; } m = [x for x in a if x > 1 if x < 4]; if (m.len == 2 && m[0] == 2 && m[1] == 3) { r = r + 8; } return r; }
@@ -336,6 +337,7 @@ def t182_ret() -> [[Pos3]] {
 }
 
 def t182_arg(g: [[Pos3]]) -> int {
+    g := g;
     g[0].append(Pos3(1, 2, 3));
     return g[0].len;
 }
@@ -428,6 +430,7 @@ g188 = [1];
 
 # グローバルへの矢印 append
 def t188() {
+    rw g188;
     g188 <- 2;
     g188 <- 3;
     return g188.len * 100 + g188[1] * 10 + g188[2];

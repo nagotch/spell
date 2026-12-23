@@ -76,6 +76,7 @@ memo def f(p: (int, int)) -> int:
 --- run
 calls = 0
 memo def f() -> int:
+    rw calls
     calls += 1
     return 42
 << f() f() calls
@@ -87,6 +88,7 @@ memo def f() -> int:
 --- run
 calls = 0
 memo def visit(n) -> void:
+    rw calls
     calls += 1
     << n
 visit(3)
@@ -189,7 +191,7 @@ hash_calls = 0
 class K {
     x: int;
     def __init__(self, x: int) { self.x = x; }
-    def __hash__(self) -> int { hash_calls += 1; return self.x; }
+    def __hash__(self) -> int { rw hash_calls; hash_calls += 1; return self.x; }
     def __eq__(self, o: K) -> bool { return self.x == o.x; }
 }
 memo def f(k: K) -> int:

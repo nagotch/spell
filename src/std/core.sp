@@ -7,6 +7,7 @@ __char_strs: [str] = [];
 __char_strs_ready = false;
 
 def __ensure_char_strs() {
+    rw __char_strs, __char_strs_ready
     if !__char_strs_ready {
         __char_strs_ready = true;
         i = 0;

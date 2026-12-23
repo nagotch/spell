@@ -1,6 +1,7 @@
 trace = 0
 
 def mark(n: int) -> int:
+    rw trace
     trace = trace * 10 + n
     return n
 
@@ -16,6 +17,7 @@ def combine(a: int, b: int) -> int:
     return a * 10 + b
 
 def main():
+    rw trace
     x = mark(2) if mark(1) == 1 else mark(9)
     y = mark(9)?mark(3) == 0|mark(4)
     print(x, y, trace)

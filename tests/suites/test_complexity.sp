@@ -45,6 +45,7 @@ def copy_value(ro a: [int]) -> int:
     return b[0]
 
 def copy_at_entry(a: [int]) -> int:
+    a := a
     a[0] = 1
     return a[0]
 
@@ -142,6 +143,7 @@ def ragged(n: int, m: int) -> int:
     return nested_copy(matrix)
 
 def triple_copy(a: [[[int]]]) -> int:
+    a := a
     a[0][0][0] = 1
     return a.len
 
@@ -221,6 +223,7 @@ def recurse_to_zero(n: int) -> int:
 grid = [[0]]
 
 def grow_grid(n: int) -> int:
+    rw grid
     grid[0] = [0; n]
     return 1
 
@@ -237,6 +240,7 @@ def recurse_empty() -> int:
 class ArrayBox246:
     values: [int]
     def __init__(self, values: [int]):
+        values := values
         values[0] = 1
         self.values = values
 

@@ -6,6 +6,7 @@ class ExchangeBox {
 
 exchange_trace = 0;
 def exchange_index(i: int) -> int {
+    rw exchange_trace
     exchange_trace = exchange_trace * 10 + i + 1;
     return i;
 }

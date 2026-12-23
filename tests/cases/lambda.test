@@ -596,7 +596,7 @@ sety = (v: int) => (y = v)
 42 6 42 10 11 21 0
 100 42
 42 100
-42 42
+42 0
 
 === s171-33
 # void 本体の `=>` 式ラムダ（print・ユーザ void 関数・`-> void`）
@@ -733,7 +733,8 @@ q = Deque()
 << pick_arg((x: int = 1) -> q, z => z + 1) q.pop_front()
 say77 = () => print(77)
 say77()
-a = [1]
+a = Deque<int>()
+a <- 1
 push_a = (v: int) => (a <- v)
 push_a(42)
 << a[1]
@@ -784,6 +785,7 @@ for i in 1..40:
 << ok
 g_cnt = 0
 def cnt_key(x: int) -> int:
+    rw g_cnt
     g_cnt += 1
     return -x
 e0: [int] = []
@@ -938,9 +940,11 @@ a: [int] = []
 --- run
 sc = 0
 def check_gt3(x: int) -> bool:
+    rw sc
     sc += 1
     return x > 3
 def check_lt5(x: int) -> bool:
+    rw sc
     sc += 1
     return x < 5
 def is_even(x: int) -> bool:
@@ -998,11 +1002,16 @@ sf = (x: int) -> int =>:
         return -x
     return x
 << [3, -1, 2].map(sf)
+class Counter:
+    n: int
+    def __init__(self):
+        self.n = 0
 def test_stateful() -> int:
     c = 0
+    k = Counter()
     f = (x: int) =>:
-        c += 1
-        return x + c
+        k.n += 1
+        return x + k.n
     r = [10, 20, 30].map(f)
     return c * 10000000 + f(0) * 1000000 + r[0] * 10000 + r[1] * 100 + r[2]
 << test_stateful()

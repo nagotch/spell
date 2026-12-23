@@ -4970,6 +4970,10 @@ static Type* check_lambda(Node* node, Type* expected) {
     for (Capture* c = fn->captures; c; c = c->next) {
         if (c->src_is_env) {
             c->type = c->src_cap && c->src_cap->type ? c->src_cap->type : &ty_unknown;
+            if (c->by_ref && c->src_cap) {
+                c->src_cap->keep_tuple_box = true;
+                c->keep_tuple_box = true;
+            }
         } else {
             Type* t = local_types[layout_frame_slot_index(c->src_offset)];
             c->type = t ? t : &ty_unknown;
@@ -4980,6 +4984,22 @@ static Type* check_lambda(Node* node, Type* expected) {
             // トップレベルのグローバルは捕捉されず呼び出し時点で
             // 読まれるため、この検査の対象ではない
             int slot = layout_frame_slot_index(c->src_offset);
+            if (c->by_ref && current_fn) {
+                // ループ変数への代入の書き戻しは、内側の関数の中の代入を見ない
+                if (is_borrow_local(current_fn, c->src_offset)) {
+                    error_node(node, "ループ変数`%.*s`は`rw`で借りられません（`:=` で別の変数にしてから借りてください）", c->len, c->name);
+                }
+                mark_slot(&current_fn->rw_borrowed, c->src_offset);
+                c->keep_tuple_box = true;
+                int pi = layout_param_index(c->src_offset);
+                if (pi >= 0 && pi < current_fn->nparams && pi < MAX_PARAMS) {
+                    int borrow = current_fn->param_borrow[pi];
+                    if (borrow == BORROW_RO || (borrow == BORROW_NONE && c->type->kind == TY_ARRAY)) {
+                        error_node(node, "引数`%.*s`は書き換えられないので`rw`で借りられません（手元のコピーを変えるなら、先に `%.*s := %.*s`）",
+                            c->len, c->name, c->len, c->name, c->len, c->name);
+                    }
+                }
+            }
             if (slot >= 0 && slot < 1024 && !tc_assigned[slot]) {
                 Node* use = find_capvar_use(fn->body, c->env_offset, c->name, c->len);
                 Node* at = use ? use : node;
@@ -11717,6 +11737,8 @@ static void collect_inline_locals(Function* fn) {
     fn->inline_locals = NULL;
     for (int slot = 1; slot < 1024; slot++) {
         Type* t = NULL;
+        // `rw` で貸すローカルは、1ワードの箱のまま持つ
+        if (fn->rw_borrowed && fn->rw_borrowed[slot]) continue;
         if (slot <= fn->nparams) {
             if (!param_is_inline_tuple(fn, slot - 1)) continue;
             t = fn->param_types[slot - 1];
@@ -12717,6 +12739,11 @@ void typecheck(Function* prog) {
         }
         if (fn->klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {
             check_init(fn);
+        }
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            check_outer_writes(fn);
         }
     }
     // 全関数の戻り型・グローバル型確定後に、型不明のまま

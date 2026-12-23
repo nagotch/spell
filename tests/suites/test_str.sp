@@ -33,7 +33,7 @@ def t015() { s = mk145(); s[0] = "x"; if (s == "xbc") { return 1; } return 0; }
 def t016() { d = Dict<str, str>(zero_str); d["k"] = "ab"; d["k"][0] = "x"; r = 0; if (d["k"] == "ab") { r = r + 1; } if ("a" + "b" == "ab") { r = r + 2; } return r; }
 
 gg145 = "abc";
-def setg145() { gg145[0] = "x"; return 0; }
+def setg145() { rw gg145; gg145[0] = "x"; return 0; }
 def t017() { setg145(); if (gg145 == "xbc") { return 1; } return 0; }
 
 def setrw145(rw a: [str]) { a[0][0] = "x"; return 0; }
@@ -43,23 +43,23 @@ def t019() { s = "abc"; s[1] = "z"; r = 0; if (s + "d" == "azcd") { r = r + 1; }
 def t020() { a = "abc"; b = "abc"; a[0] = "x"; r = 0; if (b == "abc") { r = r + 1; } if (a == "xbc") { r = r + 2; } return r; }
 
 g145ord = "abc";
-def idx145() -> int { g145ord[0] = "z"; return 0; }
-def rhs145() -> str { g145ord[1] = "y"; return "x"; }
-def rhs145b() -> str { g145ord = "zz"; return "q"; }
+def idx145() -> int { rw g145ord; g145ord[0] = "z"; return 0; }
+def rhs145() -> str { rw g145ord; g145ord[1] = "y"; return "x"; }
+def rhs145b() -> str { rw g145ord; g145ord = "zz"; return "q"; }
 gg145arr = ["ab", "cd"];
-def idx145d() -> int { gg145arr[0] = "zz"; return 0; }
+def idx145d() -> int { rw gg145arr; gg145arr[0] = "zz"; return 0; }
 
 # 評価順序: 添字式の副作用が受け手自身を
 # 書き換える形。添字は付け替えより先に評価されるので、外側の
 # 書き込みは副作用後の文字列へ届く（付け替えが先だと失われる）
-def t021() { g145ord = "abc"; g145ord[idx145()] = "x"; if (g145ord == "xbc") { return 1; } return 0; }
+def t021() { rw g145ord; g145ord = "abc"; g145ord[idx145()] = "x"; if (g145ord == "xbc") { return 1; } return 0; }
 # 右辺の副作用が受け手を書き換える形（右辺が最初に評価される）
-def t022() { g145ord = "abc"; g145ord[0] = rhs145(); if (g145ord == "xyc") { return 1; } return 0; }
+def t022() { rw g145ord; g145ord = "abc"; g145ord[0] = rhs145(); if (g145ord == "xyc") { return 1; } return 0; }
 # 右辺が受け手の変数自体を付け替える形。通常代入と同じく、
 # 付け替え後の文字列へ書き込む
-def t023() { g145ord = "abc"; g145ord[0] = rhs145b(); if (g145ord == "qz") { return 1; } return 0; }
+def t023() { rw g145ord; g145ord = "abc"; g145ord[0] = rhs145b(); if (g145ord == "qz") { return 1; } return 0; }
 # 配列要素が受け手で、setitem の添字式がその要素を付け替える形
-def t024() { gg145arr = ["ab", "cd"]; gg145arr[0][idx145d()] = "x"; r = 0; if (gg145arr[0] == "xz") { r = r + 1; } if (gg145arr[1] == "cd") { r = r + 2; } return r; }
+def t024() { rw gg145arr; gg145arr = ["ab", "cd"]; gg145arr[0][idx145d()] = "x"; r = 0; if (gg145arr[0] == "xz") { r = r + 1; } if (gg145arr[1] == "cd") { r = r + 2; } return r; }
 
 # 空文字列・単一バイト・非重複・末尾境界
 def t025() {

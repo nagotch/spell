@@ -4,6 +4,7 @@ __stdin_len = 0;
 __stdin_ready = false;
 
 def __ensure_stdin() {
+    rw __stdin_ready, __stdin_buf, __stdin_len
     if !__stdin_ready {
         __stdin_ready = true;
         __stdin_buf = __spell_read_stdin_chars();
@@ -25,6 +26,7 @@ def __ensure_stdin() {
 # 文字の位置」で、最後に終端の1文字分を進めて __stdin_pos へ戻す
 #[cfg(not(debug))]
 def read_ints(n: int) -> [int] {
+    rw __stdin_pos
     a = [0; n];
     if n == 0 { return a; }
     if !__stdin_ready { __ensure_stdin(); }
@@ -75,6 +77,7 @@ def read_ints_dec(n: int) -> [int] {
 
 #[cfg(not(debug))]
 def read_token() -> str {
+    rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     pos = __stdin_pos;
@@ -105,6 +108,7 @@ def read_tokens(n: int) -> [str] {
 
 #[cfg(not(debug))]
 def read_line() -> str {
+    rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     start = __stdin_pos;
@@ -129,6 +133,7 @@ def print_yn(b: bool) {
 
 #[cfg(not(debug))]
 def read_int() -> int {
+    rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
     n = __stdin_len;
     pos = __stdin_pos;
@@ -166,6 +171,7 @@ def read_int() -> int {
 
 #[cfg(not(debug))]
 def read_str() -> str {
+    rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
     start = __stdin_pos;
     __stdin_pos = __stdin_len;

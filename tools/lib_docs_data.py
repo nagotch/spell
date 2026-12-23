@@ -596,7 +596,7 @@ PAGES = [
         }),
         ("example", {
             "title": "区間 gcd",
-            "code": "def gcd(a: int, b: int) -> int:\n    while b != 0:\n        tmp = a % b\n        a = b\n        b = tmp\n    return a\nt = SegTree([12, 18, 30, 7], 0, gcd)\n<< t.all_prod()\n<< t.prod(0, 3)\n<< t.prod(3, 4)",
+            "code": "def common(a: int, b: int) -> int:\n    while b != 0:\n        tmp = a % b\n        a = b\n        b = tmp\n    return a\nt = SegTree([12, 18, 30, 7], 0, common)\n<< t.all_prod()\n<< t.prod(0, 3)\n<< t.prod(3, 4)",
             "stdout": "1\n6\n7\n",
         }),
     ],

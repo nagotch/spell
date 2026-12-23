@@ -56,12 +56,12 @@ def main() { d = []; d.append([0, 0]); d.append([0, 0]); d[{1, 1}] = 42; return 
 # 複合代入・++ は代入先の添え字・オブジェクト式を1回だけ
 # 評価する（副作用つき添え字と、呼び出し結果へのフィールド代入）
 --- run noeol
-cnt = 0; def idx() -> int { cnt = cnt + 1; return cnt - 1; } def main() { a = [10, 20]; a[idx()] += 5; if (a[0] == 15 && a[1] == 20 && cnt == 1) { return 42; } return 0; }
+cnt = 0; def idx() -> int { rw cnt; cnt = cnt + 1; return cnt - 1; } def main() { a = [10, 20]; a[idx()] += 5; if (a[0] == 15 && a[1] == 20 && cnt == 1) { return 42; } return 0; }
 --- exit 42
 
 === s87-11
 --- run noeol
-class B { v: int; def __init__(self, v: int) { self.v = v; } } boxes: [B] = []; def mk() -> B { b = B(10); boxes.append(b); return b; } def main() { mk().v += 32; return boxes[0].v; }
+class B { v: int; def __init__(self, v: int) { self.v = v; } } boxes: [B] = []; def mk() -> B { rw boxes; b = B(10); boxes.append(b); return b; } def main() { mk().v += 32; return boxes[0].v; }
 --- exit 42
 
 === s87-12
@@ -215,18 +215,18 @@ def main() { s = 0; i = 0; while (i < 100) { s = s + i; i = i + 1; } return s % 
 mov \[rbp-[0-9]+\], (rbx|r12|r13|r14|r15)
 
 === s113-1
-# トップレベル形（入口は main）: 熱い配列グローバルが昇格する
+# トップレベル形（入口は main）: 関数が使わない配列は main のローカルになる
 --- compile noeol
 g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; print(s);
---- asm-has ere in=main block
-mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_g\]
+--- asm-lacks ere in=main block
+\[rip \+ spell_g_g\]
 
 === s113-2
-# def main がある形では __spell_init が昇格先になる
+# def main がある形では __spell_init のローカルになる
 --- compile noeol
 g = [1, 2, 3]; s = 0; i@50: j@50: s = s + g[0] + g[1] + g[2] + g[0] + g[1] + g[2]; def main() { print(s); return 0; }
---- asm-has ere in=__spell_init block
-mov (rbx|r12|r13|r14|r15), \[rip \+ spell_g_g\]
+--- asm-lacks ere in=__spell_init block
+\[rip \+ spell_g_g\]
 
 === s113-3
 # 2関数で共有するグローバルは昇格しない
@@ -572,7 +572,7 @@ __probe_update__
 # 回数は insert_entry の埋め草呼び出し込みで従来と一致する。
 # この並びでは値の生成＋埋め草で2回）
 --- run noeol
-cnt = [0]; def mk() -> [int] { cnt[0] = cnt[0] + 1; return [42]; } def main() { d = Dict<str, [int]>(mk); print(d["x"].len); print(d["x"][0]); print(d["x"].len); print(cnt[0]); print(d.len); return 0; }
+cnt = [0]; def mk() -> [int] { rw cnt; cnt[0] = cnt[0] + 1; return [42]; } def main() { d = Dict<str, [int]>(mk); print(d["x"].len); print(d["x"][0]); print(d["x"].len); print(cnt[0]); print(d.len); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- asm-has
 __probe_update__
@@ -586,7 +586,7 @@ __probe_update__
 === s127-4
 # 融合を止めても同じ出力になる
 --- run noeol
-cnt = [0]; def mk() -> [int] { cnt[0] = cnt[0] + 1; return [42]; } def main() { d = Dict<str, [int]>(mk); print(d["x"].len); print(d["x"][0]); print(d["x"].len); print(cnt[0]); print(d.len); return 0; }
+cnt = [0]; def mk() -> [int] { rw cnt; cnt[0] = cnt[0] + 1; return [42]; } def main() { d = Dict<str, [int]>(mk); print(d["x"].len); print(d["x"][0]); print(d["x"].len); print(cnt[0]); print(d.len); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
 --- asm-lacks
@@ -843,7 +843,7 @@ call class\$array\$int.sum
 === s135-16
 # 要素式の副作用は全形で要素ごとに1回ずつ（min/max の退避確認）
 --- run noeol
-cnt = [0]; def bump(x: int) -> int { cnt[0] = cnt[0] + 1; return x; } def main() { a = [3, 1, 4]; print([bump(x) x@a].min()); print(cnt[0]); cnt[0] = 0; print([bump(x) x@a].sum()); print(cnt[0]); return 0; }
+cnt = [0]; def bump(x: int) -> int { rw cnt; cnt[0] = cnt[0] + 1; return x; } def main() { rw cnt; a = [3, 1, 4]; print([bump(x) x@a].min()); print(cnt[0]); cnt[0] = 0; print([bump(x) x@a].sum()); print(cnt[0]); return 0; }
 --- asm-lacks
 call class\$array\$int.min
 --- out
@@ -855,7 +855,7 @@ call class\$array\$int.min
 === s135-17
 # 融合を止めても同じ出力になる
 --- run noeol
-cnt = [0]; def bump(x: int) -> int { cnt[0] = cnt[0] + 1; return x; } def main() { a = [3, 1, 4]; print([bump(x) x@a].min()); print(cnt[0]); cnt[0] = 0; print([bump(x) x@a].sum()); print(cnt[0]); return 0; }
+cnt = [0]; def bump(x: int) -> int { rw cnt; cnt[0] = cnt[0] + 1; return x; } def main() { rw cnt; a = [3, 1, 4]; print([bump(x) x@a].min()); print(cnt[0]); cnt[0] = 0; print([bump(x) x@a].sum()); print(cnt[0]); return 0; }
 --- env SPELL_DISABLE_COMP_FUSION=1
 --- asm-has
 call class\$array\$int.min
@@ -946,7 +946,7 @@ END { exit !(n == 11) }
 # 左辺の値を右辺の副作用より先に退避し、同距離では第2成分で比較する。
 --- run
 g = (0, 0);
-def right() -> (int, int) { g = (9, 9); return (0, 1); }
+def right() -> (int, int) { rw g; g = (9, 9); return (0, 1); }
 def main() {
     if g < right() { print(g); }
     if (0, 1) <= (0, 1) || (0, 0) < (0, 0) { print(42); }
@@ -986,7 +986,7 @@ def main() { print(relay((1, 2))); }
 # 条件の比較と短絡は左から一度ずつ評価する。値としての比較も確認する
 --- run
 trace = 0;
-def mark(x: int) -> int { trace = trace * 10 + x; return x; }
+def mark(x: int) -> int { rw trace; trace = trace * 10 + x; return x; }
 def main() {
     i = -2;
     while (i < 1 && (i != -1 || mark(1) == 1)) { i = i + 1; }
@@ -1024,7 +1024,7 @@ def main() { print(branch_step180(179), value_step180(179)); return 0; }
 === s182-2
 --- compile
 calls = 0;
-def mark(x: int) -> int { calls += 1; return x; }
+def mark(x: int) -> int { rw calls; calls += 1; return x; }
 def pow2_edges(x: int) {
     print(x / 2, x % 2, x / 256, x % 256);
     print(x % 2147483648, x % 4294967296, x % 8589934592);
@@ -1110,8 +1110,8 @@ def main() {
 # 一般式の添え字では配列式から先に一度ずつ評価する
 --- run
 trace = 0;
-def base() -> [int] { trace = trace * 10 + 1; return [10, 20]; }
-def index() -> int { trace = trace * 10 + 2; return -1; }
+def base() -> [int] { rw trace; trace = trace * 10 + 1; return [10, 20]; }
+def index() -> int { rw trace; trace = trace * 10 + 2; return -1; }
 def main() { print(base()[index()], trace); return 0; }
 
 --- out
@@ -1135,9 +1135,11 @@ def main() { print(read_step184([10, 20], -1)); return 0; }
 --- run
 trace = 0
 def text() -> str:
+    rw trace
     trace = trace * 10 + 1
     return "ab\xff\0"
 def index(i: int) -> int:
+    rw trace
     trace = trace * 10 + 2
     return i
 def main():
@@ -1170,7 +1172,7 @@ def main() { print(check("")); }
 === s185-5
 # 利用者からキャッシュの初期化やエントリーの差し替えを観測できる。
 --- run
-def main() { s = "abc"; print(s[0] == "a", __char_strs_ready, __char_strs.len); __char_strs[97] = "x"; print(s[0] == "a", s[0] == "x"); }
+def main() { rw __char_strs; s = "abc"; print(s[0] == "a", __char_strs_ready, __char_strs.len); __char_strs[97] = "x"; print(s[0] == "a", s[0] == "x"); }
 
 --- out
 true true 256
@@ -1301,15 +1303,15 @@ class Forwarder {
     def value(self, a: int, b: int) -> int { return a * 10 + b; }
     def forward(self, a: int, b: int) -> int { return self.value(a, b); }
     def swapped(self, a: int, b: int) -> int { return self.value(b, a); }
-    def change(self, a: [int]) -> int { a[0] = 9; return a[0]; }
+    def change(self, a: [int]) -> int { a := a; a[0] = 9; return a[0]; }
     def copy_array(self, a: [int]) -> int { return self.change(a); }
     def update(self, rw a: [int]) { a[0] = 8; }
     def borrow_array(self, rw a: [int]) { self.update(a); }
     def pair(self) -> (int, int) { return (3, 4); }
     def tuple_result(self) -> (int, int) { return self.pair(); }
 }
-def receiver() -> Forwarder { trace = trace * 10 + 1; return Forwarder(); }
-def digit(v: int) -> int { trace = trace * 10 + v; return v; }
+def receiver() -> Forwarder { rw trace; trace = trace * 10 + 1; return Forwarder(); }
+def digit(v: int) -> int { rw trace; trace = trace * 10 + v; return v; }
 def main() {
     print(receiver().forward(digit(2), digit(3)), trace);
     f = Forwarder();
@@ -1338,15 +1340,15 @@ class Forwarder {
     def value(self, a: int, b: int) -> int { return a * 10 + b; }
     def forward(self, a: int, b: int) -> int { return self.value(a, b); }
     def swapped(self, a: int, b: int) -> int { return self.value(b, a); }
-    def change(self, a: [int]) -> int { a[0] = 9; return a[0]; }
+    def change(self, a: [int]) -> int { a := a; a[0] = 9; return a[0]; }
     def copy_array(self, a: [int]) -> int { return self.change(a); }
     def update(self, rw a: [int]) { a[0] = 8; }
     def borrow_array(self, rw a: [int]) { self.update(a); }
     def pair(self) -> (int, int) { return (3, 4); }
     def tuple_result(self) -> (int, int) { return self.pair(); }
 }
-def receiver() -> Forwarder { trace = trace * 10 + 1; return Forwarder(); }
-def digit(v: int) -> int { trace = trace * 10 + v; return v; }
+def receiver() -> Forwarder { rw trace; trace = trace * 10 + 1; return Forwarder(); }
+def digit(v: int) -> int { rw trace; trace = trace * 10 + v; return v; }
 def main() {
     print(receiver().forward(digit(2), digit(3)), trace);
     f = Forwarder();
@@ -1383,6 +1385,7 @@ def main() {
 --- run
 calls = 0
 def probe() -> int:
+    rw calls
     calls += 1
     return calls
 def compare_step188(a: Pos2, b: Pos2) -> bool:
@@ -1414,6 +1417,7 @@ def main():
 --- compile
 calls = 0
 def probe() -> int:
+    rw calls
     calls += 1
     return calls
 def compare_step188(a: Pos2, b: Pos2) -> bool:
@@ -1617,6 +1621,7 @@ def rw_upd(rw a: [int], rw i: int, rw v: int) {
     if v < a[i] { a[i] = v; }
 }
 def main() {
+    rw ga, gi, gv
     if gv < ga[gi] { ga[gi] = gv; }
     if 5 == ga[0] { ga[0] = 1; }
     rw_upd(ga, gi, gv);

@@ -74,7 +74,7 @@ def main() { a = [1, 2, 3]; p = &a[0]; p = p + 8; *p = 42; return a[1]; }
 
 === s97-6
 --- run noeol
-g = 7; def get() { return &g; } def main() { p = get(); *p = 42; return g; }
+g = 7; def get() { rw g; return &g; } def main() { p = get(); *p = 42; return g; }
 --- exit 42
 
 === s97-7
@@ -646,7 +646,7 @@ false
 # 評価はメソッド呼び出しの作法どおり「容器→値」の順で
 # 各1回（__contains__ への展開のため。この順序を仕様として固定）
 --- run
-n = 0; def cv() -> int { print("v"); n = n + 1; return 2; } def cc() -> [int] { print("c"); n = n + 10; return [1, 2]; } def main() { r = cv() in cc(); print(r); print(n); return 0; }
+n = 0; def cv() -> int { rw n; print("v"); n = n + 1; return 2; } def cc() -> [int] { rw n; print("c"); n = n + 10; return [1, 2]; } def main() { r = cv() in cc(); print(r); print(n); return 0; }
 --- out
 c
 v
@@ -750,12 +750,12 @@ true false 6 8
 === s190-10
 --- run
 trace = 0
-def index() -> int { trace = trace * 10 + 1; return 0; }
-def candidate() -> int { trace = trace * 10 + 2; return 3; }
+def index() -> int { rw trace; trace = trace * 10 + 1; return 0; }
+def candidate() -> int { rw trace; trace = trace * 10 + 2; return 3; }
 class Box {
     value: int;
     def __init__(self) { self.value = 4; }
-    def receiver(self) -> Box { trace = trace * 10 + 3; return self; }
+    def receiver(self) -> Box { rw trace; trace = trace * 10 + 3; return self; }
 }
 def main() {
     a = [[8, 9]];
@@ -795,6 +795,7 @@ def chmin(a: int, b: int) -> int { return a + b; } print(chmin(40, 2));
 # 注釈なし引数でも配列は値で渡り、型ごとに実体化する
 --- run
 def touch(a):
+    a := a
     a[0] = 99
 def f(a, b): return a + b
 def rep(s, n):

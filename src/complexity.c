@@ -1274,7 +1274,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             return unit;
         case ND_LAMBDA:
             for (const Capture* c = n->captures; c; c = c->next) {
-                if (!c->type) continue;
+                if (!c->type || c->by_ref) continue;
                 if (c->type->kind == TY_ARRAY) {
                     Size size = c->src_is_env ? (Size){0} : local(a->state, c->src_offset);
                     const Bound* copy = copy_cost(a, n, c->type, size, "捕捉の値コピー");

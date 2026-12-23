@@ -1059,6 +1059,7 @@ def main():
 --- run
 cnt = 0
 def idx() -> int:
+    rw cnt
     cnt += 1
     return 1
 def main():
@@ -1844,6 +1845,7 @@ a, _ = 1, 2
 --- run
 calls = 0
 def count(n: int) -> int {
+    rw calls
     calls = calls + 1;
     return n;
 }

@@ -993,6 +993,7 @@ static Node* unary() {
         node->op.unop = OP_ADDR;
         node->tok = op_tok;
         node->left_child = unary();
+        keep_global_of_address(node->left_child);
         return node;
     } else if (consume("~")) {
         // ビット反転。`!` と同じく単項の前置で強く結ぶ
@@ -1659,7 +1660,7 @@ static void bind_multi_targets(Node* t) {
             bind_multi_targets(t->body);
             continue;
         }
-        Node* bound = bind_target_node(t);
+        Node* bound = bind_assign_target(t);
         if (bound != t) {
             Node* saved_next = t->next;
             *t = *bound;
@@ -2161,6 +2162,8 @@ static Node* assign_impl(bool statement) {
             nvalues++;
         }
         suppress_multi = saved;
+        // 値を読んでから代入先を束縛する（`a, b = b, a` の右辺は外の変数を読む）
+        bind_multi_targets(targets);
         bool repeat_input = !has_group && nvalues == 1 && values->kind == ND_INPUT
             && !values->args && values->val != 2 && ntargets > 1;
         if (repeat_input) {
@@ -2173,7 +2176,6 @@ static Node* assign_impl(bool statement) {
             suite_lambda_ctx = saved_suite;
             error_at(token_start(first_token), token_end(first_token), "代入先と値の個数が一致しません（代入先%d個、値%d個）", ntargets, nvalues);
         }
-        bind_multi_targets(targets);
         Node* multi = create_node(repeat_input ? ND_MULTI_INPUT : ND_MULTIASSIGN);
         multi->tok = first_token;
         multi->body = targets;
@@ -2207,10 +2209,16 @@ static Node* assign_impl(bool statement) {
     } else if (consume("=")) {
         Node* assign_node = create_node(ND_ASSIGN);
         assign_node->tok = node->tok;
-        assign_node->left_child = bind_target_node(node);
+        bool outer = target_is_outer(node);
+        if (!outer) {
+            assign_node->left_child = bind_assign_target(node);
+        }
         suite_lambda_ctx = saved_suite;
         assign_node->right_child = assign();
         suite_lambda_ctx = SUITE_CTX_NONE;
+        if (outer) {
+            assign_node->left_child = bind_assign_target(node);
+        }
         node = assign_node;
     } else if (consume("+=")) {
         Node* assign_node = create_node(ND_OPASSIGN);

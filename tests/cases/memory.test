@@ -201,6 +201,7 @@ def mk(x: int) -> (int, int) { return (x, x + 1); }
 def ret3_drops(x: int) -> (int, int, int) { a = [1, 2, 3]; return (x, x + 1, a.len); }
 g: (int, int) = (0, 0);
 def main() {
+    rw g
     pq = Heap<(int, int)>();
     f: fn((int, int), (int, int)) -> (int, int) = (x, y) => (x[0] + y[0], x[1] + y[1]);
     s = 0;

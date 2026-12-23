@@ -1,0 +1,383 @@
+# 外の変数の書き換え（rw 宣言）
+
+=== local-def
+# ローカルを借りた再帰 DFS。間の関数を通して貸し直す
+--- run
+def solve(n: int):
+    seen = [false] * n
+    cnt = 0
+    def dfs(v: int):
+        rw seen, cnt
+        seen[v] = true
+        cnt += 1
+        if v + 1 < n: dfs(v + 1)
+    def twice():
+        rw seen, cnt
+        def inner():
+            rw cnt
+            cnt += 10
+        dfs(0)
+        inner()
+    twice()
+    print(cnt, seen)
+solve(3)
+--- out
+13 true true true
+
+=== plain-assign
+# rw の無い = は常にローカル。右辺は外の値を読む
+--- run
+best = 5
+def f() -> int:
+    best = best + 1
+    return best
+def g():
+    rw best
+    best = best * 2
+print(f(), best)
+g()
+print(best)
+def h():
+    x = 1
+    def k() -> int:
+        x = x + 1
+        return x
+    print(k(), k(), x)
+h()
+--- out
+6 5
+10
+2 2 1
+
+=== forward-global
+# 後で代入するグローバルも rw で借りられる
+--- run
+def f():
+    rw later
+    later += 1
+later = 41
+f()
+print(later)
+--- out
+42
+
+=== no-move
+# rw で貸した配列は、ムーブや解放の対象にしない
+--- run
+def f():
+    a = [1, 2, 3]
+    def g():
+        rw a
+        a[0] += 100
+    b = a
+    g()
+    print(a, b)
+    s = "ab"
+    t2 = (1, 2)
+    def h():
+        rw s, t2
+        s = s + "c"
+        t2 = (t2[1], t2[0])
+    h()
+    h()
+    print(s, t2)
+f()
+--- out
+101 2 3 1 2 3
+abcc (1, 2)
+
+=== copy-param
+# a := a は手元のコピー。rw 引数の捕捉は呼び出し元へ届く
+--- run
+def local(a: [int]) -> int:
+    a := a
+    a[0] = 9
+    return a[0]
+def outer(rw a: [int], k: int):
+    def g():
+        rw a, k
+        a <- k
+        k += 1
+    g()
+    g()
+x = [1]
+print(local(x), x)
+outer(x, 5)
+print(x)
+--- out
+9 1
+1 5 6
+
+=== class-ref
+# クラスは参照なので rw なしで中身を変えられる
+--- run
+q = Deque<int>()
+d = Dict<str, int>(zero_int)
+def f():
+    q <- 1
+    d["a"] += 2
+f()
+print(q.len, d["a"])
+--- out
+1 2
+
+=== top-local
+# どの関数も使わないトップレベル変数は main のローカル。使う変数はグローバル
+--- compile
+top_only = [1, 2, 3]
+shared = 4
+def f() -> int: return shared
+print(top_only.sum() + f())
+--- asm-lacks
+rip + spell_g_top_only
+--- asm-has
+rip + spell_g_shared
+
+=== global-elem
+# グローバル配列の要素
+--- error
+a = [1]
+def f():
+    a[0] = 2
+f()
+--- message
+は書き換えられません
+
+=== global-aug
+# グローバルの複合代入
+--- error
+a = 1
+def f():
+    a += 2
+f()
+--- message
+は書き換えられません
+
+=== global-method
+# 配列を変えるメソッド
+--- error
+a = [2, 1]
+def f():
+    a.sort()
+f()
+--- message
+は書き換えられません
+
+=== global-swap
+# 交換
+--- error
+a = 1
+b = 2
+def f():
+    a <-> b
+f()
+--- message
+は書き換えられません
+
+=== global-lambda
+# ラムダは rw を持てない
+--- error
+a = [1]
+f = (i: int) => (a <- i)
+f(1)
+--- message
+は書き換えられません
+
+=== capture-elem
+# 捕捉した配列の要素
+--- error
+def f():
+    a = [1]
+    def g():
+        a[0] = 2
+    g()
+f()
+--- message
+は書き換えられません
+
+=== param-elem
+# 通常の配列引数の要素
+--- error
+def f(a: [[int]]):
+    a[0][0] = 1
+f([[1]])
+--- message
+引数`a`の要素は書き換えられません
+
+=== param-untyped
+# 型注釈の無い引数
+--- error
+def f(a):
+    a[0] = 1
+f([1])
+--- message
+引数`a`の要素は書き換えられません
+
+=== param-to-rw
+# 通常の引数は rw 引数へ渡せない
+--- error
+def b(rw x: [int]):
+    x[0] = 1
+def f(a: [int]):
+    b(a)
+f([1])
+--- message
+引数`a`の要素は書き換えられません
+
+=== loop-write
+# 書き換えられない配列のループ変数への代入
+--- error
+a = [1]
+def f():
+    for x in a: x = 0
+f()
+--- message
+ループ変数への代入で要素を書き換えられません
+
+=== loop-elem
+# 書き換えられない配列のループ変数越しの要素
+--- error
+def f(a: [[int]]):
+    for r in a:
+        r[0] = 0
+f([[1]])
+--- message
+ループ変数`r`は書き換えられない配列の要素を指す
+
+=== loop-borrow
+# ループ変数は rw で借りられない
+--- error
+def f():
+    a = [1]
+    for x in a:
+        def g():
+            rw x
+            x = 0
+        g()
+f()
+--- message
+は`rw`で借りられません
+
+=== param-capture
+# 配列引数は rw で借りられない
+--- error
+def f(a: [int]):
+    def g():
+        rw a
+        a[0] = 1
+    g()
+f([1])
+--- message
+は書き換えられないので`rw`で借りられません
+
+=== middle
+# 間の関数も rw が必要
+--- error
+def f():
+    a = 1
+    def g():
+        def h():
+            rw a
+            a = 2
+        h()
+    g()
+f()
+--- message
+間の関数でも
+
+=== return
+# 返せない
+--- error
+def f():
+    a = 1
+    def g():
+        rw a
+        a = 2
+    return g
+f()
+--- message
+呼び出し以外には使えません
+
+=== store
+# 保存できない
+--- error
+def f():
+    a = 1
+    def g():
+        rw a
+        a = 2
+    x = g
+f()
+--- message
+呼び出し以外には使えません
+
+=== array
+# 配列に入れられない
+--- error
+def f():
+    a = 1
+    def g():
+        rw a
+        a = 2
+    x = [g]
+f()
+--- message
+呼び出し以外には使えません
+
+=== transitive
+# 呼ぶ側の関数も持ち出せない
+--- error
+def f():
+    a = 1
+    def g():
+        rw a
+        a = 2
+    def i():
+        g()
+    return i
+f()
+--- message
+呼び出し以外には使えません
+
+=== in-lambda
+# ラムダから呼べない
+--- error
+def f():
+    a = 1
+    def g():
+        rw a
+        a = 2
+    h = () => g()
+f()
+--- message
+ラムダから`g`は呼べません
+
+=== not-head
+# rw は本体の先頭だけ
+--- error
+a = 1
+def f():
+    b = 1
+    rw a
+f()
+--- message
+関数本体の先頭にだけ
+
+=== one-line
+# 1行の本体には書けない
+--- error
+a = 1
+def f(): rw a
+f()
+--- message
+次の行から
+
+=== unknown
+# 外に無い名前
+--- error
+def f():
+    rw zz
+f()
+--- message
+対象となる外の変数がありません
+
