@@ -1035,6 +1035,20 @@ static void emit_lir_addsub_lea(FILE* out, const char* dst_name, int sr1,
     }
 }
 
+static bool lir_is_lea_mul(long rval) {
+    return rval == 2 || rval == 3 || rval == 4 || rval == 5 || rval == 8 || rval == 9;
+}
+
+static void emit_lir_mul_lea(FILE* out, const char* dst_name, int sr1, long rval) {
+    if (rval == 2) {
+        fprintf(out, "lea %s, [%s + %s]\n", dst_name, reg_names64[sr1], reg_names64[sr1]);
+    } else if (rval == 4 || rval == 8) {
+        fprintf(out, "lea %s, [%s*%ld]\n", dst_name, reg_names64[sr1], rval);
+    } else {
+        fprintf(out, "lea %s, [%s + %s*%ld]\n", dst_name, reg_names64[sr1], reg_names64[sr1], rval - 1);
+    }
+}
+
 LirFunc* lir_find_func(LirProgram* prog, Function* origin) {
     if (!prog) return NULL;
     for (LirFunc* lf = prog->funcs; lf; lf = lf->next) {
@@ -1182,13 +1196,34 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                            (op == OP_BITAND) ? "and" :
                                            (op == OP_BITOR) ? "or" : "xor";
                         bool comm = (op != OP_SUB);
-                        if (rhs_imm && ((rval == 0 && op != OP_BITAND)
-                                        || (rval == -1 && op == OP_BITAND))) {
+                        if (lv == rv && (op == OP_SUB || op == OP_BITXOR)) {
+                            i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
+                        } else if (lv == rv && (op == OP_BITAND || op == OP_BITOR)) {
+                            i = emit_lir_identity(out, ra, need_frame, i, lv, dr, sr1, ret_next);
+                        } else if (rhs_imm && ((rval == 0 && op != OP_BITAND)
+                                               || (rval == -1 && op == OP_BITAND))) {
                             i = emit_lir_identity(out, ra, need_frame, i, lv, dr, sr1, ret_next);
                         } else if (rhs_imm && rval == 0 && op == OP_BITAND) {
                             i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
                         } else if (rhs_imm && rval == -1 && op == OP_BITOR) {
                             i = emit_lir_const_imm(out, ra, need_frame, i, dr, -1, ret_next);
+                        } else if (rhs_imm && rval == -1 && op == OP_BITXOR) {
+                            if (ret_next) {
+                                emit_load_vreg(out, ra, lv, REG_RAX);
+                                fprintf(out, "not rax\n");
+                                emit_epilogue(out, ra, need_frame);
+                                i = i->next;
+                            } else if (dr != REG_NONE && sr1 != REG_NONE) {
+                                if (dr != sr1) fprintf(out, "mov %s, %s\n", reg_names64[dr], reg_names64[sr1]);
+                                fprintf(out, "not %s\n", reg_names64[dr]);
+                            } else if (dr != REG_NONE) {
+                                emit_load_vreg(out, ra, lv, (PhysReg)dr);
+                                fprintf(out, "not %s\n", reg_names64[dr]);
+                            } else {
+                                emit_load_vreg(out, ra, lv, REG_RAX);
+                                fprintf(out, "not rax\n");
+                                emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                            }
                         } else if (!ret_next && dr != REG_NONE &&
                             (sr1 == dr || (comm && sr2 == dr))) {
                             int other = (sr1 == dr) ? rv : lv;
@@ -1253,15 +1288,8 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             i = emit_lir_const_imm(out, ra, need_frame, i, dr, 0, ret_next);
                         } else if (rhs_imm && rval == 1) {
                             i = emit_lir_identity(out, ra, need_frame, i, lv, dr, sr1, ret_next);
-                        } else if (ret_next && rhs_imm && sr1 != REG_NONE &&
-                                   (rval == 2 || rval == 3 || rval == 4 || rval == 5 || rval == 8 || rval == 9)) {
-                            if (rval == 2) {
-                                fprintf(out, "lea rax, [%s + %s]\n", reg_names64[sr1], reg_names64[sr1]);
-                            } else if (rval == 4 || rval == 8) {
-                                fprintf(out, "lea rax, [%s*%ld]\n", reg_names64[sr1], rval);
-                            } else {
-                                fprintf(out, "lea rax, [%s + %s*%ld]\n", reg_names64[sr1], reg_names64[sr1], rval - 1);
-                            }
+                        } else if (ret_next && rhs_imm && sr1 != REG_NONE && lir_is_lea_mul(rval)) {
+                            emit_lir_mul_lea(out, "rax", sr1, rval);
                             emit_epilogue(out, ra, need_frame);
                             i = i->next;
                         } else if (ret_next && rhs_imm && sr1 != REG_NONE) {
@@ -1274,15 +1302,8 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             i = i->next;
                         } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 == dr && rval == -1) {
                             fprintf(out, "neg %s\n", reg_names64[dr]);
-                        } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE &&
-                                   (rval == 2 || rval == 3 || rval == 4 || rval == 5 || rval == 8 || rval == 9)) {
-                            if (rval == 2) {
-                                fprintf(out, "lea %s, [%s + %s]\n", reg_names64[dr], reg_names64[sr1], reg_names64[sr1]);
-                            } else if (rval == 4 || rval == 8) {
-                                fprintf(out, "lea %s, [%s*%ld]\n", reg_names64[dr], reg_names64[sr1], rval);
-                            } else {
-                                fprintf(out, "lea %s, [%s + %s*%ld]\n", reg_names64[dr], reg_names64[sr1], reg_names64[sr1], rval - 1);
-                            }
+                        } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 != REG_NONE && lir_is_lea_mul(rval)) {
+                            emit_lir_mul_lea(out, reg_names64[dr], sr1, rval);
                         } else if (!ret_next && dr != REG_NONE && rhs_imm && sr1 == dr &&
                                    rval > 2 && (rval & (rval - 1)) == 0) {
                             int sh = 0;
