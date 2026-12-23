@@ -344,7 +344,7 @@ value class frac {
         # 末尾の桁を繰り上げる
         if rem >= d - rem {
             carry = true;
-            j = ds.len - 1;
+            j = k - 1;
             while j >= 0 && carry {
                 if ds[j] == 9 {
                     ds[j] = 0;
@@ -359,12 +359,9 @@ value class frac {
         s = a.__str__();
         if neg { s = "-" + s; }
         if k > 0 {
-            s += ".";
-            j = 0;
-            while j < ds.len {
-                s += chr(48 + ds[j]);
-                j += 1;
-            }
+            cs: [char] = [46; k + 1];
+            for j in k { cs[j + 1] = 48 + ds[j]; }
+            s += str(cs);
         }
         return s;
     }
