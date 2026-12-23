@@ -5714,6 +5714,14 @@ static void gen_discard(Node* node) {
                             }
                             return;
                         }
+                        if (rhs->op.binop == OP_BITOR && imm->val == -1) {
+                            if (r) {
+                                printf("mov %s, -1\n", r);
+                            } else {
+                                printf("mov qword ptr [rbp-%d], -1\n", left->offset);
+                            }
+                            return;
+                        }
                         if (r) {
                             printf("%s %s, %ld\n", bop, r, imm->val);
                         } else {
