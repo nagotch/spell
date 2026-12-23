@@ -5774,6 +5774,22 @@ static void gen_discard(Node* node) {
                 }
                 if ((rhs->op.binop == OP_DIV || rhs->op.binop == OP_MOD)
                         && bl_self && br->kind == ND_NUM
+                        && br->val == -1 && !spell_debug_mode) {
+                    if (rhs->op.binop == OP_MOD) {
+                        if (r) {
+                            printf("xor %s, %s\n", r, r);
+                        } else {
+                            printf("mov qword ptr [rbp-%d], 0\n", left->offset);
+                        }
+                    } else if (r) {
+                        printf("neg %s\n", r);
+                    } else {
+                        printf("neg qword ptr [rbp-%d]\n", left->offset);
+                    }
+                    return;
+                }
+                if ((rhs->op.binop == OP_DIV || rhs->op.binop == OP_MOD)
+                        && bl_self && br->kind == ND_NUM
                         && br->val > 0 && (br->val & (br->val - 1)) == 0
                         && fits_imm32(br->val)) {
                     if (br->val == 1) {
