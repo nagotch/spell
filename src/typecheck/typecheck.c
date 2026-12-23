@@ -7290,7 +7290,8 @@ static Type* check_funcall(Node* node, Type* expected) {
         return (node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_COUNT)
             ? &ty_int : bool_type();
     }
-    if (node->builtin == BUILTIN_INT_ARRAY_COUNT || node->builtin == BUILTIN_INT_ARRAY_MAX) {
+    if (node->builtin == BUILTIN_INT_ARRAY_COUNT || node->builtin == BUILTIN_INT_ARRAY_MAX
+            || node->builtin == BUILTIN_INT_ARRAY_MIN) {
         check_node(node->args);
         check_node(node->args->next);
         return &ty_int;
@@ -13012,9 +13013,14 @@ static void lower_prelude_int_array_count(Function* fn) {
 static void lower_prelude_int_array_max(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
-            || fn->nparams != 1 || fn->len != 3 || memcmp(fn->name, "max", 3)
+            || fn->nparams != 1 || fn->len != 3
             || !fn->body || fn->body->kind != ND_ASSIGN
             || fn->body->right_child->kind != ND_INDEX) {
+        return;
+    }
+    bool is_max = !memcmp(fn->name, "max", 3);
+    bool is_min = !memcmp(fn->name, "min", 3);
+    if (!is_max && !is_min) {
         return;
     }
 
@@ -13025,10 +13031,10 @@ static void lower_prelude_int_array_max(Function* fn) {
     self->next = first;
 
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_int_array_max";
+    call->name = is_min ? "__rt_spell_int_array_min" : "__rt_spell_int_array_max";
     call->len = (int)strlen(call->name);
     call->tok = tok;
-    call->builtin = BUILTIN_INT_ARRAY_MAX;
+    call->builtin = is_min ? BUILTIN_INT_ARRAY_MIN : BUILTIN_INT_ARRAY_MAX;
     call->args = self;
     Node* ret = create_node(ND_RETURN);
     ret->tok = tok;

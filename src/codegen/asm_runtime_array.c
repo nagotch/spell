@@ -136,11 +136,12 @@ void asm_emit_rt_int_array_sum(void) {
     printf(".L%d:\nret\n", done);
 }
 
-void asm_emit_rt_int_array_max(void) {
+static void emit_rt_int_array_extremum(bool is_min) {
     int loop = cg_new_label();
+    int next = cg_new_label();
     int done = cg_new_label();
     int word = layout_word_bytes();
-    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_MAX));
+    printf("%s:\n", builtin_rt_name(is_min ? BUILTIN_INT_ARRAY_MIN : BUILTIN_INT_ARRAY_MAX));
     printf("mov rax, rsi\n");
     printf("mov rcx, [rdi-%d]\n", word);
     printf("lea rcx, [rdi+rcx*%d]\n", word);
@@ -150,11 +151,21 @@ void asm_emit_rt_int_array_max(void) {
     printf(".L%d:\n", loop);
     printf("mov rdx, [rdi]\n");
     printf("cmp rax, rdx\n");
-    printf("cmovl rax, rdx\n");
+    printf("%s .L%d\n", is_min ? "jle" : "jge", next);
+    printf("mov rax, rdx\n");
+    printf(".L%d:\n", next);
     printf("add rdi, %d\n", word);
     printf("cmp rdi, rcx\n");
     printf("jne .L%d\n", loop);
     printf(".L%d:\nret\n", done);
+}
+
+void asm_emit_rt_int_array_max(void) {
+    emit_rt_int_array_extremum(false);
+}
+
+void asm_emit_rt_int_array_min(void) {
+    emit_rt_int_array_extremum(true);
 }
 
 // ---- キャッシュ付き区間和の構造記述子・ランタイム本体 ----
