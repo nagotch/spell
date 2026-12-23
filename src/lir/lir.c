@@ -1075,7 +1075,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                                      i->next->src_vreg == i->dst_vreg);
                     int dr = vreg_phys(ra, i->dst_vreg);
                     int sr1 = vreg_phys(ra, lv);
-                    int sr2 = vreg_phys(ra, rv);
+                    int sr2 = rhs_imm ? REG_NONE : vreg_phys(ra, rv);
 
                     if (op == OP_ADD || op == OP_SUB || op == OP_BITAND ||
                         op == OP_BITOR || op == OP_BITXOR) {
