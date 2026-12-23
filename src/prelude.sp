@@ -1622,6 +1622,7 @@ class Dict<K, V> {
 def zero_int() -> int { return 0; }
 def zero_inf() -> inf { return 0; }
 def zero_float() -> float { return 0.0; }
+enum Option<T>: Some(T) | None;
 def zero_bool() -> bool { return false; }
 def zero_str() -> str { return ""; }
 def zero_pos2() -> Pos2 { return Pos2(0, 0); }

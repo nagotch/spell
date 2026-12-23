@@ -13,6 +13,7 @@
 typedef struct Field Field;
 typedef struct Class Class;
 typedef struct Function Function;
+typedef struct EnumVariant EnumVariant;
 
 typedef enum {
     KW_RETURN,
@@ -267,6 +268,9 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place);
 int layout_array_elem_stride_bytes(Type* elem_type);
 bool type_is_inline_scalar(const Type* type);
 bool type_is_value_class(Type* type);
+bool type_is_enum_class(Type* type);
+EnumVariant* find_enum_variant(Class* klass, const char* name, int len);
+EnumVariant* find_any_enum_variant(const char* name, int len, Class** out_klass);
 bool type_inline_eligible(Type* type);
 int layout_word_bytes(void);
 int layout_stack_words(int bytes);
@@ -579,6 +583,11 @@ typedef enum {
     ND_TOFLOAT,
     // value class の独立値コピー
     ND_VCOPY,
+    // enum / match ノード
+    ND_ENUM_MAKE,
+    ND_ENUM_TAG,
+    ND_ENUM_FIELD,
+    ND_MATCH,
 } NodeKind;
 
 // ---- 値域証明のための affine 形式 ----
@@ -1156,6 +1165,16 @@ struct Field {
     Node* guard;
 };
 
+typedef struct EnumVariant EnumVariant;
+struct EnumVariant {
+    char* name;
+    int len;
+    int tag;
+    Type* payload_types[MAX_PARAMS];
+    int npayload;
+    EnumVariant* next;
+};
+
 struct Class {
     Class* next;
     char* name;
@@ -1179,6 +1198,8 @@ struct Class {
     // decl_tok は最初の宣言の名前トークン（行番号の併記用）
     bool declared;
     bool is_value;
+    bool is_enum;
+    EnumVariant* variants;
     Token* decl_tok;
 };
 

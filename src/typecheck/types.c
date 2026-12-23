@@ -45,6 +45,39 @@ bool type_is_value_class(Type* type) {
     return origin->is_value;
 }
 
+bool type_is_enum_class(Type* type) {
+    if (!type || type->kind != TY_CLASS || !type->klass) {
+        return false;
+    }
+    Class* origin = type->klass->origin ? type->klass->origin : type->klass;
+    return origin->is_enum;
+}
+
+EnumVariant* find_enum_variant(Class* klass, const char* name, int len) {
+    if (!klass) return NULL;
+    Class* origin = klass->origin ? klass->origin : klass;
+    if (!origin->is_enum) return NULL;
+    for (EnumVariant* v = origin->variants; v; v = v->next) {
+        if (v->len == len && !memcmp(v->name, name, (size_t)len)) {
+            return v;
+        }
+    }
+    return NULL;
+}
+
+EnumVariant* find_any_enum_variant(const char* name, int len, Class** out_klass) {
+    for (Class* k = spell_all_classes(); k; k = k->next) {
+        if (!k->is_enum || k->origin) continue;
+        for (EnumVariant* v = k->variants; v; v = v->next) {
+            if (v->len == len && !memcmp(v->name, name, (size_t)len)) {
+                if (out_klass) *out_klass = k;
+                return v;
+            }
+        }
+    }
+    return NULL;
+}
+
 bool type_inline_eligible(Type* type) {
     if (!type || type->kind != TY_TUPLE || type->count < 2
             || type->count > SPELL_LAYOUT_INLINE_MAX_WORDS) {

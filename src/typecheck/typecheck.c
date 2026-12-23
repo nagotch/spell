@@ -667,6 +667,16 @@ static bool stmt_falls_through(Node* node) {
             return seq_falls_through(node->then)
                 || seq_falls_through(node->els);
         }
+        case ND_MATCH:
+            if (!node->body) {
+                return true;
+            }
+            for (Node* arm = node->body; arm; arm = arm->next) {
+                if (seq_falls_through(arm->then)) {
+                    return true;
+                }
+            }
+            return false;
         case ND_WHILE: {
             bool cond;
             if (const_cond_value(node->cond, &cond) && cond) {
@@ -6139,6 +6149,7 @@ bool can_print_int_directly(Function* conversion) {
         && !find_callable(NULL, "putchar", 7) && !find_class("putchar", 7);
 }
 
+static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v, int nargs, Type* arg_types[], Type* expected);
 static Type* check_funcall(Node* node, Type* expected) {
     if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_STR) {
         check_node(node->args);
@@ -6488,6 +6499,11 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         // 定義も外部関数の表にも無い名前の呼び出しは、リンクエラーへ
         // 漏らさずここで止める
+        Class* eklass = NULL;
+        EnumVariant* ev = find_any_enum_variant(node->name, node->len, &eklass);
+        if (ev) {
+            return build_enum_make(node, eklass, ev, nargs, arg_types, expected);
+        }
         error_undef_func(node);
         return &ty_unknown;
     }
@@ -10416,6 +10432,185 @@ static Type* check_conditional(Node* node, Type* expected) {
     return then_type;
 }
 
+static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v,
+        int nargs, Type* arg_types[], Type* expected) {
+    if (nargs != v->npayload) {
+        error_node(node, "バリアント`%.*s`の引数は%d個ですが、%d個が指定されています",
+            v->len, v->name, v->npayload, nargs);
+    }
+    Type* res_type = klass->type;
+    if (klass->tparam_count > 0) {
+        Type* gtargs[MAX_TPARAMS] = {};
+        for (int i = 0; i < nargs && i < v->npayload; i++) {
+            unify_type(v->payload_types[i], arg_types[i], klass, gtargs);
+        }
+        if (expected && expected->kind == TY_CLASS && expected->klass) {
+            Class* ek = expected->klass->origin ? expected->klass->origin : expected->klass;
+            if (ek == klass) {
+                for (int i = 0; i < klass->tparam_count && i < expected->targ_count; i++) {
+                    if (!gtargs[i]) gtargs[i] = expected->targs[i];
+                }
+            }
+        }
+        for (int i = 0; i < klass->tparam_count; i++) {
+            if (!gtargs[i]) gtargs[i] = &ty_int;
+        }
+        Class* inst = instantiate(klass, gtargs, klass->tparam_count);
+        Type* nt = calloc(1, sizeof(Type));
+        nt->kind = TY_CLASS;
+        nt->klass = inst;
+        nt->targ_count = klass->tparam_count;
+        for (int i = 0; i < klass->tparam_count; i++) {
+            nt->targs[i] = gtargs[i];
+        }
+        res_type = nt;
+    }
+    node->kind = ND_ENUM_MAKE;
+    node->klass = klass;
+    node->val = v->tag;
+    node->array_len = v->npayload;
+    node->type = res_type;
+    return res_type;
+}
+
+static Type* check_match(Node* node) {
+    Type* st = check_node(node->cond);
+    if (!type_is_enum_class(st)) {
+        error_node(node->cond, "`match`の対象は enum 型でなければなりませんが、`%s`が指定されています", type_text(st));
+        return &ty_void;
+    }
+    Class* sk = st->klass;
+    Class* tmpl = sk->origin ? sk->origin : sk;
+    Type* targs[MAX_TPARAMS] = {};
+    for (int i = 0; i < st->targ_count && i < MAX_TPARAMS; i++) {
+        targs[i] = st->targs[i];
+    }
+    // 一時スロットに scrutinee を格納
+    if (node->offset > 0 && node->offset < 1024 * 8) {
+        local_types[layout_frame_slot_index(node->offset)] = st;
+    }
+    bool covered[64] = {};
+    bool has_wildcard = false;
+
+    Node* scrut_assign = create_node(ND_ASSIGN);
+    scrut_assign->tok = node->tok;
+    scrut_assign->no_bind_copy = true;
+    Node* scrut_lvar = create_node(ND_LVAR);
+    scrut_lvar->offset = node->offset;
+    scrut_lvar->type = st;
+    scrut_lvar->tok = node->tok;
+    scrut_assign->left_child = scrut_lvar;
+    scrut_assign->right_child = node->cond;
+    scrut_assign->type = st;
+
+    Node* chain = NULL;
+    Node** tail = &chain;
+    for (Node* arm = node->body; arm; arm = arm->next) {
+        bool is_wild = arm->len == 1 && arm->name[0] == '_';
+        EnumVariant* v = NULL;
+        if (is_wild) {
+            has_wildcard = true;
+        } else {
+            v = find_enum_variant(tmpl, arm->name, arm->len);
+            if (!v) {
+                error_node(arm, "enum`%.*s`にバリアント`%.*s`はありません",
+                    tmpl->len, tmpl->name, arm->len, arm->name);
+                continue;
+            }
+            if (arm->array_len != v->npayload) {
+                error_node(arm, "バリアント`%.*s`のパターン変数は%d個ですが、%d個が指定されています",
+                    v->len, v->name, v->npayload, arm->array_len);
+            }
+            if (v->tag >= 0 && v->tag < 64) {
+                covered[v->tag] = true;
+            }
+        }
+        Node* bind_head = NULL;
+        Node** bind_tail = &bind_head;
+        int bi = 0;
+        for (Node* bvar = arm->args; bvar && v; bvar = bvar->next, bi++) {
+            if (bi >= v->npayload) break;
+            Type* btype = subst_type(v->payload_types[bi], tmpl, targs);
+            int slot = layout_frame_slot_index(bvar->offset);
+            if (slot >= 0 && slot < 1024) {
+                local_types[slot] = btype;
+                tc_assigned[slot] = true;
+            }
+            Node* read_s = create_node(ND_LVAR);
+            read_s->offset = node->offset;
+            read_s->type = st;
+            read_s->tok = arm->tok;
+            Node* fnode = create_node(ND_ENUM_FIELD);
+            fnode->left_child = read_s;
+            fnode->val = bi;
+            fnode->type = btype;
+            fnode->tok = arm->tok;
+            Node* bass = create_node(ND_ASSIGN);
+            bass->no_bind_copy = true;
+            bass->left_child = bvar;
+            bass->right_child = fnode;
+            bass->type = btype;
+            bass->tok = arm->tok;
+            *bind_tail = bass;
+            bind_tail = &bass->next;
+        }
+        check_node(arm->then);
+        Node* arm_block = create_node(ND_BLOCK);
+        arm_block->tok = arm->tok;
+        if (bind_head) {
+            *bind_tail = arm->then;
+            arm_block->body = bind_head;
+        } else {
+            arm_block->body = arm->then;
+        }
+        if (is_wild || (!arm->next && !has_wildcard)) {
+            *tail = arm_block;
+            if (is_wild) break;
+            continue;
+        }
+        Node* read_s = create_node(ND_LVAR);
+        read_s->offset = node->offset;
+        read_s->type = st;
+        read_s->tok = arm->tok;
+        Node* tag_node = create_node(ND_ENUM_TAG);
+        tag_node->left_child = read_s;
+        tag_node->type = &ty_int;
+        tag_node->tok = arm->tok;
+        Node* cmp = create_node(ND_BINOP);
+        cmp->op.binop = OP_EQ;
+        cmp->left_child = tag_node;
+        cmp->right_child = create_number_node(v->tag);
+        cmp->right_child->type = &ty_int;
+        cmp->type = bool_type();
+        cmp->tok = arm->tok;
+        Node* ifn = create_node(ND_IF);
+        ifn->cond = cmp;
+        ifn->then = arm_block;
+        ifn->tok = arm->tok;
+        *tail = ifn;
+        tail = &ifn->els;
+    }
+    if (!has_wildcard) {
+        for (EnumVariant* v = tmpl->variants; v; v = v->next) {
+            if (v->tag >= 0 && v->tag < 64 && !covered[v->tag]) {
+                error_node(node, "`match`が網羅的ではありません（バリアント`%.*s`が未処理です）",
+                    v->len, v->name);
+            }
+        }
+    }
+    scrut_assign->next = chain;
+    Node* nxt = node->next;
+    Token* tok = node->tok;
+    memset(node, 0, sizeof(Node));
+    node->kind = ND_BLOCK;
+    node->body = scrut_assign;
+    node->type = &ty_void;
+    node->tok = tok;
+    node->next = nxt;
+    return &ty_void;
+}
+
+
 Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
@@ -10451,6 +10646,12 @@ Type* check_node(Node* node) {
                         // の前方参照。グローバル変数として読み直す
                         node->kind = ND_GVAR;
                         result = find_global_type(node);
+                        break;
+                    }
+                    Class* eklass = NULL;
+                    EnumVariant* ev = find_any_enum_variant(node->name, node->len, &eklass);
+                    if (ev && ev->npayload == 0) {
+                        result = build_enum_make(node, eklass, ev, 0, NULL, my_expected);
                         break;
                     }
                     error_undef(node);
@@ -10497,6 +10698,12 @@ Type* check_node(Node* node) {
             // どこでも代入されていない名前の読み取りはエラー。
             // 合成ノード（名前なし）は対象外
             if (node->name && !def_find(global_defs, node->name, node->len)) {
+                Class* eklass = NULL;
+                EnumVariant* ev = find_any_enum_variant(node->name, node->len, &eklass);
+                if (ev && ev->npayload == 0) {
+                    result = build_enum_make(node, eklass, ev, 0, NULL, my_expected);
+                    break;
+                }
                 error_undef(node);
             }
             result = find_global_type(node);
@@ -10620,6 +10827,14 @@ Type* check_node(Node* node) {
             // 束縛コピーは束縛地点の検査の最後に挿入されるため、通常は
             // ここへ来ない。再検査の経路でも子の型をそのまま返す
             result = check_node(node->left_child);
+            break;
+        case ND_ENUM_MAKE:
+        case ND_ENUM_TAG:
+        case ND_ENUM_FIELD:
+            result = node->type ? node->type : &ty_unknown;
+            break;
+        case ND_MATCH:
+            result = check_match(node);
             break;
         case ND_MINMAX:
             // 専用ノードは check_minmax の書き換えで生まれ、通常は

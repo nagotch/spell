@@ -3616,6 +3616,35 @@ static void cg_scope_pop_emit() {
 
 // 束縛コピー: 子の値を rax で評価し、配列の構造複製に
 // 置き換える。深さは型検査が付けた静的な型から決める
+static void gen_rax_enum_make(Node* node) {
+    int np = node->array_len;
+    int size = (1 + np) * layout_word_bytes();
+    printf("mov rdi, 1\n");
+    printf("mov rsi, %d\n", size);
+    emit_call(new_label(), NULL, 6, "calloc");
+    printf("mov qword ptr [rax], %ld\n", node->val);
+    if (np > 0) {
+        emit_push("rax");
+        int i = 0;
+        for (Node* a = node->args; a; a = a->next, i++) {
+            gen_rax(a);
+            printf("mov rcx, [rsp]\n");
+            printf("mov [rcx+%d], rax\n", (1 + i) * layout_word_bytes());
+        }
+        emit_pop("rax");
+    }
+}
+
+static void gen_rax_enum_tag(Node* node) {
+    gen_rax(node->left_child);
+    printf("mov rax, [rax]\n");
+}
+
+static void gen_rax_enum_field(Node* node) {
+    gen_rax(node->left_child);
+    printf("mov rax, [rax+%ld]\n", (1 + node->val) * layout_word_bytes());
+}
+
 static void gen_rax_vcopy(Node* node) {
     Class* klass = layout_class(node->type);
     int size = layout_class_instance_bytes(klass);
@@ -5046,6 +5075,9 @@ static void gen_rax(Node* node) {
         case ND_EXCHANGE_SLOTS: gen_exchange_slots(node); break;
         case ND_COPY: gen_rax_copy(node); break;
         case ND_VCOPY: gen_rax_vcopy(node); break;
+        case ND_ENUM_MAKE: gen_rax_enum_make(node); break;
+        case ND_ENUM_TAG: gen_rax_enum_tag(node); break;
+        case ND_ENUM_FIELD: gen_rax_enum_field(node); break;
         case ND_TUPLE: gen_rax_tuple(node); break;
         case ND_TINDEX: gen_rax_tindex(node); break;
         case ND_TCOPY: gen_rax_tcopy(node); break;
@@ -5147,6 +5179,9 @@ static void gen(Node* node) {
         case ND_EXCHANGE_SLOTS:
         case ND_COPY:
         case ND_VCOPY:
+        case ND_ENUM_MAKE:
+        case ND_ENUM_TAG:
+        case ND_ENUM_FIELD:
         case ND_TUPLE:
         case ND_TINDEX:
         case ND_TCOPY:

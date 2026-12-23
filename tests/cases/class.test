@@ -545,3 +545,46 @@ def main() {
 1 42
 5/6
 
+=== enum-match-basic
+--- run
+enum Color: Red | Green | Blue;
+
+def describe_opt(o: Option<int>) -> int:
+    match o:
+        case Some(v):
+            return v * 2
+        case None:
+            return -1
+
+def color_code(c: Color) -> int:
+    match c:
+        case Red:
+            return 10
+        case Green:
+            return 20
+        case _:
+            return 30
+
+def main():
+    print(describe_opt(Some(21)))
+    print(describe_opt(None))
+    print(color_code(Red), color_code(Green), color_code(Blue))
+    return 0
+--- out
+42
+-1
+10 20 30
+
+=== enum-match-nonexhaustive
+--- error
+enum Color: Red | Green | Blue;
+def bad(c: Color) -> int:
+    match c:
+        case Red:
+            return 1
+        case Green:
+            return 2
+def main(): return bad(Red)
+--- message
+`match`が網羅的ではありません（バリアント`Blue`が未処理です）
+
