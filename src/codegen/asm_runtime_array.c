@@ -189,7 +189,8 @@ void asm_emit_rt_int_array_min(void) {
 void asm_emit_rt_int_array_rev(void) {
     int header = layout_array_header_bytes();
     int word = layout_word_bytes();
-    int loop = cg_new_label();
+    int sse_loop = cg_new_label();
+    int tail = cg_new_label();
     int done = cg_new_label();
     int saved_depth = cg_set_stack_depth(4); // 戻りアドレスと24バイトの作業領域
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_REV));
@@ -205,15 +206,24 @@ void asm_emit_rt_int_array_rev(void) {
     printf("test rcx, rcx\n");
     printf("jz .L%d\n", done);
     printf("mov rsi, [rsp]\n");
-    printf("lea rsi, [rsi+rcx*%d-%d]\n", word, word);
+    printf("mov rdx, rcx\n");
+    printf("lea rsi, [rsi+rdx*%d-%d]\n", word, 2 * word);
     printf("mov rdi, rax\n");
-    printf(".L%d:\n", loop);
-    printf("mov rdx, [rsi]\n");
-    printf("mov [rdi], rdx\n");
-    printf("sub rsi, %d\n", word);
-    printf("add rdi, %d\n", word);
+    printf("shr rcx, 1\n");
+    printf("jz .L%d\n", tail);
+    printf(".L%d:\n", sse_loop);
+    printf("movdqu xmm0, [rsi]\n");
+    printf("pshufd xmm0, xmm0, 0x4e\n");
+    printf("movdqu [rdi], xmm0\n");
+    printf("sub rsi, %d\n", 2 * word);
+    printf("add rdi, %d\n", 2 * word);
     printf("dec rcx\n");
-    printf("jnz .L%d\n", loop);
+    printf("jnz .L%d\n", sse_loop);
+    printf(".L%d:\n", tail);
+    printf("test dl, 1\n");
+    printf("jz .L%d\n", done);
+    printf("mov rcx, [rsi+%d]\n", word);
+    printf("mov [rdi], rcx\n");
     printf(".L%d:\n", done);
     printf("add rsp, 24\n");
     printf("ret\n");
