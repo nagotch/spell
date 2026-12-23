@@ -560,19 +560,22 @@ class bool {
 #[lang("array")]
 class array<T> {
     def __add__(ro self, ro o: [T]) -> [T] {
-        if self.len == 0 && o.len == 0 { return []; }
+        total = self.len + o.len;
+        if total == 0 { return []; }
         r: [T] = [];
-        if self.len > 0 {
-            r = [self[0]; self.len + o.len];
-        } else {
-            r = [o[0]; self.len + o.len];
-        }
         i = 0;
+        j = 0;
+        if self.len > 0 {
+            r = [self[0]; total];
+            i = 1;
+        } else {
+            r = [o[0]; total];
+            j = 1;
+        }
         while i < self.len {
             r[i] = self[i];
             i += 1;
         }
-        j = 0;
         while j < o.len {
             r[self.len + j] = o[j];
             j += 1;
@@ -947,8 +950,12 @@ class array<T> {
                 }
             }
         }
-        out: [T] = [];
-        for t in idx { out.append(self[t]); }
+        out: [T] = [self[idx[0]]; n];
+        i = 1;
+        while i < n {
+            out[i] = self[idx[i]];
+            i += 1;
+        }
         return out;
     }
 
@@ -1123,8 +1130,12 @@ class __array_ext<T, U> {
                 }
             }
         }
-        out: [T] = [];
-        for t in idx { out.append(self[t]); }
+        out: [T] = [self[idx[0]]; n];
+        i = 1;
+        while i < n {
+            out[i] = self[idx[i]];
+            i += 1;
+        }
         return out;
     }
 

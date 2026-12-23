@@ -654,10 +654,13 @@ class OrderedSet<T> {
     }
 
     def to_array(self) -> [T] {
-        r: [T] = [];
+        if self.count == 0 { return []; }
+        r: [T] = [self.buckets[0][0]; self.count];
+        k = 0;
         for i in self.buckets.len {
             for j in self.buckets[i].len {
-                r.append(self.buckets[i][j]);
+                if k > 0 { r[k] = self.buckets[i][j]; }
+                k += 1;
             }
         }
         return r;
@@ -874,10 +877,13 @@ class OrderedMap<K, V> {
     }
 
     def keys(self) -> [K] {
-        r: [K] = [];
+        if self.count == 0 { return []; }
+        r: [K] = [self.kbuckets[0][0]; self.count];
+        k = 0;
         for i in self.kbuckets.len {
             for j in self.kbuckets[i].len {
-                r.append(self.kbuckets[i][j]);
+                if k > 0 { r[k] = self.kbuckets[i][j]; }
+                k += 1;
             }
         }
         return r;
