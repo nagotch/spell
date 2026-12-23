@@ -2039,6 +2039,13 @@ print(a[1], read_int())</pre>
   通常の実行は従来通りで、推定は <code>--complexity</code> で参照できます。
   LSP のホバーでは関数単位の内訳を参照できます。
 </p>
+<p>
+  文字列は長さ（バイト数）をサイズ変数として扱います。連結は両辺の長さの和、<code>in</code> / <code>find</code> は両辺の長さの和
+  （glibc の <code>memmem</code> は最悪でも線形）、比較は短い側の長さです。回数の分かるループ内の
+  <code>s += t</code> は、ループ後の長さを上限に毎回コピーするとして二乗の時間・累積確保量を見積もり、
+  <code>蓄積:</code> の行で知らせます。<code>[str]</code> への追加と <code>"".join(parts)</code> は線形です。
+  <code>s += s</code> のように増分が蓄積中の値に依存する場合は未推定です。
+</p>
 
 <h3 id="search-debug-モードと-submit-モード">debug モードと submit モード</h3>
 <p>
