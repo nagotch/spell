@@ -25,6 +25,13 @@ compile_spell() {
 }
 
 tests=(
+    # step 285: フィールドの型が右辺の期待型になる。内包表記・配列
+    # リテラル・空配列は [char] のフィールドへ1要素1バイトで入る
+    'class C { s: [char]; t: [[char]]; def __init__(self, a: [char]) { self.s = [c for c in a]; self.t = []; } def set(self, a: [char]) { self.s = [c for c in a if c != 98]; } } def main() { a: [char] = [97, 98, 99]; c = C(a); if c.s != a { return 1; } c.set(a); w: [char] = [97, 99]; if c.s != w { return 2; } c.s = [99, 100]; v: [char] = [99, 100]; if c.s != v { return 3; } c.s = [x for x in a]; c.s <- 100; if c.s.len != 4 or c.s[3] != 100 or c.s[1] != 98 { return 4; } c.t = [[97]]; c.t <- [x for x in a]; if c.t[0][0] != 97 or c.t[1] != a { return 5; } return 0; }|0'
+    # step 285: 添え字代入と Dict の値も要素型・値の型を期待する
+    'def main() { a: [char] = [98, 99]; g: [[char]] = [[97], [97]]; g[0] = [c for c in a]; g[1] = [100]; if g[0] != a or g[1][0] != 100 { return 1; } d: Dict<int, [char]> = {}; d[0] = [c for c in a]; d[1] = [98, 99]; if d[0] != a or d[1] != a { return 2; } e: Dict<int, Set<int>> = {}; e[0] = Set(); e[0].add(1); if e[0].len != 1 { return 3; } return 0; }|0'
+    # step 285: inf のフィールドへの int の代入は矢印でも飽和する
+    'class C { x: inf; y: inf; def __init__(self) { self.x = 0; self.y = 0; } } def main() { c = C(); c.x = 9223372036854775807; q = Deque(zero_int); q <- 9223372036854775807; q -> c.y; return 0 if c.x == INF and c.y == INF else 1; }|0'
     # step 284: タプル・配列・frac のハッシュは狭い範囲の組が重ならない
     'def main() { s = Set<int>(); a = Set<int>(); f = Set<int>(); for i in 200 { for j in 200 { s.add((i, j).__hash__()); a.add([i, j].__hash__()); f.add(frac(i, 201 + j).__hash__()); } } d: Dict<(int, int), int> = {}; e: Dict<[int], int> = {}; for i in 100 { for j in 100 { d[(i, -j)] = i * 100 + j; e[[i, -j]] = i * 100 + j; } } if d[(99, -98)] != 9998 or e[[99, -98]] != 9998 or (1, [2, 3]).__hash__() != (1, [2, 3]).__hash__() { return 1; } return 0 if s.len == 40000 and a.len == 40000 and f.len > 24000 else 2; }|0'
     # step 283: [char] を期待する内包表記は1要素1バイトの配列になる
@@ -273,6 +280,14 @@ tests=(
 )
 
 error_tests=(
+    # step 285: フィールドへ代入する値の型を検査する
+    'class C { n: int; } def main() { c = C(); c.n = "abc"; }|フィールド`n`の型は`int`ですが、`str`が代入されています'
+    'class C { n: int; def __init__(self) { self.n = "a"; } } def main() { C(); }|フィールド`n`の型は`int`ですが、`str`が代入されています'
+    'class C { s: [char]; } def main() { c = C(); a = [99, 100]; c.s = a; }|フィールド`s`の型は`\[char\]`ですが、`\[int\]`が代入されています'
+    'class C { n: int; } def main() { c = C(); c.n += "a"; }|フィールド`n`の型は`int`ですが、`str`が代入されています'
+    'class C { n: int; m: int; } def main() { c = C(); c.m, c.n = 1, true; }|フィールド`n`の型は`int`ですが、`bool`が代入されています'
+    'class C { b: bool; } def main() { c = C(); q = Deque(zero_int); q <- 1; q -> c.b; }|フィールド`b`の型は`bool`ですが、`int`が代入されています'
+    'class C<T> { v: T; def __init__(self, v: T) { self.v = v; } def bad(self) { self.v = 1; } } def main() { c = C("a"); c.bad(); }|フィールド`v`の型は`str`ですが、`int`が代入されています'
     'def main() { for x, y in zip([1], [2], [3]) {} }|同じ個数のループ変数'
     'def main() { x,y@[1].enum,[2] {} }|糖衣を使えません'
     'def main() { for x, y in zip([1], 2) {} }|配列または文字列が必要です'

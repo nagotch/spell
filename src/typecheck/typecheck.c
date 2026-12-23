@@ -3433,6 +3433,40 @@ static Node* opassign_reresolve_base(Node* base_assign) {
     return tc_slot_node(base_assign->left_child->offset, c->type, base_assign->tok);
 }
 
+// 添え字代入の右辺に期待する型。配列は要素型、クラスは __setitem__ の
+// 値の引数の型（オーバーロードがあって1つに決まらなければ期待なし）
+static Type* index_store_expected(Type* bt) {
+    if (bt->kind == TY_ARRAY) {
+        return bt->elem && bt->elem->kind != TY_UNKNOWN ? elem_value_type(bt->elem) : NULL;
+    }
+    if (bt->kind != TY_CLASS) {
+        return NULL;
+    }
+    Class* klass = class_of(bt);
+    Type* value = NULL;
+    int found = 0;
+    for (Function* fn = functions; fn; fn = fn->next) {
+        if (fn->klass == klass && fn->len == 11 && !memcmp(fn->name, "__setitem__", 11)
+                && fn->nparams == 3) {
+            value = fn->param_types[2];
+            found++;
+        }
+    }
+    return found == 1 ? value : NULL;
+}
+
+// フィールドへ代入する値の型を照合する。空配列などの未確定部分を
+// フィールドの型で埋めた型を返す
+static Type* check_field_store(Node* target, const Field* field, Type* rhs) {
+    Type* type = field->type;
+    if (rhs->kind != TY_UNKNOWN && !type_equals(type, rhs)) {
+        error_node(target, "フィールド`%.*s`の型は`%s`ですが、`%s`が代入されています%s", field->len, field->name, type_text(type), type_text(rhs), defaulted_lambda_suffix_pair(type, rhs));
+        return rhs;
+    }
+    check_callback_type(target, type, rhs);
+    return adopt_type(type, rhs);
+}
+
 static Type* check_assign(Node* node) {
     // 借用引数（step 106）: 読み取り専用の引数を根に持つ場所への
     // 代入は、要素への代入・付け替えとも禁止する。右辺の検査より
@@ -3575,7 +3609,23 @@ static Type* check_assign(Node* node) {
             return fast;
         }
     }
-    // 右辺への期待型: 注釈があれば注釈、なければ代入先の記録済みの型
+    // フィールドと添え字は、右辺の期待型を知るために対象側を先に
+    // 検査する。ここで検査した式は下の分岐で検査し直さない
+    Node* member_target = NULL;
+    Type* index_base = NULL;
+    Type* place_expected = NULL;
+    if (node->left_child->kind == ND_MEMBER) {
+        member_target = node->left_child;
+        tc_read_fusion_suppress++;
+        check_node(member_target);
+        tc_read_fusion_suppress--;
+        Field* field = member_field(member_target);
+        place_expected = field ? field->type : NULL;
+    } else if (node->left_child->kind == ND_INDEX) {
+        index_base = check_node(node->left_child->left_child);
+        place_expected = index_store_expected(index_base);
+    }
+    // 右辺への期待型: 注釈があれば注釈、なければ代入先の型
     if (node->anno) {
         expected_type = node->anno;
     } else if (node->left_child->kind == ND_LVAR) {
@@ -3583,6 +3633,8 @@ static Type* check_assign(Node* node) {
     } else if (node->left_child->kind == ND_GVAR) {
         Type* gt = find_global_type(node->left_child);
         expected_type = gt->kind != TY_UNKNOWN ? gt : NULL;
+    } else {
+        expected_type = place_expected;
     }
     Type* rhs = check_node(node->right_child);
     expected_type = NULL;
@@ -3678,7 +3730,7 @@ static Type* check_assign(Node* node) {
             keep_place_tuple_box(lhs);
         }
     } else if (lhs->kind == ND_INDEX) {
-        Type* bt = check_node(lhs->left_child);
+        Type* bt = index_base ? index_base : check_node(lhs->left_child);
         if (bt->kind == TY_TUPLE) {
             // タプルの要素は不変（step 157）
             error_node(node, "タプルの要素は書き換えられません");
@@ -3741,13 +3793,23 @@ static Type* check_assign(Node* node) {
             error_node(lhs, "変数`%.*s`の型は`%s`ですが、`%s`が代入されています%s", lhs->len, lhs->name, type_text(cap_type), type_text(rhs), defaulted_lambda_suffix_pair(cap_type, rhs));
         }
         lhs->type = cap_type;
+    } else if (member_field(lhs)) {
+        Field* field = member_field(lhs);
+        // inf 型のフィールドへの int の代入は広げる（step 112）
+        if (is_inf_type(field->type) && rhs->kind == TY_INT) {
+            node->right_child = widen_to_inf(node->right_child);
+            rhs = &ty_inf;
+        }
+        rhs = check_field_store(lhs, field, rhs);
     } else {
         // 格納対象としての検査では read-through を融合しない
         // （step 127。`d[k].len` への代入エラーも従来どおり
         // ND_LEN の判定で出す）
-        tc_read_fusion_suppress++;
-        check_node(lhs);
-        tc_read_fusion_suppress--;
+        if (lhs != member_target) {
+            tc_read_fusion_suppress++;
+            check_node(lhs);
+            tc_read_fusion_suppress--;
+        }
         if (lhs->kind == ND_LEN) {
             error_node(lhs, "`len`には代入できません");
         }
@@ -6738,8 +6800,15 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
                 && !type_equals(target->type, elem)) {
             error_node(node, "配列の要素は`%s`ですが、`%s`が代入されています%s", type_text(target->type), type_text(elem), defaulted_lambda_suffix_pair(target->type, elem));
         }
+    } else if (member_field(target)) {
+        Field* field = member_field(target);
+        Type* stored = elem;
+        if (is_inf_type(field->type) && elem->kind == TY_INT) {
+            node->right_child = widen_to_inf(node->right_child);
+            stored = &ty_inf;
+        }
+        check_field_store(target, field, stored);
     }
-    // ND_MEMBER（フィールド）への代入は check_assign と同様に型照合しない
     tc_mark_assigned_target(target);
     return elem;
 }
