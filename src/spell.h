@@ -368,7 +368,6 @@ typedef enum {
     BUILTIN_ARGC,
     BUILTIN_ARGV_CHARS,
     BUILTIN_READ_FILE_CHARS,
-    BUILTIN_IO_OK,
     BUILTIN_WRITE_FILE_CHARS,
     BUILTIN_STDERR_CHARS,
     BUILTIN_EXIT,
@@ -1141,6 +1140,10 @@ struct Function {
     Function* fn_origin;
     Type* fn_targs[MAX_TPARAMS];
     int fn_targ_count;
+    // 属性記法 `#[...]`（`@` 繰り返し糖衣とは分離）
+    bool attr_inline;
+    char* attr_intrinsic;
+    int attr_cfg_debug;
 };
 
 typedef struct LVar LVar;
@@ -1297,6 +1300,27 @@ void error_capture_set_continue(bool enabled);
 jmp_buf* error_capture_set_recover(jmp_buf* jb);
 
 // コンパイルのパイプライン（main.c）。LSP サーバーからも使う
+typedef struct ImportName ImportName;
+struct ImportName {
+    char* name;
+    char* alias;
+    ImportName* next;
+};
+
+typedef struct ImportDecl ImportDecl;
+struct ImportDecl {
+    char* module;
+    bool is_star;
+    ImportName* names;
+    Token* tok;
+    ImportDecl* next;
+};
+
+void spell_record_import(const char* module, bool is_star, ImportName* names, Token* tok);
+void spell_reset_modules(void);
+void spell_set_user_source_hint(const char* text);
+char* spell_bundle_program(const char* path);
+void spell_prescan_classes(Token* head_t);
 Function* load_program(char* path);
 Function* load_program_prelude(char* path);
 Function* load_program_prelude_text(char* text, char* path);

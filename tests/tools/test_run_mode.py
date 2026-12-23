@@ -101,6 +101,7 @@ def test_run(work):
     shutil.copyfile(SPELL, copy)
     copy.chmod(0o755)
     shutil.copyfile(SPELL.with_name("prelude.sp"), prelude)
+    shutil.copytree(SPELL.with_name("std"), work / "std", dirs_exist_ok=True)
 
     def run_copy(environment):
         return subprocess.run([copy, "main.sp"], cwd=work, env=environment,

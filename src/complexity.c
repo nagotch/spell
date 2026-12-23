@@ -584,7 +584,7 @@ static bool may_call_user(Operation op) {
 
 static bool modeled_node(NodeKind kind) {
     switch (kind) {
-        case ND_NUM: case ND_BOOL: case ND_INFLIT: case ND_STRLIT:
+        case ND_NUM: case ND_BOOL: case ND_INFLIT:
         case ND_LVAR: case ND_GVAR: case ND_CAPVAR: case ND_FUNCREF: case ND_LAMBDA:
         case ND_BLOCK: case ND_IF: case ND_CONDITIONAL: case ND_WHILE:
         case ND_BINOP: case ND_UNARY: case ND_POW: case ND_SATOP: case ND_MINMAX:
@@ -659,7 +659,7 @@ static bool is_pure_o1_factory(Analysis* a, const Node* arg) {
         if (body->kind == ND_BLOCK) body = body->body;
         if (body && body->kind == ND_RETURN && !body->next && body->left_child) {
             NodeKind k = body->left_child->kind;
-            return k == ND_NUM || k == ND_BOOL || k == ND_INFLIT || k == ND_STRLIT;
+            return k == ND_NUM || k == ND_BOOL || k == ND_INFLIT;
         }
     }
     return false;
@@ -1456,7 +1456,6 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             return (Estimate){combine(a, SUM, work, combine(a, SUM, recv.cost,
                         combine(a, SUM, lo.cost, hi.cost))), {0}};
         }
-        case ND_STRLIT:
             return (Estimate){&one, {.kind = STRING, .bound = &one}};
         default: {
             const char* reason = "対象外の構文・型の費用";

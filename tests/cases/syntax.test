@@ -886,6 +886,154 @@ def main() { put = 0; put not true; }
 --- message
 `print(...)`に書き換えてください
 
+=== pass-empty-block
+# インデント形式の空ブロックに使える文脈キーワード pass
+--- run
+class Empty:
+    pass
+
+def noop():
+    pass
+
+def main():
+    noop()
+    if false:
+        pass
+    print(1)
+    return 0
+--- out
+1
+
+=== attr-inline-and-cfg
+# 属性記法 #[inline] / #[cfg(debug)] / #[cfg(not(debug))]
+--- run
+#[inline]
+def helper(x: int) -> int:
+    return x * 2
+
+#[cfg(debug)]
+def mode_name() -> str:
+    return "debug"
+
+#[cfg(not(debug))]
+def mode_name() -> str:
+    return "release"
+
+def main():
+    print(helper(21), mode_name())
+    return 0
+--- out
+42 release
+
+=== attr-cfg-debug
+# --debug では #[cfg(debug)] 側が選ばれる
+--- run
+#[cfg(debug)]
+def mode_name() -> str:
+    return "debug"
+
+#[cfg(not(debug))]
+def mode_name() -> str:
+    return "release"
+
+def main():
+    print(mode_name())
+    return 0
+--- flags --debug
+--- out
+debug
+
+=== attr-unknown-error
+# 未定義の属性はコンパイルエラー
+--- error
+#[bogus]
+def f() -> int:
+    return 0
+--- message
+不明な属性`bogus`です
+
+=== trap-not-precedence
+# `not` は Python 準拠で比較より弱く、`and` / `or` より強い
+--- run
+def main():
+    print(not 1 == 2)
+    print(not 1 == 1)
+    print(not 1 < 2)
+    print(not 2 < 1)
+    print(not true and false)
+    print(not false and true)
+    print(not not true)
+    print(not 1 in [2, 3])
+    print(1 not in [2, 3])
+    print(!(1 == 2))
+    return 0
+--- out
+true
+false
+false
+true
+false
+true
+true
+true
+true
+true
+
+=== trap-cmp-chain-ge
+# `>=` を含む複合式・異種比較の連鎖
+--- run
+def main():
+    a = 5
+    b = 3
+    c = 2
+    print(a >= b + c)
+    print(a >= b >= c)
+    print(5 >= 3 == 3)
+    print(5 >= 3 == 4)
+    print(2 < 3 == 3 >= 1)
+    return 0
+--- out
+true
+true
+true
+false
+true
+
+=== trap-arrow-int-rejected-l
+# 両辺が int の `<-` 比較フォールバックは廃止
+--- error
+def main():
+    a = 3
+    b = 5
+    print(a <- b)
+--- message
+演算子`<-`は使えません
+
+=== trap-arrow-int-rejected-r
+# 両辺が int の `->` 比較フォールバックは廃止
+--- error
+def main():
+    a = 3
+    b = 5
+    print(a -> b)
+--- message
+演算子`->`は使えません
+
+=== trap-opassign-single-eval
+# `a[i] += e` は添字を1回だけ評価する
+--- run
+cnt = 0
+def idx() -> int:
+    cnt += 1
+    return 1
+def main():
+    a = [10, 20, 30]
+    a[idx()] += 5
+    print(a[1], cnt)
+    return 0
+--- out
+25 1
+
 === s146-4
 # << の複数値形。同じ行に式を続けると空白区切りで出力する
 # （print(f"{a} {b}") と同じ）。区切りは貪欲な式パースで決まるため、

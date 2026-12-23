@@ -1,0 +1,1127 @@
+class DictIter<K> {
+    private ks: [K];
+    private n: int;
+    private i: int;
+
+    def __init__(self, ks: [K], n: int) {
+        self.ks = ks;
+        self.n = n;
+        self.i = 0;
+    }
+
+    def __has_next__(self) -> bool {
+        return self.i < self.n;
+    }
+
+    def __next__(self) -> K {
+        v = self.ks[self.i];
+        self.i = self.i + 1;
+        return v;
+    }
+}
+
+def __dict_next_cap(cap: int) -> int {
+    # 容量は2の冪にする（位置を剰余ではなくビット積で求めるため）
+    if cap == 0 { return 16; }
+    return cap * 2;
+}
+
+# 辞書。キーは __hash__ と __eq__ を持つ型なら何でもよい（等しいキーは
+# 等しいハッシュを返すこと）。読み取り d[k] は、キーが無ければ構築時に
+# 渡したファクトリで作った既定値を登録してから返す（defaultdict 式）。
+# ファクトリはキーごとに呼ばれるので、既定値が共有されることはない。
+# ファクトリの中で同じ辞書を触ってはいけない（キーを入れた場合だけ、
+# 入れた側の値が返るよう __getitem__ が引き直す）。
+# 内部はオープンアドレス法のハッシュテーブルで、キーと値は挿入順の
+# 並行配列に持ち、テーブルはエントリ番号を引く。削除は tombstone (-1)
+# で記録し、再ハッシュ時に生存要素だけ詰めて挿入順を保つ。
+# イテレーションは開始時点のキー並びを見る。
+class Dict<K, V> {
+    private factory: fn() -> V;
+    private ks: [K];
+    private vs: [V];
+    private hs: [int];
+    private alive: [bool];
+    private slots: [int];
+    private count: int;
+    private used: int;
+    private tomb: int;
+    private cap: int;
+
+    def __init__(self, factory: fn() -> V) {
+        self.factory = factory;
+        self.ks = [];
+        self.vs = [];
+        self.hs = [];
+        self.alive = [];
+        self.slots = [];
+        self.count = 0;
+        self.used = 0;
+        self.tomb = 0;
+        self.cap = 0;
+    }
+
+    def len(self) -> int {
+        return self.count;
+    }
+
+    def __bool__(self) -> bool {
+        return self.count > 0;
+    }
+
+    def has(self, key: K) -> bool {
+        if self.cap == 0 { return false; }
+        # mixed_hash と find_slot の中身をここへ埋め込んである（呼び出し
+        # の段数を減らすため）。ハッシュの値も探査の順序も、元の
+        # mixed_hash / find_slot と完全に同じ
+        m = (1481765933 * 65536) * 65536 + 1284865837;
+        a = (335903614 * 65536) * 65536 - 144211633;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
+        i = (h >> 32) & (self.cap - 1);
+        s = 0;
+        while true {
+            sv = self.slots[i];
+            if sv == 0 { s = -i - 1; break; }
+            if sv > 0 {
+                e = sv - 1;
+                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+            }
+            i += 1;
+            if i == self.cap { i = 0; }
+        }
+        return s >= 0;
+    }
+
+    # キーがあるかどうか（演算子 `in` の実体）。値では
+    # なくキーの有無を見る（Python の dict と同じ）
+    def __contains__(self, key: K) -> bool {
+        return self.has(key);
+    }
+
+    def remove(self, key: K) -> bool {
+        if self.cap == 0 { return false; }
+        h = self.mixed_hash(key);
+        s = self.find_slot(key, h);
+        if s < 0 { return false; }
+        e = self.slots[s] - 1;
+        self.slots[s] = -1;
+        self.alive[e] = false;
+        self.count -= 1;
+        self.tomb += 1;
+        return true;
+    }
+
+    def erase(self, key: K) -> bool {
+        return self.remove(key);
+    }
+
+    def keys(self) -> [K] {
+        if self.count == 0 { return []; }
+        if self.tomb == 0 {
+            r = [self.ks[0]; self.count];
+            i = 0;
+            while i < self.count {
+                r[i] = self.ks[i];
+                i += 1;
+            }
+            return r;
+        }
+        r: [K] = [];
+        i = 0;
+        while i < self.used {
+            if self.alive[i] { r.append(self.ks[i]); }
+            i += 1;
+        }
+        return r;
+    }
+
+    def __getitem__(self, key: K) -> V {
+        # mixed_hash と find_slot の中身をここへ埋め込んである（has と
+        # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
+        m = (1481765933 * 65536) * 65536 + 1284865837;
+        a = (335903614 * 65536) * 65536 - 144211633;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
+        if self.cap > 0 {
+            i = (h >> 32) & (self.cap - 1);
+            s = 0;
+            while true {
+                sv = self.slots[i];
+                if sv == 0 { s = -i - 1; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
+                i += 1;
+                if i == self.cap { i = 0; }
+            }
+            if s >= 0 { return self.vs[self.slots[s] - 1]; }
+        }
+        v = self.factory();
+        # ファクトリが同じ辞書にこのキーを入れていたら、そちらを返す
+        if self.cap > 0 {
+            i = (h >> 32) & (self.cap - 1);
+            s = 0;
+            while true {
+                sv = self.slots[i];
+                if sv == 0 { s = -i - 1; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
+                i += 1;
+                if i == self.cap { i = 0; }
+            }
+            if s >= 0 { return self.vs[self.slots[s] - 1]; }
+        }
+        self.insert_entry(key, h, v);
+        return v;
+    }
+
+    def __setitem__(self, key: K, v: V) {
+        # mixed_hash と find_slot の中身をここへ埋め込んである（has と
+        # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
+        m = (1481765933 * 65536) * 65536 + 1284865837;
+        a = (335903614 * 65536) * 65536 - 144211633;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
+        done = 0;
+        if self.cap > 0 {
+            i = (h >> 32) & (self.cap - 1);
+            s = 0;
+            while true {
+                sv = self.slots[i];
+                if sv == 0 { s = -i - 1; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
+                i += 1;
+                if i == self.cap { i = 0; }
+            }
+            if s >= 0 {
+                # 上書きではキーの並び（挿入位置）は変えない
+                self.vs[self.slots[s] - 1] = v;
+                return;
+            }
+        }
+        self.insert_entry(key, h, v);
+    }
+
+    # 複合代入（`d[k]++`、`d[k] op= v`）の高速経路。型検査が
+    # 組み立てるブロックから呼ばれる。__getitem__ と全く同じ探査と
+    # 工場の意味論のまま、値ではなく要素番号を返す。呼び出し側は
+    # __entry__ で今の値を読み、演算して __set_entry__ で書き戻す
+    # ため、探査は1回で済む（従来は __getitem__ と __setitem__ で
+    # 2回だった）。ミスのときに工場の前後で2回探査する理由も
+    # __getitem__ と同じ（工場が同じキーを入れていたら、その要素を
+    # 使う）。探査の埋め込みも has / __getitem__ と同じ形
+    def __probe_update__(self, key: K) -> int {
+        m = (1481765933 * 65536) * 65536 + 1284865837;
+        a = (335903614 * 65536) * 65536 - 144211633;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
+        if self.cap > 0 {
+            i = (h >> 32) & (self.cap - 1);
+            s = 0;
+            while true {
+                sv = self.slots[i];
+                if sv == 0 { s = -i - 1; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
+                i += 1;
+                if i == self.cap { i = 0; }
+            }
+            if s >= 0 { return self.slots[s] - 1; }
+        }
+        v = self.factory();
+        if self.cap > 0 {
+            i = (h >> 32) & (self.cap - 1);
+            s = 0;
+            while true {
+                sv = self.slots[i];
+                if sv == 0 { s = -i - 1; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
+                i += 1;
+                if i == self.cap { i = 0; }
+            }
+            if s >= 0 { return self.slots[s] - 1; }
+        }
+        self.insert_entry(key, h, v);
+        return self.used - 1;
+    }
+
+    # 一時キーの射影探査。添え字のキーがその場で作られる
+    # 新鮮な構築のとき、型検査はキー実体をフレーム上に作って（ビュー）
+    # こちらへ渡し、ヒットすれば実体化を丸ごと省く。こちらは探査だけ
+    # を行い、工場も挿入もしない（ミスなら -1 を返し、呼び出し側が
+    # 実体化したキーで通常の __getitem__ / __probe_update__ へ
+    # フォールバックする）。キーに対しては __hash__ と __eq__ の
+    # 読み取りしか行わない。埋め込み探査は has / __getitem__ と同じ形
+    def __probe_view__(self, key: K) -> int {
+        m = (1481765933 * 65536) * 65536 + 1284865837;
+        a = (335903614 * 65536) * 65536 - 144211633;
+        hk = key.__hash__();
+        h = (hk ^ (hk >> 32)) * m + a;
+        if self.cap > 0 {
+            i = (h >> 32) & (self.cap - 1);
+            while true {
+                sv = self.slots[i];
+                if sv == 0 { return -1; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { return e; }
+                }
+                i += 1;
+                if i == self.cap { i = 0; }
+            }
+        }
+        return -1;
+    }
+
+    # __probe_update__ が返した要素番号の値の読み書き。
+    # 1つの更新操作の最中に削除は走らないため、番号は有効なまま
+    def __entry__(self, e: int) -> V {
+        return self.vs[e];
+    }
+
+    def __set_entry__(self, e: int, v: V) {
+        self.vs[e] = v;
+    }
+
+    def __iter__(self) -> DictIter<K> {
+        if self.tomb == 0 {
+            return DictIter(self.ks, self.count);
+        }
+        live_ks = self.keys();
+        return DictIter(live_ks, live_ks.len);
+    }
+
+    def mixed_hash(self, key: K) -> int {
+        # キーのハッシュをテーブル用に64ビット全体へ混ぜる。ビット演算が
+        # 無いので、Knuth の LCG 定数による乗算と加算で代用する。定数は
+        # 32ビット即値に収まらないため、上位と下位に分けて組み立てる
+        # （6364136223846793005 = 1481765933 * 2^32 + 1284865837、
+        #   1442695040888963407 = 335903614 * 2^32 + (2^32 - 144211633)）
+        # 表の位置には結果の上位ビット（h >> 32）を使う。乗算は下位の
+        # ビットを上へしか運ばないため、上位だけが違うキー（k << 48 など）
+        # が固まらないように、掛ける前に上半分を下半分へ畳み込む
+        m = (1481765933 * 65536) * 65536 + 1284865837;
+        a = (335903614 * 65536) * 65536 - 144211633;
+        hk = key.__hash__();
+        return (hk ^ (hk >> 32)) * m + a;
+    }
+
+    def find_slot(self, key: K, h: int) -> int {
+        # 戻り値: キーがあればそのスロット位置、なければ -(挿入位置) - 1。
+        # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
+        # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
+        # （insert_entry / remove は引き続きこちらを使う）
+        i = (h >> 32) & (self.cap - 1);
+        while true {
+            s = self.slots[i];
+            if s == 0 { return -i - 1; }
+            if s > 0 {
+                e = s - 1;
+                if self.hs[e] == h && self.ks[e] == key { return i; }
+            }
+            i += 1;
+            if i == self.cap { i = 0; }
+        }
+    }
+
+    def insert_entry(self, key: K, h: int, v: V) {
+        # 負荷率（tombstone 込み）が 2/3 を超えるなら再構築する
+        if (self.used + 1) * 3 > self.cap * 2 { self.grow_table(); }
+        if self.used == self.ks.len {
+            self.ks.append(key);
+            self.vs.append(self.factory());
+            self.hs.append(h);
+            self.alive.append(true);
+        }
+        s = self.find_slot(key, h);
+        self.ks[self.used] = key;
+        self.vs[self.used] = v;
+        self.hs[self.used] = h;
+        self.alive[self.used] = true;
+        self.slots[-s - 1] = self.used + 1;
+        self.used = self.used + 1;
+        self.count = self.count + 1;
+    }
+
+    def grow_table(self) {
+        if self.tomb > 0 {
+            w = 0;
+            r = 0;
+            while r < self.used {
+                if self.alive[r] {
+                    if w != r {
+                        self.ks[w] = self.ks[r];
+                        self.vs[w] = self.vs[r];
+                        self.hs[w] = self.hs[r];
+                        self.alive[w] = true;
+                    }
+                    w += 1;
+                }
+                r += 1;
+            }
+            self.used = w;
+            self.count = w;
+            self.tomb = 0;
+        }
+        ncap = self.cap;
+        if self.cap == 0 || (self.count + 1) * 3 > self.cap * 2 {
+            ncap = __dict_next_cap(self.cap);
+        }
+        # ローカル変数経由でフィールドへ代入すると束縛の
+        # コピーがかかる。self.slots へ直接新しいテーブルを置く
+        self.slots = [0; ncap];
+        e = 0;
+        while e < self.count {
+            i = (self.hs[e] >> 32) & (ncap - 1);
+            while self.slots[i] != 0 {
+                i += 1;
+                if i == ncap { i = 0; }
+            }
+            self.slots[i] = e + 1;
+            e += 1;
+        }
+        self.cap = ncap;
+    }
+}
+
+# Dict の既定値ファクトリ（型ごとのゼロ値）
+
+class Set<T> {
+    private data: Dict<T, bool>;
+    def __init__(self) { self.data = Dict<T, bool>(zero_bool); }
+    def __init__(self, a: [T]) {
+        self.data = Dict<T, bool>(zero_bool);
+        for x in a { self.add(x); }
+    }
+    def add(self, x: T) { self.data[x] = true; }
+    def remove(self, x: T) -> bool { return self.data.remove(x); }
+    def erase(self, x: T) -> bool { return self.data.erase(x); }
+    def __contains__(self, x: T) -> bool { return self.data.has(x); }
+    def len(self) -> int { return self.data.len; }
+    def __bool__(self) -> bool { return self.data.__bool__(); }
+    def __iter__(self) -> DictIter<T> { return self.data.__iter__(); }
+    def union(self, other: Set<T>) -> Set<T> {
+        result = Set<T>();
+        for x in self { result.add(x); }
+        for x in other { result.add(x); }
+        return result;
+    }
+    def intersection(self, other: Set<T>) -> Set<T> {
+        result = Set<T>();
+        for x in self { if x in other { result.add(x); } }
+        return result;
+    }
+    def diff(self, other: Set<T>) -> Set<T> {
+        result = Set<T>();
+        for x in self { if x not in other { result.add(x); } }
+        return result;
+    }
+}
+
+# 順序付き集合 / 順序付きマップ用の昇順スナップショット反復子
+class OrderedSetIter<T> {
+    private items: [T];
+    private i: int;
+    private n: int;
+
+    def __init__(self, items: [T]) {
+        self.items = items;
+        self.i = 0;
+        self.n = items.len;
+    }
+
+    def __has_next__(self) -> bool {
+        return self.i < self.n;
+    }
+
+    def __next__(self) -> T {
+        v = self.items[self.i];
+        self.i = self.i + 1;
+        return v;
+    }
+}
+
+# 順序付き集合（重複なし、昇順保持）。要素型には __lt__ と __eq__ が必要。
+# キャッシュ効率重視のソート済みブロック配列（B-Tree 相当の1段分割）。
+class OrderedSet<T> {
+    private buckets: [[T]];
+    private maxes: [T];
+    private count: int;
+
+    def __init__(self) {
+        self.buckets = [];
+        self.maxes = [];
+        self.count = 0;
+    }
+
+    def __init__(self, a: [T]) {
+        self.buckets = [];
+        self.maxes = [];
+        self.count = 0;
+        for x in a { self.add(x); }
+    }
+
+    def len(self) -> int {
+        return self.count;
+    }
+
+    def __bool__(self) -> bool {
+        return self.count > 0;
+    }
+
+    def find_bucket(self, x: T) -> int {
+        lo = 0;
+        hi = self.maxes.len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if self.maxes[mid] < x {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    def find_in_bucket(self, bi: int, x: T) -> int {
+        lo = 0;
+        hi = self.buckets[bi].len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if self.buckets[bi][mid] < x {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    def has(self, x: T) -> bool {
+        if self.count == 0 { return false; }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len { return false; }
+        pos = self.find_in_bucket(bi, x);
+        if pos == self.buckets[bi].len { return false; }
+        return self.buckets[bi][pos] == x;
+    }
+
+    def __contains__(self, x: T) -> bool {
+        return self.has(x);
+    }
+
+    def add(self, x: T) -> bool {
+        if self.count == 0 {
+            self.buckets.append([x]);
+            self.maxes.append(x);
+            self.count = 1;
+            return true;
+        }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len {
+            bi = self.buckets.len - 1;
+            self.buckets[bi].append(x);
+            self.maxes[bi] = x;
+            self.count += 1;
+            if self.buckets[bi].len > 512 { self.split_bucket(bi); }
+            return true;
+        }
+        pos = self.find_in_bucket(bi, x);
+        if pos < self.buckets[bi].len && self.buckets[bi][pos] == x {
+            return false;
+        }
+        n = self.buckets[bi].len;
+        self.buckets[bi].append(x);
+        i = n;
+        while i > pos {
+            self.buckets[bi][i] = self.buckets[bi][i - 1];
+            i -= 1;
+        }
+        self.buckets[bi][pos] = x;
+        self.maxes[bi] = self.buckets[bi][n];
+        self.count += 1;
+        if self.buckets[bi].len > 512 { self.split_bucket(bi); }
+        return true;
+    }
+
+    def split_bucket(self, bi: int) {
+        n = self.buckets[bi].len;
+        half = n / 2;
+        right = self.buckets[bi][half:n];
+        while self.buckets[bi].len > half {
+            self.buckets[bi].pop();
+        }
+        self.maxes[bi] = self.buckets[bi][half - 1];
+        nb = self.buckets.len;
+        self.buckets.append(right);
+        self.maxes.append(right[right.len - 1]);
+        i = nb;
+        while i > bi + 1 {
+            self.buckets[i] = self.buckets[i - 1];
+            self.maxes[i] = self.maxes[i - 1];
+            i -= 1;
+        }
+        self.buckets[bi + 1] = right;
+        self.maxes[bi + 1] = right[right.len - 1];
+    }
+
+    def remove(self, x: T) -> bool {
+        if self.count == 0 { return false; }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len { return false; }
+        pos = self.find_in_bucket(bi, x);
+        n = self.buckets[bi].len;
+        if pos == n || !(self.buckets[bi][pos] == x) { return false; }
+        i = pos;
+        while i + 1 < n {
+            self.buckets[bi][i] = self.buckets[bi][i + 1];
+            i += 1;
+        }
+        self.buckets[bi].pop();
+        self.count -= 1;
+        if n == 1 {
+            nb = self.buckets.len;
+            j = bi;
+            while j + 1 < nb {
+                self.buckets[j] = self.buckets[j + 1];
+                self.maxes[j] = self.maxes[j + 1];
+                j += 1;
+            }
+            self.buckets.pop();
+            self.maxes.pop();
+        } else {
+            self.maxes[bi] = self.buckets[bi][n - 2];
+        }
+        return true;
+    }
+
+    def erase(self, x: T) -> bool {
+        return self.remove(x);
+    }
+
+    def min(self) -> T {
+        return self.buckets[0][0];
+    }
+
+    def max(self) -> T {
+        return self.maxes[self.maxes.len - 1];
+    }
+
+    def lower_bound(self, x: T) -> int {
+        if self.count == 0 { return 0; }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len { return self.count; }
+        idx = 0;
+        for i in bi { idx += self.buckets[i].len; }
+        return idx + self.find_in_bucket(bi, x);
+    }
+
+    def upper_bound(self, x: T) -> int {
+        if self.count == 0 { return 0; }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len { return self.count; }
+        idx = 0;
+        for i in bi { idx += self.buckets[i].len; }
+        lo = 0;
+        hi = self.buckets[bi].len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if x < self.buckets[bi][mid] {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        return idx + lo;
+    }
+
+    def kth(self, k: int) -> T {
+        rem = k;
+        for i in self.buckets.len {
+            bl = self.buckets[i].len;
+            if rem < bl { return self.buckets[i][rem]; }
+            rem -= bl;
+        }
+        return self.buckets[0][self.count];
+    }
+
+    def to_array(self) -> [T] {
+        r: [T] = [];
+        for i in self.buckets.len {
+            for j in self.buckets[i].len {
+                r.append(self.buckets[i][j]);
+            }
+        }
+        return r;
+    }
+
+    def __iter__(self) -> OrderedSetIter<T> {
+        return OrderedSetIter(self.to_array());
+    }
+}
+
+# 順序付きマップ（キー昇順保持、defaultdict 式）。キー型には __lt__ と __eq__ が必要。
+class OrderedMap<K, V> {
+    private factory: fn() -> V;
+    private kbuckets: [[K]];
+    private vbuckets: [[V]];
+    private maxes: [K];
+    private count: int;
+
+    def __init__(self, factory: fn() -> V) {
+        self.factory = factory;
+        self.kbuckets = [];
+        self.vbuckets = [];
+        self.maxes = [];
+        self.count = 0;
+    }
+
+    def len(self) -> int {
+        return self.count;
+    }
+
+    def __bool__(self) -> bool {
+        return self.count > 0;
+    }
+
+    def find_bucket(self, key: K) -> int {
+        lo = 0;
+        hi = self.maxes.len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if self.maxes[mid] < key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    def find_in_bucket(self, bi: int, key: K) -> int {
+        lo = 0;
+        hi = self.kbuckets[bi].len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if self.kbuckets[bi][mid] < key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    def has(self, key: K) -> bool {
+        if self.count == 0 { return false; }
+        bi = self.find_bucket(key);
+        if bi == self.kbuckets.len { return false; }
+        pos = self.find_in_bucket(bi, key);
+        if pos == self.kbuckets[bi].len { return false; }
+        return self.kbuckets[bi][pos] == key;
+    }
+
+    def __contains__(self, key: K) -> bool {
+        return self.has(key);
+    }
+
+    def insert_at(self, bi: int, pos: int, key: K, v: V) {
+        n = self.kbuckets[bi].len;
+        self.kbuckets[bi].append(key);
+        self.vbuckets[bi].append(v);
+        i = n;
+        while i > pos {
+            self.kbuckets[bi][i] = self.kbuckets[bi][i - 1];
+            self.vbuckets[bi][i] = self.vbuckets[bi][i - 1];
+            i -= 1;
+        }
+        self.kbuckets[bi][pos] = key;
+        self.vbuckets[bi][pos] = v;
+        if pos == n { self.maxes[bi] = key; }
+        self.count += 1;
+        if self.kbuckets[bi].len > 512 { self.split_bucket(bi); }
+    }
+
+    def split_bucket(self, bi: int) {
+        n = self.kbuckets[bi].len;
+        half = n / 2;
+        kr = self.kbuckets[bi][half:n];
+        vr = self.vbuckets[bi][half:n];
+        while self.kbuckets[bi].len > half {
+            self.kbuckets[bi].pop();
+            self.vbuckets[bi].pop();
+        }
+        self.maxes[bi] = self.kbuckets[bi][half - 1];
+        nb = self.kbuckets.len;
+        self.kbuckets.append(kr);
+        self.vbuckets.append(vr);
+        self.maxes.append(kr[kr.len - 1]);
+        i = nb;
+        while i > bi + 1 {
+            self.kbuckets[i] = self.kbuckets[i - 1];
+            self.vbuckets[i] = self.vbuckets[i - 1];
+            self.maxes[i] = self.maxes[i - 1];
+            i -= 1;
+        }
+        self.kbuckets[bi + 1] = kr;
+        self.vbuckets[bi + 1] = vr;
+        self.maxes[bi + 1] = kr[kr.len - 1];
+    }
+
+    def __getitem__(self, key: K) -> V {
+        if self.count == 0 {
+            v = self.factory();
+            self.kbuckets.append([key]);
+            self.vbuckets.append([v]);
+            self.maxes.append(key);
+            self.count = 1;
+            return v;
+        }
+        bi = self.find_bucket(key);
+        if bi == self.kbuckets.len {
+            v = self.factory();
+            last = self.kbuckets.len - 1;
+            self.kbuckets[last].append(key);
+            self.vbuckets[last].append(v);
+            self.maxes[last] = key;
+            self.count += 1;
+            if self.kbuckets[last].len > 512 { self.split_bucket(last); }
+            return v;
+        }
+        pos = self.find_in_bucket(bi, key);
+        if pos < self.kbuckets[bi].len && self.kbuckets[bi][pos] == key {
+            return self.vbuckets[bi][pos];
+        }
+        v = self.factory();
+        self.insert_at(bi, pos, key, v);
+        return v;
+    }
+
+    def __setitem__(self, key: K, v: V) {
+        if self.count == 0 {
+            self.kbuckets.append([key]);
+            self.vbuckets.append([v]);
+            self.maxes.append(key);
+            self.count = 1;
+            return;
+        }
+        bi = self.find_bucket(key);
+        if bi == self.kbuckets.len {
+            last = self.kbuckets.len - 1;
+            self.kbuckets[last].append(key);
+            self.vbuckets[last].append(v);
+            self.maxes[last] = key;
+            self.count += 1;
+            if self.kbuckets[last].len > 512 { self.split_bucket(last); }
+            return;
+        }
+        pos = self.find_in_bucket(bi, key);
+        if pos < self.kbuckets[bi].len && self.kbuckets[bi][pos] == key {
+            self.vbuckets[bi][pos] = v;
+            return;
+        }
+        self.insert_at(bi, pos, key, v);
+    }
+
+    def remove(self, key: K) -> bool {
+        if self.count == 0 { return false; }
+        bi = self.find_bucket(key);
+        if bi == self.kbuckets.len { return false; }
+        pos = self.find_in_bucket(bi, key);
+        n = self.kbuckets[bi].len;
+        if pos == n || !(self.kbuckets[bi][pos] == key) { return false; }
+        i = pos;
+        while i + 1 < n {
+            self.kbuckets[bi][i] = self.kbuckets[bi][i + 1];
+            self.vbuckets[bi][i] = self.vbuckets[bi][i + 1];
+            i += 1;
+        }
+        self.kbuckets[bi].pop();
+        self.vbuckets[bi].pop();
+        self.count -= 1;
+        if n == 1 {
+            nb = self.kbuckets.len;
+            j = bi;
+            while j + 1 < nb {
+                self.kbuckets[j] = self.kbuckets[j + 1];
+                self.vbuckets[j] = self.vbuckets[j + 1];
+                self.maxes[j] = self.maxes[j + 1];
+                j += 1;
+            }
+            self.kbuckets.pop();
+            self.vbuckets.pop();
+            self.maxes.pop();
+        } else {
+            self.maxes[bi] = self.kbuckets[bi][n - 2];
+        }
+        return true;
+    }
+
+    def erase(self, key: K) -> bool {
+        return self.remove(key);
+    }
+
+    def keys(self) -> [K] {
+        r: [K] = [];
+        for i in self.kbuckets.len {
+            for j in self.kbuckets[i].len {
+                r.append(self.kbuckets[i][j]);
+            }
+        }
+        return r;
+    }
+
+    def min_key(self) -> K {
+        return self.kbuckets[0][0];
+    }
+
+    def max_key(self) -> K {
+        return self.maxes[self.maxes.len - 1];
+    }
+
+    def __iter__(self) -> OrderedSetIter<K> {
+        return OrderedSetIter(self.keys());
+    }
+}
+
+# 両端キュー（Queue としても Stack としても使える）。円環バッファで、
+# 先頭位置 head と要素数 n だけを動かすので、両端の出し入れは容量の
+# 倍増を除いて定数時間。生成は Dict と同じく既定値ファクトリを
+# 受け取る（広げた領域の埋め草に使う）。添字は論理位置（0 が先頭）。
+# 空のときに pop_front / pop_back / front / back を呼ぶのは誤りで、
+# 結果は不定（配列の範囲外アクセスと同じで、検査はしない）。
+# 反復と to_array は開始時点のスナップショットに対するもの
+class Deque<T> {
+    public factory: fn() -> T;
+    private buf: [T];
+    private head: int;
+    private n: int;
+
+    def __init__(self, factory: fn() -> T) {
+        self.factory = factory;
+        self.buf = [];
+        self.head = 0;
+        self.n = 0;
+    }
+
+    def len(self) -> int {
+        return self.n;
+    }
+
+    def __bool__(self) -> bool {
+        return self.n > 0;
+    }
+
+    # 容量は常に 8 × 2^k なので、円環の位置はビット積で求められる
+    def grow(self) {
+        cap = self.buf.len * 2;
+        if cap == 0 { cap = 8; }
+        nb = [self.factory(); cap];
+        i = 0;
+        while i < self.n {
+            nb[i] = self.buf[(self.head + i) & (self.buf.len - 1)];
+            i += 1;
+        }
+        self.buf = nb;
+        self.head = 0;
+    }
+
+    # 矢印演算子 `<-` / `->` の実体は、この dunder 群。
+    # 演算子は通常メソッドを呼ばず dunder へ書き換えられる、という
+    # 言語の統一規則に従う。push 系は self を返す
+    def __push_back__(self, v: T) -> Deque<T> {
+        if self.n == self.buf.len { self.grow(); }
+        self.buf[(self.head + self.n) & (self.buf.len - 1)] = v;
+        self.n = self.n + 1;
+        return self;
+    }
+
+    def __push_front__(self, v: T) -> Deque<T> {
+        if self.n == self.buf.len { self.grow(); }
+        self.head = self.head - 1;
+        if self.head < 0 { self.head = self.buf.len - 1; }
+        self.buf[self.head] = v;
+        self.n = self.n + 1;
+        return self;
+    }
+
+    def __pop_back__(self) -> T {
+        self.n = self.n - 1;
+        return self.buf[(self.head + self.n) & (self.buf.len - 1)];
+    }
+
+    def __pop_front__(self) -> T {
+        v = self.buf[self.head];
+        self.head = self.head + 1;
+        if self.head == self.buf.len { self.head = 0; }
+        self.n = self.n - 1;
+        return v;
+    }
+
+    # 公開メソッドは dunder の薄いラッパー
+    def push_back(self, v: T) {
+        self.__push_back__(v);
+    }
+
+    def push_front(self, v: T) {
+        self.__push_front__(v);
+    }
+
+    def pop_back(self) -> T {
+        return self.__pop_back__();
+    }
+
+    def pop_front(self) -> T {
+        return self.__pop_front__();
+    }
+
+    def front(self) -> T {
+        return self.buf[self.head];
+    }
+
+    def back(self) -> T {
+        return self.buf[(self.head + self.n - 1) & (self.buf.len - 1)];
+    }
+
+    def __getitem__(self, i: int) -> T {
+        return self.buf[(self.head + i) & (self.buf.len - 1)];
+    }
+
+    def __iter__(self) -> ArrayIter<T> {
+        return ArrayIter(self.to_array());
+    }
+
+    def to_array(self) -> [T] {
+        if self.n == 0 { return []; }
+        r = [self.buf[self.head]; self.n];
+        i = 0;
+        while i < self.n {
+            r[i] = self.buf[(self.head + i) & (self.buf.len - 1)];
+            i += 1;
+        }
+        return r;
+    }
+}
+
+# 優先度付きキュー。最小ヒープ: 要素のうち `<` で最小の
+# ものを取り出す。内部は配列ベースの二分ヒープで、push / pop とも
+# O(log n)。順序は要素型の `<`（`__lt__`）で決まるため、int でも
+# Pos2（辞書順。同距離なら第2成分の小さい順）でも自作クラスでも
+# そのまま使える。Dijkstra の「（距離, 頂点）」が主用途。
+# 背後の配列は伸ばすだけで縮めず、論理サイズは _n で持つ（配列に
+# 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
+# debug ではエラー、submit では未定義（検査しない）
+class Heap<T> {
+    private _a: [T];
+    private _n: int;
+
+    def __init__(self) {
+        self._a = [];
+        self._n = 0;
+    }
+
+    def len(self) -> int {
+        return self._n;
+    }
+
+    def __bool__(self) -> bool {
+        return self._n > 0;
+    }
+
+    # 添字 i にある要素を、親より小さい間だけ上に泳がせる。要素の
+    # 実体は1回だけ読み、ずらした親を書き戻して最後に置く
+    def _sift_up(self, i: int) {
+        v = self._a[i];
+        while i > 0 {
+            p = (i - 1) / 2;
+            if v < self._a[p] {
+                self._a[i] = self._a[p];
+                i = p;
+            } else {
+                break;
+            }
+        }
+        self._a[i] = v;
+    }
+
+    # 添字 i にある要素を、小さい方の子より大きい間だけ下に沈める
+    def _sift_down(self, i: int) {
+        v = self._a[i];
+        while true {
+            l = i * 2 + 1;
+            if l >= self._n { break; }
+            c = l;
+            r = l + 1;
+            if r < self._n && self._a[r] < self._a[l] { c = r; }
+            if self._a[c] < v {
+                self._a[i] = self._a[c];
+                i = c;
+            } else {
+                break;
+            }
+        }
+        self._a[i] = v;
+    }
+
+    # 矢印演算子 `<-` の実体（dunder プロトコル、Deque と
+    # 同じ配線）。`pq <- x` がこの __push_back__、`x <- pq` が
+    # __pop_front__ へ書き換えられる。push 系は self を返す
+    def __push_back__(self, v: T) -> Heap<T> {
+        if self._n == self._a.len {
+            self._a.append(v);
+        } else {
+            self._a[self._n] = v;
+        }
+        self._n = self._n + 1;
+        self._sift_up(self._n - 1);
+        return self;
+    }
+
+    def __pop_front__(self) -> T {
+        r = self._a[0];
+        self._n = self._n - 1;
+        if self._n > 0 {
+            self._a[0] = self._a[self._n];
+            self._sift_down(0);
+        }
+        return r;
+    }
+
+    # 公開メソッドは dunder の薄いラッパー（Deque と同じ形）
+    def push(self, v: T) {
+        self.__push_back__(v);
+    }
+
+    def pop(self) -> T {
+        return self.__pop_front__();
+    }
+
+    # 最小の要素を取り出さずに見る。空なら debug でエラー
+    def peek(self) -> T {
+        return self._a[0];
+    }
+}
+
+# セグメント木。区間への二項演算 op と単位元 e で、点更新と
+# 区間積をどちらも O(log n) で行う。演算は要素型の dunder では決められ
+# ない（同じ int でも和・最小・最大・gcd と変わる）ため、コンストラクタ
+# で関数値として受け取る（AtCoder Library と同じ方式）。op には名前付き
+# 関数、fn 型の注釈つき変数へ入れたラムダ、または `_1 + _2` のような
+# プレースホルダラムダを直接渡せる。本体の型が int と
+# 推論できない形（str の連結など）は型変数を決められないため、
+# 名前付き関数か注釈つき変数を使うこと。
+# 区間は半開区間 [l, r)。添字・区間の範囲外アクセスは他のコンテナと
+# 同様に未定義で、検査はしない。実装はボトムアップ（長さを 2 の冪に
+# 切り上げ、葉を後半に並べる）

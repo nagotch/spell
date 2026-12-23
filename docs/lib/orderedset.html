@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>OrderedSet&lt;T&gt; — spell ライブラリ</title>
 <link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -16,7 +17,7 @@
 <pre>class OrderedSet&lt;T&gt;</pre>
 </figure>
 <p>要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。内部はソート済みブロック配列（B-Tree 相当の1段分割）です。</p>
-<h2>メソッドと演算</h2>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr><td><code>add(x: T) -&gt; bool</code></td><td>要素を追加。新規追加なら <code>true</code></td></tr>

@@ -998,9 +998,9 @@ static Node* unary() {
         node->tok = op_tok;
         node->left_child = unary();
         return node;
-    } else if (consume("!") || consume_keyword(KW_NOT)) {
-        // `not` は `!` の英字形。意味も優先順位も `!` と
-        // 完全に同じ（単項の前置で強く結ぶ。Python の `not` とは違う）
+    } else if (consume("!")) {
+        // `!` は単項の前置で強く結ぶ。`not` は Python 準拠で比較より
+        // 弱い logical_not() で扱う
         Node* node = create_node(ND_UNARY);
         node->op.unop = OP_NOT;
         node->tok = op_tok;
@@ -1074,29 +1074,6 @@ static Node* add() {
         }
     }
     return node;
-}
-
-// 関係演算子を1つ読む。> / >= は左右を入れ替えて < / <= にそろえる
-static bool read_rel_op(BinOp* op, bool* swapped) {
-    if (at_expr_line_break()) {
-        return false;
-    }
-    if (consume("<=")) {
-        *op = OP_LE;
-        *swapped = false;
-    } else if (consume(">=")) {
-        *op = OP_LE;
-        *swapped = true;
-    } else if (consume("<")) {
-        *op = OP_LT;
-        *swapped = false;
-    } else if (consume(">")) {
-        *op = OP_LT;
-        *swapped = true;
-    } else {
-        return false;
-    }
-    return true;
 }
 
 // 比較が1つだけなら従来どおりの二項演算、2つ以上連なれば ND_CHAIN にする
@@ -1176,44 +1153,27 @@ static Node* bitor() {
     return node;
 }
 
-static Node* relational() {
-    Node* first = bitor();
-    BinOp op;
-    bool swapped;
-    Token* op_tok = token;
-    if (!read_rel_op(&op, &swapped)) {
-        return first;
-    }
-    Node* pairs = NULL;
-    Node** tail = &pairs;
-    int npairs = 0;
-    while (true) {
-        Node* pair = create_node(ND_BINOP);
-        pair->op.binop = op;
-        pair->tok = op_tok;
-        pair->left_child = bitor();
-        pair->val = swapped ? 1 : 0;
-        *tail = pair;
-        tail = &pair->next;
-        npairs++;
-        op_tok = token;
-        if (!read_rel_op(&op, &swapped)) {
-            break;
-        }
-    }
-    return make_cmp_chain(first, pairs, npairs);
-}
-
-static bool read_eq_op(BinOp* op) {
+static bool read_cmp_op(BinOp* op, bool* swapped) {
     if (at_expr_line_break()) {
         return false;
     }
-    if (consume("==")) {
+    *swapped = false;
+    if (consume("<=")) {
+        *op = OP_LE;
+    } else if (consume(">=")) {
+        *op = OP_LE;
+        *swapped = true;
+    } else if (consume("<")) {
+        *op = OP_LT;
+    } else if (consume(">")) {
+        *op = OP_LT;
+        *swapped = true;
+    } else if (consume("==")) {
         *op = OP_EQ;
     } else if (consume("!=")) {
         *op = OP_NE;
     } else if (token->kind == TK_KEYWORD && token->keyword == KW_IN) {
-        // 所属判定 `in`: `==` と同じ段で読み、連鎖比較の
+        // 所属判定 `in`: 比較演算子と同じ段で読み、連鎖比較の
         // 仕組みにもそのまま乗る。オペランド位置の `in`（入力）は
         // primary が扱うため、ここへ来るのは被演算子の後ろだけ
         token = token->next;
@@ -1233,10 +1193,11 @@ static bool read_eq_op(BinOp* op) {
 }
 
 static Node* equality() {
-    Node* first = relational();
+    Node* first = bitor();
     BinOp op;
+    bool swapped;
     Token* op_tok = token;
-    if (!read_eq_op(&op)) {
+    if (!read_cmp_op(&op, &swapped)) {
         return first;
     }
     Node* pairs = NULL;
@@ -1246,21 +1207,35 @@ static Node* equality() {
         Node* pair = create_node(ND_BINOP);
         pair->op.binop = op;
         pair->tok = op_tok;
-        pair->left_child = relational();
-        pair->val = 0;
+        pair->left_child = bitor();
+        pair->val = swapped ? 1 : 0;
         *tail = pair;
         tail = &pair->next;
         npairs++;
         op_tok = token;
-        if (!read_eq_op(&op)) {
+        if (!read_cmp_op(&op, &swapped)) {
             break;
         }
     }
     return make_cmp_chain(first, pairs, npairs);
 }
 
+static Node* logical_not() {
+    Token* op_tok = token;
+    // Python 準拠: `not` は比較より弱く、`and` / `or` より強い
+    // （`not a == b` は `not (a == b)`）。`!` は従来どおり単項前置
+    if (!at_expr_line_break() && consume_keyword(KW_NOT)) {
+        Node* node = create_node(ND_UNARY);
+        node->op.unop = OP_NOT;
+        node->tok = op_tok;
+        node->left_child = logical_not();
+        return node;
+    }
+    return equality();
+}
+
 static Node* and() {
-    Node* node = equality();
+    Node* node = logical_not();
     Token* op_tok = token;
     // `and` は `&&` の英字形。意味も優先順位も完全に同じ
     if (!at_expr_line_break() && (consume("&&") || consume_keyword(KW_AND))) {

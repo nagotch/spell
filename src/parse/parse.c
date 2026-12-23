@@ -1304,6 +1304,18 @@ static Node* stmt() {
         node->tok = start;
         return node;
     }
+    if (token->kind == TK_IDENT && token->len == 4 && !memcmp(token->str, "pass", 4)
+            && (!token->next || token->next->kind == TK_EOF || token->next->line > token->line
+                || token_is_char(token->next, ';') || token_is_char(token->next, '}'))) {
+        Token* ptok = token;
+        token = token->next;
+        if (token_is_char(token, ';')) {
+            token = token->next;
+        }
+        Node* empty = create_node(ND_BLOCK);
+        empty->tok = ptok;
+        return empty;
+    }
     if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
         Token* kw = token;
         token = token->next;
@@ -3491,6 +3503,82 @@ static void class_decl(Function** cur) {
 }
 
 // クラス本体のメンバを1つ読む（メソッド定義またはフィールド宣言）
+typedef struct {
+    bool is_inline;
+    char* intrinsic;
+    int cfg_debug; // 0 = unset, 1 = cfg(debug), -1 = cfg(not(debug))
+} ParsedAttrs;
+
+// 属性記法 `#[...]` を読む。`@` 系繰り返し糖衣とは完全に分離する。
+// 対応: #[inline], #[intrinsic("name")], #[cfg(debug)], #[cfg(not(debug))]
+static ParsedAttrs parse_attrs(void) {
+    ParsedAttrs attrs = {0};
+    while (consume("#[")) {
+        Token* name = consume_ident();
+        if (!name) {
+            error_at(token_start(token), token_end(token), "属性名が必要です");
+        }
+        if (name->len == 6 && !memcmp(name->str, "inline", 6)) {
+            attrs.is_inline = true;
+        } else if (name->len == 9 && !memcmp(name->str, "intrinsic", 9)) {
+            expect("(");
+            if (token->kind != TK_STR) {
+                error_at(token_start(token), token_end(token), "intrinsic 属性の引数は文字列リテラルにしてください");
+            }
+            char* s = malloc(token->len + 1);
+            memcpy(s, token->str, token->len);
+            s[token->len] = '\0';
+            attrs.intrinsic = s;
+            token = token->next;
+            expect(")");
+        } else if (name->len == 3 && !memcmp(name->str, "cfg", 3)) {
+            expect("(");
+            if (consume_keyword(KW_NOT)) {
+                expect("(");
+                Token* inner = consume_ident();
+                if (!inner || inner->len != 5 || memcmp(inner->str, "debug", 5)) {
+                    error_at(token_start(token), token_end(token), "未対応の cfg(not(...)) 条件です");
+                }
+                expect(")");
+                attrs.cfg_debug = -1;
+            } else {
+                Token* cond = consume_ident();
+                if (!cond) {
+                    error_at(token_start(token), token_end(token), "cfg 属性の条件が必要です");
+                }
+                if (cond->len == 5 && !memcmp(cond->str, "debug", 5)) {
+                    attrs.cfg_debug = 1;
+                } else {
+                    error_at(token_start(cond), token_end(cond), "未対応の cfg 条件`%.*s`です", cond->len, cond->str);
+                }
+            }
+            expect(")");
+        } else {
+            error_at(token_start(name), token_end(name), "不明な属性`%.*s`です", name->len, name->str);
+        }
+        expect("]");
+    }
+    return attrs;
+}
+
+static bool attr_cfg_enabled(ParsedAttrs attrs) {
+    if (attrs.cfg_debug == 1) {
+        return spell_debug_mode;
+    }
+    if (attrs.cfg_debug == -1) {
+        return !spell_debug_mode;
+    }
+    return true;
+}
+
+static void apply_attrs(Function* fn, ParsedAttrs attrs) {
+    fn->attr_inline = attrs.is_inline;
+    fn->attr_intrinsic = attrs.intrinsic;
+    fn->attr_cfg_debug = attrs.cfg_debug;
+}
+
+static bool token_is_symbol(Token* t, char* symbol);
+
 static void class_member(Function** cur, Class* klass, int* offset) {
     // 空の区切り（余分な `;`）は読み飛ばす。`}` は class_decl 側が消費する
     while (consume(";")) {
@@ -3501,6 +3589,31 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     if (token->kind == TK_KEYWORD && token->keyword == KW_IF) {
         class_if(cur, klass, offset);
         return;
+    }
+    if (token->kind == TK_IDENT && token->len == 4 && !memcmp(token->str, "pass", 4)
+            && (!token->next || token->next->kind == TK_EOF || token->next->line > token->line
+                || token_is_char(token->next, ';') || token_is_char(token->next, '}'))) {
+        token = token->next;
+        if (token_is_char(token, ';')) {
+            token = token->next;
+        }
+        return;
+    }
+    if (token_is_symbol(token, "#[")) {
+        ParsedAttrs attrs = parse_attrs();
+        if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
+            Function* prev = *cur;
+            (*cur)->next = function(klass);
+            *cur = (*cur)->next;
+            (*cur)->guard = member_guard;
+            apply_attrs(*cur, attrs);
+            if (!attr_cfg_enabled(attrs)) {
+                prev->next = (*cur)->next;
+                *cur = prev;
+            }
+            return;
+        }
+        error_at(token_start(token), token_end(token), "属性 `#[...]` の後には `def` が必要です");
     }
     if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
         (*cur)->next = function(klass);
@@ -3698,7 +3811,128 @@ static bool memo_def_ahead(void) {
 }
 
 // トップレベルの項目を1つ読む（クラス定義・関数定義・文）
+static bool ident_tok_eq(Token* t, const char* s) {
+    int n = (int)strlen(s);
+    return t && t->kind == TK_IDENT && t->len == n && !memcmp(t->str, s, n);
+}
+
+static char* dup_slice(const char* s, int len) {
+    char* out = malloc(len + 1);
+    memcpy(out, s, len);
+    out[len] = '\0';
+    return out;
+}
+
+static char* parse_module_path(Token* start) {
+    Token* first = consume_ident();
+    if (!first) {
+        error_at(token_start(start), token_end(start), "モジュール名が必要です");
+    }
+    size_t cap = (size_t)first->len + 1;
+    char* path = malloc(cap);
+    memcpy(path, first->str, first->len);
+    size_t len = (size_t)first->len;
+    path[len] = '\0';
+    while (token->line == first->line && consume(".")) {
+        Token* part = consume_ident();
+        if (!part) {
+            error_at(token_start(token), token_end(token), "`.` の後にモジュール名が必要です");
+        }
+        size_t need = len + 1 + (size_t)part->len + 1;
+        path = realloc(path, need);
+        path[len++] = '.';
+        memcpy(path + len, part->str, part->len);
+        len += (size_t)part->len;
+        path[len] = '\0';
+    }
+    return path;
+}
+
+static bool try_parse_import(void) {
+    if (ident_tok_eq(token, "import") && token->next && token->next->line == token->line
+            && token->next->kind == TK_IDENT) {
+        Token* kw = token;
+        token = token->next;
+        char* mod = parse_module_path(kw);
+        if (token->line == kw->line && ident_tok_eq(token, "as")) {
+            token = token->next;
+            Token* alias = consume_ident();
+            if (!alias) {
+                error_at(token_start(token), token_end(token), "`as` の後に別名が必要です");
+            }
+        }
+        if (token_is_char(token, ';')) {
+            token = token->next;
+        }
+        spell_record_import(mod, true, NULL, kw);
+        return true;
+    }
+    if (ident_tok_eq(token, "from") && token->next && token->next->line == token->line
+            && token->next->kind == TK_IDENT) {
+        // `from = ...` など変数代入と区別するため、モジュール名の後に `import` が続くか先読みする
+        Token* scan = token->next;
+        int line = token->line;
+        while (scan->line == line && scan->kind == TK_IDENT) {
+            scan = scan->next;
+            if (scan->line == line && token_is_char(scan, '.')) {
+                scan = scan->next;
+                continue;
+            }
+            break;
+        }
+        if (scan->line != line || !ident_tok_eq(scan, "import")) {
+            return false;
+        }
+        Token* kw = token;
+        token = token->next;
+        char* mod = parse_module_path(kw);
+        token = token->next; // consume `import`
+        if (token->line == kw->line && consume("*")) {
+            if (token_is_char(token, ';')) {
+                token = token->next;
+            }
+            spell_record_import(mod, true, NULL, kw);
+            return true;
+        }
+        ImportName* head = NULL;
+        ImportName** tail = &head;
+        while (true) {
+            Token* name = consume_ident();
+            if (!name) {
+                error_at(token_start(token), token_end(token), "インポートする名前が必要です");
+            }
+            char* alias = NULL;
+            if (token->line == kw->line && ident_tok_eq(token, "as")) {
+                token = token->next;
+                Token* atok = consume_ident();
+                if (!atok) {
+                    error_at(token_start(token), token_end(token), "`as` の後に別名が必要です");
+                }
+                alias = dup_slice(atok->str, atok->len);
+            }
+            ImportName* item = calloc(1, sizeof(ImportName));
+            item->name = dup_slice(name->str, name->len);
+            item->alias = alias;
+            *tail = item;
+            tail = &item->next;
+            if (token->line == kw->line && consume(",")) {
+                continue;
+            }
+            break;
+        }
+        if (token_is_char(token, ';')) {
+            token = token->next;
+        }
+        spell_record_import(mod, false, head, kw);
+        return true;
+    }
+    return false;
+}
+
 static void parse_top_item(Function** cur, Node** stmt_cur) {
+    if (try_parse_import()) {
+        return;
+    }
     Token* mtok = testcase_marker_ahead();
     if (mtok) {
         if (tc_active) {
@@ -3715,6 +3949,20 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
         locals = NULL;
         scope_reset();
         return;
+    }
+    if (token_is_symbol(token, "#[")) {
+        ParsedAttrs attrs = parse_attrs();
+        if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
+            Function* prev = *cur;
+            parse_toplevel_def(cur, false);
+            apply_attrs(*cur, attrs);
+            if (!attr_cfg_enabled(attrs)) {
+                prev->next = (*cur)->next;
+                *cur = prev;
+            }
+            return;
+        }
+        error_at(token_start(token), token_end(token), "属性 `#[...]` の後には `def` が必要です");
     }
     if (alias_decl_at(token)) {
         alias_decl();
@@ -3751,17 +3999,7 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     }
 }
 
-Function* program() {
-    locals = NULL;
-    scope_reset();
-    top_max_offset = 0;
-    // TESTCASE セクションの状態はプログラムごとに初期化
-    tc_active = false;
-    tc_body_head.next = NULL;
-    tc_body_cur = &tc_body_head;
-    tc_body_hw = 0;
-    tc_marker_tok = NULL;
-    Token* head_t = token;
+void spell_prescan_classes(Token* head_t) {
     for (Token* t = head_t; t->kind != TK_EOF; t = t->next) {
         if (is_value_class_start(t) || is_enum_decl_start(t)) {
             if (is_enum_decl_start(t)) {
@@ -3785,6 +4023,20 @@ Function* program() {
             register_alias(t);
         }
     }
+}
+
+Function* program() {
+    locals = NULL;
+    scope_reset();
+    top_max_offset = 0;
+    // TESTCASE セクションの状態はプログラムごとに初期化
+    tc_active = false;
+    tc_body_head.next = NULL;
+    tc_body_cur = &tc_body_head;
+    tc_body_hw = 0;
+    tc_marker_tok = NULL;
+    Token* head_t = token;
+    spell_prescan_classes(head_t);
     // トップレベル関数の名前も先に登録しておく。関数参照（関数名を値として
     // 使う）が、定義より前の位置からでも解決できるようにするため。
     // 波括弧の深さ0にある def 名と `:` 形の関数名だけを対象にする。

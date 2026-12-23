@@ -92,25 +92,26 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[10];
+    static BuiltinInfo table[9];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
         Type* chars = array_type(&ty_char);
         Type* bool_ty = bool_type();
+        Type* read_file_elems[2] = { bool_ty, chars };
+        Type* read_file_ret = tuple_type(read_file_elems, 2);
         table[0] = (BuiltinInfo){ "__spell_argc", BUILTIN_ARGC, 0, { NULL, NULL }, &ty_int };
         table[1] = (BuiltinInfo){ "__spell_argv_chars", BUILTIN_ARGV_CHARS, 1, { &ty_int, NULL }, chars };
-        table[2] = (BuiltinInfo){ "__spell_read_file_chars", BUILTIN_READ_FILE_CHARS, 1, { chars, NULL }, chars };
-        table[3] = (BuiltinInfo){ "__spell_io_ok", BUILTIN_IO_OK, 0, { NULL, NULL }, bool_ty };
-        table[4] = (BuiltinInfo){ "__spell_write_file_chars", BUILTIN_WRITE_FILE_CHARS, 2, { chars, chars }, &ty_int };
-        table[5] = (BuiltinInfo){ "__spell_stderr_chars", BUILTIN_STDERR_CHARS, 1, { chars, NULL }, &ty_int };
+        table[2] = (BuiltinInfo){ "__spell_read_file_chars", BUILTIN_READ_FILE_CHARS, 1, { chars, NULL }, read_file_ret };
+        table[3] = (BuiltinInfo){ "__spell_write_file_chars", BUILTIN_WRITE_FILE_CHARS, 2, { chars, chars }, &ty_int };
+        table[4] = (BuiltinInfo){ "__spell_stderr_chars", BUILTIN_STDERR_CHARS, 1, { chars, NULL }, &ty_int };
         // __spell_exit は戻らない。戻り値の型は unknown にして、文としての
         // 使用を妨げない（式の位置で使うと型は分からないものとして扱う）
-        table[6] = (BuiltinInfo){ "__spell_exit", BUILTIN_EXIT, 1, { &ty_int, NULL }, &ty_unknown };
+        table[5] = (BuiltinInfo){ "__spell_exit", BUILTIN_EXIT, 1, { &ty_int, NULL }, &ty_unknown };
         // 標準入力の全内容を [char] で返す（一括読み用）
-        table[7] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
-        table[8] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
-        table[9] = (BuiltinInfo){ "__spell_array_shrink", BUILTIN_ARRAY_SHRINK, 1, { NULL, NULL }, &ty_int };
+        table[6] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
+        table[7] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
+        table[8] = (BuiltinInfo){ "__spell_array_shrink", BUILTIN_ARRAY_SHRINK, 1, { NULL, NULL }, &ty_int };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
@@ -7145,11 +7146,11 @@ static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
 }
 
 // 矢印演算子: `A <- B` と `A -> B` を、オペランドの型で
-// dunder プロトコル呼び出し・代入・int の比較へ書き換える。演算子は
+// dunder プロトコル呼び出し・代入へ書き換える。演算子は
 // 通常メソッドを直接呼ばず、dunder 書き換えの規則で
 // プロトコルメソッドへだけ展開する（通常メソッドは dunder のラッパー）。
-//   A <- B: 1) A.__push_back__(B)   2) A = B.__pop_front__()   3) A < (-B)
-//   A -> B: 1) B.__push_front__(A)  2) B = A.__pop_back__()    3) A > (-B)
+//   A <- B: 1) A.__push_back__(B)   2) A = B.__pop_front__()
+//   A -> B: 1) B.__push_front__(A)  2) B = A.__pop_back__()
 // どれにも当たらなければエラー。矢印同士の連鎖は、どちらの向きに
 // 結合しても意味が曖昧なのでエラーにする
 static Type* check_arrow(Node* node) {
@@ -7236,27 +7237,6 @@ static Type* check_arrow(Node* node) {
             call->type = elem;
             return finish_arrow_assign(node, target, call, elem, opname);
         }
-    }
-
-    // 3) 両辺が int なら比較（相手を符号反転したもの）。右辺のノードは
-    // 1回だけ現れるので、評価はちょうど1回になる
-    if (lt->kind == TY_INT && rt->kind == TY_INT) {
-        Node* neg = create_node(ND_BINOP);
-        neg->op.binop = OP_SUB;
-        neg->tok = node->tok;
-        neg->left_child = create_number_node(0);
-        neg->right_child = b;
-        neg->type = &ty_int;
-        node->kind = ND_BINOP;
-        node->op.binop = OP_LT;
-        if (left_arrow) {
-            node->left_child = a;
-            node->right_child = neg;
-        } else {
-            node->left_child = neg;
-            node->right_child = a;
-        }
-        return bool_type();
     }
 
     error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません", type_text(lt), type_text(rt), opname);
