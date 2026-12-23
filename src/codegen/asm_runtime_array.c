@@ -715,14 +715,12 @@ static void emit_rs_descs(void) {
 // （要素アドレスが逃げた配列）ではキャッシュせず直接足す
 static void emit_rt_rangesum(void) {
     printf("__rt_spell_rangesum:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
     printf("push r14\n");
     printf("push r15\n");
-    printf("sub rsp, 8\n");
+    printf("sub rsp, 16\n");
     printf("mov rbx, rdi\n");
     printf("mov r12, rsi\n");
     printf("mov r13, rdx\n");
@@ -800,13 +798,12 @@ static void emit_rt_rangesum(void) {
     printf(".Lrs_empty:\n");
     printf("xor rax, rax\n");
     printf(".Lrs_ret:\n");
-    printf("add rsp, 8\n");
+    printf("add rsp, 16\n");
     printf("pop r15\n");
     printf("pop r14\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 

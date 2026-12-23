@@ -330,14 +330,12 @@ static void emit_rt_copy_array(void) {
     printf("pop rbx\n");
     printf("ret\n");
     printf(".Lrt_copy_nested:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
     printf("push r14\n");
     printf("push r15\n");
-    printf("sub rsp, 8\n");
+    printf("sub rsp, 16\n");
     printf("mov rbx, rdi\n");
     printf("mov r15, rsi\n");
     // 葉フラグは詰め物スロットに退避する（再帰呼び出しでも渡す）
@@ -369,13 +367,12 @@ static void emit_rt_copy_array(void) {
     printf("jmp .Lrt_copy_loop\n");
     printf(".Lrt_copy_done:\n");
     printf("lea rax, [r13+%d]\n", header);
-    printf("add rsp, 8\n");
+    printf("add rsp, 16\n");
     printf("pop r15\n");
     printf("pop r14\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 

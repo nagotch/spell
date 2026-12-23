@@ -91,12 +91,10 @@ static void emit_rt_argv_chars(void) {
 // 第1要素は成否（1 = 読めた、0 = 開けない・読み取りエラー）、第2要素はバイト列
 static void emit_rt_read_file_chars(void) {
     printf("__rt_spell_read_file_chars:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
-    printf("sub rsp, 24\n");
+    printf("sub rsp, 32\n");
     printf("call __rt_spell_chars_to_bytes\n");
     printf("mov [rsp], rax\n");
     printf("mov word ptr [rsp+8], 0x6272\n");
@@ -184,11 +182,10 @@ static void emit_rt_read_file_chars(void) {
     printf("mov qword ptr [rax], 0\n");
     printf("mov [rax+%d], r12\n", layout_word_bytes());
     printf(".Lrt_read_epilogue:\n");
-    printf("add rsp, 24\n");
+    printf("add rsp, 32\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 
@@ -198,12 +195,10 @@ static void emit_rt_read_file_chars(void) {
 // stdio の FILE* には触らない
 static void emit_rt_read_stdin_chars(void) {
     printf("__rt_spell_read_stdin_chars:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
-    printf("sub rsp, 8\n");
+    printf("sub rsp, 16\n");
     printf("xor rbx, rbx\n");
     printf("xor r12, r12\n");
     printf("xor r13, r13\n");
@@ -250,11 +245,10 @@ static void emit_rt_read_stdin_chars(void) {
     printf("call free\n");
     printf("mov rax, [rsp]\n");
     printf("add rax, %d\n", layout_array_header_bytes());
-    printf("add rsp, 8\n");
+    printf("add rsp, 16\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 
@@ -262,14 +256,12 @@ static void emit_rt_read_stdin_chars(void) {
 // （1 = 全部書けて閉じられた、0 = 失敗）
 static void emit_rt_write_file_chars(void) {
     printf("__rt_spell_write_file_chars:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
     printf("push r14\n");
     printf("push r15\n");
-    printf("sub rsp, 8\n");
+    printf("sub rsp, 16\n");
     printf("mov r15, rsi\n");
     printf("call __rt_spell_chars_to_bytes\n");
     printf("mov r14, rax\n");
@@ -304,13 +296,12 @@ static void emit_rt_write_file_chars(void) {
     printf(".Lrt_write_fail:\n");
     printf("xor rax, rax\n");
     printf(".Lrt_write_epilogue:\n");
-    printf("add rsp, 8\n");
+    printf("add rsp, 16\n");
     printf("pop r15\n");
     printf("pop r14\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 
@@ -318,12 +309,10 @@ static void emit_rt_write_file_chars(void) {
 // ことがあるので、全部書けるまで繰り返す。戻り値は書けたバイト数
 static void emit_rt_stderr_chars(void) {
     printf("__rt_spell_stderr_chars:\n");
-    printf("push rbp\n");
-    printf("mov rbp, rsp\n");
     printf("push rbx\n");
     printf("push r12\n");
     printf("push r13\n");
-    printf("sub rsp, 8\n");
+    printf("sub rsp, 16\n");
     printf("call __rt_spell_chars_to_bytes\n");
     printf("mov rbx, rax\n");
     printf("mov r12, rdx\n");
@@ -343,11 +332,10 @@ static void emit_rt_stderr_chars(void) {
     printf("jmp .Lrt_stderr_loop\n");
     printf(".Lrt_stderr_done:\n");
     printf("mov rax, r13\n");
-    printf("add rsp, 8\n");
+    printf("add rsp, 16\n");
     printf("pop r13\n");
     printf("pop r12\n");
     printf("pop rbx\n");
-    printf("pop rbp\n");
     printf("ret\n");
 }
 
