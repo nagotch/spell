@@ -36,6 +36,7 @@ def __dict_next_cap(cap: int) -> int {
 # 並行配列に持ち、テーブルはエントリ番号を引く。削除は tombstone (-1)
 # で記録し、再ハッシュ時に生存要素だけ詰めて挿入順を保つ。
 # イテレーションは開始時点のキー並びを見る。
+#[lang("dict")]
 class Dict<K, V> {
     private factory: fn() -> V;
     private ks: [K];
@@ -77,7 +78,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         i = (h >> 32) & (self.cap - 1);
         s = 0;
         while true {
@@ -142,7 +143,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
             s = 0;
@@ -190,7 +191,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         done = 0;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
@@ -226,7 +227,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
             s = 0;
@@ -273,7 +274,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) * m + a;
+        h = (hk ^ (hk >> 32)) *% m +% a;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
             while true {
@@ -320,7 +321,7 @@ class Dict<K, V> {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
-        return (hk ^ (hk >> 32)) * m + a;
+        return (hk ^ (hk >> 32)) *% m +% a;
     }
 
     def find_slot(self, key: K, h: int) -> int {
@@ -403,6 +404,7 @@ class Dict<K, V> {
 
 # Dict の既定値ファクトリ（型ごとのゼロ値）
 
+#[lang("set")]
 class Set<T> {
     private data: Dict<T, bool>;
     def __init__(self) { self.data = Dict<T, bool>(zero_bool); }
@@ -908,6 +910,7 @@ class OrderedMap<K, V> {
 # 空のときに pop_front / pop_back / front / back を呼ぶのは誤りで、
 # 結果は不定（配列の範囲外アクセスと同じで、検査はしない）。
 # 反復と to_array は開始時点のスナップショットに対するもの
+#[lang("deque")]
 class Deque<T> {
     public factory: fn() -> T;
     private buf: [T];
@@ -1032,6 +1035,7 @@ class Deque<T> {
 # 背後の配列は伸ばすだけで縮めず、論理サイズは _n で持つ（配列に
 # 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
 # debug ではエラー、submit では未定義（検査しない）
+#[lang("heap")]
 class Heap<T> {
     private _a: [T];
     private _n: int;

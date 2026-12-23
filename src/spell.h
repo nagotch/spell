@@ -35,6 +35,7 @@ typedef enum {
     KW_AND,
     KW_OR,
     KW_NOT,
+    KW_ASSERT,
 } Keyword;
 
 typedef enum {
@@ -100,6 +101,10 @@ typedef enum {
     OP_BITXOR,
     OP_SHL,
     OP_SHR,
+    // 巻き戻り整数演算（オーバーフロー検査なし）: `+%`, `-%`, `*%`
+    OP_WADD,
+    OP_WSUB,
+    OP_WMUL,
 } BinOp;
 typedef enum {
     OP_ADDR,
@@ -121,6 +126,8 @@ typedef union {
 typedef enum {
     TY_UNKNOWN,
     TY_INT,
+    TY_I32,
+    TY_U8,
     TY_ARRAY,
     TY_CLASS,
     TY_VAR,
@@ -459,6 +466,7 @@ typedef enum {
     // 型検査前に desugar が正規形へ変換する。
     ND_INPUT_STMT,
     ND_INPUT_CONSTRAINT,
+    ND_ASSERT,
     ND_CONSTRAINT_VALUE,
     ND_MULTI_INPUT,
     ND_INPUT_COUNT,
@@ -1158,6 +1166,8 @@ struct Function {
     bool attr_inline;
     char* attr_intrinsic;
     int attr_cfg_debug;
+    // 属性 `#[lang("...")]` の値（prelude などの特別扱い識別用）
+    char* lang_attr;
 };
 
 typedef struct LVar LVar;
@@ -1220,6 +1230,7 @@ struct Class {
     bool is_enum;
     EnumVariant* variants;
     Token* decl_tok;
+    char* lang_attr;
 };
 
 extern Token* token;
@@ -1232,6 +1243,8 @@ extern Class* parsing_klass;
 extern Function* parsing_func;
 
 extern Type ty_int;
+extern Type ty_i32;
+extern Type ty_u8;
 extern Type ty_inf;
 extern Type ty_float;
 extern Type ty_char;
@@ -1249,6 +1262,9 @@ void report_complexity_to(FILE* out, Function* prog, Function* only);
 Node* create_node(NodeKind kind);
 Node* create_number_node(long num);
 Class* find_class(char* name, int len);
+Class* find_class_by_lang(const char* lang);
+bool class_has_lang(const Class* klass, const char* lang);
+bool func_has_lang(const Function* fn, const char* lang);
 // 型 t の値が実際に持つフィールドの並びを引くクラス。数値の型引数で
 // フィールドの有無が変わるクラスだけ、テンプレートでなく
 // 実体を返す。型だけを取るクラスはどの実体も並びが同じなので、

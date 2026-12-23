@@ -1,3 +1,4 @@
+#[lang("pos")]
 value class Pos<N: 2..=3> {
     x: int;
     y: int;
@@ -83,9 +84,9 @@ value class Pos<N: 2..=3> {
 
     def __hash__(self) -> int {
         h = 5381;
-        h = h * 33 + self.x;
-        h = h * 33 + self.y;
-        if N == 3 { h = h * 33 + self.z; }
+        h = h *% 33 +% self.x;
+        h = h *% 33 +% self.y;
+        if N == 3 { h = h *% 33 +% self.z; }
         return h;
     }
 

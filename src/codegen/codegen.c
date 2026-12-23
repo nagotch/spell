@@ -1664,6 +1664,8 @@ static void gen_index_access(Node* node, bool push_base, bool load) {
         printf("lea rax, [rax+rdi*%d]\n", scale);
     } else if (stride == 1) {
         printf("movzx rax, byte ptr [rax+rdi]\n");
+    } else if (stride == 4) {
+        printf("movsxd rax, dword ptr [rax+rdi*4]\n");
     } else {
         printf("mov rax, [rax+rdi*%d]\n", scale);
     }
@@ -1822,13 +1824,28 @@ static void emit_zero_move_src(Node* src) {
 }
 
 static void emit_scalar_store(Node* left) {
-    if (left->kind == ND_INDEX
-            && layout_array_elem_stride(left->left_child->type) == 1) {
-        // [char] の要素への書き込みは下位1バイトだけ
-        printf("mov byte ptr [rax], dil\n");
-    } else {
-        printf("mov [rax], rdi\n");
+    if (left->kind == ND_INDEX && left->left_child && left->left_child->type) {
+        int es = layout_array_elem_stride(left->left_child->type);
+        Type* elem = left->left_child->type->elem;
+        if (es == 1) {
+            if (spell_debug_mode && elem && elem->kind == TY_U8) {
+                printf("cmp rdi, 255\n");
+                printf("ja __spell_dbgerr%d\n", new_dbg_site(left, DBG_SITE_RANGE));
+            }
+            printf("mov byte ptr [rax], dil\n");
+            return;
+        }
+        if (es == 4) {
+            if (spell_debug_mode && elem && elem->kind == TY_I32) {
+                printf("movsxd rcx, edi\n");
+                printf("cmp rcx, rdi\n");
+                printf("jne __spell_dbgerr%d\n", new_dbg_site(left, DBG_SITE_RANGE));
+            }
+            printf("mov dword ptr [rax], edi\n");
+            return;
+        }
     }
+    printf("mov [rax], rdi\n");
 }
 
 static bool stable_update_leaf(Node* node) {
@@ -2104,6 +2121,8 @@ static void gen_array(Node* node) {
             }
         } else if (es == 1) {
             printf("mov byte ptr [rcx+%d], al\n", layout_array_elem_offset(i, es));
+        } else if (es == 4) {
+            printf("mov dword ptr [rcx+%d], eax\n", layout_array_elem_offset(i, es));
         } else {
             printf("mov [rcx+%d], rax\n", layout_array_elem_offset(i, es));
         }
@@ -2193,6 +2212,9 @@ static void gen_append(Node* node) {
     if (es == 1) {
         printf("movzx rdx, byte ptr [r13+rcx]\n");
         printf("mov byte ptr [rax+rcx+%d], dl\n", layout_array_header_bytes());
+    } else if (es == 4) {
+        printf("mov edx, dword ptr [r13+rcx*4]\n");
+        printf("mov dword ptr [rax+rcx*4+%d], edx\n", layout_array_header_bytes());
     } else {
         printf("mov rdx, [r13+rcx*%d]\n", es);
         printf("mov [rax+rcx*%d+%d], rdx\n", es, layout_array_header_bytes());
@@ -2202,6 +2224,8 @@ static void gen_append(Node* node) {
     printf(".Lappend_copied%d:\n", label);
     if (es == 1) {
         printf("mov byte ptr [rax+r14+%d], r12b\n", layout_array_header_bytes());
+    } else if (es == 4) {
+        printf("mov dword ptr [rax+r14*4+%d], r12d\n", layout_array_header_bytes());
     } else {
         printf("mov [rax+r14*%d+%d], r12\n", es, layout_array_header_bytes());
     }
@@ -2226,6 +2250,8 @@ static void gen_append(Node* node) {
         emit_copy_tuple_words("rdx", "r12", es / layout_word_bytes(), "rcx");
     } else if (es == 1) {
         printf("mov byte ptr [r13+r14], r12b\n");
+    } else if (es == 4) {
+        printf("mov dword ptr [r13+r14*4], r12d\n");
     } else {
         printf("mov [r13+r14*%d], r12\n", es);
     }
@@ -2500,6 +2526,9 @@ static void gen_newarray(Node* node) {
     if (es == 1) {
         printf("mov byte ptr [rdx], sil\n");
         printf("add rdx, 1\n");
+    } else if (es == 4) {
+        printf("mov dword ptr [rdx], esi\n");
+        printf("add rdx, 4\n");
     } else {
         printf("mov [rdx], rsi\n");
         printf("add rdx, %d\n", es);
@@ -3086,7 +3115,7 @@ static void gen_lambda(Node* node) {
     emit_push("rax");
 }
 
-static void emit_binop_operand(BinOp op, const char* operand, bool flags_only);
+static void emit_binop_operand(Node* node, BinOp op, const char* operand, bool flags_only);
 static bool fits_imm32(long val);
 
 static bool vcall_int_operand(Node* operand, int nargs) {
@@ -3124,6 +3153,7 @@ static bool emit_vcall_int_expr(Function* fn, int nargs) {
     }
     switch (expr->op.binop) {
         case OP_ADD: case OP_SUB: case OP_MUL:
+        case OP_WADD: case OP_WSUB: case OP_WMUL:
         case OP_BITAND: case OP_BITOR: case OP_BITXOR:
             break;
         default:
@@ -3147,7 +3177,7 @@ static bool emit_vcall_int_expr(Function* fn, int nargs) {
         printf("mov rcx, %ld\n", rhs->val);
         operand = "rcx";
     }
-    emit_binop_operand(expr->op.binop, operand, false);
+    emit_binop_operand(expr, expr->op.binop, operand, false);
     return true;
 }
 
@@ -4133,6 +4163,9 @@ static bool gen_if_index_store(Node* cond, Node* then, const char* false_target,
     if (stride == 1) {
         printf("movzx rdx, byte ptr [rax]\n");
         elem = "rdx";
+    } else if (stride == 4) {
+        printf("movsxd rdx, dword ptr [rax]\n");
+        elem = "rdx";
     }
     const char* value = index_first ? "rdi" : "rsi";
     if (index_first) {
@@ -4284,15 +4317,33 @@ static const char* comparison_cc(BinOp op, bool when_true) {
 // 除算・剰余以外の二項演算を `op rax, <operand>` の形で出す。
 // operand は即値・ローカルのメモリ参照・rcx のいずれかで、
 // 読み取りは左辺の評価が終わった後に行われる（従来の評価順と同じ）
-static void emit_binop_operand(BinOp op, const char* operand, bool flags_only) {
+static void emit_binop_operand(Node* node, BinOp op, const char* operand, bool flags_only) {
     switch (op) {
         case OP_ADD:
             printf("add rax, %s\n", operand);
+            if (spell_debug_mode && node) {
+                printf("jo __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_OVERFLOW));
+            }
             break;
         case OP_SUB:
             printf("sub rax, %s\n", operand);
+            if (spell_debug_mode && node) {
+                printf("jo __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_OVERFLOW));
+            }
             break;
         case OP_MUL:
+            printf("imul rax, %s\n", operand);
+            if (spell_debug_mode && node) {
+                printf("jo __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_OVERFLOW));
+            }
+            break;
+        case OP_WADD:
+            printf("add rax, %s\n", operand);
+            break;
+        case OP_WSUB:
+            printf("sub rax, %s\n", operand);
+            break;
+        case OP_WMUL:
             printf("imul rax, %s\n", operand);
             break;
         case OP_BITAND:
@@ -4517,14 +4568,14 @@ static void gen_binop(Node* node, bool flags_only) {
         // 右辺がリテラルなら即値オペランドにする（評価するものはない）
         char operand[32];
         snprintf(operand, sizeof(operand), "%ld", right->val);
-        emit_binop_operand(node->op.binop, operand, flags_only);
+        emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
     int right_invariant = right->kind == ND_BINOP ? loop_invariant_offset(right) : 0;
     if (!divmod && right_invariant) {
         char operand[32];
         snprintf(operand, sizeof(operand), "[rbp-%d]", right_invariant);
-        emit_binop_operand(node->op.binop, operand, flags_only);
+        emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
     if (!divmod && right->kind == ND_LVAR && !lvar_is_rw_param(right)) {
@@ -4539,7 +4590,7 @@ static void gen_binop(Node* node, bool flags_only) {
         } else {
             snprintf(operand, sizeof(operand), "[rbp-%d]", right->offset);
         }
-        emit_binop_operand(node->op.binop, operand, flags_only);
+        emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
     if (!divmod && right->kind == ND_MEMBER && binop_member_operand_ok(right)) {
@@ -4555,7 +4606,7 @@ static void gen_binop(Node* node, bool flags_only) {
         }
         char operand[40];
         snprintf(operand, sizeof(operand), "[rcx + %d]", right->offset);
-        emit_binop_operand(node->op.binop, operand, flags_only);
+        emit_binop_operand(node, node->op.binop, operand, flags_only);
         return;
     }
     if (divmod && right->kind == ND_NUM && fits_imm32(right->val)) {
@@ -4569,7 +4620,7 @@ static void gen_binop(Node* node, bool flags_only) {
         printf("mov rcx, rax\n");
         emit_pop("rax");
         if (!divmod) {
-            emit_binop_operand(node->op.binop, "rcx", flags_only);
+            emit_binop_operand(node, node->op.binop, "rcx", flags_only);
             return;
         }
         printf("mov rdi, rcx\n");
@@ -4592,6 +4643,10 @@ static void gen_binop(Node* node, bool flags_only) {
         printf(".Lmodlen_div%d:\n", mod_label);
     }
     // ここへ来るのは除算・剰余だけ。除数は rdi にあり、rax が被除数
+    if (spell_debug_mode) {
+        printf("test rdi, rdi\n");
+        printf("je __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_DIV_ZERO));
+    }
     printf("cqo\n");
     printf("idiv rdi\n");
     emit_divmod_adjust(node->op.binop == OP_MOD);
@@ -5119,6 +5174,13 @@ static void gen_rax(Node* node) {
                 emit_pop("rax");
             }
             break;
+        case ND_ASSERT:
+            if (spell_debug_mode) {
+                gen_rax(node->left_child);
+                printf("test rax, rax\n");
+                printf("je __spell_dbgerr%d\n", new_dbg_site(node, DBG_SITE_ASSERT));
+            }
+            break;
         case ND_RETURN: gen_rax_return(node, NULL); break;
         case ND_INPUT_CONSTRAINT: break;
         case ND_CONDITIONAL:
@@ -5213,6 +5275,7 @@ static void gen(Node* node) {
             gen_rax(node);
             emit_push("rax");
             break;
+        case ND_ASSERT:
         case ND_RETURN:
             // return は値を push しない（従来どおり独自のエピローグで戻る）
             gen_rax(node);
@@ -5873,7 +5936,7 @@ static bool emit_frameless_leaf(const Function* fn) {
             case OP_BITOR:
             case OP_BITXOR:
                 printf("mov rax, %s\n", left);
-                emit_binop_operand(value->op.binop, right, false);
+                emit_binop_operand((Node*)value, value->op.binop, right, false);
                 break;
             default:
                 return false;
@@ -6067,8 +6130,8 @@ void codegen(Function* prog) {
         // 実操作を入口で検査し、公開ラッパーと矢印の両方を捕捉する。
         if (spell_debug_mode && prog->from_prelude && prog->klass) {
             Class* k = prog->klass;
-            bool heap = name_is(k->name, k->len, "Heap");
-            bool deque = name_is(k->name, k->len, "Deque");
+            bool heap = class_has_lang(k, "heap");
+            bool deque = class_has_lang(k, "deque");
             bool pop_front = name_is(prog->name, prog->len, "__pop_front__");
             bool checked = (heap && (pop_front || name_is(prog->name, prog->len, "peek")))
                 || (deque && (pop_front || name_is(prog->name, prog->len, "__pop_back__")

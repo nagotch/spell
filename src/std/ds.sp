@@ -1,3 +1,4 @@
+#[lang("segtree")]
 class SegTree<T> {
     public n: int;
     public size: int;
@@ -108,6 +109,7 @@ class Act<T, F> {
 # mapping(idf, x) == x の前提のもとで無条件に行う。
 # 区間は半開区間 [l, r)。範囲外アクセスは未定義で、検査はしない。
 # 実装は SegTree と同じ 2 の冪の配置の上での再帰
+#[lang("lazy_segtree")]
 class LazySegTree<T, F> {
     public n: int;
     public size: int;
@@ -278,6 +280,7 @@ class LazySegTree<T, F> {
 # `a[p[0]][p[1]]` へ書き換える。
 # `if N == ...` は実体化の時点で決まり、成り立つ側だけが残る
 
+#[lang("dsu")]
 class DSU {
     private _n: int;
     # 下の _ps は内部用だが、経路の形を組んで find を検査する回帰

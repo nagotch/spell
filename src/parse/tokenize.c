@@ -246,6 +246,9 @@ Token* tokenize(char* s) {
             "..",
             "++",
             "--",
+            "+%",
+            "-%",
+            "*%",
             "+",
             "-",
             "*",
@@ -317,6 +320,7 @@ Token* tokenize(char* s) {
             "and",
             "or",
             "not",
+            "assert",
         };
         Keyword kinds[] = {
             KW_RETURN,
@@ -337,6 +341,7 @@ Token* tokenize(char* s) {
             KW_AND,
             KW_OR,
             KW_NOT,
+            KW_ASSERT,
         };
         bool is_keyword = false;
         size_t keywords_size = sizeof(keywords) / sizeof(keywords[0]);

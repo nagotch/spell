@@ -212,6 +212,9 @@ bool const_int_value(Node* node, long* out) {
             case OP_ADD: *out = (long)((unsigned long)l + (unsigned long)r); return true;
             case OP_SUB: *out = (long)((unsigned long)l - (unsigned long)r); return true;
             case OP_MUL: *out = (long)((unsigned long)l * (unsigned long)r); return true;
+            case OP_WADD: *out = (long)((unsigned long)l + (unsigned long)r); return true;
+            case OP_WSUB: *out = (long)((unsigned long)l - (unsigned long)r); return true;
+            case OP_WMUL: *out = (long)((unsigned long)l * (unsigned long)r); return true;
             // ビット演算も実行時と同じ意味で畳む。
             // シフト量が負の形は定数形として扱わない（型検査が
             // コンパイルエラーにする）。64以上は実行時と同じく
@@ -1032,7 +1035,10 @@ static Node* mul() {
         if (at_expr_line_break()) {
             break;
         }
-        if (consume("*")) {
+        if (consume("*%")) {
+            node = create_binary_operation_node(OP_WMUL, node, unary());
+            node->tok = op_tok;
+        } else if (consume("*")) {
             node = create_binary_operation_node(OP_MUL, node, unary());
             node->tok = op_tok;
         } else if (consume("//")) {
@@ -1063,7 +1069,13 @@ static Node* add() {
         if (at_expr_line_break()) {
             break;
         }
-        if (consume("+")) {
+        if (consume("+%")) {
+            node = create_binary_operation_node(OP_WADD, node, mul());
+            node->tok = op_tok;
+        } else if (consume("-%")) {
+            node = create_binary_operation_node(OP_WSUB, node, mul());
+            node->tok = op_tok;
+        } else if (consume("+")) {
             node = create_binary_operation_node(OP_ADD, node, mul());
             node->tok = op_tok;
         } else if (consume("-")) {
@@ -1398,11 +1410,8 @@ static bool ctor_typeargs_ahead(Token* ident) {
 // 壊さないため。型と変数の優先順位は create_ident_node と同じく
 // 変数が勝つ）
 static bool typearg_ctor_ahead(Token* ident) {
-    if (!find_class(ident->str, ident->len)) {
-        return false;
-    }
-    bool is_deque = ident->len == 5 && !memcmp(ident->str, "Deque", 5);
-    if (!is_deque) {
+    Class* ctor_klass = find_class(ident->str, ident->len);
+    if (!ctor_klass || !class_has_lang(ctor_klass, "deque")) {
         return false;
     }
     if (ident_is_value_call(ident)) {
@@ -2918,6 +2927,18 @@ static Type* parse_type_head(bool elem_head) {
         }
         return &ty_char;
     }
+    if (ident->len == 3 && !memcmp(ident->str, "i32", 3)) {
+        if (!elem_head) {
+            error_at(token_start(ident), token_end(ident), "型`i32`は単独では使えません。`[i32]`のように配列の要素としてのみ使えます");
+        }
+        return &ty_i32;
+    }
+    if (ident->len == 2 && !memcmp(ident->str, "u8", 2)) {
+        if (!elem_head) {
+            error_at(token_start(ident), token_end(ident), "型`u8`は単独では使えません。`[u8]`のように配列の要素としてのみ使えます");
+        }
+        return &ty_u8;
+    }
     // `void` は値を返さない関数の戻り型。戻り値の位置
     // 以外（引数・変数・フィールド・要素型など）に書いたら、戻り値
     // 専用であることが分かる文言で位置つきエラーにする
@@ -2965,7 +2986,7 @@ static Type* parse_type_head(bool elem_head) {
                 return applied;
             }
             // 型注釈の Set は Set<int> の省略形。
-            if (klass->len == 3 && !memcmp(klass->name, "Set", 3) && klass->tparam_count == 1) {
+            if (class_has_lang(klass, "set") && klass->tparam_count == 1) {
                 Type* applied = calloc(1, sizeof(Type));
                 applied->kind = TY_CLASS;
                 applied->klass = klass;

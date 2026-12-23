@@ -320,7 +320,7 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
     // Dict<K, V> 型（キャッシュ変数の注釈用）
     Type* dtype = calloc(1, sizeof(Type));
     dtype->kind = TY_CLASS;
-    dtype->klass = find_class("Dict", 4);
+    dtype->klass = find_class_by_lang("dict");
     dtype->targs[0] = ktype;
     dtype->targs[1] = vtype;
     dtype->targ_count = 2;
@@ -331,8 +331,8 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
     // 初回だけキャッシュを構築する
     {
         Node* ctor = memo_node(ND_FUNCALL, tok);
-        ctor->name = "Dict";
-        ctor->len = 4;
+        ctor->name = dtype->klass->name;
+        ctor->len = dtype->klass->len;
         ctor->ctor_targs[0] = ktype;
         ctor->ctor_targs[1] = vtype;
         ctor->ctor_targ_count = 2;

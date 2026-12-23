@@ -12,6 +12,10 @@ typedef enum {
     DBG_SITE_SHIFT,
     DBG_SITE_EMPTY_HEAP,
     DBG_SITE_EMPTY_DEQUE,
+    DBG_SITE_OVERFLOW,
+    DBG_SITE_DIV_ZERO,
+    DBG_SITE_ASSERT,
+    DBG_SITE_RANGE,
 } DbgSiteKind;
 
 

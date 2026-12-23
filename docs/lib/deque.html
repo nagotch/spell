@@ -136,7 +136,7 @@
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
-  <li><strong>空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは誤りで、結果は不定です</strong>（検査はしません）。呼ぶ前に <code>len</code> を確認してください</li>
+  <li><strong>空のときに <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code> を呼ぶのは契約違反です</strong>（デバッグ実行では位置つきで停止、提出モードでは未定義）。呼ぶ前に <code>len</code> を確認してください</li>
   <li>反復と <code>to_array()</code> は開始時点のスナップショットに対するものです</li>
   <li>条件に書くと「空でなければ真」で判定されるため、<code>while q:</code> で空になるまで回せます</li>
 </ul>

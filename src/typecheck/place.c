@@ -379,8 +379,7 @@ static bool is_dict_element(Node* n) {
         return false;
     }
     Class* klass = class_of(base);
-    Class* origin = klass->origin ? klass->origin : klass;
-    return origin->len == 4 && !memcmp(origin->name, "Dict", 4);
+    return class_has_lang(klass, "dict");
 }
 
 // 配列を書き換える受け手を下ろす必要があるか

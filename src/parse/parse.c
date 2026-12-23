@@ -1553,6 +1553,12 @@ static Node* stmt() {
         node->right_child = call;
         node->tok = var;
         return node;
+    } else if (consume_keyword(KW_ASSERT)) {
+        Node* node = create_node(ND_ASSERT);
+        node->tok = start;
+        node->left_child = expr();
+        expect_stmt_end("assert文");
+        return node;
     } else if (consume_keyword(KW_BREAK)) {
         Node* node = create_node(ND_BREAK);
         node->tok = start;
@@ -3419,6 +3425,8 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
     }
 }
 
+static char* pending_lang_attr;
+
 static bool is_value_class_start(Token* t) {
     return t && t->kind == TK_IDENT && t->len == 5 && !memcmp(t->str, "value", 5)
         && t->next && t->next->kind == TK_KEYWORD && t->next->keyword == KW_CLASS;
@@ -3436,6 +3444,10 @@ static void class_decl(Function** cur) {
         error_at(token_start(token), token_end(token), "クラス名が必要ですが、%sが見つかりました", token_text(token));
     }
     Class* klass = register_class(tok->str, tok->len);
+    if (pending_lang_attr) {
+        klass->lang_attr = pending_lang_attr;
+        pending_lang_attr = NULL;
+    }
     // 同名クラスの再定義はエラー。先行スキャンの仮登録では
     // declared は立たないので、ここで初めて宣言されたものだけが通る。
     // prelude のクラスも宣言済みのため、利用者が同名を再定義しても
@@ -3520,6 +3532,7 @@ static void class_decl(Function** cur) {
 typedef struct {
     bool is_inline;
     char* intrinsic;
+    char* lang;
     int cfg_debug; // 0 = unset, 1 = cfg(debug), -1 = cfg(not(debug))
 } ParsedAttrs;
 
@@ -3534,15 +3547,20 @@ static ParsedAttrs parse_attrs(void) {
         }
         if (name->len == 6 && !memcmp(name->str, "inline", 6)) {
             attrs.is_inline = true;
-        } else if (name->len == 9 && !memcmp(name->str, "intrinsic", 9)) {
+        } else if ((name->len == 9 && !memcmp(name->str, "intrinsic", 9))
+                || (name->len == 4 && !memcmp(name->str, "lang", 4))) {
             expect("(");
             if (token->kind != TK_STR) {
-                error_at(token_start(token), token_end(token), "intrinsic 属性の引数は文字列リテラルにしてください");
+                error_at(token_start(token), token_end(token), "属性の引数は文字列リテラルにしてください");
             }
             char* s = malloc(token->len + 1);
             memcpy(s, token->str, token->len);
             s[token->len] = '\0';
-            attrs.intrinsic = s;
+            if (name->len == 4) {
+                attrs.lang = s;
+            } else {
+                attrs.intrinsic = s;
+            }
             token = token->next;
             expect(")");
         } else if (name->len == 3 && !memcmp(name->str, "cfg", 3)) {
@@ -3586,6 +3604,7 @@ static bool attr_cfg_enabled(ParsedAttrs attrs) {
 }
 
 static void apply_attrs(Function* fn, ParsedAttrs attrs) {
+    fn->lang_attr = attrs.lang;
     fn->attr_inline = attrs.is_inline;
     fn->attr_intrinsic = attrs.intrinsic;
     fn->attr_cfg_debug = attrs.cfg_debug;
@@ -3966,6 +3985,13 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     }
     if (token_is_symbol(token, "#[")) {
         ParsedAttrs attrs = parse_attrs();
+        if (attrs.lang && (is_value_class_start(token)
+                || (token->kind == TK_KEYWORD && token->keyword == KW_CLASS))) {
+            pending_lang_attr = attrs.lang;
+            parse_toplevel_def(cur, true);
+            pending_lang_attr = NULL;
+            return;
+        }
         if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
             Function* prev = *cur;
             parse_toplevel_def(cur, false);
@@ -4299,6 +4325,33 @@ static LVar* find_gvar(Token* tok) {
 Class* find_class(char* name, int len) {
     for (Class* c = classes; c; c = c->next) {
         if (c->len == len && !memcmp(c->name, name, len)) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+bool class_has_lang(const Class* klass, const char* lang) {
+    if (!klass || !lang) {
+        return false;
+    }
+    const Class* origin = klass->origin ? klass->origin : klass;
+    return origin->lang_attr && !strcmp(origin->lang_attr, lang);
+}
+
+bool func_has_lang(const Function* fn, const char* lang) {
+    if (!fn || !lang) {
+        return false;
+    }
+    return fn->lang_attr && !strcmp(fn->lang_attr, lang);
+}
+
+Class* find_class_by_lang(const char* lang) {
+    if (!lang) {
+        return NULL;
+    }
+    for (Class* c = classes; c; c = c->next) {
+        if (!c->origin && c->lang_attr && !strcmp(c->lang_attr, lang)) {
             return c;
         }
     }

@@ -27,6 +27,7 @@ def __copy_str(s: str) -> str {
     return str(s._chars);
 }
 
+#[lang("str")]
 class str {
     # 中身の文字コード列。`_` 始まりは内部実装の印で、
     # 利用者が直接触るための公開フィールドではない
@@ -125,7 +126,7 @@ class str {
 
     def __hash__(self) -> int {
         h = 5381;
-        for c in self._chars { h = h * 33 + c; }
+        for c in self._chars { h = h *% 33 +% c; }
         return h;
     }
 
@@ -475,6 +476,7 @@ class StrIter {
     }
 }
 
+#[lang("int")]
 class int {
     def __add__(self, o: int) -> int { return self + o; }
     def __sub__(self, o: int) -> int { return self - o; }
@@ -560,6 +562,7 @@ class int {
     }
 }
 
+#[lang("bool")]
 class bool {
     def __hash__(self) -> int {
         return 1 if self else 0;
@@ -570,6 +573,7 @@ class bool {
     }
 }
 
+#[lang("array")]
 class array<T> {
     def __add__(ro self, ro o: [T]) -> [T] {
         if self.len == 0 && o.len == 0 { return []; }
@@ -636,7 +640,7 @@ class array<T> {
         # 要素のハッシュを合成する。配列は書き換え可能なので、辞書のキーに
         # 使ったあとで中身を変えると、そのエントリは引けなくなる
         h = 5381;
-        for i in self.len { h = h * 1000000007 + self[i].__hash__(); }
+        for i in self.len { h = h *% 1000000007 +% self[i].__hash__(); }
         return h;
     }
 
@@ -1205,6 +1209,7 @@ class RangeIter {
     }
 }
 
+#[lang("range")]
 class Range {
     lo: int;
     hi: int;

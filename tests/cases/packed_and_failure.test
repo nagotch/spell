@@ -1,0 +1,170 @@
+# Tests for proposals 7, 8, 15, and 16.
+
+=== wrap-ops-debug
+# rule: R-FAIL-ALWAYS-DEFINED
+--- run
+x = 9223372036854775807
+print(x +% 1)
+print((-9223372036854775807 - 1) -% 1)
+print(x *% 2)
+--- flags --debug
+--- out
+-9223372036854775808
+9223372036854775807
+-2
+
+=== overflow-trap-debug
+# rule: R-FAIL-OVERFLOW
+--- runtime-error
+x = 9223372036854775807
+print(x + 1)
+--- flags --debug
+--- message
+エラー: 整数がオーバーフローしました
+
+=== divzero-trap-debug
+# rule: R-FAIL-DIVZERO
+--- runtime-error
+a = 1
+b = 0
+print(a / b)
+--- flags --debug
+--- message
+エラー: 0 で割れません
+
+=== assert-trap-debug
+# rule: R-FAIL-ASSERT
+--- runtime-error
+assert 1 == 2
+print(42)
+--- flags --debug
+--- message
+エラー: assert に失敗しました
+
+=== assert-pass-submit
+# rule: R-FAIL-ASSERT
+--- run
+assert 1 == 2
+print(42)
+--- flags --submit
+--- out
+42
+
+=== empty-deque-debug
+# rule: R-EMPTY-DEQUE
+# rule: R-FAIL-EMPTY-CONTAINER
+--- runtime-error
+d = Deque<int>(zero_int)
+print(d.pop_front())
+--- flags --debug
+--- message
+エラー: 空の Deque は取り出し・参照できません
+
+=== empty-sum-zero
+# rule: R-ARRAY-SUM-EMPTY
+--- run
+a = [1, 2, 3]
+print(a[0:0].sum())
+--- out
+0
+
+=== empty-min-oob
+# rule: R-FAIL-OOB
+--- runtime-error
+a = [1, 2, 3]
+print(a[0:0].min())
+--- message
+エラー: 添え字が範囲外です
+
+=== return-void-allowed
+# rule: R-RETURN-VOID
+--- run
+def f(x: int) -> void:
+    if x == 0:
+        return;
+    print(x)
+f(0)
+f(7)
+--- out
+7
+
+=== unbound-name-error
+# rule: R-UNBOUND-NAME
+--- error
+print(no_such_variable_xyz)
+--- message
+定義されていません
+
+=== in-skips-leading-whitespace
+# rule: R-IN-WHITESPACE
+--- run
+a = in
+b = in
+print(a + b)
+--- stdin
+   10   20
+--- out
+30
+
+=== packed-bool-array
+--- run
+a = [true, false, true]
+a <- false
+b = a
+b[1] = true
+print(a[0], a[1], a[2], a[3])
+print(b[0], b[1], b[2], b[3])
+--- out
+true false true false
+true true true false
+
+=== packed-i32-array
+--- run
+a: [i32] = [-1, 2147483647, -2147483648]
+a <- 42
+b = a
+b[0] = -100
+print(a[0], a[1], a[2], a[3])
+print(b[0], b[1], b[2], b[3])
+--- out
+-1 2147483647 -2147483648 42
+-100 2147483647 -2147483648 42
+
+=== packed-i32-range-debug
+# rule: R-FAIL-PACKED-RANGE
+--- runtime-error
+a: [i32] = [0; 2]
+a[0] = 2147483648
+--- flags --debug
+--- message
+エラー: 配列要素の範囲外です
+
+=== packed-u8-array
+--- run
+a: [u8] = [0, 127, 255]
+a <- 200
+b = a
+b[0] = 5
+print(a[0], a[1], a[2], a[3])
+print(b[0], b[1], b[2], b[3])
+--- out
+0 127 255 200
+5 127 255 200
+
+=== packed-u8-range-debug
+# rule: R-FAIL-PACKED-RANGE
+--- runtime-error
+a: [u8] = [0; 2]
+a[0] = 256
+--- flags --debug
+--- message
+エラー: 配列要素の範囲外です
+
+=== check-no-prelude-names
+--- script
+"$PYTHON" "$TESTS/../tools/check_no_prelude_names.py"
+
+=== check-spec-rules
+--- script
+"$PYTHON" "$TESTS/../tools/check_spec_rules.py"
+

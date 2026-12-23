@@ -120,7 +120,7 @@
 <pre>class str</pre>
 </figure>
 <p>文字列リテラル（<code>"..."</code> と <code>'...'</code> の両方が使えます）を作ると、自動でこのクラスの値になります。中身は文字コードの列（<code>[char]</code>）ですが、内部実装で、利用者が直接触る公開フィールドはありません。<code>s[i] = v</code> で1文字ずつ書き換えられます（書き戻しのある <code>for</code> も可。スライスへの代入はできません）。書き込み前に対象が複製されるため、別名やリテラルなどの共有先には影響しません。</p>
-<p>エスケープは <code>\n</code> <code>\t</code> <code>\\</code> <code>\"</code> <code>\'</code> <code>\0</code> があり、それ以外の文字をエスケープするとその文字自体になります（<code>\r</code> は改行ではなく文字 <code>r</code> です）。</p>
+<p>エスケープは <code>\n</code> <code>\t</code> <code>\\</code> <code>\"</code> <code>\'</code> <code>\0</code> があり、<code>\n</code>・<code>\t</code>・<code>\r</code>（復帰）・<code>\0</code>・<code>\\</code> などに対応します（それ以外の文字をエスケープするとその文字自体になります）。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>

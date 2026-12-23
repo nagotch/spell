@@ -379,8 +379,8 @@ value class frac {
 
     def __hash__(self) -> int {
         h = 5381;
-        h = h * 1000000007 + self._num;
-        h = h * 1000000007 + self._den;
+        h = h *% 1000000007 +% self._num;
+        h = h *% 1000000007 +% self._den;
         return h;
     }
     def __bool__(self) -> bool { return self._num != 0; }

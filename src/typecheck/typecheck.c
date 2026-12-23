@@ -663,6 +663,8 @@ static bool stmt_falls_through(Node* node) {
         return true;
     }
     switch (node->kind) {
+        case ND_ASSERT:
+            return true;
         case ND_RETURN:
         case ND_BREAK:
         case ND_CONTINUE:
@@ -1054,6 +1056,9 @@ static const char* op_text(BinOp op) {
         case OP_ADD: return "+";
         case OP_SUB: return "-";
         case OP_MUL: return "*";
+        case OP_WADD: return "+%";
+        case OP_WSUB: return "-%";
+        case OP_WMUL: return "*%";
         case OP_DIV: return "/";
         case OP_FDIV: return "//";
         case OP_CEILDIV: return "/^";
@@ -1937,6 +1942,16 @@ static Type* check_binop_rest(Node* node, Type* lt, Type* rt) {
     if (node->op.binop == OP_IN || node->op.binop == OP_NOTIN) {
         return check_in(node, lt, rt);
     }
+    if (node->op.binop == OP_WADD || node->op.binop == OP_WSUB
+            || node->op.binop == OP_WMUL) {
+        bool lok = lt->kind == TY_INT || lt->kind == TY_UNKNOWN || lt->kind == TY_VAR;
+        bool rok = rt->kind == TY_INT || rt->kind == TY_UNKNOWN || rt->kind == TY_VAR;
+        if (!lok || !rok) {
+            error_node(node, "`%s`型と`%s`型の値に演算子`%s`は使えません（巻き戻り演算は`int`同士だけです）", type_text(lt), type_text(rt), op_text(node->op.binop));
+            return &ty_unknown;
+        }
+        return &ty_int;
+    }
     if (node->op.binop == OP_BITAND || node->op.binop == OP_BITOR
             || node->op.binop == OP_BITXOR || node->op.binop == OP_SHL
             || node->op.binop == OP_SHR) {
@@ -2562,6 +2577,7 @@ static bool proj_hash_expr(Node* n) {
         case ND_BINOP:
             switch (n->op.binop) {
                 case OP_ADD: case OP_SUB: case OP_MUL:
+                case OP_WADD: case OP_WSUB: case OP_WMUL:
                 case OP_DIV: case OP_MOD: case OP_POW: case OP_CEILDIV:
                     return proj_hash_expr(n->left_child)
                         && proj_hash_expr(n->right_child);
@@ -4054,13 +4070,11 @@ static Type* check_assign(Node* node) {
 // 要素型の既定 int と引数なし構築は、埋め草のファクトリが意味論を
 // 持たないこのクラスだけの特例
 static bool is_deque(Class* klass) {
-    Class* o = klass->origin ? klass->origin : klass;
-    return (o->len == 5 && !memcmp(o->name, "Deque", 5));
+    return class_has_lang(klass, "deque");
 }
 
 static bool is_set(Class* klass) {
-    Class* o = klass->origin ? klass->origin : klass;
-    return (o->len == 3 && !memcmp(o->name, "Set", 3));
+    return class_has_lang(klass, "set");
 }
 
 // 要素型の既定値を返す prelude 関数の参照ノードを作る。自動で作れるのは
@@ -7370,11 +7384,7 @@ static Type* check_arrow(Node* node) {
 // prelude の Dict かどうか（実体化済みなら origin で判定する）。
 // is_deque と同じ流儀
 static bool is_dict_class(Class* klass) {
-    if (!klass) {
-        return false;
-    }
-    Class* o = klass->origin ? klass->origin : klass;
-    return (o->len == 4 && !memcmp(o->name, "Dict", 4));
+    return class_has_lang(klass, "dict");
 }
 
 // 型検査用の一時スロット（tc_temp_slot）の読み書きノードを作る。
@@ -7456,7 +7466,7 @@ static Type* check_rangesum(Node* node, Type* obj) {
     // `l..r` の字面形（Range の構築呼び出し）は、Range 実体を
     // 作らずに端の式へ分解する。明示の `Range(l, r, incl)` も同じ
     if (arg->kind == ND_FUNCALL && arg->klass
-            && arg->klass->len == 5 && !memcmp(arg->klass->name, "Range", 5)
+            && class_has_lang(arg->klass, "range")
             && arg->args && arg->args->next && arg->args->next->next
             && !arg->args->next->next->next
             && arg->args->next->next->kind == ND_NUM) {
@@ -7478,7 +7488,7 @@ static Type* check_rangesum(Node* node, Type* obj) {
     // Range 値そのもの（変数・戻り値・rev 等）。フィールド配置が
     // prelude の Range（lo / hi / incl）であることを確かめる
     Class* rk = at && at->kind == TY_CLASS ? class_of(at) : NULL;
-    bool range_shape = rk && rk->len == 5 && !memcmp(rk->name, "Range", 5);
+    bool range_shape = class_has_lang(rk, "range");
     if (range_shape) {
         int seen = 0;
         for (Field* f = rk->fields; f; f = f->next) {
@@ -7529,6 +7539,8 @@ static OrderStatus type_orderable_status(Type* t) {
     }
     switch (t->kind) {
         case TY_INT:
+        case TY_I32:
+        case TY_U8:
         case TY_INF:
         case TY_FLOAT:
         case TY_CHAR:
@@ -7641,7 +7653,7 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
         return NULL;
     }
     Type* elem = type_default_unknown(obj->elem);
-    Type* elem_val = (elem && elem->kind == TY_CHAR) ? &ty_int : elem;
+    Type* elem_val = (elem && (elem->kind == TY_CHAR || elem->kind == TY_I32 || elem->kind == TY_U8)) ? &ty_int : elem;
     Type* fparams[1] = { elem_val };
     // map は外側の期待配列型 [U] の要素型をラムダ本体の期待戻り型へ
     // 伝播する（空 Dict・入れ子ラムダ・inf 拡張のため）
@@ -8406,14 +8418,14 @@ static Type* check_arraylit(Node* node, Type* expected) {
     // 期待型が [char] のリテラル: 要素は int の文字
     // コードで、格納は1バイトずつになる。文字列リテラルの糖衣展開
     // （desugar_string）がこの形で [char] を組み立てる
-    if (elem_expected && elem_expected->kind == TY_CHAR) {
+    if (elem_expected && (elem_expected->kind == TY_CHAR || elem_expected->kind == TY_I32 || elem_expected->kind == TY_U8)) {
         for (Node* e = node->body; e; e = e->next) {
             Type* et = check_node(e);
             if (et->kind != TY_UNKNOWN && et->kind != TY_INT) {
-                error_node(e, "型`[char]`の要素は`int`の文字コードですが、`%s`が含まれています", type_text(et));
+                error_node(e, "型`[%s]`の要素は`int`ですが、`%s`が含まれています", type_text(elem_expected), type_text(et));
             }
         }
-        return array_type(&ty_char);
+        return array_type(elem_expected);
     }
     Type* elem = &ty_unknown;
     for (Node* e = node->body; e; e = e->next) {
@@ -8518,8 +8530,7 @@ static Type* check_dictlit(Node* node, Type* expected) {
     Type* vt = NULL;
     if (expected && expected->kind == TY_CLASS && expected->klass
             && expected->targ_count == 2) {
-        Class* o = expected->klass->origin ? expected->klass->origin : expected->klass;
-        if (o->len == 4 && !memcmp(o->name, "Dict", 4)) {
+        if (class_has_lang(expected->klass, "dict")) {
             kt = expected->targs[0];
             vt = expected->targs[1];
         }
@@ -8641,7 +8652,7 @@ bool is_str_type(Type* t) {
 // 要素の格納形式から、要素を値として読んだときの型。
 // [char] の要素は char のままでは値にならず、int の文字コードになる
 Type* elem_value_type(Type* elem) {
-    return elem && elem->kind == TY_CHAR ? &ty_int : elem;
+    return elem && (elem->kind == TY_CHAR || elem->kind == TY_I32 || elem->kind == TY_U8) ? &ty_int : elem;
 }
 
 // 1段アクセスした後の要素の型。配列は要素型、str は `__getitem__`
@@ -11105,7 +11116,10 @@ Type* check_node(Node* node) {
             // 期待型が [char] で fill が int なら、要素は1バイト格納
             // になる: `x: [char] = [0; n]`
             if (my_expected && my_expected->kind == TY_ARRAY
-                    && my_expected->elem && my_expected->elem->kind == TY_CHAR
+                    && my_expected->elem
+                    && (my_expected->elem->kind == TY_CHAR
+                        || my_expected->elem->kind == TY_I32
+                        || my_expected->elem->kind == TY_U8)
                     && fill->kind == TY_INT) {
                 result = my_expected;
             }
@@ -11364,6 +11378,10 @@ Type* check_node(Node* node) {
             node->kind = ND_FUNCALL;
             result = check_funcall(node, NULL);
             break;
+        case ND_ASSERT:
+            check_node(node->left_child);
+            result = &ty_void;
+            break;
         case ND_RETURN:
             result = check_return(node);
             break;
@@ -11443,6 +11461,8 @@ static bool check_init_stmt(Node* n, Class* klass, bool* assigned, int nfields) 
             return false;
         case ND_BLOCK:
             return check_init_stmts(n->body, klass, assigned, nfields);
+        case ND_ASSERT:
+            return false;
         case ND_RETURN:
             // return の値そのものが代入式の形（`return self.x = v;` や
             // 末尾書き換えで return になった末尾代入）では、代入が

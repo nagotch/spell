@@ -967,8 +967,7 @@ static bool rp_may_dispatch(const Type* type) {
         // prelude の str と DSU は整数配列を保持し、利用者の
         // コールバックを保持しない。解決先が prelude の場合だけ使う。
         return !is_str_type((Type*)type)
-            && !(type->klass && type->klass->len == 3
-                 && memcmp(type->klass->name, "DSU", 3) == 0);
+            && !class_has_lang(type->klass, "dsu");
     case TY_FUNC:
     case TY_UNKNOWN:
     case TY_ADDR:
@@ -1012,10 +1011,9 @@ static bool rp_named_method(const Node* e, const char* name) {
         && e->func->len == (int)strlen(name) && !memcmp(e->func->name, name, e->func->len);
 }
 
-static bool rp_named_method_of(const Node* call, const char* owner, const char* name) {
+static bool rp_named_method_of(const Node* call, const char* lang, const char* name) {
     const Function* fn = call->func;
-    return rp_named_method(call, name) && fn->klass
-        && fn->klass->len == (int)strlen(owner) && !memcmp(fn->klass->name, owner, fn->klass->len);
+    return rp_named_method(call, name) && class_has_lang(fn->klass, lang);
 }
 
 static bool rp_integer_tuple(const Type* type) {
@@ -1058,7 +1056,7 @@ static bool rp_prelude_local_call(Node* e) {
         return (fn->len == 12 && !memcmp(fn->name, "__has_next__", 12))
             || (fn->len == 8 && !memcmp(fn->name, "__next__", 8));
     }
-    if (origin->len == 5 && !memcmp(origin->name, "Deque", 5)
+    if (class_has_lang(klass, "deque")
             && klass->targ_count == 1 && klass->targs[0]->kind == TY_INT) {
         if (fn->len == 8 && (!memcmp(fn->name, "__init__", 8)
                 || !memcmp(fn->name, "__bool__", 8))) {
@@ -1070,7 +1068,7 @@ static bool rp_prelude_local_call(Node* e) {
         return rp_only_zero_int_factory && fn->len == 13
             && !memcmp(fn->name, "__push_back__", 13);
     }
-    return rp_only_zero_int_factory && origin->len == 4 && !memcmp(origin->name, "Dict", 4)
+    return rp_only_zero_int_factory && class_has_lang(klass, "dict")
         && klass->targ_count == 2 && klass->targs[0]->kind == TY_INT
         && klass->targs[1]->kind == TY_INT && fn->len == 11
         && !memcmp(fn->name, "__getitem__", 11);
@@ -1183,8 +1181,7 @@ static void rp_scan_store(Node* target, RpEffects* eff) {
             place = place->left_child) {
         Node* recv = place->left_child;
         if (place->kind == ND_MEMBER && recv && recv->type && recv->type->kind == TY_CLASS
-                && recv->type->klass && recv->type->klass->len == 3
-                && !memcmp(recv->type->klass->name, "DSU", 3)) {
+                && class_has_lang(recv->type->klass, "dsu")) {
             eff->changes_dsu_length = true;
         }
     }
@@ -1263,8 +1260,8 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
     case ND_MEMBER:
         if (!e->func) {
             Type* recv = e->left_child ? e->left_child->type : NULL;
-            eff->changes_dsu_length |= recv && recv->kind == TY_CLASS && recv->klass
-                && recv->klass->len == 3 && !memcmp(recv->klass->name, "DSU", 3);
+            eff->changes_dsu_length |= recv && recv->kind == TY_CLASS
+                && class_has_lang(recv->klass, "dsu");
             rp_scan_expr(e->left_child, eff);
             return;
         }
@@ -1283,7 +1280,7 @@ static void rp_scan_expr(Node* e, RpEffects* eff) {
                 return;
             }
         }
-        eff->changes_dsu_length |= e->kind != ND_FUNCALL && rp_named_method_of(e, "DSU", "__init__");
+        eff->changes_dsu_length |= e->kind != ND_FUNCALL && rp_named_method_of(e, "dsu", "__init__");
         if (rp_call_is_user(e)) {
             eff->drops_globals = true;
         }
@@ -3539,7 +3536,7 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guar
                         && rp_positive_divisor(&f, &bounds, &hi);
                 }
             } else if (rhs->kind == ND_FUNCALL && !rhs->left_child
-                    && rp_named_method_of(rhs, "DSU", "__init__") && rhs->args && !rhs->args->next) {
+                    && rp_named_method_of(rhs, "dsu", "__init__") && rhs->args && !rhs->args->next) {
                 kind = RP_DSU_COUNT;
                 have = aff_form_of_expr(rhs->args, &f);
             } else if (rhs->type->kind == TY_ARRAY) {
@@ -3676,7 +3673,7 @@ static bool rp_access_forms(Node* e, const RpEffects* guard, AffForm* len,
 static void rp_record_dsu_same(Node* call, RpFacts* facts, const RpEffects* guard) {
     Node* recv = call->left_child;
     if (guard->changes_dsu_length || guard->drops_globals
-            || !rp_named_method_of(call, "DSU", "same") || !recv
+            || !rp_named_method_of(call, "dsu", "same") || !recv
             || (recv->kind != ND_LVAR && recv->kind != ND_GVAR)) {
         return;
     }
@@ -5103,7 +5100,7 @@ static void bounds_warn_statements(Node* chain) {
     rp_facts_dispose(&facts);
 }
 
-static bool rp_zero_constructor(Node* rhs, const char* name, int arity) {
+static bool rp_zero_constructor(Node* rhs, const char* lang, int arity) {
     if (!rhs || rhs->kind != ND_FUNCALL || !rp_named_method(rhs, "__init__")
             || !rhs->func->klass || !rhs->args || rhs->args->next
             || rhs->args->kind != ND_FUNCREF || !rp_named_method(rhs->args, "zero_int")
@@ -5111,8 +5108,7 @@ static bool rp_zero_constructor(Node* rhs, const char* name, int arity) {
         return false;
     }
     Class* klass = rhs->func->klass;
-    Class* origin = klass->origin ? klass->origin : klass;
-    if (origin->len != (int)strlen(name) || memcmp(origin->name, name, origin->len)
+    if (!class_has_lang(klass, lang)
             || klass->targ_count != arity) {
         return false;
     }
@@ -5190,8 +5186,8 @@ static void rp_find_collection_inputs(Node* chain, RpCollectionInputs* inputs) {
                 }
             }
             if (inputs->ninits < RP_COLLECTION_LIMIT
-                    && (rp_empty_rows(rhs) || rp_empty_tuple_array(rhs, n->left_child->type) || rp_zero_constructor(rhs, "Deque", 1)
-                        || rp_zero_constructor(rhs, "Dict", 2))) {
+                    && (rp_empty_rows(rhs) || rp_empty_tuple_array(rhs, n->left_child->type) || rp_zero_constructor(rhs, "deque", 1)
+                        || rp_zero_constructor(rhs, "dict", 2))) {
                 inputs->inits[inputs->ninits++] = n;
             }
         } else if (n->kind == ND_BLOCK) {
@@ -5274,13 +5270,13 @@ static void rp_certify_collections(void) {
                     break;
                 }
             }
-        } else if (rp_zero_constructor(rhs, "Dict", 2)) {
+        } else if (rp_zero_constructor(rhs, "dict", 2)) {
             for (int j = 0; j < inputs.nsources; j++) {
                 if (rp_certify_collection(init, RP_DICT, &inputs.enum_sources[j], true, NULL)) {
                     break;
                 }
             }
-        } else if (rp_zero_constructor(rhs, "Deque", 1)) {
+        } else if (rp_zero_constructor(rhs, "deque", 1)) {
             bool proved = false;
             for (int j = 0; j < graphs && !proved; j++) {
                 RpCollection* graph = &rp_collections[j];

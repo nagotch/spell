@@ -136,17 +136,20 @@ def test_run(work):
     remaining = [path for path in stale if path.exists()]
     assert remaining and remaining == stale[-len(remaining):]
 
-    # Signals from the generated program are explained with a source position.
+    # Signals and debug-mode contract traps are explained with a source position.
     for source, line, status, message in [
-        ('x = args().len - 1;\nprint(5 % x);\n', 2, 136, "0 で割ったか"),
-        ('x = args().len - 1;\n\nprint(1 / x);\n', 3, 136, "0 で割ったか"),
+        ('x = args().len - 1;\nprint(5 % x);\n', 2, 1, "0 で割れません"),
+        ('x = args().len - 1;\n\nprint(1 / x);\n', 3, 1, "0 で割れません"),
         ('def f(x: int) -> int { return f(x + 1) + 1; }\nprint(f(0));\n', 1, 139, "スタックあふれ"),
     ]:
         program.write_text(source)
         for extra in ((), ("--timeout", "0")):
             result = run("main.sp", *extra)
             assert result.returncode == status and message in result.stderr, result
-            assert f"main.sp:{line} の付近で発生しました" in result.stderr, result
+            if status == 1:
+                assert f"main.sp: {line}行目" in result.stderr, result
+            else:
+                assert f"main.sp:{line} の付近で発生しました" in result.stderr, result
     program.write_text('exit(136);\n')
     result = run("main.sp")
     assert (result.returncode, result.stderr) == (136, ""), result
@@ -252,7 +255,7 @@ def test_stdin(work):
     program.write_text('s = read_token();\nprint(\n    s[0]\n);\n')
     for command in (compile_mode("--debug"), [SPELL, "main.sp"]):
         result = run(command, b"")
-        assert result.returncode == 1 and b"prelude.sp: 52" in result.stderr, result
+        assert result.returncode == 1 and b"prelude.sp: 53" in result.stderr, result
         assert "呼び出し元: main.sp: 3行目" in result.stderr.decode(), result
 
     program.write_text('print(\n    read_ints(2)\n);\n')
