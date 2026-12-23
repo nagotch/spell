@@ -358,5 +358,11 @@ static void desugar_node(Node* node) {
 void desugar(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
         desugar_node(fn->body);
+        desugar_node(fn->guard);
+        if (fn->klass) {
+            for (Field* f = fn->klass->fields; f; f = f->next) {
+                desugar_node(f->guard);
+            }
+        }
     }
 }

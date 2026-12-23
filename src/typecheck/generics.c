@@ -87,11 +87,6 @@ static bool eval_tparam_cond(Node* n, Class* tmpl, Type* targs[], long* out, boo
         *out = !l;
         return ok;
     }
-    if (n->kind == ND_SIGN_SUGAR) {
-        bool ok = eval_tparam_cond(n->right_child, tmpl, targs, &r, uses);
-        *out = n->unary_plus ? r : (long)(0UL - (unsigned long)r);
-        return ok;
-    }
     if (n->kind != ND_BINOP || !tparam_cond_op(n->op.binop)
             || !eval_tparam_cond(n->left_child, tmpl, targs, &l, uses)
             || !eval_tparam_cond(n->right_child, tmpl, targs, &r, uses)) {
