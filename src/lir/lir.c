@@ -214,14 +214,13 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     int* bb_start = calloc((size_t)(max_bb + 1), sizeof(int));
     int* bb_end = calloc((size_t)(max_bb + 1), sizeof(int));
     int* def_reuse = calloc((size_t)nv, sizeof(int));
-    int* def_cnt = calloc((size_t)nv, sizeof(int));
     bool* is_const = calloc((size_t)nv, sizeof(bool));
     long* const_val = calloc((size_t)nv, sizeof(long));
-    int* c_def_cnt = calloc((size_t)nv, sizeof(int));
+    int* def_cnt = calloc((size_t)nv, sizeof(int));
     int* c_use_cnt = calloc((size_t)nv, sizeof(int));
     int* c_fold_cnt = calloc((size_t)nv, sizeof(int));
     bool* folded_const = calloc((size_t)nv, sizeof(bool));
-    lir_compute_const_folds(fn, nv, is_const, const_val, c_def_cnt, c_use_cnt, c_fold_cnt);
+    lir_compute_const_folds(fn, nv, is_const, const_val, def_cnt, c_use_cnt, c_fold_cnt);
     for (int v = 0; v < nv; v++) {
         if (is_const[v] && c_use_cnt[v] > 0 && c_use_cnt[v] == c_fold_cnt[v]) {
             folded_const[v] = true;
@@ -229,7 +228,6 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     }
     free(is_const);
     free(const_val);
-    free(c_def_cnt);
     free(c_use_cnt);
     free(c_fold_cnt);
     for (int i = 0; i < nv; i++) def_reuse[i] = -1;
@@ -241,7 +239,6 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
         bb_start[bb->id] = pos;
         for (LirInst* i = bb->first; i; i = i->next) {
             if (i->dst_vreg >= 0 && i->dst_vreg < nv) {
-                def_cnt[i->dst_vreg]++;
                 if (def_cnt[i->dst_vreg] == 1 && i->src_vreg >= 0 && i->src_vreg < nv &&
                     !folded_const[i->src_vreg] &&
                     (i->op == LIR_COPY_VREG || i->op == LIR_UNARY ||
@@ -1070,7 +1067,12 @@ static LirInst* emit_lir_const_imm(FILE* out, const RegAllocResult* ra,
     if (dr != REG_NONE) {
         emit_lir_load_imm_reg(out, dr, val);
     } else if (vreg_valid(ra, i->dst_vreg)) {
-        fprintf(out, "mov qword ptr [rbp-%d], %ld\n", ra->vreg_spill[i->dst_vreg], val);
+        if (lir_fits_imm32(val)) {
+            fprintf(out, "mov qword ptr [rbp-%d], %ld\n", ra->vreg_spill[i->dst_vreg], val);
+        } else {
+            fprintf(out, "mov rax, %ld\n", val);
+            fprintf(out, "mov [rbp-%d], rax\n", ra->vreg_spill[i->dst_vreg]);
+        }
     }
     return i;
 }
@@ -1251,17 +1253,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         break;
                     }
                     int dr = (i->dst_vreg >= 0) ? ra->vreg_reg[i->dst_vreg] : REG_NONE;
-                    if (dr != REG_NONE) {
-                        emit_lir_load_imm_reg(out, dr, i->imm);
-                    } else if (i->dst_vreg >= 0) {
-                        if (lir_fits_imm32(i->imm)) {
-                            fprintf(out, "mov qword ptr [rbp-%d], %ld\n",
-                                    ra->vreg_spill[i->dst_vreg], i->imm);
-                        } else {
-                            fprintf(out, "mov rax, %ld\n", i->imm);
-                            fprintf(out, "mov [rbp-%d], rax\n", ra->vreg_spill[i->dst_vreg]);
-                        }
-                    }
+                    emit_lir_const_imm(out, ra, need_frame, i, dr, i->imm, false);
                     break;
                 }
                 case LIR_COPY_VREG: {
@@ -1518,8 +1510,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         }
                     } else if (op == OP_EQ || op == OP_NE || op == OP_LT || op == OP_LE) {
                         bool test_zero_lt = (op == OP_LT && rhs_imm && rval == 0 && sr1 != REG_NONE);
-                        if (((op == OP_EQ || op == OP_NE) && rhs_imm && rval == 0 && sr1 != REG_NONE) ||
-                            test_zero_lt) {
+                        if (rhs_imm && rval == 0 && sr1 != REG_NONE) {
                             fprintf(out, "test %s, %s\n", reg_names64[sr1], reg_names64[sr1]);
                         } else if (sr1 == REG_NONE && rhs_imm && vreg_valid(ra, lv)) {
                             fprintf(out, "cmp qword ptr [rbp-%d], %ld\n", ra->vreg_spill[lv], rval);
