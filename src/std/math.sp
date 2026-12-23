@@ -317,7 +317,7 @@ value class frac {
         # 0 の負数でも符号が消えないように）
         d = self._den;
         a = self._num / d;
-        rem = self._num % d;
+        rem = self._num -% a *% d;
         if rem == 0 {
             # 割り切れるので値は整数 a そのもの。絶対値への符号
             # 反転を経由しない（a が int 最小値だと -a が回り込み、
