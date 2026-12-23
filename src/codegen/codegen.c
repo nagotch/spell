@@ -2148,11 +2148,17 @@ static void gen_array(Node* node) {
     printf("mov rcx, %d\n", node->array_len);
     emit_array_header_init("rax", "rcx", "rcx");
     printf("add rax, %d\n", layout_array_header_bytes());
-    // 要素の評価の間、先頭ポインタをスタックに退避しておく
-    emit_push("rax");
-    bool rcx_valid = false;
+    // 要素の評価の間、先頭ポインタを退避しておく。全要素が単純なら push/pop を省く
     bool elem_is_tuple = (node->type && node->type->elem && cg_tuple_eligible(node->type->elem));
     bool elem_is_float = (node->type && node->type->elem && node->type->elem->kind == TY_FLOAT);
+    bool all_simple = (!elem_is_tuple && !elem_is_float && node->body && cg_all_simple_elems(node->body, false));
+    bool rcx_valid = false;
+    if (all_simple) {
+        printf("mov rcx, rax\n");
+        rcx_valid = true;
+    } else {
+        emit_push("rax");
+    }
     Node* tail = node->body;
     for (int i = 0; tail; i++) {
         long imm = 0;
@@ -2218,6 +2224,9 @@ static void gen_array(Node* node) {
         tail = tail->next;
     }
     // 退避した先頭ポインタがそのまま結果になる
+    if (all_simple) {
+        emit_push("rcx");
+    }
 }
 
 static void gen_index(Node* node) {
