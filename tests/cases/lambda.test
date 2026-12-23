@@ -641,7 +641,7 @@ act: Act<int, int> = Act(0, (a, b) => a + b, (a, b) => a + b)
 lseg = LazySegTree([3, 1, 4, 1, 5], 0, (a, b) => a + b, act)
 lseg.apply(1, 4, 10)
 << lseg.all_prod()
-d: Dict<str, [int]> = Dict(() => [])
+d: Dict<str, [int]> = Dict()
 d["a"].append(7)
 << d["a"][0]
 

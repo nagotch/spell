@@ -1,7 +1,7 @@
 === s282-1
 # 括弧なしの sum / min / max は括弧ありと同じ呼び出しになる
 --- run noeol
-def main() { a: [int] = []; b = [5, 2, 9]; d: Dict<int, [int]> = Dict(() -> [int] => []); e = ["b", "a"]; if a.sum != 0 or a.filter(_ > 0).sum != 0 or [x for x in a].sum != 0 or d[0].sum != 0 { return 1; } d[0] <- 4; d[0] <- 3; if b.sum != 16 or b.min != 2 or b.max != 9 or d[0].sum != 7 or d[0].max != 4 or e.sum != "ba" or e.min != "a" or [x * 2 for x in b].max != 18 { return 2; } return 0; }
+def main() { a: [int] = []; b = [5, 2, 9]; d: Dict<int, [int]> = Dict(); e = ["b", "a"]; if a.sum != 0 or a.filter(_ > 0).sum != 0 or [x for x in a].sum != 0 or d[0].sum != 0 { return 1; } d[0] <- 4; d[0] <- 3; if b.sum != 16 or b.min != 2 or b.max != 9 or d[0].sum != 7 or d[0].max != 4 or e.sum != "ba" or e.min != "a" or [x * 2 for x in b].max != 18 { return 2; } return 0; }
 --- exit 0
 
 === s278-1

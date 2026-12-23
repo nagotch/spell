@@ -193,7 +193,7 @@ def main() { edges = [(3, 1), (1, 2), (1, 1), (2, 0)]; edges.sort(); print(edges
 
 === s157-18
 --- run
-def main() { d: Dict<(int, int), str> = Dict(zero_str); d[(1, 2)] = "a"; d[(1, 2)] = "b"; d[(2, 1)] = "c"; print(d[(1, 2)]); print(d[(2, 1)]); print(d.len); return 0; }
+def main() { d: Dict<(int, int), str> = Dict(); d[(1, 2)] = "a"; d[(1, 2)] = "b"; d[(2, 1)] = "c"; print(d[(1, 2)]); print(d[(2, 1)]); print(d.len); return 0; }
 --- out
 b
 c

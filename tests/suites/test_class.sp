@@ -354,15 +354,15 @@ def t032() {
 
 def t033() {
     # 辞書: 文字列キーで単語を数える（未存在キーは 0 で生える）
-    cnt: Dict<str, int> = Dict(zero_int);
+    cnt: Dict<str, int> = Dict();
     words = ["a", "b", "a", "c", "b", "a"];
     for w in words { cnt[w]++; }
     return cnt["a"] * 100 + cnt["b"] * 10 + cnt["c"] + cnt.len;
 }
 
 def t034() {
-    # 辞書: int キー、生やす読み取りと上書き
-    d: Dict<int, int> = Dict(zero_int);
+    # 辞書: int キー、登録しない読み取りと上書き
+    d: Dict<int, int> = Dict();
     d[5]++;
     d[5]++;
     d[9] = 10;
@@ -381,7 +381,7 @@ class Pt {
 
 def t035() {
     # 辞書: __hash__/__eq__ を定義した自作クラスがキーになる
-    d: Dict<Pt, int> = Dict(zero_int);
+    d: Dict<Pt, int> = Dict();
     d[Pt(1, 2)] = 5;
     d[Pt(1, 2)] = d[Pt(1, 2)] + 1;
     d[Pt(3, 4)]++;
@@ -389,8 +389,8 @@ def t035() {
 }
 
 def t036() {
-    # 辞書: ファクトリ既定値（キーごとに新しい配列が生える）
-    g: Dict<str, [int]> = Dict(() -> [int] => []);
+    # 辞書: ファクトリ既定値（読むたびに新しい配列を返し、登録しない）
+    g: Dict<str, [int]> = Dict();
     g["x"] = g["x"] + [7];
     g["x"] = g["x"] + [8];
     gy = g["y"];
@@ -399,7 +399,7 @@ def t036() {
 
 def t037() {
     # 辞書: 挿入順イテレーション（上書きしても位置は変わらない）と keys()
-    d: Dict<int, str> = Dict(zero_str);
+    d: Dict<int, str> = Dict();
     d[3] = "c";
     d[1] = "a";
     d[2] = "b";
@@ -415,21 +415,21 @@ def t037() {
 
 def t038() {
     # 辞書: has / len と zero_bool / zero_str の既定値
-    d: Dict<str, bool> = Dict(zero_bool);
+    d: Dict<str, bool> = Dict();
     a = 0;
     if (d.has("x")) { a = 100; }
     b = d["x"];
     if (b) { a = a + 100; }
     d["x"] = 1 == 1;
     if (d.has("x")) { a = a + 1; }
-    e: Dict<int, str> = Dict(zero_str);
+    e: Dict<int, str> = Dict();
     sv = e[42];
     return a * 100 + d.len * 10 + sv.len;
 }
 
 def t039() {
     # 辞書: 大量挿入でリハッシュを繰り返したあとの全件検証
-    d: Dict<int, int> = Dict(zero_int);
+    d: Dict<int, int> = Dict();
     i = 0;
     while (i < 5000) { d[i] = i * 3; i = i + 1; }
     s = 0;
@@ -442,10 +442,10 @@ def t039() {
 
 def t040() {
     # 辞書: bool キーと、値で等しい配列キー
-    d: Dict<bool, int> = Dict(zero_int);
+    d: Dict<bool, int> = Dict();
     d[1 == 1] = 3;
     d[1 == 0] = 4;
-    a: Dict<[int], int> = Dict(zero_int);
+    a: Dict<[int], int> = Dict();
     a[[1, 2]] = 5;
     a[[1, 2]] = a[[1, 2]] + 1;
     a[[3]] = 7;
@@ -891,7 +891,7 @@ def t072() {
 
 def t073() {
     # Pos2 の等価性と Dict のキーとしての読み書き
-    d: Dict<Pos2, int> = Dict(zero_int);
+    d: Dict<Pos2, int> = Dict();
     d[{1, 2}] = 5;
     d[{1, 2}] = d[{1, 2}] + 3;
     r = d[{1, 2}] * 10;
@@ -993,7 +993,7 @@ class OvPair<T, U> {
 }
 def t085() { p: OvPair<int, str> = OvPair(); return p.go(1, "a"); }
 def t086() { g = Grid96(); src = [[1, 2], [3, 4]]; g.rows = src; src[0][0] = 99; g.rows[1][1] = 44; return g.rows[0][0] * 1000 + src[1][1] * 10 + g.rows[1][1]; }
-def t087() { d: Dict<str, [int]> = Dict(zero_array); v = [10, 20]; d["k"] = v; v[0] = 99; got = d["k"]; got[1] = 88; return d["k"][0] * 100 + d["k"][1] * 10 + got[0]; }
+def t087() { d: Dict<str, [int]> = Dict(); v = [10, 20]; d["k"] = v; v[0] = 99; got = d["k"]; got[1] = 88; return d["k"][0] * 100 + d["k"][1] * 10 + got[0]; }
 
 # フィールドで辿れる配列も借用できる
 class Bag98 {
@@ -1332,7 +1332,7 @@ def t100() {
 
 # Dict の要素へのメソッド呼び出し（d[k].append(v) が届く）
 def t101() {
-    d: Dict<str, [int]> = Dict(zero_array);
+    d: Dict<str, [int]> = Dict();
     d["a"] = [1];
     n = d["a"].append(2);
     i = 0;
@@ -1340,7 +1340,7 @@ def t101() {
     return n * 100000 + d["a"].len * 1000 + d["a"].sum();
 }
 def t102() {
-    d: Dict<str, [int]> = Dict(zero_array);
+    d: Dict<str, [int]> = Dict();
     d["new"].append(42);
     r = d["new"].len * 100 + d["new"][0];
     if (d.has("new")) { r = r + 10000; }
@@ -1349,13 +1349,13 @@ def t102() {
 kcell108 = [0];
 def nextk108() -> str { rw kcell108; kcell108[0] = kcell108[0] + 1; return "k"; }
 def t103() {
-    d: Dict<str, [int]> = Dict(zero_array);
+    d: Dict<str, [int]> = Dict();
     d[nextk108()].append(7);
     return kcell108[0] * 100 + d["k"][0];
 }
 def t104() {
     xs = [3, 1, 3, 2, 1, 3];
-    pos: Dict<int, [int]> = Dict(zero_array);
+    pos: Dict<int, [int]> = Dict();
     j = 0;
     for x in xs {
         pos[x].append(j);
@@ -1364,7 +1364,7 @@ def t104() {
     return pos[3].len * 10000 + pos[3][2] * 100 + pos[1].len * 10 + pos[2].len;
 }
 def t105() {
-    d: Dict<str, [int]> = Dict(zero_array);
+    d: Dict<str, [int]> = Dict();
     d["a"] = [3, 1, 2];
     d["a"].sort();
     c = d["a"];
@@ -1372,7 +1372,7 @@ def t105() {
     return d["a"].sum() * 1000 + d["a"][0] * 100 + c.len * 10 + d["a"].len;
 }
 def t106() {
-    d: Dict<str, inf> = Dict(zero_inf);
+    d: Dict<str, inf> = Dict();
     r = 0;
     if (d["x"] == 0) { r = r + 1; }
     d["x"] = INF;
@@ -2519,7 +2519,7 @@ class B126 {
 def t159() {
     # Dict スロットの上書きで追い出される旧値が落ちる。
     # 漏れ自体は tests/cases/memory.test が ulimit-v の上限付きで見る
-    d = Dict<str, [int]>(() -> [int] => []);
+    d = Dict<str, [int]>();
     i@100:
         d["k"] = [i; 3];
     return d["k"].len * 1000 + d["k"][0] + d["k"][2];
@@ -2539,7 +2539,7 @@ def t161() {
     b.f = [1, 2, 3];
     i@50:
         b.f = b.f;
-    d = Dict<str, [int]>(() -> [int] => []);
+    d = Dict<str, [int]>();
     d["k"] = [4, 5];
     i@50:
         d["k"] = d["k"];
@@ -2571,7 +2571,7 @@ def t162() {
 def t163() {
     # 一時配列（getitem のコピー）からの要素束縛で一時値が
     # 落ちる（126a の hoist 切り分け）
-    d = Dict<str, [Pos2]>(() -> [Pos2] => []);
+    d = Dict<str, [Pos2]>();
     i@100:
         d["k"].append({i, i * 2});
     s = 0;
@@ -2615,7 +2615,7 @@ def t164() {
 def t165() {
     # 値セマンティクスの不変条件: 読み出したコピーを書き換
     # えても格納値は変わらない。融合 append の後も同じ
-    d = Dict<str, [int]>(() -> [int] => []);
+    d = Dict<str, [int]>();
     j@5:
         d["k"].append(j);
     x = d["k"];
@@ -2627,7 +2627,7 @@ def t165() {
 def t166() {
     # イテレータの捕捉: 要素の __iter__ は従来形（コピーの
     # 上）で得るため、後の append は反復に見えない
-    d = Dict<str, [int]>(() -> [int] => []);
+    d = Dict<str, [int]>();
     j@3:
         d["k"].append(j + 1);
     it = d["k"].__iter__();
@@ -2639,7 +2639,7 @@ def t166() {
     return s * 100 + d["k"].len;
 }
 
-g126 = Dict<str, [int]>(() -> [int] => []);
+g126 = Dict<str, [int]>();
 
 def f126_side() -> int {
     g126["k"].append(1);
@@ -2665,7 +2665,7 @@ def t168() {
 }
 
 def f126_inner() -> Dict<str, [int]> {
-    return Dict<str, [int]>(() -> [int] => []);
+    return Dict<str, [int]>();
 }
 
 def t169() {
@@ -2727,7 +2727,7 @@ def t171() {
 
 def t172() {
     # [char] 値への融合 append（要素サイズ1バイトの形）
-    d = Dict<str, [char]>(() -> [char] => []);
+    d = Dict<str, [char]>();
     d["k"].append(97);
     d["k"].append(98);
     return d["k"].len * 100 + d["k"][0];
@@ -2745,7 +2745,7 @@ def t173() {
 def t174() {
     # 融合の引数が配列リテラルの中の構築（自明な __init__）
     # でも効き、値が正しい
-    d = Dict<str, [Pos2]>(() -> [Pos2] => []);
+    d = Dict<str, [Pos2]>();
     i@50:
         d["k"].append({i, i + 1});
     return d["k"].len * 1000 + d["k"][49].x + d["k"][49].y;
@@ -2799,7 +2799,7 @@ def t175() {
     if (frac(3, 2).__str__() == "3/2" && frac(4, 2).__str__() == "2"
             && frac(-1, 2).__str__() == "-1/2"
             && frac(0, 7).__str__() == "0") { r = r + 2097152; }
-    d: Dict<frac, int> = Dict(zero_int);
+    d: Dict<frac, int> = Dict();
     d[frac(1, 2)] = 5;
     if (d[frac(2, 4)] == 5 && d[frac(1, 3)] == 0) { r = r + 4194304; }
     if (frac(1, 1000000007) > frac(1, 1000000009)
@@ -2853,8 +2853,8 @@ def main() {
         (t016, 1243), (t017, 42), (t018, 42), (t019, 60), (t020, 20),
         (t021, 9), (t022, 4), (t023, 6), (t024, 1), (t025, 44),
         (t026, 37), (t027, 25), (t028, 7), (t029, 4), (t030, 6),
-        (t031, 42), (t032, 44), (t033, 324), (t034, 1303), (t035, 612),
-        (t036, 280), (t037, 3123), (t038, 110), (t039, 500), (t040, 26342),
+        (t031, 42), (t032, 44), (t033, 324), (t034, 1302), (t035, 612),
+        (t036, 279), (t037, 3123), (t038, 110), (t039, 500), (t040, 26342),
         (t041, 7), (t042, 3)
     ];
     # 番号 43〜47 は欠番

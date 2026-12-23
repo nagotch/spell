@@ -155,7 +155,7 @@ def main() {
     >> h, w
     >>> s[h]
     dirs = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}]
-    dist: Dict<Pos2, int> = Dict(zero_int)
+    dist: Dict<Pos2, int> = Dict()
     q = Deque(Pos2)
     start = {0, 0}
     goal = {w - 1, h - 1}

@@ -1201,6 +1201,10 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             // 要素の根は退避しない。中の一時値は通常どおり扱う
             hoist_chain(&e->body, th, true, always);
             break;
+        case ND_ENUM_MAKE:
+            // ペイロードは列挙の値へ格納される（所有が移る）
+            hoist_chain(&e->args, th, true, always);
+            break;
         case ND_TUPLE:
             for (Node** arg = &e->args; *arg; arg = &(*arg)->next) {
                 Node* next = (*arg)->next;

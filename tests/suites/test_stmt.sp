@@ -702,7 +702,7 @@ g162 = Hold162([1, 2, 3])
 def grow162() -> int { i = 0; while (i < 50) { g162.arr.append(i); i += 1; } return 9; }
 def t162() { g162.arr[0] = grow162(); return g162.arr.len * 100 + g162.arr[0]; }
 def idx163() -> int { return 1; }
-def t163() { a = [10, 20, 30]; a[idx163()] += 5; a[0] += a[1]; d = Dict<str, int>(zero_int); d["k"] += 7; d["k"] += 1; s = [1, 2, 3]; s[2] *= 10; return a[1] * 100000 + a[0] * 1000 + d["k"] * 100 + s[2]; }
+def t163() { a = [10, 20, 30]; a[idx163()] += 5; a[0] += a[1]; d = Dict<str, int>(); d["k"] += 7; d["k"] += 1; s = [1, 2, 3]; s[2] *= 10; return a[1] * 100000 + a[0] * 1000 + d["k"] * 100 + s[2]; }
 g164 = [[1], [2], [3]]
 def f164() -> [int] { rw g164; g164[0] = [7]; return [9, 9]; }
 def t164() { rw g164; i = 0; while (i < 20) { g164[0] = f164(); i += 1; } return g164[0][0] * 100 + g164[0].len * 10 + g164.len; }
@@ -741,8 +741,8 @@ def t169() { g169.inner.f += rep169(); return g169.inner.f; }
 g170 = [[0, 0], [0, 0]]
 def rep170() -> int { rw g170; g170[0] = [9, 9]; return 5; }
 def t170() { pos = {0, 1}; g170[pos] += rep170(); return g170[0][0] * 10 + g170[0][1]; }
-d171 = Dict<str, int>(zero_int)
-e171 = Dict<str, int>(zero_int)
+d171 = Dict<str, int>()
+e171 = Dict<str, int>()
 def ow171() -> int { d171["k"] = 100; d171["new"] = 1; return 5; }
 def grow171() -> int { i = 0; while (i < 200) { e171[f"k{i}"] = i; i += 1; } e171["k"] = 100; return 5; }
 def t171() { d171["k"] = 10; d171["k"] += ow171(); e171["k"] = 10; e171["k"] += grow171(); return d171["k"] * 1000 + e171["k"] * 10 + e171["k7"]; }

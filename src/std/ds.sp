@@ -331,7 +331,7 @@ class DSU {
     # 全グループを返す。要素を 0..n-1 の順に走査して、最初に現れた
     # 根の順にグループを並べ、各グループの中は要素の昇順になる
     def groups(self) -> [[int]] {
-        d: Dict<int, [int]> = Dict(zero_array);
+        d: Dict<int, [int]> = Dict();
         i = 0;
         while i < self._n {
             d[self.find(i)].append(i);

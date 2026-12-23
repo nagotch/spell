@@ -272,25 +272,25 @@ print(dp[0] * 10000 + dp[1] * 100 + dp[2]);
 
 === s118-1
 --- compile noeol
-d: Dict<int, int> = Dict(zero_int); d[1]++; d[2] += 3;
+d: Dict<int, int> = Dict(); d[1]++; d[2] += 3;
 --- asm-has
 __probe_update__
 
 === s118-2
 --- compile noeol
-d: Dict<int, int> = Dict(zero_int); x = 3; d[1] += x * 2;
+d: Dict<int, int> = Dict(); x = 3; d[1] += x * 2;
 --- asm-has
 __probe_update__
 
 === s118-3
 --- compile noeol
-def f(v: int) -> int { return v; } d: Dict<int, int> = Dict(zero_int); d[1] += f(2);
+def f(v: int) -> int { return v; } d: Dict<int, int> = Dict(); d[1] += f(2);
 --- asm-lacks
 __probe_update__
 
 === s118-4
 --- compile noeol
-d: Dict<int, int> = Dict(zero_int); d[1] += d[2];
+d: Dict<int, int> = Dict(); d[1] += d[2];
 --- asm-lacks
 __probe_update__
 
@@ -298,49 +298,49 @@ __probe_update__
 --- compile noeol
 def zd() -> Dict<int, int> { return Dict(zero_int); } d: Dict<int, Dict<int, int>> = Dict(zd); d[1][2]++;
 --- asm-lacks
-__probe_update__
+__set_entry__
 
 === s119-1
 --- compile noeol
-d: Dict<Pos2, int> = Dict(zero_int); print(d[{1, 2}]);
+d: Dict<Pos2, int> = Dict(); print(d[{1, 2}]);
 --- asm-has
-__probe_view__
+__entry__
 
 === s119-2
 --- compile noeol
-d: Dict<Pos2, int> = Dict(zero_int); d[{1, 2}]++;
+d: Dict<Pos2, int> = Dict(); d[{1, 2}]++;
 --- asm-has
-__probe_view__
+__entry__
 
 === s119-3
 --- compile noeol
-d: Dict<Pos3, int> = Dict(zero_int); print(d[{1, 2, 3}]);
+d: Dict<Pos3, int> = Dict(); print(d[{1, 2, 3}]);
 --- asm-has
-__probe_view__
+__entry__
 
 === s119-4
 --- compile noeol
-d: Dict<Pos2, int> = Dict(zero_int); k = {1, 2}; print(d[k]);
+d: Dict<Pos2, int> = Dict(); k = {1, 2}; print(d[k]);
 --- asm-lacks
-__probe_view__
+__entry__
 
 === s119-5
 --- compile noeol
-d: Dict<str, int> = Dict(zero_int); print(d["a"]);
+d: Dict<str, int> = Dict(); print(d["a"]);
 --- asm-lacks
-__probe_view__
+__entry__
 
 === s119-6
 --- compile noeol
-class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return self.a * 3; } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(zero_int); print(d[K(5)]);
+class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return self.a * 3; } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
 --- asm-has
-__probe_view__
+__entry__
 
 === s119-7
 --- compile noeol
-def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return h(self.a); } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(zero_int); print(d[K(5)]);
+def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return h(self.a); } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
 --- asm-lacks
-__probe_view__
+__entry__
 
 === s217-3
 # 未到達の関数が参照しても、標準の初期化・領域や
@@ -442,7 +442,7 @@ def main() { base = 40; f = (v: int) -> int => v + base; print(f(2)); return 0; 
 
 === s217-15
 --- run
-def main() { d: Dict<str, int> = Dict(zero_int); d["a"] = 40; d["b"] = 2; s = 0; for k in d.keys() { s = s + d[k]; } print(s); return 0; }
+def main() { d: Dict<str, int> = Dict(); d["a"] = 40; d["b"] = 2; s = 0; for k in d.keys() { s = s + d[k]; } print(s); return 0; }
 --- out
 42
 
@@ -515,7 +515,7 @@ __probe_update__
 # append 融合だけを反映するようにしてある（read-through の
 # 融合も __probe_update__ を使うため）
 --- run noeol
-g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [1]; return 2; } def main() { g["k"] = [0]; g["k"].append(f()); x = g["k"]; print(x.len); print(x[0]); print(x[1]); return 0; }
+g = Dict<str, [int]>(); def f() -> int { g["k"] = [1]; return 2; } def main() { g["k"] = [0]; g["k"].append(f()); x = g["k"]; print(x.len); print(x[0]); print(x[1]); return 0; }
 --- asm-lacks
 __probe_update__
 --- out
@@ -526,7 +526,7 @@ __probe_update__
 === s126-11
 # 融合を止めても同じ出力になる
 --- run noeol
-g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [1]; return 2; } def main() { g["k"] = [0]; g["k"].append(f()); x = g["k"]; print(x.len); print(x[0]); print(x[1]); return 0; }
+g = Dict<str, [int]>(); def f() -> int { g["k"] = [1]; return 2; } def main() { g["k"] = [0]; g["k"].append(f()); x = g["k"]; print(x.len); print(x[0]); print(x[1]); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
 --- asm-lacks
@@ -542,7 +542,7 @@ __probe_update__
 def main() { d = Dict<str, [int]>(() -> [int] => [7]); print(d["a"].len); print(d["a"][0]); d["a"] = [10, 20, 30]; print(d["a"].len); print(d["a"][0]); print(d["a"][2]); print(d["a"].len()); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- asm-has
-__probe_update__
+__probe_read__
 --- out
 1
 7
@@ -558,7 +558,7 @@ def main() { d = Dict<str, [int]>(() -> [int] => [7]); print(d["a"].len); print(
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
 --- asm-lacks
-__probe_update__
+__probe_read__
 --- out
 1
 7
@@ -568,20 +568,18 @@ __probe_update__
 3
 
 === s127-3
-# ミス時の工場と挿入は融合でも従来と同じだけ観測できる（工場の
-# 回数は insert_entry の埋め草呼び出し込みで従来と一致する。
-# この並びでは値の生成＋埋め草で2回）
+# ミス時は融合でも工場が読みのたびに1回呼ばれ、キーは登録しない
 --- run noeol
 cnt = [0]; def mk() -> [int] { rw cnt; cnt[0] = cnt[0] + 1; return [42]; } def main() { d = Dict<str, [int]>(mk); print(d["x"].len); print(d["x"][0]); print(d["x"].len); print(cnt[0]); print(d.len); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- asm-has
-__probe_update__
+__probe_read__
 --- out
 1
 42
 1
-2
-1
+3
+0
 
 === s127-4
 # 融合を止めても同じ出力になる
@@ -590,21 +588,21 @@ cnt = [0]; def mk() -> [int] { rw cnt; cnt[0] = cnt[0] + 1; return [42]; } def m
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
 --- asm-lacks
-__probe_update__
+__probe_read__
 --- out
 1
 42
 1
-2
-1
+3
+0
 
 === s127-5
 # クラス要素の読み（格納実体とコピーで同じ参照が返る）
 --- run noeol
-def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); d["k"] = [{1, 2}, {3, 4}]; p = d["k"][1]; print(p.x); print(p.y); print(d["k"][0].x); return 0; }
+def main() { d = Dict<str, [Pos2]>(); d["k"] = [{1, 2}, {3, 4}]; p = d["k"][1]; print(p.x); print(p.y); print(d["k"][0].x); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- asm-has
-__probe_update__
+__probe_read__
 --- out
 3
 4
@@ -613,11 +611,11 @@ __probe_update__
 === s127-6
 # 融合を止めても同じ出力になる
 --- run noeol
-def main() { d = Dict<str, [Pos2]>(() -> [Pos2] => []); d["k"] = [{1, 2}, {3, 4}]; p = d["k"][1]; print(p.x); print(p.y); print(d["k"][0].x); return 0; }
+def main() { d = Dict<str, [Pos2]>(); d["k"] = [{1, 2}, {3, 4}]; p = d["k"][1]; print(p.x); print(p.y); print(d["k"][0].x); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
 --- asm-lacks
-__probe_update__
+__probe_read__
 --- out
 3
 4
@@ -626,10 +624,10 @@ __probe_update__
 === s127-7
 # ループ内での繰り返し読み（BFS の tp[t][i] の形）
 --- run noeol
-def main() { d = Dict<str, [int]>(() -> [int] => []); d["k"] = [5, 6, 7, 8]; s = 0; i@d["k"].len: s += d["k"][i]; print(s); print(d["k"].len); return 0; }
+def main() { d = Dict<str, [int]>(); d["k"] = [5, 6, 7, 8]; s = 0; i@d["k"].len: s += d["k"][i]; print(s); print(d["k"].len); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- asm-has
-__probe_update__
+__probe_read__
 --- out
 26
 4
@@ -637,11 +635,11 @@ __probe_update__
 === s127-8
 # 融合を止めても同じ出力になる
 --- run noeol
-def main() { d = Dict<str, [int]>(() -> [int] => []); d["k"] = [5, 6, 7, 8]; s = 0; i@d["k"].len: s += d["k"][i]; print(s); print(d["k"].len); return 0; }
+def main() { d = Dict<str, [int]>(); d["k"] = [5, 6, 7, 8]; s = 0; i@d["k"].len: s += d["k"][i]; print(s); print(d["k"].len); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
 --- asm-lacks
-__probe_update__
+__probe_read__
 --- out
 26
 4
@@ -652,7 +650,7 @@ __probe_update__
 # 読むため 1、ゲートなしで融合すると付け替え後の [9, 9, 9]
 # から読んで 9 になる
 --- run noeol
-g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [9, 9, 9]; return 0; } def main() { g["k"] = [1, 2, 3]; print(g["k"][f()]); print(g["k"][0]); return 0; }
+g = Dict<str, [int]>(); def f() -> int { g["k"] = [9, 9, 9]; return 0; } def main() { g["k"] = [1, 2, 3]; print(g["k"][f()]); print(g["k"][0]); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- out
 1
@@ -661,11 +659,11 @@ g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [9, 9, 9]; re
 === s127-10
 # 融合を止めても同じ出力になる
 --- run noeol
-g = Dict<str, [int]>(() -> [int] => []); def f() -> int { g["k"] = [9, 9, 9]; return 0; } def main() { g["k"] = [1, 2, 3]; print(g["k"][f()]); print(g["k"][0]); return 0; }
+g = Dict<str, [int]>(); def f() -> int { g["k"] = [9, 9, 9]; return 0; } def main() { g["k"] = [1, 2, 3]; print(g["k"][f()]); print(g["k"][0]); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
 --- asm-lacks
-__probe_update__
+__probe_read__
 --- out
 1
 9
@@ -673,7 +671,7 @@ __probe_update__
 === s127-11
 # 要素型が配列なら従来形へ落ちる（格納実体への別名になるため）
 --- run noeol
-def main() { d = Dict<str, [[int]]>(() -> [[int]] => []); d["k"] = [[1, 2], [3]]; x = d["k"][0]; print(x.len); print(x[1]); print(d["k"].len); return 0; }
+def main() { d = Dict<str, [[int]]>(); d["k"] = [[1, 2], [3]]; x = d["k"][0]; print(x.len); print(x[1]); print(d["k"].len); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- out
 2
@@ -683,18 +681,19 @@ def main() { d = Dict<str, [[int]]>(() -> [[int]] => []); d["k"] = [[1, 2], [3]]
 === s127-12
 # 融合を止めても同じ出力になる
 --- run noeol
-def main() { d = Dict<str, [[int]]>(() -> [[int]] => []); d["k"] = [[1, 2], [3]]; x = d["k"][0]; print(x.len); print(x[1]); print(d["k"].len); return 0; }
+def main() { d = Dict<str, [[int]]>(); d["k"] = [[1, 2], [3]]; x = d["k"][0]; print(x.len); print(x[1]); print(d["k"].len); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
 --- asm-lacks
-__probe_update__
+__probe_read__
 --- out
 2
 2
 2
 
 === s127-13
-# 入れ子の要素格納は辞書の中の配列へ届き、読みは融合する
+# 格納対象は融合しない: 入れ子の要素格納はキーを登録して
+# 格納実体へ書き込み、読みだけが融合する
 --- run noeol
 def main() { d = Dict<str, [int]>(() -> [int] => [5, 6]); d["k"][0] = 99; print(d["k"][0]); print(d["k"][1]); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
@@ -708,6 +707,8 @@ def main() { d = Dict<str, [int]>(() -> [int] => [5, 6]); d["k"][0] = 99; print(
 def main() { d = Dict<str, [int]>(() -> [int] => [5, 6]); d["k"][0] = 99; print(d["k"][0]); print(d["k"][1]); return 0; }
 --- env SPELL_DISABLE_DICT_APPEND_FUSION=1
 --- env SPELL_DISABLE_DICT_READ_FUSION=1
+--- asm-lacks
+__probe_read__
 --- out
 99
 6
@@ -822,7 +823,7 @@ def main() { s = "hello"; print([c c@s].len); return 0; }
 
 === s135-14
 --- run noeol
-def main() { d = Dict<str, int>(zero_int); d["a"] = 1; d["b"] = 2; print([d[k] k@d].sum()); print([k k@d].len); return 0; }
+def main() { d = Dict<str, int>(); d["a"] = 1; d["b"] = 2; print([d[k] k@d].sum()); print([k k@d].len); return 0; }
 --- asm-lacks
 call class\$array\$int.sum
 --- out
@@ -832,7 +833,7 @@ call class\$array\$int.sum
 === s135-15
 # 融合を止めても同じ出力になる
 --- run noeol
-def main() { d = Dict<str, int>(zero_int); d["a"] = 1; d["b"] = 2; print([d[k] k@d].sum()); print([k k@d].len); return 0; }
+def main() { d = Dict<str, int>(); d["a"] = 1; d["b"] = 2; print([d[k] k@d].sum()); print([k k@d].len); return 0; }
 --- env SPELL_DISABLE_COMP_FUSION=1
 --- asm-has
 call class\$array\$int.sum
@@ -1993,7 +1994,7 @@ __rt_spell_int_array_max
 === s281-75
 # リテラルのキーは、統一後もヒープに実体を作らずに探す
 --- compile noeol
-d: Dict<Pos<3>, int> = Dict(zero_int); d[{1, 2, 3}]++;
+d: Dict<Pos<3>, int> = Dict(); d[{1, 2, 3}]++;
 --- asm-has
 __probe_view__
 

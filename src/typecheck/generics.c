@@ -115,7 +115,7 @@ static bool guard_holds(Node* guard, Class* tmpl, Type* targs[]) {
 
 // 実体化の時点で決まる `if` か条件式なら、残る側を taken に入れる
 static bool resolve_tparam_if(Node* n, Class* tmpl, Type* targs[], Node** taken) {
-    if (n->kind != ND_IF && n->kind != ND_CONDITIONAL) {
+    if (!n->cond || (n->kind != ND_IF && n->kind != ND_CONDITIONAL)) {
         return false;
     }
     long val;

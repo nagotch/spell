@@ -26,16 +26,12 @@ def __dict_next_cap(cap: int) -> int {
     return cap * 2;
 }
 
-# 辞書。キーは __hash__ と __eq__ を持つ型なら何でもよい（等しいキーは
-# 等しいハッシュを返すこと）。読み取り d[k] は、キーが無ければ構築時に
-# 渡したファクトリで作った既定値を登録してから返す（defaultdict 式）。
-# ファクトリはキーごとに呼ばれるので、既定値が共有されることはない。
-# ファクトリの中で同じ辞書を触ってはいけない（キーを入れた場合だけ、
-# 入れた側の値が返るよう __getitem__ が引き直す）。
-# 内部はオープンアドレス法のハッシュテーブルで、キーと値は挿入順の
-# 並行配列に持ち、テーブルはエントリ番号を引く。削除は tombstone (-1)
-# で記録し、再ハッシュ時に生存要素だけ詰めて挿入順を保つ。
-# イテレーションは開始時点のキー並びを見る。
+# 辞書。キーは __hash__ と __eq__ を持ち、等しいキーは等しいハッシュを
+# 返す。読み取り時の欠落キーには既定値を返し、書き込み時に登録する。
+# 参照クラスの値を返す読み取りでも、その参照の実体を登録する。
+# 既定値は型のゼロ値で、Dict(() => x) で変更できる。
+# 内部は開番地法で、キーと値は挿入順の並行配列に格納する。
+# 削除済みスロットは再構築まで墓石として保持する。
 #[lang("dict")]
 value class Dict<K, V> {
     private factory: fn() -> V;
@@ -137,52 +133,29 @@ value class Dict<K, V> {
         return r;
     }
 
-    def __getitem__(self, key: K) -> V {
-        # mixed_hash と find_slot の中身をここへ埋め込んである（has と
-        # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
-        m = (1481765933 * 65536) * 65536 + 1284865837;
-        a = (335903614 * 65536) * 65536 - 144211633;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
-        if self.cap > 0 {
-            i = (h >> 32) & (self.cap - 1);
-            s = 0;
-            while true {
-                sv = self.slots[i];
-                if sv == 0 { s = -i - 1; break; }
-                if sv > 0 {
-                    e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
-                }
-                i += 1;
-                if i == self.cap { i = 0; }
-            }
-            if s >= 0 { return self.vs[self.slots[s] - 1]; }
-        }
-        v = self.factory();
-        # ファクトリが同じ辞書にこのキーを入れていたら、そちらを返す
-        if self.cap > 0 {
-            i = (h >> 32) & (self.cap - 1);
-            s = 0;
-            while true {
-                sv = self.slots[i];
-                if sv == 0 { s = -i - 1; break; }
-                if sv > 0 {
-                    e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
-                }
-                i += 1;
-                if i == self.cap { i = 0; }
-            }
-            if s >= 0 { return self.vs[self.slots[s] - 1]; }
-        }
-        self.insert_entry(key, h, v);
-        return self.vs[self.count - 1];
+    # 読み取り。キーが無ければ既定値を返すだけで登録しない
+    def __getitem__(ro self, key: K) -> V {
+        e = self.__probe_view__(key);
+        if e >= 0 { return self.vs[e]; }
+        return self.factory();
     }
 
+    # 書き込み先として借りる。キーが無ければ既定値を登録する
     def __at__(self, key: K) -> rw V {
         e = self.__probe_update__(key);
         return self.vs[e];
+    }
+
+    # 参照クラスの値は、読み取りでも既定値を登録して共有する
+    def __get_or_insert__(self, key: K) -> V {
+        e = self.__probe_update__(key);
+        return self.vs[e];
+    }
+
+    def get(ro self, key: K) -> Option<V> {
+        e = self.__probe_view__(key);
+        if e < 0 { return None; }
+        return Some(self.vs[e]);
     }
 
     def __setitem__(self, key: K, v: V) {
@@ -261,6 +234,22 @@ value class Dict<K, V> {
         }
         self.insert_entry(key, h, v);
         return self.used - 1;
+    }
+
+    # 融合した読み取り用。欠落時は未使用の末尾枠にだけ既定値を置く
+    def __probe_read__(self, key: K) -> int {
+        e = self.__probe_view__(key);
+        if e >= 0 { return e; }
+        v = self.factory();
+        if self.used == self.ks.len {
+            self.ks.append(key);
+            self.vs.append(v);
+            self.hs.append(0);
+            self.alive.append(false);
+        } else {
+            self.vs[self.used] = v;
+        }
+        return self.used;
     }
 
     # 一時キーの射影探査。添え字のキーがその場で作られる
@@ -407,9 +396,9 @@ value class Dict<K, V> {
 #[lang("set")]
 value class Set<T> {
     private data: Dict<T, bool>;
-    def __init__(self) { self.data = Dict<T, bool>(zero_bool); }
+    def __init__(self) { self.data = Dict<T, bool>(); }
     def __init__(self, ro a: [T]) {
-        self.data = Dict<T, bool>(zero_bool);
+        self.data = Dict<T, bool>();
         for x in a { self.add(x); }
     }
     def add(self, x: T) { self.data[x] = true; }

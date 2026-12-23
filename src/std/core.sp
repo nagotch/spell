@@ -778,7 +778,7 @@ class array<T> {
 
     # 最初の出現順を保って重複を除いた新しい配列を返す。
     def unique(ro self) -> [T] {
-        seen: Dict<T, bool> = Dict(zero_bool);
+        seen: Dict<T, bool> = Dict();
         result: [T] = [];
         for i in self.len {
             v = self[i];

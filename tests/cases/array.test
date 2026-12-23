@@ -196,7 +196,7 @@ def main() { a = [10, 20]; a?[0] += 5; return 0; }
 === s81-17
 # Dict は安全添え字の対象外（長さの契約が無いため）
 --- error noeol
-def main() { d: Dict<str, int> = Dict(zero_int); if (d?["a"] == 1) { return 1; } return 0; }
+def main() { d: Dict<str, int> = Dict(); if (d?["a"] == 1) { return 1; } return 0; }
 --- message
 安全添え字は配列と文字列にだけ使えます
 
@@ -1331,7 +1331,7 @@ def main() { a = [1, 2, 3, 4]; print(a.sum(0..4)); a[0] = 10; print(a.sum(0..4))
 # 借用（rw の書き換え・成長、ro での区間和）・入れ子・フィールド・
 # Dict 要素
 --- run
-class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v; } def bump(self) { self.v[0] += 10; } } def rwmut(rw y: [int]) { y[1] = 20; y.append(9); } def rosum(ro y: [int]) -> int { return y.sum(0..y.len); } def main() { a = [1, 2, 3]; print(a.sum(0..3)); rwmut(a); print(a); print(a.sum(0..4)); print(rosum(a)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); g[0][1] = 20; print(g[0].sum(0..2)); g[1].append(5); print(g[1].sum(0..3)); h = Holder([5, 6]); print(h.v.sum(0..2)); h.bump(); print(h.v.sum(0..2)); d: Dict<str, [int]> = Dict(() -> [int] => []); d["k"] = [7, 8]; print(d["k"].sum(0..2)); d["k"].append(9); print(d["k"].sum(0..3)); return 0; }
+class Holder { v: [int]; def __init__(self, v: [int]) { self.v = v; } def bump(self) { self.v[0] += 10; } } def rwmut(rw y: [int]) { y[1] = 20; y.append(9); } def rosum(ro y: [int]) -> int { return y.sum(0..y.len); } def main() { a = [1, 2, 3]; print(a.sum(0..3)); rwmut(a); print(a); print(a.sum(0..4)); print(rosum(a)); g = [[1, 2], [3, 4]]; print(g[0].sum(0..2)); g[0][1] = 20; print(g[0].sum(0..2)); g[1].append(5); print(g[1].sum(0..3)); h = Holder([5, 6]); print(h.v.sum(0..2)); h.bump(); print(h.v.sum(0..2)); d: Dict<str, [int]> = Dict(); d["k"] = [7, 8]; print(d["k"].sum(0..2)); d["k"].append(9); print(d["k"].sum(0..3)); return 0; }
 --- out
 6
 1 20 3 9

@@ -1152,6 +1152,8 @@ static void rewrite_to_setitem(Node* node, Class* klass, Node* base, Node* index
 
 Type* check_node(Node* node);
 static bool is_dict_class(Class* klass);
+static const char* dict_get_name(Type* dt);
+static Node* dict_proj_undo(Node* block);
 Node* tc_slot_node(int off, Type* type, Token* tok);
 Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok);
 Type* elem_value_type(Type* elem);
@@ -2891,6 +2893,7 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
         return NULL;
     }
     Token* tok = node->tok;
+    const char* get_name = dict_get_name(lt);
     int nargs = 0;
     for (Node* a = key->args; a; a = a->next) {
         nargs++;
@@ -2921,7 +2924,7 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
             "__entry__", 9, tc_slot_node(e_off, &ty_int, tok), tok);
     Type* val_type = check_node(entry);
     Node* get = dict_opassign_mcall(tc_slot_node(d_off, lt, tok),
-            "__getitem__", 11, proj_key_node(key, f_offs, nargs, 0, tok), tok);
+            get_name, (int)strlen(get_name), proj_key_node(key, f_offs, nargs, 0, tok), tok);
     check_node(get);
     Node* then_a = proj_slot_assign(r_off, entry, val_type, tok);
     Node* else_a = proj_slot_assign(r_off, get, val_type, tok);
@@ -2961,7 +2964,9 @@ static Node* dict_proj_undo(Node* block) {
     Node* dict_expr = assign_d->right_child;
     Type* dict_type = dict_expr->type;
     Class* dklass = dict_type ? class_of(dict_type) : NULL;
-    Function* get = dklass ? find_callable_arity(dklass, "__getitem__", 11, 2) : NULL;
+    const char* get_name = dict_get_name(dict_type);
+    int get_len = (int)strlen(get_name);
+    Function* get = dklass ? find_callable_arity(dklass, (char*)get_name, get_len, 2) : NULL;
     if (!get) {
         return NULL;
     }
@@ -2980,8 +2985,8 @@ static Node* dict_proj_undo(Node* block) {
     key->args = args;
     Node* call = create_node(ND_MCALL);
     call->tok = block->tok;
-    call->name = "__getitem__";
-    call->len = 11;
+    call->name = (char*)get_name;
+    call->len = get_len;
     call->klass = dklass;
     call->func = get;
     call->left_child = dict_expr;
@@ -3097,6 +3102,254 @@ static Node* dict_opassign_mcall(Node* recv, const char* name, int len, Node* ar
     return c;
 }
 
+// ---- Dict の読み取りと書き込み先 ----
+// 読み取り d[k] はキーを登録しない。書き込み先として使うときだけ、
+// d[k] を格納実体 d.vs[__probe_update__(k)] に差し替えて登録する。
+// 値が参照クラス（を含むタプル・値クラス）の場合は、読んだ実体が
+// そのまま書き換えられ得るため、d[k] 自体を登録する __get_or_insert__ にする
+
+static bool dict_value_by_ref(Type* t, int depth) {
+    if (!t || depth > 4) {
+        return false;
+    }
+    if (t->kind == TY_TUPLE) {
+        for (int i = 0; i < t->count; i++) {
+            if (dict_value_by_ref(t->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (t->kind != TY_CLASS || !t->klass || is_str_type(t)) {
+        return false;
+    }
+    Class* origin = t->klass->origin ? t->klass->origin : t->klass;
+    if ((origin->len == 4 && !memcmp(origin->name, "bool", 4)) || origin->is_enum) {
+        return false;
+    }
+    if (type_is_value_class(t)) {
+        for (Field* f = t->klass->fields; f; f = f->next) {
+            if (dict_value_by_ref(f->type, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
+// 辞書型 dt の d[k] が展開される読み取りメソッド
+static const char* dict_get_name(Type* dt) {
+    Type* v = dt && dt->kind == TY_CLASS && dt->targ_count == 2 ? dt->targs[1] : NULL;
+    return dict_value_by_ref(v, 0) ? "__get_or_insert__" : "__getitem__";
+}
+
+// 検査済みの Dict の d[k] 呼び出し（__getitem__ / __at__）かどうか
+static bool is_dict_get(Node* n) {
+    return n && n->kind == ND_MCALL && n->func && is_dict_class(n->klass)
+        && ((n->len == 11 && !memcmp(n->name, "__getitem__", 11))
+            || (n->len == 17 && !memcmp(n->name, "__get_or_insert__", 17)));
+}
+
+static bool method_writes_self(Function* fn, int depth);
+
+static bool node_is_self(Node* n) {
+    return n && n->kind == ND_LVAR && n->offset == layout_param_offset(0);
+}
+
+static bool rooted_at_self(Node* n) {
+    while (n && (n->kind == ND_INDEX || n->kind == ND_MEMBER || n->kind == ND_TINDEX)) {
+        n = n->left_child;
+    }
+    return node_is_self(n);
+}
+
+// 値クラスのメソッド本体が self を書き換え得るか。書き換え得ないと
+// 構文から言えないときは true（書き込みとして登録する側に倒す）
+static bool tree_writes_self(Node* n, int depth) {
+    for (; n; n = n->next) {
+        switch (n->kind) {
+            case ND_ASSIGN:
+            case ND_OPASSIGN:
+            case ND_APPEND:
+            case ND_ARROW_L:
+            case ND_ARROW_R:
+                if (rooted_at_self(n->left_child) || rooted_at_self(n->right_child)) {
+                    return true;
+                }
+                break;
+            case ND_MULTIASSIGN:
+                return true;
+            case ND_MCALL:
+                if (rooted_at_self(n->left_child)
+                        && (!n->func || method_writes_self(n->func, depth + 1))) {
+                    return true;
+                }
+                break;
+            default:
+                break;
+        }
+        for (Node* a = n->args; a; a = a->next) {
+            if (node_is_self(a)) {
+                return true;
+            }
+        }
+        if (tree_writes_self(n->left_child, depth) || tree_writes_self(n->right_child, depth)
+                || tree_writes_self(n->cond, depth) || tree_writes_self(n->then, depth)
+                || tree_writes_self(n->els, depth) || tree_writes_self(n->init, depth)
+                || tree_writes_self(n->inc, depth) || tree_writes_self(n->body, depth)
+                || tree_writes_self(n->args, depth)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool method_writes_self(Function* fn, int depth) {
+    if (fn->param_borrow[0] == BORROW_RO) {
+        return false;
+    }
+    return depth > 4 || tree_writes_self(fn->body, depth);
+}
+
+// 検査済みの呼び出し call が、型 recv のレシーバを書き換え得るか。
+// 配列は非破壊メソッドに `ro self` が付いている
+static bool call_writes_receiver(Node* call, Type* recv) {
+    if (call->kind == ND_APPEND) {
+        return true;
+    }
+    if (call->kind != ND_MCALL || !call->func || !recv) {
+        return false;
+    }
+    if (call->len == 11 && !memcmp(call->name, "__setitem__", 11)) {
+        return true;
+    }
+    if (recv->kind == TY_ARRAY) {
+        return call->func->param_borrow[0] != BORROW_RO;
+    }
+    return type_is_value_class(recv) && method_writes_self(call->func, 0);
+}
+
+// Dict の d[k] 呼び出し n を、キーを登録して格納実体を指す式
+//   { d退避; k退避; e = d.__probe_update__(k); d.vs[e] }
+// へ置き換える。コピーを挟まないので、添え字やフィールドへの
+// 書き込みが辞書へ届く
+static void dict_make_place(Node* n) {
+    Node* dict_expr = n->left_child;
+    Node* key_expr = n->args;
+    Class* dklass = n->klass;
+    Type* dict_type = dict_expr->type;
+    Type* key_type = key_expr->type;
+    Token* tok = n->tok;
+    Field* vs_field = NULL;
+    for (Field* f = dklass->fields; f; f = f->next) {
+        if (f->len == 2 && !memcmp(f->name, "vs", 2)) {
+            vs_field = f;
+            break;
+        }
+    }
+    if (!vs_field || !dict_type || !key_type) {
+        return;
+    }
+    Type* val_type = dict_type->targs[1];
+    int d_off = tc_temp_slot();
+    int k_off = tc_temp_slot();
+    int e_off = tc_temp_slot();
+    Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
+    assign_d->no_bind_copy = true;
+    Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
+    Node* probe = dict_opassign_mcall(tc_slot_node(d_off, dict_type, tok),
+            "__probe_update__", 16, tc_slot_node(k_off, key_type, tok), tok);
+    check_node(probe);
+    Node* assign_e = tc_slot_assign(e_off, probe, &ty_int, tok);
+    Node* member = create_node(ND_MEMBER);
+    member->tok = tok;
+    member->left_child = tc_slot_node(d_off, dict_type, tok);
+    member->name = vs_field->name;
+    member->len = vs_field->len;
+    member->klass = dklass;
+    member->offset = vs_field->offset;
+    member->type = vs_field->type;
+    Node* place = create_node(ND_INDEX);
+    place->tok = tok;
+    place->left_child = member;
+    place->right_child = tc_slot_node(e_off, &ty_int, tok);
+    place->type = val_type;
+    Node* block = create_node(ND_BLOCK);
+    block->tok = tok;
+    block->type = val_type;
+    assign_d->next = assign_k;
+    assign_k->next = assign_e;
+    assign_e->next = place;
+    block->body = assign_d;
+    if (key_type->kind == TY_ARRAY) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = k_off;
+        dv->type = key_type;
+        block->scope_drops = dv;
+    }
+    Node* saved_next = n->next;
+    *n = *block;
+    n->next = saved_next;
+}
+
+// 書き込み先の式 n を根へ辿り、途中の Dict の d[k] を登録する形にする
+static void dict_mark_write(Node* n) {
+    while (n) {
+        if (n->kind == ND_BLOCK && n->proj_key) {
+            Node* undo = dict_proj_undo(n);
+            if (!undo) {
+                return;
+            }
+            Node* saved_next = n->next;
+            *n = *undo;
+            n->next = saved_next;
+        }
+        if (is_dict_get(n)) {
+            // __get_or_insert__ はすでに登録して実体を返す
+            if (n->len == 11) {
+                dict_make_place(n);
+            }
+            return;
+        }
+        if (n->kind == ND_INDEX || n->kind == ND_TINDEX
+                || (n->kind == ND_MEMBER && !n->func)) {
+            n = n->left_child;
+        } else if (n->kind == ND_ASSIGN && n->no_bind_copy) {
+            // 複合代入が退避したコンテナ式
+            n = n->right_child;
+        } else {
+            return;
+        }
+    }
+}
+
+// 検査を終えた文 node が書き込む先に Dict の d[k] があれば登録させる
+static void dict_register_writes(Node* node) {
+    switch (node->kind) {
+        case ND_ASSIGN:
+            if (node->no_bind_copy) {
+                return;
+            }
+            dict_mark_write(node->left_child);
+            dict_mark_write(node->reresolve);
+            break;
+        case ND_APPEND:
+            dict_mark_write(node->left_child);
+            break;
+        case ND_MCALL:
+            // レシーバが d[k] そのものの呼び出しは、要素メソッドの経路が
+            // 扱う。__setitem__ の受け手だけはここで扱う
+            if (node->left_child && call_writes_receiver(node, node->left_child->type)
+                    && (!is_dict_get(node->left_child) || node->len == 11)) {
+                dict_mark_write(node->left_child);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
 // ---- Dict getitem の read-through ----
 // `d[k]` の読み取りは値セマンティクスで配列の深いコピーを返すため、
 // `d[k][i]` や `d[k].len` のような純粋な読みでも要素ごとに配列全体の
@@ -3107,13 +3360,12 @@ static Node* dict_opassign_mcall(Node* recv, const char* name, int len, Node* ar
 // `d.vs[e]` から直接読む形へ融合する:
 //   - `.len` 読み（値は逃げないため要素型は問わない）
 //   - 単一要素読み `d[k][i]`（添え字式が干渉フリーのときだけ。
-//     要素型が配列なら格納実体への別名になり値セマンティクスが
+//     要素型が配列・タプルなら格納実体への別名になり値セマンティクスが
 //     壊れるため従来形へ落とす）
 // 融合形は複合代入の融合と同じ ND_BLOCK 式:
-//   { d退避; k退避; e = d.__probe_update__(k); 読み }
-// __probe_update__ は __getitem__ と全く同じ探査・工場の意味論で
-// 要素番号を返すため、ミス時の工場実行・挿入の時点と回数は従来と
-// 一致する。キー式と辞書式の評価は退避が唯一の評価で、順序も従来
+//   { d退避; k退避; e = d.__probe_read__(k); 読み }
+// __probe_read__ はキーを登録しない（無ければ既定値を置いた未使用の
+// 枠の番号を返す）。キー式と辞書式の評価は退避が唯一の評価で、順序も従来
 // （辞書式→キー式→探査）と同じ。要素読みの範囲チェックは格納実体
 // の現在の長さに対して通常の添え字コード生成が行う（干渉フリーの
 // 添え字なら従来のスナップショットと長さは一致するが、チェック
@@ -3145,6 +3397,9 @@ static int tc_read_fusion_suppress = 0;
 static bool dict_read_fuse_into(Node* node, Node* getitem, Type* val_type,
         Node* consumer) {
     Node* dict_expr = getitem->left_child;
+    if (place_borrow_kind(dict_expr) == BORROW_RO) {
+        return false;
+    }
     Node* key_expr = getitem->args;
     Class* dklass = getitem->klass;
     Type* dict_type = dict_expr->type;
@@ -3166,10 +3421,9 @@ static bool dict_read_fuse_into(Node* node, Node* getitem, Type* val_type,
     Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
     assign_d->no_bind_copy = true;
     Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
-    // e = d.__probe_update__(k): __getitem__ と同じ探査・工場の
-    // 意味論のまま要素番号だけを得る
+    // e = d.__probe_read__(k): キーを登録せずに、読める要素番号を得る
     Node* probe = dict_opassign_mcall(tc_slot_node(d_off, dict_type, tok),
-            "__probe_update__", 16, tc_slot_node(k_off, key_type, tok), tok);
+            "__probe_read__", 14, tc_slot_node(k_off, key_type, tok), tok);
     check_node(probe);
     Node* assign_e = tc_slot_assign(e_off, probe, &ty_int, tok);
     // 対象場所 d.vs[e]（解決は生成コード側。e は探査が保証する
@@ -3231,8 +3485,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     // 入れ子の Dict（`d[k][j] op= v`）は対象外。コンテナが Dict の
     // __getitem__ の結果なら従来形に任せる（書き戻し経路の領分）。
     // 一時キー射影のブロックも同じ理由で対象外
-    if (dict_expr->kind == ND_MCALL && dict_expr->len == 11
-            && !memcmp(dict_expr->name, "__getitem__", 11)) {
+    if (is_dict_get(dict_expr)) {
         return NULL;
     }
     if (dict_expr->kind == ND_BLOCK && dict_expr->proj_key) {
@@ -3513,7 +3766,8 @@ static Node* opassign_reresolve_expr(Node* e) {
             // 以外の呼び出し（利用者クラスの __getitem__ を含む）は
             // 再評価できないので対象外
             Node* arg = e->args;
-            if (!e->func || e->len != 11 || memcmp(e->name, "__getitem__", 11)
+            if (!e->func || !((e->len == 11 && !memcmp(e->name, "__getitem__", 11))
+                        || is_dict_get(e))
                     || !is_dict_class(e->klass)
                     || !arg || arg->next || arg->kind != ND_ASSIGN
                     || !arg->no_bind_copy || !arg->left_child
@@ -4097,6 +4351,8 @@ static Node* make_zero_factory(Node* node, Type* elem) {
         name = "zero_int";
     } else if (elem->kind == TY_INF) {
         name = "zero_inf";
+    } else if (elem->kind == TY_FLOAT) {
+        name = "zero_float";
     } else if (elem->kind == TY_CLASS && elem->klass) {
         Class* o = elem->klass->origin ? elem->klass->origin : elem->klass;
         if (o->len == 4 && !memcmp(o->name, "bool", 4)) {
@@ -4195,6 +4451,19 @@ static Node* build_zero_expr(Node* node, Type* type, Type* path[], int path_len,
                 call->name = "zero_str";
                 call->len = 8;
                 call->tok = node->tok;
+                return call;
+            }
+            // Dict と Deque は引数なしの構築がファクトリを補う
+            if ((is_dict_class(klass) && type->targ_count == 2)
+                    || (is_deque(klass) && type->targ_count == 1)) {
+                Node* call = create_node(ND_FUNCALL);
+                call->name = origin->name;
+                call->len = origin->len;
+                call->tok = node->tok;
+                for (int i = 0; i < type->targ_count; i++) {
+                    call->ctor_targs[i] = type->targs[i];
+                }
+                call->ctor_targ_count = type->targ_count;
                 return call;
             }
             for (int i = 0; i < path_len; i++) {
@@ -4407,11 +4676,15 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
     node->func = init;
     // 引数なしの Deque と型渡しの Deque(T) は、要素型のゼロ値で
     // ファクトリを補う。合成した引数も通常の引数照合にかける
-    if (nargs == 0 && init && init->nparams == 2 && klass->targ_count == 1 && is_deque(klass)) {
-        Type* elem = klass->targs[0];
+    bool zero_dict = klass->targ_count == 2 && is_dict_class(klass);
+    if (nargs == 0 && init && init->nparams == 2
+            && (zero_dict || (klass->targ_count == 1 && is_deque(klass)))) {
+        Type* elem = klass->targs[zero_dict ? 1 : 0];
         Node* factory = make_zero_value_factory(node, elem);
         if (!factory) {
-            if (node->ctor_type_arg) {
+            if (zero_dict) {
+                error_node(node, "値型`%s`のゼロ値は自動で作れないため、`Dict(() => 既定値)`の形でファクトリを渡してください", type_text(elem));
+            } else if (node->ctor_type_arg) {
                 error_node(node, "要素型`%s`のゼロ値は自動で作れないため、ファクトリを渡してください", type_text(elem));
             } else if (elem->kind == TY_CLASS) {
                 error_node(node, "要素型がクラスの場合はファクトリを渡してください");
@@ -7178,7 +7451,8 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
         }
     }
     if (target->kind == ND_MCALL && target->func
-            && target->len == 11 && !memcmp(target->name, "__getitem__", 11)) {
+            && ((target->len == 11 && !memcmp(target->name, "__getitem__", 11))
+                || is_dict_get(target))) {
         Node* idx = malloc(sizeof(Node));
         memcpy(idx, target->args, sizeof(Node));
         idx->next = NULL;
@@ -7391,6 +7665,7 @@ static Type* check_arrow(Node* node) {
             return &ty_unknown;
         }
         if (method) {
+            dict_mark_write(left_arrow ? a : b);
             if (left_arrow) {
                 return rewrite_to_mcall(node, lt, rt, dunder, dlen, method);
             }
@@ -7428,6 +7703,7 @@ static Type* check_arrow(Node* node) {
                 error_node(node, "クラス`%.*s`の`%.*s`は引数を取れません", klass->len, klass->name, dlen, dunder);
                 return &ty_unknown;
             }
+            dict_mark_write(cont);
             Type* elem = checked_return_type(method);
             Node* call = create_node(ND_MCALL);
             call->tok = node->tok;
@@ -8319,6 +8595,8 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
         call->append_free_old = true;
     }
     Node* assign_r = tc_slot_assign(r_off, call, ret, tok);
+    // 読むだけのメソッドは書き戻さない（キーを登録しない）
+    bool writes = call_writes_receiver(call, obj);
     // d[k] = tmp の書き戻し（__setitem__ へ組み替える）
     Node* wb = create_node(ND_MCALL);
     wb->tok = tok;
@@ -8336,7 +8614,7 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     assign_d->next = assign_k;
     assign_k->next = assign_v;
     assign_v->next = assign_r;
-    assign_r->next = wb;
+    assign_r->next = writes ? wb : result;
     wb->next = result;
     block->body = assign_d;
     DropVar* drops = NULL;
@@ -9197,7 +9475,9 @@ static Type* check_index(Node* node) {
         }
         Type* margs[1] = { it };
         bool merr = false;
-        Function* method = resolve_method_soft(node, class_of(lt), "__getitem__", 11, margs, 1, &merr);
+        const char* get_name = is_dict_class(class_of(lt)) ? dict_get_name(lt) : "__getitem__";
+        int get_len = (int)strlen(get_name);
+        Function* method = resolve_method_soft(node, class_of(lt), (char*)get_name, get_len, margs, 1, &merr);
         if (merr) {
             return &ty_unknown;
         }
@@ -9208,7 +9488,7 @@ static Type* check_index(Node* node) {
         if (error_capture_enabled() && is_str_type(lt) && it->kind == TY_INT) {
             check_index_const(node, lt, method);
         }
-        return rewrite_to_mcall(node, lt, it, "__getitem__", 11, method);
+        return rewrite_to_mcall(node, lt, it, (char*)get_name, get_len, method);
     }
     if (lt->kind != TY_UNKNOWN && lt->kind != TY_ARRAY) {
         error_node(node, "`%s`型の値に添え字は使えません", type_text(lt));
@@ -9217,7 +9497,7 @@ static Type* check_index(Node* node) {
         error_node(node->right_child, "添え字には`int`が必要ですが、`%s`が指定されています", type_text(it));
     }
     // Dict getitem の read-through: 基底が Dict の
-    // __getitem__ で、要素型が配列でなく、添え字式が干渉フリー
+    // __getitem__ で、要素型が配列・タプルでなく、添え字式が干渉フリー
     // （複合代入の融合の quiet ゲートと同じ判定。スナップショットが
     // 取られる従来形と観測が一致する範囲）のときだけ、格納実体
     // から要素を直接読む形へ融合する。添え字式に呼び出し等の
@@ -9228,7 +9508,7 @@ static Type* check_index(Node* node) {
             && !tc_read_fusion_suppress && !dict_read_fusion_disabled()
             && dict_read_getitem_base(node)) {
         Type* elem = elem_value_type(lt->elem);
-        if (elem->kind != TY_ARRAY && elem->kind != TY_UNKNOWN
+        if (elem->kind != TY_ARRAY && elem->kind != TY_TUPLE && elem->kind != TY_UNKNOWN
                 && dict_append_arg_quiet(node->right_child,
                         dict_opassign_root(node->left_child->left_child))) {
             Node* consumer = create_node(ND_INDEX);
@@ -10860,6 +11140,16 @@ static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v,
         }
         res_type = nt;
     }
+    // 束縛コピー: ペイロードは列挙の値が所有する。配列などを
+    // そのまま持たせると別名になり、ローカルの解放後参照にもなる
+    Node** argp = &node->args;
+    for (int i = 0; i < nargs && *argp; i++) {
+        Node* next = (*argp)->next;
+        Node* copied = bind_copy(*argp, arg_types[i]);
+        copied->next = next;
+        *argp = copied;
+        argp = &copied->next;
+    }
     node->kind = ND_ENUM_MAKE;
     node->klass = klass;
     node->val = v->tag;
@@ -11017,7 +11307,7 @@ Type* check_node(Node* node) {
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
     Type* my_expected = NULL;
-    if (node->kind == ND_CONDITIONAL || node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER || node->kind == ND_MCALL || node->kind == ND_INPUT) {
+    if (node->kind == ND_CONDITIONAL || node->kind == ND_LAMBDA || node->kind == ND_ARRAY || node->kind == ND_FUNCALL || node->kind == ND_SLICE || node->kind == ND_FUNCREF || node->kind == ND_COMPREHENSION || node->kind == ND_NEWARRAY || node->kind == ND_TUPLE || node->kind == ND_DICTLIT || node->kind == ND_MEMBER || node->kind == ND_MCALL || node->kind == ND_INPUT || node->kind == ND_LVAR || node->kind == ND_GVAR) {
         my_expected = expected_type;
     }
     expected_type = NULL;
@@ -11495,6 +11785,7 @@ Type* check_node(Node* node) {
         default:
             break;
     }
+    dict_register_writes(node);
     node->type = result;
     return result;
 }

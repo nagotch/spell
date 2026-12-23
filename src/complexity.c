@@ -516,7 +516,8 @@ static Operation operation(const Analysis* a, const Node* n) {
     };
     static const Rule dict[] = {
         {"__init__", EMPTY}, {"len", LENGTH}, {"__bool__", UNIT}, {"keys", ARRAY_RESULT},
-        {"has", DICT_SEARCH}, {"__contains__", DICT_SEARCH}, {"__getitem__", DICT_LOOKUP}, {"__setitem__", DICT_INSERT},
+        {"has", DICT_SEARCH}, {"__contains__", DICT_SEARCH}, {"__getitem__", DICT_LOOKUP}, {"__at__", DICT_LOOKUP},
+        {"get", DICT_SEARCH}, {"__setitem__", DICT_INSERT},
     };
     static const Rule tree[] = {
         {"__init__", TREE_NEW}, {"len", LENGTH}, {"all_prod", UNIT},
@@ -1009,7 +1010,9 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
                 conditional_cost(a, n, "Dict の参照", "期待償却", &one,
                         "空からの操作列、ハッシュが十分に分散し factory O(1)");
                 if (!first.pure_factory) unknown(a, n, "欠損キーの factory の費用");
-                else a->array_bytes = quantity(SUM, a->array_bytes, (Quantity){64});
+                // d[k] の読み取りはキーを登録しない。登録するのは __at__ だけ
+                else if (n->func && named(n->func->name, n->func->len, "__at__"))
+                    a->array_bytes = quantity(SUM, a->array_bytes, (Quantity){64});
             }
             break;
         case TREE_NEW: case TREE_LOG:

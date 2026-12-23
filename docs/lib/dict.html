@@ -114,19 +114,21 @@
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
 <h1 class="page" id="search-dict-k-v">Dict&lt;K, V&gt;</h1>
-<p class="lede">辞書。キーが無ければ既定値を生やす defaultdict 式</p>
+<p class="lede">辞書。無いキーは読むと既定値、書くと登録</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class Dict&lt;K, V&gt;</pre>
+<pre>value class Dict&lt;K, V&gt;</pre>
 </figure>
-<p>構築には既定値ファクトリが必須で、<code>d: Dict&lt;str, int&gt; = Dict(zero_int)</code> のように書きます。ファクトリは「無かったキー」を生やすための既定値を作る関数で、キーごとに呼ばれます。型引数を構築に明示すれば、注釈なしでも <code>d = Dict&lt;str, int&gt;(zero_int)</code> と書けます。</p>
-<p>読み取り <code>d[k]</code> は、キーが無ければファクトリで作った既定値を登録してから返します（grow-on-read、Python の defaultdict 式）。そのため、存在確認だけのつもりの読み取りでも辞書は育ちます。存在だけを見たいときは <code>has</code> を使ってください。ファクトリの値が読み取りで観測できるため、<code>Deque</code> のような引数なし構築や、型を引数に渡す構築はありません。</p>
+<p><code>Dict&lt;str, int&gt;()</code> や <code>d: Dict&lt;str, int&gt; = Dict()</code> で作ります。無いキーの既定値は値の型のゼロ値（<code>0</code>、偽、空文字列、空配列など）です。変えたいときだけ <code>Dict(() =&gt; INF)</code> のようにファクトリを渡します。</p>
+<p>読み取り <code>d[k]</code> は、キーが無ければ既定値を返すだけで、登録しません。登録するのは書き込み先として使ったときだけです（<code>d[k] = v</code>、<code>d[k] += 1</code>、<code>d[k] &lt;- v</code>、<code>d[k][j] = v</code>、<code>d[k].x = v</code>、<code>d[k].sort()</code> のような値を書き換えるメソッド）。</p>
+<p>例外は、値が参照クラス（利用者定義の <code>class</code> など）か、それを含むタプル・値クラスの場合です。返した実体への変更が失われないように、<strong>読み取りでも登録します</strong>。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr id="m-getitem"><td><code>d[k]</code></td><td>読み取り。キーが無ければ既定値を生やして返す（<code>__getitem__</code>）</td></tr>
+  <tr id="m-getitem"><td><code>d[k]</code></td><td>読み取り。キーが無ければ既定値を返し、登録しない（値が参照クラスなら登録する）</td></tr>
   <tr id="m-setitem"><td><code>d[k] = v</code></td><td>書き込み。上書きしてもキーの挿入位置は変わらない（<code>__setitem__</code>）</td></tr>
-  <tr id="m-has"><td><code>has(key: K) -&gt; bool</code></td><td>キーの有無。読み取りで生えたキーも「有り」になる</td></tr>
+  <tr id="m-get"><td><code>get(key: K) -&gt; Option&lt;V&gt;</code></td><td>キーがあれば <code>Some(値)</code>、無ければ <code>None</code>。登録しない</td></tr>
+  <tr id="m-has"><td><code>has(key: K) -&gt; bool</code></td><td>キーの有無</td></tr>
   <tr id="m-in"><td><code>__contains__(key: K) -&gt; bool</code></td><td>キーの有無（演算子 <code>k in d</code> の実体。<code>has</code> と同じ）</td></tr>
   <tr id="m-keys"><td><code>keys() -&gt; [K]</code></td><td>挿入順のキー配列のコピー</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>エントリ数（プロパティとして <code>d.len</code> と書く）</td></tr>
@@ -137,14 +139,15 @@
 <p><code>for k in d</code> はキーを挿入順に列挙します。反復は開始時点のキー並びのスナップショットに対するもので、反復中に増えたキーは列挙されません。反復子（DictIter）には書き戻しが無いため、ループ変数への代入はコンパイルエラーになります。条件に辞書を書くと「空でなければ真」で判定されます。</p>
 <figure class="code">
   <figcaption>例 — 数え上げ</figcaption>
-<pre>cnt: Dict&lt;int, int&gt; = Dict(zero_int)
+<pre>cnt = Dict&lt;int, int&gt;()
 a = [1, 2, 2, 3, 3, 3]
 for v in a:
-    cnt[v] = cnt[v] + 1
+    cnt[v] += 1
 &lt;&lt; cnt[1]
 &lt;&lt; cnt[2]
 &lt;&lt; cnt[3]
 &lt;&lt; cnt[9]
+&lt;&lt; 9 in cnt
 &lt;&lt; cnt.len</pre>
 </figure>
 <figure class="out">
@@ -153,11 +156,12 @@ for v in a:
 2
 3
 0
-4</pre>
+false
+3</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — has / keys / 反復</figcaption>
-<pre>d: Dict&lt;str, int&gt; = Dict(zero_int)
+<pre>d: Dict&lt;str, int&gt; = Dict()
 d["a"] = 5
 &lt;&lt; d.has("a")
 &lt;&lt; d.has("zzz")
@@ -173,23 +177,43 @@ a
 a</pre>
 </figure>
 <figure class="code">
-  <figcaption>例 — ラムダをファクトリにする</figcaption>
-<pre>d: Dict&lt;str, int&gt; = Dict(() -&gt; int =&gt; 100)
-&lt;&lt; d["missing"]</pre>
+  <figcaption>例 — get で有無と値を同時に調べる</figcaption>
+<pre>def show(d: Dict&lt;str, int&gt;, k: str):
+    match d.get(k):
+        case Some(v):
+            print(k, v)
+        case None:
+            print(k, "なし")
+d = Dict&lt;str, int&gt;()
+d["a"] = 1
+show(d, "a")
+show(d, "b")
+&lt;&lt; d.len</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
-<pre>100</pre>
+<pre>a 1
+b なし
+1</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 既定値を変える</figcaption>
+<pre>dist: Dict&lt;str, inf&gt; = Dict(() =&gt; INF)
+&lt;&lt; dist["x"]
+&lt;&lt; dist.len</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>inf
+0</pre>
 </figure>
 <p class="note">内部では <code>mixed_hash</code> / <code>find_slot</code> / <code>insert_entry</code> / <code>grow_table</code> というメソッドも持っていますが、実装の都合で公開されているだけで、利用側から呼ぶものではありません。</p>
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
-  <li><a href="zero_int.html">zero_int</a> — 0 を返す初期値ファクトリ</li>
-  <li><a href="zero_bool.html">zero_bool</a> — 偽を返す初期値ファクトリ</li>
-  <li><a href="zero_str.html">zero_str</a> — 空文字列を返す初期値ファクトリ</li>
   <li><a href="pos2.html">Pos2</a> — 二次元座標。リテラル {1, 2} が作る</li>
   <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
   <li><a href="set.html">Set&lt;T&gt;</a> — 重複しない要素の集合</li>
+  <li><a href="deque.html">Deque&lt;T&gt;</a> — 両端キュー。Queue としても Stack としても使える</li>
 </ul>
 </main>
 </div>

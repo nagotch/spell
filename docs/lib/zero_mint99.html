@@ -120,9 +120,10 @@
 <pre>def zero_mint99() -&gt; mint99</pre>
 </figure>
 <p>呼ぶたびに <code>mint99(0)</code> を返す関数です。<a href="dict.html">Dict</a> などの構築に、既定値ファクトリとして渡します。</p>
+<p><code>Dict</code> の既定値は引数なしの <code>Dict()</code> で同じ値になるため、渡す必要はありません。</p>
 <figure class="code">
-  <figcaption>例 — Dict の既定値にする</figcaption>
-<pre>d: Dict&lt;int, mint99&gt; = Dict(zero_mint99)
+  <figcaption>例 — Dict には渡さなくても同じ</figcaption>
+<pre>d: Dict&lt;int, mint99&gt; = Dict()
 d[7] = d[7] + 5
 &lt;&lt; d[7]
 &lt;&lt; d[8]</pre>
@@ -135,7 +136,7 @@ d[7] = d[7] + 5
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="mint99.html">mint99</a> — 法 998244353 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</li>
-  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
   <li><a href="zero_mint17.html">zero_mint17</a> — mint17 の 0 を返す初期値ファクトリ</li>
 </ul>
 </main>

@@ -173,12 +173,12 @@ true</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — Dict のキーと値、配列の合計</figcaption>
-<pre>cnt: Dict&lt;mint99, int&gt; = Dict(zero_int)
+<pre>cnt: Dict&lt;mint99, int&gt; = Dict()
 cnt[mint99(5)]++
 cnt[mint99(998244358)]++
 &lt;&lt; cnt.len
 &lt;&lt; cnt[mint99(5)]
-vals: Dict&lt;int, mint99&gt; = Dict(zero_mint99)
+vals: Dict&lt;int, mint99&gt; = Dict()
 vals[7] = vals[7] + 5
 &lt;&lt; vals[7]
 &lt;&lt; [mint99(1), mint99(2), mint99(3)].sum()</pre>
@@ -195,7 +195,7 @@ vals[7] = vals[7] + 5
   <li><a href="mint17.html">mint17</a> — 法 1000000007 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</li>
   <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
   <li><a href="zero_mint99.html">zero_mint99</a> — mint99 の 0 を返す初期値ファクトリ</li>
-  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。キーが無ければ既定値を生やす defaultdict 式</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
   <li><a href="segtree.html">SegTree&lt;T&gt;</a> — セグメント木。点更新と区間への二項演算がどちらも O(log n)</li>
 </ul>
 </main>

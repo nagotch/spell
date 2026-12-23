@@ -14,7 +14,7 @@
 // 再配置しても、古いアドレスを使わない）
 
 static bool value_like(Type* t) {
-    return t && (t->kind == TY_ARRAY || is_str_type(t));
+    return t && (t->kind == TY_ARRAY || is_str_type(t) || type_is_value_class(t));
 }
 
 static bool is_view(const Node* n) {
@@ -371,11 +371,11 @@ static bool mutates_array(Type* recv, const char* name, int len) {
 // Dict の要素そのものへの呼び出しは、専用の経路（check_mcall_dict_elem）が
 // 書き戻す
 static bool is_dict_element(Node* n) {
-    if (n->kind != ND_INDEX || needs_lowering(n->left_child, false)) {
+    if (n->kind != ND_INDEX) {
         return false;
     }
     Type* base = peek_type(n->left_child);
-    if (!base || base->kind != TY_CLASS) {
+    if (!base || base->kind != TY_CLASS || needs_lowering(n->left_child, value_like(base))) {
         return false;
     }
     Class* klass = class_of(base);
