@@ -1061,9 +1061,10 @@ class array<T> {
     # 対して時間・メモリとも二乗オーダーに膨れる。join は合計長を
     # 先に数えて1回だけ確保するので線形で済む
     def __str__(ro self) -> str {
-        if self.len == 0 { return ""; }
-        parts: [str] = [""; self.len];
-        for i in self.len {
+        n = self.len;
+        if n == 0 { return ""; }
+        parts: [str] = [""; n];
+        for i in n {
             parts[i] = self[i].__str__();
         }
         return " ".join(parts);

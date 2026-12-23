@@ -1590,8 +1590,17 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_LOAD_GLOBAL: {
+                    bool ret_next = (i->next && i->next->op == LIR_RET &&
+                                     i->next->src_vreg == i->dst_vreg &&
+                                     i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                                     use_cnt[i->dst_vreg] == 1);
                     int dr = vreg_phys(ra, i->dst_vreg);
-                    if (dr != REG_NONE) {
+                    if (ret_next) {
+                        fprintf(out, "mov rax, [rip + spell_g_%.*s]\n",
+                                i->call_name_len, i->call_name);
+                        emit_epilogue(out, ra, need_frame);
+                        i = i->next;
+                    } else if (dr != REG_NONE) {
                         fprintf(out, "mov %s, [rip + spell_g_%.*s]\n",
                                 reg_names64[dr], i->call_name_len, i->call_name);
                     } else {
@@ -1614,6 +1623,10 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_LOAD_INDIR: {
+                    bool ret_next = (i->next && i->next->op == LIR_RET &&
+                                     i->next->src_vreg == i->dst_vreg &&
+                                     i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                                     use_cnt[i->dst_vreg] == 1);
                     int sr = vreg_phys(ra, i->src_vreg);
                     int dr = vreg_phys(ra, i->dst_vreg);
                     const char* base = "rcx";
@@ -1622,7 +1635,11 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     } else {
                         emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
                     }
-                    if (dr != REG_NONE) {
+                    if (ret_next) {
+                        fprintf(out, "mov rax, [%s]\n", base);
+                        emit_epilogue(out, ra, need_frame);
+                        i = i->next;
+                    } else if (dr != REG_NONE) {
                         fprintf(out, "mov %s, [%s]\n", reg_names64[dr], base);
                     } else {
                         fprintf(out, "mov rax, [%s]\n", base);
@@ -1649,10 +1666,14 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_LOAD_FIELD: {
+                    bool ret_next = (i->next && i->next->op == LIR_RET &&
+                                     i->next->src_vreg == i->dst_vreg &&
+                                     i->dst_vreg >= 0 && i->dst_vreg < nv &&
+                                     use_cnt[i->dst_vreg] == 1);
                     int sr = vreg_phys(ra, i->src_vreg);
                     int dr = vreg_phys(ra, i->dst_vreg);
                     const char* base = "rcx";
-                    const char* dst = (dr != REG_NONE) ? reg_names64[dr] : "rax";
+                    const char* dst = (ret_next || dr == REG_NONE) ? "rax" : reg_names64[dr];
                     if (sr != REG_NONE) {
                         base = reg_names64[sr];
                     } else {
@@ -1663,7 +1684,10 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     } else {
                         fprintf(out, "mov %s, [%s - %ld]\n", dst, base, -i->imm);
                     }
-                    if (dr == REG_NONE) {
+                    if (ret_next) {
+                        emit_epilogue(out, ra, need_frame);
+                        i = i->next;
+                    } else if (dr == REG_NONE) {
                         emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
                     }
                     break;
