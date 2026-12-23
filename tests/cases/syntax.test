@@ -869,6 +869,24 @@ def main() { put = 0; put not true; }
 --- message
 `print(...)`に書き換えてください
 
+=== pass-empty-block
+# インデント形式の空ブロックに使える文脈キーワード pass
+--- run
+class Empty:
+    pass
+
+def noop():
+    pass
+
+def main():
+    noop()
+    if false:
+        pass
+    print(1)
+    return 0
+--- out
+1
+
 === attr-inline-and-cfg
 # 属性記法 #[inline] / #[cfg(debug)] / #[cfg(not(debug))]
 --- run

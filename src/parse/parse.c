@@ -1158,6 +1158,18 @@ static Node* stmt() {
         node->tok = start;
         return node;
     }
+    if (token->kind == TK_IDENT && token->len == 4 && !memcmp(token->str, "pass", 4)
+            && (!token->next || token->next->kind == TK_EOF || token->next->line > token->line
+                || token_is_char(token->next, ';') || token_is_char(token->next, '}'))) {
+        Token* ptok = token;
+        token = token->next;
+        if (token_is_char(token, ';')) {
+            token = token->next;
+        }
+        Node* empty = create_node(ND_BLOCK);
+        empty->tok = ptok;
+        return empty;
+    }
     if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
         Token* kw = token;
         token = token->next;
@@ -3392,6 +3404,15 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     }
     if (token->kind == TK_KEYWORD && token->keyword == KW_IF) {
         class_if(cur, klass, offset);
+        return;
+    }
+    if (token->kind == TK_IDENT && token->len == 4 && !memcmp(token->str, "pass", 4)
+            && (!token->next || token->next->kind == TK_EOF || token->next->line > token->line
+                || token_is_char(token->next, ';') || token_is_char(token->next, '}'))) {
+        token = token->next;
+        if (token_is_char(token, ';')) {
+            token = token->next;
+        }
         return;
     }
     if (token_is_symbol(token, "#[")) {
