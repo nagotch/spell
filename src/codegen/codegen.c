@@ -5606,6 +5606,15 @@ static void gen_discard(Node* node) {
                     }
                     return;
                 }
+                if ((rhs->op.binop == OP_SUB || rhs->op.binop == OP_WSUB)
+                        && bl_self && br_self) {
+                    if (r) {
+                        printf("xor %s, %s\n", r, r);
+                    } else {
+                        printf("mov qword ptr [rbp-%d], 0\n", left->offset);
+                    }
+                    return;
+                }
                 if ((rhs->op.binop == OP_ADD || rhs->op.binop == OP_WADD
                             || rhs->op.binop == OP_SUB || rhs->op.binop == OP_WSUB)
                         && bl_self && br->kind == ND_LVAR && !lvar_is_rw_param(br)
@@ -5722,10 +5731,28 @@ static void gen_discard(Node* node) {
                             }
                             return;
                         }
+                        if (rhs->op.binop == OP_BITXOR && imm->val == -1) {
+                            if (r) {
+                                printf("not %s\n", r);
+                            } else {
+                                printf("not qword ptr [rbp-%d]\n", left->offset);
+                            }
+                            return;
+                        }
                         if (r) {
                             printf("%s %s, %ld\n", bop, r, imm->val);
                         } else {
                             printf("%s qword ptr [rbp-%d], %ld\n", bop, left->offset, imm->val);
+                        }
+                        return;
+                    }
+                    if (bl_self && br_self) {
+                        if (rhs->op.binop == OP_BITXOR) {
+                            if (r) {
+                                printf("xor %s, %s\n", r, r);
+                            } else {
+                                printf("mov qword ptr [rbp-%d], 0\n", left->offset);
+                            }
                         }
                         return;
                     }
