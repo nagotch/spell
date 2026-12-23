@@ -2725,6 +2725,14 @@ static void emit_call_location(Node* node) {
     }
 }
 
+// クラス実体（value class のコピーと enum 値を含む）はバンプアリーナから確保する。
+// free_inst が本体を解放しないので、calloc すると回収されないまま残る
+static void emit_inst_alloc(int size) {
+    printf("mov rdi, %d\n", size);
+    cg_emit_rt_call("__rt_spell_arena_alloc");
+    asm_rt_mark_arena_alloc();
+}
+
 static void gen_construct(Node* node) {
     int args_cnt = 0;
     for (Node* arg = node->args; arg; arg = arg->next) {
@@ -2780,10 +2788,7 @@ static void gen_construct(Node* node) {
         return;
     }
     int size = layout_class_instance_bytes(node->klass);
-    int label = new_label();
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", size);
-    emit_call(label, NULL, 6, "calloc");
+    emit_inst_alloc(size);
     printf("mov rdi, rax\n");
     int extra = 0;
     if (staged) {
@@ -2855,6 +2860,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_INT_ARRAY_COUNT: return "__rt_spell_int_array_count";
         case BUILTIN_INT_ARRAY_MAX: return "__rt_spell_int_array_max";
         case BUILTIN_INT_ARRAY_SUM: return "__rt_spell_int_array_sum";
+        case BUILTIN_ARRAY_SHRINK: return "__rt_spell_array_shrink";
         case BUILTIN_INT_ARRAY_SLICE: return "__rt_spell_int_array_slice";
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
         case BUILTIN_STR_LT: return "__rt_spell_str_lt";
@@ -3628,9 +3634,7 @@ static void cg_scope_pop_emit() {
 static void gen_rax_enum_make(Node* node) {
     int np = node->array_len;
     int size = (1 + np) * layout_word_bytes();
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", size);
-    emit_call(new_label(), NULL, 6, "calloc");
+    emit_inst_alloc(size);
     printf("mov qword ptr [rax], %ld\n", node->val);
     if (np > 0) {
         emit_push("rax");
@@ -3660,9 +3664,7 @@ static void gen_rax_vcopy(Node* node) {
     int words = size / layout_word_bytes();
     gen_rax(node->left_child);
     emit_push("rax");
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", size);
-    emit_call(new_label(), NULL, 6, "calloc");
+    emit_inst_alloc(size);
     emit_pop("rcx");
     emit_copy_tuple_words("rax", "rcx", words, "rdx");
 }
@@ -5325,6 +5327,9 @@ static void emit_runtime_helpers(int used) {
     }
     if (used & (1 << BUILTIN_INT_ARRAY_SUM)) {
         asm_emit_rt_int_array_sum();
+    }
+    if (used & (1 << BUILTIN_ARRAY_SHRINK)) {
+        asm_emit_rt_array_shrink();
     }
     if (used & (1 << BUILTIN_PRINT_INT)) {
         asm_emit_rt_print_int();

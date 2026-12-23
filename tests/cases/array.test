@@ -1711,3 +1711,33 @@ def main() { b: [inf] = [-INF, 7, INF]; print(b.max()); }
 --- out
 inf
 
+=== own-array-pop-and-cmp
+--- run
+def main() {
+    a = [10, 20, 30];
+    x = a.pop();
+    print(x, a.len, a);
+    a.append(40);
+    print(a.pop(), a.pop(), a.len);
+    print(a.pop(), a.len);
+    print([1, 2] < [1, 3], [1, 2] < [1, 2, 0], [1, 2] < [1, 2]);
+    print([1, 2] <= [1, 2], [2, 0] > [1, 9], [1, 2] >= [1, 2]);
+    g = [[1, 3], [1, 2], [1, 2, 0]];
+    g.sort();
+    print(g[0], g[1], g[2]);
+}
+--- out
+30 2 10 20
+40 20 1
+10 0
+true true false
+true true true
+1 2 1 2 0 1 3
+
+=== own-array-pop-empty
+--- runtime-error noeol
+def main() { a: [int] = []; print(a.pop()); }
+--- message
+添え字が範囲外
+
+

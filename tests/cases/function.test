@@ -282,10 +282,9 @@ class Arr { a: [int]; def __init__(self) { self.a = [0; 3]; } def __getitem__(se
 `__setitem__`は定義されていません
 
 === s99-9
---- error noeol
+--- run noeol
 def main() { if ([1] < [2]) { return 1; } return 0; }
---- message
-型の値に演算子`<`は使えません
+--- exit 1
 
 === s99-10
 --- error noeol

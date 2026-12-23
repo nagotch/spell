@@ -323,3 +323,25 @@ def main() { s = 0; i@150: { s += direct(i) + indirect(first, i); } print(s); }
 --- out
 22350
 
+=== own-arena-class-alloc
+# クラス参照のバンプアリーナ確保（大量生成と配列フィールドの決定的解放）
+--- run noeol
+class Node {
+    v: int;
+    buf: [int];
+    def __init__(self, v: int) { self.v = v; self.buf = [v; 64]; }
+}
+def main() {
+    s = 0;
+    for i in 10000 {
+        n = Node(i);
+        s += n.v + n.buf[0];
+    }
+    print(s);
+}
+--- asm-has
+__rt_spell_arena_alloc
+--- ulimit-v 65536
+--- out
+99990000
+

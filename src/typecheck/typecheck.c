@@ -92,7 +92,7 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[9];
+    static BuiltinInfo table[10];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
@@ -110,6 +110,7 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         // 標準入力の全内容を [char] で返す（一括読み用）
         table[7] = (BuiltinInfo){ "__spell_read_stdin_chars", BUILTIN_READ_STDIN_CHARS, 0, { NULL, NULL }, chars };
         table[8] = (BuiltinInfo){ "__spell_stdin_char", BUILTIN_STDIN_CHAR, 0, { NULL, NULL }, &ty_int };
+        table[9] = (BuiltinInfo){ "__spell_array_shrink", BUILTIN_ARRAY_SHRINK, 1, { NULL, NULL }, &ty_int };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
@@ -1702,25 +1703,30 @@ static void eq_type_error(Node* node, Type* lt, Type* rt) {
 }
 
 static Type* check_array_cmp(Node* node, Type* lt, Type* rt) {
-    if (node->op.binop == OP_LT || node->op.binop == OP_LE) {
-        Type* at = lt->kind == TY_ARRAY ? lt : rt;
-        error_node(node, "`%s`型の値に演算子`%s`は使えません", type_text(at), op_text(node->op.binop));
-    }
     if (lt->kind == TY_ARRAY && rt->kind == TY_ARRAY) {
-        // 配列同士は __eq__ / __ne__ へ書き換える。要素型の不一致は
-        // rewrite_to_mcall の引数照合が止める
+        // 配列同士は __eq__ / __ne__ / __lt__ / __le__ へ書き換える。
+        // 要素型の不一致は rewrite_to_mcall の引数照合が止める
         Type* margs[1] = { rt };
         bool merr = false;
+        const char* name = "__ne__";
         if (node->op.binop == OP_EQ) {
-            Function* method = resolve_method_soft(node, class_of(lt), "__eq__", 6, margs, 1, &merr);
-            if (!merr) {
-                rewrite_to_mcall(node, lt, rt, "__eq__", 6, method);
-            }
-        } else {
-            Function* method = resolve_method_soft(node, class_of(lt), "__ne__", 6, margs, 1, &merr);
-            if (!merr) {
-                rewrite_to_mcall(node, lt, rt, "__ne__", 6, method);
-            }
+            name = "__eq__";
+        } else if (node->op.binop == OP_LT) {
+            name = "__lt__";
+        } else if (node->op.binop == OP_LE) {
+            name = "__le__";
+        }
+        int nlen = (int)strlen(name);
+        Function* method = resolve_method_soft(node, class_of(lt), (char*)name, nlen, margs, 1, &merr);
+        if (!merr) {
+            rewrite_to_mcall(node, lt, rt, (char*)name, nlen, method);
+        }
+        return bool_type();
+    }
+    if (node->op.binop == OP_LT || node->op.binop == OP_LE) {
+        if (lt->kind != TY_UNKNOWN && rt->kind != TY_UNKNOWN) {
+            Type* at = lt->kind == TY_ARRAY ? lt : rt;
+            error_node(node, "`%s`型の値に演算子`%s`は使えません", type_text(at), op_text(node->op.binop));
         }
         return bool_type();
     }
@@ -3541,6 +3547,100 @@ static Type* check_field_store(Node* target, const Field* field, Type* rhs) {
     return adopt_type(type, rhs);
 }
 
+// `d[k][j] = v` や `d[k][i][j] = v` を、Dict 内部の配列 `d.vs[e]`
+// への直接代入へ書き換える。d[k] の読み取りはコピーを返すため、
+// 書き換えないと変更が辞書へ届かない。d.__probe_update__(k) で
+// 要素番号 e を1回だけ取得し、d.vs[e] へそのまま書き込む。
+static bool try_rewrite_dict_nested_assign(Node* node, Node* lhs, Type* rhs) {
+    Node* inner = lhs;
+    while (inner->left_child && inner->left_child->kind == ND_INDEX) {
+        inner = inner->left_child;
+    }
+    Node* getitem = inner->left_child;
+    if (!getitem) {
+        return false;
+    }
+    if (getitem->kind == ND_BLOCK && getitem->proj_key) {
+        Node* undo = dict_proj_undo(getitem);
+        if (!undo) {
+            return false;
+        }
+        Node* saved_next = getitem->next;
+        *getitem = *undo;
+        getitem->next = saved_next;
+    }
+    if (!dict_read_getitem_base(inner)) {
+        return false;
+    }
+    Node* dict_expr = getitem->left_child;
+    Node* key_expr = getitem->args;
+    Class* dklass = getitem->klass;
+    Type* dict_type = dict_expr ? dict_expr->type : NULL;
+    Type* key_type = key_expr ? key_expr->type : NULL;
+    if (!dict_type || dict_type->kind != TY_CLASS || !key_type || !dklass) {
+        return false;
+    }
+    Field* vs_field = NULL;
+    for (Field* f = dklass->fields; f; f = f->next) {
+        if (f->len == 2 && !memcmp(f->name, "vs", 2)) {
+            vs_field = f;
+            break;
+        }
+    }
+    if (!vs_field) {
+        return false;
+    }
+    Token* tok = node->tok;
+    int d_off = tc_temp_slot();
+    int k_off = tc_temp_slot();
+    int e_off = tc_temp_slot();
+    Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
+    Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
+    Node* probe = dict_opassign_mcall(tc_slot_node(d_off, dict_type, tok),
+            "__probe_update__", 16, tc_slot_node(k_off, key_type, tok), tok);
+    check_node(probe);
+    Node* assign_e = tc_slot_assign(e_off, probe, &ty_int, tok);
+    Node* member = create_node(ND_MEMBER);
+    member->tok = tok;
+    member->left_child = tc_slot_node(d_off, dict_type, tok);
+    member->name = vs_field->name;
+    member->len = vs_field->len;
+    member->klass = dklass;
+    member->offset = vs_field->offset;
+    member->type = vs_field->type;
+    Node* place = create_node(ND_INDEX);
+    place->tok = tok;
+    place->left_child = member;
+    place->right_child = tc_slot_node(e_off, &ty_int, tok);
+    place->type = getitem->type;
+    inner->left_child = place;
+
+    Node* store = create_node(ND_ASSIGN);
+    store->tok = tok;
+    store->left_child = lhs;
+    store->right_child = node->no_bind_copy ? node->right_child : bind_copy(node->right_child, rhs);
+    store->type = rhs;
+    store->no_bind_copy = node->no_bind_copy;
+
+    Node* block = create_node(ND_BLOCK);
+    block->tok = tok;
+    block->type = rhs;
+    assign_d->next = assign_k;
+    assign_k->next = assign_e;
+    assign_e->next = store;
+    block->body = assign_d;
+    if (key_type->kind == TY_ARRAY) {
+        DropVar* dv = calloc(1, sizeof(DropVar));
+        dv->offset = k_off;
+        dv->type = key_type;
+        block->scope_drops = dv;
+    }
+    Node* saved_next = node->next;
+    *node = *block;
+    node->next = saved_next;
+    return true;
+}
+
 static Type* check_assign(Node* node) {
     // 借用引数: 読み取り専用の引数を根に持つ場所への
     // 代入は、要素への代入・付け替えとも禁止する。右辺の検査より
@@ -3854,6 +3954,11 @@ static Type* check_assign(Node* node) {
             }
             if (elem->kind != TY_UNKNOWN && rhs->kind != TY_UNKNOWN && !type_equals(elem, rhs)) {
                 error_node(node, "配列の要素は`%s`ですが、`%s`が代入されています%s", type_text(elem), type_text(rhs), defaulted_lambda_suffix_pair(elem, rhs));
+            }
+            if (bt->kind == TY_ARRAY && node->kind == ND_ASSIGN
+                    && !node->opassign_hoisted
+                    && try_rewrite_dict_nested_assign(node, lhs, rhs)) {
+                return rhs;
             }
         }
     } else if (lhs->kind == ND_CAPVAR) {
@@ -6477,6 +6582,12 @@ static Type* check_funcall(Node* node, Type* expected) {
                 error_node(node, "関数`%.*s`の引数は%d個ですが、%d個が指定されています", node->len, node->name, builtin->nparams, nargs);
             }
             for (int i = 0; i < nargs && i < builtin->nparams; i++) {
+                if (builtin->id == BUILTIN_ARRAY_SHRINK) {
+                    if (arg_types[i]->kind != TY_UNKNOWN && arg_types[i]->kind != TY_ARRAY) {
+                        error_node(node, "関数`%.*s`の引数には配列が必要ですが、`%s`が指定されています", node->len, node->name, type_text(arg_types[i]));
+                    }
+                    continue;
+                }
                 Type* pt = builtin->params[i];
                 if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
                     error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています", node->len, node->name, type_text(pt), type_text(arg_types[i]));
@@ -7329,6 +7440,8 @@ static OrderStatus type_orderable_status(Type* t) {
                 }
             }
             return ORDER_OK;
+        case TY_ARRAY:
+            return type_orderable_status(t->elem);
         case TY_CLASS: {
             Class* k = class_of(t);
             if (!k) {
@@ -12216,12 +12329,13 @@ void typecheck(Function* prog) {
     // 本体全体の流れが要るため、本体検査が全て終わったこの時点で
     // 行う（Drop の後段解析より前。idx_trusted の印は codegen が読む）
     range_proof_analysis(prog);
-    // Dropの後段解析: エスケープ要約・汚染判定・解放の
-    // 注釈付け。本体検査が全て終わったこの時点でだけ可能
+    // 所有権・借用最適化パイプライン:
+    //   1. 暗黙借用パス（run_implicit_borrow_pass）
+    //   2. 境界/要約/汚染解析・Drop 注釈
+    //   3. 最終使用ムーブパス（run_lastuse_move_pass）
     drop_analysis(prog);
-    // クラスインスタンスの生成管理: 要約（returns_owned
-    // 含む）と汚染集合が確定した後に、保持変数の所有フラグと
-    // 解放の注釈を付ける
+    // クラス参照の保持変数とフィールド解放の注釈付け
+    // （クラス本体はチャンク式バンプアリーナで確保し個別 free しない）
     gen_analysis(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn_body_checked(fn)) {

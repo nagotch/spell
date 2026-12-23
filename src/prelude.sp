@@ -605,6 +605,33 @@ class array<T> {
         return !(self == o);
     }
 
+    def __lt__(ro self, ro o: [T]) -> bool {
+        n = min(self.len, o.len);
+        for i in n {
+            if self[i] < o[i] { return true; }
+            if o[i] < self[i] { return false; }
+        }
+        return self.len < o.len;
+    }
+
+    def __le__(ro self, ro o: [T]) -> bool {
+        return !(o < self);
+    }
+
+    def __gt__(ro self, ro o: [T]) -> bool {
+        return o < self;
+    }
+
+    def __ge__(ro self, ro o: [T]) -> bool {
+        return !(self < o);
+    }
+
+    def pop(self) -> T {
+        v = self[self.len - 1];
+        __spell_array_shrink(self);
+        return v;
+    }
+
     def __hash__(ro self) -> int {
         # 要素のハッシュを合成する。配列は書き換え可能なので、辞書のキーに
         # 使ったあとで中身を変えると、そのエントリは引けなくなる
@@ -1322,15 +1349,19 @@ def __dict_next_cap(cap: int) -> int {
 # ファクトリの中で同じ辞書を触ってはいけない（キーを入れた場合だけ、
 # 入れた側の値が返るよう __getitem__ が引き直す）。
 # 内部はオープンアドレス法のハッシュテーブルで、キーと値は挿入順の
-# 並行配列に持ち、テーブルはエントリ番号を引く。削除はないので
-# tombstone は持たない。イテレーションは開始時点のキー並びを見る。
+# 並行配列に持ち、テーブルはエントリ番号を引く。削除は tombstone (-1)
+# で記録し、再ハッシュ時に生存要素だけ詰めて挿入順を保つ。
+# イテレーションは開始時点のキー並びを見る。
 class Dict<K, V> {
     private factory: fn() -> V;
     private ks: [K];
     private vs: [V];
     private hs: [int];
+    private alive: [bool];
     private slots: [int];
     private count: int;
+    private used: int;
+    private tomb: int;
     private cap: int;
 
     def __init__(self, factory: fn() -> V) {
@@ -1338,8 +1369,11 @@ class Dict<K, V> {
         self.ks = [];
         self.vs = [];
         self.hs = [];
+        self.alive = [];
         self.slots = [];
         self.count = 0;
+        self.used = 0;
+        self.tomb = 0;
         self.cap = 0;
     }
 
@@ -1365,8 +1399,10 @@ class Dict<K, V> {
         while true {
             sv = self.slots[i];
             if sv == 0 { s = -i - 1; break; }
-            e = sv - 1;
-            if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+            if sv > 0 {
+                e = sv - 1;
+                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+            }
             i += 1;
             if i == self.cap { i = 0; }
         }
@@ -1379,12 +1415,38 @@ class Dict<K, V> {
         return self.has(key);
     }
 
+    def remove(self, key: K) -> bool {
+        if self.cap == 0 { return false; }
+        h = self.mixed_hash(key);
+        s = self.find_slot(key, h);
+        if s < 0 { return false; }
+        e = self.slots[s] - 1;
+        self.slots[s] = -1;
+        self.alive[e] = false;
+        self.count -= 1;
+        self.tomb += 1;
+        return true;
+    }
+
+    def erase(self, key: K) -> bool {
+        return self.remove(key);
+    }
+
     def keys(self) -> [K] {
         if self.count == 0 { return []; }
-        r = [self.ks[0]; self.count];
+        if self.tomb == 0 {
+            r = [self.ks[0]; self.count];
+            i = 0;
+            while i < self.count {
+                r[i] = self.ks[i];
+                i += 1;
+            }
+            return r;
+        }
+        r: [K] = [];
         i = 0;
-        while i < self.count {
-            r[i] = self.ks[i];
+        while i < self.used {
+            if self.alive[i] { r.append(self.ks[i]); }
             i += 1;
         }
         return r;
@@ -1403,8 +1465,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1418,8 +1482,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1443,8 +1509,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1476,8 +1544,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1490,15 +1560,17 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
             if s >= 0 { return self.slots[s] - 1; }
         }
         self.insert_entry(key, h, v);
-        return self.count - 1;
+        return self.used - 1;
     }
 
     # 一時キーの射影探査。添え字のキーがその場で作られる
@@ -1518,8 +1590,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { return -1; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { return e; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { return e; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1528,8 +1602,7 @@ class Dict<K, V> {
     }
 
     # __probe_update__ が返した要素番号の値の読み書き。
-    # 要素は挿入位置が動かない（追加のみ）ため、番号は Dict が
-    # 成長しても同じ要素を指し続ける
+    # 1つの更新操作の最中に削除は走らないため、番号は有効なまま
     def __entry__(self, e: int) -> V {
         return self.vs[e];
     }
@@ -1539,7 +1612,11 @@ class Dict<K, V> {
     }
 
     def __iter__(self) -> DictIter<K> {
-        return DictIter(self.ks, self.count);
+        if self.tomb == 0 {
+            return DictIter(self.ks, self.count);
+        }
+        live_ks = self.keys();
+        return DictIter(live_ks, live_ks.len);
     }
 
     def mixed_hash(self, key: K) -> int {
@@ -1561,46 +1638,63 @@ class Dict<K, V> {
         # 戻り値: キーがあればそのスロット位置、なければ -(挿入位置) - 1。
         # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
-        # （insert_entry は引き続きこちらを使う）
+        # （insert_entry / remove は引き続きこちらを使う）
         i = (h >> 32) & (self.cap - 1);
         while true {
             s = self.slots[i];
             if s == 0 { return -i - 1; }
-            e = s - 1;
-            if self.hs[e] == h && self.ks[e] == key { return i; }
+            if s > 0 {
+                e = s - 1;
+                if self.hs[e] == h && self.ks[e] == key { return i; }
+            }
             i += 1;
             if i == self.cap { i = 0; }
         }
     }
 
     def insert_entry(self, key: K, h: int, v: V) {
-        # 負荷率が 2/3 を超えるなら先にテーブルを広げる
-        if (self.count + 1) * 3 > self.cap * 2 { self.grow_table(); }
-        # エントリ配列の容量が一杯なら、今の cap まで広げる。埋め草は
-        # 挿入するキー・値・ハッシュ自身で、count の範囲外は読まれない
-        if self.count == self.ks.len {
-            # 新しい配列へ移し替えてフィールドへ代入すると、
-            # 束縛のコピーで全体がもう一度複製されてしまう。代わり
-            # にフィールドの配列を append で直接伸ばす（既存の要素は
-            # そのまま残る）。この呼び出しで増えるエントリは1つなの
-            # で、埋め草も1つずつで足りる。埋め草はキーはキー自身、
-            # 値はファクトリの既定値（直後に本物の値で上書きされる
-            # ので、v を append すると無駄な複製になる）、ハッシュは
-            # ハッシュ自身で、count の範囲外は読まれない
+        # 負荷率（tombstone 込み）が 2/3 を超えるなら再構築する
+        if (self.used + 1) * 3 > self.cap * 2 { self.grow_table(); }
+        if self.used == self.ks.len {
             self.ks.append(key);
             self.vs.append(self.factory());
             self.hs.append(h);
+            self.alive.append(true);
         }
         s = self.find_slot(key, h);
-        self.ks[self.count] = key;
-        self.vs[self.count] = v;
-        self.hs[self.count] = h;
-        self.slots[-s - 1] = self.count + 1;
+        self.ks[self.used] = key;
+        self.vs[self.used] = v;
+        self.hs[self.used] = h;
+        self.alive[self.used] = true;
+        self.slots[-s - 1] = self.used + 1;
+        self.used = self.used + 1;
         self.count = self.count + 1;
     }
 
     def grow_table(self) {
-        ncap = __dict_next_cap(self.cap);
+        if self.tomb > 0 {
+            w = 0;
+            r = 0;
+            while r < self.used {
+                if self.alive[r] {
+                    if w != r {
+                        self.ks[w] = self.ks[r];
+                        self.vs[w] = self.vs[r];
+                        self.hs[w] = self.hs[r];
+                        self.alive[w] = true;
+                    }
+                    w += 1;
+                }
+                r += 1;
+            }
+            self.used = w;
+            self.count = w;
+            self.tomb = 0;
+        }
+        ncap = self.cap;
+        if self.cap == 0 || (self.count + 1) * 3 > self.cap * 2 {
+            ncap = __dict_next_cap(self.cap);
+        }
         # ローカル変数経由でフィールドへ代入すると束縛の
         # コピーがかかる。self.slots へ直接新しいテーブルを置く
         self.slots = [0; ncap];
@@ -1677,6 +1771,8 @@ class Set<T> {
         for x in a { self.add(x); }
     }
     def add(self, x: T) { self.data[x] = true; }
+    def remove(self, x: T) -> bool { return self.data.remove(x); }
+    def erase(self, x: T) -> bool { return self.data.erase(x); }
     def __contains__(self, x: T) -> bool { return self.data.has(x); }
     def len(self) -> int { return self.data.len; }
     def __bool__(self) -> bool { return self.data.__bool__(); }
@@ -1696,6 +1792,472 @@ class Set<T> {
         result = Set<T>();
         for x in self { if x not in other { result.add(x); } }
         return result;
+    }
+}
+
+# 順序付き集合 / 順序付きマップ用の昇順スナップショット反復子
+class OrderedSetIter<T> {
+    private items: [T];
+    private i: int;
+    private n: int;
+
+    def __init__(self, items: [T]) {
+        self.items = items;
+        self.i = 0;
+        self.n = items.len;
+    }
+
+    def __has_next__(self) -> bool {
+        return self.i < self.n;
+    }
+
+    def __next__(self) -> T {
+        v = self.items[self.i];
+        self.i = self.i + 1;
+        return v;
+    }
+}
+
+# 順序付き集合（重複なし、昇順保持）。要素型には __lt__ と __eq__ が必要。
+# キャッシュ効率重視のソート済みブロック配列（B-Tree 相当の1段分割）。
+class OrderedSet<T> {
+    private buckets: [[T]];
+    private maxes: [T];
+    private count: int;
+
+    def __init__(self) {
+        self.buckets = [];
+        self.maxes = [];
+        self.count = 0;
+    }
+
+    def __init__(self, a: [T]) {
+        self.buckets = [];
+        self.maxes = [];
+        self.count = 0;
+        for x in a { self.add(x); }
+    }
+
+    def len(self) -> int {
+        return self.count;
+    }
+
+    def __bool__(self) -> bool {
+        return self.count > 0;
+    }
+
+    def find_bucket(self, x: T) -> int {
+        lo = 0;
+        hi = self.maxes.len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if self.maxes[mid] < x {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    def find_in_bucket(self, bi: int, x: T) -> int {
+        lo = 0;
+        hi = self.buckets[bi].len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if self.buckets[bi][mid] < x {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    def has(self, x: T) -> bool {
+        if self.count == 0 { return false; }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len { return false; }
+        pos = self.find_in_bucket(bi, x);
+        if pos == self.buckets[bi].len { return false; }
+        return self.buckets[bi][pos] == x;
+    }
+
+    def __contains__(self, x: T) -> bool {
+        return self.has(x);
+    }
+
+    def add(self, x: T) -> bool {
+        if self.count == 0 {
+            self.buckets.append([x]);
+            self.maxes.append(x);
+            self.count = 1;
+            return true;
+        }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len {
+            bi = self.buckets.len - 1;
+            self.buckets[bi].append(x);
+            self.maxes[bi] = x;
+            self.count += 1;
+            if self.buckets[bi].len > 512 { self.split_bucket(bi); }
+            return true;
+        }
+        pos = self.find_in_bucket(bi, x);
+        if pos < self.buckets[bi].len && self.buckets[bi][pos] == x {
+            return false;
+        }
+        n = self.buckets[bi].len;
+        self.buckets[bi].append(x);
+        i = n;
+        while i > pos {
+            self.buckets[bi][i] = self.buckets[bi][i - 1];
+            i -= 1;
+        }
+        self.buckets[bi][pos] = x;
+        self.maxes[bi] = self.buckets[bi][n];
+        self.count += 1;
+        if self.buckets[bi].len > 512 { self.split_bucket(bi); }
+        return true;
+    }
+
+    def split_bucket(self, bi: int) {
+        n = self.buckets[bi].len;
+        half = n / 2;
+        right = self.buckets[bi][half:n];
+        while self.buckets[bi].len > half {
+            self.buckets[bi].pop();
+        }
+        self.maxes[bi] = self.buckets[bi][half - 1];
+        nb = self.buckets.len;
+        self.buckets.append(right);
+        self.maxes.append(right[right.len - 1]);
+        i = nb;
+        while i > bi + 1 {
+            self.buckets[i] = self.buckets[i - 1];
+            self.maxes[i] = self.maxes[i - 1];
+            i -= 1;
+        }
+        self.buckets[bi + 1] = right;
+        self.maxes[bi + 1] = right[right.len - 1];
+    }
+
+    def remove(self, x: T) -> bool {
+        if self.count == 0 { return false; }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len { return false; }
+        pos = self.find_in_bucket(bi, x);
+        n = self.buckets[bi].len;
+        if pos == n || !(self.buckets[bi][pos] == x) { return false; }
+        i = pos;
+        while i + 1 < n {
+            self.buckets[bi][i] = self.buckets[bi][i + 1];
+            i += 1;
+        }
+        self.buckets[bi].pop();
+        self.count -= 1;
+        if n == 1 {
+            nb = self.buckets.len;
+            j = bi;
+            while j + 1 < nb {
+                self.buckets[j] = self.buckets[j + 1];
+                self.maxes[j] = self.maxes[j + 1];
+                j += 1;
+            }
+            self.buckets.pop();
+            self.maxes.pop();
+        } else {
+            self.maxes[bi] = self.buckets[bi][n - 2];
+        }
+        return true;
+    }
+
+    def erase(self, x: T) -> bool {
+        return self.remove(x);
+    }
+
+    def min(self) -> T {
+        return self.buckets[0][0];
+    }
+
+    def max(self) -> T {
+        return self.maxes[self.maxes.len - 1];
+    }
+
+    def lower_bound(self, x: T) -> int {
+        if self.count == 0 { return 0; }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len { return self.count; }
+        idx = 0;
+        for i in bi { idx += self.buckets[i].len; }
+        return idx + self.find_in_bucket(bi, x);
+    }
+
+    def upper_bound(self, x: T) -> int {
+        if self.count == 0 { return 0; }
+        bi = self.find_bucket(x);
+        if bi == self.buckets.len { return self.count; }
+        idx = 0;
+        for i in bi { idx += self.buckets[i].len; }
+        lo = 0;
+        hi = self.buckets[bi].len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if x < self.buckets[bi][mid] {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        return idx + lo;
+    }
+
+    def kth(self, k: int) -> T {
+        rem = k;
+        for i in self.buckets.len {
+            bl = self.buckets[i].len;
+            if rem < bl { return self.buckets[i][rem]; }
+            rem -= bl;
+        }
+        return self.buckets[0][self.count];
+    }
+
+    def to_array(self) -> [T] {
+        r: [T] = [];
+        for i in self.buckets.len {
+            for j in self.buckets[i].len {
+                r.append(self.buckets[i][j]);
+            }
+        }
+        return r;
+    }
+
+    def __iter__(self) -> OrderedSetIter<T> {
+        return OrderedSetIter(self.to_array());
+    }
+}
+
+# 順序付きマップ（キー昇順保持、defaultdict 式）。キー型には __lt__ と __eq__ が必要。
+class OrderedMap<K, V> {
+    private factory: fn() -> V;
+    private kbuckets: [[K]];
+    private vbuckets: [[V]];
+    private maxes: [K];
+    private count: int;
+
+    def __init__(self, factory: fn() -> V) {
+        self.factory = factory;
+        self.kbuckets = [];
+        self.vbuckets = [];
+        self.maxes = [];
+        self.count = 0;
+    }
+
+    def len(self) -> int {
+        return self.count;
+    }
+
+    def __bool__(self) -> bool {
+        return self.count > 0;
+    }
+
+    def find_bucket(self, key: K) -> int {
+        lo = 0;
+        hi = self.maxes.len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if self.maxes[mid] < key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    def find_in_bucket(self, bi: int, key: K) -> int {
+        lo = 0;
+        hi = self.kbuckets[bi].len;
+        while lo < hi {
+            mid = lo + (hi - lo) / 2;
+            if self.kbuckets[bi][mid] < key {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    def has(self, key: K) -> bool {
+        if self.count == 0 { return false; }
+        bi = self.find_bucket(key);
+        if bi == self.kbuckets.len { return false; }
+        pos = self.find_in_bucket(bi, key);
+        if pos == self.kbuckets[bi].len { return false; }
+        return self.kbuckets[bi][pos] == key;
+    }
+
+    def __contains__(self, key: K) -> bool {
+        return self.has(key);
+    }
+
+    def insert_at(self, bi: int, pos: int, key: K, v: V) {
+        n = self.kbuckets[bi].len;
+        self.kbuckets[bi].append(key);
+        self.vbuckets[bi].append(v);
+        i = n;
+        while i > pos {
+            self.kbuckets[bi][i] = self.kbuckets[bi][i - 1];
+            self.vbuckets[bi][i] = self.vbuckets[bi][i - 1];
+            i -= 1;
+        }
+        self.kbuckets[bi][pos] = key;
+        self.vbuckets[bi][pos] = v;
+        if pos == n { self.maxes[bi] = key; }
+        self.count += 1;
+        if self.kbuckets[bi].len > 512 { self.split_bucket(bi); }
+    }
+
+    def split_bucket(self, bi: int) {
+        n = self.kbuckets[bi].len;
+        half = n / 2;
+        kr = self.kbuckets[bi][half:n];
+        vr = self.vbuckets[bi][half:n];
+        while self.kbuckets[bi].len > half {
+            self.kbuckets[bi].pop();
+            self.vbuckets[bi].pop();
+        }
+        self.maxes[bi] = self.kbuckets[bi][half - 1];
+        nb = self.kbuckets.len;
+        self.kbuckets.append(kr);
+        self.vbuckets.append(vr);
+        self.maxes.append(kr[kr.len - 1]);
+        i = nb;
+        while i > bi + 1 {
+            self.kbuckets[i] = self.kbuckets[i - 1];
+            self.vbuckets[i] = self.vbuckets[i - 1];
+            self.maxes[i] = self.maxes[i - 1];
+            i -= 1;
+        }
+        self.kbuckets[bi + 1] = kr;
+        self.vbuckets[bi + 1] = vr;
+        self.maxes[bi + 1] = kr[kr.len - 1];
+    }
+
+    def __getitem__(self, key: K) -> V {
+        if self.count == 0 {
+            v = self.factory();
+            self.kbuckets.append([key]);
+            self.vbuckets.append([v]);
+            self.maxes.append(key);
+            self.count = 1;
+            return v;
+        }
+        bi = self.find_bucket(key);
+        if bi == self.kbuckets.len {
+            v = self.factory();
+            last = self.kbuckets.len - 1;
+            self.kbuckets[last].append(key);
+            self.vbuckets[last].append(v);
+            self.maxes[last] = key;
+            self.count += 1;
+            if self.kbuckets[last].len > 512 { self.split_bucket(last); }
+            return v;
+        }
+        pos = self.find_in_bucket(bi, key);
+        if pos < self.kbuckets[bi].len && self.kbuckets[bi][pos] == key {
+            return self.vbuckets[bi][pos];
+        }
+        v = self.factory();
+        self.insert_at(bi, pos, key, v);
+        return v;
+    }
+
+    def __setitem__(self, key: K, v: V) {
+        if self.count == 0 {
+            self.kbuckets.append([key]);
+            self.vbuckets.append([v]);
+            self.maxes.append(key);
+            self.count = 1;
+            return;
+        }
+        bi = self.find_bucket(key);
+        if bi == self.kbuckets.len {
+            last = self.kbuckets.len - 1;
+            self.kbuckets[last].append(key);
+            self.vbuckets[last].append(v);
+            self.maxes[last] = key;
+            self.count += 1;
+            if self.kbuckets[last].len > 512 { self.split_bucket(last); }
+            return;
+        }
+        pos = self.find_in_bucket(bi, key);
+        if pos < self.kbuckets[bi].len && self.kbuckets[bi][pos] == key {
+            self.vbuckets[bi][pos] = v;
+            return;
+        }
+        self.insert_at(bi, pos, key, v);
+    }
+
+    def remove(self, key: K) -> bool {
+        if self.count == 0 { return false; }
+        bi = self.find_bucket(key);
+        if bi == self.kbuckets.len { return false; }
+        pos = self.find_in_bucket(bi, key);
+        n = self.kbuckets[bi].len;
+        if pos == n || !(self.kbuckets[bi][pos] == key) { return false; }
+        i = pos;
+        while i + 1 < n {
+            self.kbuckets[bi][i] = self.kbuckets[bi][i + 1];
+            self.vbuckets[bi][i] = self.vbuckets[bi][i + 1];
+            i += 1;
+        }
+        self.kbuckets[bi].pop();
+        self.vbuckets[bi].pop();
+        self.count -= 1;
+        if n == 1 {
+            nb = self.kbuckets.len;
+            j = bi;
+            while j + 1 < nb {
+                self.kbuckets[j] = self.kbuckets[j + 1];
+                self.vbuckets[j] = self.vbuckets[j + 1];
+                self.maxes[j] = self.maxes[j + 1];
+                j += 1;
+            }
+            self.kbuckets.pop();
+            self.vbuckets.pop();
+            self.maxes.pop();
+        } else {
+            self.maxes[bi] = self.kbuckets[bi][n - 2];
+        }
+        return true;
+    }
+
+    def erase(self, key: K) -> bool {
+        return self.remove(key);
+    }
+
+    def keys(self) -> [K] {
+        r: [K] = [];
+        for i in self.kbuckets.len {
+            for j in self.kbuckets[i].len {
+                r.append(self.kbuckets[i][j]);
+            }
+        }
+        return r;
+    }
+
+    def min_key(self) -> K {
+        return self.kbuckets[0][0];
+    }
+
+    def max_key(self) -> K {
+        return self.maxes[self.maxes.len - 1];
+    }
+
+    def __iter__(self) -> OrderedSetIter<K> {
+        return OrderedSetIter(self.keys());
     }
 }
 

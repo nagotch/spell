@@ -2438,6 +2438,57 @@ static void boundary_box_analysis(Function* prog) {
     }
 }
 
+// ---- 標準最適化パス 1: 暗黙借用パス ----
+// 読み取り専用でエスケープしない配列引数を、コピー渡しから借用渡しへ
+// 変換する（fn->implicit_ro_params を確定）。
+void run_implicit_borrow_pass(Function* prog) {
+    for (Function* fn = prog; fn; fn = fn->next) {
+        fn->implicit_ro_params = fn_body_checked(fn) ? implicit_ro_params(fn) : 0;
+    }
+}
+
+// ---- 標準最適化パス 2: 最終使用ムーブパス ----
+// Drop 注釈確定後に、源が二度と使われないことが証明できる束縛・引数を
+// コピーからムーブへ変換する。
+static void lastuse_move_for_fn(Function* prog, Function* fn, IntSet* taints) {
+    AnnotScan as;
+    as.fn = fn;
+    as.drop_slots = NULL;
+    as.taints = taints;
+    as.npins = 0;
+    as.unpinned = 0;
+    for (DropVar* dv = fn->drop_vars; dv; dv = dv->next) {
+        iset_add(&as.drop_slots, dv->offset);
+    }
+    lastuse_scan(prog, fn, fn->body, &as);
+    while (as.drop_slots) {
+        IntSet* s = as.drop_slots;
+        as.drop_slots = s->next;
+        free(s);
+    }
+}
+
+void run_lastuse_move_pass(Function* prog) {
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn_body_checked(fn)) {
+            continue;
+        }
+        IntSet* taints = NULL;
+        for (FnTaint* t = fn_taints; t; t = t->next) {
+            if (t->fn == fn) {
+                taints = t->slots;
+                break;
+            }
+        }
+        lastuse_move_for_fn(prog, fn, taints);
+    }
+}
+
+// 所有権・借用最適化パイプライン:
+//   1. 暗黙借用パス（run_implicit_borrow_pass）
+//   2. 境界ボックス解析・エスケープ要約・汚染解析
+//   3. 一時値退避・Drop 注釈・ブロック終了ドロップ確定
+//   4. 最終使用ムーブパス（run_lastuse_move_pass）
 void drop_analysis(Function* prog) {
     // 状態を作り直す（同一プロセスで複数回コンパイルされても、
     // 前のソースの判定が残らないように）
@@ -2458,7 +2509,6 @@ void drop_analysis(Function* prog) {
     }
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->drop_vars = NULL;
-        fn->implicit_ro_params = fn_body_checked(fn) ? implicit_ro_params(fn) : 0;
         fn->ret_owned = false;
         fn->ret_boundary_box = NULL;
         while (fn->gen_flags) {
@@ -2470,6 +2520,7 @@ void drop_analysis(Function* prog) {
             fn->param_escape[i] = false;
         }
     }
+    run_implicit_borrow_pass(prog);
     boundary_box_analysis(prog);
     compute_summaries(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
@@ -2525,13 +2576,11 @@ void drop_analysis(Function* prog) {
         // 直接 scope_drops を付けたノード（一時値の束縛ブロック）は
         // scope_cands を持たないため、ここでは触らない
         walk_scope_nodes(fn->body, fill_scope_drop_node, &as);
-        // last-use ムーブ: 源が二度と使われない
-        // ことが証明できる束縛・引数を、コピーからムーブに変える
-        lastuse_scan(prog, fn, fn->body, &as);
         while (as.drop_slots) {
             IntSet* s = as.drop_slots;
             as.drop_slots = s->next;
             free(s);
         }
     }
+    run_lastuse_move_pass(prog);
 }

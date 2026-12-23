@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>OrderedMap&lt;K, V&gt; — spell ライブラリ</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="wrap">
+<main class="main">
+<p class="eyebrow">ライブラリ — クラス</p>
+<h1 class="page" id="search-orderedmap-k-v">OrderedMap&lt;K, V&gt;</h1>
+<p class="lede">キーを昇順に保持する辞書（defaultdict 式）</p>
+<figure class="code">
+  <figcaption>シグネチャ</figcaption>
+<pre>class OrderedMap&lt;K, V&gt;</pre>
+</figure>
+<p>キー型には <code>__lt__</code> と <code>__eq__</code> が必要です。構築には既定値ファクトリを渡します。</p>
+<h2>メソッドと演算</h2>
+<table>
+  <tr><th>シグネチャ</th><th>内容</th></tr>
+  <tr><td><code>m[k]</code></td><td>読み取り。無ければファクトリで生成して登録</td></tr>
+  <tr><td><code>m[k] = v</code></td><td>書き込み</td></tr>
+  <tr><td><code>remove(key: K) -&gt; bool / erase(key: K) -&gt; bool</code></td><td>キーを削除。削除できたら <code>true</code></td></tr>
+  <tr><td><code>has(key: K) -&gt; bool / key in m</code></td><td>キーの有無</td></tr>
+  <tr><td><code>keys() -&gt; [K]</code></td><td>昇順キー配列のコピー</td></tr>
+  <tr><td><code>min_key() -&gt; K / max_key() -&gt; K</code></td><td>最小・最大のキー</td></tr>
+  <tr><td><code>len</code></td><td>エントリ数</td></tr>
+</table>
+</main>
+</div>
+</body>
+</html>
