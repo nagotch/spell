@@ -341,6 +341,7 @@ static void desugar_node(Node* node) {
     }
 
     if (node->kind == ND_OPASSIGN) {
+        reject_tparam_target(node->left_child);
         Node* combined = create_node(ND_BINOP);
         combined->op = node->op;
         combined->tok = node->tok;

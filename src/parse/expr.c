@@ -6,6 +6,7 @@ static bool ctor_typeargs_ahead(Token* ident);
 static bool typearg_ctor_ahead(Token* ident);
 static Token* scan_type(Token* t);
 static void expect_type_end();
+static Type* parse_type_arg(Class* klass, int index);
 static bool token_ends_value(Token* t);
 
 // 「(引数, ...)」の中身を読む。開き括弧は消費済み。引数なしなら NULL
@@ -715,7 +716,7 @@ static Node* primary() {
         node->tok = ident_token;
         consume("<");
         do {
-            Type* ta = parse_type();
+            Type* ta = parse_type_arg(find_class(ident_token->str, ident_token->len), node->ctor_targ_count);
             if (node->ctor_targ_count < MAX_TPARAMS) {
                 node->ctor_targs[node->ctor_targ_count] = ta;
             }
@@ -1453,14 +1454,7 @@ static bool type_name_known(Token* t) {
     if (find_class(t->str, t->len)) {
         return true;
     }
-    if (parsing_klass) {
-        for (int i = 0; i < parsing_klass->tparam_count; i++) {
-            if (parsing_klass->tparam_lens[i] == t->len && !memcmp(t->str, parsing_klass->tparams[i], t->len)) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return tparam_index(t) >= 0 || find_type_alias(t->str, t->len) != NULL;
 }
 
 // トークン列だけを見て型を1つ読み飛ばし、直後のトークンを返す。
@@ -2802,6 +2796,60 @@ static void expect_type_end() {
 // 再帰（配列要素・型引数・関数型の引数）には伝えない。関数型の
 // 戻り値位置は戻り値位置そのものなので、そこでは立て直す
 static bool parsing_return_type;
+static Type* parse_type_head(bool elem_head);
+
+// 解析中のクラスの型パラメータを指す型
+static Type* tparam_type(Token* ident) {
+    Type* var = calloc(1, sizeof(Type));
+    var->kind = TY_VAR;
+    var->name = ident->str;
+    var->len = ident->len;
+    return var;
+}
+
+void check_num_targ(Class* klass, int index, long val, Token* tok) {
+    if (val >= klass->tparam_min[index] && val <= klass->tparam_max[index]) {
+        return;
+    }
+    char msg[512];
+    snprintf(msg, sizeof(msg), "クラス`%.*s`の型引数`%.*s`は%ldから%ldまでですが、%ldが指定されています",
+             klass->len, klass->name, klass->tparam_lens[index], klass->tparams[index],
+             klass->tparam_min[index], klass->tparam_max[index], val);
+    if (tok) {
+        error_at(token_start(tok), token_end(token->prev), "%s", msg);
+    }
+    error_plain("%s", msg);
+}
+
+// クラス klass の index 番目の型引数を読む。型と数値（step 281）の
+// どちらを書く位置かは、クラスの宣言が決める
+static Type* parse_type_arg(Class* klass, int index) {
+    bool known = index < klass->tparam_count && index < MAX_TPARAMS;
+    Token* start = token;
+    int plen = known ? klass->tparam_lens[index] : 0;
+    char* pname = known ? klass->tparams[index] : NULL;
+    if (known && klass->tparam_is_num[index]) {
+        long val;
+        if (consume_int_literal(&val)) {
+            check_num_targ(klass, index, val, start);
+            return num_type(val);
+        }
+        int param = token->kind == TK_IDENT ? tparam_index(token) : -1;
+        if (param < 0 || !parsing_klass->tparam_is_num[param]) {
+            error_at(token_start(start), token_end(start), "クラス`%.*s`の型引数`%.*s`には整数リテラルが必要ですが、%sが見つかりました", klass->len, klass->name, plen, pname, token_text(start));
+        }
+        token = token->next;
+        return tparam_type(start);
+    }
+    long val;
+    if (consume_int_literal(&val)) {
+        if (known) {
+            error_at(token_start(start), token_end(token->prev), "クラス`%.*s`の型引数`%.*s`には型が必要ですが、数値`%ld`が指定されています", klass->len, klass->name, plen, pname, val);
+        }
+        return num_type(val);
+    }
+    return parse_type_head(false);
+}
 
 static Type* parse_type_head(bool elem_head) {
     bool allow_void = parsing_return_type;
@@ -2873,16 +2921,12 @@ static Type* parse_type_head(bool elem_head) {
         }
         error_at(token_start(token), token_end(token), "型名が必要ですが、%sが見つかりました", token_text(token));
     }
-    if (parsing_klass) {
-        for (int i = 0; i < parsing_klass->tparam_count; i++) {
-            if (parsing_klass->tparam_lens[i] == ident->len && !memcmp(ident->str, parsing_klass->tparams[i], ident->len)) {
-                Type* var = calloc(1, sizeof(Type));
-                var->kind = TY_VAR;
-                var->name = ident->str;
-                var->len = ident->len;
-                return var;
-            }
+    int tparam = tparam_index(ident);
+    if (tparam >= 0) {
+        if (parsing_klass->tparam_is_num[tparam]) {
+            error_at(token_start(ident), token_end(ident), "数値の型パラメータ`%.*s`は型としては使えません", ident->len, ident->str);
         }
+        return tparam_type(ident);
     }
     // `char` は値の型ではなく配列の要素の格納形式（step 104）。
     // 配列の要素の位置以外で単独に書いたら位置つきエラーにする
@@ -2924,10 +2968,9 @@ static Type* parse_type_head(bool elem_head) {
                 applied->kind = TY_CLASS;
                 applied->klass = klass;
                 do {
+                    Type* targ = parse_type_arg(klass, applied->targ_count);
                     if (applied->targ_count < MAX_TPARAMS) {
-                        applied->targs[applied->targ_count] = parse_type_head(false);
-                    } else {
-                        parse_type_head(false);
+                        applied->targs[applied->targ_count] = targ;
                     }
                     applied->targ_count++;
                 } while (consume(","));
@@ -2947,6 +2990,11 @@ static Type* parse_type_head(bool elem_head) {
                 return applied;
             }
             anno = klass->type;
+        } else {
+            anno = find_type_alias(ident->str, ident->len);
+            if (anno && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '<') {
+                error_at(token_start(ident), token_end(ident), "型の別名`%.*s`に型引数は付けられません", ident->len, ident->str);
+            }
         }
     }
     if (!anno) {

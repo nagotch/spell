@@ -108,7 +108,8 @@ static void sb_c_type_label(StrBuf* sb, Type* t);
 
 // クラス実体化のラベル（アセンブリ版 print_klass_label の C 安全形）
 static void sb_c_klass_label_of(StrBuf* sb, Class* klass) {
-    sb_put_name_escaped(sb, klass->name, klass->len);
+    Class* origin = klass->origin ? klass->origin : klass;
+    sb_put_name_escaped(sb, origin->name, origin->len);
     if (klass->origin) {
         for (int i = 0; i < klass->targ_count; i++) {
             sb_put(sb, "_s");
@@ -126,13 +127,18 @@ static void sb_c_type_label(StrBuf* sb, Type* t) {
             sb_put(sb, "array_s");
             sb_c_type_label(sb, t->elem);
             break;
-        case TY_CLASS:
-            sb_put_name_escaped(sb, t->klass->name, t->klass->len);
+        case TY_NUM:
+            sb_printf(sb, "num_s%ld", t->val);
+            break;
+        case TY_CLASS: {
+            Class* origin = t->klass->origin ? t->klass->origin : t->klass;
+            sb_put_name_escaped(sb, origin->name, origin->len);
             for (int i = 0; i < t->targ_count; i++) {
                 sb_put(sb, "_s");
                 sb_c_type_label(sb, t->targs[i]);
             }
             break;
+        }
         default:
             sb_put(sb, "unknown");
             break;

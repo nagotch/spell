@@ -14,7 +14,6 @@ typedef enum {
     DBG_SITE_EMPTY_DEQUE,
 } DbgSiteKind;
 
-bool type_strict_equals(Type* a, Type* b);
 
 // codegen.c が提供する低レベル出力・状態操作
 int cg_new_label(void);

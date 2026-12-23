@@ -496,8 +496,8 @@ static Type* unpack_comp_type(Type* t, int i, int nt) {
     if (t->kind == TY_TUPLE) {
         return t->count == nt ? t->elems[i] : NULL;
     }
-    if (t->kind == TY_CLASS && pos_dim(t->klass) > 0) {
-        return pos_dim(t->klass) == nt ? &ty_int : NULL;
+    if (pos_dim(t) > 0) {
+        return pos_dim(t) == nt ? &ty_int : NULL;
     }
     if (t->kind == TY_ARRAY) {
         return elem_value_type(t->elem);
@@ -592,9 +592,9 @@ static Node* wb_construct(LoopUnpackWb* w, Type* type, Node* children, int nt) {
         n->array_len = nt;
         return n;
     }
-    if (type->kind == TY_CLASS && pos_dim(type->klass) > 0) {
+    if (pos_dim(type) > 0) {
         Node* n = create_node(ND_FUNCALL);
-        n->name = pos_dim(type->klass) == 2 ? "Pos2" : "Pos3";
+        n->name = pos_dim(type) == 2 ? "Pos2" : "Pos3";
         n->len = 4;
         n->tok = tok;
         n->args = children;
@@ -1491,7 +1491,7 @@ static void validate_loop_unpack(Node* node, Type* elem) {
     }
     if (!elem || elem->kind == TY_UNKNOWN || elem->kind == TY_TUPLE
             || elem->kind == TY_ARRAY
-            || (elem->kind == TY_CLASS && pos_dim(elem->klass) > 0)) {
+            || pos_dim(elem) > 0) {
         return;
     }
     error_node(node, "型`%s`の要素は分解できません（分解できるのは`Pos2` / `Pos3`、タプルと配列だけです）", type_text(elem));

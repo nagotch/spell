@@ -4,6 +4,8 @@
 LVar* locals = NULL;
 LVar* globals = NULL;
 static Class* classes;
+static bool token_is_char(Token* t, char c);
+static Node* cond_expr();
 bool is_top_level = false;
 
 // トップレベル関数の名前表。関数参照（関数名を値として使う）の解決に使う。
@@ -423,6 +425,16 @@ Node* declare_input_var(Token* tok) {
     return target;
 }
 
+// 解析中のクラスの型パラメータなら、その番号を返す（なければ -1）
+int tparam_index(Token* tok) {
+    for (int i = 0; parsing_klass && i < parsing_klass->tparam_count && i < MAX_TPARAMS; i++) {
+        if (parsing_klass->tparam_lens[i] == tok->len && !memcmp(tok->str, parsing_klass->tparams[i], tok->len)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 Node* create_ident_node(Token* tok) {
     LVar* lvar = find_lvar(tok);
     if (lvar) {
@@ -432,6 +444,10 @@ Node* create_ident_node(Token* tok) {
     Capture* cap = resolve_capture(tok);
     if (cap) {
         return var_node(ND_CAPVAR, tok, cap->env_offset);
+    }
+    int tparam = tparam_index(tok);
+    if (tparam >= 0 && parsing_klass->tparam_is_num[tparam]) {
+        return var_node(ND_TPARAM, tok, 0);
     }
     if (!find_gvar(tok)) {
         if (is_func_name(tok->str, tok->len)) {
@@ -447,8 +463,15 @@ Node* create_ident_node(Token* tok) {
     return var_node(ND_GVAR, tok, 0);
 }
 
+void reject_tparam_target(Node* node) {
+    if (node->kind == ND_TPARAM) {
+        error_at(token_start(node->tok), token_end(node->tok), "数値の型パラメータ`%.*s`には代入できません", node->len, node->name);
+    }
+}
+
 // 関数名と同じ名前への代入は変数の初回束縛として扱う。
 Node* bind_target_node(Node* node) {
+    reject_tparam_target(node);
     if (node->kind == ND_FUNCREF && node->tok) {
         return declare_var(node->tok, NULL);
     }
@@ -2848,6 +2871,261 @@ static Class* register_class(char* name, int len) {
 Class* parsing_klass = NULL;
 
 static void class_member(Function** cur, Class* klass, int* offset);
+static void class_colon_body(Function** cur, Class* klass, int* offset, Token* hdr);
+
+// ---- 型の別名（step 281） ----
+//
+// `type 名前 = 型` で、型に別の名前を付ける。別名は新しい型を作らず、
+// 指す型そのものとして扱う。宣言より前からも使えるよう、program() の
+// 先行スキャンが名前と `=` の後ろの位置を登録し、最初に使われた時点で
+// 型を読む
+typedef struct TypeAlias TypeAlias;
+struct TypeAlias {
+    TypeAlias* next;
+    Token* name;
+    Token* begin;
+    Token* end;
+    // 読み終えるまで NULL。読めなかった別名は型不明になる
+    Type* type;
+    bool resolving;
+    bool declared;
+    bool from_prelude;
+};
+static TypeAlias* type_aliases;
+
+static TypeAlias* find_alias(char* name, int len) {
+    for (TypeAlias* a = type_aliases; a; a = a->next) {
+        if (a->name->len == len && !memcmp(a->name->str, name, len)) {
+            return a;
+        }
+    }
+    return NULL;
+}
+
+static void resolve_alias(TypeAlias* alias) {
+    if (alias->type) {
+        return;
+    }
+    Token* name = alias->name;
+    if (alias->resolving) {
+        error_at(token_start(name), token_end(name), "型の別名`%.*s`が自分自身を指しています", name->len, name->str);
+    }
+    alias->resolving = true;
+    // 使われた位置の解析状態から切り離して読む。失敗しても（LSP）、
+    // 使われた位置から解析を続けられるように戻す
+    Token* saved_token = token;
+    Class* saved_klass = parsing_klass;
+    jmp_buf jb;
+    jmp_buf* saved_recover = error_capture_set_recover(&jb);
+    token = alias->begin;
+    parsing_klass = NULL;
+    if (setjmp(jb) == 0) {
+        alias->type = parse_type();
+    } else {
+        alias->type = &ty_unknown;
+    }
+    alias->end = token;
+    error_capture_set_recover(saved_recover);
+    token = saved_token;
+    parsing_klass = saved_klass;
+}
+
+Type* find_type_alias(char* name, int len) {
+    TypeAlias* alias = find_alias(name, len);
+    if (!alias) {
+        return NULL;
+    }
+    resolve_alias(alias);
+    return alias->type;
+}
+
+Token* type_alias_name_at(int index) {
+    TypeAlias* alias = type_aliases;
+    while (alias && index-- > 0) {
+        alias = alias->next;
+    }
+    return alias ? alias->name : NULL;
+}
+
+bool prelude_alias_name(Type* t, char** name, int* len) {
+    for (TypeAlias* a = type_aliases; a; a = a->next) {
+        if (a->from_prelude && a->type && type_strict_equals(a->type, t)) {
+            *name = a->name->str;
+            *len = a->name->len;
+            return true;
+        }
+    }
+    return false;
+}
+
+// `type 名前 =` が同じ行に続く場合だけ別名の宣言とみなす。`type` は
+// 予約語ではなく、変数名や関数名としてもそのまま使える
+static bool alias_decl_at(Token* t) {
+    return t->kind == TK_IDENT && t->len == 4 && !memcmp(t->str, "type", 4)
+        && t->next->kind == TK_IDENT && t->next->line == t->line
+        && token_is_char(t->next->next, '=');
+}
+
+static void register_alias(Token* t) {
+    if (find_alias(t->next->str, t->next->len)) {
+        return;
+    }
+    TypeAlias* alias = calloc(1, sizeof(TypeAlias));
+    alias->name = t->next;
+    alias->begin = t->next->next->next;
+    alias->from_prelude = spell_loading_prelude;
+    alias->next = type_aliases;
+    type_aliases = alias;
+}
+
+static void alias_decl(void) {
+    Token* name = token->next;
+    TypeAlias* alias = find_alias(name->str, name->len);
+    static const char* const reserved[] = {"int", "inf", "char", "void"};
+    bool taken = alias->declared || find_class(name->str, name->len);
+    for (size_t i = 0; i < sizeof(reserved) / sizeof(*reserved); i++) {
+        taken = taken || (name->len == (int)strlen(reserved[i]) && !memcmp(name->str, reserved[i], name->len));
+    }
+    if (taken) {
+        error_at(token_start(name), token_end(name), "型`%.*s`は既に定義されています", name->len, name->str);
+    }
+    alias->declared = true;
+    resolve_alias(alias);
+    token = alias->end;
+    expect_stmt_end("型の別名");
+}
+
+// ---- 数値の型パラメータ（step 281） ----
+
+bool consume_int_literal(long* val) {
+    if (token->kind != TK_NUM) {
+        return false;
+    }
+    *val = token->val;
+    token = token->next;
+    return true;
+}
+
+// 型パラメータの並び `<T, N: int, M: 2..=3>` を `<` の直後から読む
+static void parse_tparams(Class* klass) {
+    int count = 0;
+    Token* extra = NULL;
+    do {
+        Token* tparam = consume_ident();
+        if (!tparam) {
+            error_at(token_start(token), token_end(token), "型パラメータ名が必要ですが、%sが見つかりました", token_text(token));
+        }
+        bool is_num = consume(":");
+        long min = 0;
+        long max = LONG_MAX;
+        Token* spec = token;
+        if (is_num && !(spec->kind == TK_IDENT && spec->len == 3 && !memcmp(spec->str, "int", 3))) {
+            bool ok = consume_int_literal(&min);
+            bool closed = ok && consume("..=");
+            ok = ok && (closed || consume("..")) && consume_int_literal(&max);
+            if (!ok) {
+                error_at(token_start(spec), token_end(spec), "型パラメータ`%.*s`の`:`の後には、`int`か整数の範囲（`2..=3`など）が必要です", tparam->len, tparam->str);
+            }
+            if (!closed) {
+                max--;
+            }
+            if (min > max) {
+                error_at(token_start(spec), token_end(token->prev), "型パラメータ`%.*s`の範囲に当てはまる値がありません", tparam->len, tparam->str);
+            }
+        } else if (is_num) {
+            token = token->next;
+        }
+        if (count < MAX_TPARAMS) {
+            klass->tparams[count] = tparam->str;
+            klass->tparam_lens[count] = tparam->len;
+            klass->tparam_is_num[count] = is_num;
+            klass->tparam_min[count] = min;
+            klass->tparam_max[count] = max;
+        } else if (!extra) {
+            extra = tparam;
+        }
+        count++;
+    } while (consume(","));
+    klass->tparam_count = count < MAX_TPARAMS ? count : MAX_TPARAMS;
+    if (count > MAX_TPARAMS) {
+        error_at(token_start(extra), token_end(extra), "型パラメータは%d個までですが、%d個が指定されています", MAX_TPARAMS, count);
+    }
+    expect(">");
+}
+
+// クラス本体の `if`（step 281）。`if N == 3 { z: int; }` のように、
+// 数値の型パラメータの条件でメンバを実体ごとに出し分ける。条件は
+// 各メンバの guard に記録し、実体化（instantiate）が評価する
+static Node* member_guard;
+
+static Node* guard_and(Node* a, Node* b) {
+    return a ? create_binary_operation_node(OP_AND, a, b) : b;
+}
+
+// 条件が整数リテラルと数値の型パラメータだけでできているか
+static bool is_tparam_cond(Node* n) {
+    if (n->kind == ND_NUM || n->kind == ND_TPARAM || n->kind == ND_BOOL) {
+        return true;
+    }
+    if (n->kind == ND_UNARY && n->op.unop == OP_NOT) {
+        return is_tparam_cond(n->left_child);
+    }
+    if (n->kind == ND_SIGN_SUGAR) {
+        return is_tparam_cond(n->right_child);
+    }
+    return n->kind == ND_BINOP && tparam_cond_op(n->op.binop) && is_tparam_cond(n->left_child) && is_tparam_cond(n->right_child);
+}
+
+static void class_member_block(Function** cur, Class* klass, int* offset, Token* hdr) {
+    if (token_is_char(token, ':')) {
+        class_colon_body(cur, klass, offset, hdr);
+        return;
+    }
+    expect("{");
+    while (!consume("}")) {
+        class_member(cur, klass, offset);
+    }
+}
+
+static void class_if(Function** cur, Class* klass, int* offset) {
+    Node* outer = member_guard;
+    Token* hdr = token;
+    bool has_num = false;
+    for (int i = 0; i < klass->tparam_count && i < MAX_TPARAMS; i++) {
+        has_num = has_num || klass->tparam_is_num[i];
+    }
+    if (!has_num) {
+        error_at(token_start(hdr), token_end(hdr), "クラス本体の`if`は、数値の型パラメータを持つクラスにだけ書けます");
+    }
+    Node* rest = outer;
+    bool has_cond = true;
+    while (has_cond) {
+        Token* kw = token;
+        token = token->next;
+        has_cond = kw->keyword != KW_ELSE || consume_keyword(KW_IF);
+        member_guard = rest;
+        if (has_cond) {
+            Token* start = token;
+            Node* cond = cond_expr();
+            if (!is_tparam_cond(cond)) {
+                error_at(token_start(start), token_end(token->prev), "クラス本体の`if`の条件に使えるのは、数値の型パラメータと整数だけです");
+            }
+            Node* negated = create_node(ND_UNARY);
+            negated->op.unop = OP_NOT;
+            negated->left_child = cond;
+            member_guard = guard_and(rest, cond);
+            rest = guard_and(rest, negated);
+        }
+        class_member_block(cur, klass, offset, hdr);
+        // 続く else / elif は、この if と同じ段にあるものだけ
+        bool cont = token->kind == TK_KEYWORD && (token->keyword == KW_ELSE || token->keyword == KW_ELIF)
+            && (!token_starts_line(token) || line_indent_of(token) == line_indent_of(hdr));
+        if (!cont) {
+            break;
+        }
+    }
+    member_guard = outer;
+}
 
 // クラス本体を `:` ＋インデント形式で読む。現在のトークンが `:`
 // であることが前提。parsing_klass は呼び出し側（class_decl）が
@@ -2911,6 +3189,7 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
         // 捨てて境界まで読み飛ばし、次のメンバから再開する
         jmp_buf jb;
         LVar* saved_locals = locals;
+        Node* saved_guard = member_guard;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
@@ -2924,6 +3203,7 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
         } else {
             error_capture_set_recover(saved_recover);
             locals = saved_locals;
+            member_guard = saved_guard;
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
@@ -2969,29 +3249,14 @@ static void class_decl(Function** cur) {
             error_at(token_start(tok), token_end(tok), "クラス`%.*s`は既に定義されています", tok->len, tok->str);
         }
     }
+    if (find_alias(tok->str, tok->len)) {
+        error_at(token_start(tok), token_end(tok), "クラス`%.*s`は既に定義されています", tok->len, tok->str);
+    }
     klass->declared = true;
     klass->decl_tok = tok;
+    member_guard = NULL;
     if (consume("<")) {
-        int count = 0;
-        Token* extra = NULL;
-        do {
-            Token* tparam = consume_ident();
-            if (!tparam) {
-                error_at(token_start(token), token_end(token), "型パラメータ名が必要ですが、%sが見つかりました", token_text(token));
-            }
-            if (count < MAX_TPARAMS) {
-                klass->tparams[count] = tparam->str;
-                klass->tparam_lens[count] = tparam->len;
-            } else if (!extra) {
-                extra = tparam;
-            }
-            count++;
-        } while (consume(","));
-        klass->tparam_count = count < MAX_TPARAMS ? count : MAX_TPARAMS;
-        if (count > MAX_TPARAMS) {
-            error_at(token_start(extra), token_end(extra), "型パラメータは%d個までですが、%d個が指定されています", MAX_TPARAMS, count);
-        }
-        expect(">");
+        parse_tparams(klass);
     }
     int offset = 0;
     parsing_klass = klass;
@@ -3012,6 +3277,7 @@ static void class_decl(Function** cur) {
         // 処理されるため、ここへ来るのは宣言部分の失敗だけ
         jmp_buf jb;
         LVar* saved_locals = locals;
+        Node* saved_guard = member_guard;
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         int saved_depth = expr_depth;
@@ -3025,6 +3291,7 @@ static void class_decl(Function** cur) {
         } else {
             error_capture_set_recover(saved_recover);
             locals = saved_locals;
+            member_guard = saved_guard;
             globals = saved_globals;
             lambda_stack = saved_lambda;
             expr_depth = saved_depth;
@@ -3050,9 +3317,14 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '}') {
         return;
     }
+    if (token->kind == TK_KEYWORD && token->keyword == KW_IF) {
+        class_if(cur, klass, offset);
+        return;
+    }
     if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
         (*cur)->next = function(klass);
         *cur = (*cur)->next;
+        (*cur)->guard = member_guard;
         return;
     }
     // memo def（step 163）はトップレベルの関数だけ。メソッドに付けた
@@ -3082,7 +3354,9 @@ static void class_member(Function** cur, Class* klass, int* offset) {
         error_at(token_start(token), token_end(token), "フィールド名が必要ですが、%sが見つかりました", token_text(token));
     }
     for (Field* f = klass->fields; f; f = f->next) {
-        if (f->len == field_tok->len && !memcmp(f->name, field_tok->str, f->len)) {
+        // クラス本体の `if` で分かれたフィールドは、実体化で照合する
+        if (!f->guard && !member_guard
+                && f->len == field_tok->len && !memcmp(f->name, field_tok->str, f->len)) {
             error_at(token_start(field_tok), token_end(field_tok), "フィールド`%.*s`は既に定義されています", field_tok->len, field_tok->str);
         }
     }
@@ -3091,12 +3365,36 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     field->name = field_tok->str;
     field->len = field_tok->len;
     field->is_private = is_private;
+    field->guard = member_guard;
     field->type = parse_type();
     field->offset = *offset;
     *offset += layout_field_bytes(field->type);
     field->next = klass->fields;
     klass->fields = field;
     expect_stmt_end("フィールド");
+}
+
+// 宣言より前の注釈でも型引数を検証できるよう、型パラメータの並びを
+// 先に読む。書き間違いはここでは報告せず、class_decl に任せる
+static void prescan_tparams(Class* klass, Token* begin) {
+    int count = 0;
+    for (Token* t = begin; t->kind != TK_EOF; t = t->next) {
+        if (t->kind == TK_IDENT && (t == begin || token_is_char(t->prev, ','))) {
+            if (count < MAX_TPARAMS) {
+                klass->tparams[count] = t->str;
+                klass->tparam_lens[count] = t->len;
+                klass->tparam_is_num[count] = token_is_char(t->next, ':');
+                klass->tparam_min[count] = 0;
+                klass->tparam_max[count] = LONG_MAX;
+            }
+            count++;
+        } else if (token_is_char(t, '>') || token_is_char(t, '{') || token_is_char(t, ';')) {
+            break;
+        }
+    }
+    // 個数は丸めずに記録する。上限超えの宣言では、注釈側の個数検証で
+    // 隠さず class_decl 側の上限エラーを出させるため
+    klass->tparam_count = count;
 }
 
 static bool token_is_symbol(Token* t, char* symbol) {
@@ -3237,7 +3535,9 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
         scope_reset();
         return;
     }
-    if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
+    if (alias_decl_at(token)) {
+        alias_decl();
+    } else if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
         parse_toplevel_def(cur, true);
     } else if (memo_def_ahead()
             || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)
@@ -3283,26 +3583,11 @@ Function* program() {
             Class* klass = register_class(t->next->str, t->next->len);
             // 型パラメータも先に登録しておく。宣言より前の注釈（前方参照）でも
             // 型引数の個数を検証できるようにするため
-            Token* u = t->next->next;
-            if (u && token_is_symbol(u, "<")) {
-                int count = 0;
-                u = u->next;
-                while (u && u->kind == TK_IDENT) {
-                    if (count < MAX_TPARAMS) {
-                        klass->tparams[count] = u->str;
-                        klass->tparam_lens[count] = u->len;
-                    }
-                    count++;
-                    u = u->next;
-                    if (!u || !token_is_symbol(u, ",")) {
-                        break;
-                    }
-                    u = u->next;
-                }
-                // 個数は丸めずに記録する。上限超えの宣言では、注釈側の個数検証で
-                // 隠さず class_decl 側の上限エラーを出させるため
-                klass->tparam_count = count;
+            if (token_is_symbol(t->next->next, "<")) {
+                prescan_tparams(klass, t->next->next->next);
             }
+        } else if (alias_decl_at(t)) {
+            register_alias(t);
         }
     }
     // トップレベル関数の名前も先に登録しておく。関数参照（関数名を値として
@@ -3334,8 +3619,7 @@ Function* program() {
         }
         if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
             // ヘッダ（名前と型パラメータ）の直後が `{` なら波括弧形式、
-            // `:` ならインデント形式。ヘッダの途中では名前・`<`・
-            // `>`・`,` しか現れないので、それ以外が来たら諦める
+            // `:` ならインデント形式。それ以外が来たら諦める
             for (Token* u = t->next; u->kind != TK_EOF; u = u->next) {
                 if (token_is_symbol(u, "{")) {
                     break;
@@ -3344,7 +3628,12 @@ Function* program() {
                     class_indent = line_indent_of(t);
                     break;
                 }
-                if (u->kind != TK_IDENT && !token_is_symbol(u, "<") && !token_is_symbol(u, ">") && !token_is_symbol(u, ",")) {
+                // 型パラメータの並びの中の `:`（`<N: int>`）は飛ばす
+                if (token_is_symbol(u, "<")) {
+                    while (u->next->kind != TK_EOF && !token_is_symbol(u, ">")) {
+                        u = u->next;
+                    }
+                } else if (u->kind != TK_IDENT) {
                     break;
                 }
             }

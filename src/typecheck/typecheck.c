@@ -958,7 +958,8 @@ static void check_redefinitions(void) {
             continue;  // ラムダや合成関数の名前は一意に作られている
         }
         for (Function* prev = functions; prev != fn; prev = prev->next) {
-            if (prev->is_lambda || prev->klass != fn->klass) {
+            // クラス本体の `if` で分かれた定義は、実体化のあとに照合する
+            if (prev->is_lambda || prev->klass != fn->klass || prev->guard || fn->guard) {
                 continue;
             }
             if (prev->len != fn->len || memcmp(prev->name, fn->name, fn->len)) {
@@ -2285,7 +2286,7 @@ static bool rangesum_contains_rec(Type* t, Class** seen, int nseen){
    for(int i=0;i<nseen;i++) if(seen[i]==t->klass) return false;
    if(nseen>=16) return false;
    seen[nseen]=t->klass;
-   for(Field* f=t->klass->fields;f;f=f->next)
+   for(Field* f=layout_class(t)->fields;f;f=f->next)
      if(rangesum_contains_rec(f->type,seen,nseen+1)) return true;
    return false;
   }
@@ -3339,10 +3340,7 @@ static Node* opassign_reresolve_expr(Node* e) {
             if (gi && gi->kind == ND_MCALL && gi->func && gi->len == 11
                     && !memcmp(gi->name, "__getitem__", 11)
                     && gi->args && !gi->args->next && gi->args->kind == ND_NUM) {
-                Class* pk = gi->klass
-                    ? (gi->klass->origin ? gi->klass->origin : gi->klass) : NULL;
-                bool is_pos = pk && pk->len == 4
-                    && (!memcmp(pk->name, "Pos2", 4) || !memcmp(pk->name, "Pos3", 4));
+                bool is_pos = gi->klass && pos_dim(gi->klass->type) > 0;
                 Node* recv = gi->left_child;
                 Node* recv_read = NULL;
                 if (recv && recv->kind == ND_ASSIGN && recv->left_child
@@ -3862,10 +3860,8 @@ static Node* make_zero_factory(Node* node, Type* elem) {
             name = "zero_bool";
         } else if (o->len == 3 && !memcmp(o->name, "str", 3)) {
             name = "zero_str";
-        } else if (o->len == 4 && !memcmp(o->name, "Pos2", 4)) {
-            name = "zero_pos2";
-        } else if (o->len == 4 && !memcmp(o->name, "Pos3", 4)) {
-            name = "zero_pos3";
+        } else if (pos_dim(elem) > 0) {
+            name = pos_dim(elem) == 2 ? "zero_pos2" : "zero_pos3";
         }
     }
     if (!name) {
@@ -4048,6 +4044,28 @@ Node* make_zero_value_factory(Node* node, Type* elem) {
     return lam;
 }
 
+// 構築する対象のクラスを名前から引く。型の別名（step 281）なら、指す
+// 型のクラスを返し、型引数を `Pos<2>(...)` と書いたのと同じ形で補う
+static Class* constructed_class(Node* node) {
+    Class* klass = find_class(node->name, node->len);
+    if (klass) {
+        return klass;
+    }
+    Type* type = find_type_alias(node->name, node->len);
+    if (!type) {
+        return NULL;
+    }
+    if (type->kind != TY_CLASS) {
+        error_node(node, "型の別名`%.*s`は`%s`を指すため、構築には使えません", node->len, node->name, type_text(type));
+        return NULL;
+    }
+    node->ctor_targ_count = type->targ_count;
+    for (int i = 0; i < type->targ_count; i++) {
+        node->ctor_targs[i] = type->targs[i];
+    }
+    return type->klass;
+}
+
 static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int nargs, Type* expected_ty) {
     if (klass->type->kind != TY_CLASS) {
         error_node(node, "`%.*s`はクラスではありません", klass->len, klass->name);
@@ -4089,7 +4107,9 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
                 Class* tk = klass->origin ? klass->origin : klass;
                 if (ek == tk) {
                     for (int i = 0; i < klass->tparam_count; i++) {
-                        if (!type_equals(expected_ty->targs[i], node->ctor_targs[i])) {
+                        // 数値の食い違いは、構築した型そのものの照合で報告する
+                        if (node->ctor_targs[i]->kind != TY_NUM
+                                && !type_equals(expected_ty->targs[i], node->ctor_targs[i])) {
                             error_node(node, "クラス`%.*s`の型引数`%s`が、期待される型`%s`と矛盾します", klass->len, klass->name, type_text(node->ctor_targs[i]), type_text(expected_ty));
                         }
                     }
@@ -6056,7 +6076,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         return checked_return_type(callee);
     }
     Function* callee = find_callable(NULL, node->name, node->len);
-    Class* klass = callee ? NULL : find_class(node->name, node->len);
+    Class* klass = callee ? NULL : constructed_class(node);
     BuiltinInfo* builtin = (callee || klass) ? NULL : find_builtin(node->name, node->len);
     // min / max は可変引数の組み込み（step 92）。ユーザ定義の関数・
     // クラスがあればそちらが優先される（print / exit と同じ方針）
@@ -8145,19 +8165,13 @@ static Type* check_dictlit(Node* node, Type* expected) {
     return dtype;
 }
 
-// Pos2 / Pos3 かどうかと、その次元を返す（Pos でなければ 0）
-int pos_dim(Class* klass) {
-    if (!klass) {
+// Pos<N> かどうかと、その次元を返す（Pos でなければ 0）
+int pos_dim(Type* type) {
+    if (type->kind != TY_CLASS || type->targ_count != 1 || type->targs[0]->kind != TY_NUM) {
         return 0;
     }
-    Class* o = klass->origin ? klass->origin : klass;
-    if (o->len == 4 && !memcmp(o->name, "Pos2", 4)) {
-        return 2;
-    }
-    if (o->len == 4 && !memcmp(o->name, "Pos3", 4)) {
-        return 3;
-    }
-    return 0;
+    Class* o = type->klass->origin ? type->klass->origin : type->klass;
+    return o->len == 3 && !memcmp(o->name, "Pos", 3) ? (int)type->targs[0]->val : 0;
 }
 
 // ---- 安全添え字（step 81）と、Pos 添字の末尾 str の段で使う道具 ----
@@ -8322,8 +8336,8 @@ static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out) {
     for (int b = 0; b < nb; b++) {
         Node* idx = idx_nodes[b];
         Type* it = idx_types[b];
-        if (cont->kind == TY_ARRAY && it->kind == TY_CLASS && pos_dim(it->klass) > 0) {
-            int dim = pos_dim(it->klass);
+        if (cont->kind == TY_ARRAY && pos_dim(it) > 0) {
+            int dim = pos_dim(it);
             // 深さは配列の入れ子の段数。末尾の str はもう1段と数える
             int depth = 0;
             Type* t = cont;
@@ -8424,7 +8438,7 @@ static Type* build_safe_parts(Node* node, Node** guard_out, Node** value_out) {
 // 書き換え後のノードは再検査せず、手で型を確定させる
 // （check_chain と同じ方針）
 static Type* check_pos_index(Node* node, Type* lt, Type* it) {
-    int dim = pos_dim(it->klass);
+    int dim = pos_dim(it);
     int depth = 0;
     Type* elem = lt;
     while (elem->kind == TY_ARRAY) {
@@ -8610,7 +8624,7 @@ static Type* check_index(Node* node) {
         node->type = lt->elems[idx];
         return lt->elems[idx];
     }
-    if (lt->kind == TY_ARRAY && it->kind == TY_CLASS && pos_dim(it->klass) > 0) {
+    if (lt->kind == TY_ARRAY && pos_dim(it) > 0) {
         return check_pos_index(node, lt, it);
     }
     if (it->kind == TY_INT && (lt->kind == TY_ARRAY || !error_capture_enabled())) {
@@ -9757,7 +9771,7 @@ static void unpack_into(UnpackCtx* u, UnpackVal v, Node* targets, bool count_sty
         nt++;
     }
     Type* vt = v.type;
-    int dim = (vt && vt->kind == TY_CLASS) ? pos_dim(vt->klass) : 0;
+    int dim = vt ? pos_dim(vt) : 0;
     if (dim > 0) {
         if (dim != nt) {
             error_node(v.expr, "`Pos%d`は%d個の要素を持ちますが、%d個の代入先へは分解できません", dim, dim, nt);
@@ -9905,7 +9919,7 @@ static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
     bool top_single_unpackable = false;
     if (nvalues == 1 && ntargets >= 2) {
         Type* vt = vtypes[0];
-        int dim = (vt && vt->kind == TY_CLASS) ? pos_dim(vt->klass) : 0;
+        int dim = vt ? pos_dim(vt) : 0;
         top_single_unpackable = dim > 0 || (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE));
     }
     if (nvalues == 1 && ntargets >= 2 && !top_single_unpackable) {

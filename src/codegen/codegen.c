@@ -1238,15 +1238,20 @@ static void print_type_label(Type* t) {
                 print_type_label(t->elems[i]);
             }
             break;
-        case TY_CLASS:
-            printf("class$%.*s", t->klass->len, t->klass->name);
+        case TY_CLASS: {
+            Class* origin = t->klass->origin ? t->klass->origin : t->klass;
+            printf("class$%.*s", origin->len, origin->name);
             for (int i = 0; i < t->targ_count; i++) {
                 printf("$");
                 print_type_label(t->targs[i]);
             }
             break;
+        }
         case TY_VAR:
             printf("var$%.*s", t->len, t->name);
+            break;
+        case TY_NUM:
+            printf("num$%ld", t->val);
             break;
         case TY_FUNC:
             // 引数の個数も出す。個数が無いと、例えば
@@ -1275,7 +1280,8 @@ static void print_klass_label(Class* klass) {
     // 型ラベルの TY_CLASS と同じ class$ 接頭辞（単射性の理由は
     // print_type_label のコメント参照）。メソッドラベルと
     // __rt_spell_free_<クラス> ヘルパ名の両方がここを通る
-    printf("class$%.*s", klass->len, klass->name);
+    Class* origin = klass->origin ? klass->origin : klass;
+    printf("class$%.*s", origin->len, origin->name);
     if (klass->origin) {
         for (int i = 0; i < klass->targ_count; i++) {
             printf("$");
@@ -3431,7 +3437,7 @@ static void emit_drop_instance(DropVar* dv, bool clear) {
         printf("cmp qword ptr [rbp-%d], 1\n", dv->flag_off);
         printf("jne .L%d\n", skip);
         emit_mov_reg_from_var("rdi", dv->offset);
-        emit_free_inst_call(dv->type->klass);
+        emit_free_inst_call(layout_class(dv->type));
         if (clear) {
             printf("mov qword ptr [rbp-%d], 0\n", dv->flag_off);
             emit_zero_var(dv->offset);
@@ -3439,7 +3445,7 @@ static void emit_drop_instance(DropVar* dv, bool clear) {
         printf(".L%d:\n", skip);
     } else {
         emit_mov_reg_from_var("rdi", dv->offset);
-        emit_free_inst_call(dv->type->klass);
+        emit_free_inst_call(layout_class(dv->type));
         if (clear) {
             emit_zero_var(dv->offset);
         }
@@ -3742,7 +3748,7 @@ static void gen_rax_assign(Node* node) {
             emit_push("rax");
             emit_mov_reg_from_var("rdi", left->offset);
             emit_free_inst_flagged(node->gen_flag_off,
-                node->left_child->type->klass);
+                layout_class(node->left_child->type));
             emit_pop("rax");
         }
         emit_mov_var_from_reg(left->offset, "rax");
@@ -3777,7 +3783,7 @@ static void gen_rax_assign(Node* node) {
             emit_push("rax");
             emit_mov_reg_from_gvar("rdi", left->len, left->name);
             emit_free_inst_flagged(node->gen_flag_off,
-                node->left_child->type->klass);
+                layout_class(node->left_child->type));
             emit_pop("rax");
         }
         emit_mov_gvar_from_reg(left->len, left->name, "rax");
@@ -5139,7 +5145,7 @@ static int direction_global(const Node* node) {
     return -1;
 }
 
-// prelude を変更しても、定数だけで Pos2 を構築する形に限る。
+// prelude を変更しても、定数だけで Pos<2> を構築する形に限る。
 static int removable_direction_init(Node* stmt) {
     if (stmt->kind != ND_ASSIGN || stmt->right_child->kind != ND_ARRAY) {
         return -1;
@@ -5150,7 +5156,7 @@ static int removable_direction_init(Node* stmt) {
     }
     for (Node* elem = stmt->right_child->body; elem; elem = elem->next) {
         if (elem->kind != ND_FUNCALL || !elem->klass
-                || elem->klass->len != 4 || memcmp(elem->klass->name, "Pos2", 4)
+                || pos_dim(elem->klass->type) != 2
                 || !elem->func || !elem->func->from_prelude
                 || elem->func->nparams != 3 || !init_is_trivial(elem->func, 2)) {
             return -1;

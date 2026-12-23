@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <setjmp.h>
+#include <limits.h>
 
 typedef struct Field Field;
 typedef struct Class Class;
@@ -145,6 +146,10 @@ typedef enum {
     // 値セマンティクスを持つ。要素は不変で、添え字は定数だけ。
     // 要素型の並びは Type.elems / Type.count に持つ（上限16個）
     TY_TUPLE,
+    // 数値の型引数（step 281）。`Pos<2>` の 2 のように、型引数の並び
+    // （Type.targs / Class.targs）の中にだけ現れる。値は Type.val に
+    // 持ち、値の型ではないので変数や式の型になることはない
+    TY_NUM,
 } TypeKind;
 
 // タプルの要素数の実装上限（step 157）
@@ -177,6 +182,8 @@ struct Type {
     // 要素数。並びは不変として共有する（step 157）
     Type** elems;
     int count;
+    // TY_NUM のときだけ使う: 数値の型引数の値
+    long val;
 };
 
 // ---- 格納レイアウト問い合わせ層（step 161、step 162 で有効化） ----
@@ -475,6 +482,10 @@ typedef enum {
     // 比較へ書き換える（書き換え後は残らない）
     ND_ARROW_L,
     ND_ARROW_R,
+    // 数値の型パラメータの参照（step 281）。`class Pos<N: ...>` の
+    // 本体の式に書いた `N`。実体化の複製（clone_node）で ND_NUM に
+    // 置き換わるため、テンプレートの外（型検査以降）には現れない
+    ND_TPARAM,
     // 真理値リテラル（step 70）。式の位置の `true` / `false` / `T` / `F`
     // をパーサがこの種別に変換する。val が 1（真）か 0（偽）で、型は
     // prelude の bool クラス。型の位置やメンバ名は対象外
@@ -1100,6 +1111,9 @@ struct Function {
     // 本体関数（実装）とキャッシュを引くラッパーへ分解し、印は
     // そこで下ろす。ラッパーは通常の関数として検査される
     bool memo;
+    // クラス本体の `if`（step 281）の条件。数値の型パラメータを
+    // 当てはめて真になる実体にだけ、このメソッドを複製する
+    Node* guard;
 };
 
 typedef struct LVar LVar;
@@ -1122,6 +1136,8 @@ struct Field {
     int offset;
     bool keep_tuple_box;
     bool is_private;
+    // Function.guard と同じ。真になる実体だけがこのフィールドを持つ
+    Node* guard;
 };
 
 struct Class {
@@ -1133,6 +1149,11 @@ struct Class {
     char* tparams[MAX_TPARAMS];
     int tparam_lens[MAX_TPARAMS];
     int tparam_count;
+    // 数値の型パラメータ（step 281）の印と、受け付ける値の範囲（両端を
+    // 含む）。`<N: int>` は 0 以上のすべて、`<N: 2..=3>` は 2 と 3 だけ
+    bool tparam_is_num[MAX_TPARAMS];
+    long tparam_min[MAX_TPARAMS];
+    long tparam_max[MAX_TPARAMS];
     Class* origin;
     Type* targs[MAX_TPARAMS];
     int targ_count;
@@ -1169,9 +1190,30 @@ void report_complexity_to(FILE* out, Function* prog, Function* only);
 Node* create_node(NodeKind kind);
 Node* create_number_node(long num);
 Class* find_class(char* name, int len);
+// 型 t の値が実際に持つフィールドの並びを引くクラス。数値の型引数で
+// フィールドの有無が変わるクラス（step 281）だけ、テンプレートでなく
+// 実体を返す。型だけを取るクラスはどの実体も並びが同じなので、
+// テンプレートのままにして解放ヘルパなどを実体間で共有する
+Class* layout_class(Type* t);
+// 型の別名（step 281）。`type Pos2 = Pos<2>` が指す型を返す。別名で
+// なければ NULL
+Type* find_type_alias(char* name, int len);
+// 数値の型引数が宣言の範囲に入っているかを検査する。tok は書かれた
+// 位置で、実体化で初めて値が決まった場合は NULL
+void check_num_targ(Class* klass, int index, long val, Token* tok);
+// 数値の型パラメータの条件（step 281）に使える二項演算子か
+bool tparam_cond_op(BinOp op);
+bool type_strict_equals(Type* a, Type* b);
+// 登録済みの別名の名前トークンを順に返す（なければ NULL。LSP 用）
+Token* type_alias_name_at(int index);
+// 型 t を指す prelude の別名があれば、その名前を返す（表示用）
+bool prelude_alias_name(Type* t, char** name, int* len);
 Class* spell_all_classes(void);
 
 Type* array_type(Type* elem);
+Type* num_type(long val);
+// Pos<N> なら次元 N を、Pos でなければ 0 を返す
+int pos_dim(Type* type);
 Type* func_type(Type* params[], int nparams, Type* ret);
 Type* addr_type(Type* elem);
 Type* tuple_type(Type* elems[], int count);
@@ -1252,6 +1294,8 @@ int register_str_lit(char* bytes, int len);
 int str_lit_total();
 void str_lit_get(int id, char** bytes, int* len);
 Function* ensure_entry_point(Function* prog);
+// 代入の左辺が数値の型パラメータ（step 281）ならエラーにする
+void reject_tparam_target(Node* node);
 void desugar(Function* prog);
 Node* desugar_string(Node* node);
 void typecheck(Function* prog);

@@ -233,7 +233,7 @@ static int sem_classify_type_ident(Token* tok, Class* klass_ctx) {
             }
         }
     }
-    if (find_class(tok->str, tok->len)) {
+    if (find_class(tok->str, tok->len) || find_type_alias(tok->str, tok->len)) {
         return ST_CLASS;
     }
     return ST_TYPE;
@@ -258,6 +258,12 @@ static Token* sem_walk_type_span(Token* t, Class* klass_ctx) {
         }
         if (t->kind == TK_KEYWORD && t->keyword == KW_FN) {
             need_atom = true;
+            t = t->next;
+            continue;
+        }
+        if (t->kind == TK_NUM && angle > 0 && need_atom) {
+            // 数値の型引数（step 281）
+            need_atom = false;
             t = t->next;
             continue;
         }
@@ -528,6 +534,13 @@ static void sem_collect_defs(Function* user_prog) {
     for (Class* k = spell_all_classes(); k; k = k->next) {
         sem_walk_class(k);
     }
+    Token* alias;
+    for (int i = 0; (alias = type_alias_name_at(i)); i++) {
+        sem_emit_tok(alias, ST_CLASS, SM_DECLARATION);
+        if (sem_ptr_in_user(alias->str)) {
+            sem_walk_type_span(alias->next->next, NULL);
+        }
+    }
     for (Function* f = user_prog; f; f = f->next) {
         if (!f->is_lambda) {
             sem_walk_func_def(f);
@@ -681,6 +694,9 @@ static void sem_walk_node(Node* n, SemCtx* ctx) {
         break;
     case ND_CAPVAR:
         sem_classify_capvar(n, ctx);
+        break;
+    case ND_TPARAM:
+        sem_emit_tok(n->tok, ST_TYPE, 0);
         break;
     case ND_FUNCREF:
         if (sem_tok_matches(n->tok, n->name, n->len)) {

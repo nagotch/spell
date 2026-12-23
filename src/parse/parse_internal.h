@@ -34,6 +34,10 @@ Node* expr_list_item(void);
 Node* expr();
 Node* stmt_expr(void);
 bool const_int_value(Node* node, long* out);
+// 整数リテラル1つを読む。それ以外なら何も読まず false
+bool consume_int_literal(long* val);
+// 解析中のクラスの型パラメータの番号（なければ -1）
+int tparam_index(Token* tok);
 Node* parse_input_target();
 bool input_target_is_count_form();
 Node* parse_input_count(Token** name_out);

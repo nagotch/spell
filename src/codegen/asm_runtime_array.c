@@ -205,7 +205,7 @@ static bool rs_contains_rec(Type* t, Class** seen, int nseen) {
             }
             if (nseen >= 16) return false;
             seen[nseen] = t->klass;
-            for (Field* f = t->klass->fields; f; f = f->next) {
+            for (Field* f = layout_class(t)->fields; f; f = f->next) {
                 if (rs_contains_rec(f->type, seen, nseen + 1)) return true;
             }
             return false;
@@ -252,7 +252,7 @@ static void rs_build_rec(Type* t, Class** seen, int nseen) {
             rs_put('T');
             rs_put(0);
             int n = 0;
-            for (Field* f = t->klass->fields; f; f = f->next) {
+            for (Field* f = layout_class(t)->fields; f; f = f->next) {
                 if (!rs_contains_rec(f->type, seen, nseen + 1)) continue;
                 rs_put(f->offset / layout_word_bytes());
                 rs_build_rec(f->type, seen, nseen + 1);

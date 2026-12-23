@@ -473,6 +473,30 @@ s: Box&lt;str&gt; = Box("spell");
 spell</pre>
 </figure>
 
+<p>
+  型パラメータは <code>&lt;N: int&gt;</code> や <code>&lt;N: 2..=3&gt;</code> の形で整数も受け取れます。
+  <code>Mat&lt;2, 3&gt;</code> と <code>Mat&lt;3, 2&gt;</code> は別の型になるため、大きさの取り違えがコンパイル時に見つかります。
+  <code>type 名前 = 型</code> で型に別名も付けられます。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 数値の型パラメータと型の別名</figcaption>
+<pre>class Mat&lt;R: int, C: int&gt; {
+    d: [[int]];
+    def __init__(self) { self.d = [[0; C]; R]; }
+    def mul(self, o: Mat&lt;C, R&gt;) -&gt; Mat&lt;R, R&gt; { return Mat&lt;R, R&gt;(); }
+    def size(self) -&gt; int { return R * C; }
+}
+type Wide = Mat&lt;2, 3&gt;;
+a: Wide = Mat&lt;2, 3&gt;();
+print(a.size(), a.mul(Mat&lt;3, 2&gt;()).size());</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>6 4</pre>
+</figure>
+
 <h2 id="s09"><span class="no">09</span>関数値とクロージャ</h2>
 <p>
   関数は第一級の値です。型は <code>fn(int) -&gt; int</code> のように書きます。
@@ -599,6 +623,7 @@ print(q.front());</pre>
 <h3 id="search-pos2-pos3-座標">Pos2 / Pos3（座標）</h3>
 <p>
   <code>Pos2</code> と <code>Pos3</code> は座標を表す prelude のクラスで、フィールドは <code>x</code>、<code>y</code>（と <code>z</code>）です。
+  それぞれ <code>Pos&lt;2&gt;</code> と <code>Pos&lt;3&gt;</code> の別名で、次元の違う座標を混ぜるとコンパイルエラーになります。
   リテラルは <code>{1, 2}</code> の形で、要素が2つなら <code>Pos2</code>、3つなら <code>Pos3</code> になります（<code>(1, 2)</code> はタプルです）。
   加減算は要素ごとで、<code>int</code> との乗算はスカラー倍です。<code>==</code> とハッシュも持つので、
   <code>Dict</code> のキーや <code>Deque</code> の要素としてそのまま使えます。
