@@ -117,7 +117,7 @@ if q {
     bounds_error("2 0 2\n")
     corrupt = graph.replace("if q {", "alias = q\nalias <- n\nif q {\n    unused <- q")
     compile_program(corrupt)
-    bounds_error("1 1 1\n")
+    output("1 1 1\n", "7\n7\n7\n")
     replace_row = "def reset(rw row: [int], x: int) { row = [x]; }\n" + graph.replace(
         "seen = [7; n]", "reset(g[0], n)\nseen = [7; n]")
     compile_program(replace_row)
@@ -137,7 +137,7 @@ print(a[d[key]], a[d[key] - 1])
     output("1 9\n", "7 14\n")
     alias = dictionary.replace("print(", "other = d\nother[key] = a.len\nprint(")
     assert compile_program(alias) == 2
-    bounds_error("1 8\n")
+    output("1 8\n", "14 7\n")
     factory = dictionary.replace("zero_int", "() => 99")
     assert compile_program(factory) == 2
     bounds_error("0 8\n")
@@ -215,7 +215,7 @@ i <- q
 print(cnt[a[i]])
 """)
     assert compile_program(alias) >= 1
-    bounds_error("1\n1\n")
+    output("1\n1\n", "1\n")
 
     windows = """>>n :: 1 <= n <= 200000
 >>>s

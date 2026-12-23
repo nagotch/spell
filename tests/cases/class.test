@@ -588,3 +588,116 @@ def main(): return bad(Red)
 --- message
 `match`が網羅的ではありません（バリアント`Blue`が未処理です）
 
+=== value-containers-deep-copy
+--- run
+def main() {
+    # Array containing Set deep copies on bind
+    x = [Set([1])];
+    y = x;
+    y[0].add(9);
+    print(x[0].len, y[0].len);
+
+    # [Set<int>()] * n creates independent instances
+    a = [Set<int>()] * 3;
+    a[0].add(10);
+    a[1].add(20);
+    a[1].add(30);
+    print(a[0].len, a[1].len, a[2].len);
+
+    # [Dict<int, int>(zero_int); n] creates independent instances
+    ds = [Dict<int, int>(zero_int); 2];
+    ds[0][1] = 7;
+    print(ds[0].len, ds[1].len);
+
+    # Dict value copy
+    d = Dict<int, int>(zero_int);
+    d[1] = 10;
+    d2 = d;
+    d2[1] = 99;
+    d2[2] = 50;
+    print(d[1], d.len, d2[1], d2.len);
+
+    # Deque value copy
+    q = Deque<int>();
+    q.push_back(1);
+    q2 = q;
+    q2.push_back(2);
+    print(q.len, q2.len);
+
+    # Heap value copy
+    h = Heap<int>();
+    h.push(5);
+    h2 = h;
+    h2.push(1);
+    print(h.peek(), h2.peek());
+    return 0;
+}
+--- out
+1 2
+1 2 0
+1 0
+10 1 99 2
+1 2
+5 1
+
+=== value-containers-ro-rw
+--- run
+def read_d(ro d: Dict<int, int>) -> int { return d.len; }
+def write_d(rw d: Dict<int, int>, k: int, v: int) { d[k] = v; }
+def val_d(d: Dict<int, int>) { d[999] = 1; }
+def read_s(ro s: Set<int>) -> int { return s.len; }
+def write_s(rw s: Set<int>, v: int) { s.add(v); }
+def read_str(ro s: str) -> int { return s.len; }
+def bump(rw x: int) { x += 1; }
+def read_i(ro x: int) -> int { return x * 2; }
+
+def main() {
+    d = Dict<int, int>(zero_int);
+    write_d(d, 1, 42);
+    val_d(d);
+    print(read_d(d), d[1]);
+
+    s = Set<int>();
+    write_s(s, 7);
+    print(read_s(s));
+
+    print(read_str("hello"));
+
+    v = 5;
+    bump(v);
+    print(read_i(v));
+    return 0;
+}
+--- out
+1 42
+1
+5
+12
+
+=== value-containers-ro-mut-error
+--- error
+def bad(ro s: Set<int>) {
+    s.add(1);
+}
+def main() {
+    s = Set<int>();
+    bad(s);
+    return 0;
+}
+--- message
+読み取り専用の引数`s`には、読み取り専用でないメソッド`add`は呼べません
+
+=== value-containers-ref-class-borrow-error
+--- error
+class RefBox {
+    x: int;
+    def __init__(self, x: int) { self.x = x; }
+}
+def bad(ro b: RefBox) -> int { return b.x; }
+def main() {
+    b = RefBox(1);
+    return bad(b);
+}
+--- message
+借用引数は値型の引数にだけ付けられますが、関数`bad`の引数1は参照クラス型です
+

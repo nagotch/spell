@@ -34,6 +34,17 @@ struct ArrayHelper {
 static ArrayHelper* rt_array_helpers;
 static int rt_array_helper_count;
 
+typedef struct VClassHelper VClassHelper;
+struct VClassHelper {
+    Class* klass;
+    int id;
+    bool copy_emitted;
+    bool free_emitted;
+    VClassHelper* next;
+};
+static VClassHelper* rt_vclass_helpers;
+static int rt_vclass_helper_count;
+
 void asm_rt_mem_reset(void) {
     rt_used_copy_array = 0;
     rt_used_free_array = 0;
@@ -42,6 +53,8 @@ void asm_rt_mem_reset(void) {
     rt_tuple_helper_count = 0;
     rt_array_helpers = NULL;
     rt_array_helper_count = 0;
+    rt_vclass_helpers = NULL;
+    rt_vclass_helper_count = 0;
 }
 
 void asm_rt_mark_copy_array(void) {
@@ -68,10 +81,10 @@ static int type_leaf_is_char(Type* t) {
     return t && t->kind == TY_CHAR ? 1 : 0;
 }
 
-// 配列型の要素連鎖にタプルが現れるか（[T]、[[T]] など。T はタプル）
+// 配列型の要素連鎖にタプルまたは value class が現れるか
 static bool array_type_has_tuple(Type* t) {
     for (; t && t->kind == TY_ARRAY; t = t->elem) {
-        if (t->elem && t->elem->kind == TY_TUPLE) {
+        if (t->elem && (t->elem->kind == TY_TUPLE || type_is_value_class(t->elem))) {
             return true;
         }
     }
@@ -147,6 +160,28 @@ void emit_free_tuple_call(Type* t) {
 }
 
 // ---- 要素の連鎖にタプルを含む配列のコピー・解放 ----
+static int vclass_helper_id(Class* klass) {
+    for (VClassHelper* h = rt_vclass_helpers; h; h = h->next) {
+        if (h->klass == klass) {
+            return h->id;
+        }
+    }
+    VClassHelper* h = calloc(1, sizeof(VClassHelper));
+    h->klass = klass;
+    h->id = rt_vclass_helper_count++;
+    h->next = rt_vclass_helpers;
+    rt_vclass_helpers = h;
+    return h->id;
+}
+
+void emit_copy_vclass_call(Type* t) {
+    emit_rt_indexed_call("__rt_spell_copy_vclass", vclass_helper_id(layout_class(t)));
+}
+
+void emit_free_vclass_call(Type* t) {
+    emit_rt_indexed_call("__rt_spell_free_vclass", vclass_helper_id(layout_class(t)));
+}
+
 static int array_helper_id(Type* t) {
     for (ArrayHelper* h = rt_array_helpers; h; h = h->next) {
         if (type_strict_equals(h->type, t)) {
@@ -224,6 +259,9 @@ void emit_copy_tuple_components(Type* type, int dst, bool deep) {
             if (deep && elem->kind == TY_ARRAY) {
                 printf("mov rdi, [rbx + %d]\n", slot);
                 emit_copy_array_typed_call(elem);
+            } else if (deep && type_is_value_class(elem)) {
+                printf("mov rdi, [rbx + %d]\n", slot);
+                emit_copy_vclass_call(elem);
             } else {
                 printf("mov rax, [rbx + %d]\n", slot);
             }
@@ -414,6 +452,10 @@ static void emit_rt_free_inst(Class* klass) {
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_free_tuple_call(f->type);
         }
+        if (f->type && type_is_value_class(f->type)) {
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            emit_free_vclass_call(f->type);
+        }
     }
     printf("mov rdi, rbx\n");
     cg_emit_rt_call("free");
@@ -469,6 +511,10 @@ static void emit_free_tuple_components(Type* type, int base) {
             emit_free_value_call(elem, copy_depth(elem));
         } else if (elem->kind == TY_TUPLE) {
             emit_free_tuple_components(elem, base + layout_tuple_payload_offset(type, i));
+        } else if (type_is_value_class(elem)) {
+            int slot = base + layout_tuple_component_offset(i);
+            printf("mov rdi, [rbx + %d]\n", slot);
+            emit_free_vclass_call(elem);
         }
     }
 }
@@ -539,6 +585,10 @@ static void emit_rt_copy_atuple(Type* t, int id) {
         printf("mov rdi, [rbx+r14*%d]\n", es);
         emit_copy_array_typed_call(et);
         printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
+    } else if (type_is_value_class(et)) {
+        printf("mov rdi, [rbx+r14*%d]\n", es);
+        emit_copy_vclass_call(et);
+        printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
     } else {
         printf("mov rdi, [rbx+r14*%d]\n", es);
         printf("mov rax, rdi\n");
@@ -581,6 +631,9 @@ static void emit_rt_free_atuple(Type* t, int id) {
     if ((et->kind == TY_TUPLE && !type_inline_eligible(et)) || et->kind == TY_ARRAY) {
         printf("mov rdi, [rbx+r13*%d]\n", es);
         emit_free_value_call(et, copy_depth(et));
+    } else if (type_is_value_class(et)) {
+        printf("mov rdi, [rbx+r13*%d]\n", es);
+        emit_free_vclass_call(et);
     }
     printf("inc r13\n");
     printf("jmp .L%d\n", loop);
@@ -598,6 +651,83 @@ static void emit_rt_free_atuple(Type* t, int id) {
     printf("add rsp, 8\n");
     printf("pop r13\n");
     printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+static void emit_rt_copy_vclass(Class* klass, int id) {
+    int size = layout_class_instance_bytes(klass);
+    int words = size / layout_word_bytes();
+    int saved_depth = cg_set_stack_depth(5);
+    printf("__rt_spell_copy_vclass_%d:\n", id);
+    emit_rt_null_guard(true);
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov rdi, 1\n");
+    printf("mov rsi, %d\n", size);
+    cg_emit_rt_call("calloc");
+    printf("mov r12, rax\n");
+    cg_emit_copy_tuple_words("r12", "rbx", words, "rdx");
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (!f->type) continue;
+        if (f->type->kind == TY_ARRAY) {
+            int skip = cg_new_label();
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            printf("test rdi, rdi\n");
+            printf("je .L%d\n", skip);
+            emit_copy_array_typed_call(f->type);
+            printf("mov [r12 + %d], rax\n", f->offset);
+            printf(".L%d:\n", skip);
+        } else if (f->type->kind == TY_TUPLE && !field_tuple_inline(f)) {
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            emit_copy_tuple_call(f->type, TUPLE_ALLOC_NESTED_COPY);
+            printf("mov [r12 + %d], rax\n", f->offset);
+        } else if (type_is_value_class(f->type)) {
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            emit_copy_vclass_call(f->type);
+            printf("mov [r12 + %d], rax\n", f->offset);
+        }
+    }
+    printf("mov rax, r12\n");
+    printf("add rsp, 8\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("pop rbp\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+static void emit_rt_free_vclass(Class* klass, int id) {
+    int saved_depth = cg_set_stack_depth(4);
+    printf("__rt_spell_free_vclass_%d:\n", id);
+    emit_rt_null_guard(false);
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("push rbx\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    for (Field* f = klass->fields; f; f = f->next) {
+        if (!f->type) continue;
+        if (f->type->kind == TY_ARRAY) {
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            emit_free_value_call(f->type, copy_depth(f->type));
+        } else if (f->type->kind == TY_TUPLE && !field_tuple_inline(f)) {
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            emit_free_tuple_call(f->type);
+        } else if (type_is_value_class(f->type)) {
+            printf("mov rdi, [rbx + %d]\n", f->offset);
+            emit_free_vclass_call(f->type);
+        }
+    }
+    printf("mov rdi, rbx\n");
+    cg_emit_rt_call("free");
+    printf("add rsp, 8\n");
     printf("pop rbx\n");
     printf("pop rbp\n");
     printf("ret\n");
@@ -629,6 +759,18 @@ static void emit_rt_tuple_helpers(bool is_copy) {
                     emit_rt_copy_atuple(h->type, h->id);
                 } else {
                     emit_rt_free_atuple(h->type, h->id);
+                }
+            }
+        }
+        for (VClassHelper* h = rt_vclass_helpers; h; h = h->next) {
+            bool* emitted = is_copy ? &h->copy_emitted : &h->free_emitted;
+            if (!*emitted) {
+                *emitted = true;
+                progress = true;
+                if (is_copy) {
+                    emit_rt_copy_vclass(h->klass, h->id);
+                } else {
+                    emit_rt_free_vclass(h->klass, h->id);
                 }
             }
         }

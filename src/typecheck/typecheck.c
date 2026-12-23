@@ -3119,6 +3119,7 @@ static bool dict_read_fuse_into(Node* node, Node* getitem, Type* val_type,
     int k_off = tc_temp_slot();
     int e_off = tc_temp_slot();
     Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
+    assign_d->no_bind_copy = true;
     Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
     // e = d.__probe_update__(k): __getitem__ と同じ探査・工場の
     // 意味論のまま要素番号だけを得る
@@ -3737,8 +3738,9 @@ static Type* check_assign(Node* node) {
     // 要素は読み自体が値の読みなので不要。クラス要素は参照読みで、
     // コンテナのドロップでは実体は解放されないので不要）
     if (opassign_read && node->right_child->left_child == opassign_read
-            && opassign_read->type && opassign_read->type->kind == TY_ARRAY) {
-        Node* copy = create_node(ND_COPY);
+            && opassign_read->type
+            && (opassign_read->type->kind == TY_ARRAY || type_is_value_class(opassign_read->type))) {
+        Node* copy = create_node(type_is_value_class(opassign_read->type) ? ND_VCOPY : ND_COPY);
         copy->transfer_kind = TRANSFER_INDEPENDENT_COPY;
         copy->left_child = opassign_read;
         copy->type = opassign_read->type;
@@ -7196,7 +7198,7 @@ Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok) {
 // 引数への rw の適用もここで行う
 static void finish_mcall_borrow(Node* node, Function* method) {
     Type* rt = node->left_child->type;
-    if (rt && rt->kind == TY_ARRAY
+    if (rt && (rt->kind == TY_ARRAY || type_is_value_class(rt) || is_str_type(rt))
             && place_borrow_kind(node->left_child) == BORROW_RO
             && method->param_borrow[0] != BORROW_RO) {
         Node* root = place_root(node->left_child);
@@ -7818,6 +7820,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     int r_off = tc_temp_slot();
 
     Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
+    assign_d->no_bind_copy = true;
     Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
     // 呼び出し本体は複写へ移し、レシーバを書き戻し用の一時
     // スロット読みにして通常どおり検査する
@@ -7984,6 +7987,7 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
 
     // 辞書式とキー式は退避が唯一の評価になる（部分木を移すだけ）
     Node* assign_d = tc_slot_assign(d_off, dict_expr, dict_type, tok);
+    assign_d->no_bind_copy = true;
     Node* assign_k = tc_slot_assign(k_off, bind_copy(key_expr, key_type), key_type, tok);
     // tmp = d[k]: __getitem__ 呼び出しを、退避したスロット読みで
     // 組み直して使い回す。戻り値は作りたての値なので束縛コピーは
@@ -11736,13 +11740,13 @@ static void check_function_body(Function* fn) {
     current_valued_return = false;
     // 借用引数の実体化用の一時スロット
     fn->tc_temp_next = layout_next_frame_offset(fn->stack_size);
-    // 借用は配列型の引数だけ。構文上の注釈は parse で
-    // 止めているが、ジェネリクス実体化で型引数がクラスに化ける
-    // 場合があるため、ここでも実体化後の型で止める
+    // 借用は値型の引数だけ。通常の参照クラスはコピーが無く意味を持たないため止める。
     for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
-        if (fn->param_borrow[i] != BORROW_NONE && fn->param_types[i]
-                && fn->param_types[i]->kind == TY_CLASS && fn->name_tok) {
-            error_at_token(fn->name_tok, "借用引数は配列型の引数にだけ付けられますが、関数`%.*s`の引数%dはクラス型です", fn->len, fn->name, i + 1);
+        Type* pt = fn->param_types[i];
+        if (fn->param_borrow[i] != BORROW_NONE && pt && pt->kind == TY_CLASS
+                && !type_is_value_class(pt) && !is_str_type(pt) && !is_bool_type(pt)
+                && fn->name_tok) {
+            error_at_token(fn->name_tok, "借用引数は値型の引数にだけ付けられますが、関数`%.*s`の引数%dは参照クラス型です", fn->len, fn->name, i + 1);
         }
     }
     for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {

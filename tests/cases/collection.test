@@ -23,9 +23,9 @@ def main() { q = Deque(zero_int); i@100: { q <- i; q.push_front(-i - 1); } if q.
 --- exit 0
 
 === s255-1
-# 集合の構築、所属確認、参照、反復と集合演算。
+# 集合の構築、所属確認、値コピー、反復と集合演算。
 --- run noeol
-def main() { s = Set<int>(); if s or s.len != 0 or 8 in s or !(8 not in s) { return 1; } if s.len != 0 { return 2; } s.add(2); s.add(2); s.add(3); if !s or s.len != 2 or 2 not in s or 4 in s { return 3; } t = s; t.add(4); s.add(5); if 4 not in s or 5 not in t or t.len != 4 or s.len != 4 { return 4; } a = [3, 1, 3, 2]; u = Set(a); if u.len != 3 { return 5; } n = 0; x@u: { n = n * 10 + x; u.add(9); } if n != 312 or u.len != 4 { return 6; } return 0; }
+def main() { s = Set<int>(); if s or s.len != 0 or 8 in s or !(8 not in s) { return 1; } if s.len != 0 { return 2; } s.add(2); s.add(2); s.add(3); if !s or s.len != 2 or 2 not in s or 4 in s { return 3; } t = s; t.add(4); s.add(5); if 4 in s or 5 in t or t.len != 3 or s.len != 3 { return 4; } a = [3, 1, 3, 2]; u = Set(a); if u.len != 3 { return 5; } n = 0; x@u: { n = n * 10 + x; u.add(9); } if n != 312 or u.len != 4 { return 6; } return 0; }
 --- exit 0
 
 === s255-2
@@ -35,7 +35,7 @@ def main() { a = Set([1, 2, 3]); b = Set([3, 4]); u = a.union(b); i = a.intersec
 
 === s255-3
 --- run noeol
-def main() { a = Set(["aa", "bb", "aa"]); b = a; b.add("cc"); if a.len != 3 or "cc" not in a or "bb" not in b { return 1; } p = Set([{1, 2}, {2, 1}, {1, 2}]); q = p; q.add({3, 4}); if p.len != 3 or {1, 2} not in p or {3, 4} not in p or q.len != 3 { return 2; } return 0; }
+def main() { a = Set(["aa", "bb", "aa"]); b = a; b.add("cc"); if a.len != 2 or "cc" in a or b.len != 3 or "cc" not in b or "bb" not in b { return 1; } p = Set([{1, 2}, {2, 1}, {1, 2}]); q = p; q.add({3, 4}); if p.len != 2 or {1, 2} not in p or {3, 4} in p or q.len != 3 or {3, 4} not in q { return 2; } return 0; }
 --- exit 0
 
 === s255-4

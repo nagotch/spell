@@ -39,11 +39,11 @@ class str {
         self._chars = _chars;
     }
 
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self._chars.len;
     }
 
-    def __getitem__(self, i: int) -> str {
+    def __getitem__(ro self, i: int) -> str {
         # 共有キャッシュから返す。self._chars[i]
         # は文字コード（0〜255）なので、キャッシュへの添え字は
         # つねに範囲内。i 自体の範囲確認は _chars への添え字が
@@ -60,7 +60,7 @@ class str {
         self._chars[i] = v._chars[0];
     }
 
-    def __add__(self, o: str) -> str {
+    def __add__(ro self, o: str) -> str {
         # 自分の文字配列の複製へ、相手の文字を append で足す。
         #配列の __add__ 経由だと要素ごとのコピー
         # ループが支配的になるため、複製と成長はランタイム側の
@@ -75,7 +75,7 @@ class str {
     }
 
     # 文字演算。長さは値を使う時点で検査する。
-    def __char_code(self) -> int {
+    def __char_code(ro self) -> int {
         if self._chars.len != 1 {
             eprint("エラー: 文字演算には長さ1の文字列が必要です");
             exit(1);
@@ -83,76 +83,76 @@ class str {
         return self._chars[0];
     }
 
-    def __char_add(self, n: int) -> str {
+    def __char_add(ro self, n: int) -> str {
         return chr((self.__char_code() + (n & 255)) & 255);
     }
 
-    def __char_sub(self, n: int) -> str {
+    def __char_sub(ro self, n: int) -> str {
         return chr((self.__char_code() - (n & 255)) & 255);
     }
 
-    def __char_diff(self, o: str) -> int {
+    def __char_diff(ro self, o: str) -> int {
         return self.__char_code() - o.__char_code();
     }
 
     # 繰り返し。配列の `__mul__` に委ねる。回数が 0 以下
     # なら空文字列（Python と同じ）
-    def __mul__(self, n: int) -> str {
+    def __mul__(ro self, n: int) -> str {
         if n <= 0 { return ""; }
         return str(self._chars * n);
     }
 
-    def __eq__(self, o: str) -> bool {
+    def __eq__(ro self, o: str) -> bool {
         return self._chars == o._chars;
     }
 
-    def __ne__(self, o: str) -> bool {
+    def __ne__(ro self, o: str) -> bool {
         return !(self == o);
     }
 
     # 辞書順（文字コードの列としての大小）。共通部分が等しければ
     # 短い方が小さい。アセンブリ版は文字配列を一括比較する
-    def __lt__(self, o: str) -> bool {
+    def __lt__(ro self, o: str) -> bool {
         for a, b in zip(self._chars, o._chars) {
             if a != b { return a < b; }
         }
         return self._chars.len < o._chars.len;
     }
 
-    def __le__(self, o: str) -> bool {
+    def __le__(ro self, o: str) -> bool {
         return !(o < self);
     }
 
-    def __hash__(self) -> int {
+    def __hash__(ro self) -> int {
         h = 5381;
         for c in self._chars { h = h * 33 + c; }
         return h;
     }
 
-    def __str__(self) -> str {
+    def __str__(ro self) -> str {
         return self;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self.len > 0;
     }
 
-    def __iter__(self) -> StrIter {
+    def __iter__(ro self) -> StrIter {
         return StrIter(self);
     }
 
-    def rev(self) -> str {
+    def rev(ro self) -> str {
         return str(self._chars.rev);
     }
 
     # 部分文字列（スライス `s[lo:hi]` の実体）。境界は型検査が
     # 正規化済み（0 <= lo <= hi <= 長さ）で渡してくる
-    def __slice__(self, lo: int, hi: int) -> str {
+    def __slice__(ro self, lo: int, hi: int) -> str {
         return str(self._chars.__slice__(lo, hi));
     }
 
     # t で始まるかどうか
-    def starts_with(self, t: str) -> bool {
+    def starts_with(ro self, t: str) -> bool {
         if t.len > self.len { return false; }
         for a, b in zip(self._chars, t._chars) {
             if a != b { return false; }
@@ -161,7 +161,7 @@ class str {
     }
 
     # t で終わるかどうか
-    def ends_with(self, t: str) -> bool {
+    def ends_with(ro self, t: str) -> bool {
         if t.len > self.len { return false; }
         base = self.len - t.len;
         for i in t.len {
@@ -172,7 +172,7 @@ class str {
 
     # t が最初に現れる位置。無ければ -1。空の t は 0（Python と同じ）
     # アセンブリでは長さ付きのバイト列検索に置き換える。
-    def find(self, t: str) -> int {
+    def find(ro self, t: str) -> int {
         n = self.len;
         m = t.len;
         i = 0;
@@ -188,21 +188,21 @@ class str {
     }
 
     # t を含むかどうか
-    def contains(self, t: str) -> bool {
+    def contains(ro self, t: str) -> bool {
         return self.find(t) >= 0;
     }
 
     # t を部分文字列として含むかどうか（演算子 `in` の実体）。
     # 空の t は find が 0 を返すため、Python と同じく
     # 常に含む扱いになる
-    def __contains__(self, t: str) -> bool {
+    def __contains__(ro self, t: str) -> bool {
         return self.find(t) >= 0;
     }
 
     # sep で分割した部分文字列の配列。区切りが連続・端にある場合は
     # 空文字列が含まれる（Python の str.split(sep) と同じ）。
     # sep が空文字列の場合は分割せず、自分だけからなる配列を返す
-    def split(self, sep: str) -> [str] {
+    def split(ro self, sep: str) -> [str] {
         m = sep.len;
         if m == 0 { return [self]; }
         n = self.len;
@@ -258,7 +258,7 @@ class str {
     # して添え字書き込みで埋める（__add__ の繰り返し
     # だと、コピーが積み重なって二乗オーダーになる）。引数は
     # 読み取り専用借用（ro）で受け、コピーしない
-    def join(self, ro a: [str]) -> str {
+    def join(ro self, ro a: [str]) -> str {
         total = 0;
         i = 0;
         while i < a.len {
@@ -289,7 +289,7 @@ class str {
     # atoi 式の変換: 先頭の空白（空白・タブ・改行など）と符号を
     # 読み、数字が続く間だけ読む。数字以外で止まり、数字が
     # 無ければ 0
-    def to_int(self) -> int {
+    def to_int(ro self) -> int {
         i = 0;
         while i < self.len && (self._chars[i] == 32 || 9 <= self._chars[i] <= 13) {
             i += 1;
@@ -312,7 +312,7 @@ class str {
     # old の重ならない出現を、左から全部 new に置き換えた新しい
     # 文字列。old が空文字列の場合は Python と同じく、各文字の間と
     # 両端に new を挟む
-    def replace(self, old: str, new: str) -> str {
+    def replace(ro self, old: str, new: str) -> str {
         n = self.len;
         m = old.len;
         if m == 0 {
@@ -375,7 +375,7 @@ class str {
 
     # sub の重ならない出現回数。空の sub は Python と同じく
     # 長さ + 1 を返す
-    def count(self, sub: str) -> int {
+    def count(ro self, sub: str) -> int {
         n = self.len;
         m = sub.len;
         if m == 0 { return n + 1; }
@@ -405,7 +405,7 @@ class str {
 
     # 前後の空白（スペース・タブ・改行・CR など、コード 32 と
     # 9〜13）を取り除いた新しい文字列
-    def strip(self) -> str {
+    def strip(ro self) -> str {
         lo = 0;
         while lo < self.len && (self._chars[lo] == 32 || 9 <= self._chars[lo] <= 13) {
             lo += 1;
@@ -419,7 +419,7 @@ class str {
 
     # ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。
     # それ以外の文字コードはそのまま
-    def upper(self) -> str {
+    def upper(ro self) -> str {
         out: [char] = [0; self.len];
         i = 0;
         while i < self.len {
@@ -433,7 +433,7 @@ class str {
 
     # ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。
     # それ以外の文字コードはそのまま
-    def lower(self) -> str {
+    def lower(ro self) -> str {
         out: [char] = [0; self.len];
         i = 0;
         while i < self.len {
@@ -1324,7 +1324,7 @@ def __dict_next_cap(cap: int) -> int {
 # 内部はオープンアドレス法のハッシュテーブルで、キーと値は挿入順の
 # 並行配列に持ち、テーブルはエントリ番号を引く。削除はないので
 # tombstone は持たない。イテレーションは開始時点のキー並びを見る。
-class Dict<K, V> {
+value class Dict<K, V> {
     private factory: fn() -> V;
     private ks: [K];
     private vs: [V];
@@ -1343,15 +1343,15 @@ class Dict<K, V> {
         self.cap = 0;
     }
 
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self.count;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self.count > 0;
     }
 
-    def has(self, key: K) -> bool {
+    def has(ro self, key: K) -> bool {
         if self.cap == 0 { return false; }
         # mixed_hash と find_slot の中身をここへ埋め込んである（呼び出し
         # の段数を減らすため）。ハッシュの値も探査の順序も、元の
@@ -1375,11 +1375,11 @@ class Dict<K, V> {
 
     # キーがあるかどうか（演算子 `in` の実体）。値では
     # なくキーの有無を見る（Python の dict と同じ）
-    def __contains__(self, key: K) -> bool {
+    def __contains__(ro self, key: K) -> bool {
         return self.has(key);
     }
 
-    def keys(self) -> [K] {
+    def keys(ro self) -> [K] {
         if self.count == 0 { return []; }
         r = [self.ks[0]; self.count];
         i = 0;
@@ -1426,7 +1426,7 @@ class Dict<K, V> {
             if s >= 0 { return self.vs[self.slots[s] - 1]; }
         }
         self.insert_entry(key, h, v);
-        return v;
+        return self.vs[self.count - 1];
     }
 
     def __setitem__(self, key: K, v: V) {
@@ -1508,7 +1508,7 @@ class Dict<K, V> {
     # 実体化したキーで通常の __getitem__ / __probe_update__ へ
     # フォールバックする）。キーに対しては __hash__ と __eq__ の
     # 読み取りしか行わない。埋め込み探査は has / __getitem__ と同じ形
-    def __probe_view__(self, key: K) -> int {
+    def __probe_view__(ro self, key: K) -> int {
         m = (1481765933 * 65536) * 65536 + 1284865837;
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
@@ -1530,7 +1530,7 @@ class Dict<K, V> {
     # __probe_update__ が返した要素番号の値の読み書き。
     # 要素は挿入位置が動かない（追加のみ）ため、番号は Dict が
     # 成長しても同じ要素を指し続ける
-    def __entry__(self, e: int) -> V {
+    def __entry__(ro self, e: int) -> V {
         return self.vs[e];
     }
 
@@ -1538,11 +1538,11 @@ class Dict<K, V> {
         self.vs[e] = v;
     }
 
-    def __iter__(self) -> DictIter<K> {
+    def __iter__(ro self) -> DictIter<K> {
         return DictIter(self.ks, self.count);
     }
 
-    def mixed_hash(self, key: K) -> int {
+    def mixed_hash(ro self, key: K) -> int {
         # キーのハッシュをテーブル用に64ビット全体へ混ぜる。ビット演算が
         # 無いので、Knuth の LCG 定数による乗算と加算で代用する。定数は
         # 32ビット即値に収まらないため、上位と下位に分けて組み立てる
@@ -1557,7 +1557,7 @@ class Dict<K, V> {
         return (hk ^ (hk >> 32)) * m + a;
     }
 
-    def find_slot(self, key: K, h: int) -> int {
+    def find_slot(ro self, key: K, h: int) -> int {
         # 戻り値: キーがあればそのスロット位置、なければ -(挿入位置) - 1。
         # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
@@ -1669,30 +1669,30 @@ def chr(n: int) -> str {
 
 # 集合。所属確認は Dict.has を使い、欠損キーを作らない。
 # 反復は Dict と同じく開始時点の挿入順のスナップショット。
-class Set<T> {
+value class Set<T> {
     private data: Dict<T, bool>;
     def __init__(self) { self.data = Dict<T, bool>(zero_bool); }
-    def __init__(self, a: [T]) {
+    def __init__(self, ro a: [T]) {
         self.data = Dict<T, bool>(zero_bool);
         for x in a { self.add(x); }
     }
     def add(self, x: T) { self.data[x] = true; }
-    def __contains__(self, x: T) -> bool { return self.data.has(x); }
-    def len(self) -> int { return self.data.len; }
-    def __bool__(self) -> bool { return self.data.__bool__(); }
-    def __iter__(self) -> DictIter<T> { return self.data.__iter__(); }
-    def union(self, other: Set<T>) -> Set<T> {
+    def __contains__(ro self, x: T) -> bool { return self.data.has(x); }
+    def len(ro self) -> int { return self.data.len; }
+    def __bool__(ro self) -> bool { return self.data.__bool__(); }
+    def __iter__(ro self) -> DictIter<T> { return self.data.__iter__(); }
+    def union(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { result.add(x); }
         for x in other { result.add(x); }
         return result;
     }
-    def intersection(self, other: Set<T>) -> Set<T> {
+    def intersection(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { if x in other { result.add(x); } }
         return result;
     }
-    def diff(self, other: Set<T>) -> Set<T> {
+    def diff(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { if x not in other { result.add(x); } }
         return result;
@@ -1706,7 +1706,7 @@ class Set<T> {
 # 空のときに pop_front / pop_back / front / back を呼ぶのは誤りで、
 # 結果は不定（配列の範囲外アクセスと同じで、検査はしない）。
 # 反復と to_array は開始時点のスナップショットに対するもの
-class Deque<T> {
+value class Deque<T> {
     public factory: fn() -> T;
     private buf: [T];
     private head: int;
@@ -1719,11 +1719,11 @@ class Deque<T> {
         self.n = 0;
     }
 
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self.n;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self.n > 0;
     }
 
@@ -1790,23 +1790,23 @@ class Deque<T> {
         return self.__pop_front__();
     }
 
-    def front(self) -> T {
+    def front(ro self) -> T {
         return self.buf[self.head];
     }
 
-    def back(self) -> T {
+    def back(ro self) -> T {
         return self.buf[(self.head + self.n - 1) & (self.buf.len - 1)];
     }
 
-    def __getitem__(self, i: int) -> T {
+    def __getitem__(ro self, i: int) -> T {
         return self.buf[(self.head + i) & (self.buf.len - 1)];
     }
 
-    def __iter__(self) -> ArrayIter<T> {
+    def __iter__(ro self) -> ArrayIter<T> {
         return ArrayIter(self.to_array());
     }
 
-    def to_array(self) -> [T] {
+    def to_array(ro self) -> [T] {
         if self.n == 0 { return []; }
         r = [self.buf[self.head]; self.n];
         i = 0;
@@ -1826,7 +1826,7 @@ class Deque<T> {
 # 背後の配列は伸ばすだけで縮めず、論理サイズは _n で持つ（配列に
 # 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
 # debug ではエラー、submit では未定義（検査しない）
-class Heap<T> {
+value class Heap<T> {
     private _a: [T];
     private _n: int;
 
@@ -1835,11 +1835,11 @@ class Heap<T> {
         self._n = 0;
     }
 
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self._n;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self._n > 0;
     }
 
@@ -1912,7 +1912,7 @@ class Heap<T> {
     }
 
     # 最小の要素を取り出さずに見る。空なら debug でエラー
-    def peek(self) -> T {
+    def peek(ro self) -> T {
         return self._a[0];
     }
 }
@@ -2307,7 +2307,7 @@ value class Pos<N: 2..=3> {
         }
     }
 
-    def __str__(self) -> str {
+    def __str__(ro self) -> str {
         if N == 2 { return f"{self.x} {self.y}"; }
         else { return f"{self.x} {self.y} {self.z}"; }
     }
@@ -2465,9 +2465,9 @@ value class ModInt<M: int> {
         return ModInt<M>(__powmod(self._v, n, M));
     }
 
-    def __hash__(self) -> int { return self._v; }
-    def __bool__(self) -> bool { return self._v != 0; }
-    def __str__(self) -> str { return self._v.__str__(); }
+    def __hash__(ro self) -> int { return self._v; }
+    def __bool__(ro self) -> bool { return self._v != 0; }
+    def __str__(ro self) -> str { return self._v.__str__(); }
 }
 
 type mint99 = ModInt<998244353>;
@@ -2787,8 +2787,8 @@ value class frac {
         h = h * 1000000007 + self._den;
         return h;
     }
-    def __bool__(self) -> bool { return self._num != 0; }
-    def __str__(self) -> str {
+    def __bool__(ro self) -> bool { return self._num != 0; }
+    def __str__(ro self) -> str {
         if self._den == 1 { return self._num.__str__(); }
         return f"{self._num}/{self._den}";
     }
