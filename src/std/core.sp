@@ -284,20 +284,28 @@ class str {
     # 無ければ 0
     #[property]
     def to_int(ro self) -> int {
+        nlen = self._chars.len;
         i = 0;
-        while i < self.len && (self._chars[i] == 32 || 9 <= self._chars[i] <= 13) {
+        while i < nlen {
+            c = self._chars[i];
+            if c != 32 && !(9 <= c <= 13) { break; }
             i += 1;
         }
         negative = false;
-        if i < self.len && self._chars[i] == 45 {
-            negative = true;
-            i += 1;
-        } elif i < self.len && self._chars[i] == 43 {
-            i += 1;
+        if i < nlen {
+            c = self._chars[i];
+            if c == 45 {
+                negative = true;
+                i += 1;
+            } elif c == 43 {
+                i += 1;
+            }
         }
         n = 0;
-        while i < self.len && 48 <= self._chars[i] <= 57 {
-            n = n * 10 - (self._chars[i] - 48);
+        while i < nlen {
+            c = self._chars[i];
+            if !(48 <= c <= 57) { break; }
+            n = n * 10 - (c - 48);
             i += 1;
         }
         return n if negative else -n;
@@ -389,12 +397,17 @@ class str {
     # 9〜13）を取り除いた新しい文字列
     #[property]
     def strip(ro self) -> str {
+        nlen = self._chars.len;
         lo = 0;
-        while lo < self.len && (self._chars[lo] == 32 || 9 <= self._chars[lo] <= 13) {
+        while lo < nlen {
+            c = self._chars[lo];
+            if c != 32 && !(9 <= c <= 13) { break; }
             lo += 1;
         }
-        hi = self.len;
-        while hi > lo && (self._chars[hi - 1] == 32 || 9 <= self._chars[hi - 1] <= 13) {
+        hi = nlen;
+        while hi > lo {
+            c = self._chars[hi - 1];
+            if c != 32 && !(9 <= c <= 13) { break; }
             hi -= 1;
         }
         return self.__slice__(lo, hi);

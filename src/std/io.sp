@@ -134,8 +134,14 @@ def __read_float() -> float {
 
 # `in<T>[n]` / `in<T>[h][w]` の実体（int と str は専用の関数を使う）
 def __read_array<T>(n: int) -> [T] {
-    a: [T] = [];
-    for i in n { a.append(in); }
+    if n <= 0 { return []; }
+    first: T = in;
+    a: [T] = [first; n];
+    i = 1;
+    while i < n {
+        a[i] = in;
+        i += 1;
+    }
     return a;
 }
 

@@ -124,10 +124,16 @@ value class Dict<K, V> {
             }
             return r;
         }
-        r: [K] = [];
         i = 0;
+        while !self.alive[i] { i += 1; }
+        r = [self.ks[i]; self.count];
+        k = 1;
+        i += 1;
         while i < self.used {
-            if self.alive[i] { r.append(self.ks[i]); }
+            if self.alive[i] {
+                r[k] = self.ks[i];
+                k += 1;
+            }
             i += 1;
         }
         return r;
