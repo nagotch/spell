@@ -25,6 +25,8 @@ compile_spell() {
 }
 
 tests=(
+    # step 282: 括弧なしの sum / min / max は括弧ありと同じ呼び出しになる
+    'def main() { a: [int] = []; b = [5, 2, 9]; d: Dict<int, [int]> = Dict(() -> [int] => []); e = ["b", "a"]; if a.sum != 0 or a.filter(_ > 0).sum != 0 or [x for x in a].sum != 0 or d[0].sum != 0 { return 1; } d[0] <- 4; d[0] <- 3; if b.sum != 16 or b.min != 2 or b.max != 9 or d[0].sum != 7 or d[0].max != 4 or e.sum != "ba" or e.min != "a" or [x * 2 for x in b].max != 18 { return 2; } return 0; }|0'
     # step 281: 反復の複製は抜けるときに解放する。所有していない配列を返す
     # 形（フィールド・グローバル・条件式）と、要素の持ち出し
     'g = [[1, 2], [3, 4]]; class C { f: [[int]]; def __init__(self) { self.f = [[5, 6], [7]]; } def get(self) -> [[int]] { return self.f; } } def make(n: int) -> [[int]] { return [[n, n + 1], [n + 2]]; } def first(n: int) -> [int] { for row in make(n) { return row; } return []; } def main() { c = C(); keep: [[int]] = []; last: [int] = []; t = 0; k@300: { for row in g { t += row[0]; } for row in c.get() { keep = [row]; } for row in (c.f if k % 2 == 0 else g) { last = row; } other = [9]; for row in make(k) { row <-> other; t += row[0]; } for x, y in zip(make(k), c.get()) { last = x; keep <- y; } t += first(k)[1] + other[0] + last[0]; for a, b in [([1, k], [2])] { last = a; keep <- b; } } if c.f != [[5, 6], [7]] or g != [[1, 2], [3, 4]] { return 1; } if last != [1, 299] or keep.len != 4 or keep[-1] != [2] { return 2; } return 0 if t == 184800 else 3; }|0'

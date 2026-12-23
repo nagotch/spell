@@ -1126,6 +1126,7 @@ static Type* check_funcref(Node* node, Type* expected);
 static Type* check_tuple_binop(Node* node, Type* lt, Type* rt);
 static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok);
 static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok);
+static Type* check_bare_reduction(Node* node, Type* obj, Type* expected);
 Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
 Node* boolify(Node* expr, Type* t);
 static void ensure_defs(Function* fn);
@@ -6411,6 +6412,11 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
             return &ty_unknown;
         }
     }
+    if (obj->kind == TY_ARRAY && (!expected || expected->kind != TY_FUNC) && node->len == 3
+            && (!memcmp(node->name, "sum", 3) || !memcmp(node->name, "min", 3)
+                || !memcmp(node->name, "max", 3))) {
+        return check_bare_reduction(node, obj, expected);
+    }
     Class* klass = class_of(obj);
     if (!klass) {
         if (node->len == 4 && !memcmp(node->name, "enum", 4)) {
@@ -7888,6 +7894,29 @@ static Type* check_mcall(Node* node, Type* outer_expected) {
     }
     // 空の sum は 0（step 139）: [int] / [inf] の sum 呼び出しを
     // 空チェック付きの形へ包む
+    if (!comp_fusion_disabled()) {
+        Type* wrapped = sum_zero_wrap(node, obj);
+        if (wrapped) {
+            return wrapped;
+        }
+    }
+    return result;
+}
+
+// 括弧なしの配列の sum / min / max は `a.sum()` と同じ呼び出しへ
+// 直し、内包表記の融合と空の sum の扱いを共有する。要素を書き換え
+// ないため、Dict の要素でも書き戻し（step 108）は要らない
+static Type* check_bare_reduction(Node* node, Type* obj, Type* expected) {
+    node->kind = ND_MCALL;
+    node->args = NULL;
+    Node* recv = node->left_child;
+    if (!comp_fusion_disabled() && recv->kind == ND_BLOCK && recv->comp_block) {
+        Type* fused = comp_fusion_try_mcall(node, recv, obj);
+        if (fused) {
+            return fused;
+        }
+    }
+    Type* result = check_mcall_checked(node, obj, expected);
     if (!comp_fusion_disabled()) {
         Type* wrapped = sum_zero_wrap(node, obj);
         if (wrapped) {
