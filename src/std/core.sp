@@ -932,47 +932,19 @@ class array<T> {
             }
             if n > run {
                 tmp: [int] = [0; n];
+                in_idx = true;
                 width = run;
                 while width < n {
-                    lo = 0;
-                    while lo < n {
-                        mid = lo + width;
-                        if mid >= n { break; }
-                        hi = mid + width;
-                        if hi > n { hi = n; }
-                        l = lo;
-                        r = mid;
-                        k = lo;
-                        while l < mid && r < hi {
-                            ir = idx[r];
-                            il = idx[l];
-                            if cmp(self[ir], self[il]) {
-                                tmp[k] = ir;
-                                r += 1;
-                            } else {
-                                tmp[k] = il;
-                                l += 1;
-                            }
-                            k += 1;
-                        }
-                        while l < mid {
-                            tmp[k] = idx[l];
-                            l += 1;
-                            k += 1;
-                        }
-                        while r < hi {
-                            tmp[k] = idx[r];
-                            r += 1;
-                            k += 1;
-                        }
-                        k = lo;
-                        while k < hi {
-                            idx[k] = tmp[k];
-                            k += 1;
-                        }
-                        lo = hi;
+                    if in_idx {
+                        __merge_pass_with(idx, tmp, self, cmp, width);
+                    } else {
+                        __merge_pass_with(tmp, idx, self, cmp, width);
                     }
+                    in_idx = !in_idx;
                     width *= 2;
+                }
+                if !in_idx {
+                    for i in n { idx[i] = tmp[i]; }
                 }
             }
         }
@@ -1071,6 +1043,80 @@ class array<T> {
     }
 }
 
+def __merge_pass_with(ro src: [int], rw dst: [int], ro a, cmp, width: int) {
+    n = src.len;
+    lo = 0;
+    while lo < n {
+        mid = lo + width;
+        if mid > n { mid = n; }
+        hi = mid + width;
+        if hi > n { hi = n; }
+        l = lo;
+        r = mid;
+        k = lo;
+        while l < mid && r < hi {
+            ir = src[r];
+            il = src[l];
+            if cmp(a[ir], a[il]) {
+                dst[k] = ir;
+                r += 1;
+            } else {
+                dst[k] = il;
+                l += 1;
+            }
+            k += 1;
+        }
+        while l < mid {
+            dst[k] = src[l];
+            l += 1;
+            k += 1;
+        }
+        while r < hi {
+            dst[k] = src[r];
+            r += 1;
+            k += 1;
+        }
+        lo = hi;
+    }
+}
+
+def __merge_pass_by(ro src: [int], rw dst: [int], ro keys, width: int) {
+    n = src.len;
+    lo = 0;
+    while lo < n {
+        mid = lo + width;
+        if mid > n { mid = n; }
+        hi = mid + width;
+        if hi > n { hi = n; }
+        l = lo;
+        r = mid;
+        k = lo;
+        while l < mid && r < hi {
+            ir = src[r];
+            il = src[l];
+            if keys[ir] < keys[il] {
+                dst[k] = ir;
+                r += 1;
+            } else {
+                dst[k] = il;
+                l += 1;
+            }
+            k += 1;
+        }
+        while l < mid {
+            dst[k] = src[l];
+            l += 1;
+            k += 1;
+        }
+        while r < hi {
+            dst[k] = src[r];
+            r += 1;
+            k += 1;
+        }
+        lo = hi;
+    }
+}
+
 # 追加の型変数を持つ配列メソッドの内部テンプレート。
 # typecheck が配列に対する sort_by / sorted_by / min_by / max_by / map
 # をここへ実体化する。self の型は [T] として扱われる
@@ -1114,47 +1160,19 @@ class __array_ext<T, U> {
             }
             if n > run {
                 tmp: [int] = [0; n];
+                in_idx = true;
                 width = run;
                 while width < n {
-                    lo = 0;
-                    while lo < n {
-                        mid = lo + width;
-                        if mid >= n { break; }
-                        hi = mid + width;
-                        if hi > n { hi = n; }
-                        l = lo;
-                        r = mid;
-                        k = lo;
-                        while l < mid && r < hi {
-                            ir = idx[r];
-                            il = idx[l];
-                            if keys[ir] < keys[il] {
-                                tmp[k] = ir;
-                                r += 1;
-                            } else {
-                                tmp[k] = il;
-                                l += 1;
-                            }
-                            k += 1;
-                        }
-                        while l < mid {
-                            tmp[k] = idx[l];
-                            l += 1;
-                            k += 1;
-                        }
-                        while r < hi {
-                            tmp[k] = idx[r];
-                            r += 1;
-                            k += 1;
-                        }
-                        k = lo;
-                        while k < hi {
-                            idx[k] = tmp[k];
-                            k += 1;
-                        }
-                        lo = hi;
+                    if in_idx {
+                        __merge_pass_by(idx, tmp, keys, width);
+                    } else {
+                        __merge_pass_by(tmp, idx, keys, width);
                     }
+                    in_idx = !in_idx;
                     width *= 2;
+                }
+                if !in_idx {
+                    for i in n { idx[i] = tmp[i]; }
                 }
             }
         }
