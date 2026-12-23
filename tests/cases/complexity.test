@@ -12,3 +12,104 @@ diff -u "$TESTS/suites/test_complexity_top.expected" actual
 test ! -e program.s
 test ! -e program
 
+
+=== complexity-str-ops
+--- script
+cat > a.sp <<'SP'
+s = in<str>
+t = in<str>
+u = s + t
+print(t in s, u, chr(65), s[1:3], s.starts_with(t), s[0] == "a")
+parts = u.split(" ")
+print("".join(parts))
+x = 0
+for c in s:
+    x += c - "a"
+print(x)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + s.len + t.len) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+
+=== complexity-str-accumulate
+# ループ内の蓄積は二乗。上限が分かれば時間と累積確保量の両方で警告する
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 100000)
+s = ""
+for i in n:
+    s += "a"
+print(s.len)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual
+grep -F '蓄積: s の長さ O(n)' actual
+grep '時間 .*【警告】' actual
+grep 'メモリ .* 40002800000 bytes / 【警告】' actual
+cat > b.sp <<'SP'
+h, w = in
+out = ""
+for i in h:
+    row = ""
+    for j in w:
+        row += "."
+    out = out + row + "\n"
+print(out)
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F '蓄積: row の長さ O(w)' actual
+grep -F '蓄積: out の長さ O(h * w)' actual
+grep -F 'プログラム全体の最悪時間計算量' actual
+cat > c.sp <<'SP'
+s = in<str>
+parts: [str] = []
+for c in s:
+    parts <- c
+print("".join(parts))
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F 'O(B(stdin) + s.len) プログラム全体の時間計算量（期待・償却を含む）' actual
+
+=== complexity-str-self-growth
+# 自分に依存する増分（倍々）や長さの分からない蓄積は、上界を出さず未推定にする
+--- script
+cat > a.sp <<'SP'
+n = in
+s = "a"
+for i in n:
+    s = s + s
+print(s.len)
+SP
+cat > b.sp <<'SP'
+n = in
+s = "a"
+for i in n:
+    s += "b" + s
+print(s.len)
+SP
+cat > c.sp <<'SP'
+n = in
+x = ""
+y = ""
+for i in n:
+    x += y
+    y += "a"
+print(x)
+SP
+for f in a b c; do
+    "$SPELL" --complexity $f.sp > actual
+    grep -F '未推定: 連結する文字列の長さが不明' actual
+done
+
+=== complexity-str-element-write
+# 要素を書き換えた [str] の最大長は引き継がない
+--- script
+cat > a.sp <<'SP'
+t = in<str>
+a = ["", ""]
+a[0] = t
+print("".join(a))
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F '未推定: join する文字列の長さが不明' actual
+
