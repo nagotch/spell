@@ -60,7 +60,7 @@ static void hash_field(uint64_t* hash, const void* bytes, size_t size) {
     hash_bytes(hash, bytes, size);
 }
 
-static uint64_t cache_key(RunSource input, RunSource prelude) {
+static uint64_t cache_key(RunSource input, RunSource prelude, const char* asm_post) {
     struct stat compiler;
     if (stat("/proc/self/exe", &compiler) < 0) {
         os_error("コンパイラの版を取得できません");
@@ -72,6 +72,15 @@ static uint64_t cache_key(RunSource input, RunSource prelude) {
     };
     uint64_t hash = UINT64_C(14695981039346656037);
     hash_field(&hash, version, sizeof(version));
+    // 後処理器も出力を決めるので、作り直されたら別のキーにする。
+    if (stat(asm_post, &compiler) < 0) {
+        os_error("後処理器 asm-post が見つかりません");
+    }
+    uint64_t post_version[] = {
+        compiler.st_dev, compiler.st_ino, compiler.st_size,
+        compiler.st_mtim.tv_sec, compiler.st_mtim.tv_nsec,
+    };
+    hash_field(&hash, post_version, sizeof(post_version));
     // 実行時エラーに埋め込まれる入力名もキーに含める。
     hash_field(&hash, input.path, strlen(input.path));
     hash_field(&hash, input.text, input.size);
@@ -157,7 +166,7 @@ static void remove_pending(void) {
     }
 }
 
-int run_cached_binary(RunSource input, RunSource prelude,
+int run_cached_binary(RunSource input, RunSource prelude, const char* asm_post,
     void (*compile)(RunSource, RunSource, const char*)) {
     const char* home = getenv("HOME");
     if (!home || home[0] != '/') {
@@ -185,7 +194,7 @@ int run_cached_binary(RunSource input, RunSource prelude,
         os_error("キャッシュをロックできません");
     }
     char key[KEY_SIZE + 1];
-    snprintf(key, sizeof(key), "%016" PRIx64, cache_key(input, prelude));
+    snprintf(key, sizeof(key), "%016" PRIx64, cache_key(input, prelude, asm_post));
     int binary = openat(dir, key, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (binary < 0 && errno != ENOENT) {
         os_error("キャッシュされた実行ファイルを開けません");

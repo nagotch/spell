@@ -1,5 +1,7 @@
 src/spell
 src/spell-lsp
+src/asm-post
+src/asm-post.s
 tmp
 tmp.s
 *.o

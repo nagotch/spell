@@ -21,7 +21,7 @@ spell -S -o main main.sp        # main.s だけ出力（提出用アセンブリ
 spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 ```
 
-`prelude.sp` は実行ファイル相対で読まれるので、`spell` はビルドした場所か
+`prelude.sp` と後処理器 `asm-post` は実行ファイル相対で読まれるので、`spell` はビルドした場所か
 `nix build` の `result/bin` にあるものをそのまま使う。
 コンパイルエラーは日本語で、位置つきで最初の 1 件が出る。
 

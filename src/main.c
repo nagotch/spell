@@ -5,16 +5,17 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static void link_binary(const char* output, const char* assembly, FILE* input) {
+// 子プロセスでツールを起動し、正常終了したかを返す
+static bool run_tool(char* const argv[], FILE* input) {
     pid_t child = fork();
     if (child < 0) {
-        error_plain("リンカーを起動できませんでした");
+        return false;
     }
     if (child == 0) {
         if (!input || dup2(fileno(input), STDIN_FILENO) >= 0) {
-            execlp("cc", "cc", "-o", output, "-x", "assembler", assembly, (char*)NULL);
+            execvp(argv[0], argv);
         }
-        fprintf(stderr, "cc: %s\n", strerror(errno));
+        fprintf(stderr, "%s: %s\n", argv[0], strerror(errno));
         _exit(1);
     }
     int status;
@@ -22,10 +23,44 @@ static void link_binary(const char* output, const char* assembly, FILE* input) {
     do {
         result = waitpid(child, &status, 0);
     } while (result < 0 && errno == EINTR);
-    if (result < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    return result >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+static void link_binary(const char* output, const char* assembly, FILE* input) {
+    char* argv[] = {"cc", "-o", (char*)output, "-x", "assembler", (char*)assembly, NULL};
+    if (!run_tool(argv, input)) {
         error_plain("実行ファイルを作成できませんでした");
     }
 }
+
+// 実行ファイルと同じ場所にある後処理器 asm-post のパスを buf へ書く
+static void asm_post_path(char* buf, long size) {
+    spell_prelude_path(buf, size);
+    strcpy(strrchr(buf, '/') + 1, "asm-post");
+}
+
+// 生アセンブリを asm-post (src/asm_post.sp) に通して output へ書く。
+// どちらも開いたままのファイルを /proc 経由で渡す
+static void post_process(const char* raw_asm, size_t len, FILE* output) {
+    FILE* raw = tmpfile();
+    if (!raw || fwrite(raw_asm, 1, len, raw) != len || fflush(raw) == EOF) {
+        error_plain("アセンブリを書き込めませんでした");
+    }
+    char tool[4096];
+    char input_path[32];
+    char output_path[32];
+    asm_post_path(tool, sizeof(tool));
+    snprintf(input_path, sizeof(input_path), "/proc/self/fd/%d", fileno(raw));
+    snprintf(output_path, sizeof(output_path), "/proc/self/fd/%d", fileno(output));
+    char* argv[] = {tool, input_path, output_path, NULL};
+    if (!run_tool(argv, NULL)) {
+        error_plain("アセンブリの後処理に失敗しました");
+    }
+    fclose(raw);
+}
+
+// 後処理を省く。asm-post 自身のブートストラップと照合テスト専用
+static bool raw_asm;
 
 static void compile(RunSource input, RunSource prelude, const char* output_name,
         bool complexity, bool only_assembly) {
@@ -53,8 +88,7 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
         return;
     }
 
-    // 生成テキストをメモリに集め、ピープホール最適化を
-    // 通してからファイルへ書く
+    // 生成テキストをメモリに集め、後処理器を通してファイルへ書く
     char* asm_buf = NULL;
     size_t asm_len = 0;
     FILE* asm_mem = open_memstream(&asm_buf, &asm_len);
@@ -79,11 +113,6 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
         error_plain("アセンブリのバッファに書き込めませんでした");
     }
 
-    // ピープホールの後段でラベル短縮を通す。
-    // 最後にインデントを付ける。
-    // カンマ直後の空白除去はバイト数だけの
-    // 短縮なので外し、`mov rax, rbx` の空白を残す
-    char* asm_opt = asm_add_indent(asm_shorten_labels(peephole_asm(asm_buf)));
     char* assembly_name = NULL;
     FILE* assembly;
     if (spell_run_mode) {
@@ -94,7 +123,12 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
         }
         assembly = fopen(assembly_name, "w");
     }
-    if (!assembly || fputs(asm_opt, assembly) == EOF || fflush(assembly) == EOF) {
+    if (!assembly) {
+        error_plain("アセンブリを書き込めませんでした");
+    }
+    if (!raw_asm) {
+        post_process(asm_buf, asm_len, assembly);
+    } else if (fwrite(asm_buf, 1, asm_len, assembly) != asm_len || fflush(assembly) == EOF) {
         error_plain("アセンブリを書き込めませんでした");
     }
     if (spell_run_mode) {
@@ -149,6 +183,8 @@ int main(int argc, char **argv) {
                 error_plain("-o には出力先を指定してください");
             }
             output_name = argv[i];
+        } else if (!strcmp(arg, "--raw-asm")) {
+            raw_asm = true;
         } else if (!strcmp(arg, "--complexity")) {
             complexity = true;
         } else if (!strcmp(arg, "--dump-hir")) {
@@ -215,6 +251,9 @@ int main(int argc, char **argv) {
     if (!spell_run_mode && (seen_timeout || separator < argc)) {
         error_plain("--timeout と -- は実行モード専用です");
     }
+    if (spell_run_mode && raw_asm) {
+        error_plain("--raw-asm は -o か -S と併用してください");
+    }
     spell_debug_mode = spell_run_mode || seen_debug;
 
     char prelude_path[4096];
@@ -227,7 +266,9 @@ int main(int argc, char **argv) {
     if (spell_run_mode) {
         RunSource input = run_read_source(input_name);
         RunSource prelude = run_read_source(prelude_path);
-        int binary = run_cached_binary(input, prelude, compile_for_run);
+        char tool[4096];
+        asm_post_path(tool, sizeof(tool));
+        int binary = run_cached_binary(input, prelude, tool, compile_for_run);
         free(input.text);
         free(prelude.text);
         // -- のスロットを argv[0] に使う。末尾の NULL は共通。

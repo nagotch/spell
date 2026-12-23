@@ -9,7 +9,7 @@
       pkgs = nixpkgs.legacyPackages.${system};
     in
     {
-      # spell 本体と spell-lsp。prelude.sp は実行ファイル相対で探すため、
+      # spell 本体と spell-lsp。asm-post と prelude.sp は実行ファイル相対で探すため、
       # バイナリと同じ $out/bin へ一緒に入れる。
       packages.${system}.default = pkgs.stdenv.mkDerivation {
         pname = "spell";
@@ -26,7 +26,7 @@
 
         installPhase = ''
           mkdir -p $out/bin
-          cp src/spell src/spell-lsp src/prelude.sp $out/bin/
+          cp src/spell src/spell-lsp src/asm-post src/prelude.sp $out/bin/
           cp -r src/std $out/bin/std
           cp tools/nasm2gas.py $out/bin/
           sed -i "1s|.*|#!${pkgs.python3}/bin/python3|" $out/bin/nasm2gas.py

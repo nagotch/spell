@@ -95,12 +95,14 @@ def test_run(work):
     assert result.returncode == 0 and (work / "my program.s").is_file(), result
     assert subprocess.check_output([work / "my program"], text=True) == "42\n"
 
-    # The cache also invalidates when the compiler or its prelude is replaced.
+    # The cache also invalidates when the compiler, asm-post or prelude is replaced.
     copy = work / "spell"
     prelude = work / "prelude.sp"
     shutil.copyfile(SPELL, copy)
     copy.chmod(0o755)
     shutil.copyfile(SPELL.with_name("prelude.sp"), prelude)
+    post = work / "asm-post"
+    shutil.copy(SPELL.with_name("asm-post"), post)
     shutil.copytree(SPELL.with_name("std"), work / "std", dirs_exist_ok=True)
 
     def run_copy(environment):
@@ -110,6 +112,9 @@ def test_run(work):
     assert run_copy(env).stdout == "42\n"
     assert run_copy(no_cc).stdout == "42\n"
     os.utime(copy, (1, 1))
+    assert run_copy(no_cc).returncode != 0
+    assert run_copy(env).stdout == "42\n"
+    os.utime(post, (1, 1))
     assert run_copy(no_cc).returncode != 0
     assert run_copy(env).stdout == "42\n"
     with prelude.open("a") as file:

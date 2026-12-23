@@ -21,7 +21,7 @@ typedef struct {
 } RunSource;
 
 RunSource run_read_source(char* path);
-int run_cached_binary(RunSource input, RunSource prelude,
+int run_cached_binary(RunSource input, RunSource prelude, const char* asm_post,
     void (*compile)(RunSource input, RunSource prelude, const char* output));
 int run_program(int binary, char** argv, struct timespec timeout);
 

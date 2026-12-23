@@ -7,13 +7,21 @@ LSP_OBJS=$(LSP_SRCS:.c=.o)
 TYPECHECK_OBJS=$(filter typecheck/%.o,$(OBJS))
 COMMON_OBJS=$(filter-out main.o run.o $(LSP_OBJS),$(OBJS))
 
-all: spell spell-lsp
+all: spell spell-lsp asm-post
+
+.DELETE_ON_ERROR:
 
 spell: $(COMMON_OBJS) main.o run.o
 	$(CC) -o spell $(COMMON_OBJS) main.o run.o $(LDFLAGS)
 
 spell-lsp: $(COMMON_OBJS) $(LSP_OBJS)
 	$(CC) -o spell-lsp $(COMMON_OBJS) $(LSP_OBJS) $(LDFLAGS)
+
+# 後処理器は自分自身で後処理する。まず生アセンブリのまま作り、
+# それを spell に使わせて作り直す
+asm-post: spell asm_post.sp prelude.sp $(wildcard std/*.sp)
+	./spell --raw-asm -o $@ asm_post.sp
+	./spell -o $@ asm_post.sp
 
 $(OBJS): spell.h common/context.h
 hir/hir.o: hir/hir.h
@@ -34,6 +42,6 @@ test: all
 	python3 ../tests/run.py
 
 clean:
-	rm -f spell spell-lsp *.o */*.o *~ tmp*
+	rm -f spell spell-lsp asm-post asm-post.s *.o */*.o *~ tmp*
 
 .PHONY: all test clean print-common-objs
