@@ -156,7 +156,8 @@ class str {
 
     # t で始まるかどうか
     def starts_with(ro self, t: str) -> bool {
-        if t.len > self.len { return false; }
+        m = t._chars.len;
+        if m > self._chars.len { return false; }
         for a, b in zip(self._chars, t._chars) {
             if a != b { return false; }
         }
@@ -165,9 +166,11 @@ class str {
 
     # t で終わるかどうか
     def ends_with(ro self, t: str) -> bool {
-        if t.len > self.len { return false; }
-        base = self.len - t.len;
-        for i in t.len {
+        n = self._chars.len;
+        m = t._chars.len;
+        if m > n { return false; }
+        base = n - m;
+        for i in m {
             if self._chars[base + i] != t._chars[i] { return false; }
         }
         return true;
@@ -252,26 +255,29 @@ class str {
     # だと、コピーが積み重なって二乗オーダーになる）。引数は
     # 読み取り専用借用（ro）で受け、コピーしない
     def join(ro self, ro a: [str]) -> str {
+        n = a.len;
+        sep_len = self._chars.len;
         total = 0;
         i = 0;
-        while i < a.len {
-            total += a[i].len;
+        while i < n {
+            total += a[i]._chars.len;
             i += 1;
         }
-        if a.len > 1 { total = total + self.len * (a.len - 1); }
+        if n > 1 { total = total + sep_len * (n - 1); }
         out: [char] = [0; total];
         k = 0;
-        for i in a.len {
+        for i in n {
             if i > 0 {
                 j = 0;
-                while j < self.len {
+                while j < sep_len {
                     out[k] = self._chars[j];
                     k += 1;
                     j += 1;
                 }
             }
             s = a[i];
-            for j in s.len {
+            slen = s._chars.len;
+            for j in slen {
                 out[k] = s._chars[j];
                 k += 1;
             }
@@ -315,10 +321,11 @@ class str {
     # 文字列。old が空文字列の場合は Python と同じく、各文字の間と
     # 両端に new を挟む
     def replace(ro self, old: str, new: str) -> str {
-        n = self.len;
-        m = old.len;
+        n = self._chars.len;
+        m = old._chars.len;
+        new_len = new._chars.len;
         if m == 0 {
-            out: [char] = [0; n + (n + 1) * new.len];
+            out: [char] = [0; n + (n + 1) * new_len];
             k = 0;
             for i in n {
                 for c in new._chars { out[k] = c; k += 1; }
@@ -329,9 +336,9 @@ class str {
             return str(out);
         }
         # 1バイト同士なら長さは変わらず、出現回数の走査は不要。
-        single_byte = m == 1 && new.len == 1;
+        single_byte = m == 1 && new_len == 1;
         size = n;
-        if !single_byte { size = n + self.count(old) * (new.len - m); }
+        if !single_byte { size = n + self.count(old) * (new_len - m); }
         out: [char] = [0; size];
         if single_byte {
             from_byte = old._chars[0];
