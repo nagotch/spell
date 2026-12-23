@@ -2873,7 +2873,7 @@ Class* parsing_klass = NULL;
 static void class_member(Function** cur, Class* klass, int* offset);
 static void class_colon_body(Function** cur, Class* klass, int* offset, Token* hdr);
 
-// ---- 型の別名（step 280） ----
+// ---- 型の別名（step 281） ----
 //
 // `type 名前 = 型` で、型に別の名前を付ける。別名は新しい型を作らず、
 // 指す型そのものとして扱う。宣言より前からも使えるよう、program() の
@@ -2995,7 +2995,7 @@ static void alias_decl(void) {
     expect_stmt_end("型の別名");
 }
 
-// ---- 数値の型パラメータ（step 280） ----
+// ---- 数値の型パラメータ（step 281） ----
 
 bool consume_int_literal(long* val) {
     if (token->kind != TK_NUM) {
@@ -3053,7 +3053,7 @@ static void parse_tparams(Class* klass) {
     expect(">");
 }
 
-// クラス本体の `if`（step 280）。`if N == 3 { z: int; }` のように、
+// クラス本体の `if`（step 281）。`if N == 3 { z: int; }` のように、
 // 数値の型パラメータの条件でメンバを実体ごとに出し分ける。条件は
 // 各メンバの guard に記録し、実体化（instantiate）が評価する
 static Node* member_guard;

@@ -54,7 +54,7 @@ static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]);
 static Node* clone_node(Node* n, Class* tmpl, Type* targs[]);
 static Node* clone_stmts(Node* list, Class* tmpl, Type* targs[]);
 
-// ---- 数値の型パラメータの条件（step 280） ----
+// ---- 数値の型パラメータの条件（step 281） ----
 //
 // `if N == 2 { ... } else { ... }` のように、条件が整数と数値の型
 // パラメータだけでできた `if` は、実体化の時点で成り立つ側だけを残す。

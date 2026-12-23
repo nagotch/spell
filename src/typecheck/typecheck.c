@@ -4043,7 +4043,7 @@ Node* make_zero_value_factory(Node* node, Type* elem) {
     return lam;
 }
 
-// 構築する対象のクラスを名前から引く。型の別名（step 280）なら、指す
+// 構築する対象のクラスを名前から引く。型の別名（step 281）なら、指す
 // 型のクラスを返し、型引数を `Pos<2>(...)` と書いたのと同じ形で補う
 static Class* constructed_class(Node* node) {
     Class* klass = find_class(node->name, node->len);

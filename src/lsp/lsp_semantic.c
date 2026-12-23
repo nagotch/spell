@@ -262,7 +262,7 @@ static Token* sem_walk_type_span(Token* t, Class* klass_ctx) {
             continue;
         }
         if (t->kind == TK_NUM && angle > 0 && need_atom) {
-            // 数値の型引数（step 280）
+            // 数値の型引数（step 281）
             need_atom = false;
             t = t->next;
             continue;

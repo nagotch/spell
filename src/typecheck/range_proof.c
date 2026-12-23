@@ -2583,6 +2583,9 @@ static void rp_mark_opassign(Node* assign, const RpFacts* facts, const RpCtx* ct
 static void rp_mark_expr(Node* e, const RpFacts* facts, RpCtx* ctxs,
                          const RpEffects* guard);
 static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs);
+static bool bounds_var(Node* e);
+static bool bounds_index_parts(Node* e, Node** base, Node** index);
+static Node* bounds_access(Node* stmt);
 static void rp_condition(Node* e, const RpFacts* in, RpCtx* ctxs,
                          RpFacts* yes, RpFacts* no);
 
@@ -4242,6 +4245,122 @@ static void rp_array_decrement(Node* loop, const RpFacts* entry, RpFacts* exit) 
     }
 }
 
+// 範囲ループの端の周は、ループに入れば必ず実行される。本体が添え字を
+// 必ず読み書きする単文で、端の値で添え字が範囲外になると言えれば
+// エラーにする。途中の周だけの範囲外や、空かもしれないループは扱わない。
+static void rp_check_loop_ends(Node* loop, const RpFacts* facts, const RpCtx* ctx) {
+    Node* stmt = loop->then->body->next;
+    if (stmt && stmt->kind == ND_BLOCK && !stmt->next) {
+        stmt = stmt->body;
+    }
+    if (!stmt || stmt->next || stmt->kind == ND_RETURN) {
+        return;
+    }
+    Node* access = bounds_access(stmt);
+    Node* base = NULL;
+    Node* index = NULL;
+    long value;
+    // 単純な値の格納と複合代入も、対象の添え字を必ず使う
+    if (stmt->kind == ND_ASSIGN && stmt->left_child->kind == ND_INDEX) {
+        Node* rhs = stmt->right_child;
+        if (stmt->opassign_hoisted && rhs->kind == ND_BINOP) {
+            rhs = rhs->right_child;
+        }
+        if (bounds_var(rhs) || const_int_value(rhs, &value)) {
+            access = stmt->left_child;
+        }
+    }
+    if (stmt->opassign_hoisted && access == stmt->left_child) {
+        // 複合代入は配列と添え字が退避代入に包まれている
+        if (access->left_child->kind != ND_ASSIGN || access->right_child->kind != ND_ASSIGN) {
+            return;
+        }
+        base = access->left_child->right_child;
+        index = access->right_child->right_child;
+    } else if (!bounds_index_parts(access, &base, &index)) {
+        return;
+    }
+    if (!base->type || base->type->kind != TY_ARRAY || !rp_slot(base)) {
+        return;
+    }
+    const RpEffects* body = ctx->effects;
+    RpKey key = rp_key_of_node(base);
+    AffAtom length = rp_len_atom(&key);
+    AffForm raw_len = {0}, raw_idx, len, idx, lo, hi;
+    aff_add_term(&raw_len, &length, 1);
+    int budget = RP_EXPANSION_LIMIT;
+    if (body->clear_all || !aff_form_of_expr(index, &raw_idx)
+            || !rp_expand(&len, &raw_len, facts, body, NULL, &budget)
+            || !rp_expand(&idx, &raw_idx, facts, body, &ctx->var, &budget)
+            || !rp_expand(&lo, &ctx->lo, facts, body, NULL, &budget)
+            || !rp_expand(&hi, &ctx->hi, facts, body, NULL, &budget)) {
+        return;
+    }
+    RpHyp hyp = {0};
+    RpBounds bounds = {facts, body, NULL, &hyp};
+
+    // 必ず反復される両端の値。..= は lo と hi、.. は向きによらず
+    // 小さい方と「大きい方 - 1」
+    AffForm one = {.c = 1}, above, ends[2] = {lo, hi};
+    if (ctx->counter) {
+        if (!rp_ge(&hi, &one, &bounds) || !aff_combine(&ends[1], &hi, &one, -1)) {
+            return;
+        }
+    } else if (!ctx->incl) {
+        if (aff_combine(&above, &lo, &one, 1) && rp_ge(&hi, &above, &bounds)) {
+            if (!aff_combine(&ends[1], &hi, &one, -1)) {
+                return;
+            }
+        } else if (aff_combine(&above, &hi, &one, 1) && rp_ge(&lo, &above, &bounds)) {
+            if (!aff_combine(&ends[0], &lo, &one, -1)) {
+                return;
+            }
+        } else {
+            return;
+        }
+    }
+
+    // 生成長 max(0, count) の配列は、添え字が count 以上なら範囲外
+    // （count が負なら空なので、どの添え字も範囲外）
+    AffForm count;
+    const AffForm* made = rp_clamped_count(&len, facts, body);
+    if (made && !rp_expand(&count, made, facts, body, NULL, &budget)) {
+        made = NULL;
+    }
+    AffForm var = {0};
+    aff_add_term(&var, &ctx->var, 1);
+    long k = 0;
+    for (int i = 0; i < idx.n; i++) {
+        if (aff_atom_eq(&idx.atoms[i], &ctx->var)) {
+            k = idx.coeff[i];
+        }
+    }
+    for (int e = 0; e < 2; e++) {
+        AffForm at, below, minus_one = {.c = -1};
+        if (!aff_add_scaled(&at, &idx, 1, &var, -k)
+                || !aff_add_scaled(&at, &at, 1, &ends[e], k)
+                || !rp_fits_at(&at, &bounds)) {
+            continue;
+        }
+        bool outside = rp_ge(&at, made ? &count : &len, &bounds);
+        if (!outside && aff_add_scaled(&below, made ? &count : &len, -1, &minus_one, 1)) {
+            outside = rp_ge(&below, &at, &bounds)
+                && (!made || rp_ge(&minus_one, &at, &bounds));
+        }
+        long start, end;
+        if (!outside || !index_span(access, index, &start, &end)) {
+            continue;
+        }
+        if (ends[e].n == 0 && at.n == 0 && len.n == 0) {
+            warn_index(access, index, at.c, len.c, &ends[e].c);
+        } else {
+            error_at(start, end,
+                "ループ変数が範囲の端の値のとき、添え字は対象の範囲外です");
+        }
+        return;
+    }
+}
+
 static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     // 条件・本体で変わらない事実は、初回、すべての戻り辺、
     // break を含む脱出辺で共通する。
@@ -4358,6 +4477,10 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         rp_walk_stmt(block, &bf, inner);
     }
     rp_facts_dispose(&bf);
+    if (inner != ctxs && !rp_solving_loop && !rp_certifying && error_diag_count == 0
+            && !rp_function->from_prelude) {
+        rp_check_loop_ends(stmt, facts, &ctx);
+    }
     if (writes_capture) {
         rp_array_decrement(stmt, facts, &head);
     }

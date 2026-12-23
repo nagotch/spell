@@ -1059,7 +1059,7 @@ def main():
     "def mk(x: int) -> (int, int) { return (x, x + 1); } def a(n: int) { if (n > 0) { f = b(n - 1); r: (int, int) = f(5); print(r); } return mk; } def b(n: int) { return a(n); } def main() { f = a(1); print(f(3)); return 0; }|呼び出し時点で未確定です"
     "def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(x) { f = x; for i in 0..2 { if (i == 1) { r: (int, int) = f(5); print(r); } f = mk; } } def main() { apply(0); return 0; }|型確定前に参照されています"
     "def mk(x: int) -> (int, int) { return (x, x + 1); } def hijack(arr) { arr[0] = mk; f = arr[0]; r: (int, int) = f(5); print(r); } def main() { a = [0]; hijack(a); return 0; }|型不明の格納先へ代入できません"
-    # step 280: Pos の次元違いは、書き方（別名・Pos<N>・リテラル）によらず止まる
+    # step 281: Pos の次元違いは、書き方（別名・Pos<N>・リテラル）によらず止まる
     "def main() { p = {1, 2} + {1, 2, 3}; return 0; }|\`__add__\`の引数には\`Pos2\`が必要ですが、\`Pos3\`が指定されています"
     "def main() { p = Pos<3>(1, 2, 3) - Pos2(1, 2); return 0; }|\`__sub__\`の引数には\`Pos3\`が必要ですが、\`Pos2\`が指定されています"
     "def main() { return {1, 2} == {1, 2, 3}; }|\`__eq__\`の引数には\`Pos2\`が必要ですが、\`Pos3\`が指定されています"
@@ -1074,7 +1074,7 @@ def main():
     "def main() { p = {1, 2}; return p.z; }|クラス\`Pos2\`にフィールド\`z\`は定義されていません"
     "def main() { p = Pos<2>(1, 2, 3); return 0; }|\`__init__\`の引数は2個ですが、3個が指定されています"
     "def main() { p = Pos3(1, 2); return 0; }|\`__init__\`の引数は3個ですが、2個が指定されています"
-    # step 280: 数値の型引数の検査
+    # step 281: 数値の型引数の検査
     "def main() { p: Pos<4> = {1, 2}; return 0; }|型引数\`N\`は2から3までですが、4が指定されています"
     "def main() { p = Pos<1>(1); return 0; }|型引数\`N\`は2から3までですが、1が指定されています"
     "class W<M: int> { p: Pos<M>; } def main() { w = W<5>(); return 0; }|型引数\`N\`は2から3までですが、5が指定されています"
@@ -1091,7 +1091,7 @@ def main():
     "class V<N: int> { if N == 2 { def f(self) { } } } def main() { V<3>().f(); return 0; }|クラス\`V\`にメソッド\`f\`は定義されていません"
     "class V<N: int> { x: int; if N == 2 { x: str; } } def main() { V<2>(); return 0; }|フィールド\`x\`が重複しています"
     "class A<N: int> { } def f(a: A<2>) { } def main() { f(A<3>()); return 0; }|\`A<2>\`が必要ですが、\`A<3>\`が指定されています"
-    # step 280: 型の別名
+    # step 281: 型の別名
     "type Pos2 = Pos<3>; def main() { return 0; }|型\`Pos2\`は既に定義されています"
     "class Pos2 { x: int; } def main() { return 0; }|クラス\`Pos2\`は既に定義されています"
     "type A = B; type B = [A]; def main() { return 0; }|型の別名\`A\`が自分自身を指しています"
@@ -2126,8 +2126,9 @@ one_nasm_test 'def main() { a = [11, 22, 33]; for i in a.len { print(a[i - 1], a
 # 境界の変数を本体で書き換えると証明しない（確認が残る）
 one_rangeproof_test "def main() { a = [1, 2, 3]; m = 3; s = 0; i@m: { s = s + a[i]; m = 2; } print(s); return 0; }" "main" 1
 # 常に範囲外の形はコンパイルエラー（error_tests 配列の step 115 分）
-# 一部だけ外れる形は実行時確認が残り、範囲外で実行時エラー
-one_runtime_error_test "def main() { a = [1, 2, 3]; i@0..a.len + 1: print(a[i]); return 0; }" "範囲外"
+# 一部だけ外れる形は実行時確認が残り、範囲外で実行時エラー。本体が
+# 単文なら端の周の範囲外はコンパイルエラーになる（test_oob_warning.py）
+one_runtime_error_test "def main() { a = [1, 2, 3]; i@0..a.len + 1: { x = a[i]; print(x); } return 0; }" "範囲外"
 # 値の確認: 負の添え字は正規化されて読める（a[-1] は末尾）
 one_io_test "def main() { a = [1, 2, 3]; s = 0; i@a.len: s = s + a[i - 1]; print(s); return 0; }" "" "6\n"
 # 値の確認: D の形（j+1 への書き込み）
@@ -5278,23 +5279,23 @@ one_io_test "def main() { p = {1, -2, 3}; q = {-1, 0, 1}; print(p.dist2(q), q.di
 one_io_test "def main() { p = {1000000000, -1000000000}; q = {-1000000000, 1000000000}; print(p.dist2(), p.manhattan(q), p.dist2({0, 0})); r = {1000000000, 1000000000, -1000000000}; print(r.dist2(), r.manhattan()); return 0; }" "" "2000000000000000000 4000000000 2000000000000000000\n3000000000000000000 3000000000\n"
 one_io_test "def main() { s = 0; for d in DIR8 { s = s * 10 + d.dist2() + d.manhattan(); } print(s, {2, 3}.manhattan({1, 1} + {1, 0})); return 0; }" "" "24242424 2\n"
 
-# step 280: Pos2 / Pos3 は Pos<2> / Pos<3> の別名で、同じ型として混ぜて使える
+# step 281: Pos2 / Pos3 は Pos<2> / Pos<3> の別名で、同じ型として混ぜて使える
 one_io_test "def f(p: Pos<2>) -> Pos2 { return p + Pos2(1, 1); } def g(p: Pos3) -> Pos<3> { return p * 2; } def main() { a: Pos2 = Pos<2>(1, 2); b: Pos<2> = {3, 4}; a = b; print(f(a), f(Pos2(0, 0)), g({1, 2, 3}), g(Pos<3>(1, 0, 0)).z); ps: [Pos<2>] = DIR4; print(ps[1] == Pos2(0, 1)); fs: [fn(Pos2) -> Pos<2>] = [f]; print(fs[0]({5, 6})); d: Dict<Pos<3>, int> = Dict(zero_int); d[Pos3(1, 2, 3)] = 7; print(d[{1, 2, 3}], d[Pos<3>(1, 2, 3)], d.len); q = Deque<Pos<3>>(); q <- {4, 5, 6}; r: Deque<Pos3> = q; print(r.front()); return 0; }" "" "4 5 1 1 2 4 6 0\ntrue\n6 7\n7 7 1\n4 5 6\n"
-# step 280: 統一後の Pos の全操作（2次元と3次元）
+# step 281: 統一後の Pos の全操作（2次元と3次元）
 one_io_test "def main() { p = {1, 2}; q = {1, 3}; print(p + q, p - q, p * 3, p[0], p[1], p.x, p.y); print(p < q, q <= p, p != q, p == {1, 2}, max(p, q), min(p, q)); print([{2, 1}, {1, 9}, {1, 3}].sorted()); print(p.dist2(q), p.dist2(), p.manhattan({4, 6}), p.manhattan()); a, b = p; print(a, b, [[1, 2, 3], [4, 5, 6]][p]); p.x = 8; print(p, zero_pos2()); return 0; }" "" "2 5 0 -1 3 6 1 2 1 2\ntrue false true true 1 3 1 2\n1 3 1 9 2 1\n1 5 7 3\n1 2 6\n8 2 0 0\n"
 one_io_test "def main() { p = {1, 2, 3}; q = {1, 2, 4}; print(p + q, p - q, p * 3, p[0], p[1], p[2], p.x, p.y, p.z); print(p < q, q <= p, p != q, p == {1, 2, 3}, max(p, q), min(p, q)); print([{1, 2, 1}, {1, 1, 9}, {0, 9, 9}].sorted()); print(p.dist2(q), p.dist2(), p.manhattan({4, 6, 5}), p.manhattan()); a, b, c = p; print(a, b, c, [[[1, 2]], [[3, 4]]][{1, 0, 1}]); p.z = 8; print(p, zero_pos3()); return 0; }" "" "2 4 7 0 0 -1 3 6 9 1 2 3 1 2 3\ntrue false true true 1 2 4 1 2 3\n0 9 9 1 1 9 1 2 1\n1 14 9 6\n1 2 3 4\n1 2 8 0 0 0\n"
-# step 280: 利用者のクラスでの数値の型パラメータ。値としての N、型との併用、
+# step 281: 利用者のクラスでの数値の型パラメータ。値としての N、型との併用、
 # 引数からの推論、入れ子、次元の入れ替え、ラムダと f-string の中の N
 one_io_test $'class Mat<T, R: int, C: int> {\n    d: [[T]];\n    def __init__(self, v: T) { self.d = [[v; C]; R]; }\n    def turned(self) -> Mat<T, C, R> { return Mat<T, C, R>(self.d[0][0]); }\n    def name(self) -> str { f = (x: int) => x * R + C; return f"{R}x{C}:{f(10)}"; }\n}\ndef cells(m: Mat<str, 2, 3>) -> int { return m.d.len * m.d[0].len; }\nclass Pair<M: 2..=3> { a: Pos<M>; b: Pos<M>; def __init__(self, a: Pos<M>, b: Pos<M>) { self.a = a; self.b = b; } def sum(self) -> Pos<M> { return self.a + self.b; } }\nm = Mat<str, 2, 3>("ab")\nprint(m.name(), m.turned().name(), m.turned().d[2][1], cells(m))\nprint(Pair({1, 2}, {3, 4}).sum(), Pair({1, 2, 3}, {1, 1, 1}).sum())\n' "" "2x3:23 3x2:32 ab 6\n4 6 2 3 4\n"
-# step 280: クラス本体の if（コロン形・elif・else）とメソッドの中の if。
+# step 281: クラス本体の if（コロン形・elif・else）とメソッドの中の if。
 # 残らない側は検査されず、フィールドの位置は実体ごとに詰まる
 one_io_test $'class V<T, N: 1..=4>:\n    a: T\n    if N >= 2:\n        b: [int]\n        def tag(self) -> int:\n            return self.b.len\n    elif N == 1:\n        c: str\n    e: int\n    def name(self) -> str:\n        if N == 1:\n            return "one" + self.c\n        elif N == 2:\n            return "two"\n        s = "many"\n        if N == 4:\n            t = "!"\n            s += t\n        u = 5\n        return f"{s}{self.tag() + u + self.e}" if N > 2 else "none"\nv = V<int, 1>()\nv.c = "x"\nv.e = 3\nprint(v.name(), v.e)\n' "" "onex 3\n"
 one_io_test $'class V<N: 1..=4>:\n    if N >= 2:\n        b: [int]\n        def tag(self) -> int:\n            return self.b.len\n    e: int\n    def name(self) -> str:\n        s = "many"\n        if N == 4:\n            t = "!"\n            s += t\n        u = 5\n        if N > 1:\n            return f"{s}{self.tag() + u + self.e}"\n        else:\n            return f"{s}{u + self.e}"\nx = V<1>()\nx.e = 1\ny = V<3>()\ny.b = [1, 2]\nz = V<4>()\nz.b = [7]\nz.e = 100\nprint(x.name(), y.name(), z.name())\n' "" "many6 many7 many!106\n"
-# step 280: 実体に無い配列フィールドを解放しない
+# step 281: 実体に無い配列フィールドを解放しない
 one_io_test "class C<N: int> { x: int; if N == 3 { a: [int]; } b: [int]; def __init__(self) { self.x = 1; if N == 3 { self.a = [N; 3]; } self.b = [4, 5]; } def s(self) -> int { if N == 3 { return self.a.sum(0..3) + self.b.sum(0..2); } else { return self.b.sum(0..2); } } } def main() { t = 0; i@20000 { c = C<2>(); d = C<3>(); t += c.s() + d.s(); c.b[0] = 6; t += c.s(); } print(t); return 0; }" "" "760000\n"
-# step 280: 型の別名は宣言より前でも使え、type は普通の名前のまま使える
+# step 281: 型の別名は宣言より前でも使え、type は普通の名前のまま使える
 one_io_test $'def f(g: Grid, c: Cell) -> int { return g[c]; }\nq = Q()\nq <- Cell(1, 0)\ntype Cell = Pos<2>\ntype Grid = [[int]]\ntype Q = Deque<Cell>\nprint(f([[1, 2], [3, 4]], q.front()))\ntype = 5\ntype = type + 1\nprint(type)\n' "" "3\n6\n"
-# step 280: リテラルのキーは、統一後もヒープに実体を作らずに探す
+# step 281: リテラルのキーは、統一後もヒープに実体を作らずに探す
 one_dict_keyproj_test "d: Dict<Pos<3>, int> = Dict(zero_int); d[{1, 2, 3}]++;" 1
 if ! python3 test_const_generic_lsp.py; then
     fail_count=$((fail_count+1))

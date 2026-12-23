@@ -498,7 +498,7 @@ Type* array_type(Type* elem) {
     return t;
 }
 
-// 数値の型引数（step 280）
+// 数値の型引数（step 281）
 Type* num_type(long val) {
     Type* t = calloc(1, sizeof(Type));
     t->kind = TY_NUM;

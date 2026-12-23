@@ -146,7 +146,7 @@ typedef enum {
     // 値セマンティクスを持つ。要素は不変で、添え字は定数だけ。
     // 要素型の並びは Type.elems / Type.count に持つ（上限16個）
     TY_TUPLE,
-    // 数値の型引数（step 280）。`Pos<2>` の 2 のように、型引数の並び
+    // 数値の型引数（step 281）。`Pos<2>` の 2 のように、型引数の並び
     // （Type.targs / Class.targs）の中にだけ現れる。値は Type.val に
     // 持ち、値の型ではないので変数や式の型になることはない
     TY_NUM,
@@ -482,7 +482,7 @@ typedef enum {
     // 比較へ書き換える（書き換え後は残らない）
     ND_ARROW_L,
     ND_ARROW_R,
-    // 数値の型パラメータの参照（step 280）。`class Pos<N: ...>` の
+    // 数値の型パラメータの参照（step 281）。`class Pos<N: ...>` の
     // 本体の式に書いた `N`。実体化の複製（clone_node）で ND_NUM に
     // 置き換わるため、テンプレートの外（型検査以降）には現れない
     ND_TPARAM,
@@ -1111,7 +1111,7 @@ struct Function {
     // 本体関数（実装）とキャッシュを引くラッパーへ分解し、印は
     // そこで下ろす。ラッパーは通常の関数として検査される
     bool memo;
-    // クラス本体の `if`（step 280）の条件。数値の型パラメータを
+    // クラス本体の `if`（step 281）の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;
 };
@@ -1149,7 +1149,7 @@ struct Class {
     char* tparams[MAX_TPARAMS];
     int tparam_lens[MAX_TPARAMS];
     int tparam_count;
-    // 数値の型パラメータ（step 280）の印と、受け付ける値の範囲（両端を
+    // 数値の型パラメータ（step 281）の印と、受け付ける値の範囲（両端を
     // 含む）。`<N: int>` は 0 以上のすべて、`<N: 2..=3>` は 2 と 3 だけ
     bool tparam_is_num[MAX_TPARAMS];
     long tparam_min[MAX_TPARAMS];
@@ -1191,17 +1191,17 @@ Node* create_node(NodeKind kind);
 Node* create_number_node(long num);
 Class* find_class(char* name, int len);
 // 型 t の値が実際に持つフィールドの並びを引くクラス。数値の型引数で
-// フィールドの有無が変わるクラス（step 280）だけ、テンプレートでなく
+// フィールドの有無が変わるクラス（step 281）だけ、テンプレートでなく
 // 実体を返す。型だけを取るクラスはどの実体も並びが同じなので、
 // テンプレートのままにして解放ヘルパなどを実体間で共有する
 Class* layout_class(Type* t);
-// 型の別名（step 280）。`type Pos2 = Pos<2>` が指す型を返す。別名で
+// 型の別名（step 281）。`type Pos2 = Pos<2>` が指す型を返す。別名で
 // なければ NULL
 Type* find_type_alias(char* name, int len);
 // 数値の型引数が宣言の範囲に入っているかを検査する。tok は書かれた
 // 位置で、実体化で初めて値が決まった場合は NULL
 void check_num_targ(Class* klass, int index, long val, Token* tok);
-// 数値の型パラメータの条件（step 280）に使える二項演算子か
+// 数値の型パラメータの条件（step 281）に使える二項演算子か
 bool tparam_cond_op(BinOp op);
 bool type_strict_equals(Type* a, Type* b);
 // 登録済みの別名の名前トークンを順に返す（なければ NULL。LSP 用）
@@ -1294,7 +1294,7 @@ int register_str_lit(char* bytes, int len);
 int str_lit_total();
 void str_lit_get(int id, char** bytes, int* len);
 Function* ensure_entry_point(Function* prog);
-// 代入の左辺が数値の型パラメータ（step 280）ならエラーにする
+// 代入の左辺が数値の型パラメータ（step 281）ならエラーにする
 void reject_tparam_target(Node* node);
 void desugar(Function* prog);
 Node* desugar_string(Node* node);

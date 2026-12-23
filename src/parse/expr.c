@@ -2821,7 +2821,7 @@ void check_num_targ(Class* klass, int index, long val, Token* tok) {
     error_plain("%s", msg);
 }
 
-// クラス klass の index 番目の型引数を読む。型と数値（step 280）の
+// クラス klass の index 番目の型引数を読む。型と数値（step 281）の
 // どちらを書く位置かは、クラスの宣言が決める
 static Type* parse_type_arg(Class* klass, int index) {
     bool known = index < klass->tparam_count && index < MAX_TPARAMS;
