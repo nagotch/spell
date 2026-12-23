@@ -37,6 +37,14 @@ bool type_is_inline_scalar(const Type* type) {
         || type->kind == TY_FLOAT || type_is_bool_scalar(type));
 }
 
+bool type_is_value_class(Type* type) {
+    if (!type || type->kind != TY_CLASS || !type->klass) {
+        return false;
+    }
+    Class* origin = type->klass->origin ? type->klass->origin : type->klass;
+    return origin->is_value;
+}
+
 bool type_inline_eligible(Type* type) {
     if (!type || type->kind != TY_TUPLE || type->count < 2
             || type->count > SPELL_LAYOUT_INLINE_MAX_WORDS) {
@@ -129,7 +137,7 @@ ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowe
     // インラインタプルも値セマンティクスでは独立コピーが必要。
     // 複製の実体がワード複写でも、束縛地点では ND_TCOPY の意味を保つ
     if (copy_kind == LAYOUT_COPY_ARRAY || copy_kind == LAYOUT_COPY_TUPLE_RECORD
-            || type_inline_eligible(type)) {
+            || type_inline_eligible(type) || type_is_value_class(type)) {
         // フレッシュ値は既に受け手だけのものなので、複製でなく所有移転。
         // そうでなければ値セマンティクスのため独立コピーが要る
         return fresh ? TRANSFER_OWNERSHIP : TRANSFER_INDEPENDENT_COPY;

@@ -266,6 +266,7 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place);
 // この型を要素とする配列での要素ストライド。char だけ1バイト
 int layout_array_elem_stride_bytes(Type* elem_type);
 bool type_is_inline_scalar(const Type* type);
+bool type_is_value_class(Type* type);
 bool type_inline_eligible(Type* type);
 int layout_word_bytes(void);
 int layout_stack_words(int bytes);
@@ -576,6 +577,8 @@ typedef enum {
     ND_FLOAT,
     ND_FLOP,
     ND_TOFLOAT,
+    // value class の独立値コピー
+    ND_VCOPY,
 } NodeKind;
 
 // ---- 値域証明のための affine 形式 ----
@@ -1168,6 +1171,7 @@ struct Class {
     // class_decl がこの印で管理し、同名クラスの再定義を止める。
     // decl_tok は最初の宣言の名前トークン（行番号の併記用）
     bool declared;
+    bool is_value;
     Token* decl_tok;
 };
 

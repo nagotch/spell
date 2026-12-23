@@ -3616,6 +3616,19 @@ static void cg_scope_pop_emit() {
 
 // 束縛コピー: 子の値を rax で評価し、配列の構造複製に
 // 置き換える。深さは型検査が付けた静的な型から決める
+static void gen_rax_vcopy(Node* node) {
+    Class* klass = layout_class(node->type);
+    int size = layout_class_instance_bytes(klass);
+    int words = size / layout_word_bytes();
+    gen_rax(node->left_child);
+    emit_push("rax");
+    printf("mov rdi, 1\n");
+    printf("mov rsi, %d\n", size);
+    emit_call(new_label(), NULL, 6, "calloc");
+    emit_pop("rcx");
+    emit_copy_tuple_words("rax", "rcx", words, "rdx");
+}
+
 static void gen_rax_copy(Node* node) {
     gen_rax(node->left_child);
     printf("mov rdi, rax\n");
@@ -5032,6 +5045,7 @@ static void gen_rax(Node* node) {
         case ND_ASSIGN: gen_rax_assign(node); break;
         case ND_EXCHANGE_SLOTS: gen_exchange_slots(node); break;
         case ND_COPY: gen_rax_copy(node); break;
+        case ND_VCOPY: gen_rax_vcopy(node); break;
         case ND_TUPLE: gen_rax_tuple(node); break;
         case ND_TINDEX: gen_rax_tindex(node); break;
         case ND_TCOPY: gen_rax_tcopy(node); break;
@@ -5132,6 +5146,7 @@ static void gen(Node* node) {
         case ND_ASSIGN:
         case ND_EXCHANGE_SLOTS:
         case ND_COPY:
+        case ND_VCOPY:
         case ND_TUPLE:
         case ND_TINDEX:
         case ND_TCOPY:

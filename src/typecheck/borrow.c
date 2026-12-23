@@ -65,6 +65,14 @@ Node* bind_copy(Node* expr, Type* t) {
         return expr;
     }
     if (t->kind == TY_TUPLE) return make_tcopy_node(expr, t);
+    if (type_is_value_class(t)) {
+        Node* c = create_node(ND_VCOPY);
+        c->left_child = expr;
+        c->type = t;
+        c->tok = expr->tok;
+        c->transfer_kind = TRANSFER_INDEPENDENT_COPY;
+        return c;
+    }
     Node* c = create_node(ND_COPY);
     c->left_child = expr;
     c->type = t;
@@ -85,7 +93,7 @@ void bind_copy_in_place(Node* e, Type* t) {
     Node* nxt = e->next;
     Token* tok = e->tok;
     memset(e, 0, sizeof(Node));
-    e->kind = t->kind == TY_TUPLE ? ND_TCOPY : ND_COPY;
+    e->kind = t->kind == TY_TUPLE ? ND_TCOPY : (type_is_value_class(t) ? ND_VCOPY : ND_COPY);
     if (e->kind == ND_TCOPY && tuple_inline_eligible(t) && current_fn) e->temp_offset = alloc_tuple_temp(t);
     e->transfer_kind = TRANSFER_INDEPENDENT_COPY;
     e->left_child = inner;

@@ -350,6 +350,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
     inst->name = tmpl->name;
     inst->len = tmpl->len;
     inst->origin = tmpl;
+    inst->is_value = tmpl->is_value;
     inst->targ_count = targ_count;
     for (int i = 0; i < targ_count; i++) {
         inst->targs[i] = targs[i];

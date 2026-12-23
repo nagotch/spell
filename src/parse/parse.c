@@ -3220,7 +3220,17 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
     }
 }
 
+static bool is_value_class_start(Token* t) {
+    return t && t->kind == TK_IDENT && t->len == 5 && !memcmp(t->str, "value", 5)
+        && t->next && t->next->kind == TK_KEYWORD && t->next->keyword == KW_CLASS;
+}
+
 static void class_decl(Function** cur) {
+    bool is_value = false;
+    if (is_value_class_start(token)) {
+        is_value = true;
+        token = token->next;
+    }
     consume_keyword(KW_CLASS);
     Token* tok = consume_ident();
     if (!tok) {
@@ -3250,6 +3260,7 @@ static void class_decl(Function** cur) {
         error_at(token_start(tok), token_end(tok), "クラス`%.*s`は既に定義されています", tok->len, tok->str);
     }
     klass->declared = true;
+    klass->is_value = is_value;
     klass->decl_tok = tok;
     member_guard = NULL;
     if (consume("<")) {
@@ -3534,7 +3545,8 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     }
     if (alias_decl_at(token)) {
         alias_decl();
-    } else if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
+    } else if (is_value_class_start(token)
+            || (token->kind == TK_KEYWORD && token->keyword == KW_CLASS)) {
         parse_toplevel_def(cur, true);
     } else if (memo_def_ahead()
             || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)
@@ -3576,6 +3588,9 @@ Function* program() {
     tc_marker_tok = NULL;
     Token* head_t = token;
     for (Token* t = head_t; t->kind != TK_EOF; t = t->next) {
+        if (is_value_class_start(t)) {
+            t = t->next;
+        }
         if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
             Class* klass = register_class(t->next->str, t->next->len);
             // 型パラメータも先に登録しておく。宣言より前の注釈（前方参照）でも
@@ -3613,6 +3628,9 @@ Function* program() {
         }
         if (class_indent >= 0) {
             continue;
+        }
+        if (is_value_class_start(t)) {
+            t = t->next;
         }
         if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
             // ヘッダ（名前と型パラメータ）の直後が `{` なら波括弧形式、

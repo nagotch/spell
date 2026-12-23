@@ -10589,6 +10589,7 @@ Type* check_node(Node* node) {
             break;
         }
         case ND_COPY:
+        case ND_VCOPY:
             // 束縛コピーは束縛地点の検査の最後に挿入されるため、通常は
             // ここへ来ない。再検査の経路でも子の型をそのまま返す
             result = check_node(node->left_child);

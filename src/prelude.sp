@@ -2205,7 +2205,7 @@ class LazySegTree<T, F> {
 # `p[2]` は x / y / z に対応する。グリッド配列への `a[p]` は、型検査が
 # `a[p[0]][p[1]]` へ書き換える。
 # `if N == ...` は実体化の時点で決まり、成り立つ側だけが残る
-class Pos<N: 2..=3> {
+value class Pos<N: 2..=3> {
     x: int;
     y: int;
     if N == 3 { z: int; }
@@ -2425,49 +2425,42 @@ def __mint_no_inverse() {
 # オーバーロード、int 左辺は class int 側のオーバーロードへ型検査が
 # 委ねる。法の違う mint17 との演算は型エラーになる。割り算は逆元
 # （フェルマーの小定理。法は素数）との積で、0 で割ると実行時エラー
-class mint99 {
+value class ModInt<M: int> {
     private _v: int;
 
     def __init__(self, x: int) {
-        # spell の % は床剰余なので、負数でも 0..法-1 に
-        # 収まる。法以上の値や大きな値もここで正規化される
-        self._v = x % 998244353;
+        self._v = x % M;
     }
 
     # 中の値（0..法-1）
     def val(self) -> int { return self._v; }
 
-    def __add__(self, o: mint99) -> mint99 { return mint99(self._v + o._v); }
-    def __sub__(self, o: mint99) -> mint99 { return mint99(self._v - o._v); }
-    def __mul__(self, o: mint99) -> mint99 { return mint99(self._v * o._v); }
-    def __div__(self, o: mint99) -> mint99 { return self * o.inv(); }
+    def __add__(self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v + o._v); }
+    def __sub__(self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v - o._v); }
+    def __mul__(self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v * o._v); }
+    def __div__(self, o: ModInt<M>) -> ModInt<M> { return self * o.inv(); }
 
-    def __add__(self, o: int) -> mint99 { return self + mint99(o); }
-    def __sub__(self, o: int) -> mint99 { return self - mint99(o); }
-    def __mul__(self, o: int) -> mint99 { return self * mint99(o); }
-    def __div__(self, o: int) -> mint99 { return self / mint99(o); }
+    def __add__(self, o: int) -> ModInt<M> { return self + ModInt<M>(o); }
+    def __sub__(self, o: int) -> ModInt<M> { return self - ModInt<M>(o); }
+    def __mul__(self, o: int) -> ModInt<M> { return self * ModInt<M>(o); }
+    def __div__(self, o: int) -> ModInt<M> { return self / ModInt<M>(o); }
 
-    def __eq__(self, o: mint99) -> bool { return self._v == o._v; }
-    def __ne__(self, o: mint99) -> bool { return self._v != o._v; }
-    def __eq__(self, o: int) -> bool { return self._v == o % 998244353; }
-    def __ne__(self, o: int) -> bool { return self._v != o % 998244353; }
+    def __eq__(self, o: ModInt<M>) -> bool { return self._v == o._v; }
+    def __ne__(self, o: ModInt<M>) -> bool { return self._v != o._v; }
+    def __eq__(self, o: int) -> bool { return self._v == o % M; }
+    def __ne__(self, o: int) -> bool { return self._v != o % M; }
 
-    # 逆元（a^(法-2)。法は素数）。0 の逆元は存在しないので実行時
-    # エラーにする
-    def inv(self) -> mint99 {
+    def inv(self) -> ModInt<M> {
         if self._v == 0 { __mint_no_inverse(); }
-        return mint99(__powmod(self._v, 998244353 - 2, 998244353));
+        return ModInt<M>(__powmod(self._v, M - 2, M));
     }
 
-    # 累乗。負の指数は逆元の累乗（`__pow__` ディスパッチ）。
-    # -n があふれる n = int 最小値でも正しくなるよう、指数は
-    # -(n + 1) で回して最後に逆元を1回掛ける
-    def __pow__(self, n: int) -> mint99 {
+    def __pow__(self, n: int) -> ModInt<M> {
         if n < 0 {
             b = self.inv()._v;
-            return mint99(__powmod(b, -(n + 1), 998244353) * b % 998244353);
+            return ModInt<M>(__powmod(b, -(n + 1), M) * b % M);
         }
-        return mint99(__powmod(self._v, n, 998244353));
+        return ModInt<M>(__powmod(self._v, n, M));
     }
 
     def __hash__(self) -> int { return self._v; }
@@ -2475,49 +2468,8 @@ class mint99 {
     def __str__(self) -> str { return self._v.__str__(); }
 }
 
-# 法 1000000007 の剰余クラス。mint99 と法の定数だけが
-# 違う同型のクラスで、仕様・注意は mint99 と同じ
-class mint17 {
-    private _v: int;
-
-    def __init__(self, x: int) {
-        self._v = x % 1000000007;
-    }
-
-    def val(self) -> int { return self._v; }
-
-    def __add__(self, o: mint17) -> mint17 { return mint17(self._v + o._v); }
-    def __sub__(self, o: mint17) -> mint17 { return mint17(self._v - o._v); }
-    def __mul__(self, o: mint17) -> mint17 { return mint17(self._v * o._v); }
-    def __div__(self, o: mint17) -> mint17 { return self * o.inv(); }
-
-    def __add__(self, o: int) -> mint17 { return self + mint17(o); }
-    def __sub__(self, o: int) -> mint17 { return self - mint17(o); }
-    def __mul__(self, o: int) -> mint17 { return self * mint17(o); }
-    def __div__(self, o: int) -> mint17 { return self / mint17(o); }
-
-    def __eq__(self, o: mint17) -> bool { return self._v == o._v; }
-    def __ne__(self, o: mint17) -> bool { return self._v != o._v; }
-    def __eq__(self, o: int) -> bool { return self._v == o % 1000000007; }
-    def __ne__(self, o: int) -> bool { return self._v != o % 1000000007; }
-
-    def inv(self) -> mint17 {
-        if self._v == 0 { __mint_no_inverse(); }
-        return mint17(__powmod(self._v, 1000000007 - 2, 1000000007));
-    }
-
-    def __pow__(self, n: int) -> mint17 {
-        if n < 0 {
-            b = self.inv()._v;
-            return mint17(__powmod(b, -(n + 1), 1000000007) * b % 1000000007);
-        }
-        return mint17(__powmod(self._v, n, 1000000007));
-    }
-
-    def __hash__(self) -> int { return self._v; }
-    def __bool__(self) -> bool { return self._v != 0; }
-    def __str__(self) -> str { return self._v.__str__(); }
-}
+type mint99 = ModInt<998244353>;
+type mint17 = ModInt<1000000007>;
 
 # 有理数（frac の内部用）。int の最大値と最小値。最小値は
 # リテラルでは書けない（9223372036854775808 が int に収まらない）
@@ -2640,7 +2592,7 @@ def __frac_pow_pos(b: frac, e: int) -> frac {
 # 約分してから計算する。`int / int` は従来どおり整数除算で、
 # 分数が欲しいときは `//` 演算子（`frac(x) / frac(y)` と等価）か
 # frac への変換を使う
-class frac {
+value class frac {
     private _num: int;
     private _den: int;
 
