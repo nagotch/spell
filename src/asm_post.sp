@@ -1,7 +1,8 @@
 # ponytail: Keep the three passes together until another tool needs them.
 
 REGISTERS = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
-WORD_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.$0123456789"
+# Ordered by frequency in asm output, since "in" searches from the left.
+WORD_CHARS = "rpaxosmdvle1bc_iut8h.2n04L635j97$gfyqzwDkFRIGNUABCEHJKMOPQSTVWXYZ"
 
 # The runtime never frees a str object, so memory grows with every slice,
 # concatenation and f-string. Test characters in place and slice only when needed.
@@ -64,8 +65,7 @@ def word_spans(ro source: str) -> ([int], [int]):
     escaped = false
     for i in source.len:
         c = source[i]
-        # The common separators skip the full scan of WORD_CHARS.
-        if not quoted and c != " " and c != "\n" and c != "," and c in WORD_CHARS:
+        if not quoted and c in WORD_CHARS:
             if start < 0:
                 start = i
             continue
@@ -168,7 +168,7 @@ def register(ro source: str, start: int, end: int) -> int:
     if source?[start] != "r" or end - start < 2 or end - start > 3:
         return -1
     for k in REGISTERS.len:
-        if is_line(source, start, end, REGISTERS[k]):
+        if source[start + 1] == REGISTERS[k][1] and is_line(source, start, end, REGISTERS[k]):
             return k
     return -1
 
@@ -176,7 +176,7 @@ def register(ro source: str, start: int, end: int) -> int:
 def stack_register(ro source: str, start: int, end: int, ro opcode: str) -> int:
     while start < end and source[start] == " ":
         start += 1
-    if not starts_at(source, start, opcode):
+    if source?[start] != "p" or not starts_at(source, start, opcode):
         return -1
     while end > start and source[end - 1] == " ":
         end -= 1
@@ -201,7 +201,7 @@ def is_integer(ro source: str, start: int, end: int) -> bool:
 
 # Whether the line is "mov rax, <32-bit immediate>".
 def is_immediate(ro source: str, start: int, end: int) -> bool:
-    if end - start > 33 or not starts_at(source, start, "mov rax, ") or not is_integer(source, start + 9, end):
+    if source?[start] != "m" or end - start > 33 or not starts_at(source, start, "mov rax, ") or not is_integer(source, start + 9, end):
         return false
     negative = source[start + 9] == "-"
     magnitude = 0
@@ -257,7 +257,7 @@ def remove_redundant_movs(ro source: str) -> str:
         hi = starts[i + 1] - 1
         if source?[lo] == ".":
             in_text = text_section(source, lo, hi, in_text)
-        if in_text and starts_at(source, lo, "mov "):
+        if in_text and source?[lo] == "m" and starts_at(source, lo, "mov "):
             comma = lo + 4
             while comma < hi and source[comma] != ",":
                 comma += 1
