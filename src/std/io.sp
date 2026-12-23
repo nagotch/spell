@@ -48,14 +48,14 @@ def read_ints(n: int) -> [int] {
             pos += 1;
             c = __stdin_buf[pos];
         }
-        v = 0;
+        v = 0; # 負の側で積み、最小の int も途中であふれさせない
         while 48 <= c && c <= 57 {
-            v = v * 10 + c - 48;
+            v = v * 10 - (c - 48);
             pos += 1;
             c = __stdin_buf[pos];
         }
         if pos < slen { pos += 1; c = __stdin_buf[pos]; }
-        if is_negative { v = -v; }
+        if !is_negative { v = -v; }
         a[i] = v;
         i += 1;
     }
@@ -176,7 +176,7 @@ def read_int() -> int {
     }
     ret = 0;
     while 48 <= c && c <= 57 {
-        ret = ret * 10 + c - 48;
+        ret = ret * 10 - (c - 48);
         pos += 1;
         c = __stdin_buf[pos];
     }
@@ -185,7 +185,7 @@ def read_int() -> int {
     # 読み位置を従来と揃える
     if pos < n { pos += 1; }
     __stdin_pos = pos;
-    if is_negative {
+    if !is_negative {
         ret = -ret;
     }
     return ret;
@@ -354,11 +354,11 @@ def read_int() -> int {
     if negative { c = __spell_stdin_char(); }
     v = 0;
     while 48 <= c && c <= 57 {
-        v = v * 10 + c - 48;
+        v = v * 10 - (c - 48);
         c = __spell_stdin_char();
     }
-    if negative { return -v; }
-    return v;
+    if negative { return v; }
+    return -v;
 }
 
 #[cfg(debug)]

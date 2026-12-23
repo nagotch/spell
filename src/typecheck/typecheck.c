@@ -6002,7 +6002,8 @@ static Node* elem_hash_expr(Node* e, Type* et, Token* tok) {
 
 // タプルのハッシュ: prelude の Array.__hash__ と同じ合成式
 // （h = 5381 から始め、要素ごとに h = h * 1000000007 + 要素ハッシュ）。
-// 乗数が小さいと座標のような狭い範囲の組が同じ値に重なる
+// 乗数が小さいと座標のような狭い範囲の組が同じ値に重なる。
+// あふれは巻き戻す（debug でも停止しない）
 static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok) {
     int off = tc_temp_slot();
     Node* acc = num_node(5381, tok);
@@ -6011,8 +6012,8 @@ static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok) {
                             : tc_slot_node(off, tt, tok);
         Node* er = tuple_elem_read(base, tt, i, tok);
         Node* eh = elem_hash_expr(er, tt->elems[i], tok);
-        acc = int_binop_typed(OP_ADD,
-            int_binop_typed(OP_MUL, acc, num_node(1000000007, tok), tok), eh, tok);
+        acc = int_binop_typed(OP_WADD,
+            int_binop_typed(OP_WMUL, acc, num_node(1000000007, tok), tok), eh, tok);
     }
     return acc;
 }

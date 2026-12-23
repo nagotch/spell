@@ -168,3 +168,39 @@ a[0] = 256
 --- script
 "$PYTHON" "$TESTS/../tools/check_spec_rules.py"
 
+=== tuple-hash-debug
+--- run
+print((2, 2).__hash__() == (2, 2).__hash__())
+d = Dict<(int, int), int>()
+d[(3, 4)] = 5
+print(d[(3, 4)], (4, 3) in d)
+
+memo def paths(h: int, w: int) -> int:
+    if h == 0 or w == 0:
+        return 1
+    return paths(h - 1, w) + paths(h, w - 1)
+
+print(paths(5, 5))
+--- flags --debug
+--- out
+true
+5 false
+252
+
+=== int-min-input-debug
+--- run
+print(in)
+print(in[2])
+print("-9223372036854775808".to_int, "9223372036854775807".to_int, "+12x".to_int)
+M = 9223372036854775807
+print(first_true(0..=M, _ >= M), last_true((-M - 1)..0, _ < -M))
+--- stdin
+-9223372036854775808
+9223372036854775807 -9223372036854775808
+--- flags --debug
+--- out
+-9223372036854775808
+9223372036854775807 -9223372036854775808
+-9223372036854775808 9223372036854775807 12
+9223372036854775807 -9223372036854775808
+

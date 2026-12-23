@@ -299,19 +299,19 @@ class str {
         while i < self.len && (self._chars[i] == 32 || 9 <= self._chars[i] <= 13) {
             i += 1;
         }
-        sign = 1;
+        negative = false;
         if i < self.len && self._chars[i] == 45 {
-            sign = -1;
+            negative = true;
             i += 1;
         } elif i < self.len && self._chars[i] == 43 {
             i += 1;
         }
         n = 0;
         while i < self.len && 48 <= self._chars[i] <= 57 {
-            n = n * 10 + (self._chars[i] - 48);
+            n = n * 10 - (self._chars[i] - 48);
             i += 1;
         }
-        return sign * n;
+        return n if negative else -n;
     }
 
     # old の重ならない出現を、左から全部 new に置き換えた新しい

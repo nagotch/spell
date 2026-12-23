@@ -6,7 +6,7 @@ def first_true(r: Range, pred: fn(int) -> bool) -> int {
         if lo >= hi { return ans; }
         hi -= 1;
     } else {
-        ans = hi + 1;
+        ans = hi +% 1;
         if lo > hi { return ans; }
     }
     while lo <= hi {
@@ -31,7 +31,7 @@ def first_true(r: Range, pred: fn(int) -> bool) -> int {
 def last_true(r: Range, pred: fn(int) -> bool) -> int {
     lo = r.lo;
     hi = r.hi;
-    ans = lo - 1;
+    ans = lo -% 1;
     if r.incl == 0 {
         if lo >= hi { return ans; }
         hi -= 1;
