@@ -53,7 +53,7 @@ static void emit_rt_argv_chars(void) {
     printf("mov rax, [rip + __spell_argv]\n");
     printf("test rax, rax\n");
     printf("je .Lrt_argv_empty\n");
-    printf("cmp rdi, 0\n");
+    printf("test rdi, rdi\n");
     printf("jl .Lrt_argv_empty\n");
     printf("cmp rdi, [rip + __spell_argc]\n");
     printf("jae .Lrt_argv_empty\n");
@@ -110,7 +110,7 @@ static void emit_rt_read_file_chars(void) {
     printf(".Lrt_read_loop:\n");
     printf("cmp r12, r13\n");
     printf("jb .Lrt_read_chunk\n");
-    printf("cmp r13, 0\n");
+    printf("test r13, r13\n");
     printf("jne .Lrt_read_double\n");
     printf("mov r13, 65536\n");
     printf("jmp .Lrt_read_grow\n");
@@ -204,7 +204,7 @@ static void emit_rt_read_stdin_chars(void) {
     printf(".Lrt_stdin_loop:\n");
     printf("cmp r12, r13\n");
     printf("jb .Lrt_stdin_read\n");
-    printf("cmp r13, 0\n");
+    printf("test r13, r13\n");
     printf("jne .Lrt_stdin_double\n");
     printf("mov r13, 65536\n");
     printf("jmp .Lrt_stdin_grow\n");
@@ -223,13 +223,12 @@ static void emit_rt_read_stdin_chars(void) {
     printf("mov rdx, r13\n");
     printf("sub rdx, r12\n");
     printf("call read\n");
-    printf("cmp rax, 0\n");
+    printf("test rax, rax\n");
     printf("jle .Lrt_stdin_done\n");
     printf("add r12, rax\n");
     printf("jmp .Lrt_stdin_loop\n");
     printf(".Lrt_stdin_done:\n");
-    printf("mov rdi, r12\n");
-    printf("add rdi, %d\n", layout_array_header_bytes());
+    printf("lea rdi, [r12+%d]\n", layout_array_header_bytes());
     printf("call malloc\n");
     emit_array_header_init("rax", "r12", "r12");
     printf("mov [rsp], rax\n");
@@ -285,7 +284,7 @@ static void emit_rt_write_file_chars(void) {
     printf("jne .Lrt_write_bad\n");
     printf("mov rdi, rbx\n");
     printf("call fclose\n");
-    printf("cmp eax, 0\n");
+    printf("test eax, eax\n");
     printf("jne .Lrt_write_fail\n");
     printf("mov rax, 1\n");
     printf("jmp .Lrt_write_epilogue\n");
@@ -322,7 +321,7 @@ static void emit_rt_stderr_chars(void) {
     printf("mov rsi, rbx\n");
     printf("mov rdx, r12\n");
     printf("call write\n");
-    printf("cmp rax, 0\n");
+    printf("test rax, rax\n");
     printf("jle .Lrt_stderr_done\n");
     printf("add rbx, rax\n");
     printf("add r13, rax\n");
