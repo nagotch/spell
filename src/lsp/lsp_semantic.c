@@ -220,7 +220,7 @@ static void sem_scan_comments(const char* text, long n) {
 // class、それ以外（未定義の型名等）も type に寄せる
 static int sem_classify_type_ident(Token* tok, Class* klass_ctx) {
     static const char* builtins[] = { "int", "bool", "str", "inf", "char", "array" };
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < (int)(sizeof(builtins) / sizeof(builtins[0])); i++) {
         if (sem_name_is(tok->str, tok->len, builtins[i])) {
             return ST_TYPE;
         }
@@ -371,7 +371,7 @@ static SemParams* sem_params_find(Function* f) {
 }
 
 static void sem_record_param(SemParams* sp, Token* tok) {
-    if (sp && sp->count < 6) {
+    if (sp && sp->count < MAX_PARAMS) {
         sp->names[sp->count] = tok->str;
         sp->lens[sp->count] = tok->len;
         sp->count++;
@@ -623,7 +623,7 @@ static void sem_classify_lvar(Node* n, SemCtx* ctx) {
     }
     Function* f = ctx ? ctx->func : NULL;
     if (f) {
-        for (int i = 0; i < f->nparams && i < 6; i++) {
+        for (int i = 0; i < f->nparams && i < MAX_PARAMS; i++) {
             if (n->offset == layout_param_offset(i)) {
                 if (f->klass && i == 0) {
                     sem_emit_tok(n->tok, ST_VARIABLE, SM_SELFREF);

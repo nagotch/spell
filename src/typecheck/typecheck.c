@@ -135,7 +135,7 @@ static BuiltinInfo* find_builtin(char* name, int len) {
 typedef struct {
     char* name;
     int nparams;
-    Type* params[6];
+    Type* params[MAX_PARAMS];
     Type* ret;
 } ExternInfo;
 
@@ -194,7 +194,7 @@ static bool type_has_defaulted_lambda(Type* t) {
             if (t->func_param_defaulted) {
                 return true;
             }
-            for (int i = 0; i < t->func_nparams && i < 6; i++) {
+            for (int i = 0; i < t->func_nparams && i < MAX_PARAMS; i++) {
                 if (type_has_defaulted_lambda(t->func_params[i])) {
                     return true;
                 }
@@ -237,7 +237,7 @@ static const char* defaulted_lambda_suffix_pair(Type* a, Type* b) {
 }
 
 static const char* defaulted_lambda_args_suffix(Type* arg_types[], int nargs) {
-    for (int i = 0; i < nargs && i < 6; i++) {
+    for (int i = 0; i < nargs && i < MAX_PARAMS; i++) {
         if (type_has_defaulted_lambda(arg_types[i])) {
             return "（ラムダの引数は数値文脈のため int と既定しました。別の型で使う場合は型注釈を付けてください）";
         }
@@ -1267,14 +1267,14 @@ void reject_void_value(Node* node, Type* t) {
 
 // 引数を全部検査し、型を最大 6 個まで記録する。引数の数を返す。
 // expected_list があれば、各引数の期待型として渡す（ラムダの型決定用）
-static int check_args_expected(Node* args, Type* arg_types[6], Type* expected_list[6]) {
+static int check_args_expected(Node* args, Type* arg_types[MAX_PARAMS], Type* expected_list[MAX_PARAMS]) {
     int nargs = 0;
     for (Node* arg = args; arg; arg = arg->next) {
-        expected_type = expected_list && nargs < 6 ? expected_list[nargs] : NULL;
+        expected_type = expected_list && nargs < MAX_PARAMS ? expected_list[nargs] : NULL;
         Type* at = check_node(arg);
         expected_type = NULL;
         reject_void_value(arg, at);
-        if (nargs < 6) {
+        if (nargs < MAX_PARAMS) {
             arg_types[nargs] = at;
         }
         nargs++;
@@ -1282,7 +1282,7 @@ static int check_args_expected(Node* args, Type* arg_types[6], Type* expected_li
     return nargs;
 }
 
-static int check_args(Node* args, Type* arg_types[6]) {
+static int check_args(Node* args, Type* arg_types[MAX_PARAMS]) {
     return check_args_expected(args, arg_types, NULL);
 }
 
@@ -1510,9 +1510,9 @@ static bool const_inf_value(Node* node, long* out, bool* err) {
 // その場で ND_WIDEN に包む。params は引数の型の並び
 // （args と位置が対応するもの。メソッドは self を除いた並び）、
 // arg_types は検査済みの型の並びで、包んだ引数は inf に更新する
-static void widen_args(Node* args, Type* params[], Type* arg_types[6], int nargs) {
+static void widen_args(Node* args, Type* params[], Type* arg_types[MAX_PARAMS], int nargs) {
     int i = 0;
-    for (Node* a = args; a && i < nargs && i < 6; a = a->next, i++) {
+    for (Node* a = args; a && i < nargs && i < MAX_PARAMS; a = a->next, i++) {
         Type* pt = params ? params[i] : NULL;
         if (pt && is_inf_type(pt) && arg_types[i] && arg_types[i]->kind == TY_INT) {
             widen_in_place(a);
@@ -1544,7 +1544,7 @@ static void check_callback_type(Node* loc, Type* pt, Type* at) {
             || pt->func_nparams != at->func_nparams) {
         return;
     }
-    for (int i = 0; i < pt->func_nparams && i < 6; i++) {
+    for (int i = 0; i < pt->func_nparams && i < MAX_PARAMS; i++) {
         Type* ep = pt->func_params[i];
         Type* ap = at->func_params[i];
         if (ep && ep->kind != TY_UNKNOWN && !type_has_var(ep)
@@ -2573,7 +2573,7 @@ static bool proj_init_trivial(Function* init, int nargs) {
         return false;
     }
     // 借用引数を持つ __init__ は対象外（codegen と同じ）
-    for (int i = 0; i < init->nparams && i < 6; i++) {
+    for (int i = 0; i < init->nparams && i < MAX_PARAMS; i++) {
         if (init->param_borrow[i] != BORROW_NONE) {
             return false;
         }
@@ -4036,7 +4036,7 @@ static Node* build_zero_expr(Node* node, Type* type, Type* path[], int path_len,
             Node head;
             head.next = NULL;
             Node* cur = &head;
-            for (int i = 1; i < init->nparams && i < 6; i++) {
+            for (int i = 1; i < init->nparams && i < MAX_PARAMS; i++) {
                 Type* pt = init->param_types[i];
                 if (!pt) {
                     return NULL;
@@ -4121,7 +4121,7 @@ static Class* constructed_class(Node* node) {
     return type->klass;
 }
 
-static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int nargs, Type* expected_ty) {
+static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAMS], int nargs, Type* expected_ty) {
     if (klass->type->kind != TY_CLASS) {
         error_node(node, "`%.*s`はクラスではありません", klass->len, klass->name);
     }
@@ -4290,7 +4290,7 @@ static bool check_funcref_unannotated_params(Node* node, Function* fn, Type* exp
     if (!expected || expected->kind != TY_FUNC || fn->nparams != expected->func_nparams) {
         return false;
     }
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         Type* et = expected->func_params[i];
         Type* fp = fn_param(fn, i);
         if (et && et->kind != TY_UNKNOWN && !type_has_var(et) && fp->kind == TY_UNKNOWN) {
@@ -4319,15 +4319,15 @@ static Type* funcref_type(Node* node, Function* fn) {
     // 書き換え借用引数は呼び出し規約が違う（スロットのアドレスを
     // 渡す）ため、借用を表せない関数型の値にはできない。
     // 読み取り専用だけなら規約は通常と同じなので許す
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         if (fn->param_borrow[i] == BORROW_RW) {
             error_node(node, "書き換え借用引数を持つ関数`%.*s`は関数値として使えません", fn->len, fn->name);
             break;
         }
     }
     Type* ret = checked_return_type(fn);
-    Type* params[6];
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    Type* params[MAX_PARAMS];
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         params[i] = fn_param(fn, i);
     }
     return func_type(params, fn->nparams, ret);
@@ -4692,7 +4692,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     }
     // ラムダは常に関数値として呼ばれ、呼び出し側は借用規約を知らない
     // ため、書き換え借用引数は付けられない
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         if (fn->param_borrow[i] == BORROW_RW) {
             error_node(node, "ラムダの引数に書き換え借用は付けられません");
             break;
@@ -4749,7 +4749,7 @@ static Type* check_lambda(Node* node, Type* expected) {
             }
             if (uinfo.saw_numeric && !uinfo.saw_disallowed) {
                 fn->param_types[i] = &ty_int;
-                fn->param_int_defaulted |= (unsigned char)(1u << i);
+                fn->param_int_defaulted |= (uint64_t)(1ULL << i);
             } else if (uinfo.saw_index_member_method) {
                 error_node(node, "ラムダの引数の型が分かりません（添字アクセス・フィールドアクセス・メソッド呼び出しがある引数は int と既定されません。型注釈を付けるか、関数型が期待される場所で使ってください）");
             } else {
@@ -4821,7 +4821,7 @@ static Type* check_lambda(Node* node, Type* expected) {
     current_captures = fn->captures;
     // 借用引数の実体化用の一時スロット
     fn->tc_temp_next = layout_next_frame_offset(fn->stack_size);
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         tc_assigned[i + 1] = true;
         if (fn->param_types[i]) {
             local_types[i + 1] = fn->param_types[i];
@@ -4832,7 +4832,7 @@ static Type* check_lambda(Node* node, Type* expected) {
         if (ret->kind == TY_UNKNOWN) {
             error_node(node, "値を返す再帰ローカル def には戻り値の型注釈が必要です（例: `-> int`）");
         }
-        Type* params[6];
+        Type* params[MAX_PARAMS];
         for (int i = 0; i < fn->nparams; i++) {
             params[i] = fn->param_types[i] ? fn->param_types[i] : &ty_unknown;
         }
@@ -4901,8 +4901,8 @@ static Type* check_lambda(Node* node, Type* expected) {
     snapshot_drop_candidates(fn);
     defer_funcref = saved_defer;
     fn->lambda_checked = true;
-    Type* params[6];
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    Type* params[MAX_PARAMS];
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         params[i] = fn->param_types[i] ? fn->param_types[i] : &ty_unknown;
     }
     fn->func_type = func_type(params, fn->nparams, fn->return_type ? fn->return_type : &ty_unknown);
@@ -4925,13 +4925,13 @@ static Type* check_lambda(Node* node, Type* expected) {
 // 値経由の呼び出し: 対象が関数型なら、個数と引数の型を照合する
 static Type* check_vcall(Node* node) {
     Type* lt = check_node(node->left_child);
-    Type* expected_list[6] = {};
+    Type* expected_list[MAX_PARAMS] = {};
     if (lt->kind == TY_FUNC) {
-        for (int i = 0; i < lt->func_nparams && i < 6; i++) {
+        for (int i = 0; i < lt->func_nparams && i < MAX_PARAMS; i++) {
             expected_list[i] = lt->func_params[i];
         }
     }
-    Type* arg_types[6];
+    Type* arg_types[MAX_PARAMS];
     // 関数値の呼び出しはシグネチャが1つに定まっているため、その引数に
     // 現れる関数参照は保留せず、その場の期待型で解決する
     bool saved_defer = defer_funcref;
@@ -4950,10 +4950,10 @@ static Type* check_vcall(Node* node) {
     if (nargs != lt->func_nparams) {
         error_node(node, "関数値の引数は%d個ですが、%d個が指定されています", lt->func_nparams, nargs);
     }
-    for (int i = 0; i < nargs && i < lt->func_nparams && i < 6; i++) {
+    for (int i = 0; i < nargs && i < lt->func_nparams && i < MAX_PARAMS; i++) {
         Type* pt = lt->func_params[i];
         if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-            if (lt->func_param_defaulted & (1u << i)) {
+            if (lt->func_param_defaulted & (1ULL << i)) {
                 error_node(node, "関数値の引数には`%s`が必要ですが、`%s`が指定されています（ラムダの引数は数値文脈のため int と既定しました。別の型で使う場合は型注釈を付けてください）", type_text(pt), type_text(arg_types[i]));
             } else {
                 error_node(node, "関数値の引数には`%s`が必要ですが、`%s`が指定されています%s", type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
@@ -4990,7 +4990,7 @@ static void fail_deferred_funcrefs(Node* node) {
 // と解決。勝者を返し、arg_types と *nargs_out を埋める。
 // 勝者が決まらなければ node の位置でエラーを出して NULL を返す
 static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, int len,
-                                         Type* arg_types[6], int* nargs_out) {
+                                         Type* arg_types[MAX_PARAMS], int* nargs_out) {
     int off = klass ? 1 : 0;
     // 固定長配列の安全について: 定義側の引数はパーサが6個までに制限
     // しているため、呼び出しの引数が7個以上なら arity_n は必ず0に
@@ -5015,7 +5015,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
     if (arity_n == 0) {
         // 引数は検査だけしておき（後続の診断のため）、個数の合う候補が
         // 無いことを、定義されている個数つきで伝える
-        Type* dummy[6];
+        Type* dummy[MAX_PARAMS];
         check_args_expected(node->args, dummy, NULL);
         char arities[256];
         arities[0] = '\0';
@@ -5043,8 +5043,8 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
         return NULL;
     }
     if (arity_n == 1) {
-        Type* expected_list[6] = {};
-        for (int i = 0; i < arity_fn->nparams - off && i < 6; i++) {
+        Type* expected_list[MAX_PARAMS] = {};
+        for (int i = 0; i < arity_fn->nparams - off && i < MAX_PARAMS; i++) {
             expected_list[i] = arity_fn->param_types[off + i];
         }
         check_args_expected(node->args, arg_types, expected_list);
@@ -5053,8 +5053,8 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
     // 複数候補: 全候補で厳密に一致する引数だけを期待型にして検査する。
     // 候補ごとに違う引数（ラムダ・関数参照）は期待型なしで検査し、
     // 関数参照の解決は保留する
-    Type* expected_list[6] = {};
-    for (int i = 0; i < nargs && i < 6; i++) {
+    Type* expected_list[MAX_PARAMS] = {};
+    for (int i = 0; i < nargs && i < MAX_PARAMS; i++) {
         Type* common = NULL;
         bool all_same = true;
         for (Function* fn = functions; fn; fn = fn->next) {
@@ -5104,7 +5104,7 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
             expected_type = fn_param(winner, off + i);
             Type* t = check_node(arg);
             expected_type = NULL;
-            if (i < 6) {
+            if (i < MAX_PARAMS) {
                 arg_types[i] = t;
             }
         }
@@ -6105,7 +6105,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     }
     // 同名の定義が複数ある場合はオーバーロード解決へ
     if (count_callables(NULL, node->name, node->len) >= 2) {
-        Type* arg_types[6];
+        Type* arg_types[MAX_PARAMS];
         int nargs = 0;
         Function* callee = resolve_overloaded_call(node, NULL, node->name, node->len, arg_types, &nargs);
         if (!callee) {
@@ -6115,7 +6115,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         // inf 型の引数への int の受け渡しは広げる
         widen_args(node->args, callee->param_types, arg_types, nargs);
         Node* arg_cur = node->args;
-        for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
+        for (int i = 0; i < nargs && i < callee->nparams && i < MAX_PARAMS; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
             Type* pt = callee->param_types[i];
             if (pt && arg_types[i]->kind != TY_UNKNOWN) {
                 if (!type_equals(pt, arg_types[i])) {
@@ -6159,9 +6159,9 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
     }
     // 引数の期待型を先に用意する（引数位置のラムダの型を決めるため）
-    Type* expected_list[6] = {};
+    Type* expected_list[MAX_PARAMS] = {};
     if (callee) {
-        for (int i = 0; i < callee->nparams && i < 6; i++) {
+        for (int i = 0; i < callee->nparams && i < MAX_PARAMS; i++) {
             expected_list[i] = callee->param_types[i];
         }
     } else if (builtin) {
@@ -6171,12 +6171,12 @@ static Type* check_funcall(Node* node, Type* expected) {
     } else if (klass) {
         Function* init = find_callable(klass, "__init__", 8);
         if (init) {
-            for (int i = 0; i + 1 < init->nparams && i < 6; i++) {
+            for (int i = 0; i + 1 < init->nparams && i < MAX_PARAMS; i++) {
                 expected_list[i] = init->param_types[i + 1];
             }
         }
     }
-    Type* arg_types[6];
+    Type* arg_types[MAX_PARAMS];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     // int(x) / inf(x) の明示変換。既存機構にプリミティブ
     // 型の変換が無いため、型検査で専用ノードへ書き換える最小の形で
@@ -6390,7 +6390,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         error_node(node, "関数`%.*s`の引数は%d個ですが、%d個が指定されています", node->len, node->name, callee->nparams, nargs);
     }
     Node* arg_cur = node->args;
-    for (int i = 0; i < nargs && i < callee->nparams && i < 6; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
+    for (int i = 0; i < nargs && i < callee->nparams && i < MAX_PARAMS; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
         Type* pt = callee->param_types[i];
         if (pt && arg_types[i]->kind != TY_UNKNOWN) {
             if (!type_equals(pt, arg_types[i])) {
@@ -6676,10 +6676,10 @@ static Type* check_append(Node* node, Type* obj) {
         Node* root = place_root(recv);
         error_node(node, "読み取り専用の引数`%.*s`は書き換えられません", root->len, root->name);
     }
-    Type* expected_list[6] = {};
+    Type* expected_list[MAX_PARAMS] = {};
     // [char] へ追加する値は int の文字コード
     expected_list[0] = elem_value_type(obj->elem);
-    Type* arg_types[6];
+    Type* arg_types[MAX_PARAMS];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     // inf 型の要素への int の追加は広げる
     if (nargs == 1 && obj->elem && is_inf_type(obj->elem) && arg_types[0]->kind == TY_INT) {
@@ -7077,7 +7077,7 @@ static Type* check_rangesum(Node* node, Type* obj) {
             || memcmp(node->name, "sum", 3) || !node->args) {
         return NULL;
     }
-    Type* arg_types[6];
+    Type* arg_types[MAX_PARAMS];
     int nargs = check_args(node->args, arg_types);
     if (nargs != 1) {
         error_node(node, "`sum`の引数は0個か範囲1個ですが、%d個が指定されています", nargs);
@@ -7288,8 +7288,8 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
         exp_ret = elem_value_type(outer_expected->elem);
     }
     Type* exp_fn = func_type(fparams, 1, exp_ret);
-    Type* expected_list[6] = { exp_fn };
-    Type* arg_types[6];
+    Type* expected_list[MAX_PARAMS] = { exp_fn };
+    Type* arg_types[MAX_PARAMS];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     if (nargs != 1) {
         error_node(node, "クラス`array`のメソッド`%.*s`の引数は1個ですが、%d個が指定されています",
@@ -7378,7 +7378,7 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
 // レシーバ検査済みのメソッド呼び出しの本体。obj はレシーバの型
 static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     if (node->len == 3 && !memcmp(node->name, "len", 3) && (obj->kind == TY_ARRAY || obj->kind == TY_UNKNOWN)) {
-        Type* arg_types[6];
+        Type* arg_types[MAX_PARAMS];
         int nargs = check_args(node->args, arg_types);
         if (nargs != 0) {
             error_node(node, "`len`の引数は0個ですが、%d個が指定されています", nargs);
@@ -7387,7 +7387,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         return &ty_int;
     }
     if (obj->kind == TY_UNKNOWN) {
-        Type* arg_types[6];
+        Type* arg_types[MAX_PARAMS];
         check_args(node->args, arg_types);
         // 型が分からないまま通すと、メソッドが解決できないノードが
         // codegen に渡ってコンパイラが落ちる。スライスの
@@ -7420,7 +7420,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         // inf 型の値で使えるメソッドは `__str__` だけ。
         // prelude の __inf_str への関数呼び出しへ書き換える
         if (node->len == 7 && !memcmp(node->name, "__str__", 7)) {
-            Type* arg_types[6];
+            Type* arg_types[MAX_PARAMS];
             int nargs = check_args(node->args, arg_types);
             if (nargs != 0) {
                 error_node(node, "`__str__`の引数は0個ですが、%d個が指定されています", nargs);
@@ -7444,7 +7444,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     }
     // 同名のメソッドが複数ある場合はオーバーロード解決へ
     if (count_callables(klass, node->name, node->len) >= 2) {
-        Type* arg_types[6];
+        Type* arg_types[MAX_PARAMS];
         int nargs = 0;
         Function* method = resolve_overloaded_call(node, klass, node->name, node->len, arg_types, &nargs);
         if (!method) {
@@ -7495,11 +7495,11 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     }
     node->func = method;
     node->klass = klass;
-    Type* expected_list[6] = {};
-    for (int i = 0; i + 1 < method->nparams && i < 6; i++) {
+    Type* expected_list[MAX_PARAMS] = {};
+    for (int i = 0; i + 1 < method->nparams && i < MAX_PARAMS; i++) {
         expected_list[i] = method->param_types[i + 1];
     }
-    Type* arg_types[6];
+    Type* arg_types[MAX_PARAMS];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
     // inf 型の引数への int の受け渡しは広げる
     widen_args(node->args, expected_list, arg_types, nargs);
@@ -11035,7 +11035,7 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
         }
         // 借用引数: 引数スロットは所有でないため候補に
         // しない（通常は引数はスコープ変数にならないが、念のため）
-        if (fn && slot >= 1 && slot - 1 < fn->nparams && slot - 1 < 6
+        if (fn && slot >= 1 && slot - 1 < fn->nparams && slot - 1 < MAX_PARAMS
                 && fn->param_borrow[slot - 1] != BORROW_NONE) {
             continue;
         }
@@ -11059,7 +11059,7 @@ static void snapshot_drop_candidates(Function* fn) {
     fn->drop_cands = NULL;
     // 引数: プロローグの束縛コピーで呼び出しが所有権を持つ。
     // メソッドの self（第0引数）は借用なので除く
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         if (fn->klass && i == 0) {
             continue;
         }
@@ -11088,7 +11088,7 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         // 借用引数: 引数スロットは所有でない
-        if (slot >= 1 && slot - 1 < fn->nparams && slot - 1 < 6
+        if (slot >= 1 && slot - 1 < fn->nparams && slot - 1 < MAX_PARAMS
                 && fn->param_borrow[slot - 1] != BORROW_NONE) {
             continue;
         }
@@ -11358,13 +11358,13 @@ static void check_function_body(Function* fn) {
     // 借用は配列型の引数だけ。構文上の注釈は parse で
     // 止めているが、ジェネリクス実体化で型引数がクラスに化ける
     // 場合があるため、ここでも実体化後の型で止める
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         if (fn->param_borrow[i] != BORROW_NONE && fn->param_types[i]
                 && fn->param_types[i]->kind == TY_CLASS && fn->name_tok) {
             error_at_token(fn->name_tok, "借用引数は配列型の引数にだけ付けられますが、関数`%.*s`の引数%dはクラス型です", fn->len, fn->name, i + 1);
         }
     }
-    for (int i = 0; i < fn->nparams && i < 6; i++) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         tc_assigned[i + 1] = true;
         if (fn->param_types[i]) {
             local_types[i + 1] = fn->param_types[i];

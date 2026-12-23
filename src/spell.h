@@ -110,7 +110,9 @@ typedef union {
 } Op;
 
 // ジェネリックなクラスの型パラメータ・型引数の上限
-#define MAX_TPARAMS 4
+#define MAX_TPARAMS 16
+// 関数・メソッドの引数配列の容量（System V AMD64 ABI で 7 個目以降はスタック渡し）
+#define MAX_PARAMS 32
 
 typedef enum {
     TY_UNKNOWN,
@@ -171,13 +173,13 @@ struct Type {
     char* name;
     int len;
     // TY_FUNC のときだけ使う: 引数の型と戻り値の型
-    Type* func_params[6];
+    Type* func_params[MAX_PARAMS];
     int func_nparams;
     Type* func_ret;
     // 数値文脈だけで int と既定した引数のビットマスク
     // （診断で「int と既定した」ことを案内するためだけに使い、
     // 型の同一性判定には含めない）
-    unsigned char func_param_defaulted;
+    uint64_t func_param_defaulted;
     // TY_TUPLE のときだけ使う: 要素型の並び（malloc した配列）と
     // 要素数。並びは不変として共有する
     Type** elems;
@@ -1029,9 +1031,9 @@ struct Function {
     // 借用引数: 引数ごとの借用の種別（BORROW_*）。
     // 型シグネチャには含めない（呼び出し側に印が無いため解決には
     // 使えない。ro / rw だけが違う定義は重複定義になる）
-    int param_borrow[6];
+    int param_borrow[MAX_PARAMS];
     // ASM のみ。証明済みの通常配列引数から入口コピーと所有を除く。
-    unsigned implicit_ro_params;
+    uint64_t implicit_ro_params;
     // 型検査が使う一時スロットの次のオフセット。
     // 本体検査の開始時に stack_size の次のスロットへ初期化され、借用引数の
     // 実体化などで使う。検査の後段（hoist）は stack_size の
@@ -1048,7 +1050,7 @@ struct Function {
     DropVar* drop_vars;
     // アドレス引数が関数の外へ逃げるか（エスケープ要約）。
     // 呼び出し側の汚染判定が使う。後段解析が固定点で求める
-    bool param_escape[6];
+    bool param_escape[MAX_PARAMS];
     // 戻り値の所有が呼び出し側へ移転するか（returns_owned
     // 要約）。全ての return 経路が、構築か returns_owned 呼び出し
     // 由来の値を、その値が関数内のどこでもエスケープ事象を受けずに
@@ -1062,8 +1064,8 @@ struct Function {
     // この関数のフレームにある所有フラグスロットの
     // オフセット一覧。プロローグで全て 0 に初期化する
     struct GenFlagSlot* gen_flags;
-    Token* param_tokens[6];
-    Type* param_types[6];
+    Token* param_tokens[MAX_PARAMS];
+    Type* param_types[MAX_PARAMS];
     Type* return_type;
     Class* klass;
     // ラムダのときだけ使う
@@ -1077,7 +1079,7 @@ struct Function {
     bool is_placeholder;
     // `=>` ラムダの印（LSP で `-> 戻り型` を旧矢印形本体と区別）
     // 数値文脈だけで int と既定した引数のビットマスク
-    unsigned char param_int_defaulted;
+    uint64_t param_int_defaulted;
     int env_offset;
     // ローカル def の自己参照用スロット（自己参照が無ければ 0）
     int local_def_self_offset;

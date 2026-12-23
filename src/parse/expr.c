@@ -2852,20 +2852,20 @@ static Type* parse_type_head(bool elem_head) {
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
         token = token->next;
         expect("(");
-        Type* params[6] = {};
+        Type* params[MAX_PARAMS] = {};
         int nparams = 0;
         if (!consume(")")) {
             do {
                 Type* pt = parse_type_head(false);
-                if (nparams < 6) {
+                if (nparams < MAX_PARAMS) {
                     params[nparams] = pt;
                 }
                 nparams++;
             } while (consume(","));
             expect(")");
         }
-        if (nparams > 6) {
-            error_at(token_start(token), token_end(token), "関数型の引数は6個までですが、%d個が指定されています", nparams);
+        if (nparams > MAX_PARAMS) {
+            error_at(token_start(token), token_end(token), "関数型の引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
         }
         expect("->");
         // 関数型の戻り値位置は戻り値位置そのもの

@@ -2346,7 +2346,7 @@ static int parse_borrow_marker() {
 }
 
 // 「(引数, ...)」の中身を読む。開き括弧は消費済み。引数の数を返す
-static int parse_params(Type* param_types[6], int param_borrow[6], Token** param_tokens) {
+static int parse_params(Type* param_types[MAX_PARAMS], int param_borrow[MAX_PARAMS], Token** param_tokens) {
     int nparams = 0;
     if (!consume(")")) {
         do {
@@ -2363,13 +2363,13 @@ static int parse_params(Type* param_types[6], int param_borrow[6], Token** param
                 }
             }
             register_lvar(ptok);
-            if (nparams < 6) {
+            if (nparams < MAX_PARAMS) {
                 param_borrow[nparams] = borrow;
                 if (param_tokens) param_tokens[nparams] = ptok;
             }
             if (consume(":")) {
                 Type* pt = parse_type();
-                if (nparams < 6) {
+                if (nparams < MAX_PARAMS) {
                     param_types[nparams] = pt;
                 }
                 // 借用は配列型の引数だけ。クラス型は
@@ -2404,12 +2404,12 @@ static Function* function(Class* klass) {
     if (!consume("(")) {
         expect("(");
     }
-    Type* param_types[6] = {};
-    int param_borrow[6] = {};
-    Token* param_tokens[6] = {};
+    Type* param_types[MAX_PARAMS] = {};
+    int param_borrow[MAX_PARAMS] = {};
+    Token* param_tokens[MAX_PARAMS] = {};
     int nparams = parse_params(param_types, param_borrow, param_tokens);
-    if (nparams > 6) {
-        error_at(token_start(tok), token_end(tok), "引数は6個までですが、%d個が指定されています", nparams);
+    if (nparams > MAX_PARAMS) {
+        error_at(token_start(tok), token_end(tok), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
     }
     Type* return_type = NULL;
     if (consume("->")) {
@@ -2542,11 +2542,11 @@ static Node* local_def(Token* kw) {
     LambdaFrame frame;
     lambda_frame_begin(&frame);
     expect("(");
-    Type* param_types[6] = {};
-    int param_borrow[6] = {};
+    Type* param_types[MAX_PARAMS] = {};
+    int param_borrow[MAX_PARAMS] = {};
     int nparams = parse_params(param_types, param_borrow, NULL);
-    if (nparams > 6) {
-        error_at(token_start(name), token_end(name), "引数は6個までですが、%d個が指定されています", nparams);
+    if (nparams > MAX_PARAMS) {
+        error_at(token_start(name), token_end(name), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
     }
     Type* return_type = consume("->") ? parse_return_type() : NULL;
     LVar* self = find_lvar(name) ? NULL : register_lvar(name);
@@ -2738,15 +2738,15 @@ Node* parse_fat_lambda(Token* kw) {
     LambdaFrame frame;
     lambda_frame_begin(&frame);
 
-    Type* param_types[6] = {};
-    int param_borrow[6] = {};
+    Type* param_types[MAX_PARAMS] = {};
+    int param_borrow[MAX_PARAMS] = {};
     int nparams = 0;
     Type* return_type = NULL;
 
     if (consume("(")) {
         nparams = parse_params(param_types, param_borrow, NULL);
-        if (nparams > 6) {
-            error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
+        if (nparams > MAX_PARAMS) {
+            error_at(token_start(kw), token_end(kw), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
         }
         if (consume("->")) {
             return_type = parse_return_type();

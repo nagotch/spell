@@ -77,7 +77,7 @@ static bool lvar_is_rw_param(Node* n) {
         return false;
     }
     int idx = layout_param_index(n->offset);
-    return idx >= 0 && idx < cg_current_fn->nparams && idx < 6
+    return idx >= 0 && idx < cg_current_fn->nparams && idx < MAX_PARAMS
         && cg_current_fn->param_borrow[idx] == BORROW_RW;
 }
 
@@ -2612,8 +2612,43 @@ static void gen_call_args(Node* args, int n, int offset, Function* callee) {
 // なら false を返し、従来どおり __init__ を呼ぶ（保守的な判定）
 // ponytail: 対象は引数とリテラルだけ。引数への単純な演算まで広げるなら
 // 評価用レジスタの割り当てが要るので、実測で必要になってから
+// offset + n > 6 のとき、System V AMD64 ABI に従い 7 個目以降の引数をスタックに積む。
+// 戻り値は呼び出し後に emit_add_rsp すべきバイト数（0 ならレジスタ渡しのみ）。
+static int gen_call_args_stack(Node* args, int n, int offset, Function* callee, bool self_on_stack) {
+    if (offset + n <= 6) {
+        gen_call_args(args, n, offset, callee);
+        return 0;
+    }
+    if (offset == 1 && !self_on_stack) {
+        emit_push("rdi");
+    }
+    for (Node* a = args; a; a = a->next) {
+        gen(a);
+    }
+    int reg_n = 6 - offset;
+    int stk_n = n - reg_n;
+    for (int i = 0; i < reg_n; i++) {
+        printf("mov %s, [rsp+%d]\n", arg_regs[offset + i], (n - 1 - i) * 8);
+    }
+    if (offset == 1) {
+        printf("mov rdi, [rsp+%d]\n", n * 8);
+    }
+    int pad = ((stack_depth + stk_n) % 2 != 0) ? 1 : 0;
+    int pushed_after = 0;
+    if (pad) {
+        emit_push_imm(0);
+        pushed_after++;
+    }
+    for (int i = n - 1; i >= reg_n; i--) {
+        printf("mov rax, [rsp+%d]\n", (n - 1 - i + pushed_after) * 8);
+        emit_push("rax");
+        pushed_after++;
+    }
+    return (n + offset + pushed_after) * 8;
+}
+
 static bool init_is_trivial(Function* init, int nargs) {
-    if (!init) {
+    if (!init || init->nparams > 6) {
         return false;
     }
     // 借用引数を持つ __init__はインライン化しない。
@@ -2741,8 +2776,28 @@ static void gen_construct(Node* node) {
     printf("mov rsi, %d\n", size);
     emit_call(label, NULL, 6, "calloc");
     printf("mov rdi, rax\n");
+    int extra = 0;
     if (staged) {
-        gen_call_args(node->args, args_cnt, 1, NULL);
+        extra = gen_call_args_stack(node->args, args_cnt, 1, NULL, false);
+    } else if (args_cnt + 1 > 6) {
+        // staged == false のときは引数が既に積まれているので、先頭5個をレジスタへ移しつつ再配置する
+        int reg_n = 5;
+        int stk_n = args_cnt - reg_n;
+        for (int i = 0; i < reg_n; i++) {
+            printf("mov %s, [rsp+%d]\n", arg_regs[1 + i], (args_cnt - 1 - i) * 8);
+        }
+        int pad = ((stack_depth + stk_n) % 2 != 0) ? 1 : 0;
+        int pushed_after = 0;
+        if (pad) {
+            emit_push_imm(0);
+            pushed_after++;
+        }
+        for (int i = args_cnt - 1; i >= reg_n; i--) {
+            printf("mov rax, [rsp+%d]\n", (args_cnt - 1 - i + pushed_after) * 8);
+            emit_push("rax");
+            pushed_after++;
+        }
+        extra = (args_cnt + pushed_after) * 8;
     } else {
         pop_args(args_cnt, 1);
     }
@@ -2750,10 +2805,22 @@ static void gen_construct(Node* node) {
         // calloc のゼロ埋めの上に __init__ の代入文をそのまま書き込む
         gen_construct_stores(node);
     }
-    emit_push("rdi");
-    if (node->func && !inlined) {
-        emit_call_location(node);
-        emit_call_func(new_label(), node->func);
+    if (extra > 0) {
+        if (node->func && !inlined) {
+            emit_call_location(node);
+            emit_call_func(new_label(), node->func);
+            printf("mov rdi, [rsp+%d]\n", extra - 8);
+            emit_add_rsp(extra);
+        } else {
+            emit_add_rsp(extra);
+        }
+        emit_push("rdi");
+    } else {
+        emit_push("rdi");
+        if (node->func && !inlined) {
+            emit_call_location(node);
+            emit_call_func(new_label(), node->func);
+        }
     }
 }
 
@@ -2821,17 +2888,20 @@ static int checked_funcall_arg_count(Node* node) {
     for (Node* a = node->args; a; a = a->next) {
         args_cnt++;
     }
-    if (args_cnt > 6) {
-        error_plain("関数に渡せる引数は6個までですが、%d個が指定されています", args_cnt);
+    if (args_cnt > MAX_PARAMS) {
+        error_plain("関数に渡せる引数は%d個までですが、%d個が指定されています", MAX_PARAMS, args_cnt);
     }
     return args_cnt;
 }
 
 // 解決済みの直接呼び出しを出し、戻りレジスタをそのまま残す。
 static void emit_direct_funcall(Node* node, int label, int args_cnt) {
-    gen_call_args(node->args, args_cnt, 0, node->func);
+    int extra = gen_call_args_stack(node->args, args_cnt, 0, node->func, false);
     emit_call_location(node);
     emit_call_func(label, node->func);
+    if (extra > 0) {
+        emit_add_rsp(extra);
+    }
 }
 
 static void emit_str_literal_ref(int id) {
@@ -2884,10 +2954,13 @@ static void gen_funcall(Node* node) {
     } else {
         // プログラム内の素の関数なら接頭辞つきラベルへ、そうでなければ
         // libc の外部シンボル（getchar 等）としてそのまま呼ぶ
-        gen_call_args(node->args, args_cnt, 0, NULL);
+        int extra = gen_call_args_stack(node->args, args_cnt, 0, NULL, false);
         emit_call_location(node);
         emit_call_mangled(label, NULL, node->len, node->name,
                           is_plain_func_name(node->len, node->name));
+        if (extra > 0) {
+            emit_add_rsp(extra);
+        }
         if (node->len == 7 && (!memcmp(node->name, "getchar", 7) || !memcmp(node->name, "putchar", 7))) {
             printf("movsxd rax, eax\n");
         }
@@ -2959,7 +3032,7 @@ static void gen_lambda(Node* node) {
             // 環境へ逃げることはない
             if (cg_current_fn && c->src_offset >= layout_param_offset(0)
                     && layout_param_index(c->src_offset) < cg_current_fn->nparams
-                    && layout_param_index(c->src_offset) < 6
+                    && layout_param_index(c->src_offset) < MAX_PARAMS
                     && cg_current_fn->param_borrow[layout_param_index(c->src_offset)] == BORROW_RW) {
                 printf("mov rcx, [rcx]\n");
             }
@@ -3071,7 +3144,7 @@ static void gen_vcall(Node* node) {
     }
     // 関数値経由で用意した引数と戻り値の規約をそのまま使う。
     int args_cnt = checked_funcall_arg_count(node);
-    gen_call_args(node->args, args_cnt, 0, NULL);
+    int extra = gen_call_args_stack(node->args, args_cnt, 0, NULL, false);
     emit_call_location(node);
     if (target) {
         if (!emit_vcall_int_expr(target, args_cnt)) {
@@ -3080,11 +3153,22 @@ static void gen_vcall(Node* node) {
             }
             emit_call_func(new_label(), target);
         }
+        if (extra > 0) {
+            emit_add_rsp(extra);
+        }
     } else {
-        emit_pop("rax");
-        printf("mov r11, [rax]\n");
-        printf("mov r10, [rax + 8]\n");
-        emit_call_reg(new_label());
+        if (extra > 0) {
+            printf("mov rax, [rsp+%d]\n", extra);
+            printf("mov r11, [rax]\n");
+            printf("mov r10, [rax + 8]\n");
+            emit_call_reg(new_label());
+            emit_add_rsp(extra + 8);
+        } else {
+            emit_pop("rax");
+            printf("mov r11, [rax]\n");
+            printf("mov r10, [rax + 8]\n");
+            emit_call_reg(new_label());
+        }
     }
     emit_receive_inline_tuple_return(node, cg_call_ret_type(node));
     emit_push("rax");
@@ -3297,20 +3381,28 @@ static void gen_mcall(Node* node) {
     for (Node* arg = node->args; arg; arg = arg->next) {
         args_cnt++;
     }
-    if (args_cnt > 5) {
-        error_plain("メソッドに渡せる引数は5個までですが、%d個が指定されています", args_cnt);
+    if (args_cnt + 1 > MAX_PARAMS) {
+        error_plain("メソッドに渡せる引数は%d個までですが、%d個が指定されています", MAX_PARAMS - 1, args_cnt);
     }
-    gen_call_args(node->args, args_cnt, 1, NULL);
-    emit_pop("rdi");
+    int extra = gen_call_args_stack(node->args, args_cnt, 1, NULL, true);
+    if (extra == 0) {
+        emit_pop("rdi");
+    }
     if (node->builtin == BUILTIN_INT_ARRAY_SLICE) {
         char* rt = builtin_rt_name(node->builtin);
         emit_call(new_label(), NULL, (int)strlen(rt), rt);
+        if (extra > 0) {
+            emit_add_rsp(extra);
+        }
         emit_push("rax");
         return;
     }
     Function* target = mcall_target(node);
     emit_call_location(node);
     emit_call_func(new_label(), target);
+    if (extra > 0) {
+        emit_add_rsp(extra);
+    }
     if (target != node->func && node->func->return_type->kind == TY_VOID) {
         // 末尾まで落ちた void ラッパーと同じ戻りレジスタの値。
         printf("mov rax, 0\n");
@@ -5888,7 +5980,12 @@ void codegen(Function* prog) {
             }
         }
         for (int i = 0; i < prog->nparams; i++) {
-            printf("mov [rbp-%d], %s\n", layout_param_offset(i), arg_regs[i]);
+            if (i < 6) {
+                printf("mov [rbp-%d], %s\n", layout_param_offset(i), arg_regs[i]);
+            } else {
+                printf("mov rax, [rbp+%d]\n", 16 + (i - 6) * 8);
+                printf("mov [rbp-%d], rax\n", layout_param_offset(i));
+            }
         }
         // 引数の束縛コピー: 配列型の引数は、呼び出し側と
         // 独立な複製をスロットへ戻してから本体に入る。メソッドの
@@ -5903,7 +6000,7 @@ void codegen(Function* prog) {
             // 借用引数: ro / rw はコピーせず借りる。
             // rw のスロットには呼び出し側のスロットのアドレスが
             // そのまま入っている
-            if (prog->param_borrow[i] != BORROW_NONE || (prog->implicit_ro_params & (1u << i))) {
+            if (prog->param_borrow[i] != BORROW_NONE || (prog->implicit_ro_params & (1ULL << i))) {
                 continue;
             }
             Type* pt = prog->param_types[i];

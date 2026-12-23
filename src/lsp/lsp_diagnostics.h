@@ -36,8 +36,8 @@ static inline void offset_to_pos(const char* text, long off, long* line, long* c
 typedef struct {
     Function* func;
     int count;
-    const char* names[6];
-    long lens[6];
+    const char* names[MAX_PARAMS];
+    long lens[MAX_PARAMS];
 } SemParams;
 
 // パース直後の AST を走査する。引数名には LSP の既存の定義走査を使う。
