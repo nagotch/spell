@@ -27,7 +27,7 @@ spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 
 調べ方（spell のリポジトリ内のパス）:
 
-- `src/prelude.sp` — 組み込み型・関数の実装。挙動の正本
+- `src/std/*.sp` — 組み込み型・関数の実装。挙動の正本（`src/prelude.sp` はこれらの import のみ）
 - `docs/lib/<名前>.html` — 型・関数ごとのリファレンス
 - `docs/reference.html` — 言語全体の仕様、`docs/sugar.html` — 糖衣の一覧
 - `docs/language-design.md` は設計メモ。書き方を検索するときは対象に含めない
@@ -37,14 +37,14 @@ spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 | Python の書き方 | spell では |
 |---|---|
 | `len(a)`, `sorted(a)`, `sum(a)` | `a.len`, `a.sorted()`, `a.sum()` |
-| `a.pop()`, `a.index(x)`, `a.reverse()` | 無い。pop は `Deque`、位置は `a.find_if(_ == x)`、逆順は `a.rev`（コピー） |
+| `a.pop()`, `a.index(x)`, `a.reverse()` | `a.pop()` は末尾を取り出す。`index` / `reverse` は無く、位置は `a.find_if(_ == x)`、逆順は `a.rev`（コピー） |
 | `str(x)`, `int(s)` | `f"{x}"`（または `x.__str__()`）, `s.to_int()` |
 | `ord(c)`, `chr(n)` | `c - "\0"`, `chr(n)` |
 | `//`（切り捨て） | `/` が床除算。`//` は有理数 `frac` を作る演算子 |
-| 浮動小数点数 `1.5`, `float` | 無い |
+| 浮動小数点数 `1.5`, `float` | `float`（64 ビット）がある |
 | `None` | 無い（`-1` や `INF` などで表す） |
 | `float("inf")` | `INF`（型は `inf`） |
-| `pass` | 無い。空のブロックは `{ }` |
+| `pass` | `:` 形の空のブロックに書ける。`{ }` でもよい |
 | `print()` | 引数が 1 個以上必要。空行は `print("")` |
 | `b = a` で配列を共有 | **ディープコピー**になる |
 | 関数内の代入はローカル | 同名のグローバルがあれば**グローバルを書き換える** |
@@ -90,7 +90,7 @@ Buzz
 
 - `for i in n:` は 0 から n-1（`range(n)` は書かない）。`a..b` は半開、`a..=b` は終端込み
 - `break` / `continue`、`for ... else` がある。`while` に `else` は無い。`break 2` で 2 段抜ける
-- `!`, `&&`, `||` と `not`, `and`, `or` は同じもの。`not` は強く結ぶので `not a == b` は `(!a) == b`
+- `!`, `&&`, `||` と `not`, `and`, `or` は同じもの。`!` は強く結ぶが `not` は Python と同じ優先順位（`not a == b` は `!(a == b)`）
 - 組み込みの型は `int`（64 ビット、あふれは巻き戻る）、`inf`、`bool`、`str`、`[T]`、タプル `(T, U)`
 - 予約語: `def class if elif else while for break continue return in in_str in_line yn fn and or not`。
   `T` / `F` は `true` / `false` の短縮形なので変数名にしない。`INF` もリテラル
@@ -272,7 +272,7 @@ Jello
 ## 辞書・集合
 
 `Dict` は defaultdict 式で、**構築に既定値ファクトリが必須**。
-`zero_int` `zero_bool` `zero_str` `zero_array` `zero_pos2` `zero_pos3`
+`zero_int` `zero_float` `zero_bool` `zero_str` `zero_array` `zero_pos2` `zero_pos3`
 `zero_mint99` `zero_mint17` `zero_frac`、またはラムダ。
 
 ```spell
@@ -318,7 +318,7 @@ a 1
 ```
 
 - **`d[k]` は読むだけでキーが増える**。有無だけ知りたいときは `k in d`
-- `Dict` と `Set` に削除は無い。反復は挿入順
+- 削除は `remove(k)`（`erase` も同じ。消せたら true）。反復は挿入順
 - キーは `int` `str` `bool` タプル 配列 `Pos2` と、`__hash__` / `__eq__` を持つクラス
 - 集合リテラルは無い（`{1, 2}` は座標 `Pos2`）
 
@@ -459,7 +459,7 @@ print(a[0], a[1], b[0])
 
 ## 関数とラムダ
 
-- 引数は **`self` を含めて 6 個まで**。多いときはクラスやタプルにまとめる
+- トップレベル関数の引数は 32 個まで。`__init__` は `self` を除いて **5 個まで**
 - 値を返す関数は全経路に `return` が必要。末尾の式は返り値にならない
 - 複数の値はタプルで返す: `return (lo, hi)`、受け取りは `lo, hi = f(a)`
 - 戻り値の型は推論されるが、再帰する関数には `-> int` などを書く
@@ -520,7 +520,7 @@ print(g, total(g[1]))
 - `ro` / `rw` は配列型の引数だけ。クラス（`Dict` `Set` `Deque` なども）は常に参照で、呼び先の変更が見える
 - フィールドの配列を `x = obj.a` と取り出して書き換えても `obj.a` は変わらない。`obj.a[i] = v` と書く
 
-### 辞書の値への添字代入は届かない
+### 辞書の値への添字の複合代入は届かない
 
 ```spell
 d: Dict<str, [int]> = Dict(zero_array)
@@ -529,20 +529,21 @@ d["k"][0] = 7
 print(d["k"])
 d["k"].append(2)
 print(d["k"])
-t = d["k"]
-t[0] = 7
-d["k"] = t
+d["k"][0] += 1
+print(d["k"])
+d["k"][0] = d["k"][0] + 1
 print(d["k"])
 ```
 
 ```text
-1
-1 2
+7
 7 2
+7 2
+8 2
 ```
 
-`d[k][j] = v` はコピーへの書き込みになる。`t = d[k]` で取り出し、直して `d[k] = t` と戻す
-（追加の `d[k] <- v` と `d[k].append(v)` は届く）。密な表なら辞書ではなく二次元配列にする。
+`d[k][j] = v`、`d[k] <- v`、`d[k].append(v)` は辞書へ届く。`d[k][j] += v` はコピーへの書き込みになって
+消えるので、`d[k][j] = d[k][j] + v` と書く。密な表なら辞書ではなく二次元配列にする。
 
 ### 参照型を `* n` で並べると同じ実体
 
