@@ -425,9 +425,10 @@ class str {
     # それ以外の文字コードはそのまま
     #[property]
     def upper(ro self) -> str {
-        out: [char] = [0; self.len];
+        n = self._chars.len;
+        out: [char] = [0; n];
         i = 0;
-        while i < self.len {
+        while i < n {
             c = self._chars[i];
             if 97 <= c <= 122 { c -= 32; }
             out[i] = c;
@@ -440,9 +441,10 @@ class str {
     # それ以外の文字コードはそのまま
     #[property]
     def lower(ro self) -> str {
-        out: [char] = [0; self.len];
+        n = self._chars.len;
+        out: [char] = [0; n];
         i = 0;
-        while i < self.len {
+        while i < n {
             c = self._chars[i];
             if c >= 65 && c <= 90 { c += 32; }
             out[i] = c;
