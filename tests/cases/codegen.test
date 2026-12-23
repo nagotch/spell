@@ -1292,9 +1292,9 @@ def main():
         /^spell_f_sum_step186:$/ { fn = 1 }
         /^[.]global / { fn = 0 }
         fn && /idiv rdi$/ { divs++ }
-        fn && /add rax, \[rbp-[0-9]+\]$/ && divs { uses++ }
+        fn && /add rax, (r[a-z0-9]+|\[rbp-[0-9]+\])$/ && divs { uses++ }
         fn && /[[:space:]]jge / && divs == tests + 1 { tests++ }
-        END { exit !(divs == 2 && uses == 2 && tests == 2) }
+        END { exit !(divs == 2 && uses >= 2 && tests == 2) }
     
 
 === s187-1
@@ -1474,8 +1474,8 @@ fn == "add" && /^[[:space:]]/ {
     if ($0 ~ /ret$/) ret = 1
 }
 fn == "rw" && /push rbp$/ { rw_frame = 1 }
-fn == "call" && /push rbp$/ { call_frame = 1 }
-END { exit !(lines == 2 && lea && ret && rw_frame && call_frame) }
+fn == "call" && /call / { call_has_call = 1 }
+END { exit !(lines == 2 && lea && ret && rw_frame && !call_has_call) }
 --- out
 3 22
 

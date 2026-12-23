@@ -714,6 +714,89 @@ static bool run_inlining(CompileContext* ctx, MirFunc* fn) {
     return changed;
 }
 
+static bool licm_hoist_invariants(MirFunc* fn) {
+    bool changed = false;
+    int nv = fn->next_vreg;
+    if (nv <= 0 || !fn->blocks) {
+        return false;
+    }
+
+    // Track defining block, instruction, and known non-zero constant status for each vreg
+    MirBlock** def_bb = calloc((size_t)nv, sizeof(MirBlock*));
+    MirInst** def_inst = calloc((size_t)nv, sizeof(MirInst*));
+    bool* is_nonzero_const = calloc((size_t)nv, sizeof(bool));
+    for (MirBlock* bb = fn->blocks; bb; bb = bb->next) {
+        for (MirInst* inst = bb->first; inst; inst = inst->next) {
+            if (inst->dst >= 0 && inst->dst < nv) {
+                def_bb[inst->dst] = bb;
+                def_inst[inst->dst] = inst;
+                if (inst->op == MIR_CONST && inst->as.imm != 0 && inst->as.imm != -1) {
+                    is_nonzero_const[inst->dst] = true;
+                }
+            }
+        }
+    }
+
+    // For each natural loop header `hdr` (with single external preheader `pre` and backedge `latch`):
+    for (MirBlock* hdr = fn->blocks; hdr; hdr = hdr->next) {
+        if (hdr->npreds != 2) continue;
+        MirBlock* pre = NULL;
+        MirBlock* latch = NULL;
+        for (int p = 0; p < 2; p++) {
+            if (hdr->preds[p]->id >= hdr->id) {
+                latch = hdr->preds[p];
+            } else {
+                pre = hdr->preds[p];
+            }
+        }
+        if (!pre || !latch || !pre->last || pre->last->op != MIR_BR) continue;
+        // Only hoist from blocks belonging strictly to the immediate loop body
+        for (MirBlock* bb = hdr->next; bb && bb->id <= latch->id; bb = bb->next) {
+            if (bb->npreds != 1 || bb->preds[0] != hdr) continue;
+            for (MirInst* inst = bb->first; inst; ) {
+                MirInst* next = inst->next;
+                if (inst->op == MIR_BINOP && inst->dst >= 0) {
+                    BinOp op = inst->as.binop.op;
+                    int lhs = inst->as.binop.lhs;
+                    int rhs = inst->as.binop.rhs;
+                    bool safe_div = (op != OP_DIV && op != OP_MOD) ||
+                                    (rhs >= 0 && rhs < nv && is_nonzero_const[rhs]);
+                    bool lhs_const = (lhs >= 0 && lhs < nv && def_inst[lhs] && def_inst[lhs]->op == MIR_CONST);
+                    bool rhs_const = (rhs >= 0 && rhs < nv && def_inst[rhs] && def_inst[rhs]->op == MIR_CONST);
+                    // Operands defined strictly before header (or pure constants) -> loop-invariant
+                    bool lhs_inv = lhs_const || (lhs >= 0 && lhs < nv && def_bb[lhs] && def_bb[lhs]->id < hdr->id);
+                    bool rhs_inv = rhs_const || (rhs >= 0 && rhs < nv && def_bb[rhs] && def_bb[rhs]->id < hdr->id);
+                    if (safe_div && lhs_inv && rhs_inv) {
+                        if (lhs_const && def_bb[lhs]->id >= hdr->id) {
+                            if (def_inst[lhs] == next) next = next->next;
+                            mir_remove_inst(def_inst[lhs]);
+                            mir_insert_before(pre->last, def_inst[lhs]);
+                            def_bb[lhs] = pre;
+                        }
+                        if (rhs_const && rhs != lhs && def_bb[rhs]->id >= hdr->id) {
+                            if (def_inst[rhs] == next) next = next->next;
+                            mir_remove_inst(def_inst[rhs]);
+                            mir_insert_before(pre->last, def_inst[rhs]);
+                            def_bb[rhs] = pre;
+                        }
+                        mir_remove_inst(inst);
+                        mir_insert_before(pre->last, inst);
+                        def_bb[inst->dst] = pre;
+                        fn->folded_ops++;
+                        changed = true;
+                    }
+                }
+                inst = next;
+            }
+        }
+    }
+
+    free(def_bb);
+    free(def_inst);
+    free(is_nonzero_const);
+    return changed;
+}
+
 void mir_optimize_program(MirProgram* prog) {
     if (!prog) {
         return;
@@ -728,6 +811,7 @@ void mir_optimize_program(MirProgram* prog) {
             c |= local_cse(fn);
             c |= dead_code_elim(fn);
             c |= cleanup_cfg(ctx, fn);
+            c |= licm_hoist_invariants(fn);
             if (!c) break;
         }
     }
@@ -749,6 +833,7 @@ void mir_optimize_program(MirProgram* prog) {
                 c |= local_cse(fn);
                 c |= dead_code_elim(fn);
                 c |= cleanup_cfg(ctx, fn);
+                c |= licm_hoist_invariants(fn);
                 if (!c) break;
             }
         }
