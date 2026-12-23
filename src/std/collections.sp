@@ -167,7 +167,6 @@ value class Dict<K, V> {
         a = (335903614 * 65536) * 65536 - 144211633;
         hk = key.__hash__();
         h = (hk ^ (hk >> 32)) *% m +% a;
-        done = 0;
         if self.cap > 0 {
             i = (h >> 32) & (self.cap - 1);
             s = 0;
@@ -336,17 +335,18 @@ value class Dict<K, V> {
     def insert_entry(self, key: K, h: int, v: V) {
         # 負荷率（tombstone 込み）が 2/3 を超えるなら再構築する
         if (self.used + 1) * 3 > self.cap * 2 { self.grow_table(); }
+        s = self.find_slot(key, h);
         if self.used == self.ks.len {
             self.ks.append(key);
-            self.vs.append(self.factory());
+            self.vs.append(v);
             self.hs.append(h);
             self.alive.append(true);
+        } else {
+            self.ks[self.used] = key;
+            self.vs[self.used] = v;
+            self.hs[self.used] = h;
+            self.alive[self.used] = true;
         }
-        s = self.find_slot(key, h);
-        self.ks[self.used] = key;
-        self.vs[self.used] = v;
-        self.hs[self.used] = h;
-        self.alive[self.used] = true;
         self.slots[-s - 1] = self.used + 1;
         self.used = self.used + 1;
         self.count = self.count + 1;
