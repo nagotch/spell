@@ -587,8 +587,7 @@ static void emit_rt_copy_atuple(Type* t, int id) {
     printf("mov rbx, rdi\n");
     printf("mov r12, [rdi-%d]\n", layout_word_bytes());
     if (es == layout_word_bytes()) {
-        printf("lea rdi, [r12+%d]\n", layout_array_header_bytes() / layout_word_bytes());
-        printf("imul rdi, %d\n", es);
+        printf("lea rdi, [r12*%d+%d]\n", es, layout_array_header_bytes());
     } else {
         printf("mov rdi, r12\n");
         printf("imul rdi, %d\n", es);
@@ -787,7 +786,6 @@ void asm_rt_prepare_free_inst_tuples(void) {
 static void emit_rt_arena_alloc(void) {
     int nz = cg_new_label();
     int slow = cg_new_label();
-    int got_size = cg_new_label();
     printf("__rt_spell_arena_alloc:\n");
     printf("add rdi, 15\n");
     printf("and rdi, -16\n");
@@ -808,9 +806,7 @@ static void emit_rt_arena_alloc(void) {
     printf("mov rbx, rdi\n");
     printf("mov r12, 65536\n");
     printf("cmp rbx, r12\n");
-    printf("jbe .L%d\n", got_size);
-    printf("mov r12, rbx\n");
-    printf(".L%d:\n", got_size);
+    printf("cmova r12, rbx\n");
     printf("mov rdi, 1\n");
     printf("mov rsi, r12\n");
     printf("call calloc\n");
