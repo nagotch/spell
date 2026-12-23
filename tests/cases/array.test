@@ -1706,3 +1706,135 @@ def main() { b: [inf] = [-INF, 7, INF]; print(b.max()); }
 --- out
 inf
 
+=== place-dict
+# 辞書の中の配列への複合代入・chmin・交換・rw 引数・for の書き戻し
+--- run
+def bump(rw a: [int]):
+    a[0] += 100
+    a <- 4
+d = Dict<str, [int]>(() => [0, 0, 0])
+d["a"][1] += 5
+d["a"][1]++
+print(chmax(d["a"][2], 9), chmin(d["a"][2], 7), d["a"])
+d["a"][0] <-> d["a"][1]
+print(d["a"])
+bump(d["a"])
+print(d["a"])
+for v in d["a"]: v += 1
+print(d["a"])
+for i, v in d["b"].enum: v = i * 10
+print(d["b"])
+e = Dict<int, int>(zero_int)
+e[1] = 5
+print(chmin(e[1], 3), chmin(e[1], 4), chmax(e[2], 4), e[1], e[2])
+n = Dict<int, [[int]]>(() => [[2, 1]])
+n[0][0].sort()
+n[0][0] <- 9
+bump(n[0][0])
+print(n[0])
+dd = Dict<int, Dict<int, [int]>>(() => Dict<int, [int]>(() => [0]))
+dd[1][2][0] += 3
+print(dd[1][2])
+--- out
+true true 0 6 7
+6 0 7
+106 0 7 4
+107 1 8 5
+0 10 20
+true false true 3 4
+101 2 9 4
+3
+
+=== place-evaluation-order
+# 右辺とキーを先に評価し、場所は最後に取る（右辺が同じ辞書を伸ばす）
+--- run
+g = Dict<int, [int]>(() => [1, 1])
+g[0][0] = 5
+for i in 1..200: g[0][1] += g[i][0]
+g[0][0] = g[1000][0] + 1
+print(g[0])
+--- out
+2 200
+
+=== place-user-class
+# `__at__` のあるクラスと `__setitem__` だけのクラスは同じ結果になる
+--- run
+class Box:
+    data: [[int]]
+    def __init__(self): self.data = [[3, 1, 2], [6, 5, 4]]
+    def __getitem__(self, i: int) -> [int]: return self.data[i]
+    def __at__(self, i: int) -> rw [int]: return self.data[i]
+class Cell:
+    data: [[int]]
+    def __init__(self): self.data = [[3, 1, 2], [6, 5, 4]]
+    def __getitem__(self, i: int) -> [int]: return self.data[i]
+    def __setitem__(self, i: int, v: [int]): self.data[i] = v
+def bump(rw a: [int]): a[0] += 100
+x = Box(); y = Cell()
+x[0][1] += 2; y[0][1] += 2
+x[0][0] <-> x[0][1]; y[0][0] <-> y[0][1]
+x[0][0], x[0][2] = 8, 9; y[0][0], y[0][2] = 8, 9
+x[1] <- 0; y[1] <- 0
+x[1].append(11); y[1].append(11)
+x[1].sort(); y[1].sort()
+bump(x[0]); bump(y[0])
+for v in x[1]: v += 1
+for v in y[1]: v += 1
+print(x[0], x[1])
+print(y[0], y[1])
+--- out
+108 3 9 1 5 6 7 12
+108 3 9 1 5 6 7 12
+
+=== place-deque
+--- run
+q = Deque(int)
+q <- 1
+q <- 2
+q[0] = 5
+q[1] += 10
+print(q[0], q[1])
+--- out
+5 12
+
+=== place-getitem-only
+--- error
+class G:
+    def __init__(self): pass
+    def __getitem__(self, i: int) -> [int]: return [1, 2]
+g = G()
+g[0][1] = 5
+--- message
+`G`型の要素は書き換えられません
+
+=== place-temporary
+--- error
+def f() -> [int]: return [1, 2]
+f()[0] = 5
+--- message
+一時値には書き込めません
+
+=== place-at-local
+--- error
+class V:
+    a: [int]
+    def __init__(self): self.a = [1]
+    def __at__(self, i: int) -> rw int:
+        x = [1]
+        return x[i]
+v = V()
+v[0] = 2
+--- message
+`__at__`は`self`の中の場所
+
+=== place-mutating-method-without-parens
+--- run
+def main() {
+    d = Dict<int,[int]>(() => [0])
+    d[1] = [4, 3]
+    d[1].sort
+    print(d[1][0], d[1][1])
+}
+--- out
+3 4
+

@@ -131,7 +131,7 @@
   <tr id="m-front"><td><code>front() -&gt; T</code></td><td>先頭を覗く（取り出さない）</td></tr>
   <tr id="m-back"><td><code>back() -&gt; T</code></td><td>末尾を覗く（取り出さない）</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>q.len</code> と書く）</td></tr>
-  <tr id="m-getitem"><td><code>q[i]</code></td><td>論理位置の読み取り（0 が先頭）。書き込み用の <code>__setitem__</code> は無い</td></tr>
+  <tr id="m-getitem"><td><code>q[i]</code></td><td>論理位置の読み取り（0 が先頭）。<code>__setitem__</code> は無く、<code>q[i] = v</code> などの書き込みは <code>__at__</code> を通る</td></tr>
   <tr id="m-to_array"><td><code>to_array() -&gt; [T]</code></td><td>先頭から末尾の順の通常配列のコピー</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>

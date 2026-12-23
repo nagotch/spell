@@ -715,6 +715,8 @@ struct Node {
     // 入れない（ブロックの値は最後の束縛の値のまま保つため、
     // codegen が本体の生成後に続けて生成する）
     Node* drop_frees;
+    // 書き込み先の書き換えで作った検査済みのノード。再検査しない
+    bool place_done;
     Type* type;
     Type* anno;
     // ND_RANGESUM の無効化形（val=3/4）だけが使う:
@@ -1115,6 +1117,8 @@ struct Function {
     bool tc_retry;
     // 実体化の起点となった呼び出し（診断の併記用）
     Token* instance_tok;
+    // `-> rw V` で宣言した `__at__`。`return 場所` はアドレスを返す
+    bool returns_place;
     // クラス本体の `if`の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;

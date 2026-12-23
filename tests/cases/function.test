@@ -950,7 +950,6 @@ touch(41)
 1 0 3 -1
 42
 
-
 === comprehension-discard-in-function
 # 関数内の内包表記で `_` を捨て変数にしても、フレームを壊さない
 --- run

@@ -1073,7 +1073,7 @@ static const char* cmp_dunder(BinOp op) {
 }
 
 static Node* prepare_boundary_arg(Node* arg, Type* param);
-static Type* checked_return_type(Function* fn);
+Type* checked_return_type(Function* fn);
 static Type* rewrite_to_mcall(Node* node, Type* lt, Type* rt, const char* name, int len, Function* method) {
     Class* klass = class_of(lt);
     if (method->nparams != 2) {
@@ -3478,6 +3478,56 @@ static Type* check_field_store(Node* target, const Field* field, Type* rhs) {
     return adopt_type(type, rhs);
 }
 
+static Type* check_assign(Node* node);
+
+// 呼び出し結果やリテラルの配列へ書いても消えるため、エラーにする
+static void reject_temporary_store(Node* target) {
+    Node* n = target;
+    while (n->kind == ND_INDEX && !(current_fn && current_fn->from_prelude)) {
+        n = n->left_child;
+        bool temporary = n->kind == ND_FUNCALL || n->kind == ND_VCALL || n->kind == ND_ARRAY
+            || n->kind == ND_NEWARRAY || (n->kind == ND_MCALL && !n->place_done);
+        if (temporary && n->type && (n->type->kind == TY_ARRAY || is_str_type(n->type))) {
+            error_node(target, "一時値には書き込めません（変数に入れてから書き換えてください）");
+            return;
+        }
+    }
+}
+
+static Type* check_lowered_assign(Node* node) {
+    Node* lhs = node->left_child;
+    Node* rhs = node->right_child;
+    bool opassign = rhs->kind == ND_BINOP && rhs->left_child == lhs;
+    Lowering lw;
+    place_init(&lw);
+    Node* target = place_lower(lhs, PLACE_STORE, &lw);
+    Node* probe = place_dup(target);
+    Type* expected = NULL;
+    if (probe->kind == ND_INDEX) {
+        Type* bt = check_node(probe->left_child);
+        expected = index_store_expected(bt);
+    } else {
+        expected = check_node(probe);
+    }
+    Node* store = create_node(ND_ASSIGN);
+    store->tok = node->tok;
+    store->anno = node->anno;
+    store->input_minus = node->input_minus;
+    store->left_child = target;
+    if (opassign) {
+        Node* operand = place_hoist(&lw, rhs->right_child, NULL, true);
+        Node* value = create_node(ND_BINOP);
+        *value = *rhs;
+        value->next = NULL;
+        value->left_child = place_dup(target);
+        value->right_child = operand;
+        store->right_child = value;
+    } else {
+        store->right_child = place_hoist(&lw, rhs, expected, true);
+    }
+    return place_finish(node, &lw, store);
+}
+
 static Type* check_assign(Node* node) {
     // 借用引数: 読み取り専用の引数を根に持つ場所への
     // 代入は、要素への代入・付け替えとも禁止する。右辺の検査より
@@ -3507,6 +3557,12 @@ static Type* check_assign(Node* node) {
     // 作り替わっているため、そちらの形もここで先に弾く
     if (node->left_child->kind == ND_TINDEX) {
         error_node(node->left_child, "タプルの要素は書き換えられません");
+    }
+    // クラスの添え字をまたぐ代入先は、右辺とキーを先に評価してから
+    // 場所を取る形へ下ろす
+    if ((node->left_child->kind == ND_INDEX || node->left_child->kind == ND_MEMBER)
+            && place_needs_lowering(node->left_child, PLACE_STORE)) {
+        return check_lowered_assign(node);
     }
     // 複合代入と ++/-- は脱糖で対象ノードが代入先と二項演算の被演算子に
     // 共有される（右辺の左の子と代入先が同一ノード）。対象が添え字・
@@ -3784,6 +3840,7 @@ static Type* check_assign(Node* node) {
             tc_read_fusion_suppress++;
             Type* elem = check_node(lhs);
             tc_read_fusion_suppress--;
+            reject_temporary_store(lhs);
             // inf 型の要素への int の代入は広げる
             if (is_inf_type(elem) && rhs->kind == TY_INT) {
                 node->right_child = widen_to_inf(node->right_child);
@@ -4304,7 +4361,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[6], int n
 }
 
 // 前方参照でも関数値と比較演算子で同じ戻り型を使う。
-static Type* checked_return_type(Function* fn) {
+Type* checked_return_type(Function* fn) {
     Type* ret = effective_return_type(fn);
     if (ret->kind == TY_UNKNOWN && !fn->tc_done) {
         check_function_body_nested(fn);
@@ -5881,6 +5938,25 @@ static Node* exchange_store(Node* place, Node* value, Token* tok, bool raw) {
 }
 
 static Type* check_exchange(Node* node) {
+    // クラスの添え字をまたぐ側は先に場所へ下ろす。末端がクラスの添え字
+    // そのものの場合は、下の読み書き（__getitem__ / __setitem__）が受ける
+    PlaceUse uses[2];
+    bool lower = false;
+    for (int i = 0; i < 2; i++) {
+        Node* side = i ? node->right_child : node->left_child;
+        uses[i] = PLACE_STORE;
+        lower = lower || (place_needs_lowering(side, PLACE_STORE) && place_borrow_kind(side) != BORROW_RO);
+    }
+    if (lower) {
+        Lowering lw;
+        place_init(&lw);
+        Node* swap = create_node(ND_EXCHANGE);
+        *swap = *node;
+        swap->next = NULL;
+        swap->left_child = place_lower(node->left_child, uses[0], &lw);
+        swap->right_child = place_lower(node->right_child, uses[1], &lw);
+        return place_finish(node, &lw, swap);
+    }
     Node* places[] = {node->left_child, node->right_child};
     Node* read[2];
     Node* prefix = NULL;
@@ -6022,6 +6098,18 @@ static Type* check_change_extreme(Node* node, bool minimum) {
         return bool_type();
     }
     target->next = NULL;
+    if (place_needs_lowering(target, PLACE_VIEW) && place_borrow_kind(target) != BORROW_RO) {
+        Lowering lw;
+        place_init(&lw);
+        Node* value = place_hoist(&lw, candidate, NULL, false);
+        Node* view = place_lower(target, PLACE_VIEW, &lw);
+        Node* call = create_node(ND_FUNCALL);
+        *call = *node;
+        call->next = NULL;
+        call->args = view;
+        view->next = value;
+        return place_finish(node, &lw, call);
+    }
     tc_read_fusion_suppress++;
     Type* type = check_node(target);
     tc_read_fusion_suppress--;
@@ -6099,7 +6187,83 @@ bool can_print_int_directly(Function* conversion) {
         && !find_callable(NULL, "putchar", 7) && !find_class("putchar", 7);
 }
 
+// rw 引数に渡すクラスの添え字と、配列を書き換えるメソッドの受け手を、
+// 引数の検査より前に場所へ下ろす。下ろしたら真
+static bool lower_call(Node* node, Type** result) {
+    Class* klass = NULL;
+    bool receiver = false;
+    if (node->kind == ND_MCALL) {
+        receiver = place_receiver_needs_lowering(node->left_child, node->name, node->len);
+        Type* obj = place_peek_type(node->left_child);
+        if (!obj || (obj->kind != TY_CLASS && obj->kind != TY_ARRAY)) {
+            return false;
+        }
+        klass = class_of(obj);
+    }
+    int off = klass ? 1 : 0;
+    int nargs = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        nargs++;
+    }
+    unsigned rw = 0;
+    for (Function* fn = functions; fn; fn = fn->next) {
+        if (fn->is_lambda || fn->klass != klass || fn->len != node->len
+                || memcmp(fn->name, node->name, node->len) || fn->nparams - off != nargs) {
+            continue;
+        }
+        for (int i = 0; i < nargs && i + off < 6; i++) {
+            if (fn->param_borrow[i + off] == BORROW_RW) {
+                rw |= 1u << i;
+            }
+        }
+    }
+    bool lower = receiver;
+    int i = 0;
+    for (Node* a = node->args; a; a = a->next, i++) {
+        if ((rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)
+                && place_borrow_kind(a) != BORROW_RO) {
+            lower = true;
+        }
+    }
+    if (!lower) {
+        return false;
+    }
+    Lowering lw;
+    place_init(&lw);
+    Node* call = create_node(node->kind);
+    *call = *node;
+    call->next = NULL;
+    Type* recv_type = receiver ? place_peek_type(node->left_child) : NULL;
+    Node** link = &call->args;
+    i = 0;
+    for (Node* a = node->args; a; i++) {
+        Node* next = a->next;
+        a->next = NULL;
+        if ((rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)) {
+            a = place_lower(a, PLACE_BORROW, &lw);
+        } else if (receiver && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF) {
+            // 引数を先に評価し、受け手の場所は最後に取る
+            Type* expected = node->len == 6 && !memcmp(node->name, "append", 6)
+                ? elem_value_type(recv_type->elem) : NULL;
+            a = place_hoist(&lw, a, expected, false);
+        }
+        *link = a;
+        link = &a->next;
+        a = next;
+    }
+    *link = NULL;
+    if (receiver) {
+        call->left_child = place_lower(node->left_child, PLACE_VIEW, &lw);
+    }
+    *result = place_finish(node, &lw, call);
+    return true;
+}
+
 static Type* check_funcall(Node* node, Type* expected) {
+    Type* lowered = NULL;
+    if (lower_call(node, &lowered)) {
+        return lowered;
+    }
     if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_STR) {
         check_node(node->args);
         return &ty_void;
@@ -6604,7 +6768,16 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     return &ty_unknown;
 }
 
+static Type* check_mcall(Node* node, Type* outer_expected);
 static Type* check_member(Node* node, Type* expected) {
+    // 括弧なしで配列を書き換える呼び出し（`x[k].sort`）は、括弧ありと
+    // 同じ経路で受け手を場所にする
+    if (node->left_child->kind == ND_INDEX
+            && place_mutates_array(node->left_child, node->name, node->len)) {
+        node->kind = ND_MCALL;
+        node->args = NULL;
+        return check_mcall(node, expected);
+    }
     return check_member_typed(node, check_node(node->left_child), expected);
 }
 
@@ -6703,7 +6876,8 @@ static Type* check_append(Node* node, Type* obj) {
     Node* recv = node->left_child;
     bool lvalue = recv->kind == ND_LVAR || recv->kind == ND_GVAR
         || recv->kind == ND_CAPVAR || recv->kind == ND_INDEX
-        || (recv->kind == ND_MEMBER && !recv->func);
+        || (recv->kind == ND_MEMBER && !recv->func)
+        || (recv->kind == ND_UNARY && recv->op.unop == OP_DEREF);
     if (!lvalue) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
@@ -6881,7 +7055,8 @@ static Type* check_arrow_append(Node* node, Node* a, Node* b, Type* lt) {
     }
     bool lvalue = a->kind == ND_LVAR || a->kind == ND_GVAR
         || a->kind == ND_CAPVAR || a->kind == ND_INDEX
-        || (a->kind == ND_MEMBER && !a->func);
+        || (a->kind == ND_MEMBER && !a->func)
+        || (a->kind == ND_UNARY && a->op.unop == OP_DEREF);
     if (!lvalue) {
         error_node(node, "`append`の対象は変数・フィールド・配列の要素でなければなりません");
     }
@@ -6941,6 +7116,17 @@ static Type* check_arrow(Node* node) {
         check_node(a);
         check_node(b);
         return &ty_unknown;
+    }
+    if (left_arrow && place_receiver_needs_lowering(a, "append", 6)) {
+        Lowering lw;
+        place_init(&lw);
+        Type* elem = elem_value_type(place_peek_type(a)->elem);
+        Node* arrow = create_node(node->kind);
+        *arrow = *node;
+        arrow->next = NULL;
+        arrow->right_child = place_hoist(&lw, b, elem, false);
+        arrow->left_child = place_lower(a, PLACE_VIEW, &lw);
+        return place_finish(node, &lw, arrow);
     }
     Type* lt = check_node(a);
     // 配列への `<-` は append の糖衣。push 側の dunder
@@ -7978,6 +8164,10 @@ static Type* check_tuple_mcall(Node* node, Type* tt) {
 }
 
 static Type* check_mcall(Node* node, Type* outer_expected) {
+    Type* lowered = NULL;
+    if (lower_call(node, &lowered)) {
+        return lowered;
+    }
     Type* obj = check_node(node->left_child);
     Node* recv = node->left_child;
     // タプルへのメソッド呼び出し
@@ -8947,6 +9137,66 @@ static Type* check_slice(Node* node, Type* expected) {
     return rt;
 }
 
+// `__at__` の return。self の中の場所だけを返せる
+static Type* check_place_return(Node* node) {
+    Node* place = node->left_child;
+    Node* root = place;
+    while (root && (root->kind == ND_INDEX || (root->kind == ND_MEMBER && !root->func))) {
+        root = root->left_child;
+    }
+    if (place == root || !root || root->kind != ND_LVAR || root->offset != layout_param_offset(0)) {
+        error_node(node, "`__at__`は`self`の中の場所（`self.field[i]`など）を返す必要があります");
+        return &ty_unknown;
+    }
+    if (place_needs_lowering(place, PLACE_VIEW)) {
+        Lowering lw;
+        place_init(&lw);
+        place = place_lower(place, PLACE_VIEW, &lw);
+        for (Node* s = lw.pre; s; s = s->next) {
+            check_node(s);
+        }
+        if (lw.post) {
+            error_node(node, "`__at__`が返す場所の途中には`__at__`が必要です");
+        }
+        if (lw.pre) {
+            Node* block = create_node(ND_BLOCK);
+            block->tok = node->tok;
+            block->body = lw.pre;
+            *lw.pre_tail = place;
+            node->left_child = block;
+        }
+    }
+    tc_read_fusion_suppress++;
+    Type* t = check_node(place);
+    tc_read_fusion_suppress--;
+    Type* want = current_return && current_return->kind == TY_ADDR ? current_return->elem : NULL;
+    if (want && !type_equals(want, t)) {
+        error_node(node, "`__at__`の戻り値は`%s`の場所ですが、`%s`が返されています", type_text(want), type_text(t));
+    }
+    if (tuple_inline_eligible(t) && place->kind == ND_MEMBER) {
+        error_node(node, "`__at__`はタプル型のフィールドを返せません");
+    }
+    Node* addr = create_node(ND_UNARY);
+    addr->op.unop = OP_ADDR;
+    addr->left_child = place;
+    addr->borrow_addr = true;
+    addr->transfer_kind = TRANSFER_BORROW;
+    addr->tok = node->tok;
+    addr->type = addr_type(t);
+    if (node->left_child->kind == ND_BLOCK && node->left_child != place) {
+        Node* block = node->left_child;
+        Node** tail = &block->body;
+        while (*tail != place) {
+            tail = &(*tail)->next;
+        }
+        *tail = addr;
+        block->type = addr->type;
+    } else {
+        node->left_child = addr;
+    }
+    return addr->type;
+}
+
 static Type* check_return(Node* node) {
     if (!node->left_child) {
         // 値なし return。戻り型が既に確定している関数で
@@ -8963,6 +9213,9 @@ static Type* check_return(Node* node) {
         return &ty_unknown;
     }
     current_valued_return = true;
+    if (current_fn && current_fn->returns_place) {
+        return check_place_return(node);
+    }
     // `-> void` の関数で値を返すのは宣言との矛盾
     if (current_return && current_return->kind == TY_VOID) {
         error_node(node, "関数`%.*s`の戻り値は`void`ですが、値が返されています", current_fn->len, current_fn->name);
@@ -10309,6 +10562,10 @@ static Type* check_conditional(Node* node, Type* expected) {
 Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
+    }
+    if (node->place_done) {
+        expected_type = NULL;
+        return node->type;
     }
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない

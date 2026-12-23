@@ -486,8 +486,15 @@ print(a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b)</pre>
   <strong>配列は値です</strong>。配列型の値は、代入・複数代入の最終束縛・関数の引数と戻り値・配列リテラルの要素・append の引数・添え字代入とフィールド代入の右辺・辞書への格納といった「束縛」のたびにディープコピーされます。
   そのため <code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わらず、使いまわし（エイリアス）を気にする必要はありません。
   対象は配列だけで、クラスインスタンス（<code>str</code> や <code>Dict</code> なども含む）は従来どおり参照として渡ります。メソッドのレシーバ <code>self</code> はコピーされません（<code>sort</code> や <code>append</code> が変数そのものを書き換えるため）。
-  型の分からない値は深さが決められないためコピーされません。
-  なお、辞書の値への連鎖代入 <code>d[k][j] = v</code> は読み出した複製への書き込みになり、辞書へは届きません（<code>tmp = d[k]</code> と取り出して書き戻してください）。
+</p>
+<p>
+  <strong>書き込み先の規則</strong>: 代入、複合代入、<code>++</code> / <code>--</code>、<code>chmin</code> / <code>chmax</code>、交換、<code>rw</code> 引数、<code>for</code> の書き戻し、
+  配列を書き換えるメソッド（<code>d[k].append(v)</code> / <code>d[k].sort</code> など）は、<code>d[k][j]</code> のようにクラスの添字をまたいでも元の容器へ届きます。
+  クラスが <code>__at__</code>（<code>def __at__(self, k) -&gt; rw V</code>、<code>self</code> の中の場所を返す）を持てばその場所へ直接書き、
+  <code>__setitem__</code> だけなら読み出して変更してから書き戻します。どちらも無ければコンパイルエラーです（代入先が <code>x[k]</code> そのものの場合は <code>__setitem__</code> を優先します）。
+  右辺と添字を先に1回ずつ評価し、書き込み先は最後に決めます。<code>Dict</code> と <code>Deque</code> は <code>__at__</code> を持ちます。
+  <code>rw</code> 引数にクラスの添字を渡した場合は、値を複製して渡し、呼び出しの後で書き戻します（呼び出し中に元の容器を読むと古い値が見えます）。
+  <code>f()[0] = v</code> のような一時値の配列への書き込みはコンパイルエラーです。
 </p>
 <p class="note">
   どこにも代入されていない名前を読むと、コンパイルエラーになります（グローバルの定義の判定は文の前後関係ではなく、プログラム全体での代入の有無で行います。
@@ -672,6 +679,12 @@ print(10)</pre>
   <code>print</code> のような型の要る操作には直接渡せません。使い回す関数には戻り値の注釈を付けるのが確実です。
   再帰も使えます。非 <code>void</code> の戻り値を宣言した関数（値あり <code>return</code> から非 <code>void</code> と推論される関数も含みます）は、
   全ての経路で値を返す必要があります。値を返さずに本体の末尾へ落ちる経路があるとコンパイルエラーになります。
+</p>
+<p>
+  型注釈の無い引数を持つ関数は、呼び出しの引数の型ごとに別々に型検査・コード生成されます（暗黙の型パラメータ）。
+  そのため1つの定義を <code>int</code> と <code>str</code> の両方に使えます。引数の型が決まらない呼び出しはコンパイルエラーで、
+  本体の型エラーには、どの呼び出しの型で検査したかが表示されます。一度も使われない関数の本体は型検査されません。
+  実体化は1関数につき64通りまでです。ラムダとローカル <code>def</code> はこの対象ではありません。
 </p>
 <p>
   値を返さない関数は <code>-&gt; void</code> と宣言できます。値なしの <code>return;</code>（糖衣 <code>&lt;-;</code>）はどこでも使え、
@@ -1393,7 +1406,7 @@ print(a[2])</pre>
   比較（<code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>）の直接の被演算子として書くと、どこかの段で範囲外なら比較全体が <code>false</code>（<code>!=</code> でも <code>false</code>）になり、全段範囲内なら要素同士の通常の比較になります。
   対象と各添え字はちょうど1回だけ評価され、範囲チェックは浅い段から順に短絡します。対象にできるのは配列と <code>str</code> だけで、<code>Dict</code> や <code>__getitem__</code> を持つクラスには使えません。
   代入先には使えず、連鎖比較の中でも使えません（どちらもコンパイルエラー）。
-  対象の型が分からない場合（未注釈の引数など）は、範囲チェックを組み立てられないためコンパイルエラーになります（型注釈で型を明示してください）。
+  対象の型が分からない場合は、範囲チェックを組み立てられないためコンパイルエラーになります（型注釈で型を明示してください）。
   添字に <code>Pos2</code> / <code>Pos3</code> を渡すこともでき、座標添字と同じ展開を安全化したものになります。要素が <code>str</code> の配列では末尾の文字列も1段と数え、安全形では文字列の長さも範囲チェックに含めます。文字列の段の要素は通常の <code>s[i]</code> と同じです（<code>__getitem__</code> の戻り型に従います）。
 </p>
 
@@ -1748,7 +1761,7 @@ a</pre>
   <tr><td><code>pop_back()</code> / <code>pop_front()</code></td><td>末尾 / 先頭を取り出して返す</td></tr>
   <tr><td><code>front()</code> / <code>back()</code></td><td>先頭 / 末尾を覗く</td></tr>
   <tr><td><code>len</code></td><td>要素数</td></tr>
-  <tr><td><code>q[i]</code>（<code>__getitem__</code>）</td><td>論理位置の読み取り（0 が先頭）。書き込み用の <code>__setitem__</code> は無い</td></tr>
+  <tr><td><code>q[i]</code>（<code>__getitem__</code>）</td><td>論理位置の読み取り（0 が先頭）。<code>__setitem__</code> は無く、<code>q[i] = v</code> などの書き込みは <code>__at__</code> を通る</td></tr>
   <tr><td><code>to_array()</code></td><td>先頭から末尾の順の通常配列のコピー</td></tr>
   <tr><td><code>__iter__</code></td><td>開始時点のスナップショットへの反復（先頭から末尾）</td></tr>
   <tr><td><code>__bool__</code></td><td>空でなければ真（条件での判定）</td></tr>
@@ -1864,6 +1877,7 @@ for d in DIR4 {
   <tr><td><code>__bool__() -&gt; bool</code></td><td>条件（<code>if</code> / <code>while</code> の条件、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code> の被演算子）</td><td>クラス・配列・文字列を条件に使うとその結果で判定する。無いクラスを条件に使うのはコンパイルエラー。<code>str</code>・配列・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」で実装されている</td></tr>
   <tr><td><code>__str__() -&gt; str</code></td><td><code>print</code>、文字列連結での自動変換</td><td>無ければ出力時にエラー（<code>Range</code> や <code>Dict</code> はこちら）</td></tr>
   <tr><td><code>__getitem__(i)</code> / <code>__setitem__(i, v)</code></td><td><code>a[i]</code> の読み書き、複合代入の対象</td><td>添字の型は任意（辞書のキーは任意の型）</td></tr>
+  <tr><td><code>__at__(i) -&gt; rw V</code></td><td><code>x[i][j] = v</code> などの書き込み先</td><td><code>self</code> の中の場所を返す。<code>-&gt; rw</code> を書けるのはこのメソッドだけ</td></tr>
   <tr><td><code>__iter__() -&gt; イテレータ</code></td><td><code>for x in obj</code></td><td>イテレータ側は <code>__has_next__() -&gt; bool</code> と <code>__next__()</code> を実装。任意で <code>__set_current__(v)</code>（ループ変数の書き戻し）</td></tr>
   <tr><td><code>__push_back__(v)</code> / <code>__push_front__(v)</code></td><td>矢印 <code>q &lt;- v</code> / <code>v -&gt; q</code></td><td>どちらか片方だけでもよい（使う側だけ解決される）</td></tr>
   <tr><td><code>__pop_back__()</code> / <code>__pop_front__()</code></td><td>矢印 <code>q -&gt; x</code> / <code>x &lt;- q</code></td><td>取り出した値を返す形</td></tr>

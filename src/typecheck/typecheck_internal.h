@@ -154,3 +154,33 @@ bool comp_fusion_disabled(void);
 Type* comp_fusion_try_len(Node* node, Node* block);
 Type* comp_fusion_try_mcall(Node* node, Node* block, Type* obj);
 Type* sum_zero_wrap(Node* node, Type* obj);
+
+// place.c（書き込み先の規則）
+typedef enum {
+    // 代入・複合代入の対象。末端の添え字は `__setitem__` が受ける
+    PLACE_STORE,
+    // chmin・交換・メソッドの受け手など、末端も場所にする
+    PLACE_VIEW,
+    // rw 引数。末端のクラス添え字は読み出して呼び出し後に書き戻す
+    // （呼び先が入れ物を再配置しても古いアドレスを持たせない）
+    PLACE_BORROW,
+} PlaceUse;
+
+typedef struct {
+    Node* pre;
+    Node** pre_tail;
+    Node* post;
+    DropVar* drops;
+} Lowering;
+
+bool place_needs_lowering(Node* target, PlaceUse use);
+void place_init(Lowering* lw);
+Node* place_lower(Node* target, PlaceUse use, Lowering* lw);
+Node* place_dup(Node* n);
+Node* place_hoist(Lowering* lw, Node* expr, Type* expected, bool own);
+Type* place_finish(Node* node, Lowering* lw, Node* body);
+Type* checked_return_type(Function* fn);
+bool place_receiver_needs_lowering(Node* recv, const char* name, int len);
+Type* place_peek_type(Node* n);
+bool place_mutates_array(Node* recv, const char* name, int len);
+bool place_value_like(Type* t);

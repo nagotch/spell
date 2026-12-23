@@ -791,3 +791,47 @@ def chmin(a: int, b: int) -> int { return a + b; } print(chmin(40, 2));
 --- out
 42
 
+=== untyped-param-value-semantics
+# 注釈なし引数でも配列は値で渡り、型ごとに実体化する
+--- run
+def touch(a):
+    a[0] = 99
+def f(a, b): return a + b
+def rep(s, n):
+    if n > 0: return rep(s, n - 1) + s
+    return ""
+def ev(n):
+    if n > 0: return od(n - 1)
+    return true
+def od(n):
+    if n > 0: return ev(n - 1)
+    return false
+x = [1, 2]
+touch(x)
+print(x)
+print(f(1, 2), f("x", "y"))
+print(rep("ab", 3))
+print(ev(10), od(7))
+g = f
+--- out
+1 2
+3 xy
+ababab
+true true
+
+=== untyped-param-undecided
+--- error
+def f(a):
+    return a
+print(f([]))
+--- message
+引数1の型が決まりません
+
+=== untyped-param-call-site-note
+--- error
+def f(a):
+    return a.zzz
+print(f(1))
+--- message
+3行目の呼び出し`f(int)`の型で検査中
+
