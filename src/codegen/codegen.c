@@ -5832,6 +5832,7 @@ static const char* leaf_param_reg(const Function* fn, const Node* node) {
 static bool emit_frameless_leaf(const Function* fn) {
     const Node* ret = fn->body;
     if (spell_debug_mode || fn->klass || fn->is_lambda
+            || fn->nparams > 6   // 7個目以降の引数はスタック渡し
             || (fn->len == 4 && !memcmp(fn->name, "main", 4))
             || (fn->len >= 8 && !memcmp(fn->name, "__spell_", 8))
             || !fn->return_type || fn->return_type->kind != TY_INT
