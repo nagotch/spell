@@ -2228,7 +2228,7 @@ static void bbox_scan_node(Node* n, BboxSlotScan* sc) {
                 int pi = i + ((n->kind == ND_MCALL || n->klass) ? 1 : 0);
                 bool copies_inline = tuple_inline_eligible(pt)
                     && (n->kind == ND_VCALL || !n->func
-                        || (pi >= 0 && pi < 6 && n->func->param_borrow[pi] == BORROW_NONE));
+                        || (pi >= 0 && pi < MAX_PARAMS && n->func->param_borrow[pi] == BORROW_NONE));
                 if (!(a->kind == ND_LVAR && copies_inline)) {
                     bbox_scan_node(a, sc);
                 }
@@ -2466,7 +2466,7 @@ void drop_analysis(Function* prog) {
             fn->gen_flags = g->next;
             free(g);
         }
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < MAX_PARAMS; i++) {
             fn->param_escape[i] = false;
         }
     }
@@ -2504,7 +2504,7 @@ void drop_analysis(Function* prog) {
         for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
             int i = layout_param_index(dv->offset);
             if (i >= 0 && i < fn->nparams && dv->offset == layout_param_offset(i)
-                    && (fn->implicit_ro_params & (1u << i))) {
+                    && (fn->implicit_ro_params & (1ULL << i))) {
                 continue;
             }
             if (iset_has(taints, dv->offset) || is_borrow_local(fn, dv->offset)) {

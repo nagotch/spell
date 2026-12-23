@@ -760,6 +760,11 @@ static Node* primary() {
         node = brace_literal(token);
     } else if (consume("(")) {
         node = paren_expr(token->prev);
+    } else if (token->kind == TK_FLOAT) {
+        node = create_node(ND_FLOAT);
+        node->fval = token->fval;
+        node->tok = token;
+        token = token->next;
     } else {
         Token* num_tok = token;
         long num = expect_number();
@@ -1449,6 +1454,9 @@ static bool type_name_known(Token* t) {
         return true;
     }
     if (t->len == 3 && !memcmp(t->str, "inf", 3)) {
+        return true;
+    }
+    if (t->len == 5 && !memcmp(t->str, "float", 5)) {
         return true;
     }
     if (find_class(t->str, t->len)) {
@@ -2852,20 +2860,20 @@ static Type* parse_type_head(bool elem_head) {
     if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
         token = token->next;
         expect("(");
-        Type* params[6] = {};
+        Type* params[MAX_PARAMS] = {};
         int nparams = 0;
         if (!consume(")")) {
             do {
                 Type* pt = parse_type_head(false);
-                if (nparams < 6) {
+                if (nparams < MAX_PARAMS) {
                     params[nparams] = pt;
                 }
                 nparams++;
             } while (consume(","));
             expect(")");
         }
-        if (nparams > 6) {
-            error_at(token_start(token), token_end(token), "関数型の引数は6個までですが、%d個が指定されています", nparams);
+        if (nparams > MAX_PARAMS) {
+            error_at(token_start(token), token_end(token), "関数型の引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
         }
         expect("->");
         // 関数型の戻り値位置は戻り値位置そのもの
@@ -2918,7 +2926,7 @@ static Type* parse_type_head(bool elem_head) {
     }
     int tparam = tparam_index(ident);
     if (tparam >= 0) {
-        if (parsing_klass->tparam_is_num[tparam]) {
+        if (!parsing_func && parsing_klass && parsing_klass->tparam_is_num[tparam]) {
             error_at(token_start(ident), token_end(ident), "数値の型パラメータ`%.*s`は型としては使えません", ident->len, ident->str);
         }
         return tparam_type(ident);
@@ -2944,10 +2952,12 @@ static Type* parse_type_head(bool elem_head) {
     char* type_name[] = {
         "int",
         "inf",
+        "float",
     };
     Type* types[] = {
         &ty_int,
         &ty_inf,
+        &ty_float,
     };
     for (int i = 0; i < sizeof(type_name) / sizeof(type_name[0]); i++) {
         int len = strlen(type_name[i]);

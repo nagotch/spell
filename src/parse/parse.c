@@ -425,8 +425,16 @@ Node* declare_input_var(Token* tok) {
     return target;
 }
 
-// 解析中のクラスの型パラメータなら、その番号を返す（なければ -1）
+extern Function* parsing_func;
+Function* parsing_func = NULL;
+
+// 解析中の関数またはクラスの型パラメータなら、その番号を返す（なければ -1）
 int tparam_index(Token* tok) {
+    for (int i = 0; parsing_func && i < parsing_func->tparam_count && i < MAX_TPARAMS; i++) {
+        if (parsing_func->tparam_lens[i] == tok->len && !memcmp(tok->str, parsing_func->tparams[i], tok->len)) {
+            return i;
+        }
+    }
     for (int i = 0; parsing_klass && i < parsing_klass->tparam_count && i < MAX_TPARAMS; i++) {
         if (parsing_klass->tparam_lens[i] == tok->len && !memcmp(tok->str, parsing_klass->tparams[i], tok->len)) {
             return i;
@@ -1140,6 +1148,144 @@ static int parse_exit_depth_opt(Token* kw) {
     return 1;
 }
 
+static int line_indent_of(Token* tok);
+static Class* register_class(char* name, int len);
+
+static bool is_enum_decl_start(Token* t) {
+    return t && t->kind == TK_IDENT && t->len == 4 && !memcmp(t->str, "enum", 4)
+        && t->next && t->next->kind == TK_IDENT;
+}
+
+static bool is_match_stmt_start(Token* t) {
+    return t && t->kind == TK_IDENT && t->len == 5 && !memcmp(t->str, "match", 5);
+}
+
+static bool is_case_tok(Token* t) {
+    return t && t->kind == TK_IDENT && t->len == 4 && !memcmp(t->str, "case", 4);
+}
+
+static Node* match_stmt(void) {
+    Token* kw = token;
+    token = token->next; // consume "match"
+    int match_indent = line_indent_of(kw);
+    bool saved_sup = suppress_anno;
+    suppress_anno = true;
+    Node* scrut = expr();
+    suppress_anno = saved_sup;
+    Token* colon = token;
+    expect(":");
+    int body_indent = token->kind != TK_EOF ? line_indent_of(token) : -1;
+    if (body_indent <= match_indent) {
+        error_at(token_start(colon), token_end(colon), "`match`の本体はインデントして`case`を書いてください");
+    }
+    Node* mnode = create_node(ND_MATCH);
+    mnode->tok = kw;
+    mnode->cond = scrut;
+    register_any();
+    mnode->offset = locals->offset;
+
+    Node arm_head = {};
+    Node* arm_cur = &arm_head;
+    while (token->kind != TK_EOF && is_case_tok(token) && line_indent_of(token) == body_indent) {
+        Token* case_tok = token;
+        token = token->next; // consume "case"
+        Token* vtok = consume_ident();
+        if (!vtok) {
+            error_at(token_start(token), token_end(token), "`case`の後にバリアント名または`_`が必要です");
+        }
+        Node* arm = create_node(ND_IF);
+        arm->tok = case_tok;
+        arm->name = vtok->str;
+        arm->len = vtok->len;
+
+        scope_begin();
+        Node bind_head = {};
+        Node* bind_cur = &bind_head;
+        int nbinds = 0;
+        if (consume("(")) {
+            if (!consume(")")) {
+                do {
+                    Token* btok = consume_ident();
+                    if (!btok) {
+                        error_at(token_start(token), token_end(token), "パターン束縛変数名が必要です");
+                    }
+                    LVar* lv = register_lvar(btok);
+                    Node* bvar = var_node(ND_LVAR, btok, lv->offset);
+                    bind_cur->next = bvar;
+                    bind_cur = bvar;
+                    nbinds++;
+                } while (consume(","));
+                expect(")");
+            }
+        }
+        arm->args = bind_head.next;
+        arm->array_len = nbinds;
+        if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ':') {
+            arm->then = suite_body(case_tok);
+        } else {
+            expect(":");
+            arm->then = NULL;
+        }
+        scope_end_collect();
+        arm_cur->next = arm;
+        arm_cur = arm;
+    }
+    mnode->body = arm_head.next;
+    return mnode;
+}
+
+static void parse_tparams(Class* klass);
+
+static void enum_decl(void) {
+    token = token->next; // consume "enum"
+    Token* tok = consume_ident();
+    if (!tok) {
+        error_at(token_start(token), token_end(token), "enum 名が必要です");
+    }
+    Class* klass = register_class(tok->str, tok->len);
+    if (klass->declared) {
+        error_at(token_start(tok), token_end(tok), "型`%.*s`は既に定義されています", tok->len, tok->str);
+    }
+    klass->declared = true;
+    klass->is_enum = true;
+    klass->decl_tok = tok;
+    if (consume("<")) {
+        parse_tparams(klass);
+    }
+    parsing_klass = klass;
+    expect(":");
+    consume("|");
+    EnumVariant head = {};
+    EnumVariant* cur = &head;
+    int tag = 0;
+    do {
+        Token* vtok = consume_ident();
+        if (!vtok) {
+            error_at(token_start(token), token_end(token), "enum バリアント名が必要です");
+        }
+        EnumVariant* v = calloc(1, sizeof(EnumVariant));
+        v->name = vtok->str;
+        v->len = vtok->len;
+        v->tag = tag++;
+        if (consume("(")) {
+            if (!consume(")")) {
+                do {
+                    if (v->npayload >= MAX_PARAMS) {
+                        error_at(token_start(vtok), token_end(vtok), "enum バリアントのフィールドは%d個までです", MAX_PARAMS);
+                    }
+                    v->payload_types[v->npayload++] = parse_type();
+                } while (consume(","));
+                expect(")");
+            }
+        }
+        cur->next = v;
+        cur = v;
+    } while (consume("|"));
+    klass->variants = head.next;
+    parsing_klass = NULL;
+    consume(";");
+}
+
 static Node* stmt() {
     Token* start = token;
     // 空文（余分な `;`）は読み飛ばす。1つ以上読み飛ばした直後が
@@ -1162,6 +1308,9 @@ static Node* stmt() {
         Token* kw = token;
         token = token->next;
         return local_def(kw);
+    }
+    if (is_match_stmt_start(token) && token->next && token->next->kind != TK_SYMBOL) {
+        return match_stmt();
     }
     if (memo_def_ahead()) {
         error_at(token_start(token), token_end(token),
@@ -2346,7 +2495,7 @@ static int parse_borrow_marker() {
 }
 
 // 「(引数, ...)」の中身を読む。開き括弧は消費済み。引数の数を返す
-static int parse_params(Type* param_types[6], int param_borrow[6], Token** param_tokens) {
+static int parse_params(Type* param_types[MAX_PARAMS], int param_borrow[MAX_PARAMS], Token** param_tokens) {
     int nparams = 0;
     if (!consume(")")) {
         do {
@@ -2363,13 +2512,13 @@ static int parse_params(Type* param_types[6], int param_borrow[6], Token** param
                 }
             }
             register_lvar(ptok);
-            if (nparams < 6) {
+            if (nparams < MAX_PARAMS) {
                 param_borrow[nparams] = borrow;
                 if (param_tokens) param_tokens[nparams] = ptok;
             }
             if (consume(":")) {
                 Type* pt = parse_type();
-                if (nparams < 6) {
+                if (nparams < MAX_PARAMS) {
                     param_types[nparams] = pt;
                 }
                 // 借用は配列型の引数だけ。クラス型は
@@ -2401,15 +2550,33 @@ static Function* function(Class* klass) {
     }
     char* name = tok->str;
     int len = tok->len;
+    Function temp_func = {};
+    Function* saved_parsing_func = parsing_func;
+    if (consume("<")) {
+        do {
+            Token* tp = consume_ident();
+            if (!tp) {
+                error_at(token_start(token), token_end(token), "型パラメータ名が必要です");
+            }
+            if (temp_func.tparam_count >= MAX_TPARAMS) {
+                error_at(token_start(tp), token_end(tp), "型パラメータは%d個までです", MAX_TPARAMS);
+            }
+            temp_func.tparams[temp_func.tparam_count] = tp->str;
+            temp_func.tparam_lens[temp_func.tparam_count] = tp->len;
+            temp_func.tparam_count++;
+        } while (consume(","));
+        expect(">");
+        parsing_func = &temp_func;
+    }
     if (!consume("(")) {
         expect("(");
     }
-    Type* param_types[6] = {};
-    int param_borrow[6] = {};
-    Token* param_tokens[6] = {};
+    Type* param_types[MAX_PARAMS] = {};
+    int param_borrow[MAX_PARAMS] = {};
+    Token* param_tokens[MAX_PARAMS] = {};
     int nparams = parse_params(param_types, param_borrow, param_tokens);
-    if (nparams > 6) {
-        error_at(token_start(tok), token_end(tok), "引数は6個までですが、%d個が指定されています", nparams);
+    if (nparams > MAX_PARAMS) {
+        error_at(token_start(tok), token_end(tok), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
     }
     Type* return_type = NULL;
     if (consume("->")) {
@@ -2424,7 +2591,13 @@ static Function* function(Class* klass) {
         expect("{");
         body = NULL;
     }
+    parsing_func = saved_parsing_func;
     Function* func = calloc(1, sizeof(Function));
+    func->tparam_count = temp_func.tparam_count;
+    for (int i = 0; i < temp_func.tparam_count; i++) {
+        func->tparams[i] = temp_func.tparams[i];
+        func->tparam_lens[i] = temp_func.tparam_lens[i];
+    }
     func->name = name;
     func->len = len;
     func->name_tok = tok;
@@ -2542,11 +2715,11 @@ static Node* local_def(Token* kw) {
     LambdaFrame frame;
     lambda_frame_begin(&frame);
     expect("(");
-    Type* param_types[6] = {};
-    int param_borrow[6] = {};
+    Type* param_types[MAX_PARAMS] = {};
+    int param_borrow[MAX_PARAMS] = {};
     int nparams = parse_params(param_types, param_borrow, NULL);
-    if (nparams > 6) {
-        error_at(token_start(name), token_end(name), "引数は6個までですが、%d個が指定されています", nparams);
+    if (nparams > MAX_PARAMS) {
+        error_at(token_start(name), token_end(name), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
     }
     Type* return_type = consume("->") ? parse_return_type() : NULL;
     LVar* self = find_lvar(name) ? NULL : register_lvar(name);
@@ -2738,15 +2911,15 @@ Node* parse_fat_lambda(Token* kw) {
     LambdaFrame frame;
     lambda_frame_begin(&frame);
 
-    Type* param_types[6] = {};
-    int param_borrow[6] = {};
+    Type* param_types[MAX_PARAMS] = {};
+    int param_borrow[MAX_PARAMS] = {};
     int nparams = 0;
     Type* return_type = NULL;
 
     if (consume("(")) {
         nparams = parse_params(param_types, param_borrow, NULL);
-        if (nparams > 6) {
-            error_at(token_start(kw), token_end(kw), "引数は6個までですが、%d個が指定されています", nparams);
+        if (nparams > MAX_PARAMS) {
+            error_at(token_start(kw), token_end(kw), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
         }
         if (consume("->")) {
             return_type = parse_return_type();
@@ -3220,7 +3393,17 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
     }
 }
 
+static bool is_value_class_start(Token* t) {
+    return t && t->kind == TK_IDENT && t->len == 5 && !memcmp(t->str, "value", 5)
+        && t->next && t->next->kind == TK_KEYWORD && t->next->keyword == KW_CLASS;
+}
+
 static void class_decl(Function** cur) {
+    bool is_value = false;
+    if (is_value_class_start(token)) {
+        is_value = true;
+        token = token->next;
+    }
     consume_keyword(KW_CLASS);
     Token* tok = consume_ident();
     if (!tok) {
@@ -3250,6 +3433,7 @@ static void class_decl(Function** cur) {
         error_at(token_start(tok), token_end(tok), "クラス`%.*s`は既に定義されています", tok->len, tok->str);
     }
     klass->declared = true;
+    klass->is_value = is_value;
     klass->decl_tok = tok;
     member_guard = NULL;
     if (consume("<")) {
@@ -3534,7 +3718,10 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     }
     if (alias_decl_at(token)) {
         alias_decl();
-    } else if (token->kind == TK_KEYWORD && token->keyword == KW_CLASS) {
+    } else if (is_enum_decl_start(token)) {
+        enum_decl();
+    } else if (is_value_class_start(token)
+            || (token->kind == TK_KEYWORD && token->keyword == KW_CLASS)) {
         parse_toplevel_def(cur, true);
     } else if (memo_def_ahead()
             || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)
@@ -3576,6 +3763,17 @@ Function* program() {
     tc_marker_tok = NULL;
     Token* head_t = token;
     for (Token* t = head_t; t->kind != TK_EOF; t = t->next) {
+        if (is_value_class_start(t) || is_enum_decl_start(t)) {
+            if (is_enum_decl_start(t)) {
+                Class* klass = register_class(t->next->str, t->next->len);
+                klass->is_enum = true;
+                if (token_is_symbol(t->next->next, "<")) {
+                    prescan_tparams(klass, t->next->next->next);
+                }
+                continue;
+            }
+            t = t->next;
+        }
         if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
             Class* klass = register_class(t->next->str, t->next->len);
             // 型パラメータも先に登録しておく。宣言より前の注釈（前方参照）でも
@@ -3613,6 +3811,9 @@ Function* program() {
         }
         if (class_indent >= 0) {
             continue;
+        }
+        if (is_value_class_start(t)) {
+            t = t->next;
         }
         if (t->kind == TK_KEYWORD && t->keyword == KW_CLASS && t->next->kind == TK_IDENT) {
             // ヘッダ（名前と型パラメータ）の直後が `{` なら波括弧形式、

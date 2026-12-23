@@ -56,6 +56,58 @@ static Token* tokenize_number_literal(char** endptr, Token* last_token_ptr) {
         }
         p++;
     }
+    if (*p == '.' && isdigit(p[1])) {
+        // 浮動小数点リテラル（`1.5`, `3.14_15`, `1.5e-3`）。`1..10` の範囲記法とは
+        // `.` の直後が数字かどうかで区別する。
+        p++;
+        while (isdigit(*p) || *p == '_') {
+            if (*p == '_') {
+                if (!isdigit(p[1])) {
+                    error_at(p - src, p - src + 1, "浮動小数点リテラルの`_`は数字と数字の間にだけ書けます");
+                }
+                p++;
+                continue;
+            }
+            p++;
+        }
+        if (*p == 'e' || *p == 'E') {
+            char* exp_mark = p;
+            p++;
+            if (*p == '+' || *p == '-') {
+                p++;
+            }
+            if (!isdigit(*p)) {
+                error_at(exp_mark - src, p - src, "浮動小数点リテラルの指数には数字が必要です");
+            }
+            while (isdigit(*p) || *p == '_') {
+                if (*p == '_') {
+                    if (!isdigit(p[1])) {
+                        error_at(p - src, p - src + 1, "浮動小数点リテラルの`_`は数字と数字の間にだけ書けます");
+                    }
+                    p++;
+                    continue;
+                }
+                p++;
+            }
+        }
+        int flen = (int)(p - first);
+        char* buf = malloc(flen + 1);
+        int bi = 0;
+        for (int i = 0; i < flen; i++) {
+            if (first[i] != '_') {
+                buf[bi++] = first[i];
+            }
+        }
+        buf[bi] = '\0';
+        double fval = strtod(buf, NULL);
+        free(buf);
+        last_token_ptr = new_token(TK_FLOAT, last_token_ptr);
+        last_token_ptr->fval = fval;
+        last_token_ptr->len = flen;
+        last_token_ptr->str = first;
+        *endptr = p;
+        return last_token_ptr;
+    }
     if ((*p == 'e' || *p == 'E') && (isdigit(p[1]) || p[1] == '_'
             || p[1] == '-' || p[1] == '+')) {
         char* exp_mark = p;
@@ -640,6 +692,9 @@ char* token_text(Token* tok) {
     switch (tok->kind) {
         case TK_NUM:
             snprintf(buf, sizeof(buf), "数値`%ld`", tok->val);
+            break;
+        case TK_FLOAT:
+            snprintf(buf, sizeof(buf), "浮動小数点数`%.*s`", tok->len, tok->str);
             break;
         case TK_EOF:
             return NULL;

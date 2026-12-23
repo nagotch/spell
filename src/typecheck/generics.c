@@ -151,7 +151,7 @@ static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]) {
     nf->lambda_checked = false;
     nf->param_int_defaulted = 0;
     nf->func_type = NULL;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < MAX_PARAMS; i++) {
         nf->param_types[i] = subst_type(fn->param_types[i], tmpl, targs);
     }
     nf->return_type = subst_type(fn->return_type, tmpl, targs);
@@ -350,6 +350,9 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
     inst->name = tmpl->name;
     inst->len = tmpl->len;
     inst->origin = tmpl;
+    inst->is_value = tmpl->is_value;
+    inst->is_enum = tmpl->is_enum;
+    inst->variants = tmpl->variants;
     inst->targ_count = targ_count;
     for (int i = 0; i < targ_count; i++) {
         inst->targs[i] = targs[i];
@@ -405,7 +408,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         *nf = *fn;
         nf->klass = inst;
         nf->next = NULL;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < MAX_PARAMS; i++) {
             nf->param_types[i] = subst_type(fn->param_types[i], tmpl, targs);
         }
         nf->param_types[0] = inst->type;
@@ -491,5 +494,86 @@ void unify_type(Type* pat, Type* arg, Class* tmpl, Type* gtargs[]) {
             }
         }
     }
+}
+
+typedef struct FuncInst FuncInst;
+struct FuncInst {
+    Function* tmpl;
+    Type* targs[MAX_TPARAMS];
+    int targ_count;
+    Function* inst;
+    FuncInst* next;
+};
+static FuncInst* func_inst_list = NULL;
+static int func_inst_counter = 0;
+
+Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count) {
+    for (FuncInst* fi = func_inst_list; fi; fi = fi->next) {
+        if (fi->tmpl != tmpl || fi->targ_count != targ_count) {
+            continue;
+        }
+        bool match = true;
+        for (int i = 0; i < targ_count; i++) {
+            if (!type_strict_equals(fi->targs[i], targs[i])) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return fi->inst;
+        }
+    }
+    Class dummy = {};
+    dummy.tparam_count = tmpl->tparam_count;
+    for (int i = 0; i < tmpl->tparam_count; i++) {
+        dummy.tparams[i] = tmpl->tparams[i];
+        dummy.tparam_lens[i] = tmpl->tparam_lens[i];
+    }
+    Function* nf = calloc(1, sizeof(Function));
+    *nf = *tmpl;
+    nf->next = NULL;
+    nf->fn_origin = tmpl;
+    nf->tparam_count = 0;
+    nf->fn_targ_count = targ_count;
+    for (int i = 0; i < targ_count; i++) {
+        nf->fn_targs[i] = targs[i];
+    }
+    nf->tc_done = false;
+    nf->tc_in_progress = false;
+    nf->tc_wanted = true;
+    nf->reachable = false;
+    nf->func_type = NULL;
+    nf->param_int_defaulted = 0;
+    char* name = malloc((size_t)tmpl->len + 32);
+    snprintf(name, (size_t)tmpl->len + 32, "%.*s$gf%d", tmpl->len, tmpl->name, func_inst_counter++);
+    nf->name = name;
+    nf->len = (int)strlen(name);
+    for (int i = 0; i < tmpl->nparams && i < MAX_PARAMS; i++) {
+        nf->param_types[i] = subst_type(tmpl->param_types[i], &dummy, targs);
+    }
+    nf->return_type = subst_type(tmpl->return_type, &dummy, targs);
+    memo_n = 0;
+    cap_map_n = 0;
+    cloned_lambdas = NULL;
+    nf->body = clone_stmts(tmpl->body, &dummy, targs);
+    // テンプレート自身の直後に繋ぐことで、typecheck の後続ループで確実に検査される
+    nf->next = tmpl->next;
+    tmpl->next = nf;
+    for (Function* lf = cloned_lambdas; lf; ) {
+        Function* next = lf->next;
+        lf->next = nf->next;
+        nf->next = lf;
+        lf = next;
+    }
+    FuncInst* fi = calloc(1, sizeof(FuncInst));
+    fi->tmpl = tmpl;
+    fi->targ_count = targ_count;
+    for (int i = 0; i < targ_count; i++) {
+        fi->targs[i] = targs[i];
+    }
+    fi->inst = nf;
+    fi->next = func_inst_list;
+    func_inst_list = fi;
+    return nf;
 }
 

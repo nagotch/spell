@@ -831,14 +831,14 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
         && named(f->name, f->len, "__init__");
     Estimate receiver = estimate(a, method || n->kind == ND_VCALL ? n->left_child : NULL);
     const Bound* cost = receiver.cost;
-    Size args[6] = {0};
+    Size args[MAX_PARAMS] = {0};
     unsigned receiver_epoch = a->mutation_epoch;
-    unsigned arg_epochs[6] = {0};
+    unsigned arg_epochs[MAX_PARAMS] = {0};
     int argc = 0;
     for (const Node* p = n->args; p; p = p->next) {
         Estimate arg = estimate(a, p);
         cost = combine(a, SUM, cost, arg.cost);
-        if (argc < 6) {
+        if (argc < MAX_PARAMS) {
             arg_epochs[argc] = a->mutation_epoch;
             args[argc++] = arg.size;
         }
@@ -865,7 +865,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
                 unknown(a, n, "タプル引数の受け渡し");
             }
             if (!f->param_types[i] || f->param_types[i]->kind != TY_ARRAY || f->param_borrow[i]) continue;
-            if (f->implicit_ro_params & (1u << i)) {
+            if (f->implicit_ro_params & (1ULL << i)) {
                 note(a, n, format(a, "引数%dの入口コピー省略（証明済み暗黙 ro）", i + 1));
             } else {
                 const Bound* copy = copy_cost(a, n, f->param_types[i], args[i - (int)has_receiver],
@@ -1529,7 +1529,7 @@ static void bind_parameters(Analysis* a, const Bound** entry) {
         store(a, &key, size);
         if (!t || (fn->klass && i == 0)) continue;
         if (t->kind == TY_ARRAY) {
-            if (fn->implicit_ro_params & (1u << i)) {
+            if (fn->implicit_ro_params & (1ULL << i)) {
                 note(a, &key, format(a, "%s: 入口コピー省略（証明済み暗黙 ro）", name));
             } else if (fn->param_borrow[i] != BORROW_NONE) {
                 note(a, &key, format(a, "%s: 入口コピーなし（明示 %s）", name,

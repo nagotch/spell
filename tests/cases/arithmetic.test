@@ -651,3 +651,46 @@ def main() { b = 0; print(1 /^ b); }
 def main() { a: [int] = []; print(a[1 % a.len]); }
 --- exit 136
 
+=== float-basic
+--- run
+def hypot2(x: float, y: float) -> float:
+    return x * x + y * y
+
+def main():
+    a = 1.5
+    b = 2.25
+    print(a + b)
+    print(b - a)
+    print(a * 2)
+    print(7.0 / 2)
+    print(7.0 / 2.0)
+    print(int(3.9))
+    print(float(4))
+    print(a < b)
+    print(a > b)
+    print(a == 1.5)
+    print(a != 1.5)
+    print(f"h2={hypot2(3.0, 4.0)}")
+    arr = [1.0, 2.5, 3.5]
+    print(arr[0] + arr[2])
+    c = -1.5
+    print(c + 2.0)
+    print(1.5e-2 * 100.0)
+    return 0
+--- out
+3.75
+0.75
+3
+3.5
+3.5
+3
+4
+true
+false
+true
+false
+h2=25
+4.5
+0.5
+1.5
+
