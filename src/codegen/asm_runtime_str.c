@@ -287,6 +287,114 @@ void asm_emit_rt_str_lower(void) {
     emit_rt_str_case(true);
 }
 
+// rdi = sep._chars ([char]), rsi = a ([str])。
+// 合計長を先に求め、結果の [char] を1回だけ確保してコピーする。
+void asm_emit_rt_str_join(void) {
+    Class* str_class = find_class("str", 3);
+    int word = layout_word_bytes();
+    int header = layout_array_header_bytes();
+    int chars_off = str_class->fields->offset;
+    int l_measure = cg_new_label();
+    int l_measure_done = cg_new_label();
+    int l_no_sep_total = cg_new_label();
+    int l_copy = cg_new_label();
+    int l_copy_elem = cg_new_label();
+    int l_sep_memcpy = cg_new_label();
+    int l_elem_memcpy = cg_new_label();
+    int l_copy_done = cg_new_label();
+    int saved_depth = cg_set_stack_depth(1); // 戻りアドレス
+    printf("__rt_spell_str_join:\n");
+    cg_emit_push("rbx");
+    cg_emit_push("r12");
+    cg_emit_push("r13");
+    cg_emit_push("r14");
+    cg_emit_push("r15");
+    printf("sub rsp, 32\n");
+    cg_set_stack_depth(10); // 戻りアドレス + 5 pushes + 32B -> 16B 整列済み
+    printf("mov rbx, rdi\n");                  // sep._chars
+    printf("mov r12, rsi\n");                  // a
+    printf("mov r13, [rsi-%d]\n", word);       // n = a.len
+    printf("mov r14, [rdi-%d]\n", word);       // sep_len = sep._chars.len
+    printf("xor r15d, r15d\n");                // total = 0
+    printf("xor ecx, ecx\n");                  // i = 0
+    printf(".L%d:\n", l_measure);
+    printf("cmp rcx, r13\n");
+    printf("jae .L%d\n", l_measure_done);
+    printf("mov rax, [r12+rcx*8]\n");
+    printf("mov rax, [rax+%d]\n", chars_off);
+    printf("add r15, [rax-%d]\n", word);
+    printf("inc rcx\n");
+    printf("jmp .L%d\n", l_measure);
+    printf(".L%d:\n", l_measure_done);
+    printf("cmp r13, 1\n");
+    printf("jbe .L%d\n", l_no_sep_total);
+    printf("lea rax, [r13-1]\n");
+    printf("imul rax, r14\n");
+    printf("add r15, rax\n");
+    printf(".L%d:\n", l_no_sep_total);
+    printf("lea rdi, [r15+%d]\n", header);
+    cg_emit_rt_call("malloc");
+    emit_array_header_init("rax", "r15", "r15");
+    printf("lea r15, [rax+%d]\n", header);
+    printf("mov [rsp], r15\n");                // out_data
+    printf("mov qword ptr [rsp+8], 0\n");      // i = 0
+    printf(".L%d:\n", l_copy);
+    printf("mov rcx, [rsp+8]\n");
+    printf("cmp rcx, r13\n");
+    printf("jae .L%d\n", l_copy_done);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", l_copy_elem);
+    printf("test r14, r14\n");
+    printf("jz .L%d\n", l_copy_elem);
+    printf("cmp r14, 1\n");
+    printf("jne .L%d\n", l_sep_memcpy);
+    printf("mov al, byte ptr [rbx]\n");
+    printf("mov [r15], al\n");
+    printf("inc r15\n");
+    printf("jmp .L%d\n", l_copy_elem);
+    printf(".L%d:\n", l_sep_memcpy);
+    printf("mov rdi, r15\n");
+    printf("mov rsi, rbx\n");
+    printf("mov rdx, r14\n");
+    cg_emit_rt_call("memcpy");
+    printf("add r15, r14\n");
+    printf(".L%d:\n", l_copy_elem);
+    printf("mov rcx, [rsp+8]\n");
+    printf("mov rax, [r12+rcx*8]\n");
+    printf("mov rsi, [rax+%d]\n", chars_off);
+    printf("mov rdx, [rsi-%d]\n", word);
+    printf("inc rcx\n");
+    printf("mov [rsp+8], rcx\n");
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", l_copy);
+    printf("cmp rdx, 32\n");
+    printf("ja .L%d\n", l_elem_memcpy);
+    printf("mov rdi, r15\n");
+    printf("mov rcx, rdx\n");
+    printf("rep movsb\n");
+    printf("mov r15, rdi\n");
+    printf("jmp .L%d\n", l_copy);
+    printf(".L%d:\n", l_elem_memcpy);
+    printf("mov [rsp+16], rdx\n");
+    printf("mov rdi, r15\n");
+    cg_emit_rt_call("memcpy");
+    printf("add r15, [rsp+16]\n");
+    printf("jmp .L%d\n", l_copy);
+    printf(".L%d:\n", l_copy_done);
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp]\n");
+    printf("mov [rax+%d], rcx\n", chars_off);
+    printf("add rsp, 32\n");
+    cg_emit_pop("r15");
+    cg_emit_pop("r14");
+    cg_emit_pop("r13");
+    cg_emit_pop("r12");
+    cg_emit_pop("rbx");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 // rdi = self (str), rsi = lo, rdx = hi。境界は 0 <= lo <= hi <= self.len。
 void asm_emit_rt_str_slice(void) {
     Class* str_class = find_class("str", 3);

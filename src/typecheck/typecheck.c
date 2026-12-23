@@ -7296,6 +7296,11 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_node(node->args);
         return find_class("str", 3)->type;
     }
+    if (node->builtin == BUILTIN_STR_JOIN) {
+        check_node(node->args);
+        check_node(node->args->next);
+        return find_class("str", 3)->type;
+    }
     // print の名前つき引数: 利用者定義の print（関数・
     // クラス）がある場合は、名前つき引数を代入式の位置引数へ戻し
     // て従来どおり解釈する（組み込み print のオプションとして
@@ -13118,9 +13123,43 @@ static void lower_prelude_str_case(Function* fn, const char* method,
     fn->body = ret;
 }
 
+static void lower_prelude_str_join(Function* fn) {
+    if (!fn->from_prelude || !fn->klass
+            || fn->klass != find_class("str", 3) || fn->nparams != 2
+            || fn->len != 4 || memcmp(fn->name, "join", 4) || !fn->body
+            || find_callable(NULL, "str", 3)) {
+        return;
+    }
+
+    Token* tok = fn->body->tok;
+    Node* self = create_node(ND_LVAR);
+    self->name = "self";
+    self->len = 4;
+    self->offset = layout_param_offset(0);
+    self->tok = tok;
+    Node* arr = create_node(ND_LVAR);
+    arr->name = "a";
+    arr->len = 1;
+    arr->offset = layout_param_offset(1);
+    arr->tok = tok;
+    Node* call = create_node(ND_FUNCALL);
+    call->name = "__rt_spell_str_join";
+    call->len = (int)strlen(call->name);
+    call->builtin = BUILTIN_STR_JOIN;
+    call->tok = tok;
+    Node* arg1 = str_chars_member(self, tok);
+    arg1->next = arr;
+    call->args = arg1;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = tok;
+    ret->left_child = call;
+    fn->body = ret;
+}
+
 static void check_function_body(Function* fn) {
     lower_prelude_str_case(fn, "upper", "__rt_spell_str_upper", BUILTIN_STR_UPPER);
     lower_prelude_str_case(fn, "lower", "__rt_spell_str_lower", BUILTIN_STR_LOWER);
+    lower_prelude_str_join(fn);
     lower_prelude_print_str(fn);
     lower_prelude_array_eq(fn);
     lower_prelude_int_array_count(fn);

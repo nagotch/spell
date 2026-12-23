@@ -432,7 +432,8 @@ bool gen_is_generation_expr(Node* e) {
     if (e->kind == ND_FUNCALL && e->klass) {
         return construction_is_generation(e);
     }
-    if (e->builtin == BUILTIN_STR_UPPER || e->builtin == BUILTIN_STR_LOWER) {
+    if (e->builtin == BUILTIN_STR_UPPER || e->builtin == BUILTIN_STR_LOWER
+            || e->builtin == BUILTIN_STR_JOIN) {
         return true;
     }
     if ((e->kind == ND_FUNCALL || e->kind == ND_MCALL) && e->func) {
