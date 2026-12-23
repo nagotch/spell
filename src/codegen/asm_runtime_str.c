@@ -492,24 +492,35 @@ void asm_emit_rt_str_to_int(void) {
 
 // rdi = self._chars ([char])。
 // h = 5381; for c in self._chars: h = h *% 1000000007 +% c
+// 2バイトずつ展開し、h * K^2 と c0 * K + c1 を並列に実行して imul 依存鎖を半減する。
 void asm_emit_rt_str_hash(void) {
     int word = layout_word_bytes();
     int l_loop = cg_new_label();
+    int l_tail = cg_new_label();
     int l_done = cg_new_label();
     printf("__rt_spell_str_hash:\n");
-    printf("mov rcx, [rdi-%d]\n", word);
     printf("mov eax, 5381\n");
-    printf("test rcx, rcx\n");
-    printf("jz .L%d\n", l_done);
-    printf("add rcx, rdi\n");
-    printf("mov edx, 1000000007\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("mov rdx, rcx\n");
+    printf("shr rdx, 1\n");
+    printf("jz .L%d\n", l_tail);
+    printf("mov r8, 1000000014000000049\n");
     printf(".L%d:\n", l_loop);
-    printf("imul rax, rdx\n");
-    printf("movzx r8d, byte ptr [rdi]\n");
-    printf("add rax, r8\n");
-    printf("inc rdi\n");
-    printf("cmp rdi, rcx\n");
-    printf("jne .L%d\n", l_loop);
+    printf("movzx r9d, byte ptr [rdi]\n");
+    printf("movzx r10d, byte ptr [rdi+1]\n");
+    printf("imul rax, r8\n");
+    printf("imul r9, r9, 1000000007\n");
+    printf("add r9, r10\n");
+    printf("add rax, r9\n");
+    printf("add rdi, 2\n");
+    printf("dec rdx\n");
+    printf("jnz .L%d\n", l_loop);
+    printf(".L%d:\n", l_tail);
+    printf("test cl, 1\n");
+    printf("jz .L%d\n", l_done);
+    printf("movzx r9d, byte ptr [rdi]\n");
+    printf("imul rax, rax, 1000000007\n");
+    printf("add rax, r9\n");
     printf(".L%d:\n", l_done);
     printf("ret\n");
 }

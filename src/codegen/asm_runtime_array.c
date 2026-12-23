@@ -455,22 +455,32 @@ void asm_emit_rt_int_array_lt(void) {
 }
 
 // rdi = self ([int])。5381 から h = h *% 1000000007 +% self[i] を計算して返す。
+// 2要素ずつ展開し、h * K^2 と a0 * K + a1 を並列に実行して imul 依存鎖を半減する。
 void asm_emit_rt_int_array_hash(void) {
     int word = layout_word_bytes();
     int loop = cg_new_label();
+    int tail = cg_new_label();
     int done = cg_new_label();
     printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_HASH));
     printf("mov eax, 5381\n");
     printf("mov rcx, [rdi-%d]\n", word);
-    printf("test rcx, rcx\n");
-    printf("jz .L%d\n", done);
-    printf("lea rcx, [rdi+rcx*%d]\n", word);
+    printf("mov rdx, rcx\n");
+    printf("shr rdx, 1\n");
+    printf("jz .L%d\n", tail);
+    printf("mov r8, 1000000014000000049\n");
     printf(".L%d:\n", loop);
+    printf("imul r9, [rdi], 1000000007\n");
+    printf("imul rax, r8\n");
+    printf("add r9, [rdi+%d]\n", word);
+    printf("add rax, r9\n");
+    printf("add rdi, %d\n", 2 * word);
+    printf("dec rdx\n");
+    printf("jnz .L%d\n", loop);
+    printf(".L%d:\n", tail);
+    printf("test cl, 1\n");
+    printf("jz .L%d\n", done);
     printf("imul rax, rax, 1000000007\n");
     printf("add rax, [rdi]\n");
-    printf("add rdi, %d\n", word);
-    printf("cmp rdi, rcx\n");
-    printf("jne .L%d\n", loop);
     printf(".L%d:\n", done);
     printf("ret\n");
 }
