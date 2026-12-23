@@ -2093,6 +2093,12 @@ static void gen_assign(Node* node) {
     emit_push("rdi");
 }
 
+static bool cg_is_plain_lvar_load(Node* n) {
+    return n->kind == ND_LVAR && !lvar_is_rw_param(n)
+        && !n->move_read && !n->gen_clear_off
+        && !(n->type && cg_tuple_eligible(n->type));
+}
+
 static bool cg_array_imm_elem(Node* tail, long* out) {
     if (!tail) return false;
     if (tail->kind == ND_NUM && fits_imm32(tail->val)) {
@@ -2148,6 +2154,31 @@ static void gen_array(Node* node) {
                 printf("mov dword ptr [rcx+%d], %ld\n", layout_array_elem_offset(i, es), imm);
             } else {
                 printf("mov qword ptr [rcx+%d], %ld\n", layout_array_elem_offset(i, es), imm);
+            }
+            tail = tail->next;
+            continue;
+        }
+        if (!elem_is_tuple && !elem_is_float && cg_is_plain_lvar_load(tail)) {
+            const char* sr = (es == 8) ? reg_name_for_offset(tail->offset) : NULL;
+            if (!rcx_valid) {
+                printf("mov rcx, [rsp]\n");
+                rcx_valid = true;
+            }
+            if (!sr) {
+                const char* r64 = reg_name_for_offset(tail->offset);
+                if (r64) {
+                    printf("mov rax, %s\n", r64);
+                } else {
+                    printf("mov rax, [rbp-%d]\n", tail->offset);
+                }
+                sr = "rax";
+            }
+            if (es == 1) {
+                printf("mov byte ptr [rcx+%d], al\n", layout_array_elem_offset(i, es));
+            } else if (es == 4) {
+                printf("mov dword ptr [rcx+%d], eax\n", layout_array_elem_offset(i, es));
+            } else {
+                printf("mov [rcx+%d], %s\n", layout_array_elem_offset(i, es), sr);
             }
             tail = tail->next;
             continue;
@@ -3877,6 +3908,19 @@ static void gen_rax_enum_make(Node* node) {
                 printf("mov qword ptr [rcx+%d], %ld\n", (1 + i) * layout_word_bytes(), imm);
                 continue;
             }
+            if (!is_float && cg_is_plain_lvar_load(a)) {
+                const char* sr = reg_name_for_offset(a->offset);
+                if (!rcx_valid) {
+                    printf("mov rcx, [rsp]\n");
+                    rcx_valid = true;
+                }
+                if (!sr) {
+                    printf("mov rax, [rbp-%d]\n", a->offset);
+                    sr = "rax";
+                }
+                printf("mov [rcx+%d], %s\n", (1 + i) * layout_word_bytes(), sr);
+                continue;
+            }
             gen_rax(a);
             printf("mov rcx, [rsp]\n");
             rcx_valid = true;
@@ -3925,6 +3969,19 @@ static void gen_tuple_components(Node* node, int base) {
                     rcx_valid = true;
                 }
                 printf("mov qword ptr [rcx + %d], %ld\n", slot, imm);
+                continue;
+            }
+            if (elem->kind != TY_FLOAT && cg_is_plain_lvar_load(e)) {
+                const char* sr = reg_name_for_offset(e->offset);
+                if (!rcx_valid) {
+                    printf("mov rcx, [rsp]\n");
+                    rcx_valid = true;
+                }
+                if (!sr) {
+                    printf("mov rax, [rbp-%d]\n", e->offset);
+                    sr = "rax";
+                }
+                printf("mov [rcx + %d], %s\n", slot, sr);
                 continue;
             }
             gen_rax(e);
