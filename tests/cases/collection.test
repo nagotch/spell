@@ -568,3 +568,40 @@ def main() {
 6
 4 2 4 4 6 6 -7 -1
 
+=== own-dict-set-remove
+--- run
+def main() {
+    d = Dict<str, int>(zero_int);
+    d["a"] = 1;
+    d["b"] = 2;
+    d["c"] = 3;
+    print(d.remove("b"), d.erase("x"), d.len, d.has("b"));
+    print(d.keys());
+    ks: [str] = [];
+    for k in d { ks.append(k); }
+    print(ks);
+    d["b"] = 20;
+    print(d["b"], d.len);
+    print(d.keys());
+    # 大量の追加・削除でコンパクト化と再挿入を確認
+    m = Dict<int, int>(zero_int);
+    for i in 100 { m[i] = i * 2; }
+    for i in 80 { m.remove(i); }
+    for i in 80 { m[i] = i * 3; }
+    print(m.len, m[10], m[90]);
+    # Set
+    s = Set([1, 2, 3, 4]);
+    print(s.remove(2), s.erase(9), s.len, 2 in s);
+    s.add(2);
+    print(2 in s, s.len);
+}
+--- out
+true false 2 false
+a c
+a c
+20 3
+a c b
+100 30 180
+true false 3 false
+true 4
+

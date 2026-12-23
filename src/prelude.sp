@@ -1349,15 +1349,19 @@ def __dict_next_cap(cap: int) -> int {
 # ファクトリの中で同じ辞書を触ってはいけない（キーを入れた場合だけ、
 # 入れた側の値が返るよう __getitem__ が引き直す）。
 # 内部はオープンアドレス法のハッシュテーブルで、キーと値は挿入順の
-# 並行配列に持ち、テーブルはエントリ番号を引く。削除はないので
-# tombstone は持たない。イテレーションは開始時点のキー並びを見る。
+# 並行配列に持ち、テーブルはエントリ番号を引く。削除は tombstone (-1)
+# で記録し、再ハッシュ時に生存要素だけ詰めて挿入順を保つ。
+# イテレーションは開始時点のキー並びを見る。
 class Dict<K, V> {
     private factory: fn() -> V;
     private ks: [K];
     private vs: [V];
     private hs: [int];
+    private alive: [bool];
     private slots: [int];
     private count: int;
+    private used: int;
+    private tomb: int;
     private cap: int;
 
     def __init__(self, factory: fn() -> V) {
@@ -1365,8 +1369,11 @@ class Dict<K, V> {
         self.ks = [];
         self.vs = [];
         self.hs = [];
+        self.alive = [];
         self.slots = [];
         self.count = 0;
+        self.used = 0;
+        self.tomb = 0;
         self.cap = 0;
     }
 
@@ -1392,8 +1399,10 @@ class Dict<K, V> {
         while true {
             sv = self.slots[i];
             if sv == 0 { s = -i - 1; break; }
-            e = sv - 1;
-            if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+            if sv > 0 {
+                e = sv - 1;
+                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+            }
             i += 1;
             if i == self.cap { i = 0; }
         }
@@ -1406,12 +1415,38 @@ class Dict<K, V> {
         return self.has(key);
     }
 
+    def remove(self, key: K) -> bool {
+        if self.cap == 0 { return false; }
+        h = self.mixed_hash(key);
+        s = self.find_slot(key, h);
+        if s < 0 { return false; }
+        e = self.slots[s] - 1;
+        self.slots[s] = -1;
+        self.alive[e] = false;
+        self.count -= 1;
+        self.tomb += 1;
+        return true;
+    }
+
+    def erase(self, key: K) -> bool {
+        return self.remove(key);
+    }
+
     def keys(self) -> [K] {
         if self.count == 0 { return []; }
-        r = [self.ks[0]; self.count];
+        if self.tomb == 0 {
+            r = [self.ks[0]; self.count];
+            i = 0;
+            while i < self.count {
+                r[i] = self.ks[i];
+                i += 1;
+            }
+            return r;
+        }
+        r: [K] = [];
         i = 0;
-        while i < self.count {
-            r[i] = self.ks[i];
+        while i < self.used {
+            if self.alive[i] { r.append(self.ks[i]); }
             i += 1;
         }
         return r;
@@ -1430,8 +1465,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1445,8 +1482,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1470,8 +1509,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1503,8 +1544,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1517,15 +1560,17 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { s = -i - 1; break; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { s = i; break; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
             if s >= 0 { return self.slots[s] - 1; }
         }
         self.insert_entry(key, h, v);
-        return self.count - 1;
+        return self.used - 1;
     }
 
     # 一時キーの射影探査。添え字のキーがその場で作られる
@@ -1545,8 +1590,10 @@ class Dict<K, V> {
             while true {
                 sv = self.slots[i];
                 if sv == 0 { return -1; }
-                e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { return e; }
+                if sv > 0 {
+                    e = sv - 1;
+                    if self.hs[e] == h && self.ks[e] == key { return e; }
+                }
                 i += 1;
                 if i == self.cap { i = 0; }
             }
@@ -1555,8 +1602,7 @@ class Dict<K, V> {
     }
 
     # __probe_update__ が返した要素番号の値の読み書き。
-    # 要素は挿入位置が動かない（追加のみ）ため、番号は Dict が
-    # 成長しても同じ要素を指し続ける
+    # 1つの更新操作の最中に削除は走らないため、番号は有効なまま
     def __entry__(self, e: int) -> V {
         return self.vs[e];
     }
@@ -1566,7 +1612,11 @@ class Dict<K, V> {
     }
 
     def __iter__(self) -> DictIter<K> {
-        return DictIter(self.ks, self.count);
+        if self.tomb == 0 {
+            return DictIter(self.ks, self.count);
+        }
+        live_ks = self.keys();
+        return DictIter(live_ks, live_ks.len);
     }
 
     def mixed_hash(self, key: K) -> int {
@@ -1588,46 +1638,63 @@ class Dict<K, V> {
         # 戻り値: キーがあればそのスロット位置、なければ -(挿入位置) - 1。
         # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
-        # （insert_entry は引き続きこちらを使う）
+        # （insert_entry / remove は引き続きこちらを使う）
         i = (h >> 32) & (self.cap - 1);
         while true {
             s = self.slots[i];
             if s == 0 { return -i - 1; }
-            e = s - 1;
-            if self.hs[e] == h && self.ks[e] == key { return i; }
+            if s > 0 {
+                e = s - 1;
+                if self.hs[e] == h && self.ks[e] == key { return i; }
+            }
             i += 1;
             if i == self.cap { i = 0; }
         }
     }
 
     def insert_entry(self, key: K, h: int, v: V) {
-        # 負荷率が 2/3 を超えるなら先にテーブルを広げる
-        if (self.count + 1) * 3 > self.cap * 2 { self.grow_table(); }
-        # エントリ配列の容量が一杯なら、今の cap まで広げる。埋め草は
-        # 挿入するキー・値・ハッシュ自身で、count の範囲外は読まれない
-        if self.count == self.ks.len {
-            # 新しい配列へ移し替えてフィールドへ代入すると、
-            # 束縛のコピーで全体がもう一度複製されてしまう。代わり
-            # にフィールドの配列を append で直接伸ばす（既存の要素は
-            # そのまま残る）。この呼び出しで増えるエントリは1つなの
-            # で、埋め草も1つずつで足りる。埋め草はキーはキー自身、
-            # 値はファクトリの既定値（直後に本物の値で上書きされる
-            # ので、v を append すると無駄な複製になる）、ハッシュは
-            # ハッシュ自身で、count の範囲外は読まれない
+        # 負荷率（tombstone 込み）が 2/3 を超えるなら再構築する
+        if (self.used + 1) * 3 > self.cap * 2 { self.grow_table(); }
+        if self.used == self.ks.len {
             self.ks.append(key);
             self.vs.append(self.factory());
             self.hs.append(h);
+            self.alive.append(true);
         }
         s = self.find_slot(key, h);
-        self.ks[self.count] = key;
-        self.vs[self.count] = v;
-        self.hs[self.count] = h;
-        self.slots[-s - 1] = self.count + 1;
+        self.ks[self.used] = key;
+        self.vs[self.used] = v;
+        self.hs[self.used] = h;
+        self.alive[self.used] = true;
+        self.slots[-s - 1] = self.used + 1;
+        self.used = self.used + 1;
         self.count = self.count + 1;
     }
 
     def grow_table(self) {
-        ncap = __dict_next_cap(self.cap);
+        if self.tomb > 0 {
+            w = 0;
+            r = 0;
+            while r < self.used {
+                if self.alive[r] {
+                    if w != r {
+                        self.ks[w] = self.ks[r];
+                        self.vs[w] = self.vs[r];
+                        self.hs[w] = self.hs[r];
+                        self.alive[w] = true;
+                    }
+                    w += 1;
+                }
+                r += 1;
+            }
+            self.used = w;
+            self.count = w;
+            self.tomb = 0;
+        }
+        ncap = self.cap;
+        if self.cap == 0 || (self.count + 1) * 3 > self.cap * 2 {
+            ncap = __dict_next_cap(self.cap);
+        }
         # ローカル変数経由でフィールドへ代入すると束縛の
         # コピーがかかる。self.slots へ直接新しいテーブルを置く
         self.slots = [0; ncap];
@@ -1702,6 +1769,8 @@ class Set<T> {
         for x in a { self.add(x); }
     }
     def add(self, x: T) { self.data[x] = true; }
+    def remove(self, x: T) -> bool { return self.data.remove(x); }
+    def erase(self, x: T) -> bool { return self.data.erase(x); }
     def __contains__(self, x: T) -> bool { return self.data.has(x); }
     def len(self) -> int { return self.data.len; }
     def __bool__(self) -> bool { return self.data.__bool__(); }
