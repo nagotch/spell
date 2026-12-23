@@ -7282,6 +7282,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
             || node->builtin == BUILTIN_INT_ARRAY_CONTAINS
+            || node->builtin == BUILTIN_INT_ARRAY_LT
             || node->builtin == BUILTIN_STR_FIND || node->builtin == BUILTIN_STR_LT
             || node->builtin == BUILTIN_STR_STARTS_WITH
             || node->builtin == BUILTIN_STR_ENDS_WITH
@@ -7300,7 +7301,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (node->builtin == BUILTIN_INT_ARRAY_REV) {
         return check_node(node->args);
     }
-    if (node->builtin == BUILTIN_INT_ARRAY_ADD) {
+    if (node->builtin == BUILTIN_INT_ARRAY_ADD || node->builtin == BUILTIN_INT_ARRAY_MUL) {
         Type* ty = check_node(node->args);
         check_node(node->args->next);
         return ty;
@@ -13281,8 +13282,23 @@ static void lower_prelude_str_mul(Function* fn) {
 static void lower_prelude_int_array_add(Function* fn) {
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
-            || fn->nparams != 2 || fn->len != 7 || memcmp(fn->name, "__add__", 7)
-            || !fn->body) {
+            || fn->nparams != 2 || !fn->body) {
+        return;
+    }
+    SpellBuiltin builtin = BUILTIN_NONE;
+    const char* rt_name = NULL;
+    const char* p2_name = "o";
+    if (fn->len == 7 && !memcmp(fn->name, "__add__", 7)) {
+        builtin = BUILTIN_INT_ARRAY_ADD;
+        rt_name = "__rt_spell_int_array_add";
+    } else if (fn->len == 7 && !memcmp(fn->name, "__mul__", 7)) {
+        builtin = BUILTIN_INT_ARRAY_MUL;
+        rt_name = "__rt_spell_int_array_mul";
+        p2_name = "n";
+    } else if (fn->len == 6 && !memcmp(fn->name, "__lt__", 6)) {
+        builtin = BUILTIN_INT_ARRAY_LT;
+        rt_name = "__rt_spell_int_array_lt";
+    } else {
         return;
     }
 
@@ -13293,17 +13309,17 @@ static void lower_prelude_int_array_add(Function* fn) {
     self->offset = layout_param_offset(0);
     self->tok = tok;
     Node* other = create_node(ND_LVAR);
-    other->name = "o";
+    other->name = (char*)p2_name;
     other->len = 1;
     other->offset = layout_param_offset(1);
     other->tok = tok;
     self->next = other;
 
     Node* call = create_node(ND_FUNCALL);
-    call->name = "__rt_spell_int_array_add";
-    call->len = (int)strlen(call->name);
+    call->name = (char*)rt_name;
+    call->len = (int)strlen(rt_name);
     call->tok = tok;
-    call->builtin = BUILTIN_INT_ARRAY_ADD;
+    call->builtin = builtin;
     call->args = self;
     Node* ret = create_node(ND_RETURN);
     ret->tok = tok;

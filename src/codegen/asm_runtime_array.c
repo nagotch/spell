@@ -275,6 +275,125 @@ void asm_emit_rt_int_array_add(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+// rdi = self ([int]), rsi = n (int)。
+// n <= 0 または self が空なら空配列。1要素は rep stosq、複数要素は倍加 memcpy。
+void asm_emit_rt_int_array_mul(void) {
+    int header = layout_array_header_bytes();
+    int word = layout_word_bytes();
+    int l_empty = cg_new_label();
+    int l_alloc = cg_new_label();
+    int l_multi = cg_new_label();
+    int l_loop = cg_new_label();
+    int l_chunk_ok = cg_new_label();
+    int l_done = cg_new_label();
+    int saved_depth = cg_set_stack_depth(1);
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_MUL));
+    cg_emit_push("rbx");
+    cg_emit_push("r12");
+    cg_emit_push("r13");
+    cg_emit_push("r14");
+    cg_emit_push("r15");
+    printf("mov r12, rdi\n");
+    printf("mov r13, [rdi-%d]\n", word);
+    printf("mov r14, rsi\n");
+    printf("test r14, r14\n");
+    printf("jle .L%d\n", l_empty);
+    printf("test r13, r13\n");
+    printf("jz .L%d\n", l_empty);
+    printf("mov r15, r13\n");
+    printf("imul r15, r14\n");
+    printf("jmp .L%d\n", l_alloc);
+    printf(".L%d:\n", l_empty);
+    printf("xor r15d, r15d\n");
+    printf(".L%d:\n", l_alloc);
+    printf("lea rdi, [r15*%d+%d]\n", word, header);
+    cg_emit_rt_call("malloc");
+    emit_array_header_init("rax", "r15", "r15");
+    printf("lea rbx, [rax+%d]\n", header);
+    printf("test r15, r15\n");
+    printf("jz .L%d\n", l_done);
+    printf("cmp r13, 1\n");
+    printf("jne .L%d\n", l_multi);
+    printf("mov rax, [r12]\n");
+    printf("mov rdi, rbx\n");
+    printf("mov rcx, r14\n");
+    printf("rep stosq\n");
+    printf("jmp .L%d\n", l_done);
+    printf(".L%d:\n", l_multi);
+    printf("shl r13, 3\n");
+    printf("shl r15, 3\n");
+    printf("mov rdi, rbx\n");
+    printf("mov rsi, r12\n");
+    printf("mov rdx, r13\n");
+    cg_emit_rt_call("memcpy");
+    printf("mov r12, r13\n");
+    printf(".L%d:\n", l_loop);
+    printf("cmp r12, r15\n");
+    printf("jae .L%d\n", l_done);
+    printf("mov rdx, r15\n");
+    printf("sub rdx, r12\n");
+    printf("cmp rdx, r12\n");
+    printf("jbe .L%d\n", l_chunk_ok);
+    printf("mov rdx, r12\n");
+    printf(".L%d:\n", l_chunk_ok);
+    printf("lea rdi, [rbx+r12]\n");
+    printf("mov rsi, rbx\n");
+    printf("mov r14, rdx\n");
+    cg_emit_rt_call("memcpy");
+    printf("add r12, r14\n");
+    printf("jmp .L%d\n", l_loop);
+    printf(".L%d:\n", l_done);
+    printf("mov rax, rbx\n");
+    cg_emit_pop("r15");
+    cg_emit_pop("r14");
+    cg_emit_pop("r13");
+    cg_emit_pop("r12");
+    cg_emit_pop("rbx");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+// rdi = self ([int]), rsi = o ([int])。辞書順で self < o なら 1、そうでなければ 0。
+void asm_emit_rt_int_array_lt(void) {
+    int word = layout_word_bytes();
+    int l_min_ok = cg_new_label();
+    int l_cmp_len = cg_new_label();
+    int l_loop = cg_new_label();
+    int l_lt = cg_new_label();
+    int l_gt = cg_new_label();
+    printf("%s:\n", builtin_rt_name(BUILTIN_INT_ARRAY_LT));
+    printf("mov r8, [rdi-%d]\n", word);
+    printf("mov r9, [rsi-%d]\n", word);
+    printf("mov rcx, r8\n");
+    printf("cmp rcx, r9\n");
+    printf("jbe .L%d\n", l_min_ok);
+    printf("mov rcx, r9\n");
+    printf(".L%d:\n", l_min_ok);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", l_cmp_len);
+    printf(".L%d:\n", l_loop);
+    printf("mov rax, [rdi]\n");
+    printf("mov rdx, [rsi]\n");
+    printf("cmp rax, rdx\n");
+    printf("jl .L%d\n", l_lt);
+    printf("jg .L%d\n", l_gt);
+    printf("add rdi, %d\n", word);
+    printf("add rsi, %d\n", word);
+    printf("dec rcx\n");
+    printf("jnz .L%d\n", l_loop);
+    printf(".L%d:\n", l_cmp_len);
+    printf("cmp r8, r9\n");
+    printf("setl al\n");
+    printf("movzx eax, al\n");
+    printf("ret\n");
+    printf(".L%d:\n", l_lt);
+    printf("mov eax, 1\n");
+    printf("ret\n");
+    printf(".L%d:\n", l_gt);
+    printf("xor eax, eax\n");
+    printf("ret\n");
+}
+
 // ---- キャッシュ付き区間和の構造記述子・ランタイム本体 ----
 
 typedef struct RsDesc {
