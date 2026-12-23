@@ -1575,8 +1575,7 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     break;
                 }
                 case LIR_POW: {
-                    bool ret_next = (i->next && i->next->op == LIR_RET &&
-                                     i->next->src_vreg == i->dst_vreg);
+                    bool ret_next = lir_is_ret_next_single(i, nv, use_cnt);
                     int l_loop = new_label_fn();
                     int l_skip = new_label_fn();
                     int l_done = new_label_fn();
@@ -1586,16 +1585,15 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     fprintf(out, "test rdx, rdx\n");
                     fprintf(out, "js .L%d\n", l_done);
                     fprintf(out, "mov eax, 1\n");
+                    fprintf(out, "jz .L%d\n", l_done);
                     fprintf(out, ".L%d:\n", l_loop);
-                    fprintf(out, "test rdx, rdx\n");
-                    fprintf(out, "je .L%d\n", l_done);
                     fprintf(out, "test dl, 1\n");
                     fprintf(out, "jz .L%d\n", l_skip);
                     fprintf(out, "imul rax, rcx\n");
                     fprintf(out, ".L%d:\n", l_skip);
                     fprintf(out, "imul rcx, rcx\n");
                     fprintf(out, "shr rdx, 1\n");
-                    fprintf(out, "jmp .L%d\n", l_loop);
+                    fprintf(out, "jnz .L%d\n", l_loop);
                     fprintf(out, ".L%d:\n", l_done);
                     i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                     break;
