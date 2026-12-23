@@ -143,6 +143,13 @@ static void lir_compute_const_folds(LirFunc* fn, int nv,
                        i->src_vreg != i->src2_vreg && is_const[i->src_vreg] &&
                        lir_fits_imm32(const_val[i->src_vreg])) {
                 fold_use_cnt[i->src_vreg]++;
+            } else if (i->op == LIR_BINOP && i->binop == OP_SUB &&
+                       i->src_vreg >= 0 && i->src_vreg < nv &&
+                       i->src_vreg != i->src2_vreg && is_const[i->src_vreg] &&
+                       const_val[i->src_vreg] == 0 &&
+                       !(i->src2_vreg >= 0 && i->src2_vreg < nv &&
+                         is_const[i->src2_vreg] && lir_fits_imm32(const_val[i->src2_vreg]))) {
+                fold_use_cnt[i->src_vreg]++;
             } else if (i->op == LIR_CALL) {
                 for (int k = 0; k < i->call_nargs; k++) {
                     int a = i->call_args[k];
@@ -1324,6 +1331,9 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             i = emit_lir_const_imm(out, ra, need_frame, i, dr, -1, ret_next);
                         } else if (rhs_imm && rval == -1 && op == OP_BITXOR) {
                             i = emit_lir_unary_op(out, ra, need_frame, i, lv, dr, sr1, ret_next, "not");
+                        } else if (op == OP_SUB && !rhs_imm && lv != rv &&
+                                   lv >= 0 && lv < nv && is_const[lv] && const_val[lv] == 0) {
+                            i = emit_lir_unary_op(out, ra, need_frame, i, rv, dr, sr2, ret_next, "neg");
                         } else if (!ret_next && dr != REG_NONE &&
                             (sr1 == dr || (comm && sr2 == dr))) {
                             int other = (sr1 == dr) ? rv : lv;
