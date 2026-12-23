@@ -3023,6 +3023,9 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_LT: return "__rt_spell_str_lt";
         case BUILTIN_STR_UPPER: return "__rt_spell_str_upper";
         case BUILTIN_STR_LOWER: return "__rt_spell_str_lower";
+        case BUILTIN_STR_STRIP: return "__rt_spell_str_strip";
+        case BUILTIN_STR_REV: return "__rt_spell_str_rev";
+        case BUILTIN_STR_TO_INT: return "__rt_spell_str_to_int";
         case BUILTIN_STR_JOIN: return "__rt_spell_str_join";
         case BUILTIN_STR_ADD: return "__rt_spell_str_add";
         case BUILTIN_STR_STARTS_WITH: return "__rt_spell_str_starts_with";
@@ -5880,6 +5883,15 @@ static void emit_runtime_helpers(uint64_t used) {
     }
     if (used & (1ULL << BUILTIN_STR_LOWER)) {
         asm_emit_rt_str_lower();
+    }
+    if (used & (1ULL << BUILTIN_STR_STRIP)) {
+        asm_emit_rt_str_strip();
+    }
+    if (used & (1ULL << BUILTIN_STR_REV)) {
+        asm_emit_rt_str_rev();
+    }
+    if (used & (1ULL << BUILTIN_STR_TO_INT)) {
+        asm_emit_rt_str_to_int();
     }
     if (used & (1ULL << BUILTIN_STR_JOIN)) {
         asm_emit_rt_str_join();

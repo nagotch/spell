@@ -7297,9 +7297,15 @@ static Type* check_funcall(Node* node, Type* expected) {
         return &ty_int;
     }
     if (node->builtin == BUILTIN_INT_TO_STR || node->builtin == BUILTIN_STR_UPPER
-            || node->builtin == BUILTIN_STR_LOWER) {
+            || node->builtin == BUILTIN_STR_LOWER
+            || node->builtin == BUILTIN_STR_STRIP
+            || node->builtin == BUILTIN_STR_REV) {
         check_node(node->args);
         return find_class("str", 3)->type;
+    }
+    if (node->builtin == BUILTIN_STR_TO_INT) {
+        check_node(node->args);
+        return &ty_int;
     }
     if (node->builtin == BUILTIN_STR_JOIN || node->builtin == BUILTIN_STR_ADD) {
         check_node(node->args);
@@ -13131,12 +13137,13 @@ static void lower_prelude_print_str(Function* fn) {
 }
 
 // 標準の str(out) が呼ばれる場合だけ結果を直接構築する。
-static void lower_prelude_str_case(Function* fn, const char* method,
-        const char* rt_name, SpellBuiltin builtin) {
+static void lower_prelude_str_unary(Function* fn, const char* method,
+        const char* rt_name, SpellBuiltin builtin, bool need_str_ctor) {
+    size_t mlen = strlen(method);
     if (!fn->from_prelude || !fn->klass
             || fn->klass != find_class("str", 3) || fn->nparams != 1
-            || fn->len != 5 || memcmp(fn->name, method, 5) || !fn->body
-            || find_callable(NULL, "str", 3)) {
+            || fn->len != (int)mlen || memcmp(fn->name, method, mlen) || !fn->body
+            || (need_str_ctor && find_callable(NULL, "str", 3))) {
         return;
     }
 
@@ -13225,8 +13232,11 @@ static void lower_prelude_str_add(Function* fn) {
 }
 
 static void check_function_body(Function* fn) {
-    lower_prelude_str_case(fn, "upper", "__rt_spell_str_upper", BUILTIN_STR_UPPER);
-    lower_prelude_str_case(fn, "lower", "__rt_spell_str_lower", BUILTIN_STR_LOWER);
+    lower_prelude_str_unary(fn, "upper", "__rt_spell_str_upper", BUILTIN_STR_UPPER, true);
+    lower_prelude_str_unary(fn, "lower", "__rt_spell_str_lower", BUILTIN_STR_LOWER, true);
+    lower_prelude_str_unary(fn, "strip", "__rt_spell_str_strip", BUILTIN_STR_STRIP, true);
+    lower_prelude_str_unary(fn, "rev", "__rt_spell_str_rev", BUILTIN_STR_REV, true);
+    lower_prelude_str_unary(fn, "to_int", "__rt_spell_str_to_int", BUILTIN_STR_TO_INT, false);
     lower_prelude_str_join(fn);
     lower_prelude_str_add(fn);
     lower_prelude_print_str(fn);

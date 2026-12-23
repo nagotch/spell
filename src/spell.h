@@ -421,6 +421,9 @@ typedef enum {
     BUILTIN_STR_STARTS_WITH,
     BUILTIN_STR_ENDS_WITH,
     BUILTIN_STR_COUNT,
+    BUILTIN_STR_STRIP,
+    BUILTIN_STR_REV,
+    BUILTIN_STR_TO_INT,
 } SpellBuiltin;
 
 typedef enum {

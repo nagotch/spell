@@ -287,6 +287,192 @@ void asm_emit_rt_str_lower(void) {
     emit_rt_str_case(true);
 }
 
+// rdi = self._chars ([char])。
+// 前後の空白（32 および 9..13）を除いた新しい str を返す。
+void asm_emit_rt_str_strip(void) {
+    Class* str_class = find_class("str", 3);
+    int word = layout_word_bytes();
+    int header = layout_array_header_bytes();
+    int chars_off = str_class->fields->offset;
+    int l_lo = cg_new_label();
+    int l_lo_inc = cg_new_label();
+    int l_lo_done = cg_new_label();
+    int l_hi = cg_new_label();
+    int l_hi_dec = cg_new_label();
+    int l_hi_done = cg_new_label();
+    int l_memcpy = cg_new_label();
+    int l_wrap = cg_new_label();
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + 24B -> 16B 整列済み
+    printf("__rt_spell_str_strip:\n");
+    printf("mov rdx, [rdi-%d]\n", word);
+    printf("xor esi, esi\n");
+    printf(".L%d:\n", l_lo);
+    printf("cmp rsi, rdx\n");
+    printf("jae .L%d\n", l_lo_done);
+    printf("movzx eax, byte ptr [rdi+rsi]\n");
+    printf("cmp al, 32\n");
+    printf("je .L%d\n", l_lo_inc);
+    printf("lea ecx, [rax-9]\n");
+    printf("cmp ecx, 4\n");
+    printf("ja .L%d\n", l_lo_done);
+    printf(".L%d:\n", l_lo_inc);
+    printf("inc rsi\n");
+    printf("jmp .L%d\n", l_lo);
+    printf(".L%d:\n", l_lo_done);
+    printf(".L%d:\n", l_hi);
+    printf("cmp rdx, rsi\n");
+    printf("jbe .L%d\n", l_hi_done);
+    printf("movzx eax, byte ptr [rdi+rdx-1]\n");
+    printf("cmp al, 32\n");
+    printf("je .L%d\n", l_hi_dec);
+    printf("lea ecx, [rax-9]\n");
+    printf("cmp ecx, 4\n");
+    printf("ja .L%d\n", l_hi_done);
+    printf(".L%d:\n", l_hi_dec);
+    printf("dec rdx\n");
+    printf("jmp .L%d\n", l_hi);
+    printf(".L%d:\n", l_hi_done);
+    printf("sub rdx, rsi\n");
+    printf("add rdi, rsi\n");
+    printf("sub rsp, 24\n");
+    printf("mov [rsp], rdi\n");
+    printf("mov [rsp+8], rdx\n");
+    printf("lea rdi, [rdx+%d]\n", header);
+    cg_emit_rt_call("malloc");
+    printf("mov rdx, [rsp+8]\n");
+    emit_array_header_init("rax", "rdx", "rdx");
+    printf("add rax, %d\n", header);
+    printf("mov [rsp+16], rax\n");
+    printf("test rdx, rdx\n");
+    printf("jz .L%d\n", l_wrap);
+    printf("mov rdi, rax\n");
+    printf("mov rsi, [rsp]\n");
+    printf("cmp rdx, 32\n");
+    printf("ja .L%d\n", l_memcpy);
+    printf("mov rcx, rdx\n");
+    printf("rep movsb\n");
+    printf("jmp .L%d\n", l_wrap);
+    printf(".L%d:\n", l_memcpy);
+    cg_emit_rt_call("memcpy");
+    printf(".L%d:\n", l_wrap);
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+16]\n");
+    printf("mov [rax+%d], rcx\n", chars_off);
+    printf("add rsp, 24\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+// rdi = self._chars ([char])。
+// バイト列を反転した新しい str を返す。
+void asm_emit_rt_str_rev(void) {
+    Class* str_class = find_class("str", 3);
+    int word = layout_word_bytes();
+    int header = layout_array_header_bytes();
+    int chars_off = str_class->fields->offset;
+    int l_loop = cg_new_label();
+    int l_wrap = cg_new_label();
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレス + 24B -> 16B 整列済み
+    printf("__rt_spell_str_rev:\n");
+    printf("sub rsp, 24\n");
+    printf("mov rdx, [rdi-%d]\n", word);
+    printf("mov [rsp], rdi\n");
+    printf("mov [rsp+8], rdx\n");
+    printf("lea rdi, [rdx+%d]\n", header);
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+8]\n");
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("add rax, %d\n", header);
+    printf("mov [rsp+16], rax\n");
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", l_wrap);
+    printf("mov rsi, [rsp]\n");
+    printf("lea rsi, [rsi+rcx-1]\n");
+    printf("mov rdi, rax\n");
+    printf(".L%d:\n", l_loop);
+    printf("mov al, [rsi]\n");
+    printf("mov [rdi], al\n");
+    printf("dec rsi\n");
+    printf("inc rdi\n");
+    printf("dec rcx\n");
+    printf("jnz .L%d\n", l_loop);
+    printf(".L%d:\n", l_wrap);
+    printf("mov edi, %d\n", layout_class_instance_bytes(str_class));
+    cg_emit_rt_call("malloc");
+    printf("mov rcx, [rsp+16]\n");
+    printf("mov [rax+%d], rcx\n", chars_off);
+    printf("add rsp, 24\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+// rdi = self._chars ([char])。
+// 先頭空白（32 および 9..13）と任意符号を読み、数字が続く間だけ atoi 変換する。
+void asm_emit_rt_str_to_int(void) {
+    int word = layout_word_bytes();
+    int l_ws = cg_new_label();
+    int l_ws_inc = cg_new_label();
+    int l_ws_done = cg_new_label();
+    int l_plus = cg_new_label();
+    int l_digits = cg_new_label();
+    int l_dloop = cg_new_label();
+    int l_finish = cg_new_label();
+    int l_done = cg_new_label();
+    int l_ret = cg_new_label();
+    printf("__rt_spell_str_to_int:\n");
+    printf("mov rdx, [rdi-%d]\n", word);
+    printf("xor esi, esi\n");
+    printf(".L%d:\n", l_ws);
+    printf("cmp rsi, rdx\n");
+    printf("jae .L%d\n", l_ws_done);
+    printf("movzx eax, byte ptr [rdi+rsi]\n");
+    printf("cmp al, 32\n");
+    printf("je .L%d\n", l_ws_inc);
+    printf("lea ecx, [rax-9]\n");
+    printf("cmp ecx, 4\n");
+    printf("ja .L%d\n", l_ws_done);
+    printf(".L%d:\n", l_ws_inc);
+    printf("inc rsi\n");
+    printf("jmp .L%d\n", l_ws);
+    printf(".L%d:\n", l_ws_done);
+    printf("xor r8d, r8d\n");
+    printf("cmp rsi, rdx\n");
+    printf("jae .L%d\n", l_done);
+    printf("movzx eax, byte ptr [rdi+rsi]\n");
+    printf("cmp al, 45\n");
+    printf("jne .L%d\n", l_plus);
+    printf("mov r8d, 1\n");
+    printf("inc rsi\n");
+    printf("jmp .L%d\n", l_digits);
+    printf(".L%d:\n", l_plus);
+    printf("cmp al, 43\n");
+    printf("jne .L%d\n", l_digits);
+    printf("inc rsi\n");
+    printf(".L%d:\n", l_digits);
+    printf("xor eax, eax\n");
+    printf(".L%d:\n", l_dloop);
+    printf("cmp rsi, rdx\n");
+    printf("jae .L%d\n", l_finish);
+    printf("movzx ecx, byte ptr [rdi+rsi]\n");
+    printf("sub ecx, 48\n");
+    printf("cmp ecx, 9\n");
+    printf("ja .L%d\n", l_finish);
+    printf("imul rax, rax, 10\n");
+    printf("sub rax, rcx\n");
+    printf("inc rsi\n");
+    printf("jmp .L%d\n", l_dloop);
+    printf(".L%d:\n", l_finish);
+    printf("test r8d, r8d\n");
+    printf("jnz .L%d\n", l_ret);
+    printf("neg rax\n");
+    printf(".L%d:\n", l_ret);
+    printf("ret\n");
+    printf(".L%d:\n", l_done);
+    printf("xor eax, eax\n");
+    printf("ret\n");
+}
+
 // rdi = sep._chars ([char]), rsi = a ([str])。
 // 合計長を先に求め、結果の [char] を1回だけ確保してコピーする。
 void asm_emit_rt_str_join(void) {
