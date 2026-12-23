@@ -48,6 +48,8 @@ typedef enum {
     LIR_STORE_GLOBAL,
     LIR_LOAD_INDIR,
     LIR_STORE_INDIR,
+    LIR_LOAD_FIELD,
+    LIR_STORE_FIELD,
     LIR_COPY_VREG,  // vreg_dst = vreg_src (from phi deconstruction / MIR_COPY)
     LIR_CONST_VREG, // vreg_dst = imm
     LIR_PARAM_VREG, // vreg_dst = arg_reg[param_idx]

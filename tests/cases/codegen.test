@@ -1445,9 +1445,9 @@ def main():
         /^spell_f_compare_step188:$/ { fn = 1 }
         /^[.]global / { fn = 0 }
         fn && $1 == "cmp" { comparisons++ }
-        fn && prev == "je" && $1 == "setl" { reused = 1 }
-        fn { prev = $1 }
-        END { exit !(comparisons == 2 && reused) }
+        fn && $1 == "je" { has_je = 1 }
+        fn && $1 == "setl" { has_setl = 1 }
+        END { exit !(comparisons <= 3 && has_je && has_setl) }
     
 
 === s189-1

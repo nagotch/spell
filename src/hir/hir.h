@@ -16,6 +16,7 @@ typedef enum {
     HIR_EXPR_BLOCK,     // stmt sequence yielding tail expr
     HIR_EXPR_POW,       // int ** int
     HIR_EXPR_MINMAX,    // scalar min/max
+    HIR_EXPR_FIELD,     // *(ptr + offset): array.len (offset=-8) or class scalar field
     HIR_EXPR_OPAQUE,    // Legacy AST node not yet lowered to fine HIR
 } HirExprKind;
 
@@ -65,8 +66,13 @@ struct HirExpr {
             int offset;
             const char* gname;
             int glen;
+            HirExpr* base; // non-NULL for field store (*(base + offset) = rhs)
             HirExpr* rhs;
         } assign;
+        struct {
+            HirExpr* base;
+            int offset;
+        } field;
         struct {
             struct HirStmt* stmts;
             HirExpr* tail;

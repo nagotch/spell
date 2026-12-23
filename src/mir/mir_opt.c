@@ -10,7 +10,8 @@
 static bool inst_has_side_effect(MirInst* inst) {
     return inst->op == MIR_CALL || inst->op == MIR_BR ||
            inst->op == MIR_CONDBR || inst->op == MIR_RET ||
-           inst->op == MIR_STORE_GLOBAL || inst->op == MIR_STORE_INDIR;
+           inst->op == MIR_STORE_GLOBAL || inst->op == MIR_STORE_INDIR ||
+           inst->op == MIR_STORE_FIELD;
 }
 
 static bool inst_is_pure_value(MirInst* inst) {
@@ -18,7 +19,7 @@ static bool inst_is_pure_value(MirInst* inst) {
            inst->op == MIR_PARAM || inst->op == MIR_BINOP ||
            inst->op == MIR_UNARY || inst->op == MIR_POW ||
            inst->op == MIR_PHI || inst->op == MIR_LOAD_GLOBAL ||
-           inst->op == MIR_LOAD_INDIR;
+           inst->op == MIR_LOAD_INDIR || inst->op == MIR_LOAD_FIELD;
 }
 
 static int count_func_insts(MirFunc* fn) {
@@ -65,9 +66,11 @@ static void replace_vreg_in_inst(MirInst* inst, int old_v, int new_v) {
             if (inst->as.global.val == old_v) inst->as.global.val = new_v;
             break;
         case MIR_LOAD_INDIR:
+        case MIR_LOAD_FIELD:
             if (inst->as.indir.ptr == old_v) inst->as.indir.ptr = new_v;
             break;
         case MIR_STORE_INDIR:
+        case MIR_STORE_FIELD:
             if (inst->as.indir.ptr == old_v) inst->as.indir.ptr = new_v;
             if (inst->as.indir.val == old_v) inst->as.indir.val = new_v;
             break;
@@ -344,12 +347,14 @@ static bool fold_and_simplify(CompileContext* ctx, MirFunc* fn) {
                     if (v != inst->as.global.val) { inst->as.global.val = v; changed = true; }
                     break;
                 }
-                case MIR_LOAD_INDIR: {
+                case MIR_LOAD_INDIR:
+                case MIR_LOAD_FIELD: {
                     int p = copy_of[inst->as.indir.ptr];
                     if (p != inst->as.indir.ptr) { inst->as.indir.ptr = p; changed = true; }
                     break;
                 }
-                case MIR_STORE_INDIR: {
+                case MIR_STORE_INDIR:
+                case MIR_STORE_FIELD: {
                     int p = copy_of[inst->as.indir.ptr];
                     int v = copy_of[inst->as.indir.val];
                     if (p != inst->as.indir.ptr) { inst->as.indir.ptr = p; changed = true; }
@@ -442,9 +447,11 @@ static void mark_used(MirInst* inst, int* uses, int nv) {
             if (inst->as.global.val >= 0 && inst->as.global.val < nv) uses[inst->as.global.val]++;
             break;
         case MIR_LOAD_INDIR:
+        case MIR_LOAD_FIELD:
             if (inst->as.indir.ptr >= 0 && inst->as.indir.ptr < nv) uses[inst->as.indir.ptr]++;
             break;
         case MIR_STORE_INDIR:
+        case MIR_STORE_FIELD:
             if (inst->as.indir.ptr >= 0 && inst->as.indir.ptr < nv) uses[inst->as.indir.ptr]++;
             if (inst->as.indir.val >= 0 && inst->as.indir.val < nv) uses[inst->as.indir.val]++;
             break;
@@ -709,9 +716,11 @@ static bool inline_call(CompileContext* ctx, MirFunc* caller, MirInst* call_inst
                         ni->as.global.val = vmap[ci->as.global.val];
                         break;
                     case MIR_LOAD_INDIR:
+                    case MIR_LOAD_FIELD:
                         ni->as.indir.ptr = vmap[ci->as.indir.ptr];
                         break;
                     case MIR_STORE_INDIR:
+                    case MIR_STORE_FIELD:
                         ni->as.indir.ptr = vmap[ci->as.indir.ptr];
                         ni->as.indir.val = vmap[ci->as.indir.val];
                         break;
@@ -740,6 +749,45 @@ static bool inline_call(CompileContext* ctx, MirFunc* caller, MirInst* call_inst
 
     free(bmap);
     free(vmap);
+
+    // Reorder callee blocks + cont_bb immediately after call_bb so block list order
+    // stays close to reverse post-order for Linear Scan RA live interval numbering!
+    {
+        MirBlock* after = call_bb->next;
+        // Collect newly created blocks in order: [first_new .. last_new] where last is cont_bb?
+        // Actually cont_bb was created FIRST, followed by callee cloned blocks.
+        // Move callee cloned blocks (cont_bb->next .. tail) right before cont_bb.
+        MirBlock* cont_next = cont_bb->next;
+        if (cont_next) {
+            MirBlock* tail = cont_next;
+            while (tail->next) tail = tail->next;
+            // Detach cont_bb from call_bb (or wherever it sits)
+            MirBlock* prev_c = caller->blocks;
+            while (prev_c && prev_c->next != cont_bb) prev_c = prev_c->next;
+            if (prev_c) {
+                prev_c->next = NULL; // truncate old tail starting at cont_bb
+            }
+            // Re-link: call_bb -> cont_next..tail -> cont_bb -> after
+            if (after != cont_bb) {
+                MirBlock* end_old = after;
+                while (end_old && end_old->next) end_old = end_old->next;
+                call_bb->next = cont_next;
+                tail->next = cont_bb;
+                cont_bb->next = after;
+            } else {
+                call_bb->next = cont_next;
+                tail->next = cont_bb;
+                cont_bb->next = NULL;
+            }
+        }
+        // Renumber block IDs sequentially to match list order
+        int id = 0;
+        for (MirBlock* mb = caller->blocks; mb; mb = mb->next) {
+            mb->id = id++;
+        }
+        caller->nblocks = id;
+    }
+
     mir_rebuild_preds(ctx, caller);
     caller->inlined_calls++;
     return true;

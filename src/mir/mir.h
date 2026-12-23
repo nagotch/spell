@@ -15,6 +15,8 @@ typedef enum {
     MIR_STORE_GLOBAL,
     MIR_LOAD_INDIR,     // *ptr_vreg (used for rw scalar params)
     MIR_STORE_INDIR,    // *ptr_vreg = src_vreg
+    MIR_LOAD_FIELD,     // *(ptr_vreg + offset) (array.len with -8, class scalar fields)
+    MIR_STORE_FIELD,    // *(ptr_vreg + offset) = val_vreg
     MIR_PHI,
     // Terminators
     MIR_BR,
@@ -72,7 +74,8 @@ struct MirInst {
         } global;
         struct {
             int ptr;
-            int val; // used by MIR_STORE_INDIR
+            int val; // used by MIR_STORE_INDIR / MIR_STORE_FIELD
+            int offset; // used by MIR_LOAD_FIELD / MIR_STORE_FIELD
         } indir;
         struct {
             MirPhiArg* args;

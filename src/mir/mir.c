@@ -392,8 +392,26 @@ static int lower_expr(MirBuilder* b, HirExpr* e) {
             mir_append_inst(b->cur_bb, gi);
             return dst;
         }
+        case HIR_EXPR_FIELD: {
+            int ptr = lower_expr(b, e->as.field.base);
+            int dst = new_vreg(b);
+            MirInst* fi = mir_new_inst(b->ctx, MIR_LOAD_FIELD, dst);
+            fi->as.indir.ptr = ptr;
+            fi->as.indir.offset = e->as.field.offset;
+            mir_append_inst(b->cur_bb, fi);
+            return dst;
+        }
         case HIR_EXPR_ASSIGN: {
             int rv = lower_expr(b, e->as.assign.rhs);
+            if (e->as.assign.base) {
+                int ptr = lower_expr(b, e->as.assign.base);
+                MirInst* fi = mir_new_inst(b->ctx, MIR_STORE_FIELD, -1);
+                fi->as.indir.ptr = ptr;
+                fi->as.indir.val = rv;
+                fi->as.indir.offset = e->as.assign.offset;
+                mir_append_inst(b->cur_bb, fi);
+                return rv;
+            }
             if (e->as.assign.is_global) {
                 MirInst* gi = mir_new_inst(b->ctx, MIR_STORE_GLOBAL, -1);
                 gi->as.global.name = e->as.assign.gname;
@@ -830,6 +848,15 @@ void mir_dump_func(MirFunc* fn, FILE* out) {
                 case MIR_STORE_INDIR:
                     fprintf(out, "store_indir %%%d, %%%d\n",
                             inst->as.indir.ptr, inst->as.indir.val);
+                    break;
+                case MIR_LOAD_FIELD:
+                    fprintf(out, "%%%d = load_field [%%%d + %d]\n", inst->dst,
+                            inst->as.indir.ptr, inst->as.indir.offset);
+                    break;
+                case MIR_STORE_FIELD:
+                    fprintf(out, "store_field [%%%d + %d], %%%d\n",
+                            inst->as.indir.ptr, inst->as.indir.offset,
+                            inst->as.indir.val);
                     break;
                 case MIR_CALL:
                     fprintf(out, "%%%d = call %.*s(", inst->dst,

@@ -479,6 +479,22 @@ LirProgram* lir_lower_program(CompileContext* ctx, MirProgram* mir) {
                         append_lir(lb, li);
                         break;
                     }
+                    case MIR_LOAD_FIELD: {
+                        LirInst* li = new_lir_inst(ctx, LIR_LOAD_FIELD);
+                        li->dst_vreg = mi->dst;
+                        li->src_vreg = mi->as.indir.ptr;
+                        li->imm = mi->as.indir.offset;
+                        append_lir(lb, li);
+                        break;
+                    }
+                    case MIR_STORE_FIELD: {
+                        LirInst* li = new_lir_inst(ctx, LIR_STORE_FIELD);
+                        li->src_vreg = mi->as.indir.ptr;
+                        li->src2_vreg = mi->as.indir.val;
+                        li->imm = mi->as.indir.offset;
+                        append_lir(lb, li);
+                        break;
+                    }
                     case MIR_BR: {
                         LirInst* li = new_lir_inst(ctx, LIR_JMP);
                         li->target_bb = mi->as.br.target->id;
@@ -1030,6 +1046,26 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                     emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
                     emit_load_vreg(out, ra, i->src2_vreg, REG_RAX);
                     fprintf(out, "mov [rcx], rax\n");
+                    break;
+                }
+                case LIR_LOAD_FIELD: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
+                    if (i->imm >= 0) {
+                        fprintf(out, "mov rax, [rcx + %ld]\n", i->imm);
+                    } else {
+                        fprintf(out, "mov rax, [rcx - %ld]\n", -i->imm);
+                    }
+                    emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+                    break;
+                }
+                case LIR_STORE_FIELD: {
+                    emit_load_vreg(out, ra, i->src_vreg, REG_RCX);
+                    emit_load_vreg(out, ra, i->src2_vreg, REG_RAX);
+                    if (i->imm >= 0) {
+                        fprintf(out, "mov [rcx + %ld], rax\n", i->imm);
+                    } else {
+                        fprintf(out, "mov [rcx - %ld], rax\n", -i->imm);
+                    }
                     break;
                 }
                 case LIR_JMP: {

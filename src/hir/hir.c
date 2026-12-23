@@ -111,6 +111,42 @@ static HirStmt* make_opaque_stmt(HirLowerer* l, Node* n) {
     return s;
 }
 
+static bool is_ptr_param_type(Type* t) {
+    return t && (t->kind == TY_CLASS || t->kind == TY_ARRAY);
+}
+
+static bool is_safe_ptr_param(HirFunc* fn, int pidx) {
+    if (!fn || pidx < 0 || pidx >= fn->nparams) return false;
+    Type* pt = fn->params[pidx].type;
+    if (!pt) return false;
+    if (fn->is_method && pidx == 0 && pt->kind == TY_CLASS) return true;
+    if (pt->kind == TY_CLASS && !(pt->klass && pt->klass->len == 4 && memcmp(pt->klass->name, "bool", 4) == 0)) {
+        return true;
+    }
+    if (pt->kind == TY_ARRAY &&
+        (fn->params[pidx].borrow == BORROW_RO ||
+         (fn->origin && (fn->origin->implicit_ro_params & (1u << pidx))))) {
+        return true;
+    }
+    return false;
+}
+
+static HirExpr* lower_ptr_base(HirLowerer* l, Node* n) {
+    if (!n || n->kind != ND_LVAR || n->reresolve || n->drop_old || n->gen_flag_off) {
+        return NULL;
+    }
+    int pidx = layout_param_index(n->offset);
+    if (!is_safe_ptr_param(l->cur_fn, pidx) ||
+        l->cur_fn->params[pidx].borrow == BORROW_RW) {
+        return NULL;
+    }
+    HirExpr* e = new_expr(l, HIR_EXPR_LVAR, n);
+    e->as.lvar.offset = n->offset;
+    e->as.lvar.param_idx = pidx;
+    e->as.lvar.is_rw_param = false;
+    return e;
+}
+
 static HirExpr* lower_expr(HirLowerer* l, Node* n) {
     if (!n) {
         return NULL;
@@ -152,6 +188,29 @@ static HirExpr* lower_expr(HirLowerer* l, Node* n) {
             e->as.lvar.offset = n->offset;
             e->as.lvar.param_idx = pidx;
             e->as.lvar.is_rw_param = is_rw;
+            return e;
+        }
+        case ND_LEN: {
+            HirExpr* base = lower_ptr_base(l, n->left_child);
+            if (!base || !n->left_child->type || n->left_child->type->kind != TY_ARRAY) {
+                return make_opaque_expr(l, n);
+            }
+            HirExpr* e = new_expr(l, HIR_EXPR_FIELD, n);
+            e->as.field.base = base;
+            e->as.field.offset = -layout_word_bytes();
+            return e;
+        }
+        case ND_MEMBER: {
+            if (n->func || !is_scalar_int_type(n->type)) {
+                return make_opaque_expr(l, n);
+            }
+            HirExpr* base = lower_ptr_base(l, n->left_child);
+            if (!base || !n->left_child->type || n->left_child->type->kind != TY_CLASS) {
+                return make_opaque_expr(l, n);
+            }
+            HirExpr* e = new_expr(l, HIR_EXPR_FIELD, n);
+            e->as.field.base = base;
+            e->as.field.offset = n->offset;
             return e;
         }
         case ND_GVAR: {
@@ -212,6 +271,22 @@ static HirExpr* lower_expr(HirLowerer* l, Node* n) {
                 !is_scalar_int_type(n->left_child->type) ||
                 !is_scalar_int_type(n->right_child->type)) {
                 return make_opaque_expr(l, n);
+            }
+            if (n->left_child->kind == ND_MEMBER && !n->left_child->func) {
+                if (n->left_child->reresolve || n->left_child->drop_old ||
+                    n->left_child->gen_flag_off) {
+                    return make_opaque_expr(l, n);
+                }
+                HirExpr* base = lower_ptr_base(l, n->left_child->left_child);
+                if (!base || !n->left_child->left_child->type ||
+                    n->left_child->left_child->type->kind != TY_CLASS) {
+                    return make_opaque_expr(l, n);
+                }
+                HirExpr* e = new_expr(l, HIR_EXPR_ASSIGN, n);
+                e->as.assign.base = base;
+                e->as.assign.offset = n->left_child->offset;
+                e->as.assign.rhs = lower_expr(l, n->right_child);
+                return e;
             }
             if (n->left_child->kind == ND_GVAR) {
                 if (n->left_child->reresolve || n->left_child->drop_old ||
@@ -393,7 +468,9 @@ static HirStmt* lower_stmt(HirLowerer* l, Node* n) {
         case ND_LVAR:
         case ND_CONDITIONAL:
         case ND_POW:
-        case ND_MINMAX: {
+        case ND_MINMAX:
+        case ND_LEN:
+        case ND_MEMBER: {
             HirStmt* s = new_stmt(l, HIR_STMT_EXPR, n);
             s->as.expr = lower_expr(l, n);
             return s;
@@ -425,7 +502,10 @@ HirProgram* hir_lower_program(CompileContext* ctx, Function* prog) {
     HirFunc* tail = &head;
 
     for (Function* fn = prog; fn; fn = fn->next) {
-        if (!fn->reachable || fn->klass) {
+        if (!fn->reachable) {
+            continue;
+        }
+        if (fn->klass && fn->klass->tparam_count > 0) {
             continue;
         }
         HirFunc* hf = arena_calloc(&ctx->arena, 1, sizeof(HirFunc));
@@ -455,11 +535,17 @@ HirProgram* hir_lower_program(CompileContext* ctx, Function* prog) {
         hf->body = lower_stmt_list(&l, fn->body);
 
         // Determine eligibility for full SSA MIR + LIR lowering
-        // Now supports scalar globals and rw scalar params in addition to pure scalar locals!
+        // Supports scalar locals, scalar globals, rw scalar params,
+        // ro/implicit_ro array params (len), and non-template class methods!
         bool sig_ok = (hf->nparams <= 6) && is_scalar_or_void_type(hf->return_type);
         for (int i = 0; i < hf->nparams && sig_ok; i++) {
-            if (!is_scalar_int_type(hf->params[i].type) ||
-                (hf->params[i].borrow != BORROW_NONE && hf->params[i].borrow != BORROW_RW)) {
+            Type* pt = hf->params[i].type;
+            bool ok_param = (is_scalar_int_type(pt) &&
+                             (hf->params[i].borrow == BORROW_NONE ||
+                              hf->params[i].borrow == BORROW_RW)) ||
+                            (is_ptr_param_type(pt) && is_safe_ptr_param(hf, i) &&
+                             hf->params[i].borrow != BORROW_RW);
+            if (!ok_param) {
                 sig_ok = false;
             }
         }
@@ -502,7 +588,10 @@ static bool verify_expr(HirExpr* e, FILE* err_out) {
             }
             return true;
         case HIR_EXPR_ASSIGN:
-            return verify_expr(e->as.assign.rhs, err_out);
+            return verify_expr(e->as.assign.base, err_out) &&
+                   verify_expr(e->as.assign.rhs, err_out);
+        case HIR_EXPR_FIELD:
+            return verify_expr(e->as.field.base, err_out);
         case HIR_EXPR_POW:
             return verify_expr(e->as.pow.base, err_out) &&
                    verify_expr(e->as.pow.exp, err_out);
@@ -672,6 +761,11 @@ static void dump_expr(FILE* out, HirExpr* e) {
             break;
         case HIR_EXPR_OPAQUE:
             fprintf(out, "<opaque:%d>", e->as.opaque.node ? e->as.opaque.node->kind : -1);
+            break;
+        case HIR_EXPR_FIELD:
+            fputs("*(", out);
+            dump_expr(out, e->as.field.base);
+            fprintf(out, " + %d)", e->as.field.offset);
             break;
         case HIR_EXPR_BLOCK:
             fputs("<block>", out);
