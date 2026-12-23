@@ -4,6 +4,7 @@
 
 static int rt_used_copy_array;
 static int rt_used_free_array;
+static int rt_used_arena_alloc;
 
 typedef struct FreeInstClass FreeInstClass;
 struct FreeInstClass {
@@ -37,6 +38,7 @@ static int rt_array_helper_count;
 void asm_rt_mem_reset(void) {
     rt_used_copy_array = 0;
     rt_used_free_array = 0;
+    rt_used_arena_alloc = 0;
     rt_free_inst_classes = NULL;
     rt_tuple_helpers = NULL;
     rt_tuple_helper_count = 0;
@@ -50,6 +52,14 @@ void asm_rt_mark_copy_array(void) {
 
 void asm_rt_mark_free_array(void) {
     rt_used_free_array = 1;
+}
+
+void asm_rt_mark_arena_alloc(void) {
+    rt_used_arena_alloc = 1;
+}
+
+bool asm_rt_used_arena_alloc(void) {
+    return rt_used_arena_alloc != 0;
 }
 
 static void emit_tuple_copy_category(int category) {
@@ -415,8 +425,8 @@ static void emit_rt_free_inst(Class* klass) {
             emit_free_tuple_call(f->type);
         }
     }
-    printf("mov rdi, rbx\n");
-    cg_emit_rt_call("free");
+    // クラス参照本体はバンプアリーナから確保するため個別 free しない。
+    // 配列フィールドや非インラインタプルフィールドのみ決定的に解放する。
     printf("add rsp, 8\n");
     printf("pop rbx\n");
     printf("pop rbp\n");
@@ -649,7 +659,58 @@ void asm_rt_prepare_free_inst_tuples(void) {
     }
 }
 
+// クラスインスタンス用チャンク式バンプアロケータ。
+// rdi = 必要バイト数。16バイト整列・ゼロ初期化済みの領域を rax に返す。
+static void emit_rt_arena_alloc(void) {
+    int nz = cg_new_label();
+    int slow = cg_new_label();
+    int got_size = cg_new_label();
+    printf("__rt_spell_arena_alloc:\n");
+    printf("add rdi, 15\n");
+    printf("and rdi, -16\n");
+    printf("test rdi, rdi\n");
+    printf("jnz .L%d\n", nz);
+    printf("mov rdi, 16\n");
+    printf(".L%d:\n", nz);
+    printf("mov rax, [rip + __spell_arena_cur]\n");
+    printf("lea rcx, [rax + rdi]\n");
+    printf("cmp rcx, [rip + __spell_arena_end]\n");
+    printf("ja .L%d\n", slow);
+    printf("mov [rip + __spell_arena_cur], rcx\n");
+    printf("ret\n");
+    printf(".L%d:\n", slow);
+    printf("push rbx\n");
+    printf("push r12\n");
+    printf("sub rsp, 8\n");
+    printf("mov rbx, rdi\n");
+    printf("mov r12, 65536\n");
+    printf("cmp rbx, r12\n");
+    printf("jbe .L%d\n", got_size);
+    printf("mov r12, rbx\n");
+    printf(".L%d:\n", got_size);
+    printf("mov rdi, 1\n");
+    printf("mov rsi, r12\n");
+    printf("call calloc\n");
+    printf("lea rcx, [rax + r12]\n");
+    printf("mov [rip + __spell_arena_end], rcx\n");
+    printf("lea rcx, [rax + rbx]\n");
+    printf("mov [rip + __spell_arena_cur], rcx\n");
+    printf("add rsp, 8\n");
+    printf("pop r12\n");
+    printf("pop rbx\n");
+    printf("ret\n");
+    printf(".bss\n");
+    printf("__spell_arena_cur:\n");
+    printf(".zero %d\n", layout_word_bytes());
+    printf("__spell_arena_end:\n");
+    printf(".zero %d\n", layout_word_bytes());
+    printf(".text\n");
+}
+
 void asm_emit_copy_free_runtime_helpers(void) {
+    if (rt_used_arena_alloc) {
+        emit_rt_arena_alloc();
+    }
     // タプルのコピーヘルパ: copy_array を使うことが
     // あるため、その使用判定より前に出す
     emit_rt_tuple_helpers(true);

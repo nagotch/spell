@@ -166,13 +166,13 @@ def main() {
         (22, t022, false), (23, t023, true), (26, t026, true), (27, t027, false),
         (28, t028, false), (29, t029, true), (30, t030, true), (31, t031, false),
         (32, t032, true), (33, t033, false), (34, t034, false), (35, t035, true),
-        (36, t036, true), (37, t037, false), (38, t038, true), (39, t039, true),
+        (36, t036, true), (37, t037, false), (38, t038, true), (39, t039, false),
         (43, t043, true), (44, t044, true), (45, t045, false), (70, t070, true),
         (71, t071, false), (72, t072, true), (73, t073, false), (74, t074, false),
         (75, t075, true), (76, t076, false), (77, t077, true), (78, t078, true),
         (79, t079, true), (80, t080, true), (81, t081, false), (82, t082, true),
         (83, t083, false), (84, t084, true), (85, t085, false), (86, t086, false),
-        (87, t087, true), (88, t088, true), (89, t089, true), (90, t090, false),
+        (87, t087, true), (88, t088, true), (89, t089, true), (90, t090, true),
         (91, t091, false), (92, t092, true)
     ];
     fails = run_tests(tests) + run_bool_tests(bool_tests);

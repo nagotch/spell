@@ -515,6 +515,35 @@ static void emit_rt_rangesum_disable(void) {
     printf("ret\n");
 }
 
+void asm_emit_rt_array_shrink(void) {
+    int word = layout_word_bytes();
+    int header = layout_array_header_bytes();
+    int done = cg_new_label();
+    int nocache = cg_new_label();
+    printf("%s:\n", builtin_rt_name(BUILTIN_ARRAY_SHRINK));
+    printf("mov rax, [rdi-%d]\n", word);
+    printf("test rax, rax\n");
+    printf("jz .L%d\n", done);
+    printf("dec rax\n");
+    printf("mov [rdi-%d], rax\n", word);
+    if (layout_rangesum_cache_active()) {
+        printf("cmp qword ptr [rdi-%d], 1\n", header);
+        printf("jbe .L%d\n", nocache);
+        printf("push rdi\n");
+        printf("push rax\n");
+        printf("sub rsp, 8\n");
+        printf("mov rdi, [rdi-%d]\n", header);
+        printf("call free\n");
+        printf("add rsp, 8\n");
+        printf("pop rax\n");
+        printf("pop rdi\n");
+        printf("mov qword ptr [rdi-%d], 0\n", header);
+        printf(".L%d:\n", nocache);
+    }
+    printf(".L%d:\n", done);
+    printf("ret\n");
+}
+
 void asm_emit_rangesum_runtime_helpers(bool used_rangesum,
         bool used_rangesum_disable) {
     if (used_rangesum) {

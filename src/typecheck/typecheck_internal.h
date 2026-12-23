@@ -115,6 +115,9 @@ struct IntSet {
 };
 
 bool global_is_tainted(char* name, int len);
+// 所有権・借用最適化パイプラインの標準パス
+void run_implicit_borrow_pass(Function* prog);
+void run_lastuse_move_pass(Function* prog);
 void drop_analysis(Function* prog);
 IntSet** taint_slots_of(Function* fn);
 bool iset_has(IntSet* s, int v);

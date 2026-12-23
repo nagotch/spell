@@ -414,21 +414,22 @@ true false</pre>
   オペランドの型で意味が決まります。解決順は次のとおりです。
 </p>
 <table>
-  <tr><th>形</th><th>1.</th><th>2.</th><th>3.</th></tr>
-  <tr><td><code>A &lt;- B</code></td><td><code>A.__push_back__(B)</code></td><td><code>A = B.__pop_front__()</code></td><td rowspan="2">両辺が <code>int</code> なら比較</td></tr>
+  <tr><th>形</th><th>1.</th><th>2.</th></tr>
+  <tr><td><code>A &lt;- B</code></td><td><code>A.__push_back__(B)</code></td><td><code>A = B.__pop_front__()</code></td></tr>
   <tr><td><code>A -&gt; B</code></td><td><code>B.__push_front__(A)</code></td><td><code>B = A.__pop_back__()</code></td></tr>
 </table>
 <p>
-  比較として解決される場合、<code>a &lt;- b</code> は <code>a &lt; -b</code>、<code>a -&gt; b</code> は <code>a &gt; -b</code> と同じです
-  （符号反転される側は1回だけ評価されます）。pop 側の代入先は、通常の代入先と同じ形（変数・添字・フィールド）が使え、新しい変数への束縛もできます。
+  <code>&lt;-</code> / <code>-&gt;</code> は push / pop 専用の演算子です（文頭の <code>&lt;-</code> は <code>return</code> の糖衣）。<code>int</code> 同士の <code>a &lt; -b</code> / <code>a &gt; -b</code> フォールバックは廃止されました。pop 側の代入先は、通常の代入先と同じ形（変数・添字・フィールド）が使え、新しい変数への束縛もできます。
   演算子は通常メソッドを直接呼ばず、ダンダーへだけ展開されます（<a href="#s12">§12</a>）。
 </p>
 
 <figure class="code">
-  <figcaption>例 — int 同士の矢印は比較</figcaption>
-<pre>a = 3
-b = 5
-print(a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b)</pre>
+  <figcaption>例 — 配列・Deque への push / pop</figcaption>
+<pre>q = Deque&lt;int&gt;(zero_int)
+q &lt;- 3
+q &lt;- 5
+x &lt;- q
+print(x)</pre>
 </figure>
 
 <figure class="out">
@@ -487,7 +488,7 @@ print(a &lt;- b, a -&gt; b, a &lt; -b, a &gt; -b)</pre>
   そのため <code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わらず、使いまわし（エイリアス）を気にする必要はありません。
   対象は配列だけで、クラスインスタンス（<code>str</code> や <code>Dict</code> なども含む）は従来どおり参照として渡ります。メソッドのレシーバ <code>self</code> はコピーされません（<code>sort</code> や <code>append</code> が変数そのものを書き換えるため）。
   型の分からない値は深さが決められないためコピーされません。
-  なお、辞書の値への連鎖代入 <code>d[k][j] = v</code> は読み出した複製への書き込みになり、辞書へは届きません（<code>tmp = d[k]</code> と取り出して書き戻してください）。
+  辞書の値への連鎖代入 <code>d[k][j] = v</code> は辞書の中身へ直接書き込みます。ただし複合代入 <code>d[k][j] += v</code> は読み出した複製への書き込みになり、辞書へは届きません（<code>d[k][j] = d[k][j] + v</code> と書いてください）。
 </p>
 <p class="note">
   どこにも代入されていない名前を読むと、コンパイルエラーになります（グローバルの定義の判定は文の前後関係ではなく、プログラム全体での代入の有無で行います。
@@ -1224,7 +1225,8 @@ print(dp[1], dp[2], dp[1] + INF)</pre>
 <table>
   <tr><th>操作</th><th>内容</th></tr>
   <tr><td><code>len</code></td><td>文字数（バイト数ではなく文字コードの個数）</td></tr>
-  <tr><td><code>s[i]</code>（<code>__getitem__</code>）</td><td>i 番目の文字だけからなる長さ1の <code>str</code> を返す。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー。添字への代入はできない（<code>__setitem__</code> は無い）</td></tr>
+  <tr><td><code>s[i]</code>（<code>__getitem__</code>）</td><td>i 番目の文字だけからなる長さ1の <code>str</code> を返す。添え字は配列と同じ規則（許可範囲は -長さ..長さ-1、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー</td></tr>
+  <tr><td><code>s[i] = v</code>（<code>__setitem__</code>）</td><td>i 番目の文字を <code>v</code> の先頭の文字で置き換える。負の添え字は末尾から数える。<code>i</code> の範囲外と <code>v</code> が空文字列の場合は実行時エラー（<code>for</code> の書き戻しは空文字列なら何もしない）。<code>v</code> が <code>str</code> 以外ならコンパイルエラー。通常構文の書き込み前に受け手を複製して付け替えるため、リテラルや別名などの共有先は変わらない（評価順は右辺 → 対象 → 添え字 → 格納。ただし <code>__setitem__</code> の直接呼び出しは複製を通らない）。スライスへの代入 <code>s[i:j] = v</code> はコンパイルエラー</td></tr>
   <tr><td><code>s?[i]</code></td><td>安全添え字（配列の節を参照）。要素は通常の <code>s[i]</code> と同じ</td></tr>
   <tr><td><code>s[i:j]</code>（スライス）</td><td>i 以上 j 未満の部分文字列（新しい <code>str</code>）。端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める（配列の節のスライスを参照）</td></tr>
   <tr><td><code>s * n</code>（<code>__mul__</code>）</td><td><code>s</code> を <code>n</code> 回繰り返した新しい文字列。<code>n</code> が 0 以下なら空文字列。逆向きの <code>n * s</code> は書けない</td></tr>
@@ -1858,7 +1860,7 @@ for d in DIR4 {
   <tr><td><code>__pow__</code></td><td><code>**</code>、<code>**=</code></td><td>int 同士の <code>**</code> は組み込みの繰り返し二乗法で計算され、クラス同士のときだけ呼ばれる（ModInt のような用途）</td></tr>
   <tr><td><code>__eq__</code> <code>__ne__</code></td><td><code>==</code> <code>!=</code>、<code>Dict</code> のキー照合</td><td><code>__eq__</code> が無いクラスの <code>==</code> は同一性</td></tr>
   <tr><td><code>__contains__(v) -&gt; bool</code></td><td><code>v in obj</code> / <code>v not in obj</code></td><td>所属判定。戻り値は <code>bool</code> でなければならない。配列・<code>str</code>・<code>Dict</code> が実装している</td></tr>
-  <tr><td><code>__lt__</code> <code>__le__</code></td><td><code>&lt;</code> <code>&lt;=</code> と連鎖比較</td><td><code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて <code>__lt__</code> / <code>__le__</code> に帰着。<code>&gt;=</code> の右辺が複合式だと左結合の意味に化ける既知の制限がある</td></tr>
+  <tr><td><code>__lt__</code> <code>__le__</code></td><td><code>&lt;</code> <code>&lt;=</code> と連鎖比較</td><td><code>&gt;</code> <code>&gt;=</code> は左右を入れ替えて <code>__lt__</code> / <code>__le__</code> に帰着。<code>==</code> / <code>!=</code> / <code>in</code> / <code>not in</code> と同一段で連鎖比較できる</td></tr>
   <tr><td><code>__hash__() -&gt; int</code></td><td><code>Dict</code> のキー</td><td><code>__eq__</code> と対で実装する。<code>Dict</code> は <code>__hash__</code> の無い型をキーにできない</td></tr>
   <tr><td><code>__bool__() -&gt; bool</code></td><td>条件（<code>if</code> / <code>while</code> の条件、<code>!</code> / <code>&amp;&amp;</code> / <code>||</code> の被演算子）</td><td>クラス・配列・文字列を条件に使うとその結果で判定する。無いクラスを条件に使うのはコンパイルエラー。<code>str</code>・配列・<code>Deque</code>・<code>Dict</code> は「長さが 0 でないこと」で実装されている</td></tr>
   <tr><td><code>__str__() -&gt; str</code></td><td><code>print</code>、文字列連結での自動変換</td><td>無ければ出力時にエラー（<code>Range</code> や <code>Dict</code> はこちら）</td></tr>

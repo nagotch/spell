@@ -6,6 +6,9 @@
 // 移行済みのノード種別では gen は gen_rax + push として定義され、
 // gen_rax のフォールバックは未移行の種別に対してだけ gen + pop を使う（片方向）。
 #include "codegen_internal.h"
+#include "hir/hir.h"
+#include "mir/mir.h"
+#include "lir/lir.h"
 #include "run.h"
 #include <limits.h>
 
@@ -545,6 +548,9 @@ static void ra_scan(Node* n, int depth) {
         ra_scan(n->body, inner);
         ra_scan(n->args, depth);
         ra_scan(n->drop_frees, depth);
+        if (n->reresolve && n->reresolve != n) {
+            ra_scan(n->reresolve, depth);
+        }
     }
 }
 
@@ -869,6 +875,9 @@ static void gp_walk(Node* n, Function* fn, GAcc* accs, int naccs) {
         gp_walk(n->body, fn, accs, naccs);
         gp_walk(n->args, fn, accs, naccs);
         gp_walk(n->drop_frees, fn, accs, naccs);
+        if (n->reresolve && n->reresolve != n) {
+            gp_walk(n->reresolve, fn, accs, naccs);
+        }
     }
 }
 
@@ -2716,6 +2725,14 @@ static void emit_call_location(Node* node) {
     }
 }
 
+// クラス実体（value class のコピーと enum 値を含む）はバンプアリーナから確保する。
+// free_inst が本体を解放しないので、calloc すると回収されないまま残る
+static void emit_inst_alloc(int size) {
+    printf("mov rdi, %d\n", size);
+    cg_emit_rt_call("__rt_spell_arena_alloc");
+    asm_rt_mark_arena_alloc();
+}
+
 static void gen_construct(Node* node) {
     int args_cnt = 0;
     for (Node* arg = node->args; arg; arg = arg->next) {
@@ -2771,10 +2788,7 @@ static void gen_construct(Node* node) {
         return;
     }
     int size = layout_class_instance_bytes(node->klass);
-    int label = new_label();
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", size);
-    emit_call(label, NULL, 6, "calloc");
+    emit_inst_alloc(size);
     printf("mov rdi, rax\n");
     int extra = 0;
     if (staged) {
@@ -2831,7 +2845,6 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_ARGC: return "__rt_spell_argc";
         case BUILTIN_ARGV_CHARS: return "__rt_spell_argv_chars";
         case BUILTIN_READ_FILE_CHARS: return "__rt_spell_read_file_chars";
-        case BUILTIN_IO_OK: return "__rt_spell_io_ok";
         case BUILTIN_WRITE_FILE_CHARS: return "__rt_spell_write_file_chars";
         case BUILTIN_STDERR_CHARS: return "__rt_spell_stderr_chars";
         case BUILTIN_EXIT: return "__rt_spell_exit";
@@ -2847,6 +2860,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_INT_ARRAY_COUNT: return "__rt_spell_int_array_count";
         case BUILTIN_INT_ARRAY_MAX: return "__rt_spell_int_array_max";
         case BUILTIN_INT_ARRAY_SUM: return "__rt_spell_int_array_sum";
+        case BUILTIN_ARRAY_SHRINK: return "__rt_spell_array_shrink";
         case BUILTIN_INT_ARRAY_SLICE: return "__rt_spell_int_array_slice";
         case BUILTIN_STR_FIND: return "__rt_spell_str_find";
         case BUILTIN_STR_LT: return "__rt_spell_str_lt";
@@ -3620,9 +3634,7 @@ static void cg_scope_pop_emit() {
 static void gen_rax_enum_make(Node* node) {
     int np = node->array_len;
     int size = (1 + np) * layout_word_bytes();
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", size);
-    emit_call(new_label(), NULL, 6, "calloc");
+    emit_inst_alloc(size);
     printf("mov qword ptr [rax], %ld\n", node->val);
     if (np > 0) {
         emit_push("rax");
@@ -3652,9 +3664,7 @@ static void gen_rax_vcopy(Node* node) {
     int words = size / layout_word_bytes();
     gen_rax(node->left_child);
     emit_push("rax");
-    printf("mov rdi, 1\n");
-    printf("mov rsi, %d\n", size);
-    emit_call(new_label(), NULL, 6, "calloc");
+    emit_inst_alloc(size);
     emit_pop("rcx");
     emit_copy_tuple_words("rax", "rcx", words, "rdx");
 }
@@ -5318,6 +5328,9 @@ static void emit_runtime_helpers(int used) {
     if (used & (1 << BUILTIN_INT_ARRAY_SUM)) {
         asm_emit_rt_int_array_sum();
     }
+    if (used & (1 << BUILTIN_ARRAY_SHRINK)) {
+        asm_emit_rt_array_shrink();
+    }
     if (used & (1 << BUILTIN_PRINT_INT)) {
         asm_emit_rt_print_int();
     }
@@ -5823,6 +5836,7 @@ static const char* leaf_param_reg(const Function* fn, const Node* node) {
 static bool emit_frameless_leaf(const Function* fn) {
     const Node* ret = fn->body;
     if (spell_debug_mode || fn->klass || fn->is_lambda
+            || fn->nparams > 6   // 7個目以降の引数はスタック渡し
             || (fn->len == 4 && !memcmp(fn->name, "main", 4))
             || (fn->len >= 8 && !memcmp(fn->name, "__spell_", 8))
             || !fn->return_type || fn->return_type->kind != TY_INT
@@ -5929,8 +5943,6 @@ void codegen(Function* prog) {
     printf(".zero %d\n", layout_word_bytes());
     printf("__spell_argv:\n");
     printf(".zero %d\n", layout_word_bytes());
-    printf("__spell_io_status:\n");
-    printf(".zero %d\n", layout_word_bytes());
     if (tuple_alloc_count_enabled()) {
         printf("__spell_tuple_alloc_counts:\n");
         printf(".zero %d\n", TUPLE_ALLOC_CATEGORY_COUNT * layout_word_bytes());
@@ -5962,6 +5974,37 @@ void codegen(Function* prog) {
         }
     }
     printf(".text\n");
+    CompileContext* ctx = ctx_current();
+    ctx->debug_mode = spell_debug_mode;
+    HirProgram* hir_prog = hir_lower_program(ctx, prog);
+    if (!hir_verify(hir_prog, stderr)) {
+        error_internal("HIR の検証に失敗しました");
+    }
+    if (ctx->dump_hir) {
+        hir_dump(hir_prog, stderr);
+    }
+    MirProgram* mir_prog = mir_lower_program(ctx, hir_prog);
+    if (!mir_verify(mir_prog, stderr)) {
+        error_internal("MIR の検証に失敗しました");
+    }
+    if (ctx->dump_mir) {
+        mir_dump(mir_prog, stderr);
+    }
+    mir_optimize_program(mir_prog);
+    if (!mir_verify(mir_prog, stderr)) {
+        error_internal("最適化後 MIR の検証に失敗しました");
+    }
+    if (ctx->dump_mir_opt) {
+        mir_dump(mir_prog, stderr);
+    }
+    mir_analyze_program(mir_prog);
+    if (ctx->dump_mir_analysis) {
+        mir_dump_analysis(mir_prog, stderr);
+    }
+    LirProgram* lir_prog = lir_lower_program(ctx, mir_prog);
+    if (ctx->dump_lir) {
+        lir_dump(lir_prog, stderr);
+    }
     while (prog) {
         if (prog->tparam_count > 0 || (prog->klass && prog->klass->tparam_count > 0)) {
             prog = prog->next;
@@ -5976,6 +6019,21 @@ void codegen(Function* prog) {
         printf("\n");
         print_func_label_fn(prog);
         printf(":\n");
+        // Emit optimal 2-instruction frameless leaf functions directly
+        if (emit_frameless_leaf(prog)) {
+            prog = prog->next;
+            continue;
+        }
+        // Route eligible non-debug functions through HIR -> SSA MIR -> Opt -> LIR + Linear Scan RA
+        if (ctx->enable_ir_backend && !spell_debug_mode && lir_prog) {
+            LirFunc* lf = lir_find_func(lir_prog, prog);
+            if (lf) {
+                fflush(ctx_asm_out(ctx));
+                lir_emit_func(ctx, lf, ctx_asm_out(ctx), new_label, print_func_label_fn, false);
+                prog = prog->next;
+                continue;
+            }
+        }
         // int の加算と新しい配列の構築を同じ走査で行う。
         // Debug とその他の要素型では prelude の本体を生成する。
         Class* klass = prog->klass;

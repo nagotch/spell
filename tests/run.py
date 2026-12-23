@@ -288,10 +288,14 @@ def text(data):
 
 def expand(line):
     def line_number(m):
-        source = (ROOT / "src" / "prelude.sp").read_text().split("\n")
-        found = [i for i, s in enumerate(source, 1) if re.search(m.group(2), s)]
+        sources = [ROOT / "src" / "prelude.sp"] + sorted((ROOT / "src" / "std").glob("*.sp"))
+        found = []
+        for src_path in sources:
+            for i, s in enumerate(src_path.read_text().split("\n"), 1):
+                if re.search(m.group(2), s):
+                    found.append(i)
         if len(found) != 1:
-            raise Failure(f"prelude.sp で {m.group(2)!r} に一致する行が {len(found)} 個です")
+            raise Failure(f"prelude.sp / std/*.sp で {m.group(2)!r} に一致する行が {len(found)} 個です")
         return str(found[0] + int(m.group(1) or 0))
 
     return re.sub(r"\{prelude-line(\+\d+)?:(.*?)\}", line_number, line)

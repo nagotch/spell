@@ -29,9 +29,13 @@ static void link_binary(const char* output, const char* assembly, FILE* input) {
 
 static void compile(RunSource input, RunSource prelude, const char* output_name,
         bool complexity, bool only_assembly) {
+    char* hint = input.text ? NULL : run_read_source(input.path).text;
+    spell_set_user_source_hint(input.text ? input.text : hint);
     Function* prog = prelude.text ? load_program_prelude_text(prelude.text, prelude.path)
                                   : load_program_prelude(prelude.path);
     Function* user_prog = input.text ? load_program_text(input.text, input.path) : load_program(input.path);
+    spell_set_user_source_hint(NULL);
+    free(hint);
     if (prog) {
         Function* tail = prog;
         while (tail->next) {
@@ -57,16 +61,20 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
     if (!asm_mem) {
         error_plain("アセンブリのバッファを作成できませんでした");
     }
+    CompileContext* ctx = ctx_current();
+    FILE* saved_asm_out = ctx->asm_out;
+    ctx->asm_out = asm_mem;
     FILE* saved_stdout = stdout;
     stdout = asm_mem;
 
-    printf(".intel_syntax noprefix\n");
+    ctx_emit(ctx, ".intel_syntax noprefix\n");
 
     codegen(prog);
 
-    printf(".section .note.GNU-stack,\"\",@progbits\n");
+    ctx_emit(ctx, ".section .note.GNU-stack,\"\",@progbits\n");
 
     stdout = saved_stdout;
+    ctx->asm_out = saved_asm_out;
     if (ferror(asm_mem) || fclose(asm_mem) == EOF) {
         error_plain("アセンブリのバッファに書き込めませんでした");
     }
@@ -126,6 +134,7 @@ int main(int argc, char **argv) {
     bool complexity = false;
     bool seen_debug = false;
     bool seen_submit = false;
+    bool seen_bundle = false;
     bool seen_timeout = false;
     struct timespec timeout = {.tv_sec = 5};
     char* output_name = NULL;
@@ -142,10 +151,24 @@ int main(int argc, char **argv) {
             output_name = argv[i];
         } else if (!strcmp(arg, "--complexity")) {
             complexity = true;
+        } else if (!strcmp(arg, "--dump-hir")) {
+            ctx_current()->dump_hir = true;
+        } else if (!strcmp(arg, "--dump-mir")) {
+            ctx_current()->dump_mir = true;
+        } else if (!strcmp(arg, "--dump-mir-opt")) {
+            ctx_current()->dump_mir_opt = true;
+        } else if (!strcmp(arg, "--dump-mir-analysis")) {
+            ctx_current()->dump_mir_analysis = true;
+        } else if (!strcmp(arg, "--dump-lir")) {
+            ctx_current()->dump_lir = true;
+        } else if (!strcmp(arg, "--no-ir-backend")) {
+            ctx_current()->enable_ir_backend = false;
         } else if (!strcmp(arg, "--debug")) {
             seen_debug = true;
         } else if (!strcmp(arg, "--submit")) {
             seen_submit = true;
+        } else if (!strcmp(arg, "--bundle")) {
+            seen_bundle = true;
         } else if (!strcmp(arg, "--timeout")) {
             if (++i == argc) {
                 error_plain("--timeout には秒数を指定してください");
@@ -171,6 +194,19 @@ int main(int argc, char **argv) {
     }
     if (complexity && only_assembly) {
         error_plain("--complexity は -S と同時に指定できません");
+    }
+    if (seen_bundle) {
+        char* bundled = spell_bundle_program(input_name);
+        if (output_name) {
+            FILE* fp = fopen(output_name, "w");
+            if (!fp || fputs(bundled, fp) == EOF || fclose(fp) == EOF) {
+                error_plain("バンドル出力`%s`に書き込めませんでした", output_name);
+            }
+        } else {
+            fputs(bundled, stdout);
+        }
+        free(bundled);
+        return 0;
     }
     spell_run_mode = !output_name && !only_assembly && !complexity;
     if (spell_run_mode && seen_submit) {

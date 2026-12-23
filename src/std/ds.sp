@@ -1,0 +1,350 @@
+class SegTree<T> {
+    public n: int;
+    public size: int;
+    public d: [T];
+    public e: T;
+    private op: fn(T, T) -> T;
+
+    def __init__(self, n: int, e: T, op: fn(T, T) -> T) {
+        self.n = n;
+        self.size = 1;
+        while self.size < n { self.size = self.size * 2; }
+        self.d = [e; self.size * 2];
+        self.e = e;
+        self.op = op;
+    }
+
+    def __init__(self, a: [T], e: T, op: fn(T, T) -> T) {
+        self.n = a.len;
+        self.size = 1;
+        while self.size < self.n { self.size = self.size * 2; }
+        self.d = [e; self.size * 2];
+        self.e = e;
+        self.op = op;
+        i = 0;
+        while i < self.n {
+            self.d[self.size + i] = a[i];
+            i += 1;
+        }
+        i = self.size - 1;
+        while i >= 1 {
+            self.d[i] = self.op(self.d[i * 2], self.d[i * 2 + 1]);
+            i -= 1;
+        }
+    }
+
+    def len(self) -> int {
+        return self.n;
+    }
+
+    def set(self, i: int, x: T) {
+        p = i + self.size;
+        self.d[p] = x;
+        p /= 2;
+        while p >= 1 {
+            self.d[p] = self.op(self.d[p * 2], self.d[p * 2 + 1]);
+            p /= 2;
+        }
+    }
+
+    def get(self, i: int) -> T {
+        return self.d[i + self.size];
+    }
+
+    def prod(self, l: int, r: int) -> T {
+        sml = self.e;
+        smr = self.e;
+        l += self.size;
+        r += self.size;
+        while l < r {
+            if l % 2 == 1 {
+                sml = self.op(sml, self.d[l]);
+                l += 1;
+            }
+            if r % 2 == 1 {
+                r -= 1;
+                smr = self.op(self.d[r], smr);
+            }
+            l /= 2;
+            r /= 2;
+        }
+        return self.op(sml, smr);
+    }
+
+    def all_prod(self) -> T {
+        return self.d[1];
+    }
+}
+
+# 遅延セグメント木の「作用」の3点セット。作用の単位元 idf、
+# 作用を要素へ適用する mapping、作用同士の合成 composition をまとめた
+# もので、LazySegTree のコンストラクタへ1つにまとめて渡す。spell の
+# 引数は self を含めて6個までという制限があり、LazySegTree に必要な
+# 6点（長さ・単位元・演算・単位元・適用・合成）がそのままでは渡せない
+# ため、この形にしている。composition(f, g) は「g を適用した後に f を
+# 適用する」合成を返す（AtCoder Library と同じ規約）。mapping(idf, x)
+# == x と composition(idf, f) == f の成立が前提。加えて
+# composition(f, idf) == f、composition の結合則、そして作用と演算の
+# 整合性 mapping(f, op(x, y)) == op(mapping(f, x), mapping(f, y)) が
+# 必要。もう1つの前提として、
+# mapping(f, x) は作用後のノード値が作用前のノード値 x だけから決まる
+# ものでなければならない。例えば区間代入で区間和を取りたい場合は、
+# 要素を (合計, 長さ) の組（Pos2 等）で持ち、mapping が長さを使える
+# 形にする
+class Act<T, F> {
+    idf: F;
+    mapping: fn(F, T) -> T;
+    composition: fn(F, F) -> F;
+
+    def __init__(self, idf: F, mapping: fn(F, T) -> T, composition: fn(F, F) -> F) {
+        self.idf = idf;
+        self.mapping = mapping;
+        self.composition = composition;
+    }
+}
+
+# 遅延セグメント木。SegTree の演算 op / 単位元 e に加えて、
+# 区間への作用を Act<T, F> として受け取る。遅延の押し下げは
+# mapping(idf, x) == x の前提のもとで無条件に行う。
+# 区間は半開区間 [l, r)。範囲外アクセスは未定義で、検査はしない。
+# 実装は SegTree と同じ 2 の冪の配置の上での再帰
+class LazySegTree<T, F> {
+    public n: int;
+    public size: int;
+    public d: [T];
+    private lz: [F];
+    public e: T;
+    private op: fn(T, T) -> T;
+    private idf: F;
+    private mapping: fn(F, T) -> T;
+    private composition: fn(F, F) -> F;
+    # apply の再帰が引数上限（self 込み6個）に当たるため、問い合わせ
+    # 範囲と作用は一時フィールド経由で渡す（再入は想定しない）
+    private tmp_l: int;
+    private tmp_r: int;
+    private tmp_f: F;
+
+    def __init__(self, n: int, e: T, op: fn(T, T) -> T, act: Act<T, F>) {
+        self.n = n;
+        self.size = 1;
+        while self.size < n { self.size = self.size * 2; }
+        self.d = [e; self.size * 2];
+        self.lz = [act.idf; self.size * 2];
+        self.e = e;
+        self.op = op;
+        self.idf = act.idf;
+        self.mapping = act.mapping;
+        self.composition = act.composition;
+        self.tmp_l = 0;
+        self.tmp_r = 0;
+        self.tmp_f = act.idf;
+    }
+
+    def __init__(self, a: [T], e: T, op: fn(T, T) -> T, act: Act<T, F>) {
+        self.n = a.len;
+        self.size = 1;
+        while self.size < self.n { self.size = self.size * 2; }
+        self.d = [e; self.size * 2];
+        self.lz = [act.idf; self.size * 2];
+        self.e = e;
+        self.op = op;
+        self.idf = act.idf;
+        self.mapping = act.mapping;
+        self.composition = act.composition;
+        self.tmp_l = 0;
+        self.tmp_r = 0;
+        self.tmp_f = act.idf;
+        i = 0;
+        while i < self.n {
+            self.d[self.size + i] = a[i];
+            i += 1;
+        }
+        i = self.size - 1;
+        while i >= 1 {
+            self.d[i] = self.op(self.d[i * 2], self.d[i * 2 + 1]);
+            i -= 1;
+        }
+    }
+
+    def len(self) -> int {
+        return self.n;
+    }
+
+    # ノード k へ作用 f を適用する（d へ反映し、内部ノードなら遅延にも積む）
+    def apply_node(self, k: int, f: F) {
+        self.d[k] = self.mapping(f, self.d[k]);
+        if k < self.size {
+            self.lz[k] = self.composition(f, self.lz[k]);
+        }
+    }
+
+    # ノード k に積まれた遅延を子へ押し下げて消す
+    def push(self, k: int) {
+        if k < self.size {
+            self.apply_node(k * 2, self.lz[k]);
+            self.apply_node(k * 2 + 1, self.lz[k]);
+            self.lz[k] = self.idf;
+        }
+    }
+
+    def set(self, i: int, x: T) {
+        self.set_rec(1, 0, self.size, i, x);
+    }
+
+    def set_rec(self, k: int, l: int, r: int, i: int, x: T) {
+        if r - l == 1 {
+            self.d[k] = x;
+        } else {
+            self.push(k);
+            m = (l + r) / 2;
+            if i < m {
+                self.set_rec(k * 2, l, m, i, x);
+            } else {
+                self.set_rec(k * 2 + 1, m, r, i, x);
+            }
+            self.d[k] = self.op(self.d[k * 2], self.d[k * 2 + 1]);
+        }
+    }
+
+    def get(self, i: int) -> T {
+        return self.get_rec(1, 0, self.size, i);
+    }
+
+    def get_rec(self, k: int, l: int, r: int, i: int) -> T {
+        if r - l == 1 {
+            return self.d[k];
+        }
+        self.push(k);
+        m = (l + r) / 2;
+        if i < m {
+            return self.get_rec(k * 2, l, m, i);
+        }
+        return self.get_rec(k * 2 + 1, m, r, i);
+    }
+
+    def prod(self, l: int, r: int) -> T {
+        return self.prod_rec(1, 0, self.size, l, r);
+    }
+
+    def prod_rec(self, k: int, l: int, r: int, ql: int, qr: int) -> T {
+        if qr <= l || r <= ql {
+            return self.e;
+        }
+        if ql <= l && r <= qr {
+            return self.d[k];
+        }
+        self.push(k);
+        m = (l + r) / 2;
+        return self.op(self.prod_rec(k * 2, l, m, ql, qr),
+                       self.prod_rec(k * 2 + 1, m, r, ql, qr));
+    }
+
+    def apply(self, i: int, f: F) {
+        self.apply(i, i + 1, f);
+    }
+
+    def apply(self, l: int, r: int, f: F) {
+        self.tmp_l = l;
+        self.tmp_r = r;
+        self.tmp_f = f;
+        self.apply_rec(1, 0, self.size);
+    }
+
+    def apply_rec(self, k: int, l: int, r: int) {
+        if self.tmp_r <= l || r <= self.tmp_l {
+            # 問い合わせ範囲の外。何もしない
+        } else if self.tmp_l <= l && r <= self.tmp_r {
+            self.apply_node(k, self.tmp_f);
+        } else {
+            self.push(k);
+            m = (l + r) / 2;
+            self.apply_rec(k * 2, l, m);
+            self.apply_rec(k * 2 + 1, m, r);
+            self.d[k] = self.op(self.d[k * 2], self.d[k * 2 + 1]);
+        }
+    }
+
+    def all_prod(self) -> T {
+        return self.d[1];
+    }
+}
+
+# 2次元・3次元の座標。N は
+# 次元で、成分は x / y（3次元なら z も）。リテラル `{x, y}` / `{x, y, z}`
+# は Pos<2> / Pos<3> の構築への糖衣。
+# `(...)` はタプル専用。演算は要素ごとで、`__eq__` /
+# `__hash__` があるため Dict のキーにも使える。添字 `p[0]` / `p[1]` /
+# `p[2]` は x / y / z に対応する。グリッド配列への `a[p]` は、型検査が
+# `a[p[0]][p[1]]` へ書き換える。
+# `if N == ...` は実体化の時点で決まり、成り立つ側だけが残る
+
+class DSU {
+    private _n: int;
+    # 下の _ps は内部用だが、経路の形を組んで find を検査する回帰
+    # テストが直接読み書きするため public のままにする
+    public _ps: [int];
+
+    def __init__(self, $n: int) {
+        self._n = n;
+        self._ps = [-1] * n;
+    }
+
+    # 根を返す。辿りながら各要素を祖父へ付け替える（経路半減）ため、
+    # 木は急速に浅くなる。再帰ではなく反復で書くので、深い木でも
+    # スタックはあふれない
+    def find(self, $x: int) -> int {
+        v = x;
+        while true { p = self._ps[v];
+            if p < 0 { return v; }
+            g = self._ps[p];
+            if g < 0 { return p; }
+            # 保持している祖父の添え字から探索を続ける
+            self._ps[v] = g;
+            v = g;
+        }
+    }
+
+    # x と y の集合を併合する。既に同じ集合なら true を返して何も
+    # しない。併合したら false。大きい方の集合の根を残す
+    def union(self, $x: int, $y: int) -> bool {
+        rx = self.find(x);
+        ry = self.find(y);
+        if rx == ry { return true; }
+        if self._ps[rx] > self._ps[ry] { rx<->ry; }
+        self._ps[rx] = self._ps[rx] + self._ps[ry];
+        self._ps[ry] = rx;
+        return false;
+    }
+
+    def same(self, $x: int, $y: int) -> bool {
+        return self.find(x) == self.find(y);
+    }
+
+    # x の属する集合の要素数
+    def size(self, $x: int) -> int {
+        return -self._ps[self.find(x)];
+    }
+
+    # 全グループを返す。要素を 0..n-1 の順に走査して、最初に現れた
+    # 根の順にグループを並べ、各グループの中は要素の昇順になる
+    def groups(self) -> [[int]] {
+        d: Dict<int, [int]> = Dict(zero_array);
+        i = 0;
+        while i < self._n {
+            d[self.find(i)].append(i);
+            i += 1;
+        }
+        ks = d.keys();
+        res: [[int]] = [];
+        j = 0;
+        while j < ks.len {
+            res.append(d[ks[j]]);
+            j += 1;
+        }
+        return res;
+    }
+}
+
+# 剰余つき累乗（mint99 / mint17 の内部用）。base は
+# 0..mod-1 に正規化済みの前提で、二分累乗する。法はどちらも 2^31
+# 未満なので、途中の積は 2^62 未満に収まり int からあふれない

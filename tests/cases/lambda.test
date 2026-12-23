@@ -286,10 +286,10 @@ def main() { a = [1, 2]; a.sort_by(_ > 0); return 0; }
 順序比較（`<`）に対応していません
 
 === s172-2
---- error noeol
-def main() { a = [1, 2]; a.sorted_by(x => [x]); return 0; }
---- message
-順序比較（`<`）に対応していません
+--- run noeol
+def main() { a = [2, 1]; b = a.sorted_by(x => [x]); print(b); return 0; }
+--- out
+1 2
 
 === s172-3
 --- error noeol

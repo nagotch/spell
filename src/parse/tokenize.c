@@ -171,6 +171,15 @@ Token* tokenize(char* s) {
             continue;
         }
 
+        // 属性記法 `#[...]` は行コメント `#` より先にトークン化する
+        if ((*endptr)[0] == '#' && (*endptr)[1] == '[') {
+            last_token_ptr = new_token(TK_SYMBOL, last_token_ptr);
+            last_token_ptr->str = *endptr;
+            last_token_ptr->len = 2;
+            *endptr += 2;
+            continue;
+        }
+
         // 行コメント: `#` から行末まで。文字列の外なら
         // 行頭・行の途中を問わない（Python 式）
         if (**endptr == '#') {

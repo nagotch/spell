@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>OrderedSet&lt;T&gt; — spell ライブラリ</title>
+<link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
+</head>
+<body>
+<div class="wrap">
+<main class="main">
+<p class="eyebrow">ライブラリ — クラス</p>
+<h1 class="page" id="search-orderedset-t">OrderedSet&lt;T&gt;</h1>
+<p class="lede">重複しない要素を昇順に保持する集合</p>
+<figure class="code">
+  <figcaption>シグネチャ</figcaption>
+<pre>class OrderedSet&lt;T&gt;</pre>
+</figure>
+<p>要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。内部はソート済みブロック配列（B-Tree 相当の1段分割）です。</p>
+<h2 id="search-メソッドと演算">メソッドと演算</h2>
+<table>
+  <tr><th>シグネチャ</th><th>内容</th></tr>
+  <tr><td><code>add(x: T) -&gt; bool</code></td><td>要素を追加。新規追加なら <code>true</code></td></tr>
+  <tr><td><code>remove(x: T) -&gt; bool / erase(x: T) -&gt; bool</code></td><td>要素を削除。削除できたら <code>true</code></td></tr>
+  <tr><td><code>has(x: T) -&gt; bool / x in s</code></td><td>所属を調べる</td></tr>
+  <tr><td><code>min() -&gt; T / max() -&gt; T</code></td><td>最小・最大の要素</td></tr>
+  <tr><td><code>lower_bound(x: T) -&gt; int</code></td><td><code>x</code> 以上の最初の要素の 0-indexed 順位</td></tr>
+  <tr><td><code>upper_bound(x: T) -&gt; int</code></td><td><code>x</code> より大きい最初の要素の 0-indexed 順位</td></tr>
+  <tr><td><code>kth(k: int) -&gt; T</code></td><td>0-indexed で <code>k</code> 番目の要素</td></tr>
+  <tr><td><code>to_array() -&gt; [T]</code></td><td>昇順配列のコピー</td></tr>
+  <tr><td><code>len</code></td><td>要素数</td></tr>
+</table>
+</main>
+</div>
+</body>
+</html>

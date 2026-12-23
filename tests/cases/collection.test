@@ -568,3 +568,100 @@ def main() {
 6
 4 2 4 4 6 6 -7 -1
 
+=== own-dict-set-remove
+--- run
+def main() {
+    d = Dict<str, int>(zero_int);
+    d["a"] = 1;
+    d["b"] = 2;
+    d["c"] = 3;
+    print(d.remove("b"), d.erase("x"), d.len, d.has("b"));
+    print(d.keys());
+    ks: [str] = [];
+    for k in d { ks.append(k); }
+    print(ks);
+    d["b"] = 20;
+    print(d["b"], d.len);
+    print(d.keys());
+    # 大量の追加・削除でコンパクト化と再挿入を確認
+    m = Dict<int, int>(zero_int);
+    for i in 100 { m[i] = i * 2; }
+    for i in 80 { m.remove(i); }
+    for i in 80 { m[i] = i * 3; }
+    print(m.len, m[10], m[90]);
+    # Set
+    s = Set([1, 2, 3, 4]);
+    print(s.remove(2), s.erase(9), s.len, 2 in s);
+    s.add(2);
+    print(2 in s, s.len);
+}
+--- out
+true false 2 false
+a c
+a c
+20 3
+a c b
+100 30 180
+true false 3 false
+true 4
+
+=== own-ordered-set-map
+--- run
+def main() {
+    os = OrderedSet([30, 10, 20, 10]);
+    print(os.len, os.min(), os.max(), 20 in os, 99 in os);
+    print(os.to_array());
+    print(os.lower_bound(15), os.upper_bound(20), os.kth(1));
+    print(os.remove(20), os.erase(99), os.len);
+    xs: [int] = [];
+    for x in os { xs.append(x); }
+    print(xs);
+    # ブロック分割を跨ぐテスト
+    big = OrderedSet<int>();
+    for i in 600 { big.add(600 - i); }
+    print(big.len, big.min(), big.max(), big.kth(300));
+    big.remove(301);
+    print(big.len, 301 in big, big.kth(300));
+    # OrderedMap
+    om = OrderedMap<str, int>(zero_int);
+    om["c"] = 3;
+    om["a"] = 1;
+    om["b"] = 2;
+    print(om.len, om.min_key(), om.max_key(), om["b"], om["d"]);
+    print(om.keys());
+    print(om.remove("b"), om.erase("z"), om.len);
+    ks: [str] = [];
+    for k in om { ks.append(k); }
+    print(ks);
+}
+--- out
+3 10 30 true false
+10 20 30
+1 2 20
+true false 2
+10 30
+600 1 600 301
+599 false 302
+3 a c 2 0
+a b c d
+true false 3
+a c d
+
+=== own-dict-nested-assign
+--- run
+def main() {
+    d = Dict<str, [int]>(() -> [int] => [0, 0, 0]);
+    d["a"][1] = 42;
+    d["a"][2] = 99;
+    print(d["a"]);
+    g = Dict<int, [[int]]>(() -> [[int]] => [[0, 0], [0, 0]]);
+    g[5][1][0] = 77;
+    print(g[5][0], g[5][1]);
+    d["a"][0] = 11;
+    print(d["a"][0], d["a"][1], d["a"][2]);
+}
+--- out
+0 42 99
+0 0 77 0
+11 42 99
+
