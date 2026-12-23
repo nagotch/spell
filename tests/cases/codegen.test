@@ -1016,8 +1016,8 @@ def main() { print(branch_step180(179), value_step180(179)); return 0; }
         /^spell_f_branch_step180:$/ { fn = "branch" }
         /^spell_f_value_step180:$/ { fn = "value" }
         /^[.]global / { fn = "" }
-        fn == "branch" && prev ~ /cmp rax, 180$/ && $1 == "jge" { branch = 1 }
-        fn == "value" && prev ~ /cmp rax, 180$/ && $1 == "setl" { value = 1 }
+        fn == "branch" && prev ~ /cmp r[a-z0-9]+, 180$/ && $1 == "jge" { branch = 1 }
+        fn == "value" && prev ~ /cmp r[a-z0-9]+, 180$/ && $1 == "setl" { value = 1 }
         { prev = $0 }
         END { exit !(branch && value) }
     
@@ -1292,7 +1292,7 @@ def main():
         /^spell_f_sum_step186:$/ { fn = 1 }
         /^[.]global / { fn = 0 }
         fn && /idiv rdi$/ { divs++ }
-        fn && /add rax, (r[a-z0-9]+|\[rbp-[0-9]+\])$/ && divs { uses++ }
+        fn && /add r[a-z0-9]+, (r[a-z0-9]+|\[rbp-[0-9]+\])$/ && divs { uses++ }
         fn && /[[:space:]]jge / && divs == tests + 1 { tests++ }
         END { exit !(divs == 2 && uses >= 2 && tests == 2) }
     
@@ -1475,7 +1475,7 @@ fn == "add" && /^[[:space:]]/ {
     if ($0 ~ /lea rax, \[rdi \+ rsi\]$/) lea = 1
     if ($0 ~ /ret$/) ret = 1
 }
-fn == "rw" && /mov rax, \[rcx\]$/ { rw_indir = 1 }
+fn == "rw" && /mov r[a-z0-9]+, \[r[a-z0-9]+\]$/ { rw_indir = 1 }
 fn == "call" && /call / { call_has_call = 1 }
 END { exit !(lines == 2 && lea && ret && rw_indir && !call_has_call) }
 --- out
