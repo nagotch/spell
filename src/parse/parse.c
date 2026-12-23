@@ -3307,6 +3307,19 @@ static void class_decl(Function** cur) {
 }
 
 // クラス本体のメンバを1つ読む（メソッド定義またはフィールド宣言）
+// 属性記法 `#[...]` を読む。使える属性は `#[property]` だけ
+static void parse_property_attr(void) {
+    expect("#[");
+    Token* name = consume_ident();
+    if (!name) {
+        error_at(token_start(token), token_end(token), "属性名が必要です");
+    }
+    if (name->len != 8 || memcmp(name->str, "property", 8)) {
+        error_at(token_start(name), token_end(name), "不明な属性`%.*s`です", name->len, name->str);
+    }
+    expect("]");
+}
+
 static void class_member(Function** cur, Class* klass, int* offset) {
     // 空の区切り（余分な `;`）は読み飛ばす。`}` は class_decl 側が消費する
     while (consume(";")) {
@@ -3316,6 +3329,21 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     }
     if (token->kind == TK_KEYWORD && token->keyword == KW_IF) {
         class_if(cur, klass, offset);
+        return;
+    }
+    if (token->kind == TK_SYMBOL && token->len == 2 && !memcmp(token->str, "#[", 2)) {
+        parse_property_attr();
+        if (token->kind != TK_KEYWORD || token->keyword != KW_DEF) {
+            error_at(token_start(token), token_end(token), "属性 `#[property]` の後には `def` が必要です");
+        }
+        (*cur)->next = function(klass);
+        *cur = (*cur)->next;
+        (*cur)->guard = member_guard;
+        (*cur)->attr_property = true;
+        if ((*cur)->nparams != 1) {
+            Token* t = (*cur)->name_tok;
+            error_at(token_start(t), token_end(t), "`#[property]`は self 以外の引数が無いメソッドにだけ付けられます");
+        }
         return;
     }
     if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
@@ -3531,6 +3559,9 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
         locals = NULL;
         scope_reset();
         return;
+    }
+    if (token->kind == TK_SYMBOL && token->len == 2 && !memcmp(token->str, "#[", 2)) {
+        error_at(token_start(token), token_end(token), "`#[property]`はクラスのメソッドにだけ付けられます");
     }
     if (alias_decl_at(token)) {
         alias_decl();

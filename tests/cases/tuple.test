@@ -380,6 +380,7 @@ x, y = ((1, 2), 3); print(x); print(y); (a, b), c = ((4, 5), 6), 7; print(a); pr
 class Box {
     t: (int, int);
     def __init__(self, t: (int, int)) { self.t = t; }
+    #[property]
     def get_t(self) -> (int, int) { return self.t; }
     def take5(self, a: (int, int), b: (int, int, int), c: (int, int, int, int), d: (int, bool), e: (inf, int)) -> (int, int, int, int) {
         flag = 0;
@@ -457,7 +458,7 @@ def main() {
     print(pq.peek);
     p1: (int, int) = (0, 0);
     p1 <- pq;
-    print(p1, pq.pop, pq.pop());
+    print(p1, pq.pop(), pq.pop());
     dq = Deque<(int, int)>(() => (0, 0));
     dq <- (1, 10);
     (2, 20) -> dq;
@@ -518,6 +519,7 @@ def main() {
 def mk(x: int) -> (int, int) { return (x, x + 1); }
 def get_f() { return mk; }
 class Box {
+    #[property]
     def get_f(self) { return mk; }
 }
 

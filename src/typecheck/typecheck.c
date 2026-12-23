@@ -367,8 +367,8 @@ static Type* effective_return_type(Function* fn) {
 }
 
 // メソッドを関数値として取り出そうとした形への案内。
-// 括弧なしのメソッド参照は呼び出しなので、関数値の位置に置いても
-// メソッドそのものは得られない。読み取り専用（ro self、または
+// 括弧なしの参照は #[property] の呼び出しか、エラーになる形で、
+// 関数値の位置に置いてもメソッドそのものは得られない。読み取り専用（ro self、または
 // 不変な str / bool / int のメソッド）ならラムダで包む形が使えるが、
 // 対象は捕捉時点のコピーで固定される。変更しうるメソッドを包むと
 // コピーへの変更になって元の値へ反映されないため、直接呼び出しへ
@@ -383,10 +383,10 @@ static void error_method_value(Node* node, Function* method, Type* obj) {
             || (o->len == 3 && !memcmp(o->name, "int", 3));
     }
     if (readonly) {
-        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません（括弧なしでも呼び出しです）。ラムダで包んでください（対象は捕捉時点のコピーで固定されます）",
+        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません。ラムダで包んでください（対象は捕捉時点のコピーで固定されます）",
             node->len, node->name);
     } else {
-        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません（括弧なしでも呼び出しです）。self が ro でないメソッドは対象を変更する可能性があり、ラムダで包むと捕捉したコピーへの変更になって元の値には反映されません。直接呼んでください",
+        error_node(node, "メソッド`%.*s`を関数値として取り出すことはできません。self が ro でないメソッドは対象を変更する可能性があり、ラムダで包むと捕捉したコピーへの変更になって元の値には反映されません。直接呼んでください",
             node->len, node->name);
     }
 }
@@ -6535,6 +6535,14 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     }
     if (method) {
         node->func = method;
+        if (!method->attr_property) {
+            if (expected && expected->kind == TY_FUNC) {
+                error_method_value(node, method, obj);
+            } else {
+                error_node(node, "メソッド`%.*s`の呼び出しには括弧が必要です（`%.*s()`）。括弧を省略できるのは`#[property]`を付けた値を変えないメソッドだけです",
+                    node->len, node->name, node->len, node->name);
+            }
+        }
         // 関数型が期待される位置の括弧なしメソッドは、メソッド値を
         // 取り出そうとした形として案内する。フィールド
         // （関数型フィールド含む）は上で返しているため対象外で、
@@ -11834,6 +11842,9 @@ void typecheck(Function* prog) {
     // ループ変数の値域証明: 範囲ループのメタデータと
     // 本体全体の流れが要るため、本体検査が全て終わったこの時点で
     // 行う（Drop の後段解析より前。idx_trusted の印は codegen が読む）
+    // #[property] のメソッドが値を変えないことの検査。後段解析が
+    // 木を書き換える前に行う
+    property_analysis(prog);
     range_proof_analysis(prog);
     // Dropの後段解析: エスケープ要約・汚染判定・解放の
     // 注釈付け。本体検査が全て終わったこの時点でだけ可能

@@ -116,6 +116,7 @@ struct IntSet {
 
 bool global_is_tainted(char* name, int len);
 void drop_analysis(Function* prog);
+void property_analysis(Function* prog);
 IntSet** taint_slots_of(Function* fn);
 bool iset_has(IntSet* s, int v);
 bool temp_is_producer(Node* e);

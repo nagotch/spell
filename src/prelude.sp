@@ -39,6 +39,7 @@ class str {
         self._chars = _chars;
     }
 
+    #[property]
     def len(self) -> int {
         return self._chars.len;
     }
@@ -141,6 +142,7 @@ class str {
         return StrIter(self);
     }
 
+    #[property]
     def rev(self) -> str {
         return str(self._chars.rev);
     }
@@ -289,6 +291,7 @@ class str {
     # atoi 式の変換: 先頭の空白（空白・タブ・改行など）と符号を
     # 読み、数字が続く間だけ読む。数字以外で止まり、数字が
     # 無ければ 0
+    #[property]
     def to_int(self) -> int {
         i = 0;
         while i < self.len && (self._chars[i] == 32 || 9 <= self._chars[i] <= 13) {
@@ -405,6 +408,7 @@ class str {
 
     # 前後の空白（スペース・タブ・改行・CR など、コード 32 と
     # 9〜13）を取り除いた新しい文字列
+    #[property]
     def strip(self) -> str {
         lo = 0;
         while lo < self.len && (self._chars[lo] == 32 || 9 <= self._chars[lo] <= 13) {
@@ -419,6 +423,7 @@ class str {
 
     # ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。
     # それ以外の文字コードはそのまま
+    #[property]
     def upper(self) -> str {
         out: [char] = [0; self.len];
         i = 0;
@@ -433,6 +438,7 @@ class str {
 
     # ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。
     # それ以外の文字コードはそのまま
+    #[property]
     def lower(self) -> str {
         out: [char] = [0; self.len];
         i = 0;
@@ -632,6 +638,7 @@ class array<T> {
         return ArrayIter(self);
     }
 
+    #[property]
     def rev(ro self) -> [T] {
         if self.len == 0 { return []; }
         r: [T] = [self[0]; self.len];
@@ -732,6 +739,7 @@ class array<T> {
     # ソート済みの新しい配列を返す（元の配列は変更しない）。要素型に
     # `__lt__` が必要。中身のコピーを作って sort するので、中核の処理は
     # sort と共有する
+    #[property]
     def sorted(ro self) -> [T] {
         # 借用した self を通常の値束縛でコピーする。
         # 配列の複製と要素のコピーには型ごとの既存規則が適用される。
@@ -745,6 +753,7 @@ class array<T> {
     }
 
     # 最初の出現順を保って重複を除いた新しい配列を返す。
+    #[property]
     def unique(ro self) -> [T] {
         seen: Dict<T, bool> = Dict(zero_bool);
         result: [T] = [];
@@ -759,6 +768,7 @@ class array<T> {
     }
 
     # 元の配列を変更せず、先頭からの累積和を返す。
+    #[property]
     def cumsum(ro self) -> [T] {
         r: [T] = self;
         # カウンタ反復では空配列・1要素ともに本体を実行しない。
@@ -783,6 +793,7 @@ class array<T> {
     # 積算は最初の要素から始めるため、この本体が空で呼ばれることは
     # int / inf 要素では無い（コンパイラ側で「空なら 0」
     # に包まれる）。str・クラス要素の空は従来どおり範囲外エラー
+    #[property]
     def sum(ro self) -> T {
         r = self[0];
         i = 1;
@@ -795,6 +806,7 @@ class array<T> {
     }
 
     # 最小の要素。要素型に `__lt__` が必要。空の配列では結果は不定
+    #[property]
     def min(ro self) -> T {
         r = self[0];
         i = 1;
@@ -807,6 +819,7 @@ class array<T> {
     }
 
     # 最大の要素。要素型に `__lt__` が必要。空の配列では範囲外エラー
+    #[property]
     def max(ro self) -> T {
         r = self[0];
         i = 1;
@@ -1196,6 +1209,7 @@ class Range {
         return RangeIter(self.lo, self.hi, -1, self.incl);
     }
 
+    #[property]
     def rev(self) -> Range {
         return Range(self.hi, self.lo, self.incl);
     }
@@ -1343,6 +1357,7 @@ class Dict<K, V> {
         self.cap = 0;
     }
 
+    #[property]
     def len(self) -> int {
         return self.count;
     }
@@ -1379,6 +1394,7 @@ class Dict<K, V> {
         return self.has(key);
     }
 
+    #[property]
     def keys(self) -> [K] {
         if self.count == 0 { return []; }
         r = [self.ks[0]; self.count];
@@ -1676,6 +1692,7 @@ class Set<T> {
     }
     def add(self, x: T) { self.data[x] = true; }
     def __contains__(self, x: T) -> bool { return self.data.has(x); }
+    #[property]
     def len(self) -> int { return self.data.len; }
     def __bool__(self) -> bool { return self.data.__bool__(); }
     def __iter__(self) -> DictIter<T> { return self.data.__iter__(); }
@@ -1717,6 +1734,7 @@ class Deque<T> {
         self.n = 0;
     }
 
+    #[property]
     def len(self) -> int {
         return self.n;
     }
@@ -1788,10 +1806,12 @@ class Deque<T> {
         return self.__pop_front__();
     }
 
+    #[property]
     def front(self) -> T {
         return self.buf[self.head];
     }
 
+    #[property]
     def back(self) -> T {
         return self.buf[(self.head + self.n - 1) & (self.buf.len - 1)];
     }
@@ -1804,6 +1824,7 @@ class Deque<T> {
         return ArrayIter(self.to_array());
     }
 
+    #[property]
     def to_array(self) -> [T] {
         if self.n == 0 { return []; }
         r = [self.buf[self.head]; self.n];
@@ -1833,6 +1854,7 @@ class Heap<T> {
         self._n = 0;
     }
 
+    #[property]
     def len(self) -> int {
         return self._n;
     }
@@ -1910,6 +1932,7 @@ class Heap<T> {
     }
 
     # 最小の要素を取り出さずに見る。空なら debug でエラー
+    #[property]
     def peek(self) -> T {
         return self._a[0];
     }
@@ -1961,6 +1984,7 @@ class SegTree<T> {
         }
     }
 
+    #[property]
     def len(self) -> int {
         return self.n;
     }
@@ -1999,6 +2023,7 @@ class SegTree<T> {
         return self.op(sml, smr);
     }
 
+    #[property]
     def all_prod(self) -> T {
         return self.d[1];
     }
@@ -2094,6 +2119,7 @@ class LazySegTree<T, F> {
         }
     }
 
+    #[property]
     def len(self) -> int {
         return self.n;
     }
@@ -2192,6 +2218,7 @@ class LazySegTree<T, F> {
         }
     }
 
+    #[property]
     def all_prod(self) -> T {
         return self.d[1];
     }
@@ -2263,6 +2290,7 @@ class Pos<N: 2..=3> {
 
     # 距離（float が無いので、ユークリッド距離は2乗のまま返す）と
     # マンハッタン距離。引数なしは原点から。あふれは int の演算のまま
+    #[property]
     def dist2(self) -> int {
         if N == 2 { return self.x * self.x + self.y * self.y; }
         else { return self.x * self.x + self.y * self.y + self.z * self.z; }
@@ -2278,6 +2306,7 @@ class Pos<N: 2..=3> {
         }
     }
 
+    #[property]
     def manhattan(self) -> int {
         if N == 2 { return abs(self.x) + abs(self.y); }
         else { return abs(self.x) + abs(self.y) + abs(self.z); }
@@ -2435,6 +2464,7 @@ class mint99 {
     }
 
     # 中の値（0..法-1）
+    #[property]
     def val(self) -> int { return self._v; }
 
     def __add__(self, o: mint99) -> mint99 { return mint99(self._v + o._v); }
@@ -2454,6 +2484,7 @@ class mint99 {
 
     # 逆元（a^(法-2)。法は素数）。0 の逆元は存在しないので実行時
     # エラーにする
+    #[property]
     def inv(self) -> mint99 {
         if self._v == 0 { __mint_no_inverse(); }
         return mint99(__powmod(self._v, 998244353 - 2, 998244353));
@@ -2484,6 +2515,7 @@ class mint17 {
         self._v = x % 1000000007;
     }
 
+    #[property]
     def val(self) -> int { return self._v; }
 
     def __add__(self, o: mint17) -> mint17 { return mint17(self._v + o._v); }
@@ -2501,6 +2533,7 @@ class mint17 {
     def __eq__(self, o: int) -> bool { return self._v == o % 1000000007; }
     def __ne__(self, o: int) -> bool { return self._v != o % 1000000007; }
 
+    #[property]
     def inv(self) -> mint17 {
         if self._v == 0 { __mint_no_inverse(); }
         return mint17(__powmod(self._v, 1000000007 - 2, 1000000007));
@@ -2680,7 +2713,9 @@ class frac {
     }
 
     # 分子と分母（正規化済み）
+    #[property]
     def num(self) -> int { return self._num; }
+    #[property]
     def den(self) -> int { return self._den; }
 
     def __add__(self, o: frac) -> frac {
@@ -2741,6 +2776,7 @@ class frac {
     def __le__(self, o: int) -> bool { return self.__cmp(frac(o)) <= 0; }
 
     # 逆数。0 の逆元は存在しないので実行時エラーにする
+    #[property]
     def inv(self) -> frac {
         if self._num == 0 { __frac_no_inverse(); }
         if self._num > 0 { return frac(self._den, self._num); }

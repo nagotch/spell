@@ -1107,6 +1107,11 @@ struct Function {
     // 本体関数（実装）とキャッシュを引くラッパーへ分解し、印は
     // そこで下ろす。ラッパーは通常の関数として検査される
     bool memo;
+    // `#[property]`: 括弧を省略して呼べる、値を変えないメソッド
+    bool attr_property;
+    // #[property] の検査が使う要約（property.c）
+    unsigned prop_w0, prop_w1, prop_v;
+    unsigned __int128 prop_ret;
     // クラス本体の `if`の条件。数値の型パラメータを
     // 当てはめて真になる実体にだけ、このメソッドを複製する
     Node* guard;

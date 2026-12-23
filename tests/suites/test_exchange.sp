@@ -78,9 +78,9 @@ def main() {
     if cached.sum(0..1) != 1 { return 17; }
 
     v = 12;
-    proxy.snapshot[0]<=>v;
+    proxy.snapshot()[0]<=>v;
     if !(proxy.reads == 3 && v == 12) { return 18; }
-    proxy.snapshot[0]<->v;
+    proxy.snapshot()[0]<->v;
     if !(proxy.reads == 4 && v == 3 && proxy.data == [3, 7]) { return 19; }
 
     print("done");

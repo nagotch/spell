@@ -540,7 +540,7 @@ def main() { a = []; a.sort(); a.append("hello"); return 0; }
 
 === s172-44
 --- error noeol
-def main() { a = []; a.sort; a.append("hello"); return 0; }
+def main() { a = []; a.sort(); a.append("hello"); return 0; }
 --- message
 `append`の引数には`int`が必要ですが、`str`が指定されています
 

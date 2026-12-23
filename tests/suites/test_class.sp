@@ -6,6 +6,7 @@ class Point {
         self.y = y;
     }
 
+    #[property]
     def sum(self) -> int {
         return self.x + self.y;
     }
@@ -32,6 +33,7 @@ class Bag {
     def __init__(self, n: int) {
         self.n = n;
     }
+    #[property]
     def len(self) -> int {
         return self.n * 2;
     }
