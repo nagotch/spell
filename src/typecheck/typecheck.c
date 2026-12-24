@@ -14144,9 +14144,9 @@ void typecheck(Function* prog) {
     // #[property] のメソッドが値を変えないことの検査。後段解析が
     // 木を書き換える前に行う
     property_analysis(prog);
-    range_proof_analysis(prog);
     // 呼び出しが書き換えうる値を読みかけのまま持たないようにする
     effect_analysis(prog);
+    range_proof_analysis(prog);
     // 所有権・借用最適化パイプライン:
     //   1. 暗黙借用パス（run_implicit_borrow_pass）
     //   2. 境界/要約/汚染解析・Drop 注釈

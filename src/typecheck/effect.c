@@ -656,6 +656,41 @@ static void detach_borrowed_args(Function* fn, Node* n) {
     }
 }
 
+static void scan_iteration_call(Node* n, void* ctx) {
+    EffectScan* es = ctx;
+    effect_call(es->effect, es->fn, n);
+}
+
+static void detach_iteration(Function* fn, Node* block) {
+    Node* loop = block->iteration_loop;
+    if (!loop) {
+        return;
+    }
+    // 直接の書き換えは借用モードの書き戻しや append の規則に従う。
+    // 呼び出し先ではピンが効かないので、ro 引数と同様に衝突を調べる。
+    Effect calls = { 0 };
+    EffectScan scan = { fn, &calls, false, false };
+    walk_effect_nodes(loop->then, scan_iteration_call, &scan);
+    for (Node* s = block->body; s != loop; s = s->next) {
+        if (s->transfer_kind != TRANSFER_BORROW) {
+            continue;
+        }
+        bool snapshot = borrow_conflicts(fn, s->right_child, &calls);
+        if (!snapshot && !loop->complexity_array_loop) {
+            // zip では後続の反復対象を評価する呼び出しも衝突しうる。
+            Effect setup = { 0 };
+            EffectScan setup_scan = { fn, &setup, false, false };
+            for (Node* later = s->next; later != loop; later = later->next) {
+                walk_effect_nodes(later->right_child, scan_iteration_call, &setup_scan);
+            }
+            snapshot = borrow_conflicts(fn, s->right_child, &setup);
+            effect_free(&setup);
+        }
+        finish_iteration_capture(block, s, snapshot);
+    }
+    effect_free(&calls);
+}
+
 static void detach_node(Node* n, void* ctx) {
     Function* fn = ctx;
     switch (n->kind) {
@@ -681,6 +716,7 @@ static void detach_node(Node* n, void* ctx) {
             detach_operands(fn, &n->left_child, &n->right_child);
             return;
         case ND_BLOCK:
+            detach_iteration(fn, n);
             for (Node* s = n->body; s; s = s->next) {
                 // 一時スロットへ読み出した値は、ブロックの残りで使われる
                 if (s->kind == ND_ASSIGN && s->next && !s->bind_real && !s->no_bind_copy
