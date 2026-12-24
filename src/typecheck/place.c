@@ -145,7 +145,7 @@ static void add_pre(Lowering* lw, Node* stmt) {
 }
 
 static void add_drop(Lowering* lw, int off, Type* type) {
-    if (type->kind != TY_ARRAY) {
+    if (type->kind != TY_ARRAY && !is_str_type(type)) {
         return;
     }
     DropVar* drop = calloc(1, sizeof(DropVar));
@@ -322,7 +322,8 @@ Type* place_finish(Node* node, Lowering* lw, Node* body) {
     Node* value = NULL;
     if (lw->post && t->kind != TY_VOID && t->kind != TY_UNKNOWN) {
         int off = tc_temp_slot();
-        Node* save = tc_slot_assign(off, body, t, tok);
+        // str の結果は共有数を1つ持って受け手へ渡す
+        Node* save = tc_slot_assign(off, is_str_type(t) ? bind_copy(body, t) : body, t, tok);
         save->no_bind_copy = true;
         *tail = save;
         value = tc_slot_node(off, t, tok);
@@ -339,7 +340,9 @@ Type* place_finish(Node* node, Lowering* lw, Node* body) {
         s = following;
     }
     *tail = value;
+    bool str_result = is_str_type(t) && (value || expr_is_fresh(body));
     memset(node, 0, sizeof(Node));
+    node->str_result_block = str_result;
     node->kind = ND_BLOCK;
     node->tok = tok;
     node->body = head;

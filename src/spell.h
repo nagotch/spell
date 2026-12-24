@@ -277,6 +277,11 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place);
 int layout_array_elem_stride_bytes(Type* elem_type);
 bool type_is_inline_scalar(const Type* type);
 bool type_is_value_class(Type* type);
+bool type_is_owned_class(Type* type);
+bool is_str_type(Type* t);
+// str 実体の共有数の位置（`_chars` の直後）と、解放しない str の共有数
+enum { STR_COUNT_OFFSET = 8 };
+#define STR_COUNT_IMMORTAL (1L << 62)
 bool type_is_enum_class(Type* type);
 EnumVariant* find_enum_variant(Class* klass, const char* name, int len);
 EnumVariant* find_any_enum_variant(const char* name, int len, Class** out_klass);
@@ -433,6 +438,11 @@ typedef enum {
     BUILTIN_STR_HASH,
     BUILTIN_STR_MUL,
     BUILTIN_STR_REPLACE,
+    BUILTIN_STR_OWN,
+    BUILTIN_STR_WRITEBACK,
+    BUILTIN_STR_PIN,
+    BUILTIN_STR_APPEND,
+    BUILTIN_STR_ARRAY_SHRINK,
 } SpellBuiltin;
 
 typedef enum {
@@ -962,6 +972,9 @@ struct Node {
     // このブロックを配列リテラルと同じ「フレッシュな生成子」と
     // して扱い、束縛コピーで包まない（所有は受け手へ移る）
     bool comp_block;
+    // 値が str で、結果スロットの持つ共有数ごと受け手へ渡る書き換え
+    // ブロック（`d[k] += s`・`d[k].pop()` など）
+    bool str_result_block;
     bool result_unused; // 文として置かれ、値が捨てられる呼び出し
     // Range analysis metadata survives comprehension reduction fusion.
     bool proof_comp_expr;

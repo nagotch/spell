@@ -1,0 +1,666 @@
+=== values
+--- run
+g = "abc"
+class Box {
+    t: str
+    def __init__(self, t: str) { self.t = t }
+    def get(self) -> str { return self.t }
+}
+value class Val {
+    t: str
+    n: int
+    def __init__(self, t: str, n: int) { self.t = t; self.n = n }
+}
+enum Tok: Word(str) | End;
+def edit(s: str) -> str { s[0] = "X"; return s }
+def edit_rw(rw s: str) { s[0] = "X" }
+def keep(ro s: str) -> [str] { return [s] }
+def global_get() -> str { return g }
+def opt(s: str) -> str { s[0] = "X"; return s }
+def main() {
+    # 束縛
+    a = "abc" + ""
+    b = a
+    c = b
+    b[0] = "X"
+    print(a, b, c)
+    # 引数
+    print(edit(a), a)
+    k = keep(a)
+    edit_rw(a)
+    print(a, k)
+    # 省略時の値とリテラル
+    print(opt("abc"), opt("abc"))
+    for i in 2 { s = "abc"; s[i] = "X"; print(s) }
+    # s[i] の共有キャッシュ
+    x = a[1]
+    x[0] = "Y"
+    print(x, a[1], "b", chr(98))
+    # グローバル
+    h = global_get()
+    h[1] = "X"
+    print(h, g)
+    # フィールド
+    p = Box(a)
+    a[1] = "Z"
+    q = p.get()
+    q[2] = "Q"
+    print(a, p.t, q)
+    r = p.t
+    p.t[0] = "P"
+    print(p.t, r)
+    # 配列
+    d = [a, a]
+    e = d
+    a[0] = "1"
+    d[0][0] = "2"
+    print(a, d, e)
+    f = ["abc"; 3]
+    f[1][1] = "X"
+    print(f, "abc")
+    m = [["abc"; 2]; 2]
+    m[0][1][0] = "X"
+    print(m)
+    f.append(f[1])
+    f[3][0] = "Y"
+    f.append(f[3]); f[4][2] = "Z"
+    print(f)
+    # タプル
+    t = (a, 1, [a])
+    u = t
+    a[2] = "!"
+    print(a, t, u)
+    v, w, _ = t
+    v[0] = "V"
+    print(v, t[0])
+    # value class
+    y = Val(a, 1)
+    z = y
+    z.t[0] = "z"
+    print(a, y.t, z.t)
+    zs = [y; 2]
+    zs[0].t[1] = "w"
+    print(zs[0].t, zs[1].t, y.t)
+    # enum
+    o = Word(a)
+    a[0] = "E"
+    match o:
+        case Word(n):
+            n[1] = "N"
+            print(a, n)
+        case End:
+            print("end")
+    match o:
+        case Word(n):
+            print(n)
+        case End:
+            print("end")
+    # 条件式
+    j = a if 1 < 2 else "zzz"
+    j[0] = "J"
+    print(a, j)
+    # f-string と str()
+    l = f"{a}"
+    l[0] = "L"
+    print(a, l)
+}
+--- out
+abc Xbc abc
+Xbc abc
+Xbc abc
+Xbc Xbc
+Xbc
+aXc
+Y b b b
+aXc abc
+XZc Xbc XbQ
+Pbc Xbc
+1Zc 2Zc XZc XZc XZc
+abc aXc abc abc
+abc Xbc
+abc abc
+abc aXc abc YXc YXZ
+1Z! (1Zc, 1, 1Zc) (1Zc, 1, 1Zc)
+VZc 1Zc
+1Z! 1Z! zZ!
+1w! 1Z! 1Z!
+EZ! 1N!
+1Z!
+EZ! JZ!
+EZ! LZ!
+
+=== containers
+--- run
+def main() {
+    a = "abc" + ""
+    # Dict のキーと値
+    d = Dict<str, str>()
+    d[a] = a
+    a[0] = "X"
+    print(a, d["abc"], d.keys, "abc" in d)
+    d["abc"][1] = "Y"
+    print(d["abc"], d.keys)
+    for k in d { v = d[k]; k[0] = "K"; v[0] = "V"; print(k, v) }
+    print(d.keys, d["abc"])
+    e = d
+    e["abc"][2] = "E"
+    print(d["abc"], e["abc"])
+    # Dict の要素の配列
+    m = Dict<str, [str]>()
+    b = "pqr" + ""
+    m["k"] = []
+    m["k"].append(b)
+    m["k"].append(b)
+    b[0] = "B"
+    m["k"][0][1] = "M"
+    print(b, m["k"])
+    # 配列・タプルのキー
+    c = "key" + ""
+    n = Dict<(str, int), int>()
+    n[(c, 1)] = 5
+    o = Dict<[str], int>()
+    o[[c, c]] = 6
+    c[0] = "C"
+    print(n[("key", 1)], o[["key", "key"]], ("Cey", 1) in n)
+    # Set
+    s = Set<str>()
+    s.add(c)
+    c[1] = "C"
+    print("Cey" in s, c in s)
+    # Deque と Heap
+    q = Deque<str>()
+    q.push_back(c); q.push_front(c)
+    c[2] = "C"
+    print(q.pop_back(), q.pop_front(), c)
+    h = Heap<str>()
+    h.push(c)
+    c[0] = "a"
+    print(h.pop(), c)
+    # 並べ替え・逆順・スライスの複製
+    x = ["b" + "", "a" + "", "c" + ""]
+    y = x.sorted
+    z = x.rev
+    w = x[0:2]
+    x[0][0] = "Z"
+    print(x, y, z, w)
+    x.sort()
+    x[0][0] = "0"
+    print(x, y, z, w)
+    # 交換
+    p, r = "one" + "", "two" + ""
+    p, r = r, p
+    p[0] = "T"
+    print(p, r)
+    p <-> r
+    r[1] = "W"
+    print(p, r)
+    x[0] <-> x[1]
+    x[0][0] = "9"
+    print(x)
+    # pop した値
+    i = x[0]
+    j = x.pop()
+    j[0] = "J"
+    print(x, i, j)
+}
+--- out
+Xbc abc abc true
+aYc abc
+Kbc VYc
+abc aYc
+aYc aYE
+Bqr pMr pqr
+5 6 false
+true false
+CCy CCy CCC
+CCC aCC
+Z a c a b c c a b b a
+0 a c a b c c a b b a
+Two one
+one TWo
+9 0 c
+9 0 9 J
+
+=== loops-and-captures
+--- run
+g = "abc"
+def set_g() -> int { rw g; g[0] = "X"; return 1 }
+def main() {
+    # 反復中の対象の書き換え
+    s = "abc" + ""
+    for c in s { s[2] = "Z"; print(c, s) }
+    a = ["abc" + "", "def" + ""]
+    for x in a { a[1][0] = "Q"; print(x, a) }
+    for x in a { y = x; y[0] = "Y"; print(x, y) }
+    # 書き戻し
+    for x in a { x[1] = "W" }
+    print(a)
+    saved: [str] = []
+    for c in s { saved.append(s); c = "x" }
+    print(saved, s)
+    t = "abc" + ""
+    u = t
+    for c in t { c = "+" }
+    print(t, u)
+    for i, c in t.enum { u = t; c = chr(97 + i) }
+    print(t, u)
+    b = ["abc" + ""; 2]
+    for c in b[0] { c = "." }
+    print(b)
+    for p, q in zip(t, u) { p = q }
+    print(t, u)
+    for row in b { for c in row { c = "!"; break } }
+    print(b)
+    # 途中で付け替わった対象へは書き戻さない
+    v = "abc" + ""
+    for c in v { v = "new" + ""; c = "x" }
+    print(v)
+    # 内包表記
+    w = [s for _ in 0..2]
+    w[0][0] = "M"
+    print(w, s)
+    z = [c for c in s]
+    z[0][0] = "N"
+    print(z, s)
+    # 捕捉
+    k = "abc" + ""
+    f = (x: str) => k + x
+    k[0] = "K"
+    print(f("1"), k)
+    def h(n: int) -> str { l = k; l[0] = "H"; return l }
+    print(h(0), k)
+    def r() { rw k; k[1] = "R" }
+    m = k
+    r()
+    print(k, m)
+    # グローバルとの別名
+    global_copy = g
+    set_g()
+    print(global_copy, g)
+    # 追記
+    n = "ab" + ""
+    o = n
+    n += "c"
+    print(n, o)
+    n += n
+    o = n
+    o += "!"
+    print(n, o)
+}
+--- out
+a abZ
+b abZ
+c abZ
+abc abc Qef
+Qef abc Qef
+abc Ybc
+Qef Yef
+abc Qef
+abZ xbZ xxZ xxx
++++ abc
+abc ab+
+... abc
+ab+ ab+
+... abc
+new
+Mxx xxx xxx
+N x x xxx
+abc1 Kbc
+Hbc Kbc
+KRc Kbc
+abc Xbc
+abc ab
+abcabc abcabc!
+
+=== calls-writing-the-source
+--- run
+s = "abc"
+class Box {
+    t: str
+    def __init__(self, t: str) { self.t = t }
+    def put(self) -> str { self.t[0] = "p"; return "!" }
+    def both(self) -> str { return self.t + self.put() }
+}
+def f() -> str { rw s; s[0] = "x"; return "-" }
+def two(a: str, b: str) -> str { return a + b }
+def seen(a: str) { rw s; s[1] = "y"; print(a, s) }
+def ro_seen(ro a: str) { rw s; s[2] = "z"; print(a, s) }
+def edit(rw a: str) -> str { a[0] = "e"; return a }
+def main() {
+    rw s
+    print(s + f())
+    s = "abc"
+    print(two(s, f()))
+    s = "abc"
+    seen(s)
+    ro_seen(s)
+    s = "abc"
+    b = Box("qrs")
+    print(b.both(), b.t)
+    print(s, f(), s)
+    u = "klm"
+    print(u + edit(u), u)
+    def g() -> str { rw u; u[1] = "G"; return u }
+    print(u + g(), u)
+    a = ["abc", "def"]
+    a[0], x = "zz", a[0]
+    print(a, x)
+    p = "one"
+    p[0], q = "O", p
+    print(p, q)
+    s = "abc"
+    print(f"{s}{f()}{s}")
+    s = "abc"
+    print(s == f() , s)
+}
+--- out
+abc-
+abc-
+abc ayc
+ayc ayz
+qrs! prs
+abc - xbc
+klmelm elm
+elmeGm eGm
+zz def abc
+One one
+abc-xbc
+false xbc
+
+=== writeback-keeps-saved-copies
+--- run
+def main() {
+    s = "abc"; saved: [str] = []
+    for c in s { saved.append(s); c = "x" }
+    print(saved, s)
+}
+--- out
+abc xbc xxc xxx
+
+=== append
+--- run
+g = "g"
+class Box {
+    t: str
+    def __init__(self, t: str) { self.t = t }
+    def add(self, x: str) -> str { self.t += x; return "." }
+}
+def tick() -> str { rw g; g += "t"; return "-" }
+def add_rw(rw s: str, x: str) { s += x; s = s + s }
+def main() {
+    rw g
+    s = ""
+    for i in 0..40 { s += chr(97 + i % 26) }
+    print(s, s.len)
+    t = s
+    s += "!"
+    print(t.len, s.len)
+    s = "ab"
+    s += s
+    s += s; s = s + s
+    print(s)
+    s = s + "x" + s
+    print(s)
+    u = s
+    u = "<" + u
+    print(u, s)
+    a = ["p"; 3]
+    for i in 0..5 { a[1] += "q"; a[i % 3] += a[1] }
+    print(a)
+    d = Dict<str, str>()
+    for i in 0..5 { d["k"] += "v"; d[f"{i % 2}"] += f"{i}" }
+    print(d["k"], d["0"], d["1"], d.keys)
+    b = Box("b")
+    b.t += b.add("x")
+    print(b.t)
+    c = b.t
+    b.add("yz")
+    b.t += "w"
+    print(b.t, c)
+    g += tick()
+    print(g)
+    g += "u"; g = g + tick()
+    print(g)
+    add_rw(g, "R"); add_rw(a[0], "A"); add_rw(b.t, "B")
+    print(g, a, b.t)
+    k = "k"
+    def ck() { rw k; k += "c" }
+    j = k
+    ck(); ck()
+    print(k, j)
+    e = ""
+    e += ""
+    e += e
+    print(e.len)
+    big = "0123456789" * 100
+    for _ in 0..3 { big += big }
+    print(big.len, big[7999], big[1000:1010])
+    n = ""
+    for i in 0..5 { m = n; n += f"{i}"; m += "z"; print(m, n) }
+}
+--- out
+abcdefghijklmnopqrstuvwxyzabcdefghijklmn 40
+40 41
+abababababababab
+ababababababababxabababababababab
+<ababababababababxabababababababab ababababababababxabababababababab
+ppqpqqpqqqq pqqpqqqqqpqqpqqqqq ppqqpqqq
+vvvvv 024 13 k 0 1
+b.
+b.yzw b.
+g-
+g-u-
+g-u-Rg-u-R ppqpqqpqqqqAppqpqqpqqqqA pqqpqqqqqpqqpqqqqq ppqqpqqq b.yzwBb.yzwB
+kcc k
+0
+8000 9 0123456789
+z 0
+0z 01
+01z 012
+012z 0123
+0123z 01234
+
+=== linear-edit-and-append
+--- run
+def main() {
+    s = ""; t = ""; a = [""]
+    for i in 0..1000000 { s += "x"; t = t + "yz"; a[0] += "w" }
+    print(s.len, t.len, a[0].len)
+    u = "a" * 1000000
+    for i in 0..1000000 { u[i] = "b" }
+    print(u[0], u[999999])
+}
+--- out
+1000000 2000000 1000000
+b b
+
+=== release-through-places
+# 解放しても、先に取り出した値と同じ場所から読んだ別名は変わらない
+--- run
+def mk(i: int) -> str { return "m" + f"{i}" }
+class Box {
+    name: str
+    xs: [str]
+    def __init__(self, name: str) { self.name = name; self.xs = [name, name] }
+}
+def main() {
+    d = Dict<str, [str]>()
+    b = Dict<str, Box>()
+    g = Dict<str, [[str]]>()
+    keep = [""; 0]
+    for i in 0..30 {
+        k = mk(i % 3)
+        if k not in d { d[k] = [mk(100), mk(101)]; b[k] = Box(mk(200)); g[k] = [[mk(300)]] }
+        x = d[k][0]; keep.append(x)
+        d[k][0] = mk(i); d[k][1] = d[k][0]; d[k][0] += "w"; d[k][0] = d[k][0]
+        keep.append(d[k][1])
+        d[k][0], d[k][1] = d[k][1], d[k][0]
+        y = b[k].name; b[k].name = mk(i); b[k].name += "q"; b[k].xs[0] = b[k].name; b[k].xs[1] += y
+        keep.append(y)
+        g[k][0][0] += "g"; z = g[k][0][0]; g[k][0][0] = mk(i); g[k][0].append(z)
+        d[k].append(mk(i)); w = d[k].pop(); d[k].append(w + w); d[k].pop()
+        if i % 7 == 0 { keep.append(d[k].pop()); d[k].append(k) }
+        print(x, y, z, w, d[k], b[k].name, b[k].xs, g[k][0].len)
+    }
+    print(keep)
+}
+--- out
+m100 m200 m300g m0 m0 m0 m0q m0q m200m200 2
+m100 m200 m300g m1 m1 m1w m1q m1q m200m200 2
+m100 m200 m300g m2 m2 m2w m2q m2q m200m200 2
+m0 m0q m0g m3 m3 m3w m3q m3q m200m200m0q 3
+m1 m1q m1g m4 m4 m4w m4q m4q m200m200m1q 3
+m2 m2q m2g m5 m5 m5w m5q m5q m200m200m2q 3
+m3 m3q m3g m6 m6 m6w m6q m6q m200m200m0qm3q 4
+m4 m4q m4g m7 m7 m1 m7q m7q m200m200m1qm4q 4
+m5 m5q m5g m8 m8 m8w m8q m8q m200m200m2qm5q 4
+m6 m6q m6g m9 m9 m9w m9q m9q m200m200m0qm3qm6q 5
+m7 m7q m7g m10 m10 m10w m10q m10q m200m200m1qm4qm7q 5
+m8 m8q m8g m11 m11 m11w m11q m11q m200m200m2qm5qm8q 5
+m9 m9q m9g m12 m12 m12w m12q m12q m200m200m0qm3qm6qm9q 6
+m10 m10q m10g m13 m13 m13w m13q m13q m200m200m1qm4qm7qm10q 6
+m11 m11q m11g m14 m14 m2 m14q m14q m200m200m2qm5qm8qm11q 6
+m12 m12q m12g m15 m15 m15w m15q m15q m200m200m0qm3qm6qm9qm12q 7
+m13 m13q m13g m16 m16 m16w m16q m16q m200m200m1qm4qm7qm10qm13q 7
+m14 m14q m14g m17 m17 m17w m17q m17q m200m200m2qm5qm8qm11qm14q 7
+m15 m15q m15g m18 m18 m18w m18q m18q m200m200m0qm3qm6qm9qm12qm15q 8
+m16 m16q m16g m19 m19 m19w m19q m19q m200m200m1qm4qm7qm10qm13qm16q 8
+m17 m17q m17g m20 m20 m20w m20q m20q m200m200m2qm5qm8qm11qm14qm17q 8
+m18 m18q m18g m21 m21 m0 m21q m21q m200m200m0qm3qm6qm9qm12qm15qm18q 9
+m19 m19q m19g m22 m22 m22w m22q m22q m200m200m1qm4qm7qm10qm13qm16qm19q 9
+m20 m20q m20g m23 m23 m23w m23q m23q m200m200m2qm5qm8qm11qm14qm17qm20q 9
+m21 m21q m21g m24 m24 m24w m24q m24q m200m200m0qm3qm6qm9qm12qm15qm18qm21q 10
+m22 m22q m22g m25 m25 m25w m25q m25q m200m200m1qm4qm7qm10qm13qm16qm19qm22q 10
+m23 m23q m23g m26 m26 m26w m26q m26q m200m200m2qm5qm8qm11qm14qm17qm20qm23q 10
+m24 m24q m24g m27 m27 m27w m27q m27q m200m200m0qm3qm6qm9qm12qm15qm18qm21qm24q 11
+m25 m25q m25g m28 m28 m1 m28q m28q m200m200m1qm4qm7qm10qm13qm16qm19qm22qm25q 11
+m26 m26q m26g m29 m29 m29w m29q m29q m200m200m2qm5qm8qm11qm14qm17qm20qm23qm26q 11
+m100 m0 m200 m0w m100 m1 m200 m100 m2 m200 m0 m3 m0q m1 m4 m1q m2 m5 m2q m3 m6 m3q m4 m7 m4q m7w m5 m8 m5q m6 m9 m6q m7 m10 m7q m8 m11 m8q m9 m12 m9q m10 m13 m10q m11 m14 m11q m14w m12 m15 m12q m13 m16 m13q m14 m17 m14q m15 m18 m15q m16 m19 m16q m17 m20 m17q m18 m21 m18q m21w m19 m22 m19q m20 m23 m20q m21 m24 m21q m22 m25 m22q m23 m26 m23q m24 m27 m24q m25 m28 m25q m28w m26 m29 m26q
+
+=== borrowed-arguments-copy-on-conflict
+# 呼び出し先や後ろの引数が持ち主を書き換えるなら、借りる引数は複製して渡す
+--- run
+g = [1, 2, 3]
+h = "a" + "bc"
+def f(ro a: [int]):
+    rw g
+    g = [9, 9, 9]
+    x = [7, 7, 7]
+    print(a, x)
+def through(a: [int]):
+    f(a)
+def fs(ro s: str):
+    rw h
+    h = "z" + "zz"
+    x = "7" + "77"
+    print(s, x)
+def grow() -> int:
+    rw g
+    g = [9, 9, 9, 9]
+    x = [7, 7, 7]
+    return x.len
+def show(a: [int], n: int):
+    print(a, n)
+class C:
+    v: [int]
+    def __init__(self):
+        self.v = [1, 2, 3]
+    def reset(self):
+        self.v = [9, 9, 9]
+    def show(self, ro a: [int]):
+        self.reset()
+        x = [7, 7, 7]
+        print(a, x)
+def main():
+    rw g
+    f(g)
+    g = [1, 2, 3]
+    through(g)
+    fs(h)
+    g = [1, 2, 3]
+    show(g, grow())
+    c = C()
+    c.show(c.v)
+--- out
+1 2 3 7 7 7
+1 2 3 7 7 7
+abc 777
+1 2 3 3
+1 2 3 7 7 7
+
+=== reads-before-compound-writes
+# 複合代入で書き換える呼び出しより前に読んだ値は変わらない
+--- run
+g = ["a" + "b", "c" + "d"]
+s = "s" + "t"
+d = Dict<str, str>()
+dl = Dict<str, [str]>()
+def m1() -> int:
+    rw g
+    g[0] += "!"
+    return 0
+def m2() -> int:
+    rw s
+    s += "+"
+    return 0
+def m3() -> int:
+    rw d
+    d["k"] += "%"
+    return 0
+def m4() -> int:
+    rw dl
+    dl["k"][0] += "&"
+    return 0
+def show(a: str, n: int):
+    print(a, n)
+def main():
+    rw d
+    rw dl
+    d["k"] = "e" + "f"
+    dl["k"] = ["g" + "h"]
+    print(g[0] + f"{m1()}", s + f"{m2()}")
+    x = d["k"] + f"{m3()}"
+    y = dl["k"][0] + f"{m4()}"
+    print(x, y)
+    show(g[0], m1())
+    show(s, m2())
+    print(g, s, d["k"], dl["k"])
+--- out
+ab0 st0
+ef0 gh0
+ab! 0
+st+ 0
+ab!! cd st++ ef% gh&
+
+=== borrowed-str-params
+# 読むだけの str 引数は借用する。持ち主の値も結果も変わらない
+--- run
+def mk(i: int) -> str { return "m" + f"{i}" }
+def count(w: str, c: str) -> int { n = 0; for x in w { if x == c { n += 1 } } ; return n }
+def shout(s: str) -> str { return s.upper + "!" }
+def keep(s: str) -> [str] { a = [s]; a.append(s); return a }
+def cat(a: str, b: str) -> str { r = a; r += b; return r }
+def chars(s: str) -> str { t = ""; for c in s { x = c; t += x } ; return t }
+def mixed(s: str) -> str { x = "a"; for c in s { x = c }; y = x; x = mk(1); return x + y }
+def pick(s: str, i: int) -> str { c = "z"; if i > 0 { c = s[i] } elif i < 0 { c = s + "" }; return c }
+def twice(s: str) -> str { f = (k: int) => s + f"{k}"; return f(1) + f(2) }
+def main() {
+    t = 0
+    for i in 0..2000 {
+        w = mk(i)
+        t += count(w, "1")
+        a = keep(w)
+        w = mk(i + 1)
+        t += a[0].len + a[1].len + shout(w).len + cat(w, a[0]).len + chars(w).len
+        t += mixed(w).len + pick(w, 1).len + pick(w, -1).len + twice(w).len
+    }
+    print(t)
+    w = mk(5); a = keep(w); w += "x"; print(a, w, cat(a[0], w), mixed(w), pick(w, 1), twice(w))
+    f = shout
+    v = mk(7); print(f(v), v, f(mk(8)))
+}
+--- out
+95628
+m5 m5 m5x m5m5x m1x 5 m5x1m5x2
+M7! m7 M8!
+

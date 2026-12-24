@@ -46,6 +46,12 @@ bool type_is_value_class(Type* type) {
     return origin->is_value;
 }
 
+// 束縛で複製し、所有者がいなくなったら解放する型か。str は中身を
+// 写す代わりに共有数を増減する
+bool type_is_owned_class(Type* type) {
+    return type_is_value_class(type) || is_str_type(type);
+}
+
 bool type_is_enum_class(Type* type) {
     if (!type || type->kind != TY_CLASS || !type->klass) {
         return false;
@@ -192,7 +198,7 @@ ValueTransferKind layout_bind_transfer_kind(Type* type, bool fresh, bool borrowe
     // インラインタプルも値セマンティクスでは独立コピーが必要。
     // 複製の実体がワード複写でも、束縛地点では ND_TCOPY の意味を保つ
     if (copy_kind == LAYOUT_COPY_ARRAY || copy_kind == LAYOUT_COPY_TUPLE_RECORD
-            || type_inline_eligible(type) || type_is_value_class(type)) {
+            || type_inline_eligible(type) || type_is_owned_class(type)) {
         // フレッシュ値は既に受け手だけのものなので、複製でなく所有移転。
         // そうでなければ値セマンティクスのため独立コピーが要る
         return fresh ? TRANSFER_OWNERSHIP : TRANSFER_INDEPENDENT_COPY;
@@ -325,6 +331,9 @@ int layout_class_instance_bytes(Class* klass) {
         for (Field* field = klass->fields; field; field = field->next) {
             size += layout_field_bytes(field->type);
         }
+    }
+    if (klass && klass->type && is_str_type(klass->type)) {
+        size += layout_word_bytes();
     }
     // フィールドの無い実体も、従来どおり1ワード確保する
     return size > 0 ? size : layout_word_bytes();

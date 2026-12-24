@@ -99,6 +99,8 @@ Node* make_capture_assign(int offset, Node* value);
 Node* dup_place(Node* place, Node* left, Node* right);
 Node* place_via_slots_off(int base_off, Node* place);
 Node* make_copy_str_call(Node* arg, Type* str_type, Function* copy_fn);
+Node* make_str_builtin_call(SpellBuiltin id, const char* name, Node* args, Type* type);
+Node* make_str_own_call(Node* place, Type* str_type);
 
 // borrow.c
 Node* place_root(Node* e);
@@ -159,6 +161,11 @@ Type* call_param_type(Node* call, int idx);
 void compute_summaries(Function* prog);
 uint64_t implicit_ro_params(const Function* fn);
 bool call_may_borrow(Function* prog, const Node* call, int index);
+
+// effect.c
+void effect_analysis(Function* prog);
+bool effect_expr_writes(Function* fn, Node* e);
+bool effect_fn_writes_nothing(Function* fn);
 
 // generation.c
 void gen_analysis(Function* prog);

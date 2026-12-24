@@ -253,15 +253,14 @@ static void wrap_loop_exits_borrow(Node* node, Node* for_node, Type* elem, int d
 
 // ---- 文字列ループの特殊化の書き戻し部品 ----
 //
-// プロトコル経路の StrIter.__set_current__ と同じ意味論を、内部の
-// 文字配列への直接書き込みで実現する:
-//   if (0 < var._chars.len) { chars[idx - 1] = var._chars[0]; }
-// （v.len > 0 のときだけ v の先頭の文字で置き換える。str の len は
-// _chars の長さそのもの）。chars は特殊化が開始時点で捕捉した
-// 反復対象の _chars スロット、idx は進めてある添え字（現在の要素
-// は idx - 1）。ノードは検査前の形で作り、本体と一緒に check_node
-// を通す（借用モードの書き戻しと同じ作法。_chars のフィールド
-// 解決は check_member に任せる）
+//   if (0 < var._chars.len) {
+//       held = __rt_spell_str_writeback(held, &place, idx - 1, var._chars[0]);
+//       chars = held._chars;
+//   }
+// held はループが反復対象と共有する str のスロット。本体が反復対象を
+// 書き換えたり付け替えたりすると held と別の実体になり、以後の書き戻しは
+// 反復対象へ届かない。idx は進めてある添え字（現在の要素は idx - 1）。
+// 位置と文字は検査前の形で作り、本体と一緒に check_node を通す
 
 static Node* str_var_read(Node* var, Token* tok) {
     Node* r = create_node(var->kind);
@@ -281,56 +280,66 @@ Node* str_chars_member(Node* var, Token* tok) {
     return m;
 }
 
+static Node* loop_place(Node* for_node, Node* place);
+static Node* rl_slot_node(int offset, Type* type, Token* tok);
+static Node* rl_num_node(long val, Token* tok);
+static Node* rl_block_node(Node* head, Token* tok);
+static Node* rl_field_node(int obj_offset, Type* obj_type, Class* klass, const char* name, Token* tok);
+
 // var は書き戻す値を保持する変数（単独形はループ変数、`.enum`
-// 分解形は要素の葉）
-static Node* make_str_writeback(Node* for_node, int chars_off, Node* var) {
+// 分解形は要素の葉）。place が無い（一時値の反復）なら書き込みは
+// どこからも見えないので、空の文にする
+static Node* make_str_writeback(Node* for_node, int chars_off, Node* var, Node* place) {
     Token* tok = for_node->tok;
+    if (!place) {
+        return rl_block_node(NULL, tok);
+    }
     Node* len_node = create_node(ND_LEN);
     len_node->left_child = str_chars_member(var, tok);
     len_node->tok = tok;
-    Node* zero = create_node(ND_NUM);
-    zero->val = 0;
-    zero->tok = tok;
     Node* cond = create_node(ND_BINOP);
     cond->op.binop = OP_LT;
-    cond->left_child = zero;
+    cond->left_child = rl_num_node(0, tok);
     cond->right_child = len_node;
     cond->tok = tok;
-    Node* sub = create_node(ND_BINOP);
-    sub->op.binop = OP_SUB;
-    sub->left_child = borrow_slot_node(for_node, for_node->idx_offset);
-    Node* one = create_node(ND_NUM);
-    one->val = 1;
-    one->tok = tok;
-    sub->right_child = one;
-    sub->tok = tok;
-    Node* lhs = create_node(ND_INDEX);
-    lhs->left_child = borrow_slot_node(for_node, chars_off);
-    lhs->right_child = sub;
-    // str 借用ループの書き戻し: 添え字は直前に読んだ文字の位置で、
-    // 構造上つねに範囲内のため範囲確認は混ぜない
-    lhs->idx_trusted = true;
-    lhs->tok = tok;
-    Node* rhs = create_node(ND_INDEX);
-    rhs->left_child = str_chars_member(var, tok);
-    // 書き戻す値の先頭文字の読み: 空でないことの条件の下でのみ
-    // 評価される内部アクセスのため範囲確認は混ぜない
-    rhs->idx_trusted = true;
-    Node* zero2 = create_node(ND_NUM);
-    zero2->val = 0;
-    zero2->tok = tok;
-    rhs->right_child = zero2;
-    rhs->tok = tok;
-    Node* assign = create_node(ND_ASSIGN);
-    assign->left_child = lhs;
-    assign->right_child = rhs;
-    assign->tok = tok;
-    Node* blk = create_node(ND_BLOCK);
-    blk->body = assign;
-    blk->tok = tok;
+    Node* at = create_node(ND_BINOP);
+    at->op.binop = OP_SUB;
+    at->left_child = borrow_slot_node(for_node, for_node->idx_offset);
+    at->right_child = rl_num_node(1, tok);
+    at->tok = tok;
+    Node* byte = create_node(ND_INDEX);
+    byte->left_child = str_chars_member(var, tok);
+    // 空でないことの条件の下でのみ評価される
+    byte->idx_trusted = true;
+    byte->right_child = rl_num_node(0, tok);
+    byte->tok = tok;
+    Type* str_type = place->type;
+    Node* addr = create_node(ND_UNARY);
+    addr->op.unop = OP_ADDR;
+    addr->left_child = loop_place(for_node, place);
+    addr->borrow_addr = true;
+    addr->type = addr_type(str_type);
+    addr->tok = tok;
+    Node* held = rl_slot_node(for_node->offset, str_type, tok);
+    held->next = addr;
+    addr->next = at;
+    at->next = byte;
+    Node* write = create_node(ND_ASSIGN);
+    write->left_child = rl_slot_node(for_node->offset, str_type, tok);
+    write->right_child = make_str_builtin_call(BUILTIN_STR_WRITEBACK,
+        "__rt_spell_str_writeback", held, str_type);
+    write->no_bind_copy = true;
+    write->tok = tok;
+    Node* chars = create_node(ND_ASSIGN);
+    chars->left_child = borrow_slot_node(for_node, chars_off);
+    chars->right_child = rl_field_node(for_node->offset, str_type,
+        class_of(str_type), "_chars", tok);
+    chars->no_bind_copy = true;
+    chars->tok = tok;
+    write->next = chars;
     Node* ifn = create_node(ND_IF);
     ifn->cond = cond;
-    ifn->then = blk;
+    ifn->then = rl_block_node(write, tok);
     ifn->tok = tok;
     return ifn;
 }
@@ -340,15 +349,16 @@ typedef struct {
     Node* for_node;
     int chars_off;
     Node* var;
+    Node* place;
 } StrWb;
 
 static Node* make_str_wb(void* ctx) {
     StrWb* w = ctx;
-    return make_str_writeback(w->for_node, w->chars_off, w->var);
+    return make_str_writeback(w->for_node, w->chars_off, w->var, w->place);
 }
 
-static void wrap_loop_exits_str(Node* node, Node* for_node, int chars_off, int dist, Node* host) {
-    StrWb w = { for_node, chars_off, for_node->left_child };
+static void wrap_loop_exits_str(Node* node, Node* for_node, int chars_off, Node* place, int dist, Node* host) {
+    StrWb w = { for_node, chars_off, for_node->left_child, place };
     wrap_loop_exits_maker(node, make_str_wb, &w, dist, host);
 }
 
@@ -997,37 +1007,43 @@ bool is_assignable_place(Node* node) {
     }
 }
 
-static Node* guard_str_iteration(Node* node, Type* iterable) {
-    Node* pre_stmts = NULL;
-    Function* copy_fn = find_callable(NULL, "__copy_str", 10);
-    if (copy_fn && is_assignable_place(node->init)) {
-        Node* place = node->init;
-        Node* rebind = create_node(ND_ASSIGN);
-        rebind->tok = place->tok;
-        rebind->type = iterable;
-        if (place->kind == ND_MEMBER || place->kind == ND_INDEX) {
-            Node* cap = make_capture_assign(node->place_offset, place->left_child);
-            Node* tail = cap;
-            if (place->kind == ND_INDEX) {
-                Node* cap2 = make_capture_assign(layout_next_frame_offset(node->place_offset), place->right_child);
-                tail->next = cap2;
-                tail = cap2;
-            }
-            rebind->left_child = place_via_slots(node, place);
-            rebind->right_child = make_copy_str_call(place_via_slots(node, place), iterable, copy_fn);
-            tail->next = rebind;
-            node->init = place_via_slots(node, place);
-            pre_stmts = cap;
-        } else {
-            // 変数そのものが場所: 動的部分は無いので、そのまま
-            // 付け替える。反復対象の読み取りは元のノードを使う
-            rebind->left_child = dup_place(place, NULL, NULL);
-            rebind->right_child = make_copy_str_call(dup_place(place, NULL, NULL), iterable, copy_fn);
-            pre_stmts = rebind;
-        }
-    } else if (copy_fn) {
-        node->init = make_copy_str_call(node->init, iterable, copy_fn);
+// 共有数を扱う組み込みの呼び出し（検査済みの形で合成する）
+Node* make_str_builtin_call(SpellBuiltin id, const char* name, Node* args, Type* type) {
+    Node* call = create_node(ND_FUNCALL);
+    call->name = (char*)name;
+    call->len = (int)strlen(name);
+    call->tok = args->tok;
+    call->args = args;
+    call->builtin = id;
+    call->type = type;
+    return call;
+}
+
+// place が持つ str を、書き換えてよい（ほかに持ち主のいない）str に替える
+// 右辺。`place = own(place)` の形で使う
+Node* make_str_own_call(Node* place, Type* str_type) {
+    return make_str_builtin_call(BUILTIN_STR_OWN, "__rt_spell_str_own", place, str_type);
+}
+
+// 書き戻し先の場所。動的部分はループの前に退避済みのスロットから読む
+static Node* loop_place(Node* for_node, Node* place) {
+    return place->kind == ND_MEMBER || place->kind == ND_INDEX
+        ? place_via_slots(for_node, place) : dup_place(place, NULL, NULL);
+}
+
+// 書き戻しのある文字列ループの反復対象を場所として固定する。場所の
+// 動的部分（コンテナと添え字）は1回だけ評価して一時スロットへ退避する。
+// 対象が場所でなければ NULL を *place に返す
+static Node* stage_str_iteration(Node* node, Node** place) {
+    *place = is_assignable_place(node->init) ? node->init : NULL;
+    if (!*place || ((*place)->kind != ND_MEMBER && (*place)->kind != ND_INDEX)) {
+        return NULL;
     }
+    Node* pre_stmts = make_capture_assign(node->place_offset, (*place)->left_child);
+    if ((*place)->kind == ND_INDEX) {
+        pre_stmts->next = make_capture_assign(layout_next_frame_offset(node->place_offset), (*place)->right_child);
+    }
+    node->init = place_via_slots(node, *place);
     return pre_stmts;
 }
 
@@ -1760,33 +1776,20 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         validate_loop_unpack(node, elem);
     }
 
-    // 共有インスタンスの書き戻しガード（2026-11-29 先輩
-    // 決定「書き戻しのときだけコピーを差し込む」）: 文字列リテラルと
-    // `s[i]` の1文字 str は共有インスタンスなので、本体にループ
-    // 変数への代入（__set_current__ による書き戻し）があると、共有先
-    // まで書き換わってしまう。書き戻しがある場合だけ、反復を始める
-    // 前に私物の複製へ差し替える:
-    //   - 反復対象が実在の格納場所（変数・グローバル・捕捉・
-    //     フィールド・添え字）なら、その場所自体を複製で付け替える。
-    //     書き戻しは付け替え後の複製へ届くので、機能は従来どおり
-    //     働く。場所の動的部分（コンテナ・添え字）は一時スロットへ
-    //     1回だけ評価する（複合代入の退避と同じ方式）
-    //   - それ以外の式（リテラル・`s[i]`・呼び出し結果・連結
-    //     など）は、式自体を __copy_str で包む
-    // 書き戻しの無い反復には何もしない（読み取りはゼロコピーの
-    // まま）。差し込む文（pre_stmts）は ND_BLOCK 化の際に get_iter
-    // の前へつなぐ
+    // 文字列ループの書き戻しは反復対象の場所へ届く。場所の動的部分は
+    // ここで一時スロットへ退避する。差し込む文（pre_stmts）は ND_BLOCK 化の
+    // 際に get_iter の前へつなぐ
     // 既知の制限: 反復対象が外側の借用ループ（配列）のループ変数
-    // そのものの場合、付け替えはその変数のスロットへ入るが、外側の
+    // そのものの場合、書き戻しはその変数のスロットへ入るが、外側の
     // 書き戻しの要否は本体の検査前に決まるため、外側の配列へは
-    // 伝わらない（本体の中では付け替え後の値が見える。共有が壊れる
-    // ことはない）
+    // 伝わらない
+    Node* str_place = NULL;
     Node* pre_stmts = NULL;
     if (protocol_ok && set_current_fn && is_str_type(iterable)
             && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
             && (find_var_assign(node->then, node->left_child)
                 || loop_unpack_leaf_assign(node))) {
-        pre_stmts = guard_str_iteration(node, iterable);
+        pre_stmts = stage_str_iteration(node, &str_place);
     }
 
     Node* get_iter = create_node(ND_ASSIGN);
@@ -1955,7 +1958,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         elem_read->idx_trusted = true;
         elem_read->tok = node->tok;
         elem_read->type = elem;
-        set_var->right_child = elem_read;
+        // 分解の元になる隠し変数は名前がなく、借りるだけ（葉が自分の共有を持つ）
+        set_var->right_child = is_str_type(elem) && var->name ? bind_copy(elem_read, elem) : elem_read;
+        set_var->no_bind_copy = !var->name;
         set_var->type = elem;
         set_var->tok = node->tok;
         Node* incr = create_node(ND_ASSIGN);
@@ -2078,6 +2083,8 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         if (ensure_fn && cache_type && cache_type->kind == TY_ARRAY
                 && chars_field) {
             int str_off = node->offset;
+            // ループが持つ共有は、ブロックを抜けるときに手放す
+            drop_snapshot_slot(node, str_off, iterable);
             int chars_off = tc_temp_slot();
             int len_off = tc_temp_slot();
             // 書き戻し文が check_node（本体）を通るときにスロットの
@@ -2095,21 +2102,21 @@ static Type* check_for_rest(Node* node, Type* iterable) {
                 if (leaf && leaf->kind != ND_TGROUP
                         && !is_discard_target(leaf)
                         && find_var_assign(loop_unpack_user_body(node), leaf)) {
-                    StrWb wb = { node, chars_off, leaf };
+                    StrWb wb = { node, chars_off, leaf, str_place };
                     wrap_loop_exits_maker(node->then, make_str_wb, &wb,
                             0, NULL);
                     append_loop_body_tail(node,
-                            make_str_writeback(node, chars_off, leaf));
+                            make_str_writeback(node, chars_off, leaf, str_place));
                 }
             } else if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
                 Node* assign = find_var_assign(node->then, var);
                 if (assign) {
-                    wrap_loop_exits_str(node->then, node, chars_off, 0, NULL);
+                    wrap_loop_exits_str(node->then, node, chars_off, str_place, 0, NULL);
                     Node* tail = node->then;
                     while (tail->next) {
                         tail = tail->next;
                     }
-                    tail->next = make_str_writeback(node, chars_off, var);
+                    tail->next = make_str_writeback(node, chars_off, var, str_place);
                 }
             }
             if (node->els) {
@@ -2131,7 +2138,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             ensure_call->tok = node->tok;
             Node* str_assign = create_node(ND_ASSIGN);
             str_assign->left_child = rl_slot_node(str_off, iterable, node->tok);
-            str_assign->right_child = node->init;
+            // ループの間は対象を共有して持つ。本体が対象を書き換えても、
+            // 反復は開始時点の文字を読み続ける
+            str_assign->right_child = bind_copy(node->init, iterable);
             str_assign->tok = node->tok;
             Node* chars_assign = create_node(ND_ASSIGN);
             chars_assign->left_child = rl_slot_node(chars_off,
@@ -2365,6 +2374,7 @@ typedef struct ZipWriteback {
     Node lane;
     Type* elem;
     int chars_off;
+    Node* place;
     struct ZipWriteback* next;
 } ZipWriteback;
 
@@ -2373,7 +2383,7 @@ static Node* make_zip_writeback(void* ctx) {
     Node* tail = &head;
     for (ZipWriteback* w = ctx; w; w = w->next) {
         tail->next = w->chars_off
-            ? make_str_writeback(&w->lane, w->chars_off, w->lane.left_child)
+            ? make_str_writeback(&w->lane, w->chars_off, w->lane.left_child, w->place)
             : make_borrow_writeback(&w->lane, w->elem);
         tail = tail->next;
     }
@@ -2456,19 +2466,20 @@ static Type* check_zip_for(Node* node) {
         if (writes && !str && is_frozen_source(current_fn, lane.init)) {
             report_frozen_writeback(writeback, lane.init);
         }
+        Node* str_place = NULL;
         if (str && writes) {
             lane.place_offset = tc_temp_slot();
             tc_temp_slot();
-            setup_tail->next = guard_str_iteration(&lane, iterable);
+            setup_tail->next = stage_str_iteration(&lane, &str_place);
             setup_tail = stmt_chain_tail(setup_tail);
         }
 
         int source_off = tc_temp_slot();
         lane.offset = source_off;
-        Node* captured = snapshot ? bind_copy(lane.init, iterable) : lane.init;
+        Node* captured = snapshot || str ? bind_copy(lane.init, iterable) : lane.init;
         setup_tail->next = make_capture_assign(source_off, captured);
         setup_tail = setup_tail->next;
-        if (snapshot) {
+        if (snapshot || str) {
             drop_snapshot_slot(node, source_off, iterable);
         }
         int array_off = source_off;
@@ -2530,13 +2541,18 @@ static Type* check_zip_for(Node* node) {
             if (str) {
                 read = iteration_index(dup_place(&cache, NULL, NULL), read, elem, tok);
             }
+            if (is_str_type(elem) && var->name) {
+                read = bind_copy(read, elem);
+            }
             bind_tail->next = rl_assign_node(var, read, tok);
             bind_tail = bind_tail->next;
 
             if (writes) {
                 ZipWriteback* w = &writebacks[wb_count++];
                 w->lane = (Node){ .tok = tok, .offset = source_off,
-                    .idx_offset = idx_off, .left_child = var };
+                    .idx_offset = idx_off, .left_child = var,
+                    .place_offset = lane.place_offset };
+                w->place = str_place;
                 w->elem = elem;
                 w->chars_off = str ? array_off : 0;
                 *next_wb = w;
@@ -3062,7 +3078,8 @@ Type* check_comprehension(Node* node, Type* expected) {
                 }
             }
             Type* t = local_types[layout_frame_slot_index(off)];
-            if (dup || !t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE) || tuple_inline_eligible(t)) {
+            if (dup || !t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t))
+                    || tuple_inline_eligible(t)) {
                 continue;
             }
             DropVar* dv = calloc(1, sizeof(DropVar));

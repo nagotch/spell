@@ -95,7 +95,7 @@ static int type_leaf_is_char(Type* t) {
 // 配列型の要素連鎖にタプルまたは value class が現れるか
 static bool array_type_has_tuple(Type* t) {
     for (; t && t->kind == TY_ARRAY; t = t->elem) {
-        if (t->elem && (t->elem->kind == TY_TUPLE || type_is_value_class(t->elem))) {
+        if (t->elem && (t->elem->kind == TY_TUPLE || type_is_owned_class(t->elem))) {
             return true;
         }
     }
@@ -185,12 +185,38 @@ static int vclass_helper_id(Class* klass) {
     return h->id;
 }
 
+// rdi の str を共有する（結果は rax）。未初期化の格納先は 0 のまま通す
+static void emit_str_retain(void) {
+    int absent = cg_new_label();
+    printf("mov rax, rdi\n");
+    printf("test rax, rax\n");
+    printf("je .L%d\n", absent);
+    if (spell_debug_mode) {
+        // 解放済みの str を共有し直した
+        int live = cg_new_label();
+        printf("cmp qword ptr [rax+%d], 0\n", STR_COUNT_OFFSET);
+        printf("jg .L%d\n", live);
+        printf("ud2\n");
+        printf(".L%d:\n", live);
+    }
+    printf("inc qword ptr [rax+%d]\n", STR_COUNT_OFFSET);
+    printf(".L%d:\n", absent);
+}
+
 void emit_copy_vclass_call(Type* t) {
+    if (is_str_type(t)) {
+        emit_str_retain();
+        return;
+    }
     asm_rt_mark_arena_alloc();
     emit_rt_indexed_call("__rt_spell_copy_vclass", vclass_helper_id(layout_class(t)));
 }
 
 void emit_free_vclass_call(Type* t) {
+    if (is_str_type(t)) {
+        asm_emit_str_release();
+        return;
+    }
     emit_rt_indexed_call("__rt_spell_free_vclass", vclass_helper_id(layout_class(t)));
 }
 
@@ -235,7 +261,9 @@ void emit_copy_array_typed_call(Type* t) {
 // depth）。ドロップの各地点は、解放する値の型を持っているため、
 // ここで振り分ける
 void emit_free_value_call(Type* t, int depth) {
-    if (t && t->kind == TY_TUPLE) {
+    if (t && is_str_type(t)) {
+        asm_emit_str_release();
+    } else if (t && t->kind == TY_TUPLE) {
         emit_free_tuple_call(t);
     } else if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
         emit_free_atuple_call(t);
@@ -271,7 +299,7 @@ void emit_copy_tuple_components(Type* type, int dst, bool deep) {
             if (deep && elem->kind == TY_ARRAY) {
                 printf("mov rdi, [rbx + %d]\n", slot);
                 emit_copy_array_typed_call(elem);
-            } else if (deep && type_is_value_class(elem)) {
+            } else if (deep && type_is_owned_class(elem)) {
                 printf("mov rdi, [rbx + %d]\n", slot);
                 emit_copy_vclass_call(elem);
             } else {
@@ -474,7 +502,7 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
     for (Field* f = klass->fields; f; f = f->next) {
         if (f->type && (f->type->kind == TY_ARRAY
                 || (f->type->kind == TY_TUPLE && !field_tuple_inline(f))
-                || type_is_value_class(f->type))) {
+                || type_is_owned_class(f->type))) {
             has_free = true;
             break;
         }
@@ -498,7 +526,7 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_free_tuple_call(f->type);
         }
-        if (f->type && type_is_value_class(f->type)) {
+        if (f->type && type_is_owned_class(f->type)) {
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_free_vclass_call(f->type);
         }
@@ -551,7 +579,7 @@ static void emit_free_tuple_components(Type* type, int base) {
             emit_free_value_call(elem, copy_depth(elem));
         } else if (elem->kind == TY_TUPLE) {
             emit_free_tuple_components(elem, base + layout_tuple_payload_offset(type, i));
-        } else if (type_is_value_class(elem)) {
+        } else if (type_is_owned_class(elem)) {
             int slot = base + layout_tuple_component_offset(i);
             printf("mov rdi, [rbx + %d]\n", slot);
             emit_free_vclass_call(elem);
@@ -617,7 +645,7 @@ static void emit_rt_copy_atuple(Type* t, int id) {
         printf("mov rdi, [rbx+r14*%d]\n", es);
         emit_copy_array_typed_call(et);
         printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
-    } else if (type_is_value_class(et)) {
+    } else if (type_is_owned_class(et)) {
         printf("mov rdi, [rbx+r14*%d]\n", es);
         emit_copy_vclass_call(et);
         printf("mov [r13+r14*%d+%d], rax\n", es, layout_array_header_bytes());
@@ -658,7 +686,7 @@ static void emit_rt_free_atuple(Type* t, int id) {
     if ((et->kind == TY_TUPLE && !type_inline_eligible(et)) || et->kind == TY_ARRAY) {
         printf("mov rdi, [rbx+r13*%d]\n", es);
         emit_free_value_call(et, copy_depth(et));
-    } else if (type_is_value_class(et)) {
+    } else if (type_is_owned_class(et)) {
         printf("mov rdi, [rbx+r13*%d]\n", es);
         emit_free_vclass_call(et);
     }
@@ -710,7 +738,7 @@ static void emit_rt_copy_vclass(Class* klass, int id) {
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_copy_tuple_call(f->type, TUPLE_ALLOC_NESTED_COPY);
             printf("mov [r12 + %d], rax\n", f->offset);
-        } else if (type_is_value_class(f->type)) {
+        } else if (type_is_owned_class(f->type)) {
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_copy_vclass_call(f->type);
             printf("mov [r12 + %d], rax\n", f->offset);

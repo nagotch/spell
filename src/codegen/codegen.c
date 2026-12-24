@@ -2651,6 +2651,10 @@ static void gen_newarray(Node* node) {
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "rcx", "rcx");
     emit_pop("rsi");
+    if (is_str_type(node->left_child->type)) {
+        // 全要素が同じ str を共有する
+        printf("add [rsi+%d], rcx\n", STR_COUNT_OFFSET);
+    }
     printf("add rax, %d\n", hdr);
     if (es == 1) {
         emit_push("rax");
@@ -2953,8 +2957,11 @@ static void gen_construct(Node* node) {
         emit_push("rdi");
         return;
     }
-    int size = layout_class_instance_bytes(node->klass);
-    emit_inst_alloc(size);
+    if (node->klass == cg_str_class) {
+        asm_emit_str_alloc();
+    } else {
+        emit_inst_alloc(layout_class_instance_bytes(node->klass));
+    }
     printf("mov rdi, rax\n");
     int extra = 0;
     // extra > 0 のとき、実体のポインタを退避した位置（rsp からのバイト数）
@@ -3057,6 +3064,11 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_ENDS_WITH: return "__rt_spell_str_ends_with";
         case BUILTIN_STR_COUNT: return "__rt_spell_str_count";
         case BUILTIN_STR_SLICE: return "__rt_spell_str_slice";
+        case BUILTIN_STR_OWN: return "__rt_spell_str_own";
+        case BUILTIN_STR_APPEND: return "__rt_spell_str_append";
+        case BUILTIN_STR_ARRAY_SHRINK: return "__rt_spell_str_array_shrink";
+        case BUILTIN_STR_PIN: return "__rt_spell_str_pin";
+        case BUILTIN_STR_WRITEBACK: return "__rt_spell_str_writeback";
     }
     return NULL;
 }
@@ -3278,6 +3290,13 @@ static void gen_lambda(Node* node) {
             emit_push("rax");
             printf("mov rdi, rcx\n");
             emit_copy_array_typed_call(c->type);
+            printf("mov rcx, rax\n");
+            emit_pop("rax");
+        }
+        if (is_str_type(c->type)) {
+            emit_push("rax");
+            printf("mov rdi, rcx\n");
+            emit_copy_vclass_call(c->type);
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
@@ -3801,7 +3820,7 @@ static void emit_drop_instance(DropVar* dv, bool clear) {
 // 呼び出し側が戻り値の退避（push / pop）を担当する
 static void emit_exit_drops(Function* fn) {
     for (DropVar* dv = fn->drop_vars; dv; dv = dv->next) {
-        if (dv->type && dv->type->kind == TY_CLASS) {
+        if (dv->type && dv->type->kind == TY_CLASS && !is_str_type(dv->type)) {
             emit_drop_instance(dv, false);
         } else {
             emit_mov_reg_from_var("rdi", dv->offset);
@@ -3837,7 +3856,7 @@ static void cg_scope_push(DropVar* drops) {
 // 1変数の解放: スロットの値を解放し、スロットを 0 にする
 // （終了時ドロップが後から同じスロットを見ても二重解放しない）
 static void emit_drop_var(DropVar* dv) {
-    if (dv->type && dv->type->kind == TY_CLASS) {
+    if (dv->type && dv->type->kind == TY_CLASS && !is_str_type(dv->type)) {
         emit_drop_instance(dv, true);
         return;
     }
@@ -5988,6 +6007,18 @@ void cg_emit_copy_tuple_words(const char* dst, const char* src, int count,
 }
 
 static void emit_runtime_helpers(uint64_t used) {
+    if (used & (1ULL << BUILTIN_STR_OWN)) {
+        asm_emit_rt_str_own();
+    }
+    if (used & (1ULL << BUILTIN_STR_APPEND)) {
+        asm_emit_rt_str_append();
+    }
+    if (used & (1ULL << BUILTIN_STR_PIN)) {
+        asm_emit_rt_str_pin();
+    }
+    if (used & (1ULL << BUILTIN_STR_WRITEBACK)) {
+        asm_emit_rt_str_writeback();
+    }
     if (used & (1ULL << BUILTIN_STR_UPPER)) {
         asm_emit_rt_str_upper();
     }
@@ -6015,7 +6046,7 @@ static void emit_runtime_helpers(uint64_t used) {
     if (used & (1ULL << BUILTIN_STR_JOIN)) {
         asm_emit_rt_str_join();
     }
-    if (used & (1ULL << BUILTIN_STR_ADD)) {
+    if (used & (1ULL << BUILTIN_STR_ADD | 1ULL << BUILTIN_STR_APPEND)) {
         asm_emit_rt_str_add();
     }
     if (used & (1ULL << BUILTIN_STR_STARTS_WITH)) {
@@ -6077,6 +6108,9 @@ static void emit_runtime_helpers(uint64_t used) {
     }
     if (used & (1ULL << BUILTIN_INT_ARRAY_SUM)) {
         asm_emit_rt_int_array_sum();
+    }
+    if (used & (1ULL << BUILTIN_STR_ARRAY_SHRINK)) {
+        asm_emit_rt_str_array_shrink();
     }
     if (used & (1ULL << BUILTIN_ARRAY_SHRINK)) {
         asm_emit_rt_array_shrink();
@@ -6267,6 +6301,16 @@ static Field* char_compare_field(Function* prog, Node* prelude_body) {
 
 static void walk_reachable_node(Node* n);
 
+// str の解放は free_array を呼ばない
+static bool drops_need_free_array(const DropVar* d) {
+    for (; d; d = d->next) {
+        if (!d->type || !is_str_type(d->type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void walk_reachable(Node* node) {
     for (Node* n = node; n; n = n->next) {
         if (n == cg_direction_init[0] || n == cg_direction_init[1]) {
@@ -6330,7 +6374,7 @@ static void walk_reachable_node(Node* n) {
         // 束縛コピーも同じヘルパが要る
         asm_rt_mark_copy_array();
     }
-    if (n->kind == ND_ASSIGN && n->drop_old) {
+    if (n->kind == ND_ASSIGN && n->drop_old && !is_str_type(n->left_child->type)) {
         // 付け替え・要素の上書きドロップ
         asm_rt_mark_free_array();
     }
@@ -6338,7 +6382,7 @@ static void walk_reachable_node(Node* n) {
         // inf の飽和演算はエラー形の飛び先が要る
         cg_used_inf_error = 1;
     }
-    if (n->scope_drops) {
+    if (drops_need_free_array(n->scope_drops)) {
         // ブロック終了ドロップ・文の一時値ドロップ
         asm_rt_mark_free_array();
     }
@@ -6428,7 +6472,7 @@ static void mark_function(Function* fn) {
         return;
     }
     fn->reachable = true;
-    if (fn->drop_vars) {
+    if (drops_need_free_array(fn->drop_vars)) {
         // 終了時ドロップが解放ヘルパを使う
         asm_rt_mark_free_array();
     }
@@ -6440,6 +6484,7 @@ static Node* mark_reachable(Function* prog) {
     cg_fstr_zero_lit = 0;
     cg_used_builtins = 0;
     asm_rt_mem_reset();
+    asm_rt_str_reset();
     cg_used_rangesum = 0;
     cg_used_rangesum_disable = 0;
     asm_rt_rs_reset();
@@ -6566,6 +6611,7 @@ static void emit_str_literals(int nlits) {
         printf(".balign %d\n", layout_word_bytes());
         printf("__spell_lit_%d:\n", id);
         printf(".quad __spell_lit_chars_%d + %d\n", id, layout_array_header_bytes());
+        printf(".quad %ld\n", STR_COUNT_IMMORTAL);
     }
 }
 
@@ -6947,7 +6993,7 @@ void codegen(Function* prog) {
                 continue;
             }
             Type* pt = prog->param_types[i];
-            if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_value_class(pt))) {
+            if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_owned_class(pt))) {
                 continue;
             }
             if (pt->kind == TY_TUPLE && cg_tuple_eligible(pt)) {
@@ -6964,7 +7010,7 @@ void codegen(Function* prog) {
                 }
             }
             printf("mov rdi, [rbp-%d]\n", layout_param_offset(i));
-            if (type_is_value_class(pt)) {
+            if (type_is_owned_class(pt)) {
                 emit_copy_vclass_call(pt);
             } else if (pt->kind == TY_TUPLE) {
                 // タプル型の引数も値セマンティクス:
@@ -7088,6 +7134,8 @@ void codegen(Function* prog) {
         asm_emit_rt_fstr(cg_fstr_zero_lit);
     }
     asm_emit_copy_free_runtime_helpers();
+    // 解放ヘルパが str を手放すので、その後に置く
+    asm_emit_rt_str_alloc();
     asm_emit_rangesum_runtime_helpers(cg_used_rangesum, cg_used_rangesum_disable);
     asm_emit_error_runtime_helpers(cg_used_inf_error, cg_used_index_error,
         cg_used_unpack_error, cg_used_shift_error, cg_used_align_error);
