@@ -305,7 +305,7 @@ i, row @ grid.enum:
   <tr><td>添字・メンバ</td><td><code>a[i]</code> <code>a?[i]</code> <code>a[i:j]</code> <code>a.x</code> <code>a.m()</code></td><td>添字は <code>__getitem__</code> / <code>__setitem__</code> へ展開。<code>a?[i]</code> は範囲チェックつきの安全添え字、<code>a[i:j]</code> は部分を取り出すスライス（どちらも配列の節を参照）。<code>#[property]</code> を付けたメソッドは括弧を省略できる（<a href="#s07-property">§07</a>）</td></tr>
   <tr><td>矢印</td><td><code>&lt;-</code> <code>-&gt;</code></td><td>型で解決される（下記）。連鎖はエラー</td></tr>
   <tr><td>アドレス</td><td><code>&amp;x</code> <code>*p</code></td><td><code>&amp;</code> は変数・要素・フィールドのアドレスを取り、<code>*</code> はアドレス経由で読み書きする。配列のコピーを避けて関数に書き換えさせたいときの逃げ道。型が確定していてアドレスでない値への <code>*</code> はコンパイルエラー</td></tr>
-  <tr><td>関数値</td><td><code>x =&gt; 式</code>、<code>(x, y) =&gt;:</code>、<code>_ * 2</code></td><td>式ラムダ、スイート本体のラムダ、プレースホルダラムダ（<a href="#s06">§06</a>）</td></tr>
+  <tr><td>関数値</td><td><code>x =&gt; 式</code>、<code>(x, y) =&gt;:</code>、<code>_ * 2</code></td><td>式ラムダ、スイート本体のラムダ（呼び出し引数の中にも書ける）、プレースホルダラムダ（<a href="#s06">§06</a>）</td></tr>
 </table>
 
 <figure class="code">
@@ -965,14 +965,15 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   <tr><td><code>x =&gt; 式</code> / <code>(x, y) =&gt; 式</code> / <code>() =&gt; 式</code></td><td>式ラムダ。本体は式1つで値を返す（<code>void</code> 呼び出しなら <code>void</code> ラムダ）。入れ子は右結合（<code>x =&gt; y =&gt; x + y</code>）</td></tr>
   <tr><td><code>(x: int, y: str) =&gt; 式</code> / <code>($a: [int]) =&gt; a.sum()</code></td><td>引数に型注釈・読み取り専用借用（<code>$</code> / <code>ro</code>、<code>rw</code> は不可）を付けた式ラムダ</td></tr>
   <tr><td><code>(x: int) -&gt; int =&gt; 式</code> / <code>() -&gt; [int] =&gt; []</code> / <code>() -&gt; void =&gt; 式</code></td><td>戻り値の型注釈つき式ラムダ</td></tr>
-  <tr><td><code>(x, y) =&gt;:</code>（次行インデント）</td><td>スイート本体の複数文ラムダ。明示的な <code>return</code> のみで値を返す。代入右辺・<code>return</code>・文末尾で使用可</td></tr>
+  <tr><td><code>(x, y) =&gt;:</code>（次行インデント）</td><td>スイート本体の複数文ラムダ。明示的な <code>return</code> のみで値を返す。代入右辺・<code>return</code>・文末尾・呼び出し引数の中で使用可</td></tr>
   <tr><td><code>_ * 2</code> / <code>_1 + _2</code></td><td>プレースホルダラムダ（下記）</td></tr>
 </table>
 <p>
   <code>=&gt;</code> ラムダの引数は外側の同名変数を常に覆い隠します（外側に同名変数があっても構文は変わりません）。
   式ラムダで代入式を本体にする場合は括弧で囲みます（<code>x =&gt; (y = x)</code> は可、<code>x =&gt; y = x</code> はエラー）。
-  スイート本体 <code>=&gt;:</code> は代入の右辺・<code>return</code>・文末尾に限り、呼び出し引数の中に直接書くことはできません
-  （<code>f = (...) =&gt;:</code> のように変数へ代入してから渡してください）。
+  スイート本体 <code>=&gt;:</code> は代入の右辺・<code>return</code>・文末尾・呼び出し引数の中（<code>print</code> / <code>debug</code> の引数を含む）に書けます。
+  配列・タプル・Dict・括弧式・添字の直下には書けません（その中にある呼び出しの引数なら書けます）。
+  <code>if</code> / <code>while</code> / <code>for</code> / <code>match</code> の頭の式の中にも書けないので、先に変数へ代入してください。
   スイート本体では <code>def</code> と同じく末尾の式は戻り値にならず、明示的な <code>return</code> が必要です。
 </p>
 <p>
@@ -1006,7 +1007,7 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
 <p>
   step 194 で旧ラムダ構文を廃止しました。旧矢印ラムダは <code>=&gt;</code> に書き換えます。
   <code>fn</code> で始まる旧リテラルは、式1つなら <code>=&gt;</code>、複数文なら <code>=&gt;:</code> とインデントした本体で書きます。
-  呼び出し引数に渡す複数文のラムダは、先に変数へ代入します。関数型は <code>fn(A) -&gt; R</code> と書きます。
+  複数文のラムダは呼び出し引数の中にも直接書けます（<a href="#s06-call-arg-lambda">下記</a>）。関数型は <code>fn(A) -&gt; R</code> と書きます。
 </p>
 
 <figure class="code">
@@ -1052,6 +1053,49 @@ print(c(), c(), c())</pre>
 0 7
 101
 1 2 3</pre>
+</figure>
+
+<h3 id="s06-call-arg-lambda">呼び出し引数の中の複数文ラムダ</h3>
+<p>
+  <code>=&gt;:</code> は呼び出し引数の中にも書けます。本体は <code>=&gt;:</code> の次の行から、<code>=&gt;:</code> を書いた行より深くインデントして書き、
+  本体を閉じる <code>)</code>（非末尾の引数なら <code>,</code>）は次の行の先頭に、<code>=&gt;:</code> を書いた行と同じかそれより浅い字下げで置きます。
+  最後の文の行末に <code>)</code> を置く形（<code>return x)</code>）や、引数の中の1行形（<code>x =&gt;: return x</code>。1行で書けるなら <code>x =&gt; 式</code>）は書けません。
+  生成されるコードは、同じ処理を式ラムダで書いた場合と変わりません。
+</p>
+<p>
+  書き方の目安は次の3点です。
+</p>
+<ul>
+  <li>ラムダは<strong>末尾の引数</strong>に置きます（<code>last_true</code> / <code>first_true</code> / <code>SegTree</code> の演算など）。非末尾に置くと閉じ行が <code>, 次の引数...)</code> になり読みにくくなります。</li>
+  <li>閉じ <code>)</code> は<strong>文の字下げに揃え</strong>、その後ろにメソッドチェーン（<code>).filter(...)</code>）をつなげます。</li>
+  <li>本体が長くなるときは、名前をつけて変数へ代入してから渡します（<code>f = (x: int) =&gt; ...:</code>）。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>lim = 50
+r = last_true(0..100, x =&gt;:
+    t = x * x
+    return t &lt;= lim
+)
+print(r)
+ys = [3, -1, 4].map(x =&gt;:
+    if x &lt; 0:
+        return 0
+    return x * 10
+).filter(_ &gt; 0)
+print(ys)
+seg = SegTree([3, 1, 4], 0, (p, q) =&gt;:
+    return max(p, q)
+)
+print(seg.prod(0, 3))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>7
+30 40
+4</pre>
 </figure>
 
 <h2 id="s07"><span class="no">07</span>クラス</h2>

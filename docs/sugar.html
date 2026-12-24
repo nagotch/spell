@@ -888,7 +888,7 @@ print(a + b)</pre>
 <p>
   <code>:</code> 形式と <code>{ }</code> 形式は等価で、ブロックごとに独立に選べます（混在も可）。
   対象は <code>def</code> / <code>class</code> / <code>if</code> / <code>elif</code> / <code>else</code> / <code>while</code> / <code>for</code> と <code>@</code> 系です。
-  <code>:</code> の同じ行に文を1つ書く1行形も使えます。ラムダ <code>fn</code> の本体だけは <code>{ }</code> のみです。
+  <code>:</code> の同じ行に文を1つ書く1行形も使えます。複数文のラムダ本体は <code>=&gt;:</code> とインデントで書きます（<code>{ }</code> 形はありません）。呼び出し引数の中にも書けます（<a href="reference.html#s06-call-arg-lambda">リファレンス §06</a>）。
 </p>
 
 <figure class="code">
