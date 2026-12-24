@@ -43,6 +43,7 @@ class SegTree<T> {
         return self.n;
     }
 
+    #[doc("位置 i の値を x に置き換える。")]
     def set(self, i: int, x: T) {
         p = i + self.size;
         self.d[p] = x;
@@ -58,6 +59,7 @@ class SegTree<T> {
         return self.d[i + self.size];
     }
 
+    #[doc("半開区間 [l, r) の要素を結合する。空区間では単位元を返す。")]
     def prod(ro self, l: int, r: int) -> T {
         l := l;
         r := r;
@@ -370,6 +372,7 @@ class DSU {
     # 根を返す。辿りながら各要素を祖父へ付け替える（経路半減）ため、
     # 木は急速に浅くなる。再帰ではなく反復で書くので、深い木でも
     # スタックはあふれない
+    #[doc("x が属する集合の代表元を返す。探索経路を短縮する。")]
     def find(self, $x: int) -> int {
         v = x;
         while true { p = self._ps[v];
@@ -384,6 +387,7 @@ class DSU {
 
     # x と y の集合を併合して true を返す。既に同じ集合なら何も
     # せず false。大きい方の集合の根を残す
+    #[doc("x と y の集合を併合する。併合したときは true、同じ集合なら false を返す。")]
     def merge(self, $x: int, $y: int) -> bool {
         rx = self.find(x);
         ry = self.find(y);
@@ -396,11 +400,13 @@ class DSU {
         return true;
     }
 
+    #[doc("x と y が同じ集合に属するかを返す。")]
     def same(self, $x: int, $y: int) -> bool {
         return self.find(x) == self.find(y);
     }
 
     # x の属する集合の要素数
+    #[doc("x が属する集合の要素数を返す。")]
     def size(self, $x: int) -> int {
         return -self._ps[self.find(x)];
     }

@@ -179,6 +179,7 @@ class str {
 
     # t が最初に現れる位置。無ければ -1。空の t は 0（Python と同じ）
     # アセンブリでは長さ付きのバイト列検索に置き換える。
+    #[doc("部分文字列 t が最初に現れるバイト位置を返す。見つからなければ -1、t が空なら 0。")]
     def find(ro self, t: str) -> int {
         n = self._chars.len;
         m = t._chars.len;
@@ -217,6 +218,7 @@ class str {
     # sep で分割した部分文字列の配列。区切りが連続・端にある場合は
     # 空文字列が含まれる（Python の str.split(sep) と同じ）。
     # sep が空文字列の場合は分割せず、自分だけからなる配列を返す
+    #[doc("sep で分割し、空の部分も残す。sep が空なら元の文字列だけを含む配列を返す。")]
     def split(ro self, sep: str) -> [str] {
         m = sep._chars.len;
         if m == 0 { return [self]; }
@@ -690,6 +692,7 @@ class array<T> {
 
     # 昇順に並べ替える（インプレース）。要素型に `__lt__` が必要。
     # 安定ソートではない（等しい要素の前後関係は保たれない）
+    #[doc("配列を昇順に並べ替える。要素は比較できる必要がある。")]
     def sort(self) {
         self.sort_range(0, self.len);
     }
@@ -779,6 +782,7 @@ class array<T> {
     # `__lt__` が必要。中身のコピーを作って sort するので、中核の処理は
     # sort と共有する
     #[property]
+    #[doc("要素を昇順に並べた新しい配列を返す。")]
     def sorted(ro self) -> [T] {
         # 借用した self を通常の値束縛でコピーする。
         # 配列の複製と要素のコピーには型ごとの既存規則が適用される。
@@ -833,6 +837,7 @@ class array<T> {
     # int / inf 要素では無い（コンパイラ側で「空なら 0」
     # に包まれる）。str・クラス要素の空は従来どおり範囲外エラー
     #[property]
+    #[doc("要素を先頭から + で足し合わせる。空の int・inf 配列は 0 を返す。")]
     def sum(ro self) -> T {
         r = self[0];
         i = 1;
@@ -1397,6 +1402,7 @@ def zero_array() { return []; }
 
 # 絶対値（int 用）。最も小さい int（-9223372036854775808）の絶対値は
 # int の範囲に収まらないため未定義（そのままオーバーフローする）
+#[doc("x の絶対値を返す。")]
 def abs(x: int) -> int {
     if x < 0 { return -x; }
     return x;
@@ -1404,6 +1410,7 @@ def abs(x: int) -> int {
 
 # 絶対値（inf 用）。abs(-INF) は INF になる（符号反転は
 # 飽和演算なので、そのまま書ける）
+#[doc("x の絶対値を返す。")]
 def abs(x: inf) -> inf {
     if x < 0 { return -x; }
     return x;
