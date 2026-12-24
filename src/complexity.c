@@ -527,7 +527,8 @@ static Operation operation(const Analysis* a, const Node* n) {
         case BUILTIN_PRINT_INT: return PRINT_INT;
         case BUILTIN_PRINT_STR: return PRINT_STRING;
         case BUILTIN_INT_TO_STR: return TO_STRING;
-        case BUILTIN_STR_APPEND: return CONCAT;
+        // 追記も最悪（共有中）は `s + t` と同じく全体のコピー
+        case BUILTIN_STR_APPEND: return STR_CONCAT;
         case BUILTIN_EXIT:
         case BUILTIN_STR_PIN:
         case BUILTIN_STR_ARRAY_SHRINK:
@@ -1027,7 +1028,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
         case STR_UNIT: break;
         case STR_CHAR: result = (Size){.kind = STRING, .bound = &one}; break;
         case STR_CONCAT:
-            result.bound = combine(a, SUM, size, args[0].bound);
+            result.bound = combine(a, SUM, size, second.bound);
             work = scale_numeric(a, require_size(a, n, result.bound, "連結する文字列の長さが不明"), COST_STR_BYTE);
             // copy of self, doubling growth while appending, then str()'s own copy
             allocate_strs(a, &one, result.bound, 4);
@@ -1363,7 +1364,9 @@ static void prove_recursion(Analysis* a) {
 
 /* `s = s + x + y` or `s = x + s`: the operands other than the one s itself. */
 static bool str_concat_call(const Analysis* a, const Node* n) {
-    return n && is_call(n) && operation(a, n) == STR_CONCAT && n->args && !n->args->next;
+    if (!n || !is_call(n) || operation(a, n) != STR_CONCAT || !n->args) return false;
+    // `__rt_spell_str_append(s, t)` passes s as the first argument.
+    return n->builtin == BUILTIN_STR_APPEND || !n->args->next;
 }
 
 static Growth* growth_of(Growth* g, const Node* key) {
@@ -1378,9 +1381,11 @@ static Growth* growth_of(Growth* g, const Node* key) {
 static int concat_operands(const Analysis* a, const Node* value, const Node** parts) {
     if (!str_concat_call(a, value)) return -1;
     int count = 0;
-    for (; str_concat_call(a, value); value = value->left_child) {
+    while (str_concat_call(a, value)) {
         if (count >= STR_OPERANDS - 1) return -1;
-        parts[count++] = value->args;
+        bool append = value->builtin == BUILTIN_STR_APPEND;
+        parts[count++] = append ? value->args->next : value->args;
+        value = append ? value->args : value->left_child;
     }
     parts[count++] = value;
     return count;
@@ -1576,7 +1581,7 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
                     combine(a, SUM, total_bytes(a, start), combine(a, PRODUCT, count, g->total)));
                 grown.growing = true;
             } else if (g->count != &zero) {
-                note(a, n, format(a, "蓄積: %.*s の長さ O(%s)、ループ内の連結は毎回全体をコピー",
+                note(a, n, format(a, "蓄積: %.*s の長さ O(%s)、ループ内の連結は毎回全体をコピーする上界で数える",
                         g->key.len, g->key.name, length->text));
             }
             store(a, &g->key, grown);

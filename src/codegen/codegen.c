@@ -6301,6 +6301,16 @@ static Field* char_compare_field(Function* prog, Node* prelude_body) {
 
 static void walk_reachable_node(Node* n);
 
+// str の解放は free_array を呼ばない
+static bool drops_need_free_array(const DropVar* d) {
+    for (; d; d = d->next) {
+        if (!d->type || !is_str_type(d->type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void walk_reachable(Node* node) {
     for (Node* n = node; n; n = n->next) {
         if (n == cg_direction_init[0] || n == cg_direction_init[1]) {
@@ -6364,7 +6374,7 @@ static void walk_reachable_node(Node* n) {
         // 束縛コピーも同じヘルパが要る
         asm_rt_mark_copy_array();
     }
-    if (n->kind == ND_ASSIGN && n->drop_old) {
+    if (n->kind == ND_ASSIGN && n->drop_old && !is_str_type(n->left_child->type)) {
         // 付け替え・要素の上書きドロップ
         asm_rt_mark_free_array();
     }
@@ -6372,7 +6382,7 @@ static void walk_reachable_node(Node* n) {
         // inf の飽和演算はエラー形の飛び先が要る
         cg_used_inf_error = 1;
     }
-    if (n->scope_drops) {
+    if (drops_need_free_array(n->scope_drops)) {
         // ブロック終了ドロップ・文の一時値ドロップ
         asm_rt_mark_free_array();
     }
@@ -6462,7 +6472,7 @@ static void mark_function(Function* fn) {
         return;
     }
     fn->reachable = true;
-    if (fn->drop_vars) {
+    if (drops_need_free_array(fn->drop_vars)) {
         // 終了時ドロップが解放ヘルパを使う
         asm_rt_mark_free_array();
     }
