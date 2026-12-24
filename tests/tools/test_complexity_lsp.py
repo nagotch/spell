@@ -33,8 +33,18 @@ class Documented:
     #[doc("Quotes: \\"example\\".")]
     def value(ro self) -> int:
         return 1
+    #[doc("""
+        メソッドの説明
+
+        if ready:
+            run()
+        例の後の説明
+    """)]
+    def example(ro self) -> int:
+        return 2
 
 print(documented(Documented().value()))
+print(Documented().example())
 n = read_int()
 items = [n, 0].sorted
 print("ab".find("b"))
@@ -81,6 +91,8 @@ def run(encoding):
     hover_word(17, "n = read_int", "read_int")
     hover_word(18, "items = ", "sorted")
     hover_word(19, 'print("ab"', "find")
+    hover_word(20, "    def example", "example")
+    hover_word(21, "print(Documented().example", "example")
     changed = SOURCE.replace("    for i in n:\n        0", "    for i in n:\n        for j in n:\n            0", 1)
     send("textDocument/didChange", {"textDocument": {"uri": URI, "version": 2},
                                    "contentChanges": [{"text": changed}]})
@@ -120,6 +132,10 @@ def run(encoding):
         value = replies[ident]["contents"]["value"]
         assert value.startswith("def Documented.value(ro self: Documented) -> int\n"), value
         assert 'Quotes: "example".' in value, value
+    for ident in (20, 21):
+        value = replies[ident]["contents"]["value"]
+        assert value.startswith("def Documented.example(ro self: Documented) -> int\n"), value
+        assert "\nメソッドの説明\n\nif ready:\n    run()\n例の後の説明\n\n" in value, value
     for ident, signature, doc in (
         (17, "def read_int() -> int", "標準入力から空白を読み飛ばして整数を1個読む。"),
         (18, "sorted(", "要素を昇順に並べた新しい配列を返す。"),
