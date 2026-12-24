@@ -156,8 +156,7 @@ static Token* tokenize_number_literal(char** endptr, Token* last_token_ptr) {
 }
 
 Token* tokenize(char* s) {
-    Token first_token;
-    first_token.next = NULL;
+    Token first_token = {0};
     Token* last_token_ptr = &first_token;
     cur_line = 1;
 
@@ -458,32 +457,58 @@ static int decode_escape(char** endptr, char* first, char quote) {
     return val;
 }
 
+static bool opens_doc_argument(Token* open) {
+    if (open->kind != TK_SYMBOL || open->len != 1 || *open->str != '(') return false;
+    Token* name = open->prev;
+    if (!name || name->kind != TK_IDENT || name->len != 3 || memcmp(name->str, "doc", 3))
+        return false;
+    Token* attr = name->prev;
+    return attr && attr->kind == TK_SYMBOL && attr->len == 2 && !memcmp(attr->str, "#[", 2);
+}
+
 static Token* tokenize_str_literal(char** endptr, Token* last_token_ptr) {
     char* first = *endptr;
     // 開始クォート（`"` または `'`）と同じ文字で閉じる。どちらの形でも
     // 同じ文字列リテラルで、エスケープの規則も共通
     char quote = **endptr;
+    // ponytail: 三重引用符は doc 専用。式や補間に広げる場合は
+    // 文字列リテラル全体の規則として設計する。
+    bool multiline = quote == '"' && !strncmp(first, "\"\"\"", 3)
+        && opens_doc_argument(last_token_ptr);
     last_token_ptr = new_token(TK_STR, last_token_ptr);
     int len = 0;
-    (*endptr)++;
-    char* buf = malloc(strlen(*endptr) + 1);
-    while (**endptr != quote) {
-        if (**endptr == '\0' || **endptr == '\n') {
-            error_at(first - src, first - src + 1, "文字列を閉じる`%c`がないまま、ファイルの末尾に達しました", quote);
+    char* buf;
+    if (multiline) {
+        char* start = first + 3;
+        char* end = strstr(start, "\"\"\"");
+        if (!end) {
+            error_at(first - src, first - src + 3, "doc の三重引用符が閉じていません");
+            exit(1);
         }
-        if (**endptr == '\\') {
-            buf[len] = decode_escape(endptr, first, quote);
-        } else {
-            buf[len] = **endptr;
-            (*endptr)++;
+        len = end - start;
+        buf = malloc(len + 1);
+        memcpy(buf, start, len);
+        for (char* p = start; p < end; p++) {
+            if (*p == '\n') cur_line++;
         }
-        len++;
+        *endptr = end + 3;
+    } else {
+        (*endptr)++;
+        buf = malloc(strlen(*endptr) + 1);
+        while (**endptr != quote) {
+            if (**endptr == '\0' || **endptr == '\n') {
+                error_at(first - src, first - src + 1, "文字列を閉じる`%c`がないまま、ファイルの末尾に達しました", quote);
+            }
+            if (**endptr == '\\') {
+                buf[len] = decode_escape(endptr, first, quote);
+            } else {
+                buf[len] = **endptr;
+                (*endptr)++;
+            }
+            len++;
+        }
+        (*endptr)++;
     }
-    if (**endptr != quote) {
-        error_at(first - src, first - src + 1, "文字列を閉じる`%c`がないまま、ファイルの末尾に達しました", quote);
-        exit(1);
-    }
-    (*endptr)++;
     last_token_ptr->str = buf;
     last_token_ptr->len = len;
     // str はデコード済みバッファで、利用者ソース内の位置を持たない。

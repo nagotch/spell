@@ -3827,12 +3827,12 @@ typedef struct {
     bool is_inline;
     bool property;
     char* intrinsic;
+    char* doc;
     char* lang;
     int cfg_debug; // 0 = unset, 1 = cfg(debug), -1 = cfg(not(debug))
 } ParsedAttrs;
 
 // 属性記法 `#[...]` を読む。`@` 系繰り返し糖衣とは完全に分離する。
-// 対応: #[inline], #[intrinsic("name")], #[cfg(debug)], #[cfg(not(debug))]
 static ParsedAttrs parse_attrs(void) {
     ParsedAttrs attrs = {0};
     while (consume("#[")) {
@@ -3840,20 +3840,29 @@ static ParsedAttrs parse_attrs(void) {
         if (!name) {
             error_at(token_start(token), token_end(token), "属性名が必要です");
         }
+        bool is_doc = name->len == 3 && !memcmp(name->str, "doc", 3);
         if (name->len == 6 && !memcmp(name->str, "inline", 6)) {
             attrs.is_inline = true;
         } else if (name->len == 8 && !memcmp(name->str, "property", 8)) {
             attrs.property = true;
         } else if ((name->len == 9 && !memcmp(name->str, "intrinsic", 9))
-                || (name->len == 4 && !memcmp(name->str, "lang", 4))) {
+                || (name->len == 4 && !memcmp(name->str, "lang", 4)) || is_doc) {
             expect("(");
             if (token->kind != TK_STR) {
                 error_at(token_start(token), token_end(token), "属性の引数は文字列リテラルにしてください");
             }
+            if (is_doc && attrs.doc) {
+                error_at(token_start(name), token_end(name), "`#[doc]`は1つだけ付けられます");
+            }
+            if (is_doc && memchr(token->str, '\0', token->len)) {
+                error_at(token_start(token), token_end(token), "`#[doc]`の説明には NUL を含められません");
+            }
             char* s = malloc(token->len + 1);
             memcpy(s, token->str, token->len);
             s[token->len] = '\0';
-            if (name->len == 4) {
+            if (is_doc) {
+                attrs.doc = s;
+            } else if (name->len == 4) {
                 attrs.lang = s;
             } else {
                 attrs.intrinsic = s;
@@ -3905,6 +3914,7 @@ static void apply_attrs(Function* fn, ParsedAttrs attrs) {
     fn->attr_property = attrs.property;
     fn->attr_inline = attrs.is_inline;
     fn->attr_intrinsic = attrs.intrinsic;
+    fn->attr_doc = attrs.doc;
     fn->attr_cfg_debug = attrs.cfg_debug;
 }
 
@@ -4290,16 +4300,22 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
         if (attrs.property) {
             error_at(token_start(token), token_end(token), "`#[property]`はクラスのメソッドにだけ付けられます");
         }
-        if (attrs.lang && (is_value_class_start(token)
+        if (!attrs.doc && attrs.lang && (is_value_class_start(token)
                 || (token->kind == TK_KEYWORD && token->keyword == KW_CLASS))) {
             pending_lang_attr = attrs.lang;
             parse_toplevel_def(cur, true);
             pending_lang_attr = NULL;
             return;
         }
-        if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
+        bool is_memo = attrs.doc && memo_def_ahead();
+        if (is_memo || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)) {
+            if (is_memo) {
+                token = token->next;
+                consume(":");
+            }
             Function* prev = *cur;
             parse_toplevel_def(cur, false);
+            if (is_memo) (*cur)->memo = true;
             apply_attrs(*cur, attrs);
             if (!attr_cfg_enabled(attrs)) {
                 prev->next = (*cur)->next;
