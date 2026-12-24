@@ -19,7 +19,7 @@ class StrBox145 {
 }
 def t010() { b = StrBox145("abc"); b.s[0] = "x"; r = 0; if (b.s == "xbc") { r = r + 1; } if ("a" + "bc" == "abc") { r = r + 2; } return r; }
 
-def setfirst145(s: str) -> str { s[0] = "x"; return s; }
+def setfirst145(s: str) -> str { s := s; s[0] = "x"; return s; }
 def t011() { t = "abc"; r = setfirst145(t); q = 0; if (r == "xbc") { q = q + 1; } if (t == "abc") { q = q + 2; } return q; }
 
 def t012() { q: Deque<str> = Deque(); q.push_back("q"); s = "abc"; s[0] <- q; r = 0; if (s == "qbc") { r = r + 1; } if ("a" + "bc" == "abc") { r = r + 2; } return r; }

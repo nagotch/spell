@@ -49,7 +49,7 @@ def main() { putchar(65); return ret3() + add(2, 3) + 34; }
 # 逃げ道）。アドレスは変数に保持でき、算術・比較・戻り値推論でも
 # アドレスとして受け渡せる
 --- run noeol
-def inc(p) { *p = *p + 1; } def main() { x = 41; inc(&x); return x; }
+def inc(rw p) { *p = *p + 1; } def main() { x = 41; inc(&x); return x; }
 --- exit 42
 
 === s97-2
@@ -59,12 +59,12 @@ def main() { x = 1; p = &x; *p = 42; return x; }
 
 === s97-3
 --- run noeol
-def f(p) { (*p)[0] = 42; } def main() { a = [1, 2, 3]; f(&a); return a[0]; }
+def f(rw p) { (*p)[0] = 42; } def main() { a = [1, 2, 3]; f(&a); return a[0]; }
 --- exit 42
 
 === s97-4
 --- run noeol
-def set_first(p, v) { *p = v; } def main() { a = [1, 2, 3]; set_first(&a[0], 42); return a[0]; }
+def set_first(rw p, v) { *p = v; } def main() { a = [1, 2, 3]; set_first(&a[0], 42); return a[0]; }
 --- exit 42
 
 === s97-5

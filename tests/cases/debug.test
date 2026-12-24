@@ -343,5 +343,5 @@ prelude.sp: {prelude-line:^ *while true \{ p = self\._ps\[v\];$}行目
 def main() { a: [int] = []; print(a.max()); }
 --- flags --debug
 --- message
-prelude.sp: {prelude-line+1:def max\(ro self\) -> T}行目
+prelude.sp: {prelude-line+3:# 最大の要素。}行目
 

@@ -377,8 +377,8 @@ class Pt {
     x: int;
     y: int;
     def __init__(self, x: int, y: int) { self.x = x; self.y = y; }
-    def __hash__(self) -> int { return self.x * 31 + self.y; }
-    def __eq__(self, o: Pt) -> bool { return self.x == o.x && self.y == o.y; }
+    def __hash__(ro self) -> int { return self.x * 31 + self.y; }
+    def __eq__(ro self, o: Pt) -> bool { return self.x == o.x && self.y == o.y; }
 }
 
 def t035() {
@@ -1896,7 +1896,7 @@ def t121() {
 class W {
     v: int;
     def __init__(self, v: int) { self.v = v; }
-    def __lt__(self, o: W) -> bool { return self.v < o.v; }
+    def __lt__(ro self, o: W) -> bool { return self.v < o.v; }
     def __eq__(self, o: W) -> bool { return self.v == o.v; }
 }
 
@@ -2120,7 +2120,7 @@ g125sink: [R125] = [];
 class R125 {
     v: int;
     def __init__(self, v: int) { self.v = v; }
-    def __lt__(self, o: R125) -> bool {
+    def __lt__(ro self, o: R125) -> bool {
         rw g125sink
         g125sink.append(o);
         return self.v < o.v;

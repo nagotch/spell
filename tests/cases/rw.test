@@ -94,6 +94,7 @@ def local(a: [int]) -> int:
     a[0] = 9
     return a[0]
 def outer(rw a: [int], k: int):
+    k := k
     def g():
         rw a, k
         a <- k
@@ -380,4 +381,142 @@ def f():
 f()
 --- message
 対象となる外の変数がありません
+
+
+=== param-dict-index
+--- error
+def change(d: Dict<int, int>):
+    d[0] += 1
+change(Dict<int, int>())
+--- message
+引数`d`の要素は書き換えられません（呼び出し元へ反映するなら引数を`rw d`にし、手元のコピーを変えるなら `d := d`）
+
+=== param-dict-nested-append
+--- error
+def change(d: Dict<int, [int]>):
+    d[0].append(1)
+change(Dict<int, [int]>())
+--- message
+引数`d`の要素は書き換えられません
+
+=== param-str-index
+--- error
+def change(s: str):
+    s[0] = "X"
+change("abc")
+--- message
+引数`s`の要素は書き換えられません
+
+=== param-str-aug
+--- error
+def change(s: str):
+    s += "!"
+change("abc")
+--- message
+引数`s`の要素は書き換えられません
+
+=== param-str-loop-writeback
+--- error
+def change(s: str):
+    for c in s:
+        c = "X"
+change("abc")
+--- message
+引数`s`の要素は書き換えられません
+
+=== param-set-add
+--- error
+def change(s: Set<int>):
+    s.add(1)
+change(Set<int>())
+--- message
+引数`s`の要素は書き換えられません
+
+=== param-value-class-field
+--- error
+value class Box:
+    x: int
+    def __init__(self, x: int):
+        self.x = x
+def change(b: Box):
+    b.x = 1
+change(Box(0))
+--- message
+引数`b`の要素は書き換えられません
+
+=== param-ref-class-method
+--- error
+class Box:
+    x: int
+    def __init__(self, x: int):
+        self.x = x
+    def bump(self):
+        self.x += 1
+def change(b: Box):
+    b.bump()
+change(Box(0))
+--- message
+引数`b`の要素は書き換えられません
+
+=== param-scalar-aug
+--- error
+def change(n: int):
+    n++
+change(0)
+--- message
+引数`n`の要素は書き換えられません
+
+=== param-ref-class-ro-method-and-rw
+--- run
+class Box:
+    x: int
+    def __init__(self, x: int):
+        self.x = x
+    def read(ro self) -> int:
+        return self.x
+def read(b: Box) -> int:
+    return b.read()
+def change(rw b: Box):
+    b.x += 1
+    b = Box(b.x + 1)
+b = Box(0)
+saved = b
+print(read(b))
+change(b)
+print(read(b), read(saved))
+--- out
+0
+2 1
+
+=== param-nested-to-rw
+--- error
+def bump(rw n: int):
+    n += 1
+def change(d: Dict<int, [int]>):
+    bump(d[0][0])
+change(Dict<int, [int]>())
+--- message
+引数`d`の要素は書き換えられません
+
+=== param-dict-default-insert
+--- error
+class Box:
+    x: int
+    def __init__(self):
+        self.x = 0
+def read(d: Dict<int, Box>) -> int:
+    return d[0].x
+print(read(Dict<int, Box>()))
+--- message
+引数`d`の要素は書き換えられません
+
+=== param-local-rebind
+--- run
+def replace(s: str) -> str:
+    s = s + "!"
+    return s
+s = "hi"
+print(replace(s), s)
+--- out
+hi! hi
 

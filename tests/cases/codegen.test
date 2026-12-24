@@ -332,13 +332,13 @@ __entry__
 
 === s119-6
 --- compile noeol
-class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return self.a * 3; } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
+class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(ro self) -> int { return self.a * 3; } def __eq__(ro self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
 --- asm-has
 __entry__
 
 === s119-7
 --- compile noeol
-def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return h(self.a); } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
+def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(ro self) -> int { return h(self.a); } def __eq__(ro self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
 --- asm-lacks
 __entry__
 

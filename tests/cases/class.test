@@ -377,6 +377,7 @@ false
 # 期待型が効く引数なし構築（関数の引数位置と注釈）
 --- run
 def take(q: Deque<str>) -> int {
+    q := q;
     q.push_back("in");
     return q.len;
 }
@@ -779,7 +780,7 @@ def main() {
 --- run
 def read_d(ro d: Dict<int, int>) -> int { return d.len; }
 def write_d(rw d: Dict<int, int>, k: int, v: int) { d[k] = v; }
-def val_d(d: Dict<int, int>) { d[999] = 1; }
+def val_d(d: Dict<int, int>) { d := d; d[999] = 1; }
 def read_s(ro s: Set<int>) -> int { return s.len; }
 def write_s(rw s: Set<int>, v: int) { s.add(v); }
 def read_str(ro s: str) -> int { return s.len; }

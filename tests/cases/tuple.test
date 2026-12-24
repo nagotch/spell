@@ -154,7 +154,7 @@ def mk(x: int) -> (int, int) { return (x, x + 1); } def apply(x) { f = x; for i 
 
 === s173-11
 --- error noeol
-def mk(x: int) -> (int, int) { return (x, x + 1); } def hijack(arr) { arr[0] = mk; f = arr[0]; r: (int, int) = f(5); print(r); } def main() { a = [0]; hijack(a); return 0; }
+def mk(x: int) -> (int, int) { return (x, x + 1); } def hijack(arr) { arr := arr; arr[0] = mk; f = arr[0]; r: (int, int) = f(5); print(r); } def main() { a = [0]; hijack(a); return 0; }
 --- message
 配列の要素は`int`ですが
 
@@ -447,6 +447,7 @@ memo def fib_pair(p: (int, int)) -> (int, int) {
     return (r[0] + 1, r[1] + a);
 }
 def addr_param(p: (int, int)) -> int {
+    p := p;
     q = &p;
     return (*q)[0] + (*q)[1];
 }
