@@ -1,4 +1,5 @@
 def __powmod(base: int, e: int, mod: int) -> int {
+    e := e;
     r = 1 % mod;
     b = base;
     while e > 0 {
@@ -32,28 +33,28 @@ value class ModInt<M: int> {
 
     # 中の値（0..法-1）
     #[property]
-    def val(self) -> int { return self._v; }
+    def val(ro self) -> int { return self._v; }
 
-    def __add__(self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v + o._v); }
-    def __sub__(self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v - o._v); }
-    def __mul__(self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v * o._v); }
-    def __div__(self, o: ModInt<M>) -> ModInt<M> { return self * o.inv(); }
+    def __add__(ro self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v + o._v); }
+    def __sub__(ro self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v - o._v); }
+    def __mul__(ro self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v * o._v); }
+    def __div__(ro self, o: ModInt<M>) -> ModInt<M> { return self * o.inv(); }
 
-    def __add__(self, o: int) -> ModInt<M> { return self + ModInt<M>(o); }
-    def __sub__(self, o: int) -> ModInt<M> { return self - ModInt<M>(o); }
-    def __mul__(self, o: int) -> ModInt<M> { return self * ModInt<M>(o); }
-    def __div__(self, o: int) -> ModInt<M> { return self / ModInt<M>(o); }
+    def __add__(ro self, o: int) -> ModInt<M> { return self + ModInt<M>(o); }
+    def __sub__(ro self, o: int) -> ModInt<M> { return self - ModInt<M>(o); }
+    def __mul__(ro self, o: int) -> ModInt<M> { return self * ModInt<M>(o); }
+    def __div__(ro self, o: int) -> ModInt<M> { return self / ModInt<M>(o); }
 
-    def __eq__(self, o: int) -> bool { return self._v == o % M; }
-    def __ne__(self, o: int) -> bool { return self._v != o % M; }
+    def __eq__(ro self, o: int) -> bool { return self._v == o % M; }
+    def __ne__(ro self, o: int) -> bool { return self._v != o % M; }
 
     #[property]
-    def inv(self) -> ModInt<M> {
+    def inv(ro self) -> ModInt<M> {
         if self._v == 0 { __mint_no_inverse(); }
         return ModInt<M>(__powmod(self._v, M - 2, M));
     }
 
-    def __pow__(self, n: int) -> ModInt<M> {
+    def __pow__(ro self, n: int) -> ModInt<M> {
         if n < 0 {
             b = self.inv()._v;
             return ModInt<M>(__powmod(b, -(n + 1), M) * b % M);
@@ -229,11 +230,11 @@ value class frac {
 
     # 分子と分母（正規化済み）
     #[property]
-    def num(self) -> int { return self._num; }
+    def num(ro self) -> int { return self._num; }
     #[property]
-    def den(self) -> int { return self._den; }
+    def den(ro self) -> int { return self._den; }
 
-    def __add__(self, o: frac) -> frac {
+    def __add__(ro self, o: frac) -> frac {
         g = __frac_gcd(self._den, o._den);
         bd = self._den / g;
         od = o._den / g;
@@ -242,7 +243,7 @@ value class frac {
         return frac(n, __frac_chk_mul(self._den, od));
     }
 
-    def __sub__(self, o: frac) -> frac {
+    def __sub__(ro self, o: frac) -> frac {
         g = __frac_gcd(self._den, o._den);
         bd = self._den / g;
         od = o._den / g;
@@ -251,7 +252,7 @@ value class frac {
         return frac(n, __frac_chk_mul(self._den, od));
     }
 
-    def __mul__(self, o: frac) -> frac {
+    def __mul__(ro self, o: frac) -> frac {
         # クロス約分してから掛ける
         g1 = __frac_gcd(self._num, o._den);
         g2 = __frac_gcd(o._num, self._den);
@@ -260,16 +261,16 @@ value class frac {
         return frac(n, d);
     }
 
-    def __div__(self, o: frac) -> frac { return self * o.inv(); }
+    def __div__(ro self, o: frac) -> frac { return self * o.inv(); }
 
-    def __add__(self, o: int) -> frac { return self + frac(o); }
-    def __sub__(self, o: int) -> frac { return self - frac(o); }
-    def __mul__(self, o: int) -> frac { return self * frac(o); }
-    def __div__(self, o: int) -> frac { return self / frac(o); }
+    def __add__(ro self, o: int) -> frac { return self + frac(o); }
+    def __sub__(ro self, o: int) -> frac { return self - frac(o); }
+    def __mul__(ro self, o: int) -> frac { return self * frac(o); }
+    def __div__(ro self, o: int) -> frac { return self / frac(o); }
 
     # 通分しての比較。両辺の分母を gcd で割って共通分母に
     # 直し、分子だけを比べる。結果は -1 / 0 / 1
-    def __cmp(self, o: frac) -> int {
+    def __cmp(ro self, o: frac) -> int {
         g = __frac_gcd(self._den, o._den);
         l = __frac_chk_mul(self._num, o._den / g);
         r = __frac_chk_mul(o._num, self._den / g);
@@ -277,18 +278,18 @@ value class frac {
         if l > r { return 1; }
         return 0;
     }
-    def __lt__(self, o: frac) -> bool { return self.__cmp(o) < 0; }
-    def __le__(self, o: frac) -> bool { return self.__cmp(o) <= 0; }
-    def __eq__(self, o: int) -> bool {
+    def __lt__(ro self, o: frac) -> bool { return self.__cmp(o) < 0; }
+    def __le__(ro self, o: frac) -> bool { return self.__cmp(o) <= 0; }
+    def __eq__(ro self, o: int) -> bool {
         return self._den == 1 && self._num == o;
     }
-    def __ne__(self, o: int) -> bool { return !(self == o); }
-    def __lt__(self, o: int) -> bool { return self.__cmp(frac(o)) < 0; }
-    def __le__(self, o: int) -> bool { return self.__cmp(frac(o)) <= 0; }
+    def __ne__(ro self, o: int) -> bool { return !(self == o); }
+    def __lt__(ro self, o: int) -> bool { return self.__cmp(frac(o)) < 0; }
+    def __le__(ro self, o: int) -> bool { return self.__cmp(frac(o)) <= 0; }
 
     # 逆数。0 の逆元は存在しないので実行時エラーにする
     #[property]
-    def inv(self) -> frac {
+    def inv(ro self) -> frac {
         if self._num == 0 { __frac_no_inverse(); }
         if self._num > 0 { return frac(self._den, self._num); }
         return frac(__frac_chk_neg(self._den), __frac_chk_neg(self._num));
@@ -298,7 +299,7 @@ value class frac {
     # `__pow__` ディスパッチ）。-n があふれる n = int 最小値でも
     # 正しくなるよう、指数は -(n + 1) で回して最後に逆数を1回
     # 掛ける（mint と同じ形）
-    def __pow__(self, n: int) -> frac {
+    def __pow__(ro self, n: int) -> frac {
         if n < 0 {
             b = self.inv();
             return __frac_pow_pos(b, -(n + 1)) * b;
@@ -309,7 +310,7 @@ value class frac {
     # 小数表記。小数第 k 位までを四捨五入して文字列で
     # 返す。k = 0 なら整数に丸める。符号は分子側に寄せ（分母は
     # 常に正）、丸めは絶対値に対して行う
-    def decimal(self, k: int) -> str {
+    def decimal(ro self, k: int) -> str {
         if k < 0 { __frac_bad_digits(); }
         neg = self._num < 0;
         # 床除算の商と余りから、絶対値の整数部 a と余り rem
@@ -362,7 +363,7 @@ value class frac {
         return s;
     }
 
-    def __hash__(self) -> int {
+    def __hash__(ro self) -> int {
         h = 5381;
         h = h *% 1000000007 +% self._num;
         h = h *% 1000000007 +% self._den;

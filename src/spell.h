@@ -814,6 +814,8 @@ struct Node {
     Node* drop_frees;
     // 書き込み先の書き換えで作った検査済みのノード。再検査しない
     bool place_done;
+    // ND_BLOCK: Dict の配列要素を直接読む融合形。先頭の退避が元の Dict。
+    bool dict_read_index;
     Type* type;
     Type* anno;
     // ND_RANGESUM の無効化形（val=3/4）だけが使う:

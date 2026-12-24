@@ -3453,6 +3453,7 @@ static bool dict_read_fuse_into(Node* node, Node* getitem, Type* val_type,
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = consumer->type;
+    block->dict_read_index = consumer->kind == ND_INDEX;
     assign_d->next = assign_k;
     assign_k->next = assign_e;
     assign_e->next = consumer;
@@ -3901,6 +3902,9 @@ static Type* check_lowered_assign(Node* node) {
 }
 
 static Type* check_assign(Node* node) {
+    if (node->left_child->kind != ND_LVAR || node->from_opassign) {
+        reject_unmarked_write(current_fn, node->left_child, node);
+    }
     // 借用引数: 読み取り専用の引数を根に持つ場所への
     // 代入は、要素への代入・付け替えとも禁止する。右辺の検査より
     // 先に判定する（安全添え字と同じ理由）
@@ -5291,7 +5295,8 @@ static Type* check_lambda(Node* node, Type* expected) {
                 int pi = layout_param_index(c->src_offset);
                 if (pi >= 0 && pi < current_fn->nparams && pi < MAX_PARAMS) {
                     int borrow = current_fn->param_borrow[pi];
-                    if (borrow == BORROW_RO || (borrow == BORROW_NONE && c->type->kind == TY_ARRAY)) {
+                    Node source = { .kind = ND_LVAR, .offset = c->src_offset, .name = c->name };
+                    if (borrow == BORROW_RO || unmarked_param_root(current_fn, &source)) {
                         error_node(node, "引数`%.*s`は書き換えられないので`rw`で借りられません（手元のコピーを変えるなら、先に `%.*s := %.*s`）",
                             c->len, c->name, c->len, c->name, c->len, c->name);
                     }
@@ -6952,6 +6957,7 @@ static Type* check_exchange(Node* node) {
     bool lower = false;
     for (int i = 0; i < 2; i++) {
         Node* side = i ? node->right_child : node->left_child;
+        reject_unmarked_write(current_fn, side, node);
         uses[i] = PLACE_STORE;
         lower = lower || (place_needs_lowering(side, PLACE_STORE) && place_borrow_kind(side) != BORROW_RO);
     }
@@ -7106,6 +7112,7 @@ static Type* check_change_extreme(Node* node, bool minimum) {
         return bool_type();
     }
     target->next = NULL;
+    reject_unmarked_write(current_fn, target, node);
     if (place_needs_lowering(target, PLACE_VIEW) && place_borrow_kind(target) != BORROW_RO) {
         Lowering lw;
         place_init(&lw);
@@ -7231,7 +7238,7 @@ static bool lower_call(Node* node, Type** result) {
     int i = 0;
     for (Node* a = node->args; a; a = a->next, i++) {
         if (i < MAX_PARAMS && (rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)
-                && place_borrow_kind(a) != BORROW_RO) {
+                && place_borrow_kind(a) != BORROW_RO && !unmarked_param_root(current_fn, a)) {
             lower = true;
         }
     }
@@ -7249,9 +7256,11 @@ static bool lower_call(Node* node, Type** result) {
     for (Node* a = node->args; a; i++) {
         Node* next = a->next;
         a->next = NULL;
-        if (i < MAX_PARAMS && (rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)) {
+        bool rw_arg = i < MAX_PARAMS && (rw & (1u << i));
+        bool readonly = rw_arg && unmarked_param_root(current_fn, a);
+        if (rw_arg && !readonly && place_needs_lowering(a, PLACE_BORROW)) {
             a = place_lower(a, PLACE_BORROW, &lw);
-        } else if (receiver && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF) {
+        } else if (receiver && !readonly && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF) {
             // 引数を先に評価し、受け手の場所は最後に取る
             Type* expected = node->len == 6 && !memcmp(node->name, "append", 6)
                 ? elem_value_type(recv_type->elem) : NULL;
@@ -8343,6 +8352,7 @@ static Type* check_arrow(Node* node) {
     // させる。Deque/Heap はクラス型なのでここには来ない）。値側の
     // 検査は check_arrow_append の側で行う
     if (left_arrow && lt->kind == TY_ARRAY) {
+        reject_unmarked_write(current_fn, a, node);
         return check_arrow_append(node, a, b, lt);
     }
     Type* rt = check_node(b);
@@ -8361,6 +8371,7 @@ static Type* check_arrow(Node* node) {
             return &ty_unknown;
         }
         if (method) {
+            reject_unmarked_write(current_fn, left_arrow ? a : b, node);
             dict_mark_write(left_arrow ? a : b);
             if (left_arrow) {
                 return rewrite_to_mcall(node, lt, rt, dunder, dlen, method);
@@ -8399,6 +8410,8 @@ static Type* check_arrow(Node* node) {
                 error_node(node, "クラス`%.*s`の`%.*s`は引数を取れません", klass->len, klass->name, dlen, dunder);
                 return &ty_unknown;
             }
+            reject_unmarked_write(current_fn, cont, node);
+            reject_unmarked_write(current_fn, target, node);
             dict_mark_write(cont);
             Type* elem = checked_return_type(method);
             Node* call = create_node(ND_MCALL);
@@ -8448,16 +8461,11 @@ Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok) {
     return a;
 }
 
-// メソッド呼び出しの借用を仕上げる。レシーバが読み取り
-// 専用の引数を根に持つ配列なら、self が ro で宣言されたメソッド
-// だけ呼べる（通常の値からはどちらも呼べる）。レシーバの型が
-// 配列でない場合は対象外: スカラ要素の読み取りは値そのもので
-// 書き換え経路が無く、クラス要素の読み取りは参照（ポインタ相当）
-// で、借用の読み取り専用は参照先までは伝播しない。レシーバと
-// 引数への rw の適用もここで行う
+// レシーバと引数への借用を適用する。明示 ro を根に持つ
+// クラス・配列のレシーバに対しては ro self のメソッドだけを許す。
 static void finish_mcall_borrow(Node* node, Function* method) {
     Type* rt = node->left_child->type;
-    if (rt && (rt->kind == TY_ARRAY || type_is_value_class(rt) || is_str_type(rt))
+    if (rt && (rt->kind == TY_ARRAY || rt->kind == TY_CLASS)
             && place_borrow_kind(node->left_child) == BORROW_RO
             && method->param_borrow[0] != BORROW_RO) {
         Node* root = place_root(node->left_child);
@@ -9288,6 +9296,7 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     // 要素への append は専用の組み立てへ
     if (node->len == 6 && !memcmp(node->name, "append", 6)
             && obj->kind == TY_ARRAY) {
+        reject_unmarked_write(current_fn, node->left_child, node);
         return check_dict_elem_append(node, obj);
     }
     // 要素の len() は read-through へ。引数なしの形
@@ -9333,6 +9342,10 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     call->left_child = tc_slot_node(v_off, obj, tok);
     Type* ret = check_mcall_checked(call, obj, outer_expected);
     call->type = ret;
+    if (call->kind == ND_MCALL && call->func && call->func->param_borrow[0] != BORROW_RO
+            && (obj->kind == TY_ARRAY || obj->kind == TY_CLASS)) {
+        reject_unmarked_write(current_fn, dict_expr, node);
+    }
     // 空の sum は 0: 要素への sum 呼び出しも同じ形へ
     // 包む。レシーバは一時スロットの読み取り（フレッシュでない）
     // ため、包む側での解放登録は要らない（v_off の解放はこの
@@ -10226,6 +10239,9 @@ static Type* check_index(Node* node) {
         // 新鮮な構築なら、実体化を探査だけに置き換える。適用でき
         // なければ通常の __getitem__ 書き換えを続ける
         if (is_dict_class(class_of(lt))) {
+            if (strcmp(dict_get_name(lt), "__getitem__")) {
+                reject_unmarked_write(current_fn, node->left_child, node);
+            }
             Type* proj = try_check_dict_getitem_proj(node, lt);
             if (proj) {
                 return proj;
@@ -12195,6 +12211,7 @@ Type* check_node(Node* node) {
                 // なので、添え字が __getitem__ 呼び出しへ書き換わる
                 // クラス（Dict 等）の要素も対象外として弾ける
                 Node* target = node->left_child;
+                reject_unmarked_write(current_fn, target, node);
                 bool lvalue = target->kind == ND_LVAR || target->kind == ND_GVAR
                     || target->kind == ND_CAPVAR || target->kind == ND_INDEX
                     || (target->kind == ND_MEMBER && !target->func)
@@ -13478,10 +13495,10 @@ static void check_function_body(Function* fn) {
     current_valued_return = false;
     // 借用引数の実体化用の一時スロット
     fn->tc_temp_next = layout_next_frame_offset(fn->stack_size);
-    // 借用は値型の引数だけ。通常の参照クラスはコピーが無く意味を持たないため止める。
+    // 明示 ro の参照クラスは、読み取り専用メソッドの self に使える。
     for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         Type* pt = fn->param_types[i];
-        if (fn->param_borrow[i] != BORROW_NONE && pt && pt->kind == TY_CLASS
+        if (fn->param_borrow[i] == BORROW_RO && !(fn->klass && i == 0) && pt && pt->kind == TY_CLASS
                 && !type_is_value_class(pt) && !is_str_type(pt) && !is_bool_type(pt)
                 && fn->name_tok) {
             error_at_token(fn->name_tok, "借用引数は値型の引数にだけ付けられますが、関数`%.*s`の引数%dは参照クラス型です", fn->len, fn->name, i + 1);

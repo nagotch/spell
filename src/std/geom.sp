@@ -4,17 +4,17 @@ value class Pos<N: 2..=3> {
     y: int;
     if N == 3 { z: int; }
 
-    def __add__(self, o: Pos<N>) -> Pos<N> {
+    def __add__(ro self, o: Pos<N>) -> Pos<N> {
         if N == 2 { return Pos<N>(self.x + o.x, self.y + o.y); }
         else { return Pos<N>(self.x + o.x, self.y + o.y, self.z + o.z); }
     }
 
-    def __sub__(self, o: Pos<N>) -> Pos<N> {
+    def __sub__(ro self, o: Pos<N>) -> Pos<N> {
         if N == 2 { return Pos<N>(self.x - o.x, self.y - o.y); }
         else { return Pos<N>(self.x - o.x, self.y - o.y, self.z - o.z); }
     }
 
-    def __mul__(self, n: int) -> Pos<N> {
+    def __mul__(ro self, n: int) -> Pos<N> {
         if N == 2 { return Pos<N>(self.x * n, self.y * n); }
         else { return Pos<N>(self.x * n, self.y * n, self.z * n); }
     }
@@ -22,12 +22,12 @@ value class Pos<N: 2..=3> {
     # 距離（float が無いので、ユークリッド距離は2乗のまま返す）と
     # マンハッタン距離。引数なしは原点から。あふれは int の演算のまま
     #[property]
-    def dist2(self) -> int {
+    def dist2(ro self) -> int {
         if N == 2 { return self.x * self.x + self.y * self.y; }
         else { return self.x * self.x + self.y * self.y + self.z * self.z; }
     }
 
-    def dist2(self, o: Pos<N>) -> int {
+    def dist2(ro self, o: Pos<N>) -> int {
         dx = self.x - o.x;
         dy = self.y - o.y;
         if N == 2 { return dx * dx + dy * dy; }
@@ -38,17 +38,17 @@ value class Pos<N: 2..=3> {
     }
 
     #[property]
-    def manhattan(self) -> int {
+    def manhattan(ro self) -> int {
         if N == 2 { return abs(self.x) + abs(self.y); }
         else { return abs(self.x) + abs(self.y) + abs(self.z); }
     }
 
-    def manhattan(self, o: Pos<N>) -> int {
+    def manhattan(ro self, o: Pos<N>) -> int {
         if N == 2 { return abs(self.x - o.x) + abs(self.y - o.y); }
         else { return abs(self.x - o.x) + abs(self.y - o.y) + abs(self.z - o.z); }
     }
 
-    def __getitem__(self, i: int) -> int {
+    def __getitem__(ro self, i: int) -> int {
         if i == 0 { return self.x; }
         if N == 2 { return self.y; }
         else {

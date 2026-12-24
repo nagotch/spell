@@ -91,6 +91,7 @@ def reservable(ro source: str, at: int) -> bool:
     return source?[at] == "." or source?[at] == "L"
 
 def word_end(ro source: str, at: int) -> int:
+    at := at
     while at < source.len and source[at] in WORD_CHARS:
         at += 1
     return at
@@ -174,6 +175,8 @@ def register(ro source: str, start: int, end: int) -> int:
 
 # Register of "push rax" / "pop rax", or -1.
 def stack_register(ro source: str, start: int, end: int, ro opcode: str) -> int:
+    start := start
+    end := end
     while start < end and source[start] == " ":
         start += 1
     if source?[start] != "p" or not starts_at(source, start, opcode):
@@ -191,6 +194,8 @@ def text_section(ro source: str, start: int, end: int, in_text: bool) -> bool:
 
 # Whether source[start:end] is an optionally negative run of digits.
 def is_integer(ro source: str, start: int, end: int) -> bool:
+    start := start
+    end := end
     if source?[start] == "-":
         start += 1
     if start >= end:

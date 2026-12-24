@@ -132,14 +132,22 @@ int var_borrow_kind(Node* var) {
     return current_fn->param_borrow[idx];
 }
 
-// 場所式の根を返す。添え字とフィールド（メソッド参照でないもの）と
-// デリファレンスは辿り、それ以外はそのノードを返す。デリファレンスを
-// 辿らないと、アドレス要素を持つ ro 配列への *a[i] = v のような書き込みが
-// 「根は借用引数でない」と誤判定され、読み取り専用をすり抜ける
+// 場所式の根を返す。添え字・フィールド・デリファレンスを辿る。
+// クラスの添え字は検査後のメソッド呼び出しや Dict の射影にもなる。
 Node* place_root(Node* e) {
-    while (e && (e->kind == ND_INDEX
-            || (e->kind == ND_MEMBER && !e->func)
-            || (e->kind == ND_UNARY && e->op.unop == OP_DEREF))) {
+    while (e) {
+        if (e->kind == ND_BLOCK && (e->proj_key || e->dict_read_index)) {
+            e = e->body->right_child;
+            continue;
+        }
+        if (!(e->kind == ND_INDEX || e->kind == ND_TINDEX
+                || (e->kind == ND_MCALL && e->name
+                    && ((e->len == 11 && !memcmp(e->name, "__getitem__", 11))
+                        || (e->len == 17 && !memcmp(e->name, "__get_or_insert__", 17))))
+                || (e->kind == ND_MEMBER && !e->func)
+                || (e->kind == ND_UNARY && e->op.unop == OP_DEREF))) {
+            break;
+        }
         e = e->left_child;
     }
     return e;
@@ -203,6 +211,10 @@ void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) {
     }
     Node* arg = *argp;
     if (!arg) {
+        return;
+    }
+    if (callee->param_borrow[pi] == BORROW_RW && unmarked_param_root(current_fn, arg)) {
+        reject_unmarked_write(current_fn, arg, arg);
         return;
     }
     // 型不明の値を借用引数へ渡すと、被呼び出し側で構築
@@ -381,7 +393,7 @@ void reset_borrow_vars(void) {
     }
 }
 
-// ---- 外の変数と引数の配列は、借りなければ書き換えられない ----
+// ---- 外の変数と読み取り専用の引数への書き込み ----
 
 void mark_slot(unsigned char** slots, int offset) {
     int i = layout_frame_slot_index(offset);
@@ -421,18 +433,18 @@ static Node* write_root(Node* e) {
     return NULL;
 }
 
-static bool is_value_aggregate(Type* t) {
-    return t && (t->kind == TY_ARRAY || t->kind == TY_TUPLE);
-}
-
 // place への書き込みが禁じられていれば、その根を返す。content は
 // 変数の付け替えでなく中身の書き換えか
 static Node* denied_write_root(Function* fn, Node* place, bool content) {
-    Node* root = write_root(place);
+    Node* root = place_root(place);
+    if (root && root->kind == ND_LVAR && root->name && (content || root != place)
+            && slot_marked(fn->frozen_slots, root->offset)) {
+        return root;
+    }
+    root = write_root(place);
     if (!root || !root->name) {
         return NULL;
     }
-    content = content || root != place;
     if (root->kind == ND_GVAR) {
         if (fn->is_script) {
             return NULL;
@@ -452,27 +464,31 @@ static Node* denied_write_root(Function* fn, Node* place, bool content) {
         }
         return root;
     }
-    if (root->kind != ND_LVAR || !content) {
-        return NULL;
-    }
-    if (slot_marked(fn->frozen_slots, root->offset)) {
-        return root;
-    }
-    // メソッドの self はコピーされないレシーバなので対象外
-    int i = layout_param_index(root->offset);
-    if (i < 0 || i >= fn->nparams || i >= 6 || (fn->klass && i == 0)
-            || fn->param_borrow[i] != BORROW_NONE) {
-        return NULL;
-    }
-    Type* t = fn->param_types[i];
-    if (is_value_aggregate(t) || ((!t || t->kind == TY_UNKNOWN) && place->kind == ND_INDEX)) {
-        return root;
-    }
     return NULL;
 }
 
+Node* unmarked_param_root(Function* fn, Node* place) {
+    Node* root = place_root(place);
+    if (!fn || !root || root->kind != ND_LVAR || !root->name) {
+        return NULL;
+    }
+    int i = layout_param_index(root->offset);
+    // 無印の self は書き換え可能なメソッドレシーバ
+    return i >= 0 && i < fn->nparams && i < MAX_PARAMS
+        && !(fn->klass && i == 0) && fn->param_borrow[i] == BORROW_NONE ? root : NULL;
+}
+
+void reject_unmarked_write(Function* fn, Node* place, Node* at) {
+    Node* root = unmarked_param_root(fn, place);
+    if (root) {
+        error_node(at->tok ? at : root,
+            "引数`%.*s`の要素は書き換えられません（呼び出し元へ反映するなら引数を`rw %.*s`にし、手元のコピーを変えるなら `%.*s := %.*s`）",
+            root->len, root->name, root->len, root->name, root->len, root->name, root->len, root->name);
+    }
+}
+
 bool is_frozen_source(Function* fn, Node* source) {
-    return fn && denied_write_root(fn, source, true);
+    return fn && (unmarked_param_root(fn, source) || denied_write_root(fn, source, true));
 }
 
 void report_frozen_writeback(Node* assign, Node* source) {
@@ -488,13 +504,8 @@ static void check_write(Function* fn, Node* place, bool content, Node* at) {
     }
     Node* pos = at->tok ? at : root;
     if (root->kind == ND_LVAR) {
-        if (slot_marked(fn->frozen_slots, root->offset)) {
-            error_node(pos, "ループ変数`%.*s`は書き換えられない配列の要素を指すため、中身を書き換えられません（手元のコピーを回すには、ループの前で `:=` してください）",
-                root->len, root->name);
-        } else {
-            error_node(pos, "引数`%.*s`の要素は書き換えられません（呼び出し元へ反映するなら引数を`rw %.*s`にし、手元のコピーを変えるなら `%.*s := %.*s`）",
-                root->len, root->name, root->len, root->name, root->len, root->name, root->len, root->name);
-        }
+        error_node(pos, "ループ変数`%.*s`は書き換えられない配列の要素を指すため、中身を書き換えられません（手元のコピーを回すには、ループの前で `:=` してください）",
+            root->len, root->name);
         return;
     }
     error_node(pos, "外の変数`%.*s`は書き換えられません（関数本体の先頭で `rw %.*s` と宣言してください。手元のコピーを変えるなら `%.*s := %.*s`）",
@@ -511,6 +522,9 @@ static void check_write_list(Function* fn, Node* n) {
             if (n->left_child) {
                 Node* place = n->left_child;
                 // append は対象の中身を変える
+                if (n->kind == ND_APPEND) {
+                    reject_unmarked_write(fn, place, n);
+                }
                 check_write(fn, place, n->kind == ND_APPEND, n);
             }
             break;
@@ -529,9 +543,16 @@ static void check_write_list(Function* fn, Node* n) {
             break;
         case ND_MCALL:
             if (n->func && n->left_child && n->left_child->type
-                    && n->left_child->type->kind == TY_ARRAY
                     && n->func->param_borrow[0] != BORROW_RO) {
-                check_write(fn, n->left_child, true, n);
+                Type* recv = n->left_child->type;
+                if (recv->kind == TY_CLASS || recv->kind == TY_ARRAY) {
+                    reject_unmarked_write(fn, n->left_child, n);
+                    Node* root = place_root(n->left_child);
+                    if (recv->kind == TY_ARRAY
+                            || (root && root->kind == ND_LVAR && slot_marked(fn->frozen_slots, root->offset))) {
+                        check_write(fn, n->left_child, true, n);
+                    }
+                }
             }
             break;
         default:

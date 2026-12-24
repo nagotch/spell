@@ -528,12 +528,12 @@ class int {
     def __lt__(self, o: frac) -> bool { return frac(self) < o; }
     def __le__(self, o: frac) -> bool { return frac(self) <= o; }
 
-    def __hash__(self) -> int { return self; }
+    def __hash__(ro self) -> int { return self; }
 
     def __iter__(self) -> RangeIter {
         return RangeIter(0, self, 1, 0);
     }
-    def __str__(self) -> str {
+    def __str__(ro self) -> str {
         if self == 0 {
             return "0";
         }
@@ -571,11 +571,11 @@ class int {
 
 #[lang("bool")]
 class bool {
-    def __hash__(self) -> int {
+    def __hash__(ro self) -> int {
         return 1 if self else 0;
     }
 
-    def __str__(self) -> str {
+    def __str__(ro self) -> str {
         return "true" if self else "false";
     }
 }
@@ -703,6 +703,7 @@ class array<T> {
     }
 
     def sort_intro(self, lo: int, hi: int, depth: int) {
+        depth := depth;
         while hi - lo > 12 {
             if depth == 0 { self.sort_heap(lo, hi); return; }
             depth -= 1;
@@ -1331,16 +1332,16 @@ class Range {
         self._step = step;
     }
 
-    def __iter__(self) -> RangeIter {
+    def __iter__(ro self) -> RangeIter {
         return RangeIter(self.lo, self.hi, self._step, self.incl);
     }
 
     #[property]
-    def rev(self) -> Range {
+    def rev(ro self) -> Range {
         return Range(self.lo, self.hi, self.incl, -self._step);
     }
 
-    def step(self, k: int) -> Range {
+    def step(ro self, k: int) -> Range {
         if k <= 0 {
             eprint("Range.step の幅は正の整数でなければなりません");
             exit(1);

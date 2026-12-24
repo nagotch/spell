@@ -1789,6 +1789,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
             && (find_var_assign(node->then, node->left_child)
                 || loop_unpack_leaf_assign(node))) {
+        reject_unmarked_write(current_fn, node->init, node);
         pre_stmts = stage_str_iteration(node, &str_place);
     }
 
@@ -2468,6 +2469,7 @@ static Type* check_zip_for(Node* node) {
         }
         Node* str_place = NULL;
         if (str && writes) {
+            reject_unmarked_write(current_fn, lane.init, source);
             lane.place_offset = tc_temp_slot();
             tc_temp_slot();
             setup_tail->next = stage_str_iteration(&lane, &str_place);
@@ -2651,7 +2653,8 @@ static bool lower_loop(Node* node, Type** result) {
     for (int i = 0; i < n; i++) {
         Node* iter = *slots[i];
         lower = lower || (iter && place_needs_lowering(iter, PLACE_VIEW)
-            && place_value_like(place_peek_type(iter)) && place_borrow_kind(iter) != BORROW_RO);
+            && place_value_like(place_peek_type(iter)) && place_borrow_kind(iter) != BORROW_RO
+            && !unmarked_param_root(current_fn, iter));
     }
     if (!lower || !loop_writes_back(node)) {
         return false;
@@ -2660,7 +2663,8 @@ static bool lower_loop(Node* node, Type** result) {
     place_init(&lw);
     for (int i = 0; i < n; i++) {
         Node* iter = *slots[i];
-        if (place_needs_lowering(iter, PLACE_VIEW) && place_value_like(place_peek_type(iter))) {
+        if (place_needs_lowering(iter, PLACE_VIEW) && place_value_like(place_peek_type(iter))
+                && !unmarked_param_root(current_fn, iter)) {
             Node* next = iter->next;
             iter->next = NULL;
             *slots[i] = place_lower(iter, PLACE_VIEW, &lw);

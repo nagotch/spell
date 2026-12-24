@@ -388,7 +388,7 @@ static bool is_dict_element(Node* n) {
 // 配列を書き換える受け手を下ろす必要があるか
 bool place_receiver_needs_lowering(Node* recv, const char* name, int len) {
     if (is_view(recv) || recv->kind != ND_INDEX || is_dict_element(recv)
-            || place_borrow_kind(recv) == BORROW_RO) {
+            || place_borrow_kind(recv) == BORROW_RO || unmarked_param_root(current_fn, recv)) {
         return false;
     }
     return needs_lowering(recv, true) && mutates_array(peek_type(recv), name, len);
