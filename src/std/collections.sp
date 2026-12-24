@@ -491,15 +491,15 @@ class OrderedSet<T> {
     }
 
     #[property]
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self.count;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self.count > 0;
     }
 
-    def find_bucket(self, x: T) -> int {
+    def find_bucket(ro self, x: T) -> int {
         lo = 0;
         hi = self.maxes.len;
         while lo < hi {
@@ -513,7 +513,7 @@ class OrderedSet<T> {
         return lo;
     }
 
-    def find_in_bucket(self, bi: int, x: T) -> int {
+    def find_in_bucket(ro self, bi: int, x: T) -> int {
         lo = 0;
         hi = self.buckets[bi].len;
         while lo < hi {
@@ -527,7 +527,7 @@ class OrderedSet<T> {
         return lo;
     }
 
-    def has(self, x: T) -> bool {
+    def has(ro self, x: T) -> bool {
         if self.count == 0 { return false; }
         bi = self.find_bucket(x);
         if bi == self.buckets.len { return false; }
@@ -536,7 +536,7 @@ class OrderedSet<T> {
         return self.buckets[bi][pos] == x;
     }
 
-    def __contains__(self, x: T) -> bool {
+    def __contains__(ro self, x: T) -> bool {
         return self.has(x);
     }
 
@@ -633,15 +633,15 @@ class OrderedSet<T> {
         return self.remove(x);
     }
 
-    def min(self) -> T {
+    def min(ro self) -> T {
         return self.buckets[0][0];
     }
 
-    def max(self) -> T {
+    def max(ro self) -> T {
         return self.maxes[self.maxes.len - 1];
     }
 
-    def lower_bound(self, x: T) -> int {
+    def lower_bound(ro self, x: T) -> int {
         c = self.count;
         if c == 0 { return 0; }
         bi = self.find_bucket(x);
@@ -651,7 +651,7 @@ class OrderedSet<T> {
         return idx + self.find_in_bucket(bi, x);
     }
 
-    def upper_bound(self, x: T) -> int {
+    def upper_bound(ro self, x: T) -> int {
         c = self.count;
         if c == 0 { return 0; }
         bi = self.find_bucket(x);
@@ -671,7 +671,7 @@ class OrderedSet<T> {
         return idx + lo;
     }
 
-    def kth(self, k: int) -> T {
+    def kth(ro self, k: int) -> T {
         rem = k;
         for i in self.buckets.len {
             bl = self.buckets[i].len;
@@ -681,7 +681,7 @@ class OrderedSet<T> {
         return self.buckets[0][self.count];
     }
 
-    def to_array(self) -> [T] {
+    def to_array(ro self) -> [T] {
         c = self.count;
         if c == 0 { return []; }
         r: [T] = [self.buckets[0][0]; c];
@@ -699,7 +699,7 @@ class OrderedSet<T> {
         return r;
     }
 
-    def __iter__(self) -> OrderedSetIter<T> {
+    def __iter__(ro self) -> OrderedSetIter<T> {
         return OrderedSetIter(self.to_array());
     }
 }
@@ -721,15 +721,15 @@ class OrderedMap<K, V> {
     }
 
     #[property]
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self.count;
     }
 
-    def __bool__(self) -> bool {
+    def __bool__(ro self) -> bool {
         return self.count > 0;
     }
 
-    def find_bucket(self, key: K) -> int {
+    def find_bucket(ro self, key: K) -> int {
         lo = 0;
         hi = self.maxes.len;
         while lo < hi {
@@ -743,7 +743,7 @@ class OrderedMap<K, V> {
         return lo;
     }
 
-    def find_in_bucket(self, bi: int, key: K) -> int {
+    def find_in_bucket(ro self, bi: int, key: K) -> int {
         lo = 0;
         hi = self.kbuckets[bi].len;
         while lo < hi {
@@ -757,7 +757,7 @@ class OrderedMap<K, V> {
         return lo;
     }
 
-    def has(self, key: K) -> bool {
+    def has(ro self, key: K) -> bool {
         if self.count == 0 { return false; }
         bi = self.find_bucket(key);
         if bi == self.kbuckets.len { return false; }
@@ -766,7 +766,7 @@ class OrderedMap<K, V> {
         return self.kbuckets[bi][pos] == key;
     }
 
-    def __contains__(self, key: K) -> bool {
+    def __contains__(ro self, key: K) -> bool {
         return self.has(key);
     }
 
@@ -911,7 +911,7 @@ class OrderedMap<K, V> {
         return self.remove(key);
     }
 
-    def keys(self) -> [K] {
+    def keys(ro self) -> [K] {
         if self.count == 0 { return []; }
         r: [K] = [self.kbuckets[0][0]; self.count];
         k = 1;
@@ -928,15 +928,15 @@ class OrderedMap<K, V> {
         return r;
     }
 
-    def min_key(self) -> K {
+    def min_key(ro self) -> K {
         return self.kbuckets[0][0];
     }
 
-    def max_key(self) -> K {
+    def max_key(ro self) -> K {
         return self.maxes[self.maxes.len - 1];
     }
 
-    def __iter__(self) -> OrderedSetIter<K> {
+    def __iter__(ro self) -> OrderedSetIter<K> {
         return OrderedSetIter(self.keys());
     }
 }
@@ -991,8 +991,13 @@ value class Deque<T> {
 
     # 矢印演算子 `<-` / `->` の実体は、この dunder 群。
     # 演算子は通常メソッドを呼ばず dunder へ書き換えられる、という
-    # 言語の統一規則に従う。push 系は self を返す
+    # 言語の統一規則に従う。push 系は更新後の値を返す
     def __push_back__(self, v: T) -> Deque<T> {
+        self.push_back(v);
+        return self;
+    }
+
+    def push_back(self, v: T) {
         n = self.n;
         cap = self.buf.len;
         if n == cap {
@@ -1001,10 +1006,14 @@ value class Deque<T> {
         }
         self.buf[(self.head + n) & (cap - 1)] = v;
         self.n = n + 1;
-        return self;
     }
 
     def __push_front__(self, v: T) -> Deque<T> {
+        self.push_front(v);
+        return self;
+    }
+
+    def push_front(self, v: T) {
         n = self.n;
         cap = self.buf.len;
         if n == cap {
@@ -1015,7 +1024,6 @@ value class Deque<T> {
         self.head = h;
         self.buf[h] = v;
         self.n = n + 1;
-        return self;
     }
 
     def __pop_back__(self) -> T {
@@ -1032,15 +1040,7 @@ value class Deque<T> {
         return v;
     }
 
-    # 公開メソッドは dunder の薄いラッパー
-    def push_back(self, v: T) {
-        self.__push_back__(v);
-    }
-
-    def push_front(self, v: T) {
-        self.__push_front__(v);
-    }
-
+    # pop 系の公開メソッドは dunder の薄いラッパー
     def pop_back(self) -> T {
         return self.__pop_back__();
     }
@@ -1201,8 +1201,13 @@ value class Heap<T> {
 
     # 矢印演算子 `<-` の実体（dunder プロトコル、Deque と
     # 同じ配線）。`pq <- x` がこの __push_back__、`x <- pq` が
-    # __pop_front__ へ書き換えられる。push 系は self を返す
+    # __pop_front__ へ書き換えられる。push は更新後の値を返す
     def __push_back__(self, v: T) -> Heap<T> {
+        self.push(v);
+        return self;
+    }
+
+    def push(self, v: T) {
         n = self._n;
         if n == self._a.len {
             self._a.append(v);
@@ -1211,7 +1216,6 @@ value class Heap<T> {
         }
         self._n = n + 1;
         self._sift_up(n);
-        return self;
     }
 
     def __pop_front__(self) -> T {
@@ -1225,11 +1229,7 @@ value class Heap<T> {
         return r;
     }
 
-    # 公開メソッドは dunder の薄いラッパー（Deque と同じ形）
-    def push(self, v: T) {
-        self.__push_back__(v);
-    }
-
+    # pop の公開メソッドは dunder の薄いラッパー
     def pop(self) -> T {
         return self.__pop_front__();
     }

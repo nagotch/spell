@@ -584,6 +584,7 @@ def junk():
     b = [8, 8, 8, 8, 8, 8, 8, 8]
     c = [7, 7, 7, 7]
 def ret_param(s: Set<int>) -> Set<int>:
+    s := s
     s.add(100)
     return s
 def ret_local() -> Set<int>:
@@ -598,6 +599,7 @@ def keep_global(s: Set<int>):
     rw G
     G = s
 def size(s: Set<int>) -> int:
+    s := s
     s.add(5)
     return s.len
 def rsize(ro s: Set<int>) -> int:
@@ -605,6 +607,7 @@ def rsize(ro s: Set<int>) -> int:
 def change(rw s: Set<int>):
     s.add(77)
 def early(d: Dict<int, int>, k: int) -> int:
+    d := d
     for key in d:
         if key == k:
             return d[key]
@@ -713,7 +716,7 @@ def main():
 --- out
 1 2 10 100 
 1 2 
-1 2 3 
+1 2 
 1 2 3 
 1 2 40 
 4 3 3
@@ -725,7 +728,7 @@ true 4
 1 2
 1 2 11 100 
 1 2 
-1 2 3 
+1 2 
 1 2 3 
 1 2 41 
 4 3 3
@@ -737,7 +740,7 @@ true 4
 1 2
 1 2 12 100 
 1 2 
-1 2 3 
+1 2 
 1 2 3 
 1 2 42 
 4 3 3
@@ -749,7 +752,7 @@ true 4
 1 2
 1 2 13 100 
 1 2 
-1 2 3 
+1 2 
 1 2 3 
 1 2 43 
 4 3 3
@@ -761,7 +764,7 @@ true 4
 1 2
 1 2 14 100 
 1 2 
-1 2 3 
+1 2 
 1 2 3 
 1 2 44 
 4 3 3
@@ -771,8 +774,8 @@ true 4
 14 5 20 20
 1 2 44 
 1 2
-10 10 6
-16 16 6
+6 10 6
+6 16 6
 6 6 56
 0 9 10 1
 0 9 10 1
@@ -783,7 +786,7 @@ true 4
 
 === value-class-copy-memory
 --- run
-def use(d: Dict<int, int>) -> int { d[0] += 1; return d[0] + d.len }
+def use(d: Dict<int, int>) -> int { d := d; d[0] += 1; return d[0] + d.len }
 def main() {
     base = Dict<int, int>()
     for i in 0..1000 { base[i] = i }

@@ -104,6 +104,8 @@ Node* make_str_own_call(Node* place, Type* str_type);
 
 // borrow.c
 Node* place_root(Node* e);
+Node* unmarked_param_root(Function* fn, Node* place);
+void reject_unmarked_write(Function* fn, Node* place, Node* at);
 bool is_borrow_global(char* name, int len);
 void mark_slot(unsigned char** slots, int offset);
 bool slot_marked(const unsigned char* slots, int offset);
@@ -164,6 +166,7 @@ bool call_may_borrow(Function* prog, const Node* call, int index);
 
 // effect.c
 void effect_analysis(Function* prog);
+void finish_iteration_capture(Node* block, Node* capture, bool snapshot);
 bool effect_expr_writes(Function* fn, Node* e);
 bool effect_fn_writes_nothing(Function* fn);
 

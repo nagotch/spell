@@ -53,7 +53,7 @@ def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2
 
 === s206-2
 --- run noeol
-def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Callback { op: fn(int) -> int; def __init__(self, op: fn(int) -> int) { self.op = op; } } def change(c: Callback) { c.op = twice; } def main() { c = Callback(inc); change(c); return c.op(21); }
+def inc(x: int) -> int { return x + 1; } def twice(x: int) -> int { return x * 2; } class Callback { op: fn(int) -> int; def __init__(self, op: fn(int) -> int) { self.op = op; } } def change(rw c: Callback) { c.op = twice; } def main() { c = Callback(inc); change(c); return c.op(21); }
 --- exit 42
 
 === s206-3

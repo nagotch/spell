@@ -1858,6 +1858,31 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
                 s->left_child = hoist_expr(s->left_child, th, true, true);
                 s->right_child = hoist_expr(s->right_child, th, true, true);
             } else {
+                // 標準の Deque/Heap の push ダンダーは更新して self を返す。
+                // 文で使う場合は、同じ更新を行う void メソッドを直接呼ぶ。
+                Function* fn = s->kind == ND_MCALL ? s->func : NULL;
+                if (fn && fn->from_prelude && fn->klass && fn->nparams == 2) {
+                    const char* push = NULL;
+                    if (class_has_lang(fn->klass, "deque")) {
+                        if (fn->len == 13 && !memcmp(fn->name, "__push_back__", 13)) {
+                            push = "push_back";
+                        } else if (fn->len == 14 && !memcmp(fn->name, "__push_front__", 14)) {
+                            push = "push_front";
+                        }
+                    } else if (class_has_lang(fn->klass, "heap")
+                            && fn->len == 13 && !memcmp(fn->name, "__push_back__", 13)) {
+                        push = "push";
+                    }
+                    if (push) {
+                        Function* update = find_callable_arity(fn->klass, (char*)push, strlen(push), 2);
+                        if (update && update->tc_done) {
+                            s->func = update;
+                            s->name = update->name;
+                            s->len = update->len;
+                            s->type = update->return_type;
+                        }
+                    }
+                }
                 r = hoist_expr(s, th, false, true);
             }
             return hoist_wrap(th, r);

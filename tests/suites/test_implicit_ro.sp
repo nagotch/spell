@@ -42,7 +42,7 @@ def capture239(a: [int]) -> fn(int) -> int {
     return (i: int) -> int => a[i];
 }
 
-def field239(a: [int], box: Box239) -> int {
+def field239(a: [int], rw box: Box239) -> int {
     box.values[0] = 41;
     return a[0];
 }

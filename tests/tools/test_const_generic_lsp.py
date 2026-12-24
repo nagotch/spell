@@ -11,7 +11,7 @@ CLASS, TYPE = 0, 1
 VALID = """class Vec<N: 1..=3> {
     x: int;
     if N >= 2 { y: int; }
-    def last(self) -> int {
+    def last(ro self) -> int {
         if N == 1 { return self.x; }
         else { return self.y * N; }
     }

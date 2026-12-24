@@ -332,13 +332,13 @@ __entry__
 
 === s119-6
 --- compile noeol
-class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return self.a * 3; } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
+class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(ro self) -> int { return self.a * 3; } def __eq__(ro self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
 --- asm-has
 __entry__
 
 === s119-7
 --- compile noeol
-def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(self) -> int { return h(self.a); } def __eq__(self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
+def h(v: int) -> int { return v; } class K { a: int; def __init__(self, a: int) { self.a = a; } def __hash__(ro self) -> int { return h(self.a); } def __eq__(ro self, o: K) -> bool { return self.a == o.a; } } d: Dict<K, int> = Dict(); print(d[K(5)]);
 --- asm-lacks
 __entry__
 
@@ -1367,11 +1367,11 @@ def main() {
 }
 --- asm-awk
         /^class[$]Forwarder[.]forward:$/ ||
-        /^class[$]Deque[$]int[.](push_back|push_front|pop_back|pop_front):$/ ||
-        /^class[$]Heap[$]int[.](push|pop):$/ { wrapper = 1 }
+        /^class[$]Deque[$]int[.](pop_back|pop_front):$/ ||
+        /^class[$]Heap[$]int[.]pop:$/ { wrapper = 1 }
         /call class[$]Forwarder[.]value$/ { direct++ }
-        /call class[$]Deque[$]int[.]__push_back__$/ { deque = 1 }
-        /call class[$]Heap[$]int[.]__push_back__$/ { heap = 1 }
+        /call class[$]Deque[$]int[.]push_back$/ { deque = 1 }
+        /call class[$]Heap[$]int[.]push$/ { heap = 1 }
         /call class[$]Forwarder[.]swapped$/ { swapped = 1 }
         /call class[$]Forwarder[.]copy_array$/ { copy_array = 1 }
         /call class[$]Forwarder[.]borrow_array$/ { borrow_array = 1 }

@@ -1068,6 +1068,21 @@ static void pin_iteration_root(Node* owner, Node* root) {
     }
 }
 
+void finish_iteration_capture(Node* block, Node* capture, bool snapshot) {
+    Node* source = capture->right_child;
+    Node* loop = block->iteration_loop;
+    if (!snapshot) {
+        // 同じ関数で行う付け替えや成長から、捕捉した配列を守る。
+        pin_iteration_root(loop->complexity_array_loop ? loop : block, source);
+        return;
+    }
+    capture->right_child = bind_copy(source, source->type);
+    capture->transfer_kind = TRANSFER_INDEPENDENT_COPY;
+    drop_snapshot_slot(block, capture->left_child->offset, source->type);
+    loop->proof_array_source = NULL;
+    loop->complexity_live_length = false;
+}
+
 // ---- 範囲ループの特殊化の部品 ----
 //
 // 反復対象が静的に int / Range と分かる文の for は、RangeIter の
@@ -1789,6 +1804,7 @@ static Type* check_for_rest(Node* node, Type* iterable) {
             && (node->left_child->kind == ND_LVAR || node->left_child->kind == ND_GVAR)
             && (find_var_assign(node->then, node->left_child)
                 || loop_unpack_leaf_assign(node))) {
+        reject_unmarked_write(current_fn, node->init, node);
         pre_stmts = stage_str_iteration(node, &str_place);
     }
 
@@ -1931,6 +1947,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         // プロトコル経路の複製と観測できる差は無い）
         arr_assign->right_child = capture_copy
             ? bind_copy(node->init, iterable) : node->init;
+        if (!capture_copy) {
+            arr_assign->transfer_kind = TRANSFER_BORROW;
+        }
         arr_assign->tok = node->tok;
         Node* len_assign = NULL;
         if (capture_copy) {
@@ -2000,11 +2019,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         loop->complexity_iter_off = node->offset;
         loop->complexity_array_loop = true;
         loop->complexity_live_length = !capture_copy;
-        // Drop: 反復対象の根をループへ記録する。後段解析は
-        // このループの本体の中では根に対するドロップを付けない
-        // （反復は開始時点のブロックを読み続けるため、付け替え・要素
-        // の上書き・append の成長でそのブロックを解放すると壊れる）
-        pin_iteration_root(loop, node->init);
+        if (!capture_copy) {
+            node->iteration_loop = loop;
+        }
         if (!capture_copy && (node->init->kind == ND_LVAR || node->init->kind == ND_GVAR)) {
             loop->proof_array_source = node->init;
         }
@@ -2433,6 +2450,7 @@ static Type* check_zip_for(Node* node) {
     ZipWriteback* first_wb = NULL;
     ZipWriteback** next_wb = &first_wb;
     bool chars_ready = false;
+    bool has_borrowed_array = false;
     int wb_count = 0;
     local_types[layout_frame_slot_index(idx_off)] = &ty_int;
 
@@ -2460,7 +2478,7 @@ static Type* check_zip_for(Node* node) {
         bool writes = writeback != NULL;
         bool snapshot = !str && !(is_borrowable_place(lane.init)
                 && place_borrow_kind(lane.init) != BORROW_RO);
-        if (!snapshot) {
+        if (str) {
             pin_iteration_root(node, lane.init);
         }
         if (writes && !str && is_frozen_source(current_fn, lane.init)) {
@@ -2468,6 +2486,7 @@ static Type* check_zip_for(Node* node) {
         }
         Node* str_place = NULL;
         if (str && writes) {
+            reject_unmarked_write(current_fn, lane.init, source);
             lane.place_offset = tc_temp_slot();
             tc_temp_slot();
             setup_tail->next = stage_str_iteration(&lane, &str_place);
@@ -2479,6 +2498,10 @@ static Type* check_zip_for(Node* node) {
         Node* captured = snapshot || str ? bind_copy(lane.init, iterable) : lane.init;
         setup_tail->next = make_capture_assign(source_off, captured);
         setup_tail = setup_tail->next;
+        if (!snapshot && !str) {
+            setup_tail->transfer_kind = TRANSFER_BORROW;
+            has_borrowed_array = true;
+        }
         if (snapshot || str) {
             drop_snapshot_slot(node, source_off, iterable);
         }
@@ -2597,6 +2620,9 @@ static Type* check_zip_for(Node* node) {
         loop->next = after;
     }
     node->kind = ND_BLOCK;
+    if (has_borrowed_array) {
+        node->iteration_loop = loop;
+    }
     node->body = body;
     node->init = node->left_child = node->then = node->els = node->unpack_stmt = NULL;
     return &ty_unknown;
@@ -2651,7 +2677,8 @@ static bool lower_loop(Node* node, Type** result) {
     for (int i = 0; i < n; i++) {
         Node* iter = *slots[i];
         lower = lower || (iter && place_needs_lowering(iter, PLACE_VIEW)
-            && place_value_like(place_peek_type(iter)) && place_borrow_kind(iter) != BORROW_RO);
+            && place_value_like(place_peek_type(iter)) && place_borrow_kind(iter) != BORROW_RO
+            && !unmarked_param_root(current_fn, iter));
     }
     if (!lower || !loop_writes_back(node)) {
         return false;
@@ -2660,7 +2687,8 @@ static bool lower_loop(Node* node, Type** result) {
     place_init(&lw);
     for (int i = 0; i < n; i++) {
         Node* iter = *slots[i];
-        if (place_needs_lowering(iter, PLACE_VIEW) && place_value_like(place_peek_type(iter))) {
+        if (place_needs_lowering(iter, PLACE_VIEW) && place_value_like(place_peek_type(iter))
+                && !unmarked_param_root(current_fn, iter)) {
             Node* next = iter->next;
             iter->next = NULL;
             *slots[i] = place_lower(iter, PLACE_VIEW, &lw);

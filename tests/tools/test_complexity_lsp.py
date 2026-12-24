@@ -17,6 +17,7 @@ class Runner246:
 runner = Runner246()
 runner.work(2)
 def uncertain(n: int):
+    n := n
     while n > 0:
         if n == 2:
             continue

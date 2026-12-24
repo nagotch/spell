@@ -546,7 +546,7 @@ def main() { a = [1, 2]; print(a.sum(0, 1)); return 0; }
 === s164-6
 # 再帰クラスを注釈なし引数で受けても値の規則は変わらない
 --- run noeol
-class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [Node]) { self.values = v; self.children = c; } } def unknown_mut(x) { x.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [])]); print(root.children[0].values.sum(0..2)); unknown_mut(root); return 0; }
+class Node { values: [int]; children: [Node]; def __init__(self, v: [int], c: [Node]) { self.values = v; self.children = c; } } def unknown_mut(rw x) { x.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [])]); print(root.children[0].values.sum(0..2)); unknown_mut(root); return 0; }
 --- out
 7
 
@@ -1400,7 +1400,7 @@ def unknown_in(rw x) { >> x[0]; } def main() { a = [1, 2]; print(a.sum(0..2)); >
 # 配列へ届く変更は型付きへ戻した先の要素ストアだけであり、そちらは
 # 無効化を通る
 --- run
-class Node { values: [int]; children: [Node]; parent: Node; def __init__(self, values: [int], children: [Node]) { self.values = values; self.children = children; self.parent = self; } } def unknown_pass(x) { return x; } def unknown_stash(x) { t = (x, 1); return t[0]; } def typed_mut(n: Node) { n.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [Node([5, 6], [])])]); root.children[0].parent = root; print(root.children[0].values.sum(0..2)); print(root.children[0].children[0].values.sum(0..2)); y = unknown_pass(root); typed_mut(y); print(root.children[0].values.sum(0..2)); typed_mut(unknown_stash(root)); root.children[0].children[0].values[0] = 99; print(root.children[0].children[0].values.sum(0..2)); print(root.parent.children[0].values.sum(0..2)); return 0; }
+class Node { values: [int]; children: [Node]; parent: Node; def __init__(self, values: [int], children: [Node]) { self.values = values; self.children = children; self.parent = self; } } def unknown_pass(x) { return x; } def unknown_stash(x) { t = (x, 1); return t[0]; } def typed_mut(rw n: Node) { n.children[0].values[0] = 99; } def main() { root = Node([1, 2], [Node([3, 4], [Node([5, 6], [])])]); root.children[0].parent = root; print(root.children[0].values.sum(0..2)); print(root.children[0].children[0].values.sum(0..2)); y = unknown_pass(root); typed_mut(y); print(root.children[0].values.sum(0..2)); typed_mut(unknown_stash(root)); root.children[0].children[0].values[0] = 99; print(root.children[0].children[0].values.sum(0..2)); print(root.parent.children[0].values.sum(0..2)); return 0; }
 --- out
 7
 11
@@ -1538,6 +1538,7 @@ def main() {
 # 注釈なし引数でもタプルの要素は書き換えられない
 --- error noeol
 def replace(p, child) {
+    p := p;
     p[0] = child;
     return 0;
 }

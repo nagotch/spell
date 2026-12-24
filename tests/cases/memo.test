@@ -191,8 +191,8 @@ hash_calls = 0
 class K {
     x: int;
     def __init__(self, x: int) { self.x = x; }
-    def __hash__(self) -> int { rw hash_calls; hash_calls += 1; return self.x; }
-    def __eq__(self, o: K) -> bool { return self.x == o.x; }
+    def __hash__(ro self) -> int { rw hash_calls; hash_calls += 1; return self.x; }
+    def __eq__(ro self, o: K) -> bool { return self.x == o.x; }
 }
 memo def f(k: K) -> int:
     return k.x * 10

@@ -263,7 +263,7 @@ def t166() { a = [[1], [2], [3]]; a[0] = a[2]; a[1] = a[1]; a[2] = a[0]; a[0][0]
 def t167() { g = [[0; 3]; 3]; i = 0; while i < 3 { g[i] = [i + 1; 3]; i = i + 1; } g[1] = g[0]; g[0][0] = 99; return g[0][0] * 100 + g[1][0] * 10 + g[2][2]; }
 def t168() { a = [0; 2]; i = 0; while i < 50 { a.append(i); i = i + 1; } b = [0; 2]; p = &b; j = 0; while j < 50 { b.append(j); j = j + 1; } return a.len * 100000 + b.len * 100 + (*p).len; }
 def t169() { a = [1, 2, 3]; q = &a[0]; a = [9, 9]; return (*q) * 100 + a[0] * 10 + a[1]; }
-def setfirst101(p) { (*p)[0] = 99; }
+def setfirst101(rw p) { (*p)[0] = 99; }
 def t170() { a = [1, 2, 3]; setfirst101(&a); a = [7, 7]; setfirst101(&a); b = [5, 5, 5]; setfirst101(&b); return a[0] * 100 + a[1] * 10 + b[0]; }
 def t171() { a = [[1], [2]]; b = [r for r in a]; b[0] = [42]; b[1][0] = 77; return a[0][0] * 1000 + a[1][0] * 100 + b[0][0] * 10 + b[1][0]; }
 def t172() { a: [char] = [0; 3]; a[0] = 300; a[1] = 65; a[2] = 255; return a[0] * 10000 + a[1] * 100 + a[2]; }

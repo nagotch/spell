@@ -135,7 +135,7 @@
 <ul>
   <li><code>merge</code> の返り値は「変化したら <code>true</code>」です（AtCoder Library の併合判定と同じ向き）</li>
   <li>範囲外の要素を渡すと、配列の添え字エラー（実行時エラー）になります。独自の範囲検査はしていません</li>
-  <li><code>find</code> は根を返すだけの読み取りに見えますが、経路圧縮で内部状態を書き換えます</li>
+  <li><code>find</code>、<code>same</code>、<code>size</code>、<code>groups</code> は経路圧縮で内部状態を書き換えるため、引数経由で呼ぶには <code>rw</code> が必要です</li>
 </ul>
 <figure class="code">
   <figcaption>例 — 基本操作</figcaption>

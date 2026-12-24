@@ -59,7 +59,7 @@ def main() { a = Set(["aa", "bb", "aa"]); b = a; b.add("cc"); if a.len != 2 or "
 
 === s255-4
 --- run noeol
-def takes(s: Set<str>) -> int { s.add("x"); return s.len; } def make() -> Set<str> { return Set(); } def main() { s = Set(); s.add(42); if 42 not in s { return 1; } t: Set<str> = Set(); t.add("a"); if "a" not in t or takes(Set()) != 1 { return 2; } u = make(); u.add("b"); if "b" not in u { return 3; } return 0; }
+def takes(s: Set<str>) -> int { s := s; s.add("x"); return s.len; } def make() -> Set<str> { return Set(); } def main() { s = Set(); s.add(42); if 42 not in s { return 1; } t: Set<str> = Set(); t.add("a"); if "a" not in t or takes(Set()) != 1 { return 2; } u = make(); u.add("b"); if "b" not in u { return 3; } return 0; }
 --- exit 0
 
 === s255-5
@@ -280,11 +280,11 @@ DIR4 = [{9, 9}]; def main() { << DIR4.len DIR4[0][0]; return 0; }
 1 9
 
 === s183-1
-# ユーザー側の初期化が間接的に DIR4 を読み、参照型の要素を保持する。
+# ユーザー側の初期化が間接的に DIR4 を読み、値クラスの要素を複製する。
 --- run
 def first() -> Pos2 { return DIR4[0]; } p = first(); p.x = 42; def main() { print(DIR4[0].x, DIR8[0].x); }
 --- out
-42 1
+1 1
 
 === s118-6
 # 式の位置での Dict 複合代入の値は新しい値（言語の他の
@@ -341,7 +341,7 @@ def main() { d: Dict<Pos2, [int]> = Dict(); d[{1, 2}].append(10); d[{1, 2}].appe
 
 === s119-13
 --- run
-class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.b = b; } def __hash__(self) -> int { h = 7; h = h * 31 - self.a; return h * 31 + self.b; } def __eq__(self, o: K) -> bool { return self.a == o.a && self.b == o.b; } } def main() { d: Dict<K, int> = Dict(); d[K(1, 2)]++; d[K(1, 2)]++; d[K(3, 4)] += 5; print(d[K(1, 2)]); print(d[K(3, 4)]); print(d.len); return 0; }
+class K { a: int; b: int; def __init__(self, a: int, b: int) { self.a = a; self.b = b; } def __hash__(ro self) -> int { h = 7; h = h * 31 - self.a; return h * 31 + self.b; } def __eq__(ro self, o: K) -> bool { return self.a == o.a && self.b == o.b; } } def main() { d: Dict<K, int> = Dict(); d[K(1, 2)]++; d[K(1, 2)]++; d[K(3, 4)] += 5; print(d[K(1, 2)]); print(d[K(3, 4)]); print(d.len); return 0; }
 --- out
 2
 5
@@ -893,6 +893,7 @@ class Box:
 def neg(x: int) -> int:
     return -x
 def drain(h: Heap<int>):
+    h := h
     while h:
         print(h.pop(), end=" ")
     print("")

@@ -12,11 +12,11 @@ value class Val {
     def __init__(self, t: str, n: int) { self.t = t; self.n = n }
 }
 enum Tok: Word(str) | End;
-def edit(s: str) -> str { s[0] = "X"; return s }
+def edit(s: str) -> str { s := s; s[0] = "X"; return s }
 def edit_rw(rw s: str) { s[0] = "X" }
 def keep(ro s: str) -> [str] { return [s] }
 def global_get() -> str { return g }
-def opt(s: str) -> str { s[0] = "X"; return s }
+def opt(s: str) -> str { s := s; s[0] = "X"; return s }
 def main() {
     # 束縛
     a = "abc" + ""

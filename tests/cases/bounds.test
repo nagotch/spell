@@ -341,21 +341,21 @@ def main() { a = [1, 2, 3]; i@5..5: print(a[i + 100]); print(7); return 0; }
 # `&a` の後で作った長さの事実が、f(q) を越えて残ると範囲外読みを
 # 素通りさせてしまう（修正前は 9 の後にゴミを出して exit 0）
 --- runtime-error noeol
-def f(p) { *p = [9]; } def main() { a = [0]; q = &a; a = [1, 2, 3]; f(q); i@3: print(a[i]); return 0; }
+def f(rw p) { *p = [9]; } def main() { a = [0]; q = &a; a = [1, 2, 3]; f(q); i@3: print(a[i]); return 0; }
 --- message
 範囲外
 
 === s115-11
 # 順序違い: 事実の後でアドレスを取る形（従来から正しく落ちる）
 --- runtime-error noeol
-def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; f(q); i@3: print(a[i]); return 0; }
+def f(rw p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; f(q); i@3: print(a[i]); return 0; }
 --- message
 範囲外
 
 === s115-12
 # 呼び出しが2段の場合も同じ
 --- runtime-error noeol
-def f(p) { *p = [9]; } def g(p) { f(p); } def main() { a = [0]; q = &a; a = [1, 2, 3]; g(q); i@3: print(a[i]); return 0; }
+def f(rw p) { *p = [9]; } def g(rw p) { f(p); } def main() { a = [0]; q = &a; a = [1, 2, 3]; g(q); i@3: print(a[i]); return 0; }
 --- message
 範囲外
 
@@ -369,7 +369,7 @@ def f(&a: [int]) { a = [9]; } def main() { a = [1, 2, 3]; f(a); i@3: print(a[i])
 === s115-14
 # int 版: 呼び出しで境界変数が書き換わるなら確認を落とさない
 --- runtime-error noeol
-def f(p) { *p = 5; } def main() { n = 0; q = &n; n = 2; f(q); a = [10, 20]; i@0..n: print(a[i]); return 0; }
+def f(rw p) { *p = 5; } def main() { n = 0; q = &n; n = 2; f(q); a = [10, 20]; i@0..n: print(a[i]); return 0; }
 --- message
 範囲外
 
@@ -377,13 +377,13 @@ def f(p) { *p = 5; } def main() { n = 0; q = &n; n = 2; f(q); a = [10, 20]; i@0.
 # ループ本体の中の利用者呼び出し: 境界（a.len の原子）がエスケープ
 # した変数のものなら安定とみなさず、確認を残す（修正前はゴミ）
 --- runtime-error noeol
-def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q); s = s + a[i]; } print(s); return 0; }
+def f(rw p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q); s = s + a[i]; } print(s); return 0; }
 --- message
 範囲外
 
 === s115-16
 --- compile noeol
-def f(p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q); s = s + a[i]; } print(s); return 0; }
+def f(rw p) { *p = [9]; } def main() { a = [1, 2, 3]; q = &a; s = 0; i@a.len: { f(q); s = s + a[i]; } print(s); return 0; }
 --- asm-count 1 ere in=main
 j(ae|ge) __rt_spell_index_error
 
@@ -910,7 +910,7 @@ def work(n: int, use: bool) { a = [1;n]; b = [2;n]; print(use && a[0] == 1); pri
 
 === s260-7
 --- runtime-error noeol
-def work(n: int) { a = [1;n]; n--; b = [2;n]; print(min(a[0], b[0])); } work(1);
+def work(n: int) { n := n; a = [1;n]; n--; b = [2;n]; print(min(a[0], b[0])); } work(1);
 --- message
 範囲外
 
@@ -1416,6 +1416,7 @@ j(ae|ge) __rt_spell_index_error
 === s258-17
 --- compile noeol
 def work(n: int, sm: int) {
+    sm := sm;
     a = [11; n]; i@a.len: print(a[(0-i-1) % a.len]);
     ok = [42; 200]; sm %= 200; print(ok[sm]);
 }
@@ -1426,6 +1427,7 @@ j(ae|ge) __rt_spell_index_error
 === s258-18
 --- run
 def work(n: int, sm: int) {
+    sm := sm;
     a = [11; n]; i@a.len: print(a[(0-i-1) % a.len]);
     ok = [42; 200]; sm %= 200; print(ok[sm]);
 }
@@ -1443,19 +1445,20 @@ j(ae|ge) __rt_spell_index_error
 
 === s258-20
 --- runtime-error noeol
-def work(x: int) { d = 3; a = [42]; x %= d; d = 1; print(a[x]); } work(-1);
+def work(x: int) { x := x; d = 3; a = [42]; x %= d; d = 1; print(a[x]); } work(-1);
 --- message
 範囲外
 
 === s258-21
 --- runtime-error noeol
-def work(x: int) { a = [1, 2, 3]; x %= a.len; a = [1]; print(a[x]); } work(-1);
+def work(x: int) { x := x; a = [1, 2, 3]; x %= a.len; a = [1]; print(a[x]); } work(-1);
 --- message
 範囲外
 
 === s258-22
 --- runtime-error noeol
 def work(x: int, run: bool) {
+    x := x;
     a = [1]; q = run && (x %= 1) == 0; print(a[x]);
 } work(1, false);
 --- message
@@ -1464,7 +1467,7 @@ def work(x: int, run: bool) {
 === s258-23
 --- runtime-error noeol
 def shrink(rw a: [int]) { a = []; }
-def work(x: int) { a = [1]; x %= a.len; shrink(a); print(a[x]); } work(0);
+def work(x: int) { x := x; a = [1]; x %= a.len; shrink(a); print(a[x]); } work(0);
 --- message
 範囲外
 

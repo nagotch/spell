@@ -122,6 +122,7 @@
 <p>遅延評価つきのセグメント木です。<code>SegTree</code> の演算 <code>op</code> / 単位元 <code>e</code> に加えて、区間への作用（型 <code>F</code>）を扱い、区間への作用の適用と区間の積をどちらも O(log n) で行います。</p>
 <p>作用まわりは、作用の単位元 <code>idf</code>、作用を要素へ適用する <code>mapping</code>、作用同士の合成 <code>composition</code> の3つをコンストラクタへ直接渡します。構築は <code>t = LazySegTree(n, e, op, idf, mapping, composition)</code>、または長さ <code>n</code> の代わりに配列を渡します。</p>
 <p><code>composition(f, g)</code> は「<code>g</code> を適用した後に <code>f</code> を適用する」合成を返します（AtCoder Library と同じ規約）。<code>op</code> / <code>mapping</code> / <code>composition</code> には、名前付き関数か <code>fn</code> 型の注釈つき変数へ入れたラムダを渡してください。</p>
+<p><code>get</code> と <code>prod</code> は遅延作用を子に伝播するため、引数経由で呼ぶには <code>rw</code> が必要です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>

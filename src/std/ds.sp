@@ -39,7 +39,7 @@ class SegTree<T> {
     }
 
     #[property]
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self.n;
     }
 
@@ -54,11 +54,13 @@ class SegTree<T> {
         }
     }
 
-    def get(self, i: int) -> T {
+    def get(ro self, i: int) -> T {
         return self.d[i + self.size];
     }
 
-    def prod(self, l: int, r: int) -> T {
+    def prod(ro self, l: int, r: int) -> T {
+        l := l;
+        r := r;
         sml = self.e;
         smr = self.e;
         sz = self.size;
@@ -80,14 +82,15 @@ class SegTree<T> {
     }
 
     #[property]
-    def all_prod(self) -> T {
+    def all_prod(ro self) -> T {
         return self.d[1];
     }
 
     # pred(prod(l, r)) が真になる最大の r を返す（AtCoder Library と同じ）。
     # pred(e) は真で、区間を右へ伸ばすと真から偽へ一度だけ変わる前提。
     # O(log n)
-    def max_right(self, l: int, pred: fn(T) -> bool) -> int {
+    def max_right(ro self, l: int, pred: fn(T) -> bool) -> int {
+        l := l;
         n = self.n;
         if l == n { return n; }
         sz = self.size;
@@ -118,7 +121,8 @@ class SegTree<T> {
     # pred(prod(l, r)) が真になる最小の l を返す（AtCoder Library と同じ）。
     # pred(e) は真で、区間を左へ伸ばすと真から偽へ一度だけ変わる前提。
     # O(log n)
-    def min_left(self, r: int, pred: fn(T) -> bool) -> int {
+    def min_left(ro self, r: int, pred: fn(T) -> bool) -> int {
+        r := r;
         if r == 0 { return 0; }
         sz = self.size;
         k = r + sz;
@@ -231,7 +235,7 @@ class LazySegTree<T, F> {
     }
 
     #[property]
-    def len(self) -> int {
+    def len(ro self) -> int {
         return self.n;
     }
 
@@ -337,7 +341,7 @@ class LazySegTree<T, F> {
     }
 
     #[property]
-    def all_prod(self) -> T {
+    def all_prod(ro self) -> T {
         return self.d[1];
     }
 }

@@ -27,10 +27,10 @@ def empty(n: int) -> int:
 def sort_values(a: [int]) -> [int]:
     return a.sorted()
 
-def heap_pop(h: Heap<int>) -> int:
+def heap_pop(rw h: Heap<int>) -> int:
     return h.pop()
 
-def heap_push(h: Heap<int>, v: int):
+def heap_push(rw h: Heap<int>, v: int):
     h.push(v)
 
 def recurse(n: int) -> int:
@@ -91,6 +91,7 @@ def descending_half_open(n: int) -> int:
     return total
 
 def warmup_then_while(n: int, a: [int]) -> int:
+    n := n
     b = [0; n]
     while n > 0:
         b[0] = a.sum()
@@ -100,11 +101,11 @@ def warmup_then_while(n: int, a: [int]) -> int:
 def dict_has(d: Dict<int, int>, key: int) -> bool:
     return d.has(key)
 
-def dsu_find(d: DSU, i: int) -> int:
+def dsu_find(rw d: DSU, i: int) -> int:
     return d.find(i)
 
 class CustomSort243:
-    def sort(self):
+    def sort(ro self):
         0
 
 def custom_sort(a: CustomSort243):
@@ -148,21 +149,25 @@ def triple_copy(a: [[[int]]]) -> int:
     return a.len
 
 def halving(n: int):
+    n := n
     while n > 0:
         n /= 2
 
 def skip_update(n: int):
+    n := n
     while n > 0:
         if n == 2:
             continue
         n -= 1
 
 def reset_counter(n: int):
+    n := n
     while n > 0:
         n = in
         n -= 1
 
 def zero_halving(n: int):
+    n := n
     while n >= 0:
         n /= 2
 
@@ -210,6 +215,7 @@ def recurse_rebound(n: int) -> int:
     return recurse_rebound(n - 1)
 
 def subtract_two(n: int):
+    n := n
     while n >= 1:
         n -= 2
 
