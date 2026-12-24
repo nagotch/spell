@@ -1367,11 +1367,11 @@ def main() {
 }
 --- asm-awk
         /^class[$]Forwarder[.]forward:$/ ||
-        /^class[$]Deque[$]int[.](push_back|push_front|pop_back|pop_front):$/ ||
-        /^class[$]Heap[$]int[.](push|pop):$/ { wrapper = 1 }
+        /^class[$]Deque[$]int[.](pop_back|pop_front):$/ ||
+        /^class[$]Heap[$]int[.]pop:$/ { wrapper = 1 }
         /call class[$]Forwarder[.]value$/ { direct++ }
-        /call class[$]Deque[$]int[.]__push_back__$/ { deque = 1 }
-        /call class[$]Heap[$]int[.]__push_back__$/ { heap = 1 }
+        /call class[$]Deque[$]int[.]push_back$/ { deque = 1 }
+        /call class[$]Heap[$]int[.]push$/ { heap = 1 }
         /call class[$]Forwarder[.]swapped$/ { swapped = 1 }
         /call class[$]Forwarder[.]copy_array$/ { copy_array = 1 }
         /call class[$]Forwarder[.]borrow_array$/ { borrow_array = 1 }

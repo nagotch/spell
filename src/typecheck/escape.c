@@ -981,7 +981,7 @@ static bool compute_ret_owned_one(Function* fn) {
         if (!c) {
             return false;
         }
-        if (gen_is_generation_expr(c)) {
+        if (c->kind == ND_VCOPY || gen_is_generation_expr(c)) {
             continue;
         }
         if (c->kind == ND_LVAR && c->offset > layout_param_area_bytes(fn->nparams)) {
