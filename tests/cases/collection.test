@@ -280,11 +280,11 @@ DIR4 = [{9, 9}]; def main() { << DIR4.len DIR4[0][0]; return 0; }
 1 9
 
 === s183-1
-# ユーザー側の初期化が間接的に DIR4 を読み、参照型の要素を保持する。
+# ユーザー側の初期化が間接的に DIR4 を読み、値クラスの要素を複製する。
 --- run
 def first() -> Pos2 { return DIR4[0]; } p = first(); p.x = 42; def main() { print(DIR4[0].x, DIR8[0].x); }
 --- out
-42 1
+1 1
 
 === s118-6
 # 式の位置での Dict 複合代入の値は新しい値（言語の他の

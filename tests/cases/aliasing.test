@@ -1,0 +1,45 @@
+=== return-local-field
+--- run
+value class V:
+    a: [int]
+value class W:
+    v: V
+def f() -> V:
+    d = W(V([1, 2, 3]))
+    return d.v
+def main():
+    x = f()
+    zeros = [0; 3]
+    print(x.a)
+    print(zeros)
+--- out
+1 2 3
+0 0 0
+
+=== return-global-set
+--- run
+g = Set<int>()
+def get() -> Set<int> { return g }
+def main():
+    x = get()
+    x.add(5)
+    print(5 in x, 5 in g)
+--- out
+true false
+
+=== return-push-result
+--- run
+q = Deque<int>()
+q <- 2
+x = 1 -> q
+x.push_back(3)
+print(q.len, x.len, (q <- 4).back())
+h = Heap<int>()
+h <- 2
+y = h <- 1
+y.push(3)
+print(h.len, y.len, h.peek())
+--- out
+2 3 4
+2 3 1
+
