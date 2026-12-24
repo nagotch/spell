@@ -4104,9 +4104,8 @@ static Type* check_assign(Node* node) {
     // コンテナのドロップでは実体は解放されないので不要）
     if (opassign_read && node->right_child->left_child == opassign_read
             && opassign_read->type
-            && (opassign_read->type->kind == TY_ARRAY || type_is_value_class(opassign_read->type)
-                || (is_str_type(opassign_read->type) && !expr_is_fresh(opassign_read)))) {
-        Node* copy = create_node(type_is_owned_class(opassign_read->type) ? ND_VCOPY : ND_COPY);
+            && (opassign_read->type->kind == TY_ARRAY || type_is_value_class(opassign_read->type))) {
+        Node* copy = create_node(type_is_value_class(opassign_read->type) ? ND_VCOPY : ND_COPY);
         copy->transfer_kind = TRANSFER_INDEPENDENT_COPY;
         copy->left_child = opassign_read;
         copy->type = opassign_read->type;

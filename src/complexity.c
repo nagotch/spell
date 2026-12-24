@@ -527,6 +527,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         case BUILTIN_PRINT_INT: return PRINT_INT;
         case BUILTIN_PRINT_STR: return PRINT_STRING;
         case BUILTIN_INT_TO_STR: return TO_STRING;
+        case BUILTIN_STR_APPEND: return CONCAT;
         case BUILTIN_EXIT:
         case BUILTIN_STR_PIN:
         case BUILTIN_ARRAY_SHRINK: return UNIT;

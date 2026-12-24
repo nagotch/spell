@@ -45,6 +45,7 @@ void asm_rt_str_reset(void);
 void asm_emit_str_alloc(void);
 void asm_emit_rt_str_alloc(void);
 void asm_emit_rt_str_own(void);
+void asm_emit_rt_str_append(void);
 void asm_emit_rt_str_pin(void);
 void asm_emit_rt_str_writeback(void);
 void asm_emit_rt_str_upper(void);

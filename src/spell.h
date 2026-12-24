@@ -441,6 +441,7 @@ typedef enum {
     BUILTIN_STR_OWN,
     BUILTIN_STR_WRITEBACK,
     BUILTIN_STR_PIN,
+    BUILTIN_STR_APPEND,
 } SpellBuiltin;
 
 typedef enum {

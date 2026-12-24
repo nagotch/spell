@@ -377,3 +377,100 @@ def main() {
 --- out
 abc xbc xxc xxx
 
+=== append
+--- run
+g = "g"
+class Box {
+    t: str
+    def __init__(self, t: str) { self.t = t }
+    def add(self, x: str) -> str { self.t += x; return "." }
+}
+def tick() -> str { rw g; g += "t"; return "-" }
+def add_rw(rw s: str, x: str) { s += x; s = s + s }
+def main() {
+    rw g
+    s = ""
+    for i in 0..40 { s += chr(97 + i % 26) }
+    print(s, s.len)
+    t = s
+    s += "!"
+    print(t.len, s.len)
+    s = "ab"
+    s += s
+    s += s; s = s + s
+    print(s)
+    s = s + "x" + s
+    print(s)
+    u = s
+    u = "<" + u
+    print(u, s)
+    a = ["p"; 3]
+    for i in 0..5 { a[1] += "q"; a[i % 3] += a[1] }
+    print(a)
+    d = Dict<str, str>()
+    for i in 0..5 { d["k"] += "v"; d[f"{i % 2}"] += f"{i}" }
+    print(d["k"], d["0"], d["1"], d.keys)
+    b = Box("b")
+    b.t += b.add("x")
+    print(b.t)
+    c = b.t
+    b.add("yz")
+    b.t += "w"
+    print(b.t, c)
+    g += tick()
+    print(g)
+    g += "u"; g = g + tick()
+    print(g)
+    add_rw(g, "R"); add_rw(a[0], "A"); add_rw(b.t, "B")
+    print(g, a, b.t)
+    k = "k"
+    def ck() { rw k; k += "c" }
+    j = k
+    ck(); ck()
+    print(k, j)
+    e = ""
+    e += ""
+    e += e
+    print(e.len)
+    big = "0123456789" * 100
+    for _ in 0..3 { big += big }
+    print(big.len, big[7999], big[1000:1010])
+    n = ""
+    for i in 0..5 { m = n; n += f"{i}"; m += "z"; print(m, n) }
+}
+--- out
+abcdefghijklmnopqrstuvwxyzabcdefghijklmn 40
+40 41
+abababababababab
+ababababababababxabababababababab
+<ababababababababxabababababababab ababababababababxabababababababab
+ppqpqqpqqqq pqqpqqqqqpqqpqqqqq ppqqpqqq
+vvvvv 024 13 k 0 1
+b.
+b.yzw b.
+g-
+g-u-
+g-u-Rg-u-R ppqpqqpqqqqAppqpqqpqqqqA pqqpqqqqqpqqpqqqqq ppqqpqqq b.yzwBb.yzwB
+kcc k
+0
+8000 9 0123456789
+z 0
+0z 01
+01z 012
+012z 0123
+0123z 01234
+
+=== linear-edit-and-append
+--- run
+def main() {
+    s = ""; t = ""; a = [""]
+    for i in 0..1000000 { s += "x"; t = t + "yz"; a[0] += "w" }
+    print(s.len, t.len, a[0].len)
+    u = "a" * 1000000
+    for i in 0..1000000 { u[i] = "b" }
+    print(u[0], u[999999])
+}
+--- out
+1000000 2000000 1000000
+b b
+

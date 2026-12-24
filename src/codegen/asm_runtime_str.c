@@ -62,6 +62,80 @@ void asm_emit_rt_str_own(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+// `s += t`。rdi = 格納場所が持つ s、rsi = t。s の末尾へ t を足した str を
+// 返し、格納場所の s は手放す。s にほかの持ち主がいなければ、その場で足す。
+// s と t は同じ str でもよい
+void asm_emit_rt_str_append(void) {
+    int header = layout_array_header_bytes();
+    int shared = cg_new_label();
+    int grow = cg_new_label();
+    int copy = cg_new_label();
+    int cap_ok = cg_new_label();
+    int many = cg_new_label();
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス + 40B -> 16B 整列済み
+    printf("__rt_spell_str_append:\n");
+    printf("cmp qword ptr [rdi+%d], 1\n", STR_COUNT_OFFSET);
+    printf("jne .L%d\n", shared);
+    printf("mov rsi, [rsi]\n");
+    printf("mov rax, [rdi]\n");
+    printf("mov rcx, [rsi-8]\n");
+    printf("mov rdx, [rax-8]\n");
+    printf("lea r8, [rdx+rcx]\n");
+    printf("cmp r8, [rax-16]\n");
+    printf("ja .L%d\n", grow);
+    // rax = s の文字、rdx = s の長さ、rsi = t の文字、rcx = t の長さ
+    printf(".L%d:\n", copy);
+    printf("mov [rax-8], r8\n");
+    printf("cmp rcx, 1\n");
+    printf("jne .L%d\n", many);
+    printf("movzx ecx, byte ptr [rsi]\n");
+    printf("mov [rax+rdx], cl\n");
+    printf("mov rax, rdi\n");
+    printf("ret\n");
+    printf(".L%d:\n", many);
+    printf("sub rsp, 40\n");
+    printf("mov [rsp], rdi\n");
+    printf("lea rdi, [rax+rdx]\n");
+    printf("mov rdx, rcx\n");
+    cg_emit_rt_call("memcpy");
+    printf("mov rax, [rsp]\n");
+    printf("add rsp, 40\n");
+    printf("ret\n");
+    // 容量を倍に伸ばす
+    printf(".L%d:\n", grow);
+    printf("sub rsp, 40\n");
+    printf("mov [rsp], rdi\n");
+    printf("mov [rsp+8], rsi\n");
+    printf("lea r9, [r8+r8]\n");
+    printf("cmp r9, 24\n");
+    printf("jae .L%d\n", cap_ok);
+    printf("mov r9d, 24\n");
+    printf(".L%d:\n", cap_ok);
+    printf("mov [rsp+16], r9\n");
+    printf("lea rdi, [rax-%d]\n", header);
+    printf("lea rsi, [r9+%d]\n", header);
+    cg_emit_rt_call("realloc");
+    printf("mov rcx, [rsp+16]\n");
+    printf("mov [rax+%d], rcx\n", layout_array_cap_offset());
+    printf("add rax, %d\n", header);
+    printf("mov rdi, [rsp]\n");
+    printf("mov rsi, [rsp+8]\n");
+    printf("cmp rsi, [rdi]\n");
+    printf("cmove rsi, rax\n");
+    printf("mov [rdi], rax\n");
+    printf("mov rcx, [rsi-8]\n");
+    printf("mov rdx, [rax-8]\n");
+    printf("lea r8, [rdx+rcx]\n");
+    printf("add rsp, 40\n");
+    printf("jmp .L%d\n", copy);
+    printf(".L%d:\n", shared);
+    printf("dec qword ptr [rdi+%d]\n", STR_COUNT_OFFSET);
+    printf("mov rdi, [rdi]\n");
+    printf("mov rsi, [rsi]\n");
+    printf("jmp __rt_spell_str_add\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 // 文字列ループの書き戻し。rdi = ループが持つ str、rsi = 反復対象の場所の
 // アドレス、rdx = 文字の位置、rcx = 書く文字。ループが次に持つ str を返す。
 // 場所が別の str に付け替わっていれば何もしない。場所とループのほかに

@@ -210,7 +210,8 @@ static bool effect_call(Effect* e, Function* fn, Node* n) {
         }
         return changed;
     }
-    if (!n->func || n->kind == ND_FUNCREF || n->kind == ND_LAMBDA) {
+    // str の構築（リテラルを含む）の self._chars への書き込みは、新しい実体だけに及ぶ
+    if (!n->func || n->kind == ND_FUNCREF || n->kind == ND_LAMBDA || (n->klass && is_str_type(n->type))) {
         return false;
     }
     Effect* callee = &fn_effect(n->func)->effect;
@@ -321,14 +322,57 @@ static bool place_conflicts(Function* fn, Node* place, const Effect* e) {
             return e->captured && slot_marked(fn->rw_borrowed, place->offset);
         }
         default:
-            // 呼び出しの結果など、持ち主のいない値の中の場所
-            return has_field && e->params;
+            // 呼び出しが返した場所など。元の持ち主は分からない
+            return true;
     }
 }
 
 static bool is_raw_str_place(Node* n) {
-    return is_str_type(n->type) && (n->kind == ND_LVAR || n->kind == ND_GVAR || n->kind == ND_CAPVAR
+    return is_str_type(n->type) && ((n->kind == ND_UNARY && n->op.unop == OP_DEREF) || n->kind == ND_LVAR || n->kind == ND_GVAR || n->kind == ND_CAPVAR
         || n->kind == ND_INDEX || n->kind == ND_TINDEX || (n->kind == ND_MEMBER && !n->func));
+}
+
+// 1回の評価で同じ場所を指すと分かる、副作用のない場所か
+static bool is_same_place(Node* a, Node* b) {
+    if (a->kind != b->kind) {
+        return false;
+    }
+    switch (a->kind) {
+        case ND_LVAR:
+        case ND_CAPVAR:
+            return a->offset == b->offset;
+        case ND_GVAR:
+            return a->len == b->len && !memcmp(a->name, b->name, a->len);
+        case ND_MEMBER:
+            return !a->func && !b->func && a->offset == b->offset
+                && is_same_place(a->left_child, b->left_child);
+        case ND_UNARY:
+            return a->op.unop == OP_DEREF && b->op.unop == OP_DEREF
+                && is_same_place(a->left_child, b->left_child);
+        default:
+            return false;
+    }
+}
+
+static bool is_str_add(Node* n) {
+    return n->kind == ND_MCALL && !n->fstr_parts && n->func && n->func->from_prelude
+        && n->func->klass && is_str_type(n->left_child->type)
+        && n->func->len == 7 && !memcmp(n->func->name, "__add__", 7);
+}
+
+// `s += t` と `s = s + t` を末尾への追記に替える。読んだ s が場所の値の
+// ままのとき（t の評価が s を書き換えないとき）だけできる
+static void use_str_append(Node* n) {
+    Node* add = n->right_child;
+    if (n->kind != ND_ASSIGN || !n->bind_real || !add || !is_str_add(add) || !is_raw_str_place(add->left_child)
+            || !(n->from_opassign || is_same_place(n->left_child, add->left_child))) {
+        return;
+    }
+    Node* args = add->left_child;
+    args->next = add->args;
+    Node* call = make_str_builtin_call(BUILTIN_STR_APPEND, "__rt_spell_str_append", args, add->type);
+    call->tok = add->tok;
+    n->right_child = call;
 }
 
 // *slot の値になる場所の読みを、e と衝突するなら切り離す
@@ -382,6 +426,12 @@ static void detach_operands(Function* fn, Node** first, Node** rest) {
 static void detach_node(Node* n, void* ctx) {
     Function* fn = ctx;
     switch (n->kind) {
+        case ND_ASSIGN:
+            if (n->right_child && is_str_type(n->right_child->type) && n->right_child->kind == ND_MCALL) {
+                detach_node(n->right_child, fn);
+                use_str_append(n);
+            }
+            return;
         case ND_MCALL:
             detach_operands(fn, &n->left_child, &n->args);
             return;

@@ -3065,6 +3065,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_COUNT: return "__rt_spell_str_count";
         case BUILTIN_STR_SLICE: return "__rt_spell_str_slice";
         case BUILTIN_STR_OWN: return "__rt_spell_str_own";
+        case BUILTIN_STR_APPEND: return "__rt_spell_str_append";
         case BUILTIN_STR_PIN: return "__rt_spell_str_pin";
         case BUILTIN_STR_WRITEBACK: return "__rt_spell_str_writeback";
     }
@@ -6008,6 +6009,9 @@ static void emit_runtime_helpers(uint64_t used) {
     if (used & (1ULL << BUILTIN_STR_OWN)) {
         asm_emit_rt_str_own();
     }
+    if (used & (1ULL << BUILTIN_STR_APPEND)) {
+        asm_emit_rt_str_append();
+    }
     if (used & (1ULL << BUILTIN_STR_PIN)) {
         asm_emit_rt_str_pin();
     }
@@ -6041,7 +6045,7 @@ static void emit_runtime_helpers(uint64_t used) {
     if (used & (1ULL << BUILTIN_STR_JOIN)) {
         asm_emit_rt_str_join();
     }
-    if (used & (1ULL << BUILTIN_STR_ADD)) {
+    if (used & (1ULL << BUILTIN_STR_ADD | 1ULL << BUILTIN_STR_APPEND)) {
         asm_emit_rt_str_add();
     }
     if (used & (1ULL << BUILTIN_STR_STARTS_WITH)) {
