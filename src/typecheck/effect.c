@@ -211,7 +211,7 @@ static bool effect_call(Effect* e, Function* fn, Node* n) {
         return changed;
     }
     // str の構築（リテラルを含む）の self._chars への書き込みは、新しい実体だけに及ぶ
-    if (!n->func || n->kind == ND_FUNCREF || n->kind == ND_LAMBDA || (n->klass && is_str_type(n->type))) {
+    if (!n->func || n->kind == ND_FUNCREF || n->kind == ND_LAMBDA || (n->kind == ND_FUNCALL && n->klass && is_str_type(n->type))) {
         return false;
     }
     Effect* callee = &fn_effect(n->func)->effect;
@@ -232,9 +232,8 @@ static bool effect_call(Effect* e, Function* fn, Node* n) {
 typedef struct {
     Function* fn;
     Effect* effect;
-    // 要約では変数の付け替えもすべて書き込みに数える。式の中を見るときは、
-    // 付け替えで外れる古い値の扱いは解放の注釈が決めるので、str の
-    // その場書きだけを数える
+    // 要約か、式の後続を見ているか。多重代入の束縛は全て終わってから古い値を
+    // 手放すので、式の後続を見るときは衝突に数えない
     bool summary;
     bool changed;
 } EffectScan;
@@ -242,10 +241,13 @@ typedef struct {
 static void effect_scan_node(Node* n, void* ctx) {
     EffectScan* es = ctx;
     if (n->kind == ND_ASSIGN || n->kind == ND_APPEND) {
-        if (es->summary || (n->right_child && n->right_child->builtin == BUILTIN_STR_OWN)) {
-            es->changed |= effect_write(es->effect, es->fn, n->left_child);
+        if (!es->summary && (n->multi_bind || n->multi_save || n->multi_free
+                || type_is_inline_scalar(n->left_child->type))) {
+            return;
         }
-        if (es->summary && n->extreme_store) {
+        // 付け替えは str の古い値を手放すので、その場書きと同じに数える
+        es->changed |= effect_write(es->effect, es->fn, n->left_child);
+        if (n->extreme_store) {
             es->changed |= effect_write(es->effect, es->fn, n->extreme_store);
         }
         return;
@@ -446,7 +448,7 @@ static void detach_node(Node* n, void* ctx) {
         case ND_BLOCK:
             for (Node* s = n->body; s; s = s->next) {
                 // 一時スロットへ読み出した値は、ブロックの残りで使われる
-                if (s->kind == ND_ASSIGN && s->next && !s->bind_real
+                if (s->kind == ND_ASSIGN && s->next && !s->bind_real && !s->no_bind_copy
                         && s->left_child->kind == ND_LVAR && !s->left_child->name
                         && may_hold_raw_str(s->right_child)) {
                     Effect e = { 0 };

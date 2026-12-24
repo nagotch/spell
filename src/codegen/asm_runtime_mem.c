@@ -191,6 +191,14 @@ static void emit_str_retain(void) {
     printf("mov rax, rdi\n");
     printf("test rax, rax\n");
     printf("je .L%d\n", absent);
+    if (spell_debug_mode) {
+        // 解放済みの str を共有し直した
+        int live = cg_new_label();
+        printf("cmp qword ptr [rax+%d], 0\n", STR_COUNT_OFFSET);
+        printf("jg .L%d\n", live);
+        printf("ud2\n");
+        printf(".L%d:\n", live);
+    }
     printf("inc qword ptr [rax+%d]\n", STR_COUNT_OFFSET);
     printf(".L%d:\n", absent);
 }
@@ -206,6 +214,7 @@ void emit_copy_vclass_call(Type* t) {
 
 void emit_free_vclass_call(Type* t) {
     if (is_str_type(t)) {
+        asm_emit_str_release();
         return;
     }
     emit_rt_indexed_call("__rt_spell_free_vclass", vclass_helper_id(layout_class(t)));
@@ -252,7 +261,9 @@ void emit_copy_array_typed_call(Type* t) {
 // depth）。ドロップの各地点は、解放する値の型を持っているため、
 // ここで振り分ける
 void emit_free_value_call(Type* t, int depth) {
-    if (t && t->kind == TY_TUPLE) {
+    if (t && is_str_type(t)) {
+        asm_emit_str_release();
+    } else if (t && t->kind == TY_TUPLE) {
         emit_free_tuple_call(t);
     } else if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
         emit_free_atuple_call(t);

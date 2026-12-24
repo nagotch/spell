@@ -215,6 +215,90 @@ static bool rhs_is_owned_fresh(Node* e) {
     }
 }
 
+// 呼び出しが実際に str を返すか。`d[k] = v` の `__setitem__` 呼び出しは
+// ノードの型が右辺の型でも戻り値が無いので、解放してはならない。
+// 関数値の呼び出しと str の構築子は node の型のまま扱う
+Type* checked_return_type(Function* fn);
+static bool call_yields_str(Node* e) {
+    if (!e->func || (e->kind == ND_FUNCALL && e->klass)) {
+        return true;
+    }
+    return is_str_type(checked_return_type(e->func));
+}
+
+// str の場所へ入れてよい値か。共有数を1つ持つ（または不滅の）値だけが該当する。
+// 借りた読みを受け取った変数は、解放すると他の持ち主の値を壊す
+static bool str_value_owned(Node* e) {
+    if (!e) {
+        return false;
+    }
+    switch (e->kind) {
+        case ND_VCOPY:
+            return true;
+        case ND_FUNCALL:
+        case ND_MCALL:
+        case ND_VCALL:
+            return call_yields_str(e);
+        case ND_MEMBER:
+            return e->func != NULL && call_yields_str(e);
+        case ND_CONDITIONAL:
+            return str_value_owned(e->then) && str_value_owned(e->els);
+        case ND_RANGESUM:
+            return e->val == 3 && str_value_owned(e->left_child);
+        case ND_BLOCK: {
+            if (e->str_result_block) {
+                return true;
+            }
+            Node* last = e->body;
+            while (last && last->next) {
+                last = last->next;
+            }
+            return str_value_owned(last);
+        }
+        case ND_INDEX:
+            // 1文字キャッシュは不滅
+            return e->left_child->kind == ND_GVAR && e->left_child->len == 11
+                && !memcmp(e->left_child->name, "__char_strs", 11);
+        default:
+            return false;
+    }
+}
+
+// 解放の対象になる、新しい str を作る式か。不滅の値（リテラル・s[i]・chr）は
+// 一時値として退避する必要がない
+static bool str_temp_owned(Node* e) {
+    switch (e->kind) {
+        case ND_FUNCALL:
+            if (e->lit_id > 0) {
+                return false;
+            }
+            return call_yields_str(e) && !(e->func && e->func->from_prelude && !e->func->klass
+                && e->func->len == 3 && !memcmp(e->func->name, "chr", 3));
+        case ND_MCALL:
+            return call_yields_str(e) && !(e->func && e->func->from_prelude && e->func->klass
+                && is_str_type(e->left_child->type)
+                && e->func->len == 11 && !memcmp(e->func->name, "__getitem__", 11));
+        case ND_INDEX:
+            return false;
+        default:
+            return str_value_owned(e);
+    }
+}
+
+// str を渡された場所の値を受け取って（または手放して）返す組み込みか
+static bool str_consumes_target(Node* e) {
+    return e && (e->builtin == BUILTIN_STR_OWN || e->builtin == BUILTIN_STR_APPEND
+        || e->builtin == BUILTIN_STR_WRITEBACK);
+}
+
+// str の名前付き変数への代入か
+static bool is_str_var_assign(Node* n) {
+    Node* t = n->left_child;
+    return n->kind == ND_ASSIGN && t && (t->kind == ND_LVAR || t->kind == ND_GVAR) && t->name
+        && (is_str_type(t->type) || (n->right_child && is_str_type(n->right_child->type)));
+}
+
+
 // fn の Drop 候補（最終型が配列の名前付きローカル・引数）かどうか
 static bool is_drop_cand(Function* fn, int offset) {
     for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
@@ -396,6 +480,14 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
                     }
                 }
             }
+            if (is_str_var_assign(e) && !e->multi_save && !e->multi_free
+                    && !str_value_owned(e->right_child)) {
+                if (t->kind == ND_LVAR) {
+                    iset_add(taint_slots_of(ts->fn), t->offset);
+                } else {
+                    nset_add(&tainted_globals, t->name, t->len);
+                }
+            }
             taint_scan_expr(e->right_child, ts, false);
             taint_scan_place(t, ts);
             return;
@@ -460,7 +552,7 @@ static bool global_droppable(char* name, int len) {
     probe.name = name;
     probe.len = len;
     Type* gt = find_global_type(&probe);
-    return gt && (gt->kind == TY_ARRAY || gt->kind == TY_TUPLE)
+    return gt && (gt->kind == TY_ARRAY || gt->kind == TY_TUPLE || is_str_type(gt))
         && !global_tuple_inline(&probe);
 }
 
@@ -618,12 +710,37 @@ static bool multi_refs_offset(Node* n, int off) {
 //    受け渡し、その古い値の解放を取り消す。受け渡しは、元の対象が
 //    解放可能な場合（無汚染で、借用ループのピンでない）だけにする
 // それ以外は従来どおり束縛コピーのままにする
+// str 変数への代入に、前の値を手放す印を付ける
+static void drop_old_str(Node* n, AnnotScan* as) {
+    Node* t = n->left_child;
+    if (!str_consumes_target(n->right_child)
+            && (t->kind == ND_GVAR ? global_droppable(t->name, t->len)
+                : iset_has(as->drop_slots, t->offset))) {
+        n->drop_old = true;
+        // codegen は対象の型で解放ヘルパを選ぶ。合成した代入は型が空のことがある
+        if (!is_str_type(t->type)) {
+            t->type = n->right_child->type;
+        }
+    }
+}
+
+static void annot_loop_leaves(Node* n, AnnotScan* as) {
+    for (; n; n = n->next) {
+        if (is_str_var_assign(n)) {
+            drop_old_str(n, as);
+        } else if (n->kind == ND_BLOCK) {
+            annot_loop_leaves(n->body, as);
+        }
+    }
+}
+
 static void annot_multiassign(Node* block, AnnotScan* as) {
     // ループ分解の葉は借用で、束縛コピーが無いため
     // ムーブ化の対象は無く、同名葉の重複束縛で先行する借用成分を
     // 解放してはいけない。退避スロットは隠し要素変数・添字
     // カウンタの読みを持つだけで生成値の所有も無い
     if (block->loop_unpack) {
+        annot_loop_leaves(block->body, as);
         return;
     }
     int n = block->array_len;
@@ -773,7 +890,8 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         Node* b = binds[k];
         Node* t = b->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
-                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)
+                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE
+                    && !is_str_type(t->type))
                 || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))
                 || (t->kind == ND_GVAR && global_tuple_inline(t))) {
             continue;
@@ -824,7 +942,7 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
                 }
             }
         }
-        if (tv->type && tv->type->kind == TY_CLASS) {
+        if (tv->type && tv->type->kind == TY_CLASS && !is_str_type(tv->type)) {
             if (referenced) {
                 continue;
             }
@@ -910,7 +1028,10 @@ static void annot_scan(Node* n, AnnotScan* as) {
             }
         }
     }
-    if (n->kind == ND_ASSIGN && n->bind_real && !n->multi_bind) {
+    if (is_str_var_assign(n) && !n->multi_bind && !n->multi_save && !n->multi_free) {
+        drop_old_str(n, as);
+    } else if (n->kind == ND_ASSIGN && n->bind_real && !n->multi_bind
+            && !str_consumes_target(n->right_child)) {
         Node* t = n->left_child;
         if (t->kind == ND_LVAR && t->name) {
             // 付け替えドロップ: 終了時ドロップ対象の変数は、付け替え
@@ -953,16 +1074,18 @@ static void annot_scan(Node* n, AnnotScan* as) {
                         // 要素へ呼び出し結果を格納する形（LazySegTree の
                         // apply_node 等）が反復ごとに旧値を漏らす
             Type* elem = t->type;
-            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE)
+            // str の要素は、読んでいるループや式が自分の共有を持つのでピンしない
+            bool str_elem = is_str_type(elem);
+            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE || str_elem)
                     && !(t->kind == ND_INDEX && tuple_inline_eligible(elem))
                     && !field_tuple_inline(member_field(t))) {
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
-                if (root->kind == ND_LVAR && root->name
+                if (!str_elem && root->kind == ND_LVAR && root->name
                         && root_drop_blocked(as, false, root->offset, NULL, 0)) {
                     n->drop_veto = true;
                     n->drop_old = false;
-                } else if (root->kind == ND_GVAR && root->name
+                } else if (!str_elem && root->kind == ND_GVAR && root->name
                         && root_drop_blocked(as, true, 0, root->name, root->len)) {
                     n->drop_veto = true;
                     n->drop_old = false;
@@ -973,6 +1096,10 @@ static void annot_scan(Node* n, AnnotScan* as) {
                                 || array_method_self_root_ok(as, root)))) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
+                } else if (!n->drop_veto && str_elem && root->kind != ND_LVAR
+                        && root->kind != ND_GVAR) {
+                    // `__at__` が返すアドレス経由の場所も、今の値を所有している
+                    n->drop_old = true;
                 } else if (!n->drop_veto && root->kind == ND_GVAR && root->name
                         && (has_member
                             ? place_root_global_ok(root->name, root->len)
@@ -1050,6 +1177,9 @@ bool temp_is_producer(Node* e) {
     // クラスインスタンスの生成も文の一時値として持ち上げ、
     // 文スコープのドロップで解放する（無条件。エスケープ位置では
     // hoist 側の escape 追跡が持ち上げ自体を止める）
+    if (is_str_type(e->type)) {
+        return str_temp_owned(e);
+    }
     if (e->type->kind == TY_CLASS) {
         return gen_is_generation_expr(e);
     }
@@ -1126,6 +1256,11 @@ static bool temp_is_effect(Node* e) {
 // 従う
 static bool temp_call_escapes(Node* call, int idx) {
     if (idx >= 0 && param_copies(call_param_type(call, idx))) {
+        return false;
+    }
+    // str は呼び先が持ち続けるなら自分で共有するので、呼び元の共有は残る
+    if (idx >= 0 ? is_str_type(call_param_type(call, idx))
+            : call->kind == ND_MCALL && is_str_type(call->left_child->type)) {
         return false;
     }
     return call_addr_escapes(call, idx);
@@ -1266,9 +1401,11 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             // ごとに複製されるため元の値は文末で死ぬが、クラス型の
             // fill は全スロットで共有される
             // ため、格納として扱い退避しない
+            // str の fill は各スロットが自分の共有を数える
             e->left_child = hoist_expr(e->left_child, th,
                 e->left_child->type
-                    && e->left_child->type->kind == TY_CLASS,
+                    && e->left_child->type->kind == TY_CLASS
+                    && !is_str_type(e->left_child->type),
                 always);
             e->right_child = hoist_expr(e->right_child, th, false, always);
             break;
@@ -1333,7 +1470,8 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             th->stash_in_place = true;
             e->cond = hoist_expr(e->cond, th, false, always);
             // 複合値の枝は、合流点へ所有を渡す。
-            bool carries_value = e->type->kind == TY_ARRAY || e->type->kind == TY_TUPLE;
+            bool carries_value = e->type->kind == TY_ARRAY || e->type->kind == TY_TUPLE
+                || is_str_type(e->type);
             e->then = hoist_expr(e->then, th, escape || carries_value, false);
             e->els = hoist_expr(e->els, th, escape || carries_value, false);
             th->stash_in_place = saved;
@@ -1351,6 +1489,19 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         case ND_FUNCALL:
         case ND_MCALL:
         case ND_VCALL: {
+            if (e->kind == ND_MCALL && e->fstr_parts) {
+                // 融合した f-string は整数の式だけを評価し、合成した
+                // __str__ と __add__ は呼ばない
+                Node* chain = e;
+                for (int i = e->fstr_parts - 1; i >= 0; i--) {
+                    Node* part = i > 0 ? chain->args : chain;
+                    if (part->lit_id <= 0) {
+                        part->left_child = hoist_expr(part->left_child, th, false, always);
+                    }
+                    chain = chain->left_child;
+                }
+                break;
+            }
             if (e->kind == ND_MCALL) {
                 // 充填生成は要素式を直接評価する。リテラルの中は走査し、
                 // 配列自身の確保・解放を一時変数へ持ち上げない。
@@ -1409,7 +1560,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         case ND_BLOCK:
             // 内包表記の書き換えブロックは、それ自体も一時値になる
             hoist_value_block(e, th);
-            if (e->comp_block) {
+            if (e->comp_block || e->str_result_block) {
                 break;
             }
             return e;
@@ -1529,6 +1680,12 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
     }
     switch (s->kind) {
         case ND_BLOCK: {
+            if (s->str_result_block) {
+                // 値を捨てる文でも結果の str は退避して解放する
+                hoist_reset_stmt(th);
+                Node* r = hoist_expr(s, th, false, true);
+                return hoist_wrap(th, r);
+            }
             if (s->multi_assign) {
                 // 複数代入のブロックは形を保つ。値の退避代入の
                 // 右辺にある一時値だけを、ブロック全体の前に
@@ -2607,7 +2764,8 @@ void drop_analysis(Function* prog) {
                     && (fn->implicit_ro_params & (1ULL << i))) {
                 continue;
             }
-            if (iset_has(taints, dv->offset) || is_borrow_local(fn, dv->offset)) {
+            if (iset_has(taints, dv->offset)
+                    || (is_borrow_local(fn, dv->offset) && !is_str_type(dv->type))) {
                 continue;
             }
             iset_add(&as.drop_slots, dv->offset);

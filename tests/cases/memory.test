@@ -514,3 +514,46 @@ print(s.len, t.len)
 3 4 5 4
 2 3
 
+=== drop-str-places
+# Dict の要素への d[k] += s と d[k][i] = v、フィールドと配列要素の上書き、
+# pop、文字列の反復でも前の str を解放する
+--- run
+class Box:
+    name: str
+    xs: [str]
+    def __init__(self, name: str):
+        self.name = name
+        self.xs = [name, name]
+def mk(base: str, i: int) -> str:
+    return base + f"{i}"
+def main():
+    base = "x" * 1000
+    d = Dict<str, [str]>()
+    d["k"] = [base, base]
+    m = Dict<str, str>()
+    b = Box(base)
+    a = [base]
+    t = 0
+    for i in 0..3000:
+        m["k"] = mk(base, i)
+        m["k"] += "a"
+        d["k"][0] = mk(base, i)
+        d["k"][1] += "w"
+        d["k"][1] = mk(base, i)
+        d["k"].append(mk(base, i))
+        d["k"].pop()
+        b.name = mk(base, i)
+        b.name += "z"
+        b.xs[0] = b.name
+        a.append(mk(base, i))
+        last = a.pop()
+        for part in (last + "," + last).split(","):
+            for c in part:
+                t += 1
+                break
+        t += f"{last}!".len + last.upper.len
+    print(t, m["k"].len, d["k"][0].len, b.xs[0].len, a.len)
+--- ulimit-v 40000
+--- out
+6030780 1005 1004 1005 1
+

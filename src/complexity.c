@@ -530,6 +530,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         case BUILTIN_STR_APPEND: return CONCAT;
         case BUILTIN_EXIT:
         case BUILTIN_STR_PIN:
+        case BUILTIN_STR_ARRAY_SHRINK:
         case BUILTIN_ARRAY_SHRINK: return UNIT;
         default: break;
     }

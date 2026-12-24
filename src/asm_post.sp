@@ -4,8 +4,8 @@ REGISTERS = ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "r8", "r9", "r10",
 # Ordered by frequency in asm output, since "in" searches from the left.
 WORD_CHARS = "rpaxosmdvle1bc_iut8h.2n04L635j97$gfyqzwDkFRIGNUABCEHJKMOPQSTVWXYZ"
 
-# The runtime never frees a str object, so memory grows with every slice,
-# concatenation and f-string. Test characters in place and slice only when needed.
+# Every slice, concatenation and f-string allocates a new str.
+# Test characters in place and slice only when needed.
 # Measured: in hot loops .enum, "c in text" and str ordering cost several times
 # more than an index loop and ==.
 def is_digit(c: str) -> bool:

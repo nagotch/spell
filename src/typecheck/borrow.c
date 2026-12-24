@@ -42,7 +42,7 @@ bool expr_is_fresh(Node* expr) {
         case ND_BLOCK:
             // 内包表記の書き換えブロックは新しい配列を生む
             // （通常のブロックは値を持たない）
-            return expr->comp_block;
+            return expr->comp_block || expr->str_result_block;
         case ND_INDEX:
             // 1文字キャッシュの str は不滅なので、共有数を増やさずに持てる
             return expr->left_child->kind == ND_GVAR && expr->left_child->len == 11

@@ -442,6 +442,7 @@ typedef enum {
     BUILTIN_STR_WRITEBACK,
     BUILTIN_STR_PIN,
     BUILTIN_STR_APPEND,
+    BUILTIN_STR_ARRAY_SHRINK,
 } SpellBuiltin;
 
 typedef enum {
@@ -971,6 +972,9 @@ struct Node {
     // このブロックを配列リテラルと同じ「フレッシュな生成子」と
     // して扱い、束縛コピーで包まない（所有は受け手へ移る）
     bool comp_block;
+    // 値が str で、結果スロットの持つ共有数ごと受け手へ渡る書き換え
+    // ブロック（`d[k] += s`・`d[k].pop()` など）
+    bool str_result_block;
     bool result_unused; // 文として置かれ、値が捨てられる呼び出し
     // Range analysis metadata survives comprehension reduction fusion.
     bool proof_comp_expr;

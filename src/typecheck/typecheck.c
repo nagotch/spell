@@ -2943,6 +2943,7 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
+    block->str_result_block = is_str_type(val_type);
     block->body = assign_d;
     block->proj_key = key;
     Node* saved_next = node->next;
@@ -3283,11 +3284,12 @@ static void dict_make_place(Node* n) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
+    block->str_result_block = is_str_type(val_type);
     assign_d->next = assign_k;
     assign_k->next = assign_e;
     assign_e->next = place;
     block->body = assign_d;
-    if (key_type->kind == TY_ARRAY) {
+    if (key_type->kind == TY_ARRAY || is_str_type(key_type)) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = k_off;
         dv->type = key_type;
@@ -3455,7 +3457,7 @@ static bool dict_read_fuse_into(Node* node, Node* getitem, Type* val_type,
     assign_k->next = assign_e;
     assign_e->next = consumer;
     block->body = assign_d;
-    if (key_type && key_type->kind == TY_ARRAY) {
+    if (key_type && (key_type->kind == TY_ARRAY || is_str_type(key_type))) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = k_off;
         dv->type = key_type;
@@ -3567,6 +3569,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
             Node* block = create_node(ND_BLOCK);
             block->tok = tok;
             block->type = val_type;
+            block->str_result_block = is_str_type(val_type);
             block->body = base_assign;
             Node* saved_next = node->next;
             *node = *block;
@@ -3607,6 +3610,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
+    block->str_result_block = is_str_type(val_type);
     block->body = base_assign;
     Node* saved_next = node->next;
     *node = *block;
@@ -7724,6 +7728,10 @@ static Type* check_funcall(Node* node, Type* expected) {
             }
             for (int i = 0; i < nargs && i < builtin->nparams; i++) {
                 if (builtin->id == BUILTIN_ARRAY_SHRINK) {
+                    // str の配列は、外れる要素の共有も手放す
+                    if (arg_types[i]->kind == TY_ARRAY && is_str_type(arg_types[i]->elem)) {
+                        node->builtin = BUILTIN_STR_ARRAY_SHRINK;
+                    }
                     if (arg_types[i]->kind != TY_UNKNOWN && arg_types[i]->kind != TY_ARRAY) {
                         error_node(node, "関数`%.*s`の引数には配列が必要ですが、`%s`が指定されています", node->len, node->name, type_text(arg_types[i]));
                     }
@@ -9207,6 +9215,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
         Node* block = create_node(ND_BLOCK);
         block->tok = tok;
         block->type = ret;
+        block->str_result_block = is_str_type(ret);
         Node* result = tc_slot_node(r_off, ret, tok);
         assign_d->next = assign_k;
         assign_k->next = assign_e;
@@ -9214,7 +9223,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
         assign_a->next = assign_r;
         assign_r->next = result;
         block->body = assign_d;
-        if (key_type && key_type->kind == TY_ARRAY) {
+        if (key_type && (key_type->kind == TY_ARRAY || is_str_type(key_type))) {
             DropVar* dv = calloc(1, sizeof(DropVar));
             dv->offset = k_off;
             dv->type = key_type;
@@ -9245,6 +9254,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = ret;
+    block->str_result_block = is_str_type(ret);
     Node* result = tc_slot_node(r_off, ret, tok);
     assign_d->next = assign_k;
     assign_k->next = assign_v;
@@ -9253,14 +9263,14 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     wb->next = result;
     block->body = assign_d;
     DropVar* drops = NULL;
-    if (key_type && key_type->kind == TY_ARRAY) {
+    if (key_type && (key_type->kind == TY_ARRAY || is_str_type(key_type))) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = k_off;
         dv->type = key_type;
         dv->next = drops;
         drops = dv;
     }
-    if (obj->kind == TY_ARRAY) {
+    if (obj->kind == TY_ARRAY || is_str_type(obj)) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = v_off;
         dv->type = obj;
@@ -9357,6 +9367,7 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = ret;
+    block->str_result_block = is_str_type(ret);
     Node* result = tc_slot_node(r_off, ret, tok);
     assign_d->next = assign_k;
     assign_k->next = assign_v;
@@ -9365,14 +9376,14 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     wb->next = result;
     block->body = assign_d;
     DropVar* drops = NULL;
-    if (key_type && key_type->kind == TY_ARRAY) {
+    if (key_type && (key_type->kind == TY_ARRAY || is_str_type(key_type))) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = k_off;
         dv->type = key_type;
         dv->next = drops;
         drops = dv;
     }
-    if (obj->kind == TY_ARRAY) {
+    if (obj->kind == TY_ARRAY || is_str_type(obj)) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = v_off;
         dv->type = obj;
@@ -11148,7 +11159,7 @@ static void build_multi_saves(Node* node, Node** binds, int nbinds, int save_bas
         }
         Node* t = a->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
-                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE)
+                || !t->type || (t->type->kind != TY_ARRAY && t->type->kind != TY_TUPLE && !is_str_type(t->type))
                 || (t->kind == ND_LVAR && tuple_inline_eligible(t->type))) {
             continue;
         }
@@ -11774,6 +11785,8 @@ static Type* check_fstr(Node* node) {
         } else if (part->lit_id <= 0) {
             can_fuse = false;
         }
+        // 合成した変換と連結にも型を付ける。無いと文の一時値として解放されない
+        conv->type = str_ty;
         if (!acc) {
             acc = conv;
         } else {
@@ -11789,6 +11802,7 @@ static Type* check_fstr(Node* node) {
             bin->left_child = acc;
             bin->right_child = conv;
             rewrite_to_mcall(bin, str_ty, str_ty, "__add__", 7, add_method);
+            bin->type = str_ty;
             acc = bin;
         }
         part = next;
@@ -12873,7 +12887,7 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
             continue;
         }
         Type* t = local_types[slot];
-        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE) || tuple_inline_eligible(t)) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)) || tuple_inline_eligible(t)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -12903,7 +12917,7 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* pt = fn->param_types[i];
-        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE) || tuple_inline_eligible(pt)) {
+        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !is_str_type(pt)) || tuple_inline_eligible(pt)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -12926,7 +12940,7 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* t = local_types[slot];
-        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE) || tuple_inline_eligible(t)) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)) || tuple_inline_eligible(t)) {
             continue;
         }
         bool dup = false;

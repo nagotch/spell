@@ -1,9 +1,54 @@
 #include "codegen_internal.h"
 
 static bool rt_used_str_alloc;
+static bool rt_used_str_release;
 
 void asm_rt_str_reset(void) {
     rt_used_str_alloc = false;
+    rt_used_str_release = false;
+}
+
+// rdi の str の共有を1つ手放す呼び出し。rdi が 0 なら何もしない
+void asm_emit_str_release(void) {
+    rt_used_str_release = true;
+    cg_emit_rt_call("__rt_spell_str_release");
+}
+
+// 共有数が 0 になった実体は __spell_str_free につなぎ、次の確保で使い回す。
+// debug では使い回さず、`_chars` を 0 にして以後の読み書きを止める
+static void emit_rt_str_release(void) {
+    int done = cg_new_label();
+    int dead = cg_new_label();
+    int no_chars = cg_new_label();
+    printf("__rt_spell_str_release:\n");
+    printf("test rdi, rdi\n");
+    printf("jz .L%d\n", done);
+    printf("dec qword ptr [rdi+%d]\n", STR_COUNT_OFFSET);
+    printf("jz .L%d\n", dead);
+    if (spell_debug_mode) {
+        // 解放済みをもう一度手放した
+        printf("jns .L%d\n", done);
+        printf("ud2\n");
+    }
+    printf(".L%d:\n", done);
+    printf("ret\n");
+    printf(".L%d:\n", dead);
+    printf("push rdi\n");
+    printf("mov rdi, [rdi]\n");
+    printf("test rdi, rdi\n");
+    printf("jz .L%d\n", no_chars);
+    printf("sub rdi, %d\n", layout_array_header_bytes());
+    printf("call free\n");
+    printf(".L%d:\n", no_chars);
+    printf("pop rax\n");
+    if (spell_debug_mode) {
+        printf("mov qword ptr [rax], 0\n");
+    } else {
+        printf("mov rcx, [rip + __spell_str_free]\n");
+        printf("mov [rax], rcx\n");
+        printf("mov [rip + __spell_str_free], rax\n");
+    }
+    printf("ret\n");
 }
 
 // 共有数 1 の str 実体を rax に返す呼び出し。`_chars` は呼び出し側が入れる
@@ -14,15 +59,51 @@ void asm_emit_str_alloc(void) {
 }
 
 void asm_emit_rt_str_alloc(void) {
+    if (rt_used_str_release) {
+        emit_rt_str_release();
+    }
+    if (rt_used_str_alloc || rt_used_str_release) {
+        printf(".bss\n");
+        printf("__spell_str_free:\n");
+        printf(".zero %d\n", layout_word_bytes());
+        printf(".text\n");
+    }
     if (!rt_used_str_alloc) {
         return;
     }
+    int fresh = cg_new_label();
     printf("__rt_spell_str_alloc:\n");
+    printf("mov rax, [rip + __spell_str_free]\n");
+    printf("test rax, rax\n");
+    printf("jz .L%d\n", fresh);
+    printf("mov rcx, [rax]\n");
+    printf("mov [rip + __spell_str_free], rcx\n");
+    // 構築の `self._chars = ...` が前の値として解放しないよう、連結は消す
+    printf("mov qword ptr [rax], 0\n");
+    printf("mov qword ptr [rax+%d], 1\n", STR_COUNT_OFFSET);
+    printf("ret\n");
+    printf(".L%d:\n", fresh);
     printf("sub rsp, 8\n");
     printf("mov edi, %d\n", layout_class_instance_bytes(find_class("str", 3)));
     printf("call __rt_spell_arena_alloc\n");
     printf("mov qword ptr [rax+%d], 1\n", STR_COUNT_OFFSET);
     printf("add rsp, 8\n");
+    printf("ret\n");
+}
+
+// rdi = [str]。末尾の要素を外して手放す。空なら何もしない
+void asm_emit_rt_str_array_shrink(void) {
+    int done = cg_new_label();
+    rt_used_str_release = true;
+    printf("%s:\n", builtin_rt_name(BUILTIN_STR_ARRAY_SHRINK));
+    printf("mov rax, [rdi-%d]\n", layout_word_bytes());
+    printf("test rax, rax\n");
+    printf("jz .L%d\n", done);
+    printf("dec rax\n");
+    printf("mov [rdi-%d], rax\n", layout_word_bytes());
+    printf("mov rdi, [rdi+rax*%d]\n", layout_word_bytes());
+    printf("jmp __rt_spell_str_release\n");
+    printf(".L%d:\n", done);
     printf("ret\n");
 }
 

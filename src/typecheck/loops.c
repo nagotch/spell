@@ -1958,7 +1958,9 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         elem_read->idx_trusted = true;
         elem_read->tok = node->tok;
         elem_read->type = elem;
-        set_var->right_child = is_str_type(elem) ? bind_copy(elem_read, elem) : elem_read;
+        // 分解の元になる隠し変数は名前がなく、借りるだけ（葉が自分の共有を持つ）
+        set_var->right_child = is_str_type(elem) && var->name ? bind_copy(elem_read, elem) : elem_read;
+        set_var->no_bind_copy = !var->name;
         set_var->type = elem;
         set_var->tok = node->tok;
         Node* incr = create_node(ND_ASSIGN);
@@ -2081,6 +2083,8 @@ static Type* check_for_rest(Node* node, Type* iterable) {
         if (ensure_fn && cache_type && cache_type->kind == TY_ARRAY
                 && chars_field) {
             int str_off = node->offset;
+            // ループが持つ共有は、ブロックを抜けるときに手放す
+            drop_snapshot_slot(node, str_off, iterable);
             int chars_off = tc_temp_slot();
             int len_off = tc_temp_slot();
             // 書き戻し文が check_node（本体）を通るときにスロットの
@@ -2475,7 +2479,7 @@ static Type* check_zip_for(Node* node) {
         Node* captured = snapshot || str ? bind_copy(lane.init, iterable) : lane.init;
         setup_tail->next = make_capture_assign(source_off, captured);
         setup_tail = setup_tail->next;
-        if (snapshot) {
+        if (snapshot || str) {
             drop_snapshot_slot(node, source_off, iterable);
         }
         int array_off = source_off;
@@ -2537,7 +2541,7 @@ static Type* check_zip_for(Node* node) {
             if (str) {
                 read = iteration_index(dup_place(&cache, NULL, NULL), read, elem, tok);
             }
-            if (is_str_type(elem)) {
+            if (is_str_type(elem) && var->name) {
                 read = bind_copy(read, elem);
             }
             bind_tail->next = rl_assign_node(var, read, tok);
@@ -3074,7 +3078,8 @@ Type* check_comprehension(Node* node, Type* expected) {
                 }
             }
             Type* t = local_types[layout_frame_slot_index(off)];
-            if (dup || !t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE) || tuple_inline_eligible(t)) {
+            if (dup || !t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t))
+                    || tuple_inline_eligible(t)) {
                 continue;
             }
             DropVar* dv = calloc(1, sizeof(DropVar));

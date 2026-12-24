@@ -43,6 +43,8 @@ void asm_emit_io_runtime_helpers(uint64_t used, bool tuple_alloc_count);
 // asm_runtime_str.c
 void asm_rt_str_reset(void);
 void asm_emit_str_alloc(void);
+void asm_emit_str_release(void);
+void asm_emit_rt_str_array_shrink(void);
 void asm_emit_rt_str_alloc(void);
 void asm_emit_rt_str_own(void);
 void asm_emit_rt_str_append(void);

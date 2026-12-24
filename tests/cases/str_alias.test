@@ -474,3 +474,66 @@ def main() {
 1000000 2000000 1000000
 b b
 
+=== release-through-places
+# 解放しても、先に取り出した値と同じ場所から読んだ別名は変わらない
+--- run
+def mk(i: int) -> str { return "m" + f"{i}" }
+class Box {
+    name: str
+    xs: [str]
+    def __init__(self, name: str) { self.name = name; self.xs = [name, name] }
+}
+def main() {
+    d = Dict<str, [str]>()
+    b = Dict<str, Box>()
+    g = Dict<str, [[str]]>()
+    keep = [""; 0]
+    for i in 0..30 {
+        k = mk(i % 3)
+        if k not in d { d[k] = [mk(100), mk(101)]; b[k] = Box(mk(200)); g[k] = [[mk(300)]] }
+        x = d[k][0]; keep.append(x)
+        d[k][0] = mk(i); d[k][1] = d[k][0]; d[k][0] += "w"; d[k][0] = d[k][0]
+        keep.append(d[k][1])
+        d[k][0], d[k][1] = d[k][1], d[k][0]
+        y = b[k].name; b[k].name = mk(i); b[k].name += "q"; b[k].xs[0] = b[k].name; b[k].xs[1] += y
+        keep.append(y)
+        g[k][0][0] += "g"; z = g[k][0][0]; g[k][0][0] = mk(i); g[k][0].append(z)
+        d[k].append(mk(i)); w = d[k].pop(); d[k].append(w + w); d[k].pop()
+        if i % 7 == 0 { keep.append(d[k].pop()); d[k].append(k) }
+        print(x, y, z, w, d[k], b[k].name, b[k].xs, g[k][0].len)
+    }
+    print(keep)
+}
+--- out
+m100 m200 m300g m0 m0 m0 m0q m0q m200m200 2
+m100 m200 m300g m1 m1 m1w m1q m1q m200m200 2
+m100 m200 m300g m2 m2 m2w m2q m2q m200m200 2
+m0 m0q m0g m3 m3 m3w m3q m3q m200m200m0q 3
+m1 m1q m1g m4 m4 m4w m4q m4q m200m200m1q 3
+m2 m2q m2g m5 m5 m5w m5q m5q m200m200m2q 3
+m3 m3q m3g m6 m6 m6w m6q m6q m200m200m0qm3q 4
+m4 m4q m4g m7 m7 m1 m7q m7q m200m200m1qm4q 4
+m5 m5q m5g m8 m8 m8w m8q m8q m200m200m2qm5q 4
+m6 m6q m6g m9 m9 m9w m9q m9q m200m200m0qm3qm6q 5
+m7 m7q m7g m10 m10 m10w m10q m10q m200m200m1qm4qm7q 5
+m8 m8q m8g m11 m11 m11w m11q m11q m200m200m2qm5qm8q 5
+m9 m9q m9g m12 m12 m12w m12q m12q m200m200m0qm3qm6qm9q 6
+m10 m10q m10g m13 m13 m13w m13q m13q m200m200m1qm4qm7qm10q 6
+m11 m11q m11g m14 m14 m2 m14q m14q m200m200m2qm5qm8qm11q 6
+m12 m12q m12g m15 m15 m15w m15q m15q m200m200m0qm3qm6qm9qm12q 7
+m13 m13q m13g m16 m16 m16w m16q m16q m200m200m1qm4qm7qm10qm13q 7
+m14 m14q m14g m17 m17 m17w m17q m17q m200m200m2qm5qm8qm11qm14q 7
+m15 m15q m15g m18 m18 m18w m18q m18q m200m200m0qm3qm6qm9qm12qm15q 8
+m16 m16q m16g m19 m19 m19w m19q m19q m200m200m1qm4qm7qm10qm13qm16q 8
+m17 m17q m17g m20 m20 m20w m20q m20q m200m200m2qm5qm8qm11qm14qm17q 8
+m18 m18q m18g m21 m21 m0 m21q m21q m200m200m0qm3qm6qm9qm12qm15qm18q 9
+m19 m19q m19g m22 m22 m22w m22q m22q m200m200m1qm4qm7qm10qm13qm16qm19q 9
+m20 m20q m20g m23 m23 m23w m23q m23q m200m200m2qm5qm8qm11qm14qm17qm20q 9
+m21 m21q m21g m24 m24 m24w m24q m24q m200m200m0qm3qm6qm9qm12qm15qm18qm21q 10
+m22 m22q m22g m25 m25 m25w m25q m25q m200m200m1qm4qm7qm10qm13qm16qm19qm22q 10
+m23 m23q m23g m26 m26 m26w m26q m26q m200m200m2qm5qm8qm11qm14qm17qm20qm23q 10
+m24 m24q m24g m27 m27 m27w m27q m27q m200m200m0qm3qm6qm9qm12qm15qm18qm21qm24q 11
+m25 m25q m25g m28 m28 m1 m28q m28q m200m200m1qm4qm7qm10qm13qm16qm19qm22qm25q 11
+m26 m26q m26g m29 m29 m29w m29q m29q m200m200m2qm5qm8qm11qm14qm17qm20qm23qm26q 11
+m100 m0 m200 m0w m100 m1 m200 m100 m2 m200 m0 m3 m0q m1 m4 m1q m2 m5 m2q m3 m6 m3q m4 m7 m4q m7w m5 m8 m5q m6 m9 m6q m7 m10 m7q m8 m11 m8q m9 m12 m9q m10 m13 m10q m11 m14 m11q m14w m12 m15 m12q m13 m16 m13q m14 m17 m14q m15 m18 m15q m16 m19 m16q m17 m20 m17q m18 m21 m18q m21w m19 m22 m19q m20 m23 m20q m21 m24 m21q m22 m25 m22q m23 m26 m23q m24 m27 m24q m25 m28 m25q m28w m26 m29 m26q
+

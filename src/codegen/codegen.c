@@ -3066,6 +3066,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_SLICE: return "__rt_spell_str_slice";
         case BUILTIN_STR_OWN: return "__rt_spell_str_own";
         case BUILTIN_STR_APPEND: return "__rt_spell_str_append";
+        case BUILTIN_STR_ARRAY_SHRINK: return "__rt_spell_str_array_shrink";
         case BUILTIN_STR_PIN: return "__rt_spell_str_pin";
         case BUILTIN_STR_WRITEBACK: return "__rt_spell_str_writeback";
     }
@@ -3819,7 +3820,7 @@ static void emit_drop_instance(DropVar* dv, bool clear) {
 // 呼び出し側が戻り値の退避（push / pop）を担当する
 static void emit_exit_drops(Function* fn) {
     for (DropVar* dv = fn->drop_vars; dv; dv = dv->next) {
-        if (dv->type && dv->type->kind == TY_CLASS) {
+        if (dv->type && dv->type->kind == TY_CLASS && !is_str_type(dv->type)) {
             emit_drop_instance(dv, false);
         } else {
             emit_mov_reg_from_var("rdi", dv->offset);
@@ -3855,7 +3856,7 @@ static void cg_scope_push(DropVar* drops) {
 // 1変数の解放: スロットの値を解放し、スロットを 0 にする
 // （終了時ドロップが後から同じスロットを見ても二重解放しない）
 static void emit_drop_var(DropVar* dv) {
-    if (dv->type && dv->type->kind == TY_CLASS) {
+    if (dv->type && dv->type->kind == TY_CLASS && !is_str_type(dv->type)) {
         emit_drop_instance(dv, true);
         return;
     }
@@ -6108,6 +6109,9 @@ static void emit_runtime_helpers(uint64_t used) {
     if (used & (1ULL << BUILTIN_INT_ARRAY_SUM)) {
         asm_emit_rt_int_array_sum();
     }
+    if (used & (1ULL << BUILTIN_STR_ARRAY_SHRINK)) {
+        asm_emit_rt_str_array_shrink();
+    }
     if (used & (1ULL << BUILTIN_ARRAY_SHRINK)) {
         asm_emit_rt_array_shrink();
     }
@@ -7119,8 +7123,9 @@ void codegen(Function* prog) {
     if (cg_fstr_zero_lit) {
         asm_emit_rt_fstr(cg_fstr_zero_lit);
     }
-    asm_emit_rt_str_alloc();
     asm_emit_copy_free_runtime_helpers();
+    // 解放ヘルパが str を手放すので、その後に置く
+    asm_emit_rt_str_alloc();
     asm_emit_rangesum_runtime_helpers(cg_used_rangesum, cg_used_rangesum_disable);
     asm_emit_error_runtime_helpers(cg_used_inf_error, cg_used_index_error,
         cg_used_unpack_error, cg_used_shift_error, cg_used_align_error);
