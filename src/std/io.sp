@@ -25,6 +25,7 @@ def __ensure_stdin() {
 # 数回走って getchar 実装より遅くなるため）。pos は「c が覗いている
 # 文字の位置」で、最後に終端の1文字分を進めて __stdin_pos へ戻す
 #[cfg(not(debug))]
+#[doc("標準入力から整数を n 個読み、配列で返す。")]
 def read_ints(n: int) -> [int] {
     rw __stdin_pos
     a = [0; n];
@@ -63,12 +64,14 @@ def read_ints(n: int) -> [int] {
     return a;
 }
 
+#[doc("標準入力から整数を h 行 w 列の二次元配列として読む。")]
 def read_ints2(h: int, w: int) -> [[int]] {
     a = [[0]; h];
     for i in h { a[i] = read_ints(w); }
     return a;
 }
 
+#[doc("標準入力から整数を n 個読み、それぞれ 1 を引いた配列を返す。")]
 def read_ints_dec(n: int) -> [int] {
     a = read_ints(n);
     for i in n { a[i] -= 1; }
@@ -76,6 +79,7 @@ def read_ints_dec(n: int) -> [int] {
 }
 
 #[cfg(not(debug))]
+#[doc("標準入力から空白区切りのトークンを1個読む。")]
 def read_token() -> str {
     rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
@@ -99,6 +103,7 @@ def read_token() -> str {
     return str(__stdin_buf[start:end]);
 }
 
+#[doc("標準入力から空白区切りのトークンを n 個読む。")]
 def read_tokens(n: int) -> [str] {
     if n == 0 { return []; }
     a = [""; n];
@@ -107,6 +112,7 @@ def read_tokens(n: int) -> [str] {
 }
 
 #[cfg(not(debug))]
+#[doc("標準入力の現在位置から次の改行までを読む。末尾の改行は返さない。")]
 def read_line() -> str {
     rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
@@ -154,12 +160,14 @@ def __read_array2<T>(h: int, w: int) -> [[T]] {
     return a;
 }
 
+#[doc("真なら Yes、偽なら No を改行付きで出力する。")]
 def print_yn(b: bool) {
     if b { print("Yes"); } else { print("No"); }
 }
 
 
 #[cfg(not(debug))]
+#[doc("標準入力から空白を読み飛ばして整数を1個読む。")]
 def read_int() -> int {
     rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
@@ -198,6 +206,7 @@ def read_int() -> int {
 }
 
 #[cfg(not(debug))]
+#[doc("標準入力の現在位置から EOF までの残りをすべて読む。")]
 def read_str() -> str {
     rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
@@ -206,12 +215,14 @@ def read_str() -> str {
     return str(__stdin_buf[start:__stdin_len]);
 }
 
+#[doc("整数を10進表記で標準出力に書く。改行は付けない。")]
 def print_int(n: int) {
     s = n.__str__();
     print_str(s);
 }
 
 # アセンブリでは標準 putchar の場合に限り一括出力に置き換える。
+#[doc("文字列を標準出力に書く。改行は付けない。")]
 def print_str(s: str) {
     for c in s._chars {
         putchar(c);
@@ -370,6 +381,7 @@ def __debug_str(s: str) -> str {
 # 整数の数学的な切り上げ除算。床商と剰余を使い、加算前のオーバーフローを避ける。
 
 #[cfg(debug)]
+#[doc("標準入力から空白を読み飛ばして整数を1個読む。")]
 def read_int() -> int {
     c = __spell_stdin_char();
     while c == 32 || c == 10 || c == 13 || c == 9 {
@@ -387,6 +399,7 @@ def read_int() -> int {
 }
 
 #[cfg(debug)]
+#[doc("標準入力から整数を n 個読み、配列で返す。")]
 def read_ints(n: int) -> [int] {
     a = [0; n];
     for i in n { a[i] = read_int(); }
@@ -394,6 +407,7 @@ def read_ints(n: int) -> [int] {
 }
 
 #[cfg(debug)]
+#[doc("標準入力から空白区切りのトークンを1個読む。")]
 def read_token() -> str {
     c = __spell_stdin_char();
     while c == 32 || c == 10 || c == 13 || c == 9 {
@@ -408,6 +422,7 @@ def read_token() -> str {
 }
 
 #[cfg(debug)]
+#[doc("標準入力の現在位置から次の改行までを読む。末尾の改行は返さない。")]
 def read_line() -> str {
     a: [char] = [];
     c = __spell_stdin_char();
@@ -420,6 +435,7 @@ def read_line() -> str {
 
 # 残り全体を返す read_str の終端は EOF。
 #[cfg(debug)]
+#[doc("標準入力の現在位置から EOF までの残りをすべて読む。")]
 def read_str() -> str {
     a: [char] = [];
     c = __spell_stdin_char();

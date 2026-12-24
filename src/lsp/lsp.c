@@ -835,7 +835,7 @@ int main(void) {
                     && line->type == J_NUM && column->type == J_NUM
                     && line->num >= 0 && column->num >= 0
                     && line->num <= strlen(doc->text) && column->num <= strlen(doc->text);
-                char* hover = valid_position ? lsp_complexity_hover(doc->text,
+                char* hover = valid_position ? lsp_hover(doc->text,
                     (long)line->num, (long)column->num, client_prefers_utf8,
                     uri_is_prelude(doc->uri)) : NULL;
                 if (hover) {

@@ -11,7 +11,6 @@ Node* create_number_node(long num);
 
 // types.c
 bool type_equals(Type* a, Type* b);
-char* type_text(Type* type);
 void record_global_type(Node* node, Type* type);
 Type* subst_type(Type* t, Class* tmpl, Type* targs[]);
 bool type_has_unknown(Type* t);

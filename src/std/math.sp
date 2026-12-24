@@ -155,10 +155,12 @@ def __gcd_int(a: int, b: int) -> int {
     return a;
 }
 
+#[doc("a と b の最大公約数を返す。")]
 def gcd(a: int, b: int) -> int {
     return __gcd_int(a, b);
 }
 
+#[doc("a と b の最小公倍数を返す。")]
 def lcm(a: int, b: int) -> int {
     if a == 0 || b == 0 { return 0; }
     m = (a / __gcd_int(a, b)) * b;
@@ -392,6 +394,7 @@ def zero_frac() -> frac { return frac(0); }
 # 配列型のゼロ値（新しい空配列）。要素型は呼び出し側の文脈で決まるため、
 # 戻り値の注釈は付けず、空リテラルから推論される「要素型不明」のままにする
 
+#[doc("a を b で割った商を正の無限大方向に丸める。b は 0 以外。")]
 def ceil_div(a: int, b: int) -> int {
     q = a / b;
     if q *% b != a { return q + 1; }

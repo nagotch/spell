@@ -1,0 +1,88 @@
+=== def-method-and-memo
+--- run
+#[inline]
+#[doc("Add one.\nA second line.")]
+def add_one(x: int) -> int:
+    return x + 1
+
+class Counter:
+    #[property]
+    #[doc("""
+We can write "quotes", #[cfg(debug)] and backslashes like \.
+""")]
+    def one(ro self) -> int:
+        return 1
+
+#[doc("")]
+memo def twice(x: int) -> int:
+    return x + x
+
+c = Counter()
+print(twice(add_one(c.one)))
+--- out
+4
+
+=== requires-a-literal
+--- error
+#[doc(1)]
+def f() {}
+--- message
+属性の引数は文字列リテラルにしてください
+
+=== unclosed
+--- error
+#[doc("""
+missing the closing quotes
+--- message
+doc の三重引用符が閉じていません
+
+=== class-rejected
+--- error
+#[doc("A class.")]
+#[lang("range")]
+class X {}
+--- message
+属性 `#[...]` の後には `def` が必要です
+
+=== field-rejected
+--- error
+class X {
+    #[doc("A field.")]
+    field: int;
+}
+--- message
+属性 `#[...]` の後には `def` が必要です
+
+=== duplicate-rejected
+--- error
+#[doc("A")]
+#[doc("B")]
+def f() {}
+--- message
+`#[doc]`は1つだけ付けられます
+
+=== bundle-preserves-doc-text
+--- script
+DIR=$(mktemp -d)
+trap 'rm -rf "$DIR"' EXIT
+cat > "$DIR/main.sp" <<'SPELL_SOURCE'
+#[doc("""
+from not_a_module import example
+import other
+""")]
+def f() -> int { return 1; }
+print(f())
+SPELL_SOURCE
+"$SPELL" --bundle -o "$DIR/bundle.sp" "$DIR/main.sp"
+grep -Fx 'from not_a_module import example' "$DIR/bundle.sp"
+grep -Fx 'import other' "$DIR/bundle.sp"
+"$SPELL" -o "$DIR/bundle" "$DIR/bundle.sp"
+test "$("$DIR/bundle")" = 1
+
+=== triple-quotes-are-doc-only
+--- error
+s = """first
+second"""
+--- message
+文字列を閉じる
+

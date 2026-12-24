@@ -35,6 +35,21 @@ static Function* hover_target(Node* list, const char* text, long offset,
     return NULL;
 }
 
+static void print_signature(FILE* out, Function* fn) {
+    fputs("def ", out);
+    if (fn->klass) fprintf(out, "%.*s.", fn->klass->len, fn->klass->name);
+    fprintf(out, "%.*s(", fn->len, fn->name);
+    for (int i = 0; i < fn->nparams; i++) {
+        if (i) fputs(", ", out);
+        if (fn->param_borrow[i] == BORROW_RO) fputs("ro ", out);
+        if (fn->param_borrow[i] == BORROW_RW) fputs("rw ", out);
+        Token* param = fn->param_tokens[i];
+        if (param) fprintf(out, "%.*s: ", param->len, param->str);
+        fputs(fn->param_types[i] ? type_text(fn->param_types[i]) : "unknown", out);
+    }
+    fprintf(out, ") -> %s\n", fn->return_type ? type_text(fn->return_type) : "unknown");
+}
+
 static void hover_child(const char* text, long offset, bool prelude, int fd) {
     int devnull = open("/dev/null", O_WRONLY);
     if (devnull >= 0) {
@@ -65,10 +80,16 @@ static void hover_child(const char* text, long offset, bool prelude, int fd) {
             if (at_token(f->name_tok, copy, offset)) selected = f;
             if (!selected) selected = hover_target(f->body, copy, offset, &budget, 0);
         }
-        if (selected && !selected->from_prelude) {
+        if (selected && (selected->attr_doc || !selected->from_prelude)) {
             FILE* out = fdopen(fd, "w");
             if (out) {
-                report_complexity_to(out, prog, selected);
+                print_signature(out, selected);
+                if (selected->attr_doc && *selected->attr_doc)
+                    fprintf(out, "\n%s\n", selected->attr_doc);
+                if (!selected->from_prelude) {
+                    fputc('\n', out);
+                    report_complexity_to(out, prog, selected);
+                }
                 fclose(out);
             }
         }
@@ -77,7 +98,7 @@ static void hover_child(const char* text, long offset, bool prelude, int fd) {
     _exit(0);
 }
 
-char* lsp_complexity_hover(const char* text, long line, long column,
+char* lsp_hover(const char* text, long line, long column,
         bool utf8, bool prelude) {
     if (!text || line < 0 || column < 0) return NULL;
     long off = 0;

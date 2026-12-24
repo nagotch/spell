@@ -1259,6 +1259,7 @@ struct Function {
     // 属性記法 `#[...]`（`@` 繰り返し糖衣とは分離）
     bool attr_inline;
     char* attr_intrinsic;
+    char* attr_doc;
     int attr_cfg_debug;
     // 属性 `#[lang("...")]` の値（prelude などの特別扱い識別用）
     char* lang_attr;
@@ -1379,6 +1380,7 @@ Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count);
 // 数値の型パラメータの条件に使える二項演算子か
 bool tparam_cond_op(BinOp op);
 bool type_strict_equals(Type* a, Type* b);
+char* type_text(Type* type);
 // 登録済みの別名の名前トークンを順に返す（なければ NULL。LSP 用）
 Token* type_alias_name_at(int index);
 // 型 t を指す prelude の別名があれば、その名前を返す（表示用）

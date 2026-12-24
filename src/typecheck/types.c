@@ -428,90 +428,99 @@ bool type_strict_equals(Type* a, Type* b) {
     return type_cmp(a, b, true);
 }
 
-static char* type_text_write(Type* type, char* p) {
+static char* type_text_append(char* p, char* end, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int written = vsnprintf(p, (size_t)(end - p) + 1, fmt, ap);
+    va_end(ap);
+    return written < 0 || written > end - p ? end : p + written;
+}
+
+static char* type_text_write(Type* type, char* p, char* end) {
+    if (p == end) return p;
     switch (type->kind) {
         case TY_INT:
-            p += sprintf(p, "int");
+            p = type_text_append(p, end, "int");
             break;
         case TY_INF:
-            p += sprintf(p, "inf");
+            p = type_text_append(p, end, "inf");
             break;
         case TY_FLOAT:
-            p += sprintf(p, "float");
+            p = type_text_append(p, end, "float");
             break;
         case TY_I32:
-            p += sprintf(p, "i32");
+            p = type_text_append(p, end, "i32");
             break;
         case TY_U8:
-            p += sprintf(p, "u8");
+            p = type_text_append(p, end, "u8");
             break;
         case TY_CHAR:
-            p += sprintf(p, "char");
+            p = type_text_append(p, end, "char");
             break;
         case TY_ARRAY:
-            p += sprintf(p, "[");
-            p = type_text_write(type->elem, p);
-            p += sprintf(p, "]");
+            p = type_text_append(p, end, "[");
+            p = type_text_write(type->elem, p, end);
+            p = type_text_append(p, end, "]");
             break;
         case TY_TUPLE:
-            p += sprintf(p, "(");
+            p = type_text_append(p, end, "(");
             for (int i = 0; i < type->count; i++) {
                 if (i > 0) {
-                    p += sprintf(p, ", ");
+                    p = type_text_append(p, end, ", ");
                 }
-                p = type_text_write(type->elems[i], p);
+                p = type_text_write(type->elems[i], p, end);
             }
             if (type->count == 1) {
-                p += sprintf(p, ",");
+                p = type_text_append(p, end, ",");
             }
-            p += sprintf(p, ")");
+            p = type_text_append(p, end, ")");
             break;
         case TY_UNKNOWN:
-            p += sprintf(p, "unknown");
+            p = type_text_append(p, end, "unknown");
             break;
         case TY_VOID:
-            p += sprintf(p, "void");
+            p = type_text_append(p, end, "void");
             break;
         case TY_NUM:
-            p += sprintf(p, "%ld", type->val);
+            p = type_text_append(p, end, "%ld", type->val);
             break;
         case TY_CLASS: {
             char* alias;
             int alias_len;
             if (prelude_alias_name(type, &alias, &alias_len)) {
-                p += sprintf(p, "%.*s", alias_len, alias);
+                p = type_text_append(p, end, "%.*s", alias_len, alias);
                 break;
             }
-            p += sprintf(p, "%.*s", type->klass->len, type->klass->name);
+            p = type_text_append(p, end, "%.*s", type->klass->len, type->klass->name);
             if (type->targ_count > 0) {
-                p += sprintf(p, "<");
+                p = type_text_append(p, end, "<");
                 for (int i = 0; i < type->targ_count; i++) {
                     if (i > 0) {
-                        p += sprintf(p, ", ");
+                        p = type_text_append(p, end, ", ");
                     }
-                    p = type_text_write(type->targs[i], p);
+                    p = type_text_write(type->targs[i], p, end);
                 }
-                p += sprintf(p, ">");
+                p = type_text_append(p, end, ">");
             }
             break;
         }
         case TY_VAR:
-            p += sprintf(p, "%.*s", type->len, type->name);
+            p = type_text_append(p, end, "%.*s", type->len, type->name);
             break;
         case TY_ADDR:
-            p += sprintf(p, "&");
-            p = type_text_write(type->elem ? type->elem : &ty_unknown, p);
+            p = type_text_append(p, end, "&");
+            p = type_text_write(type->elem ? type->elem : &ty_unknown, p, end);
             break;
         case TY_FUNC:
-            p += sprintf(p, "fn(");
+            p = type_text_append(p, end, "fn(");
             for (int i = 0; i < type->func_nparams; i++) {
                 if (i > 0) {
-                    p += sprintf(p, ", ");
+                    p = type_text_append(p, end, ", ");
                 }
-                p = type_text_write(type->func_params[i] ? type->func_params[i] : &ty_unknown, p);
+                p = type_text_write(type->func_params[i] ? type->func_params[i] : &ty_unknown, p, end);
             }
-            p += sprintf(p, ") -> ");
-            p = type_text_write(type->func_ret ? type->func_ret : &ty_unknown, p);
+            p = type_text_append(p, end, ") -> ");
+            p = type_text_write(type->func_ret ? type->func_ret : &ty_unknown, p, end);
             break;
     }
     return p;
@@ -524,7 +533,7 @@ char* type_text(Type* type) {
     static int next = 0;
     char* buf = bufs[next];
     next = (next + 1) % 4;
-    type_text_write(type, buf);
+    type_text_write(type, buf, buf + sizeof(bufs[0]) - 1);
     return buf;
 }
 

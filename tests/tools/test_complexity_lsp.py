@@ -22,6 +22,22 @@ def uncertain(n: int):
         if n == 2:
             continue
         n -= 1
+#[doc("""
+説明の1行目
+説明の2行目
+""")]
+def documented(x: int) -> int:
+    return x
+
+class Documented:
+    #[doc("Quotes: \\"example\\".")]
+    def value(ro self) -> int:
+        return 1
+
+print(documented(Documented().value()))
+n = read_int()
+items = [n, 0].sorted
+print("ab".find("b"))
 '''
 
 
@@ -52,6 +68,19 @@ def run(encoding):
     hover(10, 5, 9)  # method definition
     hover(11, 9, 8)  # resolved method call
     hover(12, 10, 5)  # preserve the unknown reason
+
+    def hover_word(ident, prefix, word):
+        row, text = next((i, text) for i, text in enumerate(SOURCE.splitlines())
+                         if text.startswith(prefix))
+        hover(ident, row, text.index(word))
+
+    hover_word(13, "def documented", "documented")
+    hover_word(14, "print(documented", "documented")
+    hover_word(15, "    def value", "value")
+    hover_word(16, "print(documented", "value")
+    hover_word(17, "n = read_int", "read_int")
+    hover_word(18, "items = ", "sorted")
+    hover_word(19, 'print("ab"', "find")
     changed = SOURCE.replace("    for i in n:\n        0", "    for i in n:\n        for j in n:\n            0", 1)
     send("textDocument/didChange", {"textDocument": {"uri": URI, "version": 2},
                                    "contentChanges": [{"text": changed}]})
@@ -83,6 +112,21 @@ def run(encoding):
     assert "while の反復上限が不明" in replies[12]["contents"]["value"]
     assert "全体は未推定" in replies[12]["contents"]["value"]
     assert "最悪 O(n^2)" in replies[5]["contents"]["value"], replies[5]
+    for ident in (13, 14):
+        value = replies[ident]["contents"]["value"]
+        assert value.startswith("def documented(x: int) -> int\n"), value
+        assert "説明の1行目\n説明の2行目" in value, value
+    for ident in (15, 16):
+        value = replies[ident]["contents"]["value"]
+        assert value.startswith("def Documented.value(ro self: Documented) -> int\n"), value
+        assert 'Quotes: "example".' in value, value
+    for ident, signature, doc in (
+        (17, "def read_int() -> int", "標準入力から空白を読み飛ばして整数を1個読む。"),
+        (18, "sorted(", "要素を昇順に並べた新しい配列を返す。"),
+        (19, "def str.find(", "部分文字列 t が最初に現れるバイト位置を返す。"),
+    ):
+        value = replies[ident]["contents"]["value"]
+        assert signature in value and doc in value, value
     for ident in (4, 6, 8):
         assert replies[ident] is None, replies[ident]
 

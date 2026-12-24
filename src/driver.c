@@ -446,6 +446,18 @@ static void bundle_file(const char* path, LoadedMod** seen, char** out, size_t* 
         *seen = entry;
     }
     char* text = read_file((char*)path);
+    // doc の本文にある import の例は展開しない。文字列の範囲は字句解析器から得る。
+    Token* tokens = NULL;
+    if (strstr(text, "\"\"\"")) {
+        char* saved_src = src;
+        char* saved_name = src_name;
+        src = text;
+        src_name = (char*)path;
+        tokens = tokenize(text);
+        src = saved_src;
+        src_name = saved_name;
+    }
+    const char* string_end = text;
     // 1行ずつ走査し、import / from ... import 行を再帰展開して除去する
     char* p = text;
     char* body = calloc(1, strlen(text) + 1);
@@ -453,6 +465,23 @@ static void bundle_file(const char* path, LoadedMod** seen, char** out, size_t* 
     while (*p) {
         char* nl = strchr(p, '\n');
         size_t llen = nl ? (size_t)(nl - p + 1) : strlen(p);
+        while (tokens) {
+            const char* start = tokens->kind == TK_STR ? text + tokens->val - 1 : tokens->str;
+            if (start >= p) break;
+            Token* consumed = tokens;
+            tokens = tokens->next;
+            if (consumed->kind == TK_STR) {
+                string_end = start + consumed->src_len;
+                free(consumed->str);
+            }
+            free(consumed);
+        }
+        if (p < string_end) {
+            memcpy(body + blen, p, llen);
+            blen += llen;
+            p += llen;
+            continue;
+        }
         char* line = strndup(p, llen);
         char* trim = line;
         while (*trim == ' ' || *trim == '\t') trim++;
@@ -478,6 +507,12 @@ static void bundle_file(const char* path, LoadedMod** seen, char** out, size_t* 
         }
         free(line);
         p += llen;
+    }
+    while (tokens) {
+        Token* next = tokens->next;
+        if (tokens->kind == TK_STR) free(tokens->str);
+        free(tokens);
+        tokens = next;
     }
     body[blen] = '\0';
     size_t need = *out_len + blen + 64;
