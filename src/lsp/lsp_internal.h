@@ -46,7 +46,7 @@ static inline long utf8_len_at(const char* text, long off) {
 }
 
 extern const char lsp_semantic_tokens_capability[];
-char* lsp_complexity_hover(const char* text, long line, long column, bool utf8, bool prelude);
+char* lsp_hover(const char* text, long line, long column, bool utf8, bool prelude);
 // text が NULL のときは空のトークン列を返す。戻り値は呼び出し側で解放する。
 char* lsp_semantic_tokens_result(const char* text, int is_prelude, bool client_prefers_utf8);
 // 診断側も引数名の収集にセマンティックトークンの定義走査を使う。
