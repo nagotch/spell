@@ -1,0 +1,130 @@
+=== return-local-field
+--- run
+value class V:
+    a: [int]
+value class W:
+    v: V
+def f() -> V:
+    d = W(V([1, 2, 3]))
+    return d.v
+def main():
+    x = f()
+    zeros = [0; 3]
+    print(x.a)
+    print(zeros)
+--- out
+1 2 3
+0 0 0
+
+=== return-global-set
+--- run
+g = Set<int>()
+def get() -> Set<int> { return g }
+def main():
+    x = get()
+    x.add(5)
+    print(5 in x, 5 in g)
+--- out
+true false
+
+=== return-push-result
+--- run
+q = Deque<int>()
+q <- 2
+x = 1 -> q
+x.push_back(3)
+print(q.len, x.len, (q <- 4).back())
+h = Heap<int>()
+h <- 2
+y = h <- 1
+y.push(3)
+print(h.len, y.len, h.peek())
+--- out
+2 3 4
+2 3 1
+
+=== iteration-global-append
+--- run
+G = [1, 2]
+def push(e: int) { rw G; G.append(e) }
+def main() { rw G; for e in G { push(e) }; print(G) }
+--- out
+1 2 1 2
+
+=== iteration-global-append-debug
+--- run
+G = [1, 2]
+def push(e: int) { rw G; G.append(e) }
+def forward(e: int) { push(e) }
+def main() { rw G; for e in G { forward(e) }; print(G) }
+--- flags
+--debug
+--- out
+1 2 1 2
+
+=== iteration-rw-writeback
+--- run
+def push(rw a: [int], e: int) { a.append(e) }
+def main():
+    a = [1, 2]
+    b = [3, 4]
+    for e in a:
+        push(b, e)
+        e += 10
+    print(a, b)
+    for e in a:
+        push(a, e)
+        e += 10
+    print(a)
+--- out
+11 12 3 4 1 2
+11 12 11 12
+
+=== iteration-zip-field-and-setup
+--- run
+class Box:
+    a: [int]
+    def __init__(self, a: [int]) { self.a = a }
+G = [1, 2]
+def other() -> [int]:
+    rw G
+    G.append(3)
+    return [4, 5, 6]
+def push(b: Box, v: int) { b.a.append(v) }
+def main():
+    b = Box([7, 8, 9])
+    for x, y in zip(G, other()):
+        print(x, y)
+        push(b, x)
+    for x, y in zip(b.a, [10, 11, 12]):
+        push(b, y)
+    print(G)
+    print(b.a)
+--- out
+1 4
+2 5
+1 2 3
+7 8 9 1 2 10 11 12
+
+=== iteration-indirect-snapshot-drop
+--- run
+G = [1; 20000]
+def replace():
+    rw G
+    G = [2; 20000]
+def sample(f: fn() -> void) -> int:
+    for i, e in G.enum:
+        if i == 1:
+            return e
+        f()
+    return 0
+def main():
+    update = () => replace()
+    s = 0
+    for k in 3000:
+        s += sample(update)
+    print(s, G[0])
+--- ulimit-v 40000
+--- out
+5999 2
+

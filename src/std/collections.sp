@@ -991,8 +991,13 @@ value class Deque<T> {
 
     # 矢印演算子 `<-` / `->` の実体は、この dunder 群。
     # 演算子は通常メソッドを呼ばず dunder へ書き換えられる、という
-    # 言語の統一規則に従う。push 系は self を返す
+    # 言語の統一規則に従う。push 系は更新後の値を返す
     def __push_back__(self, v: T) -> Deque<T> {
+        self.push_back(v);
+        return self;
+    }
+
+    def push_back(self, v: T) {
         n = self.n;
         cap = self.buf.len;
         if n == cap {
@@ -1001,10 +1006,14 @@ value class Deque<T> {
         }
         self.buf[(self.head + n) & (cap - 1)] = v;
         self.n = n + 1;
-        return self;
     }
 
     def __push_front__(self, v: T) -> Deque<T> {
+        self.push_front(v);
+        return self;
+    }
+
+    def push_front(self, v: T) {
         n = self.n;
         cap = self.buf.len;
         if n == cap {
@@ -1015,7 +1024,6 @@ value class Deque<T> {
         self.head = h;
         self.buf[h] = v;
         self.n = n + 1;
-        return self;
     }
 
     def __pop_back__(self) -> T {
@@ -1032,15 +1040,7 @@ value class Deque<T> {
         return v;
     }
 
-    # 公開メソッドは dunder の薄いラッパー
-    def push_back(self, v: T) {
-        self.__push_back__(v);
-    }
-
-    def push_front(self, v: T) {
-        self.__push_front__(v);
-    }
-
+    # pop 系の公開メソッドは dunder の薄いラッパー
     def pop_back(self) -> T {
         return self.__pop_back__();
     }
@@ -1201,8 +1201,13 @@ value class Heap<T> {
 
     # 矢印演算子 `<-` の実体（dunder プロトコル、Deque と
     # 同じ配線）。`pq <- x` がこの __push_back__、`x <- pq` が
-    # __pop_front__ へ書き換えられる。push 系は self を返す
+    # __pop_front__ へ書き換えられる。push は更新後の値を返す
     def __push_back__(self, v: T) -> Heap<T> {
+        self.push(v);
+        return self;
+    }
+
+    def push(self, v: T) {
         n = self._n;
         if n == self._a.len {
             self._a.append(v);
@@ -1211,7 +1216,6 @@ value class Heap<T> {
         }
         self._n = n + 1;
         self._sift_up(n);
-        return self;
     }
 
     def __pop_front__(self) -> T {
@@ -1225,11 +1229,7 @@ value class Heap<T> {
         return r;
     }
 
-    # 公開メソッドは dunder の薄いラッパー（Deque と同じ形）
-    def push(self, v: T) {
-        self.__push_back__(v);
-    }
-
+    # pop の公開メソッドは dunder の薄いラッパー
     def pop(self) -> T {
         return self.__pop_front__();
     }

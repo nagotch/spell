@@ -1006,6 +1006,9 @@ struct Node {
     // 捕捉した反復対象の根（ローカル／グローバルの参照ノード）。
     // ND_WHILE では本体、ND_BLOCK では捕捉も含む文列で解放を防ぐ。
     Node* loop_pins;
+    // ND_BLOCK に下ろした配列反復。直前の TRANSFER_BORROW の
+    // 捕捉代入を、書き込み解析で必要なら独立コピーへ切り替える。
+    Node* iteration_loop;
     Node* proof_array_source;
     int proof_enum_counter; // hidden ordinal in a lowered array .enum loop
     bool proof_safe_capture; // synthesized assignment in a safe-index guard

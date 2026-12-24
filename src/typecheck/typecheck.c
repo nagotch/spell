@@ -10564,7 +10564,7 @@ static Type* check_return(Node* node) {
 }
 
 static void finalize_return_value(Node* node, Type* rt) {
-    // 束縛コピー: 配列を返すときは、呼び出し側と独立な
+    // 束縛コピー: 配列・タプル・値クラスを返すときは、呼び出し側と独立な
     // 複製を返す。深さは返す値自身の型から決める（値の型が配列で
     // なければ、宣言・推論された戻り型の深さで包む）。
     // ただし、素のローカル変数（パラメータ含む）をそのまま返す
@@ -10604,14 +10604,14 @@ static void finalize_return_value(Node* node, Type* rt) {
                 node->left_child = make_tbox_node(node->left_child, vt, TUPLE_ALLOC_RETURN_BOX);
                 node->transfer_kind = TRANSFER_INDEPENDENT_COPY;
             }
-        } else if (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE || is_str_type(vt))) {
+        } else if (vt && (vt->kind == TY_ARRAY || vt->kind == TY_TUPLE || type_is_owned_class(vt))) {
             if (node->left_child->kind == ND_LVAR && !self_return && !borrow_return && !borrowed_param_return) {
                 // 所有移転（コピー省略）: 終了時ドロップで
                 // 戻り値まで解放されないよう、codegen がドロップ前に
                 // このスロットを 0 にする
                 node->ret_move_offset = node->left_child->offset;
                 node->transfer_kind = TRANSFER_OWNERSHIP;
-            } else if (node->left_child->kind != ND_LVAR || self_return || borrow_return || borrowed_param_return) {
+            } else {
                 node->left_child = bind_copy(node->left_child, vt);
             }
         }
@@ -14144,9 +14144,9 @@ void typecheck(Function* prog) {
     // #[property] のメソッドが値を変えないことの検査。後段解析が
     // 木を書き換える前に行う
     property_analysis(prog);
-    range_proof_analysis(prog);
     // 呼び出しが書き換えうる値を読みかけのまま持たないようにする
     effect_analysis(prog);
+    range_proof_analysis(prog);
     // 所有権・借用最適化パイプライン:
     //   1. 暗黙借用パス（run_implicit_borrow_pass）
     //   2. 境界/要約/汚染解析・Drop 注釈
