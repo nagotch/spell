@@ -327,13 +327,13 @@ static void gen_walk1(Node* e, GenScan* gs) {
         return;
     }
     if (e->kind == ND_LVAR && e->name && e->type
-            && e->type->kind == TY_CLASS) {
+            && e->type->kind == TY_CLASS && !is_str_type(e->type)) {
         if (!gen_find_local(gs, e->offset)) {
             gen_new_local(gs, e->offset, e->type);
         }
     }
     if (e->kind == ND_GVAR && e->name && e->type
-            && e->type->kind == TY_CLASS) {
+            && e->type->kind == TY_CLASS && !is_str_type(e->type)) {
         if (!gen_find_global(gs, e->name, e->len)
                 && gen_global_holder_fn(e->name, e->len) == gs->fn) {
             gen_new_global(gs, e->name, e->len, e->type);
@@ -350,7 +350,7 @@ static void gen_walk1(Node* e, GenScan* gs) {
             }
         } else if (t->kind == ND_GVAR && t->name) {
             h = gen_find_global(gs, t->name, t->len);
-            if (!h && t->type && t->type->kind == TY_CLASS
+            if (!h && t->type && t->type->kind == TY_CLASS && !is_str_type(t->type)
                     && gen_global_holder_fn(t->name, t->len) == gs->fn) {
                 h = gen_new_global(gs, t->name, t->len, t->type);
             }
