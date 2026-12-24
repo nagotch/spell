@@ -47,3 +47,8 @@
 --- script
 "$PYTHON" "$TESTS/../tools/check_docs_sync.py"
 
+
+=== nasm2gas-tailcall
+--- script
+"$PYTHON" "$TESTS/tools/test_nasm2gas_tailcall.py"
+

@@ -14,8 +14,14 @@ for path in sys.argv[1:]:
         header.append("; " + line);
 
 src = sys.stdin.read()
-defined = set(re.findall(r'^([A-Za-z_][\w]*):', src, re.M))
-called = set(re.findall(r'call\s+([A-Za-z_][\w]*)', src))
+# クラスのメソッド名は `class$Foo.bar$3` のように `$` と `.` を含む
+_ident = r'[A-Za-z_][\w$.]*'
+defined = set(re.findall(rf'^({_ident}):', src, re.M))
+# 末尾呼び出し（jmp 外部関数）も call と同じく PLT 経由にする。
+# 行全体が `call/jmp シンボル` の形のものだけが対象なので、
+# `jmp rax`・`jmp [rax]`・`jmp qword [..]` や `.L` ラベルは別途除外される
+_branch = re.compile(rf'^(\s*(?:call|jmp)\s+)({_ident})\s*$')
+called = {m.group(2) for m in map(_branch.match, src.splitlines()) if m}
 # レジスタ名は間接 call のオペランドであって外部シンボルではない
 _regs = {'rsp', 'rbp', 'rax', 'rbx', 'rcx', 'rdx', 'rsi', 'rdi'}
 _regs |= {f'r{i}' for i in range(8, 16)}
@@ -62,7 +68,7 @@ for line in src.splitlines():
     line = got_ref.sub(r'[rel \1 wrt ..got]', line)
     # GAS の [rip + x] は NASM では default rel 前提で [x] と書く
     line = re.sub(r'\[rip \+ ([^\]]+)\]', r'[\1]', line)
-    m = re.match(r'^(\s*call\s+)([A-Za-z_][\w]*)\s*$', line)
+    m = _branch.match(line)
     if m and m.group(2) in externs:
         line = f'{m.group(1)}{m.group(2)} wrt ..plt'
     out.append(line)
