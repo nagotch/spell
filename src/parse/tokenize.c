@@ -466,6 +466,46 @@ static bool opens_doc_argument(Token* open) {
     return attr && attr->kind == TK_SYMBOL && attr->len == 2 && !memcmp(attr->str, "#[", 2);
 }
 
+static int copy_doc_text(char* buf, const char* start, const char* end) {
+    const char* indent = NULL;
+    size_t common = 0;
+    for (const char* line = start; line < end;) {
+        const char* p = line;
+        while (p < end && (*p == ' ' || *p == '\t')) p++;
+        if (p < end && *p != '\n' && !(*p == '\r' && p + 1 < end && p[1] == '\n')) {
+            size_t width = p - line;
+            if (!indent) {
+                indent = line;
+                common = width;
+            } else {
+                size_t shared = 0;
+                while (shared < common && shared < width && indent[shared] == line[shared]) {
+                    shared++;
+                }
+                common = shared;
+            }
+        }
+        const char* newline = memchr(p, '\n', end - p);
+        if (!newline) break;
+        cur_line++;
+        line = newline + 1;
+    }
+
+    int len = 0;
+    for (const char* line = start; line < end;) {
+        const char* newline = memchr(line, '\n', end - line);
+        const char* limit = newline ? newline + 1 : end;
+        const char* p = line;
+        while (p < limit && (*p == ' ' || *p == '\t')) p++;
+        bool blank = p == end || *p == '\n' || (newline && p == newline - 1 && *p == '\r');
+        const char* content = blank ? p : line + common;
+        memcpy(buf + len, content, limit - content);
+        len += limit - content;
+        line = limit;
+    }
+    return len;
+}
+
 static Token* tokenize_str_literal(char** endptr, Token* last_token_ptr) {
     char* first = *endptr;
     // 開始クォート（`"` または `'`）と同じ文字で閉じる。どちらの形でも
@@ -485,12 +525,8 @@ static Token* tokenize_str_literal(char** endptr, Token* last_token_ptr) {
             error_at(first - src, first - src + 3, "doc の三重引用符が閉じていません");
             exit(1);
         }
-        len = end - start;
-        buf = malloc(len + 1);
-        memcpy(buf, start, len);
-        for (char* p = start; p < end; p++) {
-            if (*p == '\n') cur_line++;
-        }
+        buf = malloc(end - start + 1);
+        len = copy_doc_text(buf, start, end);
         *endptr = end + 3;
     } else {
         (*endptr)++;
