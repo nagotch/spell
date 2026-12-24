@@ -30,6 +30,50 @@ static Token* conditional_bar;
 // `=>:` スイート本体ラムダを許可する文脈
 int suite_lambda_ctx = SUITE_CTX_NONE;
 
+// if / elif / while / for / match の頭の式を読んでいる間は真。その中の
+// 呼び出し引数には `=>:` のスイート本体を書けない（本体と、頭に続く
+// ブロックが同じ段に並んで読みにくいため）
+bool in_header_expr = false;
+
+// 式の読み取りで使う文脈（括弧の深さ・各種の抑制フラグ）の保存・復元。
+// 呼び出し引数の中の `=>:` の本体は、括弧の中にありながら文の並び
+// （改行で文が終わる世界）なので、本体を読む間は文の先頭と同じ
+// 状態にし、読み終えたら外側の式の状態へ戻す。static 変数は外へ
+// 公開せず、ここだけで扱う
+void expr_ctx_save(ExprCtx* saved) {
+    saved->depth = expr_depth;
+    saved->comp_filter_depth = comp_filter_depth;
+    saved->multi = suppress_multi;
+    saved->anno = suppress_anno;
+    saved->placeholder = suppress_placeholder;
+    saved->bar = conditional_bar;
+    saved->suite = suite_lambda_ctx;
+    saved->header = in_header_expr;
+}
+
+void expr_ctx_enter_stmt(ExprCtx* saved) {
+    expr_ctx_save(saved);
+    expr_depth = 0;
+    comp_filter_depth = -1;
+    suppress_multi = false;
+    suppress_anno = false;
+    suppress_placeholder = false;
+    conditional_bar = NULL;
+    suite_lambda_ctx = SUITE_CTX_NONE;
+    in_header_expr = false;
+}
+
+void expr_ctx_restore(const ExprCtx* saved) {
+    expr_depth = saved->depth;
+    comp_filter_depth = saved->comp_filter_depth;
+    suppress_multi = saved->multi;
+    suppress_anno = saved->anno;
+    suppress_placeholder = saved->placeholder;
+    conditional_bar = saved->bar;
+    suite_lambda_ctx = saved->suite;
+    in_header_expr = saved->header;
+}
+
 // 深さ0で、次のトークンが前のトークンより後の行にあれば、式はそこで
 // 終わり（文の終わりは改行でもよい）。演算子の後など、式が
 // 未完の位置ではこの判定を使わないため、被演算子は次の行に置ける
@@ -2235,7 +2279,10 @@ static Node* assign_impl(bool statement) {
             return anode;
         }
     }
-    if (!suppress_multi && ((token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ',')
+    // 行頭の `,` は複数代入の続きではない（呼び出し引数の中の `=>:` 本体の
+    // 後に、次の引数が `,` で続く形のため）。深さ0の行頭の `,` は元々書けない
+    if (!suppress_multi && ((token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ','
+                && !at_expr_line_break())
             || (node->kind == ND_TGROUP && sym_is(token, "=")))) {
         // 複数代入: a, b = 値, 値。値は全部評価してから一時置き場経由で代入する
         // 対象にはグループ（分解代入）も混ぜられる

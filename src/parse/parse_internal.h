@@ -55,15 +55,35 @@ extern int comp_filter_depth;
 // suite の `:` と競合するため、「型 = 」と続く場合だけ注釈にする
 extern bool suppress_anno;
 
-// `=>:` スイート本体ラムダを許可する文脈。初版では
-// 代入右辺・return・文末尾（SUITE_CTX_STMT）に絞り、呼び出し引数
-// （SUITE_CTX_CALL_ARG）では変数への代入へ切り出す案内エラーを出す
+// `=>:` スイート本体ラムダを許可する文脈。代入右辺・return・文末尾
+// （SUITE_CTX_STMT）と、呼び出し引数（SUITE_CTX_CALL_ARG。print / debug
+// の引数を含む）で書ける。配列・タプル・Dict・括弧式・添字などの直下
+// （SUITE_CTX_NONE）では書けない（その中にある呼び出しの引数なら可）
 typedef enum {
     SUITE_CTX_NONE = 0,
     SUITE_CTX_STMT,
     SUITE_CTX_CALL_ARG,
 } SuiteLambdaCtx;
 extern int suite_lambda_ctx;
+// if / while / for / match の頭の式を読んでいる間は真（`=>:` を禁止する）
+extern bool in_header_expr;
+
+// 式文脈（括弧の深さ・抑制フラグ）の保存・復元（expr.c）。
+// expr_ctx_enter_stmt は現在の状態を saved へ控えて、文の先頭と同じ
+// 状態にする。expr_ctx_restore で元へ戻す
+typedef struct {
+    int depth;
+    int comp_filter_depth;
+    bool multi;
+    bool anno;
+    bool placeholder;
+    Token* bar;
+    int suite;
+    bool header;
+} ExprCtx;
+void expr_ctx_save(ExprCtx* saved);
+void expr_ctx_enter_stmt(ExprCtx* saved);
+void expr_ctx_restore(const ExprCtx* saved);
 
 // parse.c（ラムダ）
 Node* parse_fat_lambda(Token* kw);

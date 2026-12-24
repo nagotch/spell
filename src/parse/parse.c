@@ -807,6 +807,9 @@ static bool loop_unpack_ahead(bool at_form);
 static Node* make_for_unpack(Node* targets, Node* init, Token* kw);
 static Node* stmt_branch(Token* hdr);
 static Node* suite_body(Token* hdr);
+static Node* suite_body_ex(Token* hdr, const char* dedent_msg);
+// 呼び出し引数の中の `=>:` 本体を読んでいる入れ子の数（診断の案内用）
+static int call_arg_lambda_depth = 0;
 static Node* header_expr();
 static Node* parallel_header_expr();
 static Node* cond_expr();
@@ -835,6 +838,10 @@ static void expect_stmt_end(const char* subject) {
         return;
     }
     char* actual = token_text(token);
+    if (actual && call_arg_lambda_depth > 0 && token_is_char(token, ')')) {
+        error_at(token_start(token), token_end(token),
+            "%sの終わりには`;`か改行が必要ですが、`)`が見つかりました（呼び出し引数の中の`=>:`の本体は、閉じる`)`を次の行に書いてください）", subject);
+    }
     if (actual) {
         error_at(token_start(token), token_end(token), "%sの終わりには`;`か改行が必要ですが、%sが見つかりました", subject, actual);
     } else {
@@ -1407,9 +1414,12 @@ static Node* match_stmt(void) {
     token = token->next; // consume "match"
     int match_indent = line_indent_of(kw);
     bool saved_sup = suppress_anno;
+    bool saved_header = in_header_expr;
     suppress_anno = true;
+    in_header_expr = true;
     Node* scrut = expr();
     suppress_anno = saved_sup;
+    in_header_expr = saved_header;
     Token* colon = token;
     expect(":");
     int body_indent = token->kind != TK_EOF ? line_indent_of(token) : -1;
@@ -2073,7 +2083,7 @@ static void skip_suite_rest(int suite_indent) {
 // 合わせて段を見るほうが既存の書き方を壊さない。振る舞いは
 // Python と同じで、段は suite ごとの再帰で持ち、dedent がどの
 // 段にも合わない場合はエラーにする
-static Node* suite_body(Token* hdr) {
+static Node* suite_body_ex(Token* hdr, const char* dedent_msg) {
     Token* colon = token;
     expect(":");
     // 1行形: `:` の同じ行に文を1つ書く
@@ -2129,7 +2139,8 @@ static Node* suite_body(Token* hdr) {
                 // 位置なのでエラーにする（外側に同じ段の suite が
                 // ある場合は、頭の行の段以下へ戻る形になる）
                 if (ind > ref) {
-                    error_at(token_start(token), token_end(token), "インデントが揃っていません");
+                    error_at(token_start(token), token_end(token), "%s",
+                        dedent_msg ? dedent_msg : "インデントが揃っていません");
                 }
                 break;
             }
@@ -2154,10 +2165,9 @@ static Node* suite_body(Token* hdr) {
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         FnCtx* saved_ctx = fn_ctx;
-        int saved_depth = expr_depth;
-        int saved_filter_depth = comp_filter_depth;
-        bool saved_anno = suppress_anno;
-        int saved_suite = suite_lambda_ctx;
+        ExprCtx saved_ectx;
+        expr_ctx_save(&saved_ectx);
+        int saved_cal_depth = call_arg_lambda_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             Node* s = stmt();
@@ -2173,10 +2183,8 @@ static Node* suite_body(Token* hdr) {
             globals = saved_globals;
             lambda_stack = saved_lambda;
             fn_ctx = saved_ctx;
-            expr_depth = saved_depth;
-            comp_filter_depth = saved_filter_depth;
-            suppress_anno = saved_anno;
-            suite_lambda_ctx = saved_suite;
+            expr_ctx_restore(&saved_ectx);
+            call_arg_lambda_depth = saved_cal_depth;
             suite_lambda_ended = false;
             // 失敗した文が内側の文脈を積んだまま戻ってきた場合に備え、
             // この suite の文脈まで巻き戻す
@@ -2192,6 +2200,10 @@ static Node* suite_body(Token* hdr) {
         error_at(token_start(colon), token_end(colon), "`:`の後に文がありません");
     }
     return head.next;
+}
+
+static Node* suite_body(Token* hdr) {
+    return suite_body_ex(hdr, NULL);
 }
 
 // 「}」まで文を読み、連結リストで返す
@@ -2218,10 +2230,9 @@ static Node* parse_stmt_list() {
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         FnCtx* saved_ctx = fn_ctx;
-        int saved_depth = expr_depth;
-        int saved_filter_depth = comp_filter_depth;
-        bool saved_anno = suppress_anno;
-        int saved_suite = suite_lambda_ctx;
+        ExprCtx saved_ectx;
+        expr_ctx_save(&saved_ectx);
+        int saved_cal_depth = call_arg_lambda_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
             Node* s = stmt();
@@ -2237,10 +2248,8 @@ static Node* parse_stmt_list() {
             globals = saved_globals;
             lambda_stack = saved_lambda;
             fn_ctx = saved_ctx;
-            expr_depth = saved_depth;
-            comp_filter_depth = saved_filter_depth;
-            suppress_anno = saved_anno;
-            suite_lambda_ctx = saved_suite;
+            expr_ctx_restore(&saved_ectx);
+            call_arg_lambda_depth = saved_cal_depth;
             suite_lambda_ended = false;
             block_ctx_depth = my_ctx_depth;
             if (at_eof()) {
@@ -2676,11 +2685,14 @@ static Node* make_for_count(Node* count, Token* kw) {
 // 続く場合だけ注釈として扱う（expr.c の suppress_anno）
 static Node* cond_expr() {
     bool saved = suppress_anno;
+    bool saved_header = in_header_expr;
     int saved_suite = suite_lambda_ctx;
     suppress_anno = true;
+    in_header_expr = true;
     suite_lambda_ctx = SUITE_CTX_NONE;
     Node* node = expr();
     suppress_anno = saved;
+    in_header_expr = saved_header;
     suite_lambda_ctx = saved_suite;
     return node;
 }
@@ -2690,11 +2702,14 @@ static Node* cond_expr() {
 // 注釈として扱う（expr.c の suppress_anno）
 static Node* read_header_expr(bool list_item) {
     bool saved = suppress_anno;
+    bool saved_header = in_header_expr;
     int saved_suite = suite_lambda_ctx;
     suppress_anno = true;
+    in_header_expr = true;
     suite_lambda_ctx = SUITE_CTX_NONE;
     Node* node = list_item ? expr_list_item() : expr();
     suppress_anno = saved;
+    in_header_expr = saved_header;
     suite_lambda_ctx = saved_suite;
     return node;
 }
@@ -3267,19 +3282,47 @@ Node* parse_fat_lambda(Token* kw) {
     bool expr_body = false;
     if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ':') {
         Token* colon = token;
+        if (suite_lambda_ctx == SUITE_CTX_CALL_ARG && in_header_expr) {
+            error_at(token_start(colon), token_end(colon),
+                "`if`・`while`・`for`・`match`の頭の式の中では`=>:`のスイート本体は書けません（先に`f = (...) =>:`のように変数へ代入してから使ってください）");
+        }
         if (suite_lambda_ctx == SUITE_CTX_CALL_ARG) {
-            error_at(token_start(colon), token_end(colon),
-                "呼び出し引数の中では`=>:`のスイート本体は書けません（`f = (...) =>:`のように変数へ代入してから渡してください）");
+            // 呼び出し引数の中: 本体は次の行から書き、閉じ行（`)` か `,` で
+            // 始まる行）で `=>:` の行の段へ戻る。本体は文の並びなので、
+            // 括弧の文脈を文の先頭と同じ状態にして読む
+            if (colon->next && colon->next->kind != TK_EOF && colon->next->line == colon->line) {
+                error_at(token_start(colon), token_end(colon),
+                    "呼び出し引数の中の`=>:`は本体を次の行から書いてください（1行で書けるなら`x => 式`）");
+            }
+            ExprCtx saved;
+            expr_ctx_enter_stmt(&saved);
+            call_arg_lambda_depth++;
+            body = suite_body_ex(kw,
+                "インデントが揃っていません（`=>:`の本体を閉じる`)`か`,`の行は、`=>:`を書いた行の字下げに揃えてください）");
+            call_arg_lambda_depth--;
+            expr_ctx_restore(&saved);
+            if (!(token->kind == TK_SYMBOL && token->len == 1
+                    && (token->str[0] == ')' || token->str[0] == ','))) {
+                char* actual = token_text(token);
+                if (actual) {
+                    error_at(token_start(token), token_end(token),
+                        "呼び出し引数の中の`=>:`の本体の後には、次の行の先頭に`)`か`,`が必要ですが、%sが見つかりました", actual);
+                } else {
+                    error_at(token_start(token), token_end(token),
+                        "呼び出し引数の中の`=>:`の本体の後には、次の行の先頭に`)`か`,`が必要ですが、ファイルの末尾に達しました");
+                }
+            }
+        } else {
+            if (suite_lambda_ctx != SUITE_CTX_STMT || expr_depth > 0) {
+                error_at(token_start(colon), token_end(colon),
+                    "この位置では`=>:`のスイート本体は書けません（代入の右辺・return・呼び出し引数に書くか、変数へ切り出してください）");
+            }
+            int saved_suite = suite_lambda_ctx;
+            suite_lambda_ctx = SUITE_CTX_NONE;
+            body = suite_body(kw);
+            suite_lambda_ctx = saved_suite;
+            suite_lambda_ended = true;
         }
-        if (suite_lambda_ctx != SUITE_CTX_STMT || expr_depth > 0) {
-            error_at(token_start(colon), token_end(colon),
-                "この位置では`=>:`のスイート本体は書けません（代入の右辺や return に切り出して書いてください）");
-        }
-        int saved_suite = suite_lambda_ctx;
-        suite_lambda_ctx = SUITE_CTX_NONE;
-        body = suite_body(kw);
-        suite_lambda_ctx = saved_suite;
-        suite_lambda_ended = true;
     } else {
         expr_body = true;
         Node* ret = create_node(ND_RETURN);
@@ -3685,9 +3728,9 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         FnCtx* saved_ctx = fn_ctx;
-        int saved_depth = expr_depth;
-        int saved_filter_depth = comp_filter_depth;
-        bool saved_anno = suppress_anno;
+        ExprCtx saved_ectx;
+        expr_ctx_save(&saved_ectx);
+        int saved_cal_depth = call_arg_lambda_depth;
         int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
@@ -3700,9 +3743,8 @@ static void class_colon_body(Function** cur, Class* klass, int* offset, Token* h
             globals = saved_globals;
             lambda_stack = saved_lambda;
             fn_ctx = saved_ctx;
-            expr_depth = saved_depth;
-            comp_filter_depth = saved_filter_depth;
-            suppress_anno = saved_anno;
+            expr_ctx_restore(&saved_ectx);
+            call_arg_lambda_depth = saved_cal_depth;
             // 失敗したメンバが文脈を積んだまま戻ってきた場合に備え、
             // メンバを読み始める前の深さへ巻き戻す
             block_ctx_depth = saved_ctx_depth;
@@ -3792,9 +3834,9 @@ static void class_decl(Function** cur) {
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         FnCtx* saved_ctx = fn_ctx;
-        int saved_depth = expr_depth;
-        int saved_filter_depth = comp_filter_depth;
-        bool saved_anno = suppress_anno;
+        ExprCtx saved_ectx;
+        expr_ctx_save(&saved_ectx);
+        int saved_cal_depth = call_arg_lambda_depth;
         int saved_ctx_depth = block_ctx_depth;
         jmp_buf* saved_recover = error_capture_set_recover(&jb);
         if (setjmp(jb) == 0) {
@@ -3807,9 +3849,8 @@ static void class_decl(Function** cur) {
             globals = saved_globals;
             lambda_stack = saved_lambda;
             fn_ctx = saved_ctx;
-            expr_depth = saved_depth;
-            comp_filter_depth = saved_filter_depth;
-            suppress_anno = saved_anno;
+            expr_ctx_restore(&saved_ectx);
+            call_arg_lambda_depth = saved_cal_depth;
             // 失敗したメンバが文脈を積んだまま戻ってきた場合に備え、
             // メンバを読み始める前の深さへ巻き戻す
             block_ctx_depth = saved_ctx_depth;
@@ -4561,10 +4602,9 @@ Function* program() {
         LVar* saved_globals = globals;
         LambdaParse* saved_lambda = lambda_stack;
         FnCtx* saved_ctx = fn_ctx;
-        int saved_depth = expr_depth;
-        int saved_filter_depth = comp_filter_depth;
-        bool saved_anno = suppress_anno;
-        int saved_suite = suite_lambda_ctx;
+        ExprCtx saved_ectx;
+        expr_ctx_save(&saved_ectx);
+        int saved_cal_depth = call_arg_lambda_depth;
         int saved_ctx_depth = block_ctx_depth;
         // TESTCASE 本体の解析中に def / class の項目が失敗
         // すると、function() の初期化で本体側の hw とスコープ印まで
@@ -4581,10 +4621,8 @@ Function* program() {
             globals = saved_globals;
             lambda_stack = saved_lambda;
             fn_ctx = saved_ctx;
-            expr_depth = saved_depth;
-            comp_filter_depth = saved_filter_depth;
-            suppress_anno = saved_anno;
-            suite_lambda_ctx = saved_suite;
+            expr_ctx_restore(&saved_ectx);
+            call_arg_lambda_depth = saved_cal_depth;
             suite_lambda_ended = false;
             locals_hw = saved_hw;
             scope_marks = saved_marks;
