@@ -121,7 +121,7 @@
 </figure>
 <p><code>Dict&lt;str, int&gt;()</code> や <code>d: Dict&lt;str, int&gt; = Dict()</code> で作ります。無いキーの既定値は値の型のゼロ値（<code>0</code>、偽、空文字列、空配列など）です。変えたいときだけ <code>Dict(() =&gt; INF)</code> のようにファクトリを渡します。</p>
 <p>読み取り <code>d[k]</code> は、キーが無ければ既定値を返すだけで、登録しません。登録するのは書き込み先として使ったときだけです（<code>d[k] = v</code>、<code>d[k] += 1</code>、<code>d[k] &lt;- v</code>、<code>d[k][j] = v</code>、<code>d[k].x = v</code>、<code>d[k].sort()</code> のような値を書き換えるメソッド）。</p>
-<p>例外は、値が参照クラス（利用者定義の <code>class</code> など）か、それを含むタプル・値クラスの場合です。返した実体への変更が失われないように、<strong>読み取りでも登録します</strong>。</p>
+<p>例外は、値が参照クラス（利用者定義の <code>class</code> など）か、それを含むタプル・値クラスの場合です。返した実体への変更が失われないように、<strong>読み取りでも登録します</strong>。この添え字は無印引数からは使えません。無印引数からは <code>get(k)</code> で登録済みの値を調べます。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>

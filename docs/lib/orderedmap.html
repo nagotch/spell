@@ -20,7 +20,7 @@
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr><td><code>m[k]</code></td><td>読み取り。無ければファクトリで生成して登録</td></tr>
+  <tr><td><code>m[k]</code></td><td>読み取り。無ければファクトリで生成して登録するため、無印引数には使えない</td></tr>
   <tr><td><code>m[k] = v</code></td><td>書き込み</td></tr>
   <tr><td><code>remove(key: K) -&gt; bool / erase(key: K) -&gt; bool</code></td><td>キーを削除。削除できたら <code>true</code></td></tr>
   <tr><td><code>has(key: K) -&gt; bool / key in m</code></td><td>キーの有無</td></tr>

@@ -263,9 +263,9 @@ PAGES = [
         "リテラルは評価のたびに新しい配列が作られます（前に作った配列が上書きされることはありません）。"
         "<code>[fill; n]</code> の fill が配列のときは、形（リテラル・変数・呼び出し結果）によらずスロットごとに複製が入るため、"
         "行同士が共有されることはありません。",
-        "配列は<strong>値</strong>です。代入・関数の引数と戻り値・リテラルの要素・辞書への格納など、値が束縛されるたびに"
+        "配列は<strong>値</strong>です。代入・関数の戻り値・リテラルの要素・辞書への格納など、値が束縛されるたびに"
         "ディープコピーされるため、<code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わりません"
-        "（使いまわし＝エイリアスはありません。クラスインスタンスは対象外で、参照のままです）。",
+        "（使いまわし＝エイリアスはありません。通常の参照クラスの要素は実体を共有します）。無印の関数引数は読み取り専用です。",
         "配列は容量を持ちます。作りたての配列は容量＝要素数です。",
     ],
     "sections": [
@@ -430,7 +430,7 @@ PAGES = [
         "<code>d[k].sort()</code> のような値を書き換えるメソッド）。",
         "例外は、値が参照クラス（利用者定義の "
         "<code>class</code> など）か、それを含むタプル・値クラスの場合です。返した実体への変更が失われないように、"
-        "<strong>読み取りでも登録します</strong>。",
+        "<strong>読み取りでも登録します</strong>。この添え字は無印引数からは使えません。無印引数からは <code>get(k)</code> で登録済みの値を調べます。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
@@ -492,7 +492,7 @@ PAGES = [
         "<code>Set&lt;int&gt;()</code> は空集合を作り、<code>Set([1, 2, 1])</code> は配列から要素型を推論します。"
         "<code>Set()</code> は期待型があればそれを使い、型が決まらなければ <code>int</code> になります。型注釈の <code>Set</code> は <code>Set&lt;int&gt;</code> の省略形です。"
         "波括弧は <code>Pos2</code> / <code>Pos3</code> のリテラルで、集合リテラルはありません。",
-        "<code>Set</code> は <code>value class</code>（値セマンティクス）です。代入や配列要素への格納・繰り返し（<code>[Set&lt;int&gt;()] * n</code>）ではディープコピーされ、一方への変更は他方へ伝わりません。関数へ渡して読み取るだけなら <code>ro</code>、書き換えるなら <code>rw</code> を付けて借用できます。",
+        "<code>Set</code> は <code>value class</code>（値セマンティクス）です。代入や配列要素への格納・繰り返し（<code>[Set&lt;int&gt;()] * n</code>）ではディープコピーされ、一方への変更は他方へ伝わりません。無印の関数引数は読み取り専用です。書き換えるには、引数を <code>rw</code> にするか手元にコピーします。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
@@ -657,6 +657,7 @@ PAGES = [
         "<code>composition(f, g)</code> は「<code>g</code> を適用した後に <code>f</code> を適用する」合成を返します"
         "（AtCoder Library と同じ規約）。<code>op</code> / <code>mapping</code> / <code>composition</code> には、"
         "名前付き関数か <code>fn</code> 型の注釈つき変数へ入れたラムダを渡してください。",
+        "<code>get</code> と <code>prod</code> は遅延作用を子に伝播するため、引数経由で呼ぶには <code>rw</code> が必要です。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
@@ -735,7 +736,7 @@ PAGES = [
         ("ul", [
             "<code>merge</code> の返り値は「変化したら <code>true</code>」です（AtCoder Library の併合判定と同じ向き）",
             "範囲外の要素を渡すと、配列の添え字エラー（実行時エラー）になります。独自の範囲検査はしていません",
-            "<code>find</code> は根を返すだけの読み取りに見えますが、経路圧縮で内部状態を書き換えます",
+            "<code>find</code>、<code>same</code>、<code>size</code>、<code>groups</code> は経路圧縮で内部状態を書き換えるため、引数経由で呼ぶには <code>rw</code> が必要です",
         ]),
         ("example", {
             "title": "基本操作",

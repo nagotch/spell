@@ -485,9 +485,9 @@ print(x)</pre>
   <code>_</code> は捨て専用の代入先で、何回でも書けます。<code>str</code> や一般のクラスは分解できず、コンパイルエラーになります。
 </p>
 <p>
-  <strong>配列は値です</strong>。配列型の値は、代入・複数代入の最終束縛・関数の引数と戻り値・配列リテラルの要素・append の引数・添え字代入とフィールド代入の右辺・辞書への格納といった「束縛」のたびにディープコピーされます。
+  <strong>配列は値です</strong>。配列型の値は、代入・複数代入の最終束縛・関数の戻り値・配列リテラルの要素・append の引数・添え字代入とフィールド代入の右辺・辞書への格納といった「束縛」のたびにディープコピーされます。
   そのため <code>b = a</code> のあとで <code>a</code> を書き換えても <code>b</code> は変わらず、使いまわし（エイリアス）を気にする必要はありません。
-  配列、<code>str</code>、タプル、<code>value class</code>（<code>Dict</code>、<code>Set</code>、<code>Deque</code>、<code>Heap</code> を含む）は値として渡り、通常のクラスインスタンスは参照として渡ります。メソッドのレシーバ <code>self</code> はコピーされません（<code>sort</code> や <code>append</code> が変数そのものを書き換えるため）。
+  配列、<code>str</code>、タプル、<code>value class</code>（<code>Dict</code>、<code>Set</code>、<code>Deque</code>、<code>Heap</code> を含む）は値セマンティクスを持ち、通常のクラスインスタンスは参照を共有します。関数の引数については<a href="#search-借用引数-ro-rw">借用引数</a>を参照してください。メソッドのレシーバ <code>self</code> はコピーされません（<code>sort</code> や <code>append</code> が変数そのものを書き換えるため）。
 </p>
 <p>
   <strong>書き込み先の規則</strong>: 代入、複合代入、<code>++</code> / <code>--</code>、<code>chmin</code> / <code>chmax</code>、交換、<code>rw</code> 引数、<code>for</code> の書き戻し、
@@ -508,12 +508,10 @@ print(x)</pre>
   <li><code>x = 値</code> は常にローカル変数を作ります。右辺の <code>x</code> は外の変数を読みます（<code>x = x + 1</code> は外の値に 1 を足した<em>ローカル</em>を作ります）。
     <code>if</code> や <code>for</code> の中で作った変数は、そのブロックの中だけで見えます。</li>
   <li>外の変数の書き換え（<code>x += 1</code>、<code>x++</code>、要素への代入、<code>append</code> / <code>&lt;-</code> / <code>sort</code> などの配列を変えるメソッド、交換、<code>chmin</code> / <code>chmax</code>、<code>rw</code> 引数へ渡す、<code>&amp;</code>）はコンパイルエラーです。</li>
-  <li><code>rw</code> でない配列引数の要素の書き換えもコンパイルエラーです。呼び出し元へ反映するなら引数を <code>rw</code> にし、手元のコピーを変えるなら <code>a := a</code> と書きます（引数の付け替え <code>a = ...</code> はできます）。</li>
   <li>書き換えられない配列を <code>for</code> で回しているとき、ループ変数を通じた要素の書き換えもエラーです。</li>
 </ul>
 <p>
-  クラスのインスタンス（<code>Dict</code> / <code>Deque</code> / <code>str</code> など）は参照なので、捕捉した変数や引数のまま中身を変えられます。
-  <code>rw</code> が要るのは、変数そのものや配列の中身を変える場合です。
+  通常の参照クラスを捕捉すると実体を共有します。引数から直接書き込めるかどうかは、<a href="#search-借用引数-ro-rw">借用引数</a>の規則で決まります。
 </p>
 <p>
   内側の関数が外側の関数のローカルを <code>rw</code> にする場合、間の関数もすべて同じ名前を <code>rw</code> で借りる必要があります。
@@ -809,20 +807,29 @@ def main() -&gt; int {
 
 <h3 id="search-借用引数-ro-rw">借用引数 <code>ro</code> / <code>rw</code></h3>
 <p>
-  配列・<code>str</code>・タプル・<code>value class</code>（標準コンテナ <code>Dict</code> / <code>Set</code> / <code>Deque</code> / <code>Heap</code> を含む）は値セマンティクスで、通常の引数は呼び出しのたびに中身をディープコピーして渡されます。
-  関数定義で引数名の前に <code>ro</code>（記号形 <code>$</code>）を付けると、複製せずに
-  <strong>読み取り専用で借りる</strong>ことができます。借りた引数を通じた書き換え
-  （要素への代入、<code>append</code>、引数の付け替え、アドレスを取ること、<code>ro</code> でないメソッド呼び出し）はコンパイルエラーになります。
-  借りた引数を戻り値にする・変数へしまう・ラムダに捕捉する場面では、通常の複製に戻ります。
-  メソッドの <code>self</code> にも付けられ、<code>ro</code> な値に対して呼べるのは
-  <code>self</code> が <code>ro</code> で宣言されたメソッドだけです（通常の値からはどちらも呼べます）。
+  <strong>無印の引数は、型にかかわらず読み取り専用の借用として扱います。</strong>
+  添え字・フィールドへの代入、<code>append</code> や <code>add</code> などの変更メソッド、複合代入、<code>++</code> / <code>--</code>、交換、<code>chmin</code> / <code>chmax</code>、<code>rw</code> への受け渡し、アドレス取得はコンパイルエラーです。
+  読み取り専用の引数からメソッドを呼ぶには、メソッドを <code>ro self</code> で宣言します。
+  無印の <code>self</code> は書き換え可能なレシーバです。
+</p>
+<p>
+  呼び出し元へ変更を反映するには引数を <code>rw</code> にします。
+  手元で値型を変更するには <code>a := a</code> でローカルにコピーします。別の名前に <code>b = a</code> と束縛した場合も、値型の書き換えは元へ届きません。
+  参照クラスの代入は実体を共有します。独立した実体が必要なら新たに構築してください。
+  無印の引数名には <code>a = ...</code> で別の値を束縛できます。
+</p>
+<p>
+  引数名に <code>ro</code>（記号形 <code>$</code>）を付けると、単純な再束縛も禁止し、読み取り専用借用を明示します。
+  値型を戻り値にする、変数に束縛する、ラムダに捕捉するときは、通常のコピー規則に従います。
+  コンパイラは値の独立性を保てるときにコピーを省きます。
 </p>
 <p>
   <code>rw</code>（記号形 <code>&amp;</code>）を付けると、複製せずに<strong>書き換え可能で借りる</strong>ことができます。
   要素の書き換え・<code>append</code> による成長・引数の付け替えは、いずれも呼び出し側の値に反映されます。
   呼び出し側に印は要りません。所有は呼び出し側に残り、借りた側は解放しません。
   引数が式（変数や要素でないもの）の場合は、呼び出しの間だけ有効な一時的な実体が借りられ、
-  呼び出し後の書き換えは残りません。印の無い配列引数は読み取り専用として扱われ、要素を書き換えるとコンパイルエラーになります（<code>a := a</code> で手元のコピーを作れます）。対象は配列・<code>str</code>・タプル・<code>value class</code>（標準コンテナの <code>Dict</code> / <code>Set</code> / <code>Deque</code> / <code>Heap</code> を含む）・スカラーなどの<strong>すべての値型</strong>の引数で、通常の参照クラス型の引数に付けるとコンパイルエラーになります。
+  呼び出し後の書き換えは残りません。<code>rw</code> は参照クラス型にも付けられます。
+  明示的な <code>ro</code> は値型の引数と <code>self</code> に付けられます。
   <code>rw</code> 引数を持つ関数は、関数値として使うことはできません。
 </p>
 
@@ -1790,9 +1797,9 @@ for v in Count(3) { print(v) }</pre>
   読み取り <code>d[k]</code> は、キーが無ければ既定値を返すだけで、<strong>登録しません</strong>。
   登録するのは書き込み先として使ったときだけです（<code>d[k] = v</code>、<code>d[k] += 1</code>、<code>d[k] &lt;- v</code>、
   <code>d[k][j] = v</code>、<code>d[k].x = v</code>、値を書き換えるメソッド呼び出し）。
-  例外は、値が参照クラス（<code>Deque</code>、<code>Set</code>、<code>Dict</code>、利用者定義の <code>class</code> など）か、
+  例外は、値が通常の参照クラス（利用者定義の <code>class</code> など）か、
   それを含むタプル・値クラスの場合で、返した実体への変更が失われないように読み取りでも登録します。
-  有無の区別は <code>k in d</code> か <code>d.get(k)</code> で行います。
+  この自動登録を行う添え字は、無印引数からは使えません。キーの有無や登録済みの値は <code>k in d</code> や <code>d.get(k)</code> で調べられます。
   キーに使えるのは <code>__hash__</code> と <code>__eq__</code> を持つ型で、等しいキーは等しいハッシュを返す必要があります。
   <code>Dict</code> 自身に <code>__str__</code> と <code>__hash__</code> は無いので、出力したりキーにしたりはできません。
 </p>
