@@ -747,12 +747,15 @@ def t063() {
 }
 
 def t064() {
-    # push 系の矢印の値はコンテナ自身（dunder が self を返す）
+    # push 系の矢印の値は、各 push 直後の独立したコンテナ
     q: Deque<int> = Deque(zero_int);
     r = (q <- 7);
     s = (8 -> q);
     ok = 0;
-    if (r == q && s == q) { ok = 1; }
+    if (r.len == 1 && r[0] == 7 && s.len == 2 && s[0] == 8 && s[1] == 7) {
+        s.push_back(9);
+        if (q.len == 2) { ok = 1; }
+    }
     return ok * 1000 + q[0] * 10 + q[1];
 }
 
