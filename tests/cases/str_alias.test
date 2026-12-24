@@ -537,3 +537,98 @@ m25 m25q m25g m28 m28 m1 m28q m28q m200m200m1qm4qm7qm10qm13qm16qm19qm22qm25q 11
 m26 m26q m26g m29 m29 m29w m29q m29q m200m200m2qm5qm8qm11qm14qm17qm20qm23qm26q 11
 m100 m0 m200 m0w m100 m1 m200 m100 m2 m200 m0 m3 m0q m1 m4 m1q m2 m5 m2q m3 m6 m3q m4 m7 m4q m7w m5 m8 m5q m6 m9 m6q m7 m10 m7q m8 m11 m8q m9 m12 m9q m10 m13 m10q m11 m14 m11q m14w m12 m15 m12q m13 m16 m13q m14 m17 m14q m15 m18 m15q m16 m19 m16q m17 m20 m17q m18 m21 m18q m21w m19 m22 m19q m20 m23 m20q m21 m24 m21q m22 m25 m22q m23 m26 m23q m24 m27 m24q m25 m28 m25q m28w m26 m29 m26q
 
+=== borrowed-arguments-copy-on-conflict
+# 呼び出し先や後ろの引数が持ち主を書き換えるなら、借りる引数は複製して渡す
+--- run
+g = [1, 2, 3]
+h = "a" + "bc"
+def f(ro a: [int]):
+    rw g
+    g = [9, 9, 9]
+    x = [7, 7, 7]
+    print(a, x)
+def through(a: [int]):
+    f(a)
+def fs(ro s: str):
+    rw h
+    h = "z" + "zz"
+    x = "7" + "77"
+    print(s, x)
+def grow() -> int:
+    rw g
+    g = [9, 9, 9, 9]
+    x = [7, 7, 7]
+    return x.len
+def show(a: [int], n: int):
+    print(a, n)
+class C:
+    v: [int]
+    def __init__(self):
+        self.v = [1, 2, 3]
+    def reset(self):
+        self.v = [9, 9, 9]
+    def show(self, ro a: [int]):
+        self.reset()
+        x = [7, 7, 7]
+        print(a, x)
+def main():
+    rw g
+    f(g)
+    g = [1, 2, 3]
+    through(g)
+    fs(h)
+    g = [1, 2, 3]
+    show(g, grow())
+    c = C()
+    c.show(c.v)
+--- out
+1 2 3 7 7 7
+1 2 3 7 7 7
+abc 777
+1 2 3 3
+1 2 3 7 7 7
+
+=== reads-before-compound-writes
+# 複合代入で書き換える呼び出しより前に読んだ値は変わらない
+--- run
+g = ["a" + "b", "c" + "d"]
+s = "s" + "t"
+d = Dict<str, str>()
+dl = Dict<str, [str]>()
+def m1() -> int:
+    rw g
+    g[0] += "!"
+    return 0
+def m2() -> int:
+    rw s
+    s += "+"
+    return 0
+def m3() -> int:
+    rw d
+    d["k"] += "%"
+    return 0
+def m4() -> int:
+    rw dl
+    dl["k"][0] += "&"
+    return 0
+def show(a: str, n: int):
+    print(a, n)
+def main():
+    rw d
+    rw dl
+    d["k"] = "e" + "f"
+    dl["k"] = ["g" + "h"]
+    print(g[0] + f"{m1()}", s + f"{m2()}")
+    x = d["k"] + f"{m3()}"
+    y = dl["k"][0] + f"{m4()}"
+    print(x, y)
+    show(g[0], m1())
+    show(s, m2())
+    print(g, s, d["k"], dl["k"])
+--- out
+ab0 st0
+ef0 gh0
+ab! 0
+st+ 0
+ab!! cd st++ ef% gh&
+

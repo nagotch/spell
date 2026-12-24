@@ -1580,7 +1580,9 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             break;
     }
     // 文頭へ動かすと評価順や評価の有無が変わる値は、その場で退避する
-    bool stash = th->stash_in_place || e->kind == ND_CONDITIONAL || !always || effect_before;
+    bool stash = th->stash_in_place || e->kind == ND_CONDITIONAL || !always || effect_before
+        // 文頭へ動かすと、先に読む値を書き換えてしまう
+        || (e->type && is_str_type(e->type) && temp_is_producer(e) && effect_expr_writes(th->fn, e));
     if (temp_is_producer(e) && !escape) {
         int off = th->next_offset;
         th->next_offset = layout_next_frame_offset(th->next_offset);
