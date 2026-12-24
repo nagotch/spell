@@ -38,6 +38,10 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_const_generic_lsp.py"
 
+=== call-arg-lambda-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_call_arg_lambda_lsp.py"
+
 
 === docs-sync
 --- script

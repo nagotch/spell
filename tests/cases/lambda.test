@@ -94,15 +94,15 @@ def main() -> int:
 末尾の式は戻り値になりません
 
 === s171-8
---- error
+# 呼び出し引数の中の `=>:`（非末尾。閉じ行の先頭の `,` で次の引数へ続く）
+--- run
 def apply(g: fn(int) -> int, x: int) -> int:
     return g(x)
 def main() -> int:
     return apply((x) =>:
         return x * 2
     , 21)
---- message
-変数へ代入してから渡してください
+--- exit 42
 
 === s171-9
 --- error
@@ -1109,4 +1109,305 @@ class GoodLt {
 0 10
 1 2 3
 42 7 3 5 1 2
+
+=== callarg-1
+# 呼び出し引数の中の `=>:`（末尾引数・外側の変数の捕捉・関数の中・return の位置）
+--- run
+lim = 50
+r = last_true(0..100, x =>:
+    t = x * x
+    return t <= lim
+)
+print(r)
+def solve(n: int) -> int:
+    return first_true(0..=n, m =>:
+        return m * m >= n
+    )
+print(solve(60))
+def f(n: int) {
+    k = n
+    r = last_true(0..100, x =>:
+        return x * x <= k
+    )
+    print(r)
+}
+f(50)
+
+--- out
+7
+8
+7
+
+=== callarg-2
+# メソッドチェーン（戻り型の推論が int にも str にもなる。`)` の後に続けられる）
+--- run
+xs = [3, -1, 4, -1, 5]
+ys = xs.map(x =>:
+    if x < 0:
+        return 0
+    return x * 10
+).filter(_ > 0)
+print(ys)
+zs = xs.map((x: int) -> str =>:
+    s = f"{x}"
+    return s + "!"
+)
+print(zs)
+print(xs.map(x =>:
+    return x + 1
+).sum())
+
+--- out
+30 40 50
+3! -1! 4! -1! 5!
+15
+
+=== callarg-3
+# 非末尾の引数（閉じ行の先頭の `,`）・引数を縦に並べた形・SegTree の演算
+--- run
+def apply2(f: fn(int) -> int, g: fn(int) -> int, n: int) -> int:
+    return f(g(n))
+v = apply2(x =>:
+    y = x + 1
+    return y * 2
+, x => x - 1, 10)
+print(v)
+u = apply2(
+    x =>:
+        return x + 100
+    ,
+    x => x * 2,
+    10
+)
+print(u)
+seg = SegTree([3, 1, 4], 0, (p, q) =>:
+    return max(p, q)
+)
+print(seg.prod(0, 3))
+
+--- out
+20
+120
+4
+
+=== callarg-4
+# 入れ子（引数の中の本体にさらに引数形・文の位置の `=>:` の中・クラスのメソッド・波括弧ブロック・return の中）
+--- run
+w = [1, 2, 3].map(x =>:
+    inner = [10, 20].map(y =>:
+        return x * y
+    )
+    return inner.sum()
+)
+print(w)
+class Acc:
+    k: int
+    def __init__(self, k: int):
+        self.k = k
+    def run(self, xs: [int]) -> [int]:
+        return xs.map(x =>:
+            t = x * self.k
+            return t + 1
+        )
+a = Acc(3)
+print(a.run([1, 2]))
+def g() {
+    r = last_true(0..100, x =>:
+        return x * x <= 50
+    );
+    print(r)
+}
+g()
+h = (n: int) =>:
+    return [1, 2].map(x =>:
+        return x * n
+    ).sum()
+print(h(5))
+def mk(n: int) -> fn(int) -> int:
+    return x =>:
+        s = [1, 2].map(y =>:
+            return x * y
+        ).sum()
+        return s + n
+print(mk(1)(10))
+
+--- out
+30 60 90
+4 7
+7
+15
+31
+
+=== callarg-5
+# 本体の中の複数代入・if/else・for・`|`・外側の変数の捕捉
+--- run
+xs = [3, 1, 4]
+ys = xs.map(x =>:
+    a, b = x, 2
+    a, b = b, a
+    if a > 2:
+        return a + b
+    else:
+        return a * 10 + b
+)
+print(ys)
+base = 7
+zs = [1, 2].map(i =>:
+    t = 0
+    for j in 3:
+        t += i * j + base
+    return t | 1
+)
+print(zs)
+
+--- out
+23 21 24
+25 27
+
+=== callarg-6
+# print / `<<` の引数、配列・内包表記・Dict の中にある呼び出しの引数、debug のラベル
+--- run
+print([1, 2].map(x =>:
+    return x + 1
+), 5)
+<< [1, 2].map(x =>:
+    return x * 3
+)
+arr = [last_true(0..10, x =>:
+    return x < 5
+), 2]
+print(arr)
+cs = [[1, 2].map(x =>:
+    return x + 1
+).sum() for _ in 2]
+print(cs)
+d = {"k": [1, 2].map(x =>:
+    return x + 5
+)}
+print(d["k"])
+debug([1, 2].map(x =>:
+    return x + 1
+))
+--- flags --debug
+--- out
+2 3 5
+3 6
+4 2
+5 5
+6 7
+--- err
+[1, 2].map(x =>:
+    return x + 1
+) = [2, 3]
+
+=== callarg-7
+# 引数の中の `=>:` の診断: 1 行形は `x => 式` へ案内する
+--- error
+xs = [1, 2]
+print(xs.map(x =>: return x + 1))
+
+--- message
+呼び出し引数の中の`=>:`は本体を次の行から書いてください
+
+=== callarg-8
+# `return x)` のように最後の文の行で閉じる形は不可
+--- error
+xs = [1, 2]
+ys = xs.map(x =>:
+    return x + 1)
+print(ys)
+
+--- message
+閉じる`)`を次の行に書いてください
+
+=== callarg-9
+# 閉じ行の字下げが本体と `=>:` の行の間（中途半端）
+--- error
+xs = [1, 2]
+ys = xs.map(x =>:
+        return x
+    )
+print(ys)
+
+--- message
+`=>:`を書いた行の字下げに揃えてください
+
+=== callarg-10
+# 閉じ行の先頭が `)` / `,` 以外
+--- error
+xs = [1, 2]
+ys = xs.map(x =>:
+    return x
++ 1)
+print(ys)
+
+--- message
+次の行の先頭に`)`か`,`が必要ですが、`+`が見つかりました
+
+=== callarg-11
+# if / for / match の頭の式の中では書けない
+--- error
+xs = [1, 2]
+if xs.any(x =>:
+    return x > 1
+):
+    print(1)
+
+--- message
+頭の式の中では`=>:`のスイート本体は書けません
+
+=== callarg-12
+--- error
+xs = [1, 2]
+for y in xs.map(x =>:
+    return x
+):
+    print(y)
+
+--- message
+頭の式の中では`=>:`のスイート本体は書けません
+
+=== callarg-13
+# 本体の末尾の式は戻り値にならない（引数の中でも同じ）
+--- error
+xs = [1, 2]
+ys = xs.map(x =>:
+    x + 1
+)
+
+--- message
+値を返す必要があります
+
+=== callarg-14
+# 引数の中の本体で return が無い場合は void ラムダになり、値を取る引数へは渡せない
+--- error
+xs = [1, 2]
+ys = xs.map(x =>:
+    t = x + 1
+)
+
+--- message
+値を返す必要があります
+
+=== callarg-15
+# 配列の直下・括弧式の直下・Dict の直下は従来どおり書けない（その中の呼び出しの引数なら書ける）
+--- error
+d = {"k": x =>:
+    return 1
+}
+
+--- message
+スイート本体は書けません
+
+=== callarg-16
+# 括弧式の中の呼び出しの引数は書ける
+--- run
+xs = [1, 2, 3]
+y = (xs.any(x =>:
+    return x > 2
+))
+print(y)
+
+--- out
+true
 

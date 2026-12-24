@@ -1998,3 +1998,51 @@ d: Dict<Pos<3>, int> = Dict(); d[{1, 2, 3}]++;
 --- asm-has
 __probe_view__
 
+
+=== callarg-lambda-asm
+# 呼び出し引数の中の `=>:` は、同じ処理を式ラムダ `x => 式` で書いた場合と
+# 生成アセンブリが完全に一致する（性能影響なし）。非末尾・メソッドチェーン・入れ子も含む
+--- script
+cat > expr.sp <<'SP'
+lim = 50
+r = last_true(0..100, x => x * x <= lim)
+print(r)
+def f(n: int) -> int:
+    return first_true(0..=n, m => m * m >= n)
+def ap(g: fn(int) -> int, h: fn(int) -> int, n: int) -> int:
+    return g(h(n))
+print(f(60), ap(x => x * 2, x => x - 1, 10))
+xs = [3, -1, 4]
+print(xs.map(x => x * 10).filter(_ > 0))
+print([1, 2].map(x => [10, 20].map(y => x * y).sum()))
+SP
+cat > arg.sp <<'SP'
+lim = 50
+r = last_true(0..100, x =>:
+    return x * x <= lim
+)
+print(r)
+def f(n: int) -> int:
+    return first_true(0..=n, m =>:
+        return m * m >= n
+    )
+def ap(g: fn(int) -> int, h: fn(int) -> int, n: int) -> int:
+    return g(h(n))
+print(f(60), ap(x =>:
+    return x * 2
+, x => x - 1, 10))
+xs = [3, -1, 4]
+print(xs.map(x =>:
+    return x * 10
+).filter(_ > 0))
+print([1, 2].map(x =>:
+    return [10, 20].map(y =>:
+        return x * y
+    ).sum()
+))
+SP
+"$SPELL" -S -o expr expr.sp
+"$SPELL" -S -o arg arg.sp
+test -s expr.s
+diff -u expr.s arg.s
+
