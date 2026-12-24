@@ -557,3 +557,244 @@ def main():
 --- out
 6030780 1005 1004 1005 1
 
+=== value-class-copies-released
+# ローカルと無印引数の Dict/Set の複製は解放する。別名が出る使い方は解放しない
+--- run
+value class Bag:
+    xs: [int]
+    def __init__(self):
+        self.xs = [1, 2, 3]
+    def add(self, v: int):
+        self.xs.append(v)
+    def items(self) -> [int]:
+        return self.xs
+    def me(self) -> Bag:
+        return self
+    def total(self) -> int:
+        return self.xs.sum
+value class Pair:
+    a: Bag
+    def __init__(self):
+        self.a = Bag()
+    def inner(self) -> Bag:
+        return self.a
+G = Set<int>()
+def junk():
+    a = [9, 9, 9, 9]
+    b = [8, 8, 8, 8, 8, 8, 8, 8]
+    c = [7, 7, 7, 7]
+def ret_param(s: Set<int>) -> Set<int>:
+    s.add(100)
+    return s
+def ret_local() -> Set<int>:
+    a = Set<int>()
+    a.add(1)
+    b = a
+    b.add(2)
+    return b
+def ret_ro(ro s: Set<int>) -> Set<int>:
+    return s
+def keep_global(s: Set<int>):
+    rw G
+    G = s
+def size(s: Set<int>) -> int:
+    s.add(5)
+    return s.len
+def rsize(ro s: Set<int>) -> int:
+    return s.len
+def change(rw s: Set<int>):
+    s.add(77)
+def early(d: Dict<int, int>, k: int) -> int:
+    for key in d:
+        if key == k:
+            return d[key]
+    d[k] = 5
+    return d[k]
+def show(s: Set<int>):
+    for i in 0..110:
+        if i in s:
+            print(i, end=" ")
+    print("")
+def bags():
+    p = Bag()
+    q = p
+    r = q.me()
+    q.add(4)
+    junk()
+    print(r.total(), q.total(), p.total())
+    pr = Pair()
+    w = pr
+    u = w.inner()
+    w.a.add(10)
+    junk()
+    print(u.total(), w.a.total(), pr.a.total())
+    bs = [p]
+    z = p
+    bs.append(z)
+    z.add(50)
+    junk()
+    print(bs[0].total(), bs[1].total(), z.total())
+def main():
+    rw G
+    base = Set<int>()
+    base.add(1)
+    base.add(2)
+    for i in 0..5:
+        a = base
+        a.add(i + 10)
+        b = ret_param(a)
+        junk()
+        show(b)
+        c = ret_local()
+        junk()
+        show(c)
+        e = base
+        f = ret_ro(e)
+        f.add(3)
+        junk()
+        show(e)
+        show(f)
+        h = base
+        h.add(40 + i)
+        keep_global(h)
+        junk()
+        show(G)
+        print(size(h), rsize(h), h.len)
+        j = h
+        change(j)
+        k = j
+        fn2 = (x: int) => x in k
+        junk()
+        print(fn2(77), j.len)
+        lst = [Set<int>()]
+        m = base
+        lst.append(m)
+        m.add(60)
+        lst[0] = m
+        junk()
+        show(lst[0])
+        show(lst[1])
+        d = Dict<int, int>()
+        for t in 0..20:
+            d[t] = t * 2
+        d2 = d
+        print(early(d2, 7), early(d2, 100), d.len, d2.len)
+        q = h
+        q = base
+        q.add(90)
+        q = h
+        junk()
+        show(q)
+        o = base
+        it = 0
+        for v in o:
+            it += v
+            if v > 0:
+                break
+        junk()
+        print(it, o.len)
+    bags()
+    h = Heap<int>()
+    for t in 0..10:
+        h.push((t * 7) % 10)
+    for t in 0..3:
+        g = h
+        x = g.pop()
+        junk()
+        print(x, g.len, h.len, g.peek())
+    dq = Deque<int>()
+    dq.push_back(1)
+    dq.push_front(0)
+    for t in 0..3:
+        e = dq
+        e.push_back(t)
+        junk()
+        print(e.pop_front(), e.len, dq.len)
+--- out
+1 2 10 100 
+1 2 
+1 2 3 
+1 2 3 
+1 2 40 
+4 3 3
+true 4
+1 2 60 
+1 2 
+14 5 20 20
+1 2 40 
+1 2
+1 2 11 100 
+1 2 
+1 2 3 
+1 2 3 
+1 2 41 
+4 3 3
+true 4
+1 2 60 
+1 2 
+14 5 20 20
+1 2 41 
+1 2
+1 2 12 100 
+1 2 
+1 2 3 
+1 2 3 
+1 2 42 
+4 3 3
+true 4
+1 2 60 
+1 2 
+14 5 20 20
+1 2 42 
+1 2
+1 2 13 100 
+1 2 
+1 2 3 
+1 2 3 
+1 2 43 
+4 3 3
+true 4
+1 2 60 
+1 2 
+14 5 20 20
+1 2 43 
+1 2
+1 2 14 100 
+1 2 
+1 2 3 
+1 2 3 
+1 2 44 
+4 3 3
+true 4
+1 2 60 
+1 2 
+14 5 20 20
+1 2 44 
+1 2
+10 10 6
+16 16 6
+6 6 56
+0 9 10 1
+0 9 10 1
+0 9 10 1
+0 2 2
+0 2 2
+0 2 2
+
+=== value-class-copy-memory
+--- run
+def use(d: Dict<int, int>) -> int { d[0] += 1; return d[0] + d.len }
+def main() {
+    base = Dict<int, int>()
+    for i in 0..1000 { base[i] = i }
+    t = 0
+    for i in 0..10000 { e = base; e[1] += i; t += e[1] + e.len + use(base) }
+    s = Set<int>()
+    for i in 0..1000 { s.add(i) }
+    for i in 0..10000 { u = s; u.add(i); t += u.len; if i in u { t += 1 } }
+    print(t, base[0], base.len, s.len)
+}
+--- ulimit-v 100000
+--- out
+80034000 0 1000 1000
+

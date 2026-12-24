@@ -294,6 +294,174 @@ static GenHolder* gen_new_global(GenScan* gs, char* name, int len,
     return h;
 }
 
+// ---- 値クラスの複製の解放 ----
+//
+// 値クラスの戻り値や要素の読み出しは、複製せず元の実体を指すことが
+// ある。そのため解放してよい複製は、次の条件を満たす変数のものだけ:
+//   - 中に値クラス・クラス参照を持たない（部分を指す別名ができない）
+//   - 読みが全て、別名を外へ出さない位置にある
+
+// 値の中にも結果にも、インスタンスを指しうる参照が無い型
+static bool gen_flat_type(const Type* t) {
+    if (!t) {
+        return false;
+    }
+    if (is_str_type((Type*)t) || type_is_inline_scalar((Type*)t)) {
+        return true;
+    }
+    switch (t->kind) {
+        case TY_CHAR:
+        case TY_VOID:
+            return true;
+        case TY_ARRAY:
+            return gen_flat_type(t->elem);
+        case TY_TUPLE:
+            for (int i = 0; i < t->count; i++) {
+                if (!gen_flat_type(t->elems[i])) {
+                    return false;
+                }
+            }
+            return true;
+        default:
+            return false;
+    }
+}
+
+// 入れ子の値クラスは持ち主と一緒に解放される。部分を返すメソッドや
+// フィールド読みは、結果の型で危険な使い方と分かる
+static bool gen_flat_value_class_at(Type* t, int depth) {
+    if (!t || depth > 8 || is_str_type(t) || !type_is_value_class(t)) {
+        return false;
+    }
+    for (Field* f = layout_class(t)->fields; f; f = f->next) {
+        // 関数値のフィールド（Dict の工場）は解放の対象外
+        if (!f->type || (f->type->kind != TY_FUNC && !gen_flat_type(f->type)
+                && !gen_flat_value_class_at(f->type, depth + 1))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool gen_flat_value_class(Type* t) {
+    return gen_flat_value_class_at(t, 0);
+}
+
+typedef struct {
+    Function* fn;
+    IntSet* slots;   // 調べる値を持つスロット（途中で借りた一時スロットを含む）
+    bool grew;
+    bool unsafe;
+} GenCopyUse;
+
+static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu);
+
+static void gen_copy_walk_list(Node* n, Node* parent, GenCopyUse* cu) {
+    for (; n && !cu->unsafe; n = n->next) {
+        gen_copy_walk(n, parent, cu);
+    }
+}
+
+// 呼び出し parent の位置 e（受け手か引数）が別名を外へ出さないか
+static bool gen_copy_call_ok(Node* e, Node* parent) {
+    if (parent->builtin) {
+        return false;
+    }
+    if (parent->kind == ND_MCALL && parent->left_child == e) {
+        Function* f = parent->func;
+        // 反復子は変数の生きている間だけ使う
+        return gen_flat_type(parent->type)
+            || (f && f->from_prelude && f->len == 8 && !memcmp(f->name, "__iter__", 8));
+    }
+    int pi = parent->kind == ND_MCALL || (parent->kind == ND_FUNCALL && parent->klass) ? 1 : 0;
+    for (Node* a = parent->args; a; a = a->next, pi++) {
+        if (a != e) {
+            continue;
+        }
+        // 無印の引数は呼び出し先が複製する
+        if (parent->kind != ND_VCALL && parent->func && pi < MAX_PARAMS
+                && parent->func->param_borrow[pi] == BORROW_NONE) {
+            return true;
+        }
+        return gen_flat_type(parent->type);
+    }
+    return false;
+}
+
+static void gen_copy_use(Node* e, Node* parent, GenCopyUse* cu) {
+    if (parent && parent->kind == ND_ASSIGN && parent->left_child == e) {
+        return;
+    }
+    if (parent && parent->kind == ND_ASSIGN && parent->right_child == e && parent->no_bind_copy
+            && parent->left_child->kind == ND_LVAR && !parent->left_child->name) {
+        if (!iset_has(cu->slots, parent->left_child->offset)) {
+            iset_add(&cu->slots, parent->left_child->offset);
+            cu->grew = true;
+        }
+        return;
+    }
+    if (parent && parent->kind == ND_VCOPY) {
+        return;
+    }
+    if (parent && parent->kind == ND_MEMBER && !parent->func && gen_flat_type(parent->type)) {
+        return;
+    }
+    if (parent && (parent->kind == ND_MCALL || parent->kind == ND_FUNCALL || parent->kind == ND_VCALL)
+            && gen_copy_call_ok(e, parent)) {
+        return;
+    }
+    cu->unsafe = true;
+}
+
+static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu) {
+    if (!e || cu->unsafe) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        for (Capture* cap = e->captures; cap; cap = cap->next) {
+            if (!cap->src_is_env && iset_has(cu->slots, cap->src_offset)) {
+                cu->unsafe = true;
+            }
+        }
+        return;
+    }
+    if (e->kind == ND_LVAR && iset_has(cu->slots, e->offset)) {
+        gen_copy_use(e, parent, cu);
+        return;
+    }
+    gen_copy_walk(e->left_child, e, cu);
+    if (e->right_child != e->args) {
+        gen_copy_walk(e->right_child, e, cu);
+    }
+    gen_copy_walk(e->cond, e, cu);
+    // 文の列。値として読まれる位置ではないので親を渡さない
+    gen_copy_walk_list(e->then, NULL, cu);
+    gen_copy_walk_list(e->els, NULL, cu);
+    gen_copy_walk_list(e->init, NULL, cu);
+    gen_copy_walk_list(e->inc, NULL, cu);
+    gen_copy_walk_list(e->body, NULL, cu);
+    gen_copy_walk_list(e->args, e, cu);
+}
+
+// スロット off が持つ値クラスの複製を、そのスロットだけが指し続けるか
+static bool gen_copy_owned_slot(Function* fn, int off, Type* type) {
+    if (!gen_flat_value_class(type)) {
+        return false;
+    }
+    GenCopyUse cu = { fn, NULL, true, false };
+    iset_add(&cu.slots, off);
+    while (cu.grew && !cu.unsafe) {
+        cu.grew = false;
+        gen_copy_walk_list(fn->body, NULL, &cu);
+    }
+    while (cu.slots) {
+        IntSet* s = cu.slots;
+        cu.slots = s->next;
+        free(s);
+    }
+    return !cu.unsafe;
+}
+
 // ---- 走査1: 保持変数の登録と束縛の分類 ----
 
 static void gen_record_bind(GenScan* gs, Node* assign, GenHolder* h) {
@@ -305,7 +473,8 @@ static void gen_record_bind(GenScan* gs, Node* assign, GenHolder* h) {
                 && !memcmp(rhs->name, h->name, h->len)))) {
         return;
     }
-    bool is_gen = gen_is_generation_expr(rhs);
+    bool is_gen = gen_is_generation_expr(rhs)
+        || (rhs && rhs->kind == ND_VCOPY && !h->global && gen_copy_owned_slot(gs->fn, h->off, h->type));
     if (is_gen) {
         h->has_gen_bind = true;
     } else {
@@ -1485,6 +1654,17 @@ static void gen_analysis_fn(Function* fn) {
         }
         if (!h->has_gen_bind) {
             h->disqualified = true;
+            // 無印の値クラス引数は、入口の複製を呼び出し先が持つ
+            int i = layout_param_index(h->off);
+            if (h->is_param && !h->has_other_bind && i >= 0 && i < fn->nparams && i < MAX_PARAMS
+                    && h->off == layout_param_offset(i) && fn->param_borrow[i] == BORROW_NONE
+                    && gen_copy_owned_slot(fn, h->off, h->type)) {
+                DropVar* dv = calloc(1, sizeof(DropVar));
+                dv->offset = h->off;
+                dv->type = h->type;
+                dv->next = fn->drop_vars;
+                fn->drop_vars = dv;
+            }
             continue;
         }
         bool needs_flag = h->global || h->is_param || h->has_escape
