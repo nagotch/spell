@@ -632,3 +632,35 @@ ab! 0
 st+ 0
 ab!! cd st++ ef% gh&
 
+=== borrowed-str-params
+# 読むだけの str 引数は借用する。持ち主の値も結果も変わらない
+--- run
+def mk(i: int) -> str { return "m" + f"{i}" }
+def count(w: str, c: str) -> int { n = 0; for x in w { if x == c { n += 1 } } ; return n }
+def shout(s: str) -> str { return s.upper + "!" }
+def keep(s: str) -> [str] { a = [s]; a.append(s); return a }
+def cat(a: str, b: str) -> str { r = a; r += b; return r }
+def chars(s: str) -> str { t = ""; for c in s { x = c; t += x } ; return t }
+def mixed(s: str) -> str { x = "a"; for c in s { x = c }; y = x; x = mk(1); return x + y }
+def pick(s: str, i: int) -> str { c = "z"; if i > 0 { c = s[i] } elif i < 0 { c = s + "" }; return c }
+def twice(s: str) -> str { f = (k: int) => s + f"{k}"; return f(1) + f(2) }
+def main() {
+    t = 0
+    for i in 0..2000 {
+        w = mk(i)
+        t += count(w, "1")
+        a = keep(w)
+        w = mk(i + 1)
+        t += a[0].len + a[1].len + shout(w).len + cat(w, a[0]).len + chars(w).len
+        t += mixed(w).len + pick(w, 1).len + pick(w, -1).len + twice(w).len
+    }
+    print(t)
+    w = mk(5); a = keep(w); w += "x"; print(a, w, cat(a[0], w), mixed(w), pick(w, 1), twice(w))
+    f = shout
+    v = mk(7); print(f(v), v, f(mk(8)))
+}
+--- out
+95628
+m5 m5 m5x m5m5x m1x 5 m5x1m5x2
+M7! m7 M8!
+

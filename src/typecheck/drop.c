@@ -285,6 +285,54 @@ static bool str_temp_owned(Node* e) {
     }
 }
 
+// 共有数を数える必要のない不滅の値（リテラル・1文字キャッシュ）か
+static bool str_immortal_value(Node* e) {
+    if (!e) {
+        return false;
+    }
+    if (e->kind == ND_FUNCALL) {
+        return e->lit_id > 0;
+    }
+    return e->kind == ND_INDEX && e->left_child->kind == ND_GVAR && e->left_child->len == 11
+        && !memcmp(e->left_child->name, "__char_strs", 11);
+}
+
+// 不滅でない値が入りうるローカルを集める。ここに無い str は解放が要らない
+static void collect_counted_str_slots(Node* n, IntSet** slots) {
+    for (; n; n = n->next) {
+        if (n->kind == ND_ASSIGN && n->left_child->kind == ND_LVAR && !str_immortal_value(n->right_child)) {
+            iset_add(slots, n->left_child->offset);
+        }
+        if (n->kind == ND_UNARY && n->op.unop == OP_ADDR && n->left_child->kind == ND_LVAR) {
+            iset_add(slots, n->left_child->offset);
+        }
+        if ((n->kind == ND_EXCHANGE || n->kind == ND_EXCHANGE_SLOTS) && n->left_child && n->right_child) {
+            if (n->left_child->kind == ND_LVAR) {
+                iset_add(slots, n->left_child->offset);
+            }
+            if (n->right_child->kind == ND_LVAR) {
+                iset_add(slots, n->right_child->offset);
+            }
+        }
+        if (n->kind == ND_LAMBDA) {
+            for (Capture* c = n->captures; c; c = c->next) {
+                if (!c->src_is_env) {
+                    iset_add(slots, c->src_offset);
+                }
+            }
+        }
+        collect_counted_str_slots(n->left_child, slots);
+        collect_counted_str_slots(n->right_child, slots);
+        collect_counted_str_slots(n->cond, slots);
+        collect_counted_str_slots(n->then, slots);
+        collect_counted_str_slots(n->els, slots);
+        collect_counted_str_slots(n->init, slots);
+        collect_counted_str_slots(n->inc, slots);
+        collect_counted_str_slots(n->body, slots);
+        collect_counted_str_slots(n->args, slots);
+    }
+}
+
 // str を渡された場所の値を受け取って（または手放して）返す組み込みか
 static bool str_consumes_target(Node* e) {
     return e && (e->builtin == BUILTIN_STR_OWN || e->builtin == BUILTIN_STR_APPEND
@@ -2760,10 +2808,15 @@ void drop_analysis(Function* prog) {
         as.taints = taints;
         as.npins = 0;
         as.unpinned = 0;
+        IntSet* counted = NULL;
+        collect_counted_str_slots(fn->body, &counted);
         for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
             int i = layout_param_index(dv->offset);
-            if (i >= 0 && i < fn->nparams && dv->offset == layout_param_offset(i)
-                    && (fn->implicit_ro_params & (1ULL << i))) {
+            bool param = i >= 0 && i < fn->nparams && dv->offset == layout_param_offset(i);
+            if (param && (fn->implicit_ro_params & (1ULL << i))) {
+                continue;
+            }
+            if (!param && is_str_type(dv->type) && !iset_has(counted, dv->offset)) {
                 continue;
             }
             if (iset_has(taints, dv->offset)

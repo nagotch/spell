@@ -765,7 +765,86 @@ static bool implicit_ro_body(const Function* fn, const Node* node) {
     return true;
 }
 
+// str 引数の読みが、共有数を持たなくてよい位置だけにあるか。持ち主は
+// 呼び出し元で、この関数はどの場所も書き換えないので、呼び出し中は残る
+static bool str_param_only_read(const Node* n, const Node* parent, int off) {
+    for (; n; n = n->next) {
+        if (n->kind == ND_LAMBDA) {
+            for (Capture* c = n->captures; c; c = c->next) {
+                if (!c->src_is_env && c->src_offset == off) {
+                    return false;
+                }
+            }
+        } else if (n->kind == ND_LVAR && n->offset == off) {
+            if (n->move_read || !parent) {
+                return false;
+            }
+            switch (parent->kind) {
+                case ND_VCOPY:
+                case ND_INDEX:
+                    break;
+                case ND_MEMBER:
+                    break;
+                case ND_MCALL:
+                case ND_FUNCALL:
+                case ND_VCALL:
+                    if (parent->builtin == BUILTIN_STR_OWN || parent->builtin == BUILTIN_STR_APPEND
+                            || parent->builtin == BUILTIN_STR_WRITEBACK) {
+                        return false;
+                    }
+                    break;
+                case ND_ASSIGN:
+                    // 一時スロットへの借用だけを許す
+                    if (parent->right_child != n || !parent->no_bind_copy
+                            || parent->left_child->kind != ND_LVAR || parent->left_child->name) {
+                        return false;
+                    }
+                    break;
+                default:
+                    return false;
+            }
+        }
+        // for などを下ろした ND_BLOCK には、書き換え前のフィールドが残る
+        if (n->kind == ND_BLOCK) {
+            if (!str_param_only_read(n->body, NULL, off)) {
+                return false;
+            }
+            continue;
+        }
+        const Node* kids[] = { n->left_child, n->right_child == n->args ? NULL : n->right_child,
+            n->cond, n->then, n->els, n->init, n->inc, n->body, n->args, n->reresolve };
+        for (int i = 0; i < (int)(sizeof(kids) / sizeof(kids[0])); i++) {
+            // 文の列の中では、読みの値は使われない
+            bool list = kids[i] && (i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
+            if (!str_param_only_read(kids[i], list ? NULL : n, off)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static uint64_t implicit_ro_str_params(const Function* fn) {
+    if (fn->is_lambda || !fn->name_tok || !effect_fn_writes_nothing((Function*)fn)) {
+        return 0;
+    }
+    uint64_t params = 0;
+    for (int i = fn->klass ? 1 : 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        if (fn->param_borrow[i] == BORROW_NONE && fn->param_types[i] && is_str_type(fn->param_types[i])
+                && str_param_only_read(fn->body, NULL, layout_param_offset(i))) {
+            params |= 1ULL << i;
+        }
+    }
+    return params;
+}
+
+static uint64_t implicit_ro_array_params(const Function* fn);
+
 uint64_t implicit_ro_params(const Function* fn) {
+    return implicit_ro_str_params(fn) | implicit_ro_array_params(fn);
+}
+
+static uint64_t implicit_ro_array_params(const Function* fn) {
     if (fn->klass || fn->is_lambda || !fn->name_tok
             || (fn->len == 4 && !memcmp(fn->name, "main", 4))
             || !type_is_inline_scalar(fn->return_type)) {

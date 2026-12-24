@@ -165,6 +165,7 @@ bool call_may_borrow(Function* prog, const Node* call, int index);
 // effect.c
 void effect_analysis(Function* prog);
 bool effect_expr_writes(Function* fn, Node* e);
+bool effect_fn_writes_nothing(Function* fn);
 
 // generation.c
 void gen_analysis(Function* prog);

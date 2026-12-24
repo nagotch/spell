@@ -176,6 +176,10 @@ static bool effect_write(Effect* e, Function* fn, Node* place) {
         return changed;
     }
     if (place->kind == ND_GVAR) {
+        // 1文字キャッシュは最初の参照で埋めるだけで、中身は不滅
+        if (place->len >= 11 && !memcmp(place->name, "__char_strs", 11)) {
+            return changed;
+        }
         return effect_add_name(e, write_name_id(place->name, place->len, false, true)) || changed;
     }
     int pi = by_ref_param_of(fn, place);
@@ -304,6 +308,17 @@ bool effect_expr_writes(Function* fn, Node* e) {
     bool writes = !effect_is_empty(&effect);
     effect_free(&effect);
     return writes;
+}
+
+// 呼んでも呼び出し元の場所がどれも書き換わらないか
+bool effect_fn_writes_nothing(Function* fn) {
+    const Effect* e = &fn_effect(fn)->effect;
+    for (int i = 0; i < e->words; i++) {
+        if (e->names[i]) {
+            return false;
+        }
+    }
+    return !e->params && !e->captured;
 }
 
 // ---- 衝突する読みを切り離す ----
