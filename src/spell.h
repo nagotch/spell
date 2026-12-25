@@ -1355,6 +1355,7 @@ extern Type ty_void;
 long token_start(Token* tok);
 long token_end(Token* tok);
 char* token_text(Token* tok);
+char* token_found_text(Token* tok);
 
 void report_complexity(Function* prog);
 void report_complexity_to(FILE* out, Function* prog, Function* only);

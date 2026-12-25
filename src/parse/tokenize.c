@@ -788,3 +788,11 @@ char* token_text(Token* tok) {
     }
     return buf;
 }
+
+// 「〜が必要ですが、」の後ろに続く文。EOF のときは token_text() が NULL を返すため専用の文言にする
+char* token_found_text(Token* tok) {
+    static char buf[320];
+    if (tok->kind == TK_EOF) return "ファイルの末尾に達しました";
+    snprintf(buf, sizeof(buf), "%sが見つかりました", token_text(tok));
+    return buf;
+}

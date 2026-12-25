@@ -2684,7 +2684,7 @@ static Node* parse_comprehension(CompClause* cc) {
         } else {
             Token* v = consume_ident();
             if (!v) {
-                error_at(token_start(token), token_end(token), "内包表記のループ変数が必要ですが、%sが見つかりました", token_text(token));
+                error_at(token_start(token), token_end(token), "内包表記のループ変数が必要ですが、%s", token_found_text(token));
             }
             if (v->len != cc->leaves[0]->len || memcmp(v->str, cc->leaves[0]->str, v->len)) {
                 error_at(token_start(v), token_end(v), "内包表記のループ変数は`%.*s`ですが、`%.*s`が見つかりました", cc->leaves[0]->len, cc->leaves[0]->str, v->len, v->str);
@@ -2705,7 +2705,7 @@ static Node* parse_comprehension(CompClause* cc) {
         } else {
             Token* v = consume_ident();
             if (!v) {
-                error_at(token_start(token), token_end(token), "内包表記のループ変数が必要ですが、%sが見つかりました", token_text(token));
+                error_at(token_start(token), token_end(token), "内包表記のループ変数が必要ですが、%s", token_found_text(token));
             }
             if (v->len != cc->leaves[0]->len || memcmp(v->str, cc->leaves[0]->str, v->len)) {
                 error_at(token_start(v), token_end(v), "内包表記のループ変数は`%.*s`ですが、`%.*s`が見つかりました", cc->leaves[0]->len, cc->leaves[0]->str, v->len, v->str);
@@ -2984,7 +2984,7 @@ static Type* parse_type_arg(Class* klass, int index) {
         }
         int param = token->kind == TK_IDENT ? tparam_index(token) : -1;
         if (param < 0 || !parsing_klass->tparam_is_num[param]) {
-            error_at(token_start(start), token_end(start), "クラス`%.*s`の型引数`%.*s`には整数リテラルが必要ですが、%sが見つかりました", klass->len, klass->name, plen, pname, token_text(start));
+            error_at(token_start(start), token_end(start), "クラス`%.*s`の型引数`%.*s`には整数リテラルが必要ですが、%s", klass->len, klass->name, plen, pname, token_found_text(start));
         }
         token = token->next;
         return tparam_type(start);
@@ -3067,7 +3067,7 @@ static Type* parse_type_head(bool elem_head) {
         if (token->kind == TK_EOF) {
             error_at(token_start(token), token_end(token), "型名が必要ですが、ファイルの末尾に達しました");
         }
-        error_at(token_start(token), token_end(token), "型名が必要ですが、%sが見つかりました", token_text(token));
+        error_at(token_start(token), token_end(token), "型名が必要ですが、%s", token_found_text(token));
     }
     int tparam = tparam_index(ident);
     if (tparam >= 0) {

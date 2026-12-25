@@ -1796,7 +1796,7 @@ static Node* stmt() {
         consume("-");
         consume("=");
         if (token->kind != TK_KEYWORD || token->keyword != KW_IN) {
-            error_at(token_start(token), token_end(token), "`in`が必要ですが、%sが見つかりました", token_text(token));
+            error_at(token_start(token), token_end(token), "`in`が必要ですが、%s", token_found_text(token));
         }
         token = token->next;
         expect("[");
@@ -2476,8 +2476,8 @@ static Node* parse_loop_target() {
     Token* id = consume_ident();
     if (!id) {
         error_at(token_start(token), token_end(token),
-                 "ループ分解の対象は変数名でなければなりませんが、%sが見つかりました",
-                 token_text(token));
+                 "ループ分解の対象は変数名でなければなりませんが、%s",
+                 token_found_text(token));
     }
     Node* leaf = create_node(ND_LVAR);
     leaf->name = id->str;
@@ -2822,9 +2822,9 @@ static Function* function(Class* klass) {
     Token* tok = consume_ident();
     if (!tok) {
         if (token) {
-            error_at(token_start(token), token_end(token), "関数名が必要ですが、%sが見つかりました", token_text(token));
+            error_at(token_start(token), token_end(token), "関数名が必要ですが、%s", token_found_text(token));
         } else {
-            error_at(token_start(token), token_end(token), "関数名が必要ですが、ファイルの末尾に達しました", token_text(token));
+            error_at(token_start(token), token_end(token), "関数名が必要ですが、ファイルの末尾に達しました");
         }
     }
     char* name = tok->str;
@@ -3548,7 +3548,7 @@ static void parse_tparams(Class* klass) {
     do {
         Token* tparam = consume_ident();
         if (!tparam) {
-            error_at(token_start(token), token_end(token), "型パラメータ名が必要ですが、%sが見つかりました", token_text(token));
+            error_at(token_start(token), token_end(token), "型パラメータ名が必要ですが、%s", token_found_text(token));
         }
         bool is_num = consume(":");
         long min = 0;
@@ -3775,7 +3775,7 @@ static void class_decl(Function** cur) {
     consume_keyword(KW_CLASS);
     Token* tok = consume_ident();
     if (!tok) {
-        error_at(token_start(token), token_end(token), "クラス名が必要ですが、%sが見つかりました", token_text(token));
+        error_at(token_start(token), token_end(token), "クラス名が必要ですが、%s", token_found_text(token));
     }
     Class* klass = register_class(tok->str, tok->len);
     if (pending_lang_attr) {
@@ -4031,7 +4031,7 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     }
     Token* field_tok = consume_ident();
     if (!field_tok) {
-        error_at(token_start(token), token_end(token), "フィールド名が必要ですが、%sが見つかりました", token_text(token));
+        error_at(token_start(token), token_end(token), "フィールド名が必要ですが、%s", token_found_text(token));
     }
     for (Field* f = klass->fields; f; f = f->next) {
         // クラス本体の `if` で分かれたフィールドは、実体化で照合する
