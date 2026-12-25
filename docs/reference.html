@@ -75,7 +75,7 @@
 <h3 id="search-組み込みの型">組み込みの型</h3>
 <table>
   <tr><th>型</th><th>内容</th><th>備考</th></tr>
-  <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td>オーバーフローは2の補数で巻き戻る</td></tr>
+  <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td>組み込み定数リテラル <code>INT_MAX</code> / <code>INT_MIN</code> あり。オーバーフローは2の補数で巻き戻る</td></tr>
   <tr><td><code>inf</code></td><td>飽和する無限大を持つ整数（§09）</td><td>リテラルは <code>INF</code>。演算は ±INF で飽和する</td></tr>
   <tr><td><code>bool</code></td><td>真偽値</td><td>リテラルは <code>true</code> / <code>false</code>（短縮形 <code>T</code> / <code>F</code>）。比較や論理演算も作る（後述）</td></tr>
   <tr><td><code>str</code></td><td>文字列</td><td>中身は文字コード（<code>int</code>）の配列</td></tr>
@@ -94,6 +94,7 @@
   <code>_</code> は数字と数字の間だけに置けます（先頭・末尾・連続・<code>e</code> の直前直後はエラー）。
   値は最大 <code>9223372036854775807</code> までで、超えるリテラルはコンパイルエラーです。
   範囲記法 <code>1..10</code> や <code>e6</code> という変数名とは衝突しません。
+  64ビット符号つき整数の境界値として、組み込みリテラル <code>INT_MAX</code>（<code>9223372036854775807</code>）と <code>INT_MIN</code>（<code>-9223372036854775808</code>）が使えます（<code>INF</code> / <code>true</code> / <code>false</code> と同じく再代入できず、定数畳み込みの対象になります）。
 </p>
 
 <figure class="code">
@@ -388,7 +389,7 @@ true false</pre>
   条件式の正規形は <code>a if c else b</code> です。記号形の <code>a?c|b</code> も同じ意味です。
   <code>c</code> は <code>bool</code> 型で、最初に一度だけ評価されます。
   真なら <code>a</code>、偽なら <code>b</code> だけを評価します。
-  両側は同じ型の値を返す必要があり、配列やタプルには通常の値コピーの規則が適用されます。
+  両側は同じ型の値を返す必要があり（<code>int</code> と <code>inf</code> の混在は <code>inf</code> に統一されます）、配列やタプルには通常の値コピーの規則が適用されます。
 </p>
 <pre><code>def main():
     n = 7
@@ -1407,12 +1408,13 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
   <tr><td><code>/</code> <code>%</code></td><td><code>int</code> と同じ床方式が土台。<code>INF / 有限</code> は符号で ±INF、<code>有限 / INF</code> は 0</td></tr>
   <tr><td>未定義演算</td><td><code>INF + -INF</code>、<code>INF - INF</code>、<code>INF * 0</code>、<code>INF / INF</code>（<code>%</code> も同じ形）はエラー。定数で判明すればコンパイルエラー、実行時に起きればエラーを表示して異常終了します</td></tr>
   <tr><td>比較・<code>min</code> / <code>max</code>・<code>abs</code></td><td>通常の整数と同じ規則。<code>abs(-INF)</code> は <code>INF</code></td></tr>
-  <tr><td>変換</td><td><code>int</code> からは自動で広がります（範囲を超える値は ±INF に飽和）。逆は明示変換 <code>int(x)</code> のみで、INF は内部表現の数値 4611686018427387904 になります</td></tr>
+  <tr><td>変換</td><td><code>int</code> からは自動で広がります（範囲を超える値は ±INF に飽和）。逆は明示変換 <code>int(x)</code> のみで、INF は内部表現の数値 4611686018427387904 になります。条件式（<code>1 if c else INF</code> / <code>1?c|INF</code>）やジェネリック型推論でも <code>int</code> と <code>inf</code> が混在すると <code>inf</code> に統一されます。関数の無印・<code>ro</code> 引数が <code>[inf]</code> を受ける位置には <code>[int]</code> も渡せます（一時コピーを ±INF にクランプして渡し、呼び出し側で解放します。<code>rw</code> 引数・変数代入・2次元配列は対象外）</td></tr>
   <tr><td>表示</td><td>+INF は <code>inf</code>、−INF は <code>-inf</code>、有限値は通常の数値</td></tr>
 </table>
 <p>
   配列の要素型にもでき、<code>[INF; n]</code> や <code>[INF] * (n + 1)</code> から要素型が推論されます。<code>sum</code>（飽和加算）・<code>min</code>・<code>max</code>・<code>sort</code> がそのまま使えます。
   ゼロ値は有限の 0 です。なお、自分で変数 <code>INF</code> を定義していたプログラムでは <code>INF</code> がリテラルとして解釈されるようになります（<code>true</code> / <code>false</code> と同じ扱い）。
+  番兵に加減算が入る場面（DP や区間加算＋区間 min の <code>LazySegTree</code> など）には <code>INF</code>（<code>inf</code> 型）、番兵への演算がなく <code>int</code> のまま最速で扱いたい場面（純粋な区間 min/max の <code>SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))</code> など）には <code>INT_MAX</code> / <code>INT_MIN</code> を使い分けます。
 </p>
 
 <figure class="code">

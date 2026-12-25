@@ -141,6 +141,7 @@
   <li><strong>添字・区間の範囲外アクセスは未定義です</strong>（他のコンテナと同様、検査はしません）。<code>0 &lt;= l &lt;= r &lt;= len</code> の範囲で使ってください</li>
   <li><code>op</code> は結合法則を満たし、<code>e</code> がその単位元であることが前提です（<code>op(e, x) == op(x, e) == x</code>）。交換法則は不要で、左から右への順序が保たれます</li>
   <li>要素型 <code>T</code> が配列の場合、要素は値セマンティクスで複製されます</li>
+  <li>区間 min/max では、<code>int</code> 配列 <code>a</code> に対して <code>SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))</code>（<code>SegTree&lt;int&gt;</code>、変換・分岐なし）と <code>SegTree(a, INF, (x, y) =&gt; min(x, y))</code>（<code>SegTree&lt;inf&gt;</code>、構築時に <code>[int]</code> を一時クランプ変換）のどちらも型注釈なしで書けます</li>
 </ul>
 <figure class="code">
   <figcaption>例 — 区間和</figcaption>
@@ -163,27 +164,21 @@ t.set(4, 10)
 6</pre>
 </figure>
 <figure class="code">
-  <figcaption>例 — 区間 min</figcaption>
-<pre>def imin(a: int, b: int) -&gt; int:
-    if a &lt; b:
-        return a
-    return b
-t = SegTree(6, 1000000000, imin)
-t.set(0, 5)
-t.set(1, 2)
-t.set(2, 8)
-t.set(3, 1)
-t.set(4, 9)
-t.set(5, 3)
-&lt;&lt; t.prod(0, 6)
-&lt;&lt; t.prod(0, 3)
-&lt;&lt; t.prod(3, 6)</pre>
+  <figcaption>例 — 区間 min（INT_MAX と INF）</figcaption>
+<pre>a = [5, 2, 8, 1, 9, 3]
+t_int = SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))
+t_inf = SegTree(a, INF, (x, y) =&gt; min(x, y))
+&lt;&lt; t_int.prod(0, 6)
+&lt;&lt; t_int.prod(0, 3)
+&lt;&lt; t_inf.prod(3, 6)
+&lt;&lt; t_inf.prod(2, 2)</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>1
 2
-1</pre>
+1
+inf</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — 区間 gcd</figcaption>

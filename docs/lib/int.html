@@ -119,7 +119,7 @@
   <figcaption>シグネチャ</figcaption>
 <pre>class int</pre>
 </figure>
-<p>整数は64ビット符号つきで、コンパイラが直接扱う生の値です（箱詰めされません）。大きなリテラルもそのまま書けます。オーバーフローとゼロ除算は、手元での実行（debug）では位置つきのエラーで停止し、submit モードでは未定義です。2の補数で巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code> を使います。</p>
+<p>整数は64ビット符号つきで、コンパイラが直接扱う生の値です（箱詰めされません）。大きなリテラルもそのまま書け、最大値 <code>INT_MAX</code>（<code>9223372036854775807</code>）と最小値 <code>INT_MIN</code>（<code>-9223372036854775808</code>）が組み込みリテラルとして使えます（再代入不可・定数畳み込み可）。オーバーフローとゼロ除算は、手元での実行（debug）では位置つきのエラーで停止し、submit モードでは未定義です。2の補数で巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code> を使います。</p>
 <h2 id="search-演算">演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
@@ -147,14 +147,18 @@
 14</pre>
 </figure>
 <figure class="code">
-  <figcaption>例 — 大きなリテラル</figcaption>
-<pre>&lt;&lt; 9223372036854775807
-&lt;&lt; -9223372036854775807 - 1</pre>
+  <figcaption>例 — 大きなリテラルと INT_MAX / INT_MIN</figcaption>
+<pre>&lt;&lt; INT_MAX
+&lt;&lt; INT_MIN
+&lt;&lt; INT_MAX == 9223372036854775807
+&lt;&lt; INT_MIN == -9223372036854775807 - 1</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
 <pre>9223372036854775807
--9223372036854775808</pre>
+-9223372036854775808
+true
+true</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — 整数の反復</figcaption>
