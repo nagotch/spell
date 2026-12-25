@@ -628,10 +628,10 @@ void reject_tparam_target(Node* node) {
     }
 }
 
-// 関数名と同じ名前への代入は変数の初回束縛として扱う。
+// 関数名・未束縛プレースホルダと同じ名前への代入は変数の初回束縛として扱う。
 Node* bind_target_node(Node* node) {
     reject_tparam_target(node);
-    if (node->kind == ND_FUNCREF && node->tok) {
+    if ((node->kind == ND_FUNCREF || node->kind == ND_PLACEHOLDER) && node->tok) {
         return declare_var(node->tok, NULL);
     }
     if (node->kind == ND_LVAR && node->tok) {
@@ -3364,45 +3364,6 @@ Node* parse_fat_lambda(Token* kw) {
     return node;
 }
 
-// プレースホルダラムダ: `_ * 2` や `_1 + _2` のような、
-// プレースホルダを含む式全体をラムダにする。引数は `_1` .. `_arity`
-// で、`_` は `_1` の別名（同じスロットを指す）。引数の型は通常の
-// 名前つきラムダと同じく期待型から決まる。式の読み取りは通常の expr()
-// で、プレースホルダ名は引数として束縛済みのため、内側のスロット
-// では再度ラムダ化されない。外側の変数は通常のラムダと同じく
-// 値コピーで捕捉される
-Node* parse_placeholder_lambda(int arity, Token* first) {
-    static char* names[6] = {"_1", "_2", "_3", "_4", "_5", "_6"};
-    LambdaFrame frame;
-    lambda_frame_begin(&frame);
-    int first_offset = 0;
-    for (int i = 0; i < arity; i++) {
-        Token param = {};
-        param.kind = TK_IDENT;
-        param.str = names[i];
-        param.len = 2;
-        LVar* var = register_lvar(&param);
-        if (i == 0) {
-            first_offset = var->offset;
-        }
-    }
-    // `_` は第1引数の別名。新しいスロットは取らず、同じオフセットを
-    // 指す名前だけを locals の先頭へ足す
-    LVar* alias = calloc(1, sizeof(LVar));
-    alias->name = "_";
-    alias->len = 1;
-    alias->offset = first_offset;
-    alias->next = locals;
-    locals = alias;
-    Node* ret = create_node(ND_RETURN);
-    ret->tok = first;
-    ret->left_child = expr();
-    Node* node = lambda_frame_finish(&frame, ret, arity, NULL, NULL, NULL, first);
-    node->func->lambda_expr_body = true;
-    node->func->is_placeholder = true;
-    return node;
-}
-
 static Class* register_class(char* name, int len) {
     Class* klass = find_class(name, len);
     if (klass) {
@@ -4503,7 +4464,102 @@ static void promote_walk(Node* n, Promoted** list, int* end, RwName** seen) {
     }
 }
 
+static bool parse_subtree_has_placeholder(Node* n) {
+    if (!n || n->kind == ND_LAMBDA) {
+        return false;
+    }
+    if (n->kind == ND_PLACEHOLDER) {
+        return true;
+    }
+    Node* children[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
+                         n->init, n->inc, n->body, n->args, n->named_args, n->unpack_stmt };
+    for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+        for (Node* c = children[i]; c; c = c->next) {
+            if (parse_subtree_has_placeholder(c)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void mark_all_gvars_used(Node* n) {
+    if (!n || n->kind == ND_LAMBDA) {
+        return;
+    }
+    if (n->kind == ND_GVAR && n->tok) {
+        name_add(&names_used_by_funcs, n->tok);
+    }
+    Node* children[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
+                         n->init, n->inc, n->body, n->args, n->named_args, n->unpack_stmt };
+    for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+        for (Node* c = children[i]; c; c = c->next) {
+            mark_all_gvars_used(c);
+        }
+    }
+}
+
+// トップレベルの式に現れるプレースホルダラムダ候補が参照するグローバル変数は、
+// 明示ラムダ `x => ...` と同じく main のローカルへ格下げせずグローバルに保つ
+// （大きな配列の値コピー捕捉を避け、`x => ...` と意味論・性能を一致させるため）
+static void mark_placeholder_gvars(Node* list) {
+    for (Node* n = list; n; n = n->next) {
+        if (n->kind == ND_LAMBDA) {
+            continue;
+        }
+        if (n->kind == ND_ASSIGN || n->kind == ND_MULTIASSIGN || n->kind == ND_EXCHANGE
+                || n->kind == ND_IF || n->kind == ND_WHILE || n->kind == ND_FOR
+                || n->kind == ND_BLOCK || n->kind == ND_RETURN || n->kind == ND_ASSERT
+                || n->kind == ND_MATCH || n->kind == ND_INPUT_STMT || n->kind == ND_INPUT_COUNT
+                || n->kind == ND_ARRAY || n->kind == ND_TUPLE || n->kind == ND_DICTLIT) {
+            Node* children[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
+                                 n->init, n->inc, n->body, n->args, n->named_args, n->unpack_stmt };
+            for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+                mark_placeholder_gvars(children[i]);
+            }
+            continue;
+        }
+        if (n->kind == ND_MCALL) {
+            mark_placeholder_gvars(n->left_child);
+            for (Node* a = n->args; a; a = a->next) {
+                if (parse_subtree_has_placeholder(a)) {
+                    mark_all_gvars_used(a);
+                } else {
+                    mark_placeholder_gvars(a);
+                }
+            }
+            continue;
+        }
+        if (n->kind == ND_FUNCALL || n->kind == ND_VCALL) {
+            if (n->kind == ND_VCALL) {
+                mark_placeholder_gvars(n->left_child);
+            }
+            for (Node* a = n->args; a; a = a->next) {
+                if (a->kind == ND_MCALL && !parse_subtree_has_placeholder(a->left_child)) {
+                    mark_placeholder_gvars(a);
+                } else if (parse_subtree_has_placeholder(a)) {
+                    mark_all_gvars_used(a);
+                } else {
+                    mark_placeholder_gvars(a);
+                }
+            }
+            mark_placeholder_gvars(n->named_args);
+            continue;
+        }
+        if (parse_subtree_has_placeholder(n)) {
+            mark_all_gvars_used(n);
+        } else {
+            Node* children[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
+                                 n->init, n->inc, n->body, n->args, n->named_args, n->unpack_stmt };
+            for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+                mark_placeholder_gvars(children[i]);
+            }
+        }
+    }
+}
+
 static int promote_top_vars(Node* block, int frame_end, Promoted** out_list) {
+    mark_placeholder_gvars(block);
     Promoted* list = NULL;
     int end = frame_end > 0 ? frame_end : 0;
     RwName* seen = NULL;

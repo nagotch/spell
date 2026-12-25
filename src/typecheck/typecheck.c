@@ -7469,9 +7469,10 @@ static Type* check_funcall(Node* node, Type* expected) {
             expected_list[i] = callee->param_types[i];
         }
     } else if (callee) {
-        // ジェネリック関数でも、型パラメータを含まない引数は期待型になる
+        // ジェネリック関数でも、型パラメータを含まない引数と fn 型引数は期待型になる
         for (int i = 0; i < callee->nparams && i < MAX_PARAMS; i++) {
-            if (!type_has_var(callee->param_types[i])) {
+            if (!type_has_var(callee->param_types[i])
+                    || (callee->param_types[i] && callee->param_types[i]->kind == TY_FUNC)) {
                 expected_list[i] = callee->param_types[i];
             }
         }
@@ -7480,7 +7481,21 @@ static Type* check_funcall(Node* node, Type* expected) {
             expected_list[i] = builtin->params[i];
         }
     } else if (klass) {
-        Function* init = find_callable(klass, "__init__", 8);
+        int call_nargs = 0;
+        for (Node* a = node->args; a; a = a->next) {
+            call_nargs++;
+        }
+        Function* init = NULL;
+        for (Function* fn = fn_index_bucket("__init__", 8); fn; fn = fn->name_next) {
+            if (!fn->instance_of && fn->klass == klass && fn->len == 8
+                    && !memcmp(fn->name, "__init__", 8) && fn->nparams - 1 == call_nargs) {
+                init = fn;
+                break;
+            }
+        }
+        if (!init) {
+            init = find_callable(klass, "__init__", 8);
+        }
         if (init) {
             for (int i = 0; i + 1 < init->nparams && i < MAX_PARAMS; i++) {
                 expected_list[i] = init->param_types[i + 1];
@@ -12123,6 +12138,474 @@ static Type* check_match(Node* node) {
 }
 
 
+// ---- 型駆動プレースホルダリフト（案 A1） ----
+
+// 式（単一ノード）の中に ND_PLACEHOLDER が含まれるか。
+// 既にラムダになっている ND_LAMBDA の内側には入らない。
+static bool expr_has_placeholder(Node* node) {
+    if (!node || node->kind == ND_LAMBDA) {
+        return false;
+    }
+    if (node->kind == ND_PLACEHOLDER) {
+        return true;
+    }
+    Node* children[] = {
+        node->left_child, node->right_child, node->cond, node->then, node->els,
+        node->init, node->inc, node->body, node->args, node->named_args,
+        node->unpack_stmt
+    };
+    for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+        for (Node* c = children[i]; c; c = c->next) {
+            if (expr_has_placeholder(c)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool is_placeholder_var_name(const char* name, int len) {
+    if (!name) {
+        return false;
+    }
+    if (len == 1 && name[0] == '_') {
+        return true;
+    }
+    return len == 2 && name[0] == '_' && name[1] >= '1' && name[1] <= '6';
+}
+
+static bool lift_is_builtin_print(Node* n) {
+    return n && n->kind == ND_FUNCALL && n->named_args
+        && n->len == 5 && !memcmp(n->name, "print", 5)
+        && count_callables(NULL, n->name, n->len) == 0
+        && !find_class(n->name, n->len);
+}
+
+static bool lift_is_print_named_arg(Node* na) {
+    return na && na->kind == ND_ASSIGN && !na->from_opassign && na->left_child
+        && (na->left_child->kind == ND_LVAR || na->left_child->kind == ND_GVAR
+            || na->left_child->kind == ND_CAPVAR);
+}
+
+typedef struct {
+    int old_off;
+    int new_off;
+} LiftSlotMap;
+
+typedef struct {
+    int max_index;
+    int next_off;
+    LiftSlotMap* slot_map;
+    int slot_map_len;
+    int slot_map_cap;
+    Capture* captures;
+    int ncaptures;
+    Node* invalid_ph;
+    Node* mixed_var;
+    Node* assign_node;
+    Node* nested_ph;
+} LiftCtx;
+
+static int lift_alloc_slots(LiftCtx* ctx, int count) {
+    int off = ctx->next_off;
+    ctx->next_off = layout_frame_offset_after(ctx->next_off, count);
+    return off;
+}
+
+static void lift_map_slot(LiftCtx* ctx, int old_off, int new_off) {
+    for (int i = 0; i < ctx->slot_map_len; i++) {
+        if (ctx->slot_map[i].old_off == old_off) {
+            ctx->slot_map[i].new_off = new_off;
+            return;
+        }
+    }
+    if (ctx->slot_map_len == ctx->slot_map_cap) {
+        ctx->slot_map_cap = ctx->slot_map_cap ? ctx->slot_map_cap * 2 : 16;
+        ctx->slot_map = realloc(ctx->slot_map, (size_t)ctx->slot_map_cap * sizeof(LiftSlotMap));
+    }
+    ctx->slot_map[ctx->slot_map_len].old_off = old_off;
+    ctx->slot_map[ctx->slot_map_len].new_off = new_off;
+    ctx->slot_map_len++;
+}
+
+static int lift_find_mapped_slot(LiftCtx* ctx, int old_off) {
+    for (int i = 0; i < ctx->slot_map_len; i++) {
+        if (ctx->slot_map[i].old_off == old_off) {
+            return ctx->slot_map[i].new_off;
+        }
+    }
+    return 0;
+}
+
+static Capture* lift_add_capture(LiftCtx* ctx, char* name, int len, int src_offset,
+                                 bool src_is_env, Capture* src_cap) {
+    for (Capture* c = ctx->captures; c; c = c->next) {
+        if (c->src_is_env == src_is_env && c->src_offset == src_offset) {
+            return c;
+        }
+    }
+    Capture* c = calloc(1, sizeof(Capture));
+    c->name = name;
+    c->len = len;
+    c->src_offset = src_offset;
+    c->src_is_env = src_is_env;
+    c->src_cap = src_cap;
+    c->env_offset = layout_capture_offset(ctx->ncaptures);
+    c->env_byte_offset = c->env_offset;
+    c->restricted = src_cap && src_cap->restricted;
+    c->refs = 1;
+    ctx->ncaptures++;
+    c->next = ctx->captures;
+    ctx->captures = c;
+    return c;
+}
+
+static void lift_scan_node(Node* n, LiftCtx* ctx, bool in_chain_body);
+
+static void lift_scan_list(Node* list, LiftCtx* ctx, bool in_chain_body) {
+    for (Node* c = list; c; c = c->next) {
+        lift_scan_node(c, ctx, in_chain_body);
+    }
+}
+
+static void lift_scan_node(Node* n, LiftCtx* ctx, bool in_chain_body) {
+    if (!n || n->kind == ND_LAMBDA) {
+        return;
+    }
+    if (n->kind == ND_PLACEHOLDER) {
+        if (n->val >= 1 && n->val <= 6) {
+            if (n->val > ctx->max_index) {
+                ctx->max_index = n->val;
+            }
+        } else if (!ctx->invalid_ph) {
+            ctx->invalid_ph = n;
+        }
+        return;
+    }
+    if (n->kind == ND_LVAR || n->kind == ND_GVAR || n->kind == ND_CAPVAR) {
+        if (is_placeholder_var_name(n->name, n->len) && !ctx->mixed_var) {
+            ctx->mixed_var = n;
+        }
+        return;
+    }
+    if (n->kind == ND_ASSIGN) {
+        bool synthetic_chain = in_chain_body && !n->tok && n->left_child
+            && n->left_child->kind == ND_LVAR && !n->left_child->name;
+        if (!synthetic_chain && !ctx->assign_node) {
+            ctx->assign_node = n;
+        }
+        lift_scan_node(n->left_child, ctx, false);
+        lift_scan_node(n->right_child, ctx, false);
+        return;
+    }
+    if (n->kind == ND_MULTIASSIGN) {
+        if (!n->loop_unpack && !ctx->assign_node) {
+            ctx->assign_node = n;
+        }
+        lift_scan_list(n->body, ctx, false);
+        lift_scan_list(n->args, ctx, false);
+        return;
+    }
+    if (n->kind == ND_EXCHANGE) {
+        if (!ctx->assign_node) {
+            ctx->assign_node = n;
+        }
+        lift_scan_node(n->left_child, ctx, false);
+        lift_scan_node(n->right_child, ctx, false);
+        return;
+    }
+    if (n->kind == ND_CHAIN) {
+        lift_scan_node(n->left_child, ctx, false);
+        lift_scan_list(n->body, ctx, true);
+        return;
+    }
+    if (n->kind == ND_COMPREHENSION) {
+        // ループ変数宣言部（left_child / unpack_stmt）の破棄 `_` は混在対象外
+        lift_scan_node(n->init, ctx, false);
+        lift_scan_node(n->right_child, ctx, false);
+        lift_scan_list(n->cond, ctx, false);
+        return;
+    }
+    if (lift_is_builtin_print(n)) {
+        lift_scan_list(n->args, ctx, false);
+        for (Node* na = n->named_args; na; na = na->next) {
+            if (lift_is_print_named_arg(na)) {
+                lift_scan_node(na->right_child, ctx, false);
+            } else {
+                lift_scan_node(na, ctx, false);
+            }
+        }
+        return;
+    }
+    lift_scan_node(n->left_child, ctx, in_chain_body);
+    lift_scan_node(n->right_child, ctx, in_chain_body);
+    lift_scan_node(n->cond, ctx, false);
+    lift_scan_node(n->then, ctx, false);
+    lift_scan_node(n->els, ctx, false);
+    lift_scan_node(n->init, ctx, false);
+    lift_scan_node(n->inc, ctx, false);
+    lift_scan_list(n->body, ctx, false);
+    lift_scan_list(n->args, ctx, false);
+    lift_scan_list(n->named_args, ctx, false);
+    lift_scan_node(n->unpack_stmt, ctx, false);
+}
+
+static void lift_map_unpack_leaves(Node* t, LiftCtx* ctx) {
+    for (; t; t = t->next) {
+        if (t->kind == ND_TGROUP) {
+            lift_map_unpack_leaves(t->body, ctx);
+        } else if (t->kind == ND_LVAR && t->offset > 0) {
+            int new_off = lift_alloc_slots(ctx, 1);
+            lift_map_slot(ctx, t->offset, new_off);
+            t->offset = new_off;
+        }
+    }
+}
+
+static void lift_rewrite_node(Node* n, LiftCtx* ctx);
+
+static void lift_rewrite_list(Node* list, LiftCtx* ctx) {
+    for (Node* c = list; c; c = c->next) {
+        lift_rewrite_node(c, ctx);
+    }
+}
+
+static void lift_rewrite_node(Node* n, LiftCtx* ctx) {
+    if (!n) {
+        return;
+    }
+    if (n->kind == ND_LAMBDA) {
+        // 内側に既に存在するラムダの捕捉を、新プレースホルダラムダ経由の
+        // 推移的捕捉（または新ラムダ内の内包表記ループ変数への直接捕捉）へ再結線する
+        if (n->func) {
+            for (Capture* ic = n->func->captures; ic; ic = ic->next) {
+                if (!ic->src_is_env) {
+                    int mapped = lift_find_mapped_slot(ctx, ic->src_offset);
+                    if (mapped > 0) {
+                        ic->src_offset = mapped;
+                    } else {
+                        Capture* nc = lift_add_capture(ctx, ic->name, ic->len,
+                                                       ic->src_offset, false, NULL);
+                        if (ic->by_ref) {
+                            nc->by_ref = true;
+                        }
+                        ic->src_is_env = true;
+                        ic->src_offset = nc->env_offset;
+                        ic->src_cap = nc;
+                    }
+                } else if (ic->src_cap) {
+                    Capture* nc = lift_add_capture(ctx, ic->name, ic->len,
+                                                   ic->src_cap->env_offset, true, ic->src_cap);
+                    if (ic->by_ref) {
+                        nc->by_ref = true;
+                    }
+                    ic->src_offset = nc->env_offset;
+                    ic->src_cap = nc;
+                }
+            }
+            n->captures = n->func->captures;
+        }
+        return;
+    }
+    if (n->kind == ND_PLACEHOLDER) {
+        // tok と name/len は元の識別子トークンを指したまま保ち（LSP の
+        // sem_is_ident_node と整合させるため）、仮引数スロットの ND_LVAR へ直す
+        n->kind = ND_LVAR;
+        n->offset = layout_param_offset(n->val - 1);
+        n->val = 0;
+        return;
+    }
+    if (n->kind == ND_LVAR) {
+        int mapped = lift_find_mapped_slot(ctx, n->offset);
+        if (mapped > 0) {
+            n->offset = mapped;
+            return;
+        }
+        // 外側関数のローカル変数を捕捉へ変換する。
+        // 外側で未定義の暗黙読み（前方グローバル・0引数 enum バリアント・
+        // 本当の未定義変数）は捕捉せず ND_GVAR へ寄せて check_node に委ねる
+        int slot = layout_frame_slot_index(n->offset);
+        bool is_param = current_fn && slot >= 1 && slot <= current_fn->nparams;
+        if (n->name && current_fn && !is_param
+                && !def_find_offset(current_local_defs(), n->offset)) {
+            n->kind = ND_GVAR;
+            n->offset = 0;
+            return;
+        }
+        Capture* c = lift_add_capture(ctx, n->name, n->len, n->offset, false, NULL);
+        n->kind = ND_CAPVAR;
+        n->offset = c->env_offset;
+        return;
+    }
+    if (n->kind == ND_CAPVAR) {
+        Capture* parent_cap = NULL;
+        for (Capture* c = current_captures; c; c = c->next) {
+            if (c->env_offset == n->offset) {
+                parent_cap = c;
+                break;
+            }
+        }
+        if (parent_cap) {
+            if (parent_cap->restricted) {
+                error_node(n, "ラムダから`%.*s`は呼べません（外の変数を`rw`で借りる関数は、ラムダに入れられません）",
+                           parent_cap->len, parent_cap->name);
+            }
+            Capture* c = lift_add_capture(ctx, parent_cap->name, parent_cap->len,
+                                          parent_cap->env_offset, true, parent_cap);
+            n->offset = c->env_offset;
+        }
+        return;
+    }
+    if (n->kind == ND_FUNCALL && n->offset > 0) {
+        // min / max の投機的一時スロット 2 枠
+        n->offset = lift_alloc_slots(ctx, 2);
+    } else if (n->kind == ND_INDEX && n->offset > 0) {
+        n->offset = lift_alloc_slots(ctx, 1);
+    } else if (n->kind == ND_SLICE && n->offset > 0) {
+        n->offset = lift_alloc_slots(ctx, 3);
+    } else if (n->kind == ND_SAFEIDX && n->offset > 0) {
+        n->offset = lift_alloc_slots(ctx, 1 + n->array_len * 10);
+    } else if (n->kind == ND_ARRAY && n->offset > 0) {
+        n->offset = lift_alloc_slots(ctx, n->array_len + 2);
+    } else if (n->kind == ND_CHAIN && n->offset > 0) {
+        int new_off = lift_alloc_slots(ctx, 2);
+        lift_map_slot(ctx, n->offset, new_off);
+        lift_map_slot(ctx, layout_next_frame_offset(n->offset), layout_next_frame_offset(new_off));
+        n->offset = new_off;
+    } else if (n->kind == ND_COMPREHENSION) {
+        // 反復対象を先に処理してから、内包表記固有スロットを新ラムダ内へ再割当てする
+        lift_rewrite_node(n->init, ctx);
+        if (n->left_child && n->left_child->kind == ND_LVAR && n->left_child->offset > 0) {
+            int new_off = lift_alloc_slots(ctx, 1);
+            lift_map_slot(ctx, n->left_child->offset, new_off);
+            n->left_child->offset = new_off;
+        }
+        if (n->unpack_stmt) {
+            lift_map_unpack_leaves(n->unpack_stmt->body, ctx);
+            if (n->unpack_stmt->offset > 0) {
+                n->unpack_stmt->offset = lift_alloc_slots(ctx, 2);
+            }
+            if (n->unpack_stmt->save_offset > 0) {
+                n->unpack_stmt->save_offset = lift_alloc_slots(ctx, 2);
+            }
+            lift_rewrite_list(n->unpack_stmt->args, ctx);
+        }
+        if (n->offset > 0) {
+            n->offset = lift_alloc_slots(ctx, 1);
+        }
+        if (n->val > 0) {
+            n->val = lift_alloc_slots(ctx, 1);
+        }
+        lift_rewrite_node(n->right_child, ctx);
+        lift_rewrite_list(n->cond, ctx);
+        return;
+    }
+    if (lift_is_builtin_print(n)) {
+        lift_rewrite_list(n->args, ctx);
+        for (Node* na = n->named_args; na; na = na->next) {
+            if (lift_is_print_named_arg(na)) {
+                lift_rewrite_node(na->right_child, ctx);
+            } else {
+                lift_rewrite_node(na, ctx);
+            }
+        }
+        return;
+    }
+    lift_rewrite_node(n->left_child, ctx);
+    lift_rewrite_node(n->right_child, ctx);
+    lift_rewrite_node(n->cond, ctx);
+    lift_rewrite_node(n->then, ctx);
+    lift_rewrite_node(n->els, ctx);
+    lift_rewrite_node(n->init, ctx);
+    lift_rewrite_node(n->inc, ctx);
+    lift_rewrite_list(n->body, ctx);
+    lift_rewrite_list(n->args, ctx);
+    lift_rewrite_list(n->named_args, ctx);
+    lift_rewrite_node(n->unpack_stmt, ctx);
+}
+
+// プレースホルダを含む式ノード node をその場で ND_LAMBDA へ書き換える。
+// エラーでリフトできなかった場合は false を返す
+static bool lift_placeholder_lambda(Node* node) {
+    LiftCtx ctx = {};
+    lift_scan_node(node, &ctx, false);
+    if (ctx.invalid_ph) {
+        error_node(ctx.invalid_ph,
+            "プレースホルダは`_`と`_1`から`_6`までです（`%.*s`は使えません）",
+            ctx.invalid_ph->len, ctx.invalid_ph->name);
+        return false;
+    }
+    if (ctx.nested_ph) {
+        error_node(ctx.nested_ph,
+            "プレースホルダラムダは入れ子にできません（外側を `x => ...` のように `=>` で書いてください。例: `xss.map(xs => xs.map(_ + 1))`）");
+        return false;
+    }
+    if (ctx.mixed_var) {
+        error_node(ctx.mixed_var,
+            "変数`%.*s`とプレースホルダが混ざっています（プレースホルダラムダの中では`_` / `_1` .. `_6`は引数を指すため、同名の変数は名前を変えてください）",
+            ctx.mixed_var->len, ctx.mixed_var->name);
+        return false;
+    }
+    if (ctx.assign_node) {
+        error_node(ctx.assign_node,
+            "プレースホルダラムダの中では代入できません（`x => ...` や `x =>:` を使ってください）");
+        return false;
+    }
+    if (ctx.max_index <= 0) {
+        return false;
+    }
+    ctx.next_off = layout_frame_slot_offset(ctx.max_index + 1);
+    Node* body_expr = malloc(sizeof(Node));
+    *body_expr = *node;
+    body_expr->next = NULL;
+    lift_rewrite_node(body_expr, &ctx);
+    free(ctx.slot_map);
+
+    static int ph_lambda_counter = 0;
+    Function* fn = calloc(1, sizeof(Function));
+    char* name = malloc(48);
+    snprintf(name, 48, "__ph_lambda_%d", ph_lambda_counter++);
+    fn->name = name;
+    fn->len = (int)strlen(name);
+    fn->is_lambda = true;
+    fn->lambda_expr_body = true;
+    fn->is_placeholder = true;
+    fn->from_prelude = current_fn ? current_fn->from_prelude : false;
+    fn->src_file = current_fn ? current_fn->src_file : NULL;
+    fn->nparams = ctx.max_index;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = node->tok;
+    ret->left_child = body_expr;
+    fn->body = ret;
+    fn->captures = ctx.captures;
+    fn->env_offset = ctx.next_off;
+    fn->stack_size = layout_align_frame_bytes(fn->env_offset);
+
+    Function* tail = functions;
+    while (tail->next) {
+        tail = tail->next;
+    }
+    tail->next = fn;
+    fn_index_add(fn);
+
+    Node* saved_next = node->next;
+    Token* saved_tok = node->tok;
+    char* saved_debug_label = node->debug_label;
+    int saved_debug_label_len = node->debug_label_len;
+    memset(node, 0, sizeof(Node));
+    node->kind = ND_LAMBDA;
+    node->func = fn;
+    node->name = fn->name;
+    node->len = fn->len;
+    node->captures = fn->captures;
+    node->tok = saved_tok;
+    node->debug_label = saved_debug_label;
+    node->debug_label_len = saved_debug_label_len;
+    node->next = saved_next;
+    return true;
+}
+
+
 Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
@@ -12130,6 +12613,18 @@ Type* check_node(Node* node) {
     if (node->place_done) {
         expected_type = NULL;
         return node->type;
+    }
+    // 期待型が関数型のスロットにプレースホルダを含む式が来た場合は、
+    // ここで式全体を ND_LAMBDA へリフトしてから通常の check_lambda へ流す
+    Type* raw_expected = expected_type;
+    if (raw_expected && raw_expected->kind == TY_FUNC && node->kind != ND_LAMBDA
+            && expr_has_placeholder(node)) {
+        expected_type = NULL;
+        if (!lift_placeholder_lambda(node)) {
+            node->type = &ty_unknown;
+            return &ty_unknown;
+        }
+        expected_type = raw_expected;
     }
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない
