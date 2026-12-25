@@ -1437,7 +1437,9 @@ def __empty_array_max() -> int {
 }
 
 def __empty_array_pop() -> int {
-    eprint("エラー: 空の配列の pop はできません");
+    # eprint を経由しない（pop を使うだけのプログラムに eprint 一式を
+    # 取り込まないため）。出力は eprint と同じく改行つき
+    __spell_stderr_chars("エラー: 空の配列の pop はできません\n"._chars);
     exit(1);
     return 0;
 }
