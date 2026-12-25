@@ -2,6 +2,8 @@
 #
 # このファイルが唯一の正本で、tools/gen_lib_docs.py がここから
 # docs/lib/ の個別ページ・目次・検索インデックスを生成する。
+# docs/lib/*.html は生成物なので直接編集しない（編集すると
+# `gen_lib_docs.py --check` と tests の docs-lib-generated が落ちる）。
 # 内容の正しさは src/std/*.sp（src/prelude.sp はそれらを import するだけ）と
 # src/typecheck/typecheck.c の実装に従う。
 #
@@ -1160,7 +1162,7 @@ PAGES = [
     "sections": [
         ("methods", [
             ("frac(n: int)", "コンストラクタ。n / 1（整数）として保持します", "init1"),
-            ("frac(n: int, d: int)", "コンストラクタ。n / d を約分し、符号を分子側に寄せて保持します。d が 0 のときは実行時エラー", "init2"),
+            ("frac(n: int, d: int)", "コンストラクタ。n / d を約分し、符号を分子側に寄せて保持します。d が 0 のときは実行時エラー（<code>エラー: 分母が0の分数は作れません</code>）", "init2"),
             ("frac(f: frac)", "コンストラクタ。<code>f</code> と同じ値のコピー", "init_copy"),
             ("num() -> int", "正規化済みの分子を返します。プロパティ（<code>f.num</code> とも書ける）", "num"),
             ("den() -> int", "正規化済みの分母（常に正）を返します。プロパティ（<code>f.den</code> とも書ける）", "den"),
@@ -1222,7 +1224,7 @@ PAGES = [
     "group": "座標と範囲",
     "summary": "二次元座標。リテラル {1, 2} が作る",
     "keywords": ["Pos<2>", "Pos<N>", "座標", "二次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
-    "signature": "type Pos2 = Pos<2>",
+    "signature": "value class Pos<N>\ntype Pos2 = Pos<2>",
     "intro": [
         "グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります"
         "（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、"
@@ -1297,7 +1299,7 @@ PAGES = [
     "group": "座標と範囲",
     "summary": "三次元座標。リテラル {1, 2, 3} が作る",
     "keywords": ["Pos<3>", "Pos<N>", "座標", "三次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
-    "signature": "type Pos3 = Pos<3>",
+    "signature": "value class Pos<N>\ntype Pos3 = Pos<3>",
     "intro": [
         "<a href=\"pos2.html\">Pos2</a> の三次元版です。式の位置で <code>{1, 2, 3}</code> と書くとこの型のリテラルになります。"
         "要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href=\"dict.html\">Dict</a> のキーにできます。",

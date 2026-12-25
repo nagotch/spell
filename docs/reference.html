@@ -2601,6 +2601,32 @@ false 0</pre>
   <tr><td>入力の形式</td><td>型に合わない入力は検査されない。入力が尽きた後の読み取りは不定（§13）</td></tr>
   <tr><td>フレーム配列の寿命</td><td>配列リテラルはヒープに作られ、フィールドへの代入でも複製されるため、関数の終了後に宙に浮くことはない</td></tr>
 </table>
+
+<h3 id="runtime-errors">実行時エラーの文言</h3>
+<p>
+  実行時エラーは標準エラー出力に出て、終了コード 1 で停止します。debug 実行では、標準ライブラリ内のものを含めて発生位置が付きます（§13）。
+  次が文言と発生条件の一覧です。
+</p>
+<table>
+  <tr><th>文言</th><th>発生条件</th></tr>
+  <tr><td><code>エラー: 添え字が範囲外です</code></td><td>配列・<code>str</code> などの添字が範囲外（証明できないもの）。空の配列の <code>pop()</code> もこれ。位置が付くのは debug だけ</td></tr>
+  <tr><td><code>エラー: 空の配列の min は取れません</code> / <code>エラー: 空の配列の max は取れません</code></td><td>空の配列の <code>min</code> / <code>max</code>（<code>min_by</code> / <code>max_by</code> と内包表記の <code>min</code> / <code>max</code> を含む）</td></tr>
+  <tr><td><code>エラー: 空の Heap は取り出し・参照できません</code> / <code>エラー: 空の Deque は取り出し・参照できません</code></td><td>空の <code>Heap</code> / <code>Deque</code> の取り出し・参照（debug だけ）</td></tr>
+  <tr><td><code>エラー: 整数がオーバーフローしました</code></td><td><code>+</code> / <code>-</code> / <code>*</code> のオーバーフロー（debug だけ。提出では未定義）</td></tr>
+  <tr><td><code>エラー: 0 で割れません</code></td><td><code>/</code> / <code>%</code> の0除算（debug だけ。提出では未定義）</td></tr>
+  <tr><td><code>エラー: assert に失敗しました</code></td><td><code>assert 条件</code> の条件が偽（debug だけ）</td></tr>
+  <tr><td><code>エラー: 配列要素の範囲外です</code></td><td><code>[i32]</code> / <code>[u8]</code> の要素へ範囲外の値を書き込んだとき（debug だけ）</td></tr>
+  <tr><td><code>エラー: シフト量が負です</code></td><td>実行時に決まるシフト量が負（定数ならコンパイルエラー）</td></tr>
+  <tr><td><code>エラー: 分解代入の個数が一致しません</code></td><td>配列を分解代入したときに、長さが代入先の個数と合わない</td></tr>
+  <tr><td><code>エラー: inf の未定義演算です（inf - inf、inf * 0 など）</code></td><td><code>inf</code> の未定義演算が実行時に起きたとき</td></tr>
+  <tr><td><code>エラー: 文字演算には長さ1の文字列が必要です</code></td><td>長さが1でない <code>str</code> への <code>s + n</code> / <code>s - t</code>（§09）</td></tr>
+  <tr><td><code>エラー: 0 の逆元は存在しません</code></td><td><code>mint99</code> / <code>mint17</code> / <code>frac</code> の <code>inv</code>、0 での割り算</td></tr>
+  <tr><td><code>エラー: 分母が0の分数は作れません</code></td><td><code>frac(n, 0)</code></td></tr>
+  <tr><td><code>エラー: 分数の演算が桁あふれしました</code></td><td><code>frac</code> の演算で分子・分母が <code>int</code> の範囲を超えたとき</td></tr>
+  <tr><td><code>エラー: decimal の桁数は0以上でなければなりません</code></td><td><code>frac.decimal(k)</code> の <code>k</code> が負</td></tr>
+  <tr><td><code>Range.step の幅は正の整数でなければなりません</code></td><td><code>(a..b).step(k)</code> の <code>k</code> が 0 以下（「エラー: 」の接頭辞は付かない）</td></tr>
+</table>
+
 <p>
   コンパイル時のエラーは、日本語のメッセージと位置（行・列と該当箇所の下線）つきで報告され、最初の1件で止まります。
   関数やクラスが使われていない場合、そのコードは生成されません（到達可能な関数だけが出力されます）。

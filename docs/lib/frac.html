@@ -138,7 +138,7 @@
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init1"><td><code>frac(n: int)</code></td><td>コンストラクタ。n / 1（整数）として保持します</td></tr>
-  <tr id="m-init2"><td><code>frac(n: int, d: int)</code></td><td>コンストラクタ。n / d を約分し、符号を分子側に寄せて保持します。d が 0 のときは実行時エラー</td></tr>
+  <tr id="m-init2"><td><code>frac(n: int, d: int)</code></td><td>コンストラクタ。n / d を約分し、符号を分子側に寄せて保持します。d が 0 のときは実行時エラー（<code>エラー: 分母が0の分数は作れません</code>）</td></tr>
   <tr id="m-init_copy"><td><code>frac(f: frac)</code></td><td>コンストラクタ。<code>f</code> と同じ値のコピー</td></tr>
   <tr id="m-num"><td><code>num() -&gt; int</code></td><td>正規化済みの分子を返します。プロパティ（<code>f.num</code> とも書ける）</td></tr>
   <tr id="m-den"><td><code>den() -&gt; int</code></td><td>正規化済みの分母（常に正）を返します。プロパティ（<code>f.den</code> とも書ける）</td></tr>

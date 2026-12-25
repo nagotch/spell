@@ -16,6 +16,8 @@ tools/lib_docs_data.py の PAGES を唯一の情報源として、次を生成�
 使い方:
   python3 tools/gen_lib_docs.py           検証 → 生成 → リンク検査
   python3 tools/gen_lib_docs.py --links   リンク検査だけ
+  python3 tools/gen_lib_docs.py --check   生成物が正本（lib_docs_data.py）と一致するかだけを検査
+                                          （コンパイラ不要。例の実行は行わない）
 """
 
 import html
@@ -30,6 +32,7 @@ sys.dont_write_bytecode = True  # tools/__pycache__ を作らない
 sys.path.insert(0, str(ROOT / "tools"))
 
 from gen_docs_search import build as build_search  # noqa: E402
+from gen_docs_search import read_page  # noqa: E402
 from lib_docs_data import GROUPS, PAGES  # noqa: E402
 
 LIB_DIR = ROOT / "docs" / "lib"
@@ -392,9 +395,52 @@ def check_links():
     return broken
 
 
+# ---------------------------------------------------------------- 生成物の一致検査
+
+def check_generated():
+    """docs/lib/ の内容が lib_docs_data.py から生成した結果と一致するかを検査する。
+
+    HTML を直接編集した（正本に反映していない）ページ、PAGES に無い手書きの
+    孤立ページ、生成し忘れた新しいページを検出する。検索インデックスが
+    生成時に HTML へ足すもの（script タグと見出しの id）は read_page で
+    同じように足したうえで比べる。
+    """
+    errors = validate_data()
+    if errors:
+        return ["データ検証に失敗しました:"] + ["  " + e for e in errors]
+    expected = {f'{page["slug"]}.html': render_page(page) for page in PAGES}
+    expected["index.html"] = render_index()
+    problems = []
+    for name, text in sorted(expected.items()):
+        path = LIB_DIR / name
+        if not path.exists():
+            problems.append(f"docs/lib/{name}: ありません（python3 tools/gen_lib_docs.py で生成してください）")
+            continue
+        wanted, _ = read_page(path, text)
+        if path.read_text(encoding="utf-8") != wanted:
+            problems.append(
+                f"docs/lib/{name}: lib_docs_data.py から生成した内容と違います"
+                "（HTML を直接編集していませんか。正本を直して再生成してください）")
+    for path in sorted(LIB_DIR.glob("*.html")):
+        if path.name not in expected:
+            problems.append(
+                f"docs/lib/{path.name}: PAGES に無い孤立ページです"
+                "（PAGES に追加して再生成するか、削除してください）")
+    return problems
+
+
 # ---------------------------------------------------------------- 本体
 
 def main():
+    if "--check" in sys.argv:
+        problems = check_generated()
+        if problems:
+            print("docs/lib が正本と一致しません:")
+            print("\n".join("  " + p for p in problems))
+            return 1
+        print(f"生成物の一致検査: docs/lib の {len(PAGES) + 1} ファイルは正本と一致しています")
+        return 0
+
     if "--links" in sys.argv:
         broken = check_links()
         if broken:
