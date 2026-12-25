@@ -925,14 +925,14 @@ b ccc
 a: [int] = []
 << a.min_by(_ * 2)
 --- message
-範囲外
+空の配列の min は取れません
 
 === s172-55
 --- runtime-error
 a: [int] = []
 << a.max_by(_ * 2)
 --- message
-範囲外
+空の配列の max は取れません
 
 === s172-56
 # any / all / count_if / find_if（短絡評価・-1番兵・空配列・プレースホルダ/=>/名前付き）

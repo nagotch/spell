@@ -201,19 +201,19 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
 
     // 末尾: len は個数の読み取り、sum は蓄積値の読み取り（空でも
     // 初期値の 0 が答えになる）。min / max は空チェック
-    // （実体化版の self[0] と同じ範囲外エラーを踏む）の後に蓄積値
+    // （実体化版と同じ専用エラーを出す）の後に蓄積値
     // の読み取り
     Node* acc_read = tc_slot_node(acc_off, &ty_int, tok);
     if (op == COMP_OP_LEN || op == COMP_OP_SUM) {
         loop->next = acc_read;
     } else {
-        Node* empty_arr = create_node(ND_ARRAY);
-        empty_arr->array_len = 0;
-        empty_arr->type = array_type(&ty_int);
-        empty_arr->tok = tok;
-        Node* idx = create_node(ND_INDEX);
-        idx->left_child = empty_arr;
-        idx->right_child = comp_fusion_num(0, tok);
+        // 空なら prelude の専用エラー関数を呼ぶ（Deque / Heap と同じ
+        // 「空の〜」の文言。実体化版の min / max と同じ）
+        const char* err_name = op == COMP_OP_MIN ? "__empty_array_min" : "__empty_array_max";
+        Node* idx = create_node(ND_FUNCALL);
+        idx->name = (char*)err_name;
+        idx->len = (int)strlen(err_name);
+        idx->func = find_callable(NULL, idx->name, idx->len);
         idx->type = &ty_int;
         idx->tok = tok;
         Node* err_body = create_node(ND_BLOCK);

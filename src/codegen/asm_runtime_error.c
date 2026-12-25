@@ -12,6 +12,7 @@ struct DbgSite {
     int label;
     int line;
     bool from_prelude;
+    const char* file;
     DbgSiteKind kind;
     DbgSite* next;
 };
@@ -32,11 +33,14 @@ void asm_rt_dbg_reset(void) {
 }
 
 // エラー地点と同じトークンの行番号・prelude 区分を使う。
-void asm_emit_run_location(Token* tok, bool from_prelude) {
+void asm_emit_run_location(Token* tok, bool from_prelude, const char* file) {
     if (!spell_debug_mode || !tok || tok->line <= 0 || (from_prelude && !spell_run_mode)) {
         return;
     }
-    unsigned site = (unsigned)tok->line | (from_prelude ? SPELL_RUN_PRELUDE_BIT : 0);
+    unsigned site = (unsigned)tok->line;
+    if (from_prelude) {
+        site |= SPELL_RUN_PRELUDE_BIT | (spell_run_module_index(file) << SPELL_RUN_MODULE_SHIFT);
+    }
     // 文と関数の境界では r11 は空いている。間接呼び出しは引数
     // 評価を終えてから r11 に呼び出し先をロードする。
     if (spell_run_mode) {
@@ -68,11 +72,12 @@ void asm_emit_location_frame(int offset, bool restore) {
     }
 }
 
-int asm_rt_new_dbg_site(Node* node, bool from_prelude, DbgSiteKind kind) {
+int asm_rt_new_dbg_site(Node* node, bool from_prelude, const char* file, DbgSiteKind kind) {
     DbgSite* s = calloc(1, sizeof(DbgSite));
     s->label = ++dbg_nsites;
     s->line = node && node->tok ? node->tok->line : 0;
     s->from_prelude = from_prelude;
+    s->file = file;
     s->kind = kind;
     if (dbg_sites_tail) {
         dbg_sites_tail->next = s;
@@ -186,9 +191,9 @@ static void emit_rt_error_debug_body(const char* fn_label, const char* msg_label
     printf("lea rsi, [rip + __spell_dbg_tail]\n");
     printf("mov rdx, %d\n", (int)(sizeof(DBG_LOC_TAIL) - 1));
     printf("call write\n");
-    printf("lea rax, [rip + __spell_file_prelude]\n");
+    printf("lea rax, [rip + __spell_file_user]\n");
     printf("cmp r12, rax\n");
-    printf("jne .Ldbg_no_caller%d\n", digit_label);
+    printf("je .Ldbg_no_caller%d\n", digit_label);
     if (spell_run_mode) {
         printf("mov rax, [rip + __spell_run_location]\n");
         printf("mov r8d, [rax + %zu]\n", offsetof(RunLocation, user_line));
@@ -229,6 +234,8 @@ static const char* dbg_site_target(DbgSiteKind kind) {
         case DBG_SITE_SHIFT:       return "__rt_spell_shift_error";
         case DBG_SITE_EMPTY_HEAP:  return "__rt_spell_empty_heap_error";
         case DBG_SITE_EMPTY_DEQUE: return "__rt_spell_empty_deque_error";
+        case DBG_SITE_EMPTY_ARRAY_MIN: return "__rt_spell_empty_array_min_error";
+        case DBG_SITE_EMPTY_ARRAY_MAX: return "__rt_spell_empty_array_max_error";
         case DBG_SITE_OVERFLOW:    return "__rt_spell_overflow_error";
         case DBG_SITE_DIV_ZERO:    return "__rt_spell_div_zero_error";
         case DBG_SITE_ASSERT:      return "__rt_spell_assert_error";
@@ -237,16 +244,46 @@ static const char* dbg_site_target(DbgSiteKind kind) {
     }
 }
 
+// prelude 側の地点が指すファイル名（モジュール不明なら prelude の表示名）
+static const char* dbg_site_file(const DbgSite* s) {
+    return s->file ? s->file : spell_prelude_src_name;
+}
+
 // 地点スタブと、位置表示の断片・ファイル名の実体を出す（
 // debug モード専用）。地点スタブは位置レジスタを積んで共通スタブ
 // へ飛ぶだけのもの
 static void emit_dbg_sites(void) {
     const char* user_name = src_name ? src_name : "";
+    // prelude 側のファイル名は重複を除いて番号を振る
+    const char* mods[64];
+    int nmods = 0;
     for (DbgSite* s = dbg_sites; s; s = s->next) {
-        const char* file = s->from_prelude ? spell_prelude_src_name : user_name;
+        const char* file = s->from_prelude ? dbg_site_file(s) : user_name;
+        int mod = -1;
+        if (s->from_prelude) {
+            for (int i = 0; i < nmods; i++) {
+                if (!strcmp(mods[i], file)) {
+                    mod = i;
+                    break;
+                }
+            }
+            if (mod < 0) {
+                if (nmods == 64) {
+                    mod = 0;
+                    file = mods[0];
+                } else {
+                    mod = nmods;
+                    mods[nmods++] = file;
+                }
+            }
+        }
         printf("__spell_dbgerr%d:\n", s->label);
         printf("mov ebx, %d\n", s->line);
-        printf("lea r12, [rip + %s]\n", s->from_prelude ? "__spell_file_prelude" : "__spell_file_user");
+        if (s->from_prelude) {
+            printf("lea r12, [rip + __spell_file_mod%d]\n", mod);
+        } else {
+            printf("lea r12, [rip + __spell_file_user]\n");
+        }
         printf("mov r13, %d\n", (int)strlen(file));
         printf("jmp %s\n", dbg_site_target(s->kind));
     }
@@ -261,8 +298,10 @@ static void emit_dbg_sites(void) {
     asm_emit_byte_list(caller, sizeof(caller));
     printf("__spell_file_user:\n");
     asm_emit_byte_list(user_name, (int)strlen(user_name));
-    printf("__spell_file_prelude:\n");
-    asm_emit_byte_list(spell_prelude_src_name, (int)strlen(spell_prelude_src_name));
+    for (int i = 0; i < nmods; i++) {
+        printf("__spell_file_mod%d:\n", i);
+        asm_emit_byte_list(mods[i], (int)strlen(mods[i]));
+    }
 }
 
 void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
@@ -291,6 +330,10 @@ void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
             "エラー: 空の Heap は取り出し・参照できません");
         emit_rt_user_error("__rt_spell_empty_deque_error", "__spell_empty_deque_msg",
             "エラー: 空の Deque は取り出し・参照できません");
+        emit_rt_user_error("__rt_spell_empty_array_min_error", "__spell_empty_array_min_msg",
+            "エラー: 空の配列の min は取れません");
+        emit_rt_user_error("__rt_spell_empty_array_max_error", "__spell_empty_array_max_msg",
+            "エラー: 空の配列の max は取れません");
         emit_rt_user_error("__rt_spell_overflow_error", "__spell_overflow_msg",
             "エラー: 整数がオーバーフローしました");
         emit_rt_user_error("__rt_spell_div_zero_error", "__spell_div_zero_msg",

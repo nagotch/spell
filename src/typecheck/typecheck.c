@@ -13083,13 +13083,17 @@ static void lower_prelude_int_array_count(Function* fn) {
     fn->body = ret;
 }
 
-// 先頭要素の添え字検査と診断位置を保ち、残りを直接走査する。
+// 空配列の専用エラー検査（先頭の if）と先頭要素の添え字検査を保ち、
+// 残りを直接走査する。
 static void lower_prelude_int_array_max(Function* fn) {
+    // 本体は「if self.len == 0 { 専用エラー }」＋「r = self[0]」＋走査
+    Node* empty_check = fn->body && fn->body->kind == ND_IF ? fn->body : NULL;
+    Node* head = empty_check ? empty_check->next : fn->body;
     if (!fn->from_prelude || !fn->klass || !fn->klass->origin
             || fn->klass->type->kind != TY_ARRAY || fn->klass->type->elem->kind != TY_INT
             || fn->nparams != 1 || fn->len != 3
-            || !fn->body || fn->body->kind != ND_ASSIGN
-            || fn->body->right_child->kind != ND_INDEX) {
+            || !head || head->kind != ND_ASSIGN
+            || head->right_child->kind != ND_INDEX) {
         return;
     }
     bool is_max = !memcmp(fn->name, "max", 3);
@@ -13098,7 +13102,7 @@ static void lower_prelude_int_array_max(Function* fn) {
         return;
     }
 
-    Node* first = fn->body->right_child;
+    Node* first = head->right_child;
     Token* tok = first->tok;
     Node* self = create_node(ND_LVAR);
     *self = *first->left_child;
@@ -13113,7 +13117,11 @@ static void lower_prelude_int_array_max(Function* fn) {
     Node* ret = create_node(ND_RETURN);
     ret->tok = tok;
     ret->left_child = call;
-    fn->body = ret;
+    if (empty_check) {
+        empty_check->next = ret;
+    } else {
+        fn->body = ret;
+    }
 }
 
 // prelude の str.find / str.__lt__ に文字配列を渡す。

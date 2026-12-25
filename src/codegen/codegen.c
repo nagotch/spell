@@ -1185,7 +1185,8 @@ static int cg_used_shift_error;
 
 // debug モードのエラー地点登録（実体は asm_runtime_error.c）
 static int new_dbg_site(Node* node, DbgSiteKind kind) {
-    return asm_rt_new_dbg_site(node, cg_current_fn && cg_current_fn->from_prelude, kind);
+    return asm_rt_new_dbg_site(node, cg_current_fn && cg_current_fn->from_prelude,
+        cg_current_fn ? cg_current_fn->src_file : NULL, kind);
 }
 
 // 関数呼び出しの引数レジスタ（System V ABI の順）
@@ -2919,7 +2920,7 @@ static void gen_construct_stores(Node* node) {
 
 static void emit_call_location(Node* node) {
     if (spell_debug_mode && cg_current_fn) {
-        asm_emit_run_location(node->tok, cg_current_fn->from_prelude);
+        asm_emit_run_location(node->tok, cg_current_fn->from_prelude, cg_current_fn->src_file);
     }
 }
 
@@ -4558,7 +4559,7 @@ static void gen_rax_if(Node* node, bool discard) {
 
 static void emit_run_statement(Node* node) {
     if (spell_debug_mode && node->kind != ND_BLOCK) {
-        asm_emit_run_location(node->tok, cg_current_fn->from_prelude);
+        asm_emit_run_location(node->tok, cg_current_fn->from_prelude, cg_current_fn->src_file);
     }
 }
 
@@ -6914,16 +6915,26 @@ void codegen(Function* prog) {
                         Node site = {0};
                         site.tok = prog->name_tok;
                         printf("cmp qword ptr [rdi + %d], 0\n", f->offset);
-                        printf("je __spell_dbgerr%d\n", asm_rt_new_dbg_site(&site, true,
+                        printf("je __spell_dbgerr%d\n", asm_rt_new_dbg_site(&site, true, prog->src_file,
                             heap ? DBG_SITE_EMPTY_HEAP : DBG_SITE_EMPTY_DEQUE));
                         break;
                     }
                 }
             }
         }
+        // 空配列の min / max の専用エラー関数は、debug モードでは本体の代わりに
+        // 位置つきの地点スタブへ飛ぶ（Deque / Heap の空エラーと同じ形式）
+        if (spell_debug_mode && prog->from_prelude && !prog->klass && prog->len == 17
+                && !memcmp(prog->name, "__empty_array_m", 15)
+                && (prog->name[15] == 'i' || prog->name[15] == 'a')) {
+            Node site = {0};
+            site.tok = prog->name_tok;
+            printf("jmp __spell_dbgerr%d\n", asm_rt_new_dbg_site(&site, true, prog->src_file,
+                prog->name[15] == 'i' ? DBG_SITE_EMPTY_ARRAY_MIN : DBG_SITE_EMPTY_ARRAY_MAX));
+        }
         cg_current_fn = prog;
         if (spell_run_mode && prog->from_prelude) {
-            asm_emit_run_location(prog->name_tok, prog->from_prelude);
+            asm_emit_run_location(prog->name_tok, prog->from_prelude, prog->src_file);
         }
         // ブロックスコープの解放の積み重ねは関数ごとに作り直す
         //
@@ -6987,7 +6998,7 @@ void codegen(Function* prog) {
         if (cg_saved_location) {
             asm_emit_location_frame(cg_saved_location, false);
             if (spell_run_mode && (prog->klass || !name_is(prog->name, prog->len, "main"))) {
-                asm_emit_run_location(prog->name_tok, false);
+                asm_emit_run_location(prog->name_tok, false, NULL);
             }
         }
         if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {

@@ -2086,3 +2086,22 @@ def main() {
 1
 2
 
+=== b1-eof-def
+# ファイル末尾で切れた入力のエラー文に (null) が出ない
+--- error noeol
+def
+--- message
+関数名が必要ですが、ファイルの末尾に達しました
+
+=== b1-eof-class
+--- error noeol
+class
+--- message
+クラス名が必要ですが、ファイルの末尾に達しました
+
+=== b1-eof-field
+--- error noeol
+class C {
+--- message
+フィールド名が必要ですが、ファイルの末尾に達しました
+

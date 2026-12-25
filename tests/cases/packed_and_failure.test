@@ -74,7 +74,7 @@ print(a[0:0].sum())
 a = [1, 2, 3]
 print(a[0:0].min())
 --- message
-エラー: 添え字が範囲外です
+エラー: 空の配列の min は取れません
 
 === return-void-allowed
 # rule: R-RETURN-VOID

@@ -1220,6 +1220,9 @@ struct Function {
     // parse.c が spell_loading_prelude を見て立てる。chr の定数
     // 範囲チェックを、名前でなく解決先で判定するために使う
     bool from_prelude;
+    // prelude 側の関数が定義されたモジュールの表示名（`std/core.sp` など）。
+    // 実行時エラーの位置表示に使う。利用者の関数は NULL
+    const char* src_file;
     // 定義した名前のトークン。再定義エラーの位置と行番号に
     // 使う。合成された関数（ラムダ・入口・ゼロ値ファクトリ等）は
     // NULL のまま
@@ -1355,6 +1358,9 @@ extern Type ty_void;
 long token_start(Token* tok);
 long token_end(Token* tok);
 char* token_text(Token* tok);
+char* token_found_text(Token* tok);
+// 標準モジュールのパスから表示名（`std/core.sp`）を作る
+const char* spell_module_display_name(const char* path);
 
 void report_complexity(Function* prog);
 void report_complexity_to(FILE* out, Function* prog, Function* only);
