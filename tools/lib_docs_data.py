@@ -590,7 +590,7 @@ PAGES = [
         "コンストラクタで関数値として受け取ります（AtCoder Library と同じ方式）。",
         "構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、"
         "<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。"
-        "<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> など）を渡せます。",
+        "<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> や <code>min(_1, _2)</code> など）を渡せます。",
         "二項演算を保持するフィールド <code>op</code> は <code>private</code> です。",
     ],
     "sections": [
@@ -622,7 +622,7 @@ PAGES = [
         }),
         ("example", {
             "title": "区間 min",
-            "code": "def imin(a: int, b: int) -> int:\n    if a < b:\n        return a\n    return b\nt = SegTree(6, 1000000000, imin)\nt.set(0, 5)\nt.set(1, 2)\nt.set(2, 8)\nt.set(3, 1)\nt.set(4, 9)\nt.set(5, 3)\n<< t.prod(0, 6)\n<< t.prod(0, 3)\n<< t.prod(3, 6)",
+            "code": "t = SegTree(6, 1000000000, min(_1, _2))\nt.set(0, 5)\nt.set(1, 2)\nt.set(2, 8)\nt.set(3, 1)\nt.set(4, 9)\nt.set(5, 3)\n<< t.prod(0, 6)\n<< t.prod(0, 3)\n<< t.prod(3, 6)",
             "stdout": "1\n2\n1\n",
         }),
         ("example", {

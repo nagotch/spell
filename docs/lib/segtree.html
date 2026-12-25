@@ -120,7 +120,7 @@
 <pre>class SegTree&lt;T&gt;</pre>
 </figure>
 <p>セグメント木です。区間への二項演算 <code>op</code> とその単位元 <code>e</code> を持ち、1点の更新と、半開区間 <code>[l, r)</code> への演算（積）をどちらも O(log n) で行います。演算は要素型では決められない（同じ <code>int</code> でも和・最小・最大・gcd と変わる）ため、コンストラクタで関数値として受け取ります（AtCoder Library と同じ方式）。</p>
-<p>構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> など）を渡せます。</p>
+<p>構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> や <code>min(_1, _2)</code> など）を渡せます。</p>
 <p>二項演算を保持するフィールド <code>op</code> は <code>private</code> です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
@@ -164,11 +164,7 @@ t.set(4, 10)
 </figure>
 <figure class="code">
   <figcaption>例 — 区間 min</figcaption>
-<pre>def imin(a: int, b: int) -&gt; int:
-    if a &lt; b:
-        return a
-    return b
-t = SegTree(6, 1000000000, imin)
+<pre>t = SegTree(6, 1000000000, min(_1, _2))
 t.set(0, 5)
 t.set(1, 2)
 t.set(2, 8)
