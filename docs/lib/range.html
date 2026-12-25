@@ -33,14 +33,18 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -52,6 +56,13 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html" class="here">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
   </ul>
   <p class="side-h">組み込み</p>
   <ul class="side-list">
@@ -101,6 +112,8 @@
     <li><a href="zero_pos2.html">zero_pos2</a></li>
     <li><a href="zero_pos3.html">zero_pos3</a></li>
     <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -127,7 +140,7 @@
   <tr id="m-hi"><td><code>hi</code></td><td>終端値（フィールド）</td></tr>
   <tr id="m-incl"><td><code>incl</code></td><td>終端を含むなら 1、含まないなら 0（フィールド）</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）</td></tr>
-  <tr id="m-step"><td><code>step(k)</code></td><td>正の整数 <code>k</code> おきにたどる範囲を返す</td></tr>
+  <tr id="m-step"><td><code>step(k)</code></td><td>正の整数 <code>k</code> おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー（<code>エラー: Range.step の幅は正の整数でなければなりません</code>。debug では標準ライブラリ内の位置と呼び出し元が付く）</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>
@@ -180,6 +193,7 @@ for i in r.rev:
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
+  <li><a href="first_true.html">first_true / last_true</a> — 整数の範囲上の二分探索。述語が真になる最小・最大の整数を返す</li>
 </ul>
 </main>
 </div>

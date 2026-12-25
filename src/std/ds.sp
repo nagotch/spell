@@ -40,6 +40,7 @@ class SegTree<T> {
     }
 
     #[property]
+    #[doc("要素数を返す。")]
     def len(ro self) -> int {
         return self.n;
     }
@@ -56,6 +57,7 @@ class SegTree<T> {
         }
     }
 
+    #[doc("位置 i の要素を返す。")]
     def get(ro self, i: int) -> T {
         return self.d[i + self.size];
     }
@@ -85,6 +87,7 @@ class SegTree<T> {
     }
 
     #[property]
+    #[doc("全区間の積を返す。")]
     def all_prod(ro self) -> T {
         return self.d[1];
     }
@@ -92,6 +95,7 @@ class SegTree<T> {
     # pred(prod(l, r)) が真になる最大の r を返す（AtCoder Library と同じ）。
     # pred(e) は真で、区間を右へ伸ばすと真から偽へ一度だけ変わる前提。
     # O(log n)
+    #[doc("pred(prod(l, r)) が真になる最大の r を木の上の二分探索で返す。O(log n)。")]
     def max_right(ro self, l: int, pred: fn(T) -> bool) -> int {
         l := l;
         n = self.n;
@@ -124,6 +128,7 @@ class SegTree<T> {
     # pred(prod(l, r)) が真になる最小の l を返す（AtCoder Library と同じ）。
     # pred(e) は真で、区間を左へ伸ばすと真から偽へ一度だけ変わる前提。
     # O(log n)
+    #[doc("pred(prod(l, r)) が真になる最小の l を木の上の二分探索で返す。O(log n)。")]
     def min_left(ro self, r: int, pred: fn(T) -> bool) -> int {
         r := r;
         if r == 0 { return 0; }
@@ -239,6 +244,7 @@ class LazySegTree<T, F> {
     }
 
     #[property]
+    #[doc("要素数を返す。")]
     def len(ro self) -> int {
         return self.n;
     }
@@ -262,6 +268,7 @@ class LazySegTree<T, F> {
         }
     }
 
+    #[doc("位置 i の要素を x に置き換える。")]
     def set(self, i: int, x: T) {
         self.__set_rec(1, 0, self.size, i, x);
     }
@@ -282,6 +289,7 @@ class LazySegTree<T, F> {
         }
     }
 
+    #[doc("位置 i の要素を返す。")]
     def get(self, i: int) -> T {
         return self.__get_rec(1, 0, self.size, i);
     }
@@ -298,6 +306,7 @@ class LazySegTree<T, F> {
         return self.__get_rec(k * 2 + 1, m, r, i);
     }
 
+    #[doc("半開区間 [l, r) の積を返す。空区間は e。")]
     def prod(self, l: int, r: int) -> T {
         return self.__prod_rec(1, 0, self.size, l, r);
     }
@@ -316,10 +325,12 @@ class LazySegTree<T, F> {
                        self.__prod_rec(c + 1, m, r, ql, qr));
     }
 
+    #[doc("位置 i の1点へ作用 f を適用する。")]
     def apply(self, i: int, f: F) {
         self.apply(i, i + 1, f);
     }
 
+    #[doc("半開区間 [l, r) へ作用 f を適用する。")]
     def apply(self, l: int, r: int, f: F) {
         self.tmp_l = l;
         self.tmp_r = r;
@@ -345,6 +356,7 @@ class LazySegTree<T, F> {
     }
 
     #[property]
+    #[doc("全区間の積を返す。")]
     def all_prod(ro self) -> T {
         return self.d[1];
     }
@@ -415,6 +427,7 @@ class DSU {
 
     # 全グループを返す。要素を 0..n-1 の順に走査して、最初に現れた
     # 根の順にグループを並べ、各グループの中は要素の昇順になる
+    #[doc("全グループを返す。各グループ内は昇順で、グループは最初に現れた根の順。")]
     def groups(self) -> [[int]] {
         res: [[int]] = [];
         n = self._n;
@@ -435,7 +448,3 @@ class DSU {
         return res;
     }
 }
-
-# 剰余つき累乗（mint99 / mint17 の内部用）。base は
-# 0..mod-1 に正規化済みの前提で、二分累乗する。法はどちらも 2^31
-# 未満なので、途中の積は 2^62 未満に収まり int からあふれない

@@ -51,6 +51,21 @@
 --- script
 "$PYTHON" "$TESTS/../tools/check_docs_sync.py"
 
+=== docs-lib-generated
+# docs/lib が lib_docs_data.py から生成した内容と一致し、孤立ページが無いこと
+--- script
+"$PYTHON" "$TESTS/../tools/gen_lib_docs.py" --check
+
+=== docs-search-index
+# 検索インデックス（と、それが HTML へ足す id）が最新であること
+--- script
+"$PYTHON" "$TESTS/../tools/gen_docs_search.py" --check
+
+=== docs-examples
+# 手書きページ（reference / sugar / guide / index）のコード例が、載っている出力のとおりに動くこと
+--- script
+"$PYTHON" "$TESTS/../tools/check_doc_examples.py" --spell "$SPELL" -j 1
+
 
 === nasm2gas-tailcall
 --- script

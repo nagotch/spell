@@ -33,14 +33,18 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
     <li><a href="deque.html" class="here">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -52,6 +56,13 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
   </ul>
   <p class="side-h">組み込み</p>
   <ul class="side-list">
@@ -101,6 +112,8 @@
     <li><a href="zero_pos2.html">zero_pos2</a></li>
     <li><a href="zero_pos3.html">zero_pos3</a></li>
     <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -128,11 +141,11 @@
   <tr id="m-push_front"><td><code>push_front(v: T)</code></td><td>先頭へ追加する（戻り値なし）</td></tr>
   <tr id="m-pop_back"><td><code>pop_back() -&gt; T</code></td><td>末尾を取り出して返す</td></tr>
   <tr id="m-pop_front"><td><code>pop_front() -&gt; T</code></td><td>先頭を取り出して返す</td></tr>
-  <tr id="m-front"><td><code>front() -&gt; T</code></td><td>先頭を覗く（取り出さない）</td></tr>
-  <tr id="m-back"><td><code>back() -&gt; T</code></td><td>末尾を覗く（取り出さない）</td></tr>
+  <tr id="m-front"><td><code>front() -&gt; T</code></td><td>先頭を覗く（取り出さない）。プロパティ（<code>q.front</code> とも書ける）</td></tr>
+  <tr id="m-back"><td><code>back() -&gt; T</code></td><td>末尾を覗く（取り出さない）。プロパティ（<code>q.back</code> とも書ける）</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>q.len</code> と書く）</td></tr>
   <tr id="m-getitem"><td><code>q[i]</code></td><td>論理位置の読み取り（0 が先頭）。<code>q[i] = v</code> などの書き込みは <code>__at__</code> を通る</td></tr>
-  <tr id="m-to_array"><td><code>to_array() -&gt; [T]</code></td><td>先頭から末尾の順の通常配列のコピー</td></tr>
+  <tr id="m-to_array"><td><code>to_array() -&gt; [T]</code></td><td>先頭から末尾の順の通常配列のコピー。プロパティ（<code>q.to_array</code> とも書ける）</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>

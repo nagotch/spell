@@ -33,14 +33,18 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -52,6 +56,13 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
   </ul>
   <p class="side-h">組み込み</p>
   <ul class="side-list">
@@ -101,6 +112,8 @@
     <li><a href="zero_pos2.html">zero_pos2</a></li>
     <li><a href="zero_pos3.html">zero_pos3</a></li>
     <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -119,13 +132,13 @@
   <figcaption>シグネチャ</figcaption>
 <pre>def print_int(n: int)</pre>
 </figure>
-<p>整数を10進で標準出力へ出します。<strong>改行は付きません</strong>。もとは prelude 内部の出力補助で、改行つきで出したいときは <a href="print.html">print</a> を使うか、<code>putchar(10)</code> を続けてください。</p>
+<p>整数を10進で標準出力へ出します。<strong>改行は付きません</strong>。もとは prelude 内部の出力補助です。利用者向けの入出力には <a href="print.html">print</a> と <code>in</code> を使ってください。改行つきで出すには <code>print(x)</code>、改行なしで出すには <code>print(x, end=&quot;&quot;)</code> が使えます。<code>print_int(x)</code> の後に改行を出すときは <code>print(&quot;&quot;)</code> を続けます。</p>
 <figure class="code">
-  <figcaption>例 — 改行は自分で付ける</figcaption>
+  <figcaption>例 — 改行は自分で付ける（通常は print を使う）</figcaption>
 <pre>print_int(42)
-putchar(10)
-print_int(0 - 7)
-putchar(10)</pre>
+print("")
+print(0 - 7, end="")
+print("")</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>

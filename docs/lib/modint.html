@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ModInt&lt;M&gt; — spell ライブラリ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<script defer src="../search.js"></script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="mast">
+  <a class="brand" href="../index.html">spell<span class="dot">.</span></a>
+  <nav>
+    <a href="../index.html">概要</a>
+    <a href="../guide.html">言語ツアー</a>
+    <a href="../reference.html">リファレンス</a>
+    <a href="index.html" class="here">ライブラリ</a>
+    <a href="../sugar.html">糖衣集</a>
+    <a href="../editor.html">エディタ連携</a>
+    <a href="https://github.com/nagotch/spell">GitHub</a>
+  </nav>
+</header>
+<div class="layout">
+<aside class="side">
+  <p class="side-h">基本の型</p>
+  <ul class="side-list">
+    <li><a href="str.html">str</a></li>
+    <li><a href="int.html">int</a></li>
+    <li><a href="bool.html">bool</a></li>
+    <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html" class="here">ModInt&lt;M&gt;</a></li>
+    <li><a href="mint99.html">mint99</a></li>
+    <li><a href="mint17.html">mint17</a></li>
+    <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
+  </ul>
+  <p class="side-h">コレクション</p>
+  <ul class="side-list">
+    <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
+    <li><a href="deque.html">Deque&lt;T&gt;</a></li>
+    <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
+    <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="dsu.html">DSU</a></li>
+    <li><a href="heap.html">Heap&lt;T&gt;</a></li>
+  </ul>
+  <p class="side-h">座標と範囲</p>
+  <ul class="side-list">
+    <li><a href="pos2.html">Pos2</a></li>
+    <li><a href="pos3.html">Pos3</a></li>
+    <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
+  </ul>
+  <p class="side-h">組み込み</p>
+  <ul class="side-list">
+    <li><a href="print.html">print</a></li>
+    <li><a href="eprint.html">eprint</a></li>
+    <li><a href="exit.html">exit</a></li>
+    <li><a href="min.html">min</a></li>
+    <li><a href="max.html">max</a></li>
+    <li><a href="abs.html">abs</a></li>
+  </ul>
+  <p class="side-h">入力</p>
+  <ul class="side-list">
+    <li><a href="read_int.html">read_int</a></li>
+    <li><a href="read_ints.html">read_ints</a></li>
+    <li><a href="read_ints2.html">read_ints2</a></li>
+    <li><a href="read_ints_dec.html">read_ints_dec</a></li>
+    <li><a href="read_token.html">read_token</a></li>
+    <li><a href="read_tokens.html">read_tokens</a></li>
+    <li><a href="read_line.html">read_line</a></li>
+    <li><a href="read_str.html">read_str</a></li>
+  </ul>
+  <p class="side-h">出力</p>
+  <ul class="side-list">
+    <li><a href="print_int.html">print_int</a></li>
+    <li><a href="print_str.html">print_str</a></li>
+    <li><a href="print_yn.html">print_yn</a></li>
+  </ul>
+  <p class="side-h">引数とファイル</p>
+  <ul class="side-list">
+    <li><a href="filedata.html">FileData</a></li>
+    <li><a href="args.html">args</a></li>
+    <li><a href="read_file.html">read_file</a></li>
+    <li><a href="write_file.html">write_file</a></li>
+  </ul>
+  <p class="side-h">文字</p>
+  <ul class="side-list">
+    <li><a href="chr.html">chr</a></li>
+  </ul>
+  <p class="side-h">初期値ファクトリ</p>
+  <ul class="side-list">
+    <li><a href="zero_mint99.html">zero_mint99</a></li>
+    <li><a href="zero_mint17.html">zero_mint17</a></li>
+    <li><a href="zero_frac.html">zero_frac</a></li>
+    <li><a href="zero_int.html">zero_int</a></li>
+    <li><a href="zero_bool.html">zero_bool</a></li>
+    <li><a href="zero_str.html">zero_str</a></li>
+    <li><a href="zero_pos2.html">zero_pos2</a></li>
+    <li><a href="zero_pos3.html">zero_pos3</a></li>
+    <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
+  </ul>
+  <p class="side-h">ドキュメント</p>
+  <ul class="side-list">
+    <li><a href="../index.html">概要</a></li>
+    <li><a href="../guide.html">言語ツアー</a></li>
+    <li><a href="../reference.html">リファレンス</a></li>
+    <li><a href="../sugar.html">糖衣集</a></li>
+    <li><a href="../editor.html">エディタ連携</a></li>
+  </ul>
+</aside>
+<main class="main">
+<p class="eyebrow">ライブラリ — クラス</p>
+<h1 class="page" id="search-modint-m">ModInt&lt;M&gt;</h1>
+<p class="lede">任意の定数法 M の剰余クラス（mint99 / mint17 の実体）</p>
+<figure class="code">
+  <figcaption>シグネチャ</figcaption>
+<pre>value class ModInt&lt;M: int&gt;
+コンストラクタ ModInt&lt;M&gt;(x: int)</pre>
+</figure>
+<p>任意の整数定数 <code>M</code> を法とする剰余を表す <code>value class</code> です。<a href="mint99.html">mint99</a>（<code>type mint99 = ModInt&lt;998244353&gt;</code>）と <a href="mint17.html">mint17</a>（<code>type mint17 = ModInt&lt;1000000007&gt;</code>）は、この型の別名です。</p>
+<p>コンストラクタは引数を 0 以上 <code>M</code> 未満に正規化します。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、右辺に <code>int</code> を渡す混合演算（<code>a + 1</code> など）も書けます（<code>int</code> を左辺に置けるのは <code>mint99</code> / <code>mint17</code> です）。法の異なる <code>ModInt</code> 同士の演算は型エラーになります。</p>
+<p><code>inv</code> と割り算（および負の指数の累乗）はフェルマーの小定理を使うため、<strong>法 <code>M</code> が素数であること</strong>と、<strong>逆元を取る値が 0 でないこと</strong>が前提です（0 の逆元・0 除算は実行時エラー <code>エラー: 0 の逆元は存在しません</code>）。また、乗算や累乗の途中で剰余を取る前に符号付き <code>int</code> で積を計算するため、<strong><code>(M - 1) * (M - 1)</code> が符号付き 64 ビット整数 <code>int</code> に収まる範囲</strong>（目安として <code>M &lt;= 3037000499</code>）で使ってください。</p>
+<table>
+  <tr><th>シグネチャ</th><th>内容</th></tr>
+  <tr id="m-init"><td><code>ModInt&lt;M&gt;(x: int)</code></td><td>コンストラクタ。<code>x</code> を法 <code>M</code> で割った剰余（0 以上 <code>M</code> 未満）に正規化して保持します</td></tr>
+  <tr id="m-val"><td><code>val() -&gt; int</code></td><td>保持している値（0 以上 <code>M</code> 未満）を <code>int</code> で返します。プロパティ（<code>x.val</code> とも書ける）</td></tr>
+  <tr id="m-inv"><td><code>inv() -&gt; ModInt&lt;M&gt;</code></td><td>逆元を返します（フェルマーの小定理。法 <code>M</code> は素数が前提）。値が 0 のときは実行時エラー。プロパティ（<code>x.inv</code> とも書ける）</td></tr>
+  <tr id="m-ops"><td><code>__add__ / __sub__ / __mul__ / __div__</code></td><td>四則演算。相手は同じ法の <code>ModInt&lt;M&gt;</code> または <code>int</code>。割り算は逆元との積で、0 で割ると実行時エラー</td></tr>
+  <tr id="m-pow"><td><code>__pow__(n: int)</code></td><td>累乗（二分累乗）。負の指数は逆元の累乗になります</td></tr>
+  <tr id="m-eq"><td><code>__eq__ / __ne__</code></td><td>等号比較。<code>value class</code> の自動生成により同じ法の <code>ModInt&lt;M&gt;</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます</td></tr>
+  <tr id="m-bool"><td><code>__bool__()</code></td><td>値が 0 以外なら真（<code>if</code> などの条件に書ける）</td></tr>
+</table>
+<figure class="code">
+  <figcaption>例 — 任意の素数を法にする</figcaption>
+<pre>type mint7 = ModInt&lt;7&gt;
+a = mint7(3)
+b = mint7(5)
+&lt;&lt; a + b
+&lt;&lt; a * b
+&lt;&lt; a / b
+&lt;&lt; b.inv()
+&lt;&lt; a ** 4
+&lt;&lt; a + 10
+&lt;&lt; ModInt&lt;998244353&gt;(5) == mint99(5)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1
+1
+2
+3
+4
+6
+true</pre>
+</figure>
+<h2 id="search-関連項目">関連項目</h2>
+<ul>
+  <li><a href="mint99.html">mint99</a> — 法 998244353 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</li>
+  <li><a href="mint17.html">mint17</a> — 法 1000000007 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</li>
+  <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
+</ul>
+</main>
+</div>
+<footer>
+  <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
+  <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
+</footer>
+</div>
+</body>
+</html>

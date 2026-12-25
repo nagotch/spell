@@ -2,35 +2,221 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OrderedSet&lt;T&gt; — spell ライブラリ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
+
+<header class="mast">
+  <a class="brand" href="../index.html">spell<span class="dot">.</span></a>
+  <nav>
+    <a href="../index.html">概要</a>
+    <a href="../guide.html">言語ツアー</a>
+    <a href="../reference.html">リファレンス</a>
+    <a href="index.html" class="here">ライブラリ</a>
+    <a href="../sugar.html">糖衣集</a>
+    <a href="../editor.html">エディタ連携</a>
+    <a href="https://github.com/nagotch/spell">GitHub</a>
+  </nav>
+</header>
+<div class="layout">
+<aside class="side">
+  <p class="side-h">基本の型</p>
+  <ul class="side-list">
+    <li><a href="str.html">str</a></li>
+    <li><a href="int.html">int</a></li>
+    <li><a href="bool.html">bool</a></li>
+    <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
+    <li><a href="mint99.html">mint99</a></li>
+    <li><a href="mint17.html">mint17</a></li>
+    <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
+  </ul>
+  <p class="side-h">コレクション</p>
+  <ul class="side-list">
+    <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html" class="here">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
+    <li><a href="deque.html">Deque&lt;T&gt;</a></li>
+    <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
+    <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="dsu.html">DSU</a></li>
+    <li><a href="heap.html">Heap&lt;T&gt;</a></li>
+  </ul>
+  <p class="side-h">座標と範囲</p>
+  <ul class="side-list">
+    <li><a href="pos2.html">Pos2</a></li>
+    <li><a href="pos3.html">Pos3</a></li>
+    <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
+  </ul>
+  <p class="side-h">組み込み</p>
+  <ul class="side-list">
+    <li><a href="print.html">print</a></li>
+    <li><a href="eprint.html">eprint</a></li>
+    <li><a href="exit.html">exit</a></li>
+    <li><a href="min.html">min</a></li>
+    <li><a href="max.html">max</a></li>
+    <li><a href="abs.html">abs</a></li>
+  </ul>
+  <p class="side-h">入力</p>
+  <ul class="side-list">
+    <li><a href="read_int.html">read_int</a></li>
+    <li><a href="read_ints.html">read_ints</a></li>
+    <li><a href="read_ints2.html">read_ints2</a></li>
+    <li><a href="read_ints_dec.html">read_ints_dec</a></li>
+    <li><a href="read_token.html">read_token</a></li>
+    <li><a href="read_tokens.html">read_tokens</a></li>
+    <li><a href="read_line.html">read_line</a></li>
+    <li><a href="read_str.html">read_str</a></li>
+  </ul>
+  <p class="side-h">出力</p>
+  <ul class="side-list">
+    <li><a href="print_int.html">print_int</a></li>
+    <li><a href="print_str.html">print_str</a></li>
+    <li><a href="print_yn.html">print_yn</a></li>
+  </ul>
+  <p class="side-h">引数とファイル</p>
+  <ul class="side-list">
+    <li><a href="filedata.html">FileData</a></li>
+    <li><a href="args.html">args</a></li>
+    <li><a href="read_file.html">read_file</a></li>
+    <li><a href="write_file.html">write_file</a></li>
+  </ul>
+  <p class="side-h">文字</p>
+  <ul class="side-list">
+    <li><a href="chr.html">chr</a></li>
+  </ul>
+  <p class="side-h">初期値ファクトリ</p>
+  <ul class="side-list">
+    <li><a href="zero_mint99.html">zero_mint99</a></li>
+    <li><a href="zero_mint17.html">zero_mint17</a></li>
+    <li><a href="zero_frac.html">zero_frac</a></li>
+    <li><a href="zero_int.html">zero_int</a></li>
+    <li><a href="zero_bool.html">zero_bool</a></li>
+    <li><a href="zero_str.html">zero_str</a></li>
+    <li><a href="zero_pos2.html">zero_pos2</a></li>
+    <li><a href="zero_pos3.html">zero_pos3</a></li>
+    <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
+  </ul>
+  <p class="side-h">ドキュメント</p>
+  <ul class="side-list">
+    <li><a href="../index.html">概要</a></li>
+    <li><a href="../guide.html">言語ツアー</a></li>
+    <li><a href="../reference.html">リファレンス</a></li>
+    <li><a href="../sugar.html">糖衣集</a></li>
+    <li><a href="../editor.html">エディタ連携</a></li>
+  </ul>
+</aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
 <h1 class="page" id="search-orderedset-t">OrderedSet&lt;T&gt;</h1>
-<p class="lede">重複しない要素を昇順に保持する集合</p>
+<p class="lede">重複しない要素を昇順に保持する集合。順位の問い合わせができる</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class OrderedSet&lt;T&gt;</pre>
+<pre>value class OrderedSet&lt;T&gt;</pre>
 </figure>
-<p>要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。内部はソート済みブロック配列（B-Tree 相当の1段分割）です。</p>
+<p>重複しない要素を昇順に保つ集合です。要素の追加・削除・所属判定に加えて、最小・最大、<code>lower_bound</code> / <code>upper_bound</code>（0 始まりの順位）、k 番目の要素を取り出せます。要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。内部はソート済みブロック配列（B-Tree 相当の1段分割）です。</p>
+<p>構築は <code>OrderedSet&lt;int&gt;()</code>（空）と <code>OrderedSet(a)</code>（配列 <code>a</code> の要素を追加して作る）の2通りです。</p>
+<p><code>OrderedSet</code> は <code>value class</code>（値セマンティクス）です。代入（<code>t = s</code>）ではディープコピーされて独立になり、一方への変更は他方へ伝わりません。無印の関数引数は読み取り専用で、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。等価比較（<code>==</code> / <code>!=</code>）・<code>__hash__</code>・<code>__str__</code> は内容（昇順の要素列）に基づき、内部のブロック分割には依存しません。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr><td><code>add(x: T) -&gt; bool</code></td><td>要素を追加。新規追加なら <code>true</code></td></tr>
-  <tr><td><code>remove(x: T) -&gt; bool / erase(x: T) -&gt; bool</code></td><td>要素を削除。削除できたら <code>true</code></td></tr>
-  <tr><td><code>has(x: T) -&gt; bool / x in s</code></td><td>所属を調べる</td></tr>
-  <tr><td><code>min() -&gt; T / max() -&gt; T</code></td><td>最小・最大の要素</td></tr>
-  <tr><td><code>lower_bound(x: T) -&gt; int</code></td><td><code>x</code> 以上の最初の要素の 0-indexed 順位</td></tr>
-  <tr><td><code>upper_bound(x: T) -&gt; int</code></td><td><code>x</code> より大きい最初の要素の 0-indexed 順位</td></tr>
-  <tr><td><code>kth(k: int) -&gt; T</code></td><td>0-indexed で <code>k</code> 番目の要素</td></tr>
-  <tr><td><code>to_array() -&gt; [T]</code></td><td>昇順配列のコピー</td></tr>
-  <tr><td><code>len</code></td><td>要素数</td></tr>
+  <tr id="m-init"><td><code>OrderedSet&lt;T&gt;() / OrderedSet(a: [T])</code></td><td>空の集合を作る / 配列の要素を追加して作る</td></tr>
+  <tr id="m-add"><td><code>add(x: T) -&gt; bool</code></td><td>要素を追加する。新規追加なら <code>true</code>、既にあれば <code>false</code></td></tr>
+  <tr id="m-remove"><td><code>remove(x: T) -&gt; bool</code></td><td>要素を削除する。削除できたら <code>true</code></td></tr>
+  <tr id="m-erase"><td><code>erase(x: T) -&gt; bool</code></td><td><code>remove</code> の別名</td></tr>
+  <tr id="m-has"><td><code>has(x: T) -&gt; bool</code></td><td>所属を調べる</td></tr>
+  <tr id="m-in"><td><code>x in s</code></td><td>所属を調べる（<code>__contains__</code>。<code>has</code> と同じ）</td></tr>
+  <tr id="m-min"><td><code>min() -&gt; T / max() -&gt; T</code></td><td>最小・最大の要素。空の集合では添え字範囲外の実行時エラー</td></tr>
+  <tr id="m-lower_bound"><td><code>lower_bound(x: T) -&gt; int</code></td><td><code>x</code> 以上の最初の要素の 0 始まりの順位（無ければ要素数）</td></tr>
+  <tr id="m-upper_bound"><td><code>upper_bound(x: T) -&gt; int</code></td><td><code>x</code> より大きい最初の要素の 0 始まりの順位（無ければ要素数）</td></tr>
+  <tr id="m-kth"><td><code>kth(k: int) -&gt; T</code></td><td>0 始まりで <code>k</code> 番目に小さい要素。範囲外は添え字範囲外の実行時エラー</td></tr>
+  <tr id="m-to_array"><td><code>to_array() -&gt; [T]</code></td><td>昇順の配列のコピー</td></tr>
+  <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>s.len</code> と書く）</td></tr>
 </table>
+<h2 id="search-注意">注意</h2>
+<ul>
+  <li><code>for x in s</code> は昇順に回り、反復は開始時点のスナップショットです。条件に書くと「空でなければ真」で判定されます</li>
+</ul>
+<figure class="code">
+  <figcaption>例 — 追加・順位・反復</figcaption>
+<pre>s = OrderedSet([5, 1, 3])
+&lt;&lt; s.add(3)
+&lt;&lt; s.add(4)
+&lt;&lt; s.len
+&lt;&lt; s.min()
+&lt;&lt; s.max()
+&lt;&lt; s.lower_bound(3)
+&lt;&lt; s.upper_bound(3)
+&lt;&lt; s.kth(2)
+&lt;&lt; s.to_array()
+&lt;&lt; 4 in s
+&lt;&lt; s.remove(1)
+x@s:
+    &lt;&lt; x</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>false
+true
+4
+1
+5
+1
+2
+4
+1 3 4 5
+true
+true
+3
+4
+5</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 値クラスなので代入先と独立</figcaption>
+<pre>s = OrderedSet([1, 2])
+t = s
+t.add(100)
+&lt;&lt; s.len
+&lt;&lt; t.len
+&lt;&lt; s == OrderedSet([2, 1])</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>2
+3
+true</pre>
+</figure>
+<h2 id="search-関連項目">関連項目</h2>
+<ul>
+  <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a> — キーを昇順に保持する辞書（defaultdict 式）</li>
+  <li><a href="set.html">Set&lt;T&gt;</a> — 重複しない要素の集合</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
+  <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
+</ul>
 </main>
+</div>
+<footer>
+  <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
+  <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
+</footer>
 </div>
 </body>
 </html>

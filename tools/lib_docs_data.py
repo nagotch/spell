@@ -2,7 +2,10 @@
 #
 # このファイルが唯一の正本で、tools/gen_lib_docs.py がここから
 # docs/lib/ の個別ページ・目次・検索インデックスを生成する。
-# 内容の正しさは src/prelude.sp と src/typecheck/typecheck.c の実装に従う。
+# docs/lib/*.html は生成物なので直接編集しない（編集すると
+# `gen_lib_docs.py --check` と tests の docs-lib-generated が落ちる）。
+# 内容の正しさは src/std/*.sp（src/prelude.sp はそれらを import するだけ）と
+# src/typecheck/typecheck.c の実装に従う。
 #
 # ページの形:
 #   slug      URL のファイル名（docs/lib/<slug>.html）
@@ -31,6 +34,7 @@ GROUPS = [
     "基本の型",
     "コレクション",
     "座標と範囲",
+    "数学と探索",
     "組み込み",
     "入力",
     "出力",
@@ -62,7 +66,7 @@ PAGES = [
     "sections": [
         ("h2", "メソッドと演算"),
         ("methods", [
-            ("len", "文字数（バイト数ではなく文字コードの個数）。プロパティとして <code>s.len</code> と書く", "len"),
+            ("len", "文字数（バイト数ではなく文字コードの個数）。プロパティなので <code>s.len</code> と書く", "len"),
             ("s[i]", "i 番目の文字だけからなる長さ1の <code>str</code>。添え字は配列と同じ規則"
              "（許可範囲は -長さ..長さ-1 で、<code>s[-1]</code> は最後の文字）。範囲外と空文字列への添え字はエラー", "getitem"),
             ("s[i] = v", "i 番目の文字を <code>v</code> の先頭の文字で置き換える（<code>__setitem__</code>）。"
@@ -75,9 +79,16 @@ PAGES = [
             ("s[i:j]", "スライス。i 以上 j 未満の部分文字列（新しい <code>str</code>）。"
              "端は省略でき、負の添え字は末尾から数え、範囲外は端に丸める", "slice"),
             ("s + t", "連結した新しい文字列（<code>__add__</code>）", "add"),
+            ("s * n", "<code>n</code> 回繰り返した新しい文字列（<code>__mul__</code>）。<code>n</code> が 0 以下なら空文字列。"
+             "<code>n * s</code> の順には書けない", "mul"),
+            ("s + n / n + s / s - n / s - t", "文字演算。<code>s</code> と <code>t</code> が長さ1の文字列のとき、"
+             "<code>s + n</code>・<code>n + s</code> は文字コードに <code>n</code> を足した（下位1バイトに丸めた）長さ1の文字列、"
+             "<code>s - n</code> は引いた文字列、<code>s - t</code> は文字コードの差（<code>int</code>）。"
+             "長さが1でない文字列には実行時エラー「エラー: 文字演算には長さ1の文字列が必要です」。"
+             "文字列と整数の自動変換ではない", "charop"),
             ("s == t / s != t", "中身の比較（<code>__eq__</code> / <code>__ne__</code>）", "eq"),
-            ("s < t / s <= t", "辞書順（文字コードの列としての大小）。共通部分が等しければ短い方が小さい"
-             "（<code>__lt__</code> / <code>__le__</code>）", "lt"),
+            ("s < t / s <= t / s > t / s >= t", "辞書順（文字コードの列としての大小）。共通部分が等しければ短い方が小さい"
+             "（<code>__lt__</code> / <code>__le__</code> / <code>__gt__</code> / <code>__ge__</code>）", "lt"),
             ("starts_with(t: str) -> bool", "<code>t</code> で始まるかどうか", "starts_with"),
             ("ends_with(t: str) -> bool", "<code>t</code> で終わるかどうか", "ends_with"),
             ("find(t: str) -> int", "<code>t</code> が最初に現れる位置。無ければ <code>-1</code>。空の <code>t</code> は 0", "find"),
@@ -89,14 +100,14 @@ PAGES = [
             ("join(a: [str]) -> str", "自分の文字列を区切りにして <code>[str]</code> の要素をつないだ文字列。"
              "<code>sep.join(a)</code> の形で使う", "join"),
             ("to_int() -> int", "atoi 式の変換。先頭の空白（スペース・タブ・改行など）と符号を読み、"
-             "数字が続く間だけ読む。数字以外で止まり、数字が無ければ 0", "to_int"),
+             "数字が続く間だけ読む。数字以外で止まり、数字が無ければ 0。プロパティ（<code>s.to_int</code> とも書ける）", "to_int"),
             ("replace(old: str, new: str) -> str", "<code>old</code> の重ならない出現を左から全部 "
              "<code>new</code> に置き換えた新しい文字列。<code>old</code> が空文字列の場合は、"
              "各文字の間と両端に <code>new</code> を挟む（Python と同じ）", "replace"),
             ("count(sub: str) -> int", "<code>sub</code> の重ならない出現回数。空の <code>sub</code> は長さ + 1（Python と同じ）", "count"),
-            ("strip() -> str", "前後の空白（スペース・タブ・改行・CR など）を取り除いた新しい文字列", "strip"),
-            ("upper() -> str", "ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。それ以外の文字はそのまま", "upper"),
-            ("lower() -> str", "ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。それ以外の文字はそのまま", "lower"),
+            ("strip() -> str", "前後の空白（スペース・タブ・改行・CR など）を取り除いた新しい文字列。プロパティ（<code>s.strip</code> とも書ける）", "strip"),
+            ("upper() -> str", "ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。それ以外の文字はそのまま。プロパティ（<code>s.upper</code> とも書ける）", "upper"),
+            ("lower() -> str", "ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。それ以外の文字はそのまま。プロパティ（<code>s.lower</code> とも書ける）", "lower"),
             ("rev", "逆順にした新しい文字列（プロパティとして <code>s.rev</code> と書く）", "rev"),
         ]),
         ("h2", "条件と反復"),
@@ -118,6 +129,11 @@ PAGES = [
             "title": "反復と書き戻し",
             "code": "s = \"abc\"\nfor c in s {\n    c = \"x\"\n}\n<< s",
             "stdout": "xxx\n",
+        }),
+        ("example", {
+            "title": "繰り返しと文字演算",
+            "code": "<< \"ab\" * 3\n<< \"a\" + 1\n<< 2 + \"a\"\n<< \"d\" - 1\n<< \"d\" - \"a\"\n<< \"ab\" < \"b\"",
+            "stdout": "ababab\nb\nc\nc\n3\ntrue\n",
         }),
         ("example", {
             "title": "検索系のメソッド",
@@ -210,7 +226,7 @@ PAGES = [
     "sugar": [
         ("@ 系の繰り返し（糖衣集 §03）", "../sugar.html#sugar-repeat"),
     ],
-    "related": ["bool", "range", "read_int", "chr"],
+    "related": ["bool", "range", "read_int", "chr", "gcd", "ceil_div"],
 },
 
 # ---------------------------------------------------------------- bool
@@ -280,24 +296,56 @@ PAGES = [
              "（下の「append と値セマンティクス」参照）", "append"),
             ("a + b", "連結した新しい配列（<code>__add__</code>）", "add"),
             ("a * n", "<code>n</code> 回繰り返した新しい配列（<code>__mul__</code>）。要素が配列なら各繰り返しは独立した複製になる", "mul"),
-            ("a == b / a != b", "中身の比較。順序比較は要素の順序を使う辞書順", "eq"),
+            ("a == b / a != b", "中身の比較（<code>__eq__</code> / <code>__ne__</code>）", "eq"),
+            ("a < b / a <= b / a > b / a >= b", "辞書順の比較（<code>__lt__</code> / <code>__le__</code> / <code>__gt__</code> / <code>__ge__</code>）。"
+             "先頭から要素を比べ、共通部分が等しければ短い方が小さい。要素型に <code>__lt__</code> が必要", "lt"),
+            ("__hash__() -> int", "要素のハッシュを合成した値。配列は書き換え可能なので、辞書のキーにした後で中身を変えると"
+             "そのエントリは引けなくなる", "hash"),
+            ("__str__() -> str", "要素を空白区切りで並べた文字列（<code>print</code> などの文字列化に使われる）。"
+             "入れ子の配列も平らに並ぶ。ただし <code>print</code> に2次元配列を直接渡したときは1行ずつ出力される", "str"),
+            ("pop() -> T", "末尾の要素を取り除いて返す（破壊的）。括弧は省略できない（<code>a.pop</code> はコンパイルエラー）。"
+             "<code>rw</code> でない引数（無印引数）の配列には呼べない。容量は保たれ、<code>a.sum(l..r)</code> のキャッシュも正しく無効化される。"
+             "<strong>空の配列では実行時エラー「エラー: 空の配列の pop はできません」</strong>"
+             "（debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する）", "pop"),
             ("sort()", "昇順に並べ替える（インプレース）。<strong>安定ソートではない</strong>"
              "（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要", "sort"),
-            ("sorted() -> [T]", "並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要", "sorted"),
-            ("unique() -> [T]", "最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)", "unique"),
-            ("cumsum() -> [T]", "先頭から + で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要", "cumsum"),
+            ("sorted() -> [T]", "並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要。"
+             "プロパティなので括弧を省略して <code>a.sorted</code> とも書ける", "sorted"),
+            ("unique() -> [T]", "最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)。"
+             "プロパティ（<code>a.unique</code> とも書ける）", "unique"),
+            ("cumsum() -> [T]", "先頭から + で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要。"
+             "プロパティ（<code>a.cumsum</code> とも書ける）", "cumsum"),
             ("scan(f: fn(T, T) -> T) -> [T]", "先頭要素を種に f を左から適用した途中結果の新しい配列。空配列は空", "scan"),
             ("sum() -> T", "全要素を先頭から <code>+</code> で畳み込んだ値。要素型に <code>__add__</code> が必要。"
-             "<code>[int]</code> の空配列では <code>0</code>（常に定義）", "sum"),
+             "<code>[int]</code>・<code>[inf]</code> の空配列では <code>0</code>（常に定義）。プロパティ（<code>a.sum</code> とも書ける）", "sum"),
+            ("sum(l..r) -> int", "<code>[int]</code> 専用の区間和。半開区間 [l, r) の和を返す。初回の呼び出しで累積和のキャッシュを作り、"
+             "以降は O(1)。配列が書き換えられるとキャッシュは自動で無効になり、次回に作り直される。"
+             "範囲の扱いはスライスと同じ（負の境界は末尾から数え、範囲外は端に丸め、上限が下限以下なら 0）。"
+             "<code>a.sum(l..=r)</code> や Range 値もそのまま渡せる。<code>[inf]</code> や <code>[str]</code> ではコンパイルエラー", "sum_range"),
             ("min() -> T / max() -> T", "最小・最大の要素。要素型に <code>__lt__</code> が必要。"
-             "空の配列では位置つきの実行時エラー", "min"),
+             "空の配列では実行時エラー（「空の配列の min は取れません」「空の配列の max は取れません」）。"
+             "debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する。"
+             "<code>min_by</code> / <code>max_by</code> も同様。プロパティ（<code>a.min</code> / <code>a.max</code> とも書ける）", "min"),
             ("any() -> bool / any(pred: fn(T) -> bool) -> bool", "真とみなせる要素（または <code>pred</code> を満たす要素）が1つ以上あるかを短絡評価で返す。空配列は <code>false</code>。0引数版は括弧を省略して <code>a.any</code> とも書ける", "any"),
             ("all() -> bool / all(pred: fn(T) -> bool) -> bool", "全要素が真とみなせるか（または <code>pred</code> を満たすか）を短絡評価で返す。空配列は <code>true</code>。0引数版は括弧を省略して <code>a.all</code> とも書ける", "all"),
             ("count(v: T) -> int", "<code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する", "count"),
             ("__contains__(v: T) -> bool", "<code>v</code> と等しい要素があるかどうか"
              "（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する", "in"),
             ("rev", "逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）", "rev"),
-            ("sort_range(lo: int, hi: int)", "<code>sort</code> / <code>sorted</code> の内部補助。通常は直接使わない"),
+            ("sort_by(key: fn(T) -> U)", "キー関数 <code>key</code> の昇順でインプレースに安定ソートする。"
+             "<code>key</code> は各要素について先頭から1回だけ評価される。<code>ro</code> の配列には呼べない", "sort_by"),
+            ("sorted_by(key: fn(T) -> U) -> [T]", "キー関数 <code>key</code> の昇順で安定ソートした新しい配列。"
+             "キー型 <code>U</code> は <code>&lt;</code> が使える型（<code>int</code>・<code>inf</code>・<code>str</code>・配列・タプル・"
+             "<code>__lt__</code> を持つクラスなど。<code>bool</code> は不可）。最悪 O(n log n)", "sorted_by"),
+            ("sort_with(cmp: fn(T, T) -> bool)", "比較関数 <code>cmp(a, b)</code>（<code>a</code> が <code>b</code> より厳密に前なら真。C++ 式）で"
+             "インプレースに安定ソートする。<code>ro</code> の配列には呼べない", "sort_with"),
+            ("sorted_with(cmp: fn(T, T) -> bool) -> [T]", "比較関数 <code>cmp</code> で安定ソートした新しい配列。最悪 O(n log n)", "sorted_with"),
+            ("min_by(key: fn(T) -> U) -> T / max_by(key: fn(T) -> U) -> T", "キー関数の値が最小・最大の要素。同点時は先に現れた要素。"
+             "<code>key</code> は各要素について1回だけ評価される。空の配列では <code>min()</code> / <code>max()</code> と同じ実行時エラー", "min_by"),
+            ("map(f: fn(T) -> U) -> [U]", "各要素へ <code>f</code> を適用した結果を元の順で集めた新しい配列。<code>void</code> を返す関数は渡せない", "map"),
+            ("filter(pred: fn(T) -> bool) -> [T]", "<code>pred</code> を満たす要素だけを元の順で集めた新しい配列", "filter"),
+            ("count_if(pred: fn(T) -> bool) -> int", "<code>pred</code> を満たす要素の個数", "count_if"),
+            ("find_if(pred: fn(T) -> bool) -> int", "<code>pred</code> を満たす最初の要素の0始まりの添字（短絡評価）。見つからなければ <code>-1</code>", "find_if"),
         ]),
         ("h2", "添え字の範囲"),
         ("p", "通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から "
@@ -356,6 +404,27 @@ PAGES = [
             "stdout": "24\n1\n9\n1\n1 2 5 7 9\n1 2 3\n3 1 2\n",
         }),
         ("example", {
+            "title": "pop と区間和",
+            "code": "a = [1, 2, 3, 4]\nx = a.pop()\n<< x\n<< a\n<< a.sum(1..3)\na[0] = 10\n<< a.sum(0..3)\n<< a.sum(1..=2)",
+            "stdout": "4\n1 2 3\n5\n15\n5\n",
+        }),
+        ("example", {
+            "title": "関数を受け取るメソッド",
+            "code": (
+                "w = [\"banana\", \"fig\", \"apple\", \"kiwi\"]\n"
+                "<< w.sorted_by(s => (s.len, s))\n"
+                "<< w.min_by(_.len)\n"
+                "<< w.max_by(_.len)\n"
+                "a = [3, 1, 4, 1, 5]\n"
+                "<< a.sorted_with(_1 > _2)\n"
+                "<< a.filter(_ % 2 == 1).map(_ * 10)\n"
+                "<< a.count_if(_ > 2)\n"
+                "<< a.find_if(_ > 3)\n"
+                "<< a.find_if(_ > 10)"
+            ),
+            "stdout": "fig kiwi apple banana\nfig\nbanana\n5 4 3 1 1\n30 10 10 50\n3\n2\n-1\n",
+        }),
+        ("example", {
             "title": "any / all（メソッドチェーン・空配列）",
             "code": (
                 "a = [0, 2, 0]\n"
@@ -375,6 +444,11 @@ PAGES = [
             "title": "連結・繰り返し・逆順",
             "code": "<< [1, 2] + [3]\n<< [0] * 3\n<< [1, 2, 3].rev",
             "stdout": "1 2 3\n0 0 0\n3 2 1\n",
+        }),
+        ("example", {
+            "title": "辞書順の比較",
+            "code": "<< [1, 2] < [1, 3]\n<< [3] > [1, 2]\n<< [1, 2] < [1, 2, 0]\n<< [[2, 1], [1, 5]].sorted()",
+            "stdout": "true\ntrue\ntrue\n1 5\n2 1\n",
         }),
         ("h2", "zip — 並行反復"),
         ("p", "<code>x,y@a,b:</code> と <code>for x, y in zip(a, b):</code> は、同じ位置の要素を束縛し、"
@@ -440,7 +514,9 @@ PAGES = [
             ("get(key: K) -> Option<V>", "キーがあれば <code>Some(値)</code>、無ければ <code>None</code>。登録しない", "get"),
             ("has(key: K) -> bool", "キーの有無", "has"),
             ("__contains__(key: K) -> bool", "キーの有無（演算子 <code>k in d</code> の実体。<code>has</code> と同じ）", "in"),
-            ("keys() -> [K]", "挿入順のキー配列のコピー", "keys"),
+            ("remove(key: K) -> bool", "キーを削除する。キーがあったときに真を返す（無ければ何もせず偽）", "remove"),
+            ("erase(key: K) -> bool", "<code>remove</code> の別名", "erase"),
+            ("keys() -> [K]", "挿入順のキー配列のコピー。プロパティ（<code>d.keys</code> とも書ける）", "keys"),
             ("len", "エントリ数（プロパティとして <code>d.len</code> と書く）", "len"),
         ]),
         ("h2", "キーに使える型"),
@@ -463,6 +539,11 @@ PAGES = [
             "stdout": "true\nfalse\na\na\n",
         }),
         ("example", {
+            "title": "remove / erase",
+            "code": "d = Dict<int, int>()\nd[1] = 10\nd[2] = 20\n<< d.remove(1)\n<< d.remove(1)\n<< d.erase(2)\n<< d.len",
+            "stdout": "true\nfalse\ntrue\n0\n",
+        }),
+        ("example", {
             "title": "get で有無と値を同時に調べる",
             "code": "def show(d: Dict<str, int>, k: str):\n    match d.get(k):\n        case Some(v):\n            print(k, v)\n        case None:\n            print(k, \"なし\")\nd = Dict<str, int>()\nd[\"a\"] = 1\nshow(d, \"a\")\nshow(d, \"b\")\n<< d.len",
             "stdout": "a 1\nb なし\n1\n",
@@ -472,11 +553,8 @@ PAGES = [
             "code": "dist: Dict<str, inf> = Dict(() => INF)\n<< dist[\"x\"]\n<< dist.len",
             "stdout": "inf\n0\n",
         }),
-        ("note", "内部では <code>mixed_hash</code> / <code>find_slot</code> / <code>insert_entry</code> / "
-                 "<code>grow_table</code> というメソッドも持っていますが、実装の都合で公開されているだけで、"
-                 "利用側から呼ぶものではありません。"),
     ],
-    "related": ["pos2", "array", "set", "deque"],
+    "related": ["pos2", "array", "set", "deque", "orderedmap", "option"],
 },
 
 # ---------------------------------------------------------------- Set
@@ -510,7 +588,115 @@ PAGES = [
         ("p", "条件では空でなければ真です。<code>x@s:</code> による反復は挿入順で、開始時点のスナップショットを使います。反復中に追加した要素はその反復には現れません。"),
         ("example", {"title": "構築と集合演算", "code": "a = Set([1, 2, 1])\nb = Set([2, 3])\na.add(4)\n<< a.len\n<< 2 in a\n<< a.intersection(b).len\nx@a:\n    << x", "stdout": "3\ntrue\n1\n1\n2\n4\n"}),
     ],
-    "related": ["dict", "array", "pos2"],
+    "related": ["dict", "array", "pos2", "orderedset"],
+},
+
+# ---------------------------------------------------------------- OrderedSet
+{
+    "slug": "orderedset",
+    "name": "OrderedSet<T>",
+    "kind": "クラス",
+    "group": "コレクション",
+    "summary": "重複しない要素を昇順に保持する集合。順位の問い合わせができる",
+    "keywords": ["順序付き集合", "ordered set", "lower_bound", "upper_bound", "kth", "k番目", "平衡二分木", "multiset"],
+    "signature": "value class OrderedSet<T>",
+    "intro": [
+        "重複しない要素を昇順に保つ集合です。要素の追加・削除・所属判定に加えて、最小・最大、"
+        "<code>lower_bound</code> / <code>upper_bound</code>（0 始まりの順位）、k 番目の要素を取り出せます。"
+        "要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。"
+        "内部はソート済みブロック配列（B-Tree 相当の1段分割）です。",
+        "構築は <code>OrderedSet&lt;int&gt;()</code>（空）と <code>OrderedSet(a)</code>（配列 <code>a</code> の要素を追加して作る）の2通りです。",
+        "<code>OrderedSet</code> は <code>value class</code>（値セマンティクス）です。"
+        "代入（<code>t = s</code>）ではディープコピーされて独立になり、一方への変更は他方へ伝わりません。"
+        "無印の関数引数は読み取り専用で、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。"
+        "等価比較（<code>==</code> / <code>!=</code>）・<code>__hash__</code>・<code>__str__</code> は内容（昇順の要素列）に基づき、内部のブロック分割には依存しません。",
+    ],
+    "sections": [
+        ("h2", "メソッドと演算"),
+        ("methods", [
+            ("OrderedSet<T>() / OrderedSet(a: [T])", "空の集合を作る / 配列の要素を追加して作る", "init"),
+            ("add(x: T) -> bool", "要素を追加する。新規追加なら <code>true</code>、既にあれば <code>false</code>", "add"),
+            ("remove(x: T) -> bool", "要素を削除する。削除できたら <code>true</code>", "remove"),
+            ("erase(x: T) -> bool", "<code>remove</code> の別名", "erase"),
+            ("has(x: T) -> bool", "所属を調べる", "has"),
+            ("x in s", "所属を調べる（<code>__contains__</code>。<code>has</code> と同じ）", "in"),
+            ("min() -> T / max() -> T", "最小・最大の要素。空の集合では添え字範囲外の実行時エラー", "min"),
+            ("lower_bound(x: T) -> int", "<code>x</code> 以上の最初の要素の 0 始まりの順位（無ければ要素数）", "lower_bound"),
+            ("upper_bound(x: T) -> int", "<code>x</code> より大きい最初の要素の 0 始まりの順位（無ければ要素数）", "upper_bound"),
+            ("kth(k: int) -> T", "0 始まりで <code>k</code> 番目に小さい要素。範囲外は添え字範囲外の実行時エラー", "kth"),
+            ("to_array() -> [T]", "昇順の配列のコピー", "to_array"),
+            ("len", "要素数（プロパティとして <code>s.len</code> と書く）", "len"),
+        ]),
+        ("h2", "注意"),
+        ("ul", [
+            "<code>for x in s</code> は昇順に回り、反復は開始時点のスナップショットです。条件に書くと「空でなければ真」で判定されます",
+        ]),
+        ("example", {
+            "title": "追加・順位・反復",
+            "code": "s = OrderedSet([5, 1, 3])\n<< s.add(3)\n<< s.add(4)\n<< s.len\n<< s.min()\n<< s.max()\n<< s.lower_bound(3)\n<< s.upper_bound(3)\n<< s.kth(2)\n<< s.to_array()\n<< 4 in s\n<< s.remove(1)\nx@s:\n    << x",
+            "stdout": "false\ntrue\n4\n1\n5\n1\n2\n4\n1 3 4 5\ntrue\ntrue\n3\n4\n5\n",
+        }),
+        ("example", {
+            "title": "値クラスなので代入先と独立",
+            "code": "s = OrderedSet([1, 2])\nt = s\nt.add(100)\n<< s.len\n<< t.len\n<< s == OrderedSet([2, 1])",
+            "stdout": "2\n3\ntrue\n",
+        }),
+    ],
+    "related": ["orderedmap", "set", "dict", "array"],
+},
+
+# ---------------------------------------------------------------- OrderedMap
+{
+    "slug": "orderedmap",
+    "name": "OrderedMap<K, V>",
+    "kind": "クラス",
+    "group": "コレクション",
+    "summary": "キーを昇順に保持する辞書（defaultdict 式）",
+    "keywords": ["順序付き辞書", "ordered map", "ソート済み", "defaultdict", "map"],
+    "signature": "value class OrderedMap<K, V>",
+    "intro": [
+        "キーを昇順に保つ辞書です。キー型には <code>__lt__</code> と <code>__eq__</code> が必要で、"
+        "構築には既定値ファクトリ（<code>fn() -&gt; V</code>）を渡します（<code>OrderedMap&lt;str, int&gt;(() =&gt; 0)</code> など）。"
+        "内部は <a href=\"orderedset.html\">OrderedSet</a> と同じソート済みブロック配列です。",
+        "<code>OrderedMap</code> は <code>value class</code>（値セマンティクス）です。"
+        "代入ではディープコピーされて独立になり、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。"
+        "<a href=\"dict.html\">Dict</a> と同じく、読み取り <code>m[k]</code> は通常、未登録ならファクトリの値を返すだけで<strong>登録しません</strong>（書き込み時に登録します）。"
+        "そのため無印引数（読み取り専用）からも <code>m[k]</code> で読めます。"
+        "ただし値が参照クラスおよびそれを含む対象の値型のときは、<code>Dict</code> と同じく添字読み取り時に登録・共有します。"
+        "登録せずにキーの有無と値を同時に調べるには <code>get(k) -&gt; Option&lt;V&gt;</code> を使ってください。"
+        "等価比較（<code>==</code> / <code>!=</code>）と <code>__hash__</code> は内容（昇順のキーと値の組）に基づき、内部のブロック分割やファクトリには依存しません。",
+    ],
+    "sections": [
+        ("h2", "メソッドと演算"),
+        ("methods", [
+            ("OrderedMap<K, V>(factory: fn() -> V)", "既定値ファクトリを渡して空の辞書を作る", "init"),
+            ("m[k]", "読み取り。通常は未登録ならファクトリの値を返すだけで登録しない（書き込み時に登録。値が参照クラス等のときは読み取りでも登録・共有する）", "getitem"),
+            ("m[k] = v", "書き込み（<code>__setitem__</code>）", "setitem"),
+            ("get(key: K) -> Option<V>", "キーがあれば <code>Some(値)</code>、無ければ <code>None</code> を返す（登録しない）", "get"),
+            ("remove(key: K) -> bool", "キーを削除する。削除できたら <code>true</code>", "remove"),
+            ("erase(key: K) -> bool", "<code>remove</code> の別名", "erase"),
+            ("has(key: K) -> bool", "キーの有無（登録しない）", "has"),
+            ("key in m", "キーの有無（<code>__contains__</code>。<code>has</code> と同じ）", "in"),
+            ("keys() -> [K]", "昇順のキー配列のコピー", "keys"),
+            ("min_key() -> K / max_key() -> K", "最小・最大のキー。空の辞書では添え字範囲外の実行時エラー", "min_key"),
+            ("len", "エントリ数（プロパティとして <code>m.len</code> と書く）", "len"),
+        ]),
+        ("h2", "注意"),
+        ("ul", [
+            "<code>for k in m</code> はキーを昇順に回り、反復は開始時点のスナップショットです",
+        ]),
+        ("example", {
+            "title": "昇順のキーと読み取りでは登録されないこと",
+            "code": "m = OrderedMap<str, int>(() => 0)\nm[\"b\"] += 2\nm[\"a\"] += 1\n<< m.len\n<< m.keys()\n<< m.min_key()\n<< m.max_key()\n<< m.has(\"c\")\n<< m[\"c\"]\n<< m.has(\"c\")\nmatch m.get(\"a\"):\n    case Some(v):\n        << v\n    case None:\n        << -1\n<< m.remove(\"a\")",
+            "stdout": "2\na b\na\nb\nfalse\n0\nfalse\n1\ntrue\n",
+        }),
+        ("example", {
+            "title": "値クラスなので代入先と独立",
+            "code": "m = OrderedMap<str, int>(() => 0)\nm[\"a\"] = 1\nn = m\nn[\"a\"] = 9\n<< m[\"a\"]\n<< n[\"a\"]",
+            "stdout": "1\n9\n",
+        }),
+    ],
+    "related": ["orderedset", "dict", "set", "option"],
 },
 
 # ---------------------------------------------------------------- Deque
@@ -539,11 +725,11 @@ PAGES = [
             ("push_front(v: T)", "先頭へ追加する（戻り値なし）", "push_front"),
             ("pop_back() -> T", "末尾を取り出して返す", "pop_back"),
             ("pop_front() -> T", "先頭を取り出して返す", "pop_front"),
-            ("front() -> T", "先頭を覗く（取り出さない）", "front"),
-            ("back() -> T", "末尾を覗く（取り出さない）", "back"),
+            ("front() -> T", "先頭を覗く（取り出さない）。プロパティ（<code>q.front</code> とも書ける）", "front"),
+            ("back() -> T", "末尾を覗く（取り出さない）。プロパティ（<code>q.back</code> とも書ける）", "back"),
             ("len", "要素数（プロパティとして <code>q.len</code> と書く）", "len"),
             ("q[i]", "論理位置の読み取り（0 が先頭）。<code>q[i] = v</code> などの書き込みは <code>__at__</code> を通る", "getitem"),
-            ("to_array() -> [T]", "先頭から末尾の順の通常配列のコピー", "to_array"),
+            ("to_array() -> [T]", "先頭から末尾の順の通常配列のコピー。プロパティ（<code>q.to_array</code> とも書ける）", "to_array"),
         ]),
         ("h2", "注意"),
         ("ul", [
@@ -601,7 +787,7 @@ PAGES = [
             ("set(i: int, x: T)", "位置 <code>i</code> の要素を <code>x</code> に置き換える", "set"),
             ("get(i: int) -> T", "位置 <code>i</code> の要素を返す", "get"),
             ("prod(l: int, r: int) -> T", "半開区間 <code>[l, r)</code> の積 <code>op(a[l], ..., a[r-1])</code>。空区間は <code>e</code>", "prod"),
-            ("all_prod() -> T", "全区間の積", "all_prod"),
+            ("all_prod() -> T", "全区間の積。プロパティ（<code>t.all_prod</code> とも書ける）", "all_prod"),
             ("max_right(l: int, pred: fn(T) -> bool) -> int", "<code>pred(t.prod(l, r))</code> が真になる最大の <code>r</code>。木の上の二分探索で O(log n)", "max_right"),
             ("min_left(r: int, pred: fn(T) -> bool) -> int", "<code>pred(t.prod(l, r))</code> が真になる最小の <code>l</code>。O(log n)", "min_left"),
             ("len", "要素数（プロパティとして <code>t.len</code> と書く）", "len"),
@@ -667,7 +853,7 @@ PAGES = [
             ("set(i: int, x: T)", "位置 <code>i</code> の要素を <code>x</code> に置き換える（積まれた作用は押し下げてから置く）", "set"),
             ("get(i: int) -> T", "位置 <code>i</code> の要素を返す", "get"),
             ("prod(l: int, r: int) -> T", "半開区間 <code>[l, r)</code> の積。空区間は <code>e</code>", "prod"),
-            ("all_prod() -> T", "全区間の積", "all_prod"),
+            ("all_prod() -> T", "全区間の積。プロパティ（<code>t.all_prod</code> とも書ける）", "all_prod"),
             ("apply(i: int, f: F)", "位置 <code>i</code> の1点へ作用 <code>f</code> を適用する", "apply"),
             ("apply(l: int, r: int, f: F)", "半開区間 <code>[l, r)</code> へ作用 <code>f</code> を適用する", "apply_range"),
             ("len", "要素数（プロパティとして <code>t.len</code> と書く）", "len"),
@@ -735,7 +921,8 @@ PAGES = [
         ("h2", "注意"),
         ("ul", [
             "<code>merge</code> の返り値は「変化したら <code>true</code>」です（AtCoder Library の併合判定と同じ向き）",
-            "範囲外の要素を渡すと、配列の添え字エラー（実行時エラー）になります。独自の範囲検査はしていません",
+            "範囲外の要素のうち <code>n</code> 以上や <code>-n</code> 未満は配列の添え字エラー（実行時エラー）になります。"
+            "独自の範囲検査はしておらず、<code>-n..-1</code> は配列の負の添え字として末尾から回り込み、エラーになりません",
             "<code>find</code>、<code>same</code>、<code>size</code>、<code>groups</code> は経路圧縮で内部状態を書き換えるため、引数経由で呼ぶには <code>rw</code> が必要です",
         ]),
         ("example", {
@@ -784,7 +971,7 @@ PAGES = [
             ("Heap<T>(key: fn(T) -> U)", "<code>key</code> の値が最も小さい要素から取り出す Heap を作る", "init_key"),
             ("push(v: T)", "要素を追加する（戻り値なし）", "push"),
             ("pop() -> T", "最も小さい要素を取り出して返す", "pop"),
-            ("peek() -> T", "最も小さい要素を覗く（取り出さない）", "peek"),
+            ("peek() -> T", "最も小さい要素を覗く（取り出さない）。プロパティ（<code>h.peek</code> とも書ける）", "peek"),
             ("len", "要素数（プロパティとして <code>h.len</code> と書く）", "len"),
         ]),
         ("h2", "注意"),
@@ -823,6 +1010,46 @@ PAGES = [
     "related": ["deque", "pos2"],
 },
 
+# ---------------------------------------------------------------- ModInt
+{
+    "slug": "modint",
+    "name": "ModInt<M>",
+    "kind": "クラス",
+    "group": "基本の型",
+    "summary": "任意の定数法 M の剰余クラス（mint99 / mint17 の実体）",
+    "keywords": ["剰余", "法", "mod", "modint", "逆元", "素数", "mint99", "mint17"],
+    "signature": "value class ModInt<M: int>\nコンストラクタ ModInt<M>(x: int)",
+    "intro": [
+        "任意の整数定数 <code>M</code> を法とする剰余を表す <code>value class</code> です。"
+        "<a href=\"mint99.html\">mint99</a>（<code>type mint99 = ModInt&lt;998244353&gt;</code>）と "
+        "<a href=\"mint17.html\">mint17</a>（<code>type mint17 = ModInt&lt;1000000007&gt;</code>）は、この型の別名です。",
+        "コンストラクタは引数を 0 以上 <code>M</code> 未満に正規化します。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、"
+        "右辺に <code>int</code> を渡す混合演算（<code>a + 1</code> など）も書けます（<code>int</code> を左辺に置けるのは <code>mint99</code> / <code>mint17</code> です）。"
+        "法の異なる <code>ModInt</code> 同士の演算は型エラーになります。",
+        "<code>inv</code> と割り算（および負の指数の累乗）はフェルマーの小定理を使うため、<strong>法 <code>M</code> が素数であること</strong>と、"
+        "<strong>逆元を取る値が 0 でないこと</strong>が前提です（0 の逆元・0 除算は実行時エラー <code>エラー: 0 の逆元は存在しません</code>）。"
+        "また、乗算や累乗の途中で剰余を取る前に符号付き <code>int</code> で積を計算するため、"
+        "<strong><code>(M - 1) * (M - 1)</code> が符号付き 64 ビット整数 <code>int</code> に収まる範囲</strong>（目安として <code>M &lt;= 3037000499</code>）で使ってください。",
+    ],
+    "sections": [
+        ("methods", [
+            ("ModInt<M>(x: int)", "コンストラクタ。<code>x</code> を法 <code>M</code> で割った剰余（0 以上 <code>M</code> 未満）に正規化して保持します", "init"),
+            ("val() -> int", "保持している値（0 以上 <code>M</code> 未満）を <code>int</code> で返します。プロパティ（<code>x.val</code> とも書ける）", "val"),
+            ("inv() -> ModInt<M>", "逆元を返します（フェルマーの小定理。法 <code>M</code> は素数が前提）。値が 0 のときは実行時エラー。プロパティ（<code>x.inv</code> とも書ける）", "inv"),
+            ("__add__ / __sub__ / __mul__ / __div__", "四則演算。相手は同じ法の <code>ModInt&lt;M&gt;</code> または <code>int</code>。割り算は逆元との積で、0 で割ると実行時エラー", "ops"),
+            ("__pow__(n: int)", "累乗（二分累乗）。負の指数は逆元の累乗になります", "pow"),
+            ("__eq__ / __ne__", "等号比較。<code>value class</code> の自動生成により同じ法の <code>ModInt&lt;M&gt;</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます", "eq"),
+            ("__bool__()", "値が 0 以外なら真（<code>if</code> などの条件に書ける）", "bool"),
+        ]),
+        ("example", {
+            "title": "任意の素数を法にする",
+            "code": "type mint7 = ModInt<7>\na = mint7(3)\nb = mint7(5)\n<< a + b\n<< a * b\n<< a / b\n<< b.inv()\n<< a ** 4\n<< a + 10\n<< ModInt<998244353>(5) == mint99(5)",
+            "stdout": "1\n1\n2\n3\n4\n6\ntrue\n",
+        }),
+    ],
+    "related": ["mint99", "mint17", "int"],
+},
+
 # ---------------------------------------------------------------- mint99
 {
     "slug": "mint99",
@@ -831,9 +1058,9 @@ PAGES = [
     "group": "基本の型",
     "summary": "法 998244353 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）",
     "keywords": ["剰余", "法", "mod", "modint", "998244353", "逆元", "素数"],
-    "signature": "class mint99（コンストラクタ mint99(x: int)）",
+    "signature": "value class（type mint99 = ModInt<998244353>）\nコンストラクタ mint99(x: int)",
     "intro": [
-        "法 998244353（素数）で割った剰余を表す値です。コンストラクタは引数を 0 以上 法 未満に"
+        "法 998244353（素数）で割った剰余を表す値です（<a href=\"modint.html\">ModInt&lt;M&gt;</a> の別名）。コンストラクタは引数を 0 以上 法 未満に"
         "正規化します（負数や法以上の値も渡せます）。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、"
         "<code>int</code> との混合演算は <code>m + 1</code> でも <code>1 + m</code> でも書けます。",
         "割り算は逆元との積で、逆元はフェルマーの小定理（a の 法−2 乗）で求めます。"
@@ -846,11 +1073,12 @@ PAGES = [
     "sections": [
         ("methods", [
             ("mint99(x: int)", "コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します", "init"),
-            ("val() -> int", "保持している値（0 以上 法 未満）を <code>int</code> で返します", "val"),
-            ("inv() -> mint99", "逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります", "inv"),
+            ("val() -> int", "保持している値（0 以上 法 未満）を <code>int</code> で返します。プロパティ（<code>x.val</code> とも書ける）", "val"),
+            ("inv() -> mint99", "逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります。プロパティ（<code>x.inv</code> とも書ける）", "inv"),
             ("__add__ / __sub__ / __mul__ / __div__", "四則演算。相手は <code>mint99</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー", "ops"),
             ("__pow__(n: int)", "累乗（二分累乗）。負の指数は逆元の累乗になります", "pow"),
             ("__eq__ / __ne__", "等号比較。相手は <code>mint99</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）", "eq"),
+            ("__bool__()", "値が 0 以外なら真（<code>if</code> などの条件に書ける）", "bool"),
         ]),
         ("example", {
             "title": "四則と逆元",
@@ -868,7 +1096,7 @@ PAGES = [
             "stdout": "1\n2\n5\n6\n",
         }),
     ],
-    "related": ["mint17", "int", "zero_mint99", "dict", "segtree"],
+    "related": ["modint", "mint17", "int", "zero_mint99", "dict", "segtree"],
 },
 
 # ---------------------------------------------------------------- mint17
@@ -879,9 +1107,9 @@ PAGES = [
     "group": "基本の型",
     "summary": "法 1000000007 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）",
     "keywords": ["剰余", "法", "mod", "modint", "1000000007", "逆元", "素数"],
-    "signature": "class mint17（コンストラクタ mint17(x: int)）",
+    "signature": "value class（type mint17 = ModInt<1000000007>）\nコンストラクタ mint17(x: int)",
     "intro": [
-        "法 1000000007（素数）で割った剰余を表す値です。使い方は <a href=\"mint99.html\">mint99</a> と"
+        "法 1000000007（素数）で割った剰余を表す値です（<a href=\"modint.html\">ModInt&lt;M&gt;</a> の別名）。使い方は <a href=\"mint99.html\">mint99</a> と"
         "全く同じで、法だけが違います。コンストラクタは引数を 0 以上 法 未満に正規化し、"
         "四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code>（負の指数は逆元経由）が使えます。"
         "<code>int</code> との混合演算は両方向とも書けます。",
@@ -892,11 +1120,12 @@ PAGES = [
     "sections": [
         ("methods", [
             ("mint17(x: int)", "コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します", "init"),
-            ("val() -> int", "保持している値（0 以上 法 未満）を <code>int</code> で返します", "val"),
-            ("inv() -> mint17", "逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります", "inv"),
+            ("val() -> int", "保持している値（0 以上 法 未満）を <code>int</code> で返します。プロパティ（<code>x.val</code> とも書ける）", "val"),
+            ("inv() -> mint17", "逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります。プロパティ（<code>x.inv</code> とも書ける）", "inv"),
             ("__add__ / __sub__ / __mul__ / __div__", "四則演算。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー", "ops"),
             ("__pow__(n: int)", "累乗（二分累乗）。負の指数は逆元の累乗になります", "pow"),
             ("__eq__ / __ne__", "等号比較。相手は <code>mint17</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）。<code>value class</code> の自動生成により <code>mint17</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます", "eq"),
+            ("__bool__()", "値が 0 以外なら真（<code>if</code> などの条件に書ける）", "bool"),
         ]),
         ("example", {
             "title": "四則と逆元",
@@ -904,7 +1133,7 @@ PAGES = [
             "stdout": "500000004\n500000004\n500000004\n1000000006\n0\n6\n",
         }),
     ],
-    "related": ["mint99", "int", "zero_mint17", "dict", "segtree"],
+    "related": ["modint", "mint99", "int", "zero_mint17", "dict", "segtree"],
 },
 
 # ---------------------------------------------------------------- zero_mint99 / zero_mint17
@@ -961,7 +1190,7 @@ PAGES = [
     "group": "基本の型",
     "summary": "有理数（分数）。常に既約に正規化。`//` 演算子で作れる。int との混合演算は両方向とも可",
     "keywords": ["有理数", "分数", "rational", "分数演算子", "通分", "約分", "小数"],
-    "signature": "class frac（コンストラクタ frac(n: int) / frac(n: int, d: int)）",
+    "signature": "value class frac\nコンストラクタ frac(n: int) / frac(n: int, d: int) / frac(f: frac)",
     "intro": [
         "分子と分母（どちらも <code>int</code>）で有理数を表す値です。常に既約に約分し、"
         "分母は正、0 は <code>0/1</code> に正規化して保持します。四則演算・比較・累乗 <code>**</code> が使え、"
@@ -977,14 +1206,18 @@ PAGES = [
     "sections": [
         ("methods", [
             ("frac(n: int)", "コンストラクタ。n / 1（整数）として保持します", "init1"),
-            ("frac(n: int, d: int)", "コンストラクタ。n / d を約分し、符号を分子側に寄せて保持します。d が 0 のときは実行時エラー", "init2"),
-            ("num() -> int", "正規化済みの分子を返します", "num"),
-            ("den() -> int", "正規化済みの分母（常に正）を返します", "den"),
-            ("inv() -> frac", "逆数を返します。値が 0 のときは実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）", "inv"),
-            ("decimal(k: int) -> str", "小数表記を文字列で返します。小数第 k 位までを四捨五入します（k は 0 以上）", "decimal"),
+            ("frac(n: int, d: int)", "コンストラクタ。n / d を約分し、符号を分子側に寄せて保持します。d が 0 のときは実行時エラー（<code>エラー: 分母が0の分数は作れません</code>）", "init2"),
+            ("frac(f: frac)", "コンストラクタ。<code>f</code> と同じ値のコピー", "init_copy"),
+            ("num() -> int", "正規化済みの分子を返します。プロパティ（<code>f.num</code> とも書ける）", "num"),
+            ("den() -> int", "正規化済みの分母（常に正）を返します。プロパティ（<code>f.den</code> とも書ける）", "den"),
+            ("inv() -> frac", "逆数を返します。値が 0 のときは実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）。プロパティ（<code>f.inv</code> とも書ける）", "inv"),
+            ("decimal(k: int) -> str", "小数表記を文字列で返します。小数第 k 位までを四捨五入します。"
+             "k が負なら実行時エラー（<code>エラー: decimal の桁数は0以上でなければなりません</code>）", "decimal"),
             ("__add__ / __sub__ / __mul__ / __div__", "四則演算。相手は <code>frac</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆数との積で、0 で割ると実行時エラー。桁あふれも実行時エラー", "ops"),
             ("__pow__(n: int)", "累乗（二分累乗）。負の指数は逆数の累乗になります", "pow"),
             ("__eq__ / __ne__ / __lt__ / __le__", "比較。相手は <code>frac</code> と <code>int</code> の両方。順序比較は通分して分子だけを比べます", "cmp"),
+            ("__str__() / __hash__() / __bool__()", "<code>__str__</code> は <code>3/4</code> 形式（分母が 1 なら分子だけ）。"
+             "<code>__hash__</code> があるので <code>Dict</code> のキーにできる。<code>__bool__</code> は 0 以外なら真", "str"),
         ]),
         ("example", {
             "title": "四則と累乗",
@@ -1035,7 +1268,7 @@ PAGES = [
     "group": "座標と範囲",
     "summary": "二次元座標。リテラル {1, 2} が作る",
     "keywords": ["Pos<2>", "Pos<N>", "座標", "二次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
-    "signature": "type Pos2 = Pos<2>",
+    "signature": "value class Pos<N>\ntype Pos2 = Pos<2>",
     "intro": [
         "グリッド上の座標を表すクラスです。式の位置で <code>{1, 2}</code> と書くとこの型のリテラルになります"
         "（<code>(1, 2)</code> はタプルです）。要素ごとの演算と比較を備え、"
@@ -1099,7 +1332,7 @@ PAGES = [
         ("座標添え字 a[p]（糖衣集 §04）", "../sugar.html#sugar-pos-index"),
         ("安全添え字 a?[i][j]（糖衣集 §04）", "../sugar.html#sugar-safe-index"),
     ],
-    "related": ["pos3", "dict", "deque", "zero_pos2"],
+    "related": ["pos3", "dict", "deque", "zero_pos2", "dir4"],
 },
 
 # ---------------------------------------------------------------- Pos3
@@ -1110,7 +1343,7 @@ PAGES = [
     "group": "座標と範囲",
     "summary": "三次元座標。リテラル {1, 2, 3} が作る",
     "keywords": ["Pos<3>", "Pos<N>", "座標", "三次元", "グリッド", "position", "ベクトル", "距離", "ユークリッド距離", "マンハッタン距離"],
-    "signature": "type Pos3 = Pos<3>",
+    "signature": "value class Pos<N>\ntype Pos3 = Pos<3>",
     "intro": [
         "<a href=\"pos2.html\">Pos2</a> の三次元版です。式の位置で <code>{1, 2, 3}</code> と書くとこの型のリテラルになります。"
         "要素ごとの演算と比較を備え、<code>__hash__</code> があるため <a href=\"dict.html\">Dict</a> のキーにできます。",
@@ -1182,7 +1415,8 @@ PAGES = [
             ("hi", "終端値（フィールド）", "hi"),
             ("incl", "終端を含むなら 1、含まないなら 0（フィールド）", "incl"),
             ("rev", "向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）", "rev"),
-            ("step(k)", "正の整数 <code>k</code> おきにたどる範囲を返す", "step"),
+            ("step(k)", "正の整数 <code>k</code> おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー"
+             "（<code>エラー: Range.step の幅は正の整数でなければなりません</code>。debug では標準ライブラリ内の位置と呼び出し元が付く）", "step"),
         ]),
         ("h2", "注意"),
         ("ul", [
@@ -1208,7 +1442,7 @@ PAGES = [
         ("@ 系の繰り返し（糖衣集 §03）", "../sugar.html#sugar-repeat"),
         (".rev（糖衣集 §04）", "../sugar.html#sugar-rev"),
     ],
-    "related": ["int"],
+    "related": ["int", "first_true"],
 },
 
 # ---------------------------------------------------------------- FileData
@@ -1302,7 +1536,7 @@ PAGES = [
     "signature": "exit(code: int)",
     "intro": [
         "コンパイラ組み込みです。引数のコードでその場で終了し、以降の文は実行されません。"
-        "戻らないため、戻り値の型はありません。引数は <code>int</code> が1つだけです。",
+        "戻らないため、戻り値の型はありません。引数は <code>int</code> が1つで、省略すると <code>exit(0)</code> と同じです。",
     ],
     "sections": [
         ("example", {
@@ -1382,11 +1616,11 @@ PAGES = [
     "name": "abs",
     "kind": "関数",
     "group": "組み込み",
-    "summary": "int の絶対値を返す",
+    "summary": "int・inf の絶対値を返す",
     "keywords": ["絶対値", "abs", "数値"],
-    "signature": "def abs(x: int) -> int",
+    "signature": "def abs(x: int) -> int\ndef abs(x: inf) -> inf",
     "intro": [
-        "prelude の関数です。<code>int</code> の絶対値を返します。",
+        "標準ライブラリの関数です。<code>int</code> と <code>inf</code> の絶対値を返します（<code>abs(-INF)</code> は <code>INF</code>）。",
         "最も小さい <code>int</code>（-9223372036854775808）の絶対値は <code>int</code> の範囲に収まらないため未定義です"
         "（そのままオーバーフローします）。",
     ],
@@ -1756,13 +1990,14 @@ PAGES = [
     "signature": "def print_int(n: int)",
     "intro": [
         "整数を10進で標準出力へ出します。<strong>改行は付きません</strong>。"
-        "もとは prelude 内部の出力補助で、改行つきで出したいときは <a href=\"print.html\">print</a> を使うか、"
-        "<code>putchar(10)</code> を続けてください。",
+        "もとは prelude 内部の出力補助です。利用者向けの入出力には <a href=\"print.html\">print</a> と <code>in</code> を使ってください。"
+        "改行つきで出すには <code>print(x)</code>、改行なしで出すには <code>print(x, end=&quot;&quot;)</code> が使えます。"
+        "<code>print_int(x)</code> の後に改行を出すときは <code>print(&quot;&quot;)</code> を続けます。",
     ],
     "sections": [
         ("example", {
-            "title": "改行は自分で付ける",
-            "code": "print_int(42)\nputchar(10)\nprint_int(0 - 7)\nputchar(10)",
+            "title": "改行は自分で付ける（通常は print を使う）",
+            "code": "print_int(42)\nprint(\"\")\nprint(0 - 7, end=\"\")\nprint(\"\")",
             "stdout": "42\n-7\n",
         }),
     ],
@@ -1964,5 +2199,200 @@ PAGES = [
         }),
     ],
     "related": ["array", "deque", "zero_int"],
+},
+
+# ---------------------------------------------------------------- Option
+{
+    "slug": "option",
+    "name": "Option<T>",
+    "kind": "列挙型",
+    "group": "基本の型",
+    "summary": "値があるかないかを表す列挙型。Some(値) と None",
+    "keywords": ["オプション", "option", "Some", "None", "enum", "match", "get"],
+    "signature": "enum Option<T>: Some(T) | None",
+    "intro": [
+        "<code>Some(値)</code> と <code>None</code> の2つのバリアントを持つ標準の列挙型です。"
+        "spell には <code>null</code> が無いため、「無い」かもしれない値はこの型で表します。"
+        "標準ライブラリでは <a href=\"dict.html\">Dict</a> の <code>get(key)</code> がこの型を返します。",
+        "値の取り出しは <code>match</code> で行い、<code>case Some(v):</code> で中身を束縛し、<code>case None:</code> でないときを書きます。"
+        "どのバリアントも書かれていない <code>match</code> は「網羅的ではありません」のコンパイルエラーです（<code>case _:</code> で残りをまとめられます）。",
+        "自作の列挙型の書き方（<code>enum 名前: A | B(T, ...)</code>）と <code>match</code> は"
+        "<a href=\"../reference.html#enum-match\">リファレンス §07</a> にあります。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "探索結果を Option で返す",
+            "code": "def first_even(a: [int]) -> Option<int>:\n    for x in a:\n        if x % 2 == 0:\n            return Some(x)\n    return None\ndef show(o: Option<int>):\n    match o:\n        case Some(v):\n            print(\"found\", v)\n        case None:\n            print(\"none\")\nshow(first_even([1, 3, 4]))\nshow(first_even([1, 3]))",
+            "stdout": "found 4\nnone\n",
+        }),
+        ("example", {
+            "title": "Dict.get の戻り値",
+            "code": "d = Dict<str, int>()\nd[\"a\"] = 1\nmatch d.get(\"a\"):\n    case Some(v):\n        << v\n    case None:\n        << \"なし\"\nmatch d.get(\"b\"):\n    case Some(v):\n        << v\n    case None:\n        << \"なし\"",
+            "stdout": "1\nなし\n",
+        }),
+    ],
+    "related": ["dict"],
+},
+
+# ---------------------------------------------------------------- gcd / lcm
+{
+    "slug": "gcd",
+    "name": "gcd / lcm",
+    "kind": "関数",
+    "group": "数学と探索",
+    "summary": "最大公約数と最小公倍数",
+    "keywords": ["最大公約数", "最小公倍数", "gcd", "lcm", "約数", "倍数"],
+    "signature": "def gcd(a: int, b: int) -> int\ndef lcm(a: int, b: int) -> int",
+    "intro": [
+        "<code>gcd</code> は最大公約数を、<code>lcm</code> は最小公倍数を返します。負の引数も受け付け、結果は非負です。"
+        "片方が 0 のとき <code>gcd</code> はもう片方の絶対値を返し、<code>gcd(0, 0)</code> は 0 です。"
+        "<code>lcm</code> は片方でも 0 なら 0 を返します。",
+        "<code>lcm</code> は最大公約数で割ってから掛けることで、中間積の桁あふれを避けます。"
+        "数学上の結果が <code>int</code> の範囲外なら未定義です。",
+        "<code>gcd</code> は <a href=\"segtree.html\">SegTree</a> の演算としてそのまま渡せます。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "負数・ゼロ・大きい整数",
+            "code": "<< gcd(-18, 24)\n<< gcd(0, 0)\n<< lcm(-18, 24)\n<< lcm(18, 0)\n<< lcm(4000000000, -6000000000)",
+            "stdout": "6\n0\n72\n0\n12000000000\n",
+        }),
+    ],
+    "related": ["ceil_div", "segtree", "int"],
+},
+
+# ---------------------------------------------------------------- ceil_div
+{
+    "slug": "ceil_div",
+    "name": "ceil_div",
+    "kind": "関数",
+    "group": "数学と探索",
+    "summary": "切り上げ除算。商を正の無限大方向に丸める",
+    "keywords": ["切り上げ", "除算", "天井", "ceil", "割り算"],
+    "signature": "def ceil_div(a: int, b: int) -> int",
+    "intro": [
+        "<code>a</code> を <code>b</code> で割った商を、正の無限大方向に丸めて返します。"
+        "通常の <code>a / b</code> は床除算（負の無限大方向）なので、切り上げが要る場面ではこちらを使います。"
+        "<code>b</code> は 0 以外にしてください（0 での除算は <code>int</code> の除算と同じエラーです）。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "正負の組み合わせ",
+            "code": "<< ceil_div(7, 2)\n<< ceil_div(6, 3)\n<< ceil_div(-7, 2)\n<< ceil_div(7, -2)",
+            "stdout": "4\n2\n-3\n-3\n",
+        }),
+    ],
+    "related": ["gcd", "int"],
+},
+
+# ---------------------------------------------------------------- first_true / last_true
+{
+    "slug": "first_true",
+    "name": "first_true / last_true",
+    "kind": "関数",
+    "group": "数学と探索",
+    "summary": "整数の範囲上の二分探索。述語が真になる最小・最大の整数を返す",
+    "keywords": ["二分探索", "binary search", "first_true", "last_true", "単調", "lower_bound"],
+    "signature": "def first_true(r: Range, pred: fn(int) -> bool) -> int\ndef last_true(r: Range, pred: fn(int) -> bool) -> int",
+    "intro": [
+        "範囲 <code>l..r</code>（半開区間 [l, r)）または <code>l..=r</code>（閉区間 [l, r]）の上で述語 <code>pred</code> を二分探索し、"
+        "真になる最小（<code>first_true</code>）・最大（<code>last_true</code>）の整数を返します。"
+        "<code>Range</code> 型の変数も渡せます。",
+        "<code>first_true</code> は <code>false ... false, true ... true</code>、"
+        "<code>last_true</code> は <code>true ... true, false ... false</code> の単調性を前提とします。"
+        "どちらも昇順の範囲として扱い、空の範囲（<code>l..r</code> で <code>l &gt;= r</code>、<code>l..=r</code> で <code>l &gt; r</code>）では"
+        "<code>pred</code> を呼ばずに番兵値を返します。",
+    ],
+    "sections": [
+        ("table", ["関数", "見つかったとき", "範囲内に真が無い（空範囲を含む）とき"], [
+            ["<code>first_true(l..r, pred)</code>", "<code>pred(x)</code> が真になる最小の <code>x</code>（<code>l &lt;= x &lt; r</code>）", "<code>r</code>"],
+            ["<code>first_true(l..=r, pred)</code>", "<code>pred(x)</code> が真になる最小の <code>x</code>（<code>l &lt;= x &lt;= r</code>）", "<code>r + 1</code>"],
+            ["<code>last_true(l..r, pred)</code> / <code>last_true(l..=r, pred)</code>", "<code>pred(x)</code> が真になる最大の <code>x</code>", "<code>l - 1</code>"],
+        ]),
+        ("p", "中点計算はビット演算で行い、負の範囲や <code>10**18</code> 級の範囲でも桁あふれしません"
+              "（ただし <code>r == 2^63 - 1</code> で全偽の <code>r + 1</code>、<code>l == -2^63</code> で全偽の <code>l - 1</code> は 64 ビット整数の端で回り込みます）。"),
+        ("example", {
+            "title": "配列の境界と平方根",
+            "code": "a = [1, 3, 3, 5, 8]\n<< first_true(0..a.len, i => a[i] >= 3)\n<< first_true(0..a.len, i => a[i] >= 99)\n<< last_true(0..=10, _ * _ <= 50)\n<< last_true(1..=10, _ * _ <= 0)",
+            "stdout": "1\n5\n7\n0\n",
+        }),
+    ],
+    "related": ["range", "array"],
+},
+
+# ---------------------------------------------------------------- DIR4 / DIR8
+{
+    "slug": "dir4",
+    "name": "DIR4 / DIR8",
+    "kind": "定数",
+    "group": "座標と範囲",
+    "summary": "グリッド移動の方向定数。上下左右の4方向と、斜めを含む8方向",
+    "keywords": ["方向", "グリッド", "4方向", "8方向", "隣接", "DIR4", "DIR8", "dx", "dy"],
+    "signature": "DIR4: [Pos2]\nDIR8: [Pos2]",
+    "intro": [
+        "グリッド走査のための、移動方向を集めた <code>[Pos2]</code> の定数です。第0成分が行方向（下が +）、"
+        "第1成分が列方向（右が +）で、どちらも <code>{1, 0}</code> から反時計回り（画面上の見た目）に並びます。",
+        "<code>DIR4</code> は上下左右の4方向 <code>[{1, 0}, {0, 1}, {-1, 0}, {0, -1}]</code>、"
+        "<code>DIR8</code> は斜めを含む8方向 "
+        "<code>[{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}]</code> です。",
+        "配列は値セマンティクスなので、<code>d = DIR4</code> で束縛したコピーを書き換えても定数そのものは汚れません。"
+        "予約語ではないため、同じ型のグローバル変数で上書きしたり、ローカル変数で影にしたりもできます。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "セル (1, 1) の4隣接",
+            "code": "y = 1\nx = 1\nfor d in DIR4 {\n    << y + d[0] x + d[1]\n}",
+            "stdout": "2 1\n1 2\n0 1\n1 0\n",
+        }),
+    ],
+    "related": ["pos2", "array"],
+},
+
+# ---------------------------------------------------------------- zero_inf
+{
+    "slug": "zero_inf",
+    "name": "zero_inf",
+    "kind": "関数",
+    "group": "初期値ファクトリ",
+    "summary": "inf 型の 0 を返す初期値ファクトリ",
+    "keywords": ["初期値", "ファクトリ", "inf", "既定値"],
+    "signature": "def zero_inf() -> inf",
+    "intro": [
+        "呼ぶたびに <code>inf</code> 型の 0 を返す関数です。<a href=\"dict.html\">Dict</a> / "
+        "<a href=\"deque.html\">Deque</a> の構築に、既定値ファクトリとして渡します。"
+        "<code>Dict&lt;K, inf&gt;()</code> の既定値は引数なしでも同じ 0 になります。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "Dict の既定値",
+            "code": "d: Dict<int, inf> = Dict(zero_inf)\n<< d[1]\n<< zero_inf()",
+            "stdout": "0\n0\n",
+        }),
+    ],
+    "related": ["dict", "deque", "zero_int", "zero_float"],
+},
+
+# ---------------------------------------------------------------- zero_float
+{
+    "slug": "zero_float",
+    "name": "zero_float",
+    "kind": "関数",
+    "group": "初期値ファクトリ",
+    "summary": "float 型の 0.0 を返す初期値ファクトリ",
+    "keywords": ["初期値", "ファクトリ", "float", "浮動小数点", "既定値"],
+    "signature": "def zero_float() -> float",
+    "intro": [
+        "呼ぶたびに <code>float</code> 型の 0.0 を返す関数です。<a href=\"dict.html\">Dict</a> / "
+        "<a href=\"deque.html\">Deque</a> の構築に、既定値ファクトリとして渡します。"
+        "<code>Dict&lt;K, float&gt;()</code> の既定値は引数なしでも同じ値になります。",
+    ],
+    "sections": [
+        ("example", {
+            "title": "Dict の既定値",
+            "code": "e: Dict<int, float> = Dict(zero_float)\n<< e[1]\n<< e.len",
+            "stdout": "0\n0\n",
+        }),
+    ],
+    "related": ["dict", "deque", "zero_int", "zero_inf"],
 },
 ]

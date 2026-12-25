@@ -59,6 +59,7 @@ value class Dict<K, V> {
     }
 
     #[property]
+    #[doc("Dict のエントリ数を返す。")]
     def len(ro self) -> int {
         return self.count;
     }
@@ -67,6 +68,7 @@ value class Dict<K, V> {
         return self.count > 0;
     }
 
+    #[doc("key が登録されているかを返す。登録はしない。")]
     def has(ro self, key: K) -> bool {
         cap = self.cap;
         if cap == 0 { return false; }
@@ -96,6 +98,7 @@ value class Dict<K, V> {
         return self.has(key);
     }
 
+    #[doc("key を削除し、あったときに true を返す。無ければ何もせず false。")]
     def remove(self, key: K) -> bool {
         if self.cap == 0 { return false; }
         h = self.__mixed_hash(key);
@@ -109,11 +112,13 @@ value class Dict<K, V> {
         return true;
     }
 
+    #[doc("remove の別名。")]
     def erase(self, key: K) -> bool {
         return self.remove(key);
     }
 
     #[property]
+    #[doc("キーを挿入順に並べた配列のコピーを返す。")]
     def keys(ro self) -> [K] {
         cnt = self.count;
         if cnt == 0 { return []; }
@@ -161,6 +166,7 @@ value class Dict<K, V> {
         return self.vs[e];
     }
 
+    #[doc("key があれば Some(値)、無ければ None を返す。登録はしない。")]
     def get(ro self, key: K) -> Option<V> {
         e = self.__probe_view__(key);
         if e < 0 { return None; }
@@ -410,8 +416,8 @@ value class Dict<K, V> {
     }
 }
 
-# Dict の既定値ファクトリ（型ごとのゼロ値）
-
+# 集合。所属確認は Dict.has を使い、欠損キーを作らない。
+# 反復は Dict と同じく開始時点の挿入順のスナップショット。
 #[lang("set")]
 value class Set<T> {
     private data: Dict<T, bool>;
@@ -420,26 +426,33 @@ value class Set<T> {
         self.data = Dict<T, bool>();
         for x in a { self.add(x); }
     }
+    #[doc("x を追加する。既にあれば何もしない。")]
     def add(self, x: T) { self.data[x] = true; }
+    #[doc("x を削除し、あったときに true を返す。")]
     def remove(self, x: T) -> bool { return self.data.remove(x); }
+    #[doc("remove の別名。")]
     def erase(self, x: T) -> bool { return self.data.erase(x); }
 
     def __contains__(ro self, x: T) -> bool { return self.data.has(x); }
     #[property]
+    #[doc("要素数を返す。")]
     def len(ro self) -> int { return self.data.len; }
     def __bool__(ro self) -> bool { return self.data.__bool__(); }
     def __iter__(ro self) -> DictIter<T> { return self.data.__iter__(); }
+    #[doc("和集合を新しい Set として返す。")]
     def union(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { result.add(x); }
         for x in other { result.add(x); }
         return result;
     }
+    #[doc("積集合を新しい Set として返す。")]
     def intersection(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { if x in other { result.add(x); } }
         return result;
     }
+    #[doc("自分から other の要素を除いた差集合を新しい Set として返す。")]
     def diff(ro self, ro other: Set<T>) -> Set<T> {
         result = Set<T>();
         for x in self { if x not in other { result.add(x); } }
@@ -491,6 +504,7 @@ value class OrderedSet<T> {
     }
 
     #[property]
+    #[doc("要素数を返す。")]
     def len(ro self) -> int {
         return self.count;
     }
@@ -527,6 +541,7 @@ value class OrderedSet<T> {
         return lo;
     }
 
+    #[doc("x が含まれるかを返す。")]
     def has(ro self, x: T) -> bool {
         if self.count == 0 { return false; }
         bi = self.__find_bucket(x);
@@ -540,6 +555,7 @@ value class OrderedSet<T> {
         return self.has(x);
     }
 
+    #[doc("x を追加する。新規に追加したときだけ true を返す。")]
     def add(self, x: T) -> bool {
         if self.count == 0 {
             self.buckets.append([x]);
@@ -599,6 +615,7 @@ value class OrderedSet<T> {
         }
     }
 
+    #[doc("x を削除し、あったときに true を返す。")]
     def remove(self, x: T) -> bool {
         if self.count == 0 { return false; }
         bi = self.__find_bucket(x);
@@ -629,18 +646,22 @@ value class OrderedSet<T> {
         return true;
     }
 
+    #[doc("remove の別名。")]
     def erase(self, x: T) -> bool {
         return self.remove(x);
     }
 
+    #[doc("最小の要素を返す。空の集合では添え字範囲外の実行時エラー。")]
     def min(ro self) -> T {
         return self.buckets[0][0];
     }
 
+    #[doc("最大の要素を返す。空の集合では添え字範囲外の実行時エラー。")]
     def max(ro self) -> T {
         return self.maxes[self.maxes.len - 1];
     }
 
+    #[doc("x 以上の最初の要素の0始まりの順位を返す。無ければ要素数。")]
     def lower_bound(ro self, x: T) -> int {
         c = self.count;
         if c == 0 { return 0; }
@@ -651,6 +672,7 @@ value class OrderedSet<T> {
         return idx + self.__find_in_bucket(bi, x);
     }
 
+    #[doc("x より大きい最初の要素の0始まりの順位を返す。無ければ要素数。")]
     def upper_bound(ro self, x: T) -> int {
         c = self.count;
         if c == 0 { return 0; }
@@ -671,6 +693,7 @@ value class OrderedSet<T> {
         return idx + lo;
     }
 
+    #[doc("0始まりで k 番目に小さい要素を返す。範囲外は添え字範囲外の実行時エラー。")]
     def kth(ro self, k: int) -> T {
         rem = k;
         for i in self.buckets.len {
@@ -681,6 +704,7 @@ value class OrderedSet<T> {
         return self.buckets[0][self.count];
     }
 
+    #[doc("昇順の配列のコピーを返す。")]
     def to_array(ro self) -> [T] {
         c = self.count;
         if c == 0 { return []; }
@@ -736,6 +760,7 @@ value class OrderedMap<K, V> {
     }
 
     #[property]
+    #[doc("エントリ数を返す。")]
     def len(ro self) -> int {
         return self.count;
     }
@@ -772,6 +797,7 @@ value class OrderedMap<K, V> {
         return lo;
     }
 
+    #[doc("key が登録されているかを返す。登録はしない。")]
     def has(ro self, key: K) -> bool {
         if self.count == 0 { return false; }
         bi = self.__find_bucket(key);
@@ -884,6 +910,7 @@ value class OrderedMap<K, V> {
         return self.vbuckets[bi][pos];
     }
 
+    #[doc("key に対応する値を Option で返す。登録はしない。")]
     def get(ro self, key: K) -> Option<V> {
         if self.count == 0 { return None; }
         bi = self.__find_bucket(key);
@@ -922,6 +949,7 @@ value class OrderedMap<K, V> {
         self.__insert_at(bi, pos, key, v);
     }
 
+    #[doc("key を削除し、あったときに true を返す。")]
     def remove(self, key: K) -> bool {
         if self.count == 0 { return false; }
         bi = self.__find_bucket(key);
@@ -956,10 +984,12 @@ value class OrderedMap<K, V> {
         return true;
     }
 
+    #[doc("remove の別名。")]
     def erase(self, key: K) -> bool {
         return self.remove(key);
     }
 
+    #[doc("昇順のキー配列のコピーを返す。")]
     def keys(ro self) -> [K] {
         if self.count == 0 { return []; }
         r: [K] = [self.kbuckets[0][0]; self.count];
@@ -977,10 +1007,12 @@ value class OrderedMap<K, V> {
         return r;
     }
 
+    #[doc("最小のキーを返す。空では添え字範囲外の実行時エラー。")]
     def min_key(ro self) -> K {
         return self.kbuckets[0][0];
     }
 
+    #[doc("最大のキーを返す。空では添え字範囲外の実行時エラー。")]
     def max_key(ro self) -> K {
         return self.maxes[self.maxes.len - 1];
     }
@@ -1014,7 +1046,7 @@ value class OrderedMap<K, V> {
 # 倍増を除いて定数時間。生成は Dict と同じく既定値ファクトリを
 # 受け取る（広げた領域の埋め草に使う）。添字は論理位置（0 が先頭）。
 # 空のときに pop_front / pop_back / front / back を呼ぶのは誤りで、
-# 結果は不定（配列の範囲外アクセスと同じで、検査はしない）。
+# debug では検査して位置つきで停止し、submit では未定義（検査しない）。
 # 反復と to_array は開始時点のスナップショットに対するもの
 #[lang("deque")]
 value class Deque<T> {
@@ -1033,6 +1065,7 @@ value class Deque<T> {
     }
 
     #[property]
+    #[doc("要素数を返す。")]
     def len(ro self) -> int {
         return self.n;
     }
@@ -1067,6 +1100,7 @@ value class Deque<T> {
         return self;
     }
 
+    #[doc("v を末尾へ追加する。")]
     def push_back(self, v: T) {
         n = self.n;
         cap = self.buf.len;
@@ -1083,6 +1117,7 @@ value class Deque<T> {
         return self;
     }
 
+    #[doc("v を先頭へ追加する。")]
     def push_front(self, v: T) {
         n = self.n;
         cap = self.buf.len;
@@ -1111,20 +1146,24 @@ value class Deque<T> {
     }
 
     # pop 系の公開メソッドは dunder の薄いラッパー
+    #[doc("末尾を取り出して返す。空のときは契約違反（debug では位置つきで停止、提出では未定義）。")]
     def pop_back(self) -> T {
         return self.__pop_back__();
     }
 
+    #[doc("先頭を取り出して返す。空のときは契約違反（debug では位置つきで停止、提出では未定義）。")]
     def pop_front(self) -> T {
         return self.__pop_front__();
     }
 
     #[property]
+    #[doc("先頭を取り出さずに返す。空のときは契約違反。")]
     def front(ro self) -> T {
         return self.buf[self.head];
     }
 
     #[property]
+    #[doc("末尾を取り出さずに返す。空のときは契約違反。")]
     def back(ro self) -> T {
         return self.buf[(self.head + self.n - 1) & (self.buf.len - 1)];
     }
@@ -1142,6 +1181,7 @@ value class Deque<T> {
     }
 
     #[property]
+    #[doc("先頭から末尾の順の配列のコピーを返す。")]
     def to_array(ro self) -> [T] {
         n = self.n;
         if n == 0 { return []; }
@@ -1162,9 +1202,8 @@ value class Deque<T> {
 # O(log n)。順序は要素型の `<`（`__lt__`）で決まるため、int でも
 # Pos2（辞書順。同距離なら第2成分の小さい順）でも自作クラスでも
 # そのまま使える。Dijkstra の「（距離, 頂点）」が主用途。
-# 背後の配列は伸ばすだけで縮めず、論理サイズは _n で持つ（配列に
-# 末尾を取り除く操作が無いため）。空の pop / peek は Deque と同じく
-# debug ではエラー、submit では未定義（検査しない）
+# 背後の配列は伸ばすだけで縮めず、論理サイズは _n で持つ。
+# 空の pop / peek は Deque と同じく debug ではエラー、submit では未定義（検査しない）
 #[lang("heap")]
 value class Heap<T> {
     private _a: [T];
@@ -1189,6 +1228,7 @@ value class Heap<T> {
     }
 
     #[property]
+    #[doc("要素数を返す。")]
     def len(ro self) -> int {
         return self._n;
     }
@@ -1277,6 +1317,7 @@ value class Heap<T> {
         return self;
     }
 
+    #[doc("v を追加する。O(log n)。")]
     def push(self, v: T) {
         n = self._n;
         if n == self._a.len {
@@ -1300,12 +1341,14 @@ value class Heap<T> {
     }
 
     # pop の公開メソッドは dunder の薄いラッパー
+    #[doc("最も小さい要素を取り出して返す。O(log n)。空のときは契約違反（debug では位置つきで停止、提出では未定義）。")]
     def pop(self) -> T {
         return self.__pop_front__();
     }
 
     # 最小の要素を取り出さずに見る。空なら debug でエラー
     #[property]
+    #[doc("最も小さい要素を取り出さずに返す。空のときは契約違反。")]
     def peek(ro self) -> T {
         return self._a[0];
     }

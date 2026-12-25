@@ -66,10 +66,10 @@
   <tr><td><code>&lt;&lt; a end=""</code></td><td>改行を付けずに出す</td></tr>
 </table>
 <p>
-  同じ行に式を続けると、空白区切りで複数の値を出します（step 146）。区切りは式の読み取りで決まるので、<code>&lt;&lt; a + b</code> は1つの式のままです。各値の文字列化は f-string の埋め込みと同じです。
+  同じ行に式を続けると、空白区切りで複数の値を出します。区切りは式の読み取りで決まるので、<code>&lt;&lt; a + b</code> は1つの式のままです。各値の文字列化は f-string の埋め込みと同じです。
 </p>
 <p>
-  値の後ろには <code>sep=式</code> / <code>end=式</code> のオプションを書けます（step 151、<code>print</code> の名前つき引数と同じ）。<code>sep</code> は値と値の間に入れる文字列、<code>end</code> は最後に付ける文字列で、どちらも文字列の式です。順不同・どちらか一方だけでも書けます。
+  値の後ろには <code>sep=式</code> / <code>end=式</code> のオプションを書けます（<code>print</code> の名前つき引数と同じ）。<code>sep</code> は値と値の間に入れる文字列、<code>end</code> は最後に付ける文字列で、どちらも文字列の式です。順不同・どちらか一方だけでも書けます。
 </p>
 
 <figure class="code">
@@ -569,12 +569,10 @@ print(g(1, 2))</pre>
   <tr><td><code>v -&gt; q</code></td><td><code>q.__push_front__(v)</code></td></tr>
   <tr><td><code>x &lt;- q</code></td><td><code>x = q.__pop_front__()</code></td></tr>
   <tr><td><code>q -&gt; x</code></td><td><code>x = q.__pop_back__()</code></td></tr>
-  <tr><td><code>a &lt;- b</code>（両辺 int）</td><td><code>a &lt; -b</code></td></tr>
-  <tr><td><code>a -&gt; b</code>（両辺 int）</td><td><code>a &gt; -b</code></td></tr>
   <tr><td><code>&lt;- 式</code>（文の先頭）</td><td><code>return 式</code></td></tr>
 </table>
 <p>
-  解決はこの順（push → pop → 比較）で、該当するものが無い場合はエラーになります。連鎖（<code>a &lt;- b &lt;- c</code>）はできません。
+  解決はこの順（push → pop）で、該当するものが無い場合はエラーになります（<code>int</code> 同士の <code>a &lt;- b</code> / <code>a -&gt; b</code> もコンパイルエラーです）。連鎖（<code>a &lt;- b &lt;- c</code>）はできません。
   左辺が配列のときだけは別で、<code>&lt;-</code> は <code>append</code> として解決されます（辞書の要素
   <code>d[k] &lt;- v</code> も同じです）。配列からの取り出し（<code>x &lt;- a</code>）はありません。
 </p>
@@ -617,14 +615,12 @@ print(a, a.len)</pre>
 q &lt;- 1
 q &lt;- 2
 v &lt;- q
-print(v, q.len)
-print(3 &lt;- 5, 3 -&gt; 5)</pre>
+print(v, q.len)</pre>
 </figure>
 
 <figure class="out">
   <figcaption>出力</figcaption>
-<pre>1 1
-false true</pre>
+<pre>1 1</pre>
 </figure>
 
 <h3 id="search-複合代入">複合代入</h3>

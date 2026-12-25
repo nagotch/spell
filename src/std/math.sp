@@ -1,3 +1,6 @@
+# 剰余つき累乗（mint99 / mint17 の内部用）。base は
+# 0..mod-1 に正規化済みの前提で、二分累乗する。法はどちらも 2^31
+# 未満なので、途中の積は 2^62 未満に収まり int からあふれない
 def __powmod(base: int, e: int, mod: int) -> int {
     e := e;
     r = 1 % mod;
@@ -17,10 +20,9 @@ def __mint_no_inverse() {
     exit(1);
 }
 
-# 法 998244353 の剰余クラス。値は常に 0..法-1 に正規化
-# して持つ。演算は被演算子を書き換えず常に新しい実体を返す（クラス
-# は参照型だが、書き換えるメソッドを持たないことで値らしく振る舞
-# う）。int との混合演算は両方向とも使える: mint 側は int 引数の
+# 法 M の剰余クラス（mint99 / mint17 は M = 998244353 / 1000000007 の別名）。値は常に 0..法-1 に正規化
+# して持つ。演算は被演算子を書き換えず常に新しい実体を返す（value class
+# なので代入のたびにコピーされる）。int との混合演算は両方向とも使える: mint 側は int 引数の
 # オーバーロード、int 左辺は class int 側のオーバーロードへ型検査が
 # 委ねる。法の違う mint17 との演算は型エラーになる。割り算は逆元
 # （フェルマーの小定理。法は素数）との積で、0 で割ると実行時エラー
@@ -33,6 +35,7 @@ value class ModInt<M: int> {
 
     # 中の値（0..法-1）
     #[property]
+    #[doc("保持している値（0 以上 法 未満）を返す。")]
     def val(ro self) -> int { return self._v; }
 
     def __add__(ro self, o: ModInt<M>) -> ModInt<M> { return ModInt<M>(self._v + o._v); }
@@ -49,6 +52,7 @@ value class ModInt<M: int> {
     def __ne__(ro self, o: int) -> bool { return self._v != o % M; }
 
     #[property]
+    #[doc("逆元を返す。値が 0 のときは実行時エラー。")]
     def inv(ro self) -> ModInt<M> {
         if self._v == 0 { __mint_no_inverse(); }
         return ModInt<M>(__powmod(self._v, M - 2, M));
@@ -232,8 +236,10 @@ value class frac {
 
     # 分子と分母（正規化済み）
     #[property]
+    #[doc("正規化済みの分子を返す。")]
     def num(ro self) -> int { return self._num; }
     #[property]
+    #[doc("正規化済みの分母（常に正）を返す。")]
     def den(ro self) -> int { return self._den; }
 
     def __add__(ro self, o: frac) -> frac {
@@ -291,6 +297,7 @@ value class frac {
 
     # 逆数。0 の逆元は存在しないので実行時エラーにする
     #[property]
+    #[doc("逆数を返す。値が 0 のときは実行時エラー。")]
     def inv(ro self) -> frac {
         if self._num == 0 { __frac_no_inverse(); }
         if self._num > 0 { return frac(self._den, self._num); }
@@ -312,6 +319,7 @@ value class frac {
     # 小数表記。小数第 k 位までを四捨五入して文字列で
     # 返す。k = 0 なら整数に丸める。符号は分子側に寄せ（分母は
     # 常に正）、丸めは絶対値に対して行う
+    #[doc("小数第 k 位までを四捨五入した小数表記の文字列を返す。k が負なら実行時エラー。")]
     def decimal(ro self, k: int) -> str {
         if k < 0 { __frac_bad_digits(); }
         neg = self._num < 0;
@@ -378,28 +386,16 @@ value class frac {
     }
 }
 
-# 入力の一括読み: 最初の入力操作のときに標準入力の
-# 全内容を一度だけ読み、グローバルなバッファとカーソルで保持する。
-# 以後の read_int / read_token / read_line / read_str はバッファ上を
-# 進むだけになり、1文字ごとの getchar 呼び出しが消える。読み込みは
-# 遅延実行（入力を使わないプログラムは標準入力でブロックしない）。
-# バッファはグローバルなので Drop の対象にはならない。
-# 注意: 利用者が getchar() を直接呼ぶと読み位置がずれる（バッファに
-# 取り込まれた分は stdio 側から読めない）。一括読みの速さを優先する
-# 判断で、この不整合は許容する
-
+#[doc("mint99(0) を返す初期値ファクトリ。")]
 def zero_mint99() -> mint99 { return mint99(0); }
+#[doc("mint17(0) を返す初期値ファクトリ。")]
 def zero_mint17() -> mint17 { return mint17(0); }
+#[doc("frac(0) を返す初期値ファクトリ。")]
 def zero_frac() -> frac { return frac(0); }
-# 配列型のゼロ値（新しい空配列）。要素型は呼び出し側の文脈で決まるため、
-# 戻り値の注釈は付けず、空リテラルから推論される「要素型不明」のままにする
-
+# 整数の数学的な切り上げ除算。床商と剰余を使い、加算前のオーバーフローを避ける。
 #[doc("a を b で割った商を正の無限大方向に丸める。b は 0 以外。")]
 def ceil_div(a: int, b: int) -> int {
     q = a / b;
     if q *% b != a { return q + 1; }
     return q;
 }
-
-# debug では区切り文字まで読み、次の入力を先取りしない。
-# 先行空白、終端1文字の消費、EOF での戻り値は一括読みと揃える。
