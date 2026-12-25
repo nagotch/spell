@@ -520,8 +520,8 @@ print(x)</pre>
   <code>rw</code> でグローバルだけを借りる関数には、この制限はありません。
 </p>
 <p>
-  トップレベルのコードと <code>TESTCASE</code> の本体は、<code>rw</code> なしでグローバルを書き換えられます。
-  どの関数からも使われないトップレベル変数は、<code>main</code> のローカル変数として扱われます（意味は変わらず、速くなります）。
+  トップレベルのコード（<code>TESTCASE</code> / <code>@@</code> より後ろの本体を含む）は、<code>rw</code> なしでグローバルを書き換えられます。
+  どの関数からも使われないトップレベル変数は、<code>main</code> のローカル変数として扱われます（意味は変わらず、速くなります。<code>TESTCASE</code> / <code>@@</code> のあるプログラムでは、ケース本体のローカル変数になります）。
 </p>
 <figure class="code">
   <figcaption>状態を書き換える DFS</figcaption>
@@ -662,8 +662,51 @@ print(z)</pre>
 
 <h3 id="search-複数テストケースのセクション-testcase">複数テストケースのセクション <code>TESTCASE</code> / <code>@@</code></h3>
 <p>
-  入力の先頭にケース数 T があり、独立したケースが T 個続く形式（複数テストケース問題）のためのセクションです。トップレベルに1回だけ <code>TESTCASE</code>（糖衣は <code>@@</code>）と置くと、それ以降のトップレベル文が「ケース本体」になり、マーカーの位置で T を読んで本体を T 回実行します。本体は関数として切り出されるため、ローカル変数はケースごとにまっさらになります。本体より前に書かれた def・グローバル初期化は1回だけ実行され、本体からは通常の関数の作法で見えます（本体からのグローバルへの代入はケースをまたいで残ります。関数から書き換えるには <code>rw</code> が必要です）。本体の中の <code>&lt;-</code> / <code>return</code>（値なし）は「このケースを終えて次へ」で、値を返す形はエラーです。マーカーの後に書かれた def・class も通常のトップレベル定義として扱います。糖衣については<a href="sugar.html#sugar-testcase">糖衣集</a>も参照してください。
+  入力の先頭にケース数 T があり、独立したケースが T 個続く形式（複数テストケース問題）のためのセクションです。
+  ファイルの先頭に <code>TESTCASE</code>（糖衣は <code>@@</code>）と1回だけ置くと、マーカーの位置で T を読み、それ以降のトップレベル文を T 回実行します。
+  <code>@@</code> を消したプログラムを、起動し直すたびに1ケースずつ実行するのと同じです（入力はつながったままです）。
+  書き方は <code>@@</code> のありなしで変わりません。マーカーより後ろでも、トップレベルで代入した変数は通常のグローバルで、<code>def</code> から読め、<code>rw</code> で書き換えられます。
+  どの関数からも使われない変数はケース本体のローカル変数になり、速さは変わりません。
 </p>
+<ul>
+  <li>各ケースの始まりは、プログラムの起動直後と同じ状態です。ケースの終わりに、そのケースで作ったグローバルは解放されてゼロ値（<code>0</code>・<code>false</code>・空）に戻り、<code>memo def</code> のキャッシュも捨てられます。前のケースの値は見えません。</li>
+  <li>本体の中の <code>&lt;-</code> / <code>return</code>（値なし）は「このケースを終えて次へ」です。<code>&lt;- 値</code> の形はエラーです。プログラム全体を終えるには <code>exit(code)</code> を使います。</li>
+  <li data-rule="R-TESTCASE-POSITION">マーカーは実行文より前（ファイルの先頭）にだけ置けます。<code>import</code>・<code>def</code>・<code>class</code>・<code>enum</code> はマーカーの前にも置けます。実行文より後ろに置くとコンパイルエラーです（前計算を1回だけ実行して全ケースで使う書き方はできません。前計算はケースごとに実行されます）。</li>
+  <li data-rule="R-TESTCASE-MAIN"><code>def main</code> とは併用できません（コンパイルエラー）。ケースごとの処理はマーカーの後ろのトップレベルに書きます。</li>
+</ul>
+<p>
+  メモリは、配列・<code>str</code>・<code>Dict</code> / <code>Set</code> などの中身がケースごとに解放されるため、ケース数に比例して増えません
+  （<code>Dict</code> や <code>Set</code> などのインスタンス本体は、通常の関数の中で作った場合と同じく1個あたり約100バイトが残ります）。
+  糖衣については<a href="sugar.html#sugar-testcase">糖衣集</a>も参照してください。
+</p>
+
+<figure class="code">
+  <figcaption>例 — <code>def</code> からケースごとの変数を読む</figcaption>
+<pre>@@
+&gt;&gt; n
+g = [[]; n]
+for i in 0..n-1:
+    g[i].append(i+1)
+def dfs(v: int) -> int:
+    s = 1
+    for u in g[v]:
+        s += dfs(u)
+    return s
+&lt;&lt; dfs(0)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>2
+3
+5</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3
+5</pre>
+</figure>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -889,7 +932,8 @@ print(tree_size([[1, 2], [0, 3], [0], [1]], 0))</pre>
   <code>memo def 名前(引数, ...) ブロック</code>（コロン形は <code>memo:名前(引数, ...):</code>）で定義した関数は、
   引数と戻り値の対応を自動でキャッシュします。同じ引数で再び呼ぶと本体を実行せず、キャッシュから返します。
   再帰呼び出しもキャッシュを通るため、素朴な再帰のまま指数時間の計算を多項式時間にできます。
-  キャッシュは関数ごとに1つで、プログラム終了まで保持され、無効化はされません（純粋関数が前提です）。
+  キャッシュは関数ごとに1つで、プログラム終了まで保持され、無効化はされません（純粋関数が前提です。
+  ただし <code>TESTCASE</code> / <code>@@</code> のあるプログラムでは、ケースの終わりごとにキャッシュを捨てます）。
   副作用のある関数に付けた場合、同じ引数では2回目以降の副作用は実行されません。
   戻り値が <code>void</code> の関数もキャッシュされ、同じ引数では再実行されません。
 </p>

@@ -81,6 +81,7 @@ x += 1
 
 === s155-9
 # マーカーは実行文より前にだけ置ける（前計算を 1 回だけ実行する使い方はできない）
+# rule: R-TESTCASE-POSITION
 --- error
 g = 0
 TESTCASE
@@ -202,6 +203,7 @@ for i in 0..n:
 
 === s155-16
 # def main と併用はできない
+# rule: R-TESTCASE-MAIN
 --- error
 @@
 << 1
