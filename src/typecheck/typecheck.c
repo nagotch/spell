@@ -12205,6 +12205,7 @@ Type* check_node(Node* node) {
             result = check_exchange(node);
             break;
         case ND_EXCHANGE_SLOTS:
+        case ND_CASE_RESET:
             result = &ty_void;
             break;
         case ND_ASSIGN:

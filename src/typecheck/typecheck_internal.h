@@ -135,6 +135,8 @@ struct IntSet {
 };
 
 bool global_is_tainted(char* name, int len);
+// ケース終了時のグローバル解放の可否を確定する（drop 解析の終わりに呼ぶ）
+void case_reset_finalize(void);
 // 所有権・借用最適化パイプラインの標準パス
 void run_implicit_borrow_pass(Function* prog);
 void run_lastuse_move_pass(Function* prog);

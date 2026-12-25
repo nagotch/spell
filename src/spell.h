@@ -523,6 +523,9 @@ typedef enum {
     ND_INPUT_COUNT,
     ND_INPUT_TARGET,
     ND_TESTCASE_DRIVER,
+    // ケースの終わりに、そのケースで作ったグローバル（case_reset_vars）を
+    // 解放してゼロへ戻す。desugar が駆動ループの本体へ置く
+    ND_CASE_RESET,
     ND_STRLIT,
     ND_PRINT_SUGAR,
     ND_EXIT_SUGAR,
@@ -1339,6 +1342,21 @@ struct Class {
 extern Token* token;
 extern LVar* locals;
 extern LVar* globals;
+
+// TESTCASE / @@ のケースの終わりに解放・ゼロ化するグローバル。
+// parse が、ケース本体で代入した名前のうち、どの関数からも使われず
+// ローカルへ格下げされたものを除いて集め、memo の分解が足す。
+// free_it は、drop 解析の終わりに「解放してよいか」を確定した結果
+// （汚染・借用のグローバルは解放せずゼロ化だけ行う）
+typedef struct CaseResetVar CaseResetVar;
+struct CaseResetVar {
+    char* name;
+    int len;
+    bool free_it;
+    CaseResetVar* next;
+};
+extern CaseResetVar* case_reset_vars;
+void case_reset_add(char* name, int len);
 extern char* src;
 extern char* src_name;
 

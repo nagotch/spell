@@ -604,6 +604,39 @@ static bool global_droppable(char* name, int len) {
         && !global_tuple_inline(&probe);
 }
 
+// ケースの終わりに、グローバルの現在の値を解放してよいか。汚染・借用の
+// グローバルは安全側（解放しない）に倒す。解放の対象は、グローバルが
+// 一意に所有する配列・非インラインのタプル・str・値クラスのインスタンス。
+// 付け替え時の解放（global_droppable）と違い、ケースの本体が return した
+// 後（そのケースの借用がすべて終わった時点）にだけ走るため、値クラスも
+// 対象にできる
+static bool case_reset_freeable(char* name, int len) {
+    if (nset_has(tainted_globals, name, len) || is_borrow_global(name, len)) {
+        return false;
+    }
+    Node probe;
+    memset(&probe, 0, sizeof(probe));
+    probe.name = name;
+    probe.len = len;
+    Type* gt = find_global_type(&probe);
+    if (!gt) {
+        return false;
+    }
+    if (gt->kind == TY_ARRAY || is_str_type(gt)) {
+        return true;
+    }
+    if (gt->kind == TY_TUPLE) {
+        return !global_tuple_inline(&probe);
+    }
+    return type_is_value_class(gt) && !type_is_enum_class(gt);
+}
+
+void case_reset_finalize(void) {
+    for (CaseResetVar* v = case_reset_vars; v; v = v->next) {
+        v->free_it = case_reset_freeable(v->name, v->len);
+    }
+}
+
 static bool root_is_pinned(AnnotScan* as, bool global, int off, char* name, int len) {
     for (int i = 0; i < as->npins; i++) {
         if ((as->pins[i]->kind == ND_GVAR) != global) {
@@ -2848,4 +2881,5 @@ void drop_analysis(Function* prog) {
         }
     }
     run_lastuse_move_pass(prog);
+    case_reset_finalize();
 }

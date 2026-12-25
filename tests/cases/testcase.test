@@ -32,8 +32,7 @@ TESTCASE; !
 === s155-6
 # TESTCASE / @@ セクション。マーカー以降のトップレベル文が
 # ケース本体（合成関数 __spell_testcase）になり、マーカー位置で
-# T を読んで T 回呼ばれる。ローカル変数はケースごとにまっさらに
-# なり、マーカー前のグローバルへの書き込みはケースをまたいで残る
+# T を読んで T 回呼ばれる。各回は独立した状態から始まる
 --- run
 TESTCASE
 >> a b
@@ -80,18 +79,16 @@ x += 1
 1
 
 === s155-9
---- run
+# マーカーは実行文より前にだけ置ける（前計算を 1 回だけ実行する使い方はできない）
+# rule: R-TESTCASE-POSITION
+--- error
 g = 0
 TESTCASE
 g = g + 1
 << g
 
---- stdin
-3
---- out
-1
-2
-3
+--- message
+`TESTCASE` / `@@`マーカーは実行文より前（ファイルの先頭）に書いてください
 
 === s155-10
 --- run
@@ -154,4 +151,388 @@ def dbl(x: int) -> int:
 --- out
 42
 6
+
+=== s155-14
+# @@ の後のトップレベル変数は @@ なしと同じグローバルで、def から読める
+--- run
+@@
+>> n
+g = [[]; n]
+for i in 0..n-1:
+    g[i].append(i+1)
+def dfs(v: int) -> int:
+    s = 1
+    for u in g[v]:
+        s += dfs(u)
+    return s
+<< dfs(0)
+
+--- stdin
+3
+3
+4
+5
+--- out
+3
+4
+5
+
+=== s155-15
+# def から `rw` で書き換えられる。ファイル直下の初期化は毎ケース実行される
+--- run
+TESTCASE
+>> n
+cnt = 0
+def bump(k: int):
+    rw cnt
+    cnt += k
+for i in 0..n:
+    bump(i)
+<< cnt
+
+--- stdin
+3
+3
+4
+1
+--- out
+3
+6
+0
+
+=== s155-16
+# def main と併用はできない
+# rule: R-TESTCASE-MAIN
+--- error
+@@
+<< 1
+def main():
+    << 2
+
+--- message
+`def main`と`TESTCASE` / `@@`は併用できません
+
+=== s155-17
+# def / class / import はマーカーより前に置ける
+--- run
+class P { x: int; def __init__(self, x: int) { self.x = x } }
+def twice(v: int) -> int:
+    return v * 2
+
+@@
+>> a
+p = P(a)
+<< twice(p.x)
+
+--- stdin
+2
+4
+-3
+--- out
+8
+-6
+
+=== s155-18
+# if の中で初めて作った名前はそのブロックの中だけ（@@ なしと同じ）
+--- error
+@@
+>> a
+if a > 0:
+    y = a
+<< y
+
+--- message
+変数`y`は定義されていません
+
+=== s155-19
+# 各ケースの始まりは、起動し直した直後と同じ（グローバルがゼロ）。
+# def が代入より前に読んでも、2 ケース目に前のケースの値は見えない
+--- run
+@@
+>> n
+def peek() -> int:
+    return k
+def setk(v: int):
+    rw k
+    k = v
+<< peek()
+k = n
+setk(n + 1)
+<< peek()
+
+--- stdin
+3
+5
+6
+7
+--- out
+0
+6
+0
+7
+0
+8
+
+=== s155-20
+# `<-` での途中終了（配列や Dict を作る前・後）を挟んでも、
+# 次のケースは正しい
+--- run
+@@
+>> n
+if n < 0:
+    <-
+g = [[]; n]
+d = Dict<int, int>()
+for i in 0..n:
+    d[i] = i
+    g[i].append(i)
+def cnt() -> int:
+    return g.len + d.len
+if n == 0:
+    <-
+<< cnt()
+
+--- stdin
+5
+3
+-1
+0
+2
+-5
+--- out
+6
+4
+
+=== s155-21
+# memo def のキャッシュはケースごとに捨てる（ケースの入力を読む memo）
+--- run
+@@
+>> n
+a = in[n]
+memo def f(i: int) -> int:
+    if i >= n:
+        return 0
+    return a[i] + f(i + 1)
+<< f(0)
+
+--- stdin
+3
+3
+1 2 3
+2
+10 20
+1
+5
+--- out
+6
+30
+5
+
+=== s155-22
+# exit() はプログラム全体を終える（残りのケースは実行しない）
+--- run
+@@
+>> n
+a = [n; n]
+def f() -> int:
+    return a.len
+<< f()
+if n == 2:
+    exit(3)
+
+--- stdin
+4
+1
+2
+5
+6
+--- exit 3
+--- out
+1
+2
+
+=== s155-23
+# 配列・Dict・str・タプルのグローバルをコピー・swap・返り値・借用で
+# 動かしても、ケースごとの解放で二重解放や取り違えが起きない
+--- run
+@@
+>> n
+d = Dict<int, int>()
+e = Dict<int, int>()
+ds = [Dict<int, int>(), Dict<int, int>()]
+s = "ab" * n
+s2 = s
+arr = [n; n]
+arr2 = arr
+tup = (arr, s)
+hold = Dict<str, [int]>()
+sets = Set<int>()
+def fill(rw x: Dict<int, int>, k: int):
+    for i in 0..k:
+        x[i] = i * 2
+def total(ro x: Dict<int, int>) -> int:
+    r = 0
+    for k in x.keys:
+        r += x[k]
+    return r
+def get() -> Dict<int, int>:
+    return d
+def mk() -> Dict<int, int>:
+    t = Dict<int, int>()
+    t[1] = n
+    return t
+def addall():
+    rw hold, sets
+    hold["k"] = arr
+    hold["j"] = [n]
+    for i in 0..n:
+        sets.add(i)
+fill(d, n)
+e = d
+d <-> e
+x = get()
+x[0] = 99
+fill(e, 3)
+ds[0] = d
+ds[1] = mk()
+d = mk()
+arr2[0] = 7
+s2 = s2 + "z"
+addall()
+y = tup
+y[0][0] = 5
+print(total(d), total(e), total(ds[0]), total(ds[1]), total(x), arr[0], arr2[0], s.len, s2.len, tup[0][0], hold["k"][0], hold["j"].len, sets.len)
+
+--- stdin
+4
+3
+5
+8
+2
+--- out
+3 6 6 3 105 3 7 6 7 3 3 1 3
+5 20 20 5 119 5 7 10 11 5 5 1 5
+8 56 56 8 155 8 7 16 17 8 8 1 8
+2 6 2 2 101 2 7 4 5 2 2 1 2
+
+=== s155-24
+# def から使われない変数は、@@ なしと同じくケース関数のローカルに
+# 格下げされ、グローバルの領域を持たない（ケースの終わりのリセット
+# にも入らない）。def から使う変数はグローバルのまま残り、
+# ケースの終わりにゼロへ戻す
+--- compile
+@@
+>> n
+a = [0] * n
+shared = [1] * n
+def f() -> int:
+    return shared.len
+<< a.len + f()
+
+--- asm-lacks ere
+^spell_g_(a|n):
+\[rip \+ spell_g_(a|n)\]
+--- asm-has ere
+\[rip \+ spell_g_shared\]
+--- asm-has ere
+mov qword ptr \[rip \+ spell_g_shared\], 0
+
+=== s155-25
+# 10^5 ケースでも、def から使うグローバルの配列・str・Dict・Set が
+# ケースごとに解放され、メモリが膨らまない（解放しないと、Dict / Set の
+# 中身だけで 128 MB の上限を超える）
+--- script
+set -eu
+DIR=$(mktemp -d)
+trap 'rm -rf "$DIR"' EXIT
+cat > "$DIR/m.sp" << 'EOF'
+@@
+>> n
+a = [n; n]
+s = "x" * n
+d = Dict<int, int>()
+st = Set<int>()
+for i in 0..n:
+    d[i] = i
+    st.add(i)
+def f() -> int:
+    return a.len + s.len + d.len + st.len
+<< f()
+EOF
+"$SPELL" -o "$DIR/m" "$DIR/m.sp"
+awk 'BEGIN { print 100000; for (i = 0; i < 100000; i++) print 200 }' > "$DIR/in"
+(ulimit -v 131072; "$DIR/m" < "$DIR/in" > "$DIR/out")
+[ "$(sort -u "$DIR/out")" = 800 ]
+[ "$(wc -l < "$DIR/out")" = 100000 ]
+
+=== s155-26
+# import した利用者モジュールがあっても、ケースの終わりのリセットは効く
+--- script
+set -eu
+DIR=$(mktemp -d)
+trap 'rm -rf "$DIR"' EXIT
+cat > "$DIR/helper.sp" << 'EOF'
+def twice(v: int) -> int:
+    return v * 2
+EOF
+cat > "$DIR/main.sp" << 'EOF'
+from helper import twice
+@@
+>> n
+def peek() -> int:
+    return twice(k)
+def setk(v: int):
+    rw k
+    k = v
+<< peek()
+k = n
+setk(n + 1)
+<< peek()
+EOF
+cd "$DIR"
+printf '2\n3\n5\n' | "$SPELL" main.sp > out
+[ "$(tr '\n' ' ' < out)" = "0 8 0 12 " ]
+
+=== s155-27
+# def の rw でケースのグラフを更新し、別の def からたどる
+--- run
+@@
+>> n
+g = [[]; n]
+def connect(v: int):
+    rw g
+    g[v].append(v + 1)
+def dfs(v: int) -> int:
+    s = 1
+    for u in g[v]:
+        s += dfs(u)
+    return s
+for v in 0..n-1:
+    connect(v)
+<< dfs(0)
+
+--- stdin
+3
+4
+1
+3
+--- out
+4
+1
+3
+
+=== s155-28
+# ケース終了時のスカラのゼロ化と一次元配列の解放は定数時間
+--- script
+cat > a.sp <<'SP'
+@@
+>> n
+a = [1; n]
+def size() -> int:
+    return a.len + n
+<< size()
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + in@1 * n) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
 
