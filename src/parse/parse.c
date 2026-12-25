@@ -334,8 +334,19 @@ Node* create_number_node(long num) {
 // 合成関数（__spell_init / main）のフレーム確保に使う
 static int top_max_offset = 0;
 
+// TESTCASE / @@ セクションの状態（本体は合成関数 __spell_testcase に
+// なり、専用のフレームを持つ）。tc_exec_seen は、マーカーより前に
+// 実行文が現れたか（マーカーは実行文より前にだけ置ける）
+static bool tc_active = false;
+static bool tc_exec_seen = false;
+static Node tc_body_head;
+static Node* tc_body_cur = NULL;
+static int tc_body_hw = 0;
+static Token* tc_marker_tok = NULL;
+
 static void note_top_used(int offset, int array_len) {
-    if (is_top_level) {
+    // ケース本体のフレームは tc_body_hw で追う（main のフレームではない）
+    if (is_top_level && !tc_active) {
         int used = layout_frame_offset_after(offset, array_len);
         if (top_max_offset < used) {
             top_max_offset = used;
@@ -4085,17 +4096,16 @@ static bool token_is_symbol(Token* t, char* symbol) {
 }
 
 // ---- 複数テストケースのセクション（TESTCASE / @@） ----
-// トップレベルに1回だけ置けるマーカー。以後のトップレベル文は
-// 「ケース本体」として合成関数 __spell_testcase の本体になり、
-// マーカー位置には「入力から T を読み、本体を T 回呼ぶ」駆動文が
-// 置かれる。本体を関数化することで、ローカル変数はケースごとに
-// まっさらになる（ケースの独立性）。マーカーより前の def・
-// グローバル初期化は従来どおり1回だけ実行される
-static bool tc_active = false;
-static Node tc_body_head;
-static Node* tc_body_cur = NULL;
-static int tc_body_hw = 0;
-static Token* tc_marker_tok = NULL;
+// ファイルの先頭（実行文より前）に1回だけ置けるマーカー。以後の
+// トップレベル文は「ケース本体」として合成関数 __spell_testcase の
+// 本体になり、マーカー位置には「入力から T を読み、本体を T 回呼ぶ」
+// 駆動文が置かれる。本体の文は @@ なしのプログラムと同じトップレベル
+// 文として読むため、代入した名前はグローバルになり、def から読め、
+// `rw` で書ける。どの関数からも使われない変数は、@@ なしの場合と
+// 同じく本体のローカルへ格下げする。グローバルのまま残った変数は、
+// ケースが終わるたびに解放してゼロへ戻す（ND_CASE_RESET）。本体を
+// 関数化することで、ケース本体の中の `<-`（値なし）はその回を終える
+// return になる
 
 // マーカーの直後が文の終わり（EOF・`;`・`}`・改行）かどうか
 static bool marker_end_follows(Token* marker, Token* next) {
@@ -4327,13 +4337,19 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
             error_at(token_start(mtok), token_end(mtok),
                      "`TESTCASE` / `@@`マーカーは1回だけ書けます");
         }
+        if (tc_exec_seen) {
+            error_at(token_start(mtok), token_end(mtok),
+                     "`TESTCASE` / `@@`マーカーは実行文より前（ファイルの先頭）に書いてください。"
+                     "`def` / `class` / `import` はマーカーの前に置けます");
+        }
         consume_testcase_marker(mtok);
-        tc_active = true;
         tc_marker_tok = mtok;
         is_top_level = true;
         append_testcase_driver(stmt_cur, mtok);
         is_top_level = false;
-        // 以後の文は合成関数の本体として読む。関数本体と同じ初期化
+        tc_active = true;
+        // 以後の文は合成関数の本体として専用のフレームに読む
+        // （名前はグローバル、スロットは本体のフレーム）
         locals = NULL;
         scope_reset();
         return;
@@ -4390,12 +4406,15 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
             (*cur)->memo = true;
         }
     } else if (tc_active) {
+        is_top_level = true;
         tc_body_cur->next = stmt();
+        is_top_level = false;
         tc_body_cur = tc_body_cur->next;
         if (locals_hw > tc_body_hw) {
             tc_body_hw = locals_hw;
         }
     } else {
+        tc_exec_seen = true;
         is_top_level = true;
         (*stmt_cur)->next = stmt();
         *stmt_cur = (*stmt_cur)->next;
@@ -4512,6 +4531,7 @@ Function* program() {
     rw_head = false;
     // TESTCASE セクションの状態はプログラムごとに初期化
     tc_active = false;
+    tc_exec_seen = false;
     tc_body_head.next = NULL;
     tc_body_cur = &tc_body_head;
     tc_body_hw = 0;
@@ -4657,7 +4677,7 @@ Function* program() {
             tail = f;
         }
     }
-    // TESTCASE 本体を合成関数として関数チェーンの末尾へ
+    // TESTCASE 本体を合成関数として関数チェーンの先頭へ
     // 足す。戻り型は void として扱う（本体の中の値つき return は
     // `-> void` の関数と同じエラーになる）。フレーム使用量は本体の
     // 解析中に追った最大値（tc_body_hw）から function() と同じ式で
@@ -4677,22 +4697,29 @@ Function* program() {
         tc_fn->nparams = 0;
         tc_fn->return_type = &ty_void;
         int tc_max_offset = tc_body_hw > 0 ? tc_body_hw - layout_word_bytes() : 0;
+        // どの関数からも使われないケース本体の変数は、@@ なしの main と
+        // 同じく本体のローカルへ格下げする
+        if (!spell_loading_prelude) {
+            tc_max_offset = promote_top_vars(tc_block, tc_max_offset);
+        }
         tc_fn->stack_size = layout_align_frame_bytes(tc_max_offset);
-        Function* tail = head.next;
-        while (tail && tail->next) {
-            tail = tail->next;
-        }
-        if (tail) {
-            tail->next = tc_fn;
-        } else {
-            head.next = tc_fn;
-        }
+        // 関数の並びの先頭（main / __spell_init の直後）へ置く。型検査は
+        // 並び順にグローバルの型を確定するため、ケース本体の代入を def
+        // より先に検査して、def からの参照が型を見られるようにする
+        // （@@ なしでは main が先頭にあるのと同じ順序）
+        tc_fn->next = head.next;
+        head.next = tc_fn;
     }
     bool has_main = false;
     for (Function* fn = head.next; fn; fn = fn->next) {
         if (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4)) {
             has_main = true;
         }
+    }
+    if (tc_active && has_main) {
+        error_at(token_start(tc_marker_tok), token_end(tc_marker_tok),
+                 "`def main`と`TESTCASE` / `@@`は併用できません。"
+                 "ケースごとの処理は`@@`の後ろのトップレベルに書いてください");
     }
     for (RwName* n = rw_pending; n; n = n->next) {
         if (!name_find(names_declared_top, n->name, n->len)
