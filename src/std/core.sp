@@ -145,6 +145,7 @@ class str {
     }
 
     #[property]
+    #[doc("逆順にした新しい文字列を返す。")]
     def rev(ro self) -> str {
         return str(self._chars.rev);
     }
@@ -156,6 +157,7 @@ class str {
     }
 
     # t で始まるかどうか
+    #[doc("t で始まるかを返す。")]
     def starts_with(ro self, t: str) -> bool {
         m = t._chars.len;
         if m > self._chars.len { return false; }
@@ -166,6 +168,7 @@ class str {
     }
 
     # t で終わるかどうか
+    #[doc("t で終わるかを返す。")]
     def ends_with(ro self, t: str) -> bool {
         n = self._chars.len;
         m = t._chars.len;
@@ -196,6 +199,7 @@ class str {
     }
 
     # t を含むかどうか
+    #[doc("t を部分文字列として含むかを返す。")]
     def contains(ro self, t: str) -> bool {
         return self.find(t) >= 0;
     }
@@ -257,6 +261,7 @@ class str {
     # して添え字書き込みで埋める（__add__ の繰り返し
     # だと、コピーが積み重なって二乗オーダーになる）。引数は
     # 読み取り専用借用（ro）で受け、コピーしない
+    #[doc("自分を区切りにして a の要素をつないだ文字列を返す。")]
     def join(ro self, ro a: [str]) -> str {
         n = a.len;
         sep_len = self._chars.len;
@@ -292,6 +297,7 @@ class str {
     # 読み、数字が続く間だけ読む。数字以外で止まり、数字が
     # 無ければ 0
     #[property]
+    #[doc("先頭の空白と符号を読み、数字が続く間だけ読んで整数にする。数字が無ければ 0。")]
     def to_int(ro self) -> int {
         nlen = self._chars.len;
         i = 0;
@@ -323,6 +329,7 @@ class str {
     # old の重ならない出現を、左から全部 new に置き換えた新しい
     # 文字列。old が空文字列の場合は Python と同じく、各文字の間と
     # 両端に new を挟む
+    #[doc("old の重ならない出現を左から全部 new に置き換えた新しい文字列を返す。")]
     def replace(ro self, old: str, new: str) -> str {
         n = self._chars.len;
         m = old._chars.len;
@@ -375,6 +382,7 @@ class str {
 
     # sub の重ならない出現回数。空の sub は Python と同じく
     # 長さ + 1 を返す
+    #[doc("sub の重ならない出現回数を返す。空の sub は長さ + 1。")]
     def count(ro self, sub: str) -> int {
         n = self._chars.len;
         m = sub._chars.len;
@@ -406,6 +414,7 @@ class str {
     # 前後の空白（スペース・タブ・改行・CR など、コード 32 と
     # 9〜13）を取り除いた新しい文字列
     #[property]
+    #[doc("前後の空白を取り除いた新しい文字列を返す。")]
     def strip(ro self) -> str {
         nlen = self._chars.len;
         lo = 0;
@@ -426,6 +435,7 @@ class str {
     # ASCII の小文字（a-z）だけを大文字に変えた新しい文字列。
     # それ以外の文字コードはそのまま
     #[property]
+    #[doc("ASCII の小文字だけを大文字にした新しい文字列を返す。")]
     def upper(ro self) -> str {
         n = self._chars.len;
         out: [char] = [0; n];
@@ -442,6 +452,7 @@ class str {
     # ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。
     # それ以外の文字コードはそのまま
     #[property]
+    #[doc("ASCII の大文字だけを小文字にした新しい文字列を返す。")]
     def lower(ro self) -> str {
         n = self._chars.len;
         out: [char] = [0; n];
@@ -644,6 +655,7 @@ class array<T> {
         return !(self < o);
     }
 
+    #[doc("末尾の要素を取り除いて返す。空の配列では添え字範囲外の実行時エラー。")]
     def pop(self) -> T {
         v = self[self.len - 1];
         __spell_array_shrink(self);
@@ -680,6 +692,7 @@ class array<T> {
     }
 
     #[property]
+    #[doc("逆順にした新しい配列を返す。")]
     def rev(ro self) -> [T] {
         n = self.len;
         if n == 0 { return []; }
@@ -797,6 +810,7 @@ class array<T> {
 
     # 最初の出現順を保って重複を除いた新しい配列を返す。
     #[property]
+    #[doc("最初の出現順で重複を除いた新しい配列を返す。")]
     def unique(ro self) -> [T] {
         seen: Dict<T, bool> = Dict();
         result: [T] = [];
@@ -812,6 +826,7 @@ class array<T> {
 
     # 元の配列を変更せず、先頭からの累積和を返す。
     #[property]
+    #[doc("先頭から + で累積した新しい配列を返す。")]
     def cumsum(ro self) -> [T] {
         r: [T] = self;
         # カウンタ反復では空配列・1要素ともに本体を実行しない。
@@ -823,6 +838,7 @@ class array<T> {
     }
 
     # 最初の要素を種に、左から f を適用した途中結果を返す。
+    #[doc("先頭要素を種に f を左から適用した途中結果の新しい配列を返す。")]
     def scan(ro self, f: fn(T, T) -> T) -> [T] {
         r: [T] = self;
         for i in r.len - 1 {
@@ -851,6 +867,7 @@ class array<T> {
 
     # 最小の要素。要素型に `__lt__` が必要。空の配列では実行時エラー
     #[property]
+    #[doc("最小の要素を返す。空の配列では実行時エラー。")]
     def min(ro self) -> T {
         if self.len == 0 { __empty_array_min(); }
         r = self[0];
@@ -865,6 +882,7 @@ class array<T> {
 
     # 最大の要素。要素型に `__lt__` が必要。空の配列では実行時エラー
     #[property]
+    #[doc("最大の要素を返す。空の配列では実行時エラー。")]
     def max(ro self) -> T {
         if self.len == 0 { __empty_array_max(); }
         r = self[0];
@@ -879,6 +897,7 @@ class array<T> {
 
     # v と等しい要素の個数。等しさは要素型の `==`（`__eq__` があれば
     # それ、無ければ同一性）で判定する
+    #[doc("v と等しい要素の個数を返す。")]
     def count(ro self, v: T) -> int {
         c = 0;
         for i in self.len {
@@ -916,6 +935,7 @@ class array<T> {
     # cmp(a, b) は a が b より厳密に前なら真（C++ の厳密弱順序）。
     # 小区間（幅16以下）は挿入ソート、以降はボトムアップのマージソートで
     # 最悪 O(n log n) かつ安定（同点時は元の位置が先の要素を優先）
+    #[doc("比較関数 cmp（左が厳密に前なら真）で安定ソートした新しい配列を返す。")]
     def sorted_with(ro self, cmp: fn(T, T) -> bool) -> [T] {
         n = self.len;
         if n == 0 { return []; }
@@ -969,6 +989,7 @@ class array<T> {
 
     # 比較関数 cmp でインプレース安定ソートする。
     # cmp(a, b) は a が b より厳密に前なら真（C++ 式）
+    #[doc("比較関数 cmp（左が厳密に前なら真）でインプレースに安定ソートする。")]
     def sort_with(self, cmp: fn(T, T) -> bool) {
         n = self.len;
         if n <= 1 { return; }
@@ -978,6 +999,7 @@ class array<T> {
 
     # 真とみなせる要素が1つ以上あるか（短絡評価）。空配列は false
     #[property]
+    #[doc("真とみなせる要素が1つ以上あるかを返す（短絡評価）。空配列は false。")]
     def any(ro self) -> bool {
         for i in self.len {
             if self[i] { return true; }
@@ -986,6 +1008,7 @@ class array<T> {
     }
 
     # pred を満たす要素が1つ以上あるか（短絡評価）。空配列は false
+    #[doc("pred を満たす要素が1つ以上あるかを返す（短絡評価）。空配列は false。")]
     def any(ro self, pred: fn(T) -> bool) -> bool {
         for i in self.len {
             if pred(self[i]) { return true; }
@@ -995,6 +1018,7 @@ class array<T> {
 
     # 全要素が真とみなせるか（短絡評価）。空配列は true
     #[property]
+    #[doc("全要素が真とみなせるかを返す（短絡評価）。空配列は true。")]
     def all(ro self) -> bool {
         for i in self.len {
             if !self[i] { return false; }
@@ -1003,6 +1027,7 @@ class array<T> {
     }
 
     # 全要素が pred を満たすか（短絡評価）。空配列は true
+    #[doc("全要素が pred を満たすかを返す（短絡評価）。空配列は true。")]
     def all(ro self, pred: fn(T) -> bool) -> bool {
         for i in self.len {
             if !pred(self[i]) { return false; }
@@ -1011,6 +1036,7 @@ class array<T> {
     }
 
     # pred を満たす要素の個数
+    #[doc("pred を満たす要素の個数を返す。")]
     def count_if(ro self, pred: fn(T) -> bool) -> int {
         c = 0;
         for i in self.len {
@@ -1021,6 +1047,7 @@ class array<T> {
 
     # pred を満たす最初の要素の添字（0始まり、短絡評価）。
     # 見つからなければ -1（str.find の規約に揃える）
+    #[doc("pred を満たす最初の要素の0始まりの添え字を返す。無ければ -1。")]
     def find_if(ro self, pred: fn(T) -> bool) -> int {
         for i in self.len {
             if pred(self[i]) { return i; }
@@ -1029,6 +1056,7 @@ class array<T> {
     }
 
     # pred を満たす要素だけを元の順で集めた新しい配列を返す
+    #[doc("pred を満たす要素だけを元の順で集めた新しい配列を返す。")]
     def filter(ro self, pred: fn(T) -> bool) -> [T] {
         r: [T] = [];
         for i in self.len {
@@ -1135,6 +1163,7 @@ class __array_ext<T, U> {
 
     # キー関数 key の昇順で安定ソートした新しい配列を返す。
     # key は各要素について先頭から1回だけ評価し、キー型 U の `<` で比較する
+    #[doc("キー関数 key の昇順で安定ソートした新しい配列を返す。key は各要素について1回だけ評価される。")]
     def sorted_by(ro self, key: fn(T) -> U) -> [T] {
         n = self.len;
         if n == 0 { return []; }
@@ -1194,6 +1223,7 @@ class __array_ext<T, U> {
 
     # キー関数 key の昇順でインプレース安定ソートする。
     # key は各要素について先頭から1回だけ評価する
+    #[doc("キー関数 key の昇順でインプレースに安定ソートする。key は各要素について1回だけ評価される。")]
     def sort_by(self, key: fn(T) -> U) {
         n = self.len;
         if n == 0 { return; }
@@ -1204,6 +1234,7 @@ class __array_ext<T, U> {
 
     # キー関数 key の値が最小の要素を返す。
     # 同点時は先に現れた要素。空配列では実行時エラー（min() と同じ）
+    #[doc("キー関数 key の値が最小の要素を返す。同点時は先に現れた要素。空の配列では実行時エラー。")]
     def min_by(ro self, key: fn(T) -> U) -> T {
         if self.len == 0 { __empty_array_min(); }
         best_i = 0;
@@ -1223,6 +1254,7 @@ class __array_ext<T, U> {
 
     # キー関数 key の値が最大の要素を返す。
     # 同点時は先に現れた要素。空配列では実行時エラー（max() と同じ）
+    #[doc("キー関数 key の値が最大の要素を返す。同点時は先に現れた要素。空の配列では実行時エラー。")]
     def max_by(ro self, key: fn(T) -> U) -> T {
         if self.len == 0 { __empty_array_max(); }
         best_i = 0;
@@ -1241,6 +1273,7 @@ class __array_ext<T, U> {
     }
 
     # 各要素へ f を適用した結果を元の順で集めた新しい配列を返す
+    #[doc("各要素へ f を適用した結果を元の順で集めた新しい配列を返す。")]
     def map(ro self, f: fn(T) -> U) -> [U] {
         n = self.len;
         if n == 0 { return []; }
@@ -1346,10 +1379,12 @@ class Range {
     }
 
     #[property]
+    #[doc("向きを反転した範囲を返す。")]
     def rev(ro self) -> Range {
         return Range(self.lo, self.hi, self.incl, -self._step);
     }
 
+    #[doc("正の整数 k おきにたどる範囲を返す。k が 0 以下なら実行時エラー。")]
     def step(ro self, k: int) -> Range {
         if k <= 0 {
             eprint("Range.step の幅は正の整数でなければなりません");
@@ -1360,12 +1395,6 @@ class Range {
         return Range(self.lo, self.hi, self.incl, s);
     }
 }
-
-# 範囲 r（l..r または l..=r）の中で pred が真になる最小の整数を返す二分探索。
-#pred は範囲内で単調（false...false true...true）である前提。
-# 昇順の範囲として扱い、l..r は [l, r)（l >= r なら空）、l..=r は [l, r]
-# （l > r なら空）。範囲内に真が無い場合（空範囲を含む）は範囲外の番兵値
-# （l..r なら r、l..=r なら r + 1）を返す。中点計算はビット演算で溢れを避ける
 
 class ArrayIter<T> {
     # arr は内部用だが、反復子の書き戻し先を確かめる回帰テストが
@@ -1395,13 +1424,21 @@ class ArrayIter<T> {
 }
 
 
+#[doc("0 を返す初期値ファクトリ。")]
 def zero_int() -> int { return 0; }
+#[doc("inf 型の 0 を返す初期値ファクトリ。")]
 def zero_inf() -> inf { return 0; }
+#[doc("0.0 を返す初期値ファクトリ。")]
 def zero_float() -> float { return 0.0; }
 enum Option<T>: Some(T) | None;
+#[doc("false を返す初期値ファクトリ。")]
 def zero_bool() -> bool { return false; }
+#[doc("空文字列を返す初期値ファクトリ。")]
 def zero_str() -> str { return ""; }
 
+# 配列型のゼロ値（新しい空配列）。要素型は呼び出し側の文脈で決まるため、
+# 戻り値の注釈は付けず、空リテラルから推論される「要素型不明」のままにする
+#[doc("新しい空配列を返す補助関数。")]
 def zero_array() { return []; }
 
 # 絶対値（int 用）。最も小さい int（-9223372036854775808）の絶対値は
@@ -1448,13 +1485,11 @@ def __inf_str(x: inf) -> str {
 #実行時の値は下位1バイトになる（chr(300) は
 # 文字コード 44 と同じ文字）。添え字の回り込みは
 # 無いため、キャッシュへの添え字は剰余で明示的に丸める
+#[doc("文字コード n から長さ1の文字列を作る。実行時の値は下位1バイトになる。")]
 def chr(n: int) -> str {
     __ensure_char_strs();
     return __char_strs[n % 256];
 }
-
-# 集合。所属確認は Dict.has を使い、欠損キーを作らない。
-# 反復は Dict と同じく開始時点の挿入順のスナップショット。
 
 def __count_range(n: int) -> Range {
     if n < 0 { return Range(0, 0, 0); }
