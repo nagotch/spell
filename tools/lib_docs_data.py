@@ -2170,7 +2170,7 @@ PAGES = [
         "値の取り出しは <code>match</code> で行い、<code>case Some(v):</code> で中身を束縛し、<code>case None:</code> でないときを書きます。"
         "どのバリアントも書かれていない <code>match</code> は「網羅的ではありません」のコンパイルエラーです（<code>case _:</code> で残りをまとめられます）。",
         "自作の列挙型の書き方（<code>enum 名前: A | B(T, ...)</code>）と <code>match</code> は"
-        "<a href=\"../reference.html#s07\">リファレンス §07</a> にあります。",
+        "<a href=\"../reference.html#enum-match\">リファレンス §07</a> にあります。",
     ],
     "sections": [
         ("example", {

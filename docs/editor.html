@@ -62,12 +62,14 @@
   チェックは変更のたびに子プロセスで実行されます（コンパイラの状態を持ち越さないため）。
 </p>
 <p>
-  配置で大事なのは1点だけです。<code>spell-lsp</code> は <code>prelude.sp</code> を
-  実行ファイルと同じフォルダから探すので、2つを並べて PATH の通った場所へ置いてください。
+  配置で大事なのは1点だけです。<code>spell-lsp</code> は <code>prelude.sp</code> と標準ライブラリの
+  <code>std/</code> ディレクトリ（<code>std/core.sp</code> など）を実行ファイルと同じフォルダから探すので、
+  3つを並べて PATH の通った場所へ置いてください。
 </p>
 
 <pre class="plain">make -C src                       # spell と spell-lsp ができる
-cp src/spell-lsp src/prelude.sp ~/.local/bin/</pre>
+cp src/spell-lsp src/prelude.sp ~/.local/bin/
+cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブラリ</pre>
 
 <h2 id="s02"><span class="no">02</span>NeoVim の設定</h2>
 <p>

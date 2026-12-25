@@ -133,7 +133,7 @@
 </figure>
 <p><code>Some(値)</code> と <code>None</code> の2つのバリアントを持つ標準の列挙型です。spell には <code>null</code> が無いため、「無い」かもしれない値はこの型で表します。標準ライブラリでは <a href="dict.html">Dict</a> の <code>get(key)</code> がこの型を返します。</p>
 <p>値の取り出しは <code>match</code> で行い、<code>case Some(v):</code> で中身を束縛し、<code>case None:</code> でないときを書きます。どのバリアントも書かれていない <code>match</code> は「網羅的ではありません」のコンパイルエラーです（<code>case _:</code> で残りをまとめられます）。</p>
-<p>自作の列挙型の書き方（<code>enum 名前: A | B(T, ...)</code>）と <code>match</code> は<a href="../reference.html#s07">リファレンス §07</a> にあります。</p>
+<p>自作の列挙型の書き方（<code>enum 名前: A | B(T, ...)</code>）と <code>match</code> は<a href="../reference.html#enum-match">リファレンス §07</a> にあります。</p>
 <figure class="code">
   <figcaption>例 — 探索結果を Option で返す</figcaption>
 <pre>def first_even(a: [int]) -&gt; Option&lt;int&gt;:
