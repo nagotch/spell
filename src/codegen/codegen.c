@@ -6922,15 +6922,18 @@ void codegen(Function* prog) {
                 }
             }
         }
-        // 空配列の min / max の専用エラー関数は、debug モードでは本体の代わりに
+        // 空配列の min / max / pop の専用エラー関数は、debug モードでは本体の代わりに
         // 位置つきの地点スタブへ飛ぶ（Deque / Heap の空エラーと同じ形式）
         if (spell_debug_mode && prog->from_prelude && !prog->klass && prog->len == 17
-                && !memcmp(prog->name, "__empty_array_m", 15)
-                && (prog->name[15] == 'i' || prog->name[15] == 'a')) {
+                && !memcmp(prog->name, "__empty_array_", 14)
+                && (!memcmp(prog->name + 14, "min", 3) || !memcmp(prog->name + 14, "max", 3)
+                    || !memcmp(prog->name + 14, "pop", 3))) {
             Node site = {0};
             site.tok = prog->name_tok;
-            printf("jmp __spell_dbgerr%d\n", asm_rt_new_dbg_site(&site, true, prog->src_file,
-                prog->name[15] == 'i' ? DBG_SITE_EMPTY_ARRAY_MIN : DBG_SITE_EMPTY_ARRAY_MAX));
+            DbgSiteKind kind = prog->name[14] == 'm'
+                ? (prog->name[15] == 'i' ? DBG_SITE_EMPTY_ARRAY_MIN : DBG_SITE_EMPTY_ARRAY_MAX)
+                : DBG_SITE_EMPTY_ARRAY_POP;
+            printf("jmp __spell_dbgerr%d\n", asm_rt_new_dbg_site(&site, true, prog->src_file, kind));
         }
         cg_current_fn = prog;
         if (spell_run_mode && prog->from_prelude) {

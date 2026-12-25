@@ -644,7 +644,9 @@ class array<T> {
         return !(self < o);
     }
 
+    # 末尾の要素を取り出して削除する。空の配列では実行時エラー
     def pop(self) -> T {
+        if self.len == 0 { __empty_array_pop(); }
         v = self[self.len - 1];
         __spell_array_shrink(self);
         return v;
@@ -1420,7 +1422,7 @@ def abs(x: inf) -> inf {
     return x;
 }
 
-# 空の配列の min / max（min_by / max_by・内包表記の min / max を含む）の
+# 空の配列の min / max / pop（min_by / max_by・内包表記の min / max を含む）の
 # 実行時エラー。他の実行時エラーと同じく、stderr に出して終了する
 def __empty_array_min() -> int {
     eprint("エラー: 空の配列の min は取れません");
@@ -1430,6 +1432,12 @@ def __empty_array_min() -> int {
 
 def __empty_array_max() -> int {
     eprint("エラー: 空の配列の max は取れません");
+    exit(1);
+    return 0;
+}
+
+def __empty_array_pop() -> int {
+    eprint("エラー: 空の配列の pop はできません");
     exit(1);
     return 0;
 }
