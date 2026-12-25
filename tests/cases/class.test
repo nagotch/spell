@@ -1164,3 +1164,28 @@ def main():
 --- out
 true false false
 
+=== b6-modint-arbitrary-prime
+# ModInt<M> は任意の素数の法で使える（mint99 / mint17 はその別名）
+--- run
+def main():
+    a = ModInt<7>(10)
+    b = ModInt<7>(5)
+    print((a + b).val, (a - b).val, (a * b).val, (a / b).val, a.inv.val, (a ** 100).val, (a ** -1).val)
+    print((a + 4).val, (a * 3).val, a == 3, a != 3)
+    c = ModInt<13>(-1)
+    print(c.val, (c * c).val)
+    d = mint99(5)
+    e = ModInt<998244353>(5)
+    print(d == e, (d / 2).val, (d ** -2).val)
+--- out
+1 5 1 2 5 4 5
+0 2 true false
+12 1
+true 499122179 319438193
+
+=== b6-modint-zero-inverse
+--- runtime-error noeol
+def main() { t = ModInt<7>(0); print(t.inv.val); }
+--- message
+0 の逆元は存在しません
+
