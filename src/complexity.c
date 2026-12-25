@@ -557,7 +557,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"rev", ARRAY_RESULT}, {"cumsum", ARRAY_RESULT}, {"unique", UNIQUE},
         {"sum", LINEAR}, {"min", LINEAR}, {"max", LINEAR},
         {"count", LINEAR}, {"__contains__", LINEAR}, {"sort", SORT}, {"sorted", SORT_COPY},
-        {"sort_range", SORT}, {"sort_with", SORT_CALLBACK}, {"sorted_with", SORT_CALLBACK},
+        {"__sort_range", SORT}, {"sort_with", SORT_CALLBACK}, {"sorted_with", SORT_CALLBACK},
     };
     static const Rule heap[] = {
         {"__init__", EMPTY}, {"len", LENGTH}, {"__bool__", UNIT}, {"peek", UNIT},

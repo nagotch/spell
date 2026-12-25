@@ -1,8 +1,9 @@
 #[lang("segtree")]
 class SegTree<T> {
-    public n: int;
-    public size: int;
-    public d: [T];
+    private n: int;
+    private size: int;
+    private d: [T];
+    # e（単位元）は内部用だが、メモリ検査の回帰テストが直接読むため public のままにする
     public e: T;
     private op: fn(T, T) -> T;
 
@@ -173,10 +174,11 @@ class SegTree<T> {
 # 実装は SegTree と同じ 2 の冪の配置の上での再帰
 #[lang("lazy_segtree")]
 class LazySegTree<T, F> {
-    public n: int;
-    public size: int;
-    public d: [T];
+    private n: int;
+    private size: int;
+    private d: [T];
     private lz: [F];
+    # e は SegTree と同じ理由で public のまま
     public e: T;
     private op: fn(T, T) -> T;
     private idf: F;
@@ -242,7 +244,7 @@ class LazySegTree<T, F> {
     }
 
     # ノード k へ作用 f を適用する（d へ反映し、内部ノードなら遅延にも積む）
-    def apply_node(self, k: int, f: F) {
+    def __apply_node(self, k: int, f: F) {
         self.d[k] = self.mapping(f, self.d[k]);
         if k < self.size {
             self.lz[k] = self.composition(f, self.lz[k]);
@@ -250,68 +252,68 @@ class LazySegTree<T, F> {
     }
 
     # ノード k に積まれた遅延を子へ押し下げて消す
-    def push(self, k: int) {
+    def __push(self, k: int) {
         if k < self.size {
             f = self.lz[k];
             c = k * 2;
-            self.apply_node(c, f);
-            self.apply_node(c + 1, f);
+            self.__apply_node(c, f);
+            self.__apply_node(c + 1, f);
             self.lz[k] = self.idf;
         }
     }
 
     def set(self, i: int, x: T) {
-        self.set_rec(1, 0, self.size, i, x);
+        self.__set_rec(1, 0, self.size, i, x);
     }
 
-    def set_rec(self, k: int, l: int, r: int, i: int, x: T) {
+    def __set_rec(self, k: int, l: int, r: int, i: int, x: T) {
         if r - l == 1 {
             self.d[k] = x;
         } else {
-            self.push(k);
+            self.__push(k);
             m = (l + r) / 2;
             c = k * 2;
             if i < m {
-                self.set_rec(c, l, m, i, x);
+                self.__set_rec(c, l, m, i, x);
             } else {
-                self.set_rec(c + 1, m, r, i, x);
+                self.__set_rec(c + 1, m, r, i, x);
             }
             self.d[k] = self.op(self.d[c], self.d[c + 1]);
         }
     }
 
     def get(self, i: int) -> T {
-        return self.get_rec(1, 0, self.size, i);
+        return self.__get_rec(1, 0, self.size, i);
     }
 
-    def get_rec(self, k: int, l: int, r: int, i: int) -> T {
+    def __get_rec(self, k: int, l: int, r: int, i: int) -> T {
         if r - l == 1 {
             return self.d[k];
         }
-        self.push(k);
+        self.__push(k);
         m = (l + r) / 2;
         if i < m {
-            return self.get_rec(k * 2, l, m, i);
+            return self.__get_rec(k * 2, l, m, i);
         }
-        return self.get_rec(k * 2 + 1, m, r, i);
+        return self.__get_rec(k * 2 + 1, m, r, i);
     }
 
     def prod(self, l: int, r: int) -> T {
-        return self.prod_rec(1, 0, self.size, l, r);
+        return self.__prod_rec(1, 0, self.size, l, r);
     }
 
-    def prod_rec(self, k: int, l: int, r: int, ql: int, qr: int) -> T {
+    def __prod_rec(self, k: int, l: int, r: int, ql: int, qr: int) -> T {
         if qr <= l || r <= ql {
             return self.e;
         }
         if ql <= l && r <= qr {
             return self.d[k];
         }
-        self.push(k);
+        self.__push(k);
         m = (l + r) / 2;
         c = k * 2;
-        return self.op(self.prod_rec(c, l, m, ql, qr),
-                       self.prod_rec(c + 1, m, r, ql, qr));
+        return self.op(self.__prod_rec(c, l, m, ql, qr),
+                       self.__prod_rec(c + 1, m, r, ql, qr));
     }
 
     def apply(self, i: int, f: F) {
@@ -322,22 +324,22 @@ class LazySegTree<T, F> {
         self.tmp_l = l;
         self.tmp_r = r;
         self.tmp_f = f;
-        self.apply_rec(1, 0, self.size);
+        self.__apply_rec(1, 0, self.size);
     }
 
-    def apply_rec(self, k: int, l: int, r: int) {
+    def __apply_rec(self, k: int, l: int, r: int) {
         tl = self.tmp_l;
         tr = self.tmp_r;
         if tr <= l || r <= tl {
             # 問い合わせ範囲の外。何もしない
         } else if tl <= l && r <= tr {
-            self.apply_node(k, self.tmp_f);
+            self.__apply_node(k, self.tmp_f);
         } else {
-            self.push(k);
+            self.__push(k);
             m = (l + r) / 2;
             c = k * 2;
-            self.apply_rec(c, l, m);
-            self.apply_rec(c + 1, m, r);
+            self.__apply_rec(c, l, m);
+            self.__apply_rec(c + 1, m, r);
             self.d[k] = self.op(self.d[c], self.d[c + 1]);
         }
     }

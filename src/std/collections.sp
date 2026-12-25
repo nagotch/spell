@@ -70,9 +70,9 @@ value class Dict<K, V> {
     def has(ro self, key: K) -> bool {
         cap = self.cap;
         if cap == 0 { return false; }
-        # mixed_hash と find_slot の中身をここへ埋め込んである（呼び出し
+        # __mixed_hash と __find_slot の中身をここへ埋め込んである（呼び出し
         # の段数を減らすため）。ハッシュの値も探査の順序も、元の
-        # mixed_hash / find_slot と完全に同じ
+        # __mixed_hash / __find_slot と完全に同じ
         m = 6364136223846793005;
         a = 1442695036593996111;
         hk = key.__hash__();
@@ -98,8 +98,8 @@ value class Dict<K, V> {
 
     def remove(self, key: K) -> bool {
         if self.cap == 0 { return false; }
-        h = self.mixed_hash(key);
-        s = self.find_slot(key, h);
+        h = self.__mixed_hash(key);
+        s = self.__find_slot(key, h);
         if s < 0 { return false; }
         e = self.slots[s] - 1;
         self.slots[s] = -1;
@@ -168,7 +168,7 @@ value class Dict<K, V> {
     }
 
     def __setitem__(self, key: K, v: V) {
-        # mixed_hash と find_slot の中身をここへ埋め込んである（has と
+        # __mixed_hash と __find_slot の中身をここへ埋め込んである（has と
         # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
         m = 6364136223846793005;
         a = 1442695036593996111;
@@ -192,7 +192,7 @@ value class Dict<K, V> {
                 if i == cap { i = 0; }
             }
         }
-        self.insert_entry(key, h, v);
+        self.__insert_entry(key, h, v);
     }
 
     # 複合代入（`d[k]++`、`d[k] op= v`）の高速経路。型検査が
@@ -237,7 +237,7 @@ value class Dict<K, V> {
                 if i == cap { i = 0; }
             }
         }
-        self.insert_entry(key, h, v);
+        self.__insert_entry(key, h, v);
         return self.used - 1;
     }
 
@@ -305,7 +305,7 @@ value class Dict<K, V> {
         return DictIter(live_ks, live_ks.len);
     }
 
-    def mixed_hash(ro self, key: K) -> int {
+    def __mixed_hash(ro self, key: K) -> int {
         # キーのハッシュをテーブル用に64ビット全体へ混ぜる。ビット演算が
         # 無いので、Knuth の LCG 定数による乗算と加算で代用する。定数は
         # 32ビット即値に収まらないため、上位と下位に分けて組み立てる
@@ -320,11 +320,11 @@ value class Dict<K, V> {
         return (hk ^ (hk >> 32)) *% m +% a;
     }
 
-    def find_slot(ro self, key: K, h: int) -> int {
+    def __find_slot(ro self, key: K, h: int) -> int {
         # 戻り値: キーがあればそのスロット位置、なければ -(挿入位置) - 1。
         # cap > 0 のときだけ呼ぶこと。has / __getitem__ / __setitem__ は
         # 呼び出しの段数を減らすため、この探査を各々の中へ埋め込んである
-        # （insert_entry / remove は引き続きこちらを使う）
+        # （__insert_entry / remove は引き続きこちらを使う）
         cap = self.cap;
         i = (h >> 32) & (cap - 1);
         while true {
@@ -339,9 +339,9 @@ value class Dict<K, V> {
         }
     }
 
-    def insert_entry(self, key: K, h: int, v: V) {
+    def __insert_entry(self, key: K, h: int, v: V) {
         # 負荷率（tombstone 込み）が 2/3 を超えるなら再構築する
-        if (self.used + 1) * 3 > self.cap * 2 { self.grow_table(); }
+        if (self.used + 1) * 3 > self.cap * 2 { self.__grow_table(); }
         # 呼び出し元でキー不在が確認済みなので空き枠（0）だけを探す
         cap = self.cap;
         i = (h >> 32) & (cap - 1);
@@ -366,7 +366,7 @@ value class Dict<K, V> {
         self.count = self.count + 1;
     }
 
-    def grow_table(self) {
+    def __grow_table(self) {
         if self.tomb > 0 {
             w = 0;
             r = 0;
@@ -499,7 +499,7 @@ class OrderedSet<T> {
         return self.count > 0;
     }
 
-    def find_bucket(ro self, x: T) -> int {
+    def __find_bucket(ro self, x: T) -> int {
         lo = 0;
         hi = self.maxes.len;
         while lo < hi {
@@ -513,7 +513,7 @@ class OrderedSet<T> {
         return lo;
     }
 
-    def find_in_bucket(ro self, bi: int, x: T) -> int {
+    def __find_in_bucket(ro self, bi: int, x: T) -> int {
         lo = 0;
         hi = self.buckets[bi].len;
         while lo < hi {
@@ -529,9 +529,9 @@ class OrderedSet<T> {
 
     def has(ro self, x: T) -> bool {
         if self.count == 0 { return false; }
-        bi = self.find_bucket(x);
+        bi = self.__find_bucket(x);
         if bi == self.buckets.len { return false; }
-        pos = self.find_in_bucket(bi, x);
+        pos = self.__find_in_bucket(bi, x);
         if pos == self.buckets[bi].len { return false; }
         return self.buckets[bi][pos] == x;
     }
@@ -547,17 +547,17 @@ class OrderedSet<T> {
             self.count = 1;
             return true;
         }
-        bi = self.find_bucket(x);
+        bi = self.__find_bucket(x);
         nb = self.buckets.len;
         if bi == nb {
             bi = nb - 1;
             self.buckets[bi].append(x);
             self.maxes[bi] = x;
             self.count += 1;
-            if self.buckets[bi].len > 512 { self.split_bucket(bi); }
+            if self.buckets[bi].len > 512 { self.__split_bucket(bi); }
             return true;
         }
-        pos = self.find_in_bucket(bi, x);
+        pos = self.__find_in_bucket(bi, x);
         n = self.buckets[bi].len;
         if pos < n && self.buckets[bi][pos] == x {
             return false;
@@ -571,11 +571,11 @@ class OrderedSet<T> {
         self.buckets[bi][pos] = x;
         if pos == n { self.maxes[bi] = x; }
         self.count += 1;
-        if n >= 512 { self.split_bucket(bi); }
+        if n >= 512 { self.__split_bucket(bi); }
         return true;
     }
 
-    def split_bucket(self, bi: int) {
+    def __split_bucket(self, bi: int) {
         n = self.buckets[bi].len;
         half = n / 2;
         right = self.buckets[bi][half:n];
@@ -601,10 +601,10 @@ class OrderedSet<T> {
 
     def remove(self, x: T) -> bool {
         if self.count == 0 { return false; }
-        bi = self.find_bucket(x);
+        bi = self.__find_bucket(x);
         nb = self.buckets.len;
         if bi == nb { return false; }
-        pos = self.find_in_bucket(bi, x);
+        pos = self.__find_in_bucket(bi, x);
         n = self.buckets[bi].len;
         if pos == n || !(self.buckets[bi][pos] == x) { return false; }
         i = pos;
@@ -644,17 +644,17 @@ class OrderedSet<T> {
     def lower_bound(ro self, x: T) -> int {
         c = self.count;
         if c == 0 { return 0; }
-        bi = self.find_bucket(x);
+        bi = self.__find_bucket(x);
         if bi == self.buckets.len { return c; }
         idx = 0;
         for i in bi { idx += self.buckets[i].len; }
-        return idx + self.find_in_bucket(bi, x);
+        return idx + self.__find_in_bucket(bi, x);
     }
 
     def upper_bound(ro self, x: T) -> int {
         c = self.count;
         if c == 0 { return 0; }
-        bi = self.find_bucket(x);
+        bi = self.__find_bucket(x);
         if bi == self.buckets.len { return c; }
         idx = 0;
         for i in bi { idx += self.buckets[i].len; }
@@ -729,7 +729,7 @@ class OrderedMap<K, V> {
         return self.count > 0;
     }
 
-    def find_bucket(ro self, key: K) -> int {
+    def __find_bucket(ro self, key: K) -> int {
         lo = 0;
         hi = self.maxes.len;
         while lo < hi {
@@ -743,7 +743,7 @@ class OrderedMap<K, V> {
         return lo;
     }
 
-    def find_in_bucket(ro self, bi: int, key: K) -> int {
+    def __find_in_bucket(ro self, bi: int, key: K) -> int {
         lo = 0;
         hi = self.kbuckets[bi].len;
         while lo < hi {
@@ -759,9 +759,9 @@ class OrderedMap<K, V> {
 
     def has(ro self, key: K) -> bool {
         if self.count == 0 { return false; }
-        bi = self.find_bucket(key);
+        bi = self.__find_bucket(key);
         if bi == self.kbuckets.len { return false; }
-        pos = self.find_in_bucket(bi, key);
+        pos = self.__find_in_bucket(bi, key);
         if pos == self.kbuckets[bi].len { return false; }
         return self.kbuckets[bi][pos] == key;
     }
@@ -770,7 +770,7 @@ class OrderedMap<K, V> {
         return self.has(key);
     }
 
-    def insert_at(self, bi: int, pos: int, key: K, v: V) {
+    def __insert_at(self, bi: int, pos: int, key: K, v: V) {
         n = self.kbuckets[bi].len;
         self.kbuckets[bi].append(key);
         self.vbuckets[bi].append(v);
@@ -784,10 +784,10 @@ class OrderedMap<K, V> {
         self.vbuckets[bi][pos] = v;
         if pos == n { self.maxes[bi] = key; }
         self.count += 1;
-        if n >= 512 { self.split_bucket(bi); }
+        if n >= 512 { self.__split_bucket(bi); }
     }
 
-    def split_bucket(self, bi: int) {
+    def __split_bucket(self, bi: int) {
         n = self.kbuckets[bi].len;
         half = n / 2;
         kr = self.kbuckets[bi][half:n];
@@ -825,7 +825,7 @@ class OrderedMap<K, V> {
             self.count = 1;
             return v;
         }
-        bi = self.find_bucket(key);
+        bi = self.__find_bucket(key);
         nb = self.kbuckets.len;
         if bi == nb {
             v = self.factory();
@@ -834,15 +834,15 @@ class OrderedMap<K, V> {
             self.vbuckets[last].append(v);
             self.maxes[last] = key;
             self.count += 1;
-            if self.kbuckets[last].len > 512 { self.split_bucket(last); }
+            if self.kbuckets[last].len > 512 { self.__split_bucket(last); }
             return v;
         }
-        pos = self.find_in_bucket(bi, key);
+        pos = self.__find_in_bucket(bi, key);
         if pos < self.kbuckets[bi].len && self.kbuckets[bi][pos] == key {
             return self.vbuckets[bi][pos];
         }
         v = self.factory();
-        self.insert_at(bi, pos, key, v);
+        self.__insert_at(bi, pos, key, v);
         return v;
     }
 
@@ -854,7 +854,7 @@ class OrderedMap<K, V> {
             self.count = 1;
             return;
         }
-        bi = self.find_bucket(key);
+        bi = self.__find_bucket(key);
         nb = self.kbuckets.len;
         if bi == nb {
             last = nb - 1;
@@ -862,23 +862,23 @@ class OrderedMap<K, V> {
             self.vbuckets[last].append(v);
             self.maxes[last] = key;
             self.count += 1;
-            if self.kbuckets[last].len > 512 { self.split_bucket(last); }
+            if self.kbuckets[last].len > 512 { self.__split_bucket(last); }
             return;
         }
-        pos = self.find_in_bucket(bi, key);
+        pos = self.__find_in_bucket(bi, key);
         if pos < self.kbuckets[bi].len && self.kbuckets[bi][pos] == key {
             self.vbuckets[bi][pos] = v;
             return;
         }
-        self.insert_at(bi, pos, key, v);
+        self.__insert_at(bi, pos, key, v);
     }
 
     def remove(self, key: K) -> bool {
         if self.count == 0 { return false; }
-        bi = self.find_bucket(key);
+        bi = self.__find_bucket(key);
         nb = self.kbuckets.len;
         if bi == nb { return false; }
-        pos = self.find_in_bucket(bi, key);
+        pos = self.__find_in_bucket(bi, key);
         n = self.kbuckets[bi].len;
         if pos == n || !(self.kbuckets[bi][pos] == key) { return false; }
         i = pos;
@@ -950,6 +950,8 @@ class OrderedMap<K, V> {
 # 反復と to_array は開始時点のスナップショットに対するもの
 #[lang("deque")]
 value class Deque<T> {
+    # factory は内部用だが、ゼロ値ファクトリの回帰テストが直接読み書きするため
+    # public のままにする
     public factory: fn() -> T;
     private buf: [T];
     private head: int;
@@ -972,7 +974,7 @@ value class Deque<T> {
     }
 
     # 容量は常に 8 × 2^k なので、円環の位置はビット積で求められる
-    def grow(self) {
+    def __grow(self) {
         old_cap = self.buf.len;
         cap = old_cap * 2;
         if cap == 0 { cap = 8; }
@@ -1001,7 +1003,7 @@ value class Deque<T> {
         n = self.n;
         cap = self.buf.len;
         if n == cap {
-            self.grow();
+            self.__grow();
             cap = self.buf.len;
         }
         self.buf[(self.head + n) & (cap - 1)] = v;
@@ -1017,7 +1019,7 @@ value class Deque<T> {
         n = self.n;
         cap = self.buf.len;
         if n == cap {
-            self.grow();
+            self.__grow();
             cap = self.buf.len;
         }
         h = (self.head - 1) & (cap - 1);

@@ -696,21 +696,21 @@ class array<T> {
     # 安定ソートではない（等しい要素の前後関係は保たれない）
     #[doc("配列を昇順に並べ替える。要素は比較できる必要がある。")]
     def sort(self) {
-        self.sort_range(0, self.len);
+        self.__sort_range(0, self.len);
     }
 
     # 分割深さを制限し、超えた区間はヒープソートに切り替える。
-    def sort_range(self, lo: int, hi: int) {
+    def __sort_range(self, lo: int, hi: int) {
         depth = 0;
         n = hi - lo;
         while n > 1 { n /= 2; depth += 2; }
-        self.sort_intro(lo, hi, depth);
+        self.__sort_intro(lo, hi, depth);
     }
 
-    def sort_intro(self, lo: int, hi: int, depth: int) {
+    def __sort_intro(self, lo: int, hi: int, depth: int) {
         depth := depth;
         while hi - lo > 12 {
-            if depth == 0 { self.sort_heap(lo, hi); return; }
+            if depth == 0 { self.__sort_heap(lo, hi); return; }
             depth -= 1;
             mid = (lo + hi) / 2;
             # lo, mid, hi - 1 の中央値が self[mid] に来るよう並べ替える
@@ -732,10 +732,10 @@ class array<T> {
             }
             # 分割点は j。[lo, j + 1) の各要素は [j + 1, hi) の各要素以下
             if j + 1 - lo < hi - j - 1 {
-                self.sort_intro(lo, j + 1, depth);
+                self.__sort_intro(lo, j + 1, depth);
                 lo = j + 1;
             } else {
-                self.sort_intro(j + 1, hi, depth);
+                self.__sort_intro(j + 1, hi, depth);
                 hi = j + 1;
             }
         }
@@ -754,21 +754,21 @@ class array<T> {
     }
 
     # [lo, hi) を最大ヒープにして末尾から取り出す。
-    def sort_heap(self, lo: int, hi: int) {
+    def __sort_heap(self, lo: int, hi: int) {
         n = hi - lo;
         start = n / 2;
         while start > 0 {
             start -= 1;
-            self.sort_sift(lo, start, n);
+            self.__sort_sift(lo, start, n);
         }
         while n > 1 {
             n -= 1;
             self[lo]<->self[lo + n];
-            self.sort_sift(lo, 0, n);
+            self.__sort_sift(lo, 0, n);
         }
     }
 
-    def sort_sift(self, lo: int, root: int, n: int) {
+    def __sort_sift(self, lo: int, root: int, n: int) {
         while root < n / 2 {
             child = root * 2 + 1;
             if child + 1 < n && self[lo + child] < self[lo + child + 1] {

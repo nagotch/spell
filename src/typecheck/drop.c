@@ -1120,7 +1120,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
                         // 値は束縛コピー済みで独立している。副作用のある
                         // 右辺でも付けないと、フィールド配列の
                         // 要素へ呼び出し結果を格納する形（LazySegTree の
-                        // apply_node 等）が反復ごとに旧値を漏らす
+                        // __apply_node 等）が反復ごとに旧値を漏らす
             Type* elem = t->type;
             // str の要素は、読んでいるループや式が自分の共有を持つのでピンしない
             bool str_elem = is_str_type(elem);

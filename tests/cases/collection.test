@@ -995,3 +995,46 @@ def main():
 --- out
 2 1
 
+=== b4-internal-method-not-public
+# 内部用メソッドは __ 始まりに改名されている（旧名は呼べない）
+--- error noeol
+def main() { l = LazySegTree(4, 0, _1 + _2, 0, _1 + _2, _1 + _2); l.push(1); }
+--- message
+メソッド`push`は定義されていません
+
+=== b4-internal-method-not-public-dict
+--- error noeol
+def main() { d = Dict<int, int>(); d.find_slot(1); }
+--- message
+メソッド`find_slot`は定義されていません
+
+=== b4-internal-method-not-public-sort
+--- error noeol
+def main() { a = [3, 1]; a.sort_range(0, 2); }
+--- message
+メソッド`sort_range`は定義されていません
+
+=== b4-internal-method-not-public-deque
+--- error noeol
+def main() { q = Deque<int>(); q.grow(); }
+--- message
+メソッド`grow`は定義されていません
+
+=== b4-internal-method-not-public-ordered
+--- error noeol
+def main() { s = OrderedSet<int>(); s.find_bucket(1); }
+--- message
+メソッド`find_bucket`は定義されていません
+
+=== b4-internal-field-private-segtree
+--- error noeol
+def main() { t = SegTree(4, 0, _1 + _2); print(t.size); }
+--- message
+フィールド`size`はprivateです
+
+=== b4-internal-field-private-lazysegtree
+--- error noeol
+def main() { t = LazySegTree(4, 0, _1 + _2, 0, _1 + _2, _1 + _2); print(t.d.len); }
+--- message
+フィールド`d`はprivateです
+
