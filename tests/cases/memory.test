@@ -801,3 +801,115 @@ def main() {
 --- out
 80034000 0 1000 1000
 
+=== a1-last-use-arg-rw-then-ro-local
+# 同じ変数を rw 引数と無印引数の両方へ渡す。無印側は独立した値で、最終使用でも呼び出し元が所有する
+--- run noeol
+def f(rw a: [int], b: [int]) -> int { a[0] = 9; return b[0]; }
+def main() {
+    x = [1, 2];
+    print(f(x, x));
+}
+--- out
+1
+
+=== a1-last-use-arg-rw-then-ro-global
+--- run noeol
+def f(rw a: [int], b: [int]) -> int { a[0] = 9; return b[0]; }
+g: [int] = [1, 2];
+def main() {
+    rw g;
+    r = f(g, g);
+    print(r, g[0]);
+}
+--- out
+1 9
+
+=== a1-last-use-arg-rw-then-ro-toplevel
+--- run noeol
+def f(rw a: [int], b: [int]) -> int { a[0] = 9; return b[0]; }
+x = [1, 2];
+print(f(x, x));
+--- out
+1
+
+=== a1-last-use-arg-rw-then-ro-method
+--- run noeol
+class C {
+    v: int;
+    def __init__(self) { self.v = 0; }
+    def f(self, rw a: [int], b: [int]) -> int { a[0] = 9; return b[0] + self.v; }
+}
+def main() {
+    c = C();
+    x = [1, 2];
+    print(c.f(x, x));
+}
+--- out
+1
+
+=== a1-last-use-arg-rw-then-ro-keeps-value
+# 後続の使用がある場合と同じ結果（rw 側の書き換えは呼び出し元へ届き、無印側は独立）
+--- run noeol
+def f(rw a: [int], b: [int]) -> int { a[0] = 9; return b[0]; }
+def main() {
+    x = [1, 2];
+    r = f(x, x);
+    print(r, x[0]);
+    y = [3, 4];
+    print(f(y, y), y[0]);
+}
+--- out
+1 9
+3 9
+
+=== a1-last-use-arg-no-leak-return-param
+# 非借用の配列引数へ最終使用の配列を渡しても、呼び出し元が解放する（呼び出し先が複製する）
+--- run noeol
+def h(b: [int]) -> [int] { return b; }
+def once(i: int) -> int {
+    x = [i] * 100000;
+    z = h(x);
+    return z[0];
+}
+def main() {
+    s = 0;
+    for i in 300 { s += once(i); }
+    print(s);
+}
+--- ulimit-v 65536
+--- out
+44850
+
+=== a1-last-use-arg-no-leak-copy-param
+--- run noeol
+def h(b: [int]) -> int { c = b; c[0] = 1; return c.sum; }
+def once(i: int) -> int {
+    x = [i] * 100000;
+    return h(x);
+}
+def main() {
+    s = 0;
+    for i in 300 { s += once(i); }
+    print(s);
+}
+--- ulimit-v 65536
+--- out
+4484955450
+
+=== a1-last-use-arg-no-leak-rw-then-ro
+--- run noeol
+def f(rw a: [int], b: [int]) -> int { a[0] = 1; return b[0]; }
+def once(i: int) -> int {
+    x = [i] * 100000;
+    y = [i] * 100000;
+    return f(y, x);
+}
+def main() {
+    s = 0;
+    for i in 300 { s += once(i); }
+    print(s);
+}
+--- ulimit-v 65536
+--- out
+44850
+

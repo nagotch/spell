@@ -863,28 +863,6 @@ static uint64_t implicit_ro_array_params(const Function* fn) {
         ? params : 0;
 }
 
-// 関数値呼び出しは実行時に借用する関数を指し得る。候補がある位置の
-// 引数は呼び出し元に所有を残す。通常の直接呼び出しには宣言と要約を使う。
-bool call_may_borrow(Function* prog, const Node* call, int index) {
-    unsigned bit = 1u << index;
-    if (call->kind != ND_VCALL) {
-        const Function* fn = call->func;
-        int pi = index + (call->kind == ND_MCALL || call->klass);
-        return fn && pi < fn->nparams
-            && (fn->param_borrow[pi] != BORROW_NONE || (fn->implicit_ro_params & (1ULL << pi)));
-    }
-    const Type* type = call->left_child->type;
-    if (!type || type->kind != TY_FUNC) {
-        return false;
-    }
-    for (const Function* fn = prog; fn; fn = fn->next) {
-        if ((fn->implicit_ro_params & bit) && fn->nparams == type->func_nparams) {
-            return true;
-        }
-    }
-    return false;
-}
-
 void owned_collect_returns(Node* e, RetList** out) {
     if (!e) {
         return;

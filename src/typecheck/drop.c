@@ -2341,28 +2341,6 @@ static void lastuse_scan(Function* prog, Function* fn, Node* n, AnnotScan* as) {
             }
         }
     }
-    // 引数サイト: 束縛コピーされる引数への変数の読み取り
-    if (n->kind == ND_FUNCALL || n->kind == ND_MCALL || n->kind == ND_VCALL) {
-        int i = 0;
-        for (Node* a = n->args; a; a = a->next, i++) {
-            if ((a->kind == ND_LVAR || a->kind == ND_GVAR)
-                    && a->type && a->type->kind == TY_ARRAY
-                    && param_copies(call_param_type(n, i))
-                    && !call_may_borrow(prog, n, i)) {
-                LastUse lu = { 0 };
-                lu.site = a;
-                lu.site_is_assign = false;
-                lu.src_global = a->kind == ND_GVAR;
-                lu.src_off = a->kind == ND_LVAR ? a->offset : 0;
-                lu.src_name = a->name;
-                lu.src_len = a->len;
-                if (lu_eligible(prog, fn, &lu, as)) {
-                    a->move_read = true;
-                    a->transfer_kind = TRANSFER_OWNERSHIP;
-                }
-            }
-        }
-    }
     // append サイト: 追加する値が変数の読み取りの複製。
     // コンテナ自身が源の場合は、成長で古いブロックが解放
     // されるため除く
