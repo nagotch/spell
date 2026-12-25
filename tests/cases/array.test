@@ -1715,7 +1715,7 @@ cd
 --- runtime-error noeol
 def main() { a: [int] = []; print(a.max()); }
 --- message
-添え字が範囲外
+空の配列の max は取れません
 
 === s222-5
 --- run
@@ -1985,4 +1985,47 @@ def main() {
 --- message
 条件に使えません
 
+
+=== b3-empty-min
+# 空配列の min / max / min_by / max_by・内包表記の min / max は専用の文言
+--- runtime-error noeol
+def main() { a: [int] = []; print(a.min()); }
+--- message
+空の配列の min は取れません
+
+=== b3-empty-max-str
+--- runtime-error noeol
+def main() { a: [str] = []; print(a.max()); }
+--- message
+空の配列の max は取れません
+
+=== b3-empty-min-by
+--- runtime-error noeol
+def main() { a: [str] = []; print(a.min_by(s => s.len)); }
+--- message
+空の配列の min は取れません
+
+=== b3-empty-max-by
+--- runtime-error noeol
+def main() { a: [str] = []; print(a.max_by(s => s.len)); }
+--- message
+空の配列の max は取れません
+
+=== b3-empty-comp-min
+--- runtime-error noeol
+def main() { a: [int] = []; print([x * 2 x@a].min()); }
+--- message
+空の配列の min は取れません
+
+=== b3-empty-comp-max
+--- runtime-error noeol
+def main() { a: [int] = []; print([x * 2 x@a].max()); }
+--- message
+空の配列の max は取れません
+
+=== b3-nonempty-minmax
+--- run noeol
+def main() { a = [3, 1, 2]; s = ["bb", "a", "ccc"]; print(a.min(), a.max(), s.min(), s.max(), s.min_by(x => x.len), s.max_by(x => x.len), [x * 2 x@a].min()); }
+--- out
+1 3 a ccc a ccc 2
 

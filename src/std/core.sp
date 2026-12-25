@@ -849,9 +849,10 @@ class array<T> {
         return r;
     }
 
-    # 最小の要素。要素型に `__lt__` が必要。空の配列では結果は不定
+    # 最小の要素。要素型に `__lt__` が必要。空の配列では実行時エラー
     #[property]
     def min(ro self) -> T {
+        if self.len == 0 { __empty_array_min(); }
         r = self[0];
         i = 1;
         n = self.len;
@@ -862,9 +863,10 @@ class array<T> {
         return r;
     }
 
-    # 最大の要素。要素型に `__lt__` が必要。空の配列では範囲外エラー
+    # 最大の要素。要素型に `__lt__` が必要。空の配列では実行時エラー
     #[property]
     def max(ro self) -> T {
+        if self.len == 0 { __empty_array_max(); }
         r = self[0];
         i = 1;
         n = self.len;
@@ -1201,8 +1203,9 @@ class __array_ext<T, U> {
     }
 
     # キー関数 key の値が最小の要素を返す。
-    # 同点時は先に現れた要素。空配列では min() と同じく添字範囲外の実行時エラー
+    # 同点時は先に現れた要素。空配列では実行時エラー（min() と同じ）
     def min_by(ro self, key: fn(T) -> U) -> T {
+        if self.len == 0 { __empty_array_min(); }
         best_i = 0;
         best_k = key(self[0]);
         i = 1;
@@ -1219,8 +1222,9 @@ class __array_ext<T, U> {
     }
 
     # キー関数 key の値が最大の要素を返す。
-    # 同点時は先に現れた要素。空配列では max() と同じく添字範囲外の実行時エラー
+    # 同点時は先に現れた要素。空配列では実行時エラー（max() と同じ）
     def max_by(ro self, key: fn(T) -> U) -> T {
+        if self.len == 0 { __empty_array_max(); }
         best_i = 0;
         best_k = key(self[0]);
         i = 1;
@@ -1414,6 +1418,20 @@ def abs(x: int) -> int {
 def abs(x: inf) -> inf {
     if x < 0 { return -x; }
     return x;
+}
+
+# 空の配列の min / max（min_by / max_by・内包表記の min / max を含む）の
+# 実行時エラー。他の実行時エラーと同じく、stderr に出して終了する
+def __empty_array_min() -> int {
+    eprint("エラー: 空の配列の min は取れません");
+    exit(1);
+    return 0;
+}
+
+def __empty_array_max() -> int {
+    eprint("エラー: 空の配列の max は取れません");
+    exit(1);
+    return 0;
 }
 
 # inf 型の値の文字列化。コンパイラが表示の変換地点

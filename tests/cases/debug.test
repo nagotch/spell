@@ -343,7 +343,7 @@ std/ds.sp: {prelude-line:^ *while true \{ p = self\._ps\[v\];$}行目
 def main() { a: [int] = []; print(a.max()); }
 --- flags --debug
 --- message
-std/core.sp: {prelude-line+3:# 最大の要素。}行目
+空の配列の max は取れません
 
 === b2-std-file-name
 # 標準ライブラリ内のエラー位置は prelude.sp でなく実体の std/*.sp を示す
@@ -360,4 +360,16 @@ def main() { d = DSU(1); print(d.find(-2)); }
 --- flags --debug
 --- message
 （std/ds.sp: 
+
+=== b3-empty-min-debug-location
+# debug モードでも空配列の min / max は位置つき（呼び出し元つき）で止まる
+--- runtime-error noeol
+def main() {
+    a: [int] = [];
+    print(a.min());
+}
+--- flags --debug
+--- message
+エラー: 空の配列の min は取れません（std/core.sp: 
+呼び出し元: main.sp: 3行目
 

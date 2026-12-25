@@ -721,13 +721,13 @@ false
 --- runtime-error noeol
 def main() { a: [int] = []; print([x x@a].min()); return 0; }
 --- message
-範囲外
+空の配列の min は取れません
 
 === s135-25
 --- runtime-error noeol
 def main() { a: [int] = []; print([x x@a].max()); return 0; }
 --- message
-範囲外
+空の配列の max は取れません
 
 === s135-26
 # 空の sum は 0（融合形・実体化形の両方）。キルスイッチで
