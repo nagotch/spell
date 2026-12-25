@@ -181,6 +181,13 @@ static bool has_self_binary_method(Class* klass, const char* name, int len) {
         if (pt && pt->kind == TY_CLASS && pt->klass == klass) {
             return true;
         }
+        // ジェネリックなクラスでは、型パラメータを埋めた実体と原型のどちらが
+        // 引数の型に現れても、自分自身の型として扱う
+        Class* origin = klass->origin ? klass->origin : klass;
+        if (pt && pt->kind == TY_CLASS && pt->klass
+                && (pt->klass->origin ? pt->klass->origin : pt->klass) == origin) {
+            return true;
+        }
     }
     return false;
 }

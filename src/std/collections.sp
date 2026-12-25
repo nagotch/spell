@@ -472,7 +472,7 @@ class OrderedSetIter<T> {
 
 # 順序付き集合（重複なし、昇順保持）。要素型には __lt__ と __eq__ が必要。
 # キャッシュ効率重視のソート済みブロック配列（B-Tree 相当の1段分割）。
-class OrderedSet<T> {
+value class OrderedSet<T> {
     private buckets: [[T]];
     private maxes: [T];
     private count: int;
@@ -702,10 +702,25 @@ class OrderedSet<T> {
     def __iter__(ro self) -> OrderedSetIter<T> {
         return OrderedSetIter(self.to_array());
     }
+
+    # 値クラスの自動生成はブロックの分け方まで比べてしまうため、内容（昇順の要素）で
+    # 比べる。ハッシュと文字列化も同じ内容から作る
+    def __eq__(ro self, ro o: OrderedSet<T>) -> bool {
+        return self.to_array() == o.to_array();
+    }
+
+    def __hash__(ro self) -> int {
+        return self.to_array().__hash__();
+    }
+
+    def __str__(ro self) -> str {
+        return self.to_array().__str__();
+    }
 }
 
 # 順序付きマップ（キー昇順保持、defaultdict 式）。キー型には __lt__ と __eq__ が必要。
-class OrderedMap<K, V> {
+#[lang("ordered_map")]
+value class OrderedMap<K, V> {
     private factory: fn() -> V;
     private kbuckets: [[K]];
     private vbuckets: [[V]];
@@ -816,7 +831,22 @@ class OrderedMap<K, V> {
         }
     }
 
-    def __getitem__(self, key: K) -> V {
+    # 読み取り。キーが無ければ既定値を返すだけで登録しない（Dict と同じ）。
+    # 書き込み先として使うときだけ __at__ が登録する
+    def __getitem__(ro self, key: K) -> V {
+        if self.count == 0 { return self.factory(); }
+        bi = self.__find_bucket(key);
+        if bi == self.kbuckets.len { return self.factory(); }
+        pos = self.__find_in_bucket(bi, key);
+        if pos < self.kbuckets[bi].len && self.kbuckets[bi][pos] == key {
+            return self.vbuckets[bi][pos];
+        }
+        return self.factory();
+    }
+
+    # 値が参照クラスのときの読み取り（型検査が d[k] をこちらにする）と __at__ の登録。
+    # キーが無ければ既定値を登録して、その値を返す
+    def __get_or_insert__(self, key: K) -> V {
         if self.count == 0 {
             v = self.factory();
             self.kbuckets.append([key]);
@@ -844,6 +874,25 @@ class OrderedMap<K, V> {
         v = self.factory();
         self.__insert_at(bi, pos, key, v);
         return v;
+    }
+
+    # 書き込み先として借りる。キーが無ければ既定値を登録する
+    def __at__(self, key: K) -> rw V {
+        self.__get_or_insert__(key);
+        bi = self.__find_bucket(key);
+        pos = self.__find_in_bucket(bi, key);
+        return self.vbuckets[bi][pos];
+    }
+
+    def get(ro self, key: K) -> Option<V> {
+        if self.count == 0 { return None; }
+        bi = self.__find_bucket(key);
+        if bi == self.kbuckets.len { return None; }
+        pos = self.__find_in_bucket(bi, key);
+        if pos < self.kbuckets[bi].len && self.kbuckets[bi][pos] == key {
+            return Some(self.vbuckets[bi][pos]);
+        }
+        return None;
     }
 
     def __setitem__(self, key: K, v: V) {
@@ -938,6 +987,25 @@ class OrderedMap<K, V> {
 
     def __iter__(ro self) -> OrderedSetIter<K> {
         return OrderedSetIter(self.keys());
+    }
+
+    # 値クラスの自動生成はブロックの分け方まで比べてしまうため、内容（キーと値）で
+    # 比べる。既定値ファクトリは比べない
+    def __eq__(ro self, ro o: OrderedMap<K, V>) -> bool {
+        if self.count != o.count { return false; }
+        ks = self.keys();
+        if !(ks == o.keys()) { return false; }
+        for k in ks {
+            if !(self[k] == o[k]) { return false; }
+        }
+        return true;
+    }
+
+    def __hash__(ro self) -> int {
+        ks = self.keys();
+        h = ks.__hash__();
+        for k in ks { h = h *% 1000000007 +% self[k].__hash__(); }
+        return h;
     }
 }
 

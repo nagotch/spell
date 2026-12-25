@@ -8459,6 +8459,12 @@ static bool is_dict_class(Class* klass) {
     return class_has_lang(klass, "dict");
 }
 
+// prelude の OrderedMap かどうか。読み取り d[k] がキーを登録しない点は Dict と同じで、
+// 値が参照クラスのときだけ、読んだ実体が書き換えられ得るため登録して返す
+static bool is_ordered_map_class(Class* klass) {
+    return class_has_lang(klass, "ordered_map");
+}
+
 // 型検査用の一時スロット（tc_temp_slot）の読み書きノードを作る。
 //記録型も合わせて入れておく（append の要素型確定
 // などが local_types を引くため。apply_borrow_arg と同じ作法）
@@ -10269,10 +10275,13 @@ static Type* check_index(Node* node) {
             if (proj) {
                 return proj;
             }
+        } else if (is_ordered_map_class(class_of(lt)) && strcmp(dict_get_name(lt), "__getitem__")) {
+            reject_unmarked_write(current_fn, node->left_child, node);
         }
         Type* margs[1] = { it };
         bool merr = false;
-        const char* get_name = is_dict_class(class_of(lt)) ? dict_get_name(lt) : "__getitem__";
+        const char* get_name = is_dict_class(class_of(lt)) || is_ordered_map_class(class_of(lt))
+            ? dict_get_name(lt) : "__getitem__";
         int get_len = (int)strlen(get_name);
         Function* method = resolve_method_soft(node, class_of(lt), (char*)get_name, get_len, margs, 1, &merr);
         if (merr) {
