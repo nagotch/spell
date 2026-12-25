@@ -1164,6 +1164,19 @@ def main():
 --- out
 true false false
 
+=== b5-generic-value-class-eq-other-instantiation
+--- run
+value class Box<T>:
+    v: T
+    def __eq__(ro self, ro o: Box<int>) -> bool:
+        return true
+
+def main():
+    a = Box<str>("a")
+    print(a == Box<str>("a"), a == Box<str>("b"))
+--- out
+true false
+
 === b6-modint-arbitrary-prime
 # ModInt<M> は任意の素数の法で使える（mint99 / mint17 はその別名）
 --- run

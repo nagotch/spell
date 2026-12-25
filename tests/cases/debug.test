@@ -382,6 +382,6 @@ def main() {
 }
 --- flags --debug
 --- message
-エラー: 空の配列の pop はできません（std/core.sp: 
+エラー: 空の配列の pop はできません（std/core.sp:
 呼び出し元: main.sp: 3行目
 

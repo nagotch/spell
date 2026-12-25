@@ -2249,7 +2249,7 @@ def main() {
 }
 --- flags --debug
 --- message
-エラー: Range.step の幅は正の整数でなければなりません（std/core.sp: 
+エラー: Range.step の幅は正の整数でなければなりません（std/core.sp:
 呼び出し元: main.sp: 3行目
 
 === b7-range-step-const-error
