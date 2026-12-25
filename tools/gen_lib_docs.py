@@ -354,7 +354,7 @@ def render_index():
     parts.append('<h2>個別ページのないもの</h2>')
     parts.append('<p><code>__println</code> / <code>__eprintln</code>（<code>print</code> / '
                  '<code>eprint</code> の実体）、<code>__count_range</code>（<code>@n</code> の実体）、'
-                 '<code>__dict_is_prime</code> / <code>__dict_next_cap</code>（<code>Dict</code> の内部用）は、'
+                 '<code>__dict_next_cap</code>（<code>Dict</code> の内部用）は、'
                  '利用側から直接使うものではないため個別ページはありません。'
                  '一覧は<a href="../reference.html#s16">リファレンス §16</a>にあります。</p>')
     parts.append('</main>')

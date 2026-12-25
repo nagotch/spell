@@ -2,12 +2,127 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OrderedMap&lt;K, V&gt; — spell ライブラリ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../style.css">
 <script defer src="../search.js"></script>
 </head>
 <body>
 <div class="wrap">
+
+<header class="mast">
+  <a class="brand" href="../index.html">spell<span class="dot">.</span></a>
+  <nav>
+    <a href="../index.html">概要</a>
+    <a href="../guide.html">言語ツアー</a>
+    <a href="../reference.html">リファレンス</a>
+    <a href="index.html" class="here">ライブラリ</a>
+    <a href="../sugar.html">糖衣集</a>
+    <a href="../editor.html">エディタ連携</a>
+    <a href="https://github.com/nagotch/spell">GitHub</a>
+  </nav>
+</header>
+<div class="layout">
+<aside class="side">
+  <p class="side-h">基本の型</p>
+  <ul class="side-list">
+    <li><a href="str.html">str</a></li>
+    <li><a href="int.html">int</a></li>
+    <li><a href="bool.html">bool</a></li>
+    <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="mint99.html">mint99</a></li>
+    <li><a href="mint17.html">mint17</a></li>
+    <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
+  </ul>
+  <p class="side-h">コレクション</p>
+  <ul class="side-list">
+    <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
+    <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html" class="here">OrderedMap&lt;K, V&gt;</a></li>
+    <li><a href="deque.html">Deque&lt;T&gt;</a></li>
+    <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
+    <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
+    <li><a href="dsu.html">DSU</a></li>
+    <li><a href="heap.html">Heap&lt;T&gt;</a></li>
+  </ul>
+  <p class="side-h">座標と範囲</p>
+  <ul class="side-list">
+    <li><a href="pos2.html">Pos2</a></li>
+    <li><a href="pos3.html">Pos3</a></li>
+    <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
+  </ul>
+  <p class="side-h">組み込み</p>
+  <ul class="side-list">
+    <li><a href="print.html">print</a></li>
+    <li><a href="eprint.html">eprint</a></li>
+    <li><a href="exit.html">exit</a></li>
+    <li><a href="min.html">min</a></li>
+    <li><a href="max.html">max</a></li>
+    <li><a href="abs.html">abs</a></li>
+  </ul>
+  <p class="side-h">入力</p>
+  <ul class="side-list">
+    <li><a href="read_int.html">read_int</a></li>
+    <li><a href="read_ints.html">read_ints</a></li>
+    <li><a href="read_ints2.html">read_ints2</a></li>
+    <li><a href="read_ints_dec.html">read_ints_dec</a></li>
+    <li><a href="read_token.html">read_token</a></li>
+    <li><a href="read_tokens.html">read_tokens</a></li>
+    <li><a href="read_line.html">read_line</a></li>
+    <li><a href="read_str.html">read_str</a></li>
+  </ul>
+  <p class="side-h">出力</p>
+  <ul class="side-list">
+    <li><a href="print_int.html">print_int</a></li>
+    <li><a href="print_str.html">print_str</a></li>
+    <li><a href="print_yn.html">print_yn</a></li>
+  </ul>
+  <p class="side-h">引数とファイル</p>
+  <ul class="side-list">
+    <li><a href="filedata.html">FileData</a></li>
+    <li><a href="args.html">args</a></li>
+    <li><a href="read_file.html">read_file</a></li>
+    <li><a href="write_file.html">write_file</a></li>
+  </ul>
+  <p class="side-h">文字</p>
+  <ul class="side-list">
+    <li><a href="chr.html">chr</a></li>
+  </ul>
+  <p class="side-h">初期値ファクトリ</p>
+  <ul class="side-list">
+    <li><a href="zero_mint99.html">zero_mint99</a></li>
+    <li><a href="zero_mint17.html">zero_mint17</a></li>
+    <li><a href="zero_frac.html">zero_frac</a></li>
+    <li><a href="zero_int.html">zero_int</a></li>
+    <li><a href="zero_bool.html">zero_bool</a></li>
+    <li><a href="zero_str.html">zero_str</a></li>
+    <li><a href="zero_pos2.html">zero_pos2</a></li>
+    <li><a href="zero_pos3.html">zero_pos3</a></li>
+    <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
+  </ul>
+  <p class="side-h">ドキュメント</p>
+  <ul class="side-list">
+    <li><a href="../index.html">概要</a></li>
+    <li><a href="../guide.html">言語ツアー</a></li>
+    <li><a href="../reference.html">リファレンス</a></li>
+    <li><a href="../sugar.html">糖衣集</a></li>
+    <li><a href="../editor.html">エディタ連携</a></li>
+  </ul>
+</aside>
 <main class="main">
 <p class="eyebrow">ライブラリ — クラス</p>
 <h1 class="page" id="search-orderedmap-k-v">OrderedMap&lt;K, V&gt;</h1>
@@ -16,19 +131,64 @@
   <figcaption>シグネチャ</figcaption>
 <pre>class OrderedMap&lt;K, V&gt;</pre>
 </figure>
-<p>キー型には <code>__lt__</code> と <code>__eq__</code> が必要です。構築には既定値ファクトリを渡します。</p>
+<p>キーを昇順に保つ辞書です。キー型には <code>__lt__</code> と <code>__eq__</code> が必要で、構築には既定値ファクトリ（<code>fn() -&gt; V</code>）を渡します（<code>OrderedMap&lt;str, int&gt;(() =&gt; 0)</code> など）。内部は <a href="orderedset.html">OrderedSet</a> と同じソート済みブロック配列です。</p>
+<p><strong>参照クラス</strong>（<code>value class</code> ではない通常の <code>class</code>）で、代入しても実体を共有します。<a href="dict.html">Dict</a> と違って、読み取り <code>m[k]</code> でも<strong>キーが無ければファクトリで生成して登録します</strong>。そのため無印引数（読み取り専用）の <code>OrderedMap</code> には <code>m[k]</code> が使えません（コンパイルエラー）。登録せずに調べるには <code>has</code> を使ってください（<code>get</code> はありません）。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
-  <tr><td><code>m[k]</code></td><td>読み取り。無ければファクトリで生成して登録するため、無印引数には使えない</td></tr>
-  <tr><td><code>m[k] = v</code></td><td>書き込み</td></tr>
-  <tr><td><code>remove(key: K) -&gt; bool / erase(key: K) -&gt; bool</code></td><td>キーを削除。削除できたら <code>true</code></td></tr>
-  <tr><td><code>has(key: K) -&gt; bool / key in m</code></td><td>キーの有無</td></tr>
-  <tr><td><code>keys() -&gt; [K]</code></td><td>昇順キー配列のコピー</td></tr>
-  <tr><td><code>min_key() -&gt; K / max_key() -&gt; K</code></td><td>最小・最大のキー</td></tr>
-  <tr><td><code>len</code></td><td>エントリ数</td></tr>
+  <tr id="m-init"><td><code>OrderedMap&lt;K, V&gt;(factory: fn() -&gt; V)</code></td><td>既定値ファクトリを渡して空の辞書を作る</td></tr>
+  <tr id="m-getitem"><td><code>m[k]</code></td><td>読み取り。無ければファクトリで生成して登録する</td></tr>
+  <tr id="m-setitem"><td><code>m[k] = v</code></td><td>書き込み（<code>__setitem__</code>）</td></tr>
+  <tr id="m-remove"><td><code>remove(key: K) -&gt; bool</code></td><td>キーを削除する。削除できたら <code>true</code></td></tr>
+  <tr id="m-erase"><td><code>erase(key: K) -&gt; bool</code></td><td><code>remove</code> の別名</td></tr>
+  <tr id="m-has"><td><code>has(key: K) -&gt; bool</code></td><td>キーの有無（登録しない）</td></tr>
+  <tr id="m-in"><td><code>key in m</code></td><td>キーの有無（<code>__contains__</code>。<code>has</code> と同じ）</td></tr>
+  <tr id="m-keys"><td><code>keys() -&gt; [K]</code></td><td>昇順のキー配列のコピー</td></tr>
+  <tr id="m-min_key"><td><code>min_key() -&gt; K / max_key() -&gt; K</code></td><td>最小・最大のキー。空の辞書では添え字範囲外の実行時エラー</td></tr>
+  <tr id="m-len"><td><code>len</code></td><td>エントリ数（プロパティとして <code>m.len</code> と書く）</td></tr>
 </table>
+<h2 id="search-注意">注意</h2>
+<ul>
+  <li><code>for k in m</code> はキーを昇順に回り、反復は開始時点のスナップショットです</li>
+  <li>内部用のメソッド（<code>find_bucket</code> / <code>find_in_bucket</code> / <code>insert_at</code> / <code>split_bucket</code>）も公開されていますが、利用側から呼ぶものではありません</li>
+</ul>
+<figure class="code">
+  <figcaption>例 — 昇順のキーと読み取りでの登録</figcaption>
+<pre>m = OrderedMap&lt;str, int&gt;(() =&gt; 0)
+m["b"] += 2
+m["a"] += 1
+&lt;&lt; m.len
+&lt;&lt; m.keys()
+&lt;&lt; m.min_key()
+&lt;&lt; m.max_key()
+&lt;&lt; m.has("c")
+&lt;&lt; m["c"]
+&lt;&lt; m.has("c")
+&lt;&lt; m.remove("c")</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>2
+a b
+a
+b
+false
+0
+true
+true</pre>
+</figure>
+<h2 id="search-関連項目">関連項目</h2>
+<ul>
+  <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a> — 重複しない要素を昇順に保持する集合。順位の問い合わせができる</li>
+  <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
+  <li><a href="set.html">Set&lt;T&gt;</a> — 重複しない要素の集合</li>
+</ul>
 </main>
+</div>
+<footer>
+  <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
+  <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
+</footer>
 </div>
 </body>
 </html>

@@ -36,11 +36,14 @@
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -52,6 +55,13 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
   </ul>
   <p class="side-h">組み込み</p>
   <ul class="side-list">
@@ -101,6 +111,8 @@
     <li><a href="zero_pos2.html">zero_pos2</a></li>
     <li><a href="zero_pos3.html">zero_pos3</a></li>
     <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -145,6 +157,10 @@
     <span class="tt">frac</span>
     <span class="td">有理数（分数）。常に既約に正規化。`//` 演算子で作れる。int との混合演算は両方向とも可</span>
   </a>
+  <a href="option.html">
+    <span class="tt">Option&lt;T&gt;</span>
+    <span class="td">値があるかないかを表す列挙型。Some(値) と None</span>
+  </a>
 </div>
 <h2 id="search-コレクション">コレクション</h2>
 <div class="toc">
@@ -155,6 +171,14 @@
   <a href="set.html">
     <span class="tt">Set&lt;T&gt;</span>
     <span class="td">重複しない要素の集合</span>
+  </a>
+  <a href="orderedset.html">
+    <span class="tt">OrderedSet&lt;T&gt;</span>
+    <span class="td">重複しない要素を昇順に保持する集合。順位の問い合わせができる</span>
+  </a>
+  <a href="orderedmap.html">
+    <span class="tt">OrderedMap&lt;K, V&gt;</span>
+    <span class="td">キーを昇順に保持する辞書（defaultdict 式）</span>
   </a>
   <a href="deque.html">
     <span class="tt">Deque&lt;T&gt;</span>
@@ -191,6 +215,25 @@
     <span class="tt">Range</span>
     <span class="td">範囲。a..b / a..=b が作る</span>
   </a>
+  <a href="dir4.html">
+    <span class="tt">DIR4 / DIR8</span>
+    <span class="td">グリッド移動の方向定数。上下左右の4方向と、斜めを含む8方向</span>
+  </a>
+</div>
+<h2 id="search-数学と探索">数学と探索</h2>
+<div class="toc">
+  <a href="gcd.html">
+    <span class="tt">gcd / lcm</span>
+    <span class="td">最大公約数と最小公倍数</span>
+  </a>
+  <a href="ceil_div.html">
+    <span class="tt">ceil_div</span>
+    <span class="td">切り上げ除算。商を正の無限大方向に丸める</span>
+  </a>
+  <a href="first_true.html">
+    <span class="tt">first_true / last_true</span>
+    <span class="td">整数の範囲上の二分探索。述語が真になる最小・最大の整数を返す</span>
+  </a>
 </div>
 <h2 id="search-組み込み">組み込み</h2>
 <div class="toc">
@@ -216,7 +259,7 @@
   </a>
   <a href="abs.html">
     <span class="tt">abs</span>
-    <span class="td">int の絶対値を返す</span>
+    <span class="td">int・inf の絶対値を返す</span>
   </a>
 </div>
 <h2 id="search-入力">入力</h2>
@@ -333,9 +376,17 @@
     <span class="tt">zero_array</span>
     <span class="td">空配列を返す補助関数</span>
   </a>
+  <a href="zero_inf.html">
+    <span class="tt">zero_inf</span>
+    <span class="td">inf 型の 0 を返す初期値ファクトリ</span>
+  </a>
+  <a href="zero_float.html">
+    <span class="tt">zero_float</span>
+    <span class="td">float 型の 0.0 を返す初期値ファクトリ</span>
+  </a>
 </div>
 <h2 id="search-個別ページのないもの">個別ページのないもの</h2>
-<p><code>__println</code> / <code>__eprintln</code>（<code>print</code> / <code>eprint</code> の実体）、<code>__count_range</code>（<code>@n</code> の実体）、<code>__dict_is_prime</code> / <code>__dict_next_cap</code>（<code>Dict</code> の内部用）は、利用側から直接使うものではないため個別ページはありません。一覧は<a href="../reference.html#s16">リファレンス §16</a>にあります。</p>
+<p><code>__println</code> / <code>__eprintln</code>（<code>print</code> / <code>eprint</code> の実体）、<code>__count_range</code>（<code>@n</code> の実体）、<code>__dict_next_cap</code>（<code>Dict</code> の内部用）は、利用側から直接使うものではないため個別ページはありません。一覧は<a href="../reference.html#s16">リファレンス §16</a>にあります。</p>
 </main>
 </div>
 <footer>

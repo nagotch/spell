@@ -36,11 +36,14 @@
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html" class="here">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -52,6 +55,13 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
   </ul>
   <p class="side-h">組み込み</p>
   <ul class="side-list">
@@ -101,6 +111,8 @@
     <li><a href="zero_pos2.html">zero_pos2</a></li>
     <li><a href="zero_pos3.html">zero_pos3</a></li>
     <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -117,7 +129,8 @@
 <p class="lede">有理数（分数）。常に既約に正規化。`//` 演算子で作れる。int との混合演算は両方向とも可</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class frac（コンストラクタ frac(n: int) / frac(n: int, d: int)）</pre>
+<pre>value class frac
+コンストラクタ frac(n: int) / frac(n: int, d: int) / frac(f: frac)</pre>
 </figure>
 <p>分子と分母（どちらも <code>int</code>）で有理数を表す値です。常に既約に約分し、分母は正、0 は <code>0/1</code> に正規化して保持します。四則演算・比較・累乗 <code>**</code> が使え、<code>int</code> との混合演算は <code>f + 1</code> でも <code>1 + f</code> でも書けます。</p>
 <p>分数を作る演算子 <code>//</code> もあります。<code>x // y</code> は <code>frac(x) / frac(y)</code> と等価で、優先順位は <code>*</code> や <code>/</code> と同じ（左結合）です。<code>int / int</code> は従来どおり整数除算のままです。</p>
@@ -126,13 +139,15 @@
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init1"><td><code>frac(n: int)</code></td><td>コンストラクタ。n / 1（整数）として保持します</td></tr>
   <tr id="m-init2"><td><code>frac(n: int, d: int)</code></td><td>コンストラクタ。n / d を約分し、符号を分子側に寄せて保持します。d が 0 のときは実行時エラー</td></tr>
-  <tr id="m-num"><td><code>num() -&gt; int</code></td><td>正規化済みの分子を返します</td></tr>
-  <tr id="m-den"><td><code>den() -&gt; int</code></td><td>正規化済みの分母（常に正）を返します</td></tr>
-  <tr id="m-inv"><td><code>inv() -&gt; frac</code></td><td>逆数を返します。値が 0 のときは実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）</td></tr>
-  <tr id="m-decimal"><td><code>decimal(k: int) -&gt; str</code></td><td>小数表記を文字列で返します。小数第 k 位までを四捨五入します（k は 0 以上）</td></tr>
+  <tr id="m-init_copy"><td><code>frac(f: frac)</code></td><td>コンストラクタ。<code>f</code> と同じ値のコピー</td></tr>
+  <tr id="m-num"><td><code>num() -&gt; int</code></td><td>正規化済みの分子を返します。プロパティ（<code>f.num</code> とも書ける）</td></tr>
+  <tr id="m-den"><td><code>den() -&gt; int</code></td><td>正規化済みの分母（常に正）を返します。プロパティ（<code>f.den</code> とも書ける）</td></tr>
+  <tr id="m-inv"><td><code>inv() -&gt; frac</code></td><td>逆数を返します。値が 0 のときは実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）。プロパティ（<code>f.inv</code> とも書ける）</td></tr>
+  <tr id="m-decimal"><td><code>decimal(k: int) -&gt; str</code></td><td>小数表記を文字列で返します。小数第 k 位までを四捨五入します。k が負なら実行時エラー（<code>エラー: decimal の桁数は0以上でなければなりません</code>）</td></tr>
   <tr id="m-ops"><td><code>__add__ / __sub__ / __mul__ / __div__</code></td><td>四則演算。相手は <code>frac</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆数との積で、0 で割ると実行時エラー。桁あふれも実行時エラー</td></tr>
   <tr id="m-pow"><td><code>__pow__(n: int)</code></td><td>累乗（二分累乗）。負の指数は逆数の累乗になります</td></tr>
   <tr id="m-cmp"><td><code>__eq__ / __ne__ / __lt__ / __le__</code></td><td>比較。相手は <code>frac</code> と <code>int</code> の両方。順序比較は通分して分子だけを比べます</td></tr>
+  <tr id="m-str"><td><code>__str__() / __hash__() / __bool__()</code></td><td><code>__str__</code> は <code>3/4</code> 形式（分母が 1 なら分子だけ）。<code>__hash__</code> があるので <code>Dict</code> のキーにできる。<code>__bool__</code> は 0 以外なら真</td></tr>
 </table>
 <figure class="code">
   <figcaption>例 — 四則と累乗</figcaption>
