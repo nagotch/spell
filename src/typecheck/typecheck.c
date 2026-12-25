@@ -138,7 +138,9 @@ static BuiltinInfo* find_builtin(char* name, int len) {
 // 通す。codegen はこれらの名前を外部シンボルとしてそのまま出す。
 // 載せた根拠（prelude・suite・ドキュメントの例を全数調査した結果、
 // 定義なしで呼ばれている名前はこの8件だけだった）:
-//   getchar / putchar … prelude が使う libc 関数
+//   getchar / putchar … prelude が使う libc 関数。利用者向けの API ではない
+//     （出力は print、入力は in を使う。getchar を直接呼ぶと、in の一括読みの
+//     読み位置とずれる）。tests/suites が putchar を使っているため、名前としては通す
 //   fflush … テスト群（tests/suites/*.sp）が使う libc 関数（fflush(0) の形）
 //   ret3 / add / sub / add6 / sub6 … tests/funcs.c が提供する C 側の
 //     テストヘルパ。test_func.sp の C ABI 連携テスト（t001〜t009）が
@@ -4595,6 +4597,22 @@ static Class* constructed_class(Node* node) {
     return type->klass;
 }
 
+// __init__ の無いクラスの構築では、フィールドが 0（全ビット 0）のまま残る。
+// 値型（数値・bool・str・Dict などの値クラス）と enum は 0 のままでも構築が通るが、
+// 値型でない参照クラスのフィールドは 0 が null 相当になり、辿ると異常終了する。
+// null は採用していないので、そのようなフィールドを持つクラスの構築を拒否する
+static Field* class_null_ref_field(Class* klass) {
+    Field* bad = NULL;
+    for (Field* f = klass->fields; f; f = f->next) {
+        Type* t = f->type;
+        if (t && t->kind == TY_CLASS && !type_is_value_class(t) && !type_is_enum_class(t)
+                && !is_bool_type(t) && !is_str_type(t)) {
+            bad = f;  // klass->fields は宣言と逆順なので、最後に見つかったものが最初の宣言
+        }
+    }
+    return bad;
+}
+
 static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAMS], int nargs, Type* expected_ty) {
     if (klass->type->kind != TY_CLASS) {
         error_node(node, "`%.*s`はクラスではありません", klass->len, klass->name);
@@ -4691,6 +4709,13 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
     node->klass = klass;
     Function* init = find_callable(klass, "__init__", 8);
     node->func = init;
+    if (!init) {
+        Field* bad = class_null_ref_field(klass);
+        if (bad) {
+            error_node(node, "クラス`%.*s`は`__init__`が無いため、参照クラス型のフィールド`%.*s`（`%s`型）を初期化できません。`__init__` で代入してください（null は使えません）", klass->len, klass->name, bad->len, bad->name, type_text(bad->type));
+            return &ty_unknown;
+        }
+    }
     // 引数なしの Deque と型渡しの Deque(T) は、要素型のゼロ値で
     // ファクトリを補う。合成した引数も通常の引数照合にかける
     bool zero_dict = klass->targ_count == 2 && is_dict_class(klass);
@@ -8436,6 +8461,12 @@ static bool is_dict_class(Class* klass) {
     return class_has_lang(klass, "dict");
 }
 
+// prelude の OrderedMap かどうか。読み取り d[k] がキーを登録しない点は Dict と同じで、
+// 値が参照クラスのときだけ、読んだ実体が書き換えられ得るため登録して返す
+static bool is_ordered_map_class(Class* klass) {
+    return class_has_lang(klass, "ordered_map");
+}
+
 // 型検査用の一時スロット（tc_temp_slot）の読み書きノードを作る。
 //記録型も合わせて入れておく（append の要素型確定
 // などが local_types を引くため。apply_borrow_arg と同じ作法）
@@ -8941,6 +8972,16 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     if (!klass) {
         error_node(node, "`%s`型の値にメソッドは使えません", type_text(obj));
         return &ty_unknown;
+    }
+    // Range.step の幅が定数で 0 以下なら、実行時を待たずコンパイルエラーにする
+    // （実行時に決まる幅は、__range_step_error が実行時エラーで止める）
+    if (class_has_lang(klass, "range") && node->len == 4 && !memcmp(node->name, "step", 4)
+            && node->args && !node->args->next) {
+        long step_v;
+        if (const_int_value(node->args, &step_v) && step_v <= 0) {
+            error_node(node, "`Range.step`の幅は正の整数でなければなりません（定数 %ld は使えません）", step_v);
+            return &ty_unknown;
+        }
     }
     // 同名のメソッドが複数ある場合はオーバーロード解決へ
     if (count_callables(klass, node->name, node->len) >= 2) {
@@ -10246,10 +10287,13 @@ static Type* check_index(Node* node) {
             if (proj) {
                 return proj;
             }
+        } else if (is_ordered_map_class(class_of(lt)) && strcmp(dict_get_name(lt), "__getitem__")) {
+            reject_unmarked_write(current_fn, node->left_child, node);
         }
         Type* margs[1] = { it };
         bool merr = false;
-        const char* get_name = is_dict_class(class_of(lt)) ? dict_get_name(lt) : "__getitem__";
+        const char* get_name = is_dict_class(class_of(lt)) || is_ordered_map_class(class_of(lt))
+            ? dict_get_name(lt) : "__getitem__";
         int get_len = (int)strlen(get_name);
         Function* method = resolve_method_soft(node, class_of(lt), (char*)get_name, get_len, margs, 1, &merr);
         if (merr) {
@@ -12161,6 +12205,7 @@ Type* check_node(Node* node) {
             result = check_exchange(node);
             break;
         case ND_EXCHANGE_SLOTS:
+        case ND_CASE_RESET:
             result = &ty_void;
             break;
         case ND_ASSIGN:

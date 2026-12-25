@@ -72,9 +72,11 @@ def main():
             assert res.stderr.count("エラー:") == 1, (tag, res.stderr)
 
         # Terminal color detection: red ANSI when stderr is a tty, plain otherwise
+        tty_env = dict(os.environ, TERM="xterm-256color")
+        tty_env.pop("NO_COLOR", None)
         rc, pty_out = compile_pty_stderr(
             work, "repro_pty.sp", repro, ["-S"],
-            dict(os.environ, TERM="xterm-256color"),
+            tty_env,
         )
         assert rc == 1, (rc, pty_out)
         assert "\x1b[1;31mエラー:\x1b[0m 添え字10は長さ10の範囲外です" in pty_out, pty_out
@@ -82,7 +84,7 @@ def main():
 
         rc, pty_nocolor = compile_pty_stderr(
             work, "repro_nocolor.sp", repro, ["-S"],
-            dict(os.environ, TERM="xterm-256color", NO_COLOR="1"),
+            dict(tty_env, NO_COLOR="1"),
         )
         assert rc == 1, (rc, pty_nocolor)
         assert "\x1b[" not in pty_nocolor, pty_nocolor

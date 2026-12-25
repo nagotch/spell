@@ -64,16 +64,7 @@ DEPRECATED = [
 ]
 
 # 実装側にあるが、ドキュメントに行を置かない内部用の公開メソッド。
-# 利用側から呼ぶものではない（lib の Dict ページなどに注記がある）。
-# 改名して private にできれば、ここから消せる。
-INTERNAL_METHODS = {
-    "Dict": {"mixed_hash", "find_slot", "insert_entry", "grow_table"},
-    "OrderedSet": {"find_bucket", "find_in_bucket", "split_bucket"},
-    "OrderedMap": {"find_bucket", "find_in_bucket", "split_bucket", "insert_at"},
-    "Deque": {"grow"},
-    "array": {"sort_range", "sort_intro", "sort_heap", "sort_sift"},
-    "LazySegTree": {"push", "apply_node", "set_rec", "get_rec", "prod_rec", "apply_rec"},
-}
+INTERNAL_METHODS = {}
 
 # lib のページと std のクラスの対応（名前から決まらないもの）。
 PAGE_CLASSES = {
@@ -93,8 +84,8 @@ BUILTIN_NAMES = {"print", "eprint", "exit", "min", "max", "debug", "append", "le
 # value class が自動生成するダンダー（std のソースには書かれない）。
 AUTO_DUNDERS = {"__init__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__hash__", "__str__", "__read__"}
 
-# 「エラー: 」の接頭辞が付かない実行時エラー（B-07 の判断待ちで、現状のまま）。
-NO_PREFIX_ERRORS = {"Range.step の幅は正の整数でなければなりません"}
+# 「エラー: 」の接頭辞が付かない実行時エラー。
+NO_PREFIX_ERRORS = set()
 
 
 def read(path):
@@ -303,8 +294,6 @@ def check_api_coverage(errors, sources, classes, top):
     section_text = html.unescape(section)
     for name in sorted(set(classes) | top["def"] | top["const"] | top["enum"] | top["type"]):
         if name.startswith("_") or name.endswith("Iter"):
-            continue
-        if name in ("ModInt",):
             continue
         if not re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", section_text):
             errors.append(f"reference §16 に {name} がありません")

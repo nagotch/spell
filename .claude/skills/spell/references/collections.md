@@ -1,6 +1,6 @@
 # 文字列・コレクション・数値型
 
-正本は `src/std/*.sp` と `docs/lib/<名前>.html`。`Dict` `Set` `Deque` `Heap` は値（代入でディープコピー）。
+正本は `src/std/*.sp` と `docs/lib/<名前>.html`。`Dict` `Set` `OrderedSet` `OrderedMap` `Deque` `Heap` は値（代入でディープコピー）。
 関数に書き換えさせるには `rw`、読むだけなら `ro` を付ける。
 
 ## 文字列
@@ -131,7 +131,7 @@ print(m.keys(), m.min_key(), m.max_key(), 3 in m)
 ```
 
 - `lower_bound` / `upper_bound` は**順位**（0 始まり）を返す
-- `OrderedSet` / `OrderedMap` は `class`（参照）。`OrderedMap` は既定値ファクトリが必須で、読み取りでもキーを登録する
+- `OrderedSet` / `OrderedMap` は `value class`（値。代入でディープコピー、関数内で書き換えるには `rw`）。`OrderedMap` は既定値ファクトリが必要で、`Dict` と同じく通常は読み取り `m[k]` でキーを登録しない（書き込み時に登録。値が参照クラスなら読み取りでも登録）。`get(k)` で `Option<V>` が取れる
 
 ## Deque・Heap
 

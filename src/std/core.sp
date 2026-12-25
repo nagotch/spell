@@ -656,8 +656,9 @@ class array<T> {
         return !(self < o);
     }
 
-    #[doc("末尾の要素を取り除いて返す。空の配列では添え字範囲外の実行時エラー。")]
+    #[doc("末尾の要素を取り除いて返す。空の配列では実行時エラー。")]
     def pop(self) -> T {
+        if self.len == 0 { __empty_array_pop(); }
         v = self[self.len - 1];
         __spell_array_shrink(self);
         return v;
@@ -708,21 +709,21 @@ class array<T> {
     # 安定ソートではない（等しい要素の前後関係は保たれない）
     #[doc("配列を昇順に並べ替える。要素は比較できる必要がある。")]
     def sort(self) {
-        self.sort_range(0, self.len);
+        self.__sort_range(0, self.len);
     }
 
     # 分割深さを制限し、超えた区間はヒープソートに切り替える。
-    def sort_range(self, lo: int, hi: int) {
+    def __sort_range(self, lo: int, hi: int) {
         depth = 0;
         n = hi - lo;
         while n > 1 { n /= 2; depth += 2; }
-        self.sort_intro(lo, hi, depth);
+        self.__sort_intro(lo, hi, depth);
     }
 
-    def sort_intro(self, lo: int, hi: int, depth: int) {
+    def __sort_intro(self, lo: int, hi: int, depth: int) {
         depth := depth;
         while hi - lo > 12 {
-            if depth == 0 { self.sort_heap(lo, hi); return; }
+            if depth == 0 { self.__sort_heap(lo, hi); return; }
             depth -= 1;
             mid = (lo + hi) / 2;
             # lo, mid, hi - 1 の中央値が self[mid] に来るよう並べ替える
@@ -744,10 +745,10 @@ class array<T> {
             }
             # 分割点は j。[lo, j + 1) の各要素は [j + 1, hi) の各要素以下
             if j + 1 - lo < hi - j - 1 {
-                self.sort_intro(lo, j + 1, depth);
+                self.__sort_intro(lo, j + 1, depth);
                 lo = j + 1;
             } else {
-                self.sort_intro(j + 1, hi, depth);
+                self.__sort_intro(j + 1, hi, depth);
                 hi = j + 1;
             }
         }
@@ -766,21 +767,21 @@ class array<T> {
     }
 
     # [lo, hi) を最大ヒープにして末尾から取り出す。
-    def sort_heap(self, lo: int, hi: int) {
+    def __sort_heap(self, lo: int, hi: int) {
         n = hi - lo;
         start = n / 2;
         while start > 0 {
             start -= 1;
-            self.sort_sift(lo, start, n);
+            self.__sort_sift(lo, start, n);
         }
         while n > 1 {
             n -= 1;
             self[lo]<->self[lo + n];
-            self.sort_sift(lo, 0, n);
+            self.__sort_sift(lo, 0, n);
         }
     }
 
-    def sort_sift(self, lo: int, root: int, n: int) {
+    def __sort_sift(self, lo: int, root: int, n: int) {
         while root < n / 2 {
             child = root * 2 + 1;
             if child + 1 < n && self[lo + child] < self[lo + child + 1] {
@@ -1385,12 +1386,9 @@ class Range {
         return Range(self.lo, self.hi, self.incl, -self._step);
     }
 
-    #[doc("正の整数 k おきにたどる範囲を返す。k が 0 以下なら実行時エラー。")]
+    #[doc("正の整数 k おきにたどる範囲を返す。k が 0 以下ならエラー（定数はコンパイル時、動的な値は実行時）。")]
     def step(ro self, k: int) -> Range {
-        if k <= 0 {
-            eprint("Range.step の幅は正の整数でなければなりません");
-            exit(1);
-        }
+        if k <= 0 { __range_step_error(); }
         s = k;
         if self._step < 0 { s = -k; }
         return Range(self.lo, self.hi, self.incl, s);
@@ -1458,7 +1456,7 @@ def abs(x: inf) -> inf {
     return x;
 }
 
-# 空の配列の min / max（min_by / max_by・内包表記の min / max を含む）の
+# 空の配列の min / max / pop（min_by / max_by・内包表記の min / max を含む）の
 # 実行時エラー。他の実行時エラーと同じく、stderr に出して終了する
 def __empty_array_min() -> int {
     eprint("エラー: 空の配列の min は取れません");
@@ -1468,6 +1466,22 @@ def __empty_array_min() -> int {
 
 def __empty_array_max() -> int {
     eprint("エラー: 空の配列の max は取れません");
+    exit(1);
+    return 0;
+}
+
+def __empty_array_pop() -> int {
+    # eprint を経由しない（pop を使うだけのプログラムに eprint 一式を
+    # 取り込まないため）。出力は eprint と同じく改行つき
+    __spell_stderr_chars("エラー: 空の配列の pop はできません\n"._chars);
+    exit(1);
+    return 0;
+}
+
+# Range.step の幅が 0 以下のときの実行時エラー。他の実行時エラーと同じく、
+# stderr に出して終了する（__empty_array_pop と同じく eprint を経由しない）
+def __range_step_error() -> int {
+    __spell_stderr_chars("エラー: Range.step の幅は正の整数でなければなりません\n"._chars);
     exit(1);
     return 0;
 }

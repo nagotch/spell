@@ -33,6 +33,7 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
@@ -139,7 +140,7 @@
   <tr id="m-hi"><td><code>hi</code></td><td>終端値（フィールド）</td></tr>
   <tr id="m-incl"><td><code>incl</code></td><td>終端を含むなら 1、含まないなら 0（フィールド）</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）</td></tr>
-  <tr id="m-step"><td><code>step(k)</code></td><td>正の整数 <code>k</code> おきにたどる範囲を返す。<code>k</code> が 0 以下なら実行時エラー（<code>Range.step の幅は正の整数でなければなりません</code>）</td></tr>
+  <tr id="m-step"><td><code>step(k)</code></td><td>正の整数 <code>k</code> おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー（<code>エラー: Range.step の幅は正の整数でなければなりません</code>。debug では標準ライブラリ内の位置と呼び出し元が付く）</td></tr>
 </table>
 <h2 id="search-注意">注意</h2>
 <ul>

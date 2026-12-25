@@ -557,7 +557,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"rev", ARRAY_RESULT}, {"cumsum", ARRAY_RESULT}, {"unique", UNIQUE},
         {"sum", LINEAR}, {"min", LINEAR}, {"max", LINEAR},
         {"count", LINEAR}, {"__contains__", LINEAR}, {"sort", SORT}, {"sorted", SORT_COPY},
-        {"sort_range", SORT}, {"sort_with", SORT_CALLBACK}, {"sorted_with", SORT_CALLBACK},
+        {"__sort_range", SORT}, {"sort_with", SORT_CALLBACK}, {"sorted_with", SORT_CALLBACK},
     };
     static const Rule heap[] = {
         {"__init__", EMPTY}, {"len", LENGTH}, {"__bool__", UNIT}, {"peek", UNIT},
@@ -1715,6 +1715,25 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
         case ND_INPUT_CONSTRAINT:
             apply_constraint(a, n);
             return (Estimate){&zero, {0}};
+        case ND_CASE_RESET: {
+            const Bound* cost = &zero;
+            for (const CaseResetVar* v = case_reset_vars; v; v = v->next) {
+                Node key = {.kind = ND_GVAR, .name = v->name, .len = v->len};
+                Type* type = find_global_type(&key);
+                store(a, &key, (Size){.kind = size_kind(type)});
+                cost = combine(a, SUM, cost, &one);
+                if (v->free_it && (type->kind == TY_TUPLE || vclass_has_dynamic_fields(type, 0)
+                        || (type->kind == TY_ARRAY && (copy_depth(type) > 0
+                            || type->elem->kind == TY_TUPLE || type_is_owned_class(type->elem))))) {
+                    // The caller has no size bound for the case's final value.
+                    // Releasing it does not contribute to cumulative allocation.
+                    a->unknowns++;
+                    note(a, n, format(a, "未推定: ケース終了時の変数 `%.*s` の解放量が不明",
+                                      v->len, v->name));
+                }
+            }
+            return (Estimate){cost, {0}};
+        }
         case ND_NUM: case ND_BOOL: case ND_INFLIT:
             return (Estimate){&operand, constant(a, n->val)};
         case ND_LVAR: case ND_GVAR:

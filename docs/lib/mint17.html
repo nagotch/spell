@@ -33,6 +33,7 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html" class="here">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
@@ -132,7 +133,7 @@
 <pre>value class（type mint17 = ModInt&lt;1000000007&gt;）
 コンストラクタ mint17(x: int)</pre>
 </figure>
-<p>法 1000000007（素数）で割った剰余を表す値です。使い方は <a href="mint99.html">mint99</a> と全く同じで、法だけが違います。コンストラクタは引数を 0 以上 法 未満に正規化し、四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code>（負の指数は逆元経由）が使えます。<code>int</code> との混合演算は両方向とも書けます。</p>
+<p>法 1000000007（素数）で割った剰余を表す値です（<a href="modint.html">ModInt&lt;M&gt;</a> の別名）。使い方は <a href="mint99.html">mint99</a> と全く同じで、法だけが違います。コンストラクタは引数を 0 以上 法 未満に正規化し、四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code>（負の指数は逆元経由）が使えます。<code>int</code> との混合演算は両方向とも書けます。</p>
 <p>割り算は逆元との積（フェルマーの小定理）で、0 の逆元と 0 での割り算は実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）になります。法の違う <code>mint99</code> の値との演算は型エラーになります。</p>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
@@ -164,6 +165,7 @@
 </figure>
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
+  <li><a href="modint.html">ModInt&lt;M&gt;</a> — 任意の定数法 M の剰余クラス（mint99 / mint17 の実体）</li>
   <li><a href="mint99.html">mint99</a> — 法 998244353 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</li>
   <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
   <li><a href="zero_mint17.html">zero_mint17</a> — mint17 の 0 を返す初期値ファクトリ</li>

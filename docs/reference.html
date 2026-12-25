@@ -372,7 +372,7 @@ true false</pre>
 <p>
   <code>a ** b</code> は冪乗です。右結合で、<code>*</code> より強く結びます。単項マイナスは冪乗全体に掛かるため
   <code>-2 ** 2</code> は <code>-(2 ** 2)</code> で -4 になります（指数側は <code>2 ** -1</code> のように単項マイナスを取れます）。
-  int 同士は繰り返し二乗法で計算されます。溢れは debug でも検査されず、2の補数で巻き戻ります（<code>+</code> / <code>-</code> / <code>*</code> のように位置つきで停止はしません）。
+  int 同士は繰り返し二乗法で計算されます。debug ではオーバーフローを位置つきの「整数がオーバーフローしました」で報告し、提出モードでは検査を省きます（未定義）。
   指数が負の定数ならコンパイルエラー、実行時に決まる負の指数は 0 を返します。<code>0 ** 0</code> は 1 です。
   クラスは <code>__pow__</code> へ展開されます。被演算子の位置の <code>**p</code> は従来どおり二重の参照外しとして解釈されます。
 </p>
@@ -527,8 +527,8 @@ print(a)</pre>
   <code>rw</code> でグローバルだけを借りる関数には、この制限はありません。
 </p>
 <p>
-  トップレベルのコードと <code>TESTCASE</code> の本体は、<code>rw</code> なしでグローバルを書き換えられます。
-  どの関数からも使われないトップレベル変数は、<code>main</code> のローカル変数として扱われます（意味は変わらず、速くなります）。
+  トップレベルのコード（<code>TESTCASE</code> / <code>@@</code> より後ろの本体を含む）は、<code>rw</code> なしでグローバルを書き換えられます。
+  どの関数からも使われないトップレベル変数は、<code>main</code> のローカル変数として扱われます（意味は変わらず、速くなります。<code>TESTCASE</code> / <code>@@</code> のあるプログラムでは、ケース本体のローカル変数になります）。
 </p>
 <figure class="code">
   <figcaption>状態を書き換える DFS</figcaption>
@@ -669,8 +669,51 @@ print(z)</pre>
 
 <h3 id="search-複数テストケースのセクション-testcase">複数テストケースのセクション <code>TESTCASE</code> / <code>@@</code></h3>
 <p>
-  入力の先頭にケース数 T があり、独立したケースが T 個続く形式（複数テストケース問題）のためのセクションです。トップレベルに1回だけ <code>TESTCASE</code>（糖衣は <code>@@</code>）と置くと、それ以降のトップレベル文が「ケース本体」になり、マーカーの位置で T を読んで本体を T 回実行します。本体は関数として切り出されるため、ローカル変数はケースごとにまっさらになります。本体より前に書かれた def・グローバル初期化は1回だけ実行され、本体からは通常の関数の作法で見えます（本体からのグローバルへの代入はケースをまたいで残ります。関数から書き換えるには <code>rw</code> が必要です）。本体の中の <code>&lt;-</code> / <code>return</code>（値なし）は「このケースを終えて次へ」で、値を返す形はエラーです。マーカーの後に書かれた def・class も通常のトップレベル定義として扱います。糖衣については<a href="sugar.html#sugar-testcase">糖衣集</a>も参照してください。
+  入力の先頭にケース数 T があり、独立したケースが T 個続く形式（複数テストケース問題）のためのセクションです。
+  ファイルの先頭に <code>TESTCASE</code>（糖衣は <code>@@</code>）と1回だけ置くと、マーカーの位置で T を読み、それ以降のトップレベル文を T 回実行します。
+  <code>@@</code> を消したプログラムを、起動し直すたびに1ケースずつ実行するのと同じです（入力はつながったままです）。
+  書き方は <code>@@</code> のありなしで変わりません。マーカーより後ろでも、トップレベルで代入した変数は通常のグローバルで、<code>def</code> から読め、<code>rw</code> で書き換えられます。
+  どの関数からも使われないトップレベル変数は、可能な場合にケース本体のローカル変数として扱われます。
 </p>
+<ul>
+  <li>各ケースの始まりは、プログラムの起動直後と同じ状態です。ケースの終わりに、そのケースのグローバルが所有する値を解放し、グローバルの格納領域をゼロに戻します。<code>memo def</code> のキャッシュも捨てられます。配列や <code>Dict</code> は、各ケースで初期化してから使ってください。</li>
+  <li>本体の中の <code>&lt;-</code> / <code>return</code>（値なし）は「このケースを終えて次へ」です。<code>&lt;- 値</code> の形はエラーです。プログラム全体を終えるには <code>exit(code)</code> を使います。</li>
+  <li data-rule="R-TESTCASE-POSITION">マーカーは実行文より前（ファイルの先頭）にだけ置けます。<code>import</code>・<code>def</code>・<code>class</code>・<code>enum</code> はマーカーの前にも置けます。実行文より後ろに置くとコンパイルエラーです（前計算を1回だけ実行して全ケースで使う書き方はできません。前計算はケースごとに実行されます）。</li>
+  <li data-rule="R-TESTCASE-MAIN"><code>def main</code> とは併用できません（コンパイルエラー）。ケースごとの処理はマーカーの後ろのトップレベルに書きます。</li>
+</ul>
+<p>
+  ケース終了時に所有している配列・<code>str</code>・<code>Dict</code> / <code>Set</code> などの中身は、ケースごとに解放されます。
+  <code>Dict</code> や <code>Set</code> などのインスタンス本体は、通常の関数の中で作った場合と同じく1個あたり約100バイトが残ります。
+  糖衣については<a href="sugar.html#sugar-testcase">糖衣集</a>も参照してください。
+</p>
+
+<figure class="code">
+  <figcaption>例 — <code>def</code> からケースごとの変数を読む</figcaption>
+<pre>@@
+&gt;&gt; n
+g = [[]; n]
+for i in 0..n-1:
+    g[i].append(i+1)
+def dfs(v: int) -> int:
+    s = 1
+    for u in g[v]:
+        s += dfs(u)
+    return s
+&lt;&lt; dfs(0)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>2
+3
+5</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3
+5</pre>
+</figure>
 
 <figure class="code">
   <figcaption>例</figcaption>
@@ -897,7 +940,8 @@ print(tree_size([[1, 2], [0, 3], [0], [1]], 0))</pre>
   <code>memo def 名前(引数, ...) ブロック</code>（コロン形は <code>memo:名前(引数, ...):</code>）で定義した関数は、
   引数と戻り値の対応を自動でキャッシュします。同じ引数で再び呼ぶと本体を実行せず、キャッシュから返します。
   再帰呼び出しもキャッシュを通るため、素朴な再帰のまま指数時間の計算を多項式時間にできます。
-  キャッシュは関数ごとに1つで、プログラム終了まで保持され、無効化はされません（純粋関数が前提です）。
+  キャッシュは関数ごとに1つで、プログラム終了まで保持され、無効化はされません（純粋関数が前提です。
+  ただし <code>TESTCASE</code> / <code>@@</code> のあるプログラムでは、ケースの終わりごとにキャッシュを捨てます）。
   副作用のある関数に付けた場合、同じ引数では2回目以降の副作用は実行されません。
   戻り値が <code>void</code> の関数もキャッシュされ、同じ引数では再実行されません。
 </p>
@@ -1130,7 +1174,7 @@ print(seg.prod(0, 3))</pre>
   <li><code>public 名前: 型</code> と修飾子を省いた宣言は、どちらもクラス外から読み書きできます</li>
   <li>メソッドはクラスの中でも <code>def</code> で書き、最初の引数 <code>self</code> が必須です（<code>self</code> の型は所属クラスから決まります）。フィールドへは <code>self.名前</code> でアクセスします</li>
   <li>構築は <code>クラス名(引数, ...)</code> で、<code>__init__</code> が呼ばれます。<code>__init__</code> があるクラスでは、正常に終わる全経路で全フィールドが初期化されることが検査され、漏れるとエラーになります</li>
-  <li><code>__init__</code> が無いクラスは引数なしで構築でき、フィールドはゼロ値（数値なら 0、参照型なら null 相当）で初期化されます</li>
+  <li><code>__init__</code> が無いクラスは、全フィールドがゼロ初期化できる型（数値・<code>bool</code>・配列・<code>str</code>・<code>value class</code> など）であれば引数なしで構築でき、各フィールドはゼロ値で初期化されます。参照クラス型のフィールドを持つ場合は、<code>__init__</code> で代入して初期化する必要があります（<code>__init__</code> が無いまま構築するとコンパイルエラー）</li>
   <li><code>value class</code> では、書かれていない <code>__init__</code>、<code>__eq__</code>、<code>__lt__</code>、<code>__hash__</code>、<code>__str__</code>、<code>__read__</code>（および <code>__ne__</code>、<code>__le__</code>）をフィールドの宣言順で自動生成します。自分で書いたメソッドがある場合はそちらを使います。通常の <code>class</code> には適用しません</li>
   <li>フィールドとメソッドが同名の場合、<code>obj.x</code> はフィールドを読み、<code>obj.x()</code> はメソッドを呼びます。メソッド名への代入はエラーです</li>
   <li>関数型のフィールドは <code>obj.m()</code> で、その関数値を呼び出す形になります</li>
@@ -1610,7 +1654,7 @@ A ab</pre>
   <tr><td><code>unique()</code></td><td>最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)</td></tr>
   <tr><td><code>cumsum()</code></td><td>先頭から <code>+</code> で累積した新しい配列。空配列は空。要素型に <code>__add__</code> が必要</td></tr>
   <tr><td><code>scan(f)</code></td><td>先頭要素を種に <code>f(前の結果, 次の要素)</code> を左から適用した途中結果の新しい配列。空配列は空</td></tr>
-  <tr><td><code>pop()</code></td><td>末尾の要素を取り除いて返す（破壊的）。括弧は省略できず、無印引数（読み取り専用）の配列には呼べない。容量は保たれ、<code>sum(l..r)</code> のキャッシュも無効化される。空の配列では実行時エラー「添え字が範囲外です」（debug では標準ライブラリ内の位置と呼び出し元の行つき、提出では位置なし）</td></tr>
+  <tr><td><code>pop()</code></td><td>末尾の要素を取り除いて返す（破壊的）。括弧は省略できず、無印引数（読み取り専用）の配列には呼べない。容量は保たれ、<code>sum(l..r)</code> のキャッシュも無効化される。空の配列では実行時エラー「エラー: 空の配列の pop はできません」（debug では標準ライブラリ内の位置と呼び出し元の行つき、提出では位置なし）</td></tr>
   <tr><td><code>sort_by(key)</code> / <code>sorted_by(key)</code></td><td>キー関数 <code>key</code> の昇順で安定ソートする（下記）。<code>sort_by</code> は破壊的、<code>sorted_by</code> は新しい配列を返す。<code>key</code> は要素ごとに先頭から1回だけ評価</td></tr>
   <tr><td><code>sort_with(cmp)</code> / <code>sorted_with(cmp)</code></td><td>比較関数 <code>cmp(a, b) -&gt; bool</code>（左が厳密に前なら真、C++ 式）で安定ソートする（下記）。<code>sort_with</code> は破壊的、<code>sorted_with</code> は新しい配列を返す</td></tr>
   <tr data-rule="R-ARRAY-SUM-EMPTY"><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。<code>[int]</code> と <code>[inf]</code> の空配列では <code>0</code> を返します（常に定義）</td></tr>
@@ -2085,8 +2129,10 @@ print(y, q.to_array())</pre>
 <p>
   要素（キー）を昇順に保つコンテナです。要素型（キー型）に <code>__lt__</code> と <code>__eq__</code> が必要です。
   <code>OrderedSet&lt;T&gt;()</code> / <code>OrderedSet(a)</code> と、既定値ファクトリを渡す <code>OrderedMap&lt;K, V&gt;(factory)</code> で作ります。
-  <code>Dict</code> / <code>Set</code> とは違って <strong>参照クラス</strong>（<code>value class</code> ではない）で、代入しても実体を共有します。
-  <code>OrderedMap</code> の <code>m[k]</code> は読み取りでもキーを登録するため、無印の関数引数からは使えません（<code>get</code> はなく、登録せずに調べるには <code>has</code> を使います）。
+  <code>Dict</code> / <code>Set</code> と同じく <strong><code>value class</code></strong>（値セマンティクス）で、代入すると独立したコピーになります（無印の関数引数は読み取り専用で、関数内で書き換えるには <code>rw</code> が必要です）。
+  <code>OrderedMap</code> の <code>m[k]</code> は通常、未登録ならファクトリの値を返すだけで登録せず、書き込み時に登録します（そのため無印引数からも <code>m[k]</code> で読めます。ただし値が参照クラスやそれを含む対象の値型のときは <code>Dict</code> と同じく読み取り時に登録・共有します）。
+  登録せずに有無と値を同時に調べるには <code>get(k) -&gt; Option&lt;V&gt;</code> を使います。
+  等価比較・ハッシュは内容に基づき、内部のブロック分割やファクトリには依存しません。
   詳しい仕様は<a href="lib/orderedset.html">OrderedSet</a>と<a href="lib/orderedmap.html">OrderedMap</a>のページにあります。
 </p>
 <table>
@@ -2095,7 +2141,7 @@ print(y, q.to_array())</pre>
   <tr><td><code>min()</code> / <code>max()</code>、<code>min_key()</code> / <code>max_key()</code></td><td>最小・最大の要素（キー）。空では添え字範囲外の実行時エラー</td></tr>
   <tr><td><code>lower_bound(x)</code> / <code>upper_bound(x)</code> / <code>kth(k)</code>（OrderedSet）</td><td>0 始まりの順位の問い合わせと、k 番目の要素</td></tr>
   <tr><td><code>to_array()</code>、<code>keys()</code></td><td>昇順の配列のコピー</td></tr>
-  <tr><td><code>m[k]</code> / <code>m[k] = v</code> / <code>has(k)</code> / <code>remove(k)</code>（OrderedMap）</td><td>読み書き（読み取りでも登録）・キーの有無・削除</td></tr>
+  <tr><td><code>m[k]</code> / <code>m[k] = v</code> / <code>get(k)</code> / <code>has(k)</code> / <code>remove(k)</code>（OrderedMap）</td><td>読み書き（通常は書き込み時に登録）・<code>Option</code> 読み取り・キーの有無・削除</td></tr>
 </table>
 
 <h3 id="search-heap-t-優先度付きキュー">Heap&lt;T&gt; — 優先度付きキュー</h3>
@@ -2126,13 +2172,13 @@ print(y, q.to_array())</pre>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td><code>DSU(n)</code>。<code>find(x)</code> / <code>merge(x, y)</code>（変化したら真）/ <code>same(x, y)</code> / <code>size(x)</code> / <code>groups()</code>。ほぼ定数時間</td></tr>
 </table>
 
-<h3 id="search-mint99-mint17-frac-剰余と有理数">mint99 / mint17 / frac — 剰余と有理数</h3>
+<h3 id="search-mint99-mint17-frac-剰余と有理数">ModInt&lt;M&gt; / mint99 / mint17 / frac — 剰余と有理数</h3>
 <p>
-  いずれも <code>value class</code> です。<code>mint99</code> / <code>mint17</code> は法 998244353 / 1000000007 の剰余（実体は <code>ModInt&lt;M&gt;</code>）で、
-  四則・<code>**</code>（負の指数は逆元経由）・<code>==</code> / <code>!=</code> が使え、<code>int</code> との混合演算は両方向とも書けます。
-  割り算は逆元との積で、0 での割り算と 0 の逆元は実行時エラーです。
+  いずれも <code>value class</code> です。<code>ModInt&lt;M&gt;</code> は任意の定数法 <code>M</code> の剰余クラスで、<code>mint99</code>（<code>ModInt&lt;998244353&gt;</code>）と <code>mint17</code>（<code>ModInt&lt;1000000007&gt;</code>）はその別名です。
+  四則・<code>**</code>（負の指数は逆元経由）・<code>==</code> / <code>!=</code> が使え、<code>mint99</code> / <code>mint17</code> は <code>int</code> との混合演算も両方向とも書けます。
+  割り算と <code>inv</code> は法が素数であることが前提で、0 での割り算と 0 の逆元は実行時エラーです。また演算途中の積が符号付き <code>int</code> に収まる範囲で使います。
   <code>frac</code> は常に既約に正規化した有理数で、<code>//</code> 演算子（§02）でも作れます。桁あふれは実行時エラーです。
-  詳しい仕様は<a href="lib/mint99.html">mint99</a>・<a href="lib/mint17.html">mint17</a>・<a href="lib/frac.html">frac</a>のページにあります。
+  詳しい仕様は<a href="lib/modint.html">ModInt</a>・<a href="lib/mint99.html">mint99</a>・<a href="lib/mint17.html">mint17</a>・<a href="lib/frac.html">frac</a>のページにあります。
 </p>
 <table>
   <tr><th>型</th><th>内容</th></tr>
@@ -2588,8 +2634,8 @@ false 0</pre>
 <table>
   <tr><th>事柄</th><th>約束事</th></tr>
   <tr data-rule="R-FAIL-ALWAYS-DEFINED"><td>常に定義</td><td>空配列（<code>[int]</code> / <code>[inf]</code>）の <code>sum()</code> は <code>0</code>。巻き戻り演算 <code>+%</code> / <code>-%</code> / <code>*%</code> は2の補数で巻き戻る。64以上のシフトは <code>0</code>（右シフトは符号拡張）。</td></tr>
-  <tr data-rule="R-FAIL-OOB"><td>常に停止（範囲外）</td><td>証明できない添字アクセス、空配列の <code>min()</code> / <code>max()</code> / <code>min_by</code> / <code>max_by</code> / <code>pop()</code> は、デバッグ・提出とも実行時エラーで停止する（位置が付くのはデバッグ実行だけで、提出では位置なし。空配列の <code>min</code> / <code>max</code> は「空の配列の min は取れません」などの専用の文言を出す）。</td></tr>
-  <tr data-rule="R-FAIL-OVERFLOW"><td>契約違反（整数オーバーフロー）</td><td><code>+</code> / <code>-</code> / <code>*</code> のオーバーフローはデバッグ実行で位置つき停止、提出モードでは未定義（2の補数で巻き戻る）。巻き戻りが必要な計算には <code>+%</code> / <code>-%</code> / <code>*%</code> を使う。</td></tr>
+  <tr data-rule="R-FAIL-OOB"><td>常に停止（範囲外）</td><td>証明できない添字アクセス、空配列の <code>min()</code> / <code>max()</code> / <code>min_by</code> / <code>max_by</code> / <code>pop()</code> は、デバッグ・提出とも実行時エラーで停止する（位置が付くのはデバッグ実行だけで、提出では位置なし。空配列の <code>min</code> / <code>max</code> / <code>pop</code> は「空の配列の min は取れません」「空の配列の pop はできません」などの専用の文言を出す）。</td></tr>
+  <tr data-rule="R-FAIL-OVERFLOW"><td>契約違反（整数オーバーフロー）</td><td><code>+</code> / <code>-</code> / <code>*</code> / <code>**</code> のオーバーフローはデバッグ実行で位置つき停止、提出モードでは検査を省く（未定義）。巻き戻りが必要な計算には <code>+%</code> / <code>-%</code> / <code>*%</code> を使う。</td></tr>
   <tr data-rule="R-FAIL-DIVZERO"><td>契約違反（ゼロ除算）</td><td><code>/</code> / <code>%</code> の0除算はデバッグ実行で位置つき停止、提出モードでは未定義。</td></tr>
   <tr data-rule="R-FAIL-ASSERT"><td>契約違反（<code>assert</code> / <code>where</code>）</td><td><code>assert 条件</code> はデバッグ実行で偽なら位置つき停止、提出モードでは検査を省く（未定義）。</td></tr>
   <tr data-rule="R-FAIL-EMPTY-CONTAINER"><td>契約違反（空の <code>Deque</code> / <code>Heap</code>）</td><td>空の <code>Deque</code> の <code>pop_front</code> / <code>pop_back</code> / <code>front</code> / <code>back</code>、空の <code>Heap</code> の <code>pop</code> / <code>peek</code> はデバッグ実行で位置つき停止、提出モードでは未定義。</td></tr>
@@ -2609,10 +2655,11 @@ false 0</pre>
 </p>
 <table>
   <tr><th>文言</th><th>発生条件</th></tr>
-  <tr><td><code>エラー: 添え字が範囲外です</code></td><td>配列・<code>str</code> などの添字が範囲外（証明できないもの）。空の配列の <code>pop()</code> もこれ。位置が付くのは debug だけ</td></tr>
+  <tr><td><code>エラー: 添え字が範囲外です</code></td><td>配列・<code>str</code> などの添字が範囲外（証明できないもの）。位置が付くのは debug だけ</td></tr>
+  <tr><td><code>エラー: 空の配列の pop はできません</code></td><td>空の配列の <code>pop()</code>（debug では標準ライブラリ内の位置と呼び出し元が付く）</td></tr>
   <tr><td><code>エラー: 空の配列の min は取れません</code> / <code>エラー: 空の配列の max は取れません</code></td><td>空の配列の <code>min</code> / <code>max</code>（<code>min_by</code> / <code>max_by</code> と内包表記の <code>min</code> / <code>max</code> を含む）</td></tr>
   <tr><td><code>エラー: 空の Heap は取り出し・参照できません</code> / <code>エラー: 空の Deque は取り出し・参照できません</code></td><td>空の <code>Heap</code> / <code>Deque</code> の取り出し・参照（debug だけ）</td></tr>
-  <tr><td><code>エラー: 整数がオーバーフローしました</code></td><td><code>+</code> / <code>-</code> / <code>*</code> のオーバーフロー（debug だけ。提出では未定義）</td></tr>
+  <tr><td><code>エラー: 整数がオーバーフローしました</code></td><td><code>+</code> / <code>-</code> / <code>*</code> / <code>**</code> のオーバーフロー（debug だけ。提出では検査を省き未定義）</td></tr>
   <tr><td><code>エラー: 0 で割れません</code></td><td><code>/</code> / <code>%</code> の0除算（debug だけ。提出では未定義）</td></tr>
   <tr><td><code>エラー: assert に失敗しました</code></td><td><code>assert 条件</code> の条件が偽（debug だけ）</td></tr>
   <tr><td><code>エラー: 配列要素の範囲外です</code></td><td><code>[i32]</code> / <code>[u8]</code> の要素へ範囲外の値を書き込んだとき（debug だけ）</td></tr>
@@ -2624,7 +2671,7 @@ false 0</pre>
   <tr><td><code>エラー: 分母が0の分数は作れません</code></td><td><code>frac(n, 0)</code></td></tr>
   <tr><td><code>エラー: 分数の演算が桁あふれしました</code></td><td><code>frac</code> の演算で分子・分母が <code>int</code> の範囲を超えたとき</td></tr>
   <tr><td><code>エラー: decimal の桁数は0以上でなければなりません</code></td><td><code>frac.decimal(k)</code> の <code>k</code> が負</td></tr>
-  <tr><td><code>Range.step の幅は正の整数でなければなりません</code></td><td><code>(a..b).step(k)</code> の <code>k</code> が 0 以下（「エラー: 」の接頭辞は付かない）</td></tr>
+  <tr><td><code>エラー: Range.step の幅は正の整数でなければなりません</code></td><td>実行時に決まる <code>(a..b).step(k)</code> の <code>k</code> が 0 以下（定数の 0 以下はコンパイルエラー。debug ではライブラリ内の位置と呼び出し元が付く）</td></tr>
 </table>
 
 <p>
@@ -2653,17 +2700,18 @@ false 0</pre>
   <tr><td><a href="lib/dict.html"><code>DictIter&lt;K&gt;</code></a></td><td><code>Dict</code> のキー反復子（挿入順）</td><td><a href="#s10">§10</a></td></tr>
   <tr><td><a href="lib/dict.html"><code>Dict&lt;K, V&gt;</code></a></td><td>辞書</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/set.html"><code>Set&lt;T&gt;</code></a></td><td>重複しない要素の集合（値セマンティクス）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/orderedset.html"><code>OrderedSet&lt;T&gt;</code></a></td><td>昇順に保つ集合（<code>lower_bound</code> / <code>upper_bound</code> / <code>kth</code>）。参照クラス</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/orderedmap.html"><code>OrderedMap&lt;K, V&gt;</code></a></td><td>キーを昇順に保つ辞書（ファクトリを渡す。読み取りでも登録する）。参照クラス</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/option.html"><code>Option&lt;T&gt;</code></a></td><td>列挙型 <code>Some(T) | None</code>。<code>Dict.get</code> の戻り値</td><td><a href="#enum-match">§07</a></td></tr>
+  <tr><td><a href="lib/orderedset.html"><code>OrderedSet&lt;T&gt;</code></a></td><td>昇順に保つ集合（<code>lower_bound</code> / <code>upper_bound</code> / <code>kth</code>）。値セマンティクス（<code>value class</code>）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/orderedmap.html"><code>OrderedMap&lt;K, V&gt;</code></a></td><td>キーを昇順に保つ辞書（ファクトリを渡す。通常は書き込み時に登録、<code>get</code> あり）。値セマンティクス（<code>value class</code>）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/option.html"><code>Option&lt;T&gt;</code></a></td><td>列挙型 <code>Some(T) | None</code>。<code>Dict.get</code> / <code>OrderedMap.get</code> の戻り値</td><td><a href="#enum-match">§07</a></td></tr>
   <tr><td><a href="lib/deque.html"><code>Deque&lt;T&gt;</code></a></td><td>両端キュー</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/segtree.html"><code>SegTree&lt;T&gt;</code></a></td><td>セグメント木（単位元と二項演算を関数値で受け取り、点更新と区間積が O(log n)。<code>max_right</code> / <code>min_left</code> で木の上の二分探索）。演算のフィールド <code>op</code> は <code>private</code></td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/lazysegtree.html"><code>LazySegTree&lt;T, F&gt;</code></a></td><td>遅延セグメント木（区間への作用の適用と区間積が O(log n)）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/dsu.html"><code>DSU</code></a></td><td>素集合データ構造（Union-Find。経路半減とサイズ基準の併合で、所属判定と併合がほぼ定数時間。<code>merge</code> は併合して変化があれば <code>true</code>）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/heap.html"><code>Heap&lt;T&gt;</code></a></td><td>優先度付きキュー（既定は最小ヒープ。<code>Heap&lt;T&gt;(key)</code> で順序を指定できる。push / pop とも O(log n)）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/filedata.html"><code>FileData</code></a></td><td><code>read_file</code> の結果（<code>ok</code> と <code>text</code>）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/mint99.html"><code>mint99</code></a></td><td>法 998244353 の剰余クラス（int との混合演算は両方向とも可。割り算は逆元との積で、0 で割ると実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
-  <tr><td><a href="lib/mint17.html"><code>mint17</code></a></td><td>法 1000000007 の剰余クラス（mint99 と同型で、法だけが違う。法の違う値同士の演算は型エラー）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/modint.html"><code>ModInt&lt;M&gt;</code></a></td><td>任意の定数法 M の剰余クラス（<code>mint99</code> / <code>mint17</code> の実体。割り算・逆元は素数法が前提）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/mint99.html"><code>mint99</code></a></td><td>法 998244353 の剰余クラス（<code>ModInt&lt;998244353&gt;</code> の別名。int との混合演算は両方向とも可。0 で割ると実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
+  <tr><td><a href="lib/mint17.html"><code>mint17</code></a></td><td>法 1000000007 の剰余クラス（<code>ModInt&lt;1000000007&gt;</code> の別名。法の違う値同士の演算は型エラー）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/frac.html"><code>frac</code></a></td><td>有理数（常に既約に正規化。int との混合演算は両方向とも可。桁あふれは実行時エラー）</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/pos2.html"><code>Pos2</code></a></td><td>二次元座標（<code>x</code>、<code>y</code>）。<code>Pos&lt;2&gt;</code> の別名</td><td><a href="#s11">§11</a></td></tr>
   <tr><td><a href="lib/pos3.html"><code>Pos3</code></a></td><td>三次元座標（<code>x</code>、<code>y</code>、<code>z</code>）。<code>Pos&lt;3&gt;</code> の別名</td><td><a href="#s11">§11</a></td></tr>

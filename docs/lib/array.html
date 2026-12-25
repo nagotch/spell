@@ -33,6 +33,7 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html" class="here">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
@@ -148,7 +149,7 @@
   <tr id="m-lt"><td><code>a &lt; b / a &lt;= b / a &gt; b / a &gt;= b</code></td><td>辞書順の比較（<code>__lt__</code> / <code>__le__</code> / <code>__gt__</code> / <code>__ge__</code>）。先頭から要素を比べ、共通部分が等しければ短い方が小さい。要素型に <code>__lt__</code> が必要</td></tr>
   <tr id="m-hash"><td><code>__hash__() -&gt; int</code></td><td>要素のハッシュを合成した値。配列は書き換え可能なので、辞書のキーにした後で中身を変えるとそのエントリは引けなくなる</td></tr>
   <tr id="m-str"><td><code>__str__() -&gt; str</code></td><td>要素を空白区切りで並べた文字列（<code>print</code> などの文字列化に使われる）。入れ子の配列も平らに並ぶ。ただし <code>print</code> に2次元配列を直接渡したときは1行ずつ出力される</td></tr>
-  <tr id="m-pop"><td><code>pop() -&gt; T</code></td><td>末尾の要素を取り除いて返す（破壊的）。括弧は省略できない（<code>a.pop</code> はコンパイルエラー）。<code>rw</code> でない引数（無印引数）の配列には呼べない。容量は保たれ、<code>a.sum(l..r)</code> のキャッシュも正しく無効化される。<strong>空の配列では実行時エラー「エラー: 添え字が範囲外です」</strong>（debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する）</td></tr>
+  <tr id="m-pop"><td><code>pop() -&gt; T</code></td><td>末尾の要素を取り除いて返す（破壊的）。括弧は省略できない（<code>a.pop</code> はコンパイルエラー）。<code>rw</code> でない引数（無印引数）の配列には呼べない。容量は保たれ、<code>a.sum(l..r)</code> のキャッシュも正しく無効化される。<strong>空の配列では実行時エラー「エラー: 空の配列の pop はできません」</strong>（debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する）</td></tr>
   <tr id="m-sort"><td><code>sort()</code></td><td>昇順に並べ替える（インプレース）。<strong>安定ソートではない</strong>（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr id="m-sorted"><td><code>sorted() -&gt; [T]</code></td><td>並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要。プロパティなので括弧を省略して <code>a.sorted</code> とも書ける</td></tr>
   <tr id="m-unique"><td><code>unique() -&gt; [T]</code></td><td>最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)。プロパティ（<code>a.unique</code> とも書ける）</td></tr>
@@ -171,7 +172,6 @@
   <tr id="m-filter"><td><code>filter(pred: fn(T) -&gt; bool) -&gt; [T]</code></td><td><code>pred</code> を満たす要素だけを元の順で集めた新しい配列</td></tr>
   <tr id="m-count_if"><td><code>count_if(pred: fn(T) -&gt; bool) -&gt; int</code></td><td><code>pred</code> を満たす要素の個数</td></tr>
   <tr id="m-find_if"><td><code>find_if(pred: fn(T) -&gt; bool) -&gt; int</code></td><td><code>pred</code> を満たす最初の要素の0始まりの添字（短絡評価）。見つからなければ <code>-1</code></td></tr>
-  <tr><td><code>sort_range(lo: int, hi: int)</code></td><td><code>sort</code> / <code>sorted</code> の内部補助。通常は直接使わない</td></tr>
 </table>
 <h2 id="search-添え字の範囲">添え字の範囲</h2>
 <p>通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から <code>n - 1</code> までです。負の添え字は末尾から数え（<code>a[-1]</code> は最後の要素、<code>a[-n]</code> は先頭の要素）、読み書きのどちらでも同じです。範囲外の添え字はエラーになります（添え字と長さがともに定数ならコンパイル時、それ以外は実行時）。長さ 0 の配列では全ての添え字が範囲外です。何周も回す繰り返しが要る場合は <code>a[i % a.len]</code> と明示的に書いてください。入れ子の配列では段ごとに判定され、座標添え字 <code>a[p]</code> も成分ごとに判定されます。範囲外を値として判定したい場合は安全添え字を使ってください。<code>str</code> の添え字も同じ規則です。</p>

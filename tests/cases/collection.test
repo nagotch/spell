@@ -662,9 +662,9 @@ true false 2
 600 1 600 301
 599 false 302
 3 a c 2 0
-a b c d
-true false 3
-a c d
+a b c
+true false 2
+a c
 
 === own-dict-nested-assign
 --- run
@@ -994,4 +994,199 @@ def main():
     print(u.max_right(0, _.len <= 2), u.min_left(3, _ != "abc"))
 --- out
 2 1
+
+=== b4-internal-method-not-public
+# 内部用メソッドは __ 始まりに改名されている（旧名は呼べない）
+--- error noeol
+def main() { l = LazySegTree(4, 0, _1 + _2, 0, _1 + _2, _1 + _2); l.push(1); }
+--- message
+メソッド`push`は定義されていません
+
+=== b4-internal-method-not-public-dict
+--- error noeol
+def main() { d = Dict<int, int>(); d.find_slot(1); }
+--- message
+メソッド`find_slot`は定義されていません
+
+=== b4-internal-method-not-public-sort
+--- error noeol
+def main() { a = [3, 1]; a.sort_range(0, 2); }
+--- message
+メソッド`sort_range`は定義されていません
+
+=== b4-internal-method-not-public-deque
+--- error noeol
+def main() { q = Deque<int>(); q.grow(); }
+--- message
+メソッド`grow`は定義されていません
+
+=== b4-internal-method-not-public-ordered
+--- error noeol
+def main() { s = OrderedSet<int>(); s.find_bucket(1); }
+--- message
+メソッド`find_bucket`は定義されていません
+
+=== b4-internal-field-private-segtree
+--- error noeol
+def main() { t = SegTree(4, 0, _1 + _2); print(t.size); }
+--- message
+フィールド`size`はprivateです
+
+=== b4-internal-field-private-lazysegtree
+--- error noeol
+def main() { t = LazySegTree(4, 0, _1 + _2, 0, _1 + _2, _1 + _2); print(t.d.len); }
+--- message
+フィールド`d`はprivateです
+
+=== b5-ordered-set-value-semantics
+# OrderedSet は値型: 代入・引数・戻り値で独立し、無印引数は読み取り専用
+--- run
+def total(s: OrderedSet<int>) -> int:
+    return s.to_array().sum
+
+def add100(rw s: OrderedSet<int>):
+    s.add(100)
+
+def make() -> OrderedSet<int>:
+    s = OrderedSet([5, 4])
+    return s
+
+def main():
+    a = OrderedSet([3, 1, 2])
+    b = a
+    b.add(9)
+    print(a.len, b.len, total(a))
+    add100(a)
+    print(a.to_array(), b.to_array())
+    c = make()
+    d = c
+    d.remove(4)
+    print(c.to_array(), d.to_array())
+--- out
+3 4 6
+1 2 3 100 1 2 3 9
+4 5 5
+
+=== b5-ordered-set-eq-str
+# 等価・ハッシュ・文字列化は内容（昇順の要素）で決まる。ブロックの分け方に依らない
+--- run
+def main():
+    a = OrderedSet([3, 1, 2])
+    b = OrderedSet([2, 3, 1])
+    print(a == b, a != b, a.__hash__() == b.__hash__())
+    print(a)
+    b.add(7)
+    print(a == b)
+    x = OrderedSet<int>()
+    y = OrderedSet<int>()
+    for i in 700:
+        x.add(i)
+        y.add(699 - i)
+    print(x == y, x.__hash__() == y.__hash__(), x.len)
+    y.remove(350)
+    print(x == y)
+--- out
+true false true
+1 2 3
+false
+true true 700
+false
+
+=== b5-ordered-map-read-no-register
+# 読み取りではキーを登録しない（Dict と同じ）。get も登録しない。無印引数から読める
+--- run
+def peek(m: OrderedMap<int, int>) -> int:
+    return m[7] + m.len
+
+def show(v: Option<int>) -> int:
+    match v:
+        case Some(x):
+            return x
+        case _:
+            return -1
+
+def main():
+    m = OrderedMap<int, int>(zero_int)
+    m[3] += 1
+    m[1] += 5
+    print(m.keys(), m.len)
+    print(m[100], m.len)
+    print(peek(m), m.len)
+    print(show(m.get(3)), show(m.get(4)), m.len)
+    m[100] = 8
+    print(m[100], m.len, 100 in m)
+--- out
+1 3 2
+0 2
+2 2
+1 -1 2
+8 3 true
+
+=== b5-ordered-map-value-semantics
+--- run
+def bump(rw m: OrderedMap<int, int>):
+    m[1] += 10
+
+def main():
+    m = OrderedMap<int, int>(zero_int)
+    m[1] += 5
+    n = m
+    n[1] += 1
+    n[2] += 7
+    bump(m)
+    print(m[1], m.len, n[1], n[2], n.len)
+    p = OrderedMap<int, int>(zero_int)
+    q = OrderedMap<int, int>(zero_int)
+    p[1] = 1
+    p[2] = 2
+    q[2] = 2
+    q[1] = 1
+    print(p == q, p != q, p.__hash__() == q.__hash__())
+    q[1] = 5
+    print(p == q)
+--- out
+15 1 6 7 2
+true false true
+false
+
+=== b5-ordered-map-array-value-places
+# 値が配列でも、書き込み先に使うときだけキーを登録する
+--- run
+def main():
+    a = OrderedMap<int, [int]>(() => [0, 0])
+    a[1].append(5)
+    a[2][1] = 9
+    print(a.len, a[1], a[2], a[3], a.len)
+--- out
+2 0 0 5 0 9 0 0 2
+
+=== b5-ordered-map-ref-class-value
+# 値が参照クラスのときは、読み取りで登録して同じ実体を返す（Dict と同じ）
+--- run
+class Cnt:
+    n: int
+    def __init__(self):
+        self.n = 0
+
+def zero_cnt() -> Cnt:
+    return Cnt()
+
+def main():
+    r = OrderedMap<int, Cnt>(zero_cnt)
+    r[1].n = 5
+    print(r.len, r[1].n)
+    r[3].n += 1
+    print(r.len, r[3].n, r.keys())
+--- out
+1 5
+2 1 1 3
+
+=== b5-ordered-map-unmarked-ref-write-error
+--- error noeol
+class Cnt { n: int; def __init__(self) { self.n = 0; } }
+def zero_cnt() -> Cnt { return Cnt(); }
+def f(r: OrderedMap<int, Cnt>) { r[1].n = 5; }
+def main() { r = OrderedMap<int, Cnt>(zero_cnt); f(r); }
+--- message
+書き換え
 

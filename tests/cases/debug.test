@@ -373,3 +373,15 @@ def main() {
 エラー: 空の配列の min は取れません（std/core.sp: 
 呼び出し元: main.sp: 3行目
 
+=== b1-empty-pop-debug-location
+# debug モードでも空配列の pop は位置つき（呼び出し元つき）で止まる
+--- runtime-error noeol
+def main() {
+    a: [int] = [];
+    a.pop();
+}
+--- flags --debug
+--- message
+エラー: 空の配列の pop はできません（std/core.sp:
+呼び出し元: main.sp: 3行目
+

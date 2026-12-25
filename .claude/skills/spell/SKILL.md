@@ -314,7 +314,7 @@ true true 3 2
 
 ## 値セマンティクスと借用
 
-配列、`str`、タプル、`value class`（`Dict` `Set` `Deque` `Heap` を含む）は**値**。
+配列、`str`、タプル、`value class`（`Dict` `Set` `OrderedSet` `OrderedMap` `Deque` `Heap` を含む）は**値**。
 代入、引数、戻り値、格納のたびにディープコピーされる。通常の `class` のインスタンスは参照。
 
 - 無印の引数は読み取り専用（要素の書き換えや `append` はコンパイルエラー）

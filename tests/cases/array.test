@@ -39,7 +39,7 @@ def main() { a = ["bb", "aa", "bb"]; b = a.unique(); b[0][0] = "X"; if !(a[0] ==
 === s244-1
 # 強制フォールバック、部分区間、重複、境界長。
 --- run noeol
-def main() { a = [99, 8, 3, 8, 1, 7, 2, 6, 4, 5, 0, 9, 3, 8, 1, 77]; a.sort_intro(1, 15, 0); if a != [99, 0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 8, 8, 8, 9, 77] { return 1; } return 0; }
+def main() { a = [99, 8, 3, 8, 1, 7, 2, 6, 4, 5, 0, 9, 3, 8, 1, 77]; a.__sort_intro(1, 15, 0); if a != [99, 0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 8, 8, 8, 9, 77] { return 1; } return 0; }
 --- exit 0
 
 === s244-2
@@ -1750,7 +1750,7 @@ true true true
 --- runtime-error noeol
 def main() { a: [int] = []; print(a.pop()); }
 --- message
-添え字が範囲外
+空の配列の pop はできません
 
 
 === place-dict
@@ -2202,4 +2202,84 @@ def main() { a: [int] = []; print([x * 2 x@a].max()); }
 def main() { a = [3, 1, 2]; s = ["bb", "a", "ccc"]; print(a.min(), a.max(), s.min(), s.max(), s.min_by(x => x.len), s.max_by(x => x.len), [x * 2 x@a].min()); }
 --- out
 1 3 a ccc a ccc 2
+
+=== b1-empty-pop-str
+--- runtime-error noeol
+def main() { a: [str] = []; print(a.pop()); }
+--- message
+空の配列の pop はできません
+
+=== b1-empty-pop-after-drain
+--- runtime-error noeol
+def main() { a = [1, 2]; a.pop(); a.pop(); a.pop(); }
+--- message
+空の配列の pop はできません
+
+=== b1-nonempty-pop
+--- run noeol
+def main() { a = [3, 1, 2]; s = ["b", "a"]; print(a.pop(), a.pop(), s.pop(), a.len, s.len); }
+--- out
+2 1 a 1 1
+
+=== b7-range-step-runtime-error
+# 実行時に決まる幅が 0 以下なら、「エラー: 」つきの専用文言で止まる
+--- runtime-error
+k = 0
+for i in (0..5).step(k):
+    print(i)
+--- message
+エラー: Range.step の幅は正の整数でなければなりません
+
+=== b7-range-step-runtime-error-negative
+--- runtime-error
+k = in
+r = (1..=9).rev.step(k)
+print(r.lo)
+--- stdin
+-3
+--- message
+エラー: Range.step の幅は正の整数でなければなりません
+
+=== b7-range-step-runtime-error-location
+# debug では std 内の位置と呼び出し元を出す
+--- runtime-error noeol
+def main() {
+    k = 0;
+    for i in (0..5).step(k) { print(i); }
+}
+--- flags --debug
+--- message
+エラー: Range.step の幅は正の整数でなければなりません（std/core.sp:
+呼び出し元: main.sp: 3行目
+
+=== b7-range-step-const-error
+# 定数の幅が 0 以下ならコンパイルエラー
+--- error noeol
+def main() { for i in (0..5).step(0) { print(i); } }
+--- message
+`Range.step`の幅は正の整数でなければなりません（定数 0 は使えません）
+
+=== b7-range-step-const-negative-error
+--- error noeol
+def main() { for i in (0..5).step(-2) { print(i); } }
+--- message
+`Range.step`の幅は正の整数でなければなりません（定数 -2 は使えません）
+
+=== b7-range-step-ok
+--- run
+def main():
+    k = in
+    for i in (0..10).step(k):
+        print(i)
+    for i in (0..7).step(3):
+        print(i)
+--- stdin
+4
+--- out
+0
+4
+8
+0
+3
+6
 

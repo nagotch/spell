@@ -310,8 +310,15 @@ static void expand_syntax(Node* node) {
     case ND_TESTCASE_DRIVER: {
         Token* tok = node->tok;
         int count = node->offset;
+        // 1 ケースの本体を呼んだ後、そのケースで作ったグローバルを
+        // 解放してゼロへ戻す（`<-` による途中終了も関数の return なので
+        // ここを通る）
+        Node* body = call_node("__spell_testcase", NULL, tok);
+        Node* reset = create_node(ND_CASE_RESET);
+        reset->tok = tok;
+        body->next = reset;
         Node* loop = count_loop(local_ref(count, tok), node->idx_offset, node->place_offset,
-                                call_node("__spell_testcase", NULL, tok), tok, tok);
+                                body, tok, tok);
         loop->next = node->next;
         Node* read = assignment(local_ref(count, tok), input_node(0, tok), tok);
         read->next = loop;

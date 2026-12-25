@@ -305,7 +305,7 @@ PAGES = [
              "入れ子の配列も平らに並ぶ。ただし <code>print</code> に2次元配列を直接渡したときは1行ずつ出力される", "str"),
             ("pop() -> T", "末尾の要素を取り除いて返す（破壊的）。括弧は省略できない（<code>a.pop</code> はコンパイルエラー）。"
              "<code>rw</code> でない引数（無印引数）の配列には呼べない。容量は保たれ、<code>a.sum(l..r)</code> のキャッシュも正しく無効化される。"
-             "<strong>空の配列では実行時エラー「エラー: 添え字が範囲外です」</strong>"
+             "<strong>空の配列では実行時エラー「エラー: 空の配列の pop はできません」</strong>"
              "（debug では標準ライブラリ内の位置と呼び出し元の行が付き、submit では位置なしで停止する）", "pop"),
             ("sort()", "昇順に並べ替える（インプレース）。<strong>安定ソートではない</strong>"
              "（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要", "sort"),
@@ -346,7 +346,6 @@ PAGES = [
             ("filter(pred: fn(T) -> bool) -> [T]", "<code>pred</code> を満たす要素だけを元の順で集めた新しい配列", "filter"),
             ("count_if(pred: fn(T) -> bool) -> int", "<code>pred</code> を満たす要素の個数", "count_if"),
             ("find_if(pred: fn(T) -> bool) -> int", "<code>pred</code> を満たす最初の要素の0始まりの添字（短絡評価）。見つからなければ <code>-1</code>", "find_if"),
-            ("sort_range(lo: int, hi: int)", "<code>sort</code> / <code>sorted</code> の内部補助。通常は直接使わない"),
         ]),
         ("h2", "添え字の範囲"),
         ("p", "通常の添え字 <code>a[i]</code> で使えるのは、長さ <code>n</code> に対して <code>-n</code> から "
@@ -554,9 +553,6 @@ PAGES = [
             "code": "dist: Dict<str, inf> = Dict(() => INF)\n<< dist[\"x\"]\n<< dist.len",
             "stdout": "inf\n0\n",
         }),
-        ("note", "内部では <code>mixed_hash</code> / <code>find_slot</code> / <code>insert_entry</code> / "
-                 "<code>grow_table</code> というメソッドも持っていますが、実装の都合で公開されているだけで、"
-                 "利用側から呼ぶものではありません。"),
     ],
     "related": ["pos2", "array", "set", "deque", "orderedmap", "option"],
 },
@@ -603,16 +599,17 @@ PAGES = [
     "group": "コレクション",
     "summary": "重複しない要素を昇順に保持する集合。順位の問い合わせができる",
     "keywords": ["順序付き集合", "ordered set", "lower_bound", "upper_bound", "kth", "k番目", "平衡二分木", "multiset"],
-    "signature": "class OrderedSet<T>",
+    "signature": "value class OrderedSet<T>",
     "intro": [
         "重複しない要素を昇順に保つ集合です。要素の追加・削除・所属判定に加えて、最小・最大、"
         "<code>lower_bound</code> / <code>upper_bound</code>（0 始まりの順位）、k 番目の要素を取り出せます。"
         "要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。"
         "内部はソート済みブロック配列（B-Tree 相当の1段分割）です。",
         "構築は <code>OrderedSet&lt;int&gt;()</code>（空）と <code>OrderedSet(a)</code>（配列 <code>a</code> の要素を追加して作る）の2通りです。",
-        "<strong>参照クラス</strong>（<code>value class</code> ではない通常の <code>class</code>）です。"
-        "<code>t = s</code> は同じ実体を共有し、<code>t.add(x)</code> は <code>s</code> にも見えます"
-        "（<a href=\"set.html\">Set</a> や <a href=\"dict.html\">Dict</a> が値として独立にコピーされるのとは異なります）。",
+        "<code>OrderedSet</code> は <code>value class</code>（値セマンティクス）です。"
+        "代入（<code>t = s</code>）ではディープコピーされて独立になり、一方への変更は他方へ伝わりません。"
+        "無印の関数引数は読み取り専用で、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。"
+        "等価比較（<code>==</code> / <code>!=</code>）・<code>__hash__</code>・<code>__str__</code> は内容（昇順の要素列）に基づき、内部のブロック分割には依存しません。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
@@ -633,7 +630,6 @@ PAGES = [
         ("h2", "注意"),
         ("ul", [
             "<code>for x in s</code> は昇順に回り、反復は開始時点のスナップショットです。条件に書くと「空でなければ真」で判定されます",
-            "内部用のメソッド（<code>find_bucket</code> / <code>find_in_bucket</code> / <code>split_bucket</code>）も公開されていますが、利用側から呼ぶものではありません",
         ]),
         ("example", {
             "title": "追加・順位・反復",
@@ -641,9 +637,9 @@ PAGES = [
             "stdout": "false\ntrue\n4\n1\n5\n1\n2\n4\n1 3 4 5\ntrue\ntrue\n3\n4\n5\n",
         }),
         ("example", {
-            "title": "参照クラスなので代入先と共有される",
-            "code": "s = OrderedSet([1, 2])\nt = s\nt.add(100)\n<< s.len",
-            "stdout": "3\n",
+            "title": "値クラスなので代入先と独立",
+            "code": "s = OrderedSet([1, 2])\nt = s\nt.add(100)\n<< s.len\n<< t.len\n<< s == OrderedSet([2, 1])",
+            "stdout": "2\n3\ntrue\n",
         }),
     ],
     "related": ["orderedmap", "set", "dict", "array"],
@@ -657,22 +653,26 @@ PAGES = [
     "group": "コレクション",
     "summary": "キーを昇順に保持する辞書（defaultdict 式）",
     "keywords": ["順序付き辞書", "ordered map", "ソート済み", "defaultdict", "map"],
-    "signature": "class OrderedMap<K, V>",
+    "signature": "value class OrderedMap<K, V>",
     "intro": [
         "キーを昇順に保つ辞書です。キー型には <code>__lt__</code> と <code>__eq__</code> が必要で、"
         "構築には既定値ファクトリ（<code>fn() -&gt; V</code>）を渡します（<code>OrderedMap&lt;str, int&gt;(() =&gt; 0)</code> など）。"
         "内部は <a href=\"orderedset.html\">OrderedSet</a> と同じソート済みブロック配列です。",
-        "<strong>参照クラス</strong>（<code>value class</code> ではない通常の <code>class</code>）で、代入しても実体を共有します。"
-        "<a href=\"dict.html\">Dict</a> と違って、読み取り <code>m[k]</code> でも<strong>キーが無ければファクトリで生成して登録します</strong>。"
-        "そのため無印引数（読み取り専用）の <code>OrderedMap</code> には <code>m[k]</code> が使えません（コンパイルエラー）。"
-        "登録せずに調べるには <code>has</code> を使ってください（<code>get</code> はありません）。",
+        "<code>OrderedMap</code> は <code>value class</code>（値セマンティクス）です。"
+        "代入ではディープコピーされて独立になり、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。"
+        "<a href=\"dict.html\">Dict</a> と同じく、読み取り <code>m[k]</code> は通常、未登録ならファクトリの値を返すだけで<strong>登録しません</strong>（書き込み時に登録します）。"
+        "そのため無印引数（読み取り専用）からも <code>m[k]</code> で読めます。"
+        "ただし値が参照クラスおよびそれを含む対象の値型のときは、<code>Dict</code> と同じく添字読み取り時に登録・共有します。"
+        "登録せずにキーの有無と値を同時に調べるには <code>get(k) -&gt; Option&lt;V&gt;</code> を使ってください。"
+        "等価比較（<code>==</code> / <code>!=</code>）と <code>__hash__</code> は内容（昇順のキーと値の組）に基づき、内部のブロック分割やファクトリには依存しません。",
     ],
     "sections": [
         ("h2", "メソッドと演算"),
         ("methods", [
             ("OrderedMap<K, V>(factory: fn() -> V)", "既定値ファクトリを渡して空の辞書を作る", "init"),
-            ("m[k]", "読み取り。無ければファクトリで生成して登録する", "getitem"),
+            ("m[k]", "読み取り。通常は未登録ならファクトリの値を返すだけで登録しない（書き込み時に登録。値が参照クラス等のときは読み取りでも登録・共有する）", "getitem"),
             ("m[k] = v", "書き込み（<code>__setitem__</code>）", "setitem"),
+            ("get(key: K) -> Option<V>", "キーがあれば <code>Some(値)</code>、無ければ <code>None</code> を返す（登録しない）", "get"),
             ("remove(key: K) -> bool", "キーを削除する。削除できたら <code>true</code>", "remove"),
             ("erase(key: K) -> bool", "<code>remove</code> の別名", "erase"),
             ("has(key: K) -> bool", "キーの有無（登録しない）", "has"),
@@ -684,15 +684,19 @@ PAGES = [
         ("h2", "注意"),
         ("ul", [
             "<code>for k in m</code> はキーを昇順に回り、反復は開始時点のスナップショットです",
-            "内部用のメソッド（<code>find_bucket</code> / <code>find_in_bucket</code> / <code>insert_at</code> / <code>split_bucket</code>）も公開されていますが、利用側から呼ぶものではありません",
         ]),
         ("example", {
-            "title": "昇順のキーと読み取りでの登録",
-            "code": "m = OrderedMap<str, int>(() => 0)\nm[\"b\"] += 2\nm[\"a\"] += 1\n<< m.len\n<< m.keys()\n<< m.min_key()\n<< m.max_key()\n<< m.has(\"c\")\n<< m[\"c\"]\n<< m.has(\"c\")\n<< m.remove(\"c\")",
-            "stdout": "2\na b\na\nb\nfalse\n0\ntrue\ntrue\n",
+            "title": "昇順のキーと読み取りでは登録されないこと",
+            "code": "m = OrderedMap<str, int>(() => 0)\nm[\"b\"] += 2\nm[\"a\"] += 1\n<< m.len\n<< m.keys()\n<< m.min_key()\n<< m.max_key()\n<< m.has(\"c\")\n<< m[\"c\"]\n<< m.has(\"c\")\nmatch m.get(\"a\"):\n    case Some(v):\n        << v\n    case None:\n        << -1\n<< m.remove(\"a\")",
+            "stdout": "2\na b\na\nb\nfalse\n0\nfalse\n1\ntrue\n",
+        }),
+        ("example", {
+            "title": "値クラスなので代入先と独立",
+            "code": "m = OrderedMap<str, int>(() => 0)\nm[\"a\"] = 1\nn = m\nn[\"a\"] = 9\n<< m[\"a\"]\n<< n[\"a\"]",
+            "stdout": "1\n9\n",
         }),
     ],
-    "related": ["orderedset", "dict", "set"],
+    "related": ["orderedset", "dict", "set", "option"],
 },
 
 # ---------------------------------------------------------------- Deque
@@ -1006,6 +1010,46 @@ PAGES = [
     "related": ["deque", "pos2"],
 },
 
+# ---------------------------------------------------------------- ModInt
+{
+    "slug": "modint",
+    "name": "ModInt<M>",
+    "kind": "クラス",
+    "group": "基本の型",
+    "summary": "任意の定数法 M の剰余クラス（mint99 / mint17 の実体）",
+    "keywords": ["剰余", "法", "mod", "modint", "逆元", "素数", "mint99", "mint17"],
+    "signature": "value class ModInt<M: int>\nコンストラクタ ModInt<M>(x: int)",
+    "intro": [
+        "任意の整数定数 <code>M</code> を法とする剰余を表す <code>value class</code> です。"
+        "<a href=\"mint99.html\">mint99</a>（<code>type mint99 = ModInt&lt;998244353&gt;</code>）と "
+        "<a href=\"mint17.html\">mint17</a>（<code>type mint17 = ModInt&lt;1000000007&gt;</code>）は、この型の別名です。",
+        "コンストラクタは引数を 0 以上 <code>M</code> 未満に正規化します。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、"
+        "右辺に <code>int</code> を渡す混合演算（<code>a + 1</code> など）も書けます（<code>int</code> を左辺に置けるのは <code>mint99</code> / <code>mint17</code> です）。"
+        "法の異なる <code>ModInt</code> 同士の演算は型エラーになります。",
+        "<code>inv</code> と割り算（および負の指数の累乗）はフェルマーの小定理を使うため、<strong>法 <code>M</code> が素数であること</strong>と、"
+        "<strong>逆元を取る値が 0 でないこと</strong>が前提です（0 の逆元・0 除算は実行時エラー <code>エラー: 0 の逆元は存在しません</code>）。"
+        "また、乗算や累乗の途中で剰余を取る前に符号付き <code>int</code> で積を計算するため、"
+        "<strong><code>(M - 1) * (M - 1)</code> が符号付き 64 ビット整数 <code>int</code> に収まる範囲</strong>（目安として <code>M &lt;= 3037000499</code>）で使ってください。",
+    ],
+    "sections": [
+        ("methods", [
+            ("ModInt<M>(x: int)", "コンストラクタ。<code>x</code> を法 <code>M</code> で割った剰余（0 以上 <code>M</code> 未満）に正規化して保持します", "init"),
+            ("val() -> int", "保持している値（0 以上 <code>M</code> 未満）を <code>int</code> で返します。プロパティ（<code>x.val</code> とも書ける）", "val"),
+            ("inv() -> ModInt<M>", "逆元を返します（フェルマーの小定理。法 <code>M</code> は素数が前提）。値が 0 のときは実行時エラー。プロパティ（<code>x.inv</code> とも書ける）", "inv"),
+            ("__add__ / __sub__ / __mul__ / __div__", "四則演算。相手は同じ法の <code>ModInt&lt;M&gt;</code> または <code>int</code>。割り算は逆元との積で、0 で割ると実行時エラー", "ops"),
+            ("__pow__(n: int)", "累乗（二分累乗）。負の指数は逆元の累乗になります", "pow"),
+            ("__eq__ / __ne__", "等号比較。<code>value class</code> の自動生成により同じ法の <code>ModInt&lt;M&gt;</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます", "eq"),
+            ("__bool__()", "値が 0 以外なら真（<code>if</code> などの条件に書ける）", "bool"),
+        ]),
+        ("example", {
+            "title": "任意の素数を法にする",
+            "code": "type mint7 = ModInt<7>\na = mint7(3)\nb = mint7(5)\n<< a + b\n<< a * b\n<< a / b\n<< b.inv()\n<< a ** 4\n<< a + 10\n<< ModInt<998244353>(5) == mint99(5)",
+            "stdout": "1\n1\n2\n3\n4\n6\ntrue\n",
+        }),
+    ],
+    "related": ["mint99", "mint17", "int"],
+},
+
 # ---------------------------------------------------------------- mint99
 {
     "slug": "mint99",
@@ -1016,7 +1060,7 @@ PAGES = [
     "keywords": ["剰余", "法", "mod", "modint", "998244353", "逆元", "素数"],
     "signature": "value class（type mint99 = ModInt<998244353>）\nコンストラクタ mint99(x: int)",
     "intro": [
-        "法 998244353（素数）で割った剰余を表す値です。コンストラクタは引数を 0 以上 法 未満に"
+        "法 998244353（素数）で割った剰余を表す値です（<a href=\"modint.html\">ModInt&lt;M&gt;</a> の別名）。コンストラクタは引数を 0 以上 法 未満に"
         "正規化します（負数や法以上の値も渡せます）。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、"
         "<code>int</code> との混合演算は <code>m + 1</code> でも <code>1 + m</code> でも書けます。",
         "割り算は逆元との積で、逆元はフェルマーの小定理（a の 法−2 乗）で求めます。"
@@ -1052,7 +1096,7 @@ PAGES = [
             "stdout": "1\n2\n5\n6\n",
         }),
     ],
-    "related": ["mint17", "int", "zero_mint99", "dict", "segtree"],
+    "related": ["modint", "mint17", "int", "zero_mint99", "dict", "segtree"],
 },
 
 # ---------------------------------------------------------------- mint17
@@ -1065,7 +1109,7 @@ PAGES = [
     "keywords": ["剰余", "法", "mod", "modint", "1000000007", "逆元", "素数"],
     "signature": "value class（type mint17 = ModInt<1000000007>）\nコンストラクタ mint17(x: int)",
     "intro": [
-        "法 1000000007（素数）で割った剰余を表す値です。使い方は <a href=\"mint99.html\">mint99</a> と"
+        "法 1000000007（素数）で割った剰余を表す値です（<a href=\"modint.html\">ModInt&lt;M&gt;</a> の別名）。使い方は <a href=\"mint99.html\">mint99</a> と"
         "全く同じで、法だけが違います。コンストラクタは引数を 0 以上 法 未満に正規化し、"
         "四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code>（負の指数は逆元経由）が使えます。"
         "<code>int</code> との混合演算は両方向とも書けます。",
@@ -1089,7 +1133,7 @@ PAGES = [
             "stdout": "500000004\n500000004\n500000004\n1000000006\n0\n6\n",
         }),
     ],
-    "related": ["mint99", "int", "zero_mint17", "dict", "segtree"],
+    "related": ["modint", "mint99", "int", "zero_mint17", "dict", "segtree"],
 },
 
 # ---------------------------------------------------------------- zero_mint99 / zero_mint17
@@ -1371,8 +1415,8 @@ PAGES = [
             ("hi", "終端値（フィールド）", "hi"),
             ("incl", "終端を含むなら 1、含まないなら 0（フィールド）", "incl"),
             ("rev", "向きを反転した範囲（プロパティとして <code>r.rev</code> と書く）", "rev"),
-            ("step(k)", "正の整数 <code>k</code> おきにたどる範囲を返す。<code>k</code> が 0 以下なら実行時エラー"
-             "（<code>Range.step の幅は正の整数でなければなりません</code>）", "step"),
+            ("step(k)", "正の整数 <code>k</code> おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー"
+             "（<code>エラー: Range.step の幅は正の整数でなければなりません</code>。debug では標準ライブラリ内の位置と呼び出し元が付く）", "step"),
         ]),
         ("h2", "注意"),
         ("ul", [
@@ -1946,13 +1990,14 @@ PAGES = [
     "signature": "def print_int(n: int)",
     "intro": [
         "整数を10進で標準出力へ出します。<strong>改行は付きません</strong>。"
-        "もとは prelude 内部の出力補助で、改行つきで出したいときは <a href=\"print.html\">print</a> を使うか、"
-        "<code>putchar(10)</code> を続けてください。",
+        "もとは prelude 内部の出力補助です。利用者向けの入出力には <a href=\"print.html\">print</a> と <code>in</code> を使ってください。"
+        "改行つきで出すには <code>print(x)</code>、改行なしで出すには <code>print(x, end=&quot;&quot;)</code> が使えます。"
+        "<code>print_int(x)</code> の後に改行を出すときは <code>print(&quot;&quot;)</code> を続けます。",
     ],
     "sections": [
         ("example", {
-            "title": "改行は自分で付ける",
-            "code": "print_int(42)\nputchar(10)\nprint_int(0 - 7)\nputchar(10)",
+            "title": "改行は自分で付ける（通常は print を使う）",
+            "code": "print_int(42)\nprint(\"\")\nprint(0 - 7, end=\"\")\nprint(\"\")",
             "stdout": "42\n-7\n",
         }),
     ],

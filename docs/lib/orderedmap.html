@@ -33,6 +33,7 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
@@ -129,16 +130,17 @@
 <p class="lede">キーを昇順に保持する辞書（defaultdict 式）</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class OrderedMap&lt;K, V&gt;</pre>
+<pre>value class OrderedMap&lt;K, V&gt;</pre>
 </figure>
 <p>キーを昇順に保つ辞書です。キー型には <code>__lt__</code> と <code>__eq__</code> が必要で、構築には既定値ファクトリ（<code>fn() -&gt; V</code>）を渡します（<code>OrderedMap&lt;str, int&gt;(() =&gt; 0)</code> など）。内部は <a href="orderedset.html">OrderedSet</a> と同じソート済みブロック配列です。</p>
-<p><strong>参照クラス</strong>（<code>value class</code> ではない通常の <code>class</code>）で、代入しても実体を共有します。<a href="dict.html">Dict</a> と違って、読み取り <code>m[k]</code> でも<strong>キーが無ければファクトリで生成して登録します</strong>。そのため無印引数（読み取り専用）の <code>OrderedMap</code> には <code>m[k]</code> が使えません（コンパイルエラー）。登録せずに調べるには <code>has</code> を使ってください（<code>get</code> はありません）。</p>
+<p><code>OrderedMap</code> は <code>value class</code>（値セマンティクス）です。代入ではディープコピーされて独立になり、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。<a href="dict.html">Dict</a> と同じく、読み取り <code>m[k]</code> は通常、未登録ならファクトリの値を返すだけで<strong>登録しません</strong>（書き込み時に登録します）。そのため無印引数（読み取り専用）からも <code>m[k]</code> で読めます。ただし値が参照クラスおよびそれを含む対象の値型のときは、<code>Dict</code> と同じく添字読み取り時に登録・共有します。登録せずにキーの有無と値を同時に調べるには <code>get(k) -&gt; Option&lt;V&gt;</code> を使ってください。等価比較（<code>==</code> / <code>!=</code>）と <code>__hash__</code> は内容（昇順のキーと値の組）に基づき、内部のブロック分割やファクトリには依存しません。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>OrderedMap&lt;K, V&gt;(factory: fn() -&gt; V)</code></td><td>既定値ファクトリを渡して空の辞書を作る</td></tr>
-  <tr id="m-getitem"><td><code>m[k]</code></td><td>読み取り。無ければファクトリで生成して登録する</td></tr>
+  <tr id="m-getitem"><td><code>m[k]</code></td><td>読み取り。通常は未登録ならファクトリの値を返すだけで登録しない（書き込み時に登録。値が参照クラス等のときは読み取りでも登録・共有する）</td></tr>
   <tr id="m-setitem"><td><code>m[k] = v</code></td><td>書き込み（<code>__setitem__</code>）</td></tr>
+  <tr id="m-get"><td><code>get(key: K) -&gt; Option&lt;V&gt;</code></td><td>キーがあれば <code>Some(値)</code>、無ければ <code>None</code> を返す（登録しない）</td></tr>
   <tr id="m-remove"><td><code>remove(key: K) -&gt; bool</code></td><td>キーを削除する。削除できたら <code>true</code></td></tr>
   <tr id="m-erase"><td><code>erase(key: K) -&gt; bool</code></td><td><code>remove</code> の別名</td></tr>
   <tr id="m-has"><td><code>has(key: K) -&gt; bool</code></td><td>キーの有無（登録しない）</td></tr>
@@ -150,10 +152,9 @@
 <h2 id="search-注意">注意</h2>
 <ul>
   <li><code>for k in m</code> はキーを昇順に回り、反復は開始時点のスナップショットです</li>
-  <li>内部用のメソッド（<code>find_bucket</code> / <code>find_in_bucket</code> / <code>insert_at</code> / <code>split_bucket</code>）も公開されていますが、利用側から呼ぶものではありません</li>
 </ul>
 <figure class="code">
-  <figcaption>例 — 昇順のキーと読み取りでの登録</figcaption>
+  <figcaption>例 — 昇順のキーと読み取りでは登録されないこと</figcaption>
 <pre>m = OrderedMap&lt;str, int&gt;(() =&gt; 0)
 m["b"] += 2
 m["a"] += 1
@@ -164,7 +165,12 @@ m["a"] += 1
 &lt;&lt; m.has("c")
 &lt;&lt; m["c"]
 &lt;&lt; m.has("c")
-&lt;&lt; m.remove("c")</pre>
+match m.get("a"):
+    case Some(v):
+        &lt;&lt; v
+    case None:
+        &lt;&lt; -1
+&lt;&lt; m.remove("a")</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
@@ -174,14 +180,30 @@ a
 b
 false
 0
-true
+false
+1
 true</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 値クラスなので代入先と独立</figcaption>
+<pre>m = OrderedMap&lt;str, int&gt;(() =&gt; 0)
+m["a"] = 1
+n = m
+n["a"] = 9
+&lt;&lt; m["a"]
+&lt;&lt; n["a"]</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1
+9</pre>
 </figure>
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a> — 重複しない要素を昇順に保持する集合。順位の問い合わせができる</li>
   <li><a href="dict.html">Dict&lt;K, V&gt;</a> — 辞書。無いキーは読むと既定値、書くと登録</li>
   <li><a href="set.html">Set&lt;T&gt;</a> — 重複しない要素の集合</li>
+  <li><a href="option.html">Option&lt;T&gt;</a> — 値があるかないかを表す列挙型。Some(値) と None</li>
 </ul>
 </main>
 </div>

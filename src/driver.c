@@ -410,6 +410,7 @@ static Function* load_program_with(char* text, char* name, bool is_prelude) {
 }
 
 Function* load_program(char* path) {
+    case_reset_vars = NULL;
     char canon[PATH_MAX];
     if (realpath(path, canon)) {
         mark_mod_loaded(canon);
@@ -430,6 +431,7 @@ Function* load_program_prelude_text(char* text, char* path) {
 
 // ファイルではなく、メモリ上のソース文字列から読み込む（LSP サーバー用）
 Function* load_program_text(char* text, char* name) {
+    case_reset_vars = NULL;
     return load_program_with(text, name, false);
 }
 

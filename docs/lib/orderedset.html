@@ -33,6 +33,7 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
@@ -129,11 +130,11 @@
 <p class="lede">重複しない要素を昇順に保持する集合。順位の問い合わせができる</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class OrderedSet&lt;T&gt;</pre>
+<pre>value class OrderedSet&lt;T&gt;</pre>
 </figure>
 <p>重複しない要素を昇順に保つ集合です。要素の追加・削除・所属判定に加えて、最小・最大、<code>lower_bound</code> / <code>upper_bound</code>（0 始まりの順位）、k 番目の要素を取り出せます。要素型には <code>__lt__</code> と <code>__eq__</code> が必要です。内部はソート済みブロック配列（B-Tree 相当の1段分割）です。</p>
 <p>構築は <code>OrderedSet&lt;int&gt;()</code>（空）と <code>OrderedSet(a)</code>（配列 <code>a</code> の要素を追加して作る）の2通りです。</p>
-<p><strong>参照クラス</strong>（<code>value class</code> ではない通常の <code>class</code>）です。<code>t = s</code> は同じ実体を共有し、<code>t.add(x)</code> は <code>s</code> にも見えます（<a href="set.html">Set</a> や <a href="dict.html">Dict</a> が値として独立にコピーされるのとは異なります）。</p>
+<p><code>OrderedSet</code> は <code>value class</code>（値セマンティクス）です。代入（<code>t = s</code>）ではディープコピーされて独立になり、一方への変更は他方へ伝わりません。無印の関数引数は読み取り専用で、関数内で書き換えるには <code>rw</code>、複製せず読むだけなら <code>ro</code> を使います。等価比較（<code>==</code> / <code>!=</code>）・<code>__hash__</code>・<code>__str__</code> は内容（昇順の要素列）に基づき、内部のブロック分割には依存しません。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
@@ -153,7 +154,6 @@
 <h2 id="search-注意">注意</h2>
 <ul>
   <li><code>for x in s</code> は昇順に回り、反復は開始時点のスナップショットです。条件に書くと「空でなければ真」で判定されます</li>
-  <li>内部用のメソッド（<code>find_bucket</code> / <code>find_in_bucket</code> / <code>split_bucket</code>）も公開されていますが、利用側から呼ぶものではありません</li>
 </ul>
 <figure class="code">
   <figcaption>例 — 追加・順位・反復</figcaption>
@@ -190,15 +190,19 @@ true
 5</pre>
 </figure>
 <figure class="code">
-  <figcaption>例 — 参照クラスなので代入先と共有される</figcaption>
+  <figcaption>例 — 値クラスなので代入先と独立</figcaption>
 <pre>s = OrderedSet([1, 2])
 t = s
 t.add(100)
-&lt;&lt; s.len</pre>
+&lt;&lt; s.len
+&lt;&lt; t.len
+&lt;&lt; s == OrderedSet([2, 1])</pre>
 </figure>
 <figure class="out">
   <figcaption>出力</figcaption>
-<pre>3</pre>
+<pre>2
+3
+true</pre>
 </figure>
 <h2 id="search-関連項目">関連項目</h2>
 <ul>

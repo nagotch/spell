@@ -204,3 +204,58 @@ print(first_true(0..=M, _ >= M), last_true((-M - 1)..0, _ < -M))
 -9223372036854775808 9223372036854775807 12
 9223372036854775807 -9223372036854775808
 
+=== b2-pow-overflow-trap-debug
+# `**` も `*` と同じく、debug ではあふれを位置つきで止める
+--- runtime-error
+x = 3
+print(x ** 100)
+--- flags --debug
+--- message
+エラー: 整数がオーバーフローしました（
+
+=== b2-pow-overflow-trap-compound
+--- runtime-error
+x = 3
+x **= 50
+print(x)
+--- flags --debug
+--- message
+エラー: 整数がオーバーフローしました（
+
+=== b2-pow-overflow-trap-negative-base
+--- runtime-error
+x = -2
+print(x ** 64)
+--- flags --debug
+--- message
+エラー: 整数がオーバーフローしました
+
+=== b2-pow-boundary-ok-debug
+# 結果が int に収まるなら、途中の底の二乗の余りがあふれても止まらない
+--- run
+a = in
+b = in
+print(2 ** 62, a ** 62, (-2) ** 63, 3 ** 39, 10 ** 18, 0 ** 0, b ** 1000000)
+--- stdin
+2
+1
+--- flags --debug
+--- out
+4611686018427387904 4611686018427387904 -9223372036854775808 4052555153018976267 1000000000000000000 1 1
+
+=== b2-pow-wraps-submit
+# 提出モードでは従来どおり巻き戻る（検査しない）
+--- run
+x = 3
+print(x ** 100)
+--- flags --submit
+--- out
+-2984622845537545263
+
+=== b2-pow-submit-asm-has-no-overflow-check
+--- compile
+def main() { x = in; print(x ** 5); }
+--- flags --submit
+--- asm-lacks fixed
+jo __spell_dbgerr
+

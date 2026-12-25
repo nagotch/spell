@@ -1095,3 +1095,110 @@ def main():
 型
 
 
+=== b3-noinit-ref-field-error
+# __init__ の無いクラスの参照クラス型フィールドは null 相当になるので、構築をコンパイルエラーにする
+--- error noeol
+class C { p: [int]; def __init__(self) { self.p = [1, 2]; } }
+class E { c: C; }
+def main() { e = E(); print(e.c.p.len); }
+--- message
+参照クラス型のフィールド`c`（`C`型）を初期化できません
+
+=== b3-noinit-self-ref-error
+--- error noeol
+class N { v: int; next: N; }
+def main() { n = N(); n.v = 1; }
+--- message
+参照クラス型のフィールド`next`（`N`型）を初期化できません
+
+=== b3-noinit-generic-ref-error
+--- error noeol
+class C { v: int; def __init__(self) { self.v = 1; } }
+class B<T> { t: T; c: C; }
+def main() { b = B<int>(); b.t = 1; }
+--- message
+参照クラス型のフィールド`c`（`C`型）を初期化できません
+
+=== b3-noinit-value-and-scalar-fields-ok
+# 数値・bool・str・配列・タプル・Dict・value class・enum のフィールドは従来どおり構築できる
+--- run noeol
+value class V { x: int; y: int; }
+enum Col: Red | Green;
+class E { n: int; f: float; b: bool; s: str; a: [int]; d: Dict<int, int>; t: (int, int); v: V; c: Col; }
+def main() {
+    e = E();
+    e.s = "ab"; e.a = [1, 2]; e.d = Dict<int, int>(); e.t = (3, 4); e.v = V(5, 6); e.c = Green;
+    print(e.n, e.f, e.b, e.s, e.a, e.d.len, e.t, e.v.x);
+    match e.c:
+        case Green:
+            print("green")
+        case _:
+            print("other")
+}
+--- out
+0 0 false ab 1 2 0 (3, 4) 5
+green
+
+=== b3-ref-field-with-init-ok
+--- run noeol
+class C { v: int; def __init__(self) { self.v = 7; } }
+class E { c: C; def __init__(self) { self.c = C(); } }
+def main() { e = E(); print(e.c.v); }
+--- out
+7
+
+=== b5-generic-value-class-explicit-eq
+# ジェネリックな値クラスで自分の型を取る __eq__ を書いても、自動生成と二重にならない
+--- run
+value class Box<T>:
+    v: T
+    w: int
+    def __eq__(ro self, o: Box<T>) -> bool:
+        return self.v == o.v
+
+def main():
+    a = Box<int>(1, 2)
+    b = Box<int>(1, 3)
+    c = Box<int>(2, 2)
+    print(a == b, a == c, a != b)
+--- out
+true false false
+
+=== b5-generic-value-class-eq-other-instantiation
+--- run
+value class Box<T>:
+    v: T
+    def __eq__(ro self, ro o: Box<int>) -> bool:
+        return true
+
+def main():
+    a = Box<str>("a")
+    print(a == Box<str>("a"), a == Box<str>("b"))
+--- out
+true false
+
+=== b6-modint-arbitrary-prime
+# ModInt<M> は任意の素数の法で使える（mint99 / mint17 はその別名）
+--- run
+def main():
+    a = ModInt<7>(10)
+    b = ModInt<7>(5)
+    print((a + b).val, (a - b).val, (a * b).val, (a / b).val, a.inv.val, (a ** 100).val, (a ** -1).val)
+    print((a + 4).val, (a * 3).val, a == 3, a != 3)
+    c = ModInt<13>(-1)
+    print(c.val, (c * c).val)
+    d = mint99(5)
+    e = ModInt<998244353>(5)
+    print(d == e, (d / 2).val, (d ** -2).val)
+--- out
+1 5 1 2 5 4 5
+0 2 true false
+12 1
+true 499122179 319438193
+
+=== b6-modint-zero-inverse
+--- runtime-error noeol
+def main() { t = ModInt<7>(0); print(t.inv.val); }
+--- message
+0 の逆元は存在しません
+

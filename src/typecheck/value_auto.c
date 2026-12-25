@@ -178,7 +178,8 @@ static bool has_self_binary_method(Class* klass, const char* name, int len) {
             continue;
         }
         Type* pt = fn->param_types[1];
-        if (pt && pt->kind == TY_CLASS && pt->klass == klass) {
+        // ジェネリックな型の引数は原型を指すことがあるため、型引数も比較する。
+        if (pt && pt->kind == TY_CLASS && type_strict_equals(pt, klass->type)) {
             return true;
         }
     }

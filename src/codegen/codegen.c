@@ -5394,10 +5394,12 @@ static void gen_rax_satop(Node* node) {
 // int 同士の冪乗: 繰り返し二乗法のループをその場に
 // 展開する。呼び出しも配列確保もない。指数が負なら 0（型検査で
 // 負の定数は弾いてあるので、ここに来るのは実行時に決まる負数
-// だけ）、指数 0 なら 1（0 ** 0 も 1）。溢れは imul の回り込み
-// （他の int 演算と同じ）。rcx = 指数、rax = 底、rdx = 結果
+// だけ）、指数 0 なら 1（0 ** 0 も 1）。溢れは、提出モードでは imul の回り込み、
+// debug モードでは位置つきの停止（`*` と同じ）。rcx = 指数、rax = 底、rdx = 結果
 static void gen_rax_pow(Node* node) {
     int label = new_label();
+    // debug モードだけ、あふれを他の int 演算と同じ地点エラーで検査する
+    int site = spell_debug_mode ? new_dbg_site(node, DBG_SITE_OVERFLOW) : 0;
     gen_rax(node->left_child);
     emit_push("rax");
     gen_rax(node->right_child);
@@ -5414,10 +5416,23 @@ static void gen_rax_pow(Node* node) {
     printf("test rcx, 1\n");
     printf("je .Lpowsq%d\n", label);
     printf("imul rdx, rax\n");
+    if (spell_debug_mode) {
+        printf("jo __spell_dbgerr%d\n", site);
+    }
     printf(".Lpowsq%d:\n", label);
-    printf("imul rax, rax\n");
-    printf("shr rcx, 1\n");
-    printf("jnz .Lpowloop%d\n", label);
+    if (spell_debug_mode) {
+        // 最後の周では底の二乗は不要（それがあふれても結果は有効）なので、
+        // 指数を使い切ったらその二乗の前に抜ける
+        printf("shr rcx, 1\n");
+        printf("jz .Lpowdone%d\n", label);
+        printf("imul rax, rax\n");
+        printf("jo __spell_dbgerr%d\n", site);
+        printf("jmp .Lpowloop%d\n", label);
+    } else {
+        printf("imul rax, rax\n");
+        printf("shr rcx, 1\n");
+        printf("jnz .Lpowloop%d\n", label);
+    }
     printf(".Lpowdone%d:\n", label);
     printf("mov rax, rdx\n");
 }
@@ -5515,8 +5530,48 @@ static void gen_rax_flop(Node* node) {
     }
 }
 
+// ケースの終わりのリセット: ケースで作ったグローバルを解放してゼロへ
+// 戻す。ケース本体（__spell_testcase）が return した後に走るため、
+// そのケースの借用はすべて終わっている。次のケースは、プログラムを
+// 起動し直した直後と同じ（グローバルがゼロ値）状態から始まる。
+// 汚染・借用のグローバル（free_it が偽）は解放せずゼロ化だけ行う
+static void gen_case_reset(Node* node) {
+    (void)node;
+    for (CaseResetVar* v = case_reset_vars; v; v = v->next) {
+        Node probe;
+        memset(&probe, 0, sizeof(probe));
+        probe.name = v->name;
+        probe.len = v->len;
+        Type* gt = find_global_type(&probe);
+        if (global_tuple_inline(&probe)) {
+            // インラインのタプルはスカラだけを持つ。全バイトをゼロにする
+            int bytes = type_layout_at(gt, LAYOUT_PLACE_GLOBAL).storage_bytes;
+            for (int off = 0; off < bytes; off += 8) {
+                printf("mov qword ptr [rip + ");
+                print_global_label(v->len, v->name);
+                printf(" + %d], 0\n", off);
+            }
+            continue;
+        }
+        if (v->free_it) {
+            int skip = new_label();
+            emit_mov_reg_from_gvar("rdi", v->len, v->name);
+            printf("test rdi, rdi\n");
+            printf("jz .L%d\n", skip);
+            if (type_is_value_class(gt) && !is_str_type(gt)) {
+                emit_free_inst_call(layout_class(gt));
+            } else {
+                emit_free_value_call(gt, copy_depth(gt));
+            }
+            printf(".L%d:\n", skip);
+        }
+        emit_zero_gvar(v->len, v->name);
+    }
+}
+
 static void gen_rax(Node* node) {
     switch (node->kind) {
+        case ND_CASE_RESET: gen_case_reset(node); break;
         case ND_NUM: gen_rax_num(node); break;
         case ND_BOOL: gen_rax_num(node); break;
         case ND_LVAR:
@@ -6922,15 +6977,25 @@ void codegen(Function* prog) {
                 }
             }
         }
-        // 空配列の min / max の専用エラー関数は、debug モードでは本体の代わりに
-        // 位置つきの地点スタブへ飛ぶ（Deque / Heap の空エラーと同じ形式）
-        if (spell_debug_mode && prog->from_prelude && !prog->klass && prog->len == 17
-                && !memcmp(prog->name, "__empty_array_m", 15)
-                && (prog->name[15] == 'i' || prog->name[15] == 'a')) {
-            Node site = {0};
-            site.tok = prog->name_tok;
-            printf("jmp __spell_dbgerr%d\n", asm_rt_new_dbg_site(&site, true, prog->src_file,
-                prog->name[15] == 'i' ? DBG_SITE_EMPTY_ARRAY_MIN : DBG_SITE_EMPTY_ARRAY_MAX));
+        // 専用エラー関数（空配列の min / max / pop、Range.step の幅）は、debug モードでは
+        // 本体の代わりに位置つきの地点スタブへ飛ぶ（Deque / Heap の空エラーと同じ形式）
+        if (spell_debug_mode && prog->from_prelude && !prog->klass) {
+            static const struct { const char* name; DbgSiteKind kind; } site_fns[] = {
+                { "__empty_array_min", DBG_SITE_EMPTY_ARRAY_MIN },
+                { "__empty_array_max", DBG_SITE_EMPTY_ARRAY_MAX },
+                { "__empty_array_pop", DBG_SITE_EMPTY_ARRAY_POP },
+                { "__range_step_error", DBG_SITE_RANGE_STEP },
+            };
+            for (size_t i = 0; i < sizeof(site_fns) / sizeof(site_fns[0]); i++) {
+                if (prog->len == (int)strlen(site_fns[i].name)
+                        && !memcmp(prog->name, site_fns[i].name, prog->len)) {
+                    Node site = {0};
+                    site.tok = prog->name_tok;
+                    printf("jmp __spell_dbgerr%d\n", asm_rt_new_dbg_site(&site, true, prog->src_file,
+                        site_fns[i].kind));
+                    break;
+                }
+            }
         }
         cg_current_fn = prog;
         if (spell_run_mode && prog->from_prelude) {
