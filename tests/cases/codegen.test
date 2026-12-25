@@ -2046,3 +2046,43 @@ SP
 test -s expr.s
 diff -u expr.s arg.s
 
+
+=== a3-statement-loop-no-trailing-xor
+# 文の位置のループは値を使わないので、ループを抜けた後に xor eax, eax を出さない
+# （main の末尾の戻り値 0 だけが残る）
+--- compile
+def main() {
+    n = 3
+    s = 0
+    for i in n { s += i }
+    for j in n { s += j * 2 }
+    print(s)
+}
+--- asm-count 1 fixed in=main
+xor eax, eax
+
+=== a3-statement-loop-exit-status
+# ループが最後の文でも、終了コードは 0 のまま。break / continue や入れ子も同じ
+--- run
+def f(n: int) -> int {
+    s = 0
+    i = 0
+    while i < n {
+        i += 1
+        if i % 2 == 0 { continue }
+        j = 0
+        while j < i { j += 1; if j > 3 { break } s += j }
+    }
+    return s
+}
+def main() {
+    print(f(10))
+    for k in 3 { print(k) }
+}
+--- exit 0
+--- out
+25
+0
+1
+2
+

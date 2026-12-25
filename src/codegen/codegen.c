@@ -4562,7 +4562,9 @@ static void emit_run_statement(Node* node) {
     }
 }
 
-static void gen_rax_while(Node* node) {
+// discard のときは文の位置のループで、値（rax）は使われないので
+// 末尾の xor eax, eax を出さない
+static void gen_rax_while(Node* node, bool discard) {
     int label = new_label();
     // ループへ入る: break / continue の対象として積む。
     // scope_depth は、このループより内側のスコープを解放する際の
@@ -4600,7 +4602,9 @@ static void gen_rax_while(Node* node) {
     cg_loops = loop.next;
     printf("jmp .Lbegin%d\n", label);
     printf(".Lend%d:\n", label);
-    printf("xor eax, eax\n");
+    if (!discard) {
+        printf("xor eax, eax\n");
+    }
 }
 
 static void gen_rax_block(Node* node) {
@@ -5566,7 +5570,7 @@ static void gen_rax(Node* node) {
         case ND_INPUT_CONSTRAINT: break;
         case ND_CONDITIONAL:
         case ND_IF: gen_rax_if(node, false); break;
-        case ND_WHILE: gen_rax_while(node); break;
+        case ND_WHILE: gen_rax_while(node, false); break;
         case ND_BLOCK: gen_rax_block(node); break;
         case ND_BINOP: gen_binop(node, false); break;
         case ND_BREAK:
@@ -5638,6 +5642,10 @@ static void gen_discard(Node* node) {
     }
     if (node->kind == ND_IF) {
         gen_rax_if(node, true);
+        return;
+    }
+    if (node->kind == ND_WHILE) {
+        gen_rax_while(node, true);
         return;
     }
     if (node->kind == ND_BLOCK) {
