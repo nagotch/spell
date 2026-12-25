@@ -71,7 +71,7 @@ INTERNAL_METHODS = {
     "OrderedSet": {"find_bucket", "find_in_bucket", "split_bucket"},
     "OrderedMap": {"find_bucket", "find_in_bucket", "split_bucket", "insert_at"},
     "Deque": {"grow"},
-    "array": {"sort_intro", "sort_heap", "sort_sift"},
+    "array": {"sort_range", "sort_intro", "sort_heap", "sort_sift"},
     "LazySegTree": {"push", "apply_node", "set_rec", "get_rec", "prod_rec", "apply_rec"},
 }
 
@@ -182,11 +182,8 @@ def method_rows(page):
 
 
 def page_names(page):
-    """ページが説明している名前（slug・name の語・signature の語）。"""
-    names = {page["slug"], page["slug"].lower()}
-    names |= set(re.findall(r"\w+", page["name"]))
-    names |= set(re.findall(r"\w+", page.get("signature", "")))
-    return names
+    """ページの表題に並ぶ API 名。型パラメータは名前に含めない。"""
+    return set(re.findall(r"(?:^| / )(\w+)", page["name"]))
 
 
 # ---------------------------------------------------------------- 各検査
@@ -267,12 +264,14 @@ def check_api_coverage(errors, sources, classes, top):
         for name in sorted(top[kind]):
             if name.startswith("_"):
                 continue
-            if name not in page_name_union and name.lower() not in page_name_union:
+            if name not in page_name_union:
                 errors.append(f"std の公開 {kind} {name} に lib のページがありません")
 
     # (d) 逆向き: ドキュメントに書かれた名前が std に実在する
     known = set(classes) | top["def"] | top["const"] | top["enum"] | top["type"] | BUILTIN_NAMES
     for page in pages:
+        for name in sorted(page_names(page) - known):
+            errors.append(f"lib/{page['slug']}.html の {name} が std にありません")
         owners = page_classes(page, classes)
         if not owners:
             continue
@@ -302,7 +301,7 @@ def check_api_coverage(errors, sources, classes, top):
                 errors.append(f"reference §16 の {name.group(0)} が std にありません")
     # §16 に載っているべき公開名
     section_text = html.unescape(section)
-    for name in sorted(set(classes) | top["def"] | top["const"] | top["enum"]):
+    for name in sorted(set(classes) | top["def"] | top["const"] | top["enum"] | top["type"]):
         if name.startswith("_") or name.endswith("Iter"):
             continue
         if name in ("ModInt",):
@@ -333,7 +332,7 @@ def check_facts(errors, sources, classes):
     # 6b. 型パラメータ・引数の上限（spell.h）
     header = read(SRC / "spell.h")
     for macro, pattern, label in (("MAX_TPARAMS", r"型と数値を合わせて(\d+)個まで", "型パラメータ"),
-                                  ("MAX_PARAMS", r"関数は引数(\d+)個まで", "関数の引数")):
+                                  ("MAX_PARAMS", r"(?:関数は引数|引数は最大)(\d+)個", "関数の引数")):
         m = re.search(rf"#define {macro}\s+(\d+)", header)
         found = re.findall(pattern, ref)
         if not m or not found:

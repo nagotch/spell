@@ -42,6 +42,7 @@ class str {
     }
 
     #[property]
+    #[doc("文字列の長さをバイト数で返す。")]
     def len(ro self) -> int {
         return self._chars.len;
     }

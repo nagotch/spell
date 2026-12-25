@@ -60,7 +60,7 @@
 === docs-examples
 # 手書きページ（reference / sugar / guide / index）のコード例が、載っている出力のとおりに動くこと
 --- script
-"$PYTHON" "$TESTS/../tools/check_doc_examples.py" --spell "$SPELL"
+"$PYTHON" "$TESTS/../tools/check_doc_examples.py" --spell "$SPELL" -j 1
 
 
 === nasm2gas-tailcall

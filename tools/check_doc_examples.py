@@ -17,6 +17,7 @@ docs/*.html（reference / sugar / guide / index など）の例は手書きで�
                                        （コードの figcaption を小文字にしたファイル名で保存）
 
 直後に out が無いコード（説明用の断片）は検査しない。
+実行例は明記されていない限り終了コード 0 を期待する。
 
 使い方:
   python3 tools/check_doc_examples.py              全ページ
@@ -79,7 +80,7 @@ def build_case(line, caption, body, outs):
     """出力側の figure から、実行条件と期待値を組み立てる。"""
     case = {"line": line, "title": caption, "code": body, "stdin": "",
             "stdout": None, "stderr": None, "compile_error": None,
-            "prefix": False, "exit": None}
+            "prefix": False, "exit": 0}
     for out_caption, text in outs:
         m = re.search(r"入力が「(.*?)」のときの出力", out_caption)
         if m:
@@ -97,6 +98,10 @@ def build_case(line, caption, body, outs):
             m = re.search(r"終了コードは (\d+)", out_caption)
             if m:
                 case["exit"] = int(m.group(1))
+        else:
+            raise ValueError(f"出力の見出しを解釈できません: {out_caption}")
+    if all(case[key] is None for key in ("stdout", "stderr", "compile_error")):
+        raise ValueError("入力に対応する出力がありません")
     return case
 
 
@@ -107,7 +112,6 @@ def run_case(spell, case):
         home = td / "home"
         home.mkdir()
         env = dict(os.environ, HOME=str(home), PYTHONDONTWRITEBYTECODE="1")
-        env.pop("SPELL_ASSERT_CALL_ALIGN", None)
         work = td / "work"
         work.mkdir()
         name = case["title"].lower() if case["compile_error"] is not None else "ex.sp"
@@ -124,8 +128,8 @@ def run_case(spell, case):
         except subprocess.TimeoutExpired:
             return "実行がタイムアウトしました"
     if case["compile_error"] is not None:
-        if r.returncode == 0:
-            return "コンパイルエラーになるはずの例がコンパイルできました"
+        if r.returncode != 1:
+            return f"コンパイラの終了コードが {r.returncode}（期待 1）"
         want, got = case["compile_error"].rstrip("\n"), r.stderr.rstrip("\n")
         if got != want:
             return f"コンパイラの出力が一致しません\n    期待: {want!r}\n    実際: {got!r}"
@@ -141,7 +145,7 @@ def run_case(spell, case):
         want, got = case["stderr"].rstrip("\n"), r.stderr.rstrip("\n")
         if got != want:
             return f"標準エラーが一致しません\n    期待: {want!r}\n    実際: {got!r}"
-    if case["exit"] is not None and r.returncode != case["exit"]:
+    if r.returncode != case["exit"]:
         return f"終了コードが {r.returncode}（期待 {case['exit']}）"
     return None
 
@@ -162,7 +166,11 @@ def main():
     cases = []
     for path in pages:
         for line, caption, body, outs in split_pages(path):
-            cases.append((path, build_case(line, caption, body, outs)))
+            try:
+                cases.append((path, build_case(line, caption, body, outs)))
+            except ValueError as error:
+                print(f"{path}:{line}: [{caption}] {error}", file=sys.stderr)
+                return 1
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         results = list(pool.map(lambda pc: run_case(spell, pc[1]), cases))
 
