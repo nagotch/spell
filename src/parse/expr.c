@@ -804,6 +804,22 @@ static Node* primary() {
         node->name = ident_token->str;
         node->len = ident_token->len;
         node->tok = ident_token;
+    } else if (ident_token && ident_token->len == 7 && !memcmp(ident_token->str, "INT_MAX", 7)) {
+        // int 最大値リテラル。`INF` や真理値リテラルと同じく、
+        // 式の位置では変数名として使えず再代入できない
+        node = create_node(ND_NUM);
+        node->val = LONG_MAX;
+        node->name = ident_token->str;
+        node->len = ident_token->len;
+        node->tok = ident_token;
+    } else if (ident_token && ident_token->len == 7 && !memcmp(ident_token->str, "INT_MIN", 7)) {
+        // int 最小値リテラル。負のリテラル表記では直接書けない -2^63 を
+        // ND_NUM として直接表す
+        node = create_node(ND_NUM);
+        node->val = LONG_MIN;
+        node->name = ident_token->str;
+        node->len = ident_token->len;
+        node->tok = ident_token;
     } else if (ident_token && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '(' && ident_is_value_call(ident_token)) {
         // 変数に収まった関数値の呼び出しは、名前呼び出しではなく値経由にする。
         // `(` は後置ループ側で ND_VCALL として消費する

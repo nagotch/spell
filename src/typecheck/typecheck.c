@@ -3930,6 +3930,11 @@ static Type* check_assign(Node* node) {
     if (node->left_child->kind == ND_INFLIT) {
         error_node(node->left_child, "`INF`には代入できません");
     }
+    // INT_MAX / INT_MIN も組み込みの整数リテラル。代入できない
+    if (node->left_child->kind == ND_NUM && node->left_child->name) {
+        error_node(node->left_child, "`%.*s`には代入できません",
+                node->left_child->len, node->left_child->name);
+    }
     // タプルの要素は不変。複合代入では対象ノードが
     // 右辺の読みと共有され、先に読みが検査されると ND_TINDEX へ
     // 作り替わっているため、そちらの形もここで先に弾く
