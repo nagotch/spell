@@ -870,6 +870,21 @@ typedef enum {
     RES_NO_MATCH   // 個数は合うが、型が合うものが無い
 } ResKind;
 
+static bool is_int_array_type(Type* t) {
+    return t && t->kind == TY_ARRAY && t->elem && t->elem->kind == TY_INT;
+}
+
+static bool is_inf_array_type(Type* t) {
+    return t && t->kind == TY_ARRAY && t->elem && t->elem->kind == TY_INF;
+}
+
+static const char* rw_widen_suffix(bool is_rw, Type* pt, Type* at) {
+    if (is_rw && is_inf_array_type(pt) && is_int_array_type(at)) {
+        return "（`rw`引数では`[int]`から`[inf]`への暗黙変換はできません）";
+    }
+    return "";
+}
+
 // 候補1件と引数列の合い具合: 2=完全（両方とも判明していて厳密一致）、
 // 1=緩い（unknown を含みつつ type_equals で一致）、0=不適合。
 // bool と int は type_equals でも一致しないため、別型として区別される
@@ -880,12 +895,15 @@ static int score_candidate(Function* fn, Type* arg_types[], int nargs) {
     for (int i = 0; i < nargs; i++) {
         Type* at = arg_types[i];
         Type* pt = fn_param(fn, off + i);
+        bool is_rw = fn->param_borrow[off + i] == BORROW_RW;
         if (type_has_unknown(at) || type_has_unknown(pt) || !type_strict_equals(at, pt)) {
             exact = false;
         }
-        // int の実引数を inf の引数へ広げる変換は、緩い一致として
-        // 数える。厳密な int 一致があればそちらが勝つ
-        if (!type_equals(at, pt) && !(at->kind == TY_INT && pt && pt->kind == TY_INF)) {
+        // int → inf および（rw でない）[int] → [inf] の広げ変換は
+        // 緩い一致として数える。厳密一致があればそちらが勝つ
+        bool can_widen = !is_rw && ((at->kind == TY_INT && pt && pt->kind == TY_INF)
+            || (is_int_array_type(at) && is_inf_array_type(pt)));
+        if (!type_equals(at, pt) && !can_widen) {
             loose = false;
         }
     }
@@ -1601,17 +1619,45 @@ static bool const_inf_value(Node* node, long* out, bool* err) {
     return false;
 }
 
-// 引数リストのうち、対応する引数の型が inf で実引数が int のものを
-// その場で ND_WIDEN に包む。params は引数の型の並び
-// （args と位置が対応するもの。メソッドは self を除いた並び）、
-// arg_types は検査済みの型の並びで、包んだ引数は inf に更新する
-static void widen_args(Node* args, Type* params[], Type* arg_types[MAX_PARAMS], int nargs) {
+// 連結リストの途中にある [int] 型の式を、その場で
+// __rt_spell_widen_int_array 呼び出し（新しい [inf] 配列を返す）に包む
+static void widen_int_array_in_place(Node* e) {
+    Node* inner = malloc(sizeof(Node));
+    *inner = *e;
+    inner->next = NULL;
+    Node* nxt = e->next;
+    Token* tok = e->tok;
+    memset(e, 0, sizeof(Node));
+    e->kind = ND_FUNCALL;
+    e->name = "__rt_spell_widen_int_array";
+    e->len = 26;
+    e->builtin = BUILTIN_WIDEN_INT_ARRAY;
+    e->args = inner;
+    e->type = array_type(&ty_inf);
+    e->tok = tok;
+    e->next = nxt;
+}
+
+// 引数リストのうち、対応する引数の型が inf で実引数が int のもの、
+// および rw でない [inf] の引数に [int] が渡されたものをその場で
+// 広げ変換に包む。params は引数の型の並び（args と位置が対応するもの。
+// メソッドは self を除いた並び）、param_borrow は対応する借用種別（NULL 可）、
+// arg_types は検査済みの型の並びで、包んだ引数の型を更新する
+static void widen_args(Node* args, Type* params[], const int param_borrow[],
+                       Type* arg_types[MAX_PARAMS], int nargs) {
     int i = 0;
     for (Node* a = args; a && i < nargs && i < MAX_PARAMS; a = a->next, i++) {
         Type* pt = params ? params[i] : NULL;
+        bool is_rw = param_borrow && param_borrow[i] == BORROW_RW;
+        if (is_rw) {
+            continue;
+        }
         if (pt && is_inf_type(pt) && arg_types[i] && arg_types[i]->kind == TY_INT) {
             widen_in_place(a);
             arg_types[i] = &ty_inf;
+        } else if (pt && is_inf_array_type(pt) && arg_types[i] && is_int_array_type(arg_types[i])) {
+            widen_int_array_in_place(a);
+            arg_types[i] = array_type(&ty_inf);
         }
     }
 }
@@ -4908,7 +4954,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
         check_deferred_lambdas(node->args, init, 1, arg_types, nargs, deferred);
         int wcount = nargs < init->nparams - 1 ? nargs : init->nparams - 1;
         if (wcount > 0) {
-            widen_args(node->args, init->param_types + 1, arg_types, wcount);
+            widen_args(node->args, init->param_types + 1, init->param_borrow + 1, arg_types, wcount);
         }
     }
     int expected = init ? init->nparams - 1 : 0;
@@ -4920,7 +4966,7 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
     for (int i = 0; init && i < nargs && i + 1 < init->nparams; i++) {
         Type* pt = init->param_types[i + 1];
         if (pt && arg_types[i]->kind != TY_UNKNOWN && !type_equals(pt, arg_types[i])) {
-            error_node(node, "クラス`%.*s`の`__init__`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+            error_node(node, "クラス`%.*s`の`__init__`の引数には`%s`が必要ですが、`%s`が指定されています%s%s", klass->len, klass->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]), rw_widen_suffix(init->param_borrow[i + 1] == BORROW_RW, pt, arg_types[i]));
         }
     }
     // 借用引数: __init__ の引数への rw の適用
@@ -7490,6 +7536,10 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (node->builtin == BUILTIN_INT_ARRAY_REV) {
         return check_node(node->args);
     }
+    if (node->builtin == BUILTIN_WIDEN_INT_ARRAY) {
+        check_node(node->args);
+        return array_type(&ty_inf);
+    }
     if (node->builtin == BUILTIN_INT_ARRAY_ADD || node->builtin == BUILTIN_INT_ARRAY_MUL) {
         Type* ty = check_node(node->args);
         check_node(node->args->next);
@@ -7551,14 +7601,14 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         callee = specialize(node, callee, arg_types, nargs);
         node->func = callee;
-        // inf 型の引数への int の受け渡しは広げる
-        widen_args(node->args, callee->param_types, arg_types, nargs);
+        // inf 型の引数への int の受け渡し、および（rw でない）[inf] への [int] は広げる
+        widen_args(node->args, callee->param_types, callee->param_borrow, arg_types, nargs);
         Node* arg_cur = node->args;
         for (int i = 0; i < nargs && i < callee->nparams && i < MAX_PARAMS; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
             Type* pt = callee->param_types[i];
             if (pt && arg_types[i]->kind != TY_UNKNOWN) {
                 if (!type_equals(pt, arg_types[i])) {
-                    error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+                    error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]), rw_widen_suffix(callee->param_borrow[i] == BORROW_RW, pt, arg_types[i]));
                 } else {
                     check_callback_type(arg_cur ? arg_cur : node, pt, arg_types[i]);
                 }
@@ -7770,8 +7820,11 @@ static Type* check_funcall(Node* node, Type* expected) {
             return &ty_inf;
         }
     }
-    // inf 型の引数への int の受け渡しは広げる
-    widen_args(node->args, expected_list, arg_types, nargs);
+    // inf 型の引数への int の受け渡し、および（rw でない）[inf] への [int] は広げる。
+    // クラス構築は check_construct 側で解決済み __init__ に対して行う
+    if (!klass) {
+        widen_args(node->args, expected_list, callee ? callee->param_borrow : NULL, arg_types, nargs);
+    }
     bool is_print = node->len == 5 && !memcmp(node->name, "print", 5);
     bool is_eprint = node->len == 6 && !memcmp(node->name, "eprint", 6);
     // debug(): debug モードでのみ stderr へ出す組み込み。
@@ -8042,7 +8095,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         check_deferred_lambdas(node->args, callee, 0, arg_types, nargs, deferred_lambdas);
         int wcount = nargs < callee->nparams ? nargs : callee->nparams;
         if (wcount > 0) {
-            widen_args(node->args, callee->param_types, arg_types, wcount);
+            widen_args(node->args, callee->param_types, callee->param_borrow, arg_types, wcount);
         }
     }
     callee = specialize(node, callee, arg_types, nargs);
@@ -8051,7 +8104,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         Type* pt = callee->param_types[i];
         if (pt && arg_types[i]->kind != TY_UNKNOWN) {
             if (!type_equals(pt, arg_types[i])) {
-                error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+                error_node(node, "関数`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s%s", node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]), rw_widen_suffix(callee->param_borrow[i] == BORROW_RW, pt, arg_types[i]));
             } else {
                 check_callback_type(arg_cur ? arg_cur : node, pt, arg_types[i]);
             }
@@ -9209,14 +9262,19 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         method = specialize(node, method, arg_types, nargs);
         node->func = method;
         node->klass = klass;
-        // inf 型の引数への int の受け渡しは広げる
-        widen_args(node->args, method->param_types + 1, arg_types, nargs);
+        // inf 型の引数への int の受け渡し、および（rw でない）[inf] への [int] は広げる
+        {
+            int wcount = nargs < method->nparams - 1 ? nargs : method->nparams - 1;
+            if (wcount > 0) {
+                widen_args(node->args, method->param_types + 1, method->param_borrow + 1, arg_types, wcount);
+            }
+        }
         Node* arg_cur = node->args;
         for (int i = 0; i < nargs && i + 1 < method->nparams; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
             Type* pt = method->param_types[i + 1];
             if (pt && arg_types[i]->kind != TY_UNKNOWN) {
                 if (!type_equals(pt, arg_types[i])) {
-                    error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+                    error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]), rw_widen_suffix(method->param_borrow[i + 1] == BORROW_RW, pt, arg_types[i]));
                 } else {
                     check_callback_type(arg_cur ? arg_cur : node, pt, arg_types[i]);
                 }
@@ -9262,8 +9320,13 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
     }
     Type* arg_types[MAX_PARAMS];
     int nargs = check_args_expected(node->args, arg_types, expected_list);
-    // inf 型の引数への int の受け渡しは広げる
-    widen_args(node->args, expected_list, arg_types, nargs);
+    // inf 型の引数への int の受け渡し、および（rw でない）[inf] への [int] は広げる
+    {
+        int wcount = nargs < method->nparams - 1 ? nargs : method->nparams - 1;
+        if (wcount > 0) {
+            widen_args(node->args, method->param_types + 1, method->param_borrow + 1, arg_types, wcount);
+        }
+    }
     method = specialize(node, method, arg_types, nargs);
     node->func = method;
     if (nargs != method->nparams - 1) {
@@ -9274,7 +9337,7 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         Type* pt = method->param_types[i + 1];
         if (pt && arg_types[i]->kind != TY_UNKNOWN) {
             if (!type_equals(pt, arg_types[i])) {
-                error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]));
+                error_node(node, "クラス`%.*s`のメソッド`%.*s`の引数には`%s`が必要ですが、`%s`が指定されています%s%s", klass->len, klass->name, node->len, node->name, type_text(pt), type_text(arg_types[i]), defaulted_lambda_suffix(arg_types[i]), rw_widen_suffix(method->param_borrow[i + 1] == BORROW_RW, pt, arg_types[i]));
             } else {
                 check_callback_type(arg_cur ? arg_cur : node, pt, arg_types[i]);
             }
@@ -12126,9 +12189,20 @@ static Type* check_conditional(Node* node, Type* expected) {
         }
     }
     if (!type_strict_equals(then_type, else_type)) {
-        error_node(node, "条件式の分岐の型が一致しません（%s と %s）",
-                   type_text(then_type), type_text(else_type));
-        return &ty_unknown;
+        if ((then_type->kind == TY_INT && else_type->kind == TY_INF)
+                || (then_type->kind == TY_INF && else_type->kind == TY_INT)) {
+            if (then_type->kind == TY_INT) {
+                node->then = widen_to_inf(node->then);
+                then_type = &ty_inf;
+            } else {
+                node->els = widen_to_inf(node->els);
+                else_type = &ty_inf;
+            }
+        } else {
+            error_node(node, "条件式の分岐の型が一致しません（%s と %s）",
+                       type_text(then_type), type_text(else_type));
+            return &ty_unknown;
+        }
     }
     if (then_type->kind == TY_VOID) {
         error_node(node, "条件式の分岐には値が必要です");
@@ -12179,6 +12253,15 @@ static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v,
             nt->targs[i] = gtargs[i];
         }
         res_type = nt;
+        // int + inf の join でペイロード型が inf になった場合、int 側の引数を広げる
+        int pi = 0;
+        for (Node* a = node->args; a && pi < nargs && pi < v->npayload; a = a->next, pi++) {
+            Type* pt = subst_type(v->payload_types[pi], klass, gtargs);
+            if (pt && is_inf_type(pt) && arg_types[pi] && arg_types[pi]->kind == TY_INT) {
+                widen_in_place(a);
+                arg_types[pi] = &ty_inf;
+            }
+        }
     }
     // 束縛コピー: ペイロードは列挙の値が所有する。配列などを
     // そのまま持たせると別名になり、ローカルの解放後参照にもなる

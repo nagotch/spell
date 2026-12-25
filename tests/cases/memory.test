@@ -913,3 +913,27 @@ def main() {
 --- out
 44850
 
+=== inf-widen-no-leak
+# [int] -> [inf] 一時変換配列がループ内で毎回解放され、メモリリークしないこと
+--- run
+def take_unmarked(a: [inf]) -> inf:
+    return a[0]
+
+def take_ro(ro a: [inf]) -> inf:
+    return a[0]
+
+def main():
+    a = [1; 50000]
+    s: inf = 0
+    for i in 300:
+        t = SegTree(a, INF, (x, y) => min(x, y))
+        s += t.all_prod()
+        s += take_unmarked(a)
+        s += take_ro(a)
+        s += take_ro([2; 50000])
+    print(s)
+    return 0
+--- ulimit-v 65536
+--- out
+1500
+

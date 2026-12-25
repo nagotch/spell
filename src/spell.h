@@ -443,6 +443,7 @@ typedef enum {
     BUILTIN_STR_PIN,
     BUILTIN_STR_APPEND,
     BUILTIN_STR_ARRAY_SHRINK,
+    BUILTIN_WIDEN_INT_ARRAY,
 } SpellBuiltin;
 
 typedef enum {

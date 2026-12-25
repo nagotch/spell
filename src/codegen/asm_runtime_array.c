@@ -270,6 +270,44 @@ void asm_emit_rt_int_array_rev(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+// rdi = src ([int])。各要素を [-INF, INF] へクランプした新しい [inf] を返す。
+void asm_emit_rt_widen_int_array(void) {
+    int header = layout_array_header_bytes();
+    int word = layout_word_bytes();
+    int loop = cg_new_label();
+    int done = cg_new_label();
+    int saved_depth = cg_set_stack_depth(4); // 戻りアドレスと24バイトの作業領域
+    printf("%s:\n", builtin_rt_name(BUILTIN_WIDEN_INT_ARRAY));
+    printf("sub rsp, 24\n");
+    printf("mov [rsp], rdi\n");
+    printf("mov rcx, [rdi-%d]\n", word);
+    printf("mov [rsp+8], rcx\n");
+    printf("lea rdi, [rcx*%d+%d]\n", word, header);
+    cg_emit_rt_call("malloc");
+    printf("mov rsi, [rsp]\n");
+    printf("mov rcx, [rsp+8]\n");
+    printf("add rsp, 24\n");
+    cg_set_stack_depth(saved_depth);
+    emit_array_header_init("rax", "rcx", "rcx");
+    printf("add rax, %d\n", header);
+    printf("test rcx, rcx\n");
+    printf("jz .L%d\n", done);
+    printf("mov r8, %ld\n", SPELL_INF_VALUE);
+    printf("mov r9, %ld\n", -SPELL_INF_VALUE);
+    printf("xor edi, edi\n");
+    printf(".L%d:\n", loop);
+    printf("mov rdx, [rsi+rdi*%d]\n", word);
+    printf("cmp rdx, r8\n");
+    printf("cmovg rdx, r8\n");
+    printf("cmp rdx, r9\n");
+    printf("cmovl rdx, r9\n");
+    printf("mov [rax+rdi*%d], rdx\n", word);
+    printf("inc rdi\n");
+    printf("cmp rdi, rcx\n");
+    printf("jb .L%d\n", loop);
+    printf(".L%d:\nret\n", done);
+}
+
 // rdi = self ([int]), rsi = v (int)。含まれていれば 1、無ければ 0。
 void asm_emit_rt_int_array_contains(void) {
     int loop4 = cg_new_label();
