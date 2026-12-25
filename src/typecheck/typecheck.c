@@ -1315,9 +1315,31 @@ void reject_void_value(Node* node, Type* t) {
 
 // 引数を全部検査し、型を最大 6 個まで記録する。引数の数を返す。
 // expected_list があれば、各引数の期待型として渡す（ラムダの型決定用）
-static int check_args_expected(Node* args, Type* arg_types[MAX_PARAMS], Type* expected_list[MAX_PARAMS]) {
+static int check_args_with_defer(Node* args, Type* arg_types[MAX_PARAMS],
+                                 Type* expected_list[MAX_PARAMS],
+                                 const bool defer_lambda_pos[MAX_PARAMS],
+                                 const bool defer_use_unknown[MAX_PARAMS],
+                                 bool deferred_out[MAX_PARAMS]) {
     int nargs = 0;
     for (Node* arg = args; arg; arg = arg->next) {
+        if (nargs < MAX_PARAMS && defer_lambda_pos && defer_lambda_pos[nargs]
+                && arg->kind == ND_LAMBDA && arg->func && !arg->func->lambda_checked) {
+            if (deferred_out) {
+                deferred_out[nargs] = true;
+            }
+            if (defer_use_unknown && defer_use_unknown[nargs]) {
+                arg_types[nargs] = &ty_unknown;
+            } else {
+                Type* params[MAX_PARAMS] = {};
+                int np = arg->func->nparams;
+                for (int j = 0; j < np && j < MAX_PARAMS; j++) {
+                    params[j] = &ty_unknown;
+                }
+                arg_types[nargs] = func_type(params, np, &ty_unknown);
+            }
+            nargs++;
+            continue;
+        }
         expected_type = expected_list && nargs < MAX_PARAMS ? expected_list[nargs] : NULL;
         Type* at = check_node(arg);
         expected_type = NULL;
@@ -1328,6 +1350,31 @@ static int check_args_expected(Node* args, Type* arg_types[MAX_PARAMS], Type* ex
         nargs++;
     }
     return nargs;
+}
+
+static int check_args_expected(Node* args, Type* arg_types[MAX_PARAMS], Type* expected_list[MAX_PARAMS]) {
+    return check_args_with_defer(args, arg_types, expected_list, NULL, NULL, NULL);
+}
+
+// Pass 1 で保留したラムダ引数を、実体化後の具体的な期待型で検査する（Pass 2）
+static void check_deferred_lambdas(Node* args, Function* fn, int param_off,
+                                   Type* arg_types[MAX_PARAMS], int nargs,
+                                   const bool deferred[MAX_PARAMS]) {
+    if (!deferred) {
+        return;
+    }
+    int i = 0;
+    for (Node* arg = args; arg && i < nargs && i < MAX_PARAMS; arg = arg->next, i++) {
+        if (!deferred[i]) {
+            continue;
+        }
+        Type* pt = (fn && i + param_off < fn->nparams) ? fn->param_types[i + param_off] : NULL;
+        expected_type = pt;
+        Type* at = check_node(arg);
+        expected_type = NULL;
+        reject_void_value(arg, at);
+        arg_types[i] = at;
+    }
 }
 
 static int check_args(Node* args, Type* arg_types[MAX_PARAMS]) {
@@ -4618,29 +4665,115 @@ static Field* class_null_ref_field(Class* klass) {
     return bad;
 }
 
-static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAMS], int nargs, Type* expected_ty) {
+// ジェネリッククラスの __init__ 候補と実引数型の構造的適合度を返す。
+// 不適合なら -1。数値が大きいほど構造が具体的に一致している
+static int ginit_match_score(Type* pat, Type* arg) {
+    if (!pat || !arg || arg->kind == TY_UNKNOWN) {
+        return 0;
+    }
+    if (pat->kind == TY_VAR) {
+        return 1;
+    }
+    if (pat->kind == TY_ARRAY) {
+        if (arg->kind != TY_ARRAY) {
+            return -1;
+        }
+        int sub = ginit_match_score(pat->elem, arg->elem);
+        return sub < 0 ? -1 : 2 + sub;
+    }
+    if (pat->kind == TY_TUPLE) {
+        if (arg->kind != TY_TUPLE || pat->count != arg->count) {
+            return -1;
+        }
+        int total = 2;
+        for (int i = 0; i < pat->count; i++) {
+            int sub = ginit_match_score(pat->elems[i], arg->elems[i]);
+            if (sub < 0) {
+                return -1;
+            }
+            total += sub;
+        }
+        return total;
+    }
+    if (pat->kind == TY_FUNC) {
+        if (arg->kind != TY_FUNC || pat->func_nparams != arg->func_nparams) {
+            return -1;
+        }
+        return 2;
+    }
+    if (pat->kind == TY_CLASS) {
+        if (arg->kind != TY_CLASS) {
+            return -1;
+        }
+        Class* pk = pat->klass->origin ? pat->klass->origin : pat->klass;
+        Class* ak = arg->klass->origin ? arg->klass->origin : arg->klass;
+        if (pk != ak || pat->targ_count != arg->targ_count) {
+            return -1;
+        }
+        int total = 2;
+        for (int i = 0; i < pat->targ_count; i++) {
+            int sub = ginit_match_score(pat->targs[i], arg->targs[i]);
+            if (sub < 0) {
+                return -1;
+            }
+            total += sub;
+        }
+        return total;
+    }
+    if (pat->kind == TY_INF && arg->kind == TY_INT) {
+        return 1;
+    }
+    if (pat->kind == arg->kind) {
+        return 3;
+    }
+    return -1;
+}
+
+static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAMS], int nargs, Type* expected_ty, const bool deferred[MAX_PARAMS]) {
     if (klass->type->kind != TY_CLASS) {
         error_node(node, "`%.*s`はクラスではありません", klass->len, klass->name);
     }
     if (klass->tparam_count > 0) {
-        // __init__ がオーバーロードされている場合は、引数の個数が合う
-        // ものを推論に使う。合うものが無ければ最初の定義
+        // __init__ がオーバーロードされている場合は、引数の個数と
+        // 型構造（配列 vs スカラ等）が最も合うものを推論に使う
         Function* ginit = NULL;
+        Function* first_arity = NULL;
+        int best_score = -1;
         for (Function* fn = fn_index_bucket("__init__", 8); fn; fn = fn->name_next) {
             if (fn->klass == klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {
                 if (!ginit) {
                     ginit = fn;
                 }
                 if (fn->nparams - 1 == nargs) {
-                    ginit = fn;
-                    break;
+                    if (!first_arity) {
+                        first_arity = fn;
+                    }
+                    int total = 0;
+                    bool ok = true;
+                    for (int i = 0; i < nargs && i + 1 < fn->nparams; i++) {
+                        int s = ginit_match_score(fn->param_types[i + 1], arg_types[i]);
+                        if (s < 0) {
+                            ok = false;
+                            break;
+                        }
+                        total += s;
+                    }
+                    if (ok && total > best_score) {
+                        best_score = total;
+                        ginit = fn;
+                    }
                 }
             }
         }
+        if (best_score < 0 && first_arity) {
+            ginit = first_arity;
+        }
         Type* gtargs[MAX_TPARAMS] = {};
-        if (ginit) {
+        if (node->ctor_targ_count == 0 && ginit) {
             for (int i = 0; i < nargs && i + 1 < ginit->nparams; i++) {
-                unify_type(ginit->param_types[i + 1], arg_types[i], klass, gtargs);
+                if (!deferred || !deferred[i]) {
+                    unify_type(ginit->param_types[i + 1], arg_types[i], klass, gtargs);
+                }
             }
         }
         // 構築時の明示的な型引数は、引数からの推論より優先
@@ -4769,6 +4902,13 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
                 error_node(node, "クラス`%.*s`の`__init__`に合うオーバーロードがありません（候補: %s）%s", klass->len, klass->name, cands, defaulted_lambda_args_suffix(arg_types, nargs));
             }
             return &ty_unknown;
+        }
+    }
+    if (init) {
+        check_deferred_lambdas(node->args, init, 1, arg_types, nargs, deferred);
+        int wcount = nargs < init->nparams - 1 ? nargs : init->nparams - 1;
+        if (wcount > 0) {
+            widen_args(node->args, init->param_types + 1, arg_types, wcount);
         }
     }
     int expected = init ? init->nparams - 1 : 0;
@@ -7327,7 +7467,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         Type* arg_types[MAX_PARAMS];
         int nargs = check_args_expected(node->args, arg_types, NULL);
-        return check_construct(node, node->input_klass, arg_types, nargs, NULL);
+        return check_construct(node, node->input_klass, arg_types, nargs, NULL, NULL);
     }
     if (node->builtin == BUILTIN_CHAR_ARRAY_EQ || node->builtin == BUILTIN_INT_ARRAY_EQ
             || node->builtin == BUILTIN_INT_ARRAY_CONTAINS
@@ -7467,8 +7607,18 @@ static Type* check_funcall(Node* node, Type* expected) {
             && !memcmp(node->name, "__lt_if_ordered", 15)) {
         return check_lt_if_ordered(node);
     }
-    // 引数の期待型を先に用意する（引数位置のラムダの型を決めるため）
+    // 引数の期待型を先に用意する（引数位置のラムダの型を決めるため）。
+    // ジェネリック関数・ジェネリッククラス構築では、型変数を含む関数型の
+    // 引数位置にある未検査ラムダを Pass 1 で保留し、型引数の確定後に
+    // 具体的な期待型で検査する（Pass 2）
     Type* expected_list[MAX_PARAMS] = {};
+    bool defer_lambda_pos[MAX_PARAMS] = {};
+    bool defer_use_unknown[MAX_PARAMS] = {};
+    bool deferred_lambdas[MAX_PARAMS] = {};
+    int arg_count = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        arg_count++;
+    }
     if (callee && callee->tparam_count == 0) {
         for (int i = 0; i < callee->nparams && i < MAX_PARAMS; i++) {
             expected_list[i] = callee->param_types[i];
@@ -7476,13 +7626,67 @@ static Type* check_funcall(Node* node, Type* expected) {
     } else if (callee) {
         // ジェネリック関数でも、型パラメータを含まない引数は期待型になる
         for (int i = 0; i < callee->nparams && i < MAX_PARAMS; i++) {
-            if (!type_has_var(callee->param_types[i])) {
-                expected_list[i] = callee->param_types[i];
+            Type* pt = callee->param_types[i];
+            if (!type_has_var(pt)) {
+                expected_list[i] = pt;
+            } else if (!callee->fn_origin && arg_count == callee->nparams
+                    && pt && pt->kind == TY_FUNC) {
+                defer_lambda_pos[i] = true;
+                defer_use_unknown[i] = true;
             }
         }
     } else if (builtin) {
         for (int i = 0; i < builtin->nparams; i++) {
             expected_list[i] = builtin->params[i];
+        }
+    } else if (klass && klass->tparam_count > 0) {
+        bool any_arity = false;
+        for (Function* fn = fn_index_bucket("__init__", 8); fn; fn = fn->name_next) {
+            if (fn->klass == klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)
+                    && fn->nparams - 1 == arg_count) {
+                any_arity = true;
+                break;
+            }
+        }
+        if (any_arity) {
+            for (int i = 0; i < arg_count && i < MAX_PARAMS; i++) {
+                Type* common = NULL;
+                bool all_same_nonvar = true;
+                bool any_func_var = false;
+                bool all_func_same_arity = true;
+                int common_fn_arity = -1;
+                for (Function* fn = fn_index_bucket("__init__", 8); fn; fn = fn->name_next) {
+                    if (fn->klass != klass || fn->len != 8 || memcmp(fn->name, "__init__", 8)
+                            || fn->nparams - 1 != arg_count) {
+                        continue;
+                    }
+                    Type* pt = fn->param_types[i + 1];
+                    if (!pt || type_has_var(pt)) {
+                        all_same_nonvar = false;
+                    } else if (!common) {
+                        common = pt;
+                    } else if (!type_strict_equals(common, pt)) {
+                        all_same_nonvar = false;
+                    }
+                    if (pt && pt->kind == TY_FUNC && type_has_var(pt)) {
+                        any_func_var = true;
+                        if (common_fn_arity < 0) {
+                            common_fn_arity = pt->func_nparams;
+                        } else if (common_fn_arity != pt->func_nparams) {
+                            all_func_same_arity = false;
+                        }
+                    } else {
+                        all_func_same_arity = false;
+                    }
+                }
+                if (all_same_nonvar && common) {
+                    expected_list[i] = common;
+                }
+                if (any_func_var) {
+                    defer_lambda_pos[i] = true;
+                    defer_use_unknown[i] = all_func_same_arity;
+                }
+            }
         }
     } else if (klass) {
         Function* init = find_callable(klass, "__init__", 8);
@@ -7493,7 +7697,8 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
     }
     Type* arg_types[MAX_PARAMS];
-    int nargs = check_args_expected(node->args, arg_types, expected_list);
+    int nargs = check_args_with_defer(node->args, arg_types, expected_list,
+                                      defer_lambda_pos, defer_use_unknown, deferred_lambdas);
     // int(x) / inf(x) の明示変換。既存機構にプリミティブ
     // 型の変換が無いため、型検査で専用ノードへ書き換える最小の形で
     // 実装する。ユーザ定義の関数があればそちらが優先される
@@ -7758,7 +7963,7 @@ static Type* check_funcall(Node* node, Type* expected) {
     }
     if (!callee) {
         if (klass) {
-            return check_construct(node, klass, arg_types, nargs, expected);
+            return check_construct(node, klass, arg_types, nargs, expected, deferred_lambdas);
         }
         if (builtin) {
             node->builtin = builtin->id;
@@ -7823,7 +8028,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             }
         } else {
             for (int i = 0; i < nargs && i < callee->nparams && i < MAX_PARAMS; i++) {
-                if (callee->param_types[i]) {
+                if (callee->param_types[i] && !deferred_lambdas[i]) {
                     unify_type(callee->param_types[i], arg_types[i], &dummy, gtargs);
                 }
             }
@@ -7834,6 +8039,11 @@ static Type* check_funcall(Node* node, Type* expected) {
             }
         }
         callee = instantiate_func(callee, gtargs, callee->tparam_count);
+        check_deferred_lambdas(node->args, callee, 0, arg_types, nargs, deferred_lambdas);
+        int wcount = nargs < callee->nparams ? nargs : callee->nparams;
+        if (wcount > 0) {
+            widen_args(node->args, callee->param_types, arg_types, wcount);
+        }
     }
     callee = specialize(node, callee, arg_types, nargs);
     Node* arg_cur = node->args;
@@ -8748,7 +8958,7 @@ static Type* check_keyed_heap(Node* node, Class* klass, Type* expected) {
     order->next = keyed;
     node->args = order;
     Type* arg_types[MAX_PARAMS] = { order->type, keyed->type };
-    return check_construct(node, klass, arg_types, 2, expected);
+    return check_construct(node, klass, arg_types, 2, expected, NULL);
 }
 
 // `__lt_if_ordered(a, b)` は、型に順序があれば `a < b`、無ければ false。
