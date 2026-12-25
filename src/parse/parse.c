@@ -4445,6 +4445,15 @@ struct Promoted {
     Promoted* next;
 };
 
+static Promoted* find_promoted(Promoted* list, const char* name, int len) {
+    for (Promoted* p = list; p; p = p->next) {
+        if (p->len == len && !memcmp(p->name, name, len)) {
+            return p;
+        }
+    }
+    return NULL;
+}
+
 static void promote_walk(Node* n, Promoted** list, int* end, RwName** seen) {
     for (; n; n = n->next) {
         if (n->kind == ND_LAMBDA) {
@@ -4464,10 +4473,7 @@ static void promote_walk(Node* n, Promoted** list, int* end, RwName** seen) {
                 && !name_find(names_used_by_funcs, n->name, n->len)
                 && !name_find(prelude_globals, n->name, n->len)
                 && name_find(names_declared_top, n->name, n->len)) {
-            Promoted* p = *list;
-            while (p && !(p->len == n->len && !memcmp(p->name, n->name, n->len))) {
-                p = p->next;
-            }
+            Promoted* p = find_promoted(*list, n->name, n->len);
             if (!p && layout_frame_slot_index(*end) < 900) {
                 p = calloc(1, sizeof(Promoted));
                 p->name = n->name;
@@ -4724,12 +4730,18 @@ Function* program() {
             // ローカルへ格下げされなかった名前は、ケースの終わりに
             // 解放してゼロへ戻すグローバルになる
             for (RwName* n = names_declared_top; n; n = n->next) {
-                Promoted* p = promoted;
-                while (p && !(p->len == n->len && !memcmp(p->name, n->name, n->len))) {
-                    p = p->next;
-                }
-                if (!p) {
+                if (!find_promoted(promoted, n->name, n->len)) {
                     case_reset_add(n->name, n->len);
+                }
+            }
+            // ローカルにした名前はグローバルの領域も確保しない
+            for (LVar** slot = &globals; *slot;) {
+                LVar* var = *slot;
+                if (find_promoted(promoted, var->name, var->len)) {
+                    *slot = var->next;
+                    free(var);
+                } else {
+                    slot = &var->next;
                 }
             }
         }

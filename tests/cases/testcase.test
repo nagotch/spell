@@ -32,8 +32,7 @@ TESTCASE; !
 === s155-6
 # TESTCASE / @@ セクション。マーカー以降のトップレベル文が
 # ケース本体（合成関数 __spell_testcase）になり、マーカー位置で
-# T を読んで T 回呼ばれる。ローカル変数はケースごとにまっさらに
-# なり、マーカー前のグローバルへの書き込みはケースをまたいで残る
+# T を読んで T 回呼ばれる。各回は独立した状態から始まる
 --- run
 TESTCASE
 >> a b
@@ -418,7 +417,7 @@ print(total(d), total(e), total(ds[0]), total(ds[1]), total(x), arr[0], arr2[0],
 
 === s155-24
 # def から使われない変数は、@@ なしと同じくケース関数のローカルに
-# 格下げされ、グローバルとして参照されない（ケースの終わりのリセット
+# 格下げされ、グローバルの領域を持たない（ケースの終わりのリセット
 # にも入らない）。def から使う変数はグローバルのまま残り、
 # ケースの終わりにゼロへ戻す
 --- compile
@@ -431,8 +430,8 @@ def f() -> int:
 << a.len + f()
 
 --- asm-lacks ere
-\[rip \+ spell_g_a\]
-\[rip \+ spell_g_n\]
+^spell_g_(a|n):
+\[rip \+ spell_g_(a|n)\]
 --- asm-has ere
 \[rip \+ spell_g_shared\]
 --- asm-has ere
@@ -493,4 +492,47 @@ EOF
 cd "$DIR"
 printf '2\n3\n5\n' | "$SPELL" main.sp > out
 [ "$(tr '\n' ' ' < out)" = "0 8 0 12 " ]
+
+=== s155-27
+# def の rw でケースのグラフを更新し、別の def からたどる
+--- run
+@@
+>> n
+g = [[]; n]
+def connect(v: int):
+    rw g
+    g[v].append(v + 1)
+def dfs(v: int) -> int:
+    s = 1
+    for u in g[v]:
+        s += dfs(u)
+    return s
+for v in 0..n-1:
+    connect(v)
+<< dfs(0)
+
+--- stdin
+3
+4
+1
+3
+--- out
+4
+1
+3
+
+=== s155-28
+# ケース終了時のスカラのゼロ化と一次元配列の解放は定数時間
+--- script
+cat > a.sp <<'SP'
+@@
+>> n
+a = [1; n]
+def size() -> int:
+    return a.len + n
+<< size()
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + in@1 * n) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
 
