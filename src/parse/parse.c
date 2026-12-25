@@ -4546,10 +4546,9 @@ Function* program() {
     rw_pending = NULL;
     fn_ctx = NULL;
     rw_head = false;
-    // TESTCASE セクションの状態はプログラムごとに初期化
-    if (!spell_loading_prelude) {
-        case_reset_vars = NULL;
-    }
+    // TESTCASE セクションの状態はプログラムごとに初期化。ケースの終わりに
+    // 解放するグローバルの一覧（case_reset_vars）は、import された利用者
+    // モジュールの program() をまたいで残す（初期化は driver.c の入口で行う）
     tc_active = false;
     tc_exec_seen = false;
     tc_body_head.next = NULL;

@@ -466,3 +466,31 @@ awk 'BEGIN { print 100000; for (i = 0; i < 100000; i++) print 200 }' > "$DIR/in"
 [ "$(sort -u "$DIR/out")" = 800 ]
 [ "$(wc -l < "$DIR/out")" = 100000 ]
 
+=== s155-26
+# import した利用者モジュールがあっても、ケースの終わりのリセットは効く
+--- script
+set -eu
+DIR=$(mktemp -d)
+trap 'rm -rf "$DIR"' EXIT
+cat > "$DIR/helper.sp" << 'EOF'
+def twice(v: int) -> int:
+    return v * 2
+EOF
+cat > "$DIR/main.sp" << 'EOF'
+from helper import twice
+@@
+>> n
+def peek() -> int:
+    return twice(k)
+def setk(v: int):
+    rw k
+    k = v
+<< peek()
+k = n
+setk(n + 1)
+<< peek()
+EOF
+cd "$DIR"
+printf '2\n3\n5\n' | "$SPELL" main.sp > out
+[ "$(tr '\n' ' ' < out)" = "0 8 0 12 " ]
+
