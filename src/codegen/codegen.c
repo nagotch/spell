@@ -1861,6 +1861,31 @@ static bool stable_update_leaf(Node* node) {
             || (node->kind == ND_LVAR && !lvar_is_rw_param(node)));
 }
 
+static bool stable_update_int(Node* node, int depth);
+
+// 更新対象・右辺の読みの基底: 葉、または葉を根とする配列の添え字の連鎖
+// （g[i][j] の g[i]）。添え字は副作用のない int 式で、複合代入の退避代入に
+// 包まれていてもよい（stash のとき。更新対象の背骨だけ）。どの段も呼び出し・代入を含まないので、読みの間に
+// コンテナは変わらない。段数は 3 まで
+static bool stable_update_base(Node* node, int depth, bool stash) {
+    if (stable_update_leaf(node)) {
+        return true;
+    }
+    if (!node || depth == 0 || node->kind != ND_INDEX || node->move_read || node->gen_clear_off
+            || !node->type || node->type->kind != TY_ARRAY
+            || !node->left_child || !node->left_child->type
+            || node->left_child->type->kind != TY_ARRAY
+            || !stable_update_base(node->left_child, depth - 1, stash)) {
+        return false;
+    }
+    Node* index = node->right_child;
+    if (stash && index && index->kind == ND_ASSIGN && index->left_child
+            && index->left_child->kind == ND_LVAR) {
+        index = index->right_child;
+    }
+    return stable_update_int(index, 8);
+}
+
 static bool stable_update_int(Node* node, int depth) {
     if (!node || !node->type || node->type->kind != TY_INT || depth == 0
             || node->move_read || node->gen_clear_off) {
@@ -1871,7 +1896,7 @@ static bool stable_update_int(Node* node, int depth) {
     }
     if (node->kind == ND_INDEX) {
         Node* base = node->left_child;
-        return stable_update_leaf(base) && base->type->kind == TY_ARRAY
+        return base->type->kind == TY_ARRAY && stable_update_base(base, 3, false)
             && stable_update_int(node->right_child, depth - 1);
     }
     return node->kind == ND_BINOP
@@ -1896,7 +1921,7 @@ static bool gen_checked_index_update(Node* assign, bool push_base) {
     Node* index = dest->right_child;
     Node* read = rhs->left_child;
     if (base->kind != ND_ASSIGN || !base->type || base->type->kind != TY_ARRAY
-            || !stable_update_leaf(base->right_child)
+            || !stable_update_base(base->right_child, 3, true)
             || index->kind != ND_ASSIGN || !stable_update_int(index->right_child, 8)
             || read->kind != ND_INDEX
             || read->left_child->kind != ND_LVAR
