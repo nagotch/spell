@@ -1095,3 +1095,55 @@ def main():
 型
 
 
+=== b3-noinit-ref-field-error
+# __init__ の無いクラスの参照クラス型フィールドは null 相当になるので、構築をコンパイルエラーにする
+--- error noeol
+class C { p: [int]; def __init__(self) { self.p = [1, 2]; } }
+class E { c: C; }
+def main() { e = E(); print(e.c.p.len); }
+--- message
+参照クラス型のフィールド`c`（`C`型）を初期化できません
+
+=== b3-noinit-self-ref-error
+--- error noeol
+class N { v: int; next: N; }
+def main() { n = N(); n.v = 1; }
+--- message
+参照クラス型のフィールド`next`（`N`型）を初期化できません
+
+=== b3-noinit-generic-ref-error
+--- error noeol
+class C { v: int; def __init__(self) { self.v = 1; } }
+class B<T> { t: T; c: C; }
+def main() { b = B<int>(); b.t = 1; }
+--- message
+参照クラス型のフィールド`c`（`C`型）を初期化できません
+
+=== b3-noinit-value-and-scalar-fields-ok
+# 数値・bool・str・配列・タプル・Dict・value class・enum のフィールドは従来どおり構築できる
+--- run noeol
+value class V { x: int; y: int; }
+enum Col: Red | Green;
+class E { n: int; f: float; b: bool; s: str; a: [int]; d: Dict<int, int>; t: (int, int); v: V; c: Col; }
+def main() {
+    e = E();
+    e.s = "ab"; e.a = [1, 2]; e.d = Dict<int, int>(); e.t = (3, 4); e.v = V(5, 6); e.c = Green;
+    print(e.n, e.f, e.b, e.s, e.a, e.d.len, e.t, e.v.x);
+    match e.c:
+        case Green:
+            print("green")
+        case _:
+            print("other")
+}
+--- out
+0 0 false ab 1 2 0 (3, 4) 5
+green
+
+=== b3-ref-field-with-init-ok
+--- run noeol
+class C { v: int; def __init__(self) { self.v = 7; } }
+class E { c: C; def __init__(self) { self.c = C(); } }
+def main() { e = E(); print(e.c.v); }
+--- out
+7
+

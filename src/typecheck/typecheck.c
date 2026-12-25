@@ -4595,6 +4595,22 @@ static Class* constructed_class(Node* node) {
     return type->klass;
 }
 
+// __init__ の無いクラスの構築では、フィールドが 0（全ビット 0）のまま残る。
+// 値型（数値・bool・str・Dict などの値クラス）と enum は 0 のままでも構築が通るが、
+// 値型でない参照クラスのフィールドは 0 が null 相当になり、辿ると異常終了する。
+// null は採用していないので、そのようなフィールドを持つクラスの構築を拒否する
+static Field* class_null_ref_field(Class* klass) {
+    Field* bad = NULL;
+    for (Field* f = klass->fields; f; f = f->next) {
+        Type* t = f->type;
+        if (t && t->kind == TY_CLASS && !type_is_value_class(t) && !type_is_enum_class(t)
+                && !is_bool_type(t) && !is_str_type(t)) {
+            bad = f;  // klass->fields は宣言と逆順なので、最後に見つかったものが最初の宣言
+        }
+    }
+    return bad;
+}
+
 static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAMS], int nargs, Type* expected_ty) {
     if (klass->type->kind != TY_CLASS) {
         error_node(node, "`%.*s`はクラスではありません", klass->len, klass->name);
@@ -4691,6 +4707,13 @@ static Type* check_construct(Node* node, Class* klass, Type* arg_types[MAX_PARAM
     node->klass = klass;
     Function* init = find_callable(klass, "__init__", 8);
     node->func = init;
+    if (!init) {
+        Field* bad = class_null_ref_field(klass);
+        if (bad) {
+            error_node(node, "クラス`%.*s`は`__init__`が無いため、参照クラス型のフィールド`%.*s`（`%s`型）を初期化できません。`__init__` で代入してください（null は使えません）", klass->len, klass->name, bad->len, bad->name, type_text(bad->type));
+            return &ty_unknown;
+        }
+    }
     // 引数なしの Deque と型渡しの Deque(T) は、要素型のゼロ値で
     // ファクトリを補う。合成した引数も通常の引数照合にかける
     bool zero_dict = klass->targ_count == 2 && is_dict_class(klass);
