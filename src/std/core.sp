@@ -1353,10 +1353,7 @@ class Range {
     }
 
     def step(ro self, k: int) -> Range {
-        if k <= 0 {
-            eprint("Range.step の幅は正の整数でなければなりません");
-            exit(1);
-        }
+        if k <= 0 { __range_step_error(); }
         s = k;
         if self._step < 0 { s = -k; }
         return Range(self.lo, self.hi, self.incl, s);
@@ -1440,6 +1437,14 @@ def __empty_array_pop() -> int {
     # eprint を経由しない（pop を使うだけのプログラムに eprint 一式を
     # 取り込まないため）。出力は eprint と同じく改行つき
     __spell_stderr_chars("エラー: 空の配列の pop はできません\n"._chars);
+    exit(1);
+    return 0;
+}
+
+# Range.step の幅が 0 以下のときの実行時エラー。他の実行時エラーと同じく、
+# stderr に出して終了する（__empty_array_pop と同じく eprint を経由しない）
+def __range_step_error() -> int {
+    __spell_stderr_chars("エラー: Range.step の幅は正の整数でなければなりません\n"._chars);
     exit(1);
     return 0;
 }

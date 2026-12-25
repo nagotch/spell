@@ -8971,6 +8971,16 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         error_node(node, "`%s`型の値にメソッドは使えません", type_text(obj));
         return &ty_unknown;
     }
+    // Range.step の幅が定数で 0 以下なら、実行時を待たずコンパイルエラーにする
+    // （実行時に決まる幅は、__range_step_error が実行時エラーで止める）
+    if (class_has_lang(klass, "range") && node->len == 4 && !memcmp(node->name, "step", 4)
+            && node->args && !node->args->next) {
+        long step_v;
+        if (const_int_value(node->args, &step_v) && step_v <= 0) {
+            error_node(node, "`Range.step`の幅は正の整数でなければなりません（定数 %ld は使えません）", step_v);
+            return &ty_unknown;
+        }
+    }
     // 同名のメソッドが複数ある場合はオーバーロード解決へ
     if (count_callables(klass, node->name, node->len) >= 2) {
         Type* arg_types[MAX_PARAMS];
