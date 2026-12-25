@@ -4511,6 +4511,7 @@ static void mark_placeholder_gvars(Node* list) {
                 || n->kind == ND_IF || n->kind == ND_WHILE || n->kind == ND_FOR
                 || n->kind == ND_BLOCK || n->kind == ND_RETURN || n->kind == ND_ASSERT
                 || n->kind == ND_MATCH || n->kind == ND_INPUT_STMT || n->kind == ND_INPUT_COUNT
+                || n->kind == ND_PRINT_SUGAR || n->kind == ND_EXIT_SUGAR || n->kind == ND_YN_SUGAR
                 || n->kind == ND_ARRAY || n->kind == ND_TUPLE || n->kind == ND_DICTLIT) {
             Node* children[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
                                  n->init, n->inc, n->body, n->args, n->named_args, n->unpack_stmt };
