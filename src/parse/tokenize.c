@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "spell.h"
 
 Token* token = NULL;
@@ -795,4 +796,21 @@ char* token_found_text(Token* tok) {
     if (tok->kind == TK_EOF) return "ファイルの末尾に達しました";
     snprintf(buf, sizeof(buf), "%sが見つかりました", token_text(tok));
     return buf;
+}
+
+// 標準モジュールのパスから表示名を作る。`.../std/core.sp` は `std/core.sp`、
+// それ以外はファイル名部分だけにする
+const char* spell_module_display_name(const char* path) {
+    static char* last_path;
+    static const char* last_name;
+    if (!path) return "prelude.sp";
+    if (last_path && !strcmp(last_path, path)) return last_name;
+    const char* std = NULL;
+    for (const char* p = strstr(path, "std/"); p; p = strstr(p + 1, "std/")) {
+        if (p == path || p[-1] == '/') std = p;
+    }
+    const char* slash = strrchr(path, '/');
+    last_path = strdup(path);
+    last_name = strdup(std ? std : slash ? slash + 1 : path);
+    return last_name;
 }

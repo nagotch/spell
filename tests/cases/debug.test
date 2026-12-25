@@ -30,7 +30,7 @@ def main() { h = Heap<int>(); h.pop(); }
 --- message
 空の Heap
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-4
 --- runtime-error noeol
@@ -39,7 +39,7 @@ def main() { h = Heap<int>(); h.peek(); }
 --- message
 空の Heap
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-5
 --- runtime-error noeol
@@ -48,7 +48,7 @@ def main() { h = Heap<int>(); x <- h; }
 --- message
 空の Heap
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-6
 --- runtime-error noeol
@@ -57,7 +57,7 @@ def main() { h = Heap<int>(); h.push(7); h.pop(); h.pop(); }
 --- message
 空の Heap
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-7
 --- runtime-error noeol
@@ -66,7 +66,7 @@ def main() { h = Heap<int>(); h.push(7); h.pop(); h.peek(); }
 --- message
 空の Heap
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-8
 --- runtime-error noeol
@@ -75,7 +75,7 @@ def main() { h = Heap<int>(); h.push(7); h.pop(); x <- h; }
 --- message
 空の Heap
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-9
 --- runtime-error noeol
@@ -84,7 +84,7 @@ def main() { q = Deque<int>(); q.pop_back(); }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-10
 --- runtime-error noeol
@@ -93,7 +93,7 @@ def main() { q = Deque<int>(); q.pop_front(); }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-11
 --- runtime-error noeol
@@ -102,7 +102,7 @@ def main() { q = Deque<int>(); q.front(); }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-12
 --- runtime-error noeol
@@ -111,7 +111,7 @@ def main() { q = Deque<int>(); q.back(); }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-13
 --- runtime-error noeol
@@ -120,7 +120,7 @@ def main() { q = Deque<int>(); x <- q; }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-14
 --- runtime-error noeol
@@ -129,7 +129,7 @@ def main() { q = Deque<int>(); q -> x; }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-15
 --- runtime-error noeol
@@ -138,7 +138,7 @@ def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); q.pop_back(); }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-16
 --- runtime-error noeol
@@ -147,7 +147,7 @@ def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); q.pop_front(); }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-17
 --- runtime-error noeol
@@ -156,7 +156,7 @@ def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); q.front(); }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-18
 --- runtime-error noeol
@@ -165,7 +165,7 @@ def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); q.back(); }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-19
 --- runtime-error noeol
@@ -174,7 +174,7 @@ def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); x <- q; }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-20
 --- runtime-error noeol
@@ -183,7 +183,7 @@ def main() { q = Deque<int>(); q.push_back(7); q.pop_front(); q -> x; }
 --- message
 空の Deque
 --- message-grep
-（prelude.sp: [0-9]*行目）
+（std/[a-z]*\.sp: [0-9]*行目）
 
 === s142-21
 --- run noeol
@@ -303,7 +303,7 @@ def check(s: str, i: int) -> bool { return s[i] == "a"; }
 def main() { print(check("a", 1)); }
 --- flags --debug
 --- message
-prelude.sp: {prelude-line:^ *return __char_strs\[self\._chars\[i\]\];$}行目
+std/core.sp: {prelude-line:^ *return __char_strs\[self\._chars\[i\]\];$}行目
 
 === s204-7
 --- runtime-error noeol
@@ -322,26 +322,42 @@ def main() {
 def main() { d = DSU(1); print(d.find(-2)); }
 --- flags --debug
 --- message
-prelude.sp: {prelude-line:^ *while true \{ p = self\._ps\[v\];$}行目
+std/ds.sp: {prelude-line:^ *while true \{ p = self\._ps\[v\];$}行目
 
 === s211-4
 --- runtime-error noeol
 def main() { d = DSU(1); d._ps[0] = 1; print(d.find(0)); }
 --- flags --debug
 --- message
-prelude.sp: {prelude-line:^ *g = self\._ps\[p\];$}行目
+std/ds.sp: {prelude-line:^ *g = self\._ps\[p\];$}行目
 
 === s211-5
 --- runtime-error noeol
 def main() { d = DSU(2); d._ps = [1, 2]; print(d.find(0)); }
 --- flags --debug
 --- message
-prelude.sp: {prelude-line:^ *while true \{ p = self\._ps\[v\];$}行目
+std/ds.sp: {prelude-line:^ *while true \{ p = self\._ps\[v\];$}行目
 
 === s222-4
 --- runtime-error noeol
 def main() { a: [int] = []; print(a.max()); }
 --- flags --debug
 --- message
-prelude.sp: {prelude-line+3:# 最大の要素。}行目
+std/core.sp: {prelude-line+3:# 最大の要素。}行目
+
+=== b2-std-file-name
+# 標準ライブラリ内のエラー位置は prelude.sp でなく実体の std/*.sp を示す
+--- runtime-error noeol
+def main() { d = Deque<int>(); d.pop_front(); }
+--- flags --debug
+--- message
+（std/collections.sp: 
+呼び出し元: main.sp: 1行目
+
+=== b2-std-file-name-ds
+--- runtime-error noeol
+def main() { d = DSU(1); print(d.find(-2)); }
+--- flags --debug
+--- message
+（std/ds.sp: 
 

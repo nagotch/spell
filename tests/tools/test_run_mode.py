@@ -277,13 +277,13 @@ def test_stdin(work):
     program.write_text('s = read_token();\nprint(\n    s[0]\n);\n')
     for command in (compile_mode("--debug"), [SPELL, "main.sp"]):
         result = run(command, b"")
-        assert result.returncode == 1 and b"prelude.sp: 55" in result.stderr, result
+        assert result.returncode == 1 and b"std/core.sp: 55" in result.stderr, result
         assert "呼び出し元: main.sp: 3行目" in result.stderr.decode(), result
 
     program.write_text('print(\n    read_ints(2)\n);\n')
     result = without_eof([SPELL, "main.sp", "--timeout", "0.5"], b"42\n")
     assert result[0] == 124 and result[1] == b"", result
-    assert "prelude.sp:" in result[2].decode(), result
+    assert "std/io.sp:" in result[2].decode(), result
     assert "呼び出し元: main.sp:2" in result[2].decode(), result
 
 

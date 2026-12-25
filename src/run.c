@@ -256,6 +256,12 @@ static pid_t reap(pid_t child, int* status, int flags) {
     return result;
 }
 
+// site が指す標準モジュールの表示名
+static const char* site_module_name(uint32_t site) {
+    unsigned index = (site >> SPELL_RUN_MODULE_SHIFT) & 0x7fu;
+    return SPELL_RUN_MODULES[index < (unsigned)SPELL_RUN_NMODULES ? index : 0];
+}
+
 // 子プロセスが最後に実行していた位置を表示する
 static void report_location(const volatile RunLocation* location, const char* path,
         const char* what) {
@@ -265,8 +271,8 @@ static void report_location(const volatile RunLocation* location, const char* pa
         return;
     }
     fprintf(stderr, "%s:%" PRIu32 " %s\n",
-        site & SPELL_RUN_PRELUDE_BIT ? spell_prelude_src_name : path,
-        site & ~SPELL_RUN_PRELUDE_BIT, what);
+        site & SPELL_RUN_PRELUDE_BIT ? site_module_name(site) : path,
+        site & SPELL_RUN_LINE_MASK, what);
     if ((site & SPELL_RUN_PRELUDE_BIT) && location->user_line) {
         fprintf(stderr, "呼び出し元: %s:%" PRIu32 "\n", path, location->user_line);
     }

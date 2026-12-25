@@ -2900,6 +2900,7 @@ static Function* function(Class* klass) {
     func->len = len;
     func->name_tok = tok;
     func->from_prelude = spell_loading_prelude;
+    func->src_file = spell_loading_prelude ? spell_module_display_name(src_name) : NULL;
     func->body = body;
     func->nparams = nparams;
     func->return_type = return_type;
@@ -2964,6 +2965,7 @@ static Node* lambda_frame_finish(LambdaFrame* frame, Node* body, int nparams,
     func->name = name;
     func->len = (int)strlen(name);
     func->from_prelude = spell_loading_prelude;
+    func->src_file = spell_loading_prelude ? spell_module_display_name(src_name) : NULL;
     func->body = body;
     func->nparams = nparams;
     func->return_type = return_type;
@@ -4670,6 +4672,7 @@ Function* program() {
         tc_fn->len = 16;
         tc_fn->name_tok = tc_marker_tok;
         tc_fn->from_prelude = spell_loading_prelude;
+        tc_fn->src_file = spell_loading_prelude ? spell_module_display_name(src_name) : NULL;
         tc_fn->body = tc_block;
         tc_fn->nparams = 0;
         tc_fn->return_type = &ty_void;
