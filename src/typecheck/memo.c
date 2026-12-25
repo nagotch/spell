@@ -126,6 +126,16 @@ static bool memo_name_taken(Function* prog, const char* name) {
 void memo_transform(Function* prog) {
     memo_infos = NULL;
     int counter = 0;
+    // TESTCASE / @@ があるプログラムでは、キャッシュをケースごとに捨てる
+    // （@@ 以降のメモ関数はケースごとの入力を読めるため、ケースを
+    // またいで残すと誤答する）
+    bool per_case = false;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (!fn->klass && fn->len == 16 && !memcmp(fn->name, "__spell_testcase", 16)) {
+            per_case = true;
+            break;
+        }
+    }
     for (Function* fn = prog; fn; fn = fn->next) {
         if (!fn->memo || fn->klass || fn->is_lambda) {
             continue;
@@ -184,6 +194,10 @@ void memo_transform(Function* prog) {
             ready_var->len = info->ready_len;
             ready_var->next = globals;
             globals = ready_var;
+            if (per_case) {
+                case_reset_add(info->cache_name, info->cache_len);
+                case_reset_add(info->ready_name, info->ready_len);
+            }
         }
         impl->name = impl_name;
         impl->len = (int)strlen(impl_name);

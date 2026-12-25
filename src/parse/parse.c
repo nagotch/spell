@@ -3,6 +3,20 @@
 
 LVar* locals = NULL;
 LVar* globals = NULL;
+CaseResetVar* case_reset_vars = NULL;
+
+void case_reset_add(char* name, int len) {
+    for (CaseResetVar* v = case_reset_vars; v; v = v->next) {
+        if (v->len == len && !memcmp(v->name, name, len)) {
+            return;
+        }
+    }
+    CaseResetVar* v = calloc(1, sizeof(CaseResetVar));
+    v->name = name;
+    v->len = len;
+    v->next = case_reset_vars;
+    case_reset_vars = v;
+}
 static Class* classes;
 static bool token_is_char(Token* t, char c);
 static Node* cond_expr();
@@ -4483,11 +4497,14 @@ static void promote_walk(Node* n, Promoted** list, int* end, RwName** seen) {
     }
 }
 
-static int promote_top_vars(Node* block, int frame_end) {
+static int promote_top_vars(Node* block, int frame_end, Promoted** out_list) {
     Promoted* list = NULL;
     int end = frame_end > 0 ? frame_end : 0;
     RwName* seen = NULL;
     promote_walk(block, &list, &end, &seen);
+    if (out_list) {
+        *out_list = list;
+    }
     return list ? layout_next_frame_offset(end) : frame_end;
 }
 
@@ -4530,6 +4547,9 @@ Function* program() {
     fn_ctx = NULL;
     rw_head = false;
     // TESTCASE セクションの状態はプログラムごとに初期化
+    if (!spell_loading_prelude) {
+        case_reset_vars = NULL;
+    }
     tc_active = false;
     tc_exec_seen = false;
     tc_body_head.next = NULL;
@@ -4700,7 +4720,19 @@ Function* program() {
         // どの関数からも使われないケース本体の変数は、@@ なしの main と
         // 同じく本体のローカルへ格下げする
         if (!spell_loading_prelude) {
-            tc_max_offset = promote_top_vars(tc_block, tc_max_offset);
+            Promoted* promoted = NULL;
+            tc_max_offset = promote_top_vars(tc_block, tc_max_offset, &promoted);
+            // ローカルへ格下げされなかった名前は、ケースの終わりに
+            // 解放してゼロへ戻すグローバルになる
+            for (RwName* n = names_declared_top; n; n = n->next) {
+                Promoted* p = promoted;
+                while (p && !(p->len == n->len && !memcmp(p->name, n->name, n->len))) {
+                    p = p->next;
+                }
+                if (!p) {
+                    case_reset_add(n->name, n->len);
+                }
+            }
         }
         tc_fn->stack_size = layout_align_frame_bytes(tc_max_offset);
         // 関数の並びの先頭（main / __spell_init の直後）へ置く。型検査は
@@ -4739,7 +4771,7 @@ Function* program() {
     init->body = block;
     init->is_script = true;
     if (!spell_loading_prelude) {
-        top_max_offset = promote_top_vars(block, top_max_offset);
+        top_max_offset = promote_top_vars(block, top_max_offset, NULL);
     }
     init->stack_size = layout_align_frame_bytes(top_max_offset);
     if (spell_loading_prelude) {

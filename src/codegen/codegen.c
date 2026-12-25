@@ -5515,8 +5515,48 @@ static void gen_rax_flop(Node* node) {
     }
 }
 
+// ケースの終わりのリセット: ケースで作ったグローバルを解放してゼロへ
+// 戻す。ケース本体（__spell_testcase）が return した後に走るため、
+// そのケースの借用はすべて終わっている。次のケースは、プログラムを
+// 起動し直した直後と同じ（グローバルがゼロ値）状態から始まる。
+// 汚染・借用のグローバル（free_it が偽）は解放せずゼロ化だけ行う
+static void gen_case_reset(Node* node) {
+    (void)node;
+    for (CaseResetVar* v = case_reset_vars; v; v = v->next) {
+        Node probe;
+        memset(&probe, 0, sizeof(probe));
+        probe.name = v->name;
+        probe.len = v->len;
+        Type* gt = find_global_type(&probe);
+        if (global_tuple_inline(&probe)) {
+            // インラインのタプルはスカラだけを持つ。全バイトをゼロにする
+            int bytes = type_layout_at(gt, LAYOUT_PLACE_GLOBAL).storage_bytes;
+            for (int off = 0; off < bytes; off += 8) {
+                printf("mov qword ptr [rip + ");
+                print_global_label(v->len, v->name);
+                printf(" + %d], 0\n", off);
+            }
+            continue;
+        }
+        if (v->free_it) {
+            int skip = new_label();
+            emit_mov_reg_from_gvar("rdi", v->len, v->name);
+            printf("test rdi, rdi\n");
+            printf("jz .L%d\n", skip);
+            if (type_is_value_class(gt) && !is_str_type(gt)) {
+                emit_free_inst_call(layout_class(gt));
+            } else {
+                emit_free_value_call(gt, copy_depth(gt));
+            }
+            printf(".L%d:\n", skip);
+        }
+        emit_zero_gvar(v->len, v->name);
+    }
+}
+
 static void gen_rax(Node* node) {
     switch (node->kind) {
+        case ND_CASE_RESET: gen_case_reset(node); break;
         case ND_NUM: gen_rax_num(node); break;
         case ND_BOOL: gen_rax_num(node); break;
         case ND_LVAR:
