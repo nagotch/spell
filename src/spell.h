@@ -1421,6 +1421,16 @@ Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count);
 bool tparam_cond_op(BinOp op);
 bool type_strict_equals(Type* a, Type* b);
 char* type_text(Type* type);
+typedef struct {
+    const char* name;
+    int nparams;
+    Type* params[MAX_PARAMS];
+    Type* ret;
+    // C ABI。i = int64_t、w = int、p = ポインタ、d = double。
+    const char* abi_params;
+    char abi_ret;
+} ExternInfo;
+const ExternInfo* find_spell_extern(const char* name, int len);
 // 登録済みの別名の名前トークンを順に返す（なければ NULL。LSP 用）
 Token* type_alias_name_at(int index);
 // 型 t を指す prelude の別名があれば、その名前を返す（表示用）

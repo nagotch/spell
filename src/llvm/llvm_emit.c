@@ -4,7 +4,7 @@
 // 型検査済みの AST から直接 .ll テキストを出す。現行の codegen.c（AST 直のスタックマシン
 // 式アセンブリ生成）と並存し、既定は変えない。方針:
 //  - ローカル変数はスロット（AST の offset）ごとに alloca し、mem2reg / SROA に任せる。
-//  - 値は i64（整数・bool・inf）か ptr（配列・クラス実体・関数値）。AST の型で決め、
+//  - 値は i64（整数・bool・inf）、double（float）、ptr（配列・クラス実体・関数値）。AST の型で決め、
 //    食い違う箇所だけ ptrtoint / inttoptr で橋渡しする（型が分かる限り inttoptr は出さない）。
 //  - 提出モードの仕様どおり、+ - * に nsw を付け、除算は素の sdiv（床除算の補正は select）。
 //  - ランタイムは C（runtime.c）で書き、ビルド時に runtime.ll へ。到達した関数だけを
@@ -118,7 +118,15 @@ static bool v_is_const(V v, long* out) {
     return true;
 }
 
-static const char* kind_ty(char k) { return k == 'p' ? "ptr" : k == 'b' ? "i1" : k == 'd' ? "double" : "i64"; }
+static const char* kind_ty(char k) {
+    switch (k) {
+        case 'p': return "ptr";
+        case 'b': return "i1";
+        case 'd': return "double";
+        case 'w': return "i32";
+        default: return "i64";
+    }
+}
 
 // ---- 型 → 値の種別 ----
 
@@ -168,6 +176,7 @@ static GvarEntry* gv_table;
 static int gv_count, gv_cap;
 static bool* lit_done;
 static int zero_lit;
+static int range_shape_count;
 static int uid;         // 一時値・ラベルの通し番号
 
 static int fn_id(Function* fn) {
@@ -299,6 +308,8 @@ static V coerce(V v, char want) {
     if (want == 'i') {
         if (v.t == 'b') {
             ln("%s = zext i1 %s to i64", r.s, v.s);
+        } else if (v.t == 'w') {
+            ln("%s = sext i32 %s to i64", r.s, v.s);
         } else if (v.t == 'd') {
             // x86-64 の cvttsd2si と同じ範囲外・NaN の結果。
             V lo = tmp('b'), hi = tmp('b'), ok = tmp('b'), n = tmp('i');
@@ -313,6 +324,9 @@ static V coerce(V v, char want) {
             }
             ln("%s = ptrtoint ptr %s to i64", r.s, v.s);
         }
+    } else if (want == 'w') {
+        v = coerce(v, 'i');
+        ln("%s = trunc i64 %s to i32", r.s, v.s);
     } else if (want == 'd') {
         v = coerce(v, 'i');
         ln("%s = sitofp i64 %s to double", r.s, v.s);
@@ -680,6 +694,14 @@ static V index_addr(Node* node, V* arr_out) {
     return p;
 }
 
+static bool index_may_cache(Node* node) {
+    if (!layout_rangesum_cache_active() || !node || node->kind != ND_INDEX) {
+        return false;
+    }
+    TypeKind elem = index_array_type(node)->elem->kind;
+    return elem == TY_INT || elem == TY_UNKNOWN || elem == TY_VAR;
+}
+
 // ---- 場所（左辺値） ----
 
 static V gvar_ptr(Node* n, char* kind) {
@@ -948,6 +970,10 @@ static const BuiltinInfo* builtin_info(int b) {
         [BUILTIN_INT_TO_STR] = {"spell_int_to_str", 'p', "i"},
         [BUILTIN_READ_STDIN_CHARS] = {"spell_read_stdin_chars", 'p', ""},
         [BUILTIN_STDERR_CHARS] = {"spell_stderr_chars", 'i', "p"},
+        [BUILTIN_ARGC] = {"spell_argc", 'i', ""},
+        [BUILTIN_ARGV_CHARS] = {"spell_argv_chars", 'p', "i"},
+        [BUILTIN_READ_FILE_CHARS] = {"spell_read_file_chars", 'p', "p"},
+        [BUILTIN_WRITE_FILE_CHARS] = {"spell_write_file_chars", 'i', "pp"},
         [BUILTIN_STDIN_CHAR] = {"spell_getchar", 'i', ""},
         [BUILTIN_EXIT] = {"spell_exit", 'v', "i"},
         [BUILTIN_FLOAT_TO_STR] = {"spell_float_to_str", 'p', "d"},
@@ -1178,15 +1204,17 @@ static void str_literal(int id) {
     char* bytes;
     int len;
     str_lit_get(id, &bytes, &len);
-    buf_printf(&out_globals, "@lit%dc = private global { i64, i64, [%d x i8] } { i64 %d, i64 %d, [%d x i8] c\"",
-        id, len, len, len, len);
+    const char* cache_type = layout_rangesum_cache_active() ? "i64, " : "";
+    const char* cache_value = layout_rangesum_cache_active() ? "i64 0, " : "";
+    buf_printf(&out_globals, "@lit%dc = private global { %si64, i64, [%d x i8] } { %si64 %d, i64 %d, [%d x i8] c\"",
+        id, cache_type, len, cache_value, len, len, len);
     for (int i = 0; i < len; i++) {
         buf_printf(&out_globals, "\\%02X", (unsigned char)bytes[i]);
     }
     buf_printf(&out_globals, "\" }, align 8\n");
     buf_printf(&out_globals,
-        "@lit%d = private global { ptr, i64 } { ptr getelementptr inbounds (i8, ptr @lit%dc, i64 16), i64 %ld }, align 8\n",
-        id, id, STR_COUNT_IMMORTAL);
+        "@lit%d = private global { ptr, i64 } { ptr getelementptr inbounds (i8, ptr @lit%dc, i64 %d), i64 %ld }, align 8\n",
+        id, id, layout_array_header_bytes(), STR_COUNT_IMMORTAL);
 }
 
 static V gen_construct(Node* node) {
@@ -1230,19 +1258,7 @@ static V gen_funcall(Node* node) {
         return gen_builtin_call(node->builtin, NULL, node->args);
     }
     Function* fn = node->func;
-    if (!fn) {
-        if (node->len == 7 && !memcmp(node->name, "putchar", 7)) {
-            V a = gen_expr(node->args);
-            return rt_call('i', "spell_putchar", "i", a);
-        }
-        if (node->len == 7 && !memcmp(node->name, "getchar", 7)) {
-            return rt_call('i', "spell_getchar", "");
-        }
-        fn = find_plain_function(prog_head, node->name, node->len);
-        if (!fn) {
-            unsupported("外部関数 %.*s の呼び出し", node->len, node->name);
-        }
-    }
+    if (!fn) fn = find_plain_function(prog_head, node->name, node->len);
     V args[MAX_PARAMS];
     int n = 0;
     for (Node* a = node->args; a; a = a->next) {
@@ -1251,7 +1267,15 @@ static V gen_funcall(Node* node) {
         }
         args[n++] = gen_expr(a);
     }
-    return call_function(node, fn, args, n);
+    if (fn) return call_function(node, fn, args, n);
+    const ExternInfo* external = find_spell_extern(node->name, node->len);
+    if (!external || n != external->nparams) {
+        unsupported("外部関数 %.*s の呼び出し", node->len, node->name);
+    }
+    char symbol[64];
+    snprintf(symbol, sizeof(symbol), "@%s", external->name);
+    V result = emit_call(symbol, args, external->abi_params, n, external->abi_ret, NULL, false, NULL);
+    return coerce(result, llkind(external->ret));
 }
 
 static V gen_fstr(Node* node) {
@@ -1405,6 +1429,10 @@ static V gen_append(Node* node) {
     emit_label(join);
     V arr = tmp('p');
     ln("%s = phi ptr [ %s, %%L%d ], [ %s, %%L%d ]", arr.s, arr0.s, before, arr1.s, grown);
+    if (layout_rangesum_cache_active()
+            && (t->elem->kind == TY_INT || t->elem->kind == TY_VAR || t->elem->kind == TY_UNKNOWN)) {
+        rt_call('v', "spell_rangesum_invalidate", "p", arr);
+    }
     V off = len;
     if (es != 1) {
         off = tmp('i');
@@ -1660,21 +1688,30 @@ static V inline_local(Node* node) {
     return v_null();
 }
 
+static V mutation_place(Node* node, char* kind, V* cached_array) {
+    *cached_array = v_null();
+    if (index_may_cache(node)) {
+        *kind = llkind(index_array_type(node)->elem);
+        return index_addr(node, cached_array);
+    }
+    return gen_place(node, kind);
+}
+
 static V gen_assign(Node* node) {
     Node* left = node->left_child;
     Type* rt = node->right_child->type;
     char k;
-    V place, val;
+    V place, cached_array;
     if (node->opassign_hoisted) {
-        // 複合代入: 対象の退避を含むアドレス計算が先、格納先は右辺の後で辿り直す
-        place = gen_place(left, &k);
-        val = gen_expr(node->right_child);
-        if (node->reresolve) {
-            place = gen_place(node->reresolve, &k);
-        }
-    } else {
-        val = gen_expr(node->right_child);
-        place = gen_place(left, &k);
+        place = mutation_place(left, &k, &cached_array);
+    }
+    V val = gen_expr(node->right_child);
+    // 複合代入の退避を先に済ませ、実際の格納先は右辺の評価後に辿る。
+    if (!node->opassign_hoisted || node->reresolve) {
+        place = mutation_place(node->reresolve ? node->reresolve : left, &k, &cached_array);
+    }
+    if (strcmp(cached_array.s, "null")) {
+        rt_call('v', "spell_rangesum_invalidate", "p", cached_array);
     }
     if (node->drop_box && node->drop_old) {
         rt_call('v', "spell_record_free", "p", load_place(place, 'p'));
@@ -1933,6 +1970,111 @@ static void gen_case_reset(void) {
     }
 }
 
+static void shape_word(Buf* buf, int32_t value) {
+    buf_putn(buf, (const char*)&value, sizeof(value));
+}
+
+static void shape_rewind(Buf* b, size_t pos) {
+    b->n = pos;
+    b->p[pos] = 0;
+}
+
+static bool range_shape(Buf* buf, Type* type, Class** path, int depth) {
+    if (!type) return false;
+    if (type->kind == TY_ARRAY || type->kind == TY_ADDR) {
+        Type* elem = type->elem;
+        if (type->kind == TY_ARRAY && elem
+                && (elem->kind == TY_INT || elem->kind == TY_UNKNOWN || elem->kind == TY_VAR)) {
+            shape_word(buf, RS_INT_ARRAY);
+            return true;
+        }
+        size_t start = buf->n;
+        shape_word(buf, type->kind == TY_ARRAY ? RS_ARRAY : RS_ADDR);
+        if (range_shape(buf, elem, path, depth)) return true;
+        shape_rewind(buf, start);
+        return false;
+    }
+    if (type->kind != TY_CLASS && type->kind != TY_TUPLE) return false;
+    Class* klass = type->kind == TY_CLASS && type->klass ? layout_class(type) : NULL;
+    if (klass) {
+        for (int i = 0; i < depth; i++) {
+            if (path[i] == klass) return false;
+        }
+        if (depth == 16) return false;
+        path[depth++] = klass;
+    }
+    size_t start = buf->n;
+    shape_word(buf, RS_RECORD);
+    shape_word(buf, 0);
+    int32_t count = 0;
+    Field* field = klass ? klass->fields : NULL;
+    for (int i = 0; field || (type->kind == TY_TUPLE && i < type->count); i++) {
+        size_t entry = buf->n;
+        Type* child = field ? field->type : type->elems[i];
+        shape_word(buf, field ? field->offset : layout_tuple_component_offset(i));
+        if (range_shape(buf, child, path, depth)) {
+            count++;
+        } else {
+            shape_rewind(buf, entry);
+        }
+        if (field) field = field->next;
+    }
+    if (count == 0) {
+        shape_rewind(buf, start);
+        return false;
+    }
+    memcpy(buf->p + start + sizeof(int32_t), &count, sizeof(count));
+    return true;
+}
+
+static void disable_rangesum(V data, Type* type) {
+    Buf shape = {0};
+    Class* path[16];
+    if (range_shape(&shape, type, path, 0)) {
+        if (shape.n == sizeof(int32_t)) {
+            rt_call('v', "spell_rangesum_disable", "p", data);
+        } else {
+            int id = range_shape_count++;
+            size_t n = shape.n / sizeof(int32_t);
+            buf_printf(&out_globals, "@shape%d = private constant [%zu x i32] [", id, n);
+            for (size_t i = 0; i < n; i++) {
+                int32_t value;
+                memcpy(&value, shape.p + i * sizeof(value), sizeof(value));
+                buf_printf(&out_globals, "%si32 %d", i ? ", " : "", value);
+            }
+            buf_puts(&out_globals, "], align 4\n");
+            V desc = {.t = 'p'};
+            snprintf(desc.s, sizeof(desc.s), "@shape%d", id);
+            rt_call('p', "spell_rangesum_disable_nested", "pp", data, desc);
+        }
+    }
+    free(shape.p);
+}
+
+static V gen_rangesum(Node* node) {
+    if (node->val >= 3) {
+        bool address = node->val == 4;
+        char kind;
+        V value = address ? gen_place(node->left_child, &kind) : gen_expr(node->left_child);
+        if (layout_rangesum_cache_active()) {
+            disable_rangesum(address ? load_place(value, kind) : value, node->aux_type);
+        }
+        return value;
+    }
+    V array = gen_expr(node->left_child), lo, hi, incl;
+    if (node->val == 2) {
+        V range = gen_expr(node->args);
+        lo = load_place(range, 'i');
+        hi = load_place(byte_addr(range, layout_word_bytes()), 'i');
+        incl = load_place(byte_addr(range, 2 * layout_word_bytes()), 'i');
+    } else {
+        lo = gen_expr(node->args);
+        hi = gen_expr(node->right_child);
+        incl = v_const(node->val);
+    }
+    return rt_call('i', "spell_rangesum", "piii", array, lo, hi, incl);
+}
+
 static V gen_expr(Node* n) {
     if (!n->scope_drops) {
         return gen_expr_checked(n);
@@ -2027,7 +2169,14 @@ static V gen_expr_checked(Node* n) {
                 case OP_ADDR: {
                     Node* t = n->left_child;
                     char k;
-                    V p = gen_place(t, &k);
+                    V p;
+                    if (index_may_cache(t)) {
+                        V array;
+                        p = index_addr(t, &array);
+                        rt_call('v', n->val ? "spell_rangesum_invalidate" : "spell_rangesum_disable", "p", array);
+                    } else {
+                        p = gen_place(t, &k);
+                    }
                     if (is_inline_tuple(t->type) && !n->borrow_addr
                             && t->kind != ND_INDEX && t->kind != ND_UNARY) {
                         p = load_place(p, 'p');
@@ -2145,12 +2294,7 @@ static V gen_expr_checked(Node* n) {
             V e = gen_expr(n->right_child);
             return rt_call('i', "spell_pow", "ii", a, e);
         }
-        case ND_RANGESUM:
-            if (n->val == 3) {
-                return gen_expr(n->left_child);
-            }
-            unsupported("区間和キャッシュ（a.sum(l..r)）");
-            break;
+        case ND_RANGESUM: return gen_rangesum(n);
         case ND_IF:
         case ND_CONDITIONAL: return gen_if_value(n, true);
         case ND_BLOCK: {
@@ -2345,6 +2489,8 @@ static void emit_function(Function* fn) {
         }
     }
     if (is_main(fn)) {
+        ln("store i32 %%argc, ptr @spell_program_argc");
+        ln("store ptr %%argv, ptr @spell_program_argv");
         // prelude の初期化 → 利用者の初期化 → 本体
         for (Function* f = prog_head; f; f = f->next) {
             if (!f->klass && f->len == 20 && !memcmp(f->name, "__spell_prelude_init", 20)) {
@@ -2622,6 +2768,12 @@ static void parse_runtime(RtTable* table, const char* src) {
             buf_puts(&table->types, "\n");
         } else if (p[0] == '@') {
             char* name = name_after_at(p, len);
+            if (name && (!strcmp(name, "spell_rangesum_enabled")
+                    || !strcmp(name, "spell_program_argc") || !strcmp(name, "spell_program_argv"))) {
+                free(name);
+                p += len + (eol ? 1 : 0);
+                continue;
+            }
             Buf item = {0};
             append_cleaned_line(&item, p, len, false);
             buf_puts(&item, "\n");
@@ -2648,6 +2800,19 @@ static void rt_include_refs(RtTable* t, const char* text) {
             e++;
         }
         RtItem* it = rt_find(t, p + 1, (size_t)(e - p - 1));
+        if (!it) {
+            const ExternInfo* external = find_spell_extern(p + 1, (int)(e - p - 1));
+            if (external) {
+                Buf declaration = {0};
+                buf_printf(&declaration, "declare %s @%s(", kind_ty(external->abi_ret), external->name);
+                for (int i = 0; i < external->nparams; i++) {
+                    buf_printf(&declaration, "%s%s", i ? ", " : "", kind_ty(external->abi_params[i]));
+                }
+                buf_puts(&declaration, ")\n");
+                rt_table_add(t, strdup(external->name), declaration.p);
+                it = &t->items[t->n - 1];
+            }
+        }
         if (it && !it->included) {
             it->included = true;
             rt_include_refs(t, it->text);
@@ -2750,6 +2915,10 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
 
     emit_function_value_adapters();
     emit_value_helpers();
+    buf_printf(&out_globals, "@spell_rangesum_enabled = internal constant i8 %d\n",
+        layout_rangesum_cache_active() ? 1 : 0);
+    buf_puts(&out_globals, "@spell_program_argc = internal global i32 0\n"
+        "@spell_program_argv = internal global ptr null\n");
     Buf module = {0};
     if (source_text) {
         buf_puts(&module, "; ---- spell source ----\n");

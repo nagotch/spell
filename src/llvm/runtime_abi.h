@@ -15,4 +15,11 @@ typedef struct {
     char digits[24];
 } FstrPart;
 
+typedef enum {
+    RS_INT_ARRAY,
+    RS_ARRAY,
+    RS_ADDR,
+    RS_RECORD,
+} RangeSumShape;
+
 #endif

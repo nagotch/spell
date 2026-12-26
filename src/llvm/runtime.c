@@ -1,4 +1,4 @@
-// spell の LLVM バックエンド用ランタイム（Phase 1 の最小版）。
+// spell の LLVM バックエンド用ランタイム。
 //
 // このファイルはコンパイラ本体にはリンクしない（src/Makefile が SRCS から外す）。
 // ビルド時に固定した clang で runtime.ll へ変換して実行ファイルの隣へ置き、
@@ -12,7 +12,7 @@
 //    `noreturn cold` の属性を付け直す（属性グループは取り除くため）。
 //  - 配列のレイアウトは現行のアセンブリ版と同じ。要素0を指すポインタを値とし、
 //    その 16 バイト手前に容量、8 バイト手前に長さを置く。
-//  - スカラー要素の配列と単独の str は、型検査が所有を確定した箇所で解放する。
+//  - 参照型要素の配列には、出力器が型から選んだ複製・解放関数を渡す。
 
 #include "../spell.h"
 #include "runtime_abi.h"
@@ -58,14 +58,43 @@ typedef struct {
     i64 len;
 } ArrayHeader;
 
+// 区間和を含むモジュールだけ、容量の手前に累積和のワードを持つ。
+// IR 連結時の定数なので clang は使わないモジュールで分岐を消せる。
+extern const unsigned char spell_rangesum_enabled;
+
 static inline ArrayHeader* header_of(void* data) { return (ArrayHeader*)data - 1; }
+
+static inline size_t cache_bytes(void) {
+    return spell_rangesum_enabled ? sizeof(uintptr_t) : 0;
+}
+
+static inline void* array_block(ArrayHeader* h) { return (char*)h - cache_bytes(); }
+static inline uintptr_t* cache_of(ArrayHeader* h) { return (uintptr_t*)h - 1; }
+
+static inline void discard_cache(ArrayHeader* h, uintptr_t replacement) {
+    uintptr_t* cache = cache_of(h);
+    if (*cache > 1) {
+        free((void*)*cache);
+        *cache = replacement;
+    } else if (replacement) {
+        *cache = replacement;
+    }
+}
+
+static inline void free_array_block(ArrayHeader* h) {
+    if (spell_rangesum_enabled) discard_cache(h, 0);
+    free(array_block(h));
+}
 
 static inline void* block_alloc(i64 n, i64 stride, int zero) {
     if (n < 0) {
         n = 0;
     }
-    size_t bytes = sizeof(ArrayHeader) + (size_t)n * (size_t)stride;
-    ArrayHeader* h = zero ? calloc(1, bytes) : malloc(bytes);
+    size_t prefix = cache_bytes();
+    size_t bytes = prefix + sizeof(ArrayHeader) + (size_t)n * (size_t)stride;
+    void* raw = zero ? calloc(1, bytes) : malloc(bytes);
+    ArrayHeader* h = (ArrayHeader*)((char*)raw + prefix);
+    if (prefix) *cache_of(h) = 0;
     h->cap = n;
     h->len = n;
     return h + 1;
@@ -142,14 +171,15 @@ RT void* spell_array_grow(void* data, i64 stride, i64 free_old) {
     if (cap < 8) {
         cap = 8;
     }
-    ArrayHeader* h = malloc(sizeof(ArrayHeader) + (size_t)cap * (size_t)stride);
-    h->cap = cap;
+    void* result = block_alloc(cap, stride, 0);
+    ArrayHeader* h = header_of(result);
     h->len = old->len;
-    memcpy(h + 1, data, (size_t)old->len * (size_t)stride);
+    if (spell_rangesum_enabled && *cache_of(old) == 1) *cache_of(h) = 1;
+    memcpy(result, data, (size_t)old->len * (size_t)stride);
     if (free_old) {
-        free(old);
+        free_array_block(old);
     }
-    return h + 1;
+    return result;
 }
 
 // 配列の構造複製（cap = len）。depth は内側の配列をあと何段複製するか、
@@ -183,7 +213,7 @@ RT void spell_array_free(void* data, i64 depth) {
             spell_array_free(elements[i], depth - 1);
         }
     }
-    free(h);
+    free_array_block(h);
 }
 
 typedef void* (*CopyValue)(void*);
@@ -205,13 +235,14 @@ RT void spell_array_drop_ref(void** data, DropValue drop) {
     for (i64 i = 0; i < header->len; i++) {
         drop(data[i]);
     }
-    free(header);
+    free_array_block(header);
 }
 
 RT i64 spell_array_shrink(void* data, DropValue drop) {
     ArrayHeader* h = header_of(data);
     if (h->len > 0) {
         h->len--;
+        if (spell_rangesum_enabled) discard_cache(h, 0);
         if (drop) {
             drop(((void**)data)[h->len]);
         }
@@ -314,6 +345,67 @@ RT i64 spell_int_array_hash(i64* data) {
         h = h * 1000000007 + (uint64_t)data[i];
     }
     return (i64)h;
+}
+
+RT void spell_rangesum_invalidate(void* data) {
+    if (data) discard_cache(header_of(data), 0);
+}
+
+RT void spell_rangesum_disable(void* data) {
+    if (data) discard_cache(header_of(data), 1);
+}
+
+RT i64 spell_rangesum(i64* data, i64 lo, i64 hi, i64 inclusive) {
+    ArrayHeader* h = header_of(data);
+    i64 n = h->len;
+    if (lo < 0) lo += n;
+    if (hi < 0) hi += n;
+    if (lo < 0) lo = 0;
+    if (hi > n) hi = n;
+    if (inclusive && hi < n) hi++;
+    if (hi <= lo) return 0;
+    uintptr_t* cache = cache_of(h);
+    if (*cache == 1) {
+        uint64_t sum = 0;
+        for (i64 i = lo; i < hi; i++) sum += (uint64_t)data[i];
+        return (i64)sum;
+    }
+    uint64_t* sums = (uint64_t*)*cache;
+    if (!sums) {
+        sums = malloc(((size_t)n + 1) * sizeof(*sums));
+        sums[0] = 0;
+        for (i64 i = 0; i < n; i++) sums[i + 1] = sums[i] + (uint64_t)data[i];
+        *cache = (uintptr_t)sums;
+    }
+    return (i64)(sums[hi] - sums[lo]);
+}
+
+// 記述子の部分木を右へ進めながら、対応する値の配列を番兵化する。
+RT const int32_t* spell_rangesum_disable_nested(void* data, const int32_t* shape) {
+    switch (*shape++) {
+        case RS_INT_ARRAY:
+            spell_rangesum_disable(data);
+            return shape;
+        case RS_ARRAY:
+            if (data) {
+                void** values = data;
+                i64 len = header_of(data)->len;
+                for (i64 i = 0; i < len; i++) spell_rangesum_disable_nested(values[i], shape);
+            }
+            return spell_rangesum_disable_nested(NULL, shape);
+        case RS_ADDR:
+            return spell_rangesum_disable_nested(data ? *(void**)data : NULL, shape);
+        case RS_RECORD: {
+            int count = *shape++;
+            for (int i = 0; i < count; i++) {
+                int off = *shape++;
+                void* value = data ? *(void**)((char*)data + off) : NULL;
+                shape = spell_rangesum_disable_nested(value, shape);
+            }
+            return shape;
+        }
+    }
+    return shape;
 }
 
 // ---- 算術 ----
@@ -420,7 +512,6 @@ RT i64 spell_inf_mod(i64 a, i64 b) {
 
 // ---- 入出力 ----
 
-RT i64 spell_putchar(i64 c) { return putchar((int)c); }
 RT i64 spell_getchar(void) { return getchar(); }
 
 // 10 進表記を buf の末尾から書き、先頭の位置を返す
@@ -525,7 +616,9 @@ RT void* spell_str_append(Str* str, Str* suffix) {
     i64 len = old + added;
     if (len > header_of(data)->cap) {
         i64 cap = len < 12 ? 24 : len * 2;
-        ArrayHeader* h = realloc(header_of(data), sizeof(*h) + (size_t)cap);
+        size_t prefix = cache_bytes();
+        void* raw = realloc(array_block(header_of(data)), prefix + sizeof(ArrayHeader) + (size_t)cap);
+        ArrayHeader* h = (ArrayHeader*)((char*)raw + prefix);
         h->cap = cap;
         str->chars = data = (char*)(h + 1);
     }
@@ -767,6 +860,80 @@ RT i64 spell_stderr_chars(void* chars) {
         len -= (size_t)n;
     }
     return p - (char*)chars;
+}
+
+extern int spell_program_argc;
+extern char** spell_program_argv;
+
+RT i64 spell_argc(void) { return spell_program_argc; }
+
+RT void* spell_argv_chars(i64 index) {
+    if (index < 0 || index >= spell_program_argc) return block_alloc(0, 1, 0);
+    const char* arg = spell_program_argv[index];
+    size_t len = strlen(arg);
+    void* chars = block_alloc((i64)len, 1, 0);
+    memcpy(chars, arg, len);
+    return chars;
+}
+
+static FILE* open_chars_path(void* path, const char* mode) {
+    size_t len = (size_t)header_of(path)->len;
+    char* filename = malloc(len + 1);
+    memcpy(filename, path, len);
+    filename[len] = 0;
+    FILE* file = fopen(filename, mode);
+    free(filename);
+    return file;
+}
+
+typedef struct {
+    i64 ok;
+    void* chars;
+} FileResult;
+
+RT void* spell_read_file_chars(void* path) {
+    FileResult* result = malloc(sizeof(*result));
+    FILE* file = open_chars_path(path, "rb");
+    if (!file) {
+        *result = (FileResult){0, block_alloc(0, 1, 0)};
+        return result;
+    }
+    void* data = NULL;
+    size_t cap = 0, len = 0;
+    bool ok = true;
+    for (;;) {
+        if (len == cap) {
+            cap = cap ? cap * 2 : 65536;
+            void* grown = realloc(data, cap);
+            if (!grown) {
+                ok = false;
+                break;
+            }
+            data = grown;
+        }
+        size_t n = fread((char*)data + len, 1, cap - len, file);
+        if (n == 0) {
+            ok = !ferror(file);
+            break;
+        }
+        len += n;
+    }
+    fclose(file);
+    if (!ok) len = 0;
+    void* chars = block_alloc((i64)len, 1, 0);
+    if (len) memcpy(chars, data, len);
+    free(data);
+    *result = (FileResult){ok, chars};
+    return result;
+}
+
+RT i64 spell_write_file_chars(void* path, void* chars) {
+    FILE* file = open_chars_path(path, "wb");
+    if (!file) return 0;
+    size_t len = (size_t)header_of(chars)->len;
+    size_t written = fwrite(chars, 1, len, file);
+    int closed = fclose(file);
+    return written == len && closed == 0;
 }
 
 // 標準入力（fd 0）の全内容を [char] 配列として読む

@@ -145,43 +145,29 @@ static BuiltinInfo* find_builtin(char* name, int len) {
 //   ret3 / add / sub / add6 / sub6 … tests/funcs.c が提供する C 側の
 //     テストヘルパ。test_func.sp の C ABI 連携テスト（t001〜t009）が
 //     実際に呼んでいる
-typedef struct {
-    char* name;
-    int nparams;
-    Type* params[MAX_PARAMS];
-    Type* ret;
-} ExternInfo;
+static const ExternInfo spell_externs[] = {
+    {"getchar", 0, {NULL}, &ty_int, "", 'w'},
+    {"putchar", 1, {&ty_int}, &ty_int, "w", 'w'},
+    {"fflush", 1, {&ty_int}, &ty_int, "p", 'w'},
+    {"ret3", 0, {NULL}, &ty_int, "", 'w'},
+    {"add", 2, {&ty_int, &ty_int}, &ty_int, "ww", 'w'},
+    {"sub", 2, {&ty_int, &ty_int}, &ty_int, "ww", 'w'},
+    {"add6", 6, {&ty_int, &ty_int, &ty_int, &ty_int, &ty_int, &ty_int}, &ty_int, "wwwwww", 'w'},
+    {"sub6", 6, {&ty_int, &ty_int, &ty_int, &ty_int, &ty_int, &ty_int}, &ty_int, "wwwwww", 'w'},
+};
 
-static ExternInfo* extern_table() {
-    static ExternInfo table[8];
-    static bool initialized = false;
-    if (!initialized) {
-        table[0] = (ExternInfo){ "getchar", 0, { NULL }, &ty_int };
-        table[1] = (ExternInfo){ "putchar", 1, { &ty_int }, &ty_int };
-        table[2] = (ExternInfo){ "fflush", 1, { &ty_int }, &ty_int };
-        table[3] = (ExternInfo){ "ret3", 0, { NULL }, &ty_int };
-        table[4] = (ExternInfo){ "add", 2, { &ty_int, &ty_int }, &ty_int };
-        table[5] = (ExternInfo){ "sub", 2, { &ty_int, &ty_int }, &ty_int };
-        table[6] = (ExternInfo){ "add6", 6, { &ty_int, &ty_int, &ty_int, &ty_int, &ty_int, &ty_int }, &ty_int };
-        table[7] = (ExternInfo){ "sub6", 6, { &ty_int, &ty_int, &ty_int, &ty_int, &ty_int, &ty_int }, &ty_int };
-        initialized = true;
-    }
-    return table;
-}
-
-static ExternInfo* find_extern(char* name, int len) {
-    ExternInfo* table = extern_table();
-    for (int i = 0; i < 8; i++) {
-        int nlen = (int)strlen(table[i].name);
-        if (nlen == len && !memcmp(table[i].name, name, len)) {
-            return &table[i];
+const ExternInfo* find_spell_extern(const char* name, int len) {
+    for (size_t i = 0; i < sizeof(spell_externs) / sizeof(spell_externs[0]); i++) {
+        int nlen = (int)strlen(spell_externs[i].name);
+        if (nlen == len && !memcmp(spell_externs[i].name, name, len)) {
+            return &spell_externs[i];
         }
     }
     return NULL;
 }
 
 bool is_extern_name(char* name, int len) {
-    return find_extern(name, len) != NULL;
+    return find_spell_extern(name, len) != NULL;
 }
 
 // 未定義の関数呼び出しの報告（定義はファイル後方。変数の error_undef と
@@ -8085,7 +8071,7 @@ static Type* check_funcall(Node* node, Type* expected) {
             }
             return builtin->ret;
         }
-        ExternInfo* ext = find_extern(node->name, node->len);
+        const ExternInfo* ext = find_spell_extern(node->name, node->len);
         if (ext) {
             if (nargs != ext->nparams) {
                 error_node(node, "関数`%.*s`の引数は%d個ですが、%d個が指定されています", node->len, node->name, ext->nparams, nargs);
@@ -11558,9 +11544,9 @@ static void error_undef_func(Node* node) {
             }
             undef_func_candidate(node, fn->name, fn->len, &best_name, &best_len, &best_dist, &second_dist);
         }
-        ExternInfo* table = extern_table();
-        for (int i = 0; i < 8; i++) {
-            undef_func_candidate(node, table[i].name, (int)strlen(table[i].name), &best_name, &best_len, &best_dist, &second_dist);
+        for (size_t i = 0; i < sizeof(spell_externs) / sizeof(spell_externs[0]); i++) {
+            const char* name = spell_externs[i].name;
+            undef_func_candidate(node, name, (int)strlen(name), &best_name, &best_len, &best_dist, &second_dist);
         }
         undef_func_candidate(node, "print", 5, &best_name, &best_len, &best_dist, &second_dist);
         undef_func_candidate(node, "eprint", 6, &best_name, &best_len, &best_dist, &second_dist);
