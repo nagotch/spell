@@ -147,6 +147,7 @@ static char llkind(Type* t) {
 typedef struct {
     Function* fn;
     int id;
+    bool as_value;
 } FnEntry;
 
 typedef struct {
@@ -179,6 +180,7 @@ static int fn_id(Function* fn) {
     }
     fn_table[fn_count].fn = fn;
     fn_table[fn_count].id = fn_count;
+    fn_table[fn_count].as_value = false;
     return fn_table[fn_count++].id;
 }
 
@@ -488,6 +490,8 @@ static V copy_value(V value, Type* type);
 static bool can_drop(Type* type);
 static void drop_value(V value, Type* type);
 static V value_helper(Type* type, bool drop);
+static void clear_place(V place, char kind);
+static V flag_place(int offset);
 bool expr_is_fresh(Node* expr);
 
 static V byte_addr(V ptr, long offset) {
@@ -520,6 +524,22 @@ static void record_move(V dest, V src, int bytes) {
 
 static bool is_inline_tuple(Type* type) {
     return type && type->kind == TY_TUPLE && type_inline_eligible(type);
+}
+
+static V closure_ptr(void) { return (V){.t = 'p', .s = "%closure"}; }
+
+static Capture* find_capture(int offset) {
+    for (Capture* c = cur_fn->captures; c; c = c->next) {
+        if (c->env_offset == offset) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+static V capture_place(Capture* capture) {
+    V p = byte_addr(closure_ptr(), layout_word_bytes() + capture->env_byte_offset);
+    return capture->by_ref ? load_place(p, 'p') : p;
 }
 
 static bool tuple_boxed(Node* node) {
@@ -681,6 +701,11 @@ static V gen_place(Node* n, char* kind) {
         }
         case ND_GVAR:
             return gvar_ptr(n, kind);
+        case ND_CAPVAR: {
+            Capture* capture = find_capture(n->offset);
+            *kind = llkind(n->type);
+            return capture_place(capture);
+        }
         case ND_INDEX: {
             V p = index_addr(n, NULL);
             *kind = llkind(n->left_child->type->elem);
@@ -977,7 +1002,7 @@ static bool inline_return(Function* fn) {
 }
 
 static V emit_call(const char* name, V* args, const char* kinds, int nargs,
-        char ret, Type* tuple_ret, bool boxed) {
+        char ret, Type* tuple_ret, bool boxed, const V* closure) {
     Buf operands = {0};
     V result = v_const(0);
     if (tuple_ret) {
@@ -988,6 +1013,9 @@ static V emit_call(const char* name, V* args, const char* kinds, int nargs,
     for (int i = 0; i < nargs; i++) {
         V arg = coerce(args[i], kinds[i]);
         buf_printf(&operands, "%s%s %s", operands.n ? ", " : "", kind_ty(kinds[i]), arg.s);
+    }
+    if (closure) {
+        buf_printf(&operands, "%sptr %s", operands.n ? ", " : "", closure->s);
     }
     const char* text = operands.p ? operands.p : "";
     if (ret == 'v' || tuple_ret) {
@@ -1007,7 +1035,95 @@ static V call_function(Node* call, Function* fn, V* args, int nargs) {
         kinds[i] = param_kind(fn, i);
     }
     Type* tuple_ret = inline_return(fn) ? fn->return_type : NULL;
-    return emit_call(name, args, kinds, nargs, ret_kind(fn), tuple_ret, call && !call->temp_offset);
+    V env = v_null();
+    return emit_call(name, args, kinds, nargs, ret_kind(fn), tuple_ret,
+        call && !call->temp_offset, fn->is_lambda ? &env : NULL);
+}
+
+static V gen_function_value(Node* node) {
+    Function* fn = node->func;
+    if (!fn) {
+        unsupported("関数参照 %.*s", node->len, node->name);
+    }
+    int id = fn_id(fn);
+    V code = {.t = 'p'};
+    snprintf(code.s, sizeof(code.s), fn->is_lambda ? "@f%d" : "@invoke%d", id);
+    if (!node->captures) {
+        if (!fn_table[id].as_value) {
+            fn_table[id].as_value = true;
+            buf_printf(&out_globals, "@closure%d = private constant ptr %s\n", id, code.s);
+        }
+        V closure = {.t = 'p'};
+        snprintf(closure.s, sizeof(closure.s), "@closure%d", id);
+        return closure;
+    }
+    int bytes = layout_word_bytes();
+    for (Capture* c = node->captures; c; c = c->next) {
+        int size = layout_word_bytes() + c->env_byte_offset + layout_capture_bytes(c->type);
+        if (size > bytes) bytes = size;
+    }
+    V closure = heap_record(bytes);
+    store_place(closure, 'p', code);
+    for (Capture* c = node->captures; c; c = c->next) {
+        char kind = llkind(c->type);
+        V dest = byte_addr(closure, layout_word_bytes() + c->env_byte_offset);
+        V src;
+        Capture* parent = c->src_is_env ? find_capture(c->src_offset) : NULL;
+        if (c->src_cap) parent = c->src_cap;
+        bool inline_src = capture_tuple_inline(parent);
+        if (c->src_is_env) {
+            src = capture_place(parent);
+        } else {
+            Node local = {.kind = ND_LVAR, .offset = c->src_offset, .type = c->type};
+            src = gen_place(&local, &kind);
+        }
+        if (c->by_ref) {
+            store_place(dest, 'p', src);
+            continue;
+        }
+        V value = inline_src ? src : load_place(src, kind);
+        if (capture_tuple_inline(c)) {
+            record_move(dest, value, layout_tuple_record_bytes(c->type));
+        } else {
+            if (can_drop(c->type)) {
+                value = copy_value(value, c->type);
+            }
+            store_place(dest, kind, value);
+        }
+    }
+    for (GenClear* clear = node->gen_clears; clear; clear = clear->next) {
+        clear_place(flag_place(clear->flag_off), 'i');
+    }
+    return closure;
+}
+
+static V gen_vcall(Node* node) {
+    V closure = node->vcall_target ? v_null() : gen_expr(node->left_child);
+    Type* type = node->left_child->type;
+    V args[MAX_PARAMS];
+    char kinds[MAX_PARAMS];
+    int n = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        if (n == MAX_PARAMS) {
+            unsupported("引数が多すぎます");
+        }
+        args[n] = gen_expr(a);
+        if (a->kind == ND_UNARY && a->op.unop == OP_ADDR && a->borrow_addr) {
+            kinds[n] = 'p';
+        } else if (type && type->kind == TY_FUNC) {
+            kinds[n] = llkind(type->func_params[n]);
+        } else {
+            kinds[n] = args[n].t == 'b' ? 'i' : args[n].t;
+        }
+        n++;
+    }
+    if (node->vcall_target) {
+        return call_function(node, node->vcall_target, args, n);
+    }
+    V code = load_place(closure, 'p');
+    Type* ret = type && type->kind == TY_FUNC ? type->func_ret : node->type;
+    return emit_call(code.s, args, kinds, n, is_unit(ret) ? 'v' : llkind(ret),
+        is_inline_tuple(ret) ? ret : NULL, !node->temp_offset, &closure);
 }
 
 static int count_nodes(Node* list) {
@@ -1516,7 +1632,8 @@ static V gen_assign(Node* node) {
             storage = byte_addr(place, layout_word_bytes());
         }
         bool has_storage = strcmp(storage.s, "null") != 0;
-        if (has_storage || left->kind == ND_INDEX || left->kind == ND_UNARY) {
+        bool inline_capture = left->kind == ND_CAPVAR && capture_tuple_inline(find_capture(left->offset));
+        if (has_storage || inline_capture || left->kind == ND_INDEX || left->kind == ND_UNARY) {
             V dest = has_storage ? storage : place;
             record_move(dest, val, layout_tuple_record_bytes(rt));
             discard_tuple_box(node->right_child, val);
@@ -1870,6 +1987,14 @@ static V gen_expr_checked(Node* n) {
             break;
         }
         case ND_ASSIGN: return gen_assign(n);
+        case ND_FUNCREF:
+        case ND_LAMBDA: return gen_function_value(n);
+        case ND_VCALL: return gen_vcall(n);
+        case ND_CAPVAR: {
+            Capture* capture = find_capture(n->offset);
+            V place = capture_place(capture);
+            return capture_tuple_inline(capture) ? place : load_place(place, llkind(n->type));
+        }
         case ND_EXCHANGE_SLOTS: gen_exchange(n); return v_const(0);
         case ND_CASE_RESET: gen_case_reset(); return v_const(0);
         case ND_COPY: return gen_copy(n);
@@ -2073,7 +2198,33 @@ static void emit_signature(Buf* b, Function* fn, bool names) {
             buf_printf(b, " %%a%d", i);
         }
     }
+    if (fn->is_lambda) {
+        buf_printf(b, "%sptr %%closure", fn->nparams || tuple_out ? ", " : "");
+    }
     buf_puts(b, ")");
+}
+
+// 通常関数の関数値には、捕捉環境引数を受け取る ABI アダプターを付ける。
+static void emit_function_value_adapters(void) {
+    for (int id = 0; id < fn_count; id++) {
+        Function* fn = fn_table[id].fn;
+        if (!fn_table[id].as_value || fn->is_lambda) continue;
+        bool tuple_out = inline_return(fn);
+        char ret = tuple_out ? 'v' : ret_kind(fn);
+        const char* ir_ret = ret == 'v' ? "void" : kind_ty(ret);
+        Buf args = {0};
+        if (tuple_out) buf_puts(&args, "ptr %result");
+        for (int i = 0; i < fn->nparams; i++) {
+            buf_printf(&args, "%s%s %%a%d", args.n ? ", " : "", kind_ty(param_kind(fn, i)), i);
+        }
+        const char* operands = args.p ? args.p : "";
+        buf_printf(&out_fns, "define internal %s @invoke%d(%s%sptr %%closure) {\n",
+            ir_ret, id, operands, args.n ? ", " : "");
+        buf_printf(&out_fns, "  %scall %s @f%d(%s)\n",
+            ret == 'v' ? "" : "%ret = ", ir_ret, id, operands);
+        buf_printf(&out_fns, "  ret %s%s\n}\n\n", ir_ret, ret == 'v' ? "" : " %ret");
+        free(args.p);
+    }
 }
 
 static void finish_function(Function* fn, bool is_internal) {
@@ -2113,6 +2264,10 @@ static void emit_function(Function* fn) {
                 local->type->count, local->slot_offset);
             buf_printf(&entry_buf, "  store ptr %%tuple%d, ptr %s\n", local->slot_offset, place.s);
         }
+    }
+    if (fn->local_def_self_offset) {
+        V place = slot_ptr(fn->local_def_self_offset, 'p');
+        buf_printf(&entry_buf, "  store ptr %%closure, ptr %s\n", place.s);
     }
     // 引数をスロットへ
     if (!is_main(fn)) {
@@ -2516,6 +2671,7 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     }
     drain_queue();
 
+    emit_function_value_adapters();
     emit_value_helpers();
     Buf module = {0};
     if (source_text) {
