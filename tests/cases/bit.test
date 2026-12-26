@@ -1,0 +1,76 @@
+=== bit-literal-basic
+# 2 進・16 進リテラル。大文字小文字の接頭辞、桁区切り、10 進と同じ
+# int64 の範囲、演算・範囲記法との組み合わせ
+--- run
+print(0b1011, 0xff, 0XFF, 0B1, 0b0, 0x0)
+print(0x7fff_ffff_ffff_ffff, 0b1010_0101, 0x1e5, 0xDeadBeef, 0xdEaD_bEEf)
+print(0x10 + 1, 0b11 << 2, -0x10, 0xff & 0b1111, ~0x0f & 0xff)
+print(0b111111111111111111111111111111111111111111111111111111111111111)
+for i in 0x0..0x3:
+    print(i)
+e1 = 5
+print(e1, 0x1e + e1)
+--- out
+11 255 255 1 0 0
+9223372036854775807 165 485 3735928559 3735928559
+17 12 -16 15 240
+9223372036854775807
+0
+1
+2
+5 35
+
+=== bit-literal-no-digit-hex
+--- error noeol
+print(0x)
+--- message
+`0x`の後に16進数字が必要です
+
+=== bit-literal-no-digit-bin
+--- error noeol
+print(0b)
+--- message
+`0b`の後に 0 か 1 が必要です
+
+=== bit-literal-bad-bin-digit
+--- error noeol
+print(0b102)
+--- message
+2 進リテラルに使えるのは 0 と 1 だけです
+
+=== bit-literal-bad-hex-char
+--- error noeol
+print(0xfg)
+--- message
+16 進リテラルに使えない文字です
+
+=== bit-literal-underscore-head
+--- error noeol
+print(0x_ff)
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== bit-literal-underscore-tail
+--- error noeol
+print(0b1_)
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== bit-literal-underscore-double
+--- error noeol
+print(0x1__2)
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== bit-literal-overflow-hex
+--- error noeol
+print(0x8000000000000000)
+--- message
+int の範囲（最大 9223372036854775807）を超えています
+
+=== bit-literal-overflow-bin
+--- error noeol
+print(0b1000000000000000000000000000000000000000000000000000000000000000)
+--- message
+int の範囲（最大 9223372036854775807）を超えています
+
