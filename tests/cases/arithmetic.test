@@ -640,16 +640,22 @@ def main() { print('' + 1); }
 --- run
 def main() { b = 0; print(1 / b); }
 --- exit 136
+--- asm-only
+提出モードで未定義のゼロ除算について、x86 の SIGFPE を検査する
 
 === s253-3
 --- run
 def main() { b = 0; print(1 /^ b); }
 --- exit 136
+--- asm-only
+提出モードで未定義のゼロ除算について、x86 の SIGFPE を検査する
 
 === s253-4
 --- run
 def main() { a: [int] = []; print(a[1 % a.len]); }
 --- exit 136
+--- asm-only
+提出モードで未定義のゼロ除算について、x86 の SIGFPE を検査する
 
 === float-basic
 --- run

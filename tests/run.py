@@ -7,6 +7,9 @@
     tests/run.py dict s118        名前（file:case）にいずれかを含むものだけ
     tests/run.py --failed         前回失敗した分だけ
     tests/run.py --mode align -j 4
+    tests/run.py --backend llvm   LLVM バックエンド（--backend=llvm）で実行する。
+                                  未対応の構文は SKIP。asm-* / nasm の検査と
+                                  script は対象外
 
 ケースファイル（tests/cases/*.test）の書式:
 
@@ -46,6 +49,7 @@
     asm-count N        一致する行数が N であること
     asm-awk            生成アセンブリに対する awk プログラム（終了コード 0）
     nasm [extern=名前] [got=名前]  nasm2gas.py で変換できること
+    asm-only                     LLVM で SKIP する理由を本文に書く
 
 asm-* の見出しには `ere`（拡張正規表現）`fixed`（固定文字列）と、検査範囲を
 ラベル1つの本体に絞る `in=ラベルの正規表現`（`block` も付けると `.` で始まるラベルでも
@@ -73,12 +77,14 @@ ROOT = TESTS.parent
 CASES = TESTS / "cases"
 LAST_FAILED = TESTS / ".last-failed"
 TIMEOUT = 180
+# LLVM バックエンドが対応していない構文を示す標準エラーの印
+LLVM_UNSUPPORTED = "LLVM バックエンド未対応:"
 
 KINDS = {"run", "compile", "error", "runtime-error", "script"}
 SECTIONS = {
     "stdin", "args", "exit", "flags", "env", "ulimit-v", "out", "err", "out-has",
     "err-has", "message", "message-grep", "err-awk", "asm-has", "asm-lacks",
-    "asm-count", "asm-awk", "nasm",
+    "asm-count", "asm-awk", "nasm", "asm-only",
 }
 # 種類ごとに書いても検査されないセクション。黙って通さず誤りにする
 UNUSED = {
@@ -235,7 +241,7 @@ def validate(case):
     if case.kind in ("error", "runtime-error") and not any(s.items() for s in messages):
         raise CaseError(f"{where}: {case.kind} には message が必要です")
     for section in case.all("asm-has") + case.all("asm-lacks") + case.all("out-has") \
-            + case.all("err-has") + messages:
+            + case.all("err-has") + case.all("asm-only") + messages:
         if not section.items():
             raise CaseError(f"{where}: {section.name} が空です")
 
@@ -253,6 +259,10 @@ def load_cases():
 
 
 class Failure(Exception):
+    pass
+
+
+class Skip(Exception):
     pass
 
 
@@ -408,8 +418,20 @@ def check_streams(ctx, stdout, stderr):
         awk(ctx, section.data(), stderr, section.where)
 
 
+def has_asm_checks(case):
+    return any(s.name.startswith("asm-") or s.name == "nasm" for s in case.sections[1:])
+
+
 def execute(ctx):
     case = ctx.case
+    llvm = ctx.mode == "llvm"
+    if llvm:
+        if case.kind == "script":
+            raise Skip("script（アセンブリ版の spell を直接呼ぶ）")
+        if case.one("asm-only"):
+            raise Skip(" ".join(case.one("asm-only").items()))
+        if case.kind == "compile" and has_asm_checks(case):
+            raise Skip("生成アセンブリの検査だけのケース")
     if case.kind == "script":
         env = dict(ctx.env, SPELL=str(ctx.spell), TESTS=str(TESTS), ROOT=str(ROOT),
                    PYTHON=sys.executable, PYTHONDONTWRITEBYTECODE="1")
@@ -424,7 +446,13 @@ def execute(ctx):
     for section in case.all("env"):
         env.update(a.split("=", 1) for a in section.args)
     flags = [a for s in case.all("flags") for a in s.args]
-    built = ctx.run([ctx.spell, *flags, "-S", "-o", "main", "main.sp"], env=env)
+    backend = ["--backend=llvm"] if llvm else []
+    built = ctx.run([ctx.spell, *backend, *flags, "-S", "-o", "main", "main.sp"], env=env)
+    if llvm and built.returncode == 1:
+        prefix = "エラー: " + LLVM_UNSUPPORTED
+        for line in text(built.stderr).splitlines():
+            if line.startswith(prefix):
+                raise Skip(line.removeprefix(prefix).strip())
     if case.kind == "error":
         if built.returncode != 1:
             raise Failure(f"コンパイラの終了コードが {built.returncode} です（期待 1）\n"
@@ -434,16 +462,24 @@ def execute(ctx):
     if built.returncode != 0:
         raise Failure(f"コンパイルに失敗しました（終了コード {built.returncode}）\n"
                       f"{text(built.stderr)}")
-    asm = (ctx.work / "main.s").read_bytes()
-    check_asm(ctx, asm)
-    if case.one("nasm"):
-        check_nasm(ctx, case.one("nasm"))
-    if case.kind == "compile":
-        return
-
-    linked = ctx.run(["cc", "-o", "main", "main.s", ctx.funcs])
+    if not llvm:
+        asm = (ctx.work / "main.s").read_bytes()
+        check_asm(ctx, asm)
+        if case.one("nasm"):
+            check_nasm(ctx, case.one("nasm"))
+        if case.kind == "compile":
+            return
+        linked = ctx.run(["cc", "-o", "main", "main.s", ctx.funcs])
+    else:
+        # ジャッジと同じ最適化で .ll を読む。compile ケースもここまでで IR を検証する
+        linked = ctx.run(["clang", "-O2", "-march=native", "-Wno-override-module",
+                          "-Wno-unused-command-line-argument", "-fuse-ld=lld", "-o", "main",
+                          "main.ll", ctx.funcs, "-lm"],
+                         env=dict(ctx.env, NIX_ENFORCE_NO_NATIVE="0"))
     if linked.returncode != 0:
         raise Failure(f"リンクに失敗しました\n{text(linked.stderr)}")
+    if case.kind == "compile":
+        return
     argv = ["./main"]
     if case.one("args"):
         argv += case.one("args").items()
@@ -465,11 +501,14 @@ def run_case(case, mode, base, spell, funcs):
     work = Path(tempfile.mkdtemp(prefix=f"{case.name[:40]}.{mode}.", dir=base))
     try:
         execute(Context(case, mode, work, spell, funcs))
+    except Skip as skip:
+        shutil.rmtree(work, ignore_errors=True)
+        return case, mode, None, work, str(skip)
     except Exception as error:  # どんな失敗もケースの失敗として数える
         reason = str(error) if isinstance(error, Failure) else repr(error)
-        return case, mode, reason, work
+        return case, mode, reason, work, None
     shutil.rmtree(work, ignore_errors=True)
-    return case, mode, None, work
+    return case, mode, None, work, None
 
 
 def report(case, mode, reason, work):
@@ -479,7 +518,8 @@ def report(case, mode, reason, work):
         print("--- ソース")
         print(text(case.source()).rstrip())
     print(f"--- 生成物: {work}")
-    print(f"--- 再実行: tests/run.py --mode {mode} {shlex.quote(case.ident)}")
+    option = "--backend llvm" if mode == "llvm" else f"--mode {mode}"
+    print(f"--- 再実行: tests/run.py {option} {shlex.quote(case.ident)}")
 
 
 def main():
@@ -487,6 +527,10 @@ def main():
     parser.add_argument("filters", nargs="*", help="名前（file:case）の一部。完全な名前も可")
     parser.add_argument("--failed", action="store_true", help="前回失敗した分だけ実行する")
     parser.add_argument("--mode", choices=("normal", "align", "both"), default="both")
+    parser.add_argument("--backend", choices=("asm", "llvm"), default="asm",
+                        help="llvm は --mode を使わず、通常の 1 回だけ実行する")
+    parser.add_argument("--skip-report", action="store_true",
+                        help="SKIP したケースと理由を表示する（--backend llvm 用）")
     parser.add_argument("-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 10))
     parser.add_argument("--list", action="store_true", help="ケース名を表示するだけ")
     parser.add_argument("--no-build", action="store_true")
@@ -496,7 +540,10 @@ def main():
         cases = load_cases()
     except CaseError as error:
         sys.exit(f"ケースファイルの誤り: {error}")
-    modes = ["normal", "align"] if options.mode == "both" else [options.mode]
+    if options.backend == "llvm":
+        modes = ["llvm"]  # .last-failed でもアセンブリ版と分けて覚える
+    else:
+        modes = ["normal", "align"] if options.mode == "both" else [options.mode]
 
     previous = set()
     if LAST_FAILED.exists():
@@ -537,14 +584,16 @@ def main():
 
     # 時間のかかる script を先に始めて、末尾に残らないようにする
     selected.sort(key=lambda item: item[0].kind != "script")
-    failures = []
+    failures, skipped = [], []
     with ThreadPoolExecutor(max(1, options.jobs)) as pool:
         futures = [pool.submit(run_case, c, m, base, spell, funcs) for c, m in selected]
         for future in as_completed(futures):
-            result = future.result()
-            if result[2] is not None:
-                failures.append(result)
-                report(*result)
+            case, mode, reason, work, skip = future.result()
+            if skip is not None:
+                skipped.append((case, mode, skip))
+            elif reason is not None:
+                failures.append((case, mode, reason, work))
+                report(case, mode, reason, work)
 
     ran = {(mode, case.ident) for case, mode in selected}
     failed = {(mode, case.ident) for case, mode, _, _ in failures}
@@ -554,10 +603,20 @@ def main():
         shutil.rmtree(base, ignore_errors=True)
 
     print()
+    if options.skip_report:
+        for case, _, why in sorted(skipped, key=lambda item: item[0].ident):
+            print(f"SKIP {case.ident}: {why}")
+        print()
     for mode in modes:
         total = sum(1 for _, m in selected if m == mode)
-        passed = total - sum(1 for m, _ in failed if m == mode)
-        print(f"{mode}: {passed} / {total} cases passed.")
+        failed_count = sum(1 for m, _ in failed if m == mode)
+        skip_count = sum(1 for _, m, _ in skipped if m == mode)
+        passed = total - failed_count - skip_count
+        if mode == "llvm":
+            print(f"{mode}: {passed} passed, {skip_count} skipped, {failed_count} failed "
+                  f"（全 {total}）")
+        else:
+            print(f"{mode}: {passed} / {total} cases passed.")
     print(f"{time.monotonic() - started:.1f} 秒")
     return 1 if failures else 0
 
