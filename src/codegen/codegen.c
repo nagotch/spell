@@ -6443,6 +6443,17 @@ static Field* char_compare_field(Function* prog, Node* prelude_body) {
 
 static void walk_reachable_node(Node* n);
 
+// LLVM バックエンドも同じ条件で融合する。
+void str_char_fusion_init(Function* prog, Node* prelude_body) {
+    cg_str_class = find_class("str", 3);
+    cg_char_compare_field = char_compare_field(prog, prelude_body);
+}
+
+Node* str_char_compare_fusion(Node* node, unsigned char* byte, const char** setcc, Field** chars) {
+    *chars = cg_char_compare_field;
+    return char_compare_getitem(node, byte, setcc);
+}
+
 // str の解放は free_array を呼ばない
 static bool drops_need_free_array(const DropVar* d) {
     for (; d; d = d->next) {

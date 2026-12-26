@@ -1340,9 +1340,32 @@ static V gen_fstr(Node* node) {
     return rt_call('p', "spell_fstr", "pip", buffer, v_const(count), zero);
 }
 
+// `s[i] == "a"` の形は文字表を経由せず、1 バイトを直接比べる。
+static V gen_char_compare(Node* get, unsigned char byte, const char* setcc, Field* field) {
+    V str = as_p(gen_expr(get->left_child));
+    V idx = as_i(gen_expr(get->args));
+    V chars = load_place(byte_addr(str, field->offset), 'p');
+    idx = index_checked(get, chars, idx);
+    V addr = tmp('p'), c = tmp('i'), result = tmp('b');
+    ln("%s = getelementptr inbounds i8, ptr %s, i64 %s", addr.s, chars.s, idx.s);
+    ln("%s = load i8, ptr %s", c.s, addr.s);
+    const char* pred = !strcmp(setcc, "sete") ? "eq" : !strcmp(setcc, "setne") ? "ne"
+        : !strcmp(setcc, "seta") ? "ugt" : !strcmp(setcc, "setb") ? "ult"
+        : !strcmp(setcc, "setae") ? "uge" : "ule";
+    ln("%s = icmp %s i8 %s, %d", result.s, pred, c.s, (int)(signed char)byte);
+    return result;
+}
+
 static V gen_mcall(Node* node) {
     if (node->fstr_parts) {
         return gen_fstr(node);
+    }
+    unsigned char byte;
+    const char* setcc;
+    Field* chars;
+    Node* get = str_char_compare_fusion(node, &byte, &setcc, &chars);
+    if (get) {
+        return gen_char_compare(get, byte, setcc, chars);
     }
     if (node->builtin) {
         return gen_builtin_call(node->builtin, node->left_child, node->args);
@@ -3035,6 +3058,7 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     if (!main_fn) {
         error_plain("main 関数がありません");
     }
+    str_char_fusion_init(prog, init_fn && init_fn->body->kind == ND_BLOCK ? init_fn->body : NULL);
     fn_id(main_fn);
     if (init_fn) {
         fn_id(init_fn);

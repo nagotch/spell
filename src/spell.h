@@ -1556,6 +1556,11 @@ void fn_index_build(Function* prog);
 void fn_index_add(Function* fn);
 Function* fn_index_bucket(const char* name, int len);
 void codegen(Function* prog);
+// 1 バイト str リテラルとの s[i] の比較を、バイト比較へ融合する（codegen.c）。
+// init の後、融合できるノードなら添え字読みのノードと比較条件（x86 の setcc 名）を返す
+void str_char_fusion_init(Function* prog, Node* prelude_body);
+Node* str_char_compare_fusion(Node* node, unsigned char* byte, const char** setcc, Field** chars);
+
 // LLVM IR 出力器（--backend=llvm）。ランタイムを連結した単一の .ll を out へ書く。
 // source_text は元の spell ソースで、先頭に ; コメントとして残す
 void codegen_llvm(Function* prog, FILE* out, const char* source_text);
