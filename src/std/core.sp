@@ -705,6 +705,36 @@ class array<T> {
         return r;
     }
 
+    #[property]
+    #[doc("2 次元グリッド（[[T]] または [str]）の転置を新しい配列で返す。行の長さがそろっていないと実行時エラー。空配列は空配列。")]
+    def transpose(ro self) -> [T] {
+        h = self.len;
+        if h == 0 { return []; }
+        w = self[0].len;
+        for i in h {
+            if self[i].len != w { __grid_ragged(); }
+        }
+        r: [T] = [self[0][0:1] * h for _ in w];
+        for i in h {
+            for j in w {
+                r[j][i] = self[i][j];
+            }
+        }
+        return r;
+    }
+
+    #[property]
+    #[doc("2 次元グリッドを時計回りに 90 度回転した新しい配列を返す。")]
+    def rotate_cw(ro self) -> [T] {
+        return self.rev.transpose;
+    }
+
+    #[property]
+    #[doc("2 次元グリッドを反時計回りに 90 度回転した新しい配列を返す。")]
+    def rotate_ccw(ro self) -> [T] {
+        return self.transpose.rev;
+    }
+
     # 昇順に並べ替える（インプレース）。要素型に `__lt__` が必要。
     # 安定ソートではない（等しい要素の前後関係は保たれない）
     #[doc("配列を昇順に並べ替える。要素は比較できる必要がある。")]
@@ -1466,6 +1496,12 @@ def __empty_array_min() -> int {
 
 def __empty_array_max() -> int {
     eprint("エラー: 空の配列の max は取れません");
+    exit(1);
+    return 0;
+}
+
+def __grid_ragged() -> int {
+    __spell_stderr_chars("エラー: 行の長さがそろっていません\n"._chars);
     exit(1);
     return 0;
 }
