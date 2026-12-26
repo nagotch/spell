@@ -74,6 +74,51 @@ RT void spell_record_move(void* dest, const void* src, i64 bytes) {
     memmove(dest, src, (size_t)bytes);
 }
 
+// ---- クラス実体（value class の複製と enum 値を含む） ----
+//
+// 現行のアセンブリ版と同じくバンプアリーナから確保する。解放が証明された
+// 実体は大きさ別の一覧へ戻して再利用する。大きな実体は calloc / free のまま
+
+#define INST_ALIGN 16
+#define INST_CLASSES 32  // 16 バイト刻みで 512 バイトまで
+#define INST_CHUNK 65536
+
+static char* inst_cur;
+static char* inst_end;
+static void* inst_free_list[INST_CLASSES];
+
+static inline size_t inst_class(i64 bytes) {
+    return bytes > 0 ? ((size_t)bytes - 1) / INST_ALIGN : 0;
+}
+
+RT void* spell_inst_alloc(i64 bytes) {
+    size_t class = inst_class(bytes);
+    if (class >= INST_CLASSES) return calloc(1, (size_t)bytes);
+    size_t size = (class + 1) * INST_ALIGN;
+    void* block = inst_free_list[class];
+    if (block) {
+        inst_free_list[class] = *(void**)block;
+        return memset(block, 0, size);
+    }
+    if ((size_t)(inst_end - inst_cur) < size) {
+        inst_cur = calloc(1, INST_CHUNK);
+        inst_end = inst_cur + INST_CHUNK;
+    }
+    block = inst_cur;
+    inst_cur += size;
+    return block;
+}
+
+RT void spell_inst_free(void* record, i64 bytes) {
+    size_t class = inst_class(bytes);
+    if (class >= INST_CLASSES) {
+        free(record);
+        return;
+    }
+    *(void**)record = inst_free_list[class];
+    inst_free_list[class] = record;
+}
+
 // ---- 配列 ----
 
 typedef struct {

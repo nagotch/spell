@@ -535,6 +535,10 @@ static V heap_record(int bytes) {
     return rt_call('p', "spell_record_alloc", "i", v_const(bytes));
 }
 
+static V inst_record(int bytes) {
+    return rt_call('p', "spell_inst_alloc", "i", v_const(bytes));
+}
+
 // SPELL_COUNT_TUPLE_ALLOCS 有効時だけ、asm 版と同じ分類でタプルレコードの確保を数える。
 static bool count_tuple_allocs;
 
@@ -1265,7 +1269,7 @@ static V gen_construct(Node* node) {
         args[0] = stack_record(bytes);
         rt_call('v', "spell_record_zero", "pi", args[0], v_const(bytes));
     } else {
-        args[0] = heap_record(bytes);
+        args[0] = inst_record(bytes);
     }
     if (node->func) {
         call_function(NULL, node->func, args, n);
@@ -1646,7 +1650,7 @@ static void emit_value_helpers(void) {
                 }
                 copy_tuple_into(result, src, type, true);
             } else if (!drop) {
-                result = heap_record(bytes);
+                result = inst_record(bytes);
                 record_move(result, src, bytes);
             }
             if (tuple) {
@@ -1673,7 +1677,11 @@ static void emit_value_helpers(void) {
                 }
             }
             if (drop) {
-                rt_call('v', "spell_record_free", "p", src);
+                if (tuple) {
+                    rt_call('v', "spell_record_free", "p", src);
+                } else {
+                    rt_call('v', "spell_inst_free", "pi", src, v_const(bytes));
+                }
                 term("ret void");
             } else {
                 term("ret ptr %s", result.s);
@@ -2047,7 +2055,7 @@ static V gen_tuple_copy(Node* node) {
 }
 
 static V gen_enum_make(Node* node) {
-    V result = heap_record((1 + node->array_len) * layout_word_bytes());
+    V result = inst_record((1 + node->array_len) * layout_word_bytes());
     store_place(result, 'i', v_const(node->val));
     int i = 1;
     for (Node* arg = node->args; arg; arg = arg->next, i++) {
