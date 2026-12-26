@@ -9419,6 +9419,47 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
             }
         }
     }
+    if (obj->kind == TY_INT && nargs == 1 && arg_types[0]->kind == TY_INT
+            && method->from_prelude && method->len == 3 && !memcmp(method->name, "bit", 3)) {
+        // `x.bit(i)` は呼び出しにせず `(x >> i & 1) == 1` へ書き換える
+        // （シフトの検査も含めて同じ意味。小さな関数呼び出しを毎周出さない）
+        Node* recv = node->left_child;
+        Node* idx = node->args;
+        idx->next = NULL;
+        Node* shr = create_node(ND_BINOP);
+        shr->op.binop = OP_SHR;
+        shr->left_child = recv;
+        shr->right_child = idx;
+        shr->type = &ty_int;
+        shr->tok = node->tok;
+        Node* one1 = create_node(ND_NUM);
+        one1->val = 1;
+        one1->type = &ty_int;
+        one1->tok = node->tok;
+        Node* masked = create_node(ND_BINOP);
+        masked->op.binop = OP_BITAND;
+        masked->left_child = shr;
+        masked->right_child = one1;
+        masked->type = &ty_int;
+        masked->tok = node->tok;
+        Node* one2 = create_node(ND_NUM);
+        one2->val = 1;
+        one2->type = &ty_int;
+        one2->tok = node->tok;
+        Node* eq = create_node(ND_BINOP);
+        eq->op.binop = OP_EQ;
+        eq->left_child = masked;
+        eq->right_child = one2;
+        eq->type = bool_type();
+        eq->tok = node->tok;
+        // LSP のホバー・トークン用に、元のメンバ名（`bit`）を残す
+        eq->name = node->name;
+        eq->len = node->len;
+        Node* nxt = node->next;
+        *node = *eq;
+        node->next = nxt;
+        return bool_type();
+    }
     finish_mcall_borrow(node, method);
     return checked_return_type(method);
 }

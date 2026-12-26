@@ -484,3 +484,77 @@ SP
 grep -F 'O(1) プログラム全体の最悪時間計算量' actual
 ! grep -F '未推定:' actual
 
+=== bit-bit-method
+# rule: R-BIT-CTZ-ZERO
+# x.bit(i) は (x >> i & 1) == 1 と同じ（シフトの規則に従う）。ラムダの中・条件の中でも使える
+--- run
+def f(x: int, i: int) -> bool:
+    return x.bit(i)
+print(f(5, 0), f(5, 1), f(5, 2), f(5, 64), f(-1, 100), f(INT_MIN, 63))
+print([1, 2, 3].map(_.bit(0)), [1, 2, 3].filter(_.bit(1)))
+c = 0
+for mask in 1 << 3:
+    for i in 3:
+        if mask.bit(i) and i != 1:
+            c += 1
+print(c)
+--- out
+true false true false true true
+true false true 2 3
+8
+
+=== bit-bit-method-negative-shift
+# 負の位置は実行時エラー（シフトと同じ。提出モードでは未定義なので debug で確かめる）
+--- runtime-error
+def f(x: int, i: int) -> bool:
+    return x.bit(i)
+print(f(5, -1))
+--- flags --debug
+--- message
+シフト量が負です
+
+=== bit-bit-method-inline
+# x.bit(i) は呼び出しにならない
+--- compile
+def f(x: int, i: int) -> bool:
+    return x.bit(i)
+def main():
+    print(f(in, in))
+--- asm-lacks ere
+call class\$int\.bit
+
+=== bit-shift-variable-defined
+# rule: R-BIT-CTZ-ZERO
+# 変数の量のシフトは、IR バックエンドでも 64 以上で左シフトが 0、右シフトが符号拡張になる
+# （x86 のシフト量の 6 ビット丸めに任せない。bit(i) / bools(n) が依存する）
+--- run
+def a(x: int, i: int) -> int:
+    return x >> i
+def b(x: int, i: int) -> int:
+    return x << i
+def c(x: int) -> int:
+    return x >> 64
+def d(x: int) -> int:
+    return x << 64
+def e(x: int) -> int:
+    return x << 100 | x >> 100
+def h(x0: int, i: int) -> int:
+    x := x0
+    x <<= i
+    return x
+def k(x0: int, i: int) -> int:
+    x := x0
+    x >>= i
+    return x
+print(a(5, 64), a(-5, 64), a(-5, 1000), a(5, 63), a(-1, 63), a(256, 4))
+print(b(5, 64), b(5, 63), b(5, 1000), b(1, 62), b(3, 3))
+print(c(5), c(-5), d(5), e(7), e(-7))
+print(h(1, 64), h(1, 5), k(-9, 70), k(1024, 3))
+print((-1).bools(70).len, 5.bools(70)[64], (-5).bools(70)[69], 5.bit(64), (-1).bit(100))
+--- out
+0 -1 -1 0 -1 16
+0 -9223372036854775808 0 4611686018427387904 24
+0 -1 0 0 -1
+0 32 -1 128
+70 false true false true
+

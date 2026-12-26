@@ -765,6 +765,14 @@ static void sem_walk_node(Node* n, SemCtx* ctx) {
             sem_emit_tok(n->tok, ST_METHOD, 0);
         }
         break;
+    case ND_BINOP:
+        // `x.bit(i)` は `(x >> i & 1) == 1` へ書き換わる。名前が残っているのは
+        // その形だけ（ほかの二項演算はメンバ名を持たない）
+        if (n->name && n->op.binop == OP_EQ && n->len == 3 && !memcmp(n->name, "bit", 3)
+                && sem_tok_matches(n->tok, n->name, n->len)) {
+            sem_emit_tok(n->tok, ST_METHOD, 0);
+        }
+        break;
     case ND_APPEND:
     case ND_RANGESUM:
         if (n->kind == ND_RANGESUM && n->val >= 3) {

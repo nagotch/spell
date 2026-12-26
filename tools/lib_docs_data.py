@@ -213,7 +213,7 @@ PAGES = [
             ("popcount", "立っている bit の数。プロパティ（<code>x.popcount</code> とも <code>x.popcount()</code> とも書ける）。"
              "<code>0</code> なら 0、<code>-1</code> なら 64。命令 <code>popcnt</code>", "popcount"),
             ("bit(i: int) -> bool", "下から <code>i</code> 番目（0 始まり）の bit が立っているか。<code>(x &gt;&gt; i &amp; 1) == 1</code> と同じ"
-             "（シフトの規則に従い、<code>i</code> が負なら実行時エラー、64 以上なら符号の bit）", "bit"),
+             "（シフトの規則に従い、<code>i</code> が負なら実行時エラー（提出モードでは未定義）、64 以上なら符号の bit。呼び出しにはならず、その式に展開される）", "bit"),
             ("ctz", "最下位の立っている bit の位置（0 始まり）。<b>0 のときは 64</b>。プロパティ。"
              "命令 <code>bsf</code>（0 の場合分けは <code>cmovz</code>）", "ctz"),
             ("bools(n: int) -> [bool]", "下位 <code>n</code> 個の bit を 0 番目から並べた長さ <code>n</code> の <code>[bool]</code>。"

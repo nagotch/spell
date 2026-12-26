@@ -14,8 +14,11 @@ static bool at_token(const Token* t, const char* text, long offset) {
 // `x.popcount` / `x.ctz` は型検査が単項演算（popcnt / bsf）へ書き換えるため、
 // ノードに func が残らない。メンバ名から prelude の int のメソッドを引き直す
 static Function* bit_intrinsic_method(const Node* n) {
-    if (n->kind != ND_UNARY || !n->name
-            || (n->op.unop != OP_POPCOUNT && n->op.unop != OP_CTZ)) {
+    bool unary = n->kind == ND_UNARY && (n->op.unop == OP_POPCOUNT || n->op.unop == OP_CTZ);
+    // `x.bit(i)` は `(x >> i & 1) == 1` へ書き換わる（メンバ名だけが残る）
+    bool bit = n->kind == ND_BINOP && n->op.binop == OP_EQ && n->len == 3 && n->name
+        && !memcmp(n->name, "bit", 3);
+    if ((!unary && !bit) || !n->name) {
         return NULL;
     }
     Class* int_class = find_class_by_lang("int");
@@ -37,7 +40,7 @@ static Function* hover_target(Node* list, const char* text, long offset,
                     || n->kind == ND_FUNCREF) {
                 if (n->func) return n->func;
             } else if (n->kind == ND_VCALL && n->vcall_target) return n->vcall_target;
-            else if (n->kind == ND_UNARY) {
+            else if (n->kind == ND_UNARY || n->kind == ND_BINOP) {
                 Function* f = bit_intrinsic_method(n);
                 if (f) return f;
             }
