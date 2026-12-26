@@ -442,6 +442,7 @@ static HirStmt* lower_stmt(HirLowerer* l, Node* n) {
             HirStmt* s = new_stmt(l, HIR_STMT_WHILE, n);
             s->as.while_s.cond = lower_expr(l, n->cond);
             s->as.while_s.body = lower_stmt(l, n->then);
+            s->as.while_s.step = lower_stmt_list(l, n->inc);
             return s;
         }
         case ND_BREAK: {
@@ -629,7 +630,8 @@ static bool verify_stmt_list(HirStmt* list, FILE* err_out) {
                 break;
             case HIR_STMT_WHILE:
                 if (!verify_expr(s->as.while_s.cond, err_out) ||
-                    !verify_stmt_list(s->as.while_s.body, err_out)) {
+                    !verify_stmt_list(s->as.while_s.body, err_out) ||
+                    !verify_stmt_list(s->as.while_s.step, err_out)) {
                     return false;
                 }
                 break;
@@ -805,6 +807,11 @@ static void dump_stmt_list(FILE* out, HirStmt* list, int depth) {
                 dump_expr(out, s->as.while_s.cond);
                 fputs(":\n", out);
                 dump_stmt_list(out, s->as.while_s.body, depth + 1);
+                if (s->as.while_s.step) {
+                    dump_indent(out, depth);
+                    fputs("step:\n", out);
+                    dump_stmt_list(out, s->as.while_s.step, depth + 1);
+                }
                 break;
             case HIR_STMT_BREAK:
                 fprintf(out, "break %d\n", s->as.exit_depth);

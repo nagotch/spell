@@ -4006,9 +4006,18 @@ static void rp_while_counter(Node* stmt, const RpFacts* entry, RpFacts* head) {
     rp_scan_expr(cond, &other);
     rp_scan_args(stmt->then->drop_frees, &other);
     Node* last = stmt->then->body;
-    while (last && last->next) {
-        rp_scan_expr(last, &other);
-        last = last->next;
+    if (stmt->inc) {
+        // C 形式 for: update が唯一の増分で、本体全体は i に触れてはならない
+        if (stmt->inc->next) {
+            return;
+        }
+        rp_scan_expr(stmt->then, &other);
+        last = stmt->inc;
+    } else {
+        while (last && last->next) {
+            rp_scan_expr(last, &other);
+            last = last->next;
+        }
     }
     if (!last || last->kind != ND_ASSIGN || last->left_child->kind != ND_LVAR
             || last->left_child->offset != key.off || rp_aliasable_slot(last->left_child)
@@ -4049,7 +4058,8 @@ static void rp_loop_head(Node* stmt, const RpFacts* entry, RpFacts* head,
         RpFacts body, done, next;
         rp_condition(stmt->cond, &candidate, ctxs, &body, &done);
         rp_facts_dispose(&done);
-        if (rp_walk_stmt(stmt->then, &body, ctxs)) {
+        if (rp_walk_stmt(stmt->then, &body, ctxs)
+                && rp_walk_stmts(stmt->inc, &body, ctxs)) {
             rp_facts_meet(&next, &candidate, &body);
         } else {
             rp_facts_copy(&next, &candidate);
@@ -4413,6 +4423,8 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     RpEffects effects = {0};
     rp_scan_expr(stmt->cond, &effects);
     rp_scan_expr(stmt->then, &effects);
+    // C 形式 for の update も毎周回で実行される書き込みとして数える
+    rp_scan_args(stmt->inc, &effects);
     RpKey array_slot = {.off = stmt->complexity_iter_off};
     bool writes_capture = stmt->proof_array_source
         && (rp_touched(effects.elements, effects.nelements, &array_slot)
@@ -4505,6 +4517,17 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
             inner = &ctx;
         }
     }
+    // C 形式 for の update は本体の後（`continue` の飛び先でもある）に走る。
+    // 本体が書く変数の事実を落とした状態で歩き、update の中の添え字も
+    // 同じ規則で証明する（本体の途中で抜ける経路の事実は分からないため）
+    RpFacts at_inc;
+    bool walk_inc = stmt->inc != NULL;
+    if (walk_inc) {
+        RpEffects then_effects = {0};
+        rp_scan_expr(stmt->then, &then_effects);
+        rp_facts_copy(&at_inc, &bf);
+        rp_apply_effects(&at_inc, &then_effects);
+    }
     Node* block = stmt->then;
     Node* advance = block->kind == ND_BLOCK ? block->body : NULL;
     Node* user = advance ? advance->next : NULL;
@@ -4519,6 +4542,10 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         }
     } else {
         rp_walk_stmt(block, &bf, inner);
+    }
+    if (walk_inc) {
+        rp_walk_stmts(stmt->inc, &at_inc, ctxs);
+        rp_facts_dispose(&at_inc);
     }
     rp_facts_dispose(&bf);
     if (inner != ctxs && !rp_solving_loop && !rp_certifying && error_diag_count == 0

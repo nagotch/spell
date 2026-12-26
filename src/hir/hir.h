@@ -119,6 +119,7 @@ struct HirStmt {
         struct {
             HirExpr* cond;
             HirStmt* body;
+            HirStmt* step; // C 形式 for の update（無ければ NULL）。continue は step へ戻る
         } while_s;
         int exit_depth; // HIR_STMT_BREAK, HIR_STMT_CONTINUE
         HirStmt* block; // HIR_STMT_BLOCK

@@ -676,7 +676,7 @@ static bool plan_bounded_mod(Node* first, void* ctx) {
             return false;
         }
     }
-    if (!loop || loop->kind != ND_WHILE || !plain_block(loop->then)
+    if (!loop || loop->kind != ND_WHILE || loop->inc || !plain_block(loop->then)
             || loop->scope_drops || loop->drop_frees || loop->gen_clear_off) {
         return false;
     }
@@ -762,7 +762,8 @@ static bool invariant_mod_candidate(Node* n, void* ctx) {
     Node* loop = ctx;
     int offset = left->offset;
     return !find_codegen_node(loop->cond, false, writes_invariant_local, &offset)
-        && !find_codegen_node(loop->then, false, writes_invariant_local, &offset);
+        && !find_codegen_node(loop->then, false, writes_invariant_local, &offset)
+        && !find_codegen_node(loop->inc, false, writes_invariant_local, &offset);
 }
 
 static bool plan_loop_invariant(Node* n, void* ctx) {
@@ -4585,7 +4586,9 @@ static void gen_rax_while(Node* node, bool discard) {
     loop.next = cg_loops;
     cg_loops = &loop;
     printf(".Lbegin%d:\n", label);
-    printf(".Lcont%d:\n", label);
+    if (!node->inc) {
+        printf(".Lcont%d:\n", label);
+    }
     emit_run_statement(node);
     gen_cond_jump(node->cond, false, "end", label);
     if (plan) {
@@ -4600,6 +4603,14 @@ static void gen_rax_while(Node* node, bool discard) {
         cg_scope_pop_emit();
     } else {
         gen_discard(node->then);
+    }
+    if (node->inc) {
+        // C 形式 for の update。`continue` はここへ飛ぶ（cond の前で update を実行する）。
+        // `cg_loops` を残したまま出すので、update 内の式はループの中として扱う
+        printf(".Lcont%d:\n", label);
+        for (Node* upd = node->inc; upd; upd = upd->next) {
+            gen_discard(upd);
+        }
     }
     cg_loops = loop.next;
     printf("jmp .Lbegin%d\n", label);

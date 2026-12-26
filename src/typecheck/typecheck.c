@@ -13725,9 +13725,17 @@ Type* check_node(Node* node) {
             // ループの後では初期化済みにしない。条件の
             // 中の代入は少なくとも1回評価されるため残す
             bool* pre = tc_assigned_snapshot();
+            // C 形式 for の update（inc）は本体の後に走るが、本体が途中の
+            // `continue` で抜けた場合の代入状態も含めて安全側に見るため、
+            // 本体の前の状態で検査する
+            bool* pre_inc = node->inc ? tc_assigned_snapshot() : NULL;
             tc_loop_depth++;
             check_node(node->then);
             tc_loop_depth--;
+            if (pre_inc) {
+                tc_assigned_restore(pre_inc);
+                check_node(node->inc);
+            }
             tc_assigned_restore(pre);
             break;
         }
@@ -13969,6 +13977,7 @@ static void walk_scope_rec(Node* node, VisSet* vs, ScopeNodeFn fn, void* ctx) {
         walk_scope_rec(cur->then, vs, fn, ctx);
         walk_scope_rec(cur->els, vs, fn, ctx);
         walk_scope_rec(cur->init, vs, fn, ctx);
+        walk_scope_rec(cur->inc, vs, fn, ctx);
         walk_scope_rec(cur->args, vs, fn, ctx);
         walk_scope_rec(cur->body, vs, fn, ctx);
     }

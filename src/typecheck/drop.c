@@ -1818,6 +1818,7 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
             s->cond = hoist_expr(s->cond, th, false, true);
             if (!th->drops) {
                 s->then = hoist_stmt(s->then, th);
+                s->inc = hoist_stmt_list(s->inc, th);
                 return s;
             }
             // 条件の中の一時値は、反復ごとに作り直して捨てる形へ
@@ -1827,6 +1828,8 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
             DropVar* drops = th->drops;
             hoist_reset_stmt(th);
             Node* orig_then = hoist_stmt(s->then, th);
+            // C 形式 for の update も本体と同じ文として一時値を退避する
+            s->inc = hoist_stmt_list(s->inc, th);
             int doff = th->next_offset;
             th->next_offset = layout_next_frame_offset(th->next_offset);
             th->changed = true;
@@ -2056,6 +2059,7 @@ static bool lu_scan_except(Node* n, LastUse* lu) {
         || lu_scan_except(n->then, lu)
         || lu_scan_except(n->els, lu)
         || lu_scan_except(n->init, lu)
+        || lu_scan_except(n->inc, lu)
         || lu_scan_except(n->args, lu)
         || lu_scan_except(n->body, lu)
         || lu_scan_except(n->next, lu);
@@ -2103,6 +2107,7 @@ static bool lu_pin_walk(Node* n, LastUse* lu) {
         || lu_pin_walk(n->then, lu)
         || lu_pin_walk(n->els, lu)
         || lu_pin_walk(n->init, lu)
+        || lu_pin_walk(n->inc, lu)
         || lu_pin_walk(n->args, lu)
         || lu_pin_walk(n->body, lu)
         || lu_pin_walk(n->next, lu);
@@ -2167,6 +2172,7 @@ static void lu_walk(LastUse* lu, Node* n) {
             }
             lu_walk(lu, n->cond);
             lu_walk(lu, n->then);
+            lu_walk_chain(lu, n->inc);
             return;
         }
         case ND_FOR: {
@@ -2260,6 +2266,7 @@ static bool lu_scan_other_fn(Node* n, LastUse* lu) {
         || lu_scan_other_fn(n->then, lu)
         || lu_scan_other_fn(n->els, lu)
         || lu_scan_other_fn(n->init, lu)
+        || lu_scan_other_fn(n->inc, lu)
         || lu_scan_other_fn(n->args, lu)
         || lu_scan_other_fn(n->body, lu)
         || lu_scan_other_fn(n->next, lu);
@@ -2274,7 +2281,8 @@ static bool lu_site_in_loop_region(Node* n, LastUse* lu) {
     }
     if (n->kind == ND_WHILE || n->kind == ND_FOR) {
         if (lu_contains(n->cond, lu->site)
-                || lu_contains(n->then, lu->site)) {
+                || lu_contains(n->then, lu->site)
+                || lu_contains(n->inc, lu->site)) {
             return true;
         }
         // else 節と初期化は1回だけ実行されるため繰り返し領域では
@@ -2288,6 +2296,7 @@ static bool lu_site_in_loop_region(Node* n, LastUse* lu) {
         || lu_site_in_loop_region(n->then, lu)
         || lu_site_in_loop_region(n->els, lu)
         || lu_site_in_loop_region(n->init, lu)
+        || lu_site_in_loop_region(n->inc, lu)
         || lu_site_in_loop_region(n->args, lu)
         || lu_site_in_loop_region(n->body, lu)
         || lu_site_in_loop_region(n->next, lu);
@@ -2404,6 +2413,7 @@ static void lastuse_scan(Function* prog, Function* fn, Node* n, AnnotScan* as) {
     lastuse_scan(prog, fn, n->then, as);
     lastuse_scan(prog, fn, n->els, as);
     lastuse_scan(prog, fn, n->init, as);
+    lastuse_scan(prog, fn, n->inc, as);
     lastuse_scan(prog, fn, n->args, as);
     lastuse_scan(prog, fn, n->body, as);
     lastuse_scan(prog, fn, n->next, as);

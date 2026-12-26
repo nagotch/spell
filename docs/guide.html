@@ -200,6 +200,31 @@ for i in 5 {
 not found</pre>
 </figure>
 
+<h3 id="search-c形式のfor">C 形式の for</h3>
+<p>
+  C 言語のように <code>for (初期化; 条件; 更新) { }</code> とも書けます。括弧の中を <code>;</code> で区切り、3 つの部分はそれぞれ省略できます。
+  <code>continue</code> は更新を実行してから条件へ戻り、<code>break</code> は更新を実行せずに抜けます。
+  初期化で作った変数はこの <code>for</code> の中だけで使えます。<code>for (n)</code>（n 回の繰り返し）とは、括弧の中に <code>;</code> があるかどうかで区別されます。
+  詳しくは<a href="reference.html#search-c-for">リファレンス</a>を見てください。
+</p>
+
+<figure class="code">
+  <figcaption>例 — C 形式の for</figcaption>
+<pre>for (i = 1; i * i &lt;= 30; i++) { print(i * i); }
+for (lo, hi = 0, 4; lo &lt; hi; lo, hi = lo + 1, hi - 1) { print(lo, hi); }</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1
+4
+9
+16
+25
+0 4
+1 3</pre>
+</figure>
+
 <h3 id="search-短縮形">短縮形</h3>
 <p>
   ループには <code>@</code> を使った短縮形があります。<code>i@n { }</code> は <code>for i in n { }</code>、
