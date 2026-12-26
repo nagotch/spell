@@ -38,8 +38,31 @@ RT NORETURN void spell_shift_error(void) { FAIL("エラー: シフト量が負�
 RT NORETURN void spell_inf_error(void) { FAIL("エラー: inf の未定義演算です（inf - inf、inf * 0 など）"); }
 RT NORETURN void spell_unpack_error(void) { FAIL("エラー: 分解代入の個数が一致しません"); }
 
+// タプル確保カウンタ（SPELL_COUNT_TUPLE_ALLOCS でビルドしたときだけ使う）
+static const i64* reported_counts;
+static void (*exit_report)(void);
+
+static void report_tuple_allocs(void) {
+    static const char names[TUPLE_ALLOC_CATEGORY_COUNT][18] = {
+        "literal", "independent_copy", "param_copy", "fill_copy", "capture_copy",
+        "nested_copy", "array_elem_copy", "other_copy", "return_box", "boxed_store",
+        "boundary_box",
+    };
+    for (int i = 0; i < TUPLE_ALLOC_CATEGORY_COUNT; i++) {
+        dprintf(2, "spell tuple allocs: %s=%ld\n", names[i], (long)reported_counts[i]);
+    }
+}
+
+RT void spell_tuple_count_start(const i64* counts) {
+    if (reported_counts) return;
+    reported_counts = counts;
+    exit_report = report_tuple_allocs;
+    atexit(report_tuple_allocs);
+}
+
 // fflush(NULL) してから _exit（現行の __rt_spell_exit と同じ）
 RT NORETURN void spell_exit(i64 code) {
+    if (exit_report) exit_report();
     fflush(NULL);
     _exit((int)code);
 }

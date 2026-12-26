@@ -503,6 +503,7 @@ static void gen_stmt_body(Node* n);
 static V gen_place(Node* n, char* kind);
 static V load_place(V ptr, char kind);
 static V copy_value(V value, Type* type);
+static V copy_value_as(V value, Type* type, int category);
 static bool can_drop(Type* type);
 static void drop_value(V value, Type* type);
 static V value_helper(Type* type, bool drop);
@@ -532,6 +533,32 @@ static V stack_record(int bytes) {
 
 static V heap_record(int bytes) {
     return rt_call('p', "spell_record_alloc", "i", v_const(bytes));
+}
+
+// SPELL_COUNT_TUPLE_ALLOCS 有効時だけ、asm 版と同じ分類でタプルレコードの確保を数える。
+static bool count_tuple_allocs;
+
+static void count_tuple_slot(V slot) {
+    V old = tmp('i'), next = tmp('i');
+    ln("%s = load i64, ptr %s", old.s, slot.s);
+    ln("%s = add i64 %s, 1", next.s, old.s);
+    ln("store i64 %s, ptr %s", next.s, slot.s);
+}
+
+static V heap_tuple(Type* type, int category) {
+    V result = heap_record(layout_tuple_record_bytes(type));
+    if (count_tuple_allocs) {
+        count_tuple_slot(byte_addr((V){.t = 'p', .s = "@tuple_counts"},
+            category * layout_word_bytes()));
+    }
+    return result;
+}
+
+// 型ごとの複製ヘルパは共用するので、分類は呼ぶ側がグローバルに置く。
+static void set_copy_category(int category) {
+    if (count_tuple_allocs) {
+        ln("store i64 %d, ptr @tuple_category", category);
+    }
 }
 
 static void record_move(V dest, V src, int bytes) {
@@ -1065,8 +1092,8 @@ static V emit_call(const char* name, V* args, const char* kinds, int nargs,
     Buf operands = {0};
     V result = v_const(0);
     if (tuple_ret) {
-        int bytes = layout_tuple_record_bytes(tuple_ret);
-        result = boxed ? heap_record(bytes) : stack_record(bytes);
+        result = boxed ? heap_tuple(tuple_ret, TUPLE_ALLOC_BOUNDARY_BOX)
+                       : stack_record(layout_tuple_record_bytes(tuple_ret));
         buf_printf(&operands, "ptr %s", result.s);
     }
     for (int i = 0; i < nargs; i++) {
@@ -1145,7 +1172,7 @@ static V gen_function_value(Node* node) {
             record_move(dest, value, layout_tuple_record_bytes(c->type));
         } else {
             if (can_drop(c->type)) {
-                value = copy_value(value, c->type);
+                value = copy_value_as(value, c->type, TUPLE_ALLOC_CAPTURE_COPY);
             }
             store_place(dest, kind, value);
         }
@@ -1362,6 +1389,7 @@ static V gen_newarray(Node* node) {
         return result;
     }
     if (can_drop(t->elem)) {
+        set_copy_category(TUPLE_ALLOC_FILL_COPY);
         V result = rt_call('p', "spell_array_fill_ref", "ipp", n, fill, value_helper(t->elem, false));
         if (expr_is_fresh(node->left_child)) {
             drop_value(fill, t->elem);
@@ -1493,6 +1521,10 @@ static V value_helper(Type* type, bool drop) {
 }
 
 static V copy_value(V value, Type* type) {
+    return copy_value_as(value, type, TUPLE_ALLOC_OTHER_COPY);
+}
+
+static V copy_value_as(V value, Type* type, int category) {
     if (type->kind == TY_ARRAY) {
         int depth;
         Type* leaf = array_leaf(type, &depth);
@@ -1501,8 +1533,9 @@ static V copy_value(V value, Type* type) {
                 v_const(layout_array_elem_stride(leaf)));
         }
     }
-    V callee = value_helper(type, false), result = tmp('p');
-    ln("%s = call ptr %s(ptr %s)", result.s, callee.s, as_p(value).s);
+    set_copy_category(category);
+    V callee = value_helper(type, false), result = tmp('p'), source = as_p(value);
+    ln("%s = call ptr %s(ptr %s)", result.s, callee.s, source.s);
     return result;
 }
 
@@ -1519,6 +1552,47 @@ static void drop_value(V value, Type* type) {
     ln("call void %s(ptr %s)", callee.s, as_p(value).s);
 }
 
+// タプルは asm 版と同じく、子タプルのレコードを親の領域内に持つ。
+// src の成分を dest（0 で初期化済み）へ写す。deep なら所有する成分も複製する。
+static void copy_tuple_into(V dest, V src, Type* type, bool deep) {
+    for (int i = 0; i < type->count; i++) {
+        Type* elem = type->elems[i];
+        int off = layout_tuple_component_offset(i);
+        char kind = llkind(elem);
+        V value = load_place(byte_addr(src, off), kind);
+        if (elem->kind == TY_TUPLE) {
+            V valid = as_b(value);
+            int present = new_id(), done = new_id();
+            term("br i1 %s, label %%L%d, label %%L%d", valid.s, present, done);
+            emit_label(present);
+            V payload = byte_addr(dest, layout_tuple_payload_offset(type, i));
+            store_place(byte_addr(dest, off), 'p', payload);
+            copy_tuple_into(payload, value, elem, deep);
+            br(done);
+            emit_label(done);
+            continue;
+        }
+        if (deep && can_drop(elem)) {
+            value = copy_value(value, elem);
+        }
+        store_place(byte_addr(dest, off), kind, value);
+    }
+}
+
+// 所有する成分だけを解放する（子レコード自体は親と一緒に解放される）。
+static void drop_tuple_components(V record, Type* type) {
+    for (int i = 0; i < type->count; i++) {
+        Type* elem = type->elems[i];
+        if (elem->kind == TY_TUPLE) {
+            if (type_inline_eligible(elem)) continue;
+            // 未格納の子領域は 0 のままなので、そのまま辿れる。
+            drop_tuple_components(byte_addr(record, layout_tuple_payload_offset(type, i)), elem);
+        } else if (can_drop(elem)) {
+            drop_value(load_place(byte_addr(record, layout_tuple_component_offset(i)), 'p'), elem);
+        }
+    }
+}
+
 static void emit_value_helpers(void) {
     for (int id = 0; id < value_count; id++) {
         ValueHelper helper = value_helpers[id];
@@ -1530,6 +1604,7 @@ static void emit_value_helpers(void) {
             Type* elem = type->elem;
             if (can_drop(elem) && !is_inline_tuple(elem)) {
                 V callback = value_helper(elem, drop);
+                if (!drop) set_copy_category(TUPLE_ALLOC_ARRAY_ELEM_COPY);
                 if (drop) {
                     rt_call('v', "spell_array_drop_ref", "pp", src, callback);
                     term("ret void");
@@ -1554,24 +1629,23 @@ static void emit_value_helpers(void) {
             emit_label(present);
             bool tuple = type->kind == TY_TUPLE;
             Class* klass = tuple ? NULL : layout_class(type);
-            int bytes = tuple ? type->count * layout_word_bytes() : layout_class_instance_bytes(klass);
+            int bytes = tuple ? layout_tuple_record_bytes(type) : layout_class_instance_bytes(klass);
             V result = v_null();
-            if (!drop) {
+            if (!drop && tuple) {
+                result = heap_record(bytes);
+                if (count_tuple_allocs) {
+                    V category = tmp('i'), slot = tmp('p');
+                    ln("%s = load i64, ptr @tuple_category", category.s);
+                    ln("%s = getelementptr i64, ptr @tuple_counts, i64 %s", slot.s, category.s);
+                    count_tuple_slot(slot);
+                }
+                copy_tuple_into(result, src, type, true);
+            } else if (!drop) {
                 result = heap_record(bytes);
                 record_move(result, src, bytes);
             }
             if (tuple) {
-                for (int i = 0; i < type->count; i++) {
-                    Type* elem = type->elems[i];
-                    if (!can_drop(elem)) continue;
-                    int off = layout_tuple_component_offset(i);
-                    V child = load_place(byte_addr(src, off), 'p');
-                    if (drop) {
-                        drop_value(child, elem);
-                    } else {
-                        store_place(byte_addr(result, off), 'p', copy_value(child, elem));
-                    }
-                }
+                if (drop) drop_tuple_components(src, type);
             } else if (klass) {
                 for (Field* field = klass->fields; field; field = field->next) {
                     if (field_tuple_inline(field)) {
@@ -1587,7 +1661,8 @@ static void emit_value_helpers(void) {
                         if (drop) {
                             drop_value(child, field->type);
                         } else {
-                            store_place(byte_addr(result, field->offset), 'p', copy_value(child, field->type));
+                            store_place(byte_addr(result, field->offset), 'p',
+                                copy_value_as(child, field->type, TUPLE_ALLOC_NESTED_COPY));
                         }
                     }
                 }
@@ -1737,7 +1812,7 @@ static V gen_assign(Node* node) {
             return dest;
         }
         if (!tuple_boxed(node->right_child)) {
-            V box = heap_record(layout_tuple_record_bytes(rt));
+            V box = heap_tuple(rt, TUPLE_ALLOC_BOXED_STORE);
             record_move(box, val, layout_tuple_record_bytes(rt));
             val = box;
         }
@@ -1895,32 +1970,72 @@ static void gen_return(Node* node) {
 
 // ---- 式 ----
 
-static V gen_tuple(Node* node) {
+// ノードの成分を record へ評価する。子タプルは親の領域内に作る。
+static void gen_tuple_components(V record, Node* node) {
     Type* type = node->type;
-    int bytes = type->count * layout_word_bytes();
-    V result = is_inline_tuple(type) && node->temp_offset ? stack_record(bytes) : heap_record(bytes);
     int i = 0;
     for (Node* arg = node->args; arg; arg = arg->next, i++) {
-        V value = gen_expr(arg);
         Type* elem = type->elems[i];
-        if (is_inline_tuple(elem) && !tuple_boxed(arg)) {
-            value = copy_value(value, elem);
+        V slot = byte_addr(record, layout_tuple_component_offset(i));
+        if (elem->kind != TY_TUPLE) {
+            V value = gen_expr(arg);
+            store_place(slot, llkind(elem), value);
+            continue;
         }
-        store_place(byte_addr(result, layout_tuple_component_offset(i)), llkind(elem), value);
+        V payload = byte_addr(record, layout_tuple_payload_offset(type, i));
+        if (arg->kind == ND_TUPLE) {
+            gen_tuple_components(payload, arg);
+            store_place(slot, 'p', payload);
+            continue;
+        }
+        // 束縛コピーは親の領域へ直接行う。それ以外の箱は成分を移して外箱だけ解放する。
+        bool scalar = type_inline_eligible(elem);
+        bool direct_copy = arg->kind == ND_TCOPY && (!scalar || arg->temp_offset);
+        Node* source = direct_copy ? arg->left_child : arg;
+        V value = gen_expr(source);
+        bool boxed = tuple_boxed(source) || (!scalar && !direct_copy);
+        V valid = as_b(value);
+        int present = new_id(), done = new_id();
+        term("br i1 %s, label %%L%d, label %%L%d", valid.s, present, done);
+        emit_label(present);
+        store_place(slot, 'p', payload);
+        copy_tuple_into(payload, value, elem, direct_copy);
+        if (boxed) {
+            rt_call('v', "spell_record_free", "p", value);
+        }
+        br(done);
+        emit_label(done);
     }
+}
+
+static V gen_tuple(Node* node) {
+    Type* type = node->type;
+    int bytes = layout_tuple_record_bytes(type);
+    V result;
+    if (is_inline_tuple(type) && node->temp_offset) {
+        result = stack_record(bytes);
+    } else {
+        result = heap_tuple(type, TUPLE_ALLOC_LITERAL);
+    }
+    // 子の欠けた成分を 0 に保つ（再利用するスタック領域のため）。
+    if (bytes > type->count * layout_word_bytes()) {
+        rt_call('v', "spell_record_zero", "pi", result, v_const(bytes));
+    }
+    gen_tuple_components(result, node);
     return result;
 }
 
 static V gen_tuple_copy(Node* node) {
     V src = gen_expr(node->left_child);
     if (!is_inline_tuple(node->type)) {
-        return copy_value(src, node->type);
+        return copy_value_as(src, node->type, TUPLE_ALLOC_INDEPENDENT_COPY);
     }
     if (node->kind == ND_TBOX && tuple_boxed(node->left_child)) {
         return src;
     }
     int bytes = layout_tuple_record_bytes(node->type);
-    V result = node->kind == ND_TCOPY && node->temp_offset ? stack_record(bytes) : heap_record(bytes);
+    V result = node->kind == ND_TCOPY && node->temp_offset ? stack_record(bytes)
+        : heap_tuple(node->type, node->kind == ND_TBOX ? (int)node->val : TUPLE_ALLOC_INDEPENDENT_COPY);
     record_move(result, src, bytes);
     discard_tuple_box(node->left_child, src);
     return result;
@@ -2491,6 +2606,9 @@ static void emit_function(Function* fn) {
     if (is_main(fn)) {
         ln("store i32 %%argc, ptr @spell_program_argc");
         ln("store ptr %%argv, ptr @spell_program_argv");
+        if (count_tuple_allocs) {
+            ln("call void @spell_tuple_count_start(ptr @tuple_counts)");
+        }
         // prelude の初期化 → 利用者の初期化 → 本体
         for (Function* f = prog_head; f; f = f->next) {
             if (!f->klass && f->len == 20 && !memcmp(f->name, "__spell_prelude_init", 20)) {
@@ -2528,7 +2646,7 @@ static void emit_function(Function* fn) {
         if (is_inline_tuple(pt) && strcmp(copy.s, "null")) {
             record_move(copy, value, layout_tuple_record_bytes(pt));
         } else {
-            copy = copy_value(value, pt);
+            copy = copy_value_as(value, pt, TUPLE_ALLOC_PARAM_COPY);
         }
         store_place(sp, 'p', copy);
     }
@@ -2889,6 +3007,7 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
         unsupported("--debug と実行モード（Phase 3 で対応予定。-o / -S では既定で提出モード）");
     }
     prog_head = prog;
+    count_tuple_allocs = getenv("SPELL_COUNT_TUPLE_ALLOCS") != NULL;
     zero_lit = register_str_lit("0", 1);
     Function* main_fn = NULL;
     Function* init_fn = NULL;
@@ -2919,6 +3038,11 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
         layout_rangesum_cache_active() ? 1 : 0);
     buf_puts(&out_globals, "@spell_program_argc = internal global i32 0\n"
         "@spell_program_argv = internal global ptr null\n");
+    if (count_tuple_allocs) {
+        buf_printf(&out_globals, "@tuple_counts = internal global [%d x i64] zeroinitializer\n"
+            "@tuple_category = internal global i64 %d\n",
+            TUPLE_ALLOC_CATEGORY_COUNT, TUPLE_ALLOC_OTHER_COPY);
+    }
     Buf module = {0};
     if (source_text) {
         buf_puts(&module, "; ---- spell source ----\n");
