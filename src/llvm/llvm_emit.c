@@ -500,6 +500,7 @@ static V gen_expr_checked(Node* n);
 static V gen_cond(Node* n);
 static void gen_stmt(Node* n);
 static void gen_stmt_body(Node* n);
+static V gen_newarray(Node* node);
 static V gen_place(Node* n, char* kind);
 static V load_place(V ptr, char kind);
 static V copy_value(V value, Type* type);
@@ -1359,6 +1360,15 @@ static V gen_char_compare(Node* get, unsigned char byte, const char* setcc, Fiel
 static V gen_mcall(Node* node) {
     if (node->fstr_parts) {
         return gen_fstr(node);
+    }
+    if (node->array_repeat_fill) {
+        // 現行の版と同じく、一時配列を作らず要素、反復数の順に評価して充填する。
+        Node fill = {
+            .left_child = node->left_child->body,
+            .right_child = node->args,
+            .type = node->type,
+        };
+        return gen_newarray(&fill);
     }
     unsigned char byte;
     const char* setcc;
