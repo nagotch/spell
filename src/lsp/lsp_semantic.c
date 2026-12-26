@@ -905,7 +905,7 @@ typedef struct {
 
 // 子プロセス側: 診断の run_check_child と同じ流儀でパイプラインを
 // 回し、意味トークンの素データをパイプへ書いて _exit する
-static void run_semantic_child(const char* text, int out_fd, int is_prelude) {
+static void run_semantic_child(const char* text, int out_fd, const LspDocInfo* info) {
     int devnull = open("/dev/null", O_WRONLY);
     if (devnull >= 0) {
         dup2(devnull, STDOUT_FILENO);
@@ -916,22 +916,8 @@ static void run_semantic_child(const char* text, int out_fd, int is_prelude) {
     sem_src_len = (long)strlen(copy);
     sem_scan_comments(copy, sem_src_len);
     if (setjmp(*error_capture_begin()) == 0) {
-        Function* prog = NULL;
-        if (!is_prelude) {
-            char prelude_path[4096];
-            spell_prelude_path(prelude_path, sizeof(prelude_path));
-            prog = load_program_prelude(prelude_path);
-        }
-        Function* user_prog = load_program_text(copy, (char*)"spell-lsp");
-        if (prog) {
-            Function* tail = prog;
-            while (tail->next) {
-                tail = tail->next;
-            }
-            tail->next = user_prog;
-        } else {
-            prog = user_prog;
-        }
+        Function* user_prog = NULL;
+        Function* prog = lsp_load_document(copy, info, &user_prog);
         desugar(prog);
         // 定義位置は型検査なしで拾える。型エラーで打ち切られても残る
         sem_collect_defs(user_prog);
@@ -985,7 +971,7 @@ void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool 
 }
 
 // textDocument/semanticTokens/full の result JSON を作る（malloc 済み）
-char* lsp_semantic_tokens_result(const char* text, int is_prelude, bool client_prefers_utf8) {
+char* lsp_semantic_tokens_result(const char* text, const LspDocInfo* info, bool client_prefers_utf8) {
     Buf b = {0};
     buf_adds(&b, "{\"data\":[");
     if (text) {
@@ -994,7 +980,7 @@ char* lsp_semantic_tokens_result(const char* text, int is_prelude, bool client_p
             pid_t pid = fork();
             if (pid == 0) {
                 close(fds[0]);
-                run_semantic_child(text, fds[1], is_prelude);
+                run_semantic_child(text, fds[1], info);
                 _exit(1);
             }
             if (pid > 0) {

@@ -482,6 +482,11 @@ static void undef_record_use(Node* v) {
     if (!v->name || !v->tok || v->tok->kind != TK_IDENT || !undef_ptr_in_user(v->tok->str)) {
         return;
     }
+    // None のような、payload の無い enum のバリアントは裸の識別子で書く。
+    // 変数に見えるが定義済みなので、未定義の読みには数えない
+    if (find_any_enum_variant(v->name, v->len, NULL)) {
+        return;
+    }
     long start = (long)((uintptr_t)v->tok->str - (uintptr_t)undef_src);
     for (long i = 0; i < undef_use_count; i++) {
         if (undef_uses[i].start == start) {

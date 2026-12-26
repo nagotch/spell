@@ -50,7 +50,7 @@ static void print_signature(FILE* out, Function* fn) {
     fprintf(out, ") -> %s\n", fn->return_type ? type_text(fn->return_type) : "unknown");
 }
 
-static void hover_child(const char* text, long offset, bool prelude, int fd) {
+static void hover_child(const char* text, long offset, const LspDocInfo* info, int fd) {
     int devnull = open("/dev/null", O_WRONLY);
     if (devnull >= 0) {
         dup2(devnull, STDOUT_FILENO);
@@ -63,18 +63,8 @@ static void hover_child(const char* text, long offset, bool prelude, int fd) {
     Function* volatile user = NULL;
     Function* volatile whole = NULL;
     if (setjmp(*error_capture_begin()) == 0) {
-        Function* prog = NULL;
-        if (!prelude) {
-            char path[4096];
-            spell_prelude_path(path, sizeof(path));
-            prog = load_program_prelude(path);
-        }
-        Function* loaded = load_program_text(copy, (char*)"spell-lsp");
-        if (prog) {
-            Function* tail = prog;
-            while (tail->next) tail = tail->next;
-            tail->next = loaded;
-        } else prog = loaded;
+        Function* loaded = NULL;
+        Function* prog = lsp_load_document(copy, info, &loaded);
         user = loaded;
         whole = prog;
         prog = ensure_entry_point(prog);
@@ -117,7 +107,7 @@ static void hover_child(const char* text, long offset, bool prelude, int fd) {
 }
 
 char* lsp_hover(const char* text, long line, long column,
-        bool utf8, bool prelude) {
+        bool utf8, const LspDocInfo* info) {
     if (!text || line < 0 || column < 0) return NULL;
     long off = 0;
     for (long i = 0; i < line; i++) {
@@ -137,7 +127,7 @@ char* lsp_hover(const char* text, long line, long column,
     pid_t child = fork();
     if (child == 0) {
         close(pipefd[0]);
-        hover_child(text, off, prelude, pipefd[1]);
+        hover_child(text, off, info, pipefd[1]);
     }
     close(pipefd[1]);
     if (child < 0) { close(pipefd[0]); return NULL; }

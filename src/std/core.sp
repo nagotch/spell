@@ -678,7 +678,7 @@ class array<T> {
         r: [T] = [self[0]; m * n];
         if m == 1 { return r; }
         base = 0;
-        for i in n {
+        for _ in n {
             for j in m { r[base + j] = self[j]; }
             base += m;
         }

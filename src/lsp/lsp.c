@@ -528,12 +528,12 @@ static void close_doc(const char* uri) {
 // ===== チェック（fork した子プロセスでコンパイラを回す） =====
 
 // 子プロセス側: パイプラインを回し、結果をパイプへ書いて _exit する
-// is_prelude のときは組み込み prelude を読み込まず、本文だけで回す。
+// 文書の読み込み方（prelude.sp / 標準モジュール / 通常）は lsp_load_document が決める。
 // エラーは error.c のキャプチャで診断リストに集められ、parse は文単位、
 // typecheck は継続モードで可能な限り先へ進む。打ち切り（上限到達・
 // 字句解析エラー・内部エラー）では longjmp でここへ戻り、そこまでに
 // 集まった診断を返す。codegen は常に行わない
-static void run_check_child(const char* text, int out_fd, int is_prelude) {
+static void run_check_child(const char* text, int out_fd, const LspDocInfo* info) {
     int devnull = open("/dev/null", O_WRONLY);
     if (devnull >= 0) {
         dup2(devnull, STDOUT_FILENO);
@@ -543,26 +543,12 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
     memset(&res, 0, sizeof(res));
     char* copy = strdup(text);
     if (setjmp(*error_capture_begin()) == 0) {
-        Function* prog = NULL;
-        if (!is_prelude) {
-            char prelude_path[4096];
-            spell_prelude_path(prelude_path, sizeof(prelude_path));
-            prog = load_program_prelude(prelude_path);
-        }
-        Function* user_prog = load_program_text(copy, (char*)"spell-lsp");
-        if (prog) {
-            Function* tail = prog;
-            while (tail->next) {
-                tail = tail->next;
-            }
-            tail->next = user_prog;
-        } else {
-            prog = user_prog;
-        }
+        Function* user_prog = NULL;
+        Function* prog = lsp_load_document(copy, info, &user_prog);
         // 型検査で書き換わる前に未定義の読みを集める。
         // 型検査が打ち切られても、集めた分は後段で診断に混ぜる
         desugar(prog);
-        lsp_check_variable_diagnostics(user_prog, copy, is_prelude != 0);
+        lsp_check_variable_diagnostics(user_prog, copy, lsp_doc_is_library(info));
         error_capture_set_continue(true);
         typecheck(prog);
         error_capture_set_continue(false);
@@ -658,7 +644,7 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
     _exit(0);
 }
 
-static CheckResult run_check(const char* text, int is_prelude) {
+static CheckResult run_check(const char* text, const LspDocInfo* info) {
     CheckResult res;
     memset(&res, 0, sizeof(res));
     int fds[2];
@@ -677,7 +663,7 @@ static CheckResult run_check(const char* text, int is_prelude) {
     }
     if (pid == 0) {
         close(fds[0]);
-        run_check_child(text, fds[1], is_prelude);
+        run_check_child(text, fds[1], info);
     }
     close(fds[1]);
     char* p = (char*)&res;
@@ -709,18 +695,10 @@ static CheckResult run_check(const char* text, int is_prelude) {
 // 単位、false なら LSP 標準の UTF-16 単位
 static bool client_prefers_utf8;
 
-// prelude.sp 自身を開いたときは、組み込み prelude と二重定義になるのを避け、
-// 本文だけでチェックする（prelude は自己完結しているので意味論もその方が正しい）。
-// 別ディレクトリの同名ファイルも対象になるが、実用上の問題はないと判断した
-static int uri_is_prelude(const char* uri) {
-    const char* suffix = "/prelude.sp";
-    size_t ulen = strlen(uri);
-    size_t slen = strlen(suffix);
-    return ulen >= slen && !strcmp(uri + ulen - slen, suffix);
-}
-
 static void publish_diagnostics(const Doc* doc) {
-    CheckResult r = run_check(doc->text, uri_is_prelude(doc->uri));
+    LspDocInfo info = {0};
+    lsp_doc_info(doc->uri, &info);
+    CheckResult r = run_check(doc->text, &info);
     Buf b = {0};
     buf_adds(&b, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");
     buf_add_json_string(&b, doc->uri);
@@ -837,9 +815,11 @@ int main(void) {
                     && line->type == J_NUM && column->type == J_NUM
                     && line->num >= 0 && column->num >= 0
                     && line->num <= strlen(doc->text) && column->num <= strlen(doc->text);
+                LspDocInfo info = {0};
+                if (doc) lsp_doc_info(doc->uri, &info);
                 char* hover = valid_position ? lsp_hover(doc->text,
                     (long)line->num, (long)column->num, client_prefers_utf8,
-                    uri_is_prelude(doc->uri)) : NULL;
+                    &info) : NULL;
                 if (hover) {
                     Buf b = {0};
                     buf_adds(&b, "{\"contents\":{\"kind\":\"plaintext\",\"value\":");
@@ -856,8 +836,9 @@ int main(void) {
                 Json* td = json_obj_get(params, "textDocument");
                 const char* uri = json_str(json_obj_get(td, "uri"));
                 const Doc* doc = uri ? find_doc(uri) : NULL;
-                char* result = lsp_semantic_tokens_result(doc ? doc->text : NULL,
-                                                          doc && uri_is_prelude(doc->uri),
+                LspDocInfo info = {0};
+                if (doc) lsp_doc_info(doc->uri, &info);
+                char* result = lsp_semantic_tokens_result(doc ? doc->text : NULL, &info,
                                                           client_prefers_utf8);
                 respond_result(id, result);
                 free(result);

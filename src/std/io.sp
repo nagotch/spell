@@ -162,7 +162,7 @@ def __read_array<T>(n: int) -> [T] {
 
 def __read_array2<T>(h: int, w: int) -> [[T]] {
     a: [[T]] = [];
-    for i in h {
+    for _ in h {
         row: [T] = in[w];
         a.append(row);
     }

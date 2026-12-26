@@ -52,6 +52,11 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_hover.py"
 
+=== lsp-std-open
+# prelude.sp と src/std/*.sp を開いても誤診断が出ないこと
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_std_open.py"
+
 
 === docs-sync
 --- script

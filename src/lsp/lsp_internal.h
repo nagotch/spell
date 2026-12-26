@@ -82,10 +82,26 @@ static inline void lsp_offset_to_pos(const char* text, long off, bool utf8, long
     *ch = lsp_col_units(text, line_start, off, utf8);
 }
 
+// 文書の素性。URI から決まり、文書をどう読み込むかを左右する
+typedef struct {
+    bool has_path;        // file: の URI から実パスを復元できた
+    char path[4096];      // 復元した実パス
+    bool is_prelude;      // prelude.sp 自身
+    char std_module[64];  // 標準ライブラリのモジュール名（"std.core" 等）。無ければ空
+} LspDocInfo;
+
+void lsp_doc_info(const char* uri, LspDocInfo* info);
+bool lsp_uri_to_path(const char* uri, char* out, size_t size);
+// prelude.sp や標準モジュール自身か（公開グローバルの未使用警告などを省く対象）
+bool lsp_doc_is_library(const LspDocInfo* info);
+// 文書を読み込み、文書を含む全体のリストを返す。*user に文書由来の先頭を返す。
+// 内部エラーは error_capture の longjmp で抜ける
+Function* lsp_load_document(char* text, const LspDocInfo* info, Function** user);
+
 extern const char lsp_semantic_tokens_capability[];
-char* lsp_hover(const char* text, long line, long column, bool utf8, bool prelude);
+char* lsp_hover(const char* text, long line, long column, bool utf8, const LspDocInfo* info);
 // text が NULL のときは空のトークン列を返す。戻り値は呼び出し側で解放する。
-char* lsp_semantic_tokens_result(const char* text, int is_prelude, bool client_prefers_utf8);
+char* lsp_semantic_tokens_result(const char* text, const LspDocInfo* info, bool client_prefers_utf8);
 // 診断側も引数名の収集にセマンティックトークンの定義走査を使う。
 void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude);
 

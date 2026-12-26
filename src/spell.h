@@ -1489,6 +1489,9 @@ Function* load_program_prelude_text(char* text, char* path);
 #define spell_prelude_src_name (ctx_current()->prelude_src_name)
 Function* load_program_text(char* text, char* name);
 void spell_prelude_path(char* buf, long size);
+// LSP 用: import 名 module（"std.core" 等）のモジュールを、ファイルの代わりに text で読む
+void spell_set_module_override(const char* module, char* text);
+bool spell_module_override_used(void);
 
 Token* tokenize(char* s);
 // f-string のリテラル部分 [start, end) をデコードして malloc した

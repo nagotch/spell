@@ -57,6 +57,32 @@ void spell_set_user_source_hint(const char* text) {
     user_source_hint = text;
 }
 
+// ---- LSP 用: 標準モジュールの本文の差し替え ----
+// 標準ライブラリのファイル（src/std/core.sp など）を編集中の文書は、prelude が
+// 読み込む同じモジュールと二重定義にならないよう、ディスク上の内容の代わりに
+// 文書の本文でそのモジュールを読む。module は "std.core" のような import 名
+static const char* override_module = NULL;
+static char* override_text = NULL;
+static bool override_used = false;
+
+void spell_set_module_override(const char* module, char* text) {
+    override_module = module;
+    override_text = text;
+    override_used = false;
+}
+
+bool spell_module_override_used(void) {
+    return override_used;
+}
+
+static char* read_module_source(const char* module, const char* path) {
+    if (override_module && !strcmp(module, override_module)) {
+        override_used = true;
+        return override_text;
+    }
+    return read_file((char*)path);
+}
+
 static bool mod_already_loaded(const char* canon_path) {
     for (LoadedMod* m = loaded_mods; m; m = m->next) {
         if (!strcmp(m->path, canon_path)) {
@@ -329,7 +355,7 @@ static Function* load_program_with(char* text, char* name, bool is_prelude) {
             pm->imp = imp;
             strncpy(pm->path, mod_path, sizeof(pm->path) - 1);
             strncpy(pm->canon, canon, sizeof(pm->canon) - 1);
-            pm->text = read_file(pm->path);
+            pm->text = read_module_source(imp->module, pm->path);
             char* saved_sn = src_name;
             char* saved_s = src;
             Token* saved_t = token;
@@ -387,7 +413,7 @@ static Function* load_program_with(char* text, char* name, bool is_prelude) {
         }
         mark_mod_loaded(canon);
         bool mod_is_prelude = is_prelude || (strncmp(imp->module, "std.", 4) == 0);
-        Function* mod_prog = load_program_with(read_file(mod_path), strdup(mod_path), mod_is_prelude);
+        Function* mod_prog = load_program_with(read_module_source(imp->module, mod_path), strdup(mod_path), mod_is_prelude);
         if (!imp->is_star && imp->names) {
             for (ImportName* item = imp->names; item; item = item->next) {
                 if (!module_exports_symbol(mod_prog, item->name)) {
