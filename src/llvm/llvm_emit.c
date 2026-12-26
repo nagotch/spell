@@ -90,6 +90,14 @@ static V v_const(long x) {
     return v;
 }
 
+static V v_float(double x) {
+    V v = {.t = 'd'};
+    uint64_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    snprintf(v.s, sizeof(v.s), "0x%016llX", (unsigned long long)bits);
+    return v;
+}
+
 static V v_null(void) {
     V v = {.t = 'p'};
     strcpy(v.s, "null");
@@ -109,7 +117,7 @@ static bool v_is_const(V v, long* out) {
     return true;
 }
 
-static const char* kind_ty(char k) { return k == 'p' ? "ptr" : k == 'b' ? "i1" : "i64"; }
+static const char* kind_ty(char k) { return k == 'p' ? "ptr" : k == 'b' ? "i1" : k == 'd' ? "double" : "i64"; }
 
 // ---- 型 → 値の種別 ----
 
@@ -118,6 +126,7 @@ static char llkind(Type* t) {
         return 'i';
     }
     switch (t->kind) {
+        case TY_FLOAT: return 'd';
         case TY_ARRAY:
         case TY_TUPLE:
         case TY_FUNC:
@@ -286,12 +295,23 @@ static V coerce(V v, char want) {
     if (want == 'i') {
         if (v.t == 'b') {
             ln("%s = zext i1 %s to i64", r.s, v.s);
+        } else if (v.t == 'd') {
+            // x86-64 の cvttsd2si と同じ範囲外・NaN の結果。
+            V lo = tmp('b'), hi = tmp('b'), ok = tmp('b'), n = tmp('i');
+            ln("%s = fcmp oge double %s, 0xC3E0000000000000", lo.s, v.s);
+            ln("%s = fcmp olt double %s, 0x43E0000000000000", hi.s, v.s);
+            ln("%s = and i1 %s, %s", ok.s, lo.s, hi.s);
+            ln("%s = fptosi double %s to i64", n.s, v.s);
+            ln("%s = select i1 %s, i64 %s, i64 -9223372036854775808", r.s, ok.s, n.s);
         } else {
             if (!strcmp(v.s, "null")) {
                 return v_const(0);
             }
             ln("%s = ptrtoint ptr %s to i64", r.s, v.s);
         }
+    } else if (want == 'd') {
+        v = coerce(v, 'i');
+        ln("%s = sitofp i64 %s to double", r.s, v.s);
     } else if (want == 'p') {
         long c;
         if (v_is_const(v, &c) && c == 0) {
@@ -338,7 +358,7 @@ static Slot* get_slot(int offset, char kind) {
         slots = realloc(slots, sizeof(*slots) * (size_t)slot_cap);
     }
     s = &slots[slot_count++];
-    *s = (Slot){.offset = offset, .kind = kind == 'p' ? 'p' : 'i'};
+    *s = (Slot){.offset = offset, .kind = kind == 'b' ? 'i' : kind};
     buf_printf(&entry_buf, "  %%s%d = alloca %s, align 8\n", offset, kind_ty(s->kind));
     return s;
 }
@@ -411,7 +431,8 @@ static int gvar_id(Node* n) {
     if (g->kind == 'p') {
         buf_printf(&out_globals, "@g%d = internal global ptr null, align 8\n", g->id);
     } else {
-        buf_printf(&out_globals, "@g%d = internal global i64 0, align 8\n", g->id);
+        buf_printf(&out_globals, "@g%d = internal global %s zeroinitializer, align 8\n",
+            g->id, kind_ty(g->kind));
     }
     return gv_count++;
 }
@@ -476,7 +497,7 @@ static bool elem_supported(Type* arr) {
         return false;
     }
     TypeKind k = arr->elem->kind;
-    return k != TY_TUPLE && k != TY_FLOAT;
+    return k != TY_TUPLE;
 }
 
 static V array_len(V arr) {
@@ -784,6 +805,27 @@ static V gen_binop(Node* node) {
     return v_const(0);
 }
 
+static V gen_flop(Node* node) {
+    V a = coerce(gen_expr(node->left_child), 'd');
+    V b = coerce(gen_expr(node->right_child), 'd');
+    const char* op;
+    char kind = 'd';
+    switch (node->op.binop) {
+        case OP_ADD: op = "fadd"; break;
+        case OP_SUB: op = "fsub"; break;
+        case OP_MUL: op = "fmul"; break;
+        case OP_DIV: op = "fdiv"; break;
+        case OP_EQ: op = "fcmp oeq"; kind = 'b'; break;
+        case OP_NE: op = "fcmp une"; kind = 'b'; break;
+        case OP_LT: op = "fcmp olt"; kind = 'b'; break;
+        case OP_LE: op = "fcmp ole"; kind = 'b'; break;
+        default: unsupported("float の演算 %d", node->op.binop); return v_const(0);
+    }
+    V result = tmp(kind);
+    ln("%s = %s double %s, %s", result.s, op, a.s, b.s);
+    return result;
+}
+
 static V gen_satop(Node* node) {
     V a = gen_expr(node->left_child);
     V b = gen_expr(node->right_child);
@@ -817,7 +859,15 @@ static const BuiltinInfo* builtin_info(int b) {
     static const BuiltinInfo int_array_repeat = {"spell_int_array_repeat", 'p', "pi"};
     static const BuiltinInfo int_array_slice = {"spell_int_array_slice", 'p', "pii"};
     static const BuiltinInfo str_slice = {"spell_str_slice", 'p', "pii"};
+    static const BuiltinInfo float_to_str = {"spell_float_to_str", 'p', "d"};
+    static const BuiltinInfo str_to_float = {"spell_str_to_float", 'd', "p"};
+    static const BuiltinInfo str_add = {"spell_str_add", 'p', "pp"};
+    static const BuiltinInfo str_join = {"spell_str_join", 'p', "pp"};
     switch (b) {
+        case BUILTIN_FLOAT_TO_STR: return &float_to_str;
+        case BUILTIN_STR_TO_FLOAT: return &str_to_float;
+        case BUILTIN_STR_ADD: return &str_add;
+        case BUILTIN_STR_JOIN: return &str_join;
         case BUILTIN_PRINT_INT: return &print_int;
         case BUILTIN_PRINT_STR: return &print_str;
         case BUILTIN_INT_TO_STR: return &int_to_str;
@@ -1017,19 +1067,27 @@ static V gen_array_literal(Node* node) {
 
 static V gen_newarray(Node* node) {
     Type* t = node->type;
-    if (!elem_supported(t) || t->elem->kind == TY_ARRAY || is_str_type(t->elem)) {
+    if (!elem_supported(t) || t->elem->kind == TY_ARRAY) {
         unsupported("この要素型の [fill; n]");
     }
     int es = layout_array_elem_stride(t);
     V fill = gen_expr(node->left_child);
     V n = as_i(gen_expr(node->right_child));
+    if (is_str_type(t->elem)) {
+        return rt_call('p', "spell_str_array_fill", "ip", n, fill);
+    }
     long c;
-    if (v_is_const(as_i(fill), &c) && c == 0 && fill.t == 'i') {
+    if (v_is_const(fill, &c) && c == 0) {
         return rt_call('p', "spell_array_zero", "ii", n, v_const(es));
     }
     const char* name = es == 1 ? "spell_array_fill8" : es == 4 ? "spell_array_fill32" : "spell_array_fill64";
     if (llkind(t->elem) == 'p') {
         unsupported("ポインタ要素の [fill; n]");
+    }
+    if (fill.t == 'd') {
+        V bits = tmp('i');
+        ln("%s = bitcast double %s to i64", bits.s, fill.s);
+        fill = bits;
     }
     return rt_call('p', name, "ii", n, fill);
 }
@@ -1113,11 +1171,11 @@ static bool can_drop(Type* type) {
     }
     int depth;
     Type* leaf = array_leaf(type, &depth);
-    return elem_supported(leaf) && llkind(leaf->elem) == 'i';
+    return elem_supported(leaf) && llkind(leaf->elem) != 'p';
 }
 
 static void clear_place(V place, char kind) {
-    ln("store %s %s, ptr %s", kind_ty(kind), kind == 'p' ? "null" : "0", place.s);
+    ln("store %s %s, ptr %s", kind_ty(kind), "zeroinitializer", place.s);
 }
 
 static void release_value(V place, char kind, Type* type) {
@@ -1259,7 +1317,7 @@ static V gen_if_value(Node* node, bool want_value) {
     if (e_open) {
         return ev;
     }
-    return kind == 'p' ? v_null() : v_const(0);
+    return kind == 'p' ? v_null() : kind == 'd' ? v_float(0.0) : v_const(0);
 }
 
 static void gen_while(Node* node) {
@@ -1359,6 +1417,9 @@ static V gen_cond(Node* n) {
 
 static V gen_expr_checked(Node* n) {
     switch (n->kind) {
+        case ND_FLOAT: return v_float(n->fval);
+        case ND_FLOP: return gen_flop(n);
+        case ND_TOFLOAT: return coerce(gen_expr(n->left_child), 'd');
         case ND_NUM:
         case ND_INFLIT:
             return v_const(n->val);
@@ -1460,13 +1521,19 @@ static V gen_expr_checked(Node* n) {
             if (n->func) {
                 unsupported("クラスの min / max");
             }
-            V acc = as_i(gen_expr(n->args));
+            char k = llkind(n->type);
+            V acc = coerce(gen_expr(n->args), k);
             for (Node* a = n->args->next; a; a = a->next) {
-                V b = as_i(gen_expr(a));
+                V b = coerce(gen_expr(a), k);
                 V c = tmp('b');
-                ln("%s = icmp %s i64 %s, %s", c.s, n->val ? "slt" : "sgt", b.s, acc.s);
-                V r = tmp('i');
-                ln("%s = select i1 %s, i64 %s, i64 %s", r.s, c.s, b.s, acc.s);
+                if (k == 'd') {
+                    ln("%s = fcmp %s double %s, %s", c.s, n->val ? "olt" : "ogt", b.s, acc.s);
+                } else {
+                    ln("%s = icmp %s i64 %s, %s", c.s, n->val ? "slt" : "sgt", b.s, acc.s);
+                }
+                V r = tmp(k);
+                ln("%s = select i1 %s, %s %s, %s %s",
+                    r.s, c.s, kind_ty(k), b.s, kind_ty(k), acc.s);
                 acc = r;
             }
             return acc;
@@ -1598,7 +1665,7 @@ static void finish_function(Function* fn, bool is_internal) {
         } else if (cur_ret == 'p') {
             term("ret ptr null");
         } else {
-            term("ret i64 0");
+            term("ret %s zeroinitializer", kind_ty(cur_ret));
         }
     }
     buf_puts(&out_fns, "define ");

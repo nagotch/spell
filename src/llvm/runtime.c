@@ -325,8 +325,70 @@ RT void spell_str_release(Str* s) {
     }
 }
 
+// [value; n] は value の所有を受け取る。
+RT void* spell_str_array_fill(i64 n, Str* value) {
+    void** data = block_alloc(n, sizeof(*data), 0);
+    if (n <= 0) {
+        spell_str_release(value);
+    } else {
+        data[0] = value;
+        for (i64 i = 1; i < n; i++) {
+            data[i] = spell_str_retain(value);
+        }
+    }
+    return data;
+}
+
 RT void* spell_str_slice(const Str* s, i64 lo, i64 hi) {
     return spell_str_alloc(array_slice(s->chars, lo, hi, 1));
+}
+
+RT void* spell_str_add(void* a, void* b) {
+    i64 na = header_of(a)->len, nb = header_of(b)->len;
+    char* chars = block_alloc(na + nb, 1, 0);
+    memcpy(chars, a, (size_t)na);
+    memcpy(chars + na, b, (size_t)nb);
+    return spell_str_alloc(chars);
+}
+
+RT void* spell_str_join(void* sep, Str** parts) {
+    i64 n = header_of(parts)->len, gap = header_of(sep)->len;
+    i64 size = n > 0 ? (n - 1) * gap : 0;
+    for (i64 i = 0; i < n; i++) {
+        size += header_of(parts[i]->chars)->len;
+    }
+    char* chars = block_alloc(size, 1, 0);
+    char* dest = chars;
+    for (i64 i = 0; i < n; i++) {
+        if (i && gap) {
+            memcpy(dest, sep, (size_t)gap);
+            dest += gap;
+        }
+        void* part = parts[i]->chars;
+        i64 len = header_of(part)->len;
+        memcpy(dest, part, (size_t)len);
+        dest += len;
+    }
+    return spell_str_alloc(chars);
+}
+
+RT void* spell_float_to_str(double value) {
+    char buf[64];
+    int len = snprintf(buf, sizeof(buf), "%.15g", value);
+    char* chars = block_alloc(len, 1, 0);
+    memcpy(chars, buf, (size_t)len);
+    return spell_str_alloc(chars);
+}
+
+RT double spell_str_to_float(void* chars) {
+    char buf[256];
+    i64 len = header_of(chars)->len;
+    if (len > (i64)sizeof(buf) - 1) {
+        len = sizeof(buf) - 1;
+    }
+    memcpy(buf, chars, (size_t)len);
+    buf[len] = 0;
+    return strtod(buf, NULL);
 }
 
 RT void* spell_int_to_str(i64 n) {
