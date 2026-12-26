@@ -6989,6 +6989,7 @@ void codegen(Function* prog) {
                 { "__empty_array_max", DBG_SITE_EMPTY_ARRAY_MAX },
                 { "__empty_array_pop", DBG_SITE_EMPTY_ARRAY_POP },
                 { "__range_step_error", DBG_SITE_RANGE_STEP },
+                { "__grid_ragged", DBG_SITE_GRID_RAGGED },
             };
             for (size_t i = 0; i < sizeof(site_fns) / sizeof(site_fns[0]); i++) {
                 if (prog->len == (int)strlen(site_fns[i].name)

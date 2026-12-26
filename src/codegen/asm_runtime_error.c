@@ -238,6 +238,7 @@ static const char* dbg_site_target(DbgSiteKind kind) {
         case DBG_SITE_EMPTY_ARRAY_MAX: return "__rt_spell_empty_array_max_error";
         case DBG_SITE_EMPTY_ARRAY_POP: return "__rt_spell_empty_array_pop_error";
         case DBG_SITE_RANGE_STEP:  return "__rt_spell_range_step_error";
+        case DBG_SITE_GRID_RAGGED: return "__rt_spell_grid_ragged_error";
         case DBG_SITE_OVERFLOW:    return "__rt_spell_overflow_error";
         case DBG_SITE_DIV_ZERO:    return "__rt_spell_div_zero_error";
         case DBG_SITE_ASSERT:      return "__rt_spell_assert_error";
@@ -340,6 +341,8 @@ void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
             "エラー: 空の配列の pop はできません");
         emit_rt_user_error("__rt_spell_range_step_error", "__spell_range_step_msg",
             "エラー: Range.step の幅は正の整数でなければなりません");
+        emit_rt_user_error("__rt_spell_grid_ragged_error", "__spell_grid_ragged_msg",
+            "エラー: 行の長さがそろっていません");
         emit_rt_user_error("__rt_spell_overflow_error", "__spell_overflow_msg",
             "エラー: 整数がオーバーフローしました");
         emit_rt_user_error("__rt_spell_div_zero_error", "__spell_div_zero_msg",
