@@ -6,8 +6,8 @@
      src/parse/parse.c           トップレベル・文・ブロック・クラス・関数・ラムダ
      src/parse/expr.c            式・型・内包表記・入力/出力の糖衣の一部
      src/parse/parse_internal.h  文脈フラグ（suppress_anno / in_header_expr など）
-   実装と食い違った場合は実装が正しい（この文書を直す）。型検査・名前解決・
-   脱糖後の意味はここでは扱わない。構文として受理される形だけを定める。
+   対象はコミット 313f93f のパーサとレキサ。名前表を参照して構文を選ぶ箇所や、
+   構文解析中に検査する制約も記す。型検査と脱糖後の意味は対象外。
 
    この文書は spell のパーサ（再帰下降・手書き）の挙動を、将来 ANTLR などの
    生成系へ移植するための設計資料としても使えるように書いてある。EBNF だけで
@@ -45,7 +45,7 @@
                       一覧は 1.2
 
    終端記号の扱い:
-     - KEYWORD（1.2 の keyword）と SYMBOL（2.3）の綴りは、そのトークンを表す。
+     - KEYWORD（2.2 の keyword）と SYMBOL（2.3）の綴りは、そのトークンを表す。
      - それ以外の英字の終端記号（"match" "case" "enum" "rw" "memo" など）は
        文脈キーワードで、字句上は IDENT のまま、その位置でだけ特別な意味を持つ。
        どれがどの位置で効くかは 2.2 の表にある。
@@ -58,7 +58,7 @@
      [SEMANTIC]   名前が束縛済みか・クラス名か・型名かといった名前表に依存する
      [ORDER]      選択肢を上から順に試す（最初に当てはまったものを採る）
      [QUIRK]      直観に反するかもしれない実装上の挙動
-     [LIMIT]      構文としては受理されるが、後段（型検査など）で拒否される制約
+     [LIMIT]      個数・値や、構文木の形に対する制約。後段で検査する場合はその旨を記す
 *)
 
 
@@ -68,13 +68,13 @@
 
 (* ---- 1.1 入力モデル ----------------------------------------------------------
 
-   パーサはソース全体を一度にトークン列へ分けてから読む（字句解析と構文解析は
-   完全に分離している。トークン列の途中でレキサへ戻る箇所はなく、f-string の
-   `{...}` の中身だけは、その部分文字列を別に字句解析してから式として読む）。
+   パーサはソース全体をトークン列に分けてから読む。f-string の `{...}` は、
+   その部分文字列を改めて字句解析してから式として読む。型の閉じ記号と前置の
+   二重参照外しでは、パーサがトークン列を局所的に分割する（3、8.4）。
    各トークンは次の情報を持つ:
      - 種類（IDENT / INT / FLOAT / STR / FSTR / SYMBOL / KEYWORD / EOF）
      - 綴り
-     - 行番号（1 始まり）
+     - 開始位置の行番号（1 始まり。LF だけが行番号を進める）
    空白・改行・コメントはトークンにならない。したがって「改行」は構文上の
    トークンではなく、隣り合うトークンの行番号の差として見える（述語 line_break）。
    INDENT / DEDENT もレキサは出さない。パーサが行頭の空白の幅から判定する
@@ -97,11 +97,12 @@ same_line          = ? 次のトークンの行番号が、直前のトークン
 adjacent           = ? 次のトークンが、直前のトークンの終端の直後（空白なし）から始まる ? ;
 at_eof             = ? 次のトークンが EOF ? ;
 rbrace_ahead       = ? 次のトークンが `}` ? ;
+semi_behind        = ? suite_lambda_ended が真で、直前のトークンが `;` ? ;
 
 stmt_boundary_ahead = ? 次のトークンが `;` か `}` か EOF である、または次のトークンが直前のトークンより後の行にある ? ;
                      (* pass / Y / N / ! / !! / @@ / TESTCASE を「単独」とみなす条件 *)
 
-expr_cont          = ? expr_depth が 0 より大きい、または次のトークンが直前のトークンと同じ行にある ? ;
+expr_cont          = ? expr_depth が 0 より大きいか、直前のトークンが無いか、次のトークンが直前のトークンと同じ行にある ? ;
                      (* [LINE] 式の「継続可」条件。下記 1.3 の expr_depth を参照 *)
 
 expr_start_ahead   = ? 次のトークンが式を始められる: INT / STR / FSTR / IDENT、キーワード
@@ -119,9 +120,9 @@ branch_end_ahead   = ? 次のトークンが `}` `|` else elif EOF のいずれ�
    expr_depth (整数)
        括弧 ( )・角括弧 [ ]・波括弧リテラル { } の入れ子の深さ。呼び出し引数、
        括弧式、配列リテラル、添字、in[...]、for (...; ...; ...) の頭で増える。
-       0 のとき、式は改行をまたいで続かない（述語 expr_cont）。1 以上なら、
-       式は何行にでもまたがれる。演算子の直後（式が未完の位置）は、深さ 0 でも
-       次の行へ続けられる。
+       0 のとき、expr_cont を要求する位置では改行で式の継続が止まる。演算子の
+       直後（式が未完の位置）や、代入記号など expr_cont を要求しない位置は
+       深さ 0 でも次の行へ続けられる。
    suppress_multi (真偽)
        真のとき、`a, b = 1, 2` のカンマ区切り複数代入と、`(a, b) = ...` の
        分解代入を読まない。カンマが要素の区切りになる位置（呼び出し引数・配列・
@@ -152,8 +153,10 @@ branch_end_ahead   = ? 次のトークンが `}` `|` else elif EOF のいずれ�
        内包表記の「対象」を読む間、その時点の expr_depth を覚える。同じ深さに
        現れた `if` は条件式の `if` ではなく、フィルタの `if` として読む。
 
-   これらは、文の頭・`=>:` の本体の頭・f-string の式の頭で初期化される
-   （f-string の式は suppress_anno と suppress_multi が真の状態から始まる）。
+   文の位置ごとに必要なフラグを切り替える。呼び出し引数の `=>:` 本体は
+   expr_ctx_enter_stmt で全フラグを初期値に戻してから読む。f-string の式は
+   suppress_anno / suppress_multi を真、suite_lambda_ctx を NONE、
+   comp_filter_depth を -1 にして読み、ほかのフラグを引き継ぐ。
 *)
 
 
@@ -164,6 +167,7 @@ branch_end_ahead   = ? 次のトークンが `}` `|` else elif EOF のいずれ�
 (* ---- 2.0 字句の根 ------------------------------------------------------------ *)
 
 source_text = { SKIP | TOKEN } ;
+              (* レキサの入力範囲は最初の NUL の手前まで *)
 
 SKIP        = whitespace | line_comment | block_comment ;
 
@@ -178,7 +182,7 @@ EOF         = ? 入力の終端（最後のトークン。プログラムの末�
      2. "#["  → SYMBOL（属性の開き。行コメントより先）
      3. "#"   → 行コメント
      4. "/*"  → ブロックコメント
-     5. SYMBOL（2.3 の表に書いた順。3 文字 → 2 文字 → 1 文字の順で、結果は最長一致と同じ）
+     5. SYMBOL（tokenize.c の targets[] の順。共通の接頭辞がある場合は長いものが先）
      6. 数字で始まる → INT / FLOAT
      7. KEYWORD（綴りが一致し、直後が名前の文字でないこと）
      8. `f` 直後に引用符 → FSTR
@@ -191,12 +195,12 @@ EOF         = ? 入力の終端（最後のトークン。プログラムの末�
 
 whitespace    = ? ASCII の空白類（SP HT LF VT FF CR） ? ;
 
-line_comment  = "#" { ? 改行以外の任意のバイト ? } ;
+line_comment  = "#" { ? LF と NUL 以外の任意のバイト ? } ;
                 (* 行頭でも行の途中でもよい。文字列の中では注釈ではなく文字。
                    "#[" は line_comment ではなく SYMBOL *)
 
-block_comment = "/*" { ? 任意のバイト ? } "*/" ;
-                (* 入れ子にできない。閉じが無ければ字句エラー。f-string の式の中には書けない *)
+block_comment = "/*" ? 最初の閉じ記号の手前までの 0 個以上のバイト ? "*/" ;
+                (* 入れ子にできない。閉じが無ければ字句エラー *)
 
 (* ---- 2.2 名前とキーワード ---------------------------------------------------- *)
 
@@ -216,15 +220,15 @@ keyword     = "return" | "if" | "else" | "while" | "for" | "break" | "continue"
 
 (* 文脈キーワード（予約語ではない。IDENT のまま、次の位置でだけ意味を持つ）:
 
-     import from as           トップレベル文頭の import / from（同じ行に名前が続くとき）
+     import from as           トップレベルの import / from 宣言（5.1）
      TESTCASE                 トップレベル文頭で単独のとき（5.2 の testcase_marker）
      enum                     トップレベル文頭で、直後が IDENT のとき
-     type                     トップレベル文頭で、`type 名前 =` が同じ行に続くとき
+     type                     トップレベル文頭で、同じ行の名前の直後に `=` が続くとき
      value                    直後が class のとき（value class）
      memo                     トップレベルで、同じ行に def か `: 名前(` が続くとき
      match                    文頭で、直後が記号以外のトークンのとき
-     case                     match の本体の中で、本体の段に揃った行頭
-     rw                       関数本体の先頭文（`rw 名前, ...`）、引数の前の借用印、`-> rw 型`
+     case                     match の本体の中で、本体の段の行
+     rw                       関数本体の冒頭（`rw 名前, ...`）、引数の前の借用印、`-> rw 型`
      ro                       引数の前の借用印（直後が IDENT のとき）
      pass                     文頭で単独のとき
      where all len            入力の制約（7.5）の中
@@ -234,6 +238,7 @@ keyword     = "return" | "if" | "else" | "while" | "for" | "break" | "continue"
      int                      型パラメータの `N: int`
      Y N                      文頭で単独のとき（出力の糖衣）
      print debug              呼び出し引数の読み方が少し違う（8.5 の call_args）
+     put                      文頭の廃止済み構文の診断（7.6 の expr_stmt）
      true false T F INF INT_MAX INT_MIN
                               式の位置では常に定数（変数としては使えない）
      _ _0 .. _9               未束縛ならプレースホルダ（8.6）
@@ -259,7 +264,7 @@ sym1    = "|" | "+" | "-" | "*" | "/" | "(" | ")" | "<" | ">" | "=" | ";" | "{"
 (* [QUIRK] `!!` `@@` `>>` `<<` のうち、レキサが 1 トークンにするのは `>>` `<<` `>>>` だけ。
    `!!`（exit の糖衣）は `!` が 2 つ、`@@`（テストケース区切り）は `@` が 2 つ並んだもの。
    型の閉じの `>>` `>>>` は、型パラメータの `>` を 2 個・3 個続けた意味でも使われるため、
-   型を読むパーサが先頭の 1 文字だけを消費して残りを残す（3. 型）。
+   型を読むパーサが先頭の 1 文字だけを消費して残りを残す（3. 型の type_close）。
    同様に、被演算子の位置の `**` は `*` 2 個（二重の参照外し）として読む（8.4）。 *)
 
 (* ---- 2.4 数値 ---------------------------------------------------------------- *)
@@ -291,21 +296,22 @@ float_exponent  = ( "e" | "E" ) [ "+" | "-" ] digits ;
 STR            = '"' { str_char_dq } '"'
                | "'" { str_char_sq } "'"
                | doc_triple ;
-                 (* 引用符の種類は区別されない（どちらの形でも同じ文字列リテラル）。
-                    リテラルは 1 行に収まらなければならない（未終了エラー） *)
+                 (* 通常形の引用符はどちらも同じ文字列リテラルを表す。
+                    通常形に LF が現れると未終了エラー。三重引用符形は複数行可 *)
 
-str_char_dq    = ? '"' と `\` と LF 以外の任意のバイト ? | escape ;
+str_char_dq    = ? '"' と `\` と LF と NUL 以外の任意のバイト ? | escape ;
 
-str_char_sq    = ? "'" と `\` と LF 以外の任意のバイト ? | escape ;
+str_char_sq    = ? "'" と `\` と LF と NUL 以外の任意のバイト ? | escape ;
 
 escape         = "\" ( "n" | "t" | "r" | "\" | '"' | "'" | "0" | "x" hex hex ) ;
                  (* これ以外のエスケープは字句エラー。`\x` の後には 16 進 2 桁が必要 *)
 
 hex            = ? "0"-"9" "a"-"f" "A"-"F" ? ;
 
-doc_triple     = '"""' { ? '"""' を含まない任意のバイト ? } '"""' ;
+doc_triple     = '"""' ? 最初の '"""' の手前までの 0 個以上のバイト ? '"""' ;
                  (* [LOOKAHEAD] 直前の 3 トークンが `#[` `doc` `(` のときだけ。改行を含められ、
-                    各行から共通のインデントが取り除かれる。ほかの場所の三重引用符は、
+                    空でない行に共通する行頭の空白とタブの列を取り除く。エスケープは解釈しない。
+                    ほかの場所の三重引用符は、
                     空文字列 "" と、続く文字列として読まれる *)
 
 (* ---- 2.6 f-string ------------------------------------------------------------ *)
@@ -313,31 +319,36 @@ doc_triple     = '"""' { ? '"""' を含まない任意のバイト ? } '"""' ;
 FSTR           = "f" '"' { fstr_item_dq } '"'
                | "f" "'" { fstr_item_sq } "'" ;
                  (* 1 トークン。`f` の直後が引用符のときだけ（`xf"..."` は IDENT xf と STR）。
-                    1 行に収まらなければならない *)
+                    リテラル部の LF は未終了エラー。走査中にエスケープで飛ばした LF も、
+                    リテラル部のデコード時に不正なエスケープとしてエラーになる *)
 
-fstr_item_dq   = fstr_text_dq | brace_escape | interpolation_text ;
+fstr_item_dq   = fstr_text_dq | fstr_raw_escape | interpolation_text ;
 
-fstr_item_sq   = fstr_text_sq | brace_escape | interpolation_text ;
+fstr_item_sq   = fstr_text_sq | fstr_raw_escape | interpolation_text ;
 
-fstr_text_dq   = ? '"' `\` `{` `}` LF 以外の任意のバイト ? | escape ;
+fstr_text_dq   = ? '"' `\` `{` `}` LF NUL 以外の任意のバイト ? ;
 
-fstr_text_sq   = ? "'" `\` `{` `}` LF 以外の任意のバイト ? | escape ;
+fstr_text_sq   = ? "'" `\` `{` `}` LF NUL 以外の任意のバイト ? ;
 
-brace_escape   = "\" ( "{" | "}" ) ;
-                 (* 波括弧そのものは `\{` `\}` で書く。旧形式の `{{` `}}` は字句エラー *)
+fstr_raw_escape = "\" ? NUL 以外の任意の 1 バイト ? ;
+                 (* レキサは次のバイトを飛ばす。パーサでのデコード時に、escape と
+                    波括弧用の `\{` `\}` だけを受理する *)
 
-interpolation_text = "{" ? 空でない式の文字列。中の文字列リテラルと入れ子の f-string は丸ごと
-                       含められる。それ以外の `{` は書けず、`}` で閉じる ? "}" ;
-                 (* 式の中には #  コメントも /* コメントも書けない。書式指定（`{x:3}` の `:` 以降）は
-                    未対応で、式の後に `:` が残ると構文エラー *)
+interpolation_text = "{" ? 1 バイト以上。引用符で囲んだ列と入れ子の f-string は丸ごと読み飛ばし、
+                       それ以外の場所に `{` LF NUL が現れればエラー、最初の `}` で閉じる ? "}" ;
+                 (* リテラル部の旧形式 `{{` `}}` と対応しない `}` は字句エラー。
+                    入れ子の f-string の f の直前は name_part 以外。補間内の引用符付きの列では、
+                    対応する閉じ引用符までを走査し、バックスラッシュの次のバイトを読み飛ばす *)
 
 (* f-string の中身の読み方: リテラル部はエスケープを解いた文字列に、`{...}` の中身は
    fstr_embedded_expr として（その部分文字列だけを字句解析して）読む。補間が 1 つも無ければ
    通常の文字列リテラルと同じ。 *)
 
 fstr_embedded_expr = item_expr ;
-                 (* [CTX:suppress_anno] [CTX:suppress_multi] 真の状態から始める。読み終えた後に
-                    EOF 以外が残るとエラー。型注釈つき代入は書けない *)
+                 (* [CTX:suppress_anno] [CTX:suppress_multi] 真の状態から始める。終端は EOF。
+                    文字列の外に # やブロックコメントの開始があればエラー。式の後に残った
+                    `:` は未対応の書式指定としてエラー。式全体が型注釈つき代入ならエラーだが、
+                    `f"{(x: int = 1) + 2}"` のように部分式に含まれる場合はこの検査に掛からない *)
 
 
 (* ============================================================================
@@ -355,22 +366,32 @@ fstr_embedded_expr = item_expr ;
 type            = fn_type | array_type | tuple_type | named_type ;
 
 fn_type         = "fn" "(" [ type { "," type } ] ")" "->" return_type ;
+                  (* [LIMIT] 引数の型は MAX_PARAMS（32）個まで *)
 
 array_type      = "[" type "]" ;
                   (* [LIMIT] char i32 u8 は要素型の先頭にだけ書ける（`[[char]]` の内側も可。
-                     fn(...) の引数や型引数の中は不可） *)
+                     `[(char)]` や `[fn() -> char]` のように、別の型の内側に書く形は不可。
+                     型パラメータの名前が一致するときは、そちらへの参照が優先される *)
 
 tuple_type      = "(" type ")"
                 | "(" type "," [ type { "," type } [ "," ] ] ")" ;
-                  (* `(T)` は括弧つきの T、`(T,)` は 1 要素のタプル。`()` は書けない *)
+                  (* `(T)` は括弧つきの T、`(T,)` は 1 要素のタプル。`()` は書けない。
+                     [LIMIT] 要素の型は SPELL_TUPLE_MAX（16）個まで *)
 
-named_type      = IDENT [ "<" type_arg { "," type_arg } ">" ] ;
-                  (* 型引数の閉じは `>` だが、`Deque<Deque<int>>` の `>>` や `>>>` は
-                     先頭の 1 文字だけを消費して残りを次の閉じに回す。
-                     [LIMIT] 型の別名には型引数を付けられない *)
+named_type      = IDENT [ "<" type_arg { "," type_arg } type_close ] ;
+                  (* [SEMANTIC] 型パラメータ、組み込み型、クラス、型の別名の順で探す
+                     （char / i32 / u8 / void は型パラメータの直後に判定）。型引数はクラス名に
+                     だけ付けられ、宣言された個数に一致しなければならない *)
+
+type_close      = ">" ;
+                  (* 型引数の閉じ。[QUIRK] `Deque<Deque<int>>` の `>>` や `>>>` は 1 トークンだが、
+                     ここでは先頭の `>` 1 文字だけを消費し、残り（`>` や `>>`）を次のトークンとして
+                     残す。実装は冒頭が `>>` の記号を分割するため、ここに `>>=` が来れば
+                     `>=` が残る。`>=` 自体は分割されない *)
 
 type_arg        = INT | type ;
-                  (* INT は数値の型パラメータ（`class Vec<N: int>` の N）に渡す値 *)
+                  (* [SEMANTIC] 対応する宣言が数値の型パラメータなら、範囲内の INT か
+                     現在のクラスの数値の型パラメータを指す IDENT を読む。型の欄では type を読む *)
 
 return_type     = "void" | type ;
 
@@ -396,13 +417,15 @@ return_type     = "void" | type ;
 
      INDENT   `:` が行末にあり（次のトークンが次の行にあり）、k > ref のとき、`:` の直後に出る。
               k <= ref のときはエラー（「インデントされたブロックが必要です」）。
-     文の並び  各文は、行頭ならインデントがちょうど k であること。同じ行で `;` の後に続く文は
-              行頭ではないので検査されない。k より深い行頭の文はエラー（「インデントが揃っていません」）。
+     文の並び  各文の先頭が行頭ならインデントがちょうど k であること。各文の前で余分な `;` を
+              読み飛ばしてから検査する。行頭の `;` と同じ行に続く文も、行頭としては検査されない。
+              文の途中の行は検査せず、k より深い行頭で始まる次の文はエラー。
               空行・コメントだけの行はトークンを持たないので何の影響もない。
      DEDENT   次のどれかの直前に出る: EOF、`}`、行頭のトークンのインデントが k より浅いとき。
               後者で、浅さが ref より大きい（どの段にも合わない）ときはエラー。
+              呼び出し引数のラムダには、suite を抜けた後の区切りにも条件がある（6.4）。
 
-   インデントの幅は、行頭の空白を 1 文字 1 桁、タブは次の 8 の倍数の桁まで進める
+   インデントの幅は、行頭の SP を 1 文字 1 桁、HT を次の 8 の倍数の桁まで進める
    （Python と同じ数え方）。
 
    [QUIRK] 字句側で INDENT / DEDENT を出さない理由は、深さ 0 でも演算子の後などで式が
@@ -412,8 +435,8 @@ return_type     = "void" | type ;
 
 suite           = ":" suite_body ;
 
-suite_body      = same_line stmt                                  (* 1 行形 *)
-                | line_break INDENT stmt { stmt } DEDENT ;        (* ブロック形 *)
+suite_body      = same_line stmt_body                                         (* 1 行形 *)
+                | line_break INDENT stmt { stmt } { ";" } DEDENT ;            (* ブロック形 *)
                   (* [OFFSIDE] [LINE]
                      1 行形の本体は文 1 つだけ。[QUIRK] `if c: a; b` の `b` は本体に入らず、
                      if の後ろの独立した文になる（`;` は a の終わり）。ブロック形の中では
@@ -430,7 +453,7 @@ DEDENT          = ? 4.1 の規則で決まる仮想トークン ? ;
    `else` / `elif` / `|`（else の糖衣）が、どの if（または for）に付くかは、
    インデントで決まる（述語 else_attaches）。
 
-     - 波括弧の中、およびトップレベルでは、常に直前の文に付く。
+     - 文の所属する文リストが波括弧形またはトップレベルなら、インデントを問わず付く。
      - ブロック形 suite の中では、行頭にある else は、その行のインデントが suite の
        段（k）と一致するときだけ、その suite の文に付く。浅ければ外側の文のもの。
      - 1 行形 suite の中では、行頭にある else は、頭の行のインデントより深いときだけ
@@ -462,14 +485,15 @@ top_item        = import_decl
 
 (* ---- 5.1 import ---------------------------------------------------------------- *)
 
-import_decl     = "import" module_path [ "as" IDENT ] [ ";" ]
-                | "from" module_path "import" ( "*" | import_name { "," import_name } ) [ ";" ] ;
-                (* [LINE] 全体が `import` / `from` と同じ行にある。`import` は直後が同じ行の IDENT のとき、
-                   `from` は `from 名前{.名前} import` と同じ行に続くときだけ文として読む
-                   （`from = 1` のような変数代入と区別するための先読み）。
+import_decl     = "import" same_line module_path [ "as" IDENT ] [ ";" ]
+                | "from" same_line module_path "import" ( same_line "*" | import_name { "," import_name } ) [ ";" ] ;
+                (* [LINE] `import` / `from` の直後の名前は同じ行に置く。`from` の先読みには
+                   モジュール名のすべての断片と 2 語目の `import` がその行にあることも必要。
+                   `as`、from の名前を区切る `,`、`*` は先頭の語と同じ行でだけ消費する。
+                   `.` `as` `,` の直後と from の `import` の直後では、名前を次の行にも置ける。
                    [QUIRK] 末尾に stmt_end の検査が無く、`;` は省略でき、改行も要求されない。
-                   [QUIRK] `as` の別名は読むが捨てる（import std.math as m としても m は定義されず、
-                   名前は元のまま見える）。 *)
+                   [QUIRK] `import M as X` の別名はパーサが読み捨てる。`from M import x as y` は
+                   別名を記録する。別名の解決は後段の仕事。 *)
 
 module_path     = IDENT { "." IDENT } ;
                 (* [LINE] `.` は先頭の名前と同じ行になければならない *)
@@ -486,14 +510,16 @@ testcase_marker = ( "TESTCASE" | "@" adjacent "@" ) stmt_boundary_ahead [ ";" ] 
 
 (* ---- 5.3 型の別名・enum ------------------------------------------------------------ *)
 
-type_alias      = "type" IDENT "=" type stmt_end ;
-                (* [LINE] `type` と IDENT は同じ行。`type` は予約語ではないので変数名にも使える *)
+type_alias      = "type" same_line IDENT "=" type stmt_end ;
+                (* [LINE] `=` の前は改行してもよい。[SEMANTIC] 既存の同名の型や予約された名前への
+                   再定義と、別名どうしの循環はエラー *)
 
 enum_decl       = "enum" IDENT [ "<" tparams ">" ] ":" [ "|" ] variant { "|" variant } [ ";" ] ;
                 (* [LOOKAHEAD] `enum` の直後が IDENT のとき。バリアントは `|` で区切り、改行はどこにでも
                    置ける（トークンの並びだけで決まる）。末尾に stmt_end の検査は無い *)
 
 variant         = IDENT [ "(" [ type { "," type } ] ")" ] ;
+                (* [LIMIT] ペイロードは MAX_PARAMS（32）個まで *)
 
 (* ---- 5.4 属性 ---------------------------------------------------------------------- *)
 
@@ -511,10 +537,11 @@ attr_body       = "inline"
                      doc の引数には三重引用符形（2.5 の doc_triple）も書ける *)
 
 attributed_item = attr_list ( "def" fn_core | memo_def | class_decl ) ;
-                (* [LIMIT] `class` に付けられるのは lang だけ（doc は付けられない）。
-                   [QUIRK] 属性の後ろの `memo def` は、属性に doc を含むときだけ読める
+                (* [LIMIT] トップレベルの属性に property は不可。クラスの分岐は lang があり
+                   doc が無いときに選ぶ。他の属性があっても、クラスには lang だけを適用する。
+                   [QUIRK] 属性の後ろの memo_def は、属性に doc を含むときだけ読める
                    （#[inline] memo def は「属性の後には def が必要です」エラー）。
-                   属性の後ろに `: 名前(` のコロン形の def は書けない。 *)
+                   属性の直後には `:` で始まる関数定義を書けない。 *)
 
 (* ---- 5.5 トップレベルの関数 -------------------------------------------------------- *)
 
@@ -522,7 +549,7 @@ top_def         = "def" fn_core
                 | ":" [ "def" ] fn_core
                 | memo_def ;
 
-memo_def        = "memo" ( "def" | ":" ) fn_core ;
+memo_def        = "memo" same_line ( "def" | ":" ) fn_core ;
                 (* [LOOKAHEAD] コロン形 `:名前(...)` は `def` の省略形（`: def 名前` とも書ける）。
                    memo は直後の同じ行に def か `: 名前(` が続くときだけ文脈キーワード。
                    memo def は関数にだけ付けられ、メソッド・ローカル def・文の中では
@@ -541,10 +568,10 @@ tparams         = tparam { "," tparam } ;
 
 tparam          = IDENT [ ":" ( "int" | INT ( ".." | "..=" ) INT ) ] ;
                   (* `N: int` は整数の型パラメータ。`N: 2..=3` は範囲つき（`..` は終端を含まない）。
-                     [LIMIT] 型パラメータは 16 個まで *)
+                     [LIMIT] 空の範囲はエラー。クラスと enum の型パラメータは MAX_TPARAMS（16）個まで *)
 
-class_body      = ":" class_colon_members
-                | "{" { class_member } "}" ;
+class_body      = class_member_block ;
+                (* `:` の本体の基準はクラス名がある行 *)
 
 class_colon_members
                 = same_line class_member { same_line class_member }      (* 1 行形 *)
@@ -552,25 +579,25 @@ class_colon_members
                 (* [OFFSIDE] [LINE] 規則は 4.1 の suite_body と同じ（頭は class の名前の行）。
                    1 行形は、次のメンバが同じ行にある間つづく（`class P: x: int; y: int`）。 *)
 
-class_member    = ";"
-                | "pass" stmt_boundary_ahead [ ";" ]
-                | class_if
-                | [ attr_list ] method_def
-                | field_decl ;
-                (* [ORDER] 属性の後ろに def が無ければエラー。`memo def` はメソッドには付けられない
-                   （専用のエラー）。 *)
+class_member    = ";" { ";" } rbrace_ahead
+                | { ";" } ( class_if | pass_stmt | [ attr_list ] method_def | field_decl ) ;
+                (* [ORDER] 余分な `;` をまとめて読み飛ばしてから、次のメンバを読む。
+                   `}` が続く場合は区切りだけで終えられる。属性の後ろには def が必要で、
+                   `memo def` はメソッドには付けられない。 *)
 
 method_def      = "def" fn_core ;
 
-field_decl      = [ ( "private" | "public" ) ] IDENT ":" type stmt_end ;
+field_decl      = [ ( "private" | "public" ) same_line ] IDENT ":" type stmt_end ;
                 (* [LOOKAHEAD] `private` / `public` は、直後が同じ行の IDENT のときだけ可視性の修飾 *)
 
 class_if        = "if" header_expr class_member_block
-                  { else_attaches ( "elif" header_expr | "else" "if" header_expr ) class_member_block }
-                  [ else_attaches "else" class_member_block ] ;
+                  { ( "elif" header_expr | "else" "if" header_expr ) class_member_block }
+                  [ "else" class_member_block ] ;
                 (* 数値の型パラメータを持つクラスの本体だけで使える、メンバの出し分け。
-                   [LIMIT] 条件に使えるのは、整数リテラルと数値の型パラメータと、! && || and or not と
-                   比較だけ。else / elif は、if と同じ行か、同じインデントの行頭になければならない。 *)
+                   [LIMIT] 条件に使えるのは、数値の型パラメータ、整数・真偽値の定数、単項の符号、
+                   `+` `-` `*`、論理演算、整数の比較。検査は構文木のノードと演算子に対して行う
+                   （is_tparam_cond / tparam_cond_op）。else / elif が行頭なら、最初の if と同じ
+                   インデントが必要。続くメンバブロックの基準も最初の if の行。 *)
 
 class_member_block
                 = ":" class_colon_members
@@ -582,11 +609,14 @@ fn_core         = IDENT [ "<" IDENT { "," IDENT } ">" ] "(" [ param { "," param 
                   [ "->" [ "rw" ] return_type ] fn_body ;
                 (* `def` / `:` / `memo` までは呼び出し側（top_def・method_def）が読む。
                    `<T, U>` は関数の型パラメータ（名前だけ）。末尾のカンマは書けない。
-                   [LIMIT] `-> rw 型` はクラスの __at__ にだけ書け、__at__ には必須。
-                   [LIMIT] メソッドの第 1 引数は self（__read__ を除く） *)
+                   [LIMIT] `-> rw 型` はクラスの __at__ にだけ書ける。__at__ の戻り型は省略不可
+                   （rw の有無はここでは検査しない）。
+                   [LIMIT] メソッドの第 1 引数はレシーバ（__read__ を除く）。パーサは名前を検査せず、
+                   書かれた型にかかわらず最初の引数の型をクラスの型に設定する。
+                   関数の型パラメータも MAX_TPARAMS（16）個まで *)
 
 param           = [ borrow_mark ] IDENT [ ":" type ] ;
-                (* 引数の既定値は無い *)
+                (* 引数の既定値は無い。def / ローカル def / ラムダの仮引数は MAX_PARAMS（32）個まで *)
 
 borrow_mark     = "$" | "&" | "ro" | "rw" ;
                 (* [LOOKAHEAD] ro / rw は直後が IDENT のときだけ借用印。引数名そのものが ro / rw
@@ -594,8 +624,7 @@ borrow_mark     = "$" | "&" | "ro" | "rw" ;
 
 fn_body         = "{" { stmt } "}" | suite ;
                 (* [OFFSIDE] suite の頭は関数名（メソッドなら名前、コロン形でも名前）の行。
-                   本体先頭の文だけが `rw` 宣言を書ける（rw_decl）。
-                   [LIMIT] 本体が `}` か `:` で始まらなければエラー *)
+                   ローカル def の suite では def の行を使う。冒頭には rw_decl を置ける。 *)
 
 (* ---- 6.3 ローカル def ------------------------------------------------------------- *)
 
@@ -620,15 +649,18 @@ lambda_body     = suite_lambda_body
                 | fat_lambda
                 | conditional_expr ;
                 (* 式本体では、代入・複合代入・型注釈・矢印演算子 `<-` `->` を直接書けない
-                   （括弧で囲む。`x => (y = x)`）。入れ子は右結合（`x => y => x + y`）。 *)
+                   （括弧で囲む。`x => (y = x)`）。入れ子は右結合（`x => y => x + y`）。
+                   直接入れ子のラムダは suite_lambda_ctx を引き継ぐ。条件式を読む場合は NONE。 *)
 
 suite_lambda_body = suite ;
                 (* [CTX:suite_lambda_ctx] `=>:` スイート本体。書ける位置:
                      STMT      代入の右辺・return・式文の末尾（expr_depth が 0 のとき）。
-                               本体の後は stmt_end の検査が省かれる（本体は改行で終わるため）。
+                               本体を読み終えると suite_lambda_ended が立つ。外側の文末検査では
+                               その印を消し、直前に `;` を消費済みならそこで終わる（semi_behind）。
                      CALL_ARG  呼び出し引数の直下。`=>:` の後は必ず改行し、本体を次の行から書く。
-                               本体の後の次のトークンは、行頭の `)` か `,` で、`=>:` を書いた行の
-                               インデントに揃える。本体の中は文の先頭と同じ状態（expr_ctx_enter_stmt）。
+                               本体を抜けた直後に `)` か `,` が必要。通常の suite の dedent 規則を使い、
+                               区切りの行の段はラムダの最初のトークンの行以下でよい。基準は
+                               `=>:` の行とは限らない。本体の式文脈は expr_ctx_enter_stmt で初期化する。
                    それ以外（配列・タプル・Dict・括弧式・添字の直下、if / while / for / match の頭の式
                    の中の呼び出し引数）では書けない。 *)
 
@@ -670,8 +702,9 @@ stmt_body       = rw_decl
                    なので、条件（直後のトークンなど）が合わなければ式文として読み直される。
                    内側の判定は各規則の注記を見ること。 *)
 
-stmt_end        = ";" | line_break | rbrace_ahead | at_eof ;
-                (* [LINE] 文（や宣言・フィールド）の終わり。`;` は読み、あとの 3 つは幅 0。
+stmt_end        = semi_behind | ";" | line_break | rbrace_ahead | at_eof ;
+                (* [ORDER] semi_behind を最初に判定する。文末検査に入る段階で suite_lambda_ended が
+                   立っていれば、判定後に印を消す。`;` を消費する選択肢以外は幅 0。
                    1 つの文は、同じ行に `;` なしで次の文を続けられない（`a = 1 b = 2` はエラー）。
                    ブロック形 `{ ... }` や suite を持つ制御構文の文は stmt_end を要求しない。 *)
 
@@ -682,9 +715,9 @@ block           = "{" { stmt } "}" ;
 pass_stmt       = "pass" stmt_boundary_ahead [ ";" ] ;
                 (* [LOOKAHEAD] 単独の pass だけ。それ以外の pass は普通の名前 *)
 
-rw_decl         = "rw" IDENT { "," IDENT } stmt_end ;
-                (* [LOOKAHEAD] `rw` の直後が同じ行の IDENT のとき。[LIMIT] 関数（def）本体の先頭の文だけ
-                   （ラムダには書けない・途中には書けない）。`rw` と同じ行の直前が `:` だとエラー
+rw_decl         = "rw" same_line IDENT { "," IDENT } stmt_end ;
+                (* [LOOKAHEAD] `rw` の直後が同じ行の IDENT のとき。[LIMIT] 関数（def）本体の冒頭に
+                   連続して置ける（ラムダの冒頭や通常の文の後ではエラー）。`rw` と同じ行の直前が `:` だとエラー
                    （本体は次の行から書く）。外の変数を `rw` で借りる宣言 *)
 
 (* ---- 7.1 return・break・continue と糖衣 --------------------------------------------- *)
@@ -701,7 +734,7 @@ continue_stmt   = "continue" [ same_line INT ] stmt_end ;
 
 exit_stmt       = "!" "!" stmt_boundary_ahead [ ";" ] ;
                 (* [LOOKAHEAD] exit() の糖衣。後ろが文の終わりのときだけ。`!!x` は not not x の式文。
-                   [QUIRK] `!` と `!` の間の空白は問わない（`! !` も exit） *)
+                   [QUIRK] `!` と `!` の間は改行も含め、空白を問わない（`! !` も exit） *)
 
 (* 次の 2 つは break / continue の糖衣（stmt_body で expr_stmt より前に判定される） *)
 
@@ -731,7 +764,7 @@ branch          = suite
 
 if_stmt         = ( "if" | "?" ) if_tail ;
                 (* 文頭の `?` は if の糖衣で、以降は完全に同じ（条件・本体・else の連鎖）。
-                   式の中の `?` は 7.6 の条件式。 *)
+                   式の中の `?` は 8.2 の条件式か 8.5 の安全添字。 *)
 
 if_tail         = header_expr no_question branch [ else_clause ] ;
 
@@ -760,7 +793,7 @@ c_for_head      = "(" [ stmt_expr ] ";" [ expr ] ";" [ stmt_expr ] ")" no_questi
                    else は付けられない（付けるとエラー）。init の変数は for の外へ漏れない。
                    continue は update を実行してから cond へ戻り、break は update を実行しない。 *)
 
-unpack_for_head = loop_targets "in" header_expr no_question branch [ for_else ] ;
+unpack_for_head = unpack_targets "in" header_expr no_question branch [ for_else ] ;
                 (* [LOOKAHEAD] 対象リストが、単独の素の IDENT でなく、直後が in のとき *)
 
 iter_for_head   = IDENT "in" header_expr no_question branch [ for_else ] ;
@@ -779,7 +812,7 @@ loop_target     = IDENT | "(" loop_target { "," loop_target } [ "," ] ")" ;
 
 at_stmt         = "@" ( suite | block )
                 | "@" header_expr no_question branch [ for_else ]
-                | loop_targets "@" parallel_header_expr no_question branch [ for_else ]
+                | unpack_targets "@" parallel_header_expr no_question branch [ for_else ]
                 | IDENT "@" header_expr no_question branch [ for_else ] ;
                 (* [ORDER] この順。`@?` の while 形は while_stmt。
                    `@ {` / `@ :` は無限ループ（else なし）。
@@ -788,6 +821,10 @@ at_stmt         = "@" ( suite | block )
                    [QUIRK] `@@` は 2 つの `@` の隣接で、トップレベルの testcase_marker 以外の位置では
                    「@@ マーカーはトップレベルにだけ書けます」エラー。`@ @` は式として読み続けるのでエラー *)
 
+unpack_targets  = "(" loop_target { "," loop_target } [ "," ] ")" [ "," [ loop_targets ] ]
+                | IDENT "," [ loop_targets ] ;
+                (* loop_targets のうち、単独の素の IDENT 以外 *)
+
 parallel_header_expr
                 = item_expr { "," item_expr } ;
                 (* 対象を `,` で並べると zip(...) になる（`i, v @ xs, ys`）。
@@ -795,14 +832,22 @@ parallel_header_expr
 
 (* ---- 7.4 match ------------------------------------------------------------------------- *)
 
-match_stmt      = "match" header_expr ":" INDENT case_arm { case_arm } DEDENT ;
+match_stmt      = "match" match_target_ahead header_expr ":" match_body ;
                 (* [LOOKAHEAD] `match` の直後が記号でないとき。[QUIRK] 被検対象が `(` `[` `-` などの記号で
                    始まる `match (x):` は呼び出しの式文として読まれてエラーになる（括弧なしで書く）。
-                   [OFFSIDE] 本体（case の並び）は match の行より深くインデントし、各 case は同じ桁に揃える。
                    [CTX:suppress_anno]=真 [CTX:in_header_expr]=真 *)
 
+match_target_ahead = ? 次のトークンが SYMBOL 以外 ? ;
+
+match_body      = [ INDENT case_arm { case_arm } DEDENT ] ;
+                (* [OFFSIDE] `:` の直後のトークンは EOF 以外で、その行の段は match の行より深いこと。
+                   同じ段にある case が続く間だけ読む。行頭の検査は無い。
+                   `:` が別の深い行にあれば、同じ行に最初の case を置ける。次が case でなければ
+                   そこで本体を終える。この規則の INDENT / DEDENT はこの case 列の開始・終了を表す。
+                   網羅性は後段で検査する。 *)
+
 case_arm        = "case" IDENT [ "(" [ IDENT { "," IDENT } ] ")" ] suite ;
-                (* [OFFSIDE] `case` は文脈キーワードで、本体の段に揃った行頭にあるものだけが case。
+                (* [OFFSIDE] `case` は文脈キーワードで、本体と同じ段の行にあるものだけが case。
                    IDENT はバリアント名か `_`。括弧の中は束縛する変数名（パターンは入れ子にできない）。
                    `:` は必須で、本体は suite（1 行形も可）。 *)
 
@@ -818,6 +863,7 @@ print_sugar     = "<<" expr { same_line expr_start_ahead expr } { same_line prin
 
 print_option    = IDENT "=" expr ;
                 (* sep=式 / end=式 の名前つきオプション（print の名前つき引数と同じ形）。
+                   2 項目目以降の `IDENT =` をオプションとして優先する。1 項目目は常に値。
                    オプションの後に値は書けない（「オプションの後に値は書けません」エラー） *)
 
 yn_stmt         = "yn" expr stmt_end ;
@@ -837,7 +883,8 @@ same_line_ident = ? 次のトークンが同じ行の IDENT で、where( の開�
 input_item      = IDENT "-" [ count_brackets ]
                 | IDENT count_brackets
                 | input_target ;
-                (* IDENT "-" は入力修飾子（読んだ値から 1 を引く）。`>>>` には付けられない。個数形
+                (* [ORDER] IDENT "-" は入力修飾子（読んだ値から 1 を引く）。行・空白をまたいでも
+                   この形を先に選び、`>>>` ならエラーにする。個数形
                    `名前[式][式]...` は、名前が未束縛のときだけ（束縛済みなら既存配列の添字形）。
                    修飾子つきの個数形は新しい配列の名前にだけ付けられる。 *)
 
@@ -851,15 +898,19 @@ count_brackets  = "[" item_expr "]" { same_line "[" item_expr "]" } ;
                    [LIMIT] 個数がリテラルの負数ならコンパイルエラー *)
 
 input_dec_stmt  = IDENT "-" "=" "in" "[" expr "]" stmt_end ;
-                (* `a- = in[n]`: 読んだ各値から 1 を引く（1 始まり → 0 始まり） *)
+                (* `a- = in[n]`: 読んだ各値から 1 を引く（1 始まり → 0 始まり）。
+                   この `[` は expr_depth を増やさない。 *)
 
 input_constraint = same_line "where" "(" constraint ")"
                  | same_line "::" constraint ;
                 (* where は、直前のトークンと同じ行にあり、前に空白があり、直後が `(` のときだけ制約の
-                   開始（それ以外の where は普通の名前）。`::` 形は同じ行に収まる比較の連なり。 *)
+                   開始（それ以外の where は普通の名前）。`::` は対象の最後のトークンと同じ行に置く。 *)
 
 constraint      = constraint_term { ( "&&" | "and" ) constraint_term } ;
-                (* where(...) の中では `&&` の前後で改行できる。`::` 形では同じ行にある `&&` だけ続く *)
+                (* [LINE] where(...)、グループ括弧、all(...) の中では以下の行制限を解除する。
+                   `::` の直下では、論理積と比較の演算子、添字の `[` と `.` は、直前のトークンと
+                   同じ行でだけ続く。演算子の直後から次の項へは改行可。整数の `-` と INT は同じ行。
+                   添字の `[` `]` の内側は改行可。 *)
 
 constraint_term = "(" constraint ")"
                 | all_constraint
@@ -879,7 +930,8 @@ c_cmp           = "<" | "<=" | ">" | ">=" | "==" | "!=" ;
 
 c_operand       = [ "-" ] INT
                 | IDENT [ "[" c_atom "]" | "." "len" ] ;
-                (* 整数の比較だけ。`a[i]` の添字は c_atom、`.len` は配列の長さ *)
+                (* 整数の比較だけ。`a[i]` の添字は c_atom、`.len` は配列の長さ。
+                   all の束縛変数そのものには `[` や `.len` は続けられない *)
 
 c_atom          = [ "-" ] INT | IDENT ;
 
@@ -889,9 +941,13 @@ assert_stmt     = "assert" expr stmt_end ;
 (* ---- 7.6 式文 ---------------------------------------------------------------------------- *)
 
 expr_stmt       = stmt_expr stmt_end ;
-                (* [CTX:suite_lambda_ctx]=STMT *)
+                (* [CTX:suite_lambda_ctx]=STMT。[LOOKAHEAD] 文頭の put に同じ行で
+                   expr_start_ahead の対象か `~` `{` が続くと、廃止済みの put 文として診断する。
+                   `(` は呼び出しとして扱う。`[` `+` `-` `*` `&` `**` は put と隣接するか
+                   put が束縛済みなら式として扱う。束縛済みの put に続く in / not in も、
+                   比較の右辺が expr_start_ahead を満たせば式として扱う。 *)
 
-stmt_expr       = conditional_expr ( "<=>" | "<->" ) range_expr
+stmt_expr       = conditional_expr expr_cont ( "<=>" | "<->" ) range_expr
                 | expr ;
                 (* 交換文 `a <=> b` / `a <-> b` は文にしか書けない（式の中ではエラー）。対象は 2 つだけ。 *)
 
@@ -911,8 +967,8 @@ stmt_expr       = conditional_expr ( "<=>" | "<->" ) range_expr
         ラムダ  => =>:  、交換 <=> <->（文のみ）
      2  条件式  a if c else b   /   a ? c | b          右結合      conditional_expr
      3  範囲  ..  ..=                                  非結合      range_expr
-     4  ||  or                                          左（※）     or_expr
-     5  &&  and                                         左（※）     and_expr
+     4  ||  or                                          右          or_expr
+     5  &&  and                                         右          and_expr
      6  not                                              前置        not_expr
      7  比較  <  <=  >  >=  ==  !=  in  not in           連鎖        cmp_expr
      8  |                                                左          bitor_expr
@@ -925,9 +981,6 @@ stmt_expr       = conditional_expr ( "<=>" | "<->" ) range_expr
         前置 * & ~ !                                      前置        unary_expr（被演算子は unary_expr）
     15  **                                               右          power_expr
     16  後置 ( ) [ ] ?[ ] .名前 .名前( ) ++ --            左          primary
-
-   ※ パーサは `a || b || c` を右へ入れ子にして（a || (b || c)）構文木を作るが、論理演算は
-      結合則が成り立つので、受理される言語にも意味にも違いは出ない。
 
    段 4 から 13 までの各演算子の前には述語 expr_cont が付く（表では省略）。
    [QUIRK] 単項の符号は ** より弱いので `-2 ** 2` は `-(2 ** 2)`。符号の被演算子は power_expr な
@@ -951,59 +1004,79 @@ item_expr       = fat_lambda
                 | conditional_expr [ item_assign_tail ] ;
                 (* [CTX:suppress_multi]=真 の位置の式。複数代入と分解代入を読まない。 *)
 
-decl_head       = IDENT ":=" | IDENT ":" type "=" ;
-                (* 変数の宣言。`x := 式`（型推論）と `x: 型 = 式`。[LINE] 名前の次のトークンが同じ行。
+decl_head       = IDENT same_line decl_mark ;
+                (* 変数の宣言。`x := 式`（型推論）と `x: 型 = 式`。[LINE] 名前の直後に同じ行で
+                   宣言記号が来るときは、左辺を式として読む前に宣言を選ぶ。 *)
+
+decl_mark       = ":=" | ":" type "=" ;
+                (* assign_tail / item_assign_tail で選ぶ場合は、先に左辺を式として読み、変数参照などの
+                   名前を持つノードであることを検査する。`(x): int = 1` や改行を挟む `x` と `:= 1` もこの経路。
                    [CTX:suppress_anno]=真 の位置では、`:` の後が「型 =」と先読みで確かめられた
-                   ときだけ型注釈の `:` とみなす。
+                   ときだけ型注釈の `:` とみなす。先読みの scan_type_tok は型名の実在を確認する。
+                   配列要素の特別扱いでは char だけを認識するため、i32 / u8 は通常の型として
+                   書ける位置でも、この先読みを通らない場合がある。
                    右辺は文脈によって expr か item_expr になる（呼び出し側の suppress_multi を引き継ぐ） *)
 
-assign_tail     = ( "=" | compound_assign_op ) expr
-                | arrow_op item_expr ;
+assign_tail     = ( decl_mark | "=" | compound_assign_op ) expr
+                | expr_cont arrow_op item_expr ;
+                (* [CTX:suite_lambda_ctx] 通常の `=` と宣言は元の文脈を右辺へ引き継ぐ。
+                   複合代入と矢印形式の右辺の直下では NONE。 *)
 
-item_assign_tail = ( "=" | compound_assign_op ) item_expr
-                 | arrow_op item_expr ;
+item_assign_tail = ( decl_mark | "=" | compound_assign_op ) item_expr
+                 | expr_cont arrow_op item_expr ;
 
 compound_assign_op = "+=" | "-=" | "*=" | "**=" | "/=" | "/^=" | "//=" | "%="
                    | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
 
 arrow_op        = "<-" | "->" ;
                 (* 代入に準ずる低い優先順位。右辺は完全な式（suppress_multi は真）。型で意味が決まる
-                   （追加・取り出し・代入・比較）ので、構文は 1 つ。連鎖はエラー。
-                   [LINE] 行をまたいだ位置の矢印は読まない（式の終わり）。 *)
+                   （追加・取り出し・代入・比較）ので、構文は 1 つ。連鎖は後段でエラー。
+                   [LINE] 深さ 0 で矢印の直前に改行があれば式を終える。
+                   [LOOKAHEAD] 式の入口で `IDENT ->`（未束縛の名前）、または名前だけのリストを
+                   囲んだ `(...) ->`（空リストも含む）が見つかると、廃止済みの矢印ラムダとして診断する。
+                   戻り型つきの `=>` ラムダを先に判定し、どちらの先読みも改行を問わない。 *)
 
-multi_assign    = target_group { "," target } "=" value_list
-                | range_expr "," target { "," target } "=" value_list ;
+multi_assign    = target_group "=" value_list
+                | ( target_group | conditional_expr ) expr_cont "," target { "," target } "=" value_list ;
                 (* [CTX:suppress_multi]=偽 のときだけ。複数代入 `a, b = b, a` と分解代入
                    `(c, u, v), w = ...`。右辺は全部評価してから代入する。値が 1 つで対象が 2 つ以上のとき
-                   は、値の型で分解になる（個数の確定は型検査）。[LIMIT] 個数が合わなければエラー。
-                   [LINE] 行頭の `,` は複数代入の続きではない *)
+                   は、値の型で分解や繰り返し入力になる。[LIMIT] 対象と値の個数は構文解析時に検査する。
+                   値が 1 個で対象が複数なら後段で判定する。
+                   [LINE] 最初の `,` だけは expr_cont が要る。target_group に要素が 2 個以上あれば
+                   最初の `=` の前で改行可。 *)
 
 target          = target_group | range_expr ;
 
 target_group    = "(" target { "," target } ")" ;
                 (* [LOOKAHEAD] 先頭の対象としては、対応する `)` の直後が `=` か `,` のときだけ読む
-                   （それ以外は Pos リテラルでなく括弧式・タプル）。2 つ目以降は先読みなしで読む。
-                   要素が 1 つのグループは、そのまま 1 要素として扱う *)
+                   （それ以外は括弧式かタプル）。2 つ目以降は先読みなしで読む。末尾カンマは不可。
+                   要素が 1 つならグループを作らずに中身を返す。対象グループの括弧は expr_depth を増やさない。 *)
 
 value_list      = item_expr { "," item_expr } ;
+                (* [CTX:suite_lambda_ctx]=NONE *)
 
 (* ---- 8.2 条件式・範囲 ------------------------------------------------------------------- *)
 
 conditional_expr = range_expr [ expr_cont cond_suffix ] ;
 
-cond_suffix     = "if" range_expr "else" cond_else
+cond_suffix     = "if" range_expr expr_cont "else" cond_else
                 | "?" range_expr "|" cond_else ;
                 (* 条件式の正規形は `a if c else b`、記号形は `a ? c | b`（`|` は else）。
                    [CTX:comp_filter_depth] 内包表記の対象を読む間の同じ深さの `if` は、条件式でなくフィルタ。
                    [CTX:suppress_anno]=真 の位置（頭の式など）では、`if` 形は同じ深さに `else` が先読みで
                    見つかるときだけ条件式。記号形は、同じ深さに `|` が見つかるときだけ。見つからない
-                   とき（`)` `]` `}` `{` `:` `,` `;` `=` が先、または改行で式が終わる位置）は条件式にしない。
+                   とき（`)` `]` `}` `{` `:` `,` `;` `=` が先、または深さ 0 で値を終えうる
+                   トークンの後が改行）は条件式にしない。この先読みで値を終えうるものは
+                   IDENT / INT / STR / `)` `]` `}`。if の先読みは、そのトークンの
+                   直後に IDENT / INT / if / return が現れても打ち切る（find_conditional_separator）。
                    条件部 c は range_expr で、代入や入れ子の条件式は括弧が要る。記号形の c の中では、
                    区切りの `|` はビット OR として読まない（[CTX:conditional_bar]）。
                    else 側が無ければ「条件式には else が必要です」エラー。 *)
 
 cond_else       = fat_lambda | conditional_expr ;
-                (* 右結合: `a if c else b if d else e` = `a if c else (b if d else e)` *)
+                (* 右結合: `a if c else b if d else e` = `a if c else (b if d else e)`。
+                   左辺の解析中は suite_lambda_ctx が NONE なので、else 側のラムダの直下にも
+                   `=>:` は書けない。 *)
 
 range_expr      = or_expr [ range_op or_expr ] ;
 
@@ -1012,15 +1085,15 @@ range_op        = expr_cont ( "..=" | ".." ) ;
 
 (* ---- 8.3 二項演算子 ------------------------------------------------------------------------ *)
 
-or_expr         = and_expr { expr_cont ( "||" | "or" ) and_expr } ;
+or_expr         = and_expr [ expr_cont ( "||" | "or" ) or_expr ] ;
 
-and_expr        = not_expr { expr_cont ( "&&" | "and" ) not_expr } ;
+and_expr        = not_expr [ expr_cont ( "&&" | "and" ) and_expr ] ;
 
 not_expr        = expr_cont "not" not_expr
                 | cmp_expr ;
                 (* [QUIRK] `not` の直前に expr_cont が付く。深さ 0 で、行頭にある `not`（前のトークンと
                    別の行）は否定演算子にならず、構文エラーになる。`x =` の次の行頭の `not a` も同じ。
-                   括弧の中なら行頭でもよい。 *)
+                   入力の最初のトークンと、括弧の中では行頭でもよい。 *)
 
 cmp_expr        = bitor_expr { cmp_op bitor_expr } ;
 
@@ -1048,11 +1121,12 @@ mul_expr        = unary_expr { expr_cont ( "*%" | "*" | "//" | "/^" | "/" | "%" 
 (* ---- 8.4 前置演算子と冪乗 ------------------------------------------------------------------- *)
 
 unary_expr      = ( "+" | "-" ) power_expr
-                | ( "*" | "&" | "~" | "!" ) unary_expr
+                | ( "*" | "**" | "&" | "~" | "!" ) unary_expr
                 | power_expr ;
                 (* `*` は参照外し、`&` はアドレス、`~` はビット反転、`!` は否定（not より強い）。
                    [QUIRK] 符号の被演算子は power_expr（前置演算子は続けられない）。
-                   [QUIRK] 被演算子の位置の `**` は、`*` 2 つ（`**p` は二重の参照外し）として読む。 *)
+                   [QUIRK] 被演算子の位置の `**` は 1 トークンだが、`*` 2 つ（`**p` は二重の参照外し）
+                   として読む。符号の直後（`-**p`）には書けない。 *)
 
 power_expr      = primary [ expr_cont "**" unary_expr ] ;
                 (* 右結合（指数が unary_expr で、さらに power_expr に戻る）。底は primary（後置演算子まで）。
@@ -1060,7 +1134,7 @@ power_expr      = primary [ expr_cont "**" unary_expr ] ;
 
 (* ---- 8.5 後置演算子つきの primary ------------------------------------------------------------ *)
 
-primary         = primary_atom { postfix } ;
+primary         = input_expr | primary_atom { postfix } ;
 
 postfix         = call_suffix
                 | incdec_suffix
@@ -1069,7 +1143,7 @@ postfix         = call_suffix
                 | member_suffix ;
 
 call_suffix     = expr_cont "(" [ call_args ] ")" ;
-                (* 値経由の呼び出し（関数値・ラムダ・括弧式の直後の `(`）。[LINE] 同じ行の `(` だけ。 *)
+                (* 値経由の呼び出し（関数値・ラムダ・括弧式の直後の `(`）。[LINE] 深さ 0 では同じ行の `(` だけ。 *)
 
 incdec_suffix   = expr_cont ( "++" | "--" ) ;
                 (* 後置のみ。`x++` は `x += 1`（値は代入後の値） *)
@@ -1095,12 +1169,11 @@ call_args       = item_expr { "," item_expr } ;
                 (* [CTX:expr_depth] [CTX:suppress_multi]=真 [CTX:suite_lambda_ctx]=CALL_ARG
                    末尾のカンマは書けない。print の引数は名前つき引数 `名前=式`（sep / end）を取れ、
                    構文としては代入式の項。debug の引数は各項の元のソース範囲を覚える。
-                   [LIMIT] 引数は 16 個まで *)
+                   実引数の個数は呼び出し先に応じて後段で検査する。 *)
 
 (* ---- 8.6 基本式 ------------------------------------------------------------------------------ *)
 
-primary_atom    = input_expr
-                | FSTR
+primary_atom    = FSTR
                 | STR
                 | array_expr
                 | bool_literal
@@ -1115,7 +1188,9 @@ primary_atom    = input_expr
                 | FLOAT
                 | INT ;
                 (* [ORDER] 上から順に判定する。文字列リテラルは、識別子が先行しないときだけ。
-                   `fn`（旧形式のラムダ）は式の先頭に書けない（専用のエラー）。 *)
+                   名前呼び出し（IDENT の直後の `(`）と型引数つき構築は、この分岐で改行を
+                   検査せずに読む。変数に格納された関数値の呼び出しは call_suffix の規則に従う。
+                   `fn`（旧形式のラムダ）は式の先頭に書けない。 *)
 
 bool_literal    = "true" | "false" | "T" | "F" ;
                 (* 式の位置では変数名として使えない（常に真偽値の定数） *)
@@ -1129,7 +1204,7 @@ placeholder     = "_" | "_0" | "_1" | "_2" | "_3" | "_4" | "_5" | "_6" | "_7" | 
                    束縛済みの名前なら普通の変数。[CTX:suppress_placeholder]=真（入力の対象）では
                    ただの名前 *)
 
-ctor_with_type_args = IDENT "<" type_arg { "," type_arg } ">" "(" [ call_args ] ")" ;
+ctor_with_type_args = IDENT "<" type_arg { "," type_arg } type_close "(" [ call_args ] ")" ;
                 (* 構築時の明示的な型引数 `Deque<int>()`。[LOOKAHEAD] [SEMANTIC] IDENT がクラス名で、
                    変数に隠されておらず、`<` から対応する `>`（`>>` `>>>` は複数個と数える）の直後が `(`
                    のときだけ。比較式 `a < b > (c)` は壊さない *)
@@ -1139,13 +1214,19 @@ ctor_with_type_arg = IDENT "(" type ")" ;
                    引数が型 1 つとして読めて直後が `)` のとき。型が単独の IDENT で、変数に解決される
                    ときは普通の呼び出し *)
 
-input_expr      = "in" [ "<" type ">" ] { "[" expr "]" }
-                | "in_str" { "[" expr "]" }
+input_expr      = "in" [ "<" type type_close ] [ input_count [ input_count ] ]
+                | "in_str" [ input_count [ input_count ] ]
                 | "in_line" ;
                 (* 入力。`in` は 1 値、`in<型>` は型つき、`in[n]` は n 個の配列、`in[h][w]` は 2 次元。
-                   `in_str` は `in<str>` の別名、`in_line` は 1 行。[LIMIT] 添字は 2 個まで。
-                   in_line に添字は付けられない。[LOOKAHEAD] `in<` は、`<` の後が既知の型名で、同じ行の
-                   対応する `>` までが型に現れる字だけのときだけ型指定（比較 `in < x` と区別）。 *)
+                   `in_str` は `in<str>` の別名、`in_line` は 1 行。個数の角括弧は改行しても続く。
+                   入力式に後置演算子を続ける場合は括弧で囲む（例 `(in_line)[0]`）。
+                   [LOOKAHEAD] `<` の後で `[` `(` を飛ばした先が既知の型名で、`<` と同じ行の
+                   対応する `>` までが既知の型名・INT・`[` `]` `(` `)` `,` と型の山括弧だけなら型指定。
+                   未知の単独の名前を `<` `>` で囲み、`>` で行またはファイルが終わる場合も型として
+                   読みに行き、未定義型の診断を出す。 *)
+
+input_count     = "[" expr "]" ;
+                (* [CTX:expr_depth] [CTX:suite_lambda_ctx]=NONE。ほかの式文脈は引き継ぐ *)
 
 array_expr      = "[" "]"
                 | "[" comprehension "]"
@@ -1177,9 +1258,10 @@ brace_literal   = "{" "}"
                    文頭の `{` はブロック（7.0）。 *)
 
 paren_body      = expr
+                | item_expr
                 | item_expr "," [ item_expr { "," item_expr } [ "," ] ] ;
                 (* 括弧式とタプル。`(x)` は括弧式、`(x,)` は 1 要素のタプル、`(a, b)` はタプル。
                    [CTX:expr_depth] 中は改行をまたげる。[CTX:suite_lambda_ctx]=NONE。
                    括弧の直下（深さ 0）に単独の `=` があれば（`(a, b = 1, 2)`）、括弧の中を 1 つの
-                   式として読む（suppress_multi は変えない）。それ以外は suppress_multi を真にして読む。
+                   式として読む（suppress_multi は呼び出し元の値を保つ）。それ以外は suppress_multi を真にして読む。
                    Pos リテラルは `(...)` ではなく `{...}`。 *)
