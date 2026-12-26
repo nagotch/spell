@@ -22,8 +22,8 @@ spell は Python 風の文法を持つ、静的型・ネイティブコンパイ
 nix develop -c make -C src      # コンパイラのビルド（src/spell ができる）
 spell main.sp                   # コンパイルしてすぐ実行（debug 有効、制限時間 5 秒）
 spell --timeout 2 main.sp < in.txt
-spell main.sp -o main           # 実行ファイルと main.s を出力（submit モード）
-spell -S -o main main.sp        # main.s だけ出力（提出用アセンブリ）
+spell main.sp -o main           # 実行ファイルだけを出力（submit モード。.s は残らない）
+spell -S main.sp                # main.s だけ出力（提出用アセンブリ。-S -o main でも main.s）
 spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 ```
 
