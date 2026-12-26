@@ -3095,6 +3095,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_ARRAY_SHRINK: return "__rt_spell_str_array_shrink";
         case BUILTIN_STR_PIN: return "__rt_spell_str_pin";
         case BUILTIN_STR_WRITEBACK: return "__rt_spell_str_writeback";
+        case BUILTIN_WIDEN_INT_ARRAY: return "__rt_spell_widen_int_array";
     }
     return NULL;
 }
@@ -6197,6 +6198,9 @@ static void emit_runtime_helpers(uint64_t used) {
     }
     if (used & (1ULL << BUILTIN_INT_ARRAY_SUM)) {
         asm_emit_rt_int_array_sum();
+    }
+    if (used & (1ULL << BUILTIN_WIDEN_INT_ARRAY)) {
+        asm_emit_rt_widen_int_array();
     }
     if (used & (1ULL << BUILTIN_STR_ARRAY_SHRINK)) {
         asm_emit_rt_str_array_shrink();

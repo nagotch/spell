@@ -9,6 +9,8 @@ static void expect_type_end();
 static bool input_type_ahead(void);
 static Type* parse_type_arg(Class* klass, int index);
 static bool token_ends_value(Token* t);
+static int placeholder_index(Token* t);
+static bool placeholder_like_invalid(Token* t);
 
 // 「(引数, ...)」の中身を読む。開き括弧は消費済み。引数なしなら NULL
 static bool suppress_multi = false;
@@ -234,7 +236,8 @@ Node* parse_input_target() {
     suppress_placeholder = saved_placeholder;
     suite_lambda_ctx = saved_suite;
     if (target->tok && (target->kind == ND_LVAR || target->kind == ND_GVAR
-            || target->kind == ND_CAPVAR || target->kind == ND_FUNCREF)) {
+            || target->kind == ND_CAPVAR || target->kind == ND_FUNCREF
+            || target->kind == ND_PLACEHOLDER)) {
         return declare_input_var(target->tok);
     }
     return target;
@@ -804,6 +807,34 @@ static Node* primary() {
         node->name = ident_token->str;
         node->len = ident_token->len;
         node->tok = ident_token;
+    } else if (ident_token && ident_token->len == 7 && !memcmp(ident_token->str, "INT_MAX", 7)) {
+        // int 最大値リテラル。`INF` や真理値リテラルと同じく、
+        // 式の位置では変数名として使えず再代入できない
+        node = create_node(ND_NUM);
+        node->val = LONG_MAX;
+        node->name = ident_token->str;
+        node->len = ident_token->len;
+        node->tok = ident_token;
+    } else if (ident_token && ident_token->len == 7 && !memcmp(ident_token->str, "INT_MIN", 7)) {
+        // int 最小値リテラル。負のリテラル表記では直接書けない -2^63 を
+        // ND_NUM として直接表す
+        node = create_node(ND_NUM);
+        node->val = LONG_MIN;
+        node->name = ident_token->str;
+        node->len = ident_token->len;
+        node->tok = ident_token;
+    } else if (ident_token && !suppress_placeholder && !ident_is_bound(ident_token)
+               && (placeholder_index(ident_token) > 0 || placeholder_like_invalid(ident_token))) {
+        // 未束縛のプレースホルダ（`_` / `_1` .. `_6`、および範囲外の `_0` / `_7` .. `_9`）。
+        // パーサはここで早期ラムダ化せず ND_PLACEHOLDER のまま残し、
+        // 型検査が期待型 TY_FUNC などの境界で ND_LAMBDA へリフトする。
+        // 代入先として使われる場合は bind_target_node が通常の変数束縛へ切り替える
+        node = create_node(ND_PLACEHOLDER);
+        node->tok = ident_token;
+        node->name = ident_token->str;
+        node->len = ident_token->len;
+        int ph_idx = placeholder_index(ident_token);
+        node->val = ph_idx > 0 ? ph_idx : (ident_token->str[1] - '0');
     } else if (ident_token && token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == '(' && ident_is_value_call(ident_token)) {
         // 変数に収まった関数値の呼び出しは、名前呼び出しではなく値経由にする。
         // `(` は後置ループ側で ND_VCALL として消費する
@@ -1815,28 +1846,9 @@ static void bind_multi_targets(Node* t) {
 }
 
 
-// プレースホルダラムダの先読み。現在のスロット（引数・
-// 代入の右辺・return の値・リテラルの要素など、assign() が読む式
-// ひとつ分）の最上位に、未束縛の `_` / `_1` .. `_6` が現れるかを
-// トークン列だけで判定する。現れれば式全体がラムダになり、引数の
-// 個数は現れた最大の番号（`_` は1）になる。
-// 取り込み範囲の規則:
-//   - 括弧・角括弧・波括弧の中は別のスロットとして扱い、その中の
-//     プレースホルダは外側のラムダ化を引き起こさない（内側の
-//     スロットでそれぞれラムダ化される）。ただし外側がラムダ化
-//     される場合は、内側の同名は引数として束縛済みなので、
-//     `a[_1] + _2` のように内側でも引数を参照できる
-//   - 代入を含むスロット（`x = _ * 2`）は外側ではラムダ化せず、
-//     右辺のスロットでラムダ化する。`_ = 5` のようなプレース
-//     ホルダ名への代入は従来どおり通常の変数の束縛
-//   - 既に束縛されている `_` / `_1` などは通常の変数として扱い、
-//     ラムダ化しない。束縛済みと未束縛が混ざる場合は曖昧なので
-//     エラーで案内する。束縛済みの検出は括弧・添字・呼び出し引数・
-//     f-string 補間の中（ネストした式）も対象にする。外側がラムダ化
-//     されると内側の同名は引数に覆われ、束縛済み変数への参照に
-//     ならないため
-//   - メンバー名（`a._1`）はプレースホルダではない
-//   - 名前つきラムダで始まるスロットはそのラムダとして読む
+// プレースホルダ名の判定。`_` は 1、`_1` .. `_6` は 1 .. 6、
+// それ以外は 0 を返す。`_0` / `_7` .. `_9` は範囲外プレースホルダ
+// として型検査で診断するため placeholder_like_invalid で拾う
 static int placeholder_index(Token* t) {
     if (!t || t->kind != TK_IDENT || t->len < 1 || t->len > 2 || t->str[0] != '_') {
         return 0;
@@ -1854,105 +1866,6 @@ static bool placeholder_like_invalid(Token* t) {
     return t && t->kind == TK_IDENT && t->len == 2 && t->str[0] == '_'
         && t->str[1] >= '0' && t->str[1] <= '9'
         && placeholder_index(t) == 0;
-}
-
-// f-string 補間の式部 [es, q) の中に、束縛済みのプレースホルダ名
-// （`_` / `_1` .. `_6`）への参照があるかを探す。見つかれば out に
-// その位置を指す偽トークンを入れて真を返す。文字列リテラルと
-// 入れ子の f-string のリテラル部、メンバー名（`a._1`）は対象外
-static bool fstr_bound_placeholder(Token* ftok, Token* out);
-
-static bool fstr_expr_bound_placeholder(char* es, char* q, Token* out) {
-    char* p = es;
-    while (p < q) {
-        if (fstr_at_literal(p, es)) {
-            char* np = fstr_skip_literal(p);
-            if (p[0] == 'f' && (p[1] == '"' || p[1] == '\'')) {
-                Token nested = {};
-                nested.kind = TK_FSTR;
-                nested.str = p;
-                nested.len = np - p;
-                if (fstr_bound_placeholder(&nested, out)) {
-                    return true;
-                }
-            }
-            p = np;
-            continue;
-        }
-        if ('0' <= *p && *p <= '9') {
-            // 数値リテラルの中の `_1`（桁区切り）を識別子と誤認しない
-            while (p < q && (('a' <= *p && *p <= 'z') || ('A' <= *p && *p <= 'Z')
-                    || ('0' <= *p && *p <= '9') || *p == '_')) {
-                p++;
-            }
-            continue;
-        }
-        if (('a' <= *p && *p <= 'z') || ('A' <= *p && *p <= 'Z') || *p == '_') {
-            char* start = p;
-            while (p < q && (('a' <= *p && *p <= 'z') || ('A' <= *p && *p <= 'Z')
-                    || ('0' <= *p && *p <= '9') || *p == '_')) {
-                p++;
-            }
-            int len = p - start;
-            bool placeholder = (len == 1 && start[0] == '_')
-                || (len == 2 && start[0] == '_' && '1' <= start[1] && start[1] <= '6');
-            if (placeholder) {
-                char* prev = start;
-                while (prev > es && (prev[-1] == ' ' || prev[-1] == '\t')) {
-                    prev--;
-                }
-                bool member = prev > es && prev[-1] == '.'
-                    && !(prev - 1 > es && prev[-2] == '.');
-                if (!member) {
-                    Token fake = {};
-                    fake.kind = TK_IDENT;
-                    fake.str = start;
-                    fake.len = len;
-                    if (ident_is_bound(&fake)) {
-                        *out = fake;
-                        return true;
-                    }
-                }
-            }
-            continue;
-        }
-        p++;
-    }
-    return false;
-}
-
-static bool fstr_bound_placeholder(Token* ftok, Token* out) {
-    char* raw = ftok->str;
-    char* inner = raw + 2;
-    char* inner_end = raw + ftok->len - 1;
-    char* p = inner;
-    while (p < inner_end) {
-        if (p[0] == '\\') {
-            p += 2;
-            continue;
-        }
-        if (p[0] == '{') {
-            char* es = p + 1;
-            char* q = es;
-            while (true) {
-                if (fstr_at_literal(q, es)) {
-                    q = fstr_skip_literal(q);
-                    continue;
-                }
-                if (*q == '}') {
-                    break;
-                }
-                q++;
-            }
-            if (fstr_expr_bound_placeholder(es, q, out)) {
-                return true;
-            }
-            p = q + 1;
-            continue;
-        }
-        p++;
-    }
-    return false;
 }
 
 static bool token_ends_value(Token* t) {
@@ -2008,112 +1921,6 @@ static void reject_old_arrow_lambda(void) {
     }
 }
 
-static bool placeholder_ahead(int* arity_out) {
-    if (suppress_placeholder) {
-        return false;
-    }
-    if (token->kind == TK_KEYWORD && token->keyword == KW_FN) {
-        return false;
-    }
-    // 複数代入の対象リスト先頭の破棄 `_, y = ...` と、型注釈つき
-    // 束縛の対象 `_: int = ...` はプレースホルダではない。引数や
-    // リテラル要素のスロット（suppress_multi）では `_,` は
-    // プレースホルダ単独の引数としてラムダ化する
-    if (!suppress_multi && placeholder_index(token) > 0 && token->next
-            && (sym_is(token->next, ",") || sym_is(token->next, ":"))) {
-        return false;
-    }
-    int depth = 0;
-    int max_index = 0;
-    bool saw = false;
-    bool conditional = false;
-    Token* bound_tok = NULL;
-    Token bound_fake = {};
-    Token* invalid_tok = NULL;
-    Token* prev = NULL;
-    for (Token* t = token; t && t->kind != TK_EOF; t = t->next) {
-        if (depth == 0) {
-            // 文の終わり（改行）でスロットは終わる。演算子の後など
-            // 式が未完の位置では改行をまたいで続く
-            if (prev && t->line > prev->line && token_ends_value(prev)) {
-                break;
-            }
-            if (sym_is(t, ",") || sym_is(t, ")") || sym_is(t, "]")
-                    || sym_is(t, "}") || sym_is(t, ";") || sym_is(t, ":")) {
-                break;
-            }
-            if (t->kind == TK_KEYWORD) {
-                if (t->keyword == KW_FOR || t->keyword == KW_ELIF
-                        || (t->keyword == KW_IF && expr_depth == comp_filter_depth)
-                        || (t->keyword == KW_ELSE && !conditional)) {
-                    break;
-                }
-                if (t->keyword == KW_IF) {
-                    conditional = true;
-                } else if (t->keyword == KW_ELSE) {
-                    conditional = false;
-                }
-            }
-            // 代入を含むスロットは外側でラムダ化しない（右辺でする）
-            if (is_assign_op_token(t)) {
-                return false;
-            }
-        }
-        if (sym_is(t, "(") || sym_is(t, "[") || sym_is(t, "{")) {
-            depth++;
-        } else if (sym_is(t, ")") || sym_is(t, "]") || sym_is(t, "}")) {
-            if (depth == 0) {
-                break;
-            }
-            depth--;
-        } else if (!sym_is(prev, ".")) {
-            // 未束縛プレースホルダによるラムダ化は最上位だけが引き
-            // 起こすが、束縛済み名との混在はネストした式の中でも
-            // 検出する（外側がラムダ化されると内側の同名は引数に
-            // 覆われてしまうため）。範囲外番号（`_7` 等）の診断は
-            // 従来どおり最上位だけ（内包表記のループ変数など、
-            // 内側で束縛される名前を誤認しないため）
-            if (t->kind == TK_FSTR && !bound_tok
-                    && fstr_bound_placeholder(t, &bound_fake)) {
-                bound_tok = &bound_fake;
-            }
-            int index = placeholder_index(t);
-            if (index > 0) {
-                if (ident_is_bound(t)) {
-                    if (!bound_tok) {
-                        bound_tok = t;
-                    }
-                } else if (depth == 0) {
-                    saw = true;
-                    if (index > max_index) {
-                        max_index = index;
-                    }
-                }
-            } else if (depth == 0 && placeholder_like_invalid(t) && !ident_is_bound(t)) {
-                if (!invalid_tok) {
-                    invalid_tok = t;
-                }
-            }
-        }
-        prev = t;
-    }
-    if (invalid_tok && (saw || !bound_tok)) {
-        error_at(token_start(invalid_tok), token_end(invalid_tok),
-                "プレースホルダは`_`と`_1`から`_6`までです（`%.*s`は使えません）",
-                invalid_tok->len, invalid_tok->str);
-    }
-    if (!saw) {
-        return false;
-    }
-    if (bound_tok) {
-        error_at(token_start(bound_tok), token_end(bound_tok),
-                "変数`%.*s`とプレースホルダが混ざっています（プレースホルダラムダの中では`_` / `_1` .. `_6`は引数を指すため、同名の変数は名前を変えてください）",
-                bound_tok->len, bound_tok->str);
-    }
-    *arity_out = max_index;
-    return true;
-}
-
 // ラムダ式本体で `,` の後ろに `=` が続く複数代入の形か
 static bool comma_assign_ahead() {
     int depth = 0;
@@ -2153,13 +1960,6 @@ Node* parse_fat_lambda_body_expr() {
     }
     reject_old_arrow_lambda();
     int saved_suite = suite_lambda_ctx;
-    int placeholder_arity = 0;
-    if (placeholder_ahead(&placeholder_arity)) {
-        suite_lambda_ctx = SUITE_CTX_NONE;
-        Node* r = parse_placeholder_lambda(placeholder_arity, token);
-        suite_lambda_ctx = saved_suite;
-        return r;
-    }
     suite_lambda_ctx = SUITE_CTX_NONE;
     Node* node = conditional_tail(range());
     suite_lambda_ctx = saved_suite;
@@ -2207,13 +2007,6 @@ static Node* assign_impl(bool statement) {
         return parse_fat_lambda(token);
     }
     reject_old_arrow_lambda();
-    int placeholder_arity = 0;
-    if (placeholder_ahead(&placeholder_arity)) {
-        suite_lambda_ctx = SUITE_CTX_NONE;
-        Node* r = parse_placeholder_lambda(placeholder_arity, token);
-        suite_lambda_ctx = saved_suite;
-        return r;
-    }
     suite_lambda_ctx = SUITE_CTX_NONE;
     Token* first_token = token;
     if (first_token->kind == TK_IDENT && first_token->line == first_token->next->line) {
@@ -2350,7 +2143,8 @@ static Node* assign_impl(bool statement) {
     bool inferred = consume(":=");
     if (inferred || (suppress_anno ? annotation_ahead() && consume(":") : consume(":"))) {
         if (!node->tok || (node->kind != ND_LVAR && node->kind != ND_GVAR
-                && node->kind != ND_CAPVAR && node->kind != ND_FUNCREF)) {
+                && node->kind != ND_CAPVAR && node->kind != ND_FUNCREF
+                && node->kind != ND_PLACEHOLDER)) {
             error_at(token_start(error_token), token_end(error_token),
                      inferred ? "`:=`の左辺には変数名が必要です" : "型注釈は変数にだけ付けられます");
         }

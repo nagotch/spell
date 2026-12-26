@@ -836,3 +836,193 @@ print(f(1))
 --- message
 3行目の呼び出し`f(int)`の型で検査中
 
+=== inf-widen-segtree
+# SegTree / LazySegTree での [int] -> [inf] 暗黙変換、独立性、クランプ、逆順混在、空配列
+--- run
+def main():
+    a = [3, 1, 4, 1, 5]
+    t = SegTree(a, INF, (x, y) => min(x, y))
+    print(t.all_prod(), t.prod(2, 5), t.prod(2, 2))
+    print(t.max_right(0, x => x >= 2), t.min_left(5, x => x >= 1))
+    t.set(0, INF)
+    print(t.get(0), a[0])
+
+    empty: [int] = []
+    t0 = SegTree(empty, INF, (x, y) => min(x, y))
+    print(t0.len, t0.all_prod())
+
+    # クランプ確認と元配列の不変性
+    b = [INT_MAX, INT_MIN, 5]
+    tb = SegTree(b, INF, (x, y) => min(x, y))
+    print(tb.get(0) == INF, tb.get(1) == -INF, tb.get(2) == 5)
+    print(b[0] == INT_MAX, b[1] == INT_MIN)
+
+    # 逆順混在: [inf] と int (0)
+    a_inf: [inf] = [INF, 3, 1]
+    tr = SegTree(a_inf, 0, (x, y) => x + y)
+    print(tr.prod(1, 3), tr.all_prod())
+
+    # LazySegTree に [int] と INF と無注釈ラムダ
+    ls = LazySegTree(a, INF, (x, y) => min(x, y), 0, (f, x) => x + f, (f, g) => f + g)
+    ls.apply(0, 3, 10)
+    print(ls.prod(0, 3), ls.prod(3, 5), ls.all_prod())
+
+    # 区間和キャッシュ有効時（3ワードヘッダ）でも [int] -> [inf] 変換が正しく動くこと
+    print(a.sum(1..4))
+    return 0
+--- out
+1 1 inf
+1 0
+inf 3
+0 inf
+true true true
+true true
+4 inf
+11 1 1
+6
+
+=== inf-widen-calls
+# 無印 / ro 引数・メソッド・オーバーロード・ジェネリック関数での [int] -> [inf] と int/inf join
+--- run
+def sum_inf(a: [inf]) -> inf:
+    s: inf = 0
+    for x in a:
+        s += x
+    return s
+
+def min_inf(ro a: [inf]) -> inf:
+    m = INF
+    for x in a:
+        m = min(m, x)
+    return m
+
+def prefer_exact(a: [int]) -> int:
+    return 1
+
+def prefer_exact(a: [inf]) -> int:
+    return 2
+
+def only_inf(a: [inf]) -> inf:
+    return a[0]
+
+def only_inf(n: int) -> inf:
+    return n
+
+def fold_with<T>(a: [T], e: T, op: fn(T, T) -> T) -> T:
+    acc = e
+    for x in a:
+        acc = op(acc, x)
+    return acc
+
+def pick<T>(x: T, y: T) -> T:
+    return min(x, y)
+
+class Box {
+    def take(self, ro a: [inf]) -> inf {
+        return a[0]
+    }
+}
+
+def main():
+    a = [3, 1, 4]
+    a_inf: [inf] = [INF, 2, 5]
+    print(sum_inf(a), min_inf(a))
+    print(prefer_exact(a), prefer_exact(a_inf))
+    print(only_inf(a), only_inf(7))
+    print(fold_with(a, INF, (x, y) => min(x, y)))
+    print(fold_with(a_inf, 0, (x, y) => min(x, y)))
+    print(pick(5, INF), pick(INF, 5))
+    b = Box()
+    print(b.take(a))
+    return 0
+--- out
+8 1
+1 2
+3 7
+1
+0
+5 5
+3
+
+=== inf-widen-conditional
+# 条件式（if/else および ? |）での int と inf の統一
+--- run
+def main():
+    for c in [true, false]:
+        x = 1 if c else INF
+        y = INF if c else 2
+        z = 3 ? c | INF
+        w = INF ? c | 4
+        k = INT_MAX if c else INF
+        print(x, y, z, w, k)
+    u = 1 if false else (2 if false else INF)
+    print(u)
+    return 0
+--- out
+1 inf 3 inf inf
+inf 2 inf 4 inf
+inf
+
+=== inf-widen-err-rw
+# rw 引数での [int] -> [inf] 暗黙変換は不変性のため禁止
+--- error
+def mutate(rw a: [inf]):
+    a[0] = INF
+
+def main():
+    x = [1, 2, 3]
+    mutate(x)
+    return 0
+--- message
+`rw`引数では`[int]`から`[inf]`への暗黙変換はできません
+
+=== inf-widen-err-rw-generic
+# ジェネリック関数の rw [T] 引数でも [int] + INF の暗黙変換は禁止
+--- error
+def mutate<T>(rw a: [T], e: T):
+    a[0] = e
+
+def main():
+    x = [1, 2, 3]
+    mutate(x, INF)
+    return 0
+--- message
+`rw`引数では`[int]`から`[inf]`への暗黙変換はできません
+
+=== inf-widen-err-assign
+# 代入での [int] -> [inf] 暗黙変換は対象外
+--- error
+def main():
+    a = [1, 2, 3]
+    b: [inf] = a
+    return 0
+--- message
+`[inf]`ですが、`[int]`
+
+=== inf-widen-err-2d
+# 2次元配列 [[int]] -> [[inf]] は対象外
+--- error
+def f(m: [[inf]]) -> inf:
+    return m[0][0]
+
+def main():
+    m = [[1, 2], [3, 4]]
+    print(f(m))
+    return 0
+--- message
+`[[inf]]`が必要ですが、`[[int]]`
+
+=== inf-widen-err-class-invar
+# クラス型引数（SegTree<T>）は不変のため SegTree<int> と INF は混在できない
+--- error
+def use_seg<T>(s: SegTree<T>, e: T) -> T:
+    return min(s.all_prod(), e)
+
+def main():
+    s = SegTree([1, 2], INT_MAX, (x, y) => min(x, y))
+    print(use_seg(s, INF))
+    return 0
+--- message
+`SegTree<inf>`が必要ですが、`SegTree<int>`
+
+

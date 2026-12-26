@@ -76,7 +76,7 @@
 <h3 id="search-組み込みの型">組み込みの型</h3>
 <table>
   <tr><th>型</th><th>内容</th><th>備考</th></tr>
-  <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td>オーバーフローは debug では位置つきで停止、提出では未定義。巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code>（§15）</td></tr>
+  <tr><td><code>int</code></td><td>64ビット符号つき整数</td><td>組み込み定数リテラル <code>INT_MAX</code> / <code>INT_MIN</code> あり。オーバーフローは debug では位置つきで停止、提出では未定義。巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code>（§15）</td></tr>
   <tr><td><code>inf</code></td><td>飽和する無限大を持つ整数（§09）</td><td>リテラルは <code>INF</code>。演算は ±INF で飽和する</td></tr>
   <tr><td><code>bool</code></td><td>真偽値</td><td>リテラルは <code>true</code> / <code>false</code>（短縮形 <code>T</code> / <code>F</code>）。比較や論理演算も作る（後述）</td></tr>
   <tr><td><code>float</code></td><td>倍精度の浮動小数点数</td><td>リテラルは <code>1.5</code> / <code>1.5e-2</code>。<code>int</code> とは <code>float(n)</code> / <code>int(x)</code> で変換する（§09）</td></tr>
@@ -97,6 +97,7 @@
   <code>_</code> は数字と数字の間だけに置けます（先頭・末尾・連続・<code>e</code> の直前直後はエラー）。
   値は最大 <code>9223372036854775807</code> までで、超えるリテラルはコンパイルエラーです。
   範囲記法 <code>1..10</code> や <code>e6</code> という変数名とは衝突しません。
+  64ビット符号つき整数の境界値として、組み込みリテラル <code>INT_MAX</code>（<code>9223372036854775807</code>）と <code>INT_MIN</code>（<code>-9223372036854775808</code>）が使えます（<code>INF</code> / <code>true</code> / <code>false</code> と同じく再代入できず、定数畳み込みの対象になります）。
 </p>
 
 <figure class="code">
@@ -392,7 +393,7 @@ true false</pre>
   条件式の正規形は <code>a if c else b</code> です。記号形の <code>a?c|b</code> も同じ意味です。
   <code>c</code> は <code>bool</code> 型で、最初に一度だけ評価されます。
   真なら <code>a</code>、偽なら <code>b</code> だけを評価します。
-  両側は同じ型の値を返す必要があり、配列やタプルには通常の値コピーの規則が適用されます。
+  両側は同じ型の値を返す必要があり（<code>int</code> と <code>inf</code> の混在は <code>inf</code> に統一されます）、配列やタプルには通常の値コピーの規則が適用されます。
 </p>
 <pre><code>def main():
     n = 7
@@ -1045,14 +1046,15 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
 <p>
   プレースホルダ <code>_</code> / <code>_1</code> .. <code>_6</code> を含む式は、その式全体がラムダになります
   （<code>_</code> は第1引数で <code>_1</code> の別名。引数の個数は現れた最大の番号で決まります）。
-  呼び出しの引数（<code>SegTree(a, 0, _1 + _2)</code> など）、<code>fn</code> 型注釈つきの束縛、
-  <code>fn</code> 型を返す関数の <code>return</code>、<code>fn</code> 型の配列・タプルの要素では期待型から引数型が決まります。
+  呼び出しの引数（<code>SegTree(a, n + 1, min(_1, _2))</code>、<code>xs.map(abs(_))</code>、<code>xs.map((_ + 1) * 2)</code>、<code>xs.map(b[_])</code>、<code>xs.map((_, _ + 1))</code>、<code>xs.map(f"{_}")</code> など）、<code>fn</code> 型注釈つきの束縛、
+  <code>fn</code> 型を返す関数の <code>return</code>、<code>fn</code> 型の配列・タプルの要素のように関数型が期待される位置では、括弧・添字・関数呼び出し・リテラル・f-string の内側にあるプレースホルダも含めてそのスロット全体がラムダ化され、期待型から引数型が決まります。
   期待型も型注釈もない単独束縛（<code>f = _ * 2</code> や <code>f = x =&gt; x * 2</code> など）では、
   引数の使用が算術・ビット演算・数値比較・論理演算の範囲に収まる場合だけ <code>int</code> と既定されます。
-  添字アクセス・フィールドアクセス・メソッド呼び出しがある引数（<code>key = p =&gt; p[1]</code> 等）や
-  数値演算のない引数は既定されず、型注釈を求めるエラーになります。
-  括弧・添字・リテラルの中は別の式として扱われ、その中のプレースホルダは内側でラムダ化されます
-  （外側がラムダ化される場合は <code>xs[_1] + _2</code> のように内側でも引数を参照できます）。
+  添字アクセス・フィールドアクセス・メソッド呼び出しや関数呼び出しのみの引数（<code>key = p =&gt; p[1]</code>、<code>f = min(_1, _2)</code> 等）や
+  数値演算のない引数は既定されず、型注釈を求めるエラーになります（<code>f: fn(int, int) -&gt; int = min(_1, _2)</code> は可）。
+  期待型が無い配列・タプルリテラル（<code>fs = [_ * 2, _ + 3]</code>、<code>pair = (_ + 1, 9)</code>）は要素ごとにラムダ化されます。
+  プレースホルダラムダ同士の入れ子（<code>xss.map(_.map(_ + 1))</code>）はエラーになり、外側を <code>=&gt;</code> で書く形（<code>xss.map(xs =&gt; xs.map(_ + 1))</code>）を案内します。
+  プレースホルダラムダの中では代入式は使えません（<code>x =&gt; ...</code> / <code>x =&gt;:</code> を使います）。
   既に束縛されている <code>_</code> / <code>_1</code> は通常の変数として扱われ、ラムダ化されません
   （分解代入の破棄や入力の破棄先 <code>&gt;&gt; _</code> も従来どおりです）。
   束縛済みの同名変数とプレースホルダが同じ式に混ざる場合は、添字や呼び出し引数の中など
@@ -1473,12 +1475,13 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
   <tr><td><code>/</code> <code>%</code></td><td><code>int</code> と同じ床方式が土台。<code>INF / 有限</code> は符号で ±INF、<code>有限 / INF</code> は 0</td></tr>
   <tr><td>未定義演算</td><td><code>INF + -INF</code>、<code>INF - INF</code>、<code>INF * 0</code>、<code>INF / INF</code>（<code>%</code> も同じ形）はエラー。定数で判明すればコンパイルエラー、実行時に起きればエラーを表示して異常終了します</td></tr>
   <tr><td>比較・<code>min</code> / <code>max</code>・<code>abs</code></td><td>通常の整数と同じ規則。<code>abs(-INF)</code> は <code>INF</code></td></tr>
-  <tr><td>変換</td><td><code>int</code> からは自動で広がります（範囲を超える値は ±INF に飽和）。逆は明示変換 <code>int(x)</code> のみで、INF は内部表現の数値 4611686018427387904 になります</td></tr>
+  <tr><td>変換</td><td><code>int</code> からは自動で広がります（範囲を超える値は ±INF に飽和）。逆は明示変換 <code>int(x)</code> のみで、INF は内部表現の数値 4611686018427387904 になります。条件式（<code>1 if c else INF</code> / <code>1?c|INF</code>）やジェネリック型推論でも <code>int</code> と <code>inf</code> が混在すると <code>inf</code> に統一されます。関数の無印・<code>ro</code> 引数が <code>[inf]</code> を受ける位置には <code>[int]</code> も渡せます（一時コピーを ±INF にクランプして渡し、呼び出し側で解放します。<code>rw</code> 引数・変数代入・2次元配列は対象外）</td></tr>
   <tr><td>表示</td><td>+INF は <code>inf</code>、−INF は <code>-inf</code>、有限値は通常の数値</td></tr>
 </table>
 <p>
   配列の要素型にもでき、<code>[INF; n]</code> や <code>[INF] * (n + 1)</code> から要素型が推論されます。<code>sum</code>（飽和加算）・<code>min</code>・<code>max</code>・<code>sort</code> がそのまま使えます。
   ゼロ値は有限の 0 です。なお、自分で変数 <code>INF</code> を定義していたプログラムでは <code>INF</code> がリテラルとして解釈されるようになります（<code>true</code> / <code>false</code> と同じ扱い）。
+  番兵に加減算が入る場面（DP や区間加算＋区間 min の <code>LazySegTree</code> など）には <code>INF</code>（<code>inf</code> 型）、番兵への演算がなく <code>int</code> のまま最速で扱いたい場面（純粋な区間 min/max の <code>SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))</code> など）には <code>INT_MAX</code> / <code>INT_MIN</code> を使い分けます。
 </p>
 
 <figure class="code">

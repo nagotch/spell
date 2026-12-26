@@ -694,3 +694,99 @@ h2=25
 0.5
 1.5
 
+=== int-bounds-basic
+# INT_MAX / INT_MIN の値、SegTree、定数畳み込み、inf 変換
+--- run
+def main():
+    print(INT_MAX)
+    print(INT_MIN)
+    print(INT_MAX == 9223372036854775807)
+    print(INT_MIN == -9223372036854775807 - 1)
+    print(INT_MAX - 1 == 9223372036854775806)
+    print(INT_MIN + 1 == -9223372036854775807)
+    print(inf(INT_MAX) == INF)
+    print(inf(INT_MIN) == -INF)
+    a = [3, 1, 4, 1, 5]
+    seg_min = SegTree(a, INT_MAX, (x, y) => min(x, y))
+    seg_max = SegTree(a, INT_MIN, (x, y) => max(x, y))
+    print(seg_min.all_prod(), seg_min.prod(2, 5), seg_min.prod(2, 2) == INT_MAX)
+    print(seg_max.all_prod(), seg_max.prod(0, 2), seg_max.prod(2, 2) == INT_MIN)
+    seg_min.set(1, 9)
+    seg_max.set(4, 2)
+    print(seg_min.all_prod(), seg_max.all_prod())
+    cnt = 0
+    for v in (INT_MAX - 2)..INT_MAX:
+        cnt += 1
+    print(cnt)
+    return 0
+--- out
+9223372036854775807
+-9223372036854775808
+true
+true
+true
+true
+true
+true
+1 1 true
+5 3 true
+1 4
+2
+
+=== int-bounds-debug-print
+# debug(INT_MAX) / debug(INT_MIN) は INF と同じくリテラル扱いで値のみ出力する
+--- run
+def main():
+    debug(INT_MAX)
+    debug(INT_MIN)
+    return 0
+--- flags --debug
+--- out
+--- err
+9223372036854775807
+-9223372036854775808
+
+=== int-bounds-assign-max
+# INT_MAX はリテラルなので代入できない
+--- error noeol
+def main() { INT_MAX = 0; return 0; }
+--- message
+`INT_MAX`には代入できません
+
+=== int-bounds-assign-min
+# INT_MIN はリテラルなので代入できない
+--- error noeol
+def main() { INT_MIN = 0; return 0; }
+--- message
+`INT_MIN`には代入できません
+
+=== int-bounds-opassign
+# INT_MAX への複合代入も禁止
+--- error noeol
+def main() { INT_MAX += 1; return 0; }
+--- message
+`INT_MAX`には代入できません
+
+=== int-bounds-debug-overflow-max
+# debug モードでは INT_MAX + 1 のオーバーフローを検出する
+--- runtime-error
+def main():
+    x = INT_MAX
+    print(x + 1)
+    return 0
+--- flags --debug
+--- message
+整数がオーバーフローしました
+
+=== int-bounds-debug-overflow-min
+# debug モードでは -INT_MIN のオーバーフローを検出する
+--- runtime-error
+def main():
+    x = INT_MIN
+    print(-x)
+    return 0
+--- flags --debug
+--- message
+整数がオーバーフローしました
+
+

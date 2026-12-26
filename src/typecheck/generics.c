@@ -472,6 +472,11 @@ void unify_type(Type* pat, Type* arg, Class* tmpl, Type* gtargs[]) {
             if (type_has_unknown(arg)) {
                 return;
             }
+            if ((cur->kind == TY_INT && arg->kind == TY_INF)
+                    || (cur->kind == TY_INF && arg->kind == TY_INT)) {
+                gtargs[i] = &ty_inf;
+                return;
+            }
             error_plain("型引数を推論できません");
         }
         return;

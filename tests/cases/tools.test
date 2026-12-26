@@ -72,6 +72,10 @@
 --- script
 "$PYTHON" "$TESTS/../tools/neovim/lsp_smoke.py"
 
+=== placeholder-scope-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_placeholder_scope_lsp.py"
+
 
 === docs-sync
 --- script

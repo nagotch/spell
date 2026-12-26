@@ -185,11 +185,12 @@ PAGES = [
     "kind": "クラス",
     "group": "基本の型",
     "summary": "64ビット符号つき整数",
-    "keywords": ["整数", "数値", "integer", "計算"],
+    "keywords": ["整数", "数値", "integer", "計算", "INT_MAX", "INT_MIN"],
     "signature": "class int",
     "intro": [
         "整数は64ビット符号つきで、コンパイラが直接扱う生の値です（箱詰めされません）。"
-        "大きなリテラルもそのまま書けます。オーバーフローとゼロ除算は、手元での実行（debug）では位置つきのエラーで停止し、submit モードでは未定義です。"
+        "大きなリテラルもそのまま書け、最大値 <code>INT_MAX</code>（<code>9223372036854775807</code>）と最小値 <code>INT_MIN</code>（<code>-9223372036854775808</code>）が組み込みリテラルとして使えます（再代入不可・定数畳み込み可）。"
+        "オーバーフローとゼロ除算は、手元での実行（debug）では位置つきのエラーで停止し、submit モードでは未定義です。"
         "2の補数で巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code> を使います。",
     ],
     "sections": [
@@ -213,9 +214,9 @@ PAGES = [
             "stdout": "3\n-4\n1\n14\n",
         }),
         ("example", {
-            "title": "大きなリテラル",
-            "code": "<< 9223372036854775807\n<< -9223372036854775807 - 1",
-            "stdout": "9223372036854775807\n-9223372036854775808\n",
+            "title": "大きなリテラルと INT_MAX / INT_MIN",
+            "code": "<< INT_MAX\n<< INT_MIN\n<< INT_MAX == 9223372036854775807\n<< INT_MIN == -9223372036854775807 - 1",
+            "stdout": "9223372036854775807\n-9223372036854775808\ntrue\ntrue\n",
         }),
         ("example", {
             "title": "整数の反復",
@@ -776,7 +777,7 @@ PAGES = [
         "コンストラクタで関数値として受け取ります（AtCoder Library と同じ方式）。",
         "構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、"
         "<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。"
-        "<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> など）を渡せます。",
+        "<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> や <code>min(_1, _2)</code> など）を渡せます。",
         "二項演算を保持するフィールド <code>op</code> は <code>private</code> です。",
     ],
     "sections": [
@@ -800,6 +801,7 @@ PAGES = [
             "<code>op</code> は結合法則を満たし、<code>e</code> がその単位元であることが前提です"
             "（<code>op(e, x) == op(x, e) == x</code>）。交換法則は不要で、左から右への順序が保たれます",
             "要素型 <code>T</code> が配列の場合、要素は値セマンティクスで複製されます",
+            "区間 min/max では、<code>int</code> 配列 <code>a</code> に対して <code>SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))</code>（<code>SegTree&lt;int&gt;</code>、変換・分岐なし）と <code>SegTree(a, INF, (x, y) =&gt; min(x, y))</code>（<code>SegTree&lt;inf&gt;</code>、構築時に <code>[int]</code> を一時クランプ変換）のどちらも型注釈なしで書けます（<code>min(_1, _2)</code> のようなプレースホルダ形でも同様です）",
         ]),
         ("example", {
             "title": "区間和",
@@ -807,8 +809,13 @@ PAGES = [
             "stdout": "31\n10\n15\n36\n6\n",
         }),
         ("example", {
+            "title": "区間 min（INT_MAX と INF）",
+            "code": "a = [5, 2, 8, 1, 9, 3]\nt_int = SegTree(a, INT_MAX, (x, y) => min(x, y))\nt_inf = SegTree(a, INF, min(_1, _2))\n<< t_int.prod(0, 6)\n<< t_int.prod(0, 3)\n<< t_inf.prod(3, 6)\n<< t_inf.prod(2, 2)",
+            "stdout": "1\n2\n1\ninf\n",
+        }),
+        ("example", {
             "title": "区間 min",
-            "code": "def imin(a: int, b: int) -> int:\n    if a < b:\n        return a\n    return b\nt = SegTree(6, 1000000000, imin)\nt.set(0, 5)\nt.set(1, 2)\nt.set(2, 8)\nt.set(3, 1)\nt.set(4, 9)\nt.set(5, 3)\n<< t.prod(0, 6)\n<< t.prod(0, 3)\n<< t.prod(3, 6)",
+            "code": "t = SegTree(6, 1000000000, min(_1, _2))\nt.set(0, 5)\nt.set(1, 2)\nt.set(2, 8)\nt.set(3, 1)\nt.set(4, 9)\nt.set(5, 3)\n<< t.prod(0, 6)\n<< t.prod(0, 3)\n<< t.prod(3, 6)",
             "stdout": "1\n2\n1\n",
         }),
         ("example", {

@@ -538,9 +538,12 @@ print(a, b)</pre>
   <tr><th>プレースホルダ形</th><th>名前つきの形</th></tr>
   <tr><td><code>_ * 3</code></td><td><code>x =&gt; x * 3</code></td></tr>
   <tr><td><code>_1 + _2</code></td><td><code>(x, y) =&gt; x + y</code></td></tr>
+  <tr><td><code>min(_1, _2)</code></td><td><code>(x, y) =&gt; min(x, y)</code></td></tr>
+  <tr><td><code>abs(_)</code> / <code>(_ + 1) * 2</code> / <code>b[_]</code> / <code>(_, _ + 1)</code> / <code>f"{_}"</code></td><td><code>x =&gt; abs(x)</code> 等（関数型を期待する位置）</td></tr>
 </table>
 <p>
-  <code>_</code> は <code>_1</code> の別名です。引数の型は期待型や型注釈、数値文脈の <code>int</code> 既定から決まります。
+  <code>_</code> は <code>_1</code> の別名です。関数型が期待される位置では、関数呼び出し・括弧・添字・タプル/配列リテラル・f-string の内側にあるプレースホルダも含めて式全体がラムダになります。引数の型は期待型や型注釈、数値文脈の <code>int</code> 既定から決まります。
+  入れ子にしたい場合は外側を <code>=&gt;</code> で書きます（<code>xss.map(xs =&gt; xs.map(_ + 1))</code>）。
   詳細は<a href="reference.html#s06">関数値とラムダ</a>を参照してください。
 </p>
 

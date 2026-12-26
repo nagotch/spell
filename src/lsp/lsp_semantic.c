@@ -698,6 +698,11 @@ static void sem_walk_node(Node* n, SemCtx* ctx) {
     case ND_TPARAM:
         sem_emit_tok(n->tok, ST_TYPE, 0);
         break;
+    case ND_PLACEHOLDER:
+        // 型検査が途中で止まり未リフトの ND_PLACEHOLDER が残った場合も
+        // 引数トークンとしてハイライトする
+        sem_emit_tok(n->tok, ST_PARAMETER, 0);
+        break;
     case ND_FUNCREF:
         if (sem_tok_matches(n->tok, n->name, n->len)) {
             if (n->klass) {

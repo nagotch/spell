@@ -87,7 +87,6 @@ void expr_ctx_restore(const ExprCtx* saved);
 
 // parse.c（ラムダ）
 Node* parse_fat_lambda(Token* kw);
-Node* parse_placeholder_lambda(int arity, Token* first);
 bool lambda_fat_arrow_ahead();
 Node* parse_fat_lambda_body_expr();
 Token* scan_return_type_tok(Token* t);
