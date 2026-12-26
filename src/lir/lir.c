@@ -1137,6 +1137,25 @@ static LirInst* emit_lir_bit_unary(FILE* out, const RegAllocResult* ra,
     return i;
 }
 
+// 量が rcx に入っている可変量のシフト（dst は rax・rcx・rdx 以外）。x86 はシフト量を
+// 6 ビットに丸めるが、spell は 64 以上の左シフトを 0、右シフトを符号拡張の結果
+// （0 か -1）と定めている（「常に定義」）。負の量は符号なしで 64 以上とみなして
+// 同じ規則で扱う（従来の codegen は提出モードでも負の量を実行時エラーにするが、
+// そちらは提出モードでは未定義の範囲）。rdx を使う
+static void emit_lir_shift_cl(FILE* out, int op, const char* dst) {
+    if (op == OP_SHL) {
+        fprintf(out, "shl %s, cl\n", dst);
+        fprintf(out, "xor edx, edx\n");
+        fprintf(out, "cmp rcx, 63\n");
+        fprintf(out, "cmova %s, rdx\n", dst);
+    } else {
+        fprintf(out, "mov edx, 63\n");
+        fprintf(out, "cmp rcx, 63\n");
+        fprintf(out, "cmova rcx, rdx\n");
+        fprintf(out, "sar %s, cl\n", dst);
+    }
+}
+
 static void emit_lir_binop_rhs(FILE* out, const RegAllocResult* ra,
                                const char* mnem, const char* dst_name,
                                int other, bool other_imm, long rval,
@@ -1529,14 +1548,14 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                             fprintf(out, "%s %s, %ld\n", mnem, reg_names64[dr], rval);
                         } else if (!ret_next && dr != REG_NONE && sr1 == dr && dr != REG_RCX) {
                             emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
-                            fprintf(out, "%s %s, cl\n", mnem, reg_names64[dr]);
+                            emit_lir_shift_cl(out, op, reg_names64[dr]);
                         } else {
                             emit_load_vreg(out, ra, i->src_vreg, REG_RAX);
                             if (rhs_imm && rval >= 0 && rval < 64) {
                                 fprintf(out, "%s rax, %ld\n", mnem, rval);
                             } else {
                                 emit_load_vreg(out, ra, i->src2_vreg, REG_RCX);
-                                fprintf(out, "%s rax, cl\n", mnem);
+                                emit_lir_shift_cl(out, op, "rax");
                             }
                             i = emit_lir_finish_dst(out, ra, need_frame, i, REG_NONE, ret_next);
                         }
