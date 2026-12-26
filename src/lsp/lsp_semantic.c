@@ -757,6 +757,14 @@ static void sem_walk_node(Node* n, SemCtx* ctx) {
             }
         }
         break;
+    case ND_UNARY:
+        // `x.popcount` / `x.ctz` は単項演算へ書き換わっているが、
+        // メンバ名の位置は元どおりメソッドとして出す
+        if (n->name && (n->op.unop == OP_POPCOUNT || n->op.unop == OP_CTZ)
+                && sem_tok_matches(n->tok, n->name, n->len)) {
+            sem_emit_tok(n->tok, ST_METHOD, 0);
+        }
+        break;
     case ND_APPEND:
     case ND_RANGESUM:
         if (n->kind == ND_RANGESUM && n->val >= 3) {

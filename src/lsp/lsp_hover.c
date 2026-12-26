@@ -11,6 +11,22 @@ static bool at_token(const Token* t, const char* text, long offset) {
     return pos >= base && pos <= cursor && cursor - pos < (uintptr_t)t->len;
 }
 
+// `x.popcount` / `x.ctz` は型検査が単項演算（popcnt / bsf）へ書き換えるため、
+// ノードに func が残らない。メンバ名から prelude の int のメソッドを引き直す
+static Function* bit_intrinsic_method(const Node* n) {
+    if (n->kind != ND_UNARY || !n->name
+            || (n->op.unop != OP_POPCOUNT && n->op.unop != OP_CTZ)) {
+        return NULL;
+    }
+    Class* int_class = find_class_by_lang("int");
+    for (Function* fn = fn_index_bucket(n->name, n->len); int_class && fn; fn = fn->name_next) {
+        if (fn->klass == int_class && fn->len == n->len && !memcmp(fn->name, n->name, (size_t)n->len)) {
+            return fn;
+        }
+    }
+    return NULL;
+}
+
 static Function* hover_target(Node* list, const char* text, long offset,
         unsigned* budget, unsigned depth) {
     if (depth >= 128) return NULL;
@@ -21,6 +37,10 @@ static Function* hover_target(Node* list, const char* text, long offset,
                     || n->kind == ND_FUNCREF) {
                 if (n->func) return n->func;
             } else if (n->kind == ND_VCALL && n->vcall_target) return n->vcall_target;
+            else if (n->kind == ND_UNARY) {
+                Function* f = bit_intrinsic_method(n);
+                if (f) return f;
+            }
         }
         Node* children[] = {n->left_child, n->right_child, n->cond, n->then,
             n->els, n->init, n->inc, n->body,

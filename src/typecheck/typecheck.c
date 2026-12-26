@@ -5197,7 +5197,7 @@ static bool is_numeric_binop(BinOp op) {
 }
 
 static bool is_numeric_unop(UnaryOp op) {
-    return op == OP_BITNOT || op == OP_NOT;
+    return op == OP_BITNOT || op == OP_NOT || op == OP_POPCOUNT || op == OP_CTZ || op == OP_CTZNZ;
 }
 
 // 脱糖済みの比較から、退避前の右オペランドを取り出す。
@@ -8198,6 +8198,22 @@ static bool check_field_access(Node* node, Class* klass, Field* field) {
 
 // レシーバの型が検査済みのメンバアクセス（`.enum`
 // 糖衣の判定と共有するため分けた。レシーバを二重に検査しない）
+// prelude の int の `popcount` / `ctz`（引数なし）なら対応する単項演算を、
+// そうでなければ -1 を返す。利用者が int に同名のメソッドを足すことは
+// できないので、prelude の定義かどうかだけを見ればよい
+static int bit_intrinsic_op(Type* obj, Function* method) {
+    if (obj->kind != TY_INT || !method || !method->from_prelude || method->nparams != 1) {
+        return -1;
+    }
+    if (method->len == 8 && !memcmp(method->name, "popcount", 8)) {
+        return OP_POPCOUNT;
+    }
+    if (method->len == 3 && !memcmp(method->name, "ctz", 3)) {
+        return OP_CTZ;
+    }
+    return -1;
+}
+
 Type* check_member_typed(Node* node, Type* obj, Type* expected) {
     if (obj->kind == TY_UNKNOWN) {
         if (node->len == 3 && !memcmp(node->name, "len", 3)) {
@@ -8288,6 +8304,14 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected) {
         }
     }
     if (method) {
+        if (bit_intrinsic_op(obj, method) >= 0) {
+            // `x.popcount` / `x.ctz` は popcnt / bsf 命令の単項演算へ
+            node->kind = ND_UNARY;
+            node->op.unop = (UnaryOp)bit_intrinsic_op(obj, method);
+            node->func = NULL;
+            node->klass = NULL;
+            return &ty_int;
+        }
         node->func = method;
         if (!method->attr_property) {
             if (expected && expected->kind == TY_FUNC) {
@@ -9351,6 +9375,14 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         }
         error_node(node, "クラス`%.*s`にメソッド`%.*s`は定義されていません", klass->len, klass->name, node->len, node->name);
         return &ty_unknown;
+    }
+    if (!node->args && bit_intrinsic_op(obj, method) >= 0) {
+        // `x.popcount()` / `x.ctz()`（括弧つき）も命令の単項演算へ
+        node->kind = ND_UNARY;
+        node->op.unop = (UnaryOp)bit_intrinsic_op(obj, method);
+        node->func = NULL;
+        node->klass = NULL;
+        return &ty_int;
     }
     node->func = method;
     node->klass = klass;
@@ -13454,6 +13486,10 @@ Type* check_node(Node* node) {
                 } else {
                     result = &ty_int;
                 }
+            } else if (node->op.unop == OP_POPCOUNT || node->op.unop == OP_CTZ
+                    || node->op.unop == OP_CTZNZ) {
+                // 型検査が int のメソッド呼び出しから作る。再検査でも int のまま
+                result = &ty_int;
             } else if (node->op.unop == OP_NOT) {
                 // `!` の被演算子は真理値として解釈する
                 node->left_child = boolify(node->left_child, operand);

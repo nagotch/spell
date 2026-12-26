@@ -81,7 +81,8 @@ static bool is_simple_binop(BinOp op) {
 }
 
 static bool is_simple_unary(UnaryOp op) {
-    return op == OP_NOT || op == OP_BITNOT;
+    return op == OP_NOT || op == OP_BITNOT || op == OP_POPCOUNT || op == OP_CTZ
+        || op == OP_CTZNZ;
 }
 
 static bool is_safe_assign_lhs(Node* lhs) {
@@ -720,7 +721,10 @@ static void dump_expr(FILE* out, HirExpr* e) {
             fputc(')', out);
             break;
         case HIR_EXPR_UNARY:
-            fprintf(out, "(%s", e->as.unary.op == OP_NOT ? "!" : "~");
+            fprintf(out, "(%s", e->as.unary.op == OP_NOT ? "!"
+                : e->as.unary.op == OP_POPCOUNT ? "popcount "
+                : e->as.unary.op == OP_CTZ ? "ctz "
+                : e->as.unary.op == OP_CTZNZ ? "ctznz " : "~");
             dump_expr(out, e->as.unary.operand);
             fputc(')', out);
             break;

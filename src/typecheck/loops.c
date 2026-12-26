@@ -1676,13 +1676,14 @@ static int strip_bits_sugar(Node* node, Type** iterable_out) {
     return mode;
 }
 
+// m（0 でない）の最下位 bit の位置。bsf だけの単項演算（OP_CTZNZ）
 static Node* bits_ctz_call(int m_off, Token* tok) {
-    Class* int_class = class_of(&ty_int);
-    Function* fn = int_class ? find_callable_arity(int_class, "ctz", 3, 1) : NULL;
-    Node* call = make_mcall(rl_slot_node(m_off, &ty_int, tok), int_class, fn, "ctz", 3);
-    call->type = &ty_int;
-    call->tok = tok;
-    return call;
+    Node* ctz = create_node(ND_UNARY);
+    ctz->op.unop = OP_CTZNZ;
+    ctz->left_child = rl_slot_node(m_off, &ty_int, tok);
+    ctz->type = &ty_int;
+    ctz->tok = tok;
+    return ctz;
 }
 
 static void build_bits_loop(Node* node, int mode) {

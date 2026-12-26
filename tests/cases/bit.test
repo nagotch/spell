@@ -297,3 +297,163 @@ print(solve(4, [3, 1, 4, 1]))
 --- out
 23
 
+=== bit-intrinsic-values-ir
+# popcount / ctz は命令（popcnt / bsf）で実行する。実行時に決まる値で、
+# 0・負数・INT_MIN・レジスタ溢れの形まで定義どおりの値になる（IR バックエンド）
+--- run
+def pc(x: int) -> int:
+    return x.popcount
+def tz(x: int) -> int:
+    return x.ctz
+def both(x: int) -> int:
+    return x.popcount * 100 + x.ctz()
+def spill(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int:
+    s = a.popcount + b.popcount + c.ctz + d.ctz + e.popcount + f.ctz + g.popcount + h.ctz
+    t = (a ^ b).popcount + (c | d).ctz
+    return s * 1000 + t
+xs = [0, 1, 8, -1, INT_MIN, INT_MAX, 12, -8, 0x5555555555555555]
+for x in xs:
+    print(pc(x), tz(x), both(x))
+print(spill(1, 2, 3, 4, 5, 6, 7, 8), spill(0, -1, INT_MIN, 0, 255, 0, -1, 64))
+--- out
+0 64 64
+1 0 100
+1 3 103
+64 0 6400
+1 63 163
+63 0 6300
+2 2 202
+61 3 6103
+32 0 3200
+13002 333127
+
+=== bit-intrinsic-values-classic
+# 同じ内容を従来の codegen（IR バックエンド無効）と debug でも確かめる
+--- run
+def pc(x: int) -> int:
+    return x.popcount
+def tz(x: int) -> int:
+    return x.ctz
+def both(x: int) -> int:
+    return x.popcount * 100 + x.ctz()
+xs = [0, 1, 8, -1, INT_MIN, INT_MAX, 12, -8, 0x5555555555555555]
+for x in xs:
+    print(pc(x), tz(x), both(x))
+t = 0
+for x in xs:
+    t += x.popcount + x.ctz
+print(t)
+for mask in 1 << 5:
+    for i in mask.bits:
+        t += i
+print(t)
+--- flags --no-ir-backend
+--- out
+0 64 64
+1 0 100
+1 3 103
+64 0 6400
+1 63 163
+63 0 6300
+2 2 202
+61 3 6103
+32 0 3200
+360
+520
+
+=== bit-intrinsic-values-debug
+--- run
+def both(x: int) -> int:
+    return x.popcount * 100 + x.ctz()
+print(both(0), both(INT_MIN), both(-1), both(INT_MAX), both(12))
+--- flags --debug
+--- out
+64 163 6400 6300 202
+
+=== bit-intrinsic-fold
+# 定数の popcount / ctz は IR の定数畳み込みでも定義どおり
+--- run
+def f() -> int:
+    return 12.ctz + 0.ctz * 1000 + 255.popcount * 100000 + (-1).popcount * 10000000
+print(f())
+--- out
+640864002
+
+=== bit-intrinsic-asm-ir
+# IR バックエンドの出力に popcnt / bsf が出て、int のメソッド呼び出しは残らない。
+# ctz(0) = 64 は cmovz で補う
+--- compile
+def f(x: int) -> int:
+    return x.popcount + x.ctz
+def main():
+    print(f(in))
+--- asm-has fixed in=spell_f_f
+popcnt
+bsf
+cmovz
+--- asm-lacks ere
+call class\$int\.(popcount|ctz)
+
+=== bit-intrinsic-asm-classic
+# 従来の codegen（IR バックエンド無効）でも同じ命令を出す
+--- compile
+def f(x: int) -> int:
+    return x.popcount + x.ctz()
+def main():
+    print(f(in))
+--- flags --no-ir-backend
+--- asm-has fixed in=spell_f_f
+popcnt rax, rax
+bsf rax, rax
+cmovz rax, rcx
+--- asm-lacks ere
+call class\$int\.(popcount|ctz)
+
+=== bit-intrinsic-asm-bits-loop
+# for i in mask.bits は 0 でないことが分かっているので、bsf だけ（cmovz なし）
+--- compile
+def main():
+    n = in
+    t = 0
+    for mask in 1 << n:
+        for i in mask.bits:
+            t += i
+    print(t)
+--- asm-has fixed in=main
+bsf
+--- asm-lacks ere in=main block
+cmovz|call class\$int\.ctz
+
+=== bit-intrinsic-nasm
+# popcnt / bsf / cmovz は NASM への変換でも壊れない
+--- compile
+def f(x: int) -> int:
+    return x.popcount + x.ctz
+def main():
+    print(f(in))
+--- nasm
+
+=== bit-intrinsic-nasm-classic
+--- compile
+def f(x: int) -> int:
+    return x.popcount + x.ctz
+def main():
+    print(f(in))
+--- flags --no-ir-backend
+--- nasm
+
+=== bit-complexity-bits
+# for i in mask.bits の周回数は高々 64 と推定できる。popcount / ctz は未対応扱いにならない
+--- script
+cat > a.sp <<'SP'
+s = 0
+for mask in 1000:
+    for i in mask.bits:
+        s += i
+    s += mask.popcount + mask.ctz
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(1) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+

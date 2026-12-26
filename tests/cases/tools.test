@@ -105,3 +105,7 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_c_for_lsp.py"
 
+=== bit-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_bit_lsp.py"
+

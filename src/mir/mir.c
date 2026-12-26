@@ -835,7 +835,10 @@ void mir_dump_func(MirFunc* fn, FILE* out) {
                     break;
                 case MIR_UNARY:
                     fprintf(out, "%%%d = %s %%%d\n", inst->dst,
-                            inst->as.unary.op == OP_NOT ? "not" : "bitnot",
+                            inst->as.unary.op == OP_NOT ? "not"
+                            : inst->as.unary.op == OP_POPCOUNT ? "popcount"
+                            : inst->as.unary.op == OP_CTZ ? "ctz"
+                            : inst->as.unary.op == OP_CTZNZ ? "ctznz" : "bitnot",
                             inst->as.unary.operand);
                     break;
                 case MIR_POW:

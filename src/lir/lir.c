@@ -1100,6 +1100,43 @@ static LirInst* emit_lir_unary_op(FILE* out, const RegAllocResult* ra,
     return i;
 }
 
+// popcount / ctz。popcnt は POPCNT、bsf は x86-64 の基本命令（tzcnt は BMI1 が
+// 要るので使わない）。bsf は入力が 0 だと結果が不定になるため、ctz(0) = 64 は
+// rcx に 64 を置いた cmovz で補う（OP_CTZNZ は 0 が来ない前提で bsf だけ）
+static LirInst* emit_lir_bit_unary(FILE* out, const RegAllocResult* ra,
+                                   bool need_frame, LirInst* i, int dr, int sr,
+                                   bool ret_next) {
+    PhysReg t = (!ret_next && dr != REG_NONE) ? (PhysReg)dr : REG_RAX;
+    const char* src;
+    char spill[32];
+    if (sr != REG_NONE) {
+        src = reg_names64[sr];
+    } else if (vreg_valid(ra, i->src_vreg)) {
+        snprintf(spill, sizeof(spill), "[rbp-%d]", ra->vreg_spill[i->src_vreg]);
+        src = spill;
+    } else {
+        emit_load_vreg(out, ra, i->src_vreg, t);
+        src = reg_names64[t];
+    }
+    if (i->unop == OP_POPCOUNT) {
+        fprintf(out, "popcnt %s, %s\n", reg_names64[t], src);
+    } else if (i->unop == OP_CTZNZ) {
+        fprintf(out, "bsf %s, %s\n", reg_names64[t], src);
+    } else {
+        fprintf(out, "mov ecx, 64\n");
+        fprintf(out, "bsf %s, %s\n", reg_names64[t], src);
+        fprintf(out, "cmovz %s, rcx\n", reg_names64[t]);
+    }
+    if (ret_next) {
+        emit_epilogue(out, ra, need_frame);
+        return i->next;
+    }
+    if (dr == REG_NONE) {
+        emit_store_vreg(out, ra, i->dst_vreg, REG_RAX);
+    }
+    return i;
+}
+
 static void emit_lir_binop_rhs(FILE* out, const RegAllocResult* ra,
                                const char* mnem, const char* dst_name,
                                int other, bool other_imm, long rval,
@@ -1569,6 +1606,8 @@ void lir_emit_func(CompileContext* ctx, LirFunc* fn, FILE* out,
                         } else {
                             i = emit_lir_setcc_dst(out, ra, need_frame, i, "sete", dr, ret_next);
                         }
+                    } else if (i->unop == OP_POPCOUNT || i->unop == OP_CTZ || i->unop == OP_CTZNZ) {
+                        i = emit_lir_bit_unary(out, ra, need_frame, i, dr, sr, ret_next);
                     } else {
                         i = emit_lir_unary_op(out, ra, need_frame, i, i->src_vreg, dr, sr, ret_next, "not");
                     }

@@ -1749,8 +1749,38 @@ static void gen_addr(Node* node) {
     gen_addr_base(node, false);
 }
 
+// int の popcount / ctz。引数を rax へ評価し、結果を rax へ置く。
+// popcnt は POPCNT、bsf は x86-64 の基本命令（tzcnt は BMI1 が要るので使わない）。
+// bsf は入力が 0 だと結果が不定（ZF=1）になるため、ctz(0) = 64 は cmovz で補う
+static bool cg_is_bit_unop(UnaryOp op) {
+    return op == OP_POPCOUNT || op == OP_CTZ || op == OP_CTZNZ;
+}
+
+static void gen_rax_bit_unary(Node* node) {
+    gen_rax(node->left_child);
+    switch (node->op.unop) {
+        case OP_POPCOUNT:
+            printf("popcnt rax, rax\n");
+            break;
+        case OP_CTZNZ:
+            printf("bsf rax, rax\n");
+            break;
+        default:
+            printf("mov ecx, 64\n");
+            printf("bsf rax, rax\n");
+            printf("cmovz rax, rcx\n");
+            break;
+    }
+}
+
 static void gen_unary(Node* node) {
     switch (node->op.unop) {
+        case OP_POPCOUNT:
+        case OP_CTZ:
+        case OP_CTZNZ:
+            gen_rax_bit_unary(node);
+            emit_push("rax");
+            break;
         case OP_ADDR: {
             Node* t = node->left_child;
             if (t->type && cg_tuple_eligible(t->type) && !node->borrow_addr) {
@@ -5641,6 +5671,14 @@ static void gen_rax(Node* node) {
         case ND_WHILE: gen_rax_while(node, false); break;
         case ND_BLOCK: gen_rax_block(node); break;
         case ND_BINOP: gen_binop(node, false); break;
+        case ND_UNARY:
+            if (cg_is_bit_unop(node->op.unop)) {
+                gen_rax_bit_unary(node);
+            } else {
+                gen(node);
+                emit_pop("rax");
+            }
+            break;
         case ND_BREAK:
         case ND_CONTINUE:
             // break / continue は値を返さない: gen_push がスコープ
