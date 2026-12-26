@@ -42,6 +42,6 @@ test: all
 	python3 ../tests/run.py
 
 clean:
-	rm -f spell spell-lsp asm-post asm-post.s *.o */*.o *~ tmp*
+	rm -f spell spell-lsp asm-post *.o */*.o *~ tmp*
 
 .PHONY: all test clean print-common-objs

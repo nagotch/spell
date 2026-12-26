@@ -114,16 +114,9 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
         error_plain("アセンブリのバッファに書き込めませんでした");
     }
 
-    char* assembly_name = NULL;
-    FILE* assembly;
-    if (spell_run_mode) {
-        assembly = tmpfile();
-    } else {
-        if (asprintf(&assembly_name, "%s.s", output_name) < 0) {
-            error_plain("アセンブリのパスを作成できませんでした");
-        }
-        assembly = fopen(assembly_name, "w");
-    }
+    // -S のときだけ .s をファイルに残す。実行ファイルを作るときは一時ファイルを
+    // リンカへパイプで渡し、作業ディレクトリに中間ファイルを残さない
+    FILE* assembly = only_assembly ? fopen(output_name, "w") : tmpfile();
     if (!assembly) {
         error_plain("アセンブリを書き込めませんでした");
     }
@@ -132,16 +125,13 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
     } else if (fwrite(asm_buf, 1, asm_len, assembly) != asm_len || fflush(assembly) == EOF) {
         error_plain("アセンブリを書き込めませんでした");
     }
-    if (spell_run_mode) {
+    if (!only_assembly) {
         if (fseek(assembly, 0, SEEK_SET) < 0) {
             error_plain("アセンブリを読み戻せませんでした");
         }
         link_binary(output_name, "-", assembly);
-    } else if (!only_assembly) {
-        link_binary(output_name, assembly_name, NULL);
     }
     fclose(assembly);
-    free(assembly_name);
 }
 
 static void compile_for_run(RunSource input, RunSource prelude, const char* output) {
@@ -278,7 +268,33 @@ int main(int argc, char **argv) {
         return run_program(binary, program_args, timeout);
     }
 
-    if (!output_name) {
+    if (only_assembly) {
+        // -S の出力名: -o があれば末尾の .s を補い、なければ入力名の .sp を .s に替える
+        const char* base = output_name;
+        size_t stem_len;
+        if (!base) {
+            base = strrchr(input_name, '/');
+            base = base ? base + 1 : input_name;
+            stem_len = strlen(base);
+            if (stem_len > 3 && !strcmp(base + stem_len - 3, ".sp")) {
+                stem_len -= 3;
+            }
+        } else {
+            stem_len = strlen(base);
+            if (stem_len > 2 && !strcmp(base + stem_len - 2, ".s")) {
+                stem_len -= 2;
+            }
+        }
+        char* assembly_name;
+        if (asprintf(&assembly_name, "%s%.*s.s", base[0] == '-' ? "./" : "",
+                (int)stem_len, base) < 0) {
+            error_plain("アセンブリのパスを作成できませんでした");
+        }
+        if (!strcmp(assembly_name, input_name)) {
+            error_plain("アセンブリの出力先が入力ファイルと同じです: %s", input_name);
+        }
+        output_name = assembly_name;
+    } else if (!output_name) {
         output_name = "a.out";
     }
     if (output_name[0] == '-') {
