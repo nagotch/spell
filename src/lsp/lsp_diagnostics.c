@@ -732,13 +732,12 @@ static void undef_merge(CheckResult* res, const char* text) {
         od.severity = 1;
         snprintf(od.message, sizeof(od.message), "変数`%.*s`は定義されていません",
                  u->name_len, u->name);
-        offset_to_pos(text, u->start, &od.start_line, &od.start_char);
-        offset_to_pos(text, u->end, &od.end_line, &od.end_char);
+        od.start_off = u->start;
+        od.end_off = u->end;
         bool dup = false;
         for (int j = 0; j < res->count; j++) {
             OneDiag* e = &res->diags[j];
-            if (e->start_line == od.start_line && e->start_char == od.start_char
-                    && e->end_line == od.end_line && e->end_char == od.end_char
+            if (e->start_off == od.start_off && e->end_off == od.end_off
                     && !strcmp(e->message, od.message)) {
                 dup = true;
                 break;
@@ -787,13 +786,12 @@ static void unused_merge(CheckResult* res, const char* text) {
         od.severity = 2;
         snprintf(od.message, sizeof(od.message), "変数`%.*s`は使われていません",
                  b->name_len, b->name);
-        offset_to_pos(text, b->start, &od.start_line, &od.start_char);
-        offset_to_pos(text, b->end, &od.end_line, &od.end_char);
+        od.start_off = b->start;
+        od.end_off = b->end;
         bool dup = false;
         for (int j = 0; j < res->count; j++) {
             OneDiag* e = &res->diags[j];
-            if (e->start_line == od.start_line && e->start_char == od.start_char
-                    && e->end_line == od.end_line && e->end_char == od.end_char
+            if (e->start_off == od.start_off && e->end_off == od.end_off
                     && !strcmp(e->message, od.message)) {
                 dup = true;
                 break;

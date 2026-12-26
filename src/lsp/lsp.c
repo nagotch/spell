@@ -606,26 +606,24 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
                 if (end_off > 0 && copy[end_off - 1] == '\n') {
                     end_off--;
                 }
-                offset_to_pos(copy, end_off, &od.end_line, &od.end_char);
-                od.start_line = od.end_line;
-                od.start_char = od.end_char;
+                od.end_off = end_off;
+                od.start_off = end_off;
                 if (end_off > 0 && copy[end_off - 1] != '\n') {
                     long prev = end_off - 1;
                     while (prev > 0 && ((unsigned char)copy[prev] & 0xC0) == 0x80) {
                         prev--;
                     }
-                    offset_to_pos(copy, prev, &od.start_line, &od.start_char);
+                    od.start_off = prev;
                 }
             } else {
-                offset_to_pos(copy, so, &od.start_line, &od.start_char);
-                offset_to_pos(copy, eo, &od.end_line, &od.end_char);
+                od.start_off = so;
+                od.end_off = eo;
             }
         }
         bool dup = false;
         for (int j = 0; j < res.count; j++) {
             OneDiag* e = &res.diags[j];
-            if (e->start_line == od.start_line && e->start_char == od.start_char
-                    && e->end_line == od.end_line && e->end_char == od.end_char
+            if (e->start_off == od.start_off && e->end_off == od.end_off
                     && !strcmp(e->message, od.message)) {
                 dup = true;
                 break;
@@ -643,8 +641,8 @@ static void run_check_child(const char* text, int out_fd, int is_prelude) {
         OneDiag* od = &res.diags[res.count++];
         od->severity = 2;
         memcpy(od->message, d->message, sizeof(od->message));
-        offset_to_pos(copy, d->start, &od->start_line, &od->start_char);
-        offset_to_pos(copy, d->end, &od->end_line, &od->end_char);
+        od->start_off = d->start;
+        od->end_off = d->end;
     }
     lsp_merge_variable_diagnostics(&res, copy);
     const char* p = (const char*)&res;
@@ -707,6 +705,10 @@ static CheckResult run_check(const char* text, int is_prelude) {
 
 // ===== 診断の送信 =====
 
+// initialize で交渉した結果: true なら列は UTF-8（バイト）
+// 単位、false なら LSP 標準の UTF-16 単位
+static bool client_prefers_utf8;
+
 // prelude.sp 自身を開いたときは、組み込み prelude と二重定義になるのを避け、
 // 本文だけでチェックする（prelude は自己完結しているので意味論もその方が正しい）。
 // 別ディレクトリの同名ファイルも対象になるが、実用上の問題はないと判断した
@@ -728,8 +730,12 @@ static void publish_diagnostics(const Doc* doc) {
         if (i > 0) {
             buf_adds(&b, ",");
         }
+        // 範囲を、交渉したエンコーディング（UTF-8 / UTF-16）の列へ変換する
+        long start_line, start_char, end_line, end_char;
+        lsp_offset_to_pos(doc->text, d->start_off, client_prefers_utf8, &start_line, &start_char);
+        lsp_offset_to_pos(doc->text, d->end_off, client_prefers_utf8, &end_line, &end_char);
         buf_addf(&b, "{\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},\"end\":{\"line\":%ld,\"character\":%ld}},\"severity\":%d,\"source\":\"spell\",\"message\":",
-                 d->start_line, d->start_char, d->end_line, d->end_char,
+                 start_line, start_char, end_line, end_char,
                  d->severity ? d->severity : 1);
         buf_add_json_string(&b, d->message);
         buf_adds(&b, "}");
@@ -747,10 +753,6 @@ static void publish_empty_diagnostics(const char* uri) {
     send_message(b.data);
     free(b.data);
 }
-
-// initialize で交渉した結果: true なら列は UTF-8（バイト）
-// 単位、false なら LSP 標準の UTF-16 単位
-static bool client_prefers_utf8;
 
 static void respond_result(Json* id, const char* result_json) {
     Buf b = {0};

@@ -975,29 +975,6 @@ static void run_semantic_child(const char* text, int out_fd, int is_prelude) {
     _exit(0);
 }
 
-// バイト範囲 [start, end) の列幅を、交渉したエンコーディング単位で数える
-static long sem_col_units(const char* text, long start, long end, bool utf16) {
-    if (!utf16) {
-        // UTF-8 の位置はバイト単位（文字数ではない）
-        return end - start;
-    }
-    long units = 0;
-    long i = start;
-    while (i < end) {
-        long step = utf8_len_at(text, i);
-        if (i + step > end) {
-            step = end - i;
-        }
-        if (step <= 0) {
-            step = 1;
-        }
-        // BMP 外の文字は UTF-16 ではサロゲートペアで2単位
-        units += (step == 4) ? 2 : 1;
-        i += step;
-    }
-    return units;
-}
-
 void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude) {
     sem_src = text;
     sem_src_len = (long)strlen(text);
@@ -1052,7 +1029,6 @@ char* lsp_semantic_tokens_result(const char* text, int is_prelude, bool client_p
                     }
                 }
                 long text_len = (long)strlen(text);
-                bool utf16 = !client_prefers_utf8;
                 long cur = 0;
                 long line = 0;
                 long line_start = 0;
@@ -1071,8 +1047,8 @@ char* lsp_semantic_tokens_result(const char* text, int is_prelude, bool client_p
                         }
                         cur++;
                     }
-                    long start_char = sem_col_units(text, line_start, w.offset, utf16);
-                    long tok_len = sem_col_units(text, w.offset, w.offset + w.len, utf16);
+                    long start_char = lsp_col_units(text, line_start, w.offset, client_prefers_utf8);
+                    long tok_len = lsp_col_units(text, w.offset, w.offset + w.len, client_prefers_utf8);
                     long dline = line - prev_line;
                     long dchar = (dline == 0) ? start_char - prev_char : start_char;
                     if (!first) {

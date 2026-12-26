@@ -4,10 +4,10 @@
 #include "spell.h"
 
 typedef struct {
-    long start_line;
-    long start_char;
-    long end_line;
-    long end_char;
+    // 範囲は本文のバイトオフセットで持つ。行・列への変換は、交渉した
+    // エンコーディング（UTF-8 / UTF-16）を知っている親が送信時に行う
+    long start_off;
+    long end_off;
     int severity; // 1 = Error、2 = Warning。0 は未設定で Error 扱い
     char message[4096];
 } OneDiag;
@@ -16,22 +16,6 @@ typedef struct {
     int count;
     OneDiag diags[ERROR_DIAG_MAX];
 } CheckResult;
-
-// バイトオフセットを行・列（0始まり、列は文字＝コードポイント単位）へ
-static inline void offset_to_pos(const char* text, long off, long* line, long* ch) {
-    long l = 0;
-    long c = 0;
-    for (long i = 0; i < off && text[i]; i++) {
-        if (text[i] == '\n') {
-            l++;
-            c = 0;
-        } else if (((unsigned char)text[i] & 0xC0) != 0x80) {
-            c++;
-        }
-    }
-    *line = l;
-    *ch = c;
-}
 
 typedef struct {
     Function* func;

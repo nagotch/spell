@@ -45,6 +45,43 @@ static inline long utf8_len_at(const char* text, long off) {
     return 1;
 }
 
+// バイト範囲 [start, end) の列幅を、交渉したエンコーディングの単位で数える。
+// utf8 が true なら UTF-8（バイト）単位、false なら LSP 標準の UTF-16 単位
+static inline long lsp_col_units(const char* text, long start, long end, bool utf8) {
+    if (utf8) {
+        return end - start;
+    }
+    long units = 0;
+    long i = start;
+    while (i < end) {
+        long step = utf8_len_at(text, i);
+        if (i + step > end) {
+            step = end - i;
+        }
+        if (step <= 0) {
+            step = 1;
+        }
+        // BMP 外の文字は UTF-16 ではサロゲートペアで2単位
+        units += (step == 4) ? 2 : 1;
+        i += step;
+    }
+    return units;
+}
+
+// バイトオフセットを行・列（0始まり）へ。列は交渉したエンコーディングの単位
+static inline void lsp_offset_to_pos(const char* text, long off, bool utf8, long* line, long* ch) {
+    long l = 0;
+    long line_start = 0;
+    for (long i = 0; i < off && text[i]; i++) {
+        if (text[i] == '\n') {
+            l++;
+            line_start = i + 1;
+        }
+    }
+    *line = l;
+    *ch = lsp_col_units(text, line_start, off, utf8);
+}
+
 extern const char lsp_semantic_tokens_capability[];
 char* lsp_hover(const char* text, long line, long column, bool utf8, bool prelude);
 // text が NULL のときは空のトークン列を返す。戻り値は呼び出し側で解放する。

@@ -42,6 +42,11 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_call_arg_lambda_lsp.py"
 
+=== lsp-encoding
+# 診断の列が交渉した positionEncoding（UTF-8 / UTF-16）に従うこと
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_encoding.py"
+
 
 === docs-sync
 --- script
