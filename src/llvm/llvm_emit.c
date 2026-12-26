@@ -616,7 +616,12 @@ static bool elem_supported(Type* arr) {
 }
 
 static Type* index_array_type(Node* node) {
-    Type* base = node->left_child->type;
+    Node* source = node->left_child;
+    Type* base = source->type;
+    // str の反復の書き戻しが合成する `_chars[0]` には型が無い。要素は 1 バイト。
+    if (!base && source->kind == ND_MEMBER && source->len == 6 && !memcmp(source->name, "_chars", 6)) {
+        return array_type(&ty_char);
+    }
     // ループの書き戻しが合成する退避スロットには型が無い場合がある。
     return elem_supported(base) ? base : array_type(node->type ? node->type : &ty_unknown);
 }
