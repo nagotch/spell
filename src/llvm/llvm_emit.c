@@ -189,11 +189,19 @@ static bool is_prelude_init(Function* fn) { return is_fn_named(fn, "__spell_prel
 typedef struct {
     int offset;
     char kind;
+    bool drop_initialized;
 } Slot;
+
+typedef struct Scope Scope;
+struct Scope {
+    DropVar* drops;
+    Scope* parent;
+};
 
 typedef struct Loop Loop;
 struct Loop {
     int brk, cont;
+    Scope* scope;
     Loop* next;
 };
 
@@ -204,7 +212,9 @@ static Slot* slots;
 static int slot_count, slot_cap;
 static bool terminated;
 static int cur_label;
+static int entry_label;
 static Loop* loops;
+static Scope* scope;
 static char cur_ret; // 'v' = void、'i'、'p'、'4' = main の i32
 
 static void fn_begin(Function* fn) {
@@ -216,7 +226,8 @@ static void fn_begin(Function* fn) {
     slot_count = 0;
     terminated = false;
     loops = NULL;
-    cur_label = -1;
+    scope = NULL;
+    entry_label = cur_label = uid++;
 }
 
 static int new_id(void) { return uid++; }
@@ -327,8 +338,7 @@ static Slot* get_slot(int offset, char kind) {
         slots = realloc(slots, sizeof(*slots) * (size_t)slot_cap);
     }
     s = &slots[slot_count++];
-    s->offset = offset;
-    s->kind = kind == 'p' ? 'p' : 'i';
+    *s = (Slot){.offset = offset, .kind = kind == 'p' ? 'p' : 'i'};
     buf_printf(&entry_buf, "  %%s%d = alloca %s, align 8\n", offset, kind_ty(s->kind));
     return s;
 }
@@ -447,10 +457,11 @@ static void rt_noreturn(const char* name) {
 // ---- 前方宣言 ----
 
 static V gen_expr(Node* n);
+static V gen_expr_checked(Node* n);
 static V gen_cond(Node* n);
 static void gen_stmt(Node* n);
+static void gen_stmt_body(Node* n);
 static V gen_place(Node* n, char* kind);
-static V gen_value_of(Node* n, char want);
 
 static bool is_unit(Type* t) { return !t || t->kind == TY_VOID; }
 
@@ -803,6 +814,7 @@ static const BuiltinInfo* builtin_info(int b) {
     static const BuiltinInfo read_stdin = {"spell_read_stdin_chars", 'p', ""};
     static const BuiltinInfo stdin_char = {"spell_getchar", 'i', ""};
     static const BuiltinInfo exit_info = {"spell_exit", 'v', "i"};
+    static const BuiltinInfo int_array_repeat = {"spell_int_array_repeat", 'p', "pi"};
     switch (b) {
         case BUILTIN_PRINT_INT: return &print_int;
         case BUILTIN_PRINT_STR: return &print_str;
@@ -810,6 +822,7 @@ static const BuiltinInfo* builtin_info(int b) {
         case BUILTIN_READ_STDIN_CHARS: return &read_stdin;
         case BUILTIN_STDIN_CHAR: return &stdin_char;
         case BUILTIN_EXIT: return &exit_info;
+        case BUILTIN_INT_ARRAY_MUL: return &int_array_repeat;
         default: return NULL;
     }
 }
@@ -867,6 +880,24 @@ static void str_literal(int id) {
         id, id, STR_COUNT_IMMORTAL);
 }
 
+// クラスの構築は、基本出力に要る str だけ対応する
+static V gen_construct(Node* node) {
+    if (!is_str_type(node->type) || !node->func) {
+        unsupported("クラスの構築（%.*s）", node->len, node->name);
+    }
+    V args[MAX_PARAMS];
+    int n = 1;
+    for (Node* a = node->args; a; a = a->next) {
+        if (n == MAX_PARAMS) {
+            unsupported("引数が多すぎます");
+        }
+        args[n++] = gen_expr(a);
+    }
+    args[0] = rt_call('p', "spell_str_alloc", "p", v_null());
+    call_function(node->func, args, n);
+    return args[0];
+}
+
 static V gen_funcall(Node* node) {
     if (node->debug_call) {
         return v_const(0); // submit では debug() は引数ごと消える
@@ -878,21 +909,28 @@ static V gen_funcall(Node* node) {
         return v;
     }
     if (node->klass) {
-        unsupported("クラスの構築（%.*s）", node->len, node->name);
+        return gen_construct(node);
     }
     if (node->builtin) {
         const BuiltinInfo* bi = builtin_info(node->builtin);
         if (!bi) {
             unsupported("組み込みプリミティブ（%d）", node->builtin);
         }
-        V args[8];
+        V args[2];
         int n = 0;
         for (Node* a = node->args; a; a = a->next) {
+            if (n == 2) {
+                unsupported("組み込みプリミティブの引数");
+            }
             args[n++] = gen_expr(a);
         }
-        switch (strlen(bi->args)) {
+        if ((size_t)n != strlen(bi->args)) {
+            unsupported("組み込みプリミティブの引数");
+        }
+        switch (n) {
             case 0: return rt_call(bi->ret, bi->c_name, "");
             case 1: return rt_call(bi->ret, bi->c_name, bi->args, args[0]);
+            case 2: return rt_call(bi->ret, bi->c_name, bi->args, args[0], args[1]);
             default: unsupported("組み込みプリミティブの引数");
         }
     }
@@ -927,9 +965,6 @@ static V gen_mcall(Node* node) {
     }
     if (node->builtin) {
         unsupported("メソッドのプリミティブ（%d）", node->builtin);
-    }
-    if (node->array_repeat_fill) {
-        unsupported("配列の繰り返し");
     }
     Function* fn = node->func;
     if (!fn) {
@@ -986,20 +1021,30 @@ static V gen_newarray(Node* node) {
     return rt_call('p', name, "ii", n, fill);
 }
 
-static V gen_copy(Node* node) {
-    V src = as_p(gen_expr(node->left_child));
-    Type* t = node->type;
-    int depth = 0;
-    Type* leaf = t;
-    while (leaf && leaf->kind == TY_ARRAY && leaf->elem && leaf->elem->kind == TY_ARRAY) {
-        depth++;
-        leaf = leaf->elem;
+static Type* array_leaf(Type* t, int* depth) {
+    *depth = 0;
+    while (t && t->kind == TY_ARRAY && t->elem && t->elem->kind == TY_ARRAY) {
+        (*depth)++;
+        t = t->elem;
     }
+    return t;
+}
+
+static V copy_array(V src, Type* t) {
+    int depth;
+    Type* leaf = array_leaf(t, &depth);
     if (!elem_supported(leaf) || (leaf->elem && llkind(leaf->elem) == 'p')) {
         unsupported("この要素型の配列の複製");
     }
     return rt_call('p', "spell_array_copy", "pii", src, v_const(depth),
         v_const(layout_array_elem_stride(leaf)));
+}
+
+static V gen_copy(Node* node) {
+    if (!node->type || node->type->kind != TY_ARRAY) {
+        unsupported("配列以外の複製");
+    }
+    return copy_array(as_p(gen_expr(node->left_child)), node->type);
 }
 
 static V gen_append(Node* node) {
@@ -1047,6 +1092,45 @@ static V gen_append(Node* node) {
     return newlen;
 }
 
+// ---- スカラー要素配列の解放 ----
+
+static bool array_drop_depth(Type* type, int* depth) {
+    Type* leaf = array_leaf(type, depth);
+    return elem_supported(leaf) && llkind(leaf->elem) == 'i';
+}
+
+static void clear_place(V place, char kind) {
+    ln("store %s %s, ptr %s", kind_ty(kind), kind == 'p' ? "null" : "0", place.s);
+}
+
+static void release_array(V place, char kind, int depth) {
+    rt_call('v', "spell_array_free", "pi", load_place(place, kind), v_const(depth));
+}
+
+static void release_locals(DropVar* drops) {
+    for (DropVar* d = drops; d; d = d->next) {
+        int depth;
+        if (!array_drop_depth(d->type, &depth)) {
+            continue;
+        }
+        V place = slot_ptr(d->offset, 'p');
+        Slot* slot = find_slot(d->offset);
+        if (!slot->drop_initialized && d->offset > layout_param_area_bytes(cur_fn->nparams)) {
+            const char* zero = slot->kind == 'p' ? "null" : "0";
+            buf_printf(&entry_buf, "  store %s %s, ptr %s\n", kind_ty(slot->kind), zero, place.s);
+            slot->drop_initialized = true;
+        }
+        release_array(place, slot->kind, depth);
+        clear_place(place, slot->kind);
+    }
+}
+
+static void release_scopes(Scope* stop) {
+    for (Scope* s = scope; s != stop; s = s->parent) {
+        release_locals(s->drops);
+    }
+}
+
 // ---- 代入 ----
 
 static V gen_assign(Node* node) {
@@ -1054,9 +1138,6 @@ static V gen_assign(Node* node) {
     Type* rt = node->right_child->type;
     if (rt && rt->kind == TY_TUPLE) {
         unsupported("タプルの代入");
-    }
-    if (node->multi_save) {
-        unsupported("複数代入");
     }
     char k;
     V place, val;
@@ -1071,32 +1152,47 @@ static V gen_assign(Node* node) {
         val = gen_expr(node->right_child);
         place = gen_place(left, &k);
     }
+    int depth;
+    if (node->drop_old && array_drop_depth(left->type, &depth)) {
+        release_array(place, k, depth);
+    }
     if (left->kind == ND_INDEX) {
         store_elem(left->left_child->type, place, val);
-        return val;
+    } else {
+        val = coerce(val, k);
+        ln("store %s %s, ptr %s", kind_ty(k), val.s, place.s);
     }
-    val = coerce(val, k);
-    ln("store %s %s, ptr %s", kind_ty(k), val.s, place.s);
+    if (node->multi_move) {
+        Node* src = node->right_child;
+        if (src->kind == ND_LVAR || src->kind == ND_GVAR) {
+            char src_kind;
+            V src_place = gen_place(src, &src_kind);
+            clear_place(src_place, src_kind);
+        }
+    }
     return val;
 }
 
 // ---- 制御構文 ----
 
 static V gen_if_value(Node* node, bool want_value) {
+    if (is_unit(node->type)) {
+        want_value = false;
+    }
     int then_l = new_id(), else_l = new_id(), end_l = new_id();
     V c = as_b(gen_cond(node->cond));
     term("br i1 %s, label %%L%d, label %%L%d", c.s, then_l, node->els || want_value ? else_l : end_l);
     char kind = llkind(node->type);
-    if (is_unit(node->type)) {
-        want_value = false;
-    }
     V tv = v_const(0), ev = v_const(0);
     int t_end = -1, e_end = -1;
     bool t_open = false, e_open = false;
 
     emit_label(then_l);
     if (want_value) {
-        tv = coerce(gen_expr(node->then), kind);
+        tv = gen_expr(node->then);
+        if (!terminated) {
+            tv = coerce(tv, kind);
+        }
     } else {
         gen_stmt(node->then);
     }
@@ -1110,7 +1206,10 @@ static V gen_if_value(Node* node, bool want_value) {
         emit_label(else_l);
         if (node->els) {
             if (want_value) {
-                ev = coerce(gen_expr(node->els), kind);
+                ev = gen_expr(node->els);
+                if (!terminated) {
+                    ev = coerce(ev, kind);
+                }
             } else {
                 gen_stmt(node->els);
             }
@@ -1143,7 +1242,7 @@ static V gen_if_value(Node* node, bool want_value) {
 
 static void gen_while(Node* node) {
     int begin = new_id(), body = new_id(), cont = new_id(), end = new_id();
-    Loop loop = {.brk = end, .cont = cont, .next = loops};
+    Loop loop = {.brk = end, .cont = cont, .scope = scope, .next = loops};
     br(begin);
     emit_label(begin);
     V c = as_b(gen_cond(node->cond));
@@ -1175,14 +1274,20 @@ static Loop* loop_at(int depth) {
 }
 
 static void gen_return(Node* node) {
+    V v = node->left_child ? gen_expr(node->left_child) : v_const(0);
+    if (terminated) {
+        return;
+    }
+    if (node->ret_move_offset) {
+        V place = slot_ptr(node->ret_move_offset, 'p');
+        clear_place(place, find_slot(node->ret_move_offset)->kind);
+    }
+    release_scopes(NULL);
+    release_locals(cur_fn->drop_vars);
     if (cur_ret == 'v') {
-        if (node->left_child) {
-            gen_expr(node->left_child);
-        }
         term("ret void");
         return;
     }
-    V v = node->left_child ? gen_expr(node->left_child) : v_const(0);
     if (cur_ret == '4') {
         V i = as_i(v);
         V t = tmp('i');
@@ -1196,10 +1301,18 @@ static void gen_return(Node* node) {
 
 // ---- 式 ----
 
-static V gen_expr_checked(Node* n);
-
 static V gen_expr(Node* n) {
-    return gen_expr_checked(n);
+    if (!n->scope_drops) {
+        return gen_expr_checked(n);
+    }
+    Scope inner = {.drops = n->scope_drops, .parent = scope};
+    scope = &inner;
+    V result = gen_expr_checked(n);
+    if (!terminated) {
+        release_locals(inner.drops);
+    }
+    scope = inner.parent;
+    return result;
 }
 
 // 真偽値として使う式 → i1
@@ -1233,7 +1346,11 @@ static V gen_expr_checked(Node* n) {
         case ND_GVAR: {
             char k;
             V p = gen_place(n, &k);
-            return load_place(p, k);
+            V value = load_place(p, k);
+            if (n->move_read) {
+                clear_place(p, k);
+            }
+            return value;
         }
         case ND_BINOP: {
             V r = gen_binop(n);
@@ -1338,7 +1455,11 @@ static V gen_expr_checked(Node* n) {
                 gen_stmt(tail);
                 tail = tail->next;
             }
-            return gen_expr(tail);
+            V result = gen_expr(tail);
+            for (Node* f = n->drop_frees; f && !terminated; f = f->next) {
+                gen_stmt(f);
+            }
+            return result;
         }
         case ND_WHILE:
         case ND_RETURN:
@@ -1346,7 +1467,7 @@ static V gen_expr_checked(Node* n) {
         case ND_CONTINUE:
         case ND_ASSERT:
         case ND_INPUT_CONSTRAINT:
-            gen_stmt(n);
+            gen_stmt_body(n);
             return v_const(0);
         default:
             break;
@@ -1359,6 +1480,20 @@ static void gen_stmt(Node* n) {
     if (!n) {
         return;
     }
+    if (!n->scope_drops) {
+        gen_stmt_body(n);
+        return;
+    }
+    Scope inner = {.drops = n->scope_drops, .parent = scope};
+    scope = &inner;
+    gen_stmt_body(n);
+    if (!terminated) {
+        release_locals(inner.drops);
+    }
+    scope = inner.parent;
+}
+
+static void gen_stmt_body(Node* n) {
     switch (n->kind) {
         case ND_IF:
         case ND_CONDITIONAL:
@@ -1371,21 +1506,25 @@ static void gen_stmt(Node* n) {
             for (Node* s = n->body; s; s = s->next) {
                 gen_stmt(s);
             }
+            for (Node* f = n->drop_frees; f && !terminated; f = f->next) {
+                gen_stmt(f);
+            }
             return;
         case ND_RETURN:
             gen_return(n);
             return;
         case ND_BREAK:
-            br(loop_at(n->exit_depth > 0 ? n->exit_depth : 1)->brk);
+        case ND_CONTINUE: {
+            Loop* loop = loop_at(n->exit_depth > 0 ? n->exit_depth : 1);
+            release_scopes(loop->scope);
+            br(n->kind == ND_BREAK ? loop->brk : loop->cont);
             return;
-        case ND_CONTINUE:
-            br(loop_at(n->exit_depth > 0 ? n->exit_depth : 1)->cont);
-            return;
+        }
         case ND_ASSERT:
         case ND_INPUT_CONSTRAINT:
             return; // submit では検査しない
         default:
-            gen_expr(n);
+            gen_expr_checked(n);
             return;
     }
 }
@@ -1397,7 +1536,7 @@ static void emit_signature(Buf* b, Function* fn, bool names) {
         buf_puts(b, "i32 @main(i32 %argc, ptr %argv)");
         return;
     }
-    char r = ret_kind(fn);
+    char r = cur_ret; // 本体の ret と同じ型にする
     buf_printf(b, "%s ", r == 'v' ? "void" : kind_ty(r));
     fn_name(b, fn);
     buf_puts(b, "(");
@@ -1413,6 +1552,7 @@ static void emit_signature(Buf* b, Function* fn, bool names) {
 static void finish_function(Function* fn, bool is_internal) {
     // 末尾に落ちたときの戻り
     if (!terminated) {
+        release_locals(fn->drop_vars);
         if (cur_ret == 'v') {
             term("ret void");
         } else if (cur_ret == '4') {
@@ -1428,19 +1568,15 @@ static void finish_function(Function* fn, bool is_internal) {
         buf_puts(&out_fns, "internal ");
     }
     emit_signature(&out_fns, fn, true);
-    buf_puts(&out_fns, " {\nentry:\n");
+    buf_printf(&out_fns, " {\nL%d:\n", entry_label);
     buf_putn(&out_fns, entry_buf.p ? entry_buf.p : "", entry_buf.n);
-    buf_puts(&out_fns, "  br label %L_start\nL_start:\n");
     buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
     buf_puts(&out_fns, "}\n\n");
 }
 
 static void emit_function(Function* fn) {
     fn_begin(fn);
-    cur_ret = is_main(fn) ? '4' : ret_kind(fn);
-    int start = new_id();
-    (void)start;
-    cur_label = -2;
+    cur_ret = is_main(fn) ? '4' : is_fn_named(fn, "__spell_init") ? 'v' : ret_kind(fn);
     // 引数をスロットへ
     if (!is_main(fn)) {
         for (int i = 0; i < fn->nparams; i++) {
@@ -1477,6 +1613,23 @@ static void emit_function(Function* fn) {
                 break;
             }
         }
+    }
+    // 引数の束縛コピー: 借用でも暗黙借用でもない配列引数は、呼び出し側と
+    // 独立な複製をスロットへ戻してから本体に入る（メソッドの self は借用）
+    for (int i = fn->klass ? 1 : 0; i < fn->nparams && !is_main(fn); i++) {
+        if (fn->param_borrow[i] != BORROW_NONE || (fn->implicit_ro_params & (1ULL << i))) {
+            continue;
+        }
+        Type* pt = fn->param_types[i];
+        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_owned_class(pt))) {
+            continue;
+        }
+        if (pt->kind != TY_ARRAY) {
+            unsupported("%.*s のタプル・クラス引数の複製", fn->len, fn->name);
+        }
+        V sp = slot_ptr(layout_param_offset(i), 'p');
+        V copy = copy_array(load_place(sp, 'p'), pt);
+        ln("store ptr %s, ptr %s", copy.s, sp.s);
     }
     for (Node* s = fn->body; s; s = s->next) {
         gen_stmt(s);
@@ -1612,6 +1765,10 @@ static void append_cleaned_line(Buf* out, const char* line, size_t len, bool nor
     if (!strncmp(tmpb.p, "define ", 7)) {
         buf_puts(out, "define internal ");
         char* rest = tmpb.p + 7;
+        // static 関数は元から internal。二重に付けない
+        if (!strncmp(rest, "internal ", 9)) {
+            rest += 9;
+        }
         if (!strncmp(rest, "dso_local ", 10)) {
             rest += 10;
         }
@@ -1652,8 +1809,6 @@ static bool name_is_noreturn(const char* name) {
     return (n > 6 && !strcmp(name + n - 6, "_error")) || (n > 5 && !strcmp(name + n - 5, "_exit"))
         || !strcmp(name, "exit") || !strcmp(name, "_exit");
 }
-
-static void collect_refs(const char* text, size_t len, Buf* worklist_names);
 
 typedef struct {
     RtItem* items;
@@ -1820,10 +1975,12 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
         }
         buf_puts(&module, "; ----------------------\n\n");
     }
+    // ソースのコメントに現れる @名前 でランタイムを引かないよう、走査はここから
+    size_t code_start = module.n;
     buf_putn(&module, out_globals.p ? out_globals.p : "", out_globals.n);
     buf_puts(&module, "\n");
     buf_putn(&module, out_fns.p ? out_fns.p : "", out_fns.n);
-    append_runtime(&module, module.p);
+    append_runtime(&module, module.p + code_start);
     fwrite(module.p, 1, module.n, out);
     free(module.p);
 }

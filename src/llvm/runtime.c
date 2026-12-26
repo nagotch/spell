@@ -12,8 +12,7 @@
 //    `noreturn cold` の属性を付け直す（属性グループは取り除くため）。
 //  - 配列のレイアウトは現行のアセンブリ版と同じ。要素0を指すポインタを値とし、
 //    その 16 バイト手前に容量、8 バイト手前に長さを置く。
-//  - 確保したメモリは解放しない方針も現行と同じ（append の成長時の旧ブロックだけ
-//    解放フラグがあるときに解放する）。
+//  - スカラー要素の配列は、型検査が所有を確定した箇所で解放する。
 
 #include <stdint.h>
 #include <stdio.h>
@@ -95,6 +94,27 @@ RT void* spell_array_fill8(i64 n, i64 v) {
     return p;
 }
 
+RT void* spell_int_array_repeat(i64* data, i64 count) {
+    i64 len = header_of(data)->len;
+    if (count <= 0 || len == 0) {
+        return block_alloc(0, sizeof(*data), 0);
+    }
+    if (len == 1) {
+        return spell_array_fill64(count, data[0]);
+    }
+    i64 total = len * count;
+    i64* result = block_alloc(total, sizeof(*result), 0);
+    memcpy(result, data, len * sizeof(*result));
+    // 初期化済みの列を倍加し、最後は残りの長さだけコピーする
+    for (i64 filled = len; filled < total;) {
+        i64 rest = total - filled;
+        i64 step = filled < rest ? filled : rest;
+        memcpy(result + filled, result, step * sizeof(*result));
+        filled += step;
+    }
+    return result;
+}
+
 // append の成長。新しいブロックへ移して返す（realloc は使わない。別名が宙に浮くため）。
 // 容量は 2 倍（最小 8）。free_old のときだけ旧ブロックを解放する
 RT void* spell_array_grow(void* data, i64 stride, i64 free_old) {
@@ -131,6 +151,20 @@ RT void* spell_array_copy(void* data, i64 depth, i64 stride) {
         r[i] = spell_array_copy(src[i], depth - 1, stride);
     }
     return r;
+}
+
+RT void spell_array_free(void* data, i64 depth) {
+    if (!data) {
+        return;
+    }
+    ArrayHeader* h = header_of(data);
+    if (depth > 0) {
+        void** elements = data;
+        for (i64 i = 0; i < h->len; i++) {
+            spell_array_free(elements[i], depth - 1);
+        }
+    }
+    free(h);
 }
 
 // ---- 算術 ----
