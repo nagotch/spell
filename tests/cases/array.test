@@ -2283,7 +2283,6 @@ def main():
 3
 6
 
-
 === grid-transpose-int
 # [[int]] の転置（長方形・1xN・Nx1）
 --- run
