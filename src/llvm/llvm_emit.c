@@ -815,6 +815,8 @@ static const BuiltinInfo* builtin_info(int b) {
     static const BuiltinInfo stdin_char = {"spell_getchar", 'i', ""};
     static const BuiltinInfo exit_info = {"spell_exit", 'v', "i"};
     static const BuiltinInfo int_array_repeat = {"spell_int_array_repeat", 'p', "pi"};
+    static const BuiltinInfo int_array_slice = {"spell_int_array_slice", 'p', "pii"};
+    static const BuiltinInfo str_slice = {"spell_str_slice", 'p', "pii"};
     switch (b) {
         case BUILTIN_PRINT_INT: return &print_int;
         case BUILTIN_PRINT_STR: return &print_str;
@@ -823,8 +825,39 @@ static const BuiltinInfo* builtin_info(int b) {
         case BUILTIN_STDIN_CHAR: return &stdin_char;
         case BUILTIN_EXIT: return &exit_info;
         case BUILTIN_INT_ARRAY_MUL: return &int_array_repeat;
+        case BUILTIN_INT_ARRAY_SLICE: return &int_array_slice;
+        case BUILTIN_STR_SLICE: return &str_slice;
         default: return NULL;
     }
+}
+
+static V gen_builtin_call(int builtin, Node* receiver, Node* args) {
+    const BuiltinInfo* bi = builtin_info(builtin);
+    if (!bi) {
+        unsupported("組み込みプリミティブ（%d）", builtin);
+    }
+    V values[3];
+    size_t count = 0;
+    if (receiver) {
+        values[count++] = gen_expr(receiver);
+    }
+    for (Node* a = args; a; a = a->next) {
+        if (count == sizeof(values) / sizeof(values[0])) {
+            unsupported("組み込みプリミティブの引数");
+        }
+        values[count++] = gen_expr(a);
+    }
+    if (count != strlen(bi->args)) {
+        unsupported("組み込みプリミティブの引数");
+    }
+    switch (count) {
+        case 0: return rt_call(bi->ret, bi->c_name, "");
+        case 1: return rt_call(bi->ret, bi->c_name, bi->args, values[0]);
+        case 2: return rt_call(bi->ret, bi->c_name, bi->args, values[0], values[1]);
+        case 3: return rt_call(bi->ret, bi->c_name, bi->args, values[0], values[1], values[2]);
+    }
+    unsupported("組み込みプリミティブの引数");
+    return v_const(0);
 }
 
 static V call_function(Function* fn, V* args, int nargs) {
@@ -912,27 +945,7 @@ static V gen_funcall(Node* node) {
         return gen_construct(node);
     }
     if (node->builtin) {
-        const BuiltinInfo* bi = builtin_info(node->builtin);
-        if (!bi) {
-            unsupported("組み込みプリミティブ（%d）", node->builtin);
-        }
-        V args[2];
-        int n = 0;
-        for (Node* a = node->args; a; a = a->next) {
-            if (n == 2) {
-                unsupported("組み込みプリミティブの引数");
-            }
-            args[n++] = gen_expr(a);
-        }
-        if ((size_t)n != strlen(bi->args)) {
-            unsupported("組み込みプリミティブの引数");
-        }
-        switch (n) {
-            case 0: return rt_call(bi->ret, bi->c_name, "");
-            case 1: return rt_call(bi->ret, bi->c_name, bi->args, args[0]);
-            case 2: return rt_call(bi->ret, bi->c_name, bi->args, args[0], args[1]);
-            default: unsupported("組み込みプリミティブの引数");
-        }
+        return gen_builtin_call(node->builtin, NULL, node->args);
     }
     Function* fn = node->func;
     if (!fn) {
@@ -964,7 +977,7 @@ static V gen_mcall(Node* node) {
         unsupported("f-string の融合");
     }
     if (node->builtin) {
-        unsupported("メソッドのプリミティブ（%d）", node->builtin);
+        return gen_builtin_call(node->builtin, node->left_child, node->args);
     }
     Function* fn = node->func;
     if (!fn) {
@@ -1092,10 +1105,14 @@ static V gen_append(Node* node) {
     return newlen;
 }
 
-// ---- スカラー要素配列の解放 ----
+// ---- スカラー要素配列と str の解放 ----
 
-static bool array_drop_depth(Type* type, int* depth) {
-    Type* leaf = array_leaf(type, depth);
+static bool can_drop(Type* type) {
+    if (is_str_type(type)) {
+        return true;
+    }
+    int depth;
+    Type* leaf = array_leaf(type, &depth);
     return elem_supported(leaf) && llkind(leaf->elem) == 'i';
 }
 
@@ -1103,14 +1120,20 @@ static void clear_place(V place, char kind) {
     ln("store %s %s, ptr %s", kind_ty(kind), kind == 'p' ? "null" : "0", place.s);
 }
 
-static void release_array(V place, char kind, int depth) {
-    rt_call('v', "spell_array_free", "pi", load_place(place, kind), v_const(depth));
+static void release_value(V place, char kind, Type* type) {
+    V value = load_place(place, kind);
+    if (is_str_type(type)) {
+        rt_call('v', "spell_str_release", "p", value);
+    } else {
+        int depth;
+        array_leaf(type, &depth);
+        rt_call('v', "spell_array_free", "pi", value, v_const(depth));
+    }
 }
 
 static void release_locals(DropVar* drops) {
     for (DropVar* d = drops; d; d = d->next) {
-        int depth;
-        if (!array_drop_depth(d->type, &depth)) {
+        if (!can_drop(d->type)) {
             continue;
         }
         V place = slot_ptr(d->offset, 'p');
@@ -1120,7 +1143,7 @@ static void release_locals(DropVar* drops) {
             buf_printf(&entry_buf, "  store %s %s, ptr %s\n", kind_ty(slot->kind), zero, place.s);
             slot->drop_initialized = true;
         }
-        release_array(place, slot->kind, depth);
+        release_value(place, slot->kind, d->type);
         clear_place(place, slot->kind);
     }
 }
@@ -1152,9 +1175,8 @@ static V gen_assign(Node* node) {
         val = gen_expr(node->right_child);
         place = gen_place(left, &k);
     }
-    int depth;
-    if (node->drop_old && array_drop_depth(left->type, &depth)) {
-        release_array(place, k, depth);
+    if (node->drop_old && can_drop(left->type)) {
+        release_value(place, k, left->type);
     }
     if (left->kind == ND_INDEX) {
         store_elem(left->left_child->type, place, val);
@@ -1396,6 +1418,11 @@ static V gen_expr_checked(Node* n) {
         }
         case ND_ASSIGN: return gen_assign(n);
         case ND_COPY: return gen_copy(n);
+        case ND_VCOPY:
+            if (!is_str_type(n->type)) {
+                unsupported("value class の複製");
+            }
+            return rt_call('p', "spell_str_retain", "p", gen_expr(n->left_child));
         case ND_INDEX: {
             V p = index_addr(n, NULL);
             return load_elem(n->left_child->type, p);
@@ -1624,11 +1651,13 @@ static void emit_function(Function* fn) {
         if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_owned_class(pt))) {
             continue;
         }
-        if (pt->kind != TY_ARRAY) {
+        if (pt->kind != TY_ARRAY && !is_str_type(pt)) {
             unsupported("%.*s のタプル・クラス引数の複製", fn->len, fn->name);
         }
         V sp = slot_ptr(layout_param_offset(i), 'p');
-        V copy = copy_array(load_place(sp, 'p'), pt);
+        V value = load_place(sp, 'p');
+        V copy = is_str_type(pt) ? rt_call('p', "spell_str_retain", "p", value)
+                                : copy_array(value, pt);
         ln("store ptr %s, ptr %s", copy.s, sp.s);
     }
     for (Node* s = fn->body; s; s = s->next) {

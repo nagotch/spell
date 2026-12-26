@@ -18,7 +18,7 @@ ifneq ($(shell command -v $(CLANG) 2>/dev/null),)
 spell: | runtime.ll
 endif
 
-runtime.ll: llvm/runtime.c
+runtime.ll: llvm/runtime.c spell.h common/context.h
 	NIX_HARDENING_ENABLE= $(CLANG) -O1 -S -emit-llvm -fno-unwind-tables \
 		-fno-asynchronous-unwind-tables -fno-stack-protector -fno-ident \
 		-Wno-unused-command-line-argument -o $@ $<

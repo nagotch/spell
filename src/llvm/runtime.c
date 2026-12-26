@@ -12,12 +12,9 @@
 //    `noreturn cold` の属性を付け直す（属性グループは取り除くため）。
 //  - 配列のレイアウトは現行のアセンブリ版と同じ。要素0を指すポインタを値とし、
 //    その 16 バイト手前に容量、8 バイト手前に長さを置く。
-//  - スカラー要素の配列は、型検査が所有を確定した箇所で解放する。
+//  - スカラー要素の配列と単独の str は、型検査が所有を確定した箇所で解放する。
 
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "../spell.h"
 #include <unistd.h>
 
 typedef int64_t i64;
@@ -92,6 +89,20 @@ RT void* spell_array_fill8(i64 n, i64 v) {
     unsigned char* p = block_alloc(n, 1, 0);
     memset(p, (int)v, (size_t)header_of(p)->len);
     return p;
+}
+
+// 範囲は型検査が 0 <= lo <= hi <= len に正規化して渡す
+static void* array_slice(const void* data, i64 lo, i64 hi, size_t stride) {
+    i64 len = hi - lo;
+    void* result = block_alloc(len, stride, 0);
+    if (len) {
+        memcpy(result, (const char*)data + lo * stride, len * stride);
+    }
+    return result;
+}
+
+RT void* spell_int_array_slice(const i64* data, i64 lo, i64 hi) {
+    return array_slice(data, lo, hi, sizeof(*data));
 }
 
 RT void* spell_int_array_repeat(i64* data, i64 count) {
@@ -298,6 +309,24 @@ RT void* spell_str_alloc(void* chars) {
     s->chars = chars;
     s->count = 1;
     return s;
+}
+
+RT void* spell_str_retain(Str* s) {
+    if (s && s->count < STR_COUNT_IMMORTAL) {
+        s->count++;
+    }
+    return s;
+}
+
+RT void spell_str_release(Str* s) {
+    if (s && s->count < STR_COUNT_IMMORTAL && --s->count == 0) {
+        spell_array_free(s->chars, 0);
+        free(s);
+    }
+}
+
+RT void* spell_str_slice(const Str* s, i64 lo, i64 hi) {
+    return spell_str_alloc(array_slice(s->chars, lo, hi, 1));
 }
 
 RT void* spell_int_to_str(i64 n) {
