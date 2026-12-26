@@ -1387,6 +1387,17 @@ static V gen_expr_checked(Node* n) {
             return as_i(gen_expr(n->left_child));
         case ND_UNARY: {
             switch (n->op.unop) {
+                case OP_POPCOUNT:
+                    return rt_call('i', "llvm.ctpop.i64", "i", gen_expr(n->left_child));
+                case OP_CTZ:
+                case OP_CTZNZ: {
+                    V a = as_i(gen_expr(n->left_child));
+                    V r = tmp('i');
+                    // ctz(0) は 64。bits の高速経路ではループ条件が非ゼロを保証する
+                    ln("%s = call i64 @llvm.cttz.i64(i64 %s, i1 %s)", r.s, a.s,
+                        n->op.unop == OP_CTZNZ ? "true" : "false");
+                    return r;
+                }
                 case OP_NOT: {
                     V c = gen_cond(n);
                     return c;
@@ -1931,6 +1942,20 @@ static void append_runtime(Buf* out, const char* user_text) {
     }
     RtTable table = {0};
     parse_runtime(&table, src);
+    // 出力器から直接呼ぶ組み込みも、ランタイムと同様に参照された宣言だけを出す
+    static const struct {
+        const char* name;
+        const char* declaration;
+    } intrinsics[] = {
+        {"llvm.ctpop.i64", "declare i64 @llvm.ctpop.i64(i64)\n"},
+        {"llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1 immarg)\n"},
+    };
+    for (size_t i = 0; i < sizeof(intrinsics) / sizeof(intrinsics[0]); i++) {
+        const char* name = intrinsics[i].name;
+        if (!rt_find(&table, name, strlen(name))) {
+            rt_table_add(&table, strdup(name), strdup(intrinsics[i].declaration));
+        }
+    }
     rt_include_refs(&table, user_text);
     buf_puts(out, "\n; ---- runtime ----\n");
     // 宣言・定数を先に、定義を後に
