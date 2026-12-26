@@ -113,3 +113,73 @@ SP
 "$SPELL" --complexity a.sp > actual
 grep -F '未推定: join する文字列の長さが不明' actual
 
+
+=== c-for-complexity-counters
+# C 形式 for: 上昇・歩幅・降順・倍々のカウンタは反復回数を証明する（手書きの while では未推定）
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 100000)
+s = 0
+for (i = 0; i < n; i++):
+    s += i
+for (i = 0; i <= n; i += 3):
+    s += i
+for (k = 1; k < n; k *= 2):
+    s += k
+for (j = n - 1; j >= 0; j--):
+    s += j
+for (j = n; 0 < j; j -= 2):
+    s += j
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n + log(n)) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 1000)
+a = in[n]
+s = 0
+for (i = 0; i < a.len; i++):
+    for (j = i; j < n; j++):
+        s += a[i] ^ a[j]
+print(s)
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+
+=== c-for-complexity-unproven
+# 本体が i や上限を書き換える形・増えない倍々・値の分からない上限は反復回数を証明しない
+--- script
+for body in "i += 1" "n -= 1"; do
+cat > a.sp <<SP
+n = in
+a: [int] = []
+for (i = 0; i < n; i++):
+    $body
+print(n)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F '未推定: while の反復上限が不明' actual
+done
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 100000)
+for (k = 0; k < n; k *= 2):
+    n -= 1
+print(n)
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F '未推定: while の反復上限が不明' actual
+cat > c.sp <<'SP'
+>> n where(1 <= n <= 100000)
+a = in[n]
+t = 0
+for (i = 0; i < a.len; i++):
+    a <- 1
+    t += 1
+    if t > 5: !
+print(t)
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F "4行 未推定: while の反復上限が不明" actual
+

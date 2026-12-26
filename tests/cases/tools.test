@@ -101,3 +101,7 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_nasm2gas_tailcall.py"
 
+=== c-for-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_c_for_lsp.py"
+
