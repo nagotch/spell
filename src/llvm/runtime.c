@@ -1,0 +1,313 @@
+// spell の LLVM バックエンド用ランタイム（Phase 1 の最小版）。
+//
+// このファイルはコンパイラ本体にはリンクしない（src/Makefile が SRCS から外す）。
+// ビルド時に固定した clang で runtime.ll へ変換して実行ファイルの隣へ置き、
+// `spell --backend=llvm` が到達した関数だけをユーザ IR の後ろへ連結する
+// （llvm_emit.c の append_runtime）。
+//
+// 約束事:
+//  - 公開する関数は spell_ 接頭辞を付け、RT で修飾する（-O1 で未使用の定義が
+//    消えないようにするため。連結時に internal へ書き換える）。
+//  - noreturn な関数は名前が _error / _exit で終わること。連結時に
+//    `noreturn cold` の属性を付け直す（属性グループは取り除くため）。
+//  - 配列のレイアウトは現行のアセンブリ版と同じ。要素0を指すポインタを値とし、
+//    その 16 バイト手前に容量、8 バイト手前に長さを置く。
+//  - 確保したメモリは解放しない方針も現行と同じ（append の成長時の旧ブロックだけ
+//    解放フラグがあるときに解放する）。
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef int64_t i64;
+
+#define RT __attribute__((used))
+#define NORETURN __attribute__((noreturn, cold))
+
+// ---- 実行時エラー（submit モード。stderr へ書いて終了コード 1） ----
+
+static NORETURN void fail(const char* msg, size_t len) {
+    ssize_t r = write(2, msg, len);
+    (void)r;
+    exit(1);
+}
+
+#define FAIL(m) fail(m "\n", sizeof(m))
+
+RT NORETURN void spell_index_error(void) { FAIL("エラー: 添え字が範囲外です"); }
+RT NORETURN void spell_shift_error(void) { FAIL("エラー: シフト量が負です"); }
+RT NORETURN void spell_inf_error(void) { FAIL("エラー: inf の未定義演算です（inf - inf、inf * 0 など）"); }
+RT NORETURN void spell_unpack_error(void) { FAIL("エラー: 分解代入の個数が一致しません"); }
+
+// fflush(NULL) してから _exit（現行の __rt_spell_exit と同じ）
+RT NORETURN void spell_exit(i64 code) {
+    fflush(NULL);
+    _exit((int)code);
+}
+
+// ---- 配列 ----
+
+typedef struct {
+    i64 cap;
+    i64 len;
+} ArrayHeader;
+
+static inline ArrayHeader* header_of(void* data) { return (ArrayHeader*)data - 1; }
+
+static inline void* block_alloc(i64 n, i64 stride, int zero) {
+    if (n < 0) {
+        n = 0;
+    }
+    size_t bytes = sizeof(ArrayHeader) + (size_t)n * (size_t)stride;
+    ArrayHeader* h = zero ? calloc(1, bytes) : malloc(bytes);
+    h->cap = n;
+    h->len = n;
+    return h + 1;
+}
+
+// 長さ n・容量 n の未初期化の配列（n < 0 は空）
+RT void* spell_array_alloc(i64 n, i64 stride) { return block_alloc(n, stride, 0); }
+RT void* spell_array_zero(i64 n, i64 stride) { return block_alloc(n, stride, 1); }
+
+RT void* spell_array_fill64(i64 n, i64 v) {
+    i64* p = block_alloc(n, 8, 0);
+    i64 len = header_of(p)->len;
+    for (i64 i = 0; i < len; i++) {
+        p[i] = v;
+    }
+    return p;
+}
+
+RT void* spell_array_fill32(i64 n, i64 v) {
+    int32_t* p = block_alloc(n, 4, 0);
+    i64 len = header_of(p)->len;
+    for (i64 i = 0; i < len; i++) {
+        p[i] = (int32_t)v;
+    }
+    return p;
+}
+
+RT void* spell_array_fill8(i64 n, i64 v) {
+    unsigned char* p = block_alloc(n, 1, 0);
+    memset(p, (int)v, (size_t)header_of(p)->len);
+    return p;
+}
+
+// append の成長。新しいブロックへ移して返す（realloc は使わない。別名が宙に浮くため）。
+// 容量は 2 倍（最小 8）。free_old のときだけ旧ブロックを解放する
+RT void* spell_array_grow(void* data, i64 stride, i64 free_old) {
+    ArrayHeader* old = header_of(data);
+    i64 cap = old->cap * 2;
+    if (cap < 8) {
+        cap = 8;
+    }
+    ArrayHeader* h = malloc(sizeof(ArrayHeader) + (size_t)cap * (size_t)stride);
+    h->cap = cap;
+    h->len = old->len;
+    memcpy(h + 1, data, (size_t)old->len * (size_t)stride);
+    if (free_old) {
+        free(old);
+    }
+    return h + 1;
+}
+
+// 配列の構造複製（cap = len）。depth は内側の配列をあと何段複製するか、
+// stride は最も内側の要素の幅
+RT void* spell_array_copy(void* data, i64 depth, i64 stride) {
+    if (!data) {
+        return data;
+    }
+    i64 len = header_of(data)->len;
+    if (depth == 0) {
+        void* r = block_alloc(len, stride, 0);
+        memcpy(r, data, (size_t)len * (size_t)stride);
+        return r;
+    }
+    void** r = block_alloc(len, 8, 0);
+    void** src = data;
+    for (i64 i = 0; i < len; i++) {
+        r[i] = spell_array_copy(src[i], depth - 1, stride);
+    }
+    return r;
+}
+
+// ---- 算術 ----
+
+// 冪乗（繰り返し二乗法）。指数が負なら 0、指数 0 なら 1（0 ** 0 も 1）。
+// 提出モードの溢れは回り込み
+RT i64 spell_pow(i64 base, i64 exp) {
+    if (exp < 0) {
+        return 0;
+    }
+    uint64_t result = 1;
+    uint64_t b = (uint64_t)base;
+    while (exp > 0) {
+        if (exp & 1) {
+            result *= b;
+        }
+        b *= b;
+        exp >>= 1;
+    }
+    return (i64)result;
+}
+
+// inf 型（±INF = ±2^62 で飽和する整数の拡張）
+#define INF ((i64)1 << 62)
+
+static inline i64 clamp_inf(i64 x) { return x > INF ? INF : x < -INF ? -INF : x; }
+static inline int is_inf(i64 x) { return x == INF || x == -INF; }
+
+RT i64 spell_widen(i64 x) { return clamp_inf(x); }
+
+RT i64 spell_inf_add(i64 a, i64 b) {
+    if (is_inf(a)) {
+        if (b == -a) spell_inf_error();
+        return a;
+    }
+    if (is_inf(b)) {
+        return b;
+    }
+    return clamp_inf(a + b);
+}
+
+RT i64 spell_inf_sub(i64 a, i64 b) {
+    if (is_inf(a)) {
+        if (b == a) spell_inf_error();
+        return a;
+    }
+    if (is_inf(b)) {
+        return -b;
+    }
+    return clamp_inf(a - b);
+}
+
+RT i64 spell_inf_mul(i64 a, i64 b) {
+    if (a == 0 || b == 0) {
+        if (is_inf(a) || is_inf(b)) spell_inf_error();
+        return 0;
+    }
+    i64 r;
+    if (__builtin_mul_overflow(a, b, &r)) {
+        return ((a < 0) != (b < 0)) ? -INF : INF;
+    }
+    return clamp_inf(r);
+}
+
+// 床除算・Python 式の剰余（除数と同じ符号）
+static inline i64 floor_div(i64 a, i64 b) {
+    i64 q = a / b;
+    i64 r = a % b;
+    return (r != 0 && ((r ^ b) < 0)) ? q - 1 : q;
+}
+
+static inline i64 floor_mod(i64 a, i64 b) {
+    i64 r = a % b;
+    return (r != 0 && ((r ^ b) < 0)) ? r + b : r;
+}
+
+RT i64 spell_inf_div(i64 a, i64 b) {
+    if (is_inf(b)) {
+        if (is_inf(a)) spell_inf_error();
+        return 0;
+    }
+    if (is_inf(a) && b != 0) {
+        return ((a < 0) != (b < 0)) ? -INF : INF;
+    }
+    return floor_div(a, b);
+}
+
+RT i64 spell_inf_mod(i64 a, i64 b) {
+    if (is_inf(b)) {
+        if (is_inf(a)) spell_inf_error();
+        return a;
+    }
+    return floor_mod(a, b);
+}
+
+// ---- 入出力 ----
+
+RT i64 spell_putchar(i64 c) { return putchar((int)c); }
+RT i64 spell_getchar(void) { return getchar(); }
+
+// 10 進表記を buf の末尾から書き、先頭の位置を返す
+static char* int_digits(char* end, i64 n) {
+    uint64_t u = n < 0 ? 0 - (uint64_t)n : (uint64_t)n;
+    char* p = end;
+    do {
+        *--p = (char)('0' + u % 10);
+        u /= 10;
+    } while (u);
+    if (n < 0) {
+        *--p = '-';
+    }
+    return p;
+}
+
+RT i64 spell_print_int(i64 n) {
+    char buf[32];
+    char* end = buf + sizeof(buf) - 1;
+    *end = 0;
+    puts(int_digits(end, n));
+    return 0;
+}
+
+// str 実体: [0] = _chars（[char]）、[8] = 共有数
+typedef struct {
+    void* chars;
+    i64 count;
+} Str;
+
+RT void* spell_str_alloc(void* chars) {
+    Str* s = malloc(sizeof(Str));
+    s->chars = chars;
+    s->count = 1;
+    return s;
+}
+
+RT void* spell_int_to_str(i64 n) {
+    char buf[32];
+    char* end = buf + sizeof(buf);
+    char* p = int_digits(end, n);
+    i64 len = end - p;
+    void* chars = block_alloc(len, 1, 0);
+    memcpy(chars, p, (size_t)len);
+    return spell_str_alloc(chars);
+}
+
+// str の内容を stdout へ（改行なし）
+RT i64 spell_print_str(void* chars) {
+    i64 len = header_of(chars)->len;
+    if (len) {
+        fwrite(chars, 1, (size_t)len, stdout);
+    }
+    return 0;
+}
+
+// 標準入力（fd 0）の全内容を [char] 配列として読む
+RT void* spell_read_stdin_chars(void) {
+    size_t used = 0, cap = 0;
+    char* buf = NULL;
+    for (;;) {
+        if (used >= cap) {
+            cap = cap ? cap * 2 : 65536;
+            char* grown = realloc(buf, cap);
+            if (!grown) {
+                break;
+            }
+            buf = grown;
+        }
+        ssize_t r = read(0, buf + used, cap - used);
+        if (r <= 0) {
+            break;
+        }
+        used += (size_t)r;
+    }
+    void* chars = block_alloc((i64)used, 1, 0);
+    if (used) {
+        memcpy(chars, buf, used);
+    }
+    free(buf);
+    return chars;
+}

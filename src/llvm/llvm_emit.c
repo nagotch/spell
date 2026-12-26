@@ -1,0 +1,1829 @@
+#define _GNU_SOURCE
+// LLVM IR 出力器（--backend=llvm）。
+//
+// 型検査済みの AST から直接 .ll テキストを出す。現行の codegen.c（AST 直のスタックマシン
+// 式アセンブリ生成）と並存し、既定は変えない。方針:
+//  - ローカル変数はスロット（AST の offset）ごとに alloca し、mem2reg / SROA に任せる。
+//  - 値は i64（整数・bool・inf）か ptr（配列・クラス実体・関数値）。AST の型で決め、
+//    食い違う箇所だけ ptrtoint / inttoptr で橋渡しする（型が分かる限り inttoptr は出さない）。
+//  - 提出モードの仕様どおり、+ - * に nsw を付け、除算は素の sdiv（床除算の補正は select）。
+//  - ランタイムは C（runtime.c）で書き、ビルド時に runtime.ll へ。到達した関数だけを
+//    出力の末尾へ連結する（append_runtime）。
+//  - 未対応の構文は「LLVM バックエンド未対応: …」で止める（黙って誤った IR を出さない）。
+
+#include "spell.h"
+#include <stdarg.h>
+#include <unistd.h>
+
+bool const_int_value(Node* node, long* out);
+
+#define UNSUPPORTED_PREFIX "LLVM バックエンド未対応: "
+
+// ---- 可変長バッファ ----
+
+typedef struct {
+    char* p;
+    size_t n, cap;
+} Buf;
+
+static void buf_reserve(Buf* b, size_t extra) {
+    if (b->n + extra + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap : 4096;
+        while (cap < b->n + extra + 1) {
+            cap *= 2;
+        }
+        b->p = realloc(b->p, cap);
+        if (!b->p) {
+            error_plain("メモリを確保できませんでした");
+        }
+        b->cap = cap;
+    }
+}
+
+static void buf_putn(Buf* b, const char* s, size_t len) {
+    buf_reserve(b, len);
+    memcpy(b->p + b->n, s, len);
+    b->n += len;
+    b->p[b->n] = 0;
+}
+
+static void buf_puts(Buf* b, const char* s) { buf_putn(b, s, strlen(s)); }
+
+static void buf_vprintf(Buf* b, const char* fmt, va_list ap) {
+    va_list ap2;
+    va_copy(ap2, ap);
+    int len = vsnprintf(NULL, 0, fmt, ap2);
+    va_end(ap2);
+    buf_reserve(b, (size_t)len);
+    vsnprintf(b->p + b->n, (size_t)len + 1, fmt, ap);
+    b->n += (size_t)len;
+}
+
+static void buf_printf(Buf* b, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    buf_vprintf(b, fmt, ap);
+    va_end(ap);
+}
+
+static void unsupported(const char* fmt, ...) {
+    char msg[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    error_plain("%s%s", UNSUPPORTED_PREFIX, msg);
+}
+
+// ---- 値 ----
+//
+// t: 'i' = i64、'p' = ptr、'b' = i1（比較結果。必要になるまで zext しない）
+
+typedef struct {
+    char s[40];
+    char t;
+} V;
+
+static V v_const(long x) {
+    V v = {.t = 'i'};
+    snprintf(v.s, sizeof(v.s), "%ld", x);
+    return v;
+}
+
+static V v_null(void) {
+    V v = {.t = 'p'};
+    strcpy(v.s, "null");
+    return v;
+}
+
+static bool v_is_const(V v, long* out) {
+    if (v.t != 'i') {
+        return false;
+    }
+    char* end;
+    long x = strtol(v.s, &end, 10);
+    if (*end || v.s[0] == '%') {
+        return false;
+    }
+    *out = x;
+    return true;
+}
+
+static const char* kind_ty(char k) { return k == 'p' ? "ptr" : k == 'b' ? "i1" : "i64"; }
+
+// ---- 型 → 値の種別 ----
+
+static char llkind(Type* t) {
+    if (!t) {
+        return 'i';
+    }
+    switch (t->kind) {
+        case TY_ARRAY:
+        case TY_TUPLE:
+        case TY_FUNC:
+        case TY_ADDR:
+            return 'p';
+        case TY_CLASS:
+            if (class_has_lang(t->klass, "bool") || type_is_enum_class(t)) {
+                return 'i';
+            }
+            return 'p';
+        default:
+            return 'i';
+    }
+}
+
+// ---- モジュール全体の状態 ----
+
+typedef struct {
+    Function* fn;
+    int id;
+} FnEntry;
+
+typedef struct {
+    char* name;
+    int len;
+    int id;
+    char kind;
+} GvarEntry;
+
+static Function* prog_head;
+static Buf out_fns;     // 関数定義
+static Buf out_globals; // グローバル変数・文字列リテラル
+static FnEntry* fn_table;
+static int fn_count, fn_cap;
+static int fn_done;     // fn_table[0 .. fn_done) は出力済み
+static GvarEntry* gv_table;
+static int gv_count, gv_cap;
+static bool* lit_done;
+static int uid;         // 一時値・ラベルの通し番号
+
+static int fn_id(Function* fn) {
+    for (int i = 0; i < fn_count; i++) {
+        if (fn_table[i].fn == fn) {
+            return fn_table[i].id;
+        }
+    }
+    if (fn_count == fn_cap) {
+        fn_cap = fn_cap ? fn_cap * 2 : 64;
+        fn_table = realloc(fn_table, sizeof(*fn_table) * (size_t)fn_cap);
+    }
+    fn_table[fn_count].fn = fn;
+    fn_table[fn_count].id = fn_count;
+    return fn_table[fn_count++].id;
+}
+
+static bool is_fn_named(Function* fn, const char* name) {
+    return !fn->klass && !fn->name_tok && (size_t)fn->len == strlen(name)
+        && !memcmp(fn->name, name, (size_t)fn->len);
+}
+
+static bool is_main(Function* fn) {
+    return !fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4);
+}
+
+static bool is_prelude_init(Function* fn) { return is_fn_named(fn, "__spell_prelude_init"); }
+
+// ---- 関数ごとの状態 ----
+
+typedef struct {
+    int offset;
+    char kind;
+} Slot;
+
+typedef struct Loop Loop;
+struct Loop {
+    int brk, cont;
+    Loop* next;
+};
+
+static Function* cur_fn;
+static Buf entry_buf; // alloca
+static Buf body_buf;
+static Slot* slots;
+static int slot_count, slot_cap;
+static bool terminated;
+static int cur_label;
+static Loop* loops;
+static char cur_ret; // 'v' = void、'i'、'p'、'4' = main の i32
+
+static void fn_begin(Function* fn) {
+    cur_fn = fn;
+    entry_buf.n = 0;
+    body_buf.n = 0;
+    if (entry_buf.p) entry_buf.p[0] = 0;
+    if (body_buf.p) body_buf.p[0] = 0;
+    slot_count = 0;
+    terminated = false;
+    loops = NULL;
+    cur_label = -1;
+}
+
+static int new_id(void) { return uid++; }
+
+static void emit_label(int id) {
+    buf_printf(&body_buf, "L%d:\n", id);
+    terminated = false;
+    cur_label = id;
+}
+
+static void ensure_open(void) {
+    if (terminated) {
+        // 到達不能なコードにも所属ブロックが要る
+        emit_label(new_id());
+    }
+}
+
+static void ln(const char* fmt, ...) {
+    ensure_open();
+    va_list ap;
+    va_start(ap, fmt);
+    buf_puts(&body_buf, "  ");
+    buf_vprintf(&body_buf, fmt, ap);
+    buf_puts(&body_buf, "\n");
+    va_end(ap);
+}
+
+static void term(const char* fmt, ...) {
+    ensure_open();
+    va_list ap;
+    va_start(ap, fmt);
+    buf_puts(&body_buf, "  ");
+    buf_vprintf(&body_buf, fmt, ap);
+    buf_puts(&body_buf, "\n");
+    va_end(ap);
+    terminated = true;
+}
+
+static void br(int label) { term("br label %%L%d", label); }
+
+static V tmp(char kind) {
+    V v = {.t = kind};
+    snprintf(v.s, sizeof(v.s), "%%t%d", new_id());
+    return v;
+}
+
+static const char* vty(V v) { return kind_ty(v.t); }
+
+// ---- 種別の変換 ----
+
+static V coerce(V v, char want) {
+    if (v.t == want) {
+        return v;
+    }
+    V r = tmp(want);
+    if (want == 'i') {
+        if (v.t == 'b') {
+            ln("%s = zext i1 %s to i64", r.s, v.s);
+        } else {
+            if (!strcmp(v.s, "null")) {
+                return v_const(0);
+            }
+            ln("%s = ptrtoint ptr %s to i64", r.s, v.s);
+        }
+    } else if (want == 'p') {
+        long c;
+        if (v_is_const(v, &c) && c == 0) {
+            return v_null();
+        }
+        if (v.t == 'b') {
+            V t = coerce(v, 'i');
+            ln("%s = inttoptr i64 %s to ptr", r.s, t.s);
+        } else {
+            ln("%s = inttoptr i64 %s to ptr", r.s, v.s);
+        }
+    } else {
+        if (v.t == 'p') {
+            ln("%s = icmp ne ptr %s, null", r.s, v.s);
+        } else {
+            ln("%s = icmp ne i64 %s, 0", r.s, v.s);
+        }
+    }
+    return r;
+}
+
+static V as_i(V v) { return coerce(v, 'i'); }
+static V as_p(V v) { return coerce(v, 'p'); }
+static V as_b(V v) { return coerce(v, 'b'); }
+
+// ---- スロット（ローカル変数） ----
+
+static Slot* find_slot(int offset) {
+    for (int i = 0; i < slot_count; i++) {
+        if (slots[i].offset == offset) {
+            return &slots[i];
+        }
+    }
+    return NULL;
+}
+
+static Slot* get_slot(int offset, char kind) {
+    Slot* s = find_slot(offset);
+    if (s) {
+        return s;
+    }
+    if (slot_count == slot_cap) {
+        slot_cap = slot_cap ? slot_cap * 2 : 32;
+        slots = realloc(slots, sizeof(*slots) * (size_t)slot_cap);
+    }
+    s = &slots[slot_count++];
+    s->offset = offset;
+    s->kind = kind == 'p' ? 'p' : 'i';
+    buf_printf(&entry_buf, "  %%s%d = alloca %s, align 8\n", offset, kind_ty(s->kind));
+    return s;
+}
+
+static V slot_ptr(int offset, char kind) {
+    Slot* s = get_slot(offset, kind);
+    V v = {.t = 'p'};
+    snprintf(v.s, sizeof(v.s), "%%s%d", s->offset);
+    return v;
+}
+
+// rw 引数のスロットには呼び出し側の場所のアドレスが入っている
+static bool is_rw_param(Node* n) {
+    if (!n || n->kind != ND_LVAR || !cur_fn) {
+        return false;
+    }
+    int idx = layout_param_index(n->offset);
+    return idx >= 0 && idx < cur_fn->nparams && idx < MAX_PARAMS
+        && cur_fn->param_borrow[idx] == BORROW_RW;
+}
+
+// ---- 関数名・グローバル ----
+
+static void fn_name(Buf* b, Function* fn) {
+    int id = fn_id(fn);
+    buf_printf(b, "@f%d", id);
+}
+
+static char param_kind(Function* fn, int i) {
+    if (fn->param_borrow[i] == BORROW_RW) {
+        return 'p';
+    }
+    Type* t = fn->param_types[i];
+    if (!t && fn->klass && i == 0) {
+        return 'p';
+    }
+    return llkind(t);
+}
+
+static char ret_kind(Function* fn) {
+    Type* t = fn->return_type;
+    if (!t || t->kind == TY_VOID) {
+        return 'v';
+    }
+    return llkind(t);
+}
+
+static int gvar_id(Node* n) {
+    for (int i = 0; i < gv_count; i++) {
+        if (gv_table[i].len == n->len && !memcmp(gv_table[i].name, n->name, (size_t)n->len)) {
+            return i;
+        }
+    }
+    if (gv_count == gv_cap) {
+        gv_cap = gv_cap ? gv_cap * 2 : 32;
+        gv_table = realloc(gv_table, sizeof(*gv_table) * (size_t)gv_cap);
+    }
+    Type* t = find_global_type(n);
+    if (!t || t->kind == TY_UNKNOWN) {
+        t = n->type;
+    }
+    if (t && t->kind == TY_TUPLE) {
+        unsupported("タプルのグローバル変数");
+    }
+    GvarEntry* g = &gv_table[gv_count];
+    g->name = n->name;
+    g->len = n->len;
+    g->id = gv_count;
+    g->kind = llkind(t);
+    if (g->kind == 'p') {
+        buf_printf(&out_globals, "@g%d = internal global ptr null, align 8\n", g->id);
+    } else {
+        buf_printf(&out_globals, "@g%d = internal global i64 0, align 8\n", g->id);
+    }
+    return gv_count++;
+}
+
+static bool gvar_known(Node* n) {
+    for (int i = 0; i < gv_count; i++) {
+        if (gv_table[i].len == n->len && !memcmp(gv_table[i].name, n->name, (size_t)n->len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- ランタイム呼び出し ----
+
+static V rt_call(char ret, const char* name, const char* argfmt, ...) {
+    // argfmt は "i" / "p" の並び。可変引数は V
+    va_list ap;
+    va_start(ap, argfmt);
+    char args[256] = "";
+    for (const char* c = argfmt; *c; c++) {
+        V a = va_arg(ap, V);
+        a = coerce(a, *c);
+        char one[96];
+        snprintf(one, sizeof(one), "%s%s %s", args[0] ? ", " : "", kind_ty(*c), a.s);
+        strcat(args, one);
+    }
+    va_end(ap);
+    if (ret == 'v') {
+        ln("call void @%s(%s)", name, args);
+        return v_const(0);
+    }
+    V r = tmp(ret);
+    ln("%s = call %s @%s(%s)", r.s, kind_ty(ret), name, args);
+    return r;
+}
+
+static void rt_noreturn(const char* name) {
+    term("call void @%s()", name);
+    buf_puts(&body_buf, "  unreachable\n");
+}
+
+// ---- 前方宣言 ----
+
+static V gen_expr(Node* n);
+static V gen_cond(Node* n);
+static void gen_stmt(Node* n);
+static V gen_place(Node* n, char* kind);
+static V gen_value_of(Node* n, char want);
+
+static bool is_unit(Type* t) { return !t || t->kind == TY_VOID; }
+
+// ---- 配列の補助 ----
+
+static bool elem_supported(Type* arr) {
+    if (!arr || arr->kind != TY_ARRAY || !arr->elem) {
+        return false;
+    }
+    int es = layout_array_elem_stride(arr);
+    if (es != 1 && es != 4 && es != 8) {
+        return false;
+    }
+    TypeKind k = arr->elem->kind;
+    return k != TY_TUPLE && k != TY_FLOAT;
+}
+
+static V array_len(V arr) {
+    V p = tmp('p');
+    ln("%s = getelementptr inbounds i8, ptr %s, i64 -8", p.s, as_p(arr).s);
+    V l = tmp('i');
+    ln("%s = load i64, ptr %s", l.s, p.s);
+    return l;
+}
+
+static V load_elem(Type* arr_type, V ptr) {
+    int es = layout_array_elem_stride(arr_type);
+    char k = llkind(arr_type->elem);
+    V r = tmp(k);
+    if (es == 1) {
+        V b = tmp('i');
+        ln("%s = load i8, ptr %s", b.s, ptr.s);
+        ln("%s = zext i8 %s to i64", r.s, b.s);
+    } else if (es == 4) {
+        V b = tmp('i');
+        ln("%s = load i32, ptr %s", b.s, ptr.s);
+        ln("%s = sext i32 %s to i64", r.s, b.s);
+    } else {
+        ln("%s = load %s, ptr %s", r.s, kind_ty(k), ptr.s);
+    }
+    return r;
+}
+
+static void store_elem(Type* arr_type, V ptr, V val) {
+    int es = layout_array_elem_stride(arr_type);
+    char k = llkind(arr_type->elem);
+    if (es == 1) {
+        V t = tmp('i');
+        ln("%s = trunc i64 %s to i8", t.s, as_i(val).s);
+        ln("store i8 %s, ptr %s", t.s, ptr.s);
+    } else if (es == 4) {
+        V t = tmp('i');
+        ln("%s = trunc i64 %s to i32", t.s, as_i(val).s);
+        ln("store i32 %s, ptr %s", t.s, ptr.s);
+    } else {
+        val = coerce(val, k);
+        ln("store %s %s, ptr %s", kind_ty(k), val.s, ptr.s);
+    }
+}
+
+// 添え字の正規化と検査。許可範囲は -len..len-1。idx は正規化済みの添え字（i64）を返す
+static V index_checked(Node* node, V arr, V idx) {
+    if (node->idx_trusted) {
+        return idx;
+    }
+    V len = array_len(arr);
+    long c;
+    bool nonneg_const = v_is_const(idx, &c) && c >= 0;
+    V norm = idx;
+    if (!nonneg_const) {
+        V neg = tmp('b');
+        ln("%s = icmp slt i64 %s, 0", neg.s, idx.s);
+        V sum = tmp('i');
+        ln("%s = add i64 %s, %s", sum.s, idx.s, len.s);
+        norm = tmp('i');
+        ln("%s = select i1 %s, i64 %s, i64 %s", norm.s, neg.s, sum.s, idx.s);
+    }
+    if (node->idx_normalize_only) {
+        return norm;
+    }
+    V ok = tmp('b');
+    ln("%s = icmp ult i64 %s, %s", ok.s, norm.s, len.s);
+    int good = new_id(), bad = new_id();
+    term("br i1 %s, label %%L%d, label %%L%d", ok.s, good, bad);
+    emit_label(bad);
+    rt_noreturn("spell_index_error");
+    emit_label(good);
+    return norm;
+}
+
+// 配列要素のアドレス
+static V index_addr(Node* node, V* arr_out) {
+    Node* base = node->left_child;
+    if (!elem_supported(base->type)) {
+        unsupported("この要素型の配列の添え字（%d）", base->type ? (int)base->type->kind : -1);
+    }
+    V arr = as_p(gen_expr(base));
+    V idx = as_i(gen_expr(node->right_child));
+    idx = index_checked(node, arr, idx);
+    int es = layout_array_elem_stride(base->type);
+    V off = idx;
+    if (es != 1) {
+        off = tmp('i');
+        ln("%s = mul nsw i64 %s, %d", off.s, idx.s, es);
+    }
+    V p = tmp('p');
+    ln("%s = getelementptr inbounds i8, ptr %s, i64 %s", p.s, arr.s, off.s);
+    if (arr_out) {
+        *arr_out = arr;
+    }
+    return p;
+}
+
+// ---- 場所（左辺値） ----
+
+static V gvar_ptr(Node* n, char* kind) {
+    int id = gvar_id(n);
+    *kind = gv_table[id].kind;
+    V v = {.t = 'p'};
+    snprintf(v.s, sizeof(v.s), "@g%d", id);
+    return v;
+}
+
+static V gen_place(Node* n, char* kind) {
+    switch (n->kind) {
+        case ND_LVAR: {
+            if (is_rw_param(n)) {
+                V sp = slot_ptr(n->offset, 'p');
+                V p = tmp('p');
+                ln("%s = load ptr, ptr %s", p.s, sp.s);
+                *kind = llkind(n->type);
+                return p;
+            }
+            Slot* s = get_slot(n->offset, llkind(n->type));
+            *kind = s->kind;
+            return slot_ptr(n->offset, s->kind);
+        }
+        case ND_GVAR:
+            return gvar_ptr(n, kind);
+        case ND_INDEX: {
+            V p = index_addr(n, NULL);
+            *kind = llkind(n->left_child->type->elem);
+            return p;
+        }
+        case ND_MEMBER: {
+            if (n->func) {
+                unsupported("プロパティの代入");
+            }
+            V base = as_p(gen_expr(n->left_child));
+            V p = tmp('p');
+            ln("%s = getelementptr inbounds i8, ptr %s, i64 %d", p.s, base.s, n->offset);
+            *kind = llkind(n->type);
+            return p;
+        }
+        case ND_UNARY:
+            if (n->op.unop == OP_DEREF) {
+                *kind = llkind(n->type);
+                return as_p(gen_expr(n->left_child));
+            }
+            break;
+        default:
+            break;
+    }
+    unsupported("代入先の形式（ノード種別 %d）", (int)n->kind);
+    return v_null();
+}
+
+static V load_place(V ptr, char kind) {
+    V r = tmp(kind);
+    ln("%s = load %s, ptr %s", r.s, kind_ty(kind), ptr.s);
+    return r;
+}
+
+// ---- 算術 ----
+
+static V binop_plain(const char* op, V a, V b) {
+    V r = tmp('i');
+    ln("%s = %s i64 %s, %s", r.s, op, as_i(a).s, as_i(b).s);
+    return r;
+}
+
+static V floor_divmod(bool is_mod, V a, V b, Node* rhs) {
+    a = as_i(a);
+    b = as_i(b);
+    long c;
+    bool have_const = rhs && v_is_const(b, &c);
+    V q = tmp('i'), r = tmp('i');
+    ln("%s = sdiv i64 %s, %s", q.s, a.s, b.s);
+    ln("%s = srem i64 %s, %s", r.s, a.s, b.s);
+    V adj = tmp('b');
+    if (have_const && c > 0) {
+        ln("%s = icmp slt i64 %s, 0", adj.s, r.s);
+    } else if (have_const && c < 0) {
+        ln("%s = icmp sgt i64 %s, 0", adj.s, r.s);
+    } else {
+        V nz = tmp('b'), x = tmp('i'), ng = tmp('b');
+        ln("%s = icmp ne i64 %s, 0", nz.s, r.s);
+        ln("%s = xor i64 %s, %s", x.s, r.s, b.s);
+        ln("%s = icmp slt i64 %s, 0", ng.s, x.s);
+        ln("%s = and i1 %s, %s", adj.s, nz.s, ng.s);
+    }
+    V res = tmp('i');
+    if (is_mod) {
+        V plus = tmp('i');
+        ln("%s = add i64 %s, %s", plus.s, r.s, b.s);
+        ln("%s = select i1 %s, i64 %s, i64 %s", res.s, adj.s, plus.s, r.s);
+    } else {
+        V minus = tmp('i');
+        ln("%s = sub i64 %s, 1", minus.s, q.s);
+        ln("%s = select i1 %s, i64 %s, i64 %s", res.s, adj.s, minus.s, q.s);
+    }
+    return res;
+}
+
+// シフト: 量が負なら実行時エラー、64 以上なら左は 0・右は符号拡張
+static V shift_op(bool left, V a, V amt, Node* rhs) {
+    a = as_i(a);
+    amt = as_i(amt);
+    long c;
+    if (v_is_const(amt, &c)) {
+        if (c >= 64) {
+            if (left) {
+                return v_const(0);
+            }
+            V r = tmp('i');
+            ln("%s = ashr i64 %s, 63", r.s, a.s);
+            return r;
+        }
+        if (c <= 0) {
+            return a;
+        }
+        V r = tmp('i');
+        ln("%s = %s i64 %s, %ld", r.s, left ? "shl" : "ashr", a.s, c);
+        return r;
+    }
+    (void)rhs;
+    V neg = tmp('b');
+    ln("%s = icmp slt i64 %s, 0", neg.s, amt.s);
+    int bad = new_id(), good = new_id();
+    term("br i1 %s, label %%L%d, label %%L%d", neg.s, bad, good);
+    emit_label(bad);
+    rt_noreturn("spell_shift_error");
+    emit_label(good);
+    V big = tmp('b');
+    ln("%s = icmp ugt i64 %s, 63", big.s, amt.s);
+    V res = tmp('i');
+    if (left) {
+        V masked = tmp('i'), sh = tmp('i');
+        ln("%s = and i64 %s, 63", masked.s, amt.s);
+        ln("%s = shl i64 %s, %s", sh.s, a.s, masked.s);
+        ln("%s = select i1 %s, i64 0, i64 %s", res.s, big.s, sh.s);
+    } else {
+        V clamped = tmp('i');
+        ln("%s = select i1 %s, i64 63, i64 %s", clamped.s, big.s, amt.s);
+        ln("%s = ashr i64 %s, %s", res.s, a.s, clamped.s);
+    }
+    return res;
+}
+
+static V compare(const char* pred, V a, V b) {
+    V r = tmp('b');
+    if (a.t == 'p' && b.t == 'p') {
+        ln("%s = icmp %s ptr %s, %s", r.s, pred, a.s, b.s);
+    } else {
+        ln("%s = icmp %s i64 %s, %s", r.s, pred, as_i(a).s, as_i(b).s);
+    }
+    return r;
+}
+
+// && と ||（短絡）。結果は i1
+static V logical(bool is_and, Node* node) {
+    V l = as_b(gen_cond(node->left_child));
+    int lhs_end = cur_label;
+    int rhs = new_id(), done = new_id();
+    if (is_and) {
+        term("br i1 %s, label %%L%d, label %%L%d", l.s, rhs, done);
+    } else {
+        term("br i1 %s, label %%L%d, label %%L%d", l.s, done, rhs);
+    }
+    emit_label(rhs);
+    V r = as_b(gen_cond(node->right_child));
+    int rhs_end = cur_label;
+    br(done);
+    emit_label(done);
+    V res = tmp('b');
+    ln("%s = phi i1 [ %s, %%L%d ], [ %s, %%L%d ]", res.s, is_and ? "false" : "true", lhs_end,
+        r.s, rhs_end);
+    return res;
+}
+
+static V gen_binop(Node* node) {
+    BinOp op = node->op.binop;
+    if (op == OP_AND || op == OP_OR) {
+        return logical(op == OP_AND, node);
+    }
+    V a = gen_expr(node->left_child);
+    V b = gen_expr(node->right_child);
+    switch (op) {
+        case OP_ADD: return binop_plain("add nsw", a, b);
+        case OP_SUB: return binop_plain("sub nsw", a, b);
+        case OP_MUL: return binop_plain("mul nsw", a, b);
+        case OP_WADD: return binop_plain("add", a, b);
+        case OP_WSUB: return binop_plain("sub", a, b);
+        case OP_WMUL: return binop_plain("mul", a, b);
+        case OP_BITAND: return binop_plain("and", a, b);
+        case OP_BITOR: return binop_plain("or", a, b);
+        case OP_BITXOR: return binop_plain("xor", a, b);
+        case OP_DIV: return floor_divmod(false, a, b, node->right_child);
+        case OP_MOD: return floor_divmod(true, a, b, node->right_child);
+        case OP_SHL: return shift_op(true, a, b, node->right_child);
+        case OP_SHR: return shift_op(false, a, b, node->right_child);
+        case OP_EQ: return compare("eq", a, b);
+        case OP_NE: return compare("ne", a, b);
+        case OP_LT: return compare("slt", a, b);
+        case OP_LE: return compare("sle", a, b);
+        default:
+            break;
+    }
+    unsupported("二項演算 %d", (int)op);
+    return v_const(0);
+}
+
+static V gen_satop(Node* node) {
+    V a = gen_expr(node->left_child);
+    V b = gen_expr(node->right_child);
+    const char* name = NULL;
+    switch (node->op.binop) {
+        case OP_ADD: name = "spell_inf_add"; break;
+        case OP_SUB: name = "spell_inf_sub"; break;
+        case OP_MUL: name = "spell_inf_mul"; break;
+        case OP_DIV: name = "spell_inf_div"; break;
+        case OP_MOD: name = "spell_inf_mod"; break;
+        default: unsupported("inf の演算 %d", (int)node->op.binop);
+    }
+    return rt_call('i', name, "ii", a, b);
+}
+
+// ---- 呼び出し ----
+
+typedef struct {
+    const char* c_name;
+    char ret;       // 'v' / 'i' / 'p'
+    const char* args;
+} BuiltinInfo;
+
+static const BuiltinInfo* builtin_info(int b) {
+    static const BuiltinInfo print_int = {"spell_print_int", 'i', "i"};
+    static const BuiltinInfo print_str = {"spell_print_str", 'i', "p"};
+    static const BuiltinInfo int_to_str = {"spell_int_to_str", 'p', "i"};
+    static const BuiltinInfo read_stdin = {"spell_read_stdin_chars", 'p', ""};
+    static const BuiltinInfo stdin_char = {"spell_getchar", 'i', ""};
+    static const BuiltinInfo exit_info = {"spell_exit", 'v', "i"};
+    switch (b) {
+        case BUILTIN_PRINT_INT: return &print_int;
+        case BUILTIN_PRINT_STR: return &print_str;
+        case BUILTIN_INT_TO_STR: return &int_to_str;
+        case BUILTIN_READ_STDIN_CHARS: return &read_stdin;
+        case BUILTIN_STDIN_CHAR: return &stdin_char;
+        case BUILTIN_EXIT: return &exit_info;
+        default: return NULL;
+    }
+}
+
+static V call_function(Function* fn, V* args, int nargs) {
+    char ret = ret_kind(fn);
+    char buf[1024] = "";
+    for (int i = 0; i < nargs; i++) {
+        char k = i < fn->nparams ? param_kind(fn, i) : 'i';
+        V a = coerce(args[i], k);
+        char one[96];
+        snprintf(one, sizeof(one), "%s%s %s", i ? ", " : "", kind_ty(k), a.s);
+        strcat(buf, one);
+    }
+    Buf name = {0};
+    fn_name(&name, fn);
+    V r = v_const(0);
+    if (ret == 'v') {
+        ln("call void %s(%s)", name.p, buf);
+    } else {
+        r = tmp(ret);
+        ln("%s = call %s %s(%s)", r.s, kind_ty(ret), name.p, buf);
+    }
+    free(name.p);
+    return r;
+}
+
+static int count_nodes(Node* list) {
+    int n = 0;
+    for (Node* a = list; a; a = a->next) {
+        n++;
+    }
+    return n;
+}
+
+static void str_literal(int id) {
+    if (!lit_done) {
+        lit_done = calloc((size_t)str_lit_total() + 1, sizeof(bool));
+    }
+    if (lit_done[id]) {
+        return;
+    }
+    lit_done[id] = true;
+    char* bytes;
+    int len;
+    str_lit_get(id, &bytes, &len);
+    buf_printf(&out_globals, "@lit%dc = private global { i64, i64, [%d x i8] } { i64 %d, i64 %d, [%d x i8] c\"",
+        id, len, len, len, len);
+    for (int i = 0; i < len; i++) {
+        buf_printf(&out_globals, "\\%02X", (unsigned char)bytes[i]);
+    }
+    buf_printf(&out_globals, "\" }, align 8\n");
+    buf_printf(&out_globals,
+        "@lit%d = private global { ptr, i64 } { ptr getelementptr inbounds (i8, ptr @lit%dc, i64 16), i64 %ld }, align 8\n",
+        id, id, STR_COUNT_IMMORTAL);
+}
+
+static V gen_funcall(Node* node) {
+    if (node->debug_call) {
+        return v_const(0); // submit では debug() は引数ごと消える
+    }
+    if (node->lit_id > 0) {
+        str_literal(node->lit_id);
+        V v = {.t = 'p'};
+        snprintf(v.s, sizeof(v.s), "@lit%d", node->lit_id);
+        return v;
+    }
+    if (node->klass) {
+        unsupported("クラスの構築（%.*s）", node->len, node->name);
+    }
+    if (node->builtin) {
+        const BuiltinInfo* bi = builtin_info(node->builtin);
+        if (!bi) {
+            unsupported("組み込みプリミティブ（%d）", node->builtin);
+        }
+        V args[8];
+        int n = 0;
+        for (Node* a = node->args; a; a = a->next) {
+            args[n++] = gen_expr(a);
+        }
+        switch (strlen(bi->args)) {
+            case 0: return rt_call(bi->ret, bi->c_name, "");
+            case 1: return rt_call(bi->ret, bi->c_name, bi->args, args[0]);
+            default: unsupported("組み込みプリミティブの引数");
+        }
+    }
+    Function* fn = node->func;
+    if (!fn) {
+        if (node->len == 7 && !memcmp(node->name, "putchar", 7)) {
+            V a = gen_expr(node->args);
+            return rt_call('i', "spell_putchar", "i", a);
+        }
+        if (node->len == 7 && !memcmp(node->name, "getchar", 7)) {
+            return rt_call('i', "spell_getchar", "");
+        }
+        fn = find_plain_function(prog_head, node->name, node->len);
+        if (!fn) {
+            unsupported("外部関数 %.*s の呼び出し", node->len, node->name);
+        }
+    }
+    V args[MAX_PARAMS];
+    int n = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        if (n == MAX_PARAMS) {
+            unsupported("引数が多すぎます");
+        }
+        args[n++] = gen_expr(a);
+    }
+    return call_function(fn, args, n);
+}
+
+static V gen_mcall(Node* node) {
+    if (node->fstr_parts) {
+        unsupported("f-string の融合");
+    }
+    if (node->builtin) {
+        unsupported("メソッドのプリミティブ（%d）", node->builtin);
+    }
+    if (node->array_repeat_fill) {
+        unsupported("配列の繰り返し");
+    }
+    Function* fn = node->func;
+    if (!fn) {
+        unsupported("メソッド呼び出しの解決先がありません");
+    }
+    V args[MAX_PARAMS];
+    int n = 0;
+    args[n++] = gen_expr(node->left_child);
+    for (Node* a = node->args; a; a = a->next) {
+        if (n == MAX_PARAMS) {
+            unsupported("引数が多すぎます");
+        }
+        args[n++] = gen_expr(a);
+    }
+    return call_function(fn, args, n);
+}
+
+// ---- 配列の生成・操作 ----
+
+static V gen_array_literal(Node* node) {
+    Type* t = node->type;
+    if (!elem_supported(t)) {
+        unsupported("この要素型の配列リテラル");
+    }
+    int es = layout_array_elem_stride(t);
+    int n = node->array_len;
+    V arr = rt_call('p', "spell_array_alloc", "ii", v_const(n), v_const(es));
+    int i = 0;
+    for (Node* e = node->body; e; e = e->next, i++) {
+        V v = gen_expr(e);
+        V p = tmp('p');
+        ln("%s = getelementptr inbounds i8, ptr %s, i64 %d", p.s, arr.s, i * es);
+        store_elem(t, p, v);
+    }
+    return arr;
+}
+
+static V gen_newarray(Node* node) {
+    Type* t = node->type;
+    if (!elem_supported(t) || t->elem->kind == TY_ARRAY || is_str_type(t->elem)) {
+        unsupported("この要素型の [fill; n]");
+    }
+    int es = layout_array_elem_stride(t);
+    V fill = gen_expr(node->left_child);
+    V n = as_i(gen_expr(node->right_child));
+    long c;
+    if (v_is_const(as_i(fill), &c) && c == 0 && fill.t == 'i') {
+        return rt_call('p', "spell_array_zero", "ii", n, v_const(es));
+    }
+    const char* name = es == 1 ? "spell_array_fill8" : es == 4 ? "spell_array_fill32" : "spell_array_fill64";
+    if (llkind(t->elem) == 'p') {
+        unsupported("ポインタ要素の [fill; n]");
+    }
+    return rt_call('p', name, "ii", n, fill);
+}
+
+static V gen_copy(Node* node) {
+    V src = as_p(gen_expr(node->left_child));
+    Type* t = node->type;
+    int depth = 0;
+    Type* leaf = t;
+    while (leaf && leaf->kind == TY_ARRAY && leaf->elem && leaf->elem->kind == TY_ARRAY) {
+        depth++;
+        leaf = leaf->elem;
+    }
+    if (!elem_supported(leaf) || (leaf->elem && llkind(leaf->elem) == 'p')) {
+        unsupported("この要素型の配列の複製");
+    }
+    return rt_call('p', "spell_array_copy", "pii", src, v_const(depth),
+        v_const(layout_array_elem_stride(leaf)));
+}
+
+static V gen_append(Node* node) {
+    Type* t = node->left_child->type;
+    if (!elem_supported(t)) {
+        unsupported("この要素型への append");
+    }
+    int es = layout_array_elem_stride(t);
+    char k;
+    V slot = gen_place(node->left_child, &k);
+    V val = gen_expr(node->args);
+    V arr0 = load_place(slot, 'p');
+    V len = array_len(arr0);
+    V cp = tmp('p');
+    ln("%s = getelementptr inbounds i8, ptr %s, i64 -16", cp.s, arr0.s);
+    V cap = tmp('i');
+    ln("%s = load i64, ptr %s", cap.s, cp.s);
+    V full = tmp('b');
+    ln("%s = icmp uge i64 %s, %s", full.s, len.s, cap.s);
+    int grow = new_id(), join = new_id();
+    int before = cur_label;
+    term("br i1 %s, label %%L%d, label %%L%d", full.s, grow, join);
+    emit_label(grow);
+    V arr1 = rt_call('p', "spell_array_grow", "pii", arr0, v_const(es),
+        v_const(node->append_free_old ? 1 : 0));
+    ln("store ptr %s, ptr %s", arr1.s, slot.s);
+    int grown = cur_label;
+    br(join);
+    emit_label(join);
+    V arr = tmp('p');
+    ln("%s = phi ptr [ %s, %%L%d ], [ %s, %%L%d ]", arr.s, arr0.s, before, arr1.s, grown);
+    V off = len;
+    if (es != 1) {
+        off = tmp('i');
+        ln("%s = mul nsw i64 %s, %d", off.s, len.s, es);
+    }
+    V ep = tmp('p');
+    ln("%s = getelementptr inbounds i8, ptr %s, i64 %s", ep.s, arr.s, off.s);
+    store_elem(t, ep, val);
+    V newlen = tmp('i');
+    ln("%s = add nsw i64 %s, 1", newlen.s, len.s);
+    V lp = tmp('p');
+    ln("%s = getelementptr inbounds i8, ptr %s, i64 -8", lp.s, arr.s);
+    ln("store i64 %s, ptr %s", newlen.s, lp.s);
+    return newlen;
+}
+
+// ---- 代入 ----
+
+static V gen_assign(Node* node) {
+    Node* left = node->left_child;
+    Type* rt = node->right_child->type;
+    if (rt && rt->kind == TY_TUPLE) {
+        unsupported("タプルの代入");
+    }
+    if (node->multi_save) {
+        unsupported("複数代入");
+    }
+    char k;
+    V place, val;
+    if (node->opassign_hoisted) {
+        // 複合代入: 対象の退避を含むアドレス計算が先、格納先は右辺の後で辿り直す
+        place = gen_place(left, &k);
+        val = gen_expr(node->right_child);
+        if (node->reresolve) {
+            place = gen_place(node->reresolve, &k);
+        }
+    } else {
+        val = gen_expr(node->right_child);
+        place = gen_place(left, &k);
+    }
+    if (left->kind == ND_INDEX) {
+        store_elem(left->left_child->type, place, val);
+        return val;
+    }
+    val = coerce(val, k);
+    ln("store %s %s, ptr %s", kind_ty(k), val.s, place.s);
+    return val;
+}
+
+// ---- 制御構文 ----
+
+static V gen_if_value(Node* node, bool want_value) {
+    int then_l = new_id(), else_l = new_id(), end_l = new_id();
+    V c = as_b(gen_cond(node->cond));
+    term("br i1 %s, label %%L%d, label %%L%d", c.s, then_l, node->els || want_value ? else_l : end_l);
+    char kind = llkind(node->type);
+    if (is_unit(node->type)) {
+        want_value = false;
+    }
+    V tv = v_const(0), ev = v_const(0);
+    int t_end = -1, e_end = -1;
+    bool t_open = false, e_open = false;
+
+    emit_label(then_l);
+    if (want_value) {
+        tv = coerce(gen_expr(node->then), kind);
+    } else {
+        gen_stmt(node->then);
+    }
+    t_open = !terminated;
+    t_end = cur_label;
+    if (t_open) {
+        br(end_l);
+    }
+
+    if (node->els || want_value) {
+        emit_label(else_l);
+        if (node->els) {
+            if (want_value) {
+                ev = coerce(gen_expr(node->els), kind);
+            } else {
+                gen_stmt(node->els);
+            }
+        } else if (kind == 'p') {
+            ev = v_null();
+        }
+        e_open = !terminated;
+        e_end = cur_label;
+        if (e_open) {
+            br(end_l);
+        }
+    }
+    emit_label(end_l);
+    if (!want_value) {
+        return v_const(0);
+    }
+    if (t_open && e_open) {
+        V r = tmp(kind);
+        ln("%s = phi %s [ %s, %%L%d ], [ %s, %%L%d ]", r.s, kind_ty(kind), tv.s, t_end, ev.s, e_end);
+        return r;
+    }
+    if (t_open) {
+        return tv;
+    }
+    if (e_open) {
+        return ev;
+    }
+    return kind == 'p' ? v_null() : v_const(0);
+}
+
+static void gen_while(Node* node) {
+    int begin = new_id(), body = new_id(), cont = new_id(), end = new_id();
+    Loop loop = {.brk = end, .cont = cont, .next = loops};
+    br(begin);
+    emit_label(begin);
+    V c = as_b(gen_cond(node->cond));
+    term("br i1 %s, label %%L%d, label %%L%d", c.s, body, end);
+    emit_label(body);
+    loops = &loop;
+    gen_stmt(node->then);
+    if (!terminated) {
+        br(cont);
+    }
+    emit_label(cont);
+    for (Node* upd = node->inc; upd; upd = upd->next) {
+        gen_stmt(upd);
+    }
+    loops = loop.next;
+    br(begin);
+    emit_label(end);
+}
+
+static Loop* loop_at(int depth) {
+    Loop* lp = loops;
+    for (int i = 1; i < depth && lp; i++) {
+        lp = lp->next;
+    }
+    if (!lp) {
+        error_plain("ここでは`break`/`continue`を使えません");
+    }
+    return lp;
+}
+
+static void gen_return(Node* node) {
+    if (cur_ret == 'v') {
+        if (node->left_child) {
+            gen_expr(node->left_child);
+        }
+        term("ret void");
+        return;
+    }
+    V v = node->left_child ? gen_expr(node->left_child) : v_const(0);
+    if (cur_ret == '4') {
+        V i = as_i(v);
+        V t = tmp('i');
+        ln("%s = trunc i64 %s to i32", t.s, i.s);
+        term("ret i32 %s", t.s);
+        return;
+    }
+    v = coerce(v, cur_ret);
+    term("ret %s %s", kind_ty(cur_ret), v.s);
+}
+
+// ---- 式 ----
+
+static V gen_expr_checked(Node* n);
+
+static V gen_expr(Node* n) {
+    return gen_expr_checked(n);
+}
+
+// 真偽値として使う式 → i1
+static V gen_cond(Node* n) {
+    if (n->kind == ND_BINOP) {
+        BinOp op = n->op.binop;
+        if (op == OP_AND || op == OP_OR) {
+            return logical(op == OP_AND, n);
+        }
+        if (op == OP_EQ || op == OP_NE || op == OP_LT || op == OP_LE) {
+            return gen_binop(n);
+        }
+    }
+    if (n->kind == ND_UNARY && n->op.unop == OP_NOT) {
+        V c = as_b(gen_cond(n->left_child));
+        V r = tmp('b');
+        ln("%s = xor i1 %s, true", r.s, c.s);
+        return r;
+    }
+    return as_b(gen_expr(n));
+}
+
+static V gen_expr_checked(Node* n) {
+    switch (n->kind) {
+        case ND_NUM:
+        case ND_INFLIT:
+            return v_const(n->val);
+        case ND_BOOL:
+            return v_const(n->val ? 1 : 0);
+        case ND_LVAR:
+        case ND_GVAR: {
+            char k;
+            V p = gen_place(n, &k);
+            return load_place(p, k);
+        }
+        case ND_BINOP: {
+            V r = gen_binop(n);
+            return r;
+        }
+        case ND_SATOP: return gen_satop(n);
+        case ND_WIDEN: {
+            V a = gen_expr(n->left_child);
+            return rt_call('i', "spell_widen", "i", a);
+        }
+        case ND_TOINT:
+            return as_i(gen_expr(n->left_child));
+        case ND_UNARY: {
+            switch (n->op.unop) {
+                case OP_NOT: {
+                    V c = gen_cond(n);
+                    return c;
+                }
+                case OP_BITNOT: {
+                    V a = as_i(gen_expr(n->left_child));
+                    V r = tmp('i');
+                    ln("%s = xor i64 %s, -1", r.s, a.s);
+                    return r;
+                }
+                case OP_ADDR: {
+                    Node* t = n->left_child;
+                    if (t->type && t->type->kind == TY_TUPLE) {
+                        unsupported("タプルのアドレス");
+                    }
+                    char k;
+                    return gen_place(t, &k);
+                }
+                case OP_DEREF: {
+                    if (n->type && n->type->kind == TY_TUPLE) {
+                        unsupported("タプルの間接参照");
+                    }
+                    char k;
+                    V p = gen_place(n, &k);
+                    return load_place(p, k);
+                }
+            }
+            break;
+        }
+        case ND_ASSIGN: return gen_assign(n);
+        case ND_COPY: return gen_copy(n);
+        case ND_INDEX: {
+            V p = index_addr(n, NULL);
+            return load_elem(n->left_child->type, p);
+        }
+        case ND_LEN: {
+            V a = gen_expr(n->left_child);
+            return array_len(a);
+        }
+        case ND_ARRAY: return gen_array_literal(n);
+        case ND_NEWARRAY: return gen_newarray(n);
+        case ND_APPEND: return gen_append(n);
+        case ND_FUNCALL: return gen_funcall(n);
+        case ND_MCALL: return gen_mcall(n);
+        case ND_MEMBER: {
+            if (n->func) {
+                V recv = gen_expr(n->left_child);
+                return call_function(n->func, &recv, 1);
+            }
+            char k;
+            V p = gen_place(n, &k);
+            return load_place(p, k);
+        }
+        case ND_MINMAX: {
+            if (n->func) {
+                unsupported("クラスの min / max");
+            }
+            V acc = as_i(gen_expr(n->args));
+            for (Node* a = n->args->next; a; a = a->next) {
+                V b = as_i(gen_expr(a));
+                V c = tmp('b');
+                ln("%s = icmp %s i64 %s, %s", c.s, n->val ? "slt" : "sgt", b.s, acc.s);
+                V r = tmp('i');
+                ln("%s = select i1 %s, i64 %s, i64 %s", r.s, c.s, b.s, acc.s);
+                acc = r;
+            }
+            return acc;
+        }
+        case ND_POW: {
+            V a = gen_expr(n->left_child);
+            V e = gen_expr(n->right_child);
+            return rt_call('i', "spell_pow", "ii", a, e);
+        }
+        case ND_RANGESUM:
+            if (n->val == 3) {
+                return gen_expr(n->left_child);
+            }
+            unsupported("区間和キャッシュ（a.sum(l..r)）");
+            break;
+        case ND_IF:
+        case ND_CONDITIONAL: return gen_if_value(n, true);
+        case ND_BLOCK: {
+            Node* tail = n->body;
+            if (!tail) {
+                return v_const(0);
+            }
+            while (tail->next) {
+                gen_stmt(tail);
+                tail = tail->next;
+            }
+            return gen_expr(tail);
+        }
+        case ND_WHILE:
+        case ND_RETURN:
+        case ND_BREAK:
+        case ND_CONTINUE:
+        case ND_ASSERT:
+        case ND_INPUT_CONSTRAINT:
+            gen_stmt(n);
+            return v_const(0);
+        default:
+            break;
+    }
+    unsupported("構文（ノード種別 %d）", (int)n->kind);
+    return v_const(0);
+}
+
+static void gen_stmt(Node* n) {
+    if (!n) {
+        return;
+    }
+    switch (n->kind) {
+        case ND_IF:
+        case ND_CONDITIONAL:
+            gen_if_value(n, false);
+            return;
+        case ND_WHILE:
+            gen_while(n);
+            return;
+        case ND_BLOCK:
+            for (Node* s = n->body; s; s = s->next) {
+                gen_stmt(s);
+            }
+            return;
+        case ND_RETURN:
+            gen_return(n);
+            return;
+        case ND_BREAK:
+            br(loop_at(n->exit_depth > 0 ? n->exit_depth : 1)->brk);
+            return;
+        case ND_CONTINUE:
+            br(loop_at(n->exit_depth > 0 ? n->exit_depth : 1)->cont);
+            return;
+        case ND_ASSERT:
+        case ND_INPUT_CONSTRAINT:
+            return; // submit では検査しない
+        default:
+            gen_expr(n);
+            return;
+    }
+}
+
+// ---- 関数の出力 ----
+
+static void emit_signature(Buf* b, Function* fn, bool names) {
+    if (is_main(fn)) {
+        buf_puts(b, "i32 @main(i32 %argc, ptr %argv)");
+        return;
+    }
+    char r = ret_kind(fn);
+    buf_printf(b, "%s ", r == 'v' ? "void" : kind_ty(r));
+    fn_name(b, fn);
+    buf_puts(b, "(");
+    for (int i = 0; i < fn->nparams; i++) {
+        buf_printf(b, "%s%s", i ? ", " : "", kind_ty(param_kind(fn, i)));
+        if (names) {
+            buf_printf(b, " %%a%d", i);
+        }
+    }
+    buf_puts(b, ")");
+}
+
+static void finish_function(Function* fn, bool is_internal) {
+    // 末尾に落ちたときの戻り
+    if (!terminated) {
+        if (cur_ret == 'v') {
+            term("ret void");
+        } else if (cur_ret == '4') {
+            term("ret i32 0");
+        } else if (cur_ret == 'p') {
+            term("ret ptr null");
+        } else {
+            term("ret i64 0");
+        }
+    }
+    buf_puts(&out_fns, "define ");
+    if (is_internal) {
+        buf_puts(&out_fns, "internal ");
+    }
+    emit_signature(&out_fns, fn, true);
+    buf_puts(&out_fns, " {\nentry:\n");
+    buf_putn(&out_fns, entry_buf.p ? entry_buf.p : "", entry_buf.n);
+    buf_puts(&out_fns, "  br label %L_start\nL_start:\n");
+    buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
+    buf_puts(&out_fns, "}\n\n");
+}
+
+static void emit_function(Function* fn) {
+    fn_begin(fn);
+    cur_ret = is_main(fn) ? '4' : ret_kind(fn);
+    int start = new_id();
+    (void)start;
+    cur_label = -2;
+    // 引数をスロットへ
+    if (!is_main(fn)) {
+        for (int i = 0; i < fn->nparams; i++) {
+            char k = param_kind(fn, i);
+            V sp = slot_ptr(layout_param_offset(i), k);
+            Slot* s = find_slot(layout_param_offset(i));
+            char sk = s->kind;
+            char name[16];
+            snprintf(name, sizeof(name), "%%a%d", i);
+            V a = {.t = k};
+            strcpy(a.s, name);
+            // 引数は直接 entry に書く
+            (void)sp;
+            buf_printf(&entry_buf, "  store %s %s, ptr %%s%d\n", kind_ty(sk), a.s, s->offset);
+        }
+    }
+    if (is_main(fn)) {
+        // prelude の初期化 → 利用者の初期化 → 本体
+        for (Function* f = prog_head; f; f = f->next) {
+            if (!f->klass && f->len == 20 && !memcmp(f->name, "__spell_prelude_init", 20)) {
+                Buf nm = {0};
+                fn_name(&nm, f);
+                ln("call void %s()", nm.p);
+                free(nm.p);
+                break;
+            }
+        }
+        for (Function* f = prog_head; f; f = f->next) {
+            if (!f->klass && f->len == 12 && !memcmp(f->name, "__spell_init", 12)) {
+                Buf nm = {0};
+                fn_name(&nm, f);
+                ln("call void %s()", nm.p);
+                free(nm.p);
+                break;
+            }
+        }
+    }
+    for (Node* s = fn->body; s; s = s->next) {
+        gen_stmt(s);
+    }
+    finish_function(fn, !is_main(fn));
+}
+
+// 呼ばれた関数を順に出力する。出力中に新しい関数が増えたら続ける
+static void drain_queue(void) {
+    while (fn_done < fn_count) {
+        Function* fn = fn_table[fn_done++].fn;
+        if (is_prelude_init(fn)) {
+            continue; // 最後にまとめて出す
+        }
+        if (fn->tparam_count > 0 || (fn->klass && fn->klass->tparam_count > 0)) {
+            unsupported("ジェネリックな関数 %.*s", fn->len, fn->name);
+        }
+        emit_function(fn);
+    }
+}
+
+// ---- prelude の初期化（使われているグローバルの代入だけを残す） ----
+
+static void emit_prelude_init(Function* init) {
+    Node* body = init->body && init->body->kind == ND_BLOCK ? init->body->body : init->body;
+    int count = 0;
+    for (Node* s = body; s; s = s->next) {
+        count++;
+    }
+    bool* include = calloc((size_t)count + 1, sizeof(bool));
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        int i = 0;
+        for (Node* s = body; s; s = s->next, i++) {
+            if (include[i]) {
+                continue;
+            }
+            bool wanted = true;
+            if (s->kind == ND_ASSIGN && s->left_child->kind == ND_GVAR) {
+                wanted = gvar_known(s->left_child);
+            }
+            if (!wanted) {
+                continue;
+            }
+            // 試し出力で、この文が使う関数とグローバルを集める
+            fn_begin(init);
+            cur_ret = 'v';
+            gen_stmt(s);
+            include[i] = true;
+            changed = true;
+        }
+        drain_queue();
+    }
+    fn_begin(init);
+    cur_ret = 'v';
+    int i = 0;
+    for (Node* s = body; s; s = s->next, i++) {
+        if (include[i]) {
+            gen_stmt(s);
+        }
+    }
+    finish_function(init, true);
+    free(include);
+}
+
+// ---- ランタイムの連結 ----
+//
+// runtime.ll（clang -O1 -S -emit-llvm の出力）を行単位で読み、到達した定義だけを出力へ足す。
+// 属性グループ・メタデータ・target 行は捨て、関数は internal にする
+
+typedef struct {
+    char* name;
+    char* text;
+    bool included;
+} RtItem;
+
+static char* read_file(const char* path, size_t* len) {
+    FILE* fp = fopen(path, "rb");
+    if (!fp) {
+        return NULL;
+    }
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    char* data = malloc((size_t)size + 1);
+    if (fread(data, 1, (size_t)size, fp) != (size_t)size) {
+        free(data);
+        fclose(fp);
+        return NULL;
+    }
+    fclose(fp);
+    data[size] = 0;
+    *len = (size_t)size;
+    return data;
+}
+
+static bool is_ident_char(char c) {
+    return isalnum((unsigned char)c) || c == '_' || c == '.' || c == '$';
+}
+
+// 行から属性参照（" #数字"）とメタデータ付与（", !名前 !数字"）を取り除いて out へ足す
+static void append_cleaned_line(Buf* out, const char* line, size_t len, bool noreturn_fn) {
+    Buf tmpb = {0};
+    for (size_t i = 0; i < len;) {
+        if (line[i] == ' ' && i + 1 < len && line[i + 1] == '#' && i + 2 < len && isdigit((unsigned char)line[i + 2])) {
+            i += 2;
+            while (i < len && isdigit((unsigned char)line[i])) {
+                i++;
+            }
+            continue;
+        }
+        if (line[i] == ',' && i + 3 < len && line[i + 1] == ' ' && line[i + 2] == '!') {
+            size_t j = i + 3;
+            while (j < len && (isalnum((unsigned char)line[j]) || line[j] == '.' || line[j] == '_')) {
+                j++;
+            }
+            if (j + 1 < len && line[j] == ' ' && line[j + 1] == '!') {
+                j += 2;
+                while (j < len && isdigit((unsigned char)line[j])) {
+                    j++;
+                }
+                i = j;
+                continue;
+            }
+        }
+        buf_putn(&tmpb, line + i, 1);
+        i++;
+    }
+    if (!tmpb.p) {
+        return;
+    }
+    if (!strncmp(tmpb.p, "define ", 7)) {
+        buf_puts(out, "define internal ");
+        char* rest = tmpb.p + 7;
+        if (!strncmp(rest, "dso_local ", 10)) {
+            rest += 10;
+        }
+        if (noreturn_fn) {
+            char* brace = strrchr(rest, '{');
+            if (brace) {
+                buf_putn(out, rest, (size_t)(brace - rest));
+                buf_puts(out, "#9 {");
+                buf_puts(out, brace + 1);
+                free(tmpb.p);
+                return;
+            }
+        }
+        buf_puts(out, rest);
+    } else if (noreturn_fn && !strncmp(tmpb.p, "declare ", 8)) {
+        buf_puts(out, tmpb.p);
+        buf_puts(out, " #9");
+    } else {
+        buf_puts(out, tmpb.p);
+    }
+    free(tmpb.p);
+}
+
+static char* name_after_at(const char* line, size_t len) {
+    const char* at = memchr(line, '@', len);
+    if (!at) {
+        return NULL;
+    }
+    const char* e = at + 1;
+    while (e < line + len && is_ident_char(*e)) {
+        e++;
+    }
+    return strndup(at + 1, (size_t)(e - at - 1));
+}
+
+static bool name_is_noreturn(const char* name) {
+    size_t n = strlen(name);
+    return (n > 6 && !strcmp(name + n - 6, "_error")) || (n > 5 && !strcmp(name + n - 5, "_exit"))
+        || !strcmp(name, "exit") || !strcmp(name, "_exit");
+}
+
+static void collect_refs(const char* text, size_t len, Buf* worklist_names);
+
+typedef struct {
+    RtItem* items;
+    int n, cap;
+} RtTable;
+
+static void rt_table_add(RtTable* t, char* name, char* text) {
+    if (t->n == t->cap) {
+        t->cap = t->cap ? t->cap * 2 : 64;
+        t->items = realloc(t->items, sizeof(RtItem) * (size_t)t->cap);
+    }
+    t->items[t->n++] = (RtItem){name, text, false};
+}
+
+static void parse_runtime(RtTable* table, const char* src) {
+    const char* p = src;
+    while (*p) {
+        const char* eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        if (!strncmp(p, "define ", 7)) {
+            char* name = name_after_at(p, len);
+            Buf item = {0};
+            bool nr = name && name_is_noreturn(name);
+            for (;;) {
+                append_cleaned_line(&item, p, len, nr && item.n == 0);
+                buf_puts(&item, "\n");
+                bool end = len == 1 && p[0] == '}';
+                p += len + (eol ? 1 : 0);
+                if (end || !eol) {
+                    break;
+                }
+                eol = strchr(p, '\n');
+                len = eol ? (size_t)(eol - p) : strlen(p);
+            }
+            rt_table_add(table, name, item.p);
+            continue;
+        }
+        if (!strncmp(p, "declare ", 8)) {
+            char* name = name_after_at(p, len);
+            Buf item = {0};
+            append_cleaned_line(&item, p, len, name && name_is_noreturn(name));
+            buf_puts(&item, "\n");
+            rt_table_add(table, name, item.p);
+        } else if (p[0] == '@') {
+            char* name = name_after_at(p, len);
+            Buf item = {0};
+            append_cleaned_line(&item, p, len, false);
+            buf_puts(&item, "\n");
+            rt_table_add(table, name, item.p);
+        }
+        p += len + (eol ? 1 : 0);
+    }
+}
+
+static RtItem* rt_find(RtTable* t, const char* name, size_t len) {
+    for (int i = 0; i < t->n; i++) {
+        if (t->items[i].name && strlen(t->items[i].name) == len && !memcmp(t->items[i].name, name, len)) {
+            return &t->items[i];
+        }
+    }
+    return NULL;
+}
+
+// text 中の @名前 を引いて、ランタイムの項目を取り込む（再帰的に）
+static void rt_include_refs(RtTable* t, const char* text) {
+    for (const char* p = text; (p = strchr(p, '@')); p++) {
+        const char* e = p + 1;
+        while (*e && is_ident_char(*e)) {
+            e++;
+        }
+        RtItem* it = rt_find(t, p + 1, (size_t)(e - p - 1));
+        if (it && !it->included) {
+            it->included = true;
+            rt_include_refs(t, it->text);
+        }
+    }
+}
+
+static void runtime_path(char* buf, long size) {
+    spell_prelude_path(buf, size);
+    strcpy(strrchr(buf, '/') + 1, "runtime.ll");
+}
+
+static void append_runtime(Buf* out, const char* user_text) {
+    char path[4096];
+    runtime_path(path, sizeof(path));
+    size_t len;
+    char* src = read_file(path, &len);
+    if (!src) {
+        error_plain("LLVM ランタイム %s を読めません（make で runtime.ll を作ってください）", path);
+    }
+    RtTable table = {0};
+    parse_runtime(&table, src);
+    rt_include_refs(&table, user_text);
+    buf_puts(out, "\n; ---- runtime ----\n");
+    // 宣言・定数を先に、定義を後に
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < table.n; i++) {
+            RtItem* it = &table.items[i];
+            if (!it->included) {
+                continue;
+            }
+            bool is_define = !strncmp(it->text, "define ", 7);
+            if ((pass == 0) == is_define) {
+                continue;
+            }
+            buf_puts(out, it->text);
+            if (is_define) {
+                buf_puts(out, "\n");
+            }
+        }
+    }
+    buf_puts(out, "attributes #9 = { noreturn cold nounwind }\n");
+    for (int i = 0; i < table.n; i++) {
+        free(table.items[i].name);
+        free(table.items[i].text);
+    }
+    free(table.items);
+    free(src);
+}
+
+// ---- 入口 ----
+
+// ソースのファイル名と先頭行を ; コメントとして先頭に付ける（提出時に元の spell を残す）
+void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
+    if (spell_debug_mode) {
+        unsupported("--debug と実行モード（Phase 3 で対応予定。-o / -S では既定で提出モード）");
+    }
+    prog_head = prog;
+    Function* main_fn = NULL;
+    Function* init_fn = NULL;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (is_main(fn)) {
+            main_fn = fn;
+        }
+        if (is_prelude_init(fn)) {
+            init_fn = fn;
+        }
+    }
+    if (!main_fn) {
+        error_plain("main 関数がありません");
+    }
+    fn_id(main_fn);
+    if (init_fn) {
+        fn_id(init_fn);
+    }
+    drain_queue();
+    if (init_fn) {
+        emit_prelude_init(init_fn);
+    }
+    drain_queue();
+
+    Buf module = {0};
+    if (source_text) {
+        buf_puts(&module, "; ---- spell source ----\n");
+        const char* p = source_text;
+        while (*p) {
+            const char* eol = strchr(p, '\n');
+            size_t len = eol ? (size_t)(eol - p) : strlen(p);
+            buf_puts(&module, "; ");
+            buf_putn(&module, p, len);
+            buf_puts(&module, "\n");
+            p += len + (eol ? 1 : 0);
+        }
+        buf_puts(&module, "; ----------------------\n\n");
+    }
+    buf_putn(&module, out_globals.p ? out_globals.p : "", out_globals.n);
+    buf_puts(&module, "\n");
+    buf_putn(&module, out_fns.p ? out_fns.p : "", out_fns.n);
+    append_runtime(&module, module.p);
+    fwrite(module.p, 1, module.n, out);
+    free(module.p);
+}

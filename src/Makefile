@@ -1,6 +1,6 @@
 CFLAGS=-std=c11 -O2 -g -I.
 
-SRCS=$(sort $(filter-out funcs.c,$(wildcard *.c */*.c)))
+SRCS=$(sort $(filter-out funcs.c llvm/runtime.c,$(wildcard *.c */*.c)))
 OBJS=$(SRCS:.c=.o)
 LSP_SRCS=$(sort $(wildcard lsp/*.c))
 LSP_OBJS=$(LSP_SRCS:.c=.o)

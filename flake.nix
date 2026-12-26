@@ -41,6 +41,8 @@
           clang-tools
           python3
           bear
+          llvmPackages_21.clang
+          llvmPackages_21.lld
         ];
 
         shellHook = ''
