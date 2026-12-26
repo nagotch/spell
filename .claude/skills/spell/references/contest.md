@@ -167,6 +167,40 @@ print(size(0))
 5
 ```
 
+## bit 全探索
+
+`0b1011` / `0xff` のリテラルと、`int` の bit の道具がある。`for mask in 1 << n:` で全部分集合を回り、
+`for i in mask.bits:`（立っている bit の位置を昇順）と `for sub in mask.submasks:`（サブマスクを昇順、0 と mask 自身を含む）は
+配列を作らない高速なループになる（`for` の頭でだけ。ほかの場所では `[int]` を返す）。
+
+```spell
+a = [3, 1, 4, 1]
+n = 4
+best = 0
+for mask in 1 << n:
+    s = 0
+    for i in mask.bits:
+        s += a[i]
+    if s % 2 == 0:
+        best = max(best, s)
+print(best)
+for sub in 0b1011.submasks:
+    print(sub, end=" ")
+print("")
+m = 0b10110
+print(m.popcount, m.ctz, 0.ctz, m.bit(2), m.bools(5))
+```
+
+```text
+8
+0 1 2 3 8 9 10 11 
+3 1 64 true false true true false true
+```
+
+- `x.popcount`（立っている bit の数）と `x.ctz`（最下位の立っている bit の位置。**0 のときは 64**）は括弧なしのプロパティ。命令（popcnt / bsf）になり、負の数や `INT_MIN` でも安全
+- `x.bit(i)` は `i` 番目（0 始まり）が立っているか。`x.bools(n)` は下位 n bit の `[bool]`
+- ループ変数 `i` / `sub` へは代入できない。リテラルは `0x7fffffffffffffff` まで（`~0` は `-1`）
+
 ## 糖衣と正規形
 
 **新しく書くコードは正規形（右）にする。** 糖衣は既存コードを読むため、または利用者が短い書き方を求めたときに使う。

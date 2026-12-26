@@ -112,6 +112,13 @@ typedef enum {
     OP_NOT,
     // ビット反転 `~x`
     OP_BITNOT,
+    // int の `x.popcount`（popcnt 命令）と `x.ctz`（bsf 命令。x == 0 は 64）。
+    // prelude の int メソッドの呼び出しを型検査がこの単項演算へ書き換える
+    OP_POPCOUNT,
+    OP_CTZ,
+    // 0 でないと分かっている値の ctz（bsf だけで、0 の場合分けを出さない）。
+    // `for i in mask.bits` の展開だけが作る
+    OP_CTZNZ,
 } UnaryOp;
 typedef union {
     BinOp binop;

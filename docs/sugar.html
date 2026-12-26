@@ -489,6 +489,48 @@ for i in 3 {
 4</pre>
 </figure>
 
+<h3 id="sugar-bits"><code>.bits</code> / <code>.submasks</code>（bit 全探索）</h3>
+<table>
+  <tr><th>記号形</th><th>正規形</th></tr>
+  <tr><td><code>for i in mask.bits:</code></td><td><code>m = mask; while m != 0 { i = ctz(m); m &amp;= m -% 1; 本体 }</code>（立っている bit の位置を昇順に。配列は作らない）</td></tr>
+  <tr><td><code>for sub in mask.submasks:</code></td><td>昇順に <code>0</code> から <code>mask</code> 自身まで（<code>s = (s -% mask) &amp; mask</code> で次へ。配列は作らない）</td></tr>
+</table>
+<p>
+  <code>for</code> の反復対象の位置（ループ頭）に <code>整数.bits</code> / <code>整数.submasks</code> と書いたときだけ、確保なしのループに展開します
+  （<code>.enum</code> や範囲と同じ扱い）。ほかの場所で使うと、同じ並びの <code>[int]</code> を返す通常のプロパティです。
+  受け手が整数でなければ（利用者のクラスの <code>bits</code> フィールドなど）、そのメンバを反復します。
+  ループ変数への代入はできません。<code>0b1011</code> / <code>0xff</code> の 2 進・16 進リテラルと <code>popcount</code> / <code>ctz</code> / <code>bit(i)</code> は
+  <a href="lib/int.html">int のリファレンス</a>にあります。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [1, 2, 4, 8]
+for mask in 1 &lt;&lt; 3:
+    t = 0
+    for i in mask.bits:
+        t += a[i]
+    print(mask, t)
+for sub in 0b101.submasks:
+    print(sub)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 0
+1 1
+2 2
+3 3
+4 4
+5 5
+6 6
+7 7
+0
+1
+4
+5</pre>
+</figure>
+
 <h2 id="s04"><span class="no">04</span>式の糖衣</h2>
 
 <h3 id="search-連鎖比較">連鎖比較</h3>

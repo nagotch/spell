@@ -33,6 +33,8 @@ syntax keyword spellBuiltinType int bool str
 syntax match spellType "\<[A-Z][A-Za-z0-9_]*\>"
 
 " 数値
+syntax match spellNumber "\<0[xX][0-9a-fA-F_]\+\>"
+syntax match spellNumber "\<0[bB][01_]\+\>"
 syntax match spellNumber "\<\d\+\>"
 
 " 文字列

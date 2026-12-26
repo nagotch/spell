@@ -274,7 +274,14 @@ static bool fold_and_simplify(CompileContext* ctx, MirFunc* fn) {
                     if (is_const[opnd]) {
                         long v = const_val[opnd];
                         inst->op = MIR_CONST;
-                        inst->as.imm = (inst->as.unary.op == OP_NOT) ? (v == 0 ? 1 : 0) : ~v;
+                        switch (inst->as.unary.op) {
+                            case OP_NOT: inst->as.imm = v == 0 ? 1 : 0; break;
+                            case OP_POPCOUNT: inst->as.imm = __builtin_popcountl((unsigned long)v); break;
+                            case OP_CTZ: inst->as.imm = v == 0 ? 64 : __builtin_ctzl((unsigned long)v); break;
+                            // 0 でない前提の ctz。0 が来たら実行時と同じく 64 とみなして害はない
+                            case OP_CTZNZ: inst->as.imm = v == 0 ? 64 : __builtin_ctzl((unsigned long)v); break;
+                            default: inst->as.imm = ~v; break;
+                        }
                         is_const[inst->dst] = true;
                         const_val[inst->dst] = inst->as.imm;
                         fn->folded_ops++;
