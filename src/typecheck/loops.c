@@ -1637,6 +1637,137 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     node->els = NULL;
 }
 
+// ---- `.bits` / `.submasks` 糖衣 ----
+// ループ頭の反復対象が `int値.bits` / `int値.submasks` の形のときは、配列を
+// 作らず、隠しスロットだけの while へ落とす（`.enum` や int / Range の
+// 特殊化と同じく確保なし）。レシーバが int でなければ（利用者のクラスの
+// メンバなど）従来どおりそのメンバを反復する。
+//   bits:     m = mask
+//             while m != 0 { 変数 = ctz(m); m = m & (m -% 1); 本体 }
+//             立っている bit の位置を昇順に渡す
+//   submasks: mk = mask; s = 0; fin = 0
+//             while fin == 0 { 変数 = s;
+//                              if s == mk { fin = 1 } else { s = (s -% mk) & mk }
+//                              本体 }
+//             サブマスクを昇順に（0 と mask 自身を含めて）渡す
+// 次の状態へ進める文を本体の前へ置くので、`continue` は何もせず cond へ
+// 戻れば足りる。巻き戻り演算（`-%`）を使うのは、負のマスクや INT_MIN でも
+// debug のオーバーフロー検査に掛からないようにするため
+enum { BITS_NONE = 0, BITS_BITS = 1, BITS_SUBMASKS = 2 };
+
+static int strip_bits_sugar(Node* node, Type** iterable_out) {
+    Node* init = node->init;
+    int mode = BITS_NONE;
+    if (init->kind == ND_MEMBER && init->len == 4 && !memcmp(init->name, "bits", 4)) {
+        mode = BITS_BITS;
+    } else if (init->kind == ND_MEMBER && init->len == 8 && !memcmp(init->name, "submasks", 8)) {
+        mode = BITS_SUBMASKS;
+    }
+    if (mode == BITS_NONE) {
+        return BITS_NONE;
+    }
+    Type* recv = check_node(init->left_child);
+    if (recv->kind != TY_INT) {
+        *iterable_out = check_member_typed(init, recv, NULL);
+        return -1;
+    }
+    node->init = init->left_child;
+    *iterable_out = recv;
+    return mode;
+}
+
+static Node* bits_ctz_call(int m_off, Token* tok) {
+    Class* int_class = class_of(&ty_int);
+    Function* fn = int_class ? find_callable_arity(int_class, "ctz", 3, 1) : NULL;
+    Node* call = make_mcall(rl_slot_node(m_off, &ty_int, tok), int_class, fn, "ctz", 3);
+    call->type = &ty_int;
+    call->tok = tok;
+    return call;
+}
+
+static void build_bits_loop(Node* node, int mode) {
+    Token* tok = node->tok;
+    int m_off = tc_temp_slot();
+    local_types[layout_frame_slot_index(m_off)] = &ty_int;
+    int s_off = 0;
+    int fin_off = 0;
+    if (mode == BITS_SUBMASKS) {
+        s_off = tc_temp_slot();
+        fin_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(s_off)] = &ty_int;
+        local_types[layout_frame_slot_index(fin_off)] = &ty_int;
+    }
+
+    Node* setup_head = rl_assign_node(rl_slot_node(m_off, &ty_int, tok), node->init, tok);
+    Node* setup_tail = setup_head;
+    Node* up_var;
+    Node* cond;
+    int count_off = 0;
+    if (mode == BITS_BITS) {
+        // 周回数は高々 64。計算量の推定へ伝えるため、定数の隠しスロットを反復サイズとして置く
+        count_off = tc_temp_slot();
+        local_types[layout_frame_slot_index(count_off)] = &ty_int;
+        setup_tail->next = rl_assign_node(rl_slot_node(count_off, &ty_int, tok), rl_num_node(64, tok), tok);
+        setup_tail = setup_tail->next;
+        up_var = rl_assign_node(rl_var_target(node->left_child, tok), bits_ctz_call(m_off, tok), tok);
+        up_var->bind_real = true;
+        up_var->next = rl_assign_node(rl_slot_node(m_off, &ty_int, tok),
+            rl_bin_node(OP_BITAND, rl_slot_node(m_off, &ty_int, tok),
+                rl_bin_node(OP_WSUB, rl_slot_node(m_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok),
+                &ty_int, tok), tok);
+        cond = rl_bin_node(OP_NE, rl_slot_node(m_off, &ty_int, tok), rl_num_node(0, tok), bool_type(), tok);
+    } else {
+        setup_tail->next = rl_assign_node(rl_slot_node(s_off, &ty_int, tok), rl_num_node(0, tok), tok);
+        setup_tail = setup_tail->next;
+        setup_tail->next = rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(0, tok), tok);
+        setup_tail = setup_tail->next;
+        up_var = rl_assign_node(rl_var_target(node->left_child, tok), rl_slot_node(s_off, &ty_int, tok), tok);
+        up_var->bind_real = true;
+        Node* next_s = rl_assign_node(rl_slot_node(s_off, &ty_int, tok),
+            rl_bin_node(OP_BITAND,
+                rl_bin_node(OP_WSUB, rl_slot_node(s_off, &ty_int, tok), rl_slot_node(m_off, &ty_int, tok), &ty_int, tok),
+                rl_slot_node(m_off, &ty_int, tok), &ty_int, tok), tok);
+        up_var->next = rl_if_node(
+            rl_bin_node(OP_EQ, rl_slot_node(s_off, &ty_int, tok), rl_slot_node(m_off, &ty_int, tok), bool_type(), tok),
+            rl_block_node(rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(1, tok), tok), tok),
+            rl_block_node(next_s, tok), tok);
+        cond = rl_bin_node(OP_EQ, rl_slot_node(fin_off, &ty_int, tok), rl_num_node(0, tok), bool_type(), tok);
+    }
+    Node* advance = rl_block_node(up_var, tok);
+    advance->next = node->then;
+    Node* loop = create_node(ND_WHILE);
+    loop->cond = cond;
+    loop->then = rl_block_node(advance, tok);
+    loop->tok = tok;
+    loop->complexity_iter_off = count_off;
+    loop->input_rect_target = node->input_rect_target;
+    loop->input_rect_cols = node->input_rect_cols;
+
+    node->kind = ND_BLOCK;
+    if (node->els) {
+        // break しなかったときだけ else 節が動く（他の for と同じフラグ機構）
+        Node* flag_init = create_node(ND_ASSIGN);
+        Node* flag_var = create_node(ND_LVAR);
+        flag_var->offset = (int)node->val;
+        flag_init->left_child = flag_var;
+        flag_init->right_child = rl_num_node(1, tok);
+        Node* if_node = create_node(ND_IF);
+        Node* flag_cond = create_node(ND_LVAR);
+        flag_cond->offset = (int)node->val;
+        if_node->cond = flag_cond;
+        if_node->then = node->els;
+        flag_init->next = setup_head;
+        setup_tail->next = loop;
+        loop->next = if_node;
+        node->body = flag_init;
+    } else {
+        setup_tail->next = loop;
+        node->body = setup_head;
+    }
+    node->then = NULL;
+    node->els = NULL;
+}
+
 // ---- `.enum` 糖衣 ----
 // ループ頭・内包表記の反復対象が `対象.enum` の形で、レシーバ型に
 // 実在の `enum` メンバ（フィールド・メソッド）が無い場合だけ、
@@ -1776,7 +1907,7 @@ static void validate_loop_unpack(Node* node, Type* elem) {
     error_node(node, "型`%s`の要素は分解できません（分解できるのは`Pos2` / `Pos3`、タプルと配列だけです）", type_text(elem));
 }
 
-static Type* check_for_rest(Node* node, Type* iterable) {
+static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
     // プロトコル検査。壊れている場合は protocol_ok を倒し、while への
     // 書き換えはしない。ただしループ変数の型記録と本体の検査は続け、
     // 本体側の独立したエラーを拾う（要素型は不明として扱う）
@@ -2339,6 +2470,10 @@ static Type* check_for_rest(Node* node, Type* iterable) {
     // カウンタだけのループへ落とす。ループ変数への代入の検査は
     // 上の書き戻し検査で済んでいる（RangeIter には __set_current__
     // が無いため、対象の形では書き戻しの差し込みは起きない）
+    if (bits_mode != BITS_NONE) {
+        build_bits_loop(node, bits_mode);
+        return &ty_unknown;
+    }
     if (iterable->kind == TY_INT
             || (iterable->kind == TY_CLASS && class_has_lang(klass, "range"))) {
         build_range_loop(node, iterable, klass);
@@ -2716,7 +2851,13 @@ Type* check_for(Node* node) {
         return check_zip_for(node);
     }
     Type* iterable;
-    bool is_enum = strip_enum_sugar(node, &iterable);
+    int bits_mode = strip_bits_sugar(node, &iterable);
+    bool is_enum = false;
+    if (bits_mode == BITS_NONE) {
+        is_enum = strip_enum_sugar(node, &iterable);
+    } else if (bits_mode < 0) {
+        bits_mode = BITS_NONE;
+    }
     int counter_off = 0;
     if (is_enum) {
         counter_off = tc_temp_slot();
@@ -2732,7 +2873,7 @@ Type* check_for(Node* node) {
     }
     // ループ分解の葉は借用
     mark_loop_unpack_leaves(node);
-    Type* result = check_for_rest(node, iterable);
+    Type* result = check_for_rest(node, iterable, bits_mode);
     if (is_enum && node->kind == ND_BLOCK && node->body) {
         for (Node* part = node->body; part; part = part->next) {
             if (part->kind == ND_WHILE && part->complexity_array_loop) {
