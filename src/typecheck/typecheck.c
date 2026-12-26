@@ -1202,6 +1202,8 @@ static Type* check_lt_if_ordered(Node* node);
 static Type* check_print_multi(Node* node);
 // Dict 要素へのメソッド呼び出し（定義はファイル後方）
 static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected);
+static bool expr_has_placeholder(Node* node);
+static bool lift_placeholder_lambda(Node* node);
 static void check_function_body(Function* fn);
 static void check_function_body_nested(Function* fn);
 static bool type_has_var(Type* t);
@@ -1340,6 +1342,12 @@ static int check_args_with_defer(Node* args, Type* arg_types[MAX_PARAMS],
                                  bool deferred_out[MAX_PARAMS]) {
     int nargs = 0;
     for (Node* arg = args; arg; arg = arg->next) {
+        // 保留位置にプレースホルダ式が来た場合は先にラムダへリフトし、
+        // 通常のラムダと同じく型引数の確定後（Pass 2）に検査する
+        if (nargs < MAX_PARAMS && defer_lambda_pos && defer_lambda_pos[nargs]
+                && arg->kind != ND_LAMBDA && expr_has_placeholder(arg)) {
+            lift_placeholder_lambda(arg);
+        }
         if (nargs < MAX_PARAMS && defer_lambda_pos && defer_lambda_pos[nargs]
                 && arg->kind == ND_LAMBDA && arg->func && !arg->func->lambda_checked) {
             if (deferred_out) {
@@ -5798,11 +5806,16 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
     }
     // 複数候補: 全候補で厳密に一致する引数だけを期待型にして検査する。
     // 候補ごとに違う引数（ラムダ・関数参照）は期待型なしで検査し、
-    // 関数参照の解決は保留する
+    // 関数参照の解決は保留する。ただしプレースホルダ式が渡され、かつ
+    // その引数位置に TY_FUNC を取る候補がちょうど1種（一意）なら、
+    // その関数型を期待型として渡してリフトする
     Type* expected_list[MAX_PARAMS] = {};
-    for (int i = 0; i < nargs && i < MAX_PARAMS; i++) {
+    Node* arg_cur = node->args;
+    for (int i = 0; i < nargs && i < MAX_PARAMS; i++, arg_cur = arg_cur ? arg_cur->next : NULL) {
         Type* common = NULL;
         bool all_same = true;
+        Type* uniq_func = NULL;
+        bool multi_func = false;
         for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
             if (fn->instance_of || fn->klass != klass || fn->len != len || memcmp(fn->name, name, len)
                     || fn->nparams - off != nargs) {
@@ -5813,10 +5826,23 @@ static Function* resolve_overloaded_call(Node* node, Class* klass, char* name, i
                 common = pt;
             } else if (!type_strict_equals(common, pt)) {
                 all_same = false;
-                break;
+            }
+            if (pt && pt->kind == TY_FUNC) {
+                if (!uniq_func) {
+                    uniq_func = pt;
+                } else if (!type_strict_equals(uniq_func, pt)) {
+                    multi_func = true;
+                }
             }
         }
-        expected_list[i] = all_same ? common : NULL;
+        if (all_same) {
+            expected_list[i] = common;
+        } else if (uniq_func && !multi_func && arg_cur && arg_cur->kind != ND_LAMBDA
+                   && expr_has_placeholder(arg_cur)) {
+            expected_list[i] = uniq_func;
+        } else {
+            expected_list[i] = NULL;
+        }
     }
     bool saved_defer = defer_funcref;
     defer_funcref = true;
@@ -7674,15 +7700,19 @@ static Type* check_funcall(Node* node, Type* expected) {
             expected_list[i] = callee->param_types[i];
         }
     } else if (callee) {
-        // ジェネリック関数でも、型パラメータを含まない引数は期待型になる
+        // ジェネリック関数でも、型パラメータを含まない引数と fn 型引数は期待型になる
         for (int i = 0; i < callee->nparams && i < MAX_PARAMS; i++) {
             Type* pt = callee->param_types[i];
             if (!type_has_var(pt)) {
                 expected_list[i] = pt;
             } else if (!callee->fn_origin && arg_count == callee->nparams
                     && pt && pt->kind == TY_FUNC) {
+                // 型変数を含む fn 型の引数位置: ラムダ（プレースホルダ式は
+                // 先にラムダへリフトしたもの）を Pass 1 で保留する
                 defer_lambda_pos[i] = true;
                 defer_use_unknown[i] = true;
+            } else if (pt && pt->kind == TY_FUNC) {
+                expected_list[i] = pt;
             }
         }
     } else if (builtin) {
@@ -7739,7 +7769,21 @@ static Type* check_funcall(Node* node, Type* expected) {
             }
         }
     } else if (klass) {
-        Function* init = find_callable(klass, "__init__", 8);
+        int call_nargs = 0;
+        for (Node* a = node->args; a; a = a->next) {
+            call_nargs++;
+        }
+        Function* init = NULL;
+        for (Function* fn = fn_index_bucket("__init__", 8); fn; fn = fn->name_next) {
+            if (!fn->instance_of && fn->klass == klass && fn->len == 8
+                    && !memcmp(fn->name, "__init__", 8) && fn->nparams - 1 == call_nargs) {
+                init = fn;
+                break;
+            }
+        }
+        if (!init) {
+            init = find_callable(klass, "__init__", 8);
+        }
         if (init) {
             for (int i = 0; i + 1 < init->nparams && i < MAX_PARAMS; i++) {
                 expected_list[i] = init->param_types[i + 1];
@@ -12421,6 +12465,854 @@ static Type* check_match(Node* node) {
 }
 
 
+// ---- 型駆動プレースホルダリフト（案 A1） ----
+
+// 式（単一ノード）の中に ND_PLACEHOLDER が含まれるか。
+// 既にラムダになっている ND_LAMBDA の内側には入らない。
+static bool expr_has_placeholder(Node* node) {
+    if (!node || node->kind == ND_LAMBDA) {
+        return false;
+    }
+    if (node->kind == ND_PLACEHOLDER) {
+        return true;
+    }
+    Node* children[] = {
+        node->left_child, node->right_child, node->cond, node->then, node->els,
+        node->init, node->inc, node->body, node->args, node->named_args,
+        node->unpack_stmt
+    };
+    for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+        for (Node* c = children[i]; c; c = c->next) {
+            if (expr_has_placeholder(c)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool is_placeholder_var_name(const char* name, int len) {
+    if (!name) {
+        return false;
+    }
+    if (len == 1 && name[0] == '_') {
+        return true;
+    }
+    return len == 2 && name[0] == '_' && name[1] >= '1' && name[1] <= '6';
+}
+
+static bool lift_is_builtin_print(Node* n) {
+    return n && n->kind == ND_FUNCALL && n->named_args
+        && n->len == 5 && !memcmp(n->name, "print", 5)
+        && count_callables(NULL, n->name, n->len) == 0
+        && !find_class(n->name, n->len);
+}
+
+static bool lift_is_print_named_arg(Node* na) {
+    return na && na->kind == ND_ASSIGN && !na->from_opassign && na->left_child
+        && (na->left_child->kind == ND_LVAR || na->left_child->kind == ND_GVAR
+            || na->left_child->kind == ND_CAPVAR);
+}
+
+// 副作用なしで式の既知クラス・型を覗く（自由プレースホルダ判定と
+// 入れ子プレースホルダ検出のメソッド解決に使う）
+static Class* peek_constructed_class(Node* node) {
+    Class* klass = find_class(node->name, node->len);
+    if (klass) {
+        return klass;
+    }
+    Type* alias = find_type_alias(node->name, node->len);
+    if (alias && alias->kind == TY_CLASS) {
+        return alias->klass;
+    }
+    return NULL;
+}
+
+static Field* peek_class_field(Class* klass, const char* name, int len) {
+    for (int pass = 0; pass < 2 && klass; pass++) {
+        Class* k = pass == 0 ? klass : klass->origin;
+        if (!k) {
+            break;
+        }
+        for (Field* f = k->fields; f; f = f->next) {
+            if (f->len == len && !memcmp(f->name, name, (size_t)len)) {
+                return f;
+            }
+        }
+    }
+    return NULL;
+}
+
+static Type* peek_expr_type(Node* n) {
+    if (!n) {
+        return NULL;
+    }
+    if (n->type && n->type->kind != TY_UNKNOWN) {
+        return n->type;
+    }
+    switch (n->kind) {
+        case ND_LVAR: {
+            int slot = layout_frame_slot_index(n->offset);
+            if (slot >= 0 && slot < 1024) {
+                return local_types[slot];
+            }
+            return NULL;
+        }
+        case ND_GVAR: {
+            Type* gt = find_global_type(n);
+            return gt && gt->kind != TY_UNKNOWN ? gt : NULL;
+        }
+        case ND_CAPVAR:
+            for (Capture* c = current_captures; c; c = c->next) {
+                if (c->env_offset == n->offset) {
+                    return c->type;
+                }
+            }
+            return NULL;
+        case ND_NUM:
+            return &ty_int;
+        case ND_INFLIT:
+            return &ty_inf;
+        case ND_FLOAT:
+            return &ty_float;
+        case ND_BOOL:
+            return bool_type();
+        case ND_ARRAY:
+        case ND_NEWARRAY:
+        case ND_COMPREHENSION:
+            return array_type(&ty_unknown);
+        case ND_FSTR: {
+            Class* sc = find_class("str", 3);
+            return sc ? sc->type : NULL;
+        }
+        case ND_MEMBER: {
+            Type* lt = peek_expr_type(n->left_child);
+            if (lt && lt->kind == TY_CLASS && lt->klass) {
+                Field* f = peek_class_field(lt->klass, n->name, n->len);
+                if (f) {
+                    return f->type;
+                }
+            }
+            return NULL;
+        }
+        case ND_INDEX: {
+            Type* lt = peek_expr_type(n->left_child);
+            if (lt && lt->kind == TY_ARRAY && lt->elem && lt->elem->kind != TY_UNKNOWN) {
+                return lt->elem;
+            }
+            return NULL;
+        }
+        case ND_FUNCALL: {
+            if (count_callables(NULL, n->name, n->len) == 1) {
+                Function* fn = find_callable(NULL, n->name, n->len);
+                return fn ? fn->return_type : NULL;
+            }
+            Class* k = peek_constructed_class(n);
+            if (k) {
+                return k->type;
+            }
+            return NULL;
+        }
+        case ND_MCALL: {
+            Type* lt = peek_expr_type(n->left_child);
+            if (lt && lt->kind == TY_ARRAY) {
+                bool no = false, im = false;
+                if (is_array_ext_method(n->name, n->len, &no, &im)) {
+                    if (im || (n->len == 9 && !memcmp(n->name, "sorted_by", 9))) {
+                        return array_type(&ty_unknown);
+                    }
+                }
+                if ((n->len == 6 && !memcmp(n->name, "filter", 6))
+                        || (n->len == 6 && !memcmp(n->name, "sorted", 6))
+                        || (n->len == 11 && !memcmp(n->name, "sorted_with", 11))
+                        || (n->len == 4 && !memcmp(n->name, "scan", 4))) {
+                    return array_type(&ty_unknown);
+                }
+            } else if (lt && lt->kind == TY_CLASS && lt->klass) {
+                Class* base = lt->klass->origin ? lt->klass->origin : lt->klass;
+                Function* m = find_callable(lt->klass, n->name, n->len);
+                if (!m && base != lt->klass) {
+                    m = find_callable(base, n->name, n->len);
+                }
+                if (m && m->return_type && !type_has_var(m->return_type)) {
+                    return m->return_type;
+                }
+            }
+            return NULL;
+        }
+        default:
+            return NULL;
+    }
+}
+
+static bool class_method_param_matches(Class* klass, char* name, int len, int nargs,
+                                       int arg_idx, bool include_untyped) {
+    if (!klass) {
+        return false;
+    }
+    Class* origin = klass->origin ? klass->origin : klass;
+    bool has_func = false;
+    bool has_non_func = false;
+    for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
+        if (fn->instance_of || !fn->klass || fn->len != len || memcmp(fn->name, name, (size_t)len)) {
+            continue;
+        }
+        if (fn->klass != klass && fn->klass != origin) {
+            continue;
+        }
+        if (fn->nparams - 1 != nargs || arg_idx + 1 >= MAX_PARAMS) {
+            continue;
+        }
+        Type* pt = fn->param_types[arg_idx + 1];
+        if ((pt && pt->kind == TY_FUNC) || (include_untyped && !pt)) {
+            has_func = true;
+        } else {
+            has_non_func = true;
+        }
+    }
+    if (has_func) {
+        return include_untyped ? true : !has_non_func;
+    }
+    Field* f = peek_class_field(klass, name, len);
+    if (f && f->type && f->type->kind == TY_FUNC && arg_idx < f->type->func_nparams) {
+        Type* pt = f->type->func_params[arg_idx];
+        if (pt && pt->kind == TY_FUNC) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 呼び出し call の arg_idx 番目の引数が「明示的な TY_FUNC スロット」か
+// （include_untyped == true の場合は、無注釈テンプレート引数や組み込み print/debug、
+// および一部候補だけが TY_FUNC を取るオーバーロードも含める。
+// include_untyped == false は入れ子プレースホルダ検出用で、全候補が TY_FUNC の
+// 位置だけに限定し、`foo(int)` / `foo(fn(int)->int)` のようなオーバーロードへの
+// `xs.map(foo(_))` を誤検出しない）
+static bool call_arg_slot_kind(Node* call, int arg_idx, int nargs, bool include_untyped) {
+    if (arg_idx >= MAX_PARAMS) {
+        return false;
+    }
+    if (call->kind == ND_FUNCALL) {
+        int nc = count_callables(NULL, call->name, call->len);
+        if (nc >= 1) {
+            bool has_func = false;
+            bool has_non_func = false;
+            for (Function* fn = fn_index_bucket(call->name, call->len); fn; fn = fn->name_next) {
+                if (fn->instance_of || fn->klass || fn->len != call->len
+                        || memcmp(fn->name, call->name, (size_t)call->len)) {
+                    continue;
+                }
+                if (fn->nparams != nargs) {
+                    continue;
+                }
+                Type* pt = fn->param_types[arg_idx];
+                if ((pt && pt->kind == TY_FUNC) || (include_untyped && !pt)) {
+                    has_func = true;
+                } else {
+                    has_non_func = true;
+                }
+            }
+            return include_untyped ? has_func : (has_func && !has_non_func);
+        }
+        Class* klass = peek_constructed_class(call);
+        if (klass) {
+            if (class_has_lang(klass, "heap") && nargs == 1 && arg_idx == 0) {
+                return true;
+            }
+            return class_method_param_matches(klass, "__init__", 8, nargs, arg_idx, include_untyped);
+        }
+        if (include_untyped) {
+            // 組み込み print / debug は引数単位でフォールバックリフトする
+            if ((call->len == 5 && !memcmp(call->name, "print", 5))
+                    || (call->len == 5 && !memcmp(call->name, "debug", 5))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (call->kind == ND_MCALL) {
+        Type* recv_ty = peek_expr_type(call->left_child);
+        if (recv_ty && recv_ty->kind == TY_ARRAY) {
+            bool no = false, im = false;
+            if (is_array_ext_method(call->name, call->len, &no, &im)) {
+                return arg_idx == 0;
+            }
+            return class_method_param_matches(find_class("array", 5),
+                                              call->name, call->len, nargs, arg_idx, include_untyped);
+        }
+        if (recv_ty && recv_ty->kind == TY_CLASS && recv_ty->klass) {
+            return class_method_param_matches(recv_ty->klass,
+                                              call->name, call->len, nargs, arg_idx, include_untyped);
+        }
+        if (recv_ty && recv_ty->kind != TY_UNKNOWN) {
+            return false;
+        }
+        // レシーバ型が未確定（レシーバ自身が `_` の場合など）:
+        // プログラム内の同名・同引数数メソッドに TY_FUNC 引数があるかで判定する
+        bool no = false, im = false;
+        if (is_array_ext_method(call->name, call->len, &no, &im) && arg_idx == 0) {
+            return true;
+        }
+        bool has_func = false;
+        bool has_non_func = false;
+        for (Function* fn = fn_index_bucket(call->name, call->len); fn; fn = fn->name_next) {
+            if (fn->instance_of || !fn->klass || fn->len != call->len
+                    || memcmp(fn->name, call->name, (size_t)call->len)) {
+                continue;
+            }
+            if (fn->nparams - 1 != nargs) {
+                continue;
+            }
+            Type* pt = fn->param_types[arg_idx + 1];
+            if ((pt && pt->kind == TY_FUNC) || (include_untyped && !pt)) {
+                has_func = true;
+            } else {
+                has_non_func = true;
+            }
+        }
+        return include_untyped ? has_func : (has_func && !has_non_func);
+    }
+    if (call->kind == ND_VCALL) {
+        Type* callee_ty = peek_expr_type(call->left_child);
+        if (callee_ty && callee_ty->kind == TY_FUNC && arg_idx < callee_ty->func_nparams) {
+            Type* pt = callee_ty->func_params[arg_idx];
+            return pt && pt->kind == TY_FUNC;
+        }
+        return false;
+    }
+    return false;
+}
+
+// 期待型が TY_FUNC ではない位置で、内側の関数期待スロットに消費されない
+// 「自由なプレースホルダ」が node に含まれるかを判定する
+static bool expr_has_free_placeholder(Node* node) {
+    if (!node || node->kind == ND_LAMBDA) {
+        return false;
+    }
+    if (node->kind == ND_PLACEHOLDER) {
+        return true;
+    }
+    // 文ノードや期待型なしの配列/タプル/Dict リテラル自体は全体リフトせず、
+    // 要素や右辺など内側の式スロットへ降ろす
+    switch (node->kind) {
+        case ND_ASSIGN:
+        case ND_MULTIASSIGN:
+        case ND_EXCHANGE:
+        case ND_EXCHANGE_SLOTS:
+        case ND_IF:
+        case ND_WHILE:
+        case ND_FOR:
+        case ND_BLOCK:
+        case ND_RETURN:
+        case ND_BREAK:
+        case ND_CONTINUE:
+        case ND_ASSERT:
+        case ND_MATCH:
+        case ND_INPUT_CONSTRAINT:
+        case ND_CASE_RESET:
+        case ND_UNPACK_LEN:
+        case ND_ARRAY:
+        case ND_TUPLE:
+        case ND_DICTLIT:
+        case ND_ARROW_L:
+        case ND_ARROW_R:
+            return false;
+        case ND_FUNCALL: {
+            int nargs = 0;
+            for (Node* a = node->args; a; a = a->next) {
+                nargs++;
+            }
+            int i = 0;
+            for (Node* a = node->args; a; a = a->next, i++) {
+                if (!call_arg_slot_kind(node, i, nargs, true)
+                        && expr_has_free_placeholder(a)) {
+                    return true;
+                }
+            }
+            if (!lift_is_builtin_print(node)) {
+                for (Node* na = node->named_args; na; na = na->next) {
+                    if (expr_has_free_placeholder(na)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        case ND_MCALL:
+        case ND_VCALL: {
+            if (expr_has_free_placeholder(node->left_child)) {
+                return true;
+            }
+            int nargs = 0;
+            for (Node* a = node->args; a; a = a->next) {
+                nargs++;
+            }
+            int i = 0;
+            for (Node* a = node->args; a; a = a->next, i++) {
+                if (!call_arg_slot_kind(node, i, nargs, true)
+                        && expr_has_free_placeholder(a)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        default: {
+            Node* children[] = {
+                node->left_child, node->right_child, node->cond, node->then, node->els,
+                node->init, node->inc, node->body, node->args, node->named_args,
+                node->unpack_stmt
+            };
+            for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+                for (Node* c = children[i]; c; c = c->next) {
+                    if (expr_has_free_placeholder(c)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+}
+
+typedef struct {
+    int old_off;
+    int new_off;
+} LiftSlotMap;
+
+typedef struct {
+    int max_index;
+    int next_off;
+    LiftSlotMap* slot_map;
+    int slot_map_len;
+    int slot_map_cap;
+    Capture* captures;
+    int ncaptures;
+    Node* invalid_ph;
+    Node* mixed_var;
+    Node* assign_node;
+    Node* nested_ph;
+} LiftCtx;
+
+static int lift_alloc_slots(LiftCtx* ctx, int count) {
+    int off = ctx->next_off;
+    ctx->next_off = layout_frame_offset_after(ctx->next_off, count);
+    return off;
+}
+
+static void lift_map_slot(LiftCtx* ctx, int old_off, int new_off) {
+    for (int i = 0; i < ctx->slot_map_len; i++) {
+        if (ctx->slot_map[i].old_off == old_off) {
+            ctx->slot_map[i].new_off = new_off;
+            return;
+        }
+    }
+    if (ctx->slot_map_len == ctx->slot_map_cap) {
+        ctx->slot_map_cap = ctx->slot_map_cap ? ctx->slot_map_cap * 2 : 16;
+        ctx->slot_map = realloc(ctx->slot_map, (size_t)ctx->slot_map_cap * sizeof(LiftSlotMap));
+    }
+    ctx->slot_map[ctx->slot_map_len].old_off = old_off;
+    ctx->slot_map[ctx->slot_map_len].new_off = new_off;
+    ctx->slot_map_len++;
+}
+
+static int lift_find_mapped_slot(LiftCtx* ctx, int old_off) {
+    for (int i = 0; i < ctx->slot_map_len; i++) {
+        if (ctx->slot_map[i].old_off == old_off) {
+            return ctx->slot_map[i].new_off;
+        }
+    }
+    return 0;
+}
+
+static Capture* lift_add_capture(LiftCtx* ctx, char* name, int len, int src_offset,
+                                 bool src_is_env, Capture* src_cap) {
+    for (Capture* c = ctx->captures; c; c = c->next) {
+        if (c->src_is_env == src_is_env && c->src_offset == src_offset) {
+            return c;
+        }
+    }
+    Capture* c = calloc(1, sizeof(Capture));
+    c->name = name;
+    c->len = len;
+    c->src_offset = src_offset;
+    c->src_is_env = src_is_env;
+    c->src_cap = src_cap;
+    c->env_offset = layout_capture_offset(ctx->ncaptures);
+    c->env_byte_offset = c->env_offset;
+    c->restricted = src_cap && src_cap->restricted;
+    c->refs = 1;
+    ctx->ncaptures++;
+    c->next = ctx->captures;
+    ctx->captures = c;
+    return c;
+}
+
+static void lift_scan_node(Node* n, LiftCtx* ctx, bool in_chain_body);
+
+static void lift_scan_list(Node* list, LiftCtx* ctx, bool in_chain_body) {
+    for (Node* c = list; c; c = c->next) {
+        lift_scan_node(c, ctx, in_chain_body);
+    }
+}
+
+static void lift_scan_node(Node* n, LiftCtx* ctx, bool in_chain_body) {
+    if (!n || n->kind == ND_LAMBDA) {
+        return;
+    }
+    if (n->kind == ND_PLACEHOLDER) {
+        if (n->val >= 1 && n->val <= 6) {
+            if (n->val > ctx->max_index) {
+                ctx->max_index = n->val;
+            }
+        } else if (!ctx->invalid_ph) {
+            ctx->invalid_ph = n;
+        }
+        return;
+    }
+    if (n->kind == ND_LVAR || n->kind == ND_GVAR || n->kind == ND_CAPVAR) {
+        if (is_placeholder_var_name(n->name, n->len) && !ctx->mixed_var) {
+            ctx->mixed_var = n;
+        }
+        return;
+    }
+    if (n->kind == ND_ASSIGN) {
+        bool synthetic_chain = in_chain_body && !n->tok && n->left_child
+            && n->left_child->kind == ND_LVAR && !n->left_child->name;
+        if (!synthetic_chain && !ctx->assign_node) {
+            ctx->assign_node = n;
+        }
+        lift_scan_node(n->left_child, ctx, false);
+        lift_scan_node(n->right_child, ctx, false);
+        return;
+    }
+    if (n->kind == ND_MULTIASSIGN) {
+        if (!n->loop_unpack && !ctx->assign_node) {
+            ctx->assign_node = n;
+        }
+        lift_scan_list(n->body, ctx, false);
+        lift_scan_list(n->args, ctx, false);
+        return;
+    }
+    if (n->kind == ND_EXCHANGE) {
+        if (!ctx->assign_node) {
+            ctx->assign_node = n;
+        }
+        lift_scan_node(n->left_child, ctx, false);
+        lift_scan_node(n->right_child, ctx, false);
+        return;
+    }
+    if (n->kind == ND_CHAIN) {
+        lift_scan_node(n->left_child, ctx, false);
+        lift_scan_list(n->body, ctx, true);
+        return;
+    }
+    if (n->kind == ND_COMPREHENSION) {
+        // ループ変数宣言部（left_child / unpack_stmt）の破棄 `_` は混在対象外
+        lift_scan_node(n->init, ctx, false);
+        lift_scan_node(n->right_child, ctx, false);
+        lift_scan_list(n->cond, ctx, false);
+        return;
+    }
+    if (lift_is_builtin_print(n)) {
+        lift_scan_list(n->args, ctx, false);
+        for (Node* na = n->named_args; na; na = na->next) {
+            if (lift_is_print_named_arg(na)) {
+                lift_scan_node(na->right_child, ctx, false);
+            } else {
+                lift_scan_node(na, ctx, false);
+            }
+        }
+        return;
+    }
+    if (n->kind == ND_FUNCALL || n->kind == ND_MCALL || n->kind == ND_VCALL) {
+        if (n->kind != ND_FUNCALL) {
+            lift_scan_node(n->left_child, ctx, false);
+        }
+        int nargs = 0;
+        for (Node* a = n->args; a; a = a->next) {
+            nargs++;
+        }
+        int i = 0;
+        for (Node* a = n->args; a; a = a->next, i++) {
+            if (a->kind != ND_LAMBDA && call_arg_slot_kind(n, i, nargs, false)
+                    && expr_has_placeholder(a) && !ctx->nested_ph) {
+                ctx->nested_ph = a;
+            }
+            lift_scan_node(a, ctx, false);
+        }
+        lift_scan_list(n->named_args, ctx, false);
+        return;
+    }
+    lift_scan_node(n->left_child, ctx, in_chain_body);
+    lift_scan_node(n->right_child, ctx, in_chain_body);
+    lift_scan_node(n->cond, ctx, false);
+    lift_scan_node(n->then, ctx, false);
+    lift_scan_node(n->els, ctx, false);
+    lift_scan_node(n->init, ctx, false);
+    lift_scan_node(n->inc, ctx, false);
+    lift_scan_list(n->body, ctx, false);
+    lift_scan_list(n->args, ctx, false);
+    lift_scan_list(n->named_args, ctx, false);
+    lift_scan_node(n->unpack_stmt, ctx, false);
+}
+
+static void lift_map_unpack_leaves(Node* t, LiftCtx* ctx) {
+    for (; t; t = t->next) {
+        if (t->kind == ND_TGROUP) {
+            lift_map_unpack_leaves(t->body, ctx);
+        } else if (t->kind == ND_LVAR && t->offset > 0) {
+            int new_off = lift_alloc_slots(ctx, 1);
+            lift_map_slot(ctx, t->offset, new_off);
+            t->offset = new_off;
+        }
+    }
+}
+
+static void lift_rewrite_node(Node* n, LiftCtx* ctx);
+
+static void lift_rewrite_list(Node* list, LiftCtx* ctx) {
+    for (Node* c = list; c; c = c->next) {
+        lift_rewrite_node(c, ctx);
+    }
+}
+
+static void lift_rewrite_node(Node* n, LiftCtx* ctx) {
+    if (!n) {
+        return;
+    }
+    if (n->kind == ND_LAMBDA) {
+        // 内側に既に存在するラムダの捕捉を、新プレースホルダラムダ経由の
+        // 推移的捕捉（または新ラムダ内の内包表記ループ変数への直接捕捉）へ再結線する
+        if (n->func) {
+            for (Capture* ic = n->func->captures; ic; ic = ic->next) {
+                if (!ic->src_is_env) {
+                    int mapped = lift_find_mapped_slot(ctx, ic->src_offset);
+                    if (mapped > 0) {
+                        ic->src_offset = mapped;
+                    } else {
+                        Capture* nc = lift_add_capture(ctx, ic->name, ic->len,
+                                                       ic->src_offset, false, NULL);
+                        if (ic->by_ref) {
+                            nc->by_ref = true;
+                        }
+                        ic->src_is_env = true;
+                        ic->src_offset = nc->env_offset;
+                        ic->src_cap = nc;
+                    }
+                } else if (ic->src_cap) {
+                    Capture* nc = lift_add_capture(ctx, ic->name, ic->len,
+                                                   ic->src_cap->env_offset, true, ic->src_cap);
+                    if (ic->by_ref) {
+                        nc->by_ref = true;
+                    }
+                    ic->src_offset = nc->env_offset;
+                    ic->src_cap = nc;
+                }
+            }
+            n->captures = n->func->captures;
+        }
+        return;
+    }
+    if (n->kind == ND_PLACEHOLDER) {
+        // tok と name/len は元の識別子トークンを指したまま保ち（LSP の
+        // sem_is_ident_node と整合させるため）、仮引数スロットの ND_LVAR へ直す
+        n->kind = ND_LVAR;
+        n->offset = layout_param_offset(n->val - 1);
+        n->val = 0;
+        return;
+    }
+    if (n->kind == ND_LVAR) {
+        int mapped = lift_find_mapped_slot(ctx, n->offset);
+        if (mapped > 0) {
+            n->offset = mapped;
+            return;
+        }
+        // 外側関数のローカル変数を捕捉へ変換する。
+        // 外側で未定義の暗黙読み（前方グローバル・0引数 enum バリアント・
+        // 本当の未定義変数）は捕捉せず ND_GVAR へ寄せて check_node に委ねる
+        int slot = layout_frame_slot_index(n->offset);
+        bool is_param = current_fn && slot >= 1 && slot <= current_fn->nparams;
+        if (n->name && current_fn && !is_param
+                && !def_find_offset(current_local_defs(), n->offset)) {
+            n->kind = ND_GVAR;
+            n->offset = 0;
+            return;
+        }
+        Capture* c = lift_add_capture(ctx, n->name, n->len, n->offset, false, NULL);
+        n->kind = ND_CAPVAR;
+        n->offset = c->env_offset;
+        return;
+    }
+    if (n->kind == ND_CAPVAR) {
+        Capture* parent_cap = NULL;
+        for (Capture* c = current_captures; c; c = c->next) {
+            if (c->env_offset == n->offset) {
+                parent_cap = c;
+                break;
+            }
+        }
+        if (parent_cap) {
+            if (parent_cap->restricted) {
+                error_node(n, "ラムダから`%.*s`は呼べません（外の変数を`rw`で借りる関数は、ラムダに入れられません）",
+                           parent_cap->len, parent_cap->name);
+            }
+            Capture* c = lift_add_capture(ctx, parent_cap->name, parent_cap->len,
+                                          parent_cap->env_offset, true, parent_cap);
+            n->offset = c->env_offset;
+        }
+        return;
+    }
+    if (n->kind == ND_FUNCALL && n->offset > 0) {
+        // min / max の投機的一時スロット 2 枠
+        n->offset = lift_alloc_slots(ctx, 2);
+    } else if (n->kind == ND_INDEX && n->offset > 0) {
+        n->offset = lift_alloc_slots(ctx, 1);
+    } else if (n->kind == ND_SLICE && n->offset > 0) {
+        n->offset = lift_alloc_slots(ctx, 3);
+    } else if (n->kind == ND_SAFEIDX && n->offset > 0) {
+        n->offset = lift_alloc_slots(ctx, 1 + n->array_len * 10);
+    } else if (n->kind == ND_ARRAY && n->offset > 0) {
+        n->offset = lift_alloc_slots(ctx, n->array_len + 2);
+    } else if (n->kind == ND_CHAIN && n->offset > 0) {
+        int new_off = lift_alloc_slots(ctx, 2);
+        lift_map_slot(ctx, n->offset, new_off);
+        lift_map_slot(ctx, layout_next_frame_offset(n->offset), layout_next_frame_offset(new_off));
+        n->offset = new_off;
+    } else if (n->kind == ND_COMPREHENSION) {
+        // 反復対象を先に処理してから、内包表記固有スロットを新ラムダ内へ再割当てする
+        lift_rewrite_node(n->init, ctx);
+        if (n->left_child && n->left_child->kind == ND_LVAR && n->left_child->offset > 0) {
+            int new_off = lift_alloc_slots(ctx, 1);
+            lift_map_slot(ctx, n->left_child->offset, new_off);
+            n->left_child->offset = new_off;
+        }
+        if (n->unpack_stmt) {
+            lift_map_unpack_leaves(n->unpack_stmt->body, ctx);
+            if (n->unpack_stmt->offset > 0) {
+                n->unpack_stmt->offset = lift_alloc_slots(ctx, 2);
+            }
+            if (n->unpack_stmt->save_offset > 0) {
+                n->unpack_stmt->save_offset = lift_alloc_slots(ctx, 2);
+            }
+            lift_rewrite_list(n->unpack_stmt->args, ctx);
+        }
+        if (n->offset > 0) {
+            n->offset = lift_alloc_slots(ctx, 1);
+        }
+        if (n->val > 0) {
+            n->val = lift_alloc_slots(ctx, 1);
+        }
+        lift_rewrite_node(n->right_child, ctx);
+        lift_rewrite_list(n->cond, ctx);
+        return;
+    }
+    if (lift_is_builtin_print(n)) {
+        lift_rewrite_list(n->args, ctx);
+        for (Node* na = n->named_args; na; na = na->next) {
+            if (lift_is_print_named_arg(na)) {
+                lift_rewrite_node(na->right_child, ctx);
+            } else {
+                lift_rewrite_node(na, ctx);
+            }
+        }
+        return;
+    }
+    lift_rewrite_node(n->left_child, ctx);
+    lift_rewrite_node(n->right_child, ctx);
+    lift_rewrite_node(n->cond, ctx);
+    lift_rewrite_node(n->then, ctx);
+    lift_rewrite_node(n->els, ctx);
+    lift_rewrite_node(n->init, ctx);
+    lift_rewrite_node(n->inc, ctx);
+    lift_rewrite_list(n->body, ctx);
+    lift_rewrite_list(n->args, ctx);
+    lift_rewrite_list(n->named_args, ctx);
+    lift_rewrite_node(n->unpack_stmt, ctx);
+}
+
+// プレースホルダを含む式ノード node をその場で ND_LAMBDA へ書き換える。
+// エラーでリフトできなかった場合は false を返す
+static bool lift_placeholder_lambda(Node* node) {
+    LiftCtx ctx = {};
+    lift_scan_node(node, &ctx, false);
+    if (ctx.invalid_ph) {
+        error_node(ctx.invalid_ph,
+            "プレースホルダは`_`と`_1`から`_6`までです（`%.*s`は使えません）",
+            ctx.invalid_ph->len, ctx.invalid_ph->name);
+        return false;
+    }
+    if (ctx.nested_ph) {
+        error_node(ctx.nested_ph,
+            "プレースホルダラムダは入れ子にできません（外側を `x => ...` のように `=>` で書いてください。例: `xss.map(xs => xs.map(_ + 1))`）");
+        return false;
+    }
+    if (ctx.mixed_var) {
+        error_node(ctx.mixed_var,
+            "変数`%.*s`とプレースホルダが混ざっています（プレースホルダラムダの中では`_` / `_1` .. `_6`は引数を指すため、同名の変数は名前を変えてください）",
+            ctx.mixed_var->len, ctx.mixed_var->name);
+        return false;
+    }
+    if (ctx.assign_node) {
+        error_node(ctx.assign_node,
+            "プレースホルダラムダの中では代入できません（`x => ...` や `x =>:` を使ってください）");
+        return false;
+    }
+    if (ctx.max_index <= 0) {
+        return false;
+    }
+    ctx.next_off = layout_frame_slot_offset(ctx.max_index + 1);
+    Node* body_expr = malloc(sizeof(Node));
+    *body_expr = *node;
+    body_expr->next = NULL;
+    lift_rewrite_node(body_expr, &ctx);
+    free(ctx.slot_map);
+
+    static int ph_lambda_counter = 0;
+    Function* fn = calloc(1, sizeof(Function));
+    char* name = malloc(48);
+    snprintf(name, 48, "__ph_lambda_%d", ph_lambda_counter++);
+    fn->name = name;
+    fn->len = (int)strlen(name);
+    fn->is_lambda = true;
+    fn->lambda_expr_body = true;
+    fn->is_placeholder = true;
+    fn->from_prelude = current_fn ? current_fn->from_prelude : false;
+    fn->src_file = current_fn ? current_fn->src_file : NULL;
+    fn->nparams = ctx.max_index;
+    Node* ret = create_node(ND_RETURN);
+    ret->tok = node->tok;
+    ret->left_child = body_expr;
+    fn->body = ret;
+    fn->captures = ctx.captures;
+    fn->env_offset = ctx.next_off;
+    fn->stack_size = layout_align_frame_bytes(fn->env_offset);
+
+    Function* tail = functions;
+    while (tail->next) {
+        tail = tail->next;
+    }
+    tail->next = fn;
+    fn_index_add(fn);
+
+    Node* saved_next = node->next;
+    Token* saved_tok = node->tok;
+    char* saved_debug_label = node->debug_label;
+    int saved_debug_label_len = node->debug_label_len;
+    memset(node, 0, sizeof(Node));
+    node->kind = ND_LAMBDA;
+    node->func = fn;
+    node->name = fn->name;
+    node->len = fn->len;
+    node->captures = fn->captures;
+    node->tok = saved_tok;
+    node->debug_label = saved_debug_label;
+    node->debug_label_len = saved_debug_label_len;
+    node->next = saved_next;
+    return true;
+}
+
+
 Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
@@ -12428,6 +13320,25 @@ Type* check_node(Node* node) {
     if (node->place_done) {
         expected_type = NULL;
         return node->type;
+    }
+    // 期待型が関数型のスロット、または期待型なし位置で自由プレースホルダを含む式は、
+    // ここで式全体を ND_LAMBDA へリフトしてから通常の check_lambda へ流す
+    Type* raw_expected = expected_type;
+    bool should_lift = false;
+    if (node->kind != ND_LAMBDA) {
+        if (raw_expected && raw_expected->kind == TY_FUNC) {
+            should_lift = expr_has_placeholder(node);
+        } else {
+            should_lift = expr_has_free_placeholder(node);
+        }
+    }
+    if (should_lift) {
+        expected_type = NULL;
+        if (!lift_placeholder_lambda(node)) {
+            node->type = &ty_unknown;
+            return &ty_unknown;
+        }
+        expected_type = raw_expected;
     }
     // 期待型は直属のラムダ・配列リテラル・構築（関数呼び出し）だけが
     // 受け取り、それ以外へは漏らさない

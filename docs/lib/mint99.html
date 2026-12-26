@@ -33,14 +33,18 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html" class="here">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -52,6 +56,13 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
   </ul>
   <p class="side-h">組み込み</p>
   <ul class="side-list">
@@ -101,6 +112,8 @@
     <li><a href="zero_pos2.html">zero_pos2</a></li>
     <li><a href="zero_pos3.html">zero_pos3</a></li>
     <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -117,19 +130,21 @@
 <p class="lede">法 998244353 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</p>
 <figure class="code">
   <figcaption>シグネチャ</figcaption>
-<pre>class mint99（コンストラクタ mint99(x: int)）</pre>
+<pre>value class（type mint99 = ModInt&lt;998244353&gt;）
+コンストラクタ mint99(x: int)</pre>
 </figure>
-<p>法 998244353（素数）で割った剰余を表す値です。コンストラクタは引数を 0 以上 法 未満に正規化します（負数や法以上の値も渡せます）。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、<code>int</code> との混合演算は <code>m + 1</code> でも <code>1 + m</code> でも書けます。</p>
+<p>法 998244353（素数）で割った剰余を表す値です（<a href="modint.html">ModInt&lt;M&gt;</a> の別名）。コンストラクタは引数を 0 以上 法 未満に正規化します（負数や法以上の値も渡せます）。四則演算・<code>==</code> / <code>!=</code>・累乗 <code>**</code> が使え、<code>int</code> との混合演算は <code>m + 1</code> でも <code>1 + m</code> でも書けます。</p>
 <p>割り算は逆元との積で、逆元はフェルマーの小定理（a の 法−2 乗）で求めます。指数が負の累乗も逆元経由で計算します。0 の逆元と 0 での割り算は実行時エラー（<code>エラー: 0 の逆元は存在しません</code>）になります。</p>
 <p>法 1000000007 版は <a href="mint17.html">mint17</a> で、法の違う値同士の演算は型エラーになります。剰余 <code>%</code> はありません。<code>value class</code> の自動生成により、<code>mint99</code> 同士の順序比較・<code>__hash__</code>・<code>__str__</code> も使えます。演算は被演算子を書き換えず、常に新しい値を返します。組み合わせ（nCk）などのヘルパは含みません。</p>
 <table>
   <tr><th>シグネチャ</th><th>内容</th></tr>
   <tr id="m-init"><td><code>mint99(x: int)</code></td><td>コンストラクタ。x を法で割った剰余（0 以上 法 未満）に正規化して保持します</td></tr>
-  <tr id="m-val"><td><code>val() -&gt; int</code></td><td>保持している値（0 以上 法 未満）を <code>int</code> で返します</td></tr>
-  <tr id="m-inv"><td><code>inv() -&gt; mint99</code></td><td>逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります</td></tr>
+  <tr id="m-val"><td><code>val() -&gt; int</code></td><td>保持している値（0 以上 法 未満）を <code>int</code> で返します。プロパティ（<code>x.val</code> とも書ける）</td></tr>
+  <tr id="m-inv"><td><code>inv() -&gt; mint99</code></td><td>逆元を返します（フェルマーの小定理）。値が 0 のときは実行時エラーになります。プロパティ（<code>x.inv</code> とも書ける）</td></tr>
   <tr id="m-ops"><td><code>__add__ / __sub__ / __mul__ / __div__</code></td><td>四則演算。相手は <code>mint99</code> と <code>int</code> の両方（<code>int</code> が左でも可）。割り算は逆元との積で、0 で割ると実行時エラー</td></tr>
   <tr id="m-pow"><td><code>__pow__(n: int)</code></td><td>累乗（二分累乗）。負の指数は逆元の累乗になります</td></tr>
   <tr id="m-eq"><td><code>__eq__ / __ne__</code></td><td>等号比較。相手は <code>mint99</code> と <code>int</code> の両方（<code>int</code> は法で割ってから比べます）</td></tr>
+  <tr id="m-bool"><td><code>__bool__()</code></td><td>値が 0 以外なら真（<code>if</code> などの条件に書ける）</td></tr>
 </table>
 <figure class="code">
   <figcaption>例 — 四則と逆元</figcaption>
@@ -192,6 +207,7 @@ vals[7] = vals[7] + 5
 </figure>
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
+  <li><a href="modint.html">ModInt&lt;M&gt;</a> — 任意の定数法 M の剰余クラス（mint99 / mint17 の実体）</li>
   <li><a href="mint17.html">mint17</a> — 法 1000000007 の剰余クラス（四則・累乗・逆元。int との混合演算は両方向とも可）</li>
   <li><a href="int.html">int</a> — 64ビット符号つき整数</li>
   <li><a href="zero_mint99.html">zero_mint99</a> — mint99 の 0 を返す初期値ファクトリ</li>

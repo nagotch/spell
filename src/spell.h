@@ -652,6 +652,10 @@ typedef enum {
     ND_ENUM_TAG,
     ND_ENUM_FIELD,
     ND_MATCH,
+    // 未束縛プレースホルダ（`_` / `_1` .. `_6`、範囲外の `_0` / `_7` .. `_9`）。
+    // パーサが式の形をそのまま残し、型検査が期待型 `TY_FUNC` 等の境界で
+    // `ND_LAMBDA` へリフトする（val は 1..6、範囲外は 0 または 7..9）
+    ND_PLACEHOLDER,
 } NodeKind;
 
 // ---- 値域証明のための affine 形式 ----

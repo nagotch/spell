@@ -28,7 +28,7 @@ spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 ```
 
 `spell` はビルドした場所（`src/`）か `nix build` の `result/bin` にあるものをそのまま使う
-（`prelude.sp` と後処理器を実行ファイル相対で読む）。
+（`prelude.sp`・`std/`・後処理器を実行ファイル相対で読む）。
 コンパイルエラーは日本語で、位置つきで最初の 1 件が出る。直し方が書かれていることが多い。
 
 調べ方（spell のリポジトリ内のパス。MCP サーバー `tools/mcp/` でも検索できる）:
@@ -314,7 +314,7 @@ true true 3 2
 
 ## 値セマンティクスと借用
 
-配列、`str`、タプル、`value class`（`Dict` `Set` `Deque` `Heap` を含む）は**値**。
+配列、`str`、タプル、`value class`（`Dict` `Set` `OrderedSet` `OrderedMap` `Deque` `Heap` を含む）は**値**。
 代入、引数、戻り値、格納のたびにディープコピーされる。通常の `class` のインスタンスは参照。
 
 - 無印の引数は読み取り専用（要素の書き換えや `append` はコンパイルエラー）

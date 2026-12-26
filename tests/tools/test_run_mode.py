@@ -275,9 +275,13 @@ def test_stdin(work):
             assert (result.returncode, result.stdout, result.stderr) == (0, expected_out, b""), result
 
     program.write_text('s = read_token();\nprint(\n    s[0]\n);\n')
+    core = SPELL.parent / "std" / "core.sp"
+    access_line = next(number for number, line in enumerate(core.read_text().splitlines(), 1)
+                       if line.strip() == "return __char_strs[self._chars[i]];")
+    location = f"std/core.sp: {access_line}行目".encode()
     for command in (compile_mode("--debug"), [SPELL, "main.sp"]):
         result = run(command, b"")
-        assert result.returncode == 1 and b"std/core.sp: 55" in result.stderr, result
+        assert result.returncode == 1 and location in result.stderr, result
         assert "呼び出し元: main.sp: 3行目" in result.stderr.decode(), result
 
     program.write_text('print(\n    read_ints(2)\n);\n')

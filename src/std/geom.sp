@@ -22,11 +22,13 @@ value class Pos<N: 2..=3> {
     # 距離（float が無いので、ユークリッド距離は2乗のまま返す）と
     # マンハッタン距離。引数なしは原点から。あふれは int の演算のまま
     #[property]
+    #[doc("原点からの距離の2乗を返す。")]
     def dist2(ro self) -> int {
         if N == 2 { return self.x * self.x + self.y * self.y; }
         else { return self.x * self.x + self.y * self.y + self.z * self.z; }
     }
 
+    #[doc("o との距離の2乗を返す。")]
     def dist2(ro self, o: Pos<N>) -> int {
         dx = self.x - o.x;
         dy = self.y - o.y;
@@ -38,11 +40,13 @@ value class Pos<N: 2..=3> {
     }
 
     #[property]
+    #[doc("原点からのマンハッタン距離を返す。")]
     def manhattan(ro self) -> int {
         if N == 2 { return abs(self.x) + abs(self.y); }
         else { return abs(self.x) + abs(self.y) + abs(self.z); }
     }
 
+    #[doc("o とのマンハッタン距離を返す。")]
     def manhattan(ro self, o: Pos<N>) -> int {
         if N == 2 { return abs(self.x - o.x) + abs(self.y - o.y); }
         else { return abs(self.x - o.x) + abs(self.y - o.y) + abs(self.z - o.z); }
@@ -69,5 +73,7 @@ type Pos3 = Pos<3>;
 DIR4: [Pos2] = [{1, 0}, {0, 1}, {-1, 0}, {0, -1}];
 DIR8: [Pos2] = [{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}];
 
+#[doc("原点 (0, 0) を返す初期値ファクトリ。")]
 def zero_pos2() -> Pos2 { return Pos2(0, 0); }
+#[doc("原点 (0, 0, 0) を返す初期値ファクトリ。")]
 def zero_pos3() -> Pos3 { return Pos3(0, 0, 0); }

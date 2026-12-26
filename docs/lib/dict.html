@@ -33,14 +33,18 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html" class="here">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -52,6 +56,13 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
   </ul>
   <p class="side-h">組み込み</p>
   <ul class="side-list">
@@ -101,6 +112,8 @@
     <li><a href="zero_pos2.html">zero_pos2</a></li>
     <li><a href="zero_pos3.html">zero_pos3</a></li>
     <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -130,7 +143,9 @@
   <tr id="m-get"><td><code>get(key: K) -&gt; Option&lt;V&gt;</code></td><td>キーがあれば <code>Some(値)</code>、無ければ <code>None</code>。登録しない</td></tr>
   <tr id="m-has"><td><code>has(key: K) -&gt; bool</code></td><td>キーの有無</td></tr>
   <tr id="m-in"><td><code>__contains__(key: K) -&gt; bool</code></td><td>キーの有無（演算子 <code>k in d</code> の実体。<code>has</code> と同じ）</td></tr>
-  <tr id="m-keys"><td><code>keys() -&gt; [K]</code></td><td>挿入順のキー配列のコピー</td></tr>
+  <tr id="m-remove"><td><code>remove(key: K) -&gt; bool</code></td><td>キーを削除する。キーがあったときに真を返す（無ければ何もせず偽）</td></tr>
+  <tr id="m-erase"><td><code>erase(key: K) -&gt; bool</code></td><td><code>remove</code> の別名</td></tr>
+  <tr id="m-keys"><td><code>keys() -&gt; [K]</code></td><td>挿入順のキー配列のコピー。プロパティ（<code>d.keys</code> とも書ける）</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>エントリ数（プロパティとして <code>d.len</code> と書く）</td></tr>
 </table>
 <h2 id="search-キーに使える型">キーに使える型</h2>
@@ -177,6 +192,23 @@ a
 a</pre>
 </figure>
 <figure class="code">
+  <figcaption>例 — remove / erase</figcaption>
+<pre>d = Dict&lt;int, int&gt;()
+d[1] = 10
+d[2] = 20
+&lt;&lt; d.remove(1)
+&lt;&lt; d.remove(1)
+&lt;&lt; d.erase(2)
+&lt;&lt; d.len</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>true
+false
+true
+0</pre>
+</figure>
+<figure class="code">
   <figcaption>例 — get で有無と値を同時に調べる</figcaption>
 <pre>def show(d: Dict&lt;str, int&gt;, k: str):
     match d.get(k):
@@ -207,13 +239,14 @@ b なし
 <pre>inf
 0</pre>
 </figure>
-<p class="note">内部では <code>mixed_hash</code> / <code>find_slot</code> / <code>insert_entry</code> / <code>grow_table</code> というメソッドも持っていますが、実装の都合で公開されているだけで、利用側から呼ぶものではありません。</p>
 <h2 id="search-関連項目">関連項目</h2>
 <ul>
   <li><a href="pos2.html">Pos2</a> — 二次元座標。リテラル {1, 2} が作る</li>
   <li><a href="array.html">array&lt;T&gt;</a> — 配列。リテラル [1, 2, 3] が作る、要素型 T の列</li>
   <li><a href="set.html">Set&lt;T&gt;</a> — 重複しない要素の集合</li>
   <li><a href="deque.html">Deque&lt;T&gt;</a> — 両端キュー。Queue としても Stack としても使える</li>
+  <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a> — キーを昇順に保持する辞書（defaultdict 式）</li>
+  <li><a href="option.html">Option&lt;T&gt;</a> — 値があるかないかを表す列挙型。Some(値) と None</li>
 </ul>
 </main>
 </div>

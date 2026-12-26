@@ -33,14 +33,18 @@
     <li><a href="int.html">int</a></li>
     <li><a href="bool.html">bool</a></li>
     <li><a href="array.html">array&lt;T&gt;</a></li>
+    <li><a href="modint.html">ModInt&lt;M&gt;</a></li>
     <li><a href="mint99.html">mint99</a></li>
     <li><a href="mint17.html">mint17</a></li>
     <li><a href="frac.html">frac</a></li>
+    <li><a href="option.html">Option&lt;T&gt;</a></li>
   </ul>
   <p class="side-h">コレクション</p>
   <ul class="side-list">
     <li><a href="dict.html">Dict&lt;K, V&gt;</a></li>
     <li><a href="set.html">Set&lt;T&gt;</a></li>
+    <li><a href="orderedset.html">OrderedSet&lt;T&gt;</a></li>
+    <li><a href="orderedmap.html">OrderedMap&lt;K, V&gt;</a></li>
     <li><a href="deque.html">Deque&lt;T&gt;</a></li>
     <li><a href="segtree.html" class="here">SegTree&lt;T&gt;</a></li>
     <li><a href="lazysegtree.html">LazySegTree&lt;T, F&gt;</a></li>
@@ -52,6 +56,13 @@
     <li><a href="pos2.html">Pos2</a></li>
     <li><a href="pos3.html">Pos3</a></li>
     <li><a href="range.html">Range</a></li>
+    <li><a href="dir4.html">DIR4 / DIR8</a></li>
+  </ul>
+  <p class="side-h">数学と探索</p>
+  <ul class="side-list">
+    <li><a href="gcd.html">gcd / lcm</a></li>
+    <li><a href="ceil_div.html">ceil_div</a></li>
+    <li><a href="first_true.html">first_true / last_true</a></li>
   </ul>
   <p class="side-h">組み込み</p>
   <ul class="side-list">
@@ -101,6 +112,8 @@
     <li><a href="zero_pos2.html">zero_pos2</a></li>
     <li><a href="zero_pos3.html">zero_pos3</a></li>
     <li><a href="zero_array.html">zero_array</a></li>
+    <li><a href="zero_inf.html">zero_inf</a></li>
+    <li><a href="zero_float.html">zero_float</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -120,7 +133,7 @@
 <pre>class SegTree&lt;T&gt;</pre>
 </figure>
 <p>セグメント木です。区間への二項演算 <code>op</code> とその単位元 <code>e</code> を持ち、1点の更新と、半開区間 <code>[l, r)</code> への演算（積）をどちらも O(log n) で行います。演算は要素型では決められない（同じ <code>int</code> でも和・最小・最大・gcd と変わる）ため、コンストラクタで関数値として受け取ります（AtCoder Library と同じ方式）。</p>
-<p>構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> など）を渡せます。</p>
+<p>構築は <code>t = SegTree(n, e, op)</code>（長さ <code>n</code>、全要素 <code>e</code>）と、<code>t = SegTree(a, e, op)</code>（配列 <code>a</code> から構築）の2通りです。<code>op</code> には名前付き関数、<code>fn</code> 型変数、またはラムダ（<code>_1 + _2</code> や <code>min(_1, _2)</code> など）を渡せます。</p>
 <p>二項演算を保持するフィールド <code>op</code> は <code>private</code> です。</p>
 <h2 id="search-メソッドと演算">メソッドと演算</h2>
 <table>
@@ -130,7 +143,7 @@
   <tr id="m-set"><td><code>set(i: int, x: T)</code></td><td>位置 <code>i</code> の要素を <code>x</code> に置き換える</td></tr>
   <tr id="m-get"><td><code>get(i: int) -&gt; T</code></td><td>位置 <code>i</code> の要素を返す</td></tr>
   <tr id="m-prod"><td><code>prod(l: int, r: int) -&gt; T</code></td><td>半開区間 <code>[l, r)</code> の積 <code>op(a[l], ..., a[r-1])</code>。空区間は <code>e</code></td></tr>
-  <tr id="m-all_prod"><td><code>all_prod() -&gt; T</code></td><td>全区間の積</td></tr>
+  <tr id="m-all_prod"><td><code>all_prod() -&gt; T</code></td><td>全区間の積。プロパティ（<code>t.all_prod</code> とも書ける）</td></tr>
   <tr id="m-max_right"><td><code>max_right(l: int, pred: fn(T) -&gt; bool) -&gt; int</code></td><td><code>pred(t.prod(l, r))</code> が真になる最大の <code>r</code>。木の上の二分探索で O(log n)</td></tr>
   <tr id="m-min_left"><td><code>min_left(r: int, pred: fn(T) -&gt; bool) -&gt; int</code></td><td><code>pred(t.prod(l, r))</code> が真になる最小の <code>l</code>。O(log n)</td></tr>
   <tr id="m-len"><td><code>len</code></td><td>要素数（プロパティとして <code>t.len</code> と書く）</td></tr>
@@ -141,7 +154,7 @@
   <li><strong>添字・区間の範囲外アクセスは未定義です</strong>（他のコンテナと同様、検査はしません）。<code>0 &lt;= l &lt;= r &lt;= len</code> の範囲で使ってください</li>
   <li><code>op</code> は結合法則を満たし、<code>e</code> がその単位元であることが前提です（<code>op(e, x) == op(x, e) == x</code>）。交換法則は不要で、左から右への順序が保たれます</li>
   <li>要素型 <code>T</code> が配列の場合、要素は値セマンティクスで複製されます</li>
-  <li>区間 min/max では、<code>int</code> 配列 <code>a</code> に対して <code>SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))</code>（<code>SegTree&lt;int&gt;</code>、変換・分岐なし）と <code>SegTree(a, INF, (x, y) =&gt; min(x, y))</code>（<code>SegTree&lt;inf&gt;</code>、構築時に <code>[int]</code> を一時クランプ変換）のどちらも型注釈なしで書けます</li>
+  <li>区間 min/max では、<code>int</code> 配列 <code>a</code> に対して <code>SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))</code>（<code>SegTree&lt;int&gt;</code>、変換・分岐なし）と <code>SegTree(a, INF, (x, y) =&gt; min(x, y))</code>（<code>SegTree&lt;inf&gt;</code>、構築時に <code>[int]</code> を一時クランプ変換）のどちらも型注釈なしで書けます（<code>min(_1, _2)</code> のようなプレースホルダ形でも同様です）</li>
 </ul>
 <figure class="code">
   <figcaption>例 — 区間和</figcaption>
@@ -167,7 +180,7 @@ t.set(4, 10)
   <figcaption>例 — 区間 min（INT_MAX と INF）</figcaption>
 <pre>a = [5, 2, 8, 1, 9, 3]
 t_int = SegTree(a, INT_MAX, (x, y) =&gt; min(x, y))
-t_inf = SegTree(a, INF, (x, y) =&gt; min(x, y))
+t_inf = SegTree(a, INF, min(_1, _2))
 &lt;&lt; t_int.prod(0, 6)
 &lt;&lt; t_int.prod(0, 3)
 &lt;&lt; t_inf.prod(3, 6)
@@ -179,6 +192,25 @@ t_inf = SegTree(a, INF, (x, y) =&gt; min(x, y))
 2
 1
 inf</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 区間 min</figcaption>
+<pre>t = SegTree(6, 1000000000, min(_1, _2))
+t.set(0, 5)
+t.set(1, 2)
+t.set(2, 8)
+t.set(3, 1)
+t.set(4, 9)
+t.set(5, 3)
+&lt;&lt; t.prod(0, 6)
+&lt;&lt; t.prod(0, 3)
+&lt;&lt; t.prod(3, 6)</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1
+2
+1</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — 区間 gcd</figcaption>

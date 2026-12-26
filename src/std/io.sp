@@ -1,3 +1,12 @@
+# 入力の一括読み: 最初の入力操作のときに標準入力の
+# 全内容を一度だけ読み、グローバルなバッファとカーソルで保持する。
+# 以後の read_int / read_token / read_line / read_str はバッファ上を
+# 進むだけになり、1文字ごとの getchar 呼び出しが消える。読み込みは
+# 遅延実行（入力を使わないプログラムは標準入力でブロックしない）。
+# バッファはグローバルなので Drop の対象にはならない。
+# 注意: 利用者が getchar() を直接呼ぶと読み位置がずれる（バッファに
+# 取り込まれた分は stdio 側から読めない）。一括読みの速さを優先する
+# 判断で、この不整合は許容する
 __stdin_buf: [char] = [];
 __stdin_pos = 0;
 __stdin_len = 0;
@@ -321,6 +330,7 @@ def __print_int_array_no_newline(ro a: [int]) {
 # 薄いラッパで、argv・ファイル・stderr・終了コードを扱う
 
 # コマンドライン引数。[0] はプログラム名（C / sys.argv と同じ）
+#[doc("コマンドライン引数を返す。[0] はプログラム名。")]
 def args() -> [str] {
     n = __spell_argc();
     if n == 0 { return []; }
@@ -341,12 +351,14 @@ class FileData {
     }
 }
 
+#[doc("path のファイル全体を読む。結果の ok が真のときだけ text が有効。")]
 def read_file(path: str) -> FileData {
     ok, chars = __spell_read_file_chars(path._chars);
     return FileData(ok, str(chars));
 }
 
 # 全部書けて閉じられたら true
+#[doc("path へ text を書き出す。全部書けて閉じられたら true。")]
 def write_file(path: str, text: str) -> bool {
     return __spell_write_file_chars(path._chars, text._chars) == 1;
 }
@@ -378,8 +390,6 @@ def __debug_str(s: str) -> str {
     return str(r);
 }
 
-# 整数の数学的な切り上げ除算。床商と剰余を使い、加算前のオーバーフローを避ける。
-
 #[cfg(debug)]
 #[doc("標準入力から空白を読み飛ばして整数を1個読む。")]
 def read_int() -> int {
@@ -406,6 +416,8 @@ def read_ints(n: int) -> [int] {
     return a;
 }
 
+# debug では区切り文字まで読み、次の入力を先取りしない。
+# 先行空白、終端1文字の消費、EOF での戻り値は一括読みと揃える。
 #[cfg(debug)]
 #[doc("標準入力から空白区切りのトークンを1個読む。")]
 def read_token() -> str {

@@ -94,7 +94,7 @@ print(area(Circle(2)), area(Rect(2, 3)), area(Empty))
 12 6 0
 ```
 
-`Option<T>`（`Some(v)` / `None`）は標準の enum で、`Dict.get` が返す。
+`Option<T>`（`Some(v)` / `None`）は標準の enum で、`Dict.get` や `OrderedMap.get` が返す。
 
 ## ラムダ・ローカル関数・memo
 
