@@ -2283,3 +2283,139 @@ def main():
 3
 6
 
+
+=== grid-transpose-int
+# [[int]] の転置（長方形・1xN・Nx1）
+--- run
+def main() {
+    g = [[1, 2, 3], [4, 5, 6]]
+    print(g.transpose)
+    print([[1, 2, 3]].transpose)
+    print([[1], [2], [3]].transpose)
+    print([[7]].transpose)
+    print(g)
+}
+--- out
+1 4
+2 5
+3 6
+1
+2
+3
+1 2 3
+7
+1 2 3
+4 5 6
+
+=== grid-transpose-str
+# [str] の転置と、[[str]] の転置
+--- run
+def main() {
+    s = ["ab#", "..."]
+    for r in s.transpose { print(r) }
+    for r in ["abc"].transpose { print(r) }
+    for r in ["a", "b", "c"].transpose { print(r) }
+    t = [["a", "b"], ["c", "d"]].transpose
+    print(t)
+    print(s)
+}
+--- out
+a.
+b.
+#.
+a
+b
+c
+abc
+a c
+b d
+ab# ...
+
+=== grid-rotate-int
+# 回転の向き（[[int]] / [str]）
+--- run
+def main() {
+    g = [[1, 2, 3], [4, 5, 6]]
+    print(g.rotate_cw)
+    print(g.rotate_ccw)
+    s = ["ab#", "..."]
+    for r in s.rotate_cw { print(r) }
+    print("--")
+    for r in s.rotate_ccw { print(r) }
+}
+--- out
+4 1
+5 2
+6 3
+3 6
+2 5
+1 4
+.a
+.b
+.#
+--
+#.
+b.
+a.
+
+=== grid-rotate-roundtrip
+# 4 回回転で元に戻る / cw と ccw は逆 / チェーン
+--- run
+def main() {
+    g = [[1, 2, 3], [4, 5, 6]]
+    if g.rotate_cw.rotate_cw.rotate_cw.rotate_cw != g { return 1 }
+    if g.rotate_ccw.rotate_ccw.rotate_ccw.rotate_ccw != g { return 2 }
+    if g.rotate_cw.rotate_ccw != g { return 3 }
+    if g.rotate_ccw.rotate_cw != g { return 4 }
+    if g.transpose.transpose != g { return 5 }
+    if g.rotate_cw.rotate_cw != g.rev.map(_.rev) { return 6 }
+    s = ["ab#", "..."]
+    if s.rotate_cw.rotate_cw.rotate_cw.rotate_cw != s { return 7 }
+    if s.rotate_cw.rotate_ccw != s { return 8 }
+    if s.transpose.transpose != s { return 9 }
+    if g.map(_.rev).transpose.rotate_cw.map(_.sum) != [6, 15] { return 10 }
+    return 0
+}
+--- exit 0
+
+=== grid-transpose-empty
+# 空配列は空配列。h x 0 は [] になる
+--- run
+def main() {
+    e: [[int]] = []
+    s: [str] = []
+    if e.transpose.len != 0 or e.rotate_cw.len != 0 or e.rotate_ccw.len != 0 { return 1 }
+    if s.transpose.len != 0 or s.rotate_cw.len != 0 or s.rotate_ccw.len != 0 { return 2 }
+    z = [[0] * 0, [0] * 0]
+    if z.transpose.len != 0 { return 3 }
+    return 0
+}
+--- exit 0
+
+=== grid-transpose-ragged
+# 行の長さがそろっていないと位置つきの実行時エラー
+--- runtime-error noeol
+def main() {
+    g = [[1, 2], [3]]
+    print(g.transpose)
+}
+--- flags --debug
+--- message
+エラー: 行の長さがそろっていません（std/core.sp:
+呼び出し元: main.sp: 3行目
+
+=== grid-transpose-value
+# 結果は元と独立（値セマンティクス）
+--- run
+def main() {
+    g = [[1, 2], [3, 4]]
+    t = g.transpose
+    t[0][0] = 9
+    if g[0][0] != 1 { return 1 }
+    r = g.rotate_cw
+    r[0][0] = 8
+    if g != [[1, 2], [3, 4]] { return 2 }
+    return 0
+}
+--- exit 0
+
