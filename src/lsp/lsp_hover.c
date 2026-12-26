@@ -58,6 +58,10 @@ static void hover_child(const char* text, long offset, bool prelude, int fd) {
         close(devnull);
     }
     char* copy = strdup(text);
+    // longjmp をまたいで使うので volatile にする。typecheck が途中で打ち切られた
+    // ときも、それまでに型の付いた AST でホバーを探せるよう、探索は setjmp の外で行う
+    Function* volatile user = NULL;
+    Function* volatile whole = NULL;
     if (setjmp(*error_capture_begin()) == 0) {
         Function* prog = NULL;
         if (!prelude) {
@@ -65,15 +69,27 @@ static void hover_child(const char* text, long offset, bool prelude, int fd) {
             spell_prelude_path(path, sizeof(path));
             prog = load_program_prelude(path);
         }
-        Function* user = load_program_text(copy, (char*)"spell-lsp");
+        Function* loaded = load_program_text(copy, (char*)"spell-lsp");
         if (prog) {
             Function* tail = prog;
             while (tail->next) tail = tail->next;
-            tail->next = user;
-        } else prog = user;
+            tail->next = loaded;
+        } else prog = loaded;
+        user = loaded;
+        whole = prog;
         prog = ensure_entry_point(prog);
+        whole = prog;
         desugar(prog);
+        // 型エラーがあっても止めず、診断と同じく続行モードで最後まで型を付ける
+        error_capture_set_continue(true);
         typecheck(prog);
+        error_capture_set_continue(false);
+    }
+    // 型エラー・構文エラーは続行モードと文単位の回復で最後まで進む。
+    // 字句エラー・上限到達で longjmp されたときも、user が分かっていれば
+    // 集まった範囲で探す
+    error_capture_end();
+    if (user) {
         Function* selected = NULL;
         unsigned budget = 4000000;
         for (Function* f = user; f && !selected; f = f->next) {
@@ -87,14 +103,16 @@ static void hover_child(const char* text, long offset, bool prelude, int fd) {
                 if (selected->attr_doc && *selected->attr_doc)
                     fprintf(out, "\n%s\n", selected->attr_doc);
                 if (!selected->from_prelude) {
+                    // 型エラーの残る AST の計算量見積もりで子が落ちても、
+                    // 署名と説明は返せるよう、先に書き出しておく
+                    fflush(out);
                     fputc('\n', out);
-                    report_complexity_to(out, prog, selected);
+                    report_complexity_to(out, whole, selected);
                 }
                 fclose(out);
             }
         }
     }
-    error_capture_end();
     _exit(0);
 }
 
@@ -134,7 +152,8 @@ char* lsp_hover(const char* text, long line, long column,
     close(pipefd[0]);
     int status = 0;
     while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
-    if (!WIFEXITED(status) || WEXITSTATUS(status)) {
+    // 子が計算量の見積もり中に落ちても、それまでに書いた署名は使う
+    if (b.len == 0 && (!WIFEXITED(status) || WEXITSTATUS(status))) {
         free(b.data);
         return NULL;
     }

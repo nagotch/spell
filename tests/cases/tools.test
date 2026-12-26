@@ -47,6 +47,11 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_encoding.py"
 
+=== lsp-hover
+# 文書のどこかにエラーがあっても、ホバーが関数の署名を返すこと
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_hover.py"
+
 
 === docs-sync
 --- script
