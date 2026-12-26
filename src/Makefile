@@ -11,6 +11,18 @@ all: spell spell-lsp asm-post
 
 .DELETE_ON_ERROR:
 
+# LLVM バックエンドのランタイム。clang が無い環境では作らない（asm だけで使える）。
+# nix の wrapper が足す hardening は切り、手元の構成で IR が変わらないようにする
+CLANG ?= clang
+ifneq ($(shell command -v $(CLANG) 2>/dev/null),)
+all: runtime.ll
+endif
+
+runtime.ll: llvm/runtime.c
+	NIX_HARDENING_ENABLE= $(CLANG) -O1 -S -emit-llvm -fno-unwind-tables \
+		-fno-asynchronous-unwind-tables -fno-stack-protector -fno-ident \
+		-Wno-unused-command-line-argument -o $@ $<
+
 spell: $(COMMON_OBJS) main.o run.o
 	$(CC) -o spell $(COMMON_OBJS) main.o run.o $(LDFLAGS)
 
@@ -42,6 +54,6 @@ test: all
 	python3 ../tests/run.py
 
 clean:
-	rm -f spell spell-lsp asm-post *.o */*.o *~ tmp*
+	rm -f spell spell-lsp asm-post runtime.ll *.o */*.o *~ tmp*
 
 .PHONY: all test clean print-common-objs

@@ -62,6 +62,48 @@ static void post_process(const char* raw_asm, size_t len, FILE* output) {
 // 後処理を省く。asm-post 自身のブートストラップと照合テスト専用
 static bool raw_asm;
 
+// --backend=llvm。既定のアセンブリ生成と並存する
+static bool llvm_backend;
+
+// LLVM IR を書き出す。-S なら .ll を残し、そうでなければ clang に渡して実行ファイルにする
+static void compile_llvm(Function* prog, const char* source_text, const char* output_name,
+        bool only_ir) {
+    char* ir_text = NULL;
+    size_t ir_len = 0;
+    FILE* ir = only_ir ? open_memstream(&ir_text, &ir_len) : tmpfile();
+    if (!ir) {
+        error_plain("LLVM IR を書き込めませんでした");
+    }
+    codegen_llvm(prog, ir, source_text);
+    if (ferror(ir) || fflush(ir) == EOF) {
+        error_plain("LLVM IR を書き込めませんでした");
+    }
+    if (only_ir) {
+        if (fclose(ir) == EOF) {
+            error_plain("LLVM IR を書き込めませんでした");
+        }
+        FILE* output = fopen(output_name, "w");
+        if (!output || fwrite(ir_text, 1, ir_len, output) != ir_len || fclose(output) == EOF) {
+            error_plain("LLVM IR を %s に書き込めませんでした", output_name);
+        }
+        free(ir_text);
+        return;
+    }
+    if (fseek(ir, 0, SEEK_SET) < 0) {
+        error_plain("LLVM IR を読み戻せませんでした");
+    }
+    // ジャッジ（AtCoder の LLVM IR）と同じ最適化で作る。Nix の clang wrapper は
+    // NIX_ENFORCE_NO_NATIVE が立っていると -march=native を除く
+    setenv("NIX_ENFORCE_NO_NATIVE", "0", 1);
+    char* argv[] = {"clang", "-O2", "-march=native", "-Wno-override-module",
+        "-Wno-unused-command-line-argument", "-fuse-ld=lld", "-o", (char*)output_name,
+        "-x", "ir", "-", "-lm", NULL};
+    if (!run_tool(argv, ir)) {
+        error_plain("実行ファイルを作成できませんでした");
+    }
+    fclose(ir);
+}
+
 static void compile(RunSource input, RunSource prelude, const char* output_name,
         bool complexity, bool only_assembly) {
     if (!input.text) {
@@ -86,6 +128,10 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
     typecheck(prog);
     if (complexity) {
         report_complexity(prog);
+        return;
+    }
+    if (llvm_backend) {
+        compile_llvm(prog, input.text, output_name, only_assembly);
         return;
     }
 
@@ -164,6 +210,8 @@ int main(int argc, char **argv) {
     struct timespec timeout = {.tv_sec = 5};
     char* output_name = NULL;
     char* input_name = NULL;
+    const char* backend = NULL;
+    bool emit_llvm = false;
     int separator = argc;
     for (int i = 1; i < argc; i++) {
         const char* arg = argv[i];
@@ -176,6 +224,15 @@ int main(int argc, char **argv) {
             output_name = argv[i];
         } else if (!strcmp(arg, "--raw-asm")) {
             raw_asm = true;
+        } else if (!strncmp(arg, "--backend=", 10)) {
+            backend = arg + 10;
+        } else if (!strcmp(arg, "--backend")) {
+            if (++i == argc) {
+                error_plain("--backend には asm か llvm を指定してください");
+            }
+            backend = argv[i];
+        } else if (!strcmp(arg, "--emit-llvm")) {
+            emit_llvm = true;
         } else if (!strcmp(arg, "--complexity")) {
             complexity = true;
         } else if (!strcmp(arg, "--dump-hir")) {
@@ -235,6 +292,23 @@ int main(int argc, char **argv) {
         free(bundled);
         return 0;
     }
+    if (backend && strcmp(backend, "asm") && strcmp(backend, "llvm")) {
+        error_plain("--backend には asm か llvm を指定してください: %s", backend);
+    }
+    if (emit_llvm) {
+        // --emit-llvm は「LLVM バックエンドで .ll を出して止める」
+        if (backend && !strcmp(backend, "asm")) {
+            error_plain("--emit-llvm と --backend=asm は同時に指定できません");
+        }
+        if (complexity) {
+            error_plain("--complexity は --emit-llvm と同時に指定できません");
+        }
+        only_assembly = true;
+    }
+    llvm_backend = emit_llvm || (backend && !strcmp(backend, "llvm"));
+    if (llvm_backend && raw_asm) {
+        error_plain("--raw-asm と LLVM バックエンドは同時に指定できません");
+    }
     spell_run_mode = !output_name && !only_assembly && !complexity;
     if (spell_run_mode && seen_submit) {
         error_plain("--submit は実行モードでは使えません。出力には -o、-S を指定してください");
@@ -246,6 +320,9 @@ int main(int argc, char **argv) {
         error_plain("--raw-asm は -o か -S と併用してください");
     }
     spell_debug_mode = spell_run_mode || seen_debug;
+    if (llvm_backend && spell_debug_mode && !complexity) {
+        error_plain("LLVM バックエンド未対応: 実行モードと --debug（-o か -S を指定してください）");
+    }
 
     char prelude_path[4096];
     spell_prelude_path(prelude_path, sizeof(prelude_path));
@@ -269,7 +346,10 @@ int main(int argc, char **argv) {
     }
 
     if (only_assembly) {
-        // -S の出力名: -o があれば末尾の .s を補い、なければ入力名の .sp を .s に替える
+        // -S の出力名: -o があれば末尾の拡張子を補い、なければ入力名の .sp を置き換える。
+        // 拡張子は LLVM バックエンドなら .ll、それ以外は .s
+        const char* ext = llvm_backend ? ".ll" : ".s";
+        size_t ext_len = strlen(ext);
         const char* base = output_name;
         size_t stem_len;
         if (!base) {
@@ -281,17 +361,17 @@ int main(int argc, char **argv) {
             }
         } else {
             stem_len = strlen(base);
-            if (stem_len > 2 && !strcmp(base + stem_len - 2, ".s")) {
-                stem_len -= 2;
+            if (stem_len > ext_len && !strcmp(base + stem_len - ext_len, ext)) {
+                stem_len -= ext_len;
             }
         }
         char* assembly_name;
-        if (asprintf(&assembly_name, "%s%.*s.s", base[0] == '-' ? "./" : "",
-                (int)stem_len, base) < 0) {
-            error_plain("アセンブリのパスを作成できませんでした");
+        if (asprintf(&assembly_name, "%s%.*s%s", base[0] == '-' ? "./" : "",
+                (int)stem_len, base, ext) < 0) {
+            error_plain("出力先のパスを作成できませんでした");
         }
         if (!strcmp(assembly_name, input_name)) {
-            error_plain("アセンブリの出力先が入力ファイルと同じです: %s", input_name);
+            error_plain("出力先が入力ファイルと同じです: %s", input_name);
         }
         output_name = assembly_name;
     } else if (!output_name) {

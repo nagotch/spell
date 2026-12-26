@@ -1539,6 +1539,9 @@ void fn_index_build(Function* prog);
 void fn_index_add(Function* fn);
 Function* fn_index_bucket(const char* name, int len);
 void codegen(Function* prog);
+// LLVM IR 出力器（--backend=llvm）。ランタイムを連結した単一の .ll を out へ書く。
+// source_text は元の spell ソースで、先頭に ; コメントとして残す
+void codegen_llvm(Function* prog, FILE* out, const char* source_text);
 char* peephole_asm(char* src);
 char* asm_shorten_labels(char* src);
 char* asm_add_indent(char* src);

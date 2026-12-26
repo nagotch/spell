@@ -18,6 +18,10 @@
 
         enableParallelBuilding = true;
 
+        # LLVM バックエンドのランタイム（runtime.ll）を作る。版は AtCoder の
+        # Clang 21 に合わせる
+        nativeBuildInputs = [ pkgs.llvmPackages_21.clang pkgs.makeWrapper ];
+
         buildPhase = ''
           runHook preBuild
           make -C src -j"$NIX_BUILD_CORES"
@@ -26,11 +30,13 @@
 
         installPhase = ''
           mkdir -p $out/bin
-          cp src/spell src/spell-lsp src/asm-post src/prelude.sp $out/bin/
+          cp src/spell src/spell-lsp src/asm-post src/prelude.sp src/runtime.ll $out/bin/
           cp -r src/std $out/bin/std
           cp tools/nasm2gas.py $out/bin/
           sed -i "1s|.*|#!${pkgs.python3}/bin/python3|" $out/bin/nasm2gas.py
           chmod +x $out/bin/nasm2gas.py
+          wrapProgram "$out/bin/spell" --suffix PATH : \
+            "${pkgs.lib.makeBinPath [ pkgs.llvmPackages_21.clang pkgs.llvmPackages_21.lld ]}"
         '';
       };
 
