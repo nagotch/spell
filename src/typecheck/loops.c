@@ -1593,6 +1593,8 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     (void)use_fast_unit;
     loop->complexity_iter_off = (is_range && obj_off) ? obj_off : end_off;
     loop->complexity_cursor_off = cur_off;
+    loop->input_rect_target = node->input_rect_target;
+    loop->input_rect_cols = node->input_rect_cols;
     if (md_ok) {
         // 値域証明のメタデータを while へ残す
         loop->rl_proof = true;
