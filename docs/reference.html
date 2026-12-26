@@ -2316,13 +2316,14 @@ print(a[1], read_int())</pre>
 </p>
 <table>
   <tr><th>指定</th><th>動作</th></tr>
-  <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> とアセンブリ <code>program.s</code> を出力する</td></tr>
-  <tr><td><code>-S -o program</code></td><td>アセンブリ <code>program.s</code> を出力する</td></tr>
+  <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> だけを出力する（アセンブリは作業ディレクトリに残らない）</td></tr>
+  <tr><td><code>-S</code></td><td>アセンブリを入力ファイル名のベース名に <code>.s</code> を付けて（<code>main.sp</code> なら <code>main.s</code>）カレントディレクトリへ出力する</td></tr>
+  <tr><td><code>-S -o program</code></td><td>アセンブリ <code>program.s</code> を出力する（<code>-o program.s</code> のように <code>.s</code> で終わる名前はそのまま使う）</td></tr>
   <tr><td><code>--complexity</code></td><td>プログラム全体の計算量と AtCoder 向けの目安を表示する。<code>-o</code> の指定も受け付ける</td></tr>
 </table>
 <p>
   <code>--complexity</code> は <code>-S</code> と併用できません。コンパイルエラーは従来の診断を表示して終了します。
-  実行ファイルは <code>~/.cache/spell/</code> に保存され、最後に使った時刻が新しい64件まで残ります。
+  実行ファイルは <code>$XDG_CACHE_HOME/spell/</code>（<code>XDG_CACHE_HOME</code> が未設定か絶対パスでないときは <code>~/.cache/spell/</code>）に保存され、最後に使った時刻が新しい64件まで残ります。
 </p>
 
 <h3 id="search-complexity">プログラム全体の計算量と AtCoder の目安</h3>

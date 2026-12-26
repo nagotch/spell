@@ -117,6 +117,7 @@ def fixed_point(root, mode, env):
     work.mkdir()
     source = SRC / "asm_post.sp"
     capture(work, root / "oracle", source, [], env)
+    command(work, [SRC / "spell", "-S", "-o", "asm-post", source], env)
     command(work, [SRC / "spell", "-o", "asm-post", source], env)
     compare(work, "expected.s", "asm-post.s")
     p1 = work / "asm-post"

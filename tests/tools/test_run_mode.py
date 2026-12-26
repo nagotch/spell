@@ -92,7 +92,7 @@ def test_run(work):
     assert result.returncode == 0 and (work / "submission.s").is_file(), result
     assert not (work / "submission").exists()
     result = run("-o", "my program", "main.sp")
-    assert result.returncode == 0 and (work / "my program.s").is_file(), result
+    assert result.returncode == 0 and not (work / "my program.s").exists(), result
     assert subprocess.check_output([work / "my program"], text=True) == "42\n"
 
     # The cache also invalidates when the compiler, asm-post or prelude is replaced.
@@ -292,8 +292,65 @@ def test_stdin(work):
 
 
 
+def test_assembly_output(work):
+    env = dict(os.environ, HOME=str(work))
+    (work / "main.sp").write_text('print(42);\n')
+
+    def run(*args, environment=env):
+        return subprocess.run([SPELL, *args], cwd=work, env=environment,
+                              capture_output=True, text=True, timeout=15)
+
+    def names():
+        return {p.name for p in work.iterdir() if p.name != ".cache"}
+
+    # -o writes only the executable; the assembly never lands in the working directory.
+    assert run("-o", "main", "main.sp").returncode == 0
+    assert names() == {"main.sp", "main"}
+    assert subprocess.check_output([work / "main"], text=True) == "42\n"
+    assert run("--submit", "-o", "sub", "main.sp").returncode == 0
+    assert run("--debug", "-o", "dbg", "main.sp").returncode == 0
+    assert names() == {"main.sp", "main", "sub", "dbg"}
+    for stale in ("main", "sub", "dbg"):
+        (work / stale).unlink()
+
+    # -S alone is named after the input file, not a.out.s.
+    assert run("-S", "main.sp").returncode == 0
+    assert names() == {"main.sp", "main.s"}
+    assembly = (work / "main.s").read_text()
+    (work / "main.s").unlink()
+
+    # -S -o writes <out>.s (or <out> when it already ends in .s) and no executable.
+    assert run("-S", "-o", "foo", "main.sp").returncode == 0
+    assert run("-S", "-o", "bar.s", "main.sp").returncode == 0
+    assert names() == {"main.sp", "foo.s", "bar.s"}
+    assert (work / "foo.s").read_text() == (work / "bar.s").read_text() == assembly
+    (work / "foo.s").unlink()
+    (work / "bar.s").unlink()
+
+    # An input in another directory still writes next to the working directory.
+    (work / "sub").mkdir()
+    (work / "sub" / "prog.sp").write_text('print(1);\n')
+    assert run("-S", "sub/prog.sp").returncode == 0
+    assert (work / "prog.s").is_file() and not (work / "sub" / "prog.s").exists()
+    (work / "prog.s").unlink()
+
+    # The cache honors an absolute XDG_CACHE_HOME and ignores a relative one.
+    xdg = work / "xdg"
+    xdg.mkdir()
+    result = run("main.sp", environment=dict(env, XDG_CACHE_HOME=str(xdg)))
+    assert (result.returncode, result.stdout) == (0, "42\n"), result
+    assert [p for p in (xdg / "spell").iterdir() if not p.name.startswith(".")]
+    before = {p.name for p in (work / ".cache" / "spell").iterdir()} if (work / ".cache").exists() else set()
+    result = run("main.sp", environment=dict(env, XDG_CACHE_HOME="relative"))
+    assert (result.returncode, result.stdout) == (0, "42\n"), result
+    assert not (work / "relative").exists()
+    assert {p.name for p in (work / ".cache" / "spell").iterdir()} != before
+
+
 with tempfile.TemporaryDirectory() as home:
     test_run(Path(home))
 with tempfile.TemporaryDirectory() as home:
     test_stdin(Path(home))
+with tempfile.TemporaryDirectory() as home:
+    test_assembly_output(Path(home))
 print("run mode tests passed")

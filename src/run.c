@@ -181,13 +181,25 @@ static void remove_pending(void) {
 
 int run_cached_binary(RunSource input, RunSource prelude, const char* asm_post,
     void (*compile)(RunSource, RunSource, const char*)) {
-    const char* home = getenv("HOME");
-    if (!home || home[0] != '/') {
-        error_plain("キャッシュに使う絶対パスを HOME に指定してください");
-    }
+    // XDG_CACHE_HOME は絶対パスのときだけ使う（仕様どおり相対パスは無視する）
+    const char* xdg = getenv("XDG_CACHE_HOME");
     char* base;
     char* path;
-    if (asprintf(&base, "%s/.cache", home) < 0 || asprintf(&path, "%s/spell", base) < 0) {
+    if (xdg && xdg[0] == '/') {
+        base = strdup(xdg);
+        if (!base) {
+            os_error("キャッシュのパスを作成できません");
+        }
+    } else {
+        const char* home = getenv("HOME");
+        if (!home || home[0] != '/') {
+            error_plain("キャッシュに使う絶対パスを HOME に指定してください");
+        }
+        if (asprintf(&base, "%s/.cache", home) < 0) {
+            os_error("キャッシュのパスを作成できません");
+        }
+    }
+    if (asprintf(&path, "%s/spell", base) < 0) {
         os_error("キャッシュのパスを作成できません");
     }
     if ((mkdir(base, 0700) < 0 && errno != EEXIST)
