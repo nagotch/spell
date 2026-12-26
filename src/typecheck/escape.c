@@ -713,7 +713,9 @@ static bool implicit_ro_read(const Function* fn, const Node* node) {
                 && implicit_ro_read(fn, node->left_child)
                 && implicit_ro_read(fn, node->right_child);
         case ND_UNARY:
-            if (node->op.unop != OP_NOT && node->op.unop != OP_BITNOT) {
+            if (node->op.unop != OP_NOT && node->op.unop != OP_BITNOT
+                    && node->op.unop != OP_POPCOUNT && node->op.unop != OP_CTZ
+                    && node->op.unop != OP_CTZNZ) {
                 return false;
             }
             // fall through

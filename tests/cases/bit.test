@@ -1,0 +1,560 @@
+=== bit-literal-basic
+# rule: R-INT-RADIX-LITERAL
+# 2 進・16 進リテラル。大文字小文字の接頭辞、桁区切り、10 進と同じ
+# int64 の範囲、演算・範囲記法との組み合わせ
+--- run
+print(0b1011, 0xff, 0XFF, 0B1, 0b0, 0x0)
+print(0x7fff_ffff_ffff_ffff, 0b1010_0101, 0x1e5, 0xDeadBeef, 0xdEaD_bEEf)
+print(0x10 + 1, 0b11 << 2, -0x10, 0xff & 0b1111, ~0x0f & 0xff)
+print(0b111111111111111111111111111111111111111111111111111111111111111)
+for i in 0x0..0x3:
+    print(i)
+e1 = 5
+print(e1, 0x1e + e1)
+--- out
+11 255 255 1 0 0
+9223372036854775807 165 485 3735928559 3735928559
+17 12 -16 15 240
+9223372036854775807
+0
+1
+2
+5 35
+
+=== bit-literal-no-digit-hex
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0x)
+--- message
+`0x`の後に16進数字が必要です
+
+=== bit-literal-no-digit-bin
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0b)
+--- message
+`0b`の後に 0 か 1 が必要です
+
+=== bit-literal-bad-bin-digit
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0b102)
+--- message
+2 進リテラルに使えるのは 0 と 1 だけです
+
+=== bit-literal-bad-hex-char
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0xfg)
+--- message
+16 進リテラルに使えない文字です
+
+=== bit-literal-underscore-head
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0x_ff)
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== bit-literal-underscore-tail
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0b1_)
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== bit-literal-underscore-double
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0x1__2)
+--- message
+整数リテラルの`_`は数字と数字の間にだけ書けます
+
+=== bit-literal-overflow-hex
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0x8000000000000000)
+--- message
+int の範囲（最大 9223372036854775807）を超えています
+
+=== bit-literal-overflow-bin
+# rule: R-INT-RADIX-LITERAL
+--- error noeol
+print(0b1000000000000000000000000000000000000000000000000000000000000000)
+--- message
+int の範囲（最大 9223372036854775807）を超えています
+
+=== bit-methods-values
+# rule: R-BIT-CTZ-ZERO
+# popcount / ctz / bit / bools。負の数・INT_MIN・0 でも 2 の補数 64 ビットで
+# 定義どおりになる（ctz(0) は 64）
+--- run
+print(0.popcount, 1.popcount, 255.popcount, (-1).popcount, INT_MIN.popcount, INT_MAX.popcount, 0x5555555555555555.popcount)
+print(0.ctz, 1.ctz, 8.ctz, 12.ctz, (-1).ctz, INT_MIN.ctz, INT_MAX.ctz, (-8).ctz)
+m = 0b10110
+print(m.bit(0), m.bit(1), m.bit(4), m.bit(5), m.bit(63), (-1).bit(63))
+print(m.bools(6), m.bools(0).len, m.bools(70).len)
+print(m.popcount + m.ctz, (m | 1).popcount)
+--- out
+0 1 8 64 1 63 32
+64 0 3 2 0 63 0 3
+false true true false false true
+false true true false true false 0 70
+4 4
+
+=== bit-methods-debug-no-overflow
+# rule: R-BIT-CTZ-ZERO
+# debug のオーバーフロー検査に引っかからない（INT_MIN / -1 / 0 の ctz・popcount）
+--- run
+print(INT_MIN.ctz, INT_MIN.popcount, (-1).ctz, 0.ctz, INT_MIN.bits, (-1).bits.len)
+x = INT_MIN
+print(x.ctz, x.popcount, x.bit(63))
+for i in x.bits:
+    print(i)
+--- flags --debug
+--- out
+63 1 0 64 63 64
+63 1 true
+63
+
+=== bit-bits-submasks-values
+# rule: R-BIT-VALUE
+# for の外で値として使うと [int]（昇順、submasks は 0 と mask 自身を含む）
+--- run
+m = 0b10110
+print(m.bits, 0.bits.len, (-1).bits.len, INT_MIN.bits)
+print(m.submasks, 0.submasks, 5.submasks)
+b = m.bits
+b.append(9)
+print(b, m.bits)
+print([i * 2 for i in 0b1101.bits], [s for s in 6.submasks])
+for i, b in 0b101.bits.enum:
+    print(i, b)
+for i in 5.bits.rev:
+    print(i)
+--- out
+1 2 4 0 64 63
+0 2 4 6 16 18 20 22 0 0 1 4 5
+1 2 4 9 1 2 4
+0 4 6 0 2 4 6
+0 0
+1 2
+2
+0
+
+=== bit-for-bits-basic
+# rule: R-BIT-FOR-BITS
+# for i in mask.bits は立っている bit の位置を昇順に渡す。bit 全探索の定番
+--- run
+a = [1, 2, 4, 8, 16, 32]
+s = 0
+for mask in 1 << 6:
+    t = 0
+    for i in mask.bits:
+        t += a[i]
+    s += t
+print(s)
+for i in 0b101001.bits:
+    print(i)
+for i in 0.bits:
+    print("never")
+for i in INT_MIN.bits:
+    print(i)
+last = -1
+for i in (-1).bits:
+    last = i
+print(last)
+--- flags --debug
+--- out
+2016
+0
+3
+5
+63
+63
+
+=== bit-for-submasks-basic
+# rule: R-BIT-FOR-SUBMASKS
+# for sub in mask.submasks はサブマスクを昇順に、0 と mask 自身を含めて渡す
+--- run
+for sub in 0b1011.submasks:
+    print(sub, end=" ")
+print("")
+for sub in 0.submasks:
+    print(sub)
+n = 4
+total = 0
+for mask in 1 << n:
+    for sub in mask.submasks:
+        total += 1
+print(total)
+for sub in INT_MIN.submasks:
+    print(sub)
+--- flags --debug
+--- out
+0 1 2 3 8 9 10 11 
+0
+81
+0
+-9223372036854775808
+
+=== bit-for-control-flow
+# rule: R-BIT-FOR-BITS
+# rule: R-BIT-FOR-SUBMASKS
+# break / continue / else、ネスト、本体でレシーバを書き換えても反復は変わらない、
+# レシーバの式は 1 回だけ評価される
+--- run
+cnt = 0
+def mk() -> int:
+    rw cnt
+    cnt += 1
+    return 0b1101
+mask = 0b1101
+c = 0
+for sub in mask.submasks:
+    if sub == 0b0100:
+        continue
+    c += 1
+print(c)
+for i in mask.bits:
+    if i == 2:
+        break
+    print("b", i)
+else:
+    print("no break")
+for i in mask.bits:
+    pass
+else:
+    print("completed")
+for i in mk().bits:
+    for j in mk().submasks:
+        pass
+print(cnt)
+m = 0b111
+for i in m.bits:
+    m = 0
+    print(i)
+print(m)
+for i in 3.bits:
+    for j in 5.bits:
+        if j == 2:
+            break
+        print(i, j)
+--- out
+7
+b 0
+completed
+4
+0
+1
+2
+0
+0 0
+1 0
+
+=== bit-for-no-allocation
+# rule: R-BIT-FOR-BITS
+# rule: R-BIT-FOR-SUBMASKS
+# for i in mask.bits / for sub in mask.submasks は配列を作らず、
+# bits / submasks メソッドも呼ばない
+--- compile
+def main():
+    n = in
+    t = 0
+    for mask in 1 << n:
+        for i in mask.bits:
+            t += i
+        for s in mask.submasks:
+            t += s
+    print(t)
+--- asm-lacks ere in=main block
+call (malloc|calloc|realloc|class\$array|class\$int\.(bits|submasks)|__rt_spell_free_array)
+
+=== bit-for-var-assign-error
+# rule: R-BIT-FOR-BITS
+# ループ変数への代入は int の反復と同じくエラー
+--- error noeol
+for i in 5.bits:
+    i += 1
+--- message
+`int`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません
+
+=== bit-for-user-member
+# rule: R-BIT-VALUE
+# レシーバが int でなければ、利用者のクラスの bits メンバをそのまま反復する
+--- run
+class Foo:
+    bits: [int]
+    submasks: [int]
+    def __init__(self):
+        self.bits = [7, 8]
+        self.submasks = [9]
+f = Foo()
+for x in f.bits:
+    print(x)
+for x in f.submasks:
+    print(x)
+--- out
+7
+8
+9
+
+=== bit-for-in-function
+# rule: R-BIT-FOR-BITS
+# rule: R-BIT-FOR-SUBMASKS
+# 関数の中・引数のマスク・戻り値を使う
+--- run
+def solve(n: int, a: [int]) -> int:
+    best = 0
+    for mask in 1 << n:
+        t = 0
+        for i in mask.bits:
+            t += a[i]
+        for sub in mask.submasks:
+            if sub == 0 or sub == mask:
+                continue
+            t += 1
+        best = max(best, t)
+    return best
+print(solve(4, [3, 1, 4, 1]))
+--- out
+23
+
+=== bit-intrinsic-values-ir
+# rule: R-BIT-CTZ-ZERO
+# popcount / ctz は命令（popcnt / bsf）で実行する。実行時に決まる値で、
+# 0・負数・INT_MIN・レジスタ溢れの形まで定義どおりの値になる（IR バックエンド）
+--- run
+def pc(x: int) -> int:
+    return x.popcount
+def tz(x: int) -> int:
+    return x.ctz
+def both(x: int) -> int:
+    return x.popcount * 100 + x.ctz()
+def spill(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int:
+    s = a.popcount + b.popcount + c.ctz + d.ctz + e.popcount + f.ctz + g.popcount + h.ctz
+    t = (a ^ b).popcount + (c | d).ctz
+    return s * 1000 + t
+xs = [0, 1, 8, -1, INT_MIN, INT_MAX, 12, -8, 0x5555555555555555]
+for x in xs:
+    print(pc(x), tz(x), both(x))
+print(spill(1, 2, 3, 4, 5, 6, 7, 8), spill(0, -1, INT_MIN, 0, 255, 0, -1, 64))
+--- out
+0 64 64
+1 0 100
+1 3 103
+64 0 6400
+1 63 163
+63 0 6300
+2 2 202
+61 3 6103
+32 0 3200
+13002 333127
+
+=== bit-intrinsic-values-classic
+# rule: R-BIT-CTZ-ZERO
+# 同じ内容を従来の codegen（IR バックエンド無効）と debug でも確かめる
+--- run
+def pc(x: int) -> int:
+    return x.popcount
+def tz(x: int) -> int:
+    return x.ctz
+def both(x: int) -> int:
+    return x.popcount * 100 + x.ctz()
+xs = [0, 1, 8, -1, INT_MIN, INT_MAX, 12, -8, 0x5555555555555555]
+for x in xs:
+    print(pc(x), tz(x), both(x))
+t = 0
+for x in xs:
+    t += x.popcount + x.ctz
+print(t)
+for mask in 1 << 5:
+    for i in mask.bits:
+        t += i
+print(t)
+--- flags --no-ir-backend
+--- out
+0 64 64
+1 0 100
+1 3 103
+64 0 6400
+1 63 163
+63 0 6300
+2 2 202
+61 3 6103
+32 0 3200
+360
+520
+
+=== bit-intrinsic-values-debug
+# rule: R-BIT-CTZ-ZERO
+--- run
+def both(x: int) -> int:
+    return x.popcount * 100 + x.ctz()
+print(both(0), both(INT_MIN), both(-1), both(INT_MAX), both(12))
+--- flags --debug
+--- out
+64 163 6400 6300 202
+
+=== bit-intrinsic-fold
+# rule: R-BIT-CTZ-ZERO
+# 定数の popcount / ctz は IR の定数畳み込みでも定義どおり
+--- run
+def f() -> int:
+    return 12.ctz + 0.ctz * 1000 + 255.popcount * 100000 + (-1).popcount * 10000000
+print(f())
+--- out
+640864002
+
+=== bit-intrinsic-asm-ir
+# IR バックエンドの出力に popcnt / bsf が出て、int のメソッド呼び出しは残らない。
+# ctz(0) = 64 は cmovz で補う
+--- compile
+def f(x: int) -> int:
+    return x.popcount + x.ctz
+def main():
+    print(f(in))
+--- asm-has fixed in=spell_f_f
+popcnt
+bsf
+cmovz
+--- asm-lacks ere
+call class\$int\.(popcount|ctz)
+
+=== bit-intrinsic-asm-classic
+# 従来の codegen（IR バックエンド無効）でも同じ命令を出す
+--- compile
+def f(x: int) -> int:
+    return x.popcount + x.ctz()
+def main():
+    print(f(in))
+--- flags --no-ir-backend
+--- asm-has fixed in=spell_f_f
+popcnt rax, rax
+bsf rax, rax
+cmovz rax, rcx
+--- asm-lacks ere
+call class\$int\.(popcount|ctz)
+
+=== bit-intrinsic-asm-bits-loop
+# for i in mask.bits は 0 でないことが分かっているので、bsf だけ（cmovz なし）
+--- compile
+def main():
+    n = in
+    t = 0
+    for mask in 1 << n:
+        for i in mask.bits:
+            t += i
+    print(t)
+--- asm-has fixed in=main
+bsf
+--- asm-lacks ere in=main block
+cmovz|call class\$int\.ctz
+
+=== bit-intrinsic-nasm
+# popcnt / bsf / cmovz は NASM への変換でも壊れない
+--- compile
+def f(x: int) -> int:
+    return x.popcount + x.ctz
+def main():
+    print(f(in))
+--- nasm
+
+=== bit-intrinsic-nasm-classic
+--- compile
+def f(x: int) -> int:
+    return x.popcount + x.ctz
+def main():
+    print(f(in))
+--- flags --no-ir-backend
+--- nasm
+
+=== bit-complexity-bits
+# for i in mask.bits の周回数は高々 64 と推定できる。popcount / ctz は未対応扱いにならない
+--- script
+cat > a.sp <<'SP'
+s = 0
+for mask in 1000:
+    for i in mask.bits:
+        s += i
+    s += mask.popcount + mask.ctz
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(1) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+
+=== bit-bit-method
+# rule: R-BIT-CTZ-ZERO
+# x.bit(i) は (x >> i & 1) == 1 と同じ（シフトの規則に従う）。ラムダの中・条件の中でも使える
+--- run
+def f(x: int, i: int) -> bool:
+    return x.bit(i)
+print(f(5, 0), f(5, 1), f(5, 2), f(5, 64), f(-1, 100), f(INT_MIN, 63))
+print([1, 2, 3].map(_.bit(0)), [1, 2, 3].filter(_.bit(1)))
+c = 0
+for mask in 1 << 3:
+    for i in 3:
+        if mask.bit(i) and i != 1:
+            c += 1
+print(c)
+--- out
+true false true false true true
+true false true 2 3
+8
+
+=== bit-bit-method-negative-shift
+# 負の位置は実行時エラー（シフトと同じ。提出モードでは未定義なので debug で確かめる）
+--- runtime-error
+def f(x: int, i: int) -> bool:
+    return x.bit(i)
+print(f(5, -1))
+--- flags --debug
+--- message
+シフト量が負です
+
+=== bit-bit-method-inline
+# x.bit(i) は呼び出しにならない
+--- compile
+def f(x: int, i: int) -> bool:
+    return x.bit(i)
+def main():
+    print(f(in, in))
+--- asm-lacks ere
+call class\$int\.bit
+
+=== bit-shift-variable-defined
+# rule: R-BIT-CTZ-ZERO
+# 変数の量のシフトは、IR バックエンドでも 64 以上で左シフトが 0、右シフトが符号拡張になる
+# （x86 のシフト量の 6 ビット丸めに任せない。bit(i) / bools(n) が依存する）
+--- run
+def a(x: int, i: int) -> int:
+    return x >> i
+def b(x: int, i: int) -> int:
+    return x << i
+def c(x: int) -> int:
+    return x >> 64
+def d(x: int) -> int:
+    return x << 64
+def e(x: int) -> int:
+    return x << 100 | x >> 100
+def h(x0: int, i: int) -> int:
+    x := x0
+    x <<= i
+    return x
+def k(x0: int, i: int) -> int:
+    x := x0
+    x >>= i
+    return x
+print(a(5, 64), a(-5, 64), a(-5, 1000), a(5, 63), a(-1, 63), a(256, 4))
+print(b(5, 64), b(5, 63), b(5, 1000), b(1, 62), b(3, 3))
+print(c(5), c(-5), d(5), e(7), e(-7))
+print(h(1, 64), h(1, 5), k(-9, 70), k(1024, 3))
+print((-1).bools(70).len, 5.bools(70)[64], (-5).bools(70)[69], 5.bit(64), (-1).bit(100))
+--- out
+0 -1 -1 0 -1 16
+0 -9223372036854775808 0 4611686018427387904 24
+0 -1 0 0 -1
+0 32 -1 128
+70 false true false true
+

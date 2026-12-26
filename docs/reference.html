@@ -70,6 +70,9 @@
   （<a href="https://github.com/nagotch/spell/blob/main/src/prelude.sp">prelude.sp</a> はそれらを読み込むだけです）。
   記号糖衣だけを集めた一覧は<a href="sugar.html">糖衣集</a>にあります（各節でも、その機能に属する糖衣はあわせて紹介します）。
 </p>
+<p>
+  字句規則と構文の全体は、パーサとレキサの実装に沿った<a href="grammar.ebnf">文法書（EBNF）</a>を参照してください。
+</p>
 
 <h2 id="s01"><span class="no">01</span>値とリテラル</h2>
 
@@ -91,7 +94,7 @@
 
 <h3 id="search-整数リテラル">整数リテラル</h3>
 <p>
-  10進数だけです（<code>0x10</code> のような16進表記はありません）。
+  10進数のほかに、2 進（<code>0b1011</code>）と16進（<code>0xff</code>）で書けます。
   桁区切りの <code>_</code> と指数部を書けます（<code>1_000_000</code>、<code>1e6</code>、<code>12_3e1_0</code>）。
   指数は 10 の冪を掛ける意味で、非負整数だけです（<code>e</code> / <code>E</code> の両形。符号は書けません）。
   <code>_</code> は数字と数字の間だけに置けます（先頭・末尾・連続・<code>e</code> の直前直後はエラー）。
@@ -112,6 +115,22 @@ print(12_3e1_0)</pre>
 <pre>1000000
 1000000
 1230000000000</pre>
+</figure>
+
+<ul>
+  <li data-rule="R-INT-RADIX-LITERAL">2 進は <code>0b</code> / <code>0B</code>、16進は <code>0x</code> / <code>0X</code> で始め、16進の英字は大文字小文字のどちらでも書けます。接頭辞のあとに数字が 1 つ以上必要で（<code>0x</code> だけ・<code>0b</code> だけはコンパイルエラー）、2 進に <code>0</code> と <code>1</code> 以外の数字、桁のあとに英数字（<code>0xfg</code>）が続くとエラーです。<code>_</code> は数字と数字の間だけに置けます（<code>0x_ff</code>・<code>0xff_</code>・連続はエラー）。指数部はありません（<code>0x1e5</code> の <code>e</code> は16進の桁）。値は10進と同じく最大 <code>9223372036854775807</code>（<code>0x7fffffffffffffff</code>）までで、超えるとコンパイルエラーです。負の値は <code>-0x10</code> のように <code>-</code> を前置きします（<code>0xffffffffffffffff</code> と書いて <code>-1</code> にはできません。<code>~0</code> を使います）。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — 2 進・16 進</figcaption>
+<pre>print(0b1011, 0xff, 0XFF, 0b1010_0101, 0x7fff_ffff_ffff_ffff)
+print(0x10 + 1, 0b11 &lt;&lt; 2, -0x10, 0xff & 0b1111)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>11 255 255 165 9223372036854775807
+17 12 -16 15</pre>
 </figure>
 
 <h3 id="search-bool-値">bool 値</h3>
@@ -293,6 +312,48 @@ i, row @ grid.enum:
 99 2
 99 4</pre>
 </figure>
+
+<h3 id="search-bit-全探索">bit 全探索 <code>.bits</code> / <code>.submasks</code></h3>
+<p>
+  整数のビット列を扱う道具が <code>int</code> にあります（64 ビットの2の補数で考え、負の数も同じ表現で数えます）。
+  <code>x.popcount</code> は立っている bit の数、<code>x.ctz</code> は最下位の立っている bit の位置、<code>x.bit(i)</code> は <code>i</code> 番目（0 始まり）の bit が立っているか（<code>bool</code>）、
+  <code>x.bools(n)</code> は下位 <code>n</code> 個の bit の <code>[bool]</code> です。<code>popcount</code> / <code>ctz</code> はプロパティで、命令（<code>popcnt</code> / <code>bsf</code>）で実行され、<code>INT_MIN</code> でもオーバーフローの検査に掛かりません。
+</p>
+<ul>
+  <li data-rule="R-BIT-CTZ-ZERO"><code>ctz</code> は 0 のとき <code>64</code> を返します（実行時エラーにはなりません）。<code>popcount</code> は <code>-1</code> で 64、<code>0</code> で 0 です。負の数の <code>ctz</code> も 2 の補数の最下位 bit の位置です（<code>INT_MIN.ctz</code> は 63）。</li>
+  <li data-rule="R-BIT-FOR-BITS"><code>for i in mask.bits:</code> は、立っている bit の位置を昇順に回します。<code>mask</code> は最初に 1 回だけ評価され、本体で <code>mask</code> を書き換えても反復は変わりません。配列は作らず、<code>m = mask; while m != 0 { i = ctz(m); m &amp;= m -% 1; 本体 }</code> と同じ確保なしのループ（1 周は <code>bsf</code> と数命令）に展開されます。<code>mask</code> が負なら 63 番目の bit も含みます。<code>break</code> / <code>continue</code> / <code>else</code> は通常の <code>for</code> と同じです。ループ変数への代入はできません（範囲と同じくコンパイルエラー）。</li>
+  <li data-rule="R-BIT-FOR-SUBMASKS"><code>for sub in mask.submasks:</code> は、<code>mask</code> の部分集合（サブマスク）を<strong>昇順</strong>に、<code>0</code> と <code>mask</code> 自身を含めて回します（<code>mask = 0</code> なら <code>0</code> の 1 回）。周回数は <code>2 ** mask.popcount</code> です。<code>s = 0</code> から <code>s = (s -% mask) &amp; mask</code> で次へ進む確保なしのループに展開されます。</li>
+  <li data-rule="R-BIT-VALUE">ループ頭以外（代入・引数・内包表記・<code>.enum</code> / <code>.rev</code> を付けた反復など）で使った <code>x.bits</code> / <code>x.submasks</code> は、同じ並びの <code>[int]</code> を返す通常のプロパティです。受け手が <code>int</code> でなければ（利用者のクラスの <code>bits</code> フィールドなど）、そのメンバがそのまま反復されます。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — bit 全探索</figcaption>
+<pre>a = [3, 1, 4, 1]
+best = 0
+for mask in 1 &lt;&lt; 4:
+    s = 0
+    for i in mask.bits:
+        s += a[i]
+    if s % 2 == 0:
+        best = max(best, s)
+print(best)
+for sub in 0b1011.submasks:
+    print(sub, end=" ")
+print("")
+print(0b10110.popcount, 0b10110.ctz, 0.ctz, 0b10110.bit(2), 0b10110.bits)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>8
+0 1 2 3 8 9 10 11 
+3 1 64 true 1 2 4</pre>
+</figure>
+
+<p>
+  計算量の推定（<code>--complexity</code>）では、<code>for i in mask.bits</code> は高々 64 周と数え、<code>popcount</code> / <code>ctz</code> は定数時間の演算です。
+  <code>for sub in mask.submasks</code> の周回数（<code>2 ** popcount</code>）は式で表せないため、上限は未推定になります。
+</p>
 
 <h2 id="s02"><span class="no">02</span>演算子と優先順位</h2>
 
@@ -1511,6 +1572,9 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
   <tr><td><code>__hash__</code></td><td>値そのもの</td></tr>
   <tr><td><code>__iter__</code></td><td><code>for i in n</code> で 0 から n−1 を反復（n が 0 以下なら0回）</td></tr>
   <tr><td><code>__str__</code></td><td>10進表記</td></tr>
+  <tr><td><code>popcount</code> <code>ctz</code></td><td>立っている bit の数と、最下位の立っている bit の位置（0 のとき 64）。プロパティ。命令 <code>popcnt</code> / <code>bsf</code> で実行される。<a href="#search-bit-全探索">bit 全探索</a></td></tr>
+  <tr><td><code>bit(i)</code> <code>bools(n)</code></td><td><code>i</code> 番目の bit が立っているか（<code>bool</code>）と、下位 <code>n</code> 個の bit の <code>[bool]</code></td></tr>
+  <tr><td><code>bits</code> <code>submasks</code></td><td>立っている bit の位置とサブマスクを昇順に並べた <code>[int]</code>（プロパティ）。<code>for</code> の反復対象では確保なしのループに展開される</td></tr>
 </table>
 
 <h3 id="search-inf">inf</h3>

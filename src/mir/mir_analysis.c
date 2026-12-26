@@ -122,6 +122,9 @@ MirFuncAnalysis* mir_analyze_func(CompileContext* ctx, MirFunc* fn) {
                     case MIR_UNARY:
                         if (inst->as.unary.op == OP_NOT) {
                             next = (MirRange){ .known = true, .lo = 0, .hi = 1 };
+                        } else if (inst->as.unary.op == OP_POPCOUNT || inst->as.unary.op == OP_CTZ
+                                || inst->as.unary.op == OP_CTZNZ) {
+                            next = (MirRange){ .known = true, .lo = 0, .hi = 64 };
                         } else {
                             next = range_top();
                         }

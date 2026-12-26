@@ -156,6 +156,71 @@ static Token* tokenize_number_literal(char** endptr, Token* last_token_ptr) {
     return last_token_ptr;
 }
 
+// 2 進・16 進の整数リテラル（`0b1011`、`0xff`、`0XFF`、`0b1010_0101`）。
+// 接頭辞は `0b` / `0B` / `0x` / `0X`。桁区切りの `_` は 10 進と同じく
+// 数字と数字の間だけに置ける（`0x_ff` や `0xff_` はエラー）。値は 10 進と
+// 同じ int64 の範囲（最大 0x7fffffffffffffff）で、超えるとコンパイルエラー。
+// 指数部は無く、`0x1e5` の `e` は 16 進の桁。接頭辞の後に桁が無い場合と、
+// 桁の直後に英数字（`0xfg`）が続く場合も明示エラーにする
+static bool is_radix_digit(char c, bool is_hex) {
+    if (c >= '0' && c <= '9') {
+        return true;
+    }
+    return is_hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'));
+}
+
+static Token* tokenize_radix_literal(char** endptr, Token* last_token_ptr) {
+    char* first = *endptr;
+    char* p = first + 2;
+    bool is_hex = (first[1] == 'x' || first[1] == 'X');
+    unsigned long long radix = is_hex ? 16ULL : 2ULL;
+    unsigned long long value = 0;
+    bool overflow = false;
+    bool any = false;
+    while (is_radix_digit(*p, is_hex) || *p == '_') {
+        if (*p == '_') {
+            if (!any || !is_radix_digit(p[1], is_hex)) {
+                error_at(p - src, p - src + 1, "整数リテラルの`_`は数字と数字の間にだけ書けます");
+            }
+            p++;
+            continue;
+        }
+        unsigned long long digit;
+        if (*p <= '9') {
+            digit = (unsigned long long)(*p - '0');
+        } else if (*p >= 'a') {
+            digit = (unsigned long long)(*p - 'a' + 10);
+        } else {
+            digit = (unsigned long long)(*p - 'A' + 10);
+        }
+        if (!is_hex && digit > 1) {
+            error_at(p - src, p - src + 1, "2 進リテラルに使えるのは 0 と 1 だけです");
+        }
+        any = true;
+        if (value > (9223372036854775807ULL - digit) / radix) {
+            overflow = true;
+        } else if (!overflow) {
+            value = value * radix + digit;
+        }
+        p++;
+    }
+    if (!any) {
+        error_at(first - src, p - src, is_hex ? "`0x`の後に16進数字が必要です" : "`0b`の後に 0 か 1 が必要です");
+    }
+    if (can_use_variables(*p)) {
+        error_at(p - src, p - src + 1, is_hex ? "16 進リテラルに使えない文字です" : "2 進リテラルに使えない文字です");
+    }
+    if (overflow) {
+        error_at(first - src, p - src, "整数リテラル`%.*s`は int の範囲（最大 9223372036854775807）を超えています", (int)(p - first), first);
+    }
+    last_token_ptr = new_token(TK_NUM, last_token_ptr);
+    last_token_ptr->val = (long)value;
+    last_token_ptr->len = p - first;
+    last_token_ptr->str = first;
+    *endptr = p;
+    return last_token_ptr;
+}
+
 Token* tokenize(char* s) {
     Token first_token = {0};
     Token* last_token_ptr = &first_token;
@@ -293,6 +358,12 @@ Token* tokenize(char* s) {
             }
         }
         if (is_symbol) {
+            continue;
+        }
+
+        if ((*endptr)[0] == '0' && ((*endptr)[1] == 'x' || (*endptr)[1] == 'X'
+                || (*endptr)[1] == 'b' || (*endptr)[1] == 'B')) {
+            last_token_ptr = tokenize_radix_literal(endptr, last_token_ptr);
             continue;
         }
 

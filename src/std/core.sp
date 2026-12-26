@@ -544,6 +544,70 @@ class int {
 
     def __hash__(ro self) -> int { return self; }
 
+    # ---- bit 演算の道具（bit 全探索向け） ----
+    # 64 ビットの 2 の補数表現で考える。負の数でも、INT_MIN でも
+    # オーバーフロー検査に引っかからないよう、巻き戻り演算（`-%` `*%`）を使う
+
+    #[property]
+    #[doc("立っている bit の数を返す（負の数は 64 ビットの 2 の補数で数える）。")]
+    def popcount(ro self) -> int {
+        x = self;
+        x = x -% ((x >> 1) & 0x5555555555555555);
+        x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+        x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0f;
+        return ((x *% 0x0101010101010101) >> 56) & 0xff;
+    }
+
+    #[doc("下から i 番目（0 始まり）の bit が立っているかを返す。`(self >> i & 1) == 1` と同じ。")]
+    def bit(ro self, i: int) -> bool {
+        return (self >> i & 1) == 1;
+    }
+
+    #[property]
+    #[doc("最下位の立っている bit の位置（0 始まり）を返す。0 のときは 64。")]
+    def ctz(ro self) -> int {
+        lowest = self & (0 -% self);
+        return (lowest -% 1).popcount;
+    }
+
+    #[doc("下位 n 個の bit を、0 番目から順に並べた長さ n の bool 配列にして返す。")]
+    def bools(ro self, n: int) -> [bool] {
+        r = [false] * n;
+        for i in n {
+            r[i] = (self >> i & 1) == 1;
+        }
+        return r;
+    }
+
+    #[property]
+    #[doc("立っている bit の位置を昇順に並べた配列を返す。`for i in mask.bits:` は配列を作らずに回る。")]
+    def bits(ro self) -> [int] {
+        r = [0] * self.popcount;
+        m = self;
+        k = 0;
+        while m != 0 {
+            r[k] = m.ctz;
+            m &= m -% 1;
+            k += 1;
+        }
+        return r;
+    }
+
+    #[property]
+    #[doc("self の部分集合（サブマスク）を昇順に並べた配列を返す。0 と self 自身を含む。`for sub in mask.submasks:` は配列を作らずに回る。")]
+    def submasks(ro self) -> [int] {
+        r: [int] = [];
+        s = 0;
+        while true {
+            r.append(s);
+            if s == self {
+                break;
+            }
+            s = (s -% self) & self;
+        }
+        return r;
+    }
+
     def __iter__(self) -> RangeIter {
         return RangeIter(0, self, 1, 0);
     }

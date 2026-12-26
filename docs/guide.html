@@ -150,6 +150,24 @@ print(2 + 3 * 4, (2 + 3) * 4);</pre>
 14 20</pre>
 </figure>
 
+<p>
+  整数は <code>0b1011</code>（2 進）や <code>0xff</code>（16 進）でも書けます（<code>_</code> で桁を区切れます）。
+  ビット演算 <code>&amp;</code> <code>|</code> <code>^</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> <code>~</code> に加えて、
+  立っている bit の数 <code>x.popcount</code>、最下位の立っている bit の位置 <code>x.ctz</code>（0 なら 64）、
+  <code>x.bit(i)</code>（<code>i</code> 番目が立っているか）があります。bit 全探索は<a href="#search-bit-全探索">次の節</a>を見てください。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 2 進リテラルと bit の道具</figcaption>
+<pre>m = 0b10110
+print(m, 0xff, m.popcount, m.ctz, m.bit(2), 0.ctz)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>22 255 3 1 true 64</pre>
+</figure>
+
 <h2 id="s04"><span class="no">04</span>分岐とループ</h2>
 <p>
   <code>if</code> / <code>elif</code> / <code>else</code> と <code>while</code> があります。
@@ -293,6 +311,38 @@ print(s);</pre>
   <figcaption>出力</figcaption>
 <pre>2 4 6
 A..A</pre>
+</figure>
+
+<h3 id="search-bit-全探索">bit 全探索</h3>
+<p>
+  <code>for mask in 1 &lt;&lt; n</code> で全部分集合を回り、<code>for i in mask.bits</code> で立っている bit の位置を昇順に、
+  <code>for sub in mask.submasks</code> でサブマスク（0 と <code>mask</code> 自身を含む）を昇順に回れます。
+  どちらも配列を作らず、手書きの <code>while</code> と同じ速さのループになります。
+  <code>for</code> の外で <code>mask.bits</code> と書けば <code>[int]</code> が返ります。
+</p>
+
+<figure class="code">
+  <figcaption>例 — bit 全探索</figcaption>
+<pre>a = [3, 1, 4, 1]
+best = 0
+for mask in 1 &lt;&lt; 4 {
+    s = 0
+    for i in mask.bits { s += a[i] }
+    if (s % 2 == 0) { best = max(best, s) }
+}
+print(best)
+for sub in 0b101.submasks { print(sub) }
+print(0b101.bits)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>8
+0
+1
+4
+5
+0 2</pre>
 </figure>
 
 <h2 id="s05"><span class="no">05</span>配列と文字列</h2>
