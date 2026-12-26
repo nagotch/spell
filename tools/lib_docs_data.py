@@ -217,7 +217,7 @@ PAGES = [
             ("ctz", "最下位の立っている bit の位置（0 始まり）。<b>0 のときは 64</b>。プロパティ。"
              "命令 <code>bsf</code>（0 の場合分けは <code>cmovz</code>）", "ctz"),
             ("bools(n: int) -> [bool]", "下位 <code>n</code> 個の bit を 0 番目から並べた長さ <code>n</code> の <code>[bool]</code>。"
-             "配列を作る。<code>n</code> が負なら実行時エラー", "bools"),
+             "配列を作る。<code>n</code> が 0 以下なら空配列", "bools"),
             ("bits", "立っている bit の位置を昇順に並べた <code>[int]</code>（プロパティ）。"
              "<code>for i in mask.bits:</code> と書くと配列を作らず、立っている bit だけを回る（下記）", "bits"),
             ("submasks", "<code>x</code> の部分集合（サブマスク）を昇順に並べた <code>[int]</code>（プロパティ）。<b>0 と <code>x</code> 自身を含む</b>。"

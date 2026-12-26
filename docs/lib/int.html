@@ -150,7 +150,7 @@
   <tr id="m-popcount"><td><code>popcount</code></td><td>立っている bit の数。プロパティ（<code>x.popcount</code> とも <code>x.popcount()</code> とも書ける）。<code>0</code> なら 0、<code>-1</code> なら 64。命令 <code>popcnt</code></td></tr>
   <tr id="m-bit"><td><code>bit(i: int) -&gt; bool</code></td><td>下から <code>i</code> 番目（0 始まり）の bit が立っているか。<code>(x &gt;&gt; i &amp; 1) == 1</code> と同じ（シフトの規則に従い、<code>i</code> が負なら実行時エラー（提出モードでは未定義）、64 以上なら符号の bit。呼び出しにはならず、その式に展開される）</td></tr>
   <tr id="m-ctz"><td><code>ctz</code></td><td>最下位の立っている bit の位置（0 始まり）。<b>0 のときは 64</b>。プロパティ。命令 <code>bsf</code>（0 の場合分けは <code>cmovz</code>）</td></tr>
-  <tr id="m-bools"><td><code>bools(n: int) -&gt; [bool]</code></td><td>下位 <code>n</code> 個の bit を 0 番目から並べた長さ <code>n</code> の <code>[bool]</code>。配列を作る。<code>n</code> が負なら実行時エラー</td></tr>
+  <tr id="m-bools"><td><code>bools(n: int) -&gt; [bool]</code></td><td>下位 <code>n</code> 個の bit を 0 番目から並べた長さ <code>n</code> の <code>[bool]</code>。配列を作る。<code>n</code> が 0 以下なら空配列</td></tr>
   <tr id="m-bits"><td><code>bits</code></td><td>立っている bit の位置を昇順に並べた <code>[int]</code>（プロパティ）。<code>for i in mask.bits:</code> と書くと配列を作らず、立っている bit だけを回る（下記）</td></tr>
   <tr id="m-submasks"><td><code>submasks</code></td><td><code>x</code> の部分集合（サブマスク）を昇順に並べた <code>[int]</code>（プロパティ）。<b>0 と <code>x</code> 自身を含む</b>。<code>for sub in mask.submasks:</code> と書くと配列を作らずに回る（下記）</td></tr>
 </table>
