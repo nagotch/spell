@@ -1,4 +1,5 @@
 === c-for-basic
+# rule: R-CFOR-FORM
 # for (init; cond; update): 昇順・降順・歩幅・倍々・ブレース形
 --- run
 s = 0
@@ -42,6 +43,7 @@ print(count(10))
 55
 
 === c-for-omitted
+# rule: R-CFOR-FORM
 # init・cond・update はそれぞれ省略できる（cond 省略は常に真）
 --- run
 i = 2
@@ -77,6 +79,7 @@ b
 4
 
 === c-for-continue-update
+# rule: R-CFOR-CONTINUE
 # continue は update を実行してから cond へ戻る。break は update を実行しない
 --- run
 for (i = 0; i < 10; i++):
@@ -109,6 +112,7 @@ print(i, cnt)
 5 4
 
 === c-for-continue-depth
+# rule: R-CFOR-CONTINUE
 # continue N / break N は外側の C 形式 for の update も通る
 --- run
 t = 0
@@ -189,6 +193,7 @@ for (x, y = 1, 1; x < 30; x, y = y, x + y):
 21
 
 === c-for-scope
+# rule: R-CFOR-SCOPE
 # init の新しい変数は cond・update・本体から見え、ループの外へ漏れない。
 # 外に同名の変数があれば通常の代入と同じくそれを更新し、`:=` は常に新しい変数にする
 --- run
@@ -221,6 +226,7 @@ print(f())
 14
 
 === c-for-scope-leak-error
+# rule: R-CFOR-SCOPE
 # init の変数はループの外では未定義
 --- error
 for (i = 0; i < 3; i++):
@@ -240,6 +246,7 @@ def main():
 `i`は定義されていません
 
 === c-for-else-error
+# rule: R-CFOR-NO-ELSE
 # C 形式の for には else を付けられない
 --- error
 for (i = 0; i < 3; i++):

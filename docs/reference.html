@@ -473,7 +473,7 @@ print(a)</pre>
   一度決まった型と違う型の値を代入するとエラーになります。
   ファイル直下で束縛した変数はグローバルで、関数からも読めます。関数から書き換えるには <a href="#search-外の変数の書き換え-rw"><code>rw</code> 宣言</a>が必要です。
   関数の内外を問わず、<code>if</code> / <code>while</code> / <code>for</code> の本体や素のブロックで初めて束縛した変数は、そのブロックの中でだけ見えます。
-  ループ変数もループ本体でだけ見えます。
+  ループ変数もループ本体でだけ見えます（C 形式の <code>for</code> の初期化で束縛した変数も、そのループの中だけです）。
 </p>
 <p>
   <code>x = 値</code> は、<strong>同じ関数の中で</strong>（外側のブロックも含めて）最も近い既存の変数を更新し、名前が見つからなければ現在のスコープに束縛します。
@@ -742,6 +742,7 @@ def dfs(v: int) -> int:
   <tr><td>条件分岐</td><td><code>if 式 ブロック</code>、<code>elif</code>、<code>else</code></td><td>条件の括弧は任意（<code>if (式)</code> とも書ける）。<code>elif</code> は <code>else</code> の中の <code>if</code> と同じ。文頭の <code>?</code> でも始められる（<code>? 式 ブロック</code>。<code>if</code> の糖衣）。<code>else</code> / <code>elif</code> は糖衣として <code>|</code> でも書ける（<code>| ブロック</code> が <code>else</code>、<code>| 式 ブロック</code> が <code>elif</code>。for...else の <code>else</code> も同様。いずれも<a href="sugar.html">糖衣集</a>参照）</td></tr>
   <tr><td>繰り返し</td><td><code>while 式 ブロック</code></td><td>条件の括弧は任意。<code>while</code> に <code>else</code> は無い。文頭の <code>@? 式 ブロック</code> でも書ける（<code>while</code> の糖衣。<code>@ 式</code> の回数の形と区別するため条件の印 <code>?</code> を足す。<a href="sugar.html">糖衣集</a>参照）</td></tr>
   <tr><td>反復</td><td><code>for 変数 in 式 ブロック</code>、<code>for 式 ブロック</code>（回数）</td><td>反復プロトコルは <a href="#s10">§10</a>。<code>else</code> を付けると、このループから <code>break</code> などで抜けなかったときだけ <code>else</code> 側が実行される（for...else。多段の脱出で通過した場合も、抜けたものとして扱う）</td></tr>
+  <tr><td>反復（C 形式）</td><td><code>for (初期化; 条件; 更新) ブロック</code></td><td>括弧の中に <code>;</code> が 2 つある形。詳しくは<a href="#search-c-for">C 形式の for</a></td></tr>
   <tr><td>脱出</td><td><code>break</code>、<code>continue</code></td><td>深さ指定 <code>break N</code> / <code>continue N</code>（N 段外のループが対象。ループの段数だけを数え、一番内側が 1）も可能。糖衣として <code>!;</code>（break）と <code>^;</code>（continue）、<code>!N</code> / <code>^N</code> もある（<a href="sugar.html">糖衣集</a>）</td></tr>
   <tr><td>表明</td><td><code>assert 条件</code></td><td>debug 実行では条件が偽なら「エラー: assert に失敗しました（main.sp: N行目）」で停止します。提出モードでは検査を省きます（§15）</td></tr>
   <tr data-rule="R-RETURN-VOID"><td>復帰</td><td><code>return 式</code>、<code>return;</code></td><td>値は省略でき、その場合は何も返さずに戻ります（戻り型が宣言されている関数で値を省略するとエラー）。文頭の <code>&lt;- 式</code> でも書けます（<code>return</code> の糖衣。<a href="sugar.html#sugar-arrow">糖衣集</a>参照）</td></tr>
@@ -767,6 +768,54 @@ print(10)</pre>
 <pre>7
 10</pre>
 </figure>
+
+<h3 id="search-c-for">C 形式の for</h3>
+<p>
+  <code>for (初期化; 条件; 更新) ブロック</code> は、C 言語の <code>for</code> と同じ形で書ける反復です。
+  <code>{ 初期化; while 条件 { 本体; 更新 } }</code> と同じ意味で、ブロックは <code>{ }</code> 形式と <code>:</code> 形式のどちらでも書けます。
+  括弧は必須で、3 つの部分を <code>;</code> で区切ります。初期化・更新には、代入・複合代入・<code>i++</code> / <code>i--</code>・複数代入・関数呼び出しなど、文として書けるものを書けます。
+  従来の <code>for (n):</code>（回数）や <code>for (a, b) in 式</code> のように括弧の中に <code>;</code> を含まない形は、これまでどおりの意味です。
+</p>
+<ul>
+  <li data-rule="R-CFOR-FORM">初期化・条件・更新はそれぞれ省略できます。条件を省くと常に真で、<code>for (;;)</code> は無限ループです。<code>for (; i &lt; n; i++)</code> のように、初期化を省いて既存の変数から始めることもできます。</li>
+  <li data-rule="R-CFOR-CONTINUE"><code>continue</code>（<code>^</code>）は<strong>更新を実行してから</strong>条件の判定へ戻ります。<code>break</code>（<code>!</code>）は更新を実行せずにループを抜けます。<code>continue N</code> / <code>break N</code> の深さ指定は、C 形式の <code>for</code> も 1 段として数えます。</li>
+  <li data-rule="R-CFOR-SCOPE">初期化で新しく束縛された変数は、条件・更新・本体から見え、ループの外では見えません（ループの外で読むとコンパイルエラー）。外側に同名の変数があるときは、通常の代入（§3）と同じくその変数を更新します。必ず新しい変数にしたいときは <code>for (i := 0; ...)</code> と書きます。</li>
+  <li data-rule="R-CFOR-NO-ELSE">C 形式の <code>for</code> には <code>else</code> を付けられません（コンパイルエラー。ほかの <code>for</code> の <code>for ... else</code> とは違います）。<code>@</code> 系の糖衣もありません。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — C 形式の for</figcaption>
+<pre>for (i = 0; i &lt; 10; i += 3) {
+    print(i)
+}
+for (i, j = 0, 5; i &lt; j; i, j = i + 1, j - 1) {
+    print(i, j)
+}
+s = 0
+for (k = 0; k &lt; 6; k++) {
+    if (k % 2 == 1) { continue }
+    s += k
+}
+print(s)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0
+3
+6
+9
+0 5
+1 4
+2 3
+6</pre>
+</figure>
+
+<p>
+  単純な形（<code>for (i = 0; i &lt; a.len; i++)</code> など）は、手書きの <code>while</code> と同じ速さの機械語になり、添字の範囲検査も同じ条件で省かれます。
+  <code>--complexity</code> の計算量推定では、<code>i &lt; n; i++</code>（歩幅の指定も可）・<code>i &gt;= 0; i--</code>・<code>k &lt; n; k *= 2</code> の形が反復回数の証明の対象です。
+  本体や更新が <code>i</code> や上限を書き換える形は証明せず、未推定になります。
+</p>
 
 <h2 id="s05"><span class="no">05</span>関数</h2>
 <p>
