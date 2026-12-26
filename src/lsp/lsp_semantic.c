@@ -905,7 +905,14 @@ typedef struct {
 
 // 子プロセス側: 診断の run_check_child と同じ流儀でパイプラインを
 // 回し、意味トークンの素データをパイプへ書いて _exit する
-static void run_semantic_child(const char* text, int out_fd, const LspDocInfo* info) {
+typedef struct {
+    const char* text;
+    const LspDocInfo* info;
+} SemArg;
+
+static void run_semantic_child(const void* arg, int out_fd) {
+    const char* text = ((const SemArg*)arg)->text;
+    const LspDocInfo* info = ((const SemArg*)arg)->info;
     int devnull = open("/dev/null", O_WRONLY);
     if (devnull >= 0) {
         dup2(devnull, STDOUT_FILENO);
@@ -958,7 +965,6 @@ static void run_semantic_child(const char* text, int out_fd, const LspDocInfo* i
             l -= n;
         }
     }
-    _exit(0);
 }
 
 void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude) {
@@ -975,82 +981,54 @@ char* lsp_semantic_tokens_result(const char* text, const LspDocInfo* info, bool 
     Buf b = {0};
     buf_adds(&b, "{\"data\":[");
     if (text) {
-        int fds[2];
-        if (pipe(fds) == 0) {
-            pid_t pid = fork();
-            if (pid == 0) {
-                close(fds[0]);
-                run_semantic_child(text, fds[1], info);
-                _exit(1);
-            }
-            if (pid > 0) {
-                close(fds[1]);
-                // EOF まで読む（子は書きながら進むので詰まらない）。
-                // レコードは可変長なので、完全な分だけを使う
-                char* raw = NULL;
-                long raw_len = 0, raw_cap = 0;
-                char chunk[16384];
-                ssize_t n;
-                while ((n = read(fds[0], chunk, sizeof(chunk))) > 0) {
-                    if (raw_len + n > raw_cap) {
-                        raw_cap = (raw_len + n) * 2 + 64;
-                        raw = realloc(raw, (size_t)raw_cap);
-                    }
-                    memcpy(raw + raw_len, chunk, (size_t)n);
-                    raw_len += n;
-                }
-                close(fds[0]);
-                int status;
-                while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-                    // シグナルで中断されたら待ち直す
-                }
-                long count = 0;
-                if (raw && raw_len >= (long)sizeof(int64_t)) {
-                    int64_t c;
-                    memcpy(&c, raw, sizeof(c));
-                    long avail = (raw_len - (long)sizeof(int64_t)) / (long)sizeof(SemWire);
-                    count = c < avail ? (long)c : avail;
-                    if (count < 0) {
-                        count = 0;
-                    }
-                }
-                long text_len = (long)strlen(text);
-                long cur = 0;
-                long line = 0;
-                long line_start = 0;
-                long prev_line = 0, prev_char = 0;
-                bool first = true;
-                for (long i = 0; i < count; i++) {
-                    SemWire w;
-                    memcpy(&w, raw + sizeof(int64_t) + (size_t)i * sizeof(SemWire), sizeof(w));
-                    if (w.offset < 0 || w.len <= 0 || w.offset + w.len > text_len) {
-                        continue;
-                    }
-                    while (cur < w.offset) {
-                        if (text[cur] == '\n') {
-                            line++;
-                            line_start = cur + 1;
-                        }
-                        cur++;
-                    }
-                    long start_char = lsp_col_units(text, line_start, w.offset, client_prefers_utf8);
-                    long tok_len = lsp_col_units(text, w.offset, w.offset + w.len, client_prefers_utf8);
-                    long dline = line - prev_line;
-                    long dchar = (dline == 0) ? start_char - prev_char : start_char;
-                    if (!first) {
-                        buf_adds(&b, ",");
-                    }
-                    first = false;
-                    buf_addf(&b, "%ld,%ld,%ld,%d,%d", dline, dchar, tok_len, (int)w.type, (int)w.mods);
-                    prev_line = line;
-                    prev_char = start_char;
-                }
-                free(raw);
-            } else {
-                close(fds[0]);
-                close(fds[1]);
+        SemArg arg = { text, info };
+        LspChildResult res = lsp_run_child(run_semantic_child, &arg);
+        // レコードは可変長なので、完全な分だけを使う。
+        // 時間切れ・異常終了のときは、書かれた分までを使う
+        char* raw = res.data;
+        long raw_len = res.len;
+        long count = 0;
+        if (raw && raw_len >= (long)sizeof(int64_t)) {
+            int64_t c;
+            memcpy(&c, raw, sizeof(c));
+            long avail = (raw_len - (long)sizeof(int64_t)) / (long)sizeof(SemWire);
+            count = c < avail ? (long)c : avail;
+            if (count < 0) {
+                count = 0;
             }
         }
+        long text_len = (long)strlen(text);
+        long cur = 0;
+        long line = 0;
+        long line_start = 0;
+        long prev_line = 0, prev_char = 0;
+        bool first = true;
+        for (long i = 0; i < count; i++) {
+            SemWire w;
+            memcpy(&w, raw + sizeof(int64_t) + (size_t)i * sizeof(SemWire), sizeof(w));
+            if (w.offset < 0 || w.len <= 0 || w.offset + w.len > text_len) {
+                continue;
+            }
+            while (cur < w.offset) {
+                if (text[cur] == '\n') {
+                    line++;
+                    line_start = cur + 1;
+                }
+                cur++;
+            }
+            long start_char = lsp_col_units(text, line_start, w.offset, client_prefers_utf8);
+            long tok_len = lsp_col_units(text, w.offset, w.offset + w.len, client_prefers_utf8);
+            long dline = line - prev_line;
+            long dchar = (dline == 0) ? start_char - prev_char : start_char;
+            if (!first) {
+                buf_adds(&b, ",");
+            }
+            first = false;
+            buf_addf(&b, "%ld,%ld,%ld,%d,%d", dline, dchar, tok_len, (int)w.type, (int)w.mods);
+            prev_line = line;
+            prev_char = start_char;
+        }
+        free(raw);
     }
     buf_adds(&b, "]}");
     if (!b.data) {

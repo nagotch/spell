@@ -15,6 +15,7 @@
 #include <strings.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -390,6 +391,15 @@ static int reader_getc(Reader* r) {
     return (unsigned char)r->buf[r->pos++];
 }
 
+// 次のメッセージの一部が、すでに読み込み済みか、読めるようになっているか
+static bool reader_pending(const Reader* r) {
+    if (r->pos < r->len) {
+        return true;
+    }
+    struct pollfd pfd = { STDIN_FILENO, POLLIN, 0 };
+    return poll(&pfd, 1, 0) > 0;
+}
+
 static bool reader_read_exact(Reader* r, char* out, long n) {
     long got = 0;
     while (got < n) {
@@ -482,6 +492,7 @@ typedef struct {
     char* uri;
     char* text;
     long version;
+    bool dirty; // 本文は更新済みだが、診断をまだ送っていない
 } Doc;
 
 static Doc* docs;
@@ -507,6 +518,7 @@ static Doc* open_doc(const char* uri, const char* text, long version) {
         doc = &docs[doc_count++];
         doc->uri = strdup(uri);
         doc->text = NULL;
+        doc->dirty = false;
     }
     free(doc->text);
     doc->text = strdup(text);
@@ -533,7 +545,14 @@ static void close_doc(const char* uri) {
 // typecheck は継続モードで可能な限り先へ進む。打ち切り（上限到達・
 // 字句解析エラー・内部エラー）では longjmp でここへ戻り、そこまでに
 // 集まった診断を返す。codegen は常に行わない
-static void run_check_child(const char* text, int out_fd, const LspDocInfo* info) {
+typedef struct {
+    const char* text;
+    const LspDocInfo* info;
+} CheckArg;
+
+static void run_check_child(const void* arg, int out_fd) {
+    const char* text = ((const CheckArg*)arg)->text;
+    const LspDocInfo* info = ((const CheckArg*)arg)->info;
     int devnull = open("/dev/null", O_WRONLY);
     if (devnull >= 0) {
         dup2(devnull, STDOUT_FILENO);
@@ -641,51 +660,45 @@ static void run_check_child(const char* text, int out_fd, const LspDocInfo* info
         p += n;
         left -= n;
     }
-    _exit(0);
+}
+
+// 解析そのものが失敗したときの診断を 1 件だけ返す。位置は 1 行目全体
+// （エディタで下線が見えるように、幅ゼロにはしない）
+static CheckResult check_failure(const char* text, const char* message) {
+    CheckResult res;
+    memset(&res, 0, sizeof(res));
+    res.count = 1;
+    OneDiag* d = &res.diags[0];
+    d->severity = 1;
+    d->start_off = 0;
+    long end = 0;
+    while (text[end] && text[end] != '\n') {
+        end++;
+    }
+    d->end_off = end;
+    snprintf(d->message, sizeof(d->message), "%s", message);
+    return res;
 }
 
 static CheckResult run_check(const char* text, const LspDocInfo* info) {
+    CheckArg arg = { text, info };
+    LspChildResult child = lsp_run_child(run_check_child, &arg);
     CheckResult res;
-    memset(&res, 0, sizeof(res));
-    int fds[2];
-    if (pipe(fds) < 0) {
-        res.count = 1;
-        snprintf(res.diags[0].message, sizeof(res.diags[0].message), "言語サーバーの内部でパイプを作成できませんでした");
-        return res;
-    }
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(fds[0]);
-        close(fds[1]);
-        res.count = 1;
-        snprintf(res.diags[0].message, sizeof(res.diags[0].message), "言語サーバーの内部でプロセスを作成できませんでした");
-        return res;
-    }
-    if (pid == 0) {
-        close(fds[0]);
-        run_check_child(text, fds[1], info);
-    }
-    close(fds[1]);
-    char* p = (char*)&res;
-    long got = 0;
-    while (got < (long)sizeof(res)) {
-        ssize_t n = read(fds[0], p + got, (long)sizeof(res) - got);
-        if (n <= 0) {
-            break;
-        }
-        got += n;
-    }
-    close(fds[0]);
-    int status;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-        // シグナルで中断されたら待ち直す
-    }
-    if (got < (long)sizeof(res)) {
+    if (child.status == LSP_CHILD_OK && child.len == (long)sizeof(res)) {
+        memcpy(&res, child.data, sizeof(res));
+    } else if (child.status == LSP_CHILD_TIMEOUT) {
+        char message[256];
+        snprintf(message, sizeof(message),
+                 "解析が時間切れになりました（%ld ミリ秒）。入れ子が深すぎるなど、コンパイラが終わらない入力です",
+                 lsp_child_timeout_ms());
+        res = check_failure(text, message);
+    } else if (child.status == LSP_CHILD_ERROR) {
+        res = check_failure(text, "言語サーバーの内部でプロセスを作成できませんでした");
+    } else {
         // 子が結果を返す前に落ちた（コンパイラのクラッシュ等）
-        memset(&res, 0, sizeof(res));
-        res.count = 1;
-        snprintf(res.diags[0].message, sizeof(res.diags[0].message), "コンパイラが異常終了しました");
+        res = check_failure(text, "コンパイラが異常終了しました");
     }
+    free(child.data);
     return res;
 }
 
@@ -732,6 +745,17 @@ static void publish_empty_diagnostics(const char* uri) {
     free(b.data);
 }
 
+// 編集で溜まった診断を送る。同じ文書への連続した編集は本文だけを更新して
+// おき、ここで最新の版を 1 回だけ解析する
+static void flush_dirty_docs(void) {
+    for (int i = 0; i < doc_count; i++) {
+        if (docs[i].dirty) {
+            docs[i].dirty = false;
+            publish_diagnostics(&docs[i]);
+        }
+    }
+}
+
 static void respond_result(Json* id, const char* result_json) {
     Buf b = {0};
     buf_adds(&b, "{\"jsonrpc\":\"2.0\",\"id\":");
@@ -760,7 +784,16 @@ int main(void) {
     Reader reader = {0};
     bool shutdown = false;
     char* body;
-    while ((body = read_message(&reader)) != NULL) {
+    while (true) {
+        // 続きのメッセージがすでに届いていなければ、今ある編集を解析して送る。
+        // 届いていれば先に読み、同じ文書への編集は最新の版だけを解析する
+        if (!reader_pending(&reader)) {
+            flush_dirty_docs();
+        }
+        body = read_message(&reader);
+        if (body == NULL) {
+            break;
+        }
         Json* msg = json_parse(body);
         free(body);
         if (!msg) {
@@ -771,6 +804,11 @@ int main(void) {
         if (!method) {
             json_free(msg);
             continue;
+        }
+        // 編集の連続（didOpen / didChange）以外のメッセージの前には、
+        // 溜まっていた診断を送って順序を保つ
+        if (strcmp(method, "textDocument/didOpen") && strcmp(method, "textDocument/didChange")) {
+            flush_dirty_docs();
         }
         if (!strcmp(method, "initialize")) {
             // positionEncodings の交渉: クライアントの提示順（優先順）
@@ -857,7 +895,7 @@ int main(void) {
             Json* version = json_obj_get(td, "version");
             if (uri && text) {
                 Doc* doc = open_doc(uri, text, version ? (long)version->num : 0);
-                publish_diagnostics(doc);
+                doc->dirty = true;
             }
         } else if (!strcmp(method, "textDocument/didChange")) {
             Json* params = json_obj_get(msg, "params");
@@ -865,17 +903,20 @@ int main(void) {
             const char* uri = json_str(json_obj_get(td, "uri"));
             Json* version = json_obj_get(td, "version");
             Json* changes = json_obj_get(params, "contentChanges");
-            Json* first = json_arr_get(changes, 0);
-            const char* text = json_str(json_obj_get(first, "text"));
+            // 全文同期（textDocumentSync: 1）なので、最後の要素が最新の本文
+            Json* last = (changes && changes->type == J_ARR)
+                ? json_arr_get(changes, changes->count - 1) : NULL;
+            const char* text = json_str(json_obj_get(last, "text"));
             if (uri && text) {
                 Doc* doc = open_doc(uri, text, version ? (long)version->num : 0);
-                publish_diagnostics(doc);
+                doc->dirty = true;
             }
         } else if (!strcmp(method, "textDocument/didClose")) {
             Json* params = json_obj_get(msg, "params");
             Json* td = json_obj_get(params, "textDocument");
             const char* uri = json_str(json_obj_get(td, "uri"));
             if (uri) {
+                // 溜まっていた診断は上で送り済み。閉じる文書の分も空にして送る
                 publish_empty_diagnostics(uri);
                 close_doc(uri);
             }
@@ -884,5 +925,7 @@ int main(void) {
         }
         json_free(msg);
     }
+    // 入力が閉じられた。溜まっていた診断は、読み切ったあとでも送る
+    flush_dirty_docs();
     return 0;
 }

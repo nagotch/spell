@@ -15,9 +15,9 @@ SERVER = Path(__file__).resolve().parents[2] / "src" / "spell-lsp"
 
 
 class LspClient:
-    def __init__(self, encodings=None, cwd=None, timeout=30.0):
+    def __init__(self, encodings=None, cwd=None, timeout=30.0, server=None, env=None):
         self.timeout = timeout
-        self.proc = subprocess.Popen([str(SERVER)], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([str(server or SERVER)], stdin=subprocess.PIPE, env=env,
                                      stdout=subprocess.PIPE, cwd=cwd)
         self.buf = b""
         self.next_id = 1

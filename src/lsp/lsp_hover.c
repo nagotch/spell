@@ -3,8 +3,6 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <fcntl.h>
-#include <sys/wait.h>
-#include <errno.h>
 
 static bool at_token(const Token* t, const char* text, long offset) {
     if (!t || t->kind != TK_IDENT) return false;
@@ -50,7 +48,16 @@ static void print_signature(FILE* out, Function* fn) {
     fprintf(out, ") -> %s\n", fn->return_type ? type_text(fn->return_type) : "unknown");
 }
 
-static void hover_child(const char* text, long offset, const LspDocInfo* info, int fd) {
+typedef struct {
+    const char* text;
+    long offset;
+    const LspDocInfo* info;
+} HoverArg;
+
+static void hover_child(const void* arg, int fd) {
+    const char* text = ((const HoverArg*)arg)->text;
+    long offset = ((const HoverArg*)arg)->offset;
+    const LspDocInfo* info = ((const HoverArg*)arg)->info;
     int devnull = open("/dev/null", O_WRONLY);
     if (devnull >= 0) {
         dup2(devnull, STDOUT_FILENO);
@@ -103,7 +110,6 @@ static void hover_child(const char* text, long offset, const LspDocInfo* info, i
             }
         }
     }
-    _exit(0);
 }
 
 char* lsp_hover(const char* text, long line, long column,
@@ -122,30 +128,13 @@ char* lsp_hover(const char* text, long line, long column,
         off += step;
     }
     if (units != column) return NULL;
-    int pipefd[2];
-    if (pipe(pipefd)) return NULL;
-    pid_t child = fork();
-    if (child == 0) {
-        close(pipefd[0]);
-        hover_child(text, off, info, pipefd[1]);
-    }
-    close(pipefd[1]);
-    if (child < 0) { close(pipefd[0]); return NULL; }
-    Buf b = {0};
-    char chunk[4096];
-    for (;;) {
-        ssize_t n = read(pipefd[0], chunk, sizeof(chunk));
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        buf_addn(&b, chunk, n);
-    }
-    close(pipefd[0]);
-    int status = 0;
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
-    // 子が計算量の見積もり中に落ちても、それまでに書いた署名は使う
-    if (b.len == 0 && (!WIFEXITED(status) || WEXITSTATUS(status))) {
-        free(b.data);
+    HoverArg arg = { text, off, info };
+    LspChildResult res = lsp_run_child(hover_child, &arg);
+    // 子が計算量の見積もり中に落ちたり時間切れになっても、
+    // それまでに書いた署名は使う
+    if (res.len == 0 && res.status != LSP_CHILD_OK) {
+        free(res.data);
         return NULL;
     }
-    return b.data;
+    return res.data;
 }

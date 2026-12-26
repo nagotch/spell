@@ -82,6 +82,18 @@ static inline void lsp_offset_to_pos(const char* text, long off, bool utf8, long
     *ch = lsp_col_units(text, line_start, off, utf8);
 }
 
+// 解析用の子プロセス（lsp_child.c）。fn は子の中で呼ばれ、結果を out_fd へ書いて戻る
+// （呼び出し側が _exit する）。結果は呼び出し側で free する。
+typedef void (*LspChildFn)(const void* arg, int out_fd);
+enum { LSP_CHILD_OK, LSP_CHILD_TIMEOUT, LSP_CHILD_CRASH, LSP_CHILD_ERROR };
+typedef struct {
+    int status;   // LSP_CHILD_*。TIMEOUT / CRASH でも、それまでに書かれた分は data にある
+    char* data;
+    long len;
+} LspChildResult;
+LspChildResult lsp_run_child(LspChildFn fn, const void* arg);
+long lsp_child_timeout_ms(void);
+
 // 文書の素性。URI から決まり、文書をどう読み込むかを左右する
 typedef struct {
     bool has_path;        // file: の URI から実パスを復元できた

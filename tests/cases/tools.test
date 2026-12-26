@@ -62,6 +62,11 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_import.py"
 
+=== lsp-robustness
+# 解析の時間切れでサーバーが固まらないこと、連続した編集をまとめて解析すること
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_robustness.py"
+
 
 === docs-sync
 --- script
