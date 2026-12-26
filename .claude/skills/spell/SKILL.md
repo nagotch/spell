@@ -93,6 +93,7 @@ Buzz
 - `for i in n:` は 0 から n-1（`range(n)` は書かない）。`a..b` は半開、`a..=b` は終端込み
 - `break` / `continue`、`for ... else` がある。`while` に `else` は無い。`break 2` で 2 段抜ける
 - C 形式 `for (i = 0; i < n; i++):`（括弧の中を `;` で区切る。各部分は省略可）も書ける。`continue` は update を実行してから条件へ戻り、`break` は実行しない。init の新しい変数はループの外へ出ない。`else` は付けられない
+- bit 全探索: `for mask in 1 << n:` の中で `for i in mask.bits:`（立っている bit の位置を昇順）・`for sub in mask.submasks:`（サブマスクを昇順、0 と mask 自身を含む）は配列を作らない。`x.popcount` / `x.ctz`（0 は 64）/ `x.bit(i)` / `x.bools(n)`、リテラル `0b1011` / `0xff`。詳細は contest.md
 - `!` `&&` `||` と `not` `and` `or` は同じもの。`not` の優先順位は Python と同じ
 - 基本の型: `int`（64 ビット）、`inf`、`float`、`bool`、`str`、`[T]`、タプル `(T, U)`
 - 識別子に使えない語: `def class if elif else while for break continue return in in_str in_line yn fn`。

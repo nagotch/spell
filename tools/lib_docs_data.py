@@ -191,7 +191,8 @@ PAGES = [
         "整数は64ビット符号つきで、コンパイラが直接扱う生の値です（箱詰めされません）。"
         "大きなリテラルもそのまま書け、最大値 <code>INT_MAX</code>（<code>9223372036854775807</code>）と最小値 <code>INT_MIN</code>（<code>-9223372036854775808</code>）が組み込みリテラルとして使えます（再代入不可・定数畳み込み可）。"
         "オーバーフローとゼロ除算は、手元での実行（debug）では位置つきのエラーで停止し、submit モードでは未定義です。"
-        "2の補数で巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code> を使います。",
+        "2の補数で巻き戻したいときは <code>+%</code> / <code>-%</code> / <code>*%</code> を使います。"
+        "2 進・16 進のリテラル（<code>0b1011</code>、<code>0xff</code>、<code>0xffff_ffff</code>）も書けます（最大は <code>0x7fffffffffffffff</code>）。",
     ],
     "sections": [
         ("h2", "演算"),
@@ -204,6 +205,41 @@ PAGES = [
             ("__hash__()", "恒等（値そのもの）。<code>Dict</code> のキーに使える", "hash"),
             ("__str__()", "10進表記。負数もそのまま変換できる", "str"),
         ]),
+        ("h2", "bit 演算（bit 全探索の道具）"),
+        ("p", "整数を 64 ビットの 2 の補数表現のビット列として扱う道具です（負の数も同じ表現で数える）。"
+              "<code>popcount</code> と <code>ctz</code> は命令（<code>popcnt</code> / <code>bsf</code>）で実行され、"
+              "計算の途中でオーバーフローの検査に掛かることはありません（<code>INT_MIN</code> も扱えます）。"),
+        ("methods", [
+            ("popcount", "立っている bit の数。プロパティ（<code>x.popcount</code> とも <code>x.popcount()</code> とも書ける）。"
+             "<code>0</code> なら 0、<code>-1</code> なら 64。命令 <code>popcnt</code>", "popcount"),
+            ("bit(i: int) -> bool", "下から <code>i</code> 番目（0 始まり）の bit が立っているか。<code>(x &gt;&gt; i &amp; 1) == 1</code> と同じ"
+             "（シフトの規則に従い、<code>i</code> が負なら実行時エラー、64 以上なら符号の bit）", "bit"),
+            ("ctz", "最下位の立っている bit の位置（0 始まり）。<b>0 のときは 64</b>。プロパティ。"
+             "命令 <code>bsf</code>（0 の場合分けは <code>cmovz</code>）", "ctz"),
+            ("bools(n: int) -> [bool]", "下位 <code>n</code> 個の bit を 0 番目から並べた長さ <code>n</code> の <code>[bool]</code>。"
+             "配列を作る。<code>n</code> が負なら実行時エラー", "bools"),
+            ("bits", "立っている bit の位置を昇順に並べた <code>[int]</code>（プロパティ）。"
+             "<code>for i in mask.bits:</code> と書くと配列を作らず、立っている bit だけを回る（下記）", "bits"),
+            ("submasks", "<code>x</code> の部分集合（サブマスク）を昇順に並べた <code>[int]</code>（プロパティ）。<b>0 と <code>x</code> 自身を含む</b>。"
+             "<code>for sub in mask.submasks:</code> と書くと配列を作らずに回る（下記）", "submasks"),
+        ]),
+        ("h3", "for i in mask.bits / for sub in mask.submasks"),
+        ("p", "<code>for</code> の反復対象を <code>整数.bits</code> / <code>整数.submasks</code> と書くと、配列を作らず、"
+              "隠しの変数だけを使うループに展開されます（<code>.enum</code> や範囲と同じ高速経路）。"
+              "<code>for i in mask.bits</code> は <code>m = mask; while m != 0 { i = ctz(m); m &amp;= m - 1; 本体 }</code> と同じで、"
+              "1 周あたり <code>bsf</code> と数命令です。<code>for sub in mask.submasks</code> は昇順に <code>0</code> から <code>mask</code> 自身まで"
+              "（<code>s = (s - mask) &amp; mask</code> で次へ進む）。どちらも反復対象は最初に 1 回だけ評価され、本体でレシーバの変数を書き換えても反復は変わりません。"
+              "ループ変数への代入はできません（範囲と同じ）。<code>for</code> の外（代入・引数・内包表記・<code>.rev</code> など）で使うと上の <code>[int]</code> になります。"),
+        ("example", {
+            "title": "bit 全探索（popcount・ctz・bit）",
+            "code": "m = 0b10110\n<< m.popcount\n<< m.ctz\n<< 0.ctz\n<< m.bit(2)\n<< m.bit(0)\n<< m.bools(6)\n<< m.bits\n<< m.submasks",
+            "stdout": "3\n1\n64\ntrue\nfalse\nfalse true true false true false\n1 2 4\n0 2 4 6 16 18 20 22\n",
+        }),
+        ("example", {
+            "title": "全部分集合の和（bits）と、サブマスクの列挙（submasks）",
+            "code": "a = [3, 1, 4, 1]\nn = 4\nbest = 0\nfor mask in 1 << n:\n    s = 0\n    for i in mask.bits:\n        s += a[i]\n    best = max(best, s if s % 2 == 0 else 0)\n<< best\nfor sub in 0b1011.submasks:\n    print(sub, end=\" \")\nprint(\"\")",
+            "stdout": "8\n0 1 2 3 8 9 10 11 \n",
+        }),
         ("h2", "反復"),
         ("p", "<code>for i in n</code> のように整数を反復対象にすると、<code>__iter__</code> が "
               "<code>RangeIter(0, n, 1, 0)</code> を返し、<code>0</code> から <code>n - 1</code> までを返します。"
@@ -226,8 +262,9 @@ PAGES = [
     ],
     "sugar": [
         ("@ 系の繰り返し（糖衣集 §03）", "../sugar.html#sugar-repeat"),
+        ("bit 全探索 .bits / .submasks（糖衣集 §03）", "../sugar.html#sugar-bits"),
     ],
-    "related": ["bool", "range", "read_int", "chr", "gcd", "ceil_div"],
+    "related": ["bool", "range", "array", "read_int", "chr", "gcd", "ceil_div"],
 },
 
 # ---------------------------------------------------------------- bool

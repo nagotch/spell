@@ -1,4 +1,5 @@
 === bit-literal-basic
+# rule: R-INT-RADIX-LITERAL
 # 2 進・16 進リテラル。大文字小文字の接頭辞、桁区切り、10 進と同じ
 # int64 の範囲、演算・範囲記法との組み合わせ
 --- run
@@ -21,60 +22,70 @@ print(e1, 0x1e + e1)
 5 35
 
 === bit-literal-no-digit-hex
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0x)
 --- message
 `0x`の後に16進数字が必要です
 
 === bit-literal-no-digit-bin
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0b)
 --- message
 `0b`の後に 0 か 1 が必要です
 
 === bit-literal-bad-bin-digit
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0b102)
 --- message
 2 進リテラルに使えるのは 0 と 1 だけです
 
 === bit-literal-bad-hex-char
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0xfg)
 --- message
 16 進リテラルに使えない文字です
 
 === bit-literal-underscore-head
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0x_ff)
 --- message
 整数リテラルの`_`は数字と数字の間にだけ書けます
 
 === bit-literal-underscore-tail
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0b1_)
 --- message
 整数リテラルの`_`は数字と数字の間にだけ書けます
 
 === bit-literal-underscore-double
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0x1__2)
 --- message
 整数リテラルの`_`は数字と数字の間にだけ書けます
 
 === bit-literal-overflow-hex
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0x8000000000000000)
 --- message
 int の範囲（最大 9223372036854775807）を超えています
 
 === bit-literal-overflow-bin
+# rule: R-INT-RADIX-LITERAL
 --- error noeol
 print(0b1000000000000000000000000000000000000000000000000000000000000000)
 --- message
 int の範囲（最大 9223372036854775807）を超えています
 
 === bit-methods-values
+# rule: R-BIT-CTZ-ZERO
 # popcount / ctz / bit / bools。負の数・INT_MIN・0 でも 2 の補数 64 ビットで
 # 定義どおりになる（ctz(0) は 64）
 --- run
@@ -92,6 +103,7 @@ false true true false true false 0 70
 4 4
 
 === bit-methods-debug-no-overflow
+# rule: R-BIT-CTZ-ZERO
 # debug のオーバーフロー検査に引っかからない（INT_MIN / -1 / 0 の ctz・popcount）
 --- run
 print(INT_MIN.ctz, INT_MIN.popcount, (-1).ctz, 0.ctz, INT_MIN.bits, (-1).bits.len)
@@ -106,6 +118,7 @@ for i in x.bits:
 63
 
 === bit-bits-submasks-values
+# rule: R-BIT-VALUE
 # for の外で値として使うと [int]（昇順、submasks は 0 と mask 自身を含む）
 --- run
 m = 0b10110
@@ -130,6 +143,7 @@ for i in 5.bits.rev:
 0
 
 === bit-for-bits-basic
+# rule: R-BIT-FOR-BITS
 # for i in mask.bits は立っている bit の位置を昇順に渡す。bit 全探索の定番
 --- run
 a = [1, 2, 4, 8, 16, 32]
@@ -160,6 +174,7 @@ print(last)
 63
 
 === bit-for-submasks-basic
+# rule: R-BIT-FOR-SUBMASKS
 # for sub in mask.submasks はサブマスクを昇順に、0 と mask 自身を含めて渡す
 --- run
 for sub in 0b1011.submasks:
@@ -184,6 +199,8 @@ for sub in INT_MIN.submasks:
 -9223372036854775808
 
 === bit-for-control-flow
+# rule: R-BIT-FOR-BITS
+# rule: R-BIT-FOR-SUBMASKS
 # break / continue / else、ネスト、本体でレシーバを書き換えても反復は変わらない、
 # レシーバの式は 1 回だけ評価される
 --- run
@@ -236,6 +253,8 @@ completed
 1 0
 
 === bit-for-no-allocation
+# rule: R-BIT-FOR-BITS
+# rule: R-BIT-FOR-SUBMASKS
 # for i in mask.bits / for sub in mask.submasks は配列を作らず、
 # bits / submasks メソッドも呼ばない
 --- compile
@@ -252,6 +271,7 @@ def main():
 call (malloc|calloc|realloc|class\$array|class\$int\.(bits|submasks)|__rt_spell_free_array)
 
 === bit-for-var-assign-error
+# rule: R-BIT-FOR-BITS
 # ループ変数への代入は int の反復と同じくエラー
 --- error noeol
 for i in 5.bits:
@@ -260,6 +280,7 @@ for i in 5.bits:
 `int`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません
 
 === bit-for-user-member
+# rule: R-BIT-VALUE
 # レシーバが int でなければ、利用者のクラスの bits メンバをそのまま反復する
 --- run
 class Foo:
@@ -279,6 +300,8 @@ for x in f.submasks:
 9
 
 === bit-for-in-function
+# rule: R-BIT-FOR-BITS
+# rule: R-BIT-FOR-SUBMASKS
 # 関数の中・引数のマスク・戻り値を使う
 --- run
 def solve(n: int, a: [int]) -> int:
@@ -298,6 +321,7 @@ print(solve(4, [3, 1, 4, 1]))
 23
 
 === bit-intrinsic-values-ir
+# rule: R-BIT-CTZ-ZERO
 # popcount / ctz は命令（popcnt / bsf）で実行する。実行時に決まる値で、
 # 0・負数・INT_MIN・レジスタ溢れの形まで定義どおりの値になる（IR バックエンド）
 --- run
@@ -328,6 +352,7 @@ print(spill(1, 2, 3, 4, 5, 6, 7, 8), spill(0, -1, INT_MIN, 0, 255, 0, -1, 64))
 13002 333127
 
 === bit-intrinsic-values-classic
+# rule: R-BIT-CTZ-ZERO
 # 同じ内容を従来の codegen（IR バックエンド無効）と debug でも確かめる
 --- run
 def pc(x: int) -> int:
@@ -362,6 +387,7 @@ print(t)
 520
 
 === bit-intrinsic-values-debug
+# rule: R-BIT-CTZ-ZERO
 --- run
 def both(x: int) -> int:
     return x.popcount * 100 + x.ctz()
@@ -371,6 +397,7 @@ print(both(0), both(INT_MIN), both(-1), both(INT_MAX), both(12))
 64 163 6400 6300 202
 
 === bit-intrinsic-fold
+# rule: R-BIT-CTZ-ZERO
 # 定数の popcount / ctz は IR の定数畳み込みでも定義どおり
 --- run
 def f() -> int:
