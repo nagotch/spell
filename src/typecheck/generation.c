@@ -1507,6 +1507,7 @@ static void gen_stash_stmt(Node** sp, GenScan* gs) {
             return;
         case ND_WHILE:
             gen_stash_stmt(&s->then, gs);
+            gen_stash_list(&s->inc, gs);
             // 条件式の中の退避: 条件は反復のたびに
             // 評価されるため、後始末は本体の末尾に付ける。本体が
             // ブロックならその scope_drops へ足し、そうでなければ

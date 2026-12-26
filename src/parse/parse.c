@@ -2762,7 +2762,116 @@ static Node* parallel_header_expr() {
     return zip;
 }
 
+// `for (` の括弧の中（深さ 0）に `;` があれば C 形式の for。
+// 現在のトークンが `(` のときだけ調べる。`for (n):`（回数）や
+// `for (a, b) in ...` など `;` を含まない形は対象外で、従来どおり読む
+static bool c_for_ahead(void) {
+    if (!tok_is_sym(token, '(')) {
+        return false;
+    }
+    int depth = 0;
+    for (Token* t = token; t && t->kind != TK_EOF; t = t->next) {
+        if (t->kind != TK_SYMBOL || t->len != 1) {
+            continue;
+        }
+        char c = t->str[0];
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+        } else if (c == ')' || c == ']' || c == '}') {
+            depth--;
+            if (depth <= 0) {
+                return false;
+            }
+        } else if (c == ';' && depth == 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// C 形式 `for (init; cond; update) 本体` を読む。展開形は
+//   { init; while cond { 本体 } }   （update は ND_WHILE の inc）
+// で、`continue` は update を実行してから cond へ戻り、`break` は
+// update を実行せずに抜ける。init で新しく作られた変数は外側の
+// ブロックのスコープに属し、cond・update・本体から見えてループの外へは
+// 漏れない（外に同名の変数があれば通常の代入と同じくそれを更新する）。
+// init・cond・update はいずれも省略できる（cond を省くと常に真）。
+// 括弧の中は改行をまたげる
+static Node* stmt_for_c(Token* kw) {
+    consume("(");
+    scope_begin();
+    bool saved_anno = suppress_anno;
+    bool saved_header = in_header_expr;
+    int saved_suite = suite_lambda_ctx;
+    suppress_anno = true;
+    in_header_expr = true;
+    suite_lambda_ctx = SUITE_CTX_NONE;
+    expr_depth++;
+
+    Node* init = NULL;
+    if (!consume(";")) {
+        init = stmt_expr();
+        if (!consume(";")) {
+            error_at(token_start(token), token_end(token),
+                     "C 形式の for の init の後には`;`が必要です（`for (init; cond; update)`）");
+        }
+    }
+    Node* cond = NULL;
+    if (!consume(";")) {
+        cond = expr();
+        if (!consume(";")) {
+            error_at(token_start(token), token_end(token),
+                     "C 形式の for の cond の後には`;`が必要です（`for (init; cond; update)`）");
+        }
+    }
+    Node* update = NULL;
+    if (!token_is_char(token, ')')) {
+        update = stmt_expr();
+    }
+    if (!consume(")")) {
+        error_at(token_start(token), token_end(token),
+                 "C 形式の for の update の後には`)`が必要です（`for (init; cond; update)`）");
+    }
+
+    expr_depth--;
+    suppress_anno = saved_anno;
+    in_header_expr = saved_header;
+    suite_lambda_ctx = saved_suite;
+
+    reject_for_question();
+    Node* loop = create_node(ND_WHILE);
+    loop->tok = kw;
+    if (cond) {
+        loop->cond = cond;
+    } else {
+        loop->cond = create_number_node(1);
+        loop->cond->tok = kw;
+    }
+    loop->inc = update;
+    loop->then = stmt_branch(kw);
+    Token* else_tok = token;
+    if (else_attaches_here(token)
+            && ((token->kind == TK_KEYWORD && token->keyword == KW_ELSE) || token_is_char(token, '|'))) {
+        error_at(token_start(else_tok), token_end(else_tok),
+                 "C 形式の for には`else`を付けられません");
+    }
+
+    Node* block = create_node(ND_BLOCK);
+    block->tok = kw;
+    if (init) {
+        init->next = loop;
+        block->body = init;
+    } else {
+        block->body = loop;
+    }
+    block->scope_vars = scope_end_collect();
+    return block;
+}
+
 static Node* stmt_for(Token* kw) {
+    if (c_for_ahead()) {
+        return stmt_for_c(kw);
+    }
     if (loop_unpack_ahead(false)) {
         // ループ分解: `for idx, val in upd:`
         Node* targets = parse_loop_targets();

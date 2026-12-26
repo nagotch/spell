@@ -605,19 +605,29 @@ static void lower_stmt(MirBuilder* b, HirStmt* s) {
             MirBlock* cond_bb = mir_new_block(b->ctx, b->fn);
             MirBlock* body_bb = mir_new_block(b->ctx, b->fn);
             MirBlock* exit_bb = mir_new_block(b->ctx, b->fn);
+            MirBlock* step_bb = s->as.while_s.step ? mir_new_block(b->ctx, b->fn) : NULL;
 
             emit_br(b, b->cur_bb, cond_bb);
             b->cur_bb = cond_bb;
             int cv = lower_expr(b, s->as.while_s.cond);
             emit_condbr(b, b->cur_bb, cv, body_bb, exit_bb);
 
-            LoopCtx lp = { .cond_bb = cond_bb, .exit_bb = exit_bb, .next = b->loops };
+            LoopCtx lp = { .cond_bb = step_bb ? step_bb : cond_bb, .exit_bb = exit_bb, .next = b->loops };
             b->loops = &lp;
             seal_block(b, body_bb);
             b->cur_bb = body_bb;
             lower_stmt(b, s->as.while_s.body);
             if (!bb_terminated(b->cur_bb)) {
-                emit_br(b, b->cur_bb, cond_bb);
+                emit_br(b, b->cur_bb, step_bb ? step_bb : cond_bb);
+            }
+            if (step_bb) {
+                // C 形式 for の update。本体の末尾と `continue` がここへ合流する
+                seal_block(b, step_bb);
+                b->cur_bb = step_bb;
+                lower_stmt_list(b, s->as.while_s.step);
+                if (!bb_terminated(b->cur_bb)) {
+                    emit_br(b, b->cur_bb, cond_bb);
+                }
             }
             b->loops = lp.next;
 

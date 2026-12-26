@@ -1280,10 +1280,10 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
 /* Proofs deliberately accept a small syntactic subset. Any alias, hidden
  * write, skipped update, or unproved cycle keeps the unknown diagnostic. */
 static bool stable_counter(Analysis* a, const Node* list, const Node* key,
-        const Node* allowed_write, const Node* allowed_call) {
+        const Node* allowed_write, const Node* allowed_call, bool allow_continue) {
     for (const Node* n = list; n; n = n->next) {
         if (!modeled_node(n->kind) || n->kind == ND_GVAR || n->kind == ND_CAPVAR
-                || n->kind == ND_CONTINUE
+                || (n->kind == ND_CONTINUE && !allow_continue)
                 || (n->kind == ND_UNARY && n->op.unop == OP_ADDR)) return false;
         if ((n->kind == ND_ASSIGN || n->kind == ND_APPEND) && n != allowed_write
                 && variable(n->left_child) && same_slot(n->left_child, key)) return false;
@@ -1292,7 +1292,7 @@ static bool stable_counter(Analysis* a, const Node* list, const Node* key,
             n->els, n->body, n->init, n->inc,
             n->args == n->right_child ? NULL : n->args, n->named_args};
         for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
-            if (!stable_counter(a, children[i], key, allowed_write, allowed_call)) return false;
+            if (!stable_counter(a, children[i], key, allowed_write, allowed_call, allow_continue)) return false;
         }
     }
     return true;
@@ -1311,25 +1311,94 @@ static bool decreasing(const Node* expr, const Node* key, bool* logarithmic) {
     return *logarithmic || (expr->op.binop == OP_SUB && step > 0);
 }
 
-static const Bound* while_count(Analysis* a, const Node* n, const Node** counter) {
+static const Bound* c_for_up_count(Analysis* a, const Node* n, const Node** counter, Size* inside);
+
+static const Bound* while_count(Analysis* a, const Node* n, const Node** counter, Size* inside) {
+    if (n->inc) {
+        const Bound* up = c_for_up_count(a, n, counter, inside);
+        if (up) return up;
+    }
     const Node* c = n->cond;
     if (!c || c->kind != ND_BINOP || (c->op.binop != OP_LT && c->op.binop != OP_LE)
             || !c->left_child || c->left_child->kind != ND_NUM
             || !c->right_child || c->right_child->kind != ND_LVAR) return NULL;
     // c < i, or c <= i with c >= 1: the update starts strictly positive.
-    if (c->left_child->val < (c->op.binop == OP_LE ? 1 : 0)) return NULL;
+    // A C-style for may also count down to zero inclusive (`0 <= i`, from `i >= 0`).
+    bool to_zero = false;
+    if (c->left_child->val < (c->op.binop == OP_LE ? 1 : 0)) {
+        if (!n->inc || c->op.binop != OP_LE || c->left_child->val != 0) return NULL;
+        to_zero = true;
+    }
     const Node* key = c->right_child;
-    const Node* last = statements(n->then);
-    if (!last) return NULL;
-    while (last->next) last = last->next;
+    // C 形式 for は update が最後の更新で、`continue` もそこを通る
+    const Node* last = n->inc;
+    if (last) {
+        if (last->next) return NULL;
+    } else {
+        last = statements(n->then);
+        if (!last) return NULL;
+        while (last->next) last = last->next;
+    }
     bool log = false;
     if (last->kind != ND_ASSIGN || !variable(last->left_child)
             || !same_slot(last->left_child, key) || !decreasing(last->right_child, key, &log)
-            || !stable_counter(a, n->then, key, last, NULL)
+            || !stable_counter(a, n->then, key, last, NULL, n->inc != NULL)
             || a->address_taken || rw_slot(a, key)) return NULL;
-    *counter = key;
+    // Dividing never goes below zero, so `0 <= k` with `k /= c` does not stop.
+    if (to_zero && log) return NULL;
+    // `0 <= i` ends at -1, so the entry size does not describe i after the loop.
+    if (!to_zero) *counter = key;
     const Bound* b = extent(a, lookup(a->state, key));
+    if (to_zero) b = combine(a, SUM, b, &one);
     return log ? logarithm(a, b) : b;
+}
+
+/* C 形式 for の上昇カウンタ: `for (i = lo; i < N; i += c)`（`<=` 可）は
+ * `for i in lo..N` と同じ回数以内、`for (k = lo; k < N; k *= c)`（lo >= 1, c >= 2）は
+ * log(N) 回以内。N は定数・変数・配列の長さに限り、本体・update が i と N を
+ * 書き換えない（他の関数経由の書き込みも許さない）場合だけ証明する。 */
+static const Bound* c_for_up_count(Analysis* a, const Node* n, const Node** counter, Size* inside) {
+    const Node* c = n->cond;
+    const Node* inc = n->inc;
+    if (!inc || inc->next || inc->kind != ND_ASSIGN || !variable(inc->left_child)
+            || !c || c->kind != ND_BINOP || (c->op.binop != OP_LT && c->op.binop != OP_LE)
+            || !variable(c->left_child) || !same_slot(c->left_child, inc->left_child)) return NULL;
+    const Node* key = c->left_child;
+    const Node* step = inc->right_child;
+    if (!step || step->kind != ND_BINOP || !variable(step->left_child)
+            || !same_slot(step->left_child, key) || !step->right_child
+            || step->right_child->kind != ND_NUM) return NULL;
+    long amount = step->right_child->val;
+    bool log = step->op.binop == OP_MUL && amount >= 2;
+    if (!log && !(step->op.binop == OP_ADD && amount > 0)) return NULL;
+    const Node* limit = c->right_child;
+    const Node* limit_var = limit && limit->kind == ND_LEN ? limit->left_child : limit;
+    if (!limit || (limit->kind != ND_NUM && limit_var->kind != ND_LVAR)) return NULL;
+    if (a->address_taken || rw_slot(a, key) || key->kind != ND_LVAR
+            || !stable_counter(a, n->then, key, NULL, NULL, true)) return NULL;
+    if (limit_var->kind == ND_LVAR && (rw_slot(a, limit_var)
+            || !stable_counter(a, n->then, limit_var, NULL, NULL, true)
+            || !stable_counter(a, n->inc, limit_var, NULL, NULL, true))) return NULL;
+    Size lo = lookup(a->state, key);
+    Size hi = estimate(a, limit).size;
+    if (log) {
+        // 初期値が 1 以上でないと k *= c では増えない
+        if (!lo.exact || lo.number < 1) return NULL;
+        return logarithm(a, hi.bound);
+    }
+    Size inclusive = {.exact = true, .number = c->op.binop == OP_LE};
+    const Bound* count = range_size(a, lo, hi, inclusive).iterations;
+    // 加算の update なら、ループの中で |i| <= max(|lo|, |N|) + 歩幅。
+    // 本体の推定のあいだだけ i の大きさとして使う（ループの後には残さない）
+    if (count && step->op.binop == OP_ADD) {
+        const Bound* top = combine(a, SUM, combine(a, MAXIMUM, lo.bound, hi.bound),
+            same_as_constant(a, (uint64_t)amount));
+        if (top) {
+            *counter = key;
+            *inside = (Size){.bound = top};
+        }
+    }
+    return count;
 }
 
 static void prove_recursion(Analysis* a) {
@@ -1356,7 +1425,7 @@ static void prove_recursion(Analysis* a) {
     bool log = false;
     if (!call || call_target(a, call) != f || !call->args || call->args->next
             || !decreasing(call->args, &key, &log)) return;
-    if (!stable_counter(a, body, &key, NULL, call)) return;
+    if (!stable_counter(a, body, &key, NULL, call, false)) return;
     a->recursive_call = call;
     const Bound* b = lookup(a->state, &key).bound;
     a->recursive_count = log ? logarithm(a, b) : b == &zero ? &one : b;
@@ -1525,14 +1594,17 @@ static Growth* probe_growth(Analysis* a, const Node* n, Growth* found) {
     for (Growth* g = found; g; g = g->next) store(&probe, &g->key, (Size){.kind = size_kind(g->key.type)});
     estimate(&probe, n->cond);
     estimate_list(&probe, n->then);
+    estimate_list(&probe, n->inc);
     a->allocations = probe.allocations;
     return found;
 }
 
 static Estimate estimate_loop(Analysis* a, const Node* n) {
     const Node* counter = NULL;
-    const Bound* proven = !n->complexity_iter_off ? while_count(a, n, &counter) : NULL;
-    Size counter_size = counter ? lookup(a->state, counter) : (Size){0};
+    Size counter_inside = {0};
+    const Bound* proven = !n->complexity_iter_off ? while_count(a, n, &counter, &counter_inside) : NULL;
+    Size counter_size = counter_inside.bound ? counter_inside
+        : counter ? lookup(a->state, counter) : (Size){0};
     Size iter = local(a->state, n->complexity_iter_off);
     const Bound* count = iter.kind == RANGE ? iter.iterations : extent(a, iter);
     if (!n->complexity_iter_off) count = proven;
@@ -1549,11 +1621,13 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     const Binding* entry = a->state;
     unsigned effects = loop_effects(a, n->cond);
     effects |= loop_effects(a, n->then);
+    effects |= loop_effects(a, n->inc);
     invalidate(a, effects, false, false);
     Growth* found = NULL;
     Growth* bad = NULL;
     const Alias* aliases = a->aliases;
     find_accumulators(a, n->then, &found, &bad);
+    find_accumulators(a, n->inc, &found, &bad);
     a->aliases = aliases;
     Growth** link = &found;
     while (*link) {
@@ -1604,6 +1678,9 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     Quantity condition_memory = a->array_bytes;
     a->array_bytes = (Quantity){0};
     Estimate body = estimate_list(a, n->then);
+    // C 形式 for の update も毎周回の費用に入れる
+    Estimate update = estimate_list(a, n->inc);
+    body.cost = combine(a, SUM, body.cost, update.cost);
     for (Growth* g = outer; g; g = g->next) {
         Growth* added = growth_of(a->growth, &g->key);
         if (added->count == &zero) continue;

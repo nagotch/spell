@@ -356,6 +356,7 @@ static void mark_unused_results(Node* n) {
             case ND_WHILE:
                 mark_unused_results(n->then);
                 mark_unused_results(n->els);
+                mark_unused_results(n->inc);
                 break;
             default:
                 break;
