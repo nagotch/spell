@@ -18,13 +18,13 @@
 
         enableParallelBuilding = true;
 
-        # LLVM バックエンドのランタイム（runtime.ll）を作る。版は AtCoder の
-        # Clang 21 に合わせる
-        nativeBuildInputs = [ pkgs.llvmPackages_21.clang pkgs.makeWrapper ];
+        nativeBuildInputs = [ pkgs.makeWrapper ];
 
         buildPhase = ''
           runHook preBuild
-          make -C src -j"$NIX_BUILD_CORES"
+          # runtime.ll は AtCoder に合わせて Clang 21 で作る。
+          # asm-post のブートストラップに使う cc は stdenv の GCC を使う。
+          make -C src -j"$NIX_BUILD_CORES" CLANG=${pkgs.llvmPackages_21.clang}/bin/clang
           runHook postBuild
         '';
 

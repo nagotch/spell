@@ -15,7 +15,7 @@ all: spell spell-lsp asm-post
 # nix の wrapper が足す hardening は切り、手元の構成で IR が変わらないようにする
 CLANG ?= clang
 ifneq ($(shell command -v $(CLANG) 2>/dev/null),)
-all: runtime.ll
+spell: | runtime.ll
 endif
 
 runtime.ll: llvm/runtime.c
