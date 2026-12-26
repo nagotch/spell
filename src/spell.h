@@ -1020,6 +1020,10 @@ struct Node {
     // 捕捉代入を、書き込み解析で必要なら独立コピーへ切り替える。
     Node* iteration_loop;
     Node* proof_array_source;
+    // `>> g[h][w]` の読み取りループ（外側）。終わると g の全行は
+    // 長さ max(0, 列数) になる。列数を持つ隠し変数の位置を input_rect_cols に持つ
+    Node* input_rect_target;
+    int input_rect_cols;
     int proof_enum_counter; // hidden ordinal in a lowered array .enum loop
     bool proof_safe_capture; // synthesized assignment in a safe-index guard
     // ブロックスコープ: このノードが根である部分木の

@@ -139,6 +139,10 @@ static Node** expand_count_input(Node* item, Node** tail) {
         inner = count_loop(local_ref(dims[i].count_offset, name), dims[i].iter_offset,
                            dims[i].index_offset, inner, item->tok, name);
     }
+    if (depth == 2) {
+        inner->input_rect_target = item->left_child;
+        inner->input_rect_cols = dims[1].count_offset;
+    }
     *tail = inner;
     tail = &inner->next;
     if (item->input_minus) {

@@ -2261,7 +2261,33 @@ static void rp_warn_outside(Node* access, const AffForm* len, const RpBounds* bo
     }
 }
 
-static void rp_prove_row_index(Node* node, const RpFacts* facts, const RpEffects* guard) {
+// 添え字が、囲むどの範囲ループの変数にも依存しないか。依存しない添え字は
+// 何周目でも同じ値になるので、ループの外と同じ手順で範囲外を診断できる。
+// 本体で書き換わる値を含むときは、展開に失敗して false を返す。
+static bool rp_index_loop_free(Node* index, const RpFacts* facts, const RpCtx* ctxs,
+                               const RpEffects* guard) {
+    AffForm raw, expanded;
+    int budget = RP_EXPANSION_LIMIT;
+    if (!aff_form_of_expr(index, &raw) || !rp_expand(&expanded, &raw, facts, guard, NULL, &budget)) {
+        return false;
+    }
+    for (const RpCtx* ctx = ctxs; ctx; ctx = ctx->next) {
+        for (int i = 0; i < raw.n; i++) {
+            if (aff_atom_eq(&raw.atoms[i], &ctx->var)) {
+                return false;
+            }
+        }
+        for (int i = 0; i < expanded.n; i++) {
+            if (aff_atom_eq(&expanded.atoms[i], &ctx->var)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void rp_prove_row_index(Node* node, const RpFacts* facts, const RpCtx* ctxs,
+                               const RpEffects* guard) {
     Node* root = node->left_child->left_child;
     if (!rp_slot(root) || guard->writes_array_slots) {
         return;
@@ -2284,6 +2310,19 @@ static void rp_prove_row_index(Node* node, const RpFacts* facts, const RpEffects
     if (rp_index_interval(node->right_child, &count, &bounds, &nonnegative)
             && nonnegative) {
         node->idx_trusted = true;
+        return;
+    }
+    // 長方形の行の長さ max(0, count) に対し、添え字が count 以上か -count 未満なら
+    // どの行でも範囲外（空の行はどの添え字も範囲外）。1 次元の診断と同じく、
+    // 長さが定数か、値域の宣言がある場合だけ報告する。
+    bool have_ranges = false;
+    for (int i = 0; i < facts->n; i++) {
+        have_ranges |= facts->v[i].kind == RP_GE;
+    }
+    if ((count.n == 0 ? count.c >= 0 : have_ranges)
+            && error_diag_count == 0 && !rp_function->from_prelude
+            && (!ctxs || rp_index_loop_free(node->right_child, facts, ctxs, guard))) {
+        rp_warn_outside(node, &count, &bounds);
     }
 }
 
@@ -2295,7 +2334,7 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         return;
     }
     if (base->kind == ND_INDEX) {
-        rp_prove_row_index(node, facts, guard);
+        rp_prove_row_index(node, facts, ctxs, guard);
         return;
     }
     if (!rp_slot(base)) {
@@ -2335,8 +2374,9 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         node->idx_trusted = true;
         return;
     }
-    if (!inside && (have_ranges || len.n == 0) && !ctxs
-            && error_diag_count == 0 && !rp_function->from_prelude) {
+    if (!inside && (have_ranges || len.n == 0)
+            && error_diag_count == 0 && !rp_function->from_prelude
+            && (!ctxs || rp_index_loop_free(index, facts, ctxs, guard))) {
         rp_warn_outside(node, &len, &bounds);
         if (!aff_eq(&len, &raw_len)) {
             rp_warn_outside(node, &raw_len, &bounds);
@@ -3474,6 +3514,18 @@ static void rp_transfer_decrement(const RpKey* key, Node* rhs, const RpFacts* fa
 
 static bool rp_row_count(Node* rhs, AffForm* count) {
     rhs = rp_unwrap_copy(rhs);
+    // prelude の read_ints2(h, w) は、各行を read_ints(w) = [0; w] で作る
+    // （`>> g[h][w]` の展開先）。どの行の長さも w
+    if (rhs && rhs->kind == ND_FUNCALL) {
+        Function* fn = rhs->func;
+        long constant;
+        Node* width = rhs->args && rhs->args->next && !rhs->args->next->next
+            ? rhs->args->next : NULL;
+        return fn && fn->from_prelude && !fn->klass && fn->len == 10
+            && !memcmp(fn->name, "read_ints2", 10) && width
+            && (rp_slot(width) || const_int_value(width, &constant))
+            && aff_form_of_expr(width, count);
+    }
     if (!rhs || rhs->kind != ND_NEWARRAY) {
         return false;
     }
@@ -4335,6 +4387,24 @@ static void rp_check_loop_ends(Node* loop, const RpFacts* facts, const RpCtx* ct
     }
 }
 
+// `>> g[h][w]` の読み取りループは、各行を長さ max(0, w) の配列として作り直し、
+// 要素を読むだけ（break も無い）。終わった後は g が長方形で、列数は w の値
+static void rp_input_rect_rows(Node* stmt, RpFacts* facts) {
+    Node* target = stmt->input_rect_target;
+    if (!target || !rp_slot(target) || !rp_safe_read_slot(target) || !target->type
+            || target->type->kind != TY_ARRAY || target->type->elem->kind != TY_ARRAY
+            || target->type->elem->elem->kind != TY_INT || facts->unreachable) {
+        return;
+    }
+    RpKey key = rp_key_of_node(target);
+    RpKey cols = {.off = stmt->input_rect_cols};
+    AffAtom width = rp_var_atom(&cols);
+    AffForm count = {0};
+    if (aff_add_term(&count, &width, 1)) {
+        rp_facts_set(facts, &key, RP_ROW_COUNT, &count, false);
+    }
+}
+
 static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     // 条件・本体で変わらない事実は、初回、すべての戻り辺、
     // break を含む脱出辺で共通する。
@@ -4466,6 +4536,7 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
     // ループの後: 先頭の事実がそのまま成り立つ（0回実行も含む）
     rp_facts_dispose(facts);
     *facts = head;
+    rp_input_rect_rows(stmt, facts);
 }
 
 static bool rp_constraint_operand(Node* operand, AffForm* form) {
