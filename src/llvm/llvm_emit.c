@@ -133,7 +133,7 @@ static char llkind(Type* t) {
         case TY_ADDR:
             return 'p';
         case TY_CLASS:
-            if (class_has_lang(t->klass, "bool") || type_is_enum_class(t)) {
+            if (class_has_lang(t->klass, "bool")) {
                 return 'i';
             }
             return 'p';
@@ -420,15 +420,15 @@ static int gvar_id(Node* n) {
     if (!t || t->kind == TY_UNKNOWN) {
         t = n->type;
     }
-    if (t && t->kind == TY_TUPLE) {
-        unsupported("タプルのグローバル変数");
-    }
     GvarEntry* g = &gv_table[gv_count];
     g->name = n->name;
     g->len = n->len;
     g->id = gv_count;
     g->kind = llkind(t);
-    if (g->kind == 'p') {
+    if (global_tuple_inline(n)) {
+        buf_printf(&out_globals, "@g%d = internal global { ptr, [%d x i64] } zeroinitializer, align 8\n",
+            g->id, t->count);
+    } else if (g->kind == 'p') {
         buf_printf(&out_globals, "@g%d = internal global ptr null, align 8\n", g->id);
     } else {
         buf_printf(&out_globals, "@g%d = internal global %s zeroinitializer, align 8\n",
@@ -483,21 +483,73 @@ static V gen_cond(Node* n);
 static void gen_stmt(Node* n);
 static void gen_stmt_body(Node* n);
 static V gen_place(Node* n, char* kind);
+static V load_place(V ptr, char kind);
+static V copy_value(V value, Type* type);
+static bool can_drop(Type* type);
+static void drop_value(V value, Type* type);
+static V value_helper(Type* type, bool drop);
+bool expr_is_fresh(Node* expr);
+
+static V byte_addr(V ptr, long offset) {
+    if (offset == 0) {
+        return as_p(ptr);
+    }
+    V addr = tmp('p');
+    ln("%s = getelementptr i8, ptr %s, i64 %ld", addr.s, as_p(ptr).s, offset);
+    return addr;
+}
+
+static void store_place(V addr, char kind, V value) {
+    value = coerce(value, kind);
+    ln("store %s %s, ptr %s", kind_ty(kind), value.s, addr.s);
+}
+
+static V stack_record(int bytes) {
+    V ptr = tmp('p');
+    buf_printf(&entry_buf, "  %s = alloca [%d x i8], align 8\n", ptr.s, bytes);
+    return ptr;
+}
+
+static V heap_record(int bytes) {
+    return rt_call('p', "spell_record_alloc", "i", v_const(bytes));
+}
+
+static void record_move(V dest, V src, int bytes) {
+    rt_call('v', "spell_record_move", "ppi", dest, src, v_const(bytes));
+}
+
+static bool is_inline_tuple(Type* type) {
+    return type && type->kind == TY_TUPLE && type_inline_eligible(type);
+}
+
+static bool tuple_boxed(Node* node) {
+    if (!node || !is_inline_tuple(node->type)) {
+        return false;
+    }
+    switch (node->kind) {
+        case ND_TBOX: return true;
+        case ND_TUPLE:
+        case ND_TCOPY: return !node->temp_offset;
+        case ND_MEMBER: if (!node->func) return false; /* fall through */
+        case ND_VCALL:
+        case ND_MCALL:
+        case ND_FUNCALL: return !node->temp_offset || (node->func && node->func->ret_boundary_box);
+        default: return false;
+    }
+}
+
+static void discard_tuple_box(Node* node, V value) {
+    if (tuple_boxed(node)) {
+        rt_call('v', "spell_record_free", "p", value);
+    }
+}
 
 static bool is_unit(Type* t) { return !t || t->kind == TY_VOID; }
 
 // ---- 配列の補助 ----
 
 static bool elem_supported(Type* arr) {
-    if (!arr || arr->kind != TY_ARRAY || !arr->elem) {
-        return false;
-    }
-    int es = layout_array_elem_stride(arr);
-    if (es != 1 && es != 4 && es != 8) {
-        return false;
-    }
-    TypeKind k = arr->elem->kind;
-    return k != TY_TUPLE;
+    return arr && arr->kind == TY_ARRAY && arr->elem;
 }
 
 static V array_len(V arr) {
@@ -509,6 +561,9 @@ static V array_len(V arr) {
 }
 
 static V load_elem(Type* arr_type, V ptr) {
+    if (is_inline_tuple(arr_type->elem)) {
+        return ptr;
+    }
     int es = layout_array_elem_stride(arr_type);
     char k = llkind(arr_type->elem);
     V r = tmp(k);
@@ -527,6 +582,10 @@ static V load_elem(Type* arr_type, V ptr) {
 }
 
 static void store_elem(Type* arr_type, V ptr, V val) {
+    if (is_inline_tuple(arr_type->elem)) {
+        record_move(ptr, val, layout_tuple_record_bytes(arr_type->elem));
+        return;
+    }
     int es = layout_array_elem_stride(arr_type);
     char k = llkind(arr_type->elem);
     if (es == 1) {
@@ -637,6 +696,9 @@ static V gen_place(Node* n, char* kind) {
             *kind = llkind(n->type);
             return p;
         }
+        case ND_TINDEX:
+            *kind = llkind(n->type);
+            return byte_addr(gen_expr(n->left_child), layout_tuple_component_offset((int)n->val));
         case ND_UNARY:
             if (n->op.unop == OP_DEREF) {
                 *kind = llkind(n->type);
@@ -910,27 +972,42 @@ static V gen_builtin_call(int builtin, Node* receiver, Node* args) {
     return v_const(0);
 }
 
-static V call_function(Function* fn, V* args, int nargs) {
-    char ret = ret_kind(fn);
-    char buf[1024] = "";
+static bool inline_return(Function* fn) {
+    return is_inline_tuple(fn->return_type) && !fn->ret_boundary_box;
+}
+
+static V emit_call(const char* name, V* args, const char* kinds, int nargs,
+        char ret, Type* tuple_ret, bool boxed) {
+    Buf operands = {0};
+    V result = v_const(0);
+    if (tuple_ret) {
+        int bytes = layout_tuple_record_bytes(tuple_ret);
+        result = boxed ? heap_record(bytes) : stack_record(bytes);
+        buf_printf(&operands, "ptr %s", result.s);
+    }
     for (int i = 0; i < nargs; i++) {
-        char k = i < fn->nparams ? param_kind(fn, i) : 'i';
-        V a = coerce(args[i], k);
-        char one[96];
-        snprintf(one, sizeof(one), "%s%s %s", i ? ", " : "", kind_ty(k), a.s);
-        strcat(buf, one);
+        V arg = coerce(args[i], kinds[i]);
+        buf_printf(&operands, "%s%s %s", operands.n ? ", " : "", kind_ty(kinds[i]), arg.s);
     }
-    Buf name = {0};
-    fn_name(&name, fn);
-    V r = v_const(0);
-    if (ret == 'v') {
-        ln("call void %s(%s)", name.p, buf);
+    const char* text = operands.p ? operands.p : "";
+    if (ret == 'v' || tuple_ret) {
+        ln("call void %s(%s)", name, text);
     } else {
-        r = tmp(ret);
-        ln("%s = call %s %s(%s)", r.s, kind_ty(ret), name.p, buf);
+        result = tmp(ret);
+        ln("%s = call %s %s(%s)", result.s, kind_ty(ret), name, text);
     }
-    free(name.p);
-    return r;
+    free(operands.p);
+    return result;
+}
+
+static V call_function(Node* call, Function* fn, V* args, int nargs) {
+    char name[40], kinds[MAX_PARAMS];
+    snprintf(name, sizeof(name), "@f%d", fn_id(fn));
+    for (int i = 0; i < nargs; i++) {
+        kinds[i] = param_kind(fn, i);
+    }
+    Type* tuple_ret = inline_return(fn) ? fn->return_type : NULL;
+    return emit_call(name, args, kinds, nargs, ret_kind(fn), tuple_ret, call && !call->temp_offset);
 }
 
 static int count_nodes(Node* list) {
@@ -963,11 +1040,7 @@ static void str_literal(int id) {
         id, id, STR_COUNT_IMMORTAL);
 }
 
-// クラスの構築は、基本出力に要る str だけ対応する
 static V gen_construct(Node* node) {
-    if (!is_str_type(node->type) || !node->func) {
-        unsupported("クラスの構築（%.*s）", node->len, node->name);
-    }
     V args[MAX_PARAMS];
     int n = 1;
     for (Node* a = node->args; a; a = a->next) {
@@ -976,8 +1049,18 @@ static V gen_construct(Node* node) {
         }
         args[n++] = gen_expr(a);
     }
-    args[0] = rt_call('p', "spell_str_alloc", "p", v_null());
-    call_function(node->func, args, n);
+    int bytes = layout_class_instance_bytes(node->klass);
+    if (is_str_type(node->type)) {
+        args[0] = rt_call('p', "spell_str_alloc", "p", v_null());
+    } else if (node->view_off) {
+        args[0] = stack_record(bytes);
+        rt_call('v', "spell_record_zero", "pi", args[0], v_const(bytes));
+    } else {
+        args[0] = heap_record(bytes);
+    }
+    if (node->func) {
+        call_function(NULL, node->func, args, n);
+    }
     return args[0];
 }
 
@@ -1019,7 +1102,7 @@ static V gen_funcall(Node* node) {
         }
         args[n++] = gen_expr(a);
     }
-    return call_function(fn, args, n);
+    return call_function(node, fn, args, n);
 }
 
 static V gen_mcall(Node* node) {
@@ -1042,7 +1125,7 @@ static V gen_mcall(Node* node) {
         }
         args[n++] = gen_expr(a);
     }
-    return call_function(fn, args, n);
+    return call_function(node, fn, args, n);
 }
 
 // ---- 配列の生成・操作 ----
@@ -1061,20 +1144,30 @@ static V gen_array_literal(Node* node) {
         V p = tmp('p');
         ln("%s = getelementptr inbounds i8, ptr %s, i64 %d", p.s, arr.s, i * es);
         store_elem(t, p, v);
+        discard_tuple_box(e, v);
     }
     return arr;
 }
 
 static V gen_newarray(Node* node) {
     Type* t = node->type;
-    if (!elem_supported(t) || t->elem->kind == TY_ARRAY) {
+    if (!elem_supported(t)) {
         unsupported("この要素型の [fill; n]");
     }
     int es = layout_array_elem_stride(t);
     V fill = gen_expr(node->left_child);
     V n = as_i(gen_expr(node->right_child));
-    if (is_str_type(t->elem)) {
-        return rt_call('p', "spell_str_array_fill", "ip", n, fill);
+    if (is_inline_tuple(t->elem)) {
+        V result = rt_call('p', "spell_array_fill_record", "ipi", n, fill, v_const(es));
+        discard_tuple_box(node->left_child, fill);
+        return result;
+    }
+    if (can_drop(t->elem)) {
+        V result = rt_call('p', "spell_array_fill_ref", "ipp", n, fill, value_helper(t->elem, false));
+        if (expr_is_fresh(node->left_child)) {
+            drop_value(fill, t->elem);
+        }
+        return result;
     }
     long c;
     if (v_is_const(fill, &c) && c == 0) {
@@ -1082,7 +1175,7 @@ static V gen_newarray(Node* node) {
     }
     const char* name = es == 1 ? "spell_array_fill8" : es == 4 ? "spell_array_fill32" : "spell_array_fill64";
     if (llkind(t->elem) == 'p') {
-        unsupported("ポインタ要素の [fill; n]");
+        return rt_call('p', "spell_array_fill64", "ii", n, as_i(fill));
     }
     if (fill.t == 'd') {
         V bits = tmp('i');
@@ -1101,21 +1194,11 @@ static Type* array_leaf(Type* t, int* depth) {
     return t;
 }
 
-static V copy_array(V src, Type* t) {
-    int depth;
-    Type* leaf = array_leaf(t, &depth);
-    if (!elem_supported(leaf) || (leaf->elem && llkind(leaf->elem) == 'p')) {
-        unsupported("この要素型の配列の複製");
-    }
-    return rt_call('p', "spell_array_copy", "pii", src, v_const(depth),
-        v_const(layout_array_elem_stride(leaf)));
-}
-
 static V gen_copy(Node* node) {
     if (!node->type || node->type->kind != TY_ARRAY) {
         unsupported("配列以外の複製");
     }
-    return copy_array(as_p(gen_expr(node->left_child)), node->type);
+    return copy_value(gen_expr(node->left_child), node->type);
 }
 
 static V gen_append(Node* node) {
@@ -1155,6 +1238,7 @@ static V gen_append(Node* node) {
     V ep = tmp('p');
     ln("%s = getelementptr inbounds i8, ptr %s, i64 %s", ep.s, arr.s, off.s);
     store_elem(t, ep, val);
+    discard_tuple_box(node->args, val);
     V newlen = tmp('i');
     ln("%s = add nsw i64 %s, 1", newlen.s, len.s);
     V lp = tmp('p');
@@ -1163,19 +1247,160 @@ static V gen_append(Node* node) {
     return newlen;
 }
 
-// ---- スカラー要素配列と str の解放 ----
+// ---- 構造の複製と解放 ----
 
 static bool can_drop(Type* type) {
-    if (is_str_type(type)) {
-        return true;
-    }
-    int depth;
-    Type* leaf = array_leaf(type, &depth);
-    return elem_supported(leaf) && llkind(leaf->elem) != 'p';
+    return type && (type->kind == TY_ARRAY || type->kind == TY_TUPLE || type_is_owned_class(type));
 }
 
 static void clear_place(V place, char kind) {
-    ln("store %s %s, ptr %s", kind_ty(kind), "zeroinitializer", place.s);
+    ln("store %s zeroinitializer, ptr %s", kind_ty(kind), place.s);
+}
+
+typedef struct {
+    Type* type;
+    bool drop;
+} ValueHelper;
+
+static ValueHelper* value_helpers;
+static int value_count, value_cap;
+
+static V value_helper(Type* type, bool drop) {
+    V callee = {.t = 'p'};
+    if (is_str_type(type)) {
+        strcpy(callee.s, drop ? "@spell_str_release" : "@spell_str_retain");
+        return callee;
+    }
+    int id = 0;
+    for (; id < value_count; id++) {
+        ValueHelper* h = &value_helpers[id];
+        if (h->drop == drop && type_strict_equals(h->type, type)) {
+            break;
+        }
+    }
+    if (id == value_count) {
+        if (value_count == value_cap) {
+            value_cap = value_cap ? 2 * value_cap : 32;
+            value_helpers = realloc(value_helpers, sizeof(*value_helpers) * (size_t)value_cap);
+        }
+        value_helpers[value_count++] = (ValueHelper){type, drop};
+    }
+    snprintf(callee.s, sizeof(callee.s), "@value%d", id);
+    return callee;
+}
+
+static V copy_value(V value, Type* type) {
+    if (type->kind == TY_ARRAY) {
+        int depth;
+        Type* leaf = array_leaf(type, &depth);
+        if (!can_drop(leaf->elem) || is_inline_tuple(leaf->elem)) {
+            return rt_call('p', "spell_array_copy", "pii", value, v_const(depth),
+                v_const(layout_array_elem_stride(leaf)));
+        }
+    }
+    V callee = value_helper(type, false), result = tmp('p');
+    ln("%s = call ptr %s(ptr %s)", result.s, callee.s, as_p(value).s);
+    return result;
+}
+
+static void drop_value(V value, Type* type) {
+    if (type->kind == TY_ARRAY) {
+        int depth;
+        Type* leaf = array_leaf(type, &depth);
+        if (!can_drop(leaf->elem) || is_inline_tuple(leaf->elem)) {
+            rt_call('v', "spell_array_free", "pi", value, v_const(depth));
+            return;
+        }
+    }
+    V callee = value_helper(type, true);
+    ln("call void %s(ptr %s)", callee.s, as_p(value).s);
+}
+
+static void emit_value_helpers(void) {
+    for (int id = 0; id < value_count; id++) {
+        ValueHelper helper = value_helpers[id];
+        Type* type = helper.type;
+        bool drop = helper.drop;
+        V src = {.t = 'p', .s = "%src"};
+        fn_begin(NULL);
+        if (type->kind == TY_ARRAY) {
+            Type* elem = type->elem;
+            if (can_drop(elem) && !is_inline_tuple(elem)) {
+                V callback = value_helper(elem, drop);
+                if (drop) {
+                    rt_call('v', "spell_array_drop_ref", "pp", src, callback);
+                    term("ret void");
+                } else {
+                    V result = rt_call('p', "spell_array_copy_ref", "pp", src, callback);
+                    term("ret ptr %s", result.s);
+                }
+            } else if (drop) {
+                rt_call('v', "spell_array_free", "pi", src, v_const(0));
+                term("ret void");
+            } else {
+                V result = rt_call('p', "spell_array_copy", "pii", src, v_const(0),
+                    v_const(layout_array_elem_stride(type)));
+                term("ret ptr %s", result.s);
+            }
+        } else {
+            int present = new_id(), absent = new_id();
+            V valid = as_b(src);
+            term("br i1 %s, label %%L%d, label %%L%d", valid.s, present, absent);
+            emit_label(absent);
+            term(drop ? "ret void" : "ret ptr null");
+            emit_label(present);
+            bool tuple = type->kind == TY_TUPLE;
+            Class* klass = tuple ? NULL : layout_class(type);
+            int bytes = tuple ? type->count * layout_word_bytes() : layout_class_instance_bytes(klass);
+            V result = v_null();
+            if (!drop) {
+                result = heap_record(bytes);
+                record_move(result, src, bytes);
+            }
+            if (tuple) {
+                for (int i = 0; i < type->count; i++) {
+                    Type* elem = type->elems[i];
+                    if (!can_drop(elem)) continue;
+                    int off = layout_tuple_component_offset(i);
+                    V child = load_place(byte_addr(src, off), 'p');
+                    if (drop) {
+                        drop_value(child, elem);
+                    } else {
+                        store_place(byte_addr(result, off), 'p', copy_value(child, elem));
+                    }
+                }
+            } else if (klass) {
+                for (Field* field = klass->fields; field; field = field->next) {
+                    if (field_tuple_inline(field)) {
+                        if (!drop) {
+                            V dest = byte_addr(result, field->offset);
+                            V child = load_place(byte_addr(src, field->offset), 'p');
+                            V present = as_b(child), fixed = tmp('p'), data = byte_addr(dest, layout_word_bytes());
+                            ln("%s = select i1 %s, ptr %s, ptr null", fixed.s, present.s, data.s);
+                            store_place(dest, 'p', fixed);
+                        }
+                    } else if (can_drop(field->type)) {
+                        V child = load_place(byte_addr(src, field->offset), 'p');
+                        if (drop) {
+                            drop_value(child, field->type);
+                        } else {
+                            store_place(byte_addr(result, field->offset), 'p', copy_value(child, field->type));
+                        }
+                    }
+                }
+            }
+            if (drop) {
+                rt_call('v', "spell_record_free", "p", src);
+                term("ret void");
+            } else {
+                term("ret ptr %s", result.s);
+            }
+        }
+        buf_printf(&out_fns, "define internal %s @value%d(ptr %%src) {\nL%d:\n",
+            drop ? "void" : "ptr", id, entry_label);
+        buf_putn(&out_fns, body_buf.p, body_buf.n);
+        buf_puts(&out_fns, "}\n\n");
+    }
 }
 
 static void release_value(V place, char kind, Type* type) {
@@ -1183,15 +1408,44 @@ static void release_value(V place, char kind, Type* type) {
     if (is_str_type(type)) {
         rt_call('v', "spell_str_release", "p", value);
     } else {
-        int depth;
-        array_leaf(type, &depth);
-        rt_call('v', "spell_array_free", "pi", value, v_const(depth));
+        drop_value(value, type);
+    }
+}
+
+static V flag_place(int offset) {
+    V place = slot_ptr(offset, 'i');
+    Slot* slot = find_slot(offset);
+    if (!slot->drop_initialized) {
+        buf_printf(&entry_buf, "  store i64 0, ptr %s\n", place.s);
+        slot->drop_initialized = true;
+    }
+    return place;
+}
+
+static void release_instance(V place, Type* type, int flag) {
+    int live = -1, done = -1;
+    if (flag) {
+        V owned = as_b(load_place(flag_place(flag), 'i'));
+        live = new_id();
+        done = new_id();
+        term("br i1 %s, label %%L%d, label %%L%d", owned.s, live, done);
+        emit_label(live);
+    }
+    drop_value(load_place(place, 'p'), type);
+    if (flag) {
+        clear_place(flag_place(flag), 'i');
+        br(done);
+        emit_label(done);
     }
 }
 
 static void release_locals(DropVar* drops) {
     for (DropVar* d = drops; d; d = d->next) {
-        if (!can_drop(d->type)) {
+        int param = layout_param_index(d->offset);
+        if (param >= 0 && param < cur_fn->nparams && cur_fn->param_borrow[param] == BORROW_RW) {
+            continue;
+        }
+        if (!can_drop(d->type) && (!d->type || d->type->kind != TY_CLASS)) {
             continue;
         }
         V place = slot_ptr(d->offset, 'p');
@@ -1201,8 +1455,12 @@ static void release_locals(DropVar* drops) {
             buf_printf(&entry_buf, "  store %s %s, ptr %s\n", kind_ty(slot->kind), zero, place.s);
             slot->drop_initialized = true;
         }
-        release_value(place, slot->kind, d->type);
-        clear_place(place, slot->kind);
+        if (d->type->kind == TY_CLASS && !is_str_type(d->type)) {
+            release_instance(place, d->type, d->flag_off);
+        } else {
+            release_value(place, slot->kind, d->type);
+        }
+        clear_place(place, 'p');
     }
 }
 
@@ -1214,12 +1472,22 @@ static void release_scopes(Scope* stop) {
 
 // ---- 代入 ----
 
+static V inline_local(Node* node) {
+    if (node->kind == ND_LVAR) {
+        for (InlineLocal* local = cur_fn->inline_locals; local; local = local->next) {
+            if (local->slot_offset == node->offset) {
+                V ptr = {.t = 'p'};
+                snprintf(ptr.s, sizeof(ptr.s), "%%tuple%d", local->slot_offset);
+                return ptr;
+            }
+        }
+    }
+    return v_null();
+}
+
 static V gen_assign(Node* node) {
     Node* left = node->left_child;
     Type* rt = node->right_child->type;
-    if (rt && rt->kind == TY_TUPLE) {
-        unsupported("タプルの代入");
-    }
     char k;
     V place, val;
     if (node->opassign_hoisted) {
@@ -1233,14 +1501,42 @@ static V gen_assign(Node* node) {
         val = gen_expr(node->right_child);
         place = gen_place(left, &k);
     }
-    if (node->drop_old && can_drop(left->type)) {
+    if (node->drop_box && node->drop_old) {
+        rt_call('v', "spell_record_free", "p", load_place(place, 'p'));
+    } else if (node->drop_old && can_drop(left->type)) {
         release_value(place, k, left->type);
+    }
+    if (node->gen_old) {
+        release_instance(place, left->type, node->gen_flag_off);
+    }
+    if (is_inline_tuple(rt) && !node->multi_save) {
+        V storage = inline_local(left);
+        if ((left->kind == ND_GVAR && global_tuple_inline(left))
+                || (left->kind == ND_MEMBER && field_tuple_inline(member_field(left)))) {
+            storage = byte_addr(place, layout_word_bytes());
+        }
+        bool has_storage = strcmp(storage.s, "null") != 0;
+        if (has_storage || left->kind == ND_INDEX || left->kind == ND_UNARY) {
+            V dest = has_storage ? storage : place;
+            record_move(dest, val, layout_tuple_record_bytes(rt));
+            discard_tuple_box(node->right_child, val);
+            if (has_storage) store_place(place, 'p', dest);
+            return dest;
+        }
+        if (!tuple_boxed(node->right_child)) {
+            V box = heap_record(layout_tuple_record_bytes(rt));
+            record_move(box, val, layout_tuple_record_bytes(rt));
+            val = box;
+        }
     }
     if (left->kind == ND_INDEX) {
         store_elem(left->left_child->type, place, val);
     } else {
         val = coerce(val, k);
-        ln("store %s %s, ptr %s", kind_ty(k), val.s, place.s);
+        store_place(place, k, val);
+    }
+    if (node->gen_flag_off) {
+        store_place(flag_place(node->gen_flag_off), 'i', v_const(node->gen_arm == 1));
     }
     if (node->multi_move) {
         Node* src = node->right_child;
@@ -1358,6 +1654,11 @@ static void gen_return(Node* node) {
     if (terminated) {
         return;
     }
+    if (inline_return(cur_fn)) {
+        V result = {.t = 'p', .s = "%result"};
+        record_move(result, v, layout_tuple_record_bytes(cur_fn->return_type));
+        discard_tuple_box(node->left_child, v);
+    }
     if (node->ret_move_offset) {
         V place = slot_ptr(node->ret_move_offset, 'p');
         clear_place(place, find_slot(node->ret_move_offset)->kind);
@@ -1380,6 +1681,81 @@ static void gen_return(Node* node) {
 }
 
 // ---- 式 ----
+
+static V gen_tuple(Node* node) {
+    Type* type = node->type;
+    int bytes = type->count * layout_word_bytes();
+    V result = is_inline_tuple(type) && node->temp_offset ? stack_record(bytes) : heap_record(bytes);
+    int i = 0;
+    for (Node* arg = node->args; arg; arg = arg->next, i++) {
+        V value = gen_expr(arg);
+        Type* elem = type->elems[i];
+        if (is_inline_tuple(elem) && !tuple_boxed(arg)) {
+            value = copy_value(value, elem);
+        }
+        store_place(byte_addr(result, layout_tuple_component_offset(i)), llkind(elem), value);
+    }
+    return result;
+}
+
+static V gen_tuple_copy(Node* node) {
+    V src = gen_expr(node->left_child);
+    if (!is_inline_tuple(node->type)) {
+        return copy_value(src, node->type);
+    }
+    if (node->kind == ND_TBOX && tuple_boxed(node->left_child)) {
+        return src;
+    }
+    int bytes = layout_tuple_record_bytes(node->type);
+    V result = node->kind == ND_TCOPY && node->temp_offset ? stack_record(bytes) : heap_record(bytes);
+    record_move(result, src, bytes);
+    discard_tuple_box(node->left_child, src);
+    return result;
+}
+
+static V gen_enum_make(Node* node) {
+    V result = heap_record((1 + node->array_len) * layout_word_bytes());
+    store_place(result, 'i', v_const(node->val));
+    int i = 1;
+    for (Node* arg = node->args; arg; arg = arg->next, i++) {
+        V value = gen_expr(arg);
+        if (is_inline_tuple(arg->type) && !tuple_boxed(arg)) {
+            value = copy_value(value, arg->type);
+        }
+        store_place(byte_addr(result, layout_tuple_component_offset(i)), llkind(arg->type), value);
+    }
+    return result;
+}
+
+static void gen_exchange(Node* node) {
+    char lk, rk;
+    V lp = gen_place(node->left_child, &lk), rp = gen_place(node->right_child, &rk);
+    V lv = load_place(lp, lk), rv = load_place(rp, rk);
+    store_place(lp, lk, rv);
+    store_place(rp, rk, lv);
+    int lf = node->gen_flag_off, rf = node->save_offset;
+    if (lf && rf) {
+        V l = flag_place(lf), r = flag_place(rf);
+        V a = load_place(l, 'i'), b = load_place(r, 'i');
+        store_place(l, 'i', b);
+        store_place(r, 'i', a);
+    } else if (lf || rf) {
+        clear_place(flag_place(lf ? lf : rf), 'i');
+    }
+}
+
+static void gen_case_reset(void) {
+    for (CaseResetVar* v = case_reset_vars; v; v = v->next) {
+        Node probe = {.kind = ND_GVAR, .name = v->name, .len = v->len};
+        Type* type = find_global_type(&probe);
+        char kind;
+        V place = gen_place(&probe, &kind);
+        if (v->free_it && can_drop(type) && !global_tuple_inline(&probe)) {
+            release_value(place, kind, type);
+        }
+        clear_place(place, kind);
+    }
+}
 
 static V gen_expr(Node* n) {
     if (!n->scope_drops) {
@@ -1433,6 +1809,9 @@ static V gen_expr_checked(Node* n) {
             if (n->move_read) {
                 clear_place(p, k);
             }
+            if (n->gen_clear_off) {
+                clear_place(flag_place(n->gen_clear_off), 'i');
+            }
             return value;
         }
         case ND_BINOP: {
@@ -1471,30 +1850,53 @@ static V gen_expr_checked(Node* n) {
                 }
                 case OP_ADDR: {
                     Node* t = n->left_child;
-                    if (t->type && t->type->kind == TY_TUPLE) {
-                        unsupported("タプルのアドレス");
-                    }
                     char k;
-                    return gen_place(t, &k);
+                    V p = gen_place(t, &k);
+                    if (is_inline_tuple(t->type) && !n->borrow_addr
+                            && t->kind != ND_INDEX && t->kind != ND_UNARY) {
+                        p = load_place(p, 'p');
+                    }
+                    if (n->gen_clear_off) {
+                        clear_place(flag_place(n->gen_clear_off), 'i');
+                    }
+                    return p;
                 }
                 case OP_DEREF: {
-                    if (n->type && n->type->kind == TY_TUPLE) {
-                        unsupported("タプルの間接参照");
-                    }
                     char k;
                     V p = gen_place(n, &k);
-                    return load_place(p, k);
+                    return is_inline_tuple(n->type) ? p : load_place(p, k);
                 }
             }
             break;
         }
         case ND_ASSIGN: return gen_assign(n);
+        case ND_EXCHANGE_SLOTS: gen_exchange(n); return v_const(0);
+        case ND_CASE_RESET: gen_case_reset(); return v_const(0);
         case ND_COPY: return gen_copy(n);
-        case ND_VCOPY:
-            if (!is_str_type(n->type)) {
-                unsupported("value class の複製");
-            }
-            return rt_call('p', "spell_str_retain", "p", gen_expr(n->left_child));
+        case ND_VCOPY: return copy_value(gen_expr(n->left_child), n->type);
+        case ND_TUPLE: return gen_tuple(n);
+        case ND_TCOPY:
+        case ND_TBOX: return gen_tuple_copy(n);
+        case ND_ENUM_MAKE: return gen_enum_make(n);
+        case ND_ENUM_TAG: return load_place(gen_expr(n->left_child), 'i');
+        case ND_ENUM_FIELD:
+            return load_place(byte_addr(gen_expr(n->left_child), layout_tuple_component_offset(1 + (int)n->val)),
+                llkind(n->type));
+        case ND_TINDEX: {
+            char k;
+            V place = gen_place(n, &k);
+            return load_place(place, k);
+        }
+        case ND_UNPACK_LEN: {
+            V value = gen_expr(n->left_child);
+            V valid = compare("eq", array_len(value), v_const(n->val));
+            int good = new_id(), bad = new_id();
+            term("br i1 %s, label %%L%d, label %%L%d", valid.s, good, bad);
+            emit_label(bad);
+            rt_noreturn("spell_unpack_error");
+            emit_label(good);
+            return value;
+        }
         case ND_INDEX: {
             V p = index_addr(n, NULL);
             return load_elem(n->left_child->type, p);
@@ -1511,25 +1913,41 @@ static V gen_expr_checked(Node* n) {
         case ND_MEMBER: {
             if (n->func) {
                 V recv = gen_expr(n->left_child);
-                return call_function(n->func, &recv, 1);
+                return call_function(n, n->func, &recv, 1);
             }
             char k;
             V p = gen_place(n, &k);
             return load_place(p, k);
         }
         case ND_MINMAX: {
-            if (n->func) {
-                unsupported("クラスの min / max");
-            }
             char k = llkind(n->type);
             V acc = coerce(gen_expr(n->args), k);
             for (Node* a = n->args->next; a; a = a->next) {
                 V b = coerce(gen_expr(a), k);
                 V c = tmp('b');
-                if (k == 'd') {
+                if (n->func) {
+                    V args[] = {n->val ? b : acc, n->val ? acc : b};
+                    c = as_b(call_function(NULL, n->func, args, 2));
+                } else if (is_inline_tuple(n->type)) {
+                    V same = as_b(v_const(1));
+                    c = as_b(v_const(0));
+                    for (int i = 0; i < n->type->count; i++) {
+                        int off = layout_tuple_component_offset(i);
+                        V x = load_place(byte_addr(b, off), 'i'), y = load_place(byte_addr(acc, off), 'i');
+                        V better = compare(n->val ? "slt" : "sgt", x, y);
+                        V first = tmp('b'), next = tmp('b');
+                        ln("%s = and i1 %s, %s", first.s, same.s, better.s);
+                        ln("%s = or i1 %s, %s", next.s, c.s, first.s);
+                        c = next;
+                        V eq = compare("eq", x, y);
+                        V prefix = tmp('b');
+                        ln("%s = and i1 %s, %s", prefix.s, same.s, eq.s);
+                        same = prefix;
+                    }
+                } else if (k == 'd') {
                     ln("%s = fcmp %s double %s, %s", c.s, n->val ? "olt" : "ogt", b.s, acc.s);
                 } else {
-                    ln("%s = icmp %s i64 %s, %s", c.s, n->val ? "slt" : "sgt", b.s, acc.s);
+                    c = compare(n->val ? "slt" : "sgt", as_i(b), as_i(acc));
                 }
                 V r = tmp(k);
                 ln("%s = select i1 %s, %s %s, %s %s",
@@ -1645,8 +2063,12 @@ static void emit_signature(Buf* b, Function* fn, bool names) {
     buf_printf(b, "%s ", r == 'v' ? "void" : kind_ty(r));
     fn_name(b, fn);
     buf_puts(b, "(");
+    bool tuple_out = inline_return(fn);
+    if (tuple_out) {
+        buf_puts(b, "ptr %result");
+    }
     for (int i = 0; i < fn->nparams; i++) {
-        buf_printf(b, "%s%s", i ? ", " : "", kind_ty(param_kind(fn, i)));
+        buf_printf(b, "%s%s", i || tuple_out ? ", " : "", kind_ty(param_kind(fn, i)));
         if (names) {
             buf_printf(b, " %%a%d", i);
         }
@@ -1681,7 +2103,17 @@ static void finish_function(Function* fn, bool is_internal) {
 
 static void emit_function(Function* fn) {
     fn_begin(fn);
-    cur_ret = is_main(fn) ? '4' : is_fn_named(fn, "__spell_init") ? 'v' : ret_kind(fn);
+    cur_ret = is_main(fn) ? '4' : inline_return(fn) || is_fn_named(fn, "__spell_init") ? 'v' : ret_kind(fn);
+    for (InlineLocal* local = fn->inline_locals; local; local = local->next) {
+        buf_printf(&entry_buf, "  %%tuple%d = alloca [%d x i64], align 8\n", local->slot_offset,
+            local->type->count);
+        if (local->slot_offset > layout_param_area_bytes(fn->nparams)) {
+            V place = slot_ptr(local->slot_offset, 'p');
+            buf_printf(&entry_buf, "  store [%d x i64] zeroinitializer, ptr %%tuple%d\n",
+                local->type->count, local->slot_offset);
+            buf_printf(&entry_buf, "  store ptr %%tuple%d, ptr %s\n", local->slot_offset, place.s);
+        }
+    }
     // 引数をスロットへ
     if (!is_main(fn)) {
         for (int i = 0; i < fn->nparams; i++) {
@@ -1729,14 +2161,16 @@ static void emit_function(Function* fn) {
         if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_owned_class(pt))) {
             continue;
         }
-        if (pt->kind != TY_ARRAY && !is_str_type(pt)) {
-            unsupported("%.*s のタプル・クラス引数の複製", fn->len, fn->name);
-        }
         V sp = slot_ptr(layout_param_offset(i), 'p');
         V value = load_place(sp, 'p');
-        V copy = is_str_type(pt) ? rt_call('p', "spell_str_retain", "p", value)
-                                : copy_array(value, pt);
-        ln("store ptr %s, ptr %s", copy.s, sp.s);
+        Node parameter = {.kind = ND_LVAR, .offset = layout_param_offset(i)};
+        V copy = inline_local(&parameter);
+        if (is_inline_tuple(pt) && strcmp(copy.s, "null")) {
+            record_move(copy, value, layout_tuple_record_bytes(pt));
+        } else {
+            copy = copy_value(value, pt);
+        }
+        store_place(sp, 'p', copy);
     }
     for (Node* s = fn->body; s; s = s->next) {
         gen_stmt(s);
@@ -2082,6 +2516,7 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     }
     drain_queue();
 
+    emit_value_helpers();
     Buf module = {0};
     if (source_text) {
         buf_puts(&module, "; ---- spell source ----\n");

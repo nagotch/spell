@@ -43,6 +43,13 @@ RT NORETURN void spell_exit(i64 code) {
     _exit((int)code);
 }
 
+RT void* spell_record_alloc(i64 bytes) { return calloc(1, (size_t)bytes); }
+RT void spell_record_free(void* record) { free(record); }
+RT void spell_record_zero(void* record, i64 bytes) { memset(record, 0, (size_t)bytes); }
+RT void spell_record_move(void* dest, const void* src, i64 bytes) {
+    memmove(dest, src, (size_t)bytes);
+}
+
 // ---- 配列 ----
 
 typedef struct {
@@ -176,6 +183,44 @@ RT void spell_array_free(void* data, i64 depth) {
         }
     }
     free(h);
+}
+
+typedef void* (*CopyValue)(void*);
+typedef void (*DropValue)(void*);
+
+RT void* spell_array_copy_ref(void** data, CopyValue copy) {
+    if (!data) return NULL;
+    i64 len = header_of(data)->len;
+    void** result = block_alloc(len, sizeof(*result), 0);
+    for (i64 i = 0; i < len; i++) {
+        result[i] = copy(data[i]);
+    }
+    return result;
+}
+
+RT void spell_array_drop_ref(void** data, DropValue drop) {
+    if (!data) return;
+    ArrayHeader* header = header_of(data);
+    for (i64 i = 0; i < header->len; i++) {
+        drop(data[i]);
+    }
+    free(header);
+}
+
+RT void* spell_array_fill_ref(i64 n, void* value, CopyValue copy) {
+    void** result = block_alloc(n, sizeof(*result), 0);
+    for (i64 i = 0; i < n; i++) {
+        result[i] = copy(value);
+    }
+    return result;
+}
+
+RT void* spell_array_fill_record(i64 n, void* value, i64 stride) {
+    char* result = block_alloc(n, stride, 0);
+    for (i64 i = 0; i < n; i++) {
+        memcpy(result + i * stride, value, (size_t)stride);
+    }
+    return result;
 }
 
 // ---- 算術 ----
@@ -323,20 +368,6 @@ RT void spell_str_release(Str* s) {
         spell_array_free(s->chars, 0);
         free(s);
     }
-}
-
-// [value; n] は value の所有を受け取る。
-RT void* spell_str_array_fill(i64 n, Str* value) {
-    void** data = block_alloc(n, sizeof(*data), 0);
-    if (n <= 0) {
-        spell_str_release(value);
-    } else {
-        data[0] = value;
-        for (i64 i = 1; i < n; i++) {
-            data[i] = spell_str_retain(value);
-        }
-    }
-    return data;
 }
 
 RT void* spell_str_slice(const Str* s, i64 lo, i64 hi) {
