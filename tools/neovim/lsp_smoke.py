@@ -387,10 +387,12 @@ send({"jsonrpc": "2.0", "method": "textDocument/didChange",
 diags = wait_diagnostics()
 check("didChange（引数なし構築・型引数）: 診断ゼロ", diags == [], json.dumps(diags, ensure_ascii=False))
 
+# 要素型がゼロ値を作れないクラス（fn フィールドを持つ）には、引数なしの構築でファクトリを促す。
+# int だけのフィールドを持つクラスは、今はゼロ値を自動で作れるので対象外
 CTOR_ERR_PROGRAM = (
-    "class P { x: int; def __init__(self, x: int) { self.x = x; } }\n"
+    "class Wrap { f: fn() -> int; def __init__(self, f: fn() -> int) { self.f = f; } }\n"
     "def main() {\n"
-    "    q = Deque<P>();\n"
+    "    q = Deque<Wrap>();\n"
     "    return 0;\n"
     "}\n"
 )
@@ -408,12 +410,12 @@ if len(errs) == 1:
           r["start"] == {"line": 2, "character": 8} and r["end"] == {"line": 2, "character": 13},
           json.dumps(r))
 
-# 5.15 Pos と型を引数に渡す構築（step 77）: リテラル・a[p]・型渡しは
+# 5.15 Pos と型を引数に渡す構築（step 77）: Pos2 の値・a[p]・型渡しは
 # 診断ゼロ、次元の合わない a[p] は添字の位置に診断が出る
 POS_OK_PROGRAM = (
     "def main() {\n"
     "    a = [[1, 2], [3, 4]];\n"
-    "    p = (0, 1);\n"
+    "    p: Pos2 = {0, 1};\n"
     "    q = Deque(Pos2);\n"
     "    q <- p;\n"
     "    return a[p] + q.len;\n"
@@ -428,7 +430,7 @@ check("didChange（Pos リテラル・a[p]・型渡し構築）: 診断ゼロ", 
 POS_ERR_PROGRAM = (
     "def main() {\n"
     "    a = [[1, 2], [3, 4]];\n"
-    "    return a[(1, 0, 1)];\n"
+    "    return a[{1, 0, 1}];\n"
     "}\n"
 )
 send({"jsonrpc": "2.0", "method": "textDocument/didChange",

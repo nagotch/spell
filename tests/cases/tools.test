@@ -67,6 +67,11 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_robustness.py"
 
+=== lsp-smoke
+# 手動確認用のスモークテスト（診断・意味ハイライト・位置エンコーディングの交渉）
+--- script
+"$PYTHON" "$TESTS/../tools/neovim/lsp_smoke.py"
+
 
 === docs-sync
 --- script
