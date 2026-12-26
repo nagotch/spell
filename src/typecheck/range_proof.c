@@ -2261,6 +2261,31 @@ static void rp_warn_outside(Node* access, const AffForm* len, const RpBounds* bo
     }
 }
 
+// 添え字が、囲むどの範囲ループの変数にも依存しないか。依存しない添え字は
+// 何周目でも同じ値になるので、ループの外と同じ手順で範囲外を診断できる。
+// 本体で書き換わる値を含むときは、展開に失敗して false を返す。
+static bool rp_index_loop_free(Node* index, const RpFacts* facts, const RpCtx* ctxs,
+                               const RpEffects* guard) {
+    AffForm raw, expanded;
+    int budget = RP_EXPANSION_LIMIT;
+    if (!aff_form_of_expr(index, &raw) || !rp_expand(&expanded, &raw, facts, guard, NULL, &budget)) {
+        return false;
+    }
+    for (const RpCtx* ctx = ctxs; ctx; ctx = ctx->next) {
+        for (int i = 0; i < raw.n; i++) {
+            if (aff_atom_eq(&raw.atoms[i], &ctx->var)) {
+                return false;
+            }
+        }
+        for (int i = 0; i < expanded.n; i++) {
+            if (aff_atom_eq(&expanded.atoms[i], &ctx->var)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static void rp_prove_row_index(Node* node, const RpFacts* facts, const RpEffects* guard) {
     Node* root = node->left_child->left_child;
     if (!rp_slot(root) || guard->writes_array_slots) {
@@ -2335,8 +2360,9 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         node->idx_trusted = true;
         return;
     }
-    if (!inside && (have_ranges || len.n == 0) && !ctxs
-            && error_diag_count == 0 && !rp_function->from_prelude) {
+    if (!inside && (have_ranges || len.n == 0)
+            && error_diag_count == 0 && !rp_function->from_prelude
+            && (!ctxs || rp_index_loop_free(index, facts, ctxs, guard))) {
         rp_warn_outside(node, &len, &bounds);
         if (!aff_eq(&len, &raw_len)) {
             rp_warn_outside(node, &raw_len, &bounds);

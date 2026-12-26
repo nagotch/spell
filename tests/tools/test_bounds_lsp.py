@@ -55,6 +55,32 @@ CASES = [
     ('>>n::1<=n<=1e5\na=[0]*n\ni@n..=n:\n    <<a[i]\n', ['']),
     ('>>n::1<=n<=1e5\na=[0]*n\ni@0..n:\n    <<a[i]\n', []),
     ('>>n::1<=n<=1e5\na=[0]*n\ni@n:\n    <<a[i]\n', []),
+    # ループ変数に依存しない添え字は、複数文の本体でも診断する
+    ('a=[0]*8\ni@3:\n    <<i\n    <<a[8]\n', [8]),
+    ('a=[0]*8\ni@3:\n    <<a[8]\n    <<i\n', [8], 2),
+    ('a=[0]*8\ni@3:\n    <<i\n    <<a[-9]\n', [-9]),
+    ('>>n p[8]\ni@n:\n    <<i\n    p[8]\n', [8]),
+    ('>>n p[8]\ni@n:\n    j@n:\n        <<j\n        <<p[8]\n', [8]),
+    ('>>n p[8]\nwhile n>0:\n    n-=1\n    <<p[8]\n', [8]),
+    ('>>n p[8]\ni@n:\n    <<i\n    p[8]=1\n', [8]),
+    ('>>n p[8]\ni@n:\n    <<i\n    p[8]+=1\n', [8]),
+    ('>>n p[8]\nk=8\ni@n:\n    <<i\n    <<p[k]\n', [8]),
+    # 利用者が報告した再現コード（13 行目の p[8]）
+    ('>> n m y p[8]\ng=[[];n]\n@m:\n    >>u- v- c-\n    g[u]<-(v,c)\n    g[v]<-(u,c)\n'
+     'ans=INF\ni@1..256:\n    color_ok=[F;8]\n    j@8: ?(i/(2**j))%2:color_ok[j]=T\n'
+     '    ?y<[p[i] i@8 if color_ok[i]].sum:^\n    debug([p[i] i@8 if color_ok[i]].sum)\n    p[8]\n'
+     '    q=Deque()\n    q<-0\n    dist=[INF;n]\n    dist[0]=0\n    @?q:\n        now<-q\n'
+     '        next,color@g[now]:\n            ?dist[next]!=INF:^\n            ?!color_ok[color]:^\n'
+     '            dist[next]=dist[now]+1\n            q<-next\n    chmin(ans,dist[-1])\n'
+     '<<ans?ans!=INF|-1\n', [8], 12),
+    # ループの前後・本体で長さや添え字が変わるなら診断しない
+    ('a=[0]*8\ni@3:\n    a.append(i)\n    <<a[8]\n', []),
+    ('a=[0]*8\ni@3:\n    ?i==1:\n        a.append(i)\n    <<a[8]\n', []),
+    ('a=[0]*8\ni@3:\n    <<a[7]\n    a=[0]*9\n', []),
+    ('a=[0]*8\ndef g() { rw a; a.append(1) }\ni@3:\n    g()\n    <<a[8]\n', []),
+    ('a=[0]*8\nk=7\ni@9:\n    k+=1\n    <<a[k]\n', []),
+    ('a=[0]*8\ni@9:\n    <<i\n    <<a[7]\n    <<a[-8]\n    <<a?[8]\n', []),
+    ('>>n p[8]\ni@n:\n    <<i\n    ?p.len>8:\n        <<p[8]\n', []),
 ]
 
 
@@ -69,7 +95,7 @@ def frame(method, params=None, ident=None):
 
 
 messages = [frame("initialize", {}, 1)]
-for number, (source, _) in enumerate(CASES):
+for number, (source, *_) in enumerate(CASES):
     uri = f"file:///tmp/spell-bounds-{number}.sp"
     messages.append(frame("textDocument/didOpen", {"textDocument": {
         "uri": uri, "languageId": "spell", "version": 1, "text": source}}))
@@ -87,7 +113,7 @@ while wire:
         params = message["params"]
         published[params["uri"]] = params["diagnostics"]
 
-for number, (source, expected) in enumerate(CASES):
+for number, (source, expected, *line) in enumerate(CASES):
     diagnostics = published[f"file:///tmp/spell-bounds-{number}.sp"]
     bounds = [d for d in diagnostics if "範囲外" in d["message"]]
     errors = [d for d in diagnostics if d["severity"] == 1]
@@ -104,6 +130,8 @@ for number, (source, expected) in enumerate(CASES):
             assert f"添え字{index}は" in diagnostic["message"], diagnostic
         start = diagnostic["range"]["start"]
         expected_line = source.count("\n") - 1 if source.endswith("\n") else 0
+        if line:
+            expected_line = line[0]
         assert start["line"] == expected_line and start["character"] > 0, diagnostic
 
 print(f"bounds diagnostics: {len(CASES)} cases passed")
