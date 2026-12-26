@@ -610,8 +610,9 @@ typedef struct {
     i64 count;
 } Str;
 
+// 実体はアリーナから取る（現行のアセンブリ版と同じく、解放分は再利用する）
 RT void* spell_str_alloc(void* chars) {
-    Str* s = malloc(sizeof(Str));
+    Str* s = spell_inst_alloc(sizeof(Str));
     s->chars = chars;
     s->count = 1;
     return s;
@@ -627,7 +628,7 @@ RT void* spell_str_retain(Str* s) {
 RT void spell_str_release(Str* s) {
     if (s && s->count < STR_COUNT_IMMORTAL && --s->count == 0) {
         spell_array_free(s->chars, 0);
-        free(s);
+        spell_inst_free(s, sizeof(Str));
     }
 }
 

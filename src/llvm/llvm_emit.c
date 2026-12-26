@@ -1157,7 +1157,7 @@ static V gen_function_value(Node* node) {
         int size = layout_word_bytes() + c->env_byte_offset + layout_capture_bytes(c->type);
         if (size > bytes) bytes = size;
     }
-    V closure = heap_record(bytes);
+    V closure = inst_record(bytes);
     store_place(closure, 'p', code);
     for (Capture* c = node->captures; c; c = c->next) {
         char kind = llkind(c->type);
