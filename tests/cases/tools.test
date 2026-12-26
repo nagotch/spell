@@ -57,6 +57,11 @@
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_std_open.py"
 
+=== lsp-import
+# 相対 import を、サーバーの cwd ではなく文書のディレクトリで解決すること
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_import.py"
+
 
 === docs-sync
 --- script

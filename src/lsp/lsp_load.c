@@ -118,7 +118,9 @@ Function* lsp_load_document(char* text, const LspDocInfo* info, Function** user)
     } else {
         prog = load_program_prelude(prelude_path);
     }
-    Function* loaded = load_program_text(text, (char*)name);
+    Function* loaded = (info && info->has_path)
+        ? load_program_text_at(text, (char*)name)
+        : load_program_text(text, (char*)name);
     Function* tail = prog;
     while (tail->next) {
         tail = tail->next;

@@ -300,6 +300,28 @@ static bool module_exports_symbol(Function* mod_prog, const char* name) {
     return false;
 }
 
+// import の解決失敗を報告する。LSP（キャプチャ中）で、import 文が text 自身に
+// あるときは、その行を指す範囲つきで出す。それ以外（CLI など）は従来どおり
+static void import_error(const ImportDecl* imp, char* text, char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    long text_len = (long)strlen(text);
+    if (error_capture_enabled() && imp->tok && imp->tok->str >= text
+            && imp->tok->str < text + text_len) {
+        long start = (long)(imp->tok->str - text);
+        long end = start;
+        while (end < text_len && text[end] != '\n') {
+            end++;
+        }
+        // 読み込みの最後で呼び出し元の src に戻っているので、診断が本文を指すようにする
+        src = text;
+        error_at_v(start, end, fmt, ap);
+    } else {
+        error_plain_v(fmt, ap);
+    }
+    va_end(ap);
+}
+
 static Function* load_program_with(char* text, char* name, bool is_prelude) {
     // 呼び出し元のグローバル解析状態を保存（再帰 import 対応）
     char* saved_src_name = src_name;
@@ -340,7 +362,7 @@ static Function* load_program_with(char* text, char* name, bool is_prelude) {
             }
             char mod_path[PATH_MAX];
             if (!resolve_module_path(name, imp->module, mod_path, sizeof(mod_path))) {
-                error_plain("モジュール`%s`が見つかりません", imp->module);
+                import_error(imp, text, "モジュール`%s`が見つかりません", imp->module);
             }
             char canon[PATH_MAX];
             if (!realpath(mod_path, canon)) {
@@ -401,7 +423,7 @@ static Function* load_program_with(char* text, char* name, bool is_prelude) {
         }
         char mod_path[PATH_MAX];
         if (!resolve_module_path(name, imp->module, mod_path, sizeof(mod_path))) {
-            error_plain("モジュール`%s`が見つかりません", imp->module);
+            import_error(imp, text, "モジュール`%s`が見つかりません", imp->module);
         }
         char canon[PATH_MAX];
         if (!realpath(mod_path, canon)) {
@@ -417,7 +439,7 @@ static Function* load_program_with(char* text, char* name, bool is_prelude) {
         if (!imp->is_star && imp->names) {
             for (ImportName* item = imp->names; item; item = item->next) {
                 if (!module_exports_symbol(mod_prog, item->name)) {
-                    error_plain("モジュール`%s`に`%s`が見つかりません", imp->module, item->name);
+                    import_error(imp, text, "モジュール`%s`に`%s`が見つかりません", imp->module, item->name);
                 }
             }
         }
@@ -459,6 +481,18 @@ Function* load_program_prelude_text(char* text, char* path) {
 Function* load_program_text(char* text, char* name) {
     case_reset_vars = NULL;
     return load_program_with(text, name, false);
+}
+
+// 実在するファイル path の本文 text（エディタで編集中の内容）を読み込む。
+// 相対 import は path のあるディレクトリを基準に解決する。load_program と同じく、
+// 自分自身を循環 import で二重に読み込まないよう path を読み込み済みにする
+Function* load_program_text_at(char* text, char* path) {
+    case_reset_vars = NULL;
+    char canon[PATH_MAX];
+    if (realpath(path, canon)) {
+        mark_mod_loaded(canon);
+    }
+    return load_program_with(text, path, false);
 }
 
 // ---- 単一ファイルバンドル（提出用 --bundle） ----
