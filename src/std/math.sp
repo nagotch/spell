@@ -119,7 +119,7 @@ def __frac_chk_mul(a: int, b: int) -> int {
     # 積が int 最小値の符号反転になる形は、割り戻し検査の前に止める
     if a == -1 && b == __frac_min { __frac_overflow(); }
     if b == -1 && a == __frac_min { __frac_overflow(); }
-    r = a * b;
+    r = a *% b;
     # あふれた積は割り戻すと相手と一致しない（床除算でも、ずれる
     # 量は1以上になる）
     if r / a != b { __frac_overflow(); }

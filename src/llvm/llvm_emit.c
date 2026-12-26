@@ -12,6 +12,7 @@
 //  - 未対応の構文は「LLVM バックエンド未対応: …」で止める（黙って誤った IR を出さない）。
 
 #include "spell.h"
+#include "runtime_abi.h"
 #include <stdarg.h>
 #include <unistd.h>
 
@@ -166,6 +167,7 @@ static int fn_done;     // fn_table[0 .. fn_done) は出力済み
 static GvarEntry* gv_table;
 static int gv_count, gv_cap;
 static bool* lit_done;
+static int zero_lit;
 static int uid;         // 一時値・ラベルの通し番号
 
 static int fn_id(Function* fn) {
@@ -572,6 +574,12 @@ static bool elem_supported(Type* arr) {
     return arr && arr->kind == TY_ARRAY && arr->elem;
 }
 
+static Type* index_array_type(Node* node) {
+    Type* base = node->left_child->type;
+    // ループの書き戻しが合成する退避スロットには型が無い場合がある。
+    return elem_supported(base) ? base : array_type(node->type ? node->type : &ty_unknown);
+}
+
 static V array_len(V arr) {
     V p = tmp('p');
     ln("%s = getelementptr inbounds i8, ptr %s, i64 -8", p.s, as_p(arr).s);
@@ -655,13 +663,10 @@ static V index_checked(Node* node, V arr, V idx) {
 // 配列要素のアドレス
 static V index_addr(Node* node, V* arr_out) {
     Node* base = node->left_child;
-    if (!elem_supported(base->type)) {
-        unsupported("この要素型の配列の添え字（%d）", base->type ? (int)base->type->kind : -1);
-    }
     V arr = as_p(gen_expr(base));
     V idx = as_i(gen_expr(node->right_child));
     idx = index_checked(node, arr, idx);
-    int es = layout_array_elem_stride(base->type);
+    int es = layout_array_elem_stride(index_array_type(node));
     V off = idx;
     if (es != 1) {
         off = tmp('i');
@@ -708,7 +713,7 @@ static V gen_place(Node* n, char* kind) {
         }
         case ND_INDEX: {
             V p = index_addr(n, NULL);
-            *kind = llkind(n->left_child->type->elem);
+            *kind = llkind(index_array_type(n)->elem);
             return p;
         }
         case ND_MEMBER: {
@@ -937,43 +942,70 @@ typedef struct {
 } BuiltinInfo;
 
 static const BuiltinInfo* builtin_info(int b) {
-    static const BuiltinInfo print_int = {"spell_print_int", 'i', "i"};
-    static const BuiltinInfo print_str = {"spell_print_str", 'i', "p"};
-    static const BuiltinInfo int_to_str = {"spell_int_to_str", 'p', "i"};
-    static const BuiltinInfo read_stdin = {"spell_read_stdin_chars", 'p', ""};
-    static const BuiltinInfo stdin_char = {"spell_getchar", 'i', ""};
-    static const BuiltinInfo exit_info = {"spell_exit", 'v', "i"};
-    static const BuiltinInfo int_array_repeat = {"spell_int_array_repeat", 'p', "pi"};
-    static const BuiltinInfo int_array_slice = {"spell_int_array_slice", 'p', "pii"};
-    static const BuiltinInfo str_slice = {"spell_str_slice", 'p', "pii"};
-    static const BuiltinInfo float_to_str = {"spell_float_to_str", 'p', "d"};
-    static const BuiltinInfo str_to_float = {"spell_str_to_float", 'd', "p"};
-    static const BuiltinInfo str_add = {"spell_str_add", 'p', "pp"};
-    static const BuiltinInfo str_join = {"spell_str_join", 'p', "pp"};
-    switch (b) {
-        case BUILTIN_FLOAT_TO_STR: return &float_to_str;
-        case BUILTIN_STR_TO_FLOAT: return &str_to_float;
-        case BUILTIN_STR_ADD: return &str_add;
-        case BUILTIN_STR_JOIN: return &str_join;
-        case BUILTIN_PRINT_INT: return &print_int;
-        case BUILTIN_PRINT_STR: return &print_str;
-        case BUILTIN_INT_TO_STR: return &int_to_str;
-        case BUILTIN_READ_STDIN_CHARS: return &read_stdin;
-        case BUILTIN_STDIN_CHAR: return &stdin_char;
-        case BUILTIN_EXIT: return &exit_info;
-        case BUILTIN_INT_ARRAY_MUL: return &int_array_repeat;
-        case BUILTIN_INT_ARRAY_SLICE: return &int_array_slice;
-        case BUILTIN_STR_SLICE: return &str_slice;
-        default: return NULL;
+    static const BuiltinInfo builtins[] = {
+        [BUILTIN_PRINT_INT] = {"spell_print_int", 'i', "i"},
+        [BUILTIN_PRINT_STR] = {"spell_print_str", 'i', "p"},
+        [BUILTIN_INT_TO_STR] = {"spell_int_to_str", 'p', "i"},
+        [BUILTIN_READ_STDIN_CHARS] = {"spell_read_stdin_chars", 'p', ""},
+        [BUILTIN_STDERR_CHARS] = {"spell_stderr_chars", 'i', "p"},
+        [BUILTIN_STDIN_CHAR] = {"spell_getchar", 'i', ""},
+        [BUILTIN_EXIT] = {"spell_exit", 'v', "i"},
+        [BUILTIN_FLOAT_TO_STR] = {"spell_float_to_str", 'p', "d"},
+        [BUILTIN_STR_TO_FLOAT] = {"spell_str_to_float", 'd', "p"},
+        [BUILTIN_CHAR_ARRAY_EQ] = {"spell_char_array_eq", 'i', "pp"},
+        [BUILTIN_INT_ARRAY_MUL] = {"spell_int_array_repeat", 'p', "pi"},
+        [BUILTIN_INT_ARRAY_SLICE] = {"spell_int_array_slice", 'p', "pii"},
+        [BUILTIN_INT_ARRAY_EQ] = {"spell_int_array_eq", 'i', "pp"},
+        [BUILTIN_INT_ARRAY_LT] = {"spell_int_array_lt", 'i', "pp"},
+        [BUILTIN_INT_ARRAY_COUNT] = {"spell_int_array_count", 'i', "pi"},
+        [BUILTIN_INT_ARRAY_CONTAINS] = {"spell_int_array_contains", 'i', "pi"},
+        [BUILTIN_INT_ARRAY_SUM] = {"spell_int_array_sum", 'i', "p"},
+        [BUILTIN_INT_ARRAY_MIN] = {"spell_int_array_min", 'i', "pi"},
+        [BUILTIN_INT_ARRAY_MAX] = {"spell_int_array_max", 'i', "pi"},
+        [BUILTIN_INT_ARRAY_REV] = {"spell_int_array_rev", 'p', "p"},
+        [BUILTIN_INT_ARRAY_ADD] = {"spell_int_array_add", 'p', "pp"},
+        [BUILTIN_INT_ARRAY_HASH] = {"spell_int_array_hash", 'i', "p"},
+        [BUILTIN_STR_SLICE] = {"spell_str_slice", 'p', "pii"},
+        [BUILTIN_STR_ADD] = {"spell_str_add", 'p', "pp"},
+        [BUILTIN_STR_JOIN] = {"spell_str_join", 'p', "pp"},
+        [BUILTIN_STR_LT] = {"spell_str_lt", 'i', "pp"},
+        [BUILTIN_STR_STARTS_WITH] = {"spell_str_starts_with", 'i', "pp"},
+        [BUILTIN_STR_ENDS_WITH] = {"spell_str_ends_with", 'i', "pp"},
+        [BUILTIN_STR_FIND] = {"spell_str_find", 'i', "pp"},
+        [BUILTIN_STR_COUNT] = {"spell_str_count", 'i', "pp"},
+        [BUILTIN_STR_REPLACE] = {"spell_str_replace", 'p', "ppp"},
+        [BUILTIN_STR_MUL] = {"spell_str_mul", 'p', "pi"},
+        [BUILTIN_STR_LOWER] = {"spell_str_lower", 'p', "p"},
+        [BUILTIN_STR_UPPER] = {"spell_str_upper", 'p', "p"},
+        [BUILTIN_STR_STRIP] = {"spell_str_strip", 'p', "p"},
+        [BUILTIN_STR_REV] = {"spell_str_rev", 'p', "p"},
+        [BUILTIN_STR_TO_INT] = {"spell_str_to_int", 'i', "p"},
+        [BUILTIN_STR_HASH] = {"spell_str_hash", 'i', "p"},
+        [BUILTIN_STR_OWN] = {"spell_str_own", 'p', "p"},
+        [BUILTIN_STR_WRITEBACK] = {"spell_str_writeback", 'p', "ppii"},
+        [BUILTIN_STR_PIN] = {"spell_str_pin", 'v', "p"},
+        [BUILTIN_STR_APPEND] = {"spell_str_append", 'p', "pp"},
+        [BUILTIN_WIDEN_INT_ARRAY] = {"spell_widen_array", 'p', "p"},
+    };
+    if (b > 0 && (size_t)b < sizeof(builtins) / sizeof(builtins[0]) && builtins[b].c_name) {
+        return &builtins[b];
     }
+    return NULL;
 }
 
 static V gen_builtin_call(int builtin, Node* receiver, Node* args) {
+    if (builtin == BUILTIN_ARRAY_SHRINK || builtin == BUILTIN_STR_ARRAY_SHRINK) {
+        Node* array = receiver ? receiver : args;
+        Type* elem = elem_supported(array->type) ? array->type->elem : NULL;
+        V value = gen_expr(array);
+        V drop = can_drop(elem) && !is_inline_tuple(elem) ? value_helper(elem, true) : v_null();
+        return rt_call('i', "spell_array_shrink", "pp", value, drop);
+    }
     const BuiltinInfo* bi = builtin_info(builtin);
     if (!bi) {
         unsupported("組み込みプリミティブ（%d）", builtin);
     }
-    V values[3];
+    V values[4];
     size_t count = 0;
     if (receiver) {
         values[count++] = gen_expr(receiver);
@@ -992,6 +1024,7 @@ static V gen_builtin_call(int builtin, Node* receiver, Node* args) {
         case 1: return rt_call(bi->ret, bi->c_name, bi->args, values[0]);
         case 2: return rt_call(bi->ret, bi->c_name, bi->args, values[0], values[1]);
         case 3: return rt_call(bi->ret, bi->c_name, bi->args, values[0], values[1], values[2]);
+        case 4: return rt_call(bi->ret, bi->c_name, bi->args, values[0], values[1], values[2], values[3]);
     }
     unsupported("組み込みプリミティブの引数");
     return v_const(0);
@@ -1221,9 +1254,35 @@ static V gen_funcall(Node* node) {
     return call_function(node, fn, args, n);
 }
 
+static V gen_fstr(Node* node) {
+    int count = node->fstr_parts;
+    Node** parts = malloc(sizeof(*parts) * (size_t)count);
+    Node* chain = node;
+    for (int i = count - 1; i > 0; i--) {
+        parts[i] = chain->args;
+        chain = chain->left_child;
+    }
+    parts[0] = chain;
+    V buffer = stack_record(count * (int)sizeof(FstrPart));
+    for (int i = 0; i < count; i++) {
+        Node* part = parts[i];
+        FstrKind kind = part->lit_id > 0 ? FSTR_LITERAL
+            : part->builtin == BUILTIN_FLOAT_TO_STR ? FSTR_OWNED_STR : FSTR_INTEGER;
+        V value = gen_expr(kind == FSTR_INTEGER ? part->left_child : part);
+        V dest = byte_addr(buffer, i * (int)sizeof(FstrPart));
+        store_place(dest, 'i', value);
+        store_place(byte_addr(dest, layout_word_bytes()), 'i', v_const(kind));
+    }
+    free(parts);
+    str_literal(zero_lit);
+    V zero = {.t = 'p'};
+    snprintf(zero.s, sizeof(zero.s), "@lit%d", zero_lit);
+    return rt_call('p', "spell_fstr", "pip", buffer, v_const(count), zero);
+}
+
 static V gen_mcall(Node* node) {
     if (node->fstr_parts) {
-        unsupported("f-string の融合");
+        return gen_fstr(node);
     }
     if (node->builtin) {
         return gen_builtin_call(node->builtin, node->left_child, node->args);
@@ -1647,7 +1706,7 @@ static V gen_assign(Node* node) {
         }
     }
     if (left->kind == ND_INDEX) {
-        store_elem(left->left_child->type, place, val);
+        store_elem(index_array_type(left), place, val);
     } else {
         val = coerce(val, k);
         store_place(place, k, val);
@@ -2024,7 +2083,7 @@ static V gen_expr_checked(Node* n) {
         }
         case ND_INDEX: {
             V p = index_addr(n, NULL);
-            return load_elem(n->left_child->type, p);
+            return load_elem(index_array_type(n), p);
         }
         case ND_LEN: {
             V a = gen_expr(n->left_child);
@@ -2382,6 +2441,15 @@ static void emit_prelude_init(Function* init) {
     }
     fn_begin(init);
     cur_ret = 'v';
+    buf_puts(&out_globals, "@prelude_initialized = internal global i1 false\n");
+    V ready = tmp('b');
+    ln("%s = load i1, ptr @prelude_initialized", ready.s);
+    int done = new_id(), start = new_id();
+    term("br i1 %s, label %%L%d, label %%L%d", ready.s, done, start);
+    emit_label(done);
+    term("ret void");
+    emit_label(start);
+    ln("store i1 true, ptr @prelude_initialized");
     int i = 0;
     for (Node* s = body; s; s = s->next, i++) {
         if (include[i]) {
@@ -2509,6 +2577,7 @@ static bool name_is_noreturn(const char* name) {
 typedef struct {
     RtItem* items;
     int n, cap;
+    Buf types;
 } RtTable;
 
 static void rt_table_add(RtTable* t, char* name, char* text) {
@@ -2548,6 +2617,9 @@ static void parse_runtime(RtTable* table, const char* src) {
             append_cleaned_line(&item, p, len, name && name_is_noreturn(name));
             buf_puts(&item, "\n");
             rt_table_add(table, name, item.p);
+        } else if (p[0] == '%') {
+            buf_putn(&table->types, p, len);
+            buf_puts(&table->types, "\n");
         } else if (p[0] == '@') {
             char* name = name_after_at(p, len);
             Buf item = {0};
@@ -2614,6 +2686,9 @@ static void append_runtime(Buf* out, const char* user_text) {
     }
     rt_include_refs(&table, user_text);
     buf_puts(out, "\n; ---- runtime ----\n");
+    if (table.types.n) {
+        buf_putn(out, table.types.p, table.types.n);
+    }
     // 宣言・定数を先に、定義を後に
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < table.n; i++) {
@@ -2637,6 +2712,7 @@ static void append_runtime(Buf* out, const char* user_text) {
         free(table.items[i].text);
     }
     free(table.items);
+    free(table.types.p);
     free(src);
 }
 
@@ -2648,6 +2724,7 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
         unsupported("--debug と実行モード（Phase 3 で対応予定。-o / -S では既定で提出モード）");
     }
     prog_head = prog;
+    zero_lit = register_str_lit("0", 1);
     Function* main_fn = NULL;
     Function* init_fn = NULL;
     for (Function* fn = prog; fn; fn = fn->next) {

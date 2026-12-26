@@ -18,7 +18,7 @@ ifneq ($(shell command -v $(CLANG) 2>/dev/null),)
 spell: | runtime.ll
 endif
 
-runtime.ll: llvm/runtime.c spell.h common/context.h
+runtime.ll: llvm/runtime.c llvm/runtime_abi.h spell.h common/context.h
 	NIX_HARDENING_ENABLE= $(CLANG) -O1 -S -emit-llvm -fno-unwind-tables \
 		-fno-asynchronous-unwind-tables -fno-stack-protector -fno-ident \
 		-Wno-unused-command-line-argument -o $@ $<
@@ -36,6 +36,7 @@ asm-post: spell asm_post.sp prelude.sp $(wildcard std/*.sp)
 	./spell -o $@ asm_post.sp
 
 $(OBJS): spell.h common/context.h
+llvm/llvm_emit.o: llvm/runtime_abi.h
 hir/hir.o: hir/hir.h
 mir/mir.o mir/mir_opt.o mir/mir_analysis.o: mir/mir.h hir/hir.h
 lir/lir.o: lir/lir.h mir/mir.h hir/hir.h

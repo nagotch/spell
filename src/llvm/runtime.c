@@ -15,6 +15,7 @@
 //  - スカラー要素の配列と単独の str は、型検査が所有を確定した箇所で解放する。
 
 #include "../spell.h"
+#include "runtime_abi.h"
 #include <unistd.h>
 
 typedef int64_t i64;
@@ -207,6 +208,17 @@ RT void spell_array_drop_ref(void** data, DropValue drop) {
     free(header);
 }
 
+RT i64 spell_array_shrink(void* data, DropValue drop) {
+    ArrayHeader* h = header_of(data);
+    if (h->len > 0) {
+        h->len--;
+        if (drop) {
+            drop(((void**)data)[h->len]);
+        }
+    }
+    return 0;
+}
+
 RT void* spell_array_fill_ref(i64 n, void* value, CopyValue copy) {
     void** result = block_alloc(n, sizeof(*result), 0);
     for (i64 i = 0; i < n; i++) {
@@ -221,6 +233,87 @@ RT void* spell_array_fill_record(i64 n, void* value, i64 stride) {
         memcpy(result + i * stride, value, (size_t)stride);
     }
     return result;
+}
+
+RT i64 spell_char_array_eq(void* a, void* b) {
+    i64 n = header_of(a)->len;
+    return n == header_of(b)->len && memcmp(a, b, (size_t)n) == 0;
+}
+
+RT i64 spell_int_array_eq(i64* a, i64* b) {
+    i64 n = header_of(a)->len;
+    return n == header_of(b)->len && memcmp(a, b, (size_t)n * sizeof(*a)) == 0;
+}
+
+RT i64 spell_int_array_lt(i64* a, i64* b) {
+    i64 na = header_of(a)->len, nb = header_of(b)->len;
+    i64 n = na < nb ? na : nb;
+    for (i64 i = 0; i < n; i++) {
+        if (a[i] != b[i]) return a[i] < b[i];
+    }
+    return na < nb;
+}
+
+RT i64 spell_int_array_count(i64* data, i64 value) {
+    i64 count = 0, n = header_of(data)->len;
+    for (i64 i = 0; i < n; i++) {
+        count += data[i] == value;
+    }
+    return count;
+}
+
+RT i64 spell_int_array_contains(i64* data, i64 value) {
+    i64 n = header_of(data)->len;
+    for (i64 i = 0; i < n; i++) {
+        if (data[i] == value) return 1;
+    }
+    return 0;
+}
+
+RT i64 spell_int_array_sum(i64* data) {
+    uint64_t sum = 0;
+    i64 n = header_of(data)->len;
+    for (i64 i = 0; i < n; i++) {
+        sum += (uint64_t)data[i];
+    }
+    return (i64)sum;
+}
+
+static inline i64 array_extreme(i64* data, i64 best, bool min) {
+    i64 n = header_of(data)->len;
+    for (i64 i = 1; i < n; i++) {
+        if (min ? data[i] < best : data[i] > best) best = data[i];
+    }
+    return best;
+}
+
+RT i64 spell_int_array_min(i64* data, i64 initial) { return array_extreme(data, initial, true); }
+RT i64 spell_int_array_max(i64* data, i64 initial) { return array_extreme(data, initial, false); }
+
+RT void* spell_int_array_rev(i64* data) {
+    i64 n = header_of(data)->len;
+    i64* result = block_alloc(n, sizeof(*result), 0);
+    for (i64 i = 0; i < n; i++) {
+        result[i] = data[n - 1 - i];
+    }
+    return result;
+}
+
+RT void* spell_int_array_add(i64* a, i64* b) {
+    i64 na = header_of(a)->len, nb = header_of(b)->len;
+    i64* result = block_alloc(na + nb, sizeof(*result), 0);
+    memcpy(result, a, (size_t)na * sizeof(*result));
+    memcpy(result + na, b, (size_t)nb * sizeof(*result));
+    return result;
+}
+
+RT i64 spell_int_array_hash(i64* data) {
+    uint64_t h = 5381;
+    i64 n = header_of(data)->len;
+    for (i64 i = 0; i < n; i++) {
+        h = h * 1000000007 + (uint64_t)data[i];
+    }
+    return (i64)h;
 }
 
 // ---- 算術 ----
@@ -250,6 +343,15 @@ static inline i64 clamp_inf(i64 x) { return x > INF ? INF : x < -INF ? -INF : x;
 static inline int is_inf(i64 x) { return x == INF || x == -INF; }
 
 RT i64 spell_widen(i64 x) { return clamp_inf(x); }
+
+RT void* spell_widen_array(i64* data) {
+    i64 n = header_of(data)->len;
+    i64* result = block_alloc(n, sizeof(*result), 0);
+    for (i64 i = 0; i < n; i++) {
+        result[i] = clamp_inf(data[i]);
+    }
+    return result;
+}
 
 RT i64 spell_inf_add(i64 a, i64 b) {
     if (is_inf(a)) {
@@ -403,6 +505,220 @@ RT void* spell_str_join(void* sep, Str** parts) {
     return spell_str_alloc(chars);
 }
 
+RT void spell_str_pin(Str* str) { str->count = STR_COUNT_IMMORTAL; }
+
+RT void* spell_str_own(Str* str) {
+    if (str->count == 1) return str;
+    Str* result = spell_str_alloc(spell_array_copy(str->chars, 0, 1));
+    spell_str_release(str);
+    return result;
+}
+
+RT void* spell_str_append(Str* str, Str* suffix) {
+    if (str->count != 1) {
+        Str* result = spell_str_add(str->chars, suffix->chars);
+        spell_str_release(str);
+        return result;
+    }
+    char* data = str->chars;
+    i64 old = header_of(data)->len, added = header_of(suffix->chars)->len;
+    i64 len = old + added;
+    if (len > header_of(data)->cap) {
+        i64 cap = len < 12 ? 24 : len * 2;
+        ArrayHeader* h = realloc(header_of(data), sizeof(*h) + (size_t)cap);
+        h->cap = cap;
+        str->chars = data = (char*)(h + 1);
+    }
+    memcpy(data + old, suffix->chars, (size_t)added);
+    header_of(data)->len = len;
+    return str;
+}
+
+RT void* spell_str_writeback(Str* str, Str** place, i64 index, i64 ch) {
+    if (*place != str) return str;
+    if (str->count != 2) {
+        Str* result = spell_str_alloc(spell_array_copy(str->chars, 0, 1));
+        result->count = 2;
+        spell_str_release(str);
+        spell_str_release(str);
+        *place = str = result;
+    }
+    ((unsigned char*)str->chars)[index] = (unsigned char)ch;
+    return str;
+}
+
+RT i64 spell_str_lt(void* a, void* b) {
+    i64 na = header_of(a)->len, nb = header_of(b)->len;
+    int cmp = memcmp(a, b, (size_t)(na < nb ? na : nb));
+    return cmp < 0 || (cmp == 0 && na < nb);
+}
+
+RT i64 spell_str_starts_with(void* a, void* b) {
+    i64 n = header_of(b)->len;
+    return n <= header_of(a)->len && memcmp(a, b, (size_t)n) == 0;
+}
+
+RT i64 spell_str_ends_with(char* a, void* b) {
+    i64 na = header_of(a)->len, nb = header_of(b)->len;
+    return nb <= na && memcmp(a + na - nb, b, (size_t)nb) == 0;
+}
+
+static i64 find_chars(const char* chars, i64 n, const char* needle, i64 m) {
+    if (m == 0) return 0;
+    const char* start = chars;
+    while (n >= m) {
+        const char* candidate = memchr(chars, (unsigned char)needle[0], (size_t)(n - m + 1));
+        if (!candidate) return -1;
+        if (memcmp(candidate, needle, (size_t)m) == 0) return candidate - start;
+        n -= candidate - chars + 1;
+        chars = candidate + 1;
+    }
+    return -1;
+}
+
+RT i64 spell_str_find(char* chars, char* needle) {
+    return find_chars(chars, header_of(chars)->len, needle, header_of(needle)->len);
+}
+
+RT i64 spell_str_count(char* chars, char* needle) {
+    i64 n = header_of(chars)->len, m = header_of(needle)->len, count = 0;
+    if (m == 0) return n + 1;
+    if (m == 1) {
+        for (i64 i = 0; i < n; i++) count += chars[i] == needle[0];
+        return count;
+    }
+    for (i64 i = 0; i <= n - m;) {
+        i64 match = find_chars(chars + i, n - i, needle, m);
+        if (match < 0) break;
+        i += match + m;
+        count++;
+    }
+    return count;
+}
+
+RT void* spell_str_replace(char* chars, char* old, char* replacement) {
+    i64 n = header_of(chars)->len, m = header_of(old)->len, r = header_of(replacement)->len;
+    i64 count = spell_str_count(chars, old);
+    char* result = block_alloc(n + count * (r - m), 1, 0);
+    char* dest = result;
+    if (m == 0) {
+        memcpy(dest, replacement, (size_t)r);
+        dest += r;
+        for (i64 i = 0; i < n; i++) {
+            *dest++ = chars[i];
+            memcpy(dest, replacement, (size_t)r);
+            dest += r;
+        }
+    } else {
+        i64 i = 0;
+        for (i64 j = 0; j < count; j++) {
+            i64 match = find_chars(chars + i, n - i, old, m);
+            memcpy(dest, chars + i, (size_t)match);
+            dest += match;
+            memcpy(dest, replacement, (size_t)r);
+            dest += r;
+            i += match + m;
+        }
+        memcpy(dest, chars + i, (size_t)(n - i));
+    }
+    return spell_str_alloc(result);
+}
+
+RT void* spell_str_mul(char* chars, i64 count) {
+    i64 n = header_of(chars)->len;
+    if (count <= 0 || n == 0) return spell_str_alloc(block_alloc(0, 1, 0));
+    i64 total = n * count;
+    char* result = block_alloc(total, 1, 0);
+    memcpy(result, chars, (size_t)n);
+    for (i64 filled = n; filled < total;) {
+        i64 rest = total - filled;
+        i64 step = filled < rest ? filled : rest;
+        memcpy(result + filled, result, (size_t)step);
+        filled += step;
+    }
+    return spell_str_alloc(result);
+}
+
+static inline void* str_ascii_case(unsigned char* chars, bool lower) {
+    i64 n = header_of(chars)->len;
+    unsigned char* result = block_alloc(n, 1, 0);
+    unsigned char base = lower ? 'A' : 'a';
+    for (i64 i = 0; i < n; i++) {
+        unsigned char c = chars[i];
+        result[i] = (unsigned)(c - base) < 26 ? c ^ 32 : c;
+    }
+    return spell_str_alloc(result);
+}
+
+RT void* spell_str_lower(unsigned char* chars) { return str_ascii_case(chars, true); }
+RT void* spell_str_upper(unsigned char* chars) { return str_ascii_case(chars, false); }
+
+static inline bool ascii_space(unsigned char c) { return c == ' ' || (c >= 9 && c <= 13); }
+
+RT void* spell_str_strip(unsigned char* chars) {
+    i64 lo = 0, hi = header_of(chars)->len;
+    while (lo < hi && ascii_space(chars[lo])) lo++;
+    while (lo < hi && ascii_space(chars[hi - 1])) hi--;
+    return spell_str_alloc(array_slice(chars, lo, hi, 1));
+}
+
+RT void* spell_str_rev(char* chars) {
+    i64 n = header_of(chars)->len;
+    char* result = block_alloc(n, 1, 0);
+    for (i64 i = 0; i < n; i++) result[i] = chars[n - 1 - i];
+    return spell_str_alloc(result);
+}
+
+RT i64 spell_str_to_int(unsigned char* chars) {
+    i64 i = 0, n = header_of(chars)->len;
+    while (i < n && ascii_space(chars[i])) i++;
+    bool negative = i < n && chars[i] == '-';
+    if (i < n && (negative || chars[i] == '+')) i++;
+    uint64_t value = 0;
+    while (i < n && chars[i] >= '0' && chars[i] <= '9') {
+        value = value * 10 + chars[i++] - '0';
+    }
+    return (i64)(negative ? 0 - value : value);
+}
+
+RT i64 spell_str_hash(unsigned char* chars) {
+    uint64_t h = 5381;
+    i64 n = header_of(chars)->len;
+    for (i64 i = 0; i < n; i++) h = h * 1000000007 + chars[i];
+    return (i64)h;
+}
+
+static const char* fstr_chars(FstrPart* part, Str* zero, i64* len) {
+    if (part->kind == FSTR_INTEGER && part->value != 0) {
+        char* end = part->digits + sizeof(part->digits);
+        char* digits = int_digits(end, part->value);
+        *len = end - digits;
+        return digits;
+    }
+    Str* str = part->kind == FSTR_INTEGER ? zero : (Str*)(uintptr_t)part->value;
+    *len = header_of(str->chars)->len;
+    return str->chars;
+}
+
+RT void* spell_fstr(FstrPart* parts, i64 count, Str* zero) {
+    i64 total = 0;
+    for (i64 i = 0; i < count; i++) {
+        i64 len;
+        fstr_chars(&parts[i], zero, &len);
+        total += len;
+    }
+    char* result = block_alloc(total, 1, 0);
+    char* dest = result;
+    for (i64 i = 0; i < count; i++) {
+        i64 len;
+        const char* chars = fstr_chars(&parts[i], zero, &len);
+        memcpy(dest, chars, (size_t)len);
+        dest += len;
+        if (parts[i].kind == FSTR_OWNED_STR) spell_str_release((Str*)(uintptr_t)parts[i].value);
+    }
+    return spell_str_alloc(result);
+}
+
 RT void* spell_float_to_str(double value) {
     char buf[64];
     int len = snprintf(buf, sizeof(buf), "%.15g", value);
@@ -439,6 +755,18 @@ RT i64 spell_print_str(void* chars) {
         fwrite(chars, 1, (size_t)len, stdout);
     }
     return 0;
+}
+
+RT i64 spell_stderr_chars(void* chars) {
+    char* p = chars;
+    size_t len = (size_t)header_of(chars)->len;
+    while (len) {
+        ssize_t n = write(2, p, len);
+        if (n <= 0) break;
+        p += n;
+        len -= (size_t)n;
+    }
+    return p - (char*)chars;
 }
 
 // 標準入力（fd 0）の全内容を [char] 配列として読む
