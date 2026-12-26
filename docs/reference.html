@@ -1652,6 +1652,7 @@ A ab</pre>
   <tr><td><code>__bool__</code></td><td>空でなければ真（条件での判定）</td></tr>
   <tr><td><code>__iter__</code></td><td>要素の走査（<code>ArrayIter</code>）。ただし <code>for</code> の対象が変数・フィールド・添え字で辿れる配列のときは、イテレータを介さず元の配列そのものを回る（借用）。その場合、ループ変数への代入は元の配列へ書き戻され、要素が配列なら要素経由の書き換えも届き、容量内の append は反復にも増える。対象が呼び出し結果などの一時値のときは、イテレータが受け取った時点のスナップショットを回る（書き戻しはスナップショットに効く。文字列の反復では元の文字列へ届く）</td></tr>
   <tr><td><code>rev</code></td><td>逆順にした新しい配列（元の配列は変わらない）</td></tr>
+  <tr><td><code>transpose</code> / <code>rotate_cw</code> / <code>rotate_ccw</code></td><td>2 次元グリッド（<code>[[T]]</code> と <code>[str]</code>）の転置・時計回り 90 度回転・反時計回り 90 度回転を新しい配列で返す（元は変わらない。プロパティとして <code>g.rotate_cw</code> と書く）。<code>rotate_cw = g.rev.transpose</code>、<code>rotate_ccw = g.transpose.rev</code>。空配列は空配列。行の長さがそろっていなければ実行時エラー「エラー: 行の長さがそろっていません」（debug では標準ライブラリ内の位置と呼び出し元の行つき、提出では位置なし）。h×0 のグリッドの転置は <code>[]</code>。O(h·w)</td></tr>
   <tr><td><code>sort()</code></td><td>昇順に並べ替える（インプレース）。安定ソートではない（等しい要素の前後関係は保たれない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr><td><code>sorted()</code></td><td>並べ替えた新しい配列（元の配列は変わらない）。要素型に <code>__lt__</code> が必要</td></tr>
   <tr><td><code>unique()</code></td><td>最初の出現順で重複を除いた新しい配列。元の配列は変わらない。要素型は Dict のキーと同じ条件、平均 O(n)</td></tr>

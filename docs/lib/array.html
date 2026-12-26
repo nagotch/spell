@@ -163,6 +163,7 @@
   <tr id="m-count"><td><code>count(v: T) -&gt; int</code></td><td><code>v</code> と等しい要素の個数。等しさは要素型の <code>==</code> で判定する</td></tr>
   <tr id="m-in"><td><code>__contains__(v: T) -&gt; bool</code></td><td><code>v</code> と等しい要素があるかどうか（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する</td></tr>
   <tr id="m-rev"><td><code>rev</code></td><td>逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）</td></tr>
+  <tr id="m-transpose"><td><code>transpose / rotate_cw / rotate_ccw</code></td><td>2 次元グリッド（<code>[[T]]</code> と <code>[str]</code>）の転置・時計回り 90 度回転・反時計回り 90 度回転を新しい配列で返す（元は変わらない。プロパティとして <code>g.rotate_cw</code> と書く）。<code>rotate_cw</code> は <code>g.rev.transpose</code>、<code>rotate_ccw</code> は <code>g.transpose.rev</code> と同じ。空配列は空配列。行の長さがそろっていなければ実行時エラー（「行の長さがそろっていません」。debug では位置つき）。h×0 のグリッドの転置は <code>[]</code>。O(h·w)</td></tr>
   <tr id="m-sort_by"><td><code>sort_by(key: fn(T) -&gt; U)</code></td><td>キー関数 <code>key</code> の昇順でインプレースに安定ソートする。<code>key</code> は各要素について先頭から1回だけ評価される。<code>ro</code> の配列には呼べない</td></tr>
   <tr id="m-sorted_by"><td><code>sorted_by(key: fn(T) -&gt; U) -&gt; [T]</code></td><td>キー関数 <code>key</code> の昇順で安定ソートした新しい配列。キー型 <code>U</code> は <code>&lt;</code> が使える型（<code>int</code>・<code>inf</code>・<code>str</code>・配列・タプル・<code>__lt__</code> を持つクラスなど。<code>bool</code> は不可）。最悪 O(n log n)</td></tr>
   <tr id="m-sort_with"><td><code>sort_with(cmp: fn(T, T) -&gt; bool)</code></td><td>比較関数 <code>cmp(a, b)</code>（<code>a</code> が <code>b</code> より厳密に前なら真。C++ 式）でインプレースに安定ソートする。<code>ro</code> の配列には呼べない</td></tr>
@@ -362,6 +363,31 @@ true true</pre>
 <pre>1 2 3
 0 0 0
 3 2 1</pre>
+</figure>
+<figure class="code">
+  <figcaption>例 — 転置と回転</figcaption>
+<pre>g = [[1, 2, 3], [4, 5, 6]]
+&lt;&lt; g.transpose
+&lt;&lt; g.rotate_cw
+&lt;&lt; g.rotate_ccw
+s = ["ab#", "..."]
+for r in s.rotate_cw:
+    &lt;&lt; r</pre>
+</figure>
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 4
+2 5
+3 6
+4 1
+5 2
+6 3
+3 6
+2 5
+1 4
+.a
+.b
+.#</pre>
 </figure>
 <figure class="code">
   <figcaption>例 — 辞書順の比較</figcaption>

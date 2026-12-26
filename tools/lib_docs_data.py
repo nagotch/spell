@@ -333,6 +333,9 @@ PAGES = [
             ("__contains__(v: T) -> bool", "<code>v</code> と等しい要素があるかどうか"
              "（演算子 <code>v in a</code> の実体）。等しさは要素型の <code>==</code> で判定する", "in"),
             ("rev", "逆順にした新しい配列（元の配列は変わらない。プロパティとして <code>a.rev</code> と書く）", "rev"),
+            ("transpose / rotate_cw / rotate_ccw", "2 次元グリッド（<code>[[T]]</code> と <code>[str]</code>）の転置・時計回り 90 度回転・反時計回り 90 度回転を新しい配列で返す（元は変わらない。プロパティとして <code>g.rotate_cw</code> と書く）。"
+             "<code>rotate_cw</code> は <code>g.rev.transpose</code>、<code>rotate_ccw</code> は <code>g.transpose.rev</code> と同じ。空配列は空配列。"
+             "行の長さがそろっていなければ実行時エラー（「行の長さがそろっていません」。debug では位置つき）。h×0 のグリッドの転置は <code>[]</code>。O(h·w)", "transpose"),
             ("sort_by(key: fn(T) -> U)", "キー関数 <code>key</code> の昇順でインプレースに安定ソートする。"
              "<code>key</code> は各要素について先頭から1回だけ評価される。<code>ro</code> の配列には呼べない", "sort_by"),
             ("sorted_by(key: fn(T) -> U) -> [T]", "キー関数 <code>key</code> の昇順で安定ソートした新しい配列。"
@@ -445,6 +448,11 @@ PAGES = [
             "title": "連結・繰り返し・逆順",
             "code": "<< [1, 2] + [3]\n<< [0] * 3\n<< [1, 2, 3].rev",
             "stdout": "1 2 3\n0 0 0\n3 2 1\n",
+        }),
+        ("example", {
+            "title": "転置と回転",
+            "code": "g = [[1, 2, 3], [4, 5, 6]]\n<< g.transpose\n<< g.rotate_cw\n<< g.rotate_ccw\ns = [\"ab#\", \"...\"]\nfor r in s.rotate_cw:\n    << r",
+            "stdout": "1 4\n2 5\n3 6\n4 1\n5 2\n6 3\n3 6\n2 5\n1 4\n.a\n.b\n.#\n",
         }),
         ("example", {
             "title": "辞書順の比較",
