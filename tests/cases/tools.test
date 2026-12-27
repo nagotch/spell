@@ -100,6 +100,8 @@
 === nasm2gas-tailcall
 --- script
 "$PYTHON" "$TESTS/tools/test_nasm2gas_tailcall.py"
+--- asm-only
+nasm2gas.py（アセンブリ提出の変換）の検査
 
 === c-for-lsp
 --- script

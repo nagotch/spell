@@ -3,6 +3,8 @@
 import json
 import subprocess
 import tempfile
+
+import backend
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "src"
@@ -31,7 +33,7 @@ with tempfile.TemporaryDirectory() as temporary:
     work = Path(temporary)
     for source, line, start, _ in CASES:
         (work / "main.sp").write_text(source)
-        result = subprocess.run([SRC / "spell", "-S", "-o", "out", "main.sp"], cwd=work,
+        result = subprocess.run([SRC / "spell", *backend.FLAGS, "-S", "-o", "out", "main.sp"], cwd=work,
                                 capture_output=True, text=True, timeout=15)
         expected = f"main.sp:{line + 1}:{start + 1}: "
         assert result.returncode == 1 and result.stderr.startswith(expected), (source, result)

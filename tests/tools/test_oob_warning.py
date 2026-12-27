@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import backend
+
 SPELL = Path(__file__).resolve().parents[2] / "src" / "spell"
 
 
@@ -14,7 +16,7 @@ def compile_stderr(work, name, source, extra_args, env=None):
     path.write_text(source)
     out = work / (name + ".out")
     result = subprocess.run(
-        [str(SPELL), *extra_args, "-o", str(out), str(path)],
+        [str(SPELL), *backend.FLAGS, *extra_args, "-o", str(out), str(path)],
         cwd=work,
         env=env,
         capture_output=True,
@@ -30,7 +32,7 @@ def compile_pty_stderr(work, name, source, extra_args, env):
     out = work / (name + ".out")
     master, slave = pty.openpty()
     proc = subprocess.Popen(
-        [str(SPELL), *extra_args, "-o", str(out), str(path)],
+        [str(SPELL), *backend.FLAGS, *extra_args, "-o", str(out), str(path)],
         cwd=work,
         env=env,
         stdout=subprocess.DEVNULL,
@@ -96,7 +98,7 @@ def main():
         run_src = work / "repro_run.sp"
         run_src.write_text(repro)
         run_res = subprocess.run(
-            [str(SPELL), str(run_src)],
+            [str(SPELL), *backend.FLAGS, str(run_src)],
             cwd=work,
             env=dict(os.environ, HOME=str(home)),
             capture_output=True,

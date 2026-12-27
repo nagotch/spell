@@ -7,8 +7,14 @@ import signal
 import subprocess
 import tempfile
 
+import backend
+
 
 SPELL = Path(__file__).resolve().parents[2] / "src" / "spell"
+# 実行モードがリンクに使うツールと、生成物を決めるコンパイラの部品
+LINKER = "clang" if backend.LLVM else "cc"
+PART = "runtime.ll" if backend.LLVM else "asm-post"
+EXT = backend.EXT
 
 
 def test_run(work):
@@ -16,7 +22,7 @@ def test_run(work):
     cache = work / ".cache" / "spell"
 
     def run(*args, input="", environment=env):
-        return subprocess.run([SPELL, *args], cwd=work, env=environment,
+        return subprocess.run([SPELL, *backend.FLAGS, *args], cwd=work, env=environment,
                               input=input, capture_output=True, text=True, timeout=15)
 
     def binaries():
@@ -36,7 +42,7 @@ def test_run(work):
 
     program.write_text('print(read_int() + 3);\n')
     result = run("main.sp", input="40\n", environment=no_cc)
-    assert result.returncode != 0 and "cc:" in result.stderr, result
+    assert result.returncode != 0 and f"{LINKER}:" in result.stderr, result
     assert binaries() == {first}
     result = run("main.sp", input="40\n")
     assert (result.returncode, result.stdout) == (0, "43\n"), result
@@ -89,10 +95,10 @@ def test_run(work):
         assert result.returncode != 0 and flag in result.stderr, result
 
     result = run("--submit", "-S", "-o", "submission", "main.sp")
-    assert result.returncode == 0 and (work / "submission.s").is_file(), result
+    assert result.returncode == 0 and (work / f"submission{EXT}").is_file(), result
     assert not (work / "submission").exists()
     result = run("-o", "my program", "main.sp")
-    assert result.returncode == 0 and not (work / "my program.s").exists(), result
+    assert result.returncode == 0 and not (work / f"my program{EXT}").exists(), result
     assert subprocess.check_output([work / "my program"], text=True) == "42\n"
 
     # The cache also invalidates when the compiler, asm-post or prelude is replaced.
@@ -101,12 +107,14 @@ def test_run(work):
     shutil.copyfile(SPELL, copy)
     copy.chmod(0o755)
     shutil.copyfile(SPELL.with_name("prelude.sp"), prelude)
-    post = work / "asm-post"
-    shutil.copy(SPELL.with_name("asm-post"), post)
+    shutil.copy(SPELL.with_name("asm-post"), work / "asm-post")
+    if backend.LLVM:
+        shutil.copyfile(SPELL.with_name("runtime.ll"), work / "runtime.ll")
+    part = work / PART
     shutil.copytree(SPELL.with_name("std"), work / "std", dirs_exist_ok=True)
 
     def run_copy(environment):
-        return subprocess.run([copy, "main.sp"], cwd=work, env=environment,
+        return subprocess.run([copy, *backend.FLAGS, "main.sp"], cwd=work, env=environment,
                               capture_output=True, text=True, timeout=15)
 
     assert run_copy(env).stdout == "42\n"
@@ -114,7 +122,7 @@ def test_run(work):
     os.utime(copy, (1, 1))
     assert run_copy(no_cc).returncode != 0
     assert run_copy(env).stdout == "42\n"
-    os.utime(post, (1, 1))
+    os.utime(part, (1, 1))
     assert run_copy(no_cc).returncode != 0
     assert run_copy(env).stdout == "42\n"
     with prelude.open("a") as file:
@@ -128,7 +136,7 @@ def test_run(work):
     (work / "imports.sp").write_text("from outer import f\nprint(f())\n")
 
     def run_imports(environment):
-        return subprocess.run([copy, "imports.sp"], cwd=work, env=environment,
+        return subprocess.run([copy, *backend.FLAGS, "imports.sp"], cwd=work, env=environment,
                               capture_output=True, text=True, timeout=15)
 
     assert run_imports(env).stdout == "1\n"
@@ -184,7 +192,8 @@ def test_run(work):
     # The unlimited invocation waits for input across the default deadline.
     blocked = work / "blocked.sp"
     blocked.write_text('print(read_int());\n')
-    with subprocess.Popen([SPELL, "blocked.sp", "--timeout", "0"], cwd=work, env=env,
+    command = [SPELL, *backend.FLAGS, "blocked.sp", "--timeout", "0"]
+    with subprocess.Popen(command, cwd=work, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, start_new_session=True) as unlimited:
         try:
@@ -200,7 +209,7 @@ def test_run(work):
     blocked.write_text('eprint("ready");\nprint(read_int());\n')
     # A background test runner can inherit SIGINT ignored. Recreate the
     # disposition a foreground command gets before sending the group signal.
-    with subprocess.Popen([SPELL, "blocked.sp", "--timeout", "0"], cwd=work, env=env,
+    with subprocess.Popen(command, cwd=work, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, start_new_session=True,
                           preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)) as interrupted:
@@ -220,7 +229,7 @@ def test_stdin(work):
     env = dict(os.environ, HOME=str(work))
 
     def compile_mode(mode):
-        subprocess.run([SPELL, mode, "-o", "program", "main.sp"],
+        subprocess.run([SPELL, *backend.FLAGS, mode, "-o", "program", "main.sp"],
                        cwd=work, env=env, check=True, timeout=15)
         return [work / "program"]
 
@@ -256,7 +265,7 @@ def test_stdin(work):
     result = run(compile_mode("--submit"), sample)
     assert (result.returncode, result.stdout, result.stderr) == expected, result
     assert without_eof(compile_mode("--debug"), sample) == expected
-    assert without_eof([SPELL, "main.sp"], sample) == expected
+    assert without_eof([SPELL, *backend.FLAGS, "main.sp"], sample) == expected
 
     program.write_text(
         'print(read_token().len);\n'
@@ -279,13 +288,13 @@ def test_stdin(work):
     access_line = next(number for number, line in enumerate(core.read_text().splitlines(), 1)
                        if line.strip() == "return __char_strs[self._chars[i]];")
     location = f"std/core.sp: {access_line}行目".encode()
-    for command in (compile_mode("--debug"), [SPELL, "main.sp"]):
+    for command in (compile_mode("--debug"), [SPELL, *backend.FLAGS, "main.sp"]):
         result = run(command, b"")
         assert result.returncode == 1 and location in result.stderr, result
         assert "呼び出し元: main.sp: 3行目" in result.stderr.decode(), result
 
     program.write_text('print(\n    read_ints(2)\n);\n')
-    result = without_eof([SPELL, "main.sp", "--timeout", "0.5"], b"42\n")
+    result = without_eof([SPELL, *backend.FLAGS, "main.sp", "--timeout", "0.5"], b"42\n")
     assert result[0] == 124 and result[1] == b"", result
     assert "std/io.sp:" in result[2].decode(), result
     assert "呼び出し元: main.sp:2" in result[2].decode(), result
@@ -297,7 +306,7 @@ def test_assembly_output(work):
     (work / "main.sp").write_text('print(42);\n')
 
     def run(*args, environment=env):
-        return subprocess.run([SPELL, *args], cwd=work, env=environment,
+        return subprocess.run([SPELL, *backend.FLAGS, *args], cwd=work, env=environment,
                               capture_output=True, text=True, timeout=15)
 
     def names():
@@ -315,24 +324,24 @@ def test_assembly_output(work):
 
     # -S alone is named after the input file, not a.out.s.
     assert run("-S", "main.sp").returncode == 0
-    assert names() == {"main.sp", "main.s"}
-    assembly = (work / "main.s").read_text()
-    (work / "main.s").unlink()
+    assert names() == {"main.sp", f"main{EXT}"}
+    assembly = (work / f"main{EXT}").read_text()
+    (work / f"main{EXT}").unlink()
 
-    # -S -o writes <out>.s (or <out> when it already ends in .s) and no executable.
+    # -S -o writes <out>.s / <out>.ll (or <out> when it already has the extension) and no executable.
     assert run("-S", "-o", "foo", "main.sp").returncode == 0
-    assert run("-S", "-o", "bar.s", "main.sp").returncode == 0
-    assert names() == {"main.sp", "foo.s", "bar.s"}
-    assert (work / "foo.s").read_text() == (work / "bar.s").read_text() == assembly
-    (work / "foo.s").unlink()
-    (work / "bar.s").unlink()
+    assert run("-S", "-o", f"bar{EXT}", "main.sp").returncode == 0
+    assert names() == {"main.sp", f"foo{EXT}", f"bar{EXT}"}
+    assert (work / f"foo{EXT}").read_text() == (work / f"bar{EXT}").read_text() == assembly
+    (work / f"foo{EXT}").unlink()
+    (work / f"bar{EXT}").unlink()
 
     # An input in another directory still writes next to the working directory.
     (work / "sub").mkdir()
     (work / "sub" / "prog.sp").write_text('print(1);\n')
     assert run("-S", "sub/prog.sp").returncode == 0
-    assert (work / "prog.s").is_file() and not (work / "sub" / "prog.s").exists()
-    (work / "prog.s").unlink()
+    assert (work / f"prog{EXT}").is_file() and not (work / "sub" / f"prog{EXT}").exists()
+    (work / f"prog{EXT}").unlink()
 
     # The cache honors an absolute XDG_CACHE_HOME and ignores a relative one.
     xdg = work / "xdg"

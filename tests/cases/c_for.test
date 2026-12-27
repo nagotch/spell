@@ -495,7 +495,13 @@ EOF
 cd "$DIR"
 "$SPELL" -S -o f f.sp < /dev/null
 "$SPELL" -S -o w w.sp < /dev/null
-count() { awk '/^spell_f_sum_up:$/ { m = 1; next } m && /^[.]global/ { m = 0 } m && /^ / { c++ } END { print c }' "$1"; }
+if [ "${SPELL_TEST_BACKEND:-}" = llvm ]; then
+    # LLVM はループの形を整えるので、最適化後の命令数（プログラム全体）で比べる
+    for p in f w; do clang -O2 -S -Wno-override-module -o $p.s $p.ll; done
+    count() { grep -c '^[[:space:]][a-z]' "$1"; }
+else
+    count() { awk '/^spell_f_sum_up:$/ { m = 1; next } m && /^[.]global/ { m = 0 } m && /^ / { c++ } END { print c }' "$1"; }
+fi
 test "$(count f.s)" -gt 20
 test "$(count f.s)" = "$(count w.s)"
 

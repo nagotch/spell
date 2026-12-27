@@ -1,9 +1,10 @@
 """Exercise input constraints through both execution and submission."""
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
+
+import backend
 
 
 SPELL = Path(__file__).resolve().parents[2] / "src" / "spell"
@@ -20,26 +21,33 @@ def test_constraints(work):
 
     def compile_source(source, *flags):
         program.write_text(source)
-        return run([SPELL, "-S", "-o", "program", *flags, program])
+        return run([SPELL, *backend.FLAGS, "-S", "-o", "program", *flags, program])
 
     def assembly(source, *flags):
         result = compile_source(source, *flags)
         assert result.returncode == 0, result
-        return (work / "program.s").read_text()
+        return backend.without_comments((work / f"program{backend.EXT}").read_text())
 
     def check_columns(asm):
-        main = asm.split("\nmain:\n", 1)[1].split("\n__rt_", 1)[0]
-        return len(re.findall(r"^\s+j\w+ __rt_spell_index_error$", main, re.M))
+        return backend.bounds_checks(asm, rest=True)
+
+    # debug の生成物に制約違反の検査が残るか。LLVM IR は関数名を持たないので文言で見る
+    def constraint_check(asm):
+        if backend.LLVM:
+            return "".join(f"\\{byte:02X}" for byte in "制約違反".encode()) in asm
+        return "__spell_input_constraint_failed" in asm
+
+    def run_program(source, data=""):
+        program.write_text(source)
+        return run([SPELL, *backend.FLAGS, program], data)
 
     def debug_failure(source, data, *words):
-        program.write_text(source)
-        result = run([SPELL, program], data)
+        result = run_program(source, data)
         assert result.returncode == 1 and result.stdout == "", result
         assert all(word in result.stderr for word in words), result
 
     def debug_output(source, data, output):
-        program.write_text(source)
-        result = run([SPELL, program], data)
+        result = run_program(source, data)
         assert (result.returncode, result.stdout, result.stderr) == (0, output, ""), result
 
     scalar = ">>n where(n >= 1)\n>>c- :: 0 <= c < n\n<<c\n"
@@ -49,7 +57,7 @@ def test_constraints(work):
     debug_failure(scalar, "3 0\n", "行 2", "0 <= c < n", "実値 0, -1")
     debug_failure(scalar, "3 4\n", "行 2", "0 <= c < n", "実値 3, 3")
     assembly(scalar, "--debug")
-    built = run(["cc", "-o", "program", "program.s"])
+    built = run(backend.link_command("program"))
     assert built.returncode == 0, built
     result = run(["./program"], "3 0\n")
     assert result.returncode == 1 and "実値 0, -1" in result.stderr, result
@@ -59,9 +67,9 @@ def test_constraints(work):
         "cnt = [0; n]\nx@a: cnt[x]++\n<<cnt\n"
     )
     debug_failure(array, "3 1 2 4\n", "行 2", "all(", "添字 2", "実値 3, 3")
-    result = run([SPELL, program], "0\n")
+    result = run([SPELL, *backend.FLAGS, program], "0\n")
     assert (result.returncode, result.stdout, result.stderr) == (0, "\n", ""), result
-    result = run([SPELL, program], "3 1 2 3\n")
+    result = run([SPELL, *backend.FLAGS, program], "3 1 2 3\n")
     assert (result.returncode, result.stdout, result.stderr) == (0, "1 1 1\n", ""), result
     assert check_columns(assembly(array, "--submit")) + 1 == check_columns(
         assembly(array.replace(" where(all(0 <= v && v < n for v in a))", "")))
@@ -84,7 +92,7 @@ def test_constraints(work):
     debug_failure(chain, "1 0 1000000001\n", "行 4", "実値 1000000001, 1000000000")
     submitted_chain = assembly(chain, "--submit")
     plain_chain = assembly(chain.replace(" :: 0<=l[i]<r[i]<=1e9", ""), "--submit")
-    assert "__spell_input_constraint_failed" not in submitted_chain
+    assert not constraint_check(submitted_chain)
     assert len(submitted_chain.splitlines()) == len(plain_chain.splitlines())
 
     indexed = ">>n i\n>>a[n] where(0 <= a[i] < n)\nb = [42; n]\n<<b[a[i]]\n"
@@ -94,7 +102,7 @@ def test_constraints(work):
     # cannot establish that evaluating a[i] itself is safe.
     indexed_asm = assembly(indexed, "--submit")
     plain_indexed = indexed.replace(" where(0 <= a[i] < n)", "")
-    assert "__spell_input_constraint_failed" not in indexed_asm
+    assert not constraint_check(indexed_asm)
     assert check_columns(indexed_asm) + 1 == check_columns(assembly(plain_indexed))
     for data in ("2 2 0 1\n", "2 -3 0 1\n", "0 0\n"):
         debug_failure(indexed, data, "範囲外", "2行目")
@@ -172,15 +180,14 @@ def test_constraints(work):
         ">>where\n>>x where\n>>y where(where >= 0)\n"
         "<<assume(where) + x + y\n"
     )
-    program.write_text(where)
-    result = run([SPELL, program], "1 2 3 4\n")
+    result = run_program(where, "1 2 3 4\n")
     assert (result.returncode, result.stdout, result.stderr) == (0, "10\n", ""), result
 
     unchecked = assembly(scalar, "--submit")
     plain = assembly(">>n\n>>c-\n<<c\n", "--submit")
     assert unchecked == plain
-    assert "__spell_input_constraint_failed" in assembly(scalar, "--debug")
-    result = run(["cc", "-o", "program", "program.s"])
+    assert constraint_check(assembly(scalar, "--debug"))
+    result = run(backend.link_command("program"))
     assert result.returncode == 0, result
     assert run(["./program"], "3 1\n").stdout == "0\n"
 

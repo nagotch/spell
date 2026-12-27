@@ -9,7 +9,7 @@
     tests/run.py --mode align -j 4
     tests/run.py --backend llvm   LLVM バックエンド（--backend=llvm）で実行する。
                                   未対応の構文は SKIP。asm-* / nasm の検査と
-                                  script は対象外
+                                  asm-only の付いたケースは対象外
 
 ケースファイル（tests/cases/*.test）の書式:
 
@@ -31,7 +31,8 @@
     compile        コンパイルに成功すること（生成物の検査用）
     error          コンパイラが終了コード 1 で失敗すること（message が必須）
     runtime-error  実行が終了コード 1 になること（message が必須）
-    script         本文を bash で実行し、終了コード 0 になること
+    script         本文を bash で実行し、終了コード 0 になること。--backend llvm では
+                   $SPELL が --backend=llvm を足し、SPELL_TEST_BACKEND=llvm になる
     run / compile などは `file=パス`（tests/ からの相対）で本文の代わりに
     ファイルを読める。
 
@@ -49,7 +50,7 @@
     asm-count N        一致する行数が N であること
     asm-awk            生成アセンブリに対する awk プログラム（終了コード 0）
     nasm [extern=名前] [got=名前]  nasm2gas.py で変換できること
-    asm-only                     LLVM で SKIP する理由を本文に書く
+    asm-only                     LLVM で SKIP する理由を本文に書く（script にも書ける）
 
 asm-* の見出しには `ere`（拡張正規表現）`fixed`（固定文字列）と、検査範囲を
 ラベル1つの本体に絞る `in=ラベルの正規表現`（`block` も付けると `.` で始まるラベルでも
@@ -92,7 +93,7 @@ UNUSED = {
                 "message", "message-grep", "err-awk"},
     "error": {"stdin", "args", "exit", "ulimit-v", "asm-has", "asm-lacks", "asm-count",
               "asm-awk", "nasm"},
-    "script": SECTIONS,
+    "script": SECTIONS - {"asm-only"},
 }
 # 行を足して書けるセクション以外は1ケースに1回だけ
 REPEATABLE = {"message", "message-grep", "env", "flags", "asm-has", "asm-lacks",
@@ -267,13 +268,16 @@ class Skip(Exception):
 
 
 class Context:
-    def __init__(self, case, mode, work, spell, funcs):
+    def __init__(self, case, mode, work, spell, funcs, script_spell):
         self.case, self.mode, self.work = case, mode, work
         self.spell, self.funcs = spell, funcs
+        # script に $SPELL として渡すもの（llvm では --backend=llvm を足すラッパー）
+        self.script_spell = script_spell
         home = work / "home"
         home.mkdir()
         self.env = {k: v for k, v in os.environ.items()
-                    if k not in ("SPELL_ASSERT_CALL_ALIGN", "XDG_CACHE_HOME")}
+                    if k not in ("SPELL_ASSERT_CALL_ALIGN", "SPELL_TEST_BACKEND",
+                                 "XDG_CACHE_HOME")}
         # spell の実行モードは $HOME/.cache/spell に書く。利用者の実キャッシュを
         # 触らないよう、ケースごとの一時ディレクトリを HOME にする
         self.env["HOME"] = str(home)
@@ -426,15 +430,15 @@ def execute(ctx):
     case = ctx.case
     llvm = ctx.mode == "llvm"
     if llvm:
-        if case.kind == "script":
-            raise Skip("script（アセンブリ版の spell を直接呼ぶ）")
         if case.one("asm-only"):
             raise Skip(" ".join(case.one("asm-only").items()))
         if case.kind == "compile" and has_asm_checks(case):
             raise Skip("生成アセンブリの検査だけのケース")
     if case.kind == "script":
-        env = dict(ctx.env, SPELL=str(ctx.spell), TESTS=str(TESTS), ROOT=str(ROOT),
+        env = dict(ctx.env, SPELL=str(ctx.script_spell), TESTS=str(TESTS), ROOT=str(ROOT),
                    PYTHON=sys.executable, PYTHONDONTWRITEBYTECODE="1")
+        if llvm:
+            env["SPELL_TEST_BACKEND"] = "llvm"
         result = ctx.run(["bash", "-euo", "pipefail", "-c", text(case.sections[0].data())], env=env)
         if result.returncode != 0:
             raise Failure(f"終了コード {result.returncode}\n"
@@ -471,8 +475,9 @@ def execute(ctx):
             return
         linked = ctx.run(["cc", "-o", "main", "main.s", ctx.funcs])
     else:
-        # ジャッジと同じ最適化で .ll を読む。compile ケースもここまでで IR を検証する
-        linked = ctx.run(["clang", "-O2", "-march=native", "-Wno-override-module",
+        # spell が -o / 実行モードで使う最適化で .ll を読む（提出はジャッジと同じ -O2、
+        # --debug は -O1）。compile ケースもここまでで IR を検証する
+        linked = ctx.run(["clang", "-O1" if "--debug" in flags else "-O2", "-march=native", "-Wno-override-module",
                           "-Wno-unused-command-line-argument", "-fuse-ld=lld", "-o", "main",
                           "main.ll", ctx.funcs, "-lm"],
                          env=dict(ctx.env, NIX_ENFORCE_NO_NATIVE="0"))
@@ -497,10 +502,10 @@ def execute(ctx):
     check_streams(ctx, result.stdout, result.stderr)
 
 
-def run_case(case, mode, base, spell, funcs):
+def run_case(case, mode, base, spell, funcs, script_spell):
     work = Path(tempfile.mkdtemp(prefix=f"{case.name[:40]}.{mode}.", dir=base))
     try:
-        execute(Context(case, mode, work, spell, funcs))
+        execute(Context(case, mode, work, spell, funcs, script_spell))
     except Skip as skip:
         shutil.rmtree(work, ignore_errors=True)
         return case, mode, None, work, str(skip)
@@ -582,11 +587,18 @@ def main():
     funcs = base / "funcs.o"
     subprocess.run(["cc", "-c", "-o", str(funcs), str(TESTS / "funcs.c")], check=True)
 
+    script_spell = spell
+    if options.backend == "llvm":
+        script_spell = base / "spell-llvm"
+        script_spell.write_text(f'#!/bin/sh\nexec {shlex.quote(str(spell))} --backend=llvm "$@"\n')
+        script_spell.chmod(0o755)
+
     # 時間のかかる script を先に始めて、末尾に残らないようにする
     selected.sort(key=lambda item: item[0].kind != "script")
     failures, skipped = [], []
     with ThreadPoolExecutor(max(1, options.jobs)) as pool:
-        futures = [pool.submit(run_case, c, m, base, spell, funcs) for c, m in selected]
+        futures = [pool.submit(run_case, c, m, base, spell, funcs, script_spell)
+                   for c, m in selected]
         for future in as_completed(futures):
             case, mode, reason, work, skip = future.result()
             if skip is not None:

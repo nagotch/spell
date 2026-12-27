@@ -1,8 +1,9 @@
 """Check stored-value and repeated-read index proofs in submission code."""
 from pathlib import Path
-import re
 import subprocess
 import tempfile
+
+import backend
 
 
 SPELL = Path(__file__).resolve().parents[2] / "src" / "spell"
@@ -15,14 +16,12 @@ def test_bounds(work):
 
     def compile_program(source):
         (work / "test.sp").write_text(source)
-        compiled = run([SPELL, "-S", "-o", "test", "test.sp"])
+        compiled = run([SPELL, *backend.FLAGS, "-S", "-o", "test", "test.sp"])
         assert compiled.returncode == 0, compiled.stderr
-        assembly = (work / "test.s").read_text()
-        main = assembly.split("\nmain:\n", 1)[1]
-        main = re.split(r"\n(?=[_a-zA-Z][\w.$]*:)", main, maxsplit=1)[0]
-        linked = run(["cc", "-o", "test", "test.s"])
+        output_text = (work / f"test{backend.EXT}").read_text()
+        linked = run(backend.link_command("test"))
         assert linked.returncode == 0, linked.stderr
-        return len(re.findall(r"^\s+j\w+ __rt_spell_index_error$", main, re.M))
+        return backend.bounds_checks(output_text)
 
     def output(data, expected):
         result = run(["./test"], data)

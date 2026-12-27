@@ -1899,6 +1899,8 @@ for obj in $(make -s --no-print-directory -C "$ROOT/src" print-common-objs); do
 done
 cc -o check "$TESTS/tools/test_label_trim.c" "${objs[@]}"
 ./check
+--- asm-only
+アセンブリ版の後処理（ラベル削除）の単体検査
 
 === dead-mov
 # 隣接 mov の除去条件を後処理単体で確認する。
@@ -1909,6 +1911,8 @@ for obj in $(make -s --no-print-directory -C "$ROOT/src" print-common-objs); do
 done
 cc -o check "$TESTS/tools/test_dead_mov.c" "${objs[@]}"
 ./check
+--- asm-only
+アセンブリ版の後処理（不要な mov 削除）の単体検査
 
 === s218-3
 --- compile noeol
@@ -2043,6 +2047,10 @@ print([1, 2].map(x =>:
 SP
 "$SPELL" -S -o expr expr.sp
 "$SPELL" -S -o arg arg.sp
+if [ "${SPELL_TEST_BACKEND:-}" = llvm ]; then
+    # LLVM IR は先頭に元ソースのコメントを持つので除いて比べる
+    for p in expr arg; do grep -v '^;' $p.ll > $p.s; done
+fi
 test -s expr.s
 diff -u expr.s arg.s
 
