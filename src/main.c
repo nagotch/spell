@@ -5,14 +5,17 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-// 子プロセスでツールを起動し、正常終了したかを返す
-static bool run_tool(char* const argv[], FILE* input) {
+// 子プロセスでツールを起動し、正常終了したかを返す。native なら Nix の clang wrapper にも
+// -march=native を通す（NIX_ENFORCE_NO_NATIVE が立っていると除かれる）。環境変数は
+// 子だけに設定し、実行モードで起動する利用者のプログラムへは持ち越さない
+static bool run_tool(char* const argv[], FILE* input, bool native) {
     pid_t child = fork();
     if (child < 0) {
         return false;
     }
     if (child == 0) {
-        if (!input || dup2(fileno(input), STDIN_FILENO) >= 0) {
+        if ((!native || setenv("NIX_ENFORCE_NO_NATIVE", "0", 1) == 0)
+                && (!input || dup2(fileno(input), STDIN_FILENO) >= 0)) {
             execvp(argv[0], argv);
         }
         fprintf(stderr, "%s: %s\n", argv[0], strerror(errno));
@@ -28,7 +31,7 @@ static bool run_tool(char* const argv[], FILE* input) {
 
 static void link_binary(const char* output, const char* assembly, FILE* input) {
     char* argv[] = {"cc", "-o", (char*)output, "-x", "assembler", (char*)assembly, NULL};
-    if (!run_tool(argv, input)) {
+    if (!run_tool(argv, input, false)) {
         error_plain("実行ファイルを作成できませんでした");
     }
 }
@@ -53,7 +56,7 @@ static void post_process(const char* raw_asm, size_t len, FILE* output) {
     snprintf(input_path, sizeof(input_path), "/proc/self/fd/%d", fileno(raw));
     snprintf(output_path, sizeof(output_path), "/proc/self/fd/%d", fileno(output));
     char* argv[] = {tool, input_path, output_path, NULL};
-    if (!run_tool(argv, NULL)) {
+    if (!run_tool(argv, NULL, false)) {
         error_plain("アセンブリの後処理に失敗しました");
     }
     fclose(raw);
@@ -92,13 +95,13 @@ static void compile_llvm(Function* prog, const char* source_text, const char* ou
     if (fseek(ir, 0, SEEK_SET) < 0) {
         error_plain("LLVM IR を読み戻せませんでした");
     }
-    // ジャッジ（AtCoder の LLVM IR）と同じ最適化で作る。Nix の clang wrapper は
-    // NIX_ENFORCE_NO_NATIVE が立っていると -march=native を除く
-    setenv("NIX_ENFORCE_NO_NATIVE", "0", 1);
-    char* argv[] = {"clang", "-O2", "-march=native", "-Wno-override-module",
+    // 提出モードはジャッジ（AtCoder の LLVM IR）と同じ最適化で作る。debug と実行モードは
+    // 書き換えのたびに待つので、大きいプログラムでコンパイルが速い -O1 にする
+    char* level = spell_debug_mode ? "-O1" : "-O2";
+    char* argv[] = {"clang", level, "-march=native", "-Wno-override-module",
         "-Wno-unused-command-line-argument", "-fuse-ld=lld", "-o", (char*)output_name,
         "-x", "ir", "-", "-lm", NULL};
-    if (!run_tool(argv, ir)) {
+    if (!run_tool(argv, ir, true)) {
         error_plain("実行ファイルを作成できませんでした");
     }
     fclose(ir);
@@ -320,8 +323,8 @@ int main(int argc, char **argv) {
         error_plain("--raw-asm は -o か -S と併用してください");
     }
     spell_debug_mode = spell_run_mode || seen_debug;
-    if (llvm_backend && spell_debug_mode && !complexity) {
-        error_plain("LLVM バックエンド未対応: 実行モードと --debug（-o か -S を指定してください）");
+    if (llvm_backend && spell_run_mode && !complexity) {
+        error_plain("LLVM バックエンド未対応: 実行モード（-o か -S を指定してください）");
     }
 
     char prelude_path[4096];

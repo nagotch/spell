@@ -15,7 +15,10 @@
 //  - 参照型要素の配列には、出力器が型から選んだ複製・解放関数を渡す。
 
 #include "../spell.h"
+#include "../run.h"
 #include "runtime_abi.h"
+#include <signal.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 typedef int64_t i64;
@@ -1030,4 +1033,87 @@ RT void* spell_read_stdin_chars(void) {
     }
     free(buf);
     return chars;
+}
+
+// ---- --debug と実行モード ----
+//
+// 提出モードの IR（文字列定数の番号や宣言の順）を変えないよう、末尾にまとめる。
+// 出力器が定義する。実行位置の書き込み先（実行モードでは親と共有するメモリ）と利用者のファイル名
+extern RunLocation* spell_location;
+extern const char spell_user_file[];
+
+// 位置つきの実行時エラー。prelude・標準ライブラリ内なら呼び出し元の行も出す
+RT NORETURN void spell_debug_error(i64 kind, const char* file, i64 line, i64 from_prelude) {
+    static const char* const messages[SPELL_ERR_COUNT] = {
+        [SPELL_ERR_INDEX] = "エラー: 添え字が範囲外です",
+        [SPELL_ERR_INF] = "エラー: inf の未定義演算です（inf - inf、inf * 0 など）",
+        [SPELL_ERR_UNPACK] = "エラー: 分解代入の個数が一致しません",
+        [SPELL_ERR_SHIFT] = "エラー: シフト量が負です",
+        [SPELL_ERR_EMPTY_HEAP] = "エラー: 空の Heap は取り出し・参照できません",
+        [SPELL_ERR_EMPTY_DEQUE] = "エラー: 空の Deque は取り出し・参照できません",
+        [SPELL_ERR_EMPTY_ARRAY_MIN] = "エラー: 空の配列の min は取れません",
+        [SPELL_ERR_EMPTY_ARRAY_MAX] = "エラー: 空の配列の max は取れません",
+        [SPELL_ERR_EMPTY_ARRAY_POP] = "エラー: 空の配列の pop はできません",
+        [SPELL_ERR_RANGE_STEP] = "エラー: Range.step の幅は正の整数でなければなりません",
+        [SPELL_ERR_GRID_RAGGED] = "エラー: 行の長さがそろっていません",
+        [SPELL_ERR_OVERFLOW] = "エラー: 整数がオーバーフローしました",
+        [SPELL_ERR_DIV_ZERO] = "エラー: 0 で割れません",
+        [SPELL_ERR_ASSERT] = "エラー: assert に失敗しました",
+        [SPELL_ERR_RANGE] = "エラー: 配列要素の範囲外です",
+    };
+    dprintf(2, "%s（%s: %ld行目）\n", messages[kind], file, (long)line);
+    if (from_prelude && spell_location->user_line) {
+        dprintf(2, "呼び出し元: %s: %u行目\n", spell_user_file, spell_location->user_line);
+    }
+    exit(1);
+}
+
+// 実行モードの main の入口で、親が渡した共有メモリを実行位置の書き込み先にする
+RT void spell_map_location(void) {
+    static bool mapped;
+    if (mapped) return;
+    void* location = mmap(NULL, sizeof(RunLocation), PROT_WRITE, MAP_SHARED,
+        SPELL_RUN_LOCATION_FD, 0);
+    if (location == MAP_FAILED) FAIL("実行位置を共有できません");
+    close(SPELL_RUN_LOCATION_FD);
+    spell_location = location;
+    mapped = true;
+}
+
+// 現行のアセンブリ版の idiv と同じく SIGFPE で止める（0 除算の検査を持たない inf の除算と、
+// int の最小値 / -1）。実行モードでは親が位置つきで説明する
+RT NORETURN void spell_fpe_error(void) {
+    signal(SIGFPE, SIG_DFL);
+    raise(SIGFPE);
+    _exit(128 + SIGFPE);
+}
+
+// debug の冪乗。あふれたら位置つきで止める。最後の周では底の二乗をしない
+// （それがあふれても結果は有効）
+RT i64 spell_pow_debug(i64 base, i64 exp, const char* file, i64 line, i64 from_prelude) {
+    if (exp < 0) return 0;
+    i64 result = 1;
+    while (exp > 0) {
+        if ((exp & 1) && __builtin_mul_overflow(result, base, &result)) {
+            spell_debug_error(SPELL_ERR_OVERFLOW, file, line, from_prelude);
+        }
+        exp >>= 1;
+        if (exp && __builtin_mul_overflow(base, base, &base)) {
+            spell_debug_error(SPELL_ERR_OVERFLOW, file, line, from_prelude);
+        }
+    }
+    return result;
+}
+
+// debug の inf 演算は、位置を持つ呼び出し側で先に未定義の組を検査する
+RT void spell_inf_check(i64 op, i64 a, i64 b, const char* file, i64 line, i64 from_prelude) {
+    bool undefined = false;
+    switch (op) {
+        case SPELL_INF_ADD: undefined = is_inf(a) && b == -a; break;
+        case SPELL_INF_SUB: undefined = is_inf(a) && b == a; break;
+        case SPELL_INF_MUL: undefined = (a == 0 && is_inf(b)) || (b == 0 && is_inf(a)); break;
+        default: undefined = is_inf(a) && is_inf(b); break;
+    }
+    if (undefined) spell_debug_error(SPELL_ERR_INF, file, line, from_prelude);
+    if ((op == SPELL_INF_DIV || op == SPELL_INF_MOD) && b == 0) spell_fpe_error();
 }

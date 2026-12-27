@@ -9,9 +9,12 @@
 //  - 提出モードの仕様どおり、+ - * に nsw を付け、除算は素の sdiv（床除算の補正は select）。
 //  - ランタイムは C（runtime.c）で書き、ビルド時に runtime.ll へ。到達した関数だけを
 //    出力の末尾へ連結する（append_runtime）。
+//  - --debug と実行モードは、提出モードの停止を位置つきの検査に替え、実行位置を書き込む
+//    （検査の地点と文言は現行のアセンブリ版に合わせる）。
 //  - 未対応の構文は「LLVM バックエンド未対応: …」で止める（黙って誤った IR を出さない）。
 
 #include "spell.h"
+#include "run.h"
 #include "runtime_abi.h"
 #include <stdarg.h>
 #include <unistd.h>
@@ -178,6 +181,10 @@ static bool* lit_done;
 static int zero_lit;
 static int range_shape_count;
 static int uid;         // 一時値・ラベルの通し番号
+static bool debug_checks;   // --debug と実行モード
+static bool run_location;   // 実行モード: 実行位置を親プロセスと共有する
+static const char** site_files; // エラー地点の標準ライブラリ側のファイル名（@file%d）
+static int site_file_count, site_file_cap;
 
 static int fn_id(Function* fn) {
     for (int i = 0; i < fn_count; i++) {
@@ -238,6 +245,7 @@ static int entry_label;
 static Loop* loops;
 static Scope* scope;
 static char cur_ret; // 'v' = void、'i'、'p'、'4' = main の i32
+static bool saved_location; // この関数が入口で実行位置を退避したか
 
 static void fn_begin(Function* fn) {
     cur_fn = fn;
@@ -249,6 +257,7 @@ static void fn_begin(Function* fn) {
     terminated = false;
     loops = NULL;
     scope = NULL;
+    saved_location = false;
     entry_label = cur_label = uid++;
 }
 
@@ -493,6 +502,127 @@ static void rt_noreturn(const char* name) {
     buf_puts(&body_buf, "  unreachable\n");
 }
 
+// ---- --debug と実行モードの位置と検査 ----
+
+// ファイル名の定数を out へ定義する
+static void define_string(Buf* out, const char* name, const char* text) {
+    size_t len = strlen(text);
+    buf_printf(out, "@%s = private constant [%zu x i8] c\"", name, len + 1);
+    for (size_t i = 0; i < len; i++) {
+        buf_printf(out, "\\%02X", (unsigned char)text[i]);
+    }
+    buf_puts(out, "\\00\"\n");
+}
+
+// 現在の関数のエラー地点が指すファイル名
+static V site_file(void) {
+    V v = {.t = 'p'};
+    if (!cur_fn->from_prelude) {
+        strcpy(v.s, "@spell_user_file");
+        return v;
+    }
+    const char* file = cur_fn->src_file ? cur_fn->src_file : spell_prelude_src_name;
+    int id = 0;
+    while (id < site_file_count && strcmp(site_files[id], file)) {
+        id++;
+    }
+    if (id == site_file_count) {
+        if (site_file_count == site_file_cap) {
+            site_file_cap = site_file_cap ? 2 * site_file_cap : 8;
+            site_files = realloc(site_files, sizeof(*site_files) * (size_t)site_file_cap);
+        }
+        site_files[site_file_count++] = file;
+        char name[32];
+        snprintf(name, sizeof(name), "file%d", id);
+        define_string(&out_globals, name, file);
+    }
+    snprintf(v.s, sizeof(v.s), "@file%d", id);
+    return v;
+}
+
+static int token_line(Token* tok) { return tok ? tok->line : 0; }
+
+// エラー地点。ここでブロックは閉じる
+static void debug_error(Token* tok, SpellErrorKind kind) {
+    V file = site_file();
+    term("call void @spell_debug_error(i64 %d, ptr %s, i64 %d, i64 %d)", (int)kind, file.s,
+        token_line(tok), cur_fn->from_prelude ? 1 : 0);
+    buf_puts(&body_buf, "  unreachable\n");
+}
+
+// bad なら実行時エラーにする。debug では node の位置を付け、提出モードでは submit_fn を呼ぶ
+static void fail_if(V bad_cond, Node* node, SpellErrorKind kind, const char* submit_fn) {
+    int bad = new_id(), good = new_id();
+    term("br i1 %s, label %%L%d, label %%L%d", bad_cond.s, bad, good);
+    emit_label(bad);
+    if (debug_checks) {
+        debug_error(node ? node->tok : NULL, kind);
+    } else {
+        rt_noreturn(submit_fn);
+    }
+    emit_label(good);
+}
+
+// 実行位置を書く（文と呼び出しの直前）。--debug の -o では呼び出し元の行（@spell_user_line）
+// だけを持つ。実行モードではシグナルや強制終了で親が読むので、書き込みを省かせない
+static void emit_location(Token* tok) {
+    if (!debug_checks || !cur_fn || !tok || tok->line <= 0) {
+        return;
+    }
+    bool prelude = cur_fn->from_prelude;
+    if (!run_location) {
+        if (!prelude) {
+            ln("store i32 %d, ptr @spell_user_line", tok->line);
+        }
+        return;
+    }
+    unsigned site = (unsigned)tok->line;
+    if (prelude) {
+        site |= SPELL_RUN_PRELUDE_BIT
+            | (spell_run_module_index(cur_fn->src_file) << SPELL_RUN_MODULE_SHIFT);
+    }
+    V location = tmp('p');
+    ln("%s = load ptr, ptr @spell_location", location.s);
+    if (!prelude) {
+        V line = tmp('p');
+        ln("%s = getelementptr inbounds i8, ptr %s, i64 4", line.s, location.s);
+        ln("store volatile i32 %d, ptr %s", tok->line, line.s);
+    }
+    ln("store volatile i32 %d, ptr %s", (int)site, location.s);
+}
+
+// 利用者の関数は入口の実行位置を退避し、戻るときに復元する（呼び出し元の行を保つ）
+static void save_location(void) {
+    saved_location = true;
+    buf_puts(&entry_buf, "  %saved_location = alloca i64, align 8\n");
+    V value = tmp('i');
+    if (run_location) {
+        V place = tmp('p');
+        ln("%s = load ptr, ptr @spell_location", place.s);
+        ln("%s = load volatile i64, ptr %s", value.s, place.s);
+        ln("store i64 %s, ptr %%saved_location", value.s);
+    } else {
+        ln("%s = load i32, ptr @spell_user_line", value.s);
+        ln("store i32 %s, ptr %%saved_location", value.s);
+    }
+}
+
+static void restore_location(void) {
+    if (!saved_location) {
+        return;
+    }
+    V value = tmp('i');
+    if (run_location) {
+        V place = tmp('p');
+        ln("%s = load i64, ptr %%saved_location", value.s);
+        ln("%s = load ptr, ptr @spell_location", place.s);
+        ln("store volatile i64 %s, ptr %s", value.s, place.s);
+    } else {
+        ln("%s = load i32, ptr %%saved_location", value.s);
+        ln("store i32 %s, ptr @spell_user_line", value.s);
+    }
+}
+
 // ---- 前方宣言 ----
 
 static V gen_expr(Node* n);
@@ -706,7 +836,11 @@ static V index_checked(Node* node, V arr, V idx) {
     int good = new_id(), bad = new_id();
     term("br i1 %s, label %%L%d, label %%L%d", ok.s, good, bad);
     emit_label(bad);
-    rt_noreturn("spell_index_error");
+    if (debug_checks) {
+        debug_error(node->tok, SPELL_ERR_INDEX);
+    } else {
+        rt_noreturn("spell_index_error");
+    }
     emit_label(good);
     return norm;
 }
@@ -815,11 +949,36 @@ static V binop_plain(const char* op, V a, V b) {
     return r;
 }
 
-static V floor_divmod(bool is_mod, V a, V b, Node* rhs) {
+// debug の除算は 0 除算を位置つきで止め、int の最小値 / -1 は現行の idiv と同じく SIGFPE にする
+static void check_divisor(Node* node, V a, V b) {
+    long c;
+    bool known = v_is_const(b, &c);
+    if (!known || c == 0) {
+        V zero = tmp('b');
+        ln("%s = icmp eq i64 %s, 0", zero.s, b.s);
+        fail_if(zero, node, SPELL_ERR_DIV_ZERO, NULL);
+    }
+    if (!known || c == -1) {
+        V negative = tmp('b'), minimum = tmp('b'), overflow = tmp('b');
+        ln("%s = icmp eq i64 %s, -1", negative.s, b.s);
+        ln("%s = icmp eq i64 %s, -9223372036854775808", minimum.s, a.s);
+        ln("%s = and i1 %s, %s", overflow.s, negative.s, minimum.s);
+        int bad = new_id(), good = new_id();
+        term("br i1 %s, label %%L%d, label %%L%d", overflow.s, bad, good);
+        emit_label(bad);
+        rt_noreturn("spell_fpe_error");
+        emit_label(good);
+    }
+}
+
+static V floor_divmod(bool is_mod, V a, V b, Node* node) {
     a = as_i(a);
     b = as_i(b);
     long c;
-    bool have_const = rhs && v_is_const(b, &c);
+    bool have_const = v_is_const(b, &c);
+    if (debug_checks) {
+        check_divisor(node, a, b);
+    }
     V q = tmp('i'), r = tmp('i');
     ln("%s = sdiv i64 %s, %s", q.s, a.s, b.s);
     ln("%s = srem i64 %s, %s", r.s, a.s, b.s);
@@ -849,7 +1008,7 @@ static V floor_divmod(bool is_mod, V a, V b, Node* rhs) {
 }
 
 // シフト: 量が負なら実行時エラー、64 以上なら左は 0・右は符号拡張
-static V shift_op(bool left, V a, V amt, Node* rhs) {
+static V shift_op(bool left, V a, V amt, Node* node) {
     a = as_i(a);
     amt = as_i(amt);
     long c;
@@ -869,14 +1028,9 @@ static V shift_op(bool left, V a, V amt, Node* rhs) {
         ln("%s = %s i64 %s, %ld", r.s, left ? "shl" : "ashr", a.s, c);
         return r;
     }
-    (void)rhs;
     V neg = tmp('b');
     ln("%s = icmp slt i64 %s, 0", neg.s, amt.s);
-    int bad = new_id(), good = new_id();
-    term("br i1 %s, label %%L%d, label %%L%d", neg.s, bad, good);
-    emit_label(bad);
-    rt_noreturn("spell_shift_error");
-    emit_label(good);
+    fail_if(neg, node, SPELL_ERR_SHIFT, "spell_shift_error");
     V big = tmp('b');
     ln("%s = icmp ugt i64 %s, 63", big.s, amt.s);
     V res = tmp('i');
@@ -924,6 +1078,23 @@ static V logical(bool is_and, Node* node) {
     return res;
 }
 
+// 提出モードは nsw（溢れは未定義）。debug は溢れを位置つきで止める
+static V checked_arith(Node* node, const char* op, V a, V b) {
+    if (!debug_checks) {
+        char plain[16];
+        snprintf(plain, sizeof(plain), "%s nsw", op);
+        return binop_plain(plain, a, b);
+    }
+    a = as_i(a);
+    b = as_i(b);
+    V pair = tmp('i'), r = tmp('i'), overflow = tmp('b');
+    ln("%s = call { i64, i1 } @llvm.s%s.with.overflow.i64(i64 %s, i64 %s)", pair.s, op, a.s, b.s);
+    ln("%s = extractvalue { i64, i1 } %s, 0", r.s, pair.s);
+    ln("%s = extractvalue { i64, i1 } %s, 1", overflow.s, pair.s);
+    fail_if(overflow, node, SPELL_ERR_OVERFLOW, NULL);
+    return r;
+}
+
 static V gen_binop(Node* node) {
     BinOp op = node->op.binop;
     if (op == OP_AND || op == OP_OR) {
@@ -932,19 +1103,19 @@ static V gen_binop(Node* node) {
     V a = gen_expr(node->left_child);
     V b = gen_expr(node->right_child);
     switch (op) {
-        case OP_ADD: return binop_plain("add nsw", a, b);
-        case OP_SUB: return binop_plain("sub nsw", a, b);
-        case OP_MUL: return binop_plain("mul nsw", a, b);
+        case OP_ADD: return checked_arith(node, "add", a, b);
+        case OP_SUB: return checked_arith(node, "sub", a, b);
+        case OP_MUL: return checked_arith(node, "mul", a, b);
         case OP_WADD: return binop_plain("add", a, b);
         case OP_WSUB: return binop_plain("sub", a, b);
         case OP_WMUL: return binop_plain("mul", a, b);
         case OP_BITAND: return binop_plain("and", a, b);
         case OP_BITOR: return binop_plain("or", a, b);
         case OP_BITXOR: return binop_plain("xor", a, b);
-        case OP_DIV: return floor_divmod(false, a, b, node->right_child);
-        case OP_MOD: return floor_divmod(true, a, b, node->right_child);
-        case OP_SHL: return shift_op(true, a, b, node->right_child);
-        case OP_SHR: return shift_op(false, a, b, node->right_child);
+        case OP_DIV: return floor_divmod(false, a, b, node);
+        case OP_MOD: return floor_divmod(true, a, b, node);
+        case OP_SHL: return shift_op(true, a, b, node);
+        case OP_SHR: return shift_op(false, a, b, node);
         case OP_EQ: return compare("eq", a, b);
         case OP_NE: return compare("ne", a, b);
         case OP_LT: return compare("slt", a, b);
@@ -981,13 +1152,19 @@ static V gen_satop(Node* node) {
     V a = gen_expr(node->left_child);
     V b = gen_expr(node->right_child);
     const char* name = NULL;
+    SpellInfOp op = SPELL_INF_ADD;
     switch (node->op.binop) {
-        case OP_ADD: name = "spell_inf_add"; break;
-        case OP_SUB: name = "spell_inf_sub"; break;
-        case OP_MUL: name = "spell_inf_mul"; break;
-        case OP_DIV: name = "spell_inf_div"; break;
-        case OP_MOD: name = "spell_inf_mod"; break;
+        case OP_ADD: name = "spell_inf_add"; op = SPELL_INF_ADD; break;
+        case OP_SUB: name = "spell_inf_sub"; op = SPELL_INF_SUB; break;
+        case OP_MUL: name = "spell_inf_mul"; op = SPELL_INF_MUL; break;
+        case OP_DIV: name = "spell_inf_div"; op = SPELL_INF_DIV; break;
+        case OP_MOD: name = "spell_inf_mod"; op = SPELL_INF_MOD; break;
         default: unsupported("inf の演算 %d", (int)node->op.binop);
+    }
+    if (debug_checks) {
+        V file = site_file();
+        rt_call('v', "spell_inf_check", "iiipii", v_const(op), a, b, file,
+            v_const(token_line(node->tok)), v_const(cur_fn->from_prelude));
     }
     return rt_call('i', name, "ii", a, b);
 }
@@ -1056,12 +1233,14 @@ static const BuiltinInfo* builtin_info(int b) {
     return NULL;
 }
 
-static V gen_builtin_call(int builtin, Node* receiver, Node* args) {
+static V gen_builtin_call(Node* node, Node* receiver, Node* args) {
+    int builtin = node->builtin;
     if (builtin == BUILTIN_ARRAY_SHRINK || builtin == BUILTIN_STR_ARRAY_SHRINK) {
         Node* array = receiver ? receiver : args;
         Type* elem = elem_supported(array->type) ? array->type->elem : NULL;
         V value = gen_expr(array);
         V drop = can_drop(elem) && !is_inline_tuple(elem) ? value_helper(elem, true) : v_null();
+        emit_location(node->tok);
         return rt_call('i', "spell_array_shrink", "pp", value, drop);
     }
     const BuiltinInfo* bi = builtin_info(builtin);
@@ -1082,6 +1261,7 @@ static V gen_builtin_call(int builtin, Node* receiver, Node* args) {
     if (count != strlen(bi->args)) {
         unsupported("組み込みプリミティブの引数");
     }
+    emit_location(node->tok);
     switch (count) {
         case 0: return rt_call(bi->ret, bi->c_name, "");
         case 1: return rt_call(bi->ret, bi->c_name, bi->args, values[0]);
@@ -1132,6 +1312,9 @@ static V call_function(Node* call, Function* fn, V* args, int nargs) {
     }
     Type* tuple_ret = inline_return(fn) ? fn->return_type : NULL;
     V env = v_null();
+    if (call) {
+        emit_location(call->tok);
+    }
     return emit_call(name, args, kinds, nargs, ret_kind(fn), tuple_ret,
         call && !call->temp_offset, fn->is_lambda ? &env : NULL);
 }
@@ -1218,6 +1401,7 @@ static V gen_vcall(Node* node) {
     }
     V code = load_place(closure, 'p');
     Type* ret = type && type->kind == TY_FUNC ? type->func_ret : node->type;
+    emit_location(node->tok);
     return emit_call(code.s, args, kinds, n, is_unit(ret) ? 'v' : llkind(ret),
         is_inline_tuple(ret) ? ret : NULL, !node->temp_offset, &closure);
 }
@@ -1273,6 +1457,7 @@ static V gen_construct(Node* node) {
         args[0] = inst_record(bytes);
     }
     if (node->func) {
+        emit_location(node->tok);
         call_function(NULL, node->func, args, n);
     }
     return args[0];
@@ -1292,7 +1477,7 @@ static V gen_funcall(Node* node) {
         return gen_construct(node);
     }
     if (node->builtin) {
-        return gen_builtin_call(node->builtin, NULL, node->args);
+        return gen_builtin_call(node, NULL, node->args);
     }
     Function* fn = node->func;
     if (!fn) fn = find_plain_function(prog_head, node->name, node->len);
@@ -1311,6 +1496,7 @@ static V gen_funcall(Node* node) {
     }
     char symbol[64];
     snprintf(symbol, sizeof(symbol), "@%s", external->name);
+    emit_location(node->tok);
     V result = emit_call(symbol, args, external->abi_params, n, external->abi_ret, NULL, false, NULL);
     return coerce(result, llkind(external->ret));
 }
@@ -1378,7 +1564,7 @@ static V gen_mcall(Node* node) {
         return gen_char_compare(get, byte, setcc, chars);
     }
     if (node->builtin) {
-        return gen_builtin_call(node->builtin, node->left_child, node->args);
+        return gen_builtin_call(node, node->left_child, node->args);
     }
     Function* fn = node->func;
     if (!fn) {
@@ -1818,6 +2004,25 @@ static V mutation_place(Node* node, char* kind, V* cached_array) {
     return gen_place(node, kind);
 }
 
+// debug では [u8] / [i32] へ収まらない値の格納を止める
+static void check_packed_store(Node* left, V val) {
+    Type* array = left->left_child->type;
+    Type* elem = array->elem;
+    int es = layout_array_elem_stride(array);
+    V bad = tmp('b');
+    if (es == 1 && elem && elem->kind == TY_U8) {
+        ln("%s = icmp ugt i64 %s, 255", bad.s, as_i(val).s);
+    } else if (es == 4 && elem && elem->kind == TY_I32) {
+        V value = as_i(val), low = tmp('i'), wide = tmp('i');
+        ln("%s = trunc i64 %s to i32", low.s, value.s);
+        ln("%s = sext i32 %s to i64", wide.s, low.s);
+        ln("%s = icmp ne i64 %s, %s", bad.s, wide.s, value.s);
+    } else {
+        return;
+    }
+    fail_if(bad, left, SPELL_ERR_RANGE, NULL);
+}
+
 static V gen_assign(Node* node) {
     Node* left = node->left_child;
     Type* rt = node->right_child->type;
@@ -1862,6 +2067,9 @@ static V gen_assign(Node* node) {
             record_move(box, val, layout_tuple_record_bytes(rt));
             val = box;
         }
+    }
+    if (debug_checks && left->kind == ND_INDEX && left->left_child->type) {
+        check_packed_store(left, val);
     }
     if (left->kind == ND_INDEX) {
         store_elem(index_array_type(left), place, val);
@@ -1955,6 +2163,7 @@ static void gen_while(Node* node) {
     Loop loop = {.brk = end, .cont = cont, .scope = scope, .next = loops};
     br(begin);
     emit_label(begin);
+    emit_location(node->tok);
     V c = as_b(gen_cond(node->cond));
     term("br i1 %s, label %%L%d, label %%L%d", c.s, body, end);
     emit_label(body);
@@ -1999,6 +2208,7 @@ static void gen_return(Node* node) {
     }
     release_scopes(NULL);
     release_locals(cur_fn->drop_vars);
+    restore_location();
     if (cur_ret == 'v') {
         term("ret void");
         return;
@@ -2387,7 +2597,11 @@ static V gen_expr_checked(Node* n) {
             int good = new_id(), bad = new_id();
             term("br i1 %s, label %%L%d, label %%L%d", valid.s, good, bad);
             emit_label(bad);
-            rt_noreturn("spell_unpack_error");
+            if (debug_checks) {
+                debug_error(n->tok, SPELL_ERR_UNPACK);
+            } else {
+                rt_noreturn("spell_unpack_error");
+            }
             emit_label(good);
             return value;
         }
@@ -2421,6 +2635,7 @@ static V gen_expr_checked(Node* n) {
                 V c = tmp('b');
                 if (n->func) {
                     V args[] = {n->val ? b : acc, n->val ? acc : b};
+                    emit_location(n->tok);
                     c = as_b(call_function(NULL, n->func, args, 2));
                 } else if (is_inline_tuple(n->type)) {
                     V same = as_b(v_const(1));
@@ -2453,6 +2668,11 @@ static V gen_expr_checked(Node* n) {
         case ND_POW: {
             V a = gen_expr(n->left_child);
             V e = gen_expr(n->right_child);
+            if (debug_checks) {
+                V file = site_file();
+                return rt_call('i', "spell_pow_debug", "iipii", a, e, file,
+                    v_const(token_line(n->tok)), v_const(cur_fn->from_prelude));
+            }
             return rt_call('i', "spell_pow", "ii", a, e);
         }
         case ND_RANGESUM: return gen_rangesum(n);
@@ -2466,6 +2686,9 @@ static V gen_expr_checked(Node* n) {
             while (tail->next) {
                 gen_stmt(tail);
                 tail = tail->next;
+            }
+            if (tail->kind != ND_BLOCK) {
+                emit_location(tail->tok);
             }
             V result = gen_expr(tail);
             for (Node* f = n->drop_frees; f && !terminated; f = f->next) {
@@ -2491,6 +2714,9 @@ static V gen_expr_checked(Node* n) {
 static void gen_stmt(Node* n) {
     if (!n) {
         return;
+    }
+    if (n->kind != ND_WHILE && n->kind != ND_BLOCK) {
+        emit_location(n->tok);
     }
     if (!n->scope_drops) {
         gen_stmt_body(n);
@@ -2533,8 +2759,15 @@ static void gen_stmt_body(Node* n) {
             return;
         }
         case ND_ASSERT:
+            if (debug_checks) {
+                V holds = as_b(gen_cond(n->left_child));
+                V failed = tmp('b');
+                ln("%s = xor i1 %s, true", failed.s, holds.s);
+                fail_if(failed, n, SPELL_ERR_ASSERT, NULL);
+            }
+            return;
         case ND_INPUT_CONSTRAINT:
-            return; // submit では検査しない
+            return; // 検査は debug で前端が足す assert が行う
         default:
             gen_expr_checked(n);
             return;
@@ -2595,6 +2828,7 @@ static void finish_function(Function* fn, bool is_internal) {
     // 末尾に落ちたときの戻り
     if (!terminated) {
         release_locals(fn->drop_vars);
+        restore_location();
         if (cur_ret == 'v') {
             term("ret void");
         } else if (cur_ret == '4') {
@@ -2610,10 +2844,61 @@ static void finish_function(Function* fn, bool is_internal) {
         buf_puts(&out_fns, "internal ");
     }
     emit_signature(&out_fns, fn, true);
-    buf_printf(&out_fns, " {\nL%d:\n", entry_label);
+    // debug は現行の版と同じく、深い再帰をスタックあふれにする（末尾再帰をループにしない）
+    buf_printf(&out_fns, "%s {\nL%d:\n", debug_checks ? " #8" : "", entry_label);
     buf_putn(&out_fns, entry_buf.p ? entry_buf.p : "", entry_buf.n);
     buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
     buf_puts(&out_fns, "}\n\n");
+}
+
+static bool name_is(const char* name, int len, const char* want) {
+    return (size_t)len == strlen(want) && !memcmp(name, want, (size_t)len);
+}
+
+// debug では、空の Heap / Deque の操作を入口で検査し、専用のエラー関数（空配列の
+// min / max / pop、Range.step の幅、不揃いな行）は本体の代わりに位置つきで止める。
+// 本体を置き換えたときは真
+static bool emit_empty_checks(Function* fn) {
+    Class* klass = fn->klass;
+    if (!klass) {
+        static const struct { const char* name; SpellErrorKind kind; } errors[] = {
+            {"__empty_array_min", SPELL_ERR_EMPTY_ARRAY_MIN},
+            {"__empty_array_max", SPELL_ERR_EMPTY_ARRAY_MAX},
+            {"__empty_array_pop", SPELL_ERR_EMPTY_ARRAY_POP},
+            {"__range_step_error", SPELL_ERR_RANGE_STEP},
+            {"__grid_ragged", SPELL_ERR_GRID_RAGGED},
+        };
+        for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+            if (name_is(fn->name, fn->len, errors[i].name)) {
+                debug_error(fn->name_tok, errors[i].kind);
+                return true;
+            }
+        }
+        return false;
+    }
+    bool heap = class_has_lang(klass, "heap");
+    bool deque = class_has_lang(klass, "deque");
+    bool pop_front = name_is(fn->name, fn->len, "__pop_front__");
+    bool checked = (heap && (pop_front || name_is(fn->name, fn->len, "peek")))
+        || (deque && (pop_front || name_is(fn->name, fn->len, "__pop_back__")
+            || name_is(fn->name, fn->len, "front") || name_is(fn->name, fn->len, "back")));
+    if (!checked) {
+        return false;
+    }
+    for (Field* field = klass->fields; field; field = field->next) {
+        if (name_is(field->name, field->len, heap ? "_n" : "n")) {
+            V self = load_place(slot_ptr(layout_param_offset(0), 'p'), 'p');
+            V size = load_place(byte_addr(self, field->offset), 'i');
+            V empty = compare("eq", size, v_const(0));
+            int bad = new_id(), good = new_id();
+            term("br i1 %s, label %%L%d, label %%L%d", empty.s, bad, good);
+            emit_label(bad);
+            debug_error(fn->name_tok, heap ? SPELL_ERR_EMPTY_HEAP : SPELL_ERR_EMPTY_DEQUE);
+            emit_label(good);
+            break;
+        }
+    }
+    return false;
 }
 
 static void emit_function(Function* fn) {
@@ -2649,12 +2934,28 @@ static void emit_function(Function* fn) {
             buf_printf(&entry_buf, "  store %s %s, ptr %%s%d\n", kind_ty(sk), a.s, s->offset);
         }
     }
+    if (debug_checks && fn->from_prelude && emit_empty_checks(fn)) {
+        finish_function(fn, true);
+        return;
+    }
     if (is_main(fn)) {
         ln("store i32 %%argc, ptr @spell_program_argc");
         ln("store ptr %%argv, ptr @spell_program_argv");
+        if (run_location) {
+            ln("call void @spell_map_location()");
+        }
         if (count_tuple_allocs) {
             ln("call void @spell_tuple_count_start(ptr @tuple_counts)");
         }
+    }
+    if (debug_checks && !fn->from_prelude) {
+        save_location();
+    }
+    // 実行モードは関数の定義行も書く（利用者の main は除く）
+    if (run_location && (fn->from_prelude || fn->klass || !is_main(fn))) {
+        emit_location(fn->name_tok);
+    }
+    if (is_main(fn)) {
         // prelude の初期化 → 利用者の初期化 → 本体
         for (Function* f = prog_head; f; f = f->next) {
             if (!f->klass && f->len == 20 && !memcmp(f->name, "__spell_prelude_init", 20)) {
@@ -2933,7 +3234,8 @@ static void parse_runtime(RtTable* table, const char* src) {
         } else if (p[0] == '@') {
             char* name = name_after_at(p, len);
             if (name && (!strcmp(name, "spell_rangesum_enabled")
-                    || !strcmp(name, "spell_program_argc") || !strcmp(name, "spell_program_argv"))) {
+                    || !strcmp(name, "spell_program_argc") || !strcmp(name, "spell_program_argv")
+                    || !strcmp(name, "spell_location") || !strcmp(name, "spell_user_file"))) {
                 free(name);
                 p += len + (eol ? 1 : 0);
                 continue;
@@ -3006,6 +3308,9 @@ static void append_runtime(Buf* out, const char* user_text) {
     } intrinsics[] = {
         {"llvm.ctpop.i64", "declare i64 @llvm.ctpop.i64(i64)\n"},
         {"llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1 immarg)\n"},
+        {"llvm.sadd.with.overflow.i64", "declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n"},
+        {"llvm.ssub.with.overflow.i64", "declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n"},
+        {"llvm.smul.with.overflow.i64", "declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n"},
     };
     for (size_t i = 0; i < sizeof(intrinsics) / sizeof(intrinsics[0]); i++) {
         const char* name = intrinsics[i].name;
@@ -3036,6 +3341,9 @@ static void append_runtime(Buf* out, const char* user_text) {
         }
     }
     buf_puts(out, "attributes #9 = { noreturn cold nounwind }\n");
+    if (debug_checks) {
+        buf_puts(out, "attributes #8 = { \"disable-tail-calls\"=\"true\" }\n");
+    }
     for (int i = 0; i < table.n; i++) {
         free(table.items[i].name);
         free(table.items[i].text);
@@ -3049,9 +3357,8 @@ static void append_runtime(Buf* out, const char* user_text) {
 
 // ソースのファイル名と先頭行を ; コメントとして先頭に付ける（提出時に元の spell を残す）
 void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
-    if (spell_debug_mode) {
-        unsupported("--debug と実行モード（Phase 3 で対応予定。-o / -S では既定で提出モード）");
-    }
+    debug_checks = spell_debug_mode;
+    run_location = spell_run_mode;
     prog_head = prog;
     count_tuple_allocs = getenv("SPELL_COUNT_TUPLE_ALLOCS") != NULL;
     zero_lit = register_str_lit("0", 1);
@@ -3081,6 +3388,13 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
 
     emit_function_value_adapters();
     emit_value_helpers();
+    if (debug_checks) {
+        define_string(&out_globals, "spell_user_file", src_name ? src_name : "");
+        buf_puts(&out_globals, "@spell_location_buf = internal global [2 x i32] zeroinitializer\n"
+            "@spell_location = internal global ptr @spell_location_buf\n"
+            "@spell_user_line = internal alias i32, "
+            "getelementptr inbounds (i8, ptr @spell_location_buf, i64 4)\n");
+    }
     buf_printf(&out_globals, "@spell_rangesum_enabled = internal constant i8 %d\n",
         layout_rangesum_cache_active() ? 1 : 0);
     buf_puts(&out_globals, "@spell_program_argc = internal global i32 0\n"
