@@ -42,6 +42,12 @@ static void asm_post_path(char* buf, long size) {
     strcpy(strrchr(buf, '/') + 1, "asm-post");
 }
 
+// 実行ファイルと同じ場所にある LLVM ランタイム runtime.ll のパスを buf へ書く
+static void runtime_ll_path(char* buf, long size) {
+    spell_prelude_path(buf, size);
+    strcpy(strrchr(buf, '/') + 1, "runtime.ll");
+}
+
 // 生アセンブリを asm-post (src/asm_post.sp) に通して output へ書く。
 // どちらも開いたままのファイルを /proc 経由で渡す
 static void post_process(const char* raw_asm, size_t len, FILE* output) {
@@ -323,9 +329,6 @@ int main(int argc, char **argv) {
         error_plain("--raw-asm は -o か -S と併用してください");
     }
     spell_debug_mode = spell_run_mode || seen_debug;
-    if (llvm_backend && spell_run_mode && !complexity) {
-        error_plain("LLVM バックエンド未対応: 実行モード（-o か -S を指定してください）");
-    }
 
     char prelude_path[4096];
     spell_prelude_path(prelude_path, sizeof(prelude_path));
@@ -337,9 +340,15 @@ int main(int argc, char **argv) {
     if (spell_run_mode) {
         RunSource input = run_read_source(input_name);
         RunSource prelude = run_read_source(prelude_path);
-        char tool[4096];
-        asm_post_path(tool, sizeof(tool));
-        int binary = run_cached_binary(input, prelude, tool, compile_for_run);
+        // 生成物を決めるコンパイラ以外の部品もキャッシュのキーにする
+        char part[4096];
+        if (llvm_backend) {
+            runtime_ll_path(part, sizeof(part));
+        } else {
+            asm_post_path(part, sizeof(part));
+        }
+        int binary = run_cached_binary(input, prelude, llvm_backend ? "llvm" : "asm", part,
+            compile_for_run);
         free(input.text);
         free(prelude.text);
         // -- のスロットを argv[0] に使う。末尾の NULL は共通。

@@ -36,7 +36,9 @@ typedef struct {
 } RunSource;
 
 RunSource run_read_source(char* path);
-int run_cached_binary(RunSource input, RunSource prelude, const char* asm_post,
+// backend は "asm" か "llvm"。part はコンパイラ以外で生成物を決めるファイル
+// （asm は後処理器 asm-post、llvm は runtime.ll）
+int run_cached_binary(RunSource input, RunSource prelude, const char* backend, const char* part,
     void (*compile)(RunSource input, RunSource prelude, const char* output));
 int run_program(int binary, char** argv, struct timespec timeout);
 

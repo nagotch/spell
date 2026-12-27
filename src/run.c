@@ -71,7 +71,8 @@ static void hash_imports(uint64_t* hash, RunSource source) {
     }
 }
 
-static uint64_t cache_key(RunSource input, RunSource prelude, const char* asm_post) {
+static uint64_t cache_key(RunSource input, RunSource prelude, const char* backend,
+        const char* part) {
     struct stat compiler;
     if (stat("/proc/self/exe", &compiler) < 0) {
         os_error("コンパイラの版を取得できません");
@@ -83,15 +84,18 @@ static uint64_t cache_key(RunSource input, RunSource prelude, const char* asm_po
     };
     uint64_t hash = UINT64_C(14695981039346656037);
     hash_field(&hash, version, sizeof(version));
-    // 後処理器も出力を決めるので、作り直されたら別のキーにする。
-    if (stat(asm_post, &compiler) < 0) {
-        os_error("後処理器 asm-post が見つかりません");
+    // バックエンドが違えば生成物も違う
+    hash_field(&hash, backend, strlen(backend));
+    // 後処理器・ランタイムも出力を決めるので、作り直されたら別のキーにする。
+    if (stat(part, &compiler) < 0) {
+        os_error(strcmp(backend, "llvm") ? "後処理器 asm-post が見つかりません"
+            : "LLVM ランタイム runtime.ll が見つかりません");
     }
-    uint64_t post_version[] = {
+    uint64_t part_version[] = {
         compiler.st_dev, compiler.st_ino, compiler.st_size,
         compiler.st_mtim.tv_sec, compiler.st_mtim.tv_nsec,
     };
-    hash_field(&hash, post_version, sizeof(post_version));
+    hash_field(&hash, part_version, sizeof(part_version));
     // 実行時エラーに埋め込まれる入力名もキーに含める。
     hash_field(&hash, input.path, strlen(input.path));
     hash_field(&hash, input.text, input.size);
@@ -179,7 +183,7 @@ static void remove_pending(void) {
     }
 }
 
-int run_cached_binary(RunSource input, RunSource prelude, const char* asm_post,
+int run_cached_binary(RunSource input, RunSource prelude, const char* backend, const char* part,
     void (*compile)(RunSource, RunSource, const char*)) {
     // XDG_CACHE_HOME は絶対パスのときだけ使う（仕様どおり相対パスは無視する）
     const char* xdg = getenv("XDG_CACHE_HOME");
@@ -219,7 +223,7 @@ int run_cached_binary(RunSource input, RunSource prelude, const char* asm_post,
         os_error("キャッシュをロックできません");
     }
     char key[KEY_SIZE + 1];
-    snprintf(key, sizeof(key), "%016" PRIx64, cache_key(input, prelude, asm_post));
+    snprintf(key, sizeof(key), "%016" PRIx64, cache_key(input, prelude, backend, part));
     int binary = openat(dir, key, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (binary < 0 && errno != ENOENT) {
         os_error("キャッシュされた実行ファイルを開けません");
