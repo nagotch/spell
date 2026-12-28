@@ -1,14 +1,14 @@
 """テストランナーが選んだバックエンド。
 
-`tests/run.py --backend llvm` は script に SPELL_TEST_BACKEND=llvm を渡すので、spell を
-直接呼ぶツールはここの値で呼び分ける（指定が無ければ既定のアセンブリ版）。
+`tests/run.py` は script に SPELL_TEST_BACKEND=llvm か asm を渡すので、spell を
+直接呼ぶツールはここの値で呼び分ける（指定が無ければ既定の LLVM）。
 """
 import os
 import re
 
-LLVM = os.environ.get("SPELL_TEST_BACKEND") == "llvm"
+LLVM = os.environ.get("SPELL_TEST_BACKEND") != "asm"
 # spell に足す引数
-FLAGS = ["--backend=llvm"] if LLVM else []
+FLAGS = [] if LLVM else ["--backend=asm"]
 # -S の出力の拡張子
 EXT = ".ll" if LLVM else ".s"
 

@@ -65,9 +65,9 @@ def compare(work, expected, actual):
 
 # expected.s は生アセンブリに C 版を掛けたもの。通常経路の出力も一致させる
 def capture(work, oracle, source, flags, env):
-    command(work, [SRC / "spell", *flags, "--raw-asm", "-S", "-o", "raw", source], env)
+    command(work, [SRC / "spell", "--backend=asm", *flags, "--raw-asm", "-S", "-o", "raw", source], env)
     command(work, [oracle, "all", "raw.s", "expected.s"])
-    command(work, [SRC / "spell", *flags, "-S", "-o", "captured", source], env)
+    command(work, [SRC / "spell", "--backend=asm", *flags, "-S", "-o", "captured", source], env)
     compare(work, "expected.s", "captured.s")
 
 
@@ -102,7 +102,7 @@ def main():
     if not input.ok or not write_file(argv[2], {function}(input.text)):
         exit(1)
 """)
-        command(root, [SRC / "spell", "-o", stage, stage_source])
+        command(root, [SRC / "spell", "--backend=asm", "-o", stage, stage_source])
         for label, raw in FIXTURES.items():
             work = root / f"{stage}-{label}"
             work.mkdir()
@@ -117,8 +117,8 @@ def fixed_point(root, mode, env):
     work.mkdir()
     source = SRC / "asm_post.sp"
     capture(work, root / "oracle", source, [], env)
-    command(work, [SRC / "spell", "-S", "-o", "asm-post", source], env)
-    command(work, [SRC / "spell", "-o", "asm-post", source], env)
+    command(work, [SRC / "spell", "--backend=asm", "-S", "-o", "asm-post", source], env)
+    command(work, [SRC / "spell", "--backend=asm", "-o", "asm-post", source], env)
     compare(work, "expected.s", "asm-post.s")
     p1 = work / "asm-post"
     p2 = work / "asm-post-stage2"
@@ -151,7 +151,7 @@ def cli_contract(root, cli):
 
 def corpus_case(root, case, mode, binaries):
     work = Path(tempfile.mkdtemp(prefix=f"{case.name[:40]}.{mode}.", dir=root))
-    ctx = Context(case, mode, work, SRC / "spell", None)
+    ctx = Context(case, mode, work, SRC / "spell", None, None)
     (work / "main.sp").write_bytes(case.source())
     for section in case.all("env"):
         ctx.env.update(a.split("=", 1) for a in section.args)

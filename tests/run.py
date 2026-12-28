@@ -2,14 +2,14 @@
 """spell のテストランナー。
 
 使い方:
-    tests/run.py                  全ケースを通常モードと ALIGN モードで実行
-                                  （error はコード生成の前に止まるので通常モードだけ）
+    tests/run.py                  全ケースを既定のバックエンド（LLVM）で実行する。
+                                  asm-* / nasm の検査と asm-only の付いたケースは対象外
     tests/run.py dict s118        名前（file:case）にいずれかを含むものだけ
     tests/run.py --failed         前回失敗した分だけ
-    tests/run.py --mode align -j 4
-    tests/run.py --backend llvm   LLVM バックエンド（--backend=llvm）で実行する。
-                                  未対応の構文は SKIP。asm-* / nasm の検査と
-                                  asm-only の付いたケースは対象外
+    tests/run.py --backend asm    asm バックエンド（--backend=asm）で、通常モードと
+                                  ALIGN モードの両方を実行する
+                                  （error はコード生成の前に止まるので通常モードだけ）
+    tests/run.py --backend asm --mode align -j 4
 
 ケースファイル（tests/cases/*.test）の書式:
 
@@ -31,8 +31,9 @@
     compile        コンパイルに成功すること（生成物の検査用）
     error          コンパイラが終了コード 1 で失敗すること（message が必須）
     runtime-error  実行が終了コード 1 になること（message が必須）
-    script         本文を bash で実行し、終了コード 0 になること。--backend llvm では
-                   $SPELL が --backend=llvm を足し、SPELL_TEST_BACKEND=llvm になる
+    script         本文を bash で実行し、終了コード 0 になること。$SPELL_TEST_BACKEND は
+                   llvm か asm。asm では $SPELL が --backend=asm を足す。
+                   $SPELL_BIN は何も足さない本体
     run / compile などは `file=パス`（tests/ からの相対）で本文の代わりに
     ファイルを読める。
 
@@ -50,7 +51,7 @@
     asm-count N        一致する行数が N であること
     asm-awk            生成アセンブリに対する awk プログラム（終了コード 0）
     nasm [extern=名前] [got=名前]  nasm2gas.py で変換できること
-    asm-only                     LLVM で SKIP する理由を本文に書く（script にも書ける）
+    asm-only                     asm バックエンド専用である理由を本文に書く（script にも書ける）
 
 asm-* の見出しには `ere`（拡張正規表現）`fixed`（固定文字列）と、検査範囲を
 ラベル1つの本体に絞る `in=ラベルの正規表現`（`block` も付けると `.` で始まるラベルでも
@@ -78,8 +79,6 @@ ROOT = TESTS.parent
 CASES = TESTS / "cases"
 LAST_FAILED = TESTS / ".last-failed"
 TIMEOUT = 180
-# LLVM バックエンドが対応していない構文を示す標準エラーの印
-LLVM_UNSUPPORTED = "LLVM バックエンド未対応:"
 
 KINDS = {"run", "compile", "error", "runtime-error", "script"}
 SECTIONS = {
@@ -271,7 +270,7 @@ class Context:
     def __init__(self, case, mode, work, spell, funcs, script_spell):
         self.case, self.mode, self.work = case, mode, work
         self.spell, self.funcs = spell, funcs
-        # script に $SPELL として渡すもの（llvm では --backend=llvm を足すラッパー）
+        # script に $SPELL として渡すもの（asm では --backend=asm を足すラッパー）
         self.script_spell = script_spell
         home = work / "home"
         home.mkdir()
@@ -433,12 +432,11 @@ def execute(ctx):
         if case.one("asm-only"):
             raise Skip(" ".join(case.one("asm-only").items()))
         if case.kind == "compile" and has_asm_checks(case):
-            raise Skip("生成アセンブリの検査だけのケース")
+            raise Skip("生成アセンブリの検査だけのケース（--backend asm で実行する）")
     if case.kind == "script":
-        env = dict(ctx.env, SPELL=str(ctx.script_spell), TESTS=str(TESTS), ROOT=str(ROOT),
+        env = dict(ctx.env, SPELL=str(ctx.script_spell), SPELL_BIN=str(ctx.spell),
+                   SPELL_TEST_BACKEND="llvm" if llvm else "asm", TESTS=str(TESTS), ROOT=str(ROOT),
                    PYTHON=sys.executable, PYTHONDONTWRITEBYTECODE="1")
-        if llvm:
-            env["SPELL_TEST_BACKEND"] = "llvm"
         result = ctx.run(["bash", "-euo", "pipefail", "-c", text(case.sections[0].data())], env=env)
         if result.returncode != 0:
             raise Failure(f"終了コード {result.returncode}\n"
@@ -450,13 +448,9 @@ def execute(ctx):
     for section in case.all("env"):
         env.update(a.split("=", 1) for a in section.args)
     flags = [a for s in case.all("flags") for a in s.args]
-    backend = ["--backend=llvm"] if llvm else []
+    # LLVM は何も足さず、コンパイラの既定をそのまま検査する
+    backend = [] if llvm else ["--backend=asm"]
     built = ctx.run([ctx.spell, *backend, *flags, "-S", "-o", "main", "main.sp"], env=env)
-    if llvm and built.returncode == 1:
-        prefix = "エラー: " + LLVM_UNSUPPORTED
-        for line in text(built.stderr).splitlines():
-            if line.startswith(prefix):
-                raise Skip(line.removeprefix(prefix).strip())
     if case.kind == "error":
         if built.returncode != 1:
             raise Failure(f"コンパイラの終了コードが {built.returncode} です（期待 1）\n"
@@ -523,23 +517,26 @@ def report(case, mode, reason, work):
         print("--- ソース")
         print(text(case.source()).rstrip())
     print(f"--- 生成物: {work}")
-    option = "--backend llvm" if mode == "llvm" else f"--mode {mode}"
-    print(f"--- 再実行: tests/run.py {option} {shlex.quote(case.ident)}")
+    option = "" if mode == "llvm" else f"--backend asm --mode {mode} "
+    print(f"--- 再実行: tests/run.py {option}{shlex.quote(case.ident)}")
 
 
 def main():
     parser = argparse.ArgumentParser(description="spell のテストを実行する")
     parser.add_argument("filters", nargs="*", help="名前（file:case）の一部。完全な名前も可")
     parser.add_argument("--failed", action="store_true", help="前回失敗した分だけ実行する")
-    parser.add_argument("--mode", choices=("normal", "align", "both"), default="both")
-    parser.add_argument("--backend", choices=("asm", "llvm"), default="asm",
-                        help="llvm は --mode を使わず、通常の 1 回だけ実行する")
+    parser.add_argument("--mode", choices=("normal", "align", "both"),
+                        help="--backend asm 専用（既定は both）")
+    parser.add_argument("--backend", choices=("llvm", "asm"), default="llvm",
+                        help="既定は llvm（コンパイラの既定と同じ）")
     parser.add_argument("--skip-report", action="store_true",
-                        help="SKIP したケースと理由を表示する（--backend llvm 用）")
+                        help="SKIP したケースと理由を表示する（llvm 用）")
     parser.add_argument("-j", "--jobs", type=int, default=min(os.cpu_count() or 1, 10))
     parser.add_argument("--list", action="store_true", help="ケース名を表示するだけ")
     parser.add_argument("--no-build", action="store_true")
     options = parser.parse_args()
+    if options.backend == "llvm" and options.mode:
+        parser.error("--mode は --backend asm と併用してください")
 
     try:
         cases = load_cases()
@@ -548,7 +545,7 @@ def main():
     if options.backend == "llvm":
         modes = ["llvm"]  # .last-failed でもアセンブリ版と分けて覚える
     else:
-        modes = ["normal", "align"] if options.mode == "both" else [options.mode]
+        modes = [options.mode] if options.mode in ("normal", "align") else ["normal", "align"]
 
     previous = set()
     if LAST_FAILED.exists():
@@ -588,9 +585,9 @@ def main():
     subprocess.run(["cc", "-c", "-o", str(funcs), str(TESTS / "funcs.c")], check=True)
 
     script_spell = spell
-    if options.backend == "llvm":
-        script_spell = base / "spell-llvm"
-        script_spell.write_text(f'#!/bin/sh\nexec {shlex.quote(str(spell))} --backend=llvm "$@"\n')
+    if options.backend == "asm":
+        script_spell = base / "spell-asm"
+        script_spell.write_text(f'#!/bin/sh\nexec {shlex.quote(str(spell))} --backend=asm "$@"\n')
         script_spell.chmod(0o755)
 
     # 時間のかかる script を先に始めて、末尾に残らないようにする

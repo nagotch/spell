@@ -210,3 +210,28 @@ def main():
 --- message
 に`NoSuchTypeXYZ`が見つかりません
 
+=== backend-select
+# 既定は LLVM。--backend はどちらの書き方でも選べ、asm 専用の指定は併用を求める
+--- script
+printf 'print(1)\n' > a.sp
+"$SPELL_BIN" -S a.sp
+test -f a.ll && test ! -e a.s
+rm a.ll
+for spec in llvm:ll asm:s; do
+    name=${spec%:*} ext=${spec#*:}
+    "$SPELL_BIN" --backend=$name -S a.sp
+    test -f a.$ext
+    rm a.$ext
+    "$SPELL_BIN" --backend $name -S a.sp
+    test -f a.$ext
+    rm a.$ext
+    test "$("$SPELL_BIN" --backend=$name a.sp)" = 1
+    "$SPELL_BIN" --backend=$name -o bin a.sp
+    test "$(./bin)" = 1
+done
+for flag in --raw-asm --dump-mir; do
+    if "$SPELL_BIN" $flag -S a.sp 2> err; then exit 1; fi
+    grep -q -- '--backend=asm' err
+done
+"$SPELL_BIN" --help | grep -q -- '--backend=llvm|asm'
+
