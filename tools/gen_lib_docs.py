@@ -109,20 +109,15 @@ def iter_examples(page):
             yield block[1]
 
 
-def run_example(spell, funcs, ex):
+def run_example(spell, ex):
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         (td / "prog.sp").write_text(ex["code"] + "\n", encoding="utf-8")
         r = subprocess.run(
-            [str(spell), "-S", "-o", "prog", "prog.sp"],
+            [str(spell), "-o", "prog", "prog.sp"],
             cwd=td, capture_output=True, text=True)
         if r.returncode != 0:
             return False, "コンパイル失敗: " + r.stderr.strip()
-        r = subprocess.run(
-            ["cc", "-o", "prog", "prog.s", str(funcs)],
-            cwd=td, capture_output=True, text=True)
-        if r.returncode != 0:
-            return False, "リンク失敗: " + r.stderr.strip()
         try:
             r = subprocess.run(
                 ["./prog", *ex.get("argv", [])],
@@ -147,13 +142,12 @@ def verify_examples():
     subprocess.run(["make", "-C", str(ROOT / "src")],
                    check=True, capture_output=True, text=True)
     spell = ROOT / "src" / "spell"
-    funcs = ROOT / "tests" / "funcs.c"
     total = 0
     failures = []
     for page in PAGES:
         for ex in iter_examples(page):
             total += 1
-            ok, msg = run_example(spell, funcs, ex)
+            ok, msg = run_example(spell, ex)
             if not ok:
                 failures.append((page["slug"], ex.get("title", "（無題）"), msg))
     return total, failures

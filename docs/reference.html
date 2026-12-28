@@ -2429,15 +2429,39 @@ print(a[1], read_int())</pre>
 </p>
 <table>
   <tr><th>指定</th><th>動作</th></tr>
-  <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> だけを出力する（アセンブリは作業ディレクトリに残らない）</td></tr>
-  <tr><td><code>-S</code></td><td>アセンブリを入力ファイル名のベース名に <code>.s</code> を付けて（<code>main.sp</code> なら <code>main.s</code>）カレントディレクトリへ出力する</td></tr>
-  <tr><td><code>-S -o program</code></td><td>アセンブリ <code>program.s</code> を出力する（<code>-o program.s</code> のように <code>.s</code> で終わる名前はそのまま使う）</td></tr>
+  <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> だけを出力する（中間ファイルは作業ディレクトリに残らない）</td></tr>
+  <tr><td><code>-S</code></td><td>LLVM IR を入力ファイル名のベース名に <code>.ll</code> を付けて（<code>main.sp</code> なら <code>main.ll</code>）カレントディレクトリへ出力する</td></tr>
+  <tr><td><code>-S -o program</code></td><td>LLVM IR <code>program.ll</code> を出力する（<code>-o program.ll</code> のように <code>.ll</code> で終わる名前はそのまま使う）</td></tr>
+  <tr><td><code>--backend=asm</code></td><td>x86-64 アセンブリを直接出すバックエンドを使う（<code>--backend asm</code> とも書ける。既定は <code>--backend=llvm</code>）。<code>-S</code> の出力は <code>.s</code> になる</td></tr>
   <tr><td><code>--complexity</code></td><td>プログラム全体の計算量と AtCoder 向けの目安を表示する。<code>-o</code> の指定も受け付ける</td></tr>
+  <tr><td><code>-h</code> / <code>--help</code></td><td>コマンドラインの指定の一覧を表示する</td></tr>
 </table>
 <p>
   <code>--complexity</code> は <code>-S</code> と併用できません。コンパイルエラーは従来の診断を表示して終了します。
   実行ファイルは <code>$XDG_CACHE_HOME/spell/</code>（<code>XDG_CACHE_HOME</code> が未設定か絶対パスでないときは <code>~/.cache/spell/</code>）に保存され、最後に使った時刻が新しい64件まで残ります。
 </p>
+
+<h3 id="search-バックエンドと提出">バックエンドと提出</h3>
+<p>
+  spell は LLVM IR を生成し、Clang でネイティブコードにします。提出モードは <code>-O2 -march=native</code>、
+  debug モード（実行モードを含む）は <code>-O1</code> でコンパイルします。
+  コンパイルには <code>clang</code> と <code>ld.lld</code> が <code>PATH</code> に必要です（Clang 21 で確認）。
+  <code>nix build</code> で作ったパッケージには両方が同梱されます。ソースから <code>make</code> する場合は、
+  <code>clang</code> が <code>PATH</code> にある状態でビルドしてください（ランタイム <code>runtime.ll</code> を作るためです）。
+</p>
+<p>AtCoder へは、<code>-S</code> で出力した <code>main.ll</code> を言語「LLVM IR (Clang 21.1.0)」で提出します。ランタイムはこの 1 ファイルに含まれます。</p>
+<pre class="plain">spell -S main.sp   # main.ll を提出する</pre>
+<p>
+  <code>--backend=asm</code> は x86-64 アセンブリを直接出すバックエンドです。リンクには <code>cc</code>（GCC）を使い、
+  <code>clang</code> は要りません。「Assembly x64 (NASM)」で提出する場合は、付属の <code>nasm2gas.py</code> で変換します。
+</p>
+<pre class="plain">spell --backend=asm -S main.sp
+nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
+<ul>
+  <li>LLVM の初回コンパイルは <code>clang</code> を起動するため、仮想メモリを 512 MB 以下に制限（<code>ulimit -v</code>）すると失敗することがあります。</li>
+  <li>大きいプログラムは、初回のコンパイルに数秒かかることがあります。2 回目以降の実行モードはキャッシュを使います。</li>
+  <li>提出モードで未定義とされる操作の現れ方はバックエンドによって異なります。例えば、asm では異常終了する 0 除算が、LLVM では停止せずに進むことがあります。</li>
+</ul>
 
 <h3 id="search-complexity">プログラム全体の計算量と AtCoder の目安</h3>
 <p>

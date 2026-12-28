@@ -22,13 +22,16 @@ spell は Python 風の文法を持つ、静的型・ネイティブコンパイ
 nix develop -c make -C src      # コンパイラのビルド（src/spell ができる）
 spell main.sp                   # コンパイルしてすぐ実行（debug 有効、制限時間 5 秒）
 spell --timeout 2 main.sp < in.txt
-spell main.sp -o main           # 実行ファイルだけを出力（submit モード。.s は残らない）
-spell -S main.sp                # main.s だけ出力（提出用アセンブリ。-S -o main でも main.s）
+spell main.sp -o main           # 実行ファイルだけを出力（submit モード。中間ファイルは残らない）
+spell -S main.sp                # main.ll だけ出力（提出用 LLVM IR。-S -o main でも main.ll）
+spell --backend=asm -S main.sp  # main.s を出力（従来の x86-64 アセンブリ。提出は nasm2gas.py で変換）
 spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 ```
 
 `spell` はビルドした場所（`src/`）か `nix build` の `result/bin` にあるものをそのまま使う
-（`prelude.sp`・`std/`・後処理器を実行ファイル相対で読む）。
+（`prelude.sp`・`std/`・`runtime.ll`・後処理器を実行ファイル相対で読む）。
+コンパイルには `clang` と `lld` が要る。`src/spell` を直接使うときは `nix develop` の中で実行する
+（`nix build` の `result/bin` は同梱している）。
 コンパイルエラーは日本語で、位置つきで最初の 1 件が出る。直し方が書かれていることが多い。
 
 調べ方（spell のリポジトリ内のパス。MCP サーバー `tools/mcp/` でも検索できる）:

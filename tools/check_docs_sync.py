@@ -354,9 +354,10 @@ def check_error_messages(errors, sources):
         for lineno, line in enumerate(read(path).split("\n"), 1):
             for text in re.findall(r'eprint\("([^"{]*)"\)', line):
                 messages.append((f"{path.relative_to(ROOT)}:{lineno}", text))
-    runtime = read(SRC / "codegen" / "asm_runtime_error.c")
-    for text in re.findall(r'"(エラー: [^"]*)"', runtime):
-        messages.append(("src/codegen/asm_runtime_error.c", text))
+    # 既定の LLVM と、--backend=asm の両方のランタイム
+    for where in ("llvm/runtime.c", "codegen/asm_runtime_error.c"):
+        for text in re.findall(r'"(エラー: [^"]*)"', read(SRC / where)):
+            messages.append((f"src/{where}", text))
     for where, text in messages:
         if text in NO_PREFIX_ERRORS:
             body = text
