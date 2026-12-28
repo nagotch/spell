@@ -89,7 +89,8 @@ static uint64_t cache_key(RunSource input, RunSource prelude, const char* backen
     // 後処理器・ランタイムも出力を決めるので、作り直されたら別のキーにする。
     if (stat(part, &compiler) < 0) {
         os_error(strcmp(backend, "llvm") ? "後処理器 asm-post が見つかりません"
-            : "LLVM ランタイム runtime.ll が見つかりません");
+            : "LLVM ランタイム runtime.ll が見つかりません"
+                "（clang を PATH に入れて make し直すか、--backend=asm を指定してください）");
     }
     uint64_t part_version[] = {
         compiler.st_dev, compiler.st_ino, compiler.st_size,
