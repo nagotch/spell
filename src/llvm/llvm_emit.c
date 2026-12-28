@@ -3297,7 +3297,7 @@ static void append_runtime(Buf* out, const char* user_text) {
     size_t len;
     char* src = read_file(path, &len);
     if (!src) {
-        error_plain("LLVM ランタイム %s を読めません（make で runtime.ll を作ってください）", path);
+        error_plain("LLVM ランタイム %s を読めません（clang を PATH に入れて make し直すか、--backend=asm を指定してください）", path);
     }
     RtTable table = {0};
     parse_runtime(&table, src);

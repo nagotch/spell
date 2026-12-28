@@ -19,6 +19,9 @@ static bool run_tool(char* const argv[], FILE* input, bool native) {
             execvp(argv[0], argv);
         }
         fprintf(stderr, "%s: %s\n", argv[0], strerror(errno));
+        if (!strcmp(argv[0], "clang") && errno == ENOENT) {
+            fprintf(stderr, "clang と lld を PATH に入れるか、--backend=asm を指定してください\n");
+        }
         _exit(1);
     }
     int status;
@@ -71,8 +74,28 @@ static void post_process(const char* raw_asm, size_t len, FILE* output) {
 // 後処理を省く。asm-post 自身のブートストラップと照合テスト専用
 static bool raw_asm;
 
-// --backend=llvm。既定のアセンブリ生成と並存する
+// 既定は LLVM。--backend=asm で x86-64 アセンブリを直接出すバックエンドに切り替える
 static bool llvm_backend;
+
+static const char USAGE[] =
+    "使い方: spell [オプション] 入力.sp [-- プログラム引数]\n"
+    "\n"
+    "  spell main.sp            コンパイルしてすぐ実行する（debug 有効）\n"
+    "  spell -o main main.sp    実行ファイルを作る（提出モード）\n"
+    "  spell -S main.sp         提出用の LLVM IR（main.ll）を出力する\n"
+    "\n"
+    "オプション:\n"
+    "  -o 出力先                実行ファイル、または -S / --bundle の出力先\n"
+    "  -S                       実行ファイルを作らず LLVM IR（.ll）を出力する\n"
+    "                           （--backend=asm ではアセンブリ .s）\n"
+    "  --backend=llvm|asm       バックエンドを選ぶ（既定は llvm。asm は x86-64 アセンブリを直接出す）\n"
+    "  --emit-llvm              LLVM バックエンドで -S と同じ出力をする\n"
+    "  --debug                  -o / -S で debug モードにする（実行モードは常に debug）\n"
+    "  --submit                 提出モードにする（-o / -S の既定）\n"
+    "  --timeout 秒数           実行モードの制限時間（既定 5、0 で無制限）\n"
+    "  --complexity             計算量と AtCoder 向けの目安を表示する\n"
+    "  --bundle                 import 先をまとめた 1 ファイルのソースを出力する\n"
+    "  -h, --help               この説明を表示する\n";
 
 // LLVM IR を書き出す。-S なら .ll を残し、そうでなければ clang に渡して実行ファイルにする
 static void compile_llvm(Function* prog, const char* source_text, const char* output_name,
@@ -225,7 +248,10 @@ int main(int argc, char **argv) {
     int separator = argc;
     for (int i = 1; i < argc; i++) {
         const char* arg = argv[i];
-        if (!strcmp(arg, "-S")) {
+        if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
+            fputs(USAGE, stdout);
+            return 0;
+        } else if (!strcmp(arg, "-S")) {
             only_assembly = true;
         } else if (!strcmp(arg, "-o")) {
             if (++i == argc || !*argv[i] || !strcmp(argv[i], "--")) {
@@ -315,9 +341,11 @@ int main(int argc, char **argv) {
         }
         only_assembly = true;
     }
-    llvm_backend = emit_llvm || (backend && !strcmp(backend, "llvm"));
-    if (llvm_backend && raw_asm) {
-        error_plain("--raw-asm と LLVM バックエンドは同時に指定できません");
+    llvm_backend = !backend || !strcmp(backend, "llvm");
+    CompileContext* cc = ctx_current();
+    if (llvm_backend && (raw_asm || cc->dump_hir || cc->dump_mir || cc->dump_mir_opt
+            || cc->dump_mir_analysis || cc->dump_lir)) {
+        error_plain("--raw-asm と --dump-* は --backend=asm と併用してください");
     }
     spell_run_mode = !output_name && !only_assembly && !complexity;
     if (spell_run_mode && seen_submit) {

@@ -35,8 +35,14 @@
           cp tools/nasm2gas.py $out/bin/
           sed -i "1s|.*|#!${pkgs.python3}/bin/python3|" $out/bin/nasm2gas.py
           chmod +x $out/bin/nasm2gas.py
-          wrapProgram "$out/bin/spell" --suffix PATH : \
-            "${pkgs.lib.makeBinPath [ pkgs.llvmPackages_21.clang pkgs.llvmPackages_21.lld ]}"
+          # 既定の LLVM バックエンドには、runtime.ll を作ったのと同じ clang と lld を使う。
+          # 先頭に足すのは clang と ld.lld だけで、--backend=asm が呼ぶ cc は利用者のものを
+          # 優先する。無ければ末尾の GCC を使う（clang は生成したアセンブリを受け付けない）
+          mkdir -p $out/libexec/spell
+          ln -s ${pkgs.llvmPackages_21.clang}/bin/clang $out/libexec/spell/clang
+          ln -s ${pkgs.llvmPackages_21.lld}/bin/ld.lld $out/libexec/spell/ld.lld
+          wrapProgram "$out/bin/spell" --prefix PATH : "$out/libexec/spell" \
+            --suffix PATH : "${pkgs.stdenv.cc}/bin"
         '';
       };
 

@@ -11,7 +11,8 @@ all: spell spell-lsp asm-post
 
 .DELETE_ON_ERROR:
 
-# LLVM バックエンドのランタイム。clang が無い環境では作らない（asm だけで使える）。
+# 既定の LLVM バックエンドのランタイム。clang が無い環境では作らない
+# （その場合は --backend=asm だけが使える）。
 # nix の wrapper が足す hardening は切り、手元の構成で IR が変わらないようにする
 CLANG ?= clang
 ifneq ($(shell command -v $(CLANG) 2>/dev/null),)
@@ -29,11 +30,11 @@ spell: $(COMMON_OBJS) main.o run.o
 spell-lsp: $(COMMON_OBJS) $(LSP_OBJS)
 	$(CC) -o spell-lsp $(COMMON_OBJS) $(LSP_OBJS) $(LDFLAGS)
 
-# 後処理器は自分自身で後処理する。まず生アセンブリのまま作り、
+# 後処理器は asm バックエンドの部品で、自分自身で後処理する。まず生アセンブリのまま作り、
 # それを spell に使わせて作り直す
 asm-post: spell asm_post.sp prelude.sp $(wildcard std/*.sp)
-	./spell --raw-asm -o $@ asm_post.sp
-	./spell -o $@ asm_post.sp
+	./spell --backend=asm --raw-asm -o $@ asm_post.sp
+	./spell --backend=asm -o $@ asm_post.sp
 
 $(OBJS): spell.h common/context.h
 llvm/llvm_emit.o: llvm/runtime_abi.h
