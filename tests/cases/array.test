@@ -1661,6 +1661,15 @@ def main():
 0 0 0
 0 0 0
 
+=== repeat-fill-row-index-is-runtime-error
+# `[c] * n` の行の範囲外は、直接充填しても実行時エラーのままでコンパイルは通る
+--- runtime-error
+def main():
+    g = [[0] * 3 for _ in 2]
+    print(g[1][5])
+--- message
+範囲外
+
 === repeat-fill-effects
 # 要素と個数の評価は左右の順に各1回。個数が要素の変数を書き換えるときは、
 # 書き換える前の値で埋める
