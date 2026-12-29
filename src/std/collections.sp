@@ -818,7 +818,6 @@ value class OrderedMap<K, V> {
     }
 
     #[doc("key が登録されているかを返す。登録はしない。")]
-    #[unchecked]
     def has(ro self, key: K) -> bool {
         if self.count == 0 { return false; }
         bi = self.__find_bucket(key);
@@ -880,7 +879,6 @@ value class OrderedMap<K, V> {
 
     # 読み取り。キーが無ければ既定値を返すだけで登録しない（Dict と同じ）。
     # 書き込み先として使うときだけ __at__ が登録する
-    #[unchecked]
     def __getitem__(ro self, key: K) -> V {
         if self.count == 0 { return self.factory(); }
         bi = self.__find_bucket(key);
@@ -894,7 +892,6 @@ value class OrderedMap<K, V> {
 
     # 値が参照クラスのときの読み取り（型検査が d[k] をこちらにする）と __at__ の登録。
     # キーが無ければ既定値を登録して、その値を返す
-    #[unchecked]
     def __get_or_insert__(self, key: K) -> V {
         if self.count == 0 {
             v = self.factory();
@@ -926,7 +923,6 @@ value class OrderedMap<K, V> {
     }
 
     # 書き込み先として借りる。キーが無ければ既定値を登録する
-    #[unchecked]
     def __at__(self, key: K) -> rw V {
         self.__get_or_insert__(key);
         bi = self.__find_bucket(key);
@@ -935,7 +931,6 @@ value class OrderedMap<K, V> {
     }
 
     #[doc("key に対応する値を Option で返す。登録はしない。")]
-    #[unchecked]
     def get(ro self, key: K) -> Option<V> {
         if self.count == 0 { return None; }
         bi = self.__find_bucket(key);
@@ -947,7 +942,6 @@ value class OrderedMap<K, V> {
         return None;
     }
 
-    #[unchecked]
     def __setitem__(self, key: K, v: V) {
         if self.count == 0 {
             self.kbuckets.append([key]);
