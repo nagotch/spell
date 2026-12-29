@@ -87,9 +87,9 @@
   制限時間は既定5秒で、<code>--timeout 0</code> で無制限にできます。
   詳細は<a href="reference.html#search-実行モード">実行モード</a>を参照してください。
 </p>
-<p>実行ファイルを保存するには <code>spell -o hello hello.sp</code> を使います。提出用の LLVM IR を出力するには <code>-S</code> を使います。</p>
+<p>実行ファイルを保存するには <code>spell -o hello hello.sp</code> を使います。提出用の LLVM IR を出力するには <code>--submit -S</code> を使います（<code>-S</code> だけなら読める形の IR になります）。</p>
 
-<pre class="plain">spell -S hello.sp   # hello.ll ができる（AtCoder では「LLVM IR (Clang)」で提出）</pre>
+<pre class="plain">spell --submit -S hello.sp   # hello.ll ができる（AtCoder では「LLVM IR (Clang)」で提出）</pre>
 <p>
   x86-64 アセンブリを直接出す従来のバックエンドは <code>--backend=asm</code> で使えます。
   詳細は<a href="reference.html#search-バックエンドと提出">バックエンドと提出</a>を参照してください。

@@ -2432,6 +2432,7 @@ print(a[1], read_int())</pre>
   <tr><td><code>-o program</code></td><td>実行ファイル <code>program</code> だけを出力する（中間ファイルは作業ディレクトリに残らない）</td></tr>
   <tr><td><code>-S</code></td><td>LLVM IR を入力ファイル名のベース名に <code>.ll</code> を付けて（<code>main.sp</code> なら <code>main.ll</code>）カレントディレクトリへ出力する</td></tr>
   <tr><td><code>-S -o program</code></td><td>LLVM IR <code>program.ll</code> を出力する（<code>-o program.ll</code> のように <code>.ll</code> で終わる名前はそのまま使う）</td></tr>
+  <tr><td><code>--submit -S</code></td><td>提出用に小さくした LLVM IR を出力する（下記「<a href="#search-バックエンドと提出">バックエンドと提出</a>」）。<code>--submit</code> は <code>-o</code> / <code>-S</code> の既定だが、<code>.ll</code> を小さくするのは明示して指定したときだけ</td></tr>
   <tr><td><code>--backend=asm</code></td><td>x86-64 アセンブリを直接出すバックエンドを使う（<code>--backend asm</code> とも書ける。既定は <code>--backend=llvm</code>）。<code>-S</code> の出力は <code>.s</code> になる</td></tr>
   <tr><td><code>--complexity</code></td><td>プログラム全体の計算量と AtCoder 向けの目安を表示する。<code>-o</code> の指定も受け付ける</td></tr>
   <tr><td><code>-h</code> / <code>--help</code></td><td>コマンドラインの指定の一覧を表示する</td></tr>
@@ -2449,8 +2450,14 @@ print(a[1], read_int())</pre>
   <code>nix build</code> で作ったパッケージには両方が同梱されます。ソースから <code>make</code> する場合は、
   <code>clang</code> が <code>PATH</code> にある状態でビルドしてください（ランタイム <code>runtime.ll</code> を作るためです）。
 </p>
-<p>AtCoder へは、<code>-S</code> で出力した <code>main.ll</code> を言語「LLVM IR (Clang 21.1.0)」で提出します。ランタイムはこの 1 ファイルに含まれます。</p>
-<pre class="plain">spell -S main.sp   # main.ll を提出する</pre>
+<p>AtCoder へは、<code>--submit -S</code> で出力した <code>main.ll</code> を言語「LLVM IR (Clang 21.1.0)」で提出します。ランタイムはこの 1 ファイルに含まれます。</p>
+<pre class="plain">spell --submit -S main.sp   # main.ll を提出する</pre>
+<p>
+  <code>--submit -S</code> は IR を <code>clang -Oz</code> に通し、字下げとメタデータを除いて識別子を短くします
+  （出力のときにも <code>clang</code> が必要です）。サイズは半分ほどになり、ジャッジが改めて
+  <code>-O2 -march=native</code> でコンパイルするので実行速度は変わりません。先頭には元の spell のソースがコメントで残ります。
+  生成された IR を読むときは <code>--submit</code> を付けずに <code>-S</code> で出力してください。
+</p>
 <p>
   <code>--backend=asm</code> は x86-64 アセンブリを直接出すバックエンドです。リンクには <code>cc</code>（GCC）を使い、
   <code>clang</code> は要りません。「Assembly x64 (NASM)」で提出する場合は、付属の <code>nasm2gas.py</code> で変換します。
