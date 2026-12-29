@@ -1001,6 +1001,8 @@ struct Node {
     // このブロックを配列リテラルと同じ「フレッシュな生成子」と
     // して扱い、束縛コピーで包まない（所有は受け手へ移る）
     bool comp_block;
+    // An owned array result must start with the exact capacity of a copy.
+    bool fit_array_capacity;
     // ND_CONDITIONAL with total, side-effect-free arms. In a fused
     // reduction, evaluate both arms and select without a data-dependent branch.
     bool eager_select;

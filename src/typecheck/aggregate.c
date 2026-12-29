@@ -828,6 +828,9 @@ static void fuse_chain(Node* n, void* data) {
     }
     Node* block = chain_block(init, result, tok);
     block->comp_block = op == CHAIN_ARRAY;
+    // A final map returns an exact-size array, including when its fused loop
+    // had to append because an earlier filter made the size unknown.
+    block->fit_array_capacity = block->comp_block && filtered && !stages[0].filter;
     if (temp_is_producer(source)) {
         DropVar* drop = calloc(1, sizeof(DropVar));
         drop->offset = array;

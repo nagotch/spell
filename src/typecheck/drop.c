@@ -1334,6 +1334,7 @@ static void reuse_array_assignment(Node* assign, Function* fn) {
     Function* target = inplace_array_method(call->func, reuse);
     if (target) {
         set_owned_receiver(call, target);
+        call->fit_array_capacity = true;
         assign->drop_old = false;
     }
 }

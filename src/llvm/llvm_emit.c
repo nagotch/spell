@@ -853,6 +853,14 @@ static V array_len(V arr) {
     return l;
 }
 
+static void fit_array_capacity(V arr) {
+    // A later borrowed iteration can observe whether an append fits in
+    // capacity. Preserve the original growth point without reallocating.
+    V len = array_len(arr);
+    int offset = layout_array_cap_offset() - layout_array_header_bytes();
+    store_place(byte_addr(arr, offset), 'i', len);
+}
+
 static V load_elem(Type* arr_type, V ptr) {
     if (is_inline_tuple(arr_type->elem)) {
         return ptr;
@@ -1753,6 +1761,9 @@ static V gen_mcall(Node* node) {
     args[n++] = gen_expr(node->left_child);
     if (node->own_recv) {
         call_function(node, fn, args, n);
+        if (node->fit_array_capacity) {
+            fit_array_capacity(args[0]);
+        }
         return args[0];
     }
     for (Node* a = node->args; a; a = a->next) {
@@ -2892,6 +2903,9 @@ static V gen_expr_checked(Node* n) {
                 emit_location(tail->tok);
             }
             V result = gen_expr(tail);
+            if (n->fit_array_capacity) {
+                fit_array_capacity(result);
+            }
             for (Node* f = n->drop_frees; f && !terminated; f = f->next) {
                 gen_stmt(f);
             }
