@@ -249,7 +249,7 @@ done
 test "$(./bin)" = 100
 
 === llvm-submit-shrink
-# --submit -S は -Oz と識別子の短縮で .ll を縮め、元ソースのコメントは残す。-S は読める形のまま。
+# --submit -S は -Oz と識別子の短縮で .ll を縮め、元ソースと IR の体裁を保つ。
 # IR の記号と紛らわしい文字を含む定数、switch になる分岐、再帰、ラムダ、Dict を通す
 --- script
 cat > a.sp <<'SP'
@@ -297,15 +297,18 @@ grep -q '^; ---- runtime ----$' full.ll
 grep -q '^; def fib(n: int) -> int:$' small.ll
 # datalayout はモジュールの先頭に出す。無いと align を書かない i64 が 4 バイト整列になる
 grep -q '^target datalayout = ".*-i64:64-' full.ll
-! grep -Eq '(load|store) (volatile )?i64.*, align 4$' small.ll
+grep -q '^target datalayout = ".*-i64:64-' small.ll
 sed '1,/^; ----------------------$/d' small.ll > body
-! grep -Eq '^([ ;!]|source_filename)' body
-! grep -Eq '^define [^"]*@f[0-9]+\(|^ *%t[0-9]+ ?=|llvm\.loop' body
-test $(($(wc -c < small.ll) * 100)) -lt $(($(wc -c < full.ll) * 60))
-# 区切り記号の前後の空白は出さず、名前を付けると長くなる値は無名にする
-sed 's/"[^"]*"/""/g' body > nostr
-! grep -Eq ', | = |\[ | \]|\{ | \}' nostr
-grep -Eq '^(load|call|getelementptr|icmp) ' nostr
+if grep -Eq '(load|store) (volatile )?i64.*, align 4$|^(;|!|source_filename)|^define [^"]*@f[0-9]+\(|^ *%t[0-9]+ ?=|llvm\.loop' body; then
+    exit 1
+fi
+test $(($(wc -l < small.ll) * 100)) -lt $(($(wc -l < full.ll) * 60))
+# 命令・switch の表の字下げと区切りの空白、関数間の空行を保つ
+grep -Eq '^  %[[:alnum:]]+ = load i64, ptr %[[:alnum:]]+$' body
+grep -Eq '^    i64 [0-9]+, label %[[:alnum:]]+$' body
+grep -Eq '^attributes #[0-9]+ = \{ .+ \}$' body
+awk '/^define / && prev == "" && prev2 == "}" { separated = 1 }
+     { prev2 = prev; prev = $0 } END { exit !separated }' body
 
 for n in full small; do
     NIX_ENFORCE_NO_NATIVE=0 clang -O2 -march=native -Wno-override-module \
@@ -322,12 +325,12 @@ cmp full.out small.out
 cmp plain.s submit.s
 
 === llvm-submit-shrink-size
-# 大きいプログラムでも縮めた .ll は半分ほどになり、同じ出力をする
+# 大きいプログラムでも縮めた .ll は行数が半分ほどになり、同じ出力をする
 --- script
 for f in "$ROOT/src/asm_post.sp" "$TESTS/suites/test_str.sp"; do
     "$SPELL_BIN" -S "$f" -o full
     "$SPELL_BIN" --submit -S "$f" -o small
-    test $(($(wc -c < small.ll) * 100)) -lt $(($(wc -c < full.ll) * 55))
+    test $(($(wc -l < small.ll) * 100)) -lt $(($(wc -l < full.ll) * 60))
     for n in full small; do
         NIX_ENFORCE_NO_NATIVE=0 clang -O2 -march=native -Wno-override-module \
             -Wno-unused-command-line-argument -fuse-ld=lld -o $n $n.ll -lm

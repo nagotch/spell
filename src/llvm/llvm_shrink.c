@@ -2,12 +2,11 @@
 //
 // 入力は clang -Oz -S -emit-llvm が印字した IR だけを想定する（1 命令 1 行。複数行に
 // なるのは switch の表だけ）。意味を変えずに次を行う:
-//  - コメント、字下げ、空行、メタデータを落とす。-Oz が付ける「ループを展開しない」
+//  - コメントとメタデータを落とす。-Oz が付ける「ループを展開しない」
 //    指示が残るとジャッジの -O2 でも展開されないので、速度のためにも落とす
 //  - ジャッジの -O2 が推論し直す属性を落とす（ABI を決める signext などと、
 //    noreturn / cold などは残す）
 //  - 型の自然な整列と同じ align を落とす
-//  - 区切り記号の前後の空白を落とす
 //  - よく出るローカル値とラベル、モジュール内に閉じた大域名を短い名前へ替える。
 //    名前を付けると長くなるローカル値は無名にし、定義の "%x = " やラベルの行を省く。
 //    無名の値は LLVM が引数・ブロック・命令の順に 0 から番号を振るので、参照は番号で書く
@@ -185,7 +184,7 @@ static void assign_local_names(SymTab* t, const int* order, int n) {
             char name[sizeof(sym->name)];
             short_name(k, name);
             long len = (long)strlen(name);
-            // 定義は "%x=" かラベルの "x:" と改行で len + 2 バイト
+            // 名前のコストは、定義の記号と合わせて len + 2 バイトと見積もる
             sym->named = sym->uses * (1 + len) + len + 2
                 < sym->uses * (1 + digits(would_be[sym - t->syms]));
             if (sym->named) {
@@ -378,6 +377,7 @@ static void walk_line(Shrink* s, const char* p, int len, Walk walk) {
         i++;
     }
     if (walk == WALK_WRITE) {
+        put(out, p, (size_t)i);
         int def = definition_len(p + i, len - i);
         if (def) {
             Sym* sym = sym_find(&s->locals, p + i + 1, def);
@@ -494,7 +494,7 @@ static void drop_natural_align(Text* line) {
     if (*end) {
         return;
     }
-    const char* op = line->p;
+    const char* op = line->p + strspn(line->p, " ");
     if (*op == '%') {
         const char* eq = strstr(op, " = ");
         op = eq ? eq + 3 : op;
@@ -525,27 +525,6 @@ static void drop_natural_align(Text* line) {
             return;
         }
     }
-}
-
-// 区切り記号の前後の空白は字句の区切りに要らないので落とす（文字列の中は変えない）
-static void squeeze(Text* line) {
-    static const char punct[] = ",=[]{}()";
-    size_t n = 0;
-    for (size_t i = 0; i < line->n;) {
-        if (line->p[i] == '"') {
-            size_t end = (size_t)skip_string(line->p, (int)line->n, (int)i);
-            memmove(line->p + n, line->p + i, end - i);
-            n += end - i;
-            i = end;
-        } else if (line->p[i] == ' ' && ((n && strchr(punct, line->p[n - 1]))
-                || (i + 1 < line->n && strchr(punct, line->p[i + 1])))) {
-            i++;
-        } else {
-            line->p[n++] = line->p[i++];
-        }
-    }
-    line->n = n;
-    line->p[n] = 0;
 }
 
 // 属性グループのうち、意味や配置の最適化に効く属性だけを残す。
@@ -624,7 +603,6 @@ static bool is_dropped_line(const char* p, int len) {
 static void write_line(Shrink* s, Line line, FILE* out) {
     walk_line(s, line.p, line.len, WALK_WRITE);
     drop_natural_align(&s->line);
-    squeeze(&s->line);
     if (s->line.n) {
         fwrite(s->line.p, 1, s->line.n, out);
         fputc('\n', out);
@@ -691,6 +669,10 @@ static void write_function(Shrink* s, Line* lines, int count, FILE* out) {
     }
     assign_local_names(&s->locals, order, n);
     for (int i = 0; i < count; i++) {
+        if (!lines[i].len) {
+            fputc('\n', out);
+            continue;
+        }
         if (is_dropped_line(lines[i].p, lines[i].len)) {
             continue;
         }
@@ -760,9 +742,18 @@ void llvm_shrink_ir(const char* ir, size_t ir_len, FILE* out) {
         }
     }
     assign_names(&s.globals, &s.reserved);
+    // 落とす行を挟んだ空行はまとめ、残った定義の区切りに使う
+    bool blank = false;
     for (int i = 0; i < count; i++) {
+        if (!lines[i].len) {
+            blank = true;
+        }
         if (is_dropped_line(lines[i].p, lines[i].len)) {
             continue;
+        }
+        if (blank) {
+            fputc('\n', out);
+            blank = false;
         }
         if (starts_with(lines[i].p, lines[i].len, "define ")) {
             int end = i;
@@ -776,8 +767,11 @@ void llvm_shrink_ir(const char* ir, size_t ir_len, FILE* out) {
             write_line(&s, lines[i], out);
         }
     }
+    if (s.kept.n) {
+        fputc('\n', out);
+    }
     for (int i = 0; i < s.kept.n; i++) {
-        fprintf(out, "attributes #%d={%.*s}\n", i, s.kept.syms[i].len, s.kept.syms[i].p);
+        fprintf(out, "attributes #%d = { %.*s }\n", i, s.kept.syms[i].len, s.kept.syms[i].p);
         free((char*)s.kept.syms[i].p);
     }
     free(lines);
