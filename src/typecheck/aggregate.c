@@ -71,7 +71,7 @@ enum { COMP_OP_SUM, COMP_OP_LEN, COMP_OP_MIN, COMP_OP_MAX };
 static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
     Token* tok = consumer->tok;
     // ブロックの内部構造を取り出す:
-    //   body = [結果初期化, イテレータ取得, while, 結果読み取り]
+    //   body = [結果初期化, イテレータ/配列取得, (添字初期化), while, 結果読み取り]
     //   while 本体 = [変数代入, 条件 if 連鎖（末端が append）]
     Node* init_result = block->body;
     if (!init_result || init_result->kind != ND_ASSIGN) {
@@ -82,6 +82,9 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
         return NULL;
     }
     Node* loop = get_iter->next;
+    if (loop && loop->kind == ND_ASSIGN) {
+        loop = loop->next;
+    }
     if (!loop || loop->kind != ND_WHILE) {
         return NULL;
     }

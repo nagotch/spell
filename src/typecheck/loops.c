@@ -3136,15 +3136,42 @@ Type* check_comprehension(Node* node, Type* expected) {
     init_result->right_child = empty;
     init_result->tok = node->tok;
 
-    Node* get_iter = create_node(ND_ASSIGN);
-    get_iter->left_child = iter_slot_node(node);
-    get_iter->right_child = make_mcall(node->init, klass, iter_fn, "__iter__", 8);
-
-    Node* set_var = create_node(ND_ASSIGN);
-    set_var->left_child = var;
-    set_var->right_child = make_mcall(iter_slot_node(node), iklass, next_fn, "__next__", 8);
-    set_var->right_child->type = elem;
-    set_var->type = elem;
+    Node* loop = create_node(ND_WHILE);
+    Node* get_iter;
+    Node* init_index = NULL;
+    Node* read_item;
+    bool std_iter = iter_fn->from_prelude && has_next_fn->from_prelude
+        && next_fn->from_prelude;
+    bool counted = ctx_current()->reuse_temps && std_iter && iterable->kind == TY_ARRAY
+        && elem->kind != TY_UNKNOWN && type_strict_equals(iterable->elem, elem);
+    if (counted) {
+        // ArrayIter owns a snapshot. Keep that snapshot even when the
+        // comprehension calls back into code that writes to the source.
+        Token* tok = node->tok;
+        int arr_off = node->offset;
+        int idx_off = tc_temp_slot();
+        get_iter = make_capture_assign(arr_off, bind_copy(node->init, iterable));
+        init_index = tc_slot_assign(idx_off, rl_num_node(0, tok), &ty_int, tok);
+        Node* len = create_node(ND_LEN);
+        len->left_child = tc_slot_node(arr_off, iterable, tok);
+        len->type = &ty_int;
+        len->tok = tok;
+        loop->cond = rl_bin_node(OP_LT, tc_slot_node(idx_off, &ty_int, tok),
+            len, bool_type(), tok);
+        loop->inc = enum_counter_incr(idx_off, tok);
+        Node* item = iteration_index(tc_slot_node(arr_off, iterable, tok),
+            tc_slot_node(idx_off, &ty_int, tok), elem, tok);
+        read_item = bind_copy(item, elem);
+        drop_snapshot_slot(node, arr_off, iterable);
+    } else {
+        get_iter = create_node(ND_ASSIGN);
+        get_iter->left_child = iter_slot_node(node);
+        get_iter->right_child = make_mcall(node->init, klass, iter_fn, "__iter__", 8);
+        read_item = make_mcall(iter_slot_node(node), iklass, next_fn, "__next__", 8);
+        read_item->type = elem;
+        loop->cond = make_mcall(iter_slot_node(node), iklass, has_next_fn, "__has_next__", 12);
+    }
+    Node* set_var = rl_assign_node(var, read_item, node->tok);
 
     Node* append = create_node(ND_APPEND);
     Node* append_target = create_node(ND_LVAR);
@@ -3199,11 +3226,10 @@ Type* check_comprehension(Node* node, Type* expected) {
         set_var->next = stmt;
     }
 
-    Node* loop = create_node(ND_WHILE);
     // The standard integer iterator (and the counted-range sugar) yields
     // [0, count). Only a comprehension without conditions emits every item.
     Node* count = NULL;
-    if (iter_fn->from_prelude && has_next_fn->from_prelude && next_fn->from_prelude) {
+    if (std_iter) {
         if (iterable->kind == TY_INT) {
             count = node->init;
         } else if (node->init->kind == ND_FUNCALL && node->init->func
@@ -3226,7 +3252,6 @@ Type* check_comprehension(Node* node, Type* expected) {
             loop->rl_var_nlen = var->len;
         }
     }
-    loop->cond = make_mcall(iter_slot_node(node), iklass, has_next_fn, "__has_next__", 12);
     loop->then = loop_body;
     loop->tok = node->tok;
 
@@ -3250,7 +3275,7 @@ Type* check_comprehension(Node* node, Type* expected) {
     // ので、値の読み取り後に解放されても影響しない（gen_rax_block
     // が値を退避してからスコープドロップを出す）。ユーザー定義
     // __iter__ の結果は共有物の可能性があるため解放しない
-    if (iter_fn->from_prelude) {
+    if (!counted && iter_fn->from_prelude) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = (int)node->offset;
         dv->type = iter_fn->return_type;
@@ -3301,7 +3326,10 @@ Type* check_comprehension(Node* node, Type* expected) {
     }
     node->body = init_result;
     init_result->next = get_iter;
-    get_iter->next = loop;
+    get_iter->next = init_index ? init_index : loop;
+    if (init_index) {
+        init_index->next = loop;
+    }
     loop->next = read_result;
     if (is_enum) {
         Node* zero = create_node(ND_NUM);
