@@ -3125,6 +3125,11 @@ def main():
 SPELL
     "$SPELL_BIN" -S fused.sp
     ! grep -q 'call i64 @spell_int_array_sum' fused.ll
+    grep -q '!unpredictable' fused.ll
+    "$SPELL_BIN" --submit -S -o submit.ll fused.sp
+    grep -q '!unpredictable' submit.ll
+    clang -O2 -Wno-unused-command-line-argument -Wno-override-module -o submit submit.ll
+    test "$(printf '4\n1 2 3 4\n1\n' | ./submit)" = 12
     "$SPELL_BIN" -o fused fused.sp
     test "$(printf '4\n1 2 3 4\n1\n' | ./fused)" = 12
 fi

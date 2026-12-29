@@ -602,6 +602,17 @@ static Node* chain_block(Node* head, Type* type, Token* tok) {
     return block;
 }
 
+static Node* chain_select(Node* keep, Node* value, Token* tok) {
+    Node* select = create_node(ND_CONDITIONAL);
+    select->cond = keep;
+    select->then = value;
+    select->els = comp_fusion_num(0, tok);
+    select->type = &ty_int;
+    select->tok = tok;
+    select->eager_select = true;
+    return select;
+}
+
 static Node* chain_incr(int off, Node* amount, Token* tok) {
     return chain_assign(off, &ty_int, comp_fusion_binop(OP_WADD,
         chain_slot(off, &ty_int, tok), amount, &ty_int, tok), tok);
@@ -765,11 +776,7 @@ static void fuse_chain(Node* n, void* data) {
     } else if (additive) {
         Node* amount = keep ? keep : comp_fusion_num(1, tok);
         if (op == CHAIN_SUM) {
-            amount = value;
-            if (keep) {
-                Node* mask = comp_fusion_binop(OP_WSUB, comp_fusion_num(0, tok), keep, &ty_int, tok);
-                amount = comp_fusion_binop(OP_BITAND, value, mask, &ty_int, tok);
-            }
+            amount = keep ? chain_select(keep, value, tok) : value;
         } else if (op == CHAIN_COUNT || op == CHAIN_COUNT_IF) {
             Node* match = op == CHAIN_COUNT
                 ? comp_fusion_binop(OP_EQ, value, chain_slot(needle, n->args->type, tok), bool_type(), tok)

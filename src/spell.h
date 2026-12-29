@@ -1001,6 +1001,9 @@ struct Node {
     // このブロックを配列リテラルと同じ「フレッシュな生成子」と
     // して扱い、束縛コピーで包まない（所有は受け手へ移る）
     bool comp_block;
+    // ND_CONDITIONAL with total, side-effect-free arms. In a fused
+    // reduction, evaluate both arms and select without a data-dependent branch.
+    bool eager_select;
     // 値が str で、結果スロットの持つ共有数ごと受け手へ渡る書き換え
     // ブロック（`d[k] += s`・`d[k].pop()` など）
     bool str_result_block;

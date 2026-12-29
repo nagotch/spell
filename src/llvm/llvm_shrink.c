@@ -397,8 +397,11 @@ static void walk_line(Shrink* s, const char* p, int len, Walk walk) {
             i = end;
         } else if (c == '!') {
             // 命令や define に付くメタデータ: "!名前 !番号" か "!名前 !{...}"
-            for (i++; i < len && is_name_char(p[i]); i++) {
+            int start = i++;
+            for (; i < len && is_name_char(p[i]); i++) {
             }
+            bool unpredictable = i - start == (int)strlen("!unpredictable")
+                && !memcmp(p + start, "!unpredictable", (size_t)(i - start));
             while (i < len && p[i] == ' ') {
                 i++;
             }
@@ -412,8 +415,15 @@ static void walk_line(Shrink* s, const char* p, int len, Walk walk) {
                     }
                 }
             }
-            chop(out, ' ');
-            chop(out, ',');
+            if (unpredictable) {
+                // The hint has no operands. Inline it without keeping the
+                // metadata table that clang may have assigned it to.
+                const char* hint = "!unpredictable !{}";
+                put(out, hint, strlen(hint));
+            } else {
+                chop(out, ' ');
+                chop(out, ',');
+            }
         } else if (c == '#' && i + 1 < len && isdigit((unsigned char)p[i + 1])) {
             int group = 0;
             for (i++; i < len && isdigit((unsigned char)p[i]); i++) {

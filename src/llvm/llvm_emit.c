@@ -2280,6 +2280,15 @@ static V gen_assign(Node* node) {
 // ---- 制御構文 ----
 
 static V gen_if_value(Node* node, bool want_value) {
+    if (node->eager_select) {
+        V cond = as_b(gen_cond(node->cond));
+        V yes = as_i(gen_expr(node->then));
+        V no = as_i(gen_expr(node->els));
+        V result = tmp('i');
+        ln("%s = select i1 %s, i64 %s, i64 %s, !unpredictable !{}",
+            result.s, cond.s, yes.s, no.s);
+        return result;
+    }
     if (is_unit(node->type)) {
         want_value = false;
     }
