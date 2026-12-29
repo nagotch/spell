@@ -2941,6 +2941,7 @@ static void emit_function(Function* fn) {
     if (is_main(fn)) {
         ln("store i32 %%argc, ptr @spell_program_argc");
         ln("store ptr %%argv, ptr @spell_program_argv");
+        ln("call void @spell_malloc_init()");
         if (run_location) {
             ln("call void @spell_map_location()");
         }

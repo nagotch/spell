@@ -17,6 +17,9 @@
 #include "../spell.h"
 #include "../run.h"
 #include "runtime_abi.h"
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <signal.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -25,6 +28,20 @@ typedef int64_t i64;
 
 #define RT __attribute__((used))
 #define NORETURN __attribute__((noreturn, cold))
+
+// ---- 開始時の設定 ----
+
+// glibc は大きな free のたびにメモリを OS へ返し、次の確保でページを取り直す。
+// 配列を繰り返し作るプログラムではこの取り直しがカーネル時間の大半を占めるので、
+// main の先頭で返却を止める。代わりに解放済みのメモリは常駐したままになる。
+// glibc 以外では何もしない
+RT void spell_malloc_init(void) {
+#ifdef __GLIBC__
+    mallopt(M_TRIM_THRESHOLD, 0x7fffffff); // ヒープの末尾を返さない
+    mallopt(M_MMAP_THRESHOLD, 32 << 20);   // 32 MiB 未満はヒープから取る
+    mallopt(M_TOP_PAD, 16 << 20);          // 16 MiB ずつ伸ばす
+#endif
+}
 
 // ---- 実行時エラー（submit モード。stderr へ書いて終了コード 1） ----
 
