@@ -14062,8 +14062,7 @@ static bool repeat_count_is_pure(Node* e) {
 // 順序が入れ替わっても同じになる場合（n が何も書き換えないか、x が定数）に限る。
 // 型検査では乗算のままにして、定数添え字や期待型の検査に充填配列の規則が
 // 適用されるのを防ぐ
-static void rewrite_repeat_fill(Node* n, void* ctx) {
-    (void)ctx;
+static void rewrite_repeat_fill(Node* n) {
     Function* f = n->kind == ND_MCALL ? n->func : NULL;
     if (!f || !f->from_prelude || f->len != 7 || memcmp(f->name, "__mul__", 7)) {
         return;
@@ -14098,6 +14097,17 @@ static void rewrite_repeat_fill(Node* n, void* ctx) {
     n->right_child = count;
     n->args = NULL;
     n->func = NULL;
+}
+
+// 診断を終えた木を、後段の解析と生成に向けて整える
+static void lower_node(Node* n, void* ctx) {
+    (void)ctx;
+    // 提出モードの debug() は引数も評価しない。引数を外しておかないと、後段の解析が
+    // 「呼び出しへ渡した値」と数えて、値が解放されなくなる
+    if (n->kind == ND_FUNCALL && n->debug_call && !spell_debug_mode) {
+        n->args = NULL;
+    }
+    rewrite_repeat_fill(n);
 }
 
 // インライン対象タプルを返す呼び出し（通常関数・メソッド・
@@ -15545,7 +15555,7 @@ void typecheck(Function* prog) {
     property_analysis(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn_body_checked(fn)) {
-            walk_scope_nodes(fn->body, rewrite_repeat_fill, NULL);
+            walk_scope_nodes(fn->body, lower_node, NULL);
         }
     }
     // 無印の配列引数は、診断を出し終えたここから借用として扱う

@@ -937,3 +937,91 @@ def main():
 --- out
 1500
 
+=== debug-does-not-affect-ownership
+# 提出モードの debug() は引数ごと消える。値の解放や移動は、debug の無いプログラムと同じになる
+--- script
+cat > a.sp <<'SP'
+class C:
+    v: [int]
+    def __init__(self):
+        self.v = [1]
+
+value class V:
+    v: [int]
+    def __init__(self):
+        self.v = [2]
+
+g = [1, 2]
+
+def mk() -> [int]:
+    return [3]
+
+def use(c: C) -> int:
+    debug(c)
+    debug(c.v)
+    return c.v.len
+
+def work(n: int) -> int:
+    a = [1] * n
+    debug(a)
+    b = a
+    debug(a, b)
+    c = C()
+    debug(c)
+    v = V()
+    debug(v, v.v)
+    rows = [[1], [2]]
+    for row in rows:
+        debug(row, rows)
+        c.v.append(row.len)
+    for k in n:
+        t = a.map(_ + k)
+        debug(t)
+    debug(mk())
+    debug(g)
+    s = f"q{n}"
+    debug(s)
+    h = Heap<int>()
+    h <- 1
+    debug(h)
+    debug(use(c))
+    u = b
+    debug(b)
+    return u.len + rows.len + v.v.len
+
+def main():
+    r = 0
+    debug(r)
+    for i in 1000:
+        r += work(3) + g.len
+        debug(r, g)
+    print(r)
+SP
+grep -v '^ *debug(' a.sp > b.sp
+ext=ll
+test "$SPELL_TEST_BACKEND" = llvm || ext=s
+"$SPELL" -S a.sp -o a
+"$SPELL" -S b.sp -o b
+# LLVM IR は先頭に元のソースをコメントで持つ
+sed '/^; ---- spell source ----$/,/^; -------/d' a.$ext > a.code
+sed '/^; ---- spell source ----$/,/^; -------/d' b.$ext > b.code
+cmp a.code b.code
+
+=== debug-arg-is-freed
+# debug() へ渡した値も解放される。漏れると 800MB になる
+--- run
+def work(i: int) -> int:
+    a = [1] * 100000
+    a[i] = 2
+    debug(a)
+    return a.sum
+
+def main():
+    t = 0
+    for i in 1000:
+        t += work(i)
+    print(t)
+--- ulimit-v 131072
+--- out
+100001000
+
