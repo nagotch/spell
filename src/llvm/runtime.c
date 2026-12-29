@@ -1027,31 +1027,37 @@ RT i64 spell_write_file_chars(void* path, void* chars) {
     return written == len && closed == 0;
 }
 
-// 標準入力（fd 0）の全内容を [char] 配列として読む
+// 標準入力（fd 0）の全内容を [char] 配列として読む。配列の領域へ直接読み、
+// 呼び出し側が番兵を 1 つ足しても伸長しないように、容量は長さより 1 多くする
 RT void* spell_read_stdin_chars(void) {
-    size_t used = 0, cap = 0;
-    char* buf = NULL;
+    size_t head = cache_bytes() + sizeof(ArrayHeader);
+    size_t used = 0, cap = 65536;
+    char* raw = malloc(head + cap);
     for (;;) {
-        if (used >= cap) {
-            cap = cap ? cap * 2 : 65536;
-            char* grown = realloc(buf, cap);
+        if (used + 1 >= cap) {
+            char* grown = realloc(raw, head + cap * 2);
             if (!grown) {
                 break;
             }
-            buf = grown;
+            raw = grown;
+            cap *= 2;
         }
-        ssize_t r = read(0, buf + used, cap - used);
+        ssize_t r = read(0, raw + head + used, cap - used - 1);
         if (r <= 0) {
             break;
         }
         used += (size_t)r;
     }
-    void* chars = block_alloc((i64)used, 1, 0);
-    if (used) {
-        memcpy(chars, buf, used);
+    char* fitted = realloc(raw, head + used + 1);
+    if (fitted) {
+        raw = fitted;
+        cap = used + 1;
     }
-    free(buf);
-    return chars;
+    ArrayHeader* h = (ArrayHeader*)(raw + cache_bytes());
+    if (cache_bytes()) *cache_of(h) = 0;
+    h->cap = (i64)cap;
+    h->len = (i64)used;
+    return h + 1;
 }
 
 // ---- --debug と実行モード ----

@@ -90,6 +90,7 @@ def read_ints_dec(n: int) -> [int] {
 
 #[cfg(not(debug))]
 #[doc("標準入力から空白区切りのトークンを1個読む。")]
+#[unchecked]
 def read_token() -> str {
     rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }
@@ -123,6 +124,7 @@ def read_tokens(n: int) -> [str] {
 
 #[cfg(not(debug))]
 #[doc("標準入力の現在位置から次の改行までを読む。末尾の改行は返さない。")]
+#[unchecked]
 def read_line() -> str {
     rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }

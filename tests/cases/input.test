@@ -322,3 +322,25 @@ def main():
 --- message
 `__read__`は直接呼べません
 
+
+=== stdin-direct-read-boundaries
+# 標準入力は配列の領域へ直接読む。最初の確保（64 KiB）の前後と、
+# パイプで分割して届く場合に、長さと中身が変わらない
+--- script
+cat > a.sp <<'SP'
+s = read_str()
+print(s.len, s.count("a"))
+SP
+if [ "$SPELL_TEST_BACKEND" = llvm ]; then
+    $SPELL -S -o a.ll a.sp || exit 1
+    clang -O1 -Wno-override-module -Wno-unused-command-line-argument -o a a.ll -lm || exit 1
+else
+    $SPELL -S -o a.s a.sp || exit 1
+    cc -o a a.s || exit 1
+fi
+for n in 0 1 65534 65535 65536 65537 131071 131072 300000; do
+    head -c $n /dev/zero | tr '\0' a > in.bin
+    [ "$(./a < in.bin)" = "$n $n" ] || { echo "file $n"; exit 1; }
+    [ "$(dd if=in.bin bs=7001 2>/dev/null | ./a)" = "$n $n" ] || { echo "pipe $n"; exit 1; }
+done
+
