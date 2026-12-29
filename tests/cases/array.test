@@ -2864,3 +2864,107 @@ Yes
 0 49 2573
 1 49 2572
 
+=== self-assignment-array-reuse
+--- run
+def local():
+    a = [4, 1, 2]
+    saved = a
+    print(a.sum(0..2))
+    a = a.sorted
+    print(a.sum(0..2))
+    a = a.cumsum()
+    a = a.rev
+    print(a)
+    print(saved)
+    b: [int] = []
+    b = b.sorted
+    b = b.cumsum
+    b = b.rev
+    print(b.len)
+    c = [9]
+    c = c.cumsum
+    print(c)
+
+local()
+a = [7, 1, 3]
+a = a.cumsum
+print(a)
+--- out
+5
+3
+7 3 1
+4 1 2
+0
+9
+7 8 11
+
+=== self-assignment-array-borrowed
+--- run
+def process(rw a: [int]):
+    a = a.rev
+
+def with_local_iteration():
+    a = [3, 1, 2]
+    for x in a:
+        a = a.sorted
+        print(x)
+    print(a)
+
+with_local_iteration()
+a = [3, 1, 2]
+for x in a:
+    a = a.cumsum
+    print(x)
+print(a)
+b = [3, 1, 2]
+for x in b:
+    process(b)
+    print(x)
+print(b)
+--- out
+3
+1
+2
+1 2 3
+3
+1
+2
+3 10 23
+3
+1
+2
+2 1 3
+
+=== self-assignment-array-reuse-ir
+--- script
+if [ "$SPELL_TEST_BACKEND" = llvm ]; then
+    cat > reuse.sp <<'SPELL'
+def local():
+    a = [4, 1, 2]
+    a = a.sorted
+    a = a.cumsum
+    a = a.rev
+    print(a)
+local()
+a = [4, 1, 2]
+a = a.cumsum
+print(a)
+SPELL
+    cat > pinned.sp <<'SPELL'
+a = [3, 1, 2]
+for x in a:
+    a = a.sorted
+    print(x)
+b = [3, 1, 2]
+p = &b[0]
+b = b.rev
+print(*p, b)
+SPELL
+    "$SPELL_BIN" -S reuse.sp
+    "$SPELL_BIN" -S pinned.sp
+    ! grep -q 'call ptr @spell_array_copy' reuse.ll
+    grep -q 'call ptr @spell_array_copy' pinned.ll
+    "$SPELL_BIN" -o pinned pinned.sp
+    test "$(./pinned)" = "$(printf '3\n1\n2\n3 2 1 3')"
+fi
+

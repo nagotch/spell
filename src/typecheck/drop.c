@@ -1061,6 +1061,8 @@ static bool push_loop_pins(Node* pin, Node** pins, int* count) {
     return false;
 }
 
+static void reuse_array_assignment(Node* assign, Function* fn);
+
 static void annot_scan(Node* n, AnnotScan* as) {
     if (!n) {
         return;
@@ -1191,6 +1193,9 @@ static void annot_scan(Node* n, AnnotScan* as) {
             }
         }
     }
+    if (n->kind == ND_ASSIGN && n->drop_old) {
+        reuse_array_assignment(n, as->fn);
+    }
     if (n->kind == ND_APPEND && n->append_checked) {
         // 成長時の古いブロック解放: 根の変数が所有し、借用ループの
         // 本体でない場合だけ（浅い解放: 要素は新しいブロックへ移る）。
@@ -1287,6 +1292,57 @@ const ArrayReuse* array_reuse_method(Function* fn, Type* elem) {
     return NULL;
 }
 
+static Function* inplace_array_method(Function* fn, const ArrayReuse* reuse) {
+    Function* target = find_callable_arity(fn->klass, (char*)reuse->inplace,
+        (int)strlen(reuse->inplace), 1);
+    return target && target->tc_done ? target : NULL;
+}
+
+static void set_owned_receiver(Node* call, Function* target) {
+    call->func = target;
+    call->name = target->name;
+    call->len = target->len;
+    call->own_recv = true;
+}
+
+// drop_old already proves that the slot owns the buffer and no enclosing
+// iteration pins it. A regular function can also run under a caller's
+// borrow of a global. Only the script itself may reuse global buffers.
+static void reuse_array_assignment(Node* assign, Function* fn) {
+    if (!ctx_current()->reuse_temps || !assign->bind_real
+            || assign->multi_bind || assign->multi_save || assign->multi_free
+            || assign->drop_veto || assign->reresolve || assign->no_bind_copy) {
+        return;
+    }
+    Node* lhs = assign->left_child;
+    Node* call = assign->right_child;
+    if (!lhs->name || !lhs->type || lhs->type->kind != TY_ARRAY
+            || !is_plain_elem(lhs->type->elem)
+            || (lhs->kind != ND_LVAR && !(lhs->kind == ND_GVAR && fn->is_script))
+            || (lhs->kind == ND_LVAR && layout_param_index(lhs->offset) >= 0
+                && layout_param_index(lhs->offset) < fn->nparams)
+            || !call || call->kind != ND_MCALL || call->args || call->own_recv
+            || !type_strict_equals(lhs->type, call->type)) {
+        return;
+    }
+    Node* recv = call->left_child;
+    if (!recv || recv->kind != lhs->kind || recv->move_read
+            || !multi_same_var(lhs->kind == ND_GVAR, lhs->offset, lhs->name, lhs->len,
+                recv->kind == ND_GVAR, recv->offset, recv->name, recv->len)) {
+        return;
+    }
+    const ArrayReuse* reuse = array_reuse_method(call->func, lhs->type->elem);
+    if (!reuse || !strcmp(reuse->name, "unique")
+            || (spell_debug_mode && !strcmp(reuse->name, "cumsum"))) {
+        return;
+    }
+    Function* target = inplace_array_method(call->func, reuse);
+    if (target) {
+        set_owned_receiver(call, target);
+        assign->drop_old = false;
+    }
+}
+
 // 受け手がその場で作られた配列なら、呼び出しを受け手の書き換えに置き換える。
 // 一時値は文の終わりに解放するもので他から参照されないため、書き換えは
 // 観測できない。変数や要素の読みは temp_is_producer でないので対象外
@@ -1310,15 +1366,11 @@ static bool reuse_owned_receiver(Node* e) {
             && !(recv->kind == ND_MCALL && is_array_method(recv->func, "sorted"))) {
         return false;
     }
-    Function* target = find_callable_arity(e->func->klass, (char*)reuse->inplace,
-        (int)strlen(reuse->inplace), 1);
-    if (!target || !target->tc_done) {
+    Function* target = inplace_array_method(e->func, reuse);
+    if (!target) {
         return false;
     }
-    e->func = target;
-    e->name = target->name;
-    e->len = target->len;
-    e->own_recv = true;
+    set_owned_receiver(e, target);
     return true;
 }
 
