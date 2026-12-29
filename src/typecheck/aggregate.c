@@ -382,3 +382,388 @@ Type* sum_zero_wrap(Node* node, Type* obj) {
     node->next = saved_next;
     return ret_t;
 }
+
+// ---- map / filter チェーン ----
+
+typedef enum {
+    CHAIN_SUM, CHAIN_LEN, CHAIN_MIN, CHAIN_MAX,
+    CHAIN_ANY, CHAIN_ALL, CHAIN_COUNT, CHAIN_COUNT_IF,
+} ChainOp;
+
+typedef struct {
+    Node* body;
+    Function* fn;
+} ChainLambda;
+
+typedef struct {
+    ChainLambda lambda;
+    bool filter;
+} ChainStage;
+
+static bool chain_scalar(Type* type) {
+    return type && (type->kind == TY_INT || type_equals(type, bool_type()));
+}
+
+static bool chain_input(Type* type) {
+    return chain_scalar(type) || tuple_inline_eligible(type);
+}
+
+static Capture* chain_capture(Function* fn, int offset) {
+    for (Capture* c = fn->captures; c; c = c->next) {
+        if (c->env_offset == offset) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+// The effect summary only tracks writes. An expression whitelist also rules
+// out I/O, divergence, and errors (including reads that may be out of bounds).
+static bool chain_total(Node* n, Function* lambda) {
+    if (!n || !chain_input(n->type)) {
+        return false;
+    }
+    switch (n->kind) {
+        case ND_NUM:
+        case ND_BOOL:
+        case ND_GVAR:
+            return chain_scalar(n->type);
+        case ND_LVAR:
+            return !lambda || n->offset == layout_param_offset(0);
+        case ND_CAPVAR: {
+            if (!lambda) {
+                return chain_scalar(n->type);
+            }
+            Capture* c = chain_capture(lambda, n->offset);
+            return c && !c->by_ref && (!c->src_is_env || c->src_cap) && chain_scalar(c->type);
+        }
+        case ND_TINDEX:
+            return chain_scalar(n->type) && tuple_inline_eligible(n->left_child->type)
+                && chain_total(n->left_child, lambda);
+        case ND_CONDITIONAL:
+            return chain_total(n->cond, lambda) && chain_total(n->then, lambda)
+                && chain_total(n->els, lambda);
+        case ND_UNARY:
+            return (n->op.unop == OP_NOT || n->op.unop == OP_BITNOT
+                    || n->op.unop == OP_POPCOUNT || n->op.unop == OP_CTZ)
+                && chain_total(n->left_child, lambda);
+        case ND_BINOP:
+            if (!chain_scalar(n->left_child->type) || !chain_scalar(n->right_child->type)
+                    || !chain_total(n->left_child, lambda) || !chain_total(n->right_child, lambda)) {
+                return false;
+            }
+            switch (n->op.binop) {
+                case OP_ADD: case OP_SUB: case OP_MUL:
+                    // Ordinary arithmetic may trap on overflow in debug mode.
+                    return !spell_debug_mode;
+                case OP_DIV: case OP_MOD:
+                    return n->right_child->kind == ND_NUM
+                        && n->right_child->val != 0 && n->right_child->val != -1;
+                case OP_EQ: case OP_NE: case OP_LT: case OP_LE:
+                case OP_AND: case OP_OR: case OP_BITAND: case OP_BITOR: case OP_BITXOR:
+                case OP_WADD: case OP_WSUB: case OP_WMUL:
+                    return true;
+                default:
+                    return false;
+            }
+        default:
+            return false;
+    }
+}
+
+static bool chain_lambda(Node* value, Type* param, Type* result, ChainLambda* out) {
+    if (!value || value->next || (value->kind != ND_LAMBDA && value->kind != ND_FUNCREF)) {
+        return false;
+    }
+    Function* fn = value->func;
+    if (!fn || !fn_body_checked(fn) || fn->klass || fn->nparams != 1
+            || fn->param_borrow[0] == BORROW_RW || !type_strict_equals(fn->param_types[0], param)
+            || !type_strict_equals(fn->return_type, result) || !effect_fn_writes_nothing(fn)) {
+        return false;
+    }
+    for (Capture* c = fn->captures; c; c = c->next) {
+        if (c->by_ref || !chain_scalar(c->type)) {
+            return false;
+        }
+    }
+    Node* ret = fn->body;
+    if (!ret || ret->kind != ND_RETURN || ret->next || !chain_total(ret->left_child, fn)) {
+        return false;
+    }
+    *out = (ChainLambda){ret->left_child, fn};
+    return true;
+}
+
+static bool chain_method(Node* n, const char* name) {
+    return n->kind == ND_MCALL && n->func && n->func->from_prelude
+        && n->left_child && n->left_child->type && n->left_child->type->kind == TY_ARRAY
+        && n->func->len == (int)strlen(name) && !memcmp(n->func->name, name, n->func->len);
+}
+
+// sum_zero_wrap lowers a standard [int].sum into a block containing
+// the wrapping runtime reduction. Its receiver is the first assignment.
+static Node* chain_end(Node* n, ChainOp* op) {
+    if (n->kind == ND_BLOCK && n->body && n->body->kind == ND_ASSIGN) {
+        Node* sum = n->body->next;
+        if (sum && sum->kind == ND_ASSIGN && sum->right_child
+                && sum->right_child->builtin == BUILTIN_INT_ARRAY_SUM) {
+            *op = CHAIN_SUM;
+            return n->body->right_child;
+        }
+    }
+    if (n->kind == ND_LEN) {
+        *op = CHAIN_LEN;
+    } else if (chain_method(n, "min") && !n->args) {
+        *op = CHAIN_MIN;
+    } else if (chain_method(n, "max") && !n->args) {
+        *op = CHAIN_MAX;
+    } else if (chain_method(n, "any")) {
+        *op = CHAIN_ANY;
+    } else if (chain_method(n, "all")) {
+        *op = CHAIN_ALL;
+    } else if (chain_method(n, "count")) {
+        *op = CHAIN_COUNT;
+    } else if (chain_method(n, "count_if")) {
+        *op = CHAIN_COUNT_IF;
+    } else {
+        return NULL;
+    }
+    return n->left_child;
+}
+
+static Node* chain_slot(int off, Type* type, Token* tok) {
+    Node* n = create_node(ND_LVAR);
+    n->offset = off;
+    n->type = type;
+    n->tok = tok;
+    return n;
+}
+
+static Node* chain_assign(int off, Type* type, Node* value, Token* tok) {
+    Node* n = create_node(ND_ASSIGN);
+    n->left_child = chain_slot(off, type, tok);
+    n->right_child = value;
+    n->type = type;
+    n->tok = tok;
+    return n;
+}
+
+static int chain_temp(int* next) {
+    int off = *next;
+    *next = layout_next_frame_offset(off);
+    return off;
+}
+
+static Node* chain_inline(Node* n, Function* lambda, Node* input) {
+    Node* copy = create_node(n->kind);
+    *copy = n->kind == ND_LVAR ? *input : *n;
+    copy->next = NULL;
+    if (n->kind == ND_LVAR) {
+        return copy;
+    } else if (n->kind == ND_CAPVAR) {
+        Capture* c = chain_capture(lambda, n->offset);
+        copy->kind = c->src_is_env ? ND_CAPVAR : ND_LVAR;
+        copy->offset = c->src_is_env ? c->src_cap->env_offset : c->src_offset;
+    }
+    if (n->left_child) {
+        copy->left_child = chain_inline(n->left_child, lambda, input);
+    }
+    if (n->right_child) {
+        copy->right_child = chain_inline(n->right_child, lambda, input);
+    }
+    if (n->kind == ND_CONDITIONAL) {
+        copy->cond = chain_inline(n->cond, lambda, input);
+        copy->then = chain_inline(n->then, lambda, input);
+        copy->els = chain_inline(n->els, lambda, input);
+    }
+    return copy;
+}
+
+static Node* chain_block(Node* head, Type* type, Token* tok) {
+    Node* block = create_node(ND_BLOCK);
+    block->body = head;
+    block->type = type;
+    block->tok = tok;
+    return block;
+}
+
+static Node* chain_incr(int off, Node* amount, Token* tok) {
+    return chain_assign(off, &ty_int, comp_fusion_binop(OP_WADD,
+        chain_slot(off, &ty_int, tok), amount, &ty_int, tok), tok);
+}
+
+static void chain_reduce(Node* n, void* data) {
+    int* next = data;
+    ChainOp op;
+    Node* recv = chain_end(n, &op);
+    if (!recv || !recv->type || recv->type->kind != TY_ARRAY) {
+        return;
+    }
+    Type* elem = recv->type->elem;
+    if (!chain_scalar(elem)
+            || ((op == CHAIN_SUM || op == CHAIN_MIN || op == CHAIN_MAX) && elem->kind != TY_INT)) {
+        return;
+    }
+    ChainLambda predicate = {0};
+    if (op == CHAIN_COUNT) {
+        if (!n->args || n->args->next || !chain_total(n->args, NULL)
+                || !chain_scalar(n->args->type)) {
+            return;
+        }
+    } else if (n->args && !chain_lambda(n->args, elem, bool_type(), &predicate)) {
+        return;
+    }
+
+    ChainStage stages[64];
+    int count = 0;
+    Node* source = recv;
+    while (count < (int)(sizeof(stages) / sizeof(*stages))) {
+        bool filter = chain_method(source, "filter");
+        if (!filter && !chain_method(source, "map")) {
+            break;
+        }
+        Type* in = source->left_child->type->elem;
+        Type* out = source->type->elem;
+        if (!chain_input(in) || !chain_input(out) || (!filter && !chain_scalar(out))
+                || !chain_lambda(source->args, in, filter ? bool_type() : out, &stages[count].lambda)) {
+            break;
+        }
+        stages[count++].filter = filter;
+        source = source->left_child;
+    }
+    if (count == 0) {
+        return;
+    }
+
+    Token* tok = n->tok;
+    int array = chain_temp(next);
+    int index = chain_temp(next);
+    int acc = chain_temp(next);
+    Type* result = n->type;
+    bool extreme = op == CHAIN_MIN || op == CHAIN_MAX;
+    int seen = extreme ? chain_temp(next) : 0;
+    int needle = op == CHAIN_COUNT ? chain_temp(next) : 0;
+    Type* arr_type = source->type;
+    Node* init = chain_assign(array, arr_type, source, tok);
+    Node** setup = &init->next;
+    if (needle) {
+        *setup = chain_assign(needle, n->args->type, n->args, tok);
+        setup = &(*setup)->next;
+    }
+    *setup = chain_assign(index, &ty_int, comp_fusion_num(0, tok), tok);
+    setup = &(*setup)->next;
+    long initial = op == CHAIN_MIN ? LONG_MAX : op == CHAIN_MAX ? LONG_MIN : op == CHAIN_ALL;
+    *setup = chain_assign(acc, result, comp_fusion_num(initial, tok), tok);
+    setup = &(*setup)->next;
+    if (extreme) {
+        *setup = chain_assign(seen, &ty_int, comp_fusion_num(0, tok), tok);
+        setup = &(*setup)->next;
+    }
+
+    Node* len = create_node(ND_LEN);
+    len->left_child = chain_slot(array, arr_type, tok);
+    len->type = &ty_int;
+    len->tok = tok;
+    Node* loop = create_node(ND_WHILE);
+    loop->tok = tok;
+    loop->cond = comp_fusion_binop(OP_LT, chain_slot(index, &ty_int, tok), len, bool_type(), tok);
+    loop->inc = chain_incr(index, comp_fusion_num(1, tok), tok);
+    *setup = loop;
+
+    Node* item = create_node(ND_INDEX);
+    item->left_child = chain_slot(array, arr_type, tok);
+    item->right_child = chain_slot(index, &ty_int, tok);
+    item->type = arr_type->elem;
+    item->idx_trusted = true;
+    item->tok = tok;
+    Node* body = chain_block(NULL, &ty_unknown, tok);
+    loop->then = body;
+    Node** tail = &body->body;
+    Node* current = item;
+    if (chain_scalar(item->type)) {
+        int off = chain_temp(next);
+        *tail = chain_assign(off, item->type, item, tok);
+        tail = &(*tail)->next;
+        current = chain_slot(off, item->type, tok);
+    }
+    for (int i = count - 1; i >= 0; i--) {
+        Node* value = chain_inline(stages[i].lambda.body, stages[i].lambda.fn, current);
+        if (stages[i].filter) {
+            Node* accepted = chain_block(NULL, &ty_unknown, tok);
+            *tail = comp_fusion_if(value, accepted, tok);
+            tail = &accepted->body;
+        } else {
+            int off = chain_temp(next);
+            *tail = chain_assign(off, value->type, value, tok);
+            tail = &(*tail)->next;
+            current = chain_slot(off, value->type, tok);
+        }
+    }
+    Node* value = current;
+    if (op == CHAIN_SUM || op == CHAIN_LEN) {
+        *tail = chain_incr(acc, op == CHAIN_SUM ? value : comp_fusion_num(1, tok), tok);
+    } else if (extreme) {
+        Node* best = chain_slot(acc, &ty_int, tok);
+        Node* better = op == CHAIN_MIN
+            ? comp_fusion_binop(OP_LT, value, best, bool_type(), tok)
+            : comp_fusion_binop(OP_LT, best, value, bool_type(), tok);
+        *tail = chain_assign(seen, &ty_int, comp_fusion_num(1, tok), tok);
+        (*tail)->next = comp_fusion_if(better,
+            chain_assign(acc, result, current, tok), tok);
+    } else {
+        Node* test = predicate.fn ? chain_inline(predicate.body, predicate.fn, current) : value;
+        if (op == CHAIN_COUNT) {
+            test = comp_fusion_binop(OP_EQ, value, chain_slot(needle, n->args->type, tok), bool_type(), tok);
+        }
+        if (op == CHAIN_COUNT || op == CHAIN_COUNT_IF) {
+            *tail = comp_fusion_if(test, chain_incr(acc, comp_fusion_num(1, tok), tok), tok);
+        } else {
+            if (op == CHAIN_ALL) {
+                Node* neg = create_node(ND_UNARY);
+                neg->type = bool_type();
+                neg->tok = tok;
+                neg->op.unop = OP_NOT;
+                neg->left_child = test;
+                test = neg;
+            }
+            Node* answer = chain_assign(acc, result, comp_fusion_num(op == CHAIN_ANY, tok), tok);
+            answer->next = create_node(ND_BREAK);
+            answer->next->tok = tok;
+            *tail = comp_fusion_if(test, chain_block(answer, &ty_unknown, tok), tok);
+        }
+    }
+
+    Node* read = chain_slot(acc, result, tok);
+    loop->next = read;
+    if (extreme) {
+        const char* name = op == CHAIN_MIN ? "__empty_array_min" : "__empty_array_max";
+        Node* error = create_node(ND_FUNCALL);
+        error->tok = tok;
+        error->name = (char*)name;
+        error->len = (int)strlen(name);
+        error->func = find_callable(NULL, error->name, error->len);
+        error->type = &ty_int;
+        loop->next = comp_fusion_if(comp_fusion_binop(OP_EQ, chain_slot(seen, &ty_int, tok),
+            comp_fusion_num(0, tok), bool_type(), tok), error, tok);
+        loop->next->next = read;
+    }
+    Node* block = chain_block(init, result, tok);
+    if (temp_is_producer(source)) {
+        DropVar* drop = calloc(1, sizeof(DropVar));
+        drop->offset = array;
+        drop->type = arr_type;
+        block->scope_drops = drop;
+    }
+    block->next = n->next;
+    block->result_unused = n->result_unused;
+    *n = *block;
+}
+
+void fuse_array_chains(Function* fn) {
+    if (!ctx_current()->reuse_temps || comp_fusion_disabled()) {
+        return;
+    }
+    int next = layout_next_frame_offset(fn->stack_size);
+    walk_scope_nodes(fn->body, chain_reduce, &next);
+    fn->stack_size = layout_align_frame_bytes(next - layout_word_bytes());
+}

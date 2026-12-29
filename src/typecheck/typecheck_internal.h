@@ -185,6 +185,7 @@ void gen_analysis(Function* prog);
 
 // aggregate.c
 bool comp_fusion_disabled(void);
+void fuse_array_chains(Function* fn);
 Type* comp_fusion_try_len(Node* node, Node* block);
 Type* comp_fusion_try_mcall(Node* node, Node* block, Type* obj);
 Type* sum_zero_wrap(Node* node, Type* obj);

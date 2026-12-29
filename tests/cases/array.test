@@ -3004,3 +3004,128 @@ print([x for x in empty].len)
 hi! bye!
 0
 
+=== fused-array-chain-reductions
+--- run
+def positive(x: int) -> bool:
+    return x > 0
+def calculations(a: [int], k: int):
+    print(a.filter(positive).map(x => x *% k).sum)
+    print(a.map(_ +% 1).filter(_ > 2).map(_ *% 2).len)
+    print(a.map(_ +% 1).min, a.map(_ +% 1).max)
+    print(a.filter(_ != 0).map(_ -% 1).any, a.filter(_ != 0).map(_ -% 1).all)
+    print(a.map(_ +% 1).any(_ == 4), a.map(_ +% 1).all(_ < 7))
+    print(a.map(_ +% 1).count(k), a.map(_ > 0).count(true))
+    print(a.map(_ +% 1).count_if(_ >= 2))
+calculations([-3, 1, 3, 1], 2)
+a: [int] = []
+print(a.map(_ +% 2).sum, a.filter(_ > 0).len)
+print(a.map(_ > 2).any, a.map(_ > 2).all)
+print(a.map(_ > 2).count(true), a.filter(_ > 1).count_if(_ > 2))
+pairs = [(2, 9), (3, 8)]
+print(pairs.filter(_[0] < 3).map(_[1]).sum)
+print([INT_MAX, 1].map(_ +% 0).sum)
+--- out
+10
+1
+-2 4
+true false
+true true
+2 3
+3
+0 0
+false true
+0 0
+9
+-9223372036854775808
+
+=== fused-array-chain-empty-min
+--- runtime-error
+print([1, 2].filter(_ > 9).map(_ +% 1).min)
+--- message
+空の配列の min は取れません
+
+=== fused-array-chain-empty-max
+--- runtime-error
+a: [int] = []
+print(a.map(_ +% 1).max)
+--- message
+空の配列の max は取れません
+
+=== fused-array-chain-effect-order
+--- run
+seen = 0
+def note(x: int) -> bool:
+    rw seen
+    print(x)
+    seen = seen * 10 + x
+    return true
+def report(x: int) -> int:
+    print(seen, x)
+    return x
+a = [1, 2, 3]
+print(a.filter(note).map(report).sum)
+print(a.map(report).any(x => note(x)))
+def update(rw mem: [int], x: int) -> int:
+    mem[0] = mem[0] * 10 + x
+    return x
+mem = [0]
+def g(x: int) -> int:
+    rw mem
+    return update(mem, x)
+print(a.map(g).any)
+print(mem)
+--- out
+1
+2
+3
+123 1
+123 2
+123 3
+6
+123 1
+123 2
+123 3
+1
+true
+true
+123
+
+=== fused-array-chain-eager-error
+--- runtime-error
+a = [0, 1]
+d = [7]
+print(a.map(i => d[i]).any)
+--- message
+範囲外
+
+=== fused-array-chain-overflow-before-short-circuit
+--- runtime-error
+a = [1, INT_MAX]
+print(a.map(_ + 1).any)
+--- flags --debug
+--- message
+オーバーフロー
+
+=== fused-array-chain-divide-before-short-circuit
+--- runtime-error
+a = [2, 0]
+print(a.map(4 / _).any)
+--- flags --debug
+--- message
+0 で割れません
+
+=== fused-array-chain-reductions-ir
+--- script
+if [ "$SPELL_TEST_BACKEND" = llvm ]; then
+    cat > fused.sp <<'SPELL'
+def main():
+    a = read_ints(read_int())
+    k = read_int()
+    print(a.filter(_ % 3 == k % 3).map(x => x * 2 + k).sum)
+SPELL
+    "$SPELL_BIN" -S fused.sp
+    ! grep -q 'call i64 @spell_int_array_sum' fused.ll
+    "$SPELL_BIN" -o fused fused.sp
+    test "$(printf '4\n1 2 3 4\n1\n' | ./fused)" = 12
+fi
+

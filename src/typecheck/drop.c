@@ -3028,6 +3028,11 @@ void drop_analysis(Function* prog) {
     boundary_box_analysis(prog);
     compute_summaries(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            fuse_array_chains(fn);
+        }
+    }
+    for (Function* fn = prog; fn; fn = fn->next) {
         if (!fn_body_checked(fn)) {
             continue;
         }
