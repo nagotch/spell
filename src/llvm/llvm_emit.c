@@ -3108,6 +3108,14 @@ static void load_param_code(int i) {
         "  %%code%d = load ptr, ptr %%fnval%d\n", i, i, i, i, i, i, i);
 }
 
+// prelude の [int].sort か
+static bool is_int_array_sort(Function* fn) {
+    Class* klass = fn->klass;
+    return fn->from_prelude && klass && klass->type && klass->type->kind == TY_ARRAY
+        && klass->type->elem && klass->type->elem->kind == TY_INT
+        && fn->nparams == 1 && name_is(fn->name, fn->len, "sort");
+}
+
 static void emit_function(Function* fn) {
     // 書き換えを調べていない関数があると、値で持つ判定が誤りうる
     if (!unbox_visited(fn)) {
@@ -3218,6 +3226,12 @@ static void emit_function(Function* fn) {
             copy = copy_value_as(value, pt, TUPLE_ALLOC_PARAM_COPY);
         }
         store_place(sp, 'p', copy);
+    }
+    if (is_int_array_sort(fn)) {
+        // 値の列だけから結果が決まるので、本体の比較ソートを基数ソートに置き換える
+        rt_call('v', "spell_int_sort", "p", load_place(slot_ptr(layout_param_offset(0), 'p'), 'p'));
+        finish_function(fn, true);
+        return;
     }
     for (Node* s = fn->body; s; s = s->next) {
         gen_stmt(s);

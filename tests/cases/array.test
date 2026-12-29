@@ -2775,3 +2775,92 @@ EOF
     grep -q 'call ptr @spell_array_concat(ptr %[a-z0-9]*, i64 4,' concat.ll
 fi
 
+=== int-radix-sort
+# [int] の sort / sorted の結果を、マージソート（sorted_by）の結果と突き合わせる。
+# 負の値、int の最小と最大、空、64 要素の前後、重複、整列済み、逆順
+--- run
+MIN = -9223372036854775807 - 1
+MAX = 9223372036854775807
+
+# 基数ソートの結果を、安定なマージソート（sorted_by）の結果と比べる
+def check(a: [int]) -> bool:
+    want = a.sorted_by(x => x)
+    got = a.sorted
+    b := a
+    b.sort()
+    return got == want and b == want and got.len == a.len
+
+def make(n: int, seed: int, mod: int, off: int) -> [int]:
+    a: [int] = []
+    x = seed
+    for i in n:
+        x = x *% 6364136223846793005 +% 1442695040888963407
+        v = x
+        if mod != 0:
+            v = (x >> 33) % mod + off
+        a.append(v)
+    return a
+
+ok = true
+for n in [0, 1, 2, 3, 63, 64, 65, 66, 127, 255, 256, 257, 1000, 5000]:
+    for mod, off in [(0, 0), (2, 0), (3, -1), (200, -100), (1000000007, -500000000), (1 << 40, 0), (7, MAX - 6), (7, MIN)]:
+        a = make(n, n + mod + 1, mod, off)
+        if not check(a):
+            ok = false
+            print("NG", n, mod, off)
+        up = a.sorted
+        down = up.rev
+        if not check(up) or not check(down) or up.sorted != up or down.sorted != up:
+            ok = false
+            print("NG sorted/reversed", n, mod, off)
+yn ok
+
+# 境界の値と、上位バイトだけが違う値
+e = [MAX, 0, MIN, -1, 1, MIN + 1, MAX - 1, MIN, MAX]
+for i in 70:
+    e.append(i * (1 << 56))
+    e.append(-i * (1 << 56))
+e.sort()
+print(e[:5])
+print(e[e.len - 5:])
+yn check(e)
+print([MIN, MAX, 0].sorted)
+empty: [int] = []
+empty.sort()
+print(empty.len, [5].sorted, [2, 1].sorted)
+same = [-7] * 1000
+same.sort()
+print(same.len, same.min, same.max)
+
+# 区間和のキャッシュは並べ替えで捨てる
+c = make(300, 5, 100, 0)
+print(c.sum(0..10), c.sum(0..300))
+c.sort()
+print(c.sum(0..10), c.sum(0..300), c.sum(290..300))
+s = 0
+for v in c[0:10]:
+    s += v
+yn s == c.sum(0..10)
+
+# 行の整列と、書き戻しのあるループ
+g = [make(100, r, 50, 0) for r in 3]
+for row in g:
+    row.sort()
+g[1].sort()
+for row in g:
+    print(row[0], row[-1], row.sum)
+--- out
+Yes
+-9223372036854775808 -9223372036854775808 -9223372036854775807 -4971973988617027584 -4899916394579099648
+4899916394579099648 4971973988617027584 9223372036854775806 9223372036854775807 9223372036854775807
+Yes
+-9223372036854775808 0 9223372036854775807
+0 5 1 2
+1000 -7 -7
+488 13839
+9 13839 953
+Yes
+0 49 2604
+0 49 2573
+1 49 2572
+

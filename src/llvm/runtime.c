@@ -428,6 +428,69 @@ RT void* spell_int_array_add(i64* a, i64* b) {
     return result;
 }
 
+// [int] の整列（8bit ごとの基数ソート）。等しい値は区別できないので、
+// 手順は観測できない。作業用に要素数 × 8 B を一時的に確保する
+RT void spell_int_sort(i64* a) {
+    i64 n = header_of(a)->len;
+    // 比べて終わる短い列は挿入ソート
+    if (n <= 64) {
+        if (spell_rangesum_enabled) discard_cache(header_of(a), 0);
+        for (i64 i = 1; i < n; i++) {
+            i64 v = a[i], j = i - 1;
+            while (j >= 0 && v < a[j]) {
+                a[j + 1] = a[j];
+                j--;
+            }
+            a[j + 1] = v;
+        }
+        return;
+    }
+    // 昇順の列は何もせず、降順の列は反転して終える（比較ソートの方が速く
+    // 終わる並びを作らない）。全要素で同じ値のバイトは読み飛ばせる
+    uint64_t varying = 0;
+    int ascending = 1, descending = 1;
+    for (i64 i = 1; i < n; i++) {
+        varying |= (uint64_t)(a[i] ^ a[0]);
+        ascending &= a[i - 1] <= a[i];
+        descending &= a[i - 1] >= a[i];
+    }
+    if (ascending) return;
+    if (spell_rangesum_enabled) discard_cache(header_of(a), 0);
+    if (descending) {
+        for (i64 i = 0, j = n - 1; i < j; i++, j--) {
+            i64 v = a[i];
+            a[i] = a[j];
+            a[j] = v;
+        }
+        return;
+    }
+    i64* work = malloc((size_t)n * sizeof(*work));
+    i64 *from = a, *to = work;
+    for (int shift = 0; shift < 64; shift += 8) {
+        if (!(varying >> shift & 255)) continue;
+        // 最上位のバイトは符号ビットを反転して、負の値を先に並べる
+        unsigned flip = shift == 56 ? 128 : 0;
+        i64 pos[256];
+        memset(pos, 0, sizeof(pos));
+        for (i64 i = 0; i < n; i++) pos[((uint64_t)from[i] >> shift & 255) ^ flip]++;
+        i64 sum = 0;
+        for (int k = 0; k < 256; k++) {
+            i64 count = pos[k];
+            pos[k] = sum;
+            sum += count;
+        }
+        for (i64 i = 0; i < n; i++) {
+            i64 v = from[i];
+            to[pos[((uint64_t)v >> shift & 255) ^ flip]++] = v;
+        }
+        i64* next = from;
+        from = to;
+        to = next;
+    }
+    if (from != a) memcpy(a, from, (size_t)n * sizeof(*a));
+    free(work);
+}
+
 // parts の count 個の配列を順に連結する。要素は値そのもので、バイト列を写す
 RT void* spell_array_concat(void** parts, i64 count, i64 stride) {
     i64 total = 0;
