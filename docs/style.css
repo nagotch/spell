@@ -493,3 +493,50 @@ footer .fname {
 .docs-search-results span:empty { display: none; }
 
 tr[id] { scroll-margin-top: 28px; }
+
+/* ---------- 文法書（tools/gen_grammar_doc.py の生成物） ---------- */
+
+@media (min-width: 1024px) {
+  .layout.gr-layout { grid-template-columns: 228px minmax(0, 58em); gap: 48px; }
+}
+
+.side-list a.gr-sub { padding-left: 28px; font-size: 13px; }
+
+/* 文法書は桁をそろえて書かれているので、和文と欧文の幅が 2:1 の書体を使う */
+pre.plain.gr {
+  font-family: "BIZ UDGothic", "MS Gothic", monospace;
+  font-size: 14px;
+}
+
+.gr a.gr-def {
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+  scroll-margin-top: 28px;
+}
+
+.gr a.gr-def:target { background: var(--accent); color: var(--paper); }
+
+a.gr-ref { text-decoration-line: underline; }
+
+.gr-str { color: #2f6b3a; }
+.gr-special { font-style: italic; }
+.gr-comment { color: var(--ink-2); }
+.gr-comment a.gr-ref { color: var(--ink-2); }
+
+.gr-tag { color: var(--accent); font-weight: 600; }
+
+.gr-index {
+  columns: 3 14em;
+  list-style: none;
+  padding: 0;
+  font-family: "IBM Plex Mono", "Menlo", monospace;
+  font-size: 13.5px;
+}
+
+.gr-index li { margin: 0; overflow-wrap: anywhere; }
+
+/* 狭い画面では目次が本文の前に並ぶので、節の項目は省く */
+@media (max-width: 1023px) {
+  .side-list a.gr-sub { display: none; }
+}

@@ -1,0 +1,1450 @@
+<!DOCTYPE html>
+<!-- 生成物です。直接編集せず、grammar.ebnf を直して tools/gen_grammar_doc.py を実行してください -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文法書 — spell</title>
+<meta name="description" content="spell の字句規則と構文の EBNF 文法書です。規則名から定義へ移動できます。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&family=BIZ+UDGothic&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script defer src="search.js"></script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="mast">
+  <a class="brand" href="index.html">spell<span class="dot">.</span></a>
+  <nav>
+    <a href="index.html">概要</a>
+    <a href="guide.html">言語ツアー</a>
+    <a href="reference.html">リファレンス</a>
+    <a href="grammar.html" class="here">文法書</a>
+    <a href="lib/index.html">ライブラリ</a>
+    <a href="sugar.html">糖衣集</a>
+    <a href="method-chain.html">チェーン集</a>
+    <a href="editor.html">エディタ連携</a>
+    <a href="https://github.com/nagotch/spell">GitHub</a>
+  </nav>
+</header>
+
+<div class="layout gr-layout">
+<aside class="side">
+  <p class="side-h">このページ</p>
+  <ul class="side-list">
+    <li><a href="#s00">記法凡例</a></li>
+    <li><a href="#s01">読み方</a></li>
+    <li><a href="#s01-1" class="gr-sub">1.1 入力モデル</a></li>
+    <li><a href="#s01-2" class="gr-sub">1.2 述語（幅 0 の条件）</a></li>
+    <li><a href="#s01-3" class="gr-sub">1.3 文脈フラグ</a></li>
+    <li><a href="#s02">字句規則</a></li>
+    <li><a href="#s02-0" class="gr-sub">2.0 字句の根</a></li>
+    <li><a href="#s02-1" class="gr-sub">2.1 空白・コメント</a></li>
+    <li><a href="#s02-2" class="gr-sub">2.2 名前とキーワード</a></li>
+    <li><a href="#s02-3" class="gr-sub">2.3 記号</a></li>
+    <li><a href="#s02-4" class="gr-sub">2.4 数値</a></li>
+    <li><a href="#s02-5" class="gr-sub">2.5 文字列</a></li>
+    <li><a href="#s02-6" class="gr-sub">2.6 f-string</a></li>
+    <li><a href="#s03">型</a></li>
+    <li><a href="#s04">インデント（OFF-SIDE ルール）</a></li>
+    <li><a href="#s04-1" class="gr-sub">4.1 suite と仮想トークン</a></li>
+    <li><a href="#s04-2" class="gr-sub">4.2 else の付き先</a></li>
+    <li><a href="#s05">プログラムとトップレベル</a></li>
+    <li><a href="#s05-1" class="gr-sub">5.1 import</a></li>
+    <li><a href="#s05-2" class="gr-sub">5.2 TESTCASE / @@</a></li>
+    <li><a href="#s05-3" class="gr-sub">5.3 型の別名・enum</a></li>
+    <li><a href="#s05-4" class="gr-sub">5.4 属性</a></li>
+    <li><a href="#s05-5" class="gr-sub">5.5 トップレベルの関数</a></li>
+    <li><a href="#s06">クラス・関数・ラムダ</a></li>
+    <li><a href="#s06-1" class="gr-sub">6.1 クラス</a></li>
+    <li><a href="#s06-2" class="gr-sub">6.2 関数</a></li>
+    <li><a href="#s06-3" class="gr-sub">6.3 ローカル def</a></li>
+    <li><a href="#s06-4" class="gr-sub">6.4 ラムダ</a></li>
+    <li><a href="#s07">文</a></li>
+    <li><a href="#s07-0" class="gr-sub">7.0 文の入口と終わり</a></li>
+    <li><a href="#s07-1" class="gr-sub">7.1 return・break・continue と糖衣</a></li>
+    <li><a href="#s07-2" class="gr-sub">7.2 if / while / for</a></li>
+    <li><a href="#s07-3" class="gr-sub">7.3 @ による繰り返しの糖衣</a></li>
+    <li><a href="#s07-4" class="gr-sub">7.4 match</a></li>
+    <li><a href="#s07-5" class="gr-sub">7.5 出力・入力の糖衣</a></li>
+    <li><a href="#s07-6" class="gr-sub">7.6 式文</a></li>
+    <li><a href="#s08">式</a></li>
+    <li><a href="#s08-0" class="gr-sub">8.0 優先順位表</a></li>
+    <li><a href="#s08-1" class="gr-sub">8.1 式の入口</a></li>
+    <li><a href="#s08-2" class="gr-sub">8.2 条件式・範囲</a></li>
+    <li><a href="#s08-3" class="gr-sub">8.3 二項演算子</a></li>
+    <li><a href="#s08-4" class="gr-sub">8.4 前置演算子と冪乗</a></li>
+    <li><a href="#s08-5" class="gr-sub">8.5 後置演算子つきの primary</a></li>
+    <li><a href="#s08-6" class="gr-sub">8.6 基本式</a></li>
+    <li><a href="#rules">規則一覧</a></li>
+  </ul>
+  <p class="side-h">ドキュメント</p>
+  <ul class="side-list">
+    <li><a href="index.html">概要</a></li>
+    <li><a href="guide.html">言語ツアー</a></li>
+    <li><a href="reference.html">リファレンス</a></li>
+    <li><a href="grammar.html" class="here">文法書</a></li>
+    <li><a href="lib/index.html">ライブラリ</a></li>
+    <li><a href="sugar.html">糖衣集</a></li>
+    <li><a href="method-chain.html">チェーン集</a></li>
+    <li><a href="editor.html">エディタ連携</a></li>
+    <li><a href="https://github.com/nagotch/spell/blob/main/docs/language-design.md">設計メモ</a></li>
+  </ul>
+</aside>
+<main class="main">
+
+<h1 class="page" id="search-文法書">spell 言語 文法書（EBNF）</h1>
+<p class="lede">元のファイルは <a href="grammar.ebnf">grammar.ebnf</a> です。下線の付いた規則名を選ぶと、その定義へ移動します。</p>
+<pre class="plain gr">正本は実装である。この文書は次のソースを読んで書き起こした:
+  src/parse/tokenize.c        字句規則（記号・キーワード・数値・文字列・f-string・コメント）
+  src/parse/parse.c           トップレベル・文・ブロック・クラス・関数・ラムダ
+  src/parse/expr.c            式・型・内包表記・入力/出力の糖衣の一部
+  src/parse/parse_internal.h  文脈フラグ（suppress_anno / in_header_expr など）
+対象はコミット a80a8a5 のパーサとレキサ。名前表を参照して構文を選ぶ箇所や、
+構文解析中に検査する制約も記す。型検査と脱糖後の意味は対象外。</pre>
+<p>この文書は spell のパーサ（再帰下降・手書き）の挙動を、将来 ANTLR などの生成系へ移植するための設計資料としても使えるように書いてある。EBNF だけでは表せない境界条件（改行・インデント・先読み・文脈フラグ）は、該当する生成規則のすぐ近くに [タグ] 付きの注記コメントで書いた。</p>
+<pre class="plain gr"><span class="gr-comment">(* @start program, <a class="gr-ref" href="#rule-source_text">source_text</a>, <a class="gr-ref" href="#rule-fstr_embedded_expr">fstr_embedded_expr</a> *)</span></pre>
+<h2 id="s00"><span class="no">00</span>記法凡例</h2>
+<p>ISO/IEC 14977 に近い記法を、読みやすさのために少し崩して使う。</p>
+<pre class="plain gr">name = 定義 ;        生成規則。定義は `;` で終わる
+"text"  'text'        終端記号（そのままの綴り）。`"` を含むときは 'text' を使う。
+                      中に空白と `\` を含んでも、エスケープとしては扱わない
+A B                   連接（ISO の `,` は省略して空白で区切る）
+A | B                 選択（順序は意味を持たない。順序が意味を持つ箇所は <span class="gr-tag">[ORDER]</span>）
+[ A ]                 省略可（0 回か 1 回）
+{ A }                 0 回以上の繰り返し。1 回以上は `A { A }` と書く
+( A )                 まとめ
+A - B                 A のうち B に当てはまるもの（字句規則の除外にだけ使う）
+? 説明 ?              特殊列。文章で定義する（`?` 自身は説明に書かない）
+丸括弧とアスタリスクの対   コメント。この文書の注記はすべてこの形（本文中に閉じの対を書かない）</pre>
+<pre class="plain gr">名前の規約:
+  lower_snake      構文規則（トークン列に対する規則）
+  UPPER_CASE       トークンの種類（字句規則の結果）と仮想トークン
+                   <a class="gr-ref" href="#rule-IDENT">IDENT</a> <a class="gr-ref" href="#rule-INT">INT</a> <a class="gr-ref" href="#rule-FLOAT">FLOAT</a> <a class="gr-ref" href="#rule-STR">STR</a> <a class="gr-ref" href="#rule-FSTR">FSTR</a> <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a> <a class="gr-ref" href="#rule-KEYWORD">KEYWORD</a> <a class="gr-ref" href="#rule-EOF">EOF</a> <a class="gr-ref" href="#rule-INDENT">INDENT</a> <a class="gr-ref" href="#rule-DEDENT">DEDENT</a>
+  ? だけで定義された小文字の規則
+                   述語。トークンを消費しない（幅 0）。成り立つときだけ先へ進める。
+                   一覧は 1.2</pre>
+<pre class="plain gr">終端記号の扱い:
+  - <a class="gr-ref" href="#rule-KEYWORD">KEYWORD</a>（2.2 の keyword）と <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a>（2.3）の綴りは、そのトークンを表す。
+  - それ以外の英字の終端記号（"match" "case" "enum" "rw" "memo" など）は
+    文脈キーワードで、字句上は <a class="gr-ref" href="#rule-IDENT">IDENT</a> のまま、その位置でだけ特別な意味を持つ。
+    どれがどの位置で効くかは 2.2 の表にある。</pre>
+<pre class="plain gr">注記タグ（コメントの先頭に付ける）:
+  <span class="gr-tag">[LINE]</span>       改行（トークンの行番号）に依存する
+  <span class="gr-tag">[OFFSIDE]</span>    行頭の空白の幅（インデント）に依存する
+  <span class="gr-tag">[CTX:名前]</span>   文脈フラグ（1.3）に依存する
+  <span class="gr-tag">[LOOKAHEAD]</span>  先読みで選択肢を決める。意味情報（名前表）を使うものは <span class="gr-tag">[SEMANTIC]</span>
+  <span class="gr-tag">[SEMANTIC]</span>   名前が束縛済みか・クラス名か・型名かといった名前表に依存する
+  <span class="gr-tag">[ORDER]</span>      選択肢を上から順に試す（最初に当てはまったものを採る）
+  <span class="gr-tag">[QUIRK]</span>      直観に反するかもしれない実装上の挙動
+  <span class="gr-tag">[LIMIT]</span>      個数・値や、構文木の形に対する制約。後段で検査する場合はその旨を記す</pre>
+<h2 id="s01"><span class="no">01</span>読み方</h2>
+<h3 id="s01-1">1.1 入力モデル</h3>
+<pre class="plain gr">パーサはソース全体をトークン列に分けてから読む。f-string の `{...}` は、
+その部分文字列を改めて字句解析してから式として読む。型の閉じ記号と前置の
+二重参照外しでは、パーサがトークン列を局所的に分割する（3、8.4）。
+各トークンは次の情報を持つ:
+  - 種類（<a class="gr-ref" href="#rule-IDENT">IDENT</a> / <a class="gr-ref" href="#rule-INT">INT</a> / <a class="gr-ref" href="#rule-FLOAT">FLOAT</a> / <a class="gr-ref" href="#rule-STR">STR</a> / <a class="gr-ref" href="#rule-FSTR">FSTR</a> / <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a> / <a class="gr-ref" href="#rule-KEYWORD">KEYWORD</a> / <a class="gr-ref" href="#rule-EOF">EOF</a>）
+  - 綴り
+  - 開始位置の行番号（1 始まり。LF だけが行番号を進める）
+空白・改行・コメントはトークンにならない。したがって「改行」は構文上の
+トークンではなく、隣り合うトークンの行番号の差として見える（述語 <a class="gr-ref" href="#rule-line_break">line_break</a>）。
+<a class="gr-ref" href="#rule-INDENT">INDENT</a> / <a class="gr-ref" href="#rule-DEDENT">DEDENT</a> もレキサは出さない。パーサが行頭の空白の幅から判定する
+（4.1 で定義する仮想トークン）。</pre>
+<p>開始記号は program。ほかに、字句規則の根 <a class="gr-ref" href="#rule-source_text">source_text</a> と、f-string の各<code>{...}</code> を読む入口 <a class="gr-ref" href="#rule-fstr_embedded_expr">fstr_embedded_expr</a> がある。標準ライブラリ（src/std/*.sp）と prelude も同じ文法で読まれる。</p>
+<h3 id="s01-2">1.2 述語（幅 0 の条件）</h3>
+<p>以下の規則はトークンを消費せず、条件が成り立つときだけ先へ進む。「直前のトークン」「次のトークン」は、どちらも実トークン（<a class="gr-ref" href="#rule-INDENT">INDENT</a> / <a class="gr-ref" href="#rule-DEDENT">DEDENT</a>を除く）を指す。</p>
+<pre class="plain gr"><a class="gr-def" id="rule-line_break" href="#rule-line_break">line_break</a>         = <span class="gr-special">? 次のトークンの行番号が、直前のトークンの行番号より大きい ?</span> ;
+<a class="gr-def" id="rule-same_line" href="#rule-same_line">same_line</a>          = <span class="gr-special">? 次のトークンの行番号が、直前のトークンの行番号と等しい ?</span> ;
+<a class="gr-def" id="rule-adjacent" href="#rule-adjacent">adjacent</a>           = <span class="gr-special">? 次のトークンが、直前のトークンの終端の直後（空白なし）から始まる ?</span> ;
+<a class="gr-def" id="rule-at_eof" href="#rule-at_eof">at_eof</a>             = <span class="gr-special">? 次のトークンが <a class="gr-ref" href="#rule-EOF">EOF</a> ?</span> ;
+<a class="gr-def" id="rule-rbrace_ahead" href="#rule-rbrace_ahead">rbrace_ahead</a>       = <span class="gr-special">? 次のトークンが `}` ?</span> ;
+<a class="gr-def" id="rule-semi_behind" href="#rule-semi_behind">semi_behind</a>        = <span class="gr-special">? suite_lambda_ended が真で、直前のトークンが `;` ?</span> ;
+
+<a class="gr-def" id="rule-stmt_boundary_ahead" href="#rule-stmt_boundary_ahead">stmt_boundary_ahead</a> = <span class="gr-special">? 次のトークンが `;` か `}` か <a class="gr-ref" href="#rule-EOF">EOF</a> である、または次のトークンが直前のトークンより後の行にある ?</span> ;
+                     <span class="gr-comment">(* pass / Y / N / ! / !! / @@ / TESTCASE を「単独」とみなす条件 *)</span>
+
+<a class="gr-def" id="rule-expr_cont" href="#rule-expr_cont">expr_cont</a>          = <span class="gr-special">? expr_depth が 0 より大きいか、直前のトークンが無いか、次のトークンが直前のトークンと同じ行にある ?</span> ;
+                     <span class="gr-comment">(* <span class="gr-tag">[LINE]</span> 式の「継続可」条件。下記 1.3 の expr_depth を参照 *)</span>
+
+<a class="gr-def" id="rule-expr_start_ahead" href="#rule-expr_start_ahead">expr_start_ahead</a>   = <span class="gr-special">? 次のトークンが式を始められる: <a class="gr-ref" href="#rule-INT">INT</a> / <a class="gr-ref" href="#rule-STR">STR</a> / <a class="gr-ref" href="#rule-FSTR">FSTR</a> / <a class="gr-ref" href="#rule-IDENT">IDENT</a>、キーワード
+                       fn in in_str in_line not、記号 ( [ + - * &amp; ! **  のいずれか ?</span> ;
+                     <span class="gr-comment">(* <a class="gr-ref" href="#rule-FLOAT">FLOAT</a> と `{` と `~` は含まれない。7.5 の <a class="gr-ref" href="#rule-print_sugar">print_sugar</a> の <span class="gr-tag">[QUIRK]</span> 参照 *)</span>
+
+<a class="gr-def" id="rule-branch_end_ahead" href="#rule-branch_end_ahead">branch_end_ahead</a>   = <span class="gr-special">? 次のトークンが `}` `|` else elif <a class="gr-ref" href="#rule-EOF">EOF</a> のいずれか ?</span> ;</pre>
+<h3 id="s01-3">1.3 文脈フラグ</h3>
+<p>式パーサ（expr.c）はグローバルな文脈フラグを持ち、位置によって規則の細部を変える。EBNF の選択肢としては表せないので、規則の近くに <span class="gr-tag">[CTX:名前]</span>で注記する。値の正体は次のとおり。</p>
+<pre class="plain gr">expr_depth (整数)
+    括弧 ( )・角括弧 [ ]・波括弧リテラル { } の入れ子の深さ。呼び出し引数、
+    括弧式、配列リテラル、添字、in[...]、for (...; ...; ...) の頭で増える。
+    0 のとき、<a class="gr-ref" href="#rule-expr_cont">expr_cont</a> を要求する位置では改行で式の継続が止まる。演算子の
+    直後（式が未完の位置）や、代入記号など <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> を要求しない位置は
+    深さ 0 でも次の行へ続けられる。
+suppress_multi (真偽)
+    真のとき、`a, b = 1, 2` のカンマ区切り複数代入と、`(a, b) = ...` の
+    分解代入を読まない。カンマが要素の区切りになる位置（呼び出し引数・配列・
+    タプル・Pos・Dict・内包表記・矢印の右辺・複数代入の右辺・入力の対象・
+    並列ループの対象列・f-string の式）で真。本書は、真の位置では <a class="gr-ref" href="#rule-item_expr">item_expr</a> を、
+    偽（文の頭など）の位置では expr を使って区別する。
+suppress_anno (真偽)
+    真のとき、式の直後の `:` を型注釈とみなさない。例外は「`:` の後に型が
+    あり、その直後が `=`」と先読みで分かる場合だけ。if / while / for /
+    match の頭と、角括弧の中（スライス）・波括弧リテラル（Dict）・f-string の
+    式で真。`if x: y = 1` の `:` を `x: y = 1`（型注釈つき宣言）と読み違え
+    ないための抑制 <span class="gr-tag">[SEMANTIC: `y` が型名なら注釈と読まれる]</span>。
+in_header_expr (真偽)
+    if / elif / while / for / match の頭の式を読んでいる間は真。その中の
+    呼び出し引数には、`=&gt;:` のスイート本体ラムダを書けない。
+suite_lambda_ctx (NONE / STMT / CALL_ARG)
+    `=&gt;:`（スイート本体のラムダ）を書ける位置を表す。
+      STMT      代入の右辺・return・式文の末尾（expr_depth が 0 のときだけ）
+      CALL_ARG  呼び出し引数の直下（print / debug を含む）。本体は次の行から
+      NONE      それ以外（配列・タプル・Dict・括弧式・添字の直下、頭の式など）。
+                その中にある呼び出しの引数なら CALL_ARG になる
+suppress_placeholder (真偽)
+    入力の対象（`&gt;&gt; _`）を読む間だけ真。`_` をプレースホルダにしない。
+conditional_bar (トークン)
+    記号形の条件式 `a ? c | b` の区切りの `|` の位置。その位置の `|` は、
+    条件部 c の中ではビット OR として読まない。
+comp_filter_depth (整数)
+    内包表記の「対象」を読む間、その時点の expr_depth を覚える。同じ深さに
+    現れた `if` は条件式の `if` ではなく、フィルタの `if` として読む。</pre>
+<p>文の位置ごとに必要なフラグを切り替える。呼び出し引数の <code>=&gt;:</code> 本体はexpr_ctx_enter_stmt で全フラグを初期値に戻してから読む。f-string の式はsuppress_anno / suppress_multi を真、suite_lambda_ctx を NONE、comp_filter_depth を -1 にして読み、ほかのフラグを引き継ぐ。</p>
+<h2 id="s02"><span class="no">02</span>字句規則</h2>
+<h3 id="s02-0">2.0 字句の根</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-source_text" href="#rule-source_text">source_text</a> = { <a class="gr-ref" href="#rule-SKIP">SKIP</a> | <a class="gr-ref" href="#rule-TOKEN">TOKEN</a> } ;
+              <span class="gr-comment">(* レキサの入力範囲は最初の NUL の手前まで *)</span>
+
+<a class="gr-def" id="rule-SKIP" href="#rule-SKIP">SKIP</a>        = <a class="gr-ref" href="#rule-whitespace">whitespace</a> | <a class="gr-ref" href="#rule-line_comment">line_comment</a> | <a class="gr-ref" href="#rule-block_comment">block_comment</a> ;
+
+<a class="gr-def" id="rule-TOKEN" href="#rule-TOKEN">TOKEN</a>       = <a class="gr-ref" href="#rule-IDENT">IDENT</a> | <a class="gr-ref" href="#rule-KEYWORD">KEYWORD</a> | <a class="gr-ref" href="#rule-INT">INT</a> | <a class="gr-ref" href="#rule-FLOAT">FLOAT</a> | <a class="gr-ref" href="#rule-STR">STR</a> | <a class="gr-ref" href="#rule-FSTR">FSTR</a> | <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a> ;
+
+<a class="gr-def" id="rule-KEYWORD" href="#rule-KEYWORD">KEYWORD</a>     = <a class="gr-ref" href="#rule-keyword">keyword</a> ;
+
+<a class="gr-def" id="rule-EOF" href="#rule-EOF">EOF</a>         = <span class="gr-special">? 入力の終端（最後のトークン。プログラムの末尾に 1 つだけ付く） ?</span> ;
+
+<span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> レキサは次の順に試し、最初に当てはまったものを採る（最長一致ではない）。
+     1. 空白（isspace）を読み飛ばす
+     2. "#["  → <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a>（属性の開き。行コメントより先）
+     3. "#"   → 行コメント
+     4. "/*"  → ブロックコメント
+     5. <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a>（tokenize.c の targets[] の順。共通の接頭辞がある場合は長いものが先）
+     6. `0b` `0B` `0x` `0X` で始まる → <a class="gr-ref" href="#rule-INT">INT</a>（2 進・16 進）
+     7. 数字で始まる → <a class="gr-ref" href="#rule-INT">INT</a> / <a class="gr-ref" href="#rule-FLOAT">FLOAT</a>（10 進）
+     8. <a class="gr-ref" href="#rule-KEYWORD">KEYWORD</a>（綴りが一致し、直後が名前の文字でないこと）
+     9. `f` 直後に引用符 → <a class="gr-ref" href="#rule-FSTR">FSTR</a>
+    10. 引用符 → <a class="gr-ref" href="#rule-STR">STR</a>
+    11. 名前の先頭文字 → <a class="gr-ref" href="#rule-IDENT">IDENT</a>
+    12. それ以外の文字は字句エラー（ASCII 以外の文字は、文字列とコメントの外では使えない）
+   行をまたぐ継続記号（バックスラッシュ）は無い。 *)</span></pre>
+<h3 id="s02-1">2.1 空白・コメント</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-whitespace" href="#rule-whitespace">whitespace</a>    = <span class="gr-special">? ASCII の空白類（SP HT LF VT FF CR） ?</span> ;
+
+<a class="gr-def" id="rule-line_comment" href="#rule-line_comment">line_comment</a>  = <span class="gr-str">"#"</span> { <span class="gr-special">? LF と NUL 以外の任意のバイト ?</span> } ;
+                <span class="gr-comment">(* 行頭でも行の途中でもよい。文字列の中では注釈ではなく文字。
+                   "#[" は <a class="gr-ref" href="#rule-line_comment">line_comment</a> ではなく <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a> *)</span>
+
+<a class="gr-def" id="rule-block_comment" href="#rule-block_comment">block_comment</a> = <span class="gr-str">"/*"</span> <span class="gr-special">? 最初の閉じ記号の手前までの 0 個以上のバイト ?</span> <span class="gr-str">"*/"</span> ;
+                <span class="gr-comment">(* 入れ子にできない。閉じが無ければ字句エラー *)</span></pre>
+<h3 id="s02-2">2.2 名前とキーワード</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-IDENT" href="#rule-IDENT">IDENT</a>       = <a class="gr-ref" href="#rule-NAME">NAME</a> - <a class="gr-ref" href="#rule-keyword">keyword</a> ;
+
+<a class="gr-def" id="rule-NAME" href="#rule-NAME">NAME</a>        = <a class="gr-ref" href="#rule-name_start">name_start</a> { <a class="gr-ref" href="#rule-name_part">name_part</a> } ;
+
+<a class="gr-def" id="rule-name_start" href="#rule-name_start">name_start</a>  = <span class="gr-special">? ASCII の英字と下線 ?</span> ;
+
+<a class="gr-def" id="rule-name_part" href="#rule-name_part">name_part</a>   = <span class="gr-special">? ASCII の英数字と下線 ?</span> ;
+
+<span class="gr-comment">(* キーワードは 19 語。綴りが一致し、かつ直後が <a class="gr-ref" href="#rule-name_part">name_part</a> でないときだけ <a class="gr-ref" href="#rule-KEYWORD">KEYWORD</a> になる。
+   `in` と `in_str` / `in_line` は別語（in_str は in に一致しない） *)</span>
+<a class="gr-def" id="rule-keyword" href="#rule-keyword">keyword</a>     = <span class="gr-str">"return"</span> | <span class="gr-str">"if"</span> | <span class="gr-str">"else"</span> | <span class="gr-str">"while"</span> | <span class="gr-str">"for"</span> | <span class="gr-str">"break"</span> | <span class="gr-str">"continue"</span>
+            | <span class="gr-str">"def"</span> | <span class="gr-str">"class"</span> | <span class="gr-str">"in"</span> | <span class="gr-str">"elif"</span> | <span class="gr-str">"in_str"</span> | <span class="gr-str">"in_line"</span> | <span class="gr-str">"yn"</span> | <span class="gr-str">"fn"</span>
+            | <span class="gr-str">"and"</span> | <span class="gr-str">"or"</span> | <span class="gr-str">"not"</span> | <span class="gr-str">"assert"</span> ;
+
+<span class="gr-comment">(* 文脈キーワード（予約語ではない。<a class="gr-ref" href="#rule-IDENT">IDENT</a> のまま、次の位置でだけ意味を持つ）:
+
+     import from as           トップレベルの import / from 宣言（5.1）
+     TESTCASE                 トップレベル文頭で単独のとき（5.2 の <a class="gr-ref" href="#rule-testcase_marker">testcase_marker</a>）
+     enum                     トップレベル文頭で、直後が <a class="gr-ref" href="#rule-IDENT">IDENT</a> のとき
+     type                     トップレベル文頭で、同じ行の名前の直後に `=` が続くとき
+     value                    直後が class のとき（value class）
+     memo                     トップレベルで、同じ行に def か `: 名前(` が続くとき
+     match                    文頭で、直後が記号以外のトークンのとき
+     case                     match の本体の中で、本体の段の行
+     rw                       関数本体の冒頭（`rw 名前, ...`）、引数の前の借用印、`-&gt; rw 型`
+     ro                       引数の前の借用印（直後が <a class="gr-ref" href="#rule-IDENT">IDENT</a> のとき）
+     pass                     文頭で単独のとき
+     where all len            入力の制約（7.5）の中
+     private public           クラスのフィールド名の前（直後が <a class="gr-ref" href="#rule-IDENT">IDENT</a> のとき）
+     inline property intrinsic lang doc cfg debug
+                              属性 #[...] の中（5.4）
+     int                      型パラメータの `N: int`
+     Y N                      文頭で単独のとき（出力の糖衣）
+     print debug              呼び出し引数の読み方が少し違う（8.5 の <a class="gr-ref" href="#rule-call_args">call_args</a>）
+     put                      文頭の廃止済み構文の診断（7.6 の <a class="gr-ref" href="#rule-expr_stmt">expr_stmt</a>）
+     true false T F INF INT_MAX INT_MIN
+                              式の位置では常に定数（変数としては使えない）
+     _ _0 .. _9               未束縛ならプレースホルダ（8.6）
+     char i32 u8              配列の要素型の位置だけ（3. 型）
+     void                     戻り値の型の先頭だけ（3. 型）
+*)</span></pre>
+<h3 id="s02-3">2.3 記号</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-SYMBOL" href="#rule-SYMBOL">SYMBOL</a>  = <a class="gr-ref" href="#rule-sym3">sym3</a> | <a class="gr-ref" href="#rule-sym2">sym2</a> | <a class="gr-ref" href="#rule-sym1">sym1</a> ;
+
+<a class="gr-def" id="rule-sym3" href="#rule-sym3">sym3</a>    = <span class="gr-str">"&gt;&gt;&gt;"</span> | <span class="gr-str">"&lt;=&gt;"</span> | <span class="gr-str">"&lt;-&gt;"</span> | <span class="gr-str">"&lt;&lt;="</span> | <span class="gr-str">"&gt;&gt;="</span> | <span class="gr-str">"//="</span> | <span class="gr-str">"/^="</span> | <span class="gr-str">"**="</span> | <span class="gr-str">"..="</span> ;
+
+<a class="gr-def" id="rule-sym2" href="#rule-sym2">sym2</a>    = <span class="gr-str">"#["</span> | <span class="gr-str">":="</span> | <span class="gr-str">"=="</span> | <span class="gr-str">"!="</span> | <span class="gr-str">"&lt;="</span> | <span class="gr-str">"&gt;="</span> | <span class="gr-str">"&lt;&lt;"</span> | <span class="gr-str">"&gt;&gt;"</span> | <span class="gr-str">"&amp;&amp;"</span> | <span class="gr-str">"||"</span>
+        | <span class="gr-str">"&amp;="</span> | <span class="gr-str">"|="</span> | <span class="gr-str">"^="</span> | <span class="gr-str">"+="</span> | <span class="gr-str">"-="</span> | <span class="gr-str">"**"</span> | <span class="gr-str">"*="</span> | <span class="gr-str">"//"</span> | <span class="gr-str">"/^"</span> | <span class="gr-str">"/="</span>
+        | <span class="gr-str">"%="</span> | <span class="gr-str">"-&gt;"</span> | <span class="gr-str">"=&gt;"</span> | <span class="gr-str">"&lt;-"</span> | <span class="gr-str">".."</span> | <span class="gr-str">"++"</span> | <span class="gr-str">"--"</span> | <span class="gr-str">"+%"</span> | <span class="gr-str">"-%"</span> | <span class="gr-str">"*%"</span>
+        | <span class="gr-str">"::"</span> ;
+
+<a class="gr-def" id="rule-sym1" href="#rule-sym1">sym1</a>    = <span class="gr-str">"|"</span> | <span class="gr-str">"+"</span> | <span class="gr-str">"-"</span> | <span class="gr-str">"*"</span> | <span class="gr-str">"/"</span> | <span class="gr-str">"("</span> | <span class="gr-str">")"</span> | <span class="gr-str">"&lt;"</span> | <span class="gr-str">"&gt;"</span> | <span class="gr-str">"="</span> | <span class="gr-str">";"</span> | <span class="gr-str">"{"</span>
+        | <span class="gr-str">"}"</span> | <span class="gr-str">","</span> | <span class="gr-str">"&amp;"</span> | <span class="gr-str">"["</span> | <span class="gr-str">"]"</span> | <span class="gr-str">"."</span> | <span class="gr-str">"%"</span> | <span class="gr-str">"!"</span> | <span class="gr-str">":"</span> | <span class="gr-str">"@"</span> | <span class="gr-str">"^"</span> | <span class="gr-str">"~"</span>
+        | <span class="gr-str">"?"</span> | <span class="gr-str">"$"</span> ;
+
+<span class="gr-comment">(* <span class="gr-tag">[QUIRK]</span> `!!` `@@` `&gt;&gt;` `&lt;&lt;` のうち、レキサが 1 トークンにするのは `&gt;&gt;` `&lt;&lt;` `&gt;&gt;&gt;` だけ。
+   `!!`（exit の糖衣）は `!` が 2 つ、`@@`（テストケース区切り）は `@` が 2 つ並んだもの。
+   型の閉じの `&gt;&gt;` `&gt;&gt;&gt;` は、型パラメータの `&gt;` を 2 個・3 個続けた意味でも使われるため、
+   型を読むパーサが先頭の 1 文字だけを消費して残りを残す（3. 型の <a class="gr-ref" href="#rule-type_close">type_close</a>）。
+   同様に、被演算子の位置の `**` は `*` 2 個（二重の参照外し）として読む（8.4）。 *)</span></pre>
+<h3 id="s02-4">2.4 数値</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-INT" href="#rule-INT">INT</a>             = <a class="gr-ref" href="#rule-binary_int">binary_int</a> | <a class="gr-ref" href="#rule-hex_int">hex_int</a> | <a class="gr-ref" href="#rule-digits">digits</a> [ <a class="gr-ref" href="#rule-int_exponent">int_exponent</a> ] ;
+                  <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> どの基数でも、指数部を含めた値の上限は 9223372036854775807。
+                     2 進・16 進も構文解析には同じ <a class="gr-ref" href="#rule-INT">INT</a> として渡る。 *)</span>
+
+<a class="gr-def" id="rule-binary_int" href="#rule-binary_int">binary_int</a>      = ( <span class="gr-str">"0b"</span> | <span class="gr-str">"0B"</span> ) <a class="gr-ref" href="#rule-binary_digit">binary_digit</a> { [ <span class="gr-str">"_"</span> ] <a class="gr-ref" href="#rule-binary_digit">binary_digit</a> } ;
+
+<a class="gr-def" id="rule-hex_int" href="#rule-hex_int">hex_int</a>         = ( <span class="gr-str">"0x"</span> | <span class="gr-str">"0X"</span> ) <a class="gr-ref" href="#rule-hex">hex</a> { [ <span class="gr-str">"_"</span> ] <a class="gr-ref" href="#rule-hex">hex</a> } ;
+
+<a class="gr-def" id="rule-binary_digit" href="#rule-binary_digit">binary_digit</a>    = <span class="gr-str">"0"</span> | <span class="gr-str">"1"</span> ;
+
+<a class="gr-def" id="rule-hex" href="#rule-hex">hex</a>             = <span class="gr-special">? "0"-"9" "a"-"f" "A"-"F" ?</span> ;
+
+<span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> 接頭辞に一致したら 2 進・16 進として読み始める。桁がない場合や、
+   使えない桁・下線が現れた場合、または桁の直後に <a class="gr-ref" href="#rule-name_part">name_part</a> が続く場合は字句エラー
+   （`0b`、`0b102`、`0x_ff`、`0xff_`、`0x1__2`、`0xfg`）。
+   指数部はなく、`0x1e5` の e は 16 進の桁。`0x0..0x3` の `..` や
+   `0b101.bits` の `.` は、整数の後ろの記号として読まれる。 *)</span>
+
+<a class="gr-def" id="rule-digits" href="#rule-digits">digits</a>          = <a class="gr-ref" href="#rule-digit">digit</a> { [ <span class="gr-str">"_"</span> ] <a class="gr-ref" href="#rule-digit">digit</a> } ;
+                  <span class="gr-comment">(* 下線は数字と数字の間にだけ置ける。`1_` や `1__0` は字句エラー *)</span>
+
+<a class="gr-def" id="rule-digit" href="#rule-digit">digit</a>           = <span class="gr-special">? "0" から "9" ?</span> ;
+
+<a class="gr-def" id="rule-int_exponent" href="#rule-int_exponent">int_exponent</a>    = ( <span class="gr-str">"e"</span> | <span class="gr-str">"E"</span> ) <a class="gr-ref" href="#rule-digits">digits</a> ;
+                  <span class="gr-comment">(* 10 の冪を掛ける。`e` の直後が数字・`_`・`+`・`-` のときだけ指数部として読み始め
+                     （それ以外は `1` と <a class="gr-ref" href="#rule-IDENT">IDENT</a> `e...` の並び）、`+` `-` `_` はエラー。
+                     <span class="gr-tag">[QUIRK]</span> `1e3` は <a class="gr-ref" href="#rule-FLOAT">FLOAT</a> ではなく整数 1000 *)</span>
+
+<a class="gr-def" id="rule-FLOAT" href="#rule-FLOAT">FLOAT</a>           = <a class="gr-ref" href="#rule-digits">digits</a> <span class="gr-str">"."</span> <a class="gr-ref" href="#rule-digits">digits</a> [ <a class="gr-ref" href="#rule-float_exponent">float_exponent</a> ] ;
+                  <span class="gr-comment">(* `.` の直後が数字のときだけ小数。`1..10` や `1.rev` の `.` は小数点ではない *)</span>
+
+<a class="gr-def" id="rule-float_exponent" href="#rule-float_exponent">float_exponent</a>  = ( <span class="gr-str">"e"</span> | <span class="gr-str">"E"</span> ) [ <span class="gr-str">"+"</span> | <span class="gr-str">"-"</span> ] <a class="gr-ref" href="#rule-digits">digits</a> ;
+                  <span class="gr-comment">(* 小数の後ろの `e` は常に指数部の開始で、数字が続かなければ字句エラー *)</span>
+
+<span class="gr-comment">(* 先頭に 0 があっても、上記の接頭辞がなければ 10 進（`010` は 10）。`1.` や
+   `.5` のように片側の桁を省いた小数は書けない。`-0x10` は単項マイナスと <a class="gr-ref" href="#rule-INT">INT</a>。
+   int の最小値は名前付き定数 INT_MIN で書ける（8.6）。 *)</span></pre>
+<h3 id="s02-5">2.5 文字列</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-STR" href="#rule-STR">STR</a>            = <span class="gr-str">'"'</span> { <a class="gr-ref" href="#rule-str_char_dq">str_char_dq</a> } <span class="gr-str">'"'</span>
+               | <span class="gr-str">"'"</span> { <a class="gr-ref" href="#rule-str_char_sq">str_char_sq</a> } <span class="gr-str">"'"</span>
+               | <a class="gr-ref" href="#rule-doc_triple">doc_triple</a> ;
+                 <span class="gr-comment">(* 通常形の引用符はどちらも同じ文字列リテラルを表す。
+                    通常形に LF が現れると未終了エラー。三重引用符形は複数行可 *)</span>
+
+<a class="gr-def" id="rule-str_char_dq" href="#rule-str_char_dq">str_char_dq</a>    = <span class="gr-special">? '"' と `\` と LF と NUL 以外の任意のバイト ?</span> | <a class="gr-ref" href="#rule-escape">escape</a> ;
+
+<a class="gr-def" id="rule-str_char_sq" href="#rule-str_char_sq">str_char_sq</a>    = <span class="gr-special">? "'" と `\` と LF と NUL 以外の任意のバイト ?</span> | <a class="gr-ref" href="#rule-escape">escape</a> ;
+
+<a class="gr-def" id="rule-escape" href="#rule-escape">escape</a>         = <span class="gr-str">"\"</span> ( <span class="gr-str">"n"</span> | <span class="gr-str">"t"</span> | <span class="gr-str">"r"</span> | <span class="gr-str">"\"</span> | <span class="gr-str">'"'</span> | <span class="gr-str">"'"</span> | <span class="gr-str">"0"</span> | <span class="gr-str">"x"</span> <a class="gr-ref" href="#rule-hex">hex</a> <a class="gr-ref" href="#rule-hex">hex</a> ) ;
+                 <span class="gr-comment">(* これ以外のエスケープは字句エラー。`\x` の後には 16 進 2 桁が必要 *)</span>
+
+<a class="gr-def" id="rule-doc_triple" href="#rule-doc_triple">doc_triple</a>     = <span class="gr-str">'"""'</span> <span class="gr-special">? 最初の '"""' の手前までの 0 個以上のバイト ?</span> <span class="gr-str">'"""'</span> ;
+                 <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> 直前の 3 トークンが `#[` `doc` `(` のときだけ。改行を含められ、
+                    空でない行に共通する行頭の空白とタブの列を取り除く。エスケープは解釈しない。
+                    ほかの場所の三重引用符は、
+                    空文字列 "" と、続く文字列として読まれる *)</span></pre>
+<h3 id="s02-6">2.6 f-string</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-FSTR" href="#rule-FSTR">FSTR</a>           = <span class="gr-str">"f"</span> <span class="gr-str">'"'</span> { <a class="gr-ref" href="#rule-fstr_item_dq">fstr_item_dq</a> } <span class="gr-str">'"'</span>
+               | <span class="gr-str">"f"</span> <span class="gr-str">"'"</span> { <a class="gr-ref" href="#rule-fstr_item_sq">fstr_item_sq</a> } <span class="gr-str">"'"</span> ;
+                 <span class="gr-comment">(* 1 トークン。`f` の直後が引用符のときだけ（`xf"..."` は <a class="gr-ref" href="#rule-IDENT">IDENT</a> xf と <a class="gr-ref" href="#rule-STR">STR</a>）。
+                    リテラル部の LF は未終了エラー。走査中にエスケープで飛ばした LF も、
+                    リテラル部のデコード時に不正なエスケープとしてエラーになる *)</span>
+
+<a class="gr-def" id="rule-fstr_item_dq" href="#rule-fstr_item_dq">fstr_item_dq</a>   = <a class="gr-ref" href="#rule-fstr_text_dq">fstr_text_dq</a> | <a class="gr-ref" href="#rule-fstr_raw_escape">fstr_raw_escape</a> | <a class="gr-ref" href="#rule-interpolation_text">interpolation_text</a> ;
+
+<a class="gr-def" id="rule-fstr_item_sq" href="#rule-fstr_item_sq">fstr_item_sq</a>   = <a class="gr-ref" href="#rule-fstr_text_sq">fstr_text_sq</a> | <a class="gr-ref" href="#rule-fstr_raw_escape">fstr_raw_escape</a> | <a class="gr-ref" href="#rule-interpolation_text">interpolation_text</a> ;
+
+<a class="gr-def" id="rule-fstr_text_dq" href="#rule-fstr_text_dq">fstr_text_dq</a>   = <span class="gr-special">? '"' `\` `{` `}` LF NUL 以外の任意のバイト ?</span> ;
+
+<a class="gr-def" id="rule-fstr_text_sq" href="#rule-fstr_text_sq">fstr_text_sq</a>   = <span class="gr-special">? "'" `\` `{` `}` LF NUL 以外の任意のバイト ?</span> ;
+
+<a class="gr-def" id="rule-fstr_raw_escape" href="#rule-fstr_raw_escape">fstr_raw_escape</a> = <span class="gr-str">"\"</span> <span class="gr-special">? NUL 以外の任意の 1 バイト ?</span> ;
+                 <span class="gr-comment">(* レキサは次のバイトを飛ばす。パーサでのデコード時に、escape と
+                    波括弧用の `\{` `\}` だけを受理する *)</span>
+
+<a class="gr-def" id="rule-interpolation_text" href="#rule-interpolation_text">interpolation_text</a> = <span class="gr-str">"{"</span> <span class="gr-special">? 1 バイト以上。引用符で囲んだ列と入れ子の f-string は丸ごと読み飛ばし、
+                       それ以外の場所に `{` LF NUL が現れればエラー、最初の `}` で閉じる ?</span> <span class="gr-str">"}"</span> ;
+                 <span class="gr-comment">(* リテラル部の旧形式 `{{` `}}` と対応しない `}` は字句エラー。
+                    入れ子の f-string の f の直前は <a class="gr-ref" href="#rule-name_part">name_part</a> 以外。補間内の引用符付きの列では、
+                    対応する閉じ引用符までを走査し、バックスラッシュの次のバイトを読み飛ばす *)</span>
+
+<span class="gr-comment">(* f-string の中身の読み方: リテラル部はエスケープを解いた文字列に、`{...}` の中身は
+   <a class="gr-ref" href="#rule-fstr_embedded_expr">fstr_embedded_expr</a> として（その部分文字列だけを字句解析して）読む。補間が 1 つも無ければ
+   通常の文字列リテラルと同じ。 *)</span>
+
+<a class="gr-def" id="rule-fstr_embedded_expr" href="#rule-fstr_embedded_expr">fstr_embedded_expr</a> = <a class="gr-ref" href="#rule-item_expr">item_expr</a> ;
+                 <span class="gr-comment">(* <span class="gr-tag">[CTX:suppress_anno]</span> <span class="gr-tag">[CTX:suppress_multi]</span> 真の状態から始める。終端は <a class="gr-ref" href="#rule-EOF">EOF</a>。
+                    文字列の外に # やブロックコメントの開始があればエラー。式の後に残った
+                    `:` は未対応の書式指定としてエラー。式全体が型注釈つき代入ならエラーだが、
+                    `f"{(x: int = 1) + 2}"` のように部分式に含まれる場合はこの検査に掛からない *)</span></pre>
+<h2 id="s03"><span class="no">03</span>型</h2>
+<pre class="plain gr"><span class="gr-comment">(* 型の名前の解決（クラスか別名か型パラメータか）は意味の仕事で、構文としては <a class="gr-ref" href="#rule-IDENT">IDENT</a>。
+   ただし次の綴りだけは位置の制限が構文解析の中にある。
+
+     char i32 u8   配列の要素型の位置（`[char]` の char）にだけ書ける
+     void          関数の戻り値の型の先頭にだけ書ける（<a class="gr-ref" href="#rule-return_type">return_type</a>）
+     int inf float 組み込みの型名
+*)</span>
+
+<a class="gr-def" id="rule-type" href="#rule-type">type</a>            = <a class="gr-ref" href="#rule-fn_type">fn_type</a> | <a class="gr-ref" href="#rule-array_type">array_type</a> | <a class="gr-ref" href="#rule-tuple_type">tuple_type</a> | <a class="gr-ref" href="#rule-named_type">named_type</a> ;
+
+<a class="gr-def" id="rule-fn_type" href="#rule-fn_type">fn_type</a>         = <span class="gr-str">"fn"</span> <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-type">type</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-type">type</a> } ] <span class="gr-str">")"</span> <span class="gr-str">"-&gt;"</span> <a class="gr-ref" href="#rule-return_type">return_type</a> ;
+                  <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> 引数の型は MAX_PARAMS（32）個まで *)</span>
+
+<a class="gr-def" id="rule-array_type" href="#rule-array_type">array_type</a>      = <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-type">type</a> <span class="gr-str">"]"</span> ;
+                  <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> char i32 u8 は要素型の先頭にだけ書ける（`[[char]]` の内側も可。
+                     `[(char)]` や `[fn() -&gt; char]` のように、別の型の内側に書く形は不可。
+                     型パラメータの名前が一致するときは、そちらへの参照が優先される *)</span>
+
+<a class="gr-def" id="rule-tuple_type" href="#rule-tuple_type">tuple_type</a>      = <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-type">type</a> <span class="gr-str">")"</span>
+                | <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-type">type</a> <span class="gr-str">","</span> [ <a class="gr-ref" href="#rule-type">type</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-type">type</a> } [ <span class="gr-str">","</span> ] ] <span class="gr-str">")"</span> ;
+                  <span class="gr-comment">(* `(T)` は括弧つきの T、`(T,)` は 1 要素のタプル。`()` は書けない。
+                     <span class="gr-tag">[LIMIT]</span> 要素の型は SPELL_TUPLE_MAX（16）個まで *)</span>
+
+<a class="gr-def" id="rule-named_type" href="#rule-named_type">named_type</a>      = <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"&lt;"</span> <a class="gr-ref" href="#rule-type_arg">type_arg</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-type_arg">type_arg</a> } <a class="gr-ref" href="#rule-type_close">type_close</a> ] ;
+                  <span class="gr-comment">(* <span class="gr-tag">[SEMANTIC]</span> 型パラメータ、組み込み型、クラス、型の別名の順で探す
+                     （char / i32 / u8 / void は型パラメータの直後に判定）。型引数はクラス名に
+                     だけ付けられ、宣言された個数に一致しなければならない *)</span>
+
+<a class="gr-def" id="rule-type_close" href="#rule-type_close">type_close</a>      = <span class="gr-str">"&gt;"</span> ;
+                  <span class="gr-comment">(* 型引数の閉じ。<span class="gr-tag">[QUIRK]</span> `Deque&lt;Deque&lt;int&gt;&gt;` の `&gt;&gt;` や `&gt;&gt;&gt;` は 1 トークンだが、
+                     ここでは先頭の `&gt;` 1 文字だけを消費し、残り（`&gt;` や `&gt;&gt;`）を次のトークンとして
+                     残す。実装は冒頭が `&gt;&gt;` の記号を分割するため、ここに `&gt;&gt;=` が来れば
+                     `&gt;=` が残る。`&gt;=` 自体は分割されない *)</span>
+
+<a class="gr-def" id="rule-type_arg" href="#rule-type_arg">type_arg</a>        = <a class="gr-ref" href="#rule-INT">INT</a> | <a class="gr-ref" href="#rule-type">type</a> ;
+                  <span class="gr-comment">(* <span class="gr-tag">[SEMANTIC]</span> 対応する宣言が数値の型パラメータなら、範囲内の <a class="gr-ref" href="#rule-INT">INT</a> か
+                     現在のクラスの数値の型パラメータを指す <a class="gr-ref" href="#rule-IDENT">IDENT</a> を読む。型の欄では type を読む *)</span>
+
+<a class="gr-def" id="rule-return_type" href="#rule-return_type">return_type</a>     = <span class="gr-str">"void"</span> | <a class="gr-ref" href="#rule-type">type</a> ;</pre>
+<h2 id="s04"><span class="no">04</span>インデント（OFF-SIDE ルール）</h2>
+<h3 id="s04-1">4.1 suite と仮想トークン</h3>
+<p>ブロックは <code>{ ... }</code>（波括弧）か <code>:</code> ＋ インデントのどちらでも書ける。波括弧の中ではインデントは意味を持たない（ただし波括弧の中に suite を書くと、その suiteにはインデントが効く）。</p>
+<pre class="plain gr">suite の形:
+  1 行形   `:` と同じ行に文を 1 つ書く。
+  ブロック形 `:` の後で改行し、頭の行より深くインデントした行から文を並べる。</pre>
+<p><a class="gr-ref" href="#rule-INDENT">INDENT</a> / <a class="gr-ref" href="#rule-DEDENT">DEDENT</a> はレキサのトークンではなく、suite を読むパーサが次の規則で決める仮想トークンである。ここで ref は suite の「頭」のトークン（if / else / def の名前 / case など）がある行のインデント、k は <code>:</code> の次の行の先頭トークンのインデントとする。</p>
+<pre class="plain gr"><a class="gr-ref" href="#rule-INDENT">INDENT</a>   `:` が行末にあり（次のトークンが次の行にあり）、k &gt; ref のとき、`:` の直後に出る。
+         k &lt;= ref のときはエラー（「インデントされたブロックが必要です」）。
+文の並び  各文の先頭が行頭ならインデントがちょうど k であること。各文の前で余分な `;` を
+         読み飛ばしてから検査する。行頭の `;` と同じ行に続く文も、行頭としては検査されない。
+         文の途中の行は検査せず、k より深い行頭で始まる次の文はエラー。
+         空行・コメントだけの行はトークンを持たないので何の影響もない。
+<a class="gr-ref" href="#rule-DEDENT">DEDENT</a>   次のどれかの直前に出る: <a class="gr-ref" href="#rule-EOF">EOF</a>、`}`、行頭のトークンのインデントが k より浅いとき。
+         後者で、浅さが ref より大きい（どの段にも合わない）ときはエラー。
+         呼び出し引数のラムダには、suite を抜けた後の区切りにも条件がある（6.4）。</pre>
+<p>インデントの幅は、行頭の SP を 1 文字 1 桁、HT を次の 8 の倍数の桁まで進める（Python と同じ数え方）。</p>
+<p><span class="gr-tag">[QUIRK]</span> 字句側で <a class="gr-ref" href="#rule-INDENT">INDENT</a> / <a class="gr-ref" href="#rule-DEDENT">DEDENT</a> を出さない理由は、深さ 0 でも演算子の後などで式が次の行へ続くため、論理行の終わりは文の読み取りが終わった時点でしか決まらないこと。ANTLR などへ移植するときは、レキサで行頭の空白を数えるのではなく、パーサ側で「suite の段」をスタックで持つ必要がある。</p>
+<pre class="plain gr"><a class="gr-def" id="rule-suite" href="#rule-suite">suite</a>           = <span class="gr-str">":"</span> <a class="gr-ref" href="#rule-suite_body">suite_body</a> ;
+
+<a class="gr-def" id="rule-suite_body" href="#rule-suite_body">suite_body</a>      = <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-stmt_body">stmt_body</a>                                         <span class="gr-comment">(* 1 行形 *)</span>
+                | <a class="gr-ref" href="#rule-line_break">line_break</a> <a class="gr-ref" href="#rule-INDENT">INDENT</a> <a class="gr-ref" href="#rule-stmt">stmt</a> { <a class="gr-ref" href="#rule-stmt">stmt</a> } { <span class="gr-str">";"</span> } <a class="gr-ref" href="#rule-DEDENT">DEDENT</a> ;            <span class="gr-comment">(* ブロック形 *)</span>
+                  <span class="gr-comment">(* <span class="gr-tag">[OFFSIDE]</span> <span class="gr-tag">[LINE]</span>
+                     1 行形の本体は文 1 つだけ。<span class="gr-tag">[QUIRK]</span> `if c: a; b` の `b` は本体に入らず、
+                     if の後ろの独立した文になる（`;` は a の終わり）。ブロック形の中では
+                     `a; b` の両方が本体に入る。
+                     1 行形では `:` の直後が `;` `}` <a class="gr-ref" href="#rule-EOF">EOF</a> ならエラー。ブロック形で文が 1 つも
+                     無ければエラー。 *)</span>
+
+<a class="gr-def" id="rule-INDENT" href="#rule-INDENT">INDENT</a>          = <span class="gr-special">? 4.1 の規則で決まる仮想トークン ?</span> ;
+
+<a class="gr-def" id="rule-DEDENT" href="#rule-DEDENT">DEDENT</a>          = <span class="gr-special">? 4.1 の規則で決まる仮想トークン ?</span> ;</pre>
+<h3 id="s04-2">4.2 else の付き先</h3>
+<p><code>else</code> / <code>elif</code> / <code>|</code>（else の糖衣）が、どの if（または for）に付くかは、インデントで決まる（述語 <a class="gr-ref" href="#rule-else_attaches">else_attaches</a>）。</p>
+<pre class="plain gr">- 文の所属する文リストが波括弧形またはトップレベルなら、インデントを問わず付く。
+- ブロック形 suite の中では、行頭にある else は、その行のインデントが suite の
+  段（k）と一致するときだけ、その suite の文に付く。浅ければ外側の文のもの。
+- 1 行形 suite の中では、行頭にある else は、頭の行のインデントより深いときだけ
+  内側の文に付く。頭の行以下なら外側の文のもの。
+- else が行頭でなく、直前の文と同じ行にあるときは、常に付く。</pre>
+<pre class="plain gr"><a class="gr-def" id="rule-else_attaches" href="#rule-else_attaches">else_attaches</a>   = <span class="gr-special">? 4.2 の規則で else が現在の文に付く ?</span> ;</pre>
+<h2 id="s05"><span class="no">05</span>プログラムとトップレベル</h2>
+<pre class="plain gr"><a class="gr-def" id="rule-program" href="#rule-program">program</a>         = { <a class="gr-ref" href="#rule-top_item">top_item</a> } <a class="gr-ref" href="#rule-EOF">EOF</a> ;
+
+<a class="gr-def" id="rule-top_item" href="#rule-top_item">top_item</a>        = <a class="gr-ref" href="#rule-import_decl">import_decl</a>
+                | <a class="gr-ref" href="#rule-testcase_marker">testcase_marker</a>
+                | <a class="gr-ref" href="#rule-attributed_item">attributed_item</a>
+                | <a class="gr-ref" href="#rule-type_alias">type_alias</a>
+                | <a class="gr-ref" href="#rule-enum_decl">enum_decl</a>
+                | <a class="gr-ref" href="#rule-class_decl">class_decl</a>
+                | <a class="gr-ref" href="#rule-top_def">top_def</a>
+                | <a class="gr-ref" href="#rule-stmt">stmt</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> 上から順に試す。stmt は最後の受け皿。
+                   <a class="gr-ref" href="#rule-top_item">top_item</a> の stmt は、トップレベルの変数・式・制御構文など。
+                   <span class="gr-tag">[QUIRK]</span> import / from / enum / type / class / def / `:` 形は、ファイル直下
+                   （トップレベル）でしか読まれない。関数やブロックの中では stmt として
+                   読まれ、たいていは構文エラーになる。ただし def だけは <a class="gr-ref" href="#rule-local_def">local_def</a>（6.3） *)</span></pre>
+<h3 id="s05-1">5.1 import</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-import_decl" href="#rule-import_decl">import_decl</a>     = <span class="gr-str">"import"</span> <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-module_path">module_path</a> [ <span class="gr-str">"as"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> ] [ <span class="gr-str">";"</span> ]
+                | <span class="gr-str">"from"</span> <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-module_path">module_path</a> <span class="gr-str">"import"</span> ( <a class="gr-ref" href="#rule-same_line">same_line</a> <span class="gr-str">"*"</span> | <a class="gr-ref" href="#rule-import_name">import_name</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-import_name">import_name</a> } ) [ <span class="gr-str">";"</span> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[LINE]</span> `import` / `from` の直後の名前は同じ行に置く。`from` の先読みには
+                   モジュール名のすべての断片と 2 語目の `import` がその行にあることも必要。
+                   `as`、from の名前を区切る `,`、`*` は先頭の語と同じ行でだけ消費する。
+                   `.` `as` `,` の直後と from の `import` の直後では、名前を次の行にも置ける。
+                   <span class="gr-tag">[QUIRK]</span> 末尾に <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> の検査が無く、`;` は省略でき、改行も要求されない。
+                   <span class="gr-tag">[QUIRK]</span> `import M as X` の別名はパーサが読み捨てる。`from M import x as y` は
+                   別名を記録する。別名の解決は後段の仕事。 *)</span>
+
+<a class="gr-def" id="rule-module_path" href="#rule-module_path">module_path</a>     = <a class="gr-ref" href="#rule-IDENT">IDENT</a> { <span class="gr-str">"."</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> } ;
+                <span class="gr-comment">(* <span class="gr-tag">[LINE]</span> `.` は先頭の名前と同じ行になければならない *)</span>
+
+<a class="gr-def" id="rule-import_name" href="#rule-import_name">import_name</a>      = <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"as"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> ] ;</pre>
+<h3 id="s05-2">5.2 TESTCASE / @@</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-testcase_marker" href="#rule-testcase_marker">testcase_marker</a> = ( <span class="gr-str">"TESTCASE"</span> | <span class="gr-str">"@"</span> <a class="gr-ref" href="#rule-adjacent">adjacent</a> <span class="gr-str">"@"</span> ) <a class="gr-ref" href="#rule-stmt_boundary_ahead">stmt_boundary_ahead</a> [ <span class="gr-str">";"</span> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> トップレベル文頭の単独のマーカー。1 ファイルに 1 回だけ、
+                   実行文より前（def / class / import の後ろは可）に書ける。以後のトップ
+                   レベル文は「1 ケース分の本体」になり、入力から T を読んで T 回呼ばれる。
+                   def main との併用はエラー。トップレベル以外の場所のマーカーはエラー。 *)</span></pre>
+<h3 id="s05-3">5.3 型の別名・enum</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-type_alias" href="#rule-type_alias">type_alias</a>      = <span class="gr-str">"type"</span> <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"="</span> <a class="gr-ref" href="#rule-type">type</a> <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LINE]</span> `=` の前は改行してもよい。<span class="gr-tag">[SEMANTIC]</span> 既存の同名の型や予約された名前への
+                   再定義と、別名どうしの循環はエラー *)</span>
+
+<a class="gr-def" id="rule-enum_decl" href="#rule-enum_decl">enum_decl</a>       = <span class="gr-str">"enum"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"&lt;"</span> <a class="gr-ref" href="#rule-tparams">tparams</a> <span class="gr-str">"&gt;"</span> ] <span class="gr-str">":"</span> [ <span class="gr-str">"|"</span> ] <a class="gr-ref" href="#rule-variant">variant</a> { <span class="gr-str">"|"</span> <a class="gr-ref" href="#rule-variant">variant</a> } [ <span class="gr-str">";"</span> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> `enum` の直後が <a class="gr-ref" href="#rule-IDENT">IDENT</a> のとき。バリアントは `|` で区切り、改行はどこにでも
+                   置ける（トークンの並びだけで決まる）。末尾に <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> の検査は無い *)</span>
+
+<a class="gr-def" id="rule-variant" href="#rule-variant">variant</a>         = <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-type">type</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-type">type</a> } ] <span class="gr-str">")"</span> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> ペイロードは MAX_PARAMS（32）個まで *)</span></pre>
+<h3 id="s05-4">5.4 属性</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-attr_list" href="#rule-attr_list">attr_list</a>       = <a class="gr-ref" href="#rule-attribute">attribute</a> { <a class="gr-ref" href="#rule-attribute">attribute</a> } ;
+
+<a class="gr-def" id="rule-attribute" href="#rule-attribute">attribute</a>       = <span class="gr-str">"#["</span> <a class="gr-ref" href="#rule-attr_body">attr_body</a> <span class="gr-str">"]"</span> ;
+                  <span class="gr-comment">(* 1 組の #[ ] に属性は 1 つ。複数は #[a] #[b] と並べる *)</span>
+
+<a class="gr-def" id="rule-attr_body" href="#rule-attr_body">attr_body</a>       = <span class="gr-str">"inline"</span>
+                | <span class="gr-str">"property"</span>
+                | ( <span class="gr-str">"intrinsic"</span> | <span class="gr-str">"lang"</span> | <span class="gr-str">"doc"</span> ) <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-STR">STR</a> <span class="gr-str">")"</span>
+                | <span class="gr-str">"cfg"</span> <span class="gr-str">"("</span> ( <span class="gr-str">"debug"</span> | <span class="gr-str">"not"</span> <span class="gr-str">"("</span> <span class="gr-str">"debug"</span> <span class="gr-str">")"</span> ) <span class="gr-str">")"</span> ;
+                  <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> doc は 1 項目に 1 つまで・NUL を含められない。property は引数が self だけの
+                     メソッドにだけ。cfg は debug 条件だけ。引数の <a class="gr-ref" href="#rule-STR">STR</a> は文字列リテラルでなければならない。
+                     doc の引数には三重引用符形（2.5 の <a class="gr-ref" href="#rule-doc_triple">doc_triple</a>）も書ける *)</span>
+
+<a class="gr-def" id="rule-attributed_item" href="#rule-attributed_item">attributed_item</a> = <a class="gr-ref" href="#rule-attr_list">attr_list</a> ( <span class="gr-str">"def"</span> <a class="gr-ref" href="#rule-fn_core">fn_core</a> | <a class="gr-ref" href="#rule-memo_def">memo_def</a> | <a class="gr-ref" href="#rule-class_decl">class_decl</a> ) ;
+                <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> トップレベルの属性に property は不可。クラスの分岐は lang があり
+                   doc が無いときに選ぶ。他の属性があっても、クラスには lang だけを適用する。
+                   <span class="gr-tag">[QUIRK]</span> 属性の後ろの <a class="gr-ref" href="#rule-memo_def">memo_def</a> は、属性に doc を含むときだけ読める
+                   （#[inline] memo def は「属性の後には def が必要です」エラー）。
+                   属性の直後には `:` で始まる関数定義を書けない。 *)</span></pre>
+<h3 id="s05-5">5.5 トップレベルの関数</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-top_def" href="#rule-top_def">top_def</a>         = <span class="gr-str">"def"</span> <a class="gr-ref" href="#rule-fn_core">fn_core</a>
+                | <span class="gr-str">":"</span> [ <span class="gr-str">"def"</span> ] <a class="gr-ref" href="#rule-fn_core">fn_core</a>
+                | <a class="gr-ref" href="#rule-memo_def">memo_def</a> ;
+
+<a class="gr-def" id="rule-memo_def" href="#rule-memo_def">memo_def</a>        = <span class="gr-str">"memo"</span> <a class="gr-ref" href="#rule-same_line">same_line</a> ( <span class="gr-str">"def"</span> | <span class="gr-str">":"</span> ) <a class="gr-ref" href="#rule-fn_core">fn_core</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> コロン形 `:名前(...)` は `def` の省略形（`: def 名前` とも書ける）。
+                   memo は直後の同じ行に def か `: 名前(` が続くときだけ文脈キーワード。
+                   memo def は関数にだけ付けられ、メソッド・ローカル def・文の中では
+                   エラー。 *)</span></pre>
+<h2 id="s06"><span class="no">06</span>クラス・関数・ラムダ</h2>
+<h3 id="s06-1">6.1 クラス</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-class_decl" href="#rule-class_decl">class_decl</a>      = [ <span class="gr-str">"value"</span> ] <span class="gr-str">"class"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"&lt;"</span> <a class="gr-ref" href="#rule-tparams">tparams</a> <span class="gr-str">"&gt;"</span> ] <a class="gr-ref" href="#rule-class_body">class_body</a> ;
+
+<a class="gr-def" id="rule-tparams" href="#rule-tparams">tparams</a>         = <a class="gr-ref" href="#rule-tparam">tparam</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-tparam">tparam</a> } ;
+
+<a class="gr-def" id="rule-tparam" href="#rule-tparam">tparam</a>          = <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">":"</span> ( <span class="gr-str">"int"</span> | <a class="gr-ref" href="#rule-INT">INT</a> ( <span class="gr-str">".."</span> | <span class="gr-str">"..="</span> ) <a class="gr-ref" href="#rule-INT">INT</a> ) ] ;
+                  <span class="gr-comment">(* `N: int` は整数の型パラメータ。`N: 2..=3` は範囲つき（`..` は終端を含まない）。
+                     <span class="gr-tag">[LIMIT]</span> 空の範囲はエラー。クラスと enum の型パラメータは MAX_TPARAMS（16）個まで *)</span>
+
+<a class="gr-def" id="rule-class_body" href="#rule-class_body">class_body</a>      = <a class="gr-ref" href="#rule-class_member_block">class_member_block</a> ;
+                <span class="gr-comment">(* `:` の本体の基準はクラス名がある行 *)</span>
+
+<a class="gr-def" id="rule-class_colon_members" href="#rule-class_colon_members">class_colon_members</a>
+                = <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-class_member">class_member</a> { <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-class_member">class_member</a> }      <span class="gr-comment">(* 1 行形 *)</span>
+                | <a class="gr-ref" href="#rule-line_break">line_break</a> <a class="gr-ref" href="#rule-INDENT">INDENT</a> <a class="gr-ref" href="#rule-class_member">class_member</a> { <a class="gr-ref" href="#rule-class_member">class_member</a> } <a class="gr-ref" href="#rule-DEDENT">DEDENT</a> ;  <span class="gr-comment">(* ブロック形 *)</span>
+                <span class="gr-comment">(* <span class="gr-tag">[OFFSIDE]</span> <span class="gr-tag">[LINE]</span> 規則は 4.1 の <a class="gr-ref" href="#rule-suite_body">suite_body</a> と同じ（頭は class の名前の行）。
+                   1 行形は、次のメンバが同じ行にある間つづく（`class P: x: int; y: int`）。 *)</span>
+
+<a class="gr-def" id="rule-class_member" href="#rule-class_member">class_member</a>    = <span class="gr-str">";"</span> { <span class="gr-str">";"</span> } <a class="gr-ref" href="#rule-rbrace_ahead">rbrace_ahead</a>
+                | { <span class="gr-str">";"</span> } ( <a class="gr-ref" href="#rule-class_if">class_if</a> | <a class="gr-ref" href="#rule-pass_stmt">pass_stmt</a> | [ <a class="gr-ref" href="#rule-attr_list">attr_list</a> ] <a class="gr-ref" href="#rule-method_def">method_def</a> | <a class="gr-ref" href="#rule-field_decl">field_decl</a> ) ;
+                <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> 余分な `;` をまとめて読み飛ばしてから、次のメンバを読む。
+                   `}` が続く場合は区切りだけで終えられる。属性の後ろには def が必要で、
+                   `memo def` はメソッドには付けられない。 *)</span>
+
+<a class="gr-def" id="rule-method_def" href="#rule-method_def">method_def</a>      = <span class="gr-str">"def"</span> <a class="gr-ref" href="#rule-fn_core">fn_core</a> ;
+
+<a class="gr-def" id="rule-field_decl" href="#rule-field_decl">field_decl</a>      = [ ( <span class="gr-str">"private"</span> | <span class="gr-str">"public"</span> ) <a class="gr-ref" href="#rule-same_line">same_line</a> ] <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">":"</span> <a class="gr-ref" href="#rule-type">type</a> <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> `private` / `public` は、直後が同じ行の <a class="gr-ref" href="#rule-IDENT">IDENT</a> のときだけ可視性の修飾 *)</span>
+
+<a class="gr-def" id="rule-class_if" href="#rule-class_if">class_if</a>        = <span class="gr-str">"if"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-class_member_block">class_member_block</a>
+                  { ( <span class="gr-str">"elif"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> | <span class="gr-str">"else"</span> <span class="gr-str">"if"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> ) <a class="gr-ref" href="#rule-class_member_block">class_member_block</a> }
+                  [ <span class="gr-str">"else"</span> <a class="gr-ref" href="#rule-class_member_block">class_member_block</a> ] ;
+                <span class="gr-comment">(* 数値の型パラメータを持つクラスの本体だけで使える、メンバの出し分け。
+                   <span class="gr-tag">[LIMIT]</span> 条件に使えるのは、数値の型パラメータ、整数・真偽値の定数、単項の符号、
+                   `+` `-` `*`、論理演算、整数の比較。検査は構文木のノードと演算子に対して行う
+                   （is_tparam_cond / tparam_cond_op）。else / elif が行頭なら、最初の if と同じ
+                   インデントが必要。続くメンバブロックの基準も最初の if の行。 *)</span>
+
+<a class="gr-def" id="rule-class_member_block" href="#rule-class_member_block">class_member_block</a>
+                = <span class="gr-str">":"</span> <a class="gr-ref" href="#rule-class_colon_members">class_colon_members</a>
+                | <span class="gr-str">"{"</span> { <a class="gr-ref" href="#rule-class_member">class_member</a> } <span class="gr-str">"}"</span> ;</pre>
+<h3 id="s06-2">6.2 関数</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-fn_core" href="#rule-fn_core">fn_core</a>         = <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"&lt;"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> } <span class="gr-str">"&gt;"</span> ] <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-param">param</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-param">param</a> } ] <span class="gr-str">")"</span>
+                  [ <span class="gr-str">"-&gt;"</span> [ <span class="gr-str">"rw"</span> ] <a class="gr-ref" href="#rule-return_type">return_type</a> ] <a class="gr-ref" href="#rule-fn_body">fn_body</a> ;
+                <span class="gr-comment">(* `def` / `:` / `memo` までは呼び出し側（<a class="gr-ref" href="#rule-top_def">top_def</a>・<a class="gr-ref" href="#rule-method_def">method_def</a>）が読む。
+                   `&lt;T, U&gt;` は関数の型パラメータ（名前だけ）。末尾のカンマは書けない。
+                   <span class="gr-tag">[LIMIT]</span> `-&gt; rw 型` はクラスの __at__ にだけ書ける。__at__ の戻り型は省略不可
+                   （rw の有無はここでは検査しない）。
+                   <span class="gr-tag">[LIMIT]</span> メソッドの第 1 引数はレシーバ（__read__ を除く）。パーサは名前を検査せず、
+                   書かれた型にかかわらず最初の引数の型をクラスの型に設定する。
+                   関数の型パラメータも MAX_TPARAMS（16）個まで *)</span>
+
+<a class="gr-def" id="rule-param" href="#rule-param">param</a>           = [ <a class="gr-ref" href="#rule-borrow_mark">borrow_mark</a> ] <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">":"</span> <a class="gr-ref" href="#rule-type">type</a> ] ;
+                <span class="gr-comment">(* 引数の既定値は無い。def / ローカル def / ラムダの仮引数は MAX_PARAMS（32）個まで *)</span>
+
+<a class="gr-def" id="rule-borrow_mark" href="#rule-borrow_mark">borrow_mark</a>     = <span class="gr-str">"$"</span> | <span class="gr-str">"&amp;"</span> | <span class="gr-str">"ro"</span> | <span class="gr-str">"rw"</span> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> ro / rw は直後が <a class="gr-ref" href="#rule-IDENT">IDENT</a> のときだけ借用印。引数名そのものが ro / rw
+                   のときは印ではない。`$` は ro、`&amp;` は rw の記号形 *)</span>
+
+<a class="gr-def" id="rule-fn_body" href="#rule-fn_body">fn_body</a>         = <span class="gr-str">"{"</span> { <a class="gr-ref" href="#rule-stmt">stmt</a> } <span class="gr-str">"}"</span> | <a class="gr-ref" href="#rule-suite">suite</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[OFFSIDE]</span> suite の頭は関数名（メソッドなら名前、コロン形でも名前）の行。
+                   ローカル def の suite では def の行を使う。冒頭には <a class="gr-ref" href="#rule-rw_decl">rw_decl</a> を置ける。 *)</span></pre>
+<h3 id="s06-3">6.3 ローカル def</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-local_def" href="#rule-local_def">local_def</a>       = <span class="gr-str">"def"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-param">param</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-param">param</a> } ] <span class="gr-str">")"</span> [ <span class="gr-str">"-&gt;"</span> <a class="gr-ref" href="#rule-return_type">return_type</a> ] <a class="gr-ref" href="#rule-fn_body">fn_body</a> ;
+                <span class="gr-comment">(* ブロック内の関数（クロージャ）。型パラメータ `&lt;T&gt;` と `-&gt; rw` は書けない。
+                   同じブロックで既に束縛された名前はエラー。memo は付けられない *)</span></pre>
+<h3 id="s06-4">6.4 ラムダ</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-fat_lambda" href="#rule-fat_lambda">fat_lambda</a>      = <a class="gr-ref" href="#rule-lambda_params">lambda_params</a> <span class="gr-str">"=&gt;"</span> <a class="gr-ref" href="#rule-lambda_body">lambda_body</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> 式の先頭（assign の入口）と条件式の else 側でだけ現れる。被演算子の
+                   位置（`a + x =&gt; x`）には書けない。
+                   次のどちらかの先読みで、括弧式と区別する:
+                     1) `<a class="gr-ref" href="#rule-IDENT">IDENT</a> =&gt;`（同名の外側の変数があっても、常にラムダ）
+                     2) `( [引数, ...] ) [ -&gt; 戻り型 ] =&gt;`（引数に注釈・借用印があれば旧矢印形では
+                        ありえないので、型名の打ち間違いも拾ってエラーにする） *)</span>
+
+<a class="gr-def" id="rule-lambda_params" href="#rule-lambda_params">lambda_params</a>   = <a class="gr-ref" href="#rule-IDENT">IDENT</a>
+                | <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-param">param</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-param">param</a> } ] <span class="gr-str">")"</span> [ <span class="gr-str">"-&gt;"</span> <a class="gr-ref" href="#rule-return_type">return_type</a> ] ;
+
+<a class="gr-def" id="rule-lambda_body" href="#rule-lambda_body">lambda_body</a>     = <a class="gr-ref" href="#rule-suite_lambda_body">suite_lambda_body</a>
+                | <a class="gr-ref" href="#rule-fat_lambda">fat_lambda</a>
+                | <a class="gr-ref" href="#rule-conditional_expr">conditional_expr</a> ;
+                <span class="gr-comment">(* 式本体では、代入・複合代入・型注釈・矢印演算子 `&lt;-` `-&gt;` を直接書けない
+                   （括弧で囲む。`x =&gt; (y = x)`）。入れ子は右結合（`x =&gt; y =&gt; x + y`）。
+                   直接入れ子のラムダは suite_lambda_ctx を引き継ぐ。条件式を読む場合は NONE。 *)</span>
+
+<a class="gr-def" id="rule-suite_lambda_body" href="#rule-suite_lambda_body">suite_lambda_body</a> = <a class="gr-ref" href="#rule-suite">suite</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:suite_lambda_ctx]</span> `=&gt;:` スイート本体。書ける位置:
+                     STMT      代入の右辺・return・式文の末尾（expr_depth が 0 のとき）。
+                               本体を読み終えると suite_lambda_ended が立つ。外側の文末検査では
+                               その印を消し、直前に `;` を消費済みならそこで終わる（<a class="gr-ref" href="#rule-semi_behind">semi_behind</a>）。
+                     CALL_ARG  呼び出し引数の直下。`=&gt;:` の後は必ず改行し、本体を次の行から書く。
+                               本体を抜けた直後に `)` か `,` が必要。通常の suite の dedent 規則を使い、
+                               区切りの行の段はラムダの最初のトークンの行以下でよい。基準は
+                               `=&gt;:` の行とは限らない。本体の式文脈は expr_ctx_enter_stmt で初期化する。
+                   それ以外（配列・タプル・Dict・括弧式・添字の直下、if / while / for / match の頭の式
+                   の中の呼び出し引数）では書けない。 *)</span></pre>
+<h2 id="s07"><span class="no">07</span>文</h2>
+<h3 id="s07-0">7.0 文の入口と終わり</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-stmt" href="#rule-stmt">stmt</a>            = <span class="gr-str">";"</span> { <span class="gr-str">";"</span> } <a class="gr-ref" href="#rule-rbrace_ahead">rbrace_ahead</a>
+                | { <span class="gr-str">";"</span> } <a class="gr-ref" href="#rule-stmt_body">stmt_body</a> ;
+                <span class="gr-comment">(* 先頭の `;` はいくつでも読み飛ばす。`;` だけで `}` に達した場合は空文
+                   （ファイル直下では不可）。 *)</span>
+
+<a class="gr-def" id="rule-stmt_body" href="#rule-stmt_body">stmt_body</a>       = <a class="gr-ref" href="#rule-rw_decl">rw_decl</a>
+                | <a class="gr-ref" href="#rule-pass_stmt">pass_stmt</a>
+                | <a class="gr-ref" href="#rule-local_def">local_def</a>
+                | <a class="gr-ref" href="#rule-match_stmt">match_stmt</a>
+                | <a class="gr-ref" href="#rule-block">block</a>
+                | <a class="gr-ref" href="#rule-return_stmt">return_stmt</a>
+                | <a class="gr-ref" href="#rule-if_stmt">if_stmt</a>
+                | <a class="gr-ref" href="#rule-while_stmt">while_stmt</a>
+                | <a class="gr-ref" href="#rule-for_stmt">for_stmt</a>
+                | <a class="gr-ref" href="#rule-exit_stmt">exit_stmt</a>
+                | <a class="gr-ref" href="#rule-break_sugar_stmt">break_sugar_stmt</a>
+                | <a class="gr-ref" href="#rule-continue_sugar_stmt">continue_sugar_stmt</a>
+                | <a class="gr-ref" href="#rule-break_stmt">break_stmt</a>
+                | <a class="gr-ref" href="#rule-continue_stmt">continue_stmt</a>
+                | <a class="gr-ref" href="#rule-at_stmt">at_stmt</a>
+                | <a class="gr-ref" href="#rule-print_sugar">print_sugar</a>
+                | <a class="gr-ref" href="#rule-input_stmt">input_stmt</a>
+                | <a class="gr-ref" href="#rule-yn_stmt">yn_stmt</a>
+                | <a class="gr-ref" href="#rule-yes_no_stmt">yes_no_stmt</a>
+                | <a class="gr-ref" href="#rule-input_dec_stmt">input_dec_stmt</a>
+                | <a class="gr-ref" href="#rule-assert_stmt">assert_stmt</a>
+                | <a class="gr-ref" href="#rule-expr_stmt">expr_stmt</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> 先頭のトークンで上から順に判定する。`rw` `pass` `match` `Y` `N` は文脈キーワード
+                   なので、条件（直後のトークンなど）が合わなければ式文として読み直される。
+                   内側の判定は各規則の注記を見ること。 *)</span>
+
+<a class="gr-def" id="rule-stmt_end" href="#rule-stmt_end">stmt_end</a>        = <a class="gr-ref" href="#rule-semi_behind">semi_behind</a> | <span class="gr-str">";"</span> | <a class="gr-ref" href="#rule-line_break">line_break</a> | <a class="gr-ref" href="#rule-rbrace_ahead">rbrace_ahead</a> | <a class="gr-ref" href="#rule-at_eof">at_eof</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> <a class="gr-ref" href="#rule-semi_behind">semi_behind</a> を最初に判定する。文末検査に入る段階で suite_lambda_ended が
+                   立っていれば、判定後に印を消す。`;` を消費する選択肢以外は幅 0。
+                   1 つの文は、同じ行に `;` なしで次の文を続けられない（`a = 1 b = 2` はエラー）。
+                   ブロック形 `{ ... }` や suite を持つ制御構文の文は <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> を要求しない。 *)</span>
+
+<a class="gr-def" id="rule-block" href="#rule-block">block</a>           = <span class="gr-str">"{"</span> { <a class="gr-ref" href="#rule-stmt">stmt</a> } <span class="gr-str">"}"</span> ;
+                <span class="gr-comment">(* 文頭の `{` はいつもブロック。`{}` を空 Dict リテラルとして文頭に書くことはできない。
+                   インデントは意味を持たない（4.1）。 *)</span>
+
+<a class="gr-def" id="rule-pass_stmt" href="#rule-pass_stmt">pass_stmt</a>       = <span class="gr-str">"pass"</span> <a class="gr-ref" href="#rule-stmt_boundary_ahead">stmt_boundary_ahead</a> [ <span class="gr-str">";"</span> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> 単独の pass だけ。それ以外の pass は普通の名前 *)</span>
+
+<a class="gr-def" id="rule-rw_decl" href="#rule-rw_decl">rw_decl</a>         = <span class="gr-str">"rw"</span> <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-IDENT">IDENT</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> } <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> `rw` の直後が同じ行の <a class="gr-ref" href="#rule-IDENT">IDENT</a> のとき。<span class="gr-tag">[LIMIT]</span> 関数（def）本体の冒頭に
+                   連続して置ける（ラムダの冒頭や通常の文の後ではエラー）。`rw` と同じ行の直前が `:` だとエラー
+                   （本体は次の行から書く）。外の変数を `rw` で借りる宣言 *)</span></pre>
+<h3 id="s07-1">7.1 return・break・continue と糖衣</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-return_stmt" href="#rule-return_stmt">return_stmt</a>     = ( <span class="gr-str">"return"</span> | <span class="gr-str">"&lt;-"</span> ) [ <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-expr">expr</a> ] <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* 値は return / `&lt;-` と同じ行にあるときだけ読む（行末の `return` は値なし）。
+                   文頭の `&lt;-` は return の糖衣（式の途中の `a &lt;- x` とは別。8.1 の <a class="gr-ref" href="#rule-arrow_op">arrow_op</a>）。
+                   <span class="gr-tag">[CTX:suite_lambda_ctx=STMT]</span> 値の中の `=&gt;:` は書ける。 *)</span>
+
+<a class="gr-def" id="rule-break_stmt" href="#rule-break_stmt">break_stmt</a>      = <span class="gr-str">"break"</span> [ <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-INT">INT</a> ] <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+
+<a class="gr-def" id="rule-continue_stmt" href="#rule-continue_stmt">continue_stmt</a>   = <span class="gr-str">"continue"</span> [ <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-INT">INT</a> ] <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* <a class="gr-ref" href="#rule-INT">INT</a> は何段外側のループを抜ける/続けるか。1 以上 *)</span>
+
+<a class="gr-def" id="rule-exit_stmt" href="#rule-exit_stmt">exit_stmt</a>       = <span class="gr-str">"!"</span> <span class="gr-str">"!"</span> <a class="gr-ref" href="#rule-stmt_boundary_ahead">stmt_boundary_ahead</a> [ <span class="gr-str">";"</span> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> exit() の糖衣。後ろが文の終わりのときだけ。`!!x` は not not x の式文。
+                   <span class="gr-tag">[QUIRK]</span> `!` と `!` の間は改行も含め、空白を問わない（`! !` も exit） *)</span>
+
+<span class="gr-comment">(* 次の 2 つは break / continue の糖衣（<a class="gr-ref" href="#rule-stmt_body">stmt_body</a> で <a class="gr-ref" href="#rule-expr_stmt">expr_stmt</a> より前に判定される） *)</span>
+
+<a class="gr-def" id="rule-break_sugar_stmt" href="#rule-break_sugar_stmt">break_sugar_stmt</a>    = <span class="gr-str">"!"</span> <a class="gr-ref" href="#rule-stmt_boundary_ahead">stmt_boundary_ahead</a> [ <span class="gr-str">";"</span> ]
+                    | <span class="gr-str">"!"</span> <a class="gr-ref" href="#rule-adjacent">adjacent</a> <a class="gr-ref" href="#rule-INT">INT</a> <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                    <span class="gr-comment">(* `!` 単独 = break、`!N`（N は記号に隣接した数字）= break N。
+                       `! 2`（空白あり）は単項 `!` の式文 *)</span>
+
+<a class="gr-def" id="rule-continue_sugar_stmt" href="#rule-continue_sugar_stmt">continue_sugar_stmt</a> = <span class="gr-str">"^"</span> [ <a class="gr-ref" href="#rule-adjacent">adjacent</a> <a class="gr-ref" href="#rule-INT">INT</a> ] <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                    <span class="gr-comment">(* `^` = continue、`^N` = continue N *)</span></pre>
+<h3 id="s07-2">7.2 if / while / for</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-header_expr" href="#rule-header_expr">header_expr</a>     = <a class="gr-ref" href="#rule-expr">expr</a> ;
+                <span class="gr-comment">(* if / elif / while / for / match の頭の式。括弧は要らない。式は `:` や `{` の手前で終わる
+                   （条件の後ろに本体がすぐ続く）。
+                   <span class="gr-tag">[CTX:suppress_anno]</span>=真 <span class="gr-tag">[CTX:in_header_expr]</span>=真 <span class="gr-tag">[CTX:suite_lambda_ctx]</span>=NONE
+                   で読む。<span class="gr-tag">[QUIRK]</span> 条件の直後の同じ行で `(` `[` `-` などの演算子で始まる本体を書くと、
+                   条件式の続きとして読まれる（呼び出しや二項演算になる）。 *)</span>
+
+<a class="gr-def" id="rule-branch" href="#rule-branch">branch</a>          = <a class="gr-ref" href="#rule-suite">suite</a>
+                | <a class="gr-ref" href="#rule-block">block</a>
+                | <span class="gr-str">";"</span> { <span class="gr-str">";"</span> } <a class="gr-ref" href="#rule-branch_end_ahead">branch_end_ahead</a>
+                | <a class="gr-ref" href="#rule-same_line_stmt">same_line_stmt</a> ;
+                <span class="gr-comment">(* 制御構文の本体。区切りを省いた文 1 つは、ヘッダの最後のトークンと同じ行に書く。
+                   改行して本体を書く場合は、`:` を付けて本体を字下げするか、`{ ... }` で囲む。
+                   `;` だけで次が `}` `|` else elif <a class="gr-ref" href="#rule-EOF">EOF</a> なら空の本体（`if c ; else x`）。
+                   本体はそれ自体が 1 つのスコープ。 *)</span>
+
+<a class="gr-def" id="rule-same_line_stmt" href="#rule-same_line_stmt">same_line_stmt</a>  = <span class="gr-special">? 文の最初のトークン（先頭の `;` を含む）がヘッダの末尾と同じ行 ?</span> <a class="gr-ref" href="#rule-stmt">stmt</a> ;
+
+<a class="gr-def" id="rule-if_stmt" href="#rule-if_stmt">if_stmt</a>         = ( <span class="gr-str">"if"</span> | <span class="gr-str">"?"</span> ) <a class="gr-ref" href="#rule-if_tail">if_tail</a> ;
+                <span class="gr-comment">(* 文頭の `?` は if の糖衣で、以降は完全に同じ（条件・本体・else の連鎖）。
+                   式の中の `?` は 8.2 の条件式か 8.5 の安全添字。 *)</span>
+
+<a class="gr-def" id="rule-if_tail" href="#rule-if_tail">if_tail</a>         = <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> [ <a class="gr-ref" href="#rule-else_clause">else_clause</a> ] ;
+
+<a class="gr-def" id="rule-no_question" href="#rule-no_question">no_question</a>     = <span class="gr-special">? ヘッダ末尾と同じ行の次のトークンが疑問符の記号でない ?</span> ;
+                <span class="gr-comment">(* 条件の直後の同じ行に `?` は書けない（安全添字 `a?[i]` は条件式の一部として先に読まれる） *)</span>
+
+<a class="gr-def" id="rule-else_clause" href="#rule-else_clause">else_clause</a>     = <a class="gr-ref" href="#rule-else_attaches">else_attaches</a> <span class="gr-str">"else"</span> <a class="gr-ref" href="#rule-branch">branch</a>
+                | <a class="gr-ref" href="#rule-else_attaches">else_attaches</a> <span class="gr-str">"elif"</span> <a class="gr-ref" href="#rule-if_tail">if_tail</a>
+                | <a class="gr-ref" href="#rule-else_attaches">else_attaches</a> <span class="gr-str">"|"</span> ( <a class="gr-ref" href="#rule-suite">suite</a> | <a class="gr-ref" href="#rule-block">block</a> )
+                | <a class="gr-ref" href="#rule-else_attaches">else_attaches</a> <span class="gr-str">"|"</span> <a class="gr-ref" href="#rule-if_tail">if_tail</a> ;
+                <span class="gr-comment">(* `|` は else / elif の糖衣。直後が `:` か `{` なら else、それ以外は elif と同じ
+                   （式が続く）。単独の `|` の次行が字下げされていれば、else の `:` 抜けとして診断する。
+                   `else if ...` は else の本体が if 文になる形で、elif とは別。 *)</span>
+
+<a class="gr-def" id="rule-while_stmt" href="#rule-while_stmt">while_stmt</a>      = <span class="gr-str">"while"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a>
+                | <span class="gr-str">"@"</span> <span class="gr-str">"?"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> ;
+                <span class="gr-comment">(* while には else が無い。`@?` は while の糖衣 *)</span>
+
+<a class="gr-def" id="rule-for_else" href="#rule-for_else">for_else</a>        = <a class="gr-ref" href="#rule-else_attaches">else_attaches</a> ( <span class="gr-str">"else"</span> | <span class="gr-str">"|"</span> ) <a class="gr-ref" href="#rule-branch">branch</a> ;
+
+<a class="gr-def" id="rule-for_stmt" href="#rule-for_stmt">for_stmt</a>        = <span class="gr-str">"for"</span> ( <a class="gr-ref" href="#rule-c_for_head">c_for_head</a> | <a class="gr-ref" href="#rule-unpack_for_head">unpack_for_head</a> | <a class="gr-ref" href="#rule-iter_for_head">iter_for_head</a> | <a class="gr-ref" href="#rule-count_for_head">count_for_head</a> ) ;
+                <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> 上の順に判定する。 *)</span>
+
+<a class="gr-def" id="rule-c_for_head" href="#rule-c_for_head">c_for_head</a>      = <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-stmt_expr">stmt_expr</a> ] <span class="gr-str">";"</span> [ <a class="gr-ref" href="#rule-expr">expr</a> ] <span class="gr-str">";"</span> [ <a class="gr-ref" href="#rule-stmt_expr">stmt_expr</a> ] <span class="gr-str">")"</span> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> `for` の直後が `(` で、対応する `)` までの深さ 1 に `;` があるとき。
+                   <span class="gr-tag">[CTX:expr_depth]</span> 括弧の中は改行をまたげる。<span class="gr-tag">[CTX:suppress_anno]</span>=真 <span class="gr-tag">[CTX:in_header_expr]</span>=真。
+                   else は付けられない（付けるとエラー）。init の変数は for の外へ漏れない。
+                   continue は update を実行してから cond へ戻り、break は update を実行しない。 *)</span>
+
+<a class="gr-def" id="rule-unpack_for_head" href="#rule-unpack_for_head">unpack_for_head</a> = <a class="gr-ref" href="#rule-unpack_targets">unpack_targets</a> <span class="gr-str">"in"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> [ <a class="gr-ref" href="#rule-for_else">for_else</a> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> 対象リストが、単独の素の <a class="gr-ref" href="#rule-IDENT">IDENT</a> でなく、直後が in のとき *)</span>
+
+<a class="gr-def" id="rule-iter_for_head" href="#rule-iter_for_head">iter_for_head</a>   = <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"in"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> [ <a class="gr-ref" href="#rule-for_else">for_else</a> ] ;
+
+<a class="gr-def" id="rule-count_for_head" href="#rule-count_for_head">count_for_head</a>  = <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> [ <a class="gr-ref" href="#rule-for_else">for_else</a> ] ;
+                <span class="gr-comment">(* 反復対象でも回数でも、頭の式は 1 つ。`for (n):` は回数。for (a, b) in ... は unpack *)</span>
+
+<a class="gr-def" id="rule-loop_targets" href="#rule-loop_targets">loop_targets</a>    = <a class="gr-ref" href="#rule-loop_target">loop_target</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-loop_target">loop_target</a> } [ <span class="gr-str">","</span> ] ;
+                <span class="gr-comment">(* 末尾のカンマは、直後が in か `@` のときだけ（`a, @ xs:`）。単独の対象に末尾の
+                   カンマを付けると、1 要素の分解として扱われる *)</span>
+
+<a class="gr-def" id="rule-loop_target" href="#rule-loop_target">loop_target</a>     = <a class="gr-ref" href="#rule-IDENT">IDENT</a> | <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-loop_target">loop_target</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-loop_target">loop_target</a> } [ <span class="gr-str">","</span> ] <span class="gr-str">")"</span> ;
+                <span class="gr-comment">(* 葉は新しいループ変数。`_` は捨て葉 *)</span></pre>
+<h3 id="s07-3">7.3 <code>@</code> による繰り返しの糖衣</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-at_stmt" href="#rule-at_stmt">at_stmt</a>         = <span class="gr-str">"@"</span> ( <a class="gr-ref" href="#rule-suite">suite</a> | <a class="gr-ref" href="#rule-block">block</a> )
+                | <span class="gr-str">"@"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> [ <a class="gr-ref" href="#rule-for_else">for_else</a> ]
+                | <a class="gr-ref" href="#rule-unpack_targets">unpack_targets</a> <span class="gr-str">"@"</span> <a class="gr-ref" href="#rule-parallel_header_expr">parallel_header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> [ <a class="gr-ref" href="#rule-for_else">for_else</a> ]
+                | <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"@"</span> <a class="gr-ref" href="#rule-header_expr">header_expr</a> <a class="gr-ref" href="#rule-no_question">no_question</a> <a class="gr-ref" href="#rule-branch">branch</a> [ <a class="gr-ref" href="#rule-for_else">for_else</a> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> この順。`@?` の while 形は <a class="gr-ref" href="#rule-while_stmt">while_stmt</a>。
+                   `@ {` / `@ :` は無限ループ（else なし）。
+                   単独の `@` の次行が字下げされていれば、無限ループの `:` 抜けとして診断する。
+                   `@ n:` は n 回の繰り返し。
+                   `i, v @ 対象:` は分解。`i @ 対象:` は 1 変数の反復。
+                   <span class="gr-tag">[QUIRK]</span> `@@` は 2 つの `@` の隣接で、トップレベルの <a class="gr-ref" href="#rule-testcase_marker">testcase_marker</a> 以外の位置では
+                   「@@ マーカーはトップレベルにだけ書けます」エラー。`@ @` は式として読み続けるのでエラー *)</span>
+
+<a class="gr-def" id="rule-unpack_targets" href="#rule-unpack_targets">unpack_targets</a>  = <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-loop_target">loop_target</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-loop_target">loop_target</a> } [ <span class="gr-str">","</span> ] <span class="gr-str">")"</span> [ <span class="gr-str">","</span> [ <a class="gr-ref" href="#rule-loop_targets">loop_targets</a> ] ]
+                | <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">","</span> [ <a class="gr-ref" href="#rule-loop_targets">loop_targets</a> ] ;
+                <span class="gr-comment">(* <a class="gr-ref" href="#rule-loop_targets">loop_targets</a> のうち、単独の素の <a class="gr-ref" href="#rule-IDENT">IDENT</a> 以外 *)</span>
+
+<a class="gr-def" id="rule-parallel_header_expr" href="#rule-parallel_header_expr">parallel_header_expr</a>
+                = <a class="gr-ref" href="#rule-item_expr">item_expr</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> } ;
+                <span class="gr-comment">(* 対象を `,` で並べると zip(...) になる（`i, v @ xs, ys`）。
+                   各項は <span class="gr-tag">[CTX:suppress_multi]</span>=真 <span class="gr-tag">[CTX:suppress_anno]</span>=真 <span class="gr-tag">[CTX:in_header_expr]</span>=真 *)</span></pre>
+<h3 id="s07-4">7.4 match</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-match_stmt" href="#rule-match_stmt">match_stmt</a>      = <span class="gr-str">"match"</span> <a class="gr-ref" href="#rule-match_target_ahead">match_target_ahead</a> <a class="gr-ref" href="#rule-header_expr">header_expr</a> <span class="gr-str">":"</span> <a class="gr-ref" href="#rule-match_body">match_body</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> `match` の直後が記号でないとき。<span class="gr-tag">[QUIRK]</span> 被検対象が `(` `[` `-` などの記号で
+                   始まる `match (x):` は呼び出しの式文として読まれてエラーになる（括弧なしで書く）。
+                   <span class="gr-tag">[CTX:suppress_anno]</span>=真 <span class="gr-tag">[CTX:in_header_expr]</span>=真 *)</span>
+
+<a class="gr-def" id="rule-match_target_ahead" href="#rule-match_target_ahead">match_target_ahead</a> = <span class="gr-special">? 次のトークンが <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a> 以外 ?</span> ;
+
+<a class="gr-def" id="rule-match_body" href="#rule-match_body">match_body</a>      = [ <a class="gr-ref" href="#rule-INDENT">INDENT</a> <a class="gr-ref" href="#rule-case_arm">case_arm</a> { <a class="gr-ref" href="#rule-case_arm">case_arm</a> } <a class="gr-ref" href="#rule-DEDENT">DEDENT</a> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[OFFSIDE]</span> `:` の直後のトークンは <a class="gr-ref" href="#rule-EOF">EOF</a> 以外で、その行の段は match の行より深いこと。
+                   同じ段にある case が続く間だけ読む。行頭の検査は無い。
+                   `:` が別の深い行にあれば、同じ行に最初の case を置ける。次が case でなければ
+                   そこで本体を終える。この規則の <a class="gr-ref" href="#rule-INDENT">INDENT</a> / <a class="gr-ref" href="#rule-DEDENT">DEDENT</a> はこの case 列の開始・終了を表す。
+                   網羅性は後段で検査する。 *)</span>
+
+<a class="gr-def" id="rule-case_arm" href="#rule-case_arm">case_arm</a>        = <span class="gr-str">"case"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-IDENT">IDENT</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> } ] <span class="gr-str">")"</span> ] <a class="gr-ref" href="#rule-suite">suite</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[OFFSIDE]</span> `case` は文脈キーワードで、本体と同じ段の行にあるものだけが case。
+                   <a class="gr-ref" href="#rule-IDENT">IDENT</a> はバリアント名か `_`。括弧の中は束縛する変数名（パターンは入れ子にできない）。
+                   `:` は必須で、本体は suite（1 行形も可）。 *)</span></pre>
+<h3 id="s07-5">7.5 出力・入力の糖衣</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-print_sugar" href="#rule-print_sugar">print_sugar</a>     = <span class="gr-str">"&lt;&lt;"</span> <a class="gr-ref" href="#rule-expr">expr</a> { <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-expr_start_ahead">expr_start_ahead</a> <a class="gr-ref" href="#rule-expr">expr</a> } { <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-print_option">print_option</a> } <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* 空白区切りで複数の値を出力できる（print(f"{a} {b}") と同じ）。区切りは空白だけで、
+                   式を貪欲に読んだ後で、同じ行に次の値が始められるかを見る。
+                   `&lt;&lt; a + b` は 1 つの式。<span class="gr-tag">[QUIRK]</span> `&lt;&lt; a -1` は `a - 1`（1 つの式）。 *)</span>
+
+                <span class="gr-comment">(* <span class="gr-tag">[QUIRK]</span> 2 つ目以降の値の先頭に書けるのは <a class="gr-ref" href="#rule-expr_start_ahead">expr_start_ahead</a> の形だけ。<a class="gr-ref" href="#rule-FLOAT">FLOAT</a>・`{`・`~` は
+                   書けない（`&lt;&lt; 2.5 1` は可、`&lt;&lt; 1 2.5` は「文の終わりには;か改行が必要」エラー）。 *)</span>
+
+<a class="gr-def" id="rule-print_option" href="#rule-print_option">print_option</a>    = <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"="</span> <a class="gr-ref" href="#rule-expr">expr</a> ;
+                <span class="gr-comment">(* sep=式 / end=式 の名前つきオプション（print の名前つき引数と同じ形）。
+                   2 項目目以降の `<a class="gr-ref" href="#rule-IDENT">IDENT</a> =` をオプションとして優先する。1 項目目は常に値。
+                   オプションの後に値は書けない（「オプションの後に値は書けません」エラー） *)</span>
+
+<a class="gr-def" id="rule-yn_stmt" href="#rule-yn_stmt">yn_stmt</a>         = <span class="gr-str">"yn"</span> <a class="gr-ref" href="#rule-expr">expr</a> <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+
+<a class="gr-def" id="rule-yes_no_stmt" href="#rule-yes_no_stmt">yes_no_stmt</a>     = ( <span class="gr-str">"Y"</span> | <span class="gr-str">"N"</span> ) <a class="gr-ref" href="#rule-stmt_boundary_ahead">stmt_boundary_ahead</a> <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> 単独の Y / N だけが `&lt;&lt; "Yes"` / `&lt;&lt; "No"` の糖衣になる。変数 Y / N を
+                   単独の文として書く形だけは、この糖衣が優先される *)</span>
+
+<a class="gr-def" id="rule-input_stmt" href="#rule-input_stmt">input_stmt</a>      = ( <span class="gr-str">"&gt;&gt;"</span> | <span class="gr-str">"&gt;&gt;&gt;"</span> ) <a class="gr-ref" href="#rule-input_item">input_item</a> { <a class="gr-ref" href="#rule-input_sep">input_sep</a> <a class="gr-ref" href="#rule-input_item">input_item</a> } [ <a class="gr-ref" href="#rule-input_constraint">input_constraint</a> ] <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* `&gt;&gt;&gt;` はトークン（文字列）の入力。 *)</span>
+
+<a class="gr-def" id="rule-input_sep" href="#rule-input_sep">input_sep</a>       = <span class="gr-str">","</span> | <a class="gr-ref" href="#rule-same_line_ident">same_line_ident</a> ;
+
+<a class="gr-def" id="rule-same_line_ident" href="#rule-same_line_ident">same_line_ident</a> = <span class="gr-special">? 次のトークンが同じ行の <a class="gr-ref" href="#rule-IDENT">IDENT</a> で、where( の開きではない ?</span> ;
+                <span class="gr-comment">(* 空白区切りの対象 `&gt;&gt; a b c` *)</span>
+
+<a class="gr-def" id="rule-input_item" href="#rule-input_item">input_item</a>      = <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"-"</span> [ <a class="gr-ref" href="#rule-count_brackets">count_brackets</a> ]
+                | <a class="gr-ref" href="#rule-IDENT">IDENT</a> <a class="gr-ref" href="#rule-count_brackets">count_brackets</a>
+                | <a class="gr-ref" href="#rule-input_target">input_target</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> "-" は入力修飾子（読んだ値から 1 を引く）。行・空白をまたいでも
+                   この形を先に選び、`&gt;&gt;&gt;` ならエラーにする。個数形
+                   `名前[式][式]...` は、名前が未束縛のときだけ（束縛済みなら既存配列の添字形）。
+                   修飾子つきの個数形は新しい配列の名前にだけ付けられる。 *)</span>
+
+<a class="gr-def" id="rule-input_target" href="#rule-input_target">input_target</a>    = <a class="gr-ref" href="#rule-item_expr">item_expr</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:suppress_multi]</span>=真 <span class="gr-tag">[CTX:suppress_placeholder]</span>=真 <span class="gr-tag">[CTX:suite_lambda_ctx]</span>=NONE
+                   <span class="gr-tag">[SEMANTIC]</span> 裸の名前（括弧で包んでもよい）の直後が、行末・名前以外のトークン・`, ; }`・
+                   `::` のとき、読み取りではなく新しい変数の宣言になる。 *)</span>
+
+<a class="gr-def" id="rule-count_brackets" href="#rule-count_brackets">count_brackets</a>  = <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> <span class="gr-str">"]"</span> { <a class="gr-ref" href="#rule-same_line">same_line</a> <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> <span class="gr-str">"]"</span> } ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:expr_depth]</span> 角括弧の中は改行をまたげる。次の `[` は同じ行にあるものだけ続ける。
+                   <span class="gr-tag">[LIMIT]</span> 個数がリテラルの負数ならコンパイルエラー *)</span>
+
+<a class="gr-def" id="rule-input_dec_stmt" href="#rule-input_dec_stmt">input_dec_stmt</a>  = <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"-"</span> <span class="gr-str">"="</span> <span class="gr-str">"in"</span> <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-expr">expr</a> <span class="gr-str">"]"</span> <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* `a- = in[n]`: 読んだ各値から 1 を引く（1 始まり → 0 始まり）。
+                   この `[` は expr_depth を増やさない。 *)</span>
+
+<a class="gr-def" id="rule-input_constraint" href="#rule-input_constraint">input_constraint</a> = <a class="gr-ref" href="#rule-same_line">same_line</a> <span class="gr-str">"where"</span> <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-constraint">constraint</a> <span class="gr-str">")"</span>
+                 | <a class="gr-ref" href="#rule-same_line">same_line</a> <span class="gr-str">"::"</span> <a class="gr-ref" href="#rule-constraint">constraint</a> ;
+                <span class="gr-comment">(* where は、直前のトークンと同じ行にあり、前に空白があり、直後が `(` のときだけ制約の
+                   開始（それ以外の where は普通の名前）。`::` は対象の最後のトークンと同じ行に置く。 *)</span>
+
+<a class="gr-def" id="rule-constraint" href="#rule-constraint">constraint</a>      = <a class="gr-ref" href="#rule-constraint_term">constraint_term</a> { ( <span class="gr-str">"&amp;&amp;"</span> | <span class="gr-str">"and"</span> ) <a class="gr-ref" href="#rule-constraint_term">constraint_term</a> } ;
+                <span class="gr-comment">(* <span class="gr-tag">[LINE]</span> where(...)、グループ括弧、all(...) の中では以下の行制限を解除する。
+                   `::` の直下では、論理積と比較の演算子、添字の `[` と `.` は、直前のトークンと
+                   同じ行でだけ続く。演算子の直後から次の項へは改行可。整数の `-` と <a class="gr-ref" href="#rule-INT">INT</a> は同じ行。
+                   添字の `[` `]` の内側は改行可。 *)</span>
+
+<a class="gr-def" id="rule-constraint_term" href="#rule-constraint_term">constraint_term</a> = <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-constraint">constraint</a> <span class="gr-str">")"</span>
+                | <a class="gr-ref" href="#rule-all_constraint">all_constraint</a>
+                | <a class="gr-ref" href="#rule-comparison_chain">comparison_chain</a> ;
+
+<a class="gr-def" id="rule-all_constraint" href="#rule-all_constraint">all_constraint</a>  = <span class="gr-str">"all"</span> <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-binder_constraint">binder_constraint</a> <span class="gr-str">"for"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"in"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">")"</span> ;
+                <span class="gr-comment">(* `all(x &gt; 0 for x in a)`。束縛変数（for の後ろの <a class="gr-ref" href="#rule-IDENT">IDENT</a>）を比較の中で使える。
+                   all の中に all は書けない *)</span>
+
+<a class="gr-def" id="rule-binder_constraint" href="#rule-binder_constraint">binder_constraint</a> = <a class="gr-ref" href="#rule-binder_term">binder_term</a> { ( <span class="gr-str">"&amp;&amp;"</span> | <span class="gr-str">"and"</span> ) <a class="gr-ref" href="#rule-binder_term">binder_term</a> } ;
+
+<a class="gr-def" id="rule-binder_term" href="#rule-binder_term">binder_term</a>     = <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-binder_constraint">binder_constraint</a> <span class="gr-str">")"</span> | <a class="gr-ref" href="#rule-comparison_chain">comparison_chain</a> ;
+
+<a class="gr-def" id="rule-comparison_chain" href="#rule-comparison_chain">comparison_chain</a> = <a class="gr-ref" href="#rule-c_operand">c_operand</a> <a class="gr-ref" href="#rule-c_cmp">c_cmp</a> <a class="gr-ref" href="#rule-c_operand">c_operand</a> { <a class="gr-ref" href="#rule-c_cmp">c_cmp</a> <a class="gr-ref" href="#rule-c_operand">c_operand</a> } ;
+
+<a class="gr-def" id="rule-c_cmp" href="#rule-c_cmp">c_cmp</a>           = <span class="gr-str">"&lt;"</span> | <span class="gr-str">"&lt;="</span> | <span class="gr-str">"&gt;"</span> | <span class="gr-str">"&gt;="</span> | <span class="gr-str">"=="</span> | <span class="gr-str">"!="</span> ;
+
+<a class="gr-def" id="rule-c_operand" href="#rule-c_operand">c_operand</a>       = [ <span class="gr-str">"-"</span> ] <a class="gr-ref" href="#rule-INT">INT</a>
+                | <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-c_atom">c_atom</a> <span class="gr-str">"]"</span> | <span class="gr-str">"."</span> <span class="gr-str">"len"</span> ] ;
+                <span class="gr-comment">(* 整数の比較だけ。`a[i]` の添字は <a class="gr-ref" href="#rule-c_atom">c_atom</a>、`.len` は配列の長さ。
+                   all の束縛変数そのものには `[` や `.len` は続けられない *)</span>
+
+<a class="gr-def" id="rule-c_atom" href="#rule-c_atom">c_atom</a>          = [ <span class="gr-str">"-"</span> ] <a class="gr-ref" href="#rule-INT">INT</a> | <a class="gr-ref" href="#rule-IDENT">IDENT</a> ;
+
+<a class="gr-def" id="rule-assert_stmt" href="#rule-assert_stmt">assert_stmt</a>     = <span class="gr-str">"assert"</span> <a class="gr-ref" href="#rule-expr">expr</a> <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* メッセージ引数は無い *)</span></pre>
+<h3 id="s07-6">7.6 式文</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-expr_stmt" href="#rule-expr_stmt">expr_stmt</a>       = <a class="gr-ref" href="#rule-stmt_expr">stmt_expr</a> <a class="gr-ref" href="#rule-stmt_end">stmt_end</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:suite_lambda_ctx]</span>=STMT。<span class="gr-tag">[LOOKAHEAD]</span> 文頭の put に同じ行で
+                   <a class="gr-ref" href="#rule-expr_start_ahead">expr_start_ahead</a> の対象か `~` `{` が続くと、廃止済みの put 文として診断する。
+                   `(` は呼び出しとして扱う。`[` `+` `-` `*` `&amp;` `**` は put と隣接するか
+                   put が束縛済みなら式として扱う。束縛済みの put に続く in / not in も、
+                   比較の右辺が <a class="gr-ref" href="#rule-expr_start_ahead">expr_start_ahead</a> を満たせば式として扱う。 *)</span>
+
+<a class="gr-def" id="rule-stmt_expr" href="#rule-stmt_expr">stmt_expr</a>       = <a class="gr-ref" href="#rule-conditional_expr">conditional_expr</a> <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"&lt;=&gt;"</span> | <span class="gr-str">"&lt;-&gt;"</span> ) <a class="gr-ref" href="#rule-range_expr">range_expr</a>
+                | <a class="gr-ref" href="#rule-expr">expr</a> ;
+                <span class="gr-comment">(* 交換文 `a &lt;=&gt; b` / `a &lt;-&gt; b` は文にしか書けない（式の中ではエラー）。対象は 2 つだけ。 *)</span></pre>
+<h2 id="s08"><span class="no">08</span>式</h2>
+<h3 id="s08-0">8.0 優先順位表</h3>
+<p>弱い（緩く結ぶ）ほうから強いほうへ。下に書いた規則名が、その段を読む規則。</p>
+<pre class="plain gr">段  演算子                                        結合        規則
+--  --------------------------------------------  ----------  ---------------------
+ 1  =  := (宣言)  += -= *= **= /= /^= //= %=      右結合      expr / <a class="gr-ref" href="#rule-item_expr">item_expr</a>
+    &amp;= |= ^= &lt;&lt;= &gt;&gt;=  &lt;-  -&gt;  複数代入 / 分解代入
+    ラムダ  =&gt; =&gt;:  、交換 &lt;=&gt; &lt;-&gt;（文のみ）
+ 2  条件式  a if c else b   /   a ? c | b          右結合      <a class="gr-ref" href="#rule-conditional_expr">conditional_expr</a>
+ 3  範囲  ..  ..=                                  非結合      <a class="gr-ref" href="#rule-range_expr">range_expr</a>
+ 4  ||  or                                          右          <a class="gr-ref" href="#rule-or_expr">or_expr</a>
+ 5  &amp;&amp;  and                                         右          <a class="gr-ref" href="#rule-and_expr">and_expr</a>
+ 6  not                                              前置        <a class="gr-ref" href="#rule-not_expr">not_expr</a>
+ 7  比較  &lt;  &lt;=  &gt;  &gt;=  ==  !=  in  not in           連鎖        <a class="gr-ref" href="#rule-cmp_expr">cmp_expr</a>
+ 8  |                                                左          <a class="gr-ref" href="#rule-bitor_expr">bitor_expr</a>
+ 9  ^                                                左          <a class="gr-ref" href="#rule-bitxor_expr">bitxor_expr</a>
+10  &amp;                                                左          <a class="gr-ref" href="#rule-bitand_expr">bitand_expr</a>
+11  &lt;&lt;  &gt;&gt;                                           左          <a class="gr-ref" href="#rule-shift_expr">shift_expr</a>
+12  +  -  +%  -%                                     左          <a class="gr-ref" href="#rule-add_expr">add_expr</a>
+13  *  /  %  //  /^  *%                              左          <a class="gr-ref" href="#rule-mul_expr">mul_expr</a>
+14  前置 + -（符号）                                  前置        <a class="gr-ref" href="#rule-unary_expr">unary_expr</a>（被演算子は <a class="gr-ref" href="#rule-power_expr">power_expr</a>）
+    前置 * &amp; ~ !                                      前置        <a class="gr-ref" href="#rule-unary_expr">unary_expr</a>（被演算子は <a class="gr-ref" href="#rule-unary_expr">unary_expr</a>）
+15  **                                               右          <a class="gr-ref" href="#rule-power_expr">power_expr</a>
+16  後置 ( ) [ ] ?[ ] .名前 .名前( ) ++ --            左          primary</pre>
+<p>段 4 から 13 までの各演算子の前には述語 <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> が付く（表では省略）。<span class="gr-tag">[QUIRK]</span> 単項の符号は ** より弱いので <code>-2 ** 2</code> は <code>-(2 ** 2)</code>。符号の被演算子は <a class="gr-ref" href="#rule-power_expr">power_expr</a> なので、符号の直後に別の前置演算子は書けない（<code>- -x</code> <code>-!x</code> <code>-~x</code> は構文エラー。<code>!-x</code> は可）。<span class="gr-tag">[QUIRK]</span> <code>a &amp; b == c</code> は <code>(a &amp; b) == c</code>（C と違い、ビット演算は比較より強い。Python と同じ）。<span class="gr-tag">[QUIRK]</span> 比較は連鎖し（<code>0 &lt; x &lt; 10</code>）、in / not in も同じ段で連鎖に乗る。<span class="gr-tag">[QUIRK]</span> <code>not</code> は比較より弱く and より強い（Python と同じ）。一方 <code>!</code> は強い前置演算子。</p>
+<h3 id="s08-1">8.1 式の入口</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-expr" href="#rule-expr">expr</a>            = <a class="gr-ref" href="#rule-fat_lambda">fat_lambda</a>
+                | <a class="gr-ref" href="#rule-decl_head">decl_head</a> <a class="gr-ref" href="#rule-expr">expr</a>
+                | <a class="gr-ref" href="#rule-multi_assign">multi_assign</a>
+                | <a class="gr-ref" href="#rule-conditional_expr">conditional_expr</a> [ <a class="gr-ref" href="#rule-assign_tail">assign_tail</a> ] ;
+                <span class="gr-comment">(* 文の頭など、suppress_multi が偽の位置の式。<span class="gr-tag">[ORDER]</span> ラムダ、宣言、複数代入、
+                   それ以外（対象を読んでから後ろの記号で決める）の順。 *)</span>
+
+<a class="gr-def" id="rule-item_expr" href="#rule-item_expr">item_expr</a>       = <a class="gr-ref" href="#rule-fat_lambda">fat_lambda</a>
+                | <a class="gr-ref" href="#rule-decl_head">decl_head</a> <a class="gr-ref" href="#rule-item_expr">item_expr</a>
+                | <a class="gr-ref" href="#rule-conditional_expr">conditional_expr</a> [ <a class="gr-ref" href="#rule-item_assign_tail">item_assign_tail</a> ] ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:suppress_multi]</span>=真 の位置の式。複数代入と分解代入を読まない。 *)</span>
+
+<a class="gr-def" id="rule-decl_head" href="#rule-decl_head">decl_head</a>       = <a class="gr-ref" href="#rule-IDENT">IDENT</a> <a class="gr-ref" href="#rule-same_line">same_line</a> <a class="gr-ref" href="#rule-decl_mark">decl_mark</a> ;
+                <span class="gr-comment">(* 変数の宣言。`x := 式`（型推論）と `x: 型 = 式`。<span class="gr-tag">[LINE]</span> 名前の直後に同じ行で
+                   宣言記号が来るときは、左辺を式として読む前に宣言を選ぶ。 *)</span>
+
+<a class="gr-def" id="rule-decl_mark" href="#rule-decl_mark">decl_mark</a>       = <span class="gr-str">":="</span> | <span class="gr-str">":"</span> <a class="gr-ref" href="#rule-type">type</a> <span class="gr-str">"="</span> ;
+                <span class="gr-comment">(* <a class="gr-ref" href="#rule-assign_tail">assign_tail</a> / <a class="gr-ref" href="#rule-item_assign_tail">item_assign_tail</a> で選ぶ場合は、先に左辺を式として読み、変数参照などの
+                   名前を持つノードであることを検査する。`(x): int = 1` や改行を挟む `x` と `:= 1` もこの経路。
+                   <span class="gr-tag">[CTX:suppress_anno]</span>=真 の位置では、`:` の後が「型 =」と先読みで確かめられた
+                   ときだけ型注釈の `:` とみなす。先読みの scan_type_tok は型名の実在を確認する。
+                   配列要素の特別扱いでは char だけを認識するため、i32 / u8 は通常の型として
+                   書ける位置でも、この先読みを通らない場合がある。
+                   右辺は文脈によって expr か <a class="gr-ref" href="#rule-item_expr">item_expr</a> になる（呼び出し側の suppress_multi を引き継ぐ） *)</span>
+
+<a class="gr-def" id="rule-assign_tail" href="#rule-assign_tail">assign_tail</a>     = ( <a class="gr-ref" href="#rule-decl_mark">decl_mark</a> | <span class="gr-str">"="</span> | <a class="gr-ref" href="#rule-compound_assign_op">compound_assign_op</a> ) <a class="gr-ref" href="#rule-expr">expr</a>
+                | <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <a class="gr-ref" href="#rule-arrow_op">arrow_op</a> <a class="gr-ref" href="#rule-item_expr">item_expr</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:suite_lambda_ctx]</span> 通常の `=` と宣言は元の文脈を右辺へ引き継ぐ。
+                   複合代入と矢印形式の右辺の直下では NONE。 *)</span>
+
+<a class="gr-def" id="rule-item_assign_tail" href="#rule-item_assign_tail">item_assign_tail</a> = ( <a class="gr-ref" href="#rule-decl_mark">decl_mark</a> | <span class="gr-str">"="</span> | <a class="gr-ref" href="#rule-compound_assign_op">compound_assign_op</a> ) <a class="gr-ref" href="#rule-item_expr">item_expr</a>
+                 | <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <a class="gr-ref" href="#rule-arrow_op">arrow_op</a> <a class="gr-ref" href="#rule-item_expr">item_expr</a> ;
+
+<a class="gr-def" id="rule-compound_assign_op" href="#rule-compound_assign_op">compound_assign_op</a> = <span class="gr-str">"+="</span> | <span class="gr-str">"-="</span> | <span class="gr-str">"*="</span> | <span class="gr-str">"**="</span> | <span class="gr-str">"/="</span> | <span class="gr-str">"/^="</span> | <span class="gr-str">"//="</span> | <span class="gr-str">"%="</span>
+                   | <span class="gr-str">"&amp;="</span> | <span class="gr-str">"|="</span> | <span class="gr-str">"^="</span> | <span class="gr-str">"&lt;&lt;="</span> | <span class="gr-str">"&gt;&gt;="</span> ;
+
+<a class="gr-def" id="rule-arrow_op" href="#rule-arrow_op">arrow_op</a>        = <span class="gr-str">"&lt;-"</span> | <span class="gr-str">"-&gt;"</span> ;
+                <span class="gr-comment">(* 代入に準ずる低い優先順位。右辺は完全な式（suppress_multi は真）。型で意味が決まる
+                   （追加・取り出し・代入・比較）ので、構文は 1 つ。連鎖は後段でエラー。
+                   <span class="gr-tag">[LINE]</span> 深さ 0 で矢印の直前に改行があれば式を終える。
+                   <span class="gr-tag">[LOOKAHEAD]</span> 式の入口で `<a class="gr-ref" href="#rule-IDENT">IDENT</a> -&gt;`（未束縛の名前）、または名前だけのリストを
+                   囲んだ `(...) -&gt;`（空リストも含む）が見つかると、廃止済みの矢印ラムダとして診断する。
+                   戻り型つきの `=&gt;` ラムダを先に判定し、どちらの先読みも改行を問わない。 *)</span>
+
+<a class="gr-def" id="rule-multi_assign" href="#rule-multi_assign">multi_assign</a>    = <a class="gr-ref" href="#rule-target_group">target_group</a> <span class="gr-str">"="</span> <a class="gr-ref" href="#rule-value_list">value_list</a>
+                | ( <a class="gr-ref" href="#rule-target_group">target_group</a> | <a class="gr-ref" href="#rule-conditional_expr">conditional_expr</a> ) <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">","</span> <a class="gr-ref" href="#rule-target">target</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-target">target</a> } <span class="gr-str">"="</span> <a class="gr-ref" href="#rule-value_list">value_list</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:suppress_multi]</span>=偽 のときだけ。複数代入 `a, b = b, a` と分解代入
+                   `(c, u, v), w = ...`。右辺は全部評価してから代入する。値が 1 つで対象が 2 つ以上のとき
+                   は、値の型で分解や繰り返し入力になる。<span class="gr-tag">[LIMIT]</span> 対象と値の個数は構文解析時に検査する。
+                   値が 1 個で対象が複数なら後段で判定する。
+                   <span class="gr-tag">[LINE]</span> 最初の `,` だけは <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> が要る。<a class="gr-ref" href="#rule-target_group">target_group</a> に要素が 2 個以上あれば
+                   最初の `=` の前で改行可。 *)</span>
+
+<a class="gr-def" id="rule-target" href="#rule-target">target</a>          = <a class="gr-ref" href="#rule-target_group">target_group</a> | <a class="gr-ref" href="#rule-range_expr">range_expr</a> ;
+
+<a class="gr-def" id="rule-target_group" href="#rule-target_group">target_group</a>    = <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-target">target</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-target">target</a> } <span class="gr-str">")"</span> ;
+                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> 先頭の対象としては、対応する `)` の直後が `=` か `,` のときだけ読む
+                   （それ以外は括弧式かタプル）。2 つ目以降は先読みなしで読む。末尾カンマは不可。
+                   要素が 1 つならグループを作らずに中身を返す。対象グループの括弧は expr_depth を増やさない。 *)</span>
+
+<a class="gr-def" id="rule-value_list" href="#rule-value_list">value_list</a>      = <a class="gr-ref" href="#rule-item_expr">item_expr</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> } ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:suite_lambda_ctx]</span>=NONE *)</span></pre>
+<h3 id="s08-2">8.2 条件式・範囲</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-conditional_expr" href="#rule-conditional_expr">conditional_expr</a> = <a class="gr-ref" href="#rule-range_expr">range_expr</a> [ <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <a class="gr-ref" href="#rule-cond_suffix">cond_suffix</a> ] ;
+
+<a class="gr-def" id="rule-cond_suffix" href="#rule-cond_suffix">cond_suffix</a>     = <span class="gr-str">"if"</span> <a class="gr-ref" href="#rule-range_expr">range_expr</a> <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"else"</span> <a class="gr-ref" href="#rule-cond_else">cond_else</a>
+                | <span class="gr-str">"?"</span> <a class="gr-ref" href="#rule-range_expr">range_expr</a> <span class="gr-str">"|"</span> <a class="gr-ref" href="#rule-cond_else">cond_else</a> ;
+                <span class="gr-comment">(* 条件式の正規形は `a if c else b`、記号形は `a ? c | b`（`|` は else）。
+                   <span class="gr-tag">[CTX:comp_filter_depth]</span> 内包表記の対象を読む間の同じ深さの `if` は、条件式でなくフィルタ。
+                   <span class="gr-tag">[CTX:suppress_anno]</span>=真 の位置（頭の式など）では、`if` 形は同じ深さに `else` が先読みで
+                   見つかるときだけ条件式。記号形は、同じ深さに `|` が見つかるときだけ。見つからない
+                   とき（`)` `]` `}` `{` `:` `,` `;` `=` が先、または深さ 0 で値を終えうる
+                   トークンの後が改行）は条件式にしない。この先読みで値を終えうるものは
+                   <a class="gr-ref" href="#rule-IDENT">IDENT</a> / <a class="gr-ref" href="#rule-INT">INT</a> / <a class="gr-ref" href="#rule-STR">STR</a> / `)` `]` `}`。if の先読みは、そのトークンの
+                   直後に <a class="gr-ref" href="#rule-IDENT">IDENT</a> / <a class="gr-ref" href="#rule-INT">INT</a> / if / return が現れても打ち切る（find_conditional_separator）。
+                   条件部 c は <a class="gr-ref" href="#rule-range_expr">range_expr</a> で、代入や入れ子の条件式は括弧が要る。記号形の c の中では、
+                   区切りの `|` はビット OR として読まない（<span class="gr-tag">[CTX:conditional_bar]</span>）。
+                   else 側が無ければ「条件式には else が必要です」エラー。 *)</span>
+
+<a class="gr-def" id="rule-cond_else" href="#rule-cond_else">cond_else</a>       = <a class="gr-ref" href="#rule-fat_lambda">fat_lambda</a> | <a class="gr-ref" href="#rule-conditional_expr">conditional_expr</a> ;
+                <span class="gr-comment">(* 右結合: `a if c else b if d else e` = `a if c else (b if d else e)`。
+                   左辺の解析中は suite_lambda_ctx が NONE なので、else 側のラムダの直下にも
+                   `=&gt;:` は書けない。 *)</span>
+
+<a class="gr-def" id="rule-range_expr" href="#rule-range_expr">range_expr</a>      = <a class="gr-ref" href="#rule-or_expr">or_expr</a> [ <a class="gr-ref" href="#rule-range_op">range_op</a> <a class="gr-ref" href="#rule-or_expr">or_expr</a> ] ;
+
+<a class="gr-def" id="rule-range_op" href="#rule-range_op">range_op</a>        = <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"..="</span> | <span class="gr-str">".."</span> ) ;
+                <span class="gr-comment">(* `a..b` は半開、`a..=b` は終端を含む。非結合（`a..b..c` は書けない）。昇順のみ *)</span></pre>
+<h3 id="s08-3">8.3 二項演算子</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-or_expr" href="#rule-or_expr">or_expr</a>         = <a class="gr-ref" href="#rule-and_expr">and_expr</a> [ <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"||"</span> | <span class="gr-str">"or"</span> ) <a class="gr-ref" href="#rule-or_expr">or_expr</a> ] ;
+
+<a class="gr-def" id="rule-and_expr" href="#rule-and_expr">and_expr</a>        = <a class="gr-ref" href="#rule-not_expr">not_expr</a> [ <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"&amp;&amp;"</span> | <span class="gr-str">"and"</span> ) <a class="gr-ref" href="#rule-and_expr">and_expr</a> ] ;
+
+<a class="gr-def" id="rule-not_expr" href="#rule-not_expr">not_expr</a>        = <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"not"</span> <a class="gr-ref" href="#rule-not_expr">not_expr</a>
+                | <a class="gr-ref" href="#rule-cmp_expr">cmp_expr</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[QUIRK]</span> `not` の直前に <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> が付く。深さ 0 で、行頭にある `not`（前のトークンと
+                   別の行）は否定演算子にならず、構文エラーになる。`x =` の次の行頭の `not a` も同じ。
+                   入力の最初のトークンと、括弧の中では行頭でもよい。 *)</span>
+
+<a class="gr-def" id="rule-cmp_expr" href="#rule-cmp_expr">cmp_expr</a>        = <a class="gr-ref" href="#rule-bitor_expr">bitor_expr</a> { <a class="gr-ref" href="#rule-cmp_op">cmp_op</a> <a class="gr-ref" href="#rule-bitor_expr">bitor_expr</a> } ;
+
+<a class="gr-def" id="rule-cmp_op" href="#rule-cmp_op">cmp_op</a>          = <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"&lt;"</span> | <span class="gr-str">"&lt;="</span> | <span class="gr-str">"&gt;"</span> | <span class="gr-str">"&gt;="</span> | <span class="gr-str">"=="</span> | <span class="gr-str">"!="</span> | <span class="gr-str">"in"</span> | <a class="gr-ref" href="#rule-not_in">not_in</a> ) ;
+
+<a class="gr-def" id="rule-not_in" href="#rule-not_in">not_in</a>          = <span class="gr-str">"not"</span> <a class="gr-ref" href="#rule-same_line">same_line</a> <span class="gr-str">"in"</span> ;
+                <span class="gr-comment">(* `not` と `in` が同じ行にあるときだけ 2 語で 1 つの演算子。被演算子の位置の in は入力式
+                   （8.6 の <a class="gr-ref" href="#rule-input_expr">input_expr</a>）。ここに来る in は被演算子の後ろだけ *)</span>
+
+<a class="gr-def" id="rule-bitor_expr" href="#rule-bitor_expr">bitor_expr</a>      = <a class="gr-ref" href="#rule-bitxor_expr">bitxor_expr</a> { <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"|"</span> <a class="gr-ref" href="#rule-bitxor_expr">bitxor_expr</a> } ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:conditional_bar]</span> 条件式 `a ? c | b` の区切りの `|` はここで読まない *)</span>
+
+<a class="gr-def" id="rule-bitxor_expr" href="#rule-bitxor_expr">bitxor_expr</a>     = <a class="gr-ref" href="#rule-bitand_expr">bitand_expr</a> { <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"^"</span> <a class="gr-ref" href="#rule-bitand_expr">bitand_expr</a> } ;
+
+<a class="gr-def" id="rule-bitand_expr" href="#rule-bitand_expr">bitand_expr</a>     = <a class="gr-ref" href="#rule-shift_expr">shift_expr</a> { <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"&amp;"</span> <a class="gr-ref" href="#rule-shift_expr">shift_expr</a> } ;
+
+<a class="gr-def" id="rule-shift_expr" href="#rule-shift_expr">shift_expr</a>      = <a class="gr-ref" href="#rule-add_expr">add_expr</a> { <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"&lt;&lt;"</span> | <span class="gr-str">"&gt;&gt;"</span> ) <a class="gr-ref" href="#rule-add_expr">add_expr</a> } ;
+
+<a class="gr-def" id="rule-add_expr" href="#rule-add_expr">add_expr</a>        = <a class="gr-ref" href="#rule-mul_expr">mul_expr</a> { <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"+%"</span> | <span class="gr-str">"-%"</span> | <span class="gr-str">"+"</span> | <span class="gr-str">"-"</span> ) <a class="gr-ref" href="#rule-mul_expr">mul_expr</a> } ;
+                <span class="gr-comment">(* `+%` `-%` `*%` は 2^64 の剰余で巻き戻る演算（オーバーフローしない） *)</span>
+
+<a class="gr-def" id="rule-mul_expr" href="#rule-mul_expr">mul_expr</a>        = <a class="gr-ref" href="#rule-unary_expr">unary_expr</a> { <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"*%"</span> | <span class="gr-str">"*"</span> | <span class="gr-str">"//"</span> | <span class="gr-str">"/^"</span> | <span class="gr-str">"/"</span> | <span class="gr-str">"%"</span> ) <a class="gr-ref" href="#rule-unary_expr">unary_expr</a> } ;
+                <span class="gr-comment">(* `//` は分数、`/^` は切り上げ除算（`/` は床除算）。どれも `*` と同じ強さで左結合 *)</span></pre>
+<h3 id="s08-4">8.4 前置演算子と冪乗</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-unary_expr" href="#rule-unary_expr">unary_expr</a>      = ( <span class="gr-str">"+"</span> | <span class="gr-str">"-"</span> ) <a class="gr-ref" href="#rule-power_expr">power_expr</a>
+                | ( <span class="gr-str">"*"</span> | <span class="gr-str">"**"</span> | <span class="gr-str">"&amp;"</span> | <span class="gr-str">"~"</span> | <span class="gr-str">"!"</span> ) <a class="gr-ref" href="#rule-unary_expr">unary_expr</a>
+                | <a class="gr-ref" href="#rule-power_expr">power_expr</a> ;
+                <span class="gr-comment">(* `*` は参照外し、`&amp;` はアドレス、`~` はビット反転、`!` は否定（not より強い）。
+                   <span class="gr-tag">[QUIRK]</span> 符号の被演算子は <a class="gr-ref" href="#rule-power_expr">power_expr</a>（前置演算子は続けられない）。
+                   <span class="gr-tag">[QUIRK]</span> 被演算子の位置の `**` は 1 トークンだが、`*` 2 つ（`**p` は二重の参照外し）
+                   として読む。符号の直後（`-**p`）には書けない。 *)</span>
+
+<a class="gr-def" id="rule-power_expr" href="#rule-power_expr">power_expr</a>      = <a class="gr-ref" href="#rule-primary">primary</a> [ <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"**"</span> <a class="gr-ref" href="#rule-unary_expr">unary_expr</a> ] ;
+                <span class="gr-comment">(* 右結合（指数が <a class="gr-ref" href="#rule-unary_expr">unary_expr</a> で、さらに <a class="gr-ref" href="#rule-power_expr">power_expr</a> に戻る）。底は primary（後置演算子まで）。
+                   指数側に単項マイナスを書ける（`2 ** -1`）。 *)</span></pre>
+<h3 id="s08-5">8.5 後置演算子つきの primary</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-primary" href="#rule-primary">primary</a>         = <a class="gr-ref" href="#rule-input_expr">input_expr</a> | <a class="gr-ref" href="#rule-primary_atom">primary_atom</a> { <a class="gr-ref" href="#rule-postfix">postfix</a> } ;
+
+<a class="gr-def" id="rule-postfix" href="#rule-postfix">postfix</a>         = <a class="gr-ref" href="#rule-call_suffix">call_suffix</a>
+                | <a class="gr-ref" href="#rule-incdec_suffix">incdec_suffix</a>
+                | <a class="gr-ref" href="#rule-safe_index_suffix">safe_index_suffix</a>
+                | <a class="gr-ref" href="#rule-index_suffix">index_suffix</a>
+                | <a class="gr-ref" href="#rule-member_suffix">member_suffix</a> ;
+
+<a class="gr-def" id="rule-call_suffix" href="#rule-call_suffix">call_suffix</a>     = <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-call_args">call_args</a> ] <span class="gr-str">")"</span> ;
+                <span class="gr-comment">(* 値経由の呼び出し（関数値・ラムダ・括弧式の直後の `(`）。<span class="gr-tag">[LINE]</span> 深さ 0 では同じ行の `(` だけ。 *)</span>
+
+<a class="gr-def" id="rule-incdec_suffix" href="#rule-incdec_suffix">incdec_suffix</a>   = <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> ( <span class="gr-str">"++"</span> | <span class="gr-str">"--"</span> ) ;
+                <span class="gr-comment">(* 後置のみ。`x++` は `x += 1`（値は代入後の値） *)</span>
+
+<a class="gr-def" id="rule-safe_index_suffix" href="#rule-safe_index_suffix">safe_index_suffix</a> = <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"?"</span> <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-expr">expr</a> <span class="gr-str">"]"</span> { <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-expr">expr</a> <span class="gr-str">"]"</span> } ;
+                <span class="gr-comment">(* 安全添字 `a?[i][j]`。<span class="gr-tag">[LOOKAHEAD]</span> `?` の直後が `[` のときだけ（それ以外の `?` は
+                   条件式か文頭の if 糖衣）。さらに、expr_depth が 0 のときは `[` が `?` と同じ行に
+                   あること。2 つ目以降の `[` も、深さ 0 では同じ行のものだけ。
+                   <span class="gr-tag">[CTX:suppress_anno]</span>=真（中の `:` はスライスの印）。中にスライスは書けない *)</span>
+
+<a class="gr-def" id="rule-index_suffix" href="#rule-index_suffix">index_suffix</a>    = <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-index_body">index_body</a> <span class="gr-str">"]"</span> ;
+
+<a class="gr-def" id="rule-index_body" href="#rule-index_body">index_body</a>      = <a class="gr-ref" href="#rule-expr">expr</a>
+                | [ <a class="gr-ref" href="#rule-expr">expr</a> ] <span class="gr-str">":"</span> [ <a class="gr-ref" href="#rule-expr">expr</a> ] ;
+                <span class="gr-comment">(* 添字 `a[i]` と、スライス `a[lo:hi]`（端は省略できる。ステップは書けない）。
+                   <span class="gr-tag">[CTX:expr_depth]</span> 中は改行をまたげる。<span class="gr-tag">[CTX:suppress_anno]</span>=真。
+                   座標添字 `a[p]`（Pos2 / Pos3 を 1 つの添字に使う）は構文としては通常の添字。 *)</span>
+
+<a class="gr-def" id="rule-member_suffix" href="#rule-member_suffix">member_suffix</a>   = <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"."</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <a class="gr-ref" href="#rule-expr_cont">expr_cont</a> <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-call_args">call_args</a> ] <span class="gr-str">")"</span> ] ;
+                <span class="gr-comment">(* メンバ参照とメソッド呼び出し。`#[property]` のメソッドは括弧を省略できる。
+                   `mask.bits` `mask.submasks` はここでメンバ参照として読む。整数の for の
+                   反復対象でのループ展開は型検査で行う。 *)</span>
+
+<a class="gr-def" id="rule-call_args" href="#rule-call_args">call_args</a>       = <a class="gr-ref" href="#rule-item_expr">item_expr</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> } ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:expr_depth]</span> <span class="gr-tag">[CTX:suppress_multi]</span>=真 <span class="gr-tag">[CTX:suite_lambda_ctx]</span>=CALL_ARG
+                   末尾のカンマは書けない。print の引数は名前つき引数 `名前=式`（sep / end）を取れ、
+                   構文としては代入式の項。debug の引数は各項の元のソース範囲を覚える。
+                   実引数の個数は呼び出し先に応じて後段で検査する。 *)</span></pre>
+<h3 id="s08-6">8.6 基本式</h3>
+<pre class="plain gr"><a class="gr-def" id="rule-primary_atom" href="#rule-primary_atom">primary_atom</a>    = <a class="gr-ref" href="#rule-FSTR">FSTR</a>
+                | <a class="gr-ref" href="#rule-STR">STR</a>
+                | <a class="gr-ref" href="#rule-array_expr">array_expr</a>
+                | <a class="gr-ref" href="#rule-bool_literal">bool_literal</a>
+                | <a class="gr-ref" href="#rule-named_constant">named_constant</a>
+                | <a class="gr-ref" href="#rule-placeholder">placeholder</a>
+                | <a class="gr-ref" href="#rule-ctor_with_type_args">ctor_with_type_args</a>
+                | <a class="gr-ref" href="#rule-ctor_with_type_arg">ctor_with_type_arg</a>
+                | <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-call_args">call_args</a> ] <span class="gr-str">")"</span>
+                | <a class="gr-ref" href="#rule-IDENT">IDENT</a>
+                | <a class="gr-ref" href="#rule-brace_literal">brace_literal</a>
+                | <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-paren_body">paren_body</a> <span class="gr-str">")"</span>
+                | <a class="gr-ref" href="#rule-FLOAT">FLOAT</a>
+                | <a class="gr-ref" href="#rule-INT">INT</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> 上から順に判定する。文字列リテラルは、識別子が先行しないときだけ。
+                   名前呼び出し（<a class="gr-ref" href="#rule-IDENT">IDENT</a> の直後の `(`）と型引数つき構築は、この分岐で改行を
+                   検査せずに読む。変数に格納された関数値の呼び出しは <a class="gr-ref" href="#rule-call_suffix">call_suffix</a> の規則に従う。
+                   `fn`（旧形式のラムダ）は式の先頭に書けない。 *)</span>
+
+<a class="gr-def" id="rule-bool_literal" href="#rule-bool_literal">bool_literal</a>    = <span class="gr-str">"true"</span> | <span class="gr-str">"false"</span> | <span class="gr-str">"T"</span> | <span class="gr-str">"F"</span> ;
+                <span class="gr-comment">(* 式の位置では変数名として使えない（常に真偽値の定数） *)</span>
+
+<a class="gr-def" id="rule-named_constant" href="#rule-named_constant">named_constant</a>  = <span class="gr-str">"INF"</span> | <span class="gr-str">"INT_MAX"</span> | <span class="gr-str">"INT_MIN"</span> ;
+                <span class="gr-comment">(* INF は無限大、INT_MAX / INT_MIN は int の最大・最小値（-2^63 の直接の表記） *)</span>
+
+<a class="gr-def" id="rule-placeholder" href="#rule-placeholder">placeholder</a>     = <span class="gr-str">"_"</span> | <span class="gr-str">"_0"</span> | <span class="gr-str">"_1"</span> | <span class="gr-str">"_2"</span> | <span class="gr-str">"_3"</span> | <span class="gr-str">"_4"</span> | <span class="gr-str">"_5"</span> | <span class="gr-str">"_6"</span> | <span class="gr-str">"_7"</span> | <span class="gr-str">"_8"</span> | <span class="gr-str">"_9"</span> ;
+                <span class="gr-comment">(* <span class="gr-tag">[SEMANTIC]</span> 未束縛の `_` `_1` ... `_6` は、関数値が要る位置へ入るとラムダになる
+                   （`xs.map(_ * 2)`）。_0 と _7 .. _9 は範囲外のプレースホルダで、型検査が診断する。
+                   束縛済みの名前なら普通の変数。<span class="gr-tag">[CTX:suppress_placeholder]</span>=真（入力の対象）では
+                   ただの名前 *)</span>
+
+<a class="gr-def" id="rule-ctor_with_type_args" href="#rule-ctor_with_type_args">ctor_with_type_args</a> = <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"&lt;"</span> <a class="gr-ref" href="#rule-type_arg">type_arg</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-type_arg">type_arg</a> } <a class="gr-ref" href="#rule-type_close">type_close</a> <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-call_args">call_args</a> ] <span class="gr-str">")"</span> ;
+                <span class="gr-comment">(* 構築時の明示的な型引数 `Deque&lt;int&gt;()`。<span class="gr-tag">[LOOKAHEAD]</span> <span class="gr-tag">[SEMANTIC]</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> がクラス名で、
+                   変数に隠されておらず、`&lt;` から対応する `&gt;`（`&gt;&gt;` `&gt;&gt;&gt;` は複数個と数える）の直後が `(`
+                   のときだけ。比較式 `a &lt; b &gt; (c)` は壊さない *)</span>
+
+<a class="gr-def" id="rule-ctor_with_type_arg" href="#rule-ctor_with_type_arg">ctor_with_type_arg</a> = <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-type">type</a> <span class="gr-str">")"</span> ;
+                <span class="gr-comment">(* 型を引数に渡す構築 `Deque(int)`。<span class="gr-tag">[LOOKAHEAD]</span> <span class="gr-tag">[SEMANTIC]</span> lang が deque のクラスだけ。
+                   引数が型 1 つとして読めて直後が `)` のとき。型が単独の <a class="gr-ref" href="#rule-IDENT">IDENT</a> で、変数に解決される
+                   ときは普通の呼び出し *)</span>
+
+<a class="gr-def" id="rule-input_expr" href="#rule-input_expr">input_expr</a>      = <span class="gr-str">"in"</span> [ <span class="gr-str">"&lt;"</span> <a class="gr-ref" href="#rule-type">type</a> <a class="gr-ref" href="#rule-type_close">type_close</a> ] [ <a class="gr-ref" href="#rule-input_count">input_count</a> [ <a class="gr-ref" href="#rule-input_count">input_count</a> ] ]
+                | <span class="gr-str">"in_str"</span> [ <a class="gr-ref" href="#rule-input_count">input_count</a> [ <a class="gr-ref" href="#rule-input_count">input_count</a> ] ]
+                | <span class="gr-str">"in_line"</span> ;
+                <span class="gr-comment">(* 入力。`in` は 1 値、`in&lt;型&gt;` は型つき、`in[n]` は n 個の配列、`in[h][w]` は 2 次元。
+                   `in_str` は `in&lt;str&gt;` の別名、`in_line` は 1 行。個数の角括弧は改行しても続く。
+                   入力式に後置演算子を続ける場合は括弧で囲む（例 `(in_line)[0]`）。
+                   <span class="gr-tag">[LOOKAHEAD]</span> `&lt;` の後で `[` `(` を飛ばした先が既知の型名で、`&lt;` と同じ行の
+                   対応する `&gt;` までが既知の型名・<a class="gr-ref" href="#rule-INT">INT</a>・`[` `]` `(` `)` `,` と型の山括弧だけなら型指定。
+                   未知の単独の名前を `&lt;` `&gt;` で囲み、`&gt;` で行またはファイルが終わる場合も型として
+                   読みに行き、未定義型の診断を出す。 *)</span>
+
+<a class="gr-def" id="rule-input_count" href="#rule-input_count">input_count</a>     = <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-expr">expr</a> <span class="gr-str">"]"</span> ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:expr_depth]</span> <span class="gr-tag">[CTX:suite_lambda_ctx]</span>=NONE。ほかの式文脈は引き継ぐ *)</span>
+
+<a class="gr-def" id="rule-array_expr" href="#rule-array_expr">array_expr</a>      = <span class="gr-str">"["</span> <span class="gr-str">"]"</span>
+                | <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-comprehension">comprehension</a> <span class="gr-str">"]"</span>
+                | <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> <span class="gr-str">";"</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> <span class="gr-str">"]"</span>
+                | <span class="gr-str">"["</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> } <span class="gr-str">"]"</span> ;
+                <span class="gr-comment">(* 配列リテラル。`[v; n]` は v を n 個。<span class="gr-tag">[LIMIT]</span> リテラルの負の長さはエラー。
+                   末尾のカンマは書けない。<span class="gr-tag">[CTX:expr_depth]</span> <span class="gr-tag">[CTX:suppress_multi]</span>=真
+                   <span class="gr-tag">[CTX:suite_lambda_ctx]</span>=NONE *)</span>
+
+<a class="gr-def" id="rule-comprehension" href="#rule-comprehension">comprehension</a>   = <a class="gr-ref" href="#rule-item_expr">item_expr</a> <a class="gr-ref" href="#rule-comp_clause">comp_clause</a> { <span class="gr-str">"if"</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> } ;
+                <span class="gr-comment">(* 内包表記。for 節は 1 つだけ（2 つ目はエラー）。
+                   <span class="gr-tag">[LOOKAHEAD]</span> `[` の内側を深さ 0 でたどり、`for` キーワード、または「対象リスト + `@`」
+                   の糖衣形が先に現れれば内包表記。`,` `;` `]` が先なら通常の配列。 *)</span>
+
+<a class="gr-def" id="rule-comp_clause" href="#rule-comp_clause">comp_clause</a>     = <span class="gr-str">"for"</span> <a class="gr-ref" href="#rule-loop_targets">loop_targets</a> <span class="gr-str">"in"</span> <a class="gr-ref" href="#rule-comp_source">comp_source</a>
+                | <a class="gr-ref" href="#rule-loop_targets">loop_targets</a> <span class="gr-str">"@"</span> <a class="gr-ref" href="#rule-comp_source">comp_source</a> ;
+                <span class="gr-comment">(* 対象リストの葉は、要素式の中の同名の参照と同じ変数。要素式の前に先読みした葉の
+                   並びと、節で読む並びは一致しなければならない。ループ変数は内包表記の外へ漏れない。 *)</span>
+
+<a class="gr-def" id="rule-comp_source" href="#rule-comp_source">comp_source</a>     = <a class="gr-ref" href="#rule-item_expr">item_expr</a> ;
+                <span class="gr-comment">(* <span class="gr-tag">[CTX:comp_filter_depth]</span> 同じ深さの `if` は条件式ではなくフィルタの開始 *)</span>
+
+<a class="gr-def" id="rule-brace_literal" href="#rule-brace_literal">brace_literal</a>   = <span class="gr-str">"{"</span> <span class="gr-str">"}"</span>
+                | <span class="gr-str">"{"</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> <span class="gr-str">":"</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> <span class="gr-str">":"</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> } [ <span class="gr-str">","</span> ] <span class="gr-str">"}"</span>
+                | <span class="gr-str">"{"</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> <span class="gr-str">","</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> [ <span class="gr-str">","</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> ] [ <span class="gr-str">","</span> ] <span class="gr-str">"}"</span> ;
+                <span class="gr-comment">(* 式の位置の `{`。`{}` は空の Dict、`{k: v, ...}` は Dict、`{x, y}` / `{x, y, z}` は Pos2 / Pos3。
+                   要素が 1 個の `{x}` や 4 個以上は構文エラー。`:` で Dict か Pos かを決める。
+                   <span class="gr-tag">[CTX:expr_depth]</span> <span class="gr-tag">[CTX:suppress_multi]</span>=真 <span class="gr-tag">[CTX:suppress_anno]</span>=真（Dict の `:` と競合）。
+                   文頭の `{` はブロック（7.0）。 *)</span>
+
+<a class="gr-def" id="rule-paren_body" href="#rule-paren_body">paren_body</a>      = <a class="gr-ref" href="#rule-expr">expr</a>
+                | <a class="gr-ref" href="#rule-item_expr">item_expr</a>
+                | <a class="gr-ref" href="#rule-item_expr">item_expr</a> <span class="gr-str">","</span> [ <a class="gr-ref" href="#rule-item_expr">item_expr</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-item_expr">item_expr</a> } [ <span class="gr-str">","</span> ] ] ;
+                <span class="gr-comment">(* 括弧式とタプル。`(x)` は括弧式、`(x,)` は 1 要素のタプル、`(a, b)` はタプル。
+                   <span class="gr-tag">[CTX:expr_depth]</span> 中は改行をまたげる。<span class="gr-tag">[CTX:suite_lambda_ctx]</span>=NONE。
+                   括弧の直下（深さ 0）に単独の `=` があれば（`(a, b = 1, 2)`）、括弧の中を 1 つの
+                   式として読む（suppress_multi は呼び出し元の値を保つ）。それ以外は suppress_multi を真にして読む。
+                   Pos リテラルは `(...)` ではなく `{...}`。 *)</span></pre>
+<h2 id="rules">規則一覧</h2>
+<p>全 210 規則です。名前を選ぶと定義へ移動します。</p>
+<ul class="gr-index">
+  <li><a class="gr-ref" href="#rule-add_expr">add_expr</a></li>
+  <li><a class="gr-ref" href="#rule-adjacent">adjacent</a></li>
+  <li><a class="gr-ref" href="#rule-all_constraint">all_constraint</a></li>
+  <li><a class="gr-ref" href="#rule-and_expr">and_expr</a></li>
+  <li><a class="gr-ref" href="#rule-array_expr">array_expr</a></li>
+  <li><a class="gr-ref" href="#rule-array_type">array_type</a></li>
+  <li><a class="gr-ref" href="#rule-arrow_op">arrow_op</a></li>
+  <li><a class="gr-ref" href="#rule-assert_stmt">assert_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-assign_tail">assign_tail</a></li>
+  <li><a class="gr-ref" href="#rule-at_eof">at_eof</a></li>
+  <li><a class="gr-ref" href="#rule-at_stmt">at_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-attr_body">attr_body</a></li>
+  <li><a class="gr-ref" href="#rule-attr_list">attr_list</a></li>
+  <li><a class="gr-ref" href="#rule-attribute">attribute</a></li>
+  <li><a class="gr-ref" href="#rule-attributed_item">attributed_item</a></li>
+  <li><a class="gr-ref" href="#rule-binary_digit">binary_digit</a></li>
+  <li><a class="gr-ref" href="#rule-binary_int">binary_int</a></li>
+  <li><a class="gr-ref" href="#rule-binder_constraint">binder_constraint</a></li>
+  <li><a class="gr-ref" href="#rule-binder_term">binder_term</a></li>
+  <li><a class="gr-ref" href="#rule-bitand_expr">bitand_expr</a></li>
+  <li><a class="gr-ref" href="#rule-bitor_expr">bitor_expr</a></li>
+  <li><a class="gr-ref" href="#rule-bitxor_expr">bitxor_expr</a></li>
+  <li><a class="gr-ref" href="#rule-block">block</a></li>
+  <li><a class="gr-ref" href="#rule-block_comment">block_comment</a></li>
+  <li><a class="gr-ref" href="#rule-bool_literal">bool_literal</a></li>
+  <li><a class="gr-ref" href="#rule-borrow_mark">borrow_mark</a></li>
+  <li><a class="gr-ref" href="#rule-brace_literal">brace_literal</a></li>
+  <li><a class="gr-ref" href="#rule-branch">branch</a></li>
+  <li><a class="gr-ref" href="#rule-branch_end_ahead">branch_end_ahead</a></li>
+  <li><a class="gr-ref" href="#rule-break_stmt">break_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-break_sugar_stmt">break_sugar_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-c_atom">c_atom</a></li>
+  <li><a class="gr-ref" href="#rule-c_cmp">c_cmp</a></li>
+  <li><a class="gr-ref" href="#rule-c_for_head">c_for_head</a></li>
+  <li><a class="gr-ref" href="#rule-c_operand">c_operand</a></li>
+  <li><a class="gr-ref" href="#rule-call_args">call_args</a></li>
+  <li><a class="gr-ref" href="#rule-call_suffix">call_suffix</a></li>
+  <li><a class="gr-ref" href="#rule-case_arm">case_arm</a></li>
+  <li><a class="gr-ref" href="#rule-class_body">class_body</a></li>
+  <li><a class="gr-ref" href="#rule-class_colon_members">class_colon_members</a></li>
+  <li><a class="gr-ref" href="#rule-class_decl">class_decl</a></li>
+  <li><a class="gr-ref" href="#rule-class_if">class_if</a></li>
+  <li><a class="gr-ref" href="#rule-class_member">class_member</a></li>
+  <li><a class="gr-ref" href="#rule-class_member_block">class_member_block</a></li>
+  <li><a class="gr-ref" href="#rule-cmp_expr">cmp_expr</a></li>
+  <li><a class="gr-ref" href="#rule-cmp_op">cmp_op</a></li>
+  <li><a class="gr-ref" href="#rule-comp_clause">comp_clause</a></li>
+  <li><a class="gr-ref" href="#rule-comp_source">comp_source</a></li>
+  <li><a class="gr-ref" href="#rule-comparison_chain">comparison_chain</a></li>
+  <li><a class="gr-ref" href="#rule-compound_assign_op">compound_assign_op</a></li>
+  <li><a class="gr-ref" href="#rule-comprehension">comprehension</a></li>
+  <li><a class="gr-ref" href="#rule-cond_else">cond_else</a></li>
+  <li><a class="gr-ref" href="#rule-cond_suffix">cond_suffix</a></li>
+  <li><a class="gr-ref" href="#rule-conditional_expr">conditional_expr</a></li>
+  <li><a class="gr-ref" href="#rule-constraint">constraint</a></li>
+  <li><a class="gr-ref" href="#rule-constraint_term">constraint_term</a></li>
+  <li><a class="gr-ref" href="#rule-continue_stmt">continue_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-continue_sugar_stmt">continue_sugar_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-count_brackets">count_brackets</a></li>
+  <li><a class="gr-ref" href="#rule-count_for_head">count_for_head</a></li>
+  <li><a class="gr-ref" href="#rule-ctor_with_type_arg">ctor_with_type_arg</a></li>
+  <li><a class="gr-ref" href="#rule-ctor_with_type_args">ctor_with_type_args</a></li>
+  <li><a class="gr-ref" href="#rule-decl_head">decl_head</a></li>
+  <li><a class="gr-ref" href="#rule-decl_mark">decl_mark</a></li>
+  <li><a class="gr-ref" href="#rule-DEDENT">DEDENT</a></li>
+  <li><a class="gr-ref" href="#rule-digit">digit</a></li>
+  <li><a class="gr-ref" href="#rule-digits">digits</a></li>
+  <li><a class="gr-ref" href="#rule-doc_triple">doc_triple</a></li>
+  <li><a class="gr-ref" href="#rule-else_attaches">else_attaches</a></li>
+  <li><a class="gr-ref" href="#rule-else_clause">else_clause</a></li>
+  <li><a class="gr-ref" href="#rule-enum_decl">enum_decl</a></li>
+  <li><a class="gr-ref" href="#rule-EOF">EOF</a></li>
+  <li><a class="gr-ref" href="#rule-escape">escape</a></li>
+  <li><a class="gr-ref" href="#rule-exit_stmt">exit_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-expr">expr</a></li>
+  <li><a class="gr-ref" href="#rule-expr_cont">expr_cont</a></li>
+  <li><a class="gr-ref" href="#rule-expr_start_ahead">expr_start_ahead</a></li>
+  <li><a class="gr-ref" href="#rule-expr_stmt">expr_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-fat_lambda">fat_lambda</a></li>
+  <li><a class="gr-ref" href="#rule-field_decl">field_decl</a></li>
+  <li><a class="gr-ref" href="#rule-FLOAT">FLOAT</a></li>
+  <li><a class="gr-ref" href="#rule-float_exponent">float_exponent</a></li>
+  <li><a class="gr-ref" href="#rule-fn_body">fn_body</a></li>
+  <li><a class="gr-ref" href="#rule-fn_core">fn_core</a></li>
+  <li><a class="gr-ref" href="#rule-fn_type">fn_type</a></li>
+  <li><a class="gr-ref" href="#rule-for_else">for_else</a></li>
+  <li><a class="gr-ref" href="#rule-for_stmt">for_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-FSTR">FSTR</a></li>
+  <li><a class="gr-ref" href="#rule-fstr_embedded_expr">fstr_embedded_expr</a></li>
+  <li><a class="gr-ref" href="#rule-fstr_item_dq">fstr_item_dq</a></li>
+  <li><a class="gr-ref" href="#rule-fstr_item_sq">fstr_item_sq</a></li>
+  <li><a class="gr-ref" href="#rule-fstr_raw_escape">fstr_raw_escape</a></li>
+  <li><a class="gr-ref" href="#rule-fstr_text_dq">fstr_text_dq</a></li>
+  <li><a class="gr-ref" href="#rule-fstr_text_sq">fstr_text_sq</a></li>
+  <li><a class="gr-ref" href="#rule-header_expr">header_expr</a></li>
+  <li><a class="gr-ref" href="#rule-hex">hex</a></li>
+  <li><a class="gr-ref" href="#rule-hex_int">hex_int</a></li>
+  <li><a class="gr-ref" href="#rule-IDENT">IDENT</a></li>
+  <li><a class="gr-ref" href="#rule-if_stmt">if_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-if_tail">if_tail</a></li>
+  <li><a class="gr-ref" href="#rule-import_decl">import_decl</a></li>
+  <li><a class="gr-ref" href="#rule-import_name">import_name</a></li>
+  <li><a class="gr-ref" href="#rule-incdec_suffix">incdec_suffix</a></li>
+  <li><a class="gr-ref" href="#rule-INDENT">INDENT</a></li>
+  <li><a class="gr-ref" href="#rule-index_body">index_body</a></li>
+  <li><a class="gr-ref" href="#rule-index_suffix">index_suffix</a></li>
+  <li><a class="gr-ref" href="#rule-input_constraint">input_constraint</a></li>
+  <li><a class="gr-ref" href="#rule-input_count">input_count</a></li>
+  <li><a class="gr-ref" href="#rule-input_dec_stmt">input_dec_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-input_expr">input_expr</a></li>
+  <li><a class="gr-ref" href="#rule-input_item">input_item</a></li>
+  <li><a class="gr-ref" href="#rule-input_sep">input_sep</a></li>
+  <li><a class="gr-ref" href="#rule-input_stmt">input_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-input_target">input_target</a></li>
+  <li><a class="gr-ref" href="#rule-INT">INT</a></li>
+  <li><a class="gr-ref" href="#rule-int_exponent">int_exponent</a></li>
+  <li><a class="gr-ref" href="#rule-interpolation_text">interpolation_text</a></li>
+  <li><a class="gr-ref" href="#rule-item_assign_tail">item_assign_tail</a></li>
+  <li><a class="gr-ref" href="#rule-item_expr">item_expr</a></li>
+  <li><a class="gr-ref" href="#rule-iter_for_head">iter_for_head</a></li>
+  <li><a class="gr-ref" href="#rule-KEYWORD">KEYWORD</a></li>
+  <li><a class="gr-ref" href="#rule-keyword">keyword</a></li>
+  <li><a class="gr-ref" href="#rule-lambda_body">lambda_body</a></li>
+  <li><a class="gr-ref" href="#rule-lambda_params">lambda_params</a></li>
+  <li><a class="gr-ref" href="#rule-line_break">line_break</a></li>
+  <li><a class="gr-ref" href="#rule-line_comment">line_comment</a></li>
+  <li><a class="gr-ref" href="#rule-local_def">local_def</a></li>
+  <li><a class="gr-ref" href="#rule-loop_target">loop_target</a></li>
+  <li><a class="gr-ref" href="#rule-loop_targets">loop_targets</a></li>
+  <li><a class="gr-ref" href="#rule-match_body">match_body</a></li>
+  <li><a class="gr-ref" href="#rule-match_stmt">match_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-match_target_ahead">match_target_ahead</a></li>
+  <li><a class="gr-ref" href="#rule-member_suffix">member_suffix</a></li>
+  <li><a class="gr-ref" href="#rule-memo_def">memo_def</a></li>
+  <li><a class="gr-ref" href="#rule-method_def">method_def</a></li>
+  <li><a class="gr-ref" href="#rule-module_path">module_path</a></li>
+  <li><a class="gr-ref" href="#rule-mul_expr">mul_expr</a></li>
+  <li><a class="gr-ref" href="#rule-multi_assign">multi_assign</a></li>
+  <li><a class="gr-ref" href="#rule-NAME">NAME</a></li>
+  <li><a class="gr-ref" href="#rule-name_part">name_part</a></li>
+  <li><a class="gr-ref" href="#rule-name_start">name_start</a></li>
+  <li><a class="gr-ref" href="#rule-named_constant">named_constant</a></li>
+  <li><a class="gr-ref" href="#rule-named_type">named_type</a></li>
+  <li><a class="gr-ref" href="#rule-no_question">no_question</a></li>
+  <li><a class="gr-ref" href="#rule-not_expr">not_expr</a></li>
+  <li><a class="gr-ref" href="#rule-not_in">not_in</a></li>
+  <li><a class="gr-ref" href="#rule-or_expr">or_expr</a></li>
+  <li><a class="gr-ref" href="#rule-parallel_header_expr">parallel_header_expr</a></li>
+  <li><a class="gr-ref" href="#rule-param">param</a></li>
+  <li><a class="gr-ref" href="#rule-paren_body">paren_body</a></li>
+  <li><a class="gr-ref" href="#rule-pass_stmt">pass_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-placeholder">placeholder</a></li>
+  <li><a class="gr-ref" href="#rule-postfix">postfix</a></li>
+  <li><a class="gr-ref" href="#rule-power_expr">power_expr</a></li>
+  <li><a class="gr-ref" href="#rule-primary">primary</a></li>
+  <li><a class="gr-ref" href="#rule-primary_atom">primary_atom</a></li>
+  <li><a class="gr-ref" href="#rule-print_option">print_option</a></li>
+  <li><a class="gr-ref" href="#rule-print_sugar">print_sugar</a></li>
+  <li><a class="gr-ref" href="#rule-program">program</a></li>
+  <li><a class="gr-ref" href="#rule-range_expr">range_expr</a></li>
+  <li><a class="gr-ref" href="#rule-range_op">range_op</a></li>
+  <li><a class="gr-ref" href="#rule-rbrace_ahead">rbrace_ahead</a></li>
+  <li><a class="gr-ref" href="#rule-return_stmt">return_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-return_type">return_type</a></li>
+  <li><a class="gr-ref" href="#rule-rw_decl">rw_decl</a></li>
+  <li><a class="gr-ref" href="#rule-safe_index_suffix">safe_index_suffix</a></li>
+  <li><a class="gr-ref" href="#rule-same_line">same_line</a></li>
+  <li><a class="gr-ref" href="#rule-same_line_ident">same_line_ident</a></li>
+  <li><a class="gr-ref" href="#rule-same_line_stmt">same_line_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-semi_behind">semi_behind</a></li>
+  <li><a class="gr-ref" href="#rule-shift_expr">shift_expr</a></li>
+  <li><a class="gr-ref" href="#rule-SKIP">SKIP</a></li>
+  <li><a class="gr-ref" href="#rule-source_text">source_text</a></li>
+  <li><a class="gr-ref" href="#rule-stmt">stmt</a></li>
+  <li><a class="gr-ref" href="#rule-stmt_body">stmt_body</a></li>
+  <li><a class="gr-ref" href="#rule-stmt_boundary_ahead">stmt_boundary_ahead</a></li>
+  <li><a class="gr-ref" href="#rule-stmt_end">stmt_end</a></li>
+  <li><a class="gr-ref" href="#rule-stmt_expr">stmt_expr</a></li>
+  <li><a class="gr-ref" href="#rule-STR">STR</a></li>
+  <li><a class="gr-ref" href="#rule-str_char_dq">str_char_dq</a></li>
+  <li><a class="gr-ref" href="#rule-str_char_sq">str_char_sq</a></li>
+  <li><a class="gr-ref" href="#rule-suite">suite</a></li>
+  <li><a class="gr-ref" href="#rule-suite_body">suite_body</a></li>
+  <li><a class="gr-ref" href="#rule-suite_lambda_body">suite_lambda_body</a></li>
+  <li><a class="gr-ref" href="#rule-sym1">sym1</a></li>
+  <li><a class="gr-ref" href="#rule-sym2">sym2</a></li>
+  <li><a class="gr-ref" href="#rule-sym3">sym3</a></li>
+  <li><a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a></li>
+  <li><a class="gr-ref" href="#rule-target">target</a></li>
+  <li><a class="gr-ref" href="#rule-target_group">target_group</a></li>
+  <li><a class="gr-ref" href="#rule-testcase_marker">testcase_marker</a></li>
+  <li><a class="gr-ref" href="#rule-TOKEN">TOKEN</a></li>
+  <li><a class="gr-ref" href="#rule-top_def">top_def</a></li>
+  <li><a class="gr-ref" href="#rule-top_item">top_item</a></li>
+  <li><a class="gr-ref" href="#rule-tparam">tparam</a></li>
+  <li><a class="gr-ref" href="#rule-tparams">tparams</a></li>
+  <li><a class="gr-ref" href="#rule-tuple_type">tuple_type</a></li>
+  <li><a class="gr-ref" href="#rule-type">type</a></li>
+  <li><a class="gr-ref" href="#rule-type_alias">type_alias</a></li>
+  <li><a class="gr-ref" href="#rule-type_arg">type_arg</a></li>
+  <li><a class="gr-ref" href="#rule-type_close">type_close</a></li>
+  <li><a class="gr-ref" href="#rule-unary_expr">unary_expr</a></li>
+  <li><a class="gr-ref" href="#rule-unpack_for_head">unpack_for_head</a></li>
+  <li><a class="gr-ref" href="#rule-unpack_targets">unpack_targets</a></li>
+  <li><a class="gr-ref" href="#rule-value_list">value_list</a></li>
+  <li><a class="gr-ref" href="#rule-variant">variant</a></li>
+  <li><a class="gr-ref" href="#rule-while_stmt">while_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-whitespace">whitespace</a></li>
+  <li><a class="gr-ref" href="#rule-yes_no_stmt">yes_no_stmt</a></li>
+  <li><a class="gr-ref" href="#rule-yn_stmt">yn_stmt</a></li>
+</ul>
+
+</main>
+</div>
+
+<footer>
+  <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
+  <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
+</footer>
+
+</div>
+</body>
+</html>

@@ -160,6 +160,7 @@ def head(title, here_lib):
         ("../index.html", "概要", False),
         ("../guide.html", "言語ツアー", False),
         ("../reference.html", "リファレンス", False),
+        ("../grammar.html", "文法書", False),
         ("index.html", "ライブラリ", here_lib),
         ("../sugar.html", "糖衣集", False),
         ("../method-chain.html", "チェーン集", False),
@@ -211,6 +212,7 @@ def sidebar(current_slug):
     parts.append('  <ul class="side-list">')
     for href, label in [("../index.html", "概要"), ("../guide.html", "言語ツアー"),
                         ("../reference.html", "リファレンス"),
+                        ("../grammar.html", "文法書"),
                         ("../sugar.html", "糖衣集"),
                         ("../method-chain.html", "チェーン集"),
                         ("../editor.html", "エディタ連携")]:

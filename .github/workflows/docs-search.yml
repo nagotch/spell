@@ -13,4 +13,5 @@ jobs:
       - run: python3 tools/gen_docs_search.py --check
       - run: python3 tools/gen_lib_docs.py --links
       - run: python3 tools/gen_lib_docs.py --check
+      - run: python3 tools/gen_grammar_doc.py --check
       - run: python3 tools/check_docs_sync.py
