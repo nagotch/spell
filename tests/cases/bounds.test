@@ -2403,3 +2403,75 @@ SP
 [ "$(corrections proven)" = 0 ] || { echo "proven: $(corrections proven)"; exit 1; }
 [ "$(corrections kept)" = 16 ] || { echo "kept: $(corrections kept)"; exit 1; }
 
+
+=== std-unchecked-attr-rejected
+# `#[unchecked]`は標準ライブラリ専用。利用者コードでは未知の属性
+--- error
+#[unchecked]
+def f(a: [int]) -> int:
+    return a[5]
+--- message
+不明な属性`unchecked`です
+
+=== std-unchecked-reflexive-lt-keeps-check
+# 利用者の `__lt__` を使う整列は、添え字の検査を残す。
+# 反射的な比較（`<=`）は分割の走査を配列の外へ出すので、提出モードでも停止する
+--- runtime-error
+value class P:
+    x: int
+    def __lt__(ro self, o: P) -> bool:
+        return self.x <= o.x
+
+def main():
+    a = [P(1); 40]
+    a.sort()
+    print(a[0].x)
+--- message
+エラー: 添え字が範囲外です
+
+=== std-unchecked-submit-ir
+# 提出モードの IR は、組み込み型だけの整列・Dict の探査と挿入・入力の
+# 読み取りに範囲検査を持たない。利用者の添え字の検査は残る
+--- script
+[ "$SPELL_TEST_BACKEND" = llvm ] || exit 0
+cat > lib.sp <<'SP'
+d = Dict<int, int>()
+e = Dict<str, int>()
+n = in<int>
+a = read_ints(n)
+for x in a:
+    d[x] = x
+    e[f"{x}"] = x
+a.sort()
+print(d.has(1), e.has("1"), n)
+SP
+$SPELL -S -o lib.ll lib.sp || exit 1
+grep -q 'call void @spell_index_error' lib.ll && { echo "library check left"; exit 1; }
+cat > user.sp <<'SP'
+n = in<int>
+a = read_ints(n)
+print(a[n])
+SP
+$SPELL -S -o user.ll user.sp || exit 1
+grep -q 'call void @spell_index_error' user.ll || { echo "user check removed"; exit 1; }
+
+=== std-unchecked-dict-factory-inserts
+# 工場が同じ辞書へ挿入して表が作り直されても、探査は表を読み直す
+--- run
+d = Dict<int, int>()
+def make() -> int:
+    rw d
+    for i in 100:
+        d[100 + i] = i
+    return 7
+
+def main():
+    rw d
+    d = Dict<int, int>(() => make())
+    for i in 10:
+        d[i] = i
+    d[1000] += 1
+    print(d.len, d[1000], d[199])
+--- out
+111 8 99
+

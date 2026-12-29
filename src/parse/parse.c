@@ -3963,6 +3963,7 @@ static void class_decl(Function** cur) {
 // クラス本体のメンバを1つ読む（メソッド定義またはフィールド宣言）
 typedef struct {
     bool is_inline;
+    bool unchecked;
     bool property;
     char* intrinsic;
     char* doc;
@@ -3981,6 +3982,8 @@ static ParsedAttrs parse_attrs(void) {
         bool is_doc = name->len == 3 && !memcmp(name->str, "doc", 3);
         if (name->len == 6 && !memcmp(name->str, "inline", 6)) {
             attrs.is_inline = true;
+        } else if (spell_loading_prelude && name->len == 9 && !memcmp(name->str, "unchecked", 9)) {
+            attrs.unchecked = true;
         } else if (name->len == 8 && !memcmp(name->str, "property", 8)) {
             attrs.property = true;
         } else if ((name->len == 9 && !memcmp(name->str, "intrinsic", 9))
@@ -4051,6 +4054,7 @@ static void apply_attrs(Function* fn, ParsedAttrs attrs) {
     fn->lang_attr = attrs.lang;
     fn->attr_property = attrs.property;
     fn->attr_inline = attrs.is_inline;
+    fn->attr_unchecked = attrs.unchecked;
     fn->attr_intrinsic = attrs.intrinsic;
     fn->attr_doc = attrs.doc;
     fn->attr_cfg_debug = attrs.cfg_debug;

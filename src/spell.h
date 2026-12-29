@@ -1295,6 +1295,9 @@ struct Function {
     int fn_targ_count;
     // 属性記法 `#[...]`（`@` 繰り返し糖衣とは分離）
     bool attr_inline;
+    // `#[unchecked]`（標準ライブラリ専用）。添え字が範囲内と実装で保証できる
+    // 関数。LLVM の提出モードは範囲検査と負添え字の補正を出さない
+    bool attr_unchecked;
     char* attr_intrinsic;
     char* attr_doc;
     int attr_cfg_debug;

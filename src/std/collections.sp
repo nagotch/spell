@@ -69,6 +69,7 @@ value class Dict<K, V> {
     }
 
     #[doc("key が登録されているかを返す。登録はしない。")]
+    #[unchecked]
     def has(ro self, key: K) -> bool {
         cap = self.cap;
         if cap == 0 { return false; }
@@ -148,6 +149,7 @@ value class Dict<K, V> {
     }
 
     # 読み取り。キーが無ければ既定値を返すだけで登録しない
+    #[unchecked]
     def __getitem__(ro self, key: K) -> V {
         e = self.__probe_view__(key);
         if e >= 0 { return self.vs[e]; }
@@ -155,24 +157,28 @@ value class Dict<K, V> {
     }
 
     # 書き込み先として借りる。キーが無ければ既定値を登録する
+    #[unchecked]
     def __at__(self, key: K) -> rw V {
         e = self.__probe_update__(key);
         return self.vs[e];
     }
 
     # 参照クラスの値は、読み取りでも既定値を登録して共有する
+    #[unchecked]
     def __get_or_insert__(self, key: K) -> V {
         e = self.__probe_update__(key);
         return self.vs[e];
     }
 
     #[doc("key があれば Some(値)、無ければ None を返す。登録はしない。")]
+    #[unchecked]
     def get(ro self, key: K) -> Option<V> {
         e = self.__probe_view__(key);
         if e < 0 { return None; }
         return Some(self.vs[e]);
     }
 
+    #[unchecked]
     def __setitem__(self, key: K, v: V) {
         # __mixed_hash と __find_slot の中身をここへ埋め込んである（has と
         # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
@@ -209,6 +215,7 @@ value class Dict<K, V> {
     # 2回だった）。ミスのときに工場の前後で2回探査する理由も
     # __getitem__ と同じ（工場が同じキーを入れていたら、その要素を
     # 使う）。探査の埋め込みも has / __getitem__ と同じ形
+    #[unchecked]
     def __probe_update__(self, key: K) -> int {
         m = 6364136223846793005;
         a = 1442695036593996111;
@@ -248,6 +255,7 @@ value class Dict<K, V> {
     }
 
     # 融合した読み取り用。欠落時は未使用の末尾枠にだけ既定値を置く
+    #[unchecked]
     def __probe_read__(self, key: K) -> int {
         e = self.__probe_view__(key);
         if e >= 0 { return e; }
@@ -271,6 +279,7 @@ value class Dict<K, V> {
     # 実体化したキーで通常の __getitem__ / __probe_update__ へ
     # フォールバックする）。キーに対しては __hash__ と __eq__ の
     # 読み取りしか行わない。埋め込み探査は has / __getitem__ と同じ形
+    #[unchecked]
     def __probe_view__(ro self, key: K) -> int {
         m = 6364136223846793005;
         a = 1442695036593996111;
@@ -345,6 +354,7 @@ value class Dict<K, V> {
         }
     }
 
+    #[unchecked]
     def __insert_entry(self, key: K, h: int, v: V) {
         # 負荷率（tombstone 込み）が 2/3 を超えるなら再構築する
         if (self.used + 1) * 3 > self.cap * 2 { self.__grow_table(); }
@@ -372,6 +382,7 @@ value class Dict<K, V> {
         self.count = self.count + 1;
     }
 
+    #[unchecked]
     def __grow_table(self) {
         if self.tomb > 0 {
             w = 0;
@@ -798,6 +809,7 @@ value class OrderedMap<K, V> {
     }
 
     #[doc("key が登録されているかを返す。登録はしない。")]
+    #[unchecked]
     def has(ro self, key: K) -> bool {
         if self.count == 0 { return false; }
         bi = self.__find_bucket(key);
@@ -859,6 +871,7 @@ value class OrderedMap<K, V> {
 
     # 読み取り。キーが無ければ既定値を返すだけで登録しない（Dict と同じ）。
     # 書き込み先として使うときだけ __at__ が登録する
+    #[unchecked]
     def __getitem__(ro self, key: K) -> V {
         if self.count == 0 { return self.factory(); }
         bi = self.__find_bucket(key);
@@ -872,6 +885,7 @@ value class OrderedMap<K, V> {
 
     # 値が参照クラスのときの読み取り（型検査が d[k] をこちらにする）と __at__ の登録。
     # キーが無ければ既定値を登録して、その値を返す
+    #[unchecked]
     def __get_or_insert__(self, key: K) -> V {
         if self.count == 0 {
             v = self.factory();
@@ -903,6 +917,7 @@ value class OrderedMap<K, V> {
     }
 
     # 書き込み先として借りる。キーが無ければ既定値を登録する
+    #[unchecked]
     def __at__(self, key: K) -> rw V {
         self.__get_or_insert__(key);
         bi = self.__find_bucket(key);
@@ -911,6 +926,7 @@ value class OrderedMap<K, V> {
     }
 
     #[doc("key に対応する値を Option で返す。登録はしない。")]
+    #[unchecked]
     def get(ro self, key: K) -> Option<V> {
         if self.count == 0 { return None; }
         bi = self.__find_bucket(key);
@@ -922,6 +938,7 @@ value class OrderedMap<K, V> {
         return None;
     }
 
+    #[unchecked]
     def __setitem__(self, key: K, v: V) {
         if self.count == 0 {
             self.kbuckets.append([key]);

@@ -242,6 +242,7 @@ struct Loop {
 };
 
 static Function* cur_fn;
+static bool unchecked_index; // cur_fn の添え字は検査しない
 static Buf entry_buf; // alloca
 static Buf body_buf;
 static Slot* slots;
@@ -254,8 +255,48 @@ static Scope* scope;
 static char cur_ret; // 'v' = void、'i'、'p'、'4' = main の i32
 static bool saved_location; // この関数が入口で実行位置を退避したか
 
+// 比較とハッシュに利用者の定義が入らない型か
+static bool builtin_ordered(Type* t) {
+    if (!t) {
+        return false;
+    }
+    switch (t->kind) {
+        case TY_INT:
+        case TY_I32:
+        case TY_U8:
+        case TY_CHAR:
+        case TY_INF:
+        case TY_FLOAT:
+            return true;
+        case TY_ARRAY:
+            return builtin_ordered(t->elem);
+        case TY_TUPLE:
+            for (int i = 0; i < t->count; i++) {
+                if (!builtin_ordered(t->elems[i])) {
+                    return false;
+                }
+            }
+            return true;
+        case TY_CLASS:
+            return is_str_type(t) || class_has_lang(t->klass, "bool");
+        default:
+            return false;
+    }
+}
+
+// `#[unchecked]` の関数の添え字を検査なしにするか。第 1 型引数（配列の要素型・
+// Dict のキー型）に利用者の `__lt__` や `__eq__` があると、比較が矛盾して
+// 範囲外へ出うるので、検査を残す
+static bool index_unchecked(Function* fn) {
+    if (!fn || !fn->attr_unchecked || debug_checks) {
+        return false;
+    }
+    return !fn->klass || builtin_ordered(fn->klass->targs[0]);
+}
+
 static void fn_begin(Function* fn) {
     cur_fn = fn;
+    unchecked_index = index_unchecked(fn);
     entry_buf.n = 0;
     body_buf.n = 0;
     if (entry_buf.p) entry_buf.p[0] = 0;
@@ -856,7 +897,7 @@ static void store_elem(Type* arr_type, V ptr, V val) {
 
 // 添え字の正規化と検査。許可範囲は -len..len-1。idx は正規化済みの添え字（i64）を返す
 static V index_checked(Node* node, V arr, V idx) {
-    if (node->idx_trusted) {
+    if (node->idx_trusted || unchecked_index) {
         return idx;
     }
     long c;

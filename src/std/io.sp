@@ -35,6 +35,7 @@ def __ensure_stdin() {
 # 文字の位置」で、最後に終端の1文字分を進めて __stdin_pos へ戻す
 #[cfg(not(debug))]
 #[doc("標準入力から整数を n 個読み、配列で返す。")]
+#[unchecked]
 def read_ints(n: int) -> [int] {
     rw __stdin_pos
     a = [0; n];
@@ -177,6 +178,7 @@ def print_yn(b: bool) {
 
 #[cfg(not(debug))]
 #[doc("標準入力から空白を読み飛ばして整数を1個読む。")]
+#[unchecked]
 def read_int() -> int {
     rw __stdin_pos
     if !__stdin_ready { __ensure_stdin(); }

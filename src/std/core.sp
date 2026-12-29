@@ -814,6 +814,7 @@ class array<T> {
         self.__sort_intro(lo, hi, depth);
     }
 
+    #[unchecked]
     def __sort_intro(self, lo: int, hi: int, depth: int) {
         depth := depth;
         while hi - lo > 12 {
@@ -861,6 +862,7 @@ class array<T> {
     }
 
     # [lo, hi) を最大ヒープにして末尾から取り出す。
+    #[unchecked]
     def __sort_heap(self, lo: int, hi: int) {
         n = hi - lo;
         start = n / 2;
@@ -875,6 +877,7 @@ class array<T> {
         }
     }
 
+    #[unchecked]
     def __sort_sift(self, lo: int, root: int, n: int) {
         while root < n / 2 {
             child = root * 2 + 1;
