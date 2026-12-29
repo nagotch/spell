@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>チェーン集 — spell</title>
+<meta name="description" content="spell のメソッドチェーンまとめです。配列の変換と集約、文字列とグリッド、競プロの定番レシピ、破壊的メソッドとの区別を扱います。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script defer src="search.js"></script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="mast">
+  <a class="brand" href="index.html">spell<span class="dot">.</span></a>
+  <nav>
+    <a href="index.html">概要</a>
+    <a href="guide.html">言語ツアー</a>
+    <a href="reference.html">リファレンス</a>
+    <a href="lib/index.html">ライブラリ</a>
+    <a href="sugar.html">糖衣集</a>
+    <a href="method-chain.html" class="here">チェーン集</a>
+    <a href="editor.html">エディタ連携</a>
+    <a href="https://github.com/nagotch/spell">GitHub</a>
+  </nav>
+</header>
+
+<div class="layout">
+<aside class="side">
+  <p class="side-h">このページ</p>
+  <ul class="side-list">
+    <li><a href="#s01">基本の書き方</a></li>
+    <li><a href="#s02">配列の変換・加工</a></li>
+    <li><a href="#s03">集約・判定</a></li>
+    <li><a href="#s04">文字列と2次元グリッド</a></li>
+    <li><a href="#s05">競プロ定番レシピ</a></li>
+    <li><a href="#s06">非破壊と破壊の区別</a></li>
+    <li><a href="#s07">速さの注意</a></li>
+  </ul>
+  <p class="side-h">ドキュメント</p>
+  <ul class="side-list">
+    <li><a href="index.html">概要</a></li>
+    <li><a href="guide.html">言語ツアー</a></li>
+    <li><a href="reference.html">リファレンス</a></li>
+    <li><a href="lib/index.html">ライブラリ</a></li>
+    <li><a href="sugar.html">糖衣集</a></li>
+    <li><a href="method-chain.html" class="here">チェーン集</a></li>
+    <li><a href="editor.html">エディタ連携</a></li>
+    <li><a href="https://github.com/nagotch/spell/blob/main/docs/language-design.md">設計メモ</a></li>
+  </ul>
+</aside>
+<main class="main">
+
+<h1 class="page" id="search-メソッドチェーン集">メソッドチェーン集</h1>
+<p class="lede">
+  競技プログラミングでよく使うメソッドチェーンをまとめたページです。書き方、配列・文字列・グリッドの操作、定番レシピ、
+  書き換えるメソッドとの区別の順に並べています。型ごとの全メソッドは<a href="lib/index.html">ライブラリ</a>を参照してください。
+</p>
+
+<h2 id="s01"><span class="no">01</span>基本の書き方</h2>
+<p>
+  処理を左から右へ「元のデータ → 変換 → 集約」の順につなげて書くのが spell の基本です。引数の無いプロパティ（<code>len</code> <code>rev</code> <code>sorted</code> <code>unique</code> <code>cumsum</code> <code>sum</code> <code>min</code> <code>max</code> <code>any</code> <code>all</code> など）は括弧を省略できます。
+</p>
+
+<h3 id="chain-oneline">1行で書く</h3>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [5, -2, 8, -1, 3]
+print(a.filter(_ &gt; 0).map(_ * 10).sorted)
+print(a.filter(_ &gt; 0).map(_ * 10).sorted.rev[0])
+print(a.map(abs(_)).unique.sum)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>30 50 80
+80
+19</pre>
+</figure>
+
+<h3 id="chain-multiline">改行して書く</h3>
+<p>
+  改行できるのは括弧 <code>()</code> <code>[]</code> の中か、行末が <code>.</code> のときです。括弧で全体を囲むと、行頭を <code>.</code> にそろえて書けます。引数の括弧の中で改行する形も使えます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [5, -2, 8, -1, 3]
+x = (a
+    .filter(_ &gt; 0)
+    .map(_ * _)
+    .sum)
+y = a.
+    filter(_ &lt; 0).
+    map(-_).
+    sum
+z = a.map(
+    _ + 100
+).max
+print(x, y, z)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>98 3 108</pre>
+</figure>
+<p>
+  括弧の外で行頭に <code>.</code> を置くと、前の行で文が終わったとみなされてエラーになります。
+</p>
+
+<figure class="code">
+  <figcaption>LEADING.SP</figcaption>
+<pre>a = [1, 2, 3]
+b = a
+    .map(_ * 2)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>コンパイラの出力</figcaption>
+<pre>leading.sp:3:5: エラー: 数値が必要ですが、`.`が見つかりました
+3 |     .map(_ * 2)
+  |     ^</pre>
+</figure>
+
+<h3 id="chain-lambda">関数の渡し方</h3>
+<table>
+  <tr><th>書き方</th><th>意味</th><th>向く場面</th></tr>
+  <tr><td><code>_ * 2</code></td><td><code>x =&gt; x * 2</code> と同じ</td><td>引数が1つの短い式</td></tr>
+  <tr><td><code>_1 + _2</code></td><td><code>(x, y) =&gt; x + y</code> と同じ</td><td>比較関数や <code>scan</code></td></tr>
+  <tr><td><code>p =&gt; p[1] * p[0]</code></td><td>名前つきの式ラムダ</td><td>同じ引数を何度も使う、入れ子にする</td></tr>
+  <tr><td><code>score</code></td><td>関数名をそのまま渡す</td><td>処理に名前を付けたい</td></tr>
+  <tr><td><code>x =&gt;:</code> とインデント</td><td>複数文のラムダ（<code>return</code> が必要）</td><td>分岐や途中の変数が要る</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>def digit_sum(x: int) -&gt; int:
+    s = 0
+    n := x
+    while n &gt; 0:
+        s += n % 10
+        n /= 10
+    return s
+
+a = [19, 3, 100, 47]
+print(a.map(digit_sum))
+print(a.sorted_by(x =&gt; (digit_sum(x), x)))
+print(a.sorted_with(_1 &gt; _2))
+b = a.map(x =&gt;:
+    if x % 2 == 0:
+        return x / 2
+    return x * 3 + 1
+).sorted
+print(b)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>10 3 1 11
+100 3 19 47
+100 47 19 3
+10 50 58 142</pre>
+</figure>
+<p>
+  プレースホルダのラムダは入れ子にできません。入れ子にするときは外側を <code>=&gt;</code> で書きます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>rows = [[1, 2], [3], [4, 5, 6]]
+print(rows.map(row =&gt; row.map(_ * 10)))
+print(rows.map(_.sum))
+print(rows.count_if(row =&gt; row.any(_ % 3 == 0)))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>10 20
+30
+40 50 60
+3 3 15
+2</pre>
+</figure>
+<p>
+  ラムダは外の値を読めます。関数内のローカル変数は、ラムダを作った時点の値が<strong>コピー</strong>されて捕捉されます（<a href="reference.html#s06">リファレンス §06</a>）。
+</p>
+
+<h2 id="s02"><span class="no">02</span>配列の変換・加工</h2>
+<p>
+  ここに挙げる操作は元の配列を変えず、新しい配列を返します。結果にそのまま次のメソッド・添え字・スライスを続けられます。個別の仕様は <a href="lib/array.html">array&lt;T&gt;</a> を参照してください。
+</p>
+<table>
+  <tr><th>書き方</th><th>結果</th></tr>
+  <tr><td><code>a.map(f)</code></td><td>各要素に <code>f</code> を適用する。要素の型は変わってよい</td></tr>
+  <tr><td><code>a.filter(pred)</code></td><td>条件を満たす要素だけを元の順で残す</td></tr>
+  <tr><td><code>a.sorted</code></td><td>昇順（安定ではない）</td></tr>
+  <tr><td><code>a.sorted_by(key)</code></td><td>キーの昇順（安定）。キーは要素ごとに1回だけ評価</td></tr>
+  <tr><td><code>a.sorted_with(cmp)</code></td><td><code>cmp(x, y)</code> が真なら x が前（安定）</td></tr>
+  <tr><td><code>a.rev</code></td><td>逆順</td></tr>
+  <tr><td><code>a.unique</code></td><td>最初の出現順を保って重複を除く（ソートはしない）</td></tr>
+  <tr><td><code>a.cumsum</code></td><td>累積和。長さは元と同じ（先頭の 0 は付かない）</td></tr>
+  <tr><td><code>a.scan(f)</code></td><td>先頭要素を種にした <code>f</code> の累積。型は要素型のまま</td></tr>
+  <tr><td><code>a[l:r]</code></td><td>部分配列。<code>a[:k]</code> <code>a[k:]</code> <code>a[-k:]</code>。範囲外は端に丸める</td></tr>
+  <tr><td><code>a + b</code> / <code>a * k</code></td><td>連結 / 繰り返し</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [3, 1, 4, 1, 5, 9, 2, 6]
+print(a.map(_ * 2))
+print(a.filter(_ % 2 == 1))
+print(a.sorted)
+print(a.sorted.rev)
+print(a.sorted_by(x =&gt; (x % 3, x)))
+print(a.unique)
+print(a.cumsum)
+print(a.scan(max(_1, _2)))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>6 2 8 2 10 18 4 12
+3 1 1 5 9
+1 1 2 3 4 5 6 9
+9 6 5 4 3 2 1 1
+3 6 9 1 1 4 2 5
+3 1 4 5 9 2 6
+3 4 8 9 14 23 25 31
+3 3 4 4 5 9 9 9</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [10, 20, 30, 40, 50]
+print(a[:2], a[2:], a[-2:])
+print(a[1:4].map(_ + 1))
+print([0] + a.cumsum)
+print([a[i] for i in (0..a.len).step(2)])</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>10 20 30 40 50 40 50
+21 31 41
+0 10 30 60 100 150
+10 30 50</pre>
+</figure>
+
+<h3 id="chain-comprehension">内包表記と組み合わせる</h3>
+<p>
+  添字を使う変換や、複数の条件は内包表記で書き、結果にメソッドを続けます。添字は <code>.enum</code> で受け取ります。<code>for</code> 節は1つだけです。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [4, 7, 1, 8]
+print([i for i, x in a.enum if x % 2 == 0])
+print([i * x for i, x in a.enum].sum)
+print([a[i + 1] - a[i] for i in a.len - 1].max)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 3
+33
+7</pre>
+</figure>
+
+<h3 id="chain-missing">無いメソッドと代わりの書き方</h3>
+<p>
+  次の名前のメソッドは配列にありません。右の形で書きます。
+</p>
+<table>
+  <tr><th>やりたいこと</th><th>spell での書き方</th></tr>
+  <tr><td>take / drop</td><td><code>a[:k]</code> / <code>a[k:]</code></td></tr>
+  <tr><td>reverse</td><td><code>a.rev</code></td></tr>
+  <tr><td>enumerate</td><td><code>for i, x in a.enum:</code> / <code>[... for i, x in a.enum]</code></td></tr>
+  <tr><td>zip</td><td><code>for x, y in zip(a, b):</code>（<code>for</code> 文だけ）。内包表記では添字を使う</td></tr>
+  <tr><td>flat_map / flatten</td><td><code>for</code> 文と <code>append</code>。小さければ <code>a.map(f).sum</code></td></tr>
+  <tr><td>fold / reduce</td><td><code>for</code> 文。要素と同じ型なら <code>a.scan(f)[-1]</code>（空配列はエラー）</td></tr>
+  <tr><td>index</td><td><code>a.find_if(_ == v)</code>（無ければ -1）</td></tr>
+  <tr><td>group_by</td><td><code>Dict</code> に積む（<a href="#recipe-group">レシピ</a>）</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [1, 2, 3]
+b = [10, 20, 30]
+for x, y in zip(a, b):
+    print(x * y, end=" ")
+print("")
+print([a[i] * b[i] for i in min(a.len, b.len)].sum)
+
+flat: [int] = []
+for x in a:
+    for y in [x] * x:
+        flat.append(y)
+print(flat)
+print(a.map([_, -_]).sum)
+print(a.scan(_1 * _2)[-1])</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>10 40 90 
+140
+1 2 2 3 3 3
+1 -1 2 -2 3 -3
+6</pre>
+</figure>
+<p>
+  <code>[[T]]</code> の <code>sum</code> は行を順に連結します。1行足すたびに新しい配列ができるので、要素が多いときは <code>append</code> のループを使います。行が0個の <code>[[T]]</code> に対する <code>sum</code> は実行時エラーです。
+</p>
+
+<h2 id="s03"><span class="no">03</span>集約・判定</h2>
+<table>
+  <tr><th>書き方</th><th>結果</th><th>空配列</th></tr>
+  <tr><td><code>a.len</code></td><td>要素数</td><td>0</td></tr>
+  <tr><td><code>a.sum</code></td><td>合計（<code>[str]</code> は連結）</td><td><code>[int]</code> <code>[inf]</code> は 0。ほかはエラー</td></tr>
+  <tr><td><code>a.sum(l..r)</code></td><td><code>[int]</code> の区間和</td><td>0</td></tr>
+  <tr><td><code>a.min</code> / <code>a.max</code></td><td>最小 / 最大</td><td>実行時エラー</td></tr>
+  <tr><td><code>a.min_by(key)</code> / <code>a.max_by(key)</code></td><td>キーが最小 / 最大の要素（同点は先の要素）</td><td>実行時エラー</td></tr>
+  <tr><td><code>a.count(v)</code></td><td><code>v</code> と等しい要素数</td><td>0</td></tr>
+  <tr><td><code>a.count_if(pred)</code></td><td>条件を満たす要素数</td><td>0</td></tr>
+  <tr><td><code>a.any(pred)</code> / <code>a.any</code></td><td>1つでも真か（短絡）</td><td><code>false</code></td></tr>
+  <tr><td><code>a.all(pred)</code> / <code>a.all</code></td><td>すべて真か（短絡）</td><td><code>true</code></td></tr>
+  <tr><td><code>a.find_if(pred)</code></td><td>最初に条件を満たす添字</td><td>-1</td></tr>
+  <tr><td><code>v in a</code></td><td>含まれるか</td><td><code>false</code></td></tr>
+</table>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [3, 1, 4, 1, 5, 9, 2, 6]
+print(a.len, a.sum, a.min, a.max)
+print(a.count(1), a.count_if(_ &gt; 3), a.find_if(_ &gt; 3), a.find_if(_ &gt; 10))
+print(a.any(_ &gt; 8), a.all(_ &gt; 0), 7 in a)
+print(a.sum(2..5), a.sum(2..=5))
+print(a.min_by(abs(_ - 5)), a.max_by(_ % 5))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>8 31 1 9
+2 4 2 -1
+true true false
+10 19
+5 4</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>例 — 空配列</figcaption>
+<pre>e: [int] = []
+print(e.sum, e.count_if(_ &gt; 0), e.any, e.all, e.find_if(_ == 1))
+a = [-3, -8]
+print(a.filter(_ &gt; 0).sum)
+pos = a.filter(_ &gt; 0)
+print(pos.max if pos.len &gt; 0 else -1)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 0 false true -1
+0
+-1</pre>
+</figure>
+
+<h2 id="s04"><span class="no">04</span>文字列と2次元グリッド</h2>
+
+<h3 id="chain-str">文字列</h3>
+<p>
+  <code>split(sep)</code> は <code>[str]</code> を返すので、そこから配列のチェーンを続けられます。<code>join</code> は配列側ではなく<strong>区切り文字列のメソッド</strong>で、<code>[str]</code> を受け取ります。<code>str</code> そのものには <code>map</code> や <code>filter</code> が無いので、内包表記 <code>[c for c in s]</code> で配列にします。
+</p>
+<table>
+  <tr><th>書き方</th><th>結果</th></tr>
+  <tr><td><code>s.split(sep)</code></td><td>分割（空の部分も残す）</td></tr>
+  <tr><td><code>sep.join(a)</code></td><td><code>[str]</code> を連結</td></tr>
+  <tr><td><code>s.strip</code> / <code>s.upper</code> / <code>s.lower</code> / <code>s.rev</code></td><td>新しい文字列</td></tr>
+  <tr><td><code>s.replace(old, new)</code></td><td>すべて置換</td></tr>
+  <tr><td><code>s.count(t)</code> / <code>s.find(t)</code></td><td>出現回数 / 最初の位置（無ければ -1）</td></tr>
+  <tr><td><code>s.starts_with(t)</code> / <code>s.ends_with(t)</code></td><td>前方一致 / 後方一致</td></tr>
+  <tr><td><code>s.to_int</code></td><td>整数にする</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>line = "  10,20,,30  "
+print(line.strip.split(",").filter(_.len &gt; 0).map(_.to_int).sum)
+words = "banana apple cherry".split(" ")
+print(",".join(words.sorted.map(_.upper)))
+s = "mississippi"
+chars = [c for c in s]
+print("".join(chars.unique))
+print("".join(chars.sorted))
+print(chars.count_if(_ == "s"), s == s.rev)
+print(" ".join([1, 2, 3].map(f"&lt;{_}&gt;")))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>60
+APPLE,BANANA,CHERRY
+misp
+iiiimppssss
+4 false
+&lt;1&gt; &lt;2&gt; &lt;3&gt;</pre>
+</figure>
+
+<h3 id="chain-grid">2次元グリッド</h3>
+<p>
+  <code>transpose</code> / <code>rotate_cw</code> / <code>rotate_ccw</code> は <code>[str]</code> と <code>[[T]]</code> の両方に使える、括弧なしのプロパティです。行の長さがそろっていないと実行時エラーになります。<code>[str]</code> を <code>print</code> すると空白区切りの1行になるので、行ごとに出すには <code>for</code> を使います。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>g = ["#..", "##.", "..."]
+for row in g.rotate_cw:
+    print(row)
+print(g.transpose)
+print(g.map(_.count("#")))
+print(g.transpose.map(_.count("#")))
+print(g.map(_.count("#")).sum, g.any("###" in _))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>.##
+.#.
+...
+##. .#. ...
+1 2 0
+2 1 0
+3 false</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [[1, 2, 3], [4, 5, 6]]
+print(a.transpose)
+print(a.rotate_ccw)
+print(a.map(_.sum))
+print(a.transpose.map(_.sum))
+print(a.map(_.max).max, a.map(row =&gt; row.map(_ % 2)))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 4
+2 5
+3 6
+3 6
+2 5
+1 4
+6 15
+5 7 9
+6 1 0 1
+0 1 0</pre>
+</figure>
+
+<h2 id="s05"><span class="no">05</span>競プロ定番レシピ</h2>
+
+<h3 id="recipe-compress">座標圧縮</h3>
+<p>
+  <code>unique.sorted</code> で値の一覧を作り、各値の位置を <a href="lib/first_true.html">first_true</a> の二分探索で求めます。全体で O(n log n) です。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [500, 10, 500, 300]
+xs = a.unique.sorted
+r = a.map(v =&gt; first_true(0..xs.len, i =&gt; xs[i] &gt;= v))
+print(xs)
+print(r)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>10 300 500
+2 0 2 1</pre>
+</figure>
+
+<h3 id="recipe-freq">頻度の集計</h3>
+<p>
+  <a href="lib/dict.html">Dict</a> に数え上げてから、<code>keys</code>（挿入順の配列）をチェーンで加工します。値の種類が多いときに <code>a.unique.map(v =&gt; a.count(v))</code> と書くと、要素数×種類数の時間がかかります。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [3, 1, 3, 2, 3, 1]
+cnt = Dict&lt;int, int&gt;()
+for x in a:
+    cnt[x] += 1
+keys = cnt.keys
+print(keys.sorted)
+print(keys.max_by(cnt[_]))
+print(keys.sorted_by(k =&gt; (-cnt[k], k)))
+print(keys.map(cnt[_] * (cnt[_] - 1) / 2).sum)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 2 3
+3
+3 1 2
+4</pre>
+</figure>
+<p>
+  値が 0 から m−1 に収まるなら、配列で数えるほうが速く書けます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>s = "abracadabra"
+cnt = [0] * 26
+for c in s:
+    cnt[c - "a"] += 1
+print(cnt.count_if(_ &gt; 0), cnt.max)
+print("a" + cnt.find_if(_ == cnt.max))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>5 5
+a</pre>
+</figure>
+
+<h3 id="recipe-group">グループ分け</h3>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>words = ["apple", "bob", "ant", "cat", "bee"]
+groups = Dict&lt;str, [str]&gt;()
+for w in words:
+    groups[w[0]].append(w)
+for k in groups.keys.sorted:
+    print(k, groups[k].sorted)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>a ant apple
+b bee bob
+c cat</pre>
+</figure>
+
+<h3 id="recipe-grid">グリッドの変換</h3>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>h, w = in
+g = in&lt;str&gt;[h]
+print(g.map(_.count(".")).sum)
+big: [str] = []
+for row in g:
+    wide = "".join([c * 2 for c in row])
+    big.append(wide)
+    big.append(wide)
+for row in big:
+    print(row)
+b = g.map(row =&gt; [c == "#" for c in row])
+print(b.map(_.count(true)))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>入力</figcaption>
+<pre>2 3
+#.#
+..#</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3
+##..##
+##..##
+....##
+....##
+2 1</pre>
+</figure>
+
+<h3 id="recipe-cond">条件付きの総和・最大値</h3>
+<p>
+  絞ってから <code>sum</code> / <code>max</code> をつなぐか、内包表記で書きます。条件に合う要素が無いと <code>max</code> は実行時エラーになるので、番兵を足すか <code>len</code> を確かめます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [12, 7, 9, 20, 3]
+print(a.filter(_ % 3 == 0).sum)
+print([x * x for x in a if x &gt; 8].sum)
+print((a.filter(_ &lt; 10) + [-1]).max)
+print((a.filter(_ &gt; 100) + [-1]).max)
+w = [2, 1, 3, 5, 1]
+print([w[i] for i, x in a.enum if x &gt;= 9].sum)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>24
+625
+9
+-1
+10</pre>
+</figure>
+
+<h3 id="recipe-sortkey">キーで並べて取り出す</h3>
+<p>
+  複数のキーはタプルにします。降順にしたい整数キーは符号を反転します。<code>sorted_by</code> は安定なので、同点の要素は元の順に残ります。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>ps = [("carol", 70), ("alice", 90), ("bob", 70), ("dave", 85)]
+ranked = ps.sorted_by(p =&gt; (-p[1], p[0]))
+print(ranked.map(_[0]))
+print(ranked[:2].map(_[0]))
+print(ps.filter(_[1] &gt;= 80).map(_[0]).sorted)
+print(ps.max_by(_[1])[0], ps.min_by(_[1])[0])</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>alice dave bob carol
+alice dave
+alice dave
+alice carol</pre>
+</figure>
+
+<h3 id="recipe-order">添字を並べる（順位）</h3>
+<p>
+  元の位置が必要なときは、要素ではなく添字の配列を並べます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [40, 10, 30, 20]
+order = [i for i in a.len].sorted_by(a[_])
+print(order)
+rank = [0] * a.len
+for r, i in order.enum:
+    rank[i] = r
+print(rank)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>1 3 2 0
+3 0 2 1</pre>
+</figure>
+
+<h3 id="recipe-prefix">累積和と隣り合う要素</h3>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>a = [2, -5, 3, 4, -1]
+pre = [0] + a.cumsum
+print(pre)
+print(pre.max - pre.min)
+print([a[i] + a[i + 1] for i in a.len - 1].max)
+print(a.cumsum.count_if(_ &lt; 0))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>0 2 -3 0 4 3
+7
+7
+1</pre>
+</figure>
+
+<h2 id="s06"><span class="no">06</span>非破壊と破壊の区別</h2>
+<p>
+  チェーンにできるのは<strong>値を返すメソッド</strong>です。配列を書き換える操作は対象の変数に対して単独の文で書きます。
+</p>
+<table>
+  <tr><th>やりたいこと</th><th>値を返す（元は変わらない）</th><th>書き換える（破壊的）</th></tr>
+  <tr><td>昇順に並べる</td><td><code>a.sorted</code></td><td><code>a.sort()</code>（値なし）</td></tr>
+  <tr><td>キーで並べる</td><td><code>a.sorted_by(key)</code></td><td><code>a.sort_by(key)</code>（値なし）</td></tr>
+  <tr><td>比較関数で並べる</td><td><code>a.sorted_with(cmp)</code></td><td><code>a.sort_with(cmp)</code>（値なし）</td></tr>
+  <tr><td>末尾に足す</td><td><code>a + [v]</code></td><td><code>a.append(v)</code>（新しい要素数を返す）</td></tr>
+  <tr><td>末尾を取る</td><td><code>a[-1]</code> / <code>a[:-1]</code></td><td><code>a.pop()</code>（取り除いた要素を返す）</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption>例 — 値を返す形と書き換える形</figcaption>
+<pre>a = [3, 1, 2]
+b = a.sorted
+print(a, b)
+a.sort()
+print(a)
+a.append(0)
+print(a)
+x = a.pop()
+print(x, a)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3 1 2 1 2 3
+1 2 3
+1 2 3 0
+0 1 2 3</pre>
+</figure>
+<p>
+  <code>sort()</code> は値を返さないので、結果を受け取ったり後ろにつなげたりできません。
+</p>
+
+<figure class="code">
+  <figcaption>SORTVALUE.SP</figcaption>
+<pre>a = [3, 1, 2]
+b = a.sort()</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>コンパイラの出力</figcaption>
+<pre>sortvalue.sp:2:7: エラー: 戻り値のない呼び出しは値として使えません
+2 | b = a.sort()
+  |       ^^^^</pre>
+</figure>
+<p>
+  <code>append</code> の対象は変数・フィールド・配列の要素に限ります。チェーンの途中の一時的な配列には足せないので、<code>+</code> を使います。
+</p>
+
+<figure class="code">
+  <figcaption>TEMPAPPEND.SP</figcaption>
+<pre>a = [3, 1, 2]
+a.map(_ * 2).append(1)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>コンパイラの出力</figcaption>
+<pre>tempappend.sp:2:14: エラー: `append`の対象は変数・フィールド・配列の要素でなければなりません
+2 | a.map(_ * 2).append(1)
+  |              ^^^^^^</pre>
+</figure>
+<p>
+  反対に、次の形はエラーになりません。<code>a.sorted.sort()</code> は一時的なコピーを並べて捨てるだけで、<code>a</code> は変わりません。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 効果の無い書き方</figcaption>
+<pre>a = [3, 1, 2]
+a.sorted.sort()
+print(a)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>3 1 2</pre>
+</figure>
+
+<h3 id="chain-value">値セマンティクスと引数</h3>
+<p>
+  代入した配列は独立した値です。無印の引数は読み取り専用なので、非破壊のメソッドは自由に呼べますが、書き換えには <code>rw</code> が必要です。手元のコピーを変えるなら <code>a := a</code> と書きます。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>def top2(a: [int]) -&gt; [int]:
+    return a.sorted.rev[:2]
+
+def local_sort(a: [int]) -&gt; int:
+    a := a
+    a.sort()
+    return a[0]
+
+def sort_in_place(rw a: [int]):
+    a.sort()
+
+a = [5, 9, 1]
+b = a
+b.append(7)
+print(a, b.len)
+print(top2(a), local_sort(a), a)
+sort_in_place(a)
+print(a)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>5 9 1 4
+9 5 1 5 9 1
+1 5 9</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>READONLY.SP</figcaption>
+<pre>def f(a: [int]):
+    a.sort()
+
+f([2, 1])</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>コンパイラの出力</figcaption>
+<pre>readonly.sp:2:7: エラー: 引数`a`の要素は書き換えられません（呼び出し元へ反映するなら引数を`rw a`にし、手元のコピーを変えるなら `a := a`）
+2 |     a.sort()
+  |       ^^^^</pre>
+</figure>
+
+<h2 id="s07"><span class="no">07</span>速さの注意</h2>
+<p>
+  実行速度を優先するときは、次の点を見てください。
+</p>
+
+<figure class="code">
+  <figcaption>例 — 中間配列を減らす書き方</figcaption>
+<pre>a = [4, 8, 15, 16, 23, 42]
+print(a.count_if(_ % 2 == 0))
+print(a.any(_ &gt; 10))
+print(a.max_by(_ % 10))
+print([x * x for x in a if x % 2 == 0].sum)</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>4
+true
+8
+2100</pre>
+</figure>
+<table>
+  <tr><th>避けたい形</th><th>代わりの形</th><th>理由</th></tr>
+  <tr><td><code>a.filter(p).len</code></td><td><code>a.count_if(p)</code></td><td>配列を作らずに数える</td></tr>
+  <tr><td><code>a.map(p).any</code></td><td><code>a.any(p)</code></td><td>短絡して打ち切る</td></tr>
+  <tr><td><code>a.filter(p).len &gt; 0</code></td><td><code>a.any(p)</code></td><td>同上</td></tr>
+  <tr><td><code>a.sorted_by(key)[-1]</code></td><td><code>a.max_by(key)</code></td><td>O(n) で済む。ただし同点のときに選ぶ要素は変わる</td></tr>
+  <tr><td><code>a.filter(p).map(f).sum</code></td><td><code>[f(x) for x in a if p(x)].sum</code></td><td>要素が <code>int</code> の内包表記は、直後の <code>sum</code> と融合して中間配列を作らない</td></tr>
+  <tr><td><code>x in a</code> の繰り返し</td><td><code>Set(a)</code> を作って調べる</td><td><code>in</code> は配列では O(n)</td></tr>
+</table>
+<p>
+  <code>map</code> や <code>filter</code> は段ごとに新しい配列を作ります。内包表記の直後の <code>len</code>（要素の型を問わない）と、<code>sum</code> <code>min</code> <code>max</code>（要素が <code>int</code>）は、配列を作らずに計算されます。ループの中で同じチェーンを何度も評価する場合は、先に変数へ入れます。関数内のローカルの大きな配列や <code>Dict</code> を使うラムダは、作るたびにそのコピーが発生する点にも注意してください。
+</p>
+<p>
+  計算量の見積もりは <code>spell --complexity main.sp</code> で確認できます（<a href="reference.html#search-complexity">リファレンス</a>）。
+</p>
+
+</main>
+</div>
+
+<footer>
+  <span>spell — <a href="https://github.com/nagotch/spell">github.com/nagotch/spell</a></span>
+  <span>ドキュメントは <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a> で公開しています</span>
+</footer>
+
+</div>
+</body>
+</html>
