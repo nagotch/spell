@@ -33,11 +33,13 @@ typedef int64_t i64;
 
 // glibc は大きな free のたびにメモリを OS へ返し、次の確保でページを取り直す。
 // 配列を繰り返し作るプログラムではこの取り直しがカーネル時間の大半を占めるので、
-// main の先頭で返却を止める。代わりに解放済みのメモリは常駐したままになる。
+// main の先頭で返却を減らす。返却閾値は 64 MiB で、無制限にすると解放済みの大きな
+// 作業領域がずっと常駐してピーク RSS が増える。mmap 閾値を小さく固定してはいけない
+// （mallopt を呼ぶと閾値の自動調整が止まり、大きな配列を作り直すたびに取り直しになる）。
 // glibc 以外では何もしない
 RT void spell_malloc_init(void) {
 #ifdef __GLIBC__
-    mallopt(M_TRIM_THRESHOLD, 0x7fffffff); // ヒープの末尾を返さない
+    mallopt(M_TRIM_THRESHOLD, 64 << 20);   // ヒープ末尾の空きが 64 MiB を超えたら返す
     mallopt(M_MMAP_THRESHOLD, 32 << 20);   // 32 MiB 未満はヒープから取る
     mallopt(M_TOP_PAD, 16 << 20);          // 16 MiB ずつ伸ばす
 #endif

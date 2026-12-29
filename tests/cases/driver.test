@@ -237,12 +237,12 @@ done
 
 
 === llvm-malloc-init
-# LLVM バックエンドは main の先頭で glibc の mallopt を呼ぶ（返却の抑止・mmap 閾値・伸長幅）
+# LLVM バックエンドは main の先頭で glibc の mallopt を呼ぶ（返却閾値・mmap 閾値・伸長幅）
 --- script
 printf 'def main():\n    a = [1] * 100\n    print(a.sum)\n' > a.sp
 "$SPELL_BIN" -S a.sp
 grep -q 'call void @spell_malloc_init()' a.ll
-for arg in '-1, i32[^0-9]*2147483647' '-3, i32[^0-9]*33554432' '-2, i32[^0-9]*16777216'; do
+for arg in '-1, i32[^0-9]*67108864' '-3, i32[^0-9]*33554432' '-2, i32[^0-9]*16777216'; do
     grep -Eq "call i32 @mallopt\(i32[^0-9-]*$arg\)" a.ll
 done
 "$SPELL_BIN" -o bin a.sp
