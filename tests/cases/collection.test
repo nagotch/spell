@@ -1190,3 +1190,62 @@ def main() { r = OrderedMap<int, Cnt>(zero_cnt); f(r); }
 --- message
 書き換え
 
+
+=== dict-lazy-alive-rebuild
+# 生存列は最初の削除で作る。削除のあとの再構築・挿入・複製・反復の順序を確かめる
+--- run
+def show(ro d: Dict<int, int>):
+    s = 0
+    for k in d:
+        s = s *% 7 +% k +% d[k]
+    print(d.len, d.keys.len, s)
+
+def main():
+    d = Dict<int, int>()
+    for i in 10:
+        d[i << 40] = i
+    for i in 0..10:
+        if i % 2 == 0:
+            d.remove(i << 40)
+    e = d
+    for i in 10..200:
+        d[i] = i
+    for i in 10..100:
+        d.remove(i)
+    for i in 200..260:
+        d[i] += i
+    show(d)
+    show(e)
+    e[1 << 40] += 5
+    e[123] = 1
+    print(e.keys)
+    print(d.has(1 << 40), d.has(2 << 40), d[99], d[199])
+--- out
+165 165 -4425667748950932939
+5 5 4104476906491541
+1099511627776 3298534883328 5497558138880 7696581394432 9895604649984 123
+true false 0 199
+
+=== dict-str-and-tuple-keys-after-remove
+# int 以外のキーはハッシュ列を持つ。再構築で詰めたあとも同じキーを引ける
+--- run
+def main():
+    d = Dict<str, int>()
+    t = Dict<(int, int), int>()
+    for i in 100:
+        d[f"k{i}"] = i
+        t[(i, i % 3)] = i
+    for i in 0..100:
+        if i % 4 != 0:
+            d.remove(f"k{i}")
+            t.remove((i, i % 3))
+    for i in 100..300:
+        d[f"k{i}"] = i
+        t[(i, i % 3)] = i
+    s = 0
+    for i in 300:
+        s += d[f"k{i}"] + t[(i, i % 3)]
+    print(d.len, t.len, s, "k4" in d, "k5" in d)
+--- out
+225 225 82200 true false
+

@@ -8008,6 +8008,14 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         return &ty_void;
     }
+    // キーが int の Dict はハッシュ列を持たない。std がその分岐に使う型の述語で、
+    // 型検査で定数になる（引数は評価しない）
+    if (node->len == 14 && !memcmp(node->name, "__spell_is_int", 14) && !callee && !klass && nargs == 1) {
+        node->kind = ND_BOOL;
+        node->val = arg_types[0]->kind == TY_INT;
+        node->args = NULL;
+        return bool_type();
+    }
     // exit は prelude 関数にはしない。spell 関数のラベル `exit` が libc の
     // exit と衝突し、ヘルパからの呼び出しが自分自身へ戻ってしまうため、
     // print と同じく型検査でプリミティブ呼び出しへ書き換える

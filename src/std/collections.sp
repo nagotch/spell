@@ -32,6 +32,11 @@ def __dict_next_cap(cap: int) -> int {
 # 既定値は型のゼロ値で、Dict(() => x) で変更できる。
 # 内部は開番地法で、キーと値は挿入順の並行配列に格納する。
 # 削除済みスロットは再構築まで墓石として保持する。
+# slots は「要素番号 + 1」（0 が空き、-1 が墓石）を 4 バイトで持つので、
+# 要素数の上限は 2^31。hs は混ぜた後のハッシュの列で、キーが int のときは
+# 比較も再計算も安いので持たない（__spell_is_int は型検査で定数になる）。
+# alive は最初の削除まで空で、空なら used より前はすべて生きている。
+# 空でなければ長さは ks と同じ
 #[lang("dict")]
 value class Dict<K, V> {
     private factory: fn() -> V;
@@ -39,7 +44,7 @@ value class Dict<K, V> {
     private vs: [V];
     private hs: [int];
     private alive: [bool];
-    private slots: [int];
+    private slots: [i32];
     private count: int;
     private used: int;
     private tomb: int;
@@ -86,7 +91,7 @@ value class Dict<K, V> {
             if sv == 0 { return false; }
             if sv > 0 {
                 e = sv - 1;
-                if self.hs[e] == h && self.ks[e] == key { return true; }
+                if (__spell_is_int(key) || self.hs[e] == h) && self.ks[e] == key { return true; }
             }
             i += 1;
             if i == cap { i = 0; }
@@ -107,6 +112,7 @@ value class Dict<K, V> {
         if s < 0 { return false; }
         e = self.slots[s] - 1;
         self.slots[s] = -1;
+        if self.alive.len == 0 { self.alive = [true; self.ks.len]; }
         self.alive[e] = false;
         self.count -= 1;
         self.tomb += 1;
@@ -194,7 +200,7 @@ value class Dict<K, V> {
                 if sv == 0 { break; }
                 if sv > 0 {
                     e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key {
+                    if (__spell_is_int(key) || self.hs[e] == h) && self.ks[e] == key {
                         # 上書きではキーの並び（挿入位置）は変えない
                         self.vs[e] = v;
                         return;
@@ -229,7 +235,7 @@ value class Dict<K, V> {
                 if sv == 0 { break; }
                 if sv > 0 {
                     e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key { return e; }
+                    if (__spell_is_int(key) || self.hs[e] == h) && self.ks[e] == key { return e; }
                 }
                 i += 1;
                 if i == cap { i = 0; }
@@ -244,7 +250,7 @@ value class Dict<K, V> {
                 if sv == 0 { break; }
                 if sv > 0 {
                     e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key { return e; }
+                    if (__spell_is_int(key) || self.hs[e] == h) && self.ks[e] == key { return e; }
                 }
                 i += 1;
                 if i == cap { i = 0; }
@@ -264,8 +270,8 @@ value class Dict<K, V> {
         if u == self.ks.len {
             self.ks.append(key);
             self.vs.append(v);
-            self.hs.append(0);
-            self.alive.append(false);
+            if !__spell_is_int(key) { self.hs.append(0); }
+            if self.alive.len > 0 { self.alive.append(false); }
         } else {
             self.vs[u] = v;
         }
@@ -293,7 +299,7 @@ value class Dict<K, V> {
                 if sv == 0 { return -1; }
                 if sv > 0 {
                     e = sv - 1;
-                    if self.hs[e] == h && self.ks[e] == key { return e; }
+                    if (__spell_is_int(key) || self.hs[e] == h) && self.ks[e] == key { return e; }
                 }
                 i += 1;
                 if i == cap { i = 0; }
@@ -347,7 +353,7 @@ value class Dict<K, V> {
             if s == 0 { return -i - 1; }
             if s > 0 {
                 e = s - 1;
-                if self.hs[e] == h && self.ks[e] == key { return i; }
+                if (__spell_is_int(key) || self.hs[e] == h) && self.ks[e] == key { return i; }
             }
             i += 1;
             if i == cap { i = 0; }
@@ -369,13 +375,13 @@ value class Dict<K, V> {
         if u == self.ks.len {
             self.ks.append(key);
             self.vs.append(v);
-            self.hs.append(h);
-            self.alive.append(true);
+            if !__spell_is_int(key) { self.hs.append(h); }
+            if self.alive.len > 0 { self.alive.append(true); }
         } else {
             self.ks[u] = key;
             self.vs[u] = v;
-            self.hs[u] = h;
-            self.alive[u] = true;
+            if !__spell_is_int(key) { self.hs[u] = h; }
+            if self.alive.len > 0 { self.alive[u] = true; }
         }
         self.slots[i] = u + 1;
         self.used = u + 1;
@@ -393,13 +399,13 @@ value class Dict<K, V> {
                     if w != r {
                         self.ks[w] = self.ks[r];
                         self.vs[w] = self.vs[r];
-                        self.hs[w] = self.hs[r];
-                        self.alive[w] = true;
+                        if !__spell_is_int(self.ks[w]) { self.hs[w] = self.hs[r]; }
                     }
                     w += 1;
                 }
                 r += 1;
             }
+            self.alive = [];
             self.used = w;
             self.count = w;
             self.tomb = 0;
@@ -409,13 +415,16 @@ value class Dict<K, V> {
             ncap = __dict_next_cap(ncap);
         }
         # ローカル変数経由でフィールドへ代入すると束縛の
-        # コピーがかかる。self.slots へ直接新しいテーブルを置く
+        # コピーがかかる。self.slots へ直接新しいテーブルを置く。
+        # 古い表は先に手放し、新旧が同時に残らないようにする
+        self.slots = [];
         self.slots = [0; ncap];
         mask = ncap - 1;
         n = self.count;
         e = 0;
         while e < n {
-            i = (self.hs[e] >> 32) & mask;
+            eh = self.__mixed_hash(self.ks[e]) if __spell_is_int(self.ks[e]) else self.hs[e];
+            i = (eh >> 32) & mask;
             while self.slots[i] != 0 {
                 i += 1;
                 if i == ncap { i = 0; }
