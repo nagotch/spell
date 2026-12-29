@@ -23,6 +23,7 @@ def test_constraints(work):
         program.write_text(source)
         return run([SPELL, *backend.FLAGS, "-S", "-o", "program", *flags, program])
 
+    # 提出モードの生成物は --submit を付けずに見る（-S の既定。付けると IR は縮められる）
     def assembly(source, *flags):
         result = compile_source(source, *flags)
         assert result.returncode == 0, result
@@ -71,7 +72,7 @@ def test_constraints(work):
     assert (result.returncode, result.stdout, result.stderr) == (0, "\n", ""), result
     result = run([SPELL, *backend.FLAGS, program], "3 1 2 3\n")
     assert (result.returncode, result.stdout, result.stderr) == (0, "1 1 1\n", ""), result
-    assert check_columns(assembly(array, "--submit")) + 1 == check_columns(
+    assert check_columns(assembly(array)) + 1 == check_columns(
         assembly(array.replace(" where(all(0 <= v && v < n for v in a))", "")))
 
     nested = (
@@ -90,8 +91,8 @@ def test_constraints(work):
     debug_output(chain, "2 0 1 3 4\n", "0 3 1 4\n")
     debug_failure(chain, "2 0 1 3 2\n", "行 4", "0<=l[i]<r[i]<=1e9", "実値 3, 2")
     debug_failure(chain, "1 0 1000000001\n", "行 4", "実値 1000000001, 1000000000")
-    submitted_chain = assembly(chain, "--submit")
-    plain_chain = assembly(chain.replace(" :: 0<=l[i]<r[i]<=1e9", ""), "--submit")
+    submitted_chain = assembly(chain)
+    plain_chain = assembly(chain.replace(" :: 0<=l[i]<r[i]<=1e9", ""))
     assert not constraint_check(submitted_chain)
     assert len(submitted_chain.splitlines()) == len(plain_chain.splitlines())
 
@@ -100,7 +101,7 @@ def test_constraints(work):
     debug_failure(indexed, "2 1 0 2\n", "行 2", "0 <= a[i] < n", "実値 2, 2")
     # The proof saves only the outer check. The erased constraint read
     # cannot establish that evaluating a[i] itself is safe.
-    indexed_asm = assembly(indexed, "--submit")
+    indexed_asm = assembly(indexed)
     plain_indexed = indexed.replace(" where(0 <= a[i] < n)", "")
     assert not constraint_check(indexed_asm)
     assert check_columns(indexed_asm) + 1 == check_columns(assembly(plain_indexed))
@@ -183,8 +184,8 @@ def test_constraints(work):
     result = run_program(where, "1 2 3 4\n")
     assert (result.returncode, result.stdout, result.stderr) == (0, "10\n", ""), result
 
-    unchecked = assembly(scalar, "--submit")
-    plain = assembly(">>n\n>>c-\n<<c\n", "--submit")
+    unchecked = assembly(scalar)
+    plain = assembly(">>n\n>>c-\n<<c\n")
     assert unchecked == plain
     assert constraint_check(assembly(scalar, "--debug"))
     result = run(backend.link_command("program"))

@@ -7,15 +7,17 @@
 
 // 子プロセスでツールを起動し、正常終了したかを返す。native なら Nix の clang wrapper にも
 // -march=native を通す（NIX_ENFORCE_NO_NATIVE が立っていると除かれる）。環境変数は
-// 子だけに設定し、実行モードで起動する利用者のプログラムへは持ち越さない
-static bool run_tool(char* const argv[], FILE* input, bool native) {
+// 子だけに設定し、実行モードで起動する利用者のプログラムへは持ち越さない。
+// input / output は標準入出力に割り当てるファイル（NULL なら引き継ぐ）
+static bool run_tool(char* const argv[], FILE* input, FILE* output, bool native) {
     pid_t child = fork();
     if (child < 0) {
         return false;
     }
     if (child == 0) {
         if ((!native || setenv("NIX_ENFORCE_NO_NATIVE", "0", 1) == 0)
-                && (!input || dup2(fileno(input), STDIN_FILENO) >= 0)) {
+                && (!input || dup2(fileno(input), STDIN_FILENO) >= 0)
+                && (!output || dup2(fileno(output), STDOUT_FILENO) >= 0)) {
             execvp(argv[0], argv);
         }
         fprintf(stderr, "%s: %s\n", argv[0], strerror(errno));
@@ -34,7 +36,7 @@ static bool run_tool(char* const argv[], FILE* input, bool native) {
 
 static void link_binary(const char* output, const char* assembly, FILE* input) {
     char* argv[] = {"cc", "-o", (char*)output, "-x", "assembler", (char*)assembly, NULL};
-    if (!run_tool(argv, input, false)) {
+    if (!run_tool(argv, input, NULL, false)) {
         error_plain("実行ファイルを作成できませんでした");
     }
 }
@@ -65,7 +67,7 @@ static void post_process(const char* raw_asm, size_t len, FILE* output) {
     snprintf(input_path, sizeof(input_path), "/proc/self/fd/%d", fileno(raw));
     snprintf(output_path, sizeof(output_path), "/proc/self/fd/%d", fileno(output));
     char* argv[] = {tool, input_path, output_path, NULL};
-    if (!run_tool(argv, NULL, false)) {
+    if (!run_tool(argv, NULL, NULL, false)) {
         error_plain("アセンブリの後処理に失敗しました");
     }
     fclose(raw);
@@ -82,7 +84,9 @@ static const char USAGE[] =
     "\n"
     "  spell main.sp            コンパイルしてすぐ実行する（debug 有効）\n"
     "  spell -o main main.sp    実行ファイルを作る（提出モード）\n"
-    "  spell -S main.sp         提出用の LLVM IR（main.ll）を出力する\n"
+    "  spell -S main.sp         LLVM IR（main.ll）を出力する\n"
+    "  spell --submit -S main.sp\n"
+    "                           小さくした提出用の main.ll を出力する\n"
     "\n"
     "オプション:\n"
     "  -o 出力先                実行ファイル、または -S / --bundle の出力先\n"
@@ -91,26 +95,70 @@ static const char USAGE[] =
     "  --backend=llvm|asm       バックエンドを選ぶ（既定は llvm。asm は x86-64 アセンブリを直接出す）\n"
     "  --emit-llvm              LLVM バックエンドで -S と同じ出力をする\n"
     "  --debug                  -o / -S で debug モードにする（実行モードは常に debug）\n"
-    "  --submit                 提出モードにする（-o / -S の既定）\n"
+    "  --submit                 提出モードにする（-o / -S の既定）。-S と併せて指定すると\n"
+    "                           .ll を小さくする（読めなくなる。clang が必要）\n"
     "  --timeout 秒数           実行モードの制限時間（既定 5、0 で無制限）\n"
     "  --complexity             計算量と AtCoder 向けの目安を表示する\n"
     "  --bundle                 import 先をまとめた 1 ファイルのソースを出力する\n"
     "  -h, --help               この説明を表示する\n";
+
+// --submit -S は .ll を提出用に小さくする
+static bool shrink_ir;
+
+// IR を clang -Oz に通してから縮め、元のソースのコメントを付けて返す。ジャッジ側の
+// -O2 が改めて最適化するので、ここで -Oz にしても実行速度は変わらない。-march を
+// 付けないので、手元の CPU に依存する命令は入らない
+static void shrink_llvm(FILE* ir, const char* source_text, char** out, size_t* out_len) {
+    FILE* optimized = tmpfile();
+    if (!optimized || fseek(ir, 0, SEEK_SET) < 0) {
+        error_plain("LLVM IR を読み戻せませんでした");
+    }
+    char* argv[] = {"clang", "-Oz", "-S", "-emit-llvm", "-Wno-override-module",
+        "-Wno-unused-command-line-argument", "-o", "-", "-x", "ir", "-", NULL};
+    if (!run_tool(argv, ir, optimized, false)) {
+        error_plain("提出用の LLVM IR を作れませんでした");
+    }
+    if (fseek(optimized, 0, SEEK_END) < 0) {
+        error_plain("LLVM IR を読み戻せませんでした");
+    }
+    long size = ftell(optimized);
+    char* text = size < 0 ? NULL : malloc((size_t)size + 1);
+    if (!text || fseek(optimized, 0, SEEK_SET) < 0
+            || fread(text, 1, (size_t)size, optimized) != (size_t)size) {
+        error_plain("LLVM IR を読み戻せませんでした");
+    }
+    text[size] = 0;
+    fclose(optimized);
+    FILE* mem = open_memstream(out, out_len);
+    if (!mem) {
+        error_plain("LLVM IR を書き込めませんでした");
+    }
+    llvm_write_source_comment(mem, source_text);
+    llvm_shrink_ir(text, (size_t)size, mem);
+    if (ferror(mem) || fclose(mem) == EOF) {
+        error_plain("LLVM IR を書き込めませんでした");
+    }
+    free(text);
+}
 
 // LLVM IR を書き出す。-S なら .ll を残し、そうでなければ clang に渡して実行ファイルにする
 static void compile_llvm(Function* prog, const char* source_text, const char* output_name,
         bool only_ir) {
     char* ir_text = NULL;
     size_t ir_len = 0;
-    FILE* ir = only_ir ? open_memstream(&ir_text, &ir_len) : tmpfile();
+    FILE* ir = only_ir && !shrink_ir ? open_memstream(&ir_text, &ir_len) : tmpfile();
     if (!ir) {
         error_plain("LLVM IR を書き込めませんでした");
     }
-    codegen_llvm(prog, ir, source_text);
+    // 縮める場合はソースのコメントが消えるので、縮めた後に付ける
+    codegen_llvm(prog, ir, shrink_ir ? NULL : source_text);
     if (ferror(ir) || fflush(ir) == EOF) {
         error_plain("LLVM IR を書き込めませんでした");
     }
     if (only_ir) {
+        if (shrink_ir) {
+            shrink_llvm(ir, source_text, &ir_text, &ir_len);
+        }
         if (fclose(ir) == EOF) {
             error_plain("LLVM IR を書き込めませんでした");
         }
@@ -131,7 +179,7 @@ static void compile_llvm(Function* prog, const char* source_text, const char* ou
     char* argv[] = {"clang", level, "-march=native", "-Wno-override-module",
         "-Wno-unused-command-line-argument", "-fuse-ld=lld", "-o", (char*)output_name,
         "-x", "ir", "-", "-lm", NULL};
-    if (!run_tool(argv, ir, true)) {
+    if (!run_tool(argv, ir, NULL, true)) {
         error_plain("実行ファイルを作成できませんでした");
     }
     fclose(ir);
@@ -342,6 +390,7 @@ int main(int argc, char **argv) {
         only_assembly = true;
     }
     llvm_backend = !backend || !strcmp(backend, "llvm");
+    shrink_ir = llvm_backend && seen_submit && only_assembly;
     CompileContext* cc = ctx_current();
     if (llvm_backend && (raw_asm || cc->dump_hir || cc->dump_mir || cc->dump_mir_opt
             || cc->dump_mir_analysis || cc->dump_lir)) {

@@ -248,3 +248,93 @@ done
 "$SPELL_BIN" -o bin a.sp
 test "$(./bin)" = 100
 
+=== llvm-submit-shrink
+# --submit -S は -Oz と識別子の短縮で .ll を縮め、元ソースのコメントは残す。-S は読める形のまま。
+# IR の記号と紛らわしい文字を含む定数、switch になる分岐、再帰、ラムダ、Dict を通す
+--- script
+cat > a.sp <<'SP'
+# 縮小の対象
+class Point:
+    x: int
+    y: int
+
+    def __init__(self, x: int, y: int):
+        self.x = x
+        self.y = y
+
+def fib(n: int) -> int:
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+def tag(k: int) -> str:
+    if k == 0:
+        return "; @main %t1 !0 #0"
+    if k == 1:
+        return "noundef tail call, align 8 \" metadata"
+    if k == 2:
+        return "二 define internal }"
+    return "L1:"
+
+def main():
+    d = Dict<str, int>()
+    for i in 40:
+        d[tag(i % 4)] += fib(i % 15)
+    for k in 4:
+        print(tag(k), d[tag(k)])
+    a = [Point(i * 7 % 11, i) for i in 20]
+    a.sort_by(p => (p.x, -p.y))
+    print(a.map(p => p.x * 100 + p.y))
+    x = 0.5
+    for i in 30:
+        x = x * 1.25 + float(i)
+    print(x)
+SP
+"$SPELL_BIN" -S a.sp -o full
+"$SPELL_BIN" --submit -S a.sp -o small
+"$SPELL_BIN" --submit --emit-llvm a.sp -o emit
+cmp small.ll emit.ll
+
+grep -q '^; ---- runtime ----$' full.ll
+grep -q '^; def fib(n: int) -> int:$' small.ll
+sed '1,/^; ----------------------$/d' small.ll > body
+! grep -Eq '^([ ;!]|source_filename)' body
+! grep -Eq '^define [^"]*@f[0-9]+\(|^ *%t[0-9]+ ?=|llvm\.loop' body
+test $(($(wc -c < small.ll) * 100)) -lt $(($(wc -c < full.ll) * 60))
+
+for n in full small; do
+    NIX_ENFORCE_NO_NATIVE=0 clang -O2 -march=native -Wno-override-module \
+        -Wno-unused-command-line-argument -fuse-ld=lld -o $n $n.ll -lm
+    ./$n > $n.out
+done
+"$SPELL_BIN" -o bin a.sp
+./bin | cmp - full.out
+cmp full.out small.out
+
+# asm バックエンドの出力は --submit の有無で変わらない
+"$SPELL_BIN" --backend=asm -S a.sp -o plain
+"$SPELL_BIN" --backend=asm --submit -S a.sp -o submit
+cmp plain.s submit.s
+
+=== llvm-submit-shrink-size
+# 大きいプログラムでも縮めた .ll は半分ほどになり、同じ出力をする
+--- script
+for f in "$ROOT/src/asm_post.sp" "$TESTS/suites/test_str.sp"; do
+    "$SPELL_BIN" -S "$f" -o full
+    "$SPELL_BIN" --submit -S "$f" -o small
+    test $(($(wc -c < small.ll) * 100)) -lt $(($(wc -c < full.ll) * 55))
+    for n in full small; do
+        NIX_ENFORCE_NO_NATIVE=0 clang -O2 -march=native -Wno-override-module \
+            -Wno-unused-command-line-argument -fuse-ld=lld -o $n $n.ll -lm
+    done
+    case $f in
+    *asm_post.sp)
+        "$SPELL_BIN" --backend=asm --raw-asm -S "$f" -o raw
+        ./full raw.s full.out
+        ./small raw.s small.out ;;
+    *)
+        ./full > full.out
+        ./small > small.out ;;
+    esac
+    test -s full.out
+    cmp full.out small.out
+done
+

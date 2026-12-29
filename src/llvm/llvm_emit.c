@@ -3356,7 +3356,22 @@ static void append_runtime(Buf* out, const char* user_text) {
 
 // ---- 入口 ----
 
-// ソースのファイル名と先頭行を ; コメントとして先頭に付ける（提出時に元の spell を残す）
+// 提出時に元の spell を残す
+void llvm_write_source_comment(FILE* out, const char* source_text) {
+    fputs("; ---- spell source ----\n", out);
+    const char* p = source_text;
+    while (*p) {
+        const char* eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        fputs("; ", out);
+        fwrite(p, 1, len, out);
+        fputc('\n', out);
+        p += len + (eol ? 1 : 0);
+    }
+    fputs("; ----------------------\n\n", out);
+}
+
+// source_text があれば、コメントにして先頭に付ける
 void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     debug_checks = spell_debug_mode;
     run_location = spell_run_mode;
@@ -3406,25 +3421,14 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
             TUPLE_ALLOC_CATEGORY_COUNT, TUPLE_ALLOC_OTHER_COPY);
     }
     Buf module = {0};
-    if (source_text) {
-        buf_puts(&module, "; ---- spell source ----\n");
-        const char* p = source_text;
-        while (*p) {
-            const char* eol = strchr(p, '\n');
-            size_t len = eol ? (size_t)(eol - p) : strlen(p);
-            buf_puts(&module, "; ");
-            buf_putn(&module, p, len);
-            buf_puts(&module, "\n");
-            p += len + (eol ? 1 : 0);
-        }
-        buf_puts(&module, "; ----------------------\n\n");
-    }
-    // ソースのコメントに現れる @名前 でランタイムを引かないよう、走査はここから
-    size_t code_start = module.n;
     buf_putn(&module, out_globals.p ? out_globals.p : "", out_globals.n);
     buf_puts(&module, "\n");
     buf_putn(&module, out_fns.p ? out_fns.p : "", out_fns.n);
-    append_runtime(&module, module.p + code_start);
+    append_runtime(&module, module.p);
+    // ソースのコメントは別に書く（中の @名前 でランタイムを引かない）
+    if (source_text) {
+        llvm_write_source_comment(out, source_text);
+    }
     fwrite(module.p, 1, module.n, out);
     free(module.p);
 }

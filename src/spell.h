@@ -1564,6 +1564,10 @@ Node* str_char_compare_fusion(Node* node, unsigned char* byte, const char** setc
 // LLVM IR 出力器（--backend=llvm）。ランタイムを連結した単一の .ll を out へ書く。
 // source_text は元の spell ソースで、先頭に ; コメントとして残す
 void codegen_llvm(Function* prog, FILE* out, const char* source_text);
+// 元のソースを ; コメントのブロックにして書く（IR の先頭に置く）
+void llvm_write_source_comment(FILE* out, const char* source_text);
+// clang が印字した LLVM IR を、意味を変えずに短くして書く
+void llvm_shrink_ir(const char* ir, size_t len, FILE* out);
 char* peephole_asm(char* src);
 char* asm_shorten_labels(char* src);
 char* asm_add_indent(char* src);
