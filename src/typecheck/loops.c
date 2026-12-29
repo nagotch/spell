@@ -2511,6 +2511,11 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         return &ty_unknown;
     }
     node->kind = ND_BLOCK;
+    // 内包表記と同じく、prelude の __iter__ が返したイテレータはこの文だけが
+    // 所有するので、抜けるとき（break / return を含む）にフィールドごと解放する
+    if (iter_fn->from_prelude) {
+        drop_snapshot_slot(node, (int)node->offset, iter_fn->return_type);
+    }
     Node* chain_head;
     if (node->els) {
         // break しなかったときだけ else 節が動くよう、フラグつきでつなぐ

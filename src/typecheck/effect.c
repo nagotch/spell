@@ -855,9 +855,14 @@ static void detach_borrowed_args(Function* fn, Node* n) {
             *a = rangesum_disable_wrap(*a, callee->param_types[pi], false);
         }
     }
-    // `ro self` のメソッドは受け手も借りる
+    // `ro self` のメソッドは受け手も借りる。ただし prelude の value class の __iter__ は
+    // 要素の写しをイテレータに持たせるので、受け手を複製しない（複製は誰も解放せず、
+    // イテレータの __init__ のフィールド代入が衝突に見えて反復のたびに漏れていた）
+    bool snapshot_iter = callee && callee->from_prelude && callee->len == 8
+        && !memcmp(callee->name, "__iter__", 8) && n->left_child
+        && type_is_value_class(n->left_child->type);
     if (has_self && callee && callee->param_borrow[0] == BORROW_RO && is_value_read(n->left_child)
-            && !is_str_type(n->left_child->type)) {
+            && !is_str_type(n->left_child->type) && !snapshot_iter) {
         Effect e = { 0 };
         effect_of_list(&e, fn, n->args);
         if (borrow_conflicts(fn, n->left_child, &e) || borrow_conflicts(fn, n->left_child, summary)) {

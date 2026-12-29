@@ -440,7 +440,11 @@ static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu) {
     // 文の列。値として読まれる位置ではないので親を渡さない
     gen_copy_walk_list(e->then, NULL, cu);
     gen_copy_walk_list(e->els, NULL, cu);
-    gen_copy_walk_list(e->init, NULL, cu);
+    // ブロックの init は for / 内包表記を書き換える前の反復元で、評価は body の
+    // 側にある。辿ると値を単独で読んでいると数え、複製が解放されなくなる
+    if (e->kind != ND_BLOCK) {
+        gen_copy_walk_list(e->init, NULL, cu);
+    }
     gen_copy_walk_list(e->inc, NULL, cu);
     gen_copy_walk_list(e->body, NULL, cu);
     gen_copy_walk_list(e->args, e, cu);

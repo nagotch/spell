@@ -1128,3 +1128,116 @@ def main():
 --- out
 2690500 2920
 
+=== dict-for-key-snapshot-is-freed
+# for k in d が作るキー配列の写しは、ループを抜けるとき（break / return を含む）に解放する
+--- run
+def whole(d: Dict<int, int>) -> int:
+    t = 0
+    for k in d:
+        t += k
+    return t
+
+def broken(rw d: Dict<int, int>) -> int:
+    t = 0
+    for k in d:
+        if k == 700:
+            break
+        t += k
+    return t
+
+def returned(d: Dict<int, int>) -> int:
+    for k in d:
+        if k == 700:
+            return k
+    return 0
+
+def main():
+    d = Dict<int, int>()
+    s = Set<[int]>()
+    for i in 1000:
+        d[i] = i
+        s.add([i])
+    t = 0
+    for i in 2000:
+        t += whole(d) + broken(d) + returned(d)
+        e = d
+        for k in e:
+            t += k
+        for v in s:
+            t += v[0]
+    print(t)
+--- ulimit-v 131072
+--- out
+3487700000
+
+=== dict-for-mutation-in-loop
+# 反復は開始時点のキーの写しを回るので、ループ中に元を書き換えても変わらない
+--- run
+def param_mut(rw d: Dict<int, int>) -> int:
+    t = 0
+    for k in d:
+        d[k + 1000] = k
+        d.remove(k)
+        t = t * 31 % 1000003 + k
+    return t + d.len
+
+def param_str(rw d: Dict<str, int>) -> int:
+    t = 0
+    for k in d:
+        d[k + "x"] = 1
+        d.remove(k)
+        t += k.len
+    return t * 1000 + d.len
+
+def param_set(rw s: Set<[int]>) -> int:
+    t = 0
+    for v in s:
+        s.remove(v)
+        s.add([v[0] + 100, v[0]])
+        t = t * 7 % 100003 + v[0]
+    return t * 1000 + s.len
+
+def local_mut() -> int:
+    d = Dict<int, int>()
+    for i in 50:
+        d[i] = i
+    t = 0
+    for k in d:
+        for j in 40:
+            d[k * 100 + j + 1000] = j
+        d.remove(k)
+        t = t * 31 % 1000003 + k
+    return t + d.len
+
+def alias_mut() -> int:
+    d = Dict<int, int>()
+    for i in 50:
+        d[i] = i
+    e = d
+    t = 0
+    for k in e:
+        d[k + 1000] = k
+        e.remove(k)
+        t = t * 31 % 1000003 + k
+    return t + d.len * 100 + e.len
+
+def main():
+    t = 0
+    for i in 100:
+        d = Dict<int, int>()
+        for j in 20:
+            d[j] = j
+        t += param_mut(d) + d.len
+        s = Dict<str, int>()
+        for j in 20:
+            s[f"{j}"] = j
+        t += param_str(s) + s.len
+        u = Set<[int]>()
+        for j in 20:
+            u.add([j])
+        t += param_set(u) + u.len
+        t += local_mut() + alias_mut()
+    print(t)
+--- out
+4224323800
+
