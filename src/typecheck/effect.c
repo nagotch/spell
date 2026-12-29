@@ -450,7 +450,7 @@ static bool place_conflicts(Function* fn, Node* place, const Effect* e) {
                 // 式の途中の値を入れたスロット。元の場所は分からない
                 return true;
             }
-            return e->captured && slot_marked(fn->rw_borrowed, place->offset);
+            return e->captured && slot_marked(&fn->rw_borrowed, place->offset);
         }
         default:
             // 呼び出しが返した場所など。元の持ち主は分からない
@@ -763,7 +763,7 @@ static bool borrow_conflicts(Function* fn, Node* place, const Effect* e) {
                     || (strict && (effect_writes_container(e, place->type)
                         || effect_params_overlap(fn, e, place->type)));
             }
-            return e->captured && slot_marked(fn->rw_borrowed, p->offset);
+            return e->captured && slot_marked(&fn->rw_borrowed, p->offset);
         }
         default:
             // `__at__` の結果は受け手の中を指す。他の呼び出しの結果は新しい値

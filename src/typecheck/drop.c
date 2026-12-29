@@ -2576,10 +2576,9 @@ static void lastuse_scan(Function* prog, Function* fn, Node* n, AnnotScan* as) {
 // 未注釈関数に ret_boundary_box 要約を付ける
 
 typedef struct {
-    Function* fn;
-    Type* types[1024];
-    bool assigned[1024];
-    bool bad[1024];
+    Type** types;
+    bool* bad;
+    int nslots;
 } BboxSlotScan;
 
 static bool bbox_is_self_call(Function* fn, Node* e) {
@@ -2595,7 +2594,7 @@ static bool bbox_is_self_call(Function* fn, Node* e) {
 
 static void bbox_mark_bad(BboxSlotScan* sc, int off) {
     int slot = layout_frame_slot_index(off);
-    if (slot > 0 && slot < 1024) {
+    if (slot > 0 && slot < sc->nslots) {
         sc->bad[slot] = true;
     }
 }
@@ -2628,11 +2627,10 @@ static void bbox_scan_node(Node* n, BboxSlotScan* sc) {
             Node* lhs = n->left_child;
             if (lhs && lhs->kind == ND_LVAR) {
                 int slot = layout_frame_slot_index(lhs->offset);
-                if (slot > 0 && slot < 1024) {
+                if (slot > 0 && slot < sc->nslots) {
                     Type* bt = expr_boundary_box_type(n->right_child);
                     if (lhs->name && n->bind_real && !n->multi_bind && !n->multi_save
                             && !n->multi_free && !n->no_bind_copy && bt) {
-                        sc->assigned[slot] = true;
                         if (!sc->types[slot]) {
                             sc->types[slot] = bt;
                         }
@@ -2706,9 +2704,15 @@ static void bbox_scan_node(Node* n, BboxSlotScan* sc) {
 }
 
 static void bbox_scan_function(Function* fn, BboxSlotScan* sc) {
-    memset(sc, 0, sizeof(*sc));
-    sc->fn = fn;
-    for (int i = 1; i <= fn->nparams && i < 1024; i++) {
+    sc->nslots = layout_frame_slot_index(fn->stack_size) + 1;
+    sc->types = calloc(sc->nslots, sizeof(*sc->types));
+    sc->bad = calloc(sc->nslots, sizeof(*sc->bad));
+    if (!sc->types || !sc->bad) {
+        free(sc->types);
+        free(sc->bad);
+        error_internal("境界箱のスロット表用のメモリを確保できませんでした");
+    }
+    for (int i = 1; i <= fn->nparams && i < sc->nslots; i++) {
         sc->bad[i] = true;
     }
     for (InlineLocal* il = fn->inline_locals; il; il = il->next) {
@@ -2717,8 +2721,12 @@ static void bbox_scan_function(Function* fn, BboxSlotScan* sc) {
     for (DropVar* dv = fn->drop_cands; dv; dv = dv->next) {
         bbox_mark_bad(sc, dv->offset);
     }
-    mark_borrow_locals(fn, sc->bad, 1024);
+    mark_borrow_locals(fn, sc->bad, sc->nslots);
     bbox_scan_list(fn->body, sc);
+}
+
+static Type* bbox_slot_type(const BboxSlotScan* sc, int slot) {
+    return slot > 0 && slot < sc->nslots && !sc->bad[slot] ? sc->types[slot] : NULL;
 }
 
 typedef struct {
@@ -2746,9 +2754,9 @@ static void bbox_check_returns(Node* n, BboxRetScan* rs) {
             // 自己再帰呼び出しは他経路に基底があれば境界箱返しを維持する
         } else if (n->left_child->kind == ND_LVAR) {
             int slot = layout_frame_slot_index(n->left_child->offset);
-            if (slot > 0 && slot < 1024 && rs->slots->assigned[slot]
-                    && !rs->slots->bad[slot] && rs->slots->types[slot]) {
-                if (!rs->found_type) rs->found_type = rs->slots->types[slot];
+            Type* type = bbox_slot_type(rs->slots, slot);
+            if (type) {
+                if (!rs->found_type) rs->found_type = type;
             } else {
                 rs->ok = false;
             }
@@ -2775,8 +2783,8 @@ static void bbox_add_scope_cands(Node* node, void* ctx) {
     if (!node->scope_vars) return;
     for (ScopeVar* sv = node->scope_vars; sv; sv = sv->next) {
         int slot = layout_frame_slot_index(sv->offset);
-        if (slot <= 0 || slot >= 1024) continue;
-        if (!sc->assigned[slot] || sc->bad[slot] || !sc->types[slot]) continue;
+        Type* type = bbox_slot_type(sc, slot);
+        if (!type) continue;
         bool dup = false;
         for (DropVar* dv = node->scope_cands; dv; dv = dv->next) {
             if (dv->offset == sv->offset) {
@@ -2787,7 +2795,7 @@ static void bbox_add_scope_cands(Node* node, void* ctx) {
         if (dup) continue;
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = sv->offset;
-        dv->type = sc->types[slot];
+        dv->type = type;
         dv->next = node->scope_cands;
         node->scope_cands = dv;
     }
@@ -2802,8 +2810,7 @@ static void bbox_mark_ret_moves(Node* n, BboxSlotScan* sc) {
     if (n->kind == ND_RETURN && !n->ret_move_offset
             && n->left_child && n->left_child->kind == ND_LVAR) {
         int slot = layout_frame_slot_index(n->left_child->offset);
-        if (slot > 0 && slot < 1024 && sc->assigned[slot]
-                && !sc->bad[slot] && sc->types[slot]) {
+        if (bbox_slot_type(sc, slot)) {
             n->ret_move_offset = n->left_child->offset;
         }
     }
@@ -2843,6 +2850,8 @@ static void boundary_box_analysis(Function* prog) {
             bbox_scan_function(fn, &sc);
             BboxRetScan rs = { fn, &sc, true, NULL };
             bbox_check_returns(fn->body, &rs);
+            free(sc.types);
+            free(sc.bad);
             if (rs.ok && rs.found_type) {
                 fn->ret_boundary_box = rs.found_type;
                 changed = true;
@@ -2856,14 +2865,15 @@ static void boundary_box_analysis(Function* prog) {
         BboxSlotScan sc;
         bbox_scan_function(fn, &sc);
         bool any = false;
-        for (int slot = 1; slot < 1024; slot++) {
-            if (!sc.assigned[slot] || sc.bad[slot] || !sc.types[slot]) {
+        for (int slot = 1; slot < sc.nslots; slot++) {
+            Type* type = bbox_slot_type(&sc, slot);
+            if (!type) {
                 continue;
             }
             int off = layout_frame_slot_offset(slot);
             DropVar* dv = calloc(1, sizeof(DropVar));
             dv->offset = off;
-            dv->type = sc.types[slot];
+            dv->type = type;
             dv->next = fn->drop_cands;
             fn->drop_cands = dv;
             any = true;
@@ -2874,6 +2884,8 @@ static void boundary_box_analysis(Function* prog) {
                 bbox_mark_ret_moves(fn->body, &sc);
             }
         }
+        free(sc.types);
+        free(sc.bad);
     }
 }
 

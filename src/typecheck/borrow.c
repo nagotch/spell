@@ -261,8 +261,8 @@ void apply_borrow_arg(Node** argp, Function* callee, int pi, Node* call) {
         return;
     }
     int off = tc_temp_slot();
-    if (layout_frame_slot_index(off) >= 0 && layout_frame_slot_index(off) < 1024 && arg->type) {
-        local_types[layout_frame_slot_index(off)] = arg->type;
+    if (arg->type) {
+        tc_set_slot_type(layout_frame_slot_index(off), arg->type);
     }
     Node* slot = create_node(ND_LVAR);
     slot->offset = off;
@@ -449,20 +449,30 @@ void reset_borrow_vars(void) {
 
 // ---- 外の変数と読み取り専用の引数への書き込み ----
 
-void mark_slot(unsigned char** slots, int offset) {
+void mark_slot(SlotSet* slots, int offset) {
     int i = layout_frame_slot_index(offset);
-    if (i < 0 || i >= 1024) {
+    if (i < 0) {
         return;
     }
-    if (!*slots) {
-        *slots = calloc(1024, 1);
+    if (i >= slots->len) {
+        int len = slots->len ? slots->len : 64;
+        while (len <= i) {
+            len *= 2;
+        }
+        unsigned char* bits = realloc(slots->bits, len);
+        if (!bits) {
+            error_internal("借用のスロット表用のメモリを確保できませんでした");
+        }
+        memset(bits + slots->len, 0, len - slots->len);
+        slots->bits = bits;
+        slots->len = len;
     }
-    (*slots)[i] = 1;
+    slots->bits[i] = 1;
 }
 
-bool slot_marked(const unsigned char* slots, int offset) {
+bool slot_marked(const SlotSet* slots, int offset) {
     int i = layout_frame_slot_index(offset);
-    return slots && i >= 0 && i < 1024 && slots[i];
+    return i >= 0 && i < slots->len && slots->bits[i];
 }
 
 // 書き込み先の根を返す。クラスのインスタンスは参照なので、そこを通る
@@ -492,7 +502,7 @@ static Node* write_root(Node* e) {
 static Node* denied_write_root(Function* fn, Node* place, bool content) {
     Node* root = place_root(place);
     if (root && root->kind == ND_LVAR && root->name && (content || root != place)
-            && slot_marked(fn->frozen_slots, root->offset)) {
+            && slot_marked(&fn->frozen_slots, root->offset)) {
         return root;
     }
     root = write_root(place);
@@ -603,7 +613,7 @@ static void check_write_list(Function* fn, Node* n) {
                     reject_unmarked_write(fn, n->left_child, n);
                     Node* root = place_root(n->left_child);
                     if (recv->kind == TY_ARRAY
-                            || (root && root->kind == ND_LVAR && slot_marked(fn->frozen_slots, root->offset))) {
+                            || (root && root->kind == ND_LVAR && slot_marked(&fn->frozen_slots, root->offset))) {
                         check_write(fn, n->left_child, true, n);
                     }
                 }
