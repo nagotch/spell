@@ -53,6 +53,9 @@ struct CompileContext {
     // バックエンドのコード生成のときだけ立てる（asm の出力器と
     // 計算量の推定は、書き換え後の形を知らない）
     bool reuse_temps;
+    // --backend=asm。計算量の推定で [int] の整列を比較ソートとして数える
+    // （既定の LLVM バックエンドは基数ソート）
+    bool asm_backend;
 
     // Diagnostics capture state (for LSP / reentrant compilation)
     bool capture_enabled;

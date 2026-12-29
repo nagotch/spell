@@ -2485,6 +2485,7 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   入力を直接受け取った変数名（衝突や添字代入では <code>in@1</code> など）がサイズ変数になり、<code>B(stdin)</code> は標準入力全体のバイト数です。
   整数入力の <code>where</code> / <code>::</code> による上限や定数を使って、ループ、配列の生成・連結・複製、
   <code>unique</code>、<code>sort</code> / <code>sorted</code>、固定サイズ要素の <code>cumsum</code>、<code>Dict</code> の挿入・参照（期待償却 O(1)）を見積もります。
+  <code>[int]</code> の <code>sort</code> / <code>sorted</code> は基数ソートになるため要素数に比例する時間と数えます（<code>--backend=asm</code> を併せて指定すると比較ソートの O(n log n)）。
 </p>
 <ul>
   <li><strong>時間 2 sec</strong> は単純操作換算で判定します。1e7 回以内は「収まりそう」、1e7 回超から 1e8 回までは要計測、1e8 回超は警告を表示します。実行環境、入出力待ち、入力バイトの処理時間、入力制約のデバッグ検査は数値判定の対象外です。</li>

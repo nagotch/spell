@@ -184,6 +184,7 @@ static const Bound* with_numeric(Analysis* a, const Bound* b, Quantity numeric) 
 #define COST_DIV_MOD     7ULL   /* integer div / mod (safe 1.5e8 / 2s) */
 #define COST_DSU_LOG     6ULL   /* DSU 11ms @ n=2e5 -> ~6 * log2_bits(n) */
 #define COST_SORT_NLOGN 10ULL   /* sort 16ms @ n=2e5 -> ~10 * n * log2_bits(n) */
+#define COST_RADIX_SORT 30ULL   /* [int] sort 14ms @ n=1e6 (64-bit random) -> ~30 * n */
 #define COST_HEAP_LOG   20ULL   /* Heap 35ms @ n=2e5 -> ~20 * log2_bits(n) */
 #define COST_TREE_LOG   22ULL   /* SegTree 38ms @ n=2e5 -> ~22 * log2_bits(n) */
 #define COST_DICT_GET   60ULL   /* Dict lookup 5.4ms @ n=2e5 -> ~60 */
@@ -286,6 +287,16 @@ static const Bound* require_size(Analysis* a, const Node* n, const Bound* b, con
 
 static bool named(const char* name, int len, const char* expected) {
     return name && len == (int)strlen(expected) && !memcmp(name, expected, len);
+}
+
+// 既定の LLVM バックエンドで基数ソートになる [int] の sort / sorted か
+static bool radix_sorted(const Function* f) {
+    if (ctx_current()->asm_backend || !f || !f->klass || !f->klass->type
+            || f->klass->type->kind != TY_ARRAY || !f->klass->type->elem
+            || f->klass->type->elem->kind != TY_INT) {
+        return false;
+    }
+    return named(f->name, f->len, "sort") || named(f->name, f->len, "sorted");
 }
 
 static bool class_named(const Class* c, const char* name) {
@@ -1138,8 +1149,12 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             if (result.kind == STRING) allocate_strs(a, &one, size, 1);
             break;
         case SORT: case SORT_COPY:
-            work = require_size(a, n, combine(a, PRODUCT, size, logarithm(a, size)), "ソートする配列の長さが不明");
-            work = scale_numeric(a, work, COST_SORT_NLOGN);
+            if (radix_sorted(call_target(a, n))) {
+                work = scale_numeric(a, require_size(a, n, size, "ソートする配列の長さが不明"), COST_RADIX_SORT);
+            } else {
+                work = require_size(a, n, combine(a, PRODUCT, size, logarithm(a, size)), "ソートする配列の長さが不明");
+                work = scale_numeric(a, work, COST_SORT_NLOGN);
+            }
             if (op == SORT_COPY) {
                 result.bound = size;
                 work = combine(a, SUM, work, copy_cost(a, n, n->type, first, "sorted 内の配列コピー"));

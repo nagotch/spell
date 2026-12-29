@@ -210,6 +210,7 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
     prog = ensure_entry_point(prog);
     desugar(prog);
     ctx_current()->reuse_temps = llvm_backend && !complexity;
+    ctx_current()->asm_backend = !llvm_backend;
     typecheck(prog);
     if (complexity) {
         report_complexity(prog);

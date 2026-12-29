@@ -111,9 +111,10 @@ i@q:
     <<c[id[e[i]]] - c[id[s[i]]]
 """
     report = estimate(directory, abc489c)
-    assert report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), report
+    # [int] の sorted は基数ソートなので、整列の項は線形
+    assert report[0].startswith("O(B(stdin) + n + q)"), report
     assert "未推定" not in "\n".join(report), report
-    assert 300_000_000 <= amount(report[1], "回相当") <= 500_000_000, report
+    assert 200_000_000 <= amount(report[1], "回相当") <= 400_000_000, report
     assert "要計測" in report[1] and "収まりそう" in report[2], report
     assert len(report) == 6, report  # concise summary without per-line spam
     result = invoke(directory / "main.sp", stdin="2 2\n1 5\n3 7\n1 4\n3 7\n")
@@ -122,14 +123,18 @@ i@q:
     # Dict with pure O(1) lambda factory also avoids unknown diagnostics.
     abc489c_lambda = abc489c.replace("Dict<int, int>()", "Dict<int, int>(() -> int => 0)")
     report = estimate(directory, abc489c_lambda)
-    assert report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), report
+    assert report[0].startswith("O(B(stdin) + n + q)"), report
     assert "未推定" not in "\n".join(report), report
 
 fixture = ROOT / "suites" / "test_complexity_compression.sp"
 report = invoke(fixture, "--complexity").stdout.splitlines()
-assert report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), report
+assert report[0].startswith("O(B(stdin) + n + q)"), report
 assert "未推定" not in "\n".join(report), report
-assert 80_000_000 <= amount(report[1], "回相当") <= 200_000_000, report
+assert 30_000_000 <= amount(report[1], "回相当") <= 80_000_000, report
+# asm バックエンドの [int] の整列は比較ソート
+asm_report = invoke(fixture, "--backend=asm", "--complexity").stdout.splitlines()
+assert asm_report[0].startswith("O(B(stdin) + (n + q) * log(n + q))"), asm_report
+assert 80_000_000 <= amount(asm_report[1], "回相当") <= 200_000_000, asm_report
 assert "2e8 回以内、収まりそう" in report[1] and "収まりそう" in report[2], report
 assert len(report) == 6, report
 result = invoke(fixture, stdin="4 4\n5 1 5 3\n0 1 4 5\n")
