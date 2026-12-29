@@ -303,6 +303,12 @@ static bool effect_call(Effect* e, Function* fn, Node* n) {
                 changed |= effect_write(e, fn, a->left_child);
             }
         }
+        // 末尾の要素を外す操作（pop など）は配列を書き換える。借りた引数が
+        // 呼び先の pop で縮まないよう数える。反復の切り離し（strict でない
+        // 側）は、長さを読み直す今の動作を保つ
+        if (strict && (n->builtin == BUILTIN_ARRAY_SHRINK || n->builtin == BUILTIN_STR_ARRAY_SHRINK)) {
+            changed |= effect_write(e, fn, n->args);
+        }
         return changed;
     }
     // str の構築（リテラルを含む）の self._chars への書き込みは、新しい実体だけに及ぶ

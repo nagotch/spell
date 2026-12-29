@@ -593,3 +593,41 @@ def main():
 13
 13
 
+=== pop-conflicts-with-borrowed-arg
+# 呼び先が pop する配列を引数で借りて渡すと、複製して渡す
+--- run
+g = [1, 2, 3]
+def f(a: [int]):
+    rw g
+    g.pop()
+    print(a, g)
+f(g)
+
+def mod() -> [int]:
+    rw g
+    x = g.pop()
+    return [x]
+
+g = [1, 2, 3]
+print(g + g + mod(), g)
+
+s = ["a", "b"]
+def sh(a: [str]):
+    rw s
+    s.pop()
+    print(a, s)
+sh(s)
+
+m = [[1], [2], [3]]
+def rows(a: [[int]]):
+    rw m
+    m.pop()
+    m.pop()
+    print(a.len, a[2][0], m.len)
+rows(m)
+--- out
+1 2 3 1 2
+1 2 3 1 2 3 3 1 2
+a b a
+3 3 1
+
