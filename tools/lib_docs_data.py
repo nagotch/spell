@@ -377,7 +377,8 @@ PAGES = [
              "<code>key</code> は各要素について先頭から1回だけ評価される。<code>ro</code> の配列には呼べない", "sort_by"),
             ("sorted_by(key: fn(T) -> U) -> [T]", "キー関数 <code>key</code> の昇順で安定ソートした新しい配列。"
              "キー型 <code>U</code> は <code>&lt;</code> が使える型（<code>int</code>・<code>inf</code>・<code>str</code>・配列・タプル・"
-             "<code>__lt__</code> を持つクラスなど。<code>bool</code> は不可）。最悪 O(n log n)", "sorted_by"),
+             "<code>__lt__</code> を持つクラスなど。<code>bool</code> は不可）。キーの整列は最悪 O(n log n)。"
+             "LLVM の <code>int</code> キーは基数ソートで O(n)", "sorted_by"),
             ("sort_with(cmp: fn(T, T) -> bool)", "比較関数 <code>cmp(a, b)</code>（<code>a</code> が <code>b</code> より厳密に前なら真。C++ 式）で"
              "インプレースに安定ソートする。<code>ro</code> の配列には呼べない", "sort_with"),
             ("sorted_with(cmp: fn(T, T) -> bool) -> [T]", "比較関数 <code>cmp</code> で安定ソートした新しい配列。最悪 O(n log n)", "sorted_with"),
