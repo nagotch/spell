@@ -182,7 +182,7 @@ static bool rhs_is_owned_fresh(Node* e) {
     if (expr_boundary_box_type(e)) {
         return true;
     }
-    if (e->builtin) {
+    if (e->builtin || e->own_recv) {
         return true;
     }
     switch (e->kind) {
@@ -1249,6 +1249,79 @@ struct TempHoist {
     bool stash_in_place; // 条件式の一時値は評価位置で退避する
 };
 
+// ---- 所有一時値の使い回し ----
+
+// 要素が値そのもので、複製や解放の処理を持たない型か
+static bool is_plain_elem(Type* t) {
+    return t && (t->kind == TY_INT || t->kind == TY_INF || t->kind == TY_CHAR
+        || t->kind == TY_FLOAT || t->kind == TY_I32 || t->kind == TY_U8);
+}
+
+static bool is_array_method(Function* fn, const char* name) {
+    return fn && fn->from_prelude && fn->klass && fn->klass->type
+        && fn->klass->type->kind == TY_ARRAY
+        && fn->len == (int)strlen(name) && !memcmp(fn->name, name, (size_t)fn->len);
+}
+
+// 配列メソッド fn（要素型 elem）を置き換える先。無ければ NULL
+const ArrayReuse* array_reuse_method(Function* fn, Type* elem) {
+    static const ArrayReuse sorted = {"sorted", "sort"};
+    static const ArrayReuse rev = {"rev", "__rev_inplace"};
+    static const ArrayReuse cumsum = {"cumsum", "__cumsum_inplace"};
+    static const ArrayReuse unique = {"unique", "__unique_sorted"};
+    if (is_array_method(fn, "sorted")) {
+        return &sorted;
+    }
+    if (is_array_method(fn, "rev") && is_plain_elem(elem)) {
+        return &rev;
+    }
+    if (is_array_method(fn, "cumsum") && is_plain_elem(elem)) {
+        return &cumsum;
+    }
+    // 整列済みの列では、重複の除去は隣との比較で足りる。`==` とハッシュが
+    // 一致する型に限る（float は -0.0 と 0.0、利用者の型は __eq__ が別）
+    if (is_array_method(fn, "unique") && elem && (elem->kind == TY_INT || elem->kind == TY_INF
+            || elem->kind == TY_CHAR || is_str_type(elem))) {
+        return &unique;
+    }
+    return NULL;
+}
+
+// 受け手がその場で作られた配列なら、呼び出しを受け手の書き換えに置き換える。
+// 一時値は文の終わりに解放するもので他から参照されないため、書き換えは
+// 観測できない。変数や要素の読みは temp_is_producer でないので対象外
+static bool reuse_owned_receiver(Node* e) {
+    if (e->own_recv) {
+        return true;
+    }
+    Node* recv = e->left_child;
+    if (!ctx_current()->reuse_temps || !recv || !e->func || !e->func->klass
+            || !e->func->klass->type || e->func->klass->type->kind != TY_ARRAY || e->args) {
+        return false;
+    }
+    Type* elem = e->func->klass->type->elem;
+    const ArrayReuse* reuse = array_reuse_method(e->func, elem);
+    if (!reuse || !temp_is_producer(recv)) {
+        return false;
+    }
+    // unique は直前の sorted の結果にだけ使える。受け手は後で処理するので、
+    // ここではまだ sorted の呼び出しのまま
+    if (!strcmp(reuse->name, "unique")
+            && !(recv->kind == ND_MCALL && is_array_method(recv->func, "sorted"))) {
+        return false;
+    }
+    Function* target = find_callable_arity(e->func->klass, (char*)reuse->inplace,
+        (int)strlen(reuse->inplace), 1);
+    if (!target || !target->tc_done) {
+        return false;
+    }
+    e->func = target;
+    e->name = target->name;
+    e->len = target->len;
+    e->own_recv = true;
+    return true;
+}
+
 // 一時値として所有できる値を作る式か（所有の前提と
 // 同じ集合: リテラル・複製・内包表記・配列を返す呼び出し）
 bool temp_is_producer(Node* e) {
@@ -1583,7 +1656,13 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
                 }
                 break;
             }
-            if (e->kind == ND_MCALL) {
+            if (e->kind == ND_MCALL && reuse_owned_receiver(e)) {
+                // 受け手の所有は呼び出しの値へ移る
+                e->left_child = hoist_expr(e->left_child, th, true, always);
+                // 受け手は元は文頭へ退避される値だった。後ろの一時値が
+                // 受け手より先に評価されないようにする
+                th->seen_effect = true;
+            } else if (e->kind == ND_MCALL) {
                 e->left_child = hoist_expr(e->left_child, th, temp_call_escapes(e, -1), always);
             } else if (e->kind == ND_VCALL) {
                 e->left_child = hoist_expr(e->left_child, th, true, always);

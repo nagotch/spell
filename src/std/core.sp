@@ -769,6 +769,42 @@ class array<T> {
         return r;
     }
 
+    # 以下の __rev_inplace / __cumsum_inplace / __unique_sorted は、受け手が
+    # その場で作られた配列のとき、コンパイラが rev / cumsum / unique の
+    # 代わりに呼ぶ（LLVM バックエンド）
+    #[unchecked]
+    def __rev_inplace(self) {
+        i = 0;
+        j = self.len - 1;
+        while i < j {
+            self[i]<->self[j];
+            i += 1;
+            j -= 1;
+        }
+    }
+
+    #[unchecked]
+    def __cumsum_inplace(self) {
+        for i in self.len - 1 {
+            self[i + 1] = self[i] + self[i + 1];
+        }
+    }
+
+    # 整列済みの self から、隣り合う重複を詰めて除く
+    #[unchecked]
+    def __unique_sorted(self) {
+        n = self.len;
+        if n < 2 { return; }
+        w = 1;
+        for i in 1..n {
+            if self[i] != self[w - 1] {
+                self[w] = self[i];
+                w += 1;
+            }
+        }
+        for _ in n - w { __spell_array_shrink(self); }
+    }
+
     #[property]
     #[doc("2 次元グリッド（[[T]] または [str]）の転置を新しい配列で返す。行の長さがそろっていないと実行時エラー。空配列は空配列。")]
     def transpose(ro self) -> [T] {

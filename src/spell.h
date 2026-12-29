@@ -1002,6 +1002,10 @@ struct Node {
     // ブロック（`d[k] += s`・`d[k].pop()` など）
     bool str_result_block;
     bool result_unused; // 文として置かれ、値が捨てられる呼び出し
+    // ND_MCALL のときだけ使う: 受け手が所有一時値なので、戻り値の
+    // 無い func で受け手をその場で書き換え、受け手そのものを値にする
+    // （`f().sorted` を複製なしの整列にする）。後段解析が付ける
+    bool own_recv;
     // Range analysis metadata survives comprehension reduction fusion.
     bool proof_comp_expr;
     bool proof_comp_iter;

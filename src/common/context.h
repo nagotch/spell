@@ -49,6 +49,10 @@ struct CompileContext {
     bool enable_ir_backend;
     bool enable_inlining;
     bool enable_ra;
+    // 所有一時値の配列を使い回すように木を書き換える。LLVM
+    // バックエンドのコード生成のときだけ立てる（asm の出力器と
+    // 計算量の推定は、書き換え後の形を知らない）
+    bool reuse_temps;
 
     // Diagnostics capture state (for LSP / reentrant compilation)
     bool capture_enabled;

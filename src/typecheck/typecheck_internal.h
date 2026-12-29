@@ -148,6 +148,12 @@ void property_analysis(Function* prog);
 IntSet** taint_slots_of(Function* fn);
 bool iset_has(IntSet* s, int v);
 bool temp_is_producer(Node* e);
+// 受け手が所有一時値のときに、その場の書き換えへ置き換えられる配列メソッド
+typedef struct {
+    const char* name;     // 元のメソッド（新しい配列を返す）
+    const char* inplace;  // 受け手を書き換えるメソッド（戻り値なし）
+} ArrayReuse;
+const ArrayReuse* array_reuse_method(Function* fn, Type* elem);
 void iset_add(IntSet** s, int v);
 
 // escape.c

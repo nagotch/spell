@@ -1725,6 +1725,10 @@ static V gen_mcall(Node* node) {
     V args[MAX_PARAMS];
     int n = 0;
     args[n++] = gen_expr(node->left_child);
+    if (node->own_recv) {
+        call_function(node, fn, args, n);
+        return args[0];
+    }
     for (Node* a = node->args; a; a = a->next) {
         if (n == MAX_PARAMS) {
             unsupported("引数が多すぎます");

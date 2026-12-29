@@ -15420,6 +15420,24 @@ static void reject_template_ref(Node* node, void* ctx) {
     }
 }
 
+// 所有一時値を書き換える版の配列メソッドは、呼び出しがまだ木に無いので、
+// 元のメソッドを検査するときに一緒に検査の対象にする
+static void want_reuse_method(Function* fn) {
+    if (!ctx_current()->reuse_temps || !fn->from_prelude || !fn->klass || !fn->klass->type
+            || fn->klass->type->kind != TY_ARRAY) {
+        return;
+    }
+    const ArrayReuse* reuse = array_reuse_method(fn, fn->klass->type->elem);
+    if (!reuse) {
+        return;
+    }
+    Function* target = find_callable_arity(fn->klass, (char*)reuse->inplace,
+        (int)strlen(reuse->inplace), 1);
+    if (target) {
+        target->tc_wanted = true;
+    }
+}
+
 void typecheck(Function* prog) {
     functions = prog;
     // 区間和の使用有無はコンパイル単位ごとに数え直す
@@ -15521,6 +15539,7 @@ void typecheck(Function* prog) {
             check_function_body(fn);
             collect_wanted(fn->body);
             progress = true;
+            want_reuse_method(fn);
         }
     }
 
