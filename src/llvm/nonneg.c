@@ -180,7 +180,7 @@ static void scan_refs(Node* n, void* ctx) {
     unsigned char byte;
     const char* setcc;
     Field* chars;
-    Node* get = n->kind == ND_MCALL && !n->fstr_parts && !n->array_repeat_fill
+    Node* get = n->kind == ND_MCALL && !n->fstr_parts
         ? str_char_compare_fusion(n, &byte, &setcc, &chars) : NULL;
     if (get && get->args) {
         s->has_index = true;
@@ -961,7 +961,7 @@ static void eval(Node* n, State* s, Val out) {
             unsigned char byte;
             const char* setcc;
             Field* chars;
-            Node* get = !n->fstr_parts && !n->array_repeat_fill
+            Node* get = !n->fstr_parts
                 ? str_char_compare_fusion(n, &byte, &setcc, &chars) : NULL;
             if (get) {
                 access_index(get, get->left_child, get->args, s);

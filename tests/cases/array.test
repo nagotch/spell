@@ -1642,6 +1642,99 @@ g = 0; def value() -> int { rw g; g = g * 10 + 1; return -5000000000; } def coun
 --- out
 3 -5000000000 0 0 -10000000000 11112
 
+=== repeat-fill-scalar
+# `[c] * n` は個数が変数でも一時配列を作らずに充填する。0 以下の個数は空になる
+--- run
+def main():
+    n = 3
+    x = 5
+    a = [0] * n
+    print(a, [x] * a.len, [true] * n, [1.5] * n, [INF] * n, [chr(65)] * n)
+    print(([0] * 0).len, ([x] * -1).len, ([x] * (n - 10)).len)
+    g = [[0] * n for _ in n]
+    g[0][0] = 1
+    print(g)
+--- out
+0 0 0 5 5 5 true true true 1.5 1.5 1.5 inf inf inf A A A
+0 0 0
+1 0 0
+0 0 0
+0 0 0
+
+=== repeat-fill-effects
+# 要素と個数の評価は左右の順に各1回。個数が要素の変数を書き換えるときは、
+# 書き換える前の値で埋める
+--- run
+g = 0
+def value() -> int:
+    rw g
+    g = g * 10 + 1
+    return 7
+def count() -> int:
+    rw g
+    g = g * 10 + 2
+    return 2
+def bump(rw x: int) -> int:
+    x += 100
+    return 2
+def reset() -> int:
+    rw g
+    g = 9
+    return 2
+def main():
+    rw g
+    print([value()] * 3, g)
+    g = 0
+    print([0] * count(), g)
+    g = 0
+    print([value()] * count(), g)
+    x = 5
+    print([x] * bump(x), x)
+    g = 4
+    print([g] * reset(), g)
+--- out
+7 7 7 1
+0 0 2
+7 7 12
+5 5 105
+4 4 9
+
+=== repeat-fill-direct-asm
+# スカラー要素の反復は `__mul__` を呼ばない
+--- compile
+def main():
+    n = 4
+    x = 2
+    a = [0] * n
+    print(a, [x] * a.len, [false] * (n + 1))
+--- asm-lacks
+call.*__mul__
+
+=== repeat-fill-direct-llvm
+# `[0] * n` は長さ1の配列を作らず、ゼロ埋めの確保1回になる
+--- script
+printf 'def main():\n    n = 1000\n    a = [0] * n\n    print(a[n - 1])\n' > a.sp
+"$SPELL_BIN" -S a.sp
+test "$(grep -c 'call ptr @spell_array_zero(i64' a.ll)" -eq 1
+
+=== repeat-fill-owned-elements
+# 所有を持つ要素の反復は各要素が独立し、空でも元の値を壊さない
+--- run
+def main():
+    n = 2
+    row = [1, 2]
+    s = "ab" * 2
+    a = [row] * n
+    a[0][0] = 9
+    b = [s] * n
+    b[0] += "c"
+    print(a, row, b, s)
+    print(([row] * 0).len, ([s] * -1).len, row, s)
+--- out
+9 2
+1 2 1 2 ababc abab abab
+0 0 1 2 abab
+
 === s221-1
 --- run
 calls = 0;

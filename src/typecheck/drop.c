@@ -1584,10 +1584,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
                 break;
             }
             if (e->kind == ND_MCALL) {
-                // 充填生成は要素式を直接評価する。リテラルの中は走査し、
-                // 配列自身の確保・解放を一時変数へ持ち上げない。
-                e->left_child = hoist_expr(e->left_child, th,
-                    e->array_repeat_fill || temp_call_escapes(e, -1), always);
+                e->left_child = hoist_expr(e->left_child, th, temp_call_escapes(e, -1), always);
             } else if (e->kind == ND_VCALL) {
                 e->left_child = hoist_expr(e->left_child, th, true, always);
             }

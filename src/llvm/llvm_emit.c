@@ -1667,15 +1667,6 @@ static V gen_mcall(Node* node) {
     if (node->fstr_parts) {
         return gen_fstr(node);
     }
-    if (node->array_repeat_fill) {
-        // 現行の版と同じく、一時配列を作らず要素、反復数の順に評価して充填する。
-        Node fill = {
-            .left_child = node->left_child->body,
-            .right_child = node->args,
-            .type = node->type,
-        };
-        return gen_newarray(&fill);
-    }
     unsigned char byte;
     const char* setcc;
     Field* chars;

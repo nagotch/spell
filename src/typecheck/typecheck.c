@@ -1763,19 +1763,6 @@ static Type* check_array_arith(Node* node, Type* lt, Type* rt) {
         bool merr = false;
         Function* method = resolve_method_soft(node, class_of(lt), "__mul__", 7, margs, 1, &merr);
         Type* result = merr ? &ty_unknown : rewrite_to_mcall(node, lt, rt, "__mul__", 7, method);
-        Node* recv = node->left_child;
-        long count;
-        // 乗算の AST を残し、定数添え字や期待型の検査に充填配列の規則が
-        // 適用されるのを防ぐ。キャッシュ付きの3ワードのヘッダを含め、
-        // 確保サイズが符号付き64ビットに収まる形に限る。
-        if (!merr && method->from_prelude && result->kind == TY_ARRAY
-                && result->elem->kind == TY_INT && lt->elem->kind == TY_INT
-                && recv->kind == ND_ARRAY && recv->array_len == 1
-                && rt->kind == TY_INT && const_int_value(node->args, &count)
-                && count >= 0
-                && count <= INT64_MAX / layout_word_bytes() - 3) {
-            node->array_repeat_fill = true;
-        }
         if (result->kind == TY_UNKNOWN) { result = lt; }
         // 被演算子が空リテラル由来で要素型に不明を含むなら、実体
         // 化で既定化された戻り型ではなく被演算子の型をそのまま
@@ -14054,6 +14041,65 @@ void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx) {
     free(vs.items);
 }
 
+// 呼び出しを含まず、何も書き換えない式か
+static bool repeat_count_is_pure(Node* e) {
+    switch (e->kind) {
+        case ND_NUM: case ND_LVAR: case ND_GVAR: case ND_CAPVAR:
+            return true;
+        case ND_LEN: case ND_TINDEX: case ND_UNARY:
+            return repeat_count_is_pure(e->left_child);
+        case ND_MEMBER:
+            return !e->func && repeat_count_is_pure(e->left_child);
+        case ND_INDEX: case ND_BINOP:
+            return repeat_count_is_pure(e->left_child) && repeat_count_is_pure(e->right_child);
+        default:
+            return false;
+    }
+}
+
+// `[x] * n` を `[x; n]` へ書き換え、長さ1の一時配列と `__mul__` の呼び出しを省く。
+// 対象は所有を持たないスカラー要素だけ。`[x] * n` は n より先に x を読むので、
+// 順序が入れ替わっても同じになる場合（n が何も書き換えないか、x が定数）に限る。
+// 型検査では乗算のままにして、定数添え字や期待型の検査に充填配列の規則が
+// 適用されるのを防ぐ
+static void rewrite_repeat_fill(Node* n, void* ctx) {
+    (void)ctx;
+    Function* f = n->kind == ND_MCALL ? n->func : NULL;
+    if (!f || !f->from_prelude || f->len != 7 || memcmp(f->name, "__mul__", 7)) {
+        return;
+    }
+    Node* list = n->left_child;
+    Node* count = n->args;
+    Type* t = n->type;
+    if (list->kind != ND_ARRAY || list->array_len != 1 || !count || count->next
+            || !count->type || count->type->kind != TY_INT
+            || !t || t->kind != TY_ARRAY || !list->type || list->type->kind != TY_ARRAY) {
+        return;
+    }
+    Type* e = t->elem;
+    if ((e->kind != TY_INT && e->kind != TY_CHAR && e->kind != TY_FLOAT
+            && e->kind != TY_I32 && e->kind != TY_U8 && !is_inf_type(e) && !is_bool_type(e))
+            || !type_equals(e, list->type->elem)) {
+        return;
+    }
+    Node* elem = list->body;
+    long c, constant;
+    // 定数の個数は、キャッシュ付きの3ワードのヘッダを含む確保サイズが
+    // 符号付き64ビットに収まるものに限る
+    if (const_int_value(count, &c) && c > INT64_MAX / layout_word_bytes() - 3) {
+        return;
+    }
+    if (!repeat_count_is_pure(count) && !const_int_value(elem, &constant)
+            && elem->kind != ND_BOOL && elem->kind != ND_FLOAT && elem->kind != ND_INFLIT) {
+        return;
+    }
+    n->kind = ND_NEWARRAY;
+    n->left_child = elem;
+    n->right_child = count;
+    n->args = NULL;
+    n->func = NULL;
+}
+
 // インライン対象タプルを返す呼び出し（通常関数・メソッド・
 // 0引数メソッド・関数値/ラムダ）に、呼び出し側の受け皿となるフレーム上の
 // 一時領域（temp_offset）を割り当てる。前方参照や未注釈再帰などで
@@ -15497,6 +15543,11 @@ void typecheck(Function* prog) {
     // #[property] のメソッドが値を変えないことの検査。後段解析が
     // 木を書き換える前に行う
     property_analysis(prog);
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            walk_scope_nodes(fn->body, rewrite_repeat_fill, NULL);
+        }
+    }
     // 無印の配列引数は、診断を出し終えたここから借用として扱う
     borrow_array_params_pass(prog);
     // 呼び出しが書き換えうる値を読みかけのまま持たないようにする

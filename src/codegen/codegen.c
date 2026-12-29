@@ -3653,16 +3653,6 @@ static Function* mcall_target(Node* node) {
 }
 
 static void gen_mcall(Node* node) {
-    if (node->array_repeat_fill) {
-        // 既存の充填生成で要素、反復数の順に各1回評価する。
-        Node fill = {
-            .left_child = node->left_child->body,
-            .right_child = node->args,
-            .type = node->type,
-        };
-        gen_newarray(&fill);
-        return;
-    }
     if (node->fstr_parts) {
         gen_fstr(node);
         emit_push("rax");
@@ -6564,7 +6554,7 @@ static void walk_reachable_node(Node* n) {
         } else if (!n->klass) {
             mark_function(find_plain_function(cg_functions, n->name, n->len));
         }
-    } else if (n->kind == ND_MCALL && !n->array_repeat_fill) {
+    } else if (n->kind == ND_MCALL) {
         if (n->builtin == BUILTIN_INT_ARRAY_SLICE || n->builtin == BUILTIN_STR_SLICE) {
             cg_used_builtins |= 1ULL << n->builtin;
         } else {
