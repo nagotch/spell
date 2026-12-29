@@ -26,16 +26,19 @@ typedef unsigned __int128 Val;
 #define HAS(i) ((Val)1 << ((i) + 2 * NPARAMS))
 #define ALL ((Val)0xffffffffu)
 _Static_assert(NPARAMS == 32, "引数の印は32ビットずつ");
-#define NSLOTS 4096
+typedef struct {
+    Val val;               // 値の印
+    Node* borrowed;        // ループの要素を借りている対象の場所
+    unsigned char addr0;   // アドレスのときの書き込み先
+    unsigned char addr1;
+} ScanSlot;
 
 typedef struct {
     Function* fn;          // 走査中の本体の関数
     Function* out;         // 要約を書き込む関数（ラムダ内では外側）
-    Val* vals;             // スロットごとの値の印
-    unsigned char* addr0;  // スロットがアドレスのときの書き込み先
-    unsigned char* addr1;
+    ScanSlot* slots;
+    int nslots;
     struct Env* env;       // ラムダの捕捉変数
-    Node** borrowed;       // ループの要素を借りているスロットの対象の場所
     bool* changed;
 } Scan;
 
@@ -85,9 +88,17 @@ static void merge_val(Scan* s, Val* dst, Val bits) {
     }
 }
 
-static int slot_of(int offset) {
+static ScanSlot* slot_of(Scan* s, int offset) {
     int i = layout_frame_slot_index(offset);
-    return i >= 0 && i < NSLOTS ? i : 0;
+    return &s->slots[i >= 0 && i < s->nslots ? i : 0];
+}
+
+static ScanSlot* alloc_slots(int nslots) {
+    ScanSlot* slots = calloc(nslots, sizeof(*slots));
+    if (!slots) {
+        error_internal("property 検査のスロット表用のメモリを確保できませんでした");
+    }
+    return slots;
 }
 
 static int param_of(Scan* s, Node* var) {
@@ -132,7 +143,7 @@ static void write_place(Scan* s, Node* place, Val stored) {
             if (i >= 0 && by_ref_param(s, i)) {
                 merge(s, &s->out->prop_w0, 1u << i);
             }
-            merge_val(s, &s->vals[slot_of(place->offset)], stored);
+            merge_val(s, &slot_of(s, place->offset)->val, stored);
             return;
         }
         case ND_CAPVAR:
@@ -155,7 +166,7 @@ static void write_place(Scan* s, Node* place, Val stored) {
             }
             // 借りている要素の中への書き込みは、反復の対象へ届く
             if (root->kind == ND_LVAR) {
-                Node* source = s->borrowed[slot_of(root->offset)];
+                Node* source = slot_of(s, root->offset)->borrowed;
                 if (source) {
                     depth++;
                     write_place(s, source, stored);
@@ -178,8 +189,9 @@ static void write_place(Scan* s, Node* place, Val stored) {
                     if (i >= 0 && by_ref_param(s, i)) {
                         merge(s, &s->out->prop_w0, 1u << i);
                     }
-                    merge(s, &s->out->prop_w0, s->addr0[slot_of(p->offset)]);
-                    merge(s, &s->out->prop_w1, s->addr1[slot_of(p->offset)]);
+                    ScanSlot* slot = slot_of(s, p->offset);
+                    merge(s, &s->out->prop_w0, slot->addr0);
+                    merge(s, &s->out->prop_w1, slot->addr1);
                 } else {
                     write_deep(s, walk(s, p));
                 }
@@ -303,7 +315,7 @@ static Val walk_lambda(Scan* s, Node* n) {
                 }
             }
         } else {
-            v = s->vals[slot_of(c->src_offset)];
+            v = slot_of(s, c->src_offset)->val;
         }
         Env* e = calloc(1, sizeof(Env));
         e->offset = c->env_offset;
@@ -314,11 +326,9 @@ static Val walk_lambda(Scan* s, Node* n) {
     }
     Scan inner = *s;
     inner.fn = lam;
-    inner.vals = calloc(NSLOTS, sizeof(Val));
-    inner.addr0 = calloc(NSLOTS, 1);
-    inner.addr1 = calloc(NSLOTS, 1);
+    inner.nslots = layout_frame_slot_index(lam->stack_size) + 1;
+    inner.slots = alloc_slots(inner.nslots);
     inner.env = env;
-    inner.borrowed = calloc(NSLOTS, sizeof(Node*));
     // ラムダ自身の引数の印は持たない。捕捉した値への書き込みだけを
     // 外側の要約へ足す
     bool inner_changed = true;
@@ -332,10 +342,7 @@ static Val walk_lambda(Scan* s, Node* n) {
     if (before0 != s->out->prop_w0 || before1 != s->out->prop_w1 || before_v != s->out->prop_v) {
         *outer_changed = true;
     }
-    free(inner.vals);
-    free(inner.addr0);
-    free(inner.addr1);
-    free(inner.borrowed);
+    free(inner.slots);
     while (env) {
         Env* next = env->next;
         free(env);
@@ -357,7 +364,7 @@ static Val walk(Scan* s, Node* n) {
     }
     switch (n->kind) {
         case ND_LVAR:
-            return refy(n->type) ? s->vals[slot_of(n->offset)] : 0;
+            return refy(n->type) ? slot_of(s, n->offset)->val : 0;
         case ND_CAPVAR:
             for (Env* e = s->env; e; e = e->next) {
                 if (e->offset == n->offset) {
@@ -391,7 +398,7 @@ static Val walk(Scan* s, Node* n) {
                     && place_root(rhs) != lhs) {
                 Node* root = place_root(rhs);
                 if (root->kind != ND_LVAR || root->offset != lhs->offset) {
-                    s->borrowed[slot_of(lhs->offset)] = rhs;
+                    slot_of(s, lhs->offset)->borrowed = rhs;
                 }
             }
             if (lhs->kind == ND_LVAR && rhs && rhs->kind == ND_UNARY && rhs->op.unop == OP_ADDR) {
@@ -402,11 +409,11 @@ static Val walk(Scan* s, Node* n) {
                 bool ignored = false;
                 p.changed = &ignored;
                 write_place(&p, rhs->left_child, 0);
-                int slot = slot_of(lhs->offset);
-                if ((s->addr0[slot] | probe.prop_w0) != s->addr0[slot]
-                        || (s->addr1[slot] | probe.prop_w1) != s->addr1[slot]) {
-                    s->addr0[slot] |= probe.prop_w0;
-                    s->addr1[slot] |= probe.prop_w1;
+                ScanSlot* slot = slot_of(s, lhs->offset);
+                if ((slot->addr0 | probe.prop_w0) != slot->addr0
+                        || (slot->addr1 | probe.prop_w1) != slot->addr1) {
+                    slot->addr0 |= probe.prop_w0;
+                    slot->addr1 |= probe.prop_w1;
                     *s->changed = true;
                 }
             }
@@ -473,7 +480,7 @@ static Val walk(Scan* s, Node* n) {
             Val v = as_below(walk(s, source));
             Node* var = n->left_child;
             if (var && var->kind == ND_LVAR && refy(var->type)) {
-                merge_val(s, &s->vals[slot_of(var->offset)], v);
+                merge_val(s, &slot_of(s, var->offset)->val, v);
             }
             walk(s, n->unpack_stmt);
             walk(s, n->cond);
@@ -504,25 +511,20 @@ static Val walk(Scan* s, Node* n) {
 }
 
 // fn の要約を更新し、要約が変わったら真を返す
-static bool summarize(Function* fn, Val* vals, unsigned char* addr0,
-                      unsigned char* addr1, Node** borrowed) {
+static bool summarize(Function* fn, ScanSlot* slots) {
     unsigned before0 = fn->prop_w0, before1 = fn->prop_w1, before_v = fn->prop_v;
     Val before_ret = fn->prop_ret;
     bool changed = true;
-    memset(vals, 0, (size_t)NSLOTS * sizeof(Val));
-    memset(addr0, 0, NSLOTS);
-    memset(addr1, 0, NSLOTS);
-    memset(borrowed, 0, (size_t)NSLOTS * sizeof(Node*));
+    int nslots = layout_frame_slot_index(fn->stack_size) + 1;
+    memset(slots, 0, nslots * sizeof(*slots));
     Scan s = {0};
     s.fn = fn;
     s.out = fn;
-    s.vals = vals;
-    s.addr0 = addr0;
-    s.addr1 = addr1;
-    s.borrowed = borrowed;
+    s.slots = slots;
+    s.nslots = nslots;
     s.changed = &changed;
     for (int i = 0; i < fn->nparams && i < NPARAMS; i++) {
-        s.vals[slot_of(layout_param_offset(i))] = SAME(i);
+        slot_of(&s, layout_param_offset(i))->val = SAME(i);
     }
     while (changed) {
         changed = false;
@@ -536,31 +538,29 @@ void property_analysis(Function* prog) {
     // 利用者の #[property] が無ければ何もしない。prelude の印は
     // 値を変えないことをテストで確かめてある
     bool needed = false;
+    int max_stack_size = 0;
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->prop_w0 = fn->prop_w1 = fn->prop_v = 0;
         fn->prop_ret = 0;
         needed = needed || (fn->attr_property && !fn->from_prelude && fn_body_checked(fn));
+        if (fn->stack_size > max_stack_size && fn_body_checked(fn)) {
+            max_stack_size = fn->stack_size;
+        }
     }
     if (!needed) {
         return;
     }
-    Val* vals = calloc(NSLOTS, sizeof(Val));
-    unsigned char* addr0 = calloc(NSLOTS, 1);
-    unsigned char* addr1 = calloc(NSLOTS, 1);
-    Node** borrowed = calloc(NSLOTS, sizeof(Node*));
+    ScanSlot* slots = alloc_slots(layout_frame_slot_index(max_stack_size) + 1);
     bool changed = true;
     while (changed) {
         changed = false;
         for (Function* fn = prog; fn; fn = fn->next) {
-            if (fn_body_checked(fn) && summarize(fn, vals, addr0, addr1, borrowed)) {
+            if (fn_body_checked(fn) && summarize(fn, slots)) {
                 changed = true;
             }
         }
     }
-    free(vals);
-    free(addr0);
-    free(addr1);
-    free(borrowed);
+    free(slots);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->attr_property && !fn->from_prelude && ((fn->prop_w0 | fn->prop_w1) & 1)) {
             error_at(token_start(fn->name_tok), token_end(fn->name_tok),

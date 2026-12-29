@@ -193,7 +193,7 @@ static Node* borrow_slot_node(Node* for_node, int offset) {
     Node* slot = create_node(ND_LVAR);
     slot->offset = offset;
     slot->tok = for_node->tok;
-    slot->type = local_types[layout_frame_slot_index(offset)];
+    slot->type = tc_slot_type(layout_frame_slot_index(offset));
     return slot;
 }
 
@@ -450,7 +450,7 @@ static void mark_loop_unpack_leaves(Node* node) {
         return;
     }
     if (node->left_child->kind == ND_LVAR) {
-        local_types[layout_frame_slot_index(node->left_child->offset)] = NULL;
+        tc_set_slot_type(layout_frame_slot_index(node->left_child->offset), NULL);
     }
     Node** leaves = NULL;
     int nleaves = 0;
@@ -468,7 +468,7 @@ static void mark_loop_unpack_leaves(Node* node) {
                     && is_frozen_source(current_fn, node->init)) {
                 mark_slot(&current_fn->frozen_slots, leaves[i]->offset);
             }
-            local_types[layout_frame_slot_index(leaves[i]->offset)] = NULL;
+            tc_set_slot_type(layout_frame_slot_index(leaves[i]->offset), NULL);
         }
     }
     free(leaves);
@@ -562,7 +562,7 @@ static void wb_capture_target(LoopUnpackWb* w, Node* target, Node* source,
                               Type* type, Node*** tail) {
     Token* tok = w->for_node->tok;
     int temp_off = tc_temp_slot();
-    local_types[layout_frame_slot_index(temp_off)] = type;
+    tc_set_slot_type(layout_frame_slot_index(temp_off), type);
     Node* cap = tc_slot_assign(temp_off, source, type, tok);
     // 成分の借用退避: コピーしない（書き戻しの再構成で束縛
     // コピーされるため、ここで複製すると二重になる）
@@ -929,7 +929,7 @@ static Node* guard_slot_node(int offset, Type* type, Token* tok) {
 // 複合代入の対象を退避するときと同じ）。退避先は名前付きローカル
 // ではない一時スロットなので、Drop の候補には入らない
 Node* make_capture_assign(int offset, Node* value) {
-    local_types[layout_frame_slot_index(offset)] = value->type;
+    tc_set_slot_type(layout_frame_slot_index(offset), value->type);
     Node* slot = create_node(ND_LVAR);
     slot->offset = offset;
     slot->type = value->type;
@@ -1204,7 +1204,7 @@ static Node* rl_step_advance(int cur_off, int end_off, int step_off, int fin_off
     Node* prefix = NULL;
     if (const_step <= 0 && !asc) {
         k_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(k_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(k_off), &ty_int);
         prefix = rl_assign_node(rl_slot_node(k_off, &ty_int, tok), step_rhs, tok);
         step_rhs = rl_slot_node(k_off, &ty_int, tok);
     }
@@ -1334,8 +1334,8 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
 
     int cur_off = tc_temp_slot();
     int end_off = tc_temp_slot();
-    local_types[layout_frame_slot_index(cur_off)] = &ty_int;
-    local_types[layout_frame_slot_index(end_off)] = &ty_int;
+    tc_set_slot_type(layout_frame_slot_index(cur_off), &ty_int);
+    tc_set_slot_type(layout_frame_slot_index(end_off), &ty_int);
     int obj_off = 0;
 
     Node* setup_head = NULL;
@@ -1404,7 +1404,7 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         use_fast_unit = true;
         bool asc = dir_step > 0;
         int orig_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(orig_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(orig_off), &ty_int);
         if (asc) {
             // a..=b
             RL_CHAIN(rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), dir_lo, tok));
@@ -1496,11 +1496,11 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         bool asc = dir_step > 0;
         long abs_step = asc ? dir_step : -dir_step;
         int fin_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(fin_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(fin_off), &ty_int);
         int lo_off = tc_temp_slot();
         int hi_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(lo_off)] = &ty_int;
-        local_types[layout_frame_slot_index(hi_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(lo_off), &ty_int);
+        tc_set_slot_type(layout_frame_slot_index(hi_off), &ty_int);
         RL_CHAIN(rl_assign_node(rl_slot_node(lo_off, &ty_int, tok), dir_lo, tok));
         RL_CHAIN(rl_assign_node(rl_slot_node(hi_off, &ty_int, tok), dir_hi, tok));
         RL_CHAIN(rl_assign_node(rl_slot_node(fin_off, &ty_int, tok), rl_num_node(0, tok), tok));
@@ -1544,13 +1544,13 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     } else {
         // 任意の Range 式（変数・関数戻り値・動的 step 等）
         obj_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(obj_off)] = iterable;
+        tc_set_slot_type(layout_frame_slot_index(obj_off), iterable);
         int step_off = tc_temp_slot();
         int incl_off = tc_temp_slot();
         int fin_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(step_off)] = &ty_int;
-        local_types[layout_frame_slot_index(incl_off)] = &ty_int;
-        local_types[layout_frame_slot_index(fin_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(step_off), &ty_int);
+        tc_set_slot_type(layout_frame_slot_index(incl_off), &ty_int);
+        tc_set_slot_type(layout_frame_slot_index(fin_off), &ty_int);
         RL_CHAIN(rl_assign_node(rl_slot_node(obj_off, iterable, tok), node->init, tok));
         RL_CHAIN(rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
             rl_field_node(obj_off, iterable, klass, "lo", tok), tok));
@@ -1565,7 +1565,7 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         // incl == 1: lo > hi なら空
         // incl != 1: lo >= hi なら空。非空なら hi_eff = hi - 1
         int tmp_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(tmp_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(tmp_off), &ty_int);
         Node* swap_desc = rl_assign_node(rl_slot_node(tmp_off, &ty_int, tok), rl_slot_node(cur_off, &ty_int, tok), tok);
         swap_desc->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok), rl_slot_node(end_off, &ty_int, tok), tok);
         swap_desc->next->next = rl_assign_node(rl_slot_node(end_off, &ty_int, tok), rl_slot_node(tmp_off, &ty_int, tok), tok);
@@ -1717,14 +1717,14 @@ static Node* bits_ctz_call(int m_off, Token* tok) {
 static void build_bits_loop(Node* node, int mode) {
     Token* tok = node->tok;
     int m_off = tc_temp_slot();
-    local_types[layout_frame_slot_index(m_off)] = &ty_int;
+    tc_set_slot_type(layout_frame_slot_index(m_off), &ty_int);
     int s_off = 0;
     int fin_off = 0;
     if (mode == BITS_SUBMASKS) {
         s_off = tc_temp_slot();
         fin_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(s_off)] = &ty_int;
-        local_types[layout_frame_slot_index(fin_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(s_off), &ty_int);
+        tc_set_slot_type(layout_frame_slot_index(fin_off), &ty_int);
     }
 
     Node* setup_head = rl_assign_node(rl_slot_node(m_off, &ty_int, tok), node->init, tok);
@@ -1735,7 +1735,7 @@ static void build_bits_loop(Node* node, int mode) {
     if (mode == BITS_BITS) {
         // 周回数は高々 64。計算量の推定へ伝えるため、定数の隠しスロットを反復サイズとして置く
         count_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(count_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(count_off), &ty_int);
         setup_tail->next = rl_assign_node(rl_slot_node(count_off, &ty_int, tok), rl_num_node(64, tok), tok);
         setup_tail = setup_tail->next;
         up_var = rl_assign_node(rl_var_target(node->left_child, tok), bits_ctz_call(m_off, tok), tok);
@@ -1994,12 +1994,12 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
 
     Node* var = node->left_child;
     if (var->kind == ND_LVAR) {
-        Type* recorded = local_types[layout_frame_slot_index(var->offset)];
+        Type* recorded = tc_slot_type(layout_frame_slot_index(var->offset));
         check_assign_type(var, recorded, elem);
         if (!recorded && elem->kind != TY_UNKNOWN) {
-            local_types[layout_frame_slot_index(var->offset)] = elem;
+            tc_set_slot_type(layout_frame_slot_index(var->offset), elem);
         }
-        var->type = local_types[layout_frame_slot_index(var->offset)];
+        var->type = tc_slot_type(layout_frame_slot_index(var->offset));
     } else if (var->kind == ND_GVAR) {
         Type* recorded = find_global_type(var);
         check_assign_type(var, recorded, elem);
@@ -2043,7 +2043,7 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         // フレームの形が従来と変わってしまう）
         int len_off = capture_copy ? tc_temp_slot() : 0;
         if (capture_copy) {
-            local_types[layout_frame_slot_index(len_off)] = &ty_int;
+            tc_set_slot_type(layout_frame_slot_index(len_off), &ty_int);
         }
         // Drop: ループ変数は要素の借用であり所有でない
         // ことを記録する（ドロップと return の所有移転から外すため）
@@ -2060,8 +2060,8 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         // 書き戻し文が check_node（本体）で check_assign を通るとき、
         // 左辺の添え字が配列として解決できるよう、借用スロットの型を
         // 先に記録しておく
-        local_types[layout_frame_slot_index(node->offset)] = iterable;
-        local_types[layout_frame_slot_index(node->idx_offset)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(node->offset), iterable);
+        tc_set_slot_type(layout_frame_slot_index(node->idx_offset), &ty_int);
         // ループ変数への代入は要素へ書き戻すので、書き換えられない配列では止める
         Node* writeback = node->unpack_stmt ? loop_unpack_leaf_assign(node)
             : find_var_assign(node->then, var);
@@ -2270,10 +2270,10 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
             int len_off = tc_temp_slot();
             // 書き戻し文が check_node（本体）を通るときにスロットの
             // 型が引けるよう、先に記録しておく（借用モードと同じ）
-            local_types[layout_frame_slot_index(str_off)] = iterable;
-            local_types[layout_frame_slot_index(node->idx_offset)] = &ty_int;
-            local_types[layout_frame_slot_index(chars_off)] = chars_field->type;
-            local_types[layout_frame_slot_index(len_off)] = &ty_int;
+            tc_set_slot_type(layout_frame_slot_index(str_off), iterable);
+            tc_set_slot_type(layout_frame_slot_index(node->idx_offset), &ty_int);
+            tc_set_slot_type(layout_frame_slot_index(chars_off), chars_field->type);
+            tc_set_slot_type(layout_frame_slot_index(len_off), &ty_int);
             if (node->unpack_stmt) {
                 // `.enum` 分解形の要素の葉への代入は、単独形と同じ
                 // 文字の書き戻しで戻す。要素の葉が
@@ -2455,7 +2455,7 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         if (assign && !set_current_fn) {
             error_node(assign, "`%s`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません", type_text(iterable));
         } else if (assign) {
-            local_types[layout_frame_slot_index(node->offset)] = iter_fn->return_type;
+            tc_set_slot_type(layout_frame_slot_index(node->offset), iter_fn->return_type);
             LoopUnpackWb wb;
             if (loop_unpack_wb_prepare(&wb, node, elem)) {
                 wb.iklass = iklass;
@@ -2472,7 +2472,7 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         if (assign && !set_current_fn) {
             error_node(assign, "`%s`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません", type_text(iterable));
         } else if (assign) {
-            local_types[layout_frame_slot_index(node->offset)] = iter_fn->return_type;
+            tc_set_slot_type(layout_frame_slot_index(node->offset), iter_fn->return_type);
             wrap_loop_exits(node->then, node, iklass, set_current_fn, 0, NULL);
             Node* tail = node->then;
             while (tail->next) {
@@ -2625,7 +2625,7 @@ static Type* check_zip_for(Node* node) {
     bool chars_ready = false;
     bool has_borrowed_array = false;
     int wb_count = 0;
-    local_types[layout_frame_slot_index(idx_off)] = &ty_int;
+    tc_set_slot_type(layout_frame_slot_index(idx_off), &ty_int);
 
     for (Node* source = sources, *target = targets; source; target = target->next) {
         Node* next = source->next;
@@ -2727,7 +2727,7 @@ static Type* check_zip_for(Node* node) {
         if (!discard) {
             Node* var = dup_place(target, NULL, NULL);
             var->type = elem;
-            local_types[layout_frame_slot_index(var->offset)] = elem;
+            tc_set_slot_type(layout_frame_slot_index(var->offset), elem);
             mark_borrow_local(current_fn, var->offset);
             record_borrow_source(current_fn, var, lane.init);
             record_borrow_slot_source(current_fn, source_off, lane.init);
@@ -2899,7 +2899,7 @@ Type* check_for(Node* node) {
     int counter_off = 0;
     if (is_enum) {
         counter_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(counter_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(counter_off), &ty_int);
         if (node->unpack_stmt) {
             enum_rewrite_unpack(node, counter_off);
             Node* incr = enum_counter_incr(counter_off, node->tok);
@@ -3000,13 +3000,13 @@ Type* check_comprehension(Node* node, Type* expected) {
     }
     if (is_enum) {
         counter_off = tc_temp_slot();
-        local_types[layout_frame_slot_index(counter_off)] = &ty_int;
+        tc_set_slot_type(layout_frame_slot_index(counter_off), &ty_int);
     }
     if (node->unpack_stmt) {
         // 分解形: var は隠し要素変数。分解代入を検査して葉の型を
         // 記録する（`.enum` なら「添字と要素」への束縛へ書き換え）
         if (elem->kind != TY_UNKNOWN) {
-            local_types[layout_frame_slot_index(var->offset)] = elem;
+            tc_set_slot_type(layout_frame_slot_index(var->offset), elem);
         }
         var->type = elem;
         if (is_enum) {
@@ -3020,7 +3020,7 @@ Type* check_comprehension(Node* node, Type* expected) {
         // `(添字, 要素)` のタプルを束縛する
         int hidden_off = tc_temp_slot();
         if (elem->kind != TY_UNKNOWN) {
-            local_types[layout_frame_slot_index(hidden_off)] = elem;
+            tc_set_slot_type(layout_frame_slot_index(hidden_off), elem);
         }
         Node* tuple = create_node(ND_TUPLE);
         tuple->tok = node->tok;
@@ -3046,7 +3046,7 @@ Type* check_comprehension(Node* node, Type* expected) {
         var = hidden;
     } else {
         if (elem->kind != TY_UNKNOWN) {
-            local_types[layout_frame_slot_index(var->offset)] = elem;
+            tc_set_slot_type(layout_frame_slot_index(var->offset), elem);
         }
         var->type = elem;
     }
@@ -3121,7 +3121,7 @@ Type* check_comprehension(Node* node, Type* expected) {
     // （配列リテラルと同じ扱い）
     Type* result_t = array_type(elem_expected && elem_expected->kind == TY_CHAR
             && elem_t->kind == TY_INT ? elem_expected : elem_t);
-    local_types[layout_frame_slot_index((int)node->val)] = result_t;
+    tc_set_slot_type(layout_frame_slot_index((int)node->val), result_t);
 
     Node* result_ref = create_node(ND_LVAR);
     result_ref->offset = (int)node->val;
@@ -3301,7 +3301,7 @@ Type* check_comprehension(Node* node, Type* expected) {
         }
         for (int i = 0; i < nslots; i++) {
             int off = drop_slots[i]->offset;
-            if (off <= 0 || layout_frame_slot_index(off) >= 1024) {
+            if (off <= 0) {
                 continue;
             }
             bool dup = false;
@@ -3311,7 +3311,7 @@ Type* check_comprehension(Node* node, Type* expected) {
                     break;
                 }
             }
-            Type* t = local_types[layout_frame_slot_index(off)];
+            Type* t = tc_slot_type(layout_frame_slot_index(off));
             if (dup || !t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t))
                     || tuple_inline_eligible(t)) {
                 continue;

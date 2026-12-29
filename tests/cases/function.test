@@ -1,3 +1,20 @@
+=== lambda-capture-high-frame-slot
+# 分岐の中で 1024 を超えるスロットに代入し、入れ子の本体検査を
+# 挟んで同じローカルを捕捉する。
+--- script
+{
+    printf '%s\n' 'def main():' '    if true:'
+    for ((i = 0; i < 1024; i++)); do
+        printf '        pad_%d = 0\n' "$i"
+    done
+    printf '%s\n' '        late = 42' '        f = () => late' \
+        '        g = () => late + f()' '        print(g())'
+} > high_capture.sp
+"$SPELL" -o high_capture high_capture.sp
+printf '84\n' > expected
+./high_capture > actual
+diff -u expected actual
+
 === s196-1
 # 捕捉なしの自己再帰と、戻り型を推論できる非再帰の定義
 --- run noeol

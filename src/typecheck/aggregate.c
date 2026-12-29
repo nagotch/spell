@@ -117,24 +117,18 @@ static Type* comp_fuse_into(Node* consumer, Node* block, int op) {
     // 蓄積先は内包表記の結果スロットをそのまま使う（型だけ int へ
     // 付け替える）。seen / tmp は一時スロットを借りる
     int acc_off = (int)block->val;
-    if (layout_frame_slot_index(acc_off) >= 0 && layout_frame_slot_index(acc_off) < 1024) {
-        local_types[layout_frame_slot_index(acc_off)] = &ty_int;
-    }
+    tc_set_slot_type(layout_frame_slot_index(acc_off), &ty_int);
     int seen_off = -1;
     int tmp_off = -1;
     if (op == COMP_OP_MIN || op == COMP_OP_MAX) {
         // seen（蓄積回数）は min / max だけが使う（初回判定と空判定）。
         // sum は空でも 0 を返すため回数が要らない
         seen_off = tc_temp_slot();
-        if (layout_frame_slot_index(seen_off) >= 0 && layout_frame_slot_index(seen_off) < 1024) {
-            local_types[layout_frame_slot_index(seen_off)] = &ty_int;
-        }
+        tc_set_slot_type(layout_frame_slot_index(seen_off), &ty_int);
     }
     if (op == COMP_OP_MIN || op == COMP_OP_MAX) {
         tmp_off = tc_temp_slot();
-        if (layout_frame_slot_index(tmp_off) >= 0 && layout_frame_slot_index(tmp_off) < 1024) {
-            local_types[layout_frame_slot_index(tmp_off)] = &ty_int;
-        }
+        tc_set_slot_type(layout_frame_slot_index(tmp_off), &ty_int);
     }
 
     // ループ末端の蓄積文を組み立てる

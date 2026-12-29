@@ -8,8 +8,91 @@
 // 型の道具は types.c、ジェネリクスの実体化は generics.c、
 // memo def の合成は memo.c、ここは検査本体。
 
-Type* local_types[1024];
 Function* current_fn;
+// 検査中の関数のフレームスロットごとの状態。内包表記や複合代入の一時
+// スロットは利用者の文の数に比例して増えるので、必要に応じて伸ばす
+typedef struct {
+    Type** types;    // ローカル・一時スロットの型
+    bool* assigned;  // 代入済みの印（下の tc_assigned_snapshot を参照）
+    int ntypes;
+    int nassigned;
+    int cap;
+} TcSlots;
+static TcSlots tc_slots;
+
+static void tc_reserve_slot(int slot) {
+    if (slot < tc_slots.cap) {
+        return;
+    }
+    int cap = tc_slots.cap ? tc_slots.cap : 64;
+    // slot は int のバイトオフセットをワード数に直した値。
+    // 2 の累乗に切り上げても int に収まる
+    while (cap <= slot) {
+        cap *= 2;
+    }
+    int added = cap - tc_slots.cap;
+    Type** types = realloc(tc_slots.types, cap * sizeof(*types));
+    if (!types) {
+        error_internal("型検査のスロット表用のメモリを確保できませんでした");
+    }
+    tc_slots.types = types;
+    bool* assigned = realloc(tc_slots.assigned, cap * sizeof(*assigned));
+    if (!assigned) {
+        error_internal("型検査のスロット表用のメモリを確保できませんでした");
+    }
+    tc_slots.assigned = assigned;
+    memset(tc_slots.types + tc_slots.cap, 0, added * sizeof(Type*));
+    memset(tc_slots.assigned + tc_slots.cap, 0, added * sizeof(bool));
+    tc_slots.cap = cap;
+}
+
+Type* tc_slot_type(int slot) {
+    return slot >= 0 && slot < tc_slots.ntypes ? tc_slots.types[slot] : NULL;
+}
+
+void tc_set_slot_type(int slot, Type* type) {
+    if (slot >= 0) {
+        tc_reserve_slot(slot);
+        tc_slots.types[slot] = type;
+        if (slot >= tc_slots.ntypes) {
+            tc_slots.ntypes = slot + 1;
+        }
+    }
+}
+
+static void tc_set_assigned(int slot) {
+    if (slot >= 0) {
+        tc_reserve_slot(slot);
+        tc_slots.assigned[slot] = true;
+        if (slot >= tc_slots.nassigned) {
+            tc_slots.nassigned = slot + 1;
+        }
+    }
+}
+
+static bool tc_is_assigned(int slot) {
+    return slot >= 0 && slot < tc_slots.nassigned && tc_slots.assigned[slot];
+}
+
+static void tc_trim_assigned(int len) {
+    if (len < tc_slots.nassigned) {
+        memset(tc_slots.assigned + len, 0, (tc_slots.nassigned - len) * sizeof(bool));
+    }
+    tc_slots.nassigned = len;
+}
+
+static void tc_clear_slots(void) {
+    if (tc_slots.ntypes) {
+        memset(tc_slots.types, 0, tc_slots.ntypes * sizeof(Type*));
+        tc_slots.ntypes = 0;
+    }
+    tc_trim_assigned(0);
+}
+
+typedef struct {
+    bool* bits;
+    int len;
+} TcAssigned;
 // 検査中の（ラムダでない）関数と、検査中の実体（診断の併記用）
 static Function* tc_body_owner;
 static Function* tc_instance;
@@ -30,15 +113,6 @@ static bool current_valued_return;
 // 入れ子段数。ループ本体の検査の間だけ増やし、関数・ラムダの
 // 境界では 0 に戻す（check_lambda が退避・復元する）
 int tc_loop_depth = 0;
-// ラムダ捕捉の初期化前検査。検査中の関数で「ここまでに
-// 必ず代入されている」ローカルスロットの集合。捕捉はラムダ作成
-// 時点の値のコピーなので、まだ代入されていない変数を捕捉すると
-// 未初期化の値（自分自身を代入する変数なら空のクロージャ）を
-// 掴んで実行時に落ちる。代入・引数・ループ変数で印を付け、
-// 分岐・ループ・短絡の右辺では合流点で絞り込む（check_node 側）。
-// スロットは関数内で再利用されない（parse の locals_hw が単調）
-// ため、スコープを出た変数の印が別の変数へ漏れることはない
-static bool tc_assigned[1024];
 // 検査中のラムダを囲む関数の積み重ね（内側が先頭）。
 // ラムダ本体で未定義になった名前が、外側の関数で後から束縛される
 // ローカル（相互参照・初期化前参照）かどうかを判定するために使う
@@ -46,21 +120,40 @@ static Function* tc_enclosing[64];
 static int tc_enclosing_depth = 0;
 
 static void tc_mark_assigned_offset(int offset) {
-    int slot = layout_frame_slot_index(offset);
-    if (slot >= 0 && slot < 1024) {
-        tc_assigned[slot] = true;
+    tc_set_assigned(layout_frame_slot_index(offset));
+}
+
+// ラムダ捕捉は作成時点の値のコピーなので、合流点では全経路で
+// 代入済みの印だけを残す。フレームスロットは関数内で再利用しない
+static TcAssigned tc_assigned_snapshot(void) {
+    TcAssigned snap = { .len = tc_slots.nassigned };
+    if (snap.len) {
+        snap.bits = malloc(snap.len * sizeof(bool));
+        if (!snap.bits) {
+            error_internal("代入状態の控え用のメモリを確保できませんでした");
+        }
+        memcpy(snap.bits, tc_slots.assigned, snap.len * sizeof(bool));
     }
+    return snap;
 }
 
-static bool* tc_assigned_snapshot(void) {
-    bool* copy = malloc(sizeof(tc_assigned));
-    memcpy(copy, tc_assigned, sizeof(tc_assigned));
-    return copy;
+// 控えより後ろのスロットは、控えた時点では未代入
+static void tc_assigned_restore(TcAssigned snap) {
+    if (snap.len) {
+        memcpy(tc_slots.assigned, snap.bits, snap.len * sizeof(bool));
+    }
+    tc_trim_assigned(snap.len);
+    free(snap.bits);
 }
 
-static void tc_assigned_restore(bool* snapshot) {
-    memcpy(tc_assigned, snapshot, sizeof(tc_assigned));
-    free(snapshot);
+// 分岐の合流: 現在の状態と控えの両方で代入済みのものだけを残す
+static void tc_assigned_intersect(TcAssigned snap) {
+    if (snap.len < tc_slots.nassigned) {
+        tc_trim_assigned(snap.len);
+    }
+    for (int i = 0; i < tc_slots.nassigned; i++) {
+        tc_slots.assigned[i] = tc_slots.assigned[i] && snap.bits[i];
+    }
 }
 
 static void tc_mark_assigned_target(Node* target) {
@@ -2349,10 +2442,10 @@ static Type* check_binop(Node* node) {
     Type* lt = check_node(node->left_child);
     // 短絡演算の右辺の代入は実行されないかもしれないため、後では
     // 初期化済みにしない
-    bool* pre = (node->op.binop == OP_AND || node->op.binop == OP_OR)
-        ? tc_assigned_snapshot() : NULL;
+    bool short_circuit = node->op.binop == OP_AND || node->op.binop == OP_OR;
+    TcAssigned pre = short_circuit ? tc_assigned_snapshot() : (TcAssigned){0};
     Type* rt = check_node(node->right_child);
-    if (pre) {
+    if (short_circuit) {
         tc_assigned_restore(pre);
     }
     return check_binop_rest(node, lt, rt);
@@ -2603,7 +2696,7 @@ Capture* find_current_capture(int offset) {
 
 // ポインタや rw 引数が参照する場所では従来の箱の付け替えを維持する。
 // 本体の検査終了時点で Drop の候補を fn へ控える（定義は後段。
-// local_types と定義一覧が生きている間に呼ぶこと）
+//スロット型表と定義一覧が生きている間に呼ぶこと）
 static void snapshot_drop_candidates(Function* fn);
 static void collect_inline_locals(Function* fn);
 
@@ -4041,7 +4134,7 @@ static Type* check_assign(Node* node) {
             Node* base = lhs0->left_child;
             Type* bt = NULL;
             if (base->kind == ND_LVAR) {
-                bt = local_types[layout_frame_slot_index(base->offset)];
+                bt = tc_slot_type(layout_frame_slot_index(base->offset));
             } else if (base->kind == ND_GVAR) {
                 bt = find_global_type(base);
             } else {
@@ -4158,7 +4251,7 @@ static Type* check_assign(Node* node) {
     if (node->anno) {
         expected_type = node->anno;
     } else if (node->left_child->kind == ND_LVAR) {
-        expected_type = local_types[layout_frame_slot_index(node->left_child->offset)];
+        expected_type = tc_slot_type(layout_frame_slot_index(node->left_child->offset));
     } else if (node->left_child->kind == ND_GVAR) {
         Type* gt = find_global_type(node->left_child);
         expected_type = gt->kind != TY_UNKNOWN ? gt : NULL;
@@ -4208,7 +4301,7 @@ static Type* check_assign(Node* node) {
     {
         Type* target_hint = node->anno;
         if (!target_hint && lhs->kind == ND_LVAR) {
-            target_hint = local_types[layout_frame_slot_index(lhs->offset)];
+            target_hint = tc_slot_type(layout_frame_slot_index(lhs->offset));
         } else if (!target_hint && lhs->kind == ND_GVAR) {
             Type* gt = find_global_type(lhs);
             target_hint = gt->kind != TY_UNKNOWN ? gt : NULL;
@@ -4241,13 +4334,13 @@ static Type* check_assign(Node* node) {
         return rhs;
     }
     if (lhs->kind == ND_LVAR) {
-        Type* recorded = local_types[layout_frame_slot_index(lhs->offset)];
+        Type* recorded = tc_slot_type(layout_frame_slot_index(lhs->offset));
         check_assign_type(lhs, node->anno, rhs);
         check_assign_type(lhs, recorded, rhs);
         if (!recorded && (node->anno || rhs->kind != TY_UNKNOWN)) {
-            local_types[layout_frame_slot_index(lhs->offset)] = node->anno ? node->anno : rhs;
+            tc_set_slot_type(layout_frame_slot_index(lhs->offset), node->anno ? node->anno : rhs);
         }
-        lhs->type = local_types[layout_frame_slot_index(lhs->offset)];
+        lhs->type = tc_slot_type(layout_frame_slot_index(lhs->offset));
     } else if (lhs->kind == ND_GVAR) {
         Type* recorded = find_global_type(lhs);
         check_assign_type(lhs, node->anno, rhs);
@@ -5379,7 +5472,7 @@ static void recompute_capture_offsets(Capture* c, int* off) {
 }
 
 // ラムダ本体のオンデマンド検査。本体は外側の関数の検査の途中で呼ばれるため、
-// 検査状態（local_types と現在関数まわり）を退避してから本体を歩く。
+// 検査状態（スロット型表 と現在関数まわり）を退避してから本体を歩く。
 // 期待型があれば引数型と戻り値型をそれで補い、捕捉の型は外側の文脈から確定する
 static Type* check_lambda(Node* node, Type* expected) {
     Function* fn = node->func;
@@ -5463,7 +5556,7 @@ static Type* check_lambda(Node* node, Type* expected) {
             }
         }
     }
-    // 捕捉の型を確定する。直接捕捉は外側の local_types から、推移的捕捉は
+    // 捕捉の型を確定する。直接捕捉は外側のスロット型表から、推移的捕捉は
     // 捕まえ元の捕捉（外側ラムダの検査で確定済み）から取る
     for (Capture* c = fn->captures; c; c = c->next) {
         if (c->src_is_env) {
@@ -5473,7 +5566,7 @@ static Type* check_lambda(Node* node, Type* expected) {
                 c->keep_tuple_box = true;
             }
         } else {
-            Type* t = local_types[layout_frame_slot_index(c->src_offset)];
+            Type* t = tc_slot_type(layout_frame_slot_index(c->src_offset));
             c->type = t ? t : &ty_unknown;
             // 初期化前捕捉: 捕捉は作成時点の値のコピー
             // なので、自分自身を代入する変数や、まだ代入されて
@@ -5499,7 +5592,7 @@ static Type* check_lambda(Node* node, Type* expected) {
                     }
                 }
             }
-            if (slot >= 0 && slot < 1024 && !tc_assigned[slot]) {
+            if (slot >= 0 && !tc_is_assigned(slot)) {
                 Node* use = find_capvar_use(fn->body, c->env_offset, c->name, c->len);
                 Node* at = use ? use : node;
                 if (!t || t->kind == TY_UNKNOWN || t->kind == TY_FUNC) {
@@ -5517,10 +5610,8 @@ static Type* check_lambda(Node* node, Type* expected) {
     // 戻り経路は検査前の元の AST で判定する
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);
-    Type* saved_types[1024];
-    memcpy(saved_types, local_types, sizeof(local_types));
-    bool saved_assigned[1024];
-    memcpy(saved_assigned, tc_assigned, sizeof(tc_assigned));
+    TcSlots saved_slots = tc_slots;
+    tc_slots = (TcSlots){0};
     Function* saved_fn = current_fn;
     Type* saved_return = current_return;
     bool saved_bare_return = current_bare_return;
@@ -5535,8 +5626,6 @@ static Type* check_lambda(Node* node, Type* expected) {
     // ならないため、保留はここで落とす
     bool saved_defer = defer_funcref;
     defer_funcref = false;
-    memset(local_types, 0, sizeof(local_types));
-    memset(tc_assigned, 0, sizeof(tc_assigned));
     ensure_defs(fn);
     if (saved_fn && tc_enclosing_depth < 64) {
         tc_enclosing[tc_enclosing_depth++] = saved_fn;
@@ -5549,9 +5638,9 @@ static Type* check_lambda(Node* node, Type* expected) {
     // 借用引数の実体化用の一時スロット
     fn->tc_temp_next = layout_next_frame_offset(fn->stack_size);
     for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
-        tc_assigned[i + 1] = true;
+        tc_set_assigned(i + 1);
         if (fn->param_types[i]) {
-            local_types[i + 1] = fn->param_types[i];
+            tc_set_slot_type(i + 1, fn->param_types[i]);
         }
     }
     if (fn->local_def_self_offset) {
@@ -5564,8 +5653,8 @@ static Type* check_lambda(Node* node, Type* expected) {
             params[i] = fn->param_types[i] ? fn->param_types[i] : &ty_unknown;
         }
         int slot = layout_frame_slot_index(fn->local_def_self_offset);
-        local_types[slot] = func_type(params, fn->nparams, ret);
-        tc_assigned[slot] = true;
+        tc_set_slot_type(slot, func_type(params, fn->nparams, ret));
+        tc_set_assigned(slot);
     }
     if (fn->lambda_expr_body && fn->body && fn->body->kind == ND_RETURN
             && fn->body->left_child && !fn->body->next) {
@@ -5634,8 +5723,9 @@ static Type* check_lambda(Node* node, Type* expected) {
     }
     fn->func_type = func_type(params, fn->nparams, fn->return_type ? fn->return_type : &ty_unknown);
     fn->func_type->func_param_defaulted = fn->param_int_defaulted;
-    memcpy(local_types, saved_types, sizeof(local_types));
-    memcpy(tc_assigned, saved_assigned, sizeof(tc_assigned));
+    free(tc_slots.types);
+    free(tc_slots.assigned);
+    tc_slots = saved_slots;
     if (saved_fn && tc_enclosing_depth > 0
             && tc_enclosing[tc_enclosing_depth - 1] == saved_fn) {
         tc_enclosing_depth--;
@@ -8367,12 +8457,12 @@ static bool refine_array_place(Node* recv, Type* refined_recv) {
         root = root->left_child;
     }
     if (root->kind == ND_LVAR) {
-        Type* recorded = local_types[layout_frame_slot_index(root->offset)];
+        Type* recorded = tc_slot_type(layout_frame_slot_index(root->offset));
         if (!recorded || recorded->kind != TY_ARRAY) {
             return false;
         }
-        local_types[layout_frame_slot_index(root->offset)] = replace_type_at_depth(recorded, depth, refined_recv);
-        root->type = local_types[layout_frame_slot_index(root->offset)];
+        tc_set_slot_type(layout_frame_slot_index(root->offset), replace_type_at_depth(recorded, depth, refined_recv));
+        root->type = tc_slot_type(layout_frame_slot_index(root->offset));
         recv->type = refined_recv;
         return true;
     }
@@ -8538,12 +8628,12 @@ static Type* finish_arrow_assign(Node* node, Node* target, Node* call, Type* ele
     node->left_child = target;
     node->right_child = call;
     if (target->kind == ND_LVAR) {
-        Type* recorded = local_types[layout_frame_slot_index(target->offset)];
+        Type* recorded = tc_slot_type(layout_frame_slot_index(target->offset));
         check_assign_type(target, recorded, elem);
         if (!recorded && elem->kind != TY_UNKNOWN) {
-            local_types[layout_frame_slot_index(target->offset)] = elem;
+            tc_set_slot_type(layout_frame_slot_index(target->offset), elem);
         }
-        target->type = local_types[layout_frame_slot_index(target->offset)];
+        target->type = tc_slot_type(layout_frame_slot_index(target->offset));
     } else if (target->kind == ND_GVAR) {
         Type* recorded = find_global_type(target);
         check_assign_type(target, recorded, elem);
@@ -8786,11 +8876,10 @@ static bool is_ordered_map_class(Class* klass) {
 }
 
 // 型検査用の一時スロット（tc_temp_slot）の読み書きノードを作る。
-//記録型も合わせて入れておく（append の要素型確定
-// などが local_types を引くため。apply_borrow_arg と同じ作法）
+// append の要素型確定などで参照できるよう、スロット型表にも記録する
 Node* tc_slot_node(int off, Type* type, Token* tok) {
-    if (layout_frame_slot_index(off) >= 0 && layout_frame_slot_index(off) < 1024 && type) {
-        local_types[layout_frame_slot_index(off)] = type;
+    if (type) {
+        tc_set_slot_type(layout_frame_slot_index(off), type);
     }
     Node* n = create_node(ND_LVAR);
     n->offset = off;
@@ -8800,7 +8889,7 @@ Node* tc_slot_node(int off, Type* type, Token* tok) {
 }
 
 // 一時スロットへの合成代入（束縛コピーは呼び出し側で包む）。
-// tc_slot_node が local_types へ型を記録する
+// tc_slot_node がスロット型表へ型を記録する
 Node* tc_slot_assign(int off, Node* value, Type* type, Token* tok) {
     Node* a = create_node(ND_ASSIGN);
     a->left_child = tc_slot_node(off, type, tok);
@@ -8984,10 +9073,8 @@ static void check_function_body_nested(Function* fn) {
     if (tc_nested_depth >= 64) {
         return;
     }
-    Type* saved_types[1024];
-    memcpy(saved_types, local_types, sizeof(local_types));
-    bool saved_assigned[1024];
-    memcpy(saved_assigned, tc_assigned, sizeof(tc_assigned));
+    TcSlots saved_slots = tc_slots;
+    tc_slots = (TcSlots){0};
     Function* saved_enclosing[64];
     int saved_enclosing_depth = tc_enclosing_depth;
     memcpy(saved_enclosing, tc_enclosing, sizeof(tc_enclosing));
@@ -9015,8 +9102,9 @@ static void check_function_body_nested(Function* fn) {
     collect_wanted(fn->body);
 
     tc_nested_depth--;
-    memcpy(local_types, saved_types, sizeof(local_types));
-    memcpy(tc_assigned, saved_assigned, sizeof(tc_assigned));
+    free(tc_slots.types);
+    free(tc_slots.assigned);
+    tc_slots = saved_slots;
     memcpy(tc_enclosing, saved_enclosing, sizeof(tc_enclosing));
     tc_enclosing_depth = saved_enclosing_depth;
     current_fn = saved_fn;
@@ -10203,13 +10291,13 @@ static Type* stage_elem_type(Type* cont_type) {
     return fn ? fn->return_type : &ty_unknown;
 }
 
-// 一時スロットを読むノード。型は local_types にも記録しておく
+// 一時スロットを読むノード。型はスロット型表にも記録しておく
 static Node* safe_slot(Node* at, int offset, Type* type) {
     Node* slot = create_node(ND_LVAR);
     slot->offset = offset;
     slot->tok = at->tok;
     slot->type = type;
-    local_types[layout_frame_slot_index(offset)] = type;
+    tc_set_slot_type(layout_frame_slot_index(offset), type);
     return slot;
 }
 
@@ -10469,7 +10557,7 @@ static Type* check_pos_index(Node* node, Type* lt, Type* it) {
         return &ty_unknown;
     }
     // 一時置き場の型を記録し、退避代入（左辺スロット＋検査済みの p）を組む
-    local_types[layout_frame_slot_index(node->offset)] = it;
+    tc_set_slot_type(layout_frame_slot_index(node->offset), it);
     Node* slot = create_node(ND_LVAR);
     slot->offset = node->offset;
     slot->tok = node->tok;
@@ -11671,7 +11759,7 @@ static Type* check_multiassign_flat(Node* node) {
     for (Node* v = node->args; v; v = v->next, i++) {
         Type* vt = check_node(v);
         reject_void_value(v, vt);
-        local_types[layout_frame_slot_index(layout_frame_offset_after(node->offset, i))] = vt;
+        tc_set_slot_type(layout_frame_slot_index(layout_frame_offset_after(node->offset, i)), vt);
     }
     Node* head = NULL;
     Node** tail = &head;
@@ -11990,7 +12078,7 @@ static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
     for (Node* v = node->args; v; v = v->next, i++) {
         Type* vt = check_node(v);
         reject_void_value(v, vt);
-        local_types[layout_frame_slot_index(layout_frame_offset_after(node->offset, i))] = vt;
+        tc_set_slot_type(layout_frame_slot_index(layout_frame_offset_after(node->offset, i)), vt);
         vtypes[i] = vt;
     }
     Node* head = NULL;
@@ -12261,17 +12349,15 @@ static Type* check_conditional(Node* node, Type* expected) {
         error_node(node->cond, "条件式の条件には bool が必要です（%s が指定されています）",
                    type_text(cond));
     }
-    bool* before = tc_assigned_snapshot();
+    TcAssigned before = tc_assigned_snapshot();
     expected_type = expected;
     Type* then_type = check_node(node->then);
-    bool* then_assigned = tc_assigned_snapshot();
+    TcAssigned then_assigned = tc_assigned_snapshot();
     tc_assigned_restore(before);
     expected_type = expected;
     Type* else_type = check_node(node->els);
-    for (int i = 0; i < 1024; i++) {
-        tc_assigned[i] = tc_assigned[i] && then_assigned[i];
-    }
-    free(then_assigned);
+    tc_assigned_intersect(then_assigned);
+    free(then_assigned.bits);
 
     // 空リテラルの要素型は、注釈かもう一方の枝の配列型で補える。
     if (node->then->kind == ND_ARRAY && !node->then->body && then_type->kind == TY_ARRAY
@@ -12394,8 +12480,8 @@ static Type* check_match(Node* node) {
         targs[i] = st->targs[i];
     }
     // 一時スロットに scrutinee を格納
-    if (node->offset > 0 && node->offset < 1024 * 8) {
-        local_types[layout_frame_slot_index(node->offset)] = st;
+    if (node->offset > 0) {
+        tc_set_slot_type(layout_frame_slot_index(node->offset), st);
     }
     bool covered[64] = {};
     bool has_wildcard = false;
@@ -12440,9 +12526,9 @@ static Type* check_match(Node* node) {
             if (bi >= v->npayload) break;
             Type* btype = subst_type(v->payload_types[bi], tmpl, targs);
             int slot = layout_frame_slot_index(bvar->offset);
-            if (slot >= 0 && slot < 1024) {
-                local_types[slot] = btype;
-                tc_assigned[slot] = true;
+            if (slot >= 0) {
+                tc_set_slot_type(slot, btype);
+                tc_set_assigned(slot);
             }
             Node* read_s = create_node(ND_LVAR);
             read_s->offset = node->offset;
@@ -12609,10 +12695,7 @@ static Type* peek_expr_type(Node* n) {
     switch (n->kind) {
         case ND_LVAR: {
             int slot = layout_frame_slot_index(n->offset);
-            if (slot >= 0 && slot < 1024) {
-                return local_types[slot];
-            }
-            return NULL;
+            return tc_slot_type(slot);
         }
         case ND_GVAR: {
             Type* gt = find_global_type(n);
@@ -13412,7 +13495,7 @@ Type* check_node(Node* node) {
             result = bool_type();
             break;
         case ND_LVAR:
-            result = local_types[layout_frame_slot_index(node->offset)];
+            result = tc_slot_type(layout_frame_slot_index(node->offset));
             if (!result) {
                 // 型が付いていない読み取りは、定義済みかを確認する。
                 //内部スロット（名前なし）と引数
@@ -13755,27 +13838,21 @@ Type* check_node(Node* node) {
             // 初期化前捕捉の検査: 分岐の中でだけ代入
             // される変数は、合流点では初期化済みにしない。戻らない
             // 腕がある場合は、残りの腕の状態が合流点の状態になる
-            bool* pre = tc_assigned_snapshot();
+            TcAssigned pre = tc_assigned_snapshot();
             check_node(node->then);
             bool then_falls = seq_falls_through(node->then);
-            bool* then_state = tc_assigned_snapshot();
+            TcAssigned then_state = tc_assigned_snapshot();
             tc_assigned_restore(pre);
             check_node(node->els);
             bool els_falls = node->els ? seq_falls_through(node->els) : true;
-            if (then_falls && els_falls) {
-                for (int i = 0; i < 1024; i++) {
-                    tc_assigned[i] = tc_assigned[i] && then_state[i];
-                }
-            } else if (!then_falls && els_falls) {
-                // else 側の状態（現在の tc_assigned）がそのまま残る
-            } else if (then_falls && !els_falls) {
-                memcpy(tc_assigned, then_state, sizeof(tc_assigned));
+            if (then_falls && !els_falls) {
+                tc_assigned_restore(then_state);
             } else {
-                for (int i = 0; i < 1024; i++) {
-                    tc_assigned[i] = tc_assigned[i] && then_state[i];
+                if (then_falls || !els_falls) {
+                    tc_assigned_intersect(then_state);
                 }
+                free(then_state.bits);
             }
-            free(then_state);
             break;
         }
         case ND_WHILE: {
@@ -13784,15 +13861,15 @@ Type* check_node(Node* node) {
             // 本体は1回も動かないかもしれないため、本体の中の代入は
             // ループの後では初期化済みにしない。条件の
             // 中の代入は少なくとも1回評価されるため残す
-            bool* pre = tc_assigned_snapshot();
+            TcAssigned pre = tc_assigned_snapshot();
             // C 形式 for の update（inc）は本体の後に走るが、本体が途中の
             // `continue` で抜けた場合の代入状態も含めて安全側に見るため、
             // 本体の前の状態で検査する
-            bool* pre_inc = node->inc ? tc_assigned_snapshot() : NULL;
+            TcAssigned pre_inc = node->inc ? tc_assigned_snapshot() : (TcAssigned){0};
             tc_loop_depth++;
             check_node(node->then);
             tc_loop_depth--;
-            if (pre_inc) {
+            if (node->inc) {
                 tc_assigned_restore(pre_inc);
                 check_node(node->inc);
             }
@@ -13804,7 +13881,7 @@ Type* check_node(Node* node) {
             // 本体の中の代入は、反復が空かもしれないため後へ残さない。
             //反復対象の式の代入は1回評価されるため、
             // 単純な代入形だけ後へ残す
-            bool* pre = tc_assigned_snapshot();
+            TcAssigned pre = tc_assigned_snapshot();
             tc_mark_assigned_target(node->left_child);
             if (node->unpack_stmt) {
                 for (Node* t = node->unpack_stmt->body; t; t = t->next) {
@@ -13838,7 +13915,7 @@ Type* check_node(Node* node) {
         case ND_COMPREHENSION: {
             // ループ変数は要素式・条件の中で初期化済み。内包表記の
             // 中の代入は、反復が空かもしれないため後へ残さない
-            bool* pre = tc_assigned_snapshot();
+            TcAssigned pre = tc_assigned_snapshot();
             tc_mark_assigned_target(node->left_child);
             if (node->unpack_stmt) {
                 for (Node* t = node->unpack_stmt->body; t; t = t->next) {
@@ -14173,7 +14250,7 @@ static void alloc_inline_call_temps(Node* n) {
     alloc_inline_call_temps(n->next);
 }
 
-// 検査完了時点の local_types を参照し、型確定前に
+// 検査完了時点のスロット型表を参照し、型確定前に
 // TY_UNKNOWN（または未知要素を含む型）で参照されたローカル変数が
 // インライン対象タプルを含む型（fn(...) -> (int, int) や [(int, int)] 等）に
 // 確定している経路を捕捉する
@@ -14187,11 +14264,11 @@ static void validate_unknown_local_reads(Node* n) {
         for (Capture* c = n->captures; c; c = c->next) {
             if (c->src_is_env) continue;
             int slot = layout_frame_slot_index(c->src_offset);
-            if (slot > 0 && slot < 1024 && local_types[slot]
+            if (slot > 0 && tc_slot_type(slot)
                     && (!c->type || type_has_unknown(c->type))
-                    && type_unsafe_for_unknown(local_types[slot])) {
+                    && type_unsafe_for_unknown(tc_slot_type(slot))) {
                 error_node(n, "インライン化対象タプルを含む型`%s`の変数が型確定前に捕捉されています。変数に型注釈を付けてください",
-                    type_text(local_types[slot]));
+                    type_text(tc_slot_type(slot)));
             }
         }
         validate_unknown_local_reads(n->next);
@@ -14199,11 +14276,11 @@ static void validate_unknown_local_reads(Node* n) {
     }
     if (n->kind == ND_LVAR) {
         int slot = layout_frame_slot_index(n->offset);
-        if (slot > 0 && slot < 1024 && local_types[slot]
+        if (slot > 0 && tc_slot_type(slot)
                 && (!n->type || type_has_unknown(n->type))
-                && type_unsafe_for_unknown(local_types[slot])) {
+                && type_unsafe_for_unknown(tc_slot_type(slot))) {
             error_node(n, "インライン化対象タプルを含む型`%s`の変数が型確定前に参照されています。変数に型注釈を付けてください",
-                type_text(local_types[slot]));
+                type_text(tc_slot_type(slot)));
         }
         validate_unknown_local_reads(n->next);
         return;
@@ -14255,15 +14332,16 @@ static void collect_inline_locals(Function* fn) {
     validate_unknown_local_reads(fn->body);
     alloc_inline_call_temps(fn->body);
     fn->inline_locals = NULL;
-    for (int slot = 1; slot < 1024; slot++) {
+    int nslots = tc_slots.ntypes > fn->nparams + 1 ? tc_slots.ntypes : fn->nparams + 1;
+    for (int slot = 1; slot < nslots; slot++) {
         Type* t = NULL;
         // `rw` で貸すローカルは、1ワードの箱のまま持つ
-        if (fn->rw_borrowed && fn->rw_borrowed[slot]) continue;
+        if (slot_marked(&fn->rw_borrowed, layout_frame_slot_offset(slot))) continue;
         if (slot <= fn->nparams) {
             if (!param_is_inline_tuple(fn, slot - 1)) continue;
             t = fn->param_types[slot - 1];
         } else {
-            t = local_types[slot];
+            t = tc_slot_type(slot);
             if (!tuple_inline_eligible(t)) continue;
         }
         InlineLocal* il = calloc(1, sizeof(InlineLocal));
@@ -14277,7 +14355,7 @@ static void collect_inline_locals(Function* fn) {
 }
 
 // パースが付けた scope_vars のうち、配列型のものをドロップ候補
-// （scope_cands）にする。local_types が生きている間に呼ぶこと
+// （scope_cands）にする。スロット型表 が生きている間に呼ぶこと
 static void collect_scope_cand_node(Node* node, void* ctx) {
     Function* fn = ctx;
     if (!node->scope_vars || node->scope_cands) {
@@ -14285,7 +14363,7 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
     }
     for (ScopeVar* sv = node->scope_vars; sv; sv = sv->next) {
         int slot = layout_frame_slot_index(sv->offset);
-        if (slot < 0 || slot >= 1024) {
+        if (slot < 0) {
             continue;
         }
         // 借用引数: 引数スロットは所有でないため候補に
@@ -14294,7 +14372,7 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
                 && fn->param_borrow[slot - 1] != BORROW_NONE) {
             continue;
         }
-        Type* t = local_types[slot];
+        Type* t = tc_slot_type(slot);
         if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)) || tuple_inline_eligible(t)) {
             continue;
         }
@@ -14307,7 +14385,7 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
 }
 
 // 本体の検査終了時点で Drop の候補（配列型の引数と名前付きローカル）
-// を fn へ控える。local_types と定義一覧がこの関数のものを指して
+// を fn へ控える。スロット型表 と定義一覧がこの関数のものを指して
 // いる間に呼ぶこと。汚染判定と終了時ドロップ一覧の確定は後段解析
 // （drop_analysis）が行う
 static void snapshot_drop_candidates(Function* fn) {
@@ -14339,7 +14417,7 @@ static void snapshot_drop_candidates(Function* fn) {
     // 扱いが別なため候補に入れない
     for (DefName* d = current_local_defs(); d; d = d->next) {
         int slot = layout_frame_slot_index(d->offset);
-        if (slot < 0 || slot >= 1024) {
+        if (slot < 0) {
             continue;
         }
         // 借用引数: 引数スロットは所有でない
@@ -14347,7 +14425,7 @@ static void snapshot_drop_candidates(Function* fn) {
                 && fn->param_borrow[slot - 1] != BORROW_NONE) {
             continue;
         }
-        Type* t = local_types[slot];
+        Type* t = tc_slot_type(slot);
         if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)) || tuple_inline_eligible(t)) {
             continue;
         }
@@ -14884,8 +14962,7 @@ static void check_function_body(Function* fn) {
     // 戻り経路は検査前の元の AST で判定する
     bool body_falls = seq_falls_through(fn->body);
     Node* tail_expr = tail_expr_candidate(fn->body);
-    memset(local_types, 0, sizeof(local_types));
-    memset(tc_assigned, 0, sizeof(tc_assigned));
+    tc_clear_slots();
     tc_enclosing_depth = 0;
     ensure_defs(fn);
     current_fn = fn;
@@ -14904,9 +14981,9 @@ static void check_function_body(Function* fn) {
         }
     }
     for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
-        tc_assigned[i + 1] = true;
+        tc_set_assigned(i + 1);
         if (fn->param_types[i]) {
-            local_types[i + 1] = fn->param_types[i];
+            tc_set_slot_type(i + 1, fn->param_types[i]);
         }
     }
     bool is_main_fn = !fn->klass && fn->len == 4 &&
@@ -15339,6 +15416,8 @@ static Function* specialize(Node* node, Function* fn, Type** args, int nargs) {
     }
     Function* nf = calloc(1, sizeof(Function));
     *nf = *fn;
+    nf->rw_borrowed = (SlotSet){0};
+    nf->frozen_slots = (SlotSet){0};
     nf->next = NULL;
     nf->instance_of = fn;
     nf->instance_tok = node->tok;

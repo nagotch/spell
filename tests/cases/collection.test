@@ -1249,3 +1249,18 @@ def main():
 --- out
 225 225 82200 true false
 
+=== dict-update-many-frame-slots
+# 文ごとの複合代入の一時スロットだけで、1 フレームに 1024 個以上使う。
+--- script
+{
+    printf '%s\n' 'def main() -> int:' '    d = Dict<str, int>()'
+    for ((i = 0; i < 256; i++)); do
+        printf '%s\n' '    d["a"]++'
+    done
+    printf '%s\n' '    print(d["a"], d.len)' '    return 0'
+} > many_updates.sp
+"$SPELL" -o many_updates many_updates.sp
+printf '256 1\n' > expected
+./many_updates > actual
+diff -u expected actual
+

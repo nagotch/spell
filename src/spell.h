@@ -1172,6 +1172,12 @@ struct InlineLocal {
     InlineLocal* next;
 };
 
+// フレームスロット番号を添字にした印の集合。mark_slot で必要に応じて伸びる
+typedef struct {
+    unsigned char* bits;
+    int len;
+} SlotSet;
+
 struct Function {
     Function* next;
     Function* name_next; // 名前索引の同じバケツの次の定義
@@ -1229,8 +1235,8 @@ struct Function {
     RwName* rw_globals;
     // 内側の関数が `rw` で借りるローカルのスロットと、書き換えられない
     // 配列の要素を借りているループ変数のスロット（添字はスロット番号）
-    unsigned char* rw_borrowed;
-    unsigned char* frozen_slots;
+    SlotSet rw_borrowed;
+    SlotSet frozen_slots;
     // 式本体ラムダ（`=> 式`・旧 `-> 式`・プレースホルダ）の印。
     // 本体式が void 呼び出しなら void ラムダになり、`-> void` の
     // ときは非 void 式をエラーにする

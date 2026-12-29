@@ -39,7 +39,9 @@ void auto_value_class_methods(Class* klass);
 void auto_value_class_methods_all(void);
 
 // typecheck.c
-extern Type* local_types[1024];
+// 検査中の関数のフレームスロットの型。記録の無いスロットは NULL
+Type* tc_slot_type(int slot);
+void tc_set_slot_type(int slot, Type* type);
 extern Function* current_fn;
 extern Type* expected_type;
 extern int tc_loop_depth;
@@ -109,8 +111,8 @@ void record_borrow_source(Function* fn, Node* var, Node* source);
 Node* next_borrow_source(Function* fn, Node* var, void** it);
 void reject_unmarked_write(Function* fn, Node* place, Node* at);
 bool is_borrow_global(char* name, int len);
-void mark_slot(unsigned char** slots, int offset);
-bool slot_marked(const unsigned char* slots, int offset);
+void mark_slot(SlotSet* slots, int offset);
+bool slot_marked(const SlotSet* slots, int offset);
 void check_outer_writes(Function* fn);
 void report_frozen_writeback(Node* assign, Node* source);
 bool is_frozen_source(Function* fn, Node* source);

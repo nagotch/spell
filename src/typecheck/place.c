@@ -33,7 +33,7 @@ static Type* peek_type(Node* n) {
     }
     switch (n->kind) {
         case ND_LVAR:
-            return local_types[layout_frame_slot_index(n->offset)];
+            return tc_slot_type(layout_frame_slot_index(n->offset));
         case ND_GVAR: {
             Type* t = find_global_type(n);
             return t->kind == TY_UNKNOWN ? NULL : t;

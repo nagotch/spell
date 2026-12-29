@@ -138,6 +138,8 @@ static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]) {
     static int clone_counter = 0;
     Function* nf = calloc(1, sizeof(Function));
     *nf = *fn;
+    nf->rw_borrowed = (SlotSet){0};
+    nf->frozen_slots = (SlotSet){0};
     nf->next = NULL;
     nf->lambda_checked = false;
     nf->param_int_defaulted = 0;
@@ -407,6 +409,8 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         }
         Function* nf = calloc(1, sizeof(Function));
         *nf = *fn;
+        nf->rw_borrowed = (SlotSet){0};
+        nf->frozen_slots = (SlotSet){0};
         nf->klass = inst;
         nf->next = NULL;
         for (int i = 0; i < MAX_PARAMS; i++) {
@@ -540,6 +544,8 @@ Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count) {
     }
     Function* nf = calloc(1, sizeof(Function));
     *nf = *tmpl;
+    nf->rw_borrowed = (SlotSet){0};
+    nf->frozen_slots = (SlotSet){0};
     nf->next = NULL;
     nf->fn_origin = tmpl;
     nf->tparam_count = 0;
