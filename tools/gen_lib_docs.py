@@ -162,6 +162,7 @@ def head(title, here_lib):
         ("../reference.html", "リファレンス", False),
         ("index.html", "ライブラリ", here_lib),
         ("../sugar.html", "糖衣集", False),
+        ("../method-chain.html", "チェーン集", False),
         ("../editor.html", "エディタ連携", False),
         ("https://github.com/nagotch/spell", "GitHub", False),
     ]
@@ -210,7 +211,9 @@ def sidebar(current_slug):
     parts.append('  <ul class="side-list">')
     for href, label in [("../index.html", "概要"), ("../guide.html", "言語ツアー"),
                         ("../reference.html", "リファレンス"),
-                        ("../sugar.html", "糖衣集"), ("../editor.html", "エディタ連携")]:
+                        ("../sugar.html", "糖衣集"),
+                        ("../method-chain.html", "チェーン集"),
+                        ("../editor.html", "エディタ連携")]:
         parts.append(f'    <li><a href="{href}">{label}</a></li>')
     parts.append('  </ul>')
     parts.append('</aside>')
