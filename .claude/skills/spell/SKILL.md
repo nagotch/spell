@@ -23,7 +23,8 @@ nix develop -c make -C src      # コンパイラのビルド（src/spell がで
 spell main.sp                   # コンパイルしてすぐ実行（debug 有効、制限時間 5 秒）
 spell --timeout 2 main.sp < in.txt
 spell main.sp -o main           # 実行ファイルだけを出力（submit モード。中間ファイルは残らない）
-spell -S main.sp                # main.ll だけ出力（提出用 LLVM IR。-S -o main でも main.ll）
+spell --submit -S main.sp       # 小さくした提出用の main.ll を出力（AtCoder にはこれを提出）
+spell -S main.sp                # 読める形の main.ll を出力（-S -o main でも main.ll）
 spell --backend=asm -S main.sp  # main.s を出力（従来の x86-64 アセンブリ。提出は nasm2gas.py で変換）
 spell --complexity main.sp      # 計算量と AtCoder 向けの目安を表示
 ```
