@@ -104,6 +104,9 @@ Node* make_str_own_call(Node* place, Type* str_type);
 // borrow.c
 Node* place_root(Node* e);
 Node* unmarked_param_root(Function* fn, Node* place);
+void record_borrow_slot_source(Function* fn, int offset, Node* source);
+void record_borrow_source(Function* fn, Node* var, Node* source);
+Node* next_borrow_source(Function* fn, Node* var, void** it);
 void reject_unmarked_write(Function* fn, Node* place, Node* at);
 bool is_borrow_global(char* name, int len);
 void mark_slot(unsigned char** slots, int offset);

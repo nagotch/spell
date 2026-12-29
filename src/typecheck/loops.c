@@ -463,6 +463,7 @@ static void mark_loop_unpack_leaves(Node* node) {
         }
         if (leaves[i]->kind == ND_LVAR) {
             mark_borrow_local(current_fn, leaves[i]->offset);
+            record_borrow_source(current_fn, leaves[i], node->init);
             if (node->init && node->init->type && node->init->type->kind == TY_ARRAY
                     && is_frozen_source(current_fn, node->init)) {
                 mark_slot(&current_fn->frozen_slots, leaves[i]->offset);
@@ -2027,6 +2028,8 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         } else if (var->kind == ND_GVAR) {
             mark_borrow_global(var->name, var->len);
         }
+        record_borrow_source(current_fn, var, node->init);
+        record_borrow_slot_source(current_fn, node->offset, node->init);
         // 書き戻し文が check_node（本体）で check_assign を通るとき、
         // 左辺の添え字が配列として解決できるよう、借用スロットの型を
         // 先に記録しておく
@@ -2694,6 +2697,8 @@ static Type* check_zip_for(Node* node) {
             var->type = elem;
             local_types[layout_frame_slot_index(var->offset)] = elem;
             mark_borrow_local(current_fn, var->offset);
+            record_borrow_source(current_fn, var, lane.init);
+            record_borrow_slot_source(current_fn, source_off, lane.init);
             if (!snapshot && is_frozen_source(current_fn, lane.init)) {
                 mark_slot(&current_fn->frozen_slots, var->offset);
             }

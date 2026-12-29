@@ -13,20 +13,32 @@
 //   - グローバル: 名前ごと
 //   - フィールド: 名前ごと（どのクラスかは見ない）
 //   - by-ref の引数・捕捉: 指す先が分からないので、まとめて扱う
+//
+// 解析は2回行う。1回目は str の読みと反復の切り離しに使う。
+// 2回目（strict）は配列などの引数を借りて渡せるかの判定に使い、
+// 間接の書き込みも漏れなく数える:
+// ループ変数経由、交換、__at__、利用者のポインタ、捕捉した借用。
+// 反復の切り離しは観測できる動作なので、1回目の規則のまま変えない
 
 typedef struct {
     char* name;
     int len;
     bool field;
+    Type* type;  // 書かれる場所の型。同じ名前で型が違えば NULL
 } WriteName;
+
+static bool strict;
 
 static WriteName* write_names;
 static int write_name_count;
 
-static int write_name_id(char* name, int len, bool field, bool add) {
+static int write_name_id(char* name, int len, bool field, bool add, Type* type) {
     for (int i = 0; i < write_name_count; i++) {
         WriteName* w = &write_names[i];
         if (w->field == field && w->len == len && !memcmp(w->name, name, len)) {
+            if (add && w->type && (!type || !type_equals(w->type, type))) {
+                w->type = NULL;
+            }
             return i;
         }
     }
@@ -36,7 +48,7 @@ static int write_name_id(char* name, int len, bool field, bool add) {
     if (write_name_count % 64 == 0) {
         write_names = realloc(write_names, sizeof(WriteName) * (write_name_count + 64));
     }
-    write_names[write_name_count] = (WriteName){ name, len, field };
+    write_names[write_name_count] = (WriteName){ name, len, field, type };
     return write_name_count++;
 }
 
@@ -45,6 +57,7 @@ typedef struct {
     int words;
     uint64_t params;  // フィールドを通らずに書く by-ref 引数
     bool captured;    // by-ref の捕捉
+    bool unknown;     // 指す先の分からない場所への書き込み（strict のみ）
     IntSet* locals;   // この式が貸して書かせるローカル（要約には残さない）
 } Effect;
 
@@ -62,7 +75,7 @@ static bool effect_add_name(Effect* e, int id) {
 }
 
 static bool effect_has_name(const Effect* e, char* name, int len, bool field) {
-    int id = write_name_id(name, len, field, false);
+    int id = write_name_id(name, len, field, false, NULL);
     return id >= 0 && id / 64 < e->words && (e->names[id / 64] >> (id % 64) & 1);
 }
 
@@ -72,7 +85,7 @@ static bool effect_is_empty(const Effect* e) {
             return false;
         }
     }
-    return !e->params && !e->captured && !e->locals;
+    return !e->params && !e->captured && !e->unknown && !e->locals;
 }
 
 static void effect_free(Effect* e) {
@@ -87,8 +100,9 @@ static void effect_free(Effect* e) {
 
 // 呼び出し先の要約のうち、引数によらない部分を足す
 static bool effect_merge(Effect* dst, const Effect* src) {
-    bool changed = src->captured && !dst->captured;
+    bool changed = (src->captured && !dst->captured) || (src->unknown && !dst->unknown);
     dst->captured |= src->captured;
+    dst->unknown |= src->unknown;
     for (int i = 0; i < src->words; i++) {
         uint64_t rest = src->names[i] & (i < dst->words ? ~dst->names[i] : ~0ULL);
         for (; rest; rest &= rest - 1) {
@@ -124,6 +138,20 @@ static FnEffect* fn_effect(Function* fn) {
     return f;
 }
 
+// 外側の rw 引数やループ変数を `rw` で捕捉したもの。指す先は
+// 呼び出し元のグローバルやフィールドでありうる
+static Capture** alias_captures;
+static int alias_capture_count;
+
+static bool is_alias_capture(const Capture* c) {
+    for (int i = 0; i < alias_capture_count; i++) {
+        if (alias_captures[i] == c) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool is_path_step(Node* e) {
     return e->kind == ND_INDEX || e->kind == ND_TINDEX || (e->kind == ND_MEMBER && !e->func)
         || (e->kind == ND_UNARY && e->op.unop == OP_DEREF)
@@ -155,7 +183,37 @@ static bool is_by_ref_capture(Function* fn, Node* root) {
     return true;
 }
 
-static bool effect_write(Effect* e, Function* fn, Node* place) {
+static bool is_alias_capvar(Function* fn, Node* root) {
+    for (Capture* c = fn->captures; c; c = c->next) {
+        if (c->env_offset == root->offset) {
+            return c->by_ref && is_alias_capture(c);
+        }
+    }
+    return false;
+}
+
+static bool effect_set_unknown(Effect* e) {
+    bool changed = !e->unknown;
+    e->unknown = true;
+    return changed;
+}
+
+// 利用者の `*p`。型検査が作る間接参照（交換の一時スロットと __at__ の
+// 戻り値）は、アドレスを取る地点で数える
+static bool is_user_deref(Node* place) {
+    Node* p = place->left_child;
+    bool computed = false;
+    while (p && p->kind == ND_BINOP) {
+        p = p->left_child;
+        computed = true;
+    }
+    return !p || computed || p->kind == ND_GVAR || p->kind == ND_CAPVAR || (p->kind == ND_LVAR && p->name);
+}
+
+// rebind は変数そのものへの代入。ループ変数なら、反復対象へ届くのは
+// 後に置かれる書き戻し文なので、ここでは読み替えない
+static bool effect_write_as(Effect* e, Function* fn, Node* place, bool rebind) {
+    static int depth;
     bool changed = false;
     // クラス参照の先は、参照を持つ変数とは別の場所
     bool shared = false;
@@ -166,21 +224,34 @@ static bool effect_write(Effect* e, Function* fn, Node* place) {
             continue;
         }
         if (place->kind == ND_MEMBER && !shared) {
-            changed |= effect_add_name(e, write_name_id(place->name, place->len, true, true));
+            changed |= effect_add_name(e, write_name_id(place->name, place->len, true, true, place->type));
             Type* owner = place->left_child->type;
             shared = !owner || !type_is_value_class(owner);
+        }
+        if (strict && place->kind == ND_UNARY && is_user_deref(place)) {
+            changed |= effect_set_unknown(e);
         }
         place = place->left_child;
     }
     if (!place || shared) {
         return changed;
     }
+    // ループ変数の中身への書き込みは、反復対象への書き込み
+    if (strict && !rebind && depth < 8 && (place->kind == ND_LVAR || place->kind == ND_GVAR)) {
+        void* it = NULL;
+        Node* source;
+        depth++;
+        while ((source = next_borrow_source(fn, place, &it))) {
+            changed |= effect_write_as(e, fn, source, false);
+        }
+        depth--;
+    }
     if (place->kind == ND_GVAR) {
         // 1文字キャッシュは最初の参照で埋めるだけで、中身は不滅
         if (place->len >= 11 && !memcmp(place->name, "__char_strs", 11)) {
             return changed;
         }
-        return effect_add_name(e, write_name_id(place->name, place->len, false, true)) || changed;
+        return effect_add_name(e, write_name_id(place->name, place->len, false, true, place->type)) || changed;
     }
     int pi = by_ref_param_of(fn, place);
     if (pi >= 0) {
@@ -189,10 +260,17 @@ static bool effect_write(Effect* e, Function* fn, Node* place) {
     } else if (is_by_ref_capture(fn, place)) {
         changed |= !e->captured;
         e->captured = true;
+        if (strict && is_alias_capvar(fn, place)) {
+            changed |= effect_set_unknown(e);
+        }
     } else if (place->kind == ND_LVAR && place->name && !iset_has(e->locals, place->offset)) {
         iset_add(&e->locals, place->offset);
     }
     return changed;
+}
+
+static bool effect_write(Effect* e, Function* fn, Node* place) {
+    return effect_write_as(e, fn, place, false);
 }
 
 static Node* borrowed_place(Node* arg) {
@@ -250,12 +328,14 @@ typedef struct {
 static void effect_scan_node(Node* n, void* ctx) {
     EffectScan* es = ctx;
     if (n->kind == ND_ASSIGN || n->kind == ND_APPEND) {
+        // strict では、式の後続でのスカラの要素書き換えも借用中の配列に見える
         if (!es->summary && (n->multi_bind || n->multi_save || n->multi_free
-                || type_is_inline_scalar(n->left_child->type))) {
+                || (!strict && type_is_inline_scalar(n->left_child->type)))) {
             return;
         }
         // 付け替えは str の古い値を手放すので、その場書きと同じに数える
-        es->changed |= effect_write(es->effect, es->fn, n->left_child);
+        es->changed |= effect_write_as(es->effect, es->fn, n->left_child, n->kind == ND_ASSIGN
+                && (n->left_child->kind == ND_LVAR || n->left_child->kind == ND_GVAR));
         if (n->reresolve) {
             es->changed |= effect_write(es->effect, es->fn, n->reresolve);
         }
@@ -268,7 +348,7 @@ static void effect_scan_node(Node* n, void* ctx) {
         es->changed |= effect_write(es->effect, es->fn, n->left_child);
         es->changed |= effect_write(es->effect, es->fn, n->right_child);
     }
-    if (n->kind == ND_UNARY && n->op.unop == OP_ADDR && !n->borrow_addr) {
+    if (n->kind == ND_UNARY && n->op.unop == OP_ADDR && (!n->borrow_addr || (strict && n->addr_written))) {
         es->changed |= effect_write(es->effect, es->fn, n->left_child);
     }
     es->changed |= effect_call(es->effect, es->fn, n);
@@ -318,7 +398,7 @@ bool effect_fn_writes_nothing(Function* fn) {
             return false;
         }
     }
-    return !e->params && !e->captured;
+    return !e->params && !e->captured && !e->unknown;
 }
 
 // ---- 衝突する読みを切り離す ----
@@ -501,8 +581,79 @@ static bool is_unknown_root(Function* fn, Node* root) {
     return by_ref_param_of(fn, root) >= 0 || (root->name && is_borrow_local(fn, root->offset));
 }
 
+// 型 whole の値の中に、型 part の値が含まれうるか
+static bool type_contains(Type* whole, Type* part, int depth) {
+    if (!whole || !part || depth > 8 || type_has_unknown(whole) || type_has_unknown(part)
+            || type_equals(whole, part) || whole->kind == TY_TUPLE || type_is_value_class(whole)) {
+        return true;
+    }
+    return whole->kind == TY_ARRAY && type_contains(whole->elem, part, depth + 1);
+}
+
+static bool types_overlap(Type* a, Type* b) {
+    return type_contains(a, b, 0) || type_contains(b, a, 0);
+}
+
+// 場所の経路が参照クラスのフィールドを通るか。別の式が同じ実体を指しうる
+static bool is_shared_member(Node* p) {
+    if (p->kind != ND_MEMBER || p->func) {
+        return false;
+    }
+    Type* owner = p->left_child->type;
+    return !owner || !type_is_value_class(owner);
+}
+
+static bool has_shared_member(Node* place) {
+    for (; place && is_path_step(place); place = place->left_child) {
+        if (is_shared_member(place)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 両方が参照クラスのフィールドを通り、同じ名前のフィールドがあるか
+static bool shares_member_name(Node* a, Node* b) {
+    for (; a && is_path_step(a); a = a->left_child) {
+        if (!is_shared_member(a)) {
+            continue;
+        }
+        for (Node* p = b; p && is_path_step(p); p = p->left_child) {
+            if (is_shared_member(p) && p->len == a->len && !memcmp(p->name, a->name, a->len)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// 型 type の値を含みうる、配列などのフィールドやグローバルが書かれるか
+static bool effect_writes_container(const Effect* e, Type* type) {
+    for (int i = 0; i < e->words * 64; i++) {
+        if (e->names[i / 64] >> (i % 64) & 1) {
+            Type* t = write_names[i].type;
+            if (!t || ((t->kind == TY_ARRAY || t->kind == TY_TUPLE || type_is_value_class(t))
+                    && types_overlap(t, type))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// 書かれる by-ref 引数の指す先が、型 type の値と重なりうるか
+static bool effect_params_overlap(Function* fn, const Effect* e, Type* type) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        if ((e->params >> i & 1) && types_overlap(fn->param_types[i], type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // 読み取る場所と、同じ呼び出しで `rw` に渡す場所が重なりうるか
 static bool may_alias(Function* fn, Node* read, Node* written) {
+    static int depth;
     Node* a = path_root(read);
     Node* b = path_root(written);
     if (!a || !b) {
@@ -513,6 +664,32 @@ static bool may_alias(Function* fn, Node* read, Node* written) {
     }
     if (is_same_place(a, b)) {
         return true;
+    }
+    if (strict) {
+        bool shared_a = has_shared_member(read);
+        bool shared_b = has_shared_member(written);
+        if (types_overlap(read->type, written->type)
+                && (shares_member_name(read, written)
+                    || (shared_a && !shared_b && is_unknown_root(fn, b))
+                    || (shared_b && !shared_a && is_unknown_root(fn, a)))) {
+            return true;
+        }
+        // ループ変数は反復対象の中を指す
+        bool hit = false;
+        void* it = NULL;
+        Node* source;
+        depth++;
+        while (depth < 8 && !hit && (source = next_borrow_source(fn, b, &it))) {
+            hit = may_alias(fn, read, source);
+        }
+        it = NULL;
+        while (depth < 8 && !hit && (source = next_borrow_source(fn, a, &it))) {
+            hit = may_alias(fn, source, written);
+        }
+        depth--;
+        if (hit) {
+            return true;
+        }
     }
     return (is_unknown_root(fn, a) && (b->kind == ND_GVAR || is_unknown_root(fn, b)))
         || (is_unknown_root(fn, b) && a->kind == ND_GVAR);
@@ -532,10 +709,23 @@ static bool borrow_conflicts(Function* fn, Node* place, const Effect* e) {
     if (!p) {
         return true;
     }
+    if (strict) {
+        if (e->unknown && !is_ro_param(fn, p)) {
+            return true;
+        }
+        // フィールドは、後ろの引数が書く rw 引数や捕捉の指す先でもありうる
+        if (has_shared_member(place) && (e->captured || effect_params_overlap(fn, e, place->type))) {
+            return true;
+        }
+    }
     switch (p->kind) {
         case ND_GVAR:
             return e->params || effect_has_name(e, p->name, p->len, false);
         case ND_CAPVAR:
+            if (strict && is_alias_capvar(fn, p)
+                    && (e->params || effect_writes_global(e) || effect_writes_container(e, place->type))) {
+                return true;
+            }
             return is_by_ref_capture(fn, p) && e->captured;
         case ND_LVAR: {
             int pi = by_ref_param_of(fn, p);
@@ -547,14 +737,17 @@ static bool borrow_conflicts(Function* fn, Node* place, const Effect* e) {
                 if (fn->klass && pi == 0) {
                     return false;
                 }
-                return e->params || e->captured || effect_writes_global(e);
+                return e->params || e->captured || effect_writes_global(e)
+                    || (strict && effect_writes_container(e, place->type));
             }
             if (iset_has(e->locals, p->offset)) {
                 return true;
             }
             // ループ変数は、グローバルの配列の要素を借りていることがある
             if (p->name && is_borrow_local(fn, p->offset)) {
-                return e->captured || effect_writes_global(e);
+                return e->captured || effect_writes_global(e)
+                    || (strict && (effect_writes_container(e, place->type)
+                        || effect_params_overlap(fn, e, place->type)));
             }
             return e->captured && slot_marked(fn->rw_borrowed, p->offset);
         }
@@ -571,7 +764,8 @@ static bool is_copied_value(Type* t) {
 
 static bool is_value_read(Node* n) {
     return is_copied_value(n->type) && ((n->kind == ND_UNARY && n->op.unop == OP_DEREF) || n->kind == ND_LVAR
-        || n->kind == ND_GVAR || n->kind == ND_CAPVAR || n->kind == ND_INDEX || (n->kind == ND_MEMBER && !n->func));
+        || n->kind == ND_GVAR || n->kind == ND_CAPVAR || n->kind == ND_INDEX || n->kind == ND_TINDEX
+        || (n->kind == ND_MEMBER && !n->func));
 }
 
 static void copy_argument(Node** slot) {
@@ -607,6 +801,7 @@ static void detach_borrowed_args(Function* fn, Node* n) {
         outer.names = callee_effect->names;
         outer.words = callee_effect->words;
         outer.captured = callee_effect->captured;
+        outer.unknown = callee_effect->unknown;
     }
     const Effect* summary = callee_effect ? &outer : NULL;
     bool has_self = n->kind == ND_MCALL;
@@ -693,6 +888,12 @@ static void detach_iteration(Function* fn, Node* block) {
 
 static void detach_node(Node* n, void* ctx) {
     Function* fn = ctx;
+    if (strict) {
+        if (n->kind == ND_MCALL || n->kind == ND_FUNCALL || n->kind == ND_VCALL) {
+            detach_borrowed_args(fn, n);
+        }
+        return;
+    }
     switch (n->kind) {
         case ND_ASSIGN:
             if (n->right_child && is_str_type(n->right_child->type) && n->right_child->kind == ND_MCALL) {
@@ -702,12 +903,10 @@ static void detach_node(Node* n, void* ctx) {
             return;
         case ND_MCALL:
             detach_operands(fn, &n->left_child, &n->args);
-            detach_borrowed_args(fn, n);
             return;
         case ND_FUNCALL:
         case ND_VCALL:
             detach_operands(fn, NULL, &n->args);
-            detach_borrowed_args(fn, n);
             return;
         case ND_MINMAX:
             detach_operands(fn, NULL, &n->args);
@@ -742,7 +941,33 @@ static void mark_fn_value(Node* n, void* ctx) {
     }
 }
 
-void effect_analysis(Function* prog) {
+// 捕捉の別名を求める。借用する引数やループ変数の捕捉と、その再捕捉
+static void mark_alias_capture(Node* n, void* ctx) {
+    Function* fn = ctx;
+    if (!n->func || (n->kind != ND_LAMBDA && n->kind != ND_FUNCREF)) {
+        return;
+    }
+    for (Capture* c = n->func->captures; c; c = c->next) {
+        if (!c->by_ref || is_alias_capture(c)) {
+            continue;
+        }
+        bool alias;
+        if (c->src_is_env) {
+            alias = c->src_cap && is_alias_capture(c->src_cap);
+        } else {
+            int pi = layout_param_index(c->src_offset);
+            alias = is_borrow_local(fn, c->src_offset)
+                || (pi >= 0 && pi < fn->nparams && pi < MAX_PARAMS && fn->param_borrow[pi] == BORROW_RW);
+        }
+        if (alias) {
+            alias_captures = realloc(alias_captures, sizeof(Capture*) * (alias_capture_count + 1));
+            alias_captures[alias_capture_count++] = c;
+        }
+    }
+}
+
+// 関数ごとの要約を固定点で求める
+static void effect_summaries(Function* prog) {
     for (int i = 0; i < FN_EFFECT_BUCKETS; i++) {
         while (fn_effects[i]) {
             FnEffect* f = fn_effects[i];
@@ -770,9 +995,31 @@ void effect_analysis(Function* prog) {
             }
         }
     }
+}
+
+static void detach_nodes(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn_body_checked(fn)) {
             walk_effect_nodes(fn->body, detach_node, fn);
         }
     }
+}
+
+void effect_analysis(Function* prog) {
+    strict = false;
+    effect_summaries(prog);
+    detach_nodes(prog);
+
+    strict = true;
+    alias_capture_count = 0;
+    for (int before = -1; before != alias_capture_count;) {
+        before = alias_capture_count;
+        for (Function* fn = prog; fn; fn = fn->next) {
+            if (fn_body_checked(fn)) {
+                walk_effect_nodes(fn->body, mark_alias_capture, fn);
+            }
+        }
+    }
+    effect_summaries(prog);
+    detach_nodes(prog);
 }

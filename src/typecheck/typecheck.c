@@ -7158,6 +7158,7 @@ static Node* exchange_address(Node* place, Node*** tail) {
     addr->left_child = place;
     addr->borrow_addr = true;
     addr->val = 1;  // 交換文内でしか使わないアドレス
+    addr->addr_written = true;
     addr->type = addr_type(place->type);
     addr->tok = place->tok;
     Node* indirect = create_node(ND_UNARY);
@@ -10927,6 +10928,7 @@ static Type* check_place_return(Node* node) {
     addr->op.unop = OP_ADDR;
     addr->left_child = place;
     addr->borrow_addr = true;
+    addr->addr_written = true;
     addr->transfer_kind = TRANSFER_BORROW;
     addr->tok = node->tok;
     addr->type = addr_type(t);

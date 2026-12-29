@@ -128,3 +128,114 @@ def main():
 --- out
 5999 2
 
+=== ro-borrow-indirect-writes
+# 借りた配列の持ち主を、呼び出し先が間接に書き換える経路（タプル添字・ループ変数・
+# 交換・__at__・ポインタ・rw 引数や捕捉の指す先）でも、呼び出し元で複製して渡す。
+# 別名になると 13 以外になる
+--- run
+def show(ro a: [int]) -> int:
+    return a[0] * 10 + a.len
+
+# タプル添字で終わる引数
+pairs = [([1, 2, 3], 5)]
+def tuple_index(ro a: [int]) -> int:
+    rw pairs
+    pairs[0][0][0] = 9
+    return show(a)
+
+# ループ変数の中身と、ループ変数への代入による書き戻し
+rows = [[1, 2, 3]]
+def loop_element(ro a: [int]) -> int:
+    rw rows
+    for row in rows:
+        row[0] = 9
+    return show(a)
+
+scalars = [[1, 2, 3]]
+def loop_writeback(ro a: [int]) -> int:
+    rw scalars
+    for row in scalars:
+        for x in row:
+            x = 9
+    return show(a)
+
+swapped = [[1, 2, 3]]
+def exchange(ro a: [int]) -> int:
+    rw swapped
+    swapped[0][0] <-> swapped[0][2]
+    return show(a)
+
+class Grid:
+    rows: [[int]]
+    def __init__(self):
+        self.rows = [[1, 2, 3]]
+    def __getitem__(self, i: int) -> [int]: return self.rows[i]
+    def __at__(self, i: int) -> rw [int]: return self.rows[i]
+grid = Grid()
+def through_at(ro a: [int]) -> int:
+    grid[0][0] = 9
+    return show(a)
+
+pointed = [1, 2, 3]
+pointer = &pointed[0]
+def through_pointer(ro a: [int]) -> int:
+    *pointer = 9
+    return show(a)
+
+# rw 引数やその捕捉の指す先がフィールド
+class Box:
+    v: [int]
+    def __init__(self):
+        self.v = [1, 2, 3]
+box = Box()
+def write_field(ro a: [int]) -> int:
+    box.v[0] = 9
+    return show(a)
+def via_rw_param(rw p: [int]) -> int:
+    return write_field(p)
+
+captured = [1, 2, 3]
+def write_captured(ro a: [int]) -> int:
+    rw captured
+    captured[0] = 9
+    return show(a)
+def via_capture(rw p: [int]):
+    def inner():
+        rw p
+        print(write_captured(p))
+    inner()
+
+def write_both(ro a: [int], rw b: [int]) -> int:
+    b[0] = 9
+    return show(a)
+def field_and_rw_param(rw p: [int], other: Box) -> int:
+    return write_both(other.v, p)
+
+def main():
+    rw captured
+    print(tuple_index(pairs[0][0]))
+    print(loop_element(rows[0]))
+    print(loop_writeback(scalars[0]))
+    print(exchange(swapped[0]))
+    print(through_at(grid.rows[0]))
+    print(through_pointer(pointed))
+    other = Box()
+    print(via_rw_param(box.v))
+    via_capture(captured)
+    shared = Box()
+    print(field_and_rw_param(shared.v, shared))
+    table = [[1, 2, 3]]
+    for row in table:
+        print(write_both(table[0], row))
+--- out
+13
+13
+13
+13
+13
+13
+13
+13
+13
+13
+
