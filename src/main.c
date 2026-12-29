@@ -106,16 +106,18 @@ static const char USAGE[] =
 static bool shrink_ir;
 
 // IR を clang -Oz に通してから縮め、元のソースのコメントを付けて返す。ジャッジ側の
-// -O2 が改めて最適化するので実行速度はほぼ同じだが、1 割ほど遅くなるプログラムもある
+// -O2 が改めて最適化するので実行速度はほぼ同じだが、数 % 遅くなるプログラムもある
 // （-O1 は遅くならないが、大きいプログラムがほとんど縮まない）。-march を付けないので、
-// 手元の CPU に依存する命令は入らない
+// 手元の CPU に依存する命令は入らない。IR の入力には minsize 属性が付かず、-Oz でも
+// ループが展開されるので、展開とベクトル化は止める（ジャッジの -O2 が行う）
 static void shrink_llvm(FILE* ir, const char* source_text, char** out, size_t* out_len) {
     FILE* optimized = tmpfile();
     if (!optimized || fseek(ir, 0, SEEK_SET) < 0) {
         error_plain("LLVM IR を読み戻せませんでした");
     }
-    char* argv[] = {"clang", "-Oz", "-S", "-emit-llvm", "-Wno-override-module",
-        "-Wno-unused-command-line-argument", "-o", "-", "-x", "ir", "-", NULL};
+    char* argv[] = {"clang", "-Oz", "-fno-unroll-loops", "-fno-vectorize", "-fno-slp-vectorize",
+        "-S", "-emit-llvm", "-Wno-override-module", "-Wno-unused-command-line-argument",
+        "-o", "-", "-x", "ir", "-", NULL};
     if (!run_tool(argv, ir, optimized, false)) {
         error_plain("提出用の LLVM IR を作れませんでした");
     }
