@@ -1751,3 +1751,609 @@ def main():
 4 6 inf
 28
 
+=== closure-escape
+# 呼び出しの後も残る関数値の環境はスタックに置かない（期待値は asm と一致）
+--- run
+class Holder:
+    f: fn(int) -> int
+    def __init__(self, f: fn(int) -> int):
+        self.f = f
+    def run(ro self, x: int) -> int:
+        return self.f(x)
+
+gf: [fn(int) -> int] = []
+
+def keep_ret(f: fn(int) -> int) -> fn(int) -> int:
+    return f
+
+def keep_cond(f: fn(int) -> int, g: fn(int) -> int, c: bool) -> fn(int) -> int:
+    h = f if c else g
+    return h
+
+def keep_field(f: fn(int) -> int) -> Holder:
+    return Holder(f)
+
+def keep_forward(f: fn(int) -> int) -> Holder:
+    return keep_field(f)
+
+def keep_deep(f: fn(int) -> int, depth: int) -> Holder:
+    if depth == 0:
+        return Holder(f)
+    return keep_deep(f, depth - 1)
+
+def keep_fill(f: fn(int) -> int) -> [fn(int) -> int]:
+    return [f] * 2
+
+def keep_append(rw out: [fn(int) -> int], f: fn(int) -> int):
+    out.append(f)
+
+def keep_global(f: fn(int) -> int):
+    rw gf
+    gf.append(f)
+
+def keep_rw(rw slot: fn(int) -> int, f: fn(int) -> int):
+    slot = f
+
+def keep_capture(f: fn(int) -> int) -> fn(int) -> int:
+    return x => f(x) + 1
+
+def keep_local(f: fn(int) -> int) -> fn(int) -> int:
+    g = f
+    return g
+
+def make_ret(k: int) -> fn(int) -> int:
+    return keep_ret(x => x * 10 + k)
+
+def make_cond(k: int) -> fn(int) -> int:
+    return keep_cond(x => x + k, x => x - k, k % 2 == 0)
+
+def make_field(k: int) -> Holder:
+    return keep_field(x => x * 100 + k)
+
+def make_forward(k: int) -> Holder:
+    return keep_forward(x => x * 1000 + k)
+
+def make_deep(k: int) -> Holder:
+    return keep_deep(x => x + k * 7, 3)
+
+def make_fill(k: int) -> [fn(int) -> int]:
+    return keep_fill(x => x * k)
+
+def make_append(rw out: [fn(int) -> int], k: int):
+    keep_append(out, x => x + k)
+
+def make_global(k: int):
+    keep_global(x => x - k)
+
+def make_rw(k: int) -> fn(int) -> int:
+    slot: fn(int) -> int = x => 0
+    keep_rw(slot, x => x * 3 + k)
+    return slot
+
+def make_capture(k: int) -> fn(int) -> int:
+    return keep_capture(x => x + k * 11)
+
+def make_local(k: int) -> fn(int) -> int:
+    return keep_local(x => x + k * 13)
+
+def apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+# 同じ深さのフレームを別の値で埋める
+def smash(d: int) -> int:
+    a = d * 31 + 1
+    b = d * 37 + 2
+    return apply(x => x + a + b, d) + apply(x => x * a - b, d)
+
+def main():
+    r = make_ret(3)
+    c = make_cond(4)
+    h = make_field(5)
+    w = make_forward(6)
+    p = make_deep(7)
+    fs = make_fill(8)
+    out: [fn(int) -> int] = []
+    make_append(out, 9)
+    make_append(out, 10)
+    make_global(11)
+    s = make_rw(12)
+    q = make_capture(13)
+    l = make_local(14)
+    t = 0
+    for i in 3:
+        t += smash(i + 100)
+    print(t)
+    print(r(1), c(1), h.run(1), w.run(1), p.run(1))
+    print(fs[0](2), fs[1](3), out[0](0), out[1](0))
+    f0 = gf[0]
+    print(f0(100), s(1), q(1), l(1))
+--- out
+958757
+13 5 105 1006 50
+16 24 9 10
+89 15 145 183
+
+=== closure-param-rebind
+# 書き換える引数の関数値は、先読みしたコードポインタを使わない（期待値は asm と一致）
+--- run
+def rebind(f: fn(int) -> int, g: fn(int) -> int) -> int:
+    t = 0
+    for i in 4:
+        t = t * 1000 + f(i)
+        f = g
+    return t
+
+def swapped(f: fn(int) -> int, g: fn(int) -> int) -> int:
+    a = f(1) * 100 + g(1)
+    k = f
+    f = g
+    g = k
+    return a * 10000 + f(1) * 100 + g(1)
+
+def replace(rw h: fn(int) -> int):
+    h = x => x * 7
+
+def through_rw(f: fn(int) -> int) -> int:
+    f := f
+    a = f(1)
+    replace(f)
+    return a * 1000 + f(2)
+
+def through_def(f: fn(int) -> int) -> int:
+    f := f
+    a = f(1)
+    def change():
+        rw f
+        f = x => x + 50
+    change()
+    return a * 1000 + f(2)
+
+def conditional(f: fn(int) -> int, g: fn(int) -> int, c: bool) -> int:
+    if c:
+        f = g
+    return f(5)
+
+def call_if(f: fn(int) -> int, c: bool) -> int:
+    if c:
+        return f(1)
+    return -1
+
+def twice(f: fn(int) -> int, x: int) -> int:
+    return f(f(x))
+
+def inc(x: int) -> int:
+    return x + 1
+
+def dbl(x: int) -> int:
+    return x * 2
+
+def main():
+    print(rebind(inc, dbl))
+    print(rebind(x => x + 10, x => x + 20))
+    print(swapped(inc, dbl))
+    print(through_rw(inc))
+    print(through_def(dbl))
+    print(conditional(inc, dbl, true), conditional(inc, dbl, false))
+    print(call_if(inc, true), call_if(dbl, false))
+    print(twice(inc, 0), twice(dbl, 3), twice(x => x * x, 3))
+
+    # 分岐で別の関数を代入した変数
+    for i in 4:
+        g: fn(int) -> int = x => x + 1
+        if i % 2 == 0:
+            g = x => x * 100
+        if i == 3:
+            g = dbl
+        print(twice(g, i), g(i))
+--- out
+1002004006
+10021022023
+2020202
+2014
+2052
+10 6
+2 -1
+2 12 81
+0 0
+3 2
+20000 200
+12 6
+
+=== closure-nest-recursion
+# 同じラムダ式の繰り返し・入れ子・再帰・捕捉した値（期待値は asm と一致）
+--- run
+def apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+def down(n: int, acc: int) -> int:
+    if n == 0:
+        return acc
+    return down(n - 1, apply(x => (x + n) % 1000003, acc))
+
+def down_fn(n: int, f: fn(int) -> int) -> int:
+    if n == 0:
+        return f(0)
+    return down_fn(n - 1, x => x + n)
+
+def up(n: int) -> int:
+    if n == 0:
+        return 0
+    return apply(x => x + n, up(n - 1))
+
+def pair_map(a: [int], p: (int, int)) -> [(int, int)]:
+    return a.map(_ => p)
+
+def main():
+    t = 0
+    for i in 5:
+        t = t * 10 + apply(x => x + i, 1)
+    print(t)
+    for i in 3:
+        print(apply(x => x + apply(y => y * x + i, apply(z => z - x, 7)), 3))
+    print(down(100000, 0))
+    print(down_fn(100000, x => x))
+    print(up(1000))
+
+    rows = [[1, 2, 3], [4, 5], [6]]
+    for k in 3:
+        print(rows.map(r => r.map(_ * k).sum))
+        print(rows.map(r => r.filter(_ > k).map(v => v + r.len).sum))
+
+    # 作った時点の値を持ち続ける
+    fs: [fn(int) -> int] = []
+    for i in 4:
+        a = [i, i + 1]
+        s = "xy" * i
+        fs.append(x => x + a[1] + s.len)
+    for f in fs:
+        print(apply(f, 0))
+
+    print(pair_map([1, 2], (3, 4)))
+    s = "abcde"
+    print([4, 0, 2].map(i => s[i]))
+    a = [5, 3, 8, 1]
+    base = 10
+    print(a.sorted_by(x => (x - base) * (x - base)))
+    print(a.sorted_with((x, y) => x % base > y % base))
+    print(a.min_by(x => x * base % 7), a.max_by(x => x * base % 7))
+    a.sort_by(x => -x * base)
+    print(a)
+    print(a.count_if(_ > base - 7), a.find_if(_ == base - 7), a.any(_ > base), a.all(_ < base))
+
+    def fact(n: int) -> int:
+        if n <= 1:
+            return 1
+        return n * fact(n - 1)
+    print([1, 3, 5].map(fact))
+--- out
+12345
+15
+16
+17
+35000
+1
+500500
+0 0 0
+15 13 7
+6 9 6
+11 13 7
+12 18 12
+6 13 7
+1
+4
+7
+10
+(3, 4) (3, 4)
+e a c
+8 5 3 1
+8 5 3 1
+5 8
+8 5 3 1
+2 2 false true
+1 6 120
+
+=== closure-field-targets
+# 呼び先が1つに定まらないフィールドは直接呼び出しにしない（期待値は asm と一致）
+--- run
+class Two:
+    f: fn(int) -> int
+    def __init__(self, f: fn(int) -> int):
+        self.f = f
+    def at(ro self, x: int) -> int:
+        return self.f(x)
+
+class Scaled:
+    f: fn(int) -> int
+    def __init__(self, f: fn(int) -> int):
+        self.f = f
+    def at(ro self, x: int) -> int:
+        return self.f(x)
+
+class Switch:
+    f: fn(int) -> int
+    def __init__(self):
+        self.f = x => x + 1
+    def flip(self):
+        self.f = x => x + 2
+    def at(ro self, x: int) -> int:
+        return self.f(x)
+
+class Cell:
+    f: fn(int) -> int
+    def __init__(self):
+        self.f = x => x + 3
+    def at(ro self, x: int) -> int:
+        return self.f(x)
+
+class Left:
+    f: fn(int) -> int
+    def __init__(self):
+        self.f = x => x + 4
+    def at(ro self, x: int) -> int:
+        return self.f(x)
+
+class Right:
+    f: fn(int) -> int
+    def __init__(self):
+        self.f = x => x + 5
+    def at(ro self, x: int) -> int:
+        return self.f(x)
+
+class Src:
+    f: fn(int) -> int
+    def __init__(self):
+        self.f = x => x + 6
+
+class Dst:
+    f: fn(int) -> int
+    def __init__(self):
+        self.f = x => x + 7
+    def take(self, s: Src):
+        self.f = s.f
+    def at(ro self, x: int) -> int:
+        return self.f(x)
+
+class Built:
+    f: fn(int) -> int
+    def __init__(self, f: fn(int) -> int):
+        self.f = f
+    def at(ro self, x: int) -> int:
+        return self.f(x)
+
+class Folder:
+    op: fn(int, int) -> int
+    def __init__(self, op: fn(int, int) -> int):
+        self.op = op
+    def fold(ro self, a: [int]) -> int:
+        r = a[0]
+        for i in 1..a.len:
+            r = self.op(r, a[i])
+        return r
+
+def add(a: int, b: int) -> int:
+    return a + b
+
+def replace(rw f: fn(int) -> int):
+    f = x => x + 500
+
+def build(f: fn(int) -> int) -> Built:
+    return Built(f)
+
+def scaled(k: int) -> Scaled:
+    return Scaled(x => x * k)
+
+def main():
+    a = Two(x => x * 2)
+    b = Two(x => x * 3)
+    print(a.at(10), b.at(10))
+
+    print(scaled(2).at(5), scaled(3).at(5))
+
+    s = Switch()
+    print(s.at(0))
+    s.flip()
+    print(s.at(0))
+
+    c = Cell()
+    print(c.at(0))
+    replace(c.f)
+    print(c.at(0))
+
+    l = Left()
+    r = Right()
+    print(l.at(0), r.at(0))
+    l.f <-> r.f
+    print(l.at(0), r.at(0))
+
+    d = Dst()
+    print(d.at(0))
+    d.take(Src())
+    print(d.at(0))
+
+    print(build(x => x + 8).at(0), build(x => x + 9).at(0))
+
+    fo = Folder(add)
+    print(fo.fold([1, 2, 3, 4]))
+
+    st = SegTree<int>([5, 2, 9, 4], 0, (x, y) => max(x, y))
+    mn = SegTree<int>([5, 2, 9, 4], 1000000, (x, y) => min(x, y))
+    print(st.prod(0, 4), mn.prod(0, 4))
+
+    ps = SegTree<(int, int)>([(1, 2), (3, 4), (5, 6)], (0, 0), (x, y) => (x[0] + y[0], x[1] * 10 + y[1]))
+    print(ps.prod(0, 3), ps.all_prod)
+    ps.set(1, (7, 8))
+    print(ps.prod(1, 3))
+
+    k = 100
+    h = Heap<(int, int)>(p => (p[1] % k, p[0]))
+    for i in 6:
+        h.push((i, (i * 37) % 11))
+    while h:
+        print(h.pop())
+
+    g1 = Heap<int>(x => -x)
+    g2 = Heap<int>(x => x % 10)
+    g3 = Heap<int>()
+    for v in [13, 7, 21, 4]:
+        g1.push(v)
+        g2.push(v)
+        g3.push(v)
+    print(g1.pop(), g2.pop(), g3.pop())
+
+    bx = Box<int>(x => x + 1)
+    print(bx.run(0))
+    bx.put(x => x + 2)
+    print(bx.run(0))
+    bs = Box<str>(x => x + "a")
+    print(bs.run(""))
+    bs.f = x => x + "b"
+    print(bs.run(""))
+
+    cells: [Plain] = [Plain(x => x + 1)] * 2
+    print(cells[0].f(0), cells[1].f(0))
+    cells[1].f = x => x + 2
+    print(cells[0].f(0), cells[1].f(0))
+
+    ly = Late(x => x + 1)
+    g = ly
+    set_late(g)
+    print(ly.run(0))
+
+value class Plain:
+    f: fn(int) -> int
+    def __init__(self, f: fn(int) -> int):
+        self.f = f
+
+class Late:
+    f: fn(int) -> int
+    def __init__(self, f: fn(int) -> int):
+        self.f = f
+    def run(ro self, x: int) -> int:
+        return self.f(x)
+
+def set_late(rw l: Late):
+    l.f = x => x + 9
+
+class Box<T>:
+    f: fn(T) -> T
+    def __init__(self, f: fn(T) -> T):
+        self.f = f
+    def put(self, g: fn(T) -> T):
+        self.f = g
+    def run(ro self, x: T) -> T:
+        return self.f(x)
+--- out
+20 30
+10 15
+1
+2
+3
+500
+4 5
+5 4
+7
+6
+8 9
+10
+9 2
+(9, 300) (9, 300)
+(12, 140)
+(0, 0)
+(3, 1)
+(1, 4)
+(4, 5)
+(2, 8)
+(5, 9)
+21 21 4
+1
+2
+a
+b
+1 1
+1 2
+9
+
+=== closure-null-param
+# 未代入の関数値を渡しても、呼ばなければ落ちない（期待値は asm と一致）
+--- run
+def call_if(f: fn(int) -> int, c: bool) -> int:
+    if c:
+        return f(1)
+    return -1
+
+def probe() -> int:
+    return call_if(h, false)
+
+print(probe())
+h: fn(int) -> int = x => x + 1
+print(call_if(h, true))
+--- out
+-1
+2
+
+=== closure-calls-in-ir
+# LLVM は逃げないラムダの環境をスタックに置き、定まる呼び先を直接呼ぶ。asm は対象外
+--- script
+[ "${SPELL_TEST_BACKEND:-}" = llvm ] || exit 0
+# 利用者と prelude の IR について、スタックの環境・入口の先読み・間接呼び出しを数える
+shape() {
+    "$SPELL" ${2:-} -S -o "$1" "$1.sp"
+    sed '/^; ---- runtime ----/,$d' "$1.ll" | grep -v '^;' > "$1.user"
+    echo "$1${2:-} stack=$(grep -c 'alloca \[[0-9]* x i8\]' "$1.user")" \
+        "preload=$(grep -c '%code[0-9]* = load' "$1.user")" \
+        "indirect=$(grep -c 'call [^@]*%t[0-9]*(' "$1.user")"
+}
+cat > fast.sp <<'SP'
+class Op:
+    f: fn(int, int) -> int
+    def __init__(self, f: fn(int, int) -> int):
+        self.f = f
+    def run(ro self, a: int, b: int) -> int:
+        return self.f(a, b)
+
+def apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+def main():
+    k = in
+    o = Op((a, b) => a * 10 + b)
+    t = 0
+    for i in 3:
+        t += apply(x => x + k, i) + o.run(i, k)
+    print(t)
+SP
+cat > slow.sp <<'SP'
+class Op:
+    f: fn(int, int) -> int
+    def __init__(self, f: fn(int, int) -> int):
+        self.f = f
+    def run(ro self, a: int, b: int) -> int:
+        return self.f(a, b)
+
+def keep(f: fn(int) -> int) -> fn(int) -> int:
+    return f
+
+def main():
+    k = in
+    o = Op((a, b) => a * 10 + b)
+    p = Op((a, b) => a - b)
+    g = keep(x => x + k)
+    print(g(1), o.run(1, k), p.run(1, k))
+SP
+{
+    shape fast
+    shape slow
+    shape fast --debug
+    for p in fast slow; do
+        "$SPELL" -o "$p" "$p.sp"
+        echo 5 | "./$p"
+    done
+} > got
+diff got - <<'EXPECTED'
+fast stack=1 preload=2 indirect=0
+slow stack=0 preload=2 indirect=2
+fast--debug stack=0 preload=0 indirect=2
+63
+6 15 -4
+EXPECTED
+

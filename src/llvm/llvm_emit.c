@@ -16,6 +16,7 @@
 #include "spell.h"
 #include "run.h"
 #include "runtime_abi.h"
+#include "llvm/closures.h"
 #include "llvm/nonneg.h"
 #include <stdarg.h>
 #include <unistd.h>
@@ -1324,19 +1325,32 @@ static V call_function(Node* call, Function* fn, V* args, int nargs) {
         call && !call->temp_offset, fn->is_lambda ? &env : NULL);
 }
 
+// 関数値のコードポインタ。通常の関数はアダプタ @invoke で呼ぶ
+static V function_code(Function* fn) {
+    V code = {.t = 'p'};
+    snprintf(code.s, sizeof(code.s), fn->is_lambda ? "@f%d" : "@invoke%d", fn_id(fn));
+    return code;
+}
+
+// 捕捉の無い関数値は定数にする。通常の関数はアダプタの出力も要る
+static void use_static_closure(Function* fn) {
+    int id = fn_id(fn);
+    if (!fn_table[id].as_value) {
+        fn_table[id].as_value = true;
+        V code = function_code(fn);
+        buf_printf(&out_globals, "@closure%d = private constant ptr %s\n", id, code.s);
+    }
+}
+
 static V gen_function_value(Node* node) {
     Function* fn = node->func;
     if (!fn) {
         unsupported("関数参照 %.*s", node->len, node->name);
     }
     int id = fn_id(fn);
-    V code = {.t = 'p'};
-    snprintf(code.s, sizeof(code.s), fn->is_lambda ? "@f%d" : "@invoke%d", id);
+    V code = function_code(fn);
     if (!node->captures) {
-        if (!fn_table[id].as_value) {
-            fn_table[id].as_value = true;
-            buf_printf(&out_globals, "@closure%d = private constant ptr %s\n", id, code.s);
-        }
+        use_static_closure(fn);
         V closure = {.t = 'p'};
         snprintf(closure.s, sizeof(closure.s), "@closure%d", id);
         return closure;
@@ -1346,7 +1360,7 @@ static V gen_function_value(Node* node) {
         int size = layout_word_bytes() + c->env_byte_offset + layout_capture_bytes(c->type);
         if (size > bytes) bytes = size;
     }
-    V closure = inst_record(bytes);
+    V closure = node->closure_on_stack ? stack_record(bytes) : inst_record(bytes);
     store_place(closure, 'p', code);
     for (Capture* c = node->captures; c; c = c->next) {
         char kind = llkind(c->type);
@@ -1381,6 +1395,35 @@ static V gen_function_value(Node* node) {
     return closure;
 }
 
+// この関数で書き換えない関数型の引数なら、その番号。そうでなければ -1
+static int stable_fn_param(Node* n) {
+    if (n->kind != ND_LVAR) {
+        return -1;
+    }
+    for (int i = 0; i < cur_fn->nparams && i < MAX_PARAMS; i++) {
+        if ((cur_fn->llvm_stable_fn_params >> i & 1) && layout_param_offset(i) == n->offset) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static V vcall_code(Node* node, V closure) {
+    if (node->devirt_target) {
+        if (!node->devirt_target->is_lambda) {
+            use_static_closure(node->devirt_target);
+        }
+        return function_code(node->devirt_target);
+    }
+    int p = stable_fn_param(node->left_child);
+    if (p >= 0) {
+        V code = {.t = 'p'};
+        snprintf(code.s, sizeof(code.s), "%%code%d", p);
+        return code;
+    }
+    return load_place(closure, 'p');
+}
+
 static V gen_vcall(Node* node) {
     V closure = node->vcall_target ? v_null() : gen_expr(node->left_child);
     Type* type = node->left_child->type;
@@ -1404,7 +1447,7 @@ static V gen_vcall(Node* node) {
     if (node->vcall_target) {
         return call_function(node, node->vcall_target, args, n);
     }
-    V code = load_place(closure, 'p');
+    V code = vcall_code(node, closure);
     Type* ret = type && type->kind == TY_FUNC ? type->func_ret : node->type;
     emit_location(node->tok);
     return emit_call(code.s, args, kinds, n, is_unit(ret) ? 'v' : llkind(ret),
@@ -2906,6 +2949,21 @@ static bool emit_empty_checks(Function* fn) {
     return false;
 }
 
+// 関数型の引数のコードポインタを入口で1回だけ読む。呼び出し先が環境を
+// 書き換えうると LLVM が見なすと毎回読み直し、直接呼び出しにできないため。
+// 呼ばれない引数が空でも落ちないよう、空なら空のコードポインタを読む
+static void load_param_code(int i) {
+    static bool defined;
+    if (!defined) {
+        defined = true;
+        buf_puts(&out_globals, "@spell_no_function = private constant ptr null\n");
+    }
+    buf_printf(&entry_buf,
+        "  %%nofn%d = icmp eq ptr %%a%d, null\n"
+        "  %%fnval%d = select i1 %%nofn%d, ptr @spell_no_function, ptr %%a%d\n"
+        "  %%code%d = load ptr, ptr %%fnval%d\n", i, i, i, i, i, i, i);
+}
+
 static void emit_function(Function* fn) {
     fn_begin(fn);
     // --debug と実行モードは速度を問わないので、補正をそのまま残す
@@ -2941,6 +2999,11 @@ static void emit_function(Function* fn) {
             // 引数は直接 entry に書く
             (void)sp;
             buf_printf(&entry_buf, "  store %s %s, ptr %%s%d\n", kind_ty(sk), a.s, s->offset);
+        }
+        for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+            if (fn->llvm_stable_fn_params >> i & 1) {
+                load_param_code(i);
+            }
         }
     }
     if (debug_checks && fn->from_prelude && emit_empty_checks(fn)) {
@@ -3385,6 +3448,10 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
         error_plain("main 関数がありません");
     }
     str_char_fusion_init(prog, init_fn && init_fn->body->kind == ND_BLOCK ? init_fn->body : NULL);
+    // --debug と実行モードは、呼び出しも環境の確保も元のままにする
+    if (!debug_checks) {
+        closures_analyze(prog);
+    }
     fn_id(main_fn);
     if (init_fn) {
         fn_id(init_fn);

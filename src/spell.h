@@ -850,6 +850,9 @@ struct Node {
     Token* tok;
     // ND_VCALL: 確定した環境不要の呼び出し先。
     Function* vcall_target;
+    // LLVM バックエンドだけが使う印（llvm/closures.h）
+    Function* devirt_target;
+    bool closure_on_stack;
     // ND_LAMBDA のときだけ使う: このラムダの捕捉一覧
     Capture* captures;
     // ND_FUNCALL のときだけ使う: 組み込みプリミティブならその種類
@@ -1232,6 +1235,9 @@ struct Function {
     // ローカル def の自己参照用スロット（自己参照が無ければ 0）
     int local_def_self_offset;
     Capture* captures;
+    // LLVM バックエンドだけが使う（llvm/closures.h）
+    uint64_t llvm_stable_fn_params;
+    int llvm_closure_index;
     bool lambda_checked;
     Type* func_type;
     // 到達可能性: codegen が入口から辿って印を付ける。
