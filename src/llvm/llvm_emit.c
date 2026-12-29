@@ -7,6 +7,7 @@
 //  - 値は i64（整数・bool・inf）、double（float）、ptr（配列・クラス実体・関数値）。AST の型で決め、
 //    食い違う箇所だけ ptrtoint / inttoptr で橋渡しする（型が分かる限り inttoptr は出さない）。
 //  - 提出モードの仕様どおり、+ - * に nsw を付け、除算は素の sdiv（床除算の補正は select）。
+//  - 書き換えの無い小さい value class は箱に入れず、値そのものを持つ（unbox.h）。
 //  - ランタイムは C（runtime.c）で書き、ビルド時に runtime.ll へ。到達した関数だけを
 //    出力の末尾へ連結する（append_runtime）。
 //  - --debug と実行モードは、提出モードの停止を位置つきの検査に替え、実行位置を書き込む
@@ -18,6 +19,7 @@
 #include "runtime_abi.h"
 #include "llvm/closures.h"
 #include "llvm/nonneg.h"
+#include "llvm/unbox.h"
 #include <stdarg.h>
 #include <unistd.h>
 
@@ -83,7 +85,8 @@ static void unsupported(const char* fmt, ...) {
 
 // ---- 値 ----
 //
-// t: 'i' = i64、'p' = ptr、'b' = i1（比較結果。必要になるまで zext しない）
+// t: 'i' = i64、'p' = ptr、'b' = i1（比較結果。必要になるまで zext しない）、
+//    '1' = 箱に入れない value class の値（1 語。IR では i64）
 
 typedef struct {
     char s[40];
@@ -123,6 +126,8 @@ static bool v_is_const(V v, long* out) {
     return true;
 }
 
+static bool is_value_kind(char k) { return k == '1'; }
+
 static const char* kind_ty(char k) {
     switch (k) {
         case 'p': return "ptr";
@@ -150,7 +155,7 @@ static char llkind(Type* t) {
             if (class_has_lang(t->klass, "bool")) {
                 return 'i';
             }
-            return 'p';
+            return unbox_type(t) ? '1' : 'p';
         default:
             return 'i';
     }
@@ -312,9 +317,43 @@ static const char* vty(V v) { return kind_ty(v.t); }
 
 // ---- 種別の変換 ----
 
+static V coerce(V v, char want);
+
+static V v_zero(char kind) {
+    V v = kind == 'p' ? v_null() : kind == 'd' ? v_float(0.0) : v_const(0);
+    v.t = kind;
+    return v;
+}
+
+// 値で持つ value class とポインタの取り違えは、黙って誤った IR になるので止める
+static V coerce_value(V v, char want) {
+    if (want == '1') {
+        if (v.t == 'b') {
+            V r = tmp('1');
+            ln("%s = zext i1 %s to i64", r.s, v.s);
+            return r;
+        }
+        if (v.t == 'i') {
+            v.t = '1';
+            return v;
+        }
+    } else if (v.t == '1' && (want == 'i' || want == 'w')) {
+        v.t = 'i';
+        return want == 'i' ? v : coerce(v, want);
+    }
+    if (v.t == 'p' && !strcmp(v.s, "null") && is_value_kind(want)) {
+        return v_zero(want);
+    }
+    unsupported("値クラスの値の変換（%c から %c）", v.t, want);
+    return v;
+}
+
 static V coerce(V v, char want) {
     if (v.t == want) {
         return v;
+    }
+    if (is_value_kind(v.t) || is_value_kind(want)) {
+        return coerce_value(v, want);
     }
     V r = tmp(want);
     if (want == 'i') {
@@ -407,7 +446,7 @@ static bool is_rw_param(Node* n) {
     }
     int idx = layout_param_index(n->offset);
     return idx >= 0 && idx < cur_fn->nparams && idx < MAX_PARAMS
-        && cur_fn->param_borrow[idx] == BORROW_RW;
+        && (cur_fn->param_borrow[idx] == BORROW_RW || (idx == 0 && unbox_is_init(cur_fn)));
 }
 
 // ---- 関数名・グローバル ----
@@ -418,7 +457,8 @@ static void fn_name(Buf* b, Function* fn) {
 }
 
 static char param_kind(Function* fn, int i) {
-    if (fn->param_borrow[i] == BORROW_RW) {
+    // 値で持つクラスの __init__ は、初期化する実体の場所を受け取る
+    if (fn->param_borrow[i] == BORROW_RW || (i == 0 && unbox_is_init(fn))) {
         return 'p';
     }
     Type* t = fn->param_types[i];
@@ -879,6 +919,25 @@ static bool index_may_cache(Node* node) {
     return elem == TY_INT || elem == TY_UNKNOWN || elem == TY_VAR;
 }
 
+// ---- 箱に入れない value class ----
+
+static bool member_unboxed(Node* n) {
+    Node* owner = n->left_child;
+    return owner->type ? unbox_type(owner->type) : unbox_class(n->klass);
+}
+
+// フィールドは唯一の語に入る。float はビット列のまま渡す
+static V value_field(V value, char want) {
+    value = coerce(value, '1');
+    if (want == 'd') {
+        V r = tmp('d');
+        ln("%s = bitcast i64 %s to double", r.s, value.s);
+        return r;
+    }
+    value.t = want;
+    return value;
+}
+
 // ---- 場所（左辺値） ----
 
 static V gvar_ptr(Node* n, char* kind) {
@@ -899,8 +958,9 @@ static V gen_place(Node* n, char* kind) {
                 *kind = llkind(n->type);
                 return p;
             }
-            Slot* s = get_slot(n->offset, llkind(n->type));
-            *kind = s->kind;
+            char declared = llkind(n->type);
+            Slot* s = get_slot(n->offset, declared);
+            *kind = is_value_kind(declared) || is_value_kind(s->kind) ? declared : s->kind;
             return slot_ptr(n->offset, s->kind);
         }
         case ND_GVAR:
@@ -919,10 +979,15 @@ static V gen_place(Node* n, char* kind) {
             if (n->func) {
                 unsupported("プロパティの代入");
             }
+            *kind = llkind(n->type);
+            if (member_unboxed(n)) {
+                // 値で持つクラスのフィールドへの書き込みは __init__ の self のみ。
+                char owner_kind;
+                return gen_place(n->left_child, &owner_kind);
+            }
             V base = as_p(gen_expr(n->left_child));
             V p = tmp('p');
             ln("%s = getelementptr inbounds i8, ptr %s, i64 %d", p.s, base.s, n->offset);
-            *kind = llkind(n->type);
             return p;
         }
         case ND_TINDEX:
@@ -1496,7 +1561,14 @@ static V gen_construct(Node* node) {
         args[n++] = gen_expr(a);
     }
     int bytes = layout_class_instance_bytes(node->klass);
-    if (is_str_type(node->type)) {
+    bool unboxed = unbox_type(node->type);
+    if (unboxed) {
+        if (!node->func) {
+            return v_zero('1');
+        }
+        args[0] = stack_record(layout_word_bytes());
+        clear_place(args[0], '1');
+    } else if (is_str_type(node->type)) {
         args[0] = rt_call('p', "spell_str_alloc", "p", v_null());
     } else if (node->view_off) {
         args[0] = stack_record(bytes);
@@ -1508,7 +1580,7 @@ static V gen_construct(Node* node) {
         emit_location(node->tok);
         call_function(NULL, node->func, args, n);
     }
-    return args[0];
+    return unboxed ? load_place(args[0], '1') : args[0];
 }
 
 static V gen_funcall(Node* node) {
@@ -1757,7 +1829,8 @@ static V gen_append(Node* node) {
 // ---- 構造の複製と解放 ----
 
 static bool can_drop(Type* type) {
-    return type && (type->kind == TY_ARRAY || type->kind == TY_TUPLE || type_is_owned_class(type));
+    return type && (type->kind == TY_ARRAY || type->kind == TY_TUPLE
+        || (type_is_owned_class(type) && !unbox_type(type)));
 }
 
 static void clear_place(V place, char kind) {
@@ -1801,6 +1874,9 @@ static V copy_value(V value, Type* type) {
 }
 
 static V copy_value_as(V value, Type* type, int category) {
+    if (unbox_type(type)) {
+        return value;
+    }
     if (type->kind == TY_ARRAY) {
         int depth;
         Type* leaf = array_leaf(type, &depth);
@@ -2003,7 +2079,7 @@ static void release_locals(DropVar* drops) {
         if (param >= 0 && param < cur_fn->nparams && cur_fn->param_borrow[param] == BORROW_RW) {
             continue;
         }
-        if (!can_drop(d->type) && (!d->type || d->type->kind != TY_CLASS)) {
+        if (unbox_type(d->type) || (!can_drop(d->type) && (!d->type || d->type->kind != TY_CLASS))) {
             continue;
         }
         V place = slot_ptr(d->offset, 'p');
@@ -2092,7 +2168,7 @@ static V gen_assign(Node* node) {
     } else if (node->drop_old && can_drop(left->type)) {
         release_value(place, k, left->type);
     }
-    if (node->gen_old) {
+    if (node->gen_old && !unbox_type(left->type)) {
         release_instance(place, left->type, node->gen_flag_off);
     }
     if (is_inline_tuple(rt) && !node->multi_save) {
@@ -2150,6 +2226,9 @@ static V gen_if_value(Node* node, bool want_value) {
     term("br i1 %s, label %%L%d, label %%L%d", c.s, then_l, node->els || want_value ? else_l : end_l);
     char kind = llkind(node->type);
     V tv = v_const(0), ev = v_const(0);
+    if (is_value_kind(kind)) {
+        tv = ev = v_zero(kind);
+    }
     int t_end = -1, e_end = -1;
     bool t_open = false, e_open = false;
 
@@ -2203,7 +2282,7 @@ static V gen_if_value(Node* node, bool want_value) {
     if (e_open) {
         return ev;
     }
-    return kind == 'p' ? v_null() : kind == 'd' ? v_float(0.0) : v_const(0);
+    return v_zero(kind);
 }
 
 static void gen_while(Node* node) {
@@ -2671,6 +2750,9 @@ static V gen_expr_checked(Node* n) {
                 V recv = gen_expr(n->left_child);
                 return call_function(n, n->func, &recv, 1);
             }
+            if (member_unboxed(n)) {
+                return value_field(gen_expr(n->left_child), llkind(n->type));
+            }
             char k;
             V p = gen_place(n, &k);
             return load_place(p, k);
@@ -2965,6 +3047,10 @@ static void load_param_code(int i) {
 }
 
 static void emit_function(Function* fn) {
+    // 書き換えを調べていない関数があると、値で持つ判定が誤りうる
+    if (!unbox_visited(fn)) {
+        unsupported("値クラスの解析が届いていない関数 %.*s", fn->len, fn->name);
+    }
     fn_begin(fn);
     // --debug と実行モードは速度を問わないので、補正をそのまま残す
     if (!debug_checks) {
@@ -3056,7 +3142,8 @@ static void emit_function(Function* fn) {
             continue;
         }
         Type* pt = fn->param_types[i];
-        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_owned_class(pt))) {
+        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !type_is_owned_class(pt))
+                || unbox_type(pt)) {
             continue;
         }
         V sp = slot_ptr(layout_param_offset(i), 'p');
@@ -3468,6 +3555,7 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     if (!debug_checks) {
         closures_analyze(prog);
     }
+    unbox_analyze(prog, main_fn, init_fn, find_plain_function(prog, "__spell_init", 12));
     fn_id(main_fn);
     if (init_fn) {
         fn_id(init_fn);

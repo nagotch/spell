@@ -1238,6 +1238,7 @@ struct Function {
     // LLVM バックエンドだけが使う（llvm/closures.h）
     uint64_t llvm_stable_fn_params;
     int llvm_closure_index;
+    bool llvm_unbox_seen;
     bool lambda_checked;
     Type* func_type;
     // 到達可能性: codegen が入口から辿って印を付ける。
@@ -1369,6 +1370,9 @@ struct Class {
     EnumVariant* variants;
     Token* decl_tok;
     char* lang_attr;
+    // LLVM バックエンドだけが使う: 実体がその場で書き換えられるので、
+    // 値で持てない（llvm/unbox.h）
+    bool llvm_mutated;
 };
 
 extern Token* token;
