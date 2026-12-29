@@ -311,6 +311,9 @@ static bool gen_flat_type(const Type* t) {
     }
     switch (t->kind) {
         case TY_CHAR:
+        // [i32] / [u8] の要素
+        case TY_I32:
+        case TY_U8:
         case TY_VOID:
             return true;
         case TY_ARRAY:

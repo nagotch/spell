@@ -1025,3 +1025,106 @@ def main():
 --- out
 100001000
 
+=== value-class-i32-u8-copy-is-freed
+# [i32] / [u8] を持つ value class の複製も解放する。漏れると 500MB を超える
+--- run
+value class B:
+    a: [i32]
+    b: [u8]
+    n: [[i32]]
+    def __init__(self):
+        self.a = [1; 10000]
+        self.b = [2; 10000]
+        row: [i32] = [3; 1000]
+        self.n = [row; 4]
+
+def work(b: B, i: int) -> int:
+    c = b
+    c.a[0] = i
+    return c.a[0] + c.b[1] + c.n[3][999] + b.a[0]
+
+def main():
+    b = B()
+    t = 0
+    for i in 5000:
+        t += work(b, i)
+    print(t)
+--- ulimit-v 131072
+--- out
+12527500
+
+=== value-class-i32-u8-aliases
+# 複製のフィールドを読んで残した配列は、複製を解放しても壊れない
+--- run
+value class B:
+    a: [i32]
+    b: [[u8]]
+    def __init__(self, k: int):
+        self.a = [k; 50]
+        row: [u8] = [k; 20]
+        self.b = [row; 3]
+
+    def get(self) -> [i32]:
+        return self.a
+
+    def row(self, i: int) -> [u8]:
+        return self.b[i]
+
+keep: [[i32]] = []
+kept: [B] = []
+
+def pick(c: B) -> [i32]:
+    return c.a
+
+def rows(c: B) -> [[u8]]:
+    return c.b
+
+def make(k: int) -> B:
+    b = B(k)
+    c = b
+    c.a[0] += 1
+    return c
+
+def work(i: int) -> int:
+    rw keep, kept
+    b = B(i % 90)
+    c = b
+    c.a[0] += 1
+    c.b[1][0] += 1
+    x = c.a
+    y = c.get()
+    z = pick(c)
+    u = c.row(1)
+    v = rows(c)
+    w = c.b[2]
+    if i % 100 == 0:
+        keep.append(c.a)
+        keep.append(c.get())
+        keep.append(pick(c))
+        kept.append(c)
+    d = c
+    d.a[1] = 7
+    e = make(i % 50)
+    t = (c.a, c.b)
+    l = [c.a, c.get()]
+    c = B(3)
+    s = 0
+    for q in d.a:
+        s += q
+    for r in d.b:
+        s += r[0]
+    return x[0] + y[0] + z[0] + u[0] + v[1][0] + w[0] + e.a[0] + t[0][0] + l[1][0] + s + c.a[0]
+
+def main():
+    r = 0
+    for i in 1000:
+        r += work(i)
+    s = 0
+    for row in keep:
+        s += row[0] + row[1]
+    for k in kept:
+        s += k.a[0] + k.b[2][3]
+    print(r, s)
+--- out
+2690500 2920
+
