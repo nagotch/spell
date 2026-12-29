@@ -491,6 +491,75 @@ RT void spell_int_sort(i64* a) {
     free(work);
 }
 
+// Return the stable ordering of the original element indices. Only indices
+// move here, so the caller retains the usual copy and release rules for T.
+RT void* spell_int_key_order(const i64* keys) {
+    i64 n = ((const ArrayHeader*)keys - 1)->len;
+    i64* order = block_alloc(n, sizeof(*order), 0);
+    if (n == 0) return order;
+    order[0] = 0;
+    uint64_t varying = 0;
+    int ascending = 1, descending = 1;
+    for (i64 i = 1; i < n; i++) {
+        order[i] = i;
+        varying |= (uint64_t)(keys[i] ^ keys[0]);
+        ascending &= keys[i - 1] <= keys[i];
+        descending &= keys[i - 1] >= keys[i];
+    }
+    if (ascending) return order;
+    if (descending) {
+        // Reverse the runs of equal keys, keeping the order inside each run.
+        i64 out = 0;
+        for (i64 hi = n; hi > 0;) {
+            i64 lo = hi - 1;
+            while (lo > 0 && keys[lo - 1] == keys[hi - 1]) lo--;
+            for (i64 i = lo; i < hi; i++) order[out++] = i;
+            hi = lo;
+        }
+        return order;
+    }
+    if (n <= 64) {
+        for (i64 i = 1; i < n; i++) {
+            i64 key = keys[i], j = i;
+            while (j > 0 && key < keys[order[j - 1]]) {
+                order[j] = order[j - 1];
+                j--;
+            }
+            order[j] = i;
+        }
+        return order;
+    }
+
+    i64* work = malloc((size_t)n * sizeof(*work));
+    i64 *from = order, *to = work;
+    for (int shift = 0; shift < 64; shift += 8) {
+        if (!(varying >> shift & 255)) continue;
+        unsigned flip = shift == 56 ? 128 : 0;
+        i64 pos[256] = {0};
+        // The histogram is independent of the current permutation.
+        for (i64 i = 0; i < n; i++) {
+            pos[((uint64_t)keys[i] >> shift & 255) ^ flip]++;
+        }
+        i64 sum = 0;
+        for (int digit = 0; digit < 256; digit++) {
+            i64 count = pos[digit];
+            pos[digit] = sum;
+            sum += count;
+        }
+        for (i64 i = 0; i < n; i++) {
+            i64 index = from[i];
+            unsigned digit = ((uint64_t)keys[index] >> shift & 255) ^ flip;
+            to[pos[digit]++] = index;
+        }
+        i64* next = from;
+        from = to;
+        to = next;
+    }
+    if (from != order) memcpy(order, from, (size_t)n * sizeof(*order));
+    free(work);
+    return order;
+}
+
 // parts の count 個の配列を順に連結する。要素は値そのもので、バイト列を写す
 RT void* spell_array_concat(void** parts, i64 count, i64 stride) {
     i64 total = 0;

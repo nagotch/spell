@@ -3116,6 +3116,13 @@ static bool is_int_array_sort(Function* fn) {
         && fn->nparams == 1 && name_is(fn->name, fn->len, "sort");
 }
 
+static bool is_int_key_order(Function* fn) {
+    Type* keys = fn->param_types[0];
+    return fn->from_prelude && !fn->klass && fn->nparams == 1
+        && name_is(fn->name, fn->len, "__array_key_order")
+        && keys && keys->kind == TY_ARRAY && keys->elem && keys->elem->kind == TY_INT;
+}
+
 static void emit_function(Function* fn) {
     // 書き換えを調べていない関数があると、値で持つ判定が誤りうる
     if (!unbox_visited(fn)) {
@@ -3230,6 +3237,13 @@ static void emit_function(Function* fn) {
     if (is_int_array_sort(fn)) {
         // 値の列だけから結果が決まるので、本体の比較ソートを基数ソートに置き換える
         rt_call('v', "spell_int_sort", "p", load_place(slot_ptr(layout_param_offset(0), 'p'), 'p'));
+        finish_function(fn, true);
+        return;
+    }
+    if (is_int_key_order(fn)) {
+        V keys = load_place(slot_ptr(layout_param_offset(0), 'p'), 'p');
+        V order = rt_call('p', "spell_int_key_order", "p", keys);
+        term("ret ptr %s", order.s);
         finish_function(fn, true);
         return;
     }

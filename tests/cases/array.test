@@ -3175,3 +3175,122 @@ SPELL
     test "$(printf '3\n-1 0 2\n' | ./materialize)" = "-1 1 5"
 fi
 
+=== keyed-radix-stability
+--- run
+def check(keys: [int]) -> bool:
+    rows = [(i, keys[i]) for i in keys.len]
+    expected = rows.sorted_with((x, y) => x[1] < y[1])
+    output = rows.sorted_by(_[1])
+    if output != expected { return false; }
+    for i in rows.len {
+        if rows[i][0] != i { return false; }
+    }
+    rows.sort_by(_[1])
+    return rows == expected
+print(check([]), check([1]), check([0, INT_MAX, INT_MIN, -1, 0, INT_MIN]))
+print(check([-(i / 3) for i in 193]), check([i / 3 for i in 193]), check([7; 193]))
+for n in [63, 64, 65, 257]:
+    print(check([((i *% 6364136223846793005) % 71 - 35) * 10000000000 for i in n]))
+--- out
+true true true
+true true true
+true
+true
+true
+true
+
+=== keyed-radix-callback-order
+--- run
+g = 0
+def key(x: int) -> int:
+    rw g
+    g = g * 10 + x
+    print(g)
+    return x % 2
+a = [3, 1, 4, 2]
+print(a.sorted_by(key))
+print(a)
+g = 0
+a.sort_by(key)
+print(a)
+g = 0
+single = [9]
+single.sort_by(key)
+print(single)
+empty: [int] = []
+empty.sort_by(key)
+print(empty.len, g)
+--- out
+3
+31
+314
+3142
+4 2 3 1
+3 1 4 2
+3
+31
+314
+3142
+4 2 3 1
+9
+9
+0 9
+
+=== keyed-radix-reference-values
+--- run
+def main():
+    words = ["zzz", "ab", "x", "cd", "y"]
+    sorted = words.sorted_by(_.len)
+    words.sort_by(_.len)
+    print(sorted, words)
+    sorted[0] = "new"
+    print(words[0])
+    rows = [[2, 9], [1, 7], [2, 8], [1, 6]]
+    ordered = rows.sorted_by(_[0])
+    ordered[0][1] = 99
+    print(rows[1], ordered[0], ordered[1])
+    rows.sort_by(_[0])
+    print(rows[0], rows[1], rows[2], rows[3])
+--- out
+x y ab cd zzz x y ab cd zzz
+x
+1 7 1 99 1 6
+1 7 1 6 2 9 2 8
+
+=== keyed-radix-generic-comparison-order
+--- run
+class Key:
+    public n: int
+    def __init__(self, n: int):
+        self.n = n
+    def __lt__(ro self, rhs: Key) -> bool:
+        print(self.n, rhs.n)
+        return self.n < rhs.n
+def key(x: int) -> Key:
+    print(x)
+    return Key(x)
+print([3, 1, 2].sorted_by(key))
+--- out
+3
+1
+2
+1 3
+2 3
+2 1
+1 2 3
+
+=== keyed-radix-ir
+--- script
+if [ "$SPELL_TEST_BACKEND" = llvm ]; then
+    cat > radix.sp <<'SPELL'
+print([3, 1, 2].sorted_by(-_))
+SPELL
+    cat > generic.sp <<'SPELL'
+print([3, 1, 2].sorted_by(x => (x, 1)))
+SPELL
+    "$SPELL_BIN" -S radix.sp
+    "$SPELL_BIN" -S generic.sp
+    grep -q 'call ptr @spell_int_key_order' radix.ll
+    ! grep -q 'call ptr @spell_int_key_order' generic.ll
+fi
+

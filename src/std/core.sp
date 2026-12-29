@@ -1287,6 +1287,52 @@ def __merge_pass_by(ro src: [int], rw dst: [int], ro keys, width: int) {
     }
 }
 
+# キーを評価し終えてから、安定な順列を作る。LLVM の int キーでは
+# この関数の本体をランタイムの基数ソートに差し替える。
+def __array_key_order(ro keys) -> [int] {
+    n = keys.len;
+    idx: [int] = [0; n];
+    for i in n { idx[i] = i; }
+    if n > 1 {
+        run = 16;
+        lo = 0;
+        while lo < n {
+            hi = lo + run;
+            if hi > n { hi = n; }
+            i = lo + 1;
+            while i < hi {
+                id = idx[i];
+                j = i - 1;
+                while j >= lo && keys[id] < keys[idx[j]] {
+                    idx[j + 1] = idx[j];
+                    j -= 1;
+                }
+                idx[j + 1] = id;
+                i += 1;
+            }
+            lo = hi;
+        }
+        if n > run {
+            tmp: [int] = [0; n];
+            in_idx = true;
+            width = run;
+            while width < n {
+                if in_idx {
+                    __merge_pass_by(idx, tmp, keys, width);
+                } else {
+                    __merge_pass_by(tmp, idx, keys, width);
+                }
+                in_idx = !in_idx;
+                width *= 2;
+            }
+            if !in_idx {
+                for i in n { idx[i] = tmp[i]; }
+            }
+        }
+    }
+    return idx;
+}
+
 # 追加の型変数を持つ配列メソッドの内部テンプレート。
 # typecheck が配列に対する sort_by / sorted_by / min_by / max_by / map
 # をここへ実体化する。self の型は [T] として扱われる
@@ -1302,51 +1348,13 @@ class __array_ext<T, U> {
     def sorted_by(ro self, key: fn(T) -> U) -> [T] {
         n = self.len;
         if n == 0 { return []; }
-        idx: [int] = [0; n];
         keys: [U] = [key(self[0]); n];
         i = 1;
         while i < n {
-            idx[i] = i;
             keys[i] = key(self[i]);
             i += 1;
         }
-        if n > 1 {
-            run = 16;
-            lo = 0;
-            while lo < n {
-                hi = lo + run;
-                if hi > n { hi = n; }
-                i = lo + 1;
-                while i < hi {
-                    id = idx[i];
-                    j = i - 1;
-                    while j >= lo && keys[id] < keys[idx[j]] {
-                        idx[j + 1] = idx[j];
-                        j -= 1;
-                    }
-                    idx[j + 1] = id;
-                    i += 1;
-                }
-                lo = hi;
-            }
-            if n > run {
-                tmp: [int] = [0; n];
-                in_idx = true;
-                width = run;
-                while width < n {
-                    if in_idx {
-                        __merge_pass_by(idx, tmp, keys, width);
-                    } else {
-                        __merge_pass_by(tmp, idx, keys, width);
-                    }
-                    in_idx = !in_idx;
-                    width *= 2;
-                }
-                if !in_idx {
-                    for i in n { idx[i] = tmp[i]; }
-                }
-            }
-        }
+        idx = __array_key_order(keys);
         out: [T] = [self[idx[0]]; n];
         i = 1;
         while i < n {
