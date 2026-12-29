@@ -3129,3 +3129,49 @@ SPELL
     test "$(printf '4\n1 2 3 4\n1\n' | ./fused)" = 12
 fi
 
+=== fused-array-chain-materialize
+--- run
+def source() -> [int]:
+    print("source")
+    return [3, 1, 4, 1, 5]
+def result(k: int) -> [int]:
+    return source().filter(_ > 1).map(x => x *% k).filter(_ < 10)
+a = result(2)
+b = a
+a[0] = 4
+print(a, b)
+print(source().map(_ *% 3).map(_ -% 1))
+print(source().map(_ > 3).map(!_))
+print(source().filter(_ > 10).map(_ +% 1))
+print(source().map(_ +% 1).map(_ *% 2).sorted)
+empty: [int] = []
+print(empty.map(_ +% 1).map(_ *% 2))
+--- out
+source
+4 8 6 8
+source
+8 2 11 2 14
+source
+true true false true false
+source
+
+source
+4 4 8 10 12
+
+
+=== fused-array-chain-materialize-ir
+--- script
+if [ "$SPELL_TEST_BACKEND" = llvm ]; then
+    cat > materialize.sp <<'SPELL'
+def main():
+    a = read_ints(read_int())
+    print(a.map(_ * 2).map(_ + 1))
+SPELL
+    "$SPELL_BIN" -S materialize.sp
+    sed -n '/^define i32 @main(/,/^}/p' materialize.ll > main.ll
+    test "$(grep -c 'call ptr @spell_array_zero' main.ll)" -eq 1
+    ! grep -q 'call ptr @spell_array_fill64' materialize.ll
+    "$SPELL_BIN" -o materialize materialize.sp
+    test "$(printf '3\n-1 0 2\n' | ./materialize)" = "-1 1 5"
+fi
+

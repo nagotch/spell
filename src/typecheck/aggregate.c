@@ -387,7 +387,7 @@ Type* sum_zero_wrap(Node* node, Type* obj) {
 
 typedef enum {
     CHAIN_SUM, CHAIN_LEN, CHAIN_MIN, CHAIN_MAX,
-    CHAIN_ANY, CHAIN_ALL, CHAIN_COUNT, CHAIN_COUNT_IF,
+    CHAIN_ANY, CHAIN_ALL, CHAIN_COUNT, CHAIN_COUNT_IF, CHAIN_ARRAY,
 } ChainOp;
 
 typedef struct {
@@ -525,6 +525,9 @@ static Node* chain_end(Node* n, ChainOp* op) {
         *op = CHAIN_COUNT;
     } else if (chain_method(n, "count_if")) {
         *op = CHAIN_COUNT_IF;
+    } else if (!n->result_unused && (chain_method(n, "map") || chain_method(n, "filter"))) {
+        *op = CHAIN_ARRAY;
+        return n;
     } else {
         return NULL;
     }
@@ -592,7 +595,39 @@ static Node* chain_incr(int off, Node* amount, Token* tok) {
         chain_slot(off, &ty_int, tok), amount, &ty_int, tok), tok);
 }
 
-static void chain_reduce(Node* n, void* data) {
+static Node* chain_len(int array, Type* type, Token* tok) {
+    Node* len = create_node(ND_LEN);
+    len->left_child = chain_slot(array, type, tok);
+    len->type = &ty_int;
+    len->tok = tok;
+    return len;
+}
+
+static Node* chain_item(int array, int index, Type* type, Token* tok) {
+    Node* item = create_node(ND_INDEX);
+    item->left_child = chain_slot(array, type, tok);
+    item->right_child = chain_slot(index, &ty_int, tok);
+    item->type = type->elem;
+    item->idx_trusted = true;
+    item->tok = tok;
+    return item;
+}
+
+static Node* chain_store(int acc, int index, Type* result, Node* value, bool filtered, Token* tok) {
+    Node* store = create_node(filtered ? ND_APPEND : ND_ASSIGN);
+    store->tok = tok;
+    if (filtered) {
+        store->left_child = chain_slot(acc, result, tok);
+        store->args = value;
+        store->append_free_old = true;
+    } else {
+        store->left_child = chain_item(acc, index, result, tok);
+        store->right_child = value;
+    }
+    return store;
+}
+
+static void fuse_chain(Node* n, void* data) {
     int* next = data;
     ChainOp op;
     Node* recv = chain_end(n, &op);
@@ -610,12 +645,13 @@ static void chain_reduce(Node* n, void* data) {
                 || !chain_scalar(n->args->type)) {
             return;
         }
-    } else if (n->args && !chain_lambda(n->args, elem, bool_type(), &predicate)) {
+    } else if (op != CHAIN_ARRAY && n->args && !chain_lambda(n->args, elem, bool_type(), &predicate)) {
         return;
     }
 
     ChainStage stages[64];
     int count = 0;
+    bool filtered = false;
     Node* source = recv;
     while (count < (int)(sizeof(stages) / sizeof(*stages))) {
         bool filter = chain_method(source, "filter");
@@ -629,9 +665,10 @@ static void chain_reduce(Node* n, void* data) {
             break;
         }
         stages[count++].filter = filter;
+        filtered |= filter;
         source = source->left_child;
     }
-    if (count == 0) {
+    if (count < (op == CHAIN_ARRAY ? 2 : 1)) {
         return;
     }
 
@@ -653,29 +690,31 @@ static void chain_reduce(Node* n, void* data) {
     *setup = chain_assign(index, &ty_int, comp_fusion_num(0, tok), tok);
     setup = &(*setup)->next;
     long initial = op == CHAIN_MIN ? LONG_MAX : op == CHAIN_MAX ? LONG_MIN : op == CHAIN_ALL;
-    *setup = chain_assign(acc, result, comp_fusion_num(initial, tok), tok);
+    Node* seed = comp_fusion_num(initial, tok);
+    if (op == CHAIN_ARRAY) {
+        seed = create_node(filtered ? ND_ARRAY : ND_NEWARRAY);
+        seed->tok = tok;
+        seed->type = result;
+        if (!filtered) {
+            seed->left_child = comp_fusion_num(0, tok);
+            seed->right_child = chain_len(array, arr_type, tok);
+        }
+    }
+    *setup = chain_assign(acc, result, seed, tok);
     setup = &(*setup)->next;
     if (extreme) {
         *setup = chain_assign(seen, &ty_int, comp_fusion_num(0, tok), tok);
         setup = &(*setup)->next;
     }
 
-    Node* len = create_node(ND_LEN);
-    len->left_child = chain_slot(array, arr_type, tok);
-    len->type = &ty_int;
-    len->tok = tok;
     Node* loop = create_node(ND_WHILE);
     loop->tok = tok;
-    loop->cond = comp_fusion_binop(OP_LT, chain_slot(index, &ty_int, tok), len, bool_type(), tok);
+    loop->cond = comp_fusion_binop(OP_LT, chain_slot(index, &ty_int, tok),
+        chain_len(array, arr_type, tok), bool_type(), tok);
     loop->inc = chain_incr(index, comp_fusion_num(1, tok), tok);
     *setup = loop;
 
-    Node* item = create_node(ND_INDEX);
-    item->left_child = chain_slot(array, arr_type, tok);
-    item->right_child = chain_slot(index, &ty_int, tok);
-    item->type = arr_type->elem;
-    item->idx_trusted = true;
-    item->tok = tok;
+    Node* item = chain_item(array, index, arr_type, tok);
     Node* body = chain_block(NULL, &ty_unknown, tok);
     loop->then = body;
     Node** tail = &body->body;
@@ -700,7 +739,9 @@ static void chain_reduce(Node* n, void* data) {
         }
     }
     Node* value = current;
-    if (op == CHAIN_SUM || op == CHAIN_LEN) {
+    if (op == CHAIN_ARRAY) {
+        *tail = chain_store(acc, index, result, value, filtered, tok);
+    } else if (op == CHAIN_SUM || op == CHAIN_LEN) {
         *tail = chain_incr(acc, op == CHAIN_SUM ? value : comp_fusion_num(1, tok), tok);
     } else if (extreme) {
         Node* best = chain_slot(acc, &ty_int, tok);
@@ -734,6 +775,10 @@ static void chain_reduce(Node* n, void* data) {
     }
 
     Node* read = chain_slot(acc, result, tok);
+    if (op == CHAIN_ARRAY) {
+        read->move_read = true;
+        read->transfer_kind = TRANSFER_OWNERSHIP;
+    }
     loop->next = read;
     if (extreme) {
         const char* name = op == CHAIN_MIN ? "__empty_array_min" : "__empty_array_max";
@@ -748,6 +793,7 @@ static void chain_reduce(Node* n, void* data) {
         loop->next->next = read;
     }
     Node* block = chain_block(init, result, tok);
+    block->comp_block = op == CHAIN_ARRAY;
     if (temp_is_producer(source)) {
         DropVar* drop = calloc(1, sizeof(DropVar));
         drop->offset = array;
@@ -764,6 +810,6 @@ void fuse_array_chains(Function* fn) {
         return;
     }
     int next = layout_next_frame_offset(fn->stack_size);
-    walk_scope_nodes(fn->body, chain_reduce, &next);
+    walk_scope_nodes(fn->body, fuse_chain, &next);
     fn->stack_size = layout_align_frame_bytes(next - layout_word_bytes());
 }
