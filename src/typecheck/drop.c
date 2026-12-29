@@ -1061,8 +1061,6 @@ static bool push_loop_pins(Node* pin, Node** pins, int* count) {
     return false;
 }
 
-static void reuse_array_assignment(Node* assign, Function* fn);
-
 static void annot_scan(Node* n, AnnotScan* as) {
     if (!n) {
         return;
@@ -1193,9 +1191,6 @@ static void annot_scan(Node* n, AnnotScan* as) {
             }
         }
     }
-    if (n->kind == ND_ASSIGN && n->drop_old) {
-        reuse_array_assignment(n, as->fn);
-    }
     if (n->kind == ND_APPEND && n->append_checked) {
         // 成長時の古いブロック解放: 根の変数が所有し、借用ループの
         // 本体でない場合だけ（浅い解放: 要素は新しいブロックへ移る）。
@@ -1309,7 +1304,7 @@ static void set_owned_receiver(Node* call, Function* target) {
 // iteration pins it. A regular function can also run under a caller's
 // borrow of a global. Only the script itself may reuse global buffers.
 static void reuse_array_assignment(Node* assign, Function* fn) {
-    if (!ctx_current()->reuse_temps || !assign->bind_real
+    if (assign->kind != ND_ASSIGN || !assign->drop_old || !assign->bind_real
             || assign->multi_bind || assign->multi_save || assign->multi_free
             || assign->drop_veto || assign->reresolve || assign->no_bind_copy) {
         return;
@@ -2145,6 +2140,11 @@ static void hoist_temporaries(Function* fn) {
 // scope_drops へ移す
 static void fill_scope_drop_node(Node* node, void* ctx) {
     AnnotScan* as = ctx;
+    // A shared node may be reached both with and without an active
+    // iteration pin. The annotation walk has now recorded every veto.
+    if (ctx_current()->reuse_temps) {
+        reuse_array_assignment(node, as->fn);
+    }
     if (!node->scope_cands || node->scope_drops) {
         return;
     }
