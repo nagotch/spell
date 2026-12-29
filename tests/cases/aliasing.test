@@ -239,3 +239,357 @@ def main():
 13
 13
 
+=== implicit-ro-independence
+# 無印の配列引数を借用にしても、返した値や呼び出し先が受け取った値は独立のまま
+# （呼び出し後に元を書き換える、呼び出し先がグローバルを付け替える、遅延評価の引数）
+--- run
+keep: [[int]] = []
+def give(a: [int]) -> [int]:
+    for i in 3:
+        if i == 2:
+            return a
+    return [0]
+def pick(a: [int], b: [int], first: bool) -> [int]:
+    return a if first else b
+def larger(a: [int], b: [int]) -> [int]:
+    return max(a, b)
+def pair(a: [int]) -> ([int], [int]):
+    return (a, a)
+def wrap(a: [int]) -> [[int]]:
+    rw keep
+    keep.append(a)
+    d = Dict<[int], int>()
+    d[a] = 1
+    print(a in d, keep)
+    return [a, a]
+def make(a: [int]) -> fn(int) -> int:
+    return (i: int) -> int => a[i]
+def reassign(a: [int], n: int) -> int:
+    for i in n:
+        a = [i]
+    return a[0]
+def local_copy(a: [int]) -> int:
+    a := a
+    for i in 3:
+        a[0] += i
+    return a[0]
+
+# 呼び出し先がグローバルを付け替えても、引数は呼び出し時の値のまま
+g = [1, 2, 3]
+def clobber(a: [int]) -> int:
+    rw g
+    g = [7]
+    other = [100, 200, 300]
+    s = 0
+    for x in a:
+        s += x
+    return s * 1000 + other[0]
+def forward(a: [int], n: int) -> int:
+    if n == 0:
+        return clobber(a)
+    return forward(a, n - 1)
+def later() -> int:
+    rw g
+    g = [8]
+    return 0
+def first(a: [int], k: int) -> int:
+    return a[0] + k
+
+def main():
+    rw g
+    x = [5, 6]
+    y = [7]
+    r = give(x)
+    s = pick(x, y, false)
+    t = larger(x, y)
+    p, q = pair(x)
+    w = wrap(x)
+    h = make(x)
+    x[0] = 100
+    y[0] = 200
+    p[0] = 1
+    print(x, y, r, s, t, p, q, w, h(0), keep)
+    print(reassign(x, 0), reassign(x, 3), local_copy(x), x)
+    print(clobber(g), g)
+    g = [1, 2, 3]
+    print(forward(g, 3), g)
+    g = [1, 2, 3]
+    f = clobber
+    print(f(g), g)
+    g = [1, 2, 3]
+    print(first(g, later()), g)
+    rows = [[1, 2], [3]]
+    out = rows.map((v: [int]) => v)
+    rows[0][0] = 9
+    print(out, rows)
+--- out
+true 5 6
+100 6 200 5 6 7 7 1 6 5 6 5 6
+5 6 5 5 6
+100 2 103 100 6
+6100 7
+6100 7
+6100 7
+1 8
+1 2
+3 9 2
+3
+
+=== implicit-ro-stored
+# 借用した引数の格納・memo・クロージャ捕捉・自分の持ち主への追加は、値を写す
+--- run
+def store(a: [int], rw d: Dict<[int], int>, rw h: Heap<[int]>, rw q: Deque<[int]>):
+    for i in 1:
+        d[a] = 1
+        h.push(a)
+        q.push_back(a)
+
+memo def best(a: [int], i: int) -> int:
+    if i >= a.len:
+        return 0
+    return max(a[i] + best(a, i + 2), best(a, i + 1))
+
+def make(a: [int]) -> fn(int) -> int:
+    for x in a:
+        pass
+    return (i: int) -> int => a[i]
+def make_local(a: [int]) -> fn(int) -> int:
+    def get(i: int) -> int:
+        s = 0
+        for x in a:
+            s += x
+        return s + i
+    return get
+def temp() -> [int]:
+    return [i for i in 5]
+
+g = [[1], [2]]
+def append_self(a: [int]):
+    rw g
+    g.append(a)
+    g.append(a)
+    g[0] = a
+    print(a, g)
+
+h = [1, 2]
+def grow(a: [int]) -> int:
+    rw h
+    for i in 200:
+        h.append(a[i % a.len])
+    return h.sum + a.sum
+
+def main():
+    d = Dict<[int], int>()
+    heap = Heap<[int]>()
+    q = Deque<[int]>()
+    x = [1, 2]
+    store(x, d, heap, q)
+    local = make_local(x)
+    x[0] = 9
+    print([1, 2] in d, x in d, heap.peek(), q[0], x)
+    a = [3, 1, 4, 1, 5]
+    print(best(a, 0))
+    a[0] = 100
+    print(best(a, 0))
+    hs = [make(temp()) for i in 3]
+    junk = [[7] * 5 for i in 10]
+    print(hs[0](4), hs[2](1), local(0), junk.len)
+    append_self(g[1])
+    print(g)
+    print(grow(h))
+    rows = [[1, 2], [3]]
+    same = rows.map((r: [int]) => r)
+    ordered = rows.sorted_by((r: [int]) => r)
+    shortest = rows.min_by((r: [int]) => r.len)
+    rows[0][0] = 100
+    rows[1][0] = 200
+    same[0].append(5)
+    print(rows)
+    print(same)
+    print(ordered)
+    print(shortest)
+--- out
+true false 1 2 1 2 9 2
+12
+109
+4 1 3 10
+2 2
+2
+2
+2
+2
+2
+2
+2
+306
+100 2
+200
+1 2 5
+3
+1 2
+3
+3
+
+=== implicit-ro-receiver-capture
+# レシーバのフィールドや捕捉されている変数を引数に渡し、呼び出し先がそれを書き換えても
+# 引数は呼び出し時の値のまま（再帰とネストした関数の捕捉を含む）
+--- run
+class Store:
+    v: [int]
+    def __init__(self):
+        self.v = [1, 2, 3]
+    def overwrite(self, a: [int]) -> int:
+        self.v[0] = 50
+        return a[0]
+    def rebind(self, a: [int]) -> int:
+        self.v = [60]
+        s = 0
+        for x in a:
+            s += x
+        return s
+    def walk(self, a: [int], n: int) -> int:
+        if n == 0:
+            self.v.append(4)
+            return a.sum
+        return self.walk(a, n - 1)
+
+def run():
+    g = [1, 2, 3]
+    def touch(a: [int]) -> int:
+        rw g
+        g[0] = 70
+        return a[0]
+    def outer(a: [int]) -> int:
+        rw g
+        def read() -> int:
+            s = 0
+            for x in a:
+                s += x
+            return s
+        g[1] = 80
+        return read() * 1000 + a[1]
+    print(touch(g), g)
+    print(outer(g), g)
+
+def main():
+    st = Store()
+    print(st.overwrite(st.v), st.v)
+    print(st.rebind(st.v), st.v)
+    print(st.walk(st.v, 3), st.v)
+    run()
+--- out
+1 50 2 3
+55 60
+60 60 4
+1 70 2 3
+75002 70 80 3
+
+=== implicit-ro-indirect-writes
+# ro-borrow-indirect-writes の無印版。書き換わる値は呼び出し側が写して渡す
+--- run
+def show(a: [int]) -> int:
+    return a[0] * 10 + a.len
+
+# タプル添字で終わる引数
+pairs = [([1, 2, 3], 5)]
+def tuple_index(a: [int]) -> int:
+    rw pairs
+    pairs[0][0][0] = 9
+    return show(a)
+
+# ループ変数の中身と、ループ変数への代入による書き戻し
+rows = [[1, 2, 3]]
+def loop_element(a: [int]) -> int:
+    rw rows
+    for row in rows:
+        row[0] = 9
+    return show(a)
+
+scalars = [[1, 2, 3]]
+def loop_writeback(a: [int]) -> int:
+    rw scalars
+    for row in scalars:
+        for x in row:
+            x = 9
+    return show(a)
+
+swapped = [[1, 2, 3]]
+def exchange(a: [int]) -> int:
+    rw swapped
+    swapped[0][0] <-> swapped[0][2]
+    return show(a)
+
+class Grid:
+    rows: [[int]]
+    def __init__(self):
+        self.rows = [[1, 2, 3]]
+    def __getitem__(self, i: int) -> [int]: return self.rows[i]
+    def __at__(self, i: int) -> rw [int]: return self.rows[i]
+grid = Grid()
+def through_at(a: [int]) -> int:
+    grid[0][0] = 9
+    return show(a)
+
+pointed = [1, 2, 3]
+pointer = &pointed[0]
+def through_pointer(a: [int]) -> int:
+    *pointer = 9
+    return show(a)
+
+# rw 引数やその捕捉の指す先がフィールド
+class Box:
+    v: [int]
+    def __init__(self):
+        self.v = [1, 2, 3]
+box = Box()
+def write_field(a: [int]) -> int:
+    box.v[0] = 9
+    return show(a)
+def via_rw_param(rw p: [int]) -> int:
+    return write_field(p)
+
+captured = [1, 2, 3]
+def write_captured(a: [int]) -> int:
+    rw captured
+    captured[0] = 9
+    return show(a)
+def via_capture(rw p: [int]):
+    def inner():
+        rw p
+        print(write_captured(p))
+    inner()
+
+def write_both(a: [int], rw b: [int]) -> int:
+    b[0] = 9
+    return show(a)
+def field_and_rw_param(rw p: [int], other: Box) -> int:
+    return write_both(other.v, p)
+
+def main():
+    rw captured
+    print(tuple_index(pairs[0][0]))
+    print(loop_element(rows[0]))
+    print(loop_writeback(scalars[0]))
+    print(exchange(swapped[0]))
+    print(through_at(grid.rows[0]))
+    print(through_pointer(pointed))
+    other = Box()
+    print(via_rw_param(box.v))
+    via_capture(captured)
+    shared = Box()
+    print(field_and_rw_param(shared.v, shared))
+    table = [[1, 2, 3]]
+    for row in table:
+        print(write_both(table[0], row))
+--- out
+13
+13
+13
+13
+13
+13
+13
+13
+13
+13
+

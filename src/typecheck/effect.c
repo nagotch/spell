@@ -16,7 +16,7 @@
 //
 // 解析は2回行う。1回目は str の読みと反復の切り離しに使う。
 // 2回目（strict）は配列などの引数を借りて渡せるかの判定に使い、
-// 間接の書き込みも漏れなく数える:
+// 無印の配列引数の借用を含めて、間接の書き込みも漏れなく数える:
 // ループ変数経由、交換、__at__、利用者のポインタ、捕捉した借用。
 // 反復の切り離しは観測できる動作なので、1回目の規則のまま変えない
 
@@ -138,6 +138,14 @@ static FnEffect* fn_effect(Function* fn) {
     return f;
 }
 
+// 借用引数の種別。strict では、借用へ切り替えた無印の配列引数も ro
+static int borrow_of(Function* fn, int pi) {
+    if (fn->param_borrow[pi] != BORROW_NONE) {
+        return fn->param_borrow[pi];
+    }
+    return strict && (fn->implicit_ro_params >> pi & 1) ? BORROW_RO : BORROW_NONE;
+}
+
 // 外側の rw 引数やループ変数を `rw` で捕捉したもの。指す先は
 // 呼び出し元のグローバルやフィールドでありうる
 static Capture** alias_captures;
@@ -160,7 +168,7 @@ static bool is_path_step(Node* e) {
 
 // 引数が呼び出し元の場所そのものを指すか（値の入れ替えが呼び出し元へ届く）
 static bool param_is_by_ref(Function* fn, int pi) {
-    return pi < fn->nparams && (fn->param_borrow[pi] != BORROW_NONE || (fn->klass && pi == 0));
+    return pi < fn->nparams && (borrow_of(fn, pi) != BORROW_NONE || (fn->klass && pi == 0));
 }
 
 static int by_ref_param_of(Function* fn, Node* root) {
@@ -567,7 +575,7 @@ static Node* path_root(Node* place) {
 
 static bool is_ro_param(Function* fn, Node* root) {
     int pi = by_ref_param_of(fn, root);
-    return pi >= 0 && fn->param_borrow[pi] == BORROW_RO;
+    return pi >= 0 && borrow_of(fn, pi) == BORROW_RO;
 }
 
 // 指す先の持ち主がこの関数からは分からない根
@@ -730,7 +738,7 @@ static bool borrow_conflicts(Function* fn, Node* place, const Effect* e) {
         case ND_LVAR: {
             int pi = by_ref_param_of(fn, p);
             if (pi >= 0) {
-                if (fn->param_borrow[pi] == BORROW_RO) {
+                if (borrow_of(fn, pi) == BORROW_RO) {
                     return false;
                 }
                 // self はメソッドの実行中は生きている。フィールドは名前で見ている
@@ -777,6 +785,8 @@ static void copy_argument(Node** slot) {
 }
 
 static bool fn_value_has_ro;
+// 借用へ切り替えた無印の配列引数を持つ関数値があるか
+static bool fn_value_has_implicit_ro;
 
 static bool has_ro_param(Function* fn) {
     for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
@@ -793,7 +803,7 @@ static void detach_borrowed_args(Function* fn, Node* n) {
     }
     Function* callee = n->kind == ND_VCALL ? n->vcall_target : n->func;
     const Effect* callee_effect = callee ? &fn_effect(callee)->effect
-        : (n->kind == ND_VCALL && fn_value_has_ro ? &fn_value_effect : NULL);
+        : (n->kind == ND_VCALL && (fn_value_has_ro || fn_value_has_implicit_ro) ? &fn_value_effect : NULL);
     // 要約の引数とローカルは呼び出し先のもの。呼び出し元と比べるのは
     // グローバル・フィールドの名前と捕捉だけ
     Effect outer = { 0 };
@@ -824,7 +834,9 @@ static void detach_borrowed_args(Function* fn, Node* n) {
         if (!is_value_read(*a)) {
             continue;
         }
-        bool borrowed = summary && (!callee || (pi < MAX_PARAMS && callee->param_borrow[pi] == BORROW_RO));
+        // 呼び先の分からない関数値は、借用へ切り替えた引数なら配列だけが対象
+        bool borrowed = summary && (callee ? pi < MAX_PARAMS && borrow_of(callee, pi) == BORROW_RO
+            : fn_value_has_ro || !(*a)->type || (*a)->type->kind == TY_ARRAY || (*a)->type->kind == TY_UNKNOWN);
         Effect e = { 0 };
         effect_of_list(&e, fn, (*a)->next);
         bool conflict = borrow_conflicts(fn, *a, &e);
@@ -837,6 +849,10 @@ static void detach_borrowed_args(Function* fn, Node* n) {
         }
         if (conflict) {
             copy_argument(a);
+        } else if (callee && pi < MAX_PARAMS && (callee->implicit_ro_params >> pi & 1)
+                && (*a)->type && (*a)->type->kind == TY_UNKNOWN) {
+            // 型不明の値を借用させる形は、明示 ro と同じく区間和キャッシュを番兵化する
+            *a = rangesum_disable_wrap(*a, callee->param_types[pi], false);
         }
     }
     // `ro self` のメソッドは受け手も借りる
@@ -938,6 +954,7 @@ static void mark_fn_value(Node* n, void* ctx) {
     if ((n->kind == ND_FUNCREF || n->kind == ND_LAMBDA) && n->func) {
         *changed |= effect_merge(&fn_value_effect, &fn_effect(n->func)->effect);
         fn_value_has_ro |= has_ro_param(n->func);
+        fn_value_has_implicit_ro |= strict && n->func->implicit_ro_params;
     }
 }
 
@@ -978,6 +995,7 @@ static void effect_summaries(Function* prog) {
     }
     effect_free(&fn_value_effect);
     fn_value_has_ro = false;
+    fn_value_has_implicit_ro = false;
     write_name_count = 0;
     for (bool changed = true; changed;) {
         changed = false;

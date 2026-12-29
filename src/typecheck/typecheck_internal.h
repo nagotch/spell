@@ -165,7 +165,8 @@ Node* addr_source(Node* e);
 bool param_copies(Type* pt);
 Type* call_param_type(Node* call, int idx);
 void compute_summaries(Function* prog);
-uint64_t implicit_ro_params(const Function* fn);
+uint64_t implicit_ro_str_params(const Function* fn);
+void borrow_array_params_pass(Function* prog);
 
 // effect.c
 void effect_analysis(Function* prog);

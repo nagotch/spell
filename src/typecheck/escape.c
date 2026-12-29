@@ -665,109 +665,6 @@ static bool owned_always_returns(Node* s) {
     }
 }
 
-// 入場時コピーを省くには、引数自身の変更・流出と、
-// 別名からの変更の両方を排除する。検査後の木の許可リストで証明する。
-static bool implicit_ro_array(const Type* type) {
-    if (!type || type->kind != TY_ARRAY) {
-        return false;
-    }
-    do {
-        type = type->elem;
-    } while (type && type->kind == TY_ARRAY);
-    return type && (type->kind == TY_INT || type->kind == TY_INF || type->kind == TY_CHAR);
-}
-
-static bool implicit_ro_read(const Function* fn, const Node* node) {
-    if (!node || node->borrow_addr || node->move_read || node->gen_clear_off
-            || node->scope_drops || node->drop_frees) {
-        return false;
-    }
-    bool scalar = type_is_inline_scalar(node->type);
-    switch (node->kind) {
-        case ND_NUM:
-        case ND_BOOL:
-        case ND_INFLIT:
-            return scalar;
-        case ND_LVAR: {
-            int i = layout_param_index(node->offset);
-            if (i < 0 || i >= fn->nparams || node->offset != layout_param_offset(i)) {
-                return false;
-            }
-            return (scalar && type_is_inline_scalar(fn->param_types[i]))
-                || (implicit_ro_array(node->type) && implicit_ro_array(fn->param_types[i]));
-        }
-        case ND_LEN:
-            return scalar && implicit_ro_array(node->left_child->type)
-                && implicit_ro_read(fn, node->left_child);
-        case ND_INDEX:
-            return (scalar || implicit_ro_array(node->type))
-                && implicit_ro_array(node->left_child->type)
-                && type_is_inline_scalar(node->right_child->type)
-                && implicit_ro_read(fn, node->left_child)
-                && implicit_ro_read(fn, node->right_child);
-        case ND_BINOP:
-        case ND_SATOP:
-        case ND_POW:
-            return scalar && type_is_inline_scalar(node->left_child->type)
-                && type_is_inline_scalar(node->right_child->type)
-                && implicit_ro_read(fn, node->left_child)
-                && implicit_ro_read(fn, node->right_child);
-        case ND_UNARY:
-            if (node->op.unop != OP_NOT && node->op.unop != OP_BITNOT
-                    && node->op.unop != OP_POPCOUNT && node->op.unop != OP_CTZ
-                    && node->op.unop != OP_CTZNZ) {
-                return false;
-            }
-            // fall through
-        case ND_WIDEN:
-        case ND_TOINT:
-            return scalar && type_is_inline_scalar(node->left_child->type)
-                && implicit_ro_read(fn, node->left_child);
-        case ND_CONDITIONAL:
-            return scalar && type_is_inline_scalar(node->cond->type)
-                && type_is_inline_scalar(node->then->type)
-                && type_is_inline_scalar(node->els->type)
-                && implicit_ro_read(fn, node->cond)
-                && implicit_ro_read(fn, node->then)
-                && implicit_ro_read(fn, node->els);
-        default:
-            return false;
-    }
-}
-
-static bool implicit_ro_body(const Function* fn, const Node* node) {
-    for (; node; node = node->next) {
-        if (node->scope_drops || node->drop_frees) {
-            return false;
-        }
-        switch (node->kind) {
-            case ND_RETURN:
-                if (node->ret_move_offset || !node->left_child
-                        || !type_is_inline_scalar(node->left_child->type)
-                        || !implicit_ro_read(fn, node->left_child)) {
-                    return false;
-                }
-                break;
-            case ND_IF:
-                if (!type_is_inline_scalar(node->cond->type)
-                        || !implicit_ro_read(fn, node->cond)
-                        || !implicit_ro_body(fn, node->then)
-                        || !implicit_ro_body(fn, node->els)) {
-                    return false;
-                }
-                break;
-            case ND_BLOCK:
-                if (!implicit_ro_body(fn, node->body)) {
-                    return false;
-                }
-                break;
-            default:
-                return false;
-        }
-    }
-    return true;
-}
-
 // str 引数の読みが、共有数を持たなくてよい位置だけにあるか。持ち主は
 // 呼び出し元で、この関数はどの場所も書き換えないので、呼び出し中は残る
 static bool str_param_only_read(const Node* n, const Node* parent, int off) {
@@ -827,7 +724,7 @@ static bool str_param_only_read(const Node* n, const Node* parent, int off) {
     return true;
 }
 
-static uint64_t implicit_ro_str_params(const Function* fn) {
+uint64_t implicit_ro_str_params(const Function* fn) {
     if (fn->is_lambda || !fn->name_tok || !effect_fn_writes_nothing((Function*)fn)) {
         return 0;
     }
@@ -841,29 +738,101 @@ static uint64_t implicit_ro_str_params(const Function* fn) {
     return params;
 }
 
-static uint64_t implicit_ro_array_params(const Function* fn);
+// ---- 無印の配列引数の借用 ----
+//
+// 無印の引数は読み取り専用なので、本体で付け替えない配列引数は、入口で
+// 複製せず `ro` と同じに借りられる。呼び出し先が持ち主を書き換えうる
+// 場合は、効果解析が呼び出し元で複製する。診断は無印のまま出し終えた
+// 後に切り替えるので、エラーの有無と文言は変わらない
 
-uint64_t implicit_ro_params(const Function* fn) {
-    return implicit_ro_str_params(fn) | implicit_ro_array_params(fn);
+// 書き込み先が off の引数そのもの（またはその中）か
+static bool writes_slot(Node* place, int off) {
+    while (place && (place->kind == ND_INDEX || place->kind == ND_TINDEX
+            || (place->kind == ND_MEMBER && !place->func)
+            || (place->kind == ND_UNARY && place->op.unop == OP_DEREF)
+            || place->kind == ND_ASSIGN)) {
+        place = place->kind == ND_ASSIGN ? place->right_child : place->left_child;
+    }
+    return place && place->kind == ND_LVAR && place->offset == off;
 }
 
-static uint64_t implicit_ro_array_params(const Function* fn) {
-    if (fn->klass || fn->is_lambda || !fn->name_tok
-            || (fn->len == 4 && !memcmp(fn->name, "main", 4))
-            || !type_is_inline_scalar(fn->return_type)) {
+// 引数のスロットを付け替えるか、書き込めるアドレスを取るか
+static bool param_is_rebound(Node* n, int off) {
+    for (; n; n = n->next) {
+        switch (n->kind) {
+            case ND_ASSIGN:
+            case ND_APPEND:
+                if (writes_slot(n->left_child, off)) {
+                    return true;
+                }
+                break;
+            case ND_EXCHANGE:
+            case ND_EXCHANGE_SLOTS:
+                if (writes_slot(n->left_child, off) || writes_slot(n->right_child, off)) {
+                    return true;
+                }
+                break;
+            case ND_UNARY:
+                if (n->op.unop == OP_ADDR && (!n->borrow_addr || n->addr_written)
+                        && writes_slot(n->left_child, off)) {
+                    return true;
+                }
+                break;
+            default:
+                break;
+        }
+        Node* kids[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
+            n->init, n->inc, n->args, n->body };
+        for (int i = 0; i < (int)(sizeof(kids) / sizeof(kids[0])); i++) {
+            if (param_is_rebound(kids[i], off)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// 無印の引数は呼び出し先の所有なので `return a` は所有を移す。借用に
+// 切り替えた引数は、`ro` と同じく複製して返す
+static void copy_returned_param(Node* n, int off) {
+    for (; n; n = n->next) {
+        if (n->kind == ND_RETURN && n->ret_move_offset == off) {
+            n->ret_move_offset = 0;
+            n->transfer_kind = TRANSFER_UNSPECIFIED;
+            n->left_child = bind_copy(n->left_child, n->left_child->type);
+        }
+        Node* kids[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
+            n->init, n->inc, n->args, n->body };
+        for (int i = 0; i < (int)(sizeof(kids) / sizeof(kids[0])); i++) {
+            copy_returned_param(kids[i], off);
+        }
+    }
+}
+
+static uint64_t borrow_array_params(Function* fn) {
+    // 合成した関数と標準ライブラリは対象外（配列引数は明示の ro を使う）
+    if (fn->from_prelude || (!fn->name_tok && !fn->is_lambda)
+            || (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4))) {
         return 0;
     }
-    unsigned params = 0;
-    for (int i = 0; i < fn->nparams; i++) {
-        if (fn->param_borrow[i] == BORROW_RW) {
-            return 0;
-        }
-        if (fn->param_borrow[i] == BORROW_NONE && implicit_ro_array(fn->param_types[i])) {
-            params |= 1u << i;
+    uint64_t params = 0;
+    for (int i = fn->klass ? 1 : 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        Type* t = fn->param_types[i];
+        int off = layout_param_offset(i);
+        if (fn->param_borrow[i] == BORROW_NONE && t && t->kind == TY_ARRAY && !type_has_unknown(t)
+                && !param_is_rebound(fn->body, off)) {
+            params |= 1ULL << i;
+            copy_returned_param(fn->body, off);
         }
     }
-    return params && owned_always_returns(fn->body) && implicit_ro_body(fn, fn->body)
-        ? params : 0;
+    return params;
+}
+
+// 効果解析より前に呼ぶ
+void borrow_array_params_pass(Function* prog) {
+    for (Function* fn = prog; fn; fn = fn->next) {
+        fn->implicit_ro_params = fn_body_checked(fn) ? borrow_array_params(fn) : 0;
+    }
 }
 
 void owned_collect_returns(Node* e, RetList** out) {

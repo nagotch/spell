@@ -126,7 +126,7 @@ static bool is_safe_ptr_param(HirFunc* fn, int pidx) {
     }
     if (pt->kind == TY_ARRAY &&
         (fn->params[pidx].borrow == BORROW_RO ||
-         (fn->origin && (fn->origin->implicit_ro_params & (1u << pidx))))) {
+         (fn->origin && (fn->origin->implicit_ro_params & (1ULL << pidx))))) {
         return true;
     }
     return false;

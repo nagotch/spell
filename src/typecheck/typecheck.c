@@ -15497,6 +15497,8 @@ void typecheck(Function* prog) {
     // #[property] のメソッドが値を変えないことの検査。後段解析が
     // 木を書き換える前に行う
     property_analysis(prog);
+    // 無印の配列引数は、診断を出し終えたここから借用として扱う
+    borrow_array_params_pass(prog);
     // 呼び出しが書き換えうる値を読みかけのまま持たないようにする
     effect_analysis(prog);
     range_proof_analysis(prog);

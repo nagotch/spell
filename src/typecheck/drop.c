@@ -2730,11 +2730,13 @@ static void boundary_box_analysis(Function* prog) {
 }
 
 // ---- 標準最適化パス 1: 暗黙借用パス ----
-// 読み取り専用でエスケープしない配列引数を、コピー渡しから借用渡しへ
-// 変換する（fn->implicit_ro_params を確定）。
+// 読み取りしかしない str 引数を借用渡しにする。配列引数は効果解析より
+// 前に borrow_array_params_pass が fn->implicit_ro_params へ印を付ける。
 void run_implicit_borrow_pass(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
-        fn->implicit_ro_params = fn_body_checked(fn) ? implicit_ro_params(fn) : 0;
+        if (fn_body_checked(fn)) {
+            fn->implicit_ro_params |= implicit_ro_str_params(fn);
+        }
     }
 }
 
