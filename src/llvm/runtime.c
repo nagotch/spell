@@ -428,6 +428,22 @@ RT void* spell_int_array_add(i64* a, i64* b) {
     return result;
 }
 
+// parts の count 個の配列を順に連結する。要素は値そのもので、バイト列を写す
+RT void* spell_array_concat(void** parts, i64 count, i64 stride) {
+    i64 total = 0;
+    for (i64 i = 0; i < count; i++) {
+        total += header_of(parts[i])->len;
+    }
+    char* result = block_alloc(total, stride, 0);
+    char* out = result;
+    for (i64 i = 0; i < count; i++) {
+        size_t bytes = (size_t)header_of(parts[i])->len * (size_t)stride;
+        memcpy(out, parts[i], bytes);
+        out += bytes;
+    }
+    return result;
+}
+
 RT i64 spell_int_array_hash(i64* data) {
     uint64_t h = 5381;
     i64 n = header_of(data)->len;

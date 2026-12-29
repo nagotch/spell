@@ -1345,8 +1345,34 @@ static const BuiltinInfo* builtin_info(int b) {
     return NULL;
 }
 
+// 配列の並びを作業領域に並べて、ランタイムで1回の確保にまとめて連結する
+static V gen_array_concat(Node* node) {
+    int count = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        count++;
+    }
+    V* values = malloc((size_t)count * sizeof(*values));
+    int i = 0;
+    for (Node* a = node->args; a; a = a->next) {
+        values[i++] = gen_expr(a);
+    }
+    V parts = stack_record(count * layout_word_bytes());
+    for (i = 0; i < count; i++) {
+        V slot = tmp('p');
+        ln("%s = getelementptr inbounds ptr, ptr %s, i64 %d", slot.s, parts.s, i);
+        store_place(slot, 'p', values[i]);
+    }
+    free(values);
+    emit_location(node->tok);
+    return rt_call('p', "spell_array_concat", "pii", parts, v_const(count),
+        v_const(layout_array_elem_stride(node->type)));
+}
+
 static V gen_builtin_call(Node* node, Node* receiver, Node* args) {
     int builtin = node->builtin;
+    if (builtin == BUILTIN_ARRAY_CONCAT) {
+        return gen_array_concat(node);
+    }
     if (builtin == BUILTIN_ARRAY_SHRINK || builtin == BUILTIN_STR_ARRAY_SHRINK) {
         Node* array = receiver ? receiver : args;
         Type* elem = elem_supported(array->type) ? array->type->elem : NULL;

@@ -451,6 +451,9 @@ typedef enum {
     BUILTIN_STR_APPEND,
     BUILTIN_STR_ARRAY_SHRINK,
     BUILTIN_WIDEN_INT_ARRAY,
+    // `a + b + c` をまとめた連結。引数は連結する配列の並び。
+    // LLVM バックエンドの後段解析が作る
+    BUILTIN_ARRAY_CONCAT,
 } SpellBuiltin;
 
 typedef enum {

@@ -2638,3 +2638,140 @@ EOF
     grep -q 'call ptr @spell_array_copy' var.ll
 fi
 
+=== owned-temp-concat
+# `a + b + c` は1回の確保で連結する。後ろの項が前の配列を書き換える
+# （append / pop / 要素代入 / 再代入）ときは、まとめずに順に連結する
+--- run
+g = [1, 2, 3]
+def append() -> [int]:
+    rw g
+    g.append(9)
+    return [8]
+def poppy() -> int:
+    rw g
+    return g.pop()
+def setfirst() -> [int]:
+    rw g
+    g[0] += 100
+    return [7]
+def rebind() -> [int]:
+    rw g
+    g = [4, 4, 4, 4, 4, 4]
+    return [6]
+def sortg() -> [int]:
+    rw g
+    g.sort()
+    return []
+def grow() -> [int]:
+    rw g
+    for i in 100:
+        g.append(i)
+    return g[0:2]
+
+print(g + g + append(), g)
+g = [1, 2, 3]
+print(g + g + [poppy()], g)
+g = [1, 2, 3]
+print(g + g + [poppy()] + g, g)
+g = [1, 2, 3]
+print(g + g + setfirst() + setfirst(), g)
+g = [1, 2, 3]
+print(g + g + rebind() + g, g)
+g = [3, 1, 2]
+print(g + g + sortg() + g, g)
+g = [1, 2, 3]
+print(g + g + grow() + [g.len], g.len)
+g = [1, 2, 3]
+print(append() + g + append() + g, g)
+g = [1, 2, 3]
+h = () => poppy()
+print(g + g + [h()], g)
+
+def change(rw v: [int]) -> [int]:
+    v[0] = 50
+    v.append(1)
+    return [v.len]
+
+def local():
+    x = [1, 2, 3]
+    print(x + x + [x.pop()], x)
+    x = [1, 2, 3]
+    def bump() -> [int]:
+        rw x
+        x.append(5)
+        return [0]
+    print(x + x + bump() + x, x)
+    y = [1, 2]
+    print(y + y + change(y) + y, y)
+    y = [1, 2]
+    z = [[1, 2], [3]]
+    print(z[0] + z[0] + change(z[0]) + z[1], z)
+    print(y + y + [y.len, y.sum] + y.map(_ * 2) + y.sorted + [y.pop()] + y, y)
+local()
+
+class Box:
+    a: [int]
+    def __init__(self):
+        self.a = [1, 2]
+    def take(self) -> [int]:
+        return [self.a.pop()]
+    def run(self):
+        print(self.a + self.a + self.take() + self.a, self.a)
+Box().run()
+
+a = [1, 2]
+s = "xy"
+print(a + a + a, a + [3] + a.map(_ + 1) + [4], (a + a) + (a + a))
+print([1, INF] + [INF, 3] + [INF], [1.5] + [2.5] + [3.5], [c for c in [s[0], s[1]]] + ["z"] + [s])
+n: [int] = []
+print((n + n + n).len, n + n + [1] + n)
+print([0] + a + a.map(_ + 10) + [99])
+def rec(k: int) -> [int]:
+    if k == 0:
+        return []
+    return rec(k - 1) + [k] + rec(k - 1)
+print(rec(4))
+t = a + a + a
+t[0] = 100
+print(t, a)
+q = 0
+for i in 300:
+    v = [i] + [i + 1] + [i + 2] + a
+    q += v.sum
+print(q)
+--- out
+1 2 3 1 2 3 8 1 2 3 9
+1 2 3 1 2 3 3 1 2
+1 2 3 1 2 3 3 1 2 1 2
+1 2 3 1 2 3 7 7 201 2 3
+1 2 3 1 2 3 6 4 4 4 4 4 4 4 4 4 4 4 4
+3 1 2 3 1 2 1 2 3 1 2 3
+1 2 3 1 2 3 1 2 103 103
+8 1 2 3 9 8 1 2 3 9 9 1 2 3 9 9
+1 2 3 1 2 3 3 1 2
+1 2 3 1 2 3 3 1 2
+1 2 3 1 2 3 0 1 2 3 5 1 2 3 5
+1 2 1 2 3 50 2 1 50 2 1
+1 2 1 2 3 3 50 2 1
+3
+1 2 1 2 2 3 2 4 1 2 2 1 1
+1 2 1 2 2 1 1
+1 2 1 2 1 2 1 2 3 2 3 4 1 2 1 2 1 2 1 2
+1 inf inf 3 inf 1.5 2.5 3.5 x y z xy
+0 1
+0 1 2 11 12 99
+1 2 1 3 1 2 1 4 1 2 1 3 1 2 1
+100 2 1 2 1 2 1 2
+136350
+
+=== owned-temp-concat-ir
+--- script
+if [ "$SPELL_TEST_BACKEND" = llvm ]; then
+    cat > concat.sp <<'EOF'
+a = [1, 2]
+print([0] + a + a.map(_ + 1) + [3])
+EOF
+    "$SPELL_BIN" -S concat.sp
+    grep -q 'call ptr @spell_array_concat(ptr %[a-z0-9]*, i64 4,' concat.ll
+fi
+

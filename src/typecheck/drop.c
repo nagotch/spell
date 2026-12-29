@@ -1322,6 +1322,60 @@ static bool reuse_owned_receiver(Node* e) {
     return true;
 }
 
+// 要素が値そのものの型の配列どうしの `+` か
+static bool is_plain_concat(Node* e) {
+    return e && e->kind == ND_MCALL && !e->builtin && !e->fstr_parts && !e->own_recv
+        && is_array_method(e->func, "__add__") && is_plain_elem(e->func->klass->type->elem)
+        && e->left_child && e->args && !e->args->next;
+}
+
+#define CONCAT_PARTS 64
+
+// `a + b + c` を、長さの合計を1回だけ確保して写す連結にまとめる。元は
+// `a + b` を作ってから c を評価するので、3項目以降が何かを書き換えうる
+// ときは、それより前の項がすべて新しく作った配列の場合に限る
+static bool flatten_concat(Node* e, Function* fn) {
+    if (!ctx_current()->reuse_temps || !is_plain_concat(e) || !is_plain_concat(e->left_child)) {
+        return false;
+    }
+    Node* parts[CONCAT_PARTS];  // 右端の項から並べる
+    int n = 0;
+    Node* cur = e;
+    while (n < CONCAT_PARTS - 1 && is_plain_concat(cur)) {
+        parts[n++] = cur->args;
+        cur = cur->left_child;
+    }
+    parts[n++] = cur;
+    for (int i = n - 3; i >= 0; i--) {
+        if (!effect_expr_writes(fn, parts[i])) {
+            continue;
+        }
+        for (int j = n - 1; j > i; j--) {
+            if (!temp_is_producer(parts[j])) {
+                return false;
+            }
+        }
+    }
+    Node* head = NULL;
+    for (int i = 0; i < n; i++) {
+        parts[i]->next = head;
+        head = parts[i];
+    }
+    // メソッド呼び出しの解決結果（klass など）を残すと出力器が構築と
+    // 取り違えるので、新しい呼び出しノードへ置き換える
+    Node* call = create_node(ND_FUNCALL);
+    call->builtin = BUILTIN_ARRAY_CONCAT;
+    call->name = "__rt_spell_array_concat";
+    call->len = (int)strlen(call->name);
+    call->args = head;
+    call->type = e->type;
+    call->tok = e->tok;
+    call->next = e->next;
+    call->result_unused = e->result_unused;
+    *e = *call;
+    return true;
+}
+
 // 一時値として所有できる値を作る式か（所有の前提と
 // 同じ集合: リテラル・複製・内包表記・配列を返す呼び出し）
 bool temp_is_producer(Node* e) {
@@ -1653,6 +1707,24 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
                         part->left_child = hoist_expr(part->left_child, th, false, always);
                     }
                     chain = chain->left_child;
+                }
+                break;
+            }
+            if (e->kind == ND_MCALL && flatten_concat(e, th->fn)) {
+                int i = 0;
+                for (Node** cur = &e->args; *cur; cur = &(*cur)->next, i++) {
+                    Node* a = *cur;
+                    Node* nxt = a->next;
+                    Node* r = hoist_expr(a, th, false, always);
+                    if (r != a) {
+                        r->next = nxt;
+                        *cur = r;
+                    }
+                    // 元は最初の2項の連結が副作用のある呼び出しだった。
+                    // 3項目以降の一時値を前の項より先に評価しない
+                    if (i == 1) {
+                        th->seen_effect = true;
+                    }
                 }
                 break;
             }
