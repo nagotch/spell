@@ -463,6 +463,7 @@ static void mark_loop_unpack_leaves(Node* node) {
         }
         if (leaves[i]->kind == ND_LVAR) {
             mark_borrow_local(current_fn, leaves[i]->offset);
+            record_borrow_source(current_fn, leaves[i], node->init);
             if (node->init && node->init->type && node->init->type->kind == TY_ARRAY
                     && is_frozen_source(current_fn, node->init)) {
                 mark_slot(&current_fn->frozen_slots, leaves[i]->offset);
@@ -1348,6 +1349,11 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     Node* loop_stmt = NULL;
     Node* loop = NULL;
     bool use_fast_unit = false;
+    // ループ変数の取る値の端（非負解析のメタデータ）
+    Node* range_bind = NULL;
+    int range_lo_off = 0;
+    int range_hi_off = 0;
+    bool range_hi_open = false;
 
     if (!is_range) {
         // 整数反復: 0 <= i < n
@@ -1357,6 +1363,10 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
             rl_slot_node(cur_off, &ty_int, tok), tok);
         up_var->bind_real = true;
+        range_bind = up_var;
+        range_lo_off = cur_off;
+        range_hi_off = end_off;
+        range_hi_open = true;
         up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
             rl_bin_node(OP_WADD, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
         Node* advance = rl_block_node(up_var, tok);
@@ -1375,6 +1385,10 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
             rl_slot_node(cur_off, &ty_int, tok), tok);
         up_var->bind_real = true;
+        range_bind = up_var;
+        range_lo_off = cur_off;
+        range_hi_off = end_off;
+        range_hi_open = true;
         up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
             rl_bin_node(OP_WADD, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
         Node* advance = rl_block_node(up_var, tok);
@@ -1414,6 +1428,9 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
             Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
                 rl_slot_node(cur_off, &ty_int, tok), tok);
             up_var->bind_real = true;
+            range_bind = up_var;
+            range_lo_off = cur_off;
+            range_hi_off = orig_off;
             up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
                 rl_bin_node(OP_WADD, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
             Node* advance = rl_block_node(up_var, tok);
@@ -1460,6 +1477,9 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
             Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
                 rl_slot_node(cur_off, &ty_int, tok), tok);
             up_var->bind_real = true;
+            range_bind = up_var;
+            range_lo_off = orig_off;
+            range_hi_off = cur_off;
             up_var->next = rl_assign_node(rl_slot_node(cur_off, &ty_int, tok),
                 rl_bin_node(OP_WSUB, rl_slot_node(cur_off, &ty_int, tok), rl_num_node(1, tok), &ty_int, tok), tok);
             Node* advance = rl_block_node(up_var, tok);
@@ -1509,6 +1529,10 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
         Node* up_var = rl_assign_node(rl_var_target(node->left_child, tok),
             rl_slot_node(cur_off, &ty_int, tok), tok);
         up_var->bind_real = true;
+        range_bind = up_var;
+        range_lo_off = lo_off;
+        range_hi_off = hi_off;
+        range_hi_open = !dir_incl;
         up_var->next = rl_step_advance(cur_off, end_off, 0, fin_off, asc, abs_step, tok);
         Node* advance = rl_block_node(up_var, tok);
         advance->next = node->then;
@@ -1593,6 +1617,10 @@ static void build_range_loop(Node* node, Type* iterable, Class* klass) {
     (void)use_fast_unit;
     loop->complexity_iter_off = (is_range && obj_off) ? obj_off : end_off;
     loop->complexity_cursor_off = cur_off;
+    loop->range_bind = range_bind;
+    loop->range_lo_off = range_lo_off;
+    loop->range_hi_off = range_hi_off;
+    loop->range_hi_open = range_hi_open;
     loop->input_rect_target = node->input_rect_target;
     loop->input_rect_cols = node->input_rect_cols;
     if (md_ok) {
@@ -2027,6 +2055,8 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         } else if (var->kind == ND_GVAR) {
             mark_borrow_global(var->name, var->len);
         }
+        record_borrow_source(current_fn, var, node->init);
+        record_borrow_slot_source(current_fn, node->offset, node->init);
         // 書き戻し文が check_node（本体）で check_assign を通るとき、
         // 左辺の添え字が配列として解決できるよう、借用スロットの型を
         // 先に記録しておく
@@ -2694,6 +2724,8 @@ static Type* check_zip_for(Node* node) {
             var->type = elem;
             local_types[layout_frame_slot_index(var->offset)] = elem;
             mark_borrow_local(current_fn, var->offset);
+            record_borrow_source(current_fn, var, lane.init);
+            record_borrow_slot_source(current_fn, source_off, lane.init);
             if (!snapshot && is_frozen_source(current_fn, lane.init)) {
                 mark_slot(&current_fn->frozen_slots, var->offset);
             }

@@ -810,6 +810,14 @@ struct Node {
     bool rl_reverse;
     // カウンタ形（`v@個数`）は上昇方向が確定している
     bool rl_counter;
+    // ND_WHILE のときだけ使う: 特殊化した範囲ループのループ変数は、ループに入る
+    // 時点のスロット range_lo_off の値以上、range_hi_off の値以下
+    // （range_hi_open なら未満）だけを取る。range_bind はループ変数への束縛の
+    // 代入。LLVM の非負解析が使う（asm は読まない）
+    Node* range_bind;
+    int range_lo_off;
+    int range_hi_off;
+    bool range_hi_open;
     // User body of a specialized string scan, after the byte load and cursor increment.
     Node* proof_string_scan_body;
     // 計算量表示用。特殊化した for の反復対象を保持する内部スロット。
@@ -842,6 +850,9 @@ struct Node {
     Token* tok;
     // ND_VCALL: 確定した環境不要の呼び出し先。
     Function* vcall_target;
+    // LLVM バックエンドだけが使う印（llvm/closures.h）
+    Function* devirt_target;
+    bool closure_on_stack;
     // ND_LAMBDA のときだけ使う: このラムダの捕捉一覧
     Capture* captures;
     // ND_FUNCALL のときだけ使う: 組み込みプリミティブならその種類
@@ -1070,6 +1081,8 @@ struct Node {
     // 利用者の `&` と違い、被呼び出し側の借用規律で逃げないことが
     // 保証されるため、後段解析の汚染判定では借用として扱う
     bool borrow_addr;
+    // 借りて取ったアドレスの先へ、後で書き込む印（交換と __at__ の戻り値）
+    bool addr_written;
     // ND_BREAK / ND_CONTINUE のときだけ使う: 何段外の
     // ループが対象か（1 = 最も内側のループ）。0 は未設定で、読む側は
     // 1 として扱う（コンパイラ内部が合成した break / continue は
@@ -1222,6 +1235,9 @@ struct Function {
     // ローカル def の自己参照用スロット（自己参照が無ければ 0）
     int local_def_self_offset;
     Capture* captures;
+    // LLVM バックエンドだけが使う（llvm/closures.h）
+    uint64_t llvm_stable_fn_params;
+    int llvm_closure_index;
     bool lambda_checked;
     Type* func_type;
     // 到達可能性: codegen が入口から辿って印を付ける。

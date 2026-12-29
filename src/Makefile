@@ -38,6 +38,8 @@ asm-post: spell asm_post.sp prelude.sp $(wildcard std/*.sp)
 
 $(OBJS): spell.h common/context.h
 llvm/llvm_emit.o: llvm/runtime_abi.h
+llvm/llvm_emit.o llvm/nonneg.o: llvm/nonneg.h
+llvm/llvm_emit.o llvm/closures.o: llvm/closures.h
 hir/hir.o: hir/hir.h
 mir/mir.o mir/mir_opt.o mir/mir_analysis.o: mir/mir.h hir/hir.h
 lir/lir.o: lir/lir.h mir/mir.h hir/hir.h

@@ -104,6 +104,9 @@ Node* make_str_own_call(Node* place, Type* str_type);
 // borrow.c
 Node* place_root(Node* e);
 Node* unmarked_param_root(Function* fn, Node* place);
+void record_borrow_slot_source(Function* fn, int offset, Node* source);
+void record_borrow_source(Function* fn, Node* var, Node* source);
+Node* next_borrow_source(Function* fn, Node* var, void** it);
 void reject_unmarked_write(Function* fn, Node* place, Node* at);
 bool is_borrow_global(char* name, int len);
 void mark_slot(unsigned char** slots, int offset);
@@ -162,7 +165,8 @@ Node* addr_source(Node* e);
 bool param_copies(Type* pt);
 Type* call_param_type(Node* call, int idx);
 void compute_summaries(Function* prog);
-uint64_t implicit_ro_params(const Function* fn);
+uint64_t implicit_ro_str_params(const Function* fn);
+void borrow_array_params_pass(Function* prog);
 
 // effect.c
 void effect_analysis(Function* prog);

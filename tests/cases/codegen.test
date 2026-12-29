@@ -1975,6 +1975,8 @@ __rt_spell_int_array_max
 51 51 51 52
 
 === s239-4
+# 呼び出し先がグローバル・フィールド・rw 引数を書き換える場合（recurse, even, field, alias）も
+# 呼び出し先は借用のままで、値を写すのは呼び出し側
 --- compile file=suites/test_implicit_ro.sp
 --- asm-awk
            /^\.global / { fn = $2 }
@@ -1982,18 +1984,80 @@ __rt_spell_int_array_max
            /call __rt_spell_copy_array$/ { copies[fn]++ }
            /call __rt_spell_free_array$/ { drops[fn]++ }
            END {
-               split("read nested chars write", borrowed)
+               split("read nested chars write alias even odd recurse field", borrowed)
                for (i in borrowed) {
                    fn = "spell_f_" borrowed[i] "239"
                    if (!seen[fn] || copies[fn] || drops[fn]) exit 1
                }
-               split("mutate recurse even odd capture field through alias pointer identity escape", owned)
+               split("mutate capture through pointer identity escape", owned)
                for (i in owned) {
                    fn = "spell_f_" owned[i] "239"
                    if (!seen[fn] || !copies[fn]) exit 1
                }
            }
         
+
+=== implicit-ro-dfs-no-copy
+# 無印の隣接リストを渡す再帰は、呼び出しごとに写さない。写すと各段の写しが積み重なって
+# 数 GB になるので、メモリ上限で検出する（直接再帰・グローバル更新・メソッド・相互再帰）
+--- run
+n = 6000
+g = [[0; 0] for _ in n]
+for i in n - 1:
+    g[i].append(i + 1)
+    g[i + 1].append(i)
+def dfs_param(g: [[int]], rw seen: [bool], v: int) -> int:
+    seen[v] = true
+    s = 1
+    for u in g[v]:
+        if not seen[u]:
+            s += dfs_param(g, seen, u)
+    return s
+order: [int] = []
+def dfs_global(g: [[int]], v: int, p: int) -> int:
+    rw order
+    order.append(v)
+    s = 1
+    for u in g[v]:
+        if u != p:
+            s += dfs_global(g, u, v)
+    return s
+class Solver:
+    g: [[int]]
+    seen: [bool]
+    def __init__(self, ro g: [[int]]):
+        self.g = g
+        self.seen = [false] * g.len
+    def dfs(self, g: [[int]], v: int) -> int:
+        self.seen[v] = true
+        s = 1
+        for u in g[v]:
+            if not self.seen[u]:
+                s += self.dfs(self.g, u)
+        return s
+def even(g: [[int]], v: int, p: int) -> int:
+    s = 1
+    for u in g[v]:
+        if u != p:
+            s += odd(g, u, v)
+    return s
+def odd(g: [[int]], v: int, p: int) -> int:
+    s = 1
+    for u in g[v]:
+        if u != p:
+            s += even(g, u, v)
+    return s
+print(dfs_param(g, [false] * n, 0))
+print(dfs_global(g, 0, -1), order.len)
+sv = Solver(g)
+print(sv.dfs(sv.g, 0))
+print(even(g, 0, -1))
+--- ulimit-v 262144
+--- out
+6000
+6000 6000
+6000
+6000
 
 === s281-75
 # リテラルのキーは、統一後もヒープに実体を作らずに探す

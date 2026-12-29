@@ -7158,6 +7158,7 @@ static Node* exchange_address(Node* place, Node*** tail) {
     addr->left_child = place;
     addr->borrow_addr = true;
     addr->val = 1;  // 交換文内でしか使わないアドレス
+    addr->addr_written = true;
     addr->type = addr_type(place->type);
     addr->tok = place->tok;
     Node* indirect = create_node(ND_UNARY);
@@ -10927,6 +10928,7 @@ static Type* check_place_return(Node* node) {
     addr->op.unop = OP_ADDR;
     addr->left_child = place;
     addr->borrow_addr = true;
+    addr->addr_written = true;
     addr->transfer_kind = TRANSFER_BORROW;
     addr->tok = node->tok;
     addr->type = addr_type(t);
@@ -15495,6 +15497,8 @@ void typecheck(Function* prog) {
     // #[property] のメソッドが値を変えないことの検査。後段解析が
     // 木を書き換える前に行う
     property_analysis(prog);
+    // 無印の配列引数は、診断を出し終えたここから借用として扱う
+    borrow_array_params_pass(prog);
     // 呼び出しが書き換えうる値を読みかけのまま持たないようにする
     effect_analysis(prog);
     range_proof_analysis(prog);

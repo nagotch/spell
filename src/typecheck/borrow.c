@@ -384,11 +384,65 @@ bool is_borrow_global(char* name, int len) {
     return false;
 }
 
+// 借用モードのループ変数（と反復元を置く隠しスロット）が指す反復対象。
+// 効果解析が、ループ変数への書き込みを反復対象への書き込みに読み替える
+typedef struct BorrowSource BorrowSource;
+struct BorrowSource {
+    Function* fn;    // グローバルでは NULL
+    int offset;
+    char* name;      // グローバルのみ
+    int len;
+    Node* source;
+    BorrowSource* next;
+};
+static BorrowSource* borrow_sources;
+
+static void add_borrow_source(Function* fn, int offset, char* name, int len, Node* source) {
+    BorrowSource* b = calloc(1, sizeof(BorrowSource));
+    b->fn = fn;
+    b->offset = offset;
+    b->name = name;
+    b->len = len;
+    b->source = source;
+    b->next = borrow_sources;
+    borrow_sources = b;
+}
+
+void record_borrow_slot_source(Function* fn, int offset, Node* source) {
+    add_borrow_source(fn, offset, NULL, 0, source);
+}
+
+void record_borrow_source(Function* fn, Node* var, Node* source) {
+    if (var->kind == ND_LVAR) {
+        add_borrow_source(fn, var->offset, NULL, 0, source);
+    } else if (var->kind == ND_GVAR) {
+        add_borrow_source(NULL, 0, var->name, var->len, source);
+    }
+}
+
+// 変数の読み書き var が借りうる反復対象を順に返す。*it は NULL から始める
+Node* next_borrow_source(Function* fn, Node* var, void** it) {
+    for (BorrowSource* b = *it ? ((BorrowSource*)*it)->next : borrow_sources; b; b = b->next) {
+        bool match = var->kind == ND_LVAR ? b->fn == fn && b->offset == var->offset
+            : var->kind == ND_GVAR && !b->fn && b->len == var->len && !memcmp(b->name, var->name, var->len);
+        if (match) {
+            *it = b;
+            return b->source;
+        }
+    }
+    return NULL;
+}
+
 void reset_borrow_vars(void) {
     // Dropの借用記録もコンパイル単位ごとに作り直す
     while (borrow_vars) {
         BorrowVar* b = borrow_vars;
         borrow_vars = b->next;
+        free(b);
+    }
+    while (borrow_sources) {
+        BorrowSource* b = borrow_sources;
+        borrow_sources = b->next;
         free(b);
     }
 }
