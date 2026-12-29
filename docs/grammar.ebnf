@@ -771,11 +771,15 @@ header_expr     = expr ;
                    条件式の続きとして読まれる（呼び出しや二項演算になる）。 *)
 
 branch          = suite
+                | block
                 | ";" { ";" } branch_end_ahead
-                | stmt ;
-                (* 制御構文の本体。`:` なら suite、`{` なら block（stmt の 1 つ）、それ以外は文 1 つ。
+                | same_line_stmt ;
+                (* 制御構文の本体。区切りを省いた文 1 つは、ヘッダの最後のトークンと同じ行に書く。
+                   改行して本体を書く場合は、`:` を付けて本体を字下げするか、`{ ... }` で囲む。
                    `;` だけで次が `}` `|` else elif EOF なら空の本体（`if c ; else x`）。
                    本体はそれ自体が 1 つのスコープ。 *)
+
+same_line_stmt  = ? 文の最初のトークン（先頭の `;` を含む）がヘッダの末尾と同じ行 ? stmt ;
 
 if_stmt         = ( "if" | "?" ) if_tail ;
                 (* 文頭の `?` は if の糖衣で、以降は完全に同じ（条件・本体・else の連鎖）。
@@ -783,15 +787,16 @@ if_stmt         = ( "if" | "?" ) if_tail ;
 
 if_tail         = header_expr no_question branch [ else_clause ] ;
 
-no_question     = ? 次のトークンが疑問符の記号でない ? ;
-                (* 条件の直後に `?` は書けない（安全添字 `a?[i]` は条件式の一部として先に読まれる） *)
+no_question     = ? ヘッダ末尾と同じ行の次のトークンが疑問符の記号でない ? ;
+                (* 条件の直後の同じ行に `?` は書けない（安全添字 `a?[i]` は条件式の一部として先に読まれる） *)
 
 else_clause     = else_attaches "else" branch
                 | else_attaches "elif" if_tail
                 | else_attaches "|" ( suite | block )
                 | else_attaches "|" if_tail ;
                 (* `|` は else / elif の糖衣。直後が `:` か `{` なら else、それ以外は elif と同じ
-                   （式が続く）。`else if ...` は else の本体が if 文になる形で、elif とは別。 *)
+                   （式が続く）。単独の `|` の次行が字下げされていれば、else の `:` 抜けとして診断する。
+                   `else if ...` は else の本体が if 文になる形で、elif とは別。 *)
 
 while_stmt      = "while" header_expr no_question branch
                 | "@" "?" header_expr no_question branch ;
@@ -831,6 +836,7 @@ at_stmt         = "@" ( suite | block )
                 | IDENT "@" header_expr no_question branch [ for_else ] ;
                 (* [ORDER] この順。`@?` の while 形は while_stmt。
                    `@ {` / `@ :` は無限ループ（else なし）。
+                   単独の `@` の次行が字下げされていれば、無限ループの `:` 抜けとして診断する。
                    `@ n:` は n 回の繰り返し。
                    `i, v @ 対象:` は分解。`i @ 対象:` は 1 変数の反復。
                    [QUIRK] `@@` は 2 つの `@` の隣接で、トップレベルの testcase_marker 以外の位置では

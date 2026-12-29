@@ -73,15 +73,15 @@ def t055() {
 }
 def t056() {
     x = 0
-    if (1)
+    if (1):
         x = 1
-    else
+    else:
         x = 2
     return x
 }
 def t057() {
     s = 0
-    for i in 4
+    for i in 4:
         s = s + i
     return s
 }
@@ -102,9 +102,9 @@ def t060() {
     s = 0
     while (1) {
         i = i + 1
-        if (i == 3)
+        if (i == 3):
             ^
-        if (i == 5)
+        if (i == 5):
             !
         s = s + i
     }
@@ -123,7 +123,7 @@ def t062() {
         3
     ]
     s = 0
-    for x in a
+    for x in a:
         s = s + x
     return s
 }
@@ -158,9 +158,9 @@ def t066() {
 }
 def t067() {
     s = 0
-    @3
+    @3:
         s = s + 2
-    i@1..3
+    i@1..3:
         s = s + i
     return s
 }
@@ -169,9 +169,9 @@ def t068() {
     s = 0
     while (1) {
         i = i + 1
-        if (i == 2)
+        if (i == 2):
             continue
-        if (i == 4)
+        if (i == 4):
             break
         s = s + i
     }
@@ -183,7 +183,7 @@ def t069() {
     s = 0
     @ {
         i = i + 1
-        if (i > 5)
+        if (i > 5):
             break
         s = s + i
     }
@@ -195,9 +195,9 @@ def t070() {
     s = 0
     @ {
         i = i + 1
-        if (i % 2 == 0)
+        if (i % 2 == 0):
             continue
-        if (i >= 9)
+        if (i >= 9):
             !
         s = s + i
     }
@@ -410,7 +410,7 @@ def t085() {
     b = 2
     r = 0
     if a == 1 &&
-        b == 2
+        b == 2:
         r = 5
     i = 0
     while i < 3 &&

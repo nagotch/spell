@@ -833,6 +833,7 @@ static Node* make_for_unpack(Node* targets, Node* init, Token* kw);
 static Node* stmt_branch(Token* hdr);
 static Node* suite_body(Token* hdr);
 static Node* suite_body_ex(Token* hdr, const char* dedent_msg);
+static Node* suite_body_after_colon(Token* hdr, Token* colon, const char* dedent_msg);
 // 呼び出し引数の中の `=>:` 本体を読んでいる入れ子の数（診断の案内用）
 static int call_arg_lambda_depth = 0;
 static Node* header_expr();
@@ -1419,6 +1420,14 @@ static int parse_exit_depth_opt(Token* kw) {
 }
 
 static int line_indent_of(Token* tok);
+static bool token_starts_line(Token* tok);
+
+// 単独の `@` / `|` の次行に字下げがあれば、式ではなく本体の開始とみなす。
+static bool indented_branch_ahead(Token* hdr) {
+    return token->kind != TK_EOF && token_starts_line(token)
+        && !token_is_char(token, '}')
+        && line_indent_of(token) > line_indent_of(hdr);
+}
 static Class* register_class(char* name, int len);
 
 static bool is_enum_decl_start(Token* t) {
@@ -1702,19 +1711,19 @@ static Node* stmt() {
             node->tok = start;
             return node;
         }
+        if (token_is_char(token, '{') || token_is_char(token, ':') || indented_branch_ahead(start)) {
+            // 単独の `@` は無限ループ。字下げされた本体の前では `:` を補って診断する
+            Node* node = create_node(ND_FOREVER);
+            node->tok = start;
+            node->then = stmt_branch(start);
+            return node;
+        }
         if (consume("?")) {
             // `@? 条件` は while の糖衣。`@ x` が「x 回／x の
             // 反復」の意味を持つため、条件ループには条件の印 `?` を足して
             // 判別できるようにした。読み方・本体・エラーは通常の while と
             // 完全に同じ（stmt_while をそのまま使う）
             return stmt_while(start);
-        }
-        if (token->kind == TK_SYMBOL && token->len == 1 && (token->str[0] == '{' || token->str[0] == ':')) {
-            // `@ {}` / `@:` は while true の省略形（無限ループ）
-            Node* node = create_node(ND_FOREVER);
-            node->tok = start;
-            node->then = stmt_branch(start);
-            return node;
         }
         return make_for_count(header_expr(), start);
     } else if (loop_unpack_ahead(true)) {
@@ -1879,6 +1888,22 @@ static Node* stmt() {
     }
 }
 
+static void error_missing_branch_colon(Token* last, bool recover_suite) {
+    // LSP では診断を記録してから、字下げされた本体を suite として読む。
+    // 反復変数のスコープが保たれ、後続の文も引き続き検査できる。
+    jmp_buf jb;
+    jmp_buf* saved_recover;
+    if (recover_suite && error_capture_enabled()) {
+        saved_recover = error_capture_set_recover(&jb);
+        if (setjmp(jb) != 0) {
+            error_capture_set_recover(saved_recover);
+            return;
+        }
+    }
+    long pos = token_end(last);
+    error_at(pos, pos, "改行して本体を書くには`:`が必要です");
+}
+
 // 分岐位置（if/while/for の本体）専用の文読み取り。区切り（`;`）だけが
 // あって本体が空の場合（`if (c) ; else ...` など）は空ブロックを返す。
 // リスト文脈では使わない: `}`・else・elif・末尾で消費せずに戻すのは、
@@ -1891,7 +1916,7 @@ static Node* stmt_branch(Token* hdr) {
     // 変数は本体の外では見えない。集めた変数は本体の根ノードへ付ける
     scope_begin();
     Node* node;
-    if (token->kind == TK_SYMBOL && token->len == 1 && token->str[0] == ':') {
+    if (token_is_char(token, ':')) {
         node = create_node(ND_BLOCK);
         node->tok = hdr;
         node->body = suite_body(hdr);
@@ -1911,6 +1936,17 @@ static Node* stmt_branch(Token* hdr) {
         token = t;
         node = create_node(ND_BLOCK);
         node->tok = t;
+        node->scope_vars = scope_end_collect();
+        return node;
+    }
+    if (token_starts_line(token) && t->kind != TK_EOF
+            && !token_is_char(t, '{') && !token_is_char(t, '}')) {
+        bool recover_suite = indented_branch_ahead(hdr);
+        Token* last = token->prev;
+        error_missing_branch_colon(last, recover_suite);
+        node = create_node(ND_BLOCK);
+        node->tok = hdr;
+        node->body = suite_body_after_colon(hdr, last, NULL);
         node->scope_vars = scope_end_collect();
         return node;
     }
@@ -2111,6 +2147,10 @@ static void skip_suite_rest(int suite_indent) {
 static Node* suite_body_ex(Token* hdr, const char* dedent_msg) {
     Token* colon = token;
     expect(":");
+    return suite_body_after_colon(hdr, colon, dedent_msg);
+}
+
+static Node* suite_body_after_colon(Token* hdr, Token* colon, const char* dedent_msg) {
     // 1行形: `:` の同じ行に文を1つ書く
     if (token->line == colon->line) {
         if (token->kind == TK_EOF || token_is_char(token, '}') || token_is_char(token, ';')) {
@@ -2328,7 +2368,7 @@ static Node* stmt_return(Token* kw) {
 // `if c { ? d {} }`）は、stmt_branch が区切りを消費してから stmt() を
 // 呼ぶので、ここには影響しない
 static void reject_cond_question() {
-    if (token_is_char(token, '?')) {
+    if (token_is_char(token, '?') && !token_starts_line(token)) {
         error_at(token_start(token), token_end(token),
                  "条件の直後に`?`は書けません（`?`は文の頭でのみ if の糖衣として使えます）");
     }
@@ -2340,7 +2380,7 @@ static void reject_cond_question() {
 // 飲み込み、ヘッダの意味を静かに変えてしまうため。安全添え字
 // `x@a?[0]` は式として読まれるため、ここには当たらない
 static void reject_for_question() {
-    if (token_is_char(token, '?')) {
+    if (token_is_char(token, '?') && !token_starts_line(token)) {
         error_at(token_start(token), token_end(token),
                  "for のヘッダの直後に`?`は書けません（`?`は文の頭でのみ if の糖衣として使えます）");
     }
@@ -2368,7 +2408,7 @@ static Node* stmt_if(Token* kw) {
         // として読み、キーワード形と完全に同じ意味にする
         Token* pipe_tok = token;
         token = token->next;
-        if (token_is_char(token, ':') || token_is_char(token, '{')) {
+        if (token_is_char(token, ':') || token_is_char(token, '{') || indented_branch_ahead(pipe_tok)) {
             node->els = stmt_branch(pipe_tok);
         } else {
             node->els = stmt_if(pipe_tok);
