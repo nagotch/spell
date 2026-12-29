@@ -66,6 +66,15 @@ def main() { a = [1, 2, 3]; i@3: print(a[i - 6]); return 0; }
 --- message
 ループ変数が0のとき、添え字-6は長さ3の範囲外です
 
+=== debug-arg-out-of-range-is-error
+# 提出モードで評価しない debug() の引数でも、範囲外はコンパイルエラーのまま
+--- error
+def main():
+    a = [1, 2, 3]
+    debug(a[7])
+--- message
+添え字7は長さ3の範囲外です
+
 === s114-9
 # 添え字の範囲外（実行時に決まる形）は実行時エラー
 --- runtime-error noeol

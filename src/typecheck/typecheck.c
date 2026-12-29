@@ -14100,13 +14100,13 @@ static void rewrite_repeat_fill(Node* n, void* ctx) {
     n->func = NULL;
 }
 
-// 提出モードの debug() は引数も評価しない。引数を外しておかないと、後段の解析が
-// 「呼び出しへ渡した値」と数えて、値が解放されなくなる
-static void drop_debug_args(Node* n, void* ctx) {
-    (void)ctx;
+// 診断を終えた木を、解放の解析と生成に向けて整える。提出モードの debug() は
+// 引数も評価しないので外す。残すと「呼び出しへ渡した値」と数えて解放されなくなる
+static void lower_node(Node* n, void* ctx) {
     if (n->kind == ND_FUNCALL && n->debug_call && !spell_debug_mode) {
         n->args = NULL;
     }
+    rewrite_repeat_fill(n, ctx);
 }
 
 // インライン対象タプルを返す呼び出し（通常関数・メソッド・
@@ -15552,20 +15552,15 @@ void typecheck(Function* prog) {
     // #[property] のメソッドが値を変えないことの検査。後段解析が
     // 木を書き換える前に行う
     property_analysis(prog);
-    for (Function* fn = prog; fn; fn = fn->next) {
-        if (fn_body_checked(fn)) {
-            walk_scope_nodes(fn->body, drop_debug_args, NULL);
-        }
-    }
     // 無印の配列引数は、診断を出し終えたここから借用として扱う
     borrow_array_params_pass(prog);
     // 呼び出しが書き換えうる値を読みかけのまま持たないようにする
     effect_analysis(prog);
     range_proof_analysis(prog);
-    // 診断と範囲の証明を終えてから、解放の解析と生成に向けて充填配列へ直す
+    // 診断と範囲の証明を終えてから木を整える
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn_body_checked(fn)) {
-            walk_scope_nodes(fn->body, rewrite_repeat_fill, NULL);
+            walk_scope_nodes(fn->body, lower_node, NULL);
         }
     }
     // 所有権・借用最適化パイプライン:
