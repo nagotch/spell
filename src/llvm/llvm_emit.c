@@ -16,6 +16,7 @@
 #include "spell.h"
 #include "run.h"
 #include "runtime_abi.h"
+#include "llvm/nonneg.h"
 #include <stdarg.h>
 #include <unistd.h>
 
@@ -259,6 +260,7 @@ static void fn_begin(Function* fn) {
     scope = NULL;
     saved_location = false;
     entry_label = cur_label = uid++;
+    nonneg_analyze(NULL);
 }
 
 static int new_id(void) { return uid++; }
@@ -816,11 +818,14 @@ static V index_checked(Node* node, V arr, V idx) {
     if (node->idx_trusted) {
         return idx;
     }
-    V len = array_len(arr);
     long c;
-    bool nonneg_const = v_is_const(idx, &c) && c >= 0;
+    bool nonneg = (v_is_const(idx, &c) && c >= 0) || nonneg_proven(node);
+    if (nonneg && node->idx_normalize_only) {
+        return idx; // 補正も検査も不要
+    }
+    V len = array_len(arr);
     V norm = idx;
-    if (!nonneg_const) {
+    if (!nonneg) {
         V neg = tmp('b');
         ln("%s = icmp slt i64 %s, 0", neg.s, idx.s);
         V sum = tmp('i');
@@ -2903,6 +2908,10 @@ static bool emit_empty_checks(Function* fn) {
 
 static void emit_function(Function* fn) {
     fn_begin(fn);
+    // --debug と実行モードは速度を問わないので、補正をそのまま残す
+    if (!debug_checks) {
+        nonneg_analyze(fn);
+    }
     cur_ret = is_main(fn) ? '4' : inline_return(fn) || is_fn_named(fn, "__spell_init") ? 'v' : ret_kind(fn);
     for (InlineLocal* local = fn->inline_locals; local; local = local->next) {
         buf_printf(&entry_buf, "  %%tuple%d = alloca [%d x i64], align 8\n", local->slot_offset,

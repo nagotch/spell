@@ -810,6 +810,14 @@ struct Node {
     bool rl_reverse;
     // カウンタ形（`v@個数`）は上昇方向が確定している
     bool rl_counter;
+    // ND_WHILE のときだけ使う: 特殊化した範囲ループのループ変数は、ループに入る
+    // 時点のスロット range_lo_off の値以上、range_hi_off の値以下
+    // （range_hi_open なら未満）だけを取る。range_bind はループ変数への束縛の
+    // 代入。LLVM の非負解析が使う（asm は読まない）
+    Node* range_bind;
+    int range_lo_off;
+    int range_hi_off;
+    bool range_hi_open;
     // User body of a specialized string scan, after the byte load and cursor increment.
     Node* proof_string_scan_body;
     // 計算量表示用。特殊化した for の反復対象を保持する内部スロット。

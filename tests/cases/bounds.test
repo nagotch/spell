@@ -1960,3 +1960,437 @@ def main() { g = in[2][3]; print(g[1][2]); return 0; }
 --- asm-count 0 ere in=main
 j(ae|ge) __rt_spell_index_error
 
+
+=== nonneg-negative-index-paths
+# 添え字が負になりうる経路では、今まで通り末尾から数える（期待値は asm と一致）
+--- run
+g_idx = 0
+
+def set_global():
+    g_idx = -2
+
+def neg_rw(rw x: int):
+    x = -3
+
+def next_of(a: [int], i: int) -> int:
+    return a[i]
+
+def main():
+    >> z
+    a = [10, 11, 12, 13, 14, 15, 16, 17]
+    # 変数経由の負の定数
+    i = z - 1
+    print(a[i])
+    i = z - 2
+    a[i] += 100
+    print(a[-2], a[i])
+    # 減算で負になる
+    for j in 0..6:
+        print(a[j - 3], end=" ")
+    print("")
+    # ループ内で負へまたぐ
+    k = 2
+    while k > -4:
+        print(a[k], end=" ")
+        k -= 1
+    print("")
+    # 戻り辺だけで負になる
+    m = z
+    for t in 4:
+        print(a[m], end=" ")
+        m = m - 1
+    print("")
+    # 負から始まる範囲
+    for j in -3..=1:
+        print(a[j], end=" ")
+    for j in -3..1:
+        print(a[j], end=" ")
+    print("")
+    for j in (-2..3).rev():
+        print(a[j], end=" ")
+    for j in (-2..=2).rev():
+        print(a[j], end=" ")
+    print("")
+    for j in (-4..4).step(2):
+        print(a[j], end=" ")
+    for j in (-4..=4).step(3):
+        print(a[j], end=" ")
+    for j in (-4..=4).step(3).rev():
+        print(a[j], end=" ")
+    print("")
+    for j in z - 3..=z + 1:
+        a[j] += 1
+        print(a[j], end=" ")
+    print("")
+    # 範囲の下限の変数を本体で書き換える: j - w は負になる
+    w = z + 1
+    for j in w..=4:
+        w = 5
+        print(a[j - w], end=" ")
+    print("")
+    # 上限側の式
+    n = z + 4
+    for j in n:
+        print(a[n - 1 - j], end=" ")
+    for j in n:
+        print(a[n - 3 - j], end=" ")
+    print("")
+    # 条件で片側だけ負
+    for t in 4:
+        p = 1
+        if t % 2 == z:
+            p = -1
+        print(a[p], end=" ")
+    print("")
+    q = z + 3 if z > 0 else -4
+    print(a[q])
+    # or の条件は片方だけしか保証しない
+    r = -1
+    s = z + 1
+    if r >= 0 or s >= 0:
+        print(a[r], a[s])
+    if not (r >= 0):
+        print(a[r])
+    if s >= 0 and r < s:
+        print(a[r])
+    # break / continue の経路
+    b = z + 5
+    cnt = 0
+    while true:
+        cnt += 1
+        if cnt == 3:
+            b = -5
+            break
+        b = cnt
+    print(a[b])
+    c = z + 1
+    for t in 3:
+        if t == 1:
+            c = -6
+            continue
+        print(a[c], end=" ")
+        c = 2
+    print("")
+    # 巻き戻り演算
+    u = z + 1
+    u = u +% -3
+    print(a[u])
+    u = z + 1
+    u = u -% 4
+    print(a[u])
+    # 剰余・除算の符号
+    v = z + 5
+    print(a[v % -3], a[(z - 1) / 2], a[(z - 7) % 8])
+    # min / max
+    x = z + 3
+    print(a[min(x, -1)], a[max(x, -1)], a[min(x, 2)], a[max(z - 7, -8)])
+    # ビット演算
+    y = z - 1
+    print(a[y & -1], a[~z], a[z | -2], a[y ^ z], a[y >> 1])
+    # 配列から読んだ添え字・長さからの引き算
+    neg = [-1, -2, -3]
+    print(a[neg[z]], a[neg.len - 5])
+    for t in neg:
+        print(a[t], end=" ")
+    print("")
+    # 2 次元と複合代入
+    grid = [[1, 2, 3], [4, 5, 6]]
+    for r2 in 2:
+        for c2 in 3:
+            grid[r2][c2 - 1] += 10
+    print(grid)
+    idx = z
+    grid[idx - 1][idx - 1] *= 2
+    print(grid)
+    # str の添え字比較と読み出し
+    st = "abcde"
+    for j in 3:
+        if st[j - 1] == "e":
+            print("e", end="")
+        print(st[j - 2], end="")
+    print("")
+    # rw 引数と交換
+    h = z + 1
+    neg_rw(h)
+    print(a[h])
+    e1 = z + 1
+    e2 = z - 4
+    e1 <=> e2
+    print(a[e1], a[e2])
+    e1, e2 = e2, e1
+    print(a[e1], a[e2])
+    (f1, f2) = (z - 2, z + 2)
+    print(a[f1], a[f2])
+    # ローカル関数が rw で書き換える
+    lv = z + 1
+    def down():
+        rw lv
+        lv -= 5
+    down()
+    print(a[lv])
+    # 大域変数
+    g_idx = z + 1
+    set_global()
+    print(a[g_idx])
+    # 関数の引数とラムダの引数
+    print(next_of(a, z - 1))
+    get = (p: int) => a[p]
+    print(get(z - 2))
+    # 連鎖比較と入力
+    >> in1
+    print(a[in1])
+    if -3 <= in1 < 3:
+        print(a[in1])
+    # 掛け算と添え字
+    wdt = z + 4
+    for r3 in 2:
+        for c3 in 4:
+            print(a[r3 * wdt + c3], end=" ")
+    print("")
+    print(a[(z - 1) * (z + 2)])
+    # 値を返す式の中で変数が変わる
+    op = z + 2
+    op -= 4
+    a[op] += a[op + 1]
+    print(a[op], a)
+    mm = 3
+    while mm >= z:
+        mm -= 1
+        print(a[mm], end=" ")
+    print("")
+--- stdin
+0
+-2
+--- out
+17
+116 116
+15 116 17 10 11 12 
+12 11 10 17 116 15 
+10 17 116 15 
+15 116 17 10 11 15 116 17 10 
+12 11 10 17 116 12 11 10 17 116 
+14 116 10 12 14 17 12 14 11 116 
+16 117 18 11 12 
+14 16 117 18 
+13 12 12 11 12 11 18 117 
+18 12 18 12 
+14
+18 12
+18
+18
+13
+12 12 
+117
+16
+18 18 12
+18 13 12 12
+18 18 117 18 18
+18 117
+18 117 16 
+11 12 13
+14 15 16
+11 12 13
+14 15 32
+edea
+16
+14 12
+12 14
+117 12
+14
+12
+18
+117
+117
+117
+11 12 12 13 14 16 117 18 
+117
+135 11 12 12 13 14 16 135 18
+12 12 11 18 
+
+=== nonneg-proven-index-values
+# 0 以上と示せる典型形（範囲・しゃくとり・二分探索・キュー）で値が変わらない
+--- run
+def solve(a: [int], w: int, n: int) -> int:
+    s = 0
+    for j in w..=n:
+        s += a[j - w]
+    return s
+
+def main():
+    >> n, m
+    a = [1] * (n * m + 1)
+    g = [[0] * m for _ in n]
+    for i in n:
+        for j in m:
+            a[i * m + j] += 1
+            g[i][j] = a[i * m + j]
+    for i in (0..n).rev():
+        a[i] += a[n - 1 - i]
+    for i in 1..n:
+        a[i] += a[i - 1]
+    i = n - 1
+    while i >= 0:
+        a[i] += 1
+        i -= 1
+    l = 0
+    r = 0
+    s = 0
+    while r < n:
+        s += a[r]
+        r += 1
+        while s > 10 and l < r:
+            s -= a[l]
+            l += 1
+    lo = 0
+    hi = a.len
+    while lo < hi:
+        mid = (lo + hi) / 2
+        if a[mid] < 5:
+            lo = mid + 1
+        else:
+            hi = mid
+    bits = 0
+    for mask in 1 << n:
+        for b in n:
+            if mask >> b & 1 == 1:
+                bits += a[mask & 3] + a[mask % 7] + a[min(mask, b)] + a[max(b - 1, 0)]
+    q = [0] * n
+    head = 0
+    tail = 0
+    q[tail] = 0
+    tail += 1
+    while head < tail:
+        v = q[head]
+        head += 1
+        if v + 1 < n:
+            q[tail] = v + 1
+            tail += 1
+    k = 0
+    for x in a:
+        k = (k + 1) % n
+        a[k] = a[k]
+    for d in 1..=n:
+        a[n - d] += 1
+    print(s + lo + bits + solve(a, 2, n))
+--- stdin
+5 4
+--- out
+4720
+
+=== nonneg-correction-in-ir
+# LLVM は 0 以上と示せる添え字だけ負添え字の補正を省く。asm は対象外
+--- script
+[ "${SPELL_TEST_BACKEND:-}" = llvm ] || exit 0
+# main に残る負添え字の補正の数
+corrections() {
+    "$SPELL" -S -o "$1" "$1.sp"
+    # 補正は「X < 0」の直後に X + 長さ を足す（定数の除数の床剰余は定数を足す）
+    awk '/^define i32 @main/,/^}/' "$1.ll" | awk '
+        /= icmp slt i64 .*, 0$/ { x = $6; getline; if ($3 == "add" && $5 == x && $6 ~ /^%/) c++ }
+        END { print c + 0 }'
+}
+cat > proven.sp <<'SP'
+def main():
+    >> n
+    w = n % 5 + 1
+    a = [0] * (n + 1)
+    b = [0] * (n + 1)
+    for i in n:
+        a[i] = i
+    for j in w..=n:
+        b[j] = a[j - w] + a[j]
+    for j in 1..n:
+        b[j] += a[j - 1]
+    for j in (0..n).rev():
+        b[j] += a[j + 1]
+    for j in (1..=n).step(3):
+        b[j - 1] += 1
+    i = n - 1
+    while i >= 0:
+        b[i] += a[n - 1 - i]
+        i -= 1
+    l = 0
+    r = 0
+    while r < n:
+        b[r] += a[l]
+        r += 1
+        if l < r:
+            l += 1
+    lo = 0
+    hi = a.len
+    while lo < hi:
+        mid = (lo + hi) / 2
+        if a[mid] < 5:
+            lo = mid + 1
+        else:
+            hi = mid
+    print(b, lo, sep=" ")
+SP
+cat > kept.sp <<'SP'
+def neg(rw x: int):
+    x = -3
+
+def main():
+    >> n, z
+    a = [0] * n
+    i = z - 1
+    print(a[i])
+    for j in n:
+        print(a[j - 1])
+    k = 2
+    while k > -3:
+        print(a[k])
+        k -= 1
+    for j in -2..=2:
+        print(a[j])
+    for j in (-2..3).rev():
+        print(a[j])
+    w = 1
+    for j in w..=3:
+        w = 5
+        print(a[j - w])
+    p = 1
+    if z > 5:
+        p = -1
+    print(a[p])
+    u = 1
+    u = u +% -3
+    print(a[u])
+    q = 1
+    def down():
+        rw q
+        q -= 5
+    down()
+    print(a[q])
+    h = 1
+    neg(h)
+    print(a[h])
+    e = 1
+    f = z - 4
+    e <=> f
+    print(a[e])
+    print(a[z])
+    m = 0
+    for t in 3:
+        print(a[m])
+        m = m - 1
+    s = 1
+    for t in 3:
+        if t == 1:
+            s = -2
+            continue
+        print(a[s])
+    r = -1
+    v = z
+    if r >= 0 or v > -5:
+        print(a[v])
+    c = 4
+    while true:
+        c -= 7
+        if c < -1:
+            break
+    print(a[c])
+SP
+[ "$(corrections proven)" = 0 ] || { echo "proven: $(corrections proven)"; exit 1; }
+[ "$(corrections kept)" = 16 ] || { echo "kept: $(corrections kept)"; exit 1; }
+
