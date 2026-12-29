@@ -295,6 +295,9 @@ cmp small.ll emit.ll
 
 grep -q '^; ---- runtime ----$' full.ll
 grep -q '^; def fib(n: int) -> int:$' small.ll
+# datalayout はモジュールの先頭に出す。無いと align を書かない i64 が 4 バイト整列になる
+grep -q '^target datalayout = ".*-i64:64-' full.ll
+! grep -Eq '(load|store) (volatile )?i64.*, align 4$' small.ll
 sed '1,/^; ----------------------$/d' small.ll > body
 ! grep -Eq '^([ ;!]|source_filename)' body
 ! grep -Eq '^define [^"]*@f[0-9]+\(|^ *%t[0-9]+ ?=|llvm\.loop' body

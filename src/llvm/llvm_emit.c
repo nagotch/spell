@@ -3234,7 +3234,8 @@ static void emit_prelude_init(Function* init) {
 // ---- ランタイムの連結 ----
 //
 // runtime.ll（clang -O1 -S -emit-llvm の出力）を行単位で読み、到達した定義だけを出力へ足す。
-// 属性グループ・メタデータ・target 行は捨て、関数は internal にする
+// 属性グループ・メタデータ・target triple は捨て、関数は internal にする。
+// target datalayout はモジュールの先頭に写す
 
 typedef struct {
     char* name;
@@ -3349,6 +3350,7 @@ typedef struct {
     RtItem* items;
     int n, cap;
     Buf types;
+    Buf layout;
 } RtTable;
 
 static void rt_table_add(RtTable* t, char* name, char* text) {
@@ -3382,7 +3384,10 @@ static void parse_runtime(RtTable* table, const char* src) {
             rt_table_add(table, name, item.p);
             continue;
         }
-        if (!strncmp(p, "declare ", 8)) {
+        if (!strncmp(p, "target datalayout ", 18)) {
+            buf_putn(&table->layout, p, len);
+            buf_puts(&table->layout, "\n");
+        } else if (!strncmp(p, "declare ", 8)) {
             char* name = name_after_at(p, len);
             Buf item = {0};
             append_cleaned_line(&item, p, len, name && name_is_noreturn(name));
@@ -3451,7 +3456,8 @@ static void runtime_path(char* buf, long size) {
     strcpy(strrchr(buf, '/') + 1, "runtime.ll");
 }
 
-static void append_runtime(Buf* out, const char* user_text) {
+// 戻り値は runtime.ll の target datalayout の行（呼び出し側が解放する）
+static char* append_runtime(Buf* out, const char* user_text) {
     char path[4096];
     runtime_path(path, sizeof(path));
     size_t len;
@@ -3511,6 +3517,7 @@ static void append_runtime(Buf* out, const char* user_text) {
     free(table.items);
     free(table.types.p);
     free(src);
+    return table.layout.p;
 }
 
 // ---- 入口 ----
@@ -3588,10 +3595,15 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     buf_putn(&module, out_globals.p ? out_globals.p : "", out_globals.n);
     buf_puts(&module, "\n");
     buf_putn(&module, out_fns.p ? out_fns.p : "", out_fns.n);
-    append_runtime(&module, module.p);
+    char* layout = append_runtime(&module, module.p);
     // ソースのコメントは別に書く（中の @名前 でランタイムを引かない）
     if (source_text) {
         llvm_write_source_comment(out, source_text);
+    }
+    // datalayout が無いと、align を書かない i64 の読み書きが 4 バイト整列と解釈される
+    if (layout) {
+        fputs(layout, out);
+        free(layout);
     }
     fwrite(module.p, 1, module.n, out);
     free(module.p);
