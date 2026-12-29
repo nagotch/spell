@@ -3294,3 +3294,14 @@ SPELL
     ! grep -q 'call ptr @spell_int_key_order' generic.ll
 fi
 
+=== fused-array-chain-masked-overflow
+--- run
+a = [INT_MIN, 2, INT_MAX, 1]
+print(a.filter(_ > 0 && _ < INT_MAX).map(_ * 2).sum)
+print(a.filter(_ > 0 && _ < INT_MAX).map(_ * 2).filter(_ > 2).sum)
+print(a.filter(_ > 0 && _ < INT_MAX).map(_ * 2).count_if(_ == 2))
+--- out
+6
+4
+1
+

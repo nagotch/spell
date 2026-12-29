@@ -487,7 +487,8 @@ static bool chain_lambda(Node* value, Type* param, Type* result, ChainLambda* ou
         }
     }
     Node* ret = fn->body;
-    if (!ret || ret->kind != ND_RETURN || ret->next || !chain_total(ret->left_child, fn)) {
+    if (!ret || ret->kind != ND_RETURN || ret->next || !chain_total(ret->left_child, fn)
+            || !type_strict_equals(ret->left_child->type, result)) {
         return false;
     }
     *out = (ChainLambda){ret->left_child, fn};
@@ -557,7 +558,7 @@ static int chain_temp(int* next) {
     return off;
 }
 
-static Node* chain_inline(Node* n, Function* lambda, Node* input) {
+static Node* chain_inline(Node* n, Function* lambda, Node* input, bool masked) {
     Node* copy = create_node(n->kind);
     *copy = n->kind == ND_LVAR ? *input : *n;
     copy->next = NULL;
@@ -568,16 +569,27 @@ static Node* chain_inline(Node* n, Function* lambda, Node* input) {
         copy->kind = c->src_is_env ? ND_CAPVAR : ND_LVAR;
         copy->offset = c->src_is_env ? c->src_cap->env_offset : c->src_offset;
     }
+    // A masked reduction can evaluate arithmetic on rejected elements. Use
+    // wrapping operations there so an unused overflow cannot produce poison
+    // that later feeds a filter. On accepted elements the defined results agree.
+    if (masked && n->kind == ND_BINOP) {
+        switch (n->op.binop) {
+            case OP_ADD: copy->op.binop = OP_WADD; break;
+            case OP_SUB: copy->op.binop = OP_WSUB; break;
+            case OP_MUL: copy->op.binop = OP_WMUL; break;
+            default: break;
+        }
+    }
     if (n->left_child) {
-        copy->left_child = chain_inline(n->left_child, lambda, input);
+        copy->left_child = chain_inline(n->left_child, lambda, input, masked);
     }
     if (n->right_child) {
-        copy->right_child = chain_inline(n->right_child, lambda, input);
+        copy->right_child = chain_inline(n->right_child, lambda, input, masked);
     }
     if (n->kind == ND_CONDITIONAL) {
-        copy->cond = chain_inline(n->cond, lambda, input);
-        copy->then = chain_inline(n->then, lambda, input);
-        copy->els = chain_inline(n->els, lambda, input);
+        copy->cond = chain_inline(n->cond, lambda, input, masked);
+        copy->then = chain_inline(n->then, lambda, input, masked);
+        copy->els = chain_inline(n->els, lambda, input, masked);
     }
     return copy;
 }
@@ -645,8 +657,10 @@ static void fuse_chain(Node* n, void* data) {
                 || !chain_scalar(n->args->type)) {
             return;
         }
-    } else if (op != CHAIN_ARRAY && n->args && !chain_lambda(n->args, elem, bool_type(), &predicate)) {
-        return;
+    } else if (op == CHAIN_COUNT_IF || ((op == CHAIN_ANY || op == CHAIN_ALL) && n->args)) {
+        if (!chain_lambda(n->args, elem, bool_type(), &predicate)) {
+            return;
+        }
     }
 
     ChainStage stages[64];
@@ -678,6 +692,7 @@ static void fuse_chain(Node* n, void* data) {
     int acc = chain_temp(next);
     Type* result = n->type;
     bool extreme = op == CHAIN_MIN || op == CHAIN_MAX;
+    bool additive = op == CHAIN_SUM || op == CHAIN_LEN || op == CHAIN_COUNT || op == CHAIN_COUNT_IF;
     int seen = extreme ? chain_temp(next) : 0;
     int needle = op == CHAIN_COUNT ? chain_temp(next) : 0;
     Type* arr_type = source->type;
@@ -725,12 +740,18 @@ static void fuse_chain(Node* n, void* data) {
         tail = &(*tail)->next;
         current = chain_slot(off, item->type, tok);
     }
+    Node* keep = NULL;
     for (int i = count - 1; i >= 0; i--) {
-        Node* value = chain_inline(stages[i].lambda.body, stages[i].lambda.fn, current);
+        Node* value = chain_inline(stages[i].lambda.body, stages[i].lambda.fn, current,
+            additive && filtered);
         if (stages[i].filter) {
-            Node* accepted = chain_block(NULL, &ty_unknown, tok);
-            *tail = comp_fusion_if(value, accepted, tok);
-            tail = &accepted->body;
+            if (additive) {
+                keep = keep ? comp_fusion_binop(OP_BITAND, keep, value, bool_type(), tok) : value;
+            } else {
+                Node* accepted = chain_block(NULL, &ty_unknown, tok);
+                *tail = comp_fusion_if(value, accepted, tok);
+                tail = &accepted->body;
+            }
         } else {
             int off = chain_temp(next);
             *tail = chain_assign(off, value->type, value, tok);
@@ -741,8 +762,21 @@ static void fuse_chain(Node* n, void* data) {
     Node* value = current;
     if (op == CHAIN_ARRAY) {
         *tail = chain_store(acc, index, result, value, filtered, tok);
-    } else if (op == CHAIN_SUM || op == CHAIN_LEN) {
-        *tail = chain_incr(acc, op == CHAIN_SUM ? value : comp_fusion_num(1, tok), tok);
+    } else if (additive) {
+        Node* amount = keep ? keep : comp_fusion_num(1, tok);
+        if (op == CHAIN_SUM) {
+            amount = value;
+            if (keep) {
+                Node* mask = comp_fusion_binop(OP_WSUB, comp_fusion_num(0, tok), keep, &ty_int, tok);
+                amount = comp_fusion_binop(OP_BITAND, value, mask, &ty_int, tok);
+            }
+        } else if (op == CHAIN_COUNT || op == CHAIN_COUNT_IF) {
+            Node* match = op == CHAIN_COUNT
+                ? comp_fusion_binop(OP_EQ, value, chain_slot(needle, n->args->type, tok), bool_type(), tok)
+                : chain_inline(predicate.body, predicate.fn, current, filtered);
+            amount = keep ? comp_fusion_binop(OP_BITAND, keep, match, bool_type(), tok) : match;
+        }
+        *tail = chain_incr(acc, amount, tok);
     } else if (extreme) {
         Node* best = chain_slot(acc, &ty_int, tok);
         Node* better = op == CHAIN_MIN
@@ -752,26 +786,19 @@ static void fuse_chain(Node* n, void* data) {
         (*tail)->next = comp_fusion_if(better,
             chain_assign(acc, result, current, tok), tok);
     } else {
-        Node* test = predicate.fn ? chain_inline(predicate.body, predicate.fn, current) : value;
-        if (op == CHAIN_COUNT) {
-            test = comp_fusion_binop(OP_EQ, value, chain_slot(needle, n->args->type, tok), bool_type(), tok);
+        Node* test = predicate.fn ? chain_inline(predicate.body, predicate.fn, current, false) : value;
+        if (op == CHAIN_ALL) {
+            Node* neg = create_node(ND_UNARY);
+            neg->type = bool_type();
+            neg->tok = tok;
+            neg->op.unop = OP_NOT;
+            neg->left_child = test;
+            test = neg;
         }
-        if (op == CHAIN_COUNT || op == CHAIN_COUNT_IF) {
-            *tail = comp_fusion_if(test, chain_incr(acc, comp_fusion_num(1, tok), tok), tok);
-        } else {
-            if (op == CHAIN_ALL) {
-                Node* neg = create_node(ND_UNARY);
-                neg->type = bool_type();
-                neg->tok = tok;
-                neg->op.unop = OP_NOT;
-                neg->left_child = test;
-                test = neg;
-            }
-            Node* answer = chain_assign(acc, result, comp_fusion_num(op == CHAIN_ANY, tok), tok);
-            answer->next = create_node(ND_BREAK);
-            answer->next->tok = tok;
-            *tail = comp_fusion_if(test, chain_block(answer, &ty_unknown, tok), tok);
-        }
+        Node* answer = chain_assign(acc, result, comp_fusion_num(op == CHAIN_ANY, tok), tok);
+        answer->next = create_node(ND_BREAK);
+        answer->next->tok = tok;
+        *tail = comp_fusion_if(test, chain_block(answer, &ty_unknown, tok), tok);
     }
 
     Node* read = chain_slot(acc, result, tok);
