@@ -7,7 +7,10 @@
 //  - ジャッジの -O2 が推論し直す属性を落とす（ABI を決める signext などと、
 //    noreturn / cold などは残す）
 //  - 型の自然な整列と同じ align を落とす
-//  - ローカル値、ラベル、モジュール内に閉じた大域名を、よく出る順に短い名前へ替える
+//  - 区切り記号の前後の空白を落とす
+//  - よく出るローカル値とラベル、モジュール内に閉じた大域名を短い名前へ替える。
+//    名前を付けると長くなるローカル値は無名にし、定義の "%x = " やラベルの行を省く。
+//    無名の値は LLVM が引数・ブロック・命令の順に 0 から番号を振るので、参照は番号で書く
 
 #define _GNU_SOURCE
 #include "spell.h"
@@ -17,7 +20,8 @@ typedef struct {
     int len;
     long uses;
     bool defined;
-    char name[8];
+    bool named; // ローカル値が名前を持つ。偽なら name は LLVM が振る番号
+    char name[12];
 } Sym;
 
 // 名前の表。slots は開番地法のハッシュで、syms の添字 + 1 を持つ
@@ -149,6 +153,58 @@ static void assign_names(SymTab* t, SymTab* reserved) {
     free(order);
 }
 
+static int digits(int n) {
+    int d = 1;
+    for (; n >= 10; n /= 10) {
+        d++;
+    }
+    return d;
+}
+
+// order（定義順。-1 は参照されない入口ブロック）の名前を決める。無名の値は先頭から
+// 番号が振られる。名前を付けると定義と参照の合計が短くなるものだけに、よく出る順で
+// 短い名前を割り当てる
+static void assign_local_names(SymTab* t, const int* order, int n) {
+    Sym** by = shrink_alloc(NULL, sizeof(Sym*) * (size_t)(t->n + 1));
+    int* would_be = shrink_alloc(NULL, sizeof(int) * (size_t)(t->n + 1)); // 無名にした場合の番号
+    for (int i = 0; i < t->n; i++) {
+        by[i] = &t->syms[i];
+    }
+    qsort(by, (size_t)t->n, sizeof(Sym*), by_uses);
+    // 名前を付けた値は番号を使わず、後ろの番号が小さくなる。数回で落ち着く
+    for (int round = 0; round < 4; round++) {
+        for (int i = 0, num = 0; i < n; i++) {
+            if (order[i] >= 0) {
+                would_be[order[i]] = num;
+            }
+            num += order[i] < 0 || !t->syms[order[i]].named;
+        }
+        int k = 0;
+        for (int i = 0; i < t->n; i++) {
+            Sym* sym = by[i];
+            char name[sizeof(sym->name)];
+            short_name(k, name);
+            long len = (long)strlen(name);
+            // 定義は "%x=" かラベルの "x:" と改行で len + 2 バイト
+            sym->named = sym->uses * (1 + len) + len + 2
+                < sym->uses * (1 + digits(would_be[sym - t->syms]));
+            if (sym->named) {
+                memcpy(sym->name, name, sizeof(name));
+                k++;
+            }
+        }
+    }
+    for (int i = 0, num = 0; i < n; i++) {
+        if (order[i] < 0) {
+            num++;
+        } else if (!t->syms[order[i]].named) {
+            snprintf(t->syms[order[i]].name, sizeof(t->syms[0].name), "%d", num++);
+        }
+    }
+    free(would_be);
+    free(by);
+}
+
 typedef struct {
     char* p;
     size_t n, cap;
@@ -184,6 +240,7 @@ typedef struct {
     int ngroup;
     SymTab kept;     // 出力する属性グループの中身
     Text line;       // 組み立て中の行
+    bool header;     // define の行を書き出している（ローカル値は引数の定義）
 } Shrink;
 
 typedef enum {
@@ -252,6 +309,18 @@ static int label_len(const char* p, int len) {
     return i && i < len && p[i] == ':' ? i : 0;
 }
 
+// 行が "%x = " で始まれば x の長さを返す
+static int definition_len(const char* p, int len) {
+    if (!len || *p != '%') {
+        return 0;
+    }
+    int i = 1;
+    while (i < len && is_name_char(p[i])) {
+        i++;
+    }
+    return starts_with(p + i, len - i, " = ") ? i - 1 : 0;
+}
+
 static void walk_name(Shrink* s, const char* p, int len, char sigil, Walk walk) {
     Sym* sym = NULL;
     if (sigil == '@') {
@@ -271,6 +340,10 @@ static void walk_name(Shrink* s, const char* p, int len, char sigil, Walk walk) 
         }
     }
     if (walk == WALK_WRITE) {
+        if (s->header && sigil == '%' && sym && !sym->named) {
+            chop(&s->line, ' '); // 無名の引数は型だけを書く
+            return;
+        }
         put(&s->line, &sigil, 1);
         if (sym) {
             put(&s->line, sym->name, strlen(sym->name));
@@ -294,13 +367,24 @@ static void walk_line(Shrink* s, const char* p, int len, Walk walk) {
             sym->defined = true;
         } else if (walk == WALK_WRITE) {
             Sym* sym = sym_find(&s->locals, p, label);
-            put(out, sym->name, strlen(sym->name));
-            put(out, ":", 1);
+            if (sym->named) {
+                put(out, sym->name, strlen(sym->name));
+                put(out, ":", 1);
+            }
         }
         return; // ラベルの行の残りはコメントだけ
     }
     while (i < len && p[i] == ' ') {
         i++;
+    }
+    if (walk == WALK_WRITE) {
+        int def = definition_len(p + i, len - i);
+        if (def) {
+            Sym* sym = sym_find(&s->locals, p + i + 1, def);
+            if (sym && !sym->named) {
+                i += def + 4; // "%x = " を省く
+            }
+        }
     }
     while (i < len) {
         char c = p[i];
@@ -433,6 +517,27 @@ static void drop_natural_align(Text* line) {
     }
 }
 
+// 区切り記号の前後の空白は字句の区切りに要らないので落とす（文字列の中は変えない）
+static void squeeze(Text* line) {
+    static const char punct[] = ",=[]{}()";
+    size_t n = 0;
+    for (size_t i = 0; i < line->n;) {
+        if (line->p[i] == '"') {
+            size_t end = (size_t)skip_string(line->p, (int)line->n, (int)i);
+            memmove(line->p + n, line->p + i, end - i);
+            n += end - i;
+            i = end;
+        } else if (line->p[i] == ' ' && ((n && strchr(punct, line->p[n - 1]))
+                || (i + 1 < line->n && strchr(punct, line->p[i + 1])))) {
+            i++;
+        } else {
+            line->p[n++] = line->p[i++];
+        }
+    }
+    line->n = n;
+    line->p[n] = 0;
+}
+
 // 属性グループのうち、意味や配置の最適化に効く属性だけを残す。
 // ほか（memory、nounwind、mustprogress など）はジャッジの -O2 が推論し直す
 static void read_attribute_group(Shrink* s, const char* p, int len) {
@@ -509,6 +614,7 @@ static bool is_dropped_line(const char* p, int len) {
 static void write_line(Shrink* s, Line line, FILE* out) {
     walk_line(s, line.p, line.len, WALK_WRITE);
     drop_natural_align(&s->line);
+    squeeze(&s->line);
     if (s->line.n) {
         fwrite(s->line.p, 1, s->line.n, out);
         fputc('\n', out);
@@ -518,51 +624,74 @@ static void write_line(Shrink* s, Line line, FILE* out) {
 // define から } までを 1 つの名前空間として書き出す
 static void write_function(Shrink* s, Line* lines, int count, FILE* out) {
     sym_clear(&s->locals);
+    int nargs = 0;
     for (int i = 0; i < count; i++) {
-        if (is_dropped_line(lines[i].p, lines[i].len)) {
-            continue;
-        }
-        walk_line(s, lines[i].p, lines[i].len, WALK_LOCALS);
-        const char* p = lines[i].p;
-        const char* end = p + lines[i].len;
-        while (p < end && *p == ' ') {
-            p++;
-        }
-        if (i && p < end && *p == '%') {
-            const char* e = ++p;
-            while (e < end && is_name_char(*e)) {
-                e++;
-            }
-            if (starts_with(e, (int)(end - e), " = ")) {
-                sym_find(&s->locals, p, (int)(e - p))->defined = true;
-            }
+        if (!is_dropped_line(lines[i].p, lines[i].len)) {
+            walk_line(s, lines[i].p, lines[i].len, WALK_LOCALS);
         }
         if (!i) {
-            for (int k = 0; k < s->locals.n; k++) {
-                s->locals.syms[k].defined = true; // 引数
-            }
+            nargs = s->locals.n; // define の行で現れる名前は引数
         }
+    }
+    // 定義順: 引数、入口ブロック、以降のブロックと命令
+    int* order = shrink_alloc(NULL, sizeof(int) * (size_t)(nargs + count + 1));
+    int n = 0;
+    for (; n < nargs; n++) {
+        order[n] = n;
+        s->locals.syms[n].defined = true;
+    }
+    bool implicit_entry = !(count > 1 && label_len(lines[1].p, lines[1].len));
+    int entry = n;
+    if (implicit_entry) {
+        order[n++] = -1;
+    }
+    for (int i = 1; i < count; i++) {
+        const char* p = lines[i].p;
+        int len = lines[i].len;
+        if (is_dropped_line(p, len)) {
+            continue;
+        }
+        int name_len = label_len(p, len);
+        if (!name_len) {
+            while (len && *p == ' ') {
+                p++;
+                len--;
+            }
+            name_len = definition_len(p, len);
+            p++;
+        }
+        if (!name_len) {
+            continue;
+        }
+        Sym* sym = sym_find(&s->locals, p, name_len);
+        sym->defined = true;
+        order[n++] = (int)(sym - s->locals.syms);
     }
     // 定義の無い名前は、ラベルが印字されない入口ブロック（phi の引き元）
-    Sym* entry = NULL;
     for (int i = 0; i < s->locals.n; i++) {
-        if (!s->locals.syms[i].defined) {
-            if (entry) {
+        Sym* sym = &s->locals.syms[i];
+        if (!sym->defined) {
+            if (!implicit_entry || order[entry] >= 0) {
                 error_plain("LLVM IR を縮小できません（定義の無い値があります）");
             }
-            entry = &s->locals.syms[i];
+            order[entry] = i;
+        } else {
+            sym->uses--; // 参照の回数にする
         }
     }
-    assign_names(&s->locals, NULL);
+    assign_local_names(&s->locals, order, n);
     for (int i = 0; i < count; i++) {
         if (is_dropped_line(lines[i].p, lines[i].len)) {
             continue;
         }
+        s->header = !i;
         write_line(s, lines[i], out);
-        if (!i && entry) {
-            fprintf(out, "%s:\n", entry->name);
+        s->header = false;
+        if (!i && implicit_entry && order[entry] >= 0 && s->locals.syms[order[entry]].named) {
+            fprintf(out, "%s:\n", s->locals.syms[order[entry]].name);
         }
     }
+    free(order);
 }
 
 // @name = private ... / define internal ... の名前は、モジュールの外から見えない
@@ -638,7 +767,7 @@ void llvm_shrink_ir(const char* ir, size_t ir_len, FILE* out) {
         }
     }
     for (int i = 0; i < s.kept.n; i++) {
-        fprintf(out, "attributes #%d = { %.*s }\n", i, s.kept.syms[i].len, s.kept.syms[i].p);
+        fprintf(out, "attributes #%d={%.*s}\n", i, s.kept.syms[i].len, s.kept.syms[i].p);
         free((char*)s.kept.syms[i].p);
     }
     free(lines);

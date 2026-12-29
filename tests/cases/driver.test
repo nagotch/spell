@@ -302,6 +302,10 @@ sed '1,/^; ----------------------$/d' small.ll > body
 ! grep -Eq '^([ ;!]|source_filename)' body
 ! grep -Eq '^define [^"]*@f[0-9]+\(|^ *%t[0-9]+ ?=|llvm\.loop' body
 test $(($(wc -c < small.ll) * 100)) -lt $(($(wc -c < full.ll) * 60))
+# 区切り記号の前後の空白は出さず、名前を付けると長くなる値は無名にする
+sed 's/"[^"]*"/""/g' body > nostr
+! grep -Eq ', | = |\[ | \]|\{ | \}' nostr
+grep -Eq '^(load|call|getelementptr|icmp) ' nostr
 
 for n in full small; do
     NIX_ENFORCE_NO_NATIVE=0 clang -O2 -march=native -Wno-override-module \
