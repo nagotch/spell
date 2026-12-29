@@ -106,8 +106,9 @@ static const char USAGE[] =
 static bool shrink_ir;
 
 // IR を clang -Oz に通してから縮め、元のソースのコメントを付けて返す。ジャッジ側の
-// -O2 が改めて最適化するので、ここで -Oz にしても実行速度は変わらない。-march を
-// 付けないので、手元の CPU に依存する命令は入らない
+// -O2 が改めて最適化するので実行速度はほぼ同じだが、1 割ほど遅くなるプログラムもある
+// （-O1 は遅くならないが、大きいプログラムがほとんど縮まない）。-march を付けないので、
+// 手元の CPU に依存する命令は入らない
 static void shrink_llvm(FILE* ir, const char* source_text, char** out, size_t* out_len) {
     FILE* optimized = tmpfile();
     if (!optimized || fseek(ir, 0, SEEK_SET) < 0) {

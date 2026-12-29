@@ -2460,8 +2460,10 @@ print(a[1], read_int())</pre>
 <p>
   <code>--submit -S</code> は IR を <code>clang -Oz</code> に通し、字下げとメタデータを除いて識別子を短くします
   （出力のときにも <code>clang</code> が必要です）。サイズは半分ほどになり、ジャッジが改めて
-  <code>-O2 -march=native</code> でコンパイルするので実行速度は変わりません。先頭には元の spell のソースがコメントで残ります。
-  生成された IR を読むときは <code>--submit</code> を付けずに <code>-S</code> で出力してください。
+  <code>-O2 -march=native</code> でコンパイルするので実行速度はほぼ同じですが、1 割ほど遅くなるプログラムもあります。
+  先頭には元の spell のソースがコメントで残ります。
+  実行時間がぎりぎりのときや、生成された IR を読むときは <code>--submit</code> を付けずに <code>-S</code> で出力してください
+  （この出力もそのまま提出できます）。
 </p>
 <p>
   <code>--backend=asm</code> は x86-64 アセンブリを直接出すバックエンドです。リンクには <code>cc</code>（GCC）を使い、
