@@ -1730,6 +1730,31 @@ def main():
 --- out
 1000000
 
+=== drop-nested-value-class-copies
+# 入れ子を持つ複製と、フィールドから作った複製を別々に回収する。
+--- run
+value class Inner:
+    data: [int]
+
+value class Outer:
+    child: Inner
+
+def make(value: int) -> Outer:
+    return Outer(Inner([value; 128]))
+
+def main():
+    original = make(2)
+    total = 0
+    for i in 300000:
+        outer = original
+        inner = outer.child
+        inner.data[0] = i % 7
+        total += inner.data[0] + outer.child.data[0]
+    print(total, original.child.data[0])
+--- ulimit-v 65536
+--- out
+1499997 2
+
 === drop-pos2-container-elements
 # 配列代入・Deque のスロット再利用・Dict のヒットと上書き・Set の破棄
 --- run

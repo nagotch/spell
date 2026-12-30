@@ -447,7 +447,7 @@ static bool gen_scalar_read(Type* type) {
 
 // 上書きする場所の実体は、外からも式の途中からも使われていない必要が
 // ある。場所の読みはスカラー、複製、またはその場への束縛だけを認める。
-static bool gen_isolated_use(Node* e, const GenCopyPath* path) {
+static bool gen_isolated_use(Node* e, const GenCopyPath* path, bool allow_store) {
     Node* root = e;
     while (path && gen_projection(path->node, e)) {
         e = path->node;
@@ -462,8 +462,8 @@ static bool gen_isolated_use(Node* e, const GenCopyPath* path) {
     }
     switch (parent->kind) {
         case ND_ASSIGN:
-            return !path->parent && parent->left_child == e && parent->right_child
-                && parent->bind_real && !parent->no_bind_copy
+            return allow_store && !path->parent && parent->left_child == e
+                && parent->bind_real && !parent->no_bind_copy && parent->right_child
                 && type_strict_equals(e->type, parent->right_child->type);
         case ND_COPY:
         case ND_TCOPY:
@@ -491,10 +491,15 @@ static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu) {
         return;
     }
     if (e->kind == ND_LVAR && iset_has(cu->slots, e->offset)) {
+        Node* parent = path ? path->node : NULL;
+        // 入れ子の値フィールドを通る読みは、末端まで辿って別名の
+        // 有無を確かめる。排他的な rw の判定には従来の規則を使う。
         if (cu->isolated) {
-            cu->unsafe = !gen_isolated_use(e, path);
-        } else {
-            gen_copy_use(e, path ? path->node : NULL, cu);
+            cu->unsafe = !gen_isolated_use(e, path, true);
+        } else if (cu->allow_rw || !parent || parent->kind != ND_MEMBER
+                || !gen_projection(parent, e) || !type_is_value_class(parent->type)
+                || !gen_isolated_use(e, path, false)) {
+            gen_copy_use(e, parent, cu);
         }
         return;
     }
