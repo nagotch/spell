@@ -113,3 +113,5 @@ python3 tools/neovim/lsp_smoke.py [spell-lsp のパス]
 
 構文ハイライトの文字列の色付けは `python3 tools/neovim/syntax_smoke.py`
 （`python3 tests/run.py tools:neovim-syntax`）で確認します。
+字下げは `python3 tools/neovim/indent_smoke.py`
+（`python3 tests/run.py tools:neovim-indent`）で確認します。

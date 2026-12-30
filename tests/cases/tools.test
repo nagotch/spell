@@ -77,6 +77,11 @@
 --- script
 "$PYTHON" "$TESTS/../tools/neovim/syntax_smoke.py"
 
+=== neovim-indent
+# indent/spell.vim の字下げ（nvim が無い環境では省略して成功する）
+--- script
+"$PYTHON" "$TESTS/../tools/neovim/indent_smoke.py"
+
 === placeholder-scope-lsp
 --- script
 "$PYTHON" "$TESTS/tools/test_placeholder_scope_lsp.py"

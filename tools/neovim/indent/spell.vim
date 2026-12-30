@@ -19,12 +19,19 @@ if exists("*GetSpellIndent")
   finish
 endif
 
-" 文字列を含まない行だけ、末尾の # コメントを取り除く
+" 文字列リテラル（`"` と `'` は同じ扱い。`\'` などのエスケープ込み）
+let s:string = '"\%(\\.\|[^"\\]\)*"\|''\%(\\.\|[^''\\]\)*'''
+" f-string。式部 {...} の中には外側と同じ引用符の文字列も書ける
+let s:interp = '{\%(' . s:string . '\|[^{}"'']\)*}'
+let s:fstring = '\<f"\%(\\.\|' . s:interp . '\|[^"\\{}]\)*"'
+      \ . '\|\<f''\%(\\.\|' . s:interp . '\|[^''\\{}]\)*'''
+" 行頭から、文字列の外にある最初の # の手前まで
+let s:code = '^\%(' . s:fstring . '\|' . s:string . '\|[^"''#]\)*'
+
+" 末尾の # コメントを取り除く。引用符が閉じていない行はそのまま返す
 function! s:StripComment(line)
-  if a:line =~ '"'
-    return a:line
-  endif
-  return substitute(a:line, '#.*$', '', '')
+  let code = matchstr(a:line, s:code)
+  return a:line[len(code)] ==# '#' ? code : a:line
 endfunction
 
 function! GetSpellIndent()
