@@ -231,8 +231,10 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     free(c_use_cnt);
     free(c_fold_cnt);
     for (int i = 0; i < nv; i++) def_reuse[i] = -1;
-    int call_positions[512];
-    int ncalls = 0;
+    // 呼び出しの位置（昇順）。上限を置いて捨てると、その呼び出しをまたぐ値が
+    // 呼び出しで壊れるレジスタに置かれる
+    int* call_positions = NULL;
+    int ncalls = 0, call_cap = 0;
 
     int pos = 0;
     for (LirBlock* bb = fn->blocks; bb; bb = bb->next) {
@@ -264,9 +266,11 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
                     if (a >= 0 && !(a < nv && folded_const[a]))
                         touch_vreg(ivs, nv, a, pos);
                 }
-                if (ncalls < 512) {
-                    call_positions[ncalls++] = pos;
+                if (ncalls == call_cap) {
+                    call_cap = call_cap ? 2 * call_cap : 64;
+                    call_positions = realloc(call_positions, (size_t)call_cap * sizeof(int));
                 }
+                call_positions[ncalls++] = pos;
             }
             pos++;
         }
@@ -291,13 +295,18 @@ static void run_linear_scan_ra(CompileContext* ctx, LirFunc* fn, int nv) {
     // Mark intervals crossing calls (or conservatively all intervals inside a call-containing func)
     for (int v = 0; v < nv; v++) {
         if (ivs[v].start < 0) continue;
-        for (int c = 0; c < ncalls; c++) {
-            if (ivs[v].start < call_positions[c] && ivs[v].end > call_positions[c]) {
-                ivs[v].crosses_call = true;
-                break;
-            }
+        // 開始より後の最初の呼び出しが、区間の中にあるか
+        int lo = 0, hi = ncalls;
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (call_positions[mid] > ivs[v].start) hi = mid;
+            else lo = mid + 1;
+        }
+        if (lo < ncalls && call_positions[lo] < ivs[v].end) {
+            ivs[v].crosses_call = true;
         }
     }
+    free(call_positions);
 
     // Build sorted list of active intervals
     LiveInterval** order = calloc((size_t)nv, sizeof(LiveInterval*));
