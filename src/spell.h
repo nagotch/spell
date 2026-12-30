@@ -1485,6 +1485,9 @@ Type* addr_type(Type* elem);
 Type* tuple_type(Type* elems[], int count);
 
 void error_input_shadow(Token* tok);
+// fn(arg) を、深い再帰に耐える大きなスタックのスレッドで実行して戻るのを待つ
+void spell_run_deep(void (*fn)(void*), void* arg);
+
 // p から始まる UTF-8 の 1 文字のバイト数。正しい並びでなければ 1 を返す。
 // 後続バイトが 10xxxxxx でない所で打ち切るので、終端の '\0' を越えて読まない
 static inline int utf8_seq_len(const char* p) {

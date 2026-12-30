@@ -266,8 +266,22 @@ static void compile(RunSource input, RunSource prelude, const char* output_name,
     fclose(assembly);
 }
 
+typedef struct {
+    RunSource input;
+    RunSource prelude;
+    const char* output_name;
+    bool complexity;
+    bool only_assembly;
+} CompileJob;
+
+static void compile_job(void* arg) {
+    CompileJob* job = arg;
+    compile(job->input, job->prelude, job->output_name, job->complexity, job->only_assembly);
+}
+
 static void compile_for_run(RunSource input, RunSource prelude, const char* output) {
-    compile(input, prelude, output, false, false);
+    CompileJob job = {input, prelude, output, false, false};
+    spell_run_deep(compile_job, &job);
 }
 
 static struct timespec parse_timeout(const char* value) {
@@ -479,7 +493,8 @@ int main(int argc, char **argv) {
         }
         output_name = relative;
     }
-    compile((RunSource){.path = input_name}, (RunSource){.path = prelude_path},
-        output_name, complexity, only_assembly);
+    CompileJob job = {{.path = input_name}, {.path = prelude_path},
+        output_name, complexity, only_assembly};
+    spell_run_deep(compile_job, &job);
     return 0;
 }

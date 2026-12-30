@@ -31,6 +31,17 @@ static long now_ms(void) {
     return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+typedef struct {
+    LspChildFn fn;
+    const void* arg;
+    int out_fd;
+} ChildCall;
+
+static void child_call(void* p) {
+    ChildCall* call = p;
+    call->fn(call->arg, call->out_fd);
+}
+
 LspChildResult lsp_run_child(LspChildFn fn, const void* arg) {
     LspChildResult res = {0};
     int fds[2];
@@ -47,7 +58,8 @@ LspChildResult lsp_run_child(LspChildFn fn, const void* arg) {
     }
     if (pid == 0) {
         close(fds[0]);
-        fn(arg, fds[1]);
+        ChildCall call = {fn, arg, fds[1]};
+        spell_run_deep(child_call, &call);
         _exit(0);
     }
     close(fds[1]);
