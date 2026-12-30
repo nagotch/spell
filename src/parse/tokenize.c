@@ -6,12 +6,14 @@ Token* token = NULL;
 // 字句解析中の現在の行番号。new_token が各トークンへ記録する（
 // 文の終わりを改行で判定するために使う）
 static int cur_line = 1;
+static char* cur_line_start;
 
 static Token* new_token(TokenKind token_kind, Token* pre_token_ptr) {
     Token* next_token_ptr = calloc(1, sizeof(Token));
     pre_token_ptr->next = next_token_ptr;
     next_token_ptr->kind = token_kind;
     next_token_ptr->line = cur_line;
+    next_token_ptr->line_start = cur_line_start;
     next_token_ptr->prev = pre_token_ptr;
     return next_token_ptr;
 }
@@ -239,12 +241,14 @@ Token* tokenize(char* s) {
     Token first_token = {0};
     Token* last_token_ptr = &first_token;
     cur_line = 1;
+    cur_line_start = s;
 
     char** endptr = &s;
     while (**endptr != '\0') {
         if (isspace((unsigned char)**endptr)) {
             if (**endptr == '\n') {
                 cur_line++;
+                cur_line_start = *endptr + 1;
             }
             (*endptr)++;
             continue;
@@ -276,6 +280,7 @@ Token* tokenize(char* s) {
             for (char* p = *endptr; p < q + 2; p++) {
                 if (*p == '\n') {
                     cur_line++;
+                    cur_line_start = p + 1;
                 }
             }
             *endptr = q + 2;
@@ -579,6 +584,7 @@ static int copy_doc_text(char* buf, const char* start, const char* end) {
         if (!newline) break;
         cur_line++;
         line = newline + 1;
+        cur_line_start = (char*)line;
     }
 
     int len = 0;

@@ -1,5 +1,11 @@
 #include "spell.h"
 
+// symtab.c
+// head を先頭とする名前表から、隠されていない最も新しい同名の束縛を探す
+LVar* sym_find(LVar* head, const char* name, int len);
+// 名前表の途中の要素を外す前に、索引を捨てる
+void sym_reset(LVar* head);
+
 // parse.c
 bool consume(char* symbol);
 bool consume_keyword(Keyword keyword);

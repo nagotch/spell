@@ -101,11 +101,119 @@ bool lsp_doc_is_library(const LspDocInfo* info);
 // 内部エラーは error_capture の longjmp で抜ける
 Function* lsp_load_document(char* text, const LspDocInfo* info, Function** user);
 
-extern const char lsp_semantic_tokens_capability[];
-char* lsp_hover(const char* text, long line, long column, bool utf8, const LspDocInfo* info);
-// text が NULL のときは空のトークン列を返す。戻り値は呼び出し側で解放する。
-char* lsp_semantic_tokens_result(const char* text, const LspDocInfo* info, bool client_prefers_utf8);
+// 意味トークンの種類（lsp_semantic.c の legend と同じ並び）と修飾子
+enum {
+    ST_CLASS = 0,
+    ST_TYPE,
+    ST_FUNCTION,
+    ST_METHOD,
+    ST_PARAMETER,
+    ST_VARIABLE,
+    ST_PROPERTY,
+    ST_COMMENT
+};
+
+enum {
+    SM_DECLARATION = 1,
+    SM_SELFREF = 2
+};
+
+// 意味トークン 1 個。解析用の子から親へもこの形のまま渡す
+typedef struct {
+    long offset; // ユーザー文書内のバイトオフセット
+    long len;    // バイト長
+    int type;    // ST_*
+    int mods;    // SM_* のビット
+} LspSemToken;
+
+// シンボル表の 1 件: 識別子の出現 [start, end) と、表示テキストの番号
+typedef struct {
+    long start;
+    long end;
+    long text;
+} LspSymbol;
+
+// 文書 1 版ぶんの解析結果（親が版ごとに持つ）
+typedef struct {
+    bool valid;
+    LspSemToken* tokens;
+    long ntokens;
+    LspSymbol* symbols;
+    long nsymbols;
+    char** texts;
+    long ntexts;
+} LspAnalysis;
+
+void lsp_analysis_free(LspAnalysis* a);
+
+// 子の出力の区切りの種類
+enum {
+    LSP_SEC_DIAGNOSTICS = 1,
+    LSP_SEC_TOKENS,
+    LSP_SEC_TEXT,
+    LSP_SEC_SYMBOLS,
+    LSP_SEC_APPEND, // 先に書いたテキストへの追記
+};
+void lsp_write_section(int fd, int tag, const void* data, long len);
+
+// 本文の字句状態（lsp_lex.c）
+#define LSP_LEX_MAX 128
+typedef struct {
+    int depth;             // 開いている括弧と f-string の数
+    long open[LSP_LEX_MAX]; // それぞれの開始位置
+    // '(' '[' '{'、f-string の式の '$'、f-string の地の文は引用符
+    char kind[LSP_LEX_MAX];
+    bool in_literal;       // 走査の終端が文字列かコメントの中
+} LspLexState;
+// [0, upto) を走査する。code があれば、コードのバイトに 1 を書く
+void lsp_lex(const char* text, long upto, char* code, LspLexState* st);
+
+// 意味トークンの収集（子プロセス側。lsp_semantic.c）
+void lsp_sem_begin(const char* text);
+void lsp_sem_collect_defs(Function* user_prog);
+void lsp_sem_collect_pre(Function* user_prog);
+void lsp_sem_collect_uses(Function* user_prog);
+const LspSemToken* lsp_sem_finalize(long* count);
 // 診断側も引数名の収集にセマンティックトークンの定義走査を使う。
 void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude);
+
+// シンボル表の収集（子プロセス側。lsp_hover.c）
+void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
+                      const LspSemToken* tokens, long ntokens);
+
+// 署名の書き方
+enum {
+    LSP_SIG_OWNER = 1, // メソッドにクラス名を付ける
+    LSP_SIG_SELF = 2,  // self を引数に含める
+    LSP_SIG_SELF_SHORT = 4, // self を型なしで含める
+};
+// `def name(params) -> 型`。name は関数値を束縛した名前で、省略時は関数自身の名前
+void lsp_print_signature(FILE* out, const Function* fn, int flags, const char* name, int name_len);
+// 利用者向けの型の表示。分からないときは NULL
+const char* lsp_type_name(Type* type);
+// 型の値が持つメソッドのクラス名（[int] は "array"）。無ければ NULL
+const char* lsp_type_owner(Type* type, char* buf, size_t size);
+
+extern const char lsp_semantic_tokens_capability[];
+// 子の出力から、最初の tag の区切りを複製する。無ければ NULL
+char* lsp_first_section(const char* data, long len, int tag);
+
+// 文字列を JSON の文字列リテラルとして追加する（lsp.c）
+void lsp_add_json_string(Buf* b, const char* s);
+
+// textDocument/completion と signatureHelp の result JSON（lsp_complete.c）。
+// off はカーソルのバイト位置。戻り値は呼び出し側で解放する
+char* lsp_completion(const char* text, long off, const LspDocInfo* info, bool utf8);
+char* lsp_signature_help(const char* text, long off, const LspDocInfo* info, bool parameter_offsets);
+
+// 行と列（交渉したエンコーディングの単位）をバイト位置へ。範囲外は -1
+long lsp_pos_to_offset(const char* text, long line, long column, bool utf8);
+
+// カーソル位置のシンボルの表示テキストと範囲。無ければ NULL
+const char* lsp_hover_lookup(const LspAnalysis* a, const char* text, long line, long column,
+                             bool utf8, long* start, long* end);
+// 戻り値は呼び出し側で解放する。
+char* lsp_semantic_tokens_result(const char* text, const LspSemToken* tokens, long count,
+                                 bool client_prefers_utf8);
 
 #endif

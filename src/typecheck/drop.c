@@ -15,7 +15,14 @@
 // 検査でエラーが出た本体（LSP のキャプチャ継続時）でも落ちないよう、
 // 型や解決先が無いノードは保守側（解放しない）に倒す
 
+static const void* iset_key(int v) {
+    return (const void*)((intptr_t)v * 2 + 1);
+}
+
 bool iset_has(IntSet* s, int v) {
+    if (s && s->index) {
+        return ptr_map_get(s->index, iset_key(v)) != NULL;
+    }
     for (; s; s = s->next) {
         if (s->v == v) {
             return true;
@@ -30,7 +37,29 @@ void iset_add(IntSet** s, int v) {
     IntSet* n = calloc(1, sizeof(IntSet));
     n->v = v;
     n->next = *s;
+    n->count = *s ? (*s)->count + 1 : 1;
+    n->index = *s ? (*s)->index : NULL;
+    if (n->index) {
+        ptr_map_put(n->index, iset_key(v), n);
+    } else if (n->count > 16) {
+        n->index = calloc(1, sizeof(PtrMap));
+        for (IntSet* e = n; e; e = e->next) {
+            ptr_map_put(n->index, iset_key(e->v), e);
+        }
+    }
     *s = n;
+}
+
+void iset_free(IntSet* s) {
+    if (s && s->index) {
+        ptr_map_free(s->index);
+        free(s->index);
+    }
+    while (s) {
+        IntSet* next = s->next;
+        free(s);
+        s = next;
+    }
 }
 
 typedef struct NameSet NameSet;
@@ -579,18 +608,11 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
 // 解放を、証明できたノードへだけ付ける。借用モードのループ本体の
 // 中では、反復対象の根に対するドロップを付けない（ピンの仕組み）
 
-typedef struct IsolatedSlot IsolatedSlot;
-struct IsolatedSlot {
-    int offset;
-    bool isolated;
-    IsolatedSlot* next;
-};
-
 typedef struct {
     Function* fn;
     IntSet* drop_slots;     // この関数の終了時ドロップ対象スロット
     IntSet* taints;         // この関数の汚染スロット
-    IsolatedSlot* isolated_slots;
+    IsolatedStore* isolated_stores; // 走査後に部分値を検査する代入
     Node* pins[32];
     int npins;
     // ピンが満杯で記録できなかった借用ループの本体を走査中である数。
@@ -709,28 +731,22 @@ static bool place_root_local_ok(AnnotScan* as, int off) {
     return !is_borrow_local(as->fn, off);
 }
 
-static bool isolated_place_root(AnnotScan* as, Node* root) {
+// 根が解放の対象になりうる代入を控える。部分値の検査は走査後にまとめて行う
+static void defer_isolated_store(AnnotScan* as, Node* assign, Node* root) {
     if (!root->type) {
-        return false;
+        return;
     }
     bool eligible = root->type->kind == TY_ARRAY
         ? iset_has(as->drop_slots, root->offset)
         : type_is_value_class(root->type) && place_root_local_ok(as, root->offset);
     if (!eligible) {
-        return false;
+        return;
     }
-    // 同じ根に対する上書きが複数あっても、関数本体の検査は一度で済ませる。
-    for (IsolatedSlot* s = as->isolated_slots; s; s = s->next) {
-        if (s->offset == root->offset) {
-            return s->isolated;
-        }
-    }
-    IsolatedSlot* s = malloc(sizeof(IsolatedSlot));
-    s->offset = root->offset;
-    s->isolated = gen_isolated_value_slot(as->fn, root);
-    s->next = as->isolated_slots;
-    as->isolated_slots = s;
-    return s->isolated;
+    IsolatedStore* s = malloc(sizeof(IsolatedStore));
+    s->assign = assign;
+    s->root = root;
+    s->next = as->isolated_stores;
+    as->isolated_stores = s;
 }
 
 // 配列クラス（array<T> / __array_ext<T, U> の実体）の書き換え可能な
@@ -1325,10 +1341,12 @@ static void annot_scan(Node* n, AnnotScan* as) {
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
                 if (root->kind == ND_LVAR && root->name
-                        && !n->drop_veto && !root_drop_blocked(as, false, root->offset, NULL, 0)
-                        && ((!has_member && t->kind == ND_INDEX && rw_owns_slot(as, root->offset))
-                            || isolated_place_root(as, root))) {
-                    n->drop_old = true;
+                        && !n->drop_veto && !root_drop_blocked(as, false, root->offset, NULL, 0)) {
+                    if (!has_member && t->kind == ND_INDEX && rw_owns_slot(as, root->offset)) {
+                        n->drop_old = true;
+                    } else {
+                        defer_isolated_store(as, n, root);
+                    }
                 }
             }
         }
@@ -2392,7 +2410,7 @@ static void lu_contains_cb(Node* n, void* ctx) {
 
 static bool lu_contains(Node* n, Node* target) {
     LuScan sc = { NULL, target, false };
-    walk_scope_nodes(n, lu_contains_cb, &sc);
+    ast_walk_once(n, lu_contains_cb, &sc);
     return sc.found;
 }
 
@@ -2406,7 +2424,7 @@ static void lu_occ_cb(Node* n, void* ctx) {
 // 部分木の中に源の出現があるか
 static bool lu_any_occurrence(Node* n, LastUse* lu) {
     LuScan sc = { lu, NULL, false };
-    walk_scope_nodes(n, lu_occ_cb, &sc);
+    ast_walk_once(n, lu_occ_cb, &sc);
     return sc.found;
 }
 
@@ -3065,7 +3083,7 @@ static void boundary_box_analysis(Function* prog) {
             if (fn->klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {
                 continue;
             }
-            if (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4)) {
+            if (function_is_main(fn)) {
                 continue;
             }
             if (seq_falls_through(fn->body)) {
@@ -3104,7 +3122,7 @@ static void boundary_box_analysis(Function* prog) {
             any = true;
         }
         if (any) {
-            walk_scope_nodes(fn->body, bbox_add_scope_cands, &sc);
+            ast_walk_once(fn->body, bbox_add_scope_cands, &sc);
             if (!tuple_inline_eligible(fn->return_type)) {
                 bbox_mark_ret_moves(fn->body, &sc);
             }
@@ -3139,11 +3157,7 @@ static void lastuse_move_for_fn(Function* prog, Function* fn, IntSet* taints) {
         iset_add(&as.drop_slots, dv->offset);
     }
     lastuse_scan(prog, fn, fn->body, &as);
-    while (as.drop_slots) {
-        IntSet* s = as.drop_slots;
-        as.drop_slots = s->next;
-        free(s);
-    }
+    iset_free(as.drop_slots);
 }
 
 void run_lastuse_move_pass(Function* prog) {
@@ -3181,11 +3195,7 @@ void drop_analysis(Function* prog) {
     while (fn_taints) {
         FnTaint* t = fn_taints;
         fn_taints = t->next;
-        while (t->slots) {
-            IntSet* s = t->slots;
-            t->slots = s->next;
-            free(s);
-        }
+        iset_free(t->slots);
         free(t);
     }
     while (tainted_globals) {
@@ -3206,7 +3216,7 @@ void drop_analysis(Function* prog) {
             fn->param_escape[i] = ESCAPE_NO;
         }
         if (fn_body_checked(fn)) {
-            walk_scope_nodes(fn->body, property_to_mcall, NULL);
+            ast_walk_once(fn->body, property_to_mcall, NULL);
         }
     }
     run_implicit_borrow_pass(prog);
@@ -3245,7 +3255,7 @@ void drop_analysis(Function* prog) {
         as.fn = fn;
         as.drop_slots = NULL;
         as.taints = taints;
-        as.isolated_slots = NULL;
+        as.isolated_stores = NULL;
         as.npins = 0;
         as.unpinned = 0;
         IntSet* counted = NULL;
@@ -3270,24 +3280,23 @@ void drop_analysis(Function* prog) {
             nd->next = fn->drop_vars;
             fn->drop_vars = nd;
         }
+        iset_free(counted);
         annot_scan(fn->body, &as);
+        // annot_scan は木を書き換えるため、部分値の検査は走査後の木で行う
+        gen_mark_isolated_stores(fn, as.isolated_stores);
+        while (as.isolated_stores) {
+            IsolatedStore* s = as.isolated_stores;
+            as.isolated_stores = s->next;
+            free(s);
+        }
         // ブロック終了ドロップ: 候補のうち、この関数の
         // ドロップ対象スロットに残ったものだけを、そのブロックの
         // scope_drops として確定する。汚染・借用変数の veto は
         // 終了時ドロップと同じ drop_slots の集合で効く。一時値の退避が
         // 直接 scope_drops を付けたノード（一時値の束縛ブロック）は
         // scope_cands を持たないため、ここでは触らない
-        walk_scope_nodes(fn->body, fill_scope_drop_node, &as);
-        while (as.drop_slots) {
-            IntSet* s = as.drop_slots;
-            as.drop_slots = s->next;
-            free(s);
-        }
-        while (as.isolated_slots) {
-            IsolatedSlot* s = as.isolated_slots;
-            as.isolated_slots = s->next;
-            free(s);
-        }
+        ast_walk_once(fn->body, fill_scope_drop_node, &as);
+        iset_free(as.drop_slots);
     }
     run_lastuse_move_pass(prog);
     case_reset_finalize();

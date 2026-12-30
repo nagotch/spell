@@ -60,6 +60,7 @@ struct Token {
     char* str;
     int len;
     int line;
+    char* line_start; // 行の先頭（字下げの判定用。合成トークンは NULL のことがある）
     // TK_STR だけが使う、ソース上の長さ（引用符とエスケープを含む）。
     // len はデコード後の長さなので、診断の終端には使えない
     int src_len;
@@ -1360,13 +1361,29 @@ struct Function {
     char* lang_attr;
 };
 
+// AST 上の名前と、出力済みシンボルの名前は同じ規則で判定する
+static inline bool name_is_main(const char* name, int len) {
+    return len == 4 && !memcmp(name, "main", 4);
+}
+
+static inline bool function_is_main(const Function* fn) {
+    return fn && !fn->klass && name_is_main(fn->name, fn->len);
+}
+
 typedef struct LVar LVar;
+typedef struct SymChain SymChain;
 struct LVar {
     char* name;
     int len;
     int offset;
     LVar* next;
     int array_len;
+    // 名前索引（parse/symtab.c）が使う。同じ鎖で一つ古い同名の束縛と、
+    // 鎖の根からの位置
+    LVar* shadowed;
+    SymChain* chain;
+    int depth;
+    bool hidden; // 内包表記の解析中だけ名前解決から隠す
     bool referenced;
     bool implicit_read; // 定義が見つかるまで読み取りに割り当てた仮のスロット
     // 仮のスロットを作ったトークンと、束縛前にもう一度その名前に
@@ -1543,6 +1560,28 @@ typedef struct {
 void* ptr_map_get(const PtrMap* pm, const void* key); // 無ければ NULL
 void ptr_map_put(PtrMap* pm, const void* key, void* value);
 void ptr_map_free(PtrMap* pm);
+
+typedef void (*AstVisitor)(Node* node, void* ctx);
+// 構文の子リストを前順で辿る。関数への参照や解析の補助フィールドは辿らない
+void ast_walk(Node* root, AstVisitor visit, void* ctx);
+// 複数の子フィールドに同じノードがある場合も 1 回だけ訪れる
+void ast_walk_once(Node* root, AstVisitor visit, void* ctx);
+
+// 文字列（先頭とバイト数）をキーにする伸長可能なハッシュ表。0 初期化が空の表。
+// key の指す先は表より長く生きること
+typedef struct {
+    const char* key;
+    int len;
+    void* value;
+} StrPair;
+typedef struct {
+    StrPair* pairs;
+    size_t cap;
+    size_t count;
+} StrMap;
+void* str_map_get(const StrMap* sm, const char* key, int len); // 無ければ NULL
+void str_map_put(StrMap* sm, const char* key, int len, void* value);
+void str_map_free(StrMap* sm);
 
 // fn(arg) を、深い再帰に耐える大きなスタックのスレッドで実行して戻るのを待つ
 void spell_run_deep(void (*fn)(void*), void* arg);

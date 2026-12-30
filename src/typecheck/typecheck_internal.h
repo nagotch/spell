@@ -42,11 +42,10 @@ void auto_value_class_methods_all(void);
 // 検査中の関数のフレームスロットの型。記録の無いスロットは NULL
 Type* tc_slot_type(int slot);
 void tc_set_slot_type(int slot, Type* type);
+void tc_mark_assigned_target(Node* target);
 extern Function* current_fn;
 extern Type* expected_type;
 extern int tc_loop_depth;
-
-typedef void (*ScopeNodeFn)(Node* node, void* ctx);
 
 bool is_extern_name(char* name, int len);
 void error_node(Node* node, char* fmt, ...);
@@ -55,13 +54,19 @@ bool can_print_int_directly(Function* conversion);
 bool fn_body_checked(Function* fn);
 void rw_drop_analysis(Function* prog);
 bool rw_value_class_slot(Function* fn, int off, Type* type);
-bool gen_isolated_value_slot(Function* fn, Node* root);
-bool multi_snapshot_type(Type* type);
+// 上書き先の根の部分値が外へ出ないと分かれば、旧値を解放できる代入
+typedef struct IsolatedStore IsolatedStore;
+struct IsolatedStore {
+    Node* assign;
+    Node* root;
+    IsolatedStore* next;
+};
+// fn の本体を索引化し、解放できる代入に drop_old を付ける
+void gen_mark_isolated_stores(Function* fn, const IsolatedStore* stores);
 bool tok_in_src(Token* tok);
 bool tuple_inline_eligible(Type* t);
 Function* find_callable(Class* klass, char* name, int len);
 bool expr_stable_tuple_addr(Node* e);
-void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx);
 bool seq_falls_through(Node* node);
 Type* bool_type();
 Node* boolify(Node* expr, Type* t);
@@ -70,7 +75,6 @@ Type* check_member_typed(Node* node, Type* obj, Type* expected);
 Type* check_node(Node* node);
 Type* elem_value_type(Type* elem);
 int exit_depth_of(Node* node);
-bool is_discard_target(Node* t);
 Node* iter_slot_node(Node* for_node);
 Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
 void reject_void_value(Node* node, Type* t);
@@ -94,6 +98,11 @@ bool const_index_len(Node* e, long* out);
 bool index_outside(long index, long len);
 void warn_index(Node* access, Node* index, long value, long len,
                        const long* iteration);
+
+// multiassign.c
+Type* check_multiassign(Node* node);
+bool multi_snapshot_type(Type* type);
+bool is_discard_target(Node* t);
 
 // loops.c
 Type* check_comprehension(Node* node, Type* expected);
@@ -141,6 +150,8 @@ typedef struct IntSet IntSet;
 struct IntSet {
     int v;
     IntSet* next;
+    int count;     // この要素以降の要素数
+    PtrMap* index; // 要素が多い一覧の索引。先頭の要素が持つものが有効
 };
 
 bool global_is_tainted(char* name, int len);
@@ -165,6 +176,7 @@ typedef struct {
 } ArrayReuse;
 const ArrayReuse* array_reuse_method(Function* fn, Type* elem);
 void iset_add(IntSet** s, int v);
+void iset_free(IntSet* s);
 
 // escape.c
 typedef struct RetList RetList;

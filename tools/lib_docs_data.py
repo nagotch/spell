@@ -1532,7 +1532,7 @@ PAGES = [
     "group": "組み込み",
     "summary": "値を文字列化して改行つきで標準出力へ出す",
     "keywords": ["出力", "表示", "print", "標準出力"],
-    "signature": "print(x, ..., sep=s, end=e)",
+    "signature": 'print(x, ..., sep=" ", end="\\n")',
     "intro": [
         "提出用に値を文字列化して標準出力へ出す組み込みです。複数の値を渡すと、<code>sep</code>（既定は空白1文字）でつなぎます。"
         "最後に <code>end</code>（既定は改行）を出します。",

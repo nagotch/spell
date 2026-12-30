@@ -1,7 +1,7 @@
 #ifndef LSP_DIAGNOSTICS_H
 #define LSP_DIAGNOSTICS_H
 
-#include "spell.h"
+#include "lsp_internal.h"
 
 typedef struct {
     // 範囲は本文のバイトオフセットで持つ。行・列への変換は、交渉した
@@ -30,5 +30,8 @@ void lsp_collect_variable_diagnostics(Function* user_prog, const char* text, boo
                                       void (*collect_lambda_def)(Node*));
 // コンパイラの診断の後に、未定義・未使用の順で追加する。
 void lsp_merge_variable_diagnostics(CheckResult* res, const char* text);
+
+// 文書を子プロセスで解析する（lsp_analyze.c）。診断は diags に、残りは out に入る
+void lsp_analyze(const char* text, const LspDocInfo* info, CheckResult* diags, LspAnalysis* out);
 
 #endif

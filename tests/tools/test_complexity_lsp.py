@@ -74,7 +74,7 @@ def run(encoding):
     prefix = SOURCE.splitlines()[3].split("cost")[0]
     char = len(prefix.encode("utf-8")) if encoding == "utf-8" else len(prefix.encode("utf-16-le")) // 2
     hover(3, 3, char + 1)  # resolved call after a non-BMP character
-    hover(4, 0, 10)  # parameter, not a function
+    hover(4, 0, 9)  # parameter, not a function
     hover(10, 5, 9)  # method definition
     hover(11, 9, 8)  # resolved method call
     hover(12, 10, 5)  # preserve the unknown reason
@@ -121,20 +121,21 @@ def run(encoding):
     assert replies[1]["capabilities"]["hoverProvider"] is True
     for ident in (2, 3, 7, 10, 11):
         assert "最悪 O(n)" in replies[ident]["contents"]["value"], replies[ident]
-    assert "while の反復上限が不明" in replies[12]["contents"]["value"]
-    assert "全体は未推定" in replies[12]["contents"]["value"]
+    # ホバーは 1 行の要約だけ。呼び出しごとの内訳や未推定の理由は出さない
+    assert replies[12]["contents"]["value"].splitlines()[-1].startswith("計算量: 全体は未推定 / 既知部分 O(")
+    assert "while の反復上限が不明" not in replies[12]["contents"]["value"]
     assert "最悪 O(n^2)" in replies[5]["contents"]["value"], replies[5]
     for ident in (13, 14):
         value = replies[ident]["contents"]["value"]
-        assert value.startswith("def documented(x: int) -> int\n"), value
+        assert value.startswith("```spell\ndef documented(x: int) -> int\n```"), value
         assert "説明の1行目\n説明の2行目" in value, value
     for ident in (15, 16):
         value = replies[ident]["contents"]["value"]
-        assert value.startswith("def Documented.value(ro self: Documented) -> int\n"), value
+        assert value.startswith("```spell\ndef Documented.value(ro self: Documented) -> int\n```"), value
         assert 'Quotes: "example".' in value, value
     for ident in (20, 21):
         value = replies[ident]["contents"]["value"]
-        assert value.startswith("def Documented.example(ro self: Documented) -> int\n"), value
+        assert value.startswith("```spell\ndef Documented.example(ro self: Documented) -> int\n```"), value
         assert "\nメソッドの説明\n\nif ready:\n    run()\n例の後の説明\n\n" in value, value
     for ident, signature, doc in (
         (17, "def read_int() -> int", "標準入力から空白を読み飛ばして整数を1個読む。"),
@@ -143,7 +144,8 @@ def run(encoding):
     ):
         value = replies[ident]["contents"]["value"]
         assert signature in value and doc in value, value
-    for ident in (4, 6, 8):
+    assert replies[4]["contents"]["value"] == "```spell\nn: int\n```", replies[4]
+    for ident in (6, 8):
         assert replies[ident] is None, replies[ident]
 
 

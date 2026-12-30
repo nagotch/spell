@@ -899,8 +899,7 @@ static void analyze_global_promotion(Function* prog) {
         if (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12)) {
             gp_entry_init = fn;
         }
-        if (fn->len == 4 && !memcmp(fn->name, "main", 4)
-                && fn->nparams == 0) {
+        if (function_is_main(fn) && fn->nparams == 0) {
             gp_entry_main = fn;
         }
     }
@@ -1323,7 +1322,7 @@ static void print_klass_label(Class* klass) {
 // libc の外部シンボル（malloc 等）も変えない
 
 static bool is_entry_symbol(int len, char* name) {
-    return (len == 4 && !memcmp(name, "main", 4))
+    return name_is_main(name, len)
         || (len == 12 && !memcmp(name, "__spell_init", 12))
         || (len == 20 && !memcmp(name, "__spell_prelude_init", 20));
 }
@@ -2819,7 +2818,7 @@ static void emit_leaf_to_reg(Node* arg, char* reg) {
 // 呼び出し側の複写を省く。先行引数のスナップショットは維持する。
 static Node* forward_final_tuple_arg(Node* arg, Function* callee, int index) {
     if (!callee || callee->klass || callee->is_lambda || index >= callee->nparams
-            || (callee->len == 4 && memcmp(callee->name, "main", 4) == 0)
+            || function_is_main(callee)
             || callee->param_borrow[index] != BORROW_NONE
             || arg->kind != ND_TCOPY || !arg->temp_offset
             || !cg_tuple_eligible(arg->type)) {
@@ -6767,7 +6766,7 @@ static Node* mark_reachable(Function* prog) {
         if (fn->klass) {
             continue;
         }
-        if ((fn->len == 4 && !memcmp(fn->name, "main", 4))
+        if (function_is_main(fn)
                 || (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
                 || (fn->len == 20 && !memcmp(fn->name, "__spell_prelude_init", 20))) {
             mark_function(fn);
@@ -6877,7 +6876,7 @@ static bool emit_frameless_leaf(const Function* fn) {
     const Node* ret = fn->body;
     if (spell_debug_mode || fn->klass || fn->is_lambda
             || fn->nparams > 6   // 7個目以降の引数はスタック渡し
-            || (fn->len == 4 && !memcmp(fn->name, "main", 4))
+            || function_is_main(fn)
             || (fn->len >= 8 && !memcmp(fn->name, "__spell_", 8))
             || !fn->return_type || fn->return_type->kind != TY_INT
             || fn->drop_vars || fn->gen_flags || fn->inline_locals
@@ -7109,7 +7108,7 @@ void codegen(Function* prog) {
             printf(".Lspell_prelude_init_run:\n");
             printf("mov qword ptr [rip + __spell_prelude_init_done], 1\n");
         }
-        if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+        if (function_is_main(prog)) {
             // プロセスの入口: argc（rdi）と argv（rsi）を、プリミティブが
             // 読めるよう .bss へ退避する。引数レジスタはこの後も書き換え
             // られるため、プロローグより前に置く
@@ -7212,7 +7211,7 @@ void codegen(Function* prog) {
                 printf("mov [rbp-%d], rax\n", prog->local_def_self_offset);
             }
         }
-        if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+        if (function_is_main(prog)) {
             if (spell_run_mode) {
                 if (main_reentrant) {
                     printf("cmp qword ptr [rip + __spell_main_started], 0\n");
@@ -7240,11 +7239,11 @@ void codegen(Function* prog) {
         }
         if (cg_saved_location) {
             asm_emit_location_frame(cg_saved_location, false);
-            if (spell_run_mode && (prog->klass || !name_is(prog->name, prog->len, "main"))) {
+            if (spell_run_mode && !function_is_main(prog)) {
                 asm_emit_run_location(prog->name_tok, false, NULL);
             }
         }
-        if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+        if (function_is_main(prog)) {
             // prelude の初期化は利用者の初期化より先に
             // 走らせる。prelude のグローバルが、利用者のトップ
             // レベル文から使えるようにするため

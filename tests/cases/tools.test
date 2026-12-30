@@ -134,3 +134,22 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_utf8_lsp.py"
 
+
+=== lsp-cache
+# 意味トークンとホバーが、解析結果のキャッシュから fork せずに返ること
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_cache.py"
+
+=== lsp-builtins-generated
+# src/lsp/lsp_builtins.h が lib_docs_data.py から生成した内容と一致すること
+--- script
+"$PYTHON" "$TESTS/../tools/gen_lsp_builtins.py" --check
+
+=== lsp-completion
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_completion.py"
+
+=== lsp-signature
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_signature.py"
+

@@ -61,15 +61,15 @@ static int mark_count, mark_cap;
 typedef struct {
     int* v;
     int n, cap;
+    PtrMap index;
 } OffSet;
 
+static const void* offset_key(int off) {
+    return (const void*)((intptr_t)off * 2 + 1);
+}
+
 static bool offset_has(const OffSet* s, int off) {
-    for (int i = 0; i < s->n; i++) {
-        if (s->v[i] == off) {
-            return true;
-        }
-    }
-    return false;
+    return ptr_map_get(&s->index, offset_key(off)) != NULL;
 }
 
 static void offset_add(OffSet* s, int off) {
@@ -81,6 +81,7 @@ static void offset_add(OffSet* s, int off) {
         s->v = realloc(s->v, sizeof(int) * (size_t)s->cap);
     }
     s->v[s->n++] = off;
+    ptr_map_put(&s->index, offset_key(off), s);
 }
 
 typedef void (*Visit)(Node* n, void* ctx);
@@ -1127,8 +1128,11 @@ void nonneg_analyze(Function* fn) {
     free(s.m);
 done:
     free(scan.escaped.v);
+    ptr_map_free(&scan.escaped.index);
     free(scan.ints.v);
+    ptr_map_free(&scan.ints.index);
     free(scan.relevant.v);
+    ptr_map_free(&scan.relevant.index);
 }
 
 bool nonneg_proven(const Node* access) {

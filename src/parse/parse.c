@@ -24,34 +24,14 @@ bool is_top_level = false;
 
 // トップレベル関数の名前表。関数参照（関数名を値として使う）の解決に使う。
 // クラス表と同じく program() をまたいで残る（prelude の関数も対象になる）
-typedef struct FuncName FuncName;
-struct FuncName {
-    char* name;
-    int len;
-    FuncName* next;
-};
-static FuncName* func_names;
+static StrMap func_names;
 
 static void register_func_name(char* name, int len) {
-    for (FuncName* f = func_names; f; f = f->next) {
-        if (f->len == len && !memcmp(f->name, name, len)) {
-            return;
-        }
-    }
-    FuncName* f = calloc(1, sizeof(FuncName));
-    f->name = name;
-    f->len = len;
-    f->next = func_names;
-    func_names = f;
+    str_map_put(&func_names, name, len, name);
 }
 
 static bool is_func_name(char* name, int len) {
-    for (FuncName* f = func_names; f; f = f->next) {
-        if (f->len == len && !memcmp(f->name, name, len)) {
-            return true;
-        }
-    }
-    return false;
+    return str_map_get(&func_names, name, len) != NULL;
 }
 
 // ラムダ解析中の文脈。外側のスコープは、ラムダへ入った時点の locals 先頭への
@@ -85,12 +65,17 @@ static FnCtx* fn_ctx;
 static bool rw_head;
 // 利用者コードの関数から参照したグローバル名と、ファイル直下で代入した名前。
 // どの関数も使わないトップレベル変数を main のローカルにするのと、
-// `rw` の名前の検査に使う
-static RwName* names_used_by_funcs;
-static RwName* names_declared_top;
+// `rw` の名前の検査に使う。件数が増える名前の集合は、並び（list）を
+// 索引（index）で引く
+typedef struct {
+    RwName* list;
+    StrMap index;
+} NameSet;
+static NameSet names_used_by_funcs;
+static NameSet names_declared_top;
 static RwName* rw_pending;
 // prelude のグローバル。prelude の関数が使うので、利用者が代入しても格下げしない
-static RwName* prelude_globals;
+static NameSet prelude_globals;
 
 static RwName* name_find(RwName* list, const char* name, int len) {
     for (RwName* n = list; n; n = n->next) {
@@ -113,6 +98,32 @@ static void name_add(RwName** list, Token* tok) {
     *list = n;
 }
 
+static bool set_has(const NameSet* set, const char* name, int len) {
+    return str_map_get(&set->index, name, len) != NULL;
+}
+
+static void set_add(NameSet* set, Token* tok) {
+    if (set_has(set, tok->str, tok->len)) {
+        return;
+    }
+    RwName* n = calloc(1, sizeof(RwName));
+    n->name = tok->str;
+    n->len = tok->len;
+    n->tok = tok;
+    n->next = set->list;
+    set->list = n;
+    str_map_put(&set->index, n->name, n->len, n);
+}
+
+static void set_clear(NameSet* set) {
+    while (set->list) {
+        RwName* name = set->list;
+        set->list = name->next;
+        free(name);
+    }
+    str_map_free(&set->index);
+}
+
 static void fn_ctx_push(bool is_lambda) {
     FnCtx* c = calloc(1, sizeof(FnCtx));
     c->is_lambda = is_lambda;
@@ -126,10 +137,10 @@ static bool rw_global_declared(Token* tok) {
 
 static void note_top_decl(Node* node) {
     if (spell_loading_prelude && node->tok) {
-        name_add(&prelude_globals, node->tok);
+        set_add(&prelude_globals, node->tok);
     } else if (node->tok) {
         node->gvar_decl = true;
-        name_add(&names_declared_top, node->tok);
+        set_add(&names_declared_top, node->tok);
     }
 }
 
@@ -193,7 +204,7 @@ static void note_global_bind(Token* tok) {
 
 static void note_global_use(Token* tok) {
     if (fn_ctx && !spell_loading_prelude) {
-        name_add(&names_used_by_funcs, tok);
+        set_add(&names_used_by_funcs, tok);
     }
 }
 
@@ -209,13 +220,12 @@ struct CaptureHit {
 
 static bool find_outer(Token* tok, CaptureHit* hit) {
     for (LambdaParse* level = lambda_stack; level; level = level->outer) {
-        for (LVar* v = level->outer_locals; v; v = v->next) {
-            if (v->name && v->len == tok->len && !memcmp(v->name, tok->str, tok->len)) {
-                hit->level = level;
-                hit->lvar = v;
-                hit->cap = NULL;
-                return true;
-            }
+        LVar* v = sym_find(level->outer_locals, tok->str, tok->len);
+        if (v) {
+            hit->level = level;
+            hit->lvar = v;
+            hit->cap = NULL;
+            return true;
         }
         if (level->outer) {
             for (Capture* c = level->outer->captures; c; c = c->next) {
@@ -474,7 +484,7 @@ static ScopeVar* scope_end_collect() {
     LVar* v = locals;
     int guard = 0;
     while (v && v != mark && guard++ < 100000) {
-        if (v->name) {
+        if (v->name && !v->hidden) {
             ScopeVar* sv = calloc(1, sizeof(ScopeVar));
             sv->name = v->name;
             sv->len = v->len;
@@ -516,8 +526,9 @@ void note_top_all_locals() {
     if (!is_top_level) {
         return;
     }
-    for (LVar* v = locals; v; v = v->next) {
-        note_top_used(v->offset, v->array_len);
+    // スロットは後の束縛ほど後ろに取るので、先頭の終端が使用量になる
+    if (locals) {
+        note_top_used(locals->offset, locals->array_len);
     }
 }
 
@@ -559,12 +570,12 @@ static Node* fresh_var_node(Token* tok) {
 
 LVar* find_block_var(Token* tok) {
     LVar* mark = scope_marks ? scope_marks->head : NULL;
-    for (LVar* v = locals; v && v != mark; v = v->next) {
-        if (v->len == tok->len && !memcmp(v->name, tok->str, tok->len)) {
-            return v->implicit_read ? NULL : v;
-        }
+    LVar* v = find_lvar(tok);
+    // mark 以前の束縛はブロックの外のもの
+    if (!v || (mark && v->depth <= mark->depth) || v->implicit_read) {
+        return NULL;
     }
-    return NULL;
+    return v;
 }
 
 Node* declare_var(Token* tok, LVar* current) {
@@ -602,7 +613,7 @@ Node* declare_input_var(Token* tok) {
     target->input_decl = target->kind == ND_LVAR && !current;
     // 外の同名変数を隠す入力は型検査で止めるため、その名前はグローバルのままにする
     if (target->input_decl && !spell_loading_prelude) {
-        name_add(&names_used_by_funcs, tok);
+        set_add(&names_used_by_funcs, tok);
     }
     return target;
 }
@@ -713,7 +724,7 @@ bool target_is_unbound(Node* node) {
 }
 
 static bool is_implicit_slot(int offset) {
-    for (LVar* v = locals; v; v = v->next) {
+    for (LVar* v = locals; v && v->offset >= offset; v = v->next) {
         if (v->offset == offset) {
             return v->implicit_read;
         }
@@ -760,7 +771,7 @@ void keep_global_of_address(Node* place) {
         place = place->left_child;
     }
     if (place && place->kind == ND_GVAR && place->tok && !spell_loading_prelude) {
-        name_add(&names_used_by_funcs, place->tok);
+        set_add(&names_used_by_funcs, place->tok);
     }
 }
 
@@ -989,6 +1000,7 @@ Node* reserve_fixed_string(Token* tok, const char* text, int len, bool synthetic
     chars->str = (char*)text;
     chars->len = len;
     chars->line = tok->line;
+    chars->line_start = tok->line_start;
     Node* node = reserve_string(tok, chars);
     // 空の入力雛形だけは元の合成トークンが配列側に付く。
     node->val = synthetic_array_tok;
@@ -2121,16 +2133,20 @@ static void skip_to_stmt_boundary(bool consume_close) {
 
 // トークンのある行のインデント（行頭の空白の列数）。空白は1列、
 // タブは次の8の倍数の列まで進める（Python と同じ数え方）。
-// トークンの行番号から行頭を探すので、文字列トークン（str が
-// ソースを指さない）でも安全に呼べる
+// 字句解析が記録した行頭を使うので、文字列トークン（str が
+// ソースを指さない）でも安全に呼べる。行頭を持たない合成トークンは
+// 行番号から探す
 static int line_indent_of(Token* tok) {
-    char* p = src;
-    for (int line = 1; line < tok->line; line++) {
-        p = strchr(p, '\n');
-        if (!p) {
-            return 0;
+    char* p = tok->line_start;
+    if (!p) {
+        p = src;
+        for (int line = 1; line < tok->line; line++) {
+            p = strchr(p, '\n');
+            if (!p) {
+                return 0;
+            }
+            p++;
         }
-        p++;
     }
     int col = 0;
     while (*p == ' ' || *p == '\t') {
@@ -3331,7 +3347,8 @@ static Node* local_def(Token* kw) {
     expect("(");
     Type* param_types[MAX_PARAMS] = {};
     int param_borrow[MAX_PARAMS] = {};
-    int nparams = parse_params(param_types, param_borrow, NULL);
+    Token* param_tokens[MAX_PARAMS] = {};
+    int nparams = parse_params(param_types, param_borrow, param_tokens);
     if (nparams > MAX_PARAMS) {
         error_at(token_start(name), token_end(name), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
     }
@@ -3351,6 +3368,7 @@ static Node* local_def(Token* kw) {
     }
     Node* closure = lambda_frame_finish(&frame, body, nparams, param_types,
         param_borrow, return_type, kw);
+    memcpy(closure->func->param_tokens, param_tokens, sizeof(param_tokens));
     closure->func->name_tok = name;
     if (self && self->referenced) {
         closure->func->local_def_self_offset = self->offset;
@@ -3539,11 +3557,12 @@ Node* parse_fat_lambda(Token* kw) {
 
     Type* param_types[MAX_PARAMS] = {};
     int param_borrow[MAX_PARAMS] = {};
+    Token* param_tokens[MAX_PARAMS] = {};
     int nparams = 0;
     Type* return_type = NULL;
 
     if (consume("(")) {
-        nparams = parse_params(param_types, param_borrow, NULL);
+        nparams = parse_params(param_types, param_borrow, param_tokens);
         if (nparams > MAX_PARAMS) {
             error_at(token_start(kw), token_end(kw), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
         }
@@ -3561,6 +3580,7 @@ Node* parse_fat_lambda(Token* kw) {
             }
         }
         register_lvar(p);
+        param_tokens[0] = p;
         nparams = 1;
     }
 
@@ -3622,6 +3642,7 @@ Node* parse_fat_lambda(Token* kw) {
 
     Node* node = lambda_frame_finish(&frame, body, nparams, param_types,
             param_borrow, return_type, kw);
+    memcpy(node->func->param_tokens, param_tokens, sizeof(param_tokens));
     node->func->lambda_expr_body = expr_body;
     return node;
 }
@@ -4682,25 +4703,25 @@ static Promoted* find_promoted(Promoted* list, const char* name, int len) {
     return NULL;
 }
 
-static void promote_walk(Node* n, Promoted** list, int* end, RwName** seen) {
+static void promote_walk(Node* n, Promoted** list, int* end, StrMap* seen) {
     for (; n; n = n->next) {
         if (n->kind == ND_LAMBDA) {
             continue;
         }
-        if (n->kind == ND_GVAR && n->name && !name_find(*seen, n->name, n->len)) {
+        if (n->kind == ND_GVAR && n->name && !str_map_get(seen, n->name, n->len)) {
             // 最初の出現が束縛でない名前は、0 初期化のグローバルのままにする
             Token first = {.str = n->name, .len = n->len};
-            name_add(seen, &first);
+            str_map_put(seen, n->name, n->len, n);
             if (!n->gvar_decl) {
                 Token* keep = calloc(1, sizeof(Token));
                 *keep = first;
-                name_add(&names_used_by_funcs, keep);
+                set_add(&names_used_by_funcs, keep);
             }
         }
         if (n->kind == ND_GVAR && n->name
-                && !name_find(names_used_by_funcs, n->name, n->len)
-                && !name_find(prelude_globals, n->name, n->len)
-                && name_find(names_declared_top, n->name, n->len)) {
+                && !set_has(&names_used_by_funcs, n->name, n->len)
+                && !set_has(&prelude_globals, n->name, n->len)
+                && set_has(&names_declared_top, n->name, n->len)) {
             Promoted* p = find_promoted(*list, n->name, n->len);
             if (!p && layout_frame_slot_index(*end) < 900) {
                 p = calloc(1, sizeof(Promoted));
@@ -4755,7 +4776,7 @@ static void mark_all_gvars_used(Node* n) {
         return;
     }
     if (n->kind == ND_GVAR && n->tok) {
-        name_add(&names_used_by_funcs, n->tok);
+        set_add(&names_used_by_funcs, n->tok);
     }
     Node* children[] = { n->left_child, n->right_child, n->cond, n->then, n->els,
                          n->init, n->inc, n->body, n->args, n->named_args, n->unpack_stmt };
@@ -4830,8 +4851,9 @@ static int promote_top_vars(Node* block, int frame_end, Promoted** out_list) {
     mark_placeholder_gvars(block);
     Promoted* list = NULL;
     int end = frame_end > 0 ? frame_end : 0;
-    RwName* seen = NULL;
+    StrMap seen = {0};
     promote_walk(block, &list, &end, &seen);
+    str_map_free(&seen);
     if (out_list) {
         *out_list = list;
     }
@@ -4871,8 +4893,8 @@ Function* program() {
     locals = NULL;
     scope_reset();
     top_max_offset = 0;
-    names_used_by_funcs = NULL;
-    names_declared_top = NULL;
+    set_clear(&names_used_by_funcs);
+    set_clear(&names_declared_top);
     rw_pending = NULL;
     unbound_reads = NULL;
     fn_ctx = NULL;
@@ -5054,12 +5076,13 @@ Function* program() {
             tc_max_offset = promote_top_vars(tc_block, tc_max_offset, &promoted);
             // ローカルへ格下げされなかった名前は、ケースの終わりに
             // 解放してゼロへ戻すグローバルになる
-            for (RwName* n = names_declared_top; n; n = n->next) {
+            for (RwName* n = names_declared_top.list; n; n = n->next) {
                 if (!find_promoted(promoted, n->name, n->len)) {
                     case_reset_add(n->name, n->len);
                 }
             }
             // ローカルにした名前はグローバルの領域も確保しない
+            sym_reset(globals);
             for (LVar** slot = &globals; *slot;) {
                 LVar* var = *slot;
                 if (find_promoted(promoted, var->name, var->len)) {
@@ -5080,7 +5103,7 @@ Function* program() {
     }
     bool has_main = false;
     for (Function* fn = head.next; fn; fn = fn->next) {
-        if (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4)) {
+        if (function_is_main(fn)) {
             has_main = true;
         }
     }
@@ -5090,8 +5113,8 @@ Function* program() {
                  "ケースごとの処理は`@@`の後ろのトップレベルに書いてください");
     }
     for (RwName* n = rw_pending; n; n = n->next) {
-        if (!name_find(names_declared_top, n->name, n->len)
-                && !name_find(prelude_globals, n->name, n->len)) {
+        if (!set_has(&names_declared_top, n->name, n->len)
+                && !set_has(&prelude_globals, n->name, n->len)) {
             error_at(token_start(n->tok), token_end(n->tok), "`rw %.*s`の対象となる外の変数がありません", n->len, n->name);
         }
     }
@@ -5134,7 +5157,7 @@ Function* program() {
 // で、合成は結合後の全体に対して呼び出し側（main.c）が1回だけ行う
 Function* ensure_entry_point(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
-        if (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4)) {
+        if (function_is_main(fn)) {
             return prog;
         }
     }
@@ -5153,21 +5176,11 @@ Function* ensure_entry_point(Function* prog) {
 }
 
 static LVar* find_lvar(Token* tok) {
-    for (LVar* var = locals; var; var = var->next) {
-        if (var->len == tok->len && !memcmp(var->name, tok->str, tok->len)) {
-            return var;
-        }
-    }
-    return NULL;
+    return sym_find(locals, tok->str, tok->len);
 }
 
 static LVar* find_gvar(Token* tok) {
-    for (LVar* var = globals; var; var = var->next) {
-        if (var->len == tok->len && !memcmp(var->name, tok->str, tok->len)) {
-            return var;
-        }
-    }
-    return NULL;
+    return sym_find(globals, tok->str, tok->len);
 }
 
 Class* find_class(char* name, int len) {

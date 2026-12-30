@@ -841,6 +841,6 @@ void fuse_array_chains(Function* fn) {
         return;
     }
     int next = layout_next_frame_offset(fn->stack_size);
-    walk_scope_nodes(fn->body, fuse_chain, &next);
+    ast_walk_once(fn->body, fuse_chain, &next);
     fn->stack_size = layout_align_frame_bytes(next - layout_word_bytes());
 }

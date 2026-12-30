@@ -74,12 +74,42 @@ struct GenExchange {
     GenExchange* next;
 };
 
+// 退避束縛の候補の一覧。list を全件の処理に、index をスロット番号からの検索に使う
 typedef struct TempSlot TempSlot;
+typedef struct {
+    TempSlot* list;
+    PtrMap index;
+} TempSlots;
+
+// 読みを囲むノードの連鎖（内側から外側へ）。文の境界で切る
+typedef struct CopyPath CopyPath;
+struct CopyPath {
+    Node* node;
+    const CopyPath* parent;
+    CopyPath* next_alloc;
+};
+
+// 関数本体で各スロットが読まれる位置。node が NULL ならラムダによる捕捉
+typedef struct CopySite CopySite;
+struct CopySite {
+    Node* node;
+    const CopyPath* path;
+    bool by_ref;     // 捕捉が参照か
+    CopySite* next;
+};
+
+typedef struct {
+    PtrMap sites;    // スロット → CopySite の列
+    CopyPath* paths; // 解放するための一覧
+    bool isolated;   // 上書き時の解放用。分岐やブロックの値が使われる文脈も残す
+} CopyIndex;
 
 typedef struct GenScan GenScan;
 struct GenScan {
     Function* fn;
-    TempSlot* temps;
+    TempSlots temps;
+    CopyIndex copy_index; // gen_scan_owned_slot が作る
+    bool copy_indexed;
     GenHolder* holders;
     GenBind* binds;
     GenClearSite* clears;
@@ -225,7 +255,7 @@ static void gen_prepare_globals(Function* prog) {
         }
         gen_collect_walk(fn->body, fn);
         bool entry = (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
-            || (fn->len == 4 && !memcmp(fn->name, "main", 4)
+            || (name_is_main(fn->name, fn->len)
                 && fn->nparams == 0);
         if (entry) {
             gen_entries[gen_nentries++] = fn;
@@ -348,25 +378,112 @@ static bool gen_flat_value_class(Type* t) {
 }
 
 typedef struct {
-    IntSet* slots;   // 調べる値を持つスロット（途中で借りた一時スロットを含む）
-    bool grew;
+    IntSet* seen;    // 調べる値を持つスロット（途中で借りた一時スロットを含む）
+    int* slots;      // seen を見つけた順に並べたもの
+    int nslots;
+    int cap;
     bool unsafe;
     bool allow_rw;
-    Type* isolated_type;
 } GenCopyUse;
 
-typedef struct GenCopyPath GenCopyPath;
-struct GenCopyPath {
-    Node* node;
-    const GenCopyPath* parent;
-};
+static const void* copy_site_key(int off) {
+    return (const void*)((intptr_t)off + 1);
+}
 
-static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu);
+static void gen_copy_add_site(CopyIndex* ci, int off, Node* node,
+                              const CopyPath* path, bool by_ref) {
+    CopySite* site = calloc(1, sizeof(CopySite));
+    site->node = node;
+    site->path = path;
+    site->by_ref = by_ref;
+    site->next = ptr_map_get(&ci->sites, copy_site_key(off));
+    ptr_map_put(&ci->sites, copy_site_key(off), site);
+}
 
-static void gen_copy_walk_list(Node* n, const GenCopyPath* path, GenCopyUse* cu) {
-    for (; n && !cu->unsafe; n = n->next) {
-        gen_copy_walk(n, path, cu);
+static void gen_copy_index(Node* e, const CopyPath* path, CopyIndex* ci);
+
+static void gen_copy_index_list(Node* n, const CopyPath* path, CopyIndex* ci) {
+    for (; n; n = n->next) {
+        gen_copy_index(n, path, ci);
     }
+}
+
+static void gen_copy_index(Node* e, const CopyPath* path, CopyIndex* ci) {
+    if (!e) {
+        return;
+    }
+    if (e->kind == ND_LAMBDA) {
+        for (Capture* cap = e->captures; cap; cap = cap->next) {
+            if (!cap->src_is_env) {
+                gen_copy_add_site(ci, cap->src_offset, NULL, NULL, cap->by_ref);
+            }
+        }
+        return;
+    }
+    if (e->kind == ND_LVAR) {
+        gen_copy_add_site(ci, e->offset, e, path, false);
+    }
+    CopyPath* here = calloc(1, sizeof(CopyPath));
+    here->node = e;
+    here->parent = path;
+    here->next_alloc = ci->paths;
+    ci->paths = here;
+    gen_copy_index(e->left_child, here, ci);
+    if (e->right_child != e->args) {
+        gen_copy_index(e->right_child, here, ci);
+    }
+    gen_copy_index(e->cond, here, ci);
+    // 文の列。値として読まれる位置ではないので親を渡さない
+    const CopyPath* branch = ci->isolated && (path || e->kind == ND_CONDITIONAL)
+        ? here : NULL;
+    gen_copy_index_list(e->then, branch, ci);
+    gen_copy_index_list(e->els, branch, ci);
+    // ブロックの init は for / 内包表記を書き換える前の反復元で、評価は body の
+    // 側にある。辿ると値を単独で読んでいると数え、複製が解放されなくなる
+    if (e->kind == ND_BLOCK) {
+        for (Node* s = e->body; s; s = s->next) {
+            gen_copy_index(s, ci->isolated && path && !s->next ? here : NULL, ci);
+        }
+        if (ci->isolated) {
+            gen_copy_index_list(e->drop_frees, NULL, ci);
+        }
+        return;
+    }
+    gen_copy_index_list(e->init, NULL, ci);
+    gen_copy_index_list(e->inc, NULL, ci);
+    gen_copy_index_list(e->body, ci->isolated ? here : NULL, ci);
+    gen_copy_index_list(e->args, here, ci);
+    if (ci->isolated) {
+        gen_copy_index(e->reresolve, here, ci);
+    }
+}
+
+static void gen_copy_index_free(CopyIndex* ci) {
+    for (size_t i = 0; i < ci->sites.cap; i++) {
+        for (CopySite* site = ci->sites.pairs[i].key ? ci->sites.pairs[i].value : NULL; site;) {
+            CopySite* next = site->next;
+            free(site);
+            site = next;
+        }
+    }
+    ptr_map_free(&ci->sites);
+    while (ci->paths) {
+        CopyPath* next = ci->paths->next_alloc;
+        free(ci->paths);
+        ci->paths = next;
+    }
+}
+
+static void gen_copy_add_slot(GenCopyUse* cu, int off) {
+    if (iset_has(cu->seen, off)) {
+        return;
+    }
+    iset_add(&cu->seen, off);
+    if (cu->nslots == cu->cap) {
+        cu->cap = cu->cap ? cu->cap * 2 : 8;
+        cu->slots = realloc(cu->slots, cu->cap * sizeof(int));
+    }
+    cu->slots[cu->nslots++] = off;
 }
 
 // 呼び出し parent の位置 e（受け手か引数）が別名を外へ出さないか
@@ -406,10 +523,7 @@ static void gen_copy_use(Node* e, Node* parent, GenCopyUse* cu) {
     }
     if (parent && parent->kind == ND_ASSIGN && parent->right_child == e && parent->no_bind_copy
             && parent->left_child->kind == ND_LVAR && !parent->left_child->name) {
-        if (!iset_has(cu->slots, parent->left_child->offset)) {
-            iset_add(&cu->slots, parent->left_child->offset);
-            cu->grew = true;
-        }
+        gen_copy_add_slot(cu, parent->left_child->offset);
         return;
     }
     if (parent && (parent->kind == ND_VCOPY
@@ -447,7 +561,7 @@ static bool gen_scalar_read(Type* type) {
 
 // 上書きする場所の実体は、外からも式の途中からも使われていない必要が
 // ある。場所の読みはスカラー、複製、またはその場への束縛だけを認める。
-static bool gen_isolated_use(Node* e, const GenCopyPath* path, bool allow_store) {
+static bool gen_isolated_use(Node* e, const CopyPath* path, bool allow_store) {
     Node* root = e;
     while (path && gen_projection(path->node, e)) {
         e = path->node;
@@ -477,94 +591,101 @@ static bool gen_isolated_use(Node* e, const GenCopyPath* path, bool allow_store)
     }
 }
 
-static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu) {
-    if (!e || cu->unsafe) {
-        return;
+static void gen_copy_read(const CopySite* site, GenCopyUse* cu) {
+    Node* e = site->node;
+    Node* parent = site->path ? site->path->node : NULL;
+    // 入れ子の値フィールドを通る読みは、末端まで辿って別名の
+    // 有無を確かめる。排他的な rw の判定には従来の規則を使う。
+    if (cu->allow_rw || !parent || parent->kind != ND_MEMBER
+            || !gen_projection(parent, e) || !type_is_value_class(parent->type)
+            || !gen_isolated_use(e, site->path, false)) {
+        gen_copy_use(e, parent, cu);
     }
-    if (e->kind == ND_LAMBDA) {
-        for (Capture* cap = e->captures; cap; cap = cap->next) {
-            if (!cap->src_is_env && iset_has(cu->slots, cap->src_offset)
-                    && (cap->by_ref || cu->allow_rw || cu->isolated_type)) {
-                cu->unsafe = true;
+}
+
+// スロット off が持つ値クラスの複製を、そのスロットだけが指し続けるか。
+// ci は関数本体の索引
+static bool gen_copy_owned_slot(const CopyIndex* ci, int off, Type* type, bool allow_rw) {
+    if (!gen_flat_value_class(type)) {
+        return false;
+    }
+    GenCopyUse cu = { .allow_rw = allow_rw };
+    gen_copy_add_slot(&cu, off);
+    for (int i = 0; i < cu.nslots && !cu.unsafe; i++) {
+        for (CopySite* site = ptr_map_get(&ci->sites, copy_site_key(cu.slots[i]));
+                site && !cu.unsafe; site = site->next) {
+            if (site->node) {
+                gen_copy_read(site, &cu);
+            } else {
+                cu.unsafe = site->by_ref || allow_rw;
             }
         }
-        return;
     }
-    if (e->kind == ND_LVAR && iset_has(cu->slots, e->offset)) {
-        Node* parent = path ? path->node : NULL;
-        // 入れ子の値フィールドを通る読みは、末端まで辿って別名の
-        // 有無を確かめる。排他的な rw の判定には従来の規則を使う。
-        if (cu->isolated_type) {
-            cu->unsafe = !type_strict_equals(e->type, cu->isolated_type)
-                || !gen_isolated_use(e, path, true);
-        } else if (cu->allow_rw || !parent || parent->kind != ND_MEMBER
-                || !gen_projection(parent, e) || !type_is_value_class(parent->type)
-                || !gen_isolated_use(e, path, false)) {
-            gen_copy_use(e, parent, cu);
-        }
-        return;
-    }
-    GenCopyPath here = { e, path };
-    gen_copy_walk(e->left_child, &here, cu);
-    if (e->right_child != e->args) {
-        gen_copy_walk(e->right_child, &here, cu);
-    }
-    gen_copy_walk(e->cond, &here, cu);
-    // 文の列。値として読まれる位置ではないので親を渡さない
-    const GenCopyPath* branch = cu->isolated_type && (path || e->kind == ND_CONDITIONAL)
-        ? &here : NULL;
-    gen_copy_walk_list(e->then, branch, cu);
-    gen_copy_walk_list(e->els, branch, cu);
-    // ブロックの init は for / 内包表記を書き換える前の反復元で、評価は body の
-    // 側にある。辿ると値を単独で読んでいると数え、複製が解放されなくなる
-    if (e->kind == ND_BLOCK) {
-        for (Node* s = e->body; s && !cu->unsafe; s = s->next) {
-            gen_copy_walk(s, cu->isolated_type && path && !s->next ? &here : NULL, cu);
-        }
-        if (cu->isolated_type) {
-            gen_copy_walk_list(e->drop_frees, NULL, cu);
-        }
-        return;
-    }
-    gen_copy_walk_list(e->init, NULL, cu);
-    gen_copy_walk_list(e->inc, NULL, cu);
-    gen_copy_walk_list(e->body, cu->isolated_type ? &here : NULL, cu);
-    gen_copy_walk_list(e->args, &here, cu);
-    if (cu->isolated_type) {
-        gen_copy_walk(e->reresolve, &here, cu);
-    }
+    iset_free(cu.seen);
+    free(cu.slots);
+    return !cu.unsafe;
 }
 
-static bool gen_check_slot(Function* fn, int off, GenCopyUse* cu) {
-    cu->grew = true;
-    iset_add(&cu->slots, off);
-    while (cu->grew && !cu->unsafe) {
-        cu->grew = false;
-        gen_copy_walk_list(fn->body, NULL, cu);
+// 根のスロットの部分値が、外にも式の途中にも残らないか
+static bool gen_isolated_value_slot(Function* fn, const CopyIndex* ci, Node* root) {
+    if (root->offset <= layout_param_area_bytes(fn->nparams)
+            || !gen_flat_type_at(root->type, 0, true)) {
+        return false;
     }
-    while (cu->slots) {
-        IntSet* s = cu->slots;
-        cu->slots = s->next;
-        free(s);
+    for (CopySite* site = ptr_map_get(&ci->sites, copy_site_key(root->offset));
+            site; site = site->next) {
+        if (!site->node || !type_strict_equals(site->node->type, root->type)
+                || !gen_isolated_use(site->node, site->path, true)) {
+            return false;
+        }
     }
-    return !cu->unsafe;
+    return true;
 }
 
-// スロット off が持つ値クラスの複製を、そのスロットだけが指し続けるか
-static bool gen_copy_owned_slot(Function* fn, int off, Type* type, bool allow_rw) {
-    GenCopyUse cu = { .allow_rw = allow_rw };
-    return gen_flat_value_class(type) && gen_check_slot(fn, off, &cu);
-}
-
-bool gen_isolated_value_slot(Function* fn, Node* root) {
-    GenCopyUse cu = { .isolated_type = root->type };
-    return root->offset > layout_param_area_bytes(fn->nparams)
-        && gen_flat_type_at(root->type, 0, true)
-        && gen_check_slot(fn, root->offset, &cu);
+void gen_mark_isolated_stores(Function* fn, const IsolatedStore* stores) {
+    if (!stores) {
+        return;
+    }
+    CopyIndex ci = { .isolated = true };
+    gen_copy_index_list(fn->body, NULL, &ci);
+    // 同じ根に対する上書きが複数あっても、検査は一度で済ませる
+    PtrMap results = {0}; // 根のスロット → 1: 解放できる、2: できない
+    for (const IsolatedStore* s = stores; s; s = s->next) {
+        if (s->assign->drop_veto) {
+            continue;
+        }
+        const void* key = copy_site_key(s->root->offset);
+        intptr_t result = (intptr_t)ptr_map_get(&results, key);
+        if (!result) {
+            result = gen_isolated_value_slot(fn, &ci, s->root) ? 1 : 2;
+            ptr_map_put(&results, key, (void*)result);
+        }
+        if (result == 1) {
+            s->assign->drop_old = true;
+        }
+    }
+    ptr_map_free(&results);
+    gen_copy_index_free(&ci);
 }
 
 bool rw_value_class_slot(Function* fn, int off, Type* type) {
-    return gen_copy_owned_slot(fn, off, type, true);
+    if (!gen_flat_value_class(type)) {
+        return false;
+    }
+    CopyIndex ci = {0};
+    gen_copy_index_list(fn->body, NULL, &ci);
+    bool owned = gen_copy_owned_slot(&ci, off, type, true);
+    gen_copy_index_free(&ci);
+    return owned;
+}
+
+// この解析中は木の形が変わらないので、読み位置の索引は一度だけ作る
+static bool gen_scan_owned_slot(GenScan* gs, int off, Type* type) {
+    if (!gs->copy_indexed) {
+        gs->copy_indexed = true;
+        gen_copy_index_list(gs->fn->body, NULL, &gs->copy_index);
+    }
+    return gen_copy_owned_slot(&gs->copy_index, off, type, false);
 }
 
 // ---- 走査1: 保持変数の登録と束縛の分類 ----
@@ -580,7 +701,7 @@ static void gen_record_bind(GenScan* gs, Node* assign, GenHolder* h) {
     }
     bool is_gen = gen_is_generation_expr(rhs)
         || (type_is_value_class(h->type) && (assign->multi_move || temp_is_producer(rhs)) && !h->global
-            && gen_copy_owned_slot(gs->fn, h->off, h->type, false));
+            && gen_scan_owned_slot(gs, h->off, h->type));
     if (is_gen) {
         h->has_gen_bind = true;
     } else {
@@ -675,17 +796,12 @@ struct TempSlot {
     TempSlot* next;
 };
 
-static TempSlot* gen_temp_find(TempSlot* list, int slot) {
-    for (TempSlot* t = list; t; t = t->next) {
-        if (t->slot == slot) {
-            return t;
-        }
-    }
-    return NULL;
+static TempSlot* gen_temp_find(const TempSlots* temps, int slot) {
+    return ptr_map_get(&temps->index, (const void*)((intptr_t)slot + 1));
 }
 
 // 退避束縛の候補（一時スロットへの代入）を集める
-static void gen_temp_collect(Node* e, TempSlot** list) {
+static void gen_temp_collect(Node* e, TempSlots* temps) {
     if (!e) {
         return;
     }
@@ -696,32 +812,33 @@ static void gen_temp_collect(Node* e, TempSlot** list) {
             && e->left_child->kind == ND_LVAR && !e->left_child->name
             && !e->multi_bind && !e->multi_save && !e->multi_free) {
         int slot = e->left_child->offset;
-        if (!gen_temp_find(*list, slot)) {
+        if (!gen_temp_find(temps, slot)) {
             TempSlot* t = calloc(1, sizeof(TempSlot));
             t->slot = slot;
-            t->next = *list;
-            *list = t;
+            t->next = temps->list;
+            temps->list = t;
+            ptr_map_put(&temps->index, (const void*)((intptr_t)slot + 1), t);
         }
     }
-    gen_temp_collect(e->left_child, list);
-    gen_temp_collect(e->right_child, list);
-    gen_temp_collect(e->cond, list);
-    gen_temp_collect(e->then, list);
-    gen_temp_collect(e->els, list);
-    gen_temp_collect(e->init, list);
-    gen_temp_collect(e->inc, list);
-    gen_temp_collect(e->body, list);
-    gen_temp_collect(e->args, list);
-    gen_temp_collect(e->next, list);
+    gen_temp_collect(e->left_child, temps);
+    gen_temp_collect(e->right_child, temps);
+    gen_temp_collect(e->cond, temps);
+    gen_temp_collect(e->then, temps);
+    gen_temp_collect(e->els, temps);
+    gen_temp_collect(e->init, temps);
+    gen_temp_collect(e->inc, temps);
+    gen_temp_collect(e->body, temps);
+    gen_temp_collect(e->args, temps);
+    gen_temp_collect(e->next, temps);
     if (e->drop_frees) {
-        gen_temp_collect(e->drop_frees, list);
+        gen_temp_collect(e->drop_frees, temps);
     }
 }
 
 // スロットの読みの位置を親ノードで判定し、保持しうる位置が
 // あれば bad にする。再退避先の一時スロットは、その透過性が
 // 確定してから判定するため、呼び出し側で固定点を回す
-static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
+static void gen_temp_check_reads(Node* e, Node* parent, const TempSlots* temps) {
     if (!e) {
         return;
     }
@@ -731,7 +848,7 @@ static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
             if (cap->src_is_env) {
                 continue;
             }
-            TempSlot* t = gen_temp_find(list, cap->src_offset);
+            TempSlot* t = gen_temp_find(temps, cap->src_offset);
             if (t) {
                 t->bad = true;
             }
@@ -739,7 +856,7 @@ static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
         return;
     }
     if (e->kind == ND_LVAR) {
-        TempSlot* t = gen_temp_find(list, e->offset);
+        TempSlot* t = gen_temp_find(temps, e->offset);
         if (t && parent) {
             bool is_target = parent->kind == ND_ASSIGN
                 && parent->left_child == e;
@@ -770,7 +887,7 @@ static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
                         && parent->left_child->kind == ND_LVAR
                         && !parent->left_child->name) {
                     // 別の一時スロットへの再退避: 退避先が透過なら安全
-                    TempSlot* dst = gen_temp_find(list,
+                    TempSlot* dst = gen_temp_find(temps,
                         parent->left_child->offset);
                     safe = dst && dst->transparent;
                 }
@@ -782,7 +899,7 @@ static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
     }
     if (e->kind == ND_ASSIGN && parent && e->left_child
             && e->left_child->kind == ND_LVAR) {
-        TempSlot* t = gen_temp_find(list, e->left_child->offset);
+        TempSlot* t = gen_temp_find(temps, e->left_child->offset);
         // 退避束縛そのものが式の被演算子になっている形（連鎖比較
         // の中間オペランド退避が比較＝メソッド呼び出しの被演算子
         // になる）: 束縛式の値はそのまま親の位置へ流れるため、
@@ -811,7 +928,7 @@ static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
                     && parent->left_child
                     && parent->left_child->kind == ND_LVAR
                     && !parent->left_child->name) {
-                TempSlot* dst = gen_temp_find(list,
+                TempSlot* dst = gen_temp_find(temps,
                     parent->left_child->offset);
                 safe = dst && dst->transparent;
             }
@@ -825,30 +942,31 @@ static void gen_temp_check_reads(Node* e, Node* parent, TempSlot* list) {
         char* gname;
         int glen;
         if (addr_owner(e, &off, &gname, &glen) && !gname) {
-            TempSlot* t = gen_temp_find(list, off);
+            TempSlot* t = gen_temp_find(temps, off);
             if (t) {
                 t->bad = true;
             }
         }
     }
-    gen_temp_check_reads(e->left_child, e, list);
-    gen_temp_check_reads(e->right_child, e, list);
-    gen_temp_check_reads(e->cond, e, list);
-    gen_temp_check_reads(e->then, e, list);
-    gen_temp_check_reads(e->els, e, list);
-    gen_temp_check_reads(e->init, e, list);
-    gen_temp_check_reads(e->inc, e, list);
-    gen_temp_check_reads(e->body, e, list);
-    gen_temp_check_reads(e->args, e, list);
-    gen_temp_check_reads(e->next, e, list);
+    gen_temp_check_reads(e->left_child, e, temps);
+    gen_temp_check_reads(e->right_child, e, temps);
+    gen_temp_check_reads(e->cond, e, temps);
+    gen_temp_check_reads(e->then, e, temps);
+    gen_temp_check_reads(e->els, e, temps);
+    gen_temp_check_reads(e->init, e, temps);
+    gen_temp_check_reads(e->inc, e, temps);
+    gen_temp_check_reads(e->body, e, temps);
+    gen_temp_check_reads(e->args, e, temps);
+    gen_temp_check_reads(e->next, e, temps);
     if (e->drop_frees) {
-        gen_temp_check_reads(e->drop_frees, e, list);
+        gen_temp_check_reads(e->drop_frees, e, temps);
     }
 }
 
-static TempSlot* gen_transparent_temps(Function* fn) {
-    TempSlot* list = NULL;
-    gen_temp_collect(fn->body, &list);
+static TempSlots gen_transparent_temps(Function* fn) {
+    TempSlots temps = {0};
+    gen_temp_collect(fn->body, &temps);
+    TempSlot* list = temps.list;
     // 全スロットを透過と仮置きし、悪い読みが見つかったものと、
     // 悪いスロットへ再退避するものを単調に落とす
     for (TempSlot* t = list; t; t = t->next) {
@@ -860,7 +978,7 @@ static TempSlot* gen_transparent_temps(Function* fn) {
         for (TempSlot* t = list; t; t = t->next) {
             t->bad = false;
         }
-        gen_temp_check_reads(fn->body, NULL, list);
+        gen_temp_check_reads(fn->body, NULL, &temps);
         for (TempSlot* t = list; t; t = t->next) {
             if (t->transparent && t->bad) {
                 t->transparent = false;
@@ -868,7 +986,7 @@ static TempSlot* gen_transparent_temps(Function* fn) {
             }
         }
     }
-    return list;
+    return temps;
 }
 
 // ---- 走査2: エスケープ事象の注釈 ----
@@ -1093,9 +1211,8 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
                             && rhs->len == t->len
                             && !memcmp(rhs->name, t->name, t->len)));
                 bool stash = t->kind == ND_LVAR && !t->name
-                    && gs->temps
-                    && gen_temp_find(gs->temps, t->offset)
-                    && gen_temp_find(gs->temps, t->offset)->transparent;
+                    && gen_temp_find(&gs->temps, t->offset)
+                    && gen_temp_find(&gs->temps, t->offset)->transparent;
                 if (!self_bind && !stash) {
                     gen_bare_read(rhs, gs, true);
                 }
@@ -1108,9 +1225,8 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
                 // 届ける側の内側の束縛ごとに判定される）
                 Node* t = e->left_child;
                 bool stash = t->kind == ND_LVAR && !t->name
-                    && gs->temps
-                    && gen_temp_find(gs->temps, t->offset)
-                    && gen_temp_find(gs->temps, t->offset)->transparent;
+                    && gen_temp_find(&gs->temps, t->offset)
+                    && gen_temp_find(&gs->temps, t->offset)->transparent;
                 if (stash) {
                     gen_scan_expr(rhs, gs);
                 } else {
@@ -1785,7 +1901,7 @@ static void gen_analysis_fn(Function* fn) {
             int i = layout_param_index(h->off);
             if (h->is_param && !h->has_other_bind && i >= 0 && i < fn->nparams && i < MAX_PARAMS
                     && h->off == layout_param_offset(i) && fn->param_borrow[i] == BORROW_NONE
-                    && gen_copy_owned_slot(fn, h->off, h->type, false)) {
+                    && gen_scan_owned_slot(&gs, h->off, h->type)) {
                 DropVar* dv = calloc(1, sizeof(DropVar));
                 dv->offset = h->off;
                 dv->type = h->type;
@@ -1875,11 +1991,13 @@ static void gen_analysis_fn(Function* fn) {
     // 死亡地点: スコープ終了
     GenScopeCtx ctx;
     ctx.gs = &gs;
-    walk_scope_nodes(fn->body, gen_scope_drop_node, &ctx);
+    ast_walk_once(fn->body, gen_scope_drop_node, &ctx);
     // Pos 添字の一時スロット
     Node* body_holder = fn->body;
     (void)body_holder;
     gen_stash_list(&fn->body, &gs);
+    gen_copy_index_free(&gs.copy_index);
+    ptr_map_free(&gs.temps.index);
 }
 
 void gen_analysis(Function* prog) {

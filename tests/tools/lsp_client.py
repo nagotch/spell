@@ -15,7 +15,8 @@ SERVER = Path(__file__).resolve().parents[2] / "src" / "spell-lsp"
 
 
 class LspClient:
-    def __init__(self, encodings=None, cwd=None, timeout=30.0, server=None, env=None):
+    def __init__(self, encodings=None, cwd=None, timeout=30.0, server=None, env=None,
+                 signature_offsets=False):
         self.timeout = timeout
         self.proc = subprocess.Popen([str(server or SERVER)], stdin=subprocess.PIPE, env=env,
                                      stdout=subprocess.PIPE, cwd=cwd)
@@ -25,6 +26,10 @@ class LspClient:
         caps = {}
         if encodings is not None:
             caps = {"general": {"positionEncodings": encodings}}
+        if signature_offsets:
+            caps["textDocument"] = {"signatureHelp": {"signatureInformation": {
+                "parameterInformation": {"labelOffsetSupport": True},
+            }}}
         self.init = self.request("initialize", {"capabilities": caps})
 
     # --- 送受信 ---
@@ -114,6 +119,34 @@ class LspClient:
             "textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
         return reply.get("result")
 
+    def _position_request(self, method, uri, line, character, **extra):
+        params = {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
+        params.update(extra)
+        reply = self.request(method, params)
+        assert "error" not in reply, reply
+        return reply.get("result")
+
+    def completion(self, uri, line, character, trigger=None):
+        context = {"triggerKind": 2, "triggerCharacter": trigger} if trigger else {"triggerKind": 1}
+        return self._position_request("textDocument/completion", uri, line, character,
+                                      context=context)
+
+    def signature_help(self, uri, line, character):
+        return self._position_request("textDocument/signatureHelp", uri, line, character)
+
+    def semantic_tokens(self, uri):
+        reply = self.request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}})
+        return reply["result"]["data"]
+
+    def child_faults(self):
+        """サーバーが回収し終えた子プロセスの累積ページフォルト数。
+
+        解析のために fork すると増えるので、要求の前後で変わらなければ
+        fork せずに答えたことが分かる（Linux の /proc/<pid>/stat の cminflt）。
+        """
+        stat = Path("/proc", str(self.proc.pid), "stat").read_text()
+        return int(stat[stat.rindex(")") + 2:].split()[8])
+
     def close(self):
         try:
             self.request("shutdown")
@@ -130,6 +163,18 @@ class LspClient:
 
     def __exit__(self, *exc):
         self.close()
+
+
+CURSOR = "‸"
+
+
+def mark(source, encoding):
+    """本文中の印 ‸ を取り除き、(本文, 行, 列) を返す。列は encoding の単位。"""
+    offset = source.index(CURSOR)
+    text = source[:offset] + source[offset + len(CURSOR):]
+    before = source[:offset]
+    line_start = before.rfind("\n") + 1
+    return text, before.count("\n"), col_units(before[line_start:], encoding)
 
 
 def col_units(text, encoding):

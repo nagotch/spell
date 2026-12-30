@@ -59,8 +59,17 @@ typedef struct {
     bool captured;    // by-ref の捕捉
     bool unknown;     // 指す先の分からない場所への書き込み（strict のみ）
     bool value_captured; // 値で捕捉した変数の中身への書き込み（要約には残さない）
-    IntSet* locals;   // この式が貸して書かせるローカル（要約には残さない）
+    PtrMap locals;    // この式が貸して書かせるローカル（要約には残さない）
 } Effect;
+
+// ローカルのスロット番号を Effect.locals のキーにする（キーは NULL 以外）
+static const void* local_key(int offset) {
+    return (const void*)((intptr_t)offset + 1);
+}
+
+static bool effect_has_local(const Effect* e, int offset) {
+    return ptr_map_get(&e->locals, local_key(offset)) != NULL;
+}
 
 static bool effect_add_name(Effect* e, int id) {
     if (id / 64 >= e->words) {
@@ -86,16 +95,12 @@ static bool effect_is_empty(const Effect* e) {
             return false;
         }
     }
-    return !e->params && !e->captured && !e->unknown && !e->locals;
+    return !e->params && !e->captured && !e->unknown && !e->locals.count;
 }
 
 static void effect_free(Effect* e) {
     free(e->names);
-    while (e->locals) {
-        IntSet* s = e->locals;
-        e->locals = s->next;
-        free(s);
-    }
+    ptr_map_free(&e->locals);
     memset(e, 0, sizeof(*e));
 }
 
@@ -274,8 +279,8 @@ static bool effect_write_as(Effect* e, Function* fn, Node* place, bool rebind) {
         }
     } else if (place->kind == ND_CAPVAR) {
         e->value_captured = true;
-    } else if (place->kind == ND_LVAR && place->name && !iset_has(e->locals, place->offset)) {
-        iset_add(&e->locals, place->offset);
+    } else if (place->kind == ND_LVAR && place->name) {
+        ptr_map_put(&e->locals, local_key(place->offset), e);
     }
     return changed;
 }
@@ -371,27 +376,10 @@ static void effect_scan_node(Node* n, void* ctx) {
     es->changed |= effect_call(es->effect, es->fn, n);
 }
 
-typedef void (*EffectNodeFn)(Node* n, void* ctx);
-
-static void walk_effect_nodes(Node* list, EffectNodeFn fn, void* ctx) {
-    for (Node* n = list; n; n = n->next) {
-        fn(n, ctx);
-        walk_effect_nodes(n->left_child, fn, ctx);
-        walk_effect_nodes(n->right_child, fn, ctx);
-        walk_effect_nodes(n->cond, fn, ctx);
-        walk_effect_nodes(n->then, fn, ctx);
-        walk_effect_nodes(n->els, fn, ctx);
-        walk_effect_nodes(n->init, fn, ctx);
-        walk_effect_nodes(n->inc, fn, ctx);
-        walk_effect_nodes(n->args, fn, ctx);
-        walk_effect_nodes(n->body, fn, ctx);
-    }
-}
-
 static void effect_of_list(Effect* e, Function* fn, Node* list) {
     if (list) {
         EffectScan es = { fn, e, false, false };
-        walk_effect_nodes(list, effect_scan_node, &es);
+        ast_walk(list, effect_scan_node, &es);
     }
 }
 
@@ -446,7 +434,7 @@ static bool place_conflicts(Function* fn, Node* place, const Effect* e) {
             if (by_ref_param_of(fn, place) >= 0) {
                 return !has_field || e->params;
             }
-            if (iset_has(e->locals, place->offset)) {
+            if (effect_has_local(e, place->offset)) {
                 return true;
             }
             if (!place->name) {
@@ -757,7 +745,7 @@ static bool borrow_conflicts(Function* fn, Node* place, const Effect* e) {
                 return e->params || e->captured || effect_writes_global(e)
                     || (strict && effect_writes_container(e, place->type));
             }
-            if (iset_has(e->locals, p->offset)) {
+            if (effect_has_local(e, p->offset)) {
                 return true;
             }
             // ループ変数は、グローバルの配列の要素を借りていることがある
@@ -901,7 +889,7 @@ static bool receiver_at_risk(Function* fn, Node* receiver, const Effect* args,
     // 引数の評価は、受け手の持ち主であるローカルを直接書き換えることがある
     Node* root = path_root(receiver);
     if (borrow_conflicts(fn, receiver, args) && (effect_may_release(fn, args, receiver->type)
-            || (root && root->kind == ND_LVAR && iset_has(args->locals, root->offset)))) {
+            || (root && root->kind == ND_LVAR && effect_has_local(args, root->offset)))) {
         return true;
     }
     if (summary && borrow_conflicts(fn, receiver, summary)
@@ -1082,7 +1070,7 @@ static void detach_iteration(Function* fn, Node* block) {
     // 呼び出し先ではピンが効かないので、ro 引数と同様に衝突を調べる。
     Effect calls = { 0 };
     EffectScan scan = { fn, &calls, false, false };
-    walk_effect_nodes(loop->then, scan_iteration_call, &scan);
+    ast_walk(loop->then, scan_iteration_call, &scan);
     for (Node* s = block->body; s != loop; s = s->next) {
         if (s->transfer_kind != TRANSFER_BORROW) {
             continue;
@@ -1093,7 +1081,7 @@ static void detach_iteration(Function* fn, Node* block) {
             Effect setup = { 0 };
             EffectScan setup_scan = { fn, &setup, false, false };
             for (Node* later = s->next; later != loop; later = later->next) {
-                walk_effect_nodes(later->right_child, scan_iteration_call, &setup_scan);
+                ast_walk(later->right_child, scan_iteration_call, &setup_scan);
             }
             snapshot = borrow_conflicts(fn, s->right_child, &setup);
             effect_free(&setup);
@@ -1207,12 +1195,12 @@ static void effect_summaries(Function* prog) {
                 continue;
             }
             EffectScan es = { fn, &fn_effect(fn)->effect, true, false };
-            walk_effect_nodes(fn->body, effect_scan_node, &es);
+            ast_walk(fn->body, effect_scan_node, &es);
             changed |= es.changed;
         }
         for (Function* fn = prog; fn; fn = fn->next) {
             if (fn_body_checked(fn)) {
-                walk_effect_nodes(fn->body, mark_fn_value, &changed);
+                ast_walk(fn->body, mark_fn_value, &changed);
             }
         }
     }
@@ -1221,7 +1209,7 @@ static void effect_summaries(Function* prog) {
 static void detach_nodes(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn_body_checked(fn)) {
-            walk_effect_nodes(fn->body, detach_node, fn);
+            ast_walk(fn->body, detach_node, fn);
         }
     }
 }
@@ -1237,7 +1225,7 @@ static void main_scan_node(Node* n, void* ctx) {
     MainScan* s = ctx;
     if ((n->kind == ND_FUNCALL && !n->builtin && !n->klass) || n->kind == ND_FUNCREF) {
         Function* t = n->func ? n->func : find_plain_function(s->prog, n->name, n->len);
-        s->found |= t && !t->klass && t->len == 4 && !memcmp(t->name, "main", 4);
+        s->found |= function_is_main(t);
     }
 }
 
@@ -1247,7 +1235,7 @@ bool program_uses_main(Function* prog) {
     MainScan s = { prog, false };
     for (Function* fn = prog; fn && !s.found; fn = fn->next) {
         if (fn_body_checked(fn)) {
-            walk_effect_nodes(fn->body, main_scan_node, &s);
+            ast_walk(fn->body, main_scan_node, &s);
         }
     }
     return s.found;
@@ -1263,7 +1251,7 @@ bool program_uses_main(Function* prog) {
 bool effect_lambda_writes_captures(Function* lambda) {
     Effect e = { 0 };
     EffectScan es = { lambda, &e, true, false };
-    walk_effect_nodes(lambda->body, effect_scan_node, &es);
+    ast_walk(lambda->body, effect_scan_node, &es);
     bool writes = e.value_captured;
     effect_free(&e);
     return writes;
@@ -1350,7 +1338,7 @@ static bool source_stable(Function* fn, Node* var, const Effect* e, int depth) {
 // 変わらないか。allow_def なら、変数への代入が1つだけの定義は数えない
 bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def) {
     ByRefScan by_ref = { offset, false };
-    walk_effect_nodes(fn->body, by_ref_scan_node, &by_ref);
+    ast_walk(fn->body, by_ref_scan_node, &by_ref);
     if (by_ref.found) {
         return false;
     }
@@ -1367,9 +1355,9 @@ bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def) {
     if (!allow_def) {
         node->next = NULL;
     }
-    walk_effect_nodes(node, stable_scan_node, &s);
+    ast_walk(node, stable_scan_node, &s);
     node->next = next;
-    bool stable = !s.shared && !e.value_captured && !iset_has(e.locals, offset)
+    bool stable = !s.shared && !e.value_captured && !effect_has_local(&e, offset)
         && !(param && (e.params >> pi & 1))
         && (!allow_def || s.defs <= (param ? 0 : 1));
     if (stable && is_borrow_local(fn, offset)) {
@@ -1395,7 +1383,7 @@ void effect_analysis(Function* prog) {
         before = alias_capture_count;
         for (Function* fn = prog; fn; fn = fn->next) {
             if (fn_body_checked(fn)) {
-                walk_effect_nodes(fn->body, mark_alias_capture, fn);
+                ast_walk(fn->body, mark_alias_capture, fn);
             }
         }
     }

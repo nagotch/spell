@@ -227,7 +227,7 @@ char* asm_shorten_labels(char* src) {
     // その番号は飛ばす
     int next_no = 1;
     for (int d = 0; d < ndefs; d++) {
-        if (defs[d].len == 4 && !memcmp(defs[d].name, "main", 4)) {
+        if (name_is_main(defs[d].name, defs[d].len)) {
             continue;
         }
         if ((defs[d].len >= 11 && !memcmp(defs[d].name, "__rt_spell_", 11))

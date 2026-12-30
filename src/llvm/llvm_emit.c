@@ -92,6 +92,7 @@ static void unsupported(const char* fmt, ...) {
 typedef struct {
     char s[40];
     char t;
+    bool local_slot; // ポインタがこの関数の alloca を直接指す
 } V;
 
 static V v_const(long x) {
@@ -221,17 +222,13 @@ static bool is_fn_named(Function* fn, const char* name) {
         && !memcmp(fn->name, name, (size_t)fn->len);
 }
 
-static bool is_main(Function* fn) {
-    return !fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4);
-}
-
 static bool is_prelude_init(Function* fn) { return is_fn_named(fn, "__spell_prelude_init"); }
 
 // 利用者のコードも main を呼ぶ。本体はふつうの関数として出し、@main はそれを呼ぶ
 static bool main_reentrant;
 
 // main の本体が、そのままプロセスの入口になるか
-static bool is_entry(Function* fn) { return is_main(fn) && !main_reentrant; }
+static bool is_entry(Function* fn) { return function_is_main(fn) && !main_reentrant; }
 
 // ---- 関数ごとの状態 ----
 
@@ -260,8 +257,13 @@ static Function* cur_fn;
 static bool unchecked_index; // cur_fn の添え字は検査しない
 static Buf entry_buf; // alloca
 static Buf body_buf;
+static V pending_clear; // 次の命令が読む前に上書きするなら出さない
+static size_t prelude_call_start, prelude_call_size;
+static bool prelude_call_in_body;
+static bool prelude_called_directly;
 static Slot* slots;
 static int slot_count, slot_cap;
+static PtrMap slot_indices; // オフセットから、出力順の配列の位置を引く
 static bool terminated;
 static int cur_label;
 static int entry_label;
@@ -314,9 +316,11 @@ static void fn_begin(Function* fn) {
     unchecked_index = index_unchecked(fn);
     entry_buf.n = 0;
     body_buf.n = 0;
+    pending_clear = (V){0};
     if (entry_buf.p) entry_buf.p[0] = 0;
     if (body_buf.p) body_buf.p[0] = 0;
     slot_count = 0;
+    ptr_map_free(&slot_indices);
     terminated = false;
     loops = NULL;
     scope = NULL;
@@ -327,7 +331,19 @@ static void fn_begin(Function* fn) {
 
 static int new_id(void) { return uid++; }
 
+static bool clear_is_pending(V place) {
+    return place.local_slot && !strcmp(pending_clear.s, place.s);
+}
+
+static void flush_pending_clear(void) {
+    if (pending_clear.local_slot) {
+        buf_printf(&body_buf, "  store ptr zeroinitializer, ptr %s\n", pending_clear.s);
+        pending_clear = (V){0};
+    }
+}
+
 static void emit_label(int id) {
+    flush_pending_clear();
     buf_printf(&body_buf, "L%d:\n", id);
     terminated = false;
     cur_label = id;
@@ -342,6 +358,7 @@ static void ensure_open(void) {
 
 static void ln(const char* fmt, ...) {
     ensure_open();
+    flush_pending_clear();
     va_list ap;
     va_start(ap, fmt);
     buf_puts(&body_buf, "  ");
@@ -352,6 +369,7 @@ static void ln(const char* fmt, ...) {
 
 static void term(const char* fmt, ...) {
     ensure_open();
+    flush_pending_clear();
     va_list ap;
     va_start(ap, fmt);
     buf_puts(&body_buf, "  ");
@@ -555,13 +573,13 @@ static int instance_bytes(Type* type, Class* klass) {
 
 // ---- スロット（ローカル変数） ----
 
+static const void* slot_key(int offset) {
+    return (const void*)((intptr_t)offset * 2 + 1);
+}
+
 static Slot* find_slot(int offset) {
-    for (int i = 0; i < slot_count; i++) {
-        if (slots[i].offset == offset) {
-            return &slots[i];
-        }
-    }
-    return NULL;
+    uintptr_t index = (uintptr_t)ptr_map_get(&slot_indices, slot_key(offset));
+    return index ? &slots[index - 1] : NULL;
 }
 
 static Slot* get_slot(int offset, char kind) {
@@ -574,6 +592,7 @@ static Slot* get_slot(int offset, char kind) {
         slots = realloc(slots, sizeof(*slots) * (size_t)slot_cap);
     }
     s = &slots[slot_count++];
+    ptr_map_put(&slot_indices, slot_key(offset), (void*)(uintptr_t)slot_count);
     *s = (Slot){.offset = offset, .kind = kind == 'b' ? 'i' : kind};
     return s;
 }
@@ -589,7 +608,7 @@ static void emit_slot_allocas(Buf* out) {
 static V slot_ptr(int offset, char kind) {
     Slot* s = get_slot(offset, kind);
     s->wide |= kind == '2';
-    V v = {.t = 'p'};
+    V v = {.t = 'p', .local_slot = true};
     snprintf(v.s, sizeof(v.s), "%%s%d", s->offset);
     return v;
 }
@@ -851,6 +870,9 @@ static V byte_addr(V ptr, long offset) {
 
 static void store_place(V addr, char kind, V value) {
     value = coerce(value, kind);
+    if (kind == 'p' && clear_is_pending(addr)) {
+        pending_clear = (V){0};
+    }
     ln("store %s %s, ptr %s", kind_ty(kind), value.s, addr.s);
 }
 
@@ -1602,6 +1624,7 @@ static V emit_call(const char* name, V* args, const char* kinds, int nargs,
 static V call_function(Node* call, Function* fn, V* args, int nargs) {
     char name[40], kinds[MAX_PARAMS];
     snprintf(name, sizeof(name), "@f%d", fn_id(fn));
+    prelude_called_directly |= is_prelude_init(fn);
     for (int i = 0; i < nargs; i++) {
         kinds[i] = param_kind(fn, i);
     }
@@ -2152,6 +2175,14 @@ static bool can_drop(Type* type) {
 }
 
 static void clear_place(V place, char kind) {
+    if (kind == 'p' && place.local_slot) {
+        if (!clear_is_pending(place)) {
+            ensure_open();
+            flush_pending_clear();
+            pending_clear = place;
+        }
+        return;
+    }
     ln("store %s zeroinitializer, ptr %s", kind_ty(kind), place.s);
 }
 
@@ -2407,6 +2438,10 @@ static void emit_value_helpers(void) {
 }
 
 static void release_value(V place, char kind, Type* type) {
+    // 直前のクリアとの間に命令がないので、ここで読むのは空のスロット
+    if (kind == 'p' && clear_is_pending(place)) {
+        return;
+    }
     V value = load_place(place, kind);
     if (is_str_type(type)) {
         rt_call('v', "spell_str_release", "p", value);
@@ -2434,7 +2469,7 @@ static void release_instance(V place, Type* type, int flag) {
         term("br i1 %s, label %%L%d, label %%L%d", owned.s, live, done);
         emit_label(live);
     }
-    drop_value(load_place(place, 'p'), type);
+    release_value(place, 'p', type);
     if (flag) {
         clear_place(flag_place(flag), 'i');
         br(done);
@@ -2726,6 +2761,8 @@ static void gen_return(Node* node) {
     }
     release_scopes(NULL);
     release_locals(cur_fn->drop_vars);
+    // 残ったクリアはこの関数のスタックに対する最後のアクセス
+    pending_clear = (V){0};
     restore_location();
     if (cur_ret == 'v') {
         term("ret void");
@@ -3368,10 +3405,19 @@ static void emit_function_value_adapters(void) {
     }
 }
 
+static void append_function_body(void) {
+    if (prelude_call_in_body) {
+        prelude_call_start += out_fns.n;
+        prelude_call_in_body = false;
+    }
+    buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
+}
+
 static void finish_function(Function* fn, bool is_internal) {
     // 末尾に落ちたときの戻り
     if (!terminated) {
         release_locals(fn->drop_vars);
+        pending_clear = (V){0};
         restore_location();
         if (cur_ret == 'v') {
             term("ret void");
@@ -3392,7 +3438,7 @@ static void finish_function(Function* fn, bool is_internal) {
     buf_printf(&out_fns, "%s {\nL%d:\n", debug_checks ? " #8" : "", entry_label);
     emit_slot_allocas(&out_fns);
     buf_putn(&out_fns, entry_buf.p ? entry_buf.p : "", entry_buf.n);
-    buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
+    append_function_body();
     buf_puts(&out_fns, "}\n\n");
 }
 
@@ -3498,7 +3544,14 @@ static void emit_entry_inits(void) {
                     && !memcmp(f->name, inits[i], (size_t)f->len)) {
                 Buf nm = {0};
                 fn_name(&nm, f);
+                size_t start = body_buf.n;
                 ln("call void %s()", nm.p);
+                if (is_prelude_init(f)) {
+                    // 必要な初期化が分かるのは到達関数を出力した後
+                    prelude_call_start = start;
+                    prelude_call_size = body_buf.n - start;
+                    prelude_call_in_body = true;
+                }
                 free(nm.p);
                 break;
             }
@@ -3526,7 +3579,7 @@ static void emit_entry_wrapper(Function* fn) {
     }
     buf_printf(&out_fns, "define i32 @main(i32 %%argc, ptr %%argv) {\nL%d:\n", entry_label);
     buf_putn(&out_fns, entry_buf.p ? entry_buf.p : "", entry_buf.n);
-    buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
+    append_function_body();
     buf_puts(&out_fns, "}\n\n");
 }
 
@@ -3588,7 +3641,7 @@ static void emit_function(Function* fn) {
         save_location();
     }
     // 実行モードは関数の定義行も書く（利用者の main は除く）
-    if (run_location && (fn->from_prelude || fn->klass || !is_main(fn))) {
+    if (run_location && (fn->from_prelude || !function_is_main(fn))) {
         emit_location(fn->name_tok);
     }
     if (is_entry(fn)) {
@@ -3684,7 +3737,6 @@ static void emit_prelude_init(Function* init) {
     }
     fn_begin(init);
     cur_ret = 'v';
-    buf_puts(&out_globals, "@prelude_initialized = internal global i1 false\n");
     V ready = tmp('b');
     ln("%s = load i1, ptr @prelude_initialized", ready.s);
     int done = new_id(), start = new_id();
@@ -3693,14 +3745,25 @@ static void emit_prelude_init(Function* init) {
     term("ret void");
     emit_label(start);
     ln("store i1 true, ptr @prelude_initialized");
+    size_t init_start = body_buf.n;
     int i = 0;
     for (Node* s = body; s; s = s->next, i++) {
         if (include[i]) {
             gen_stmt(s);
         }
     }
-    finish_function(init, true);
     free(include);
+    if (entry_buf.n == 0 && !strcmp(body_buf.p + init_start, "  ret void\n")
+            && !prelude_called_directly && !fn_table[fn_id(init)].as_value) {
+        if (prelude_call_size) {
+            size_t end = prelude_call_start + prelude_call_size;
+            memmove(out_fns.p + prelude_call_start, out_fns.p + end, out_fns.n - end + 1);
+            out_fns.n -= prelude_call_size;
+        }
+        return;
+    }
+    buf_puts(&out_globals, "@prelude_initialized = internal global i1 false\n");
+    finish_function(init, true);
 }
 
 // ---- ランタイムの連結 ----
@@ -4019,7 +4082,7 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     Function* main_fn = NULL;
     Function* init_fn = NULL;
     for (Function* fn = prog; fn; fn = fn->next) {
-        if (is_main(fn)) {
+        if (function_is_main(fn)) {
             main_fn = fn;
         }
         if (is_prelude_init(fn)) {
