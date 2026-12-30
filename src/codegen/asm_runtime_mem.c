@@ -3,6 +3,7 @@
 // ---- 値セマンティクス（複製・解放・タプル確保統計）ランタイムヘルパ ----
 
 static int rt_used_copy_array;
+static int rt_used_pins;
 static int rt_used_free_array;
 static int rt_used_arena_alloc;
 
@@ -48,6 +49,7 @@ static int rt_vclass_helper_count;
 
 void asm_rt_mem_reset(void) {
     rt_used_copy_array = 0;
+    rt_used_pins = 0;
     rt_used_free_array = 0;
     rt_used_arena_alloc = 0;
     rt_free_inst_classes = NULL;
@@ -57,6 +59,10 @@ void asm_rt_mem_reset(void) {
     rt_array_helper_count = 0;
     rt_vclass_helpers = NULL;
     rt_vclass_helper_count = 0;
+}
+
+void asm_rt_mark_pins(void) {
+    rt_used_pins = 1;
 }
 
 void asm_rt_mark_copy_array(void) {
@@ -534,6 +540,82 @@ static void emit_enum_payloads(Class* klass, bool drop) {
     }
 }
 
+// 呼び出し中の受け手なら解放しない（__rt_spell_pin_hold は rdi を保つ）
+static void emit_pin_hold_guard(Class* klass) {
+    if (!effect_record_pinned(klass->type)) {
+        return;
+    }
+    int release = cg_new_label();
+    printf("call __rt_spell_pin_hold\n");
+    printf("test rax, rax\n");
+    printf("je .L%d\n", release);
+    printf("ret\n");
+    printf(".L%d:\n", release);
+    asm_rt_mark_pins();
+}
+
+// 呼び出し中の受け手の一覧。要素は（実体、解放を延ばしたか）の 2 ワード
+static void emit_rt_pins(void) {
+    printf(".data\n");
+    printf(".balign 8\n");
+    printf("__rt_spell_pins:\n.quad 0\n");
+    printf("__rt_spell_pin_count:\n.quad 0\n");
+    printf("__rt_spell_pin_cap:\n.quad 0\n");
+    printf(".text\n");
+
+    printf("__rt_spell_pin_push:\n");
+    printf("mov rax, [rip + __rt_spell_pin_count]\n");
+    printf("cmp rax, [rip + __rt_spell_pin_cap]\n");
+    printf("jl .Lrt_pin_store\n");
+    printf("push rdi\n");
+    printf("mov rsi, [rip + __rt_spell_pin_cap]\n");
+    printf("lea rsi, [rsi+rsi+16]\n");
+    printf("mov [rip + __rt_spell_pin_cap], rsi\n");
+    printf("shl rsi, 4\n");
+    printf("mov rdi, [rip + __rt_spell_pins]\n");
+    printf("call realloc\n");
+    printf("test rax, rax\n");
+    printf("jnz .Lrt_pin_grown\n");
+    printf("call abort\n");
+    printf(".Lrt_pin_grown:\n");
+    printf("mov [rip + __rt_spell_pins], rax\n");
+    printf("pop rdi\n");
+    printf("mov rax, [rip + __rt_spell_pin_count]\n");
+    printf(".Lrt_pin_store:\n");
+    printf("shl rax, 4\n");
+    printf("add rax, [rip + __rt_spell_pins]\n");
+    printf("mov [rax], rdi\n");
+    printf("mov qword ptr [rax+8], 0\n");
+    printf("inc qword ptr [rip + __rt_spell_pin_count]\n");
+    printf("ret\n");
+
+    printf("__rt_spell_pin_hold:\n");
+    printf("mov rax, [rip + __rt_spell_pin_count]\n");
+    printf("mov rcx, [rip + __rt_spell_pins]\n");
+    printf(".Lrt_pin_find:\n");
+    printf("test rax, rax\n");
+    printf("je .Lrt_pin_none\n");
+    printf("dec rax\n");
+    printf("mov rdx, rax\n");
+    printf("shl rdx, 4\n");
+    printf("cmp [rcx+rdx], rdi\n");
+    printf("jne .Lrt_pin_find\n");
+    printf("mov qword ptr [rcx+rdx+8], 1\n");
+    printf("mov rax, 1\n");
+    printf(".Lrt_pin_none:\n");
+    printf("ret\n");
+
+    printf("__rt_spell_pin_pop:\n");
+    printf("dec qword ptr [rip + __rt_spell_pin_count]\n");
+    printf("mov rcx, [rip + __rt_spell_pin_count]\n");
+    printf("shl rcx, 4\n");
+    printf("add rcx, [rip + __rt_spell_pins]\n");
+    printf("xor eax, eax\n");
+    printf("cmp qword ptr [rcx+8], 0\n");
+    printf("cmovne rax, [rcx]\n");
+    printf("ret\n");
+}
+
 static void emit_rt_free_inst(Class* klass, int vclass_id) {
     int saved_depth = cg_set_stack_depth(2); // 戻りアドレス + rbx -> 16B 整列済み
     if (vclass_id >= 0) {
@@ -545,6 +627,7 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
     }
     if (klass->is_enum) {
         emit_rt_null_guard(false);
+        emit_pin_hold_guard(klass);
         printf("push rbx\n");
         printf("mov rbx, rdi\n");
         emit_enum_payloads(klass, true);
@@ -570,6 +653,7 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
         return;
     }
     emit_rt_null_guard(false);
+    emit_pin_hold_guard(klass);
     printf("push rbx\n");
     printf("mov rbx, rdi\n");
     for (Field* f = klass->fields; f; f = f->next) {
@@ -941,6 +1025,9 @@ void asm_emit_copy_free_runtime_helpers(void) {
     // タプルの解放ヘルパ: free_array を使うことが
     // あるため、その使用判定より前に出す
     emit_rt_tuple_helpers(false);
+    if (rt_used_pins) {
+        emit_rt_pins();
+    }
     if (rt_used_free_array) {
         emit_rt_free_array();
     }

@@ -3528,14 +3528,38 @@ static void gen_vcall(Node* node) {
     emit_push("rax");
 }
 
+// 受け手の実体の解放を、呼び出しから抜けるまで延ばす。受け手はスタックの
+// 先頭に積んだ状態で呼ぶ
+static void emit_pin_receiver(Node* node) {
+    printf("mov rdi, [rsp]\n");
+    if (node->func->param_borrow[0] == BORROW_RW) {
+        printf("mov rdi, [rdi]\n");
+    }
+    cg_emit_rt_call("__rt_spell_pin_push");
+    asm_rt_mark_pins();
+}
+
+// 戻り値を積んだまま、延ばしていた解放を行う
+static void emit_unpin_receiver(Node* node) {
+    cg_emit_rt_call("__rt_spell_pin_pop");
+    printf("mov rdi, rax\n");
+    emit_free_vclass_call(node->func->klass->type);
+}
+
 static void gen_member(Node* node) {
     gen(node->left_child);
     if (node->func) {
+        if (node->pin_receiver) {
+            emit_pin_receiver(node);
+        }
         emit_pop("rdi");
         emit_call_location(node);
         emit_call_func(new_label(), node->func);
         emit_receive_inline_tuple_return(node, node->func->return_type);
         emit_push("rax");
+        if (node->pin_receiver) {
+            emit_unpin_receiver(node);
+        }
         return;
     }
     emit_pop("rax");
@@ -3735,6 +3759,9 @@ static void gen_mcall(Node* node) {
         return;
     }
     gen(node->left_child);
+    if (node->pin_receiver) {
+        emit_pin_receiver(node);
+    }
     int args_cnt = 0;
     for (Node* arg = node->args; arg; arg = arg->next) {
         args_cnt++;
@@ -3767,6 +3794,9 @@ static void gen_mcall(Node* node) {
     }
     emit_receive_inline_tuple_return(node, node->func ? node->func->return_type : NULL);
     emit_push("rax");
+    if (node->pin_receiver) {
+        emit_unpin_receiver(node);
+    }
 }
 
 // `/` と `%` は Python 式（床除算、剰余は除数と同じ符号）。

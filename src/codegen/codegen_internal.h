@@ -113,6 +113,7 @@ void emit_copy_tuple_call(Type* t, int category);
 void emit_free_tuple_call(Type* t);
 void emit_copy_vclass_call(Type* t);
 void emit_free_vclass_call(Type* t);
+void asm_rt_mark_pins(void);
 void emit_copy_array_typed_call(Type* t);
 void emit_free_value_call(Type* t, int depth);
 void emit_copy_tuple_components(Type* type, int dst, bool deep);

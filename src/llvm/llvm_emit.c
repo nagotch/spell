@@ -1942,6 +1942,23 @@ static V gen_char_compare(Node* get, unsigned char byte, const char* setcc, Fiel
     return result;
 }
 
+// 受け手の実体の解放を、呼び出しから抜けるまで延ばす
+static bool pins_receiver(Node* node) {
+    return node->pin_receiver && !unbox_type(node->func->klass->type);
+}
+
+static void pin_receiver_record(Node* node, V receiver) {
+    if (node->func->param_borrow[0] == BORROW_RW) {
+        receiver = load_place(receiver, 'p');
+    }
+    rt_call('v', "spell_pin_push", "p", receiver);
+}
+
+static void unpin_receiver_record(Node* node) {
+    V dropped = rt_call('p', "spell_pin_pop", "");
+    drop_value(dropped, node->func->klass->type);
+}
+
 static V gen_mcall(Node* node) {
     if (node->fstr_parts) {
         return gen_fstr(node);
@@ -1970,6 +1987,9 @@ static V gen_mcall(Node* node) {
         }
         return args[0];
     }
+    if (pins_receiver(node)) {
+        pin_receiver_record(node, args[0]);
+    }
     for (Node* a = node->args; a; a = a->next) {
         if (n == MAX_PARAMS) {
             unsupported("引数が多すぎます");
@@ -1978,6 +1998,9 @@ static V gen_mcall(Node* node) {
     }
     V result = call_function(node, fn, args, n);
     release_closure_args(node->args, args + 1);
+    if (pins_receiver(node)) {
+        unpin_receiver_record(node);
+    }
     return result;
 }
 
@@ -2308,6 +2331,14 @@ static void emit_value_helpers(void) {
             emit_label(absent);
             term(drop ? "ret void" : "ret ptr null");
             emit_label(present);
+            if (drop && type->kind != TY_TUPLE && effect_record_pinned(type)) {
+                V held = as_b(rt_call('i', "spell_pin_hold", "p", src));
+                int kept = new_id(), release = new_id();
+                term("br i1 %s, label %%L%d, label %%L%d", held.s, kept, release);
+                emit_label(kept);
+                term("ret void");
+                emit_label(release);
+            }
             bool tuple = type->kind == TY_TUPLE;
             Class* klass = tuple ? NULL : layout_class(type);
             int bytes = tuple ? tuple_bytes(type) : instance_bytes(type, klass);
@@ -3119,7 +3150,14 @@ static V gen_expr_checked(Node* n) {
         case ND_MEMBER: {
             if (n->func) {
                 V recv = gen_expr(n->left_child);
-                return call_function(n, n->func, &recv, 1);
+                if (pins_receiver(n)) {
+                    pin_receiver_record(n, recv);
+                }
+                V result = call_function(n, n->func, &recv, 1);
+                if (pins_receiver(n)) {
+                    unpin_receiver_record(n);
+                }
+                return result;
             }
             if (member_unboxed(n)) {
                 return value_field(gen_expr(n->left_child), n->offset, llkind(n->type));

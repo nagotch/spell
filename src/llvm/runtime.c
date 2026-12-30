@@ -142,6 +142,71 @@ RT void spell_inst_free(void* record, i64 bytes) {
     inst_free_list[class] = record;
 }
 
+// ---- 呼び出し中の受け手 ----
+//
+// 受け手の実体の解放は、呼び出しから抜けるまで延ばす。ピンは後入れ先出しで
+// 外すので、線形探索の表から墓標なしで消せる（後で入れた要素の探索列が、
+// 先に消える要素を跨ぐことはない）
+
+typedef struct {
+    void* record;
+    i64 dropped;
+} Pin;
+
+static Pin* pin_table;   // 大きさは 2 * pin_cap
+static i64* pin_order;   // 積んだ順の表の位置
+static i64 pin_count, pin_cap;
+
+static i64 pin_slot(const void* record) {
+    return (i64)((((uintptr_t)record >> 4) * 0x9E3779B97F4A7C15ull) >> 32) & (2 * pin_cap - 1);
+}
+
+static void pin_insert(void* record, i64 dropped, i64 order) {
+    i64 i = pin_slot(record);
+    while (pin_table[i].record) i = (i + 1) & (2 * pin_cap - 1);
+    pin_table[i].record = record;
+    pin_table[i].dropped = dropped;
+    pin_order[order] = i;
+}
+
+static void pin_grow(void) {
+    Pin* old = pin_table;
+    i64* order = pin_order;
+    pin_cap = pin_cap ? pin_cap * 2 : 16;
+    pin_table = calloc((size_t)(2 * pin_cap), sizeof(Pin));
+    pin_order = malloc((size_t)pin_cap * sizeof(i64));
+    if (!pin_table || !pin_order) abort();
+    for (i64 k = 0; k < pin_count; k++) pin_insert(old[order[k]].record, old[order[k]].dropped, k);
+    free(old);
+    free(order);
+}
+
+RT void spell_pin_push(void* record) {
+    if (pin_count == pin_cap) pin_grow();
+    pin_insert(record, 0, pin_count++);
+}
+
+// 解放しようとした実体がピンされていれば、記録して 1 を返す。同じ実体の
+// ピンのうち、探索で先に見つかるのは先に積んだ方（外すのは後）
+RT i64 spell_pin_hold(void* record) {
+    if (!pin_count) return 0;
+    for (i64 i = pin_slot(record); pin_table[i].record; i = (i + 1) & (2 * pin_cap - 1)) {
+        if (pin_table[i].record == record) {
+            pin_table[i].dropped = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// 最後のピンを外し、延ばしていた解放があればその実体を返す
+RT void* spell_pin_pop(void) {
+    Pin* p = &pin_table[pin_order[--pin_count]];
+    void* record = p->dropped ? p->record : NULL;
+    p->record = NULL;
+    return record;
+}
+
 // ---- 配列 ----
 
 typedef struct {

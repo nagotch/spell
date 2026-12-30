@@ -806,25 +806,145 @@ static bool has_ro_param(Function* fn) {
     return false;
 }
 
+// 型の集まり。コンパイル中の判定結果を後段の解析とコード生成へ渡す
+typedef struct {
+    Type** types;
+    int count;
+} TypeSet;
+
 // 呼び出し中の受け手が指しうるため、要素やフィールドの旧値を解放できない型
-static Type** pinned_slot_types;
-static int pinned_slot_count;
+static TypeSet pinned_slot_types;
+// 呼び出し中の受け手の実体になりうるため、解放を延ばせるようにする型
+static TypeSet pinned_record_types;
+// 要素の格納場所を `rw self` が借りうる型
+static TypeSet borrowed_slot_types;
 
-static void pin_scalar_slots(Type* type) {
-    if (effect_scalar_slots_pinned(type)) {
-        return;
-    }
-    pinned_slot_types = realloc(pinned_slot_types, sizeof(Type*) * (pinned_slot_count + 1));
-    pinned_slot_types[pinned_slot_count++] = type;
-}
-
-bool effect_scalar_slots_pinned(Type* type) {
-    for (int i = 0; i < pinned_slot_count; i++) {
-        if (type_strict_equals(pinned_slot_types[i], type)) {
+static bool type_set_has(const TypeSet* set, Type* type) {
+    for (int i = 0; i < set->count; i++) {
+        if (type_strict_equals(set->types[i], type)) {
             return true;
         }
     }
     return false;
+}
+
+static void type_set_add(TypeSet* set, Type* type) {
+    if (type_set_has(set, type)) {
+        return;
+    }
+    set->types = realloc(set->types, sizeof(Type*) * (set->count + 1));
+    set->types[set->count++] = type;
+}
+
+bool effect_scalar_slots_pinned(Type* type) {
+    return type_set_has(&pinned_slot_types, type);
+}
+
+bool effect_record_pinned(Type* type) {
+    return type_set_has(&pinned_record_types, type);
+}
+
+bool effect_slot_borrowed(Type* elem) {
+    return elem && type_set_has(&borrowed_slot_types, elem);
+}
+
+// 利用者の参照クラスに、この名前のフィールドがあるか
+static bool is_reference_field(const char* name, int len) {
+    for (Class* k = spell_all_classes(); k; k = k->next) {
+        if (k->is_value || k->is_enum || k->from_prelude) {
+            continue;
+        }
+        for (Field* f = k->fields; f; f = f->next) {
+            if (f->len == len && !memcmp(f->name, name, len)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// 効果 e の書き換えで、型 type の実体を持つ入れ物が作り直されたり、要素が
+// 外されたりしうるか。実体の中の整数などへの書き込みは実体を手放さない
+static bool effect_may_release(Function* fn, const Effect* e, Type* type) {
+    if (e->unknown || e->captured) {
+        return true;
+    }
+    for (int i = 0; i < e->words * 64; i++) {
+        if (!(e->names[i / 64] >> (i % 64) & 1)) {
+            continue;
+        }
+        // value class のフィールドは、持ち主をグローバル・引数・捕捉・
+        // ローカルのどれかから辿って書くので、そちらで数える。名前だけで
+        // 届くのは参照クラスが持つフィールド
+        const WriteName* w = &write_names[i];
+        if (w->field && !is_reference_field(w->name, w->len)) {
+            continue;
+        }
+        Type* t = w->type;
+        if (!t || type_has_unknown(t) || ((t->kind == TY_ARRAY || t->kind == TY_TUPLE
+                || type_is_value_class(t)) && type_contains(t, type, 0))) {
+            return true;
+        }
+    }
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        if ((e->params >> i & 1) && type_contains(fn->param_types[i], type, 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 呼び出しの間、受け手 receiver の実体が解放されうるか。
+// args は引数の評価の効果、summary は呼び出し先の効果、written は `rw` で渡す場所
+static bool receiver_at_risk(Function* fn, Node* receiver, const Effect* args,
+        const Effect* summary, Node** written, int nwritten) {
+    // 引数の評価は、受け手の持ち主であるローカルを直接書き換えることがある
+    Node* root = path_root(receiver);
+    if (borrow_conflicts(fn, receiver, args) && (effect_may_release(fn, args, receiver->type)
+            || (root && root->kind == ND_LVAR && iset_has(args->locals, root->offset)))) {
+        return true;
+    }
+    if (summary && borrow_conflicts(fn, receiver, summary)
+            && effect_may_release(fn, summary, receiver->type)) {
+        return true;
+    }
+    for (int i = 0; i < nwritten; i++) {
+        if (may_alias(fn, receiver, written[i]) && written[i]->type
+                && type_contains(written[i]->type, receiver->type, 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 素の self と rw self の value class は、受け手の実体や格納場所を指したまま
+// 呼ぶ。呼び出し中に解放されうるなら、実体の解放を抜けるまで延ばし、配列の
+// 要素の場所を渡す形では、伸長で古いブロックも解放しないようにする
+static void pin_receiver(Node* n, Node* receiver, bool by_slot) {
+    n->pin_receiver = true;
+    type_set_add(&pinned_record_types, n->func->klass->type);
+    if (by_slot && is_path_step(receiver)) {
+        type_set_add(&borrowed_slot_types, receiver->type);
+    }
+}
+
+// プロパティの呼び出しも受け手の実体を指したまま走る
+static void pin_property_receiver(Function* fn, Node* n) {
+    Node* receiver = n->left_child;
+    if (!n->func->klass || n->func->returns_place || !is_value_read(receiver)
+            || !type_is_value_class(receiver->type) || is_str_type(receiver->type)) {
+        return;
+    }
+    const Effect* callee = &fn_effect(n->func)->effect;
+    Effect outer = { 0 };
+    outer.names = callee->names;
+    outer.words = callee->words;
+    outer.captured = callee->captured;
+    outer.unknown = callee->unknown;
+    Effect none = { 0 };
+    if (receiver_at_risk(fn, receiver, &none, &outer, NULL, 0)) {
+        pin_receiver(n, receiver, n->func->param_borrow[0] == BORROW_RW);
+    }
 }
 
 static void detach_borrowed_args(Function* fn, Node* n) {
@@ -897,30 +1017,51 @@ static void detach_borrowed_args(Function* fn, Node* n) {
         effect_of_list(&e, fn, n->args);
         if (borrow_conflicts(fn, n->left_child, &e) || borrow_conflicts(fn, n->left_child, summary)) {
             copy_argument(&n->left_child);
+        } else if (type_is_value_class(n->left_child->type)
+                && receiver_at_risk(fn, n->left_child, &e, summary, written, nwritten)) {
+            // `rw` 引数が受け手の持ち主を指す形。読む値は変えず、実体だけを残す
+            pin_receiver(n, n->left_child, false);
         }
         effect_free(&e);
     } else if (has_self && callee && callee->param_borrow[0] != BORROW_RO) {
-        // 素の self / rw self も受け手の場所を指したまま呼ぶ。スカラーの value class は
-        // 要素やフィールドの付け替えで旧値を解放するので、呼び出し中に付け替えうるなら
-        // self を読むだけのメソッドには写しを渡し、書き換えるメソッドでは書き戻しを
-        // 残すために解放の方を止める
+        // 素の self / rw self も受け手の場所を指したまま呼ぶ
         Node* receiver = borrowed_place(n->left_child);
-        if (!receiver || !is_path_step(receiver) || !type_is_scalar_value_class(receiver->type)) {
+        if (!receiver || !receiver->type || !type_is_value_class(receiver->type)
+                || is_str_type(receiver->type)) {
             return;
         }
+        bool by_slot = callee->param_borrow[0] == BORROW_RW;
+        // rw self の受け手自身は written の先頭にあるので数えない
+        int skip = by_slot ? 1 : 0;
         Effect e = { 0 };
         effect_of_list(&e, fn, n->args);
-        bool conflict = borrow_conflicts(fn, receiver, &e) || borrow_conflicts(fn, receiver, summary);
-        effect_free(&e);
-        // rw self の受け手自身は written の先頭にあるので数えない
-        for (int i = callee->param_borrow[0] == BORROW_RW ? 1 : 0; i < nwritten; i++) {
-            conflict |= may_alias(fn, receiver, written[i]);
+        if (!type_is_scalar_value_class(receiver->type)) {
+            if (is_value_read(receiver) && !callee->returns_place
+                    && receiver_at_risk(fn, receiver, &e, summary, written + skip, nwritten - skip)) {
+                pin_receiver(n, receiver, by_slot);
+            }
+            effect_free(&e);
+            return;
         }
+        // スカラーの value class は要素やフィールドの付け替えで旧値を解放する
+        // ので、呼び出し中に付け替えうるなら self を読むだけのメソッドには
+        // 写しを渡し、書き換えるメソッドでは書き戻しを残すために解放の方を止める
+        bool conflict = false;
+        if (is_path_step(receiver)) {
+            conflict = borrow_conflicts(fn, receiver, &e) || borrow_conflicts(fn, receiver, summary);
+            for (int i = skip; i < nwritten; i++) {
+                conflict |= may_alias(fn, receiver, written[i]);
+            }
+        }
+        effect_free(&e);
         if (!conflict) {
             return;
         }
-        if (callee->param_borrow[0] == BORROW_RW || (callee_effect->params & 1) || callee->returns_place) {
-            pin_scalar_slots(receiver->type);
+        if (by_slot || (callee_effect->params & 1) || callee->returns_place) {
+            type_set_add(&pinned_slot_types, receiver->type);
+            if (by_slot) {
+                type_set_add(&borrowed_slot_types, receiver->type);
+            }
         } else {
             copy_argument(&n->left_child);
         }
@@ -967,6 +1108,8 @@ static void detach_node(Node* n, void* ctx) {
     if (strict) {
         if (n->kind == ND_MCALL || n->kind == ND_FUNCALL || n->kind == ND_VCALL) {
             detach_borrowed_args(fn, n);
+        } else if (n->kind == ND_MEMBER && n->func) {
+            pin_property_receiver(fn, n);
         }
         return;
     }
@@ -1239,7 +1382,9 @@ bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def) {
 }
 
 void effect_analysis(Function* prog) {
-    pinned_slot_count = 0;
+    pinned_slot_types.count = 0;
+    pinned_record_types.count = 0;
+    borrowed_slot_types.count = 0;
     strict = false;
     effect_summaries(prog);
     detach_nodes(prog);

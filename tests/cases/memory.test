@@ -1759,3 +1759,154 @@ def main():
 1055 77
 132 77
 
+=== drop-receiver-release-during-call
+# 受け手の要素が呼び出し中に pop・付け替えで外されても、self は呼んだ時の
+# 実体を指し続ける（解放は呼び出しから抜けるまで延ばす）
+--- run
+value class V:
+    xs: [int]
+    def pop_self(self) -> int:
+        rw glob
+        glob.pop()
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def pop_rw(rw self) -> int:
+        rw glob
+        glob.pop()
+        junk = [V([55]); 4]
+        self.xs[0] += 100
+        return self.xs[0] + junk[0].xs[0]
+
+    def take_pop(self) -> int:
+        rw glob
+        x = glob.pop()
+        x.xs[0] = 1000
+        junk = [V([55]); 4]
+        return self.xs[0] + x.xs[0] + junk[0].xs[0]
+
+    def reassign(self) -> int:
+        rw glob
+        glob = [V([0])]
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def reassign_row(self) -> int:
+        rw grid
+        grid[0] = [V([9])]
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def owner(ro self, rw g: [V]) -> int:
+        g.pop()
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def with_arg(self, n: int) -> int:
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0] + n
+
+    #[property]
+    def first(self) -> int:
+        rw glob
+        glob.pop()
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def nested(self, depth: int) -> int:
+        rw glob
+        if depth > 0:
+            return glob[1].nested(depth - 1) + self.xs[0]
+        glob.pop()
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+value class M:
+    d: Dict<int, int>
+    def get(self) -> int:
+        rw maps
+        maps.pop()
+        return self.d[1]
+
+def mk(x: int) -> M:
+    d = Dict<int, int>()
+    d[1] = x
+    return M(d)
+
+glob = [V([1]), V([3])]
+grid = [[V([1])], [V([2])]]
+maps = [mk(1), mk(2)]
+
+def reset():
+    rw glob
+    glob = [V([1]), V([3])]
+
+def pop_it(rw g: [V]) -> int:
+    g.pop()
+    return 0
+
+def main():
+    rw glob
+    reset()
+    print(glob[1].pop_self(), glob.len)
+    reset()
+    print(glob[1].pop_rw(), glob.len, glob[0].xs)
+    reset()
+    print(glob[1].take_pop(), glob.len)
+    reset()
+    print(glob[1].reassign(), glob.len)
+    print(grid[0][0].reassign_row(), grid[0][0].xs)
+    g = [V([1]), V([3])]
+    print(g[1].owner(g), g.len)
+    g = [V([1]), V([3])]
+    print(g[1].with_arg(pop_it(g)), g.len)
+    reset()
+    print(glob[1].first, glob.len)
+    reset()
+    print(glob[1].nested(2), glob.len)
+    print(maps[1].get(), maps.len)
+--- out
+58 1
+158 1 1
+1058 1
+58 1
+56 9
+58 1
+58 1
+58 1
+64 1
+2 1
+
+=== drop-receiver-slot-survives-grow
+# `rw self` は要素の格納場所を指すので、呼び出し中に配列が伸びても古い
+# ブロックを解放しない
+--- run
+value class V:
+    xs: [int]
+    def grow(rw self) -> int:
+        rw nodes
+        for i in 100:
+            nodes.append(V([i]))
+        self.xs.append(7)
+        return self.xs.len
+
+value class N:
+    k: int
+    def grow(rw self) -> int:
+        rw ns
+        for i in 100:
+            ns.append(N(i))
+        self.k += 7
+        return self.k
+
+nodes = [V([1, 2])]
+ns = [N(1)]
+
+def main():
+    rw nodes, ns
+    print(nodes[0].grow(), nodes[0].xs, nodes.len)
+    print(ns[0].grow(), ns[0].k, ns.len)
+--- out
+3 1 2 7 101
+8 8 101
+

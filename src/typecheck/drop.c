@@ -1310,7 +1310,11 @@ static void annot_scan(Node* n, AnnotScan* as) {
         // 干渉は問わない。根の判定は代入と同じく無汚染をもって行う
         bool has_member;
         Node* root = place_chain_root(n->left_child, &has_member);
-        if (root && root->kind == ND_LVAR && root->name
+        Type* array = n->left_child->type;
+        if (array && effect_slot_borrowed(array->elem)) {
+            // `rw self` が古いブロックの要素の場所を指したままかもしれない
+            n->append_free_old = false;
+        } else if (root && root->kind == ND_LVAR && root->name
                 && root_drop_blocked(as, false, root->offset, NULL, 0)) {
             n->drop_veto = true;
             n->append_free_old = false;
