@@ -15870,6 +15870,7 @@ void typecheck(Function* prog) {
             check_init(fn);
         }
     }
+    key_method_analysis(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn_body_checked(fn)) {
             check_outer_writes(fn);

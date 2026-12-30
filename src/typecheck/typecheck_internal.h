@@ -150,6 +150,10 @@ void run_implicit_borrow_pass(Function* prog);
 void run_lastuse_move_pass(Function* prog);
 void drop_analysis(Function* prog);
 void property_analysis(Function* prog);
+// 利用者の比較・ハッシュのメソッドが self を変えないかを調べておく
+void key_method_analysis(Function* prog);
+// prelude が読み取り専用の値に呼んでよい、self を変えない比較・ハッシュのメソッドか
+bool is_read_only_key_method(const Function* fn);
 IntSet** taint_slots_of(Function* fn);
 bool iset_has(IntSet* s, int v);
 bool temp_is_producer(Node* e);

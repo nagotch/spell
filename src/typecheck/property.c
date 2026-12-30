@@ -534,21 +534,15 @@ static bool summarize(Function* fn, ScanSlot* slots) {
         || before_v != fn->prop_v || before_ret != fn->prop_ret;
 }
 
-void property_analysis(Function* prog) {
-    // 利用者の #[property] が無ければ何もしない。prelude の印は
-    // 値を変えないことをテストで確かめてある
-    bool needed = false;
+// 全関数の書き込みの要約を固定点で求める
+static void summarize_all(Function* prog) {
     int max_stack_size = 0;
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->prop_w0 = fn->prop_w1 = fn->prop_v = 0;
         fn->prop_ret = 0;
-        needed = needed || (fn->attr_property && !fn->from_prelude && fn_body_checked(fn));
         if (fn->stack_size > max_stack_size && fn_body_checked(fn)) {
             max_stack_size = fn->stack_size;
         }
-    }
-    if (!needed) {
-        return;
     }
     ScanSlot* slots = alloc_slots(layout_frame_slot_index(max_stack_size) + 1);
     bool changed = true;
@@ -561,6 +555,51 @@ void property_analysis(Function* prog) {
         }
     }
     free(slots);
+}
+
+// prelude のコンテナが要素の比較とハッシュに呼ぶ、利用者の素の self のメソッド
+static bool is_user_key_method(const Function* fn) {
+    static const char* const names[] = { "__lt__", "__le__", "__eq__", "__ne__", "__hash__" };
+    if (!fn->klass || fn->from_prelude || fn->nparams < 1 || fn->param_borrow[0] == BORROW_RO) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        if (fn->len == (int)strlen(names[i]) && !memcmp(fn->name, names[i], fn->len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool key_methods_summarized;
+
+void key_method_analysis(Function* prog) {
+    key_methods_summarized = false;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        if (is_user_key_method(fn) && fn_body_checked(fn)) {
+            summarize_all(prog);
+            key_methods_summarized = true;
+            return;
+        }
+    }
+}
+
+bool is_read_only_key_method(const Function* fn) {
+    return key_methods_summarized && is_user_key_method(fn) && fn_body_checked((Function*)fn)
+        && !((fn->prop_w0 | fn->prop_w1) & 1);
+}
+
+void property_analysis(Function* prog) {
+    // 利用者の #[property] が無ければ何もしない。prelude の印は
+    // 値を変えないことをテストで確かめてある
+    bool needed = false;
+    for (Function* fn = prog; fn; fn = fn->next) {
+        needed = needed || (fn->attr_property && !fn->from_prelude && fn_body_checked(fn));
+    }
+    if (!needed) {
+        return;
+    }
+    summarize_all(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn->attr_property && !fn->from_prelude && ((fn->prop_w0 | fn->prop_w1) & 1)) {
             error_at(token_start(fn->name_tok), token_end(fn->name_tok),
