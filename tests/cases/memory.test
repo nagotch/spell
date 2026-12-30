@@ -1477,6 +1477,33 @@ def main():
 51
 10
 
+=== print-integer-tuple-temporaries
+# 整数タプルをまとめて文字列化するときも、値の式は左から1回ずつ評価する
+--- run
+count = 0
+
+def next_value() -> int:
+    rw count
+    count += 1
+    return count
+
+def pair() -> (int, int):
+    return (next_value(), next_value())
+
+def main():
+    print(pair())
+    print(f"value={pair()}")
+    print((next_value(),))
+    eprint(pair())
+    print(count)
+--- out
+(1, 2)
+value=(3, 4)
+(5,)
+7
+--- err
+(6, 7)
+
 === print-array-temporaries-release
 # print が無名スロットへ置く配列（sep / end 指定時の複製、使い捨ての 2 次元配列）を解放する
 --- script

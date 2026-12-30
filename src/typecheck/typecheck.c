@@ -6331,12 +6331,17 @@ static Node* elem_str_expr(Node* e, Type* et, Token* tok) {
 // タプルの文字列化: `(a, b)` の形（1要素は `(a,)`）
 static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
     int off = tc_temp_slot();
+    Class* str_class = find_class("str", 3);
+    Function* add = str_class ? find_callable_arity(str_class, "__add__", 7, 2) : NULL;
+    bool can_fuse = add && add->from_prelude && !find_callable(NULL, "str", 3);
     Node* acc = str_lit_checked(tok, "(", 1);
     for (int i = 0; i < tt->count; i++) {
         Node* base = i == 0 ? tc_slot_assign(off, recv, tt, tok)
                             : tc_slot_node(off, tt, tok);
         Node* er = tuple_elem_read(base, tt, i, tok);
-        acc = str_concat(acc, elem_str_expr(er, tt->elems[i], tok), tok);
+        Node* part = elem_str_expr(er, tt->elems[i], tok);
+        can_fuse = can_fuse && er->type->kind == TY_INT && part->func && part->func->from_prelude;
+        acc = str_concat(acc, part, tok);
         if (i + 1 < tt->count) {
             acc = str_concat(acc, str_lit_checked(tok, ", ", 2), tok);
         } else if (tt->count == 1) {
@@ -6344,6 +6349,10 @@ static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
         }
     }
     acc = str_concat(acc, str_lit_checked(tok, ")", 1), tok);
+    if (can_fuse && tt->count > 0) {
+        // 整数だけのタプルは、f-string と同じ1回の確保で文字列化する。
+        acc->fstr_parts = tt->count == 1 ? 4 : 2 * tt->count + 1;
+    }
     return acc;
 }
 
