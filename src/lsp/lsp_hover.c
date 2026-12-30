@@ -456,8 +456,10 @@ static void walk_symbols(Node* list, const Function* fn, unsigned depth) {
         } else if ((n->kind == ND_LEN || n->kind == ND_APPEND || n->kind == ND_RANGESUM)
                 && start >= 0 && n->left_child) {
             // 組み込みノードへ書き換わったメンバは、受け手の型で説明を引く
-            char owner[128];
-            if (lsp_type_owner(n->left_child->type, owner, sizeof(owner))) {
+            char buf[128];
+            // 配列と int の名前は buf へ書かれないので、戻り値を使う
+            const char* owner = lsp_type_owner(n->left_child->type, buf, sizeof(buf));
+            if (owner) {
                 add_symbol(start, n->tok->len, builtin_text(owner, n->tok->str, n->tok->len));
             }
         }
