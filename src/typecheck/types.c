@@ -46,6 +46,14 @@ bool type_is_value_class(Type* type) {
     return origin->is_value;
 }
 
+bool type_is_scalar_value_class(Type* type) {
+    if (!type_is_value_class(type)) return false;
+    for (Field* field = layout_class(type)->fields; field; field = field->next) {
+        if (!type_is_inline_scalar(field->type)) return false;
+    }
+    return true;
+}
+
 // 束縛で複製し、所有者がいなくなったら解放する型か。str は中身を
 // 写す代わりに共有数を増減する
 bool type_is_owned_class(Type* type) {

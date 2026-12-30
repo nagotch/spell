@@ -2982,8 +2982,7 @@ static void emit_call_location(Node* node) {
     }
 }
 
-// クラス実体（value class のコピーと enum 値を含む）はバンプアリーナから確保する。
-// free_inst が本体を解放しないので、calloc すると回収されないまま残る
+// 参照クラスは個別解放しないバンプアリーナに置く。
 static void emit_inst_alloc(int size) {
     printf("mov rdi, %d\n", size);
     cg_emit_rt_call("__rt_spell_arena_alloc");
@@ -3043,6 +3042,10 @@ static void gen_construct(Node* node) {
     }
     if (node->klass == cg_str_class) {
         asm_emit_str_alloc();
+    } else if (node->klass->is_value) {
+        printf("mov edi, 1\n");
+        printf("mov esi, %d\n", layout_class_instance_bytes(node->klass));
+        cg_emit_rt_call("calloc");
     } else {
         emit_inst_alloc(layout_class_instance_bytes(node->klass));
     }
@@ -3246,7 +3249,28 @@ static void gen_funcall(Node* node) {
         gen_call_args(node->args, args_cnt, 0, NULL);
         char* rt = builtin_rt_name(node->builtin);
         emit_call_location(node);
-        emit_call(label, NULL, (int)strlen(rt), rt);
+        Type* elem = node->builtin == BUILTIN_ARRAY_SHRINK && node->args->type
+            ? node->args->type->elem : NULL;
+        if (type_is_scalar_value_class(elem) && !effect_scalar_slots_pinned(elem)) {
+            // 縮めた末尾は以後の配列ドロップに含まれない。受け手や引数が要素を
+            // 指したまま pop する形は、effect.c が写しを渡すか解放を止める
+            int done = new_label();
+            printf("xor eax, eax\n");
+            printf("cmp qword ptr [rdi-%d], 0\n", layout_word_bytes());
+            printf("je .L%d\n", done);
+            emit_push("rdi");
+            emit_call(label, NULL, (int)strlen(rt), rt);
+            emit_pop("rcx");
+            printf("mov rdx, [rcx-%d]\n", layout_word_bytes());
+            printf("mov rdi, [rcx+rdx*8]\n");
+            printf("mov qword ptr [rcx+rdx*8], 0\n");
+            emit_push("rax");
+            emit_free_vclass_call(elem);
+            emit_pop("rax");
+            printf(".L%d:\n", done);
+        } else {
+            emit_call(label, NULL, (int)strlen(rt), rt);
+        }
         emit_push("rax");
         return;
     }
@@ -3274,11 +3298,13 @@ static void gen_funcall(Node* node) {
     emit_push("rax");
 }
 
-// 関数値の組（[0]=コード、[8]=環境ポインタ）をヒープに作って push する
+// 環境の無い関数値は固定の組（コード、NULL）を指す。
 static void gen_funcref(Node* node) {
-    printf("mov rdi, %d\n", 2 * layout_word_bytes());
-    emit_call(new_label(), NULL, 6, "malloc");
-    printf("lea rcx, [rip + ");
+    int label = new_label();
+    printf(".data\n");
+    printf(".balign %d\n", layout_word_bytes());
+    printf(".Lclosure%d:\n", label);
+    printf(".quad ");
     if (node->func) {
         print_func_label_fn(node->func);
     } else if (is_plain_func_name(node->len, node->name)) {
@@ -3286,9 +3312,8 @@ static void gen_funcref(Node* node) {
     } else {
         printf("%.*s", node->len, node->name);
     }
-    printf("]\n");
-    printf("mov [rax], rcx\n");
-    printf("mov qword ptr [rax + %d], 0\n", layout_word_bytes());
+    printf("\n.quad 0\n.text\n");
+    printf("lea rax, [rip + .Lclosure%d]\n", label);
     emit_push("rax");
 }
 
@@ -3311,14 +3336,7 @@ static void gen_lambda(Node* node) {
         env_bytes += layout_capture_bytes(c->type);
     }
     if (env_bytes == 0 && !node->func->local_def_self_offset) {
-        printf("mov rdi, %d\n", 2 * layout_word_bytes());
-        emit_call(new_label(), NULL, 6, "malloc");
-        printf("lea rcx, [rip + ");
-        print_func_label_fn(node->func);
-        printf("]\n");
-        printf("mov [rax], rcx\n");
-        printf("mov qword ptr [rax + %d], 0\n", layout_word_bytes());
-        emit_push("rax");
+        gen_funcref(node);
         return;
     }
     printf("mov rdi, %d\n", layout_closure_capture_offset(env_bytes));

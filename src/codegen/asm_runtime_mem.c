@@ -212,7 +212,6 @@ void emit_copy_vclass_call(Type* t) {
         emit_str_retain();
         return;
     }
-    if (!type_is_enum_class(t)) asm_rt_mark_arena_alloc();
     emit_rt_indexed_call("__rt_spell_copy_vclass", vclass_helper_id(layout_class(t)));
 }
 
@@ -565,7 +564,7 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
             break;
         }
     }
-    if (!has_free) {
+    if (!has_free && !klass->is_value) {
         printf("ret\n");
         cg_set_stack_depth(saved_depth);
         return;
@@ -589,8 +588,10 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
             emit_free_vclass_call(f->type);
         }
     }
-    // クラス参照本体はバンプアリーナから確保するため個別 free しない。
-    // 配列フィールドや非インラインタプルフィールドのみ決定的に解放する。
+    if (klass->is_value) {
+        printf("mov rdi, rbx\n");
+        cg_emit_rt_call("free");
+    }
     printf("pop rbx\n");
     printf("ret\n");
     cg_set_stack_depth(saved_depth);
@@ -780,7 +781,7 @@ static void emit_rt_copy_vclass(Class* klass, int id) {
     printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov rdi, %d\n", size);
-    cg_emit_rt_call(klass->is_enum ? "malloc" : "__rt_spell_arena_alloc");
+    cg_emit_rt_call("malloc");
     printf("mov r12, rax\n");
     cg_emit_copy_tuple_words("r12", "rbx", words, "rdx");
     if (klass->is_enum) emit_enum_payloads(klass, false);
@@ -794,7 +795,14 @@ static void emit_rt_copy_vclass(Class* klass, int id) {
             emit_copy_array_typed_call(f->type);
             printf("mov [r12 + %d], rax\n", f->offset);
             printf(".L%d:\n", skip);
-        } else if (f->type->kind == TY_TUPLE && !field_tuple_inline(f)) {
+        } else if (field_tuple_inline(f)) {
+            int absent = cg_new_label();
+            printf("cmp qword ptr [rbx + %d], 0\n", f->offset);
+            printf("je .L%d\n", absent);
+            printf("lea rax, [r12 + %d]\n", f->offset + layout_word_bytes());
+            printf("mov [r12 + %d], rax\n", f->offset);
+            printf(".L%d:\n", absent);
+        } else if (f->type->kind == TY_TUPLE) {
             printf("mov rdi, [rbx + %d]\n", f->offset);
             emit_copy_tuple_call(f->type, TUPLE_ALLOC_NESTED_COPY);
             printf("mov [r12 + %d], rax\n", f->offset);

@@ -3107,7 +3107,8 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
-    block->str_result_block = is_str_type(val_type);
+    block->owned_result_block = val_type->kind == TY_ARRAY || val_type->kind == TY_TUPLE
+        || type_is_owned_class(val_type);
     block->body = assign_d;
     block->proj_key = key;
     Node* saved_next = node->next;
@@ -3448,12 +3449,12 @@ static void dict_make_place(Node* n) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
-    block->str_result_block = is_str_type(val_type);
+    block->owned_result_block = is_str_type(val_type);
     assign_d->next = assign_k;
     assign_k->next = assign_e;
     assign_e->next = place;
     block->body = assign_d;
-    if (key_type->kind == TY_ARRAY || is_str_type(key_type)) {
+    if (key_type->kind == TY_ARRAY || type_is_owned_class(key_type)) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = k_off;
         dv->type = key_type;
@@ -3732,7 +3733,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
             Node* block = create_node(ND_BLOCK);
             block->tok = tok;
             block->type = val_type;
-            block->str_result_block = is_str_type(val_type);
+            block->owned_result_block = is_str_type(val_type);
             block->body = base_assign;
             Node* saved_next = node->next;
             *node = *block;
@@ -3773,7 +3774,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
-    block->str_result_block = is_str_type(val_type);
+    block->owned_result_block = is_str_type(val_type);
     block->body = base_assign;
     Node* saved_next = node->next;
     *node = *block;
@@ -9835,7 +9836,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
         Node* block = create_node(ND_BLOCK);
         block->tok = tok;
         block->type = ret;
-        block->str_result_block = is_str_type(ret);
+        block->owned_result_block = is_str_type(ret);
         Node* result = tc_slot_node(r_off, ret, tok);
         assign_d->next = assign_k;
         assign_k->next = assign_e;
@@ -9874,7 +9875,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = ret;
-    block->str_result_block = is_str_type(ret);
+    block->owned_result_block = is_str_type(ret);
     Node* result = tc_slot_node(r_off, ret, tok);
     assign_d->next = assign_k;
     assign_k->next = assign_v;
@@ -9992,7 +9993,7 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = ret;
-    block->str_result_block = is_str_type(ret);
+    block->owned_result_block = is_str_type(ret);
     Node* result = tc_slot_node(r_off, ret, tok);
     assign_d->next = assign_k;
     assign_k->next = assign_v;

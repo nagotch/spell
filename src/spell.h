@@ -284,6 +284,9 @@ TypeLayout type_layout_at(Type* type, LayoutPlace place);
 int layout_array_elem_stride_bytes(Type* elem_type);
 bool type_is_inline_scalar(const Type* type);
 bool type_is_value_class(Type* type);
+bool type_is_scalar_value_class(Type* type);
+// 呼び出し中の受け手が指しうるため、要素の旧値を解放できない型か（effect.c）
+bool effect_scalar_slots_pinned(Type* type);
 bool type_is_owned_class(Type* type);
 bool is_str_type(Type* t);
 // str 実体の共有数の位置（`_chars` の直後）と、解放しない str の共有数
@@ -1019,9 +1022,8 @@ struct Node {
     // ND_CONDITIONAL with total, side-effect-free arms. In a fused
     // reduction, evaluate both arms and select without a data-dependent branch.
     bool eager_select;
-    // 値が str で、結果スロットの持つ共有数ごと受け手へ渡る書き換え
-    // ブロック（`d[k] += s`・`d[k].pop()` など）
-    bool str_result_block;
+    // 結果スロットの所有を受け手へ渡す書き換えブロック
+    bool owned_result_block;
     bool result_unused; // 文として置かれ、値が捨てられる呼び出し
     // ND_MCALL のときだけ使う: 受け手が所有一時値なので、戻り値の
     // 無い func で受け手をその場で書き換え、受け手そのものを値にする

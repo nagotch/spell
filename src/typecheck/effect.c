@@ -806,6 +806,27 @@ static bool has_ro_param(Function* fn) {
     return false;
 }
 
+// 呼び出し中の受け手が指しうるため、要素やフィールドの旧値を解放できない型
+static Type** pinned_slot_types;
+static int pinned_slot_count;
+
+static void pin_scalar_slots(Type* type) {
+    if (effect_scalar_slots_pinned(type)) {
+        return;
+    }
+    pinned_slot_types = realloc(pinned_slot_types, sizeof(Type*) * (pinned_slot_count + 1));
+    pinned_slot_types[pinned_slot_count++] = type;
+}
+
+bool effect_scalar_slots_pinned(Type* type) {
+    for (int i = 0; i < pinned_slot_count; i++) {
+        if (type_strict_equals(pinned_slot_types[i], type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void detach_borrowed_args(Function* fn, Node* n) {
     if (n->builtin || (n->kind == ND_FUNCALL && n->klass && is_str_type(n->type))) {
         return;
@@ -878,6 +899,31 @@ static void detach_borrowed_args(Function* fn, Node* n) {
             copy_argument(&n->left_child);
         }
         effect_free(&e);
+    } else if (has_self && callee && callee->param_borrow[0] != BORROW_RO) {
+        // 素の self / rw self も受け手の場所を指したまま呼ぶ。スカラーの value class は
+        // 要素やフィールドの付け替えで旧値を解放するので、呼び出し中に付け替えうるなら
+        // self を読むだけのメソッドには写しを渡し、書き換えるメソッドでは書き戻しを
+        // 残すために解放の方を止める
+        Node* receiver = borrowed_place(n->left_child);
+        if (!receiver || !is_path_step(receiver) || !type_is_scalar_value_class(receiver->type)) {
+            return;
+        }
+        Effect e = { 0 };
+        effect_of_list(&e, fn, n->args);
+        bool conflict = borrow_conflicts(fn, receiver, &e) || borrow_conflicts(fn, receiver, summary);
+        effect_free(&e);
+        // rw self の受け手自身は written の先頭にあるので数えない
+        for (int i = callee->param_borrow[0] == BORROW_RW ? 1 : 0; i < nwritten; i++) {
+            conflict |= may_alias(fn, receiver, written[i]);
+        }
+        if (!conflict) {
+            return;
+        }
+        if (callee->param_borrow[0] == BORROW_RW || (callee_effect->params & 1) || callee->returns_place) {
+            pin_scalar_slots(receiver->type);
+        } else {
+            copy_argument(&n->left_child);
+        }
     }
 }
 
@@ -1193,6 +1239,7 @@ bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def) {
 }
 
 void effect_analysis(Function* prog) {
+    pinned_slot_count = 0;
     strict = false;
     effect_summaries(prog);
     detach_nodes(prog);

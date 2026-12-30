@@ -82,7 +82,8 @@ bool call_copies_value_arg(Node* call, int idx) {
     if (call->kind == ND_VCALL) return true;
     Function* fn = call->func;
     int pi = idx + (call->kind == ND_MCALL || call->klass ? 1 : 0);
-    return fn_body_checked(fn) && pi < fn->nparams && fn->param_borrow[pi] == BORROW_NONE;
+    return fn_body_checked(fn) && pi < fn->nparams && fn->param_borrow[pi] == BORROW_NONE
+        && !(fn->implicit_ro_params & (1ULL << pi));
 }
 
 // 呼び出しの引数 idx へ渡したアドレスが、被呼び出し側で逃げるか。
@@ -843,6 +844,12 @@ static uint64_t borrow_array_params(Function* fn) {
 void borrow_array_params_pass(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
         fn->implicit_ro_params = fn_body_checked(fn) ? borrow_array_params(fn) : 0;
+        // スカラーの自動比較は両方の値を読むだけなので、比較のたびに箱を複製しない。
+        if (fn->is_auto_method && fn->nparams == 2 && fn->len == 6
+                && (!memcmp(fn->name, "__eq__", 6) || !memcmp(fn->name, "__lt__", 6))
+                && type_is_scalar_value_class(fn->param_types[1])) {
+            fn->implicit_ro_params |= 1ULL << 1;
+        }
     }
 }
 

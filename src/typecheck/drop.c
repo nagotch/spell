@@ -246,7 +246,7 @@ static bool str_value_owned(Node* e) {
         case ND_RANGESUM:
             return e->val == 3 && str_value_owned(e->left_child);
         case ND_BLOCK: {
-            if (e->str_result_block) {
+            if (e->owned_result_block) {
                 return true;
             }
             Node* last = e->body;
@@ -1249,8 +1249,13 @@ static void annot_scan(Node* n, AnnotScan* as) {
             Type* elem = t->type;
             // str の要素は、読んでいるループや式が自分の共有を持つのでピンしない
             bool str_elem = is_str_type(elem);
+            // スカラーだけを持つ箱も配列・フィールドが一意に所有する。呼び出し中の
+            // 受け手が指しうる型は effect.c が除く（他の借用は写しを受け取る）
+            bool scalar_record = type_is_scalar_value_class(elem)
+                && type_strict_equals(elem, n->right_child->type)
+                && !effect_scalar_slots_pinned(elem);
             if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE || str_elem
-                    || type_is_enum_class(elem))
+                    || type_is_enum_class(elem) || scalar_record)
                     && !(t->kind == ND_INDEX && tuple_inline_eligible(elem))
                     && !field_tuple_inline(member_field(t))) {
                 bool has_member;
@@ -1539,6 +1544,9 @@ bool temp_is_producer(Node* e) {
     // hoist 側の escape 追跡が持ち上げ自体を止める）
     if (is_str_type(e->type)) {
         return str_temp_owned(e);
+    }
+    if (e->kind == ND_BLOCK && e->owned_result_block) {
+        return !tuple_inline_eligible(e->type);
     }
     if (e->type->kind == TY_CLASS) {
         if (e->kind == ND_RANGESUM && e->val == 3) {
@@ -1964,7 +1972,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         case ND_BLOCK:
             // 内包表記の書き換えブロックは、それ自体も一時値になる
             hoist_value_block(e, th);
-            if (e->comp_block || e->str_result_block) {
+            if (e->comp_block || e->owned_result_block) {
                 break;
             }
             return e;
@@ -2086,8 +2094,8 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
     }
     switch (s->kind) {
         case ND_BLOCK: {
-            if (s->str_result_block) {
-                // 値を捨てる文でも結果の str は退避して解放する
+            if (s->owned_result_block) {
+                // ブロックが作った値を文として捨てる場合も解放する
                 hoist_reset_stmt(th);
                 Node* r = hoist_expr(s, th, false, true);
                 return hoist_wrap(th, r);

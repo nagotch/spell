@@ -298,15 +298,15 @@ static GenHolder* gen_new_global(GenScan* gs, char* name, int len,
 //
 // 値クラスの戻り値や要素の読み出しは、複製せず元の実体を指すことが
 // ある。そのため解放してよい複製は、次の条件を満たす変数のものだけ:
-//   - 中に値クラス・クラス参照を持たない（部分を指す別名ができない）
+//   - 複製が所有する部分に参照クラスがない
 //   - 読みが全て、別名を外へ出さない位置にある
 
 // 値の中にも結果にも、インスタンスを指しうる参照が無い型
-static bool gen_flat_type(const Type* t) {
-    if (!t) {
+static bool gen_flat_type_at(Type* t, int depth, bool nested_values) {
+    if (!t || depth > 8) {
         return false;
     }
-    if (is_str_type((Type*)t) || type_is_inline_scalar((Type*)t)) {
+    if (is_str_type(t) || type_is_inline_scalar(t)) {
         return true;
     }
     switch (t->kind) {
@@ -317,12 +317,20 @@ static bool gen_flat_type(const Type* t) {
         case TY_VOID:
             return true;
         case TY_ARRAY:
-            return gen_flat_type(t->elem);
+            return gen_flat_type_at(t->elem, depth + 1, nested_values);
         case TY_TUPLE:
             for (int i = 0; i < t->count; i++) {
-                if (!gen_flat_type(t->elems[i])) {
+                if (!gen_flat_type_at(t->elems[i], depth + 1, nested_values)) {
                     return false;
                 }
+            }
+            return true;
+        case TY_FUNC:
+            return nested_values;
+        case TY_CLASS:
+            if (!nested_values || !type_is_value_class(t)) return false;
+            for (Field* field = layout_class(t)->fields; field; field = field->next) {
+                if (!gen_flat_type_at(field->type, depth + 1, true)) return false;
             }
             return true;
         default:
@@ -330,24 +338,12 @@ static bool gen_flat_type(const Type* t) {
     }
 }
 
-// 入れ子の値クラスは持ち主と一緒に解放される。部分を返すメソッドや
-// フィールド読みは、結果の型で危険な使い方と分かる
-static bool gen_flat_value_class_at(Type* t, int depth) {
-    if (!t || depth > 8 || is_str_type(t) || !type_is_value_class(t)) {
-        return false;
-    }
-    for (Field* f = layout_class(t)->fields; f; f = f->next) {
-        // 関数値のフィールド（Dict の工場）は解放の対象外
-        if (!f->type || (f->type->kind != TY_FUNC && !gen_flat_type(f->type)
-                && !gen_flat_value_class_at(f->type, depth + 1))) {
-            return false;
-        }
-    }
-    return true;
+static bool gen_flat_type(Type* t) {
+    return gen_flat_type_at(t, 0, false);
 }
 
 static bool gen_flat_value_class(Type* t) {
-    return gen_flat_value_class_at(t, 0);
+    return type_is_value_class(t) && gen_flat_type_at(t, 0, true);
 }
 
 typedef struct {
@@ -411,6 +407,9 @@ static void gen_copy_use(Node* e, Node* parent, GenCopyUse* cu) {
     }
     if (parent && (parent->kind == ND_VCOPY
             || (parent->kind == ND_NEWARRAY && parent->left_child == e)
+            || (parent->kind == ND_MINMAX && parent->func
+                && parent->func->param_escape[0] == ESCAPE_NO
+                && parent->func->param_escape[1] == ESCAPE_NO)
             || (parent->kind == ND_RETURN && parent->ret_move_offset == e->offset))) {
         return;
     }
@@ -833,7 +832,7 @@ static void gen_mark_bind_escape(GenScan* gs, Node* assign,
 // escape_pos を伝播させる形と対応する
 static bool gen_is_value_form(Node* e) {
     return e && (e->kind == ND_ASSIGN || e->kind == ND_BLOCK
-        || e->kind == ND_IF || e->kind == ND_CONDITIONAL
+        || e->kind == ND_IF || e->kind == ND_CONDITIONAL || e->kind == ND_MINMAX
         || (e->kind == ND_RANGESUM && e->val == 3));
 }
 
@@ -893,6 +892,12 @@ static void gen_scan_store_value(Node* e, GenScan* gs) {
         gen_scan_expr(e->cond, gs);
         gen_scan_store_value(e->then, gs);
         gen_scan_store_value(e->els, gs);
+        return;
+    }
+    if (e->kind == ND_MINMAX) {
+        for (Node* arg = e->args; arg; arg = arg->next) {
+            gen_scan_store_value(arg, gs);
+        }
         return;
     }
     if (e->kind == ND_RANGESUM && e->val == 3) {
@@ -1118,13 +1123,12 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
             return;
         }
         case ND_MINMAX: {
+            bool keeps_operands = !type_is_value_class(e->type) || !e->func
+                || e->func->param_escape[0] != ESCAPE_NO
+                || e->func->param_escape[1] != ESCAPE_NO;
             for (Node* a = e->args; a; a = a->next) {
-                if (a->kind == ND_LVAR || a->kind == ND_GVAR) {
-                    // 結果が引数のどれかと別名になるため保守的に落とす
-                    gen_bare_read(a, gs, true);
-                } else {
-                    gen_scan_expr(a, gs);
-                }
+                if (keeps_operands) gen_scan_store_value(a, gs);
+                else gen_scan_expr(a, gs);
             }
             return;
         }
@@ -1638,6 +1642,12 @@ static void gen_analysis_fn(Function* fn) {
     GenScan gs;
     memset(&gs, 0, sizeof(gs));
     gs.fn = fn;
+    for (int i = fn->klass ? 1 : 0; i < fn->nparams; i++) {
+        if (fn->param_borrow[i] == BORROW_NONE && !(fn->implicit_ro_params & (1ULL << i))
+                && type_is_value_class(fn->param_types[i])) {
+            gen_new_local(&gs, layout_param_offset(i), fn->param_types[i]);
+        }
+    }
     gen_walk1(fn->body, &gs);
     gs.temps = gen_transparent_temps(fn);
     gen_scan_list(fn->body, &gs);
