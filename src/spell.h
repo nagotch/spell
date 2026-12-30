@@ -68,6 +68,8 @@ struct Token {
     // この読み取りの時点では未束縛で、後の代入が名前を束縛した
     // 場合の、その代入先（診断の行番号用）
     Token* bound_by;
+    // トップレベルの読み取りより後で、この名前のグローバルを束縛する代入先
+    Token* global_bound_by;
 };
 
 typedef enum {
@@ -1357,6 +1359,8 @@ struct LVar {
     // 解決されたトークン
     Token* implicit_tok;
     Token* early_tok;
+    // グローバル: トップレベルの代入がこの名前を束縛した
+    bool global_bound;
     bool keep_tuple_box;
     bool is_param;
     // `rw` を持つ関数値を束縛した変数。呼び出しにだけ使える

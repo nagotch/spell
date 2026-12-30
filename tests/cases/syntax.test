@@ -706,6 +706,115 @@ f()
 --- message
 :2:11: エラー: 変数`y`は定義されていません ヒント: 定義は 4 行目ですが、この場所ではまだ定義されていません
 
+=== use-before-bind-top-len
+# トップレベル文は、後方の代入で生まれるグローバルを読めない
+--- error
+print(ne.len)
+ne = [1]
+--- message
+:1:7: エラー: 変数`ne`は定義されていません ヒント: 定義は 2 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-top-scalar
+--- error
+y = ne + 1
+ne = 3
+print(y)
+--- message
+:1:5: エラー: 変数`ne`は定義されていません ヒント: 定義は 2 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-top-own-rhs
+--- error
+x = x + 1
+print(x)
+--- message
+:1:5: エラー: 変数`x`は定義されていません ヒント: 定義は 1 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-top-declaration
+--- error
+x := x + 1
+print(x)
+--- message
+:1:6: エラー: 変数`x`は定義されていません ヒント: 定義は 1 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-top-multi-assign
+--- error
+a, b = b, 1
+print(a, b)
+--- message
+:1:8: エラー: 変数`b`は定義されていません ヒント: 定義は 1 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-top-index
+--- error
+a[0] = 1
+a = [0]
+--- message
+:1:1: エラー: 変数`a`は定義されていません ヒント: 定義は 2 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-top-block
+# ブロック内の読み取りも、関数が使うグローバルでも同じ
+--- error
+def f() -> int:
+    return g.len
+for i in 2:
+    print(g.len)
+g = [1]
+print(f())
+--- message
+:4:11: エラー: 変数`g`は定義されていません ヒント: 定義は 5 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-top-block-local
+# ブロック内で手元の変数を作る前の読み取りは、後方のグローバルも読まない
+--- error
+for i in 2:
+    print(ne)
+    ne = i
+ne = 0
+--- message
+:2:11: エラー: 変数`ne`は定義されていません ヒント: 定義は 4 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-top-placeholder
+--- error
+a = [1, 2].map(_ + k)
+k = 1
+print(a)
+--- message
+:1:20: エラー: 変数`k`は、このラムダが作られる時点ではまだ定義されていません
+
+=== use-before-bind-top-testcase
+--- error
+@@
+print(n)
+n = in
+--- message
+:2:7: エラー: 変数`n`は定義されていません ヒント: 定義は 3 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-forward-globals
+# 関数・メソッドの本体からは、後方のグローバルを読める。
+# 前方で束縛したグローバルは、ブロックからも書き換えられる
+--- run
+def f() -> int:
+    return g.len + h
+def k():
+    rw h
+    h += 1
+class C:
+    def get(self) -> int:
+        return h
+g = [1, 2]
+h = 3
+k()
+for i in 2:
+    h += g.len
+print(f(), C().get())
+a, a = 1, 2
+x = (x = 3) + 1
+y = z = 0
+y = y + 1
+print(a, x, y, z)
+--- out
+10 8
+2 4 1 0
+
 === use-before-bind-accepted-forms
 # 同じ文で束縛し直す形と、後方のグローバルを読んでから手元の
 # 変数を作る形は、読み取りのエラーにしない
