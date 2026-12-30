@@ -1280,6 +1280,16 @@ static void annot_scan(Node* n, AnnotScan* as) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
                 }
+            } else if (t->kind == ND_INDEX && type_is_value_class(elem)
+                    && type_strict_equals(elem, n->right_child->type)) {
+                // 値クラスも、排他的に借りた配列が所有する要素なら解放できる。
+                bool has_member;
+                Node* root = place_chain_root(t, &has_member);
+                if (!has_member && root->kind == ND_LVAR && root->name
+                        && rw_owns_slot(as, root->offset) && !n->drop_veto
+                        && !root_drop_blocked(as, false, root->offset, NULL, 0)) {
+                    n->drop_old = true;
+                }
             }
         }
     }

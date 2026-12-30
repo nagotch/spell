@@ -605,3 +605,26 @@ def main():
 14
 21 32
 
+=== overwrite-owned-class-elements
+--- run
+value class Row:
+    xs: [int]
+    name: str
+    def __init__(self, n: int):
+        self.xs = [n] * 1000
+        self.name = "r" * 32
+
+def replace(rw rows: [[Row]], n: int):
+    rows[0][0] = rows[0][0]
+    rows[0][0] = Row(n)
+
+def main():
+    rows = [[Row(1)]]
+    saved = rows
+    for n in 40000:
+        replace(rows, n)
+    print(saved[0][0].xs[0], rows[0][0].xs[0], rows[0][0].name.len)
+--- ulimit-v 131072
+--- out
+1 39999 32
+
