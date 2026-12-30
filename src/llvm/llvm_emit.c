@@ -220,6 +220,12 @@ static bool is_main(Function* fn) {
 
 static bool is_prelude_init(Function* fn) { return is_fn_named(fn, "__spell_prelude_init"); }
 
+// 利用者のコードも main を呼ぶ。本体はふつうの関数として出し、@main はそれを呼ぶ
+static bool main_reentrant;
+
+// main の本体が、そのままプロセスの入口になるか
+static bool is_entry(Function* fn) { return is_main(fn) && !main_reentrant; }
+
 // ---- 関数ごとの状態 ----
 
 typedef struct {
@@ -3032,7 +3038,7 @@ static void gen_stmt_body(Node* n) {
 // ---- 関数の出力 ----
 
 static void emit_signature(Buf* b, Function* fn, bool names) {
-    if (is_main(fn)) {
+    if (is_entry(fn)) {
         buf_puts(b, "i32 @main(i32 %argc, ptr %argv)");
         return;
     }
@@ -3186,6 +3192,60 @@ static bool is_int_key_order(Function* fn) {
         && keys && keys->kind == TY_ARRAY && keys->elem && keys->elem->kind == TY_INT;
 }
 
+// プロセスの入口の準備: argv の保存、ランタイムの初期化、トップレベルの初期化
+static void emit_entry_setup(void) {
+    ln("store i32 %%argc, ptr @spell_program_argc");
+    ln("store ptr %%argv, ptr @spell_program_argv");
+    ln("call void @spell_malloc_init()");
+    if (run_location) {
+        ln("call void @spell_map_location()");
+    }
+    if (count_tuple_allocs) {
+        ln("call void @spell_tuple_count_start(ptr @tuple_counts)");
+    }
+}
+
+// prelude の初期化 → 利用者の初期化
+static void emit_entry_inits(void) {
+    const char* inits[] = {"__spell_prelude_init", "__spell_init"};
+    for (int i = 0; i < 2; i++) {
+        for (Function* f = prog_head; f; f = f->next) {
+            if (!f->klass && (size_t)f->len == strlen(inits[i])
+                    && !memcmp(f->name, inits[i], (size_t)f->len)) {
+                Buf nm = {0};
+                fn_name(&nm, f);
+                ln("call void %s()", nm.p);
+                free(nm.p);
+                break;
+            }
+        }
+    }
+}
+
+// main を呼ぶプログラムの @main。本体の戻り値が整数なら終了コードにする
+static void emit_entry_wrapper(Function* fn) {
+    fn_begin(NULL);
+    cur_ret = '4';
+    emit_entry_setup();
+    emit_entry_inits();
+    V args[MAX_PARAMS];
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        args[i] = v_zero(param_kind(fn, i));
+    }
+    V result = call_function(NULL, fn, args, fn->nparams);
+    if (ret_kind(fn) == 'i') {
+        V value = as_i(result), code = tmp('i');
+        ln("%s = trunc i64 %s to i32", code.s, value.s);
+        term("ret i32 %s", code.s);
+    } else {
+        term("ret i32 0");
+    }
+    buf_printf(&out_fns, "define i32 @main(i32 %%argc, ptr %%argv) {\nL%d:\n", entry_label);
+    buf_putn(&out_fns, entry_buf.p ? entry_buf.p : "", entry_buf.n);
+    buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
+    buf_puts(&out_fns, "}\n\n");
+}
+
 static void emit_function(Function* fn) {
     // 書き換えを調べていない関数があると、値で持つ判定が誤りうる
     if (!unbox_visited(fn)) {
@@ -3196,7 +3256,7 @@ static void emit_function(Function* fn) {
     if (!debug_checks) {
         nonneg_analyze(fn);
     }
-    cur_ret = is_main(fn) ? '4' : inline_return(fn) || is_fn_named(fn, "__spell_init") ? 'v' : ret_kind(fn);
+    cur_ret = is_entry(fn) ? '4' : inline_return(fn) || is_fn_named(fn, "__spell_init") ? 'v' : ret_kind(fn);
     for (InlineLocal* local = fn->inline_locals; local; local = local->next) {
         buf_printf(&entry_buf, "  %%tuple%d = alloca [%d x i64], align 8\n", local->slot_offset,
             local->type->count);
@@ -3212,7 +3272,7 @@ static void emit_function(Function* fn) {
         buf_printf(&entry_buf, "  store ptr %%closure, ptr %s\n", place.s);
     }
     // 引数をスロットへ
-    if (!is_main(fn)) {
+    if (!is_entry(fn)) {
         for (int i = 0; i < fn->nparams; i++) {
             char k = param_kind(fn, i);
             V sp = slot_ptr(layout_param_offset(i), k);
@@ -3236,16 +3296,8 @@ static void emit_function(Function* fn) {
         finish_function(fn, true);
         return;
     }
-    if (is_main(fn)) {
-        ln("store i32 %%argc, ptr @spell_program_argc");
-        ln("store ptr %%argv, ptr @spell_program_argv");
-        ln("call void @spell_malloc_init()");
-        if (run_location) {
-            ln("call void @spell_map_location()");
-        }
-        if (count_tuple_allocs) {
-            ln("call void @spell_tuple_count_start(ptr @tuple_counts)");
-        }
+    if (is_entry(fn)) {
+        emit_entry_setup();
     }
     if (debug_checks && !fn->from_prelude) {
         save_location();
@@ -3254,30 +3306,12 @@ static void emit_function(Function* fn) {
     if (run_location && (fn->from_prelude || fn->klass || !is_main(fn))) {
         emit_location(fn->name_tok);
     }
-    if (is_main(fn)) {
-        // prelude の初期化 → 利用者の初期化 → 本体
-        for (Function* f = prog_head; f; f = f->next) {
-            if (!f->klass && f->len == 20 && !memcmp(f->name, "__spell_prelude_init", 20)) {
-                Buf nm = {0};
-                fn_name(&nm, f);
-                ln("call void %s()", nm.p);
-                free(nm.p);
-                break;
-            }
-        }
-        for (Function* f = prog_head; f; f = f->next) {
-            if (!f->klass && f->len == 12 && !memcmp(f->name, "__spell_init", 12)) {
-                Buf nm = {0};
-                fn_name(&nm, f);
-                ln("call void %s()", nm.p);
-                free(nm.p);
-                break;
-            }
-        }
+    if (is_entry(fn)) {
+        emit_entry_inits();
     }
     // 引数の束縛コピー: 借用でも暗黙借用でもない配列引数は、呼び出し側と
     // 独立な複製をスロットへ戻してから本体に入る（メソッドの self は借用）
-    for (int i = fn->klass ? 1 : 0; i < fn->nparams && !is_main(fn); i++) {
+    for (int i = fn->klass ? 1 : 0; i < fn->nparams && !is_entry(fn); i++) {
         if (fn->param_borrow[i] != BORROW_NONE || (fn->implicit_ro_params & (1ULL << i))) {
             continue;
         }
@@ -3313,7 +3347,7 @@ static void emit_function(Function* fn) {
     for (Node* s = fn->body; s; s = s->next) {
         gen_stmt(s);
     }
-    finish_function(fn, !is_main(fn));
+    finish_function(fn, !is_entry(fn));
 }
 
 // 呼ばれた関数を順に出力する。出力中に新しい関数が増えたら続ける
@@ -3715,11 +3749,16 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     // （捕捉の借用と解放は、漏れを防ぐためにどちらでも行う）
     closures_analyze(prog, !debug_checks);
     unbox_analyze(prog, main_fn, init_fn, find_plain_function(prog, "__spell_init", 12));
+    main_reentrant = program_uses_main(prog);
     fn_id(main_fn);
     if (init_fn) {
         fn_id(init_fn);
     }
     drain_queue();
+    if (main_reentrant) {
+        emit_entry_wrapper(main_fn);
+        drain_queue();
+    }
     if (init_fn) {
         emit_prelude_init(init_fn);
     }

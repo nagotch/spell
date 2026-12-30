@@ -1634,6 +1634,7 @@ bool global_tuple_inline(Node* node);
 Field* member_field(const Node* node);
 bool field_tuple_inline(const Field* field);
 bool capture_tuple_inline(const Capture* capture);
+bool program_uses_main(Function* prog);
 int copy_depth(Type* t);
 Function* find_plain_function(Function* prog, const char* name, int len);
 // 関数一覧の名前索引。型検査以降の名前引きが一覧全体を走査しないためのもの。

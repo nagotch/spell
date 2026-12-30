@@ -6885,6 +6885,12 @@ void codegen(Function* prog) {
     printf(".zero %d\n", layout_word_bytes());
     printf("__spell_argv:\n");
     printf(".zero %d\n", layout_word_bytes());
+    // main を呼ぶプログラムでは、入口の準備を最初の1回だけにする
+    bool main_reentrant = program_uses_main(prog);
+    if (main_reentrant) {
+        printf("__spell_main_started:\n");
+        printf(".zero %d\n", layout_word_bytes());
+    }
     if (tuple_alloc_count_enabled()) {
         printf("__spell_tuple_alloc_counts:\n");
         printf(".zero %d\n", TUPLE_ALLOC_CATEGORY_COUNT * layout_word_bytes());
@@ -7007,8 +7013,15 @@ void codegen(Function* prog) {
             // プロセスの入口: argc（rdi）と argv（rsi）を、プリミティブが
             // 読めるよう .bss へ退避する。引数レジスタはこの後も書き換え
             // られるため、プロローグより前に置く
+            if (main_reentrant) {
+                printf("cmp qword ptr [rip + __spell_main_started], 0\n");
+                printf("jne .Lspell_main_argv_saved\n");
+            }
             printf("mov [rip + __spell_argc], rdi\n");
             printf("mov [rip + __spell_argv], rsi\n");
+            if (main_reentrant) {
+                printf(".Lspell_main_argv_saved:\n");
+            }
         }
         // 実操作を入口で検査し、公開ラッパーと矢印の両方を捕捉する。
         if (spell_debug_mode && prog->from_prelude && prog->klass) {
@@ -7101,9 +7114,16 @@ void codegen(Function* prog) {
         }
         if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             if (spell_run_mode && !prog->klass) {
+                if (main_reentrant) {
+                    printf("cmp qword ptr [rip + __spell_main_started], 0\n");
+                    printf("jne .Lspell_main_mapped\n");
+                }
                 bool adjusted = emit_call_pre(false);
                 printf("call __spell_run_map_location\n");
                 emit_call_post(adjusted);
+                if (main_reentrant) {
+                    printf(".Lspell_main_mapped:\n");
+                }
             }
             if (tuple_alloc_count_enabled()) {
                 // 終了時レポートを1回だけ登録する（main の再入でも
@@ -7128,11 +7148,19 @@ void codegen(Function* prog) {
             // prelude の初期化は利用者の初期化より先に
             // 走らせる。prelude のグローバルが、利用者のトップ
             // レベル文から使えるようにするため
+            if (main_reentrant) {
+                printf("cmp qword ptr [rip + __spell_main_started], 0\n");
+                printf("jne .Lspell_main_initialized\n");
+                printf("mov qword ptr [rip + __spell_main_started], 1\n");
+            }
             if (has_prelude_init) {
                 printf("call __spell_prelude_init\n");
             }
             if (has_init) {
                 printf("call __spell_init\n");
+            }
+            if (main_reentrant) {
+                printf(".Lspell_main_initialized:\n");
             }
         }
         for (int i = 0; i < prog->nparams; i++) {

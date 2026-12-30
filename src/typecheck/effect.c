@@ -1037,6 +1037,33 @@ static void detach_nodes(Function* prog) {
     }
 }
 
+// ---- main の再入（両バックエンドから使う） ----
+
+typedef struct {
+    Function* prog;
+    bool found;
+} MainScan;
+
+static void main_scan_node(Node* n, void* ctx) {
+    MainScan* s = ctx;
+    if ((n->kind == ND_FUNCALL && !n->builtin && !n->klass) || n->kind == ND_FUNCREF) {
+        Function* t = n->func ? n->func : find_plain_function(s->prog, n->name, n->len);
+        s->found |= t && !t->klass && t->len == 4 && !memcmp(t->name, "main", 4);
+    }
+}
+
+// プログラムが main を呼ぶか、関数値として使うか。そのときの main は
+// 入口のほかに、ふつうの関数としても動く必要がある
+bool program_uses_main(Function* prog) {
+    MainScan s = { prog, false };
+    for (Function* fn = prog; fn && !s.found; fn = fn->next) {
+        if (fn_body_checked(fn)) {
+            walk_effect_nodes(fn->body, main_scan_node, &s);
+        }
+    }
+    return s.found;
+}
+
 // ---- ラムダの捕捉の借用（llvm/closures.c から使う） ----
 //
 // 捕捉は値のコピーだが、ラムダが生きている間に元の変数も捕捉した値も

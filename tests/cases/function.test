@@ -1031,3 +1031,45 @@ solve()
 2
 1 1 1
 
+=== main-recursion
+# main の再帰。トップレベルの初期化は最初の1回だけで、グローバルは巻き戻らない
+--- run
+depth = 0
+log: [int] = [1]
+
+def down():
+    main()
+
+def main():
+    rw depth, log
+    depth += 1
+    mine = [depth] * 3
+    log.append(log.len)
+    if depth < 3:
+        down()
+    elif depth == 3:
+        again = main
+        again()
+    print(mine, log.len)
+--- out
+4 4 4 5
+3 3 3 5
+2 2 2 5
+1 1 1 5
+
+=== main-recursion-value
+# 再帰した main の戻り値は呼び出し元へ渡り、入口の戻り値は終了コードになる
+--- run
+count = 0
+
+def main():
+    rw count
+    count += 1
+    if count < 3:
+        print(main() + 10)
+    return count + 4
+--- exit 7
+--- out
+17
+17
+
