@@ -2696,7 +2696,7 @@ static void gen_newarray(Node* node) {
         gen_newarray_tuple(node);
         return;
     }
-    if (node->left_child->type && type_is_value_class(node->left_child->type)) {
+    if (type_is_value_class(node->left_child->type) || type_is_enum_class(node->left_child->type)) {
         gen_newarray_vclass(node);
         return;
     }
@@ -3970,8 +3970,9 @@ static void cg_scope_pop_emit() {
 // 置き換える。深さは型検査が付けた静的な型から決める
 static void gen_rax_enum_make(Node* node) {
     int np = node->array_len;
-    int size = (1 + np) * layout_word_bytes();
-    emit_inst_alloc(size);
+    printf("mov edi, 1\n");
+    printf("mov esi, %d\n", layout_class_instance_bytes(layout_class(node->type)));
+    cg_emit_rt_call("calloc");
     printf("mov qword ptr [rax], %ld\n", node->val);
     if (np > 0) {
         bool all_simple = cg_all_simple_elems(node->args, true);
@@ -4008,6 +4009,10 @@ static void gen_rax_enum_make(Node* node) {
                 continue;
             }
             gen_rax(a);
+            if (cg_tuple_eligible(a->type) && !cg_owned_box(a)) {
+                printf("mov rdi, rax\n");
+                emit_copy_tuple_call(a->type, TUPLE_ALLOC_BOXED_STORE);
+            }
             printf("mov rcx, [rsp]\n");
             rcx_valid = true;
             printf("mov [rcx+%d], rax\n", (1 + i) * layout_word_bytes());

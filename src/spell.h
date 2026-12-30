@@ -322,6 +322,7 @@ int layout_tuple_component_offset(int index);
 int layout_tuple_payload_offset(Type* tuple_type, int index);
 int layout_field_bytes(Type* field_type);
 int layout_class_instance_bytes(Class* klass);
+Type* enum_payload_type(Type* type, EnumVariant* variant, int index);
 
 // 束縛・格納・所有移転・借用の区別。同じ「代入」でも、
 // 独立コピーを作るのか、所有だけを移すのか、格納場所を借りるだけ

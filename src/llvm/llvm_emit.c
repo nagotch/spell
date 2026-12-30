@@ -2061,6 +2061,37 @@ static void drop_tuple_components(V record, Type* type) {
     }
 }
 
+static void emit_enum_payloads(Type* type, Class* klass, V src, V dest, bool drop) {
+    V tag = load_place(src, 'i');
+    for (EnumVariant* variant = klass->variants; variant; variant = variant->next) {
+        Type* payloads[MAX_PARAMS];
+        bool has_owned = false;
+        for (int i = 0; i < variant->npayload; i++) {
+            payloads[i] = enum_payload_type(type, variant, i);
+            has_owned |= can_drop(payloads[i]);
+        }
+        if (!has_owned) continue;
+        V matches = tmp('b');
+        ln("%s = icmp eq i64 %s, %d", matches.s, tag.s, variant->tag);
+        int present = new_id(), done = new_id();
+        term("br i1 %s, label %%L%d, label %%L%d", matches.s, present, done);
+        emit_label(present);
+        for (int i = 0; i < variant->npayload; i++) {
+            Type* payload = payloads[i];
+            if (!can_drop(payload)) continue;
+            int offset = layout_tuple_component_offset(i + 1);
+            V child = load_place(byte_addr(src, offset), 'p');
+            if (drop) {
+                drop_value(child, payload);
+            } else {
+                store_place(byte_addr(dest, offset), 'p', copy_value(child, payload));
+            }
+        }
+        br(done);
+        emit_label(done);
+    }
+}
+
 static void emit_value_helpers(void) {
     for (int id = 0; id < value_count; id++) {
         ValueHelper helper = value_helpers[id];
@@ -2114,6 +2145,8 @@ static void emit_value_helpers(void) {
             }
             if (tuple) {
                 if (drop) drop_tuple_components(src, type);
+            } else if (type_is_enum_class(type)) {
+                emit_enum_payloads(type, klass, src, result, drop);
             } else if (klass) {
                 for (Field* field = klass->fields; field; field = field->next) {
                     if (field_tuple_inline(field)) {
@@ -2550,7 +2583,7 @@ static V gen_tuple_copy(Node* node) {
 }
 
 static V gen_enum_make(Node* node) {
-    V result = inst_record((1 + node->array_len) * layout_word_bytes());
+    V result = inst_record(layout_class_instance_bytes(layout_class(node->type)));
     store_place(result, 'i', v_const(node->val));
     int i = 1;
     for (Node* arg = node->args; arg; arg = arg->next, i++) {

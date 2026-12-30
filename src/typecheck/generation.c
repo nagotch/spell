@@ -374,7 +374,7 @@ static bool gen_copy_call_ok(Node* e, Node* parent) {
     if (parent->kind == ND_MCALL && parent->left_child == e) {
         Function* f = parent->func;
         // 反復子は変数の生きている間だけ使う
-        return gen_flat_type(parent->type)
+        return !call_addr_escapes(parent, -1) || gen_flat_type(parent->type)
             || (f && f->from_prelude && f->len == 8 && !memcmp(f->name, "__iter__", 8));
     }
     int pi = parent->kind == ND_MCALL || (parent->kind == ND_FUNCALL && parent->klass) ? 1 : 0;
@@ -409,7 +409,9 @@ static void gen_copy_use(Node* e, Node* parent, GenCopyUse* cu) {
         }
         return;
     }
-    if (parent && parent->kind == ND_VCOPY) {
+    if (parent && (parent->kind == ND_VCOPY
+            || (parent->kind == ND_NEWARRAY && parent->left_child == e)
+            || (parent->kind == ND_RETURN && parent->ret_move_offset == e->offset))) {
         return;
     }
     if (cu->allow_rw && parent && parent->kind == ND_UNARY && parent->op.unop == OP_ADDR
@@ -452,9 +454,11 @@ static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu) {
     gen_copy_walk_list(e->els, NULL, cu);
     // ブロックの init は for / 内包表記を書き換える前の反復元で、評価は body の
     // 側にある。辿ると値を単独で読んでいると数え、複製が解放されなくなる
-    if (e->kind != ND_BLOCK) {
-        gen_copy_walk_list(e->init, NULL, cu);
+    if (e->kind == ND_BLOCK) {
+        gen_copy_walk_list(e->body, NULL, cu);
+        return;
     }
+    gen_copy_walk_list(e->init, NULL, cu);
     gen_copy_walk_list(e->inc, NULL, cu);
     gen_copy_walk_list(e->body, NULL, cu);
     gen_copy_walk_list(e->args, e, cu);
@@ -495,7 +499,7 @@ static void gen_record_bind(GenScan* gs, Node* assign, GenHolder* h) {
         return;
     }
     bool is_gen = gen_is_generation_expr(rhs)
-        || (rhs && rhs->kind == ND_VCOPY && !h->global
+        || (type_is_value_class(h->type) && (assign->multi_move || temp_is_producer(rhs)) && !h->global
             && gen_copy_owned_slot(gs->fn, h->off, h->type, false));
     if (is_gen) {
         h->has_gen_bind = true;
@@ -518,13 +522,15 @@ static void gen_walk1(Node* e, GenScan* gs) {
         return;
     }
     if (e->kind == ND_LVAR && e->name && e->type
-            && e->type->kind == TY_CLASS && !is_str_type(e->type)) {
+            && e->type->kind == TY_CLASS && !is_str_type(e->type)
+            && !type_is_enum_class(e->type)) {
         if (!gen_find_local(gs, e->offset)) {
             gen_new_local(gs, e->offset, e->type);
         }
     }
     if (e->kind == ND_GVAR && e->name && e->type
-            && e->type->kind == TY_CLASS && !is_str_type(e->type)) {
+            && e->type->kind == TY_CLASS && !is_str_type(e->type)
+            && !type_is_enum_class(e->type)) {
         if (!gen_find_global(gs, e->name, e->len)
                 && gen_global_holder_fn(e->name, e->len) == gs->fn) {
             gen_new_global(gs, e->name, e->len, e->type);
@@ -536,12 +542,14 @@ static void gen_walk1(Node* e, GenScan* gs) {
         GenHolder* h = NULL;
         if (t->kind == ND_LVAR) {
             h = gen_find_local(gs, t->offset);
-            if (!h && t->name && t->type && t->type->kind == TY_CLASS) {
+            if (!h && t->name && t->type && t->type->kind == TY_CLASS
+                    && !type_is_enum_class(t->type)) {
                 h = gen_new_local(gs, t->offset, t->type);
             }
         } else if (t->kind == ND_GVAR && t->name) {
             h = gen_find_global(gs, t->name, t->len);
             if (!h && t->type && t->type->kind == TY_CLASS && !is_str_type(t->type)
+                    && !type_is_enum_class(t->type)
                     && gen_global_holder_fn(t->name, t->len) == gs->fn) {
                 h = gen_new_global(gs, t->name, t->len, t->type);
             }
@@ -858,7 +866,7 @@ static void gen_scan_store_value(Node* e, GenScan* gs) {
         // 束縛されたばかりの生成がそのまま格納へ流れる形:
         // 対象保持者のこの束縛に印を付ける
         if (rhs && t && (t->kind == ND_LVAR || t->kind == ND_GVAR)
-                && gen_is_generation_expr(rhs)) {
+                && (gen_is_generation_expr(rhs) || type_is_value_class(t->type))) {
             GenHolder* h = gen_holder_of_read(gs, t);
             if (h) {
                 gen_mark_bind_escape(gs, e, h);
@@ -1073,10 +1081,10 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
             }
             int ai = 0;
             for (Node* a = e->args; a; a = a->next, ai++) {
+                bool escapes = call_addr_escapes(e, ai) && !call_copies_value_arg(e, ai);
                 if (a->kind == ND_LVAR || a->kind == ND_GVAR) {
-                    gen_bare_read(a, gs, call_addr_escapes(e, ai));
-                } else if (call_addr_escapes(e, ai)
-                        && gen_is_value_form(a)) {
+                    gen_bare_read(a, gs, escapes);
+                } else if (escapes && gen_is_value_form(a)) {
                     // 保持する呼び出しの引数に、束縛式などが
                     // 届ける値を渡す形は格納と同じ扱い
                     gen_scan_store_value(a, gs);
@@ -1099,11 +1107,13 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
             }
             return;
         case ND_NEWARRAY: {
-            // fill は全スロットで共有される格納
-            // （意味論）なので、届いた値はエスケープとして扱う。
-            // 個数側は通常の式走査（生成の読みは呼び出し側の
-            // 規則で処理される）
-            gen_scan_store_value(e->left_child, gs);
+            Type* elem = e->type ? e->type->elem : NULL;
+            if (type_is_owned_class(elem) || (elem && (elem->kind == TY_ARRAY
+                    || elem->kind == TY_TUPLE))) {
+                gen_scan_expr(e->left_child, gs);
+            } else {
+                gen_scan_store_value(e->left_child, gs);
+            }
             gen_scan_expr(e->right_child, gs);
             return;
         }

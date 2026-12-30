@@ -75,6 +75,16 @@ Type* call_param_type(Node* call, int idx) {
     return fn->param_types[pi];
 }
 
+bool call_copies_value_arg(Node* call, int idx) {
+    Type* type = call_param_type(call, idx);
+    if (param_copies(type)) return true;
+    if (!type_is_owned_class(type) || call->builtin) return false;
+    if (call->kind == ND_VCALL) return true;
+    Function* fn = call->func;
+    int pi = idx + (call->kind == ND_MCALL || call->klass ? 1 : 0);
+    return fn_body_checked(fn) && pi < fn->nparams && fn->param_borrow[pi] == BORROW_NONE;
+}
+
 // 呼び出しの引数 idx へ渡したアドレスが、被呼び出し側で逃げるか。
 // idx = -1 はメソッドのレシーバ（第0引数）。組み込みプリミティブは
 // 値を保持しないため逃げない。関数値経由・extern・未解決は、
@@ -218,8 +228,9 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
             summary_scan_expr(e->left_child, sc, !sc->skip_return);
             return;
         case ND_NEWARRAY:
-            // [fill; n] の fill は全スロットで共有される格納
-            summary_scan_expr(e->left_child, sc, true);
+            // 値型の fill は格納前に各スロットが複製する。
+            summary_scan_expr(e->left_child, sc, !param_copies(e->left_child->type)
+                && !type_is_owned_class(e->left_child->type));
             summary_scan_expr(e->right_child, sc, false);
             return;
         case ND_FUNCALL:
@@ -237,7 +248,7 @@ static void summary_scan_expr(Node* e, SummaryScan* sc, bool escape_pos) {
                 // 複製だけなので、保存・返却されても元の値は逃げない
                 // （レシーバは借用なので対象外）
                 bool esc = call_addr_escapes(e, i)
-                    && !param_copies(call_param_type(e, i));
+                    && !call_copies_value_arg(e, i);
                 summary_scan_expr(a, sc, esc);
             }
             return;

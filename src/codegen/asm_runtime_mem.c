@@ -113,6 +113,10 @@ void emit_free_array_call(int depth) {
 // クラスごとの解放ヘルパ __rt_spell_free_<Class> への呼び出し。
 // 使われたクラスを集めておき、エピローグでヘルパ本体を出す
 void emit_free_inst_call(Class* klass) {
+    if (klass->is_enum || klass->is_value) {
+        emit_free_vclass_call(klass->type);
+        return;
+    }
     bool found = false;
     for (FreeInstClass* f = rt_free_inst_classes; f; f = f->next) {
         if (f->klass == klass) {
@@ -208,7 +212,7 @@ void emit_copy_vclass_call(Type* t) {
         emit_str_retain();
         return;
     }
-    asm_rt_mark_arena_alloc();
+    if (!type_is_enum_class(t)) asm_rt_mark_arena_alloc();
     emit_rt_indexed_call("__rt_spell_copy_vclass", vclass_helper_id(layout_class(t)));
 }
 
@@ -267,7 +271,7 @@ void emit_free_value_call(Type* t, int depth) {
         emit_free_tuple_call(t);
     } else if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
         emit_free_atuple_call(t);
-    } else if (type_is_value_class(t)) {
+    } else if (type_is_owned_class(t)) {
         emit_free_inst_call(layout_class(t));
     } else {
         emit_free_array_call(depth);
@@ -493,6 +497,44 @@ static void emit_rt_null_guard(bool return_rdi) {
 // __rt_spell_free_array で深く解放する（要素がクラス型の配列は、
 // free_array の深さ規約によりブロックだけが解放され、要素の
 // インスタンスには触れない）。クラス型フィールドは深く解放しない
+static void emit_enum_payloads(Class* klass, bool drop) {
+    for (EnumVariant* variant = klass->variants; variant; variant = variant->next) {
+        Type* payloads[MAX_PARAMS];
+        bool has_owned = false;
+        for (int i = 0; i < variant->npayload; i++) {
+            Type* t = enum_payload_type(klass->type, variant, i);
+            payloads[i] = t;
+            has_owned |= t && (t->kind == TY_ARRAY || t->kind == TY_TUPLE || type_is_owned_class(t));
+        }
+        if (!has_owned) continue;
+        int skip = cg_new_label();
+        printf("cmp qword ptr [rbx], %d\n", variant->tag);
+        printf("jne .L%d\n", skip);
+        for (int i = 0; i < variant->npayload; i++) {
+            Type* t = payloads[i];
+            int offset = layout_tuple_component_offset(i + 1);
+            if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !type_is_owned_class(t))) {
+                continue;
+            }
+            printf("mov rdi, [rbx + %d]\n", offset);
+            if (drop) {
+                if (type_is_owned_class(t)) emit_free_vclass_call(t);
+                else emit_free_value_call(t, copy_depth(t));
+                continue;
+            }
+            if (t->kind == TY_ARRAY) {
+                emit_copy_array_typed_call(t);
+            } else if (t->kind == TY_TUPLE) {
+                emit_copy_tuple_call(t, TUPLE_ALLOC_NESTED_COPY);
+            } else {
+                emit_copy_vclass_call(t);
+            }
+            printf("mov [r12 + %d], rax\n", offset);
+        }
+        printf(".L%d:\n", skip);
+    }
+}
+
 static void emit_rt_free_inst(Class* klass, int vclass_id) {
     int saved_depth = cg_set_stack_depth(2); // 戻りアドレス + rbx -> 16B 整列済み
     if (vclass_id >= 0) {
@@ -501,6 +543,18 @@ static void emit_rt_free_inst(Class* klass, int vclass_id) {
         printf("__rt_spell_free_");
         cg_print_klass_label(klass);
         printf(":\n");
+    }
+    if (klass->is_enum) {
+        emit_rt_null_guard(false);
+        printf("push rbx\n");
+        printf("mov rbx, rdi\n");
+        emit_enum_payloads(klass, true);
+        printf("mov rdi, rbx\n");
+        cg_emit_rt_call("free");
+        printf("pop rbx\n");
+        printf("ret\n");
+        cg_set_stack_depth(saved_depth);
+        return;
     }
     bool has_free = false;
     for (Field* f = klass->fields; f; f = f->next) {
@@ -726,9 +780,10 @@ static void emit_rt_copy_vclass(Class* klass, int id) {
     printf("sub rsp, 8\n");
     printf("mov rbx, rdi\n");
     printf("mov rdi, %d\n", size);
-    cg_emit_rt_call("__rt_spell_arena_alloc");
+    cg_emit_rt_call(klass->is_enum ? "malloc" : "__rt_spell_arena_alloc");
     printf("mov r12, rax\n");
     cg_emit_copy_tuple_words("r12", "rbx", words, "rdx");
+    if (klass->is_enum) emit_enum_payloads(klass, false);
     for (Field* f = klass->fields; f; f = f->next) {
         if (!f->type) continue;
         if (f->type->kind == TY_ARRAY) {

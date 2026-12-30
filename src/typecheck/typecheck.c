@@ -11429,6 +11429,12 @@ static void collect_defs_node(Node* node, DefName** locals) {
         for (Node* t = node->body; t; t = t->next) {
             collect_def_target(t, locals, true);
         }
+    } else if (node->kind == ND_MATCH) {
+        for (Node* arm = node->body; arm; arm = arm->next) {
+            for (Node* binding = arm->args; binding; binding = binding->next) {
+                collect_def_target(binding, locals, false);
+            }
+        }
     } else if (node->kind == ND_FOR) {
         collect_def_target(node->left_child, locals, false);
     } else if (node->kind == ND_COMPREHENSION) {
@@ -11773,6 +11779,7 @@ static bool multi_needs_snapshot(Node** binds, int count) {
         Node* bind = binds[i];
         if (bind && (bind->kind != ND_ASSIGN
                 || (bind->left_child->kind != ND_LVAR && bind->left_child->kind != ND_GVAR)
+                || (type_is_owned_class(bind->left_child->type) && !is_str_type(bind->left_child->type))
                 || place_borrow_kind(bind->left_child) == BORROW_RW)) {
             return true;
         }
@@ -11781,7 +11788,7 @@ static bool multi_needs_snapshot(Node** binds, int count) {
 }
 
 bool multi_snapshot_type(Type* type) {
-    return type && (type->kind == TY_ARRAY || is_str_type(type)
+    return type && (type->kind == TY_ARRAY || type_is_owned_class(type)
         || (type->kind == TY_TUPLE && !tuple_inline_eligible(type)));
 }
 
@@ -12615,10 +12622,6 @@ static Type* check_match(Node* node) {
     }
     Class* sk = st->klass;
     Class* tmpl = sk->origin ? sk->origin : sk;
-    Type* targs[MAX_TPARAMS] = {};
-    for (int i = 0; i < st->targ_count && i < MAX_TPARAMS; i++) {
-        targs[i] = st->targs[i];
-    }
     // 一時スロットに scrutinee を格納
     if (node->offset > 0) {
         tc_set_slot_type(layout_frame_slot_index(node->offset), st);
@@ -12629,12 +12632,13 @@ static Type* check_match(Node* node) {
     Node* scrut_assign = create_node(ND_ASSIGN);
     scrut_assign->tok = node->tok;
     scrut_assign->no_bind_copy = true;
+    scrut_assign->slot_owns_temp = true;
     Node* scrut_lvar = create_node(ND_LVAR);
     scrut_lvar->offset = node->offset;
     scrut_lvar->type = st;
     scrut_lvar->tok = node->tok;
     scrut_assign->left_child = scrut_lvar;
-    scrut_assign->right_child = node->cond;
+    scrut_assign->right_child = bind_copy(node->cond, st);
     scrut_assign->type = st;
 
     Node* chain = NULL;
@@ -12664,12 +12668,13 @@ static Type* check_match(Node* node) {
         int bi = 0;
         for (Node* bvar = arm->args; bvar && v; bvar = bvar->next, bi++) {
             if (bi >= v->npayload) break;
-            Type* btype = subst_type(v->payload_types[bi], tmpl, targs);
+            Type* btype = enum_payload_type(st, v, bi);
             int slot = layout_frame_slot_index(bvar->offset);
             if (slot >= 0) {
                 tc_set_slot_type(slot, btype);
                 tc_set_assigned(slot);
             }
+            bvar->type = btype;
             Node* read_s = create_node(ND_LVAR);
             read_s->offset = node->offset;
             read_s->type = st;
@@ -12680,9 +12685,9 @@ static Type* check_match(Node* node) {
             fnode->type = btype;
             fnode->tok = arm->tok;
             Node* bass = create_node(ND_ASSIGN);
-            bass->no_bind_copy = true;
+            bass->bind_real = true;
             bass->left_child = bvar;
-            bass->right_child = is_str_type(btype) ? bind_copy(fnode, btype) : fnode;
+            bass->right_child = bind_copy(fnode, btype);
             bass->type = btype;
             bass->tok = arm->tok;
             *bind_tail = bass;
@@ -12693,6 +12698,7 @@ static Type* check_match(Node* node) {
         }
         Node* arm_block = create_node(ND_BLOCK);
         arm_block->tok = arm->tok;
+        arm_block->scope_vars = arm->scope_vars;
         if (bind_head) {
             *bind_tail = arm->then;
             arm_block->body = bind_head;
@@ -14517,7 +14523,8 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
             continue;
         }
         Type* t = tc_slot_type(slot);
-        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)) || tuple_inline_eligible(t)) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)
+                && !type_is_enum_class(t)) || tuple_inline_eligible(t)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -14547,7 +14554,8 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* pt = fn->param_types[i];
-        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !is_str_type(pt)) || tuple_inline_eligible(pt)) {
+        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !is_str_type(pt)
+                && !type_is_enum_class(pt)) || tuple_inline_eligible(pt)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -14570,7 +14578,8 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* t = tc_slot_type(slot);
-        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)) || tuple_inline_eligible(t)) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)
+                && !type_is_enum_class(t)) || tuple_inline_eligible(t)) {
             continue;
         }
         bool dup = false;

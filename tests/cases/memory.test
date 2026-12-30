@@ -1552,3 +1552,104 @@ z;0 0;0 0 0
 z;1 2 3 4;1 1 1
 1 2 3 4
 
+
+=== drop-value-and-option-temporaries
+# 一時の fill・Dict 複製・match の配列ペイロードを反復ごとに回収する
+--- run
+value class Box:
+    a: [int]
+    def __init__(self, x: int):
+        self.a = [x; 32]
+
+def make_box(x: int) -> Box:
+    return Box(x)
+
+def count(ro x: [Box]) -> int:
+    return x[0].a[0] + x[2].a[0]
+
+def main():
+    d = Dict<int, int>()
+    for i in 20:
+        d[i] = i
+    total = 0
+    for i in 300000:
+        x = make_box(i % 10)
+        total += count([x; 3])
+        total += count([make_box(i % 10); 3])
+        e = d
+        match e.get(i % 21):
+            case Some(v):
+                total += v
+            case None:
+                total += 1
+        match Some([i % 5; 64]):
+            case Some(xs):
+                total += xs[63]
+            case None:
+                total += 1
+    print(total)
+--- ulimit-v 131072
+--- out
+8728540
+
+=== drop-option-nested-payloads
+# バリアントごとのコピーと解放。return・continue・break でも所有値が残らない
+--- run
+enum Payload: Text(str, Option<[int]>) | Pair((int, int)) | Empty
+
+def take(o: Payload) -> [int]:
+    match o:
+        case Text(s, xs):
+            match xs:
+                case Some(a):
+                    a[0] += s.len
+                    return a
+                case None:
+                    return []
+        case _:
+            return []
+
+def main():
+    p = Text("example"[1:], Some([10, 20]))
+    q = p
+    p = Empty
+    print(take(q), take(q))
+    for i in 3:
+        match Pair((i, 4)):
+            case Pair(t):
+                if t[0] == 0:
+                    continue
+                print(t[0], t[1])
+                break
+            case _:
+                print("unexpected")
+    print(take(p).len)
+--- out
+16 20 16 20
+1 4
+0
+
+=== drop-dict-expression-values
+# 複数代入の RHS・戻り値・条件式が所有する Dict
+--- run
+def echo(d: Dict<int, int>) -> Dict<int, int>:
+    return d
+
+def main():
+    a = Dict<int, int>()
+    b = Dict<int, int>()
+    for i in 20:
+        a[i] = i
+        b[i] = 2 * i
+    total = 0
+    for i in 100001:
+        a, b = b, a
+        a = echo(a)
+        total += (a if i % 2 == 0 else b).len
+        total += echo(a).len
+    a[1] = 99
+    print(total, a[1], b[1], a[2], b[2])
+--- ulimit-v 131072
+--- out
+4000040 99 1 4 2
+

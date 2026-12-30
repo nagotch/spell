@@ -34,6 +34,7 @@ bool expr_is_fresh(Node* expr) {
         case ND_MCALL:
         case ND_VCALL:
         case ND_COPY:
+        case ND_ENUM_MAKE:
         case ND_TUPLE:
         case ND_TCOPY:
         case ND_TBOX:
