@@ -110,3 +110,6 @@ python3 tools/neovim/lsp_smoke.py [spell-lsp のパス]
 実行でき、全件テスト（`tests/cases/tools.test`）に登録されています。
 診断の列（utf-8 / utf-16）・ホバー・標準ライブラリを開いたとき・相対 import・
 時間切れと連続編集は、`tests/tools/test_lsp_*.py` が確認します。
+
+構文ハイライトの文字列の色付けは `python3 tools/neovim/syntax_smoke.py`
+（`python3 tests/run.py tools:neovim-syntax`）で確認します。

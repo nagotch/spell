@@ -586,6 +586,17 @@ void asm_emit_rt_int_array_lt(void) {
 
 // rdi = self ([int])。5381 から h = h *% 1000000007 +% self[i] を計算して返す。
 // 4要素ずつ展開し、h * K^4 と ((a0*K+a1)*K^2 + (a2*K+a3)) を並列実行して imul 依存鎖を縮める。
+// Dict の衝突攻撃対策に混ぜる値（llvm/runtime.c の spell_hash_seed と同じ）
+void asm_emit_rt_hash_seed(void) {
+    printf("%s:\n", builtin_rt_name(BUILTIN_HASH_SEED));
+    printf("sub rsp, 8\n");
+    printf("mov edi, 25\n"); // AT_RANDOM
+    printf("call getauxval\n");
+    printf("add rsp, 8\n");
+    printf("mov rax, [rax+8]\n");
+    printf("ret\n");
+}
+
 void asm_emit_rt_int_array_hash(void) {
     int word = layout_word_bytes();
     int loop4 = cg_new_label();

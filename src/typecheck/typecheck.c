@@ -191,7 +191,7 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[11];
+    static BuiltinInfo table[12];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
@@ -214,6 +214,8 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         table[9] = (BuiltinInfo){ "__spell_str_to_float", BUILTIN_STR_TO_FLOAT, 1, { chars, NULL }, &ty_float };
         // str をどれだけ手放しても解放も書き換えもされない値にする
         table[10] = (BuiltinInfo){ "__spell_str_pin", BUILTIN_STR_PIN, 1, { NULL, NULL }, &ty_void };
+        // Dict がキーの位置を決めるときに混ぜる乱数（提出モードだけ。debug は定数 0）
+        table[11] = (BuiltinInfo){ "__spell_hash_seed", BUILTIN_HASH_SEED, 0, { NULL, NULL }, &ty_int };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
@@ -268,6 +270,8 @@ bool is_extern_name(char* name, int len) {
 static void error_undef_func(Node* node);
 static bool is_inf_type(Type* t);
 static void widen_in_place(Node* e);
+static Type* widen_inf_key(Type* container, Node* key, Type* kt);
+static bool is_ordered_map_class(Class* klass);
 
 // 式に期待される型（双方向の型制約）。注釈つき代入の右辺・呼び出しの引数・
 // 戻り値など、期待が分かる場所でだけ直前にセットし、ND_LAMBDA が消費する。
@@ -1266,6 +1270,7 @@ static Type* check_funcref(Node* node, Type* expected);
 static Type* check_tuple_binop(Node* node, Type* lt, Type* rt);
 static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok);
 static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok);
+static Node* inf_hash_expr(Node* e, Token* tok);
 static Type* check_bare_reduction(Node* node, Type* obj, Type* expected);
 Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
 Node* boolify(Node* expr, Type* t);
@@ -1517,6 +1522,18 @@ static void widen_in_place(Node* e) {
     e->type = &ty_inf;
     e->tok = tok;
     e->next = nxt;
+}
+
+// Dict<inf, V> / OrderedMap<inf, V> の添え字に int を書いたら、メソッドの
+// 引数と同じく inf へ広げる。広げた後のキーの型を返す
+static Type* widen_inf_key(Type* container, Node* key, Type* kt) {
+    if (!kt || kt->kind != TY_INT || !container || container->kind != TY_CLASS
+            || container->targ_count != 2 || !is_inf_type(container->targs[0])
+            || !(is_dict_class(class_of(container)) || is_ordered_map_class(class_of(container)))) {
+        return kt;
+    }
+    widen_in_place(key);
+    return &ty_inf;
 }
 
 // 値が ±INF かどうか（内部表現との一致）
@@ -4354,6 +4371,7 @@ static Type* check_assign(Node* node) {
         }
         if (bt->kind == TY_CLASS) {
             Type* it = check_node(lhs->right_child);
+            it = widen_inf_key(bt, lhs->right_child, it);
             // ジェネリックなクラスでは実体化したクラスのメソッドを使う
             // （bt->klass はテンプレートで、引数型が型変数のままになる）
             Node* value = node->right_child;
@@ -6357,11 +6375,25 @@ static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
     return acc;
 }
 
-// 要素1つのハッシュ: タプルは再帰、それ以外は `__hash__` の
-// メソッド呼び出し（無ければタプルはハッシュできない）
+// inf 型の値のハッシュ: 内部表現の値をそのまま int として読む。int の
+// __hash__ は値そのものなので、int と等しい値は同じハッシュになる
+static Node* inf_hash_expr(Node* e, Token* tok) {
+    Node* n = create_node(ND_TOINT);
+    e->next = NULL;
+    n->left_child = e;
+    n->type = &ty_int;
+    n->tok = tok;
+    return n;
+}
+
+// 要素1つのハッシュ: タプルは再帰、inf は値そのもの、それ以外は
+// `__hash__` のメソッド呼び出し（無ければタプルはハッシュできない）
 static Node* elem_hash_expr(Node* e, Type* et, Token* tok) {
     if (et && et->kind == TY_TUPLE) {
         return tuple_hash_expr(e, et, tok);
+    }
+    if (et && et->kind == TY_INF) {
+        return inf_hash_expr(e, tok);
     }
     Class* klass = class_of(et);
     Function* fn = klass ? find_callable_arity(klass, "__hash__", 8, 1) : NULL;
@@ -8206,6 +8238,13 @@ static Type* check_funcall(Node* node, Type* expected) {
         node->args = NULL;
         return bool_type();
     }
+    // debug と実行モードは、実行のたびに同じ動きになるよう乱数を混ぜない
+    if (spell_debug_mode && node->len == 17 && !memcmp(node->name, "__spell_hash_seed", 17)
+            && !callee && !klass && nargs == 0) {
+        node->kind = ND_NUM;
+        node->val = 0;
+        return &ty_int;
+    }
     // exit は prelude 関数にはしない。spell 関数のラベル `exit` が libc の
     // exit と衝突し、ヘルパからの呼び出しが自分自身へ戻ってしまうため、
     // print と同じく型検査でプリミティブ呼び出しへ書き換える
@@ -9461,8 +9500,20 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         return &ty_unknown;
     }
     if (obj->kind == TY_INF) {
-        // inf 型の値で使えるメソッドは `__str__` だけ。
-        // prelude の __inf_str への関数呼び出しへ書き換える
+        // inf 型の値で使えるメソッドは `__str__` と `__hash__`。
+        // `__str__` は prelude の __inf_str への関数呼び出しへ書き換える
+        if (node->len == 8 && !memcmp(node->name, "__hash__", 8)) {
+            Type* arg_types[MAX_PARAMS];
+            int nargs = check_args(node->args, arg_types);
+            if (nargs != 0) {
+                error_node(node, "`__hash__`の引数は0個ですが、%d個が指定されています", nargs);
+            }
+            Node* hash = inf_hash_expr(node->left_child, node->tok);
+            Node* nxt = node->next;
+            *node = *hash;
+            node->next = nxt;
+            return &ty_int;
+        }
         if (node->len == 7 && !memcmp(node->name, "__str__", 7)) {
             Type* arg_types[MAX_PARAMS];
             int nargs = check_args(node->args, arg_types);
@@ -10802,6 +10853,7 @@ static Type* check_index(Node* node) {
     Type* lt = check_node(node->left_child);
     check_index_input(node->right_child, lt);
     Type* it = check_node(node->right_child);
+    it = widen_inf_key(lt, node->right_child, it);
     if (node->constraint_index) {
         if (lt->kind != TY_ARRAY || lt->elem->kind != TY_INT) {
             error_node(node, "制約の添字付き項には整数配列が必要です");

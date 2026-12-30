@@ -32,6 +32,7 @@ def __dict_next_cap(cap: int) -> int {
 # 既定値は型のゼロ値で、Dict(() => x) で変更できる。
 # 内部は開番地法で、キーと値は挿入順の並行配列に格納する。
 # 削除済みスロットは再構築まで墓石として保持する。
+# seed はキーの位置を決めるときに混ぜる値で、__mixed_hash を参照。
 # slots は「要素番号 + 1」（0 が空き、-1 が墓石）を 4 バイトで持つので、
 # 要素数の上限は 2^31。hs は混ぜた後のハッシュの列で、キーが int のときは
 # 比較も再計算も安いので持たない（__spell_is_int は型検査で定数になる）。
@@ -49,6 +50,7 @@ value class Dict<K, V> {
     private used: int;
     private tomb: int;
     private cap: int;
+    private seed: int;
 
     def __init__(self, factory: fn() -> V) {
         self.factory = factory;
@@ -61,6 +63,7 @@ value class Dict<K, V> {
         self.used = 0;
         self.tomb = 0;
         self.cap = 0;
+        self.seed = __spell_hash_seed();
     }
 
     #[property]
@@ -83,8 +86,8 @@ value class Dict<K, V> {
         # __mixed_hash / __find_slot と完全に同じ
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        h = (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
         i = (h >> 32) & (cap - 1);
         while true {
             sv = self.slots[i];
@@ -190,8 +193,8 @@ value class Dict<K, V> {
         # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        h = (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
         cap = self.cap;
         if cap > 0 {
             i = (h >> 32) & (cap - 1);
@@ -225,8 +228,8 @@ value class Dict<K, V> {
     def __probe_update__(self, key: K) -> int {
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        h = (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
         cap = self.cap;
         if cap > 0 {
             i = (h >> 32) & (cap - 1);
@@ -289,8 +292,8 @@ value class Dict<K, V> {
     def __probe_view__(ro self, key: K) -> int {
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        h = (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
         cap = self.cap;
         if cap > 0 {
             i = (h >> 32) & (cap - 1);
@@ -334,11 +337,18 @@ value class Dict<K, V> {
         #   1442695040888963407 = 335903614 * 2^32 + (2^32 - 144211633)）
         # 表の位置には結果の上位ビット（h >> 32）を使う。乗算は下位の
         # ビットを上へしか運ばないため、上位だけが違うキー（k << 48 など）
-        # が固まらないように、掛ける前に上半分を下半分へ畳み込む
+        # が固まらないように、掛ける前に上半分を下半分へ畳み込む。上半分は
+        # 定数を掛けてから畳み込む（そのまま xor すると、上位と下位が打ち消し
+        # 合うキーが seed に関係なく固まる）。
+        # seed は実行ごとに変わる乱数（debug では 0）で、キーを選べる相手に
+        # 表の位置を固められないようにする。下位32ビットの範囲のキーでは位置が
+        # ずれるだけなので、連番のキーが散らばる性質は保たれる。利用者が呼ぶ
+        # __hash__ の値は変わらず、反復は挿入順なので出力も変わらない。
+        # 文字列・配列・タプルの __hash__ 自体が衝突する入力は防げない
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        return (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        return (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
     }
 
     def __find_slot(ro self, key: K, h: int) -> int {
@@ -480,6 +490,18 @@ value class Set<T> {
     }
 }
 
+# from の要素を to まで動かし、間の要素は順序を保って一つずらす。
+# 配列を rw で受け取り、同じ配列内の交換でバケットや要素を移す。
+def __ordered_move<T>(rw a: [T], from: int, to: int) {
+    step = 1 if from < to else -1;
+    i = from;
+    while i != to {
+        next = i + step;
+        a[i] <-> a[next];
+        i = next;
+    }
+}
+
 # 順序付き集合 / 順序付きマップ用の昇順スナップショット反復子
 class OrderedSetIter<T> {
     private items: [T];
@@ -599,12 +621,7 @@ value class OrderedSet<T> {
             return false;
         }
         self.buckets[bi].append(x);
-        i = n;
-        while i > pos {
-            self.buckets[bi][i] = self.buckets[bi][i - 1];
-            i -= 1;
-        }
-        self.buckets[bi][pos] = x;
+        __ordered_move(self.buckets[bi], n, pos);
         if pos == n { self.maxes[bi] = x; }
         self.count += 1;
         if n >= 512 { self.__split_bucket(bi); }
@@ -614,25 +631,16 @@ value class OrderedSet<T> {
     def __split_bucket(self, bi: int) {
         n = self.buckets[bi].len;
         half = n / 2;
-        right = self.buckets[bi][half:n];
+        nb = self.buckets.len;
+        self.maxes.append(self.buckets[bi][n - 1]);
+        self.buckets.append(self.buckets[bi][half:n]);
         for _ in n - half {
             self.buckets[bi].pop();
         }
         self.maxes[bi] = self.buckets[bi][half - 1];
-        nb = self.buckets.len;
-        rmax = right[n - half - 1];
-        self.buckets.append(right);
-        self.maxes.append(rmax);
-        if bi + 1 < nb {
-            i = nb;
-            while i > bi + 1 {
-                self.buckets[i] = self.buckets[i - 1];
-                self.maxes[i] = self.maxes[i - 1];
-                i -= 1;
-            }
-            self.buckets[bi + 1] = right;
-            self.maxes[bi + 1] = rmax;
-        }
+        # 末尾に追加したバケットを左へ送り、既存の行は所有権ごと右へずらす。
+        __ordered_move(self.buckets, nb, bi + 1);
+        __ordered_move(self.maxes, nb, bi + 1);
     }
 
     #[doc("x を削除し、あったときに true を返す。")]
@@ -644,20 +652,12 @@ value class OrderedSet<T> {
         pos = self.__find_in_bucket(bi, x);
         n = self.buckets[bi].len;
         if pos == n || !(self.buckets[bi][pos] == x) { return false; }
-        i = pos;
-        while i + 1 < n {
-            self.buckets[bi][i] = self.buckets[bi][i + 1];
-            i += 1;
-        }
+        __ordered_move(self.buckets[bi], pos, n - 1);
         self.buckets[bi].pop();
         self.count -= 1;
         if n == 1 {
-            j = bi;
-            while j + 1 < nb {
-                self.buckets[j] = self.buckets[j + 1];
-                self.maxes[j] = self.maxes[j + 1];
-                j += 1;
-            }
+            __ordered_move(self.buckets, bi, nb - 1);
+            __ordered_move(self.maxes, bi, nb - 1);
             self.buckets.pop();
             self.maxes.pop();
         } else {
@@ -835,14 +835,8 @@ value class OrderedMap<K, V> {
         n = self.kbuckets[bi].len;
         self.kbuckets[bi].append(key);
         self.vbuckets[bi].append(v);
-        i = n;
-        while i > pos {
-            self.kbuckets[bi][i] = self.kbuckets[bi][i - 1];
-            self.vbuckets[bi][i] = self.vbuckets[bi][i - 1];
-            i -= 1;
-        }
-        self.kbuckets[bi][pos] = key;
-        self.vbuckets[bi][pos] = v;
+        __ordered_move(self.kbuckets[bi], n, pos);
+        __ordered_move(self.vbuckets[bi], n, pos);
         if pos == n { self.maxes[bi] = key; }
         self.count += 1;
         if n >= 512 { self.__split_bucket(bi); }
@@ -851,30 +845,18 @@ value class OrderedMap<K, V> {
     def __split_bucket(self, bi: int) {
         n = self.kbuckets[bi].len;
         half = n / 2;
-        kr = self.kbuckets[bi][half:n];
-        vr = self.vbuckets[bi][half:n];
+        nb = self.kbuckets.len;
+        self.maxes.append(self.kbuckets[bi][n - 1]);
+        self.kbuckets.append(self.kbuckets[bi][half:n]);
+        self.vbuckets.append(self.vbuckets[bi][half:n]);
         for _ in n - half {
             self.kbuckets[bi].pop();
             self.vbuckets[bi].pop();
         }
         self.maxes[bi] = self.kbuckets[bi][half - 1];
-        nb = self.kbuckets.len;
-        rmax = kr[n - half - 1];
-        self.kbuckets.append(kr);
-        self.vbuckets.append(vr);
-        self.maxes.append(rmax);
-        if bi + 1 < nb {
-            i = nb;
-            while i > bi + 1 {
-                self.kbuckets[i] = self.kbuckets[i - 1];
-                self.vbuckets[i] = self.vbuckets[i - 1];
-                self.maxes[i] = self.maxes[i - 1];
-                i -= 1;
-            }
-            self.kbuckets[bi + 1] = kr;
-            self.vbuckets[bi + 1] = vr;
-            self.maxes[bi + 1] = rmax;
-        }
+        __ordered_move(self.kbuckets, nb, bi + 1);
+        __ordered_move(self.vbuckets, nb, bi + 1);
+        __ordered_move(self.maxes, nb, bi + 1);
     }
 
     # 読み取り。キーが無ければ既定値を返すだけで登録しない（Dict と同じ）。
@@ -978,23 +960,15 @@ value class OrderedMap<K, V> {
         pos = self.__find_in_bucket(bi, key);
         n = self.kbuckets[bi].len;
         if pos == n || !(self.kbuckets[bi][pos] == key) { return false; }
-        i = pos;
-        while i + 1 < n {
-            self.kbuckets[bi][i] = self.kbuckets[bi][i + 1];
-            self.vbuckets[bi][i] = self.vbuckets[bi][i + 1];
-            i += 1;
-        }
+        __ordered_move(self.kbuckets[bi], pos, n - 1);
+        __ordered_move(self.vbuckets[bi], pos, n - 1);
         self.kbuckets[bi].pop();
         self.vbuckets[bi].pop();
         self.count -= 1;
         if n == 1 {
-            j = bi;
-            while j + 1 < nb {
-                self.kbuckets[j] = self.kbuckets[j + 1];
-                self.vbuckets[j] = self.vbuckets[j + 1];
-                self.maxes[j] = self.maxes[j + 1];
-                j += 1;
-            }
+            __ordered_move(self.kbuckets, bi, nb - 1);
+            __ordered_move(self.vbuckets, bi, nb - 1);
+            __ordered_move(self.maxes, bi, nb - 1);
             self.kbuckets.pop();
             self.vbuckets.pop();
             self.maxes.pop();

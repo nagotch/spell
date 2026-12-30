@@ -91,6 +91,7 @@ void asm_emit_rt_int_array_add(void);
 void asm_emit_rt_int_array_mul(void);
 void asm_emit_rt_int_array_lt(void);
 void asm_emit_rt_int_array_hash(void);
+void asm_emit_rt_hash_seed(void);
 void asm_emit_rt_int_array_contains(void);
 void asm_emit_rt_int_array_sum(void);
 void asm_emit_rt_widen_int_array(void);

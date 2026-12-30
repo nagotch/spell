@@ -1351,6 +1351,7 @@ static const BuiltinInfo* builtin_info(int b) {
         [BUILTIN_STR_PIN] = {"spell_str_pin", 'v', "p"},
         [BUILTIN_STR_APPEND] = {"spell_str_append", 'p', "pp"},
         [BUILTIN_WIDEN_INT_ARRAY] = {"spell_widen_array", 'p', "p"},
+        [BUILTIN_HASH_SEED] = {"spell_hash_seed", 'i', ""},
     };
     if (b > 0 && (size_t)b < sizeof(builtins) / sizeof(builtins[0]) && builtins[b].c_name) {
         return &builtins[b];

@@ -666,6 +666,139 @@ a b c
 true false 2
 a c
 
+=== ordered-set-bucket-shifts
+# 降順の追加で先頭側の分割を繰り返し、中間のバケットを空にしてから再挿入する。
+--- run
+def main():
+    s = OrderedSet<int>()
+    print(s.len, s.remove(0), s.lower_bound(0), s.upper_bound(0), s.to_array().len)
+    print(s.add(7), s.add(7), s.min(), s.max(), s.kth(0))
+    print(s.lower_bound(7), s.upper_bound(7), s.erase(7), s.erase(7))
+
+    for i in 4096:
+        s.add(8190 - 2 * i)
+    print(s.len, s.lower_bound(511), s.upper_bound(511), s.kth(256))
+    for i in 4096:
+        s.add(1 + 2 * i)
+    print(s.len, s.min(), s.max(), s.lower_bound(-1), s.upper_bound(8192))
+
+    removed = 0
+    for i in 4096:
+        if s.remove(2048 + i):
+            removed += 1
+    print(removed, s.len, s.has(2048), s.has(6144))
+    print(s.lower_bound(2048), s.upper_bound(2048), s.lower_bound(6144), s.upper_bound(6144))
+    print(s.kth(2047), s.kth(2048), s.kth(s.len - 1))
+    s.add(4096)
+    xs = s.to_array()
+    print(xs.len, xs[2047], xs[2048], xs[2049])
+
+    for i in 8192:
+        s.remove(i)
+    print(s.len, s.remove(0), s.lower_bound(0), s.upper_bound(0))
+    print(s.add(42), s.kth(0), s.len)
+--- out
+0 false 0 0 0
+true false 7 7 7
+0 1 true false
+4096 256 256 512
+8192 0 8191 0 8192
+4096 4096 false true
+2048 2048 2048 2049
+2047 6144 8191
+4097 2047 4096 6144
+0 false 0 0
+true 42 1
+
+=== ordered-map-bucket-shifts
+# 分割と削除による移動の後も、配列値とキーの対応および値コピーの独立性を保つ。
+--- run
+def main():
+    m = OrderedMap<int, [int]>(() => [-1, -2])
+    print(m.len, m.remove(0), m.keys().len, m[0][1], m.len)
+    m[7][1] = 21
+    print(m.len, m.min_key(), m.max_key(), m[7][1], m.erase(7), m.erase(7))
+
+    for i in 2048:
+        k = 4094 - 2 * i
+        m[k] = [k, 3 * k]
+    for i in 2048:
+        k = 1 + 2 * i
+        m[k][0] = k
+        m[k][1] = 3 * k
+    copy = m
+
+    removed = 0
+    for i in 2048:
+        if m.remove(1024 + i):
+            removed += 1
+    m[2048] = [2048, 6144]
+    keys = m.keys()
+    good = 0
+    for i in keys.len:
+        k = keys[i]
+        expected = i if i < 1024 else (2048 if i == 1024 else i + 2047)
+        v = m[k]
+        if k == expected && v[0] == k && v[1] == 3 * k:
+            good += 1
+    print(removed, m.len, m.min_key(), m.max_key(), good, m.has(1024))
+    m[3072][1] = 99
+    print(m[3072][1], copy[3072][1], copy[1024][0], copy.len)
+
+    for i in 4096:
+        m.erase(i)
+    print(m.len, m.remove(0), m.keys().len)
+    m[42].append(5)
+    print(m.len, m.min_key(), m[42])
+--- out
+0 false 0 -2 0
+1 7 7 21 true false
+2048 2049 0 4095 2049 false
+99 9216 1024 4096
+0 false 0
+1 42 -1 -2 5
+
+=== ordered-bucket-shifts-owned-elements
+# 配列要素、タプルキー、値クラスの配列フィールド、参照クラスの共有を確かめる。
+--- run
+value class Payload:
+    data: [int]
+    def __init__(self, k: int):
+        self.data = [k, -k]
+
+class Ref:
+    k: int
+    def __init__(self, k: int):
+        self.k = k
+
+def main():
+    s = OrderedSet<[int]>()
+    m = OrderedMap<(int, int), Payload>(() => Payload(-1))
+    r = OrderedMap<int, Ref>(() => Ref(-1))
+    kept = Ref(7)
+    r[400] = kept
+    for i in 1600:
+        k = 1599 - i
+        s.add([k])
+        m[(k, -k)] = Payload(k)
+        if k != 400:
+            r[k].k = k
+    for i in 800:
+        k = 1599 - 2 * i
+        s.remove([k])
+        m.remove((k, -k))
+        r.remove(k)
+    kept.k = 99
+    total = 0
+    for i in 800:
+        k = 2 * i
+        v = s.kth(i)
+        if v[0] == k && m[(k, -k)].data[1] == -k:
+            total += 1
+    print(total, s.len, m.len, r.len, r[400].k, r[402].k)
+--- out
+800 800 800 800 99 402
+
 === own-dict-nested-assign
 --- run
 def main() {
@@ -1263,6 +1396,191 @@ def main():
 printf '256 1\n' > expected
 ./many_updates > actual
 diff -u expected actual
+
+=== inf_hash_unique_and_keys
+# int と等しい inf は同じハッシュ。Dict / OrderedMap の int の添え字は inf へ広げる
+--- run
+value class P:
+    d: inf
+    k: int
+
+def main():
+    a = [INF, 3, INF, -INF, 3]
+    b: [inf] = a
+    print(b.unique)
+    print(b.sorted.unique)
+    x: inf = 7
+    y = 7
+    print(x.__hash__() == y.__hash__(), x.__hash__(), b[0].__hash__(), b[3].__hash__())
+    print(b.__hash__())
+    d: Dict<inf, int> = Dict()
+    d[INF] += 1
+    d[3] += 2
+    d[x] += 1
+    print(d[INF], d[3], d[7], d[-INF], INF in d, d.len)
+    for k in d:
+        print(k)
+    s: Set<inf> = Set()
+    s.add(INF)
+    s.add(5)
+    s.add(INF)
+    print(s.len, 5 in s, INF in s, 6 in s)
+    t: Set<(inf, int)> = Set()
+    t.add((INF, 1))
+    t.add((INF, 1))
+    print(t.len, (INF, 1) in t, (b[1], 1) in t)
+    g: [[inf]] = [[INF, 1], [INF, 1]]
+    print(g.unique)
+    c: Set<P> = Set()
+    c.add(P(INF, 1))
+    c.add(P(INF, 1))
+    print(c.len)
+--- out
+inf 3 -inf
+-inf 3 inf
+true 7 4611686018427387904 -4611686018427387904
+-4168790128438447285
+1 2 1 0 true 3
+inf
+3
+7
+2 true true false
+1 true false
+inf 1
+1
+
+=== inf_key_int_subscript
+--- run
+def key(x: int) -> int:
+    print("key", x)
+    return x
+
+def main():
+    d: Dict<inf, int> = Dict()
+    n = 3
+    d[n] = 1
+    d[n] += 2
+    d[key(4)] += 5
+    d[4]++
+    print(d[n], d[4], d[INF], d.len, n in d, d.has(4), d.get(n) == Some(3))
+    print(d.remove(n), d.len)
+    g: Dict<inf, [int]> = Dict()
+    g[n].append(7)
+    g[n][0] += 1
+    g[2] = [1, 2]
+    print(g[n], g[2], g[n][0])
+    om: OrderedMap<inf, int> = OrderedMap(() => 0)
+    om[n] = 4
+    om[n] += 1
+    om[INF] = 9
+    print(om[n], om[INF], om.len)
+--- out
+key 4
+3 6 0 2 true true false
+true 1
+8 1 2 8
+5 9 2
+
+=== dict_hash_flooding
+# 乱数を混ぜないと全部が同じ位置になるキー。固定の混ぜ方では制限時間内に終わらない
+--- run
+# 旧来の混ぜ方（掛け算1回）で全部が同じ位置になるキー
+def key(j: int) -> int:
+    y = j << 49;
+    return y ^ (y >> 32)
+
+def main():
+    n = 30000
+    d: Dict<int, int> = Dict()
+    for j in n:
+        d[key(j)] = j
+    total = 0
+    for _ in 100:
+        for j in n:
+            total += d[key(j)]
+    print(d.len, total)
+--- out
+30000 44998500000
+
+=== dict_hash_flooding_known_mix
+# 混ぜ方を知っていても、乱数を知らなければ固められない（提出モードで検査する）
+--- run
+# 乱数を混ぜなければ全部が同じ位置になるキー（混ぜ方を知っている相手を想定）
+def key(j: int, m: int, inv: int) -> int:
+    z = j << 49;
+    y = z *% inv
+    return y ^ (((y >> 32) *% m) & 4294967295)
+
+def main():
+    m = 6364136223846793005
+    inv = m
+    for _ in 6:
+        inv = inv *% (2 -% m *% inv)
+    n = 30000
+    s: Set<int> = Set()
+    for j in n:
+        s.add(key(j, m, inv))
+    hit = 0
+    for _ in 100:
+        for j in n:
+            hit += 1 if key(j, m, inv) in s else 0
+    print(m *% inv, s.len, hit)
+--- out
+1 30000 3000000
+
+=== dict_hash_seed_keeps_values_and_order
+# 乱数は Dict の内部だけで使い、__hash__ の値と反復の順序は変えない
+--- run
+def main():
+    x = 12345
+    print(x.__hash__(), (1, 2).__hash__(), "ab".__hash__())
+    d: Dict<int, int> = Dict()
+    for i in 20:
+        d[i * 7 % 20] = i
+    d.remove(3)
+    d[3] = 1
+    for k in d:
+        print(k)
+    t: Dict<(int, str), int> = Dict()
+    t[(1, "a")] += 2
+    print(t[(1, "a")], (1, "b") in t)
+--- out
+12345 -5449194188188808194 -5449194092188807426
+0
+7
+14
+1
+8
+15
+2
+9
+16
+10
+17
+4
+11
+18
+5
+12
+19
+6
+13
+3
+2 false
+
+=== dict_hash_seed_per_run
+# 提出モードは実行のたびに値が変わり、debug は 0
+--- script
+cat > a.sp <<'EOS'
+def main():
+    print(__spell_hash_seed())
+EOS
+$SPELL -o a a.sp
+x=$(./a)
+y=$(./a)
+[ "$x" != "$y" ]
+$SPELL --debug -o d a.sp
+[ "$(./d)" = 0 ]
 
 === dict-zero-arg-ctor-key
 # 引数なしのコンストラクタをキーに書いた読み取りと複合代入。

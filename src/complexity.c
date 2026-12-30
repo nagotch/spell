@@ -542,6 +542,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         case BUILTIN_INT_TO_STR: return TO_STRING;
         // 追記も最悪（共有中）は `s + t` と同じく全体のコピー
         case BUILTIN_STR_APPEND: return STR_CONCAT;
+        case BUILTIN_HASH_SEED:
         case BUILTIN_EXIT:
         case BUILTIN_STR_PIN:
         case BUILTIN_STR_ARRAY_SHRINK:
