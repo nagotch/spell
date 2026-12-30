@@ -7112,8 +7112,8 @@ void codegen(Function* prog) {
                 printf("mov [rbp-%d], rax\n", prog->local_def_self_offset);
             }
         }
-        if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
-            if (spell_run_mode && !prog->klass) {
+        if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+            if (spell_run_mode) {
                 if (main_reentrant) {
                     printf("cmp qword ptr [rip + __spell_main_started], 0\n");
                     printf("jne .Lspell_main_mapped\n");
@@ -7144,7 +7144,7 @@ void codegen(Function* prog) {
                 asm_emit_run_location(prog->name_tok, false, NULL);
             }
         }
-        if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+        if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // prelude の初期化は利用者の初期化より先に
             // 走らせる。prelude のグローバルが、利用者のトップ
             // レベル文から使えるようにするため
