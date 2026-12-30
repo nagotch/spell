@@ -1949,3 +1949,24 @@ x = f"{h}"
 --- message
 2:8: エラー: `[Heap<int>]`型の値は f-string に埋め込めません
 
+=== fullwidth-space-diagnostic
+--- error
+x = 1　+ 2
+--- message
+:1:6: エラー: ここでは文字`　`を使えません
+1 | x = 1　+ 2
+  |      ^^
+
+=== fullwidth-digit-diagnostic
+--- error
+x = １
+--- message
+:1:5: エラー: ここでは文字`１`を使えません
+  |     ^^
+
+=== fullwidth-escape-diagnostic
+--- error
+print("\あ")
+--- message
+:1:8: エラー: 文字列ではエスケープ`\あ`は使えません
+

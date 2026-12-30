@@ -42,7 +42,8 @@ class LspClient:
                 if len(self.buf) >= sep + 4 + length:
                     body = self.buf[sep + 4:sep + 4 + length]
                     self.buf = self.buf[sep + 4 + length:]
-                    return json.loads(body)
+                    # JSON は正しい UTF-8 で送ること（厳格なクライアントは切断する）
+                    return json.loads(body.decode("utf-8"))
             left = deadline - time.monotonic()
             if left <= 0:
                 return None

@@ -1485,6 +1485,32 @@ Type* addr_type(Type* elem);
 Type* tuple_type(Type* elems[], int count);
 
 void error_input_shadow(Token* tok);
+// p から始まる UTF-8 の 1 文字のバイト数。正しい並びでなければ 1 を返す。
+// 後続バイトが 10xxxxxx でない所で打ち切るので、終端の '\0' を越えて読まない
+static inline int utf8_seq_len(const char* p) {
+    const unsigned char* s = (const unsigned char*)p;
+    unsigned char lo = 0x80, hi = 0xBF;
+    int n;
+    if (s[0] >= 0xC2 && s[0] <= 0xDF) {
+        n = 2;
+    } else if (s[0] >= 0xE0 && s[0] <= 0xEF) {
+        n = 3;
+        if (s[0] == 0xE0) lo = 0xA0; // 冗長な表現
+        if (s[0] == 0xED) hi = 0x9F; // サロゲート
+    } else if (s[0] >= 0xF0 && s[0] <= 0xF4) {
+        n = 4;
+        if (s[0] == 0xF0) lo = 0x90;
+        if (s[0] == 0xF4) hi = 0x8F; // U+10FFFF より上
+    } else {
+        return 1;
+    }
+    if (s[1] < lo || s[1] > hi) return 1;
+    for (int i = 2; i < n; i++) {
+        if ((s[i] & 0xC0) != 0x80) return 1;
+    }
+    return n;
+}
+
 void error_at(long start, long end, char* fmt, ...);
 void error_at_v(long start, long end, char* fmt, va_list ap);
 void error_plain(char* fmt, ...);

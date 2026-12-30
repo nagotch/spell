@@ -24,6 +24,20 @@ static bool can_use_variables(char c) {
     return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c == '_' || ('0' <= c && c <= '9');
 }
 
+// 診断に埋め込む、p の 1 文字の表記。*len に文字のバイト数を返す。
+// 不正な UTF-8 のバイトはそのまま出さず `<0xE3>` の形にする
+static const char* diag_char(const char* p, int* len) {
+    static char buf[8];
+    *len = utf8_seq_len(p);
+    if (*len == 1 && (unsigned char)*p >= 0x80) {
+        snprintf(buf, sizeof(buf), "<0x%02X>", (unsigned char)*p);
+    } else {
+        memcpy(buf, p, *len);
+        buf[*len] = '\0';
+    }
+    return buf;
+}
+
 static Token* tokenize_str_literal(char** endptr, Token* last_token_ptr);
 static Token* tokenize_fstr_literal(char** endptr, Token* last_token_ptr);
 
@@ -228,7 +242,7 @@ Token* tokenize(char* s) {
 
     char** endptr = &s;
     while (**endptr != '\0') {
-        if (isspace(**endptr)) {
+        if (isspace((unsigned char)**endptr)) {
             if (**endptr == '\n') {
                 cur_line++;
             }
@@ -367,7 +381,7 @@ Token* tokenize(char* s) {
             continue;
         }
 
-        if (isdigit(**endptr)) {
+        if (isdigit((unsigned char)**endptr)) {
             last_token_ptr = tokenize_number_literal(endptr, last_token_ptr);
             continue;
         }
@@ -458,7 +472,9 @@ Token* tokenize(char* s) {
             continue;
         }
 
-        error_at(*endptr - src, *endptr - src + 1, "ここでは文字`%c`を使えません", **endptr);
+        int len;
+        const char* text = diag_char(*endptr, &len);
+        error_at(*endptr - src, *endptr - src + len, "ここでは文字`%s`を使えません", text);
     }
     last_token_ptr = new_token(TK_EOF, last_token_ptr);
     last_token_ptr->str = *endptr;
@@ -522,7 +538,9 @@ static int decode_escape(char** endptr, char* first, char quote) {
         error_at(first - src, first - src + 1, "文字列を閉じる`%c`がないまま、ファイルの末尾に達しました", quote);
         val = 0;
     } else {
-        error_at(*endptr - src, *endptr - src + 2, "文字列ではエスケープ`\\%c`は使えません", e);
+        int len;
+        const char* text = diag_char(*endptr + 1, &len);
+        error_at(*endptr - src, *endptr - src + 1 + len, "文字列ではエスケープ`\\%s`は使えません", text);
         val = e;
     }
     *endptr += 2;
