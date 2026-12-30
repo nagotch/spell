@@ -13525,6 +13525,31 @@ static bool lift_placeholder_lambda(Node* node) {
 }
 
 
+// 借用ループ変数を付け替えうる文は、本体の直後に書き戻しを実行する。
+// 参照だけを格納する文は、タプルの成分の場所にも書くので、読みとして
+// 型を付けて検査済みにする
+static Type* check_loop_writeback(Node* node) {
+    Lowering lw;
+    place_init(&lw);
+    Node* body = create_node(node->kind);
+    *body = *node;
+    body->next = NULL;
+    body->loop_wb = NULL;
+    lw.post = node->loop_wb;
+    Type* expected = expected_type;
+    expected_type = NULL;
+    for (Node* s = lw.post; s; s = s->next) {
+        if (s->no_bind_copy) {
+            s->type = check_node(s->left_child);
+            check_node(s->right_child);
+            s->transfer_kind = TRANSFER_BORROW;
+            s->place_done = true;
+        }
+    }
+    expected_type = expected;
+    return place_finish(node, &lw, body);
+}
+
 Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
@@ -13532,6 +13557,9 @@ Type* check_node(Node* node) {
     if (node->place_done) {
         expected_type = NULL;
         return node->type;
+    }
+    if (node->loop_wb) {
+        return check_loop_writeback(node);
     }
     // 期待型が関数型のスロット、または期待型なし位置で自由プレースホルダを含む式は、
     // ここで式全体を ND_LAMBDA へリフトしてから通常の check_lambda へ流す

@@ -1740,6 +1740,15 @@ static void gen_addr_base(Node* node, bool push_base) {
         emit_push("rax");
         return;
     }
+    // タプルの成分は書き換えられないため、ここへ来るのは借用ループ変数の
+    // 参照の書き戻しだけ
+    if (node->kind == ND_TINDEX) {
+        gen(node->left_child);
+        emit_pop("rax");
+        printf("add rax, %d\n", layout_tuple_component_offset((int)node->val));
+        emit_push("rax");
+        return;
+    }
     error_internal("代入の処理で想定外の形式を検出しました");
 }
 

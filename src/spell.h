@@ -948,6 +948,8 @@ struct Node {
     Node* reresolve;
     // chmin/chmax のブロックが条件成立時に書き込む場所。
     Node* extreme_store;
+    // 借用ループ変数を付け替えうる文にだけ付く、直後に実行する書き戻し文の連鎖
+    Node* loop_wb;
     // ND_ASSIGN のときだけ使う: 入力修飾子 `-`（`>> a-`）
     // の読み取り代入である印。対象の型が int でなければ型検査で
     // エラーにする（inf への広げ込みで素通りする形を弾くため、
