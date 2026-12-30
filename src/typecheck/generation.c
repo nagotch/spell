@@ -352,7 +352,7 @@ typedef struct {
     bool grew;
     bool unsafe;
     bool allow_rw;
-    bool isolated;
+    Type* isolated_type;
 } GenCopyUse;
 
 typedef struct GenCopyPath GenCopyPath;
@@ -484,7 +484,7 @@ static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu) {
     if (e->kind == ND_LAMBDA) {
         for (Capture* cap = e->captures; cap; cap = cap->next) {
             if (!cap->src_is_env && iset_has(cu->slots, cap->src_offset)
-                    && (cap->by_ref || cu->allow_rw || cu->isolated)) {
+                    && (cap->by_ref || cu->allow_rw || cu->isolated_type)) {
                 cu->unsafe = true;
             }
         }
@@ -494,8 +494,9 @@ static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu) {
         Node* parent = path ? path->node : NULL;
         // 入れ子の値フィールドを通る読みは、末端まで辿って別名の
         // 有無を確かめる。排他的な rw の判定には従来の規則を使う。
-        if (cu->isolated) {
-            cu->unsafe = !gen_isolated_use(e, path, true);
+        if (cu->isolated_type) {
+            cu->unsafe = !type_strict_equals(e->type, cu->isolated_type)
+                || !gen_isolated_use(e, path, true);
         } else if (cu->allow_rw || !parent || parent->kind != ND_MEMBER
                 || !gen_projection(parent, e) || !type_is_value_class(parent->type)
                 || !gen_isolated_use(e, path, false)) {
@@ -510,7 +511,7 @@ static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu) {
     }
     gen_copy_walk(e->cond, &here, cu);
     // 文の列。値として読まれる位置ではないので親を渡さない
-    const GenCopyPath* branch = cu->isolated && (path || e->kind == ND_CONDITIONAL)
+    const GenCopyPath* branch = cu->isolated_type && (path || e->kind == ND_CONDITIONAL)
         ? &here : NULL;
     gen_copy_walk_list(e->then, branch, cu);
     gen_copy_walk_list(e->els, branch, cu);
@@ -518,18 +519,18 @@ static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu) {
     // 側にある。辿ると値を単独で読んでいると数え、複製が解放されなくなる
     if (e->kind == ND_BLOCK) {
         for (Node* s = e->body; s && !cu->unsafe; s = s->next) {
-            gen_copy_walk(s, cu->isolated && path && !s->next ? &here : NULL, cu);
+            gen_copy_walk(s, cu->isolated_type && path && !s->next ? &here : NULL, cu);
         }
-        if (cu->isolated) {
+        if (cu->isolated_type) {
             gen_copy_walk_list(e->drop_frees, NULL, cu);
         }
         return;
     }
     gen_copy_walk_list(e->init, NULL, cu);
     gen_copy_walk_list(e->inc, NULL, cu);
-    gen_copy_walk_list(e->body, NULL, cu);
+    gen_copy_walk_list(e->body, cu->isolated_type ? &here : NULL, cu);
     gen_copy_walk_list(e->args, &here, cu);
-    if (cu->isolated) {
+    if (cu->isolated_type) {
         gen_copy_walk(e->reresolve, &here, cu);
     }
 }
@@ -555,10 +556,9 @@ static bool gen_copy_owned_slot(Function* fn, int off, Type* type, bool allow_rw
     return gen_flat_value_class(type) && gen_check_slot(fn, off, &cu);
 }
 
-bool gen_isolated_array_slot(Function* fn, Node* root) {
-    GenCopyUse cu = { .isolated = true };
+bool gen_isolated_value_slot(Function* fn, Node* root) {
+    GenCopyUse cu = { .isolated_type = root->type };
     return root->offset > layout_param_area_bytes(fn->nparams)
-        && root->type && root->type->kind == TY_ARRAY
         && gen_flat_type_at(root->type, 0, true)
         && gen_check_slot(fn, root->offset, &cu);
 }

@@ -1755,6 +1755,51 @@ def main():
 --- out
 1499997 2
 
+=== drop-value-class-field-overwrite
+# フィールドの旧値を回収し、コピー元が変更されないことを確かめる。
+--- run
+value class Inner:
+    data: [int]
+
+value class Outer:
+    child: Inner
+
+def main():
+    box = Outer(Inner([1; 128]))
+    source = Inner([2; 128])
+    total = 0
+    for i in 300000:
+        box.child = source
+        box.child.data[0] = 3
+        total += box.child.data[0] + source.data[0]
+    print(total)
+--- ulimit-v 65536
+--- out
+1500000
+
+=== drop-value-class-field-borrow-order
+# 引数の評価で同じフィールドを上書きしても、評価済みの受け手は生きている。
+--- run
+value class Inner:
+    data: [int]
+
+    def read_after(ro self, added: int) -> int:
+        return self.data[0] + added
+
+value class Outer:
+    child: Inner
+
+def replace(rw box: Outer) -> int:
+    box.child = Inner([99; 32])
+    filler = Inner([50; 32])
+    return filler.data[0]
+
+def main():
+    box = Outer(Inner([3; 32]))
+    print(box.child.read_after(replace(box)), box.child.data[0])
+--- out
+53 99
+
 === drop-pos2-container-elements
 # 配列代入・Deque のスロット再利用・Dict のヒットと上書き・Set の破棄
 --- run

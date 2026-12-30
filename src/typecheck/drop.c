@@ -579,10 +579,18 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
 // 解放を、証明できたノードへだけ付ける。借用モードのループ本体の
 // 中では、反復対象の根に対するドロップを付けない（ピンの仕組み）
 
+typedef struct IsolatedSlot IsolatedSlot;
+struct IsolatedSlot {
+    int offset;
+    bool isolated;
+    IsolatedSlot* next;
+};
+
 typedef struct {
     Function* fn;
     IntSet* drop_slots;     // この関数の終了時ドロップ対象スロット
     IntSet* taints;         // この関数の汚染スロット
+    IsolatedSlot* isolated_slots;
     Node* pins[32];
     int npins;
     // ピンが満杯で記録できなかった借用ループの本体を走査中である数。
@@ -699,6 +707,30 @@ static bool place_root_local_ok(AnnotScan* as, int off) {
         return false;
     }
     return !is_borrow_local(as->fn, off);
+}
+
+static bool isolated_place_root(AnnotScan* as, Node* root) {
+    if (!root->type) {
+        return false;
+    }
+    bool eligible = root->type->kind == TY_ARRAY
+        ? iset_has(as->drop_slots, root->offset)
+        : type_is_value_class(root->type) && place_root_local_ok(as, root->offset);
+    if (!eligible) {
+        return false;
+    }
+    // 同じ根に対する上書きが複数あっても、関数本体の検査は一度で済ませる。
+    for (IsolatedSlot* s = as->isolated_slots; s; s = s->next) {
+        if (s->offset == root->offset) {
+            return s->isolated;
+        }
+    }
+    IsolatedSlot* s = malloc(sizeof(IsolatedSlot));
+    s->offset = root->offset;
+    s->isolated = gen_isolated_value_slot(as->fn, root);
+    s->next = as->isolated_slots;
+    as->isolated_slots = s;
+    return s->isolated;
 }
 
 // 配列クラス（array<T> / __array_ext<T, U> の実体）の書き換え可能な
@@ -1287,16 +1319,15 @@ static void annot_scan(Node* n, AnnotScan* as) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
                 }
-            } else if (t->kind == ND_INDEX && type_is_value_class(elem)
+            } else if (type_is_value_class(elem)
                     && type_strict_equals(elem, n->right_child->type)) {
-                // 排他的な借用か、要素を外へ貸さないローカル配列の旧値を解放する。
+                // 排他的な配列借用か、部分値を外へ貸さないローカルの旧値を解放する。
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
-                if (!has_member && root->kind == ND_LVAR && root->name
+                if (root->kind == ND_LVAR && root->name
                         && !n->drop_veto && !root_drop_blocked(as, false, root->offset, NULL, 0)
-                        && (rw_owns_slot(as, root->offset)
-                            || (iset_has(as->drop_slots, root->offset)
-                                && gen_isolated_array_slot(as->fn, root)))) {
+                        && ((!has_member && t->kind == ND_INDEX && rw_owns_slot(as, root->offset))
+                            || isolated_place_root(as, root))) {
                     n->drop_old = true;
                 }
             }
@@ -3214,6 +3245,7 @@ void drop_analysis(Function* prog) {
         as.fn = fn;
         as.drop_slots = NULL;
         as.taints = taints;
+        as.isolated_slots = NULL;
         as.npins = 0;
         as.unpinned = 0;
         IntSet* counted = NULL;
@@ -3249,6 +3281,11 @@ void drop_analysis(Function* prog) {
         while (as.drop_slots) {
             IntSet* s = as.drop_slots;
             as.drop_slots = s->next;
+            free(s);
+        }
+        while (as.isolated_slots) {
+            IsolatedSlot* s = as.isolated_slots;
+            as.isolated_slots = s->next;
             free(s);
         }
     }
