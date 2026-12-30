@@ -447,13 +447,10 @@ void asm_emit_rt_int_array_mul(void) {
     printf("imul r15, r14\n");
     printf("jo .L%d\n", l_big);
     printf("jmp .L%d\n", l_alloc);
-    printf(".L%d:\n", l_big);
-    asm_emit_array_size_fail("r13", "r14");
     printf(".L%d:\n", l_empty);
     printf("xor r15d, r15d\n");
     printf(".L%d:\n", l_alloc);
-    printf("mov rax, r15\n");
-    asm_emit_array_limit_check(word);
+    asm_emit_array_limit_check(word, "r15");
     printf("lea rdi, [r15*%d+%d]\n", word, header);
     cg_emit_rt_call("malloc");
     asm_emit_array_alloc_check("r15");
@@ -497,6 +494,8 @@ void asm_emit_rt_int_array_mul(void) {
     cg_emit_pop("r12");
     cg_emit_pop("rbx");
     printf("ret\n");
+    printf(".L%d:\n", l_big);
+    asm_emit_array_size_fail("r13", "r14");
     cg_set_stack_depth(saved_depth);
 }
 

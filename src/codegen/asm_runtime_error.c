@@ -27,6 +27,8 @@ static const char DBG_LOC_COLON[] = ": ";
 static const char DBG_LOC_TAIL[] = "行目）\n";
 
 static bool used_array_size_error;
+static const char* array_size_count_regs[] = {"rax", "rcx", "rdx", "r12", "r14", "r15"};
+static bool used_array_size_count_reg[sizeof(array_size_count_regs) / sizeof(*array_size_count_regs)];
 
 // 確保する要素の総バイト数の上限（llvm/runtime.c の ARRAY_MAX_BYTES と同じ）
 #define ARRAY_MAX_BYTES (1ll << 47)
@@ -38,21 +40,28 @@ void asm_emit_array_size_fail(const char* count_reg, const char* times_reg) {
     printf("jmp __rt_spell_array_size_error\n");
 }
 
-void asm_emit_array_limit_check(int es) {
-    int ok = cg_new_label();
+// 失敗側だけ分岐し、要素数を渡す命令も共通のエラー処理側に置く。
+static void emit_array_size_branch(const char* opcode, const char* count_reg) {
+    for (size_t i = 0; i < sizeof(array_size_count_regs) / sizeof(*array_size_count_regs); i++) {
+        if (!strcmp(count_reg, array_size_count_regs[i])) {
+            used_array_size_count_reg[i] = true;
+            used_array_size_error = true;
+            printf("%s __rt_spell_array_size_from_%s\n", opcode, count_reg);
+            return;
+        }
+    }
+    error_internal("配列の要素数を渡せないレジスタです: %s", count_reg);
+}
+
+void asm_emit_array_limit_check(int es, const char* count_reg) {
     printf("mov rcx, %lld\n", ARRAY_MAX_BYTES / es);
-    printf("cmp rax, rcx\n");
-    printf("jbe .L%d\n", ok);
-    asm_emit_array_size_fail("rax", "1");
-    printf(".L%d:\n", ok);
+    printf("cmp %s, rcx\n", count_reg);
+    emit_array_size_branch("ja", count_reg);
 }
 
 void asm_emit_array_alloc_check(const char* count_reg) {
-    int ok = cg_new_label();
     printf("test rax, rax\n");
-    printf("jnz .L%d\n", ok);
-    asm_emit_array_size_fail(count_reg, "1");
-    printf(".L%d:\n", ok);
+    emit_array_size_branch("jz", count_reg);
 }
 
 // rdi = 要素数、rsi = 回数（1 でなければ「要素数×回数」と出す）。debug では
@@ -62,6 +71,12 @@ static void emit_rt_array_size_error(void) {
     int tail = cg_new_label();
     int newline = cg_new_label();
     int pair = cg_new_label();
+    for (size_t i = 0; i < sizeof(array_size_count_regs) / sizeof(*array_size_count_regs); i++) {
+        if (used_array_size_count_reg[i]) {
+            printf("__rt_spell_array_size_from_%s:\n", array_size_count_regs[i]);
+            asm_emit_array_size_fail(array_size_count_regs[i], "1");
+        }
+    }
     printf("__rt_spell_array_size_error:\n");
     printf("and rsp, -16\n");
     // 長さ 1 の繰り返しは回数がそのまま要素数
@@ -124,6 +139,7 @@ static void emit_rt_array_size_error(void) {
 
 void asm_rt_dbg_reset(void) {
     used_array_size_error = false;
+    memset(used_array_size_count_reg, 0, sizeof(used_array_size_count_reg));
     dbg_sites = NULL;
     dbg_sites_tail = NULL;
     dbg_nsites = 0;

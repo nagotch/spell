@@ -2539,7 +2539,7 @@ static void emit_newarray_clamp_len(int es) {
     printf("xor ecx, ecx\n");
     printf("test rax, rax\n");
     printf("cmovs rax, rcx\n");
-    asm_emit_array_limit_check(es);
+    asm_emit_array_limit_check(es, "rax");
     emit_push("rax");
 }
 

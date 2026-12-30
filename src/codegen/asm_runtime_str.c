@@ -1185,7 +1185,6 @@ void asm_emit_rt_str_mul(void) {
     int l_empty = cg_new_label();
     int l_alloc = cg_new_label();
     int l_big = cg_new_label();
-    int l_nomem = cg_new_label();
     int l_multi = cg_new_label();
     int l_loop = cg_new_label();
     int l_wrap = cg_new_label();
@@ -1212,8 +1211,7 @@ void asm_emit_rt_str_mul(void) {
     printf(".L%d:\n", l_alloc);
     printf("lea rdi, [r15+%d]\n", header);
     cg_emit_rt_call("malloc");
-    printf("test rax, rax\n");
-    printf("jz .L%d\n", l_nomem);
+    asm_emit_array_alloc_check("r15");
     emit_array_header_init("rax", "r15", "r15");
     printf("lea rbx, [rax+%d]\n", header);
     printf("test r15, r15\n");
@@ -1255,8 +1253,6 @@ void asm_emit_rt_str_mul(void) {
     printf("ret\n");
     printf(".L%d:\n", l_big);
     asm_emit_array_size_fail("r13", "rsi");
-    printf(".L%d:\n", l_nomem);
-    asm_emit_array_size_fail("r15", "1");
     cg_set_stack_depth(saved_depth);
 }
 
