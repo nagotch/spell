@@ -57,3 +57,25 @@ done
 "$PYTHON" -c 'print("a = [" + ",".join("\"x\"" for _ in range(50000)) + "]\nprint(a.len)")' > many.sp
 (ulimit -v 1048576; $SPELL -S -o many.out many.sp)
 
+=== block-nesting-limit-message
+# ブロックの入れ子の上限は、内部エラーではなく利用者向けの文にする
+--- script
+cat > gen.py <<'PY'
+import sys
+depth = int(sys.argv[1])
+print("x = 1")
+for i in range(depth):
+    print(" " * i + "if x == 1:")
+print(" " * depth + "print(x)")
+PY
+"$PYTHON" gen.py 256 > ok.sp
+"$PYTHON" gen.py 257 > ng.sp
+$SPELL -o ok ok.sp
+test "$(./ok)" = 1
+status=0
+$SPELL -o ng ng.sp 2> err || status=$?
+cat err
+test "$status" = 1
+grep -F 'ng.sp:259:258: エラー: 入れ子が深すぎます（上限 256）' err
+! grep -F '内部エラー' err
+

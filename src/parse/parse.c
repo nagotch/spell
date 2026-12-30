@@ -2063,9 +2063,8 @@ static int block_ctx_depth = 0;
 static void block_ctx_push(int indent) {
     if (block_ctx_depth >= BLOCK_CTX_MAX) {
         // 上限を超えて無言で積めないと、pop だけが走って外側の文脈を
-        // 壊してしまう。256段の入れ子は実在しないため、内部エラーで
-        // 止める
-        error_internal("ブロック文脈の入れ子が上限（%d段）を超えました", BLOCK_CTX_MAX);
+        // 壊してしまうので、ここで止める
+        error_at(token_start(token), token_end(token), "入れ子が深すぎます（上限 %d）", BLOCK_CTX_MAX);
     }
     block_ctx_stack[block_ctx_depth++] = indent;
 }
