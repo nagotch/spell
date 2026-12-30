@@ -35,7 +35,7 @@ static Class* cg_str_class;
 
 static int max_label = 0;
 
-static int new_label() {
+static int new_label(void) {
     return max_label++;
 }
 // 生成中のループの積み重ね（スタック）。break /

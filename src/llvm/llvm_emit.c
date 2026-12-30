@@ -360,8 +360,6 @@ static V tmp(char kind) {
     return v;
 }
 
-static const char* vty(V v) { return kind_ty(v.t); }
-
 // ---- 種別の変換 ----
 
 static V coerce(V v, char want);
@@ -1631,14 +1629,6 @@ static V gen_vcall(Node* node) {
     emit_location(node->tok);
     return emit_call(code.s, args, kinds, n, is_unit(ret) ? 'v' : llkind(ret),
         is_inline_tuple(ret) ? ret : NULL, !node->temp_offset, &closure);
-}
-
-static int count_nodes(Node* list) {
-    int n = 0;
-    for (Node* a = list; a; a = a->next) {
-        n++;
-    }
-    return n;
 }
 
 static void str_literal(int id) {

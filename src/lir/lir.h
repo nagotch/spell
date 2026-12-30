@@ -35,11 +35,6 @@ typedef struct RegAllocResult {
 
 typedef enum {
     LIR_NOP,
-    LIR_MOV_RR,     // dst_reg = src_reg
-    LIR_MOV_RI,     // dst_reg = imm
-    LIR_MOV_RM,     // dst_reg = [rbp - offset]
-    LIR_MOV_MR,     // [rbp - offset] = src_reg
-    LIR_MOV_MI,     // [rbp - offset] = imm
     LIR_BINOP,      // binop on vregs lowered via scratch/allocated regs
     LIR_UNARY,
     LIR_POW,
