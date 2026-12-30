@@ -3398,7 +3398,8 @@ static void gen_lambda(Node* node) {
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
-        if (is_str_type(c->type) && !c->borrowed) {
+        // value class（Dict などを含む）と enum は複製し、str は共有を増やす
+        if (type_is_owned_class(c->type) && !c->borrowed) {
             emit_push("rax");
             printf("mov rdi, rcx\n");
             emit_copy_vclass_call(c->type);
