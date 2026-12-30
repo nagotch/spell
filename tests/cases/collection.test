@@ -1264,3 +1264,87 @@ printf '256 1\n' > expected
 ./many_updates > actual
 diff -u expected actual
 
+=== inf_hash_unique_and_keys
+# int と等しい inf は同じハッシュ。Dict / OrderedMap の int の添え字は inf へ広げる
+--- run
+value class P:
+    d: inf
+    k: int
+
+def main():
+    a = [INF, 3, INF, -INF, 3]
+    b: [inf] = a
+    print(b.unique)
+    print(b.sorted.unique)
+    x: inf = 7
+    y = 7
+    print(x.__hash__() == y.__hash__(), x.__hash__(), b[0].__hash__(), b[3].__hash__())
+    print(b.__hash__())
+    d: Dict<inf, int> = Dict()
+    d[INF] += 1
+    d[3] += 2
+    d[x] += 1
+    print(d[INF], d[3], d[7], d[-INF], INF in d, d.len)
+    for k in d:
+        print(k)
+    s: Set<inf> = Set()
+    s.add(INF)
+    s.add(5)
+    s.add(INF)
+    print(s.len, 5 in s, INF in s, 6 in s)
+    t: Set<(inf, int)> = Set()
+    t.add((INF, 1))
+    t.add((INF, 1))
+    print(t.len, (INF, 1) in t, (b[1], 1) in t)
+    g: [[inf]] = [[INF, 1], [INF, 1]]
+    print(g.unique)
+    c: Set<P> = Set()
+    c.add(P(INF, 1))
+    c.add(P(INF, 1))
+    print(c.len)
+--- out
+inf 3 -inf
+-inf 3 inf
+true 7 4611686018427387904 -4611686018427387904
+-4168790128438447285
+1 2 1 0 true 3
+inf
+3
+7
+2 true true false
+1 true false
+inf 1
+1
+
+=== inf_key_int_subscript
+--- run
+def key(x: int) -> int:
+    print("key", x)
+    return x
+
+def main():
+    d: Dict<inf, int> = Dict()
+    n = 3
+    d[n] = 1
+    d[n] += 2
+    d[key(4)] += 5
+    d[4]++
+    print(d[n], d[4], d[INF], d.len, n in d, d.has(4), d.get(n) == Some(3))
+    print(d.remove(n), d.len)
+    g: Dict<inf, [int]> = Dict()
+    g[n].append(7)
+    g[n][0] += 1
+    g[2] = [1, 2]
+    print(g[n], g[2], g[n][0])
+    om: OrderedMap<inf, int> = OrderedMap(() => 0)
+    om[n] = 4
+    om[n] += 1
+    om[INF] = 9
+    print(om[n], om[INF], om.len)
+--- out
+key 4
+3 6 0 2 true true false
+true 1
+8 1 2 8
+5 9 2
+

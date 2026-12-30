@@ -1593,6 +1593,7 @@ print(p, at([[1, 2], [3, 4]], p))</pre>
   <tr><td>未定義演算</td><td><code>INF + -INF</code>、<code>INF - INF</code>、<code>INF * 0</code>、<code>INF / INF</code>（<code>%</code> も同じ形）はエラー。定数で判明すればコンパイルエラー、実行時に起きればエラーを表示して異常終了します</td></tr>
   <tr><td>比較・<code>min</code> / <code>max</code>・<code>abs</code></td><td>通常の整数と同じ規則。<code>abs(-INF)</code> は <code>INF</code></td></tr>
   <tr><td>変換</td><td><code>int</code> からは自動で広がります（範囲を超える値は ±INF に飽和）。逆は明示変換 <code>int(x)</code> のみで、INF は内部表現の数値 4611686018427387904 になります。条件式（<code>1 if c else INF</code> / <code>1?c|INF</code>）やジェネリック型推論でも <code>int</code> と <code>inf</code> が混在すると <code>inf</code> に統一されます。関数の無印・<code>ro</code> 引数が <code>[inf]</code> を受ける位置には <code>[int]</code> も渡せます（一時コピーを ±INF にクランプして渡し、呼び出し側で解放します。<code>rw</code> 引数・変数代入・2次元配列は対象外）</td></tr>
+  <tr><td>ハッシュと辞書のキー</td><td><code>__hash__</code> は内部表現の値で、値の等しい <code>int</code> と同じです。<code>unique</code> が使え、<code>Dict</code> / <code>Set</code> のキーにできます。<code>Dict&lt;inf, V&gt;</code> / <code>OrderedMap&lt;inf, V&gt;</code> の添え字には <code>int</code> も書けます。<code>float</code> はキーにできません</td></tr>
   <tr><td>表示</td><td>+INF は <code>inf</code>、−INF は <code>-inf</code>、有限値は通常の数値</td></tr>
 </table>
 <p>
