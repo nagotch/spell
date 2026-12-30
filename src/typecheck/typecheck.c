@@ -11366,8 +11366,10 @@ Node* boolify(Node* expr, Type* t) {
 // パースは「代入で変数が生まれる」言語仕様のため、読み取りでも暗黙に
 // 変数を登録してしまう。そこで型検査の前に、代入される名前を関数
 // ごとに集めておき、どこでも代入されていない名前の読み取りをエラー
-// にする。文同士の前後関係は見ない（関数全体・プログラム全体で
-// 代入が存在すれば定義済みとする。前方参照を許すため）
+// にする。収集では文の前後関係を見ない。束縛より前の読み取りは
+// パーサが区別する（手元の変数は仮のスロットに定義が残らず、
+// トップレベルの読み取りには `Token::global_bound_by` が付く）。関数や
+// ラムダから後方のグローバルを読む形は前方参照として許す
 
 typedef struct DefName DefName;
 struct DefName {
@@ -11684,6 +11686,16 @@ static int edit_distance(const char* a, int alen, const char* b, int blen) {
 // typo の候補を添える（同率・僅差なら出さない。最大1件）
 static void error_undef(Node* node) {
     if (error_lambda_forward_ref(node)) {
+        return;
+    }
+    // 後の代入で束縛される名前の先読みは、タイポ候補より先に案内する
+    long bound_line = 0;
+    if (node->tok) {
+        Token* by = node->tok->global_bound_by ? node->tok->global_bound_by : node->tok->bound_by;
+        bound_line = token_line_in_src(by);
+    }
+    if (bound_line > 0) {
+        error_node(node, "変数`%.*s`は定義されていません ヒント: 定義は %ld 行目ですが、この場所ではまだ定義されていません", node->len, node->name, bound_line);
         return;
     }
     const char* best_name = NULL;
@@ -13722,6 +13734,11 @@ Type* check_node(Node* node) {
             result = bool_type();
             break;
         case ND_LVAR:
+            // 格下げされて `main` のローカルになった変数の定義前参照
+            if (node->name && node->tok && node->tok->global_bound_by) {
+                error_undef(node);
+                break;
+            }
             result = tc_slot_type(layout_frame_slot_index(node->offset));
             if (!result) {
                 // 型が付いていない読み取りは、定義済みかを確認する。
@@ -13731,7 +13748,8 @@ Type* check_node(Node* node) {
                 bool is_param = current_fn && slot >= 1 && slot <= current_fn->nparams;
                 if (node->name && current_fn && !is_param
                         && !def_find_offset(current_local_defs(), node->offset)) {
-                    if (def_find(global_defs, node->name, node->len)) {
+                    if (def_find(global_defs, node->name, node->len)
+                            && !(node->tok && node->tok->global_bound_by)) {
                         // パース時点では後方のトップレベル代入が見えず
                         // ローカルとして解釈された、定義済みグローバル
                         // の前方参照。グローバル変数として読み直す
@@ -13789,7 +13807,9 @@ Type* check_node(Node* node) {
         case ND_GVAR:
             // どこでも代入されていない名前の読み取りはエラー。
             // 合成ノード（名前なし）は対象外
-            if (node->name && !def_find(global_defs, node->name, node->len)) {
+            if (node->name && node->tok && node->tok->global_bound_by) {
+                error_undef(node);
+            } else if (node->name && !def_find(global_defs, node->name, node->len)) {
                 Class* eklass = NULL;
                 EnumVariant* ev = find_any_enum_variant(node->name, node->len, &eklass);
                 if (ev && ev->npayload == 0) {

@@ -133,6 +133,64 @@ static void note_top_decl(Node* node) {
     }
 }
 
+// 関数の外で、まだ束縛していない名前を読んだ位置。後のトップレベルの
+// 代入がその名前のグローバルを束縛したら、定義前参照になる
+typedef struct UnboundRead UnboundRead;
+struct UnboundRead {
+    Token* tok;
+    UnboundRead* next;
+};
+static UnboundRead* unbound_reads;
+
+static void note_unbound_read(Token* tok) {
+    if (fn_ctx || spell_loading_prelude) {
+        return;
+    }
+    UnboundRead* r = calloc(1, sizeof(UnboundRead));
+    r->tok = tok;
+    r->next = unbound_reads;
+    unbound_reads = r;
+}
+
+// `tok` は局所変数の代入先で、読み取りではなかった
+static void drop_unbound_read(Token* tok) {
+    for (UnboundRead** link = &unbound_reads; *link; link = &(*link)->next) {
+        if ((*link)->tok == tok) {
+            UnboundRead* r = *link;
+            *link = r->next;
+            free(r);
+            return;
+        }
+    }
+}
+
+static LVar* find_gvar(Token* tok);
+
+// グローバル `tok` への代入。関数の中の代入は定義の順序に関わらない
+static void note_global_bind(Token* tok) {
+    if (fn_ctx) {
+        return;
+    }
+    LVar* gvar = find_gvar(tok);
+    if (gvar) {
+        gvar->global_bound = true;
+    }
+    // 代入先のトークンは読み取りではない（`a, a = ...` の2つ目など）
+    tok->global_bound_by = NULL;
+    for (UnboundRead** link = &unbound_reads; *link;) {
+        UnboundRead* r = *link;
+        if (r->tok->len == tok->len && !memcmp(r->tok->str, tok->str, tok->len)) {
+            if (r->tok != tok) {
+                r->tok->global_bound_by = tok;
+            }
+            *link = r->next;
+            free(r);
+        } else {
+            link = &r->next;
+        }
+    }
+}
+
 static void note_global_use(Token* tok) {
     if (fn_ctx && !spell_loading_prelude) {
         name_add(&names_used_by_funcs, tok);
@@ -520,8 +578,10 @@ Node* declare_var(Token* tok, LVar* current) {
         }
         Node* node = var_node(ND_GVAR, tok, 0);
         note_top_decl(node);
+        note_global_bind(tok);
         return node;
     }
+    drop_unbound_read(tok);
     return current ? var_node(ND_LVAR, tok, current->offset) : fresh_var_node(tok);
 }
 
@@ -581,6 +641,12 @@ Node* create_ident_node(Token* tok) {
     LVar* lvar = find_lvar(tok);
     if (lvar) {
         lvar->referenced = true;
+        if (lvar->implicit_read && !lvar->early_tok && lvar->implicit_tok != tok) {
+            lvar->early_tok = tok;
+        }
+        if (lvar->implicit_read) {
+            note_unbound_read(tok);
+        }
         if (!call_follows(tok)) {
             if (lvar->restricted) {
                 error_restricted_value(tok);
@@ -614,9 +680,14 @@ Node* create_ident_node(Token* tok) {
             note_global_use(tok);
             Node* node = fresh_var_node(tok);
             locals->implicit_read = true;
+            locals->implicit_tok = tok;
+            note_unbound_read(tok);
             return node;
         }
         register_gvar(tok);
+    }
+    if (!find_gvar(tok)->global_bound) {
+        note_unbound_read(tok);
     }
     note_global_use(tok);
     return var_node(ND_GVAR, tok, 0);
@@ -628,16 +699,53 @@ void reject_tparam_target(Node* node) {
     }
 }
 
+// 代入先がまだどこでも束縛していない名前（仮のスロット）か
+bool target_is_unbound(Node* node) {
+    if (node->kind == ND_GVAR && node->tok && !fn_ctx) {
+        LVar* gvar = find_gvar(node->tok);
+        return gvar && !gvar->global_bound;
+    }
+    if (node->kind != ND_LVAR || !node->tok) {
+        return false;
+    }
+    LVar* var = find_lvar(node->tok);
+    return var && var->implicit_read && var->offset == node->offset;
+}
+
+static bool is_implicit_slot(int offset) {
+    for (LVar* v = locals; v; v = v->next) {
+        if (v->offset == offset) {
+            return v->implicit_read;
+        }
+    }
+    return false;
+}
+
 // 関数名・未束縛プレースホルダと同じ名前への代入は変数の初回束縛として扱う。
 Node* bind_target_node(Node* node) {
     reject_tparam_target(node);
+    if (node->kind == ND_GVAR && node->tok) {
+        note_global_bind(node->tok);
+    }
     if ((node->kind == ND_FUNCREF || node->kind == ND_PLACEHOLDER) && node->tok) {
         return declare_var(node->tok, NULL);
     }
     if (node->kind == ND_LVAR && node->tok) {
+        drop_unbound_read(node->tok);
         LVar* var = find_lvar(node->tok);
+        if (var && var->implicit_read && var->early_tok) {
+            // 束縛より前に読まれている。仮のスロットは定義を持たない
+            // まま残して型検査に未定義として報告させ、代入先は新しい
+            // 変数にする
+            var->implicit_tok->bound_by = node->tok;
+            var->early_tok->bound_by = node->tok;
+            return fresh_var_node(node->tok);
+        }
         if (var && var->offset == node->offset) {
             var->implicit_read = false;
+        } else if (var && !var->implicit_read && is_implicit_slot(node->offset)) {
+            // `a, a = ...` のように、同じ文で先に束縛し直した変数へ書く
+            return var_node(ND_LVAR, node->tok, var->offset);
         }
     }
     return node;
@@ -4765,6 +4873,7 @@ Function* program() {
     names_used_by_funcs = NULL;
     names_declared_top = NULL;
     rw_pending = NULL;
+    unbound_reads = NULL;
     fn_ctx = NULL;
     rw_head = false;
     // TESTCASE セクションの状態はプログラムごとに初期化。ケースの終わりに

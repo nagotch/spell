@@ -77,6 +77,11 @@
 --- script
 "$PYTHON" "$TESTS/../tools/neovim/syntax_smoke.py"
 
+=== neovim-indent
+# indent/spell.vim の字下げ（nvim が無い環境では省略して成功する）
+--- script
+"$PYTHON" "$TESTS/../tools/neovim/indent_smoke.py"
+
 === placeholder-scope-lsp
 --- script
 "$PYTHON" "$TESTS/tools/test_placeholder_scope_lsp.py"
@@ -115,6 +120,10 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 === missing-colon-lsp
 --- script
 "$PYTHON" "$TESTS/tools/test_missing_colon_lsp.py"
+
+=== use-before-bind-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_use_before_bind_lsp.py"
 
 === bit-lsp
 --- script

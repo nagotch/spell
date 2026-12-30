@@ -291,9 +291,10 @@ def main() { a = [[(1, 2)], [(3, 4), (5, 6)]]; b = a; a = []; x, y = b[1][1]; pr
 === s162-1
 # 小型スカラタプルのインライン化。配列要素・ローカル・
 # 一時領域はワード列で持ち、関数境界・フィールド・グローバル・
-# 捕捉・入れ子では箱詰めへ落とす。既存の未初期化スロットは (0, 0)。
+# 捕捉・入れ子では箱詰めへ落とす。自己代入と同名の再宣言を
+# 経ても値は保たれる。
 --- run
-def uninit() -> (int, int) { t = t; t: (int, int) = t; return t; } def main() { print(uninit()); return 0; }
+def keep() -> (int, int) { t = (0, 0); t = t; t: (int, int) = t; return t; } def main() { print(keep()); return 0; }
 --- out
 (0, 0)
 

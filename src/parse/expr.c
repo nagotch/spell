@@ -2152,14 +2152,16 @@ static Node* assign_impl(bool statement) {
     } else if (consume("=")) {
         Node* assign_node = create_node(ND_ASSIGN);
         assign_node->tok = node->tok;
-        bool outer = target_is_outer(node);
-        if (!outer) {
+        // 外の名前と未束縛の名前は右辺を読んでから束縛する
+        // （`x = x + 1` の右辺の x は束縛前の読み取り）
+        bool deferred = target_is_outer(node) || target_is_unbound(node);
+        if (!deferred) {
             assign_node->left_child = bind_assign_target(node);
         }
         suite_lambda_ctx = saved_suite;
         assign_node->right_child = assign();
         suite_lambda_ctx = SUITE_CTX_NONE;
-        if (outer) {
+        if (deferred) {
             assign_node->left_child = bind_assign_target(node);
         }
         node = assign_node;
