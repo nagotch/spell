@@ -130,3 +130,8 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_utf8_lsp.py"
 
+
+=== lsp-cache
+# 意味トークンとホバーが、解析結果のキャッシュから fork せずに返ること
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_cache.py"

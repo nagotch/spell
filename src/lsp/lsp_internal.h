@@ -101,11 +101,62 @@ bool lsp_doc_is_library(const LspDocInfo* info);
 // 内部エラーは error_capture の longjmp で抜ける
 Function* lsp_load_document(char* text, const LspDocInfo* info, Function** user);
 
-extern const char lsp_semantic_tokens_capability[];
-char* lsp_hover(const char* text, long line, long column, bool utf8, const LspDocInfo* info);
-// text が NULL のときは空のトークン列を返す。戻り値は呼び出し側で解放する。
-char* lsp_semantic_tokens_result(const char* text, const LspDocInfo* info, bool client_prefers_utf8);
+// 意味トークン 1 個。解析用の子から親へもこの形のまま渡す
+typedef struct {
+    long offset; // ユーザー文書内のバイトオフセット
+    long len;    // バイト長
+    int type;    // ST_*
+    int mods;    // SM_* のビット
+} LspSemToken;
+
+// シンボル表の 1 件: 識別子の出現 [start, end) と、表示テキストの番号
+typedef struct {
+    long start;
+    long end;
+    long text;
+} LspSymbol;
+
+// 文書 1 版ぶんの解析結果（親が版ごとに持つ）
+typedef struct {
+    bool valid;
+    LspSemToken* tokens;
+    long ntokens;
+    LspSymbol* symbols;
+    long nsymbols;
+    char** texts;
+    long ntexts;
+} LspAnalysis;
+
+void lsp_analysis_free(LspAnalysis* a);
+
+// 子の出力の区切りの種類
+enum {
+    LSP_SEC_DIAGNOSTICS = 1,
+    LSP_SEC_TOKENS,
+    LSP_SEC_TEXT,
+    LSP_SEC_SYMBOLS,
+    LSP_SEC_APPEND, // 先に書いたテキストへの追記
+};
+void lsp_write_section(int fd, int tag, const void* data, long len);
+
+// 意味トークンの収集（子プロセス側。lsp_semantic.c）
+void lsp_sem_begin(const char* text);
+void lsp_sem_collect_defs(Function* user_prog);
+void lsp_sem_collect_pre(Function* user_prog);
+void lsp_sem_collect_uses(Function* user_prog);
+const LspSemToken* lsp_sem_finalize(long* count);
 // 診断側も引数名の収集にセマンティックトークンの定義走査を使う。
 void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude);
+
+// シンボル表の収集（子プロセス側。lsp_hover.c）
+void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text);
+
+extern const char lsp_semantic_tokens_capability[];
+// カーソル位置のシンボルの表示テキストと範囲。無ければ NULL
+const char* lsp_hover_lookup(const LspAnalysis* a, const char* text, long line, long column,
+                             bool utf8, long* start, long* end);
+// 戻り値は呼び出し側で解放する。
+char* lsp_semantic_tokens_result(const char* text, const LspSemToken* tokens, long count,
+                                 bool client_prefers_utf8);
 
 #endif

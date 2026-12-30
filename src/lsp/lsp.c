@@ -3,21 +3,17 @@
 // stdio で JSON-RPC を話し、didOpen / didChange のたびに全文を
 // チェックして診断を push する。
 //
-// チェックは fork した子プロセスで1回使い切りにする。コンパイラ本体は
-// グローバル状態を積み上げる一回限りの設計で、プロセス内に状態を
-// 残したまま再チェックすると前回の定義が残ってしまうため。
-// 子プロセスでは error.c のキャプチャを有効にし、集まった診断を
-// すべてパイプで親へ返す。codegen は実行しない。
+// 解析は fork した子プロセスで1回使い切りにする（lsp_analyze.c）。
+// コンパイラ本体はグローバル状態を積み上げる一回限りの設計で、プロセス内に
+// 状態を残したまま再チェックすると前回の定義が残ってしまうため。
+// 親は結果を文書の版ごとに持ち、意味トークンとホバーにはそこから答える。
 #define _POSIX_C_SOURCE 200809L
 #include "lsp_diagnostics.h"
 #include "lsp_internal.h"
 #include <unistd.h>
 #include <strings.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <poll.h>
-#include <sys/types.h>
-#include <sys/wait.h>
 
 // ===== 最小 JSON パーサ =====
 // 必要な値（null / bool / 数値 / 文字列 / 配列 / オブジェクト）だけを
@@ -503,6 +499,7 @@ typedef struct {
     char* text;
     long version;
     bool dirty; // 本文は更新済みだが、診断をまだ送っていない
+    LspAnalysis analysis; // いまの本文の解析結果（本文が変わると捨てる）
 } Doc;
 
 static Doc* docs;
@@ -529,7 +526,9 @@ static Doc* open_doc(const char* uri, const char* text, long version) {
         doc->uri = strdup(uri);
         doc->text = NULL;
         doc->dirty = false;
+        memset(&doc->analysis, 0, sizeof(doc->analysis));
     }
+    lsp_analysis_free(&doc->analysis);
     free(doc->text);
     doc->text = strdup(text);
     doc->version = version;
@@ -541,177 +540,11 @@ static void close_doc(const char* uri) {
         if (!strcmp(docs[i].uri, uri)) {
             free(docs[i].uri);
             free(docs[i].text);
+            lsp_analysis_free(&docs[i].analysis);
             docs[i] = docs[--doc_count];
             return;
         }
     }
-}
-
-// ===== チェック（fork した子プロセスでコンパイラを回す） =====
-
-// 子プロセス側: パイプラインを回し、結果をパイプへ書いて _exit する
-// 文書の読み込み方（prelude.sp / 標準モジュール / 通常）は lsp_load_document が決める。
-// エラーは error.c のキャプチャで診断リストに集められ、parse は文単位、
-// typecheck は継続モードで可能な限り先へ進む。打ち切り（上限到達・
-// 字句解析エラー・内部エラー）では longjmp でここへ戻り、そこまでに
-// 集まった診断を返す。codegen は常に行わない
-typedef struct {
-    const char* text;
-    const LspDocInfo* info;
-} CheckArg;
-
-static void run_check_child(const void* arg, int out_fd) {
-    const char* text = ((const CheckArg*)arg)->text;
-    const LspDocInfo* info = ((const CheckArg*)arg)->info;
-    int devnull = open("/dev/null", O_WRONLY);
-    if (devnull >= 0) {
-        dup2(devnull, STDOUT_FILENO);
-        dup2(devnull, STDERR_FILENO);
-    }
-    CheckResult res;
-    memset(&res, 0, sizeof(res));
-    char* copy = strdup(text);
-    if (setjmp(*error_capture_begin()) == 0) {
-        Function* user_prog = NULL;
-        Function* prog = lsp_load_document(copy, info, &user_prog);
-        // 型検査で書き換わる前に未定義の読みを集める。
-        // 型検査が打ち切られても、集めた分は後段で診断に混ぜる
-        desugar(prog);
-        lsp_check_variable_diagnostics(user_prog, copy, lsp_doc_is_library(info));
-        error_capture_set_continue(true);
-        typecheck(prog);
-        error_capture_set_continue(false);
-    }
-    error_capture_end();
-    // 集まった診断を、位置＋メッセージで重複を取り除いて結果へ移す
-    for (int i = 0; i < error_diag_count; i++) {
-        ErrorDiag* d = &error_diags[i];
-        OneDiag od;
-        memset(&od, 0, sizeof(od));
-        od.severity = 1;
-        // 同じ大きさの終端済みバッファなので丸ごと写す
-        _Static_assert(sizeof(od.message) == sizeof(d->message), "diagnostic message size");
-        memcpy(od.message, d->message, sizeof(od.message));
-        // 位置が利用者のソースを指している場合だけ範囲を変換する。
-        // prelude 由来のエラーは先頭に出す
-        if (d->has_pos && d->src == copy) {
-            long so = d->start;
-            long eo = d->end;
-            long text_len = (long)strlen(copy);
-            if (so < 0) {
-                so = 0;
-            }
-            if (so > text_len) {
-                so = text_len;
-            }
-            if (eo <= so) {
-                eo = so + (so < text_len ? utf8_seq_len(copy + so) : 0);
-            }
-            if (eo > text_len) {
-                eo = text_len;
-            }
-            if (so == text_len) {
-                // ファイル末尾を指す範囲（EOF トークンへのエラー等）。
-                // 末尾オフセットは、本文が改行で終わっていると「最終行の
-                // 次の行」の先頭へ変換されてしまい、エディタの行モデルに
-                // 存在しない位置になる（実際、エディタ側で先頭へ丸められて
-                // 表示された）。また幅ゼロの範囲は下線が描かれないことが
-                // ある。そのため、最終行の最後の1文字を指す範囲に直す。
-                // 末尾の改行は最終行の終端として扱い、最終行が空なら
-                // その行の先頭を指す幅ゼロのままにする
-                long end_off = text_len;
-                if (end_off > 0 && copy[end_off - 1] == '\n') {
-                    end_off--;
-                }
-                od.end_off = end_off;
-                od.start_off = end_off;
-                if (end_off > 0 && copy[end_off - 1] != '\n') {
-                    long prev = end_off - 1;
-                    while (prev > 0 && ((unsigned char)copy[prev] & 0xC0) == 0x80) {
-                        prev--;
-                    }
-                    od.start_off = prev;
-                }
-            } else {
-                od.start_off = so;
-                od.end_off = eo;
-            }
-        }
-        bool dup = false;
-        for (int j = 0; j < res.count; j++) {
-            OneDiag* e = &res.diags[j];
-            if (e->start_off == od.start_off && e->end_off == od.end_off
-                    && !strcmp(e->message, od.message)) {
-                dup = true;
-                break;
-            }
-        }
-        if (!dup && res.count < ERROR_DIAG_MAX) {
-            res.diags[res.count++] = od;
-        }
-    }
-    for (int i = 0; i < warning_diag_count && res.count < ERROR_DIAG_MAX; i++) {
-        const ErrorDiag* d = &warning_diags[i];
-        if (d->src != copy) {
-            continue;
-        }
-        OneDiag* od = &res.diags[res.count++];
-        od->severity = 2;
-        memcpy(od->message, d->message, sizeof(od->message));
-        od->start_off = d->start;
-        od->end_off = d->end;
-    }
-    lsp_merge_variable_diagnostics(&res, copy);
-    const char* p = (const char*)&res;
-    long left = (long)sizeof(res);
-    while (left > 0) {
-        ssize_t n = write(out_fd, p, left);
-        if (n <= 0) {
-            break;
-        }
-        p += n;
-        left -= n;
-    }
-}
-
-// 解析そのものが失敗したときの診断を 1 件だけ返す。位置は 1 行目全体
-// （エディタで下線が見えるように、幅ゼロにはしない）
-static CheckResult check_failure(const char* text, const char* message) {
-    CheckResult res;
-    memset(&res, 0, sizeof(res));
-    res.count = 1;
-    OneDiag* d = &res.diags[0];
-    d->severity = 1;
-    d->start_off = 0;
-    long end = 0;
-    while (text[end] && text[end] != '\n') {
-        end++;
-    }
-    d->end_off = end;
-    snprintf(d->message, sizeof(d->message), "%s", message);
-    return res;
-}
-
-static CheckResult run_check(const char* text, const LspDocInfo* info) {
-    CheckArg arg = { text, info };
-    LspChildResult child = lsp_run_child(run_check_child, &arg);
-    CheckResult res;
-    if (child.status == LSP_CHILD_OK && child.len == (long)sizeof(res)) {
-        memcpy(&res, child.data, sizeof(res));
-    } else if (child.status == LSP_CHILD_TIMEOUT) {
-        char message[256];
-        snprintf(message, sizeof(message),
-                 "解析が時間切れになりました（%ld ミリ秒）。入れ子が深すぎるなど、コンパイラが終わらない入力です",
-                 lsp_child_timeout_ms());
-        res = check_failure(text, message);
-    } else if (child.status == LSP_CHILD_ERROR) {
-        res = check_failure(text, "言語サーバーの内部でプロセスを作成できませんでした");
-    } else {
-        // 子が結果を返す前に落ちた（コンパイラのクラッシュ等）
-        res = check_failure(text, "コンパイラが異常終了しました");
-    }
-    free(child.data);
-    return res;
 }
 
 // ===== 診断の送信 =====
@@ -720,10 +553,25 @@ static CheckResult run_check(const char* text, const LspDocInfo* info) {
 // 単位、false なら LSP 標準の UTF-16 単位
 static bool client_prefers_utf8;
 
-static void publish_diagnostics(const Doc* doc) {
+// 文書を解析し、結果を doc に持たせる。診断は r へ返す
+static void analyze_doc(Doc* doc, CheckResult* r) {
     LspDocInfo info = {0};
     lsp_doc_info(doc->uri, &info);
-    CheckResult r = run_check(doc->text, &info);
+    lsp_analyze(doc->text, &info, r, &doc->analysis);
+}
+
+// 解析済みでなければ解析する
+static const LspAnalysis* doc_analysis(Doc* doc) {
+    if (!doc->analysis.valid) {
+        static CheckResult unused;
+        analyze_doc(doc, &unused);
+    }
+    return &doc->analysis;
+}
+
+static void publish_diagnostics(Doc* doc) {
+    static CheckResult r;
+    analyze_doc(doc, &r);
     Buf b = {0};
     buf_adds(&b, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");
     buf_add_json_string(&b, doc->uri);
@@ -860,16 +708,14 @@ int main(void) {
                 Json* position = json_obj_get(params, "position");
                 Json* line = json_obj_get(position, "line");
                 Json* column = json_obj_get(position, "character");
-                const Doc* doc = uri ? find_doc(uri) : NULL;
+                Doc* doc = uri ? find_doc(uri) : NULL;
                 bool valid_position = doc && line && column
                     && line->type == J_NUM && column->type == J_NUM
                     && line->num >= 0 && column->num >= 0
                     && line->num <= strlen(doc->text) && column->num <= strlen(doc->text);
-                LspDocInfo info = {0};
-                if (doc) lsp_doc_info(doc->uri, &info);
-                char* hover = valid_position ? lsp_hover(doc->text,
-                    (long)line->num, (long)column->num, client_prefers_utf8,
-                    &info) : NULL;
+                long start = 0, end = 0;
+                const char* hover = valid_position ? lsp_hover_lookup(doc_analysis(doc), doc->text,
+                    (long)line->num, (long)column->num, client_prefers_utf8, &start, &end) : NULL;
                 if (hover) {
                     Buf b = {0};
                     buf_adds(&b, "{\"contents\":{\"kind\":\"plaintext\",\"value\":");
@@ -878,18 +724,16 @@ int main(void) {
                     respond_result(id, b.data);
                     free(b.data);
                 } else respond_result(id, "null");
-                free(hover);
             }
         } else if (!strcmp(method, "textDocument/semanticTokens/full")) {
             if (id) {
                 Json* params = json_obj_get(msg, "params");
                 Json* td = json_obj_get(params, "textDocument");
                 const char* uri = json_str(json_obj_get(td, "uri"));
-                const Doc* doc = uri ? find_doc(uri) : NULL;
-                LspDocInfo info = {0};
-                if (doc) lsp_doc_info(doc->uri, &info);
-                char* result = lsp_semantic_tokens_result(doc ? doc->text : NULL, &info,
-                                                          client_prefers_utf8);
+                Doc* doc = uri ? find_doc(uri) : NULL;
+                const LspAnalysis* a = doc ? doc_analysis(doc) : NULL;
+                char* result = lsp_semantic_tokens_result(doc ? doc->text : NULL,
+                        a ? a->tokens : NULL, a ? a->ntokens : 0, client_prefers_utf8);
                 respond_result(id, result);
                 free(result);
             }

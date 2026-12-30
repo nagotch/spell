@@ -1,11 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "lsp_internal.h"
 #include "lsp_diagnostics.h"
-#include <unistd.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <sys/types.h>
-#include <sys/wait.h>
 
 // ===== 意味ハイライト（semantic tokens） =====
 //
@@ -15,7 +10,7 @@
 // self → variable + 修飾子 selfRef、コメント → comment。
 // キーワード・文字列・数値・演算子は対象外（従来の構文ハイライト）。
 //
-// 収集は診断と同じく fork した子プロセスで行う。定義位置はトークン
+// 収集は解析用の子プロセス（lsp_analyze.c）の中で行う。定義位置はトークン
 // 列だけから（型検査なしで）拾い、使用位置は型検査後の AST から
 // 解決できた識別子だけを拾う。途中で打ち切られても、集まった分
 // （最低でもコメントと定義位置）はそのまま返す。
@@ -41,14 +36,7 @@ enum {
     SM_SELFREF = 2
 };
 
-typedef struct {
-    long offset; // ユーザー文書内のバイトオフセット
-    long len;    // バイト長
-    int type;    // ST_*
-    int mods;    // SM_* のビット
-} SemRaw;
-
-static SemRaw* sem_raws;
+static LspSemToken* sem_raws;
 static long sem_raw_count;
 static long sem_raw_cap;
 static const char* sem_src; // ユーザー文書のテキスト（子側の copy）
@@ -60,7 +48,7 @@ static void sem_emit(long offset, long len, int type, int mods) {
     }
     if (sem_raw_count == sem_raw_cap) {
         sem_raw_cap = sem_raw_cap ? sem_raw_cap * 2 : 512;
-        sem_raws = realloc(sem_raws, sem_raw_cap * sizeof(SemRaw));
+        sem_raws = realloc(sem_raws, sem_raw_cap * sizeof(LspSemToken));
     }
     sem_raws[sem_raw_count].offset = offset;
     sem_raws[sem_raw_count].len = len;
@@ -361,6 +349,12 @@ static SemParams* sem_params_for(Function* f) {
     return sp;
 }
 
+static SemParams* sem_params_reset(Function* f) {
+    SemParams* sp = sem_params_for(f);
+    sp->count = 0;
+    return sp;
+}
+
 static SemParams* sem_params_find(Function* f) {
     for (long i = 0; i < sem_params_count; i++) {
         if (sem_params_list[i].func == f) {
@@ -452,7 +446,7 @@ static void sem_walk_func_def(Function* f) {
         t = sem_walk_type_span(t, f->klass);
     }
     if (sem_tok_is_sym(t, "(")) {
-        t = sem_walk_params(t, f->klass, is_method, sem_params_for(f));
+        t = sem_walk_params(t, f->klass, is_method, sem_params_reset(f));
         if (sem_tok_is_sym(t, "->")) {
             sem_walk_type_span(t->next, f->klass);
         }
@@ -470,7 +464,7 @@ static void sem_walk_lambda_def(Node* node) {
         sem_walk_func_def(f);
         return;
     }
-    SemParams* rec = sem_params_for(f);
+    SemParams* rec = sem_params_reset(f);
     if (sem_tok_is_sym(kw, "(")) {
         Token* t = sem_walk_params(kw, NULL, false, rec);
         if (sem_tok_is_sym(t, "->")) {
@@ -885,8 +879,8 @@ static void sem_collect_pre(Function* user_prog) {
 // ソートし、重複（同じ範囲）と重なりを取り除く。LSP は重なる
 // トークンを許さない
 static int sem_raw_cmp(const void* a, const void* b) {
-    const SemRaw* x = a;
-    const SemRaw* y = b;
+    const LspSemToken* x = a;
+    const LspSemToken* y = b;
     if (x->offset != y->offset) {
         return x->offset < y->offset ? -1 : 1;
     }
@@ -901,12 +895,12 @@ static int sem_raw_cmp(const void* a, const void* b) {
 
 static void sem_finalize(void) {
     if (sem_raw_count > 1) {
-        qsort(sem_raws, (size_t)sem_raw_count, sizeof(SemRaw), sem_raw_cmp);
+        qsort(sem_raws, (size_t)sem_raw_count, sizeof(LspSemToken), sem_raw_cmp);
     }
     long w = 0;
     long prev_end = -1;
     for (long i = 0; i < sem_raw_count; i++) {
-        SemRaw* r = &sem_raws[i];
+        LspSemToken* r = &sem_raws[i];
         if (r->offset < prev_end) {
             continue;
         }
@@ -916,144 +910,71 @@ static void sem_finalize(void) {
     sem_raw_count = w;
 }
 
-// 子から親へ渡す固定長レコード
-typedef struct {
-    int64_t offset;
-    int64_t len;
-    int32_t type;
-    int32_t mods;
-} SemWire;
-
-// 子プロセス側: 診断の run_check_child と同じ流儀でパイプラインを
-// 回し、意味トークンの素データをパイプへ書いて _exit する
-typedef struct {
-    const char* text;
-    const LspDocInfo* info;
-} SemArg;
-
-static void run_semantic_child(const void* arg, int out_fd) {
-    const char* text = ((const SemArg*)arg)->text;
-    const LspDocInfo* info = ((const SemArg*)arg)->info;
-    int devnull = open("/dev/null", O_WRONLY);
-    if (devnull >= 0) {
-        dup2(devnull, STDOUT_FILENO);
-        dup2(devnull, STDERR_FILENO);
-    }
-    char* copy = strdup(text);
-    sem_src = copy;
-    sem_src_len = (long)strlen(copy);
-    sem_scan_comments(copy, sem_src_len);
-    if (setjmp(*error_capture_begin()) == 0) {
-        Function* user_prog = NULL;
-        Function* prog = lsp_load_document(copy, info, &user_prog);
-        desugar(prog);
-        // 定義位置は型検査なしで拾える。型エラーで打ち切られても残る
-        sem_collect_defs(user_prog);
-        // 融合で消える呼び出しは、型検査前の形のうちに拾う
-        sem_collect_pre(user_prog);
-        error_capture_set_continue(true);
-        typecheck(prog);
-        error_capture_set_continue(false);
-        sem_collect_uses(user_prog);
-    }
-    error_capture_end();
-    sem_finalize();
-    int64_t count = sem_raw_count;
-    const char* p = (const char*)&count;
-    long left = (long)sizeof(count);
-    while (left > 0) {
-        ssize_t n = write(out_fd, p, (size_t)left);
-        if (n <= 0) {
-            break;
-        }
-        p += n;
-        left -= n;
-    }
-    for (long i = 0; i < sem_raw_count; i++) {
-        SemWire w;
-        w.offset = sem_raws[i].offset;
-        w.len = sem_raws[i].len;
-        w.type = sem_raws[i].type;
-        w.mods = sem_raws[i].mods;
-        const char* q = (const char*)&w;
-        long l = (long)sizeof(w);
-        while (l > 0) {
-            ssize_t n = write(out_fd, q, (size_t)l);
-            if (n <= 0) {
-                break;
-            }
-            q += n;
-            l -= n;
-        }
-    }
-}
-
-void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude) {
+void lsp_sem_begin(const char* text) {
     sem_src = text;
     sem_src_len = (long)strlen(text);
-    // 捕捉の照合に使う引数名を既存の定義走査で控える。
+    sem_scan_comments(text, sem_src_len);
+}
+
+void lsp_sem_collect_defs(Function* user_prog) {
     sem_collect_defs(user_prog);
+}
+
+void lsp_sem_collect_pre(Function* user_prog) {
+    sem_collect_pre(user_prog);
+}
+
+void lsp_sem_collect_uses(Function* user_prog) {
+    sem_collect_uses(user_prog);
+}
+
+const LspSemToken* lsp_sem_finalize(long* count) {
+    sem_finalize();
+    *count = sem_raw_count;
+    return sem_raws;
+}
+
+// 引数名の収集（lsp_sem_collect_defs）の後に呼ぶ
+void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude) {
     lsp_collect_variable_diagnostics(user_prog, text, is_prelude,
                                      sem_params_find, sem_walk_lambda_def);
 }
 
 // textDocument/semanticTokens/full の result JSON を作る（malloc 済み）
-char* lsp_semantic_tokens_result(const char* text, const LspDocInfo* info, bool client_prefers_utf8) {
+char* lsp_semantic_tokens_result(const char* text, const LspSemToken* tokens, long count,
+                                 bool client_prefers_utf8) {
     Buf b = {0};
     buf_adds(&b, "{\"data\":[");
-    if (text) {
-        SemArg arg = { text, info };
-        LspChildResult res = lsp_run_child(run_semantic_child, &arg);
-        // レコードは可変長なので、完全な分だけを使う。
-        // 時間切れ・異常終了のときは、書かれた分までを使う
-        char* raw = res.data;
-        long raw_len = res.len;
-        long count = 0;
-        if (raw && raw_len >= (long)sizeof(int64_t)) {
-            int64_t c;
-            memcpy(&c, raw, sizeof(c));
-            long avail = (raw_len - (long)sizeof(int64_t)) / (long)sizeof(SemWire);
-            count = c < avail ? (long)c : avail;
-            if (count < 0) {
-                count = 0;
-            }
+    long text_len = text ? (long)strlen(text) : 0;
+    long cur = 0;
+    long line = 0;
+    long line_start = 0;
+    long prev_line = 0, prev_char = 0;
+    bool first = true;
+    for (long i = 0; i < count; i++) {
+        LspSemToken w = tokens[i];
+        if (w.offset < 0 || w.len <= 0 || w.offset + w.len > text_len) {
+            continue;
         }
-        long text_len = (long)strlen(text);
-        long cur = 0;
-        long line = 0;
-        long line_start = 0;
-        long prev_line = 0, prev_char = 0;
-        bool first = true;
-        for (long i = 0; i < count; i++) {
-            SemWire w;
-            memcpy(&w, raw + sizeof(int64_t) + (size_t)i * sizeof(SemWire), sizeof(w));
-            if (w.offset < 0 || w.len <= 0 || w.offset + w.len > text_len) {
-                continue;
+        while (cur < w.offset) {
+            if (text[cur] == '\n') {
+                line++;
+                line_start = cur + 1;
             }
-            while (cur < w.offset) {
-                if (text[cur] == '\n') {
-                    line++;
-                    line_start = cur + 1;
-                }
-                cur++;
-            }
-            long start_char = lsp_col_units(text, line_start, w.offset, client_prefers_utf8);
-            long tok_len = lsp_col_units(text, w.offset, w.offset + w.len, client_prefers_utf8);
-            long dline = line - prev_line;
-            long dchar = (dline == 0) ? start_char - prev_char : start_char;
-            if (!first) {
-                buf_adds(&b, ",");
-            }
-            first = false;
-            buf_addf(&b, "%ld,%ld,%ld,%d,%d", dline, dchar, tok_len, (int)w.type, (int)w.mods);
-            prev_line = line;
-            prev_char = start_char;
+            cur++;
         }
-        free(raw);
+        long start_char = lsp_col_units(text, line_start, w.offset, client_prefers_utf8);
+        long tok_len = lsp_col_units(text, w.offset, w.offset + w.len, client_prefers_utf8);
+        long dline = line - prev_line;
+        long dchar = (dline == 0) ? start_char - prev_char : start_char;
+        if (!first) {
+            buf_adds(&b, ",");
+        }
+        first = false;
+        buf_addf(&b, "%ld,%ld,%ld,%d,%d", dline, dchar, tok_len, w.type, w.mods);
+        prev_line = line;
+        prev_char = start_char;
     }
     buf_adds(&b, "]}");
-    if (!b.data) {
-        return strdup("{\"data\":[]}");
-    }
     return b.data;
 }
