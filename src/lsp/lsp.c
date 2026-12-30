@@ -601,6 +601,20 @@ static long range_offset(const char* text, Json* position, long fallback) {
     return off;
 }
 
+// context.only が quickfix を除いていないか
+static bool wants_quickfix(Json* only) {
+    if (!only || only->type != J_ARR) {
+        return true;
+    }
+    for (int i = 0; i < only->count; i++) {
+        const char* kind = json_str(only->items[i]);
+        if (kind && (!*kind || !strcmp(kind, "quickfix"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // 要求の対象の文書。無ければ NULL
 static Doc* request_doc(Json* msg) {
     Json* params = json_obj_get(msg, "params");
@@ -636,15 +650,8 @@ static void publish_diagnostics(Doc* doc) {
         if (i > 0) {
             buf_adds(&b, ",");
         }
-        // 範囲を、交渉したエンコーディング（UTF-8 / UTF-16）の列へ変換する
-        long start_line, start_char, end_line, end_char;
-        lsp_offset_to_pos(doc->text, d->start_off, client_prefers_utf8, &start_line, &start_char);
-        lsp_offset_to_pos(doc->text, d->end_off, client_prefers_utf8, &end_line, &end_char);
-        buf_addf(&b, "{\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},\"end\":{\"line\":%ld,\"character\":%ld}},\"severity\":%d,\"source\":\"spell\",\"message\":",
-                 start_line, start_char, end_line, end_char,
-                 d->severity ? d->severity : 1);
-        lsp_add_json_string(&b, d->message);
-        buf_adds(&b, "}");
+        // 範囲は、交渉したエンコーディング（UTF-8 / UTF-16）の列へ変換する
+        lsp_add_diagnostic(&b, doc->text, d, client_prefers_utf8);
     }
     buf_adds(&b, "]}}");
     send_message(b.data);
@@ -775,7 +782,8 @@ int main(void) {
             buf_adds(&b, "{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,"
                      "\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
                      "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},"
-                     "\"inlayHintProvider\":true,");
+                     "\"inlayHintProvider\":true,"
+                     "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},");
             buf_adds(&b, lsp_semantic_tokens_capability);
             if (utf8) {
                 buf_adds(&b, ",\"positionEncoding\":\"utf-8\"");
@@ -863,6 +871,35 @@ int main(void) {
                     long end = range_offset(doc->text, json_obj_get(range, "end"), len);
                     char* result = lsp_inlay_hints(doc->text, doc_analysis(doc), start, end,
                                                    client_prefers_utf8, hint_rw, hint_types);
+                    respond_result(id, result);
+                    free(result);
+                }
+            }
+        } else if (!strcmp(method, "textDocument/codeAction")) {
+            if (id) {
+                Doc* doc = request_doc(msg);
+                Json* params = json_obj_get(msg, "params");
+                Json* range = json_obj_get(params, "range");
+                Json* context = json_obj_get(params, "context");
+                if (!doc || !wants_quickfix(json_obj_get(context, "only"))) {
+                    respond_result(id, "[]");
+                } else {
+                    long len = (long)strlen(doc->text);
+                    long start = range_offset(doc->text, json_obj_get(range, "start"), 0);
+                    long end = range_offset(doc->text, json_obj_get(range, "end"), len);
+                    Json* diags = json_obj_get(context, "diagnostics");
+                    long chosen[ERROR_DIAG_MAX][2];
+                    int nchosen = 0;
+                    for (int i = 0; diags && diags->type == J_ARR && i < diags->count
+                            && nchosen < ERROR_DIAG_MAX; i++) {
+                        Json* r = json_obj_get(diags->items[i], "range");
+                        chosen[nchosen][0] = range_offset(doc->text, json_obj_get(r, "start"), -1);
+                        chosen[nchosen][1] = range_offset(doc->text, json_obj_get(r, "end"), -1);
+                        nchosen++;
+                    }
+                    char* result = lsp_code_actions(doc->text, doc_analysis(doc), doc->uri, start, end,
+                                                    (const long (*)[2])chosen, nchosen,
+                                                    client_prefers_utf8);
                     respond_result(id, result);
                     free(result);
                 }

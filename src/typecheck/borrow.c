@@ -546,6 +546,7 @@ Node* unmarked_param_root(Function* fn, Node* place) {
 void reject_unmarked_write(Function* fn, Node* place, Node* at) {
     Node* root = unmarked_param_root(fn, place);
     if (root) {
+        fix_suggest_param_write(fn, root);
         error_node(at->tok ? at : root,
             "引数`%.*s`の要素は書き換えられません（呼び出し元へ反映するなら引数を`rw %.*s`にし、手元のコピーを変えるなら `%.*s := %.*s`）",
             root->len, root->name, root->len, root->name, root->len, root->name, root->len, root->name);
@@ -558,6 +559,11 @@ bool is_frozen_source(Function* fn, Node* source) {
 
 void report_frozen_writeback(Node* assign, Node* source) {
     Node* root = place_root(source);
+    if (unmarked_param_root(current_fn, source)) {
+        fix_suggest_param_write(current_fn, root);
+    } else if (root->kind == ND_GVAR || root->kind == ND_CAPVAR) {
+        fix_suggest_rw(current_fn, root);
+    }
     error_node(assign, "`%.*s`は書き換えられないので、ループ変数への代入で要素を書き換えられません（値を変えるだけなら別の変数へ `:=` してください）",
         root->len, root->name);
 }
@@ -573,6 +579,7 @@ static void check_write(Function* fn, Node* place, bool content, Node* at) {
             root->len, root->name);
         return;
     }
+    fix_suggest_rw(fn, root);
     error_node(pos, "外の変数`%.*s`は書き換えられません（関数本体の先頭で `rw %.*s` と宣言してください。手元のコピーを変えるなら `%.*s := %.*s`）",
         root->len, root->name, root->len, root->name, root->len, root->name, root->len, root->name);
 }

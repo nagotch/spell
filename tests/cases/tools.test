@@ -158,3 +158,8 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 # インレイヒント（`rw` で渡る実引数と推論型）がキャッシュから返ること
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_inlay.py"
+
+=== lsp-codeaction
+# 修正案を適用すると該当の診断が消えること
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_codeaction.py"

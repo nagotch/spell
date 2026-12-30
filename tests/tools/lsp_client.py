@@ -186,3 +186,28 @@ def col_units(text, encoding):
     if encoding == "utf-8":
         return len(text.encode("utf-8"))
     return len(text.encode("utf-16-le")) // 2
+
+
+def position_offset(text, position, encoding):
+    """LSP の位置（行と encoding 単位の列）を text の文字の位置にする。"""
+    lines = text.split("\n")
+    line = position["line"]
+    start = sum(len(t) + 1 for t in lines[:line])
+    column = position["character"]
+    for i in range(len(lines[line]) + 1):
+        if col_units(lines[line][:i], encoding) == column:
+            return start + i
+    raise AssertionError(f"列が行の外か文字の途中です: {position}")
+
+
+def apply_edits(text, edits, encoding):
+    """TextEdit の並びを適用した本文を返す（範囲は重ならないこと）。"""
+    spans = sorted(((position_offset(text, e["range"]["start"], encoding),
+                     position_offset(text, e["range"]["end"], encoding), e["newText"])
+                    for e in edits), reverse=True)
+    previous = len(text)
+    for start, end, new in spans:
+        assert start <= end <= previous, ("編集が重なっています", edits)
+        text = text[:start] + new + text[end:]
+        previous = start
+    return text

@@ -11736,6 +11736,7 @@ static void error_undef(Node* node) {
         }
     }
     if (best_name) {
+        fix_suggest_name(node, best_name, best_len);
         error_node(node, "変数`%.*s`は定義されていません ヒント: もしかして `%.*s` ですか（定義は %ld 行目）", node->len, node->name, best_len, best_name, best_line);
         return;
     }
@@ -11823,6 +11824,7 @@ static void error_undef_func(Node* node) {
         }
     }
     if (best_name) {
+        fix_suggest_name(node, best_name, best_len);
         error_node(node, "関数`%.*s`は定義されていません ヒント: もしかして `%.*s` ですか", node->len, node->name, best_len, best_name);
     } else {
         error_node(node, "関数`%.*s`は定義されていません", node->len, node->name);

@@ -793,6 +793,7 @@ static void unused_merge(CheckResult* res, const char* text) {
         OneDiag od;
         memset(&od, 0, sizeof(od));
         od.severity = 2;
+        od.unused_var = true;
         snprintf(od.message, sizeof(od.message), "変数`%.*s`は使われていません",
                  b->name_len, b->name);
         od.start_off = b->start;

@@ -9,6 +9,9 @@ typedef struct OneDiag {
     long start_off;
     long end_off;
     int severity; // 1 = Error、2 = Warning。0 は未設定で Error 扱い
+    bool unused_var; // 未使用変数の警告（`_` 始まりへの改名を提案する）
+    int nfixes;      // コンパイラが登録した修正案
+    ErrorFix fixes[ERROR_FIX_MAX];
     char message[4096];
 } OneDiag;
 

@@ -49,6 +49,14 @@ extern int tc_loop_depth;
 
 bool is_extern_name(char* name, int len);
 void error_node(Node* node, char* fmt, ...);
+
+// 診断の修正案の組み立て（typecheck/fixes.c）。直後に出す診断へ付く
+// 外の変数 root を書き換える関数 fn の先頭に `rw` 宣言を足す
+void fix_suggest_rw(Function* fn, Node* root);
+// 無印の引数 root の要素を書き換える: 仮引数を `rw` にする案と、手元のコピーを取る案
+void fix_suggest_param_write(Function* fn, Node* root);
+// 綴りの違う名前 node を name に置き換える
+void fix_suggest_name(Node* node, const char* name, int len);
 bool is_str_type(Type* t);
 bool can_print_int_directly(Function* conversion);
 bool fn_body_checked(Function* fn);

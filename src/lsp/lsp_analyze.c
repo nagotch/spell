@@ -49,6 +49,11 @@ static void build_diagnostics(CheckResult* res, const char* copy) {
         // 同じ大きさの終端済みバッファなので丸ごと写す
         _Static_assert(sizeof(od.message) == sizeof(d->message), "diagnostic message size");
         memcpy(od.message, d->message, sizeof(od.message));
+        // 修正案は本文への編集なので、診断が利用者の本文を指すときだけ使う
+        if (d->has_pos && d->src == copy) {
+            od.nfixes = d->nfixes;
+            memcpy(od.fixes, d->fixes, sizeof(od.fixes));
+        }
         // 位置が利用者のソースを指している場合だけ範囲を変換する。
         // prelude 由来のエラーは先頭に出す
         if (d->has_pos && d->src == copy) {

@@ -19,6 +19,22 @@ int error_diag_count;
 ErrorDiag warning_diags[ERROR_DIAG_MAX];
 int warning_diag_count;
 
+// 次のエラー診断に付ける修正案。記録のたびに空に戻す
+static ErrorFix pending_fixes[ERROR_FIX_MAX];
+static int pending_fix_count;
+
+void error_fix_add(const char* title, long start, long end, const char* text) {
+    if (!ctx_current()->capture_enabled || pending_fix_count >= ERROR_FIX_MAX
+            || strlen(title) >= sizeof(pending_fixes->title) || strlen(text) >= sizeof(pending_fixes->text)) {
+        return;
+    }
+    ErrorFix* f = &pending_fixes[pending_fix_count++];
+    strcpy(f->title, title);
+    strcpy(f->text, text);
+    f->start = start;
+    f->end = end;
+}
+
 jmp_buf* error_capture_begin(void) {
     CompileContext* ctx = ctx_current();
     ctx->capture_enabled = true;
@@ -26,6 +42,7 @@ jmp_buf* error_capture_begin(void) {
     ctx->capture_continue = false;
     error_diag_count = 0;
     warning_diag_count = 0;
+    pending_fix_count = 0;
     return &ctx->capture_jmp;
 }
 
@@ -62,6 +79,13 @@ static void record_diag(ErrorDiag* diags, int* count, long start, long end,
     d->end = end;
     d->has_pos = has_pos;
     d->src = src;
+    d->nfixes = 0;
+    // 警告は修正案を持たない。次のエラーまで残す
+    if (diags == error_diags) {
+        d->nfixes = pending_fix_count;
+        memcpy(d->fixes, pending_fixes, sizeof(ErrorFix) * (size_t)pending_fix_count);
+        pending_fix_count = 0;
+    }
 }
 
 static bool stderr_use_color(void) {

@@ -282,6 +282,12 @@ char* lsp_signature_help(const char* text, long off, const LspDocInfo* info, boo
 char* lsp_inlay_hints(const char* text, const LspAnalysis* a, long start, long end, bool utf8,
                       bool rw, bool types);
 
+// 診断 1 件の JSON（publishDiagnostics と CodeAction で同じ形にする）
+void lsp_add_diagnostic(Buf* b, const char* text, const struct OneDiag* d, bool utf8);
+// [start, end] にかかる診断と、context に挙がった診断（[from, to] の組）の修正案
+char* lsp_code_actions(const char* text, const LspAnalysis* a, const char* uri, long start, long end,
+                       const long (*context)[2], int ncontext, bool utf8);
+
 // 行と列（交渉したエンコーディングの単位）をバイト位置へ。範囲外は -1
 long lsp_pos_to_offset(const char* text, long line, long column, bool utf8);
 

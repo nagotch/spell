@@ -1616,18 +1616,30 @@ void error_internal(char* fmt, ...);
 // チェック全体を打ち切る。通常モードでは無効で、従来どおり表示して
 // exit(1) する
 #define ERROR_DIAG_MAX 50
+// 診断の修正案（LSP の CodeAction 用）。src の [start, end) を text に置き換える
+#define ERROR_FIX_MAX 2
+typedef struct {
+    char title[256];
+    char text[256];
+    long start;
+    long end;
+} ErrorFix;
 typedef struct {
     char message[4096];
     long start;
     long end;
     bool has_pos;
     char* src;
+    int nfixes;
+    ErrorFix fixes[ERROR_FIX_MAX];
 } ErrorDiag;
 extern ErrorDiag error_diags[ERROR_DIAG_MAX];
 extern int error_diag_count;
 extern ErrorDiag warning_diags[ERROR_DIAG_MAX];
 extern int warning_diag_count;
 void warning_at(long start, long end, char* fmt, ...);
+// 次に記録するエラー診断に修正案を付ける。キャプチャ無効（CLI）では何もしない
+void error_fix_add(const char* title, long start, long end, const char* text);
 
 jmp_buf* error_capture_begin(void);
 void error_capture_end(void);
