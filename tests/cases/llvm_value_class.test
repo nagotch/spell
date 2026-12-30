@@ -193,3 +193,1314 @@ EOF
     grep -Eq 'call ptr @spell_array_(fill64|zero)' value.ll
 fi
 
+=== pair-operators
+# 2 語（Pos2）のローカル・引数・戻り値・rw・演算子・多重代入・比較
+--- run
+def add(a: Pos2, b: Pos2) -> Pos2:
+    return a + b
+
+def move(rw p: Pos2, d: Pos2):
+    p = p + d
+
+def pick(c: bool, a: Pos2, b: Pos2) -> Pos2:
+    return a if c else b
+
+def show(p: Pos2):
+    print(p, p.x, p.y, p[0], p[1], p.dist2, p.manhattan)
+
+def main():
+    a = Pos2(1, 2)
+    b = {3, -4}
+    show(add(a, b))
+    show(a - b)
+    show(b * 5)
+    c = a
+    move(c, b)
+    print(a, c)
+    print(pick(true, a, b), pick(false, a, b))
+    print(a == b, a != b, a == Pos2(1, 2), a < b, b < a, max(a, b), min(a, b))
+    print(a.dist2(b), a.manhattan(b), a.__hash__() == Pos2(1, 2).__hash__())
+    d = zero_pos2()
+    for dv in DIR4:
+        d = d + dv
+        show(d)
+    print(DIR8)
+    e = a
+    e, b = b, e
+    print(e, b)
+    e <-> b
+    print(e, b)
+    x, y = e[0], e[1]
+    print(x, y)
+    f = Pos2(e.x, 0) if e.x > 0 else Pos2(0, e.y)
+    print(f)
+    g = Pos2(7, 7)
+    g += Pos2(1, 1)
+    g -= Pos2(0, 3)
+    g *= 2
+    print(g)
+--- out
+4 -2 4 -2 4 -2 20 6
+-2 6 -2 6 -2 6 40 8
+15 -20 15 -20 15 -20 625 35
+1 2 4 -2
+1 2 3 -4
+false true true true false 3 -4 1 2
+40 8 true
+1 0 1 0 1 0 1 1
+1 1 1 1 1 1 2 2
+0 1 0 1 0 1 1 1
+0 0 0 0 0 0 0 0
+1 0 1 1 0 1 -1 1 -1 0 -1 -1 0 -1 1 -1
+3 -4 1 2
+1 2 3 -4
+1 2
+1 0
+16 10
+
+=== pair-arrays
+# 2 語の配列: 生成・伸長・複製・交換・整列・走査の書き戻し
+--- run
+def bump(rw a: [Pos2], i: int):
+    a[i] = a[i] + {1, 1}
+
+def set_one(rw p: Pos2):
+    p = {100, 200}
+
+def total(ro a: [Pos2]) -> Pos2:
+    s = zero_pos2()
+    for p in a:
+        s += p
+    return s
+
+def make(n: int) -> [Pos2]:
+    return [Pos2(i, n - i) for i in n]
+
+def main():
+    a = make(6)
+    print(a, a.len)
+    bump(a, 2)
+    set_one(a[-1])
+    print(a)
+    b = a
+    b[0] = {9, 9}
+    print(a[0], b[0], total(a), total(b))
+    c = [Pos2(1, 2); 4]
+    c[1] = {5, 5}
+    print(c)
+    z = [zero_pos2(); 3]
+    print(z)
+    g = [[Pos2(0, 0)] * 3 for _ in 2]
+    g[1][2] = {4, 2}
+    h = g
+    g[0] <-> g[1]
+    print(g[0], g[1], h[0], h[1])
+    g[0][0], g[1][1] = g[1][1], g[0][0]
+    print(g[0], g[1])
+    for i in 40:
+        a.append(Pos2(i % 7, i))
+    print(a.len, a[-1], a[10])
+    last = a.pop()
+    print(last, a.len, a[-1])
+    a[0] <-> a[1]
+    print(a[0:3], a[3:5])
+    d = a[0:2] + a[2:4]
+    print(d, d.rev, d * 2)
+    print(Pos2(3, 3) in a, Pos2(1, 1) in a, a.count(Pos2(1, 1)), a.find_if(_ == Pos2(3, 3)))
+    print(a[:8].sorted)
+    e = a[:8]
+    e.sort()
+    print(e, e.max, e.min)
+    e.sort_by(p => (p.y, p.x))
+    print(e)
+    e.sort_with((p, q) => p.x + p.y > q.x + q.y)
+    print(e)
+    print(e.map(_.x), e.map(p => p * 2), e.filter(_.x > 1))
+    print(e.sorted_by(_.y).unique, e.map(_ + {1, 0}).sum)
+    for p in e:
+        p = p + {0, 100}
+    print(e)
+    for p in e:
+        p = p - {0, 100}
+    print(e)
+    for i, p in e.enum:
+        if i < 3:
+            print(i, p)
+    for p, q in zip(e[:3], a[:3]):
+        print(p, q)
+    print(e == e[:], e != a, e.min_by(_.y), e.max_by(_.x))
+    print(first_true(0..e.len, i => e[i].x > 3))
+    bfs = [{0, 0}]
+    bfs <- {1, 1}
+    while bfs:
+        p = bfs.pop()
+        print(p)
+--- out
+0 6 1 5 2 4 3 3 4 2 5 1 6
+0 6 1 5 3 5 3 3 4 2 100 200
+0 6 9 9 111 221 120 224
+1 2 5 5 1 2 1 2
+0 0 0 0 0 0
+0 0 0 0 4 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 2
+0 0 0 0 4 2 0 0 0 0 0 0
+46 4 39 4 4
+4 39 45 3 38
+1 5 0 6 3 5 3 3 4 2
+1 5 0 6 3 5 3 3 3 3 3 5 0 6 1 5 1 5 0 6 3 5 3 3 1 5 0 6 3 5 3 3
+true true 1 3
+0 0 0 6 1 1 1 5 3 3 3 5 4 2 100 200
+0 0 0 6 1 1 1 5 3 3 3 5 4 2 100 200 100 200 0 0
+0 0 1 1 4 2 3 3 1 5 3 5 0 6 100 200
+100 200 3 5 4 2 3 3 1 5 0 6 1 1 0 0
+100 3 4 3 1 0 1 0 200 400 6 10 8 4 6 6 2 10 0 12 2 2 0 0 100 200 3 5 4 2 3 3
+0 0 1 1 4 2 3 3 3 5 1 5 0 6 100 200 120 222
+100 300 3 105 4 102 3 103 1 105 0 106 1 101 0 100
+100 200 3 5 4 2 3 3 1 5 0 6 1 1 0 0
+0 100 200
+1 3 5
+2 4 2
+100 200 1 5
+3 5 0 6
+4 2 3 5
+true true 0 0 100 200
+8
+1 1
+0 0
+
+=== pair-records
+# タプル・クラス・enum・Option に入れた 2 語の値（複製の独立性を含む）
+--- run
+value class State:
+    pos: Pos2
+    cost: int
+    prev: Pos2
+
+value class Wrap:
+    s: State
+    tag: str
+
+class Node:
+    at: Pos2
+    hist: [Pos2]
+    def __init__(self, p: Pos2):
+        self.at = p
+        self.hist = []
+
+enum Cell: Empty | One(Pos2) | Two(Pos2, int, Pos2);
+
+def mk(i: int) -> (int, Pos2):
+    return (i, Pos2(i, -i))
+
+def nest(i: int) -> ((Pos2, int), Pos2, (int, int)):
+    return ((Pos2(i, i + 1), i), Pos2(i + 2, i + 3), (i, i))
+
+def show(c: Cell):
+    match c:
+        case Empty:
+            print("empty")
+        case One(p):
+            print("one", p)
+        case Two(p, n, q):
+            print("two", p, n, q)
+
+def main():
+    t = mk(3)
+    n, p = t
+    print(t, n, p, t[1].x)
+    u = t
+    print(u[1] == t[1], u == t)
+    v = nest(5)
+    print(v)
+    w = v
+    a, b, c = w
+    print(a[0], a[1], b, c)
+    ts = [mk(i) for i in 5]
+    ts2 = ts
+    ts[0] = (100, {1, 1})
+    print(ts, ts2)
+    ts.sort_by(x => x[1])
+    print(ts, ts.max, ts.min)
+    pp = (Pos2(1, 2), Pos2(3, 4))
+    print(pp, pp[0] + pp[1])
+    nt = [nest(i) for i in 3]
+    print(nt, nt.rev)
+
+    s = State({1, 1}, 5, {0, 0})
+    s2 = s
+    print(s.pos, s.cost, s.prev)
+    wr = Wrap(s, "hi")
+    wr2 = wr
+    print(wr.s.pos, wr2.s.prev, wr2.tag)
+    ss = [State({i, 0}, i, {0, i}) for i in 4]
+    ss3 = ss
+    print(ss[2].pos + ss3[3].prev)
+    ss[1] = s
+    print(ss[1].pos, ss3[1].pos)
+    nd = Node({3, 3})
+    nd2 = nd
+    nd.at = nd.at + {1, 0}
+    nd.hist <- nd.at
+    nd.hist <- {9, 9}
+    print(nd2.at, nd2.hist)
+
+    cells = [Empty, One({1, 2}), Two({3, 4}, 5, {6, 7})]
+    copy = cells
+    cells[0] = One({8, 8})
+    for x in cells:
+        show(x)
+    for x in copy:
+        show(x)
+    x = copy[2]
+    show(x)
+    o: Option<Pos2> = Some(Pos2(2, 3))
+    o2 = o
+    match o2:
+        case Some(q):
+            print("some", q)
+        case None:
+            print("none")
+--- out
+(3, 3 -3) 3 3 -3 3
+true true
+((5 6, 5), 7 8, (5, 5))
+5 6 5 7 8 (5, 5)
+(100, 1 1) (1, 1 -1) (2, 2 -2) (3, 3 -3) (4, 4 -4) (0, 0 0) (1, 1 -1) (2, 2 -2) (3, 3 -3) (4, 4 -4)
+(1, 1 -1) (100, 1 1) (2, 2 -2) (3, 3 -3) (4, 4 -4) (100, 1 1) (1, 1 -1)
+(1 2, 3 4) 4 6
+((0 1, 0), 2 3, (0, 0)) ((1 2, 1), 3 4, (1, 1)) ((2 3, 2), 4 5, (2, 2)) ((2 3, 2), 4 5, (2, 2)) ((1 2, 1), 3 4, (1, 1)) ((0 1, 0), 2 3, (0, 0))
+1 1 5 0 0
+1 1 0 0 hi
+2 3
+1 1 1 0
+4 3 4 3 9 9
+one 8 8
+one 1 2
+two 3 4 5 6 7
+empty
+one 1 2
+two 3 4 5 6 7
+two 3 4 5 6 7
+some 2 3
+
+=== pair-containers
+# Deque / Heap / Dict / Set / OrderedSet / OrderedMap の 2 語の値
+--- run
+def solve():
+    q = Deque<Pos2>(zero_pos2)
+    for i in 30:
+        q <- Pos2(i, i * 2)
+        Pos2(-i, 0) -> q
+    q2 = q
+    q[0] = {77, 77}
+    print(q.len, q.front, q.back, q[0], q2[0], q[30])
+    x <- q
+    q -> y
+    print(x, y, q.len)
+    s = zero_pos2()
+    while q:
+        p <- q
+        s += p
+    print(s, q2.len)
+
+    h = Heap<Pos2>()
+    for i in 50:
+        h <- Pos2((i * 37) % 11, i)
+    h2 = h
+    print(h.peek, h.len)
+    out: [Pos2] = []
+    while h:
+        out <- h.pop()
+    print(out[:10], h2.len, h2.pop())
+
+    hk = Heap<Pos2>(p => p.y - p.x)
+    for p in DIR8:
+        hk.push(p)
+    while hk:
+        print(hk.pop())
+
+    ht = Heap<(int, Pos2)>()
+    for i in 30:
+        ht <- ((i * 7) % 13, Pos2(i, -i))
+    while ht:
+        d, p = ht.pop()
+        if d % 4 == 0:
+            print(d, p)
+
+    dd = Dict<Pos2, int>()
+    for i in 100:
+        dd[Pos2(i % 9, i % 4)] += i
+    d2 = dd
+    dd[{0, 0}] = -1
+    print(dd.len, dd[{0, 0}], d2[{0, 0}], dd[{5, 5}], {1, 1} in dd)
+    ks = dd.keys
+    print(ks[:5])
+    for k in dd:
+        if k.x == 3:
+            print(k, dd[k])
+
+    di = Dict<int, Pos2>()
+    for i in 20:
+        di[i % 5] += Pos2(i, 1)
+    print(di[0], di[4], di.len)
+    match di.get(3):
+        case Some(v):
+            print(v)
+        case None:
+            print("no")
+    dp = Dict<Pos2, Pos2>(zero_pos2)
+    dp[{1, 2}] = {3, 4}
+    dp[dp[{1, 2}]] = {5, 6}
+    print(dp[{3, 4}], dp[dp[{1, 2}]])
+
+    st = Set<Pos2>()
+    for i in 100:
+        st.add(Pos2(i % 6, i % 5))
+    print(st.len, {1, 1} in st, st.remove({1, 1}), st.len)
+    other = Set([Pos2(0, 0), Pos2(9, 9)])
+    print(st.union(other).len, st.intersection(other).len, st.diff(other).len)
+
+    os = OrderedSet<Pos2>()
+    for i in 3000:
+        os.add(Pos2((i * 7919) % 1009, i % 3))
+    print(os.len, os.min(), os.max(), os.kth(100), os.lower_bound({500, 0}))
+    for i in 1000:
+        os.remove(Pos2((i * 7919) % 1009, i % 3))
+    print(os.len, os.min(), os.to_array()[:5])
+    os2 = os
+    os.add({-1, -1})
+    print(os.len, os2.len, os == os2, os.__hash__() != 0)
+
+    om = OrderedMap<Pos2, int>(zero_int)
+    for i in 500:
+        om[Pos2(i % 13, i % 7)] += 1
+    print(om.len, om.min_key(), om.max_key(), om[{3, 3}], om.keys()[:4])
+    om2 = OrderedMap<int, Pos2>(zero_pos2)
+    om2[3] += {1, 1}
+    om2[3] += {1, 1}
+    om2[1] = {5, 5}
+    print(om2[3], om2[1], om2.keys())
+
+    mp: [Dict<Pos2, [Pos2]>] = []
+    for _ in 3:
+        mp.append(Dict<Pos2, [Pos2]>())
+    mp[1][{0, 0}] <- {1, 1}
+    mp[1][{0, 0}].append({2, 2})
+    print(mp[1][{0, 0}], mp[2].len)
+
+solve()
+--- out
+60 77 77 29 58 77 77 -29 0 0 0
+77 77 29 58 58
+0 812 60
+0 0 50
+0 0 0 11 0 22 0 33 0 44 1 3 1 14 1 25 1 36 1 47 50 0 0
+1 -1
+1 0
+0 -1
+1 1
+-1 -1
+0 1
+-1 0
+-1 1
+0 0 0
+0 13 -13
+0 26 -26
+4 8 -8
+4 21 -21
+8 3 -3
+8 16 -16
+8 29 -29
+12 11 -11
+12 24 -24
+36 -1 108 0 true
+0 0 1 1 2 2 3 3 4 0
+3 3 117
+3 0 144
+3 1 171
+3 2 96
+30 4 46 4 5
+42 4
+5 6 5 6
+30 true true 29
+30 1 28
+3000 0 0 1008 2 33 2 1486
+2000 0 1 0 1 0 2 1 0 1 2 2 0
+2001 2000 false true
+91 0 0 12 6 6 0 0 0 1 0 2 0 3
+2 2 5 5 1 3
+1 1 2 2 0
+
+=== pair-captures-globals
+# ラムダ・ローカル関数の捕捉、関数値の引数と戻り値、グローバル
+--- run
+origin = Pos2(1, 1)
+pts: [Pos2] = []
+count = 0
+
+def push(p: Pos2):
+    rw pts, count, origin
+    pts <- p + origin
+    count += 1
+    origin = origin + {1, 0}
+
+def apply(f: fn(Pos2) -> Pos2, p: Pos2) -> Pos2:
+    return f(p)
+
+def combine(f: fn(Pos2, Pos2) -> int, a: Pos2, b: Pos2) -> int:
+    return f(a, b)
+
+def make_adder(d: Pos2) -> fn(Pos2) -> Pos2:
+    e = d * 2
+    f = (p: Pos2) => p + d + e
+    e = {1000, 1000}
+    return f
+
+def negate(p: Pos2) -> Pos2:
+    return p * -1
+
+def dot(a: Pos2, b: Pos2) -> int:
+    return a.x * b.x + a.y * b.y
+
+def fill(n: int) -> [Pos2]:
+    base = Pos2(n, n)
+    acc = zero_pos2()
+    def rec(i: int):
+        rw acc
+        if i == 0:
+            return
+        acc += base
+        rec(i - 1)
+    rec(n)
+    def show():
+        print("acc", acc, base)
+    show()
+    return [base + {i, 0} for i in n]
+
+def main():
+    push({2, 2})
+    push({3, 3})
+    print(pts, count, origin)
+    d = Pos2(5, -5)
+    g = make_adder(d)
+    d = {0, 0}
+    print(g(d), g({1, 1}), apply(g, {2, 2}))
+    print(apply(negate, {4, 5}), apply(_ * 3, {4, 5}), combine(dot, {1, 2}, {3, 4}))
+    off = Pos2(10, 20)
+    h = (a: Pos2, b: Pos2) => (a + off - b).x
+    print(combine(h, {1, 2}, {3, 4}))
+    fs = [make_adder({i, i}) for i in 3]
+    for f in fs:
+        print(f(zero_pos2()))
+    print(fill(3))
+    gs = DIR4.map(x => x + off)
+    print(gs, gs.map(negate))
+    k = gs.sorted_by(p => dot(p, off))
+    print(k, gs.sorted_with((a, b) => dot(a, off) < dot(b, off)))
+
+main_done = true
+print(origin, DIR4[0])
+--- out
+1 1 1 0
+3 3 5 4 2 3 1
+15 -15 16 -14 17 -13
+-4 -5 12 15 11
+8
+0 0
+3 3
+6 6
+acc 9 9 3 3
+3 3 4 3 5 3
+11 20 10 21 9 20 10 19 -11 -20 -10 -21 -9 -20 -10 -19
+10 19 9 20 11 20 10 21 10 19 9 20 11 20 10 21
+
+=== pair-input
+# 2 語の値と、それを含むタプル・配列の入力
+--- run
+n = in
+a = in<Pos2>[n]
+p: Pos2 = in
+q = in<(int, Pos2)>
+g: [[Pos2]] = in[2][2]
+print(a, p, q, g)
+print(a.sum, a.max, a.sorted)
+--- stdin
+3
+1 2
+3 4
+-5 6
+7 8
+9 10 11
+1 1 2 2 3 3 4 4
+--- out
+1 2 3 4 -5 6 7 8 (9, 10 11) 1 1 2 2
+3 3 4 4
+-1 12 3 4 -5 6 1 2 3 4
+
+=== pair-memo-generic
+# memo のキー、ジェネリック、float / inf / bool の 2 フィールド
+--- run
+value class Pair<T>:
+    a: T
+    b: T
+
+value class FI:
+    f: float
+    i: inf
+
+value class BB:
+    on: bool
+    off: bool
+
+memo def ways(p: Pos2) -> int:
+    if p.x == 0 or p.y == 0:
+        return 1
+    return ways(p - {1, 0}) + ways(p - {0, 1})
+
+def first<T>(a: [T]) -> T:
+    return a[0]
+
+def twice<T>(x: T) -> (T, T):
+    return (x, x)
+
+def swap(rw a: Pair<float>):
+    a = Pair<float>(a.b, a.a)
+
+def main():
+    print(ways({10, 12}))
+    print(first(DIR8), twice(first(DIR4)))
+    p = Pair<float>(1.5, -2.25)
+    swap(p)
+    print(p.a, p.b, p.a + p.b)
+    v = [p; 3]
+    v[1] = Pair<float>(0.5, 0.25)
+    print(v[0].a, v[1].b, v[2].a)
+    x = FI(3.5, INF)
+    y = x
+    print(x.f, x.i, y.f * 2.0)
+    fis = [FI(0.5, 3), FI(-1.0, INF)]
+    print(fis[1].i, fis[0].i + 1, fis[1].f)
+    w = Pair<inf>(INF, -INF)
+    print(w.a, w.b)
+    b = BB(true, false)
+    print(b.on, b.off, [b; 2][1].on)
+    ip = Pair<int>(3, 4)
+    ips = [ip]
+    ips <- Pair<int>(5, 6)
+    print(ips[1].a + ips[0].b)
+    ps = Pos3(1, 2, 3)
+    print(ps, ps + ps)
+    print([ps; 2])
+
+--- out
+646646
+1 0 (1 0, 1 0)
+-2.25 1.5 -0.75
+-2.25 0.25 -2.25
+3.5 inf 7
+inf 4 -1
+inf -inf
+true false true
+9
+1 2 3 2 4 6
+1 2 3 1 2 3
+
+=== pair-rw-alias
+# 成分やフィールドを rw で渡す・交換する・書き戻す
+--- run
+value class S:
+    pos: Pos2
+    n: int
+
+class Holder:
+    cur: Pos2
+    t: (int, Pos2)
+    def __init__(self):
+        self.cur = {1, 1}
+        self.t = (0, {2, 2})
+    def step(self, d: Pos2) -> Pos2:
+        self.cur += d
+        return self.cur
+
+value class V2:
+    a: float
+    b: float
+    def __add__(ro self, o: V2) -> V2:
+        return V2(self.a + o.a, self.b + o.b)
+    def __lt__(ro self, o: V2) -> bool:
+        return self.a < o.a
+    def __str__(ro self) -> str:
+        return f"<{self.a} {self.b}>"
+    def reset(self):
+        self = V2(0.0, 0.0)
+
+value class Flags:
+    hi: inf
+    on: bool
+
+def inc(rw p: Pos2, k: int):
+    p += {k, k}
+
+def two(rw p: Pos2, q: Pos2) -> Pos2:
+    p = p + q
+    return p - q
+
+def main():
+    a = [Pos2(1, 1), Pos2(2, 2)]
+    inc(a[0], 5)
+    inc(a[-1], 1)
+    print(a)
+    s = S({3, 3}, 1)
+    s2 = s
+    inc(s.pos, 10)
+    print(s.pos, s2.pos)
+    ss = [s, s2]
+    inc(ss[1].pos, 100)
+    print(ss[0].pos, ss[1].pos, s2.pos)
+    ss[0].pos <-> ss[1].pos
+    print(ss[0].pos, ss[1].pos)
+    ss[0].pos, ss[1].pos = ss[1].pos, ss[0].pos
+    print(ss[0].pos, ss[1].pos)
+    t = (1, Pos2(4, 4))
+    t2 = t
+    inc(t[1], 3)
+    print(t, t2)
+    h = Holder()
+    h2 = h
+    print(h.step({1, 0}), h.step({1, 0}), h2.cur)
+    inc(h.cur, 7)
+    inc(h.t[1], 7)
+    print(h.cur, h.t, h2.cur)
+    x = Pos2(1, 2)
+    print(two(x, x), x)
+    print(two(a[0], a[0]), a[0])
+    vs = [V2(2.0, 1.0), V2(-1.0, 0.5), V2(0.5, 0.5)]
+    print(vs.sorted, vs.max, vs.min, vs[0] + vs[1])
+    v = vs[0]
+    v.reset()
+    print(v, vs[0])
+    f = Flags(INF, true)
+    fs = [f, Flags(3, false)]
+    print(fs[0].hi, fs[0].on, fs[1].hi + 1, fs[1].on)
+    z = Pos2(5, 5)
+    def bump():
+        rw z
+        z += {1, 1}
+    for _ in 3:
+        bump()
+    print(z)
+    def nest():
+        rw z
+        def inner():
+            rw z
+            z = z * 2
+        inner()
+        inner()
+    nest()
+    print(z)
+    ps = [Pos2(i, i) for i in 4]
+    for p in ps:
+        p *= 3
+    print(ps)
+    for i, p in ps.enum:
+        p += {i, 0}
+    print(ps)
+    g = [[Pos2(i, j) for j in 3] for i in 2]
+    for row in g:
+        for p in row:
+            p += {10, 10}
+    print(g)
+--- out
+6 6 3 3
+13 13 3 3
+13 13 103 103 3 3
+103 103 13 13
+13 13 103 103
+(1, 4 4) (1, 4 4)
+2 1 3 1 3 1
+10 8 (0, 2 2) 10 8
+1 2 2 4
+6 6 12 12
+<-1 0.5> <0.5 0.5> <2 1> <2 1> <-1 0.5> <1 1.5>
+<2 1> <2 1>
+inf true 4 false
+8 8
+32 32
+0 0 3 3 6 6 9 9
+0 0 4 3 8 6 12 9
+10 10 10 11 10 12
+11 10 11 11 11 12
+
+=== pair-mutation-fallback
+# フィールド更新があると箱のままにする（結果は同じ）
+--- run
+def main():
+    a = [Pos2(1, 2), Pos2(3, 4)]
+    b = a
+    a[0].x += 10
+    for p in a:
+        p.y += 100
+    q = a[1]
+    q.x = -1
+    print(a, b, q, a[1])
+    d = Dict<Pos2, Pos2>(zero_pos2)
+    d[q] = a[0]
+    d[q].x += 1
+    print(d[q], a[0])
+    t = (q, a[0])
+    s = Set<Pos2>()
+    s.add(t[0])
+    print(t, t[0] in s, a.max, a.sorted)
+    z = Pos3(1, 2, 3)
+    z.z += 1
+    print(z, z.x)
+--- out
+11 102 3 104 1 2 3 4 -1 104 3 104
+12 102 11 102
+(-1 104, 11 102) true 11 102 3 104 11 102
+1 2 4 1
+
+=== pair-debug-value
+--- run
+def run(p: Pos2) -> Pos2:
+    a = [p; 2]
+    t = (a[-1], 2)
+    return t[0] * t[1]
+print(run(Pos2(-1, 3)))
+--- flags --debug
+--- out
+-2 6
+
+=== pair-debug-overflow
+# 2 語の値の演算も --debug では溢れを検出する
+--- runtime-error
+def main():
+    b = Pos2(9223372036854775800, 1)
+    for i in 100:
+        b += {1, 1}
+    print(b)
+--- flags --debug
+--- message
+オーバーフロー
+
+=== pair-debug-bounds
+--- runtime-error
+def solve(a: [Pos2], i: int):
+    print(a[i])
+solve([Pos2(1, 2)], 2)
+--- flags --debug
+--- message
+範囲外
+
+=== pair-allocation-free-layout
+# 非箱化そのものの回帰。Pos2 の演算・配列・Deque・Set で実体を確保しない
+--- script
+if [ "$SPELL_TEST_BACKEND" = llvm ]; then
+    cat > value.sp <<'SP'
+def main():
+    a = [zero_pos2(); 10]
+    for i in a.len:
+        a[i] = Pos2(i, i) + {1, 0}
+    s = zero_pos2()
+    for p in a:
+        for d in DIR4:
+            s += p + d
+    print(s, a.max, a.sum)
+SP
+    "$SPELL" -S -o value.ll value.sp
+    grep -Fq '{ i64, i64 }' value.ll
+    if grep -Eq 'call .*@spell_inst_(alloc|free)' value.ll; then
+        exit 1
+    fi
+fi
+
+=== pair-submit-ir
+# 提出用に縮めた IR も clang で通り、同じ出力になる
+--- script
+if [ "$SPELL_TEST_BACKEND" = llvm ]; then
+    cat > value.sp <<'SP'
+value class V:
+    a: float
+    b: int
+def shift(p: Pos2, rw acc: [(Pos2, int)]) -> Pos2:
+    acc <- (p + {1, 2}, p.x)
+    return p * 2
+def main():
+    acc: [(Pos2, int)] = []
+    q = Deque<Pos2>(zero_pos2)
+    for i in 20:
+        q <- shift(Pos2(i, -i), acc)
+    s = zero_pos2()
+    while q:
+        p <- q
+        s += p
+    v = V(1.5, 2)
+    print(s, acc[3], acc.len, v.a + v.b)
+SP
+    "$SPELL" --submit -S -o value.ll value.sp
+    clang -O2 -Wno-override-module -o value value.ll
+    [ "$(./value)" = "380 -380 (4 -1, 3) 20 3.5" ]
+fi
+
+=== pair-library
+# frac・利用者定義の 2 語クラス・SegTree・Dict / Set のキー・クロージャの配列
+--- run
+value class Vec:
+    x: int
+    y: int
+    def __init__(self, x: int, y: int):
+        if x < 0:
+            self.x = -x
+            self.y = -y
+            return
+        self.x = x
+        self.y = y
+        if self.x > 100:
+            self.x = 100
+    def __add__(ro self, o: Vec) -> Vec:
+        return Vec(self.x + o.x, self.y + o.y)
+    def __mul__(ro self, o: Vec) -> Vec:
+        return Vec(self.x * o.x, self.y * o.y)
+
+class Box<T>:
+    item: T
+    all: [T]
+    def __init__(self, x: T):
+        self.item = x
+        self.all = [x]
+    def put(self, x: T):
+        self.item = x
+        self.all <- x
+
+def seg_add(a: Pos2, b: Pos2) -> Pos2:
+    return a + b
+
+def lazy_map(f: int, x: Pos2) -> Pos2:
+    return {x.x + f, x.y}
+
+def lazy_comp(f: int, g: int) -> int:
+    return f + g
+
+def dfs(p: Pos2, depth: int) -> Pos2:
+    if depth == 0:
+        return p
+    q = dfs(p + {1, 0}, depth - 1)
+    return q + dfs(p + {0, 1}, depth - 1) if depth < 3 else q
+
+def pair(p: Pos2) -> (Pos2, Pos2):
+    return (p, p * 2)
+
+def main():
+    a = 1 // 3
+    b = 2 // 5
+    fr = [a, b, a + b, a * b, a - b, a / b]
+    print(fr, fr.sum, fr.max, fr.min, fr.sorted)
+    c = a
+    c = c + 1
+    print(a, c, c.num, c.den, c < a, a == a, frac(4, -8))
+    fd = Dict<int, frac>(() => frac(0))
+    for i in 1..8:
+        fd[i % 3] += frac(1, i)
+    print(fd[0], fd[1], fd[2], fd.len)
+
+    v = Vec(-3, 4)
+    w = Vec(500, 2)
+    print(v.x, v.y, w.x, w.y, (v + w).x, (v * w).y)
+    vs = [Vec(i, i + 1) for i in 5]
+    acc = Vec(0, 0)
+    for t in vs:
+        acc = acc + t
+    print(acc.x, acc.y)
+
+    bx = Box(Pos2(1, 2))
+    bx.put({3, 4})
+    by = bx
+    by.put({5, 6})
+    print(bx.item, bx.all)
+
+    st = SegTree<Pos2>([Pos2(i, i * i) for i in 10], zero_pos2(), seg_add)
+    print(st.prod(0, 10), st.prod(2, 5), st.get(3))
+    st.set(3, {100, 100})
+    print(st.prod(0, 10), st.get(3))
+    lz = LazySegTree<Pos2, int>([Pos2(i, 1) for i in 8], zero_pos2(), seg_add, 0, lazy_map, lazy_comp)
+    lz.apply(2, 5, 10)
+    print(lz.prod(0, 8), lz.get(3), lz.get(5))
+
+    print(dfs({0, 0}, 4))
+    p, q = pair({3, 4})
+    print(p, q, pair(q)[1])
+    x, y = p[0], p[1]
+    p, q = q, p
+    print(x, y, p, q)
+
+    ds = Dict<(int, Pos2), int>()
+    for i in 30:
+        ds[(i % 3, Pos2(i % 4, 0))] += 1
+    print(ds.len, ds[(0, {0, 0})])
+    inf_d = Dict<Pos2, inf>(() => INF)
+    inf_d[{1, 1}] = 5
+    print(inf_d[{1, 1}], inf_d[{2, 2}], inf_d.len)
+
+    arr = [Pos2(i % 3, i % 2) for i in 12]
+    print(arr.unique, arr.sorted.unique, arr.cumsum[-1], arr.scan((a, b) => max(a, b))[-1])
+    key = Dict<[Pos2], int>()
+    key[arr[:3]] = 7
+    print(key[[arr[0], arr[1], arr[2]]], arr[:3] < arr[1:4], arr[:2] == arr[6:8])
+    st2 = Set(arr)
+    print(st2.len, {0, 0} in st2)
+
+    oo: Option<Option<Pos2>> = Some(Some(Pos2(9, 9)))
+    match oo:
+        case Some(inner):
+            match inner:
+                case Some(z):
+                    z = z + {1, 1}
+                    print(z)
+                case None:
+                    print("inner none")
+        case None:
+            print("none")
+    om = OrderedMap<Pos2, Pos2>(zero_pos2)
+    om[{2, 2}] = {4, 4}
+    om[{1, 1}] = {3, 3}
+    match om.get({1, 1}):
+        case Some(z):
+            print(z)
+        case None:
+            print("none")
+    print(om[{2, 2}], om[{5, 5}], om.len, om.keys())
+    for k in om:
+        print(k, om[k])
+    print(max(arr[0], arr[1], arr[5]), min(Pos2(2, 2), Pos2(1, 9), Pos2(1, 3)))
+
+    fs: [fn() -> Pos2] = []
+    for i in 3:
+        base = Pos2(i, i)
+        fs.append(() => base * 10)
+    for f in fs:
+        print(f())
+    for i in 5:
+        if arr[i] == {2, 1}:
+            print("found", i)
+            break
+    else:
+        print("not found")
+    print(f"{arr[0]} {arr[1].x} {Pos2(1, 1) + arr[2]}")
+--- out
+1/3 2/5 11/15 2/15 -1/15 5/6 71/30 5/6 -1/15 -1/15 2/15 1/3 2/5 11/15 5/6
+1/3 4/3 4 3 false true -1/2
+1/2 39/28 7/10 3
+3 -4 100 2 100 -8
+10 15
+5 6 1 2 3 4 5 6
+45 285 9 29 3 9
+142 376 100 100
+48 8 13 1 5 1
+12 4
+3 4 6 8 12 16
+3 4 6 8 3 4
+12 3
+5 inf 1
+0 0 1 1 2 0 0 1 1 0 2 1 0 0 0 1 1 0 1 1 2 0 2 1 12 6 2 1
+7 true true
+6 true
+10 10
+3 3
+4 4 0 0 2 1 1 2 2
+1 1 3 3
+2 2 4 4
+2 1 1 3
+0 0
+10 10
+20 20
+not found
+0 0 1 3 1
+
+=== pair-array-methods
+# 配列の汎用メソッド（所有配列のその場書き換え・回転・キー関数を含む）
+--- run
+def make(n: int) -> [Pos2]:
+    return [Pos2((i * 37) % 11, (i * 5) % 7) for i in n]
+
+def main():
+    a = make(20)
+    a = a.rev
+    print(a[:5])
+    a = a.sorted
+    print(a[:5], a[-3:])
+    a = a.unique
+    print(a.len, a[:6])
+    a = a.cumsum
+    print(a[-1], a[:4])
+    b = make(30).rev.sorted.unique.cumsum
+    print(b[-1], b.len)
+    g = [[Pos2(i, j) for j in 3] for i in 2]
+    print(g.transpose)
+    print(g.rotate_cw)
+    print(g.rotate_ccw)
+    c = make(10)
+    print(c.min_by(p => Pos2(p.y, p.x)), c.max_by(p => Pos2(p.y, p.x)))
+    print(c.sorted_by(p => Pos2(p.y, -p.x)))
+    c.sort_by(p => Pos2(p.x, -p.y))
+    print(c)
+    print(c.map(p => p + {1, 1}).filter(p => p.x > 3).map(_ * 2))
+    print(c.filter(_.y > 2).map(_.x).sum, c.count_if(_ == c[0]))
+    while c.len > 7:
+        print(c.pop())
+    d = c * 2
+    print(d, d >= c, d <= c, d > c, c < d)
+    s = f"{c}"
+    print(s)
+    big = [Pos2(i, -i) for i in 5000]
+    big.sort()
+    e = big.rev
+    e.sort()
+    print(e == big, e[0], e[-1], e.sum)
+    f = big[10:13]
+    print(f)
+    h: [[Pos2]] = []
+    for i in 5:
+        h.append([Pos2(i, i)] * i)
+    h2 = h
+    h[4].pop()
+    h[3].append({7, 7})
+    print(h)
+    print(h2, h < h2, h == h2)
+--- out
+10 4 6 6 2 1 9 3 5 5
+0 0 0 6 1 0 1 1 2 1 9 4 10 4 10 5
+20 0 0 0 6 1 0 1 1 2 1 2 2
+100 61 0 0 0 6 1 6 2 7
+145 89 30
+0 0 1 0
+0 1 1 1
+0 2 1 2
+1 0 0 0
+1 1 0 1
+1 2 0 2
+0 2 1 2
+0 1 1 1
+0 0 1 0
+0 0 5 6
+6 0 0 0 1 1 2 2 8 3 3 3 9 4 10 5 4 5 5 6
+0 0 1 1 2 2 3 3 4 5 5 6 6 0 8 3 9 4 10 5
+8 8 10 12 12 14 14 2 18 8 20 10 22 12
+39 1
+10 5
+9 4
+8 3
+0 0 1 1 2 2 3 3 4 5 5 6 6 0 0 0 1 1 2 2 3 3 4 5 5 6 6 0 true false true true
+0 0 1 1 2 2 3 3 4 5 5 6 6 0
+true 0 0 4999 -4999 12497500 -12497500
+10 -10 11 -11 12 -12
+
+1 1
+2 2 2 2
+3 3 3 3 3 3 7 7
+4 4 4 4 4 4
+
+1 1
+2 2 2 2
+3 3 3 3 3 3
+4 4 4 4 4 4 4 4 false false
+
+=== pair-testcase
+# TESTCASE のケースごとのグローバルの解放とゼロ値
+--- run
+TESTCASE
+n = in
+a = in<Pos2>[n]
+acc: [Pos2] = []
+cur = zero_pos2()
+total: Pos2 = {0, 0}
+def f():
+    rw cur, acc, total
+    for p in a:
+        cur += p
+        acc <- cur
+    total = cur
+f()
+print(cur, acc, total)
+d: Dict<Pos2, Pos2> = Dict(zero_pos2)
+d[cur] += total
+print(d[cur], d.len)
+--- stdin
+3
+2
+1 2
+3 4
+1
+-5 -5
+3
+1 1
+1 1
+1 1
+--- out
+4 6 1 2 4 6 4 6
+4 6 1
+-5 -5 -5 -5 -5 -5
+-5 -5 1
+3 3 1 1 2 2 3 3 3 3
+3 3 1
+
+=== pair-deep-records
+# 2 語の値を含む所有型の入れ子（クラス・enum・タプル・コンテナ）の複製と解放
+--- run
+value class Path:
+    cur: Pos2
+    hist: [Pos2]
+    tag: str
+    goal: Pos2
+
+    def step(self, d: Pos2):
+        self.cur += d
+        self.hist <- self.cur
+        self.tag += "."
+
+class Ref:
+    pairs: [(Pos2, [int])]
+    box: (int, (Pos2, str), Pos2)
+    def __init__(self):
+        self.pairs = []
+        self.box = (0, ({0, 0}, "z"), {1, 1})
+
+enum E: A(int, Pos2) | B(Pos2, int) | C((Pos2, str)) | D([Pos2], Pos2) | N
+
+def none_e() -> E:
+    return N
+
+def walk(p: Path, n: int) -> Path:
+    q := p
+    for i in n:
+        q.step(DIR4[i % 4])
+    return q
+
+def show(e: E):
+    match e:
+        case A(n, p):
+            print("A", n, p)
+        case B(p, n):
+            print("B", p, n)
+        case C(t):
+            print("C", t)
+        case D(a, p):
+            print("D", a, p)
+        case N:
+            print("N")
+
+def main():
+    base = Path({0, 0}, [], "p", {5, 5})
+    many = [walk(base, i) for i in 6]
+    copy = many
+    many[2].step({9, 9})
+    print(many[2].cur, many[2].hist, many[2].tag, copy[2].cur, copy[2].hist, copy[2].tag, base.hist.len)
+    d = Dict<int, Path>(() => Path({0, 0}, [], "", {0, 0}))
+    for i in 200:
+        d[i % 7].step({1, i % 3})
+    d2 = d
+    d[3] = many[5]
+    print(d[3].cur, d2[3].cur, d[3].hist.len, d2[3].hist.len, d[0].goal)
+    swapd = many[1]
+    many[1] = many[4]
+    many[4] = swapd
+    many[0] <-> many[5]
+    print(many.map(_.cur), many.map(_.hist.len))
+
+    r = Ref()
+    for i in 50:
+        r.pairs <- (Pos2(i, i), [i] * 3)
+    t = r.pairs
+    r.pairs[3] = ({99, 99}, [1])
+    print(r.pairs[3], t[3], r.pairs.len)
+    b = r.box
+    r.box = (1, ({2, 2}, "w"), {3, 3})
+    print(r.box, b)
+
+    es = [A(1, {1, 2}), B({3, 4}, 5), C(({6, 7}, "c")), D([{8, 8}, {9, 9}], {10, 10}), N]
+    es2 = es
+    es[0] = es[3]
+    es[1] = es[2]
+    es[3] = N
+    for e in es:
+        show(e)
+    for e in es2:
+        show(e)
+    de = Dict<int, E>(none_e)
+    for i in 300:
+        k = i % 11
+        w = i % 4
+        if w == 0:
+            de[k] = A(i, {i, k})
+        elif w == 1:
+            de[k] = C(({k, i}, f"{i}"))
+        elif w == 2:
+            de[k] = D([Pos2(i, i)] * (i % 3), {k, k})
+        else:
+            de[k] = B({i, i}, k)
+    for k in 0..11:
+        show(de[k])
+
+    state = (walk(base, 3), Pos2(1, 1), [(Pos2(2, 2), "a")])
+    keep = state
+    f = () => state[1] + state[0].cur + keep[2][0][0]
+    state = (base, {100, 100}, [])
+    print(f(), state[1], keep[0].hist, keep[2])
+
+    xs = [i for i in 100]
+    print(xs.sum(10..20), many.len)
+    nest = [(Pos2(i, i), xs[i:i + 3]) for i in 5]
+    nest[1] = ({7, 7}, [1, 2, 3, 4])
+    print(nest, xs.sum(0..100), nest[1][1].sum(0..2))
+    q = Deque<Path>(() => Path({0, 0}, [], "", {0, 0}))
+    for i in 40:
+        q <- walk(base, i % 5)
+        if q.len > 3:
+            drop <- q
+            print(drop.cur, end=" ")
+    print("")
+    hp = Heap<(int, Path)>(p => p[0])
+    for i in 30:
+        hp <- ((i * 17) % 31, walk(base, i % 6))
+    while hp:
+        k, pth = hp.pop()
+        if k % 5 == 0:
+            print(k, pth.cur, pth.hist.len)
+
+--- out
+10 10 1 0 1 1 10 10 p... 1 1 1 0 1 1 p.. 0
+1 0 29 28 5 29 0 0
+1 0 0 0 10 10 0 1 1 0 0 0 5 4 3 3 1 0
+(99 99, 1) (3 3, 3 3 3) 50
+(1, (2 2, w), 3 3) (0, (0 0, z), 1 1)
+D 8 8 9 9 10 10
+C (6 7, c)
+C (6 7, c)
+N
+N
+A 1 1 2
+B 3 4 5
+C (6 7, c)
+D 8 8 9 9 10 10
+N
+C (0 297, 297)
+D 298 298 1 1
+B 299 299 2
+C (3 289, 289)
+D 290 290 290 290 4 4
+B 291 291 5
+A 292 292 6
+C (7 293, 293)
+D  8 8
+B 295 295 9
+A 296 296 10
+3 4 100 100 1 0 1 1 0 1 (2 2, a)
+145 6
+(0 0, 0 1 2) (7 7, 1 2 3 4) (2 2, 2 3 4) (3 3, 3 4 5) (4 4, 4 5 6) 4950 3
+0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 
+0 0 0 0
+5 0 0 0
+10 1 0 5
+15 0 0 4
+20 0 1 3
+25 0 1 3
+30 1 1 2
+

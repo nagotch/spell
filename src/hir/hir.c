@@ -515,7 +515,7 @@ HirProgram* hir_lower_program(CompileContext* ctx, Function* prog) {
         hf->name = fn->name;
         hf->name_len = fn->len;
         hf->is_method = (fn->klass != NULL);
-        hf->is_entry = (fn->len == 4 && memcmp(fn->name, "main", 4) == 0) ||
+        hf->is_entry = name_is_main(fn->name, fn->len) ||
                        (fn->len == 12 && memcmp(fn->name, "__spell_init", 12) == 0) ||
                        (fn->len == 20 && memcmp(fn->name, "__spell_prelude_init", 20) == 0);
         hf->nparams = fn->nparams;

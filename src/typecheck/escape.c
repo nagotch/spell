@@ -335,11 +335,7 @@ static bool param_escapes(Function* fn, int pi, bool skip_return) {
         sc.escaped = false;
         summary_scan_list(fn->body, &sc);
     } while (sc.grew && !sc.escaped);
-    while (sc.aliases) {
-        IntSet* s = sc.aliases;
-        sc.aliases = s->next;
-        free(s);
-    }
+    iset_free(sc.aliases);
     return sc.escaped;
 }
 
@@ -824,7 +820,7 @@ static void copy_returned_param(Node* n, int off) {
 static uint64_t borrow_array_params(Function* fn) {
     // 合成した関数と標準ライブラリは対象外（配列引数は明示の ro を使う）
     if (fn->from_prelude || (!fn->name_tok && !fn->is_lambda)
-            || (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4))) {
+            || function_is_main(fn)) {
         return 0;
     }
     uint64_t params = 0;
@@ -973,6 +969,7 @@ static bool compute_ret_owned_one(Function* fn) {
     OwnedScan sc = { NULL, false };
     iset_add(&sc.aliases, cand);
     owned_scan_list(fn->body, &sc);
+    iset_free(sc.aliases);
     return !sc.escaped;
 }
 

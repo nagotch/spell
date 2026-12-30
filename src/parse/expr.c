@@ -1097,6 +1097,7 @@ static Node* unary() {
         second->str = token->str + 1;
         second->len = 1;
         second->line = token->line;
+        second->line_start = token->line_start;
         second->prev = token;
         second->next = token->next;
         if (token->next) {
@@ -2152,14 +2153,16 @@ static Node* assign_impl(bool statement) {
     } else if (consume("=")) {
         Node* assign_node = create_node(ND_ASSIGN);
         assign_node->tok = node->tok;
-        bool outer = target_is_outer(node);
-        if (!outer) {
+        // 外の名前と未束縛の名前は右辺を読んでから束縛する
+        // （`x = x + 1` の右辺の x は束縛前の読み取り）
+        bool deferred = target_is_outer(node) || target_is_unbound(node);
+        if (!deferred) {
             assign_node->left_child = bind_assign_target(node);
         }
         suite_lambda_ctx = saved_suite;
         assign_node->right_child = assign();
         suite_lambda_ctx = SUITE_CTX_NONE;
-        if (outer) {
+        if (deferred) {
             assign_node->left_child = bind_assign_target(node);
         }
         node = assign_node;
@@ -2438,11 +2441,11 @@ static bool comprehension_clause_ahead(CompClause* cc) {
 // ループ変数は専用スロットに束縛し、内包表記の外からは見えない
 // ようにする（外側の同名変数を壊さない）:
 //  - 要素式を読む前に変数を登録する（要素式中の参照を束縛するため）
-//  - 対象を読む間は変数を無名化する（対象は外側のスコープで評価
+//  - 対象を読む間は変数を隠す（対象は外側のスコープで評価
 //    される。Python と同じ）。対象の中で同じ名前が暗黙に生まれた
-//    場合はそちらも無名化し、条件の参照がループ変数へ解決される
+//    場合はそちらも隠し、条件の参照がループ変数へ解決される
 //    ようにする
-//  - 読み終えたら変数を無名化してスコープを閉じる（エントリ自体は
+//  - 読み終えたら変数を隠してスコープを閉じる（エントリ自体は
 //    フレーム確保のためリストに残す）
 // トップレベル文の中では、ループ変数をグローバルにしないため
 // is_top_level を解析中だけ落とす（スロットは合成関数のフレームに
@@ -2541,8 +2544,7 @@ static Node* parse_comprehension(CompClause* cc) {
     LVar* mark = locals;
     for (int i = 0; i < cc->nleaves; i++) {
         if (leaf_entries[i]) {
-            leaf_entries[i]->name = NULL;
-            leaf_entries[i]->len = 0;
+            leaf_entries[i]->hidden = true;
         }
     }
     // 同じ深さの if はフィルターの開始。括弧内では条件式を読める。
@@ -2550,20 +2552,17 @@ static Node* parse_comprehension(CompClause* cc) {
     comp_filter_depth = expr_depth;
     Node* iterable = expr();
     // 対象の解析中に葉と同じ名前が暗黙に生まれていたら、条件を
-    // 読む間だけ無名化する（条件の参照が、対象で生まれた名前では
+    // 読む間だけ隠す（条件の参照が、対象で生まれた名前では
     // なくループ変数へ解決されるようにするため。対象側のノードは
-    // オフセットで束縛済みなので影響しない）。閉じ括弧の後で名前
-    // を戻し、対象で生まれた外側の変数として後から見えるように
+    // オフセットで束縛済みなので影響しない）。閉じ括弧の後で
+    // 戻し、対象で生まれた外側の変数として後から見えるように
     // する（同名の暗黙登録は最初の
     // 参照で作られ、以降はそれが見つかるため、実際には高々1件）
-    // 退避先は件数に応じて伸ばす（固定長だと上限を超えた分が
-    // 名前を失ったまま復元されず、以後の名前解決が壊れる）
     LVar** hidden = NULL;
-    Token** hidden_toks = NULL;
     int nhidden = 0;
     int hidden_cap = 0;
     for (LVar* e = locals; e && e != mark; e = e->next) {
-        if (!e->name) {
+        if (!e->name || e->hidden) {
             continue;
         }
         for (int i = 0; i < cc->nleaves; i++) {
@@ -2572,21 +2571,16 @@ static Node* parse_comprehension(CompClause* cc) {
                 if (nhidden == hidden_cap) {
                     hidden_cap = hidden_cap ? hidden_cap * 2 : 8;
                     hidden = realloc(hidden, hidden_cap * sizeof(LVar*));
-                    hidden_toks = realloc(hidden_toks, hidden_cap * sizeof(Token*));
                 }
-                hidden[nhidden] = e;
-                hidden_toks[nhidden] = lt;
-                nhidden++;
-                e->name = NULL;
-                e->len = 0;
+                hidden[nhidden++] = e;
+                e->hidden = true;
                 break;
             }
         }
     }
     for (int i = 0; i < cc->nleaves; i++) {
         if (leaf_entries[i]) {
-            leaf_entries[i]->name = cc->leaves[i]->str;
-            leaf_entries[i]->len = cc->leaves[i]->len;
+            leaf_entries[i]->hidden = false;
         }
     }
     Node* conds = NULL;
@@ -2601,15 +2595,12 @@ static Node* parse_comprehension(CompClause* cc) {
     }
     expect("]");
     for (int i = 0; i < nhidden; i++) {
-        hidden[i]->name = hidden_toks[i]->str;
-        hidden[i]->len = hidden_toks[i]->len;
+        hidden[i]->hidden = false;
     }
     free(hidden);
-    free(hidden_toks);
     for (int i = 0; i < cc->nleaves; i++) {
         if (leaf_entries[i]) {
-            leaf_entries[i]->name = NULL;
-            leaf_entries[i]->len = 0;
+            leaf_entries[i]->hidden = true;
         }
     }
     suppress_multi = saved_multi;

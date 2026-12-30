@@ -562,7 +562,11 @@ static void undef_judge_node(Node* n, UndefCtx* ctx) {
         return;
     case ND_LVAR:
         unused_mark_read(ctx, n);
-        if (n->name && !undef_ctx_has_off(ctx, n->offset)) {
+        // 手元に束縛が無くても、同名のグローバルがあれば型検査と同じく
+        // 後方のグローバルの前方参照（トップレベルの定義前参照は除く）
+        if (n->name && !undef_ctx_has_off(ctx, n->offset)
+                && !(undef_gname_has(n->name, n->len)
+                     && !(n->tok && n->tok->global_bound_by))) {
             undef_record_use(n);
         }
         return;
