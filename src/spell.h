@@ -378,6 +378,9 @@ struct Capture {
     Capture* next;
     // `rw` の借用: 環境には値の複製でなく、外側の変数のアドレスを置く
     bool by_ref;
+    // ラムダが生きている間は元の値が変わらないので、複製せず同じ実体を指す
+    // （llvm/closures.h）
+    bool borrowed;
     // `rw` を持つ関数値の捕捉。これを持つ関数も値として持ち出せない
     bool restricted;
     // この捕捉を使う箇所の数。`x = v` の代入先として解決しただけの
@@ -854,6 +857,8 @@ struct Node {
     // LLVM バックエンドだけが使う印（llvm/closures.h）
     Function* devirt_target;
     bool closure_on_stack;
+    // 呼び出しの引数のラムダで、呼び出し後に捕捉の複製と環境を解放する
+    bool closure_release;
     // ND_LAMBDA のときだけ使う: このラムダの捕捉一覧
     Capture* captures;
     // ND_FUNCALL のときだけ使う: 組み込みプリミティブならその種類

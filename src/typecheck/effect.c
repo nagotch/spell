@@ -58,6 +58,7 @@ typedef struct {
     uint64_t params;  // フィールドを通らずに書く by-ref 引数
     bool captured;    // by-ref の捕捉
     bool unknown;     // 指す先の分からない場所への書き込み（strict のみ）
+    bool value_captured; // 値で捕捉した変数の中身への書き込み（要約には残さない）
     IntSet* locals;   // この式が貸して書かせるローカル（要約には残さない）
 } Effect;
 
@@ -271,6 +272,8 @@ static bool effect_write_as(Effect* e, Function* fn, Node* place, bool rebind) {
         if (strict && is_alias_capvar(fn, place)) {
             changed |= effect_set_unknown(e);
         }
+    } else if (place->kind == ND_CAPVAR) {
+        e->value_captured = true;
     } else if (place->kind == ND_LVAR && place->name && !iset_has(e->locals, place->offset)) {
         iset_add(&e->locals, place->offset);
     }
@@ -1032,6 +1035,134 @@ static void detach_nodes(Function* prog) {
             walk_effect_nodes(fn->body, detach_node, fn);
         }
     }
+}
+
+// ---- ラムダの捕捉の借用（llvm/closures.c から使う） ----
+//
+// 捕捉は値のコピーだが、ラムダが生きている間に元の変数も捕捉した値も
+// 書き換わらないなら、同じ実体を指していても区別できない
+
+// ラムダの本体が、値で捕捉した変数の中身を書き換えうるか。ふつうの書き込みは
+// コンパイルエラーだが、ループ変数への append は通る
+bool effect_lambda_writes_captures(Function* lambda) {
+    Effect e = { 0 };
+    EffectScan es = { lambda, &e, true, false };
+    walk_effect_nodes(lambda->body, effect_scan_node, &es);
+    bool writes = e.value_captured;
+    effect_free(&e);
+    return writes;
+}
+
+typedef struct {
+    EffectScan es;
+    int offset;
+    int defs;      // 変数そのものへの代入の数
+    bool allow_def;
+    bool shared;   // 所有を移すか、書き換えられる形で貸す
+} StableScan;
+
+static bool is_local_at(Node* n, int offset) {
+    return n && n->kind == ND_LVAR && n->offset == offset;
+}
+
+static void stable_scan_node(Node* n, void* ctx) {
+    StableScan* s = ctx;
+    if (n->kind == ND_LVAR && n->offset == s->offset && n->move_read) {
+        s->shared = true;
+    }
+    // 最後の参照を移した束縛は、同じ実体を別の持ち主へ渡す
+    if (n->kind == ND_ASSIGN && is_local_at(n->right_child, s->offset)
+            && !(n->no_bind_copy && n->left_child->kind == ND_LVAR && !n->left_child->name)) {
+        s->shared = true;
+    }
+    if (n->transfer_kind == TRANSFER_OWNERSHIP
+            && (is_local_at(n->right_child, s->offset) || is_local_at(n->args, s->offset))) {
+        s->shared = true;
+    }
+    if (n->kind == ND_UNARY && n->op.unop == OP_ADDR && (!n->borrow_addr || n->addr_written || n->transfer_kind == TRANSFER_BORROW)
+            && is_local_at(path_root(n->left_child), s->offset)) {
+        s->shared = true;
+    }
+    // prelude の sort などは、無印の self を書き換える
+    if (n->kind == ND_MCALL && n->func && n->func->param_borrow[0] != BORROW_RO
+            && is_local_at(path_root(borrowed_place(n->left_child)), s->offset)
+            && (fn_effect(n->func)->effect.params & 1)) {
+        s->shared = true;
+    }
+    if (s->allow_def && n->kind == ND_ASSIGN && is_local_at(n->left_child, s->offset)) {
+        s->defs++;
+        return;
+    }
+    effect_scan_node(n, &s->es);
+}
+
+typedef struct {
+    int offset;
+    bool found;
+} ByRefScan;
+
+static void by_ref_scan_node(Node* n, void* ctx) {
+    ByRefScan* s = ctx;
+    if ((n->kind == ND_LAMBDA || n->kind == ND_FUNCREF) && n->captures) {
+        for (Capture* c = n->captures; c; c = c->next) {
+            s->found |= c->by_ref && !c->src_is_env && c->src_offset == s->offset;
+        }
+    }
+}
+
+// 借用したループ変数が指す反復対象は、effect の処理の間そのままか
+static bool source_stable(Function* fn, Node* var, const Effect* e, int depth) {
+    if (depth > 8 || e->unknown) {
+        return false;
+    }
+    void* it = NULL;
+    Node* source;
+    while ((source = next_borrow_source(fn, var, &it))) {
+        Node* root = path_root(source);
+        if (root && root->kind == ND_LVAR && is_borrow_local(fn, root->offset)) {
+            if (!source_stable(fn, root, e, depth + 1)) {
+                return false;
+            }
+        } else if (place_conflicts(fn, source, e)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// node（呼び出し式か、関数の本体全体）を評価する間、fn の変数 offset の値が
+// 変わらないか。allow_def なら、変数への代入が1つだけの定義は数えない
+bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def) {
+    ByRefScan by_ref = { offset, false };
+    walk_effect_nodes(fn->body, by_ref_scan_node, &by_ref);
+    if (by_ref.found) {
+        return false;
+    }
+    int pi = layout_param_index(offset);
+    bool param = pi >= 0 && pi < fn->nparams && offset == layout_param_offset(pi);
+    if (param && (fn->param_borrow[pi] == BORROW_RW
+            || (pi == 0 && fn->klass && type_is_value_class(fn->klass->type)))) {
+        return false;
+    }
+    Effect e = { 0 };
+    StableScan s = { { fn, &e, true, false }, offset, 0, allow_def, false };
+    // 式1つを見るときは、後ろに続く文や引数を含めない
+    Node* next = node->next;
+    if (!allow_def) {
+        node->next = NULL;
+    }
+    walk_effect_nodes(node, stable_scan_node, &s);
+    node->next = next;
+    bool stable = !s.shared && !e.value_captured && !iset_has(e.locals, offset)
+        && !(param && (e.params >> pi & 1))
+        && (!allow_def || s.defs <= (param ? 0 : 1));
+    if (stable && is_borrow_local(fn, offset)) {
+        // 本体全体を見るとき、ループ変数は反復のたびに入れ替わる
+        Node var = { .kind = ND_LVAR, .offset = offset };
+        stable = !allow_def && source_stable(fn, &var, &e, 0);
+    }
+    effect_free(&e);
+    return stable;
 }
 
 void effect_analysis(Function* prog) {

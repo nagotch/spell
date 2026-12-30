@@ -1482,6 +1482,43 @@ static void use_static_closure(Function* fn) {
     }
 }
 
+static int closure_record_bytes(Node* lambda) {
+    int bytes = layout_word_bytes();
+    for (Capture* c = lambda->captures; c; c = c->next) {
+        int size = layout_word_bytes() + c->env_byte_offset + layout_capture_bytes(c->type);
+        if (size > bytes) bytes = size;
+    }
+    return bytes;
+}
+
+// 環境が自分で持つ複製を作る捕捉
+static bool capture_owns_copy(Capture* c) {
+    return !c->by_ref && !c->borrowed && !capture_tuple_inline(c) && can_drop(c->type);
+}
+
+// 呼び出しを終えた引数のラムダについて、捕捉の複製と環境を解放する。
+// values は args の各引数の値
+static void release_closure_args(Node* args, V* values) {
+    int i = 0;
+    for (Node* a = args; a; a = a->next, i++) {
+        if (a->kind != ND_LAMBDA || !a->captures || !a->closure_release) {
+            continue;
+        }
+        V closure = values[i];
+        bool inline_env = false;
+        for (Capture* c = a->captures; c; c = c->next) {
+            inline_env |= capture_tuple_inline(c);
+            if (capture_owns_copy(c)) {
+                V slot = byte_addr(closure, layout_word_bytes() + c->env_byte_offset);
+                drop_value(load_place(slot, llkind(c->type)), c->type);
+            }
+        }
+        if (!a->closure_on_stack && !inline_env) {
+            rt_call('v', "spell_inst_free", "pi", closure, v_const(closure_record_bytes(a)));
+        }
+    }
+}
+
 static V gen_function_value(Node* node) {
     Function* fn = node->func;
     if (!fn) {
@@ -1495,11 +1532,7 @@ static V gen_function_value(Node* node) {
         snprintf(closure.s, sizeof(closure.s), "@closure%d", id);
         return closure;
     }
-    int bytes = layout_word_bytes();
-    for (Capture* c = node->captures; c; c = c->next) {
-        int size = layout_word_bytes() + c->env_byte_offset + layout_capture_bytes(c->type);
-        if (size > bytes) bytes = size;
-    }
+    int bytes = closure_record_bytes(node);
     V closure = node->closure_on_stack ? stack_record(bytes) : inst_record(bytes);
     store_place(closure, 'p', code);
     for (Capture* c = node->captures; c; c = c->next) {
@@ -1523,7 +1556,7 @@ static V gen_function_value(Node* node) {
         if (capture_tuple_inline(c)) {
             record_move(dest, value, layout_tuple_record_bytes(c->type));
         } else {
-            if (can_drop(c->type)) {
+            if (capture_owns_copy(c)) {
                 value = copy_value_as(value, c->type, TUPLE_ALLOC_CAPTURE_COPY);
             }
             store_place(dest, kind, value);
@@ -1654,6 +1687,7 @@ static V gen_construct(Node* node) {
     if (node->func) {
         emit_location(node->tok);
         call_function(NULL, node->func, args, n);
+        release_closure_args(node->args, args + 1);
     }
     return unboxed ? load_place(args[0], '1') : args[0];
 }
@@ -1684,7 +1718,11 @@ static V gen_funcall(Node* node) {
         }
         args[n++] = gen_expr(a);
     }
-    if (fn) return call_function(node, fn, args, n);
+    if (fn) {
+        V result = call_function(node, fn, args, n);
+        release_closure_args(node->args, args);
+        return result;
+    }
     const ExternInfo* external = find_spell_extern(node->name, node->len);
     if (!external || n != external->nparams) {
         unsupported("外部関数 %.*s の呼び出し", node->len, node->name);
@@ -1772,7 +1810,9 @@ static V gen_mcall(Node* node) {
         }
         args[n++] = gen_expr(a);
     }
-    return call_function(node, fn, args, n);
+    V result = call_function(node, fn, args, n);
+    release_closure_args(node->args, args + 1);
+    return result;
 }
 
 // ---- 配列の生成・操作 ----
@@ -3672,9 +3712,8 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     }
     str_char_fusion_init(prog, init_fn && init_fn->body->kind == ND_BLOCK ? init_fn->body : NULL);
     // --debug と実行モードは、呼び出しも環境の確保も元のままにする
-    if (!debug_checks) {
-        closures_analyze(prog);
-    }
+    // （捕捉の借用と解放は、漏れを防ぐためにどちらでも行う）
+    closures_analyze(prog, !debug_checks);
     unbox_analyze(prog, main_fn, init_fn, find_plain_function(prog, "__spell_init", 12));
     fn_id(main_fn);
     if (init_fn) {

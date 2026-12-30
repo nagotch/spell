@@ -9,6 +9,7 @@
 #include "hir/hir.h"
 #include "mir/mir.h"
 #include "lir/lir.h"
+#include "llvm/closures.h"
 #include "run.h"
 #include <limits.h>
 
@@ -3341,7 +3342,7 @@ static void gen_lambda(Node* node) {
             emit_copy_tuple_words("rsi", "rcx", c->type->count, "rdx");
             continue;
         }
-        if (c->type && c->type->kind == TY_ARRAY) {
+        if (c->type && c->type->kind == TY_ARRAY && !c->borrowed) {
             // キャプチャの束縛コピー: 配列は値コピーの
             // 中身も独立させる。組のポインタ（rax）は呼び出しの間
             // スタックへ退避する
@@ -3351,14 +3352,14 @@ static void gen_lambda(Node* node) {
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
-        if (is_str_type(c->type)) {
+        if (is_str_type(c->type) && !c->borrowed) {
             emit_push("rax");
             printf("mov rdi, rcx\n");
             emit_copy_vclass_call(c->type);
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
-        if (c->type && c->type->kind == TY_TUPLE) {
+        if (c->type && c->type->kind == TY_TUPLE && !c->borrowed) {
             // タプルの捕捉も値コピー: タプル用ヘルパで
             // 複製してから環境へ入れる
             emit_push("rax");
@@ -6845,6 +6846,8 @@ void codegen(Function* prog) {
         // 拡張も無効化チェックも出さず従来の生成に戻す
         spell_rangesum_used = false;
     }
+    // asm は捕捉の借用の印だけを使う。解放は LLVM 版だけが行う
+    closures_analyze(prog, false);
     // グローバルの昇格: プログラム全体のアクセス元を
     // 先に確定させる（analyze_regalloc が関数ごとに引く）
     analyze_global_promotion(prog);
