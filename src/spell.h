@@ -1485,6 +1485,20 @@ Type* addr_type(Type* elem);
 Type* tuple_type(Type* elems[], int count);
 
 void error_input_shadow(Token* tok);
+// ポインタをキーにする伸長可能なハッシュ表。0 初期化が空の表
+typedef struct {
+    const void* key;
+    void* value;
+} PtrPair;
+typedef struct {
+    PtrPair* pairs;
+    size_t cap;
+    size_t count;
+} PtrMap;
+void* ptr_map_get(const PtrMap* pm, const void* key); // 無ければ NULL
+void ptr_map_put(PtrMap* pm, const void* key, void* value);
+void ptr_map_free(PtrMap* pm);
+
 // fn(arg) を、深い再帰に耐える大きなスタックのスレッドで実行して戻るのを待つ
 void spell_run_deep(void (*fn)(void*), void* arg);
 

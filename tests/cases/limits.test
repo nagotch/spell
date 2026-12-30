@@ -37,3 +37,17 @@ grep -Fx 'エラー: 式や文の入れ子が深すぎます' err
 --- script
 "$PYTHON" "$TESTS/tools/test_long_input_lsp.py"
 
+=== large-body-clone
+# 長い関数や大きな表で、本体の複製表が上限に当たらない
+--- script
+cat > gen.py <<'PY'
+def w(name, source):
+    open(name, "w").write(source)
+w("sarr.sp", "a = [" + ", ".join("\'x\'" for _ in range(20000)) + "]\nprint(a.len)\n")
+w("lines.sp", "def f() -> int:\n    x = 0\n" + "    x += 1\n" * 10000 + "    return x\nprint(f())\n")
+PY
+"$PYTHON" gen.py
+for name in sarr lines; do
+    $SPELL -S -o $name.out $name.sp
+done
+

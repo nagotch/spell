@@ -14077,36 +14077,12 @@ static bool check_init_stmts(Node* stmt, Class* klass, bool* assigned, int nfiel
 // ---- ブロックスコープのドロップ候補 ----
 // 本体の全ノードを1回ずつ辿り、コールバックを呼ぶ汎用の歩行。
 // next の鎖は反復で辿り、再帰は子フィールドだけに使う
-typedef struct VisSet VisSet;
-struct VisSet {
-    Node** items;
-    int n;
-    int cap;
-};
-
-static bool vis_seen(VisSet* vs, Node* node) {
-    for (int i = 0; i < vs->n; i++) {
-        if (vs->items[i] == node) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void vis_add(VisSet* vs, Node* node) {
-    if (vs->n >= vs->cap) {
-        vs->cap = vs->cap ? vs->cap * 2 : 128;
-        vs->items = realloc(vs->items, (size_t)vs->cap * sizeof(Node*));
-    }
-    vs->items[vs->n++] = node;
-}
-
-static void walk_scope_rec(Node* node, VisSet* vs, ScopeNodeFn fn, void* ctx) {
+static void walk_scope_rec(Node* node, PtrMap* vs, ScopeNodeFn fn, void* ctx) {
     for (Node* cur = node; cur; cur = cur->next) {
-        if (vis_seen(vs, cur)) {
+        if (ptr_map_get(vs, cur)) {
             continue;
         }
-        vis_add(vs, cur);
+        ptr_map_put(vs, cur, cur);
         fn(cur, ctx);
         walk_scope_rec(cur->left_child, vs, fn, ctx);
         walk_scope_rec(cur->right_child, vs, fn, ctx);
@@ -14121,9 +14097,9 @@ static void walk_scope_rec(Node* node, VisSet* vs, ScopeNodeFn fn, void* ctx) {
 }
 
 void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx) {
-    VisSet vs = { NULL, 0, 0 };
+    PtrMap vs = {0};
     walk_scope_rec(root, &vs, fn, ctx);
-    free(vs.items);
+    ptr_map_free(&vs);
 }
 
 // 呼び出しを含まず、何も書き換えない式か
