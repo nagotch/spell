@@ -21,6 +21,88 @@ static bool is_view(const Node* n) {
     return n && n->place_done && n->kind == ND_UNARY && n->op.unop == OP_DEREF;
 }
 
+// 式の評価が呼び出しや代入を含みうるか。含めば、先に取った格納先の
+// アドレスが、配列の伸長や変数の付け替えで古くなりうる。
+// 挙げていない種類は「含みうる」に倒す
+bool expr_may_call(const Node* n) {
+    if (!n) {
+        return false;
+    }
+    switch (n->kind) {
+        case ND_NUM:
+        case ND_BOOL:
+        case ND_LVAR:
+        case ND_GVAR:
+        case ND_CAPVAR:
+        case ND_LAMBDA:
+        case ND_FUNCREF:
+            return false;
+        case ND_FUNCALL:
+            // 文字列リテラルは呼び出しの形をしている
+            return n->lit_id <= 0;
+        case ND_MEMBER:
+            return n->func || expr_may_call(n->left_child);
+        case ND_INDEX:
+        case ND_TINDEX:
+        case ND_LEN:
+        case ND_BINOP:
+        case ND_UNARY:
+        case ND_WIDEN:
+        case ND_TOFLOAT:
+        case ND_COPY:
+        case ND_TCOPY:
+        case ND_VCOPY:
+        case ND_TBOX:
+            return expr_may_call(n->left_child) || expr_may_call(n->right_child);
+        case ND_TUPLE:
+        case ND_ARRAY:
+            for (const Node* e = n->kind == ND_TUPLE ? n->args : n->body; e; e = e->next) {
+                if (expr_may_call(e)) {
+                    return true;
+                }
+            }
+            return false;
+        default:
+            return true;
+    }
+}
+
+// 変数から添え字やフィールドを辿る場所か。変数そのもののアドレスは
+// 動かないが、辿った先は後の評価で別の場所になりうる
+bool place_can_move(const Node* n) {
+    bool steps = false;
+    while (n && (n->kind == ND_INDEX || n->kind == ND_MEMBER)) {
+        steps = true;
+        n = n->left_child;
+    }
+    if (!n) {
+        return false;
+    }
+    // `__at__` が返す場所も、容器の再配置で動く
+    if (n->kind == ND_UNARY && n->op.unop == OP_DEREF && n->place_done) {
+        return true;
+    }
+    return steps && (n->kind == ND_LVAR || n->kind == ND_GVAR || n->kind == ND_CAPVAR);
+}
+
+bool place_keys_may_call(const Node* n) {
+    for (; n && (n->kind == ND_INDEX || n->kind == ND_MEMBER); n = n->left_child) {
+        if (n->kind == ND_INDEX && expr_may_call(n->right_child)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool args_may_call(const Node* args) {
+    for (; args; args = args->next) {
+        if (expr_may_call(args)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static Function* place_method(Class* klass, const char* name, int nparams) {
     Function* fn = find_callable_arity(klass, (char*)name, (int)strlen(name), nparams);
     return fn && fn->nparams == nparams ? fn : NULL;
@@ -237,6 +319,108 @@ static Node* make_view(Node* base, Node* key, Token* tok) {
     return view;
 }
 
+// call の引数にローカル変数 offset をそのまま渡し、呼び先が書き換えうるか
+static bool passes_as_rw(const Node* call, int offset) {
+    bool passed = false;
+    for (const Node* a = call->args; a; a = a->next) {
+        passed = passed || (a->kind == ND_LVAR && a->offset == offset);
+    }
+    if (!passed) {
+        return false;
+    }
+    if (call->len == 5 && (!memcmp(call->name, "chmin", 5) || !memcmp(call->name, "chmax", 5))) {
+        return true;
+    }
+    for (Function* fn = fn_index_bucket(call->name, call->len); fn; fn = fn->name_next) {
+        if (fn->len != call->len || memcmp(fn->name, call->name, call->len)) {
+            continue;
+        }
+        for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+            if (fn->param_borrow[i] == BORROW_RW) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// 型検査前の引数の列が、ローカル変数 offset を書き換えうるか
+static bool may_write_local(const Node* n, int offset) {
+    for (; n; n = n->next) {
+        const Node* left = n->left_child;
+        bool writes = n->kind == ND_ASSIGN || n->kind == ND_OPASSIGN || n->kind == ND_EXCHANGE
+            || n->kind == ND_ARROW_L || n->kind == ND_ARROW_R
+            || (n->kind == ND_UNARY && n->op.unop == OP_ADDR);
+        if (writes && ((left && left->kind == ND_LVAR && left->offset == offset)
+                || (n->right_child && n->right_child->kind == ND_LVAR
+                    && n->right_child->offset == offset))) {
+            return true;
+        }
+        if (((n->kind == ND_FUNCALL || n->kind == ND_MCALL) && passes_as_rw(n, offset))
+                || may_write_local(left, offset) || may_write_local(n->right_child, offset)
+                || may_write_local(n->cond, offset) || may_write_local(n->then, offset)
+                || may_write_local(n->els, offset) || may_write_local(n->init, offset)
+                || may_write_local(n->inc, offset) || may_write_local(n->body, offset)
+                || may_write_local(n->args, offset)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// later の評価で値が変わらないローカル変数の添え字。退避すると範囲の
+// 証明が添え字を追えなくなるので、そのまま残す
+static bool stable_key(Node* key, const Node* later) {
+    return key->kind == ND_LVAR && var_borrow_kind(key) != BORROW_RW
+        && !(current_fn && slot_marked(&current_fn->rw_borrowed, key->offset))
+        && !may_write_local(later, key->offset);
+}
+
+// 場所を解決する前に退避する添え字があるか。all は呼び出しを含む添え字が
+// あるときで、定数以外をすべて退避する
+static bool key_needs_hoist(Node* key, const Node* later, bool all) {
+    return !is_constant_key(key) && (all || !stable_key(key, later));
+}
+
+static void hoist_keys(Lowering* lw, Node* n, const Node* later, bool all) {
+    if (n->kind == ND_MEMBER) {
+        hoist_keys(lw, n->left_child, later, all);
+        return;
+    }
+    if (n->kind != ND_INDEX) {
+        return;
+    }
+    hoist_keys(lw, n->left_child, later, all);
+    Type* base = peek_type(n->left_child);
+    if (!base || base->kind == TY_TUPLE || !key_needs_hoist(n->right_child, later, all)) {
+        return;
+    }
+    Function* get = base->kind == TY_CLASS ? place_method(class_of(base), "__getitem__", 2) : NULL;
+    // Dict の str / 配列のキーは、この文が終わるまで持つ
+    n->right_child = place_hoist(lw, n->right_child, get ? get->param_types[1] : NULL,
+                                 base->kind == TY_CLASS);
+}
+
+// 場所の添え字だけを、左から順に1回ずつ評価して退避する。場所そのものは
+// later を評価した後で解決する
+void place_hoist_keys(Lowering* lw, Node* place, const Node* later) {
+    hoist_keys(lw, place, later, place_keys_may_call(place));
+}
+
+// 配列を辿る段に、退避が要る添え字があるか
+static bool has_unstable_array_key(Node* place, const Node* later) {
+    bool all = place_keys_may_call(place);
+    for (Node* n = place; n && (n->kind == ND_INDEX || n->kind == ND_MEMBER); n = n->left_child) {
+        if (n->kind == ND_INDEX && key_needs_hoist(n->right_child, later, all)) {
+            Type* base = peek_type(n->left_child);
+            if (base && base->kind == TY_ARRAY) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static Node* lower_step(Node* n, bool need, bool final, Lowering* lw, bool copy_final) {
     if (is_view(n)) {
         return n;
@@ -340,9 +524,13 @@ Type* place_finish(Node* node, Lowering* lw, Node* body) {
         s = following;
     }
     *tail = value;
-    bool str_result = is_str_type(t) && (value || expr_is_fresh(body));
+    // 呼び出し結果が作りたての値なら、ブロックの値もそう扱う（束縛で
+    // 複製せず、捨てるときは解放する）。str は退避で共有数を持つ
+    bool owned_result = is_str_type(t) ? value || expr_is_fresh(body)
+        : (t->kind == TY_ARRAY || t->kind == TY_TUPLE || type_is_owned_class(t))
+            && expr_is_fresh(body);
     memset(node, 0, sizeof(Node));
-    node->str_result_block = str_result;
+    node->str_result_block = owned_result;
     node->kind = ND_BLOCK;
     node->tok = tok;
     node->body = head;
@@ -385,13 +573,26 @@ static bool is_dict_element(Node* n) {
     return class_has_lang(klass, "dict");
 }
 
-// 配列を書き換える受け手を下ろす必要があるか
-bool place_receiver_needs_lowering(Node* recv, const char* name, int len) {
-    if (is_view(recv) || recv->kind != ND_INDEX || is_dict_element(recv)
+// 配列を書き換える受け手を、引数の検査より前に下ろす必要があるか
+RecvLowering place_receiver_lowering(Node* recv, const char* name, int len, const Node* args) {
+    if (is_view(recv) || (recv->kind != ND_INDEX && recv->kind != ND_MEMBER)
+            || is_dict_element(recv)
             || place_borrow_kind(recv) == BORROW_RO || unmarked_param_root(current_fn, recv)) {
-        return false;
+        return RECV_KEEP;
     }
-    return needs_lowering(recv, true) && mutates_array(peek_type(recv), name, len);
+    if (recv->kind == ND_INDEX && needs_lowering(recv, true)) {
+        return mutates_array(peek_type(recv), name, len) ? RECV_CLASS_INDEX : RECV_KEEP;
+    }
+    if (!place_can_move(recv) || (!place_keys_may_call(recv) && !args_may_call(args))
+            || !mutates_array(peek_type(recv), name, len)) {
+        return RECV_KEEP;
+    }
+    // append は生成側が「引数 → 格納先」の順に評価するので、
+    // 添え字の退避だけで足りる
+    if (len == 6 && !memcmp(name, "append", 6)) {
+        return has_unstable_array_key(recv, args) ? RECV_KEYS : RECV_KEEP;
+    }
+    return RECV_MOVABLE;
 }
 
 Type* place_peek_type(Node* n) {

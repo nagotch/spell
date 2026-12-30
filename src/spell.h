@@ -956,6 +956,8 @@ struct Node {
     Node* reresolve;
     // chmin/chmax のブロックが条件成立時に書き込む場所。
     Node* extreme_store;
+    // 借用ループ変数を付け替えうる文にだけ付く、直後に実行する書き戻し文の連鎖
+    Node* loop_wb;
     // ND_ASSIGN のときだけ使う: 入力修飾子 `-`（`>> a-`）
     // の読み取り代入である印。対象の型が int でなければ型検査で
     // エラーにする（inf への広げ込みで素通りする形を弾くため、
@@ -1129,6 +1131,10 @@ struct Node {
     // 解放もしない（通常の分解代入の値コピー意味論とは別）
     bool loop_unpack;
 };
+
+// 後の評価で格納先が動きうるかの判定（typecheck/place.c）
+bool expr_may_call(const Node* n);
+bool place_can_move(const Node* n);
 
 // Drop の対象スロット。offset はフレームスロットの
 // オフセット、type はそのスロットの静的な型（解放の深さの決定に使う）。

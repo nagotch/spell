@@ -1741,6 +1741,15 @@ static void gen_addr_base(Node* node, bool push_base) {
         emit_push("rax");
         return;
     }
+    // タプルの成分は書き換えられないため、ここへ来るのは借用ループ変数の
+    // 参照の書き戻しだけ
+    if (node->kind == ND_TINDEX) {
+        gen(node->left_child);
+        emit_pop("rax");
+        printf("add rax, %d\n", layout_tuple_component_offset((int)node->val));
+        emit_push("rax");
+        return;
+    }
     error_internal("代入の処理で想定外の形式を検出しました");
 }
 
@@ -2296,8 +2305,10 @@ static void gen_index(Node* node) {
 }
 
 // 配列への append。新しい長さを push して戻る。
-// 評価順序は仕様で固定: 対象スロットのアドレスを1回だけ計算 → 値を
-// 評価 → スロットから現在の配列ポインタを読み直す。値を評価する間に
+// 評価順序: 対象スロットのアドレスを1回だけ計算 → 値を評価 →
+// スロットから現在の配列ポインタを読み直す。対象が添え字やフィールドを
+// 辿る場所で値が呼び出しを含むときは、アドレスが古くならないように
+// 値を先に評価する（添え字は型検査が退避済み）。値を評価する間に
 // 同じスロットへ別の append が走っても、読み直しで新しいポインタと
 // 長さが見える。容量内なら共有ヘッダの長さを増やすだけで、別名からも
 // 伸びが見える。容量超過時は realloc を使わず（動くと別名が宙に浮く）、
@@ -2309,10 +2320,17 @@ static void gen_index(Node* node) {
 static void gen_append(Node* node) {
     // [char] は要素が1バイトずつ
     int es = layout_array_elem_stride(node->left_child->type);
-    gen_addr(node->left_child);
-    gen(node->args);
-    emit_pop("rdi");
-    emit_pop("rax");
+    if (place_can_move(node->left_child) && expr_may_call(node->args)) {
+        gen(node->args);
+        gen_addr(node->left_child);
+        emit_pop("rax");
+        emit_pop("rdi");
+    } else {
+        gen_addr(node->left_child);
+        gen(node->args);
+        emit_pop("rdi");
+        emit_pop("rax");
+    }
     emit_push("rbx");
     emit_push("r12");
     emit_push("r13");

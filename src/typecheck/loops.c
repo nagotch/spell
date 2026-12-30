@@ -2,6 +2,11 @@
 #include "parse/parse_internal.h"
 #include <limits.h>
 
+// 書き戻し文（連鎖でもよい）を作るメーカー。単独ループ変数の
+// 書き戻しと、ループ分解の葉の書き戻し
+// （再構成した要素の格納）で共用する
+typedef Node* (*LoopWritebackMaker)(void* ctx);
+
 static bool is_loop_var(Node* target, Node* var) {
     if (!target || !var) {
         return false;
@@ -66,6 +71,102 @@ static Node* find_var_assign(Node* node, Node* var) {
     return NULL;
 }
 
+// 呼び出しがループ変数を rw 引数へ渡すか（chmin / chmax を含む）。
+// 名前だけで引くため、同名の定義のどれかが rw なら真になる
+// （余分な書き戻しは同じ参照を格納するだけで害がない）
+static bool call_passes_rw(Node* call, Node* var) {
+    if (!call->name) {
+        return false;
+    }
+    bool method = call->kind == ND_MCALL;
+    bool extreme = call->len == 5 && (!memcmp(call->name, "chmin", 5) || !memcmp(call->name, "chmax", 5));
+    if (!method && extreme && !find_callable(NULL, call->name, call->len)) {
+        return is_loop_var(call->args, var);
+    }
+    for (int init = 0; init < 2; init++) {
+        // 2周目は構築（`Box(r)` は __init__ の第2引数以降へ渡る）
+        if (init && method) {
+            break;
+        }
+        const char* name = init ? "__init__" : call->name;
+        int len = init ? 8 : call->len;
+        for (Function* fn = fn_index_bucket(name, len); fn; fn = fn->name_next) {
+            if (fn->len != len || memcmp(fn->name, name, len)) {
+                continue;
+            }
+            if (init && (!fn->klass || fn->klass->len != call->len
+                    || memcmp(fn->klass->name, call->name, call->len))) {
+                continue;
+            }
+            // 受け手が引数になるのは、自由関数をメソッド形で呼んだ場合だけ
+            if (method && !fn->klass && fn->nparams > 0 && fn->param_borrow[0] == BORROW_RW
+                    && is_loop_var(call->left_child, var)) {
+                return true;
+            }
+            int i = method || init ? 1 : 0;
+            for (Node* a = call->args; a && i < fn->nparams && i < MAX_PARAMS; a = a->next, i++) {
+                if (fn->param_borrow[i] == BORROW_RW && is_loop_var(a, var)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// 文がループ変数を別の値（伸長した配列の新しいブロックを含む）へ
+// 付け替えうるか。`=` の代入は find_var_assign が扱う
+static bool rebinds_var(Node* n, Node* var, Type* type) {
+    switch (n->kind) {
+        case ND_MCALL:
+            if ((!type || type->kind == TY_ARRAY) && n->len == 6 && !memcmp(n->name, "append", 6)
+                    && is_loop_var(n->left_child, var)) {
+                return true;
+            }
+            return call_passes_rw(n, var);
+        case ND_FUNCALL:
+            return call_passes_rw(n, var);
+        case ND_ARROW_L:
+            return is_loop_var(n->left_child, var);
+        case ND_ARROW_R:
+            return is_loop_var(n->right_child, var);
+        case ND_EXCHANGE:
+            return is_loop_var(n->left_child, var) || is_loop_var(n->right_child, var);
+        default:
+            return false;
+    }
+}
+
+// n から始まる文の連鎖で var を付け替えうる箇所を辿る。maker があれば
+// その箇所の直後に実行する書き戻しを付ける。同じ名前で回り直す内側の
+// ループの本体は、別の要素を指すので辿らない
+static bool walk_rebinds(Node* n, Node* var, Type* type, LoopWritebackMaker maker, void* ctx) {
+    bool found = false;
+    for (; n; n = n->next) {
+        if (n->kind == ND_LAMBDA) {
+            continue;
+        }
+        if (rebinds_var(n, var, type)) {
+            found = true;
+            if (maker) {
+                Node** tail = &n->loop_wb;
+                while (*tail) {
+                    tail = &(*tail)->next;
+                }
+                *tail = maker(ctx);
+            }
+        }
+        bool shadows = (n->kind == ND_FOR || n->kind == ND_COMPREHENSION)
+            && is_loop_var(n->left_child, var);
+        Node* children[] = { n->left_child, n->right_child, n->cond, shadows ? NULL : n->then,
+            n->els, n->init, n->inc, n->body, n->args };
+        for (size_t i = 0; i < sizeof(children) / sizeof(children[0]); i++) {
+            found |= walk_rebinds(children[i], var, type, maker, ctx);
+        }
+    }
+    return found;
+}
+
 static Node* make_set_current_call(Node* for_node, Class* iklass, Function* set_current_fn) {
     Node* var = for_node->left_child;
     Node* arg = create_node(var->kind);
@@ -77,11 +178,6 @@ static Node* make_set_current_call(Node* for_node, Class* iklass, Function* set_
     call->args = arg;
     return call;
 }
-
-// 書き戻し文（連鎖でもよい）を作るメーカー。単独ループ変数の
-// 書き戻しと、ループ分解の葉の書き戻し
-// （再構成した要素の格納）で共用する
-typedef Node* (*LoopWritebackMaker)(void* ctx);
 
 static Node* stmt_chain_tail(Node* n) {
     while (n->next) {
@@ -204,14 +300,17 @@ static Node* borrow_slot_node(Node* for_node, int offset) {
 // 同じ位置）ため完成した形で作る。break / continue の直前へ差し込む
 // 分は check_node（本体）で通常の check_assign を通るが、ND_COPY は
 // expr_is_fresh なので二重コピーにはならない
-static Node* make_borrow_writeback(Node* for_node, Type* elem) {
-    Node* var = for_node->left_child;
-    Node* var_read = create_node(var->kind);
-    var_read->offset = var->offset;
-    var_read->name = var->name;
-    var_read->len = var->len;
-    var_read->tok = var->tok;
+static Node* loop_var_read(Node* var) {
+    Node* read = create_node(var->kind);
+    read->offset = var->offset;
+    read->name = var->name;
+    read->len = var->len;
+    read->tok = var->tok;
+    return read;
+}
 
+// 借用ループの現在の要素 `arr[idx - 1]`
+static Node* borrow_elem_place(Node* for_node) {
     Node* sub = create_node(ND_BINOP);
     sub->op.binop = OP_SUB;
     sub->left_child = borrow_slot_node(for_node, for_node->idx_offset);
@@ -227,10 +326,13 @@ static Node* make_borrow_writeback(Node* for_node, Type* elem) {
     // 構造上つねに範囲内のため範囲確認は混ぜない
     lhs->idx_trusted = true;
     lhs->tok = for_node->tok;
+    return lhs;
+}
 
+static Node* make_borrow_writeback(Node* for_node, Type* elem) {
     Node* assign = create_node(ND_ASSIGN);
-    assign->left_child = lhs;
-    assign->right_child = bind_copy(var_read, elem);
+    assign->left_child = borrow_elem_place(for_node);
+    assign->right_child = bind_copy(loop_var_read(for_node->left_child), elem);
     assign->tok = for_node->tok;
     return assign;
 }
@@ -571,7 +673,8 @@ static void wb_capture_target(LoopUnpackWb* w, Node* target, Node* source,
     *tail = &cap->next;
     bool assigned = target->kind != ND_TGROUP
         && !is_discard_target(target)
-        && find_var_assign(loop_unpack_user_body(w->for_node), target);
+        && (find_var_assign(loop_unpack_user_body(w->for_node), target)
+            || walk_rebinds(loop_unpack_user_body(w->for_node), target, type, NULL, NULL));
     wb_add_pos(w, target, type, temp_off, assigned);
     if (target->kind == ND_TGROUP) {
         int nt = count_targets(target->body);
@@ -673,10 +776,108 @@ static Node* wb_recon_elem(LoopUnpackWb* w) {
     return wb_construct(w, w->elem, head.next, nt);
 }
 
-// 葉への代入がある場合だけ、成分退避文を分解代入の直後へ差し込み、
-// 書き戻しメーカーとして使える状態にする。代入が無い・形が合わない
-// 場合は偽（書き戻しを付けない）
-static bool loop_unpack_wb_prepare(LoopUnpackWb* w, Node* node, Type* elem) {
+// 借用ループ変数を付け替えた直後に、参照だけを要素の場所へ戻す文。
+// 場所は現在の要素から path の成分を辿る
+typedef struct {
+    Node* for_node;
+    Node* var;
+    const int* path;
+    int depth;
+} RefStore;
+
+static Node* make_ref_store(void* ctx) {
+    RefStore* r = ctx;
+    Token* tok = r->for_node->tok;
+    Node* place = borrow_elem_place(r->for_node);
+    for (int i = 0; i < r->depth; i++) {
+        Node* num = create_node(ND_NUM);
+        num->val = r->path[i];
+        num->tok = tok;
+        Node* index = create_node(ND_INDEX);
+        index->left_child = place;
+        index->right_child = num;
+        index->tok = tok;
+        place = index;
+    }
+    Node* store = create_node(ND_ASSIGN);
+    store->left_child = place;
+    store->right_child = loop_var_read(r->var);
+    store->no_bind_copy = true;
+    store->tok = tok;
+    return store;
+}
+
+#define LOOP_PATH_MAX 32
+
+// 配列・クラスの葉には、付け替えの直後に参照を格納する書き戻しを付ける。
+// それ以外（値）の葉が付け替わるなら真を返し、呼び出し側が値を書き戻す
+static bool attach_ref_stores(Node* for_node, Node* body, Node* target, Type* type,
+                              int* path, int depth) {
+    if (!type || is_discard_target(target)) {
+        return false;
+    }
+    if (target->kind == ND_TGROUP) {
+        int nt = count_targets(target->body);
+        bool value = false;
+        int i = 0;
+        for (Node* c = target->body; c && depth < LOOP_PATH_MAX; c = c->next, i++) {
+            path[depth] = i;
+            value |= attach_ref_stores(for_node, body, c, unpack_comp_type(type, i, nt),
+                    path, depth + 1);
+        }
+        return value;
+    }
+    if (type->kind == TY_ARRAY || (type->kind == TY_CLASS && !is_str_type(type))) {
+        RefStore store = { for_node, target, path, depth };
+        walk_rebinds(body, target, type, make_ref_store, &store);
+        return false;
+    }
+    return walk_rebinds(body, target, type, NULL, NULL);
+}
+
+static bool attach_unpack_ref_stores(Node* node, Type* elem) {
+    int path[LOOP_PATH_MAX];
+    Node* body = loop_unpack_user_body(node);
+    Node* single = loop_unpack_elem_target(node);
+    if (single) {
+        return attach_ref_stores(node, body, single, elem, path, 0);
+    }
+    Node* targets = node->unpack_stmt->body;
+    int nt = count_targets(targets);
+    bool value = false;
+    int i = 0;
+    for (Node* t = targets; t; t = t->next, i++) {
+        path[0] = i;
+        value |= attach_ref_stores(node, body, t, unpack_comp_type(elem, i, nt), path, 1);
+    }
+    return value;
+}
+
+// 単独ループ変数の値の書き戻し（要素が配列・クラスでないとき）
+typedef struct {
+    Node* for_node;
+    Type* elem;
+} ValueStore;
+
+static Node* make_value_store(void* ctx) {
+    ValueStore* v = ctx;
+    return make_borrow_writeback(v->for_node, v->elem);
+}
+
+// for_node の現在の要素を借りるループ変数について、本体中で付け替える
+// 箇所の直後に書き戻しを付ける
+static void attach_var_writeback(Node* for_node, Node* body, Type* elem) {
+    int path[LOOP_PATH_MAX];
+    if (attach_ref_stores(for_node, body, for_node->left_child, elem, path, 0)) {
+        ValueStore store = { for_node, elem };
+        walk_rebinds(body, for_node->left_child, elem, make_value_store, &store);
+    }
+}
+
+// 葉への代入がある（または force の）場合だけ、成分退避文を分解代入の
+// 直後へ差し込み、書き戻しメーカーとして使える状態にする。どちらでも
+// ない・形が合わない場合は偽（書き戻しを付けない）
+static bool loop_unpack_wb_prepare(LoopUnpackWb* w, Node* node, Type* elem, bool force) {
     memset(w, 0, sizeof(*w));
     w->for_node = node;
     w->elem = elem;
@@ -684,7 +885,7 @@ static bool loop_unpack_wb_prepare(LoopUnpackWb* w, Node* node, Type* elem) {
     if (!node->unpack_stmt || !elem || elem->kind == TY_UNKNOWN) {
         return false;
     }
-    if (!loop_unpack_leaf_assign(node)) {
+    if (!force && !loop_unpack_leaf_assign(node)) {
         return false;
     }
     Node* hidden = node->left_child;
@@ -732,21 +933,8 @@ static bool loop_unpack_wb_prepare(LoopUnpackWb* w, Node* node, Type* elem) {
 static Node* make_loop_unpack_wb_array(void* ctx) {
     LoopUnpackWb* w = ctx;
     Node* for_node = w->for_node;
-    Node* sub = create_node(ND_BINOP);
-    sub->op.binop = OP_SUB;
-    sub->left_child = borrow_slot_node(for_node, for_node->idx_offset);
-    Node* one = create_node(ND_NUM);
-    one->val = 1;
-    one->tok = for_node->tok;
-    sub->right_child = one;
-    sub->tok = for_node->tok;
-    Node* lhs = create_node(ND_INDEX);
-    lhs->left_child = borrow_slot_node(for_node, for_node->offset);
-    lhs->right_child = sub;
-    lhs->idx_trusted = true;
-    lhs->tok = for_node->tok;
     Node* assign = create_node(ND_ASSIGN);
-    assign->left_child = lhs;
+    assign->left_child = borrow_elem_place(for_node);
     assign->right_child = bind_copy(wb_recon_elem(w), w->elem);
     assign->tok = for_node->tok;
     return assign;
@@ -2068,11 +2256,15 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         if (writeback && is_frozen_source(current_fn, node->init)) {
             report_frozen_writeback(writeback, node->init);
         }
+        // 伸長（append）などでループ変数が付け替わる文は、直後に参照を
+        // 要素へ戻す。複製の反復と書き換えられない配列には付けない
+        bool rebind_wb = !capture_copy && !is_frozen_source(current_fn, node->init);
         if (node->unpack_stmt) {
             // ループ分解の葉への代入は、再構成した要素の書き戻しで
             // 戻す
             LoopUnpackWb wb;
-            if (loop_unpack_wb_prepare(&wb, node, elem)) {
+            bool value_rebound = rebind_wb && attach_unpack_ref_stores(node, elem);
+            if (loop_unpack_wb_prepare(&wb, node, elem, value_rebound)) {
                 wrap_loop_exits_maker(node->then,
                         make_loop_unpack_wb_array, &wb, 0, NULL);
                 append_loop_body_tail(node,
@@ -2080,6 +2272,9 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
                 free(wb.pos);
             }
         } else if (var->kind == ND_LVAR || var->kind == ND_GVAR) {
+            if (rebind_wb) {
+                attach_var_writeback(node, node->then, elem);
+            }
             Node* assign = find_var_assign(node->then, var);
             if (assign) {
                 wrap_loop_exits_borrow(node->then, node, elem, 0, NULL);
@@ -2452,12 +2647,27 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         // __set_current__ が無ければエラー、あれば再構成した要素を
         // 隠し要素変数へ入れてから書き戻す
         Node* assign = loop_unpack_leaf_assign(node);
+        // 伸長などで葉が付け替わる形は、書き戻せる型なら代入と同じに扱う
+        bool rebound = false;
+        if (set_current_fn) {
+            Node* single = loop_unpack_elem_target(node);
+            Node** leaves = NULL;
+            int nleaves = 0;
+            int leaves_cap = 0;
+            collect_loop_target_leaves(single ? single : node->unpack_stmt->body,
+                    &leaves, &nleaves, &leaves_cap);
+            for (int i = 0; i < nleaves; i++) {
+                rebound |= !is_discard_target(leaves[i])
+                    && walk_rebinds(loop_unpack_user_body(node), leaves[i], NULL, NULL, NULL);
+            }
+            free(leaves);
+        }
         if (assign && !set_current_fn) {
             error_node(assign, "`%s`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません", type_text(iterable));
-        } else if (assign) {
+        } else if (assign || rebound) {
             tc_set_slot_type(layout_frame_slot_index(node->offset), iter_fn->return_type);
             LoopUnpackWb wb;
-            if (loop_unpack_wb_prepare(&wb, node, elem)) {
+            if (loop_unpack_wb_prepare(&wb, node, elem, rebound)) {
                 wb.iklass = iklass;
                 wb.set_current_fn = set_current_fn;
                 wrap_loop_exits_maker(node->then,
@@ -2471,7 +2681,7 @@ static Type* check_for_rest(Node* node, Type* iterable, int bits_mode) {
         Node* assign = find_var_assign(node->then, var);
         if (assign && !set_current_fn) {
             error_node(assign, "`%s`型の反復ではループ変数への代入は要素に書き戻されないため、代入できません", type_text(iterable));
-        } else if (assign) {
+        } else if (assign || (set_current_fn && walk_rebinds(node->then, var, elem, NULL, NULL))) {
             tc_set_slot_type(layout_frame_slot_index(node->offset), iter_fn->return_type);
             wrap_loop_exits(node->then, node, iklass, set_current_fn, 0, NULL);
             Node* tail = node->then;
@@ -2745,6 +2955,12 @@ static Type* check_zip_for(Node* node) {
             bind_tail->next = rl_assign_node(var, read, tok);
             bind_tail = bind_tail->next;
 
+            if (!str && !snapshot && !is_frozen_source(current_fn, lane.init)) {
+                Node lane_loop = { .tok = tok, .offset = source_off,
+                    .idx_offset = idx_off, .left_child = var };
+                attach_var_writeback(&lane_loop, user_body, elem);
+            }
+
             if (writes) {
                 ZipWriteback* w = &writebacks[wb_count++];
                 w->lane = (Node){ .tok = tok, .offset = source_off,
@@ -2809,9 +3025,22 @@ static Type* check_zip_for(Node* node) {
 // 範囲・プロトコルのどの経路でも、ループより前に1回だけ動く。
 // 増分は本体の先頭で分解・束縛の直後に置くため、continue /
 // break で添字がずれることはない）
-// 本体がループ変数（分解の葉）へ代入するか
+// 本体がループ変数（分解の葉）へ代入するか、伸長などで付け替えるか
 static bool loop_writes_back(Node* node) {
     if (node->unpack_stmt) {
+        Node** leaves = NULL;
+        int nleaves = 0;
+        int leaves_cap = 0;
+        collect_loop_target_leaves(node->unpack_stmt->body, &leaves, &nleaves, &leaves_cap);
+        bool rebound = false;
+        for (int i = 0; i < nleaves; i++) {
+            rebound |= !is_discard_target(leaves[i])
+                && walk_rebinds(node->then, leaves[i], NULL, NULL, NULL);
+        }
+        free(leaves);
+        if (rebound) {
+            return true;
+        }
         for (Node* t = node->unpack_stmt->body; t; t = t->next) {
             Node* leaf = t->kind == ND_ASSIGN ? t->left_child : t;
             if (leaf->name && find_var_assign(node->then, leaf)) {
@@ -2820,7 +3049,8 @@ static bool loop_writes_back(Node* node) {
         }
         return false;
     }
-    return node->left_child && find_var_assign(node->then, node->left_child);
+    return node->left_child && (find_var_assign(node->then, node->left_child)
+            || walk_rebinds(node->then, node->left_child, NULL, NULL, NULL));
 }
 
 static bool has_return(Node* node) {

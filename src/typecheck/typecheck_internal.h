@@ -219,7 +219,17 @@ Node* place_dup(Node* n);
 Node* place_hoist(Lowering* lw, Node* expr, Type* expected, bool own);
 Type* place_finish(Node* node, Lowering* lw, Node* body);
 Type* checked_return_type(Function* fn);
-bool place_receiver_needs_lowering(Node* recv, const char* name, int len);
+// 配列を書き換える受け手の下ろし方
+typedef enum {
+    RECV_KEEP,         // そのまま
+    RECV_CLASS_INDEX,  // クラスの添え字をまたぐ。引数を退避してから場所を取る
+    RECV_MOVABLE,      // 引数の評価で場所が動きうる。同上
+    RECV_KEYS,         // append で添え字だけ先に退避する
+} RecvLowering;
+RecvLowering place_receiver_lowering(Node* recv, const char* name, int len, const Node* args);
+void place_hoist_keys(Lowering* lw, Node* place, const Node* later);
+bool place_keys_may_call(const Node* n);
+bool args_may_call(const Node* args);
 Type* place_peek_type(Node* n);
 bool place_value_like(Type* t);
 

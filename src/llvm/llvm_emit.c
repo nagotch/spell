@@ -1893,8 +1893,14 @@ static V gen_append(Node* node) {
     }
     int es = layout_array_elem_stride(t);
     char k;
+    // 引数が外側の配列を伸ばすと要素のアドレスが古くなるため、
+    // 呼び出しを含む引数は格納先より先に評価する
+    bool value_first = place_can_move(node->left_child) && expr_may_call(node->args);
+    V val = value_first ? gen_expr(node->args) : v_null();
     V slot = gen_place(node->left_child, &k);
-    V val = gen_expr(node->args);
+    if (!value_first) {
+        val = gen_expr(node->args);
+    }
     V arr0 = load_place(slot, 'p');
     V len = array_len(arr0);
     V cp = tmp('p');
