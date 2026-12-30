@@ -1519,6 +1519,7 @@ static Node* match_stmt(void) {
 static void parse_tparams(Class* klass);
 
 static void enum_decl(void) {
+    Token* kw = token;
     token = token->next; // consume "enum"
     Token* tok = consume_ident();
     if (!tok) {
@@ -1565,6 +1566,11 @@ static void enum_decl(void) {
     } while (consume("|"));
     klass->variants = head.next;
     parsing_klass = NULL;
+    // 字下げした次の行に名前が続くのは、変種を改行で区切った形
+    if (token->kind == TK_IDENT && token_starts_line(token)
+            && line_indent_of(token) > line_indent_of(kw)) {
+        error_at(token_start(token), token_end(token), "変種は`|`で区切ります");
+    }
     consume(";");
 }
 

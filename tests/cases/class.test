@@ -1202,3 +1202,33 @@ def main() { t = ModInt<7>(0); print(t.inv.val); }
 --- message
 0 の逆元は存在しません
 
+=== enum-variants-separated-by-newline
+--- error
+enum Color:
+    Red
+    Green
+    Blue
+--- message
+:3:5: エラー: 変種は`|`で区切ります
+
+=== enum-variants-newline-after-first
+--- error
+enum Shape: Circle(int)
+    Rect(int, int)
+--- message
+:2:5: エラー: 変種は`|`で区切ります
+
+=== enum-variants-multiline-with-bar
+# `|` で区切れば、複数行に書ける
+--- run
+enum Color:
+    | Red
+    | Green |
+    Blue
+c = Blue
+match c:
+    case Blue: print("blue")
+    case _: print("other")
+--- out
+blue
+
