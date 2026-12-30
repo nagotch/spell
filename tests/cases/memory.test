@@ -1684,6 +1684,52 @@ def main():
 --- out
 800000 1 10
 
+=== drop-map-dict-fill-elements
+# map が最初の要素で埋めた配列を上書きするとき、各要素の旧値を回収する。
+--- run
+def make(value: int) -> Dict<int, int>:
+    d = Dict<int, int>()
+    for i in 20:
+        d[i] = value + i
+    return d
+
+def main():
+    xs = [1, 2, 3]
+    total = 0
+    for i in 100000:
+        ds = xs.map(make)
+        ds[1][0] = 10
+        total += ds[0][0] + ds[1][0] + ds[2][0]
+    chained = 0
+    for i in 100000:
+        chained += xs.map(make)[i % 3][0]
+    print(total, chained, [].map(make).len)
+--- ulimit-v 65536
+--- out
+1400000 199999 0
+
+=== drop-array-value-class-overwrite
+# 配列から読んだ値は複製され、交換や上書きで別の要素を壊さない。
+--- run
+value class Box:
+    data: [int]
+
+def main():
+    a = [Box([1; 32]), Box([2; 32])]
+    total = 0
+    for i in 200000:
+        a[0], a[1] = a[1], a[0]
+        total += a[0].data[0] - a[1].data[0]
+        a[0] = a[1]
+        a[0].data[0] = 3
+        total += a[0].data[0] + a[1].data[0]
+        a[0].data[0] = 1
+        a[1].data[0] = 2
+    print(total)
+--- ulimit-v 65536
+--- out
+1000000
+
 === drop-pos2-container-elements
 # 配列代入・Deque のスロット再利用・Dict のヒットと上書き・Set の破棄
 --- run

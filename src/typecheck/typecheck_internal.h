@@ -55,6 +55,7 @@ bool can_print_int_directly(Function* conversion);
 bool fn_body_checked(Function* fn);
 void rw_drop_analysis(Function* prog);
 bool rw_value_class_slot(Function* fn, int off, Type* type);
+bool gen_isolated_array_slot(Function* fn, Node* root);
 bool multi_snapshot_type(Type* type);
 bool tok_in_src(Token* tok);
 bool tuple_inline_eligible(Type* t);

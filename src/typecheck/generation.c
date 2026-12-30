@@ -348,18 +348,24 @@ static bool gen_flat_value_class(Type* t) {
 }
 
 typedef struct {
-    Function* fn;
     IntSet* slots;   // 調べる値を持つスロット（途中で借りた一時スロットを含む）
     bool grew;
     bool unsafe;
     bool allow_rw;
+    bool isolated;
 } GenCopyUse;
 
-static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu);
+typedef struct GenCopyPath GenCopyPath;
+struct GenCopyPath {
+    Node* node;
+    const GenCopyPath* parent;
+};
 
-static void gen_copy_walk_list(Node* n, Node* parent, GenCopyUse* cu) {
+static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu);
+
+static void gen_copy_walk_list(Node* n, const GenCopyPath* path, GenCopyUse* cu) {
     for (; n && !cu->unsafe; n = n->next) {
-        gen_copy_walk(n, parent, cu);
+        gen_copy_walk(n, path, cu);
     }
 }
 
@@ -428,60 +434,128 @@ static void gen_copy_use(Node* e, Node* parent, GenCopyUse* cu) {
     cu->unsafe = true;
 }
 
-static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu) {
+static bool gen_projection(Node* e, Node* base) {
+    return e->left_child == base
+        && ((e->kind == ND_MEMBER && !e->func)
+            || (e->kind == ND_INDEX && base->type && base->type->kind == TY_ARRAY));
+}
+
+static bool gen_scalar_read(Type* type) {
+    return type && (type_is_inline_scalar(type)
+        || type->kind == TY_CHAR || type->kind == TY_I32 || type->kind == TY_U8);
+}
+
+// 上書きする場所の実体は、外からも式の途中からも使われていない必要が
+// ある。場所の読みはスカラー、複製、またはその場への束縛だけを認める。
+static bool gen_isolated_use(Node* e, const GenCopyPath* path) {
+    Node* root = e;
+    while (path && gen_projection(path->node, e)) {
+        e = path->node;
+        path = path->parent;
+    }
+    if (!path) {
+        return gen_scalar_read(e->type);
+    }
+    Node* parent = path->node;
+    if (gen_scalar_read(e->type)) {
+        return parent->kind != ND_UNARY || parent->op.unop != OP_ADDR;
+    }
+    switch (parent->kind) {
+        case ND_ASSIGN:
+            return !path->parent && parent->left_child == e && parent->right_child
+                && parent->bind_real && !parent->no_bind_copy
+                && type_strict_equals(e->type, parent->right_child->type);
+        case ND_COPY:
+        case ND_TCOPY:
+        case ND_VCOPY:
+        case ND_LEN:
+            return parent->left_child == e;
+        case ND_RETURN:
+            return e == root && parent->left_child == e;
+        default:
+            return false;
+    }
+}
+
+static void gen_copy_walk(Node* e, const GenCopyPath* path, GenCopyUse* cu) {
     if (!e || cu->unsafe) {
         return;
     }
     if (e->kind == ND_LAMBDA) {
         for (Capture* cap = e->captures; cap; cap = cap->next) {
             if (!cap->src_is_env && iset_has(cu->slots, cap->src_offset)
-                    && (cap->by_ref || cu->allow_rw)) {
+                    && (cap->by_ref || cu->allow_rw || cu->isolated)) {
                 cu->unsafe = true;
             }
         }
         return;
     }
     if (e->kind == ND_LVAR && iset_has(cu->slots, e->offset)) {
-        gen_copy_use(e, parent, cu);
+        if (cu->isolated) {
+            cu->unsafe = !gen_isolated_use(e, path);
+        } else {
+            gen_copy_use(e, path ? path->node : NULL, cu);
+        }
         return;
     }
-    gen_copy_walk(e->left_child, e, cu);
+    GenCopyPath here = { e, path };
+    gen_copy_walk(e->left_child, &here, cu);
     if (e->right_child != e->args) {
-        gen_copy_walk(e->right_child, e, cu);
+        gen_copy_walk(e->right_child, &here, cu);
     }
-    gen_copy_walk(e->cond, e, cu);
+    gen_copy_walk(e->cond, &here, cu);
     // 文の列。値として読まれる位置ではないので親を渡さない
-    gen_copy_walk_list(e->then, NULL, cu);
-    gen_copy_walk_list(e->els, NULL, cu);
+    const GenCopyPath* branch = cu->isolated && (path || e->kind == ND_CONDITIONAL)
+        ? &here : NULL;
+    gen_copy_walk_list(e->then, branch, cu);
+    gen_copy_walk_list(e->els, branch, cu);
     // ブロックの init は for / 内包表記を書き換える前の反復元で、評価は body の
     // 側にある。辿ると値を単独で読んでいると数え、複製が解放されなくなる
     if (e->kind == ND_BLOCK) {
-        gen_copy_walk_list(e->body, NULL, cu);
+        for (Node* s = e->body; s && !cu->unsafe; s = s->next) {
+            gen_copy_walk(s, cu->isolated && path && !s->next ? &here : NULL, cu);
+        }
+        if (cu->isolated) {
+            gen_copy_walk_list(e->drop_frees, NULL, cu);
+        }
         return;
     }
     gen_copy_walk_list(e->init, NULL, cu);
     gen_copy_walk_list(e->inc, NULL, cu);
     gen_copy_walk_list(e->body, NULL, cu);
-    gen_copy_walk_list(e->args, e, cu);
+    gen_copy_walk_list(e->args, &here, cu);
+    if (cu->isolated) {
+        gen_copy_walk(e->reresolve, &here, cu);
+    }
+}
+
+static bool gen_check_slot(Function* fn, int off, GenCopyUse* cu) {
+    cu->grew = true;
+    iset_add(&cu->slots, off);
+    while (cu->grew && !cu->unsafe) {
+        cu->grew = false;
+        gen_copy_walk_list(fn->body, NULL, cu);
+    }
+    while (cu->slots) {
+        IntSet* s = cu->slots;
+        cu->slots = s->next;
+        free(s);
+    }
+    return !cu->unsafe;
 }
 
 // スロット off が持つ値クラスの複製を、そのスロットだけが指し続けるか
 static bool gen_copy_owned_slot(Function* fn, int off, Type* type, bool allow_rw) {
-    if (!gen_flat_value_class(type)) {
-        return false;
-    }
-    GenCopyUse cu = { .fn = fn, .grew = true, .allow_rw = allow_rw };
-    iset_add(&cu.slots, off);
-    while (cu.grew && !cu.unsafe) {
-        cu.grew = false;
-        gen_copy_walk_list(fn->body, NULL, &cu);
-    }
-    while (cu.slots) {
-        IntSet* s = cu.slots;
-        cu.slots = s->next;
-        free(s);
-    }
-    return !cu.unsafe;
+    GenCopyUse cu = { .allow_rw = allow_rw };
+    return gen_flat_value_class(type) && gen_check_slot(fn, off, &cu);
+}
+
+bool gen_isolated_array_slot(Function* fn, Node* root) {
+    GenCopyUse cu = { .isolated = true };
+    return root->offset > layout_param_area_bytes(fn->nparams)
+        && root->type && root->type->kind == TY_ARRAY
+        && gen_flat_type_at(root->type, 0, true)
+        && gen_check_slot(fn, root->offset, &cu);
 }
 
 bool rw_value_class_slot(Function* fn, int off, Type* type) {

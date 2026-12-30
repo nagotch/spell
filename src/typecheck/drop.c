@@ -1289,12 +1289,14 @@ static void annot_scan(Node* n, AnnotScan* as) {
                 }
             } else if (t->kind == ND_INDEX && type_is_value_class(elem)
                     && type_strict_equals(elem, n->right_child->type)) {
-                // 値クラスも、排他的に借りた配列が所有する要素なら解放できる。
+                // 排他的な借用か、要素を外へ貸さないローカル配列の旧値を解放する。
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
                 if (!has_member && root->kind == ND_LVAR && root->name
-                        && rw_owns_slot(as, root->offset) && !n->drop_veto
-                        && !root_drop_blocked(as, false, root->offset, NULL, 0)) {
+                        && !n->drop_veto && !root_drop_blocked(as, false, root->offset, NULL, 0)
+                        && (rw_owns_slot(as, root->offset)
+                            || (iset_has(as->drop_slots, root->offset)
+                                && gen_isolated_array_slot(as->fn, root)))) {
                     n->drop_old = true;
                 }
             }
