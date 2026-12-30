@@ -820,7 +820,7 @@ static void copy_returned_param(Node* n, int off) {
 static uint64_t borrow_array_params(Function* fn) {
     // 合成した関数と標準ライブラリは対象外（配列引数は明示の ro を使う）
     if (fn->from_prelude || (!fn->name_tok && !fn->is_lambda)
-            || (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4))) {
+            || function_is_main(fn)) {
         return 0;
     }
     uint64_t params = 0;

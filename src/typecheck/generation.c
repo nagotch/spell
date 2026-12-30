@@ -231,7 +231,7 @@ static void gen_prepare_globals(Function* prog) {
         }
         gen_collect_walk(fn->body, fn);
         bool entry = (fn->len == 12 && !memcmp(fn->name, "__spell_init", 12))
-            || (fn->len == 4 && !memcmp(fn->name, "main", 4)
+            || (name_is_main(fn->name, fn->len)
                 && fn->nparams == 0);
         if (entry) {
             gen_entries[gen_nentries++] = fn;
@@ -1858,7 +1858,7 @@ static void gen_analysis_fn(Function* fn) {
     // 死亡地点: スコープ終了
     GenScopeCtx ctx;
     ctx.gs = &gs;
-    walk_scope_nodes(fn->body, gen_scope_drop_node, &ctx);
+    ast_walk_once(fn->body, gen_scope_drop_node, &ctx);
     // Pos 添字の一時スロット
     Node* body_holder = fn->body;
     (void)body_holder;

@@ -715,7 +715,7 @@ static bool preserves_nodes(Analysis* a, const Node* list, unsigned depth, unsig
 
 static bool preserves_function(Analysis* a, const Function* f, unsigned depth, unsigned* budget) {
     if (!f || !f->body || f->from_prelude || f->klass || f->is_lambda || depth >= 8
-            || !f->tc_done || named(f->name, f->len, "main")) return false;
+            || !f->tc_done || function_is_main(f)) return false;
     for (int i = 0; i < f->nparams; i++) {
         const Type* t = f->param_types[i];
         if (f->param_borrow[i] == BORROW_RW || !t
@@ -2160,7 +2160,7 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
         return (Estimate){&one, {0}};
     }
     --*a->fuel;
-    if (!fn->klass && named(fn->name, fn->len, "main")) {
+    if (function_is_main(fn)) {
         unknown(a, n, "main 呼び出しによる初期化処理の再入");
         return (Estimate){&one, {0}};
     }
@@ -2241,7 +2241,7 @@ void report_complexity_to(FILE* out, Function* prog, Function* only) {
     }
     if (only) fputs("ASM 時間計算量（正常入力・範囲内の演算・メモリ確保成功を仮定。O 記法のサイズと対数は最低1）\n", out);
     for (Function* fn = prog; fn; fn = fn->next) {
-        bool main = !fn->klass && named(fn->name, fn->len, "main");
+        bool main = function_is_main(fn);
         if ((only ? fn != only : !main) || fn->from_prelude || !fn->body) continue;
         unsigned fuel = 4096;
         Analysis a = {.fn = fn, .program = prog, .custom_putchar = custom_putchar, .fuel = &fuel};

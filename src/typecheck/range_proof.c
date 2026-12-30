@@ -1045,10 +1045,6 @@ static bool rp_takes_address(const Node* e) {
         || (e->kind == ND_RANGESUM && e->val == 4); // 区間和の rw 借用形
 }
 
-static bool rp_is_main(const Function* fn) {
-    return fn && !fn->klass && !fn->is_lambda && fn->len == 4 && !memcmp(fn->name, "main", 4);
-}
-
 static void rp_scan_references(Node* e, bool entry, bool escapes) {
     if (!e) {
         return;
@@ -1071,7 +1067,8 @@ static void rp_scan_references(Node* e, bool entry, bool escapes) {
             rp_keyset_add(&rp_other_globals, &key);
         }
         if ((e->kind == ND_FUNCALL || e->kind == ND_FUNCREF)
-                && (rp_is_main(e->func) || (e->name && e->len == 4 && !memcmp(e->name, "main", 4)))) {
+                && ((function_is_main(e->func) && !e->func->is_lambda)
+                    || (e->name && name_is_main(e->name, e->len)))) {
             rp_main_addressable = true;
         }
     } else if (rp_takes_address(e)) {
@@ -5598,7 +5595,7 @@ void range_proof_analysis(Function* prog) {
     bool main_seen = false;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (fn_body_checked(fn)) {
-            bool entry = rp_is_main(fn);
+            bool entry = function_is_main(fn) && !fn->is_lambda;
             rp_main_addressable |= entry && main_seen;
             main_seen |= entry;
             rp_scan_references(fn->body, entry, false);
@@ -5612,7 +5609,7 @@ void range_proof_analysis(Function* prog) {
         rp_escaped.n = 0;
         rp_wrapped_count = rp_read_count = 0;
         rp_function = fn;
-        rp_in_main = rp_is_main(fn);
+        rp_in_main = function_is_main(fn) && !fn->is_lambda;
         rp_param_bytes = layout_param_area_bytes(fn->nparams);
         rp_scan_references(fn->body, rp_in_main, true);
         rp_collection_count = 0;

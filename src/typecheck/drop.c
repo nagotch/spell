@@ -2384,7 +2384,7 @@ static void lu_contains_cb(Node* n, void* ctx) {
 
 static bool lu_contains(Node* n, Node* target) {
     LuScan sc = { NULL, target, false };
-    walk_scope_nodes(n, lu_contains_cb, &sc);
+    ast_walk_once(n, lu_contains_cb, &sc);
     return sc.found;
 }
 
@@ -2398,7 +2398,7 @@ static void lu_occ_cb(Node* n, void* ctx) {
 // 部分木の中に源の出現があるか
 static bool lu_any_occurrence(Node* n, LastUse* lu) {
     LuScan sc = { lu, NULL, false };
-    walk_scope_nodes(n, lu_occ_cb, &sc);
+    ast_walk_once(n, lu_occ_cb, &sc);
     return sc.found;
 }
 
@@ -3057,7 +3057,7 @@ static void boundary_box_analysis(Function* prog) {
             if (fn->klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8)) {
                 continue;
             }
-            if (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4)) {
+            if (function_is_main(fn)) {
                 continue;
             }
             if (seq_falls_through(fn->body)) {
@@ -3096,7 +3096,7 @@ static void boundary_box_analysis(Function* prog) {
             any = true;
         }
         if (any) {
-            walk_scope_nodes(fn->body, bbox_add_scope_cands, &sc);
+            ast_walk_once(fn->body, bbox_add_scope_cands, &sc);
             if (!tuple_inline_eligible(fn->return_type)) {
                 bbox_mark_ret_moves(fn->body, &sc);
             }
@@ -3190,7 +3190,7 @@ void drop_analysis(Function* prog) {
             fn->param_escape[i] = ESCAPE_NO;
         }
         if (fn_body_checked(fn)) {
-            walk_scope_nodes(fn->body, property_to_mcall, NULL);
+            ast_walk_once(fn->body, property_to_mcall, NULL);
         }
     }
     run_implicit_borrow_pass(prog);
@@ -3261,7 +3261,7 @@ void drop_analysis(Function* prog) {
         // 終了時ドロップと同じ drop_slots の集合で効く。一時値の退避が
         // 直接 scope_drops を付けたノード（一時値の束縛ブロック）は
         // scope_cands を持たないため、ここでは触らない
-        walk_scope_nodes(fn->body, fill_scope_drop_node, &as);
+        ast_walk_once(fn->body, fill_scope_drop_node, &as);
         iset_free(as.drop_slots);
     }
     run_lastuse_move_pass(prog);

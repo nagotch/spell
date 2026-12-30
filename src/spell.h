@@ -1352,6 +1352,15 @@ struct Function {
     char* lang_attr;
 };
 
+// AST 上の名前と、出力済みシンボルの名前は同じ規則で判定する
+static inline bool name_is_main(const char* name, int len) {
+    return len == 4 && !memcmp(name, "main", 4);
+}
+
+static inline bool function_is_main(const Function* fn) {
+    return fn && !fn->klass && name_is_main(fn->name, fn->len);
+}
+
 typedef struct LVar LVar;
 typedef struct SymChain SymChain;
 struct LVar {
@@ -1540,6 +1549,12 @@ typedef struct {
 void* ptr_map_get(const PtrMap* pm, const void* key); // 無ければ NULL
 void ptr_map_put(PtrMap* pm, const void* key, void* value);
 void ptr_map_free(PtrMap* pm);
+
+typedef void (*AstVisitor)(Node* node, void* ctx);
+// 構文の子リストを前順で辿る。関数への参照や解析の補助フィールドは辿らない
+void ast_walk(Node* root, AstVisitor visit, void* ctx);
+// 複数の子フィールドに同じノードがある場合も 1 回だけ訪れる
+void ast_walk_once(Node* root, AstVisitor visit, void* ctx);
 
 // 文字列（先頭とバイト数）をキーにする伸長可能なハッシュ表。0 初期化が空の表。
 // key の指す先は表より長く生きること

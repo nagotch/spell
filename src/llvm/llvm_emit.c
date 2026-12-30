@@ -222,17 +222,13 @@ static bool is_fn_named(Function* fn, const char* name) {
         && !memcmp(fn->name, name, (size_t)fn->len);
 }
 
-static bool is_main(Function* fn) {
-    return !fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4);
-}
-
 static bool is_prelude_init(Function* fn) { return is_fn_named(fn, "__spell_prelude_init"); }
 
 // 利用者のコードも main を呼ぶ。本体はふつうの関数として出し、@main はそれを呼ぶ
 static bool main_reentrant;
 
 // main の本体が、そのままプロセスの入口になるか
-static bool is_entry(Function* fn) { return is_main(fn) && !main_reentrant; }
+static bool is_entry(Function* fn) { return function_is_main(fn) && !main_reentrant; }
 
 // ---- 関数ごとの状態 ----
 
@@ -3605,7 +3601,7 @@ static void emit_function(Function* fn) {
         save_location();
     }
     // 実行モードは関数の定義行も書く（利用者の main は除く）
-    if (run_location && (fn->from_prelude || fn->klass || !is_main(fn))) {
+    if (run_location && (fn->from_prelude || !function_is_main(fn))) {
         emit_location(fn->name_tok);
     }
     if (is_entry(fn)) {
@@ -4046,7 +4042,7 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
     Function* main_fn = NULL;
     Function* init_fn = NULL;
     for (Function* fn = prog; fn; fn = fn->next) {
-        if (is_main(fn)) {
+        if (function_is_main(fn)) {
             main_fn = fn;
         }
         if (is_prelude_init(fn)) {

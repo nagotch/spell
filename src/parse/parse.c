@@ -5097,7 +5097,7 @@ Function* program() {
     }
     bool has_main = false;
     for (Function* fn = head.next; fn; fn = fn->next) {
-        if (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4)) {
+        if (function_is_main(fn)) {
             has_main = true;
         }
     }
@@ -5151,7 +5151,7 @@ Function* program() {
 // で、合成は結合後の全体に対して呼び出し側（main.c）が1回だけ行う
 Function* ensure_entry_point(Function* prog) {
     for (Function* fn = prog; fn; fn = fn->next) {
-        if (!fn->klass && fn->len == 4 && !memcmp(fn->name, "main", 4)) {
+        if (function_is_main(fn)) {
             return prog;
         }
     }
