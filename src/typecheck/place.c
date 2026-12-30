@@ -31,7 +31,6 @@ bool expr_may_call(const Node* n) {
     switch (n->kind) {
         case ND_NUM:
         case ND_BOOL:
-        case ND_STRLIT:
         case ND_LVAR:
         case ND_GVAR:
         case ND_CAPVAR:
