@@ -51,10 +51,26 @@ typedef struct {
 
 typedef struct {
     int caller;
+    Node* call;
     Node* lambda;
     Function* callee;
     int q;
+    bool returned; // 呼び出しの値がそのまま戻り値になる
 } LambdaArg;
+
+// 変数に束縛したラムダ（ローカル def を含む）
+typedef struct {
+    int caller, offset;
+    Node* lambda;
+} LocalLambda;
+
+// 関数型のローカル変数の、呼び出す以外の使い方。callee が NULL なら
+// 値がどこかへ残りうる
+typedef struct {
+    int caller, offset;
+    Function* callee;
+    int q;
+} LocalUse;
 
 typedef struct {
     Class* klass;
@@ -85,6 +101,10 @@ static ParamFlow* flows;
 static int nflows, flow_cap;
 static LambdaArg* lambda_args;
 static int nlambda_args, lambda_arg_cap;
+static LocalLambda* local_lambdas;
+static int nlocal_lambdas, local_lambda_cap;
+static LocalUse* local_uses;
+static int nlocal_uses, local_use_cap;
 static FieldInfo* fields;
 static int nfields, field_cap;
 static FieldWrite* writes;
@@ -213,11 +233,35 @@ static void use_param(int f, int p, Use use, Node* parent, int arg) {
     }
 }
 
+static void add_local_use(int f, int offset, Function* callee, int q) {
+    GROW(local_uses, nlocal_uses, local_use_cap);
+    local_uses[nlocal_uses++] = (LocalUse){f, offset, callee, q};
+}
+
+// 引数でない関数型の変数を使っている箇所
+static void use_local(int f, int offset, Use use, Node* parent, int arg) {
+    if (use == USE_CALLEE || use == USE_LHS) {
+        return;
+    }
+    if (use == USE_ARG && parent->kind != ND_VCALL) {
+        Function* callee = direct_callee(parent);
+        int q = first_arg_index(parent) + arg;
+        if (callee && q < MAX_PARAMS) {
+            info_of(callee);
+            add_local_use(f, offset, callee, q);
+            return;
+        }
+    }
+    add_local_use(f, offset, NULL, 0);
+}
+
 static void walk(int f, Node* n, Use use, Node* parent, int arg) {
     if (n->kind == ND_LVAR) {
         int p = fn_param_of(f, n->offset);
         if (p >= 0) {
             use_param(f, p, use, parent, arg);
+        } else if (!n->type || n->type->kind == TY_UNKNOWN || is_fn_type(n->type)) {
+            use_local(f, n->offset, use, parent, arg);
         }
     }
     if (n->kind == ND_FUNCREF || n->kind == ND_LAMBDA) {
@@ -228,6 +272,9 @@ static void walk(int f, Node* n, Use use, Node* parent, int arg) {
         // 別の環境に入った値は、いつまで残るか追わない
         for (Capture* c = n->captures; c; c = c->next) {
             int p = c->src_is_env ? -1 : fn_param_of(f, c->src_offset);
+            if (p < 0 && !c->src_is_env && is_fn_type(c->type)) {
+                add_local_use(f, c->src_offset, NULL, 0);
+            }
             if (p >= 0) {
                 infos[f].noescape &= ~(1ULL << p);
                 if (c->by_ref) {
@@ -271,6 +318,13 @@ static void walk(int f, Node* n, Use use, Node* parent, int arg) {
         }
     }
 
+    if (n->kind == ND_ASSIGN && n->left_child->kind == ND_LVAR && n->right_child->kind == ND_LAMBDA
+            && n->right_child->captures && n->right_child->func
+            && fn_param_of(f, n->left_child->offset) < 0) {
+        GROW(local_lambdas, nlocal_lambdas, local_lambda_cap);
+        local_lambdas[nlocal_lambdas++] = (LocalLambda){f, n->left_child->offset, n->right_child};
+    }
+
     Use left = USE_OTHER, right = USE_OTHER, args = USE_OTHER;
     if (n->kind == ND_VCALL) {
         left = USE_CALLEE;
@@ -289,7 +343,7 @@ static void walk(int f, Node* n, Use use, Node* parent, int arg) {
         for (Node* a = n->args; a; a = a->next, i++) {
             if (a->kind == ND_LAMBDA && a->captures && a->func && i < MAX_PARAMS) {
                 GROW(lambda_args, nlambda_args, lambda_arg_cap);
-                lambda_args[nlambda_args++] = (LambdaArg){f, a, callee, i};
+                lambda_args[nlambda_args++] = (LambdaArg){f, n, a, callee, i, use == USE_RETURN};
             }
         }
     }
@@ -422,30 +476,103 @@ static bool is_recursive(int f) {
     return found;
 }
 
-static bool fits_on_stack(LambdaArg* arg) {
-    if (!(infos[info_of(arg->callee)].noescape >> arg->q & 1)
-            || arg->lambda->func->local_def_self_offset) {
+// インラインのタプルは環境の中に本体があるので、環境より長く
+// 参照が残らないとは言い切れない
+static bool holds_inline_tuple(Node* lambda) {
+    for (Capture* c = lambda->captures; c; c = c->next) {
+        if (!c->by_ref && c->type && c->type->kind == TY_TUPLE && type_inline_eligible(c->type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 呼び出し先が値を持ち続けないので、ラムダは呼び出しの間しか生きない
+static bool dies_with_call(LambdaArg* arg) {
+    return (infos[info_of(arg->callee)].noescape >> arg->q & 1)
+        && !arg->lambda->func->local_def_self_offset;
+}
+
+// 変数に束縛したラムダが、関数の外へ残らないか
+static bool dies_with_frame(LocalLambda* local) {
+    if (local->lambda->func->local_def_self_offset) {
         return false;
     }
-    // インラインのタプルは環境の中に本体があるので、環境より長く
-    // 参照が残らないとは言い切れない
-    for (Capture* c = arg->lambda->captures; c; c = c->next) {
-        if (!c->by_ref && c->type && c->type->kind == TY_TUPLE && type_inline_eligible(c->type)) {
+    for (int i = 0; i < nlocal_uses; i++) {
+        LocalUse* use = &local_uses[i];
+        if (use->caller == local->caller && use->offset == local->offset
+                && !(use->callee && (infos[info_of(use->callee)].noescape >> use->q & 1))) {
             return false;
         }
     }
-    return !is_recursive(arg->caller);
+    return true;
 }
 
-static void mark_stack_lambdas(void) {
+static void borrow_all(Node* lambda, bool borrowed) {
+    for (Capture* c = lambda->captures; c; c = c->next) {
+        c->borrowed = borrowed && !c->by_ref;
+    }
+}
+
+// lambda が生きる間（node を評価する間）に値が変わる捕捉は、借用をやめる。
+// whole なら node は f の本体全体
+static void keep_stable_borrows(int f, Node* node, Node* lambda, bool whole) {
+    Function* fn = infos[f].fn;
+    bool writes = effect_lambda_writes_captures(lambda->func);
+    for (Capture* c = lambda->captures; c; c = c->next) {
+        if (!c->borrowed) {
+            continue;
+        }
+        bool stable;
+        if (c->src_is_env) {
+            Capture* parent = fn->captures;
+            while (parent && parent->env_offset != c->src_offset) {
+                parent = parent->next;
+            }
+            stable = parent && !parent->by_ref && !effect_lambda_writes_captures(fn);
+        } else {
+            stable = effect_value_stable(fn, node, c->src_offset, whole);
+        }
+        c->borrowed = !writes && stable;
+    }
+}
+
+static void mark_scoped_lambdas(bool optimize) {
     for (int i = 0; i < nlambda_args; i++) {
-        lambda_args[i].lambda->closure_on_stack = true;
+        Node* lambda = lambda_args[i].lambda;
+        lambda->closure_on_stack = true;
+        lambda->closure_release = true;
+        borrow_all(lambda, true);
     }
     // 同じラムダ式が複数の場所に現れるときは、すべてが条件を満たす必要がある
     for (int i = 0; i < nlambda_args; i++) {
-        if (!fits_on_stack(&lambda_args[i])) {
-            lambda_args[i].lambda->closure_on_stack = false;
+        LambdaArg* arg = &lambda_args[i];
+        Node* lambda = arg->lambda;
+        if (!dies_with_call(arg)) {
+            lambda->closure_on_stack = false;
+            lambda->closure_release = false;
+            borrow_all(lambda, false);
+            continue;
         }
+        keep_stable_borrows(arg->caller, arg->call, lambda, false);
+        bool recursive = is_recursive(arg->caller);
+        if (!optimize || recursive || holds_inline_tuple(lambda)) {
+            lambda->closure_on_stack = false;
+        }
+        // 解放を足すと末尾呼び出しが消せず、深い再帰がスタックを使い切りうる
+        if (recursive && arg->returned) {
+            lambda->closure_release = false;
+        }
+    }
+    for (int i = 0; i < nlocal_lambdas; i++) {
+        LocalLambda* local = &local_lambdas[i];
+        if (!dies_with_frame(local)) {
+            continue;
+        }
+        borrow_all(local->lambda, true);
+        keep_stable_borrows(local->caller, infos[local->caller].fn->body, local->lambda, true);
+        local->lambda->closure_on_stack = optimize && !holds_inline_tuple(local->lambda)
+            && !is_recursive(local->caller);
     }
 }
 
@@ -545,14 +672,17 @@ static void mark_direct_fields(void) {
     }
 }
 
-void closures_analyze(Function* prog) {
+void closures_analyze(Function* prog, bool optimize) {
     prog_list = prog;
     collect(prog);
     solve_escape();
+    mark_scoped_lambdas(optimize);
+    if (!optimize) {
+        return;
+    }
     for (int f = 0; f < ninfos; f++) {
         infos[f].fn->llvm_stable_fn_params = infos[f].fn_params & ~infos[f].unstable;
     }
-    mark_stack_lambdas();
     solve_fields();
     mark_direct_fields();
 }

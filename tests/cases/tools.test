@@ -115,3 +115,8 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_bit_lsp.py"
 
+=== utf8-lsp
+# 全角文字の診断が文字全体を指し、正しい UTF-8 で届くこと
+--- script
+"$PYTHON" "$TESTS/tools/test_utf8_lsp.py"
+

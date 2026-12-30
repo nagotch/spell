@@ -181,6 +181,8 @@ void effect_analysis(Function* prog);
 void finish_iteration_capture(Node* block, Node* capture, bool snapshot);
 bool effect_expr_writes(Function* fn, Node* e);
 bool effect_fn_writes_nothing(Function* fn);
+bool effect_lambda_writes_captures(Function* lambda);
+bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def);
 
 // generation.c
 void gen_analysis(Function* prog);

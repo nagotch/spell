@@ -41,10 +41,8 @@ Class* layout_class(Type* t) {
     return t->klass->tparam_count > 0 && t->targ_count > 0 ? class_of(t) : t->klass;
 }
 
-#define CLONE_MEMO_MAX 32768
-static Node* memo_orig[CLONE_MEMO_MAX];
-static Node* memo_copy[CLONE_MEMO_MAX];
-static int memo_n = 0;
+// 元のノード → 複製。共有されたノードを 1 度だけ複製する
+static PtrMap memo;
 
 static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]);
 static Node* clone_node(Node* n, Class* tmpl, Type* targs[]);
@@ -128,9 +126,13 @@ static Function* cloned_lambdas;
 
 // 捕捉の複製時に、元の捕捉→複製品の対応を覚えておく。
 // 推移的捕捉の src_cap（外側ラムダの捕捉へのポインタ）の付け替えに使う
-#define CAP_MAP_MAX 256
-static Capture* cap_map_old[CAP_MAP_MAX];
-static Capture* cap_map_new[CAP_MAP_MAX];
+typedef struct {
+    Capture* old;
+    Capture* new;
+} CapMap;
+
+static CapMap* cap_map;
+static int cap_map_cap;
 static int cap_map_n = 0;
 
 // ラムダ関数を実体化用に複製する。本体も複製し、検査状態は未検査に戻す
@@ -165,19 +167,18 @@ static Function* clone_lambda_func(Function* fn, Class* tmpl, Type* targs[]) {
         if (c->src_cap) {
             Capture* mapped = NULL;
             for (int i = 0; i < cap_map_n; i++) {
-                if (cap_map_old[i] == c->src_cap) {
-                    mapped = cap_map_new[i];
+                if (cap_map[i].old == c->src_cap) {
+                    mapped = cap_map[i].new;
                     break;
                 }
             }
             nc->src_cap = mapped;
         }
-        if (cap_map_n >= CAP_MAP_MAX) {
-            error_internal("ジェネリクス実体化での捕捉が多すぎます");
+        if (cap_map_n == cap_map_cap) {
+            cap_map_cap = cap_map_cap ? cap_map_cap * 2 : 16;
+            cap_map = realloc(cap_map, (size_t)cap_map_cap * sizeof(CapMap));
         }
-        cap_map_old[cap_map_n] = c;
-        cap_map_new[cap_map_n] = nc;
-        cap_map_n++;
+        cap_map[cap_map_n++] = (CapMap){c, nc};
         *ncap_tail = nc;
         ncap_tail = &nc->next;
     }
@@ -237,23 +238,11 @@ static Node* clone_stmts(Node* list, Class* tmpl, Type* targs[]) {
     return head;
 }
 
-static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
-    if (!n) {
-        return NULL;
-    }
-    for (int i = 0; i < memo_n; i++) {
-        if (memo_orig[i] == n) {
-            return memo_copy[i];
-        }
-    }
-    if (memo_n >= CLONE_MEMO_MAX) {
-        error_internal("ジェネリックなメソッドが大きすぎます");
-    }
+// n とその子を複製する。next は clone_node がつなぐ
+static Node* clone_one(Node* n, Class* tmpl, Type* targs[]) {
     Node* c = calloc(1, sizeof(Node));
     *c = *n;
-    memo_orig[memo_n] = n;
-    memo_copy[memo_n] = c;
-    memo_n++;
+    ptr_map_put(&memo, n, c);
     Node* taken;
     if (n->kind == ND_TPARAM) {
         Type var = {.kind = TY_VAR, .name = n->name, .len = n->len};
@@ -272,7 +261,6 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
             c->body = taken && taken->kind == ND_BLOCK
                 ? clone_stmts(taken->body, tmpl, targs) : clone_node(taken, tmpl, targs);
         }
-        c->next = clone_node(n->next, tmpl, targs);
         return c;
     }
     c->type = NULL;
@@ -302,17 +290,33 @@ static Node* clone_node(Node* n, Class* tmpl, Type* targs[]) {
     c->args = clone_node(n->args, tmpl, targs);
     c->named_args = clone_node(n->named_args, tmpl, targs);
     c->unpack_stmt = clone_node(n->unpack_stmt, tmpl, targs);
-    c->next = clone_node(n->next, tmpl, targs);
     return c;
 }
 
+// 並びは長くなりうる（配列リテラルの要素、文の列）ので、next は再帰で辿らない
+static Node* clone_node(Node* list, Class* tmpl, Type* targs[]) {
+    Node* head = NULL;
+    Node** link = &head;
+    for (Node* n = list; n; n = n->next) {
+        Node* seen = ptr_map_get(&memo, n);
+        if (seen) {
+            *link = seen;
+            return head;
+        }
+        *link = clone_one(n, tmpl, targs);
+        link = &(*link)->next;
+    }
+    *link = NULL;
+    return head;
+}
+
 Node* clone_function_body(Node* body, Function** lambdas) {
-    memo_n = 0;
+    ptr_map_free(&memo);
     cloned_lambdas = NULL;
     Node* copy = clone_stmts(body, NULL, NULL);
     *lambdas = cloned_lambdas;
     cloned_lambdas = NULL;
-    memo_n = 0;
+    ptr_map_free(&memo);
     return copy;
 }
 
@@ -418,7 +422,7 @@ Class* instantiate(Class* tmpl, Type* targs[], int targ_count) {
         }
         nf->param_types[0] = inst->type;
         nf->return_type = subst_type(fn->return_type, tmpl, targs);
-        memo_n = 0;
+        ptr_map_free(&memo);
         nf->body = clone_stmts(fn->body, tmpl, targs);
         nf->guard = NULL;
         tail->next = nf;
@@ -567,7 +571,7 @@ Function* instantiate_func(Function* tmpl, Type* targs[], int targ_count) {
         nf->param_types[i] = subst_type(tmpl->param_types[i], &dummy, targs);
     }
     nf->return_type = subst_type(tmpl->return_type, &dummy, targs);
-    memo_n = 0;
+    ptr_map_free(&memo);
     cap_map_n = 0;
     cloned_lambdas = NULL;
     nf->body = clone_stmts(tmpl->body, &dummy, targs);

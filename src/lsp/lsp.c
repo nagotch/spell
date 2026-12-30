@@ -328,7 +328,9 @@ static const char* json_str(Json* j) {
 
 // ===== 送信側の文字列バッファと JSON 生成 =====
 
-// 文字列を JSON の文字列リテラルとして（引用符つきで）追加する
+// 文字列を JSON の文字列リテラルとして（引用符つきで）追加する。
+// 固定長の診断バッファで多バイト文字の途中が切れることなどがあるので、
+// 不正な UTF-8 のバイトは U+FFFD にして、送る JSON を常に正しく保つ
 static void buf_add_json_string(Buf* b, const char* s) {
     buf_adds(b, "\"");
     for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
@@ -344,8 +346,16 @@ static void buf_add_json_string(Buf* b, const char* s) {
             default:
                 if (c < 0x20) {
                     buf_addf(b, "\\u%04x", c);
-                } else {
+                } else if (c < 0x80) {
                     buf_addn(b, (const char*)p, 1);
+                } else {
+                    int n = utf8_seq_len((const char*)p);
+                    if (n == 1) {
+                        buf_adds(b, "\xEF\xBF\xBD");
+                    } else {
+                        buf_addn(b, (const char*)p, n);
+                        p += n - 1;
+                    }
                 }
         }
     }
@@ -579,7 +589,9 @@ static void run_check_child(const void* arg, int out_fd) {
         OneDiag od;
         memset(&od, 0, sizeof(od));
         od.severity = 1;
-        snprintf(od.message, sizeof(od.message), "%s", d->message);
+        // 同じ大きさの終端済みバッファなので丸ごと写す
+        _Static_assert(sizeof(od.message) == sizeof(d->message), "diagnostic message size");
+        memcpy(od.message, d->message, sizeof(od.message));
         // 位置が利用者のソースを指している場合だけ範囲を変換する。
         // prelude 由来のエラーは先頭に出す
         if (d->has_pos && d->src == copy) {
@@ -593,7 +605,7 @@ static void run_check_child(const void* arg, int out_fd) {
                 so = text_len;
             }
             if (eo <= so) {
-                eo = so + (so < text_len ? utf8_len_at(copy, so) : 0);
+                eo = so + (so < text_len ? utf8_seq_len(copy + so) : 0);
             }
             if (eo > text_len) {
                 eo = text_len;

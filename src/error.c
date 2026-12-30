@@ -122,7 +122,11 @@ static void print_diag_at(const char* label, long start, long end, char* fmt, va
         } else {
             long cp;
             long len = utf8_read(i, &cp);
-            fwrite(&src[i], 1, len, stderr);
+            if (cp == 0xFFFD && len == 1) {
+                fputs("\xEF\xBF\xBD", stderr);
+            } else {
+                fwrite(&src[i], 1, len, stderr);
+            }
             disp += char_width(cp);
             i += len;
         }
@@ -280,23 +284,19 @@ void error_internal(char* fmt, ...) {
     exit(1);
 }
 
+// src[i] の 1 文字を読み、バイト数を返す。不正な UTF-8 は 1 バイトを U+FFFD とする
 static long utf8_read(long i, long* cp) {
-    unsigned char c = (unsigned char)src[i];
-    if (c < 0x80) {
-        *cp = c;
+    const unsigned char* s = (const unsigned char*)&src[i];
+    int len = utf8_seq_len(&src[i]);
+    if (len == 1) {
+        *cp = s[0] < 0x80 ? s[0] : 0xFFFD;
         return 1;
-    } else if ((c & 0xE0) == 0xC0) {
-        *cp = ((c & 0x1F) << 6) | ((unsigned char)src[i + 1] & 0x3F);
-        return 2;
-    } else if ((c & 0xF0) == 0xE0) {
-        *cp = ((c & 0x0F) << 12) | ((unsigned char)src[i + 1] & 0x3F) << 6 |
-              ((unsigned char)src[i + 2] & 0x3F);
-        return 3;
-    } else {
-        *cp = ((c & 0x07) << 18) | ((unsigned char)src[i + 1] & 0x3F) << 12 |
-              ((unsigned char)src[i + 2] & 0x3F) << 6 | ((unsigned char)src[i + 3] & 0x3F);
-        return 4;
     }
+    *cp = s[0] & (0x7F >> len);
+    for (int k = 1; k < len; k++) {
+        *cp = *cp << 6 | (s[k] & 0x3F);
+    }
+    return len;
 }
 
 static long char_width(long cp) {

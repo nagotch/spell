@@ -490,7 +490,7 @@ static void taint_scan_expr(Node* e, TaintScan* ts, bool addr_safe) {
                     if (!at || at->kind == TY_ARRAY || at->kind == TY_UNKNOWN) {
                         int off;
                         char* gname;
-                        int glen;
+                        int glen = 0;
                         if (place_owner(a, &off, &gname, &glen)) {
                             taint_var(ts, off, gname, glen);
                         }
@@ -1670,7 +1670,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             e->left_child = hoist_expr(e->left_child, th, false, always);
             break;
         case ND_INDEX:
-        case ND_SAFEIDX:
+        case ND_SAFEIDX: {
             // 射影の結果が何を生むかで切り分ける:
             // スカラー読みは値が複製され、クラス参照・関数値の
             // 読みはブロックの外の実体への参照なので、結果を
@@ -1684,6 +1684,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
                 keep_base ? escape : false, always);
             e->right_child = hoist_expr(e->right_child, th, false, always);
             break;
+        }
         case ND_MEMBER:
             e->left_child = hoist_expr(e->left_child, th, expr_is_fresh(e)
                 ? temp_call_escapes(e, -1) : proj_result_keeps_base(e->type) && escape,

@@ -146,7 +146,7 @@ char* lsp_hover(const char* text, long line, long column,
     }
     long units = 0;
     while (text[off] && text[off] != '\n' && units < column) {
-        long step = utf8_len_at(text, off);
+        long step = utf8_seq_len(text + off);
         units += utf8 ? step : step == 4 ? 2 : 1;
         off += step;
     }

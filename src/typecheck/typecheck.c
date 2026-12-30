@@ -2982,19 +2982,16 @@ static void proj_alloc_slots(Class* kklass, int nargs, int** f_offs_out, int* vi
 }
 
 // キー構築の引数をフィールド退避スロットへ移す代入の連鎖を作る。
-// 引数の部分木は移動するだけで再検査しない。先頭を返し、
-// tail_out に連鎖の差し込み先を返す
-static Node* proj_field_assigns(Node* key, int* f_offs, Token* tok, Node*** tail_out) {
-    Node* head = NULL;
-    Node** tail = &head;
+// 引数の部分木は移動するだけで再検査しない。連鎖は tail へ
+// つなぎ、次の差し込み先を返す（引数が無ければ tail のまま）
+static Node** proj_field_assigns(Node* key, int* f_offs, Token* tok, Node** tail) {
     int i = 0;
     for (Node* a = key->args; a; a = a->next, i++) {
         Node* as = proj_slot_assign(f_offs[i], a, &ty_int, tok);
         *tail = as;
         tail = &as->next;
     }
-    *tail_out = tail;
-    return head;
+    return tail;
 }
 
 // フィールド退避スロットの読みを引数に並べた構築ノードを作る
@@ -3080,9 +3077,7 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
     int r_off = tc_temp_slot();
 
     Node* assign_d = proj_slot_assign(d_off, dict_expr, lt, tok);
-    Node** tail;
-    Node* fchain = proj_field_assigns(key, f_offs, tok, &tail);
-    assign_d->next = fchain;
+    Node** tail = proj_field_assigns(key, f_offs, tok, &assign_d->next);
     // e = d.__probe_view__(ビュー構築): 探査だけ。ヒットすれば
     // 要素番号、ミスなら -1
     Node* view = proj_key_node(key, f_offs, nargs, view_off, tok);
@@ -3696,8 +3691,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
             int e_off = tc_temp_slot();
             int r_off = tc_temp_slot();
             int k_off = tc_temp_slot();
-            Node** ftail;
-            Node* fchain = proj_field_assigns(key, f_offs, tok, &ftail);
+            Node** ftail = proj_field_assigns(key, f_offs, tok, &base_assign->next);
             // e = d.__probe_view__(ビュー構築)
             Node* view = proj_key_node(key, f_offs, nargs, view_off, tok);
             Node* probe = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
@@ -3730,7 +3724,6 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
                     "__set_entry__", 13, e_read, tok);
             check_node(store);
             Node* result = tc_slot_node(r_off, val_type, tok);
-            base_assign->next = fchain;
             *ftail = e_assign;
             e_assign->next = ifn;
             ifn->next = r_assign;
@@ -7734,6 +7727,18 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         *tail = node->named_args;
         node->named_args = NULL;
+    }
+    if (node->len == 4 && !memcmp(node->name, "main", 4)) {
+        Function* entry = find_callable(NULL, node->name, node->len);
+        // `def main` が無いときの main は、トップレベル文を包んだ合成関数
+        if (entry && entry->is_script) {
+            error_node(node, "関数`main`は定義されていません");
+            return &ty_unknown;
+        }
+        if (entry && current_fn && current_fn->len == 12 && !memcmp(current_fn->name, "__spell_init", 12)) {
+            error_node(node, "`main`は自動で呼び出されます（トップレベルの`main()`は削除してください）");
+            return &ty_unknown;
+        }
     }
     // 同名の定義が複数ある場合はオーバーロード解決へ
     if (count_callables(NULL, node->name, node->len) >= 2) {
@@ -14166,36 +14171,12 @@ static bool check_init_stmts(Node* stmt, Class* klass, bool* assigned, int nfiel
 // ---- ブロックスコープのドロップ候補 ----
 // 本体の全ノードを1回ずつ辿り、コールバックを呼ぶ汎用の歩行。
 // next の鎖は反復で辿り、再帰は子フィールドだけに使う
-typedef struct VisSet VisSet;
-struct VisSet {
-    Node** items;
-    int n;
-    int cap;
-};
-
-static bool vis_seen(VisSet* vs, Node* node) {
-    for (int i = 0; i < vs->n; i++) {
-        if (vs->items[i] == node) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void vis_add(VisSet* vs, Node* node) {
-    if (vs->n >= vs->cap) {
-        vs->cap = vs->cap ? vs->cap * 2 : 128;
-        vs->items = realloc(vs->items, (size_t)vs->cap * sizeof(Node*));
-    }
-    vs->items[vs->n++] = node;
-}
-
-static void walk_scope_rec(Node* node, VisSet* vs, ScopeNodeFn fn, void* ctx) {
+static void walk_scope_rec(Node* node, PtrMap* vs, ScopeNodeFn fn, void* ctx) {
     for (Node* cur = node; cur; cur = cur->next) {
-        if (vis_seen(vs, cur)) {
+        if (ptr_map_get(vs, cur)) {
             continue;
         }
-        vis_add(vs, cur);
+        ptr_map_put(vs, cur, cur);
         fn(cur, ctx);
         walk_scope_rec(cur->left_child, vs, fn, ctx);
         walk_scope_rec(cur->right_child, vs, fn, ctx);
@@ -14210,9 +14191,9 @@ static void walk_scope_rec(Node* node, VisSet* vs, ScopeNodeFn fn, void* ctx) {
 }
 
 void walk_scope_nodes(Node* root, ScopeNodeFn fn, void* ctx) {
-    VisSet vs = { NULL, 0, 0 };
+    PtrMap vs = {0};
     walk_scope_rec(root, &vs, fn, ctx);
-    free(vs.items);
+    ptr_map_free(&vs);
 }
 
 // 呼び出しを含まず、何も書き換えない式か

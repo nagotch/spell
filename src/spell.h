@@ -378,6 +378,9 @@ struct Capture {
     Capture* next;
     // `rw` の借用: 環境には値の複製でなく、外側の変数のアドレスを置く
     bool by_ref;
+    // ラムダが生きている間は元の値が変わらないので、複製せず同じ実体を指す
+    // （llvm/closures.h）
+    bool borrowed;
     // `rw` を持つ関数値の捕捉。これを持つ関数も値として持ち出せない
     bool restricted;
     // この捕捉を使う箇所の数。`x = v` の代入先として解決しただけの
@@ -854,6 +857,8 @@ struct Node {
     // LLVM バックエンドだけが使う印（llvm/closures.h）
     Function* devirt_target;
     bool closure_on_stack;
+    // 呼び出しの引数のラムダで、呼び出し後に捕捉の複製と環境を解放する
+    bool closure_release;
     // ND_LAMBDA のときだけ使う: このラムダの捕捉一覧
     Capture* captures;
     // ND_FUNCALL のときだけ使う: 組み込みプリミティブならその種類
@@ -1491,6 +1496,49 @@ Type* addr_type(Type* elem);
 Type* tuple_type(Type* elems[], int count);
 
 void error_input_shadow(Token* tok);
+// ポインタをキーにする伸長可能なハッシュ表。0 初期化が空の表
+typedef struct {
+    const void* key;
+    void* value;
+} PtrPair;
+typedef struct {
+    PtrPair* pairs;
+    size_t cap;
+    size_t count;
+} PtrMap;
+void* ptr_map_get(const PtrMap* pm, const void* key); // 無ければ NULL
+void ptr_map_put(PtrMap* pm, const void* key, void* value);
+void ptr_map_free(PtrMap* pm);
+
+// fn(arg) を、深い再帰に耐える大きなスタックのスレッドで実行して戻るのを待つ
+void spell_run_deep(void (*fn)(void*), void* arg);
+
+// p から始まる UTF-8 の 1 文字のバイト数。正しい並びでなければ 1 を返す。
+// 後続バイトが 10xxxxxx でない所で打ち切るので、終端の '\0' を越えて読まない
+static inline int utf8_seq_len(const char* p) {
+    const unsigned char* s = (const unsigned char*)p;
+    unsigned char lo = 0x80, hi = 0xBF;
+    int n;
+    if (s[0] >= 0xC2 && s[0] <= 0xDF) {
+        n = 2;
+    } else if (s[0] >= 0xE0 && s[0] <= 0xEF) {
+        n = 3;
+        if (s[0] == 0xE0) lo = 0xA0; // 冗長な表現
+        if (s[0] == 0xED) hi = 0x9F; // サロゲート
+    } else if (s[0] >= 0xF0 && s[0] <= 0xF4) {
+        n = 4;
+        if (s[0] == 0xF0) lo = 0x90;
+        if (s[0] == 0xF4) hi = 0x8F; // U+10FFFF より上
+    } else {
+        return 1;
+    }
+    if (s[1] < lo || s[1] > hi) return 1;
+    for (int i = 2; i < n; i++) {
+        if ((s[i] & 0xC0) != 0x80) return 1;
+    }
+    return n;
+}
+
 void error_at(long start, long end, char* fmt, ...);
 void error_at_v(long start, long end, char* fmt, va_list ap);
 void error_plain(char* fmt, ...);
@@ -1592,6 +1640,7 @@ bool global_tuple_inline(Node* node);
 Field* member_field(const Node* node);
 bool field_tuple_inline(const Field* field);
 bool capture_tuple_inline(const Capture* capture);
+bool program_uses_main(Function* prog);
 int copy_depth(Type* t);
 Function* find_plain_function(Function* prog, const char* name, int len);
 // 関数一覧の名前索引。型検査以降の名前引きが一覧全体を走査しないためのもの。
