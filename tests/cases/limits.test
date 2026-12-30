@@ -79,3 +79,118 @@ test "$status" = 1
 grep -F 'ng.sp:259:258: エラー: 入れ子が深すぎます（上限 256）' err
 ! grep -F '内部エラー' err
 
+=== array-size-element-overflow
+# 要素数×要素の大きさがあふれる確保は、範囲外へ書き込まずに案内文で止まる
+--- runtime-error
+n = in
+a = [0] * n
+a[n - 1] = 1
+print(a[n - 1])
+--- stdin
+2305843009213693952
+--- message
+エラー: 配列が大きすぎます（要素数 2305843009213693952）
+
+=== array-size-debug-location
+--- runtime-error
+n = in
+a = [false] * n
+a[n - 1] = true
+print(a[n - 1])
+--- flags --debug
+--- stdin
+2305843009213693952
+--- message
+エラー: 配列が大きすぎます（要素数 2305843009213693952）（main.sp: 2行目）
+
+=== array-size-comprehension
+--- runtime-error
+n = in
+a = [i for i in n]
+print(a.len)
+--- stdin
+2305843009213693952
+--- ulimit-v 262144
+--- message
+エラー: 配列が大きすぎます（要素数
+
+=== array-size-out-of-memory
+# 大きさは表せても確保できない
+--- runtime-error
+n = in
+a = [1.5] * n
+print(a[n - 1])
+--- stdin
+300000000
+--- ulimit-v 262144
+--- message
+エラー: 配列が大きすぎます（要素数 300000000）
+
+=== array-size-append-growth
+--- runtime-error
+n = in
+a: [int] = []
+for i in n:
+    a.append(i)
+print(a.len)
+--- stdin
+300000000
+--- ulimit-v 262144
+--- message
+エラー: 配列が大きすぎます（要素数
+
+=== array-size-copy
+--- runtime-error
+n = in
+a = [1] * n
+b = a
+b[0] = 2
+print(a.sum, b.sum)
+--- stdin
+20000000
+--- ulimit-v 262144
+--- message
+エラー: 配列が大きすぎます（要素数 20000000）
+
+=== array-size-repeat-overflow
+# 繰り返しは要素数の積が int を超えうるので「元の長さ×回数」で示す
+--- runtime-error
+n = in
+a = [1, 2, 3, 4] * n
+print(a.len)
+--- stdin
+4611686018427387905
+--- message
+エラー: 配列が大きすぎます（要素数 4×4611686018427387905）
+
+=== array-size-generic-repeat-overflow
+--- runtime-error
+n = in
+a = [1.5, 2.5]
+b = a * n
+print(b.len)
+--- stdin
+4611686018427387905
+--- message
+エラー: 配列が大きすぎます（要素数 2×4611686018427387905）
+
+=== array-size-str-repeat
+--- runtime-error
+n = in
+s = "a" * n
+print(s.len)
+--- stdin
+2305843009213693952
+--- message
+エラー: 配列が大きすぎます（要素数 2305843009213693952）
+
+=== array-size-str-repeat-overflow
+--- runtime-error
+n = in
+s = "abcdefgh" * n
+print(s.len)
+--- stdin
+2305843009213693953
+--- message
+エラー: 配列が大きすぎます（要素数 8×2305843009213693953）
+

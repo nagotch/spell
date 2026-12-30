@@ -2343,6 +2343,7 @@ static void gen_append(Node* node) {
     }
     printf("add rdi, %d\n", layout_array_header_bytes());
     emit_call(new_label(), NULL, 6, "malloc");
+    asm_emit_array_alloc_check("r15");
     emit_array_header_init("rax", "r15", "r14");
     if (es > layout_word_bytes()) {
         // インラインタプル要素: バイトオフセットで全ワードを写す
@@ -2513,18 +2514,19 @@ static void gen_unpack_len(Node* node) {
     emit_push("rax");
 }
 
-static void emit_newarray_clamp_len(void) {
+static void emit_newarray_clamp_len(int es) {
     // 負の長さは空配列として扱う（そのまま確保サイズの計算へ入れると
     // ヘッダの書き込みが確保領域を超えるため）
     printf("xor ecx, ecx\n");
     printf("test rax, rax\n");
     printf("cmovs rax, rcx\n");
+    asm_emit_array_limit_check(es);
     emit_push("rax");
 }
 
 static void emit_newarray_clamp_and_alloc(int es) {
     int hdr = layout_array_header_bytes();
-    emit_newarray_clamp_len();
+    emit_newarray_clamp_len(es);
     if (es == 1) {
         printf("lea rdi, [rax+%d]\n", hdr);
     } else if (es == 2 || es == 4 || es == 8) {
@@ -2556,6 +2558,7 @@ static void gen_newarray_fresh(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
@@ -2596,6 +2599,7 @@ static void gen_newarray_tuple(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
@@ -2639,6 +2643,7 @@ static void gen_newarray_vclass(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
@@ -2688,7 +2693,7 @@ static void gen_newarray(Node* node) {
     gen(node->right_child);
     emit_pop("rax");
     if (zero_fill) {
-        emit_newarray_clamp_len();
+        emit_newarray_clamp_len(es);
         printf("add rax, %d\n", hdr / es);
         printf("mov rdi, rax\n");
         if (es == 1) {
@@ -2698,6 +2703,7 @@ static void gen_newarray(Node* node) {
         }
         emit_call(label, NULL, 6, "calloc");
         emit_pop("rcx");
+        asm_emit_array_alloc_check("rcx");
         // ブロックは [cap][len][要素...]。生成時は cap = len
         emit_array_header_init("rax", "rcx", "rcx");
         printf("add rax, %d\n", hdr);
@@ -2706,6 +2712,7 @@ static void gen_newarray(Node* node) {
     }
     emit_newarray_clamp_and_alloc(es);
     emit_pop("rcx");
+    asm_emit_array_alloc_check("rcx");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "rcx", "rcx");
     emit_pop("rsi");

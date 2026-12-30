@@ -420,6 +420,7 @@ void asm_emit_rt_int_array_mul(void) {
     int word = layout_word_bytes();
     int l_empty = cg_new_label();
     int l_alloc = cg_new_label();
+    int l_big = cg_new_label();
     int l_multi = cg_new_label();
     int l_loop = cg_new_label();
     int l_done = cg_new_label();
@@ -439,12 +440,19 @@ void asm_emit_rt_int_array_mul(void) {
     printf("jz .L%d\n", l_empty);
     printf("mov r15, r13\n");
     printf("imul r15, r14\n");
+    printf("jo .L%d\n", l_big);
+    printf("mov rax, %lld\n", (1ll << 47) / word);
+    printf("cmp r15, rax\n");
+    printf("ja .L%d\n", l_big);
     printf("jmp .L%d\n", l_alloc);
+    printf(".L%d:\n", l_big);
+    asm_emit_array_size_fail("r13", "r14");
     printf(".L%d:\n", l_empty);
     printf("xor r15d, r15d\n");
     printf(".L%d:\n", l_alloc);
     printf("lea rdi, [r15*%d+%d]\n", word, header);
     cg_emit_rt_call("malloc");
+    asm_emit_array_alloc_check("r15");
     emit_array_header_init("rax", "r15", "r15");
     printf("lea rbx, [rax+%d]\n", header);
     printf("test r15, r15\n");

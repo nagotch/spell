@@ -176,18 +176,53 @@ static inline void free_array_block(ArrayHeader* h) {
     free(array_block(h));
 }
 
-static inline void* block_alloc(i64 n, i64 stride, int zero) {
-    if (n < 0) {
-        n = 0;
+// --debug と実行モードの実行位置。出力器が定義し、提出モードでは null
+extern RunLocation* spell_location;
+extern const char spell_user_file[];
+
+// 配列の確保の失敗。要素数は n * times（times が 1 以外は、積が int を超えうる繰り返し）
+static NORETURN void array_size_error(i64 n, i64 times) {
+    if (n == 1) {   // 長さ 1 の繰り返しは回数がそのまま要素数
+        n = times;
+        times = 1;
     }
+    dprintf(2, "エラー: 配列が大きすぎます（要素数 %ld", (long)n);
+    if (times != 1) dprintf(2, "×%ld", (long)times);
+    dprintf(2, "）");
+    if (spell_location && spell_location->user_line) {
+        dprintf(2, "（%s: %u行目）", spell_user_file, spell_location->user_line);
+    }
+    dprintf(2, "\n");
+    exit(1);
+}
+
+// 確保する要素の総バイト数の上限（x86-64 の利用者空間の大きさ）。ヘッダを足しても
+// size_t があふれない。clang は逃げない配列の malloc を消して成功とみなすので、
+// 明らかに確保できない大きさは malloc の戻り値に頼らずここで止める
+#define ARRAY_MAX_BYTES ((size_t)1 << 47)
+
+// n * stride があふれないと分かっている確保
+static inline void* block_alloc_sized(i64 n, i64 stride, int zero) {
     size_t prefix = cache_bytes();
     size_t bytes = prefix + sizeof(ArrayHeader) + (size_t)n * (size_t)stride;
     void* raw = zero ? calloc(1, bytes) : malloc(bytes);
+    if (!raw) array_size_error(n, 1);
     ArrayHeader* h = (ArrayHeader*)((char*)raw + prefix);
     if (prefix) *cache_of(h) = 0;
     h->cap = n;
     h->len = n;
     return h + 1;
+}
+
+static inline void* block_alloc(i64 n, i64 stride, int zero) {
+    if (n < 0) {
+        n = 0;
+    }
+    size_t bytes;
+    if (__builtin_mul_overflow((size_t)n, (size_t)stride, &bytes) || bytes > ARRAY_MAX_BYTES) {
+        array_size_error(n, 1);
+    }
+    return block_alloc_sized(n, stride, zero);
 }
 
 // 長さ n・容量 n の未初期化の配列（n < 0 は空）
@@ -240,7 +275,8 @@ RT void* spell_int_array_repeat(i64* data, i64 count) {
     if (len == 1) {
         return spell_array_fill64(count, data[0]);
     }
-    i64 total = len * count;
+    i64 total;
+    if (__builtin_mul_overflow(len, count, &total)) array_size_error(len, count);
     i64* result = block_alloc(total, sizeof(*result), 0);
     memcpy(result, data, len * sizeof(*result));
     // 初期化済みの列を倍加し、最後は残りの長さだけコピーする
@@ -261,7 +297,8 @@ RT void* spell_array_grow(void* data, i64 stride, i64 free_old) {
     if (cap < 8) {
         cap = 8;
     }
-    void* result = block_alloc(cap, stride, 0);
+    // 確保できた容量の 2 倍なので、バイト数はあふれない
+    void* result = block_alloc_sized(cap, stride, 0);
     ArrayHeader* h = header_of(result);
     h->len = old->len;
     if (spell_rangesum_enabled && *cache_of(old) == 1) *cache_of(h) = 1;
@@ -465,6 +502,7 @@ RT void spell_int_sort(i64* a) {
         return;
     }
     i64* work = malloc((size_t)n * sizeof(*work));
+    if (!work) array_size_error(n, 1);
     i64 *from = a, *to = work;
     for (int shift = 0; shift < 64; shift += 8) {
         if (!(varying >> shift & 255)) continue;
@@ -531,6 +569,7 @@ RT void* spell_int_key_order(const i64* keys) {
     }
 
     i64* work = malloc((size_t)n * sizeof(*work));
+    if (!work) array_size_error(n, 1);
     i64 *from = order, *to = work;
     for (int shift = 0; shift < 64; shift += 8) {
         if (!(varying >> shift & 255)) continue;
@@ -611,6 +650,7 @@ RT i64 spell_rangesum(i64* data, i64 lo, i64 hi, i64 inclusive) {
     uint64_t* sums = (uint64_t*)*cache;
     if (!sums) {
         sums = malloc(((size_t)n + 1) * sizeof(*sums));
+        if (!sums) array_size_error(n, 1);
         sums[0] = 0;
         for (i64 i = 0; i < n; i++) sums[i + 1] = sums[i] + (uint64_t)data[i];
         *cache = (uintptr_t)sums;
@@ -865,6 +905,7 @@ RT void* spell_str_append(Str* str, Str* suffix) {
         i64 cap = len < 12 ? 24 : len * 2;
         size_t prefix = cache_bytes();
         void* raw = realloc(array_block(header_of(data)), prefix + sizeof(ArrayHeader) + (size_t)cap);
+        if (!raw) array_size_error(cap, 1);
         ArrayHeader* h = (ArrayHeader*)((char*)raw + prefix);
         h->cap = cap;
         str->chars = data = (char*)(h + 1);
@@ -939,7 +980,11 @@ RT i64 spell_str_count(char* chars, char* needle) {
 RT void* spell_str_replace(char* chars, char* old, char* replacement) {
     i64 n = header_of(chars)->len, m = header_of(old)->len, r = header_of(replacement)->len;
     i64 count = spell_str_count(chars, old);
-    char* result = block_alloc(n + count * (r - m), 1, 0);
+    i64 grown, size;
+    if (__builtin_mul_overflow(count, r - m, &grown) || __builtin_add_overflow(n, grown, &size)) {
+        array_size_error(count, r - m);
+    }
+    char* result = block_alloc(size, 1, 0);
     char* dest = result;
     if (m == 0) {
         memcpy(dest, replacement, (size_t)r);
@@ -967,7 +1012,8 @@ RT void* spell_str_replace(char* chars, char* old, char* replacement) {
 RT void* spell_str_mul(char* chars, i64 count) {
     i64 n = header_of(chars)->len;
     if (count <= 0 || n == 0) return spell_str_alloc(block_alloc(0, 1, 0));
-    i64 total = n * count;
+    i64 total;
+    if (__builtin_mul_overflow(n, count, &total)) array_size_error(n, count);
     char* result = block_alloc(total, 1, 0);
     memcpy(result, chars, (size_t)n);
     for (i64 filled = n; filled < total;) {
@@ -1218,10 +1264,7 @@ RT void* spell_read_stdin_chars(void) {
 
 // ---- --debug と実行モード ----
 //
-// 提出モードの IR（文字列定数の番号や宣言の順）を変えないよう、末尾にまとめる。
-// 出力器が定義する。実行位置の書き込み先（実行モードでは親と共有するメモリ）と利用者のファイル名
-extern RunLocation* spell_location;
-extern const char spell_user_file[];
+// 提出モードの IR（文字列定数の番号や宣言の順）を変えないよう、末尾にまとめる
 
 // 位置つきの実行時エラー。prelude・標準ライブラリ内なら呼び出し元の行も出す
 RT NORETURN void spell_debug_error(i64 kind, const char* file, i64 line, i64 from_prelude) {

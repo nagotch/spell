@@ -122,6 +122,12 @@ void asm_emit_tuple_alloc_report(void);
 // asm_runtime_error.c
 void asm_emit_byte_list(const char* bytes, int len);
 void asm_rt_dbg_reset(void);
+// 配列の確保の検査。失敗したら「配列が大きすぎます」で終了する。
+// limit は rax の要素数（幅 es）の上限（rcx を壊す）、alloc は直前の確保が返した
+// rax が 0 でないこと、fail は要素数 count_reg × times_reg の失敗の分岐先
+void asm_emit_array_limit_check(int es);
+void asm_emit_array_alloc_check(const char* count_reg);
+void asm_emit_array_size_fail(const char* count_reg, const char* times_reg);
 void asm_emit_run_location(Token* tok, bool from_prelude, const char* file);
 void asm_emit_location_frame(int offset, bool restore);
 int asm_rt_new_dbg_site(Node* node, bool from_prelude, const char* file, DbgSiteKind kind);

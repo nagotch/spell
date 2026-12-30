@@ -739,6 +739,11 @@ class array<T> {
     def __mul__(ro self, n: int) -> [T] {
         m = self.len;
         if m == 0 { return []; }
+        # 要素数が int を超える繰り返しは、掛ける前に止める
+        if n > 9223372036854775807 / m {
+            eprint(f"エラー: 配列が大きすぎます（要素数 {m}×{n}）")
+            exit(1)
+        }
         r: [T] = [self[0]; m * n];
         if m == 1 { return r; }
         base = 0;

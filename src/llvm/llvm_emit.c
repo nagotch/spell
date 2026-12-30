@@ -3763,6 +3763,10 @@ void codegen_llvm(Function* prog, FILE* out, const char* source_text) {
             "@spell_location = internal global ptr @spell_location_buf\n"
             "@spell_user_line = internal alias i32, "
             "getelementptr inbounds (i8, ptr @spell_location_buf, i64 4)\n");
+    } else {
+        // 配列の確保の失敗が読む。提出モードは実行位置を持たない
+        buf_puts(&out_globals, "@spell_user_file = internal constant [1 x i8] zeroinitializer\n"
+            "@spell_location = internal global ptr null\n");
     }
     buf_printf(&out_globals, "@spell_rangesum_enabled = internal constant i8 %d\n",
         layout_rangesum_cache_active() ? 1 : 0);

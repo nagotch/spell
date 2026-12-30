@@ -342,6 +342,7 @@ static void emit_rt_copy_array(void) {
     printf(".Lrt_cf_alloc:\n");
     printf("lea rdi, [r13+%d]\n", header);
     printf("call malloc\n");
+    asm_emit_array_alloc_check("r12");
     emit_array_header_init("rax", "r12", "r12");
     printf("lea rdi, [rax+%d]\n", header);
     printf("test r13, r13\n");
@@ -372,6 +373,7 @@ static void emit_rt_copy_array(void) {
     printf("lea r14, [r12*%d]\n", word);
     printf("lea rdi, [r14+%d]\n", header);
     printf("call malloc\n");
+    asm_emit_array_alloc_check("r12");
     printf("mov r13, rax\n");
     // コピーはキャッシュを引き継がない（ヘッダ初期化で 0）
     emit_array_header_init("r13", "r12", "r12");
