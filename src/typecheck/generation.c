@@ -355,6 +355,7 @@ typedef struct {
     IntSet* slots;   // 調べる値を持つスロット（途中で借りた一時スロットを含む）
     bool grew;
     bool unsafe;
+    bool allow_rw;
 } GenCopyUse;
 
 static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu);
@@ -393,6 +394,11 @@ static bool gen_copy_call_ok(Node* e, Node* parent) {
 
 static void gen_copy_use(Node* e, Node* parent, GenCopyUse* cu) {
     if (parent && parent->kind == ND_ASSIGN && parent->left_child == e) {
+        if (cu->allow_rw && e->name
+                && (!parent->bind_real || !parent->right_child
+                    || !type_strict_equals(e->type, parent->right_child->type))) {
+            cu->unsafe = true;
+        }
         return;
     }
     if (parent && parent->kind == ND_ASSIGN && parent->right_child == e && parent->no_bind_copy
@@ -404,6 +410,10 @@ static void gen_copy_use(Node* e, Node* parent, GenCopyUse* cu) {
         return;
     }
     if (parent && parent->kind == ND_VCOPY) {
+        return;
+    }
+    if (cu->allow_rw && parent && parent->kind == ND_UNARY && parent->op.unop == OP_ADDR
+            && parent->borrow_addr) {
         return;
     }
     if (parent && parent->kind == ND_MEMBER && !parent->func && gen_flat_type(parent->type)) {
@@ -451,11 +461,11 @@ static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu) {
 }
 
 // スロット off が持つ値クラスの複製を、そのスロットだけが指し続けるか
-static bool gen_copy_owned_slot(Function* fn, int off, Type* type) {
+static bool gen_copy_owned_slot(Function* fn, int off, Type* type, bool allow_rw) {
     if (!gen_flat_value_class(type)) {
         return false;
     }
-    GenCopyUse cu = { fn, NULL, true, false };
+    GenCopyUse cu = { .fn = fn, .grew = true, .allow_rw = allow_rw };
     iset_add(&cu.slots, off);
     while (cu.grew && !cu.unsafe) {
         cu.grew = false;
@@ -467,6 +477,10 @@ static bool gen_copy_owned_slot(Function* fn, int off, Type* type) {
         free(s);
     }
     return !cu.unsafe;
+}
+
+bool rw_value_class_slot(Function* fn, int off, Type* type) {
+    return gen_copy_owned_slot(fn, off, type, true);
 }
 
 // ---- 走査1: 保持変数の登録と束縛の分類 ----
@@ -481,7 +495,8 @@ static void gen_record_bind(GenScan* gs, Node* assign, GenHolder* h) {
         return;
     }
     bool is_gen = gen_is_generation_expr(rhs)
-        || (rhs && rhs->kind == ND_VCOPY && !h->global && gen_copy_owned_slot(gs->fn, h->off, h->type));
+        || (rhs && rhs->kind == ND_VCOPY && !h->global
+            && gen_copy_owned_slot(gs->fn, h->off, h->type, false));
     if (is_gen) {
         h->has_gen_bind = true;
     } else {
@@ -1631,6 +1646,12 @@ static void gen_analysis_fn(Function* fn) {
                 h->disqualified = true;
                 continue;
             }
+            int i = layout_param_index(h->off);
+            if (h->is_param && i >= 0 && i < fn->nparams && i < MAX_PARAMS
+                    && h->off == layout_param_offset(i) && (fn->rw_exclusive >> i & 1)) {
+                h->disqualified = true;
+                continue;
+            }
         }
     }
     // 交換相手から所有を受け取れる。片側が追跡外なら、追跡できる
@@ -1666,7 +1687,7 @@ static void gen_analysis_fn(Function* fn) {
             int i = layout_param_index(h->off);
             if (h->is_param && !h->has_other_bind && i >= 0 && i < fn->nparams && i < MAX_PARAMS
                     && h->off == layout_param_offset(i) && fn->param_borrow[i] == BORROW_NONE
-                    && gen_copy_owned_slot(fn, h->off, h->type)) {
+                    && gen_copy_owned_slot(fn, h->off, h->type, false)) {
                 DropVar* dv = calloc(1, sizeof(DropVar));
                 dv->offset = h->off;
                 dv->type = h->type;

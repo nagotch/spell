@@ -663,6 +663,12 @@ static bool root_drop_blocked(AnnotScan* as, bool global, int off, char* name, i
     return root_is_pinned(as, global, off, name, len);
 }
 
+static bool rw_owns_slot(AnnotScan* as, int offset) {
+    int i = layout_param_index(offset);
+    return i >= 0 && i < as->fn->nparams && i < MAX_PARAMS
+        && offset == layout_param_offset(i) && (as->fn->rw_exclusive >> i & 1);
+}
+
 // 場所（代入・append の対象）を根まで辿る。ND_INDEX とフィールド
 // アクセス（メソッド参照でない ND_MEMBER）だけを降りる。経路に
 // メンバを含むかどうかを has_member に返す
@@ -796,7 +802,7 @@ static void drop_old_str(Node* n, AnnotScan* as) {
     Node* t = n->left_child;
     if (!str_consumes_target(n->right_child)
             && (t->kind == ND_GVAR ? global_droppable(t->name, t->len)
-                : iset_has(as->drop_slots, t->offset))) {
+                : (iset_has(as->drop_slots, t->offset) || rw_owns_slot(as, t->offset)))) {
         n->drop_old = true;
         // codegen は対象の型で解放ヘルパを選ぶ。合成した代入は型が空のことがある
         if (!is_str_type(t->type)) {
@@ -1122,7 +1128,8 @@ static void annot_scan(Node* n, AnnotScan* as) {
             if (root_drop_blocked(as, false, t->offset, NULL, 0)) {
                 n->drop_veto = true;
                 n->drop_old = false;
-            } else if (!n->drop_veto && iset_has(as->drop_slots, t->offset)) {
+            } else if (!n->drop_veto && (iset_has(as->drop_slots, t->offset)
+                    || rw_owns_slot(as, t->offset))) {
                 n->drop_old = true;
                 n->drop_depth = array_depth(t->type);
                 if (!t->type || t->type->kind == TY_UNKNOWN) {
@@ -1174,6 +1181,7 @@ static void annot_scan(Node* n, AnnotScan* as) {
                         && (has_member
                             ? place_root_local_ok(as, root->offset)
                             : (iset_has(as->drop_slots, root->offset)
+                                || rw_owns_slot(as, root->offset)
                                 || array_method_self_root_ok(as, root)))) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
@@ -3054,6 +3062,7 @@ void drop_analysis(Function* prog) {
         ts.fn = fn;
         taint_scan_list(fn->body, &ts);
     }
+    rw_drop_analysis(prog);
     for (Function* fn = prog; fn; fn = fn->next) {
         if (!fn_body_checked(fn)) {
             continue;

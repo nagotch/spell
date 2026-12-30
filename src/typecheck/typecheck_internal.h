@@ -53,6 +53,8 @@ void error_node(Node* node, char* fmt, ...);
 bool is_str_type(Type* t);
 bool can_print_int_directly(Function* conversion);
 bool fn_body_checked(Function* fn);
+void rw_drop_analysis(Function* prog);
+bool rw_value_class_slot(Function* fn, int off, Type* type);
 bool tok_in_src(Token* tok);
 bool tuple_inline_eligible(Type* t);
 Function* find_callable(Class* klass, char* name, int len);

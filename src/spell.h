@@ -1201,6 +1201,8 @@ struct Function {
     // 型シグネチャには含めない（呼び出し側に印が無いため解決には
     // 使えない。ro / rw だけが違う定義は重複定義になる）
     int param_borrow[MAX_PARAMS];
+    // 呼び出し元の場所が排他的に所有し、付け替え時に解放できる rw 引数。
+    uint64_t rw_exclusive;
     // ASM のみ。証明済みの通常配列引数から入口コピーと所有を除く。
     uint64_t implicit_ro_params;
     // 型検査が使う一時スロットの次のオフセット。

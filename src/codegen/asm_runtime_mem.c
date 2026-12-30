@@ -267,6 +267,8 @@ void emit_free_value_call(Type* t, int depth) {
         emit_free_tuple_call(t);
     } else if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
         emit_free_atuple_call(t);
+    } else if (type_is_value_class(t)) {
+        emit_free_inst_call(layout_class(t));
     } else {
         emit_free_array_call(depth);
     }

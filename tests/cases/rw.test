@@ -520,3 +520,88 @@ print(replace(s), s)
 --- out
 hi! hi
 
+=== overwrite-owned-values
+--- run
+value class Row:
+    xs: [str]
+    def __init__(self, s: str):
+        self.xs = [s]
+
+def set_row(rw rows: [[[str]]], i: int, j: int):
+    rows[i] = rows[j]
+    rows[i][0] = rows[i][0]
+    rows[i][0][0] = rows[i][0][0] + "!"
+
+def set_text(rw s: str):
+    s = s
+    s = s + "!"
+
+def replace(rw row: Row, s: str):
+    row = row
+    row = Row(s)
+
+def step(rw a: [int], n: int):
+    a = a
+    a = [a[0] + n]
+
+def forward(rw a: [int]):
+    step(a, 3)
+
+def main():
+    rows = [[["a"]], [["b"]]]
+    set_row(rows, 0, 1)
+    set_row(rows, 1, 1)
+    print(rows[0][0][0], rows[1][0][0])
+    s = "hello" + " world"
+    held = s
+    set_text(s)
+    print(held, s)
+    r = Row("old")
+    independent = r
+    replace(r, "new")
+    print(independent.xs[0], r.xs[0])
+    a = [2]
+    forward(a)
+    print(a[0])
+--- out
+b! b!
+hello world hello world!
+old new
+5
+
+=== overwrite-overlapping-borrows
+--- run
+def replace(rw a: [[int]], rw row: [int]):
+    a = [[9]]
+    print(row[0], a[0][0])
+    row = [7]
+
+def same(rw a: [int], rw b: [int]):
+    a = [6]
+    b[0] += 1
+
+def change(rw a: [int]):
+    a = [a[0] + 10]
+
+def main():
+    g = [[1], [2]]
+    replace(g, g[1])
+    print(g[0][0])
+    a = [1]
+    same(a, a)
+    print(a[0])
+    for row in [[3], [4]]:
+        change(row)
+        print(row[0])
+    h = [[11], [22]]
+    for row in h:
+        change(row)
+    print(h[0][0], h[1][0])
+--- out
+2 9
+9
+7
+13
+14
+21 32
+
