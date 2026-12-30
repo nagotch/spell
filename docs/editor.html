@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>エディタ連携 — spell</title>
-<meta name="description" content="spell の言語サーバー spell-lsp と、NeoVim での使い方です。">
+<meta name="description" content="spell の言語サーバー spell-lsp の機能と、NeoVim・Helix・Zed での設定です。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -34,8 +34,11 @@
   <p class="side-h">このページ</p>
   <ul class="side-list">
     <li><a href="#s01">spell-lsp</a></li>
-    <li><a href="#s02">NeoVim の設定</a></li>
-    <li><a href="#s03">制限事項</a></li>
+    <li><a href="#s02">機能</a></li>
+    <li><a href="#s03">NeoVim の設定</a></li>
+    <li><a href="#s04">Helix の設定</a></li>
+    <li><a href="#s05">Zed の設定</a></li>
+    <li><a href="#s06">制限事項</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -57,6 +60,7 @@
   言語サーバー <code>spell-lsp</code> が、コンパイラの診断をエディタへ返します。
   関数やメソッドのホバーでは、署名と <a href="reference.html#s07-doc"><code>#[doc]</code></a> の説明を確認できます。
   ユーザー定義の関数やメソッドには計算量の内訳も表示します。
+  定義ジャンプや改名、インレイヒント、修正案にも対応します。
 </p>
 
 <h2 id="s01"><span class="no">01</span>spell-lsp</h2>
@@ -77,11 +81,74 @@
 cp src/spell-lsp src/prelude.sp ~/.local/bin/
 cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブラリ</pre>
 
-<h2 id="s02"><span class="no">02</span>NeoVim の設定</h2>
+<h2 id="s02"><span class="no">02</span>機能</h2>
+<table>
+  <tr><th>機能</th><th>内容</th></tr>
+  <tr><td>診断</td><td>構文エラー・型エラー・未定義の読み・未使用変数の警告</td></tr>
+  <tr><td>ホバー</td><td>署名、<code>#[doc]</code> の説明、型、ユーザー定義の関数の計算量</td></tr>
+  <tr><td>補完・シグネチャヘルプ</td><td><code>.</code> の後のメソッドとフィールド、スコープ内の名前、呼び出しの引数</td></tr>
+  <tr><td>意味ハイライト</td><td>クラス・関数・メソッド・引数・変数・フィールドの色分け</td></tr>
+  <tr><td>インレイヒント</td><td><code>rw</code> 渡しになる引数に <code>rw</code>。推論型は設定で有効にする</td></tr>
+  <tr><td>修正案（quickfix）</td><td><code>rw</code> の追加、<code>a := a</code> の挿入、綴り候補への置き換え、未使用変数の <code>_</code> 始まりへの改名</td></tr>
+  <tr><td>計算量（codeLens）</td><td>各 <code>def</code> の上に最悪計算量。実行すると内訳を表示する</td></tr>
+  <tr><td>定義ジャンプ</td><td>利用者のコード、import したモジュール、<code>prelude.sp</code> と <code>std/</code> の定義</td></tr>
+  <tr><td>ハイライト・参照・改名</td><td>開いているファイルの中の同じ名前（同じ解決先）</td></tr>
+  <tr><td>ドキュメントシンボル</td><td>関数・クラス・メソッド・enum・グローバルのアウトライン</td></tr>
+</table>
+
+<h3 id="search-インレイヒントの設定">インレイヒントの設定</h3>
 <p>
-  リポジトリの <code>tools/neovim/</code> に、ファイルタイプ検出とシンタックスハイライト、
-  サーバー起動のスニペットが入っています。起動スニペットの中身はこれだけです。
-  この中身を <code>init.lua</code> 等へ貼って使います。
+  <code>initializationOptions</code> か <code>workspace/didChangeConfiguration</code> で切り替えます
+  （<code>didChangeConfiguration</code> では <code>spell</code> か <code>spell-lsp</code> の下に置いても同じです）。
+  既定では <code>rw</code> の表示だけが有効です。
+</p>
+<pre class="plain">{ "inlayHints": { "rwArguments": true, "types": false } }</pre>
+
+<h3 id="search-修正案と改名">修正案と改名</h3>
+<p>
+  修正案は、コンパイラが診断と一緒に組み立てた編集です。クラスのインスタンスを受け取る引数では、
+  <code>b := b</code> を挿入しても参照が指す中身は同じなので、書き込みは呼び出し元にも届きます
+  （修正案の題名にもそう表示します）。
+</p>
+<p>
+  改名は、書き換えた本文を解析し直し、名前の指す先と診断が変わらないときだけ編集を返します。
+  <code>prelude.sp</code>・<code>std/</code>・別のファイルで定義した名前は改名できません。
+</p>
+
+<h2 id="s03"><span class="no">03</span>NeoVim の設定</h2>
+<p>
+  リポジトリの <code>tools/neovim/</code> に、ファイルタイプ検出・構文ハイライト・字下げと、
+  サーバーの設定が入っています。NeoVim 0.11 以降は、<code>init.lua</code> に次の2行を書きます。
+  インレイヒントと codeLens はここで有効になります。
+</p>
+
+<figure class="code">
+  <figcaption>INIT.LUA（NEOVIM 0.11 以降）</figcaption>
+<pre>vim.opt.runtimepath:prepend('/path/to/spell/tools/neovim')
+vim.lsp.enable('spell')</pre>
+</figure>
+
+<p>
+  設定の本体は <code>tools/neovim/lsp/spell.lua</code> です。推論型のヒントも出すときは、
+  <code>vim.lsp.enable</code> の前に上書きします。
+</p>
+
+<figure class="code">
+  <figcaption>INIT.LUA — 推論型のヒントを有効にする</figcaption>
+<pre>vim.lsp.config('spell', {
+  init_options = { inlayHints = { types = true } },
+})</pre>
+</figure>
+
+<p>
+  定義ジャンプは <code>&lt;C-]&gt;</code>、参照は <code>grr</code>、改名は <code>grn</code>、修正案は <code>gra</code>、
+  アウトラインは <code>gO</code> です（NeoVim の既定の割り当て）。カーソル行の計算量の内訳は
+  <code>:lua vim.lsp.codelens.run()</code> で表示します。
+</p>
+<p>
+  0.10 以前のように <code>vim.lsp.start</code> で起動する場合は、<code>tools/neovim/spell-lsp.lua</code> の
+  中身を <code>init.lua</code> へ貼ります。起動部分はこれだけです。上の2行とはどちらか一方を使ってください
+  （両方を書くとサーバーが2つ起動します）。
 </p>
 
 <figure class="code">
@@ -110,12 +177,151 @@ vim.api.nvim_create_autocmd('FileType', {
   シンタックスハイライトは <code>tools/neovim/syntax/spell.vim</code> にあります。
 </p>
 
-<h2 id="s03"><span class="no">03</span>制限事項</h2>
+<h2 id="s04"><span class="no">04</span>Helix の設定</h2>
+<p>
+  <code>~/.config/helix/languages.toml</code> に言語とサーバーを登録します。<code>*.sp</code> は
+  組み込みの SourcePawn も使う拡張子なので、優先される <code>glob</code> で指定します。
+</p>
+
+<figure class="code">
+  <figcaption>LANGUAGES.TOML</figcaption>
+<pre>[language-server.spell-lsp]
+command = "spell-lsp"
+config = { inlayHints = { rwArguments = true, types = false } }
+
+[[language]]
+name = "spell"
+scope = "source.spell"
+file-types = [{ glob = "*.sp" }]
+roots = []
+comment-token = "#"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["spell-lsp"]</pre>
+</figure>
+
+<p>インレイヒントの表示は <code>~/.config/helix/config.toml</code> で有効にします。</p>
+
+<figure class="code">
+  <figcaption>CONFIG.TOML</figcaption>
+<pre>[editor.lsp]
+display-inlay-hints = true</pre>
+</figure>
+
+<p class="note">
+  Helix 25.07 で確認しています。Helix 向けの構文ハイライトはありません。
+  codeLens は表示されないので、計算量はホバーで確認します。
+</p>
+
+<h2 id="s05"><span class="no">05</span>Zed の設定</h2>
+<p>
+  Zed は、知らない言語の言語サーバーを設定ファイルだけでは追加できず、拡張が必要です。
+  拡張には tree-sitter の文法も要りますが spell 専用の文法はまだ無いので、次の最小の拡張では
+  Python の文法を借ります。4つのファイルを1つのフォルダに作り、
+  コマンド <code>zed: install dev extension</code> でそのフォルダを選びます（Rust が必要です）。
+</p>
+
+<figure class="code">
+  <figcaption>EXTENSION.TOML</figcaption>
+<pre>id = "spell"
+name = "spell"
+version = "0.0.1"
+schema_version = 1
+authors = ["you"]
+description = "spell language server (spell-lsp)"
+
+[language_servers.spell-lsp]
+name = "spell-lsp"
+languages = ["spell"]
+
+[grammars.python]
+repository = "https://github.com/tree-sitter/tree-sitter-python"
+commit = "293fdc02038ee2bf0e2e206711b69c90ac0d413f"</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>LANGUAGES/SPELL/CONFIG.TOML</figcaption>
+<pre>name = "spell"
+grammar = "python"
+path_suffixes = ["sp"]
+line_comments = ["# "]</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>CARGO.TOML</figcaption>
+<pre>[package]
+name = "spell"
+version = "0.0.1"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "0.7.0"</pre>
+</figure>
+
+<figure class="code">
+  <figcaption>SRC/LIB.RS</figcaption>
+<pre>use zed_extension_api::{self as zed, settings::LspSettings};
+
+struct Spell;
+
+impl zed::Extension for Spell {
+    fn new() -&gt; Self {
+        Spell
+    }
+
+    fn language_server_command(
+        &amp;mut self,
+        _id: &amp;zed::LanguageServerId,
+        worktree: &amp;zed::Worktree,
+    ) -&gt; zed::Result&lt;zed::Command&gt; {
+        let command = worktree.which("spell-lsp").ok_or("spell-lsp が PATH にありません")?;
+        Ok(zed::Command { command, args: vec![], env: vec![] })
+    }
+
+    fn language_server_initialization_options(
+        &amp;mut self,
+        id: &amp;zed::LanguageServerId,
+        worktree: &amp;zed::Worktree,
+    ) -&gt; zed::Result&lt;Option&lt;zed::serde_json::Value&gt;&gt; {
+        Ok(LspSettings::for_worktree(id.as_ref(), worktree)?.initialization_options)
+    }
+}
+
+zed::register_extension!(Spell);</pre>
+</figure>
+
+<p>インレイヒントと意味ハイライトは <code>settings.json</code> で有効にします。</p>
+
+<figure class="code">
+  <figcaption>SETTINGS.JSON</figcaption>
+<pre>{
+  "semantic_tokens": "combined",
+  "inlay_hints": { "enabled": true },
+  "lsp": {
+    "spell-lsp": {
+      "initialization_options": { "inlayHints": { "types": false } }
+    }
+  }
+}</pre>
+</figure>
+
+<p class="note">
+  この拡張は、Rust のコードが <code>zed_extension_api</code> 0.7.0 に対してコンパイルできることまでを
+  確認しています。Zed 上での動作は未確認です。
+</p>
+
+<h2 id="s06"><span class="no">06</span>制限事項</h2>
 <ul>
   <li>診断は最大50件までです。</li>
   <li>ドキュメント同期は全文送信（Full）です。</li>
   <li>位置の列は、クライアントが交渉した位置エンコーディング（UTF-16、または <code>utf-8</code> を提示した場合はバイト単位）に合わせて返します。</li>
   <li>1 回の解析は5秒で打ち切ります。時間切れになった文書には、1行目に診断を出します。</li>
+  <li>参照と改名は開いているファイルの中だけが対象です。型パラメータと enum の変種は対象外です。</li>
+  <li>定義の本文を持たない組み込み（<code>print</code> など）には定義ジャンプできません。</li>
+  <li>VS Code 向けの拡張はありません。</li>
 </ul>
 
 <p class="note">

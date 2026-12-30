@@ -82,6 +82,11 @@
 --- script
 "$PYTHON" "$TESTS/../tools/neovim/indent_smoke.py"
 
+=== neovim-lsp-config
+# lsp/spell.lua の起動とインレイヒント・codeLens（nvim が無い環境では省略して成功する）
+--- script
+"$PYTHON" "$TESTS/../tools/neovim/lsp_config_smoke.py"
+
 === placeholder-scope-lsp
 --- script
 "$PYTHON" "$TESTS/tools/test_placeholder_scope_lsp.py"

@@ -1,7 +1,9 @@
 # spell-lsp（NeoVim 連携）
 
 spell の言語サーバー `spell-lsp` を NeoVim で使うための連携物です。
-診断、ホバー、意味ハイライト、補完、シグネチャヘルプに対応しています。
+診断、ホバー、意味ハイライト、補完、シグネチャヘルプ、インレイヒント、修正案（quickfix）、
+計算量の codeLens、定義ジャンプ、ハイライト・参照・改名、ドキュメントシンボルに対応しています。
+Helix と Zed の設定例は `docs/editor.html` にあります。
 
 ## ビルドと配置
 
@@ -21,11 +23,36 @@ cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブ�
 
 ## NeoVim の設定
 
+### NeoVim 0.11 以降（`vim.lsp.config` / `vim.lsp.enable`）
+
+`init.lua` にこの 2 行を書きます。
+
+```lua
+vim.opt.runtimepath:prepend('/path/to/spell/tools/neovim')
+vim.lsp.enable('spell')
+```
+
+このフォルダを `runtimepath` に入れると、サーバーの設定（`lsp/spell.lua`）・ファイルタイプ検出
+（`ftdetect/`）・構文ハイライト（`syntax/`）・字下げ（`indent/`）がまとめて読まれます。
+`lsp/spell.lua` はインレイヒントと codeLens を有効にし、意味ハイライトのリンクも張ります。
+推論型のヒントも出すときは、`vim.lsp.enable` の前に上書きします。
+
+```lua
+vim.lsp.config('spell', {
+  init_options = { inlayHints = { types = true } },
+})
+```
+
+### `vim.lsp.start` を使う場合
+
+下の 1〜3 を設定します。上の 2 行とはどちらか一方を使ってください（両方だとサーバーが 2 つ起動します）。
+
 1. ファイルタイプ検出: `ftdetect/spell.vim` を自分の `runtimepath` 配下の
    `ftdetect/` へコピーするか、`spell-lsp.lua` の冒頭にある
    `vim.filetype.add` の形で `*.sp` を登録します。
 2. サーバー起動: `spell-lsp.lua` の中身を `init.lua` 等へ貼ります。
    `FileType spell` で `vim.lsp.start` により `spell-lsp` が起動します。
+   インレイヒントは `vim.lsp.inlay_hint.enable(true)` で有効にします。
 3. インデント: `indent/spell.vim` を自分の `runtimepath` 配下の `indent/` へ
    コピーします。`:` 形式・`{}` 形式のどちらのブロックでも、開いた行の
    次行が1段下がり、`}` / `else` / `elif` / `|` の行で1段戻ります。
@@ -61,6 +88,35 @@ Markdown で関数・メソッドの署名と `#[doc]` の説明、変数・フ�
 識別子の補完では、スコープ内の変数、関数、クラス、標準ライブラリ、キーワードから候補を出します。
 呼び出しの `(` や `,` では、関数・メソッド・コンストラクタの署名を表示し、現在の引数を示します。
 署名には `ro`・`rw` と、`print` の `sep`・`end` などの既定値が表示されます。
+
+## インレイヒント
+
+呼び出しで `rw` 渡しになる引数の前に `rw` を表示します（記号形の `&` は使いません）。
+束縛の初回と `:=` には推論型を表示できます。既定は `rw` だけが有効で、
+`initializationOptions` か `workspace/didChangeConfiguration` の
+`{"inlayHints": {"rwArguments": true, "types": false}}` で切り替えます。
+
+## 修正案と計算量
+
+次の診断には修正案（quickfix）を返します。
+
+| 診断 | 修正案 |
+|---|---|
+| 関数内で `rw` 宣言なしにグローバルを変更した | 関数の先頭に `rw name` を追加 |
+| 無印の引数の要素を書き換えた | 仮引数を `rw name` にする／`name := name` を挿入 |
+| 未定義の名前に綴りの近い候補がある | 候補へ置き換える |
+| 未使用の変数 | `_name` へ改名 |
+
+クラスのインスタンスを受け取る引数では、`name := name` を挿入しても参照が指す中身は同じです
+（題名にそう表示します）。各 `def` の上には codeLens で最悪計算量を表示し、実行すると内訳を出します。
+
+## 定義ジャンプ・参照・改名・アウトライン
+
+定義ジャンプは利用者のコードと import したモジュールのほか、`prelude.sp` と `std/` の実ファイルにも飛びます。
+ハイライト・参照・改名は開いているファイルの中だけが対象です。改名は書き換えた本文を解析し直し、
+名前の指す先と診断が変わらないときだけ編集を返します。std / prelude と別ファイルの定義は改名できません。
+型パラメータと enum の変種は対象外で、定義の本文を持たない組み込み（`print` など）には飛べません。
+ドキュメントシンボルは本文から直接作るので、型エラーや入力途中の構文エラーがあっても返します。
 
 ## 意味ハイライト（step 141）
 
@@ -114,10 +170,12 @@ python3 tools/neovim/lsp_smoke.py [spell-lsp のパス]
 失敗があれば終了コード 1 で終わります。`python3 tests/run.py tools:lsp-smoke` でも
 実行でき、全件テスト（`tests/cases/tools.test`）に登録されています。
 診断の列（utf-8 / utf-16）・ホバー・標準ライブラリを開いたとき・相対 import・
-時間切れと連続編集、解析キャッシュ、補完、シグネチャヘルプは `python3 tests/run.py tools:lsp`
-でまとめて確認できます。
+時間切れと連続編集、解析キャッシュ、補完、シグネチャヘルプ、インレイヒント、修正案、codeLens、
+ナビゲーション、ドキュメントシンボルは `python3 tests/run.py tools:lsp` でまとめて確認できます。
 
 構文ハイライトの文字列の色付けは `python3 tools/neovim/syntax_smoke.py`
 （`python3 tests/run.py tools:neovim-syntax`）で確認します。
 字下げは `python3 tools/neovim/indent_smoke.py`
 （`python3 tests/run.py tools:neovim-indent`）で確認します。
+0.11 以降向けの `lsp/spell.lua` は `python3 tools/neovim/lsp_config_smoke.py`
+（`python3 tests/run.py tools:neovim-lsp-config`）で確認します。
