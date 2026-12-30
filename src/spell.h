@@ -732,8 +732,9 @@ struct Node {
     long val;
     double fval;
     int offset;
-    // 交換文で、添え字の基底として退避した配列の一時値。
-    bool exchange_array_base;
+    // 無名スロットへの代入で、値が一時値ならスロットが所有する（交換文が
+    // 添え字の基底として退避した配列、print が出力まで保持する配列）。
+    bool slot_owns_temp;
     Node* cond;
     Node* then;
     Node* els;

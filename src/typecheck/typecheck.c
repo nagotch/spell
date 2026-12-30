@@ -6175,6 +6175,7 @@ static Node* print_2d_array_stmt(Node* arg, Type* at) {
     Node** tail = &head;
 
     Node* asg_arr = tc_slot_assign(arr_off, arg, at, tok);
+    asg_arr->slot_owns_temp = true;
     *tail = asg_arr;
     tail = &asg_arr->next;
 
@@ -7070,6 +7071,7 @@ static Type* check_print_multi(Node* node) {
             } else if (val_is_iarr[i]) {
                 asg = tc_slot_assign(val_offs[i], bind_copy(args[i], arg_types[i]),
                                      arg_types[i], args[i]->tok);
+                asg->slot_owns_temp = true;
             } else {
                 asg = tc_slot_assign(val_offs[i],
                                      print_value_conv_expr(args[i], arg_types[i]),
@@ -7209,7 +7211,7 @@ static Node* exchange_save_receiver(Node* value, Node*** tail, Node* block) {
     Node* slot = exchange_save(value, tail);
     if (value->type->kind == TY_ARRAY) {
         // 呼び出し結果を所有するかどうかは Drop の要約確定後に決める。
-        (*entry)->exchange_array_base = true;
+        (*entry)->slot_owns_temp = true;
     } else if (value->type->kind == TY_CLASS
             && (value->kind == ND_FUNCALL || value->kind == ND_MCALL)) {
         // 生成したレシーバの寿命も、通常のクラス束縛と同じ要約と
@@ -8060,7 +8062,9 @@ static Type* check_funcall(Node* node, Type* expected) {
             int i_off = tc_temp_slot();
             Node* head = NULL;
             Node** tail = &head;
-            emit_stmt(&tail, tc_slot_assign(arr_off, node->args, at, tok));
+            Node* asg_arr = tc_slot_assign(arr_off, node->args, at, tok);
+            asg_arr->slot_owns_temp = true;
+            emit_stmt(&tail, asg_arr);
             emit_stmt(&tail, tc_slot_assign(i_off, num_node(0, tok), &ty_int, tok));
             Node* lhead = NULL;
             Node** ltail = &lhead;

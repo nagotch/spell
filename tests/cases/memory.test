@@ -1477,3 +1477,51 @@ def main():
 51
 10
 
+=== print-array-temporaries-release
+# print が無名スロットへ置く配列（sep / end 指定時の複製、使い捨ての 2 次元配列）を解放する
+--- script
+cat > p.sp <<'SP'
+def main():
+    n = in
+    a = [1] * 10
+    g = [["x"], ["y"]]
+    for i in n:
+        print(a, end=";")
+        print(g, sep=",")
+        print([[i]])
+        print([[f"{i}"]], end=";")
+        eprint([[f"{i}"]])
+SP
+for mode in "" --debug; do
+    "$SPELL" $mode -o p p.sp
+    echo 100000 | (ulimit -v 65536 && ./p >/dev/null 2>&1)
+done
+
+=== print-array-temporaries-values
+# 解放しても、配列は引数を全て評価した時点の値を出し、元の配列は残る
+--- run
+G = [1, 2]
+
+def grow() -> str:
+    rw G
+    G.append(G.len + 1)
+    return "|"
+
+def mk(i: int) -> [[str]]:
+    return [[f"{i}"], ["z"]]
+
+def main():
+    for i in 2:
+        a = [i, i]
+        print(G, a, end=grow())
+        print(mk(i), sep=",", end=";")
+        print(a if i == 0 else G, end=";")
+        print([[i]], a)
+    print(G)
+--- out
+1 2 0 0|0
+z;0 0;0 0 0
+1 2 3 1 1|1
+z;1 2 3 4;1 1 1
+1 2 3 4
+
