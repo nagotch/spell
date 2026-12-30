@@ -586,6 +586,10 @@ static bool gen_isolated_use(Node* e, const CopyPath* path, bool allow_store) {
             return parent->left_child == e;
         case ND_RETURN:
             return e == root && parent->left_child == e;
+        case ND_EXCHANGE_SLOTS:
+            // 要素を渡すのは同じ配列内の行の入れ替えだけで、別名は増えない。
+            // 変数ごとの交換は実体が別の変数へ移る
+            return e != root;
         default:
             return false;
     }

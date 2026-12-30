@@ -1730,6 +1730,24 @@ def main():
 --- out
 1000000
 
+=== drop-row-exchange-value-class-overwrite
+# 同じ配列の行を入れ替える関数でも、要素を上書きした旧値を回収する。
+--- run
+value class Item:
+    data: [int]
+
+def main():
+    xs = [[Item([0; 128])], [Item([1; 128])]]
+    for i in 300000:
+        xs[0][0] = Item([i; 128])
+    xs[0], xs[1] = xs[1], xs[0]
+    for i in 300000:
+        xs[0][0] = Item([i + 1; 128])
+    print(xs[0][0].data[0], xs[1][0].data[0])
+--- ulimit-v 65536
+--- out
+300000 299999
+
 === drop-nested-value-class-copies
 # 入れ子を持つ複製と、フィールドから作った複製を別々に回収する。
 --- run
