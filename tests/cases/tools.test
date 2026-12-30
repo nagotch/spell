@@ -72,6 +72,11 @@
 --- script
 "$PYTHON" "$TESTS/../tools/neovim/lsp_smoke.py"
 
+=== neovim-syntax
+# syntax/spell.vim の文字列の色付け（nvim が無い環境では省略して成功する）
+--- script
+"$PYTHON" "$TESTS/../tools/neovim/syntax_smoke.py"
+
 === placeholder-scope-lsp
 --- script
 "$PYTHON" "$TESTS/tools/test_placeholder_scope_lsp.py"
