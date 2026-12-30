@@ -473,8 +473,14 @@ static Slot* get_slot(int offset, char kind) {
     }
     s = &slots[slot_count++];
     *s = (Slot){.offset = offset, .kind = kind == 'b' ? 'i' : kind};
-    buf_printf(&entry_buf, "  %%s%d = alloca %s, align 8\n", offset, kind_ty(s->kind));
     return s;
+}
+
+// スロットの alloca は、使う幅がすべて決まってから entry の先頭に並べる
+static void emit_slot_allocas(Buf* out) {
+    for (int i = 0; i < slot_count; i++) {
+        buf_printf(out, "  %%s%d = alloca %s, align 8\n", slots[i].offset, kind_ty(slots[i].kind));
+    }
 }
 
 static V slot_ptr(int offset, char kind) {
@@ -3139,6 +3145,7 @@ static void finish_function(Function* fn, bool is_internal) {
     emit_signature(&out_fns, fn, true);
     // debug は現行の版と同じく、深い再帰をスタックあふれにする（末尾再帰をループにしない）
     buf_printf(&out_fns, "%s {\nL%d:\n", debug_checks ? " #8" : "", entry_label);
+    emit_slot_allocas(&out_fns);
     buf_putn(&out_fns, entry_buf.p ? entry_buf.p : "", entry_buf.n);
     buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
     buf_puts(&out_fns, "}\n\n");
