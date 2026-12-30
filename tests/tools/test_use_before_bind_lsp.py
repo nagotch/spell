@@ -21,6 +21,19 @@ ne = [1]
 print(size())
 """
 TOP_GOOD = TOP_BAD.replace("print(ne.len)\n", "")
+# 再帰するローカル def の自分の呼び出しと、case の束縛は未定義ではない
+BOUND = """enum Shape:
+    | Dot(int)
+
+def main():
+    def rec(d: int):
+        if d > 0:
+            rec(d - 1)
+    rec(3)
+    match Dot(2):
+        case Dot(m):
+            print(m)
+"""
 
 
 with LspClient(["utf-8"]) as client:
@@ -42,6 +55,9 @@ with LspClient(["utf-8"]) as client:
                                   "end": {"line": 2, "character": 8}}, errors
 
     diagnostics = client.open_and_check("file:///tmp/spell-lsp-use-before-bind-top-ok.sp", TOP_GOOD)
+    assert not [d for d in diagnostics if d.get("severity") == 1], diagnostics
+
+    diagnostics = client.open_and_check("file:///tmp/spell-lsp-use-before-bind-local.sp", BOUND)
     assert not [d for d in diagnostics if d.get("severity") == 1], diagnostics
 
 print("use-before-bind lsp: passed")

@@ -401,6 +401,11 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
         if (n->func) {
             walk_lambda_def(n);
             UndefCtx* child = undef_ctx_new(n->func, ctx);
+            // 再帰するローカル def が、本体で自分を呼ぶ束縛
+            if (n->func->local_def_self_offset && n->func->name_tok) {
+                undef_ctx_add_off(child, n->func->local_def_self_offset);
+                undef_ctx_add_name(child, n->func->name_tok->str, n->func->name_tok->len);
+            }
             undef_collect_chain(n->func->body, child);
         }
         return;
@@ -427,6 +432,14 @@ static void undef_collect_node(Node* n, UndefCtx* ctx) {
             undef_note_synthetic_unpack(n->unpack_stmt);
             for (Node* t = n->unpack_stmt->body; t; t = t->next) {
                 undef_bind_target(ctx, t, true);
+            }
+        }
+        break;
+    case ND_MATCH:
+        // `case V(a, b)` の束縛
+        for (Node* arm = n->body; arm; arm = arm->next) {
+            for (Node* b = arm->args; b; b = b->next) {
+                undef_bind_var(ctx, b, false);
             }
         }
         break;
