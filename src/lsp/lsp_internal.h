@@ -234,6 +234,22 @@ enum {
 };
 void lsp_write_section(int fd, int tag, const void* data, long len);
 
+// 本文の行頭の表。位置を何度も行・列へ直すので、要求ごとに 1 回作る
+// （lsp_features.c）。starts は呼び出し側が解放する
+typedef struct {
+    const char* text;
+    long len;
+    long* starts;
+    long lines;
+    bool utf8;
+} LineIndex;
+LineIndex lsp_line_index(const char* text, bool utf8);
+void lsp_add_range(Buf* b, const LineIndex* ix, long start, long end);
+
+// ドキュメントシンボル（lsp_outline.c）。解析を待たず本文だけから作る。
+// hierarchical でなければ SymbolInformation の平らな並びにする
+char* lsp_document_symbols(const char* text, const char* uri, bool utf8, bool hierarchical);
+
 // 本文の字句状態（lsp_lex.c）
 #define LSP_LEX_MAX 128
 typedef struct {

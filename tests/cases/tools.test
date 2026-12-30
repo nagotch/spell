@@ -174,3 +174,8 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_navigation.py"
 
+=== lsp-symbols
+# ドキュメントシンボル（型エラーや入力途中でもアウトラインを返す）
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_symbols.py"
+

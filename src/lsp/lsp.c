@@ -553,6 +553,7 @@ static void close_doc(const char* uri) {
 // 単位、false なら LSP 標準の UTF-16 単位
 static bool client_prefers_utf8;
 static bool client_supports_parameter_offsets;
+static bool client_hierarchical_symbols;
 static bool client_refreshes_hints; // workspace/inlayHint/refresh に対応している
 
 // インレイヒントの表示。`rw` で渡る実引数は既定で出し、推論型は既定で出さない
@@ -757,7 +758,8 @@ int main(void) {
         // 打鍵の直後に来て解析結果を使わないので、先に答える
         if (strcmp(method, "textDocument/didOpen") && strcmp(method, "textDocument/didChange")
                 && strcmp(method, "textDocument/completion")
-                && strcmp(method, "textDocument/signatureHelp")) {
+                && strcmp(method, "textDocument/signatureHelp")
+                && strcmp(method, "textDocument/documentSymbol")) {
             flush_dirty_docs();
         }
         if (!strcmp(method, "initialize")) {
@@ -786,6 +788,9 @@ int main(void) {
             Json* signature = json_obj_get(signature_help, "signatureInformation");
             Json* offsets = json_obj_get(json_obj_get(signature, "parameterInformation"), "labelOffsetSupport");
             client_supports_parameter_offsets = offsets && offsets->type == J_BOOL && offsets->boolean;
+            Json* symbols = json_obj_get(json_obj_get(caps, "textDocument"), "documentSymbol");
+            Json* tree = json_obj_get(symbols, "hierarchicalDocumentSymbolSupport");
+            client_hierarchical_symbols = tree && tree->type == J_BOOL && tree->boolean;
             Json* workspace = json_obj_get(caps, "workspace");
             Json* refresh = json_obj_get(json_obj_get(workspace, "inlayHint"), "refreshSupport");
             client_refreshes_hints = refresh && refresh->type == J_BOOL && refresh->boolean;
@@ -798,7 +803,7 @@ int main(void) {
                      "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},"
                      "\"codeLensProvider\":{\"resolveProvider\":false},"
                      "\"definitionProvider\":true,\"documentHighlightProvider\":true,"
-                     "\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},"
+                     "\"referencesProvider\":true,\"documentSymbolProvider\":true,\"renameProvider\":{\"prepareProvider\":true},"
                      "\"executeCommandProvider\":{\"commands\":[\"" LSP_SHOW_COMPLEXITY "\"]},");
             buf_adds(&b, lsp_semantic_tokens_capability);
             if (utf8) {
@@ -874,6 +879,18 @@ int main(void) {
                         a ? a->tokens : NULL, a ? a->ntokens : 0, client_prefers_utf8);
                 respond_result(id, result);
                 free(result);
+            }
+        } else if (!strcmp(method, "textDocument/documentSymbol")) {
+            if (id) {
+                Doc* doc = request_doc(msg);
+                if (!doc) {
+                    respond_result(id, "null");
+                } else {
+                    char* result = lsp_document_symbols(doc->text, doc->uri, client_prefers_utf8,
+                                                        client_hierarchical_symbols);
+                    respond_result(id, result);
+                    free(result);
+                }
             }
         } else if (!strcmp(method, "textDocument/inlayHint")) {
             if (id) {

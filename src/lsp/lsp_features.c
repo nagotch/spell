@@ -6,16 +6,7 @@
 
 // ===== 位置の変換 =====
 
-// 本文の行頭の表。位置を何度も行・列へ直すので、要求ごとに 1 回作る
-typedef struct {
-    const char* text;
-    long len;
-    long* starts;
-    long lines;
-    bool utf8;
-} LineIndex;
-
-static LineIndex line_index(const char* text, bool utf8) {
+LineIndex lsp_line_index(const char* text, bool utf8) {
     LineIndex ix = { text, (long)strlen(text), NULL, 1, utf8 };
     for (long i = 0; i < ix.len; i++) ix.lines += text[i] == '\n';
     ix.starts = malloc((size_t)ix.lines * sizeof(long));
@@ -44,7 +35,7 @@ static void add_position(Buf* b, const LineIndex* ix, long off) {
              lsp_col_units(ix->text, ix->starts[line], off, ix->utf8));
 }
 
-static void add_range(Buf* b, const LineIndex* ix, long start, long end) {
+void lsp_add_range(Buf* b, const LineIndex* ix, long start, long end) {
     buf_adds(b, "{\"start\":");
     add_position(b, ix, start);
     buf_adds(b, ",\"end\":");
@@ -114,7 +105,7 @@ static bool uses_name(const char* text, const char* name) {
 
 static void add_edit(Buf* b, const LineIndex* ix, long start, long end, const char* text) {
     buf_adds(b, "{\"range\":");
-    add_range(b, ix, start, end);
+    lsp_add_range(b, ix, start, end);
     buf_adds(b, ",\"newText\":");
     lsp_add_json_string(b, text);
     buf_adds(b, "}");
@@ -148,7 +139,7 @@ static void add_location(Buf* b, const LineIndex* ix, const char* uri, long star
     buf_adds(b, "{\"uri\":");
     lsp_add_json_string(b, uri);
     buf_adds(b, ",\"range\":");
-    add_range(b, ix, start, end);
+    lsp_add_range(b, ix, start, end);
     buf_adds(b, "}");
 }
 
@@ -157,7 +148,7 @@ char* lsp_definition(const char* text, const LspAnalysis* a, const char* uri, lo
     const LspDef* d = o && o->sym < a->ndefs ? &a->defs[o->sym] : NULL;
     Buf b = {0};
     if (d && d->def_start >= 0) {
-        LineIndex ix = line_index(text, utf8);
+        LineIndex ix = lsp_line_index(text, utf8);
         add_location(&b, &ix, uri, d->def_start, d->def_start + (o->end - o->start));
         free(ix.starts);
     } else if (d && d->file >= 0 && d->file < a->nfiles) {
@@ -178,14 +169,14 @@ char* lsp_document_highlight(const char* text, const LspAnalysis* a, long off, b
     Buf b = {0};
     buf_adds(&b, "[");
     if (at) {
-        LineIndex ix = line_index(text, utf8);
+        LineIndex ix = lsp_line_index(text, utf8);
         bool first = true;
         for (long i = 0; i < a->noccs; i++) {
             const LspOcc* o = &a->occs[i];
             if (o->sym != at->sym) continue;
             buf_adds(&b, first ? "{\"range\":" : ",{\"range\":");
             first = false;
-            add_range(&b, &ix, o->start, o->end);
+            lsp_add_range(&b, &ix, o->start, o->end);
             // kind: 2 = Read、3 = Write
             buf_adds(&b, o->flags & (LSP_OCC_DECL | LSP_OCC_WRITE) ? ",\"kind\":3}" : ",\"kind\":2}");
         }
@@ -201,7 +192,7 @@ char* lsp_references(const char* text, const LspAnalysis* a, const char* uri, lo
     Buf b = {0};
     buf_adds(&b, "[");
     if (at && at->sym < a->ndefs) {
-        LineIndex ix = line_index(text, utf8);
+        LineIndex ix = lsp_line_index(text, utf8);
         long def = a->defs[at->sym].def_start;
         bool first = true;
         for (long i = 0; i < a->noccs; i++) {
@@ -245,10 +236,10 @@ char* lsp_prepare_rename(const char* text, const LspAnalysis* a, long off, bool 
                          char* error, size_t size) {
     const LspOcc* o = renamable(text, a, off, error, size);
     if (!o) return NULL;
-    LineIndex ix = line_index(text, utf8);
+    LineIndex ix = lsp_line_index(text, utf8);
     Buf b = {0};
     buf_adds(&b, "{\"range\":");
-    add_range(&b, &ix, o->start, o->end);
+    lsp_add_range(&b, &ix, o->start, o->end);
     buf_adds(&b, ",\"placeholder\":");
     char name[256];
     snprintf(name, sizeof(name), "%.*s", (int)(o->end - o->start), text + o->start);
@@ -373,7 +364,7 @@ char* lsp_rename(const char* text, const LspAnalysis* a, const LspDocInfo* info,
         snprintf(error, size, "`%s` に改名すると別のものを指すか診断が変わるので、改名できません", name);
         return NULL;
     }
-    LineIndex ix = line_index(text, utf8);
+    LineIndex ix = lsp_line_index(text, utf8);
     Buf b = {0};
     buf_adds(&b, "{\"changes\":{");
     lsp_add_json_string(&b, uri);
@@ -448,7 +439,7 @@ static void unused_action(Actions* out, const LspAnalysis* a, const OneDiag* d) 
 
 char* lsp_code_actions(const char* text, const LspAnalysis* a, const char* uri, long start, long end,
                        const long (*context)[2], int ncontext, bool utf8) {
-    Actions out = { {0}, 0, text, uri, line_index(text, utf8) };
+    Actions out = { {0}, 0, text, uri, lsp_line_index(text, utf8) };
     buf_adds(&out.out, "[");
     for (int i = 0; i < a->ndiags; i++) {
         const OneDiag* d = &a->diags[i];
@@ -476,7 +467,7 @@ char* lsp_code_actions(const char* text, const LspAnalysis* a, const char* uri, 
 // 押すと内訳を見せる。クライアントがコマンドを持たなければ、
 // workspace/executeCommand でサーバーに戻り、showMessage で見せる
 char* lsp_code_lenses(const char* text, const LspAnalysis* a, const char* uri, bool utf8) {
-    LineIndex ix = line_index(text, utf8);
+    LineIndex ix = lsp_line_index(text, utf8);
     Buf b = {0};
     buf_adds(&b, "[");
     long len = (long)strlen(text);
@@ -486,7 +477,7 @@ char* lsp_code_lenses(const char* text, const LspAnalysis* a, const char* uri, b
         if (l->start < 0 || l->end > len) continue;
         buf_adds(&b, first ? "{\"range\":" : ",{\"range\":");
         first = false;
-        add_range(&b, &ix, l->start, l->end);
+        lsp_add_range(&b, &ix, l->start, l->end);
         buf_adds(&b, ",\"command\":{\"title\":");
         lsp_add_json_string(&b, l->title);
         buf_adds(&b, ",\"command\":\"" LSP_SHOW_COMPLEXITY "\",\"arguments\":[");
@@ -504,7 +495,7 @@ char* lsp_code_lenses(const char* text, const LspAnalysis* a, const char* uri, b
 
 char* lsp_inlay_hints(const char* text, const LspAnalysis* a, long start, long end, bool utf8,
                       bool rw, bool types) {
-    LineIndex ix = line_index(text, utf8);
+    LineIndex ix = lsp_line_index(text, utf8);
     Buf b = {0};
     buf_adds(&b, "[");
     bool first = true;
