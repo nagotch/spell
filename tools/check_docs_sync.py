@@ -357,7 +357,9 @@ def check_error_messages(errors, sources):
     # 既定の LLVM と、--backend=asm の両方のランタイム
     for where in ("llvm/runtime.c", "codegen/asm_runtime_error.c"):
         for text in re.findall(r'"(エラー: [^"]*)"', read(SRC / where)):
-            messages.append((f"src/{where}", text))
+            # 要素数などの実行時の値は、ドキュメントでは説明用の記号になる。
+            prefix = re.split(r"%l?[du]", text, maxsplit=1)[0].rstrip()
+            messages.append((f"src/{where}", prefix))
     for where, text in messages:
         if text in NO_PREFIX_ERRORS:
             body = text

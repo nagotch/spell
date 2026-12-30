@@ -328,6 +328,10 @@ static void emit_rt_stderr_chars(void) {
     printf("sub r12, rax\n");
     printf("jmp .Lrt_stderr_loop\n");
     printf(".Lrt_stderr_done:\n");
+    // rbx は書けた分だけ進んでいるので、戻して作業用のバイト列を解放する
+    printf("mov rdi, rbx\n");
+    printf("sub rdi, r13\n");
+    printf("call free\n");
     printf("mov rax, r13\n");
     printf("pop r13\n");
     printf("pop r12\n");

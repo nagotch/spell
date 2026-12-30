@@ -6032,13 +6032,29 @@ static Type* check_minmax(Node* node, bool is_min, Type* expected) {
 
 // ---- print の複数値・オプション形 ----
 
+// print が合成する呼び出しは、呼び先と型を持たせる。どちらかが欠けると
+// 一時値の退避が引数を「逃げる」側に倒し、文字列化した str が解放されない
+static void set_print_callee(Node* call, const char* name) {
+    call->name = (char*)name;
+    call->len = (int)strlen(name);
+    call->func = find_callable(NULL, call->name, call->len);
+    call->type = &ty_void;
+}
+
 static Node* make_print_str_call(Node* arg, Token* tok) {
     Node* out = create_node(ND_FUNCALL);
-    out->name = "print_str";
-    out->len = 9;
+    set_print_callee(out, "print_str");
     out->args = arg;
     out->tok = tok;
     return out;
+}
+
+static Node* make_str_conversion(Node* arg, Class* klass, Function* method) {
+    Node* conv = make_mcall(arg, klass, method, "__str__", 7);
+    Class* str_class = find_class("str", 3);
+    conv->type = str_class ? str_class->type : &ty_unknown;
+    conv->tok = arg->tok;
+    return conv;
 }
 
 static Node* make_putchar_call(int ch, Token* tok) {
@@ -6085,6 +6101,25 @@ static bool str_reaches_func(Type* t, int depth) {
     return false;
 }
 
+// 整数を文字列にせず直接出せるか
+static bool prints_int_directly(Type* at) {
+    if (at->kind != TY_INT) return false;
+    Class* klass = class_of(at);
+    Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
+    return method && can_print_int_directly(method);
+}
+
+static Node* make_print_int_call(Node* arg, Token* tok) {
+    Node* out = create_node(ND_FUNCALL);
+    out->name = "__rt_spell_print_int_nonl";
+    out->len = (int)strlen(out->name);
+    out->builtin = BUILTIN_PRINT_INT_NONL;
+    out->args = arg;
+    out->type = &ty_void;
+    out->tok = tok;
+    return out;
+}
+
 // print の値1個を文字列化する式を作る。
 // [int] は呼び出し側が専用経路で扱う
 static Node* print_value_conv_expr(Node* arg, Type* at) {
@@ -6107,14 +6142,7 @@ static Node* print_value_conv_expr(Node* arg, Type* at) {
     } else if (method->nparams != 1 || (method->return_type && method->return_type->kind != TY_UNKNOWN && !(method->return_type->kind == TY_CLASS && method->return_type->klass == find_class("str", 3)))) {
         error_node(arg, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", klass->len, klass->name);
     }
-    Node* conv = create_node(ND_MCALL);
-    conv->name = "__str__";
-    conv->len = 7;
-    conv->left_child = arg;
-    conv->klass = klass;
-    conv->func = method;
-    conv->tok = arg->tok;
-    return conv;
+    return make_str_conversion(arg, klass, method);
 }
 
 // print の値1個分の出力文を作る（[int] は専用経路、2次元配列は
@@ -6147,6 +6175,7 @@ static Node* print_2d_array_stmt(Node* arg, Type* at) {
     Node** tail = &head;
 
     Node* asg_arr = tc_slot_assign(arr_off, arg, at, tok);
+    asg_arr->slot_owns_temp = true;
     *tail = asg_arr;
     tail = &asg_arr->next;
 
@@ -6203,6 +6232,9 @@ static Node* print_2d_array_stmt(Node* arg, Type* at) {
 }
 
 static Node* print_multi_value_stmt(Node* arg, Type* at) {
+    if (prints_int_directly(at)) {
+        return make_print_int_call(arg, arg->tok);
+    }
     if (at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
         return print_int_array_stmt(arg);
     }
@@ -6299,12 +6331,17 @@ static Node* elem_str_expr(Node* e, Type* et, Token* tok) {
 // タプルの文字列化: `(a, b)` の形（1要素は `(a,)`）
 static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
     int off = tc_temp_slot();
+    Class* str_class = find_class("str", 3);
+    Function* add = str_class ? find_callable_arity(str_class, "__add__", 7, 2) : NULL;
+    bool can_fuse = add && add->from_prelude && !find_callable(NULL, "str", 3);
     Node* acc = str_lit_checked(tok, "(", 1);
     for (int i = 0; i < tt->count; i++) {
         Node* base = i == 0 ? tc_slot_assign(off, recv, tt, tok)
                             : tc_slot_node(off, tt, tok);
         Node* er = tuple_elem_read(base, tt, i, tok);
-        acc = str_concat(acc, elem_str_expr(er, tt->elems[i], tok), tok);
+        Node* part = elem_str_expr(er, tt->elems[i], tok);
+        can_fuse = can_fuse && er->type->kind == TY_INT && part->func && part->func->from_prelude;
+        acc = str_concat(acc, part, tok);
         if (i + 1 < tt->count) {
             acc = str_concat(acc, str_lit_checked(tok, ", ", 2), tok);
         } else if (tt->count == 1) {
@@ -6312,6 +6349,10 @@ static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
         }
     }
     acc = str_concat(acc, str_lit_checked(tok, ")", 1), tok);
+    if (can_fuse && tt->count > 0) {
+        // 整数だけのタプルは、f-string と同じ1回の確保で文字列化する。
+        acc->fstr_parts = tt->count == 1 ? 4 : 2 * tt->count + 1;
+    }
     return acc;
 }
 
@@ -6657,7 +6698,7 @@ static void debug_emit_value(Node* val, Type* at, Token* tok, Node*** tail,
             || is_class_named(klass, "frac")) {
         Function* m = find_callable_arity(klass, "__str__", 7, 1);
         if (m) {
-            emit_stmt(tail, make_eprint_str_call(make_mcall(val, klass, m, "__str__", 7), tok));
+            emit_stmt(tail, make_eprint_str_call(make_str_conversion(val, klass, m), tok));
             return;
         }
     }
@@ -6921,6 +6962,14 @@ static Type* check_debug_call(Node* node) {
 }
 
 // 位置引数が2個以上、または名前つき引数（sep / end）がある
+static void add_str_drop(DropVar** drops, int off, Type* str_type) {
+    DropVar* dv = calloc(1, sizeof(DropVar));
+    dv->offset = off;
+    dv->type = str_type;
+    dv->next = *drops;
+    *drops = dv;
+}
+
 // 組み込み print の呼び出し。各値を文字列化して print_str で
 // 出し、値の間には sep（既定は空白1文字）、最後には end
 // （既定は改行）を出す ND_BLOCK へ書き換える。オプションが
@@ -7014,28 +7063,43 @@ static Type* check_print_multi(Node* node) {
         // する
         int* val_offs = malloc(sizeof(int) * (nargs > 0 ? nargs : 1));
         bool* val_is_iarr = malloc(sizeof(bool) * (nargs > 0 ? nargs : 1));
+        bool* val_is_int = malloc(sizeof(bool) * (nargs > 0 ? nargs : 1));
         int sep_off = -1;
         int end_off = -1;
+        // str のスロットは無名なので、出力の後の解放はここで登録する
+        DropVar* str_drops = NULL;
         for (int i = 0; i < nargs; i++) {
             val_offs[i] = tc_temp_slot();
             val_is_iarr[i] = (arg_types[i]->kind == TY_ARRAY
                 && arg_types[i]->elem && arg_types[i]->elem->kind == TY_INT)
                 || is_2d_array(arg_types[i]);
+            val_is_int[i] = prints_int_directly(arg_types[i]);
             Node* asg;
-            if (val_is_iarr[i]) {
+            if (val_is_int[i]) {
+                asg = tc_slot_assign(val_offs[i], args[i], arg_types[i], args[i]->tok);
+            } else if (val_is_iarr[i]) {
                 asg = tc_slot_assign(val_offs[i], bind_copy(args[i], arg_types[i]),
                                      arg_types[i], args[i]->tok);
+                asg->slot_owns_temp = true;
             } else {
                 asg = tc_slot_assign(val_offs[i],
                                      print_value_conv_expr(args[i], arg_types[i]),
                                      str_ty, args[i]->tok);
+                add_str_drop(&str_drops, val_offs[i], str_ty);
             }
             *tail = asg;
             tail = &asg->next;
         }
         for (int k = 0; k < n_named_values; k++) {
             int off = tc_temp_slot();
-            Node* asg = tc_slot_assign(off, named_values[k], str_ty, node->tok);
+            Node* value = named_values[k];
+            // リテラルは不滅。それ以外は `__str__`（自身を共有して返す）を
+            // 通してスロットに共有を持たせる
+            if (value->lit_id <= 0) {
+                value = print_value_conv_expr(value, str_ty);
+                add_str_drop(&str_drops, off, str_ty);
+            }
+            Node* asg = tc_slot_assign(off, value, str_ty, node->tok);
             *tail = asg;
             tail = &asg->next;
             if (named_is_end[k]) {
@@ -7057,6 +7121,8 @@ static Type* check_print_multi(Node* node) {
                 stmt = print_2d_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok), arg_types[i]);
             } else if (val_is_iarr[i]) {
                 stmt = print_int_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok));
+            } else if (val_is_int[i]) {
+                stmt = make_print_int_call(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok), args[i]->tok);
             } else {
                 stmt = make_print_str_call(tc_slot_node(val_offs[i], str_ty, args[i]->tok), args[i]->tok);
             }
@@ -7067,8 +7133,10 @@ static Type* check_print_multi(Node* node) {
             ? make_print_str_call(tc_slot_node(end_off, str_ty, node->tok), node->tok)
             : make_putchar_call(10, node->tok);
         *tail = end_stmt;
+        node->scope_drops = str_drops;
         free(val_offs);
         free(val_is_iarr);
+        free(val_is_int);
     } else {
         // オプションなし: 従来どおり、値の式をそのまま出力する
         for (int i = 0; i < nargs; i++) {
@@ -7152,7 +7220,7 @@ static Node* exchange_save_receiver(Node* value, Node*** tail, Node* block) {
     Node* slot = exchange_save(value, tail);
     if (value->type->kind == TY_ARRAY) {
         // 呼び出し結果を所有するかどうかは Drop の要約確定後に決める。
-        (*entry)->exchange_array_base = true;
+        (*entry)->slot_owns_temp = true;
     } else if (value->type->kind == TY_CLASS
             && (value->kind == ND_FUNCALL || value->kind == ND_MCALL)) {
         // 生成したレシーバの寿命も、通常のクラス束縛と同じ要約と
@@ -7636,7 +7704,8 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (lower_call(node, &lowered)) {
         return lowered;
     }
-    if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_STR) {
+    if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_INT_NONL
+            || node->builtin == BUILTIN_PRINT_STR) {
         check_node(node->args);
         return &ty_void;
     }
@@ -8031,24 +8100,12 @@ static Type* check_funcall(Node* node, Type* expected) {
         if (at->kind == TY_INF) {
             // inf 型の表示は prelude の __inf_str へ寄せる
             node->args = make_inf_str_call(node->args);
-            if (is_eprint || is_debug) {
-                node->name = "__eprintln";
-                node->len = 10;
-            } else {
-                node->name = "__println";
-                node->len = 9;
-            }
+            set_print_callee(node, is_print ? "__println" : "__eprintln");
             return &ty_void;
         }
         if (at->kind == TY_FLOAT) {
             node->args = make_float_str_call(node->args);
-            if (is_eprint || is_debug) {
-                node->name = "__eprintln";
-                node->len = 10;
-            } else {
-                node->name = "__println";
-                node->len = 9;
-            }
+            set_print_callee(node, is_print ? "__println" : "__eprintln");
             return &ty_void;
         }
         if (is_print && is_2d_array(at)) {
@@ -8068,7 +8125,9 @@ static Type* check_funcall(Node* node, Type* expected) {
             int i_off = tc_temp_slot();
             Node* head = NULL;
             Node** tail = &head;
-            emit_stmt(&tail, tc_slot_assign(arr_off, node->args, at, tok));
+            Node* asg_arr = tc_slot_assign(arr_off, node->args, at, tok);
+            asg_arr->slot_owns_temp = true;
+            emit_stmt(&tail, asg_arr);
             emit_stmt(&tail, tc_slot_assign(i_off, num_node(0, tok), &ty_int, tok));
             Node* lhead = NULL;
             Node** ltail = &lhead;
@@ -8119,13 +8178,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         if (at->kind == TY_TUPLE) {
             // タプルはネイティブに文字列化する
             node->args = tuple_str_expr(node->args, at, node->tok);
-            if (is_eprint || is_debug) {
-                node->name = "__eprintln";
-                node->len = 10;
-            } else {
-                node->name = "__println";
-                node->len = 9;
-            }
+            set_print_callee(node, is_print ? "__println" : "__eprintln");
             return &ty_void;
         }
         Class* klass = class_of(at);
@@ -8140,21 +8193,8 @@ static Type* check_funcall(Node* node, Type* expected) {
             node->builtin = BUILTIN_PRINT_INT;
             return &ty_void;
         }
-        Node* conv = calloc(1, sizeof(Node));
-        conv->kind = ND_MCALL;
-        conv->name = "__str__";
-        conv->len = 7;
-        conv->left_child = node->args;
-        conv->klass = klass;
-        conv->func = method;
-        node->args = conv;
-        if (is_eprint || is_debug) {
-            node->name = "__eprintln";
-            node->len = 10;
-        } else {
-            node->name = "__println";
-            node->len = 9;
-        }
+        node->args = make_str_conversion(node->args, klass, method);
+        set_print_callee(node, is_print ? "__println" : "__eprintln");
         return &ty_void;
     }
     // キーが int の Dict はハッシュ列を持たない。std がその分岐に使う型の述語で、

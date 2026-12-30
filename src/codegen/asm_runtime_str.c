@@ -197,6 +197,7 @@ void asm_emit_rt_str_append(void) {
     printf("lea rsi, [r9+%d]\n", header);
     cg_emit_rt_call("realloc");
     printf("mov rcx, [rsp+16]\n");
+    asm_emit_array_alloc_check("rcx");
     printf("mov [rax+%d], rcx\n", layout_array_cap_offset());
     printf("add rax, %d\n", header);
     printf("mov rdi, [rsp]\n");
@@ -388,6 +389,24 @@ void asm_emit_rt_print_int(void) {
     printf("mov byte ptr [rbp-12], 0\n");
     printf("mov rdi, rsi\n");
     cg_emit_rt_call("puts");
+    printf("xor eax, eax\n");
+    printf("leave\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
+void asm_emit_rt_print_int_nonl(void) {
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス、rbp、32バイトの作業領域
+    printf("__rt_spell_print_int_nonl:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("sub rsp, 32\n");
+    emit_int_decimal_digits();
+    printf("mov byte ptr [rbp-12], 0\n");
+    printf("mov rdi, rsi\n");
+    printf("mov rsi, [rip + stdout@GOTPCREL]\n");
+    printf("mov rsi, [rsi]\n");
+    cg_emit_rt_call("fputs");
     printf("xor eax, eax\n");
     printf("leave\n");
     printf("ret\n");
@@ -1165,6 +1184,7 @@ void asm_emit_rt_str_mul(void) {
     int chars_off = str_class->fields->offset;
     int l_empty = cg_new_label();
     int l_alloc = cg_new_label();
+    int l_big = cg_new_label();
     int l_multi = cg_new_label();
     int l_loop = cg_new_label();
     int l_wrap = cg_new_label();
@@ -1183,12 +1203,15 @@ void asm_emit_rt_str_mul(void) {
     printf("jz .L%d\n", l_empty);
     printf("mov r15, r13\n");
     printf("imul r15, rsi\n");
+    // 積が収まれば確保量は回り込まないので、大きすぎる値は malloc の失敗で分かる
+    printf("jo .L%d\n", l_big);
     printf("jmp .L%d\n", l_alloc);
     printf(".L%d:\n", l_empty);
     printf("xor r15d, r15d\n");
     printf(".L%d:\n", l_alloc);
     printf("lea rdi, [r15+%d]\n", header);
     cg_emit_rt_call("malloc");
+    asm_emit_array_alloc_check("r15");
     emit_array_header_init("rax", "r15", "r15");
     printf("lea rbx, [rax+%d]\n", header);
     printf("test r15, r15\n");
@@ -1228,6 +1251,8 @@ void asm_emit_rt_str_mul(void) {
     cg_emit_pop("r12");
     cg_emit_pop("rbx");
     printf("ret\n");
+    printf(".L%d:\n", l_big);
+    asm_emit_array_size_fail("r13", "rsi");
     cg_set_stack_depth(saved_depth);
 }
 

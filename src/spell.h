@@ -413,6 +413,8 @@ typedef enum {
     BUILTIN_READ_STDIN_CHARS,
     BUILTIN_INT_TO_STR,
     BUILTIN_PRINT_INT,
+    // 改行を付けない版。複数の値を持つ print が整数を出すのに使う
+    BUILTIN_PRINT_INT_NONL,
     BUILTIN_CHAR_ARRAY_EQ,
     BUILTIN_STR_FIND,
     BUILTIN_INT_ARRAY_EQ,
@@ -730,8 +732,9 @@ struct Node {
     long val;
     double fval;
     int offset;
-    // 交換文で、添え字の基底として退避した配列の一時値。
-    bool exchange_array_base;
+    // 無名スロットへの代入で、値が一時値ならスロットが所有する（交換文が
+    // 添え字の基底として退避した配列、print が出力まで保持する配列）。
+    bool slot_owns_temp;
     Node* cond;
     Node* then;
     Node* els;

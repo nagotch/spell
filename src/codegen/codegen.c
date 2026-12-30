@@ -2216,6 +2216,7 @@ static void gen_array(Node* node) {
     printf("mov rdi, %d\n", layout_array_block_bytes(node->array_len, es));
     emit_call(label, NULL, 6, "malloc");
     printf("mov rcx, %d\n", node->array_len);
+    asm_emit_array_alloc_check("rcx");
     emit_array_header_init("rax", "rcx", "rcx");
     printf("add rax, %d\n", layout_array_header_bytes());
     // 要素の評価の間、先頭ポインタを退避しておく。全要素が単純なら push/pop を省く
@@ -2361,6 +2362,7 @@ static void gen_append(Node* node) {
     }
     printf("add rdi, %d\n", layout_array_header_bytes());
     emit_call(new_label(), NULL, 6, "malloc");
+    asm_emit_array_alloc_check("r15");
     emit_array_header_init("rax", "r15", "r14");
     if (es > layout_word_bytes()) {
         // インラインタプル要素: バイトオフセットで全ワードを写す
@@ -2531,18 +2533,19 @@ static void gen_unpack_len(Node* node) {
     emit_push("rax");
 }
 
-static void emit_newarray_clamp_len(void) {
+static void emit_newarray_clamp_len(int es) {
     // 負の長さは空配列として扱う（そのまま確保サイズの計算へ入れると
     // ヘッダの書き込みが確保領域を超えるため）
     printf("xor ecx, ecx\n");
     printf("test rax, rax\n");
     printf("cmovs rax, rcx\n");
+    asm_emit_array_limit_check(es, "rax");
     emit_push("rax");
 }
 
 static void emit_newarray_clamp_and_alloc(int es) {
     int hdr = layout_array_header_bytes();
-    emit_newarray_clamp_len();
+    emit_newarray_clamp_len(es);
     if (es == 1) {
         printf("lea rdi, [rax+%d]\n", hdr);
     } else if (es == 2 || es == 4 || es == 8) {
@@ -2574,6 +2577,7 @@ static void gen_newarray_fresh(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
@@ -2614,6 +2618,7 @@ static void gen_newarray_tuple(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
@@ -2657,6 +2662,7 @@ static void gen_newarray_vclass(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
@@ -2706,7 +2712,7 @@ static void gen_newarray(Node* node) {
     gen(node->right_child);
     emit_pop("rax");
     if (zero_fill) {
-        emit_newarray_clamp_len();
+        emit_newarray_clamp_len(es);
         printf("add rax, %d\n", hdr / es);
         printf("mov rdi, rax\n");
         if (es == 1) {
@@ -2716,6 +2722,7 @@ static void gen_newarray(Node* node) {
         }
         emit_call(label, NULL, 6, "calloc");
         emit_pop("rcx");
+        asm_emit_array_alloc_check("rcx");
         // ブロックは [cap][len][要素...]。生成時は cap = len
         emit_array_header_init("rax", "rcx", "rcx");
         printf("add rax, %d\n", hdr);
@@ -2724,6 +2731,7 @@ static void gen_newarray(Node* node) {
     }
     emit_newarray_clamp_and_alloc(es);
     emit_pop("rcx");
+    asm_emit_array_alloc_check("rcx");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "rcx", "rcx");
     emit_pop("rsi");
@@ -3109,6 +3117,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_FLOAT_TO_STR: return "__rt_spell_float_to_str";
         case BUILTIN_STR_TO_FLOAT: return "__rt_spell_str_to_float";
         case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
+        case BUILTIN_PRINT_INT_NONL: return "__rt_spell_print_int_nonl";
         case BUILTIN_PRINT_STR: return "__rt_spell_print_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
         case BUILTIN_INT_ARRAY_EQ: return "__rt_spell_int_array_eq";
@@ -6280,6 +6289,9 @@ static void emit_runtime_helpers(uint64_t used) {
     }
     if (used & (1ULL << BUILTIN_PRINT_INT)) {
         asm_emit_rt_print_int();
+    }
+    if (used & (1ULL << BUILTIN_PRINT_INT_NONL)) {
+        asm_emit_rt_print_int_nonl();
     }
     if (used & (1ULL << BUILTIN_INT_TO_STR)) {
         asm_emit_rt_int_to_str();

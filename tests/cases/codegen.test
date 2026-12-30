@@ -400,12 +400,13 @@ __rt_spell_print_int
 __rt_spell_int_to_str\|println
 
 === s217-10
+# end を指定した整数の出力も一時文字列を作らない
 --- compile noeol
 def main() { print(42, end="!"); return 0; }
 --- asm-has
-__rt_spell_int_to_str
+__rt_spell_print_int_nonl
 --- asm-lacks
-__rt_spell_print_int
+__rt_spell_int_to_str
 
 === s217-11
 --- compile noeol

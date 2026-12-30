@@ -2072,7 +2072,7 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
                 return hoist_wrap(th, s);
             }
             for (Node* c = s->body; c; c = c->next) {
-                if (!c->exchange_array_base || !temp_is_producer(c->right_child)) {
+                if (!c->slot_owns_temp || !temp_is_producer(c->right_child)) {
                     continue;
                 }
                 DropVar* drop = calloc(1, sizeof(DropVar));
