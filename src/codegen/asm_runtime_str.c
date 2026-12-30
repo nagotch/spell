@@ -197,6 +197,7 @@ void asm_emit_rt_str_append(void) {
     printf("lea rsi, [r9+%d]\n", header);
     cg_emit_rt_call("realloc");
     printf("mov rcx, [rsp+16]\n");
+    asm_emit_array_alloc_check("rcx");
     printf("mov [rax+%d], rcx\n", layout_array_cap_offset());
     printf("add rax, %d\n", header);
     printf("mov rdi, [rsp]\n");

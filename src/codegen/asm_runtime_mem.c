@@ -624,6 +624,7 @@ static void emit_rt_copy_atuple(Type* t, int id) {
         printf("add rdi, %d\n", layout_array_header_bytes());
     }
     cg_emit_rt_call("malloc");
+    asm_emit_array_alloc_check("r12");
     printf("mov r13, rax\n");
     emit_array_header_init("r13", "r12", "r12");
     printf("xor r14, r14\n");

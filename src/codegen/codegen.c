@@ -2216,6 +2216,7 @@ static void gen_array(Node* node) {
     printf("mov rdi, %d\n", layout_array_block_bytes(node->array_len, es));
     emit_call(label, NULL, 6, "malloc");
     printf("mov rcx, %d\n", node->array_len);
+    asm_emit_array_alloc_check("rcx");
     emit_array_header_init("rax", "rcx", "rcx");
     printf("add rax, %d\n", layout_array_header_bytes());
     // 要素の評価の間、先頭ポインタを退避しておく。全要素が単純なら push/pop を省く
