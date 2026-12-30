@@ -1342,3 +1342,165 @@ print(d[cur], d.len)
 3 3 1 1 2 2 3 3 3 3
 3 3 1
 
+=== pair-deep-records
+# 2 語の値を含む所有型の入れ子（クラス・enum・タプル・コンテナ）の複製と解放
+--- run
+value class Path:
+    cur: Pos2
+    hist: [Pos2]
+    tag: str
+    goal: Pos2
+
+    def step(self, d: Pos2):
+        self.cur += d
+        self.hist <- self.cur
+        self.tag += "."
+
+class Ref:
+    pairs: [(Pos2, [int])]
+    box: (int, (Pos2, str), Pos2)
+    def __init__(self):
+        self.pairs = []
+        self.box = (0, ({0, 0}, "z"), {1, 1})
+
+enum E: A(int, Pos2) | B(Pos2, int) | C((Pos2, str)) | D([Pos2], Pos2) | N
+
+def none_e() -> E:
+    return N
+
+def walk(p: Path, n: int) -> Path:
+    q := p
+    for i in n:
+        q.step(DIR4[i % 4])
+    return q
+
+def show(e: E):
+    match e:
+        case A(n, p):
+            print("A", n, p)
+        case B(p, n):
+            print("B", p, n)
+        case C(t):
+            print("C", t)
+        case D(a, p):
+            print("D", a, p)
+        case N:
+            print("N")
+
+def main():
+    base = Path({0, 0}, [], "p", {5, 5})
+    many = [walk(base, i) for i in 6]
+    copy = many
+    many[2].step({9, 9})
+    print(many[2].cur, many[2].hist, many[2].tag, copy[2].cur, copy[2].hist, copy[2].tag, base.hist.len)
+    d = Dict<int, Path>(() => Path({0, 0}, [], "", {0, 0}))
+    for i in 200:
+        d[i % 7].step({1, i % 3})
+    d2 = d
+    d[3] = many[5]
+    print(d[3].cur, d2[3].cur, d[3].hist.len, d2[3].hist.len, d[0].goal)
+    swapd = many[1]
+    many[1] = many[4]
+    many[4] = swapd
+    many[0] <-> many[5]
+    print(many.map(_.cur), many.map(_.hist.len))
+
+    r = Ref()
+    for i in 50:
+        r.pairs <- (Pos2(i, i), [i] * 3)
+    t = r.pairs
+    r.pairs[3] = ({99, 99}, [1])
+    print(r.pairs[3], t[3], r.pairs.len)
+    b = r.box
+    r.box = (1, ({2, 2}, "w"), {3, 3})
+    print(r.box, b)
+
+    es = [A(1, {1, 2}), B({3, 4}, 5), C(({6, 7}, "c")), D([{8, 8}, {9, 9}], {10, 10}), N]
+    es2 = es
+    es[0] = es[3]
+    es[1] = es[2]
+    es[3] = N
+    for e in es:
+        show(e)
+    for e in es2:
+        show(e)
+    de = Dict<int, E>(none_e)
+    for i in 300:
+        k = i % 11
+        w = i % 4
+        if w == 0:
+            de[k] = A(i, {i, k})
+        elif w == 1:
+            de[k] = C(({k, i}, f"{i}"))
+        elif w == 2:
+            de[k] = D([Pos2(i, i)] * (i % 3), {k, k})
+        else:
+            de[k] = B({i, i}, k)
+    for k in 0..11:
+        show(de[k])
+
+    state = (walk(base, 3), Pos2(1, 1), [(Pos2(2, 2), "a")])
+    keep = state
+    f = () => state[1] + state[0].cur + keep[2][0][0]
+    state = (base, {100, 100}, [])
+    print(f(), state[1], keep[0].hist, keep[2])
+
+    xs = [i for i in 100]
+    print(xs.sum(10..20), many.len)
+    nest = [(Pos2(i, i), xs[i:i + 3]) for i in 5]
+    nest[1] = ({7, 7}, [1, 2, 3, 4])
+    print(nest, xs.sum(0..100), nest[1][1].sum(0..2))
+    q = Deque<Path>(() => Path({0, 0}, [], "", {0, 0}))
+    for i in 40:
+        q <- walk(base, i % 5)
+        if q.len > 3:
+            drop <- q
+            print(drop.cur, end=" ")
+    print("")
+    hp = Heap<(int, Path)>(p => p[0])
+    for i in 30:
+        hp <- ((i * 17) % 31, walk(base, i % 6))
+    while hp:
+        k, pth = hp.pop()
+        if k % 5 == 0:
+            print(k, pth.cur, pth.hist.len)
+
+--- out
+10 10 1 0 1 1 10 10 p... 1 1 1 0 1 1 p.. 0
+1 0 29 28 5 29 0 0
+1 0 0 0 10 10 0 1 1 0 0 0 5 4 3 3 1 0
+(99 99, 1) (3 3, 3 3 3) 50
+(1, (2 2, w), 3 3) (0, (0 0, z), 1 1)
+D 8 8 9 9 10 10
+C (6 7, c)
+C (6 7, c)
+N
+N
+A 1 1 2
+B 3 4 5
+C (6 7, c)
+D 8 8 9 9 10 10
+N
+C (0 297, 297)
+D 298 298 1 1
+B 299 299 2
+C (3 289, 289)
+D 290 290 290 290 4 4
+B 291 291 5
+A 292 292 6
+C (7 293, 293)
+D  8 8
+B 295 295 9
+A 296 296 10
+3 4 100 100 1 0 1 1 0 1 (2 2, a)
+145 6
+(0 0, 0 1 2) (7 7, 1 2 3 4) (2 2, 2 3 4) (3 3, 3 4 5) (4 4, 4 5 6) 4950 3
+0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 1 1 0 1 0 0 0 0 1 0 
+0 0 0 0
+5 0 0 0
+10 1 0 5
+15 0 0 4
+20 0 1 3
+25 0 1 3
+30 1 1 2
+
