@@ -191,7 +191,7 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[11];
+    static BuiltinInfo table[12];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
@@ -214,6 +214,8 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         table[9] = (BuiltinInfo){ "__spell_str_to_float", BUILTIN_STR_TO_FLOAT, 1, { chars, NULL }, &ty_float };
         // str をどれだけ手放しても解放も書き換えもされない値にする
         table[10] = (BuiltinInfo){ "__spell_str_pin", BUILTIN_STR_PIN, 1, { NULL, NULL }, &ty_void };
+        // Dict がキーの位置を決めるときに混ぜる乱数（提出モードだけ。debug は定数 0）
+        table[11] = (BuiltinInfo){ "__spell_hash_seed", BUILTIN_HASH_SEED, 0, { NULL, NULL }, &ty_int };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
@@ -8135,6 +8137,13 @@ static Type* check_funcall(Node* node, Type* expected) {
         node->val = arg_types[0]->kind == TY_INT;
         node->args = NULL;
         return bool_type();
+    }
+    // debug と実行モードは、実行のたびに同じ動きになるよう乱数を混ぜない
+    if (spell_debug_mode && node->len == 17 && !memcmp(node->name, "__spell_hash_seed", 17)
+            && !callee && !klass && nargs == 0) {
+        node->kind = ND_NUM;
+        node->val = 0;
+        return &ty_int;
     }
     // exit は prelude 関数にはしない。spell 関数のラベル `exit` が libc の
     // exit と衝突し、ヘルパからの呼び出しが自分自身へ戻ってしまうため、

@@ -1348,3 +1348,104 @@ true 1
 8 1 2 8
 5 9 2
 
+=== dict_hash_flooding
+# 乱数を混ぜないと全部が同じ位置になるキー。固定の混ぜ方では制限時間内に終わらない
+--- run
+# 旧来の混ぜ方（掛け算1回）で全部が同じ位置になるキー
+def key(j: int) -> int:
+    y = j << 49;
+    return y ^ (y >> 32)
+
+def main():
+    n = 30000
+    d: Dict<int, int> = Dict()
+    for j in n:
+        d[key(j)] = j
+    total = 0
+    for _ in 100:
+        for j in n:
+            total += d[key(j)]
+    print(d.len, total)
+--- out
+30000 44998500000
+
+=== dict_hash_flooding_known_mix
+# 混ぜ方を知っていても、乱数を知らなければ固められない（提出モードで検査する）
+--- run
+# 乱数を混ぜなければ全部が同じ位置になるキー（混ぜ方を知っている相手を想定）
+def key(j: int, m: int, inv: int) -> int:
+    z = j << 49;
+    y = z *% inv
+    return y ^ (((y >> 32) *% m) & 4294967295)
+
+def main():
+    m = 6364136223846793005
+    inv = m
+    for _ in 6:
+        inv = inv *% (2 -% m *% inv)
+    n = 30000
+    s: Set<int> = Set()
+    for j in n:
+        s.add(key(j, m, inv))
+    hit = 0
+    for _ in 100:
+        for j in n:
+            hit += 1 if key(j, m, inv) in s else 0
+    print(m *% inv, s.len, hit)
+--- out
+1 30000 3000000
+
+=== dict_hash_seed_keeps_values_and_order
+# 乱数は Dict の内部だけで使い、__hash__ の値と反復の順序は変えない
+--- run
+def main():
+    x = 12345
+    print(x.__hash__(), (1, 2).__hash__(), "ab".__hash__())
+    d: Dict<int, int> = Dict()
+    for i in 20:
+        d[i * 7 % 20] = i
+    d.remove(3)
+    d[3] = 1
+    for k in d:
+        print(k)
+    t: Dict<(int, str), int> = Dict()
+    t[(1, "a")] += 2
+    print(t[(1, "a")], (1, "b") in t)
+--- out
+12345 -5449194188188808194 -5449194092188807426
+0
+7
+14
+1
+8
+15
+2
+9
+16
+10
+17
+4
+11
+18
+5
+12
+19
+6
+13
+3
+2 false
+
+=== dict_hash_seed_per_run
+# 提出モードは実行のたびに値が変わり、debug は 0
+--- script
+cat > a.sp <<'EOS'
+def main():
+    print(__spell_hash_seed())
+EOS
+$SPELL -o a a.sp
+x=$(./a)
+y=$(./a)
+[ "$x" != "$y" ]
+$SPELL --debug -o d a.sp
+[ "$(./d)" = 0 ]
+

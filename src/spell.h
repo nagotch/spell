@@ -454,6 +454,8 @@ typedef enum {
     // `a + b + c` をまとめた連結。引数は連結する配列の並び。
     // LLVM バックエンドの後段解析が作る
     BUILTIN_ARRAY_CONCAT,
+    // 実行ごとに変わる 64 ビット値（カーネルが起動時に渡す AT_RANDOM）
+    BUILTIN_HASH_SEED,
 } SpellBuiltin;
 
 typedef enum {

@@ -3113,6 +3113,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_STR_REV: return "__rt_spell_str_rev";
         case BUILTIN_STR_TO_INT: return "__rt_spell_str_to_int";
         case BUILTIN_STR_HASH: return "__rt_spell_str_hash";
+        case BUILTIN_HASH_SEED: return "__rt_spell_hash_seed";
         case BUILTIN_STR_MUL: return "__rt_spell_str_mul";
         case BUILTIN_STR_REPLACE: return "__rt_spell_str_replace";
         case BUILTIN_STR_JOIN: return "__rt_spell_str_join";
@@ -6228,6 +6229,9 @@ static void emit_runtime_helpers(uint64_t used) {
     }
     if (used & (1ULL << BUILTIN_INT_ARRAY_LT)) {
         asm_emit_rt_int_array_lt();
+    }
+    if (used & (1ULL << BUILTIN_HASH_SEED)) {
+        asm_emit_rt_hash_seed();
     }
     if (used & (1ULL << BUILTIN_INT_ARRAY_HASH)) {
         asm_emit_rt_int_array_hash();
