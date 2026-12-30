@@ -2982,19 +2982,16 @@ static void proj_alloc_slots(Class* kklass, int nargs, int** f_offs_out, int* vi
 }
 
 // キー構築の引数をフィールド退避スロットへ移す代入の連鎖を作る。
-// 引数の部分木は移動するだけで再検査しない。先頭を返し、
-// tail_out に連鎖の差し込み先を返す
-static Node* proj_field_assigns(Node* key, int* f_offs, Token* tok, Node*** tail_out) {
-    Node* head = NULL;
-    Node** tail = &head;
+// 引数の部分木は移動するだけで再検査しない。連鎖は tail へ
+// つなぎ、次の差し込み先を返す（引数が無ければ tail のまま）
+static Node** proj_field_assigns(Node* key, int* f_offs, Token* tok, Node** tail) {
     int i = 0;
     for (Node* a = key->args; a; a = a->next, i++) {
         Node* as = proj_slot_assign(f_offs[i], a, &ty_int, tok);
         *tail = as;
         tail = &as->next;
     }
-    *tail_out = tail;
-    return head;
+    return tail;
 }
 
 // フィールド退避スロットの読みを引数に並べた構築ノードを作る
@@ -3080,9 +3077,7 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
     int r_off = tc_temp_slot();
 
     Node* assign_d = proj_slot_assign(d_off, dict_expr, lt, tok);
-    Node** tail;
-    Node* fchain = proj_field_assigns(key, f_offs, tok, &tail);
-    assign_d->next = fchain;
+    Node** tail = proj_field_assigns(key, f_offs, tok, &assign_d->next);
     // e = d.__probe_view__(ビュー構築): 探査だけ。ヒットすれば
     // 要素番号、ミスなら -1
     Node* view = proj_key_node(key, f_offs, nargs, view_off, tok);
@@ -3696,8 +3691,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
             int e_off = tc_temp_slot();
             int r_off = tc_temp_slot();
             int k_off = tc_temp_slot();
-            Node** ftail;
-            Node* fchain = proj_field_assigns(key, f_offs, tok, &ftail);
+            Node** ftail = proj_field_assigns(key, f_offs, tok, &base_assign->next);
             // e = d.__probe_view__(ビュー構築)
             Node* view = proj_key_node(key, f_offs, nargs, view_off, tok);
             Node* probe = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
@@ -3730,7 +3724,6 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
                     "__set_entry__", 13, e_read, tok);
             check_node(store);
             Node* result = tc_slot_node(r_off, val_type, tok);
-            base_assign->next = fchain;
             *ftail = e_assign;
             e_assign->next = ifn;
             ifn->next = r_assign;

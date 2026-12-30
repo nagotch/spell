@@ -1264,3 +1264,27 @@ printf '256 1\n' > expected
 ./many_updates > actual
 diff -u expected actual
 
+=== dict-zero-arg-ctor-key
+# 引数なしのコンストラクタをキーに書いた読み取りと複合代入。
+# 射影の連鎖が途切れて、値でなく辞書そのものを返していた
+--- run
+class Home:
+    x: int
+    def __init__(self):
+        self.x = 7
+    def __eq__(ro self, o: Home) -> bool:
+        return self.x == o.x
+    def __hash__(ro self) -> int:
+        return self.x
+
+def main():
+    d = Dict<Home, int>()
+    d[Home()] = 5
+    print(d[Home()])
+    d[Home()] += 3
+    d[Home()]++
+    print(d[Home()], d.len, Home() in d)
+--- out
+5
+9 1 true
+
