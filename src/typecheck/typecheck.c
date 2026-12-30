@@ -7681,6 +7681,18 @@ static Type* check_funcall(Node* node, Type* expected) {
         *tail = node->named_args;
         node->named_args = NULL;
     }
+    if (node->len == 4 && !memcmp(node->name, "main", 4)) {
+        Function* entry = find_callable(NULL, node->name, node->len);
+        // `def main` が無いときの main は、トップレベル文を包んだ合成関数
+        if (entry && entry->is_script) {
+            error_node(node, "関数`main`は定義されていません");
+            return &ty_unknown;
+        }
+        if (entry && current_fn && current_fn->len == 12 && !memcmp(current_fn->name, "__spell_init", 12)) {
+            error_node(node, "`main`は自動で呼び出されます（トップレベルの`main()`は削除してください）");
+            return &ty_unknown;
+        }
+    }
     // 同名の定義が複数ある場合はオーバーロード解決へ
     if (count_callables(NULL, node->name, node->len) >= 2) {
         Type* arg_types[MAX_PARAMS];

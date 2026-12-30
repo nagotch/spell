@@ -1073,3 +1073,53 @@ def main():
 17
 17
 
+=== main-explicit-call
+# main は自動で呼ばれる。末尾に main() と書いた場合はその場で直し方を示す
+--- error
+def main():
+    print(1)
+
+main()
+--- message
+:4:1: エラー: `main`は自動で呼び出されます
+
+=== main-explicit-call-nested
+--- error
+def main():
+    print(1)
+
+if true:
+    for i in 2:
+        x = main()
+--- message
+:6:13: エラー: `main`は自動で呼び出されます
+
+=== main-undefined-in-script
+# def main の無いスクリプトでは、main という関数は無い
+--- error
+def f():
+    main()
+--- message
+:2:5: エラー: 関数`main`は定義されていません
+
+=== main-method-and-helper
+# 同名のメソッドと、トップレベルからの他の関数の呼び出しは対象外
+--- run
+class A:
+    def main(self):
+        print(3)
+
+def helper():
+    print(2)
+
+def main():
+    a = A()
+    a.main()
+    print(1)
+
+helper()
+--- out
+2
+3
+1
+
