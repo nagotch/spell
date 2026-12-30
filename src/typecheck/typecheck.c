@@ -7510,12 +7510,41 @@ bool can_print_int_directly(Function* conversion) {
 
 static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v, int nargs, Type* arg_types[], Type* expected);
 
+// 同じ名前と個数の関数が、引数 i の型で一致していればその型を返す
+static Type* common_param_type(Class* klass, const char* name, int len, int nargs, int i) {
+    int off = klass ? 1 : 0;
+    Type* found = NULL;
+    for (Function* fn = fn_index_bucket((char*)name, len); fn; fn = fn->name_next) {
+        if (fn->is_lambda || fn->klass != klass || fn->len != len
+                || memcmp(fn->name, name, len) || fn->nparams - off != nargs || i + off >= MAX_PARAMS) {
+            continue;
+        }
+        Type* t = fn->param_types[i + off];
+        if (!t || type_has_var(t) || (found && !type_strict_equals(found, t))) {
+            return NULL;
+        }
+        found = t;
+    }
+    return found;
+}
+
 // rw 引数に渡すクラスの添え字と、配列を書き換えるメソッドの受け手を、
-// 引数の検査より前に場所へ下ろす。後の引数や添え字の評価で受け手が
-// 動きうるときも同じで、場所は最後に取る。下ろしたら真
+// 引数の検査より前に場所へ下ろす。後の引数や添え字の評価で場所が
+// 動きうるときも同じで、値と添え字を左から順に退避し、場所は最後に取る。
+// 下ろしたら真
 static bool lower_call(Node* node, Type** result) {
     Class* klass = NULL;
     RecvLowering recv = RECV_KEEP;
+    char* callee = node->name;
+    int callee_len = node->len;
+    // クラスの構築は `__init__` の rw 引数を見る
+    if (node->kind == ND_FUNCALL && !count_callables(NULL, callee, callee_len)) {
+        klass = find_class(callee, callee_len);
+        if (klass) {
+            callee = "__init__";
+            callee_len = 8;
+        }
+    }
     if (node->kind == ND_MCALL) {
         recv = place_receiver_lowering(node->left_child, node->name, node->len, node->args);
         Type* obj = place_peek_type(node->left_child);
@@ -7530,9 +7559,9 @@ static bool lower_call(Node* node, Type** result) {
         nargs++;
     }
     unsigned rw = 0;
-    for (Function* fn = fn_index_bucket(node->name, node->len); fn; fn = fn->name_next) {
-        if (fn->is_lambda || fn->klass != klass || fn->len != node->len
-                || memcmp(fn->name, node->name, node->len) || fn->nparams - off != nargs) {
+    for (Function* fn = fn_index_bucket(callee, callee_len); fn; fn = fn->name_next) {
+        if (fn->is_lambda || fn->klass != klass || fn->len != callee_len
+                || memcmp(fn->name, callee, callee_len) || fn->nparams - off != nargs) {
             continue;
         }
         for (int i = 0; i < nargs && i + off < MAX_PARAMS; i++) {
@@ -7541,15 +7570,22 @@ static bool lower_call(Node* node, Type** result) {
             }
         }
     }
-    bool lower = recv != RECV_KEEP;
+    // lowered: 場所へ下ろす引数。stale はそのうち、後の評価で場所が動きうるもの
+    unsigned lowered = 0;
+    bool stale = false;
     int i = 0;
     for (Node* a = node->args; a; a = a->next, i++) {
-        if (i < MAX_PARAMS && (rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)
-                && place_borrow_kind(a) != BORROW_RO && !unmarked_param_root(current_fn, a)) {
-            lower = true;
+        if (i >= MAX_PARAMS || !(rw & (1u << i)) || place_borrow_kind(a) == BORROW_RO
+                || unmarked_param_root(current_fn, a)) {
+            continue;
+        }
+        bool moves = place_can_move(a) && (place_keys_may_call(a) || args_may_call(a->next));
+        if (moves || place_needs_lowering(a, PLACE_BORROW)) {
+            lowered |= 1u << i;
+            stale = stale || moves;
         }
     }
-    if (!lower) {
+    if (recv == RECV_KEEP && !lowered) {
         return false;
     }
     Lowering lw;
@@ -7566,12 +7602,15 @@ static bool lower_call(Node* node, Type** result) {
         a->next = NULL;
         bool rw_arg = i < MAX_PARAMS && (rw & (1u << i));
         bool readonly = rw_arg && unmarked_param_root(current_fn, a);
-        if (rw_arg && !readonly && place_needs_lowering(a, PLACE_BORROW)) {
-            a = place_lower(a, PLACE_BORROW, &lw);
-        } else if (hoist_receiver_args && !readonly && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF) {
-            // 引数を先に評価し、受け手の場所は最後に取る
-            Type* expected = node->len == 6 && !memcmp(node->name, "append", 6)
-                ? elem_value_type(recv_type->elem) : NULL;
+        if (i < MAX_PARAMS && (lowered & (1u << i))) {
+            place_hoist_keys(&lw, a, next);
+        } else if (!readonly && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF
+                && (hoist_receiver_args
+                    || (stale && expr_may_call(a) && !(rw_arg && place_can_move(a))))) {
+            // 引数を先に評価し、場所は最後に取る
+            Type* expected = recv != RECV_KEEP && node->len == 6 && !memcmp(node->name, "append", 6)
+                ? elem_value_type(recv_type->elem)
+                : common_param_type(klass, callee, callee_len, nargs, i);
             // クラスの添え字をまたがない退避は、この文の後で解放する
             a = place_hoist(&lw, a, expected, recv != RECV_CLASS_INDEX);
         }
@@ -7580,6 +7619,15 @@ static bool lower_call(Node* node, Type** result) {
         a = next;
     }
     *link = NULL;
+    i = 0;
+    for (link = &call->args; *link; link = &(*link)->next, i++) {
+        if (i < MAX_PARAMS && (lowered & (1u << i)) && place_needs_lowering(*link, PLACE_BORROW)) {
+            Node* next = (*link)->next;
+            (*link)->next = NULL;
+            *link = place_lower(*link, PLACE_BORROW, &lw);
+            (*link)->next = next;
+        }
+    }
     if (recv == RECV_KEYS) {
         place_hoist_keys(&lw, node->left_child, call->args);
         call->left_child = node->left_child;

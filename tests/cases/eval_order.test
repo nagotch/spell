@@ -225,3 +225,247 @@ def main():
 --- out
 41 1 40
 
+=== rw-element-later-argument-grows
+# 後ろの引数が外側の配列を伸ばしても、rw 引数への書き込みは届く
+--- run
+def put(rw row: [int], x: int):
+    row.append(x)
+
+def inc(rw v: int, d: int):
+    v += d
+
+def main():
+    gg: [[int]] = [[1]]
+    def n() -> int:
+        rw gg
+        for i in 8:
+            gg.append([i])
+        return 70
+    put(gg[0], n())
+    put(gg[0], n() + 9)
+    inc(gg[0][0], n())
+    print(gg[0], gg.len)
+    a = [5]
+    def m() -> int:
+        rw a
+        for i in 20:
+            a.append(i)
+        return 100
+    inc(a[0], m())
+    print(a[0], a.len)
+--- out
+71 70 79 25
+105 21
+
+=== rw-element-key-grows
+# 添え字の式が配列を伸ばしてもよい
+--- run
+gg: [[int]] = [[1]]
+
+def grow() -> int:
+    rw gg
+    for i in 8:
+        gg.append([i])
+    return 0
+
+def put(rw row: [int], x: int):
+    row.append(x)
+
+put(gg[grow()], 2)
+gg[grow()].append(3)
+gg[grow()] <- 4
+print(gg[0], gg.len)
+--- out
+1 2 3 4 25
+
+=== rw-argument-order
+# 値と添え字は左から順に1回ずつ評価し、場所は最後に取る
+--- run
+def two(x: int, rw row: [int], y: int):
+    row.append(x * 100 + y)
+
+def set(rw d: int, x: int):
+    d += x
+
+def inc(rw v: int) -> int:
+    v += 1
+    return v * 10
+
+def main():
+    gg: [[int]] = [[], [], [], []]
+    i = 0
+    def nx() -> int:
+        rw i
+        i += 1
+        print("eval", i)
+        return i
+    two(nx(), gg[nx()], nx())
+    print(gg[2])
+    a = [0, 0, 0]
+    k = 0
+    set(a[k], inc(k))
+    print(a, k)
+    b = [[0], [0]]
+    j = 0
+    b[j].append(inc(j))
+    print(b[0], "/", b[1], j)
+--- out
+eval 1
+eval 2
+eval 3
+103
+10 0 0 1
+0 10 / 0 1
+
+=== rw-argument-kinds
+# 配列・str・inf・ジェネリック・メソッド・コンストラクタの rw 引数
+--- run
+class Row:
+    n: int
+    def __init__(self, rw src: [int], x: int):
+        src.append(x)
+        self.n = src.len
+
+class Adder:
+    def __init__(self):
+        pass
+    def put(self, rw row: [int], x: int):
+        row.append(x)
+
+def puts(rw row: [str], s: str):
+    row.append(s)
+
+def putf(rw row: [inf], x: inf):
+    row.append(x)
+
+def gen<T>(rw row: [T], x: T):
+    row.append(x)
+
+def puta(rw row: [int], xs: [int]):
+    for x in xs:
+        row.append(x)
+
+def main():
+    gg: [[int]] = [[1]]
+    def grow() -> int:
+        rw gg
+        for i in 100:
+            gg.append([i])
+        return 7
+    def mk() -> [int]:
+        rw gg
+        for i in 100:
+            gg.append([i])
+        return [8, 9]
+    r = Row(gg[0], grow())
+    Adder().put(gg[0], grow() + 1)
+    gen(gg[0], grow() + 2)
+    puta(gg[0], mk())
+    print(r.n, gg[0])
+    ss: [[str]] = [["a"]]
+    def ms() -> str:
+        rw ss
+        for i in 100:
+            ss.append([])
+        return "s" + f"{ss.len}"
+    puts(ss[0], ms())
+    print(ss[0])
+    f: [[inf]] = [[]]
+    def mf() -> int:
+        rw f
+        for i in 100:
+            f.append([])
+        return f.len
+    putf(f[0], mf())
+    print(f[0])
+--- out
+2 1 7 8 9 8 9
+a s101
+101
+
+=== rw-argument-returns-owned
+# 下ろした呼び出しの戻り値は作りたての値として受け渡す
+--- run
+value class V:
+    xs: [int]
+    def __init__(self, xs: [int]):
+        self.xs = xs
+
+def arr(rw row: [int], x: int) -> [int]:
+    row.append(x)
+    return [x, x]
+
+def st(rw row: [int], x: int) -> str:
+    row.append(x)
+    return "v" + f"{x}"
+
+def vc(rw row: [int], x: int) -> V:
+    row.append(x)
+    return V([x])
+
+def tp(rw row: [int], x: int) -> (int, [int]):
+    row.append(x)
+    return (x, [x])
+
+def main():
+    gg: [[int]] = [[1]]
+    def grow() -> int:
+        rw gg
+        for i in 100:
+            gg.append([i])
+        return 7
+    for i in 2:
+        a = arr(gg[0], grow())
+        arr(gg[0], grow())
+        s = st(gg[0], grow())
+        st(gg[0], grow())
+        v = vc(gg[0], grow())
+        vc(gg[0], grow())
+        t = tp(gg[0], grow())
+        tp(gg[0], grow())
+        print(a, s, v.xs, t, arr(gg[0], grow()).sum)
+    print(gg[0].len)
+--- out
+7 7 v7 7 (7, 7) 14
+7 7 v7 7 (7, 7) 14
+19
+
+=== rw-dict-element-later-argument
+# クラスの添字も、後ろの引数の書き換えを済ませてから値を取る
+--- run
+def put(rw row: [int], x: int):
+    row.append(x)
+
+def main():
+    d = Dict<int, [int]>()
+    d[0] = [1]
+    def n() -> int:
+        rw d
+        d[0].append(2)
+        for i in 100:
+            d[i + 1] = [i]
+        return 70
+    put(d[0], n())
+    print(d[0])
+--- out
+1 2 70
+
+=== rw-element-later-argument-debug
+--- run
+def put(rw row: [int], x: int):
+    row.append(x)
+
+def main():
+    gg: [[int]] = [[]]
+    def new() -> int:
+        rw gg
+        gg.append([])
+        return gg.len - 1
+    for i in 40:
+        put(gg[i], new())
+    print(gg.len, gg[0], gg[39])
+--- flags
+--debug
+--- out
+41 1 40
+
