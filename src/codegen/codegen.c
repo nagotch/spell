@@ -3417,10 +3417,10 @@ static void gen_lambda(Node* node) {
         }
         printf("mov [rax + %d], rcx\n", layout_closure_capture_offset(c->env_byte_offset));
     }
-    // 捕捉はエスケープ事象。環境を組み立て終えた時点で、
-    // 捕捉された保持変数の所有フラグを落とす
     for (GenClear* gc = node->gen_clears; gc; gc = gc->next) {
-        printf("mov qword ptr [rbp-%d], 0\n", gc->flag_off);
+        if (closure_capture_escapes(node, gc->capture)) {
+            printf("mov qword ptr [rbp-%d], 0\n", gc->flag_off);
+        }
     }
     emit_push("rax");
 }

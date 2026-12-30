@@ -1652,6 +1652,38 @@ def main():
 --- out
 4000040 99 1 4 2
 
+=== drop-lambda-capture-source
+# 値捕捉が元の Dict や Box の所有を奪わない。返したラムダは写しを読み続ける。
+--- run
+value class Box:
+    data: [int]
+
+def invoke(f: fn() -> int) -> int:
+    return f()
+
+def snapshot(ro original: Dict<int, int>) -> fn() -> int:
+    d = original
+    f = () => d[1]
+    d[1] = 9
+    return f
+
+def main():
+    d = Dict<int, int>()
+    for i in 20:
+        d[i] = i
+    box = Box([3; 32])
+    kept = snapshot(d)
+    total = 0
+    for i in 200000:
+        copy = d
+        b = box
+        total += invoke(() => copy[1] + b.data[0])
+    d[1] = 10
+    print(total, kept(), d[1])
+--- ulimit-v 65536
+--- out
+800000 1 10
+
 === drop-pos2-container-elements
 # 配列代入・Deque のスロット再利用・Dict のヒットと上書き・Set の破棄
 --- run

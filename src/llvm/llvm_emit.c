@@ -1728,7 +1728,9 @@ static V gen_function_value(Node* node) {
         }
     }
     for (GenClear* clear = node->gen_clears; clear; clear = clear->next) {
-        clear_place(flag_place(clear->flag_off), 'i');
+        if (closure_capture_escapes(node, clear->capture)) {
+            clear_place(flag_place(clear->flag_off), 'i');
+        }
     }
     return closure;
 }

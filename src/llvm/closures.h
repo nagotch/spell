@@ -14,3 +14,4 @@
 //
 // optimize が偽なら、Capture.borrowed と Node.closure_release だけを付ける
 void closures_analyze(Function* prog, bool optimize);
+bool closure_capture_escapes(Node* lambda, Capture* capture);

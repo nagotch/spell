@@ -61,6 +61,7 @@ struct GenRetSite {
 typedef struct GenLambdaSite GenLambdaSite;
 struct GenLambdaSite {
     Node* lambda;         // ND_LAMBDA
+    Capture* capture;
     GenHolder* holder;
     GenLambdaSite* next;
 };
@@ -433,7 +434,8 @@ static void gen_copy_walk(Node* e, Node* parent, GenCopyUse* cu) {
     }
     if (e->kind == ND_LAMBDA) {
         for (Capture* cap = e->captures; cap; cap = cap->next) {
-            if (!cap->src_is_env && iset_has(cu->slots, cap->src_offset)) {
+            if (!cap->src_is_env && iset_has(cu->slots, cap->src_offset)
+                    && (cap->by_ref || cu->allow_rw)) {
                 cu->unsafe = true;
             }
         }
@@ -1141,25 +1143,22 @@ static void gen_scan_expr(Node* e, GenScan* gs) {
             gen_scan_place(e->right_child, gs);
             return;
         case ND_LAMBDA: {
-            {
-                for (Capture* cap = e->captures; cap; cap = cap->next) {
-                    if (cap->src_is_env) {
-                        continue;
-                    }
-                    GenHolder* h = gen_find_local(gs, cap->src_offset);
-                    if (h) {
-                        h->has_escape = true;
-                        if (cap->by_ref) {
-                            h->disqualified = true;
-                        }
-                        GenLambdaSite* s = calloc(1,
-                            sizeof(GenLambdaSite));
-                        s->lambda = e;
-                        s->holder = h;
-                        s->next = gs->lambdas;
-                        gs->lambdas = s;
-                    }
+            for (Capture* cap = e->captures; cap; cap = cap->next) {
+                GenHolder* h = cap->src_is_env ? NULL : gen_find_local(gs, cap->src_offset);
+                if (!h) {
+                    continue;
                 }
+                h->has_escape = true;
+                if (cap->by_ref) {
+                    h->disqualified = true;
+                    continue;
+                }
+                GenLambdaSite* s = calloc(1, sizeof(GenLambdaSite));
+                s->lambda = e;
+                s->capture = cap;
+                s->holder = h;
+                s->next = gs->lambdas;
+                gs->lambdas = s;
             }
             return;
         }
@@ -1763,6 +1762,7 @@ static void gen_analysis_fn(Function* fn) {
         }
         GenClear* gc = calloc(1, sizeof(GenClear));
         gc->flag_off = s->holder->flag_off;
+        gc->capture = s->capture;
         gc->next = s->lambda->gen_clears;
         s->lambda->gen_clears = gc;
     }

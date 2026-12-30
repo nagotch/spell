@@ -713,11 +713,12 @@ typedef struct {
     long coeff[AFF_MAX_ATOMS];
 } AffForm;
 
-// ラムダ生成地点で落とす所有フラグの一覧。捕捉された
-// 保持変数（generation holder）のフラグスロットのオフセットを並べる
+// ラムダ生成地点で落とす可能性のある所有フラグ。複製か借用かは
+// 後段のクロージャ解析で確定する
 typedef struct GenClear GenClear;
 struct GenClear {
     int flag_off;
+    Capture* capture;
     GenClear* next;
 };
 
