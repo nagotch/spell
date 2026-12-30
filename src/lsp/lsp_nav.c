@@ -131,7 +131,29 @@ static bool is_var_node(const Node* n) {
         && n->tok && n->tok->kind == TK_IDENT && n->name == n->tok->str && n->len == n->tok->len;
 }
 
+// 再帰するローカル def は、本体では別のスロットで自分を呼ぶ。そのスロットは
+// 外側の名前と同じ解決先にする
+typedef struct {
+    const Function* fn;
+    int slot;
+    long sym;
+} SelfAlias;
+static SelfAlias* self_aliases;
+static long nself_aliases, self_aliases_cap;
+
+static void add_self_alias(const Function* fn, int slot, long sym) {
+    if (nself_aliases == self_aliases_cap) {
+        self_aliases_cap = self_aliases_cap ? self_aliases_cap * 2 : 16;
+        self_aliases = realloc(self_aliases, (size_t)self_aliases_cap * sizeof(SelfAlias));
+    }
+    SelfAlias a = { fn, slot, sym };
+    self_aliases[nself_aliases++] = a;
+}
+
 static long local_sym(const Function* fn, int offset, const char* name, int len) {
+    for (long i = 0; i < nself_aliases; i++) {
+        if (self_aliases[i].fn == fn && self_aliases[i].slot == offset) return self_aliases[i].sym;
+    }
     bool param = false;
     for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
         param |= offset == layout_param_offset(i);
@@ -263,7 +285,12 @@ static void pre_walk(const Node* list, const Scope* s, unsigned depth) {
             if (value && value->kind == ND_LAMBDA && written_as_def(value->func)
                     && n->left_child && is_var_node(n->left_child)) {
                 long id = var_occ(n->left_child, s, flags);
-                if (id >= 0) syms[id].def.kind = LSP_SYM_FUNCTION;
+                if (id >= 0) {
+                    syms[id].def.kind = LSP_SYM_FUNCTION;
+                    if (value->func->local_def_self_offset) {
+                        add_self_alias(value->func, value->func->local_def_self_offset, id);
+                    }
+                }
             }
             break;
         }
@@ -662,15 +689,43 @@ static void unresolved_calls(Function* user_prog) {
         const Token* tok = call_names[i].tok;
         long start = tok_offset(tok);
         if (start < 0 || occ_at[start] || find_class(tok->str, tok->len)) continue;
+        // 同じ定義の実体が複数あるので、定義の名前の位置で数える
         const Function* only = NULL;
-        int count = 0;
+        bool several = false;
         for (Function* f = user_prog; f; f = f->next) {
-            if (f->is_lambda || f->klass || !f->name_tok || f->instance_of || f->len != tok->len
+            if (f->is_lambda || f->klass || !f->name_tok || f->len != tok->len
                     || memcmp(f->name, tok->str, (size_t)tok->len)) continue;
+            several |= only && only->name_tok->str != f->name_tok->str;
             only = f;
-            count++;
         }
-        if (count == 1) add_occ(start, tok->len, function_sym(only), 0);
+        if (only && !several) add_occ(start, tok->len, function_sym(only), 0);
+    }
+}
+
+// 融合などで呼び出しノードが消えた `a.map(..).sum` のようなメンバは、利用者の
+// クラスに同じ名前が無ければ、配列のメソッドの定義へ結ぶ
+static void fused_array_methods(void) {
+    Class* array = find_class("array", 5);
+    Class* ext = find_class("__array_ext", 11);
+    for (long i = 1; i < nav_len; i++) {
+        if (nav_text[i - 1] != '.' || !code_mask[i] || occ_at[i]
+                || !(isalpha((unsigned char)nav_text[i]) || nav_text[i] == '_')) continue;
+        int len = 1;
+        while (isalnum((unsigned char)nav_text[i + len]) || nav_text[i + len] == '_') len++;
+        bool user_member = false;
+        Function* method = NULL;
+        for (Function* fn = fn_index_bucket(nav_text + i, len); fn; fn = fn->name_next) {
+            if (!fn->klass || fn->len != len || memcmp(fn->name, nav_text + i, (size_t)len)) continue;
+            if (!fn->from_prelude) user_member = true;
+            else if (fn->klass == array || fn->klass == ext) method = fn;
+        }
+        for (Class* k = spell_all_classes(); k; k = k->next) {
+            if (!k->decl_tok || !in_text(k->decl_tok->str)) continue;
+            for (const Field* f = k->fields; f; f = f->next) {
+                user_member |= f->len == len && !memcmp(f->name, nav_text + i, (size_t)len);
+            }
+        }
+        if (method && !user_member) add_occ(i, len, function_sym(method), 0);
     }
 }
 
@@ -742,6 +797,7 @@ void lsp_nav_emit(int fd, Function* user_prog, const LspSemToken* tokens, long n
     }
     type_names(tokens, ntokens);
     unresolved_calls(user_prog);
+    fused_array_methods();
     finish_variables();
     type_hints();
 

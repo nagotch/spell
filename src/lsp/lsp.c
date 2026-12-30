@@ -574,6 +574,18 @@ static bool apply_settings(Json* settings) {
     return before_rw != hint_rw || before_types != hint_types;
 }
 
+// position の指すバイト位置。本文の外は -1
+static long position_offset(const char* text, Json* position) {
+    Json* line = json_obj_get(position, "line");
+    Json* column = json_obj_get(position, "character");
+    long len = (long)strlen(text);
+    if (!line || !column || line->type != J_NUM || column->type != J_NUM
+            || line->num < 0 || column->num < 0 || line->num > len || column->num > len) {
+        return -1;
+    }
+    return lsp_pos_to_offset(text, (long)line->num, (long)column->num, client_prefers_utf8);
+}
+
 // 範囲の端の位置。行末を越える列は行末へ、本文の外の行は本文の末尾へ寄せる
 static long range_offset(const char* text, Json* position, long fallback) {
     Json* line = json_obj_get(position, "line");
@@ -785,6 +797,8 @@ int main(void) {
                      "\"inlayHintProvider\":true,"
                      "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},"
                      "\"codeLensProvider\":{\"resolveProvider\":false},"
+                     "\"definitionProvider\":true,\"documentHighlightProvider\":true,"
+                     "\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},"
                      "\"executeCommandProvider\":{\"commands\":[\"" LSP_SHOW_COMPLEXITY "\"]},");
             buf_adds(&b, lsp_semantic_tokens_capability);
             if (utf8) {
@@ -905,6 +919,45 @@ int main(void) {
                     respond_result(id, result);
                     free(result);
                 }
+            }
+        } else if (!strcmp(method, "textDocument/definition")
+                || !strcmp(method, "textDocument/documentHighlight")
+                || !strcmp(method, "textDocument/references")
+                || !strcmp(method, "textDocument/prepareRename")
+                || !strcmp(method, "textDocument/rename")) {
+            if (id) {
+                Doc* doc = request_doc(msg);
+                Json* params = json_obj_get(msg, "params");
+                long off = doc ? position_offset(doc->text, json_obj_get(params, "position")) : -1;
+                char error[512] = "";
+                char* result = NULL;
+                if (off >= 0) {
+                    const LspAnalysis* a = doc_analysis(doc);
+                    if (!strcmp(method, "textDocument/definition")) {
+                        result = lsp_definition(doc->text, a, doc->uri, off, client_prefers_utf8);
+                    } else if (!strcmp(method, "textDocument/documentHighlight")) {
+                        result = lsp_document_highlight(doc->text, a, off, client_prefers_utf8);
+                    } else if (!strcmp(method, "textDocument/references")) {
+                        Json* wanted = json_obj_get(json_obj_get(params, "context"), "includeDeclaration");
+                        result = lsp_references(doc->text, a, doc->uri, off,
+                                                wanted && wanted->boolean, client_prefers_utf8);
+                    } else if (!strcmp(method, "textDocument/prepareRename")) {
+                        result = lsp_prepare_rename(doc->text, a, off, client_prefers_utf8,
+                                                    error, sizeof(error));
+                    } else {
+                        const char* name = json_str(json_obj_get(params, "newName"));
+                        LspDocInfo info = {0};
+                        lsp_doc_info(doc->uri, &info);
+                        result = lsp_rename(doc->text, a, &info, doc->uri, off, name ? name : "",
+                                            client_prefers_utf8, error, sizeof(error));
+                    }
+                }
+                if (error[0]) {
+                    respond_error(id, -32803, error); // RequestFailed
+                } else {
+                    respond_result(id, result ? result : "null");
+                }
+                free(result);
             }
         } else if (!strcmp(method, "textDocument/codeLens")) {
             if (id) {

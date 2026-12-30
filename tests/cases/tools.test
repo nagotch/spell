@@ -169,3 +169,8 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_codelens.py"
 
+=== lsp-navigation
+# 定義ジャンプ・ハイライト・参照・改名（std と import 先の定義を含む）
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_navigation.py"
+

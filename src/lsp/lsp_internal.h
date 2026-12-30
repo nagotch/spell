@@ -301,6 +301,18 @@ void lsp_add_diagnostic(Buf* b, const char* text, const struct OneDiag* d, bool 
 char* lsp_code_actions(const char* text, const LspAnalysis* a, const char* uri, long start, long end,
                        const long (*context)[2], int ncontext, bool utf8);
 
+// off の識別子の定義（Location）、同じ解決先の出現（highlight / references）
+char* lsp_definition(const char* text, const LspAnalysis* a, const char* uri, long off, bool utf8);
+char* lsp_document_highlight(const char* text, const LspAnalysis* a, long off, bool utf8);
+char* lsp_references(const char* text, const LspAnalysis* a, const char* uri, long off,
+                     bool declaration, bool utf8);
+// 改名できないときは *error に理由を返し、戻り値は NULL。改名の結果は
+// 適用後の本文を解析し直し、解決先と診断が変わらないことを確かめる
+char* lsp_prepare_rename(const char* text, const LspAnalysis* a, long off, bool utf8,
+                         char* error, size_t size);
+char* lsp_rename(const char* text, const LspAnalysis* a, const LspDocInfo* info, const char* uri,
+                 long off, const char* name, bool utf8, char* error, size_t size);
+
 // 行と列（交渉したエンコーディングの単位）をバイト位置へ。範囲外は -1
 long lsp_pos_to_offset(const char* text, long line, long column, bool utf8);
 
