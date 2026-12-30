@@ -23,25 +23,36 @@ static Class* class_of_type(Type* type) {
     return type && type->kind == TY_CLASS && type->klass ? layout_class(type) : NULL;
 }
 
-bool unbox_class(Class* klass) {
+int unbox_class_words(Class* klass) {
     if (!klass || klass->tparam_count > 0) {
-        return false;
+        return 0;
     }
     Class* origin = origin_of(klass);
     if (!origin->is_value || origin->is_enum || origin->llvm_mutated
             || class_has_lang(origin, "bool")) {
-        return false;
+        return 0;
     }
-    Field* field = klass->fields;
-    return field && !field->next && field->offset == 0 && type_is_inline_scalar(field->type);
+    // フィールドの並びはオフセット順とは限らない
+    int words = 0;
+    for (Field* field = klass->fields; field; field = field->next) {
+        if (++words > 2 || !type_is_inline_scalar(field->type)) {
+            return 0;
+        }
+    }
+    for (Field* field = klass->fields; field; field = field->next) {
+        if (field->offset != 0 && (words != 2 || field->offset != layout_word_bytes())) {
+            return 0;
+        }
+    }
+    return words;
 }
 
-bool unbox_type(Type* type) {
-    return unbox_class(class_of_type(type));
+int unbox_words(Type* type) {
+    return unbox_class_words(class_of_type(type));
 }
 
 bool unbox_is_init(const Function* fn) {
-    return is_init(fn) && unbox_class(fn->klass);
+    return is_init(fn) && unbox_class_words(fn->klass) != 0;
 }
 
 bool unbox_visited(const Function* fn) {
