@@ -174,6 +174,7 @@ void owned_collect_returns(Node* e, RetList** out);
 bool gen_is_generation_expr(Node* e);
 Node* addr_source(Node* e);
 bool param_copies(Type* pt);
+bool call_copies_value_arg(Node* call, int idx);
 Type* call_param_type(Node* call, int idx);
 void compute_summaries(Function* prog);
 uint64_t implicit_ro_str_params(const Function* fn);

@@ -1616,7 +1616,7 @@ static Node* match_stmt(void) {
             expect(":");
             arm->then = NULL;
         }
-        scope_end_collect();
+        arm->scope_vars = scope_end_collect();
         arm_cur->next = arm;
         arm_cur = arm;
     }

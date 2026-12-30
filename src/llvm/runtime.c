@@ -21,6 +21,7 @@
 #include <malloc.h>
 #endif
 #include <signal.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -613,6 +614,14 @@ RT void* spell_array_concat(void** parts, i64 count, i64 stride) {
         out += bytes;
     }
     return result;
+}
+
+// Dict の衝突攻撃対策に混ぜる値。AT_RANDOM の前半はスタック保護の canary に
+// 使われるので、後半の 8 バイトを読む
+RT i64 spell_hash_seed(void) {
+    i64 seed;
+    memcpy(&seed, (const char*)getauxval(AT_RANDOM) + 8, sizeof(seed));
+    return seed;
 }
 
 RT i64 spell_int_array_hash(i64* data) {

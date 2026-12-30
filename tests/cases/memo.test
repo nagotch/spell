@@ -7,7 +7,7 @@ memo def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1:
 ハッシュできないため、キャッシュのキーに使えません
 
 === s163-2
-# inf は __hash__ が無く Dict のキーに使えないため、memo でも不可
+# inf は memo の引数の型として受け付けない
 # （以前は memo 側だけ通って内部 Dict で落ちた）
 --- error noeol
 memo def f(x: inf) -> int { return 1; } def main() { return f(INF); }

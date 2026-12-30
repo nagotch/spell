@@ -246,7 +246,7 @@ static bool str_value_owned(Node* e) {
         case ND_RANGESUM:
             return e->val == 3 && str_value_owned(e->left_child);
         case ND_BLOCK: {
-            if (e->str_result_block) {
+            if (e->owned_result_block) {
                 return true;
             }
             Node* last = e->body;
@@ -600,7 +600,8 @@ static bool global_droppable(char* name, int len) {
     probe.name = name;
     probe.len = len;
     Type* gt = find_global_type(&probe);
-    return gt && (gt->kind == TY_ARRAY || gt->kind == TY_TUPLE || is_str_type(gt))
+    return gt && (gt->kind == TY_ARRAY || gt->kind == TY_TUPLE || is_str_type(gt)
+            || type_is_enum_class(gt))
         && !global_tuple_inline(&probe);
 }
 
@@ -628,7 +629,7 @@ static bool case_reset_freeable(char* name, int len) {
     if (gt->kind == TY_TUPLE) {
         return !global_tuple_inline(&probe);
     }
-    return type_is_value_class(gt) && !type_is_enum_class(gt);
+    return type_is_value_class(gt) || type_is_enum_class(gt);
 }
 
 void case_reset_finalize(void) {
@@ -1001,8 +1002,8 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         if (!v) {
             continue;
         }
-        if (rhs_is_owned_fresh(v) || (block->multi_snapshot && is_str_type(v->type)
-                && str_value_owned(v))) {
+        if (rhs_is_owned_fresh(v) || (block->multi_snapshot && (temp_is_producer(v)
+                || (is_str_type(v->type) && str_value_owned(v))))) {
             b->right_child = core;
             b->multi_move = true;
             b->transfer_kind = TRANSFER_OWNERSHIP;
@@ -1113,7 +1114,7 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
                 }
             }
         }
-        if (tv->type && tv->type->kind == TY_CLASS && !is_str_type(tv->type)) {
+        if (tv->type && tv->type->kind == TY_CLASS && !type_is_owned_class(tv->type)) {
             if (referenced) {
                 continue;
             }
@@ -1248,7 +1249,13 @@ static void annot_scan(Node* n, AnnotScan* as) {
             Type* elem = t->type;
             // str の要素は、読んでいるループや式が自分の共有を持つのでピンしない
             bool str_elem = is_str_type(elem);
-            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE || str_elem)
+            // スカラーだけを持つ箱も配列・フィールドが一意に所有する。呼び出し中の
+            // 受け手が指しうる型は effect.c が除く（他の借用は写しを受け取る）
+            bool scalar_record = type_is_scalar_value_class(elem)
+                && type_strict_equals(elem, n->right_child->type)
+                && !effect_scalar_slots_pinned(elem);
+            if (elem && (elem->kind == TY_ARRAY || elem->kind == TY_TUPLE || str_elem
+                    || type_is_enum_class(elem) || scalar_record)
                     && !(t->kind == ND_INDEX && tuple_inline_eligible(elem))
                     && !field_tuple_inline(member_field(t))) {
                 bool has_member;
@@ -1538,7 +1545,35 @@ bool temp_is_producer(Node* e) {
     if (is_str_type(e->type)) {
         return str_temp_owned(e);
     }
+    if (e->kind == ND_BLOCK && e->owned_result_block) {
+        return !tuple_inline_eligible(e->type);
+    }
     if (e->type->kind == TY_CLASS) {
+        if (e->kind == ND_RANGESUM && e->val == 3) {
+            return temp_is_producer(e->left_child);
+        }
+        if (type_is_owned_class(e->type)) {
+            switch (e->kind) {
+                case ND_VCOPY:
+                case ND_ENUM_MAKE:
+                    return true;
+                case ND_CONDITIONAL:
+                    return temp_is_producer(e->then) && temp_is_producer(e->els);
+                case ND_VCALL:
+                    return e->left_child && e->left_child->type
+                        && e->left_child->type->kind == TY_FUNC
+                        && type_strict_equals(e->type, e->left_child->type->func_ret);
+                case ND_FUNCALL:
+                    if (e->klass) break;
+                    // fall through
+                case ND_MCALL:
+                case ND_MEMBER:
+                    return e->func && !e->func->returns_place && fn_body_checked(e->func)
+                        && type_strict_equals(e->type, e->func->return_type);
+                default:
+                    break;
+            }
+        }
         return gen_is_generation_expr(e);
     }
     if (expr_boundary_box_type(e)) {
@@ -1613,7 +1648,7 @@ static bool temp_is_effect(Node* e) {
 // 複製だけなので逃げない。レシーバは借用なので常に逃げ判定に
 // 従う
 static bool temp_call_escapes(Node* call, int idx) {
-    if (idx >= 0 && param_copies(call_param_type(call, idx))) {
+    if (idx >= 0 && call_copies_value_arg(call, idx)) {
         return false;
     }
     // str は呼び先が持ち続けるなら自分で共有するので、呼び元の共有は残る
@@ -1745,6 +1780,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             break;
         case ND_TCOPY:
         case ND_TBOX:
+        case ND_VCOPY:
             // 複製元・箱詰め元の値は元の側が所有し続ける（ND_COPY と同じ）
             e->left_child = hoist_expr(e->left_child, th, false, always);
             break;
@@ -1755,15 +1791,11 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
                 proj_result_keeps_base(e->type) ? escape : false, always);
             break;
         case ND_NEWARRAY:
-            // fill は各スロットへ格納される。配列の fill はスロット
-            // ごとに複製されるため元の値は文末で死ぬが、クラス型の
-            // fill は全スロットで共有される
-            // ため、格納として扱い退避しない
-            // str の fill は各スロットが自分の共有を数える
+            // 値型の fill は各スロットが複製する。参照クラスだけ共有する。
             e->left_child = hoist_expr(e->left_child, th,
                 e->left_child->type
                     && e->left_child->type->kind == TY_CLASS
-                    && !is_str_type(e->left_child->type),
+                    && !type_is_owned_class(e->left_child->type),
                 always);
             e->right_child = hoist_expr(e->right_child, th, false, always);
             break;
@@ -1830,7 +1862,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
             e->cond = hoist_expr(e->cond, th, false, always);
             // 複合値の枝は、合流点へ所有を渡す。
             bool carries_value = e->type->kind == TY_ARRAY || e->type->kind == TY_TUPLE
-                || is_str_type(e->type);
+                || type_is_owned_class(e->type);
             e->then = hoist_expr(e->then, th, escape || carries_value, false);
             e->els = hoist_expr(e->els, th, escape || carries_value, false);
             th->stash_in_place = saved;
@@ -1940,7 +1972,7 @@ static Node* hoist_expr(Node* e, TempHoist* th, bool escape, bool always) {
         case ND_BLOCK:
             // 内包表記の書き換えブロックは、それ自体も一時値になる
             hoist_value_block(e, th);
-            if (e->comp_block || e->str_result_block) {
+            if (e->comp_block || e->owned_result_block) {
                 break;
             }
             return e;
@@ -2062,8 +2094,8 @@ static Node* hoist_stmt(Node* s, TempHoist* th) {
     }
     switch (s->kind) {
         case ND_BLOCK: {
-            if (s->str_result_block) {
-                // 値を捨てる文でも結果の str は退避して解放する
+            if (s->owned_result_block) {
+                // ブロックが作った値を文として捨てる場合も解放する
                 hoist_reset_stmt(th);
                 Node* r = hoist_expr(s, th, false, true);
                 return hoist_wrap(th, r);

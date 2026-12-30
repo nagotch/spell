@@ -530,7 +530,7 @@ Type* place_finish(Node* node, Lowering* lw, Node* body) {
         : (t->kind == TY_ARRAY || t->kind == TY_TUPLE || type_is_owned_class(t))
             && expr_is_fresh(body);
     memset(node, 0, sizeof(Node));
-    node->str_result_block = owned_result;
+    node->owned_result_block = owned_result;
     node->kind = ND_BLOCK;
     node->tok = tok;
     node->body = head;

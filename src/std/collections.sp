@@ -32,6 +32,7 @@ def __dict_next_cap(cap: int) -> int {
 # 既定値は型のゼロ値で、Dict(() => x) で変更できる。
 # 内部は開番地法で、キーと値は挿入順の並行配列に格納する。
 # 削除済みスロットは再構築まで墓石として保持する。
+# seed はキーの位置を決めるときに混ぜる値で、__mixed_hash を参照。
 # slots は「要素番号 + 1」（0 が空き、-1 が墓石）を 4 バイトで持つので、
 # 要素数の上限は 2^31。hs は混ぜた後のハッシュの列で、キーが int のときは
 # 比較も再計算も安いので持たない（__spell_is_int は型検査で定数になる）。
@@ -49,6 +50,7 @@ value class Dict<K, V> {
     private used: int;
     private tomb: int;
     private cap: int;
+    private seed: int;
 
     def __init__(self, factory: fn() -> V) {
         self.factory = factory;
@@ -61,6 +63,7 @@ value class Dict<K, V> {
         self.used = 0;
         self.tomb = 0;
         self.cap = 0;
+        self.seed = __spell_hash_seed();
     }
 
     #[property]
@@ -83,8 +86,8 @@ value class Dict<K, V> {
         # __mixed_hash / __find_slot と完全に同じ
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        h = (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
         i = (h >> 32) & (cap - 1);
         while true {
             sv = self.slots[i];
@@ -190,8 +193,8 @@ value class Dict<K, V> {
         # 同じ形。ハッシュの値も探査の順序も元のメソッドと同じ）
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        h = (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
         cap = self.cap;
         if cap > 0 {
             i = (h >> 32) & (cap - 1);
@@ -225,8 +228,8 @@ value class Dict<K, V> {
     def __probe_update__(self, key: K) -> int {
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        h = (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
         cap = self.cap;
         if cap > 0 {
             i = (h >> 32) & (cap - 1);
@@ -289,8 +292,8 @@ value class Dict<K, V> {
     def __probe_view__(ro self, key: K) -> int {
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        h = (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        h = (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
         cap = self.cap;
         if cap > 0 {
             i = (h >> 32) & (cap - 1);
@@ -334,11 +337,18 @@ value class Dict<K, V> {
         #   1442695040888963407 = 335903614 * 2^32 + (2^32 - 144211633)）
         # 表の位置には結果の上位ビット（h >> 32）を使う。乗算は下位の
         # ビットを上へしか運ばないため、上位だけが違うキー（k << 48 など）
-        # が固まらないように、掛ける前に上半分を下半分へ畳み込む
+        # が固まらないように、掛ける前に上半分を下半分へ畳み込む。上半分は
+        # 定数を掛けてから畳み込む（そのまま xor すると、上位と下位が打ち消し
+        # 合うキーが seed に関係なく固まる）。
+        # seed は実行ごとに変わる乱数（debug では 0）で、キーを選べる相手に
+        # 表の位置を固められないようにする。下位32ビットの範囲のキーでは位置が
+        # ずれるだけなので、連番のキーが散らばる性質は保たれる。利用者が呼ぶ
+        # __hash__ の値は変わらず、反復は挿入順なので出力も変わらない。
+        # 文字列・配列・タプルの __hash__ 自体が衝突する入力は防げない
         m = 6364136223846793005;
         a = 1442695036593996111;
-        hk = key.__hash__();
-        return (hk ^ (hk >> 32)) *% m +% a;
+        hk = key.__hash__() ^ self.seed;
+        return (hk ^ (((hk >> 32) *% m) & 4294967295)) *% m +% a;
     }
 
     def __find_slot(ro self, key: K, h: int) -> int {

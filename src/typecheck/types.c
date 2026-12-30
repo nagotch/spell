@@ -46,10 +46,18 @@ bool type_is_value_class(Type* type) {
     return origin->is_value;
 }
 
+bool type_is_scalar_value_class(Type* type) {
+    if (!type_is_value_class(type)) return false;
+    for (Field* field = layout_class(type)->fields; field; field = field->next) {
+        if (!type_is_inline_scalar(field->type)) return false;
+    }
+    return true;
+}
+
 // 束縛で複製し、所有者がいなくなったら解放する型か。str は中身を
 // 写す代わりに共有数を増減する
 bool type_is_owned_class(Type* type) {
-    return type_is_value_class(type) || is_str_type(type);
+    return type_is_value_class(type) || type_is_enum_class(type) || is_str_type(type);
 }
 
 bool type_is_enum_class(Type* type) {
@@ -327,6 +335,12 @@ int layout_field_bytes(Type* field_type) {
 
 int layout_class_instance_bytes(Class* klass) {
     int size = 0;
+    if (klass && klass->is_enum) {
+        for (EnumVariant* variant = klass->variants; variant; variant = variant->next) {
+            int bytes = (1 + variant->npayload) * layout_word_bytes();
+            if (bytes > size) size = bytes;
+        }
+    }
     if (klass) {
         for (Field* field = klass->fields; field; field = field->next) {
             size += layout_field_bytes(field->type);
@@ -690,6 +704,12 @@ Type* subst_type(Type* t, Class* tmpl, Type* targs[]) {
         return &ty_int;
     }
     return r;
+}
+
+Type* enum_payload_type(Type* type, EnumVariant* variant, int index) {
+    Class* klass = type->klass;
+    Class* tmpl = klass->origin ? klass->origin : klass;
+    return subst_type(variant->payload_types[index], tmpl, type->targs);
 }
 
 bool type_has_unknown(Type* t) {

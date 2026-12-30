@@ -1552,3 +1552,210 @@ z;0 0;0 0 0
 z;1 2 3 4;1 1 1
 1 2 3 4
 
+=== drop-value-and-option-temporaries
+# 一時の fill・Dict 複製・match の配列ペイロードを反復ごとに回収する
+--- run
+value class Box:
+    a: [int]
+    def __init__(self, x: int):
+        self.a = [x; 32]
+
+def make_box(x: int) -> Box:
+    return Box(x)
+
+def count(ro x: [Box]) -> int:
+    return x[0].a[0] + x[2].a[0]
+
+def main():
+    d = Dict<int, int>()
+    for i in 20:
+        d[i] = i
+    total = 0
+    for i in 300000:
+        x = make_box(i % 10)
+        total += count([x; 3])
+        total += count([make_box(i % 10); 3])
+        e = d
+        match e.get(i % 21):
+            case Some(v):
+                total += v
+            case None:
+                total += 1
+        match Some([i % 5; 64]):
+            case Some(xs):
+                total += xs[63]
+            case None:
+                total += 1
+    print(total)
+--- ulimit-v 131072
+--- out
+8728540
+
+=== drop-option-nested-payloads
+# バリアントごとのコピーと解放。return・continue・break でも所有値が残らない
+--- run
+enum Payload: Text(str, Option<[int]>) | Pair((int, int)) | Empty
+
+def take(o: Payload) -> [int]:
+    match o:
+        case Text(s, xs):
+            match xs:
+                case Some(a):
+                    a[0] += s.len
+                    return a
+                case None:
+                    return []
+        case _:
+            return []
+
+def main():
+    p = Text("example"[1:], Some([10, 20]))
+    q = p
+    p = Empty
+    print(take(q), take(q))
+    for i in 3:
+        match Pair((i, 4)):
+            case Pair(t):
+                if t[0] == 0:
+                    continue
+                print(t[0], t[1])
+                break
+            case _:
+                print("unexpected")
+    print(take(p).len)
+--- out
+16 20 16 20
+1 4
+0
+
+=== drop-dict-expression-values
+# 複数代入の RHS・戻り値・条件式が所有する Dict
+--- run
+def echo(d: Dict<int, int>) -> Dict<int, int>:
+    return d
+
+def main():
+    a = Dict<int, int>()
+    b = Dict<int, int>()
+    for i in 20:
+        a[i] = i
+        b[i] = 2 * i
+    total = 0
+    for i in 100001:
+        a, b = b, a
+        a = echo(a)
+        total += (a if i % 2 == 0 else b).len
+        total += echo(a).len
+    a[1] = 99
+    print(total, a[1], b[1], a[2], b[2])
+--- ulimit-v 131072
+--- out
+4000040 99 1 4 2
+
+=== drop-pos2-container-elements
+# 配列代入・Deque のスロット再利用・Dict のヒットと上書き・Set の破棄
+--- run
+def main():
+    total = 0
+    p = Pos2(0, 0)
+    for i in 250000:
+        a = [Pos2(i % 10, 1); 8]
+        q = Deque<Pos2>()
+        d = Dict<Pos2, Pos2>()
+        s = Set<Pos2>()
+        for j in 8:
+            v = Pos2(j, 2)
+            a[j] = v
+            q.push_back(v)
+            d[v] = a[j]
+            s.add(v)
+        p = max(p, q.pop_front())
+        a = [p; 2]
+        q = Deque<Pos2>()
+        d[Pos2(2, 2)] = Pos2(4, 3)
+        total += a[0].y + d[Pos2(2, 2)].x + s.len
+        d = Dict<Pos2, Pos2>()
+        s = Set<Pos2>()
+    print(total)
+--- ulimit-v 49152
+--- out
+3500000
+
+=== drop-two-word-value-elements
+# 同じ型構造の自作値クラスでも、比較・pop・縮小後に解放する
+--- run
+value class Pair:
+    x: int
+    y: int
+
+def main():
+    total = 0
+    for trial in 12:
+        a = [Pair(0, 0); 16000]
+        for j in a.len:
+            a[j] = Pair(a.len - j, j)
+        a.sort()
+        h = Heap<Pair>()
+        s = OrderedSet<Pair>()
+        for j in a.len:
+            p = a[j]
+            h.push(p)
+            s.add(p)
+        for j in 16000:
+            total += h.pop().y + a.pop().x
+        total += s.len
+    print(total)
+--- ulimit-v 49152
+--- out
+3072192000
+
+=== drop-pos2-element-receiver-overwrite
+# 要素やフィールドを受け手にしたまま引数や呼び先が付け替えても、解放済みの値を読まない
+--- run
+value class V:
+    x: int
+    y: int
+    def peek(self, n: int) -> int:
+        return self.x * 1000 + n
+    def get(self) -> int:
+        set_first(77)
+        filler = [V(55, 55); 4]
+        return self.x + filler[0].y
+    def add_to(self, n: int) -> int:
+        self.x += n
+        return self.x
+
+class Ref:
+    v: V
+    def __init__(self):
+        self.v = V(1, 2)
+    def reset(self) -> int:
+        self.v = V(77, 77)
+        filler = [V(55, 55); 4]
+        return filler[0].x
+
+glob = [V(1, 2), V(3, 4)]
+
+def set_first(n: int) -> int:
+    rw glob
+    glob[0] = V(n, n)
+    filler = [V(55, 55); 4]
+    return filler[0].x
+
+def main():
+    rw glob
+    print(glob[0].peek(set_first(9)))
+    glob[0] = V(1, 2)
+    print(glob[0].get(), glob[0].x)
+    glob[0] = V(1, 2)
+    print(glob[0].add_to(set_first(9)), glob[0].x)
+    o = Ref()
+    print(o.v.peek(o.reset()), o.v.x)
+    print(o.v.add_to(o.reset()), o.v.x)
+--- out
+1055
+56 77
+56 9
+1055 77
+132 77
+

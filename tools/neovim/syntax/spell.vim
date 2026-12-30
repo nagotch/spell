@@ -38,8 +38,16 @@ syntax match spellNumber "\<0[bB][01_]\+\>"
 syntax match spellNumber "\<\d\+\>"
 
 " 文字列
+" 実レキサ（src/parse/tokenize.c）と同じく `"` と `'` は同じ文字列。
+" `"` 側を複数行にできるのは doc の三重引用符のため
 syntax match spellEscape contained "\\."
-syntax region spellString start=+"+ skip=+\\"+ end=+"+ contains=spellEscape
+syntax region spellString start=+"+ skip=+\\.+ end=+"+ contains=spellEscape
+syntax region spellString start=+'+ skip=+\\.+ end=+'+ oneline contains=spellEscape
+" f-string。式部 {...} の中には外側と同じ引用符の文字列も書けるので、
+" 式部を丸ごと飲み込んで、そこで文字列が終わらないようにする
+syntax region spellString start=+\<f"+ skip=+\\.+ end=+"+ oneline contains=spellEscape,spellInterp
+syntax region spellString start=+\<f'+ skip=+\\.+ end=+'+ oneline contains=spellEscape,spellInterp
+syntax region spellInterp contained transparent start=+{+ end=+}+ oneline contains=spellString
 
 " 演算子・糖衣記号
 syntax match spellOperator "->\|\.\.=\|\.\.\|<<\|>>\|++\|--\|&&\|||\|==\|!=\|<=\|>=\|+=\|-=\|\*=\|/=\|%=\|[-+*/%<>=!@^]"

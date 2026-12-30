@@ -191,7 +191,7 @@ typedef struct {
 } BuiltinInfo;
 
 static BuiltinInfo* find_builtin(char* name, int len) {
-    static BuiltinInfo table[11];
+    static BuiltinInfo table[12];
     static bool initialized = false;
     if (!initialized) {
         // 文字列の受け渡しは [char]（1バイト/要素）
@@ -214,6 +214,8 @@ static BuiltinInfo* find_builtin(char* name, int len) {
         table[9] = (BuiltinInfo){ "__spell_str_to_float", BUILTIN_STR_TO_FLOAT, 1, { chars, NULL }, &ty_float };
         // str をどれだけ手放しても解放も書き換えもされない値にする
         table[10] = (BuiltinInfo){ "__spell_str_pin", BUILTIN_STR_PIN, 1, { NULL, NULL }, &ty_void };
+        // Dict がキーの位置を決めるときに混ぜる乱数（提出モードだけ。debug は定数 0）
+        table[11] = (BuiltinInfo){ "__spell_hash_seed", BUILTIN_HASH_SEED, 0, { NULL, NULL }, &ty_int };
         initialized = true;
     }
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
@@ -268,6 +270,8 @@ bool is_extern_name(char* name, int len) {
 static void error_undef_func(Node* node);
 static bool is_inf_type(Type* t);
 static void widen_in_place(Node* e);
+static Type* widen_inf_key(Type* container, Node* key, Type* kt);
+static bool is_ordered_map_class(Class* klass);
 
 // 式に期待される型（双方向の型制約）。注釈つき代入の右辺・呼び出しの引数・
 // 戻り値など、期待が分かる場所でだけ直前にセットし、ND_LAMBDA が消費する。
@@ -1266,6 +1270,7 @@ static Type* check_funcref(Node* node, Type* expected);
 static Type* check_tuple_binop(Node* node, Type* lt, Type* rt);
 static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok);
 static Node* tuple_hash_expr(Node* recv, Type* tt, Token* tok);
+static Node* inf_hash_expr(Node* e, Token* tok);
 static Type* check_bare_reduction(Node* node, Type* obj, Type* expected);
 Node* make_mcall(Node* receiver, Class* klass, Function* fn, const char* name, int len);
 Node* boolify(Node* expr, Type* t);
@@ -1517,6 +1522,18 @@ static void widen_in_place(Node* e) {
     e->type = &ty_inf;
     e->tok = tok;
     e->next = nxt;
+}
+
+// Dict<inf, V> / OrderedMap<inf, V> の添え字に int を書いたら、メソッドの
+// 引数と同じく inf へ広げる。広げた後のキーの型を返す
+static Type* widen_inf_key(Type* container, Node* key, Type* kt) {
+    if (!kt || kt->kind != TY_INT || !container || container->kind != TY_CLASS
+            || container->targ_count != 2 || !is_inf_type(container->targs[0])
+            || !(is_dict_class(class_of(container)) || is_ordered_map_class(class_of(container)))) {
+        return kt;
+    }
+    widen_in_place(key);
+    return &ty_inf;
 }
 
 // 値が ±INF かどうか（内部表現との一致）
@@ -3107,7 +3124,8 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
-    block->str_result_block = is_str_type(val_type);
+    block->owned_result_block = val_type->kind == TY_ARRAY || val_type->kind == TY_TUPLE
+        || type_is_owned_class(val_type);
     block->body = assign_d;
     block->proj_key = key;
     Node* saved_next = node->next;
@@ -3448,12 +3466,12 @@ static void dict_make_place(Node* n) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
-    block->str_result_block = is_str_type(val_type);
+    block->owned_result_block = is_str_type(val_type);
     assign_d->next = assign_k;
     assign_k->next = assign_e;
     assign_e->next = place;
     block->body = assign_d;
-    if (key_type->kind == TY_ARRAY || is_str_type(key_type)) {
+    if (key_type->kind == TY_ARRAY || type_is_owned_class(key_type)) {
         DropVar* dv = calloc(1, sizeof(DropVar));
         dv->offset = k_off;
         dv->type = key_type;
@@ -3732,7 +3750,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
             Node* block = create_node(ND_BLOCK);
             block->tok = tok;
             block->type = val_type;
-            block->str_result_block = is_str_type(val_type);
+            block->owned_result_block = is_str_type(val_type);
             block->body = base_assign;
             Node* saved_next = node->next;
             *node = *block;
@@ -3773,7 +3791,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = val_type;
-    block->str_result_block = is_str_type(val_type);
+    block->owned_result_block = is_str_type(val_type);
     block->body = base_assign;
     Node* saved_next = node->next;
     *node = *block;
@@ -4353,6 +4371,7 @@ static Type* check_assign(Node* node) {
         }
         if (bt->kind == TY_CLASS) {
             Type* it = check_node(lhs->right_child);
+            it = widen_inf_key(bt, lhs->right_child, it);
             // ジェネリックなクラスでは実体化したクラスのメソッドを使う
             // （bt->klass はテンプレートで、引数型が型変数のままになる）
             Node* value = node->right_child;
@@ -6356,11 +6375,25 @@ static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
     return acc;
 }
 
-// 要素1つのハッシュ: タプルは再帰、それ以外は `__hash__` の
-// メソッド呼び出し（無ければタプルはハッシュできない）
+// inf 型の値のハッシュ: 内部表現の値をそのまま int として読む。int の
+// __hash__ は値そのものなので、int と等しい値は同じハッシュになる
+static Node* inf_hash_expr(Node* e, Token* tok) {
+    Node* n = create_node(ND_TOINT);
+    e->next = NULL;
+    n->left_child = e;
+    n->type = &ty_int;
+    n->tok = tok;
+    return n;
+}
+
+// 要素1つのハッシュ: タプルは再帰、inf は値そのもの、それ以外は
+// `__hash__` のメソッド呼び出し（無ければタプルはハッシュできない）
 static Node* elem_hash_expr(Node* e, Type* et, Token* tok) {
     if (et && et->kind == TY_TUPLE) {
         return tuple_hash_expr(e, et, tok);
+    }
+    if (et && et->kind == TY_INF) {
+        return inf_hash_expr(e, tok);
     }
     Class* klass = class_of(et);
     Function* fn = klass ? find_callable_arity(klass, "__hash__", 8, 1) : NULL;
@@ -8205,6 +8238,13 @@ static Type* check_funcall(Node* node, Type* expected) {
         node->args = NULL;
         return bool_type();
     }
+    // debug と実行モードは、実行のたびに同じ動きになるよう乱数を混ぜない
+    if (spell_debug_mode && node->len == 17 && !memcmp(node->name, "__spell_hash_seed", 17)
+            && !callee && !klass && nargs == 0) {
+        node->kind = ND_NUM;
+        node->val = 0;
+        return &ty_int;
+    }
     // exit は prelude 関数にはしない。spell 関数のラベル `exit` が libc の
     // exit と衝突し、ヘルパからの呼び出しが自分自身へ戻ってしまうため、
     // print と同じく型検査でプリミティブ呼び出しへ書き換える
@@ -9460,8 +9500,20 @@ static Type* check_mcall_checked(Node* node, Type* obj, Type* outer_expected) {
         return &ty_unknown;
     }
     if (obj->kind == TY_INF) {
-        // inf 型の値で使えるメソッドは `__str__` だけ。
-        // prelude の __inf_str への関数呼び出しへ書き換える
+        // inf 型の値で使えるメソッドは `__str__` と `__hash__`。
+        // `__str__` は prelude の __inf_str への関数呼び出しへ書き換える
+        if (node->len == 8 && !memcmp(node->name, "__hash__", 8)) {
+            Type* arg_types[MAX_PARAMS];
+            int nargs = check_args(node->args, arg_types);
+            if (nargs != 0) {
+                error_node(node, "`__hash__`の引数は0個ですが、%d個が指定されています", nargs);
+            }
+            Node* hash = inf_hash_expr(node->left_child, node->tok);
+            Node* nxt = node->next;
+            *node = *hash;
+            node->next = nxt;
+            return &ty_int;
+        }
         if (node->len == 7 && !memcmp(node->name, "__str__", 7)) {
             Type* arg_types[MAX_PARAMS];
             int nargs = check_args(node->args, arg_types);
@@ -9835,7 +9887,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
         Node* block = create_node(ND_BLOCK);
         block->tok = tok;
         block->type = ret;
-        block->str_result_block = is_str_type(ret);
+        block->owned_result_block = is_str_type(ret);
         Node* result = tc_slot_node(r_off, ret, tok);
         assign_d->next = assign_k;
         assign_k->next = assign_e;
@@ -9874,7 +9926,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = ret;
-    block->str_result_block = is_str_type(ret);
+    block->owned_result_block = is_str_type(ret);
     Node* result = tc_slot_node(r_off, ret, tok);
     assign_d->next = assign_k;
     assign_k->next = assign_v;
@@ -9992,7 +10044,7 @@ static Type* check_mcall_dict_elem(Node* node, Type* obj, Type* outer_expected) 
     Node* block = create_node(ND_BLOCK);
     block->tok = tok;
     block->type = ret;
-    block->str_result_block = is_str_type(ret);
+    block->owned_result_block = is_str_type(ret);
     Node* result = tc_slot_node(r_off, ret, tok);
     assign_d->next = assign_k;
     assign_k->next = assign_v;
@@ -10801,6 +10853,7 @@ static Type* check_index(Node* node) {
     Type* lt = check_node(node->left_child);
     check_index_input(node->right_child, lt);
     Type* it = check_node(node->right_child);
+    it = widen_inf_key(lt, node->right_child, it);
     if (node->constraint_index) {
         if (lt->kind != TY_ARRAY || lt->elem->kind != TY_INT) {
             error_node(node, "制約の添字付き項には整数配列が必要です");
@@ -11431,6 +11484,12 @@ static void collect_defs_node(Node* node, DefName** locals) {
         for (Node* t = node->body; t; t = t->next) {
             collect_def_target(t, locals, true);
         }
+    } else if (node->kind == ND_MATCH) {
+        for (Node* arm = node->body; arm; arm = arm->next) {
+            for (Node* binding = arm->args; binding; binding = binding->next) {
+                collect_def_target(binding, locals, false);
+            }
+        }
     } else if (node->kind == ND_FOR) {
         collect_def_target(node->left_child, locals, false);
     } else if (node->kind == ND_COMPREHENSION) {
@@ -11785,6 +11844,7 @@ static bool multi_needs_snapshot(Node** binds, int count) {
         Node* bind = binds[i];
         if (bind && (bind->kind != ND_ASSIGN
                 || (bind->left_child->kind != ND_LVAR && bind->left_child->kind != ND_GVAR)
+                || (type_is_owned_class(bind->left_child->type) && !is_str_type(bind->left_child->type))
                 || place_borrow_kind(bind->left_child) == BORROW_RW)) {
             return true;
         }
@@ -11793,7 +11853,7 @@ static bool multi_needs_snapshot(Node** binds, int count) {
 }
 
 bool multi_snapshot_type(Type* type) {
-    return type && (type->kind == TY_ARRAY || is_str_type(type)
+    return type && (type->kind == TY_ARRAY || type_is_owned_class(type)
         || (type->kind == TY_TUPLE && !tuple_inline_eligible(type)));
 }
 
@@ -12627,10 +12687,6 @@ static Type* check_match(Node* node) {
     }
     Class* sk = st->klass;
     Class* tmpl = sk->origin ? sk->origin : sk;
-    Type* targs[MAX_TPARAMS] = {};
-    for (int i = 0; i < st->targ_count && i < MAX_TPARAMS; i++) {
-        targs[i] = st->targs[i];
-    }
     // 一時スロットに scrutinee を格納
     if (node->offset > 0) {
         tc_set_slot_type(layout_frame_slot_index(node->offset), st);
@@ -12641,12 +12697,13 @@ static Type* check_match(Node* node) {
     Node* scrut_assign = create_node(ND_ASSIGN);
     scrut_assign->tok = node->tok;
     scrut_assign->no_bind_copy = true;
+    scrut_assign->slot_owns_temp = true;
     Node* scrut_lvar = create_node(ND_LVAR);
     scrut_lvar->offset = node->offset;
     scrut_lvar->type = st;
     scrut_lvar->tok = node->tok;
     scrut_assign->left_child = scrut_lvar;
-    scrut_assign->right_child = node->cond;
+    scrut_assign->right_child = bind_copy(node->cond, st);
     scrut_assign->type = st;
 
     Node* chain = NULL;
@@ -12676,12 +12733,13 @@ static Type* check_match(Node* node) {
         int bi = 0;
         for (Node* bvar = arm->args; bvar && v; bvar = bvar->next, bi++) {
             if (bi >= v->npayload) break;
-            Type* btype = subst_type(v->payload_types[bi], tmpl, targs);
+            Type* btype = enum_payload_type(st, v, bi);
             int slot = layout_frame_slot_index(bvar->offset);
             if (slot >= 0) {
                 tc_set_slot_type(slot, btype);
                 tc_set_assigned(slot);
             }
+            bvar->type = btype;
             Node* read_s = create_node(ND_LVAR);
             read_s->offset = node->offset;
             read_s->type = st;
@@ -12692,9 +12750,9 @@ static Type* check_match(Node* node) {
             fnode->type = btype;
             fnode->tok = arm->tok;
             Node* bass = create_node(ND_ASSIGN);
-            bass->no_bind_copy = true;
+            bass->bind_real = true;
             bass->left_child = bvar;
-            bass->right_child = is_str_type(btype) ? bind_copy(fnode, btype) : fnode;
+            bass->right_child = bind_copy(fnode, btype);
             bass->type = btype;
             bass->tok = arm->tok;
             *bind_tail = bass;
@@ -12705,6 +12763,7 @@ static Type* check_match(Node* node) {
         }
         Node* arm_block = create_node(ND_BLOCK);
         arm_block->tok = arm->tok;
+        arm_block->scope_vars = arm->scope_vars;
         if (bind_head) {
             *bind_tail = arm->then;
             arm_block->body = bind_head;
@@ -14537,7 +14596,8 @@ static void collect_scope_cand_node(Node* node, void* ctx) {
             continue;
         }
         Type* t = tc_slot_type(slot);
-        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)) || tuple_inline_eligible(t)) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)
+                && !type_is_enum_class(t)) || tuple_inline_eligible(t)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -14567,7 +14627,8 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* pt = fn->param_types[i];
-        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !is_str_type(pt)) || tuple_inline_eligible(pt)) {
+        if (!pt || (pt->kind != TY_ARRAY && pt->kind != TY_TUPLE && !is_str_type(pt)
+                && !type_is_enum_class(pt)) || tuple_inline_eligible(pt)) {
             continue;
         }
         DropVar* dv = calloc(1, sizeof(DropVar));
@@ -14590,7 +14651,8 @@ static void snapshot_drop_candidates(Function* fn) {
             continue;
         }
         Type* t = tc_slot_type(slot);
-        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)) || tuple_inline_eligible(t)) {
+        if (!t || (t->kind != TY_ARRAY && t->kind != TY_TUPLE && !is_str_type(t)
+                && !type_is_enum_class(t)) || tuple_inline_eligible(t)) {
             continue;
         }
         bool dup = false;
