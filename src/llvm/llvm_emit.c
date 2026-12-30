@@ -2562,7 +2562,7 @@ static V gen_enum_make(Node* node) {
     return result;
 }
 
-static void gen_exchange(Node* node) {
+static V gen_exchange(Node* node) {
     char lk, rk;
     V lp = gen_place(node->left_child, &lk), rp = gen_place(node->right_child, &rk);
     V lv = load_place(lp, lk), rv = load_place(rp, rk);
@@ -2577,6 +2577,7 @@ static void gen_exchange(Node* node) {
     } else if (lf || rf) {
         clear_place(flag_place(lf ? lf : rf), 'i');
     }
+    return node->left_child->kind == ND_INDEX ? rv : v_const(0);
 }
 
 static void gen_case_reset(void) {
@@ -2825,7 +2826,7 @@ static V gen_expr_checked(Node* n) {
             V place = capture_place(capture);
             return capture_tuple_inline(capture) ? place : load_place(place, llkind(n->type));
         }
-        case ND_EXCHANGE_SLOTS: gen_exchange(n); return v_const(0);
+        case ND_EXCHANGE_SLOTS: return gen_exchange(n);
         case ND_CASE_RESET: gen_case_reset(); return v_const(0);
         case ND_COPY: return gen_copy(n);
         case ND_VCOPY: return copy_value(gen_expr(n->left_child), n->type);

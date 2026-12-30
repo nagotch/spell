@@ -821,6 +821,75 @@ static void annot_loop_leaves(Node* n, AnnotScan* as) {
     }
 }
 
+static bool exchange_owns_slot(AnnotScan* as, Node* slot);
+
+static bool same_multi_operand(Node* a, Node* b) {
+    if (a->kind != b->kind) {
+        return false;
+    }
+    switch (a->kind) {
+        case ND_NUM:
+            return a->val == b->val;
+        case ND_LVAR:
+            return a->offset == b->offset;
+        case ND_GVAR:
+            return a->len == b->len && !memcmp(a->name, b->name, a->len);
+        default:
+            return false;
+    }
+}
+
+static bool multi_row_place(Node* n) {
+    return n && n->kind == ND_INDEX && n->type && n->type->kind == TY_ARRAY
+        && n->left_child->type && n->left_child->type->kind == TY_ARRAY
+        && (n->left_child->kind == ND_LVAR || n->left_child->kind == ND_GVAR);
+}
+
+// 添え字が副作用を持たず、両方の行が同じ所有配列の中にある場合。
+// RHS の順に場所を検査してから交換する。同じ場所でも所有は変わらない。
+static bool multi_row_exchange(Node* block, AnnotScan* as) {
+    Node* values[2];
+    Node* places[2];
+    Node* s = block->body;
+    for (int i = 0; i < 2; i++, s = s->next) {
+        if (!s || s->kind != ND_ASSIGN || s->bind_real || s->multi_bind
+                || !s->right_child || s->right_child->kind != ND_COPY) {
+            return false;
+        }
+        values[i] = s->right_child->left_child;
+    }
+    for (int i = 0; i < 2; i++, s = s->next) {
+        if (!s || s->kind != ND_ASSIGN || !s->multi_bind) {
+            return false;
+        }
+        places[i] = s->left_child;
+    }
+    Node* r0 = values[0];
+    Node* r1 = values[1];
+    Node* l0 = places[0];
+    Node* l1 = places[1];
+    if (s || !multi_row_place(r0) || !multi_row_place(r1)
+            || !multi_row_place(l0) || !multi_row_place(l1)
+            || !same_multi_operand(r0->left_child, r1->left_child)
+            || !same_multi_operand(l1->left_child, r0->left_child)
+            || !same_multi_operand(l0->left_child, r1->left_child)
+            || !same_multi_operand(l1->right_child, r0->right_child)
+            || !same_multi_operand(l0->right_child, r1->right_child)
+            || !exchange_owns_slot(as, r0->left_child)) {
+        return false;
+    }
+    Node* move = calloc(1, sizeof(Node));
+    move->kind = ND_EXCHANGE_SLOTS;
+    move->type = r1->type;
+    move->tok = block->tok;
+    move->left_child = r0;
+    move->right_child = r1;
+    r0->next = r1->next = NULL;
+    block->body = move;
+    block->args = NULL;
+    return true;
+}
+
 static void annot_multiassign(Node* block, AnnotScan* as) {
     // ループ分解の葉は借用で、束縛コピーが無いため
     // ムーブ化の対象は無く、同名葉の重複束縛で先行する借用成分を
@@ -832,6 +901,9 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
     }
     int n = block->array_len;
     if (n <= 0) {
+        return;
+    }
+    if (block->multi_snapshot && n == 2 && multi_row_exchange(block, as)) {
         return;
     }
     Node** temps = calloc(n, sizeof(Node*));
@@ -861,6 +933,15 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
                 && s->left_child->kind == ND_LVAR) {
             if (ntemp < n) {
                 temps[ntemp++] = s;
+            }
+        }
+    }
+    if (block->multi_snapshot) {
+        // RHS は各式の評価時に確保済み。格納時点の旧値を各束縛で解放する。
+        for (Node* s = block->body; s; s = s->next) {
+            if (s->kind == ND_ASSIGN && s->multi_bind && multi_snapshot_type(s->left_child->type)
+                    && !s->no_bind_copy) {
+                s->multi_bind = false;
             }
         }
     }
@@ -898,7 +979,9 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
             continue;
         }
         Node* rhs = b->right_child;
-        if (!rhs || rhs->kind != ND_COPY) {
+        if (!rhs || (rhs->kind != ND_COPY && !(block->multi_snapshot
+                && (rhs->kind == ND_TCOPY || rhs->kind == ND_VCOPY)
+                && multi_snapshot_type(rhs->type)))) {
             continue;
         }
         Node* core = rhs->left_child;
@@ -918,7 +1001,8 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
         if (!v) {
             continue;
         }
-        if (rhs_is_owned_fresh(v)) {
+        if (rhs_is_owned_fresh(v) || (block->multi_snapshot && is_str_type(v->type)
+                && str_value_owned(v))) {
             b->right_child = core;
             b->multi_move = true;
             b->transfer_kind = TRANSFER_OWNERSHIP;
@@ -973,7 +1057,7 @@ static void annot_multiassign(Node* block, AnnotScan* as) {
     // 退避した古い値をムーブで入れた場合はその退避の解放が取り消し
     // 済みなので、このドロップが唯一の解放になる。コピーで入れた
     // 場合はコピー元が退避の解放側で別途処理される（別の配列）
-    for (int k = 0; k < nbind; k++) {
+    for (int k = 0; !block->multi_snapshot && k < nbind; k++) {
         Node* b = binds[k];
         Node* t = b->left_child;
         if (!t || (t->kind != ND_LVAR && t->kind != ND_GVAR)
@@ -1052,7 +1136,7 @@ static bool exchange_owns_slot(AnnotScan* as, Node* slot) {
         return global_droppable(slot->name, slot->len)
             && !root_drop_blocked(as, true, 0, slot->name, slot->len);
     }
-    return iset_has(as->drop_slots, slot->offset)
+    return (iset_has(as->drop_slots, slot->offset) || rw_owns_slot(as, slot->offset))
         && !root_drop_blocked(as, false, slot->offset, NULL, 0);
 }
 

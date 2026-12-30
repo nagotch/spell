@@ -1001,6 +1001,8 @@ struct Node {
     // 束縛について、コピーでなく所有の移転（ムーブ）にできるものを
     // 判定する（annot_multiassign）
     bool multi_assign;
+    // 複数代入の右辺を格納前に所有値として確保する。
+    bool multi_snapshot;
     // ND_BLOCK のときだけ使う: check_comprehension が
     // 書き換えた内包表記のブロックである印。ブロックの値は蓄積
     // スロットに作られた新しい配列で、末尾の読み取りはムーブ

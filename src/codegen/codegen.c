@@ -5491,6 +5491,18 @@ static void gen_rax_pow(Node* node) {
 static void gen_exchange_slots(Node* node) {
     Node* left = node->left_child;
     Node* right = node->right_child;
+    if (left->kind == ND_INDEX) {
+        // 右辺の順に場所を求め、最後の束縛の値を rax に残す。
+        gen_addr(left);
+        gen_addr(right);
+        emit_pop("rcx");
+        emit_pop("rdx");
+        printf("mov rax, [rcx]\n");
+        printf("mov rdi, [rdx]\n");
+        printf("mov [rdx], rax\n");
+        printf("mov [rcx], rdi\n");
+        return;
+    }
     gen_rax_var(left);
     printf("mov rcx, rax\n");
     gen_rax_var(right);

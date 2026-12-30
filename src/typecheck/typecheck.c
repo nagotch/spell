@@ -11728,6 +11728,32 @@ static Node* multi_target_read(Node* target) {
     return r;
 }
 
+static bool multi_needs_snapshot(Node** binds, int count) {
+    for (int i = 0; i < count; i++) {
+        Node* bind = binds[i];
+        if (bind && (bind->kind != ND_ASSIGN
+                || (bind->left_child->kind != ND_LVAR && bind->left_child->kind != ND_GVAR)
+                || place_borrow_kind(bind->left_child) == BORROW_RW)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool multi_snapshot_type(Type* type) {
+    return type && (type->kind == TY_ARRAY || is_str_type(type)
+        || (type->kind == TY_TUPLE && !tuple_inline_eligible(type)));
+}
+
+static void multi_snapshot_values(Node* values) {
+    for (Node* s = values; s; s = s->next) {
+        Node* value = s->right_child;
+        if (multi_snapshot_type(value->type)) {
+            s->right_child = bind_copy(value, value->type);
+        }
+    }
+}
+
 // 束縛対象（配列型の変数）の古い値を退避・解放する代入の列を作る
 // （平坦な複数代入と分解代入で
 // 共有するために切り出したもの）。save_base は隠しスロット群の
@@ -11879,15 +11905,19 @@ static Type* check_multiassign_flat(Node* node) {
     // 退避は右辺の評価（一時置き場への退避）が済んだ後なので、右辺の
     // 評価順は乱さない。同じ変数が対象に2回現れる場合は退避を1つに
     // まとめ、二重解放を避ける。解放の可否は後段解析が multi_free の
-    // 印を見て、通常の付け替えドロップと同じ条件で判定する。添え字・
-    // フィールド対象は、束縛前にアドレスを評価すると評価順が変わる
-    // ため対象にしない（従来どおり漏れる）
+    // 印を見て、通常の付け替えドロップと同じ条件で判定する。
+    // 添え字・フィールド・rw 引数がある場合は格納先が実行時に
+    // 重なりうるため、右辺を独立させてから格納ごとに旧値を解放する。
     Node* saves = NULL;
     Node* frees = NULL;
     // ループ分解の葉は借用で、古い葉の値は容器の成分そのもの
     // （または前周の再束縛値）なので、退避・解放はしない
     // （単独ループ変数の付け替えと同じ扱い）
-    if (node->save_offset != 0 && !node->loop_unpack) {
+    node->multi_snapshot = !node->loop_unpack && multi_needs_snapshot(binds, n);
+    if (node->multi_snapshot) {
+        multi_snapshot_values(head);
+    }
+    if (node->save_offset != 0 && !node->loop_unpack && !node->multi_snapshot) {
         build_multi_saves(node, binds, n, node->save_offset, &saves, &frees);
     }
     *tail = saves;
@@ -12203,7 +12233,11 @@ static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
     Node* frees = NULL;
     // ループ分解の葉は借用なので古い葉の値の退避・解放はしない
     // （平坦な形と同じ）
-    if (u.nbinds > 0 && !node->loop_unpack) {
+    node->multi_snapshot = !node->loop_unpack && multi_needs_snapshot(u.binds, u.nbinds);
+    if (node->multi_snapshot) {
+        multi_snapshot_values(head);
+    }
+    if (u.nbinds > 0 && !node->loop_unpack && !node->multi_snapshot) {
         int nleaves = count_target_leaves(node->body);
         int save_base = tc_temp_slot();
         for (int k = 1; k < nleaves; k++) {

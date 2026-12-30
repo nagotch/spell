@@ -232,7 +232,10 @@ static void scan_node(Scan* scan, Node* n) {
     if (n->kind == ND_MCALL && may_hold(n->left_child)) {
         scan->held = &receiver;
     }
-    scan_list(scan, n->args, false);
+    // 複数代入の元の引数列は、退避代入へ展開済み。
+    if (!(n->kind == ND_BLOCK && n->multi_assign)) {
+        scan_list(scan, n->args, false);
+    }
     scan->held = before_args;
     scan_list(scan, n->body, true);
     scan->held = saved;
