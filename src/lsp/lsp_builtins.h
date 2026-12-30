@@ -218,7 +218,7 @@ static const LspBuiltin lsp_builtins[] = {
     { "Range", "rev", "rev", "向きを反転した範囲（プロパティとして `r.rev` と書く）" },
     { "Range", "step", "step(k)", "正の整数 `k` おきにたどる範囲を返す。定数の 0 以下はコンパイルエラー、実行時に決まる 0 以下は実行時エラー（`エラー: Range.step の幅は正の整数でなければなりません`。debug では標準ライブラリ内の位置と呼び出し元が付く）" },
     { "", "FileData", "class FileData { ok: bool, text: str }", "read_file の結果。ok と text を持つ" },
-    { "", "print", "print(x, ..., sep=s, end=e)", "値を文字列化して改行つきで標準出力へ出す" },
+    { "", "print", "print(x, ..., sep=\" \", end=\"\\n\")", "値を文字列化して改行つきで標準出力へ出す" },
     { "", "eprint", "eprint(x)", "print と同じ文字列化で、標準エラー出力へ出す" },
     { "", "exit", "exit(code: int)", "その場でプログラムを終了する" },
     { "", "min", "min(a, b, ...)", "引数のうち最も小さい値を返す（可変引数）" },

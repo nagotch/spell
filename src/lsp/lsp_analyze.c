@@ -200,6 +200,26 @@ static char* copy_bytes(const char* data, long len) {
     return s;
 }
 
+static const char* next_section(const char* data, long len, long* off, SectionHeader* h) {
+    if (len - *off < (long)sizeof(*h)) return NULL;
+    memcpy(h, data + *off, sizeof(*h));
+    *off += (long)sizeof(*h);
+    if (h->len < 0 || h->len > len - *off) return NULL;
+    const char* section = data + *off;
+    *off += (long)h->len;
+    return section;
+}
+
+char* lsp_first_section(const char* data, long len, int tag) {
+    long off = 0;
+    SectionHeader h;
+    const char* section;
+    while ((section = next_section(data, len, &off, &h))) {
+        if (h.tag == tag) return copy_bytes(section, (long)h.len);
+    }
+    return NULL;
+}
+
 void lsp_analysis_free(LspAnalysis* a) {
     for (long i = 0; i < a->ntexts; i++) {
         free(a->texts[i]);
@@ -217,15 +237,9 @@ void lsp_analyze(const char* text, const LspDocInfo* info, CheckResult* diags, L
     LspChildResult child = lsp_run_child(analyze_child, &arg);
     bool have_diags = false;
     long off = 0;
-    while (off + (long)sizeof(SectionHeader) <= child.len) {
-        SectionHeader h;
-        memcpy(&h, child.data + off, sizeof(h));
-        off += (long)sizeof(h);
-        if (h.len < 0 || h.len > child.len - off) {
-            break; // 書きかけの区切りは使わない
-        }
-        const char* data = child.data + off;
-        off += (long)h.len;
+    SectionHeader h;
+    const char* data;
+    while ((data = next_section(child.data, child.len, &off, &h))) {
         if (h.tag == LSP_SEC_DIAGNOSTICS && h.len == (long)sizeof(*diags)) {
             memcpy(diags, data, sizeof(*diags));
             have_diags = true;

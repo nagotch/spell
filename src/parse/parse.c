@@ -3223,7 +3223,8 @@ static Node* local_def(Token* kw) {
     expect("(");
     Type* param_types[MAX_PARAMS] = {};
     int param_borrow[MAX_PARAMS] = {};
-    int nparams = parse_params(param_types, param_borrow, NULL);
+    Token* param_tokens[MAX_PARAMS] = {};
+    int nparams = parse_params(param_types, param_borrow, param_tokens);
     if (nparams > MAX_PARAMS) {
         error_at(token_start(name), token_end(name), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
     }
@@ -3243,6 +3244,7 @@ static Node* local_def(Token* kw) {
     }
     Node* closure = lambda_frame_finish(&frame, body, nparams, param_types,
         param_borrow, return_type, kw);
+    memcpy(closure->func->param_tokens, param_tokens, sizeof(param_tokens));
     closure->func->name_tok = name;
     if (self && self->referenced) {
         closure->func->local_def_self_offset = self->offset;
@@ -3431,11 +3433,12 @@ Node* parse_fat_lambda(Token* kw) {
 
     Type* param_types[MAX_PARAMS] = {};
     int param_borrow[MAX_PARAMS] = {};
+    Token* param_tokens[MAX_PARAMS] = {};
     int nparams = 0;
     Type* return_type = NULL;
 
     if (consume("(")) {
-        nparams = parse_params(param_types, param_borrow, NULL);
+        nparams = parse_params(param_types, param_borrow, param_tokens);
         if (nparams > MAX_PARAMS) {
             error_at(token_start(kw), token_end(kw), "引数は%d個までですが、%d個が指定されています", MAX_PARAMS, nparams);
         }
@@ -3453,6 +3456,7 @@ Node* parse_fat_lambda(Token* kw) {
             }
         }
         register_lvar(p);
+        param_tokens[0] = p;
         nparams = 1;
     }
 
@@ -3514,6 +3518,7 @@ Node* parse_fat_lambda(Token* kw) {
 
     Node* node = lambda_frame_finish(&frame, body, nparams, param_types,
             param_borrow, return_type, kw);
+    memcpy(node->func->param_tokens, param_tokens, sizeof(param_tokens));
     node->func->lambda_expr_body = expr_body;
     return node;
 }

@@ -49,9 +49,20 @@ with LspClient(["utf-8"]) as client:
     assert client.semantic_tokens(URI) == client.semantic_tokens(OTHER)
     assert client.wait_diagnostics(URI)["version"] == 2
 
+    # カーソル位置を調べる仮の解析は、同じ版のホバー・トークンを置き換えない
+    assert any(item["label"] == "beta" for item in client.completion(URI, 3, 8)["items"])
+    assert client.signature_help(URI, 3, 11)["signatures"][0]["label"] == "def beta(s: str) -> str"
+    faults = client.child_faults()
+    assert "beta(s: str)" in value(client, URI, 3, 7)
+    assert client.semantic_tokens(URI) == client.semantic_tokens(OTHER)
+    assert client.child_faults() == faults
+
     # 閉じた文書には答えない
     client.notify("textDocument/didClose", {"textDocument": {"uri": URI}})
     assert client.hover(URI, 3, 7) is None
     assert client.semantic_tokens(URI) == []
+    assert client.open_and_check(URI, FIRST) == []
+    assert client.semantic_tokens(URI) == tokens_first
+    assert "alpha(n: int)" in value(client, URI, 2, 7)
 
 print("lsp cache: passed")

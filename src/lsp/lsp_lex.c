@@ -25,6 +25,7 @@ void lsp_lex(const char* text, long upto, char* code, LspLexState* st) {
             if (c == '\\' && text[i + 1]) {
                 i += 2;
             } else if (c == '{') {
+                if (code) code[i] = 1;
                 push(st, i, '$');
                 i++;
             } else if (c == top || c == '\n') {

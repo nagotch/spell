@@ -32,23 +32,24 @@ const char* lsp_type_owner(Type* type, char* buf, size_t size) {
     }
 }
 
-void lsp_print_signature(FILE* out, const Function* fn, int flags) {
+void lsp_print_signature(FILE* out, const Function* fn, int flags, const char* name, int name_len) {
     fputs("def ", out);
     if (fn->klass && (flags & LSP_SIG_OWNER)) {
         // 配列の高階メソッドを持つ内部クラスは、配列として見せる
         if (fn->klass->len == 11 && !memcmp(fn->klass->name, "__array_ext", 11)) fputs("array.", out);
         else fprintf(out, "%.*s.", fn->klass->len, fn->klass->name);
     }
-    fprintf(out, "%.*s(", fn->len, fn->name);
+    fprintf(out, "%.*s(", name ? name_len : fn->len, name ? name : fn->name);
     bool first = true;
     for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
-        if (i == 0 && fn->klass && !(flags & LSP_SIG_SELF)) continue;
+        bool self = i == 0 && fn->klass;
+        if (self && !(flags & (LSP_SIG_SELF | LSP_SIG_SELF_SHORT))) continue;
         if (!first) fputs(", ", out);
         first = false;
         if (fn->param_borrow[i] == BORROW_RO) fputs("ro ", out);
         if (fn->param_borrow[i] == BORROW_RW) fputs("rw ", out);
         Token* param = fn->param_tokens[i];
-        const char* type = lsp_type_name(fn->param_types[i]);
+        const char* type = self && (flags & LSP_SIG_SELF_SHORT) ? NULL : lsp_type_name(fn->param_types[i]);
         if (param) {
             fprintf(out, "%.*s", param->len, param->str);
             if (type) fprintf(out, ": %s", type);
@@ -179,7 +180,7 @@ static long function_text(Function* fn) {
     size_t len = 0;
     FILE* out = open_memstream(&data, &len);
     fputs("```spell\n", out);
-    lsp_print_signature(out, fn, LSP_SIG_OWNER | LSP_SIG_SELF);
+    lsp_print_signature(out, fn, LSP_SIG_OWNER | LSP_SIG_SELF, NULL, 0);
     fputs("\n```", out);
     if (fn->attr_doc && *fn->attr_doc) {
         fprintf(out, "\n\n%s", fn->attr_doc);
@@ -264,7 +265,7 @@ static long class_text(Class* klass, const char* written, int written_len) {
     for (Function* fn = sym_user; fn && lines < SUMMARY_MAX_LINES; fn = fn->next) {
         if (fn->klass != k || fn->is_auto_method || !fn->name_tok || !ptr_in_text(fn->name_tok->str)) continue;
         fputs("    ", out);
-        lsp_print_signature(out, fn, 0);
+        lsp_print_signature(out, fn, 0, NULL, 0);
         fputc('\n', out);
         lines++;
     }
@@ -386,7 +387,7 @@ static void emit_vars(void) {
             }
         }
     }
-    qsort(var_uses, (size_t)var_count, sizeof(VarUse), var_cmp);
+    if (var_count) qsort(var_uses, (size_t)var_count, sizeof(VarUse), var_cmp);
     for (long i = 0; i < var_count;) {
         long start = var_uses[i].start;
         const VarUse* v = &var_uses[i];
@@ -595,13 +596,12 @@ void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
 
 // ===== ホバー（親プロセス側） =====
 
-const char* lsp_hover_lookup(const LspAnalysis* a, const char* text, long line, long column,
-        bool utf8, long* start, long* end) {
-    if (!text || line < 0 || column < 0) return NULL;
+long lsp_pos_to_offset(const char* text, long line, long column, bool utf8) {
+    if (!text || line < 0 || column < 0) return -1;
     long off = 0;
     for (long i = 0; i < line; i++) {
         while (text[off] && text[off] != '\n') off++;
-        if (!text[off]) return NULL;
+        if (!text[off]) return -1;
         off++;
     }
     long units = 0;
@@ -610,7 +610,13 @@ const char* lsp_hover_lookup(const LspAnalysis* a, const char* text, long line, 
         units += utf8 ? step : step == 4 ? 2 : 1;
         off += step;
     }
-    if (units != column) return NULL;
+    return units == column ? off : -1;
+}
+
+const char* lsp_hover_lookup(const LspAnalysis* a, const char* text, long line, long column,
+        bool utf8, long* start, long* end) {
+    long off = lsp_pos_to_offset(text, line, column, utf8);
+    if (off < 0) return NULL;
     for (long i = 0; i < a->nsymbols; i++) {
         const LspSymbol* s = &a->symbols[i];
         if (off >= s->start && off < s->end && s->text >= 0 && s->text < a->ntexts) {

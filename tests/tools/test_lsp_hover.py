@@ -103,7 +103,7 @@ CASES = [
     ("print(p.x,", "x,", block("x: int"), ["P のフィールド"]),
     ("    y: int", "y", block("y: int"), ["P のフィールド"]),
     ("print(p.x,", "norm", block("def P.norm(ro self: P) -> int"), ["計算量: 最悪 O(1)"]),
-    ("print(p.x,", "print", block("print(x, ..., sep=s, end=e)"), ["標準出力"]),
+    ("print(p.x,", "print", block('print(x, ..., sep=" ", end="\\n")'), ["標準出力"]),
     ("print(p.x,", "max", block("max(a, b, ...)"), ["最も大きい値"]),
     ("print(p.x,", "sum", "```spell\ndef array.sum", ["畳み込んだ値"]),
     ("print(p.x,", "len", "```spell\n", ["要素数"]),
@@ -148,6 +148,9 @@ for encoding in ("utf-8", "utf-16"):
             assert value.startswith(head), (anchor, word, value)
             for text in contains:
                 assert text in value, (anchor, word, text, value)
+            summary = [line for line in value.splitlines() if line.startswith("計算量: ")]
+            if word == "norm":
+                assert summary == ["計算量: 最悪 O(1)"] and value.splitlines()[-1] == summary[0], value
             start, end = result["range"]["start"], result["range"]["end"]
             assert start["line"] == end["line"] == line, (anchor, word, result["range"])
             assert start["character"] <= col < end["character"], (anchor, word, col, result["range"])
