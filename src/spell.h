@@ -1652,6 +1652,8 @@ struct ImportDecl {
     ImportDecl* next;
 };
 
+// p を含む、読み込んだ本文とそのファイル名（LSP の定義ジャンプ用）。無ければ NULL
+const char* spell_source_of(const char* p, const char** text);
 void spell_record_import(const char* module, bool is_star, ImportName* names, Token* tok);
 void spell_reset_modules(void);
 void spell_set_user_source_hint(const char* text);

@@ -16,7 +16,7 @@ SERVER = Path(__file__).resolve().parents[2] / "src" / "spell-lsp"
 
 class LspClient:
     def __init__(self, encodings=None, cwd=None, timeout=30.0, server=None, env=None,
-                 signature_offsets=False):
+                 signature_offsets=False, capabilities=None, options=None):
         self.timeout = timeout
         self.proc = subprocess.Popen([str(server or SERVER)], stdin=subprocess.PIPE, env=env,
                                      stdout=subprocess.PIPE, cwd=cwd)
@@ -30,7 +30,11 @@ class LspClient:
             caps["textDocument"] = {"signatureHelp": {"signatureInformation": {
                 "parameterInformation": {"labelOffsetSupport": True},
             }}}
-        self.init = self.request("initialize", {"capabilities": caps})
+        caps.update(capabilities or {})
+        params = {"capabilities": caps}
+        if options is not None:
+            params["initializationOptions"] = options
+        self.init = self.request("initialize", params)
 
     # --- 送受信 ---
     def _send(self, message):

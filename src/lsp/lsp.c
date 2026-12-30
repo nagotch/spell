@@ -553,6 +553,60 @@ static void close_doc(const char* uri) {
 // 単位、false なら LSP 標準の UTF-16 単位
 static bool client_prefers_utf8;
 static bool client_supports_parameter_offsets;
+static bool client_refreshes_hints; // workspace/inlayHint/refresh に対応している
+
+// インレイヒントの表示。`rw` で渡る実引数は既定で出し、推論型は既定で出さない
+static bool hint_rw = true;
+static bool hint_types = false;
+
+// {"inlayHints": {"rwArguments": bool, "types": bool}} を読む。変わったら true
+static bool apply_settings(Json* settings) {
+    Json* hints = json_obj_get(settings, "inlayHints");
+    bool before_rw = hint_rw, before_types = hint_types;
+    Json* rw = json_obj_get(hints, "rwArguments");
+    Json* types = json_obj_get(hints, "types");
+    if (rw && rw->type == J_BOOL) {
+        hint_rw = rw->boolean;
+    }
+    if (types && types->type == J_BOOL) {
+        hint_types = types->boolean;
+    }
+    return before_rw != hint_rw || before_types != hint_types;
+}
+
+// 範囲の端の位置。行末を越える列は行末へ、本文の外の行は本文の末尾へ寄せる
+static long range_offset(const char* text, Json* position, long fallback) {
+    Json* line = json_obj_get(position, "line");
+    Json* column = json_obj_get(position, "character");
+    if (!line || !column || line->type != J_NUM || column->type != J_NUM
+            || line->num < 0 || column->num < 0) {
+        return fallback;
+    }
+    long off = 0;
+    for (double l = 0; l < line->num; l++) {
+        while (text[off] && text[off] != '\n') {
+            off++;
+        }
+        if (!text[off]) {
+            return off;
+        }
+        off++;
+    }
+    long units = 0;
+    while (text[off] && text[off] != '\n' && units < column->num) {
+        long step = utf8_seq_len(text + off);
+        units += client_prefers_utf8 ? step : step == 4 ? 2 : 1;
+        off += step;
+    }
+    return off;
+}
+
+// 要求の対象の文書。無ければ NULL
+static Doc* request_doc(Json* msg) {
+    Json* params = json_obj_get(msg, "params");
+    const char* uri = json_str(json_obj_get(json_obj_get(params, "textDocument"), "uri"));
+    return uri ? find_doc(uri) : NULL;
+}
 
 // 文書を解析し、結果を doc に持たせる。診断は r へ返す
 static void analyze_doc(Doc* doc, CheckResult* r) {
@@ -713,10 +767,15 @@ int main(void) {
             Json* signature = json_obj_get(signature_help, "signatureInformation");
             Json* offsets = json_obj_get(json_obj_get(signature, "parameterInformation"), "labelOffsetSupport");
             client_supports_parameter_offsets = offsets && offsets->type == J_BOOL && offsets->boolean;
+            Json* workspace = json_obj_get(caps, "workspace");
+            Json* refresh = json_obj_get(json_obj_get(workspace, "inlayHint"), "refreshSupport");
+            client_refreshes_hints = refresh && refresh->type == J_BOOL && refresh->boolean;
+            apply_settings(json_obj_get(params, "initializationOptions"));
             Buf b = {0};
             buf_adds(&b, "{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,"
                      "\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
-                     "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},");
+                     "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},"
+                     "\"inlayHintProvider\":true,");
             buf_adds(&b, lsp_semantic_tokens_capability);
             if (utf8) {
                 buf_adds(&b, ",\"positionEncoding\":\"utf-8\"");
@@ -791,6 +850,33 @@ int main(void) {
                         a ? a->tokens : NULL, a ? a->ntokens : 0, client_prefers_utf8);
                 respond_result(id, result);
                 free(result);
+            }
+        } else if (!strcmp(method, "textDocument/inlayHint")) {
+            if (id) {
+                Doc* doc = request_doc(msg);
+                if (!doc) {
+                    respond_result(id, "null");
+                } else {
+                    Json* range = json_obj_get(json_obj_get(msg, "params"), "range");
+                    long len = (long)strlen(doc->text);
+                    long start = range_offset(doc->text, json_obj_get(range, "start"), 0);
+                    long end = range_offset(doc->text, json_obj_get(range, "end"), len);
+                    char* result = lsp_inlay_hints(doc->text, doc_analysis(doc), start, end,
+                                                   client_prefers_utf8, hint_rw, hint_types);
+                    respond_result(id, result);
+                    free(result);
+                }
+            }
+        } else if (!strcmp(method, "workspace/didChangeConfiguration")) {
+            Json* settings = json_obj_get(json_obj_get(msg, "params"), "settings");
+            // 設定は直に、またはサーバー名の下に入ってくる
+            Json* nested = json_obj_get(settings, "spell");
+            if (!nested) {
+                nested = json_obj_get(settings, "spell-lsp");
+            }
+            if (apply_settings(nested ? nested : settings) && client_refreshes_hints) {
+                send_message("{\"jsonrpc\":\"2.0\",\"id\":\"spell-lsp-refresh\","
+                             "\"method\":\"workspace/inlayHint/refresh\"}");
             }
         } else if (!strcmp(method, "shutdown")) {
             shutdown = true;

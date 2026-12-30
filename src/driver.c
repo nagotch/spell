@@ -75,6 +75,39 @@ bool spell_module_override_used(void) {
     return override_used;
 }
 
+// ---- LSP 用: 読み込んだ本文の控え ----
+// トークンは本文を直接指すので、本文とファイル名の組を控えておけば、
+// 定義位置のトークンがどのファイルのどこにあるかを引ける
+typedef struct LoadedSource LoadedSource;
+struct LoadedSource {
+    const char* path;
+    const char* text;
+    long len;
+    LoadedSource* next;
+};
+static LoadedSource* loaded_sources;
+
+static void record_source(const char* path, const char* text) {
+    LoadedSource* s = calloc(1, sizeof(LoadedSource));
+    s->path = strdup(path);
+    s->text = text;
+    s->len = (long)strlen(text);
+    s->next = loaded_sources;
+    loaded_sources = s;
+}
+
+const char* spell_source_of(const char* p, const char** text) {
+    uintptr_t at = (uintptr_t)p;
+    for (LoadedSource* s = loaded_sources; s; s = s->next) {
+        uintptr_t lo = (uintptr_t)s->text;
+        if (at >= lo && at < lo + (uintptr_t)s->len) {
+            *text = s->text;
+            return s->path;
+        }
+    }
+    return NULL;
+}
+
 static char* read_module_source(const char* module, const char* path) {
     if (override_module && !strcmp(module, override_module)) {
         override_used = true;
@@ -334,6 +367,7 @@ static Function* load_program_with(char* text, char* name, bool is_prelude) {
     src = text;
     ctx_current()->src_name = name;
     ctx_current()->src = text;
+    record_source(name, text);
     token = tokenize(src);
     Function* self_prog = program();
     ImportDecl* imports = take_pending_imports();
@@ -378,6 +412,7 @@ static Function* load_program_with(char* text, char* name, bool is_prelude) {
             strncpy(pm->path, mod_path, sizeof(pm->path) - 1);
             strncpy(pm->canon, canon, sizeof(pm->canon) - 1);
             pm->text = read_module_source(imp->module, pm->path);
+            record_source(pm->path, pm->text);
             char* saved_sn = src_name;
             char* saved_s = src;
             Token* saved_t = token;

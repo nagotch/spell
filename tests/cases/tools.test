@@ -153,3 +153,8 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_signature.py"
 
+
+=== lsp-inlay
+# インレイヒント（`rw` で渡る実引数と推論型）がキャッシュから返ること
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_inlay.py"

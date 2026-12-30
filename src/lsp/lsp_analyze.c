@@ -160,6 +160,7 @@ static void analyze_child(const void* arg, int out_fd) {
         // 型検査で書き換わる前に未定義の読みを集める。
         // 型検査が打ち切られても、集めた分は後段で診断に混ぜる
         lsp_check_variable_diagnostics(loaded, copy, lsp_doc_is_library(info));
+        lsp_nav_collect_pre(loaded, copy, info);
         error_capture_set_continue(true);
         typecheck(prog);
         error_capture_set_continue(false);
@@ -173,6 +174,7 @@ static void analyze_child(const void* arg, int out_fd) {
     const LspSemToken* tokens = lsp_sem_finalize(&count);
     lsp_write_section(out_fd, LSP_SEC_TOKENS, tokens, count * (long)sizeof(LspSemToken));
     if (user) {
+        lsp_nav_emit(out_fd, user, tokens, count);
         lsp_symbols_emit(out_fd, whole, user, copy, tokens, count);
     }
 }
@@ -227,6 +229,14 @@ void lsp_analysis_free(LspAnalysis* a) {
     free(a->texts);
     free(a->tokens);
     free(a->symbols);
+    free(a->diags);
+    free(a->occs);
+    free(a->defs);
+    free(a->hints);
+    for (long i = 0; i < a->nfiles; i++) {
+        free(a->files[i]);
+    }
+    free(a->files);
     memset(a, 0, sizeof(*a));
 }
 
@@ -252,6 +262,18 @@ void lsp_analyze(const char* text, const LspDocInfo* info, CheckResult* diags, L
         } else if (h.tag == LSP_SEC_SYMBOLS && !out->symbols) {
             out->nsymbols = (long)h.len / (long)sizeof(LspSymbol);
             out->symbols = (LspSymbol*)copy_bytes(data, (long)h.len);
+        } else if (h.tag == LSP_SEC_FILE) {
+            out->files = realloc(out->files, sizeof(char*) * (size_t)(out->nfiles + 1));
+            out->files[out->nfiles++] = copy_bytes(data, (long)h.len);
+        } else if (h.tag == LSP_SEC_DEFS && !out->defs) {
+            out->ndefs = (long)h.len / (long)sizeof(LspDef);
+            out->defs = (LspDef*)copy_bytes(data, (long)h.len);
+        } else if (h.tag == LSP_SEC_OCCS && !out->occs) {
+            out->noccs = (long)h.len / (long)sizeof(LspOcc);
+            out->occs = (LspOcc*)copy_bytes(data, (long)h.len);
+        } else if (h.tag == LSP_SEC_HINTS && !out->hints) {
+            out->nhints = (long)h.len / (long)sizeof(LspHint);
+            out->hints = (LspHint*)copy_bytes(data, (long)h.len);
         } else if (h.tag == LSP_SEC_APPEND && h.len >= (long)sizeof(int64_t)) {
             // 後から計算した追記（計算量）を、対象のテキストの末尾へつなぐ
             int64_t id;
@@ -266,19 +288,21 @@ void lsp_analyze(const char* text, const LspDocInfo* info, CheckResult* diags, L
         }
     }
     free(child.data);
-    if (have_diags) {
-        return;
+    if (!have_diags) {
+        if (child.status == LSP_CHILD_TIMEOUT) {
+            char message[256];
+            snprintf(message, sizeof(message),
+                     "解析が時間切れになりました（%ld ミリ秒）。入れ子が深すぎるなど、コンパイラが終わらない入力です",
+                     lsp_child_timeout_ms());
+            check_failure(diags, text, message);
+        } else if (child.status == LSP_CHILD_ERROR) {
+            check_failure(diags, text, "言語サーバーの内部でプロセスを作成できませんでした");
+        } else {
+            // 子が結果を返す前に落ちた（コンパイラのクラッシュ等）
+            check_failure(diags, text, "コンパイラが異常終了しました");
+        }
     }
-    if (child.status == LSP_CHILD_TIMEOUT) {
-        char message[256];
-        snprintf(message, sizeof(message),
-                 "解析が時間切れになりました（%ld ミリ秒）。入れ子が深すぎるなど、コンパイラが終わらない入力です",
-                 lsp_child_timeout_ms());
-        check_failure(diags, text, message);
-    } else if (child.status == LSP_CHILD_ERROR) {
-        check_failure(diags, text, "言語サーバーの内部でプロセスを作成できませんでした");
-    } else {
-        // 子が結果を返す前に落ちた（コンパイラのクラッシュ等）
-        check_failure(diags, text, "コンパイラが異常終了しました");
-    }
+    out->ndiags = diags->count;
+    out->diags = malloc(sizeof(OneDiag) * (size_t)(diags->count ? diags->count : 1));
+    memcpy(out->diags, diags->diags, sizeof(OneDiag) * (size_t)diags->count);
 }

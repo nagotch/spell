@@ -3,7 +3,7 @@
 
 #include "lsp_internal.h"
 
-typedef struct {
+typedef struct OneDiag {
     // 範囲は本文のバイトオフセットで持つ。行・列への変換は、交渉した
     // エンコーディング（UTF-8 / UTF-16）を知っている親が送信時に行う
     long start_off;

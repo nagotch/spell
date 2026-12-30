@@ -133,9 +133,72 @@ typedef struct {
     long text;
 } LspSymbol;
 
+// ===== 識別子の表（lsp_nav.c が作り、lsp_features.c が使う） =====
+
+// 識別子の出現 1 件。[start, end) は文書内のバイト位置
+typedef struct {
+    long start;
+    long end;
+    int32_t sym;   // 解決先（LspDef の番号）
+    int32_t flags; // LSP_OCC_*
+} LspOcc;
+enum {
+    LSP_OCC_DECL = 1,  // 束縛・定義の位置
+    LSP_OCC_WRITE = 2, // 書き込み
+};
+
+enum {
+    LSP_SYM_VARIABLE,
+    LSP_SYM_PARAMETER,
+    LSP_SYM_FUNCTION,
+    LSP_SYM_METHOD,
+    LSP_SYM_FIELD,
+    LSP_SYM_CLASS,
+    LSP_SYM_TYPE,
+};
+
+// 改名できない理由
+enum {
+    LSP_KEEP_NONE,       // 改名できる
+    LSP_KEEP_LIBRARY,    // 標準ライブラリ・prelude の定義
+    LSP_KEEP_OTHER_FILE, // import した別のファイルの定義
+    LSP_KEEP_SPECIAL,    // main・self・__init__ など、名前に意味がある
+};
+
+// 解決先 1 件。定義が文書内なら def_start、文書の外なら file と行・列を持つ
+typedef struct {
+    int32_t kind; // LSP_SYM_*
+    int32_t keep; // LSP_KEEP_*
+    int32_t file; // 定義のあるファイルの番号。文書内や定義が無ければ -1
+    int32_t pad;
+    long def_start; // 文書内の定義の位置。無ければ -1
+    long line;      // 外部の定義の行（0 始まり）と、列・幅（UTF-8 / UTF-16 単位）
+    long col8, col16, len8, len16;
+} LspDef;
+
+enum {
+    LSP_HINT_RW,   // `rw` で渡る実引数
+    LSP_HINT_TYPE, // 束縛の推論型
+};
+typedef struct {
+    long offset;
+    int32_t kind;
+    char label[124];
+} LspHint;
+
 // 文書 1 版ぶんの解析結果（親が版ごとに持つ）
 typedef struct {
     bool valid;
+    struct OneDiag* diags; // 送った診断と修正案
+    int ndiags;
+    LspOcc* occs; // 開始位置の順
+    long noccs;
+    LspDef* defs;
+    long ndefs;
+    char** files; // 文書の外の定義があるファイル
+    long nfiles;
+    LspHint* hints;
+    long nhints;
     LspSemToken* tokens;
     long ntokens;
     LspSymbol* symbols;
@@ -153,6 +216,10 @@ enum {
     LSP_SEC_TEXT,
     LSP_SEC_SYMBOLS,
     LSP_SEC_APPEND, // 先に書いたテキストへの追記
+    LSP_SEC_FILE,
+    LSP_SEC_DEFS,
+    LSP_SEC_OCCS,
+    LSP_SEC_HINTS,
 };
 void lsp_write_section(int fd, int tag, const void* data, long len);
 
@@ -176,6 +243,11 @@ void lsp_sem_collect_uses(Function* user_prog);
 const LspSemToken* lsp_sem_finalize(long* count);
 // 診断側も引数名の収集にセマンティックトークンの定義走査を使う。
 void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude);
+
+// 識別子の表の収集（子プロセス側。lsp_nav.c）。束縛と変数は型検査で
+// 書き換わる前に集め、呼び出し・メンバの解決は型検査の後に集めて書き出す
+void lsp_nav_collect_pre(Function* user_prog, const char* text, const LspDocInfo* info);
+void lsp_nav_emit(int fd, Function* user_prog, const LspSemToken* tokens, long ntokens);
 
 // シンボル表の収集（子プロセス側。lsp_hover.c）
 void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
@@ -205,6 +277,10 @@ void lsp_add_json_string(Buf* b, const char* s);
 // off はカーソルのバイト位置。戻り値は呼び出し側で解放する
 char* lsp_completion(const char* text, long off, const LspDocInfo* info, bool utf8);
 char* lsp_signature_help(const char* text, long off, const LspDocInfo* info, bool parameter_offsets);
+
+// 解析結果から答える要求（lsp_features.c）。戻り値は呼び出し側で解放する
+char* lsp_inlay_hints(const char* text, const LspAnalysis* a, long start, long end, bool utf8,
+                      bool rw, bool types);
 
 // 行と列（交渉したエンコーディングの単位）をバイト位置へ。範囲外は -1
 long lsp_pos_to_offset(const char* text, long line, long column, bool utf8);
