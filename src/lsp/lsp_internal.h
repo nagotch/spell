@@ -36,15 +36,6 @@ static inline void buf_addf(Buf* b, const char* fmt, ...) {
     buf_adds(b, tmp);
 }
 
-static inline long utf8_len_at(const char* text, long off) {
-    unsigned char c = (unsigned char)text[off];
-    if (c < 0x80) return 1;
-    if ((c & 0xE0) == 0xC0) return 2;
-    if ((c & 0xF0) == 0xE0) return 3;
-    if ((c & 0xF8) == 0xF0) return 4;
-    return 1;
-}
-
 // バイト範囲 [start, end) の列幅を、交渉したエンコーディングの単位で数える。
 // utf8 が true なら UTF-8（バイト）単位、false なら LSP 標準の UTF-16 単位
 static inline long lsp_col_units(const char* text, long start, long end, bool utf8) {
@@ -54,7 +45,7 @@ static inline long lsp_col_units(const char* text, long start, long end, bool ut
     long units = 0;
     long i = start;
     while (i < end) {
-        long step = utf8_len_at(text, i);
+        long step = utf8_seq_len(text + i);
         if (i + step > end) {
             step = end - i;
         }

@@ -32,4 +32,14 @@ for encoding in ["utf-8", "utf-16"]:
             end = start + col_units(target, encoding)
             assert rng["end"] == {"line": 0, "character": end}, (encoding, source, rng)
 
+# 不正な UTF-8（JSON の \ud800 はサーバー内で不正な 3 バイトになる）でも、
+# 行末や終端を越えず、正しい UTF-8 の診断が届く
+with LspClient(["utf-16"]) as client:
+    diags = client.open_and_check(URI, "x = \ud800\n")
+    assert [d["message"] for d in diags] == ["ここでは文字`<0xED>`を使えません"], diags
+    assert diags[0]["range"]["start"] == {"line": 0, "character": 4}, diags
+    client.change(URI, 's = "\ud800"; t: int = s\n', 2)
+    diags = client.wait_diagnostics(URI)["diagnostics"]
+    assert diags and all("`" in d["message"] for d in diags), diags
+
 print("utf8 lsp: %d cases passed" % len(CASES))

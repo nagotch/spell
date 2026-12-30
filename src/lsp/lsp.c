@@ -603,7 +603,7 @@ static void run_check_child(const void* arg, int out_fd) {
                 so = text_len;
             }
             if (eo <= so) {
-                eo = so + (so < text_len ? utf8_len_at(copy, so) : 0);
+                eo = so + (so < text_len ? utf8_seq_len(copy + so) : 0);
             }
             if (eo > text_len) {
                 eo = text_len;

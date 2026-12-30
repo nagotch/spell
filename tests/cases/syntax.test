@@ -1970,3 +1970,29 @@ print("\あ")
 --- message
 :1:8: エラー: 文字列ではエスケープ`\あ`は使えません
 
+=== invalid-utf8-at-end-of-file
+# 途中で切れた多バイト文字の後続バイトを、終端を越えて読まない
+--- error esc
+x = 1 \xe3
+--- message
+:1:7: エラー: ここでは文字`<0xE3>`を使えません
+--- message-grep
+^1 | x = 1 �$
+^  |       ^$
+
+=== invalid-utf8-continuation-bytes
+--- error esc
+x = \x80\x80
+--- message
+:1:5: エラー: ここでは文字`<0x80>`を使えません
+--- message-grep
+^1 | x = ��$
+
+=== invalid-utf8-in-unclosed-string
+--- error esc noeol
+x = "\xf0
+--- message
+:1:5: エラー: 文字列を閉じる`"`がないまま、ファイルの末尾に達しました
+--- message-grep
+^1 | x = "�$
+
