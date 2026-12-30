@@ -783,7 +783,9 @@ int main(void) {
                      "\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
                      "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},"
                      "\"inlayHintProvider\":true,"
-                     "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},");
+                     "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},"
+                     "\"codeLensProvider\":{\"resolveProvider\":false},"
+                     "\"executeCommandProvider\":{\"commands\":[\"" LSP_SHOW_COMPLEXITY "\"]},");
             buf_adds(&b, lsp_semantic_tokens_capability);
             if (utf8) {
                 buf_adds(&b, ",\"positionEncoding\":\"utf-8\"");
@@ -903,6 +905,36 @@ int main(void) {
                     respond_result(id, result);
                     free(result);
                 }
+            }
+        } else if (!strcmp(method, "textDocument/codeLens")) {
+            if (id) {
+                Doc* doc = request_doc(msg);
+                if (!doc) {
+                    respond_result(id, "[]");
+                } else {
+                    char* result = lsp_code_lenses(doc->text, doc_analysis(doc), doc->uri,
+                                                   client_prefers_utf8);
+                    respond_result(id, result);
+                    free(result);
+                }
+            }
+        } else if (!strcmp(method, "workspace/executeCommand")) {
+            Json* params = json_obj_get(msg, "params");
+            const char* command = json_str(json_obj_get(params, "command"));
+            const char* detail = json_str(json_arr_get(json_obj_get(params, "arguments"), 2));
+            if (command && !strcmp(command, LSP_SHOW_COMPLEXITY) && detail) {
+                Buf b = {0};
+                buf_adds(&b, "{\"jsonrpc\":\"2.0\",\"method\":\"window/showMessage\","
+                             "\"params\":{\"type\":3,\"message\":");
+                lsp_add_json_string(&b, detail);
+                buf_adds(&b, "}}");
+                send_message(b.data);
+                free(b.data);
+                if (id) {
+                    respond_result(id, "null");
+                }
+            } else if (id) {
+                respond_error(id, -32602, "対応していないコマンドです");
             }
         } else if (!strcmp(method, "workspace/didChangeConfiguration")) {
             Json* settings = json_obj_get(json_obj_get(msg, "params"), "settings");

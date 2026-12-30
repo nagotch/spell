@@ -186,6 +186,14 @@ typedef struct {
     char label[124];
 } LspHint;
 
+// 関数の定義ごとの計算量。[start, end) は関数名の位置
+typedef struct {
+    long start;
+    long end;
+    char* title;  // `最悪 O(...)` などの要約
+    char* detail; // 内訳を含む報告の全文
+} LspLens;
+
 // 文書 1 版ぶんの解析結果（親が版ごとに持つ）
 typedef struct {
     bool valid;
@@ -199,6 +207,8 @@ typedef struct {
     long nfiles;
     LspHint* hints;
     long nhints;
+    LspLens* lenses;
+    long nlenses;
     LspSemToken* tokens;
     long ntokens;
     LspSymbol* symbols;
@@ -220,6 +230,7 @@ enum {
     LSP_SEC_DEFS,
     LSP_SEC_OCCS,
     LSP_SEC_HINTS,
+    LSP_SEC_LENS, // 名前の範囲（int64 × 2）、要約、NUL、内訳
 };
 void lsp_write_section(int fd, int tag, const void* data, long len);
 
@@ -279,6 +290,8 @@ char* lsp_completion(const char* text, long off, const LspDocInfo* info, bool ut
 char* lsp_signature_help(const char* text, long off, const LspDocInfo* info, bool parameter_offsets);
 
 // 解析結果から答える要求（lsp_features.c）。戻り値は呼び出し側で解放する
+#define LSP_SHOW_COMPLEXITY "spell.showComplexity"
+char* lsp_code_lenses(const char* text, const LspAnalysis* a, const char* uri, bool utf8);
 char* lsp_inlay_hints(const char* text, const LspAnalysis* a, long start, long end, bool utf8,
                       bool rw, bool types);
 

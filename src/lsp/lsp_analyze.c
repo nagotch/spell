@@ -238,6 +238,11 @@ void lsp_analysis_free(LspAnalysis* a) {
     free(a->occs);
     free(a->defs);
     free(a->hints);
+    for (long i = 0; i < a->nlenses; i++) {
+        free(a->lenses[i].title);
+        free(a->lenses[i].detail);
+    }
+    free(a->lenses);
     for (long i = 0; i < a->nfiles; i++) {
         free(a->files[i]);
     }
@@ -279,6 +284,18 @@ void lsp_analyze(const char* text, const LspDocInfo* info, CheckResult* diags, L
         } else if (h.tag == LSP_SEC_HINTS && !out->hints) {
             out->nhints = (long)h.len / (long)sizeof(LspHint);
             out->hints = (LspHint*)copy_bytes(data, (long)h.len);
+        } else if (h.tag == LSP_SEC_LENS && h.len > 2 * (long)sizeof(int64_t)) {
+            int64_t range[2];
+            memcpy(range, data, sizeof(range));
+            char* body = copy_bytes(data + sizeof(range), (long)h.len - (long)sizeof(range));
+            size_t title = strlen(body);
+            if ((long)(sizeof(range) + title) < (long)h.len) {
+                out->lenses = realloc(out->lenses, sizeof(LspLens) * (size_t)(out->nlenses + 1));
+                LspLens lens = { (long)range[0], (long)range[1], body, strdup(body + title + 1) };
+                out->lenses[out->nlenses++] = lens;
+            } else {
+                free(body);
+            }
         } else if (h.tag == LSP_SEC_APPEND && h.len >= (long)sizeof(int64_t)) {
             // 後から計算した追記（計算量）を、対象のテキストの末尾へつなぐ
             int64_t id;

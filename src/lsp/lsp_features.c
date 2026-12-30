@@ -201,6 +201,35 @@ char* lsp_code_actions(const char* text, const LspAnalysis* a, const char* uri, 
     return out.out.data;
 }
 
+// ===== codeLens =====
+
+// 押すと内訳を見せる。クライアントがコマンドを持たなければ、
+// workspace/executeCommand でサーバーに戻り、showMessage で見せる
+char* lsp_code_lenses(const char* text, const LspAnalysis* a, const char* uri, bool utf8) {
+    LineIndex ix = line_index(text, utf8);
+    Buf b = {0};
+    buf_adds(&b, "[");
+    long len = (long)strlen(text);
+    bool first = true;
+    for (long i = 0; i < a->nlenses; i++) {
+        const LspLens* l = &a->lenses[i];
+        if (l->start < 0 || l->end > len) continue;
+        buf_adds(&b, first ? "{\"range\":" : ",{\"range\":");
+        first = false;
+        add_range(&b, &ix, l->start, l->end);
+        buf_adds(&b, ",\"command\":{\"title\":");
+        lsp_add_json_string(&b, l->title);
+        buf_adds(&b, ",\"command\":\"" LSP_SHOW_COMPLEXITY "\",\"arguments\":[");
+        lsp_add_json_string(&b, uri);
+        buf_addf(&b, ",%ld,", line_of(&ix, l->start));
+        lsp_add_json_string(&b, l->detail);
+        buf_adds(&b, "]}}");
+    }
+    buf_adds(&b, "]");
+    free(ix.starts);
+    return b.data;
+}
+
 // ===== インレイヒント =====
 
 char* lsp_inlay_hints(const char* text, const LspAnalysis* a, long start, long end, bool utf8,

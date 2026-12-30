@@ -543,32 +543,101 @@ static void add_builtin_symbols(void) {
     free(code);
 }
 
+// ---- 計算量 ----
+
+// fn の計算量の報告。*summary に見出しの要約（`最悪 O(...)` など）を指させる
+static char* complexity_report(Function* whole, Function* fn, const char** summary, long* summary_len) {
+    char* report = NULL;
+    size_t len = 0;
+    FILE* out = open_memstream(&report, &len);
+    report_complexity_to(out, whole, fn);
+    fclose(out);
+    // 2 行目が「名前（N行）  最悪 O(...)」
+    char* line = report ? strchr(report, '\n') : NULL;
+    char* found = line ? strstr(line + 1, "  ") : NULL;
+    if (!found) {
+        free(report);
+        return NULL;
+    }
+    found += 2;
+    char* end = strchr(found, '\n');
+    *summary = found;
+    *summary_len = end ? end - found : (long)strlen(found);
+    return report;
+}
+
 // 利用者の関数のホバーに、計算量の 1 行要約を足す。内訳は長いので出さない
 static void emit_complexity(Function* whole) {
     for (long i = 0; i < text_count; i++) {
         Function* fn = texts[i].func;
         if (!fn || fn->from_prelude || !fn->body) continue;
-        char* report = NULL;
-        size_t len = 0;
-        FILE* out = open_memstream(&report, &len);
-        report_complexity_to(out, whole, fn);
-        fclose(out);
-        // 2 行目が「名前（N行）  最悪 O(...)」
-        char* line = report ? strchr(report, '\n') : NULL;
-        char* summary = line ? strstr(line + 1, "  ") : NULL;
-        if (summary) {
-            summary += 2;
-            char* end = strchr(summary, '\n');
-            Buf b = {0};
-            int64_t id = i;
-            buf_addn(&b, (const char*)&id, sizeof(id));
-            buf_adds(&b, "\n\n計算量: ");
-            buf_addn(&b, summary, end ? end - summary : (long)strlen(summary));
-            lsp_write_section(sym_fd, LSP_SEC_APPEND, b.data, b.len);
-            free(b.data);
-        }
+        const char* summary;
+        long len;
+        char* report = complexity_report(whole, fn, &summary, &len);
+        if (!report) continue;
+        Buf b = {0};
+        int64_t id = i;
+        buf_addn(&b, (const char*)&id, sizeof(id));
+        buf_adds(&b, "\n\n計算量: ");
+        buf_addn(&b, summary, len);
+        lsp_write_section(sym_fd, LSP_SEC_APPEND, b.data, b.len);
+        free(b.data);
         free(report);
     }
+}
+
+static bool checked(const Function* fn) {
+    return fn->is_lambda ? fn->lambda_checked : fn->tc_done;
+}
+
+static void write_lens(long start, long len, const char* title, long title_len, const char* detail) {
+    Buf b = {0};
+    int64_t range[2] = { start, start + len };
+    buf_addn(&b, (const char*)range, sizeof(range));
+    buf_addn(&b, title, title_len);
+    buf_addn(&b, "", 1);
+    buf_adds(&b, detail);
+    lsp_write_section(sym_fd, LSP_SEC_LENS, b.data, b.len);
+    free(b.data);
+}
+
+// `def` ごとの codeLens（名前の範囲、要約、内訳）。汎用関数は本体を
+// 型検査した実体で見積もる。呼ばれない汎用関数は型が決まらず、関数の
+// 並びに残らないので、定義の意味トークンから拾う
+static void emit_lenses(Function* whole, Function* user, const LspSemToken* tokens, long ntokens) {
+    char* done = calloc((size_t)sym_text_len + 1, 1);
+    for (Function* f = user; f; f = f->next) {
+        if (f->from_prelude || f->is_auto_method || f->instance_of || !f->body || !f->name_tok
+                || !ptr_in_text(f->name_tok->str)) continue;
+        long start = (long)((uintptr_t)f->name_tok->str - (uintptr_t)sym_text);
+        if (done[start]) continue;
+        Function* target = f;
+        for (Function* g = user; g && !checked(target); g = g->next) {
+            if (g->instance_of == f && checked(g)) target = g;
+        }
+        // ローカル def の内部名（`__lambda_N`）は、書いた名前にして報告する
+        char* name = target->name;
+        int len = target->len;
+        target->name = f->name_tok->str;
+        target->len = f->name_tok->len;
+        const char* summary;
+        long summary_len;
+        char* report = complexity_report(whole, target, &summary, &summary_len);
+        target->name = name;
+        target->len = len;
+        if (!report) continue;
+        done[start] = 1;
+        write_lens(start, f->name_tok->len, summary, summary_len, report);
+        free(report);
+    }
+    const char* unknown = "計算量は未推定（呼び出しがなく引数の型が決まりません）";
+    for (long i = 0; i < ntokens; i++) {
+        const LspSemToken* t = &tokens[i];
+        if ((t->type != ST_FUNCTION && t->type != ST_METHOD) || !(t->mods & SM_DECLARATION)
+                || t->offset < 0 || t->offset + t->len > sym_text_len || done[t->offset]) continue;
+        write_lens((long)t->offset, t->len, unknown, (long)strlen(unknown), unknown);
+    }
+    free(done);
 }
 
 void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
@@ -592,6 +661,7 @@ void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
     // 型エラーの残る AST の計算量見積もりで子が落ちても、署名と説明は
     // 返せるよう、最後に 1 関数ずつ書き足す
     emit_complexity(whole);
+    emit_lenses(whole, user, tokens, ntokens);
 }
 
 // ===== ホバー（親プロセス側） =====
