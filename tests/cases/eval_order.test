@@ -1,0 +1,227 @@
+=== append-arg-grows-outer
+# 引数が外側の配列を伸ばしても、要素への append は届く
+--- run
+def main():
+    ch: [[int]] = [[]]
+    def new() -> int:
+        rw ch
+        ch.append([])
+        return ch.len - 1
+    for i in 4:
+        ch[0].append(new())
+    print(ch.len, ch[0])
+    for i in 4:
+        ch[0] <- new()
+    print(ch.len, ch[0])
+    for i in 3:
+        ch[new()].append(i)
+    print(ch.len, ch[9], ch[10], ch[11])
+--- out
+5 1 2 3 4
+9 1 2 3 4 5 6 7 8
+12 0 1 2
+
+=== append-recursive-tree
+# 再帰で木を作りながら親の子リストへ足す（グローバル）
+--- run
+ch: [[int]] = [[]]
+
+def build(l: int, r: int) -> int:
+    rw ch
+    me = ch.len
+    ch.append([])
+    if r - l > 1:
+        m = (l + r) / 2
+        ch[me] <- build(l, m)
+        ch[me].append(build(m, r))
+    return me
+
+build(0, 3000)
+total = 0
+edges = 0
+for row in ch:
+    edges += row.len
+    total += row.sum
+print(ch.len, edges, total)
+--- out
+6000 5998 17996999
+
+=== append-trie
+# トライ木の節点を足しながら遷移先を記録する
+--- run
+def main():
+    nx: [[(int, int)]] = [[]]
+    def child(v: int, c: int) -> int:
+        rw nx
+        for d, to in nx[v]:
+            if d == c:
+                return to
+        nx.append([])
+        return nx.len - 1
+    words = [[1, 2, 3], [1, 2, 4], [2], [1, 5]]
+    for w in words:
+        v = 0
+        for c in w:
+            to = child(v, c)
+            if to == nx.len - 1:
+                nx[v].append((c, nx.len - 1))
+            v = to
+    ends: [[int]] = [[]]
+    def leaf(i: int) -> int:
+        rw ends
+        ends.append([])
+        return i
+    for i in 20:
+        ends[0].append(leaf(i))
+    print(nx.len, nx[0], nx[1], ends.len, ends[0].len, ends[0].sum)
+--- out
+7 (1, 1) (2, 5) (2, 2) (5, 6) 21 20 190
+
+=== append-nested-rows
+--- run
+def main():
+    g: [[[int]]] = [[[]]]
+    def grow() -> int:
+        rw g
+        g[0].append([])
+        g.append([[]])
+        return g.len
+    for i in 6:
+        g[0][0].append(grow())
+    i = 0
+    j = 0
+    g[i][j].append(grow())
+    print(g.len, g[0].len, g[0][0])
+--- out
+8 8 2 3 4 5 6 7 8
+
+=== append-key-before-argument
+# 添え字は引数より先に1回だけ評価する
+--- run
+def main():
+    gg: [[int]] = [[], [], [], []]
+    k = 0
+    def bump() -> int:
+        rw k
+        k += 1
+        return 100 + k
+    gg[k].append(bump())
+    gg[k] <- bump()
+    gg[k + 0].append(bump())
+    print(k, gg[0], gg[1], gg[2], gg[3])
+    i = 0
+    def next_i() -> int:
+        rw i
+        i += 1
+        return i
+    gg[next_i()].append(next_i() * 10)
+    gg[next_i()] <- next_i() * 10
+    print(i, gg[1], gg[3])
+--- out
+3 101 102 103 
+4 102 20 40
+
+=== append-self-field-rows
+--- run
+class Tree:
+    kids: [[int]]
+    def __init__(self):
+        self.kids = [[]]
+    def new(rw self) -> int:
+        self.kids.append([])
+        return self.kids.len - 1
+    def link(rw self, n: int):
+        for i in n:
+            self.kids[0].append(self.new())
+
+t = Tree()
+t.link(5)
+print(t.kids.len, t.kids[0])
+--- out
+6 1 2 3 4 5
+
+=== append-element-types
+# 要素が str / value class / inf の行でも届く
+--- run
+value class P:
+    xs: [int]
+    def __init__(self, xs: [int]):
+        self.xs = xs
+
+def main():
+    ss: [[str]] = [["a"]]
+    def ms() -> str:
+        rw ss
+        for i in 8:
+            ss.append([])
+        return "s" + f"{ss.len}"
+    ss[0].append(ms())
+    ss[0] <- ms()
+    print(ss[0])
+    ps: [[P]] = [[]]
+    def mp() -> P:
+        rw ps
+        for i in 8:
+            ps.append([])
+        return P([ps.len])
+    ps[0].append(mp())
+    ps[0] <- mp()
+    for p in ps[0]:
+        print(p.xs)
+    f: [[inf]] = [[]]
+    def mf() -> int:
+        rw f
+        for i in 8:
+            f.append([])
+        return f.len
+    f[0].append(mf())
+    print(f[0])
+--- out
+a s9 s17
+9
+17
+9
+
+=== append-arg-appends-same-row
+# 引数が同じ行へ足しても、両方残る
+--- run
+def main():
+    h: [[int]] = [[]]
+    def one() -> int:
+        rw h
+        h[0].append(1)
+        return 2
+    h[0].append(one())
+    h[0] <- one()
+    print(h[0])
+    d = Dict<int, [int]>()
+    d[0] = [1]
+    def two() -> int:
+        rw d
+        d[0].append(2)
+        for i in 100:
+            d[i + 1] = [i]
+        return 3
+    d[0].append(two())
+    d[0] <- two()
+    print(d[0])
+--- out
+1 2 1 2
+1 2 3 2 3
+
+=== append-arg-grows-outer-debug
+--- run
+def main():
+    ch: [[int]] = [[]]
+    def new() -> int:
+        rw ch
+        ch.append([])
+        return ch.len - 1
+    for i in 40:
+        ch[i].append(new())
+    print(ch.len, ch[0], ch[39])
+--- flags
+--debug
+--- out
+41 1 40
+

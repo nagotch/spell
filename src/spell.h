@@ -1122,6 +1122,10 @@ struct Node {
     bool loop_unpack;
 };
 
+// 後の評価で格納先が動きうるかの判定（typecheck/place.c）
+bool expr_may_call(const Node* n);
+bool place_can_move(const Node* n);
+
 // Drop の対象スロット。offset はフレームスロットの
 // オフセット、type はそのスロットの静的な型（解放の深さの決定に使う）。
 // flag_off はクラスインスタンスの生成管理で使う:

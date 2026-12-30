@@ -7511,12 +7511,13 @@ bool can_print_int_directly(Function* conversion) {
 static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v, int nargs, Type* arg_types[], Type* expected);
 
 // rw 引数に渡すクラスの添え字と、配列を書き換えるメソッドの受け手を、
-// 引数の検査より前に場所へ下ろす。下ろしたら真
+// 引数の検査より前に場所へ下ろす。後の引数や添え字の評価で受け手が
+// 動きうるときも同じで、場所は最後に取る。下ろしたら真
 static bool lower_call(Node* node, Type** result) {
     Class* klass = NULL;
-    bool receiver = false;
+    RecvLowering recv = RECV_KEEP;
     if (node->kind == ND_MCALL) {
-        receiver = place_receiver_needs_lowering(node->left_child, node->name, node->len);
+        recv = place_receiver_lowering(node->left_child, node->name, node->len, node->args);
         Type* obj = place_peek_type(node->left_child);
         if (!obj || (obj->kind != TY_CLASS && obj->kind != TY_ARRAY)) {
             return false;
@@ -7540,7 +7541,7 @@ static bool lower_call(Node* node, Type** result) {
             }
         }
     }
-    bool lower = receiver;
+    bool lower = recv != RECV_KEEP;
     int i = 0;
     for (Node* a = node->args; a; a = a->next, i++) {
         if (i < MAX_PARAMS && (rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)
@@ -7556,7 +7557,8 @@ static bool lower_call(Node* node, Type** result) {
     Node* call = create_node(node->kind);
     *call = *node;
     call->next = NULL;
-    Type* recv_type = receiver ? place_peek_type(node->left_child) : NULL;
+    Type* recv_type = recv != RECV_KEEP ? place_peek_type(node->left_child) : NULL;
+    bool hoist_receiver_args = recv == RECV_CLASS_INDEX || recv == RECV_MOVABLE;
     Node** link = &call->args;
     i = 0;
     for (Node* a = node->args; a; i++) {
@@ -7566,18 +7568,22 @@ static bool lower_call(Node* node, Type** result) {
         bool readonly = rw_arg && unmarked_param_root(current_fn, a);
         if (rw_arg && !readonly && place_needs_lowering(a, PLACE_BORROW)) {
             a = place_lower(a, PLACE_BORROW, &lw);
-        } else if (receiver && !readonly && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF) {
+        } else if (hoist_receiver_args && !readonly && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF) {
             // 引数を先に評価し、受け手の場所は最後に取る
             Type* expected = node->len == 6 && !memcmp(node->name, "append", 6)
                 ? elem_value_type(recv_type->elem) : NULL;
-            a = place_hoist(&lw, a, expected, false);
+            // クラスの添え字をまたがない退避は、この文の後で解放する
+            a = place_hoist(&lw, a, expected, recv != RECV_CLASS_INDEX);
         }
         *link = a;
         link = &a->next;
         a = next;
     }
     *link = NULL;
-    if (receiver) {
+    if (recv == RECV_KEYS) {
+        place_hoist_keys(&lw, node->left_child, call->args);
+        call->left_child = node->left_child;
+    } else if (recv != RECV_KEEP) {
         call->left_child = place_lower(node->left_child, PLACE_VIEW, &lw);
     }
     *result = place_finish(node, &lw, call);
@@ -8768,15 +8774,22 @@ static Type* check_arrow(Node* node) {
         check_node(b);
         return &ty_unknown;
     }
-    if (left_arrow && place_receiver_needs_lowering(a, "append", 6)) {
+    RecvLowering recv = left_arrow ? place_receiver_lowering(a, "append", 6, b) : RECV_KEEP;
+    if (recv != RECV_KEEP) {
         Lowering lw;
         place_init(&lw);
-        Type* elem = elem_value_type(place_peek_type(a)->elem);
         Node* arrow = create_node(node->kind);
         *arrow = *node;
         arrow->next = NULL;
-        arrow->right_child = place_hoist(&lw, b, elem, false);
-        arrow->left_child = place_lower(a, PLACE_VIEW, &lw);
+        if (recv == RECV_CLASS_INDEX) {
+            Type* elem = elem_value_type(place_peek_type(a)->elem);
+            arrow->right_child = place_hoist(&lw, b, elem, false);
+        }
+        if (recv == RECV_KEYS) {
+            place_hoist_keys(&lw, a, b);
+        } else {
+            arrow->left_child = place_lower(a, PLACE_VIEW, &lw);
+        }
         return place_finish(node, &lw, arrow);
     }
     Type* lt = check_node(a);
@@ -9753,8 +9766,17 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     getitem->left_child = tc_slot_node(d_off, dict_type, tok);
     getitem->args = tc_slot_node(k_off, key_type, tok);
     Node* assign_v = tc_slot_assign(v_off, getitem, obj, tok);
+    Node* assign_a = NULL;
     if (call->kind == ND_APPEND) {
         call->append_free_old = true;
+        // 引数が同じ要素を書き換えても消えないように、呼び出しを
+        // 含むなら要素の読み出しより先に評価する
+        if (expr_may_call(call->args)) {
+            int a_off = tc_temp_slot();
+            Type* arg_type = call->args->type;
+            assign_a = tc_slot_assign(a_off, call->args, arg_type, tok);
+            call->args = tc_slot_node(a_off, arg_type, tok);
+        }
     }
     Node* assign_r = tc_slot_assign(r_off, call, ret, tok);
     Node* wb = create_node(ND_MCALL);
@@ -9771,7 +9793,10 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     block->str_result_block = is_str_type(ret);
     Node* result = tc_slot_node(r_off, ret, tok);
     assign_d->next = assign_k;
-    assign_k->next = assign_v;
+    assign_k->next = assign_a ? assign_a : assign_v;
+    if (assign_a) {
+        assign_a->next = assign_v;
+    }
     assign_v->next = assign_r;
     assign_r->next = wb;
     wb->next = result;
