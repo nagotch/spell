@@ -6101,6 +6101,25 @@ static bool str_reaches_func(Type* t, int depth) {
     return false;
 }
 
+// 整数を文字列にせず直接出せるか
+static bool prints_int_directly(Type* at) {
+    if (at->kind != TY_INT) return false;
+    Class* klass = class_of(at);
+    Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
+    return method && can_print_int_directly(method);
+}
+
+static Node* make_print_int_call(Node* arg, Token* tok) {
+    Node* out = create_node(ND_FUNCALL);
+    out->name = "__rt_spell_print_int_nonl";
+    out->len = (int)strlen(out->name);
+    out->builtin = BUILTIN_PRINT_INT_NONL;
+    out->args = arg;
+    out->type = &ty_void;
+    out->tok = tok;
+    return out;
+}
+
 // print の値1個を文字列化する式を作る。
 // [int] は呼び出し側が専用経路で扱う
 static Node* print_value_conv_expr(Node* arg, Type* at) {
@@ -6212,6 +6231,9 @@ static Node* print_2d_array_stmt(Node* arg, Type* at) {
 }
 
 static Node* print_multi_value_stmt(Node* arg, Type* at) {
+    if (prints_int_directly(at)) {
+        return make_print_int_call(arg, arg->tok);
+    }
     if (at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
         return print_int_array_stmt(arg);
     }
@@ -7031,6 +7053,7 @@ static Type* check_print_multi(Node* node) {
         // する
         int* val_offs = malloc(sizeof(int) * (nargs > 0 ? nargs : 1));
         bool* val_is_iarr = malloc(sizeof(bool) * (nargs > 0 ? nargs : 1));
+        bool* val_is_int = malloc(sizeof(bool) * (nargs > 0 ? nargs : 1));
         int sep_off = -1;
         int end_off = -1;
         // str のスロットは無名なので、出力の後の解放はここで登録する
@@ -7040,8 +7063,11 @@ static Type* check_print_multi(Node* node) {
             val_is_iarr[i] = (arg_types[i]->kind == TY_ARRAY
                 && arg_types[i]->elem && arg_types[i]->elem->kind == TY_INT)
                 || is_2d_array(arg_types[i]);
+            val_is_int[i] = prints_int_directly(arg_types[i]);
             Node* asg;
-            if (val_is_iarr[i]) {
+            if (val_is_int[i]) {
+                asg = tc_slot_assign(val_offs[i], args[i], arg_types[i], args[i]->tok);
+            } else if (val_is_iarr[i]) {
                 asg = tc_slot_assign(val_offs[i], bind_copy(args[i], arg_types[i]),
                                      arg_types[i], args[i]->tok);
             } else {
@@ -7084,6 +7110,8 @@ static Type* check_print_multi(Node* node) {
                 stmt = print_2d_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok), arg_types[i]);
             } else if (val_is_iarr[i]) {
                 stmt = print_int_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok));
+            } else if (val_is_int[i]) {
+                stmt = make_print_int_call(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok), args[i]->tok);
             } else {
                 stmt = make_print_str_call(tc_slot_node(val_offs[i], str_ty, args[i]->tok), args[i]->tok);
             }
@@ -7097,6 +7125,7 @@ static Type* check_print_multi(Node* node) {
         node->scope_drops = str_drops;
         free(val_offs);
         free(val_is_iarr);
+        free(val_is_int);
     } else {
         // オプションなし: 従来どおり、値の式をそのまま出力する
         for (int i = 0; i < nargs; i++) {
@@ -7610,7 +7639,8 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (lower_call(node, &lowered)) {
         return lowered;
     }
-    if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_STR) {
+    if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_INT_NONL
+            || node->builtin == BUILTIN_PRINT_STR) {
         check_node(node->args);
         return &ty_void;
     }

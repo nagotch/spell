@@ -413,6 +413,8 @@ typedef enum {
     BUILTIN_READ_STDIN_CHARS,
     BUILTIN_INT_TO_STR,
     BUILTIN_PRINT_INT,
+    // 改行を付けない版。複数の値を持つ print が整数を出すのに使う
+    BUILTIN_PRINT_INT_NONL,
     BUILTIN_CHAR_ARRAY_EQ,
     BUILTIN_STR_FIND,
     BUILTIN_INT_ARRAY_EQ,

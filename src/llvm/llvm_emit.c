@@ -1304,6 +1304,7 @@ typedef struct {
 static const BuiltinInfo* builtin_info(int b) {
     static const BuiltinInfo builtins[] = {
         [BUILTIN_PRINT_INT] = {"spell_print_int", 'i', "i"},
+        [BUILTIN_PRINT_INT_NONL] = {"spell_print_int_nonl", 'i', "i"},
         [BUILTIN_PRINT_STR] = {"spell_print_str", 'i', "p"},
         [BUILTIN_INT_TO_STR] = {"spell_int_to_str", 'p', "i"},
         [BUILTIN_READ_STDIN_CHARS] = {"spell_read_stdin_chars", 'p', ""},

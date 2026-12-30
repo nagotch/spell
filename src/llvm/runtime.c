@@ -774,6 +774,14 @@ RT i64 spell_print_int(i64 n) {
     return 0;
 }
 
+RT i64 spell_print_int_nonl(i64 n) {
+    char buf[32];
+    char* end = buf + sizeof(buf);
+    char* p = int_digits(end, n);
+    fwrite(p, 1, (size_t)(end - p), stdout);
+    return 0;
+}
+
 // str 実体: [0] = _chars（[char]）、[8] = 共有数
 typedef struct {
     void* chars;

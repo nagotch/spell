@@ -394,6 +394,24 @@ void asm_emit_rt_print_int(void) {
     cg_set_stack_depth(saved_depth);
 }
 
+void asm_emit_rt_print_int_nonl(void) {
+    int saved_depth = cg_set_stack_depth(6); // 戻りアドレス、rbp、32バイトの作業領域
+    printf("__rt_spell_print_int_nonl:\n");
+    printf("push rbp\n");
+    printf("mov rbp, rsp\n");
+    printf("sub rsp, 32\n");
+    emit_int_decimal_digits();
+    printf("mov byte ptr [rbp-12], 0\n");
+    printf("mov rdi, rsi\n");
+    printf("mov rsi, [rip + stdout@GOTPCREL]\n");
+    printf("mov rsi, [rsi]\n");
+    cg_emit_rt_call("fputs");
+    printf("xor eax, eax\n");
+    printf("leave\n");
+    printf("ret\n");
+    cg_set_stack_depth(saved_depth);
+}
+
 void asm_emit_rt_print_str(void) {
     int done = cg_new_label();
     printf("__rt_spell_print_str:\n");

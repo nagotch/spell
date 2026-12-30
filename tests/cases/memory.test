@@ -1448,3 +1448,32 @@ s1g!!!!<g!!!!>g!!!!g!!!!g!!!!
 s1zs1z1s1z
 g!!!!!!
 
+=== print-multi-int-direct
+# 複数の値を持つ print の整数は文字列を作らずに出す
+--- run
+def main():
+    a = [0, -1, 1]
+    print(0, -1, 7, -9223372036854775807 - 1, 9223372036854775807)
+    print(a[0], a[1], sep="", end="|")
+    print(a[2], a.len, sep=", ")
+    << a[1] a[2]
+--- out
+0 -1 7 -9223372036854775808 9223372036854775807
+0-1|1, 3
+-1 1
+
+=== print-multi-int-user-putchar
+# putchar を利用者が定義した場合は、整数も文字ごとにそれを通す
+--- run
+def putchar(c: int):
+    eprint(c)
+
+def main():
+    print(12, 3)
+--- err
+49
+50
+32
+51
+10
+

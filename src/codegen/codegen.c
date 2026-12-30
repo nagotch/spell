@@ -3091,6 +3091,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_FLOAT_TO_STR: return "__rt_spell_float_to_str";
         case BUILTIN_STR_TO_FLOAT: return "__rt_spell_str_to_float";
         case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
+        case BUILTIN_PRINT_INT_NONL: return "__rt_spell_print_int_nonl";
         case BUILTIN_PRINT_STR: return "__rt_spell_print_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
         case BUILTIN_INT_ARRAY_EQ: return "__rt_spell_int_array_eq";
@@ -6250,6 +6251,9 @@ static void emit_runtime_helpers(uint64_t used) {
     }
     if (used & (1ULL << BUILTIN_PRINT_INT)) {
         asm_emit_rt_print_int();
+    }
+    if (used & (1ULL << BUILTIN_PRINT_INT_NONL)) {
+        asm_emit_rt_print_int_nonl();
     }
     if (used & (1ULL << BUILTIN_INT_TO_STR)) {
         asm_emit_rt_int_to_str();

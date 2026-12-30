@@ -73,6 +73,7 @@ void asm_emit_rt_str_lt(void);
 void asm_emit_rt_print_str(void);
 void asm_emit_rt_str_find(void);
 void asm_emit_rt_print_int(void);
+void asm_emit_rt_print_int_nonl(void);
 void asm_emit_rt_int_to_str(void);
 void asm_emit_rt_float_to_str(void);
 void asm_emit_rt_str_to_float(void);
