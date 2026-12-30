@@ -620,7 +620,13 @@ static Token* tokenize_str_literal(char** endptr, Token* last_token_ptr) {
         *endptr = end + 3;
     } else {
         (*endptr)++;
-        buf = malloc(strlen(*endptr) + 1);
+        // 閉じ引用符までの長さだけ確保する。残りのソース全体ぶんを取ると、
+        // 文字列の多い表でメモリを使い切る
+        char* close = *endptr;
+        while (*close != quote && *close != '\0' && *close != '\n') {
+            close += *close == '\\' && close[1] != '\0' ? 2 : 1;
+        }
+        buf = malloc(close - *endptr + 1);
         while (**endptr != quote) {
             if (**endptr == '\0' || **endptr == '\n') {
                 error_at(first - src, first - src + 1, "文字列を閉じる`%c`がないまま、ファイルの末尾に達しました", quote);

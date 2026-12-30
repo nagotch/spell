@@ -51,3 +51,9 @@ for name in sarr lines; do
     $SPELL -S -o $name.out $name.sp
 done
 
+=== many-string-literals
+# 文字列リテラルごとに残りのソース全体ぶんを確保して、メモリを使い切らない
+--- script
+"$PYTHON" -c 'print("a = [" + ",".join("\"x\"" for _ in range(50000)) + "]\nprint(a.len)")' > many.sp
+(ulimit -v 1048576; $SPELL -S -o many.out many.sp)
+
