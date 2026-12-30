@@ -581,6 +581,9 @@ Node* create_ident_node(Token* tok) {
     LVar* lvar = find_lvar(tok);
     if (lvar) {
         lvar->referenced = true;
+        if (lvar->implicit_read && !lvar->early_tok && lvar->implicit_tok != tok) {
+            lvar->early_tok = tok;
+        }
         if (!call_follows(tok)) {
             if (lvar->restricted) {
                 error_restricted_value(tok);
@@ -614,6 +617,7 @@ Node* create_ident_node(Token* tok) {
             note_global_use(tok);
             Node* node = fresh_var_node(tok);
             locals->implicit_read = true;
+            locals->implicit_tok = tok;
             return node;
         }
         register_gvar(tok);
@@ -628,6 +632,24 @@ void reject_tparam_target(Node* node) {
     }
 }
 
+// 代入先がまだどこでも束縛していない名前（仮のスロット）か
+bool target_is_unbound(Node* node) {
+    if (node->kind != ND_LVAR || !node->tok) {
+        return false;
+    }
+    LVar* var = find_lvar(node->tok);
+    return var && var->implicit_read && var->offset == node->offset;
+}
+
+static bool is_implicit_slot(int offset) {
+    for (LVar* v = locals; v; v = v->next) {
+        if (v->offset == offset) {
+            return v->implicit_read;
+        }
+    }
+    return false;
+}
+
 // 関数名・未束縛プレースホルダと同じ名前への代入は変数の初回束縛として扱う。
 Node* bind_target_node(Node* node) {
     reject_tparam_target(node);
@@ -636,8 +658,19 @@ Node* bind_target_node(Node* node) {
     }
     if (node->kind == ND_LVAR && node->tok) {
         LVar* var = find_lvar(node->tok);
+        if (var && var->implicit_read && var->early_tok) {
+            // 束縛より前に読まれている。仮のスロットは定義を持たない
+            // まま残して型検査に未定義として報告させ、代入先は新しい
+            // 変数にする
+            var->implicit_tok->bound_by = node->tok;
+            var->early_tok->bound_by = node->tok;
+            return fresh_var_node(node->tok);
+        }
         if (var && var->offset == node->offset) {
             var->implicit_read = false;
+        } else if (var && !var->implicit_read && is_implicit_slot(node->offset)) {
+            // `a, a = ...` のように、同じ文で先に束縛し直した変数へ書く
+            return var_node(ND_LVAR, node->tok, var->offset);
         }
     }
     return node;

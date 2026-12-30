@@ -65,6 +65,9 @@ struct Token {
     int src_len;
     Token* prev;
     Token *next;
+    // この読み取りの時点では未束縛で、後の代入が名前を束縛した
+    // 場合の、その代入先（診断の行番号用）
+    Token* bound_by;
 };
 
 typedef enum {
@@ -1350,6 +1353,10 @@ struct LVar {
     int array_len;
     bool referenced;
     bool implicit_read; // 定義が見つかるまで読み取りに割り当てた仮のスロット
+    // 仮のスロットを作ったトークンと、束縛前にもう一度その名前に
+    // 解決されたトークン
+    Token* implicit_tok;
+    Token* early_tok;
     bool keep_tuple_box;
     bool is_param;
     // `rw` を持つ関数値を束縛した変数。呼び出しにだけ使える

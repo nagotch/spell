@@ -11627,6 +11627,12 @@ static void error_undef(Node* node) {
     if (error_lambda_forward_ref(node)) {
         return;
     }
+    // 後の代入で束縛される名前の先読みは、タイポ候補より先に案内する
+    long bound_line = node->tok ? token_line_in_src(node->tok->bound_by) : 0;
+    if (bound_line > 0) {
+        error_node(node, "変数`%.*s`は定義されていません ヒント: 定義は %ld 行目ですが、この場所ではまだ定義されていません", node->len, node->name, bound_line);
+        return;
+    }
     const char* best_name = NULL;
     int best_len = 0;
     long best_line = 0;

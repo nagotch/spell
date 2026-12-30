@@ -111,6 +111,10 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_missing_colon_lsp.py"
 
+=== use-before-bind-lsp
+--- script
+"$PYTHON" "$TESTS/tools/test_use_before_bind_lsp.py"
+
 === bit-lsp
 --- script
 "$PYTHON" "$TESTS/tools/test_bit_lsp.py"

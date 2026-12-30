@@ -655,6 +655,81 @@ def main() { for i in 3 { } else { print(i); } return 0; }
 --- message
 変数`i`は定義されていません
 
+=== use-before-bind-loop
+# 後で同じブロックに代入する名前を先に読むとエラー。似た名前の
+# 変数（neg）があっても、タイポ候補より定義行を案内する
+--- error
+neg = [1, 3]
+for i in 0..=2:
+    if i > ne.len:
+        break
+    ne = neg[0]
+    print(ne)
+--- message
+:3:12: エラー: 変数`ne`は定義されていません ヒント: 定義は 5 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-function
+--- error
+def f():
+    y = ne.len
+    ne = 3
+    print(y, ne)
+f()
+--- message
+:2:9: エラー: 変数`ne`は定義されていません ヒント: 定義は 3 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-own-rhs
+# 代入の右辺は、代入先の束縛より前に読む
+--- error
+for i in 3:
+    acc = acc + i
+    print(acc)
+--- message
+:2:11: エラー: 変数`acc`は定義されていません ヒント: 定義は 2 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-multi-assign
+--- error
+if true:
+    a, b = b, a
+    print(a, b)
+--- message
+:2:12: エラー: 変数`b`は定義されていません ヒント: 定義は 2 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-outer-block
+# 先読みより内側のブロックでの代入は、別の変数
+--- error
+def f():
+    print(y)
+    if true:
+        y = 1
+f()
+--- message
+:2:11: エラー: 変数`y`は定義されていません ヒント: 定義は 4 行目ですが、この場所ではまだ定義されていません
+
+=== use-before-bind-accepted-forms
+# 同じ文で束縛し直す形と、後方のグローバルを読んでから手元の
+# 変数を作る形は、読み取りのエラーにしない
+--- run
+def f():
+    a, a = 1, 2
+    x = (x = 3) + 1
+    y = z = 0
+    y = y + 1
+    print(a, x, y, z)
+def h():
+    print(g)
+    g = 5
+    print(g)
+g = 1
+f()
+h()
+print(g)
+--- out
+2 4 1 0
+1
+5
+1
+
 === s137-1
 # 多段 break / continue の深さ検証
 --- error noeol

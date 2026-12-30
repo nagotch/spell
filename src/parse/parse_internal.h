@@ -11,6 +11,7 @@ Node* reserve_fixed_string(Token* tok, const char* text, int len, bool synthetic
 Node* make_fixed_str_literal(Token* tok, const char* text, int len);
 Node* create_ident_node(Token* tok);
 Node* bind_target_node(Node* node);
+bool target_is_unbound(Node* node);
 Node* bind_assign_target(Node* node);
 void keep_global_of_address(Node* place);
 bool target_is_outer(Node* node);
