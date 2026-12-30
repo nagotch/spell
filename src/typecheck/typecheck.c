@@ -9814,17 +9814,8 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     getitem->left_child = tc_slot_node(d_off, dict_type, tok);
     getitem->args = tc_slot_node(k_off, key_type, tok);
     Node* assign_v = tc_slot_assign(v_off, getitem, obj, tok);
-    Node* assign_a = NULL;
     if (call->kind == ND_APPEND) {
         call->append_free_old = true;
-        // 引数が同じ要素を書き換えても消えないように、呼び出しを
-        // 含むなら要素の読み出しより先に評価する
-        if (expr_may_call(call->args)) {
-            int a_off = tc_temp_slot();
-            Type* arg_type = call->args->type;
-            assign_a = tc_slot_assign(a_off, call->args, arg_type, tok);
-            call->args = tc_slot_node(a_off, arg_type, tok);
-        }
     }
     Node* assign_r = tc_slot_assign(r_off, call, ret, tok);
     Node* wb = create_node(ND_MCALL);
@@ -9841,10 +9832,7 @@ static Type* check_dict_elem_append(Node* node, Type* obj) {
     block->str_result_block = is_str_type(ret);
     Node* result = tc_slot_node(r_off, ret, tok);
     assign_d->next = assign_k;
-    assign_k->next = assign_a ? assign_a : assign_v;
-    if (assign_a) {
-        assign_a->next = assign_v;
-    }
+    assign_k->next = assign_v;
     assign_v->next = assign_r;
     assign_r->next = wb;
     wb->next = result;

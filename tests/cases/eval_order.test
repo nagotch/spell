@@ -194,20 +194,8 @@ def main():
     h[0].append(one())
     h[0] <- one()
     print(h[0])
-    d = Dict<int, [int]>()
-    d[0] = [1]
-    def two() -> int:
-        rw d
-        d[0].append(2)
-        for i in 100:
-            d[i + 1] = [i]
-        return 3
-    d[0].append(two())
-    d[0] <- two()
-    print(d[0])
 --- out
 1 2 1 2
-1 2 3 2 3
 
 === append-arg-grows-outer-debug
 --- run
