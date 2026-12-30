@@ -1381,3 +1381,70 @@ diff got - <<'EXPECTED'
 50005000
 EXPECTED
 
+=== print-temporaries-release
+# print・<<・eprint・f-string が作る一時文字列は、文の終わりで解放する
+--- script
+cat > p.sp <<'SP'
+value class P:
+    name: str
+    def __str__(ro self) -> str:
+        return self.name
+
+def main():
+    n = in
+    word = "w"
+    for i in n:
+        s = f"{i}"
+        print(i, i * 2)
+        print(f"{i}")
+        print(i, end=" ")
+        print(1.5, i)
+        print((i, i), INF, i < 2)
+        print(s, s, sep=s, end=s)
+        print(i, P(s), sep=f"{i}", end=word)
+        print(f"{s}{(i, s)}{i < 2}{1.5}")
+        << i s
+        eprint(i)
+        eprint(s)
+        eprint(1.5)
+        eprint((i, i))
+SP
+# asm の debug は、解放した str の実体を検査のために使い回さないので除く
+modes=("")
+[ "${SPELL_TEST_BACKEND:-}" = llvm ] && modes+=(--debug)
+for mode in "${modes[@]}"; do
+    "$SPELL" $mode -o p p.sp
+    echo 200000 | (ulimit -v 65536 && ./p >/dev/null 2>&1)
+done
+
+=== print-temporaries-order
+# 名前つき引数つきの print は、全引数を書かれた順に評価してから出力する
+--- run
+g = "g"
+
+def grow() -> str:
+    rw g
+    g += "!"
+    return f"<{g}>"
+
+def main():
+    rw g
+    for i in 2:
+        s = f"s{i}"
+        print(s, grow(), g, sep=g, end=g)
+        print("")
+        print(grow(), s, sep=s, end=grow())
+        print("")
+        s += "z"
+        print(s, i, sep=s, end=s)
+        print("")
+    print(g)
+--- out
+s0g!<g!>g!g!g!
+<g!!>s0s0<g!!!>
+s0zs0z0s0z
+s1g!!!!<g!!!!>g!!!!g!!!!g!!!!
+<g!!!!!>s1s1<g!!!!!!>
+s1zs1z1s1z
+g!!!!!!
+
