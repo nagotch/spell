@@ -27,8 +27,6 @@ static const LspBuiltin lsp_builtins[] = {
     { "str", "lower", "lower() -> str", "ASCII の大文字（A-Z）だけを小文字に変えた新しい文字列。それ以外の文字はそのまま。プロパティ（`s.lower` とも書ける）" },
     { "str", "rev", "rev", "逆順にした新しい文字列（プロパティとして `s.rev` と書く）" },
     { "", "int", "class int", "64ビット符号つき整数" },
-    { "int", "a", "a", "床除算（Python 式）。`-7 / 2` は `-4`（`__div__`）" },
-    { "int", "b", "b", "床除算（Python 式）。`-7 / 2` は `-4`（`__div__`）" },
     { "int", "__hash__", "__hash__()", "恒等（値そのもの）。`Dict` のキーに使える" },
     { "int", "__str__", "__str__()", "10進表記。負数もそのまま変換できる" },
     { "int", "popcount", "popcount", "立っている bit の数。プロパティ（`x.popcount` とも `x.popcount()` とも書ける）。`0` なら 0、`-1` なら 64。命令 `popcnt`" },

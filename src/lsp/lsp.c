@@ -718,9 +718,14 @@ int main(void) {
                     (long)line->num, (long)column->num, client_prefers_utf8, &start, &end) : NULL;
                 if (hover) {
                     Buf b = {0};
-                    buf_adds(&b, "{\"contents\":{\"kind\":\"plaintext\",\"value\":");
+                    buf_adds(&b, "{\"contents\":{\"kind\":\"markdown\",\"value\":");
                     buf_add_json_string(&b, hover);
-                    buf_adds(&b, "}}");
+                    long start_line, start_char, end_line, end_char;
+                    lsp_offset_to_pos(doc->text, start, client_prefers_utf8, &start_line, &start_char);
+                    lsp_offset_to_pos(doc->text, end, client_prefers_utf8, &end_line, &end_char);
+                    buf_addf(&b, "},\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},"
+                             "\"end\":{\"line\":%ld,\"character\":%ld}}}",
+                             start_line, start_char, end_line, end_char);
                     respond_result(id, b.data);
                     free(b.data);
                 } else respond_result(id, "null");

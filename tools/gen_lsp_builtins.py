@@ -52,7 +52,8 @@ def method_names(signature):
     out = []
     for part in signature.split(" / "):
         match = re.match(r"^([A-Za-z_]\w*)(<[^()]*>)?(?=\(|$| ->)", part)
-        if match:
+        # "a / b" のような演算子の行の被演算子は、メソッド名ではない
+        if match and (len(match.group(1)) > 1 or "(" in part):
             out.append((match.group(1), part))
     return out
 

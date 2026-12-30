@@ -101,6 +101,23 @@ bool lsp_doc_is_library(const LspDocInfo* info);
 // 内部エラーは error_capture の longjmp で抜ける
 Function* lsp_load_document(char* text, const LspDocInfo* info, Function** user);
 
+// 意味トークンの種類（lsp_semantic.c の legend と同じ並び）と修飾子
+enum {
+    ST_CLASS = 0,
+    ST_TYPE,
+    ST_FUNCTION,
+    ST_METHOD,
+    ST_PARAMETER,
+    ST_VARIABLE,
+    ST_PROPERTY,
+    ST_COMMENT
+};
+
+enum {
+    SM_DECLARATION = 1,
+    SM_SELFREF = 2
+};
+
 // 意味トークン 1 個。解析用の子から親へもこの形のまま渡す
 typedef struct {
     long offset; // ユーザー文書内のバイトオフセット
@@ -139,6 +156,18 @@ enum {
 };
 void lsp_write_section(int fd, int tag, const void* data, long len);
 
+// 本文の字句状態（lsp_lex.c）
+#define LSP_LEX_MAX 128
+typedef struct {
+    int depth;             // 開いている括弧と f-string の数
+    long open[LSP_LEX_MAX]; // それぞれの開始位置
+    // '(' '[' '{'、f-string の式の '$'、f-string の地の文は引用符
+    char kind[LSP_LEX_MAX];
+    bool in_literal;       // 走査の終端が文字列かコメントの中
+} LspLexState;
+// [0, upto) を走査する。code があれば、コードのバイトに 1 を書く
+void lsp_lex(const char* text, long upto, char* code, LspLexState* st);
+
 // 意味トークンの収集（子プロセス側。lsp_semantic.c）
 void lsp_sem_begin(const char* text);
 void lsp_sem_collect_defs(Function* user_prog);
@@ -149,7 +178,20 @@ const LspSemToken* lsp_sem_finalize(long* count);
 void lsp_check_variable_diagnostics(Function* user_prog, const char* text, bool is_prelude);
 
 // シンボル表の収集（子プロセス側。lsp_hover.c）
-void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text);
+void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
+                      const LspSemToken* tokens, long ntokens);
+
+// 署名の書き方
+enum {
+    LSP_SIG_OWNER = 1, // メソッドにクラス名を付ける
+    LSP_SIG_SELF = 2,  // self を引数に含める
+};
+// `def name(params) -> 型`。戻り値が無い・分からないときは `->` を省く
+void lsp_print_signature(FILE* out, const Function* fn, int flags);
+// 利用者向けの型の表示。分からないときは NULL
+const char* lsp_type_name(Type* type);
+// 型の値が持つメソッドのクラス名（[int] は "array"）。無ければ NULL
+const char* lsp_type_owner(Type* type, char* buf, size_t size);
 
 extern const char lsp_semantic_tokens_capability[];
 // カーソル位置のシンボルの表示テキストと範囲。無ければ NULL

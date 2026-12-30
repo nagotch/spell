@@ -58,7 +58,7 @@ with LspClient(["utf-8"]) as client:
         hover = client.hover(uri, 4, line.index(name) + 1)
         assert hover is not None, (name, "ホバーが無応答")
         value = hover["contents"]["value"]
-        assert value.startswith("def int.%s(" % name), (name, value)
+        assert value.startswith("```spell\ndef int.%s(" % name), (name, value)
         assert "bit" in value or "立って" in value or "位置" in value, (name, value)
 
 print("bit lsp: passed")

@@ -20,22 +20,6 @@ const char lsp_semantic_tokens_capability[] =
     "\"tokenTypes\":[\"class\",\"type\",\"function\",\"method\",\"parameter\",\"variable\",\"property\",\"comment\"],"
     "\"tokenModifiers\":[\"declaration\",\"selfRef\"]},\"full\":true}";
 
-enum {
-    ST_CLASS = 0,
-    ST_TYPE,
-    ST_FUNCTION,
-    ST_METHOD,
-    ST_PARAMETER,
-    ST_VARIABLE,
-    ST_PROPERTY,
-    ST_COMMENT
-};
-
-enum {
-    SM_DECLARATION = 1,
-    SM_SELFREF = 2
-};
-
 static LspSemToken* sem_raws;
 static long sem_raw_count;
 static long sem_raw_cap;

@@ -173,7 +173,7 @@ static void analyze_child(const void* arg, int out_fd) {
     const LspSemToken* tokens = lsp_sem_finalize(&count);
     lsp_write_section(out_fd, LSP_SEC_TOKENS, tokens, count * (long)sizeof(LspSemToken));
     if (user) {
-        lsp_symbols_emit(out_fd, whole, user, copy);
+        lsp_symbols_emit(out_fd, whole, user, copy, tokens, count);
     }
 }
 

@@ -92,7 +92,7 @@ with LspClient(["utf-8"]) as client:
     # 編集に続けて要求を送っても、要求は最新の本文に答え、その版の診断も届く
     client.change(URI, GOOD, 13)
     hover = client.hover(URI, 2, 6)
-    assert hover is not None and hover["contents"]["value"].startswith("def f(n: int) -> int"), hover
+    assert hover is not None and hover["contents"]["value"].startswith("```spell\ndef f(n: int) -> int"), hover
     params = client.wait_diagnostics(URI)
     assert params["version"] == 13 and params["diagnostics"] == [], params
 

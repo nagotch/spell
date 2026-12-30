@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as tmp:
             # ホバーもインポート先の関数を引ける
             client.open_and_check(uri, CASES["star"][0])
             hover = client.hover(uri, 1, 6)
-            assert hover and hover["contents"]["value"].startswith("def triple(x: int) -> int"), hover
+            assert hover and hover["contents"]["value"].startswith("```spell\ndef triple(x: int) -> int"), hover
 
             # 解決できない import は import 文の行に出る（0:0 ではない）
             diags = client.open_and_check(uri, "\nfrom nolib import *\nprint(1)\n")
