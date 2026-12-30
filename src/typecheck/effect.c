@@ -59,8 +59,17 @@ typedef struct {
     bool captured;    // by-ref の捕捉
     bool unknown;     // 指す先の分からない場所への書き込み（strict のみ）
     bool value_captured; // 値で捕捉した変数の中身への書き込み（要約には残さない）
-    IntSet* locals;   // この式が貸して書かせるローカル（要約には残さない）
+    PtrMap locals;    // この式が貸して書かせるローカル（要約には残さない）
 } Effect;
+
+// ローカルのスロット番号を Effect.locals のキーにする（キーは NULL 以外）
+static const void* local_key(int offset) {
+    return (const void*)((intptr_t)offset + 1);
+}
+
+static bool effect_has_local(const Effect* e, int offset) {
+    return ptr_map_get(&e->locals, local_key(offset)) != NULL;
+}
 
 static bool effect_add_name(Effect* e, int id) {
     if (id / 64 >= e->words) {
@@ -86,16 +95,12 @@ static bool effect_is_empty(const Effect* e) {
             return false;
         }
     }
-    return !e->params && !e->captured && !e->unknown && !e->locals;
+    return !e->params && !e->captured && !e->unknown && !e->locals.count;
 }
 
 static void effect_free(Effect* e) {
     free(e->names);
-    while (e->locals) {
-        IntSet* s = e->locals;
-        e->locals = s->next;
-        free(s);
-    }
+    ptr_map_free(&e->locals);
     memset(e, 0, sizeof(*e));
 }
 
@@ -274,8 +279,8 @@ static bool effect_write_as(Effect* e, Function* fn, Node* place, bool rebind) {
         }
     } else if (place->kind == ND_CAPVAR) {
         e->value_captured = true;
-    } else if (place->kind == ND_LVAR && place->name && !iset_has(e->locals, place->offset)) {
-        iset_add(&e->locals, place->offset);
+    } else if (place->kind == ND_LVAR && place->name) {
+        ptr_map_put(&e->locals, local_key(place->offset), e);
     }
     return changed;
 }
@@ -446,7 +451,7 @@ static bool place_conflicts(Function* fn, Node* place, const Effect* e) {
             if (by_ref_param_of(fn, place) >= 0) {
                 return !has_field || e->params;
             }
-            if (iset_has(e->locals, place->offset)) {
+            if (effect_has_local(e, place->offset)) {
                 return true;
             }
             if (!place->name) {
@@ -757,7 +762,7 @@ static bool borrow_conflicts(Function* fn, Node* place, const Effect* e) {
                 return e->params || e->captured || effect_writes_global(e)
                     || (strict && effect_writes_container(e, place->type));
             }
-            if (iset_has(e->locals, p->offset)) {
+            if (effect_has_local(e, p->offset)) {
                 return true;
             }
             // ループ変数は、グローバルの配列の要素を借りていることがある
@@ -1226,7 +1231,7 @@ bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def) {
     }
     walk_effect_nodes(node, stable_scan_node, &s);
     node->next = next;
-    bool stable = !s.shared && !e.value_captured && !iset_has(e.locals, offset)
+    bool stable = !s.shared && !e.value_captured && !effect_has_local(&e, offset)
         && !(param && (e.params >> pi & 1))
         && (!allow_def || s.defs <= (param ? 0 : 1));
     if (stable && is_borrow_local(fn, offset)) {

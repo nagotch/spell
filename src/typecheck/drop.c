@@ -15,7 +15,14 @@
 // 検査でエラーが出た本体（LSP のキャプチャ継続時）でも落ちないよう、
 // 型や解決先が無いノードは保守側（解放しない）に倒す
 
+static const void* iset_key(int v) {
+    return (const void*)((intptr_t)v * 2 + 1);
+}
+
 bool iset_has(IntSet* s, int v) {
+    if (s && s->index) {
+        return ptr_map_get(s->index, iset_key(v)) != NULL;
+    }
     for (; s; s = s->next) {
         if (s->v == v) {
             return true;
@@ -30,7 +37,29 @@ void iset_add(IntSet** s, int v) {
     IntSet* n = calloc(1, sizeof(IntSet));
     n->v = v;
     n->next = *s;
+    n->count = *s ? (*s)->count + 1 : 1;
+    n->index = *s ? (*s)->index : NULL;
+    if (n->index) {
+        ptr_map_put(n->index, iset_key(v), n);
+    } else if (n->count > 16) {
+        n->index = calloc(1, sizeof(PtrMap));
+        for (IntSet* e = n; e; e = e->next) {
+            ptr_map_put(n->index, iset_key(e->v), e);
+        }
+    }
     *s = n;
+}
+
+void iset_free(IntSet* s) {
+    if (s && s->index) {
+        ptr_map_free(s->index);
+        free(s->index);
+    }
+    while (s) {
+        IntSet* next = s->next;
+        free(s);
+        s = next;
+    }
 }
 
 typedef struct NameSet NameSet;
@@ -3102,11 +3131,7 @@ static void lastuse_move_for_fn(Function* prog, Function* fn, IntSet* taints) {
         iset_add(&as.drop_slots, dv->offset);
     }
     lastuse_scan(prog, fn, fn->body, &as);
-    while (as.drop_slots) {
-        IntSet* s = as.drop_slots;
-        as.drop_slots = s->next;
-        free(s);
-    }
+    iset_free(as.drop_slots);
 }
 
 void run_lastuse_move_pass(Function* prog) {
@@ -3144,11 +3169,7 @@ void drop_analysis(Function* prog) {
     while (fn_taints) {
         FnTaint* t = fn_taints;
         fn_taints = t->next;
-        while (t->slots) {
-            IntSet* s = t->slots;
-            t->slots = s->next;
-            free(s);
-        }
+        iset_free(t->slots);
         free(t);
     }
     while (tainted_globals) {
@@ -3232,6 +3253,7 @@ void drop_analysis(Function* prog) {
             nd->next = fn->drop_vars;
             fn->drop_vars = nd;
         }
+        iset_free(counted);
         annot_scan(fn->body, &as);
         // ブロック終了ドロップ: 候補のうち、この関数の
         // ドロップ対象スロットに残ったものだけを、そのブロックの
@@ -3240,11 +3262,7 @@ void drop_analysis(Function* prog) {
         // 直接 scope_drops を付けたノード（一時値の束縛ブロック）は
         // scope_cands を持たないため、ここでは触らない
         walk_scope_nodes(fn->body, fill_scope_drop_node, &as);
-        while (as.drop_slots) {
-            IntSet* s = as.drop_slots;
-            as.drop_slots = s->next;
-            free(s);
-        }
+        iset_free(as.drop_slots);
     }
     run_lastuse_move_pass(prog);
     case_reset_finalize();

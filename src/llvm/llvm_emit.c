@@ -262,6 +262,7 @@ static Buf entry_buf; // alloca
 static Buf body_buf;
 static Slot* slots;
 static int slot_count, slot_cap;
+static PtrMap slot_indices; // オフセットから、出力順の配列の位置を引く
 static bool terminated;
 static int cur_label;
 static int entry_label;
@@ -317,6 +318,7 @@ static void fn_begin(Function* fn) {
     if (entry_buf.p) entry_buf.p[0] = 0;
     if (body_buf.p) body_buf.p[0] = 0;
     slot_count = 0;
+    ptr_map_free(&slot_indices);
     terminated = false;
     loops = NULL;
     scope = NULL;
@@ -555,13 +557,13 @@ static int instance_bytes(Type* type, Class* klass) {
 
 // ---- スロット（ローカル変数） ----
 
+static const void* slot_key(int offset) {
+    return (const void*)((intptr_t)offset * 2 + 1);
+}
+
 static Slot* find_slot(int offset) {
-    for (int i = 0; i < slot_count; i++) {
-        if (slots[i].offset == offset) {
-            return &slots[i];
-        }
-    }
-    return NULL;
+    uintptr_t index = (uintptr_t)ptr_map_get(&slot_indices, slot_key(offset));
+    return index ? &slots[index - 1] : NULL;
 }
 
 static Slot* get_slot(int offset, char kind) {
@@ -574,6 +576,7 @@ static Slot* get_slot(int offset, char kind) {
         slots = realloc(slots, sizeof(*slots) * (size_t)slot_cap);
     }
     s = &slots[slot_count++];
+    ptr_map_put(&slot_indices, slot_key(offset), (void*)(uintptr_t)slot_count);
     *s = (Slot){.offset = offset, .kind = kind == 'b' ? 'i' : kind};
     return s;
 }

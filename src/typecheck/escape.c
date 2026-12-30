@@ -335,11 +335,7 @@ static bool param_escapes(Function* fn, int pi, bool skip_return) {
         sc.escaped = false;
         summary_scan_list(fn->body, &sc);
     } while (sc.grew && !sc.escaped);
-    while (sc.aliases) {
-        IntSet* s = sc.aliases;
-        sc.aliases = s->next;
-        free(s);
-    }
+    iset_free(sc.aliases);
     return sc.escaped;
 }
 
@@ -973,6 +969,7 @@ static bool compute_ret_owned_one(Function* fn) {
     OwnedScan sc = { NULL, false };
     iset_add(&sc.aliases, cand);
     owned_scan_list(fn->body, &sc);
+    iset_free(sc.aliases);
     return !sc.escaped;
 }
 

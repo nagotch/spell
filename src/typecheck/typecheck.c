@@ -11379,22 +11379,37 @@ struct DefName {
     Token* tok;   // 定義位置（タイポ候補の行表示用）
     bool input_decl;
     DefName* next;
+    DefName* same_name; // 一つ前に足した同名の定義
 };
+
+// 定義の一覧。head は足した順の逆順で、names と offsets は
+// 名前・スロットから最後に足した定義を引く索引
+typedef struct {
+    DefName* head;
+    StrMap names;
+    PtrMap offsets;
+} DefSet;
 
 typedef struct FnDefs FnDefs;
 struct FnDefs {
     Function* fn;
-    DefName* locals;
+    DefSet locals;
     FnDefs* next;
 };
 
 static FnDefs* fn_defs_list;
+static PtrMap fn_defs_index; // Function* -> FnDefs*
 // プログラム全体で代入されるグローバルの名前
-static DefName* global_defs;
+static DefSet global_defs;
 
-static void def_add(DefName** list, Node* target, int offset) {
-    for (DefName* d = *list; d; d = d->next) {
-        if (d->len == target->len && d->offset == offset && !memcmp(d->name, target->name, d->len)) {
+static const void* def_offset_key(int offset) {
+    return (const void*)((intptr_t)offset + 2);
+}
+
+static void def_add(DefSet* set, Node* target, int offset) {
+    DefName* same = str_map_get(&set->names, target->name, target->len);
+    for (DefName* d = same; d; d = d->same_name) {
+        if (d->offset == offset) {
             return;
         }
     }
@@ -11404,26 +11419,29 @@ static void def_add(DefName** list, Node* target, int offset) {
     d->offset = offset;
     d->tok = target->tok;
     d->input_decl = target->input_decl;
-    d->next = *list;
-    *list = d;
+    d->next = set->head;
+    set->head = d;
+    d->same_name = same;
+    str_map_put(&set->names, d->name, d->len, d);
+    ptr_map_put(&set->offsets, def_offset_key(offset), d);
 }
 
-static DefName* def_find(DefName* list, char* name, int len) {
-    for (DefName* d = list; d; d = d->next) {
-        if (d->len == len && !memcmp(d->name, name, len)) {
-            return d;
-        }
-    }
-    return NULL;
+static DefName* def_find(const DefSet* set, char* name, int len) {
+    return set ? str_map_get(&set->names, name, len) : NULL;
 }
 
-static DefName* def_find_offset(DefName* list, int offset) {
-    for (DefName* d = list; d; d = d->next) {
-        if (d->offset == offset) {
-            return d;
-        }
+static DefName* def_find_offset(const DefSet* set, int offset) {
+    return set ? ptr_map_get(&set->offsets, def_offset_key(offset)) : NULL;
+}
+
+static void def_set_free(DefSet* set) {
+    while (set->head) {
+        DefName* d = set->head;
+        set->head = d->next;
+        free(d);
     }
-    return NULL;
+    str_map_free(&set->names);
+    ptr_map_free(&set->offsets);
 }
 
 // 複数代入・分解代入の対象位置に現れた `_` か（捨て葉の判定）。
@@ -11439,7 +11457,7 @@ bool is_discard_target(Node* t) {
 // 代入先になりうる場所に直接現れた変数を、定義として記録する。
 // in_multi は複数代入・分解代入の対象として呼ばれた場合で、この
 // とき対象位置の `_` は捨て葉として定義に数えない
-static void collect_def_target(Node* target, DefName** locals, bool in_multi) {
+static void collect_def_target(Node* target, DefSet* locals, bool in_multi) {
     if (!target) {
         return;
     }
@@ -11463,7 +11481,7 @@ static void collect_def_target(Node* target, DefName** locals, bool in_multi) {
     }
 }
 
-static void collect_defs_node(Node* node, DefName** locals) {
+static void collect_defs_node(Node* node, DefSet* locals) {
     if (!node) {
         return;
     }
@@ -11536,28 +11554,23 @@ static void ensure_defs(Function* fn) {
     if (!fn) {
         return;
     }
-    for (FnDefs* fd = fn_defs_list; fd; fd = fd->next) {
-        if (fd->fn == fn) {
-            return;
-        }
+    if (ptr_map_get(&fn_defs_index, fn)) {
+        return;
     }
     FnDefs* fd = calloc(1, sizeof(FnDefs));
     fd->fn = fn;
     fd->next = fn_defs_list;
     fn_defs_list = fd;
+    ptr_map_put(&fn_defs_index, fn, fd);
     collect_defs_node(fn->body, &fd->locals);
 }
 
-static DefName* local_defs_of(Function* fn) {
-    for (FnDefs* fd = fn_defs_list; fd; fd = fd->next) {
-        if (fd->fn == fn) {
-            return fd->locals;
-        }
-    }
-    return NULL;
+static const DefSet* local_defs_of(Function* fn) {
+    FnDefs* fd = ptr_map_get(&fn_defs_index, fn);
+    return fd ? &fd->locals : NULL;
 }
 
-static DefName* current_local_defs() {
+static const DefSet* current_local_defs() {
     return local_defs_of(current_fn);
 }
 
@@ -11627,7 +11640,7 @@ static bool error_lambda_forward_ref(Node* node) {
         }
         return true;
     }
-    if (def_find(global_defs, node->name, node->len)) {
+    if (def_find(&global_defs, node->name, node->len)) {
         error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ定義されていません。相互再帰はトップレベルの def / memo def で書くか、定義の順序を入れ替えてください",
             node->len, node->name);
         return true;
@@ -11704,7 +11717,7 @@ static void error_undef(Node* node) {
     int best_dist = 1 << 20;
     int second_dist = 1 << 20;
     if (node->len >= 2) {
-        DefName* lists[2] = { current_local_defs(), global_defs };
+        DefName* lists[2] = { current_local_defs() ? current_local_defs()->head : NULL, global_defs.head };
         for (int li = 0; li < 2; li++) {
             for (DefName* d = lists[li]; d; d = d->next) {
                 if (d->len == node->len && !memcmp(d->name, node->name, node->len)) {
@@ -11739,7 +11752,7 @@ static void error_undef(Node* node) {
     }
     // 同名の定義が関数の中にある場合は、その定義がブロックの
     // 中（または後の行）にあって、ここからは見えないというヒントを出す
-    for (DefName* d = current_local_defs(); d; d = d->next) {
+    for (DefName* d = current_local_defs() ? current_local_defs()->head : NULL; d; d = d->next) {
         if (d->len != node->len || memcmp(d->name, node->name, node->len) != 0) {
             continue;
         }
@@ -13748,7 +13761,7 @@ Type* check_node(Node* node) {
                 bool is_param = current_fn && slot >= 1 && slot <= current_fn->nparams;
                 if (node->name && current_fn && !is_param
                         && !def_find_offset(current_local_defs(), node->offset)) {
-                    if (def_find(global_defs, node->name, node->len)
+                    if (def_find(&global_defs, node->name, node->len)
                             && !(node->tok && node->tok->global_bound_by)) {
                         // パース時点では後方のトップレベル代入が見えず
                         // ローカルとして解釈された、定義済みグローバル
@@ -13809,7 +13822,7 @@ Type* check_node(Node* node) {
             // 合成ノード（名前なし）は対象外
             if (node->name && node->tok && node->tok->global_bound_by) {
                 error_undef(node);
-            } else if (node->name && !def_find(global_defs, node->name, node->len)) {
+            } else if (node->name && !def_find(&global_defs, node->name, node->len)) {
                 Class* eklass = NULL;
                 EnumVariant* ev = find_any_enum_variant(node->name, node->len, &eklass);
                 if (ev && ev->npayload == 0) {
@@ -14640,7 +14653,7 @@ static void snapshot_drop_candidates(Function* fn) {
     // 名前付きローカル: 定義一覧にあるものだけが変数で、一時スロット
     // （借用スロット・複合代入の退避・内包表記の蓄積など）は所有の
     // 扱いが別なため候補に入れない
-    for (DefName* d = current_local_defs(); d; d = d->next) {
+    for (DefName* d = current_local_defs() ? current_local_defs()->head : NULL; d; d = d->next) {
         int slot = layout_frame_slot_index(d->offset);
         if (slot < 0) {
             continue;
@@ -15324,15 +15337,10 @@ void tc_collect_synthesized_defs(Function* wrapper) {
     // 合成本体の定義（キー・結果ローカルとキャッシュのグローバル）を
     // 定義収集へ足す。ラッパーの FnDefs は本体が空の時点で作られて
     // いる場合があるため、既存の集合へ直接集める
-    bool found = false;
-    for (FnDefs* fd = fn_defs_list; fd; fd = fd->next) {
-        if (fd->fn == wrapper) {
-            collect_defs_node(wrapper->body, &fd->locals);
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
+    FnDefs* wrapper_defs = ptr_map_get(&fn_defs_index, wrapper);
+    if (wrapper_defs) {
+        collect_defs_node(wrapper->body, &wrapper_defs->locals);
+    } else {
         ensure_defs(wrapper);
     }
 }
@@ -15764,18 +15772,11 @@ void typecheck(Function* prog) {
     while (fn_defs_list) {
         FnDefs* fd = fn_defs_list;
         fn_defs_list = fd->next;
-        while (fd->locals) {
-            DefName* d = fd->locals;
-            fd->locals = d->next;
-            free(d);
-        }
+        def_set_free(&fd->locals);
         free(fd);
     }
-    while (global_defs) {
-        DefName* d = global_defs;
-        global_defs = d->next;
-        free(d);
-    }
+    ptr_map_free(&fn_defs_index);
+    def_set_free(&global_defs);
     reset_borrow_vars();
     // 未定義変数の検出に備え、先に全関数の代入を集める。
     // グローバルはプログラム全体が対象（前方参照を許すため）
@@ -15783,8 +15784,8 @@ void typecheck(Function* prog) {
         ensure_defs(fn);
     }
     for (FnDefs* fd = fn_defs_list; fd; fd = fd->next) {
-        for (DefName* d = fd->locals; d; d = d->next) {
-            if (d->input_decl && def_find(global_defs, d->name, d->len)) {
+        for (DefName* d = fd->locals.head; d; d = d->next) {
+            if (d->input_decl && def_find(&global_defs, d->name, d->len)) {
                 error_input_shadow(d->tok);
             }
         }

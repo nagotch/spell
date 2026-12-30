@@ -140,6 +140,8 @@ typedef struct IntSet IntSet;
 struct IntSet {
     int v;
     IntSet* next;
+    int count;     // この要素以降の要素数
+    PtrMap* index; // 要素が多い一覧の索引。先頭の要素が持つものが有効
 };
 
 bool global_is_tainted(char* name, int len);
@@ -160,6 +162,7 @@ typedef struct {
 } ArrayReuse;
 const ArrayReuse* array_reuse_method(Function* fn, Type* elem);
 void iset_add(IntSet** s, int v);
+void iset_free(IntSet* s);
 
 // escape.c
 typedef struct RetList RetList;

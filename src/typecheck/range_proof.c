@@ -510,12 +510,133 @@ typedef struct {
     bool clamped; // LEN = max(0, form), using the runtime int count
 } RpFact;
 
+// 事実は追加後に書き換えないので、集合どうしは参照を共有する。
+// sig は事実が言及する変数の指紋で、大半の事実を本体を読まずに飛ばす
 typedef struct {
-    RpFact* v;
+    int refs;
+    RpFact fact;
+} RpShared;
+
+typedef struct {
+    uint64_t sig;
+    RpShared* shared;
+} RpRef;
+
+typedef struct {
+    RpRef* v;
     int n;
     int cap;
     bool unreachable;
 } RpFacts;
+
+#define RP_SIG_GLOBAL (1ull << 63) // グローバルを言及する
+#define RP_SIG_EFFECT (1ull << 62) // 変数への書き込み以外の効果でも壊れうる
+#define RP_SIG_GE (1ull << 61)     // RP_GE
+#define RP_SIG_KEY_BITS 61
+
+static const RpFact* rp_fact_at(const RpFacts* fs, int i) {
+    return &fs->v[i].shared->fact;
+}
+
+static uint32_t rp_key_hash(bool global, int off, const char* name, int nlen) {
+    uint32_t h = (uint32_t)off;
+    if (global) {
+        h = 2166136261u;
+        for (int i = 0; i < nlen; i++) {
+            h = (h ^ (unsigned char)name[i]) * 16777619u;
+        }
+    }
+    return h;
+}
+
+static uint64_t rp_key_bit(bool global, int off, const char* name, int nlen) {
+    return 1ull << (rp_key_hash(global, off, name, nlen) % RP_SIG_KEY_BITS);
+}
+
+// 不等式の候補を絞るためのキー。衝突した場合は従来どおり式を比較する
+static const void* rp_ge_key(const AffForm* f) {
+    uint64_t h = (uint64_t)f->c;
+    for (int i = 0; i < f->n; i++) {
+        const AffAtom* a = &f->atoms[i];
+        h = h * 1099511628211ull ^ rp_key_hash(a->global, a->off, a->name, a->nlen);
+        h = h * 1099511628211ull ^ (unsigned)a->kind;
+        h = h * 1099511628211ull ^ (uint64_t)f->coeff[i];
+    }
+    return (const void*)(uintptr_t)(h | 1);
+}
+
+// 解析中の関数で、これまでに何かの事実が言及した変数。減らさないので、
+// ここに無い変数の事実はどの集合にもなく、全件の走査を省ける
+static PtrMap rp_mentioned_locals;
+static StrMap rp_mentioned_globals;
+static PtrMap rp_seen_inequalities;
+static uint64_t rp_mentioned_sig; // これまでの事実の指紋の和
+
+static void rp_note_key(bool global, int off, const char* name, int nlen) {
+    if (global) {
+        str_map_put(&rp_mentioned_globals, name, nlen, &rp_mentioned_sig);
+    } else {
+        ptr_map_put(&rp_mentioned_locals, (const void*)((intptr_t)off * 2 + 1), &rp_mentioned_sig);
+    }
+}
+
+static bool rp_key_mentioned(const RpKey* key) {
+    return key->global
+        ? str_map_get(&rp_mentioned_globals, key->name, key->nlen) != NULL
+        : ptr_map_get(&rp_mentioned_locals, (const void*)((intptr_t)key->off * 2 + 1)) != NULL;
+}
+
+static void rp_note_form(const AffForm* f) {
+    for (int i = 0; i < f->n; i++) {
+        const AffAtom* at = &f->atoms[i];
+        if (at->kind == RP_WRAPPED_ATOM) {
+            rp_note_form(&rp_wrapped_forms[at->off]);
+        } else if (at->kind == RP_READ_ATOM) {
+            const RpKey* array = &rp_reads[at->off].array;
+            rp_note_key(array->global, array->off, array->name, array->nlen);
+            rp_note_form(&rp_reads[at->off].index);
+        } else {
+            rp_note_key(at->global, at->off, at->name, at->nlen);
+        }
+    }
+}
+
+static void rp_reset_mentions(void) {
+    ptr_map_free(&rp_mentioned_locals);
+    str_map_free(&rp_mentioned_globals);
+    ptr_map_free(&rp_seen_inequalities);
+    rp_mentioned_sig = 0;
+}
+
+static uint64_t rp_form_sig(const AffForm* f) {
+    uint64_t sig = 0;
+    for (int i = 0; i < f->n; i++) {
+        const AffAtom* at = &f->atoms[i];
+        if (at->kind == RP_WRAPPED_ATOM) {
+            sig |= RP_SIG_EFFECT | rp_form_sig(&rp_wrapped_forms[at->off]);
+        } else if (at->kind == RP_READ_ATOM) {
+            const RpKey* array = &rp_reads[at->off].array;
+            sig |= RP_SIG_EFFECT | rp_key_bit(array->global, array->off, array->name, array->nlen)
+                | (array->global ? RP_SIG_GLOBAL : 0) | rp_form_sig(&rp_reads[at->off].index);
+        } else {
+            sig |= rp_key_bit(at->global, at->off, at->name, at->nlen)
+                | (at->global ? RP_SIG_GLOBAL : 0);
+        }
+    }
+    return sig;
+}
+
+static uint64_t rp_fact_sig(const RpFact* fact) {
+    uint64_t sig = rp_form_sig(&fact->form) | (fact->key.global ? RP_SIG_GLOBAL : 0);
+    if (fact->kind == RP_GE) {
+        return sig | RP_SIG_GE;
+    }
+    if (fact->kind == RP_ROW_COUNT || fact->kind == RP_ELEMENT || fact->kind == RP_TUPLE_CAPTURE
+            || fact->kind == RP_DSU_COUNT) {
+        sig |= RP_SIG_EFFECT;
+    }
+    return sig | rp_key_bit(fact->key.global, fact->key.off, fact->key.name, fact->key.nlen);
+}
 
 static void rp_facts_init(RpFacts* fs) {
     fs->v = NULL;
@@ -524,7 +645,21 @@ static void rp_facts_init(RpFacts* fs) {
     fs->unreachable = false;
 }
 
+static void rp_fact_release(RpShared* shared) {
+    if (--shared->refs == 0) {
+        free(shared);
+    }
+}
+
+// 先頭の n 件だけ残す
+static void rp_facts_truncate(RpFacts* fs, int n) {
+    while (fs->n > n) {
+        rp_fact_release(fs->v[--fs->n].shared);
+    }
+}
+
 static void rp_facts_dispose(RpFacts* fs) {
+    rp_facts_truncate(fs, 0);
     free(fs->v);
     rp_facts_init(fs);
 }
@@ -533,16 +668,24 @@ static void rp_facts_copy(RpFacts* dst, const RpFacts* src) {
     rp_facts_init(dst);
     dst->unreachable = src->unreachable;
     if (src->n > 0) {
-        dst->v = malloc(sizeof(RpFact) * src->n);
-        memcpy(dst->v, src->v, sizeof(RpFact) * src->n);
+        dst->v = malloc(sizeof(RpRef) * src->n);
+        memcpy(dst->v, src->v, sizeof(RpRef) * src->n);
         dst->n = src->n;
         dst->cap = src->n;
+        for (int i = 0; i < src->n; i++) {
+            dst->v[i].shared->refs++;
+        }
     }
 }
 
 static int rp_facts_find(const RpFacts* fs, const RpKey* key, int kind) {
+    if (kind != RP_GE && !rp_key_mentioned(key)) {
+        return -1;
+    }
+    uint64_t bit = kind == RP_GE ? RP_SIG_GE : rp_key_bit(key->global, key->off, key->name, key->nlen);
     for (int i = 0; i < fs->n; i++) {
-        if (fs->v[i].kind == kind && rp_key_eq(&fs->v[i].key, key)) {
+        if ((fs->v[i].sig & bit) && rp_fact_at(fs, i)->kind == kind
+                && rp_key_eq(&rp_fact_at(fs, i)->key, key)) {
             return i;
         }
     }
@@ -550,16 +693,39 @@ static int rp_facts_find(const RpFacts* fs, const RpKey* key, int kind) {
 }
 
 static void rp_facts_remove_at(RpFacts* fs, int idx) {
-    memmove(&fs->v[idx], &fs->v[idx + 1], sizeof(RpFact) * (fs->n - idx - 1));
+    rp_fact_release(fs->v[idx].shared);
+    memmove(&fs->v[idx], &fs->v[idx + 1], sizeof(RpRef) * (fs->n - idx - 1));
     fs->n--;
 }
 
-static void rp_facts_add(RpFacts* fs, const RpFact* fact) {
+static void rp_facts_push(RpFacts* fs, RpRef ref) {
     if (fs->n >= fs->cap) {
         fs->cap = fs->cap ? fs->cap * 2 : 16;
-        fs->v = realloc(fs->v, sizeof(RpFact) * fs->cap);
+        fs->v = realloc(fs->v, sizeof(RpRef) * fs->cap);
     }
-    fs->v[fs->n++] = *fact;
+    fs->v[fs->n++] = ref;
+}
+
+// src の i 番目を、複製せずに共有して足す
+static void rp_facts_share(RpFacts* fs, const RpFacts* src, int i) {
+    RpRef ref = src->v[i];
+    ref.shared->refs++;
+    rp_facts_push(fs, ref);
+}
+
+static void rp_facts_add(RpFacts* fs, const RpFact* fact) {
+    RpShared* shared = malloc(sizeof(RpShared));
+    shared->refs = 1;
+    shared->fact = *fact;
+    if (fact->kind == RP_GE) {
+        ptr_map_put(&rp_seen_inequalities, rp_ge_key(&fact->form), &rp_seen_inequalities);
+    } else {
+        rp_note_key(fact->key.global, fact->key.off, fact->key.name, fact->key.nlen);
+    }
+    rp_note_form(&fact->form);
+    uint64_t sig = rp_fact_sig(fact);
+    rp_mentioned_sig |= sig;
+    rp_facts_push(fs, (RpRef){sig, shared});
 }
 
 static bool rp_fact_matches(const RpFact* a, const RpFact* b) {
@@ -569,13 +735,22 @@ static bool rp_fact_matches(const RpFact* a, const RpFact* b) {
         && aff_eq(&a->form, &b->form);
 }
 
-static bool rp_facts_has(const RpFacts* fs, const RpFact* fact) {
-    for (int i = 0; i < fs->n; i++) {
-        if (rp_fact_matches(&fs->v[i], fact)) {
-            return true;
+// [from, to) で fact と一致する事実の位置（なければ -1）
+static int rp_facts_match(const RpFacts* fs, const RpFact* fact, uint64_t sig, int from, int to) {
+    for (int i = from; i < to; i++) {
+        if (fs->v[i].sig == sig && rp_fact_matches(rp_fact_at(fs, i), fact)) {
+            return i;
         }
     }
-    return false;
+    return -1;
+}
+
+static bool rp_facts_has(const RpFacts* fs, const RpFact* fact) {
+    if (fact->kind == RP_GE ? !ptr_map_get(&rp_seen_inequalities, rp_ge_key(&fact->form))
+            : !rp_key_mentioned(&fact->key)) {
+        return false;
+    }
+    return rp_facts_match(fs, fact, rp_fact_sig(fact), 0, fs->n) >= 0;
 }
 
 static void rp_assume_ge(RpFacts* fs, const AffForm* a, const AffForm* b, bool strict) {
@@ -604,9 +779,17 @@ static void rp_facts_set(RpFacts* fs, const RpKey* key, int kind, const AffForm*
 // 変数への書き込みで壊れる事実を落とす（その変数の VAL / LEN と、
 // その変数の原子を言及する全ての事実）
 static void rp_facts_drop_key(RpFacts* fs, const RpKey* key) {
+    if (!rp_key_mentioned(key)) {
+        return;
+    }
+    uint64_t bit = rp_key_bit(key->global, key->off, key->name, key->nlen);
     for (int i = fs->n - 1; i >= 0; i--) {
-        if ((fs->v[i].kind != RP_GE && rp_key_eq(&fs->v[i].key, key))
-                || rp_form_mentions_key(&fs->v[i].form, key)) {
+        if (!(fs->v[i].sig & bit)) {
+            continue;
+        }
+        const RpFact* fact = rp_fact_at(fs, i);
+        if ((fact->kind != RP_GE && rp_key_eq(&fact->key, key))
+                || rp_form_mentions_key(&fact->form, key)) {
             rp_facts_remove_at(fs, i);
         }
     }
@@ -614,13 +797,21 @@ static void rp_facts_drop_key(RpFacts* fs, const RpKey* key) {
 
 // 長さだけが変わる場合（append）に、LEN と LEN 原子への言及を落とす
 static void rp_facts_drop_len(RpFacts* fs, const RpKey* key) {
+    if (!rp_key_mentioned(key)) {
+        return;
+    }
     AffAtom la = rp_len_atom(key);
+    uint64_t bit = rp_key_bit(key->global, key->off, key->name, key->nlen);
     for (int i = fs->n - 1; i >= 0; i--) {
-        if (((fs->v[i].kind == AFF_LEN || fs->v[i].kind == RP_ELEMENT
-                     || fs->v[i].kind == RP_NONEMPTY || fs->v[i].kind == RP_ROW_COUNT
-                     || fs->v[i].kind == RP_TUPLE_CAPTURE)
-                && rp_key_eq(&fs->v[i].key, key))
-                || rp_form_mentions_atom(&fs->v[i].form, &la)) {
+        if (!(fs->v[i].sig & bit)) {
+            continue;
+        }
+        const RpFact* fact = rp_fact_at(fs, i);
+        if (((fact->kind == AFF_LEN || fact->kind == RP_ELEMENT
+                     || fact->kind == RP_NONEMPTY || fact->kind == RP_ROW_COUNT
+                     || fact->kind == RP_TUPLE_CAPTURE)
+                && rp_key_eq(&fact->key, key))
+                || rp_form_mentions_atom(&fact->form, &la)) {
             rp_facts_remove_at(fs, i);
         }
     }
@@ -629,9 +820,16 @@ static void rp_facts_drop_len(RpFacts* fs, const RpKey* key) {
 // 利用者定義関数の呼び出しで壊れる事実を落とす（グローバルの
 // VAL / LEN と、グローバルの原子を言及する全ての事実）
 static void rp_facts_drop_globals(RpFacts* fs) {
+    if (!(rp_mentioned_sig & RP_SIG_GLOBAL)) {
+        return;
+    }
     for (int i = fs->n - 1; i >= 0; i--) {
-        if ((fs->v[i].key.global && rp_call_may_write_global(&fs->v[i].key))
-                || rp_form_mentions_call_writable_global(&fs->v[i].form)) {
+        if (!(fs->v[i].sig & RP_SIG_GLOBAL)) {
+            continue;
+        }
+        const RpFact* fact = rp_fact_at(fs, i);
+        if ((fact->key.global && rp_call_may_write_global(&fact->key))
+                || rp_form_mentions_call_writable_global(&fact->form)) {
             rp_facts_remove_at(fs, i);
         }
     }
@@ -644,9 +842,17 @@ static void rp_facts_meet(RpFacts* out, const RpFacts* a, const RpFacts* b) {
         return;
     }
     rp_facts_init(out);
+    // 両者は共通の集合から作るので並びがほぼ同じ。直前に一致した次の位置から探す
+    int next = 0;
     for (int i = 0; i < a->n; i++) {
-        if (rp_facts_has(b, &a->v[i])) {
-            rp_facts_add(out, &a->v[i]);
+        const RpFact* fact = rp_fact_at(a, i);
+        int j = rp_facts_match(b, fact, a->v[i].sig, next, b->n);
+        if (j < 0) {
+            j = rp_facts_match(b, fact, a->v[i].sig, 0, next < b->n ? next : b->n);
+        }
+        if (j >= 0) {
+            rp_facts_share(out, a, i);
+            next = j + 1;
         }
     }
 }
@@ -1407,7 +1613,7 @@ static bool rp_read_dependencies_untouched(const AffForm* form, const RpEffects*
 
 static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     if (eff->clear_all) {
-        facts->n = 0;
+        rp_facts_truncate(facts, 0);
         return;
     }
     if (eff->drops_globals) {
@@ -1426,7 +1632,7 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     }
     if (eff->changes_dsu_length || eff->drops_globals) {
         for (int i = facts->n - 1; i >= 0; i--) {
-            if (facts->v[i].kind == RP_DSU_COUNT) {
+            if ((facts->v[i].sig & RP_SIG_EFFECT) && rp_fact_at(facts, i)->kind == RP_DSU_COUNT) {
                 rp_facts_remove_at(facts, i);
             }
         }
@@ -1447,8 +1653,11 @@ static void rp_apply_effects(RpFacts* facts, const RpEffects* eff) {
     for (int i = 0; i < eff->nlens; i++) {
         rp_facts_drop_len(facts, &eff->lens[i]);
     }
-    for (int i = facts->n - 1; i >= 0; i--) {
-        RpFact* fact = &facts->v[i];
+    for (int i = (rp_mentioned_sig & RP_SIG_EFFECT) ? facts->n - 1 : -1; i >= 0; i--) {
+        if (!(facts->v[i].sig & RP_SIG_EFFECT)) {
+            continue;
+        }
+        const RpFact* fact = rp_fact_at(facts, i);
         if ((fact->kind == RP_ROW_COUNT && eff->writes_array_slots)
                 || !rp_read_dependencies_untouched(&fact->form, eff)
                 || ((fact->kind == RP_ELEMENT || fact->kind == RP_TUPLE_CAPTURE)
@@ -1623,7 +1832,7 @@ static bool rp_expand(AffForm* out, const AffForm* form, const RpFacts* facts,
         RpKey key = rp_atom_key(at);
         int fi = at->kind >= RP_WRAPPED_ATOM || (keep && aff_atom_eq(at, keep))
             ? -1 : rp_facts_find(facts, &key, at->kind);
-        if (fi < 0 || facts->v[fi].clamped) {
+        if (fi < 0 || rp_fact_at(facts, fi)->clamped) {
             if (!aff_add_term(out, at, form->coeff[i])) {
                 return false;
             }
@@ -1632,7 +1841,7 @@ static bool rp_expand(AffForm* out, const AffForm* form, const RpFacts* facts,
         AffForm sub;
         // 循環も予算切れとして失敗する。
         if (--*budget < 0
-                || !rp_expand(&sub, &facts->v[fi].form, facts, guard, keep, budget)
+                || !rp_expand(&sub, &rp_fact_at(facts, fi)->form, facts, guard, keep, budget)
                 || !aff_scale(&sub, form->coeff[i])
                 || !aff_combine(out, out, &sub, 1)) {
             return false;
@@ -1650,10 +1859,10 @@ static const AffForm* rp_clamped_count(const AffForm* len, const RpFacts* facts,
     }
     RpKey key = rp_atom_key(&len->atoms[0]);
     int fi = rp_facts_find(facts, &key, 1);
-    if (fi < 0 || !facts->v[fi].clamped) {
+    if (fi < 0 || !rp_fact_at(facts, fi)->clamped) {
         return NULL;
     }
-    const AffForm* count = &facts->v[fi].form;
+    const AffForm* count = &rp_fact_at(facts, fi)->form;
     for (int i = 0; i < count->n; i++) {
         if (!rp_atom_untouched(&count->atoms[i], guard)) {
             return NULL;
@@ -1743,7 +1952,7 @@ static bool rp_fits_at(const AffForm* form, const RpBounds* bounds) {
             return false;
         }
         for (int j = 0; j < bounds->facts->n; j++) {
-            const RpFact* fact = &bounds->facts->v[j];
+            const RpFact* fact = rp_fact_at(bounds->facts, j);
             const AffForm* f = &fact->form;
             if (fact->kind != RP_GE || f->n != 1 || !aff_atom_eq(at, &f->atoms[0])) {
                 continue;
@@ -1791,7 +2000,7 @@ static bool rp_equal_lengths(AffForm* out, const AffForm* form, const RpBounds* 
             AffForm len = {.n = 1, .atoms = {at}, .coeff = {1}};
             const AffForm* count = rp_clamped_count(&len, bounds->facts, bounds->guard);
             for (int j = 0; count && j < bounds->facts->n; j++) {
-                const RpFact* fact = &bounds->facts->v[j];
+                const RpFact* fact = rp_fact_at(bounds->facts, j);
                 if (fact->kind != AFF_LEN || !fact->clamped) {
                     continue;
                 }
@@ -1913,7 +2122,7 @@ static bool rp_ge(const AffForm* a, const AffForm* b, const RpBounds* bounds) {
     int n = 0;
     assumptions[n++] = bounds->hyp->assump;
     for (int i = bounds->facts->n - 1; i >= 0 && n + 2 <= RP_ASSUMPTION_LIMIT; i--) {
-        const RpFact* fact = &bounds->facts->v[i];
+        const RpFact* fact = rp_fact_at(bounds->facts, i);
         AffForm raw = fact->form;
         int budget = RP_EXPANSION_LIMIT;
         if (fact->kind == RP_WRAP) {
@@ -2122,7 +2331,7 @@ static bool rp_element_enclosed(Node* base, const AffForm* limit, bool lower,
     rp_facts_copy(&facts, bounds->facts);
     for (int i = 0; i < bounds->facts->n; i++) {
         RpFact translated = {.kind = RP_GE};
-        if (rp_element_form(&bounds->facts->v[i], &array, &rp_element_value,
+        if (rp_element_form(rp_fact_at(bounds->facts, i), &array, &rp_element_value,
                             bounds->guard, &translated.form)) {
             rp_facts_add(&facts, &translated);
         }
@@ -2186,7 +2395,7 @@ static bool rp_enclosed(Node* e, const AffForm* limit, bool lower,
         if ((!bounds->iter || !aff_atom_eq(&at, bounds->iter))
                 && rp_atom_untouched(&at, bounds->guard)) {
             remainder = true;
-            d = bounds->facts->v[fi].form;
+            d = rp_fact_at(bounds->facts, fi)->form;
         }
     }
     if (remainder && rp_positive_divisor(&d, bounds, &hi)) {
@@ -2302,7 +2511,7 @@ static void rp_prove_row_index(Node* node, const RpFacts* facts, const RpCtx* ct
     RpBounds bounds = {facts, guard, NULL, &hyp};
     AffForm count;
     int budget = RP_EXPANSION_LIMIT;
-    if (!rp_expand(&count, &facts->v[fi].form, facts, guard, NULL, &budget)) {
+    if (!rp_expand(&count, &rp_fact_at(facts, fi)->form, facts, guard, NULL, &budget)) {
         return;
     }
     bool nonnegative;
@@ -2317,7 +2526,7 @@ static void rp_prove_row_index(Node* node, const RpFacts* facts, const RpCtx* ct
     // 長さが定数か、値域の宣言がある場合だけ報告する。
     bool have_ranges = false;
     for (int i = 0; i < facts->n; i++) {
-        have_ranges |= facts->v[i].kind == RP_GE;
+        have_ranges |= (facts->v[i].sig & RP_SIG_GE) != 0;
     }
     if ((count.n == 0 ? count.c >= 0 : have_ranges)
             && error_diag_count == 0 && !rp_function->from_prelude
@@ -2345,7 +2554,7 @@ static void rp_try_prove(Node* node, const RpFacts* facts, const RpCtx* ctxs,
         || rp_remainder_fact(index, facts) >= 0;
     bool have_ranges = false;
     for (int i = 0; i < facts->n; i++) {
-        have_ranges |= facts->v[i].kind == RP_GE;
+        have_ranges |= (facts->v[i].sig & RP_SIG_GE) != 0;
     }
     RpKey key = rp_key_of_node(base);
     if (!ctxs && !interval_index && !have_ranges && rp_facts_find(facts, &key, AFF_LEN) < 0) {
@@ -2616,12 +2825,12 @@ static void rp_flow_join(RpFacts* out, RpFacts* a, RpFacts* b) {
             const RpFacts* from = paths[edge];
             const RpFacts* other = paths[1 - edge];
             for (int i = 0; i < from->n; i++) {
-                const RpFact* fact = &from->v[i];
+                const RpFact* fact = rp_fact_at(from, i);
                 if (fact->kind != AFF_LEN || rp_facts_has(out, fact)) {
                     continue;
                 }
                 int j = rp_facts_find(other, &fact->key, AFF_LEN);
-                if (j < 0 || other->v[j].clamped || other->v[j].form.n != 0) {
+                if (j < 0 || rp_fact_at(other, j)->clamped || rp_fact_at(other, j)->form.n != 0) {
                     continue;
                 }
                 RpFact common = *fact;
@@ -2630,7 +2839,7 @@ static void rp_flow_join(RpFacts* out, RpFacts* a, RpFacts* b) {
                 if (rp_expand(&common.form, &fact->form, from, &clean, NULL, &budget)
                         && !rp_form_mentions_key(&common.form, &common.key)
                         && rp_expand(&count, &common.form, other, &clean, NULL, &budget)
-                        && count.n == 0 && (count.c < 0 ? 0 : count.c) == other->v[j].form.c) {
+                        && count.n == 0 && (count.c < 0 ? 0 : count.c) == rp_fact_at(other, j)->form.c) {
                     RpHyp hyp = {0};
                     RpBounds bounds = {from, &clean, NULL, &hyp};
                     if (!fact->clamped
@@ -2982,10 +3191,10 @@ static bool rp_subst_key(AffForm* f, const RpFacts* facts, const RpKey* key) {
             continue;
         }
         int fi = rp_facts_find(facts, key, kind);
-        if (fi < 0 || facts->v[fi].clamped) {
+        if (fi < 0 || rp_fact_at(facts, fi)->clamped) {
             return false;
         }
-        AffForm sub = facts->v[fi].form;
+        AffForm sub = rp_fact_at(facts, fi)->form;
         if (!aff_scale(&sub, f->coeff[i])
                 || !aff_combine(&out, &out, &sub, 1)) {
             return false;
@@ -3008,7 +3217,7 @@ static void rp_transfer_append(Node* append, RpFacts* facts) {
     }
     RpKey key = rp_key_of_node(target);
     int fi = rp_facts_find(facts, &key, 1);
-    RpFact old = fi >= 0 ? facts->v[fi] : (RpFact){.clamped = true};
+    RpFact old = fi >= 0 ? *rp_fact_at(facts, fi) : (RpFact){.clamped = true};
     rp_facts_drop_len(facts, &key);
     if (!old.clamped && old.form.c < AFF_COEFF_MAX) {
         old.form.c++;
@@ -3376,7 +3585,7 @@ static void rp_store_tuple_value(Node* stmt, const RpFacts* before,
         return;
     }
     for (int i = 0; i < before->n; i++) {
-        RpFact fact = before->v[i];
+        RpFact fact = *rp_fact_at(before, i);
         if (!rp_key_eq(&source, &fact.key)
                 || rp_form_mentions_key(&fact.form, &target)
                 || (fact.kind != RP_COLLECTION && fact.kind != RP_TUPLE_CAPTURE
@@ -3436,7 +3645,7 @@ static bool rp_prefix_slice_length(Node* slice, const RpFacts* facts,
 // A strict upper comparison against an int suffices for incrementing by one.
 static bool rp_below_int_max(const AffAtom* value, const RpBounds* bounds) {
     for (int i = 0; i < bounds->facts->n; i++) {
-        const RpFact* fact = &bounds->facts->v[i];
+        const RpFact* fact = rp_fact_at(bounds->facts, i);
         const AffForm* form = &fact->form;
         if (fact->kind != RP_GE || form->c >= 0 || form->n > 2) {
             continue;
@@ -3491,7 +3700,7 @@ static void rp_transfer_decrement(const RpKey* key, Node* rhs, const RpFacts* fa
         return;
     }
     for (int i = 0; i < facts->n; i++) {
-        RpFact fact = facts->v[i];
+        RpFact fact = *rp_fact_at(facts, i);
         if (fact.kind != RP_GE || !aff_mentions(&fact.form, &value)) {
             continue;
         }
@@ -3582,8 +3791,8 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guar
                 && have && rp_same_slot(target, rhs->left_child)) {
             int fi = rp_facts_find(facts, &key, AFF_LEN);
             if (fi >= 0) {
-                f = facts->v[fi].form;
-                clamped = facts->v[fi].clamped;
+                f = rp_fact_at(facts, fi)->form;
+                clamped = rp_fact_at(facts, fi)->clamped;
             }
         }
         if (have) {
@@ -3632,7 +3841,7 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guar
             AffAtom value = rp_var_atom(&key);
             if (rp_atom_untouched(&old, guard)) {
                 for (int i = 0; i < facts->n; i++) {
-                    RpFact fact = facts->v[i];
+                    RpFact fact = *rp_fact_at(facts, i);
                     if ((fact.kind != RP_GE && fact.kind != RP_NE)
                             || !aff_mentions(&fact.form, &old)
                             || (!rp_key_eq(&source, &key)
@@ -3656,14 +3865,14 @@ static void rp_transfer_assign(Node* stmt, RpFacts* facts, const RpEffects* guar
             AffAtom value = rp_var_atom(&key);
             for (int i = 0; i < facts->n; i++) {
                 RpFact translated = {.kind = RP_GE};
-                if (rp_element_form(&facts->v[i], &array, &value, guard, &translated.form)) {
+                if (rp_element_form(rp_fact_at(facts, i), &array, &value, guard, &translated.form)) {
                     rp_facts_add(&copied_bounds, &translated);
                 }
             }
         }
         rp_facts_drop_key(facts, &key);
         for (int i = 0; i < copied_bounds.n; i++) {
-            rp_facts_add(facts, &copied_bounds.v[i]);
+            rp_facts_share(facts, &copied_bounds, i);
         }
         rp_facts_dispose(&copied_bounds);
         if (have) {
@@ -3714,7 +3923,7 @@ static void rp_record_dsu_same(Node* call, RpFacts* facts, const RpEffects* guar
     if (fi < 0 || !rp_atom_untouched(&receiver, guard)) {
         return;
     }
-    AffForm count = facts->v[fi].form;
+    AffForm count = rp_fact_at(facts, fi)->form;
     AffForm indices[2], len, neg_len;
     Node* a = call->args;
     Node* b = a ? a->next : NULL;
@@ -4263,7 +4472,7 @@ static void rp_array_decrement(Node* loop, const RpFacts* entry, RpFacts* exit) 
     rp_scan_expr(loop->then, &effects);
     rp_scan_expr(loop->cond, &effects);
     for (int i = 0; i < entry->n; i++) {
-        RpFact fact = entry->v[i];
+        RpFact fact = *rp_fact_at(entry, i);
         AffForm translated;
         // If before >= L then after >= L-1, and likewise for the upper
         // bound. Dependencies on slots written by the loop are excluded.
@@ -4454,8 +4663,8 @@ static void rp_loop(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         RpKey array = rp_key_of_node(stmt->proof_array_source);
         int count = bf.n;
         for (int i = 0; i < count; i++) {
-            RpFact fact = bf.v[i];
-            if (rp_element_form(&bf.v[i], &array, &rp_element_value, &effects, &fact.form)) {
+            RpFact fact = *rp_fact_at(&bf, i);
+            if (rp_element_form(rp_fact_at(&bf, i), &array, &rp_element_value, &effects, &fact.form)) {
                 fact.key = array_slot;
                 rp_facts_add(&bf, &fact);
             }
@@ -4594,7 +4803,7 @@ static bool rp_constraints_consistent(const RpFacts* facts, const RpKey* array) 
     RpConstraintEdge* edges = malloc((facts->n + capacity * 2) * sizeof(*edges));
     int vertices = 1, count = 0;
     for (int i = 0; i < facts->n; i++) {
-        const RpFact* fact = &facts->v[i];
+        const RpFact* fact = rp_fact_at(facts, i);
         if (fact->kind != RP_GE && !(array && fact->kind == RP_ELEMENT
                 && rp_key_eq(array, &fact->key))) {
             continue;
@@ -4718,7 +4927,7 @@ static void rp_input_constraint(Node* stmt, RpFacts* facts) {
     if (ok && !array) {
         ok = rp_constraints_consistent(facts, NULL);
         for (int i = 0; i < facts->n && ok; i++) {
-            const RpFact* fact = &facts->v[i];
+            const RpFact* fact = rp_fact_at(facts, i);
             if (fact->kind == RP_NE && rp_ge(&fact->form, &(AffForm){0}, &bounds)
                     && rp_ge(&(AffForm){0}, &fact->form, &bounds)) {
                 ok = false;
@@ -4735,14 +4944,14 @@ static void rp_input_constraint(Node* stmt, RpFacts* facts) {
         // Discard its element facts before they reach reads or iteration.
         if (ok) {
             for (int i = facts->n - 1; i >= 0; i--) {
-                if (facts->v[i].kind == RP_ELEMENT && rp_key_eq(&facts->v[i].key, array)) {
+                if (rp_fact_at(facts, i)->kind == RP_ELEMENT && rp_key_eq(&rp_fact_at(facts, i)->key, array)) {
                     rp_facts_remove_at(facts, i);
                 }
             }
         }
     }
     if (!ok) {
-        facts->n = before;
+        rp_facts_truncate(facts, before);
         if (!rp_solving_loop && !rp_certifying) {
             error_node(stmt, "入力制約が矛盾しています");
         }
@@ -4792,7 +5001,7 @@ static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
         // 保守的に全て落とす
         rp_walk_stmt(stmt->then, facts, ctxs);
         rp_walk_stmt(stmt->els, facts, ctxs);
-        facts->n = 0;
+        rp_facts_truncate(facts, 0);
         return true;
     case ND_RETURN: {
         RpEffects eff = { 0 };
@@ -4820,7 +5029,7 @@ static bool rp_walk_stmt(Node* stmt, RpFacts* facts, RpCtx* ctxs) {
             && rp_nonnegative_assignment(rhs, &bounds);
 
         if (rp_aliasable_slot(target) || rp_indirect_place(target)) {
-            facts->n = 0;
+            rp_facts_truncate(facts, 0);
             return true;
         }
         if (stmt->right_child && stmt->right_child->kind == ND_APPEND
@@ -4906,7 +5115,7 @@ static bool bounds_fact(const RpFacts* facts, Node* var, int kind, long* out) {
     if (pos < 0) {
         return false;
     }
-    *out = facts->v[pos].form.c;
+    *out = rp_fact_at(facts, pos)->form.c;
     return true;
 }
 
@@ -5145,12 +5354,12 @@ static void bounds_warn_chain(Node* chain, RpFacts* facts) {
         }
 
         if (stmt->kind != ND_ASSIGN || !bounds_var(stmt->left_child)) {
-            facts->n = 0;
+            rp_facts_truncate(facts, 0);
             continue;
         }
         RpKey key = rp_key_of_node(stmt->left_child);
         if ((!key.global && key.off <= rp_param_bytes) || rp_keyset_has(&rp_escaped, &key)) {
-            facts->n = 0;
+            rp_facts_truncate(facts, 0);
             continue;
         }
         Node* rhs = stmt->right_child;
@@ -5158,7 +5367,7 @@ static void bounds_warn_chain(Node* chain, RpFacts* facts) {
             rhs = rhs->left_child;
         }
         if (!rhs || !bounds_quiet(rhs, facts)) {
-            facts->n = 0;
+            rp_facts_truncate(facts, 0);
         }
         int kind = 0;
         bool known = bounds_value(rhs, facts, &value);
@@ -5409,14 +5618,17 @@ void range_proof_analysis(Function* prog) {
         rp_collection_count = 0;
         if (!fn->from_prelude && !error_diag_count) {
             rp_certify_collections();
+            rp_reset_mentions();
         }
         if (error_diag_count == 0 && !fn->from_prelude) {
             bounds_warn_statements(fn->body);
+            rp_reset_mentions();
         }
         RpFacts facts;
         rp_facts_init(&facts);
         rp_walk_stmts(fn->body, &facts, NULL);
         rp_facts_dispose(&facts);
+        rp_reset_mentions();
     }
     free(rp_other_globals.v);
     rp_other_globals = (RpKeySet){0};
