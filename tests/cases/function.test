@@ -1031,3 +1031,95 @@ solve()
 2
 1 1 1
 
+=== main-recursion
+# main の再帰。トップレベルの初期化は最初の1回だけで、グローバルは巻き戻らない
+--- run
+depth = 0
+log: [int] = [1]
+
+def down():
+    main()
+
+def main():
+    rw depth, log
+    depth += 1
+    mine = [depth] * 3
+    log.append(log.len)
+    if depth < 3:
+        down()
+    elif depth == 3:
+        again = main
+        again()
+    print(mine, log.len)
+--- out
+4 4 4 5
+3 3 3 5
+2 2 2 5
+1 1 1 5
+
+=== main-recursion-value
+# 再帰した main の戻り値は呼び出し元へ渡り、入口の戻り値は終了コードになる
+--- run
+count = 0
+
+def main():
+    rw count
+    count += 1
+    if count < 3:
+        print(main() + 10)
+    return count + 4
+--- exit 7
+--- out
+17
+17
+
+=== main-explicit-call
+# main は自動で呼ばれる。末尾に main() と書いた場合はその場で直し方を示す
+--- error
+def main():
+    print(1)
+
+main()
+--- message
+:4:1: エラー: `main`は自動で呼び出されます
+
+=== main-explicit-call-nested
+--- error
+def main():
+    print(1)
+
+if true:
+    for i in 2:
+        x = main()
+--- message
+:6:13: エラー: `main`は自動で呼び出されます
+
+=== main-undefined-in-script
+# def main の無いスクリプトでは、main という関数は無い
+--- error
+def f():
+    main()
+--- message
+:2:5: エラー: 関数`main`は定義されていません
+
+=== main-method-and-helper
+# 同名のメソッドと、トップレベルからの他の関数の呼び出しは対象外
+--- run
+class A:
+    def main(self):
+        print(3)
+
+def helper():
+    print(2)
+
+def main():
+    a = A()
+    a.main()
+    print(1)
+
+helper()
+--- out
+2
+3
+1
+

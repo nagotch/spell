@@ -536,7 +536,8 @@ static Operation operation(const Analysis* a, const Node* n) {
         case BUILTIN_WIDEN_INT_ARRAY: return LINEAR;
         case BUILTIN_INT_ARRAY_SLICE:
         case BUILTIN_STR_SLICE: return SLICE;
-        case BUILTIN_PRINT_INT: return PRINT_INT;
+        case BUILTIN_PRINT_INT:
+        case BUILTIN_PRINT_INT_NONL: return PRINT_INT;
         case BUILTIN_PRINT_STR: return PRINT_STRING;
         case BUILTIN_INT_TO_STR: return TO_STRING;
         // 追記も最悪（共有中）は `s + t` と同じく全体のコピー

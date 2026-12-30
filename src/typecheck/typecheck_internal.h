@@ -53,6 +53,9 @@ void error_node(Node* node, char* fmt, ...);
 bool is_str_type(Type* t);
 bool can_print_int_directly(Function* conversion);
 bool fn_body_checked(Function* fn);
+void rw_drop_analysis(Function* prog);
+bool rw_value_class_slot(Function* fn, int off, Type* type);
+bool multi_snapshot_type(Type* type);
 bool tok_in_src(Token* tok);
 bool tuple_inline_eligible(Type* t);
 Function* find_callable(Class* klass, char* name, int len);
@@ -181,6 +184,8 @@ void effect_analysis(Function* prog);
 void finish_iteration_capture(Node* block, Node* capture, bool snapshot);
 bool effect_expr_writes(Function* fn, Node* e);
 bool effect_fn_writes_nothing(Function* fn);
+bool effect_lambda_writes_captures(Function* lambda);
+bool effect_value_stable(Function* fn, Node* node, int offset, bool allow_def);
 
 // generation.c
 void gen_analysis(Function* prog);
@@ -217,7 +222,17 @@ Node* place_dup(Node* n);
 Node* place_hoist(Lowering* lw, Node* expr, Type* expected, bool own);
 Type* place_finish(Node* node, Lowering* lw, Node* body);
 Type* checked_return_type(Function* fn);
-bool place_receiver_needs_lowering(Node* recv, const char* name, int len);
+// 配列を書き換える受け手の下ろし方
+typedef enum {
+    RECV_KEEP,         // そのまま
+    RECV_CLASS_INDEX,  // クラスの添え字をまたぐ。引数を退避してから場所を取る
+    RECV_MOVABLE,      // 引数の評価で場所が動きうる。同上
+    RECV_KEYS,         // append で添え字だけ先に退避する
+} RecvLowering;
+RecvLowering place_receiver_lowering(Node* recv, const char* name, int len, const Node* args);
+void place_hoist_keys(Lowering* lw, Node* place, const Node* later);
+bool place_keys_may_call(const Node* n);
+bool args_may_call(const Node* args);
 Type* place_peek_type(Node* n);
 bool place_value_like(Type* t);
 

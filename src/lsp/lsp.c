@@ -589,7 +589,9 @@ static void run_check_child(const void* arg, int out_fd) {
         OneDiag od;
         memset(&od, 0, sizeof(od));
         od.severity = 1;
-        snprintf(od.message, sizeof(od.message), "%s", d->message);
+        // 同じ大きさの終端済みバッファなので丸ごと写す
+        _Static_assert(sizeof(od.message) == sizeof(d->message), "diagnostic message size");
+        memcpy(od.message, d->message, sizeof(od.message));
         // 位置が利用者のソースを指している場合だけ範囲を変換する。
         // prelude 由来のエラーは先頭に出す
         if (d->has_pos && d->src == copy) {

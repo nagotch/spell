@@ -267,6 +267,8 @@ void emit_free_value_call(Type* t, int depth) {
         emit_free_tuple_call(t);
     } else if (t && t->kind == TY_ARRAY && array_type_has_tuple(t)) {
         emit_free_atuple_call(t);
+    } else if (type_is_value_class(t)) {
+        emit_free_inst_call(layout_class(t));
     } else {
         emit_free_array_call(depth);
     }
@@ -342,6 +344,7 @@ static void emit_rt_copy_array(void) {
     printf(".Lrt_cf_alloc:\n");
     printf("lea rdi, [r13+%d]\n", header);
     printf("call malloc\n");
+    asm_emit_array_alloc_check("r12");
     emit_array_header_init("rax", "r12", "r12");
     printf("lea rdi, [rax+%d]\n", header);
     printf("test r13, r13\n");
@@ -372,6 +375,7 @@ static void emit_rt_copy_array(void) {
     printf("lea r14, [r12*%d]\n", word);
     printf("lea rdi, [r14+%d]\n", header);
     printf("call malloc\n");
+    asm_emit_array_alloc_check("r12");
     printf("mov r13, rax\n");
     // コピーはキャッシュを引き継がない（ヘッダ初期化で 0）
     emit_array_header_init("r13", "r12", "r12");
@@ -622,6 +626,7 @@ static void emit_rt_copy_atuple(Type* t, int id) {
         printf("add rdi, %d\n", layout_array_header_bytes());
     }
     cg_emit_rt_call("malloc");
+    asm_emit_array_alloc_check("r12");
     printf("mov r13, rax\n");
     emit_array_header_init("r13", "r12", "r12");
     printf("xor r14, r14\n");

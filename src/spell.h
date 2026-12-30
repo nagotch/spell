@@ -378,6 +378,9 @@ struct Capture {
     Capture* next;
     // `rw` の借用: 環境には値の複製でなく、外側の変数のアドレスを置く
     bool by_ref;
+    // ラムダが生きている間は元の値が変わらないので、複製せず同じ実体を指す
+    // （llvm/closures.h）
+    bool borrowed;
     // `rw` を持つ関数値の捕捉。これを持つ関数も値として持ち出せない
     bool restricted;
     // この捕捉を使う箇所の数。`x = v` の代入先として解決しただけの
@@ -410,6 +413,8 @@ typedef enum {
     BUILTIN_READ_STDIN_CHARS,
     BUILTIN_INT_TO_STR,
     BUILTIN_PRINT_INT,
+    // 改行を付けない版。複数の値を持つ print が整数を出すのに使う
+    BUILTIN_PRINT_INT_NONL,
     BUILTIN_CHAR_ARRAY_EQ,
     BUILTIN_STR_FIND,
     BUILTIN_INT_ARRAY_EQ,
@@ -729,8 +734,9 @@ struct Node {
     long val;
     double fval;
     int offset;
-    // 交換文で、添え字の基底として退避した配列の一時値。
-    bool exchange_array_base;
+    // 無名スロットへの代入で、値が一時値ならスロットが所有する（交換文が
+    // 添え字の基底として退避した配列、print が出力まで保持する配列）。
+    bool slot_owns_temp;
     Node* cond;
     Node* then;
     Node* els;
@@ -856,6 +862,8 @@ struct Node {
     // LLVM バックエンドだけが使う印（llvm/closures.h）
     Function* devirt_target;
     bool closure_on_stack;
+    // 呼び出しの引数のラムダで、呼び出し後に捕捉の複製と環境を解放する
+    bool closure_release;
     // ND_LAMBDA のときだけ使う: このラムダの捕捉一覧
     Capture* captures;
     // ND_FUNCALL のときだけ使う: 組み込みプリミティブならその種類
@@ -950,6 +958,8 @@ struct Node {
     Node* reresolve;
     // chmin/chmax のブロックが条件成立時に書き込む場所。
     Node* extreme_store;
+    // 借用ループ変数を付け替えうる文にだけ付く、直後に実行する書き戻し文の連鎖
+    Node* loop_wb;
     // ND_ASSIGN のときだけ使う: 入力修飾子 `-`（`>> a-`）
     // の読み取り代入である印。対象の型が int でなければ型検査で
     // エラーにする（inf への広げ込みで素通りする形を弾くため、
@@ -996,6 +1006,8 @@ struct Node {
     // 束縛について、コピーでなく所有の移転（ムーブ）にできるものを
     // 判定する（annot_multiassign）
     bool multi_assign;
+    // 複数代入の右辺を格納前に所有値として確保する。
+    bool multi_snapshot;
     // ND_BLOCK のときだけ使う: check_comprehension が
     // 書き換えた内包表記のブロックである印。ブロックの値は蓄積
     // スロットに作られた新しい配列で、末尾の読み取りはムーブ
@@ -1124,6 +1136,10 @@ struct Node {
     bool loop_unpack;
 };
 
+// 後の評価で格納先が動きうるかの判定（typecheck/place.c）
+bool expr_may_call(const Node* n);
+bool place_can_move(const Node* n);
+
 // Drop の対象スロット。offset はフレームスロットの
 // オフセット、type はそのスロットの静的な型（解放の深さの決定に使う）。
 // flag_off はクラスインスタンスの生成管理で使う:
@@ -1192,6 +1208,8 @@ struct Function {
     // 型シグネチャには含めない（呼び出し側に印が無いため解決には
     // 使えない。ro / rw だけが違う定義は重複定義になる）
     int param_borrow[MAX_PARAMS];
+    // 呼び出し元の場所が排他的に所有し、付け替え時に解放できる rw 引数。
+    uint64_t rw_exclusive;
     // ASM のみ。証明済みの通常配列引数から入口コピーと所有を除く。
     uint64_t implicit_ro_params;
     // 型検査が使う一時スロットの次のオフセット。
@@ -1631,6 +1649,7 @@ bool global_tuple_inline(Node* node);
 Field* member_field(const Node* node);
 bool field_tuple_inline(const Field* field);
 bool capture_tuple_inline(const Capture* capture);
+bool program_uses_main(Function* prog);
 int copy_depth(Type* t);
 Function* find_plain_function(Function* prog, const char* name, int len);
 // 関数一覧の名前索引。型検査以降の名前引きが一覧全体を走査しないためのもの。

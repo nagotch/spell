@@ -666,6 +666,139 @@ a b c
 true false 2
 a c
 
+=== ordered-set-bucket-shifts
+# 降順の追加で先頭側の分割を繰り返し、中間のバケットを空にしてから再挿入する。
+--- run
+def main():
+    s = OrderedSet<int>()
+    print(s.len, s.remove(0), s.lower_bound(0), s.upper_bound(0), s.to_array().len)
+    print(s.add(7), s.add(7), s.min(), s.max(), s.kth(0))
+    print(s.lower_bound(7), s.upper_bound(7), s.erase(7), s.erase(7))
+
+    for i in 4096:
+        s.add(8190 - 2 * i)
+    print(s.len, s.lower_bound(511), s.upper_bound(511), s.kth(256))
+    for i in 4096:
+        s.add(1 + 2 * i)
+    print(s.len, s.min(), s.max(), s.lower_bound(-1), s.upper_bound(8192))
+
+    removed = 0
+    for i in 4096:
+        if s.remove(2048 + i):
+            removed += 1
+    print(removed, s.len, s.has(2048), s.has(6144))
+    print(s.lower_bound(2048), s.upper_bound(2048), s.lower_bound(6144), s.upper_bound(6144))
+    print(s.kth(2047), s.kth(2048), s.kth(s.len - 1))
+    s.add(4096)
+    xs = s.to_array()
+    print(xs.len, xs[2047], xs[2048], xs[2049])
+
+    for i in 8192:
+        s.remove(i)
+    print(s.len, s.remove(0), s.lower_bound(0), s.upper_bound(0))
+    print(s.add(42), s.kth(0), s.len)
+--- out
+0 false 0 0 0
+true false 7 7 7
+0 1 true false
+4096 256 256 512
+8192 0 8191 0 8192
+4096 4096 false true
+2048 2048 2048 2049
+2047 6144 8191
+4097 2047 4096 6144
+0 false 0 0
+true 42 1
+
+=== ordered-map-bucket-shifts
+# 分割と削除による移動の後も、配列値とキーの対応および値コピーの独立性を保つ。
+--- run
+def main():
+    m = OrderedMap<int, [int]>(() => [-1, -2])
+    print(m.len, m.remove(0), m.keys().len, m[0][1], m.len)
+    m[7][1] = 21
+    print(m.len, m.min_key(), m.max_key(), m[7][1], m.erase(7), m.erase(7))
+
+    for i in 2048:
+        k = 4094 - 2 * i
+        m[k] = [k, 3 * k]
+    for i in 2048:
+        k = 1 + 2 * i
+        m[k][0] = k
+        m[k][1] = 3 * k
+    copy = m
+
+    removed = 0
+    for i in 2048:
+        if m.remove(1024 + i):
+            removed += 1
+    m[2048] = [2048, 6144]
+    keys = m.keys()
+    good = 0
+    for i in keys.len:
+        k = keys[i]
+        expected = i if i < 1024 else (2048 if i == 1024 else i + 2047)
+        v = m[k]
+        if k == expected && v[0] == k && v[1] == 3 * k:
+            good += 1
+    print(removed, m.len, m.min_key(), m.max_key(), good, m.has(1024))
+    m[3072][1] = 99
+    print(m[3072][1], copy[3072][1], copy[1024][0], copy.len)
+
+    for i in 4096:
+        m.erase(i)
+    print(m.len, m.remove(0), m.keys().len)
+    m[42].append(5)
+    print(m.len, m.min_key(), m[42])
+--- out
+0 false 0 -2 0
+1 7 7 21 true false
+2048 2049 0 4095 2049 false
+99 9216 1024 4096
+0 false 0
+1 42 -1 -2 5
+
+=== ordered-bucket-shifts-owned-elements
+# 配列要素、タプルキー、値クラスの配列フィールド、参照クラスの共有を確かめる。
+--- run
+value class Payload:
+    data: [int]
+    def __init__(self, k: int):
+        self.data = [k, -k]
+
+class Ref:
+    k: int
+    def __init__(self, k: int):
+        self.k = k
+
+def main():
+    s = OrderedSet<[int]>()
+    m = OrderedMap<(int, int), Payload>(() => Payload(-1))
+    r = OrderedMap<int, Ref>(() => Ref(-1))
+    kept = Ref(7)
+    r[400] = kept
+    for i in 1600:
+        k = 1599 - i
+        s.add([k])
+        m[(k, -k)] = Payload(k)
+        if k != 400:
+            r[k].k = k
+    for i in 800:
+        k = 1599 - 2 * i
+        s.remove([k])
+        m.remove((k, -k))
+        r.remove(k)
+    kept.k = 99
+    total = 0
+    for i in 800:
+        k = 2 * i
+        v = s.kth(i)
+        if v[0] == k && m[(k, -k)].data[1] == -k:
+            total += 1
+    print(total, s.len, m.len, r.len, r[400].k, r[402].k)
+--- out
+800 800 800 800 99 402
+
 === own-dict-nested-assign
 --- run
 def main() {
@@ -1448,4 +1581,28 @@ y=$(./a)
 [ "$x" != "$y" ]
 $SPELL --debug -o d a.sp
 [ "$(./d)" = 0 ]
+
+=== dict-zero-arg-ctor-key
+# 引数なしのコンストラクタをキーに書いた読み取りと複合代入。
+# 射影の連鎖が途切れて、値でなく辞書そのものを返していた
+--- run
+class Home:
+    x: int
+    def __init__(self):
+        self.x = 7
+    def __eq__(ro self, o: Home) -> bool:
+        return self.x == o.x
+    def __hash__(ro self) -> int:
+        return self.x
+
+def main():
+    d = Dict<Home, int>()
+    d[Home()] = 5
+    print(d[Home()])
+    d[Home()] += 3
+    d[Home()]++
+    print(d[Home()], d.len, Home() in d)
+--- out
+5
+9 1 true
 

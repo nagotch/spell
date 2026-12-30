@@ -26,7 +26,120 @@ static const char DBG_LOC_OPEN[] = "（";
 static const char DBG_LOC_COLON[] = ": ";
 static const char DBG_LOC_TAIL[] = "行目）\n";
 
+static bool used_array_size_error;
+static const char* array_size_count_regs[] = {"rax", "rcx", "rdx", "r12", "r14", "r15"};
+static bool used_array_size_count_reg[sizeof(array_size_count_regs) / sizeof(*array_size_count_regs)];
+
+// 確保する要素の総バイト数の上限（llvm/runtime.c の ARRAY_MAX_BYTES と同じ）
+#define ARRAY_MAX_BYTES (1ll << 47)
+
+void asm_emit_array_size_fail(const char* count_reg, const char* times_reg) {
+    used_array_size_error = true;
+    printf("mov rdi, %s\n", count_reg);
+    printf("mov rsi, %s\n", times_reg);
+    printf("jmp __rt_spell_array_size_error\n");
+}
+
+// 失敗側だけ分岐し、要素数を渡す命令も共通のエラー処理側に置く。
+static void emit_array_size_branch(const char* opcode, const char* count_reg) {
+    for (size_t i = 0; i < sizeof(array_size_count_regs) / sizeof(*array_size_count_regs); i++) {
+        if (!strcmp(count_reg, array_size_count_regs[i])) {
+            used_array_size_count_reg[i] = true;
+            used_array_size_error = true;
+            printf("%s __rt_spell_array_size_from_%s\n", opcode, count_reg);
+            return;
+        }
+    }
+    error_internal("配列の要素数を渡せないレジスタです: %s", count_reg);
+}
+
+void asm_emit_array_limit_check(int es, const char* count_reg) {
+    printf("mov rcx, %lld\n", ARRAY_MAX_BYTES / es);
+    printf("cmp %s, rcx\n", count_reg);
+    emit_array_size_branch("ja", count_reg);
+}
+
+void asm_emit_array_alloc_check(const char* count_reg) {
+    printf("test rax, rax\n");
+    emit_array_size_branch("jz", count_reg);
+}
+
+// rdi = 要素数、rsi = 回数（1 でなければ「要素数×回数」と出す）。debug では
+// 実行中の利用者の行を添える
+static void emit_rt_array_size_error(void) {
+    int times = cg_new_label();
+    int tail = cg_new_label();
+    int newline = cg_new_label();
+    int pair = cg_new_label();
+    for (size_t i = 0; i < sizeof(array_size_count_regs) / sizeof(*array_size_count_regs); i++) {
+        if (used_array_size_count_reg[i]) {
+            printf("__rt_spell_array_size_from_%s:\n", array_size_count_regs[i]);
+            asm_emit_array_size_fail(array_size_count_regs[i], "1");
+        }
+    }
+    printf("__rt_spell_array_size_error:\n");
+    printf("and rsp, -16\n");
+    // 長さ 1 の繰り返しは回数がそのまま要素数
+    printf("cmp rdi, 1\n");
+    printf("jne .L%d\n", pair);
+    printf("mov rdi, rsi\n");
+    printf("mov esi, 1\n");
+    printf(".L%d:\n", pair);
+    printf("mov rdx, rdi\n");
+    printf("cmp rsi, 1\n");
+    printf("jne .L%d\n", times);
+    printf("lea rsi, [rip + __spell_array_size_msg]\n");
+    printf("jmp .L%d\n", tail);
+    printf(".L%d:\n", times);
+    printf("mov rcx, rsi\n");
+    printf("lea rsi, [rip + __spell_array_times_msg]\n");
+    printf(".L%d:\n", tail);
+    printf("mov edi, 2\n");
+    printf("xor eax, eax\n");
+    printf("call dprintf\n");
+    if (spell_debug_mode) {
+        if (spell_run_mode) {
+            printf("mov rax, [rip + __spell_run_location]\n");
+            printf("mov ecx, [rax + %zu]\n", offsetof(RunLocation, user_line));
+        } else {
+            printf("mov ecx, [rip + __spell_user_line]\n");
+        }
+        printf("test ecx, ecx\n");
+        printf("jz .L%d\n", newline);
+        printf("mov edi, 2\n");
+        printf("lea rsi, [rip + __spell_array_line_msg]\n");
+        printf("lea rdx, [rip + __spell_array_file]\n");
+        printf("xor eax, eax\n");
+        printf("call dprintf\n");
+    }
+    printf(".L%d:\n", newline);
+    printf("mov edi, 2\n");
+    printf("lea rsi, [rip + __spell_array_newline]\n");
+    printf("xor eax, eax\n");
+    printf("call dprintf\n");
+    printf("mov rdi, 1\n");
+    printf("call exit\n");
+    static const char count_msg[] = "エラー: 配列が大きすぎます（要素数 %ld）";
+    static const char times_msg[] = "エラー: 配列が大きすぎます（要素数 %ld×%ld）";
+    static const char line_msg[] = "（%s: %u行目）";
+    printf("__spell_array_size_msg:\n");
+    asm_emit_byte_list(count_msg, sizeof(count_msg));
+    printf("__spell_array_times_msg:\n");
+    asm_emit_byte_list(times_msg, sizeof(times_msg));
+    printf("__spell_array_newline:\n");
+    asm_emit_byte_list("\n", 2);
+    if (spell_debug_mode) {
+        const char* user_name = src_name ? src_name : "";
+        printf("__spell_array_line_msg:\n");
+        asm_emit_byte_list(line_msg, sizeof(line_msg));
+        printf("__spell_array_file:\n");
+        asm_emit_byte_list(user_name, (int)strlen(user_name) + 1);
+    }
+}
+
 void asm_rt_dbg_reset(void) {
+    used_array_size_error = false;
+    memset(used_array_size_count_reg, 0, sizeof(used_array_size_count_reg));
     dbg_sites = NULL;
     dbg_sites_tail = NULL;
     dbg_nsites = 0;
@@ -352,6 +465,9 @@ void asm_emit_error_runtime_helpers(bool used_inf, bool used_index,
         emit_rt_user_error("__rt_spell_range_error", "__spell_range_msg",
             "エラー: 配列要素の範囲外です");
         emit_dbg_sites();
+    }
+    if (used_array_size_error) {
+        emit_rt_array_size_error();
     }
     if (used_align) {
         static const char msg[] = "内部エラー: 呼び出し地点のスタック整列がずれています\n";

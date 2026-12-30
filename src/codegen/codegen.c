@@ -9,6 +9,7 @@
 #include "hir/hir.h"
 #include "mir/mir.h"
 #include "lir/lir.h"
+#include "llvm/closures.h"
 #include "run.h"
 #include <limits.h>
 
@@ -34,7 +35,7 @@ static Class* cg_str_class;
 
 static int max_label = 0;
 
-static int new_label() {
+static int new_label(void) {
     return max_label++;
 }
 // 生成中のループの積み重ね（スタック）。break /
@@ -1740,6 +1741,15 @@ static void gen_addr_base(Node* node, bool push_base) {
         emit_push("rax");
         return;
     }
+    // タプルの成分は書き換えられないため、ここへ来るのは借用ループ変数の
+    // 参照の書き戻しだけ
+    if (node->kind == ND_TINDEX) {
+        gen(node->left_child);
+        emit_pop("rax");
+        printf("add rax, %d\n", layout_tuple_component_offset((int)node->val));
+        emit_push("rax");
+        return;
+    }
     error_internal("代入の処理で想定外の形式を検出しました");
 }
 
@@ -2206,6 +2216,7 @@ static void gen_array(Node* node) {
     printf("mov rdi, %d\n", layout_array_block_bytes(node->array_len, es));
     emit_call(label, NULL, 6, "malloc");
     printf("mov rcx, %d\n", node->array_len);
+    asm_emit_array_alloc_check("rcx");
     emit_array_header_init("rax", "rcx", "rcx");
     printf("add rax, %d\n", layout_array_header_bytes());
     // 要素の評価の間、先頭ポインタを退避しておく。全要素が単純なら push/pop を省く
@@ -2295,8 +2306,10 @@ static void gen_index(Node* node) {
 }
 
 // 配列への append。新しい長さを push して戻る。
-// 評価順序は仕様で固定: 対象スロットのアドレスを1回だけ計算 → 値を
-// 評価 → スロットから現在の配列ポインタを読み直す。値を評価する間に
+// 評価順序: 対象スロットのアドレスを1回だけ計算 → 値を評価 →
+// スロットから現在の配列ポインタを読み直す。対象が添え字やフィールドを
+// 辿る場所で値が呼び出しを含むときは、アドレスが古くならないように
+// 値を先に評価する（添え字は型検査が退避済み）。値を評価する間に
 // 同じスロットへ別の append が走っても、読み直しで新しいポインタと
 // 長さが見える。容量内なら共有ヘッダの長さを増やすだけで、別名からも
 // 伸びが見える。容量超過時は realloc を使わず（動くと別名が宙に浮く）、
@@ -2308,10 +2321,17 @@ static void gen_index(Node* node) {
 static void gen_append(Node* node) {
     // [char] は要素が1バイトずつ
     int es = layout_array_elem_stride(node->left_child->type);
-    gen_addr(node->left_child);
-    gen(node->args);
-    emit_pop("rdi");
-    emit_pop("rax");
+    if (place_can_move(node->left_child) && expr_may_call(node->args)) {
+        gen(node->args);
+        gen_addr(node->left_child);
+        emit_pop("rax");
+        emit_pop("rdi");
+    } else {
+        gen_addr(node->left_child);
+        gen(node->args);
+        emit_pop("rdi");
+        emit_pop("rax");
+    }
     emit_push("rbx");
     emit_push("r12");
     emit_push("r13");
@@ -2342,6 +2362,7 @@ static void gen_append(Node* node) {
     }
     printf("add rdi, %d\n", layout_array_header_bytes());
     emit_call(new_label(), NULL, 6, "malloc");
+    asm_emit_array_alloc_check("r15");
     emit_array_header_init("rax", "r15", "r14");
     if (es > layout_word_bytes()) {
         // インラインタプル要素: バイトオフセットで全ワードを写す
@@ -2512,18 +2533,19 @@ static void gen_unpack_len(Node* node) {
     emit_push("rax");
 }
 
-static void emit_newarray_clamp_len(void) {
+static void emit_newarray_clamp_len(int es) {
     // 負の長さは空配列として扱う（そのまま確保サイズの計算へ入れると
     // ヘッダの書き込みが確保領域を超えるため）
     printf("xor ecx, ecx\n");
     printf("test rax, rax\n");
     printf("cmovs rax, rcx\n");
+    asm_emit_array_limit_check(es, "rax");
     emit_push("rax");
 }
 
 static void emit_newarray_clamp_and_alloc(int es) {
     int hdr = layout_array_header_bytes();
-    emit_newarray_clamp_len();
+    emit_newarray_clamp_len(es);
     if (es == 1) {
         printf("lea rdi, [rax+%d]\n", hdr);
     } else if (es == 2 || es == 4 || es == 8) {
@@ -2555,6 +2577,7 @@ static void gen_newarray_fresh(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
@@ -2595,6 +2618,7 @@ static void gen_newarray_tuple(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
@@ -2638,6 +2662,7 @@ static void gen_newarray_vclass(Node* node) {
     emit_pop("rax");
     emit_newarray_clamp_and_alloc(es);
     emit_pop("r12");
+    asm_emit_array_alloc_check("r12");
     emit_array_header_init("rax", "r12", "r12");
     emit_pop("rbx");
     printf("add rax, %d\n", layout_array_header_bytes());
@@ -2687,7 +2712,7 @@ static void gen_newarray(Node* node) {
     gen(node->right_child);
     emit_pop("rax");
     if (zero_fill) {
-        emit_newarray_clamp_len();
+        emit_newarray_clamp_len(es);
         printf("add rax, %d\n", hdr / es);
         printf("mov rdi, rax\n");
         if (es == 1) {
@@ -2697,6 +2722,7 @@ static void gen_newarray(Node* node) {
         }
         emit_call(label, NULL, 6, "calloc");
         emit_pop("rcx");
+        asm_emit_array_alloc_check("rcx");
         // ブロックは [cap][len][要素...]。生成時は cap = len
         emit_array_header_init("rax", "rcx", "rcx");
         printf("add rax, %d\n", hdr);
@@ -2705,6 +2731,7 @@ static void gen_newarray(Node* node) {
     }
     emit_newarray_clamp_and_alloc(es);
     emit_pop("rcx");
+    asm_emit_array_alloc_check("rcx");
     // ブロックは [cap][len][要素...]。生成時は cap = len
     emit_array_header_init("rax", "rcx", "rcx");
     emit_pop("rsi");
@@ -3090,6 +3117,7 @@ char* builtin_rt_name(int builtin) {
         case BUILTIN_FLOAT_TO_STR: return "__rt_spell_float_to_str";
         case BUILTIN_STR_TO_FLOAT: return "__rt_spell_str_to_float";
         case BUILTIN_PRINT_INT: return "__rt_spell_print_int";
+        case BUILTIN_PRINT_INT_NONL: return "__rt_spell_print_int_nonl";
         case BUILTIN_PRINT_STR: return "__rt_spell_print_str";
         case BUILTIN_CHAR_ARRAY_EQ: return "__rt_spell_char_array_eq";
         case BUILTIN_INT_ARRAY_EQ: return "__rt_spell_int_array_eq";
@@ -3342,7 +3370,7 @@ static void gen_lambda(Node* node) {
             emit_copy_tuple_words("rsi", "rcx", c->type->count, "rdx");
             continue;
         }
-        if (c->type && c->type->kind == TY_ARRAY) {
+        if (c->type && c->type->kind == TY_ARRAY && !c->borrowed) {
             // キャプチャの束縛コピー: 配列は値コピーの
             // 中身も独立させる。組のポインタ（rax）は呼び出しの間
             // スタックへ退避する
@@ -3352,14 +3380,14 @@ static void gen_lambda(Node* node) {
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
-        if (is_str_type(c->type)) {
+        if (is_str_type(c->type) && !c->borrowed) {
             emit_push("rax");
             printf("mov rdi, rcx\n");
             emit_copy_vclass_call(c->type);
             printf("mov rcx, rax\n");
             emit_pop("rax");
         }
-        if (c->type && c->type->kind == TY_TUPLE) {
+        if (c->type && c->type->kind == TY_TUPLE && !c->borrowed) {
             // タプルの捕捉も値コピー: タプル用ヘルパで
             // 複製してから環境へ入れる
             emit_push("rax");
@@ -5473,6 +5501,18 @@ static void gen_rax_pow(Node* node) {
 static void gen_exchange_slots(Node* node) {
     Node* left = node->left_child;
     Node* right = node->right_child;
+    if (left->kind == ND_INDEX) {
+        // 右辺の順に場所を求め、最後の束縛の値を rax に残す。
+        gen_addr(left);
+        gen_addr(right);
+        emit_pop("rcx");
+        emit_pop("rdx");
+        printf("mov rax, [rcx]\n");
+        printf("mov rdi, [rdx]\n");
+        printf("mov [rdx], rax\n");
+        printf("mov [rcx], rdi\n");
+        return;
+    }
     gen_rax_var(left);
     printf("mov rcx, rax\n");
     gen_rax_var(right);
@@ -6254,6 +6294,9 @@ static void emit_runtime_helpers(uint64_t used) {
     if (used & (1ULL << BUILTIN_PRINT_INT)) {
         asm_emit_rt_print_int();
     }
+    if (used & (1ULL << BUILTIN_PRINT_INT_NONL)) {
+        asm_emit_rt_print_int_nonl();
+    }
     if (used & (1ULL << BUILTIN_INT_TO_STR)) {
         asm_emit_rt_int_to_str();
     }
@@ -6849,6 +6892,8 @@ void codegen(Function* prog) {
         // 拡張も無効化チェックも出さず従来の生成に戻す
         spell_rangesum_used = false;
     }
+    // asm は捕捉の借用の印だけを使う。解放は LLVM 版だけが行う
+    closures_analyze(prog, false);
     // グローバルの昇格: プログラム全体のアクセス元を
     // 先に確定させる（analyze_regalloc が関数ごとに引く）
     analyze_global_promotion(prog);
@@ -6886,6 +6931,12 @@ void codegen(Function* prog) {
     printf(".zero %d\n", layout_word_bytes());
     printf("__spell_argv:\n");
     printf(".zero %d\n", layout_word_bytes());
+    // main を呼ぶプログラムでは、入口の準備を最初の1回だけにする
+    bool main_reentrant = program_uses_main(prog);
+    if (main_reentrant) {
+        printf("__spell_main_started:\n");
+        printf(".zero %d\n", layout_word_bytes());
+    }
     if (tuple_alloc_count_enabled()) {
         printf("__spell_tuple_alloc_counts:\n");
         printf(".zero %d\n", TUPLE_ALLOC_CATEGORY_COUNT * layout_word_bytes());
@@ -7008,8 +7059,15 @@ void codegen(Function* prog) {
             // プロセスの入口: argc（rdi）と argv（rsi）を、プリミティブが
             // 読めるよう .bss へ退避する。引数レジスタはこの後も書き換え
             // られるため、プロローグより前に置く
+            if (main_reentrant) {
+                printf("cmp qword ptr [rip + __spell_main_started], 0\n");
+                printf("jne .Lspell_main_argv_saved\n");
+            }
             printf("mov [rip + __spell_argc], rdi\n");
             printf("mov [rip + __spell_argv], rsi\n");
+            if (main_reentrant) {
+                printf(".Lspell_main_argv_saved:\n");
+            }
         }
         // 実操作を入口で検査し、公開ラッパーと矢印の両方を捕捉する。
         if (spell_debug_mode && prog->from_prelude && prog->klass) {
@@ -7100,11 +7158,18 @@ void codegen(Function* prog) {
                 printf("mov [rbp-%d], rax\n", prog->local_def_self_offset);
             }
         }
-        if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
-            if (spell_run_mode && !prog->klass) {
+        if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+            if (spell_run_mode) {
+                if (main_reentrant) {
+                    printf("cmp qword ptr [rip + __spell_main_started], 0\n");
+                    printf("jne .Lspell_main_mapped\n");
+                }
                 bool adjusted = emit_call_pre(false);
                 printf("call __spell_run_map_location\n");
                 emit_call_post(adjusted);
+                if (main_reentrant) {
+                    printf(".Lspell_main_mapped:\n");
+                }
             }
             if (tuple_alloc_count_enabled()) {
                 // 終了時レポートを1回だけ登録する（main の再入でも
@@ -7125,15 +7190,23 @@ void codegen(Function* prog) {
                 asm_emit_run_location(prog->name_tok, false, NULL);
             }
         }
-        if (prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
+        if (!prog->klass && prog->len == 4 && memcmp(prog->name, "main", 4) == 0) {
             // prelude の初期化は利用者の初期化より先に
             // 走らせる。prelude のグローバルが、利用者のトップ
             // レベル文から使えるようにするため
+            if (main_reentrant) {
+                printf("cmp qword ptr [rip + __spell_main_started], 0\n");
+                printf("jne .Lspell_main_initialized\n");
+                printf("mov qword ptr [rip + __spell_main_started], 1\n");
+            }
             if (has_prelude_init) {
                 printf("call __spell_prelude_init\n");
             }
             if (has_init) {
                 printf("call __spell_init\n");
+            }
+            if (main_reentrant) {
+                printf(".Lspell_main_initialized:\n");
             }
         }
         for (int i = 0; i < prog->nparams; i++) {

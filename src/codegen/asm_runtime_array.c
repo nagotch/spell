@@ -15,6 +15,7 @@ void asm_emit_int_array_cumsum(void) {
     cg_emit_rt_call("malloc");
     printf("mov rsi, [rsp]\n");
     printf("mov rcx, [rsp+8]\n");
+    asm_emit_array_alloc_check("rcx");
     printf("add rsp, 24\n");
     cg_set_stack_depth(saved_depth);
     emit_array_header_init("rax", "rcx", "rcx");
@@ -49,6 +50,7 @@ void asm_emit_rt_int_array_slice(void) {
     printf("lea rdi, [rdx*%d+%d]\n", stride, header);
     cg_emit_rt_call("malloc");
     printf("mov rdx, [rsp+8]\n");
+    asm_emit_array_alloc_check("rdx");
     emit_array_header_init("rax", "rdx", "rdx");
     printf("add rax, %d\n", header);
     printf("test rdx, rdx\n");
@@ -230,6 +232,7 @@ void asm_emit_rt_int_array_rev(void) {
     printf("lea rdi, [rcx*%d+%d]\n", word, header);
     cg_emit_rt_call("malloc");
     printf("mov rcx, [rsp+8]\n");
+    asm_emit_array_alloc_check("rcx");
     emit_array_header_init("rax", "rcx", "rcx");
     printf("add rax, %d\n", header);
     printf("test rcx, rcx\n");
@@ -286,6 +289,7 @@ void asm_emit_rt_widen_int_array(void) {
     cg_emit_rt_call("malloc");
     printf("mov rsi, [rsp]\n");
     printf("mov rcx, [rsp+8]\n");
+    asm_emit_array_alloc_check("rcx");
     printf("add rsp, 24\n");
     cg_set_stack_depth(saved_depth);
     emit_array_header_init("rax", "rcx", "rcx");
@@ -386,6 +390,7 @@ void asm_emit_rt_int_array_add(void) {
     printf("lea rdi, [rcx*%d+%d]\n", word, header);
     cg_emit_rt_call("malloc");
     printf("mov rcx, [rsp+32]\n");
+    asm_emit_array_alloc_check("rcx");
     emit_array_header_init("rax", "rcx", "rcx");
     printf("add rax, %d\n", header);
     printf("mov [rsp+32], rax\n");
@@ -420,6 +425,7 @@ void asm_emit_rt_int_array_mul(void) {
     int word = layout_word_bytes();
     int l_empty = cg_new_label();
     int l_alloc = cg_new_label();
+    int l_big = cg_new_label();
     int l_multi = cg_new_label();
     int l_loop = cg_new_label();
     int l_done = cg_new_label();
@@ -439,12 +445,15 @@ void asm_emit_rt_int_array_mul(void) {
     printf("jz .L%d\n", l_empty);
     printf("mov r15, r13\n");
     printf("imul r15, r14\n");
+    printf("jo .L%d\n", l_big);
     printf("jmp .L%d\n", l_alloc);
     printf(".L%d:\n", l_empty);
     printf("xor r15d, r15d\n");
     printf(".L%d:\n", l_alloc);
+    asm_emit_array_limit_check(word, "r15");
     printf("lea rdi, [r15*%d+%d]\n", word, header);
     cg_emit_rt_call("malloc");
+    asm_emit_array_alloc_check("r15");
     emit_array_header_init("rax", "r15", "r15");
     printf("lea rbx, [rax+%d]\n", header);
     printf("test r15, r15\n");
@@ -485,6 +494,8 @@ void asm_emit_rt_int_array_mul(void) {
     cg_emit_pop("r12");
     cg_emit_pop("rbx");
     printf("ret\n");
+    printf(".L%d:\n", l_big);
+    asm_emit_array_size_fail("r13", "r14");
     cg_set_stack_depth(saved_depth);
 }
 
@@ -830,6 +841,7 @@ static void emit_rt_rangesum(void) {
     // 累積和の構築（0 <= r12 < r13 <= r14 なので r14 >= 1）
     printf("lea rdi, [r14*%d+%d]\n", layout_word_bytes(), layout_word_bytes());
     printf("call malloc\n");
+    asm_emit_array_alloc_check("r14");
     printf("mov r15, rax\n");
     printf("mov qword ptr [r15], 0\n");
     printf("xor eax, eax\n");

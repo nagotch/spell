@@ -2999,19 +2999,16 @@ static void proj_alloc_slots(Class* kklass, int nargs, int** f_offs_out, int* vi
 }
 
 // キー構築の引数をフィールド退避スロットへ移す代入の連鎖を作る。
-// 引数の部分木は移動するだけで再検査しない。先頭を返し、
-// tail_out に連鎖の差し込み先を返す
-static Node* proj_field_assigns(Node* key, int* f_offs, Token* tok, Node*** tail_out) {
-    Node* head = NULL;
-    Node** tail = &head;
+// 引数の部分木は移動するだけで再検査しない。連鎖は tail へ
+// つなぎ、次の差し込み先を返す（引数が無ければ tail のまま）
+static Node** proj_field_assigns(Node* key, int* f_offs, Token* tok, Node** tail) {
     int i = 0;
     for (Node* a = key->args; a; a = a->next, i++) {
         Node* as = proj_slot_assign(f_offs[i], a, &ty_int, tok);
         *tail = as;
         tail = &as->next;
     }
-    *tail_out = tail;
-    return head;
+    return tail;
 }
 
 // フィールド退避スロットの読みを引数に並べた構築ノードを作る
@@ -3097,9 +3094,7 @@ static Type* try_check_dict_getitem_proj(Node* node, Type* lt) {
     int r_off = tc_temp_slot();
 
     Node* assign_d = proj_slot_assign(d_off, dict_expr, lt, tok);
-    Node** tail;
-    Node* fchain = proj_field_assigns(key, f_offs, tok, &tail);
-    assign_d->next = fchain;
+    Node** tail = proj_field_assigns(key, f_offs, tok, &assign_d->next);
     // e = d.__probe_view__(ビュー構築): 探査だけ。ヒットすれば
     // 要素番号、ミスなら -1
     Node* view = proj_key_node(key, f_offs, nargs, view_off, tok);
@@ -3713,8 +3708,7 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
             int e_off = tc_temp_slot();
             int r_off = tc_temp_slot();
             int k_off = tc_temp_slot();
-            Node** ftail;
-            Node* fchain = proj_field_assigns(key, f_offs, tok, &ftail);
+            Node** ftail = proj_field_assigns(key, f_offs, tok, &base_assign->next);
             // e = d.__probe_view__(ビュー構築)
             Node* view = proj_key_node(key, f_offs, nargs, view_off, tok);
             Node* probe = dict_opassign_mcall(tc_slot_node(base_off, dict_type, tok),
@@ -3747,7 +3741,6 @@ static Type* try_check_dict_opassign(Node* node, Node* lhs0) {
                     "__set_entry__", 13, e_read, tok);
             check_node(store);
             Node* result = tc_slot_node(r_off, val_type, tok);
-            base_assign->next = fchain;
             *ftail = e_assign;
             e_assign->next = ifn;
             ifn->next = r_assign;
@@ -6057,13 +6050,29 @@ static Type* check_minmax(Node* node, bool is_min, Type* expected) {
 
 // ---- print の複数値・オプション形 ----
 
+// print が合成する呼び出しは、呼び先と型を持たせる。どちらかが欠けると
+// 一時値の退避が引数を「逃げる」側に倒し、文字列化した str が解放されない
+static void set_print_callee(Node* call, const char* name) {
+    call->name = (char*)name;
+    call->len = (int)strlen(name);
+    call->func = find_callable(NULL, call->name, call->len);
+    call->type = &ty_void;
+}
+
 static Node* make_print_str_call(Node* arg, Token* tok) {
     Node* out = create_node(ND_FUNCALL);
-    out->name = "print_str";
-    out->len = 9;
+    set_print_callee(out, "print_str");
     out->args = arg;
     out->tok = tok;
     return out;
+}
+
+static Node* make_str_conversion(Node* arg, Class* klass, Function* method) {
+    Node* conv = make_mcall(arg, klass, method, "__str__", 7);
+    Class* str_class = find_class("str", 3);
+    conv->type = str_class ? str_class->type : &ty_unknown;
+    conv->tok = arg->tok;
+    return conv;
 }
 
 static Node* make_putchar_call(int ch, Token* tok) {
@@ -6110,6 +6119,25 @@ static bool str_reaches_func(Type* t, int depth) {
     return false;
 }
 
+// 整数を文字列にせず直接出せるか
+static bool prints_int_directly(Type* at) {
+    if (at->kind != TY_INT) return false;
+    Class* klass = class_of(at);
+    Function* method = klass ? find_callable_arity(klass, "__str__", 7, 1) : NULL;
+    return method && can_print_int_directly(method);
+}
+
+static Node* make_print_int_call(Node* arg, Token* tok) {
+    Node* out = create_node(ND_FUNCALL);
+    out->name = "__rt_spell_print_int_nonl";
+    out->len = (int)strlen(out->name);
+    out->builtin = BUILTIN_PRINT_INT_NONL;
+    out->args = arg;
+    out->type = &ty_void;
+    out->tok = tok;
+    return out;
+}
+
 // print の値1個を文字列化する式を作る。
 // [int] は呼び出し側が専用経路で扱う
 static Node* print_value_conv_expr(Node* arg, Type* at) {
@@ -6132,14 +6160,7 @@ static Node* print_value_conv_expr(Node* arg, Type* at) {
     } else if (method->nparams != 1 || (method->return_type && method->return_type->kind != TY_UNKNOWN && !(method->return_type->kind == TY_CLASS && method->return_type->klass == find_class("str", 3)))) {
         error_node(arg, "クラス`%.*s`の`__str__`は引数を取らず、`str`を返す必要があります", klass->len, klass->name);
     }
-    Node* conv = create_node(ND_MCALL);
-    conv->name = "__str__";
-    conv->len = 7;
-    conv->left_child = arg;
-    conv->klass = klass;
-    conv->func = method;
-    conv->tok = arg->tok;
-    return conv;
+    return make_str_conversion(arg, klass, method);
 }
 
 // print の値1個分の出力文を作る（[int] は専用経路、2次元配列は
@@ -6172,6 +6193,7 @@ static Node* print_2d_array_stmt(Node* arg, Type* at) {
     Node** tail = &head;
 
     Node* asg_arr = tc_slot_assign(arr_off, arg, at, tok);
+    asg_arr->slot_owns_temp = true;
     *tail = asg_arr;
     tail = &asg_arr->next;
 
@@ -6228,6 +6250,9 @@ static Node* print_2d_array_stmt(Node* arg, Type* at) {
 }
 
 static Node* print_multi_value_stmt(Node* arg, Type* at) {
+    if (prints_int_directly(at)) {
+        return make_print_int_call(arg, arg->tok);
+    }
     if (at->kind == TY_ARRAY && at->elem && at->elem->kind == TY_INT) {
         return print_int_array_stmt(arg);
     }
@@ -6324,12 +6349,17 @@ static Node* elem_str_expr(Node* e, Type* et, Token* tok) {
 // タプルの文字列化: `(a, b)` の形（1要素は `(a,)`）
 static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
     int off = tc_temp_slot();
+    Class* str_class = find_class("str", 3);
+    Function* add = str_class ? find_callable_arity(str_class, "__add__", 7, 2) : NULL;
+    bool can_fuse = add && add->from_prelude && !find_callable(NULL, "str", 3);
     Node* acc = str_lit_checked(tok, "(", 1);
     for (int i = 0; i < tt->count; i++) {
         Node* base = i == 0 ? tc_slot_assign(off, recv, tt, tok)
                             : tc_slot_node(off, tt, tok);
         Node* er = tuple_elem_read(base, tt, i, tok);
-        acc = str_concat(acc, elem_str_expr(er, tt->elems[i], tok), tok);
+        Node* part = elem_str_expr(er, tt->elems[i], tok);
+        can_fuse = can_fuse && er->type->kind == TY_INT && part->func && part->func->from_prelude;
+        acc = str_concat(acc, part, tok);
         if (i + 1 < tt->count) {
             acc = str_concat(acc, str_lit_checked(tok, ", ", 2), tok);
         } else if (tt->count == 1) {
@@ -6337,6 +6367,10 @@ static Node* tuple_str_expr(Node* recv, Type* tt, Token* tok) {
         }
     }
     acc = str_concat(acc, str_lit_checked(tok, ")", 1), tok);
+    if (can_fuse && tt->count > 0) {
+        // 整数だけのタプルは、f-string と同じ1回の確保で文字列化する。
+        acc->fstr_parts = tt->count == 1 ? 4 : 2 * tt->count + 1;
+    }
     return acc;
 }
 
@@ -6696,7 +6730,7 @@ static void debug_emit_value(Node* val, Type* at, Token* tok, Node*** tail,
             || is_class_named(klass, "frac")) {
         Function* m = find_callable_arity(klass, "__str__", 7, 1);
         if (m) {
-            emit_stmt(tail, make_eprint_str_call(make_mcall(val, klass, m, "__str__", 7), tok));
+            emit_stmt(tail, make_eprint_str_call(make_str_conversion(val, klass, m), tok));
             return;
         }
     }
@@ -6960,6 +6994,14 @@ static Type* check_debug_call(Node* node) {
 }
 
 // 位置引数が2個以上、または名前つき引数（sep / end）がある
+static void add_str_drop(DropVar** drops, int off, Type* str_type) {
+    DropVar* dv = calloc(1, sizeof(DropVar));
+    dv->offset = off;
+    dv->type = str_type;
+    dv->next = *drops;
+    *drops = dv;
+}
+
 // 組み込み print の呼び出し。各値を文字列化して print_str で
 // 出し、値の間には sep（既定は空白1文字）、最後には end
 // （既定は改行）を出す ND_BLOCK へ書き換える。オプションが
@@ -7053,28 +7095,43 @@ static Type* check_print_multi(Node* node) {
         // する
         int* val_offs = malloc(sizeof(int) * (nargs > 0 ? nargs : 1));
         bool* val_is_iarr = malloc(sizeof(bool) * (nargs > 0 ? nargs : 1));
+        bool* val_is_int = malloc(sizeof(bool) * (nargs > 0 ? nargs : 1));
         int sep_off = -1;
         int end_off = -1;
+        // str のスロットは無名なので、出力の後の解放はここで登録する
+        DropVar* str_drops = NULL;
         for (int i = 0; i < nargs; i++) {
             val_offs[i] = tc_temp_slot();
             val_is_iarr[i] = (arg_types[i]->kind == TY_ARRAY
                 && arg_types[i]->elem && arg_types[i]->elem->kind == TY_INT)
                 || is_2d_array(arg_types[i]);
+            val_is_int[i] = prints_int_directly(arg_types[i]);
             Node* asg;
-            if (val_is_iarr[i]) {
+            if (val_is_int[i]) {
+                asg = tc_slot_assign(val_offs[i], args[i], arg_types[i], args[i]->tok);
+            } else if (val_is_iarr[i]) {
                 asg = tc_slot_assign(val_offs[i], bind_copy(args[i], arg_types[i]),
                                      arg_types[i], args[i]->tok);
+                asg->slot_owns_temp = true;
             } else {
                 asg = tc_slot_assign(val_offs[i],
                                      print_value_conv_expr(args[i], arg_types[i]),
                                      str_ty, args[i]->tok);
+                add_str_drop(&str_drops, val_offs[i], str_ty);
             }
             *tail = asg;
             tail = &asg->next;
         }
         for (int k = 0; k < n_named_values; k++) {
             int off = tc_temp_slot();
-            Node* asg = tc_slot_assign(off, named_values[k], str_ty, node->tok);
+            Node* value = named_values[k];
+            // リテラルは不滅。それ以外は `__str__`（自身を共有して返す）を
+            // 通してスロットに共有を持たせる
+            if (value->lit_id <= 0) {
+                value = print_value_conv_expr(value, str_ty);
+                add_str_drop(&str_drops, off, str_ty);
+            }
+            Node* asg = tc_slot_assign(off, value, str_ty, node->tok);
             *tail = asg;
             tail = &asg->next;
             if (named_is_end[k]) {
@@ -7096,6 +7153,8 @@ static Type* check_print_multi(Node* node) {
                 stmt = print_2d_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok), arg_types[i]);
             } else if (val_is_iarr[i]) {
                 stmt = print_int_array_stmt(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok));
+            } else if (val_is_int[i]) {
+                stmt = make_print_int_call(tc_slot_node(val_offs[i], arg_types[i], args[i]->tok), args[i]->tok);
             } else {
                 stmt = make_print_str_call(tc_slot_node(val_offs[i], str_ty, args[i]->tok), args[i]->tok);
             }
@@ -7106,8 +7165,10 @@ static Type* check_print_multi(Node* node) {
             ? make_print_str_call(tc_slot_node(end_off, str_ty, node->tok), node->tok)
             : make_putchar_call(10, node->tok);
         *tail = end_stmt;
+        node->scope_drops = str_drops;
         free(val_offs);
         free(val_is_iarr);
+        free(val_is_int);
     } else {
         // オプションなし: 従来どおり、値の式をそのまま出力する
         for (int i = 0; i < nargs; i++) {
@@ -7191,7 +7252,7 @@ static Node* exchange_save_receiver(Node* value, Node*** tail, Node* block) {
     Node* slot = exchange_save(value, tail);
     if (value->type->kind == TY_ARRAY) {
         // 呼び出し結果を所有するかどうかは Drop の要約確定後に決める。
-        (*entry)->exchange_array_base = true;
+        (*entry)->slot_owns_temp = true;
     } else if (value->type->kind == TY_CLASS
             && (value->kind == ND_FUNCALL || value->kind == ND_MCALL)) {
         // 生成したレシーバの寿命も、通常のクラス束縛と同じ要約と
@@ -7542,13 +7603,43 @@ bool can_print_int_directly(Function* conversion) {
 
 static Type* build_enum_make(Node* node, Class* klass, EnumVariant* v, int nargs, Type* arg_types[], Type* expected);
 
+// 同じ名前と個数の関数が、引数 i の型で一致していればその型を返す
+static Type* common_param_type(Class* klass, const char* name, int len, int nargs, int i) {
+    int off = klass ? 1 : 0;
+    Type* found = NULL;
+    for (Function* fn = fn_index_bucket((char*)name, len); fn; fn = fn->name_next) {
+        if (fn->is_lambda || fn->klass != klass || fn->len != len
+                || memcmp(fn->name, name, len) || fn->nparams - off != nargs || i + off >= MAX_PARAMS) {
+            continue;
+        }
+        Type* t = fn->param_types[i + off];
+        if (!t || type_has_var(t) || (found && !type_strict_equals(found, t))) {
+            return NULL;
+        }
+        found = t;
+    }
+    return found;
+}
+
 // rw 引数に渡すクラスの添え字と、配列を書き換えるメソッドの受け手を、
-// 引数の検査より前に場所へ下ろす。下ろしたら真
+// 引数の検査より前に場所へ下ろす。後の引数や添え字の評価で場所が
+// 動きうるときも同じで、値と添え字を左から順に退避し、場所は最後に取る。
+// 下ろしたら真
 static bool lower_call(Node* node, Type** result) {
     Class* klass = NULL;
-    bool receiver = false;
+    RecvLowering recv = RECV_KEEP;
+    char* callee = node->name;
+    int callee_len = node->len;
+    // クラスの構築は `__init__` の rw 引数を見る
+    if (node->kind == ND_FUNCALL && !count_callables(NULL, callee, callee_len)) {
+        klass = find_class(callee, callee_len);
+        if (klass) {
+            callee = "__init__";
+            callee_len = 8;
+        }
+    }
     if (node->kind == ND_MCALL) {
-        receiver = place_receiver_needs_lowering(node->left_child, node->name, node->len);
+        recv = place_receiver_lowering(node->left_child, node->name, node->len, node->args);
         Type* obj = place_peek_type(node->left_child);
         if (!obj || (obj->kind != TY_CLASS && obj->kind != TY_ARRAY)) {
             return false;
@@ -7561,9 +7652,9 @@ static bool lower_call(Node* node, Type** result) {
         nargs++;
     }
     unsigned rw = 0;
-    for (Function* fn = fn_index_bucket(node->name, node->len); fn; fn = fn->name_next) {
-        if (fn->is_lambda || fn->klass != klass || fn->len != node->len
-                || memcmp(fn->name, node->name, node->len) || fn->nparams - off != nargs) {
+    for (Function* fn = fn_index_bucket(callee, callee_len); fn; fn = fn->name_next) {
+        if (fn->is_lambda || fn->klass != klass || fn->len != callee_len
+                || memcmp(fn->name, callee, callee_len) || fn->nparams - off != nargs) {
             continue;
         }
         for (int i = 0; i < nargs && i + off < MAX_PARAMS; i++) {
@@ -7572,15 +7663,22 @@ static bool lower_call(Node* node, Type** result) {
             }
         }
     }
-    bool lower = receiver;
+    // lowered: 場所へ下ろす引数。stale はそのうち、後の評価で場所が動きうるもの
+    unsigned lowered = 0;
+    bool stale = false;
     int i = 0;
     for (Node* a = node->args; a; a = a->next, i++) {
-        if (i < MAX_PARAMS && (rw & (1u << i)) && place_needs_lowering(a, PLACE_BORROW)
-                && place_borrow_kind(a) != BORROW_RO && !unmarked_param_root(current_fn, a)) {
-            lower = true;
+        if (i >= MAX_PARAMS || !(rw & (1u << i)) || place_borrow_kind(a) == BORROW_RO
+                || unmarked_param_root(current_fn, a)) {
+            continue;
+        }
+        bool moves = place_can_move(a) && (place_keys_may_call(a) || args_may_call(a->next));
+        if (moves || place_needs_lowering(a, PLACE_BORROW)) {
+            lowered |= 1u << i;
+            stale = stale || moves;
         }
     }
-    if (!lower) {
+    if (recv == RECV_KEEP && !lowered) {
         return false;
     }
     Lowering lw;
@@ -7588,7 +7686,8 @@ static bool lower_call(Node* node, Type** result) {
     Node* call = create_node(node->kind);
     *call = *node;
     call->next = NULL;
-    Type* recv_type = receiver ? place_peek_type(node->left_child) : NULL;
+    Type* recv_type = recv != RECV_KEEP ? place_peek_type(node->left_child) : NULL;
+    bool hoist_receiver_args = recv == RECV_CLASS_INDEX || recv == RECV_MOVABLE;
     Node** link = &call->args;
     i = 0;
     for (Node* a = node->args; a; i++) {
@@ -7596,20 +7695,36 @@ static bool lower_call(Node* node, Type** result) {
         a->next = NULL;
         bool rw_arg = i < MAX_PARAMS && (rw & (1u << i));
         bool readonly = rw_arg && unmarked_param_root(current_fn, a);
-        if (rw_arg && !readonly && place_needs_lowering(a, PLACE_BORROW)) {
-            a = place_lower(a, PLACE_BORROW, &lw);
-        } else if (receiver && !readonly && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF) {
-            // 引数を先に評価し、受け手の場所は最後に取る
-            Type* expected = node->len == 6 && !memcmp(node->name, "append", 6)
-                ? elem_value_type(recv_type->elem) : NULL;
-            a = place_hoist(&lw, a, expected, false);
+        if (i < MAX_PARAMS && (lowered & (1u << i))) {
+            place_hoist_keys(&lw, a, next);
+        } else if (!readonly && a->kind != ND_LAMBDA && a->kind != ND_FUNCREF
+                && (hoist_receiver_args
+                    || (stale && expr_may_call(a) && !(rw_arg && place_can_move(a))))) {
+            // 引数を先に評価し、場所は最後に取る
+            Type* expected = recv != RECV_KEEP && node->len == 6 && !memcmp(node->name, "append", 6)
+                ? elem_value_type(recv_type->elem)
+                : common_param_type(klass, callee, callee_len, nargs, i);
+            // クラスの添え字をまたがない退避は、この文の後で解放する
+            a = place_hoist(&lw, a, expected, recv != RECV_CLASS_INDEX);
         }
         *link = a;
         link = &a->next;
         a = next;
     }
     *link = NULL;
-    if (receiver) {
+    i = 0;
+    for (link = &call->args; *link; link = &(*link)->next, i++) {
+        if (i < MAX_PARAMS && (lowered & (1u << i)) && place_needs_lowering(*link, PLACE_BORROW)) {
+            Node* next = (*link)->next;
+            (*link)->next = NULL;
+            *link = place_lower(*link, PLACE_BORROW, &lw);
+            (*link)->next = next;
+        }
+    }
+    if (recv == RECV_KEYS) {
+        place_hoist_keys(&lw, node->left_child, call->args);
+        call->left_child = node->left_child;
+    } else if (recv != RECV_KEEP) {
         call->left_child = place_lower(node->left_child, PLACE_VIEW, &lw);
     }
     *result = place_finish(node, &lw, call);
@@ -7621,7 +7736,8 @@ static Type* check_funcall(Node* node, Type* expected) {
     if (lower_call(node, &lowered)) {
         return lowered;
     }
-    if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_STR) {
+    if (node->builtin == BUILTIN_PRINT_INT || node->builtin == BUILTIN_PRINT_INT_NONL
+            || node->builtin == BUILTIN_PRINT_STR) {
         check_node(node->args);
         return &ty_void;
     }
@@ -7712,6 +7828,18 @@ static Type* check_funcall(Node* node, Type* expected) {
         }
         *tail = node->named_args;
         node->named_args = NULL;
+    }
+    if (node->len == 4 && !memcmp(node->name, "main", 4)) {
+        Function* entry = find_callable(NULL, node->name, node->len);
+        // `def main` が無いときの main は、トップレベル文を包んだ合成関数
+        if (entry && entry->is_script) {
+            error_node(node, "関数`main`は定義されていません");
+            return &ty_unknown;
+        }
+        if (entry && current_fn && current_fn->len == 12 && !memcmp(current_fn->name, "__spell_init", 12)) {
+            error_node(node, "`main`は自動で呼び出されます（トップレベルの`main()`は削除してください）");
+            return &ty_unknown;
+        }
     }
     // 同名の定義が複数ある場合はオーバーロード解決へ
     if (count_callables(NULL, node->name, node->len) >= 2) {
@@ -8004,24 +8132,12 @@ static Type* check_funcall(Node* node, Type* expected) {
         if (at->kind == TY_INF) {
             // inf 型の表示は prelude の __inf_str へ寄せる
             node->args = make_inf_str_call(node->args);
-            if (is_eprint || is_debug) {
-                node->name = "__eprintln";
-                node->len = 10;
-            } else {
-                node->name = "__println";
-                node->len = 9;
-            }
+            set_print_callee(node, is_print ? "__println" : "__eprintln");
             return &ty_void;
         }
         if (at->kind == TY_FLOAT) {
             node->args = make_float_str_call(node->args);
-            if (is_eprint || is_debug) {
-                node->name = "__eprintln";
-                node->len = 10;
-            } else {
-                node->name = "__println";
-                node->len = 9;
-            }
+            set_print_callee(node, is_print ? "__println" : "__eprintln");
             return &ty_void;
         }
         if (is_print && is_2d_array(at)) {
@@ -8041,7 +8157,9 @@ static Type* check_funcall(Node* node, Type* expected) {
             int i_off = tc_temp_slot();
             Node* head = NULL;
             Node** tail = &head;
-            emit_stmt(&tail, tc_slot_assign(arr_off, node->args, at, tok));
+            Node* asg_arr = tc_slot_assign(arr_off, node->args, at, tok);
+            asg_arr->slot_owns_temp = true;
+            emit_stmt(&tail, asg_arr);
             emit_stmt(&tail, tc_slot_assign(i_off, num_node(0, tok), &ty_int, tok));
             Node* lhead = NULL;
             Node** ltail = &lhead;
@@ -8092,13 +8210,7 @@ static Type* check_funcall(Node* node, Type* expected) {
         if (at->kind == TY_TUPLE) {
             // タプルはネイティブに文字列化する
             node->args = tuple_str_expr(node->args, at, node->tok);
-            if (is_eprint || is_debug) {
-                node->name = "__eprintln";
-                node->len = 10;
-            } else {
-                node->name = "__println";
-                node->len = 9;
-            }
+            set_print_callee(node, is_print ? "__println" : "__eprintln");
             return &ty_void;
         }
         Class* klass = class_of(at);
@@ -8113,21 +8225,8 @@ static Type* check_funcall(Node* node, Type* expected) {
             node->builtin = BUILTIN_PRINT_INT;
             return &ty_void;
         }
-        Node* conv = calloc(1, sizeof(Node));
-        conv->kind = ND_MCALL;
-        conv->name = "__str__";
-        conv->len = 7;
-        conv->left_child = node->args;
-        conv->klass = klass;
-        conv->func = method;
-        node->args = conv;
-        if (is_eprint || is_debug) {
-            node->name = "__eprintln";
-            node->len = 10;
-        } else {
-            node->name = "__println";
-            node->len = 9;
-        }
+        node->args = make_str_conversion(node->args, klass, method);
+        set_print_callee(node, is_print ? "__println" : "__eprintln");
         return &ty_void;
     }
     // キーが int の Dict はハッシュ列を持たない。std がその分岐に使う型の述語で、
@@ -8807,15 +8906,22 @@ static Type* check_arrow(Node* node) {
         check_node(b);
         return &ty_unknown;
     }
-    if (left_arrow && place_receiver_needs_lowering(a, "append", 6)) {
+    RecvLowering recv = left_arrow ? place_receiver_lowering(a, "append", 6, b) : RECV_KEEP;
+    if (recv != RECV_KEEP) {
         Lowering lw;
         place_init(&lw);
-        Type* elem = elem_value_type(place_peek_type(a)->elem);
         Node* arrow = create_node(node->kind);
         *arrow = *node;
         arrow->next = NULL;
-        arrow->right_child = place_hoist(&lw, b, elem, false);
-        arrow->left_child = place_lower(a, PLACE_VIEW, &lw);
+        if (recv == RECV_CLASS_INDEX) {
+            Type* elem = elem_value_type(place_peek_type(a)->elem);
+            arrow->right_child = place_hoist(&lw, b, elem, false);
+        }
+        if (recv == RECV_KEYS) {
+            place_hoist_keys(&lw, a, b);
+        } else {
+            arrow->left_child = place_lower(a, PLACE_VIEW, &lw);
+        }
         return place_finish(node, &lw, arrow);
     }
     Type* lt = check_node(a);
@@ -11714,6 +11820,32 @@ static Node* multi_target_read(Node* target) {
     return r;
 }
 
+static bool multi_needs_snapshot(Node** binds, int count) {
+    for (int i = 0; i < count; i++) {
+        Node* bind = binds[i];
+        if (bind && (bind->kind != ND_ASSIGN
+                || (bind->left_child->kind != ND_LVAR && bind->left_child->kind != ND_GVAR)
+                || place_borrow_kind(bind->left_child) == BORROW_RW)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool multi_snapshot_type(Type* type) {
+    return type && (type->kind == TY_ARRAY || is_str_type(type)
+        || (type->kind == TY_TUPLE && !tuple_inline_eligible(type)));
+}
+
+static void multi_snapshot_values(Node* values) {
+    for (Node* s = values; s; s = s->next) {
+        Node* value = s->right_child;
+        if (multi_snapshot_type(value->type)) {
+            s->right_child = bind_copy(value, value->type);
+        }
+    }
+}
+
 // 束縛対象（配列型の変数）の古い値を退避・解放する代入の列を作る
 // （平坦な複数代入と分解代入で
 // 共有するために切り出したもの）。save_base は隠しスロット群の
@@ -11865,15 +11997,19 @@ static Type* check_multiassign_flat(Node* node) {
     // 退避は右辺の評価（一時置き場への退避）が済んだ後なので、右辺の
     // 評価順は乱さない。同じ変数が対象に2回現れる場合は退避を1つに
     // まとめ、二重解放を避ける。解放の可否は後段解析が multi_free の
-    // 印を見て、通常の付け替えドロップと同じ条件で判定する。添え字・
-    // フィールド対象は、束縛前にアドレスを評価すると評価順が変わる
-    // ため対象にしない（従来どおり漏れる）
+    // 印を見て、通常の付け替えドロップと同じ条件で判定する。
+    // 添え字・フィールド・rw 引数がある場合は格納先が実行時に
+    // 重なりうるため、右辺を独立させてから格納ごとに旧値を解放する。
     Node* saves = NULL;
     Node* frees = NULL;
     // ループ分解の葉は借用で、古い葉の値は容器の成分そのもの
     // （または前周の再束縛値）なので、退避・解放はしない
     // （単独ループ変数の付け替えと同じ扱い）
-    if (node->save_offset != 0 && !node->loop_unpack) {
+    node->multi_snapshot = !node->loop_unpack && multi_needs_snapshot(binds, n);
+    if (node->multi_snapshot) {
+        multi_snapshot_values(head);
+    }
+    if (node->save_offset != 0 && !node->loop_unpack && !node->multi_snapshot) {
         build_multi_saves(node, binds, n, node->save_offset, &saves, &frees);
     }
     *tail = saves;
@@ -12189,7 +12325,11 @@ static Type* check_unpack_multiassign(Node* node, int ntargets, int nvalues) {
     Node* frees = NULL;
     // ループ分解の葉は借用なので古い葉の値の退避・解放はしない
     // （平坦な形と同じ）
-    if (u.nbinds > 0 && !node->loop_unpack) {
+    node->multi_snapshot = !node->loop_unpack && multi_needs_snapshot(u.binds, u.nbinds);
+    if (node->multi_snapshot) {
+        multi_snapshot_values(head);
+    }
+    if (u.nbinds > 0 && !node->loop_unpack && !node->multi_snapshot) {
         int nleaves = count_target_leaves(node->body);
         int save_base = tc_temp_slot();
         for (int k = 1; k < nleaves; k++) {
@@ -13504,6 +13644,31 @@ static bool lift_placeholder_lambda(Node* node) {
 }
 
 
+// 借用ループ変数を付け替えうる文は、本体の直後に書き戻しを実行する。
+// 参照だけを格納する文は、タプルの成分の場所にも書くので、読みとして
+// 型を付けて検査済みにする
+static Type* check_loop_writeback(Node* node) {
+    Lowering lw;
+    place_init(&lw);
+    Node* body = create_node(node->kind);
+    *body = *node;
+    body->next = NULL;
+    body->loop_wb = NULL;
+    lw.post = node->loop_wb;
+    Type* expected = expected_type;
+    expected_type = NULL;
+    for (Node* s = lw.post; s; s = s->next) {
+        if (s->no_bind_copy) {
+            s->type = check_node(s->left_child);
+            check_node(s->right_child);
+            s->transfer_kind = TRANSFER_BORROW;
+            s->place_done = true;
+        }
+    }
+    expected_type = expected;
+    return place_finish(node, &lw, body);
+}
+
 Type* check_node(Node* node) {
     if (!node) {
         return &ty_unknown;
@@ -13511,6 +13676,9 @@ Type* check_node(Node* node) {
     if (node->place_done) {
         expected_type = NULL;
         return node->type;
+    }
+    if (node->loop_wb) {
+        return check_loop_writeback(node);
     }
     // 期待型が関数型のスロット、または期待型なし位置で自由プレースホルダを含む式は、
     // ここで式全体を ND_LAMBDA へリフトしてから通常の check_lambda へ流す
