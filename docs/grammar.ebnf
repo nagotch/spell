@@ -46,7 +46,7 @@
 
    終端記号の扱い:
      - KEYWORD（2.2 の keyword）と SYMBOL（2.3）の綴りは、そのトークンを表す。
-     - それ以外の英字の終端記号（"match" "case" "enum" "rw" "memo" など）は
+     - それ以外の英字の終端記号（"match" "case" "enum" "rw" "value" など）は
        文脈キーワードで、字句上は IDENT のまま、その位置でだけ特別な意味を持つ。
        どれがどの位置で効くかは 2.2 の表にある。
 
@@ -226,7 +226,6 @@ keyword     = "return" | "if" | "else" | "while" | "for" | "break" | "continue"
      enum                     トップレベル文頭で、直後が IDENT のとき
      type                     トップレベル文頭で、同じ行の名前の直後に `=` が続くとき
      value                    直後が class のとき（value class）
-     memo                     トップレベルで、同じ行に def か `: 名前(` が続くとき
      match                    文頭で、直後が記号以外のトークンのとき
      case                     match の本体の中で、本体の段の行
      rw                       関数本体の冒頭（`rw 名前, ...`）、引数の前の借用印、`-> rw 型`
@@ -234,7 +233,7 @@ keyword     = "return" | "if" | "else" | "while" | "for" | "break" | "continue"
      pass                     文頭で単独のとき
      where all len            入力の制約（7.5）の中
      private public           クラスのフィールド名の前（直後が IDENT のとき）
-     inline property intrinsic lang doc cfg debug
+     inline property memo intrinsic lang doc cfg debug
                               属性 #[...] の中（5.4）
      int                      型パラメータの `N: int`
      Y N                      文頭で単独のとき（出力の糖衣）
@@ -545,30 +544,26 @@ attribute       = "#[" attr_body "]" ;
 
 attr_body       = "inline"
                 | "property"
+                | "memo"
                 | ( "intrinsic" | "lang" | "doc" ) "(" STR ")"
                 | "cfg" "(" ( "debug" | "not" "(" "debug" ")" ) ")" ;
                   (* [LIMIT] doc は 1 項目に 1 つまで・NUL を含められない。property は引数が self だけの
                      メソッドにだけ。cfg は debug 条件だけ。引数の STR は文字列リテラルでなければならない。
                      doc の引数には三重引用符形（2.5 の doc_triple）も書ける *)
 
-attributed_item = attr_list ( "def" fn_core | memo_def | class_decl ) ;
-                (* [LIMIT] トップレベルの属性に property は不可。クラスの分岐は lang があり
-                   doc が無いときに選ぶ。他の属性があっても、クラスには lang だけを適用する。
-                   [QUIRK] 属性の後ろの memo_def は、属性に doc を含むときだけ読める
-                   （#[inline] memo def は「属性の後には def が必要です」エラー）。
-                   属性の直後には `:` で始まる関数定義を書けない。 *)
+attributed_item = attr_list ( top_def | class_decl ) ;
+                (* [LIMIT] トップレベルの属性に property は不可。memo は関数にだけ付けられる。
+                   クラスの分岐は lang があり doc と memo が無いときに選ぶ。
+                   他の属性があっても、クラスには lang だけを適用する。 *)
 
 (* ---- 5.5 トップレベルの関数 -------------------------------------------------------- *)
 
 top_def         = "def" fn_core
-                | ":" [ "def" ] fn_core
-                | memo_def ;
-
-memo_def        = "memo" same_line ( "def" | ":" ) fn_core ;
-                (* [LOOKAHEAD] コロン形 `:名前(...)` は `def` の省略形（`: def 名前` とも書ける）。
-                   memo は直後の同じ行に def か `: 名前(` が続くときだけ文脈キーワード。
-                   memo def は関数にだけ付けられ、メソッド・ローカル def・文の中では
-                   エラー。 *)
+                | ":" [ "def" ] fn_core ;
+                (* コロン形 `:名前(...)` は `def` の省略形（`: def 名前` とも書ける）。
+                   属性の後ろにも書ける。
+                   [LOOKAHEAD] 廃止した `memo def` と `memo : 名前(`（同じ行）は、どの位置でも
+                   `#[memo]` を案内するエラー。それ以外の `memo` は通常の識別子。 *)
 
 
 (* ============================================================================
@@ -598,7 +593,7 @@ class_member    = ";" { ";" } rbrace_ahead
                 | { ";" } ( class_if | pass_stmt | [ attr_list ] method_def | field_decl ) ;
                 (* [ORDER] 余分な `;` をまとめて読み飛ばしてから、次のメンバを読む。
                    `}` が続く場合は区切りだけで終えられる。属性の後ろには def が必要で、
-                   `memo def` はメソッドには付けられない。 *)
+                   `#[memo]` はメンバには付けられない。 *)
 
 method_def      = "def" fn_core ;
 
@@ -622,7 +617,7 @@ class_member_block
 
 fn_core         = IDENT [ "<" IDENT { "," IDENT } ">" ] "(" [ param { "," param } ] ")"
                   [ "->" [ "rw" ] return_type ] fn_body ;
-                (* `def` / `:` / `memo` までは呼び出し側（top_def・method_def）が読む。
+                (* `def` / `:` までは呼び出し側（top_def・method_def）が読む。
                    `<T, U>` は関数の型パラメータ（名前だけ）。末尾のカンマは書けない。
                    [LIMIT] `-> rw 型` はクラスの __at__ にだけ書ける。__at__ の戻り型は省略不可
                    （rw の有無はここでは検査しない）。
@@ -645,7 +640,7 @@ fn_body         = "{" { stmt } "}" | suite ;
 
 local_def       = "def" IDENT "(" [ param { "," param } ] ")" [ "->" return_type ] fn_body ;
                 (* ブロック内の関数（クロージャ）。型パラメータ `<T>` と `-> rw` は書けない。
-                   同じブロックで既に束縛された名前はエラー。memo は付けられない *)
+                   同じブロックで既に束縛された名前はエラー。属性は付けられない *)
 
 (* ---- 6.4 ラムダ -------------------------------------------------------------------- *)
 

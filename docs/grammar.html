@@ -128,7 +128,7 @@ A - B                 A のうち B に当てはまるもの（字句規則の�
                    一覧は 1.2</pre>
 <pre class="plain gr">終端記号の扱い:
   - <a class="gr-ref" href="#rule-KEYWORD">KEYWORD</a>（2.2 の keyword）と <a class="gr-ref" href="#rule-SYMBOL">SYMBOL</a>（2.3）の綴りは、そのトークンを表す。
-  - それ以外の英字の終端記号（"match" "case" "enum" "rw" "memo" など）は
+  - それ以外の英字の終端記号（"match" "case" "enum" "rw" "value" など）は
     文脈キーワードで、字句上は <a class="gr-ref" href="#rule-IDENT">IDENT</a> のまま、その位置でだけ特別な意味を持つ。
     どれがどの位置で効くかは 2.2 の表にある。</pre>
 <pre class="plain gr">注記タグ（コメントの先頭に付ける）:
@@ -270,7 +270,6 @@ comp_filter_depth (整数)
      enum                     トップレベル文頭で、直後が <a class="gr-ref" href="#rule-IDENT">IDENT</a> のとき
      type                     トップレベル文頭で、同じ行の名前の直後に `=` が続くとき
      value                    直後が class のとき（value class）
-     memo                     トップレベルで、同じ行に def か `: 名前(` が続くとき
      match                    文頭で、直後が記号以外のトークンのとき
      case                     match の本体の中で、本体の段の行
      rw                       関数本体の冒頭（`rw 名前, ...`）、引数の前の借用印、`-&gt; rw 型`
@@ -278,7 +277,7 @@ comp_filter_depth (整数)
      pass                     文頭で単独のとき
      where all len            入力の制約（7.5）の中
      private public           クラスのフィールド名の前（直後が <a class="gr-ref" href="#rule-IDENT">IDENT</a> のとき）
-     inline property intrinsic lang doc cfg debug
+     inline property memo intrinsic lang doc cfg debug
                               属性 #[...] の中（5.4）
      int                      型パラメータの `N: int`
      Y N                      文頭で単独のとき（出力の糖衣）
@@ -537,28 +536,24 @@ comp_filter_depth (整数)
 
 <a class="gr-def" id="rule-attr_body" href="#rule-attr_body">attr_body</a>       = <span class="gr-str">"inline"</span>
                 | <span class="gr-str">"property"</span>
+                | <span class="gr-str">"memo"</span>
                 | ( <span class="gr-str">"intrinsic"</span> | <span class="gr-str">"lang"</span> | <span class="gr-str">"doc"</span> ) <span class="gr-str">"("</span> <a class="gr-ref" href="#rule-STR">STR</a> <span class="gr-str">")"</span>
                 | <span class="gr-str">"cfg"</span> <span class="gr-str">"("</span> ( <span class="gr-str">"debug"</span> | <span class="gr-str">"not"</span> <span class="gr-str">"("</span> <span class="gr-str">"debug"</span> <span class="gr-str">")"</span> ) <span class="gr-str">")"</span> ;
                   <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> doc は 1 項目に 1 つまで・NUL を含められない。property は引数が self だけの
                      メソッドにだけ。cfg は debug 条件だけ。引数の <a class="gr-ref" href="#rule-STR">STR</a> は文字列リテラルでなければならない。
                      doc の引数には三重引用符形（2.5 の <a class="gr-ref" href="#rule-doc_triple">doc_triple</a>）も書ける *)</span>
 
-<a class="gr-def" id="rule-attributed_item" href="#rule-attributed_item">attributed_item</a> = <a class="gr-ref" href="#rule-attr_list">attr_list</a> ( <span class="gr-str">"def"</span> <a class="gr-ref" href="#rule-fn_core">fn_core</a> | <a class="gr-ref" href="#rule-memo_def">memo_def</a> | <a class="gr-ref" href="#rule-class_decl">class_decl</a> ) ;
-                <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> トップレベルの属性に property は不可。クラスの分岐は lang があり
-                   doc が無いときに選ぶ。他の属性があっても、クラスには lang だけを適用する。
-                   <span class="gr-tag">[QUIRK]</span> 属性の後ろの <a class="gr-ref" href="#rule-memo_def">memo_def</a> は、属性に doc を含むときだけ読める
-                   （#[inline] memo def は「属性の後には def が必要です」エラー）。
-                   属性の直後には `:` で始まる関数定義を書けない。 *)</span></pre>
+<a class="gr-def" id="rule-attributed_item" href="#rule-attributed_item">attributed_item</a> = <a class="gr-ref" href="#rule-attr_list">attr_list</a> ( <a class="gr-ref" href="#rule-top_def">top_def</a> | <a class="gr-ref" href="#rule-class_decl">class_decl</a> ) ;
+                <span class="gr-comment">(* <span class="gr-tag">[LIMIT]</span> トップレベルの属性に property は不可。memo は関数にだけ付けられる。
+                   クラスの分岐は lang があり doc と memo が無いときに選ぶ。
+                   他の属性があっても、クラスには lang だけを適用する。 *)</span></pre>
 <h3 id="s05-5">5.5 トップレベルの関数</h3>
 <pre class="plain gr"><a class="gr-def" id="rule-top_def" href="#rule-top_def">top_def</a>         = <span class="gr-str">"def"</span> <a class="gr-ref" href="#rule-fn_core">fn_core</a>
-                | <span class="gr-str">":"</span> [ <span class="gr-str">"def"</span> ] <a class="gr-ref" href="#rule-fn_core">fn_core</a>
-                | <a class="gr-ref" href="#rule-memo_def">memo_def</a> ;
-
-<a class="gr-def" id="rule-memo_def" href="#rule-memo_def">memo_def</a>        = <span class="gr-str">"memo"</span> <a class="gr-ref" href="#rule-same_line">same_line</a> ( <span class="gr-str">"def"</span> | <span class="gr-str">":"</span> ) <a class="gr-ref" href="#rule-fn_core">fn_core</a> ;
-                <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> コロン形 `:名前(...)` は `def` の省略形（`: def 名前` とも書ける）。
-                   memo は直後の同じ行に def か `: 名前(` が続くときだけ文脈キーワード。
-                   memo def は関数にだけ付けられ、メソッド・ローカル def・文の中では
-                   エラー。 *)</span></pre>
+                | <span class="gr-str">":"</span> [ <span class="gr-str">"def"</span> ] <a class="gr-ref" href="#rule-fn_core">fn_core</a> ;
+                <span class="gr-comment">(* コロン形 `:名前(...)` は `def` の省略形（`: def 名前` とも書ける）。
+                   属性の後ろにも書ける。
+                   <span class="gr-tag">[LOOKAHEAD]</span> 廃止した `memo def` と `memo : 名前(`（同じ行）は、どの位置でも
+                   `#[memo]` を案内するエラー。それ以外の `memo` は通常の識別子。 *)</span></pre>
 <h2 id="s06"><span class="no">06</span>クラス・関数・ラムダ</h2>
 <h3 id="s06-1">6.1 クラス</h3>
 <pre class="plain gr"><a class="gr-def" id="rule-class_decl" href="#rule-class_decl">class_decl</a>      = [ <span class="gr-str">"value"</span> ] <span class="gr-str">"class"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"&lt;"</span> <a class="gr-ref" href="#rule-tparams">tparams</a> <span class="gr-str">"&gt;"</span> ] <a class="gr-ref" href="#rule-class_body">class_body</a> ;
@@ -582,7 +577,7 @@ comp_filter_depth (整数)
                 | { <span class="gr-str">";"</span> } ( <a class="gr-ref" href="#rule-class_if">class_if</a> | <a class="gr-ref" href="#rule-pass_stmt">pass_stmt</a> | [ <a class="gr-ref" href="#rule-attr_list">attr_list</a> ] <a class="gr-ref" href="#rule-method_def">method_def</a> | <a class="gr-ref" href="#rule-field_decl">field_decl</a> ) ;
                 <span class="gr-comment">(* <span class="gr-tag">[ORDER]</span> 余分な `;` をまとめて読み飛ばしてから、次のメンバを読む。
                    `}` が続く場合は区切りだけで終えられる。属性の後ろには def が必要で、
-                   `memo def` はメソッドには付けられない。 *)</span>
+                   `#[memo]` はメンバには付けられない。 *)</span>
 
 <a class="gr-def" id="rule-method_def" href="#rule-method_def">method_def</a>      = <span class="gr-str">"def"</span> <a class="gr-ref" href="#rule-fn_core">fn_core</a> ;
 
@@ -604,7 +599,7 @@ comp_filter_depth (整数)
 <h3 id="s06-2">6.2 関数</h3>
 <pre class="plain gr"><a class="gr-def" id="rule-fn_core" href="#rule-fn_core">fn_core</a>         = <a class="gr-ref" href="#rule-IDENT">IDENT</a> [ <span class="gr-str">"&lt;"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> } <span class="gr-str">"&gt;"</span> ] <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-param">param</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-param">param</a> } ] <span class="gr-str">")"</span>
                   [ <span class="gr-str">"-&gt;"</span> [ <span class="gr-str">"rw"</span> ] <a class="gr-ref" href="#rule-return_type">return_type</a> ] <a class="gr-ref" href="#rule-fn_body">fn_body</a> ;
-                <span class="gr-comment">(* `def` / `:` / `memo` までは呼び出し側（<a class="gr-ref" href="#rule-top_def">top_def</a>・<a class="gr-ref" href="#rule-method_def">method_def</a>）が読む。
+                <span class="gr-comment">(* `def` / `:` までは呼び出し側（<a class="gr-ref" href="#rule-top_def">top_def</a>・<a class="gr-ref" href="#rule-method_def">method_def</a>）が読む。
                    `&lt;T, U&gt;` は関数の型パラメータ（名前だけ）。末尾のカンマは書けない。
                    <span class="gr-tag">[LIMIT]</span> `-&gt; rw 型` はクラスの __at__ にだけ書ける。__at__ の戻り型は省略不可
                    （rw の有無はここでは検査しない）。
@@ -625,7 +620,7 @@ comp_filter_depth (整数)
 <h3 id="s06-3">6.3 ローカル def</h3>
 <pre class="plain gr"><a class="gr-def" id="rule-local_def" href="#rule-local_def">local_def</a>       = <span class="gr-str">"def"</span> <a class="gr-ref" href="#rule-IDENT">IDENT</a> <span class="gr-str">"("</span> [ <a class="gr-ref" href="#rule-param">param</a> { <span class="gr-str">","</span> <a class="gr-ref" href="#rule-param">param</a> } ] <span class="gr-str">")"</span> [ <span class="gr-str">"-&gt;"</span> <a class="gr-ref" href="#rule-return_type">return_type</a> ] <a class="gr-ref" href="#rule-fn_body">fn_body</a> ;
                 <span class="gr-comment">(* ブロック内の関数（クロージャ）。型パラメータ `&lt;T&gt;` と `-&gt; rw` は書けない。
-                   同じブロックで既に束縛された名前はエラー。memo は付けられない *)</span></pre>
+                   同じブロックで既に束縛された名前はエラー。属性は付けられない *)</span></pre>
 <h3 id="s06-4">6.4 ラムダ</h3>
 <pre class="plain gr"><a class="gr-def" id="rule-fat_lambda" href="#rule-fat_lambda">fat_lambda</a>      = <a class="gr-ref" href="#rule-lambda_params">lambda_params</a> <span class="gr-str">"=&gt;"</span> <a class="gr-ref" href="#rule-lambda_body">lambda_body</a> ;
                 <span class="gr-comment">(* <span class="gr-tag">[LOOKAHEAD]</span> 式の先頭（assign の入口）と条件式の else 側でだけ現れる。被演算子の
@@ -1223,7 +1218,7 @@ comp_filter_depth (整数)
                    式として読む（suppress_multi は呼び出し元の値を保つ）。それ以外は suppress_multi を真にして読む。
                    Pos リテラルは `(...)` ではなく `{...}`。 *)</span></pre>
 <h2 id="rules">規則一覧</h2>
-<p>全 210 規則です。名前を選ぶと定義へ移動します。</p>
+<p>全 209 規則です。名前を選ぶと定義へ移動します。</p>
 <ul class="gr-index">
   <li><a class="gr-ref" href="#rule-add_expr">add_expr</a></li>
   <li><a class="gr-ref" href="#rule-adjacent">adjacent</a></li>
@@ -1358,7 +1353,6 @@ comp_filter_depth (整数)
   <li><a class="gr-ref" href="#rule-match_stmt">match_stmt</a></li>
   <li><a class="gr-ref" href="#rule-match_target_ahead">match_target_ahead</a></li>
   <li><a class="gr-ref" href="#rule-member_suffix">member_suffix</a></li>
-  <li><a class="gr-ref" href="#rule-memo_def">memo_def</a></li>
   <li><a class="gr-ref" href="#rule-method_def">method_def</a></li>
   <li><a class="gr-ref" href="#rule-module_path">module_path</a></li>
   <li><a class="gr-ref" href="#rule-mul_expr">mul_expr</a></li>

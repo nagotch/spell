@@ -358,7 +358,7 @@ print(n)</pre>
 
 <h3 id="sugar-testcase"><code>@@</code>（複数テストケースのセクション）</h3>
 <p>
-  英字形は <code>TESTCASE</code> です。ファイルの先頭（実行文より前。<code>import</code>・<code>def</code>・<code>class</code> は前に置けます）に1回だけ置くマーカーで、それ以降のトップレベル文が「ケース本体」になります。マーカーの位置で入力からケース数 T を読み、本体を T 回実行します。<code>@@</code> を消したプログラムを T 回、起動し直したように実行するのと同じで、本体で代入した変数は通常のグローバルです（<code>def</code> から読め、<code>rw</code> で書き換えられます）。ケースの終わりにグローバルは解放されてゼロ値に戻り、<code>memo def</code> のキャッシュも捨てられるため、前のケースの値は見えません。本体を1段インデントせずに書けるのが利点です。実行文より後ろに置く形と <code>def main</code> との併用はコンパイルエラーです。詳しくは<a href="reference.html#search-複数テストケースのセクション-testcase">言語リファレンス</a>を参照してください。
+  英字形は <code>TESTCASE</code> です。ファイルの先頭（実行文より前。<code>import</code>・<code>def</code>・<code>class</code> は前に置けます）に1回だけ置くマーカーで、それ以降のトップレベル文が「ケース本体」になります。マーカーの位置で入力からケース数 T を読み、本体を T 回実行します。<code>@@</code> を消したプログラムを T 回、起動し直したように実行するのと同じで、本体で代入した変数は通常のグローバルです（<code>def</code> から読め、<code>rw</code> で書き換えられます）。ケースの終わりにグローバルは解放されてゼロ値に戻り、<code>#[memo]</code> のキャッシュも捨てられるため、前のケースの値は見えません。本体を1段インデントせずに書けるのが利点です。実行文より後ろに置く形と <code>def main</code> との併用はコンパイルエラーです。詳しくは<a href="reference.html#search-複数テストケースのセクション-testcase">言語リファレンス</a>を参照してください。
 </p>
 <table>
   <tr><th>記号形</th><th>英字形</th></tr>
@@ -979,6 +979,31 @@ else:
   <figcaption>出力</figcaption>
 <pre>2
 4</pre>
+</figure>
+
+<h3 id="sugar-def-colon">関数定義の <code>def</code> の省略</h3>
+<table>
+  <tr><th>記号形</th><th>正規形</th></tr>
+  <tr><td><code>:f(x):</code>（<code>: def f(x):</code>）</td><td><code>def f(x):</code></td></tr>
+  <tr><td><code>#[memo] :f(x):</code></td><td><code>#[memo] def f(x):</code></td></tr>
+</table>
+<p>
+  トップレベルの関数だけで使えます。属性はどれも省略形の前に、同じ行にも前の行にも書けます（<a href="reference.html#search-def-の省略形">リファレンス §05</a>）。
+</p>
+
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>#[memo]
+:fib(n):
+    if n &lt; 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+print(fib(50))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>12586269025</pre>
 </figure>
 
 <h3 id="sugar-noparen">プロパティの括弧省略</h3>

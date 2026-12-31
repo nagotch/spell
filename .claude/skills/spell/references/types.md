@@ -100,7 +100,7 @@ print(area(Circle(2)), area(Rect(2, 3)), area(Empty))
 
 ラムダは `x => x + 1`、`(a, b) => a + b`、`_ * 2`、`_1 + _2`。関数型は `fn(int) -> int`。
 複数文のラムダは `=>:` と次の行からのインデント本体で書け、呼び出し引数の中にも置ける（末尾の引数に置き、閉じ `)` は文の字下げに揃える。本体の最後に `return` が要る）。
-`memo def f(n):` は自動メモ化（引数はハッシュ可能な型。トップレベルの関数のみ。キャッシュは無効化されないが、`TESTCASE` / `@@` ではケースごとに捨てる）。
+`#[memo]` を付けた関数は自動メモ化（引数はハッシュ可能な型。トップレベルの関数のみ。キャッシュは無効化されないが、`TESTCASE` / `@@` ではケースごとに捨てる）。`def` を省いた `:f(n):` の前にも書ける。`memo def` は廃止した。
 
 ```spell
 def apply(f: fn(int) -> int, v: int) -> int:
@@ -112,7 +112,8 @@ def solve() -> int:
         return v + base
     return apply(add, 1) + apply(_ * 2, 5)
 
-memo def fib(n: int) -> int:
+#[memo]
+def fib(n: int) -> int:
     if n < 2:
         return n
     return fib(n - 1) + fib(n - 2)

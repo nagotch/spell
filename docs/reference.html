@@ -744,7 +744,7 @@ print(z)</pre>
   どの関数からも使われないトップレベル変数は、可能な場合にケース本体のローカル変数として扱われます。
 </p>
 <ul>
-  <li>各ケースの始まりは、プログラムの起動直後と同じ状態です。ケースの終わりに、そのケースのグローバルが所有する値を解放し、グローバルの格納領域をゼロに戻します。<code>memo def</code> のキャッシュも捨てられます。配列や <code>Dict</code> は、各ケースで初期化してから使ってください。</li>
+  <li>各ケースの始まりは、プログラムの起動直後と同じ状態です。ケースの終わりに、そのケースのグローバルが所有する値を解放し、グローバルの格納領域をゼロに戻します。<code>#[memo]</code> のキャッシュも捨てられます。配列や <code>Dict</code> は、各ケースで初期化してから使ってください。</li>
   <li>本体の中の <code>&lt;-</code> / <code>return</code>（値なし）は「このケースを終えて次へ」です。<code>&lt;- 値</code> の形はエラーです。プログラム全体を終えるには <code>exit(code)</code> を使います。</li>
   <li data-rule="R-TESTCASE-POSITION">マーカーは実行文より前（ファイルの先頭）にだけ置けます。<code>import</code>・<code>def</code>・<code>class</code>・<code>enum</code> はマーカーの前にも置けます。実行文より後ろに置くとコンパイルエラーです（前計算を1回だけ実行して全ケースで使う書き方はできません。前計算はケースごとに実行されます）。</li>
   <li data-rule="R-TESTCASE-MAIN"><code>def main</code> とは併用できません（コンパイルエラー）。ケースごとの処理はマーカーの後ろのトップレベルに書きます。</li>
@@ -1032,7 +1032,7 @@ def main() {
   引数の型は注釈か数値文脈から決め、値は明示的な <code>return</code> で返します。
   値経由で呼ぶため、引数には読み取り専用借用 <code>ro</code> を使えます。引数の <code>rw</code> はエラーになります。
   相互再帰にはトップレベルの <code>def</code> を使い、必要な状態を引数で渡します。
-  <code>memo def</code> はトップレベルで使えます。
+  <code>#[memo]</code> はローカル <code>def</code> には付けられません（トップレベルの関数専用です）。
 </p>
 <figure class="ex">
   <figcaption>隣接リストを捕捉して木の頂点を数える DFS</figcaption>
@@ -1052,10 +1052,29 @@ print(tree_size([[1, 2], [0, 3], [0], [1]], 0))</pre>
 <pre>4</pre>
 </figure>
 
-<h3 id="search-自動メモ化-memo-def">自動メモ化 <code>memo def</code></h3>
+<h3 id="search-def-の省略形"><code>def</code> の省略形 <code>:名前(...)</code></h3>
 <p>
-  <code>memo def 名前(引数, ...) ブロック</code>（コロン形は <code>memo:名前(引数, ...):</code>）で定義した関数は、
-  引数と戻り値の対応を自動でキャッシュします。同じ引数で再び呼ぶと本体を実行せず、キャッシュから返します。
+  トップレベルの関数は、<code>def</code> を省いて <code>:名前(引数, ...) ブロック</code> とも書けます（<code>: def 名前(...)</code> も同じです）。
+  <code>#[memo]</code> や <code>#[inline]</code> などの属性の後ろにも書けます。
+  メソッドとローカル <code>def</code> には使えません。
+</p>
+<figure class="code">
+  <figcaption>例</figcaption>
+<pre>:square(x):
+    return x * x
+#[inline]
+:twice(x): return x * 2
+print(square(3), twice(4))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>9 8</pre>
+</figure>
+
+<h3 id="search-自動メモ化-memo">自動メモ化 <code>#[memo]</code></h3>
+<p>
+  <code>#[memo]</code> 属性を付けた関数は、引数と戻り値の対応を自動でキャッシュします。同じ引数で再び呼ぶと本体を実行せず、キャッシュから返します。
   再帰呼び出しもキャッシュを通るため、素朴な再帰のまま指数時間の計算を多項式時間にできます。
   キャッシュは関数ごとに1つで、プログラム終了まで保持され、無効化はされません（純粋関数が前提です。
   ただし <code>TESTCASE</code> / <code>@@</code> のあるプログラムでは、ケースの終わりごとにキャッシュを捨てます）。
@@ -1069,24 +1088,29 @@ print(tree_size([[1, 2], [0, 3], [0], [1]], 0))</pre>
   引数はハッシュ可能な型だけが使えます（<code>int</code>・<code>bool</code>・<code>str</code>・タプル・配列・
   <code>__hash__</code> と <code>__eq__</code> を持つクラスなど、辞書のキーと同じ条件です）。
   <code>Dict</code> や関数型などハッシュできない引数はコンパイルエラーになります。
-  メソッドには付けられず、トップレベルの関数だけに付けられます。
+</p>
+<p>
+  <code>#[memo]</code> は <code>def</code> か<a href="#search-def-の省略形">省略形 <code>:名前(...)</code></a> の前に、同じ行にも前の行にも書けます。
+  <code>#[inline]</code>・<code>#[doc("...")]</code>・<code>#[cfg(debug)]</code> などの属性と、順序を問わず併用できます。
+  付けられるのはトップレベルの関数だけです。クラス・メソッド・ローカル <code>def</code> に付けるとコンパイルエラーになります。
 </p>
 <p>
   戻り値が配列・<code>str</code>・タプルの場合、返された値を呼び出し側で書き換えてもキャッシュは汚れません
   （通常の束縛コピー規則に従います）。クラスインスタンスの戻り値は参照共有のため、
   返されたインスタンスのフィールド書き換えはキャッシュ側にも見えます。
-  <code>memo</code> は文脈キーワードで、<code>memo def</code> の形でのみ特別扱いされます。
-  <code>memo = 5</code> のような変数名や <code>def memo(...)</code> のような関数名は従来どおり使えます。
+  <code>memo</code> は予約語ではないので、<code>memo = 5</code> のような変数名や <code>def memo(...)</code> のような関数名にも使えます。
+  以前の <code>memo def</code> と <code>memo :名前(...)</code> は廃止しました。書くと、<code>#[memo]</code> を使うよう案内するコンパイルエラーになります。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
-<pre>memo def fib(n):
+<pre>#[memo]
+def fib(n):
     if n &lt; 2:
         return n
     return fib(n - 1) + fib(n - 2)
 print(fib(50))
-memo def paths(a, b):
+#[memo] :paths(a, b):
     if a == 0 || b == 0:
         return 1
     return paths(a - 1, b) + paths(a, b - 1)
@@ -1184,7 +1208,7 @@ print(lcm(4000000000, -6000000000))  # 12000000000</pre>
   捕捉は作成時点のコピーなので、まだ初期化されていない変数を捕捉することはできません。
   関数の中で自分自身を代入した変数経由で再帰するクロージャや、後から代入されるクロージャ同士の相互再帰はコンパイルエラーになります。
   自己再帰は <a href="#local-def">ローカル <code>def</code></a> で書くと、外側の変数を値コピーで捕捉できます。
-  相互再帰はトップレベルの <code>def</code> / <code>memo def</code> で書き、ローカルの状態は明示的な引数で渡します。
+  相互再帰はトップレベルの <code>def</code>（<code>#[memo]</code> も付けられます）で書き、ローカルの状態は明示的な引数で渡します。
   トップレベルのグローバル変数は捕捉されず呼び出し時点で読まれるため、トップレベルで自分自身を代入した変数経由の再帰は動きます。
 </p>
 
@@ -1399,7 +1423,7 @@ c.add();
 
 <h3 id="s07-doc">#[doc] — ホバーに表示する説明</h3>
 <p>
-  関数（<code>memo def</code> を含む）とメソッドの定義の前に
+  関数（<code>#[memo]</code> を付けた関数を含む）とメソッドの定義の前に
   <code>#[doc("説明")]</code> を1つ付けられます。他の属性と併用できます。
   エディタで関数名やメソッド名にカーソルを合わせると、LSP は署名と説明を表示します。
   この説明は実行時の処理に影響しません。クラスとフィールドには付けられません。
@@ -2778,7 +2802,7 @@ false 0</pre>
   <code>in</code> は <code>for x in ...</code> のキーワードと、入力を読む式の両方に使われます。
   <code>enum</code> / <code>match</code> / <code>case</code> もキーワードではなく、<code>enum 名前:</code> と <code>match 式:</code> の形でのみ列挙型・分岐として読まれます（§07）。
   <code>type</code> もキーワードではなく、トップレベルの <code>type 名前 = 型</code> の形でのみ型の別名の宣言として読まれます（§08）。
-  <code>memo</code> はキーワードではなく文脈キーワードで、<code>memo def</code> の形でのみ自動メモ化の印として読まれ、
+  <code>memo</code> もキーワードではなく、属性 <code>#[memo]</code> の中でだけ自動メモ化の指定として読まれます。
   それ以外では通常の識別子として使えます（§05）。
 </p>
 
