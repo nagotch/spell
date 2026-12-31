@@ -2,7 +2,7 @@
 """lsp/spell.lua（vim.lsp.enable 形式）をヘッドレス NeoVim で確認する。
 
 runtimepath に tools/neovim を足して enable するだけで、サーバーが起動し、
-インレイヒントと codeLens が有効になることを見る。
+インレイヒント（推論型は既定で出る）と codeLens（ファイル全体を含む）が有効になることを見る。
 nvim が無いか 0.11 より古い環境では何もせず成功する。
 """
 import os
@@ -38,10 +38,21 @@ local function main()
   end
   wait('サーバーが起動しない', function() return #vim.lsp.get_clients({ bufnr = buf }) > 0 end)
   wait('インレイヒントが無い', function() return #vim.lsp.inlay_hint.get({ bufnr = buf }) > 0 end)
-  local hint = vim.lsp.inlay_hint.get({ bufnr = buf })[1].inlay_hint
-  local label = type(hint.label) == 'string' and hint.label or hint.label[1].value
-  assert(label == 'rw' and hint.position.line == 7, vim.inspect(hint))
+  local hints = {}
+  for _, item in ipairs(vim.lsp.inlay_hint.get({ bufnr = buf })) do
+    local hint = item.inlay_hint
+    local label = type(hint.label) == 'string' and hint.label or hint.label[1].value
+    table.insert(hints, hint.position.line .. ' ' .. label)
+  end
+  table.sort(hints)
+  assert(table.concat(hints, ', ') == '0 : [int], 7 rw', vim.inspect(hints))
   wait('codeLens が無い', function() return #vim.lsp.codelens.get({ bufnr = buf }) > 0 end)
+  local titles = {}
+  for _, item in ipairs(vim.lsp.codelens.get({ bufnr = buf })) do
+    local lens = item.lens or item
+    table.insert(titles, lens.command.title)
+  end
+  assert(table.concat(titles, ' / '):find('全体: ', 1, true), vim.inspect(titles))
   assert(#vim.lsp.get_clients({ bufnr = buf }) == 1)
 end
 local ok, err = pcall(main)

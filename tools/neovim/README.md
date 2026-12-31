@@ -35,11 +35,11 @@ vim.lsp.enable('spell')
 このフォルダを `runtimepath` に入れると、サーバーの設定（`lsp/spell.lua`）・ファイルタイプ検出
 （`ftdetect/`）・構文ハイライト（`syntax/`）・字下げ（`indent/`）がまとめて読まれます。
 `lsp/spell.lua` はインレイヒントと codeLens を有効にし、意味ハイライトのリンクも張ります。
-推論型のヒントも出すときは、`vim.lsp.enable` の前に上書きします。
+推論型のヒントは既定で出ます。消すときは、`vim.lsp.enable` の前に上書きします。
 
 ```lua
 vim.lsp.config('spell', {
-  init_options = { inlayHints = { types = true } },
+  init_options = { inlayHints = { types = false } },
 })
 ```
 
@@ -92,9 +92,29 @@ Markdown で関数・メソッドの署名と `#[doc]` の説明、変数・フ�
 ## インレイヒント
 
 呼び出しで `rw` 渡しになる引数の前に `rw` を表示します（記号形の `&` は使いません）。
-束縛の初回と `:=` には推論型を表示できます。既定は `rw` だけが有効で、
-`initializationOptions` か `workspace/didChangeConfiguration` の
-`{"inlayHints": {"rwArguments": true, "types": false}}` で切り替えます。
+あわせて、型注釈を省いた場所に推論型を表示します。
+
+```spell
+def f(a, b, c):       # 表示: def f(a: int, b: [int], c: str) -> bool:
+    return a + b[0] > c.len
+
+n = in                # 表示: n: int = in
+>> m w[m]             # 表示: >> m: int w[m]: [int]
+```
+
+| 場所 | 表示 |
+|---|---|
+| 束縛の初回と `:=`（代入・分解代入・`>>`・ループ変数・内包表記・`case` の束縛） | 名前の後ろに `: 型`（`>> a[n]` や `>> a-` は個数と `-` の後ろ） |
+| `def`・メソッド・ローカル `def`・ラムダの引数 | 名前の後ろに `: 型` |
+| `def`・メソッド・ローカル `def` の戻り値 | `)` の後ろに `-> 型` |
+
+型を書いてある場所、`self`、`_` 始まりの変数には出しません。戻り値の無い定義には `->` を出しません。
+型を省いた引数を持つ関数は呼び出しの型ごとに作られるので、**すべての呼び出しで型がそろう位置だけ**
+に出します（`add(1, 2)` と `add("a", 2)` があれば、1 つ目の引数には出さず、2 つ目には `: int` を出します）。
+呼ばれない関数は型が決まらないので出しません。
+
+`rw` と推論型はどちらも既定で有効です。`initializationOptions` か `workspace/didChangeConfiguration` の
+`{"inlayHints": {"rwArguments": true, "types": true}}` で切り替えます。
 
 ## 修正案と計算量
 

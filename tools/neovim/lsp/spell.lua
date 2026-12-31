@@ -9,10 +9,10 @@
 -- （syntax/）・字下げ（indent/）も同じフォルダから読まれる。
 -- 前提: spell-lsp が PATH にあること（prelude.sp と std/ を同じフォルダに置く）。
 --
--- 型のインレイヒントも出したいときは、enable の前に上書きする:
+-- 推論型のインレイヒントは既定で出る。消したいときは、enable の前に上書きする:
 --
 --   vim.lsp.config('spell', {
---     init_options = { inlayHints = { types = true } },
+--     init_options = { inlayHints = { types = false } },
 --   })
 
 -- 意味ハイライトの種別を treesitter 系のハイライトグループへ寄せる。
@@ -57,7 +57,7 @@ return {
   root_markers = { '.git' },
   -- rw は呼び出し側で rw 渡しになる引数の表示、types は推論型の表示
   init_options = {
-    inlayHints = { rwArguments = true, types = false },
+    inlayHints = { rwArguments = true, types = true },
   },
   on_init = function()
     semantic_links()

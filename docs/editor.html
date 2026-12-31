@@ -87,7 +87,7 @@ cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブ�
   <tr><td>ホバー</td><td>署名、<code>#[doc]</code> の説明、型、ユーザー定義の関数の計算量</td></tr>
   <tr><td>補完・シグネチャヘルプ</td><td><code>.</code> の後のメソッドとフィールド、スコープ内の名前、呼び出しの引数</td></tr>
   <tr><td>意味ハイライト</td><td>クラス・関数・メソッド・引数・変数・フィールドの色分け</td></tr>
-  <tr><td>インレイヒント</td><td><code>rw</code> 渡しになる引数に <code>rw</code>。推論型は設定で有効にする</td></tr>
+  <tr><td>インレイヒント</td><td><code>rw</code> 渡しになる引数に <code>rw</code>。型注釈を省いた変数・引数・戻り値に推論型</td></tr>
   <tr><td>修正案（quickfix）</td><td><code>rw</code> の追加、<code>a := a</code> の挿入、綴り候補への置き換え、未使用変数の <code>_</code> 始まりへの改名</td></tr>
   <tr><td>計算量（codeLens）</td><td>各 <code>def</code> の上と、トップレベル実行文の先頭行（ファイル全体）に最悪計算量。実行すると内訳を表示する</td></tr>
   <tr><td>定義ジャンプ</td><td>利用者のコード、import したモジュール、<code>prelude.sp</code> と <code>std/</code> の定義</td></tr>
@@ -97,11 +97,27 @@ cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブ�
 
 <h3 id="search-インレイヒントの設定">インレイヒントの設定</h3>
 <p>
+  型注釈を省いた場所には、コンパイラの推論した型が表示されます。
+</p>
+<pre class="plain">def f(a, b, c):       # 表示: def f(a: int, b: [int], c: str) -&gt; bool:
+    return a + b[0] &gt; c.len
+
+n = in                # 表示: n: int = in
+&gt;&gt; m w[m]             # 表示: &gt;&gt; m: int w[m]: [int]</pre>
+<p>
+  対象は、束縛の初回と <code>:=</code>（代入・分解代入・<code>&gt;&gt;</code>・ループ変数・内包表記・<code>case</code> の束縛）、
+  <code>def</code>・メソッド・ローカル <code>def</code>・ラムダの引数、<code>def</code>・メソッド・ローカル <code>def</code> の戻り値です。
+  型を書いてある場所、<code>self</code>、<code>_</code> 始まりの変数、戻り値の無い定義の <code>-&gt;</code> は出しません。
+  型を省いた引数を持つ関数は呼び出しの型ごとに作られるので、すべての呼び出しで型がそろう位置にだけ出します
+  （<code>add(1, 2)</code> と <code>add("a", 2)</code> があれば、1 つ目の引数には出さず、2 つ目には <code>: int</code> を出します）。
+  呼ばれない関数は型が決まらないので出しません。
+</p>
+<p>
   <code>initializationOptions</code> か <code>workspace/didChangeConfiguration</code> で切り替えます
   （<code>didChangeConfiguration</code> では <code>spell</code> か <code>spell-lsp</code> の下に置いても同じです）。
-  既定では <code>rw</code> の表示だけが有効です。
+  <code>rw</code> と推論型はどちらも既定で有効です。
 </p>
-<pre class="plain">{ "inlayHints": { "rwArguments": true, "types": false } }</pre>
+<pre class="plain">{ "inlayHints": { "rwArguments": true, "types": true } }</pre>
 
 <h3 id="search-計算量の表示">計算量の表示</h3>
 <p>
@@ -147,14 +163,14 @@ vim.lsp.enable('spell')</pre>
 </figure>
 
 <p>
-  設定の本体は <code>tools/neovim/lsp/spell.lua</code> です。推論型のヒントも出すときは、
+  設定の本体は <code>tools/neovim/lsp/spell.lua</code> です。推論型のヒントを消すときは、
   <code>vim.lsp.enable</code> の前に上書きします。
 </p>
 
 <figure class="code">
-  <figcaption>INIT.LUA — 推論型のヒントを有効にする</figcaption>
+  <figcaption>INIT.LUA — 推論型のヒントを消す</figcaption>
 <pre>vim.lsp.config('spell', {
-  init_options = { inlayHints = { types = true } },
+  init_options = { inlayHints = { types = false } },
 })</pre>
 </figure>
 
@@ -205,7 +221,7 @@ vim.api.nvim_create_autocmd('FileType', {
   <figcaption>LANGUAGES.TOML</figcaption>
 <pre>[language-server.spell-lsp]
 command = "spell-lsp"
-config = { inlayHints = { rwArguments = true, types = false } }
+config = { inlayHints = { rwArguments = true, types = true } }
 
 [[language]]
 name = "spell"

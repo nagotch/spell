@@ -476,7 +476,7 @@ static void field_occ(long start, int len, const Class* klass, int flags) {
     }
 }
 
-static void add_hint(long offset, int kind, const char* label) {
+static void add_hint(long offset, int kind, int pad, const char* label) {
     for (long i = 0; i < nhints; i++) {
         if (hints[i].offset == offset && hints[i].kind == kind) return;
     }
@@ -488,6 +488,7 @@ static void add_hint(long offset, int kind, const char* label) {
     memset(h, 0, sizeof(*h));
     h->offset = offset;
     h->kind = kind;
+    h->pad = pad;
     snprintf(h->label, sizeof(h->label), "%s", label);
 }
 
@@ -527,7 +528,7 @@ static void rw_hints(const Token* callee, const Function* fn) {
             if (i >= nav_len || (nav_text[i] == ')' && !depth)) return;
             int p = arg + self;
             if (p < fn->nparams && p < MAX_PARAMS && fn->param_borrow[p] == BORROW_RW) {
-                add_hint(i, LSP_HINT_RW, "rw");
+                add_hint(i, LSP_HINT_RW, LSP_PAD_RIGHT, "rw");
             }
             at_start = false;
         }
@@ -755,6 +756,38 @@ static void finish_variables(void) {
     free(bound);
 }
 
+// ===== 推論型のヒント =====
+
+// 型は名前の直後に置く。直後が `=` などのときは、詰まらないように空ける
+static int pad_before(long offset) {
+    char c = nav_text[offset];
+    return c == '=' || c == '{' || (c == ':' && nav_text[offset + 1] == '=') ? LSP_PAD_RIGHT : 0;
+}
+
+// `prefix` と型を並べたラベルを offset に置く。長すぎる型は出さない
+static void add_type_hint(long offset, int kind, int pad, const char* prefix, const char* type) {
+    char label[sizeof(((LspHint*)0)->label)];
+    if (snprintf(label, sizeof(label), "%s%s", prefix, type) >= (int)sizeof(label)) return;
+    add_hint(offset, kind, pad | pad_before(offset), label);
+}
+
+// `>> a[n]` や `>> a- b-` は、個数と入力修飾子の後ろに型を置く
+static long after_input_suffix(long pos) {
+    if (nav_text[pos] == '-' && nav_text[pos + 1] != '=' && nav_text[pos + 1] != '>') pos++;
+    while (nav_text[pos] == '[') {
+        int depth = 0;
+        long i = pos;
+        for (; i < nav_len; i++) {
+            if (!code_mask[i]) continue;
+            if (nav_text[i] == '[') depth++;
+            else if (nav_text[i] == ']' && !--depth) break;
+        }
+        if (i >= nav_len) break;
+        pos = i + 1;
+    }
+    return pos;
+}
+
 // 注釈の無い束縛に推論型を出す
 static void type_hints(void) {
     for (long i = 0; i < noccs; i++) {
@@ -762,13 +795,80 @@ static void type_hints(void) {
         const NavSym* s = &syms[o->sym];
         if (s->key == KEY_DEF || s->param || s->def.kind == LSP_SYM_FUNCTION || !(o->flags & LSP_OCC_DECL)
                 || s->def.def_start != o->start || !s->type || s->mixed || s->name[0] == '_') continue;
-        long next = o->end;
+        long at = after_input_suffix(o->end);
+        long next = at;
         while (nav_text[next] == ' ' || nav_text[next] == '\t') next++;
         if (nav_text[next] == ':' && nav_text[next + 1] != '=') continue; // 注釈がある
-        char label[124];
-        if (snprintf(label, sizeof(label), ": %s", s->type) < (int)sizeof(label)) {
-            add_hint(o->end, LSP_HINT_TYPE, label);
-        }
+        add_type_hint(at, LSP_HINT_TYPE, 0, ": ", s->type);
+    }
+}
+
+// 注釈の無い引数と戻り値の型。同じ定義を呼び出しの型ごとに実体化するので、
+// 位置ごとにすべての実体の型を集め、そろうものだけを出す
+typedef struct {
+    long offset;
+    int kind;   // LSP_HINT_TYPE は引数、LSP_HINT_RETURN は戻り値
+    char* type; // NULL は戻り値なし
+    bool mixed;
+} SigType;
+static SigType* sig_types;
+static long nsig_types, sig_types_cap;
+
+static void note_sig_type(long offset, int kind, const char* type) {
+    for (long i = 0; i < nsig_types; i++) {
+        SigType* s = &sig_types[i];
+        if (s->offset != offset || s->kind != kind) continue;
+        s->mixed |= s->type && type ? strcmp(s->type, type) != 0 : s->type != type;
+        return;
+    }
+    if (nsig_types == sig_types_cap) {
+        sig_types_cap = sig_types_cap ? sig_types_cap * 2 : 64;
+        sig_types = realloc(sig_types, (size_t)sig_types_cap * sizeof(SigType));
+    }
+    SigType s = { offset, kind, type ? strdup(type) : NULL, false };
+    sig_types[nsig_types++] = s;
+}
+
+static void note_params(const Function* fn) {
+    for (int i = 0; i < fn->nparams && i < MAX_PARAMS; i++) {
+        const Token* t = fn->param_tokens[i];
+        long start = tok_offset(t);
+        if (start < 0 || throwaway(t->str, t->len) || is_symbol(t->next, ":")
+                || (t->len == 4 && !memcmp(t->str, "self", 4))) continue;
+        // テンプレート自身の引数は型を持たない
+        const char* type = lsp_type_name(fn->param_types[i]);
+        if (type) note_sig_type(start + t->len, LSP_HINT_TYPE, type);
+    }
+}
+
+// `def 名前(...)` に `->` が無ければ、`)` の後ろに戻り値型を置く。
+// `@@` の合成関数は、名前のトークンがマーカーで定義ではない
+static void note_return(const Function* fn) {
+    if (tok_offset(fn->name_tok) < 0 || (fn->len == 16 && !memcmp(fn->name, "__spell_testcase", 16))
+            || (fn->klass && fn->len == 8 && !memcmp(fn->name, "__init__", 8))) return;
+    const Token* t = fn->name_tok->next;
+    while (t && t->kind != TK_EOF && !is_symbol(t, "(")) t = t->next;
+    for (int depth = 0; t && t->kind != TK_EOF; t = t->next) {
+        if (is_symbol(t, "(")) depth++;
+        else if (is_symbol(t, ")") && !--depth) break;
+    }
+    if (!t || t->kind == TK_EOF || !in_text(t->str) || is_symbol(t->next, "->")) return;
+    note_sig_type((long)(t->str - nav_text) + t->len, LSP_HINT_RETURN, lsp_type_name(fn->return_type));
+}
+
+static void signature_hints(Function* user_prog) {
+    for (const Function* f = user_prog; f; f = f->next) {
+        if (f->is_auto_method) continue;
+        note_params(f);
+        // 検査していない本体と、引数の型が欠けたままの定義（ジェネリクスの
+        // 実体化が作る）の戻り値型は決まっていない
+        if (!fn_is_template(f) && (f->is_lambda ? f->lambda_checked : f->tc_done)) note_return(f);
+    }
+    for (long i = 0; i < nsig_types; i++) {
+        const SigType* s = &sig_types[i];
+        if (s->mixed || !s->type) continue;
+        bool ret = s->kind == LSP_HINT_RETURN;
+        add_type_hint(s->offset, s->kind, ret ? LSP_PAD_LEFT : 0, ret ? "-> " : ": ", s->type);
     }
 }
 
@@ -800,6 +900,7 @@ void lsp_nav_emit(int fd, Function* user_prog, const LspSemToken* tokens, long n
     fused_array_methods();
     finish_variables();
     type_hints();
+    signature_hints(user_prog);
 
     for (long i = 0; i < nfiles; i++) {
         lsp_write_section(fd, LSP_SEC_FILE, files[i], (long)strlen(files[i]));

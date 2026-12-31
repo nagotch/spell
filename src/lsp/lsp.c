@@ -556,9 +556,9 @@ static bool client_supports_parameter_offsets;
 static bool client_hierarchical_symbols;
 static bool client_refreshes_hints; // workspace/inlayHint/refresh に対応している
 
-// インレイヒントの表示。`rw` で渡る実引数は既定で出し、推論型は既定で出さない
+// インレイヒントの表示。`rw` で渡る実引数と推論型を、どちらも既定で出す
 static bool hint_rw = true;
-static bool hint_types = false;
+static bool hint_types = true;
 
 // {"inlayHints": {"rwArguments": bool, "types": bool}} を読む。変わったら true
 static bool apply_settings(Json* settings) {

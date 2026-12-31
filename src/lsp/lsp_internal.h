@@ -177,13 +177,19 @@ typedef struct {
 } LspDef;
 
 enum {
-    LSP_HINT_RW,   // `rw` で渡る実引数
-    LSP_HINT_TYPE, // 束縛の推論型
+    LSP_HINT_RW,     // `rw` で渡る実引数
+    LSP_HINT_TYPE,   // 束縛・引数の推論型
+    LSP_HINT_RETURN, // 定義の推論した戻り値型
+};
+enum {
+    LSP_PAD_LEFT = 1,  // ヒントの前に空白を空ける
+    LSP_PAD_RIGHT = 2, // ヒントの後ろに空白を空ける
 };
 typedef struct {
     long offset;
     int32_t kind;
-    char label[124];
+    int32_t pad; // LSP_PAD_*
+    char label[120];
 } LspHint;
 
 // 関数の定義ごとの計算量。[start, end) は関数名の位置
