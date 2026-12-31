@@ -105,28 +105,28 @@ def bump(rw a: [int], v: int, rw d: Dict<str, int>):
     a[0] += v
     d["x"] = v
 
-def generic(rw a‹: [int]›, b‹: int›):
+def generic(rw a‹:[int]›, b‹:int›):
     a.append(b)
 
 def ident(x):
     return x
 
 def main():
-    seen‹: [int]› = [0] * 3
-    d‹: Dict<str, int>› = Dict<str, int>()
+    seen‹:[int]› = [0] * 3
+    d‹:Dict<str, int>› = Dict<str, int>()
     bump(‹rw›seen, ident(1),
          ‹rw›d)  # 次の行の引数
     bump(‹rw›seen[0:2], 1, ‹rw›d) /* 区切りの後のコメント */
-    c‹: Counter› = Counter(‹rw›seen)
+    c‹:Counter› = Counter(‹rw›seen)
     c.fill(‹rw›seen, 3)
     print("😀日本語"); c.fill(‹rw›seen, (1 + 2))
     generic(‹rw›seen, 1)
-    total‹: int› := seen.sum
+    total‹:int› := seen.sum
     x: int = 3
-    p‹: int›, q‹: str› = 1, "s"
-    for i‹: int›, v‹: int› in seen.enum:
+    p‹:int›, q‹:str› = 1, "s"
+    for i‹:int›, v‹:int› in seen.enum:
         total += i * v + x + p
-    print([y * y for y‹: int› in seen].sum, q, total)
+    print([y * y for y‹:int› in seen].sum, q, total)
     _skip = 1
     print(ident("a"))
 """
@@ -134,22 +134,22 @@ def main():
 
 # 定義の引数と戻り値。‹› は注釈の無い場所にだけ入る
 SIGNATURES = """\
-:short(n‹: int›)‹-> int›:
+:short(n‹:int›)‹->int›:
     return n
 
-def f(a‹: int›,b‹: [int]›,c‹: str›)‹-> bool›:
+def f(a‹:int›,b‹:[int]›,c‹:str›)‹->bool›:
     return a + b[0] > c.len
 
-def rec(n‹: int›)‹-> int›:
+def rec(n‹:int›)‹->int›:
     if n == 0:
         return 0
     return rec(n - 1) + 1
 
-def written(a: int, b‹: int›) -> int:
+def written(a: int, b‹:int›) -> int:
     return a + b
 
 # 型の割れる位置は出さず、そろう位置だけを出す
-def pair(a, k‹: int›)‹-> int›:
+def pair(a, k‹:int›)‹->int›:
     print(a)
     return k
 
@@ -159,19 +159,19 @@ def same(x):
 def never(x):
     return x
 
-def nothing(rw a‹: [int]›, n‹: int›):
+def nothing(rw a‹:[int]›, n‹:int›):
     a[0] = n
 
-def generic<T>(x: T, y‹: int›)‹-> int›:
+def generic<T>(x: T, y‹:int›)‹->int›:
     print(x)
     return y
 
-def two(p‹: int›,
-        q‹: str›  # 日本語😀
-        )‹-> str›:
+def two(p‹:int›,
+        q‹:str›  # 日本語😀
+        )‹->str›:
     return q * p
 
-memo def fib(n‹: int›)‹-> int›:
+memo def fib(n‹:int›)‹->int›:
     if n < 2:
         return n
     return fib(n - 1) + fib(n - 2)
@@ -180,34 +180,34 @@ class Box<T>:
     v: T
     def __init__(self, v: T):
         self.v = v
-    def add(self, k‹: int›)‹-> int›:
+    def add(self, k‹:int›)‹->int›:
         return k + 1
     def get(self):
         return self.v
 
 class P:
     n: int
-    def __init__(self, n‹: int›):
+    def __init__(self, n‹:int›):
         self.n = n
-    def get(self)‹-> int›:
+    def get(self)‹->int›:
         return self.n
 
-def outer(k‹: int›)‹-> int›:
-    def inner(j‹: int›, s‹: int›)‹-> int›:
+def outer(k‹:int›)‹->int›:
+    def inner(j‹:int›, s‹:int›)‹->int›:
         return s + j
     return inner(k, 2)
 
-def main()‹-> int›:
-    seen‹: [int]› = [0]
+def main()‹->int›:
+    seen‹:[int]› = [0]
     nothing(‹rw›seen, 1)
     print(f(1, [2], "s"), rec(3), written(1, 2), pair(1, 2), pair("s", 3))
     print(same(1), same("s"), generic("s", 1), two(1, "x"), short(1), fib(5))
     print(Box<int>(1).add(1), Box<str>("s").add(2), Box<int>(1).get(), Box<str>("s").get())
     print(P(1).get(), outer(2))
-    u‹: [int]› = seen.map(y‹: int› => y + 1)
-    v‹: int› = seen.map((z‹: int›) => z * 2).sum
-    g‹: fn(int, int) -> int› = (p: int, q‹: int›) => p + q
-    h‹: fn(int) -> int› = x‹: int› => x + 1
+    u‹:[int]› = seen.map(y‹:int› => y + 1)
+    v‹:int› = seen.map((z‹:int›) => z * 2).sum
+    g‹:fn(int, int) -> int› = (p: int, q‹:int›) => p + q
+    h‹:fn(int) -> int› = x‹:int› => x + 1
     print(u, v, g(1, 2), h(1))
     return 0
 """
@@ -218,38 +218,38 @@ enum Shape:
     | Circle(int)
     | Square(int, int)
 
-def area(s‹: Shape›)‹-> int›:
+def area(s‹:Shape›)‹->int›:
     match s:
-        case Circle(r‹: int›):
+        case Circle(r‹:int›):
             return r * r
-        case Square(w‹: int›, h‹: int›):
+        case Square(w‹:int›, h‹:int›):
             return w * h
 
-a‹: int›=10
-b‹: int› := a
->> n‹: int› m‹: int›
->> xs[n]‹: [int]›
->> zs-[n]‹: [int]› one-‹: int›
->> hh‹: int› ww‹: int› grid[hh][ww]‹: [[int]]›
->>> word‹: str› words[m]‹: [str]›
-p‹: int›, q‹: str› = 1, "s"
-pairs‹: [(int, str)]› = [(1, "a")]
-for i‹: int›, s‹: str› in pairs:
+a‹:int›=10
+b‹:int› := a
+>> n‹:int› m‹:int›
+>> xs[n]‹:[int]›
+>> zs-[n]‹:[int]› one-‹:int›
+>> hh‹:int› ww‹:int› grid[hh][ww]‹:[[int]]›
+>>> word‹:str› words[m]‹:[str]›
+p‹:int›, q‹:str› = 1, "s"
+pairs‹:[(int, str)]› = [(1, "a")]
+for i‹:int›, s‹:str› in pairs:
     print(i, s)
-for pair‹: (int, str)› in pairs:
+for pair‹:(int, str)› in pairs:
     print(pair)
-for x‹: int› in xs:
+for x‹:int› in xs:
     print(x)
-j‹: int›@n:
+j‹:int›@n:
     print(j)
-k‹: int›@m:
+k‹:int›@m:
     print(k)
-t‹: int›, y‹: int›@xs.enum:
+t‹:int›, y‹:int›@xs.enum:
     print(t, y)
-print([c * 2 for c‹: int› in xs])
+print([c * 2 for c‹:int› in xs])
 big: int = 3
 m2: float = 1.5
-msg‹: str› = "😀日本語"; after‹: int›=1
+msg‹:str› = "😀日本語"; after‹:int›=1
 print(msg, after)
 print(a, b, zs, one, grid, word, words, p, q, big, m2, area(Circle(2)))
 """
@@ -282,10 +282,11 @@ for encoding in ("utf-8", "utf-16"):
         hints = request(client, URI)
         assert render(SOURCE, hints, encoding) == TYPES, render(SOURCE, hints, encoding)
         for h in hints:
+            assert "paddingLeft" not in h, h
             if h["label"] == "rw":
                 assert h["kind"] == 2 and h["paddingRight"] is True, h
             else:
-                assert h["kind"] == 1, h
+                assert h["kind"] == 1 and "paddingRight" not in h, h
         # 範囲の外のヒントは返さない
         only = request(client, URI, 24, 26)
         assert {h["position"]["line"] for h in only} == {24, 25}, only
@@ -313,12 +314,10 @@ for encoding in ("utf-8", "utf-16"):
             assert errors == [], errors
             hints = request(client, uri)
             assert render(source, hints, encoding) == expected, render(source, hints, encoding)
+            # 型のヒントは前後に空白を足さない
             for h in hints:
-                label = h["label"]
-                assert h.get("paddingLeft", False) == label.startswith("->"), h
-                line = source.split("\n")[h["position"]["line"]]
-                if label == ": int" and line.startswith("a=10"):
-                    assert h["paddingRight"] is True, h
+                if h["label"] != "rw":
+                    assert "paddingLeft" not in h and "paddingRight" not in h, h
 
 # initializationOptions でも切り替えられ、対応クライアントには設定の変更で再要求を促す
 with LspClient(["utf-8"], options={"inlayHints": {"rwArguments": False}},
@@ -326,7 +325,7 @@ with LspClient(["utf-8"], options={"inlayHints": {"rwArguments": False}},
     source = "def f(rw a: [int]):\n    a[0] = 1\nxs = [0]\nf(xs)\n"
     assert client.open_and_check(URI, source) == []
     assert render(source, request(client, URI), "utf-8") == \
-        "def f(rw a: [int]):\n    a[0] = 1\nxs‹: [int]› = [0]\nf(xs)\n"
+        "def f(rw a: [int]):\n    a[0] = 1\nxs‹:[int]› = [0]\nf(xs)\n"
     client.notify("workspace/didChangeConfiguration",
                   {"settings": {"inlayHints": {"rwArguments": True}}})
     assert len(request(client, URI)) == 2

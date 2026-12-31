@@ -758,17 +758,12 @@ static void finish_variables(void) {
 
 // ===== 推論型のヒント =====
 
-// 型は名前の直後に置く。直後が `=` などのときは、詰まらないように空ける
-static int pad_before(long offset) {
-    char c = nav_text[offset];
-    return c == '=' || c == '{' || (c == ':' && nav_text[offset + 1] == '=') ? LSP_PAD_RIGHT : 0;
-}
-
-// `prefix` と型を並べたラベルを offset に置く。長すぎる型は出さない
-static void add_type_hint(long offset, int kind, int pad, const char* prefix, const char* type) {
+// `prefix` と型を並べたラベルを offset に置く。行を短く保つため、
+// 前後に空白は入れない。長すぎる型は出さない
+static void add_type_hint(long offset, int kind, const char* prefix, const char* type) {
     char label[sizeof(((LspHint*)0)->label)];
     if (snprintf(label, sizeof(label), "%s%s", prefix, type) >= (int)sizeof(label)) return;
-    add_hint(offset, kind, pad | pad_before(offset), label);
+    add_hint(offset, kind, 0, label);
 }
 
 // `>> a[n]` や `>> a- b-` は、個数と入力修飾子の後ろに型を置く
@@ -799,7 +794,7 @@ static void type_hints(void) {
         long next = at;
         while (nav_text[next] == ' ' || nav_text[next] == '\t') next++;
         if (nav_text[next] == ':' && nav_text[next + 1] != '=') continue; // 注釈がある
-        add_type_hint(at, LSP_HINT_TYPE, 0, ": ", s->type);
+        add_type_hint(at, LSP_HINT_TYPE, ":", s->type);
     }
 }
 
@@ -868,7 +863,7 @@ static void signature_hints(Function* user_prog) {
         const SigType* s = &sig_types[i];
         if (s->mixed || !s->type) continue;
         bool ret = s->kind == LSP_HINT_RETURN;
-        add_type_hint(s->offset, s->kind, ret ? LSP_PAD_LEFT : 0, ret ? "-> " : ": ", s->type);
+        add_type_hint(s->offset, s->kind, ret ? "->" : ":", s->type);
     }
 }
 

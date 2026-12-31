@@ -129,17 +129,17 @@ solve             # 関数`solve`は呼び出されていません</pre>
 <p>
   型注釈を省いた場所には、コンパイラの推論した型が表示されます。
 </p>
-<pre class="plain">def f(a, b, c):       # 表示: def f(a: int, b: [int], c: str) -&gt; bool:
+<pre class="plain">def f(a, b, c):       # 表示: def f(a:int, b:[int], c:str)-&gt;bool:
     return a + b[0] &gt; c.len
 
-n = in                # 表示: n: int = in
-&gt;&gt; m w[m]             # 表示: &gt;&gt; m: int w[m]: [int]</pre>
+n = in                # 表示: n:int = in
+&gt;&gt; m w[m]             # 表示: &gt;&gt; m:int w[m]:[int]</pre>
 <p>
   対象は、束縛の初回と <code>:=</code>（代入・分解代入・<code>&gt;&gt;</code>・ループ変数・内包表記・<code>case</code> の束縛）、
   <code>def</code>・メソッド・ローカル <code>def</code>・ラムダの引数、<code>def</code>・メソッド・ローカル <code>def</code> の戻り値です。
   型を書いてある場所、<code>self</code>、<code>_</code> 始まりの変数、戻り値の無い定義の <code>-&gt;</code> は出しません。
   型を省いた引数を持つ関数は呼び出しの型ごとに作られるので、すべての呼び出しで型がそろう位置にだけ出します
-  （<code>add(1, 2)</code> と <code>add("a", 2)</code> があれば、1 つ目の引数には出さず、2 つ目には <code>: int</code> を出します）。
+  （<code>add(1, 2)</code> と <code>add("a", 2)</code> があれば、1 つ目の引数には出さず、2 つ目には <code>:int</code> を出します）。
   呼ばれない関数は型が決まらないので出しません。
 </p>
 <p>

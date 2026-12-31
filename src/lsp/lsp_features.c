@@ -509,7 +509,6 @@ char* lsp_inlay_hints(const char* text, const LspAnalysis* a, long start, long e
         lsp_add_json_string(&b, h->label);
         // kind: 1 = Type、2 = Parameter
         buf_adds(&b, h->kind == LSP_HINT_RW ? ",\"kind\":2" : ",\"kind\":1");
-        if (h->pad & LSP_PAD_LEFT) buf_adds(&b, ",\"paddingLeft\":true");
         if (h->pad & LSP_PAD_RIGHT) buf_adds(&b, ",\"paddingRight\":true");
         buf_adds(&b, "}");
     }

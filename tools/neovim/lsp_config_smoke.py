@@ -45,7 +45,7 @@ local function main()
     table.insert(hints, hint.position.line .. ' ' .. label)
   end
   table.sort(hints)
-  assert(table.concat(hints, ', ') == '0 : [int], 7 rw', vim.inspect(hints))
+  assert(table.concat(hints, ', ') == '0 :[int], 7 rw', vim.inspect(hints))
   wait('codeLens が無い', function() return #vim.lsp.codelens.get({ bufnr = buf }) > 0 end)
   local titles = {}
   for _, item in ipairs(vim.lsp.codelens.get({ bufnr = buf })) do

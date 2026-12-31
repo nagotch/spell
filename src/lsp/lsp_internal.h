@@ -182,8 +182,7 @@ enum {
     LSP_HINT_RETURN, // 定義の推論した戻り値型
 };
 enum {
-    LSP_PAD_LEFT = 1,  // ヒントの前に空白を空ける
-    LSP_PAD_RIGHT = 2, // ヒントの後ろに空白を空ける
+    LSP_PAD_RIGHT = 1, // ヒントの後ろに空白を空ける
 };
 typedef struct {
     long offset;
