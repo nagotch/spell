@@ -15,6 +15,17 @@ static void push(LspLexState* st, long pos, char kind) {
     }
 }
 
+long lsp_doc_triple_end(const char* text, long i) {
+    if (strncmp(text + i, "\"\"\"", 3)) return 0;
+    long p = i;
+    while (p > 0 && isspace((unsigned char)text[p - 1])) p--;
+    if (!p || text[--p] != '(') return 0;
+    while (p > 0 && isspace((unsigned char)text[p - 1])) p--;
+    if (p < 3 || memcmp(text + p - 3, "doc", 3) || (p > 3 && ident_char(text[p - 4]))) return 0;
+    const char* end = strstr(text + i + 3, "\"\"\"");
+    return end ? end + 3 - text : i + (long)strlen(text + i);
+}
+
 void lsp_lex(const char* text, long upto, char* code, LspLexState* st) {
     memset(st, 0, sizeof(*st));
     long i = 0;
@@ -36,7 +47,8 @@ void lsp_lex(const char* text, long upto, char* code, LspLexState* st) {
             }
             continue;
         }
-        if (c == '#') {
+        // `#[` は属性でコメントではない（コンパイラの字句解析と同じ）
+        if (c == '#' && text[i + 1] != '[') {
             while (i < upto && text[i] && text[i] != '\n') i++;
             if (i >= upto) st->in_literal = true;
             continue;
@@ -54,6 +66,12 @@ void lsp_lex(const char* text, long upto, char* code, LspLexState* st) {
         if (c == 'f' && (text[i + 1] == '"' || text[i + 1] == '\'') && (i == 0 || !ident_char(text[i - 1]))) {
             if (i + 2 <= upto) push(st, i, text[i + 1]);
             i += 2;
+            continue;
+        }
+        long doc_end = c == '"' ? lsp_doc_triple_end(text, i) : 0;
+        if (doc_end) {
+            if (doc_end > upto) st->in_literal = true;
+            i = doc_end;
             continue;
         }
         if (c == '"' || c == '\'') {

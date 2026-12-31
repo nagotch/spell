@@ -6,7 +6,7 @@
 // 型検査: AST を歩いて各ノードに型を付け、演算子を dunder メソッド呼び出しへ
 // 書き換える。main からコード生成の直前に呼ばれる。
 // 型の道具は types.c、ジェネリクスの実体化は generics.c、
-// memo def の合成は memo.c、ここは検査本体。
+// #[memo] の合成は memo.c、ここは検査本体。
 
 Function* current_fn;
 // 検査中の関数のフレームスロットごとの状態。内包表記や複合代入の一時
@@ -11621,7 +11621,7 @@ static bool error_lambda_forward_ref(Node* node) {
     }
     if (enclosing_fn) {
         if (assign_rhs_is_lambda(enclosing_fn->body, node->name, node->len)) {
-            error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ初期化されていません（捕捉は作成時点の値のコピーなので、後からの代入は見えません）。相互再帰はトップレベルの def / memo def で書いてください。ローカルの状態は引数で渡してください",
+            error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ初期化されていません（捕捉は作成時点の値のコピーなので、後からの代入は見えません）。相互再帰はトップレベルの def で書いてください（`#[memo]`も付けられます）。ローカルの状態は引数で渡してください",
                 node->len, node->name);
         } else {
             error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ初期化されていません（捕捉は作成時点の値のコピーなので、後からの代入は見えません）。ラムダを作る前に代入してください",
@@ -11630,7 +11630,7 @@ static bool error_lambda_forward_ref(Node* node) {
         return true;
     }
     if (def_find(&global_defs, node->name, node->len)) {
-        error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ定義されていません。相互再帰はトップレベルの def / memo def で書くか、定義の順序を入れ替えてください",
+        error_node(node, "変数`%.*s`は、このラムダが作られる時点ではまだ定義されていません。相互再帰はトップレベルの def（`#[memo]`も付けられます）で書くか、定義の順序を入れ替えてください",
             node->len, node->name);
         return true;
     }
@@ -14729,7 +14729,7 @@ void tc_collect_synthesized_defs(Function* wrapper) {
 
 // 全関数の本体検査完了後に、戻り型未確定のまま
 // インライン対象タプル返し関数へ到達しうる経路（自己再帰の関数参照、
-// 相互再帰・memo def 等で未確定のまま残った関数値返し呼び出し、
+// 相互再帰・#[memo] 等で未確定のまま残った関数値返し呼び出し、
 // 型確定前のグローバル参照）をコンパイルエラーで捕捉する
 static void validate_inline_unknown_node(Node* n) {
     if (!n) return;
@@ -15137,7 +15137,7 @@ void typecheck(Function* prog) {
     functions = prog;
     // 区間和の使用有無はコンパイル単位ごとに数え直す
     spell_rangesum_used = false;
-    // memo defの分解。再定義検査より前に行い、ラッパーが
+    // #[memo]の分解。再定義検査より前に行い、ラッパーが
     // 元の名前・署名で検査対象になるようにする
     fn_index_build(prog);
     memo_transform(prog);
@@ -15195,7 +15195,7 @@ void typecheck(Function* prog) {
             // 無関係なメソッドの呼び出しまで失敗させてしまうため
             continue;
         }
-        // memo def: ラッパーの本体は、実装の本体を検査して
+        // #[memo]: ラッパーの本体は、実装の本体を検査して
         // 戻り型が確定してから合成する。実装は直後に並んでいるため、
         // この順序で検査すると次周では検査済みとして飛ばせる
         Function* memo_impl = memo_pending_impl(fn);

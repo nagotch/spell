@@ -142,7 +142,8 @@ static void sem_scan_comments(const char* text, long n) {
     while (i < n) {
         char c = text[i];
         if (c == '"' || c == '\'') {
-            i = sem_skip_string(text, i, n);
+            long doc_end = c == '"' ? lsp_doc_triple_end(text, i) : 0;
+            i = doc_end ? doc_end : sem_skip_string(text, i, n);
             continue;
         }
         if (c == 'f' && i + 1 < n && (text[i + 1] == '"' || text[i + 1] == '\'')
@@ -150,7 +151,8 @@ static void sem_scan_comments(const char* text, long n) {
             i = sem_skip_fstring(text, i, n, 0);
             continue;
         }
-        if (c == '#') {
+        // `#[` は属性でコメントではない
+        if (c == '#' && !(i + 1 < n && text[i + 1] == '[')) {
             long j = i;
             while (j < n && text[j] != '\n') {
                 j++;

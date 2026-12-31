@@ -26,6 +26,8 @@ CASES = [
     ('''a = "'" + x''', '    SSS    '),
     ("a = '# /* */' + x", '    SSSSSSSSS    '),
     ("a = 1  # don't", '              '),
+    # `#[` は属性で、コメントではない
+    ('#[doc("a]b")] x', '      SSSSS    '),
     ("/* it's */ a = 1", '                '),
     ('a = f"v={v}" + x', '    SSSSSSSS    '),
     ("a = f'v={v}' + x", '    SSSSSSSS    '),

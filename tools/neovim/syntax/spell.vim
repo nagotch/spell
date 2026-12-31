@@ -6,9 +6,10 @@ if exists("b:current_syntax")
   finish
 endif
 
-" コメント
+" コメント。`#[` は属性なのでコメントにしない
 syntax keyword spellTodo contained TODO FIXME XXX
-syntax match spellComment "#.*$" contains=spellTodo
+syntax match spellComment "#\%(\[\)\@!.*$" contains=spellTodo
+syntax region spellAttribute start="#\[" end="\]" contains=spellString
 syntax region spellComment start="/\*" end="\*/" contains=spellTodo
 
 " キーワード（src/parse/tokenize.c の keywords[] と一致させる）
@@ -54,6 +55,7 @@ syntax match spellOperator "->\|\.\.=\|\.\.\|<<\|>>\|++\|--\|&&\|||\|==\|!=\|<=\
 
 " コメントは Python（treesitter）と同じ @comment の通り道に寄せる（step 141）
 highlight default link spellComment @comment
+highlight default link spellAttribute PreProc
 highlight default link spellTodo Todo
 highlight default link spellKeyword Statement
 highlight default link spellOperatorWord Operator

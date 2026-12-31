@@ -32,11 +32,11 @@ static long line_end_of(const char* text, long off) {
     return off;
 }
 
-// 行の字下げの幅。空行やコメントだけの行は -1
+// 行の字下げの幅。空行やコメントだけの行は -1（属性 `#[...]` の行は数える）
 static long indent_of(const char* text, long line_start) {
     long i = line_start;
     while (text[i] == ' ' || text[i] == '\t' || text[i] == '\r') i++;
-    return !text[i] || text[i] == '\n' || text[i] == '#' ? -1 : i - line_start;
+    return !text[i] || text[i] == '\n' || (text[i] == '#' && text[i + 1] != '[') ? -1 : i - line_start;
 }
 
 // ===== 仮の本文を作る（親プロセス側） =====
@@ -652,6 +652,27 @@ static bool enclosed_by(const long* openers, long pos, long open) {
     return false;
 }
 
+// `(` が定義の引数の並びを開くか（`def 名前(` か、省略形の `:名前(`）。
+// 定義の前には属性が並びうるので、行頭からではなく `(` から遡る
+static bool opens_params(const char* text, long open) {
+    long i = open;
+    while (i > 0 && text[i - 1] == ' ') i--;
+    if (i > 0 && text[i - 1] == '>') {
+        while (i > 0 && text[i - 1] != '<' && text[i - 1] != '\n') i--;
+        if (i > 0) i--;
+    }
+    long name_end = i;
+    while (i > 0 && ident_char(text[i - 1])) i--;
+    if (i == name_end) return false;
+    while (i > 0 && (text[i - 1] == ' ' || text[i - 1] == '\t')) i--;
+    if (i >= 3 && !memcmp(text + i - 3, "def", 3) && (i == 3 || !ident_char(text[i - 4]))) return true;
+    // 省略形の `:` は行頭か属性の直後にある
+    if (i == 0 || text[i - 1] != ':') return false;
+    i--;
+    while (i > 0 && (text[i - 1] == ' ' || text[i - 1] == '\t')) i--;
+    return i == 0 || text[i - 1] == '\n' || text[i - 1] == ']';
+}
+
 // 束縛が cursor から見えるか。字下げ（波括弧の中では括弧の深さ）で
 // ブロックを判定する
 static bool visible_from(const Probe* p, const BlockMap* m, const VarInfo* v) {
@@ -669,10 +690,8 @@ static bool visible_from(const Probe* p, const BlockMap* m, const VarInfo* v) {
     // いま定義している最中の変数は出さない
     if (m->statement[off] == m->statement[cursor] && off < cursor && !v->header
             && !v->comprehension && m->opener[off] < 0) return false;
-    long i = line;
-    while (text[i] == ' ' || text[i] == '\t') i++;
     // 内包表記やラムダの変数は、同じ括弧の中でだけ見える（def の引数は別）
-    if (!(v->header && !strncmp(text + i, "def ", 4)) && m->opener[off] >= 0) {
+    if (m->opener[off] >= 0 && !(v->header && opens_params(text, m->opener[off]))) {
         if (!enclosed_by(m->opener, cursor, m->opener[off])) return false;
         if (v->comprehension) return true;
     }
@@ -729,7 +748,7 @@ static void add_variables(Items* it, const Probe* p) {
 static const char* const keywords[] = {
     "def", "class", "if", "elif", "else", "while", "for", "in", "break", "continue", "return",
     "and", "or", "not", "true", "false", "INF", "pass", "rw", "ro", "value", "enum", "match",
-    "case", "type", "from", "import", "memo", "yn", "assert", "in_line", "in_str", "fn",
+    "case", "type", "from", "import", "yn", "assert", "in_line", "in_str", "fn",
 };
 
 static void add_identifiers(Items* it, const Probe* p) {

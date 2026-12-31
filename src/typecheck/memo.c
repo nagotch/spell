@@ -1,8 +1,8 @@
 #include "typecheck_internal.h"
 
-// ---- memo def ----
+// ---- #[memo] ----
 //
-// `memo def f(...)` は、引数タプル→戻り値をキャッシュするラッパーと
+// `#[memo] def f(...)` は、引数タプル→戻り値をキャッシュするラッパーと
 // 本体の実装関数への分解として実現する。parse は Function.memo の印
 // だけを付け、分解はここで行う:
 //   1. 冒頭（memo_transform）: 本体を __memo_impl_<名前>_<連番> へ
@@ -119,8 +119,8 @@ static bool memo_name_taken(Function* prog, const char* name) {
     return find_class((char*)name, len) != NULL;
 }
 
-// memo def の分解（第1段階）。再定義検査より前に走らせ、ラッパーが
-// 元の名前・署名で検査対象になるようにする。連鎖の先頭が memo def
+// #[memo] の分解（第1段階）。再定義検査より前に走らせ、ラッパーが
+// 元の名前・署名で検査対象になるようにする。連鎖の先頭が #[memo]
 // でも壊れないよう、元のノード自体をラッパーにし、本体は複製した
 // 実装ノードへ移して直後へ挿入する
 void memo_transform(Function* prog) {
@@ -149,7 +149,7 @@ void memo_transform(Function* prog) {
             if (!memo_type_hashable(fn->param_types[i])) {
                 bad = true;
                 error_at_token(fn->name_tok,
-                    "memo def の引数%dの型`%s`はハッシュできないため、キャッシュのキーに使えません。int・str・タプルなどハッシュ可能な型に注釈してください",
+                    "`#[memo]`の関数の引数%dの型`%s`はハッシュできないため、キャッシュのキーに使えません。int・str・タプルなどハッシュ可能な型に注釈してください",
                     i + 1, type_text(fn->param_types[i]));
             }
         }
@@ -273,7 +273,7 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
         // 注釈なし戻り値は int 既定で呼び出し側へ見せているため、
         // 本体の推論がそれ以外になったら注釈へ誘導する
         error_at_token(tok,
-            "memo def の戻り値は注釈がない場合 int として扱われますが、本体からは`%s`が返されています。`-> %s`のように戻り値の型を注釈してください",
+            "`#[memo]`の関数の戻り値は注釈がない場合 int として扱われますが、本体からは`%s`が返されています。`-> %s`のように戻り値の型を注釈してください",
             type_text(ret), type_text(ret));
     }
     bool is_void = ret && ret->kind == TY_VOID;
@@ -306,7 +306,7 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
     if (!factory) {
         if (!info->bad) {
             error_at_token(tok,
-                "memo def の戻り値型`%s`のゼロ値が自動で作れないため、キャッシュを作れません。戻り値の型注釈を見直してください",
+                "`#[memo]`の関数の戻り値型`%s`のゼロ値が自動で作れないため、キャッシュを作れません。戻り値の型注釈を見直してください",
                 type_text(vtype));
         }
         // キャプチャ継続時は、キャッシュなしで実装を呼ぶ本体にして

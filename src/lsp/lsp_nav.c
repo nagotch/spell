@@ -231,8 +231,10 @@ static bool is_symbol(const Token* t, const char* s) {
 }
 
 static bool written_as_def(const Function* fn) {
-    return fn && fn->name_tok && in_text(fn->name_tok->str) && fn->name_tok->prev
-        && fn->name_tok->prev->kind == TK_KEYWORD && fn->name_tok->prev->keyword == KW_DEF;
+    if (!fn || !fn->name_tok || !in_text(fn->name_tok->str) || !fn->name_tok->prev) return false;
+    const Token* prev = fn->name_tok->prev;
+    // `def 名前` と、省略形の `:名前`
+    return (prev->kind == TK_KEYWORD && prev->keyword == KW_DEF) || is_symbol(prev, ":");
 }
 
 // 本体の先頭の `rw 名前, ...` は木に残らないので、トークンから拾う

@@ -938,7 +938,9 @@ Node* reserve_string(Token* source, Token* chars) {
 static bool marker_end_follows(Token* marker, Token* next);
 static Node* stmt_block();
 static Node* local_def(Token* kw);
-static bool memo_def_ahead(void);
+static bool legacy_memo_ahead(void);
+static const char* legacy_memo_form(void);
+static void reject_stmt_attrs(void);
 static Node* stmt_return(Token* kw);
 static Node* stmt_if(Token* kw);
 static Node* stmt_while(Token* kw);
@@ -1741,9 +1743,13 @@ static Node* stmt() {
     if (is_match_stmt_start(token) && token->next && token->next->kind != TK_SYMBOL) {
         return match_stmt();
     }
-    if (memo_def_ahead()) {
+    if (legacy_memo_ahead()) {
         error_at(token_start(token), token_end(token),
-            "`memo def`はトップレベルの関数にだけ付けられます");
+            "`%s`は廃止されました。`#[memo]`はトップレベルの関数にだけ付けられます",
+            legacy_memo_form());
+    }
+    if (token->kind == TK_SYMBOL && token->len == 2 && !memcmp(token->str, "#[", 2)) {
+        reject_stmt_attrs();
     }
     if (consume("{")) {
         return stmt_block();
@@ -4142,6 +4148,8 @@ typedef struct {
     bool is_inline;
     bool unchecked;
     bool property;
+    bool memo;
+    Token* memo_tok;
     char* intrinsic;
     char* doc;
     char* lang;
@@ -4163,6 +4171,9 @@ static ParsedAttrs parse_attrs(void) {
             attrs.unchecked = true;
         } else if (name->len == 8 && !memcmp(name->str, "property", 8)) {
             attrs.property = true;
+        } else if (name->len == 4 && !memcmp(name->str, "memo", 4)) {
+            attrs.memo = true;
+            attrs.memo_tok = name;
         } else if ((name->len == 9 && !memcmp(name->str, "intrinsic", 9))
                 || (name->len == 4 && !memcmp(name->str, "lang", 4)) || is_doc) {
             expect("(");
@@ -4229,6 +4240,7 @@ static bool attr_cfg_enabled(ParsedAttrs attrs) {
 
 static void apply_attrs(Function* fn, ParsedAttrs attrs) {
     fn->lang_attr = attrs.lang;
+    fn->memo = attrs.memo;
     fn->attr_property = attrs.property;
     fn->attr_inline = attrs.is_inline;
     fn->attr_unchecked = attrs.unchecked;
@@ -4261,6 +4273,10 @@ static void class_member(Function** cur, Class* klass, int* offset) {
     }
     if (token_is_symbol(token, "#[")) {
         ParsedAttrs attrs = parse_attrs();
+        if (attrs.memo) {
+            error_at(token_start(attrs.memo_tok), token_end(attrs.memo_tok),
+                     "`#[memo]`はメソッドやフィールドには付けられません。トップレベルの関数にだけ付けられます");
+        }
         if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
             Function* prev = *cur;
             (*cur)->next = function(klass);
@@ -4285,15 +4301,15 @@ static void class_member(Function** cur, Class* klass, int* offset) {
         (*cur)->guard = member_guard;
         return;
     }
-    // memo defはトップレベルの関数だけ。メソッドに付けた
-    // 場合は、フィールド宣言として読み違える前に案内を出す
+    // 廃止した `memo def` / `memo :f(...)` をメソッドに書いた場合は、
+    // フィールド宣言として読み違える前に案内を出す
     // （キャプチャ継続時は通常のメソッドとして読み進める）
-    if (token->kind == TK_IDENT && token->len == 4 && !memcmp(token->str, "memo", 4)
-            && token->next && token->next->line == token->line
-            && token->next->kind == TK_KEYWORD && token->next->keyword == KW_DEF) {
+    if (legacy_memo_ahead()) {
         error_at(token_start(token), token_end(token),
-                 "`memo def`はメソッドには付けられません。トップレベルの関数にだけ付けられます");
+                 "`%s`は廃止されました。`#[memo]`はトップレベルの関数にだけ付けられ、メソッドには付けられません",
+                 legacy_memo_form());
         token = token->next;
+        consume(":");
         (*cur)->next = function(klass);
         *cur = (*cur)->next;
         return;
@@ -4447,12 +4463,12 @@ static void parse_toplevel_def(Function** cur, bool is_class) {
     scope_marks = saved_marks;
 }
 
-// memo def: 現在のトークンが文脈キーワード `memo` で、
-// 同じ行に `def` か、コロン形の関数定義（`:名前(`）が続く場合だけ
-// 真。`memo` は通常の識別子のままなので、変数・関数名としての
-// `memo` は壊れない。単独の `memo` 文の次の行に def が来る形も、
-// 同じ行の条件で従来どおり文として読まれる
-static bool memo_def_ahead(void) {
+// 廃止した `memo def` / `memo :f(...)`（現在の書き方は `#[memo]`）。
+// `memo` は通常の識別子なので、同じ行に `def` か、コロン形の関数定義
+// （`:名前(`）が続く場合だけ真にする。注釈つき変数 `memo: int = 5` は
+// `(` が続かないため当たらず、単独の `memo` 文の次の行に def が来る
+// 形も、同じ行の条件で文として読まれる
+static bool legacy_memo_ahead(void) {
     Token* t = token;
     if (t->kind != TK_IDENT || t->len != 4 || memcmp(t->str, "memo", 4)) {
         return false;
@@ -4464,13 +4480,27 @@ static bool memo_def_ahead(void) {
     if (n->kind == TK_KEYWORD && n->keyword == KW_DEF) {
         return true;
     }
-    // コロン形 `memo :fib(n):`。注釈つき変数 `memo: int = 5` は
-    // `:` の後に識別子が来ても `(` が続かないため当たらない
-    if (token_is_char(n, ':') && n->next && n->next->kind == TK_IDENT
-            && n->next->next && token_is_char(n->next->next, '(')) {
-        return true;
+    return token_is_char(n, ':') && n->next && n->next->kind == TK_IDENT
+        && n->next->next && token_is_char(n->next->next, '(');
+}
+
+// 案内に出す、書かれていた形（legacy_memo_ahead が真のときに使う）
+static const char* legacy_memo_form(void) {
+    return token_is_char(token->next, ':') ? "memo :f(...)" : "memo def";
+}
+
+// 文の位置の属性。属性を付けられるのはトップレベルの関数・クラスと
+// メソッドだけなので、ローカル def などに付けた場合はここで断る
+static void reject_stmt_attrs(void) {
+    Token* start = token;
+    ParsedAttrs attrs = parse_attrs();
+    if (attrs.memo) {
+        error_at(token_start(attrs.memo_tok), token_end(attrs.memo_tok),
+                 "`#[memo]`はトップレベルの関数にだけ付けられます（ローカル def や文には付けられません）");
+    } else {
+        error_at(token_start(start), token_end(start),
+                 "属性 `#[...]` はトップレベルの関数・クラスとメソッドにだけ付けられます");
     }
-    return false;
 }
 
 // トップレベルの項目を1つ読む（クラス定義・関数定義・文）
@@ -4619,34 +4649,48 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
         scope_reset();
         return;
     }
-    if (token_is_symbol(token, "#[")) {
-        ParsedAttrs attrs = parse_attrs();
+    ParsedAttrs attrs = {0};
+    bool has_attrs = token_is_symbol(token, "#[");
+    if (has_attrs) {
+        attrs = parse_attrs();
         if (attrs.property) {
             error_at(token_start(token), token_end(token), "`#[property]`はクラスのメソッドにだけ付けられます");
         }
-        if (!attrs.doc && attrs.lang && (is_value_class_start(token)
-                || (token->kind == TK_KEYWORD && token->keyword == KW_CLASS))) {
-            pending_lang_attr = attrs.lang;
-            parse_toplevel_def(cur, true);
-            pending_lang_attr = NULL;
-            return;
-        }
-        bool is_memo = attrs.doc && memo_def_ahead();
-        if (is_memo || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)) {
-            if (is_memo) {
-                token = token->next;
-                consume(":");
-            }
-            Function* prev = *cur;
-            parse_toplevel_def(cur, false);
-            if (is_memo) (*cur)->memo = true;
+    }
+    if (legacy_memo_ahead()) {
+        bool colon = token_is_char(token->next, ':');
+        Token* name = token->next->next;
+        int len = name->kind == TK_IDENT ? name->len : 0;
+        error_at(token_start(token), token_end(token),
+                 "`%s`は廃止されました。`#[memo] %s%.*s(...)`のように`#[memo]`属性を使ってください",
+                 legacy_memo_form(), colon ? ":" : "def ", len, name->str);
+    }
+    bool is_def = (token->kind == TK_KEYWORD && token->keyword == KW_DEF) || token_is_char(token, ':');
+    if (has_attrs && !is_def && !attrs.memo && !attrs.doc && attrs.lang
+            && (is_value_class_start(token) || (token->kind == TK_KEYWORD && token->keyword == KW_CLASS))) {
+        pending_lang_attr = attrs.lang;
+        parse_toplevel_def(cur, true);
+        pending_lang_attr = NULL;
+        return;
+    }
+    if (is_def) {
+        consume(":");
+        Function* prev = *cur;
+        parse_toplevel_def(cur, false);
+        if (has_attrs) {
             apply_attrs(*cur, attrs);
             if (!attr_cfg_enabled(attrs)) {
                 prev->next = (*cur)->next;
                 *cur = prev;
             }
-            return;
         }
+        return;
+    }
+    if (attrs.memo) {
+        error_at(token_start(attrs.memo_tok), token_end(attrs.memo_tok),
+                 "`#[memo]`はトップレベルの関数にだけ付けられます");
+    }
+    if (has_attrs) {
         error_at(token_start(token), token_end(token), "属性 `#[...]` の後には `def` が必要です");
     }
     if (alias_decl_at(token)) {
@@ -4656,20 +4700,6 @@ static void parse_top_item(Function** cur, Node** stmt_cur) {
     } else if (is_value_class_start(token)
             || (token->kind == TK_KEYWORD && token->keyword == KW_CLASS)) {
         parse_toplevel_def(cur, true);
-    } else if (memo_def_ahead()
-            || (token->kind == TK_KEYWORD && token->keyword == KW_DEF)
-            || consume(":")) {
-        // memo def: `memo` を消費してから通常の関数定義
-        // として読み、印だけを付ける。分解は typecheck が行う
-        bool is_memo = memo_def_ahead();
-        if (is_memo) {
-            token = token->next;
-            consume(":");
-        }
-        parse_toplevel_def(cur, false);
-        if (is_memo) {
-            (*cur)->memo = true;
-        }
     } else if (tc_active) {
         is_top_level = true;
         tc_body_cur->next = stmt();

@@ -35,6 +35,11 @@ CASES = [
     ("s = '{'", 0),
     ("# if x:", 0),
     ("if c == '#': print(c)", 0),
+    ("#[memo] :fib(n):", 4),
+    ("#[memo] def fib(n):", 4),
+    ("#[memo]", 0),
+    (":fib(n):  # 注", 4),
+    ("#[inline] :sq(x): return x  # 注:", 0),
 ]
 
 RUN = """

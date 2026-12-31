@@ -270,15 +270,28 @@ static void add_globals(Outline* o, long start) {
     }
 }
 
+// p からの属性 `#[...]` の並びを飛ばした、同じ行の次の位置（無ければ len）
+static long skip_attrs(const Outline* o, long p) {
+    while (at(o, p) == '#' && at(o, p + 1) == '[') {
+        int depth = 0;
+        long q = p + 1;
+        for (; q < o->len; q++) {
+            if (!o->code[q]) continue;
+            depth += paren_step(o->text[q]);
+            if (!depth) break;
+        }
+        p = next_code(o, q + 1, true);
+    }
+    return p;
+}
+
 // i から始まる文が宣言なら控える。container は i を含む一番内側の宣言
 static void statement(Outline* o, long i, long container, int braces) {
     int outer = container < 0 ? 0 : o->syms[container].kind;
     bool in_class = outer == SYMBOL_CLASS || outer == SYMBOL_STRUCT;
-    long p = i;
-    if (word_is(o, p, "memo")) {
-        long q = next_code(o, p + 4, true);
-        if (word_is(o, q, "def") || at(o, q) == ':') p = q;
-    }
+    long p = skip_attrs(o, i);
+    // `: def 名前` は `def 名前` と同じ
+    if (at(o, p) == ':' && word_is(o, next_code(o, p + 1, true), "def")) p = next_code(o, p + 1, true);
     int function_kind = in_class ? SYMBOL_METHOD : SYMBOL_FUNCTION;
     if (word_is(o, p, "def") || at(o, p) == ':') {
         long name = next_code(o, p + (at(o, p) == ':' ? 1 : 3), true);

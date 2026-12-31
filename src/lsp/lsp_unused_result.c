@@ -561,7 +561,7 @@ static void write_place(Scan* s, Node* place, bool through_reference, int depth)
     }
     if (place->kind == ND_GVAR) {
         // 呼び出し先が 1文字 str のキャッシュを埋めても、呼び出し元から見た値は
-        // 変わらない。memo のキャッシュは、温めるために結果を捨てて呼ぶので数える
+        // 変わらない。`#[memo]` のキャッシュは、温めるために結果を捨てて呼ぶので数える
         if (!s->summary || !(place->len >= 11 && !memcmp(place->name, "__char_strs", 11))) {
             s->effect = true;
         }

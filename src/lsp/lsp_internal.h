@@ -266,6 +266,9 @@ typedef struct {
 } LspLexState;
 // [0, upto) を走査する。code があれば、コードのバイトに 1 を書く
 void lsp_lex(const char* text, long upto, char* code, LspLexState* st);
+// i が `#[doc(` の引数の三重引用符の開きなら閉じの直後（閉じていなければ
+// 本文の末尾）、それ以外は 0
+long lsp_doc_triple_end(const char* text, long i);
 
 // 意味トークンの収集（子プロセス側。lsp_semantic.c）
 void lsp_sem_begin(const char* text);
