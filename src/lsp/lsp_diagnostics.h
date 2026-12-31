@@ -34,6 +34,12 @@ void lsp_collect_variable_diagnostics(Function* user_prog, const char* text, boo
 // コンパイラの診断の後に、未定義・未使用の順で追加する。
 void lsp_merge_variable_diagnostics(CheckResult* res, const char* text);
 
+// 使われない返り値の警告（lsp_unused_result.c）。型検査の前に利用者の
+// 式文を控え、型検査の後で効果の有無を判定して、診断へ足す
+void lsp_collect_expression_statements(Function* user_prog, const char* text);
+void lsp_judge_expression_statements(Function* prog);
+void lsp_merge_unused_results(CheckResult* res);
+
 // 文書を子プロセスで解析する（lsp_analyze.c）。診断は diags に、残りは out に入る
 void lsp_analyze(const char* text, const LspDocInfo* info, CheckResult* diags, LspAnalysis* out);
 

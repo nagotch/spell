@@ -83,17 +83,47 @@ cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブ�
 <h2 id="s02"><span class="no">02</span>機能</h2>
 <table>
   <tr><th>機能</th><th>内容</th></tr>
-  <tr><td>診断</td><td>構文エラー・型エラー・未定義の読み・未使用変数の警告</td></tr>
+  <tr><td>診断</td><td>構文エラー・型エラー・未定義の読み・未使用変数の警告・<a href="#search-使われない返り値">使われない返り値の警告</a></td></tr>
   <tr><td>ホバー</td><td>署名、<code>#[doc]</code> の説明、型、ユーザー定義の関数の計算量</td></tr>
   <tr><td>補完・シグネチャヘルプ</td><td><code>.</code> の後のメソッドとフィールド、スコープ内の名前、呼び出しの引数</td></tr>
   <tr><td>意味ハイライト</td><td>クラス・関数・メソッド・引数・変数・フィールドの色分け</td></tr>
   <tr><td>インレイヒント</td><td><code>rw</code> 渡しになる引数に <code>rw</code>。型注釈を省いた変数・引数・戻り値に推論型</td></tr>
-  <tr><td>修正案（quickfix）</td><td><code>rw</code> の追加、<code>a := a</code> の挿入、綴り候補への置き換え、未使用変数の <code>_</code> 始まりへの改名</td></tr>
+  <tr><td>修正案（quickfix）</td><td><code>rw</code> の追加、<code>a := a</code> の挿入、綴り候補への置き換え、未使用変数の <code>_</code> 始まりへの改名、使われない返り値の代入か <code>_ =</code></td></tr>
   <tr><td>計算量（codeLens）</td><td>各 <code>def</code> の上と、トップレベル実行文の先頭行（ファイル全体）に最悪計算量。実行すると内訳を表示する</td></tr>
   <tr><td>定義ジャンプ</td><td>利用者のコード、import したモジュール、<code>prelude.sp</code> と <code>std/</code> の定義</td></tr>
   <tr><td>ハイライト・参照・改名</td><td>開いているファイルの中の同じ名前（同じ解決先）</td></tr>
   <tr><td>ドキュメントシンボル</td><td>関数・クラス・メソッド・enum・グローバルのアウトライン</td></tr>
 </table>
+
+<h3 id="search-使われない返り値">使われない返り値の警告</h3>
+<p>
+  値を作るだけで何も起きない式文には、黄色の警告を出します。言語サーバーだけの警告で、
+  コンパイラの出力は変わりません。
+</p>
+<pre class="plain">a.sorted          # 非破壊メソッド`sorted`の返り値が使われていません
+s.upper           # 非破壊メソッド`upper`の返り値が使われていません
+f(x)              # 関数`f`の返り値が使われていません（f に副作用が無いとき）
+x == 3            # 式の値が使われていません
+a.sorted.sort()   # 一時的な値を書き換えているため、`sort`の結果はどこにも残りません
+solve             # 関数`solve`は呼び出されていません</pre>
+<p>
+  次の文には出しません。
+</p>
+<ul>
+  <li>戻り値の無い呼び出し。結果を代入・引数・条件・<code>return</code> で使う文。<code>_ = 式</code> で捨てる文</li>
+  <li>入出力や終了をする呼び出し。グローバル、<code>rw</code> 引数、<code>self</code>、捕捉した変数、参照クラスの
+    オブジェクトを書き換える呼び出し（呼び先の中までたどって調べます）</li>
+  <li><code>pop</code>・<code>pop_front</code>・<code>pop_back</code>・<code>pop_min</code>・<code>pop_max</code>・<code>remove</code>・
+    <code>erase</code>・<code>discard</code>・<code>merge</code>・<code>unite</code>・<code>add</code>・<code>insert</code>・
+    <code>chmin</code>・<code>chmax</code> という名前の呼び出し</li>
+  <li><code>memo def</code> を呼ぶ文（キャッシュを温める呼び方があるため）</li>
+  <li>呼び先が決まらない関数値の呼び出し、文字列だけの文（コメント代わり）、エラーのある文</li>
+</ul>
+<p>
+  修正案は、結果の型が受け手の変数と同じメソッドなら <code>a = a.sorted</code> への書き換え、
+  そのほかは <code>_ = </code> の追加です。<code>_</code> はふつうの変数なので、同じ関数の
+  <code>_</code> と型が合わないときは <code>_ = </code> の案を出しません。
+</p>
 
 <h3 id="search-インレイヒントの設定">インレイヒントの設定</h3>
 <p>

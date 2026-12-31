@@ -53,6 +53,7 @@ codegen/codegen.o codegen/asm_runtime_io.o codegen/asm_runtime_str.o codegen/asm
 $(LSP_OBJS): lsp/lsp_diagnostics.h
 $(LSP_OBJS): lsp/lsp_internal.h
 lsp/lsp_hover.o lsp/lsp_complete.o: lsp/lsp_builtins.h
+lsp/lsp_unused_result.o: typecheck/typecheck_internal.h
 
 print-common-objs:
 	@printf '%s\n' $(COMMON_OBJS)

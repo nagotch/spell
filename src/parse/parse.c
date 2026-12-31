@@ -2008,6 +2008,8 @@ static Node* stmt() {
         suite_lambda_ctx = SUITE_CTX_STMT;
         suite_lambda_ended = false;
         Node* node = stmt_expr();
+        node->stmt_first = start;
+        node->stmt_last = token->prev;
         suite_lambda_ctx = saved_suite;
         expect_stmt_end("文");
         return node;

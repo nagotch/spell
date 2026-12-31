@@ -169,6 +169,11 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_codeaction.py"
 
+=== lsp-unused-return
+# 効果の無い式文にだけ警告し、修正案を適用すると消えること
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_unused_return.py"
+
 === lsp-codelens
 # def ごとの計算量の codeLens と内訳の表示
 --- script

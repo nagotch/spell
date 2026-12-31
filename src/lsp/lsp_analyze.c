@@ -124,6 +124,7 @@ static void build_diagnostics(CheckResult* res, const char* copy) {
         od->end_off = d->end;
     }
     lsp_merge_variable_diagnostics(res, copy);
+    lsp_merge_unused_results(res);
 }
 
 typedef struct {
@@ -166,10 +167,12 @@ static void analyze_child(const void* arg, int out_fd) {
         // 型検査が打ち切られても、集めた分は後段で診断に混ぜる
         lsp_check_variable_diagnostics(loaded, copy, lsp_doc_is_library(info));
         lsp_nav_collect_pre(loaded, copy, info);
+        lsp_collect_expression_statements(loaded, copy);
         error_capture_set_continue(true);
         typecheck(prog);
         error_capture_set_continue(false);
         lsp_sem_collect_uses(loaded);
+        lsp_judge_expression_statements(prog);
     }
     error_capture_end();
     static CheckResult res;
