@@ -39,7 +39,7 @@ for i in 3:
 if total == 0:
     pass
 total += 1
-memo def fib(n: int) -> int:
+#[memo] def fib(n: int) -> int:
     rw total
     def local(x):
         return "def fake(" + x

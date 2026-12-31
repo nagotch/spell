@@ -344,7 +344,7 @@ def store(a: [int], rw d: Dict<[int], int>, rw h: Heap<[int]>, rw q: Deque<[int]
         h.push(a)
         q.push_back(a)
 
-memo def best(a: [int], i: int) -> int:
+#[memo] def best(a: [int], i: int) -> int:
     if i >= a.len:
         return 0
     return max(a[i] + best(a, i + 2), best(a, i + 1))

@@ -304,12 +304,12 @@ if n == 0:
 4
 
 === s155-21
-# memo def のキャッシュはケースごとに捨てる（ケースの入力を読む memo）
+# `#[memo]` のキャッシュはケースごとに捨てる（ケースの入力を読む memo）
 --- run
 @@
 >> n
 a = in[n]
-memo def f(i: int) -> int:
+#[memo] def f(i: int) -> int:
     if i >= n:
         return 0
     return a[i] + f(i + 1)

@@ -576,7 +576,7 @@ def main() { f = (n: int) => f(n); return 0; }
 --- error noeol
 def main() { f = (n: int) => g(n); g = (n: int) => f(n); return 0; }
 --- message
-相互再帰はトップレベルの def / memo def で書いてください
+相互再帰はトップレベルの def で書いてください（`#[memo]`も付けられます）
 
 === s196-5
 --- error noeol
@@ -604,7 +604,7 @@ def main() { def f() {} def f() {} }
 
 === s196-9
 --- error noeol
-def main() { memo def f() { return 1; } }
+def main() { #[memo] def f() { return 1; } }
 --- message
 トップレベルの関数にだけ付けられます
 
@@ -641,7 +641,7 @@ def outer() -> int {
 }
 def main() { return outer(); }
 --- message
-相互再帰はトップレベルの def / memo def で書いてください
+相互再帰はトップレベルの def で書いてください（`#[memo]`も付けられます）
 
 === s170-4
 --- error noeol
@@ -689,7 +689,7 @@ def outer() -> int:
 def main():
     return outer()
 --- message
-相互再帰はトップレベルの def / memo def で書いてください
+相互再帰はトップレベルの def で書いてください（`#[memo]`も付けられます）
 
 === s170-8
 --- error noeol

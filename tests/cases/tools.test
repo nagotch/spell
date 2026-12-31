@@ -184,6 +184,11 @@ nasm2gas.py（アセンブリ提出の変換）の検査
 --- script
 "$PYTHON" "$TESTS/tools/test_lsp_navigation.py"
 
+=== lsp-attr
+# 属性 `#[...]`（`#[memo]` など）の付いた定義の診断・アウトライン・色付け・補完・参照
+--- script
+"$PYTHON" "$TESTS/tools/test_lsp_attr.py"
+
 === lsp-symbols
 # ドキュメントシンボル（型エラーや入力途中でもアウトラインを返す）
 --- script

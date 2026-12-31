@@ -1,8 +1,8 @@
 === s163-1
-# memo def の誤りはコンパイルエラー。ハッシュできない
+# `#[memo]` の誤りはコンパイルエラー。ハッシュできない
 # 引数型、メソッドへの付与、注釈なし戻り値が int 以外に推論される形
 --- error noeol
-memo def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1: 2}); }
+#[memo] def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1: 2}); }
 --- message
 ハッシュできないため、キャッシュのキーに使えません
 
@@ -10,30 +10,30 @@ memo def f(d: Dict<int, int>) -> int { return d.len; } def main() { return f({1:
 # inf は memo の引数の型として受け付けない
 # （以前は memo 側だけ通って内部 Dict で落ちた）
 --- error noeol
-memo def f(x: inf) -> int { return 1; } def main() { return f(INF); }
+#[memo] def f(x: inf) -> int { return 1; } def main() { return f(INF); }
 --- message
 ハッシュできないため、キャッシュのキーに使えません
 
 === s163-3
 --- error noeol
-class C { memo def f(self, n: int) -> int { return n; } } def main() { return 0; }
+class C { #[memo] def f(self, n: int) -> int { return n; } } def main() { return 0; }
 --- message
 メソッドには付けられません
 
 === s163-4
 --- error noeol
-memo def f(s: str) { return s + "!"; } def main() { print(f("hi")); return 0; }
+#[memo] def f(s: str) { return s + "!"; } def main() { print(f("hi")); return 0; }
 --- message
 戻り値の型を注釈してください
 
 === s163-5
-# memo def（自動メモ化）。注釈なしの fib（引数・戻り値は
+# `#[memo]`（自動メモ化）。注釈なしの fib（引数・戻り値は
 # int 既定）、複数引数、str 引数、タプル引数、引数なし、void、
 # 副作用が2回目以降は実行されないこと、配列・str 戻り値が
 # 呼び出し側の書き換えで汚れないこと、`memo` を変数名・関数名に
 # 使う既存の形が壊れないこと
 --- run
-memo def fib(n):
+#[memo] def fib(n):
     if n < 2:
         return n
     return fib(n - 1) + fib(n - 2)
@@ -46,7 +46,7 @@ memo def fib(n):
 
 === s163-6
 --- run
-memo def f(a, b):
+#[memo] def f(a, b):
     return a * 100 + b
 << f(1, 2) f(1, 2) f(2, 1)
 
@@ -55,7 +55,7 @@ memo def f(a, b):
 
 === s163-7
 --- run
-memo def f(s: str) -> int:
+#[memo] def f(s: str) -> int:
     return s.len
 << f("hello") f("hello") f("hi")
 
@@ -64,7 +64,7 @@ memo def f(s: str) -> int:
 
 === s163-8
 --- run
-memo def f(p: (int, int)) -> int:
+#[memo] def f(p: (int, int)) -> int:
     x, y = p
     return x * 10 + y
 << f((1, 2)) f((1, 2))
@@ -75,7 +75,7 @@ memo def f(p: (int, int)) -> int:
 === s163-9
 --- run
 calls = 0
-memo def f() -> int:
+#[memo] def f() -> int:
     rw calls
     calls += 1
     return 42
@@ -87,7 +87,7 @@ memo def f() -> int:
 === s163-10
 --- run
 calls = 0
-memo def visit(n) -> void:
+#[memo] def visit(n) -> void:
     rw calls
     calls += 1
     << n
@@ -103,7 +103,7 @@ visit(4)
 
 === s163-11
 --- run
-memo def f(n) -> [int]:
+#[memo] def f(n) -> [int]:
     return [n, n + 1]
 a = f(5)
 a[0] = 99
@@ -114,7 +114,7 @@ a[0] = 99
 
 === s163-12
 --- run
-memo def f(s: str) -> str:
+#[memo] def f(s: str) -> str:
     return s + "!"
 a = f("hi")
 a[0] = "X"
@@ -153,7 +153,7 @@ def memo(x: int) -> int:
 # （副作用のある __hash__ の呼び出し回数で固定: ミスは探査+格納で
 # 2回、ヒットは1回）
 --- run
-memo def f(b: bool) -> int:
+#[memo] def f(b: bool) -> int:
     if b:
         return 1
     return 0
@@ -164,9 +164,9 @@ memo def f(b: bool) -> int:
 
 === s163-16
 --- run
-memo def g(x: mint99) -> int:
+#[memo] def g(x: mint99) -> int:
     return x.val() * 2
-memo def h(x: frac) -> int:
+#[memo] def h(x: frac) -> int:
     return x.num()
 << g(mint99(5)) g(mint99(5)) h(1//2) h(2//4)
 
@@ -178,7 +178,7 @@ memo def h(x: frac) -> int:
 def __memo_impl_f_0(n: int) -> int:
     return 99
 __memo_cache_f_1 = 7
-memo def f(n: int) -> int:
+#[memo] def f(n: int) -> int:
     return n + 1
 << f(3) f(3) __memo_impl_f_0(0) __memo_cache_f_1
 
@@ -194,7 +194,7 @@ class K {
     def __hash__(ro self) -> int { rw hash_calls; hash_calls += 1; return self.x; }
     def __eq__(ro self, o: K) -> bool { return self.x == o.x; }
 }
-memo def f(k: K) -> int:
+#[memo] def f(k: K) -> int:
     return k.x * 10
 << f(K(1)) hash_calls
 << f(K(1)) hash_calls
@@ -204,4 +204,274 @@ memo def f(k: K) -> int:
 10 2
 10 3
 20 5
+
+=== attr-memo-def-and-colon
+# `#[memo]` は `def` にも省略形にも付き、属性は同じ行でも前の行でもよい。
+# どの形でもキャッシュが効く（指数時間だと終わらない大きさで確かめる）
+--- run
+#[memo] def a(n):
+    if n < 2:
+        return n
+    return a(n - 1) + a(n - 2)
+#[memo]
+def b(n):
+    if n < 2:
+        return n
+    return b(n - 1) + b(n - 2)
+#[memo] :c(n):
+    if n < 2:
+        return n
+    return c(n - 1) + c(n - 2)
+#[memo]
+:d(n):
+    if n < 2:
+        return n
+    return d(n - 1) + d(n - 2)
+#[memo] : def e(n):
+    if n < 2:
+        return n
+    return e(n - 1) + e(n - 2)
+#[memo]
+# 属性と定義の間のコメントと空行
+
+: def f(n) -> int { return n if n < 2 else f(n - 1) + f(n - 2); }
+#[memo]:g(n): return n if n < 2 else g(n - 1) + g(n - 2)
+<< a(80) b(80) c(80)
+<< d(80) e(80) f(80) g(80)
+
+--- out
+23416728348467685 23416728348467685 23416728348467685
+23416728348467685 23416728348467685 23416728348467685 23416728348467685
+
+=== attr-colon-without-memo
+# `#[memo]` 以外の属性の後ろにも省略形を書ける
+--- run
+#[inline]
+:sq(x):
+    return x * x
+#[inline] :twice(x): return x * 2
+#[doc("Add one.")]
+: def inc(x):
+    return x + 1
+#[cfg(not(debug))]
+:mode(): return "submit"
+#[cfg(debug)]
+:mode(): return "debug"
+print(sq(3), twice(4), inc(5), mode())
+
+--- out
+9 8 6 submit
+
+=== attr-memo-combined
+# 他の属性と順序を問わず組み合わせられる。本体はキーごとに1回だけ走る
+--- run
+#[inline]
+#[memo]
+def a(x: int) -> int:
+    print("a", x)
+    return x + 1
+#[memo] #[inline] :b(x):
+    print("b", x)
+    return x + 2
+#[doc("""
+  三重引用符の説明
+""")]
+#[memo]
+#[inline]
+:c(x):
+    print("c", x)
+    return x + 3
+#[cfg(not(debug))]
+#[memo]
+:d(x):
+    print("d", x)
+    return x + 4
+#[memo]
+#[cfg(debug)]
+def d(x: int) -> int:
+    return 0
+for _ in 2:
+    p = a(1)
+    q = b(1)
+    r = c(1)
+    s = d(1)
+    print(p, q, r, s)
+
+--- out
+a 1
+b 1
+c 1
+d 1
+2 3 4 5
+2 3 4 5
+
+=== attr-memo-name-as-variable
+# `memo` は通常の識別子。`#[memo]` の関数と同じプログラムで変数に使える
+--- run
+memo = [0; 3]
+memo[1] = 2
+#[memo] :f(n):
+    return n * 10
+def g(memo: int) -> int:
+    memo: int = memo + 1
+    return memo
+memo[2] = f(3)
+print(memo, g(4))
+
+--- out
+0 2 30 5
+
+=== attr-memo-def-removed
+--- error
+memo def f(n):
+    return n
+--- message
+`memo def`は廃止されました。`#[memo] def f(...)`のように`#[memo]`属性を使ってください
+
+=== attr-memo-colon-removed
+--- error
+memo :fib(n):
+    return n
+--- message
+`memo :f(...)`は廃止されました。`#[memo] :fib(...)`のように`#[memo]`属性を使ってください
+
+=== attr-memo-colon-compact-removed
+--- error
+memo:fib(n):
+    return n
+--- message
+`memo :f(...)`は廃止されました
+
+=== attr-memo-def-after-attribute-removed
+--- error
+#[inline]
+memo def f(n):
+    return n
+--- message
+`memo def`は廃止されました。`#[memo] def f(...)`のように`#[memo]`属性を使ってください
+
+=== attr-memo-def-after-doc-removed
+--- error
+#[doc("d")]
+memo def f(n):
+    return n
+--- message
+`memo def`は廃止されました
+
+=== attr-memo-colon-removed-in-method
+--- error
+class C:
+    x: int
+    memo :f(self):
+        return 1
+--- message
+`memo :f(...)`は廃止されました。`#[memo]`はトップレベルの関数にだけ付けられ、メソッドには付けられません
+
+=== attr-memo-def-removed-in-block
+--- error
+if true:
+    memo def f(n):
+        return n
+--- message
+`memo def`は廃止されました。`#[memo]`はトップレベルの関数にだけ付けられます
+
+=== attr-memo-colon-removed-in-block
+--- error
+def main():
+    memo :f(n):
+        return n
+--- message
+`memo :f(...)`は廃止されました。`#[memo]`はトップレベルの関数にだけ付けられます
+
+=== attr-memo-method
+--- error
+class C:
+    x: int
+    #[memo]
+    def f(self):
+        return 1
+--- message
+`#[memo]`はメソッドには付けられません。トップレベルの関数にだけ付けられます
+
+=== attr-memo-method-braces
+--- error noeol
+class C { x: int; #[inline] #[memo] def f(self) -> int { return 1; } }
+--- message
+`#[memo]`はメソッドには付けられません
+
+=== attr-memo-field
+--- error
+class C:
+    #[memo] x: int
+--- message
+`#[memo]`はクラスのメンバには付けられません
+
+=== attr-memo-class
+--- error
+#[memo]
+class C:
+    x: int
+--- message
+`#[memo]`はトップレベルの関数にだけ付けられます
+
+=== attr-memo-value-class
+--- error
+#[memo] value class C:
+    x: int
+--- message
+`#[memo]`はトップレベルの関数にだけ付けられます
+
+=== attr-memo-enum
+--- error
+#[memo]
+enum E: A | B
+--- message
+`#[memo]`はトップレベルの関数にだけ付けられます
+
+=== attr-memo-statement
+--- error
+#[memo]
+x = 1
+--- message
+`#[memo]`はトップレベルの関数にだけ付けられます
+
+=== attr-memo-end-of-file
+--- error
+#[memo]
+--- message
+`#[memo]`はトップレベルの関数にだけ付けられます
+
+=== attr-memo-local-def
+--- error
+def main():
+    #[memo]
+    def f(n):
+        return n
+    print(f(1))
+--- message
+`#[memo]`はトップレベルの関数にだけ付けられます（ローカル def や文には付けられません）
+
+=== attr-memo-local-colon
+--- error
+def main():
+    #[memo] :f(n):
+        return n
+--- message
+`#[memo]`はトップレベルの関数にだけ付けられます（ローカル def や文には付けられません）
+
+=== attr-memo-local-def-in-top-block
+--- error noeol
+for i in 2 { #[inline] #[memo] def f(n) { return n; } }
+--- message
+`#[memo]`はトップレベルの関数にだけ付けられます（ローカル def や文には付けられません）
+
+=== attr-local-def-rejected
+--- error
+def main():
+    #[inline]
+    def f(n):
+        return n
+    print(f(1))
+--- message
+属性 `#[...]` はトップレベルの関数・クラスとメソッドにだけ付けられます
 

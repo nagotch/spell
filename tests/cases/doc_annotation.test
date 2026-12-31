@@ -14,7 +14,7 @@ We can write "quotes", #[cfg(debug)] and backslashes like \.
         return 1
 
 #[doc("")]
-memo def twice(x: int) -> int:
+#[memo] def twice(x: int) -> int:
     return x + x
 
 c = Counter()

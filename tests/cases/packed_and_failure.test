@@ -175,7 +175,7 @@ d = Dict<(int, int), int>()
 d[(3, 4)] = 5
 print(d[(3, 4)], (4, 3) in d)
 
-memo def paths(h: int, w: int) -> int:
+#[memo] def paths(h: int, w: int) -> int:
     if h == 0 or w == 0:
         return 1
     return paths(h - 1, w) + paths(h, w - 1)

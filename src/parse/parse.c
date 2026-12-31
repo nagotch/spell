@@ -4275,7 +4275,8 @@ static void class_member(Function** cur, Class* klass, int* offset) {
         ParsedAttrs attrs = parse_attrs();
         if (attrs.memo) {
             error_at(token_start(attrs.memo_tok), token_end(attrs.memo_tok),
-                     "`#[memo]`はメソッドやフィールドには付けられません。トップレベルの関数にだけ付けられます");
+                     "`#[memo]`は%sには付けられません。トップレベルの関数にだけ付けられます",
+                     token->kind == TK_KEYWORD && token->keyword == KW_DEF ? "メソッド" : "クラスのメンバ");
         }
         if (token->kind == TK_KEYWORD && token->keyword == KW_DEF) {
             Function* prev = *cur;

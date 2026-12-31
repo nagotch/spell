@@ -430,7 +430,7 @@ def main() {
 (21, 42)
 
 === s173-13
-# クロージャ捕捉・SegTree・Heap/Deque 矢印演算子・0引数 pop/peek・memo def・&param・未注釈再帰・非インラインタプル
+# クロージャ捕捉・SegTree・Heap/Deque 矢印演算子・0引数 pop/peek・`#[memo]`・&param・未注釈再帰・非インラインタプル
 --- run
 def make_closure(p: (int, int)) -> fn() -> (int, int) {
     f: fn() -> (int, int) = () => p;
@@ -441,7 +441,7 @@ def rec_unannot(n: int) {
     if (n > 0) { return rec_unannot(n - 1); }
     return (7, 8);
 }
-memo def fib_pair(p: (int, int)) -> (int, int) {
+#[memo] def fib_pair(p: (int, int)) -> (int, int) {
     a, b = p;
     if (a <= 0) { return (0, b); }
     r = fib_pair((a - 1, b));

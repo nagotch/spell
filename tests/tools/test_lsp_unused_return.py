@@ -31,7 +31,7 @@ VALUE = "式の値が使われていません"
 
 HEAD = """\
 g = 0
-memo def fib(n: int) -> int:
+#[memo] def fib(n: int) -> int:
     if n < 2:
         return n
     return fib(n - 1) + fib(n - 2)

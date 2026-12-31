@@ -751,7 +751,7 @@ value class BB:
     on: bool
     off: bool
 
-memo def ways(p: Pos2) -> int:
+#[memo] def ways(p: Pos2) -> int:
     if p.x == 0 or p.y == 0:
         return 1
     return ways(p - {1, 0}) + ways(p - {0, 1})
