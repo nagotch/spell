@@ -614,8 +614,11 @@ static void check_write_list(Function* fn, Node* n) {
             }
             break;
         case ND_MCALL:
+            // Heap・Set・Dict が要素を比べる・ハッシュする呼び出しは、self を
+            // 変えないメソッドなら `ro self` でなくても読み取り専用の値に呼べる
             if (n->func && n->left_child && n->left_child->type
-                    && n->func->param_borrow[0] != BORROW_RO) {
+                    && n->func->param_borrow[0] != BORROW_RO
+                    && !(fn->from_prelude && is_read_only_key_method(n->func))) {
                 Type* recv = n->left_child->type;
                 if (recv->kind == TY_CLASS || recv->kind == TY_ARRAY) {
                     reject_unmarked_write(fn, n->left_child, n);

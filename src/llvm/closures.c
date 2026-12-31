@@ -576,6 +576,15 @@ static void mark_scoped_lambdas(bool optimize) {
     }
 }
 
+bool closure_capture_escapes(Node* lambda, Capture* capture) {
+    if (capture->by_ref || !type_is_owned_class(capture->type)) {
+        return true;
+    }
+    // 値の複製と、呼び出し中だけの借用は捕捉元の寿命を延ばさない。
+    // フレーム内で使われるラムダは捕捉元のブロックを出ても残りうる。
+    return capture->borrowed && !lambda->closure_release;
+}
+
 static bool join(Targets* into, Targets from) {
     if (into->many || (!from.many && (!from.fn || from.fn == into->fn))) {
         return false;

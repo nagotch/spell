@@ -293,6 +293,11 @@ bool type_is_value_class(Type* type);
 bool type_is_scalar_value_class(Type* type);
 // 呼び出し中の受け手が指しうるため、要素の旧値を解放できない型か（effect.c）
 bool effect_scalar_slots_pinned(Type* type);
+// 解放ヘルパがピンを調べる型か（effect.c）。呼び出し中の受け手の実体になりうる
+bool effect_record_pinned(Type* type);
+// 要素の格納場所を `rw self` が借りうる型か（effect.c）。この型の配列は、
+// 伸びるときに古いブロックを解放しない
+bool effect_slot_borrowed(Type* elem);
 bool type_is_owned_class(Type* type);
 bool is_str_type(Type* t);
 // str 実体の共有数の位置（`_chars` の直後）と、解放しない str の共有数
@@ -709,11 +714,12 @@ typedef struct {
     long coeff[AFF_MAX_ATOMS];
 } AffForm;
 
-// ラムダ生成地点で落とす所有フラグの一覧。捕捉された
-// 保持変数（generation holder）のフラグスロットのオフセットを並べる
+// ラムダ生成地点で落とす可能性のある所有フラグ。複製か借用かは
+// 後段のクロージャ解析で確定する
 typedef struct GenClear GenClear;
 struct GenClear {
     int flag_off;
+    Capture* capture;
     GenClear* next;
 };
 
@@ -1037,6 +1043,9 @@ struct Node {
     // 無い func で受け手をその場で書き換え、受け手そのものを値にする
     // （`f().sorted` を複製なしの整列にする）。後段解析が付ける
     bool own_recv;
+    // ND_MCALL のときだけ使う: 呼び出し中に受け手の実体が解放されうるので、
+    // 抜けるまで解放を延ばす（effect.c が付ける）
+    bool pin_receiver;
     // Range analysis metadata survives comprehension reduction fusion.
     bool proof_comp_expr;
     bool proof_comp_iter;
@@ -1435,6 +1444,8 @@ struct Class {
     // class_decl がこの印で管理し、同名クラスの再定義を止める。
     // decl_tok は最初の宣言の名前トークン（行番号の併記用）
     bool declared;
+    // prelude で宣言したクラス
+    bool from_prelude;
     bool is_value;
     bool is_enum;
     EnumVariant* variants;

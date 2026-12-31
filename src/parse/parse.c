@@ -4076,6 +4076,7 @@ static void class_decl(Function** cur) {
         error_at(token_start(tok), token_end(tok), "クラス`%.*s`は既に定義されています", tok->len, tok->str);
     }
     klass->declared = true;
+    klass->from_prelude = spell_loading_prelude;
     klass->is_value = is_value;
     klass->decl_tok = tok;
     member_guard = NULL;

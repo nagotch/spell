@@ -1232,3 +1232,50 @@ match c:
 --- out
 blue
 
+=== key-dunders-without-ro-self
+# `__lt__` / `__hash__` が self を変えないなら、`ro self` でなくても
+# Heap・Set・Dict のキーに使える（OrderedSet と同じ）
+--- run
+value class K:
+    a: [int]
+    def first(ro self) -> int:
+        return self.a[0]
+    def __lt__(self, o: K) -> bool:
+        return self.first() < o.a[0]
+    def __eq__(self, o: K) -> bool:
+        return self.a == o.a
+    def __hash__(self) -> int:
+        return self.a.sum
+
+def main():
+    h = Heap<K>()
+    s = Set<K>()
+    d = Dict<K, int>()
+    os = OrderedSet<K>()
+    for x in [3, 1, 2, 1]:
+        h.push(K([x, 0]))
+        s.add(K([x, 0]))
+        d[K([x, 0])] += 1
+        os.add(K([x, 0]))
+    print(h.pop().a, h.len)
+    print(s.len, d[K([1, 0])], K([2, 0]) in s, os.len)
+--- out
+1 0 3
+3 2 true 3
+
+=== key-dunder-writing-self
+# self を書き換えるメソッドは、読み取り専用の値には呼べないまま
+--- error
+value class K:
+    a: [int]
+    def __hash__(self) -> int:
+        self.a.append(1)
+        return self.a[0]
+
+def main():
+    s = Set<K>()
+    s.add(K([1]))
+    print(s.len)
+--- message
+引数`key`の要素は書き換えられません
+

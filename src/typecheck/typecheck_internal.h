@@ -62,6 +62,15 @@ bool can_print_int_directly(Function* conversion);
 bool fn_body_checked(Function* fn);
 void rw_drop_analysis(Function* prog);
 bool rw_value_class_slot(Function* fn, int off, Type* type);
+// 上書き先の根の部分値が外へ出ないと分かれば、旧値を解放できる代入
+typedef struct IsolatedStore IsolatedStore;
+struct IsolatedStore {
+    Node* assign;
+    Node* root;
+    IsolatedStore* next;
+};
+// fn の本体を索引化し、解放できる代入に drop_old を付ける
+void gen_mark_isolated_stores(Function* fn, const IsolatedStore* stores);
 bool tok_in_src(Token* tok);
 bool tuple_inline_eligible(Type* t);
 Function* find_callable(Class* klass, char* name, int len);
@@ -161,6 +170,10 @@ void run_implicit_borrow_pass(Function* prog);
 void run_lastuse_move_pass(Function* prog);
 void drop_analysis(Function* prog);
 void property_analysis(Function* prog);
+// 利用者の比較・ハッシュのメソッドが self を変えないかを調べておく
+void key_method_analysis(Function* prog);
+// prelude が読み取り専用の値に呼んでよい、self を変えない比較・ハッシュのメソッドか
+bool is_read_only_key_method(const Function* fn);
 IntSet** taint_slots_of(Function* fn);
 bool iset_has(IntSet* s, int v);
 bool temp_is_producer(Node* e);

@@ -2357,3 +2357,51 @@ fast--debug stack=0 preload=0 indirect=2
 6 15 -4
 EXPECTED
 
+=== capture-copies-value-class-and-enum
+# 捕捉は作った時点の値。元の value class・Dict・Set・Deque・enum を後で
+# 書き換えても変わらない
+--- run
+enum E: A([int]) | B;
+
+value class P:
+    x: int
+    a: [int]
+
+def keep(f: fn(int) -> int, rw fs: [fn(int) -> int]):
+    fs.append(f)
+
+def main():
+    p = P(1, [1])
+    d = Dict<int, int>()
+    d[0] = 1
+    s = Set<int>()
+    s.add(1)
+    q = Deque<int>()
+    q <- 4
+    e = A([5])
+    ps = [P(3, [3])]
+    f = (i: int) => p.x * 100 + d[0] * 10 + p.a[0] + i
+    fs: [fn(int) -> int] = []
+    keep(i => s.len * 100 + q.len * 10 + ps[0].a[0] + i, fs)
+    def h(i: int) -> int:
+        match e:
+            case A(v):
+                return v[0] + p.x + i
+            case B:
+                return -1
+    def make() -> fn(int) -> int:
+        return (i: int) => d[0] * 10 + h(i)
+    m = make()
+    p.x = 2
+    p.a[0] = 9
+    d[0] = 2
+    s.add(2)
+    q <- 6
+    e = B
+    ps[0].a[0] = 9
+    print(f(0), fs[0](0), h(0), m(0))
+    print(p.x, d[0], s.len, q.len, ps[0].a[0])
+--- out
+111 113 6 16
+2 2 2 2 9
+

@@ -612,6 +612,7 @@ typedef struct {
     Function* fn;
     IntSet* drop_slots;     // この関数の終了時ドロップ対象スロット
     IntSet* taints;         // この関数の汚染スロット
+    IsolatedStore* isolated_stores; // 走査後に部分値を検査する代入
     Node* pins[32];
     int npins;
     // ピンが満杯で記録できなかった借用ループの本体を走査中である数。
@@ -728,6 +729,24 @@ static bool place_root_local_ok(AnnotScan* as, int off) {
         return false;
     }
     return !is_borrow_local(as->fn, off);
+}
+
+// 根が解放の対象になりうる代入を控える。部分値の検査は走査後にまとめて行う
+static void defer_isolated_store(AnnotScan* as, Node* assign, Node* root) {
+    if (!root->type) {
+        return;
+    }
+    bool eligible = root->type->kind == TY_ARRAY
+        ? iset_has(as->drop_slots, root->offset)
+        : type_is_value_class(root->type) && place_root_local_ok(as, root->offset);
+    if (!eligible) {
+        return;
+    }
+    IsolatedStore* s = malloc(sizeof(IsolatedStore));
+    s->assign = assign;
+    s->root = root;
+    s->next = as->isolated_stores;
+    as->isolated_stores = s;
 }
 
 // 配列クラス（array<T> / __array_ext<T, U> の実体）の書き換え可能な
@@ -1316,15 +1335,18 @@ static void annot_scan(Node* n, AnnotScan* as) {
                     n->drop_old = true;
                     n->drop_depth = array_depth(elem);
                 }
-            } else if (t->kind == ND_INDEX && type_is_value_class(elem)
+            } else if (type_is_value_class(elem)
                     && type_strict_equals(elem, n->right_child->type)) {
-                // 値クラスも、排他的に借りた配列が所有する要素なら解放できる。
+                // 排他的な配列借用か、部分値を外へ貸さないローカルの旧値を解放する。
                 bool has_member;
                 Node* root = place_chain_root(t, &has_member);
-                if (!has_member && root->kind == ND_LVAR && root->name
-                        && rw_owns_slot(as, root->offset) && !n->drop_veto
-                        && !root_drop_blocked(as, false, root->offset, NULL, 0)) {
-                    n->drop_old = true;
+                if (root->kind == ND_LVAR && root->name
+                        && !n->drop_veto && !root_drop_blocked(as, false, root->offset, NULL, 0)) {
+                    if (!has_member && t->kind == ND_INDEX && rw_owns_slot(as, root->offset)) {
+                        n->drop_old = true;
+                    } else {
+                        defer_isolated_store(as, n, root);
+                    }
                 }
             }
         }
@@ -1339,7 +1361,11 @@ static void annot_scan(Node* n, AnnotScan* as) {
         // 干渉は問わない。根の判定は代入と同じく無汚染をもって行う
         bool has_member;
         Node* root = place_chain_root(n->left_child, &has_member);
-        if (root && root->kind == ND_LVAR && root->name
+        Type* array = n->left_child->type;
+        if (array && effect_slot_borrowed(array->elem)) {
+            // `rw self` が古いブロックの要素の場所を指したままかもしれない
+            n->append_free_old = false;
+        } else if (root && root->kind == ND_LVAR && root->name
                 && root_drop_blocked(as, false, root->offset, NULL, 0)) {
             n->drop_veto = true;
             n->append_free_old = false;
@@ -3229,6 +3255,7 @@ void drop_analysis(Function* prog) {
         as.fn = fn;
         as.drop_slots = NULL;
         as.taints = taints;
+        as.isolated_stores = NULL;
         as.npins = 0;
         as.unpinned = 0;
         IntSet* counted = NULL;
@@ -3255,6 +3282,13 @@ void drop_analysis(Function* prog) {
         }
         iset_free(counted);
         annot_scan(fn->body, &as);
+        // annot_scan は木を書き換えるため、部分値の検査は走査後の木で行う
+        gen_mark_isolated_stores(fn, as.isolated_stores);
+        while (as.isolated_stores) {
+            IsolatedStore* s = as.isolated_stores;
+            as.isolated_stores = s->next;
+            free(s);
+        }
         // ブロック終了ドロップ: 候補のうち、この関数の
         // ドロップ対象スロットに残ったものだけを、そのブロックの
         // scope_drops として確定する。汚染・借用変数の veto は

@@ -1652,6 +1652,172 @@ def main():
 --- out
 4000040 99 1 4 2
 
+=== drop-lambda-capture-source
+# 値捕捉が元の Dict や Box の所有を奪わない。返したラムダは写しを読み続ける。
+--- run
+value class Box:
+    data: [int]
+
+def invoke(f: fn() -> int) -> int:
+    return f()
+
+def snapshot(ro original: Dict<int, int>) -> fn() -> int:
+    d = original
+    f = () => d[1]
+    d[1] = 9
+    return f
+
+def main():
+    d = Dict<int, int>()
+    for i in 20:
+        d[i] = i
+    box = Box([3; 32])
+    kept = snapshot(d)
+    total = 0
+    for i in 200000:
+        copy = d
+        b = box
+        total += invoke(() => copy[1] + b.data[0])
+    d[1] = 10
+    print(total, kept(), d[1])
+--- ulimit-v 65536
+--- out
+800000 1 10
+
+=== drop-map-dict-fill-elements
+# map が最初の要素で埋めた配列を上書きするとき、各要素の旧値を回収する。
+--- run
+def make(value: int) -> Dict<int, int>:
+    d = Dict<int, int>()
+    for i in 20:
+        d[i] = value + i
+    return d
+
+def main():
+    xs = [1, 2, 3]
+    total = 0
+    for i in 100000:
+        ds = xs.map(make)
+        ds[1][0] = 10
+        total += ds[0][0] + ds[1][0] + ds[2][0]
+    chained = 0
+    for i in 100000:
+        chained += xs.map(make)[i % 3][0]
+    print(total, chained, [].map(make).len)
+--- ulimit-v 65536
+--- out
+1400000 199999 0
+
+=== drop-array-value-class-overwrite
+# 配列から読んだ値は複製され、交換や上書きで別の要素を壊さない。
+--- run
+value class Box:
+    data: [int]
+
+def main():
+    a = [Box([1; 32]), Box([2; 32])]
+    total = 0
+    for i in 200000:
+        a[0], a[1] = a[1], a[0]
+        total += a[0].data[0] - a[1].data[0]
+        a[0] = a[1]
+        a[0].data[0] = 3
+        total += a[0].data[0] + a[1].data[0]
+        a[0].data[0] = 1
+        a[1].data[0] = 2
+    print(total)
+--- ulimit-v 65536
+--- out
+1000000
+
+=== drop-row-exchange-value-class-overwrite
+# 同じ配列の行を入れ替える関数でも、要素を上書きした旧値を回収する。
+--- run
+value class Item:
+    data: [int]
+
+def main():
+    xs = [[Item([0; 128])], [Item([1; 128])]]
+    for i in 300000:
+        xs[0][0] = Item([i; 128])
+    xs[0], xs[1] = xs[1], xs[0]
+    for i in 300000:
+        xs[0][0] = Item([i + 1; 128])
+    print(xs[0][0].data[0], xs[1][0].data[0])
+--- ulimit-v 65536
+--- out
+300000 299999
+
+=== drop-nested-value-class-copies
+# 入れ子を持つ複製と、フィールドから作った複製を別々に回収する。
+--- run
+value class Inner:
+    data: [int]
+
+value class Outer:
+    child: Inner
+
+def make(value: int) -> Outer:
+    return Outer(Inner([value; 128]))
+
+def main():
+    original = make(2)
+    total = 0
+    for i in 300000:
+        outer = original
+        inner = outer.child
+        inner.data[0] = i % 7
+        total += inner.data[0] + outer.child.data[0]
+    print(total, original.child.data[0])
+--- ulimit-v 65536
+--- out
+1499997 2
+
+=== drop-value-class-field-overwrite
+# フィールドの旧値を回収し、コピー元が変更されないことを確かめる。
+--- run
+value class Inner:
+    data: [int]
+
+value class Outer:
+    child: Inner
+
+def main():
+    box = Outer(Inner([1; 128]))
+    source = Inner([2; 128])
+    total = 0
+    for i in 300000:
+        box.child = source
+        box.child.data[0] = 3
+        total += box.child.data[0] + source.data[0]
+    print(total)
+--- ulimit-v 65536
+--- out
+1500000
+
+=== drop-value-class-field-borrow-order
+# 引数の評価で同じフィールドを上書きしても、評価済みの受け手は生きている。
+--- run
+value class Inner:
+    data: [int]
+
+    def read_after(ro self, added: int) -> int:
+        return self.data[0] + added
+
+value class Outer:
+    child: Inner
+
+def replace(rw box: Outer) -> int:
+    box.child = Inner([99; 32])
+    filler = Inner([50; 32])
+    return filler.data[0]
+
+def main():
+    box = Outer(Inner([3; 32]))
+    print(box.child.read_after(replace(box)), box.child.data[0])
+--- out
+53 99
+
 === drop-pos2-container-elements
 # 配列代入・Deque のスロット再利用・Dict のヒットと上書き・Set の破棄
 --- run
@@ -1758,4 +1924,155 @@ def main():
 56 9
 1055 77
 132 77
+
+=== drop-receiver-release-during-call
+# 受け手の要素が呼び出し中に pop・付け替えで外されても、self は呼んだ時の
+# 実体を指し続ける（解放は呼び出しから抜けるまで延ばす）
+--- run
+value class V:
+    xs: [int]
+    def pop_self(self) -> int:
+        rw glob
+        glob.pop()
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def pop_rw(rw self) -> int:
+        rw glob
+        glob.pop()
+        junk = [V([55]); 4]
+        self.xs[0] += 100
+        return self.xs[0] + junk[0].xs[0]
+
+    def take_pop(self) -> int:
+        rw glob
+        x = glob.pop()
+        x.xs[0] = 1000
+        junk = [V([55]); 4]
+        return self.xs[0] + x.xs[0] + junk[0].xs[0]
+
+    def reassign(self) -> int:
+        rw glob
+        glob = [V([0])]
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def reassign_row(self) -> int:
+        rw grid
+        grid[0] = [V([9])]
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def owner(ro self, rw g: [V]) -> int:
+        g.pop()
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def with_arg(self, n: int) -> int:
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0] + n
+
+    #[property]
+    def first(self) -> int:
+        rw glob
+        glob.pop()
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+    def nested(self, depth: int) -> int:
+        rw glob
+        if depth > 0:
+            return glob[1].nested(depth - 1) + self.xs[0]
+        glob.pop()
+        junk = [V([55]); 4]
+        return self.xs[0] + junk[0].xs[0]
+
+value class M:
+    d: Dict<int, int>
+    def get(self) -> int:
+        rw maps
+        maps.pop()
+        return self.d[1]
+
+def mk(x: int) -> M:
+    d = Dict<int, int>()
+    d[1] = x
+    return M(d)
+
+glob = [V([1]), V([3])]
+grid = [[V([1])], [V([2])]]
+maps = [mk(1), mk(2)]
+
+def reset():
+    rw glob
+    glob = [V([1]), V([3])]
+
+def pop_it(rw g: [V]) -> int:
+    g.pop()
+    return 0
+
+def main():
+    rw glob
+    reset()
+    print(glob[1].pop_self(), glob.len)
+    reset()
+    print(glob[1].pop_rw(), glob.len, glob[0].xs)
+    reset()
+    print(glob[1].take_pop(), glob.len)
+    reset()
+    print(glob[1].reassign(), glob.len)
+    print(grid[0][0].reassign_row(), grid[0][0].xs)
+    g = [V([1]), V([3])]
+    print(g[1].owner(g), g.len)
+    g = [V([1]), V([3])]
+    print(g[1].with_arg(pop_it(g)), g.len)
+    reset()
+    print(glob[1].first, glob.len)
+    reset()
+    print(glob[1].nested(2), glob.len)
+    print(maps[1].get(), maps.len)
+--- out
+58 1
+158 1 1
+1058 1
+58 1
+56 9
+58 1
+58 1
+58 1
+64 1
+2 1
+
+=== drop-receiver-slot-survives-grow
+# `rw self` は要素の格納場所を指すので、呼び出し中に配列が伸びても古い
+# ブロックを解放しない
+--- run
+value class V:
+    xs: [int]
+    def grow(rw self) -> int:
+        rw nodes
+        for i in 100:
+            nodes.append(V([i]))
+        self.xs.append(7)
+        return self.xs.len
+
+value class N:
+    k: int
+    def grow(rw self) -> int:
+        rw ns
+        for i in 100:
+            ns.append(N(i))
+        self.k += 7
+        return self.k
+
+nodes = [V([1, 2])]
+ns = [N(1)]
+
+def main():
+    rw nodes, ns
+    print(nodes[0].grow(), nodes[0].xs, nodes.len)
+    print(ns[0].grow(), ns[0].k, ns.len)
+--- out
+3 1 2 7 101
+8 8 101
 
