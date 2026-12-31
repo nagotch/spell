@@ -2,6 +2,7 @@
 """計算量の codeLens。
 
 `def` ごとに最悪計算量の要約を出し、内訳はコマンドで見られる。
+トップレベル実行文のある文書には、ファイル全体の要約も出す。
 """
 import sys
 from pathlib import Path
@@ -42,6 +43,39 @@ def main():
 """
 
 UNKNOWN = "計算量は未推定（呼び出しがなく引数の型が決まりません）"
+
+
+# ファイル全体の lens。(本文, [(行, 列, 見出し)])。行と列は 0 始まり
+FILE_CASES = {
+    # トップレベル直書きのみ
+    "top": (">> n\ni@n:\n    j@n:\n        print(i + j)\n",
+            [(0, 0, "全体: 最悪 O(B(stdin) + n^2)")]),
+    # def と混在: def の lens に加え、最初のトップレベル文の行に全体
+    "mixed": ("# 😀 日本語の行\ndef work(n: int):\n    for i in n:\n        print(i)\n\n"
+              ">> n\nfor _ in n:\n    work(n)\n",
+              [(1, 4, "最悪 O(n)"), (5, 0, "全体: 最悪 O(B(stdin) + n^2)")]),
+    # 定義より前のトップレベル文と、字下げしたブロックの中の文
+    "before": ("a()\ndef a():\n    print(1)\n",
+               [(0, 0, "全体: 最悪 O(1)"), (1, 4, "最悪 O(1)")]),
+    "brace": ("def a():\n    print(1)\n{\n    a()\n}\n",
+              [(0, 4, "最悪 O(1)"), (3, 4, "全体: 最悪 O(1)")]),
+    # def main だけなら、main の lens が全体を表すので重ねない
+    "main only": ("def main():\n    >> n\n    for i in n:\n        print(i)\n",
+                  [(0, 4, "最悪 O(B(stdin) + n)")]),
+    "main and global": ("LIMIT = 3\ndef main():\n    for i in LIMIT:\n        print(i)\n",
+                        [(0, 0, "全体: 最悪 O(1)"), (1, 4, "最悪 O(1)")]),
+    # 定義だけのファイルには出さない
+    "library": ("import std.ds\ntype V = [int]\nenum E:\n    | A | B\n"
+                "value class P:\n    x: int\ndef f(n: int):\n    return n\n",
+                [(6, 4, "最悪 O(1)")]),
+    "comments only": ("# 何も実行しない\n", []),
+    # `@@` の上は 1 ケース分、全体はケース数を掛ける
+    "testcase": ("@@\nn = in\nfor i in n:\n    print(i)\n",
+                 [(0, 0, "ケースごと: 最悪 O(B(stdin) + n)"),
+                  (0, 0, "全体: 最悪 O(B(stdin) + in@1 * n)")]),
+    "unknown": ("f = x => x + 1\nprint(f(1))\n",
+                [(0, 0, "全体: 未推定 / 既知部分 O(1)")]),
+}
 
 
 def lenses(client, uri):
@@ -99,5 +133,34 @@ for encoding in ("utf-8", "utf-16"):
         assert client.wait_diagnostics(URI)["diagnostics"]
         assert any(l["command"]["title"] == "最悪 O(n^2)" for l in lenses(client, URI))
         assert lenses(client, "file:///tmp/none.sp") == []
+
+for encoding in ("utf-8", "utf-16"):
+    with LspClient([encoding]) as client:
+        for index, (name, (source, expected)) in enumerate(FILE_CASES.items()):
+            uri = f"file:///tmp/spell-lsp-codelens-{index}.sp"
+            client.open_and_check(uri, source)
+            found = lenses(client, uri)
+            got = sorted((l["range"]["start"]["line"], l["range"]["start"]["character"],
+                          l["command"]["title"]) for l in found)
+            assert got == sorted(expected), (name, got)
+            for lens in found:
+                _, line, detail = lens["command"]["arguments"]
+                assert line == lens["range"]["start"]["line"]
+                if lens["command"]["title"].startswith("全体"):
+                    assert detail.startswith("ファイル全体の計算量"), (name, detail)
+                    assert "プログラム全体の" in detail and "時間 (2 sec" in detail, (name, detail)
+        # 内訳には、トップレベルから呼ぶ関数の本体も出る
+        uri = "file:///tmp/spell-lsp-codelens-detail.sp"
+        source = FILE_CASES["mixed"][0]
+        client.open_and_check(uri, source)
+        command = next(l["command"] for l in lenses(client, uri)
+                       if l["command"]["title"].startswith("全体"))
+        detail = command["arguments"][2]
+        assert "O(B(stdin) + n^2) プログラム全体の最悪時間計算量" in detail, detail
+        assert "呼び出し先 work の本体: 最悪 O(n)" in detail, detail
+        client.request("workspace/executeCommand", {
+            "command": "spell.showComplexity", "arguments": command["arguments"]})
+        shown = [n for n in client.notifications if n.get("method") == "window/showMessage"]
+        assert shown[-1]["params"]["message"] == detail
 
 print("lsp codelens: passed")

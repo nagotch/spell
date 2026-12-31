@@ -2232,7 +2232,17 @@ static void print_limits(FILE* out, const Analysis* a, const Bound* cost) {
     fputs("  メモリは配列・辞書の実行中の確保量を合算（[0]*n の 1024 MiB 上限は n≈1.34e8、安全上限 n<=1.0e8。解放、スタック、I/O バッファは計算外）。\n", out);
 }
 
-void report_complexity_to(FILE* out, Function* prog, Function* only) {
+static void print_notes(FILE* out, const Analysis* a) {
+    for (Note* p = a->notes; p; p = p->next) {
+        if (p->line > 0) fprintf(out, "  %d行 ", p->line);
+        else fprintf(out, "  ");
+        fprintf(out, "%s\n", p->text);
+    }
+}
+
+// only が NULL ならプログラム全体。summary があれば、全体の要約を 1 行で書き、
+// out の内訳には記録した項目を省かず出す（言語サーバー向け）
+static void report(FILE* out, Function* prog, Function* only, char* summary, size_t size) {
     bool custom_putchar = false;
     for (Function* fn = prog; fn; fn = fn->next) {
         if (!fn->from_prelude && !fn->klass && named(fn->name, fn->len, "putchar")) {
@@ -2281,14 +2291,19 @@ void report_complexity_to(FILE* out, Function* prog, Function* only) {
                 : a.has_amortized
                     ? "プログラム全体の時間計算量（期待・償却を含む）"
                     : "プログラム全体の最悪時間計算量";
-            fprintf(out, "O(%s) %s\n", same(cost, &zero) ? "1" : cost->text, label);
+            const char* total = same(cost, &zero) ? "1" : cost->text;
+            fprintf(out, "O(%s) %s\n", total, label);
             print_limits(out, &a, cost);
-            for (Note* p = a.notes; p; p = p->next) {
+            if (summary) {
+                snprintf(summary, size, a.unknowns ? "全体: 未推定 / 既知部分 O(%s)"
+                        : a.has_amortized ? "全体: O(%s)（期待・償却を含む）" : "全体: 最悪 O(%s)", total);
+                print_notes(out, &a);
+            } else for (Note* p = a.notes; p; p = p->next) {
                 if (!strstr(p->text, "蓄積:")) continue;
                 if (p->line > 0) fprintf(out, "  %d行 %s\n", p->line, p->text);
                 else fprintf(out, "  %s\n", p->text);
             }
-            if (a.unknowns) {
+            if (a.unknowns && !summary) {
                 unsigned shown = 0, hidden = 0;
                 for (Note* p = a.notes; p; p = p->next) {
                     if (!strstr(p->text, "未推定:")) continue;
@@ -2309,11 +2324,7 @@ void report_complexity_to(FILE* out, Function* prog, Function* only) {
             if (fn->name_tok) fprintf(out, "（%d行）", fn->name_tok->line);
             if (a.unknowns) fprintf(out, "  全体は未推定 / 既知部分 O(%s)\n", cost->text);
             else fprintf(out, "  最悪 O(%s)\n", cost->text);
-            for (Note* p = a.notes; p; p = p->next) {
-                if (p->line > 0) fprintf(out, "  %d行 ", p->line);
-                else fprintf(out, "  ");
-                fprintf(out, "%s\n", p->text);
-            }
+            print_notes(out, &a);
         }
         while (a.allocations) {
             Allocation* p = a.allocations;
@@ -2321,6 +2332,14 @@ void report_complexity_to(FILE* out, Function* prog, Function* only) {
             free(p);
         }
     }
+}
+
+void report_complexity_to(FILE* out, Function* prog, Function* only) {
+    report(out, prog, only, NULL, 0);
+}
+
+void report_program_complexity_to(FILE* out, Function* prog, char* summary, size_t size) {
+    report(out, prog, NULL, summary, size);
 }
 
 void report_complexity(Function* prog) {

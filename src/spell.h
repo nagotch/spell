@@ -1499,6 +1499,9 @@ const char* spell_module_display_name(const char* path);
 
 void report_complexity(Function* prog);
 void report_complexity_to(FILE* out, Function* prog, Function* only);
+// プログラム全体の見積もり。summary に `全体: 最悪 O(...)` などの 1 行を書き、
+// out には全体の行・目安と内訳を出す。入口が無ければ summary は変えない
+void report_program_complexity_to(FILE* out, Function* prog, char* summary, size_t size);
 
 Node* create_node(NodeKind kind);
 Node* create_number_node(long num);

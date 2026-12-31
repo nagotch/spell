@@ -629,7 +629,12 @@ static void emit_lenses(Function* whole, Function* user, const LspSemToken* toke
         target->len = len;
         if (!report) continue;
         done[start] = 1;
-        write_lens(start, f->name_tok->len, summary, summary_len, report);
+        // `@@` の上の見積もりは 1 ケース分。ファイル全体の lens と区別する
+        Buf title = {0};
+        if (f->len == 16 && !memcmp(f->name, "__spell_testcase", 16)) buf_adds(&title, "ケースごと: ");
+        buf_addn(&title, summary, summary_len);
+        write_lens(start, f->name_tok->len, title.data, title.len, report);
+        free(title.data);
         free(report);
     }
     const char* unknown = "計算量は未推定（呼び出しがなく引数の型が決まりません）";
@@ -640,6 +645,61 @@ static void emit_lenses(Function* whole, Function* user, const LspSemToken* toke
         write_lens((long)t->offset, t->len, unknown, (long)strlen(unknown), unknown);
     }
     free(done);
+}
+
+// ---- ファイル全体の codeLens ----
+
+static unsigned find_budget;
+
+// list の中で、文書内を指すトークンの最も前の位置を *first に入れる
+static void first_offset(const Node* list, long* first, unsigned depth) {
+    if (depth >= 128) return;
+    for (const Node* n = list; n && find_budget; n = n->next) {
+        --find_budget;
+        if (n->tok && ptr_in_text(n->tok->str)) {
+            long at = (long)((uintptr_t)n->tok->str - (uintptr_t)sym_text);
+            if (*first < 0 || at < *first) *first = at;
+        }
+        const Node* children[] = {n->left_child, n->right_child, n->cond, n->then,
+            n->els, n->init, n->inc, n->body,
+            n->args == n->right_child ? NULL : n->args, n->named_args};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            first_offset(children[i], first, depth + 1);
+        }
+    }
+}
+
+// この文書のトップレベル実行文のうち、最初のものがある位置。定義だけなら -1。
+// トップレベル文は、`def main` の有無で main か __spell_init にまとまる
+static long first_statement(Function* user) {
+    long first = -1;
+    find_budget = 100000;
+    for (Function* f = user; f; f = f->next) {
+        bool entry = (f->len == 4 && !memcmp(f->name, "main", 4))
+            || (f->len == 12 && !memcmp(f->name, "__spell_init", 12));
+        if (f->is_script && entry && f->body && f->body->kind == ND_BLOCK) {
+            first_offset(f->body->body, &first, 0);
+        }
+    }
+    return first;
+}
+
+// トップレベル実行文があれば、その最初の行にファイル全体の見積もりを出す
+static void emit_file_lens(Function* whole, long at) {
+    if (at < 0) return;
+    char summary[1024] = "";
+    char* report = NULL;
+    size_t len = 0;
+    FILE* out = open_memstream(&report, &len);
+    fputs("ファイル全体の計算量（トップレベル文と、そこから呼ぶ関数）\n", out);
+    report_program_complexity_to(out, whole, summary, sizeof(summary));
+    fclose(out);
+    if (*summary) {
+        while (at && sym_text[at - 1] != '\n') at--;
+        while (sym_text[at] == ' ' || sym_text[at] == '\t') at++;
+        write_lens(at, utf8_seq_len(sym_text + at), summary, (long)strlen(summary), report);
+    }
+    free(report);
 }
 
 void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
@@ -664,6 +724,7 @@ void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
     // 返せるよう、最後に 1 関数ずつ書き足す
     emit_complexity(whole);
     emit_lenses(whole, user, tokens, ntokens);
+    emit_file_lens(whole, first_statement(user));
 }
 
 // ===== ホバー（親プロセス側） =====

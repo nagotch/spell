@@ -89,7 +89,7 @@ cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブ�
   <tr><td>意味ハイライト</td><td>クラス・関数・メソッド・引数・変数・フィールドの色分け</td></tr>
   <tr><td>インレイヒント</td><td><code>rw</code> 渡しになる引数に <code>rw</code>。推論型は設定で有効にする</td></tr>
   <tr><td>修正案（quickfix）</td><td><code>rw</code> の追加、<code>a := a</code> の挿入、綴り候補への置き換え、未使用変数の <code>_</code> 始まりへの改名</td></tr>
-  <tr><td>計算量（codeLens）</td><td>各 <code>def</code> の上に最悪計算量。実行すると内訳を表示する</td></tr>
+  <tr><td>計算量（codeLens）</td><td>各 <code>def</code> の上と、トップレベル実行文の先頭行（ファイル全体）に最悪計算量。実行すると内訳を表示する</td></tr>
   <tr><td>定義ジャンプ</td><td>利用者のコード、import したモジュール、<code>prelude.sp</code> と <code>std/</code> の定義</td></tr>
   <tr><td>ハイライト・参照・改名</td><td>開いているファイルの中の同じ名前（同じ解決先）</td></tr>
   <tr><td>ドキュメントシンボル</td><td>関数・クラス・メソッド・enum・グローバルのアウトライン</td></tr>
@@ -102,6 +102,25 @@ cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブ�
   既定では <code>rw</code> の表示だけが有効です。
 </p>
 <pre class="plain">{ "inlayHints": { "rwArguments": true, "types": false } }</pre>
+
+<h3 id="search-計算量の表示">計算量の表示</h3>
+<p>
+  各 <code>def</code> の上には、その関数の最悪計算量が codeLens で出ます。
+  トップレベルに実行文のある文書では、最初の実行文の行にファイル全体の見積もりも出ます
+  （そこから呼ぶ関数を含みます）。<code>def</code> を書かない直書きのプログラムでも計算量を確認できます。
+</p>
+<pre class="plain">全体: 最悪 O(B(stdin) + n^2)   # B(stdin) は標準入力全体のバイト数
+&gt;&gt; n
+i@n:
+    j@n:
+        print(i + j)</pre>
+<p>
+  定義だけのファイルには出しません。トップレベル実行文が無く <code>def main()</code> だけがある場合は、
+  <code>def main</code> の上の見積もりが全体を表すので重ねて出しません。
+  <code>@@</code> の上の見積もりは 1 ケース分なので <code>ケースごと:</code> を付け、
+  ケース数を掛けた <code>全体:</code> と区別します。
+  見積もれない処理があるときは <code>全体: 未推定 / 既知部分 O(…)</code> になります。
+</p>
 
 <h3 id="search-修正案と改名">修正案と改名</h3>
 <p>
