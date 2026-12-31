@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>エディタ連携 — spell</title>
-<meta name="description" content="spell の言語サーバー spell-lsp の機能と、NeoVim・Helix・Zed での設定です。">
+<meta name="description" content="spell の言語サーバー spell-lsp の機能と、NeoVim・Helix での設定です。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -37,8 +37,7 @@
     <li><a href="#s02">機能</a></li>
     <li><a href="#s03">NeoVim の設定</a></li>
     <li><a href="#s04">Helix の設定</a></li>
-    <li><a href="#s05">Zed の設定</a></li>
-    <li><a href="#s06">制限事項</a></li>
+    <li><a href="#s05">制限事項</a></li>
   </ul>
   <p class="side-h">ドキュメント</p>
   <ul class="side-list">
@@ -106,9 +105,9 @@ cp -r src/std ~/.local/bin/        # prelude.sp が読み込む標準ライブ�
 
 <h3 id="search-修正案と改名">修正案と改名</h3>
 <p>
-  修正案は、コンパイラが診断と一緒に組み立てた編集です。クラスのインスタンスを受け取る引数では、
-  <code>b := b</code> を挿入しても参照が指す中身は同じなので、書き込みは呼び出し元にも届きます
-  （修正案の題名にもそう表示します）。
+  修正案は、コンパイラが診断と一緒に組み立てた編集です。参照クラス（<code>value class</code> でない
+  クラス）のインスタンスを受け取る引数では、<code>b := b</code> がコピーにならないので、
+  <code>rw</code> にする案だけを出します。
 </p>
 <p>
   改名は、書き換えた本文を解析し直し、名前の指す先と診断が変わらないときだけ編集を返します。
@@ -213,107 +212,7 @@ display-inlay-hints = true</pre>
   codeLens は表示されないので、計算量はホバーで確認します。
 </p>
 
-<h2 id="s05"><span class="no">05</span>Zed の設定</h2>
-<p>
-  Zed は、知らない言語の言語サーバーを設定ファイルだけでは追加できず、拡張が必要です。
-  拡張には tree-sitter の文法も要りますが spell 専用の文法はまだ無いので、次の最小の拡張では
-  Python の文法を借ります。4つのファイルを1つのフォルダに作り、
-  コマンド <code>zed: install dev extension</code> でそのフォルダを選びます（Rust が必要です）。
-</p>
-
-<figure class="code">
-  <figcaption>EXTENSION.TOML</figcaption>
-<pre>id = "spell"
-name = "spell"
-version = "0.0.1"
-schema_version = 1
-authors = ["you"]
-description = "spell language server (spell-lsp)"
-
-[language_servers.spell-lsp]
-name = "spell-lsp"
-languages = ["spell"]
-
-[grammars.python]
-repository = "https://github.com/tree-sitter/tree-sitter-python"
-commit = "293fdc02038ee2bf0e2e206711b69c90ac0d413f"</pre>
-</figure>
-
-<figure class="code">
-  <figcaption>LANGUAGES/SPELL/CONFIG.TOML</figcaption>
-<pre>name = "spell"
-grammar = "python"
-path_suffixes = ["sp"]
-line_comments = ["# "]</pre>
-</figure>
-
-<figure class="code">
-  <figcaption>CARGO.TOML</figcaption>
-<pre>[package]
-name = "spell"
-version = "0.0.1"
-edition = "2021"
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-zed_extension_api = "0.7.0"</pre>
-</figure>
-
-<figure class="code">
-  <figcaption>SRC/LIB.RS</figcaption>
-<pre>use zed_extension_api::{self as zed, settings::LspSettings};
-
-struct Spell;
-
-impl zed::Extension for Spell {
-    fn new() -&gt; Self {
-        Spell
-    }
-
-    fn language_server_command(
-        &amp;mut self,
-        _id: &amp;zed::LanguageServerId,
-        worktree: &amp;zed::Worktree,
-    ) -&gt; zed::Result&lt;zed::Command&gt; {
-        let command = worktree.which("spell-lsp").ok_or("spell-lsp が PATH にありません")?;
-        Ok(zed::Command { command, args: vec![], env: vec![] })
-    }
-
-    fn language_server_initialization_options(
-        &amp;mut self,
-        id: &amp;zed::LanguageServerId,
-        worktree: &amp;zed::Worktree,
-    ) -&gt; zed::Result&lt;Option&lt;zed::serde_json::Value&gt;&gt; {
-        Ok(LspSettings::for_worktree(id.as_ref(), worktree)?.initialization_options)
-    }
-}
-
-zed::register_extension!(Spell);</pre>
-</figure>
-
-<p>インレイヒントと意味ハイライトは <code>settings.json</code> で有効にします。</p>
-
-<figure class="code">
-  <figcaption>SETTINGS.JSON</figcaption>
-<pre>{
-  "semantic_tokens": "combined",
-  "inlay_hints": { "enabled": true },
-  "lsp": {
-    "spell-lsp": {
-      "initialization_options": { "inlayHints": { "types": false } }
-    }
-  }
-}</pre>
-</figure>
-
-<p class="note">
-  この拡張は、Rust のコードが <code>zed_extension_api</code> 0.7.0 に対してコンパイルできることまでを
-  確認しています。Zed 上での動作は未確認です。
-</p>
-
-<h2 id="s06"><span class="no">06</span>制限事項</h2>
+<h2 id="s05"><span class="no">05</span>制限事項</h2>
 <ul>
   <li>診断は最大50件までです。</li>
   <li>ドキュメント同期は全文送信（Full）です。</li>
@@ -321,7 +220,7 @@ zed::register_extension!(Spell);</pre>
   <li>1 回の解析は5秒で打ち切ります。時間切れになった文書には、1行目に診断を出します。</li>
   <li>参照と改名は開いているファイルの中だけが対象です。型パラメータと enum の変種は対象外です。</li>
   <li>定義の本文を持たない組み込み（<code>print</code> など）には定義ジャンプできません。</li>
-  <li>VS Code 向けの拡張はありません。</li>
+  <li>Zed と VS Code には対応していません。</li>
 </ul>
 
 <p class="note">

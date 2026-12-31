@@ -129,10 +129,16 @@ for encoding in ("utf-8", "utf-16"):
         # ローカル def の引数には rw を付けられないので、コピーの案だけ
         s.fix("def main():\n    def g(a: [int]):\n        a[0] = 1\n        print(a)\n    g([0])\n",
               ELEMENT, [copy("a")])
-        # 参照クラスの引数では `:=` はコピーにならないことを案の名前に書く
-        box = ("class Box:\n    n: int\n    def __init__(self):\n        self.n = 0\n"
-               "def f(b: Box):\n    b.n = 1\nx = Box()\nf(x)\nprint(x.n)\n")
-        s.fix(box, ELEMENT, [param("b"), "`b := b` を挿入（参照クラスなので、書き込みは呼び出し元にも届く）"])
+        # 参照クラスの引数では `:=` はコピーにならないので、rw の案だけ
+        box = "class Box:\n    n: int\n    def __init__(self):\n        self.n = 0\n"
+        s.fix(box + "def f(b: Box):\n    b.n = 1\nx = Box()\nf(x)\nprint(x.n)\n", ELEMENT,
+              [param("b")])
+        # ローカル def の参照クラス引数には、出せる案が無い
+        s.none(box + "def main():\n    def g(b: Box):\n        b.n = 1\n    g(Box())\n", ELEMENT)
+        # value class の引数はコピーになるので、配列と同じ 2 案
+        point = "value class P:\n    x: int\n"
+        s.fix(point + "def f(p: P):\n    p.x = 1\n    print(p.x)\nq = P(0)\nf(q)\nprint(q.x)\n",
+              ELEMENT, [param("p"), copy("p")])
 
         # (3) 綴りの候補があるときの置換
         s.fix('count = 1\nprint("日本語", cuont)\n', "もしかして", ["`count` に置換"],

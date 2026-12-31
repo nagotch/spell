@@ -141,14 +141,12 @@ void fix_suggest_param_write(Function* fn, Node* root) {
         snprintf(title, sizeof(title), "仮引数を `rw %s` にする", name);
         error_fix_add(title, token_start(param), token_start(param), "rw ");
     }
-    if (written_as_def(fn)) {
-        Type* type = fn->param_types[i];
-        bool shared = type && type->kind == TY_CLASS && !type_is_value_class(type)
-            && !is_str_type(type);
+    // 参照クラスの引数では `name := name` がコピーにならないので、`rw` の案だけにする
+    Type* type = fn->param_types[i];
+    bool shared = type && type->kind == TY_CLASS && !type_is_value_class(type) && !is_str_type(type);
+    if (!shared && written_as_def(fn)) {
         snprintf(stmt, sizeof(stmt), "%s := %s", name, name);
-        snprintf(title, sizeof(title), shared
-            ? "`%s := %s` を挿入（参照クラスなので、書き込みは呼び出し元にも届く）"
-            : "`%s := %s` を挿入（手元のコピーを書き換える）", name, name);
+        snprintf(title, sizeof(title), "`%s := %s` を挿入（手元のコピーを書き換える）", name, name);
         suggest_body_stmt(fn, title, stmt, NULL);
     }
 }
