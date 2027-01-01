@@ -2536,6 +2536,15 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   <li><code>√n</code>: C 形式 <code>for</code> の条件が <code>d * d &lt;= n</code> の形です。</li>
 </ul>
 <p>
+  ラムダや関数名を取る操作は、本体の費用に呼び出し回数を掛けます。捕捉した値の大きさも本体へ渡します。
+</p>
+<ul>
+  <li><code>map</code>・<code>filter</code>・<code>count_if</code>・<code>any</code>・<code>all</code>・<code>find_if</code>・<code>scan</code>・<code>min_by</code>・<code>max_by</code> は要素数回、<code>sort_by</code>・<code>sorted_by</code>・<code>sort_with</code>・<code>sorted_with</code> はソートの回数を掛けます。</li>
+  <li><code>first_true</code> / <code>last_true</code> は範囲の長さの対数回です。</li>
+  <li><code>SegTree</code> / <code>LazySegTree</code> は構築時に渡した結合・作用・合成の費用を、<code>set</code>・<code>prod</code>・<code>apply</code> などの O(log n) 回に掛けます。結合などの本体が大域の配列の大きさに依存する場合は未推定です。</li>
+  <li>変数に入れた関数を渡した場合と、渡した関数が大域や <code>rw</code> の値を書き換える場合は未推定です。</li>
+</ul>
+<p>
   範囲 <code>lo..hi</code>（<code>..=</code>・<code>.rev</code>・<code>.step</code> を含む）の回数は、下端が 0 以上と分かれば上端、
   0 以下と分かれば両端の絶対値の和で数えます。下端の符号が分からない場合は未推定になるので、<code>where</code> で下限を書いてください。
 </p>

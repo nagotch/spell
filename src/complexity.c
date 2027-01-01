@@ -62,6 +62,8 @@ struct Size {
     const Size* element; // maximum size of any element (ragged arrays included)
     const Bound* total; // [str] only: sum of element lengths, when tighter than count * max
     bool growing; // bound covers a whole append loop: charge appends as amortized O(1)
+    // 区間木: 結合・作用・合成を 1 回ずつ呼ぶ費用。本体が分からなければ NULL
+    const Bound* op_cost;
 };
 
 typedef struct Binding Binding;
@@ -139,6 +141,7 @@ struct Analysis {
     const Alias* aliases;
     const Node* current_loop; // 本体を解析中の最も内側のループ
     const Bound* amortized; // そのループの全周回の合計として一度だけ足す費用
+    bool impure_callbacks; // 何かを書き換える演算を持つ区間木がある
 };
 
 typedef struct {
@@ -410,12 +413,12 @@ static uint64_t square_root(uint64_t n) {
 }
 
 static bool variable(const Node* n) {
-    return n && (n->kind == ND_LVAR || n->kind == ND_GVAR);
+    return n && (n->kind == ND_LVAR || n->kind == ND_GVAR || n->kind == ND_CAPVAR);
 }
 
 static bool same_slot(const Node* x, const Node* y) {
     if (x->kind != y->kind) return false;
-    if (x->kind == ND_LVAR) return x->offset == y->offset;
+    if (x->kind == ND_LVAR || x->kind == ND_CAPVAR) return x->offset == y->offset;
     return x->len == y->len && !memcmp(x->name, y->name, x->len);
 }
 
@@ -496,6 +499,7 @@ static Size join_size(Analysis* a, Size x, Size y) {
         .element = x.element && y.element
             ? save_size(a, join_size(a, *x.element, *y.element)) : NULL,
         .total = combine(a, MAXIMUM, x.total, y.total),
+        .op_cost = combine(a, MAXIMUM, x.op_cost, y.op_cost),
     };
 }
 
@@ -632,7 +636,9 @@ typedef enum {
     STR_JOIN, STR_MAP, STR_SCAN, STRARR_SEARCH, READ_STR, READ_STR_ARRAY, UNIT, LENGTH, LINEAR, ARRAY_RESULT, UNIQUE, CONCAT, REPEAT, SLICE, SORT,
     SORT_COPY, SORT_CALLBACK, SORT_KEY, READ_INT, READ_ARRAY, PRINT_INT, PRINT_ARRAY, PRINT_STRING, COUNT_RANGE, TO_STRING, STRING_NEW,
     RANGE_NEW, SIZE_PRESERVING, ABSOLUTE, EMPTY, HEAP_PUSH, HEAP_POP, DICT_SEARCH, DICT_INSERT, DICT_LOOKUP,
-    TREE_NEW, TREE_LOG, DSU_NEW, DSU_LOG
+    TREE_NEW, TREE_LOG, DSU_NEW, DSU_LOG,
+    // 引数の関数を呼ぶ prelude の操作（配列の高階メソッドと区間の二分探索）
+    HIGHER_ORDER, RANGE_SEARCH
 } Operation;
 
 typedef struct {
@@ -710,7 +716,7 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"__inf_str", TO_STRING},
         {"read_token", READ_STR}, {"read_line", READ_STR}, {"read_str", READ_STR},
         {"read_tokens", READ_STR_ARRAY}, {"chr", STR_CHAR}, {"__ensure_char_strs", STR_UNIT},
-        {"abs", ABSOLUTE},
+        {"abs", ABSOLUTE}, {"first_true", RANGE_SEARCH}, {"last_true", RANGE_SEARCH},
         {"__copy_str", STR_MAP},
     };
     static const Rule array[] = {
@@ -773,11 +779,25 @@ static Operation operation(const Analysis* a, const Node* n) {
             && (named(f->name, f->len, "__contains__") || named(f->name, f->len, "count"))) {
         return STRARR_SEARCH;
     }
+    // 述語や比較関数を取る形は、要素の型を問わず同じように数える
+    if (class_has_lang(f->klass, "array") && f->nparams == 2) {
+        static const Rule higher[] = {
+            {"any", HIGHER_ORDER}, {"all", HIGHER_ORDER}, {"count_if", HIGHER_ORDER},
+            {"find_if", HIGHER_ORDER}, {"filter", HIGHER_ORDER}, {"scan", HIGHER_ORDER},
+            {"sorted_with", SORT_CALLBACK}, {"sort_with", SORT_CALLBACK},
+        };
+        Operation op = RULES(f, higher);
+        if (op != UNMODELED) return op;
+    }
+    if (class_named(f->klass, "__array_ext")) {
+        static const Rule ext[] = {
+            {"map", HIGHER_ORDER}, {"min_by", HIGHER_ORDER}, {"max_by", HIGHER_ORDER},
+            {"sort_by", SORT_KEY}, {"sorted_by", SORT_KEY},
+        };
+        return RULES(f, ext);
+    }
     if (!fixed_size_elements(f) && !class_has_lang(f->klass, "dsu")) return UNMODELED;
     if (class_has_lang(f->klass, "array")) return RULES(f, array);
-    if (class_named(f->klass, "__array_ext")) {
-        if (named(f->name, f->len, "sort_by") || named(f->name, f->len, "sorted_by")) return SORT_KEY;
-    }
     if (class_has_lang(f->klass, "heap")) return RULES(f, heap);
     if (class_has_lang(f->klass, "dict")) return RULES(f, dict);
     if (class_has_lang(f->klass, "segtree") || class_has_lang(f->klass, "lazy_segtree")) {
@@ -800,7 +820,8 @@ static bool is_call(const Node* n) {
 static unsigned call_effects(Operation op) {
     switch (op) {
         case UNMODELED: case SORT_CALLBACK: case SORT_KEY: case TREE_NEW: case TREE_LOG:
-            return AGGREGATES;
+        case HIGHER_ORDER: case RANGE_SEARCH:
+            return AGGREGATES; // 引数の関数が何も書き換えなければ node_effects が 0 にする
         case HEAP_PUSH: return 1u << HEAP;
         case DICT_INSERT: return 1u << DICT;
         case DICT_LOOKUP: return AGGREGATES; // a missing key can call a factory
@@ -811,7 +832,13 @@ static unsigned call_effects(Operation op) {
 
 static bool may_call_user(Operation op) {
     return op == UNMODELED || op == SORT_CALLBACK || op == SORT_KEY
-        || op == TREE_NEW || op == TREE_LOG || op == DICT_LOOKUP;
+        || op == TREE_NEW || op == TREE_LOG || op == DICT_LOOKUP
+        || op == HIGHER_ORDER || op == RANGE_SEARCH;
+}
+
+static bool takes_functions(Operation op) {
+    return op == SORT_CALLBACK || op == SORT_KEY || op == TREE_NEW || op == TREE_LOG
+        || op == HIGHER_ORDER || op == RANGE_SEARCH;
 }
 
 static bool modeled_node(NodeKind kind) {
@@ -830,12 +857,16 @@ static bool modeled_node(NodeKind kind) {
 }
 
 static bool preserves_function(Analysis* a, const Function* f, unsigned depth, unsigned* budget);
+static unsigned function_effects(Analysis* a, const Node* n, Operation op,
+        unsigned depth, unsigned* budget);
 
-static bool preserves_nodes(Analysis* a, const Node* list, unsigned depth, unsigned* budget) {
+// captures: ラムダの本体では、捕捉した値を読める
+static bool preserves_nodes(Analysis* a, const Node* list, bool captures,
+        unsigned depth, unsigned* budget) {
     for (const Node* n = list; n; n = n->next) {
         if (!*budget || !modeled_node(n->kind)) return false;
         --*budget;
-        if (n->kind == ND_CAPVAR || (n->kind == ND_UNARY
+        if ((n->kind == ND_CAPVAR && !captures) || (n->kind == ND_UNARY
                 && n->op.unop == OP_ADDR && !n->borrow_addr)) return false;
         if (n->kind == ND_ASSIGN || n->kind == ND_APPEND) {
             const Node* target = n->left_child;
@@ -847,7 +878,9 @@ static bool preserves_nodes(Analysis* a, const Node* list, unsigned depth, unsig
         }
         if (is_call(n)) {
             Operation op = operation(a, n);
-            if (op == UNMODELED) {
+            if (takes_functions(op)) {
+                if (function_effects(a, n, op, depth + 1, budget)) return false;
+            } else if (op == UNMODELED) {
                 if (!preserves_function(a, call_target(a, n), depth + 1, budget)) return false;
             } else if (call_effects(op) || (a->custom_putchar
                     && (op == PRINT_INT || op == PRINT_ARRAY || op == PRINT_STRING))) return false;
@@ -856,7 +889,7 @@ static bool preserves_nodes(Analysis* a, const Node* list, unsigned depth, unsig
             n->els, n->body, n->init, n->inc,
             n->args == n->right_child ? NULL : n->args, n->named_args};
         for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
-            if (!preserves_nodes(a, children[i], depth, budget)) return false;
+            if (!preserves_nodes(a, children[i], captures, depth, budget)) return false;
         }
     }
     return true;
@@ -870,7 +903,39 @@ static bool preserves_function(Analysis* a, const Function* f, unsigned depth, u
         if (f->param_borrow[i] == BORROW_RW || !t
                 || (t->kind != TY_ARRAY && !scalar_element(t))) return false;
     }
-    return preserves_nodes(a, f->body, depth, budget);
+    return preserves_nodes(a, f->body, false, depth, budget);
+}
+
+static bool function_value(const Node* n) {
+    return n->type && n->type->kind == TY_FUNC;
+}
+
+/* 引数に渡した関数が、呼んでも外の大きさを変えないか。ラムダや関数名でなく
+ * 変数に入れた関数は、本体が分からないので認めない。 */
+static bool pure_callback(Analysis* a, const Node* arg, unsigned depth, unsigned* budget) {
+    const Function* f = arg->kind == ND_LAMBDA || arg->kind == ND_FUNCREF ? arg->func : NULL;
+    if (!f || !f->body || f->klass || depth >= 8 || function_is_main(f)
+            || !(f->is_lambda ? f->lambda_checked : f->tc_done)) return false;
+    for (const Capture* c = arg->kind == ND_LAMBDA ? arg->captures : f->captures; c; c = c->next) {
+        if (c->by_ref) return false;
+    }
+    for (int i = 0; i < f->nparams; i++) {
+        if (f->param_borrow[i] == BORROW_RW) return false;
+    }
+    return preserves_nodes(a, f->body, true, depth, budget);
+}
+
+// 引数の関数を呼ぶ操作の副作用。区間木の演算は構築時に確かめる
+static unsigned function_effects(Analysis* a, const Node* n, Operation op,
+        unsigned depth, unsigned* budget) {
+    if (op == TREE_LOG && a->impure_callbacks) return AGGREGATES;
+    for (const Node* p = n->args; p; p = p->next) {
+        if (function_value(p) && !pure_callback(a, p, depth, budget)) {
+            if (op == TREE_NEW) a->impure_callbacks = true;
+            return AGGREGATES;
+        }
+    }
+    return 0;
 }
 
 static bool node_has_pure_dict_lookup(const Analysis* a, const Node* n) {
@@ -901,6 +966,7 @@ static unsigned node_effects(Analysis* a, const Node* n) {
     Operation op = operation(a, n);
     if (node_has_pure_dict_lookup(a, n)) return 1u << DICT;
     unsigned budget = 4096;
+    if (takes_functions(op)) return function_effects(a, n, op, 0, &budget);
     if (op == UNMODELED && preserves_function(a, call_target(a, n), 0, &budget)) return 0;
     return call_effects(op);
 }
@@ -1045,7 +1111,8 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
 }
 
 static Estimate estimate(Analysis* a, const Node* n);
-static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* args, int argc, Size receiver, bool method);
+static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* args, int argc,
+        Size receiver, bool method, const Node* callback, bool globals);
 
 static bool vclass_has_dynamic_fields(const Type* t, int depth) {
     if (!t || !type_is_value_class((Type*)t) || depth >= 16) return false;
@@ -1211,6 +1278,231 @@ static const char* input_name(Analysis* a) {
     a->pending_input_len = 0;
     mark_symbol_used(a, name);
     return name;
+}
+
+/* 引数の関数へ渡す値の大きさ。要素の要約は「どの要素もこれ以下」なので、
+ * ちょうどの値や 2 の冪としては扱わない。 */
+static Size argument_size(const Size* element, const Type* type) {
+    if (!element || element->kind != size_kind(type)) return (Size){.kind = size_kind(type)};
+    Size s = *element;
+    s.nonneg = nonnegative(s);
+    s.exact = false;
+    s.exponent = s.mask_bits = NULL;
+    s.mask_loop = s.borrowed = NULL;
+    s.aliased = s.growing = false;
+    return s;
+}
+
+typedef struct {
+    const Bound* cost; // 1 回の呼び出しの費用の分かる部分。本体が分からなければ NULL
+    bool complete; // 費用がすべて分かった
+    Size returns;
+    Quantity memory; // 1 回の呼び出しの確保量
+} Callback;
+
+/* arg の関数を 1 回呼ぶ費用。params は各引数の大きさの上限。 */
+static Callback callback_call(Analysis* a, const Node* n, const Node* arg, const Size* params,
+        bool globals) {
+    Callback result = {0};
+    result.memory.partial = true;
+    unsigned budget = 4096;
+    if (arg->kind != ND_LAMBDA && arg->kind != ND_FUNCREF) {
+        unknown(a, n, "変数に入れた関数の呼び出し費");
+        return result;
+    }
+    if (!pure_callback(a, arg, 0, &budget)) {
+        unknown(a, n, "引数の関数が外の値を書き換える可能性があり、呼び出し費が不明");
+        return result;
+    }
+    Function* fn = (Function*)arg->func;
+    Size args[MAX_PARAMS] = {0};
+    int argc = fn->nparams < MAX_PARAMS ? fn->nparams : MAX_PARAMS;
+    for (int i = 0; i < argc; i++) {
+        args[i] = params ? params[i] : (Size){.kind = size_kind(fn->param_types[i])};
+    }
+    Quantity before = a->array_bytes;
+    a->array_bytes = (Quantity){0};
+    unsigned unknowns = a->unknowns;
+    Estimate call = analyze_call(a, n, fn, args, argc, (Size){0}, false, arg, globals);
+    result.memory = a->array_bytes;
+    a->array_bytes = before;
+    result.cost = call.cost;
+    result.complete = a->unknowns == unknowns;
+    result.returns = call.size;
+    return result;
+}
+
+static const Node* function_argument(const Node* n) {
+    for (const Node* p = n->args; p; p = p->next) {
+        if (function_value(p)) return p;
+    }
+    return NULL;
+}
+
+// 呼び出しを times 回繰り返す費用と確保量
+static const Bound* repeated(Analysis* a, const Node* n, const Bound* times, Callback call,
+        uint64_t weight, const char* reason) {
+    a->array_bytes = quantity(SUM, a->array_bytes, quantity(PRODUCT,
+        times ? times->numeric : (Quantity){0, true}, call.memory));
+    const Bound* each = unit_cost(a, weight);
+    if (call.cost) each = combine(a, SUM, each, call.cost);
+    return require_size(a, n, combine(a, PRODUCT, times, each), reason);
+}
+
+static bool scalar_value(const Type* t) {
+    if (!t) return false;
+    if (t->kind == TY_TUPLE) {
+        for (int i = 0; i < t->count; i++) {
+            if (!scalar_value(t->elems[i])) return false;
+        }
+        return true;
+    }
+    return scalar_element(t) || t->kind == TY_FLOAT;
+}
+
+/* 配列の高階メソッド。関数の引数には要素の大きさの上限を渡し、本体の費用に
+ * 呼び出し回数を掛ける。 */
+static const Bound* higher_order(Analysis* a, const Node* n, Operation op, const Function* f,
+        Size first, Size* result) {
+    const Bound* size = first.bound;
+    const Type* array = n->left_child ? n->left_child->type : NULL;
+    const Type* elem = array && array->kind == TY_ARRAY ? array->elem : NULL;
+    const Node* arg = function_argument(n);
+    const char* name = f->name;
+    int len = f->len;
+    const char* reason = "操作対象の要素数が不明";
+    bool compare = op == SORT_CALLBACK;
+    bool keyed = op == SORT_KEY || named(name, len, "min_by") || named(name, len, "max_by");
+    if (!elem || !arg) {
+        unknown(a, n, "呼び出し先の本体費（未対応の prelude 操作）");
+        return &one;
+    }
+    Size params[MAX_PARAMS] = {0};
+    // scan の累積値は呼ぶたびに大きくなり得るので、大きさを渡さない
+    const Size* element = named(name, len, "scan") ? NULL : first.element;
+    for (int i = 0; i < 2; i++) params[i] = argument_size(element, elem);
+    Callback call = callback_call(a, n, arg, params, true);
+
+    const Bound* times = size;
+    if (compare) {
+        times = combine(a, PRODUCT, size, logarithm(a, size));
+        reason = "ソートする配列の長さが不明";
+    }
+    const Bound* work = repeated(a, n, times, call, compare ? COST_SORT_NLOGN : COST_ARRAY_RW, reason);
+    // キーの比較。int などは 1 回、str は長さに比例する
+    if (keyed) {
+        const Type* key = arg->type ? arg->type->func_ret : NULL;
+        const Bound* each = scalar_value(key) ? &one
+            : str_type(key) && call.complete ? call.returns.bound : NULL;
+        const Bound* comparisons = size;
+        if (op == SORT_KEY) comparisons = combine(a, PRODUCT, size, logarithm(a, size));
+        const Bound* total = require_size(a, n, combine(a, PRODUCT, comparisons, each),
+            each ? reason : "キーの比較費用が不明");
+        work = combine(a, SUM, work, scale_numeric(a, total,
+            op == SORT_KEY ? COST_SORT_NLOGN : COST_ARRAY_RW));
+    }
+
+    bool keeps = op == SORT_CALLBACK || op == SORT_KEY || named(name, len, "filter");
+    if (keeps) {
+        // 並べ替えと filter は、要素をそのまま集める
+        result->bound = size;
+        result->element = first.element;
+        result->total = first.total;
+        result->unit = first.unit;
+        if (result->kind == ARRAY && !scalar_value(elem) && !str_type(elem)) {
+            work = combine(a, SUM, work, copy_cost(a, n, array, first, "要素のコピー"));
+        }
+    } else if (named(name, len, "map") || named(name, len, "scan")) {
+        result->bound = size;
+        result->unit = first.unit;
+        const Type* made = n->type && n->type->kind == TY_ARRAY ? n->type->elem : NULL;
+        if (made && named(name, len, "map") && call.complete && call.returns.bound
+                && call.returns.kind == size_kind(made)) {
+            result->element = save_size(a, argument_size(&call.returns, made));
+        }
+        // 配列を返す map は、最初の結果を要素数だけ複製してから埋める
+        if (made && !scalar_value(made) && !str_type(made)) {
+            work = combine(a, SUM, work, copy_cost(a, n, n->type, *result, "結果のコピー"));
+        }
+    } else if (named(name, len, "min_by") || named(name, len, "max_by")) {
+        Size item = argument_size(first.element, elem);
+        if (!scalar_value(elem) && !str_type(elem)) {
+            work = combine(a, SUM, work, copy_cost(a, n, elem, item, "要素のコピー"));
+        }
+        *result = item;
+    } else if (named(name, len, "count_if") || named(name, len, "find_if")) {
+        result->bound = size;
+        result->unit = first.unit;
+        result->nonneg = named(name, len, "count_if");
+    }
+    // 要素をコピーする形の確保量は copy_cost で数えた
+    if (result->kind == ARRAY && (scalar_value(elem) || str_type(elem))) {
+        allocate_array(a, n->type, *result);
+    }
+    return work;
+}
+
+// first_true / last_true は範囲の長さの対数回だけ述語を呼ぶ
+static const Bound* range_search(Analysis* a, const Node* n, Size range, Size* result) {
+    const Node* arg = function_argument(n);
+    if (!arg) {
+        unknown(a, n, "呼び出し先の本体費（未対応の prelude 操作）");
+        return &one;
+    }
+    // 下端の符号が分からなくても、長さは両端の絶対値の和を超えない
+    Size position = {.bound = range.bound, .nonneg = range.nonneg};
+    Size params[MAX_PARAMS] = {position};
+    Callback call = callback_call(a, n, arg, params, true);
+    result->bound = range.bound;
+    if (range.iterations == &zero) return &one;
+    return repeated(a, n, logarithm(a, range.bound), call, 1, "二分探索する範囲の大きさが不明");
+}
+
+/* 区間木の構築。演算の費用を木の大きさに持たせ、以後の操作で掛ける。演算は
+ * 後の時点の大域を読むので、構築時の大域の大きさは渡さない。 */
+static const Bound* tree_build(Analysis* a, const Node* n, const Bound* size, bool from_array,
+        bool ctor, Size* result) {
+    const Bound* each = &one;
+    Callback combining = {0};
+    bool first = true;
+    for (const Node* p = n->args; p; p = p->next) {
+        if (!function_value(p)) continue;
+        Callback call = callback_call(a, n, p, NULL, false);
+        if (first) combining = call;
+        first = false;
+        each = combine(a, SUM, each, call.complete ? call.cost : NULL);
+    }
+    const Bound* work = scale_numeric(a, require_size(a, n, size, "木の論理サイズが不明"), COST_ARRAY_RW);
+    // 配列からの構築だけが、結合を要素数回呼ぶ
+    if (from_array && size) {
+        if (combining.cost) {
+            work = combine(a, SUM, work, combine(a, PRODUCT, size, combining.cost));
+        }
+    }
+    if (ctor) {
+        result->bound = size;
+        result->op_cost = first ? NULL : each;
+    }
+    return work;
+}
+
+static const Bound* tree_query(Analysis* a, const Node* n, const Function* f, Size tree) {
+    const Bound* depth = require_size(a, n, logarithm(a, tree.bound), "木の論理サイズが不明");
+    const Bound* each = unit_cost(a, COST_TREE_LOG);
+    if (tree.op_cost) each = combine(a, SUM, each, tree.op_cost);
+    const Node* pred = function_argument(n);
+    if (pred && (named(f->name, f->len, "max_right") || named(f->name, f->len, "min_left"))) {
+        Callback call = callback_call(a, n, pred, NULL, true);
+        a->array_bytes = quantity(SUM, a->array_bytes,
+            quantity(PRODUCT, depth->numeric, call.memory));
+        if (call.cost) each = combine(a, SUM, each, call.cost);
+    }
+    const Bound* work = combine(a, PRODUCT, depth, each);
+    if (!tree.op_cost) {
+        conditional_cost(a, n, "区間木", "条件付き最悪", work, "結合・作用・合成 O(1)");
+        unknown(a, n, "区間木の結合・作用・合成の費用");
+    }
+    return work;
 }
 
 static Estimate estimate_call(Analysis* a, const Node* n) {
@@ -1408,15 +1700,11 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
                 work = combine(a, SUM, work, copy_cost(a, n, n->type, first, "sorted 内の配列コピー"));
             }
             break;
-        case SORT_CALLBACK: case SORT_KEY:
-            {
-                const Bound* comparisons = combine(a, PRODUCT, size, logarithm(a, size));
-                work = require_size(a, n, comparisons, "ソートする配列の長さが不明");
-                conditional_cost(a, n, "ソート", "条件付き最悪", comparisons,
-                        "比較またはキー計算 O(1)");
-            }
-            unknown(a, n, "比較関数またはキー関数の費用");
-            result.bound = size;
+        case SORT_CALLBACK: case SORT_KEY: case HIGHER_ORDER:
+            work = higher_order(a, n, op, f, first, &result);
+            break;
+        case RANGE_SEARCH:
+            work = range_search(a, n, args[0], &result);
             break;
         case READ_INT: case READ_ARRAY: {
             a->reads_stdin = true;
@@ -1490,15 +1778,11 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
                     a->array_bytes = quantity(SUM, a->array_bytes, (Quantity){64});
             }
             break;
-        case TREE_NEW: case TREE_LOG:
-            work = require_size(a, n, op == TREE_NEW ? size : logarithm(a, size), "木の論理サイズが不明");
-            if (op == TREE_NEW) work = scale_numeric(a, work, COST_ARRAY_RW);
-            else work = scale_numeric(a, work, COST_TREE_LOG);
-            if (op == TREE_NEW && ctor) result.bound = size;
-            if (op == TREE_LOG || args[0].kind == ARRAY) {
-                conditional_cost(a, n, "区間木", "条件付き最悪", work, "結合・作用・合成 O(1)");
-                unknown(a, n, "区間木の結合・作用・合成の費用");
-            }
+        case TREE_NEW:
+            work = tree_build(a, n, size, args[0].kind == ARRAY, ctor, &result);
+            break;
+        case TREE_LOG:
+            work = tree_query(a, n, f, first);
             break;
         case DSU_NEW:
             work = scale_numeric(a, require_size(a, n, size, "DSU の要素数が不明"), COST_ARRAY_RW);
@@ -1512,7 +1796,8 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
         case UNMODELED:
             if (n == a->recursive_call) break;
             if (f && !f->from_prelude) {
-                Estimate callee = analyze_call(a, n, (Function*)f, args, argc, receiver.size, has_receiver);
+                Estimate callee = analyze_call(a, n, (Function*)f, args, argc, receiver.size,
+                        has_receiver, NULL, true);
                 work = callee.cost;
                 if (!ctor) result = callee.size;
             } else if (f) unknown(a, n, format(a, "呼び出し先 %.*s の本体費（未対応の prelude 操作）", f->len, f->name));
@@ -1553,7 +1838,8 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     if ((op == EMPTY || op == DSU_NEW || op == RANGE_NEW || op == STRING_NEW) && method) {
         invalidate(a, AGGREGATES, false, false);
     }
-    if (result.kind == ARRAY && op != UNMODELED && op != SORT_COPY) {
+    if (result.kind == ARRAY && op != UNMODELED && op != SORT_COPY
+            && op != HIGHER_ORDER && op != SORT_KEY && op != SORT_CALLBACK) {
         allocate_array(a, n->type, result);
     }
     if (op == STRING_NEW) allocate_strs(a, &one, result.bound, 1);
@@ -2132,7 +2418,7 @@ static Size power_of(Analysis* a, Size base, Size exponent) {
     if (exponent.exact) {
         if (exponent.number == 0) return constant(a, 1);
         if (exponent.number == 1) return base;
-        if (exponent.number < 0 || exponent.number > 8 || !base.bound) return result;
+        if (exponent.number < 0 || exponent.number > (base.exact ? 62 : 8) || !base.bound) return result;
         if (base.exact) {
             long value = 1;
             for (long i = 0; i < exponent.number; i++) {
@@ -2303,13 +2589,17 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             return (Estimate){&operand, constant(a, n->val)};
         case ND_LVAR: case ND_GVAR:
             return (Estimate){&operand, lookup(a->state, n)};
-        case ND_CAPVAR: case ND_FUNCREF:
+        case ND_FUNCREF:
             return unit;
+        case ND_CAPVAR:
+            return (Estimate){&operand, lookup(a->state, n)};
         case ND_LAMBDA:
             for (const Capture* c = n->captures; c; c = c->next) {
                 if (!c->type || c->by_ref) continue;
                 if (c->type->kind == TY_ARRAY) {
-                    Size size = c->src_is_env ? (Size){0} : local(a->state, c->src_offset);
+                    Node source = {.kind = c->src_is_env ? ND_CAPVAR : ND_LVAR,
+                        .offset = c->src_offset, .type = c->type};
+                    Size size = lookup(a->state, &source);
                     const Bound* copy = copy_cost(a, n, c->type, size, "捕捉の値コピー");
                     unit.cost = combine(a, SUM, unit.cost, copy);
                 } else if (c->type->kind == TY_TUPLE) {
@@ -2670,8 +2960,9 @@ static const Bound* analyze_body(Analysis* a, const Bound* entry) {
     return cost;
 }
 
+// callback は引数に渡した関数を呼ぶときのその式、globals は呼び出し時点の大域を見せるか
 static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* args,
-        int argc, Size receiver, bool method) {
+        int argc, Size receiver, bool method, const Node* callback, bool globals) {
     if (!*a->fuel) {
         unknown(a, n, "関数間解析の作業量上限");
         return (Estimate){&one, {0}};
@@ -2694,11 +2985,21 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     }
     Analysis child = {.fn = fn, .program = a->program, .parent = a,
         .custom_putchar = a->custom_putchar, .allocations = a->allocations,
-        .used_symbols = a->used_symbols, .input_count = a->input_count, .fuel = a->fuel};
+        .used_symbols = a->used_symbols, .input_count = a->input_count, .fuel = a->fuel,
+        .impure_callbacks = a->impure_callbacks};
     child.note_tail = &child.notes;
     // Global bindings are visible at this call boundary; frame locals are not.
-    for (const Binding* b = a->state; b; b = b->next) {
+    for (const Binding* b = a->state; globals && b; b = b->next) {
         if (b->key.kind == ND_GVAR) store(&child, &b->key, lookup(a->state, &b->key));
+    }
+    // 値で捕捉した変数の大きさは、関数値を作った時点のもの
+    for (const Capture* c = callback && callback->kind == ND_LAMBDA ? callback->captures : NULL;
+            c; c = c->next) {
+        if (c->by_ref) continue;
+        Node source = {.kind = c->src_is_env ? ND_CAPVAR : ND_LVAR, .offset = c->src_offset,
+            .type = c->type};
+        Node key = {.kind = ND_CAPVAR, .offset = c->env_offset, .type = c->type};
+        store(&child, &key, lookup(a->state, &source));
     }
     for (int i = 0; i < fn->nparams; i++) {
         int j = i - (int)method;
@@ -2706,7 +3007,16 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
         Node key = {.kind = ND_LVAR, .offset = layout_param_offset(i)};
         store(&child, &key, size);
     }
-    const Bound* work = analyze_body(&child, &one);
+    const Bound* entry = &one;
+    for (int i = 0; callback && i < fn->nparams && i < argc; i++) {
+        Type* pt = fn->param_types[i];
+        if (!pt || (pt->kind != TY_ARRAY
+                    && !(type_is_value_class(pt) && vclass_has_dynamic_fields(pt, 0)))
+                || fn->param_borrow[i] || (fn->implicit_ro_params & (1ULL << i))) continue;
+        entry = combine(a, SUM, entry, copy_cost(&child, n, pt, args[i], "ラムダ引数の入口コピー"));
+    }
+    const Bound* work = analyze_body(&child, entry);
+    a->impure_callbacks |= child.impure_callbacks;
     a->array_bytes = quantity(SUM, a->array_bytes, child.array_bytes);
     a->reads_stdin |= child.reads_stdin;
     a->has_amortized |= child.has_amortized;
@@ -2714,10 +3024,15 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     a->used_symbols = child.used_symbols;
     a->input_count = child.input_count;
     a->unknowns += child.unknowns;
-    note(a, n, format(a, "呼び出し先 %.*s の本体: %s O(%s)", fn->len, fn->name,
-        child.unknowns ? "既知部分" : "最悪", work->text));
+    const char* callee = callback && callback->kind == ND_LAMBDA ? "ラムダ"
+        : format(a, "呼び出し先 %.*s ", fn->len, fn->name);
+    // 定数で済むラムダは、表示を増やさない
+    if (!callback || child.unknowns || !same(work, &one)) {
+        note(a, n, format(a, "%sの本体: %s O(%s)", callee,
+            child.unknowns ? "既知部分" : "最悪", work->text));
+    }
     for (Note* p = child.notes; p; p = p->next) note(a, NULL,
-        format(a, "呼び出し先 %.*s の%d行: %s", fn->len, fn->name, p->line, p->text));
+        format(a, "%sの%d行: %s", callee, p->line, p->text));
     return (Estimate){work, child.has_return ? child.returns : (Size){0}};
 }
 

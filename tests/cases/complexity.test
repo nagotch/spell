@@ -554,3 +554,266 @@ for f in b c; do
     grep -F '未推定: while の反復上限が不明' actual
 done
 
+
+=== complexity-higher-order
+# ラムダを取るメソッドは、本体の費用に呼ぶ回数を掛ける。捕捉した値の大きさも渡る
+--- script
+cat > a.sp <<'SP'
+>> n a[n] where(1 <= n <= 200000)
+b = a.map(_ * 2).filter(_ > 3)
+print(b.len, a.count_if(_ > 0), a.any(_ == 3), a.all(_ >= 0), a.find_if(_ == 1))
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+cat > b.sp <<'SP'
+>> n a[n] where(1 <= n <= 200000)
+b = a.sorted_by(-_)
+print(b[0], a.min_by(-_), a.max_by(_ % 7))
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n * log(n)) プログラム全体の最悪時間計算量' actual
+cat > c.sp <<'SP'
+>> n m where(1 <= n <= 1000 && 1 <= m <= 1000)
+g = [[1; m]; n]
+b = g.map(r => r.sum)
+print(b.sum, g.count_if(r => r.len > 0))
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' actual
+cat > d.sp <<'SP'
+def f(b: [int], x: int) -> int:
+    seen = [0; 100]
+    return b.count_if(v => seen.count(v) > x)
+>> n m where(1 <= n <= 100000 && 1 <= m <= 100000)
+print(f([1; n], m))
+SP
+"$SPELL" --complexity d.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
+
+=== complexity-higher-order-cost
+# ラムダの本体が重ければ、その分を掛ける
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 1000)
+a = [1; n]
+print(a.map(x => a.sum + x).sum)
+SP
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 1000)
+a = [1; n]
+print(a.count_if(x => a.any(y => y > x)))
+SP
+for f in a b; do
+    "$SPELL" --complexity $f.sp > actual
+    grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual
+done
+cat > c.sp <<'SP'
+def f(a: [int], b: [int]) -> int:
+    return a.count_if(x => b.any(y => b.count(y) > x))
+>> n m where(1 <= n <= 100 && 1 <= m <= 100)
+print(f([1; n], [2; m]))
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F 'O(B(stdin) + n * m^2) プログラム全体の最悪時間計算量' actual
+cat > d.sp <<'SP'
+>> n m where(1 <= n <= 1000 && 1 <= m <= 1000)
+w = [1; m]
+a = [1; n]
+a.sort_with((x, y) => x + w.sum < y + w.sum)
+print(a[0])
+SP
+"$SPELL" --complexity d.sp > actual
+grep -F 'O(B(stdin) + n * log(n) * m) プログラム全体の最悪時間計算量' actual
+cat > e.sp <<'SP'
+>> n where(1 <= n <= 1000)
+a = [1; n]
+b = a.sorted_by(x => "ab" * n)
+print(b[0])
+SP
+"$SPELL" --complexity e.sp > actual
+grep -F 'O(B(stdin) + n * log(n) * n) プログラム全体の最悪時間計算量' actual
+# map の結果の要素は、関数の戻り値の大きさになる
+cat > f.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000 && all(0 <= v <= 1000 for v in a))
+s = 0
+for r in a.map(x => [0; x]):
+    for v in r:
+        s += v
+print(s)
+SP
+"$SPELL" --complexity f.sp > actual
+grep -F 'O(B(stdin) + n * max(a)) プログラム全体の最悪時間計算量' actual
+
+=== complexity-higher-order-unknown
+# 本体が分からない関数や、外の値を書き換える関数は掛けずに未推定にする
+--- script
+cat > a.sp <<'SP'
+>> n m where(1 <= n <= 1000 && 1 <= m <= 1000)
+b = [1]
+def f(x: int) -> int:
+    rw b
+    b <- x
+    return x
+a = [1; n]
+c = a.map(f)
+s = 0
+for x in b: s += x
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F '未推定: 引数の関数が外の値を書き換える可能性があり、呼び出し費が不明' actual
+grep -F '10行 未推定: for の反復対象のサイズが不明' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 1000)
+a = [1; n]
+f = (x: int) -> int => [0; x].len
+print(a.map(f).sum)
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F '未推定: 変数に入れた関数の呼び出し費' actual
+cat > c.sp <<'SP'
+>> n where(1 <= n <= 20)
+k = 1
+a = [1; n]
+for i in n:
+    k = k * 2
+    b = a.map(x => [0; k].len)
+    print(b.sum)
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F '未推定: 生成する配列の長さが不明' actual
+grep -F 'プログラム全体の時間計算量は未推定' actual
+cat > d.sp <<'SP'
+>> n where(1 <= n <= 1000)
+cnt = [0]
+def less(x: int, y: int) -> bool:
+    rw cnt
+    cnt <- x
+    return x < y
+a = [1; n]
+a.sort_with(less)
+for v in cnt:
+    print(v)
+SP
+"$SPELL" --complexity d.sp > actual
+grep -F '未推定: 引数の関数が外の値を書き換える可能性があり、呼び出し費が不明' actual
+grep -F '9行 未推定: for の反復対象のサイズが不明' actual
+
+=== complexity-first-true
+# first_true / last_true は範囲の長さの対数回だけ述語を呼ぶ
+--- script
+cat > a.sp <<'SP'
+>> n a[n] where(1 <= n <= 200000)
+a.sort()
+s = 0
+for x in a:
+    s += first_true(0..n, i => a[i] >= x)
+    s += last_true(0..n, i => a[i] <= x)
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n * log(n)) プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 200000)
+a = [1; n]
+s = 0
+for k in n:
+    s += last_true(0..=n, m => a.count_if(_ < m) <= k)
+print(s)
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n * log(n) * n) プログラム全体の最悪時間計算量' actual
+grep '時間 .*【警告】' actual
+cat > c.sp <<'SP'
+>> n where(1 <= n <= 200000)
+st = SegTree<int>([1; n], 0, (x, y) => x + y)
+s = 0
+for k in n:
+    s += first_true(0..n, m => st.prod(0, m + 1) >= k)
+print(s)
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F 'O(B(stdin) + n * log(n)^2) プログラム全体の最悪時間計算量' actual
+cat > d.sp <<'SP'
+>> n
+x = first_true(0..=10**18, m => m * m >= n)
+print(x)
+SP
+"$SPELL" --complexity d.sp > actual
+grep '^O(.*プログラム全体の最悪時間計算量' actual
+cat > e.sp <<'SP'
+>> n where(1 <= n <= 1000)
+x = first_true(0..(1 << (2 * n)), m => m > n)
+print(x)
+SP
+"$SPELL" --complexity e.sp > actual
+grep -F '未推定: 二分探索する範囲の大きさが不明' actual
+
+=== complexity-segtree-callbacks
+# 区間木の演算は構築時に調べ、操作ごとに掛ける
+--- script
+cat > a.sp <<'SP'
+>> n q a[n] where(1 <= n <= 200000 && 1 <= q <= 200000)
+st = SegTree<int>(a, 0, (x, y) => max(x, y))
+for i in q:
+    >> t l r
+    if t == 1: st.set(l, r)
+    else: print(st.prod(l, r), st.max_right(l, v => v < r))
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n + q * log(n)) プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+cat > b.sp <<'SP'
+>> n q where(1 <= n <= 200000 && 1 <= q <= 200000)
+st = LazySegTree<int, int>(n, 0, (x, y) => max(x, y), 0, (f, x) => f + x, (f, g) => f + g)
+for i in q:
+    >> l r v
+    st.apply(l, r, v)
+    print(st.prod(l, r), st.get(l), st.all_prod)
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n + q * log(n)) プログラム全体の最悪時間計算量' actual
+# 演算が後から変わる大域を読む、または本体が分からないなら掛けない
+cat > c.sp <<'SP'
+>> n q where(1 <= n <= 1000 && 1 <= q <= 1000)
+w = [1]
+def op(x: int, y: int) -> int:
+    return x + y + w.count(x)
+st = SegTree<int>(n, 0, op)
+w = [1; n]
+for i in q:
+    st.set(i % n, i)
+print(st.all_prod)
+SP
+cat > d.sp <<'SP'
+>> n q where(1 <= n <= 1000 && 1 <= q <= 1000)
+op = (x: int, y: int) -> int => x + y
+st = SegTree<int>(n, 0, op)
+for i in q:
+    st.set(i % n, i)
+print(st.all_prod)
+SP
+for f in c d; do
+    "$SPELL" --complexity $f.sp > actual
+    grep -F '未推定: 区間木の結合・作用・合成の費用' actual
+done
+# 演算が大域を書けば、大きさを忘れる
+cat > e.sp <<'SP'
+>> n q where(1 <= n <= 1000 && 1 <= q <= 1000)
+log = [0]
+def op(x: int, y: int) -> int:
+    rw log
+    log <- x
+    return x + y
+st = SegTree<int>(n, 0, (x, y) => x + y)
+for i in q:
+    for v in log:
+        print(v)
+    st.set(i % n, i)
+    st = SegTree<int>(n, 0, op)
+SP
+"$SPELL" --complexity e.sp > actual
+grep -F '9行 未推定: for の反復対象のサイズが不明' actual
+
