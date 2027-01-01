@@ -3413,6 +3413,25 @@ static void append_function_body(void) {
     buf_putn(&out_fns, body_buf.p ? body_buf.p : "", body_buf.n);
 }
 
+// `a.sum(f)` の本体は呼び出し側へ必ず展開する。展開しないと、同じ型の呼び出しが
+// 複数ある場合に f が要素ごとの間接呼び出しになる
+static bool is_array_sum_fn_body(Function* fn) {
+    if (!fn->from_prelude || !fn->klass || fn->nparams != 2) {
+        return false;
+    }
+    Class* klass = fn->klass->origin ? fn->klass->origin : fn->klass;
+    static const char* const names[] = {"sum", "__sum_int", "__sum_inf"};
+    if (klass->len != 11 || memcmp(klass->name, "__array_ext", 11)) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if ((size_t)fn->len == strlen(names[i]) && !memcmp(fn->name, names[i], (size_t)fn->len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void finish_function(Function* fn, bool is_internal) {
     // 末尾に落ちたときの戻り
     if (!terminated) {
@@ -3435,7 +3454,8 @@ static void finish_function(Function* fn, bool is_internal) {
     }
     emit_signature(&out_fns, fn, true);
     // debug は現行の版と同じく、深い再帰をスタックあふれにする（末尾再帰をループにしない）
-    buf_printf(&out_fns, "%s {\nL%d:\n", debug_checks ? " #8" : "", entry_label);
+    buf_printf(&out_fns, "%s%s {\nL%d:\n", is_array_sum_fn_body(fn) ? " alwaysinline" : "",
+        debug_checks ? " #8" : "", entry_label);
     emit_slot_allocas(&out_fns);
     buf_putn(&out_fns, entry_buf.p ? entry_buf.p : "", entry_buf.n);
     append_function_body();

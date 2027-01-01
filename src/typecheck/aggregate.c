@@ -508,6 +508,8 @@ static Node* chain_end(Node* n, ChainOp* op) {
     }
     if (n->kind == ND_LEN) {
         *op = CHAIN_LEN;
+    } else if (chain_method(n, "__sum_int")) {
+        *op = CHAIN_SUM;
     } else if (chain_method(n, "min") && !n->args) {
         *op = CHAIN_MIN;
     } else if (chain_method(n, "max") && !n->args) {
@@ -652,8 +654,10 @@ static void fuse_chain(Node* n, void* data) {
         return;
     }
     Type* elem = recv->type->elem;
-    if (!chain_scalar(elem)
-            || ((op == CHAIN_SUM || op == CHAIN_MIN || op == CHAIN_MAX) && elem->kind != TY_INT)) {
+    // `sum(f)` は f が最後の map の段。f の入力にはタプルも使える
+    bool sum_fn = op == CHAIN_SUM && n->kind == ND_MCALL && n->args;
+    if (!sum_fn && (!chain_scalar(elem)
+            || ((op == CHAIN_SUM || op == CHAIN_MIN || op == CHAIN_MAX) && elem->kind != TY_INT))) {
         return;
     }
     ChainLambda predicate = {0};
@@ -672,6 +676,12 @@ static void fuse_chain(Node* n, void* data) {
     int count = 0;
     bool filtered = false;
     Node* source = recv;
+    if (sum_fn) {
+        if (!chain_input(elem) || !chain_lambda(n->args, elem, &ty_int, &stages[0].lambda)) {
+            return;
+        }
+        stages[count++].filter = false;
+    }
     while (count < (int)(sizeof(stages) / sizeof(*stages))) {
         bool filter = chain_method(source, "filter");
         if (!filter && !chain_method(source, "map")) {

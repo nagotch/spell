@@ -1380,6 +1380,36 @@ class __array_ext<T, U> {
         for i in min(n, out.len) { self[i] = out[i]; }
     }
 
+    # `a.sum(f)`: 各要素に f を適用した値の総和。中間配列を作らず1ループで
+    # 積算する。空配列の扱いは引数なしの sum と同じで、f の戻り型が int / inf
+    # なら 0、それ以外（float・str・mint・クラス要素など）は範囲外エラー。
+    # int / inf の場合はコンパイラが下の __sum_int / __sum_inf を選ぶ
+    # （この本体に int の 0 を書くと、他の U で型が通らない）
+    #[doc("各要素に f を適用した値を先頭から + で足し合わせる。中間配列は作らない。f の戻り型が int・inf なら空の配列は 0 を返し、int の和は sum() と同じく巻き戻る。")]
+    def sum(ro self, f: fn(T) -> U) -> U {
+        r = f(self[0]);
+        i = 1;
+        n = self.len;
+        while i < n {
+            r += f(self[i]);
+            i += 1;
+        }
+        return r;
+    }
+
+    # [int].sum と同じく巻き戻り加算にする
+    def __sum_int(ro self, f: fn(T) -> U) -> U {
+        r = 0;
+        for i in self.len { r = r +% f(self[i]); }
+        return r;
+    }
+
+    def __sum_inf(ro self, f: fn(T) -> U) -> U {
+        r: inf = 0;
+        for i in self.len { r += f(self[i]); }
+        return r;
+    }
+
     # キー関数 key の値が最小の要素を返す。
     # 同点時は先に現れた要素。空配列では実行時エラー（min() と同じ）
     #[doc("キー関数 key の値が最小の要素を返す。同点時は先に現れた要素。空の配列では実行時エラー。")]
