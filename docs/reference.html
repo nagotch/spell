@@ -2578,7 +2578,7 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   <li><code>max(a)</code>: 入力した整数配列 <code>a</code> の要素の絶対値の上限です。<code>where(all(0 &lt;= v &lt;= 1000000 for v in a))</code> で上限を書くと、時間とメモリの判定にも使います。</li>
   <li><code>2^n</code>: <code>1 &lt;&lt; n</code> や <code>2 ** n</code> です。指数は「変数 ± 定数」の形に限ります（<code>1 &lt;&lt; (2 * n)</code> は未推定です）。</li>
   <li><code>3^n</code>: <code>for mask in 1 &lt;&lt; n</code> の直下で <code>mask.submasks</code> を回る形の合計です。</li>
-  <li><code>√n</code>: C 形式 <code>for</code> の条件が <code>d * d &lt;= n</code> の形です。</li>
+  <li><code>√n</code>: <code>while</code> や C 形式 <code>for</code> で、増加する <code>d</code> を <code>d * d &lt;= n</code> で止める形です。</li>
 </ul>
 <p>
   ラムダや関数名を取る操作は、本体の費用に呼び出し回数を掛けます。捕捉した値の大きさも本体へ渡します。
@@ -2592,6 +2592,12 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
 <p>
   範囲 <code>lo..hi</code>（<code>..=</code>・<code>.rev</code>・<code>.step</code> を含む）の回数は、下端が 0 以上と分かれば上端、
   0 以下と分かれば両端の絶対値の和で数えます。下端の符号が分からない場合は未推定になるので、<code>where</code> で下限を書いてください。
+</p>
+<p>
+  <code>while</code> では、決まった幅で進むカウンタ、一定の割合で縮む値、毎周両端のどちらかを中点に更新する二分探索、
+  取り出すだけの <code>Heap</code> や <code>Deque</code> の回数を見積もります。
+  尺取り法では、端が外側のループ全体で後戻りしなければ、内側の反復を合計します。
+  <code>for i in 1..=n</code> の中で <code>(i..=n).step(i)</code> をたどる形は調和級数で数えます。
 </p>
 <ul>
   <li><strong>時間 2 sec</strong> は単純操作換算で判定します。2e8 回以内は「収まりそう」、2e8 回超から 1e9 回までは要計測、1e9 回超は警告を表示します。実行環境、入出力待ち、入力バイトの処理時間、入力制約のデバッグ検査は数値判定の対象外です。</li>

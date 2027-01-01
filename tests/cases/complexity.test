@@ -115,7 +115,7 @@ grep -F '未推定: join する文字列の長さが不明' actual
 
 
 === c-for-complexity-counters
-# C 形式 for: 上昇・歩幅・降順・倍々のカウンタは反復回数を証明する（手書きの while では未推定）
+# C 形式 for: 上昇・歩幅・降順・倍々のカウンタは反復回数を証明する
 --- script
 cat > a.sp <<'SP'
 >> n where(1 <= n <= 100000)
@@ -1267,8 +1267,8 @@ for i in n:
         r += 1
 print(s)
 SP
-# tp_reset
-check "$unknown" <<'SP'
+# tp_reset: 各周回でリセットするので、内側の n 回を親の回数に掛ける
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
 a = [1; n]
 s = 0
 for i in n:
@@ -1784,5 +1784,203 @@ dp = [0] * m
 for i in n:
     dp = g[i % 2]
     for x in dp: 0
+SP
+
+
+=== complexity-while-proofs
+--- script
+check() {
+    { echo '>> n m where(1 <= n <= 100000 && 1 <= m <= 100000)'; cat; } > proof.sp
+    "$SPELL" --complexity proof.sp > actual
+    grep -F "$1" actual
+}
+linear='O(B(stdin) + n) プログラム全体の最悪時間計算量'
+log='O(B(stdin) + log(n)) プログラム全体の最悪時間計算量'
+harmonic='O(B(stdin) + n * log(n)) プログラム全体の最悪時間計算量'
+unknown='プログラム全体の時間計算量は未推定'
+# 大域の上昇・下降カウンタ。continue や条件内の更新を飛ばせる形は既存 traps で検査する。
+check "$linear" <<'SP'
+i = 0
+s = 0
+while i <= n:
+    s += i
+    i += 2
+j = n
+while j >= 0:
+    s += j
+    j -= 1
+print(s)
+SP
+check "$unknown" <<'SP'
+i = 0
+while i < n:
+    if i == 2: i -= 1
+    i += 1
+print(i)
+SP
+check "$log" <<'SP'
+ng = 0
+ok = n
+while ok - ng > 1:
+    mid = (ok + ng) / 2
+    if mid % 2 == 0: ok = mid
+    else: ng = mid
+print(ok)
+SP
+check "$unknown" <<'SP'
+lo = 0
+hi = n
+while hi - lo > 1:
+    mid = (hi + lo) / 2
+    if mid % 2 == 0: hi = mid
+    else: lo = lo
+print(hi)
+SP
+check "$linear" <<'SP'
+a = [1; n]
+s = 0
+r = 0
+for i in n:
+    while r < n and s <= m:
+        s += a[r]
+        r += 1
+    s -= 1
+print(s)
+SP
+check "$unknown" <<'SP'
+a = [1; n]
+s = 0
+r = 0
+for i in n:
+    while r < n and s <= m:
+        s += a[r]
+        r += 1
+    if i % 2 == 0: r -= 1
+    s -= 1
+print(s)
+SP
+check "$linear" <<'SP'
+a = [1; n]
+s = 0
+l = 0
+r = 0
+while r < n:
+    s += a[r]
+    r += 1
+    while s > m:
+        s -= a[l]
+        l += 1
+print(s)
+SP
+check "$unknown" <<'SP'
+a = [1; n]
+s = 0
+l = 0
+r = 0
+while r < n:
+    s += a[r]
+    r += 1
+    while s > m:
+        s -= a[l]
+        l += 1
+    l = 0
+print(s)
+SP
+check "$harmonic" <<'SP'
+s = 0
+for i in 1..=n:
+    for j in (i..=n).step(i):
+        s += j
+print(s)
+SP
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
+s = 0
+for i in 1..=n:
+    for j in (i..=n).step(1):
+        s += j
+print(s)
+SP
+check 'O(B(stdin) + √n) プログラム全体の最悪時間計算量' <<'SP'
+d = 1
+s = 0
+while d * d <= n:
+    s += d
+    d += 1
+print(s)
+SP
+check "$unknown" <<'SP'
+d = 1
+while d * d <= n:
+    n += 2 * d
+    d += 1
+print(d)
+SP
+check "$log" <<'SP'
+x = n
+s = 0
+while x > 0:
+    s += x
+    x /= 2
+print(s)
+SP
+check "$unknown" <<'SP'
+x = n
+while x >= 0:
+    x /= 2
+print(x)
+SP
+check 'O(B(stdin) + √n * log(n)) プログラム全体の最悪時間計算量' <<'SP'
+d = 2
+s = 0
+while d * d <= n:
+    while n % d == 0:
+        n /= d
+        s += 1
+    d += 1
+print(s)
+SP
+check "$unknown" <<'SP'
+d = 1
+while d * d <= n:
+    while n % d == 0:
+        n /= d
+    d += 1
+print(d)
+SP
+check 'O(B(stdin) + n * log(n)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+h = Heap<int>()
+for i in n: h <- i
+s = 0
+while h:
+    x <- h
+    s += x
+print(s)
+SP
+check 'O(B(stdin) + n) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+q = Deque<int>()
+for i in n: q.push_back(i)
+s = 0
+while q:
+    x <- q
+    s += x
+print(s)
+SP
+check "$unknown" <<'SP'
+q = Deque<int>()
+for i in n: q.push_back(i)
+while q:
+    x <- q
+    if x % 2 == 0: q.push_back(x)
+print(q.len)
+SP
+check "$unknown" <<'SP'
+r = 0
+def reset():
+    rw r
+    r = 0
+while r < n:
+    r += 1
+    if r % 2 == 0: reset()
+print(r)
 SP
 
