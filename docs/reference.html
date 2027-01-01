@@ -2520,12 +2520,27 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   <code>spell --complexity main.sp</code> は、トップレベルの初期化と <code>main</code> から実行される処理をまとめ、
   全体の時間計算量を1行目に <code>O(...)</code> で表示します。
   入力を直接受け取った変数名（衝突や添字代入では <code>in@1</code> など）がサイズ変数になり、<code>B(stdin)</code> は標準入力全体のバイト数です。
-  整数入力の <code>where</code> / <code>::</code> による上限や定数を使って、ループ、配列の生成・連結・複製、
+  整数入力の <code>where</code> / <code>::</code> による上限（<code>&gt;&gt;n a[n] where(...)</code> のように
+  後ろに書いた制約も含みます）や定数を使って、ループ、配列の生成・連結・複製、
   <code>unique</code>、<code>sort</code> / <code>sorted</code>、固定サイズ要素の <code>cumsum</code>、<code>Dict</code> の挿入・参照（期待償却 O(1)）を見積もります。
   <code>[int]</code> の <code>sort</code> / <code>sorted</code> は基数ソートになるため要素数に比例する時間と数えます（<code>--backend=asm</code> を併せて指定すると比較ソートの O(n log n)）。
 </p>
+<p>
+  値の大きさは <code>min</code> / <code>max</code>、<code>a.max</code> / <code>a.min</code> / <code>a.sum</code>、<code>abs</code>、累乗、シフトを通して追います。
+  次の記号が出ます。
+</p>
 <ul>
-  <li><strong>時間 2 sec</strong> は単純操作換算で判定します。1e7 回以内は「収まりそう」、1e7 回超から 1e8 回までは要計測、1e8 回超は警告を表示します。実行環境、入出力待ち、入力バイトの処理時間、入力制約のデバッグ検査は数値判定の対象外です。</li>
+  <li><code>max(a)</code>: 入力した整数配列 <code>a</code> の要素の絶対値の上限です。<code>where(all(0 &lt;= v &lt;= 1000000 for v in a))</code> で上限を書くと、時間とメモリの判定にも使います。</li>
+  <li><code>2^n</code>: <code>1 &lt;&lt; n</code> や <code>2 ** n</code> です。指数は「変数 ± 定数」の形に限ります（<code>1 &lt;&lt; (2 * n)</code> は未推定です）。</li>
+  <li><code>3^n</code>: <code>for mask in 1 &lt;&lt; n</code> の直下で <code>mask.submasks</code> を回る形の合計です。</li>
+  <li><code>√n</code>: C 形式 <code>for</code> の条件が <code>d * d &lt;= n</code> の形です。</li>
+</ul>
+<p>
+  範囲 <code>lo..hi</code>（<code>..=</code>・<code>.rev</code>・<code>.step</code> を含む）の回数は、下端が 0 以上と分かれば上端、
+  0 以下と分かれば両端の絶対値の和で数えます。下端の符号が分からない場合は未推定になるので、<code>where</code> で下限を書いてください。
+</p>
+<ul>
+  <li><strong>時間 2 sec</strong> は単純操作換算で判定します。2e8 回以内は「収まりそう」、2e8 回超から 1e9 回までは要計測、1e9 回超は警告を表示します。実行環境、入出力待ち、入力バイトの処理時間、入力制約のデバッグ検査は数値判定の対象外です。</li>
   <li><strong>メモリ 1024 MiB</strong> は配列や <code>Dict</code> のヘッダ、要素、推定できるディープコピーを含む累積確保量で判定します。繰り返し確保する領域も合算するため、警告が出た場合はピーク使用量を確認してください。スタックや入出力バッファは集計対象外です。</li>
 </ul>
 <p>

@@ -1957,6 +1957,7 @@ static void build_bits_loop(Node* node, int mode) {
     loop->then = rl_block_node(advance, tok);
     loop->tok = tok;
     loop->complexity_iter_off = count_off;
+    if (mode == BITS_SUBMASKS) loop->complexity_submask_off = m_off;
     loop->input_rect_target = node->input_rect_target;
     loop->input_rect_cols = node->input_rect_cols;
 

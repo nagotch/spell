@@ -227,7 +227,7 @@ print(s)
 SP
 "$SPELL" --complexity d.sp > actual
 grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
-! grep -F '反復上限 0 回' actual
+if grep -F '反復上限 0 回' actual; then exit 1; fi
 
 === complexity-range-lower-unknown
 # 下端の符号も大きさも分からない範囲は未推定
@@ -240,7 +240,7 @@ for i in a[0]..n:
 print(s)
 SP
 "$SPELL" --complexity a.sp > actual
-grep -F '未推定: for の反復対象のサイズが不明' actual
+grep -F '未推定: 範囲の下端が 0 以上か分からない' actual
 cat > b.sp <<'SP'
 >> n where(1 <= n <= 100000)
 x = 1 % n
@@ -252,7 +252,7 @@ for i in x..n:
     0
 SP
 "$SPELL" --complexity b.sp > actual
-grep -F '未推定: for の反復対象のサイズが不明' actual
+grep -F '未推定: 範囲の下端が 0 以上か分からない' actual
 
 === complexity-element-write-size
 # 要素を書き換えた配列の要素の大きさは引き継がない。配列の長さは残る
@@ -311,7 +311,7 @@ print(f(1000))
 SP
 "$SPELL" --complexity a.sp > actual
 grep -F 'O(1) プログラム全体の最悪時間計算量' actual
-! grep -F '反復上限 0 回' actual
+if grep -F '反復上限 0 回' actual; then exit 1; fi
 cat > b.sp <<'SP'
 >> n where(1 <= n <= 1000)
 c = 0
@@ -327,4 +327,230 @@ print(f(n))
 SP
 "$SPELL" --complexity b.sp > actual
 grep -F '未推定: 再帰サイクル' actual
+
+
+=== complexity-range-forms
+# `..=`・`.rev`・`.step` と Range の値を介した反復
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 100000)
+s = 0
+for i in 1..=n:
+    s += i
+for i in (0..n).rev:
+    s += i
+for i in (1..=n).step(3):
+    s += i
+for i in (0..=n).rev.step(2):
+    s += i
+r = (1..=n).rev
+for i in r:
+    s += i
+for i in 1..=5:
+    for j in i - 1..n:
+        s += j
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+cat > b.sp <<'SP'
+>> l r
+s = 0
+for i in l..r:
+    s += i
+print(s)
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F '未推定: 範囲の下端が 0 以上か分からない' actual
+cat > c.sp <<'SP'
+>> k
+s = 0
+for i in 0..100:
+    for j in i - k..i:
+        s += j
+print(s)
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F '未推定: 範囲の下端が 0 以上か分からない' actual
+
+=== complexity-where-after-read
+# 1 行形の where は、読んだ直後から上限として使う。後で書き換えた値には使わない
+--- script
+cat > a.sp <<'SP'
+>> n q a[n] where(1 <= n <= 200000 && 1 <= q <= n && all(0 <= v <= 100 for v in a))
+s = 0
+for i in q:
+    s += i
+print(s + a.sum)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n + q) プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+grep 'メモリ .*収まりそう' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 100000)
+n *= n
+s = 0
+for i in n:
+    s += i
+print(s)
+SP
+"$SPELL" --complexity b.sp > actual
+grep '時間 .*【警告】' actual
+
+=== complexity-value-bounds
+# a.max / a.sum / min / max / abs の値の上限。要素を書き換えた後は引き継がない
+--- script
+cat > a.sp <<'SP'
+>> n a[n] where(1 <= n <= 200000 && all(0 <= v <= 1000000 for v in a))
+b = [0; a.max + 1]
+for x in a:
+    b[x] += 1
+print(b.sum)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + max(a) + n) プログラム全体の最悪時間計算量' actual
+grep -F 'max(a) = 配列 a の要素の絶対値の上限' actual
+grep '時間 .*収まりそう' actual
+cat > b.sp <<'SP'
+>> n w a[n] where(1 <= n <= 100 && 1 <= w <= 100000 && all(0 <= v <= 1000 for v in a))
+dp = [0; w + 1]
+for x in a:
+    for j in (x..=w).rev:
+        chmax(dp[j], dp[j - x] + x)
+for i in min(n, w):
+    dp[0] += i
+for i in abs(n - w):
+    dp[0] += i
+print(dp[w])
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F 'プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+cat > c.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000 && all(0 <= v <= 1000 for v in a))
+a[0] = n * n
+b = [0; a.max]
+print(b.len)
+SP
+cat > d.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000)
+for x in a:
+    a[0] = n * n
+    for i in a[0]:
+        0
+    print(x)
+SP
+cat > e.sp <<'SP'
+>> n a[n] where(1 <= n <= 1000 && all(0 <= v <= 1000 for v in a))
+c = [a, a]
+for row in c:
+    row[0] = n * n
+for i in c[0][0]:
+    0
+SP
+for f in c d e; do
+    "$SPELL" --complexity $f.sp > actual
+    grep -F 'プログラム全体の時間計算量は未推定' actual
+done
+
+=== complexity-exponential
+# 2^n と、全マスクのサブマスク列挙の 3^n。指数は「変数 ± 定数」だけを認める
+--- script
+cat > a.sp <<'SP'
+>> n a[n] where(1 <= n <= 20)
+best = 0
+for mask in 1 << n:
+    s = 0
+    for i in n:
+        if mask >> i & 1:
+            s += a[i]
+    best = max(best, s)
+print(best)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + 2^n * n) プログラム全体の最悪時間計算量' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 15)
+dp = [0; 1 << n]
+for mask in 1 << n:
+    for sub in mask.submasks:
+        dp[mask] = max(dp[mask], dp[mask ^ sub])
+for sub in ((1 << n) - 1).submasks:
+    dp[0] += sub
+print(dp[(1 << n) - 1])
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F 'O(B(stdin) + 2^n + 3^n) プログラム全体の最悪時間計算量' actual
+grep '時間 .*2e8〜1e9' actual
+# 直下でない列挙と加工したマスクは 3^n にまとめない
+cat > c.sp <<'SP'
+>> n where(1 <= n <= 15)
+for mask in 1 << n:
+    for t in n:
+        for sub in mask.submasks:
+            0
+SP
+cat > d.sp <<'SP'
+>> n where(1 <= n <= 15)
+for mask in 1 << n:
+    full = mask
+    full = (1 << n) - 1
+    for sub in full.submasks:
+        0
+SP
+for f in c d; do
+    "$SPELL" --complexity $f.sp > actual
+    if grep -F '3^n' actual; then exit 1; fi
+    grep '時間 .*【警告】' actual
+done
+# 定数を落とした記号からは指数を作らない
+for len in '1 << (2 * n)' '1 << (n + m)' '1 << (n + n)' '1 << [0; n * 2].len'; do
+cat > e.sp <<SP
+>> n m where(1 <= n <= 20 && 1 <= m <= 20)
+a = [0; $len]
+print(a.len)
+SP
+"$SPELL" --complexity e.sp > actual
+grep -F '未推定: 生成する配列の長さが不明' actual
+done
+cat > f.sp <<'SP'
+>> n
+for sub in (0 - n).submasks:
+    0
+SP
+"$SPELL" --complexity f.sp > actual
+grep -F 'プログラム全体の時間計算量は未推定' actual
+
+=== complexity-square-root
+# C 形式 for の `d * d <= n` は √n 回
+--- script
+cat > a.sp <<'SP'
+>> n where(1 <= n <= 1000000000000)
+c = 0
+for (d = 1; d * d <= n; d++):
+    if n % d == 0: c += 1
+print(c)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + √n) プログラム全体の最悪時間計算量' actual
+grep '時間 .*収まりそう' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 1000)
+s = 0
+for (d = 1; d * d <= n * n; d++):
+    s += 1
+print(s)
+SP
+cat > c.sp <<'SP'
+>> n where(1 <= n <= 1000)
+for (d = 1; d * d <= n; d++):
+    n += 1
+print(n)
+SP
+for f in b c; do
+    "$SPELL" --complexity $f.sp > actual
+    grep -F '未推定: while の反復上限が不明' actual
+done
 

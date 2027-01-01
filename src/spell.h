@@ -849,6 +849,8 @@ struct Node {
     // int は回数、Range は範囲オブジェクト、配列は捕捉した配列。
     int complexity_iter_off;
     int complexity_cursor_off;
+    // `for s in mask.submasks` の反復だけ: mask を置く隠しスロット
+    int complexity_submask_off;
     bool complexity_array_loop;
     bool complexity_live_length;
     // ND_MULTIASSIGN のときだけ使う: 束縛対象の古い値を退避する
@@ -984,6 +986,9 @@ struct Node {
     bool input_minus;
     // 入力で新しく作ったローカル。後方のグローバルとの衝突検査に使う。
     bool input_decl;
+    // `>>a[n]` の展開のうち、配列を作る代入と各要素を読む（減算する）代入。
+    // 計算量の推定は、要素の上限を読み取った値の上限として扱う
+    bool input_fill;
     // ND_APPEND のときだけ使う: check_append を通った
     // 本物の append である印（append_checked）と、成長時に古い
     // バッキングブロックだけを解放してよいか（append_free_old。

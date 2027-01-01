@@ -126,9 +126,11 @@ static Node** expand_count_input(Node* item, Node** tail) {
         count = next;
     }
     *tail = assignment(item->left_child, input_repeat(&dims[0], name), name);
+    (*tail)->input_fill = depth == 1;
     tail = &(*tail)->next;
     Node* inner = assignment(indexed_target(item->right_child, dims, depth, false),
                              input_node(item->val, item->tok), name);
+    inner->input_fill = depth == 1;
     for (int i = depth - 1; i >= 0; i--) {
         if (i < depth - 1) {
             Node* row = assignment(indexed_target(item->right_child, dims, i + 1, false),
@@ -147,6 +149,7 @@ static Node** expand_count_input(Node* item, Node** tail) {
     tail = &inner->next;
     if (item->input_minus) {
         inner = decrement(indexed_target(item->right_child, dims, depth, true), item->offset, name);
+        inner->input_fill = depth == 1;
         for (int i = depth - 1; i >= 0; i--) {
             inner = count_loop(local_ref(dims[i].count_offset, name), dims[i].dec_iter_offset,
                                dims[i].dec_index_offset, inner, item->tok, name);
