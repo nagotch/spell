@@ -1087,3 +1087,22 @@ while i < n:
 print(s)
 SP
 
+=== complexity-array-sum-fn
+# `a.sum(f)` は要素数 × f の費用で見積もる
+--- script
+cat > a.sp <<'SP'
+n: int = in  # n <= 200000
+a = in[n]
+print(a.sum(x => a.count(x)))
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' actual
+printf 'n: int = in  # n <= 200000\na = in[n]\nprint(a.sum(_ * _))\n' > b.sp
+"$SPELL" --complexity b.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
+! grep -F '未推定:' actual
+printf 'def h(f: fn(int) -> int) -> int:\n    return [1].sum(f)\nprint(h(_ + 1))\n' > c.sp
+"$SPELL" --complexity c.sp > actual
+grep -F 'sum に渡す関数の費用' actual
+
+

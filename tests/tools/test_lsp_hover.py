@@ -84,6 +84,7 @@ for i, w in a.enum:
 n, m = in
 z: Id = n + m
 print([u * 2 for u in a].sum(), a.map(e => e + 1), z, "max(")
+t = a.sum(h => h * 2)
 '''
 
 
@@ -122,6 +123,7 @@ CASES = [
     ("print([u * 2", "map", "```spell\ndef array.map(ro self: [int], f: fn(int) -> int) -> [int]", []),
     ("print([u * 2", "e =>", block("e: int"), []),
     ("print([u * 2", "e + 1", block("e: int"), []),
+    ("t = a.sum(h", "sum", block("def array.sum(ro self: [int], f: fn(int) -> int) -> int"), ["中間配列は作らない"]),
 ]
 # ホバーが無い位置（キーワード、文字列の中）
 NOTHING = [("for i, w in a.enum:", "for"), ('z, "max(")', "max(")]

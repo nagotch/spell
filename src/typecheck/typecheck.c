@@ -1280,6 +1280,8 @@ static Type* check_safe_cmp(Node* node);
 // 可変引数の min / max
 static Type* check_minmax(Node* node, bool is_min, Type* expected);
 static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected);
+static Type* finish_array_ext_mcall(Node* node, Type* obj, Type* ft, Type* outer_expected);
+static bool sum_arg_is_range_form(const Node* arg);
 static Type* check_keyed_heap(Node* node, Class* klass, Type* expected);
 static Type* check_lt_if_ordered(Node* node);
 static Type* check_print_multi(Node* node);
@@ -9076,11 +9078,23 @@ static Type* check_rangesum(Node* node, Type* obj) {
             || memcmp(node->name, "sum", 3) || !node->args) {
         return NULL;
     }
+    // `a.sum(f)` のラムダ・関数名・プレースホルダ式は、要素型を期待型に
+    // して検査する必要があるので、先に `__array_ext` の形へ回す
+    Node* only = node->args->next ? NULL : node->args;
+    if (only && !sum_arg_is_range_form(only)
+            && (only->kind == ND_LAMBDA || only->kind == ND_FUNCREF
+                || expr_has_placeholder(only))) {
+        return NULL;
+    }
     Type* arg_types[MAX_PARAMS];
     int nargs = check_args(node->args, arg_types);
     if (nargs != 1) {
-        error_node(node, "`sum`の引数は0個か範囲1個ですが、%d個が指定されています", nargs);
+        error_node(node, "`sum`の引数は0個か、範囲または関数1個ですが、%d個が指定されています", nargs);
         return &ty_unknown;
+    }
+    // 関数型の変数・戻り値を渡す形
+    if (arg_types[0] && arg_types[0]->kind == TY_FUNC) {
+        return finish_array_ext_mcall(node, obj, arg_types[0], NULL);
     }
     Type* elem = obj->elem;
     if (!elem || (elem->kind != TY_INT && elem->kind != TY_UNKNOWN
@@ -9324,42 +9338,26 @@ static Type* check_lt_if_ordered(Node* node) {
 // 追加の型変数を持つ配列メソッド（sort_by / sorted_by / min_by / max_by /
 // map）の検査と __array_ext<T, U> への実体化。
 // 対象外なら NULL を返して通常の array<T> 解決へ落とす
-static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) {
-    if (obj->kind != TY_ARRAY) {
-        return NULL;
-    }
+static Type* array_ext_elem(Type* obj) {
+    return type_default_unknown(obj->elem);
+}
+
+static Type* array_ext_elem_value(Type* elem) {
+    return elem && (elem->kind == TY_CHAR || elem->kind == TY_I32 || elem->kind == TY_U8)
+        ? &ty_int : elem;
+}
+
+// 検査済みの関数引数（型 ft）を持つ `__array_ext` のメソッド呼び出しを解決する
+static Type* finish_array_ext_mcall(Node* node, Type* obj, Type* ft, Type* outer_expected) {
     bool needs_order = false;
     bool is_map = false;
-    if (!is_array_ext_method(node->name, node->len, &needs_order, &is_map)) {
-        return NULL;
+    bool is_sum = node->len == 3 && !memcmp(node->name, "sum", 3);
+    if (!is_sum) {
+        is_array_ext_method(node->name, node->len, &needs_order, &is_map);
     }
     Class* ext_tmpl = find_class("__array_ext", 11);
-    if (!ext_tmpl) {
-        return NULL;
-    }
-    Type* elem = type_default_unknown(obj->elem);
-    Type* elem_val = (elem && (elem->kind == TY_CHAR || elem->kind == TY_I32 || elem->kind == TY_U8)) ? &ty_int : elem;
-    Type* fparams[1] = { elem_val };
-    // map は外側の期待配列型 [U] の要素型をラムダ本体の期待戻り型へ
-    // 伝播する（空 Dict・入れ子ラムダ・inf 拡張のため）
-    Type* exp_ret = &ty_unknown;
-    if (is_map && outer_expected && outer_expected->kind == TY_ARRAY
-            && outer_expected->elem && outer_expected->elem->kind != TY_UNKNOWN
-            && outer_expected->elem->kind != TY_VOID
-            && !type_has_unknown(outer_expected->elem)
-            && !type_has_var(outer_expected->elem)) {
-        exp_ret = elem_value_type(outer_expected->elem);
-    }
-    Type* exp_fn = func_type(fparams, 1, exp_ret);
-    Type* expected_list[MAX_PARAMS] = { exp_fn };
-    Type* arg_types[MAX_PARAMS];
-    int nargs = check_args_expected(node->args, arg_types, expected_list);
-    if (nargs != 1) {
-        error_node(node, "クラス`array`のメソッド`%.*s`の引数は1個ですが、%d個が指定されています",
-            node->len, node->name, nargs);
-        return &ty_unknown;
-    }
-    Type* ft = arg_types[0];
+    Type* elem = array_ext_elem(obj);
+    Type* elem_val = array_ext_elem_value(elem);
     if (ft->kind == TY_UNKNOWN) {
         if (!node->args || node->args->kind != ND_FUNCREF) {
             error_node(node->args, "メソッド`%.*s`に渡す関数の型が分かりません（型注釈を付けてください）",
@@ -9427,7 +9425,18 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
     }
     Type* targs[2] = { elem, u_type };
     Class* inst = instantiate(ext_tmpl, targs, 2);
-    Function* method = find_callable(inst, node->name, node->len);
+    if (is_sum && type_equals(u_type, bool_type())) {
+        error_node(node->args, "`sum`に渡す関数の戻り型`bool`は`+`で足せません（条件を満たす要素の個数は`count_if`で数えてください）");
+        return &ty_unknown;
+    }
+    // 空配列が 0 になる int / inf の和は専用の本体を使う
+    char* method_name = node->name;
+    int method_len = node->len;
+    if (is_sum && (u_type->kind == TY_INT || u_type->kind == TY_INF)) {
+        method_name = u_type->kind == TY_INT ? "__sum_int" : "__sum_inf";
+        method_len = (int)strlen(method_name);
+    }
+    Function* method = find_callable(inst, method_name, method_len);
     if (!method) {
         error_node(node, "クラス`array`にメソッド`%.*s`は定義されていません", node->len, node->name);
         return &ty_unknown;
@@ -9436,6 +9445,46 @@ static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) 
     node->klass = inst;
     finish_mcall_borrow(node, method);
     return effective_return_type(method);
+}
+
+static Type* check_array_ext_mcall(Node* node, Type* obj, Type* outer_expected) {
+    if (obj->kind != TY_ARRAY) {
+        return NULL;
+    }
+    bool needs_order = false;
+    bool is_map = false;
+    // `sum` は引数があるときだけこの経路（引数なしは `array` 本体のメソッド）
+    bool is_sum = node->args && !node->args->next
+        && node->len == 3 && !memcmp(node->name, "sum", 3);
+    if (!is_sum && !is_array_ext_method(node->name, node->len, &needs_order, &is_map)) {
+        return NULL;
+    }
+    if (!find_class("__array_ext", 11)) {
+        return NULL;
+    }
+    Type* elem = array_ext_elem(obj);
+    Type* elem_val = array_ext_elem_value(elem);
+    Type* fparams[1] = { elem_val };
+    // map は外側の期待配列型 [U] の要素型をラムダ本体の期待戻り型へ
+    // 伝播する（空 Dict・入れ子ラムダ・inf 拡張のため）
+    Type* exp_ret = &ty_unknown;
+    if (is_map && outer_expected && outer_expected->kind == TY_ARRAY
+            && outer_expected->elem && outer_expected->elem->kind != TY_UNKNOWN
+            && outer_expected->elem->kind != TY_VOID
+            && !type_has_unknown(outer_expected->elem)
+            && !type_has_var(outer_expected->elem)) {
+        exp_ret = elem_value_type(outer_expected->elem);
+    }
+    Type* exp_fn = func_type(fparams, 1, exp_ret);
+    Type* expected_list[MAX_PARAMS] = { exp_fn };
+    Type* arg_types[MAX_PARAMS];
+    int nargs = check_args_expected(node->args, arg_types, expected_list);
+    if (nargs != 1) {
+        error_node(node, "クラス`array`のメソッド`%.*s`の引数は1個ですが、%d個が指定されています",
+            node->len, node->name, nargs);
+        return &ty_unknown;
+    }
+    return finish_array_ext_mcall(node, obj, arg_types[0], outer_expected);
 }
 
 // レシーバ検査済みのメソッド呼び出しの本体。obj はレシーバの型
@@ -12456,6 +12505,30 @@ static bool class_method_param_matches(Class* klass, char* name, int len, int na
     return false;
 }
 
+static bool sum_arg_is_range_syntax(const Node* arg) {
+    if (!arg) {
+        return false;
+    }
+    // `l..r` は脱糖で範囲クラスの構築呼び出しになっている。明示の構築も同じに扱う
+    if (arg->kind == ND_FUNCALL) {
+        if (arg->range_sugar) {
+            return true;
+        }
+        const Class* range = find_class_by_lang("range");
+        return range && arg->len == range->len && !memcmp(arg->name, range->name, (size_t)range->len);
+    }
+    // `(l..r).rev` のように範囲を加工した形
+    return (arg->kind == ND_MCALL || arg->kind == ND_MEMBER)
+        && sum_arg_is_range_syntax(arg->left_child);
+}
+
+// 配列の `sum(x)` の x を区間和の範囲と読む形。`a.sum(f)` の追加前からの
+// `qs.map(pre.sum(_[0].._[1]))` や `ranges.map(pre.sum(_))` は外側の
+// ラムダの引数を指すので、範囲の字面と単独の `_` は関数スロットにしない
+static bool sum_arg_is_range_form(const Node* arg) {
+    return arg && (arg->kind == ND_PLACEHOLDER || sum_arg_is_range_syntax(arg));
+}
+
 // 呼び出し call の arg_idx 番目の引数が「明示的な TY_FUNC スロット」か
 // （include_untyped == true の場合は、無注釈テンプレート引数や組み込み print/debug、
 // および一部候補だけが TY_FUNC を取るオーバーロードも含める。
@@ -12506,7 +12579,15 @@ static bool call_arg_slot_kind(Node* call, int arg_idx, int nargs, bool include_
     }
     if (call->kind == ND_MCALL) {
         Type* recv_ty = peek_expr_type(call->left_child);
+        bool sum1 = nargs == 1 && call->len == 3 && !memcmp(call->name, "sum", 3);
+        if (sum1 && (!recv_ty || recv_ty->kind == TY_ARRAY || recv_ty->kind == TY_UNKNOWN)
+                && sum_arg_is_range_form(call->args)) {
+            return false;
+        }
         if (recv_ty && recv_ty->kind == TY_ARRAY) {
+            if (sum1) {
+                return arg_idx == 0;
+            }
             bool no = false, im = false;
             if (is_array_ext_method(call->name, call->len, &no, &im)) {
                 return arg_idx == 0;

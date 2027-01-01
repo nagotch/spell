@@ -292,6 +292,7 @@ static long field_text(Class* klass, const Field* f) {
 // 綴りが違うので出さない
 static void add_function_symbol(const Token* tok, Function* fn) {
     long start = token_offset(tok);
+    fn = lsp_written_method(fn);
     if (start < 0 || !fn || fn->len != tok->len || memcmp(fn->name, tok->str, (size_t)tok->len)) return;
     add_symbol(start, tok->len, function_text(fn));
 }

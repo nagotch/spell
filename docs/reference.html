@@ -1809,6 +1809,7 @@ A ab</pre>
   <tr><td><code>sort_by(key)</code> / <code>sorted_by(key)</code></td><td>キー関数 <code>key</code> の昇順で安定ソートする（下記）。<code>sort_by</code> は破壊的、<code>sorted_by</code> は新しい配列を返す。<code>key</code> は要素ごとに先頭から1回だけ評価</td></tr>
   <tr><td><code>sort_with(cmp)</code> / <code>sorted_with(cmp)</code></td><td>比較関数 <code>cmp(a, b) -&gt; bool</code>（左が厳密に前なら真、C++ 式）で安定ソートする（下記）。<code>sort_with</code> は破壊的、<code>sorted_with</code> は新しい配列を返す</td></tr>
   <tr data-rule="R-ARRAY-SUM-EMPTY"><td><code>sum()</code></td><td>全要素を先頭から <code>+</code> で畳み込んだ値（戻り値は要素型）。要素型に <code>__add__</code> が必要。<code>[int]</code> と <code>[inf]</code> の空配列では <code>0</code> を返します（常に定義）</td></tr>
+  <tr data-rule="R-ARRAY-SUM-FN"><td><code>sum(f)</code></td><td>各要素に <code>f</code> を適用した値を先頭から <code>+</code> で足し合わせます。中間配列は作りません。<code>f</code> の戻り型が <code>int</code> / <code>inf</code> なら空配列は <code>0</code>、それ以外は <code>sum()</code> と同じ範囲外の実行時エラーです（下記）</td></tr>
   <tr><td><code>sum(l..r)</code></td><td><code>[int]</code> 専用の区間和（下記）。半開区間 [l, r) の和を、累積和キャッシュで返す</td></tr>
   <tr><td><code>min()</code> / <code>max()</code></td><td>最小・最大の要素。要素型に <code>__lt__</code> が必要。空の配列では実行時エラー「空の配列の min は取れません」（max も同様）</td></tr>
   <tr><td><code>min_by(key)</code> / <code>max_by(key)</code></td><td>キー関数 <code>key</code> の値が最小・最大の要素（下記）。同点時は先に現れた要素。空の配列では <code>min()</code> / <code>max()</code> と同じ実行時エラー</td></tr>
@@ -1965,9 +1966,39 @@ applebananacherry</pre>
   配列の要素代入・append・sort などで中身が変わるとキャッシュは自動で無効化され、次回の呼び出しで再構築されます（手動の更新は不要です）。
   範囲の扱いはスライスと同じ規約で、負の境界は末尾から数え、範囲外の境界は端に丸められ、上限が下限以下なら 0 になります。
   終端を含む <code>a.sum(l..=r)</code> と、Range 値をそのまま渡す形（<code>r = 1..3; a.sum(r)</code>）も使えます。
-  対象は <code>[int]</code> のみで、<code>[inf]</code> や <code>[str]</code> などではコンパイルエラーになります（全要素の和は引数なしの <code>sum()</code> を使ってください）。
+  対象は <code>[int]</code> のみで、<code>[inf]</code> や <code>[str]</code> などではコンパイルエラーになります（全要素の和は引数なしの <code>sum()</code> か <code>sum(f)</code> を使ってください）。
   要素のアドレスを取る（<code>&amp;a[i]</code>）など、キャッシュの無効化を追えない書き換え経路ができた配列では、以降の区間和は直接計算に切り替わります（値は常に正しく、速度だけが変わります）。
 </p>
+
+<p>
+  <strong>関数を渡す和</strong> <code>a.sum(f)</code> は <code>a.map(f).sum</code> と同じ値を、中間配列を作らずに1回の走査で求めます。
+  <code>f</code> にはプレースホルダ式（<code>a.sum(_ * _)</code>、<code>a.sum(_.len)</code>）、ラムダ（<code>a.sum(x =&gt; x * x)</code>、複数行の形も可）、
+  関数名や関数型の値（<code>a.sum(sq)</code>）を渡せます。<code>a.filter(p).sum(f)</code> のようにつなげた場合も、
+  <code>p</code> と <code>f</code> が外を書き換えず失敗もしない式なら1つのループにまとめます。
+</p>
+<ul>
+  <li><code>f</code> の戻り型が <code>int</code> の和は <code>sum()</code> と同じく巻き戻ります。<code>inf</code> の和は飽和します。この2つは空配列で <code>0</code> です。</li>
+  <li><code>float</code> / <code>str</code> / <code>mint99</code> など、その他の戻り型は最初の要素から足し始めるため、空配列は範囲外の実行時エラーです。<code>bool</code> は足せないのでコンパイルエラーです（個数は <code>count_if</code>）。</li>
+  <li>引数が範囲の字面（<code>l..r</code> / <code>l..=r</code> / <code>Range(...)</code>）か単独の <code>_</code> のときは区間和の範囲と読みます。<code>qs.map(a.sum(_[0].._[1]))</code> の <code>_</code> は外側の <code>map</code> の引数です。</li>
+</ul>
+
+<figure class="code">
+  <figcaption>例 — 関数を渡す和</figcaption>
+<pre>a = [1, 2, 3, 4]
+print(a.sum(_ * _))
+print(a.filter(_ % 2 == 0).sum(x =&gt; x * 10))
+print(["ab", "cde"].sum(_.len))
+e: [int] = []
+print(e.sum(_ * _))</pre>
+</figure>
+
+<figure class="out">
+  <figcaption>出力</figcaption>
+<pre>30
+60
+5
+0</pre>
+</figure>
 
 <figure class="code">
   <figcaption>例 — 区間和</figcaption>
@@ -2522,7 +2553,7 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   入力を直接受け取った変数名（衝突や添字代入では <code>in@1</code> など）がサイズ変数になり、<code>B(stdin)</code> は標準入力全体のバイト数です。
   整数入力の <code>where</code> / <code>::</code> による上限（<code>&gt;&gt;n a[n] where(...)</code> のように
   後ろに書いた制約も含みます）や定数を使って、ループ、配列の生成・連結・複製、
-  <code>unique</code>、<code>sort</code> / <code>sorted</code>、固定サイズ要素の <code>cumsum</code>、<code>Dict</code> の挿入・参照（期待償却 O(1)）を見積もります。
+  <code>unique</code>、<code>sort</code> / <code>sorted</code>、固定サイズ要素の <code>cumsum</code>、<code>sum(f)</code>（要素数 × <code>f</code> の費用）、<code>Dict</code> の挿入・参照（期待償却 O(1)）を見積もります。
   <code>[int]</code> の <code>sort</code> / <code>sorted</code> は基数ソートになるため要素数に比例する時間と数えます（<code>--backend=asm</code> を併せて指定すると比較ソートの O(n log n)）。
 </p>
 <p>

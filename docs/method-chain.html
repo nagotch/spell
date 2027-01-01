@@ -282,7 +282,7 @@ print([a[i + 1] - a[i] for i in a.len - 1].max)</pre>
   <tr><td>reverse</td><td><code>a.rev</code></td></tr>
   <tr><td>enumerate</td><td><code>for i, x in a.enum:</code> / <code>[... for i, x in a.enum]</code></td></tr>
   <tr><td>zip</td><td><code>for x, y in zip(a, b):</code>（<code>for</code> 文だけ）。内包表記では添字を使う</td></tr>
-  <tr><td>flat_map / flatten</td><td><code>for</code> 文と <code>append</code>。小さければ <code>a.map(f).sum</code></td></tr>
+  <tr><td>flat_map / flatten</td><td><code>for</code> 文と <code>append</code>。小さければ <code>a.sum(f)</code></td></tr>
   <tr><td>fold / reduce</td><td><code>for</code> 文。要素と同じ型なら <code>a.scan(f)[-1]</code>（空配列はエラー）</td></tr>
   <tr><td>index</td><td><code>a.find_if(_ == v)</code>（無ければ -1）</td></tr>
   <tr><td>group_by</td><td><code>Dict</code> に積む（<a href="#recipe-group">レシピ</a>）</td></tr>
@@ -323,6 +323,7 @@ print(a.scan(_1 * _2)[-1])</pre>
   <tr><th>書き方</th><th>結果</th><th>空配列</th></tr>
   <tr><td><code>a.len</code></td><td>要素数</td><td>0</td></tr>
   <tr><td><code>a.sum</code></td><td>合計（<code>[str]</code> は連結）</td><td><code>[int]</code> <code>[inf]</code> は 0。ほかはエラー</td></tr>
+  <tr><td><code>a.sum(f)</code></td><td><code>f(x)</code> の合計（中間配列は作らない）</td><td><code>f</code> が <code>int</code> <code>inf</code> を返すなら 0。ほかはエラー</td></tr>
   <tr><td><code>a.sum(l..r)</code></td><td><code>[int]</code> の区間和</td><td>0</td></tr>
   <tr><td><code>a.min</code> / <code>a.max</code></td><td>最小 / 最大</td><td>実行時エラー</td></tr>
   <tr><td><code>a.min_by(key)</code> / <code>a.max_by(key)</code></td><td>キーが最小 / 最大の要素（同点は先の要素）</td><td>実行時エラー</td></tr>
@@ -585,14 +586,14 @@ print(b.map(_.count(true)))</pre>
 
 <h3 id="recipe-cond">条件付きの総和・最大値</h3>
 <p>
-  絞ってから <code>sum</code> / <code>max</code> をつなぐか、内包表記で書きます。条件に合う要素が無いと <code>max</code> は実行時エラーになるので、番兵を足すか <code>len</code> を確かめます。
+  絞ってから <code>sum</code> / <code>max</code> をつなぐか、内包表記で書きます。変換して足すだけなら <code>sum(f)</code> が使えます。条件に合う要素が無いと <code>max</code> は実行時エラーになるので、番兵を足すか <code>len</code> を確かめます。
 </p>
 
 <figure class="code">
   <figcaption>例</figcaption>
 <pre>a = [12, 7, 9, 20, 3]
 print(a.filter(_ % 3 == 0).sum)
-print([x * x for x in a if x &gt; 8].sum)
+print(a.filter(_ &gt; 8).sum(_ * _))
 print((a.filter(_ &lt; 10) + [-1]).max)
 print((a.filter(_ &gt; 100) + [-1]).max)
 w = [2, 1, 3, 5, 1]

@@ -313,6 +313,7 @@ true true 3 2
 - `map` `filter` `count_if` `find_if`（無ければ -1）`any(pred)` `all(pred)` `sorted_by` `sorted_with` `min_by` `max_by` は関数を取る。
   `_ * 2`、`_1 + _2`、`x => ...`、関数名のどれでも渡せる。`scan(f)` は累積
 - `sum` は空配列で 0。空の `min` / `max` は実行時エラー
+- 変換して足すなら `a.sum(_ * _)` / `a.sum(f)`（中間配列を作らない。`map(f).sum` より短い）
 - `sort()` は不安定。順序を保つなら `sort_by(key)` / `sort_with(cmp)`（`cmp` は「a が厳密に前なら true」）
 - 複数キーはタプル: `a.sort_by(p => (p[1], p[0]))`
 - `a.sum(l..r)` は `[int]` の区間和（累積和が自動でキャッシュされる）

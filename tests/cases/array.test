@@ -541,7 +541,7 @@ def main() { a = [1, 2]; print(a.sum(1)); return 0; }
 --- error noeol
 def main() { a = [1, 2]; print(a.sum(0, 1)); return 0; }
 --- message
-の引数は0個か範囲1個ですが、2個が指定されています
+の引数は0個か、範囲または関数1個ですが、2個が指定されています
 
 === s164-6
 # 再帰クラスを注釈なし引数で受けても値の規則は変わらない
@@ -3442,4 +3442,176 @@ def main():
 --- out
 1234 2 1
 1 3
+
+=== sum-fn-forms
+# `a.sum(f)` はプレースホルダ・ラムダ・関数名・関数型の値・複数文ラムダを受ける
+--- run
+def sq(x: int) -> int:
+    return x * x
+
+def anysq(x):
+    return x * x
+
+def add(k: int) -> fn(int) -> int:
+    return x => x + k
+
+a = [1, 2, 3, 4]
+print(a.sum(_ * _), a.sum(x => x * x), a.sum(sq), a.sum(anysq), a.sum(add(1)))
+g = add(2)
+print(a.sum(g), a.sum(_ * 2 + 1), a.sum(), a.sum, a.sum(1..3))
+print(a.filter(_ > 1).sum(_ * _), a.map(_ + 1).sum(_ * _), a.filter(_ % 2 == 0).map(_ * 3).sum(_ + 1))
+print(a.sum(x =>:
+    y = x + 1
+    return y * y
+))
+k = 10
+print(a.sum(_ * k), a.filter(_ > 1).sum(x => x * k))
+print(["ab", "cde"].sum(_.len), ["ab", "cde"].sum(_.upper), [[1, 2], [3]].sum(x => x.sum(_ * 10)))
+print([(1, 2), (3, 4)].sum(_[0] * _[1]), [1.5, 2.5].sum(_ * 2.0), [mint99(1), mint99(2)].sum(_ * _))
+print(a.sum(x => INF if x > 3 else x), [4611686018427387904, 4611686018427387904].sum(_ + 0))
+xss = [[1, 2], [3]]
+y = xss.sum(r => r)
+y[0] = 100
+print(y)
+print(xss)
+--- out
+30 30 30 30 14
+18 24 10 10 5
+29 54 20
+54
+100 90
+5 ABCDE 60
+14 8 5
+inf -9223372036854775808
+100 2 3
+1 2
+3
+
+=== sum-fn-range-forms-unchanged
+# 範囲の字面と単独の `_` は、追加前と同じく区間和（外側のラムダの引数）
+--- run
+pre = [1, 2, 3, 4]
+qs = [0..2, 1..4]
+print(qs.map(pre.sum(_)))
+q2 = [(0, 2), (1, 4)]
+print(q2.map(pre.sum(_[0].._[1])))
+print([0, 1, 2].map(pre.sum(0..=_)))
+print([0, 1, 2].map(pre.sum(Range(_, 4, 0))))
+r = 0..3
+print(pre.sum(r), pre.sum(r.rev))
+--- out
+3 9
+3 9
+1 3 6
+10 9 7
+6 6
+
+=== sum-fn-captures-and-temporaries
+--- run
+def total(ro v: [int], ro w: [int]) -> int:
+    return v.sum(i => w[i] * 2)
+
+def run():
+    b = [10, 20, 30]
+    def pick(i: int) -> int:
+        return b[i]
+    print([2, 0].sum(pick), [0, 1, 2].filter(_ > 0).sum(x => b[x] + x))
+    s = 0
+    for i in 1000:
+        w = [i, i + 1]
+        s += [0, 1].sum(j => w[j])
+        s += b.filter(_ > i).sum(_ * _)
+        s += [i, i].sum(v => [v, v]).len
+    print(s)
+
+g: [[int]] = [[1], [2], []]
+def depth(v: int) -> int:
+    return 1 + g[v].sum(depth)
+
+d = Dict<int, [int]>()
+d[1] = [2, 3]
+print(total([0, 1], [5, 6]), depth(0), d[1].sum(_ * _), d.len)
+run()
+--- out
+22 3 13 1
+40 53
+1040000
+
+=== sum-fn-empty-int-inf
+# rule: R-ARRAY-SUM-FN
+# 空配列は、f の戻り型が int / inf なら 0
+--- run
+def sq(x: int) -> int:
+    return x * x
+
+e: [int] = []
+es: [str] = []
+print(e.sum(_ * _), e.sum(sq), e.filter(_ > 0).sum(_ * _), [1, 2].filter(_ > 5).sum(_ * _))
+print(es.sum(_.len), e.sum(x => INF), [].sum(_ + 1))
+--- out
+0 0 0 0
+0 0 0
+
+=== sum-fn-empty-float
+# それ以外の戻り型は、引数なしの sum と同じく範囲外エラー
+--- runtime-error noeol
+def main() { a: [float] = []; print(a.sum(_ * 2.0)); }
+--- message
+添え字が範囲外です
+
+=== sum-fn-empty-mint
+--- runtime-error noeol
+def main() { a: [int] = []; print(a.sum(mint99(_))); }
+--- message
+添え字が範囲外です
+
+=== sum-fn-error-bool
+--- error noeol
+def main() { a = [1, 2]; print(a.sum(_ > 0)); }
+--- message
+戻り型`bool`は`+`で足せません
+
+=== sum-fn-error-void
+--- error noeol
+def main() { a = [1, 2]; print(a.sum(x => print(x))); }
+--- message
+に渡す関数は値を返す必要があります
+
+=== sum-fn-error-arity
+--- error noeol
+def main() { a = [1, 2]; print(a.sum((x, y) => x + y)); }
+--- message
+ラムダの引数は2個ですが、1個が期待されています
+
+=== sum-fn-error-nested-placeholder
+--- error noeol
+def main() { a = [[1, 2]]; print(a.map(_.sum(_ * _))); }
+--- message
+プレースホルダラムダは入れ子にできません
+
+=== sum-fn-loops-direct-and-fused
+# 呼び出しが複数あっても f は間接呼び出しにならない。融合できる形は
+# 中間配列を作らない（確保の呼び出し数が引数なしの sum と同じ）
+--- script
+cat > a.sp <<'SP'
+n = in
+a = in[n]
+b = in[n]
+def f(i: int) -> int:
+    return b[i % b.len] * i
+print(a.sum(x => b[x % b.len] + x))
+print(a.sum(f))
+print(a.sum(x => x / (b[0] + 1)))
+print(a.sum(_ * _))
+SP
+"$SPELL_BIN" --submit -S -o a a.sp
+! grep -E 'call [^@]*%[0-9A-Za-z._]+\(' a.ll
+printf 'n = in\na = in[n]\nprint(a.sum)\n' > base.sp
+printf 'n = in\na = in[n]\nprint(a.filter(_ > 0).sum(_ * _))\n' > fused.sp
+for f in base fused; do "$SPELL_BIN" --submit -S -o $f $f.sp; done
+test "$(grep -cE 'call [^@]*@(malloc|calloc|realloc)\(' fused.ll)" = "$(grep -cE 'call [^@]*@(malloc|calloc|realloc)\(' base.ll)"
+echo '3 1 2 3 4 5 6' > in.txt
+"$SPELL" -o prog a.sp
+./prog < in.txt > out.txt
+printf '21\n29\n0\n14\n' | diff - out.txt
 

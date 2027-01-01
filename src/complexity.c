@@ -1,4 +1,5 @@
 #include "spell.h"
+#include "typecheck/typecheck_internal.h"
 #include <stddef.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -638,7 +639,7 @@ typedef enum {
     RANGE_NEW, SIZE_PRESERVING, ABSOLUTE, EMPTY, HEAP_PUSH, HEAP_POP, DICT_SEARCH, DICT_INSERT, DICT_LOOKUP,
     TREE_NEW, TREE_LOG, DSU_NEW, DSU_LOG,
     // 引数の関数を呼ぶ prelude の操作（配列の高階メソッドと区間の二分探索）
-    HIGHER_ORDER, RANGE_SEARCH
+    HIGHER_ORDER, RANGE_SEARCH, SUM_CALLBACK
 } Operation;
 
 typedef struct {
@@ -789,6 +790,13 @@ static Operation operation(const Analysis* a, const Node* n) {
         Operation op = RULES(f, higher);
         if (op != UNMODELED) return op;
     }
+    // `a.sum(f)`: 要素数 × f の本体費。和の型はスカラーだけ扱う（str や配列の
+    // 連結は要素の大きさに依存する）
+    if (class_named(f->klass, "__array_ext") && f->klass->targ_count == 2
+            && scalar_element(f->klass->targs[1]) && (named(f->name, f->len, "__sum_int")
+                || named(f->name, f->len, "__sum_inf") || named(f->name, f->len, "sum"))) {
+        return SUM_CALLBACK;
+    }
     if (class_named(f->klass, "__array_ext")) {
         static const Rule ext[] = {
             {"map", HIGHER_ORDER}, {"min_by", HIGHER_ORDER}, {"max_by", HIGHER_ORDER},
@@ -826,6 +834,7 @@ static unsigned call_effects(Operation op) {
         case DICT_INSERT: return 1u << DICT;
         case DICT_LOOKUP: return AGGREGATES; // a missing key can call a factory
         case RANGE_NEW: return 0;
+        case SUM_CALLBACK: return AGGREGATES; // node_effects が書き込みの無い関数を除く
         default: return 0;
     }
 }
@@ -833,7 +842,7 @@ static unsigned call_effects(Operation op) {
 static bool may_call_user(Operation op) {
     return op == UNMODELED || op == SORT_CALLBACK || op == SORT_KEY
         || op == TREE_NEW || op == TREE_LOG || op == DICT_LOOKUP
-        || op == HIGHER_ORDER || op == RANGE_SEARCH;
+        || op == HIGHER_ORDER || op == RANGE_SEARCH || op == SUM_CALLBACK;
 }
 
 static bool takes_functions(Operation op) {
@@ -938,6 +947,12 @@ static unsigned function_effects(Analysis* a, const Node* n, Operation op,
     return 0;
 }
 
+// `a.sum(f)` の f が字面で分かる（ラムダ・関数名）ときはその関数
+static Function* sum_callback(const Node* n) {
+    const Node* f = n->args;
+    return f && (f->kind == ND_LAMBDA || f->kind == ND_FUNCREF) ? f->func : NULL;
+}
+
 static bool node_has_pure_dict_lookup(const Analysis* a, const Node* n) {
     return operation(a, n) == DICT_LOOKUP && n->left_child
         && lookup(a->state, n->left_child).pure_factory;
@@ -966,6 +981,7 @@ static unsigned node_effects(Analysis* a, const Node* n) {
     Operation op = operation(a, n);
     if (node_has_pure_dict_lookup(a, n)) return 1u << DICT;
     unsigned budget = 4096;
+    if (op == SUM_CALLBACK && sum_callback(n) && effect_fn_writes_nothing(sum_callback(n))) return 0;
     if (takes_functions(op)) return function_effects(a, n, op, 0, &budget);
     if (op == UNMODELED && preserves_function(a, call_target(a, n), 0, &budget)) return 0;
     return call_effects(op);
@@ -1706,6 +1722,26 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
         case RANGE_SEARCH:
             work = range_search(a, n, args[0], &result);
             break;
+        case SUM_CALLBACK: {
+            const Bound* count = require_size(a, n, size, "操作対象の要素数が不明");
+            Function* callback = sum_callback(n);
+            if (!callback) {
+                unknown(a, n, "sum に渡す関数の費用");
+                work = count;
+                break;
+            }
+            Size element = first.element ? *first.element
+                : (Size){.kind = size_kind(n->left_child->type->elem)};
+            Quantity before = a->array_bytes;
+            a->array_bytes = (Quantity){0};
+            Estimate callee = analyze_call(a, n, callback, &element, 1, (Size){0}, false,
+                    NULL, true);
+            a->array_bytes = quantity(SUM, before,
+                quantity(PRODUCT, count->numeric, a->array_bytes));
+            work = combine(a, PRODUCT, count,
+                combine(a, SUM, scale_numeric(a, &one, COST_ARRAY_RW), callee.cost));
+            break;
+        }
         case READ_INT: case READ_ARRAY: {
             a->reads_stdin = true;
             work = &one;

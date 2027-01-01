@@ -455,6 +455,7 @@ static long function_sym(const Function* fn) {
 // 綴りが定義と同じ出現だけを採る（型検査の書き換えで別の関数を指すことがある）
 static void function_occ(const Token* tok, const Function* fn) {
     long start = tok_offset(tok);
+    fn = lsp_written_method((Function*)fn);
     if (start < 0 || !fn || fn->len != tok->len || memcmp(fn->name, tok->str, (size_t)tok->len)) return;
     add_occ(start, tok->len, function_sym(fn), 0);
 }
