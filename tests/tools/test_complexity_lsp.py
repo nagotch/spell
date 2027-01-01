@@ -121,8 +121,8 @@ def run(encoding):
     assert replies[1]["capabilities"]["hoverProvider"] is True
     for ident in (2, 3, 7, 10, 11):
         assert "最悪 O(n)" in replies[ident]["contents"]["value"], replies[ident]
-    # ホバーは 1 行の要約だけ。呼び出しごとの内訳や未推定の理由は出さない
-    assert replies[12]["contents"]["value"].splitlines()[-1].startswith("計算量: 全体は未推定 / 既知部分 O(")
+    # ホバーの 1 行要約にも未推定の箇所が出る。
+    assert replies[12]["contents"]["value"].splitlines()[-1] == "計算量: 未推定（13行 while の回数）/ それ以外 O(1)"
     assert "while の反復上限が不明" not in replies[12]["contents"]["value"]
     assert "最悪 O(n^2)" in replies[5]["contents"]["value"], replies[5]
     for ident in (13, 14):

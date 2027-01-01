@@ -74,7 +74,25 @@ FILE_CASES = {
                  [(0, 0, "ケースごと: 最悪 O(B(stdin) + n)"),
                   (0, 0, "全体: 最悪 O(B(stdin) + in@1 * n)")]),
     "unknown": ("f = x => x + 1\nprint(f(1))\n",
-                [(0, 0, "全体: 未推定 / 既知部分 O(1)")]),
+                [(0, 0, "全体: 未推定（2行 呼び出し先または組み込み操作の費用）/ それ以外 O(1)")]),
+    "partial while": (
+        ">> n where(1 <= n <= 100000)\n"
+        "for i in n:\n    for j in n:\n        0\n"
+        "i = 0\nwhile i < n:\n    if i % 2 == 0: continue\n    i += 1\n",
+        [(0, 0, "全体: 未推定（6行 while の回数）/ それ以外 O(B(stdin) + n^2)")]),
+    "proven while": (
+        ">> n where(1 <= n <= 100000)\n"
+        "for i in n:\n    for j in n:\n        0\n"
+        "i = 0\nwhile i < n:\n    i += 1\n",
+        [(0, 0, "全体: 最悪 O(B(stdin) + n^2)")]),
+    "callee unknown": (
+        "def work(n: int):\n    while n > 0:\n        0\nwork(2)\n",
+        [(0, 4, "未推定（2行 while の回数）/ それ以外 O(1)"),
+         (3, 0, "全体: 未推定（呼び出し先 work の2行 while の回数）/ それ以外 O(1)")]),
+    "hash vs append": (
+        "def hash(n: int):\n    d = Dict<int, int>()\n    for i in n: d[i] = i\n"
+        "def array(n: int):\n    a: [int] = []\n    for i in n: a <- i\n",
+        [(0, 4, "期待 O(n)"), (3, 4, "最悪 O(n)")]),
 }
 
 
@@ -149,6 +167,8 @@ for encoding in ("utf-8", "utf-16"):
                 if lens["command"]["title"].startswith("全体"):
                     assert detail.startswith("ファイル全体の計算量"), (name, detail)
                     assert "プログラム全体の" in detail and "時間 (2 sec" in detail, (name, detail)
+                    if name == "partial while":
+                        assert "既知部分" in detail and "【警告】目安の上限 1e9 回を超過" in detail, detail
         # 内訳には、トップレベルから呼ぶ関数の本体も出る
         uri = "file:///tmp/spell-lsp-codelens-detail.sp"
         source = FILE_CASES["mixed"][0]

@@ -187,6 +187,7 @@ struct Analysis {
     Note* notes;
     Note** note_tail;
     unsigned unknowns;
+    const char* first_unknown;
     unsigned input_count;
     bool custom_putchar;
     bool reads_stdin;
@@ -430,8 +431,12 @@ static const Bound* blocks(Analysis* a, const Bound* n) {
     return with_numeric(a, b, (Quantity){count ? count : 1, n->numeric.partial});
 }
 
+static int note_line(const Analysis* a, const Node* n) {
+    return n && n->tok ? n->tok->line : a->fn->name_tok ? a->fn->name_tok->line : 0;
+}
+
 static void note(Analysis* a, const Node* n, const char* text) {
-    int line = n && n->tok ? n->tok->line : a->fn->name_tok ? a->fn->name_tok->line : 0;
+    int line = note_line(a, n);
     for (Note* p = a->notes; p; p = p->next) {
         if (p->line == line && !strcmp(p->text, text)) return;
     }
@@ -441,10 +446,18 @@ static void note(Analysis* a, const Node* n, const char* text) {
     a->note_tail = &p->next;
 }
 
-static void unknown(Analysis* a, const Node* n, const char* reason) {
+static void note_unknown(Analysis* a, const Node* n, const char* reason, const char* brief) {
+    if (!a->first_unknown) {
+        int line = note_line(a, n);
+        a->first_unknown = line > 0 ? format(a, "%d行 %s", line, brief) : brief;
+    }
     a->unknowns++;
-    a->array_bytes.partial = true;
     note(a, n, format(a, "未推定: %s", reason));
+}
+
+static void unknown(Analysis* a, const Node* n, const char* reason) {
+    a->array_bytes.partial = true;
+    note_unknown(a, n, reason, reason);
 }
 
 static const Bound* require_size(Analysis* a, const Node* n, const Bound* b, const char* reason) {
@@ -3989,9 +4002,13 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     if (!count) {
         bool sign = n->range_bind && range_hi.bound
             && !nonnegative(range_lo) && !nonpositive(range_lo);
-        unknown(a, n, sign ? "範囲の下端が 0 以上か分からない"
-                : resized ? "配列の長さが反復中に変わり得る"
-                : n->complexity_iter_off ? "for の反復対象のサイズが不明" : "while の反復上限が不明");
+        if (sign) unknown(a, n, "範囲の下端が 0 以上か分からない");
+        else if (resized) unknown(a, n, "配列の長さが反復中に変わり得る");
+        else if (n->complexity_iter_off) unknown(a, n, "for の反復対象のサイズが不明");
+        else {
+            a->array_bytes.partial = true;
+            note_unknown(a, n, "while の反復上限が不明", n->inc ? "C 形式 for の回数" : "while の回数");
+        }
         note(a, n, format(a, "ループ1回の既知部分 O(%s)", iteration->text));
         return (Estimate){condition.cost, {0}};
     }
@@ -4191,9 +4208,8 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                             || type->elem->kind == TY_TUPLE || type_is_owned_class(type->elem))))) {
                     // The caller has no size bound for the case's final value.
                     // Releasing it does not contribute to cumulative allocation.
-                    a->unknowns++;
-                    note(a, n, format(a, "未推定: ケース終了時の変数 `%.*s` の解放量が不明",
-                                      v->len, v->name));
+                    const char* reason = format(a, "ケース終了時の変数 `%.*s` の解放量が不明", v->len, v->name);
+                    note_unknown(a, n, reason, reason);
                 }
             }
             return (Estimate){cost, {0}};
@@ -4727,6 +4743,9 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     a->unknowns += child.unknowns;
     const char* callee = callback && callback->kind == ND_LAMBDA ? "ラムダ"
         : format(a, "呼び出し先 %.*s ", fn->len, fn->name);
+    if (!a->first_unknown && child.first_unknown) {
+        a->first_unknown = format(a, "%sの%s", callee, child.first_unknown);
+    }
     // 定数で済むラムダは、表示を増やさない
     if (!callback || child.unknowns || !same(work, &one)) {
         note(a, n, format(a, "%sの本体: %s O(%s)", callee,
@@ -4771,6 +4790,14 @@ static void print_notes(FILE* out, const Analysis* a) {
         else fprintf(out, "  ");
         fprintf(out, "%s\n", p->text);
     }
+}
+
+static const char* complexity_summary(Analysis* a, const char* cost) {
+    if (a->unknowns) {
+        return format(a, "未推定（%s%s）/ それ以外 O(%s)", a->first_unknown,
+            a->unknowns > 1 ? " ほか" : "", cost);
+    }
+    return format(a, "%s O(%s)", a->has_expected ? "期待" : "最悪", cost);
 }
 
 // only が NULL ならプログラム全体。summary があれば、全体の要約を 1 行で書き、
@@ -4830,8 +4857,7 @@ static void report(FILE* out, Function* prog, Function* only, char* summary, siz
             fprintf(out, "O(%s) %s\n", total, label);
             print_limits(out, &a, cost);
             if (summary) {
-                snprintf(summary, size, a.unknowns ? "全体: 未推定 / 既知部分 O(%s)"
-                        : a.has_expected ? "全体: 期待 O(%s)" : "全体: 最悪 O(%s)", total);
+                snprintf(summary, size, "全体: %s", complexity_summary(&a, total));
                 print_notes(out, &a);
             } else {
                 // 合計に出る max(a) は、記号の意味を添える
@@ -4866,8 +4892,7 @@ static void report(FILE* out, Function* prog, Function* only, char* summary, siz
             if (fn->klass) fprintf(out, "%.*s.", fn->klass->len, fn->klass->name);
             fprintf(out, "%.*s", fn->len, fn->name);
             if (fn->name_tok) fprintf(out, "（%d行）", fn->name_tok->line);
-            if (a.unknowns) fprintf(out, "  全体は未推定 / 既知部分 O(%s)\n", cost->text);
-            else fprintf(out, "  %s O(%s)\n", a.has_expected ? "期待" : "最悪", cost->text);
+            fprintf(out, "  %s\n", complexity_summary(&a, cost->text));
             print_notes(out, &a);
         }
         while (a.allocations) {
