@@ -864,6 +864,185 @@ for x, y in zip(a, b): s += x * y
 print(s)
 SP
 
+=== complexity-library
+# 容器・タプル・float・2 次元入力・mint99・区間和の費用
+--- script
+check() {
+    cat > ok.sp
+    "$SPELL" --complexity ok.sp > actual
+    grep -F "O($1) プログラム全体の" actual
+    ! grep -F '未推定:' actual
+}
+# 容器への追加と反復
+check 'B(stdin) + n' <<'SP'
+>> n where(1 <= n <= 1000)
+d = Dict<int, int>()
+st = Set<int>()
+q = Deque<int>()
+for i in n:
+    d[i % 10] += 1
+    st.add(i)
+    q <- i
+q[0] += 1
+s = 0
+for k in d: s += d[k]
+for x in st: s += x
+for x in q: s += x
+print(s)
+SP
+# kth / lower_bound は n / 256
+check 'B(stdin) + n * log(n) + n * (n / 256)' <<'SP'
+>> n a[n] where(1 <= n <= 200000)
+st = OrderedSet<int>()
+for x in a: st.add(x)
+s = 0
+for i in st.len: s += st.kth(i)
+print(s, st.lower_bound(a[0]))
+SP
+check 'B(stdin) + h * w' <<'SP'
+>> h w where(1 <= h <= 1000 && 1 <= w <= 1000)
+>> g[h][w]
+s = 0
+for r in g:
+    for x in r: s += x
+print(s)
+SP
+check 'B(stdin) + n' <<'SP'
+>> n where(1 <= n <= 1000)
+dp = [mint99(0); n]
+dp[0] = mint99(1)
+for i in 1..n: dp[i] += dp[i - 1] * 2
+print(dp[n - 1])
+x = 0.0
+for i in n: x += float(i) * 0.5
+print(x)
+SP
+check 'B(stdin) + n * log(n)' <<'SP'
+>> n where(1 <= n <= 1000)
+ps = [(i % 7, i) for i in n]
+ps.sort()
+s = 0
+for x, y in ps: s += x + y
+print(s)
+SP
+# 配列を書き換えないループの区間和は、累積和を 1 回だけ作る
+check 'B(stdin) + q + n' <<'SP'
+>> n q a[n] where(1 <= n <= 1000 && 1 <= q <= 1000)
+s = 0
+for i in q:
+    >> l r
+    s += a.sum(l..r)
+print(s)
+SP
+# 書き換えない辞書の読み取りと、何も書き換えないメソッドは呼び出し費を掛けられる
+check 'B(stdin) + n' <<'SP'
+class P:
+    v: int
+    def __init__(self, v: int):
+        self.v = v
+    def get(ro self) -> int:
+        return self.v
+>> n where(1 <= n <= 1000)
+ps = [P(1), P(2)]
+d = Dict<int, int>()
+for i in n: d[i] = i
+a = [i for i in n]
+b = a.map(d[_])
+print(b.sum, ps.map(p => p.get()).sum)
+SP
+
+=== complexity-library-traps
+# 容器や区間和を小さく見積もりやすい形。どれも未推定か、真の増え方以上でなければならない
+--- script
+check() {
+    { echo '>>n m where(1 <= n <= 1000 && 1 <= m <= 1000)'; cat; } > trap.sp
+    "$SPELL" --complexity trap.sp > actual
+    grep -F "$1" actual
+}
+unknown='プログラム全体の時間計算量は未推定'
+# 走査しながら毎周伸びる容器（n^2）
+check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+q = Deque<int>()
+for i in n:
+    q <- i
+    for x in q: 0
+print(1)
+SP
+# 関数が大域の Heap へ追加する
+check "$unknown" <<'SP'
+h = Heap<int>()
+def add(x: int):
+    rw h
+    h <- x
+for i in n:
+    add(i)
+    for j in h.len: 0
+SP
+# 高階メソッドに渡す関数が大域の Set へ追加する
+check "$unknown" <<'SP'
+st = Set<int>()
+def add(x: int) -> int:
+    rw st
+    st.add(x)
+    return x
+a = [i for i in n]
+b = a.map(add)
+for i in n:
+    for x in st: 0
+SP
+# 副作用のある factory
+check "$unknown" <<'SP'
+c = [0]
+def f() -> int:
+    rw c
+    c <- 1
+    return 0
+d = Dict<int, int>(f)
+for i in n: d[i] += 1
+for x in c: 0
+SP
+# 区間和はループ中に書き換えると毎周作り直す（n^2）
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
+g = [[1; n]]
+s = 0
+for i in n:
+    g[0][i] = 2
+    s += g[0].sum(0..i)
+print(s)
+SP
+check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+a = [1; n]
+s = 0
+for t in n:
+    a[t] = 2
+    for i in 3: s += a.sum(0..i)
+print(s)
+SP
+check "$unknown" <<'SP'
+a = [1; n]
+def w(i: int):
+    rw a
+    a[i] = 2
+s = 0
+for i in n:
+    w(i)
+    s += a.sum(0..i)
+print(s)
+SP
+# kth を n^2 回呼ぶと n^2 * (n / 256)
+check 'O(B(stdin) + n * log(n) + n^2 * (n / 256)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+st = OrderedSet<int>([i for i in n])
+s = 0
+for i in n * n: s += st.kth(0)
+print(s)
+SP
+# float から作った回数は分からない
+check "$unknown" <<'SP'
+x = 0.0
+for i in n: x += float(i)
+for j in int(x): 0
+SP
+
 === complexity-underestimate-traps
 # 実際より小さく見積もりやすい形。どれも未推定か、真の増え方以上でなければならない
 --- script
@@ -984,7 +1163,7 @@ for v in n:
 print(s)
 SP
 # row_grow_in
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * (m + n)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1044,7 +1223,7 @@ for v in n:
 print(s)
 SP
 # set_grow_loop
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 st = Set<int>()
 for i in n:
     st.add(i)
@@ -1250,7 +1429,7 @@ for v in 0..(n - 1):
 print(s)
 SP
 # 行を別の配列の長い行で置き換える（合計は n * m）
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' <<'SP'
 h = [[0] * m]
 g: [[int]] = [[]; n]
 s = 0
@@ -1349,7 +1528,7 @@ for v in n:
 print(s)
 SP
 # 毎周 1 要素を足す配列を毎周たどる（n^2）
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 q = Deque<int>()
 st = Set<int>()
 d = Dict<int, int>()
@@ -1386,7 +1565,7 @@ for v in n:
 print(s)
 SP
 # 親ループの中で行を伸ばしてからたどる（n * n）
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 s = 0
 for v in n:
@@ -1406,7 +1585,7 @@ for row in g:
     for x in row: 0
 SP
 # 周回ごとに伸びる配列を写す内包表記（n * n）
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 a: [int] = []
 for i in n:
     a <- i
