@@ -183,3 +183,148 @@ SP
 "$SPELL" --complexity c.sp > actual
 grep -F "4行 未推定: while の反復上限が不明" actual
 
+
+=== complexity-range-lower-bound
+# 範囲の下端が負になり得るときは両端の大きさを足す。0 以上と分かれば上端だけ
+--- script
+cat > a.sp <<'SP'
+>> n m where(1 <= n <= 1000 && 1 <= m <= 1000)
+s = 0
+for i in -m..n:
+    s += i
+for i in n:
+    for j in i+1..n:
+        s += j
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + m + n + n^2) プログラム全体の最悪時間計算量' actual
+cat > b.sp <<'SP'
+s = 0
+for i in -1000000000..5:
+    s += i
+print(s)
+SP
+"$SPELL" --complexity b.sp > actual
+grep '時間 .*【警告】' actual
+cat > c.sp <<'SP'
+>> n m where(1 <= n <= 100000 && 1 <= m <= 100000)
+s = 0
+for i in n:
+    for j in -m..0:
+        s += j
+print(s)
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' actual
+grep '時間 .*【警告】' actual
+cat > d.sp <<'SP'
+>> n where(1 <= n <= 100000)
+s = 0
+for i in (-n..0).rev.step(2):
+    s += i
+print(s)
+SP
+"$SPELL" --complexity d.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
+! grep -F '反復上限 0 回' actual
+
+=== complexity-range-lower-unknown
+# 下端の符号も大きさも分からない範囲は未推定
+--- script
+cat > a.sp <<'SP'
+>> n a[n] where(1 <= n <= 100000)
+s = 0
+for i in a[0]..n:
+    s += i
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F '未推定: for の反復対象のサイズが不明' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 100000)
+x = 1 % n
+def g():
+    rw x
+    x = -1000000000
+g()
+for i in x..n:
+    0
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F '未推定: for の反復対象のサイズが不明' actual
+
+=== complexity-element-write-size
+# 要素を書き換えた配列の要素の大きさは引き継がない。配列の長さは残る
+--- script
+cat > a.sp <<'SP'
+>> h w where(1 <= h <= 1000 && 1 <= w <= 1000)
+g = [[0; w]; h]
+for i in h:
+    for j in w:
+        g[i][j] += 1
+s = 0
+for row in g:
+    for x in row:
+        s += x
+print(s)
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(B(stdin) + h * w) プログラム全体の最悪時間計算量' actual
+for body in 'c[0] = n' 'c[0] += n' 'for i in n: c[i % 3]++' 'for v in c: v = n' 'chmax(c[0], n)'; do
+cat > b.sp <<SP
+>> n where(1 <= n <= 1000)
+c = [0; 3]
+$body
+s = 0
+for i in c[0]:
+    s += 1
+print(s)
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F '未推定: for の反復対象のサイズが不明' actual
+done
+cat > c.sp <<'SP'
+>> n where(1 <= n <= 1000)
+c = [[0; 3]; 2]
+for row in c:
+    row[0] = n
+s = 0
+for i in c[0][0]:
+    s += 1
+print(s)
+SP
+"$SPELL" --complexity c.sp > actual
+grep -F '未推定: for の反復対象のサイズが不明' actual
+
+=== complexity-recursion-state
+# 再帰の段ごとに変わる引数は入口の値のまま数えない。大域を変える再帰は段数を証明しない
+--- script
+cat > a.sp <<'SP'
+def f(k: int) -> int:
+    if k <= 0: return 0
+    s = 0
+    for i in 1000 - k:
+        s += 1
+    return f(k - 1)
+print(f(1000))
+SP
+"$SPELL" --complexity a.sp > actual
+grep -F 'O(1) プログラム全体の最悪時間計算量' actual
+! grep -F '反復上限 0 回' actual
+cat > b.sp <<'SP'
+>> n where(1 <= n <= 1000)
+c = 0
+def f(k: int) -> int:
+    rw c
+    if k <= 0: return 0
+    s = 0
+    for i in c:
+        s += 1
+    c += 1
+    return f(k - 1)
+print(f(n))
+SP
+"$SPELL" --complexity b.sp > actual
+grep -F '未推定: 再帰サイクル' actual
+
