@@ -133,7 +133,7 @@ for (j = n; 0 < j; j -= 2):
 print(s)
 SP
 "$SPELL" --complexity a.sp > actual
-grep -F 'O(B(stdin) + n + log(n)) プログラム全体の最悪時間計算量' actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
 ! grep -F '未推定:' actual
 cat > b.sp <<'SP'
 >> n where(1 <= n <= 1000)
@@ -198,7 +198,7 @@ for i in n:
 print(s)
 SP
 "$SPELL" --complexity a.sp > actual
-grep -F 'O(B(stdin) + m + n + n^2) プログラム全体の最悪時間計算量' actual
+grep -F 'O(B(stdin) + m + n^2) プログラム全体の最悪時間計算量' actual
 cat > b.sp <<'SP'
 s = 0
 for i in -1000000000..5:
@@ -632,7 +632,7 @@ b = a.sorted_by(x => "ab" * n)
 print(b[0])
 SP
 "$SPELL" --complexity e.sp > actual
-grep -F 'O(B(stdin) + n * log(n) * n) プログラム全体の最悪時間計算量' actual
+grep -F 'O(B(stdin) + n^2 * log(n)) プログラム全体の最悪時間計算量' actual
 # map の結果の要素は、関数の戻り値の大きさになる
 cat > f.sp <<'SP'
 >> n a[n] where(1 <= n <= 1000 && all(0 <= v <= 1000 for v in a))
@@ -724,7 +724,7 @@ for k in n:
 print(s)
 SP
 "$SPELL" --complexity b.sp > actual
-grep -F 'O(B(stdin) + n * log(n) * n) プログラム全体の最悪時間計算量' actual
+grep -F 'O(B(stdin) + n^2 * log(n)) プログラム全体の最悪時間計算量' actual
 grep '時間 .*【警告】' actual
 cat > c.sp <<'SP'
 >> n where(1 <= n <= 200000)
@@ -1030,7 +1030,7 @@ for i in n:
 print(s)
 SP
 # kth を n^2 回呼ぶと n^2 * (n / 256)
-check 'O(B(stdin) + n * log(n) + n^2 * (n / 256)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2 * (n / 256)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 st = OrderedSet<int>([i for i in n])
 s = 0
 for i in n * n: s += st.kth(0)
@@ -1134,7 +1134,7 @@ c = [0]
 print(f(c, c, n))
 SP
 # row_between
-check 'O(B(stdin) + n * n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2 * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1202,7 +1202,7 @@ for t in n:
 print(s)
 SP
 # row_replace
-check 'O(B(stdin) + n + m + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + m + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1492,7 +1492,7 @@ for x in a:
 print(a.len)
 SP
 # 走査中に走査対象を別の長い配列へ差し替える（周回は n、毎周 n^2 のコピー）
-check 'O(B(stdin) + n * n^2) プログラム全体の最悪時間計算量' <<'SP'
+check 'O(B(stdin) + n^3) プログラム全体の最悪時間計算量' <<'SP'
 a = [0; n]
 b = [0; n * n]
 for x in a:
@@ -1565,7 +1565,7 @@ for v in n:
 print(s)
 SP
 # 親ループの中で行を伸ばしてからたどる（n * n）
-check 'O(B(stdin) + n * n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^3) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 s = 0
 for v in n:
@@ -1982,5 +1982,43 @@ while r < n:
     r += 1
     if r % 2 == 0: reset()
 print(r)
+SP
+
+=== complexity-expression-simplification
+--- script
+check() {
+    { echo '>> n m where(1 <= n <= 100000 && 1 <= m <= 100000)'; cat; } > expression.sp
+    "$SPELL" --complexity expression.sp > actual
+    grep -F "$1" actual
+}
+# n^2 は n^3 に吸収されるが、m の走査は残る。
+check 'O(B(stdin) + m + n^3) プログラム全体の最悪時間計算量' <<'SP'
+s = 0
+for i in n * n: s += i
+for i in m: s += i
+for i in n:
+    for j in n * n: s += j
+print(s)
+SP
+# n * log(n) は n を吸収する。m * log(n) と n には同じ関係がない。
+check 'O(B(stdin) + n * log(n)) プログラム全体の最悪時間計算量' <<'SP'
+s = 0
+for i in n: s += i
+for i in n:
+    k = n
+    while k > 0:
+        s += k
+        k /= 2
+print(s)
+SP
+check 'O(B(stdin) + n + m * log(n)) プログラム全体の最悪時間計算量' <<'SP'
+s = 0
+for i in n: s += i
+for i in m:
+    k = n
+    while k > 0:
+        s += k
+        k /= 2
+print(s)
 SP
 

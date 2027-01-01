@@ -7,7 +7,7 @@
 /* The estimates use the checked ASM tree. Bounds describe magnitudes (for
  * integers) or lengths, and NULL means that no bound is known. */
 // BLOCKS は n / 256（left が n）。ブロック分割の走査回数
-typedef enum { ATOM, SUM, PRODUCT, MAXIMUM, BLOCKS } BoundKind;
+typedef enum { ATOM, SUM, PRODUCT, MAXIMUM, BLOCKS, LOGARITHM } BoundKind;
 /* Saturate rather than wrap when composing large estimates. A partial
  * quantity retains the contributions we could estimate. */
 typedef struct {
@@ -290,6 +290,33 @@ static bool same(const Bound* x, const Bound* y) {
     return x == y || (x && y && !strcmp(x->text, y->text));
 }
 
+// 表示の整理に使う。大きな式は木のまま結合する。
+#define DISPLAY_TERMS 24
+
+static bool flatten(const Bound* b, BoundKind kind, const Bound** terms, unsigned* count) {
+    if (b->kind == kind) {
+        return flatten(b->left, kind, terms, count) && flatten(b->right, kind, terms, count);
+    }
+    if (*count == DISPLAY_TERMS) return false;
+    terms[(*count)++] = b;
+    return true;
+}
+
+static bool contains_factors(const Bound* x, const Bound* y) {
+    const Bound* factors[DISPLAY_TERMS], *required[DISPLAY_TERMS];
+    unsigned n = 0, m = 0;
+    if (!flatten(x, PRODUCT, factors, &n) || !flatten(y, PRODUCT, required, &m) || n < m) return false;
+    for (unsigned j = 0; j < m; j++) {
+        unsigned i = 0;
+        for (; i < n; i++) {
+            if (same(factors[i], required[j])) break;
+        }
+        if (i == n) return false;
+        factors[i] = NULL; // 各因子は 1 回だけ使う
+    }
+    return true;
+}
+
 /* This comparison is only used for asymptotic expressions. Each nonzero
  * variable is interpreted with a constant floor of one. Exact zero is kept
  * separately so an empty range can skip the body. */
@@ -301,36 +328,80 @@ static bool dominates(const Bound* x, const Bound* y) {
         return dominates(x, y->left) && dominates(x, y->right);
     }
     if (y->kind == BLOCKS && dominates(x, y->left)) return true;
-    if (x->kind == BLOCKS) return false; // n / 256 は n を上から抑えない
+    if (y->kind == LOGARITHM && dominates(x, y->left)) return true;
+    if (x->kind == BLOCKS || x->kind == LOGARITHM) return false;
     if (x->kind == PRODUCT && y->kind == PRODUCT &&
-            ((dominates(x->left, y->left) && dominates(x->right, y->right)) ||
+            (contains_factors(x, y) ||
+             (dominates(x->left, y->left) && dominates(x->right, y->right)) ||
              (dominates(x->left, y->right) && dominates(x->right, y->left)))) return true;
     return x->kind != ATOM && (dominates(x->left, y) || dominates(x->right, y));
 }
 
+static const Bound* symbolic_sum(Analysis* a, const Bound* x, const Bound* y) {
+    const Bound* terms[DISPLAY_TERMS];
+    unsigned count = 0;
+    if (!flatten(x, SUM, terms, &count) || !flatten(y, SUM, terms, &count)) {
+        return bound(a, SUM, format(a, "%s + %s", x->text, y->text), x, y);
+    }
+    const Bound* sum = NULL;
+    for (unsigned i = 0; i < count; i++) {
+        bool covered = false;
+        for (unsigned j = 0; j < count && !covered; j++) {
+            if (i != j && dominates(terms[j], terms[i])) {
+                covered = j < i || !dominates(terms[i], terms[j]);
+            }
+        }
+        if (!covered) {
+            sum = sum ? bound(a, SUM, format(a, "%s + %s", sum->text, terms[i]->text),
+                    sum, terms[i]) : terms[i];
+        }
+    }
+    return sum;
+}
+
+static const char* factor_text(Analysis* a, const Bound* b, unsigned exponent) {
+    bool group = b->kind == SUM || b->kind == BLOCKS
+        || (exponent > 1 && (b->kind == PRODUCT || (b->kind == ATOM && strchr(b->text, '^'))));
+    const char* text = group ? format(a, "(%s)", b->text) : b->text;
+    return exponent == 1 ? text : format(a, "%s^%u", text, exponent);
+}
+
+static const char* product_text(Analysis* a, const Bound* x, const Bound* y) {
+    const Bound* factors[DISPLAY_TERMS];
+    unsigned count = 0;
+    if (!flatten(x, PRODUCT, factors, &count) || !flatten(y, PRODUCT, factors, &count)) {
+        return same(x, y) ? factor_text(a, x, 2)
+            : format(a, "%s * %s", factor_text(a, x, 1), factor_text(a, y, 1));
+    }
+    const char* product = NULL;
+    for (unsigned i = 0; i < count; i++) {
+        if (!factors[i]) continue;
+        unsigned exponent = 1;
+        for (unsigned j = i + 1; j < count; j++) {
+            if (same(factors[i], factors[j])) {
+                factors[j] = NULL;
+                exponent++;
+            }
+        }
+        const char* factor = factor_text(a, factors[i], exponent);
+        product = product ? format(a, "%s * %s", product, factor) : factor;
+    }
+    return product;
+}
+
 static const Bound* symbolic_combine(Analysis* a, BoundKind kind, const Bound* x, const Bound* y) {
-    if (!x || !y) return NULL;
     if (kind != PRODUCT) {
         if (dominates(x, y)) return x;
         if (dominates(y, x)) return y;
         if (kind == MAXIMUM) {
             return bound(a, kind, format(a, "max(%s, %s)", x->text, y->text), x, y);
         }
-        return bound(a, kind, format(a, "%s + %s", x->text, y->text), x, y);
+        return symbolic_sum(a, x, y);
     }
     if (same(x, &zero) || same(y, &zero)) return &zero;
     if (same(x, &one)) return y;
     if (same(y, &one)) return x;
-    const char* lhs = x->kind == SUM || x->kind == BLOCKS ? format(a, "(%s)", x->text) : x->text;
-    const char* rhs = y->kind == SUM || y->kind == BLOCKS ? format(a, "(%s)", y->text) : y->text;
-    const char* text;
-    if (same(x, y)) {
-        if (x->kind == PRODUCT || strchr(x->text, '^')) lhs = format(a, "(%s)", lhs);
-        text = format(a, "%s^2", lhs);
-    } else {
-        text = format(a, "%s * %s", lhs, rhs);
-    }
-    return bound(a, kind, text, x, y);
+    return bound(a, kind, product_text(a, x, y), x, y);
 }
 
 static const Bound* combine(Analysis* a, BoundKind kind, const Bound* x, const Bound* y) {
@@ -340,7 +411,8 @@ static const Bound* combine(Analysis* a, BoundKind kind, const Bound* x, const B
 
 static const Bound* logarithm(Analysis* a, const Bound* n) {
     if (!n) return NULL;
-    const Bound* b = same(n, &zero) || same(n, &one) ? &one : atom(a, format(a, "log(%s)", n->text));
+    const Bound* b = same(n, &zero) || same(n, &one) ? &one
+        : bound(a, LOGARITHM, format(a, "log(%s)", n->text), n, NULL);
     uint64_t value = n->numeric.value;
     unsigned bits = 0;
     for (; value; value >>= 1) bits++;
