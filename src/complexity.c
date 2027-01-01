@@ -63,6 +63,8 @@ struct Size {
     const Size* element; // maximum size of any element (ragged arrays included)
     const Bound* total; // [str] only: sum of element lengths, when tighter than count * max
     bool growing; // bound covers a whole append loop: charge appends as amortized O(1)
+    // 一時変数と反復子: 写し元の式（`g` や `g[v]`）。行の合計長で数えるときに使う
+    const Node* origin;
     // 区間木: 結合・作用・合成を 1 回ずつ呼ぶ費用。本体が分からなければ NULL
     const Bound* op_cost;
 };
@@ -103,15 +105,62 @@ struct Alias {
     int count;
 };
 
-/* Growth of a str / [str] variable over a loop, gathered by a probe pass. */
+/* ループで増える str・配列の大きさ。本体を 1 回空回しして 1 周の増分を集める。
+ * `_once` は直下の内側ループを行の合計長で数えた分で、周回数を掛けない。 */
 typedef struct Growth Growth;
 struct Growth {
     Growth* next;
     Node key;
-    const Bound* count; // str bytes or appended elements
-    const Bound* total; // [str] appended bytes
-    const Bound* element; // [str] longest appended string
+    const Bound* count; // str のバイト数、または追記する要素数
+    const Bound* total; // [str]・配列の配列: 追記・置換する行の長さの合計
+    const Bound* element; // その行の最大長
+    const Bound* inner; // 行への追記の数（行の最大長がこれだけ伸びる）
+    const Bound* count_once;
+    const Bound* total_once;
+    const Bound* inner_once;
 };
+
+/* 値セマンティクスでは `b = a` は複製なので、別名になるのはコンパイラが作る借用の
+ * 一時変数、for の要素の束縛、rw などの共有だけ。本体を 1 回走査して「どの変数が
+ * どの変数の中を指し得るか」を集める（流れは見ないので、実際より広く結び付ける）。 */
+typedef struct View View;
+struct View {
+    View* next;
+    Node key;
+    View* group; // union-find の親。代表は自分自身
+    bool wild; // 別名の行き先が分からない
+    int rel; // 書き込みを反映するときの作業用: 書いた値がこの変数の何段内側か
+};
+
+typedef struct ViewEdge ViewEdge;
+struct ViewEdge {
+    ViewEdge* next;
+    View* view;
+    View* source;
+    int depth; // 0 は同じ実体、k は source の k 段内側、-1 は不明
+};
+
+/* 書き込み先。root の変数から添字を depth 段辿った値。root が NULL なら特定できない */
+typedef struct {
+    const Node* root;
+    int depth;
+} Path;
+
+// ループ本体で長さが伸び得る書き込み先（反復中の配列が伸びるかの判定に使う）
+typedef struct Resized Resized;
+struct Resized {
+    const Resized* next;
+    const Node* root; // NULL はどの配列もあり得る
+};
+
+/* 直下の内側ループを行の合計長で数えるための、いま回っているループの情報 */
+typedef struct {
+    const Node* index; // 範囲ループの変数（各周回で値が異なり 0 以上）
+    const Node* element; // 配列ループの要素の束縛
+    const Node* source; // element が指す配列
+    const Node* body; // ループの本体
+    const Node* inc; // C 形式 for の update
+} LoopContext;
 
 typedef struct Analysis Analysis;
 struct Analysis {
@@ -142,6 +191,10 @@ struct Analysis {
     const Alias* aliases;
     const Node* current_loop; // 本体を解析中の最も内側のループ
     const Bound* amortized; // そのループの全周回の合計として一度だけ足す費用
+    const LoopContext* loop_context;
+    View* views;
+    ViewEdge* view_edges;
+    const Resized* resized;
     bool impure_callbacks; // 何かを書き換える演算を持つ区間木がある
 };
 
@@ -459,6 +512,161 @@ static void mark_symbol_used(Analysis* a, const char* name) {
     a->used_symbols = u;
 }
 
+/* ---- 別名 ---- */
+
+// 中身を共有し得る型（数値・真偽値・str は値そのもの）
+static bool aggregate_type(const Type* t) {
+    if (!t) return true;
+    if (t->kind == TY_CLASS) {
+        return !class_has_lang(t->klass, "bool") && !class_has_lang(t->klass, "str");
+    }
+    return t->kind == TY_ARRAY || t->kind == TY_TUPLE || t->kind == TY_ADDR
+        || t->kind == TY_UNKNOWN || t->kind == TY_VAR;
+}
+
+static View* find_view(const Analysis* a, const Node* key) {
+    for (View* v = a->views; v; v = v->next) {
+        if (same_slot(&v->key, key)) return v;
+    }
+    return NULL;
+}
+
+static View* view_of(Analysis* a, const Node* key) {
+    View* v = find_view(a, key);
+    if (v) return v;
+    v = allocate(a, sizeof(*v));
+    *v = (View){.next = a->views, .key = {.kind = key->kind, .offset = key->offset,
+        .name = key->name, .len = key->len, .type = key->type}};
+    v->group = v;
+    a->views = v;
+    return v;
+}
+
+static View* view_group(View* v) {
+    while (v->group != v) {
+        v->group = v->group->group;
+        v = v->group;
+    }
+    return v;
+}
+
+// 添字を辿る先の値が、値クラス（Dict などの内部配列を含む）か
+static bool value_field(const Node* n) {
+    return n->left_child && n->left_child->type && type_is_value_class(n->left_child->type);
+}
+
+static void link_view(Analysis* a, const Node* view, const Node* source, int depth) {
+    View* v = view_of(a, view);
+    View* s = view_of(a, source);
+    if (v == s && depth == 0) return;
+    for (ViewEdge* e = a->view_edges; e; e = e->next) {
+        if (e->view == v && e->source == s && e->depth == depth) return;
+    }
+    ViewEdge* e = allocate(a, sizeof(*e));
+    *e = (ViewEdge){a->view_edges, v, s, depth};
+    a->view_edges = e;
+    view_group(v)->group = view_group(s);
+}
+
+// view へ代入する value が、どの変数の実体を指し得るか。複製や新しい値は何も指さない
+static void view_sources(Analysis* a, const Node* view, const Node* value, int depth) {
+    if (!value) return;
+    int inside = depth < 0 ? -1 : depth + 1;
+    switch (value->kind) {
+        case ND_LVAR: case ND_GVAR: case ND_CAPVAR:
+            if (aggregate_type(value->type)) link_view(a, view, value, depth);
+            return;
+        case ND_INDEX: case ND_TINDEX:
+            view_sources(a, view, value->left_child, inside);
+            return;
+        case ND_MEMBER:
+            if (value->func) break; // プロパティは関数の呼び出し
+            if (value_field(value)) view_sources(a, view, value->left_child, inside);
+            else view_of(a, view)->wild = true;
+            return;
+        case ND_ASSIGN:
+            view_sources(a, view, value->left_child, depth);
+            return;
+        case ND_UNARY:
+            if (value->op.unop == OP_ADDR) view_sources(a, view, value->left_child, depth);
+            else if (value->op.unop == OP_DEREF) view_of(a, view)->wild = true;
+            return;
+        case ND_BLOCK: {
+            const Node* last = value->body;
+            while (last && last->next) last = last->next;
+            view_sources(a, view, last, depth);
+            return;
+        }
+        case ND_IF: case ND_CONDITIONAL: {
+            const Node* branches[] = {value->then, value->els};
+            for (int i = 0; i < 2; i++) {
+                const Node* last = branches[i];
+                while (last && last->next) last = last->next;
+                view_sources(a, view, last, depth);
+            }
+            return;
+        }
+        case ND_TCOPY: case ND_TBOX:
+            view_sources(a, view, value->left_child, depth);
+            return;
+        case ND_FUNCALL: case ND_MCALL: case ND_VCALL:
+            break;
+        default:
+            return;
+    }
+    // 値を返す呼び出しは新しい値。`__at__` は受け手の中を指し、
+    // 参照クラスは引数のどれかの実体を返し得る
+    const Function* f = value->kind == ND_VCALL ? value->vcall_target : value->func;
+    if (f && f->klass && named(f->name, f->len, "__at__")) {
+        if (f->from_prelude) view_sources(a, view, value->left_child, inside);
+        else view_of(a, view)->wild = true;
+    } else if (value->type && value->type->kind == TY_CLASS
+            && !type_is_owned_class(value->type)) {
+        view_of(a, view)->wild = true;
+    }
+}
+
+static void collect_views(Analysis* a, const Node* list) {
+    for (const Node* n = list; n; n = n->next) {
+        if (n->kind == ND_ASSIGN) {
+            // 分割代入の各変数は右辺の中のどこかを受け取る
+            int depth = n->left_child && variable(n->left_child) && n->left_child->next ? -1 : 0;
+            for (const Node* t = n->left_child; t && variable(t); t = t->next) {
+                if (aggregate_type(t->type)) view_sources(a, t, n->right_child, depth);
+            }
+        }
+        const Node* children[] = {n->left_child, n->right_child, n->cond, n->then, n->els,
+            n->init, n->inc, n->body, n->args == n->right_child ? NULL : n->args, n->named_args};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            collect_views(a, children[i]);
+        }
+    }
+}
+
+static bool same_group(const Analysis* a, const Node* x, const Node* y) {
+    if (same_slot(x, y)) return true;
+    View* vx = find_view(a, x);
+    View* vy = find_view(a, y);
+    return vx && vy && view_group(vx) == view_group(vy);
+}
+
+// 借用の一時変数を、同じ実体を指す元の変数まで辿る
+static const Node* canonical(const Analysis* a, const Node* key) {
+    for (int step = 0; step < 16 && (!key->name || !key->len); step++) {
+        View* v = find_view(a, key);
+        const ViewEdge* only = NULL;
+        int count = 0;
+        for (const ViewEdge* e = a->view_edges; v && e; e = e->next) {
+            if (e->view != v) continue;
+            only = e;
+            count++;
+        }
+        if (count != 1 || only->depth != 0) break;
+        key = &only->source->key;
+    }
+    return key;
+}
+
 // 忘れる対象になる情報を持つか
 static bool informative(Size s) {
     return s.bound || s.iterations || s.nonneg || s.constrained || s.element;
@@ -484,6 +692,8 @@ static const Size* save_size(Analysis* a, Size value) {
     return p;
 }
 
+static const Bound* total_bytes(Analysis* a, Size s);
+
 static Size join_size(Analysis* a, Size x, Size y) {
     if (x.kind != y.kind) return (Size){0};
     if (x.exact && y.exact && x.number == y.number) return x;
@@ -499,7 +709,8 @@ static Size join_size(Analysis* a, Size x, Size y) {
         .pure_factory = x.pure_factory && y.pure_factory,
         .element = x.element && y.element
             ? save_size(a, join_size(a, *x.element, *y.element)) : NULL,
-        .total = combine(a, MAXIMUM, x.total, y.total),
+        .total = x.total || y.total ? combine(a, MAXIMUM, total_bytes(a, x), total_bytes(a, y)) : NULL,
+        .growing = x.growing && y.growing,
         .op_cost = combine(a, MAXIMUM, x.op_cost, y.op_cost),
     };
 }
@@ -639,7 +850,8 @@ typedef enum {
     RANGE_NEW, SIZE_PRESERVING, ABSOLUTE, EMPTY, HEAP_PUSH, HEAP_POP, DICT_SEARCH, DICT_INSERT, DICT_LOOKUP,
     TREE_NEW, TREE_LOG, DSU_NEW, DSU_LOG,
     // 引数の関数を呼ぶ prelude の操作（配列の高階メソッドと区間の二分探索）
-    HIGHER_ORDER, RANGE_SEARCH
+    HIGHER_ORDER, RANGE_SEARCH,
+    ARRAY_POP, ITER_NEW, ITER_NEXT
 } Operation;
 
 typedef struct {
@@ -670,6 +882,14 @@ static bool fixed_size_elements(const Function* f) {
         if (!scalar_element(c->targs[i])) return false;
     }
     return true;
+}
+
+static bool iterator_class(const Class* c) {
+    static const char* const names[] = {"RangeIter", "ArrayIter", "StrIter", "DictIter", "OrderedSetIter"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        if (class_named(c, names[i])) return true;
+    }
+    return false;
 }
 
 static const Function* call_target(const Analysis* a, const Node* n) {
@@ -755,6 +975,12 @@ static Operation operation(const Analysis* a, const Node* n) {
         {"same", DSU_LOG}, {"size", DSU_LOG},
     };
     if (!f->klass) return RULES(f, plain);
+    // 組み込みの反復子。内包表記と、配列でない値の for はこの形で回る
+    if (named(f->name, f->len, "__iter__")) return ITER_NEW;
+    if (iterator_class(f->klass)) {
+        if (named(f->name, f->len, "__next__")) return ITER_NEXT;
+        if (named(f->name, f->len, "__has_next__") || named(f->name, f->len, "__set_current__")) return UNIT;
+    }
     if (class_has_lang(f->klass, "range")) {
         if (named(f->name, f->len, "__init__")) return RANGE_NEW;
         // step は同じ区間から飛び飛びに取るので、回数は元の区間以下
@@ -787,6 +1013,8 @@ static Operation operation(const Analysis* a, const Node* n) {
             && (named(f->name, f->len, "__contains__") || named(f->name, f->len, "count"))) {
         return STRARR_SEARCH;
     }
+    // 末尾を返して縮めるだけなので、要素の型を問わず、長さの上限は変わらない
+    if (class_has_lang(f->klass, "array") && named(f->name, f->len, "pop")) return ARRAY_POP;
     // 述語や比較関数を取る形は、要素の型を問わず同じように数える
     if (class_has_lang(f->klass, "array") && f->nparams == 2) {
         static const Rule higher[] = {
@@ -1060,12 +1288,112 @@ static const Node* written_root(const Analysis* a, const Node* target) {
     return target;
 }
 
+static Path place_path(const Node* target) {
+    Path p = {0};
+    while (target) {
+        if (variable(target)) {
+            p.root = target;
+            return p;
+        }
+        if (target->kind == ND_INDEX || target->kind == ND_TINDEX) {
+            p.depth++;
+            target = target->left_child;
+        } else if (target->kind == ND_MEMBER && !target->func && value_field(target)) {
+            p.depth++;
+            target = target->left_child;
+        } else if (target->kind == ND_ASSIGN || (target->kind == ND_UNARY && target->op.unop == OP_ADDR)) {
+            target = target->left_child;
+        } else break;
+    }
+    return p;
+}
+
+// rw 引数と参照捕捉、rw 引数を持つ関数が直接書く大域は、別の名前の実体と同じになり得る
+static bool shared_slot(const Analysis* a, const Node* key) {
+    if (key->kind == ND_CAPVAR || rw_slot(a, key)) return true;
+    for (int i = 0; key->kind == ND_GVAR && i < a->fn->nparams; i++) {
+        if (a->fn->param_borrow[i] == BORROW_RW) return true;
+    }
+    return false;
+}
+
+static bool wild_root(const Analysis* a, const Node* root) {
+    if (!root || shared_slot(a, root)) return true;
+    View* v = find_view(a, root);
+    if (!v) return false;
+    View* group = view_group(v);
+    for (View* p = a->views; p; p = p->next) {
+        if (view_group(p) == group && (p->wild || shared_slot(a, &p->key))) return true;
+    }
+    return false;
+}
+
+#define NOT_ANCESTOR (-2)
+
+static int merge_depth(int old, int new) {
+    if (old == NOT_ANCESTOR || old == new) return new;
+    return old <= 0 || new <= 0 ? -1 : 2;
+}
+
+/* path の値（長さや中身）が変わる書き込みを別名へ反映する。path が根なら根の長さが、
+ * それより深ければ根の何段か内側の長さが変わる。根を中に含む（指し元の）変数は
+ * 長さを保ち、内側の要約だけを落とす。ほかの別名は長さも忘れる。
+ * straight なら本体の 1 回の書き込みとして、行の要約を伸ばす。replaced は置き換えた
+ * 値で、NULL なら 1 要素の追記。straight でなければ（ループ入口の忘却）落とす。 */
+static void mutate(Analysis* a, Path path, bool straight, const Size* replaced) {
+    if (wild_root(a, path.root)) {
+        unsigned kinds = 1u << ARRAY;
+        if (path.root) kinds |= (1u << lookup(a->state, path.root).kind) & AGGREGATES;
+        invalidate(a, kinds, false, false);
+        return;
+    }
+    for (View* v = a->views; v; v = v->next) v->rel = NOT_ANCESTOR;
+    View* start = view_of(a, path.root);
+    start->rel = path.depth < 3 ? path.depth : 2;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const ViewEdge* e = a->view_edges; e; e = e->next) {
+            if (e->view->rel == NOT_ANCESTOR) continue;
+            int depth = e->view->rel < 0 || e->depth < 0 ? -1 : e->view->rel + e->depth;
+            int merged = merge_depth(e->source->rel, depth > 3 ? 2 : depth);
+            if (merged != e->source->rel) {
+                e->source->rel = merged;
+                changed = true;
+            }
+        }
+    }
+    View* group = view_group(start);
+    for (View* v = a->views; v; v = v->next) {
+        if (view_group(v) != group) continue;
+        Size s = lookup(a->state, &v->key);
+        if (!informative(s)) continue;
+        Size kept = {.kind = s.kind, .pure_factory = s.kind == DICT && s.pure_factory};
+        if (v->rel == 0 && straight && !replaced) {
+            kept.bound = combine(a, SUM, s.bound, &one);
+            kept.growing = s.growing;
+        } else if (v->rel >= 1) {
+            kept = s;
+            kept.element = NULL;
+            kept.total = NULL;
+            if (straight && v->rel == 1 && s.element) {
+                const Bound* row = replaced ? replaced->bound : &one;
+                Size element = {.kind = s.element->kind, .growing = s.element->growing,
+                    .bound = combine(a, replaced ? MAXIMUM : SUM, s.element->bound, row)};
+                kept.element = save_size(a, element);
+                kept.total = combine(a, SUM, total_bytes(a, s), row);
+            }
+        }
+        a->mutation_epoch++;
+        store(a, &v->key, kept);
+    }
+}
+
 static void forget_write(Analysis* a, const Node* target) {
     if (variable(target)) {
         Size value = lookup(a->state, target);
         if (informative(value)) store(a, target, (Size){.kind = value.kind});
     } else if (target && target->kind == ND_INDEX && target->type && target->type->kind == TY_ARRAY) {
-        invalidate(a, 1u << ARRAY, false, false);
+        mutate(a, place_path(target), false, NULL);
     } else if (target && target->kind == ND_INDEX && str_type(target->type)) {
         // The array keeps its length, but its longest string may have changed.
         forget_elements(a, STRING, written_root(a, target));
@@ -1087,14 +1415,29 @@ static bool input_element(const Node* n) {
         && n->left_child->type->kind == TY_INT;
 }
 
+static void resize(Analysis* a, const Node* root) {
+    Resized* r = allocate(a, sizeof(*r));
+    *r = (Resized){a->resized, root && !wild_root(a, root) ? root : NULL};
+    a->resized = r;
+}
+
+static bool may_resize(const Analysis* a, const Node* source) {
+    for (const Resized* r = a->resized; r; r = r->next) {
+        if (!r->root || same_group(a, r->root, source)) return true;
+    }
+    return false;
+}
+
 static unsigned loop_effects(Analysis* a, const Node* list) {
     unsigned effects = 0;
     for (const Node* n = list; n; n = n->next) {
         if (ignored_debug(n) || n->constraint_debug || n->kind == ND_INPUT_CONSTRAINT) continue;
         if (n->kind == ND_ASSIGN || n->kind == ND_APPEND) {
-            if (!input_element(n)) forget_write(a, n->left_child);
-            if (n->kind == ND_APPEND || (n->left_child && n->left_child->kind == ND_INDEX
-                    && n->left_child->type && n->left_child->type->kind == TY_ARRAY)) effects |= 1u << ARRAY;
+            if (n->kind == ND_APPEND) {
+                Path path = place_path(n->left_child);
+                resize(a, path.root);
+                mutate(a, path, false, NULL);
+            } else if (!input_element(n)) forget_write(a, n->left_child);
             if (rw_slot(a, n->left_child) ||
                     (!variable(n->left_child) && n->left_child && n->left_child->kind != ND_INDEX)) {
                 effects |= AGGREGATES;
@@ -1103,6 +1446,7 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
             Operation op = operation(a, n);
             unsigned call_changes = node_effects(a, n);
             effects |= call_changes;
+            if (call_changes & (1u << ARRAY)) resize(a, NULL);
             if ((n->kind == ND_MCALL || n->kind == ND_MEMBER)
                     && (op == EMPTY || op == DSU_NEW || op == RANGE_NEW || op == STRING_NEW)) {
                 effects |= AGGREGATES;
@@ -1111,6 +1455,7 @@ static unsigned loop_effects(Analysis* a, const Node* list) {
                     || (a->custom_putchar && prints(op))) {
                 invalidate(a, AGGREGATES, true, a->address_taken);
                 effects |= AGGREGATES;
+                resize(a, NULL);
             }
         } else if (n->kind == ND_UNARY && n->op.unop == OP_ADDR) {
             forget_write(a, n->left_child);
@@ -1140,6 +1485,14 @@ static bool vclass_has_dynamic_fields(const Type* t, int depth) {
     return false;
 }
 
+// 行の長さの合計を「行数 × 最長の行」より細かく追えている、1 段の配列の配列
+static bool summed_rows(Analysis* a, const Type* type, Size size) {
+    return type && type->kind == TY_ARRAY && type->elem->kind == TY_ARRAY
+        && (scalar_element(type->elem->elem) || str_type(type->elem->elem))
+        && size.bound && size.total && size.element
+        && !same(size.total, combine(a, PRODUCT, size.bound, size.element->bound));
+}
+
 static const Bound* volume(Analysis* a, const Type* type, Size size) {
     if (!type) return NULL;
     if (type_is_value_class((Type*)type)) {
@@ -1150,17 +1503,25 @@ static const Bound* volume(Analysis* a, const Type* type, Size size) {
     if (type->kind != TY_ARRAY) return scalar_element(type) || str_type(type) ? &one : NULL;
     if (!size.bound) return NULL;
     if (size.bound == &zero) return &one;
+    if (summed_rows(a, type, size)) return combine(a, SUM, size.bound, size.total);
     const Bound* child = scalar_element(type->elem) || str_type(type->elem) ? &one
         : size.element ? volume(a, type->elem, *size.element) : NULL;
     return combine(a, PRODUCT, size.bound, child);
 }
 
-static Quantity array_storage(const Type* type, Size size) {
+static Quantity array_storage(Analysis* a, const Type* type, Size size) {
     if (!type || type->kind != TY_ARRAY || !size.bound) return (Quantity){0, true};
     Quantity len = size.bound->numeric;
     Quantity element = {layout_array_elem_stride((Type*)type)};
+    if (summed_rows(a, type, size)) {
+        Quantity header = {layout_array_header_bytes()};
+        Quantity rows = quantity(PRODUCT, len, quantity(SUM, element, header));
+        Quantity cells = quantity(PRODUCT, size.total->numeric,
+            (Quantity){layout_array_elem_stride((Type*)type->elem)});
+        return quantity(SUM, header, quantity(SUM, rows, cells));
+    }
     if (type->elem->kind == TY_ARRAY) {
-        Quantity child = size.element ? array_storage(type->elem, *size.element) : (Quantity){0, true};
+        Quantity child = size.element ? array_storage(a, type->elem, *size.element) : (Quantity){0, true};
         element = quantity(SUM, element, child);
     } else if (!scalar_element(type->elem) && !str_type(type->elem)) {
         element.partial = true;
@@ -1169,7 +1530,7 @@ static Quantity array_storage(const Type* type, Size size) {
 }
 
 static void allocate_array(Analysis* a, const Type* type, Size size) {
-    a->array_bytes = quantity(SUM, a->array_bytes, array_storage(type, size));
+    a->array_bytes = quantity(SUM, a->array_bytes, array_storage(a, type, size));
 }
 
 // 整数配列の要素の絶対値の上限を表す記号
@@ -1672,6 +2033,12 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             break;
         case LINEAR: case ARRAY_RESULT: case UNIQUE: case PRINT_ARRAY: case PRINT_STRING: case STRING_NEW:
             if (op == ARRAY_RESULT || op == UNIQUE || op == STRING_NEW) result.bound = size;
+            // 並べ直しや重複除去は、元の要素をそのまま集める
+            if ((op == UNIQUE || (op == ARRAY_RESULT && named(f->name, f->len, "rev")))
+                    && result.kind == ARRAY) {
+                result.element = first.element;
+                result.total = first.total;
+            }
             work = require_size(a, n, size, op == PRINT_STRING
                     ? "出力する文字列のバイト数が不明" : "操作対象の要素数が不明");
             if (op == UNIQUE) {
@@ -1685,6 +2052,37 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             }
             if (op == LINEAR || op == ARRAY_RESULT || op == UNIQUE) {
                 work = scale_numeric(a, work, COST_ARRAY_RW);
+            }
+            break;
+        case ITER_NEW:
+            // 反復対象を写し取る型は、その長さぶんの費用がかかる
+            if (first.kind == RANGE) {
+                result.iterations = first.iterations;
+                result.element = save_size(a, (Size){.bound = first.bound, .nonneg = first.nonneg});
+            } else if (n->left_child && n->left_child->type && n->left_child->type->kind == TY_INT) {
+                result.iterations = extent(a, first);
+                result.element = save_size(a, (Size){.bound = first.bound, .nonneg = true});
+            } else if (first.kind == STRING) {
+                result.iterations = size;
+                result.element = save_size(a, (Size){.kind = STRING, .bound = &one});
+            } else {
+                result.iterations = size;
+                result.element = first.element;
+                work = scale_numeric(a, require_size(a, n, size, "反復対象のサイズが不明"), COST_ARRAY_RW);
+            }
+            result.origin = n->left_child;
+            break;
+        case ITER_NEXT:
+            if (first.element && first.element->kind == result.kind) {
+                result = *first.element;
+                result.growing = false;
+                result.aliased |= result.kind == ARRAY;
+            }
+            break;
+        case ARRAY_POP:
+            if (first.element && first.element->kind == result.kind) {
+                result = *first.element;
+                result.growing = result.aliased = false;
             }
             break;
         case CONCAT:
@@ -1859,7 +2257,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
     if ((op == EMPTY || op == DSU_NEW || op == RANGE_NEW || op == STRING_NEW) && method) {
         invalidate(a, AGGREGATES, false, false);
     }
-    if (result.kind == ARRAY && op != UNMODELED && op != SORT_COPY
+    if (result.kind == ARRAY && op != UNMODELED && op != SORT_COPY && op != ARRAY_POP
             && op != HIGHER_ORDER && op != SORT_KEY && op != SORT_CALLBACK) {
         allocate_array(a, n->type, result);
     }
@@ -2119,29 +2517,59 @@ static bool accumulates(const Analysis* a, const Node* n) {
     return count > 0 && self_operand(a->aliases, parts, count, target) >= 0;
 }
 
-/* Record the size added by one `v = v + x` or `v <- x` while probing. */
+static Growth* new_growth(Analysis* a, Growth* next, const Node* key) {
+    Growth* g = allocate(a, sizeof(*g));
+    *g = (Growth){next, {.kind = key->kind, .offset = key->offset, .name = key->name,
+        .len = key->len, .type = key->type}, &zero, &zero, &zero, &zero, &zero, &zero, &zero};
+    return g;
+}
+
+// 要素の長さも追う配列（[str] と配列の配列）
+static bool sized_elements(const Type* t) {
+    return t && t->kind == TY_ARRAY && t->elem
+        && (str_type(t->elem) || t->elem->kind == TY_ARRAY);
+}
+
+/* Record the size added by one `v = v + x`, `v <- x`, `v[i] <- x` or `v[i] = row`
+ * while probing. */
 static void record_growth(Analysis* a, const Node* n) {
     if (!a->growth || (n->kind != ND_ASSIGN && n->kind != ND_APPEND)) return;
     const Node* target = n->left_child;
-    if (!variable(target)) return;
+    if (!target) return;
+    Path path = place_path(target);
+    bool row = n->kind == ND_ASSIGN && target->kind == ND_INDEX && target->type
+        && target->type->kind == TY_ARRAY && path.depth == 1;
+    if (!variable(target) && n->kind != ND_APPEND && !row) return;
+    if (!path.root) return;
+    const Node* key = canonical(a, path.root);
     Analysis probe = *a; // size the operands again without reporting them twice
     probe.growth = NULL;
     probe.notes = NULL;
     probe.note_tail = &probe.notes;
     const Node* parts[STR_OPERANDS];
-    int operands = n->kind == ND_ASSIGN ? concat_operands(a, n->right_child, parts) : -1;
+    int operands = n->kind == ND_ASSIGN && !row ? concat_operands(a, n->right_child, parts) : -1;
     for (Growth* g = a->growth; g; g = g->next) {
         const Bound* count = &zero;
         const Bound* total = &zero;
         const Bound* element = &zero;
+        const Bound* inner = &zero;
         if (n->kind == ND_APPEND) {
-            if (!same_slot(&g->key, target)) continue;
-            for (const Node* p = n->args; p; p = p->next) {
-                const Bound* len = estimate(&probe, p).size.bound;
-                count = combine(&probe, SUM, count, &one);
-                total = combine(&probe, SUM, total, len);
-                element = combine(&probe, MAXIMUM, element, len);
+            if (!same_slot(&g->key, key)) continue;
+            if (path.depth) {
+                inner = &one;
+                total = &one;
+            } else {
+                for (const Node* p = n->args; p; p = p->next) {
+                    const Bound* len = sized_elements(g->key.type)
+                        ? estimate(&probe, p).size.bound : &zero;
+                    count = combine(&probe, SUM, count, &one);
+                    total = combine(&probe, SUM, total, len);
+                    element = combine(&probe, MAXIMUM, element, len);
+                }
             }
+        } else if (row) {
+            if (!same_slot(&g->key, key)) continue;
+            total = element = estimate(&probe, n->right_child).size.bound;
         } else {
             // A temporary counts toward every variable it was built from.
             if (!temporary(target) && !same_slot(&g->key, target)) continue;
@@ -2155,42 +2583,87 @@ static void record_growth(Analysis* a, const Node* n) {
         g->count = combine(a, SUM, g->count, count);
         g->total = combine(a, SUM, g->total, total);
         g->element = combine(a, MAXIMUM, g->element, element);
+        g->inner = combine(a, SUM, g->inner, inner);
         probe.allocations = a->allocations;
     }
     a->allocations = probe.allocations;
     track_temporary(a, n);
 }
 
+// ループ内の書き込み。root が NULL の書き込みは、どの配列にも届き得る
+typedef struct Mutated Mutated;
+struct Mutated {
+    const Mutated* next;
+    const Node* root;
+};
+
+static void mutated(Analysis* a, const Mutated** list, const Node* root) {
+    Mutated* m = allocate(a, sizeof(*m));
+    *m = (Mutated){*list, root && !wild_root(a, root) ? root : NULL};
+    *list = m;
+}
+
+static void candidate(Analysis* a, Growth** into, const Node* key) {
+    if (!growth_of(*into, key)) *into = new_growth(a, *into, key);
+}
+
 /* Collect variables written in the loop only by accumulation. `bad` holds
- * those with any other write. */
-static void find_accumulators(Analysis* a, const Node* list, Growth** found, Growth** bad) {
+ * those with any other write that can change a length. */
+static void find_accumulators(Analysis* a, const Node* list, Growth** found, Growth** bad,
+        const Mutated** writes) {
     for (const Node* n = list; n; n = n->next) {
         if (ignored_debug(n) || n->constraint_debug) continue;
         const Node* target = n->left_child;
-        Growth** into = NULL;
         if (n->kind == ND_ASSIGN && temporary(target)) {
             track_temporary(a, n);
         } else if (n->kind == ND_ASSIGN && variable(target)) {
-            into = accumulates(a, n) ? found : bad;
-        } else if (n->kind == ND_APPEND && variable(target)) {
-            into = str_array(target->type) ? found : bad;
-        } else if (n->kind == ND_ASSIGN || n->kind == ND_APPEND
+            candidate(a, accumulates(a, n) ? found : bad, target);
+        } else if (n->kind == ND_APPEND || n->kind == ND_ASSIGN
                 || (n->kind == ND_UNARY && n->op.unop == OP_ADDR)) {
-            while (target && target->kind == ND_INDEX) target = target->left_child;
-            if (variable(target)) into = bad;
-        }
-        if (into && !growth_of(*into, target)) {
-            Growth* g = allocate(a, sizeof(*g));
-            *g = (Growth){*into, {.kind = target->kind, .offset = target->offset,
-                .name = target->name, .len = target->len, .type = target->type}, &zero, &zero, &zero};
-            *into = g;
+            Path path = place_path(target);
+            bool str = target && str_type(target->type);
+            bool row = n->kind == ND_ASSIGN && target && target->kind == ND_INDEX && target->type
+                && target->type->kind == TY_ARRAY && path.depth == 1;
+            if (n->kind == ND_ASSIGN && !input_element(n) && !row && !str && target
+                    && !aggregate_type(target->type)) {
+                // 要素の値を書くだけなら、どの長さも変わらない
+            } else if (n->kind == ND_UNARY && target && !variable(target) && !aggregate_type(target->type)
+                    && !str) {
+                // 数値の要素の参照（交換や rw 引数）も長さを変えない
+            } else if (n->kind == ND_ASSIGN && input_element(n)) {
+                if (path.root) candidate(a, bad, path.root);
+            } else {
+                mutated(a, writes, path.root);
+                bool grows = path.root && (row || (n->kind == ND_APPEND && (!path.depth
+                    || (path.depth == 1 && sized_elements(path.root->type)
+                        && path.root->type->elem->kind == TY_ARRAY))));
+                if (path.root) candidate(a, grows ? found : bad, canonical(a, path.root));
+            }
         }
         const Node* children[] = {n->left_child, n->right_child, n->cond, n->then, n->els,
             n->init, n->inc, n->body, n->args == n->right_child ? NULL : n->args, n->named_args};
         for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
-            find_accumulators(a, children[i], found, bad);
+            find_accumulators(a, children[i], found, bad, writes);
         }
     }
+}
+
+// 候補のうち、ほかの書き込みや別名を通した書き込みがあるものを除く
+static Growth* accumulators(Analysis* a, Growth* found, Growth* bad, const Mutated* writes,
+        unsigned effects) {
+    // An unmodeled call may also write a global or a captured variable.
+    if (effects == AGGREGATES) return NULL;
+    Growth** link = &found;
+    while (*link) {
+        const Node* key = &(*link)->key;
+        bool drop = growth_of(bad, key) != NULL;
+        for (const Mutated* m = writes; m && !drop; m = m->next) {
+            drop = !m->root || (same_group(a, key, m->root) && !same_slot(canonical(a, m->root), key));
+        }
+        if (drop) *link = (*link)->next;
+        else link = &(*link)->next;
+    }
+    return found;
 }
 
 /* Run the body once with the accumulators unknown, so that an added size that
@@ -2204,12 +2677,210 @@ static Growth* probe_growth(Analysis* a, const Node* n, Growth* found) {
     probe.note_tail = &probe.notes;
     probe.growth = found;
     probe.aliases = NULL;
+    Bound const* amortized = &zero;
+    probe.amortized = amortized;
     for (Growth* g = found; g; g = g->next) store(&probe, &g->key, (Size){.kind = size_kind(g->key.type)});
     estimate(&probe, n->cond);
     estimate_list(&probe, n->then);
     estimate_list(&probe, n->inc);
     a->allocations = probe.allocations;
     return found;
+}
+
+// 1 周の増分を trips 周して、全周回で一度の分を足す
+static const Bound* grown_by(Analysis* a, const Bound* trips, const Bound* each, const Bound* once) {
+    return combine(a, SUM, combine(a, PRODUCT, trips, each), once);
+}
+
+// ループの入口の大きさと 1 周の増分から、ループ全体での大きさを決める
+static void store_growth(Analysis* a, const Node* n, const Binding* entry, const Bound* trips,
+        Growth* found) {
+    for (Growth* g = found; g; g = g->next) {
+        Size start = lookup(entry, &g->key);
+        const Bound* length = combine(a, SUM, start.bound,
+            grown_by(a, trips, g->count, g->count_once));
+        if (!length) continue;
+        Size grown = {.kind = size_kind(g->key.type), .bound = length};
+        if (grown.kind == ARRAY) {
+            if (sized_elements(g->key.type)) {
+                const Bound* inner = grown_by(a, trips, g->inner, g->inner_once);
+                const Bound* longest = combine(a, SUM, combine(a, MAXIMUM,
+                    start.bound == &zero ? &zero : element_bound(start), g->element), inner);
+                const Bound* total = combine(a, SUM, total_bytes(a, start),
+                    grown_by(a, trips, g->total, g->total_once));
+                if (str_type(g->key.type->elem)) {
+                    grown = string_array(a, length, longest, total);
+                } else {
+                    grown.element = save_size(a, (Size){.kind = ARRAY, .bound = longest, .growing = true});
+                    grown.total = total;
+                }
+            }
+            grown.growing = true;
+        } else if (g->count != &zero) {
+            note(a, n, format(a, "蓄積: %.*s の長さ O(%s)、ループ内の連結は毎回全体をコピーする上界で数える",
+                    g->key.len, g->key.name, length->text));
+        }
+        store(a, &g->key, grown);
+    }
+}
+
+/* ---- 直下の内側ループを行の合計長で数える ---- */
+
+// var への代入が本体の中でちょうど once の 1 回だけか
+static bool only_written_by(const Node* list, const Node* var, const Node* once) {
+    for (const Node* n = list; n; n = n->next) {
+        if (n != once && (n->kind == ND_ASSIGN || n->kind == ND_APPEND
+                || (n->kind == ND_UNARY && n->op.unop == OP_ADDR))) {
+            for (const Node* t = n->left_child; t; t = variable(t) ? t->next : NULL) {
+                Path path = place_path(t);
+                if (path.root && same_slot(path.root, var)) return false;
+            }
+        }
+        const Node* children[] = {n->left_child, n->right_child, n->cond, n->then, n->els,
+            n->init, n->inc, n->body, n->args == n->right_child ? NULL : n->args, n->named_args};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            if (!only_written_by(children[i], var, once)) return false;
+        }
+    }
+    return true;
+}
+
+// 配列ループの本体の先頭にある、要素の束縛 `v = 反復対象[i]`
+static const Node* element_binding(const Node* list, int source) {
+    for (const Node* n = list; n; n = n->next) {
+        if (n->kind == ND_BLOCK) {
+            const Node* found = element_binding(n->body, source);
+            if (found) return found;
+        }
+        if (n->kind == ND_ASSIGN && variable(n->left_child) && n->right_child
+                && n->right_child->kind == ND_INDEX && variable(n->right_child->left_child)
+                && n->right_child->left_child->kind == ND_LVAR
+                && n->right_child->left_child->offset == source) return n;
+    }
+    return NULL;
+}
+
+// 本体の中の `v = w` で、w が element の値そのものなら v もそうなる
+static const Node* follow_element(const Analysis* a, const Node* v, const Node* element,
+        const Node* body) {
+    for (int step = 0; step < 4; step++) {
+        if (same_slot(v, element)) return element;
+        View* view = find_view(a, v);
+        const ViewEdge* only = NULL;
+        int count = 0;
+        for (const ViewEdge* e = a->view_edges; view && e; e = e->next) {
+            if (e->view != view) continue;
+            only = e;
+            count++;
+        }
+        if (count != 1 || only->depth != 0) return NULL;
+        const Node* write = NULL;
+        for (const Node* n = body; n && !write; n = n->next) {
+            if (n->kind == ND_BLOCK) n = n->body;
+            if (!n) break;
+            for (const Node* t = n->kind == ND_ASSIGN ? n->left_child : NULL; t && variable(t); t = t->next) {
+                if (same_slot(t, v)) write = n;
+            }
+        }
+        if (!only_written_by(body, v, write)) return NULL;
+        v = &only->source->key;
+    }
+    return NULL;
+}
+
+/* 本体を回る間、source の行が入れ替わったり伸びたりしないか。合計長が全周回で
+ * 同じ行の集まりを表すときだけ、行を一度ずつたどる費用に使える。 */
+static bool stable_rows(Analysis* a, const Node* list, const Node* source) {
+    for (const Node* n = list; n; n = n->next) {
+        if (ignored_debug(n) || n->constraint_debug) continue;
+        const Node* target = n->left_child;
+        if (n->kind == ND_ASSIGN && target && variable(target)) {
+            for (const Node* t = target; t && variable(t); t = t->next) {
+                if (same_slot(t, source) || same_slot(t, canonical(a, source))) return false;
+            }
+        } else if (n->kind == ND_APPEND || (target && (n->kind == ND_ASSIGN
+                || (n->kind == ND_UNARY && n->op.unop == OP_ADDR))
+                && aggregate_type(target->type))) {
+            Path path = place_path(target);
+            if (!path.root || wild_root(a, path.root) || same_group(a, path.root, source)) return false;
+        } else if (is_call(n) && (node_effects(a, n) & (1u << ARRAY))) {
+            return false;
+        }
+        const Node* children[] = {n->left_child, n->right_child, n->cond, n->then, n->els,
+            n->init, n->inc, n->body, n->args == n->right_child ? NULL : n->args, n->named_args};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            if (!stable_rows(a, children[i], source)) return false;
+        }
+    }
+    return true;
+}
+
+static const Bound* rows_total(Analysis* a, const Node* source) {
+    const LoopContext* loop = a->loop_context;
+    Size rows = lookup(a->state, source);
+    if (!rows.element || rows.element->kind != ARRAY || !rows.total) return NULL;
+    if (!stable_rows(a, loop->body, source) || !stable_rows(a, loop->inc, source)) return NULL;
+    return rows.total;
+}
+
+/* 内側の反復対象が「外側の各周回で一度ずつ現れる行」なら、全周回の合計長を返す。
+ * 形は、範囲の変数 v の `g[v]` か、配列ループの要素そのもの。 */
+static const Bound* row_total(Analysis* a, const Node* origin) {
+    const LoopContext* loop = a->loop_context;
+    if (!loop || !origin) return NULL;
+    if (loop->index && origin->kind == ND_INDEX && variable(origin->left_child)
+            && variable(origin->right_child) && same_slot(origin->right_child, loop->index)) {
+        return rows_total(a, origin->left_child);
+    }
+    if (loop->element && variable(origin)
+            && follow_element(a, origin, loop->element, loop->body)) {
+        return rows_total(a, loop->source);
+    }
+    return NULL;
+}
+
+// このループの直下の内側ループが行の合計長を使えるかを調べる
+static void enter_loop(Analysis* a, const Node* n, const Node* counter, bool range_nonneg,
+        LoopContext* context) {
+    *context = (LoopContext){.body = n->then, .inc = n->inc};
+    const Node* bind = n->range_bind;
+    if (bind && range_nonneg && variable(bind->left_child)
+            && only_written_by(n->then, bind->left_child, bind)) {
+        context->index = bind->left_child;
+    } else if (!bind && counter && n->inc && only_written_by(n->then, counter, NULL)) {
+        context->index = counter;
+    }
+    if (n->complexity_array_loop) {
+        const Node* element = element_binding(n->then, n->complexity_iter_off);
+        if (element && only_written_by(n->then, element->left_child, element)) {
+            context->element = element->left_child;
+            context->source = element->right_child->left_child;
+        }
+    }
+}
+
+// zip の回数は、本体で伸びない反復対象のうち短いものの長さ以下
+static const Bound* zip_count(Analysis* a, const Node* cond) {
+    if (!cond || cond->kind != ND_BINOP) return NULL;
+    if (cond->op.binop == OP_AND) {
+        return shorter(zip_count(a, cond->left_child), zip_count(a, cond->right_child));
+    }
+    const Node* limit = cond->right_child;
+    if (cond->op.binop != OP_LT || !limit) return NULL;
+    if (limit->kind == ND_LEN && variable(limit->left_child)) {
+        if (may_resize(a, limit->left_child)) return NULL;
+        return lookup(a->state, limit->left_child).bound;
+    }
+    return variable(limit) ? lookup(a->state, limit).bound : NULL;
+}
+
+// 内包表記などの `while it.__has_next__()`。反復子は一時変数だけ
+static const Node* iterator_condition(const Analysis* a, const Node* cond) {
+    if (!cond || cond->kind != ND_MCALL || !cond->func || !cond->func->from_prelude
+            || !named(cond->func->name, cond->func->len, "__has_next__")
+            || !temporary(cond->left_child)
+            || operation(a, cond) != UNIT) return NULL;
+    return cond->left_child;
 }
 
 /* 範囲ループの回数の上界。下端が 0 以上と分かれば上端、0 以下と分かれば両端の
@@ -2252,6 +2923,13 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     Size iter = local(a->state, n->complexity_iter_off);
     const Bound* count = iter.kind == RANGE ? iter.iterations : extent(a, iter);
     if (!n->complexity_iter_off) count = proven;
+    const Node* origin = n->complexity_array_loop ? iter.origin : NULL;
+    const Node* iterator = n->complexity_iter_off ? NULL : iterator_condition(a, n->cond);
+    if (iterator) {
+        Size source = lookup(a->state, iterator);
+        count = source.iterations;
+        origin = source.origin;
+    }
     // `for c in s` counts up to the string length saved before the loop.
     if (n->proof_string_scan_body) count = lookup(a->state, n->cond->right_child).bound;
     // int と直接の Range の for は、隠しスロットに両端がある
@@ -2270,6 +2948,8 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
         range_hi = local(a->state, n->range_hi_off);
         count = range_trips(a, range_lo, range_hi, !n->range_hi_open);
     } else if (!n->complexity_array_loop && iter.exact && iter.number <= 0) count = &zero;
+    // 直下の内側ループは、外側の全周回で行の合計長ぶんだけ回る
+    const Bound* shared_total = row_total(a, origin);
     if (count == &zero) {
         note(a, n, "反復上限 0 回");
         return (Estimate){estimate(a, n->cond).cost, {0}};
@@ -2278,24 +2958,28 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     // Loop-carried assignments lose their entry bound. Preserve the
     // separately captured trip count and the magnitude of a range cursor.
     const Binding* entry = a->state;
+    const Resized* outer_resized = a->resized;
+    a->resized = NULL;
     unsigned effects = loop_effects(a, n->cond);
     effects |= loop_effects(a, n->then);
     effects |= loop_effects(a, n->inc);
     invalidate(a, effects, false, false);
     Growth* found = NULL;
     Growth* bad = NULL;
+    const Mutated* writes = NULL;
     const Alias* aliases = a->aliases;
-    find_accumulators(a, n->then, &found, &bad);
-    find_accumulators(a, n->inc, &found, &bad);
+    find_accumulators(a, n->then, &found, &bad, &writes);
+    find_accumulators(a, n->inc, &found, &bad, &writes);
     a->aliases = aliases;
-    Growth** link = &found;
-    while (*link) {
-        // An unmodeled call may also write a global.
-        if (growth_of(bad, &(*link)->key) || ((*link)->key.kind == ND_GVAR && effects == AGGREGATES)) {
-            *link = (*link)->next;
-        } else link = &(*link)->next;
+    found = accumulators(a, found, bad, writes, effects);
+    if (n->complexity_zip) count = zip_count(a, n->cond);
+    bool resized = false;
+    if (n->complexity_live_length) {
+        Node source = {.kind = ND_LVAR, .offset = n->complexity_iter_off};
+        resized = may_resize(a, &source);
+        if (resized) count = NULL;
     }
-    if (n->complexity_live_length && (effects & (1u << ARRAY))) count = NULL;
+    a->resized = outer_resized;
     const Binding* exit = a->state;
     if (n->complexity_cursor_off) {
         Node cursor = {.kind = ND_LVAR, .offset = n->complexity_cursor_off};
@@ -2328,33 +3012,20 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
         store(a, &cursor, position);
     }
     if (counter) store(a, counter, counter_size);
-    if (found && count) {
-        for (Growth* g = probe_growth(a, n, found); g; g = g->next) {
-            Size start = lookup(entry, &g->key);
-            const Bound* length = combine(a, SUM, start.bound, combine(a, PRODUCT, count, g->count));
-            if (!length) continue;
-            Size grown = {.kind = size_kind(g->key.type), .bound = length};
-            if (grown.kind == ARRAY) {
-                grown = string_array(a, length,
-                    combine(a, MAXIMUM, start.bound == &zero ? &zero : element_bound(start), g->element),
-                    combine(a, SUM, total_bytes(a, start), combine(a, PRODUCT, count, g->total)));
-                grown.growing = true;
-            } else if (g->count != &zero) {
-                note(a, n, format(a, "蓄積: %.*s の長さ O(%s)、ループ内の連結は毎回全体をコピーする上界で数える",
-                        g->key.len, g->key.name, length->text));
-            }
-            store(a, &g->key, grown);
-        }
+    if (n->proof_enum_counter && count) {
+        Node index = {.kind = ND_LVAR, .offset = n->proof_enum_counter};
+        store(a, &index, (Size){.bound = count, .nonneg = true});
     }
+    const LoopContext* outer_context = a->loop_context;
+    LoopContext context;
+    enter_loop(a, n, counter, n->range_bind && nonnegative(range_lo), &context);
+    a->loop_context = &context;
+    if (found && count) store_growth(a, n, entry, count, probe_growth(a, n, found));
     const Binding* grown_state = a->state;
     // Growth inside this loop is collected apart, then multiplied by its trips.
     Growth* outer = a->growth;
     Growth* inner = NULL;
-    for (Growth* g = outer; g; g = g->next) {
-        Growth* copy = allocate(a, sizeof(*copy));
-        *copy = (Growth){inner, g->key, &zero, &zero, &zero};
-        inner = copy;
-    }
+    for (Growth* g = outer; g; g = g->next) inner = new_growth(a, inner, &g->key);
     a->growth = inner;
     Quantity before = a->array_bytes;
     a->array_bytes = (Quantity){0};
@@ -2371,9 +3042,19 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     body.cost = combine(a, SUM, body.cost, update.cost);
     for (Growth* g = outer; g; g = g->next) {
         Growth* added = growth_of(a->growth, &g->key);
-        if (added->count == &zero) continue;
-        g->count = combine(a, SUM, g->count, combine(a, PRODUCT, count, added->count));
-        g->total = combine(a, SUM, g->total, combine(a, PRODUCT, count, added->total));
+        if (shared_total) {
+            // 合計長で数える分は外側ループの全周回で一度、残りは毎周回
+            g->count_once = grown_by(a, shared_total, added->count, g->count_once);
+            g->total_once = grown_by(a, shared_total, added->total, g->total_once);
+            g->inner_once = grown_by(a, shared_total, added->inner, g->inner_once);
+            g->count = combine(a, SUM, g->count, added->count_once);
+            g->total = combine(a, SUM, g->total, added->total_once);
+            g->inner = combine(a, SUM, g->inner, added->inner_once);
+        } else {
+            g->count = combine(a, SUM, g->count, grown_by(a, count, added->count, added->count_once));
+            g->total = combine(a, SUM, g->total, grown_by(a, count, added->total, added->total_once));
+            g->inner = combine(a, SUM, g->inner, grown_by(a, count, added->inner, added->inner_once));
+        }
         g->element = combine(a, MAXIMUM, g->element, added->element);
     }
     a->growth = outer;
@@ -2395,22 +3076,23 @@ static Estimate estimate_loop(Analysis* a, const Node* n) {
     const Bound* amortized = a->amortized;
     a->current_loop = outer_loop;
     a->amortized = outer_amortized;
+    a->loop_context = outer_context;
     if (!count) {
         bool sign = n->range_bind && range_hi.bound
             && !nonnegative(range_lo) && !nonpositive(range_lo);
         unknown(a, n, sign ? "範囲の下端が 0 以上か分からない"
-                : n->complexity_live_length && (effects & (1u << ARRAY))
-                ? "配列の長さが反復中に変わり得る"
+                : resized ? "配列の長さが反復中に変わり得る"
                 : n->complexity_iter_off ? "for の反復対象のサイズが不明" : "while の反復上限が不明");
         note(a, n, format(a, "ループ1回の既知部分 O(%s)", iteration->text));
         return (Estimate){condition.cost, {0}};
     }
     const Bound* total = combine(a, SUM, combine(a, PRODUCT, count, iteration), amortized);
-    if (submask_total) {
+    if (!shared_total) shared_total = submask_total;
+    if (shared_total) {
         // 親のループの 1 周分には数えず、親の全周回の合計として足す
         a->amortized = combine(a, SUM, a->amortized,
-            combine(a, PRODUCT, submask_total, iteration));
-        return (Estimate){condition.cost, {0}};
+            combine(a, PRODUCT, shared_total, iteration));
+        return (Estimate){combine(a, SUM, condition.cost, amortized), {0}};
     }
     return (Estimate){combine(a, SUM, condition.cost, total), {0}};
 }
@@ -2755,6 +3437,11 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                 }
                 value.size.borrowed = unnamed(target) && variable(n->right_child)
                     && !unnamed(n->right_child) ? n->right_child : NULL;
+                const Node* source = n->right_child && n->right_child->kind == ND_COPY
+                    ? n->right_child->left_child : n->right_child;
+                if (unnamed(target) && source && (source->kind == ND_INDEX || variable(source))) {
+                    value.size.origin = source;
+                }
                 if (n->input_fill && target->name && target->len > 0 && target->type
                         && target->type->kind == TY_ARRAY && target->type->elem->kind == TY_INT) {
                     value.size.element = largest_element(a, n,
@@ -2772,7 +3459,9 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                     }
                 }
             } else if (target && !variable(target) && !input_element(n)) {
-                forget_write(a, target);
+                if (target->kind == ND_INDEX && target->type && target->type->kind == TY_ARRAY) {
+                    mutate(a, place_path(target), true, &value.size);
+                } else forget_write(a, target);
             }
             return (Estimate){combine(a, SUM, &one, combine(a, SUM, addr.cost, value.cost)), value.size};
         }
@@ -2789,7 +3478,8 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                 first = false;
             }
             items.size = (Size){.kind = ARRAY, .bound = same_as_constant(a, n->array_len),
-                .element = save_size(a, child), .total = str_array(n->type) ? total : NULL};
+                .element = save_size(a, child),
+                .total = str_array(n->type) || n->type->elem->kind == TY_ARRAY ? total : NULL};
             if (n->type->elem->kind == TY_ARRAY) {
                 // Nested literal items were already evaluated and counted.
                 a->array_bytes = quantity(SUM, a->array_bytes,
@@ -2826,33 +3516,49 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
             return child;
         }
         case ND_APPEND: {
-            Estimate target = estimate(a, n->left_child);
+            const Node* left = n->left_child;
+            Estimate target = estimate(a, left);
             unsigned epoch = a->mutation_epoch;
             Estimate args = estimate_list(a, n->args);
-            const Bound* size = a->mutation_epoch == epoch ? target.size.bound : NULL;
-            if (variable(n->left_child)) size = lookup(a->state, n->left_child).bound;
-            bool strings = str_array(n->left_child->type);
-            if (!flat_array(n->left_child->type) && !strings) {
-                unknown(a, n, "一次元の固定サイズ要素以外の append");
+            Path path = place_path(left);
+            bool wild = wild_root(a, path.root);
+            Size before = variable(left) ? lookup(a->state, left)
+                : a->mutation_epoch == epoch ? target.size : (Size){0};
+            bool growing = before.growing;
+            if (!variable(left) && !wild && path.depth == 1) {
+                Size root = lookup(a->state, path.root);
+                growing = root.element && root.element->growing;
+            }
+            const Type* elem = left->type && left->type->kind == TY_ARRAY ? left->type->elem : NULL;
+            const Bound* size = before.bound;
+            if (!elem) {
+                unknown(a, n, "配列以外への append");
                 size = NULL;
             }
-            bool growing = variable(n->left_child) && lookup(a->state, n->left_child).growing;
-            const Bound* work = require_size(a, n, size, "append 前の配列の長さが不明");
             // Reallocations over the whole loop add up to the final length.
-            if (growing) { work = &one; a->has_amortized = true; }
+            const Bound* work = &one;
+            if (growing) a->has_amortized = true;
+            else work = require_size(a, n, size, "append 前の配列の長さが不明");
             conditional_cost(a, n, "append", "償却", &one, "空からの追加列、固定サイズ要素");
-            invalidate(a, 1u << ARRAY, false, false);
             Size appended = {.kind = ARRAY, .bound = combine(a, SUM, size, &one),
-                .unit = variable(n->left_child) && lookup(a->state, n->left_child).unit};
-            if (strings && size && variable(n->left_child)) {
-                Size old = lookup(a->state, n->left_child);
+                .unit = variable(left) && before.unit, .growing = growing};
+            if (elem && size && str_type(elem)) {
                 const Bound* len = args.size.bound;
                 appended = string_array(a, appended.bound,
-                    combine(a, MAXIMUM, size == &zero ? &zero : element_bound(old), len),
-                    combine(a, SUM, total_bytes(a, old), len));
+                    combine(a, MAXIMUM, size == &zero ? &zero : element_bound(before), len),
+                    combine(a, SUM, total_bytes(a, before), len));
+                appended.growing = growing;
+            } else if (elem && size && elem->kind == TY_ARRAY) {
+                Size row = argument_size(&args.size, elem);
+                if (size != &zero) {
+                    row = before.element ? join_size(a, *before.element, row) : (Size){.kind = ARRAY};
+                }
+                appended.element = save_size(a, row);
+                appended.total = combine(a, SUM, total_bytes(a, before), args.size.bound);
             }
-            appended.growing = growing;
-            store(a, n->left_child, appended);
+            if (wild) invalidate(a, 1u << ARRAY, false, false);
+            else mutate(a, path, true, NULL);
+            store(a, left, appended);
             a->array_bytes.partial = true; // append capacity and reallocation
             return (Estimate){combine(a, SUM, work, combine(a, SUM, target.cost, args.cost)), {0}};
         }
@@ -2959,6 +3665,7 @@ static void bind_parameters(Analysis* a, const Bound** entry) {
 }
 
 static const Bound* analyze_body(Analysis* a, const Bound* entry) {
+    collect_views(a, a->fn->body);
     prove_recursion(a);
     if (a->recursive_call) {
         // 本体の 1 回の解析で全段を表すので、入口の引数の値そのものは使わない

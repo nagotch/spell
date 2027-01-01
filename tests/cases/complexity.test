@@ -817,6 +817,53 @@ SP
 "$SPELL" --complexity e.sp > actual
 grep -F '9行 未推定: for の反復対象のサイズが不明' actual
 
+=== complexity-lengths
+# 追記した配列・行の長さと行の合計長から、反復の回数を見積もる
+--- script
+check() {
+    cat > ok.sp
+    "$SPELL" --complexity ok.sp > actual
+    grep -F "O($1) プログラム全体の" actual
+    ! grep -F '未推定:' actual
+}
+# ABC403 D 風: 値ごとのバケットに分けて全要素をたどる
+check 'B(stdin) + max(a) + n + d' <<'SP'
+>>n d a[n]
+b = [0; a.max + 1]
+for x in a: b[x] += 1
+print(b.count_if(_ > 0))
+gp = [[]; d]
+for i, x in b.enum: gp[i % d] <- x
+ans = 0
+for g in gp:
+    for x in g: ans += x
+print(ans)
+SP
+# 隣接リストを全頂点ぶんたどる
+check 'B(stdin) + n + m' <<'SP'
+>> n m where(1 <= n <= 1000 && 1 <= m <= 1000)
+g: [[int]] = [[]; n]
+for i in m:
+    g[i % n] <- (i + 1) % n
+    g[(i + 1) % n] <- i % n
+s = 0
+for v in n:
+    for to in g[v]: s += to
+print(s)
+SP
+# 内包表記・enum・rev・zip の長さ
+check 'B(stdin) + n' <<'SP'
+>> n where(1 <= n <= 1000)
+a: [int] = []
+for i in n: a <- i
+b = [x * 2 for x in a]
+s = 0
+for i, x in b.enum: s += i * x
+for x in b.rev: s += x
+for x, y in zip(a, b): s += x * y
+print(s)
+SP
+
 === complexity-underestimate-traps
 # 実際より小さく見積もりやすい形。どれも未推定か、真の増え方以上でなければならない
 --- script
@@ -908,7 +955,7 @@ c = [0]
 print(f(c, c, n))
 SP
 # row_between
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -918,7 +965,7 @@ for v in n:
 print(s)
 SP
 # row_deg2
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n + m^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -928,7 +975,7 @@ for v in n:
 print(s)
 SP
 # row_fixed
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -947,7 +994,7 @@ for v in n:
 print(s)
 SP
 # row_mod
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -956,7 +1003,7 @@ for v in n:
 print(s)
 SP
 # row_nb
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n + m^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -966,7 +1013,7 @@ for v in n:
 print(s)
 SP
 # row_outer2
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * (n + m)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -976,7 +1023,7 @@ for t in n:
 print(s)
 SP
 # row_replace
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n + m + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -987,7 +1034,7 @@ for v in n:
 print(s)
 SP
 # row_twice_idx
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1282,7 +1329,7 @@ for x in a: s += x
 print(s)
 SP
 # 行の合計を 2 つ外のループから数えると n * (n + m)
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * (n + m)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1292,7 +1339,7 @@ for t in n:
 print(s)
 SP
 # 添字が外側の変数から作った別の値なら合計長を使わない
-check "$unknown" <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1328,5 +1375,68 @@ for i in n:
     s += a.sum(0..i)
 for i in n * n: s += 1
 print(s)
+SP
+# 周回ごとに作り直す行は、合計長を周回数ぶん使わない（n * n^2）
+check "$unknown" <<'SP'
+s = 0
+for v in n:
+    g: [[int]] = [[]; n]
+    for i in n: g[v] <- i
+    for x in g[v]: s += x
+print(s)
+SP
+# 親ループの中で行を伸ばしてからたどる（n * n）
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+s = 0
+for v in n:
+    for i in n: g[v] <- i
+    for x in g[v]: s += x
+    g[v] = []
+print(s)
+SP
+# 伸び続ける配列で行を置き換える（n * n）
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+big: [int] = []
+for i in n:
+    big <- i
+    g[i] = big
+for row in g:
+    for x in row: 0
+SP
+# 周回ごとに伸びる配列を写す内包表記（n * n）
+check "$unknown" <<'SP'
+a: [int] = []
+for i in n:
+    a <- i
+    b = [x for x in a]
+    print(b.len)
+SP
+# 行を 1 つの配列へ何度も写す（n * (n + m)）
+check 'O(B(stdin) + n * (n + m)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+b: [int] = []
+for t in n:
+    for row in g:
+        for x in row: b <- x
+for y in b: 0
+SP
+# zip は伸びない側の長さで止まる
+check 'O(B(stdin) + n) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+a = [0; n]
+b = [0]
+for x, y in zip(b, a): b <- x
+print(b.len)
+SP
+# zip の両側が伸びると回数は分からない
+check "$unknown" <<'SP'
+a = [0]
+b = [0]
+for x, y in zip(b, a):
+    if a.len < n * n: a <- x
+    if b.len < n * n: b <- y
+print(b.len)
 SP
 

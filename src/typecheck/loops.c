@@ -2995,6 +2995,7 @@ static Type* check_zip_for(Node* node) {
     loop->tok = tok;
     loop->cond = cond;
     loop->then = rl_block_node(bindings.next, tok);
+    loop->complexity_zip = true;
     setup_tail->next = tc_slot_assign(idx_off, rl_num_node(0, tok), &ty_int, tok);
     setup_tail->next->next = loop;
 

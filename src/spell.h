@@ -853,6 +853,8 @@ struct Node {
     int complexity_submask_off;
     bool complexity_array_loop;
     bool complexity_live_length;
+    // 計算量表示用: zip のループ。条件は添字と各反復対象の長さの比較の AND
+    bool complexity_zip;
     // ND_MULTIASSIGN のときだけ使う: 束縛対象の古い値を退避する
     // 隠しスロット群の先頭オフセット。parse が一時スロット（offset）
     // の直後に値の個数だけ確保する。0 は未確保（退避しない）
