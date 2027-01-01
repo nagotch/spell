@@ -1555,8 +1555,8 @@ for i in n:
 for i in n * n: s += 1
 print(s)
 SP
-# 周回ごとに作り直す行は、合計長を周回数ぶん使わない（n * n^2）
-check "$unknown" <<'SP'
+# 周回ごとに作り直す行の合計は 1 周ぶん（全体で n * n）
+check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
 s = 0
 for v in n:
     g: [[int]] = [[]; n]
@@ -1617,5 +1617,172 @@ for x, y in zip(b, a):
     if a.len < n * n: a <- x
     if b.len < n * n: b <- y
 print(b.len)
+SP
+
+=== complexity-reassign
+# ループ内で配列を作り直しても長さが変わらなければ、周回をまたいで長さを使う
+--- script
+check() {
+    { echo '>>n m where(1 <= n <= 1000 && 1 <= m <= 1000)'; cat; } > ok.sp
+    "$SPELL" --complexity ok.sp > actual
+    grep -F "O($1) プログラム全体の" actual
+    ! grep -F '未推定:' actual
+}
+# 次の表を作って差し替える
+check 'B(stdin) + n * m' <<'SP'
+dp = [0] * m
+for i in n:
+    ndp = [0] * m
+    for j in m: ndp[j] = dp[j] + 1
+    dp = ndp
+for x in dp: 0
+SP
+# 写しを書き換えて戻す
+check 'B(stdin) + n * m' <<'SP'
+dp = [0; m + 1]
+for i in n:
+    nx = dp
+    for j in 1..=m: chmax(nx[j], dp[j - 1] + i)
+    dp = nx
+print(dp.max)
+SP
+# 2 本を入れ替えて使い回す
+check 'B(stdin) + n * m' <<'SP'
+dp = [0] * m
+ndp = [0] * m
+for i in n:
+    for j in m: ndp[j] = dp[j] + 1
+    dp <-> ndp
+for x in dp: 0
+SP
+# map の結果や、元の長さで作った配列で差し替える
+check 'B(stdin) + n * m' <<'SP'
+dp = [0] * m
+for i in n:
+    dp = dp.map(x => x + 1)
+    ndp = [0] * dp.len
+    dp = ndp
+for x in dp: 0
+SP
+# 2 次元の表を差し替える
+check 'B(stdin) + n * m^2' <<'SP'
+dp = [[0] * m] * m
+for i in n:
+    ndp = [[0] * m] * m
+    for a in m:
+        for b in m: ndp[a][b] = dp[a][b] + 1
+    dp = ndp
+for r in dp:
+    for x in r: 0
+SP
+
+=== complexity-reassign-traps
+# 差し替えで長さが伸びうるなら、前の長さを持ち越さない
+--- script
+check() {
+    { echo '>>n m where(1 <= n <= 1000 && 1 <= m <= 1000)'; cat; } > trap.sp
+    "$SPELL" --complexity trap.sp > actual
+    grep -F "$1" actual
+}
+unknown='プログラム全体の時間計算量は未推定'
+# 1 要素ずつ伸びる（n * n）
+check "$unknown" <<'SP'
+dp = [0]
+for i in n: dp = dp + [0]
+for x in dp: 0
+SP
+check "$unknown" <<'SP'
+dp = [0] * m
+for i in n:
+    ndp = [0] * (dp.len + 1)
+    dp = ndp
+for x in dp: 0
+SP
+# 別の変数を経由して伸びる
+check "$unknown" <<'SP'
+a = [0] * m
+b = [0] * m
+for i in n:
+    a = b
+    b = [0] * (a.len + 1)
+for x in a: 0
+SP
+# 写しへ追記して戻す
+check "$unknown" <<'SP'
+dp = [0] * m
+for i in n:
+    nx = dp
+    nx <- 1
+    dp = nx
+for x in dp: 0
+SP
+# rw で渡した関数が伸ばす
+check "$unknown" <<'SP'
+dp = [0] * m
+def g(rw a: [int]):
+    a <- 1
+for i in n:
+    nx = dp
+    g(nx)
+    dp = nx
+for x in dp: 0
+SP
+# 伸ばしてから break する周回がある
+check "$unknown" <<'SP'
+dp = [0] * m
+for i in n:
+    if i == n - 1:
+        dp = [0] * (n * n)
+        break
+    dp = [0] * m
+for x in dp: 0
+SP
+# 分岐の片方だけが伸びる
+check "$unknown" <<'SP'
+dp = [0] * m
+for i in n:
+    if i % 2 == 0: dp = [0] * (dp.len + 1)
+for x in dp: 0
+SP
+# 長さの元の整数が増える
+check "$unknown" <<'SP'
+k = m
+for i in n:
+    k += 1
+    dp = [0] * k
+    for x in dp: 0
+SP
+# 入れ替えで別の長さが入る
+check "$unknown" <<'SP'
+a = [0] * m
+b = [0] * n
+for i in n: a <-> b
+for x in a: 0
+SP
+# 内側のループは長さを保つが、外側で伸びる
+check "$unknown" <<'SP'
+dp = [0] * m
+for i in n:
+    for j in m: dp = dp
+    dp = [0] * (dp.len + 1)
+for x in dp: 0
+SP
+# 2 次元の行の長さが伸びる
+check "$unknown" <<'SP'
+dp = [[0] * m] * n
+for i in n:
+    ndp = [[0] * (dp[0].len + 1)] * n
+    dp = ndp
+for r in dp:
+    for x in r: 0
+SP
+# 差し替えない行が長ければ、その長さを数える（n^3）
+check 'O(B(stdin) + n * max(m, n^2)) プログラム全体の最悪時間計算量' <<'SP'
+g = [[0] * m] * 2
+g[1] = [0] * (n * n)
+dp = [0] * m
+for i in n:
+    dp = g[i % 2]
+    for x in dp: 0
 SP
 

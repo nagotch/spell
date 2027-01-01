@@ -2557,6 +2557,20 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   <code>[int]</code> の <code>sort</code> / <code>sorted</code> は基数ソートになるため要素数に比例する時間と数えます（<code>--backend=asm</code> を併せて指定すると比較ソートの O(n log n)）。
 </p>
 <p>
+  配列の長さは追記や作り直しを通して追い、2 次元配列は行の合計長も持ちます。隣接リストやバケットの全要素をたどる二重ループは、
+  頂点数と辺数の和のような線形の見積もりになります。ループ内で配列を差し替えても長さが伸びないと確認できる場合
+  （DP 配列の使い回しなど）は、その長さをループの後まで使います。長さや回数を上から抑えられない形は未推定になります。
+</p>
+<p>
+  標準の容器は次の費用で数えます。
+</p>
+<ul>
+  <li><code>Deque</code> の追加は償却 O(1)、取り出しと添字は O(1)、<code>Dict</code> / <code>Set</code> の追加・参照・削除は期待償却 O(1) です。</li>
+  <li><code>HeapQueue</code> の追加と取り出し、<code>OrderedSet</code> / <code>OrderedMap</code> の追加・削除・参照は O(log n) です。</li>
+  <li><code>OrderedSet</code> / <code>OrderedMap</code> の <code>kth</code> / <code>lower_bound</code> / <code>upper_bound</code> は <code>n / 256</code> です（ブロックの列を順にたどります）。</li>
+  <li><code>a.sum(l..r)</code> は、ループ内で配列を書き換えないと分かれば、累積和の構築を全体で一度だけ数えます。</li>
+</ul>
+<p>
   値の大きさは <code>min</code> / <code>max</code>、<code>a.max</code> / <code>a.min</code> / <code>a.sum</code>、<code>abs</code>、累乗、シフトを通して追います。
   次の記号が出ます。
 </p>
