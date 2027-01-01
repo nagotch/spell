@@ -817,3 +817,273 @@ SP
 "$SPELL" --complexity e.sp > actual
 grep -F '9行 未推定: for の反復対象のサイズが不明' actual
 
+=== complexity-underestimate-traps
+# 実際より小さく見積もりやすい形。どれも未推定か、真の増え方以上でなければならない
+--- script
+check() {
+    { echo '>>n m where(1 <= n <= 1000 && 1 <= m <= 1000)'; cat; } > trap.sp
+    "$SPELL" --complexity trap.sp > actual
+    grep -F "$1" actual
+}
+unknown='プログラム全体の時間計算量は未推定'
+# bis_bad
+check "$unknown" <<'SP'
+ok = n
+ng = 0
+s = 0
+while ok - ng > 1:
+    mid = (ok + ng) / 2
+    if mid % 2 == 0: ok = ok - 1
+    else: ng = mid
+    s += 1
+print(s)
+SP
+# div_one
+check "$unknown" <<'SP'
+x = n
+s = 0
+p = 1
+while x % p == 0 and s < 10:
+    x /= p
+    s += 1
+print(s)
+SP
+# harm_same
+check "$unknown" <<'SP'
+s = 0
+for d in 1..=n:
+    e = 1
+    for (j = 0; j < n; j += e): s += 1
+print(s)
+SP
+# harm_zero
+check "$unknown" <<'SP'
+s = 0
+for d in 0..n:
+    for (j = 1; j < n; j += d + 1): s += 1
+print(s)
+SP
+# heap_grow_drain
+check "$unknown" <<'SP'
+h = Heap<int>()
+h <- 1
+s = 0
+while h:
+    x <- h
+    s += 1
+    if s < n: h <- x
+print(s)
+SP
+# hof_global
+check "$unknown" <<'SP'
+b = [1]
+def f(x: int) -> int:
+    rw b
+    b <- x
+    return x
+a = [1; n]
+c = a.map(f)
+s = 0
+for x in b: s += x
+print(s)
+SP
+# hof_heavy
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
+a = [1; n]
+print(a.map(x => a.sum + x).sum)
+SP
+# hof_nested
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
+a = [1; n]
+print(a.count_if(x => a.any(y => y > x)))
+SP
+# len_alias
+check "$unknown" <<'SP'
+def f(rw a: [int], rw b: [int], n: int) -> int:
+    for i in n: a <- i
+    s = 0
+    for x in b: s += x
+    return s
+c = [0]
+print(f(c, c, n))
+SP
+# row_between
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    for t in n:
+        for to in g[v]: s += to
+print(s)
+SP
+# row_deg2
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    for a in g[v]:
+        for b in g[v]: s += a * b
+print(s)
+SP
+# row_fixed
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    for to in g[0]: s += to
+print(s)
+SP
+# row_grow_in
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    for to in g[v]: s += to
+    g[n-1] <- v
+print(s)
+SP
+# row_mod
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    for to in g[v % 2]: s += to
+print(s)
+SP
+# row_nb
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    for a in g[v]:
+        for b in g[a % n]: s += a * b
+print(s)
+SP
+# row_outer2
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for t in n:
+    for v in n:
+        for to in g[v]: s += to
+print(s)
+SP
+# row_replace
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    g[v] = [0; n]
+for v in n:
+    for b in g[v]: s += b
+print(s)
+SP
+# row_twice_idx
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    w = v / 2
+    for to in g[w]: s += to
+print(s)
+SP
+# set_grow_loop
+check "$unknown" <<'SP'
+st = Set<int>()
+for i in n:
+    st.add(i)
+    for x in st: 0
+print(st.len)
+SP
+# shl2
+check "$unknown" <<'SP'
+a = [0; 1 << (2 * n)]
+print(a.len)
+SP
+# shl_sum
+check "$unknown" <<'SP'
+a = [0; 1 << (n + m)]
+print(a.len)
+SP
+# sqrt_dbl
+check "$unknown" <<'SP'
+s = 0
+for (d = 1; d * d <= n * n; d++): s += 1
+print(s)
+SP
+# sub_inner
+check 'O(B(stdin) + n) プログラム全体の最悪時間計算量' <<'SP'
+s = 0
+for t in n:
+    for mask in 1 << 10:
+        for sub in mask.submasks: s += 1
+print(s)
+SP
+grep -E '時間 .*: [0-9]{8,} 回相当' actual
+# tp_limit_grows
+check "$unknown" <<'SP'
+s = 0
+r = 0
+k = 1
+for i in n:
+    k += n
+    while r < k:
+        s += 1
+        r += 1
+print(s)
+SP
+# tp_reset
+check "$unknown" <<'SP'
+a = [1; n]
+s = 0
+for i in n:
+    r = 0
+    while r < n:
+        s += a[r]
+        r += 1
+print(s)
+SP
+# tp_reset_cond
+check "$unknown" <<'SP'
+a = [1; n]
+s = 0
+r = 0
+for i in n:
+    while r < n:
+        s += a[r]
+        r += 1
+    if i % 2 == 0: r = 0
+print(s)
+SP
+# tp_wrap
+check "$unknown" <<'SP'
+a = [1; n]
+s = 0
+l = 0
+for i in n:
+    while l < n:
+        l += 1
+        s += 1
+    l -= n
+print(s)
+SP
+# while_cont
+check "$unknown" <<'SP'
+i = 0
+s = 0
+while i < n:
+    s += 1
+    if s % 2 == 1: continue
+    i += 1
+print(s)
+SP
+
