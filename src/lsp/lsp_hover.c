@@ -547,6 +547,9 @@ static void add_builtin_symbols(void) {
 
 // ---- 計算量 ----
 
+// Function* → 要約の文字列。codeLens で見積もった関数は、ホバーで使い回す
+static PtrMap summary_of_func;
+
 // fn の計算量の報告。*summary に見出しの要約（`最悪 O(...)` など）を指させる
 static char* complexity_report(Function* whole, Function* fn, const char** summary, long* summary_len) {
     char* report = NULL;
@@ -573,10 +576,10 @@ static void emit_complexity(Function* whole) {
     for (long i = 0; i < text_count; i++) {
         Function* fn = texts[i].func;
         if (!fn || fn->from_prelude || !fn->body) continue;
-        const char* summary;
-        long len;
-        char* report = complexity_report(whole, fn, &summary, &len);
-        if (!report) continue;
+        const char* summary = ptr_map_get(&summary_of_func, fn);
+        long len = summary ? (long)strlen(summary) : 0;
+        char* report = summary ? NULL : complexity_report(whole, fn, &summary, &len);
+        if (!summary) continue;
         Buf b = {0};
         int64_t id = i;
         buf_addn(&b, (const char*)&id, sizeof(id));
@@ -629,6 +632,7 @@ static void emit_lenses(Function* whole, Function* user, const LspSemToken* toke
         target->len = len;
         if (!report) continue;
         done[start] = 1;
+        ptr_map_put(&summary_of_func, target, strndup(summary, (size_t)summary_len));
         // `@@` の上の見積もりは 1 ケース分。ファイル全体の lens と区別する
         Buf title = {0};
         if (f->len == 16 && !memcmp(f->name, "__spell_testcase", 16)) buf_adds(&title, "ケースごと: ");
@@ -722,8 +726,8 @@ void lsp_symbols_emit(int fd, Function* whole, Function* user, const char* text,
     lsp_write_section(fd, LSP_SEC_SYMBOLS, syms, sym_count * (long)sizeof(LspSymbol));
     // 型エラーの残る AST の計算量見積もりで子が落ちても、署名と説明は
     // 返せるよう、最後に 1 関数ずつ書き足す
-    emit_complexity(whole);
     emit_lenses(whole, user, tokens, ntokens);
+    emit_complexity(whole);
     emit_file_lens(whole, first_statement(user));
 }
 
