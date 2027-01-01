@@ -190,7 +190,7 @@ struct Analysis {
     unsigned input_count;
     bool custom_putchar;
     bool reads_stdin;
-    bool has_amortized;
+    bool has_expected;
     bool address_taken;
     unsigned mutation_epoch;
     Analysis* parent;
@@ -2352,7 +2352,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             work = require_size(a, n, size, op == PRINT_STRING
                     ? "出力する文字列のバイト数が不明" : "操作対象の要素数が不明");
             if (op == UNIQUE) {
-                a->has_amortized = true;
+                a->has_expected = true;
                 conditional_cost(a, n, "unique", "期待", size, "ハッシュが十分に分散");
                 if (size) {
                     // Internal Dict<T, bool> hash table overhead (~48 bytes per unique element).
@@ -2514,7 +2514,6 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
         case HEAP_PUSH:
             // ループで伸びる Heap の配列の作り直しは、全周回で最後の大きさの分だけ
             if (first.growing) {
-                a->has_amortized = true;
                 work = scale_numeric(a, require_size(a, n, logarithm(a, size),
                         "push 前の Heap の要素数が不明"), COST_HEAP_LOG);
             } else work = require_size(a, n, size, "push 前の Heap の要素数が不明");
@@ -2536,7 +2535,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
                 }
                 break;
             }
-            a->has_amortized = true;
+            a->has_expected = true;
             work = unit_cost(a, op == DICT_INSERT ? COST_DICT_SET : COST_DICT_GET);
             if (op == DICT_SEARCH) {
                 conditional_cost(a, n, "Dict.has", "期待", &one, "キーのハッシュが十分に分散");
@@ -2565,11 +2564,10 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             } else if (kind == IN_DEQUE) {
                 work = unit_cost(a, COST_ARRAY_RW);
                 if (op == C_INSERT) {
-                    a->has_amortized = true;
                     conditional_cost(a, n, "Deque への追加", "償却", &one, "空からの操作列");
                 }
             } else {
-                a->has_amortized = true;
+                a->has_expected = true;
                 work = unit_cost(a, op == C_INSERT ? COST_DICT_SET : COST_DICT_GET);
                 conditional_cost(a, n, kind == IN_DICT ? "Dict の削除" : "Set の操作",
                         "期待償却", &one, "空からの操作列、ハッシュが十分に分散");
@@ -2594,7 +2592,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             const Bound* count = args[0].bound;
             Container kind = container_kind(f->klass);
             if (kind == IN_SET) {
-                a->has_amortized = true;
+                a->has_expected = true;
                 conditional_cost(a, n, "Set の生成", "期待", count, "ハッシュが十分に分散");
                 work = scale_numeric(a, require_size(a, n, count, "Set にする配列の長さが不明"),
                         COST_DICT_SET);
@@ -2611,7 +2609,7 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             const Bound* other = args[0].bound;
             const Bound* both = combine(a, SUM, size, other);
             work = scale_numeric(a, require_size(a, n, both, "Set の要素数が不明"), COST_DICT_SET);
-            a->has_amortized = true;
+            a->has_expected = true;
             conditional_cost(a, n, "Set の集合演算", "期待", both, "ハッシュが十分に分散");
             result.bound = named(f->name, f->len, "union") ? both
                 : named(f->name, f->len, "diff") ? size : shorter(size, other);
@@ -4500,9 +4498,7 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                 size = NULL;
             }
             // Reallocations over the whole loop add up to the final length.
-            const Bound* work = &one;
-            if (growing) a->has_amortized = true;
-            else work = require_size(a, n, size, "append 前の配列の長さが不明");
+            const Bound* work = growing ? &one : require_size(a, n, size, "append 前の配列の長さが不明");
             conditional_cost(a, n, "append", "償却", &one, "空からの追加列、固定サイズ要素");
             Size appended = {.kind = ARRAY, .bound = combine(a, SUM, size, &one),
                 .unit = variable(left) && before.unit, .growing = growing};
@@ -4539,7 +4535,6 @@ static Estimate estimate_node(Analysis* a, const Node* n) {
                     && !wild_root(a, source) && unwritten(a, loop->cond, source)
                     && unwritten(a, loop->body, source) && unwritten(a, loop->inc, source)) {
                 a->amortized = combine(a, SUM, a->amortized, work);
-                a->has_amortized = true;
                 conditional_cost(a, n, "区間和", "償却", &one, "ループ中に配列が変わらない");
                 work = unit_cost(a, COST_ARRAY_RW);
             }
@@ -4725,7 +4720,7 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     a->impure_callbacks |= child.impure_callbacks;
     a->array_bytes = quantity(SUM, a->array_bytes, child.array_bytes);
     a->reads_stdin |= child.reads_stdin;
-    a->has_amortized |= child.has_amortized;
+    a->has_expected |= child.has_expected;
     a->allocations = child.allocations;
     a->used_symbols = child.used_symbols;
     a->input_count = child.input_count;
@@ -4735,7 +4730,7 @@ static Estimate analyze_call(Analysis* a, const Node* n, Function* fn, Size* arg
     // 定数で済むラムダは、表示を増やさない
     if (!callback || child.unknowns || !same(work, &one)) {
         note(a, n, format(a, "%sの本体: %s O(%s)", callee,
-            child.unknowns ? "既知部分" : "最悪", work->text));
+            child.unknowns ? "既知部分" : child.has_expected ? "期待" : "最悪", work->text));
     }
     for (Note* p = child.notes; p; p = p->next) note(a, NULL,
         format(a, "%sの%d行: %s", callee, p->line, p->text));
@@ -4828,15 +4823,15 @@ static void report(FILE* out, Function* prog, Function* only, char* summary, siz
         if (!only) {
             const char* label = a.unknowns
                 ? "プログラム全体の時間計算量は未推定（既知部分）"
-                : a.has_amortized
-                    ? "プログラム全体の時間計算量（期待・償却を含む）"
+                : a.has_expected
+                    ? "プログラム全体の期待時間計算量"
                     : "プログラム全体の最悪時間計算量";
             const char* total = same(cost, &zero) ? "1" : cost->text;
             fprintf(out, "O(%s) %s\n", total, label);
             print_limits(out, &a, cost);
             if (summary) {
                 snprintf(summary, size, a.unknowns ? "全体: 未推定 / 既知部分 O(%s)"
-                        : a.has_amortized ? "全体: O(%s)（期待・償却を含む）" : "全体: 最悪 O(%s)", total);
+                        : a.has_expected ? "全体: 期待 O(%s)" : "全体: 最悪 O(%s)", total);
                 print_notes(out, &a);
             } else {
                 // 合計に出る max(a) は、記号の意味を添える
@@ -4872,7 +4867,7 @@ static void report(FILE* out, Function* prog, Function* only, char* summary, siz
             fprintf(out, "%.*s", fn->len, fn->name);
             if (fn->name_tok) fprintf(out, "（%d行）", fn->name_tok->line);
             if (a.unknowns) fprintf(out, "  全体は未推定 / 既知部分 O(%s)\n", cost->text);
-            else fprintf(out, "  最悪 O(%s)\n", cost->text);
+            else fprintf(out, "  %s O(%s)\n", a.has_expected ? "期待" : "最悪", cost->text);
             print_notes(out, &a);
         }
         while (a.allocations) {

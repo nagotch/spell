@@ -68,7 +68,7 @@ for c in s:
 print("".join(parts))
 SP
 "$SPELL" --complexity c.sp > actual
-grep -F 'O(B(stdin) + s.len) プログラム全体の時間計算量（期待・償却を含む）' actual
+grep -F 'O(B(stdin) + s.len) プログラム全体の最悪時間計算量' actual
 
 === complexity-str-self-growth
 # 自分に依存する増分（倍々）や長さの分からない蓄積は、上界を出さず未推定にする
@@ -961,7 +961,7 @@ check() {
 }
 unknown='プログラム全体の時間計算量は未推定'
 # 走査しながら毎周伸びる容器（n^2）
-check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
 q = Deque<int>()
 for i in n:
     q <- i
@@ -1010,7 +1010,7 @@ for i in n:
     s += g[0].sum(0..i)
 print(s)
 SP
-check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
 a = [1; n]
 s = 0
 for t in n:
@@ -1030,7 +1030,7 @@ for i in n:
 print(s)
 SP
 # kth を n^2 回呼ぶと n^2 * (n / 256)
-check 'O(B(stdin) + n^2 * (n / 256)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2 * (n / 256)) プログラム全体の最悪時間計算量' <<'SP'
 st = OrderedSet<int>([i for i in n])
 s = 0
 for i in n * n: s += st.kth(0)
@@ -1134,7 +1134,7 @@ c = [0]
 print(f(c, c, n))
 SP
 # row_between
-check 'O(B(stdin) + n^2 * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2 * m) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1144,7 +1144,7 @@ for v in n:
 print(s)
 SP
 # row_deg2
-check 'O(B(stdin) + n + m^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n + m^2) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1154,7 +1154,7 @@ for v in n:
 print(s)
 SP
 # row_fixed
-check 'O(B(stdin) + n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1163,7 +1163,7 @@ for v in n:
 print(s)
 SP
 # row_grow_in
-check 'O(B(stdin) + n * (m + n)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * (m + n)) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1173,7 +1173,7 @@ for v in n:
 print(s)
 SP
 # row_mod
-check 'O(B(stdin) + n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1182,7 +1182,7 @@ for v in n:
 print(s)
 SP
 # row_nb
-check 'O(B(stdin) + n + m^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n + m^2) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1192,7 +1192,7 @@ for v in n:
 print(s)
 SP
 # row_outer2
-check 'O(B(stdin) + n * (n + m)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * (n + m)) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1202,7 +1202,7 @@ for t in n:
 print(s)
 SP
 # row_replace
-check 'O(B(stdin) + m + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + m + n^2) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1213,7 +1213,7 @@ for v in n:
 print(s)
 SP
 # row_twice_idx
-check 'O(B(stdin) + n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1223,7 +1223,7 @@ for v in n:
 print(s)
 SP
 # set_grow_loop
-check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の期待時間計算量' <<'SP'
 st = Set<int>()
 for i in n:
     st.add(i)
@@ -1508,7 +1508,7 @@ for x in a: s += x
 print(s)
 SP
 # 行の合計を 2 つ外のループから数えると n * (n + m)
-check 'O(B(stdin) + n * (n + m)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * (n + m)) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1518,7 +1518,7 @@ for t in n:
 print(s)
 SP
 # 添字が外側の変数から作った別の値なら合計長を使わない
-check 'O(B(stdin) + n * m) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 s = 0
@@ -1528,7 +1528,7 @@ for v in n:
 print(s)
 SP
 # 毎周 1 要素を足す配列を毎周たどる（n^2）
-check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の期待時間計算量' <<'SP'
 q = Deque<int>()
 st = Set<int>()
 d = Dict<int, int>()
@@ -1556,7 +1556,7 @@ for i in n * n: s += 1
 print(s)
 SP
 # 周回ごとに作り直す行の合計は 1 周ぶん（全体で n * n）
-check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
 s = 0
 for v in n:
     g: [[int]] = [[]; n]
@@ -1565,7 +1565,7 @@ for v in n:
 print(s)
 SP
 # 親ループの中で行を伸ばしてからたどる（n * n）
-check 'O(B(stdin) + n^3) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^3) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 s = 0
 for v in n:
@@ -1585,7 +1585,7 @@ for row in g:
     for x in row: 0
 SP
 # 周回ごとに伸びる配列を写す内包表記（n * n）
-check 'O(B(stdin) + n^2) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
 a: [int] = []
 for i in n:
     a <- i
@@ -1593,7 +1593,7 @@ for i in n:
     print(b.len)
 SP
 # 行を 1 つの配列へ何度も写す（n * (n + m)）
-check 'O(B(stdin) + n * (n + m)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * (n + m)) プログラム全体の最悪時間計算量' <<'SP'
 g: [[int]] = [[]; n]
 for i in m: g[i % n] <- i
 b: [int] = []
@@ -1603,7 +1603,7 @@ for t in n:
 for y in b: 0
 SP
 # zip は伸びない側の長さで止まる
-check 'O(B(stdin) + n) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n) プログラム全体の最悪時間計算量' <<'SP'
 a = [0; n]
 b = [0]
 for x, y in zip(b, a): b <- x
@@ -1947,7 +1947,7 @@ while d * d <= n:
     d += 1
 print(d)
 SP
-check 'O(B(stdin) + n * log(n)) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n * log(n)) プログラム全体の最悪時間計算量' <<'SP'
 h = Heap<int>()
 for i in n: h <- i
 s = 0
@@ -1956,7 +1956,7 @@ while h:
     s += x
 print(s)
 SP
-check 'O(B(stdin) + n) プログラム全体の時間計算量（期待・償却を含む）' <<'SP'
+check 'O(B(stdin) + n) プログラム全体の最悪時間計算量' <<'SP'
 q = Deque<int>()
 for i in n: q.push_back(i)
 s = 0
@@ -2021,4 +2021,27 @@ for i in m:
         k /= 2
 print(s)
 SP
+
+=== complexity-hash-expectation
+--- script
+cat > array.sp <<'SP'
+def collect(n: int):
+    a: [int] = []
+    for i in n: a <- i
+    print(a.len)
+>> n where(1 <= n <= 100000)
+collect(n)
+SP
+"$SPELL" --complexity array.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
+cat > hash.sp <<'SP'
+def collect(n: int):
+    d = Dict<int, int>()
+    for i in n: d[i] = i
+    print(d.len)
+>> n where(1 <= n <= 100000)
+collect(n)
+SP
+"$SPELL" --complexity hash.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の期待時間計算量' actual
 

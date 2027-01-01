@@ -2555,6 +2555,8 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   後ろに書いた制約も含みます）や定数を使って、ループ、配列の生成・連結・複製、
   <code>unique</code>、<code>sort</code> / <code>sorted</code>、固定サイズ要素の <code>cumsum</code>、<code>sum(f)</code>（要素数 × <code>f</code> の費用）、<code>Dict</code> の挿入・参照（期待償却 O(1)）を見積もります。
   <code>[int]</code> の <code>sort</code> / <code>sorted</code> は基数ソートになるため要素数に比例する時間と数えます（<code>--backend=asm</code> を併せて指定すると比較ソートの O(n log n)）。
+  <code>Dict</code>、<code>Set</code>、<code>unique</code> などでハッシュの分散を仮定する場合は「期待」と表示します。
+  配列や <code>Deque</code> への追記などは、操作列全体の上限を数えて「最悪」と表示します。
 </p>
 <p>
   配列の長さは追記や作り直しを通して追い、2 次元配列は行の合計長も持ちます。隣接リストやバケットの全要素をたどる二重ループは、
