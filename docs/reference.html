@@ -2568,7 +2568,7 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
 </p>
 <ul>
   <li><code>Deque</code> の追加は償却 O(1)、取り出しと添字は O(1)、<code>Dict</code> / <code>Set</code> の追加・参照・削除は期待償却 O(1) です。</li>
-  <li><code>HeapQueue</code> の追加と取り出し、<code>OrderedSet</code> / <code>OrderedMap</code> の追加・削除・参照は O(log n) です。</li>
+  <li><code>Heap</code> の追加と取り出し、<code>OrderedSet</code> / <code>OrderedMap</code> の追加・削除・参照は O(log n) です。</li>
   <li><code>OrderedSet</code> / <code>OrderedMap</code> の <code>kth</code> / <code>lower_bound</code> / <code>upper_bound</code> は <code>n / 256</code> です（ブロックの列を順にたどります）。</li>
   <li><code>a.sum(l..r)</code> は、ループ内で配列を書き換えないと分かれば、累積和の構築を全体で一度だけ数えます。</li>
 </ul>
@@ -2593,13 +2593,31 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
 </ul>
 <p>
   範囲 <code>lo..hi</code>（<code>..=</code>・<code>.rev</code>・<code>.step</code> を含む）の回数は、下端が 0 以上と分かれば上端、
-  0 以下と分かれば両端の絶対値の和で数えます。下端の符号が分からない場合は未推定になるので、<code>where</code> で下限を書いてください。
+  0 以下と分かれば両端の絶対値の和で数えます。直接 <code>for j in lo..hi</code> や <code>for j in lo..=hi</code>
+  を回すとき、下端の符号が不明でも上端の上界が分かれば「仮定: 範囲の下端が 0 以上」を付けて推定します。
+  <code>where</code> で下限を証明できると、仮定なしで数えます。
 </p>
 <p>
   <code>while</code> では、決まった幅で進むカウンタ、<code>x /= 2</code> のような整数除算で縮む値、毎周両端のどちらかを中点に更新する二分探索、
   取り出すだけの <code>Heap</code> や <code>Deque</code> の回数を見積もります。
   尺取り法では、端が外側のループ全体で後戻りしなければ、内側の反復を合計します。
   <code>for i in 1..=n</code> の中で <code>(i..=n).step(i)</code> をたどる形は調和級数で数えます。
+</p>
+<p>
+  グラフ探索では、取り出した頂点の隣接リスト <code>g[v]</code> を走査し、頂点や辺の処理回数を証明できる形を見積もります。
+  <code>V</code> は頂点数、<code>E</code> は隣接リストの合計要素数です。
+</p>
+<ul>
+  <li>BFS は <code>Deque</code> と <code>vis[to]</code> または <code>dist[to] == -1</code> を使い、未訪問の頂点に印を付けて追加する形で O(V + E) です。</li>
+  <li>トポロジカルソートは入次数を 1 減らし、0 になった頂点だけ追加する形で O(V + E) です。</li>
+  <li>再帰 DFS は大域の訪問済み配列を使い、入口で訪問済みなら戻るか、未訪問の隣接頂点だけを再帰呼び出しする形で O(V + E) です。</li>
+  <li>Dijkstra は距離順の <code>Heap</code> から古い要素を飛ばし、距離を厳密に改善したときだけ追加する形で O((V + E) * log(V + E)) です。「仮定: 辺の重みが 0 以上」を表示します。</li>
+</ul>
+<p>
+  <code>#[memo]</code> は整数引数の取り得る状態数と、1 状態あたりの本体の費用を掛けます。たとえば <code>fib(n)</code> は O(n)、
+  整数引数 2 個の DP は定数時間で遷移できるなら O(n * W) です。キャッシュ操作を含むため「期待」と表示します。
+  引数が停止境界へ単調に進むことと、その境界の大きさを証明できる場合が対象です。
+  等号で停止する形では、初期値が境界の手前にあることと、1 ずつ進むことも確認します。
 </p>
 <ul>
   <li><strong>時間 2 sec</strong> は単純操作換算で判定します。2e8 回以内は「収まりそう」、2e8 回超から 1e9 回までは要計測、1e9 回超は警告を表示します。実行環境、入出力待ち、入力バイトの処理時間、入力制約のデバッグ検査は数値判定の対象外です。</li>
@@ -2610,7 +2628,7 @@ nasm2gas.py main.sp &lt; main.s &gt; main.asm   # main.asm を提出する</pre>
   値が分からない場合は「未推定」と表示し、既知部分だけで目安を超える場合も警告します。
   通常の実行は従来通りで、推定は <code>--complexity</code> で参照できます。
   エディターでは、codeLens と関数のホバーに要約を表示します。未推定のときは行番号と理由に続けて「それ以外」の費用を示します。
-  codeLens を実行すると内訳を参照できます。
+  仮定を置いた場合、要約の末尾に「（仮定あり）」が付きます。仮定の内容は <code>--complexity</code> と codeLens の実行結果で確認できます。
 </p>
 <p>
   文字列は長さ（バイト数）をサイズ変数として扱います。連結は両辺の長さの和、<code>in</code> / <code>find</code> は両辺の長さの和
