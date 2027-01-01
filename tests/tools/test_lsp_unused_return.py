@@ -130,6 +130,7 @@ WARN = [
     ("a.len", member("len")),
     ("a.min", member("min")),
     ("a.sum(0..2)", member("sum")),
+    ("a.sum(_ * 2)", member("sum")),
     ("a.count(1)", member("count")),
     ("d[1].sorted", method("sorted")),
     ("d[1].len", member("len")),

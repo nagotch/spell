@@ -17,6 +17,7 @@ CASES = [
     ("method", "q = Deque<int>()\nq.push_back(‸\n", "def Deque.push_back(v: int)", "v: int"),
     ("array-builtin", "a = [1]\na.append(‸\n", "def array.append(v) -> int", "v"),
     ("array-method", "a = [1]\na.map(‸\n", "def array.map(f: fn(T) -> U) -> [U]", "f: fn(T) -> U"),
+    ("array-sum", "a = [1]\na.sum(‸\n", "def array.sum(f: fn(T) -> U) -> U", "f: fn(T) -> U"),
     ("variadic", "x = max(1, 2, 3, ‸\n", "max(a, b, ...)", "..."),
     ("named", "print(1, 2, end=‸\n", 'print(x, ..., sep=" ", end="\\n")', 'end="\\n"'),
     ("named-separator", "print(1, sep=‸\n", 'print(x, ..., sep=" ", end="\\n")', 'sep=" "'),
