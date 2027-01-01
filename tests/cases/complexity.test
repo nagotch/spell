@@ -1103,6 +1103,52 @@ grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
 ! grep -F '未推定:' actual
 printf 'def h(f: fn(int) -> int) -> int:\n    return [1].sum(f)\nprint(h(_ + 1))\n' > c.sp
 "$SPELL" --complexity c.sp > actual
-grep -F 'sum に渡す関数の費用' actual
+grep -F '未推定: 変数に入れた関数の呼び出し費' actual
+# map(f).sum と同じく、捕捉した値の大きさと和の上限を使う
+cat > d.sp <<'SP'
+def f(b: [int], w: [int]) -> int:
+    return b.sum(x => x + w.sum)
+>> n m where(1 <= n <= 1000 && 1 <= m <= 1000)
+print(f([1; n], [1; m]))
+SP
+"$SPELL" --complexity d.sp > actual
+grep -F 'O(B(stdin) + n * m) プログラム全体の最悪時間計算量' actual
+cat > e.sp <<'SP'
+>> n where(1 <= n <= 1000)
+a = [1; n]
+for i in a.sum(x => x % 7):
+    0
+SP
+"$SPELL" --complexity e.sp > actual
+grep -F 'O(B(stdin) + n) プログラム全体の最悪時間計算量' actual
+cat > g.sp <<'SP'
+class P:
+    v: int
+    def __init__(self, v: int):
+        self.v = v
+    def get(ro self) -> int:
+        return self.v
+>> n where(1 <= n <= 1000)
+a = [P(1), P(2)]
+print(a.sum(p => p.get()))
+SP
+"$SPELL" --complexity g.sp > actual
+grep -F 'プログラム全体の最悪時間計算量' actual
+# 外を書き換える関数は掛けず、書き換わる配列の大きさを忘れる
+cat > h.sp <<'SP'
+>> n where(1 <= n <= 1000)
+b = [1]
+def g(x: int) -> int:
+    rw b
+    b <- x
+    return x
+a = [1; n]
+print(a.sum(g))
+for x in b:
+    0
+SP
+"$SPELL" --complexity h.sp > actual
+grep -F '未推定: 引数の関数が外の値を書き換える可能性があり、呼び出し費が不明' actual
+grep -F '9行 未推定: for の反復対象のサイズが不明' actual
 
 
