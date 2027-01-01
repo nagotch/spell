@@ -1152,3 +1152,181 @@ grep -F '未推定: 引数の関数が外の値を書き換える可能性があ
 grep -F '9行 未推定: for の反復対象のサイズが不明' actual
 
 
+
+=== complexity-length-alias-traps
+# 配列の長さ・行の合計長の追跡で「どの配列を忘れるか」を誤ると小さく見積もる形。
+# どれも未推定か、真の増え方以上でなければならない
+--- script
+check() {
+    { echo '>>n m where(1 <= n <= 1000 && 1 <= m <= 1000)'; cat; } > trap.sp
+    "$SPELL" --complexity trap.sp > actual
+    grep -F "$1" actual
+}
+unknown='プログラム全体の時間計算量は未推定'
+# 走査中の行を伸ばす
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+for v in n:
+    for to in g[v]:
+        if g[v].len < n * n: g[v] <- to
+print(g.len)
+SP
+# 行の変数から書き戻して伸ばす（合計は n * n）
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for t in n:
+    for row in g: row <- t
+s = 0
+for v in n:
+    for x in g[v]: s += x
+print(s)
+SP
+# 行を順に前へ写す（長い行を n 回たどる）
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[0] <- i
+s = 0
+for v in 0..(n - 1):
+    for x in g[v]: s += x
+    g[v + 1] = g[v]
+print(s)
+SP
+# 行を入れ替えて長い行を繰り返したどる
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[0] <- i
+s = 0
+for v in 0..(n - 1):
+    for x in g[v]: s += x
+    g[v] <-> g[v + 1]
+print(s)
+SP
+# 行を別の配列の長い行で置き換える（合計は n * m）
+check "$unknown" <<'SP'
+h = [[0] * m]
+g: [[int]] = [[]; n]
+s = 0
+for v in n:
+    g[(v + 1) % n] = h[0]
+    for x in g[v]: s += x
+print(s)
+SP
+# 行の変数へ代入して書き戻す（合計は n * n）
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
+g: [[int]] = [[]; n]
+s = 0
+for row in g:
+    row = [0; n]
+for row in g:
+    for x in row: s += x
+print(s)
+SP
+# 関数に行を rw で渡して伸ばす
+check "$unknown" <<'SP'
+def grow(rw r: [int], k: int):
+    for i in k: r <- i
+g: [[int]] = [[]; n]
+for i in m: grow(g[0], n)
+s = 0
+for v in n:
+    for x in g[v]: s += x
+print(s)
+SP
+# rw 引数が、直接書き換える大域と同じ配列を指す
+check "$unknown" <<'SP'
+g = [0]
+def f(rw a: [int], k: int) -> int:
+    rw g
+    for i in k: g <- i
+    s = 0
+    for x in a: s += x
+    return s
+print(f(g, n))
+SP
+# 別の名前の参照クラスを通して伸ばす
+check "$unknown" <<'SP'
+class P:
+    xs: [int]
+    def __init__(self):
+        self.xs = []
+p = P()
+q = p
+for i in n: q.xs <- i
+s = 0
+for i in n:
+    for x in p.xs: s += x
+print(s)
+SP
+# 走査対象そのものを伸ばす
+check "$unknown" <<'SP'
+a = [0; n]
+for x in a:
+    if a.len < n * n: a <- x
+print(a.len)
+SP
+# 走査中に走査対象を別の長い配列へ差し替える（周回は n、毎周 n^2 のコピー）
+check 'O(B(stdin) + n * n^2) プログラム全体の最悪時間計算量' <<'SP'
+a = [0; n]
+b = [0; n * n]
+for x in a:
+    a = b
+print(a.len)
+SP
+# 倍々に伸ばす
+check "$unknown" <<'SP'
+a = [0]
+for i in n: a = a + a
+s = 0
+for x in a: s += x
+print(s)
+SP
+# 行の合計を 2 つ外のループから数えると n * (n + m)
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for t in n:
+    for row in g:
+        for x in row: s += x
+print(s)
+SP
+# 添字が外側の変数から作った別の値なら合計長を使わない
+check "$unknown" <<'SP'
+g: [[int]] = [[]; n]
+for i in m: g[i % n] <- i
+s = 0
+for v in n:
+    u = 0
+    for x in g[u]: s += x
+print(s)
+SP
+# 毎周 1 要素を足す配列を毎周たどる（n^2）
+check "$unknown" <<'SP'
+q = Deque<int>()
+st = Set<int>()
+d = Dict<int, int>()
+a: [int] = []
+s = 0
+for i in n:
+    q <- i
+    st.add(i)
+    d[i] += 1
+    a <- i
+    for x in q: s += x
+    for x in st: s += x
+    for k in d: s += k
+    for x in a: s += x
+print(s)
+SP
+# 区間和は書き換えのたびにキャッシュを作り直す（n^2）
+check 'O(B(stdin) + n^2) プログラム全体の最悪時間計算量' <<'SP'
+a = [1; n]
+s = 0
+for i in n:
+    a[i] = 2
+    s += a.sum(0..i)
+for i in n * n: s += 1
+print(s)
+SP
+
