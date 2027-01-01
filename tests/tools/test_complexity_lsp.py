@@ -51,6 +51,10 @@ print("ab".find("b"))
 def conditional(w: int, W: int):
     for j in w..=W:
         0
+#[memo]
+def fib(n: int):
+    if n < 2: return n
+    return fib(n - 1) + fib(n - 2)
 '''
 
 
@@ -96,6 +100,7 @@ def run(encoding):
     hover_word(19, 'print("ab"', "find")
     hover_word(20, "    def example", "example")
     hover_word(21, "print(Documented().example", "example")
+    hover_word(23, "def fib", "fib")
     hover_word(22, "def conditional", "conditional")
     changed = SOURCE.replace("    for i in n:\n        0", "    for i in n:\n        for j in n:\n            0", 1)
     send("textDocument/didChange", {"textDocument": {"uri": URI, "version": 2},
@@ -148,6 +153,7 @@ def run(encoding):
     ):
         value = replies[ident]["contents"]["value"]
         assert signature in value and doc in value, value
+    assert "計算量: 期待 O(n)" in replies[23]["contents"]["value"]
     assert replies[22]["contents"]["value"].splitlines()[-1] == "計算量: 仮定付き O(W)（仮定あり）"
     assert "範囲の下端" not in replies[22]["contents"]["value"]
     assert replies[4]["contents"]["value"] == "```spell\nn: int\n```", replies[4]

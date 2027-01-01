@@ -33,6 +33,7 @@ struct MemoInfo {
     char* ready_name;
     int ready_len;
     bool synthesized;
+    bool has_cache;
     // 戻り値注釈が無く、ラッパーの戻り型を int と既定したか。
     // トップレベル文はラッパーより先に検査されるため、呼び出し側が
     // 戻り型を見られるよう第1段階で確定させておく必要がある。
@@ -45,7 +46,7 @@ struct MemoInfo {
 };
 static MemoInfo* memo_infos;
 
-static MemoInfo* memo_info_of(Function* fn) {
+static MemoInfo* memo_info_of(const Function* fn) {
     for (MemoInfo* info = memo_infos; info; info = info->next) {
         if (info->wrapper == fn) {
             return info;
@@ -468,6 +469,7 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
         cur->next = ret_node;
         cur = ret_node;
     }
+    info->has_cache = true;
     wrapper->body = memo_block(head.next, tok);
     tc_collect_synthesized_defs(wrapper);
 }
@@ -475,6 +477,11 @@ static void memo_synthesize_wrapper(MemoInfo* info) {
 Function* memo_pending_impl(Function* wrapper) {
     MemoInfo* info = memo_info_of(wrapper);
     return info && !info->synthesized ? info->impl : NULL;
+}
+
+Function* memo_cached_impl(const Function* wrapper) {
+    MemoInfo* info = memo_info_of(wrapper);
+    return info && info->has_cache ? info->impl : NULL;
 }
 
 void memo_synthesize(Function* wrapper) {

@@ -204,6 +204,7 @@ struct Analysis {
     bool address_taken;
     unsigned mutation_epoch;
     Analysis* parent;
+    const Function* memo_wrapper; // 解析中の状態が呼ぶキャッシュ付き入口
     const Node* recursive_call;
     const Bound* recursive_count;
     Size returns;
@@ -1337,8 +1338,8 @@ static Operation operation(const Analysis* a, const Node* n) {
 }
 
 static bool is_call(const Node* n) {
-    return n->kind == ND_FUNCALL || n->kind == ND_MCALL || n->kind == ND_VCALL
-        || (n->kind == ND_MEMBER && n->func);
+    return n && (n->kind == ND_FUNCALL || n->kind == ND_MCALL || n->kind == ND_VCALL
+        || (n->kind == ND_MEMBER && n->func));
 }
 
 #define AGGREGATES (~(1u << SCALAR))
@@ -1515,6 +1516,7 @@ static unsigned node_effects(Analysis* a, const Node* n) {
     if (node_has_pure_dict_lookup(a, n)) return 0;
     unsigned budget = 4096;
     if (takes_functions(op)) return function_effects(a, n, op, 0, &budget);
+    if (op == UNMODELED && a->memo_wrapper && call_target(a, n) == a->memo_wrapper) return 0;
     if (op == UNMODELED && (dfs_written(a, n)
             || preserves_function(a, call_target(a, n), 0, &budget))) return 0;
     return call_effects(op);
@@ -2725,6 +2727,10 @@ static Estimate estimate_call(Analysis* a, const Node* n) {
             break;
         case UNMODELED:
             if (n == a->recursive_call) break;
+            if (f && f == a->memo_wrapper) {
+                work = unit_cost(a, COST_DICT_GET);
+                break;
+            }
             const Bound* dfs_cost = dfs_call_work(a, n, f);
             if (dfs_cost) {
                 work = dfs_cost;
@@ -2785,7 +2791,7 @@ static bool is_binop(const Node* n, BinOp op) {
 }
 
 static bool is_slot(const Node* n, const Node* key) {
-    return variable(n) && same_slot(n, key);
+    return key && variable(n) && same_slot(n, key);
 }
 
 static bool assigns(const Node* n, const Node* key) {
@@ -5206,7 +5212,177 @@ static void bind_parameters(Analysis* a, const Bound** entry) {
     }
 }
 
+typedef struct {
+    Node slot;
+    int direction;
+    long stride;
+    const Bound* states;
+} MemoDimension;
+
+static int memo_dimension(const MemoDimension* dims, int count, const Node* n) {
+    for (int i = 0; i < count; i++) {
+        if (is_slot(n, &dims[i].slot)) return i;
+    }
+    return -1;
+}
+
+static bool memo_transition(const Node* args, MemoDimension* dims, int count) {
+    bool advances = false;
+    for (int i = 0; i < count; i++, args = args->next) {
+        const Node* param = &dims[i].slot;
+        if (is_slot(args, param)) continue;
+        int sign = is_binop(args, OP_SUB) ? -1 : is_binop(args, OP_ADD) ? 1 : 0;
+        if (!sign || !is_slot(args->left_child, param) || !args->right_child
+                || args->right_child->kind != ND_NUM || args->right_child->val <= 0
+                || (dims[i].direction && dims[i].direction != sign)) return false;
+        dims[i].direction = sign;
+        if (args->right_child->val > dims[i].stride) dims[i].stride = args->right_child->val;
+        advances = true;
+    }
+    // 同じキーを結果の格納前にもう一度呼ぶ形にはメモ化が効かない。
+    return advances && !args;
+}
+
+static bool memo_transitions(Analysis* a, const Node* list, const Function* wrapper,
+        MemoDimension* dims, bool allow_recursion, unsigned* budget) {
+    for (const Node* n = list; n; n = n->next) {
+        if (!*budget || !modeled_node(n->kind)) return false;
+        --*budget;
+        if (n->kind == ND_ASSIGN) {
+            for (const Node* place = n->left_child; place; place = place->next) {
+                if (place->kind != ND_LVAR || memo_dimension(dims, wrapper->nparams, place) >= 0) {
+                    return false;
+                }
+            }
+        }
+        if (n->kind == ND_CAPVAR || n->kind == ND_APPEND
+                || (n->kind == ND_RANGESUM && n->val >= 3)
+                || (n->kind == ND_UNARY && n->op.unop == OP_ADDR)) return false;
+        if (is_call(n)) {
+            const Function* target = call_target(a, n);
+            Operation op = operation(a, n);
+            if (target == wrapper) {
+                if (!allow_recursion || n->kind != ND_FUNCALL
+                        || !memo_transition(n->args, dims, wrapper->nparams)) return false;
+            } else {
+                // 境界値や引数を書き換える呼び出しと、隠れた再帰を除く。
+                if (n->kind == ND_VCALL || !target || inserts(op) || op == ARRAY_POP
+                        || op == HEAP_POP || op == C_REMOVE || (a->custom_putchar && prints(op))) return false;
+                for (int i = 0; i < target->nparams; i++) {
+                    if (target->param_borrow[i] == BORROW_RW) return false;
+                }
+                if (node_effects(a, n) || (op == UNMODELED && dfs_written(a, n))) return false;
+            }
+        }
+        const Node* children[] = {n->left_child, n->right_child, n->cond, n->then, n->els,
+            n->body, n->init, n->inc, n->args == n->right_child ? NULL : n->args, n->named_args};
+        for (size_t i = 0; i < sizeof(children) / sizeof(*children); i++) {
+            if (!memo_transitions(a, children[i], wrapper, dims, allow_recursion, budget)) return false;
+        }
+    }
+    return true;
+}
+
+static Size memo_limit(Analysis* a, const Node* n, const MemoDimension* dims, int count) {
+    if (integer(n) && n->kind == ND_NUM) return constant(a, n->val);
+    if (minus_one(n)) return constant(a, -1);
+    int i = memo_dimension(dims, count, n);
+    if (integer(n) && (n->kind == ND_GVAR || (i >= 0 && !dims[i].direction))) {
+        return lookup(a->state, n);
+    }
+    return (Size){0};
+}
+
+static void memo_guard(Analysis* a, const Node* guard, MemoDimension* dims, int count) {
+    if (is_binop(guard, OP_OR)) {
+        memo_guard(a, guard->left_child, dims, count);
+        memo_guard(a, guard->right_child, dims, count);
+        return;
+    }
+    if (!guard || guard->kind != ND_BINOP) return;
+    BinOp op = guard->op.binop;
+    if (op != OP_LT && op != OP_LE && op != OP_EQ) return;
+    for (int side = 0; side < 2; side++) {
+        const Node* arg = side ? guard->right_child : guard->left_child;
+        const Node* endpoint_expr = side ? guard->left_child : guard->right_child;
+        int i = memo_dimension(dims, count, arg);
+        if (i < 0 || !dims[i].direction || dims[i].states) continue;
+        bool increasing = dims[i].direction > 0;
+        if (op != OP_EQ && increasing != (bool)side) continue;
+        Size start = lookup(a->state, &dims[i].slot);
+        Size limit = memo_limit(a, endpoint_expr, dims, count);
+        if (!start.bound || !limit.bound) continue;
+        if (op == OP_EQ) {
+            // 等号は境界を飛び越せない 1 刻みで、入口が境界の手前にある場合だけ。
+            if (dims[i].stride != 1 || (increasing
+                    ? endpoint(start, true) > endpoint(limit, false)
+                    : endpoint(start, false) < endpoint(limit, true))) continue;
+        }
+        const Bound* span = combine(a, SUM, start.bound, limit.bound);
+        const Bound* padding = same_as_constant(a, (uint64_t)dims[i].stride + 2);
+        dims[i].states = combine(a, SUM, span, padding);
+    }
+}
+
+static const Bound* memo_body(Analysis* a, Function* impl, const Bound* entry) {
+    Function* wrapper = a->fn;
+    MemoDimension dims[MAX_PARAMS] = {0};
+    if (!impl->tc_done || !impl->body || !wrapper->return_type
+            || !(wrapper->return_type->kind == TY_VOID || scalar_value(wrapper->return_type))) {
+        goto unproven;
+    }
+    int count = impl->nparams;
+    for (int i = 0; i < count; i++) {
+        if (!impl->param_types[i] || impl->param_types[i]->kind != TY_INT
+                || impl->param_borrow[i]) goto unproven;
+        dims[i].slot = (Node){.kind = ND_LVAR, .offset = layout_param_offset(i)};
+    }
+    unsigned budget = 4096;
+    if (!memo_transitions(a, impl->body, wrapper, dims, true, &budget)) goto unproven;
+    for (const Node* p = function_statements(impl); p && p->kind == ND_IF && !p->els; p = p->next) {
+        const Node* ret = single_statement(p->then);
+        if (!ret || ret->kind != ND_RETURN
+                || !memo_transitions(a, p->cond, wrapper, dims, false, &budget)
+                || !memo_transitions(a, ret->left_child, wrapper, dims, false, &budget)) break;
+        memo_guard(a, p->cond, dims, count);
+    }
+    const Bound* states = &one;
+    for (int i = 0; i < count; i++) {
+        if (!dims[i].direction) continue;
+        if (!dims[i].states) goto unproven;
+        states = combine(a, PRODUCT, states, dims[i].states);
+    }
+
+    a->fn = impl;
+    a->memo_wrapper = wrapper;
+    for (int i = 0; i < count; i++) {
+        if (!dims[i].direction) continue;
+        store(a, &dims[i].slot, (Size){.bound = dims[i].states});
+    }
+    collect_views(a, impl->body);
+    a->escaped_ranges = escapes_ranges(impl->body);
+    const Bound* transition = estimate_list(a, impl->body).cost;
+    transition = combine(a, SUM, transition, check_drops(a, impl->drop_vars));
+    a->fn = wrapper;
+    a->memo_wrapper = NULL;
+    a->has_return = false;
+    a->has_expected = true;
+    uint64_t key_bytes = 64 + 32 * (uint64_t)count;
+    a->array_bytes = quantity(PRODUCT, states->numeric, quantity(SUM, a->array_bytes, (Quantity){key_bytes}));
+    const Bound* hash = unit_cost(a, COST_DICT_GET + COST_DICT_SET);
+    transition = combine(a, SUM, transition, hash);
+    note(a, impl->body, format(a, "メモ化: 状態数 O(%s) × 1 状態あたり O(%s)（キャッシュ操作は期待償却）",
+        states->text, transition->text));
+    return combine(a, SUM, entry, combine(a, PRODUCT, states, transition));
+
+unproven:
+    unknown(a, impl->body, "メモ化の状態空間またはキャッシュ費用の上界が不明");
+    return entry;
+}
+
 static const Bound* analyze_body(Analysis* a, const Bound* entry) {
+    Function* impl = memo_cached_impl(a->fn);
+    if (impl) return memo_body(a, impl, entry);
     collect_views(a, a->fn->body);
     a->escaped_ranges = escapes_ranges(a->fn->body);
     Dfs dfs = dfs_function(a, a->fn);

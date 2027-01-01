@@ -32,6 +32,7 @@ bool fn_is_template(const Function* fn);
 // memo.c（実装本体の検査は呼び出し側で行ってから合成する）
 void memo_transform(Function* prog);
 Function* memo_pending_impl(Function* wrapper);
+Function* memo_cached_impl(const Function* wrapper);
 void memo_synthesize(Function* wrapper);
 
 // value_auto.c（value class の定型メソッド自動生成）
